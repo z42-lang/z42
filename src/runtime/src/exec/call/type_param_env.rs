@@ -102,12 +102,19 @@ impl<'m, 't> TypeParamEnv<'m, 't> {
     /// An exact closed-type test must not enter the name-only ISA cache when
     /// either side carries private declarations. Other targets use the ordinary
     /// inheritance and interface walk.
+    #[inline]
     pub(crate) fn exact_generic_match(
         &self, ctx: &VmContext, value: &Value, declared: &str, bound: Option<&str>,
     ) -> Option<bool> {
-        use crate::zpkg::index::type_names::erased;
-        let target = bound.unwrap_or(declared);
-        if !target.contains('<') { return None; }
+        if !ctx.heap().has_private_instances() { return None; }
+        self.match_instance_identity(ctx, value, declared, bound)
+    }
+
+    fn match_instance_identity(
+        &self, ctx: &VmContext, value: &Value, declared: &str, bound: Option<&str>,
+    ) -> Option<bool> {
+        // Keep ordinary tests on the cached ISA path without scanning either name.
+        // A substituted target can carry private arguments even for a root value.
         let receiver;
         let value = if let Value::InterfaceRef(view) = value {
             receiver = view.receiver();
@@ -115,19 +122,31 @@ impl<'m, 't> TypeParamEnv<'m, 't> {
         } else { value };
         let (Value::Object(obj) | Value::BoxedStruct(obj)) = value else { return None };
         let object = obj.borrow();
-        if erased(&object.type_desc.name) != erased(target) { return None; }
         let actual = object.instance_identity();
-        let recv = match self.this {
-            Some(Value::Object(rc) | Value::BoxedStruct(rc)) if bound.is_some() => Some(rc.borrow()),
+        let binding = match self.this {
+            Some(Value::Object(rc) | Value::BoxedStruct(rc)) if bound.is_some() => {
+                let recv = rc.borrow();
+                match recv.instance_identity() {
+                    Some(ReflectedTypeKey::Constructed { arguments, .. }) =>
+                        Some((recv.type_desc.name.as_str(), arguments.as_ref())),
+                    _ => None,
+                }
+            }
             _ => None,
         };
-        let (owner, arguments) = match recv.as_ref().and_then(|r| {
-            Some((erased(&r.type_desc.name), r.instance_identity()?))
-        }) {
-            Some((owner, ReflectedTypeKey::Constructed { arguments, .. })) => (owner, arguments.as_ref()),
-            _ if actual.is_none() => return None,
-            _ => ("", &[][..]),
-        };
+        if actual.is_none() && binding.is_none() { return None; }
+        self.private_generic_match(ctx, &object.type_desc.name, actual, declared, bound, binding)
+    }
+
+    #[cold]
+    fn private_generic_match(
+        &self, ctx: &VmContext, name: &str, actual: Option<&ReflectedTypeKey>,
+        declared: &str, bound: Option<&str>, binding: Option<(&str, &[ReflectedTypeKey])>,
+    ) -> Option<bool> {
+        use crate::zpkg::index::type_names::erased;
+        let target = bound.unwrap_or(declared);
+        if !target.contains('<') || erased(name) != erased(target) { return None; }
+        let (owner, arguments) = binding.map_or(("", &[][..]), |(name, args)| (erased(name), args));
         let mut used = false;
         let wanted = forwarded_key(ctx, declared, owner, arguments, self.method_args, &mut used);
         if let Some(actual) = actual {

@@ -436,7 +436,9 @@ fn empty_generic_instance_preserves_nested_private_identities_until_last_root_dr
     assert!(matches!(invoke::activator_create(&ctx, &a), Err(BuiltinError::InvalidOperation(_))));
     let expected = reflected_type_key(&closed).unwrap();
     let nested_key = reflected_type_key(&nested);
+    assert!(!ctx.heap().has_private_instances());
     let instance = invoke::activator_create(&ctx, &closed).unwrap();
+    assert!(ctx.heap().has_private_instances());
     let mut roots = ctx.heap().pinned_roots();
     roots.pin(instance);
     for cid in [first, second, other] { ctx.loader().unload_context(cid); }
@@ -454,10 +456,15 @@ fn empty_generic_instance_preserves_nested_private_identities_until_last_root_dr
     assert_eq!(env.exact_generic_match(&ctx, &instance, &spelling, None), Some(false));
     let target = "Host.Pair<$cta:0@Host.Pair,$cta:1@Host.Pair>";
     assert_eq!(env.exact_generic_match(&ctx, &instance, target, Some(&spelling)), Some(true));
+    // The same spelling without a private identity can use the ordinary ISA cache
+    // for a literal target, but must not match a private receiver's bound target.
+    let args = crate::object::TypeArgs::intern(&crate::object::type_args_from_name(&spelling));
+    let plain = ctx.heap().alloc_script_object(crate::object::OwnedObject::new_instance(pair.clone(), args));
+    assert_eq!(env.exact_generic_match(&ctx, &plain, &spelling, None), None);
+    assert_eq!(env.exact_generic_match(&ctx, &plain, target, Some(&spelling)), Some(false));
     let identity = env.instance_identity(&ctx, site, &pair).unwrap();
-    let mut child = crate::object::OwnedObject::new_instance(pair, env.instantiate(&ctx, site));
-    child.install_instance_identity(identity);
-    let child = ctx.heap().alloc_script_object(child);
+    let child = crate::object::OwnedObject::new_instance(pair, env.instantiate(&ctx, site));
+    let child = ctx.heap().alloc_private_instance(child, identity);
     let child_root = ctx.heap().pin_root(child);
     drop(roots);
     ctx.heap().collect_full();

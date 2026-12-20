@@ -540,6 +540,8 @@ pub struct Heap {
     persistent_roots: PersistentRootTable,
     obj_finalizers: FinalizerTable,
     has_soft_refs: std::sync::atomic::AtomicBool,
+    /// Monotonic. An instance may outlive its context's Unload request.
+    has_private_instances: std::sync::atomic::AtomicBool,
     frame_pin_depth: std::sync::atomic::AtomicU32,
     external_root_scanner: Mutex<Option<ExternalRootScanner>>,
     /// **add-lazy-context-unload**: collectible-context reclaimer hook. `None`

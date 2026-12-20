@@ -249,9 +249,8 @@ unsafe fn obj_new_alloc<'a>(
     let inst_args = instance_type_args(site_args, type_desc);
     // Scoped arguments need a GC-visible owner even when the site allows stack allocation.
     let obj_val = if let Some(identity) = identity {
-        let mut object = crate::object::OwnedObject::new_instance(resolved_class.into_arc(), inst_args);
-        object.install_instance_identity(identity);
-        let value = ctx.heap().alloc_script_object(object);
+        let object = crate::object::OwnedObject::new_instance(resolved_class.into_arc(), inst_args);
+        let value = ctx.heap().alloc_private_instance(object, identity);
         if matches!(value, Value::Null) {
             ctx.exec().set_exception(crate::exec::exception::make_oom_exception(
                 ctx, module, format!("cannot allocate `{cls}`: heap limit exceeded"),

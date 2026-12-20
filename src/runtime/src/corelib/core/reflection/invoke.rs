@@ -470,10 +470,10 @@ fn alloc_default(
         inst.set_field_value(i, &crate::object::default_value_for(&f.type_tag));
     }
     inst.install_type_args(type_args);
-    if let Some(key) = identity {
-        inst.install_instance_identity(key);
+    match identity {
+        Some(key) => ctx.heap().alloc_private_instance(inst, key),
+        None => ctx.heap().alloc_script_object(inst),
     }
-    ctx.heap().alloc_script_object(inst)
 }
 
 /// `__activator_create(type: Type) -> object` — no-arg reflective construction.

@@ -483,6 +483,7 @@ mod construct {
                 persistent_roots: crate::gc::heap::PersistentRootTable::new(),
                 obj_finalizers: crate::gc::heap::FinalizerTable::new(),
                 has_soft_refs: std::sync::atomic::AtomicBool::new(false),
+                has_private_instances: std::sync::atomic::AtomicBool::new(false),
                 frame_pin_depth: std::sync::atomic::AtomicU32::new(0),
                 external_root_scanner: Mutex::new(None),
                 context_reclaimer: Mutex::new(None),
