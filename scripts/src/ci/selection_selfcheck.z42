@@ -222,9 +222,14 @@ void _ciTriggerChecks(FlowConfig cfg, string root) {
     }
     YamlValue warm = bench.Get("push").Get("paths");
     _ciBenchBootstrapChecks(cfg, root, pr, warm);
-    _gateAssert(_ciPathsMatch(warm, new string[]{ "src/runtime/Cargo.lock" })
-        && !_ciPathsMatch(warm, new string[]{ "src/runtime/README.md", "src/libraries/z42.crypto/src/Sha3.z42" }),
-        "push warms the Rust cache independently of PR measurement paths");
+    string source = "src/runtime/src/lib.rs";
+    _gateAssert(!_ciPathsMatch(warm, new string[]{ source, "src/runtime/README.md", "src/libraries/z42.crypto/src/Sha3.z42" }),
+        "source changes alone do not rebuild the dependency cache");
+    foreach (var input in new string[]{ "src/runtime/Cargo.lock", "src/runtime/Cargo.toml", "src/runtime/crates/z42-rs/macros/Cargo.toml",
+            "src/runtime/.cargo/config.toml", "rust-toolchain.toml", "src/runtime/rust-toolchain", ".github/workflows/bench-pr.yml" }) {
+        _gateAssert(_ciPathsMatch(warm, new string[]{ source, input }), "mixed changes retain cache warming: " + input);
+    }
+    _ciBenchCacheChecks(root);
 }
 
 JsonValue _ciCompareFiles(string file, string previous) {
