@@ -77,6 +77,21 @@ throw-on-switch-expr-no-match 之前的答案是「没人写」—— 循环走�
 > `() => { foreach (int x in xs) { s = s + x; } }` 运行期 `type mismatch in arithmetic: I64(0) vs Null`。
 > 新增声明形式只要走 `env.Define`，就不会漏。
 
+### 闭包内的可写绑定
+
+`ExprTyper.CaptureSlot` 对同一个名字只登记一次。`BoundCapture.IsWritten` 记录当前函数对绑定本身的赋值和自增自减。修改引用对象的字段不需要重新绑定引用。内层闭包需要的外部名字经 `StmtBinder._forwardCaptures` 逐层传递，每层独立记录写入。
+
+普通闭包的环境数组在 `MkClos` 后保持只读。`ExprEmitter.Captures.z42` 在创建闭包时决定各槽的表示。
+
+| 捕获 | 存储和访问 |
+|---|---|
+| 只读标量、对象引用 | 直接存在环境槽中。只读宽联合类型沿用装箱快照 |
+| 可写绑定 | 每次创建时分配一个单元素数组，环境保存该数组的引用。读取和写回都使用同一个数组元素，异常退出前的写入也保留 |
+| 帧内值结构体 | 即使只读也要将值拷贝到独立的数组元素，创建函数返回后原帧里的句柄会失效 |
+| 立即调用的标量 lambda | 提升函数的参数已经是该次调用私有的槽，可以直接写入 |
+
+复制函数值保留原来的环境。创建嵌套闭包时读取当前值，给新的可写绑定分配独立存储。实现不向冻结的环境数组写入，也无需在函数退出时集中写回。回归覆盖见 `src/tests/closures/private_state.z42` 和 `capture_values.z42`。
+
 ### 属性的「源名 ↔ 后备字段名」落差（binder ↔ emitter 对称）
 
 属性在符号表中以**源名** `X` 登记一个 `FieldSymbol`，供类型检查查询。`MemberCollector` 与

@@ -647,7 +647,18 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
             int lcapN = this._tc._lambdaCapCount;
             this._tc._lambdaActive = savedActive; this._tc._lambdaLocals = savedLocals;
             this._tc._lambdaCaps = savedCaps; this._tc._lambdaCapCount = savedCapCount;
+            this._forwardCaptures(lcaps);
             return new BoundLocalFunction(lmd.Name, lmd, lbody, lcaps, lcapN, lf.Span);
+    }
+
+    // 内层创建时只取外层的当前值。写入标记属于各自的闭包，不能随名称透传。
+    private void _forwardCaptures(BoundCapture[] captures) {
+        if (!this._tc._lambdaActive) { return; }
+        foreach (BoundCapture capture in captures) {
+            if (!this._tc._lambdaLocals.ContainsKey(capture.Name)) {
+                this._tc._expr.CaptureSlot(capture.Name, capture.CapType);
+            }
+        }
     }
 
     private BoundStmt _bindBlock(BlockStmt b, TypeEnv env, Z42Type ret) {
@@ -853,27 +864,7 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
         this._tc._lambdaActive = savedActive;
         this._tc._lambdaLocals = savedLocals;
         this._tc._lambdaCaps = savedCaps; this._tc._lambdaCapCount = savedCapCount;
-        // 透传：内层捕获中**不属于外层局部**的变量 → 外层也须捕获（add-if-absent，镜像捕获钩子）。
-        if (savedActive) {
-            int ti = 0;
-            while (ti < thisCapCount) {
-                string cn = caps[ti].Name;
-                if (!this._tc._lambdaLocals.ContainsKey(cn)) {
-                    int hi = 0 - 1; int ci = 0;
-                    while (ci < this._tc._lambdaCapCount) { if (this._tc._lambdaCaps[ci].Name == cn) { hi = ci; } ci = ci + 1; }
-                    if (hi < 0) {
-                        if (this._tc._lambdaCapCount == this._tc._lambdaCaps.Length) {
-                            BoundCapture[] gb = new BoundCapture[this._tc._lambdaCaps.Length * 2];
-                            int gk = 0; while (gk < this._tc._lambdaCapCount) { gb[gk] = this._tc._lambdaCaps[gk]; gk = gk + 1; }
-                            this._tc._lambdaCaps = gb;
-                        }
-                        this._tc._lambdaCaps[this._tc._lambdaCapCount] = new BoundCapture(cn, caps[ti].CapType);
-                        this._tc._lambdaCapCount = this._tc._lambdaCapCount + 1;
-                    }
-                }
-                ti = ti + 1;
-            }
-        }
+        this._forwardCaptures(caps);
         return AsyncSemantics.BuildFinalLambda(this._tc, lamUsedImp, lamMaySusp, lamFrame.OwnImpScope,
                                                lam, pnames, ptypes, expected, exprBody, blockBody,
                                                inferredExprRet, caps, thisCapCount);

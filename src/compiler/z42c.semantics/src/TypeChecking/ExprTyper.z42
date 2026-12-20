@@ -166,21 +166,27 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
                 "cannot capture `[MustDispose]` variable `" + id.Name
                 + "` in a lambda or local function — it would outlive its `using` scope", id.Span);
         }
-        int slot = -1;
-        for (int i = 0; i < this._tc._lambdaCapCount; i = i + 1) {
-            if (this._tc._lambdaCaps[i].Name == id.Name) { slot = i; }
-        }
-        if (slot < 0) {
-            if (this._tc._lambdaCapCount == this._tc._lambdaCaps.Length) {
-                BoundCapture[] caps = new BoundCapture[this._tc._lambdaCaps.Length * 2];
-                for (int i = 0; i < this._tc._lambdaCapCount; i = i + 1) { caps[i] = this._tc._lambdaCaps[i]; }
-                this._tc._lambdaCaps = caps;
-            }
-            slot = this._tc._lambdaCapCount;
-            this._tc._lambdaCaps[slot] = new BoundCapture(id.Name, type);
-            this._tc._lambdaCapCount = slot + 1;
-        }
+        int slot = this.CaptureSlot(id.Name, type);
         return new BoundCapturedIdent(id.Name, slot, type, id.Span);
+    }
+
+    internal int CaptureSlot(string name, Z42Type type) {
+        for (int i = 0; i < this._tc._lambdaCapCount; i = i + 1) {
+            if (this._tc._lambdaCaps[i].Name == name) { return i; }
+        }
+        int slot = this._tc._lambdaCapCount;
+        if (slot == this._tc._lambdaCaps.Length) {
+            BoundCapture[] caps = new BoundCapture[slot * 2 + 1];
+            Array.Copy(this._tc._lambdaCaps, 0, caps, 0, slot);
+            this._tc._lambdaCaps = caps;
+        }
+        this._tc._lambdaCaps[slot] = new BoundCapture(name, type);
+        this._tc._lambdaCapCount = slot + 1;
+        return slot;
+    }
+
+    internal void MarkCaptureWrite(BoundExpr target) {
+        if (target is BoundCapturedIdent id) { this._tc._lambdaCaps[id.CaptureIdx].IsWritten = true; }
     }
 
     private BoundExpr _bindLambdaArg(LambdaExpr lam2, TypeEnv env) {
@@ -724,8 +730,9 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
         if (ot is Z42ErrorType) {
             return new BoundUnary(u.Op, operand, new Z42ErrorType(), u.Span);
         }
-        if ((u.Op == "++" || u.Op == "--" || u.Op == "pre++" || u.Op == "pre--") &&
-            AssignTyper.IsReadOnlySizeMember(operand)) {
+        bool writes = u.Op == "++" || u.Op == "--" || u.Op == "pre++" || u.Op == "pre--";
+        if (writes) { this.MarkCaptureWrite(operand); }
+        if (writes && AssignTyper.IsReadOnlySizeMember(operand)) {
             this._tc._diags.Error(DiagnosticCodes.AssignTargetNotLvalue, "cannot modify a read-only size member", u.Span);
             return new BoundUnary(u.Op, operand, new Z42ErrorType(), u.Span);
         }

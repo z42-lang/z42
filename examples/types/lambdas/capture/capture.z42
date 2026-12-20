@@ -19,6 +19,17 @@ void Main() {
     Console.WriteLine(c.n);      // 2
     // ANCHOR_END: shared
 
+    // ANCHOR: private-state
+    int start = 1;
+    () -> int next = () => { start += 1; return start; };
+    () -> int alias = next;
+    () -> int other = () => ++start;
+    Console.WriteLine(next());
+    Console.WriteLine(alias());
+    Console.WriteLine(other());
+    Console.WriteLine(start);
+    // ANCHOR_END: private-state
+
     // ANCHOR: write
     // 在闭包里给捕获来的值类型变量赋值，只改到闭包自己的副本
     bool seen = false;

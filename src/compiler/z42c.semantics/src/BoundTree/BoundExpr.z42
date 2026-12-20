@@ -195,12 +195,14 @@ public sealed class BoundStaticGet : BoundExpr {
 }
 
 public sealed class BoundCapture {
+    public bool IsWritten;  // 仅记录本闭包对绑定本身的写入
     public string  Name;
     public Z42Type CapType;
     public BoundCapture(string name, Z42Type capType) { this.Name = name; this.CapType = capType; }
 }
 
 public sealed class BoundCapturedIdent : BoundExpr {
+    public bool IsCellReference;  // 合成的数组下标表达式需要读取环境中的数组引用
     public string Name;
     public int    CaptureIdx;    // env 槽位（lift 发射 array_get env[idx]）
     private Z42Type _t;

@@ -91,6 +91,21 @@ lambda 里可以直接用外层的局部变量，这样的 lambda 叫**闭包**�
 > 上面第二个 `foreach` 的循环变量写的是 `() -> int f` 而不是 `var`：函数值必须先落到一个
 > **写明函数类型**的变量上才能调用。
 
+### 同一个闭包记得上次的修改
+
+可以用闭包写一个计数器。`start` 在创建闭包时复制一次。把 `next` 赋给 `alias`，两个名字指向同一个计数器。再创建一个闭包 `other`，它有自己的一份起始值。
+
+```z42
+// examples/types/lambdas/capture/capture.z42
+{{#include ../../../../examples/types/lambdas/capture/capture.z42:private-state}}
+```
+
+```console
+{{#include ../../../../examples/types/lambdas/capture/run.console:private-state}}
+```
+
+`next` 和 `alias` 依次返回 2、3，`other` 的第一次调用返回 2，外层的 `start` 仍然是 1。需要每次都从 1 开始时，把计数用的局部变量声明在 lambda 体内。
+
 ### 想在闭包里改外部状态，就用引用类型
 
 因为值类型是快照，「在闭包里给捕获来的变量赋值」只改到闭包自己那份副本：

@@ -1,0 +1,42 @@
+namespace CaptureStateTests;
+
+using Std.Harness;
+using Z42.Emission;
+using Z42.Optimization;
+
+[Test]
+void only_rebound_variables_need_private_storage() {
+    string source = "class Box { public int x; } "
+        + "() -> int Read(int n) { return () => n; } "
+        + "() -> int Field(Box b) { return () => ++b.x; } "
+        + "() -> int Write(int n) { return () => ++n; }";
+    string read = IrDump.DumpFuncOpt(source, "Read", Opt.None);
+    string field = IrDump.DumpFuncOpt(source, "Field", Opt.None);
+    string write = IrDump.DumpFuncOpt(source, "Write", Opt.None);
+    Assert.Contains("mk_clos", read);
+    Assert.Contains("mk_clos", field);
+    Assert.False(read.Contains("arr.new.lit"));
+    Assert.False(field.Contains("arr.new.lit"));
+    Assert.Contains("arr.new.lit", write);
+    Assert.Contains("mk_clos", write);
+}
+
+[Test]
+void immediate_scalar_write_uses_the_lifted_parameter() {
+    string src = "int Run(int n) { return (() => ++n)(); }";
+    string ir = IrDump.DumpFuncOpt(src, "Run", Opt.None);
+    Assert.Contains("call @Run__lambda_", ir);
+    Assert.False(ir.Contains("mk_clos"));
+    Assert.False(ir.Contains("arr.new.lit"));
+}
+
+[Test]
+void inner_write_does_not_make_the_outer_capture_writable() {
+    string src = "() -> () -> int Make(int n) { return () => () => ++n; }";
+    string outer = IrDump.DumpFuncOpt(src, "Make", Opt.None);
+    Assert.Contains("mk_clos", outer);
+    Assert.False(outer.Contains("arr.new.lit"));
+    string nested = IrDump.DumpModuleOpt(src, Opt.None);
+    Assert.Contains("arr.new.lit", nested);
+    Assert.Contains("array_set", nested);
+}

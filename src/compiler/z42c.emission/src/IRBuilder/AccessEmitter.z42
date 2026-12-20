@@ -38,6 +38,7 @@ public sealed partial class AccessEmitter {
     // 而不是在 OperatorEmitter 里手抄第二份（属性 setter / blob / 嵌套链等分支一个都不能漏）。
     [Suppress("style.fnLinesHard", "109 body lines；拆分见 code-organization.md")]
     internal TypedReg _emitStoreTo(BoundExpr target, TypedReg val) {
+        if (target is BoundCapturedIdent id) { target = this._ee._capturePlace(id); }
         // 限定静态字段赋值 `Class.staticField = v`（LHS 绑为 BoundStaticGet）→ static_set。
         // 否则落到末尾 return val 静默丢弃 → 静态字段 mutation 不持久（Log.SetMinLevel 等）。
         // 镜像 static_get 发射（QualifyClass + "." + Field）+ __static_init__ 的 StaticSetInstr。
@@ -477,6 +478,7 @@ public sealed partial class AccessEmitter {
     // 嵌套字段链的根 blob 句柄：沿链下降到根 lvalue，只 Emit 根一次。根 = 局部 ident / 返回 struct 的调用……
     // 或**拥有者 struct 的裸字段**（`a.x` 即 `this.a.x`，此时根 blob = this 句柄 reg0，路径见 _structChainPath）。
     private TypedReg _structChainRoot(BoundExpr e) {
+        if (e is BoundCapturedIdent captured) { e = this._ee._capturePlace(captured); }
         if (e is BoundMember) {
             BoundMember m = e as BoundMember;
             if (this._isInlineChainLink(m)) { return this._structChainRoot(m.Target); }

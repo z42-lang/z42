@@ -152,6 +152,7 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
     public TypedReg VisitIndex(BoundIndex n, Unit d) { return this._access._emitIndex(n); }
 
     internal TypedReg _emitStructReceiver(BoundExpr receiver, bool projectFields = true) {
+        if (receiver is BoundCapturedIdent id) { receiver = this._capturePlace(id); }
         // An array element used as a receiver names the element's storage.
         // Ordinary array reads still produce independent values.
         if (receiver is BoundIndex) {
@@ -179,20 +180,6 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
             TypedReg ud = this._ctx.Alloc(IrType.Ref);
             this._ctx.Emit(new AsCastInstr(ud, dst, this._ctx.QualifyLayout(this._blobStructName(sg.Type()))));
             return ud;
-        }
-        return dst;
-    }
-    public TypedReg VisitCapturedIdent(BoundCapturedIdent ci, Unit d) {
-        if (!this._ctx.InLambdaEnv) { return new TypedReg(ci.CaptureIdx, this._ctx.ToIrType(ci.Type())); }
-        // lift env 版体内：array_get env(reg0)[captureIdx]（镜像 C#——idx 用 ConstI32，唯一 ConstI32 场景）
-        TypedReg idxReg = this._ctx.Alloc(IrType.I32);
-        this._ctx.Emit(new ConstI32Instr(idxReg, ci.CaptureIdx.ToString()));
-        TypedReg dst = this._ctx.Alloc(this._ctx.ToIrType(ci.Type()));
-        this._ctx.Emit(new ArrayGetInstr(dst, new TypedReg(0, IrType.Ref), idxReg));
-        if (UnionStorageLayout.WideFor(ci.Type()) != null) {
-            TypedReg slot = this._ctx.Alloc(IrType.Ref);
-            this._ctx.Emit(new AsCastInstr(slot, dst, PackedUnion.ValueStorageName(ci.Type())));
-            return slot;
         }
         return dst;
     }
@@ -319,7 +306,12 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
         return this._op._emitAsyncConsume(raw, n.AsyncConsume);
     }
     public TypedReg VisitBinary(BoundBinary n, Unit d) { return this._op._emitBinary(n); }
-    public TypedReg VisitUnary(BoundUnary n, Unit d) { return this._op._emitUnary(n); }
+    public TypedReg VisitUnary(BoundUnary n, Unit d) {
+        if (n.Operand is BoundCapturedIdent id) {
+            n = new BoundUnary(n.Op, this._capturePlace(id), n.Type(), n.Span);
+        }
+        return this._op._emitUnary(n);
+    }
     public TypedReg VisitConditional(BoundConditional n, Unit d) { return this._op._emitConditional(n); }
     public TypedReg VisitIsExpr(BoundIsExpr n, Unit d) { return this._top._emitIs(n); }
     public TypedReg VisitIsPatternExpr(BoundIsPatternExpr n, Unit d) { return this._top._emitIsPattern(n); }
@@ -536,7 +528,7 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
         TypedReg[] all = args;
         if (lam.CaptureCount > 0) {
             all = new TypedReg[lam.CaptureCount + args.Length];
-            this._emitCapturesInto(lam.Captures, lam.CaptureCount, all);
+            this._emitCapturesInto(lam, all, true);
             Array.Copy(args, 0, all, lam.CaptureCount, args.Length);
         }
         TypedReg dst = this._ctx.Alloc(this._ctx.ToIrType(result));
@@ -544,9 +536,11 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
         return dst;
     }
 
-    private string _liftLambda(BoundLambda lam, bool direct) {
-        string liftName = this._ctx.CurFnName + "__lambda_" + this._ctx.LambdaIdx.ToString();
-        this._ctx.LambdaIdx = this._ctx.LambdaIdx + 1;
+    private string _liftLambda(BoundLambda lam, bool direct, string liftName = "") {
+        if (liftName == "") {
+            liftName = this._ctx.CurFnName + "__lambda_" + this._ctx.LambdaIdx.ToString();
+            this._ctx.LambdaIdx = this._ctx.LambdaIdx + 1;
+        }
         var fe = new FunctionEmitter(this._ctx.Symbols, this._ctx.Gen);
         fe.SeedMethodTp(this._ctx.MethodTpNames, this._ctx.MethodTpCount);
         IrFunction lifted = fe.EmitLambdaLifted(liftName, lam, direct);
@@ -554,54 +548,17 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
         return liftName;
     }
 
-    private TypedReg _emitLambda(BoundLambda lam) {
-        string liftName = this._liftLambda(lam, false);
+    internal TypedReg _emitLambda(BoundLambda lam, string localName = "") {
+        string liftName = this._liftLambda(lam, false, localName);
         TypedReg dst = this._ctx.Alloc(this._ctx.ToIrType(lam.Type()));
         if (lam.CaptureCount == 0) {
             this._ctx.Emit(new LoadFnInstr(dst, liftName));
             return dst;
         }
-        TypedReg[] caps = this._emitCaptures(lam.Captures, lam.CaptureCount);
+        TypedReg[] caps = new TypedReg[lam.CaptureCount];
+        this._emitCapturesInto(lam, caps, false);
         this._ctx.Emit(new MkClosInstr(dst, liftName, caps, lam.CaptureCount));
         return dst;
-    }
-
-    internal TypedReg[] _emitCaptures(BoundCapture[] captures, int count) {
-        TypedReg[] caps = new TypedReg[count];
-        this._emitCapturesInto(captures, count, caps);
-        return caps;
-    }
-
-    private void _emitCapturesInto(BoundCapture[] captures, int count, TypedReg[] caps) {
-        for (int i = 0; i < count; i = i + 1) {
-            string name = captures[i].Name;
-            int local = this._ctx.Locals.Find(name);
-            if (local >= 0) {
-                caps[i] = this._captureValue(this._ctx.Locals.ValAt(local) as TypedReg, captures[i].CapType);
-                continue;
-            }
-            // Nested closures forward the outer environment slot, including any boxed snapshot.
-            int index = this._captureEnvIdx(name);
-            if (index >= 0) {
-                TypedReg idxReg = this._ctx.Alloc(IrType.I32);
-                this._ctx.Emit(new ConstI32Instr(idxReg, index.ToString()));
-                caps[i] = this._ctx.Alloc(this._ctx.ToIrType(captures[i].CapType));
-                this._ctx.Emit(new ArrayGetInstr(caps[i], new TypedReg(0, IrType.Ref), idxReg));
-            } else {
-                caps[i] = this._ctx.Alloc(IrType.Ref);
-                this._ctx.Emit(new ConstNullInstr(caps[i]));
-            }
-        }
-    }
-
-    // 当前 lifted lambda 的捕获名 → env 槽位（嵌套 lambda 解析外层捕获）；非捕获返回 -1。
-    private int _captureEnvIdx(string name) {
-        int i = 0;
-        while (i < this._ctx.CaptureNameCount) {
-            if (this._ctx.CaptureNames[i] == name) { return i; }
-            i = i + 1;
-        }
-        return 0 - 1;
     }
 
     // ident：local/param → 寄存器；裸自身字段 → field_get(reg0=this)；静态字段/未解析 → 占位。
