@@ -280,7 +280,9 @@ void test_external_analyzer_loaded_and_reports() {
     cin.Name = "demo.consumer";
     string[] az = new string[1]; az[0] = azPath;
     cin.AnalyzerZpkgs = az; cin.AnalyzerZpkgCount = 1;
+    int rootCount = AssemblyLoadContext.Default().GetAssemblies().Length;
     CompileArtifacts cArt = PackageCompile.Compile(cin);
+    Assert.Equal(rootCount, AssemblyLoadContext.Default().GetAssemblies().Length);
     // analyzer 诊断为 Warning → 不 fail 编译（ErrorCount 不增），但合入 per-file Cms 可见
     Assert.Equal(0, cArt.ErrorCount);
     Assert.Equal(true, _cmsHasCode(cArt, "Z9002"));

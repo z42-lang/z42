@@ -201,17 +201,22 @@ BuildHooks[] _hooksFromZpkg(string zpkg) {
     int n = 0;
     try {
         ModuleLoader.Load(zpkg);                                   // 可执行（并入 live VM）
-        Assembly asm = AssemblyLoadContext.Default().Load(zpkg);   // 反射投影（仅枚举）
-        Type[] types = asm.GetTypes();
-        int i = 0;
-        while (i < types.Length) {
-            Type t = types[i];
-            i = i + 1;
-            if (t.IsAbstract || t.IsInterface || !_derivesBuildHooks(t)) { continue; }
-            Type live = Type.GetType(t.FullName);                  // 解析到合并后的 live 类型
-            if (live == null) { continue; }
-            BuildHooks h = Activator.CreateInstance(live) as BuildHooks;
-            if (h != null) { acc = _pushHooks(acc, n, h); n = n + 1; }
+        AssemblyLoadContext scan = AssemblyLoadContext.CreateCollectible("BuildHooks");
+        try {
+            Assembly asm = scan.Load(zpkg);
+            Type[] types = asm.GetTypes();
+            int i = 0;
+            while (i < types.Length) {
+                Type t = types[i];
+                i = i + 1;
+                if (t.IsAbstract || t.IsInterface || !_derivesBuildHooks(t)) { continue; }
+                Type live = Type.GetType(t.FullName);                  // 解析到合并后的 live 类型
+                if (live == null) { continue; }
+                BuildHooks h = Activator.CreateInstance(live) as BuildHooks;
+                if (h != null) { acc = _pushHooks(acc, n, h); n = n + 1; }
+            }
+        } finally {
+            scan.Unload();
         }
     } catch (Exception ex) {
         ConsoleError.WriteLine("z42b: hook plugin load failed (" + zpkg + "): " + ex.Message);

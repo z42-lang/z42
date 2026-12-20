@@ -5,9 +5,7 @@
 // 裁决）经本加载器变成可喂给 GeneratorDriver 的 `Generator`（applied）/`ModuleGenerator` 实例。
 //
 // 两路加载组合（单靠一条都不够，源码复核见 AnalyzerLoader 头注 / tasks PR3a-load）：
-//   · Path-A 发现（reflect-only）：AssemblyLoadContext.Default().Load(path) → Assembly.GetTypes()
-//     → 过滤 GetInterface("Generator")/GetInterface("ModuleGenerator")。root 的 AssemblyEntry 类型
-//     **可枚举**，但函数**不并入 live module → 不可调**。仅用它拿类型 FQN 清单。
+//   · Path-A 发现：临时 collectible 上下文只用于枚举，发现结束或报错均请求卸载。
 //   · Path-B 可调用：ModuleLoader.Load(path)（flat-merge）→ 函数/类型并入 live VM，可 Type.GetType +
 //     Activator.CreateInstance + 虚调用。仅用它让实例可执行。
 //   · 实例化：用 Path-A 拿到的 FullName 走 Type.GetType（解析到 Path-B 合并后的 live TypeDesc，避免
@@ -54,28 +52,33 @@ public static class GeneratorLoader {
         while (i < count) {
             string path = sorted[i];
             ModuleLoader.Load(path);                                   // Path-B（先，供实例可执行）
-            Assembly asm = AssemblyLoadContext.Default().Load(path);   // Path-A（反射投影，仅枚举）
-            Type[] types = asm.GetTypes();
-            int j = 0;
-            while (j < types.Length) {
-                Type projT = types[j];
-                bool isApplied = projT.GetInterface("Generator") != null;
-                bool isModule  = projT.GetInterface("ModuleGenerator") != null;
-                if (isApplied || isModule) {
-                    Type liveT = Type.GetType(projT.FullName);         // 解析到 live 合并后的 TypeDesc
-                    if (liveT != null) {
-                        object o = Activator.CreateInstance(liveT);
-                        // 一个类型只会实现其一（Generator 有 AppliedName()，ModuleGenerator 无）；分别 cast。
-                        if (isApplied) {
-                            Generator g = o as Generator;
-                            if (g != null) { apps = GeneratorLoader._pushG(apps, an, g); an = an + 1; }
-                        } else {
-                            ModuleGenerator m = o as ModuleGenerator;
-                            if (m != null) { mods = GeneratorLoader._pushM(mods, mn, m); mn = mn + 1; }
+            AssemblyLoadContext scan = AssemblyLoadContext.CreateCollectible("Generator");
+            try {
+                Assembly asm = scan.Load(path);
+                Type[] types = asm.GetTypes();
+                int j = 0;
+                while (j < types.Length) {
+                    Type projT = types[j];
+                    bool isApplied = projT.GetInterface("Generator") != null;
+                    bool isModule  = projT.GetInterface("ModuleGenerator") != null;
+                    if (isApplied || isModule) {
+                        Type liveT = Type.GetType(projT.FullName);         // 解析到 live 合并后的 TypeDesc
+                        if (liveT != null) {
+                            object o = Activator.CreateInstance(liveT);
+                            // 一个类型只会实现其一（Generator 有 AppliedName()，ModuleGenerator 无）；分别 cast。
+                            if (isApplied) {
+                                Generator g = o as Generator;
+                                if (g != null) { apps = GeneratorLoader._pushG(apps, an, g); an = an + 1; }
+                            } else {
+                                ModuleGenerator m = o as ModuleGenerator;
+                                if (m != null) { mods = GeneratorLoader._pushM(mods, mn, m); mn = mn + 1; }
+                            }
                         }
                     }
+                    j = j + 1;
                 }
-                j = j + 1;
+            } finally {
+                scan.Unload();
             }
             i = i + 1;
         }
