@@ -12,6 +12,15 @@ namespace Z42.Project;
 
 using Std.IO;
 using Std.Toml;
+using Std.Collections;
+
+// [plugins] 的布尔开关、显式引用和导出子表分别进入不同的清单字段。
+internal union PluginDirective {
+    Ignore,
+    Disable(string name),
+    Load(DepEntry entry),
+    Exports(TomlValue table)
+}
 
 public static class ManifestLoader {
 
@@ -113,35 +122,46 @@ public static class ManifestLoader {
     }
 
     // ── [plugins] ─────────────────────────────────────────────────────────────
-    // 独立引用段：插件 zpkg 加载进工具链进程运行、不链入目标程序。值同 [dependencies]（字符串版本或
-    // { version, path } 表）→ 复用 _parseDeps；加载到哪、按什么分流由消费方决定，非解析层。
-    // 旧段名 [analyzers] 已删除（unify-plugin-packages 1b）：写了按未知段报错，改写 [plugins]。
     private static void _parsePlugins(TomlValue root, ProjectManifest pm) {
-        // `"x" = false`（1c）：关闭**携带**进来的插件 x——只对自动导入有语义。其余值形态（版本串 /
-        // path 表）照旧走条目解析；bool 从这里摘出来，不进 DepEntry。
-        TomlValue pt = null;
-        if (root.TryGet("plugins", ref pt)) {
-            string[] pkeys = pt.Keys();
-            string[] dis = new string[pkeys.Length];
-            int dn = 0;
-            int i = 0;
-            while (i < pkeys.Length) {
-                var dv = pt.Get(pkeys[i]);
-                if (dv.IsBool() && !dv.AsBool()) { dis[dn] = pkeys[i]; dn = dn + 1; }
-                i = i + 1;
-            }
-            string[] d2 = new string[dn];
-            int j = 0;
-            while (j < dn) { d2[j] = dis[j]; j = j + 1; }
-            pm.PluginDisables = d2; pm.PluginDisableCount = dn;
+        TomlValue plugins = null;
+        if (!root.TryGet("plugins", ref plugins)) { return; }
+        var active = new List<DepEntry>();
+        var disabled = new List<string>();
+        TomlValue exports = null;
+        foreach (string key in plugins.Keys()) {
+            var directive = ManifestLoader._pluginDirective(key, plugins.Get(key));
+            if (directive is PluginDirective.Load(entry)) { active.Add(entry); }
+            else if (directive is PluginDirective.Disable(name)) { disabled.Add(name); }
+            else if (directive is PluginDirective.Exports(table)) { exports = table; }
         }
-        DepEntry[] cur = ManifestLoader._parseDepsSkipBools(root, "plugins");
-        pm.Plugins = cur; pm.PluginCount = cur.Length;
-        // [plugins.export]（1c 携带）：条目形态同 [plugins]（名字 / 工程目录 path / .zpkg path），
-        // 语义是「依赖我的工程自动获得」——只记进产物 PLGS 段，不作用于本工程自己的构建。解析层只搬；
-        // 「plugin 工程禁写」「lib 专属」由消费方（z42c 构建 / ManifestKnobs）报。
-        DepEntry[] exp = ManifestLoader._parseNestedDeps(root, "plugins", "export");
-        pm.PluginExports = exp; pm.PluginExportCount = exp.Length;
+        pm.Plugins = active.ToArray();
+        pm.PluginCount = pm.Plugins.Length;
+        pm.PluginDisables = disabled.ToArray();
+        pm.PluginDisableCount = pm.PluginDisables.Length;
+        // 先解析显式引用，保持错误报告的顺序。导出条目只作用于消费方。
+        if (exports != null) {
+            pm.PluginExports = ManifestLoader._dependencyTable(exports, true);
+            pm.PluginExportCount = pm.PluginExports.Length;
+        }
+    }
+
+    private static PluginDirective _pluginDirective(string name, TomlValue value) {
+        if (name == "export") { return PluginDirective.Exports(value); }
+        if (value.IsBool()) {
+            if (value.AsBool()) { return PluginDirective.Ignore; }
+            return PluginDirective.Disable(name);
+        }
+        DepEntry entry = ManifestLoader._dependency(name, value, false);
+        bool grant = false;
+        value.TryGetValue<bool>("internal", ref grant);
+        entry.Internal = grant;
+        TomlValue inc = null;
+        TomlValue exc = null;
+        entry.Include = value.TryGet("include", ref inc) ? ManifestLoader._strArray(inc) : new string[0];
+        entry.Exclude = value.TryGet("exclude", ref exc) ? ManifestLoader._strArray(exc) : new string[0];
+        entry.IncludeCount = entry.Include.Length;
+        entry.ExcludeCount = entry.Exclude.Length;
+        return PluginDirective.Load(entry);
     }
 
     // ── [lints]（attribute-handler-registry PR3b）─────────────────────────────
@@ -416,106 +436,39 @@ public static class ManifestLoader {
     }
 
     // ── [dependencies] / [workspace.dependencies] ────────────────────────────
-    // 值可为字符串版本，或表 { version, path }。键集大小已知 → 直接定长。
     private static DepEntry[] _parseDeps(TomlValue parent, string key) {
-        TomlValue d = null;
-        if (!parent.TryGet(key, ref d)) { return new DepEntry[0]; }
-        string[] keys = d.Keys();
+        TomlValue table = null;
+        if (!parent.TryGet(key, ref table)) { return new DepEntry[0]; }
+        return ManifestLoader._dependencyTable(table, false);
+    }
+
+    private static DepEntry[] _dependencyTable(TomlValue table, bool exported) {
+        string[] keys = table.Keys();
         DepEntry[] deps = new DepEntry[keys.Length];
-        int i = 0;
-        while (i < keys.Length) {
-            var dv = d.Get(keys[i]);
-            string ver = "";
-            string pth = "";
-            string dep = "";
-            if (dv.IsTable()) {
-                dv.TryGetValue<string>("version", ref ver);
-                dv.TryGetValue<string>("path",    ref pth);
-                // `deploy`（add-deployment-model 批 4 support）：只忠实搬运，**不校验取值**
-                // ——合法取值是消费方（z42c）的事，ManifestLoader 一贯只解析不解释。
-                dv.TryGetValue<string>("deploy",  ref dep);
-            }
-            else { ver = dv.AsString(); }
-            deps[i] = new DepEntry(keys[i], ver, pth);
-            deps[i].Deploy = dep;   // 构造后赋值：ctor 签名是种子 ABI，不动
-            i = i + 1;
+        for (int i = 0; i < keys.Length; i++) {
+            deps[i] = ManifestLoader._dependency(keys[i], table.Get(keys[i]), exported);
         }
         return deps;
     }
 
-    // 依赖段解析的 [plugins] 专用形态：`"x" = false` 是关闭携带的专用值（进 PluginDisables，
-    // 由调用方先摘走），不是条目——这里跳过 bool 值，其余照 _parseDeps 同款解析。
-    private static DepEntry[] _parseDepsSkipBools(TomlValue root, string key) {
-        TomlValue d = null;
-        if (!root.TryGet(key, ref d)) { return new DepEntry[0]; }
-        string[] keys = d.Keys();
-        DepEntry[] deps = new DepEntry[keys.Length];
-        int n = 0;
-        int i = 0;
-        while (i < keys.Length) {
-            var dv = d.Get(keys[i]);
-            // `export` 是携带子段 [plugins.export]（1c），不是插件条目——显式集不含它。
-            if (!dv.IsBool() && keys[i] != "export") {
-                string ver = "";
-                string pth = "";
-                string dep = "";
-                bool intl = false;
-                string[] inc = new string[0];
-                string[] exc = new string[0];
-                if (dv.IsTable()) {
-                    dv.TryGetValue<string>("version", ref ver);
-                    dv.TryGetValue<string>("path",    ref pth);
-                    dv.TryGetValue<string>("deploy",  ref dep);
-                    dv.TryGetValue<bool>("internal", ref intl);   // plugin-internal-access（见 DepEntry.Internal）
-                    // 源集条目（plugins-include-form，对齐 [tests] 的键名）：include/exclude 相对消费方
-                    // 工程目录。解析层只搬；与 path 的互斥、export 不收源集由消费方报。
-                    TomlValue iarr = null;
-                    if (dv.TryGet("include", ref iarr)) { inc = ManifestLoader._strArray(iarr); }
-                    TomlValue earr = null;
-                    if (dv.TryGet("exclude", ref earr)) { exc = ManifestLoader._strArray(earr); }
-                }
-                else { ver = dv.AsString(); }
-                deps[n] = new DepEntry(keys[i], ver, pth);
-                deps[n].Deploy = dep;
-                deps[n].Internal = intl;
-                deps[n].Include = inc; deps[n].IncludeCount = inc.Length;
-                deps[n].Exclude = exc; deps[n].ExcludeCount = exc.Length;
-                n = n + 1;
-            }
-            i = i + 1;
+    // 普通依赖和显式插件读取 deploy。导出插件只额外读取 internal。
+    private static DepEntry _dependency(string name, TomlValue value, bool exported) {
+        if (!value.IsTable()) { return new DepEntry(name, value.AsString(), ""); }
+        string version = "";
+        string path = "";
+        value.TryGetValue<string>("version", ref version);
+        value.TryGetValue<string>("path", ref path);
+        var entry = new DepEntry(name, version, path);
+        if (exported) {
+            bool grant = false;
+            value.TryGetValue<bool>("internal", ref grant);
+            entry.Internal = grant;
+        } else {
+            string deploy = "";
+            value.TryGetValue<string>("deploy", ref deploy);
+            entry.Deploy = deploy;
         }
-        DepEntry[] r = new DepEntry[n];
-        int j = 0;
-        while (j < n) { r[j] = deps[j]; j = j + 1; }
-        return r;
-    }
-
-    // 嵌套依赖段 `[<parentKey>.<key>]`（unify-plugin-packages 1c：[plugins.export]）——条目形态
-    // 与顶层依赖段一致（名字 / { version, path } 表），复用同一套逐键解析。
-    private static DepEntry[] _parseNestedDeps(TomlValue root, string parentKey, string key) {
-        TomlValue p = null;
-        if (!root.TryGet(parentKey, ref p)) { return new DepEntry[0]; }
-        TomlValue d = null;
-        if (!p.TryGet(key, ref d)) { return new DepEntry[0]; }
-        string[] keys = d.Keys();
-        DepEntry[] deps = new DepEntry[keys.Length];
-        int i = 0;
-        while (i < keys.Length) {
-            var dv = d.Get(keys[i]);
-            string ver = "";
-            string pth = "";
-            bool intl = false;
-            if (dv.IsTable()) {
-                dv.TryGetValue<string>("version", ref ver);
-                dv.TryGetValue<string>("path",    ref pth);
-                dv.TryGetValue<bool>("internal", ref intl);   // plugin-internal-access：宿主授权，代建编译传 ParentPkg
-            }
-            else { ver = dv.AsString(); }
-            deps[i] = new DepEntry(keys[i], ver, pth);
-            deps[i].Internal = intl;
-            i = i + 1;
-        }
-        return deps;
+        return entry;
     }
 
     // ── [[exe]] （array-of-tables）───────────────────────────────────────────

@@ -74,3 +74,32 @@ void test_array_of_tables() {
     Assert.Equal("a", arr.At(0).Get("name").AsString());
     Assert.Equal("b", arr.At(1).Get("name").AsString());
 }
+
+[Test]
+void test_headers_distinguish_quoted_dots_and_implicit_parents() {
+    var root = TomlValue.Parse("[\"a.b\"]\nv=1\n[a.b]\nv=2\n[a]\nv=3\n");
+    Assert.Equal(1L, root.Get("a.b").Get("v").AsLong());
+    Assert.Equal(2L, root.Get("a").Get("b").Get("v").AsLong());
+    Assert.Equal(3L, root.Get("a").Get("v").AsLong());
+}
+
+[Test]
+void test_child_headers_belong_to_each_array_element() {
+    var root = TomlValue.Parse("[[exe]]\n[exe.dependencies]\na=1\n[[exe.step]]\nid=10\n"
+        + "[[exe]]\n[exe.dependencies]\na=2\n[[exe.step]]\nid=20\n");
+    var entries = root.Get("exe");
+    Assert.Equal(2, entries.Length());
+    Assert.Equal(1L, entries.At(0).Get("dependencies").Get("a").AsLong());
+    Assert.Equal(2L, entries.At(1).Get("dependencies").Get("a").AsLong());
+    Assert.Equal(10L, entries.At(0).Get("step").At(0).Get("id").AsLong());
+    Assert.Equal(20L, entries.At(1).Get("step").At(0).Get("id").AsLong());
+}
+
+[Test]
+void test_headers_reject_conflicts_in_the_same_parent() {
+    Assert.Throws("TomlException", () => TomlValue.Parse("[[exe]]\n[exe.sub]\n[exe.sub]"));
+    Assert.Throws("TomlException", () => TomlValue.Parse("[exe]\n[[exe]]"));
+    Assert.Throws("TomlException", () => TomlValue.Parse("[[exe]]\n[exe]"));
+    Assert.Throws("TomlException", () => TomlValue.Parse("exe=[]\n[[exe]]"));
+    Assert.Throws("TomlException", () => TomlValue.Parse("exe=[{a=1}]\n[exe.sub]"));
+}
