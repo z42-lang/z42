@@ -1,0 +1,45 @@
+namespace UnionPackageBench;
+
+using Std.Harness;
+using Z42.Core;
+using Z42.Emission;
+
+// 对照组保留相同的文件、类型和方法数量。包里有 union 时需检查所有签名与布局。
+void compilePackage(Bencher b, bool withUnion) {
+    int count = 32;
+    var files = new string[count];
+    var texts = new string[count];
+    for (int i = 0; i < count; i++) {
+        files[i] = "source" + i.ToString() + ".z42";
+        string text = "namespace P; ";
+        if (i == 0) { text = text + (withUnion ? "union U { End, Value(int) } " : "class U {} "); }
+        for (int j = 0; j < 4; j++) {
+            text = text + "class C" + i.ToString() + "_" + j.ToString()
+                + " { int x; public int Read(int y) { return this.x + y; } } ";
+        }
+        texts[i] = text;
+    }
+    ParallelConfig.SetJobs(1);
+    b.iter(() => {
+        var result = IrDump.BuildPackage(texts, files, count, null, null, false);
+        for (int i = 0; i < count; i++) {
+            if (result[i].ErrorCount != 0 || result[i].Module.FuncCount == 0) {
+                throw new Exception("invalid benchmark module " + files[i]);
+            }
+        }
+    });
+}
+
+[Benchmark]
+void bench_emit_package_32_union(Bencher b) { compilePackage(b, true); }
+
+[Benchmark]
+void bench_emit_package_32_control(Bencher b) { compilePackage(b, false); }
+
+void Main() {
+    var b = Bencher.fixed(3, 10);
+    bench_emit_package_32_union(b);
+    b.printSummary("emit_package_32_union");
+    bench_emit_package_32_control(b);
+    b.printSummary("emit_package_32_control");
+}
