@@ -231,6 +231,7 @@
         - [Entropy](stdlib/core.Entropy.md)
         - [AppProperties](stdlib/core.AppProperties.md)
         - [AssemblyLoadContext](stdlib/core.AssemblyLoadContext.md)
+        - [PluginInstance](stdlib/core.PluginInstance.md)
         - [ModuleLoader](stdlib/core.ModuleLoader.md)
         - [ModuleSearch](stdlib/core.ModuleSearch.md)
         - [RuntimeConfig](stdlib/core.RuntimeConfig.md)

@@ -4,9 +4,7 @@
 // 编译期运行、不链入目标程序）经本加载器变成可喂给 AnalyzerDriver 的 `Analyzer` 实例。
 //
 // 两路加载组合（单靠一条都不够，源码复核确认——见 tasks PR3a-load 关键设计点）：
-//   · Path-A 发现（reflect-only）：AssemblyLoadContext.Default().Load(path) → Assembly.GetTypes()
-//     → 过滤 GetInterface("Analyzer")。__lctx_load 进 root 的 AssemblyEntry 类型**可枚举**，但函数
-//     **不并入 live module → 不可调**（runtime context.rs:load_into）。仅用它拿类型 FQN 清单。
+//   · Path-A 发现：临时 collectible 上下文只用于枚举，发现结束或报错均请求卸载。
 //   · Path-B 可调用：ModuleLoader.Load(path)（load_module_into_vm flat-merge）→ 函数/类型并入 live VM，
 //     可 Type.GetType + Activator.CreateInstance + 虚调用。仅用它让实例可执行。
 //   · 实例化：用 Path-A 拿到的 FullName 走 Type.GetType（解析到 Path-B 合并后的 live TypeDesc，
@@ -32,23 +30,28 @@ public static class AnalyzerLoader {
         while (i < count) {
             string path = sorted[i];
             ModuleLoader.Load(path);                                   // Path-B（先，供实例可执行）
-            Assembly asm = AssemblyLoadContext.Default().Load(path);   // Path-A（反射投影，仅枚举）
-            Type[] types = asm.GetTypes();
-            int j = 0;
-            while (j < types.Length) {
-                Type projT = types[j];
-                if (projT.GetInterface("Analyzer") != null) {          // GetInterface 比简单名
-                    Type liveT = Type.GetType(projT.FullName);         // 解析到 live 合并后的 TypeDesc
-                    if (liveT != null) {
-                        object o = Activator.CreateInstance(liveT);
-                        Analyzer a = o as Analyzer;
-                        if (a != null) {
-                            found = AnalyzerLoader._push(found, n, a);
-                            n = n + 1;
+            AssemblyLoadContext scan = AssemblyLoadContext.CreateCollectible("Analyzer");
+            try {
+                Assembly asm = scan.Load(path);
+                Type[] types = asm.GetTypes();
+                int j = 0;
+                while (j < types.Length) {
+                    Type projT = types[j];
+                    if (projT.GetInterface("Analyzer") != null) {          // GetInterface 比简单名
+                        Type liveT = Type.GetType(projT.FullName);         // 解析到 live 合并后的 TypeDesc
+                        if (liveT != null) {
+                            object o = Activator.CreateInstance(liveT);
+                            Analyzer a = o as Analyzer;
+                            if (a != null) {
+                                found = AnalyzerLoader._push(found, n, a);
+                                n = n + 1;
+                            }
                         }
                     }
+                    j = j + 1;
                 }
-                j = j + 1;
+            } finally {
+                scan.Unload();
             }
             i = i + 1;
         }

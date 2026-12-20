@@ -49,6 +49,7 @@ mod member_types;
 mod methodof;
 mod methods;
 mod module_load;
+pub(super) mod plugin;
 mod properties;
 mod static_value;
 mod type_object;

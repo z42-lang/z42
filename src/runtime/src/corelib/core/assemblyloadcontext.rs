@@ -251,8 +251,7 @@ pub(crate) fn type_assembly(ctx: &VmContext, this: &Value) -> Result<Value, Buil
 #[path = "assemblyloadcontext_tests.rs"]
 mod assemblyloadcontext_tests;
 
-/// 装载上下文域迁 builtin ABI v2(P1-8 批次 7):除 `__lctx_load`(装载包,保守
-/// `reenters`)外都是纯查询 / 合成(注册表读 + 句柄对象构造),不执行 z42 代码。
+/// Plugin calls park the host and run managed code only in a separate VM.
 #[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
@@ -272,6 +271,30 @@ pub(crate) mod typed {
 
     #[builtin(name = "__lctx_unload")]
     pub(crate) fn unload(ctx: &VmContext, this: &Value) -> Result<(), BuiltinError> { lctx_unload(ctx, this) }
+
+    #[builtin(name = "__lctx_start_plugin")]
+    pub(crate) fn start_plugin(
+        ctx: &VmContext, this: &Value, path: String, class: String,
+    ) -> Result<crate::exec::builtin_abi::Then<()>, BuiltinError> {
+        super::super::reflection::plugin::start(ctx, ctx_handle_of(this)?, path, class)
+    }
+
+    #[builtin(name = "__lctx_invoke_plugin")]
+    pub(crate) fn invoke_plugin(
+        ctx: &VmContext, this: &Value, input: String,
+    ) -> Result<crate::exec::builtin_abi::Blocking<String>, BuiltinError> {
+        super::super::reflection::plugin::call(ctx, ctx_handle_of(this)?, input)
+    }
+
+    #[builtin(name = "__lctx_id")]
+    pub(crate) fn id(this: &Value) -> Result<Value, BuiltinError> {
+        Ok(Value::I64(ctx_handle_of(this)?.0.into()))
+    }
+
+    #[builtin(name = "__lctx_diagnostics")]
+    pub(crate) fn diagnostics(ctx: &VmContext, id: i64) -> String {
+        u32::try_from(id).map_or_else(|_| "Unknown".into(), |id| ctx.loader().context_diagnostics(ContextId(id)))
+    }
 
     #[builtin(name = "__lctx_name")]
     pub(crate) fn name(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> { lctx_name(ctx, this) }
