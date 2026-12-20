@@ -79,11 +79,10 @@ throw-on-switch-expr-no-match 之前的答案是「没人写」—— 循环走�
 
 ### 属性的「源名 ↔ 后备字段名」落差（binder ↔ emitter 对称）
 
-属性在符号表里以**源名** `X` 登记一个 `FieldSymbol`（`MemberCollector` 处理 `PropertyDecl` 时
-`ct.Fields.Put(pd.Name, …)`）——这样类型检查可以像字段一样查它的类型。但**存储不叫 `X`**：
-`MemberCollector` 另外合成一个后备字段 `__prop_X`（`ct.AddOwnField("__prop_" + pd.Name, …)`），
-`get_X` / `set_X` 访问器读写的都是它。计算属性（`X { get {..} }`，`HasGetBody`）**没有存储**，
-getter 是真实函数体。
+属性在符号表中以**源名** `X` 登记一个 `FieldSymbol`，供类型检查查询。`MemberCollector` 与
+`ClassDescBuilder` 共用 `FieldSymbol.BackingNameFor` 确定存储。实例和静态自动属性的私有后备字段
+都叫 `__prop_X`，分别进入实例字段表和静态字段表。`extern` 属性、带 getter 体或 setter 体的属性
+没有后备字段。计算属性的用户标注保存在声明类型上，自动属性的标注保存在后备字段上。
 
 于是有一条**不变量**：凡是属性，发射端要么走访问器（`vcall get_X` / `vcall set_X`），要么落到
 `__prop_X`——**永远不能按源名 `X` 发 `field_get` / `field_set`**，那是一个不存在的字段。
