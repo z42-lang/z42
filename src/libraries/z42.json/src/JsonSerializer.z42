@@ -44,6 +44,7 @@ public static class JsonSerializer {
     }
 
     /// 解析 `json` 并按 `T` 绑定返回。引用目标的 JSON null 保留为 null。
+    ///
     /// 语法错误、int 越界或容器类型不匹配抛 JsonException。
     public static T Deserialize<T>(string json) {
         return (T)JsonBinder.FromJson(typeof(T), JsonValue.Parse(json));
