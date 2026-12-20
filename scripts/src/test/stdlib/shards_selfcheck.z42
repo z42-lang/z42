@@ -6,6 +6,7 @@ using Std.IO;
 using Std.Json;
 
 int _selfcheckShards() {
+    _gateAssert(String.Join(",", _epModesToSweep("both")) == "interp,jit", "both runs each backend exactly once");
     int[] none = _parseShard("");
     _gateAssert(none[0] == 0 && none[1] == 0, "no shard selects all");
     int[] one = _parseShard("1/1");
@@ -29,7 +30,7 @@ int _selfcheckShards() {
         File.WriteAllText(_compilerWsToml(dir), "[workspace]\nmembers = [\"*\"]\n");
         File.WriteAllText(Path.Join(dir, "src/libraries/only-lib/z42.toml"), "[project]\nname = \"only-lib\"\n");
         foreach (var args in new string[]{
-            "test e2e --shard 0/2", "test stdlib --shard 3/2", "bench stdlib --shard nope",
+            "bench stdlib --mode both", "test e2e --shard 0/2", "test stdlib --shard 3/2", "bench stdlib --shard nope",
             "test stdlib unknown-project", "bench stdlib unknown-project",
             "bench --owners only-lib", "bench --plan plan.json --micro-diff",
             "bench stdlib --owners unknown-project", "bench stdlib --owners only-lib,",
