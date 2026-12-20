@@ -1154,3 +1154,72 @@ void test_closed_declaring_type_can_be_rebuilt_after_gc() {
     }
     Assert.True(found);
 }
+
+// Both directories contain the same two package names and type names.
+string _pluginVersion(string dir, string version, string libs) {
+    Directory.Create(dir);
+    CompileInputs dep = _inputs("namespace LocalDep; public static class Version { public static string Get() { return \"" + version + "\"; } }", "lib");
+    dep.Name = "demo.privateversion";
+    CompileArtifacts dependency = PackageCompile.Compile(dep);
+    Assert.Equal(0, dependency.ErrorCount);
+    File.WriteAllBytes(Path.Join(dir, "demo.privateversion.zpkg"), ZpkgWriterZ.WritePacked(dependency.Z, false).ToBytes());
+    CompileInputs entry = _inputs("namespace Isolated; using LocalDep; public class Entry {"
+        + " private static int count; private int n;"
+        + " public Entry() { this.n = 6; }"
+        + " public string Invoke(string arg) { count = count + 1; this.n = this.n + 1;"
+        + " return Version.Get() + count.ToString() + this.n.ToString() + arg; } }", "lib");
+    entry.Name = "demo.isolated";
+    entry.LibsDirs = new string[] { dir, libs };
+    entry.LibsDirsN = 2;
+    entry.DeclaredDeps = new string[] { "demo.privateversion" };
+    entry.DepCount = 1;
+    CompileArtifacts art = PackageCompile.Compile(entry);
+    Assert.Equal(0, art.ErrorCount);
+    string path = Path.Join(dir, "demo.isolated.zpkg");
+    File.WriteAllBytes(path, ZpkgWriterZ.WritePacked(art.Z, false).ToBytes());
+    return path;
+}
+
+long _exercisePluginVersions(string first, string second) {
+    var a = new PluginInstance(first, "Isolated.Entry");
+    long id = a.ContextId;
+    try {
+        var b = new PluginInstance(second, "Isolated.Entry");
+        try {
+            Assert.Equal("a17你好", a.Invoke("你好"));
+            Assert.Equal("b17!", b.Invoke("!"));
+            bool rejected = false;
+            try { a.Reload(second, "Isolated.Missing"); } catch (InvalidOperationException ex) { rejected = true; }
+            Assert.True(rejected);
+            Assert.Equal("a28?", a.Invoke("?"));
+            var next = a.Reload(second, "Isolated.Entry");
+            try {
+                Assert.Equal("b17+", next.Invoke("+"));
+                Assert.True(next.ContextId != id);
+                Assert.Equal("b28-", b.Invoke("-"));
+                GC.ForceCollect();
+                Assert.True(AssemblyLoadContext.GetUnloadDiagnostics(id).Contains("Context=1"));
+                bool closed = false;
+                try { a.Invoke("late"); } catch (InvalidOperationException ex) { closed = true; }
+                Assert.True(closed);
+            } finally { next.Unload(); }
+        } finally { b.Unload(); }
+    } finally { a.Unload(); }
+    return id;
+}
+
+[Test]
+void test_plugin_versions_share_no_dependencies_or_static_fields() {
+    string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
+    string temp = File.CreateTempDir("z42-plugin-versions");
+    try {
+        string first = _pluginVersion(Path.Join(temp, "a"), "a", libs);
+        string second = _pluginVersion(Path.Join(temp, "b"), "b", libs);
+        long id = _exercisePluginVersions(first, second);
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(id));
+        Assert.Null(Type.GetType("Isolated.Entry"));
+    } finally {
+        Directory.Delete(temp, true);
+    }
+}

@@ -31,6 +31,7 @@ fn application_service_preserves_capture_arguments_error_and_outer_sink() {
     fs.mount("/marker", b"caller-vfs".to_vec());
     let vfs: Arc<dyn Vfs> = fs;
     let services = Services {
+        with_plugin: |_, _, _, _| unreachable!(),
         run_isolated: run,
         report_on_exit: |_| {},
         interp_available: |_| false,

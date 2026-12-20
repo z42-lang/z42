@@ -658,3 +658,23 @@ fn diagnostics_only_observe_retaining_edges_from_the_last_sweep() {
     heap.collect_full();
     assert_eq!(report(), "Reclaimed");
 }
+
+#[test]
+fn plugin_endpoint_lives_through_unload_and_in_flight_calls() {
+    use std::sync::mpsc::{channel, TryRecvError};
+    let mut registry = ContextRegistry::new();
+    let id = registry.create_collectible("worker");
+    let (tx, rx) = channel();
+    assert!(!registry.attach_plugin(ContextId::ROOT, tx.clone()));
+    assert!(registry.attach_plugin(id, tx.clone()));
+    assert!(!registry.attach_plugin(id, tx));
+    assert_eq!(registry.reclaim(&registry.liveness_snapshot(), &HashSet::new()).0, 0);
+    let accepted = registry.plugin(id).unwrap();
+    registry.unload(id);
+    assert!(registry.plugin(id).is_none());
+    assert_eq!(registry.reclaim(&registry.liveness_snapshot(), &HashSet::from([id])).0, 0);
+    assert_eq!(registry.reclaim(&registry.liveness_snapshot(), &HashSet::new()).0, 1);
+    assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
+    drop(accepted);
+    assert!(matches!(rx.try_recv(), Err(TryRecvError::Disconnected)));
+}
