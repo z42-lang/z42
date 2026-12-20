@@ -32,3 +32,13 @@ void bench_bitset_liveness_64(Bencher b) { measureLiveness(b, 64); }
 
 [Benchmark]
 void bench_bitset_liveness_4096(Bencher b) { measureLiveness(b, 4096); }
+
+[Benchmark]
+void bench_bitset_fill_clear_count(Bencher b) {
+    var set = new BitSet(4097);
+    b.iter(() => {
+        set.SetAll(true);
+        for (int i = 0; i < 4097; i += 3) { set[i] = false; }
+        GC.KeepAlive(set.Count());
+    });
+}
