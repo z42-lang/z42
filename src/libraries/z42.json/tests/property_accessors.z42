@@ -42,3 +42,33 @@ void test_serde_uses_only_public_instance_accessors() {
     }
     Assert.Equal(2, ordinary);
 }
+
+public class ComputedAttributeBase {
+    private string _label = "first";
+    [JsonIgnore] public int Hidden {
+        get { throw new InvalidOperationException("ignored getter must not run"); }
+    }
+    [JsonProperty("label")] public string Label {
+        get { return this._label; }
+        set { this._label = value; }
+    }
+}
+
+public class ComputedAttributeChild : ComputedAttributeBase {
+    [JsonProperty("id")] public int Id { get; set; }
+}
+
+[Test]
+void test_serde_respects_inherited_computed_property_attributes() {
+    ComputedAttributeChild item = new ComputedAttributeChild();
+    item.Id = 42;
+    JsonValue encoded = JsonValue.Parse(JsonSerializer.Serialize(item));
+    Assert.False(encoded.ContainsKey("Hidden"));
+    Assert.False(encoded.ContainsKey("Label"));
+    Assert.Equal("first", encoded.Get("label").AsString());
+    Assert.Equal(42L, encoded.Get("id").AsLong());
+    ComputedAttributeChild decoded = JsonSerializer.Deserialize<ComputedAttributeChild>(
+        "{\"label\":\"second\",\"id\":8}");
+    Assert.Equal("second", decoded.Label);
+    Assert.Equal(8, decoded.Id);
+}

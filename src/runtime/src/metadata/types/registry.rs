@@ -1,9 +1,27 @@
 use rustc_hash::FxHashMap;
 use crate::zpkg::index::NameIndex;
+use crate::zpkg::ir::AttributeRef;
 use std::sync::Arc;
 use crate::object::{FieldSlot, TypeDesc};
 use crate::metadata::Module;
 use crate::metadata::ids::type_table::TypeTable;
+
+// Computed properties have no storage slot. Index their metadata under the same
+// reflection key as an auto-property, without adding a field to the object.
+fn computed_property_attributes(
+    attrs: &[AttributeRef],
+) -> impl Iterator<Item = (Box<str>, Box<[AttributeRef]>)> + '_ {
+    let mut properties: FxHashMap<&str, Vec<AttributeRef>> = FxHashMap::default();
+    for attr in attrs {
+        let Some(entry) = attr.type_name.strip_prefix("$Property:") else { continue };
+        let Some((name, ty)) = entry.split_once(':') else { continue };
+        properties.entry(name).or_default().push(AttributeRef {
+            type_name: ty.to_owned(),
+            factory_func: attr.factory_func.clone(),
+        });
+    }
+    properties.into_iter().map(|(name, refs)| (format!("__prop_{name}").into(), refs.into()))
+}
 
 // ── TypeDesc registry ─────────────────────────────────────────────────────────
 
@@ -189,11 +207,12 @@ fn build_registry(module: &mut Module, regions: &super::embedded_unions::Regions
         next_type_id += 1;
         // add-field-attribute-reflection: index per-field attr refs (instance +
         // static fields with attributes) by field name for reflection.
-        let field_attributes: Box<[(Box<str>, Box<[crate::zpkg::ir::AttributeRef]>)]> =
+        let field_attributes: Box<[(Box<str>, Box<[AttributeRef]>)]> =
             desc.fields.iter()
                 .chain(desc.static_fields.iter())
                 .filter(|f| !f.attributes.is_empty())
                 .map(|f| (f.name.as_str().into(), f.attributes.clone()))
+                .chain(computed_property_attributes(&desc.attributes))
                 .collect();
         let cold_inner = crate::object::TypeDescCold {
             // unify-static-init-into-cctor（7.3）：初始为 0（未知）；慢路确认 Done 后置 1。

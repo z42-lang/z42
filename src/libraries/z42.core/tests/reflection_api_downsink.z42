@@ -23,6 +23,7 @@ class TaggedProps {
     public int Size { get; set; }                        // read-write，无 attr
     [PropTag("multi")][Note(7)] public bool Flag { get; set; }  // 多 attr
     public int Doubled { get { return this.Size * 2; } } // 计算属性，无 backing field
+    [PropTag("computed")][Note(3)] public int Tripled { get { return this.Size * 3; } }
 }
 
 // ── Std.Array 反射式 API ─────────────────────────────────────────────────────
@@ -86,7 +87,7 @@ void test_property_getcustomattributes_computed_empty() {
     Type t = typeof(TaggedProps);
     foreach (var p in t.GetProperties()) {
         if (p.Name == "Doubled") {
-            // 计算属性无 backing field → 无 attribute（返回空数组，不抛）。
+            // 未标注的计算属性返回空数组。
             Assert.Equal(0, p.GetAttributes().Length);
         }
     }
@@ -105,4 +106,22 @@ void test_property_getcustomattributes_returns_all() {
             Assert.Equal(7, nt.N);
         }
     }
+}
+
+[Test]
+void test_computed_property_preserves_attributes_on_property_only() {
+    Type t = typeof(TaggedProps);
+    Assert.Equal(0, t.GetAttributes().Length);
+    bool found = false;
+    foreach (var p in t.GetProperties()) {
+        if (p.Name == "Tripled") {
+            found = true;
+            Assert.Equal(2, p.GetAttributes().Length);
+            PropTagAttribute tag = (PropTagAttribute)p.GetAttribute(typeof(PropTagAttribute));
+            NoteAttribute note = (NoteAttribute)p.GetAttribute(typeof(NoteAttribute));
+            Assert.Equal("computed", tag.Note);
+            Assert.Equal(3, note.N);
+        }
+    }
+    Assert.True(found);
 }

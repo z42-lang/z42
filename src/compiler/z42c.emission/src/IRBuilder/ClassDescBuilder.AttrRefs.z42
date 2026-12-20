@@ -168,6 +168,16 @@ public sealed partial class ClassDescBuilder {
         return ClassDescBuilder._appendAttrRef(refs, IrIfaceVariance.Sentinel, directions);
     }
 
+    // TYPE 没有独立的属性记录。只转存用户标注，字段布局等内部标记不属于属性。
+    private static IrAttrRef[] _computedPropertyAttrs(IrAttrRef[] refs, string name, IrAttrRef[] attrs) {
+        foreach (IrAttrRef attr in attrs) {
+            if (attr.TypeName.StartsWith("$")) { continue; }
+            if (refs == null) { refs = new IrAttrRef[0]; }
+            refs = ClassDescBuilder._appendAttrRef(refs, "$Property:" + name + ":" + attr.TypeName, attr.FactoryFunc);
+        }
+        return refs;
+    }
+
     private static IrAttrRef[] _appendAttrRef(IrAttrRef[] refs, string typeName, string payload) {
         IrAttrRef[] out2 = new IrAttrRef[refs.Length + 1];
         int i = 0; while (i < refs.Length) { out2[i] = refs[i]; i = i + 1; }

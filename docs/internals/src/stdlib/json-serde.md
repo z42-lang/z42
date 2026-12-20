@@ -102,23 +102,19 @@ ctors = t.GetConstructors()
 
 多余的 JSON 键被忽略；`Dictionary` 的键类型非 `string` → `JsonException`。
 
-## 4. attribute 的格式载体：复用 `field_attributes`
+## 4. 属性标注的存储与反射
 
-属性在 zbc 的 TYPE 段里**没有独立实体**可挂 attribute（它脱糖成「背后字段 + `get_` / `set_` 方法」）。
-serde 需要读属性上的 `[JsonProperty]` / `[JsonIgnore]`，实现方式是**把属性的 attr 挂到合成的背后字段
-`__prop_X` 的 `.Attrs` 上**，复用早已存在的 `field_attributes` 格式——**零格式 bump**，因此不触发两代
-自举那套复杂度。
+`AttributeSynth` 为属性上的每项用户标注生成工厂。`ClassDescBuilder` 按属性的存储方式发射元数据。
 
-三处配合：
+- 自动属性的标注保存在后备字段 `__prop_X` 的 `Attrs` 上。
+- 带 getter 或 setter 方法体的计算属性没有后备字段。声明类型在 TYPE 段使用
+  `$Property:<属性名>:<标注类型名>` 记录归属，`FactoryFunc` 保留原工厂引用。
+  此内部记录不出现在类型的用户标注列表中，也不改变实例布局。
 
-1. **AttributeSynth**（`_processMembers`）补 `PropertyDecl` 分支（key 形如 `prop$<Class>$<Name>`）。
-   缺了这一步，属性上的 attr 会因 `FactoryFunc == ""` 被 `_attrRefsFromList` 静默跳过。
-2. **ClassDescBuilder** 合成 `__prop_X` 时把该属性的 attr-refs 写进 `ibf.Attrs`。
-3. **运行期**从属性的 handle 解析声明类型和属性名，再查询该类型的
-   `field_attributes["__prop_<Name>"]`。
-
-**这条路子的固有限制：计算属性（有 getter 方法体、无背后字段）无处挂 attr。** 于是
-`[JsonIgnore]` / `[JsonProperty]` 加在计算属性上会被**静默忽略**，见 §6。
+VM 注册类型时将两者按声明类型和 `__prop_<Name>` 索引。
+`PropertyInfo.GetAttributes()` 与 `GetAttribute(Type)` 因而可以读取继承属性上的标注。
+JSON 成员收集阶段就排除 `[JsonIgnore]`，即使 getter 有副作用也不会调用它。
+`[JsonProperty]` 同时用于读取和写入。
 
 ## 5. 反射底座
 
@@ -156,7 +152,6 @@ serde 用到的反射能力分两批：
 | 缺口 | 实测行为 |
 |---|---|
 | `char` 成员 | 序列化成 `{}`——`_toJson` 没有 `Std.Char` 分支，落到 `_objectToJson`，而 `Std.Char` 的 `GetFields()` / `GetProperties()` 都是 0 长 |
-| 计算属性上的 `[JsonIgnore]` / `[JsonProperty]` | 完全不生效——`[JsonIgnore]` 的成员照样序列化，`[JsonProperty("ren")]` 照样用原名（§4 的载体限制） |
 | 必填 ctor 参数缺键 | 传 `null` 进去（§3） |
 | `float` 成员反序列化 | 静默变 `0`（下表） |
 | `enum` 成员反序列化 | 造出空对象，**下一次读它**才炸（下表） |
@@ -166,13 +161,7 @@ serde 用到的反射能力分两批：
 ```z42
 public enum Color { Red, Green }
 public class G { public double D; public float F; public char C; public Color Col; public int? N; }
-public class C2 {
-    public int X;
-    [JsonIgnore] public int Computed { get { return this.X + 1; } }
-    [JsonProperty("ren")] public int Renamed { get { return this.X + 2; } }
-}
 // G{D=1.5,F=2.5f,C='q',Col=Green,N=7} → {"D":1.5,"F":2.5,"C":{},"Col":1,"N":7}
-// C2{X=10}                            → {"X":10,"Computed":11,"Renamed":12}
 ```
 
 同一次探针也澄清了两条被记成 Deferred、序列化方向实际能用的——都是**装箱后运行期类型恰好落进已有分支**：
