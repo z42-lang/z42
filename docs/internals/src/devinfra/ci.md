@@ -22,11 +22,13 @@ flowchart TD
   WP --> PUB
   C --> TH["test-host ×4 OS"]
   C --> ARC["check-archives ×4 OS<br/>（仅归档契约）"]
-  TB --> TA["compile-test-assets<br/>（golden .zbc → current-sdk）"]
+  TB -->|非 PR| TA["compile-test-assets"]
+  TB -->|PR| SDK["current-sdk + goldens"]
+  TA --> SDK
   TB --> PKG["package-host / package-{ios,android}"]
   PKG --> T2["test-{ios,android}"]
-  TA --> CONS["test-consume"]
-  TA --> JIT["test-vm-jit ×3 OS"]
+  SDK --> CONS["test-consume"]
+  SDK --> JIT["test-vm-jit ×3 OS"]
   TB --> SL["test-stdlib-{both,jit,interp}"]
   TB --> CHK["compiler-checks"]
   TH --> PUB["publish-nightly<br/>（push to main）"]
@@ -34,12 +36,12 @@ flowchart TD
 ```
 
 核心思想：**平台无关的东西编一次、下游消费**。`compile-toolchain` 把当前源编成一套
-`{z42c, stdlib, xtask}` zpkg 上传成 `toolchain-ubuntu-latest` artifact；`compile-test-assets` 再消费它
-regen 一次 golden `.zbc`、连同 `.z42` 布局打成 `current-sdk-ubuntu-latest`。下游测试 job 下载这些产物
+`{z42c, stdlib, xtask}` zpkg 上传成 `toolchain-ubuntu-latest` artifact。选中 `test_assets` 时，`assemble-current-sdk` action
+编译一次 golden `.zbc`、连同 `.z42` 布局打成 `current-sdk-ubuntu-latest`。下游测试 job 下载这些产物
 直接运行。`goldens.tar` 同时保存 `artifacts/build/tests/` 下的语言 golden 和各库 `release/tests/` 下的 golden，
 路径相对 `artifacts/build/`。Interp 消费验证和 JIT 分片解包回同一镜像，使用 `--no-rebuild` 运行。
 
-这两个 job **只有 linux 一条腿**：产物全是 zpkg，与宿主无关，macOS / Windows 的消费方
+工具链和测试资产**只在 Linux x64 构建**：产物全是 zpkg，与宿主无关，macOS / Windows 的消费方
 取的是同一份（只有 z42vm 按宿主 cargo 现编）。
 
 `xtask-bootstrap-artifact` 按消费方选择 VM 准备方式与 Rust 工具链安装。默认 `vm: build` 在本机编 release VM 和原生库。
@@ -52,8 +54,9 @@ iOS 模拟器测试通过 `vm: prebuilt-macos-arm64` 复用同一轮 `package-io
 `test-vm-jit` 使用 `vm: deferred` 准备 Rust 和 debug 依赖缓存，由 `xtask test e2e` 构建 debug VM 和压缩库，
 保留 debug 断言及溢出检查，并跳过 release 链接。全量 JIT golden 单 job 即可在 ~2 分钟内完成。
 
-`compile-test-assets` **故意从 `compile-toolchain` 里拆出来**：golden regen 很慢，留在里面会卡住
-`package-*` → `publish-nightly` 这条关键路径，而打包根本不消费测试资产。
+`test_assets` 只选择一个生产方。PR 在 `compile-toolchain` 内复用构建树生成 SDK 和 golden，
+省去一次排队及工具链下载。打包等下游会多等这段组装时间。非 PR 保留独立的 `compile-test-assets`，
+让 nightly 打包和发布不依赖测试资产。两条路径的消费方都要求实际生产方成功，并继续跨 job 下载验证。
 
 WASM 打包是唯一需要 Binaryen 的步骤。CI 和发版共用 `setup-wasm-opt`，在打包机上恢复缓存，
 由 `xtask setup wasm-opt` 校验版本与修订、必要时从固定修订构建并注册 PATH。
@@ -283,8 +286,8 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 | `check-archives(<plat>)` | `archive-checks` | `archive_checks && !host_package` | linux-x64 / linux-arm64 / macos-arm64 / windows-x64 |
 | `test-host(<plat>)` | `build-and-test` | `host_checks` | linux-x64 / linux-arm64 / macos-arm64 / windows-x64 |
 | `compile-toolchain(linux-x64)` | `toolchain-bootstrap` | `toolchain_build` | — |
-| `compile-test-assets(linux-x64)` | `assemble-current-sdk` | `test_assets` | — |
-| `test-consume(linux-x64)` | `consume-current-sdk` | 随 `compile-test-assets` | — |
+| `compile-test-assets(linux-x64)` | `assemble-current-sdk` | 非 PR 且 `test_assets` | — |
+| `test-consume(linux-x64)` | `consume-current-sdk` | `test_assets` 且 SDK 生产成功 | — |
 | `test-vm-jit(<plat>)` | `vm-jit-consistency` | `vm ‖ compiler` | linux-x64 / linux-arm64 / windows-x64 |
 | `test-stdlib-<mode>(<plat>)` | `stdlib-consistency` | `stdlib` | PR 的 Linux x64 分片同时运行 interp 和 JIT，单工程不分片；每日另跑 ARM64 JIT；多平台 interp 由规划器生成 |
 | `compiler-checks(linux-x64)` | `compiler-checks` | `compiler_checks` | — |
