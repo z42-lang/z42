@@ -108,7 +108,10 @@
 ```
 
 - `d[key]` 既能读也能写；键不存在时写入就是新增。
-- 取之前拿不准就先 `ContainsKey`。
+- 只想知道键在不在，用 `d.ContainsKey(key)`。还要取值时，先声明一个值类型与字典匹配的变量
+  `value`，再调用 `d.TryGetValue(key, ref value)`，只需查找一次。
+  即使存的是 `0`、`false` 或 `null`，命中也会返回 `true`。缺键时返回 `false`，并把
+  `value` 重置为该类型的默认值。
 
 空的 `{}` 到底是 `List` 还是 `Dictionary`，由左边的类型决定——所以空字面量必须写明类型。
 

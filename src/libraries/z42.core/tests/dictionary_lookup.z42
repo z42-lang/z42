@@ -1,11 +1,40 @@
 // add-list-dict-lookup-family (2026-09-02): dogfood coverage for the C#-parity
 // Dictionary<TKey,TValue> lookup additions — TryAdd / GetValueOrDefault(key) /
-// GetValueOrDefault(key, default). (TryGetValue deferred: it relies on `out`,
-// which the ref-borrow out→tuple migration will rework.)
+// GetValueOrDefault(key, default) / TryGetValue(key, ref value).
 namespace Z42CoreDictLookupTests;
 
 using Std.Collections;
 using Std.Harness;
+
+[Test]
+void test_trygetvalue_distinguishes_zero_and_missing() {
+    var d = new Dictionary<string, int>();
+    d["zero"] = 0;
+    int value = 42;
+    Assert.True(d.TryGetValue("zero", ref value));
+    Assert.Equal(0, value);
+    value = 42;
+    Assert.False(d.TryGetValue("missing", ref value));
+    Assert.Equal(0, value);
+    Assert.Equal(1, d.Count);
+}
+
+[Test]
+void test_trygetvalue_stored_false_and_null() {
+    var flags = new Dictionary<int, bool>();
+    flags[7] = false;
+    bool flag = true;
+    Assert.True(flags.TryGetValue(7, ref flag));
+    Assert.False(flag);
+    var names = new Dictionary<int, string>();
+    names[1] = null;
+    string name = "old";
+    Assert.True(names.TryGetValue(1, ref name));
+    Assert.True(name == null);
+    name = "old";
+    Assert.False(names.TryGetValue(2, ref name));
+    Assert.True(name == null);
+}
 
 [Test]
 void test_tryadd_inserts_when_absent() {

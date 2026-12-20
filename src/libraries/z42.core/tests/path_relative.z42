@@ -1,0 +1,46 @@
+namespace Z42CorePathRelativeTests;
+
+using Std.IO;
+using Std.Harness;
+
+[Test]
+void test_relative_path_same_child_parent_and_sibling() {
+    Assert.Equal(".", Path.GetRelativePath("/a/b/", "/a/./b"));
+    Assert.Equal("a/b", Path.GetRelativePath("/", "/a//b/"));
+    Assert.Equal("../..", Path.GetRelativePath("/a/b", "/"));
+    Assert.Equal("../文件", Path.GetRelativePath("/项目/src", "/项目/tmp/../文件"));
+    Assert.Equal("../Ab", Path.GetRelativePath("/ab", "/Ab"));
+    Assert.Equal("../abc", Path.GetRelativePath("/a", "/abc"));
+}
+
+[Test]
+void test_relative_path_without_absolute_root() {
+    Assert.Equal(".", Path.GetRelativePath("", "."));
+    Assert.Equal("file", Path.GetRelativePath(".", "file"));
+    Assert.Equal("..", Path.GetRelativePath("dir", "."));
+    Assert.Equal("../out", Path.GetRelativePath("../src", "../out"));
+    Assert.Equal("out", Path.GetRelativePath("../src", "tmp/../out"));
+    Assert.Equal("/out", Path.GetRelativePath("src", "/tmp/../out"));
+    Assert.Equal("out", Path.GetRelativePath("/src", "./out"));
+}
+
+[Test]
+void test_relative_path_drive_and_separators() {
+    Assert.Equal("../bin/a", Path.GetRelativePath("C:\\repo/src", "c:/repo\\bin/a"));
+    Assert.Equal("src", Path.GetRelativePath("C:/", "c:\\src"));
+    Assert.Equal("D:/out", Path.GetRelativePath("C:\\src", "D:\\tmp\\..\\out"));
+    Assert.Equal("C:out", Path.GetRelativePath("C:/src", "C:out"));
+    Assert.Equal("/out", Path.GetRelativePath("C:/src", "/out"));
+}
+
+[Test]
+void test_relative_path_unc_share_is_a_root() {
+    string dir = "\\\\host\\share\\src";
+    Assert.Equal("../bin", Path.GetRelativePath(dir, "//HOST/Share/tmp/../../bin"));
+    Assert.Equal("..", Path.GetRelativePath(dir, "//host/share"));
+    Assert.Equal(".", Path.GetRelativePath("//host/share/", "//host/share/../."));
+    Assert.Equal("//host/other/out", Path.GetRelativePath(dir, "//host/other/../out"));
+    Assert.Equal("//peer/share/out", Path.GetRelativePath(dir, "\\\\peer\\share\\out"));
+    Assert.Equal("//host/share", Path.GetRelativePath("/host/share", "//host/share"));
+    Assert.Equal("/host/share", Path.Normalize("//host/share"));
+}

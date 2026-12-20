@@ -79,6 +79,13 @@
 > **流**（`new FileStream(path)` 那一套，在 `z42.io` 包里）。本手册不展开，用法见语言参考的
 > [流](https://z42-lang.github.io/z42/reference/stdlib/io.html)。
 
+读取固定长度的记录时，可以重复使用同一块缓冲区。调用
+`stream.ReadExactly(buffer, offset, count)` 会从 `offset` 起填满 `count` 个字节。
+提前到达流末尾会抛出 `EndOfStreamException`，已读的字节仍留在缓冲区里。
+
+如果需要读到末尾，又想限制返回的数据量，可以用 `stream.ReadAllBytes(1048576)`。
+这个例子最多返回 1 MiB。为判断是否超限，流可能再消耗一个字节，超限时抛出 `IOException`。
+
 ## 拼路径：`Path`
 
 不要用 `+` 拼路径，用 `Path.Join`：
@@ -111,6 +118,10 @@
 ```
 
 它**不碰磁盘**——不解析符号链接，也不要求路径存在。
+
+想从一个目录走到另一个位置，可以用 `Path.GetRelativePath("/repo/src", "/repo/out/app")`，
+结果是 `../out/app`。两边相同返回 `.`。跨盘符或跨 UNC 共享时，方法会保留目标路径的根，
+例如 `Path.GetRelativePath("C:/repo", "D:/out")` 返回 `D:/out`。
 
 ### 拆开一个路径
 
