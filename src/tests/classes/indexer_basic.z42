@@ -13,7 +13,7 @@ class MyList<T> {
 
     int Count() { return this.count; }
 
-    void Add(T item) {
+    public void Add(T item) {
         if (this.count == this.capacity) this.Grow();
         this.items[this.count] = item;
         this.count = this.count + 1;

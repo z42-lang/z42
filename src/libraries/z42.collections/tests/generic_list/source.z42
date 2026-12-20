@@ -13,23 +13,23 @@ class MyList<T> {
         this.count = 0;
     }
 
-    int Count() { return this.count; }
+    public int Count() { return this.count; }
 
-    void Add(T item) {
+    public void Add(T item) {
         if (this.count == this.capacity) this.Grow();
         this.items[this.count] = item;
         this.count = this.count + 1;
     }
 
-    T Get(int index) {
+    public T Get(int index) {
         return this.items[index];
     }
 
-    void Set(int index, T value) {
+    public void Set(int index, T value) {
         this.items[index] = value;
     }
 
-    void RemoveAt(int index) {
+    public void RemoveAt(int index) {
         int i = index;
         while (i < this.count - 1) {
             this.items[i] = this.items[i + 1];

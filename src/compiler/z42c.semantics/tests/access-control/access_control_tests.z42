@@ -59,6 +59,12 @@ void test_private_generic_receiver_checks_selected_overload() {
 }
 
 [Test]
+void test_generic_receiver_omitted_visibility_is_private() {
+    string src = "class Box<T> { int Get() { return 1; } } int read(Box<int> b) { return b.Get(); }";
+    Assert.Equal("E0404", SemanticDump.FirstErrorCode(src));
+}
+
+[Test]
 void test_private_generic_receiver_same_class_ok() {
     string src = "class Box<T> { private int f() { return 1; } int read(Box<int> other) { return other.f(); } }";
     Assert.Equal(0, SemanticDump.ErrorCount(src));
