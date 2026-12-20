@@ -1,0 +1,2 @@
+namespace D;
+int Middle() { return Step(); }

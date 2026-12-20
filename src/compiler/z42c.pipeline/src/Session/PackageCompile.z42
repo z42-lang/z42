@@ -110,6 +110,7 @@ public sealed class CachedNsMeta {
 // 用包装类而非 `string[][]` —— **z42 不原生支持锯齿数组**（`z42.cli/ArgParser.z42` 里
 // `_MutexGroup` 是同一个办法、同一个理由）。
 public sealed class CuDiagSnapshot {
+    internal string ContextKey = "";
     public string[] Msgs; public int Count;
     public CuDiagSnapshot(string[] msgs, int count) {
         this.Msgs = msgs; this.Count = count;
@@ -123,7 +124,7 @@ public sealed class CompileInputs {
     public string SourceRoot;
     public CompilationUnit[] Cus;          // 已 parse 的当前源码 AST（缓存复用只跳过 typecheck/codegen）
     public IrModule[] CachedMods;          // 增量 cached IrModule（null = 全量）
-    internal IncrFilePlan HostPlan;
+    public IncrFilePlan FilePlan;
     public CachedNsMeta[] CachedMetas;     // 平行 cached UsedDepNs 回填（null / 逐项 null 允许）
     // manifest 派生标量（composed ProjectManifest → 这些；核心不认 toml，解耦 manifest 模型）
     public string Name; public string Version; public string Kind;   // "exe" / "lib"
@@ -275,9 +276,7 @@ public static class PackageCompile {
         if (report != null) { report.FrontLineNs = report.Lap(); }
         CompilationUnit[] cus = fl.Cus;
         string[] files = fl.Files;
-        string[] texts = fl.Texts;
         int srcCount = fl.Count;
-        IrModule[] cachedMods = BuildSessionIncremental.SelectCached(inp, fl);
         DiagnosticBag genDiags = fl.Diags;
 
         // ── ⑤ 包级编译（全文件先 parse 合并收集符号，再逐文件产物；cached 跳过 typecheck/codegen）──
@@ -286,11 +285,14 @@ public static class PackageCompile {
         if (optSet < 0) { optSet = Opt.ProfileDefault(inp.IsRelease); }
         // 前置线（③ generator 护栏 E0448 / ④ analyzer）已有 error ⇒ 主编译线照常收集 + 类型检查（诊断一次报全），
         // 但跳过代码生成与优化：这次编译不会产出，白做的那段恰是最贵的。
-        CompiledModuleZ[] cms = IrDump.BuildPackageCusGated(texts, files, srcCount, cus,
-                                                            depIndex, imported, inp.IsRelease, cachedMods, optSet,
-                                                            fl.HasErrors(), PackageCompile._debugSources(inp, files, cus, srcCount));
+        var compilation = new PackageCompilation(cus, files, srcCount, imported);
+        string contextKey = PackageReuse.ContextKey(inp, fl);
+        IrModule[] cachedMods = PackageReuse.SelectCached(inp, fl, contextKey);
+        CompiledModuleZ[] cms = compilation.Emit(depIndex, inp.IsRelease, cachedMods, optSet,
+            fl.HasErrors(), PackageCompile._debugSources(inp, files, cus, srcCount));
         if (report != null) { report.PackageNs = report.Lap(); }
         CuDiagSnapshot[] snap = PackageCompile._restoreAndSnapshot(inp, cms, cachedMods, srcCount);
+        for (int i = 0; i < srcCount; i++) { snap[i].ContextKey = contextKey; }
 
         // 文件级 using 强制（E0436）依赖回填后的 UsedDepNs 和 UsedNs。
         IrDump.EnforceFileScopeAll(cus, files, cms, srcCount);

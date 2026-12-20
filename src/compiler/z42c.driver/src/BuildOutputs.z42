@@ -70,8 +70,7 @@ int _writeExeTarget(ExeTarget ex, string entry, CompileArtifacts art, string dis
     // indexed dist 的循环上界必须用 union 模块数（art.ModCount，含 generator 产出的 CU），
     // 不能用 srcs.Length——否则带 generator 的工程崩在 WriteIndexedMain 的越界上（IndexedDist.z42 头注）。
     if (!isPacked) {
-        int ircX = _writeIndexedDist(distDir, effCacheDir, projectDir, srcs, z, art.Mods, art.ModCount, prep);
-        if (ircX != 0) { return ircX; }
+        _writeIndexedDist(distDir, effCacheDir, projectDir, srcs, z, art.Mods, art.ModCount, prep);
     } else {
         ZpkgWriteResult wresX = PackageOutput.WritePackedWithSidecar(z, isRelease);
         string outX = Path.Join(distDir, ex.Name + ".zpkg");
@@ -89,16 +88,16 @@ int _writeExeTarget(ExeTarget ex, string entry, CompileArtifacts art, string dis
 // + FILE 目录主文件。cache 目录供 cached 文件字节原样复制（增量未启时不消费）。
 // packed：strip-symbols —— 主 zpkg（MODS dbug_len=0 + BLID）+ .zsym sidecar（split-debug）。
 int _writeSingleOutput(ProjectManifest pm, CompileArtifacts art, string distDir, bool isPacked, bool isRelease,
-                       string effCacheDir, string projectDir, string[] srcs, IncrPrep prep, CleanLineLint cleanLint) {
+                       string effCacheDir, string projectDir, string[] srcs, IncrPrep prep, PackageReplay replay) {
     string outPath = Path.Join(distDir, pm.Project.Name + ".zpkg");
     // 循环上界同 _writeExeTarget：indexed dist 必须用 union 模块数（art.ModCount），不能 srcs.Length。
     if (!isPacked) {
-        int irc = _writeIndexedDist(distDir, effCacheDir, projectDir, srcs, art.Z, art.Mods, art.ModCount, prep);
-        if (irc != 0) { return irc; }
+        byte[] main = _writeIndexedDist(distDir, effCacheDir, projectDir, srcs, art.Z, art.Mods, art.ModCount, prep);
+        if (replay != null) { replay.Save(art, main, null); }
     } else {
         ZpkgWriteResult wres = PackageOutput.WritePackedWithSidecar(art.Z, isRelease);
         string symPath = BuildSession.WriteZpkgDist(outPath, wres);
-        if (cleanLint != null) { cleanLint.Save(art, wres); }
+        if (replay != null) { replay.Save(art, wres.Main, wres.HasSidecar ? wres.Sidecar : null); }
         BuildLog.Progress("wrote -> " + BuildLayout.Display(outPath));
         if (symPath.Length > 0) {
             BuildLog.Progress("wrote -> " + BuildLayout.Display(symPath));

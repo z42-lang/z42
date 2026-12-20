@@ -1,0 +1,13 @@
+[project]
+name    = "warn.cache"
+version = "0.1.0"
+kind    = "lib"
+
+[sources]
+include = ["*.z42"]
+
+[plugins]
+"z42.harness.lint" = false
+
+[lints]
+"W0607" = "none"

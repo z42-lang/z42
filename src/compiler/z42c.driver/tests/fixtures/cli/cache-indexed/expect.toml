@@ -1,0 +1,31 @@
+desc = "An indexed package needs every external module even on an all-cached build."
+
+[[step]]
+args = ["build", "warn.cache.z42.toml"]
+exit = 0
+
+[[step]]
+tool = "copy"
+from = "artifacts/debug/dist/a.zbc"
+to = "original-a.zbc"
+
+[[step]]
+tool = "copy"
+from = "artifacts/debug/dist/b.zbc"
+to = "original-b.zbc"
+
+[[step]]
+args = ["build", "warn.cache.z42.toml"]
+exit = 0
+stdout_contains = ["preserved"]
+
+[[step]]
+tool = "remove"
+paths = ["artifacts/debug/dist/a.zbc"]
+
+[[step]]
+args = ["build", "warn.cache.z42.toml"]
+exit = 0
+stderr_contains = ["cached: 2/2"]
+stdout_not_contains = ["preserved"]
+same_bytes = [["original-a.zbc", "artifacts/debug/dist/a.zbc"], ["original-b.zbc", "artifacts/debug/dist/b.zbc"]]

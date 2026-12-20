@@ -1,0 +1,45 @@
+desc = "Full hits replay CU warnings and check package diagnostics under the current lint policy."
+
+[[step]]
+args = ["build", "warn.cache.z42.toml"]
+exit = 0
+stderr_contains = ["W0607", "W0700"]
+
+[[step]]
+args = ["build", "warn.cache.z42.toml"]
+exit = 0
+stderr_contains = ["cached: 2/2", "W0607", "W0700"]
+
+[[step]]
+tool = "copy"
+from = "variants/off.toml"
+to = "warn.cache.z42.toml"
+
+[[step]]
+args = ["build", "warn.cache.z42.toml"]
+exit = 0
+stderr_not_contains = ["W0607"]
+stderr_contains = ["W0700"]
+
+[[step]]
+args = ["build", "warn.cache.z42.toml"]
+exit = 0
+stdout_contains = ["preserved"]
+stderr_not_contains = ["W0607"]
+stderr_contains = ["W0700"]
+
+[[step]]
+tool = "copy"
+from = "variants/strict.toml"
+to = "warn.cache.z42.toml"
+
+[[step]]
+args = ["build", "warn.cache.z42.toml"]
+exit = 1
+stderr_contains = ["W0607"]
+stdout_not_contains = ["preserved"]
+
+[[step]]
+args = ["build", "warn.cache.z42.toml", "--no-incremental"]
+exit = 1
+stderr_contains = ["W0607"]

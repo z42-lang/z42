@@ -1,0 +1,2 @@
+namespace D;
+[NoSuspend] int Bad() { return Middle(); }
