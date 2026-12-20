@@ -27,7 +27,7 @@ flowchart TD
   PKG --> T2["test-{ios,android}"]
   TA --> CONS["test-consume"]
   TA --> JIT["test-vm-jit ×3 OS"]
-  TB --> SL["test-stdlib-{jit,interp}"]
+  TB --> SL["test-stdlib-{both,jit,interp}"]
   TB --> CHK["compiler-checks"]
   TH --> PUB["publish-nightly<br/>（push to main）"]
   PKG --> PUB
@@ -286,7 +286,7 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 | `compile-test-assets(linux-x64)` | `assemble-current-sdk` | `test_assets` | — |
 | `test-consume(linux-x64)` | `consume-current-sdk` | 随 `compile-test-assets` | — |
 | `test-vm-jit(<plat>)` | `vm-jit-consistency` | `vm ‖ compiler` | linux-x64 / linux-arm64 / windows-x64 |
-| `test-stdlib-<mode>(<plat>)` | `stdlib-consistency` | `stdlib` | Linux JIT 默认两片，PR 仅选中一个测试工程时不分片；每日另跑 ARM64 JIT；多平台 interp 由规划器生成 |
+| `test-stdlib-<mode>(<plat>)` | `stdlib-consistency` | `stdlib` | PR 的 Linux x64 分片同时运行 interp 和 JIT，单工程不分片；每日另跑 ARM64 JIT；多平台 interp 由规划器生成 |
 | `compiler-checks(linux-x64)` | `compiler-checks` | `compiler_checks` | — |
 | `package-host(<plat>)` | `host-package` | `host_package` | linux-x64 / linux-arm64 / macos-arm64 / windows-x64 |
 | `package-ios(macos-arm64)` | `package-ios` | `platform_package ‖ ios` | — |
@@ -351,6 +351,7 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 其余 OS（`linux-arm64`、`macos-arm64`、`windows-x64`）再多跳 `cross-zpkg,bench` 以及 OS 无关的静态检查
 （`doc-links,diagcodes,flows,ci-shell,proc-env,layout,versions,doc-lints,readme-tree`），只保留各自平台真正依赖 OS/架构的验证。
 各腿下载 `ci-plan` artifact，用 `xtask ci test-host --plan artifacts/ci-plan.json` 消费统一 stage 选择，执行前核对提交、配置与工作区。
+PR 的 Linux x64 标准库测试默认分成两片。每片用 `--mode both` 在同一份工具链上依次执行解释器和 JIT 测试，任一模式失败都会判红。非 PR 仍保留独立解释器作业。
 PR 同时选择宿主和标准库验证时，规划器从独立矩阵移出 Linux ARM64、macOS 与 Windows 解释器项，由对应宿主在已有工具链上执行同一计划选出的标准库用例。
 仅标准库验证的 PR、main push 和定期或手动运行保留独立 Linux ARM64 / macOS / Windows 解释器项；定期与手动运行还追加 `linux-arm64` JIT 标准库腿。
 Linux x64 宿主的 micro 可运行检查与 A/B 使用同一计划的包范围。

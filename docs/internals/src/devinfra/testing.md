@@ -132,8 +132,8 @@ interface dispatch、`using` 的跨包 namespace 解析、同名 namespace 冲�
 对这两个类别，`--file <name>` 精确匹配夹具目录名；找不到时在构建前返回 2。
 这两套夹具都要求每个运行进程退出码为 0，提供 `expected_output.txt` 时 stdout + stderr 必须完全一致；
 输出相同也不能掩盖非零退出码。期望编译失败的 cross-zpkg 用例只检查构建失败与诊断，不进入运行阶段。
-构建与临时 libs 的共用助手位于 `scripts/src/common/harness/fixture_build.z42`；cross 波次保持包间依赖顺序，
-波内并发独立夹具。完整 multi-exe 套件在开跑前用真实退出 0 / 7 的程序自检两个 runner，并检查 project.name 的产物选择。
+构建与临时 libs 的共用助手位于 `scripts/src/common/harness/fixture_build.z42`；cross 按夹具并发，
+每个夹具内部按依赖顺序执行。完整 multi-exe 套件在开跑前用真实退出 0 / 7 的程序自检两个 runner，并检查 project.name 的产物选择。
 
 ### stdlib `[Test]`
 
@@ -143,6 +143,7 @@ interface dispatch、`using` 的跨包 namespace 解析、同名 namespace 冲�
 ./xtask test stdlib z42.io -k process_env_cwd # 按测试目标名过滤
 ./xtask test stdlib --jobs 4           # unit 级并行批宽
 ./xtask test stdlib --mode jit         # JIT 下跑
+./xtask test stdlib --mode both        # 同一组工程依次跑 interp 和 JIT
 ./xtask test stdlib --no-build         # 消费已有工具链
 ./xtask test stdlib --vm <p> --driver <p> --libs <p>   # 完全用外部预建产物
 ```
@@ -172,7 +173,7 @@ interface dispatch、`using` 的跨包 namespace 解析、同名 namespace 冲�
 
 **`--mode jit` 有个副作用**：in-process runner 硬编码走解释器，所以 `--mode jit` 会强制退化成
 **subprocess fork**（每个 test 一次 `z42vm --mode jit`），而 fork 形态下 `[Setup]` / `[Teardown]`
-**不执行**。CI 的 `test-stdlib-jit` 腿跑的就是这条路，用途是抓 stdlib 的 interp / JIT 分歧。
+**不执行**。CI 中 `--mode both` 的第二轮和独立的 JIT 作业都会走这条路，用途是抓 stdlib 的 interp / JIT 分歧。
 两种执行形态的机制见[测试流水线](test-pipeline.md)。
 
 xtask 的 `--jobs N` 是**上层 unit 级**批宽（每批 N 个 unit 同时 compile + run，重叠掉每个 unit 的
@@ -320,7 +321,7 @@ xtask test
 | 改动 | 快速迭代 | commit 前额外必跑 | CI 替你验的 |
 |---|---|---|---|
 | **编译器 `src/compiler/`** | `test changed` | 触及 lexer / parser / codegen / 格式 writer，或源里用了新写法 → `test compiler bootstrap` | `compiler-checks`、`test-host`（含种子自举边界）、`test-vm-jit` |
-| **stdlib（加 API / 改实现）** | `test stdlib <lib> -k <kw>` 或 `test changed` | — | `test-stdlib-interp` ×3 OS、`test-stdlib-jit` ×2 shard、`test-host` |
+| **stdlib（加 API / 改实现）** | `test stdlib <lib> -k <kw>` 或 `test changed` | — | PR 的 Linux x64 分片各跑两种模式，其他平台由 `test-host` 或独立作业跑 interp |
 | **stdlib（删 / 改 xtask 或 z42c 在用的 API）** | 同上 + 迁调用点 | ⚠️ 两步舞，见 §6 | 每腿 `ci-bootstrap`（用**种子** stdlib 编 xtask / z42c 源） |
 | **VM `src/runtime/`** | `xtask test runtime` + `test e2e` | — | `test-host`、`test-vm-jit`、`test-stdlib-*`、`package-*`（feature 组合）|
 | **只改用例 `src/tests/`** | `test e2e` | — | `test-host`、`test-vm-jit`（`stdlib-*` 不跑） |

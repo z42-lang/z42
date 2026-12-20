@@ -103,7 +103,7 @@ class LibUnitsCommand : Command {
     [Option("select package owners from a validated flow plan")] public string Plan = "";
     [Option("comma-separated exact package owners")] public string Owners = "";
     [Option("parallel unit batch width")] public string Jobs = "";
-    [Option("execution mode (default: interp; jit forks z42vm)", choices: new string[]{ "interp", "jit" })]
+    [Option("execution mode (default: interp; both runs interp and jit for tests)", choices: new string[]{ "interp", "jit", "both" })]
     public string Mode = "";
     [Option("k/n: run shard k of n libs (balanced; for parallel CI)")] public string Shard = "";
     [Option("override: prebuilt z42vm (with --driver/--libs → skip in-tree build)")] public string Vm = "";
@@ -117,6 +117,7 @@ class LibUnitsCommand : Command {
 
     public override int Run() {
         if (this._kind == "test" && this.Json.Length > 0) { throw new CliException("--json is for `bench stdlib` only"); }
+        if (this._kind == "bench" && this.Mode == "both") { throw new CliException("--mode both requires test stdlib"); }
         return _testLib(this, this._kind, this.Json);
     }
 }

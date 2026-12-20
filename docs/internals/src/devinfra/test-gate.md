@@ -44,10 +44,10 @@ xtask test --list
 panic「unknown builtin」→ 全体 golden 假失败，且 regen 返回 1 早退，使 debug vm 那一步永远跑不到。
 故 `_gateBuildWave` / `_testE2eCore` 把 `_buildDebugVmAndCompression()` 排在 `_regenForTest()` 之前。
 
-**cross-zpkg 的 fixture 编译走 release z42vm、运行走 debug z42vm。** 包间有依赖，按
-`target` → 可选 `oldtarget` → 可选 `ext` → `main` 分波；各波并发独立夹具。
-`_crossBuildWave` 使用共用的 fixture 构建助手，`_crossRunWave` 为每例保存进程句柄与隔离 libs，
-按夹具顺序回收结果。debug VM 的 overflow-checks 与 debug assertion 覆盖保留在实际执行阶段。
+**cross-zpkg 的 fixture 编译走 release z42vm、运行走 debug z42vm。** 每个夹具独立按
+`target` → 可选 `oldtarget` → 可选 `ext` → `main` 编译，随后立即执行。工作线程完成一个夹具后可领取下一个，
+并发上限由 `Z42_XPKG_JOBS` 指定，默认取 8 和 CPU 数的较大值。临时 libs 按进程隔离，按夹具名汇总结果。
+debug VM 的 overflow-checks 与 debug assertion 覆盖保留在实际执行阶段。
 `--toolchain` 消费路径只带 release VM，编译与运行同为它。
 
 ## 4. 检查职责
