@@ -10,6 +10,8 @@
 - 命名空间和包文件名的对应表为归属不明的引用提供候选集合。
 - `ExportedModuleZ` 保存包的类型、函数及跨包 `impl` 签名，并与来源包名并行传递。它是内存中的模型，由 `TsigReconcile` 根据 `TYPE`、`SIGS` 和可选的 `IMPL` 重建。
 
+`ClassExtractor` 从源码导出方法，`TsigReconcile` 从包中重建方法，两者共用 `ExportedMethodTable`。类按 `ObjectMethods.Four()` 的顺序登记隐式方法，结构体跳过这一步。随后从最远祖先到当前类型，按含重载后缀的完整注册键合并实例方法。覆盖保留原位置，新方法追加到末尾。最后追加本类的静态方法，同名实例方法仍保留。读包时还要清除覆盖方法、抽象方法和静态方法的 `IsVirtual` 标记。
+
 packed 主包的 `TYPE` 在 `MODS` 内，indexed 主包的 `TYPE` 来自 `FILE` 指向的独立 zbc。跨包父类型查找通过重建世界进行，读取和重建的缓存边界见[工程模型](project-model.md#跨成员依赖扫描-memo)。
 
 扫描按稳定次序登记，prelude 优先，同档按 Ordinal 比较。对采用 first-wins 的索引，登记顺序本身就是可重复构建所需的输入。遇到版本失配的文件时，`ZpkgReader.Open` 返回空并向 stderr 给出重建指引。同一版本组合的告警去重，扫描可继续处理其余候选。
