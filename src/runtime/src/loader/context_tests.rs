@@ -290,6 +290,46 @@ fn reclaim_considers_only_contexts_unloading_when_marking_finished() {
 }
 
 #[test]
+fn losing_the_last_managed_handle_does_not_request_unload() {
+    use crate::gc::{GcConfig, GcMode, Heap};
+
+    for mode in [GcMode::GenerationalMarkSweep, GcMode::StwMarkSweep] {
+        let heap = Heap::new(GcConfig { mode, ..Default::default() });
+        let loader = crate::loader::LoaderState::new(Arc::new(crate::pal::fs::MemoryFs::new()));
+        heap.set_context_reclaimer(loader.context_reclaimer(Arc::new(|_, _| {})));
+        let (ctx, module, ty) = {
+            let mut registry = loader.context_registry.lock();
+            let ctx = registry.create_collectible("plugin");
+            let aid = registry.load_into(ctx, "dep", mk_module(&["Demo.A"])).unwrap();
+            let module = Arc::downgrade(&registry.assembly_module(aid).unwrap());
+            let ty = Arc::downgrade(&registry.assembly_types(aid)[0]);
+            (ctx, module, ty)
+        };
+        let handle = heap.alloc_object(
+            dummy_type_desc("Std.Runtime.AssemblyLoadContext"), vec![], NativeData::LoadContextHandle(ctx),
+        );
+        let weak = heap.make_weak(&handle).unwrap();
+        heap.collect_full();
+        assert!(heap.upgrade_weak(&weak).is_none());
+
+        // Exercise the reclaim path as well as the no-pending-unloads fast path.
+        let sibling = loader.context_registry.lock().create_collectible("sibling");
+        assert_eq!(loader.context_registry.lock().unload(sibling), UnloadOutcome::Marked);
+        heap.collect_full();
+        {
+            let mut registry = loader.context_registry.lock();
+            assert_eq!(registry.context_state(sibling), Some(ContextState::Reclaimed));
+            assert_eq!(registry.context_state(ctx), Some(ContextState::Active));
+            assert!(module.upgrade().is_some() && ty.upgrade().is_some());
+            assert_eq!(registry.unload(ctx), UnloadOutcome::Marked);
+        }
+        heap.collect_full();
+        assert_eq!(loader.context_registry.lock().context_state(ctx), Some(ContextState::Reclaimed));
+        assert!(module.upgrade().is_none() && ty.upgrade().is_none());
+    }
+}
+
+#[test]
 fn full_gc_releases_same_named_modules_after_last_assembly_handle() {
     use crate::gc::{GcConfig, GcMode, Heap};
 
