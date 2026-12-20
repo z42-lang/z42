@@ -150,8 +150,8 @@ public sealed class BoundCall : BoundExpr {
             ? owner as Z42InstantiatedInterfaceType : null;
     }
     private Z42Type _retType;
-    // Populated for source navigation while the binder has the selected class overload.
-    internal Span InstanceDeclaration;
+    // 实例调用保留选中的重载。导航读取声明位置，发射按声明类区分用户方法与继承的协议方法。
+    public MethodSymbol InstanceMethod;
     public BoundCall(string kind, bool hasReceiver, BoundExpr receiver, string ownerClass,
                      string methodName, BoundExpr[] args, int argCount, Z42Type retType, Span span) { this.Span = span;
         this.Kind = kind; this.HasReceiver = hasReceiver; this.Receiver = receiver;
