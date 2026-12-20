@@ -337,7 +337,7 @@ publish = false
 [[inputs]]
 id = "runtime-execution"
 include = [
-    "src/runtime/src/exec/task_sched/wait.rs",
+    "src/runtime/src/tasks/task_sched/wait.rs",
 ]
 select = ["runtime-execution"]
 

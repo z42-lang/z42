@@ -46,18 +46,21 @@ void _ciSelectionChecks(FlowConfig cfg) {
     string workflow = File.ReadAllText(Path.Join(root, ".github/workflows/ci.yml"));
     foreach (var pair in new string[]{ "build-and-test:host_checks", "toolchain-bootstrap:toolchain_build", "assemble-current-sdk:test_assets" }) {
         string job = pair.Split(":")[0]; string flag = pair.Split(":")[1];
-        string header = workflow.Substring(workflow.IndexOf("\n  " + job + ":"));
+        string header = _ciJobSection(workflow, job);
         header = header.Substring(0, header.IndexOf("    steps:"));
         _gateAssert(header.Contains("needs.changes.outputs." + flag + " == 'true'"), "product job consumes explicit resource selection: " + job);
     }
-    string hostPackage = workflow.Substring(workflow.IndexOf("\n  host-package:"));
-    hostPackage = hostPackage.Substring(0, hostPackage.IndexOf("\n  toolchain-bootstrap:")).Replace("\r\n", "\n");
+    string hostPackage = _ciJobSection(workflow, "host-package");
     _gateAssert(hostPackage.Contains("cache-key: package-host-v4\n          vm: deferred")
         && hostPackage.Contains("xtask package sdk --no-build"), "SDK packaging owns its runtime build without a bootstrap VM");
+    _gateAssert(hostPackage.Contains("matrix: &host-matrix")
+        && _ciJobSection(workflow, "archive-checks").Contains("matrix: *host-matrix")
+        && _ciJobSection(workflow, "build-and-test").Contains("matrix: *host-matrix"),
+        "packaging, archive and host checks share the validated desktop platforms");
     _ciAggregateChecks(workflow);
     _ciExecutionChecks(cfg, root, workflow);
     _ciLearnExamplesChecks(cfg, root, workflow);
-    _ciWasmArtifactChecks(workflow);
+    _ciRuntimePackChecks(workflow);
     _ciSchedulingChecks();
     _ciTriggerChecks(cfg, root);
     _ciMainScopeChecks();
@@ -100,12 +103,7 @@ void _ciSelectionChecks(FlowConfig cfg) {
 }
 
 void _ciLearnExamplesChecks(FlowConfig cfg, string root, string workflow) {
-    int toolchainAt = workflow.IndexOf("\n  toolchain-bootstrap:");
-    int examplesAt = workflow.IndexOf("name: Learn-book examples (Linux dev SDK)");
-    int nextJobAt = workflow.IndexOf("\n  wasm-opt-bootstrap:");
-    _gateAssert(toolchainAt >= 0 && examplesAt > toolchainAt && examplesAt < nextJobAt,
-        "standalone examples run in the Linux toolchain job");
-    string toolchain = workflow.Substring(toolchainAt, nextJobAt - toolchainAt);
+    string toolchain = _ciJobSection(workflow, "toolchain-bootstrap");
     _gateAssert(toolchain.Contains("runs-on: ubuntu-latest")
         && toolchain.Contains("needs.changes.outputs.examples == 'true' && needs.changes.outputs.host_package != 'true'")
         && toolchain.Contains("xtask test docs examples"), "standalone replay stays on Linux and yields to SDK packaging");
@@ -236,34 +234,27 @@ JsonValue _ciCompareFiles(string file, string previous) {
     files.Add(item); result.Set("files", files); return result;
 }
 
-void _ciWasmArtifactChecks(string workflow) {
-    foreach (var job in new string[]{ "package-wasm", "publish-nightly", "ci-ok" }) {
-        string header = workflow.Substring(workflow.IndexOf("\n  " + job + ":"));
-        header = header.Substring(0, header.IndexOf("    steps:"));
-        _gateAssert(header.Contains("wasm-opt-bootstrap"), "wasm-opt consumer and aggregates depend on wasm-opt preparation: " + job);
+// Actions expressions exceed the YAML reader's subset. Bound checks to one
+// two-space job, independent of comments, job ordering and line endings.
+string _ciJobSection(string workflow, string job) {
+    var lines = new List<string>();
+    foreach (var line in workflow.Replace("\r\n", "\n").Split("\n")) {
+        if (lines.Count == 0) {
+            if (line.Split("#")[0].TrimEnd() != "  " + job + ":") { continue; }
+        } else if (!line.StartsWith("    ") && line.Trim() != "" && !line.Trim().StartsWith("#")) { break; }
+        lines.Add(line);
     }
-    string producer = workflow.Substring(workflow.IndexOf("\n  wasm-opt-bootstrap:"));
-    producer = producer.Substring(0, producer.IndexOf("    steps:"));
-    _gateAssert(producer.Contains("needs: changes") && !producer.Contains("toolchain-bootstrap"), "tool preparation runs independently of product compilation");
-    foreach (var flag in new string[]{ "platform_package", "wasm" }) {
-        _gateAssert(producer.Contains("needs.changes.outputs." + flag + " == 'true'"), "resource admission covers each WASM consumer: " + flag);
-    }
-    _gateAssert(workflow.Split("name: wasm-opt-linux-x64").Length == 2, "exactly one job uploads the shared tool artifact");
-    string consumer = File.ReadAllText(Path.Join(_root(), ".github/actions/setup-wasm-opt/action.yml"));
-    _gateAssert(consumer.Contains("name: wasm-opt-linux-x64") && consumer.Contains("--check --root")
-        && !consumer.Contains("actions/cache") && !consumer.Contains("run-id:"), "consumers validate only the same-run artifact, with no build/cache fallback");
+    _gateAssert(lines.Count > 0, "missing workflow job: " + job);
+    return String.Join("\n", lines.ToArray());
+}
+
+void _ciRuntimePackChecks(string workflow) {
     foreach (var job in new string[]{ "package-android", "package-wasm", "test-wasm", "test-android", "test-desktop" }) {
-        int begin = workflow.IndexOf("\n  " + job + ":");
-        _gateAssert(begin >= 0, "linux-x64 prebuilt consumer exists: " + job);
-        string section = workflow.Substring(begin + 1);
-        int next = section.IndexOf("\n  # ──");
-        int nextJob = section.IndexOf("\n  ci-ok:");
-        if (next >= 0 && (nextJob < 0 || next < nextJob)) { section = section.Substring(0, next); }
-        else if (nextJob >= 0) { section = section.Substring(0, nextJob); }
+        string section = _ciJobSection(workflow, job);
         _gateAssert(section.Contains("vm: prebuilt"), "linux-x64 downstream job reuses prebuilt z42vm: " + job);
     }
-    string pkgWasm = workflow.Substring(workflow.IndexOf("\n  package-wasm:"));
-    pkgWasm = pkgWasm.Substring(0, pkgWasm.IndexOf("\n  # ── nightly"));
+    string pkgWasm = _ciJobSection(workflow, "package-wasm");
+    _gateAssert(_ciJobSection(workflow, "publish-nightly").Contains("      - package-wasm"), "nightly requires the WASM package");
     _gateAssert(!pkgWasm.Contains("run: xtask test app wasm build") && pkgWasm.Split("run: xtask package runtime --rid browser-wasm").Length == 2,
         "package-wasm builds wasm platform exactly once");
     foreach (var pair in new string[]{
@@ -272,16 +263,12 @@ void _ciWasmArtifactChecks(string workflow) {
         "test-android:package-android:runtime-pack-android"
     }) {
         string[] parts = pair.Split(":");
-        int begin = workflow.IndexOf("\n  " + parts[0] + ":");
-        string section = workflow.Substring(begin + 1);
-        int end = section.IndexOf("\n  test-");
-        if (end < 0) { end = section.IndexOf("\n  ci-ok:"); }
-        if (end >= 0) { section = section.Substring(0, end); }
+        string section = _ciJobSection(workflow, parts[0]);
         _gateAssert(section.Contains(parts[1]) && section.Contains("name: " + parts[2])
             && section.Contains("Z42_RUNTIME_DIR:") && !section.Contains("rust-targets:"),
             "Tier-2 test job reuses prebuilt runtime pack without cross-compiling Rust: " + parts[0]);
     }
-    Console.WriteLine("  ✓ WASM tool artifact & Tier-2 runtime pack reuse: single producers, zero redundant cross-compiles");
+    Console.WriteLine("  ✓ Tier-2 runtime pack reuse: single producers, zero redundant cross-compiles");
 }
 
 // GitHub only exposes direct dependencies in needs. Read the repository's
@@ -320,6 +307,9 @@ string _ciAggregateGap(string workflow) {
 }
 
 void _ciAggregateChecks(string workflow) {
+    string adjacent = "jobs:\n  first: # comment\n    steps:\n      - run: first\n  next:\n    steps:\n      - run: next\n";
+    string first = _ciJobSection(adjacent.Replace("\n", "\r\n"), "first");
+    _gateAssert(first.Contains("run: first") && !first.Contains("run: next"), "job checks cannot match a sibling step");
     string gap = _ciAggregateGap(workflow);
     _gateAssert(gap == "", "ci-ok must directly cover all other jobs: " + gap);
     string fixture = "jobs:\n  prepare:\n  build:\n    needs: prepare\n  ci-ok:\n    needs:\n      - prepare\n      - build # comment\n";
@@ -353,34 +343,34 @@ void _ciAggregateChecks(string workflow) {
 }
 
 void _ciExecutionChecks(FlowConfig cfg, string root, string workflow) {
-    string job = workflow.Substring(workflow.IndexOf("\n  test-desktop:"));
+    string job = _ciJobSection(workflow, "test-desktop");
     _gateAssert(workflow.Contains("desktop: ${{ steps.filter.outputs.desktop }}")
         && job.Substring(0, job.IndexOf("    steps:")).Contains("needs.changes.outputs.platform == 'true' || needs.changes.outputs.desktop == 'true'"),
         "desktop ABI checks run independently of device packaging");
     string src = "src/runtime/src/";
-    foreach (var file in new string[]{ "exec/task_sched/wait.rs" }) {
-        FlowPlan p = _flowSelect(cfg, new string[]{ src + file, src + "exec/task_sched/task_sched_tests.rs", "docs/internals/src/runtime/concurrency.md" }, root);
-        p.Event = "pull_request";
-        string[] flags = _flowOutputs(cfg, p);
-        foreach (var key in new string[]{ "vm", "desktop", "examples", "runtime_checks", "host_checks", "toolchain_build", "test_assets",
-                "stdlib", "compiler_checks", "bench_stdlib", "bench_vm", "bench_integration" }) {
-            _gateAssert(_strIn(flags, key), "execution PR retains " + key + ": " + file);
-        }
-        _gateAssert(p.Publish && !_flowPackageRequired(p, flags, true) && !_flowPackageRequired(p, flags, false),
-            "execution PR retains publication without packaging: " + file);
-        foreach (var kind in new string[]{ "push", "schedule", "workflow_dispatch" }) {
-            p.Event = kind; p.ReleaseRequired = "false";
-            _gateAssert(_flowPackageRequired(p, flags, true) && _flowPackageRequired(p, flags, false),
-                "non-PR execution changes keep platform coverage: " + kind);
-        }
+    string file = "tasks/task_sched/wait.rs";
+    string wait = src + file;
+    _gateAssert(File.Exists(Path.Join(root, wait)), "execution selection fixture must name a tracked source");
+    FlowPlan p = _flowSelect(cfg, new string[]{ wait, src + "tasks/task_sched/task_sched_tests.rs", "docs/internals/src/runtime/concurrency.md" }, root);
+    p.Event = "pull_request";
+    string[] flags = _flowOutputs(cfg, p);
+    foreach (var key in new string[]{ "vm", "desktop", "examples", "runtime_checks", "host_checks", "toolchain_build", "test_assets",
+            "stdlib", "compiler_checks", "bench_stdlib", "bench_vm", "bench_integration" }) {
+        _gateAssert(_strIn(flags, key), "execution PR retains " + key + ": " + file);
     }
-    string wait = src + "exec/task_sched/wait.rs";
-    foreach (var other in new string[]{ src + "gc/heap.rs", src + "interop/native_call.rs", src + "corelib/net/tcp.rs",
-            src + "exec/task_sched/new.rs", "unclassified/path" }) {
-        FlowPlan p = _flowSelect(cfg, new string[]{ wait, other }, root);
-        p.Event = "pull_request";
-        string[] flags = _flowOutputs(cfg, p);
+    _gateAssert(p.Publish && !_flowPackageRequired(p, flags, true) && !_flowPackageRequired(p, flags, false),
+        "execution PR retains publication without packaging: " + file);
+    foreach (var kind in new string[]{ "push", "schedule", "workflow_dispatch" }) {
+        p.Event = kind; p.ReleaseRequired = "false";
         _gateAssert(_flowPackageRequired(p, flags, true) && _flowPackageRequired(p, flags, false),
+            "non-PR execution changes keep platform coverage: " + kind);
+    }
+    foreach (var other in new string[]{ src + "gc/heap.rs", src + "interop/native_call.rs", src + "corelib/net/tcp.rs",
+            src + "tasks/task_sched/new.rs", "unclassified/path" }) {
+        FlowPlan mixed = _flowSelect(cfg, new string[]{ wait, other }, root);
+        mixed.Event = "pull_request";
+        string[] combined = _flowOutputs(cfg, mixed);
+        _gateAssert(_flowPackageRequired(mixed, combined, true) && _flowPackageRequired(mixed, combined, false),
             "mixed execution PR retains packages: " + other);
     }
     FlowPlan sdk = _flowSelect(cfg, new string[]{ wait, "scripts/src/test/sdk/check.z42" }, root);

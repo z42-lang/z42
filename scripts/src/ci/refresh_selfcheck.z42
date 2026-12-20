@@ -90,12 +90,7 @@ void _ciRefreshWorkflowChecks() {
 void _ciRefreshWorkflowTextChecks(string text) {
     string workflow = text.Replace("\r\n", "\n");
     foreach (var job in new string[]{ "build-and-test", "host-package", "stdlib-consistency", "package-ios", "test-ios" }) {
-        string section = workflow.Substring(workflow.IndexOf("\n  " + job + ":") + 1);
-        string body = ""; bool first = true;
-        foreach (var line in section.Split("\n")) {
-            if (!first && line.StartsWith("  ") && !line.StartsWith("   ") && !line.StartsWith("  #") && line.EndsWith(":")) { break; }
-            body = body + line + "\n"; first = false;
-        }
+        string body = _ciJobSection(workflow, job);
         int gate = body.IndexOf("id: refresh");
         _gateAssert(gate > 0 && body.Contains("uses: ./.github/actions/refresh-main-plan")
             && body.Contains("github.event_name == 'push' && github.ref == 'refs/heads/main' && runner.os == 'macOS'"), "main-only refresh action is wired before work: " + job);

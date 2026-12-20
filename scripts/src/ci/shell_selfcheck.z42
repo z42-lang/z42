@@ -119,9 +119,7 @@ void _ciSchedulingChecks() {
         && !release.Contains("gh release edit nightly") && !release.Contains("gh release create nightly"),
         "normal cancellation retains only a prepared release update; failed prerequisites and older nightly writes are rejected");
     foreach (var name in new string[]{ "archive-checks", "build-and-test", "host-package", "vm-jit-consistency", "stdlib-consistency", "test-wasm", "test-ios", "test-android" }) {
-        int begin = workflow.IndexOf("\n  " + name + ":");
-        _gateAssert(begin >= 0, "matrix job exists: " + name);
-        string section = workflow.Substring(begin + 1);
+        string section = _ciJobSection(workflow, name);
         section = section.Substring(0, section.IndexOf("matrix:"));
         _gateAssert(section.Contains("fail-fast: ${{ github.event_name == 'pull_request' }}"), "PR matrix failure releases sibling jobs: " + name);
     }
@@ -134,12 +132,21 @@ void _ciSchedulingChecks() {
 
 void _ciBootstrapAvailabilityChecks() {
     string workflow = File.ReadAllText(Path.Join(_root(), ".github/workflows/ci.yml"));
-    int begin = workflow.IndexOf("\n  package-wasm:\n");
-    string section = workflow.Substring(begin + 1); int end = section.IndexOf("\n  # ──");
-    if (end >= 0) { section = section.Substring(0, end); }
+    string section = _ciJobSection(workflow, "package-wasm");
     int bootstrap = section.IndexOf("uses: ./.github/actions/xtask-bootstrap-artifact");
     int installer = section.IndexOf("uses: ./.github/actions/setup-wasm-opt");
-    _gateAssert(bootstrap >= 0 && installer > bootstrap, "xtask installer regressions run after bootstrap: package-wasm");
+    int checks = section.IndexOf("xtask ci check-installers wasm");
+    _gateAssert(bootstrap >= 0 && checks > bootstrap && installer > checks
+        && installer < section.IndexOf("xtask package runtime --rid browser-wasm"), "check and prepare wasm-opt before packaging");
+    string setup = File.ReadAllText(Path.Join(_root(), ".github/actions/setup-wasm-opt/action.yml"));
+    _gateAssert(setup.Contains("actions/cache@") && setup.Contains("xtask setup wasm-opt --root")
+        && !setup.Contains("download-artifact"), "validate or build pinned Binaryen on the packaging runner");
+    string release = File.ReadAllText(Path.Join(_root(), ".github/workflows/release.yml"));
+    string packageJob = _ciJobSection(release, "package");
+    _gateAssert(packageJob.Contains("if: matrix.rid == 'browser-wasm'\n        uses: ./.github/actions/setup-wasm-opt")
+        && packageJob.IndexOf("actions/xtask-bootstrap-artifact") >= 0
+        && packageJob.IndexOf("actions/xtask-bootstrap-artifact") < packageJob.IndexOf("actions/setup-wasm-opt"),
+        "release prepares Binaryen only on the WASM runner after bootstrap");
     string retry = File.ReadAllText(Path.Join(_root(), ".github/workflows/retry-ci-runner.yml"));
     _gateAssert(retry.Contains("github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'")
         && retry.Contains("github.event.action == 'completed' && github.event.workflow_run.conclusion == 'failure'"),
@@ -161,10 +168,8 @@ bool _ciSimulatorHostAccepts(string dir, string body, string os = "macOS", strin
 void _ciSimulatorHostChecks() {
     string workflow = File.ReadAllText(Path.Join(_root(), ".github/workflows/ci.yml"));
     string action = File.ReadAllText(Path.Join(_root(), ".github/actions/xtask-bootstrap-artifact/action.yml"));
-    string producer = workflow.Substring(workflow.IndexOf("\n  package-ios:"));
-    producer = producer.Substring(0, producer.IndexOf("\n  package-android:"));
-    string consumer = workflow.Substring(workflow.IndexOf("\n  test-ios:"));
-    consumer = consumer.Substring(0, consumer.IndexOf("\n  test-android:"));
+    string producer = _ciJobSection(workflow, "package-ios");
+    string consumer = _ciJobSection(workflow, "test-ios");
     _gateAssert(producer.Contains("runs-on: macos-26") && consumer.Contains("runs-on: macos-26")
         && producer.Contains("name: z42vm-macos-arm64") && producer.Contains("release-dynamic/*.dylib")
         && consumer.Contains("needs: [changes, toolchain-bootstrap, package-ios]")
