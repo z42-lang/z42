@@ -140,7 +140,7 @@ PR 的 xtask，而 xtask 的 `_root()` 取 cwd 的仓库根 = base-src（base �
 
 **空 PR 快速通道**：Git 差异为空且没有全量回退时，xtask 不选择 `host_checks`、`toolchain_build` 或 `test_assets`。只运行轻量 `detect-changes` 和必需汇总 `ci-ok`；四平台宿主、工具链及依赖链跳过。Draft 状态不作为跳过依据，有真实改动的 draft PR 正常验证。非 PR 的累计 SDK 发布与显式完整策略保留构建前提。
 
-**文档快速通道**：普通文档由 `flows.toml` 选择 `docs_checks`，在 `detect-changes` 内复用已经安装的种子 SDK，执行 `xtask check docs`，聚合链接、诊断码与测试布局检查。链接失败会在下游 job 创建之前停止；学习手册与示例仍保留重放义务。
+**文档快速通道**：普通文档由 `flows.toml` 选择 `docs_checks`，在 `detect-changes` 内复用已经安装的种子 SDK，执行 `xtask check docs`，聚合链接、诊断码与测试布局检查。链接失败会在下游 job 创建之前停止；学习手册页面额外执行 `xtask test docs examples --book-only`，检查书稿与示例之间的引用。
 
 需要宿主验证时，文档检查由宿主门禁使用自建解析器覆盖，避免用种子解析器处理刚引入的新语法。stdlib 的源码文档 lint 仍随对应产品源验证执行。符号引用可用 `z42 doc --page` 按需检查。
 
@@ -268,7 +268,7 @@ gh workflow run retry-ci-runner.yml --ref main -f run_id=<失败运行ID>
 `CI job results` 汇总各 job 的结果。定位失败时，打开对应 job 首个失败步骤，查找 `▶ flow` 命令行。使用保存计划的 flow 任务还会给出 `--dry-run` 预览命令，需在对应提交的干净工作树中准备同一份计划。
 
 Runtime 私有集成测试仅保留完整 Rust harness；build.rs 使用的 C 源码、未知数据及生产改动继续选择消费者。
-SDK 私有验证与学习手册示例选择桌面 SDK，不因此选择移动 / 浏览器消费者；生产打包输入选择对应平台。
+SDK 私有验证选择桌面 SDK，不因此选择移动 / 浏览器消费者；生产打包输入选择对应平台。
 编译器私有测试保留目录工程及扁平单元两种发现方式，生产输入还选择 IR 的消费者。
 未知输入与无法读取的基线保守全量；定期与手动事件显式使用完整策略。
 
@@ -338,7 +338,7 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
   android 四个组合没有必要：后三者 `package-*` 本就在真实目标平台上完整构建；「interp-only 不含
   cranelift」断言在 `package-wasm` 里。`.cargo/**` 并入 `platform` 过滤器（配置只有 `src/runtime/.cargo` 一份，由 `src/runtime/**` 覆盖）。
 
-学习手册的页面或 `examples/` 变动会选择 `examples` 和 `toolchain_build`。
+仅修改 `docs/learn/` 时无需组装 SDK。修改 `examples/` 下的示例源码或会话脚本时，即使同时改了书稿，也会选择 `examples` 和 `toolchain_build`。
 只需要重放示例时，在 `compile-toolchain(linux-x64)` 上组装当前源码的开发 SDK，执行
 `xtask test docs examples`。这套会话用于检查教材与示例是否一致，复用 Linux 工具链作业即可验证，
 也避免为了教材修改占用 macOS 等宿主打包 runner。
