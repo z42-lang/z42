@@ -28,15 +28,19 @@ on:
       - '.github/workflows/bench-pr.yml'
       # 负向模式在后 ⇒ 覆盖前面的匹配：只动 .md 的 PR 不触发；.md 与代码同改照旧跑。
       - '!**/*.md'
-  # main 上预热 bench 的 Rust 依赖缓存（见 bench-cache-warm job）。
-  # 只在会改变缓存内容的路径上触发（Cargo.lock 就在 src/runtime/ 下）；每周一次兜住 rustc stable 升级
-  # （缓存 key 含 rustc 版本，升级后 main 上没有 runtime 改动就不会有人重建）。
+  # 仅依赖、工具链与预热配方变更触发 main 预热。每周检查 stable 更新或缓存淘汰。
   push:
     branches: [main]
     paths:
-      - 'src/runtime/**'
+      - 'src/runtime/**/Cargo.toml'
+      - 'src/runtime/Cargo.lock'
+      - 'src/runtime/**/.cargo/config.toml'
+      - 'src/runtime/**/rust-toolchain'
+      - 'src/runtime/**/rust-toolchain.toml'
+      - '.cargo/config.toml'
+      - 'rust-toolchain'
+      - 'rust-toolchain.toml'
       - '.github/workflows/bench-pr.yml'
-      - '!**/*.md'
   schedule:
     - cron: '0 3 * * 1'
   workflow_dispatch:
@@ -47,11 +51,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # ── 缓存预热 ──────────────────────────────────────────────────────────────
-  # GitHub 的缓存作用域：PR 分支上存的缓存只有该 PR 能读，main 上存的才对所有 PR 可见 ⇒
-  # main 上编一遍、存一份；PR 只读（save-if: false）。
-  # 构建集合与当前 `xtask build runtime`（z42-dynamic）及全部
-  # Criterion bench 保持一致，避免 key 命中但产物 miss。
+  # 缓存键和归档路径都取决于工作区列表，预热和两条 A/B 路径共用同一步骤。
   bench-cache-warm:
     name: bench-cache-warm(linux-x64)
     if: github.event_name != 'pull_request'
@@ -63,13 +63,17 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Rust deps (Swatinem)
+      - &bench-cache
+        name: Cache Rust dependencies
+        id: rust-cache
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src/runtime -> ../../artifacts/build/runtime
           shared-key: bench-ab-v2
+          save-if: ${{ github.event_name != 'pull_request' }}
 
       - name: Build what bench jobs build
+        if: steps.rust-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -143,14 +147,18 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Rust deps (Swatinem)
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            src/runtime -> ../../artifacts/build/runtime
-            base-src/src/runtime -> ../../artifacts/build/runtime
-          shared-key: bench-ab-v2
-          save-if: false
+      - *bench-cache
+      # 在编译任一侧之前复制依赖，避免 PR 和 base 共用可写的 target。
+      - &seed-base
+        name: Seed independent base dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -d artifacts/build/runtime ]]; then
+            mkdir -p base-src/artifacts/build
+            test ! -e base-src/artifacts/build/runtime
+            cp -a artifacts/build/runtime base-src/artifacts/build/runtime
+          fi
 
       - name: Bootstrap xtask (seed SDK only)
         uses: ./.github/actions/ci-bootstrap
@@ -200,16 +208,8 @@ jobs:
           tool: hyperfine@1.20.0
           fallback: cargo-install
 
-      # 独立 key（不与 ci.yml 共用）：与 main 上 bench-cache-warm 预热的构建集合完全一致。
-      - name: Cache Rust deps (Swatinem)
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            src/runtime -> ../../artifacts/build/runtime
-            base-src/src/runtime -> ../../artifacts/build/runtime
-          shared-key: bench-ab-v2
-          # 只读：缓存由 main 上的 bench-cache-warm 维护（PR 存的缓存别的 PR 读不到）。
-          save-if: false
+      - *bench-cache
+      - *seed-base
 
       # Seed from the prev nightly + build current source warm (xtask bench
       # rebuilds stdlib via the warm self-build). Same path as CI build-and-test.

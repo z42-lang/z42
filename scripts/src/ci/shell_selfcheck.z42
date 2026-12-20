@@ -99,6 +99,32 @@ void _ciGoldenChecks() {
     Console.WriteLine("  ✓ CI goldens: both consumers, language and library mirrors, missing bundles");
 }
 
+void _ciBenchCacheChecks(string root) {
+    string workflow = File.ReadAllText(Path.Join(root, ".github/workflows/bench-pr.yml"));
+    string warm = _ciJobSection(workflow, "bench-cache-warm");
+    _gateAssert(warm.Contains("save-if: ${{ github.event_name != 'pull_request' }}")
+        && warm.Contains("if: steps.rust-cache.outputs.cache-hit != 'true'"), "read-only PRs and no rebuild on exact cache hits");
+    foreach (var job in new string[]{ "bench-vm-criterion", "bench-regression" }) {
+        string section = _ciJobSection(workflow, job);
+        int cache = section.IndexOf("- *bench-cache");
+        int seed = section.IndexOf(job == "bench-vm-criterion" ? "- &seed-base" : "- *seed-base");
+        _gateAssert(cache >= 0 && cache < seed && seed < section.IndexOf("uses: ./.github/actions/ci-bootstrap"),
+            "both measurements start with independent dependency copies: " + job);
+    }
+    string body = _ciShellBody(workflow, "- &seed-base");
+    string dir = _xtaskWork(root, "bench cache"); _resetDir(dir);
+    try {
+        string file = "artifacts/build/runtime/release/deps/example.rlib";
+        string baseline = Path.Join(dir, "base-src/" + file);
+        new Process("bash").Arg("-c").Arg(body).WorkingDirectory(dir).Run().EnsureSuccess();
+        _gateAssert(!File.Exists(baseline), "cold cache leaves Cargo to build dependencies");
+        _scWrite(dir, file, "cached");
+        new Process("bash").Arg("-c").Arg(body).WorkingDirectory(dir).Run().EnsureSuccess();
+        File.WriteAllText(Path.Join(dir, file), "rebuilt");
+        _gateAssert(File.ReadAllText(baseline) == "cached", "rebuilding head cannot change base dependencies");
+    } finally { Directory.Delete(dir, true); }
+}
+
 void _ciSchedulingChecks() {
     string workflow = File.ReadAllText(Path.Join(_root(), ".github/workflows/ci.yml"));
     string workflowHeader = workflow.Substring(0, workflow.IndexOf("\njobs:"));
