@@ -1,6 +1,6 @@
 //! Reflection context operations keep registry guards inside Loader.
 use super::{Arc, Module, NamedFunction, RuntimeLoader};
-use crate::loader::contexts::{AssemblyId, ContextId, ContextLoadError, ContextState, UnloadOutcome};
+use crate::loader::contexts::{AssemblyId, ContextId, ContextLoadError, ContextState, PluginEndpoint, UnloadOutcome};
 use crate::object::TypeDesc;
 use crate::object::tokens::TypeId;
 
@@ -38,6 +38,26 @@ impl RuntimeLoader<'_> {
 
     pub(crate) fn unload_context(&self, context: ContextId) -> UnloadOutcome {
         self.state.context_registry.lock().unload(context)
+    }
+
+    /// Share only the SDK location, never the parent's program or plugin search roots.
+    pub(crate) fn plugin_libraries(&self) -> Option<std::path::PathBuf> {
+        self.search_dirs_snapshot().into_iter().find(|dir| {
+            dir.join(crate::loader::prelude::PRELUDE_FILE).to_str()
+                .is_some_and(|path| self.state.vfs.exists(path))
+        })
+    }
+
+    pub(crate) fn attach_plugin(&self, id: ContextId, endpoint: PluginEndpoint) -> bool {
+        self.state.context_registry.lock().attach_plugin(id, endpoint)
+    }
+
+    pub(crate) fn plugin(&self, id: ContextId) -> Option<PluginEndpoint> {
+        self.state.context_registry.lock().plugin(id)
+    }
+
+    pub(crate) fn context_diagnostics(&self, id: ContextId) -> String {
+        self.state.context_registry.lock().diagnostics(id)
     }
 
     pub(crate) fn context_name(&self, context: ContextId) -> Option<String> {

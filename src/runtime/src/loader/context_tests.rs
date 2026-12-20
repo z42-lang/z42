@@ -622,3 +622,59 @@ fn instance_allocated_between_sweep_slices_protects_its_descriptor() {
     assert_eq!(loader.context_registry.lock().context_state(ctx), Some(ContextState::Reclaimed));
     assert!(ty.upgrade().is_none());
 }
+
+#[test]
+fn repeated_unload_drops_registry_entries_without_reusing_ids() {
+    let mut r = ContextRegistry::new();
+    for i in 1..=4096 {
+        let cid = r.create_collectible("scan");
+        let aid = r.load_into(cid, "plugin", mk_module(&["Plugin.Item"])).unwrap();
+        assert_eq!((cid.0, aid.0), (i, i));
+        assert_eq!(r.unload(cid), UnloadOutcome::Marked);
+        assert_eq!(r.reclaim(&r.liveness_snapshot(), &HashSet::new()).0, 1);
+        assert_eq!(r.context_state(cid), Some(ContextState::Reclaimed));
+        assert_eq!(r.unload(cid), UnloadOutcome::AlreadyUnloading);
+        assert!(r.context_name(cid).is_none() && r.assembly_name(aid).is_none());
+        assert_eq!((r.contexts.len(), r.assemblies.len()), (1, 1));
+    }
+    assert_eq!(r.context_state(ContextId(4097)), None);
+}
+
+#[test]
+fn diagnostics_only_observe_retaining_edges_from_the_last_sweep() {
+    let heap = crate::gc::Heap::default();
+    let loader = crate::loader::LoaderState::new(Arc::new(crate::pal::fs::MemoryFs::new()));
+    heap.set_context_reclaimer(loader.context_reclaimer(Arc::new(|_, _| {})));
+    let id = loader.context_registry.lock().create_collectible("observed");
+    let report = || loader.context_registry.lock().diagnostics(id);
+    assert_eq!(report(), "Active");
+    let handle = heap.alloc_object(dummy_type_desc("Context"), vec![], NativeData::LoadContextHandle(id));
+    let pin = heap.pin_root(handle);
+    loader.context_registry.lock().unload(id);
+    assert_eq!(report(), "Unloading");
+    heap.collect_full();
+    assert!(report().contains("Context=1"));
+    heap.unpin_root(pin);
+    heap.collect_full();
+    assert_eq!(report(), "Reclaimed");
+}
+
+#[test]
+fn plugin_endpoint_lives_through_unload_and_in_flight_calls() {
+    use std::sync::mpsc::{channel, TryRecvError};
+    let mut registry = ContextRegistry::new();
+    let id = registry.create_collectible("worker");
+    let (tx, rx) = channel();
+    assert!(!registry.attach_plugin(ContextId::ROOT, tx.clone()));
+    assert!(registry.attach_plugin(id, tx.clone()));
+    assert!(!registry.attach_plugin(id, tx));
+    assert_eq!(registry.reclaim(&registry.liveness_snapshot(), &HashSet::new()).0, 0);
+    let accepted = registry.plugin(id).unwrap();
+    registry.unload(id);
+    assert!(registry.plugin(id).is_none());
+    assert_eq!(registry.reclaim(&registry.liveness_snapshot(), &HashSet::from([id])).0, 0);
+    assert_eq!(registry.reclaim(&registry.liveness_snapshot(), &HashSet::new()).0, 1);
+    assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
+    drop(accepted);
+    assert!(matches!(rx.try_recv(), Err(TryRecvError::Disconnected)));
+}

@@ -18,6 +18,16 @@ public sealed class AssemblyLoadContext {
     [Native("__lctx_create_collectible")]
     public static extern AssemblyLoadContext CreateCollectible(string name);
 
+    /// 当前 VM 内不复用的标识。单独保留标识不会阻止回收。
+    [Native("__lctx_id")]
+    public extern long Id { get; }
+
+    /// 查询当前 VM 内的 Active、Unloading、Reclaimed 或 Unknown 状态。
+    ///
+    /// 若卸载请求已参加过 major GC，Unloading 后还会列出上次清扫观察到的各类保留边数量。
+    [Native("__lctx_diagnostics")]
+    public static extern string GetUnloadDiagnostics(long id);
+
     /// 上下文名字（root 恒为 "root"）。
     [Native("__lctx_name")]
     public extern string Name { get; }
@@ -49,4 +59,48 @@ public sealed class AssemblyLoadContext {
     // 标记本上下文为 Unloading（native）。root 检查在上面的 Unload() 里做（抛类型化异常）。
     [Native("__lctx_unload")]
     private extern void __unload();
+}
+
+/// 在独立 VM 中运行一个有状态的插件实例。只在 VM 间传递字符串。
+///
+/// 入口为公开的无参构造类，须声明 public string Invoke(string input)。
+/// 插件与宿主具有相同的进程权限，只能加载受信任的代码。
+public sealed class PluginInstance {
+    private AssemblyLoadContext _context;
+
+    /// 从插件包构造独立实例，依赖按插件所在目录解析。
+    public PluginInstance(string path, string className) {
+        this._context = AssemblyLoadContext.CreateCollectible(className);
+        bool ready = false;
+        try {
+            PluginInstance.Start(this._context, path, className);
+            ready = true;
+        } finally {
+            if (!ready) { this._context.Unload(); }
+        }
+    }
+
+    /// 可传给 AssemblyLoadContext.GetUnloadDiagnostics 的非持有标识。
+    public long ContextId { get { return this._context.Id; } }
+
+    /// 在同一实例上串行执行入口。插件失败或实例已卸载时抛出 InvalidOperationException。
+    public string Invoke(string input) {
+        return PluginInstance.Call(this._context, input);
+    }
+
+    /// 先构造新版本，成功后显式卸载旧版本并返回替代实例。失败时旧版本仍可调用。
+    public PluginInstance Reload(string path, string className) {
+        PluginInstance next = new PluginInstance(path, className);
+        this.Unload();
+        return next;
+    }
+
+    /// 停止接受新调用。已接受的调用可完成，最后一个引用消失后由 major GC 请求工作线程退出。
+    public void Unload() { this._context.Unload(); }
+
+    [Native("__lctx_start_plugin")]
+    private static extern void Start(AssemblyLoadContext context, string path, string className);
+
+    [Native("__lctx_invoke_plugin")]
+    private static extern string Call(AssemblyLoadContext context, string input);
 }

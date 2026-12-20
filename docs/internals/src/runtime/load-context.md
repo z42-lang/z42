@@ -1,6 +1,6 @@
 # 加载上下文（AssemblyLoadContext / ALC 地基）
 
-> 待办：**强制清理** / whyRetained 诊断 / 跨 context 执行未实施。目标架构全景见
+> 待办：强制清理、完整根路径诊断和同一 VM 内跨上下文执行尚未实施。目标架构全景见
 > [`docs/internals/src/runtime/load-context-design.md`](load-context-design.md)、
 > [`docs/internals/src/runtime/tiered-execution.md`](tiered-execution.md)。
 > 本页写已实现部分：代码边界 + zpkg 运行时身份；惰性卸载（`Unload()` + GC 回收）。
@@ -36,7 +36,9 @@ GC 在暂停期间遍历幸存对象，回收快照中没有被保留的上下�
 |------|------|------|
 | `Std.Runtime.AssemblyLoadContext` | `Default()`（静态） | 永驻 root 上下文 |
 | | `CreateCollectible(name)`（静态） | 建可回收上下文 |
-| | `Name` / `IsCollectible`（实例属性） | 名字 / 是否可回收 |
+| | `Id` / `GetUnloadDiagnostics(id)` | 用 VM 内编号查询卸载状态和保留边 |
+| `Std.Runtime.PluginInstance` | `Invoke` / `Reload` / `Unload` | 独立 VM 中的有状态实例 |
+| `Std.Runtime.AssemblyLoadContext` | `Name` / `IsCollectible`（实例属性） | 名字 / 是否可回收 |
 | | `Load(zpkgPath) -> Assembly`（实例） | 载入 zpkg（反射可见，暂不可跨 context 调用） |
 | | `GetAssemblies()`（实例） | 已载入的 assembly |
 | | `Unload()`（实例） | 标记 Unloading，GC 惰性回收（root 抛 `InvalidOperationException`）——见下「卸载 / 回收」 |
@@ -78,6 +80,42 @@ root 的执行依赖逐包登记。`AssemblyLoadContext.Load` 调用
 根上下文的类型描述符记录各自声明的实例构造器。构造器反射按 TypeId 取得已注册描述符，入口包和
 惰性加载包共用该清单。仅存于隔离上下文的类型走反射可见性边界，构造器枚举返回空集合。
 
+### 插件发现与执行
+
+编译器的 Analyzer、Generator 和构建器的 BuildHooks 用临时 collectible 上下文枚举类型，
+在 `finally` 中请求卸载。它们仍通过 `ModuleLoader.Load` 在宿主执行，使用宿主的接口和对象。
+临时上下文只管理枚举所用的副本。测试发现保存可调用的自由函数投影，仍使用默认上下文。
+
+`PluginInstance` 适合需要按版本替换且能通过字符串交换数据的受信任插件。每个实例拥有独立的
+解释器 VM、工作线程、堆、类型表和静态字段。入口包目录先于宿主标准库目录解析依赖。
+宿主和插件共享进程权限以及 VFS。宿主可使用解释器或 JIT，插件不依赖宿主对象布局。
+
+```z42
+var plugin = new PluginInstance("v1/plugin.zpkg", "Demo.Entry");
+try {
+    string result = plugin.Invoke("hello");
+    plugin = plugin.Reload("v2/plugin.zpkg", "Demo.Entry");
+    string updated = plugin.Invoke("hello");
+} finally {
+    plugin.Unload();
+}
+```
+
+插件类提供公开无参构造与 `public string Invoke(string input)`。工作线程在构造成功后才应答，
+把实例固定在子堆内，串行处理请求。宿主等待时进入 GC 安全点。通道只传递拥有独立存储的字符串，
+插件异常转换为宿主的 `InvalidOperationException`。替换失败时仍可使用旧实例。成功时
+`Reload` 调用旧版本的 `Unload()` 并返回新实例，调用方负责发布返回值。并发发布应由宿主同步。
+卸载后拒绝新调用，已获通道的调用可以完成。GC 移除上下文时释放通道，工作线程排空队列后退出；
+`Reclaimed` 表示宿主已移除记录，不保证工作线程已经退出。没有卸载请求时，丢失代理也不会关闭通道。
+
+### 无强引用的卸载观察
+
+保存 `AssemblyLoadContext.Id` 或 `PluginInstance.ContextId`，放下所有对象后用
+`AssemblyLoadContext.GetUnloadDiagnostics(id)` 查询。记录按递增编号存入有序表，编号在 VM 内不复用。
+未分配的编号返回 `Unknown`，已分配但已移除的返回 `Reclaimed`。首次卸载请求至首次参与清扫之间
+返回 `Unloading`，之后附上上轮的上下文、程序集、类型、成员、实例和泛型实参保留边计数。
+同一对象可能产生多条边。计数仅用于定位引用类别，不能推导完整 GC 根路径。
+
 ## 卸载 / 回收
 
 VM 存活期间，丢失最后一个托管句柄不会触发卸载。宿主应保留句柄直到发出卸载请求。
@@ -107,8 +145,8 @@ Active ──Unload()──▶ Unloading ──(GC 判定无引用)──▶ Rec
      自己的 `Arc`，后续分配会重新登记借用。
 3. **reclaim**（sweep 后，STW 内）：从标记完成时的 `Unloading` 快照中回收不在 `live_contexts` 的 context，
    清扫切片之间进入 `Unloading` 的 context 由下轮 major 判定。回收时移除待卸载索引项，
-   释放 `AssemblyEntry.module` 的强引用并标记 `Reclaimed`。仍持有模块的反射查询结束后，
-   最后一份强引用才会释放。待卸载集合清空时释放索引容量，历史编号和名称仍可查询。
+   删除上下文和程序集条目并释放 `AssemblyEntry.module` 的强引用。仍持有模块的反射查询结束后，
+   最后一份强引用才会释放。待卸载集合清空时释放索引容量，历史编号只保留状态语义。
 4. **回收峰值容量**。部分上下文仍被保留时，待卸载集合、程序集和描述符反向索引按各自的负载收缩。
    反射类型弱缓存、成员键和句柄索引清除失效投影后也沿用这一规则。容量至少为 1024 且占用不足
    四分之一时，按现有条目数的两倍请求收缩。重排发生在回收阶段，不重置句柄计数器，也不淘汰有效身份。
@@ -118,8 +156,8 @@ GC 经 `ContextReclaim` 驱动。Loader 在适配器和快照中保存对注册�
 
 ## 边界与后续
 
-- **不含**：**强制卸载 / tombstone/trap**（有引用就不回收）、`whyRetained` 诊断、细粒度
-  hot-reload、**跨 context 执行**（collectible zpkg 只保证反射可见，其函数暂不可跨 context 调用）。
+- **不含**：**强制卸载 / tombstone/trap**（有引用就不回收）、完整 GC 根路径诊断、细粒度
+  hot-reload、**同一 VM 内跨 context 执行**（collectible zpkg 只保证反射可见，其函数暂不可跨 context 调用）。
 - 既有 `Std.Runtime.Runtime.LoadZpkg` / `CallStatic`（DEFERRED stub）保留不动；`AssemblyLoadContext.Load`
   是动态加载能力的正确归宿，是后续收敛的方向。
 
