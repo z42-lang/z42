@@ -48,11 +48,16 @@ int _testExamples(TestDocsCommand o) {
         string c = consoles[i];
         string rel = c.Substring(Path.Join(root, "examples").Length + 1);
         ExampleRunResult r = results[i];
-        ConsoleError.Write(r.Diagnostics);
-        steps = steps + r.Steps;
-        if (r.Failed) { failed = failed + 1; }
-        else if (r.Blessed) { blessed = blessed + 1; Console.WriteLine("  ✎ examples/" + rel + " (rewritten — review the diff, restore [..] wildcards if needed)"); }
-        else { Console.WriteLine("  ✓ examples/" + rel + " (" + r.Steps.ToString() + " steps)"); }
+        var outcome = r.Outcome;
+        if (outcome is ExampleOutcome.Failed(report)) { ConsoleError.Write(report); }
+        if (r.Sandbox != "") { ConsoleError.WriteLine("      sandbox kept: " + r.Sandbox); }
+        if (outcome is ExampleOutcome.Passed(n)) {
+            steps += n;
+            Console.WriteLine("  ✓ examples/" + rel + " (" + n.ToString() + " steps)");
+        } else if (outcome is ExampleOutcome.Rewritten(count)) {
+            steps += count; blessed++;
+            Console.WriteLine("  ✎ examples/" + rel + " (rewritten — review the diff, restore [..] wildcards if needed)");
+        } else { failed++; }
     }
     if (failed > 0) {
         ConsoleError.WriteLine("  ❌ examples: " + failed.ToString() + " of " + consoles.Length.ToString() + " transcript(s) failed");

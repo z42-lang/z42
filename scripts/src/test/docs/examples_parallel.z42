@@ -15,8 +15,6 @@ ExampleRunResult[] _runExampleSessions(string[] consoles, int jobs, Func<string,
 ExampleRunResult _runExampleSession(string path, Func<string, ExampleRunResult> run) {
     try { return run(path); }
     catch (Exception e) {
-        var failed = new ExampleRunResult(); failed.Failed = true;
-        failed.Diagnostics = "    ✗ " + path + ": " + e.Message + "\n";
-        return failed;
+        return new ExampleRunResult(ExampleOutcome.Failed("    ✗ " + path + ": " + e.Message + "\n"));
     }
 }

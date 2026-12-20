@@ -63,6 +63,8 @@ public sealed class TypeOpEmitter {
     // x is <structural pattern> → bool（模式匹配核心 A1）：经 PatternEmitter 匹配到 match/fail 块，
     // 收口成布尔结果寄存器。绑定在 match 路径写入（Locals），true 分支支配其使用（无害于不匹配路径）。
     internal TypedReg _emitIsPattern(BoundIsPatternExpr e) {
+        TypedReg direct = this._ee._tryUnionFieldTest(e);
+        if (direct != null) { return direct; }
         TypedReg subj = this._ee.Emit(e.E);
         TypedReg result = this._ctx.Alloc(IrType.Bool);
         string matchL = this._ctx.Fresh("is_match");

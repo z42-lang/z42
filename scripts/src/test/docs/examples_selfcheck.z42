@@ -6,6 +6,8 @@ using Std.Collections;
 using Std.Threading;
 
 int _selfcheckExamplesStage() {
+    _gateAssert(_sandboxPath("/a", "b/.././c/") == "/a/c" && _sandboxPath("/a", "..") == "/"
+        && _sandboxPath("/x", "y") == "/x/y" && _sandboxPath("/x", "y\\z") == "/x/y/z", "transcript paths retain root and collapse dot segments");
     string[] trimmed = _trimTrailingBlank(new string[]{ "a", "", "b", " ", "" });
     _gateAssert(trimmed.Length == 3 && trimmed[1] == "" && trimmed[2] == "b", "preserve interior blank lines");
     _gateAssert(_trimTrailingBlank(new string[]{ " ", "" }).Length == 0, "all blank transcript");
@@ -58,19 +60,16 @@ void _selfcheckExampleStderr() {
         string error = "$ cat missing.txt\n[stderr]\ncat: no such file\n[exit: 1]\n";
         _gateAssert(_renderTranscript(_parseTranscript(error)) == error, "stderr marker survives rendering");
         File.WriteAllText(path, error);
-        _gateAssert(!_runTranscript("", path, 1000, false, false).Failed, "stderr and nonzero exit match together");
+        _gateAssert(_runTranscript("", path, 1000, false, false).Outcome is ExampleOutcome.Passed(_), "stderr and nonzero exit match together");
 
-        // Identical text on stdout must fail, including in update mode.
+        // A later stream failure must also discard the first step’s pending rewrite.
         File.WriteAllText(Path.Join(dir, "value.txt"), "cat: no such file");
-        string wrong = "$ cat value.txt\n[stderr]\ncat: no such file\n";
+        string wrong = "$ cat value.txt\nold\n$ cat value.txt\n[stderr]\ncat: no such file\n";
         File.WriteAllText(path, wrong);
         ExampleRunResult bad = _runTranscript("", path, 1000, true, false);
-        foreach (var line in bad.Diagnostics.Split("\n")) {
-            string kept = line.Trim();
-            if (kept.StartsWith("sandbox kept: ")) { Directory.Delete(kept.Substring(14), true); }
-        }
-        _gateAssert(bad.Failed && bad.Diagnostics.Contains("expected empty stdout")
-            && bad.Diagnostics.Contains(path + ":1") && File.ReadAllText(path) == wrong,
+        if (bad.Sandbox != "") { Directory.Delete(bad.Sandbox, true); }
+        _gateAssert(bad.Outcome is ExampleOutcome.Failed(report) && report.Contains("expected empty stdout")
+            && report.Contains(path + ":3") && File.ReadAllText(path) == wrong,
             "bless cannot accept output on the wrong stream");
     } finally { Directory.Delete(dir, true); }
 }
@@ -100,21 +99,19 @@ void _selfcheckExampleParallel() {
         if (i == 0) { ready.Signal(); release.Wait(); }
         if (i == 1) { ready.Wait(); release.Signal(); }
         if (i == 2) { throw new Exception("fixture session failure"); }
-        var result = new ExampleRunResult(); result.Steps = i + 1;
-        result.Diagnostics = name;
-        return result;
+        return new ExampleRunResult(ExampleOutcome.Passed(i + 1), name);
     });
-    _gateAssert(results[0].Steps == 1 && results[1].Steps == 2 && results[0].Diagnostics == "0"
-        && results[1].Diagnostics == "1", "parallel sessions overlap and retain ordered results");
-    _gateAssert(results[2].Failed && results[2].Diagnostics.Contains("fixture session failure"), "worker exceptions fail their session");
+    _gateAssert(results[0].Outcome is ExampleOutcome.Passed(1) && results[1].Outcome is ExampleOutcome.Passed(2)
+        && results[0].Sandbox == "0" && results[1].Sandbox == "1", "parallel sessions overlap and retain ordered results");
+    _gateAssert(results[2].Outcome is ExampleOutcome.Failed(reason) && reason.Contains("fixture session failure"), "worker exceptions fail their session");
     bool allOnce = visits.Gate.Read((int s) => visits.Counts[0] == 1 && visits.Counts[1] == 1 && visits.Counts[2] == 1);
     _gateAssert(allOnce, "each session executes exactly once");
-    _gateAssert(_runExampleSessions(new string[0], 0, (string name) => new ExampleRunResult()).Length == 0, "empty example queue starts no workers");
-    _gateAssert(_runExampleSessions(new string[]{ "one" }, 8, (string name) => new ExampleRunResult()).Length == 1, "worker count can exceed session count");
+    _gateAssert(_runExampleSessions(new string[0], 0, (string name) => new ExampleRunResult(ExampleOutcome.Passed(0))).Length == 0, "empty example queue starts no workers");
+    _gateAssert(_runExampleSessions(new string[]{ "one" }, 8, (string name) => new ExampleRunResult(ExampleOutcome.Passed(0))).Length == 1, "worker count can exceed session count");
     var order = new List<string>();
     _runExampleSessions(new string[]{ "b", "a" }, 1, (string name) => {
         order.Add(name);
-        return new ExampleRunResult();
+        return new ExampleRunResult(ExampleOutcome.Passed(0));
     });
     _gateAssert(String.Join(",", order.ToArray()) == "b,a", "single-worker bless executes in input order");
     var invalid = new TestDocsCommand(); invalid.Jobs = -1;
@@ -127,19 +124,16 @@ void _selfcheckExampleParallel() {
         File.WriteAllText(path, "$ cd child\n$ cat value.txt\nordered\n");
         ExampleRunResult[] runs = _runExampleSessions(new string[]{ path, path }, 2,
             (string c) => _runTranscript("", c, 1000, false, false));
-        _gateAssert(!runs[0].Failed && !runs[1].Failed && runs[0].Steps == 2 && runs[1].Steps == 2,
+        _gateAssert(runs[0].Outcome is ExampleOutcome.Passed(2) && runs[1].Outcome is ExampleOutcome.Passed(2),
             "concurrent transcripts keep ordered commands in independent sandboxes");
         _gateAssert(!File.Exists(Path.Join(dir, "value.txt")), "transcript working directories do not escape the sandbox");
         File.WriteAllText(path, "$ cd child\n$ cat value.txt\nwrong\n");
         ExampleRunResult bad = _runExampleSession(path, (string c) => _runTranscript("", c, 1000, false, false));
-        _gateAssert(bad.Failed && bad.Diagnostics.Contains(path + ":") && bad.Diagnostics.Contains("$ cat value.txt"),
+        _gateAssert(bad.Outcome is ExampleOutcome.Failed(report) && report.Contains(path + ":") && report.Contains("$ cat value.txt"),
             "transcript mismatch keeps source location and command diagnostics");
-        foreach (var line in bad.Diagnostics.Split("\n")) {
-            string kept = line.Trim();
-            if (kept.StartsWith("sandbox kept: ")) { Directory.Delete(kept.Substring(14), true); }
-        }
+        if (bad.Sandbox != "") { Directory.Delete(bad.Sandbox, true); }
         ExampleRunResult blessed = _runTranscript("", path, 1000, true, false);
-        _gateAssert(blessed.Blessed && !blessed.Failed && File.ReadAllText(path).Contains("ordered"), "bless rewrites expected output");
+        _gateAssert(blessed.Outcome is ExampleOutcome.Rewritten(2) && File.ReadAllText(path).Contains("ordered"), "bless rewrites expected output");
     } finally { Directory.Delete(dir, true); }
     Console.WriteLine("  ✓ examples parallel: overlap, exactly once, ordered results, exceptions, empty queue and sandbox isolation");
 }
