@@ -46,7 +46,8 @@ regen 一次 golden `.zbc`、连同 `.z42` 布局打成 `current-sdk-ubuntu-late
 所有 Linux x64 下游消费方（包括不调 Cargo 的 `compile-test-assets`、`compiler-checks`、`test stdlib --no-build`、`publish-nightly`，以及只需要交叉编译或静态库的 `package-android`、`package-wasm`、`test-wasm`、`test-android`、`test-desktop`）均使用 `vm: prebuilt`，直接复用 `compile-toolchain` 上传的 `z42vm-linux-x64`（VM 与同目录 cdylib）。
 iOS 模拟器测试通过 `vm: prebuilt-macos-arm64` 复用同一轮 `package-ios` 交叉编译前上传的 macOS ARM64 宿主 VM 和动态库。每片仍需校验宿主、启动 VM、下载独立的模拟器运行时包并运行 Xcode 测试。缺少宿主库或 VM 无法启动会直接报错。其他宿主仍在本机编译。
 需要后续执行 Cargo 的预编译消费方通过 `rust-targets` 或显式 `setup-rust: "true"` 安装 Rust 与 Swatinem 缓存，不重复编译宿主 release VM。
-`package-host` 使用 `vm: deferred` 只准备 Rust 和缓存；`package sdk` 构建完整 components 运行时图，并用同一图的 VM 编译及发布工具链程序，不再预先构建另一套普通 release VM。组件单测目标、统一 feature 和发行包验证仍保留。
+`package-host` 在四个平台统一用 Bash 执行 `run` 步骤，确保 Windows 同步等待无扩展名的 `.github/ci/xtask` 并传递退出码。
+该任务使用 `vm: deferred` 只准备 Rust 和缓存；`package sdk` 构建完整 components 运行时图，并用同一图的 VM 编译及发布工具链程序，不再预先构建另一套普通 release VM。组件单测目标、统一 feature 和发行包验证仍保留。
 
 `test-vm-jit` 使用 `vm: deferred` 准备 Rust 和 debug 依赖缓存，由 `xtask test e2e` 构建 debug VM 和压缩库，
 保留 debug 断言及溢出检查，并跳过 release 链接。全量 JIT golden 单 job 即可在 ~2 分钟内完成。
