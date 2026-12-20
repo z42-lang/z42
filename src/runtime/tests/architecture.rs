@@ -899,6 +899,10 @@ const CORE_C_HEADERS: &[&str] = &["z42_abi.h", "z42_host.h", "z42_native.h", "z4
 const INTERNAL_C_EXPORTS: &[(&str, &str)] = &[
     ("src/cli.rs", "z42_main_v1"),
     ("src/host/ffi.rs", "z42_web_breakpoint"),
+    ("src/host/ffi.rs", "z42_web_open"),
+    ("src/host/ffi.rs", "z42_web_alloc"),
+    ("src/host/ffi.rs", "z42_web_free"),
+    ("src/host/ffi.rs", "z42_web_asset"),
 ];
 
 fn strip_c_comments(src: &str) -> String {

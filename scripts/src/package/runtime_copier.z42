@@ -48,7 +48,7 @@ _RtCopy[] _rtResolveCopies(string root, string packName, string rid, string dyna
         if (hasStatic && _rtHasForm(lib, "static")) {
             string file = _rtStaticName(root, stem, rid);
             if (lib.Kind == "core") {
-                core = _rtMkCopy(Path.Join(Path.Join(staticDir, "examples"), file), "native/" + file, stem, "static");
+                core = _rtMkCopy(Path.Join(staticDir, file), "native/" + file, stem, "static");
             } else {
                 xs.Add(_rtMkCopy(Path.Join(lib.Provider ? providers : staticDir, file), "native/" + file, stem, "static"));
             }

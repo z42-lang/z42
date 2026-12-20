@@ -31,9 +31,8 @@ pub unsafe extern "C" fn z42_component_register_shared(
     }
 }
 
-/// Final static archives provide their selected composition. A dynamic Core
-/// discovers providers during preparation and has no linked defaults.
-#[cfg(not(feature = "static-embedding"))]
+/// Compatibility entry point; platforms and workloads register their selected
+/// static components explicitly via `z42_component_register_static`.
 #[unsafe(no_mangle)]
 pub extern "C" fn z42_component_init_linked() -> ComponentStatus { ComponentStatus::OK }
 

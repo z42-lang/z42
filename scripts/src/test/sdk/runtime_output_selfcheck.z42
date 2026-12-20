@@ -38,7 +38,7 @@ void _rtOutputCheckBuiltin(string root, string staticName) {
     _gateAssert(_runtimeOut(bare, "release") == _rtOutputExpect(bare, "release-dynamic"), "the workspace graph hosts z42vm");
     _gateAssert(_componentCargoOut(bare, "debug") == _rtOutputExpect(bare, "components/debug"), "the dynamic graph hosts the components");
     _gateAssert(_componentStaticDir(bare, _detectHostRid()) == _rtOutputExpect(bare, "components/static"), "the static graph hosts the desktop archives");
-    _gateAssert(_componentStaticArchive(bare, _componentCargoOut(bare, "release")) == _rtOutputExpect(bare, "components/static/release/examples/" + staticName),
+    _gateAssert(_componentStaticArchive(bare, _componentCargoOut(bare, "release")) == _rtOutputExpect(bare, "components/static/release/" + staticName),
         "the static archive sits under the static graph, beside the dynamic output dir");
 }
 
@@ -51,7 +51,7 @@ void _rtOutputCheckTable(string root, string staticName) {
     _gateAssert(_componentCargoOut(custom, "debug") == _rtOutputExpect(custom, "out/graph/debug"), "the dynamic graph follows the table");
     _gateAssert(_componentStaticDir(custom, _detectHostRid()) == _rtOutputExpect(custom, "out/graph/libs"), "the static graph follows the table");
     _gateAssert(_rtTargetDir(custom, "tests") == _rtOutputExpect(custom, "out/graph/test"), "the unit-test graph follows the table");
-    _gateAssert(_componentStaticArchive(custom, _componentCargoOut(custom, "release")) == _rtOutputExpect(custom, "out/graph/libs/release/examples/" + staticName),
+    _gateAssert(_componentStaticArchive(custom, _componentCargoOut(custom, "release")) == _rtOutputExpect(custom, "out/graph/libs/release/" + staticName),
         "the static archive is located from the dynamic output dir under a custom table");
 
     string partialTable = _rtOutputFixture(root, "rt-output-partial", "[runtime.output]\ntests = \"unit\"\n");
@@ -84,7 +84,7 @@ void _rtOutputCheckRepository(string root, string staticName) {
         _gateAssert(listed, "the layout tree lists the " + kind + " graph");
     }
     _gateAssert(_componentStaticArchive(root, _componentCargoOut(root, "release"))
-        == Path.Join(_componentStaticDir(root, _detectHostRid()), "release/examples/" + staticName),
+        == Path.Join(_componentStaticDir(root, _detectHostRid()), "release/" + staticName),
         "the repository table agrees with the desktop static graph");
     _gateAssert(_runtimeTestTarget() == _rtTargetDir(root, "tests"), "the Rust unit-test graph reads the table");
 }

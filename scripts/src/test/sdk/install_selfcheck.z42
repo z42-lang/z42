@@ -49,7 +49,7 @@ int _testPackagesInstall() {
     }
     Directory.Create(Path.GetDirectoryName(_componentStaticArchive(root, fakeCargoOut)));
     File.WriteAllText(_componentStaticArchive(root, fakeCargoOut), "fake-static-lib");
-    string staticDir = Path.GetDirectoryName(Path.GetDirectoryName(_componentStaticArchive(root, fakeCargoOut)));
+    string staticDir = Path.GetDirectoryName(_componentStaticArchive(root, fakeCargoOut));
     File.WriteAllText(Path.Join(staticDir, "z42-link.txt"), "link-z42");
     foreach (var stem in new string[]{ "z42_interp", "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }) {
         File.WriteAllText(Path.Join(staticDir, _componentStaticName(stem, _detectHostRid())), "static-" + stem);

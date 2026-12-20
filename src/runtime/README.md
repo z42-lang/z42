@@ -52,6 +52,6 @@ xtask test e2e                                       # VM golden 端到端（int
 | [`src/README.md`](src/README.md) | Core `src/` 下各领域子目录的顶层职责边界 |
 | [`crates/README.md`](crates/README.md) | Rust workspace 独立子 crate 清单与分级说明 |
 | [`include/README.md`](include/README.md) | C ABI 头文件与聚合发布入口（`z42.h`） |
-| `examples/z42.rs` | `static-embedding` 最终静态链接 target（产出统一命名 C 静态归档 `libz42.a` / `z42.lib`） |
+| `src/host/ffi.rs` | C 宿主 ABI 入口（含 `wasm32` + `static-embedding` 的 `z42_web_*` 适配入口） |
 | `build.rs` | 配置 Rust 目标和 C 互操作测试库；`xtask test runtime` 在 Cargo 前用同一 Release 宿主编译原生互操作与嵌入样例 |
 | `tests/` / [`benches/README.md`](benches/README.md) | 跨模块集成测试（含 `architecture.rs`、`zbc_compat.rs`、`native_interop_e2e.rs`）与原生基准 |

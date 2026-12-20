@@ -69,23 +69,3 @@ string[] _cargoRecordedSearchPaths(string output) {
     if (paths.Length == 0) { throw new CliException("Cargo produced no artifact search paths: " + log); }
     return paths;
 }
-
-// Cargo replays rustc notes for fresh targets too. Only the actual Core
-// staticlib describes its final native link closure, in linker order.
-string _cargoCoreLinkFlags(string output, string rid) {
-    if (rid == "browser-wasm") { return ""; }
-    string prefix = "native-static-libs:";
-    foreach (var line in File.ReadAllText(Path.Join(output, "cargo-artifacts.jsonl")).Split("\n")) {
-        if (!line.Contains(prefix)) { continue; }
-        var record = JsonValue.Parse(line);
-        if (record.Get("reason").AsString() != "compiler-message") { continue; }
-        var target = record.Get("target");
-        if (target.Get("name").AsString() != "z42" || target.Get("crate_types").At(0).AsString() != "staticlib") { continue; }
-        string message = record.Get("message").Get("message").AsString();
-        if (message.StartsWith(prefix)) {
-            string flags = message.Substring(prefix.Length).Trim();
-            if (flags.Length > 0) { return flags; }
-        }
-    }
-    throw new CliException("missing native-static-libs for Core staticlib: " + output);
-}

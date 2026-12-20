@@ -36,6 +36,4 @@ mod execution_roles;
 
 // C ABI declarations: src/runtime/include/z42_components.h, included by z42.h.
 mod ffi;
-pub use ffi::{z42_component_register_shared, z42_component_register_static};
-#[cfg(not(feature = "static-embedding"))]
-pub use ffi::z42_component_init_linked;
+pub use ffi::{z42_component_init_linked, z42_component_register_shared, z42_component_register_static};
