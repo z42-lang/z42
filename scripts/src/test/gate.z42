@@ -313,9 +313,9 @@ int _gateExamples() {
         int c = _buildToolchain(); if (c != 0) { return c; }
         c = _packageDevSdk(""); if (c != 0) { return c; }
     }
-    ExamplesOptions eo = new ExamplesOptions();
-    eo.Filter = ""; eo.Sdk = sdk; eo.BookOnly = false; eo.Bless = false; eo.Keep = false; eo.TimeoutS = 120;
-    return _testExamples(eo);
+    var options = new TestDocsCommand();
+    options.Sdk = sdk;
+    return _testExamples(options);
 }
 
 // ── shard parsing (shared: _testE2eCore + the test-lib harness) ──────────────

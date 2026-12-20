@@ -112,7 +112,7 @@ void _selfcheckExampleParallel() {
         return new ExampleRunResult();
     });
     _gateAssert(String.Join(",", order.ToArray()) == "b,a", "single-worker bless executes in input order");
-    var invalid = new ExamplesOptions(); invalid.Jobs = -1;
+    var invalid = new TestDocsCommand(); invalid.Jobs = -1;
     _gateAssert(_testExamples(invalid) != 0, "negative jobs fail before SDK preparation");
     string dir = Directory.CreateTempDir("xtask-example-order");
     try {
