@@ -533,10 +533,12 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
 
     private TypedReg _directLambda(BoundLambda lam, TypedReg[] args, Z42Type result) {
         string name = this._liftLambda(lam, true);
-        TypedReg[] caps = this._emitCaptures(lam.Captures, lam.CaptureCount);
-        TypedReg[] all = new TypedReg[caps.Length + args.Length];
-        for (int i = 0; i < caps.Length; i++) { all[i] = caps[i]; }
-        for (int j = 0; j < args.Length; j++) { all[caps.Length + j] = args[j]; }
+        TypedReg[] all = args;
+        if (lam.CaptureCount > 0) {
+            all = new TypedReg[lam.CaptureCount + args.Length];
+            this._emitCapturesInto(lam.Captures, lam.CaptureCount, all);
+            Array.Copy(args, 0, all, lam.CaptureCount, args.Length);
+        }
         TypedReg dst = this._ctx.Alloc(this._ctx.ToIrType(result));
         this._ctx.Emit(new CallInstr(dst, name, all, all.Length));
         return dst;
@@ -566,6 +568,11 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
 
     internal TypedReg[] _emitCaptures(BoundCapture[] captures, int count) {
         TypedReg[] caps = new TypedReg[count];
+        this._emitCapturesInto(captures, count, caps);
+        return caps;
+    }
+
+    private void _emitCapturesInto(BoundCapture[] captures, int count, TypedReg[] caps) {
         for (int i = 0; i < count; i = i + 1) {
             string name = captures[i].Name;
             int local = this._ctx.Locals.Find(name);
@@ -585,7 +592,6 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
                 this._ctx.Emit(new ConstNullInstr(caps[i]));
             }
         }
-        return caps;
     }
 
     // 当前 lifted lambda 的捕获名 → env 槽位（嵌套 lambda 解析外层捕获）；非捕获返回 -1。

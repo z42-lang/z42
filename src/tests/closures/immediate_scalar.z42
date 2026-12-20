@@ -12,6 +12,8 @@ void Main() {
     int a = 2;
     int b = 5;
     Assert.Equal(13, ((int x) => a + b + x)(6));
+    Assert.Equal(2537, ((int x, int y) => a * 1000 + b * 100 + x * 10 + y)(3, 7));
+    Assert.Equal(25, (() => a * 10 + b)());
     Assert.Equal(42, ((int x) => x * 2)(21));
     () -> int outer = () => ((int x) => x + a)(3);
     a = 10;
