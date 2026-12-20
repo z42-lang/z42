@@ -492,7 +492,7 @@ public sealed class TypeChecker {
     private static BoundExpr _lowerOperator(BoundExpr value, MethodSymbol ms, Z42ClassType owner) {
         BoundExpr[] a = new BoundExpr[1];
         a[0] = value;
-        return BoundCall.WithOwner(BoundCall.Marked(new BoundCall("static", false, null, ms.ContainingTypeName, ms.RegKey, a, 1, ms.Signature.Ret, value.Span), ms.Signature), owner);
+        return BoundCall.Static(owner, ms.ContainingTypeName, ms.RegKey, a, 1, ms.Signature, value.Span);
     }
 
     // add-user-conversions ③：A→C 无用户/内建转换，但存在 A→B 与 B→C 两跳用户转换时，返回中间类名 B（否则 ""）。

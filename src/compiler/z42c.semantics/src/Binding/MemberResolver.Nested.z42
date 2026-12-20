@@ -125,7 +125,7 @@ public sealed partial class MemberResolver {
             var adapted = MemberResolver.ProjectUnionHostSignature(ms, instance);
             BoundExpr[] fa = this._tc._overload._withDefaults(adapted, args, rawArgs, argCount, env, sp, true);
             string ownerKey = instance != null ? ct.IrName() : ct.Name();
-            BoundCall bc = BoundCall.WithOwner(BoundCall.Marked(new BoundCall("static", false, null, ownerKey, ms.CallKey(), fa, fa.Length, adapted.Signature.Ret, sp), ms.Signature), ct);
+            BoundCall bc = BoundCall.Static(ct, ownerKey, ms.CallKey(), fa, fa.Length, ms.Signature, sp, adapted.Signature.Ret);
             bc.StaticOwnerInstance = instance;
             if (instance != null && (ms.TypeParamCount == 0 || adapted != ms)) {
                 Z42FuncType signature = MemberResolver._substGenericSig(ms.Signature, instance);

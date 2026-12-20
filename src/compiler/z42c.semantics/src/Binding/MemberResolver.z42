@@ -136,7 +136,7 @@ public sealed partial class MemberResolver {
         if ((rt is Z42ErrorType) || (rt is Z42UnknownType)) {
             if (rt is Z42UnknownType) { this.ReportUnknownReceiver(mem.Name, mem.NameSpan); }
             args = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, null, env);
-            return new BoundCall("instance", true, recv, "<?>", mem.Name, args, argCount, new Z42ErrorType(), sp);
+            return BoundCall.InstanceWithoutSignature(recv, "<?>", mem.Name, args, argCount, new Z42ErrorType(), sp);
         }
         // Z42GenericParamType：T.GetHashCode() 等继承自 Object 的方法 → 查 Object 类取真实返回类型。
         if (rt is Z42GenericParamType) {
@@ -146,7 +146,7 @@ public sealed partial class MemberResolver {
                 MethodSymbol gpMs = this._tc._overload._findMethod(env.Symbols, objCt, gpMkey);
                 if (gpMs != null) {
                     args = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, gpMs.Signature, env);
-                    return BoundCall.Marked(new BoundCall("instance", true, recv, rt.Name(), gpMkey, args, argCount, gpMs.Signature.Ret, sp), gpMs.Signature);
+                    return BoundCall.Instance(recv, rt.Name(), gpMkey, args, argCount, gpMs.Signature, sp);
                 }
             }
             // bind-self-param-and-constraint-members Part A：Object 查不到 → 按该型参的 **where 约束
@@ -174,7 +174,7 @@ public sealed partial class MemberResolver {
                 // 的 CheckArgTypes 命中 Conversion 分支 B「恰一侧含型参→擦除」把具体实参静默放行。补一道
                 // 方向敏感的严格检查（E0463）——门控来自 Self 的形参位、只报「具体类型实参」。见 design D1–D5。
                 this._tc._overload.CheckConstraintIfaceArgs(args, rawArgs, argCount, cms.Signature, rt.Name(), mem.Name, cms.ContainingTypeName);
-                BoundCall ccall = BoundCall.Marked(new BoundCall("instance", true, recv, rt.Name(), mem.Name, args, argCount, csig.Ret, sp), csig);
+                BoundCall ccall = BoundCall.Instance(recv, rt.Name(), mem.Name, args, argCount, csig, sp);
                 // fix-interface-overload-dispatch：约束接口提供的实例方法同样按接口槽派发（实现类的重载
                 // 不能靠裸名猜）。静态接口成员（`static abstract op_*`）不走实例 vtable，保持原样。
                 if (!cms.IsStatic) { ccall.BindIfaceSlot(chit.Owner, cms.Name); }
@@ -196,7 +196,7 @@ public sealed partial class MemberResolver {
             // 全面判红会误报惯用写法（见 MemberResolver.TypeParam.z42 抬头的实测）。
             this.ReportTypeParamMemberUnknown(env.GetSymbols(), rt.Name(), mem.Name, true, sp);
             args = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, null, env);
-            return new BoundCall("instance", true, recv, rt.Name(), mem.Name, args, argCount, new Z42UnknownType(), sp);
+            return BoundCall.InstanceWithoutSignature(recv, rt.Name(), mem.Name, args, argCount, new Z42UnknownType(), sp);
         }
         // 数组收者（`T[]`）：Object 继承方法 / Std.Array 实例方法 / 名字不存在 ⇒ E0401。整块在 MemberResolver.Prim.z42。
         if (rt is Z42ArrayType) {
@@ -238,7 +238,7 @@ public sealed partial class MemberResolver {
             }
             args = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, null, env);
             Z42Type missing = loose ? new Z42UnknownType() : new Z42ErrorType();
-            return new BoundCall("instance", true, recv, ct.Name(), mem.Name, args, argCount, missing, sp);
+            return BoundCall.InstanceWithoutSignature(recv, ct.Name(), mem.Name, args, argCount, missing, sp);
         }
 
         ms = MethodTypeArgSubst.ForDirectCall(ms, call, args, argCount, env);
@@ -264,8 +264,7 @@ public sealed partial class MemberResolver {
             unbox = this._tc.StructUnboxTarget(ret, inst);
             ret = unbox != null ? new Z42UnknownType() : MemberResolver._substGeneric(ret, inst);
         }
-        var bound = BoundCall.Marked(new BoundCall("instance", true, recv, ct.Name(), ms.CallKey(),
-            fa, fa.Length, ret, sp), ms.Signature);
+        var bound = BoundCall.Instance(recv, ct.Name(), ms.CallKey(), fa, fa.Length, ms.Signature, sp, ret);
         if (unbox == null) { return this._applyMethodTypeArgs(bound, call, ms, env, inst); }
         // 擦除调用需拆箱，特化调用由发射端按 InstRetType 在调用方预留结构体返回槽。
         this._applyMethodTypeArgs(bound, call, ms, env);
@@ -316,8 +315,7 @@ public sealed partial class MemberResolver {
             // The declaration determines boxing and the interface slot.
             args = this._tc.BoxArgs(args, argCount, ims, env.Symbols);
             Z42Type ifRet = MemberResolver._substSelf(checkSig.Ret, it);
-            BoundCall ifc = BoundCall.Marked(new BoundCall("instance", true, recv, it.Name(), mem.Name, args, argCount,
-                                 ifRet, sp), ims.Signature);
+            BoundCall ifc = BoundCall.Instance(recv, it.Name(), mem.Name, args, argCount, ims.Signature, sp, ifRet);
             // fix-interface-overload-dispatch：按**归属接口**（继承来的成员归父接口，实参已逐层代下）发接口槽键。
             if (!ims.IsStatic) { ifc.BindIfaceSlot(iown != null ? iown : it, ims.Name); }
             return this._applyMethodTypeArgs(ifc, call, ims, env, iown != null ? iown : it);
@@ -325,7 +323,7 @@ public sealed partial class MemberResolver {
         this._tc._diags.Error(DiagnosticCodes.UndefinedSymbol,
             "no method `" + mem.Name + "` on interface `" + it.Name() + "`", mem.NameSpan);   // ⑦ 同上
         args = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, null, env);
-        return new BoundCall("instance", true, recv, it.Name(), mem.Name, args, argCount, new Z42ErrorType(), sp);
+        return BoundCall.InstanceWithoutSignature(recv, it.Name(), mem.Name, args, argCount, new Z42ErrorType(), sp);
     }
 
     [Suppress("style.fnLinesHard", "72 body lines；拆分见 code-organization.md")]
@@ -352,8 +350,8 @@ public sealed partial class MemberResolver {
                 // 接口型参也同款代换（`IBox<int>.Cur` 是 int 而非 T）。getter 无形参，不必补查实参。
                 Z42Type gRet = MemberResolver._substSelf(ig.Signature.Ret, it);
                 if (gown is Z42InstantiatedInterfaceType) { gRet = MemberResolver._substIfaceArgs(gRet, gown as Z42InstantiatedInterfaceType); }
-                BoundCall gcall = BoundCall.Marked(new BoundCall("instance", true, target, it.Name(), "get_" + m.Name, new BoundExpr[0], 0,
-                                     gRet, m.Span), ig.Signature);
+                BoundCall gcall = BoundCall.Instance(target, it.Name(), "get_" + m.Name,
+                    new BoundExpr[0], 0, ig.Signature, m.Span, gRet);
                 gcall.BindIfaceSlot(gown, ig.Name);   // fix-interface-overload-dispatch：同方法那条
                 return gcall;
             }
@@ -408,8 +406,8 @@ public sealed partial class MemberResolver {
                 }
                 Z42FuncType cgsig = MemberResolver._substSelfSig(cgs.Signature, tt);
                 this._tc._access.CheckDeprecatedM(cgs, m.Name, m.Span);
-                BoundCall cgcall = BoundCall.Marked(new BoundCall("instance", true, target, tt.Name(), "get_" + m.Name,
-                                                      new BoundExpr[0], 0, cgsig.Ret, m.Span), cgsig);
+                BoundCall cgcall = BoundCall.Instance(target, tt.Name(), "get_" + m.Name,
+                    new BoundExpr[0], 0, cgsig, m.Span);
                 if (!cgs.IsStatic) { cgcall.BindIfaceSlot(cghit.Owner, cgs.Name); }
                 return cgcall;
             }
@@ -467,7 +465,7 @@ public sealed partial class MemberResolver {
                 BoundExpr tpg = this._instTypeParamGetter(target, itDef, itGetter, instT, m.Span);
                 if (tpg != null) { return tpg; }
                 Z42Type gret = MemberResolver._substGeneric(itGetter.Signature.Ret, instT);
-                return BoundCall.Marked(new BoundCall("instance", true, target, itDef.Name(), "get_" + m.Name, new BoundExpr[0], 0, gret, m.Span), itGetter.Signature);
+                return BoundCall.Instance(target, itDef.Name(), "get_" + m.Name, new BoundExpr[0], 0, itGetter.Signature, m.Span, gret);
             }
             // 无字段、无 getter：同非泛型类收者报 E0401（此前一律松绑定 Unknown ⇒ 后续成员全按裸名派发）。
             // 仍松绑定的两种：成员表为空的 stub（候选集不完整）；名字其实是方法（方法组取值不归这里管）。
@@ -492,7 +490,7 @@ public sealed partial class MemberResolver {
             // 才能拿到真实返回类型；否则误判 "member access on non-class" 或松绑 Unknown。
             MethodSymbol wgetter = this._tc._overload._findMethod(env.Symbols, wct, "get_" + m.Name);
             if (wgetter != null && wgetter.Signature != null) {
-                return BoundCall.Marked(new BoundCall("instance", true, target, PrimModel.Canon(tt.Name()), "get_" + m.Name, new BoundExpr[0], 0, wgetter.Signature.Ret, m.Span), wgetter.Signature);
+                return BoundCall.Instance(target, PrimModel.Canon(tt.Name()), "get_" + m.Name, new BoundExpr[0], 0, wgetter.Signature, m.Span);
             }
             // fix-prim-member-not-found：包装类成员表完整时，无字段、无 getter ⇒ 真错（镜像 class 收者
             // 路径 :409）。此前无条件松绑 Unknown，于是 `int x = 5; x.Bogus` **编译期零诊断**、崩在运行期
@@ -534,7 +532,7 @@ public sealed partial class MemberResolver {
                 if (!this._tc._overload.CheckUnionSignature(getter, env.Symbols, m.Span)) {
                     return new BoundError("unavailable getter layout", new Z42ErrorType(), m.Span);
                 }
-                return BoundCall.Marked(new BoundCall("instance", true, target, ct.Name(), "get_" + m.Name, new BoundExpr[0], 0, getter.Signature.Ret, m.Span), getter.Signature);
+                return BoundCall.Instance(target, ct.Name(), "get_" + m.Name, new BoundExpr[0], 0, getter.Signature, m.Span);
             }
             // 实例方法组（D-1b）：`obj.Method` 作值（非调用）→ BoundMethodGroup（emit 合成 thunk+MkClos）。
             // stabilize-dispatch-keys（方案A，静态-only）：实例方法保持基线键 → 沿用 _findMethod 按源名查（unique
@@ -612,8 +610,8 @@ public sealed partial class MemberResolver {
         if (def.IsStruct) { return null; }
         Z42Type ubR = this._tc.StructUnboxTarget(getter.Signature.Ret, instT);
         if (ubR == null) { return null; }
-        BoundCall raw = BoundCall.Marked(new BoundCall("instance", true, target, def.Name(), getter.CallKey(),
-                                      new BoundExpr[0], 0, new Z42UnknownType(), sp), getter.Signature);
+        BoundCall raw = BoundCall.Instance(target, def.Name(), getter.CallKey(),
+            new BoundExpr[0], 0, getter.Signature, sp, new Z42UnknownType());
         raw.InstRetType = ubR;
         return new BoundConvert(raw, ubR, sp);
     }

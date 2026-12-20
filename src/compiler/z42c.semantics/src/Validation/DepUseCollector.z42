@@ -94,7 +94,7 @@ public sealed class DepUseCollector : IBoundExprVisitor<Unit, Unit>, IBoundStmtV
 
     // ── 表达式 ──
     public Unit VisitCall(BoundCall c, Unit d) {
-        if (c.Kind == "instance" && c.HasReceiver && c.Receiver != null) { this._noteType(c.Receiver.Type()); }
+        if (c.Kind == "instance" && c.Receiver != null) { this._noteType(c.Receiver.Type()); }
         if (c.Kind == "free" && c.FreeImported && c.FreeNs != null) {
             this._note(c.FreeNs, this._symbols.ImportedFuncPkgOf(c.MethodName, c.FreeNs), SymbolTable.QualOf(c.FreeNs, c.MethodName));
         }

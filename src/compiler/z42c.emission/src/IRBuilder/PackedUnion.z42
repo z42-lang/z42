@@ -544,7 +544,7 @@ internal static class PackedUnion {
 
     // A static array factory passes only references across the erased boundary.
     private static bool _arrayStorageFactory(BoundCall call) {
-        if (call.HasReceiver || call.MethodTypeArgCount != 1 || call.ArgCount != 1
+        if (call.Receiver != null || call.MethodTypeArgCount != 1 || call.ArgCount != 1
             || !PackedUnion._isBoxedStorage(call.Type())) { return false; }
         var array = call.Args[0].Type() as Z42ArrayType;
         var storage = call.Type() as Z42InstantiatedType;

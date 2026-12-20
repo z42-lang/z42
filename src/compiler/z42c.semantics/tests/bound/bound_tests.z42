@@ -10,6 +10,50 @@ using Std.Harness;
 Span _sp() { return new Span(0, 0, 1, 1, "<t>"); }
 
 [Test]
+void test_instance_call_keeps_declared_signature_and_effective_result() {
+    var owner = Z42ClassType.Builtin("string");
+    var receiver = new BoundIdent("s", owner, _sp());
+    var sig = new Z42FuncType(new Z42Type[0], 0, owner);
+    sig.RetIsNullable = true;
+    var call = BoundCall.Instance(receiver, "string", "Get", new BoundExpr[1], 0, sig, _sp(), new Z42UnknownType());
+    Assert.True(call.Receiver == receiver);
+    Assert.True(call.CalleeSig == sig);
+    Assert.True(call.RetIsNullable);
+    Assert.True(call.Type() is Z42UnknownType);
+    call.Retype(owner);
+    Assert.Equal("(call-inst (ident s :string) Get :string)", call.Dump());
+}
+
+[Test]
+void test_named_calls_keep_owner_and_signature_without_receiver() {
+    var owner = Z42ClassType.Builtin("string");
+    var sig = new Z42FuncType(new Z42Type[0], 0, owner);
+    sig.RetIsNullable = true;
+    var args = new BoundExpr[0];
+    var named = BoundCall.Static(owner, "Owner", "Read", args, 0, sig, _sp());
+    Assert.True(named.Receiver == null && named.OwnerCt == owner);
+    Assert.Equal("(call-static Owner Read :string)", named.Dump());
+    Assert.True(named.RetIsNullable && named.CalleeSig == sig);
+    var free = BoundCall.Free("Read", args, 0, sig, _sp());
+    Assert.True(free.FreeNs == null && free.Receiver == null && free.OwnerCt == null);
+    Assert.True(free.RetIsNullable && free.CalleeSig == sig);
+    var witness = BoundCall.Witness("Read", args, sig, 3, _sp());
+    Assert.Equal(3, witness.WitnessSlot);
+    Assert.True(witness.RetIsNullable && witness.CalleeSig == sig);
+}
+
+[Test]
+void test_unresolved_calls_preserve_unknown_and_error_types() {
+    var args = new BoundExpr[0];
+    var recv = new BoundIdent("x", new Z42UnknownType(), _sp());
+    var loose = BoundCall.InstanceWithoutSignature(recv, "T", "Read", args, 0, new Z42UnknownType(), _sp());
+    Assert.True(loose.Type() is Z42UnknownType);
+    Assert.True(loose.CalleeSig == null && !loose.RetIsNullable);
+    Assert.True(BoundCall.Static(null, "T", "Missing", args, 0, null, _sp()).Type() is Z42ErrorType);
+    Assert.True(BoundCall.Free("Missing", args, 0, null, _sp()).Type() is Z42ErrorType);
+}
+
+[Test]
 void test_bound_dump() {
     var i = Z42ClassType.Builtin("int");
     var lit = new BoundLitInt("5", i, _sp());
