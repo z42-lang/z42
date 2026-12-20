@@ -288,3 +288,28 @@ void test_switch_guard_still_parses_nested_lambdas() {
     Assert.True(predicate.Args[0] is LambdaExpr);
     Assert.Equal("ready", guard.Right.Dump());
 }
+
+[Test]
+void test_long_lambda_and_type_lookahead() {
+    string args = "int x0";
+    string types = "int";
+    int i = 1;
+    while (i < 90) {
+        args = args + ", int x" + i.ToString();
+        types = types + ", int";
+        i = i + 1;
+        if (i == 21 || i == 22 || i == 90) {
+            var p = new Parser("(" + args + ") => x0", "t.z42");
+            var e = p.ParseExpression();
+            Assert.Equal(0, p.Diagnostics().Count());
+            Assert.Equal(true, e is LambdaExpr);
+            Assert.Equal(i, (e as LambdaExpr).ParamCount);
+        }
+    }
+    var q = new Parser("Ns.Box<Pair<" + types + ">>[] a;", "t.z42");
+    Assert.Equal(true, q.ParseStatement() is VarDeclStmt);
+    Assert.Equal(0, q.Diagnostics().Count());
+    var bad = new Parser("(" + args, "t.z42");
+    bad.ParseExpression();
+    Assert.Equal(true, bad.Diagnostics().Count() > 0);
+}
