@@ -46,6 +46,12 @@ public sealed partial class ClassDescBuilder {
         // ⚠️ `rawMem` 是**未剥壳**的（带 attribute 时是 `AttributedDecl` 包装），
         // 直接 `as MethodDecl` 会恒 null —— 同 `_cctorFuncName` 开头那两行的理由。
         MethodDecl rmd = DeclFacts._unwrap(rawMem) as MethodDecl;
+        if (rmd != null && !rmd.IsCtor && rmd.RetType is NamedType) {
+            NamedType ret = rmd.RetType as NamedType;
+            if (ret.TupleNames != null) {
+                refs = ClassDescBuilder._appendAttrRef(refs, IrTupleNames.Sentinel, IrTupleNames.Encode(ret.TupleNames, ret.ArgCount));
+            }
+        }
         if (rmd != null && !rmd.IsCtor && (rmd.RetType is NullableType)) {
             refs = ClassDescBuilder._appendAttrRef(refs, IrNullableRet.Sentinel, "");
         }

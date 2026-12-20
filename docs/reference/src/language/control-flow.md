@@ -43,17 +43,19 @@ for (;;) {          // 三段都可以留空
 }
 ```
 
-> z42 **没有** `for (x in 0..10)` 这类范围循环，`..` 只在集合字面量的展开语法里出现。
-
 ## `foreach`
 
 ```z42
 foreach (var item in collection) { }
-foreach (string s in names)      { }   // 也可以写显式元素类型
+foreach (string s in names) { }
+foreach (var i in 0..10) { }     // 0 到 9
+foreach (var i in 1..=10) { }    // 1 到 10
 ```
 
-`foreach` 能迭代数组，以及满足特定协议的用户类型。**不能迭代 `string`**——字符串没有数组
-布局也没有协议成员，写了会在运行期 trap。三条可迭代路径和判定顺序见[迭代](iteration.md)。
+`start..end` 与 `start..=end` 构造可重复遍历的 `IntRange`。两个端点按从左到右的顺序各求值一次，
+类型均为 `int`。每轮递增 1，起点大于终点时为空。闭区间可以包含 `int.MaxValue`。
+
+数组、字符串和满足迭代协议的类型均可遍历。解构写法见[迭代](iteration.md)。
 
 ## `break` 与 `continue`
 

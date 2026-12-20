@@ -221,6 +221,20 @@ flowchart LR
 格式 bump、无新 runtime、无新关键字**（扩 `switch`；`is` 已有；守卫复用 `if`）。新语法只在测试文件出现，
 上一 nightly 的 z42c 仍能编当前源（满足两-nightly 纪律）。
 
+## 可失败解构
+
+```z42
+union Message { Text(string), End }
+int Size(Message msg) {
+    let Message.Text(s) = msg else { return 0; };
+    return s.Length;
+}
+```
+
+`let 模式 = 表达式 else { ... };` 只求值一次。匹配成功后，绑定对同一块的后续语句可见。
+失败分支看不到新绑定，必须通过 `return`、`throw`、合法的 `break` 或 `continue` 等退出。
+允许继续执行的失败分支报 `E0402`。这里的 `let` 是上下文用词。
+
 ## 解构声明 `Point(x, y) = p`
 
 模式匹配的**第四个应用位点**：把一个 record 直接按位置解构到**新声明的局部变量**，无需 `switch`/`is`

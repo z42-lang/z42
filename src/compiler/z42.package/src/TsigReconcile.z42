@@ -76,6 +76,7 @@ public static class TsigReconcile {
                     ef.TypeParamCount = f.TypeParamCount;
                     ef.TypeParams = f.TypeParams;
                     ef.TypeParamConstraints = f.TypeParamConstraints;
+                    ef.ReturnTupleNames = IrTupleNames.Read(f.Attrs, f.AttrCount);
                     ef.RetIsNullable = IrNullableRet.Has(f.Attrs, f.AttrCount);   // define-null-check-marks 3.3（镜像 _methodFromSig）
                     // fix-free-function-attrs：`$Deprecated` 哨兵 → 导出位（镜像 _methodFromSig 对
                     // ExportedMethodZ 的同款搬运）。发射端此前不填 `f.Attrs`，故这里读出来恒为空；
@@ -697,6 +698,7 @@ public static class TsigReconcile {
         em.IsSealed = (f.MethodFlags & 4) != 0;   // impl-sealed-semantics-devirt：METHOD_FLAG_SEALED
         em.IsSharedFloatStructEquals = (f.MethodFlags & IrStructEquals.SharedFloat) != 0;
         em.IsDeprecated = IrDeprecation.Has(f.Attrs, f.AttrCount); em.DeprecationMsg = IrDeprecation.Msg(f.Attrs, f.AttrCount);   // add-deprecated-directive（attr-ref 哨兵）
+        em.ReturnTupleNames = IrTupleNames.Read(f.Attrs, f.AttrCount);
         em.RetIsNullable = IrNullableRet.Has(f.Attrs, f.AttrCount);   // define-null-check-marks 3.3：返回类型的 `?`（方法级哨兵）
         em.IsInferredAsync = IrAsync.Has(f.Attrs, f.AttrCount, IrAsync.InferredSentinel);
         em.IsAsync = IrAsync.Has(f.Attrs, f.AttrCount, IrAsync.Sentinel) || em.IsInferredAsync;

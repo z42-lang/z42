@@ -16,6 +16,7 @@ public abstract class TypeExpr {
 
 // 限定名 + 可选泛型实参（递归 TypeExpr）。Name 保留点串（"Foo.Bar"）。
 public sealed class NamedType : TypeExpr {
+    public string[] TupleNames;
     public override R Accept<R, D>(ITypeExprVisitor<R, D> v, D d) { return v.VisitNamedType(this, d); }
     public string     Name;
     public TypeExpr[] Args;

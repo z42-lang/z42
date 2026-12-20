@@ -1,0 +1,36 @@
+namespace Demo;
+
+void Main() {
+    int sum = 0;
+    var range = 1..4;
+    foreach (var n in range) { sum += n; }
+    foreach (var n in 1..=3) { sum += n; }
+    foreach (var n in 5..1) { sum++; }
+    Assert.Equal(12, sum);
+    foreach (var n in 2147483647..=2147483647) {
+        sum++;
+        Assert.Equal(13, sum);
+    }
+    Assert.Equal(13, sum);
+    var a = [1, 2, 3, 4];
+    var b = a[1..^1];
+    Assert.Equal(2, b.Length);
+    Assert.Equal(3, b[^1]);
+    b[0] = 9;
+    Assert.Equal(2, a[1]);
+    Assert.Equal(4, a[..].Length);
+    bool caught = false;
+    try { var bad = a[3..1]; }
+    catch (IndexOutOfRangeException e) { caught = true; }
+    Assert.True(caught);
+    caught = false;
+    try { var bad = a[^0]; }
+    catch (IndexOutOfRangeException e) { caught = true; }
+    Assert.True(caught);
+    Assert.Equal(2, a[..=1].Length);
+    Assert.Equal(0, a[4..].Length);
+    string s = "你a🙂好";
+    Assert.Equal("a🙂", s[1..^1]);
+    Assert.Equal("🙂好", s[^2..]);
+    Assert.Equal('好', s[^1]);
+}

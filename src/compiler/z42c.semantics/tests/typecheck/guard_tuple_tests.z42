@@ -1,0 +1,23 @@
+namespace Z42cSemanticsGuardTupleTests;
+using Z42.Semantics;
+using Std.Harness;
+
+[Test]
+void guard_must_exit() {
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode("void Main(){ let 0 = 1 else { }; }"));
+}
+
+[Test]
+void tuple_labels_are_unique() {
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode("void Main(){ var p = (X: 1, X: 2); }"));
+}
+
+[Test]
+void invalid_format_is_rejected() {
+    Assert.Equal("E0492", SemanticDump.FirstErrorCode("void Main(){ var s = $\"{10:Q2}\"; }"));
+}
+
+[Test]
+void loop_requires_destructurable_elements() {
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode("void Main(){ foreach (var (x, y) in [1,2]) { } }"));
+}

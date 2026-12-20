@@ -258,7 +258,7 @@ public static partial class ImportedSymbolLoader {
                 while (j < fz.ParamCount) { ps[j] = ImportedSymbolLoader._resolve(r, fz.Params[j].TypeName, ftps, ftpc); j = j + 1; }
                 Z42FuncType sig = new Z42FuncType(ps, fz.ParamCount, ImportedSymbolLoader._resolve(r, fz.ReturnType, ftps, ftpc));
                 sig.ParamsFrom = fz.ParamsFrom;
-                ImportedSymbolLoader._fillParamMeta(sig, fz.Params, fz.ParamCount, fz.RefInfoKnown, fz.RetIsNullable);
+                ImportedSymbolLoader._fillParamMeta(sig, fz.Params, fz.ParamCount, fz.RefInfoKnown, fz.RetIsNullable, fz.ReturnTupleNames);
                 ImportedSymbolLoader._fillAsyncMeta(sig, fz.Params, fz.ParamCount, fz.IsAsync, fz.IsPassthroughAsync, fz.RetIsAsyncDelegate);
                 sig.IsInferredAsync = fz.IsInferredAsync;
                 sig.IsNoSuspend = fz.IsNoSuspend;
@@ -355,7 +355,7 @@ public static partial class ImportedSymbolLoader {
                         int mj2 = 0;
                         while (mj2 < mz.ParamCount) { mps[mj2] = ImportedSymbolLoader._resolve(r, mz.Params[mj2].TypeName, itps, itpc); mj2 = mj2 + 1; }
                         Z42FuncType msig = new Z42FuncType(mps, mz.ParamCount, ImportedSymbolLoader._resolve(r, mz.ReturnType, itps, itpc));
-                        ImportedSymbolLoader._fillParamMeta(msig, mz.Params, mz.ParamCount, mz.RefInfoKnown, mz.RetIsNullable);   // PR6
+                        ImportedSymbolLoader._fillParamMeta(msig, mz.Params, mz.ParamCount, mz.RefInfoKnown, mz.RetIsNullable, mz.ReturnTupleNames);   // PR6
                         ImportedSymbolLoader._fillAsyncMeta(msig, mz.Params, mz.ParamCount, mz.IsAsync, mz.IsPassthroughAsync, mz.RetIsAsyncDelegate);
                         msig.IsNoSuspend = mz.IsNoSuspend;
                         // add-interface-satisfaction-check：`isStatic` 此前硬编码 `false`，

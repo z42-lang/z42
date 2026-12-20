@@ -14,6 +14,18 @@ foreach (string s in names)      { /* ... */ }   // 也可以写显式类型
 - `in` 后面的表达式**只求值一次**，不是每轮一次。
 - 循环体里可以用 `break` / `continue`。
 
+## 循环变量解构
+
+```z42
+foreach (var (key, value) in dict) { /* 使用 key 和 value */ }
+foreach (var (x, _) in pairs) { /* 忽略第二项 */ }
+foreach (Point(x, y) in points) { /* Point 是位置 record */ }
+```
+
+解构在每次迭代开始时执行，绑定仅在循环体内可见。元组模式也可用于
+`Std.Collections.KeyValuePair`，按 `Key`、`Value` 的顺序读取。模式必须不可失败。
+要跳过不匹配的元素，在循环体内使用 [let-else](pattern-matching.md)。
+
 ## 三条路径与判定顺序
 
 编译器按下面的顺序决定 `foreach` 怎么编译——**顺序很重要，前面的赢**：

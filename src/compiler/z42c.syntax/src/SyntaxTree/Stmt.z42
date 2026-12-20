@@ -50,8 +50,13 @@ public sealed class DeconstructDeclStmt : Stmt {
     public override R Accept<R, D>(IStmtVisitor<R, D> v, D d) { return v.VisitDeconstructDeclStmt(this, d); }
     public Pattern Pat;
     public Expr    Init;
+    public BlockStmt Failure;
     public DeconstructDeclStmt(Pattern pat, Expr init, Span span) { this.Span = span; this.Pat = pat; this.Init = init; }
-    public override string Dump() { return "(destructure " + this.Pat.Dump() + " " + this.Init.Dump() + ")"; }
+    public override string Dump() {
+        string operands = this.Pat.Dump() + " " + this.Init.Dump();
+        if (this.Failure != null) { return "(let-else " + operands + " " + this.Failure.Dump() + ")"; }
+        return "(destructure " + operands + ")";
+    }
 }
 
 public sealed class ReturnStmt : Stmt {

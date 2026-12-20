@@ -108,6 +108,7 @@ public sealed class ListLitExpr : Expr {
 // 元组字面量 `(e0, e1, ...)`（≥2 元素，圆括号 + 逗号）。语义层脱糖为 new Std.ValueTupleN<...>(e0, ...)
 // （值元组，类型擦除 blob）。单元素 `(e)` 是分组表达式、不入此节点。
 public sealed class TupleExpr : Expr {
+    public string[] TupleNames;
     public override R Accept<R, D>(IExprVisitor<R, D> v, D d) { return v.VisitTupleExpr(this, d); }
     public Expr[] Elems;
     public int    Count;

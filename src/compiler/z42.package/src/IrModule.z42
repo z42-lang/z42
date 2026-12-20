@@ -162,6 +162,27 @@ public static class IrStaticCtor {
 // define-null-check-marks 3.3：**返回值**的 `?` 标记。返回值没有形参槽，故挂**方法级** attr-ref
 // 块（与 `$Deprecated` / `$Cctor` 同机制、同零格式 bump）。生产方 ClassDescBuilder、消费方 TsigReconcile。
 // 同 `$Nullable`：缺席 = 不强制 ⇒ 旧包天然正确，不需要完备性标记。
+// 仅记录源级名称。类型键、重载与 ValueTupleN 的运行时布局不受影响。
+public static class IrTupleNames {
+    public static string Sentinel = "$TupleNames";
+
+    public static string[] Read(IrAttrRef[] attrs, int count) {
+        for (int i = 0; i < count; i++) {
+            if (attrs[i].TypeName == IrTupleNames.Sentinel) { return attrs[i].FactoryFunc.Split(","); }
+        }
+        return null;
+    }
+
+    public static string Encode(string[] names, int count) {
+        string result = "";
+        for (int i = 0; i < count; i++) {
+            if (i != 0) { result = result + ","; }
+            if (names[i] != null) { result = result + names[i]; }
+        }
+        return result;
+    }
+}
+
 public static class IrNullableRet {
     public static string Sentinel = "$RetNullable";
     public static bool Has(IrAttrRef[] attrs, int count) {

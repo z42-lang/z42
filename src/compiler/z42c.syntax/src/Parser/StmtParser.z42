@@ -8,10 +8,58 @@ public sealed class StmtParser {
     private Parser _p;
     public StmtParser(Parser p) { this._p = p; }
 
+    // let 仍可用作普通类型、变量或函数名。只在顶层赋值后看见 else 才进入模式语法。
+    internal bool _isGuardedDecl() {
+        int depth = 0;
+        bool assigned = false;
+        int i = 1;
+        while (true) {
+            int k = this._p._peekAt(i).Kind;
+            if (k == TokenKind.Eof || depth == 0 && k == TokenKind.Semicolon) { return false; }
+            if (depth == 0 && k == TokenKind.Else) { return assigned; }
+            if (depth == 0 && k == TokenKind.Eq) { assigned = true; }
+            if (k == TokenKind.LParen || k == TokenKind.LBracket || k == TokenKind.LBrace) { depth++; }
+            if (k == TokenKind.RParen || k == TokenKind.RBracket || k == TokenKind.RBrace) {
+                if (depth == 0) { return false; }
+                depth--;
+            }
+            i++;
+        }
+        return false;
+    }
+
+    internal Stmt _parseGuardedDecl() {
+        Span sp = this._p._peek().Span;
+        this._p._advance();
+        this._p._requireFeature(FeatureNames.PatternMatch, sp);
+        Pattern pat = this._p._patP._parsePattern();
+        this._p._expect(TokenKind.Eq, "=");
+        Expr init = this._p._exprP._parseExpr(0);
+        this._p._expect(TokenKind.Else, "else");
+        DeconstructDeclStmt decl = new DeconstructDeclStmt(pat, init, sp);
+        decl.Failure = this._parseBlock() as BlockStmt;
+        this._p._expectSemi();
+        return decl;
+    }
+
     internal Stmt _parseForeach() {
         Span sp = this._p._peek().Span;
         this._p._advance();   // foreach
         this._p._expect(TokenKind.LParen, "(");
+        if (this._p._peek().Kind == TokenKind.Var && this._p._peekAt(1).Kind == TokenKind.LParen
+            || this._p._peek().Kind == TokenKind.Identifier && this._p._peekAt(1).Kind == TokenKind.LParen) {
+            this._p._requireFeature(FeatureNames.PatternMatch, sp);
+            if (this._p._peek().Kind == TokenKind.Var) { this._p._advance(); }
+            Pattern pat = this._p._patP._parsePrimaryPattern();
+            this._p._expect(TokenKind.In, "in");
+            Expr source = this._p._exprP._parseExpr(0);
+            this._p._expect(TokenKind.RParen, ")");
+            string tmp = "$element" + sp.Start.ToString();
+            Stmt[] steps = new Stmt[2];
+            steps[0] = new DeconstructDeclStmt(pat, new IdentExpr(tmp, sp), sp);
+            steps[1] = this._p.ParseStatement();
+            return new ForeachStmt(new NamedType("var", new TypeExpr[0], 0, sp), tmp, source, new BlockStmt(steps, 2, sp), sp);
+        }
         TypeExpr t = this._p._typeP._parseType();
         string n = this._p._peek().Text;
         if (this._p._peek().Kind == TokenKind.Identifier) { this._p._advance(); }

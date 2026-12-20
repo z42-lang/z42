@@ -1,0 +1,91 @@
+namespace Std;
+
+/// 递增整数区间。每次遍历取得独立游标，闭区间的上界可以是 int.MaxValue。
+public sealed class IntRange {
+    private int _start;
+    private int _end;
+    private bool _inclusive;
+
+    /// 创建从 start 递增到 end 的范围。inclusive 为真时包含 end。
+    public IntRange(int start, int end, bool inclusive) {
+        this._start = start;
+        this._end = end;
+        this._inclusive = inclusive;
+    }
+
+    /// 从范围起点创建独立的枚举器。
+    public IntRangeEnumerator GetEnumerator() {
+        return new IntRangeEnumerator(this._start, this._end, this._inclusive);
+    }
+}
+
+/// 递增整数范围的遍历游标。
+public sealed class IntRangeEnumerator {
+    private int _next;
+    private int _end;
+    private bool _inclusive;
+    private bool _done;
+    /// 最近一次 MoveNext 成功取得的整数。
+    public int Current { get; private set; }
+
+    internal IntRangeEnumerator(int start, int end, bool inclusive) {
+        this._next = start;
+        this._end = end;
+        this._inclusive = inclusive;
+    }
+
+    /// 前进一个整数。到达范围末尾后返回 false。
+    public bool MoveNext() {
+        if (this._done || this._next > this._end || (!this._inclusive && this._next == this._end)) { return false; }
+        this.Current = this._next;
+        if (this._next == this._end) { this._done = true; }
+        else { this._next++; }
+        return true;
+    }
+}
+
+/// 下标边界先按源序求值，再按序列长度换算。切片结果不共享数组存储。
+public static class SequenceSlice {
+    private static int _offset(int length, int index, bool reverse) {
+        if (index < 0 || index > length) { throw new IndexOutOfRangeException("slice index out of range"); }
+        return reverse ? length - index : index;
+    }
+
+    private static int _count(int length, int start, int end, bool reverse, bool inclusive) {
+        int stop = SequenceSlice._offset(length, end, reverse);
+        if (inclusive) {
+            if (stop == length) { throw new IndexOutOfRangeException("inclusive end out of range"); }
+            stop++;
+        }
+        if (stop < start) { throw new IndexOutOfRangeException("slice end precedes start"); }
+        return stop - start;
+    }
+
+    /// 将数组区间浅复制到新数组。fromEnd 和 toEnd 分别指定端点是否从尾部计数，inclusive 指定是否包含终点。
+    public static T[] Copy<T>(T[] source, int from, bool fromEnd, int to, bool toEnd, bool inclusive) {
+        int start = SequenceSlice._offset(source.Length, from, fromEnd);
+        int count = SequenceSlice._count(source.Length, start, to, toEnd, inclusive);
+        T[] result = new T[count];
+        if (count > 0) { Array.CopyRange(source, start, result, 0, count); }
+        return result;
+    }
+
+    /// 按 Unicode 标量截取字符串。两个端点可分别从尾部计数，inclusive 指定是否包含终点。
+    public static string Copy(string source, int from, bool fromEnd, int to, bool toEnd, bool inclusive) {
+        int start = SequenceSlice._offset(source.Length, from, fromEnd);
+        int count = SequenceSlice._count(source.Length, start, to, toEnd, inclusive);
+        return source.Substring(start, count);
+    }
+
+    /// 按倒数位置读取数组元素，distance 为 1 时取末项。
+    public static T At<T>(T[] source, int distance) {
+        if (distance == 0) { throw new IndexOutOfRangeException("end is not an element"); }
+        return source[SequenceSlice._offset(source.Length, distance, true)];
+    }
+
+    /// 按倒数位置读取 Unicode 标量，distance 为 1 时取末字符。
+    public static char At(string source, int distance) {
+        if (distance == 0) { throw new IndexOutOfRangeException("end is not an element"); }
+        return source[SequenceSlice._offset(source.Length, distance, true)];
+    }
+}

@@ -1,0 +1,5 @@
+namespace Demo.CpTarget;
+
+public static class Window {
+    public static (int Width, int Height) Size() { return (4, 3); }
+}

@@ -21,6 +21,18 @@ void demo() {
 }
 ```
 
+## 元素名称
+
+```z42
+(int Width, int Height) Size() { return (4, 3); }
+var point = (X: 1, Y: 2);
+int area = Size().Width * Size().Height;
+```
+
+类型中名称跟在元素类型之后，字面量用 `名称: 值`。名称在同一层内唯一，保留 `Item1` 至 `Item8`。
+`point.X` 与 `point.Item1` 访问同一字段。名字不参与类型身份和重载决议。
+跨包函数和类方法直接返回具名元组时，返回值的顶层名称随签名保存。
+
 ## 设计：元组 = 合成的泛型 `struct` 值类型（路线 A）
 
 z42 **不引入原生元组 opcode / 类型 tag**。元组在编译器前端**脱糖**为 `Std` 命名空间里一族合成的
@@ -116,7 +128,7 @@ void f(MyValueTupleBox b) {
 - 嵌套元组的**链式字段访问** `t.Item1.Item2` 可直接读写（`var` 接字面量时见上方「元素类型从哪来」）。
   但嵌套在元组里的 struct 值目前**不是独立副本**——struct 的值复制语义见
   [所有权与内存模型](memory-model.md)。
-- **具名元组元素** `(x: int, y: int)`、`Deconstruct` 方法载体、`(T)[]` / `(T)?` 后缀——均后议。
+- `Deconstruct` 方法载体、`(T)[]` / `(T)?` 后缀——均后议。
 
 ## 相关
 

@@ -16,6 +16,7 @@ public sealed class ExportedParamZ {
 }
 
 public sealed class ExportedMethodZ {
+    public string[] ReturnTupleNames;
     public string[] UnionTypes;
     public string ImplFunctionName;   // Emitted function key for IMPL; null for declaration-only methods.
     public IrConstraintDesc[] TypeParamConstraints;
@@ -240,6 +241,7 @@ public sealed class ExportedEnumZ {
 }
 
 public sealed class ExportedFuncZ {
+    public string[] ReturnTupleNames;
     public string[] UnionTypes;
     public IrConstraintDesc[] TypeParamConstraints;
     public string           Name;        // 短名（sem.Funcs 键；非 FQ——C# 字节实测）

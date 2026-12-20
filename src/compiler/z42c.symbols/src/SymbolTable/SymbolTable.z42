@@ -575,6 +575,9 @@ public sealed partial class SymbolTable {
             Z42Type nr = this.ResolveNested(te, paramNames, paramCount, this.EnclosingClass);
             if (nr != null) { r = nr; }
         }
+        if (te is NamedType && r is Z42InstantiatedType && (te as NamedType).TupleNames != null) {
+            (r as Z42InstantiatedType).TupleNames = (te as NamedType).TupleNames;
+        }
         if (this.UseRecorder != null && te is NamedType) { this._noteTypeUse(te as NamedType, r); }
         return r;
     }

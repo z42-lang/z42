@@ -20,6 +20,7 @@
 
 | 写法 | 在哪里有特殊含义 |
 |---|---|
+| `let` | [可失败解构](pattern-matching.md)的 `let 模式 = 值 else { ... };` 语句开头 |
 | `union` | [具名联合](unions.md)的声明开头 |
 | `this`、`base` | [实例构造器](constructors.md)的初始化子句，分别委托给本类或基类构造器 |
 | `get`、`set` | [属性与索引器](properties-indexers.md)的访问器 |
