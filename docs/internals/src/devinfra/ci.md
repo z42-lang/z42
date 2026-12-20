@@ -16,9 +16,7 @@
 ```mermaid
 flowchart TD
   C["detect-changes<br/>（轻量契约与文档）"] --> TB["compile-toolchain<br/>（linux-x64）"]
-  C --> WO["prepare-wasm-opt<br/>（linux-x64）"]
-  WO --> WP["package-wasm"]
-  TB --> WP
+  TB --> WP["package-wasm"]
   WP --> WT["test-wasm"]
   TB --> WT
   WP --> PUB
@@ -56,12 +54,10 @@ iOS 模拟器测试通过 `vm: prebuilt-macos-arm64` 复用同一轮 `package-io
 `compile-test-assets` **故意从 `compile-toolchain` 里拆出来**：golden regen 很慢，留在里面会卡住
 `package-*` → `publish-nightly` 这条关键路径，而打包根本不消费测试资产。
 
-`prepare-wasm-opt` 只在 WASM 打包或浏览器测试被选中时运行；它用 nightly 种子编出 xtask，
-与产品工具链构建并行，按固定修订构建或读取缓存，再上传本轮唯一的 `wasm-opt-linux-x64`。
-`package-wasm` 消费该 artifact，恢复二进制执行权限、用 `xtask setup wasm-opt --check` 核对版本和修订并注册 PATH
-（缺失或损坏直接失败，不回退源码构建），随后打包并上传 `runtime-pack-browser-wasm`；
-下游浏览器测试分片（`test-wasm`）直接复用该 runtime pack，不再重复下载或调用 `wasm-opt` / Binaryen。
-`ci-ok` 和 nightly 发布也直接依赖准备任务，生产者失败不会被消费者跳过掩盖。版本及静态构建参数由原生安装器维护。
+WASM 打包是唯一需要 Binaryen 的步骤。CI 和发版共用 `setup-wasm-opt`，在打包机上恢复缓存，
+由 `xtask setup wasm-opt` 校验版本与修订、必要时从固定修订构建并注册 PATH。
+冷构建时间计入 WASM 打包的超时预算。浏览器测试分片直接下载 `runtime-pack-browser-wasm`。
+`ci-ok` 和 nightly 发布直接依赖 `package-wasm`，安装或校验失败会阻止发布。
 
 `test-consume` 用下载的 SDK 编译并运行 xtask，再调用一次无筛选的 `test e2e --mode interp --no-rebuild --jobs 4`：
 golden 消费共享 `.zbc`，随后 cross-zpkg 与 multi-exe 各编跑一次，整条路径都只使用下载的工具链。
@@ -286,7 +282,6 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 | `check-archives(<plat>)` | `archive-checks` | `archive_checks && !host_package` | linux-x64 / linux-arm64 / macos-arm64 / windows-x64 |
 | `test-host(<plat>)` | `build-and-test` | `host_checks` | linux-x64 / linux-arm64 / macos-arm64 / windows-x64 |
 | `compile-toolchain(linux-x64)` | `toolchain-bootstrap` | `toolchain_build` | — |
-| `prepare-wasm-opt(linux-x64)` | `wasm-opt-bootstrap` | `platform_package ‖ wasm ‖ schedule ‖ dispatch` | — |
 | `compile-test-assets(linux-x64)` | `assemble-current-sdk` | `test_assets` | — |
 | `test-consume(linux-x64)` | `consume-current-sdk` | 随 `compile-test-assets` | — |
 | `test-vm-jit(<plat>)` | `vm-jit-consistency` | `vm ‖ compiler` | linux-x64 / linux-arm64 / windows-x64 |

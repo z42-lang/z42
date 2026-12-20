@@ -92,36 +92,11 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-  wasm-opt-bootstrap:
-    name: prepare-wasm-opt(linux-x64)
-    timeout-minutes: 30
-    needs: verify
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/ci-bootstrap
-        with:
-          gh-token: ${{ secrets.GITHUB_TOKEN }}
-          xtask-only: "true"
-      - uses: actions/cache@v6
-        with:
-          path: ${{ runner.temp }}/z42-binaryen
-          key: binaryen-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/versions.toml', 'scripts/src/setup/ci_tools.z42', 'scripts/src/setup/wasm_opt.z42') }}
-      - name: Build or validate pinned wasm-opt
-        run: xtask setup wasm-opt --root "${{ runner.temp }}/z42-binaryen"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: wasm-opt-linux-x64
-          overwrite: true
-          path: ${{ runner.temp }}/z42-binaryen/
-          retention-days: 3
-          if-no-files-found: error
-
   # ── 3. Build per-RID SDK package + archive ─────────────────────────────
   package:
     name: package-${{ matrix.rid }}
-    timeout-minutes: 60
-    needs: [verify, toolchain-bootstrap, wasm-opt-bootstrap]
+    timeout-minutes: ${{ matrix.rid == 'browser-wasm' && 90 || 60 }}
+    needs: [verify, toolchain-bootstrap]
     strategy:
       fail-fast: false
       matrix:

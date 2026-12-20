@@ -1,14 +1,11 @@
-name: Restore pinned wasm-opt
-description: Restore and validate the current run's static Binaryen (requires bootstrapped xtask)
+name: Set up pinned wasm-opt
+description: Validate cached Binaryen or build the pinned revision with xtask
 runs:
   using: composite
   steps:
-    - uses: actions/download-artifact@v8
+    - uses: actions/cache@v6
       with:
-        name: wasm-opt-linux-x64
         path: ${{ runner.temp }}/z42-binaryen
-    - name: Validate restored wasm-opt
-      shell: bash
-      run: |
-        chmod +x "${{ runner.temp }}/z42-binaryen/bin/wasm-opt"
-        xtask setup wasm-opt --check --root "${{ runner.temp }}/z42-binaryen"
+        key: binaryen-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/versions.toml', 'scripts/src/setup/ci_tools.z42', 'scripts/src/setup/wasm_opt.z42') }}
+    - shell: bash
+      run: xtask setup wasm-opt --root "${{ runner.temp }}/z42-binaryen"
