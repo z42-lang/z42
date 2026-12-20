@@ -330,7 +330,7 @@ YAML 支持缩进嵌套、序列、多文档、块标量。kind 比另两个多�
 - 键顺序 = 写入顺序，`Set` 覆盖保持原位 ⇒ round-trip 不重排。
 - `JsonSerializer` 直接和类互转：public 字段与属性参与，`[JsonProperty]` 换键名、
   `[JsonIgnore]` 跳过；缺键给零值、多余键忽略（**「必填」要自己检查**）。
-  🔴 计算属性上这两个特性不生效。
+  这两个特性也适用于计算属性。序列化时，标了 `[JsonIgnore]` 的属性不会调用 getter。
 - TOML：根恒为表、空输入是空表、`AsDouble()` **不**接受整数、🔴 **datetime 不支持**。
 - YAML：取值器叫 `AsInt()` / `AsFloat()`；`no` / `yes` / `on` / `off` 是**字符串**（YAML 1.2，
   没有 Norway problem）；多文档用 `ParseAll`；有 `timestamp` kind。
