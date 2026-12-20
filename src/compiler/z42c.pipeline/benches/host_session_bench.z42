@@ -115,13 +115,14 @@ void bench_host_setter_edit_16_consumers(Bencher b) {
             expected[i] = fixture.Hash();
         }
         if (expected[0] == expected[1]) { throw new Exception("setter edit did not change the product"); }
-        int current = 1;
+        // 值类型按快照捕获。计时回调和最终的产物检查必须看到同一次编辑。
+        int[] current = new int[] { 1 };
         b.iter(() => {
-            current = 1 - current;
-            File.WriteAllText(path, edits[current]);
+            current[0] = 1 - current[0];
+            File.WriteAllText(path, edits[current[0]]);
             fixture.Build();
         });
-        if (fixture.Hash() != expected[current]) { throw new Exception("stale setter product"); }
+        if (fixture.Hash() != expected[current[0]]) { throw new Exception("stale setter product"); }
     } finally { Directory.Delete(fixture.Root, true); }
 }
 
