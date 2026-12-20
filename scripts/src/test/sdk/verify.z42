@@ -114,7 +114,7 @@ int _verifyDist(string distDir) {
 
     // ── ② golden 腿 ──────────────────────────────────────────────────────
     if (onlyTag.Length == 0) {
-        int[] gres = _runDistGoldens(new string[]{ "interp", "jit" }, root, z42c, z42vm, libsDir, work);
+        int[] gres = _runDistGoldens(root, z42c, z42vm, libsDir, work);
         overallPass = overallPass + gres[0];
         overallFail = overallFail + gres[1];
     }

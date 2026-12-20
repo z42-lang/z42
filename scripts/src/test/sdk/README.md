@@ -11,7 +11,7 @@
 |---|---|
 | 验证本次 SDK 的发行包夹具与 golden | `test/sdk/verify.z42` 的 `_packageVerify` |
 | 编译并执行发行包 golden，同时检查退出码与输出 | `test/sdk/goldens.z42` |
-| 回归真实退出 0 / 7、输出不符与编译失败 | `test/sdk/goldens_selfcheck.z42` 的 `_selfcheckDistGoldens` |
+| 回归退出码、输出、编译与启动失败及 JIT 过滤 | `test/sdk/goldens_selfcheck.z42` 的 `_selfcheckDistGoldens` |
 | 验证 Cargo 消息转发、元数据透传与子进程退出码 | `test/sdk/cargo_capture_selfcheck.z42` |
 | 校验 Cargo 产物路径和生产方 Rust std 的拷贝边界 | `test/sdk/cargo_artifacts_selfcheck.z42` |
 | 回归 runtime 各构建图的 target-dir 由 packages.toml `[runtime.output]` 决定 | `test/sdk/runtime_output_selfcheck.z42` 的 `_testRuntimeOutput` |

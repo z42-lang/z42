@@ -51,6 +51,8 @@ void _ciSelectionChecks(FlowConfig cfg) {
         _gateAssert(header.Contains("needs.changes.outputs." + flag + " == 'true'"), "product job consumes explicit resource selection: " + job);
     }
     string hostPackage = _ciJobSection(workflow, "host-package");
+    _gateAssert(hostPackage.Contains("\n    defaults:\n      run:\n        shell: bash\n")
+        && hostPackage.Split("shell:").Length == 2, "all host package steps run the Bash xtask shim, including Windows");
     _gateAssert(hostPackage.Contains("cache-key: package-host-v4\n          vm: deferred")
         && hostPackage.Contains("xtask package sdk --no-build"), "SDK packaging owns its runtime build without a bootstrap VM");
     _gateAssert(hostPackage.Contains("matrix: &host-matrix")

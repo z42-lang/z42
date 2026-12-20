@@ -19,7 +19,7 @@ int _selfcheckDistGoldens(string root, string z42c, string vm, string libs, stri
             new _DistCase("exit-seven", bad, expected, "DistGoldenExit.Main", false, false)
         };
         string[] zbcs = new string[]{ Path.Join(dir, "good.zbc"), Path.Join(dir, "bad.zbc") };
-        bool[] compiled = _distCompileAll(cases, zbcs, true, z42c, libs);
+        bool[] compiled = _distCompileAll(cases, zbcs, z42c, libs);
         if (!compiled[0] || !compiled[1]) { throw new Exception("distribution golden selfcheck: fixture compilation"); }
         foreach (var mode in modes) {
             File.WriteAllText(expected, "dist-exit\n");
@@ -36,6 +36,12 @@ int _selfcheckDistGoldens(string root, string z42c, string vm, string libs, stri
             if (result[0] != 0 || result[1] != 1) { throw new Exception("distribution golden selfcheck: compile failure accepted"); }
             Console.WriteLine("  PASS selfcheck (" + mode + "): compile failure counted as a failed test");
         }
+        cases[1].interpOnly = true;
+        File.WriteAllText(expected, "dist-exit\n");
+        int[] jit = _distRunMode("jit", cases, zbcs, compiled, vm, libs, false);
+        _gateAssert(jit[0] == 1 && jit[1] == 0, "JIT excludes interpreter-only failures");
+        int[] missing = _distRunMode("interp", cases, zbcs, compiled, Path.Join(dir, "missing-vm"), libs, false);
+        _gateAssert(missing[0] == 0 && missing[1] == 2, "launch failures count for each selected case");
     } finally { Directory.Delete(dir, true); }
     Console.WriteLine("  ✅ distribution goldens: exit 0/7, output mismatch and compile failure");
     return 0;

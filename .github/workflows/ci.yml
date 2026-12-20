@@ -129,6 +129,10 @@ jobs:
           - { os: macos-26,         platform: macos-arm64 }
           - { os: windows-latest,   platform: windows-x64 }
     runs-on: ${{ matrix.os }}
+    # xtask 是无扩展名的 Bash 脚本，Windows 也要由 Bash 同步执行并传递退出码。
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
       - name: Refresh queued main obligations
@@ -147,7 +151,6 @@ jobs:
 
       - name: Package host SDK + verify
         if: steps.refresh.outputs.needed != 'false'
-        shell: bash
         run: |
           set -euo pipefail
           # --no-build：z42c / stdlib 用 artifact 里还原的；包自己的原生库照编。
@@ -157,7 +160,6 @@ jobs:
 
       - name: Relocated dynamic execution components + C host
         if: steps.refresh.outputs.needed != 'false' && steps.refresh.outputs.platform_package != 'false' && (needs.changes.outputs.platform_package == 'true')
-        shell: bash
         run: |
           set -euo pipefail
           if [ "$RUNNER_OS" = "Linux" ]; then
@@ -169,7 +171,6 @@ jobs:
 
       - name: Package host runtime and workloads
         if: steps.refresh.outputs.needed != 'false' && steps.refresh.outputs.platform_package != 'false' && (needs.changes.outputs.platform_package == 'true')
-        shell: bash
         run: |
           set -euo pipefail
           xtask build runtime --rid host --linkage static
