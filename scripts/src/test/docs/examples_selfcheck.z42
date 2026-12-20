@@ -6,6 +6,9 @@ using Std.Collections;
 using Std.Threading;
 
 int _selfcheckExamplesStage() {
+    string[] trimmed = _trimTrailingBlank(new string[]{ "a", "", "b", " ", "" });
+    _gateAssert(trimmed.Length == 3 && trimmed[1] == "" && trimmed[2] == "b", "preserve interior blank lines");
+    _gateAssert(_trimTrailingBlank(new string[]{ " ", "" }).Length == 0, "all blank transcript");
     _selfcheckExampleParallel();
     _selfcheckExampleStderr();
     string anchored = "# ANCHOR: a\n$ cat x\nfirst\n# ANCHOR_END: a\n$ cat y\n[stderr]\nsecond\n[exit: 2]\n";

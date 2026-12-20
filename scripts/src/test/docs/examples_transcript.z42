@@ -68,9 +68,7 @@ string[] _trimTrailingBlank(string[] lines) {
     int end = lines.Length;
     while (end > 0 && lines[end - 1].Trim().Length == 0) { end = end - 1; }
     if (end == lines.Length) { return lines; }
-    string[] r = new string[end];
-    Array.Copy(lines, r, end);
-    return r;
+    return Array.Resize(lines, end);
 }
 
 // 命令行 → 参数：空白分隔；单 / 双引号内的空白不分隔（引号本身去掉）。
