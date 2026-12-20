@@ -110,7 +110,7 @@ xtask test stdlib --jobs 0 mylib    # 并行：0 = available_parallelism；N>1 �
 | `src/TestRunner.z42` | `TestRunner` | 命令式 runner |
 | `src/Contracts/BasicCollectionContract.z42` | `static class` | `IBasicCollection` 契约测试 |
 | `src/TestDiscovery.z42` | `static class TestDiscovery` + `TestCase` | 运行期反射发现：自由函数 + 静态方法上的测试 attribute → `TestCase`（按全限定名排序）|
-| `src/Runner.z42` | `static class Runner` + `InvokeOutcome` | 单模块调度：Setup → 用例 → Teardown、Skip / Ignore 门、`[ShouldThrow<E>]` 按类型可赋值判定 |
+| `src/Runner.z42` | `static class Runner` + `internal union InvokeOutcome` | 单模块调度：Setup → 用例 → Teardown、Skip / Ignore 门、`[ShouldThrow<E>]` 按类型可赋值判定 |
 | `src/BundleRunner.z42` | `static class BundleRunner` + `BundleCase` | bundle 执行（z42b `--rid host` 与设备 agent 共用） |
 | `src/BundleManifest.z42` | `static class BundleManifest` | bundle 清单 `manifest.json` 读写（`ToJson` / `Parse` / `Load`） |
 | `src/TestReport.z42` | `static class TestReport` + `TestResult` | pretty / JSON / JUnit 报告 |

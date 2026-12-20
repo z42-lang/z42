@@ -168,3 +168,41 @@ void test_no_generators_passthrough() {
     Assert.Equal(1, r.Outcome.CuCount);
     Assert.Equal(0, r.TypeDiags.ErrorCount());
 }
+
+class BatchGenerator : Generator {
+    public string AppliedName() { return "Batch"; }
+    public string[] Consumes() { return new string[0]; }
+    public string[] Produces() { return new string[0]; }
+    public void Generate(GenTarget t, GenSink sink) {
+        sink.AddSource("first.z42", "class First {}");
+        sink.Augment(t.DeclId, "public int read() { return 7; }");
+        sink.AddSource("second.z42", "class Second {}");
+        sink.AddSource("third.z42", "class Third {}");
+        sink.AddSource("last.z42", "class Last {}");
+    }
+}
+
+[Test]
+void test_mixed_generator_ops_keep_payloads_and_order_across_resize() {
+    string[] srcs = new string[1];
+    srcs[0] = "[Batch] class Host {}";
+    GenResult r = runGen(one(new BatchGenerator()), 1, srcs, 1);
+    Assert.Equal(0, r.EngineDiags.ErrorCount());
+    Assert.Equal(0, r.TypeDiags.ErrorCount());
+    Assert.Equal(6, r.Outcome.CuCount);
+    Assert.Equal("first.z42", r.Outcome.Files[1]);
+    Assert.Equal("__gen$Host$augment.z42", r.Outcome.Files[2]);
+    Assert.Equal("last.z42", r.Outcome.Files[5]);
+    Assert.True(r.Merged.GetClass("Host").Methods.ContainsKey("read"));
+    Assert.True(r.Merged.GetClass("Last") != null);
+}
+
+[Test]
+void test_field_trigger_cannot_replace_the_owner() {
+    string[] srcs = new string[1];
+    srcs[0] = "class RewriteAttribute : Attribute {} class Host { [Rewrite] int value; }";
+    GenResult r = runGen(one(new RewriteGenerator()), 1, srcs, 1);
+    Assert.True(hasCode(r.EngineDiags, "E0448"));
+    Assert.True(r.Merged.GetClass("Host") != null);
+    Assert.True(r.Merged.GetClass("Widget") == null);
+}
