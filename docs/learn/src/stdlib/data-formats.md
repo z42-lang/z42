@@ -134,9 +134,8 @@ JSON 与类的字段对不齐时很宽容：
 缺的键留零值 / `null`，多余的键忽略——都不报错。**需要「必填」语义就自己检查**，
 序列化器不会替你把关。
 
-> 🔴 **计算属性上的这两个特性不生效**：只有 getter 方法体、没有后备字段的属性（第 13 章的
-> `Doubled` 那种），`[JsonProperty]` 换不了键名，`[JsonIgnore]` 也排除不掉——它照样以成员名
-> 出现在输出里。要排除就别用计算属性这种形态。
+这两个特性也适用于计算属性。序列化时，`[JsonIgnore]` 会跳过整个属性，连 getter 也不会调用。
+`[JsonProperty]` 指定输出键名。如果属性有公开的 setter，反序列化时也会按这个键名赋值。
 
 ## TOML：读工程配置
 
@@ -331,7 +330,7 @@ YAML 支持缩进嵌套、序列、多文档、块标量。kind 比另两个多�
 - 键顺序 = 写入顺序，`Set` 覆盖保持原位 ⇒ round-trip 不重排。
 - `JsonSerializer` 直接和类互转：public 字段与属性参与，`[JsonProperty]` 换键名、
   `[JsonIgnore]` 跳过；缺键给零值、多余键忽略（**「必填」要自己检查**）。
-  🔴 计算属性上这两个特性不生效。
+  这两个特性也适用于计算属性。序列化时，标了 `[JsonIgnore]` 的属性不会调用 getter。
 - TOML：根恒为表、空输入是空表、`AsDouble()` **不**接受整数、🔴 **datetime 不支持**。
 - YAML：取值器叫 `AsInt()` / `AsFloat()`；`no` / `yes` / `on` / `off` 是**字符串**（YAML 1.2，
   没有 Norway problem）；多文档用 `ParseAll`；有 `timestamp` kind。

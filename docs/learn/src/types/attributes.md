@@ -59,7 +59,7 @@ attribute 就是一个继承 `Std.Attribute` 的普通类，**类名必须以 `A
 
 ### 能贴在哪
 
-类、类方法、字段、自动属性和形参都能通过对应的反射对象查询：
+类、类方法、字段、属性和形参都能通过对应的反射对象查询：
 
 ```z42
 // examples/types/attributes/custom/custom.z42
@@ -148,9 +148,10 @@ attribute + 反射最典型的用法：让代码**按数据驱动**，而不是�
 先用 [`Assembly.GetFunctions()`](https://z42-lang.github.io/z42/reference/stdlib/core.Assembly.html)
 取得这些函数的 `MethodInfo`，再在相应的函数上用 `GetAttribute` 读取特性。
 
-### 只有自动属性带得了 attribute
+### 查询自动属性和计算属性
 
-写了 `get { ... }` 体的**计算属性**没有后备字段，attribute 无处安放，读回来永远是空的：
+`Auto` 由编译器提供存储，`Computed` 在 getter 里算出结果。两者都能通过
+`PropertyInfo.GetAttribute` 读取声明上的特性。查询特性不会执行 getter。
 
 ```z42
 // examples/types/attributes/gaps/gaps.z42

@@ -89,13 +89,14 @@ attr-ref 块存的是两个字符串引用，所以**任何**「每个成员一�
 用户 attribute 零撞名），反射侧一条通用的 `$` 前缀过滤（`corelib/core/reflection/attributes.rs`）
 把它们整体挡在 `GetAttributes()` 之外。
 
-现有哨兵（常量都在 `z42.package/IrModule.z42`，生产方 `ClassDescBuilder`、消费方 `TsigReconcile`）：
+`ClassDescBuilder` 写入以下内部标记，导入器和运行时按用途分别读取。
 
 | 哨兵 | 挂在 | 载的是 |
 |---|---|---|
 | `$Deprecated` | 类 / 字段 / 方法 / 自由函数 | `[Deprecated]` + 消息（`FactoryFunc`）|
 | `$Cctor` | 类级 | 静态构造器的发射函数名 |
 | `$ReflectionBase` | 类级 | 开放泛型基类的反射类型表达式 |
+| `$Property:<属性名>:<标注类型名>` | 声明类型的 TYPE 记录 | 计算属性的用户标注，`FactoryFunc` 保留标注工厂引用 |
 | `$Default` / `$Caller:<kind>` | 形参级 | 默认值 ConstBlob / caller 宏种类 |
 | `$ByRef` / `$RefSig` | 形参级 | `ref` 形参 + **完备性**标记 |
 | `$Nullable` / `$RetNullable` | 形参级 / 方法级 / 字段级 | `?` 标记（形参、返回位、字段与属性）|
@@ -135,9 +136,10 @@ is_static / ptypes` 五条平行数组）——那个块**没有任何 attr 槽*
 `MemberResolver` 的自由函数调用分支调 `CheckDeprecatedM`。**最后一棒是纯同包的**：
 `MemberCollector` 收顶层函数时也得问 `HandlerRegistry.HasDeprecated`，否则连同包调用都不报。
 
-**property 走 backing 字段**：自动属性脱糖出私有 backing 字段 `__prop_<Name>`，编译器把属性上的
-attribute 挂到那个字段上。`__member_attributes` 通过属性的 handle 取得声明类型和属性名，
-再从 `field_attributes` 读取 `__prop_<Name>` 的 attribute。计算属性没有 backing 字段，查询返回空。
+**属性反射**使用统一的索引。自动属性的标注保存在私有后备字段 `__prop_<Name>` 上。计算属性没有后备字段，
+编译器把标注写入声明类型的 `$Property` 记录。VM 注册类型时按属性名归集这些记录，
+将两种来源的标注都存入 `field_attributes`。`__member_attributes` 根据属性句柄取得声明类型和属性名，
+用 `__prop_<Name>` 查询标注。查询不执行 getter，类型自身的标注列表也不会包含这些内部记录。
 
 ## 反射时构造
 

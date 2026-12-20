@@ -344,7 +344,7 @@ public sealed partial class ClassDescBuilder {
                 // add-json-serde：属性 attribute（如 [JsonProperty]/[JsonIgnore]）挂到合成的背后字段
                 // `__prop_X` 的 .Attrs（复用既有 field_attributes 格式，无格式 bump）。`PropertyInfo.
                 // GetAttributes` 按成员 handle 查 `__prop_<Name>` 字段 attr。
-                // 计算属性（HasGetBody，无背后字段）不承载 attribute（M2 已知限制）。
+                // 计算属性没有后备字段，用户标注单独记录在声明类型上，保留工厂引用。
                 // 属性的 `?` 同样挂在**背后字段**的 attr 块上（`add-json-serde` 建的那条路）。
                 FieldSymbol propSymForMark = ctd.Fields.Get(fpd.Name) as FieldSymbol;
                 IrAttrRef[] prAttrs = this._withFieldMarks(this._attrRefs(c.Members[j]), fpd.Type, propSymForMark);
@@ -380,6 +380,8 @@ public sealed partial class ClassDescBuilder {
                         ibf.Visibility = 1;   // 同上：instance 后备字段 private
                         fields[fcount] = ibf; fcount = fcount + 1;
                     }
+                } else if (!fpdExtern && prAttrs.Length > 0) {
+                    declarationAttrs = ClassDescBuilder._computedPropertyAttrs(declarationAttrs, fpd.Name, prAttrs);
                 }
             }
             j = j + 1;
