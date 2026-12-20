@@ -194,6 +194,10 @@ public static class Runner {
             Runner._invokeBody(e);
             return InvokeOutcome.Returned("");
         } catch (Exception ex) {
+            if (ex is TestFailure failure && (failure.Expected != "" || failure.Actual != "")) {
+                return InvokeOutcome.Threw(ex.GetType(),
+                    $"{ex.Message} (expected {failure.Expected}, actual {failure.Actual})");
+            }
             return InvokeOutcome.Threw(ex.GetType(), ex.Message);
         } finally {
             Bencher._inBenchmark = prevBench;

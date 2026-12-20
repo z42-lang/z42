@@ -1083,6 +1083,16 @@ impl ThreadExecState {
     }
 
     #[inline]
+    pub(crate) fn with_transient_scratch<T>(&self, f: impl FnOnce() -> T) -> T {
+        let mark = self.transient_arena.with(|a| a.base());
+        let result = f();
+        let cleanups = self.transient_arena.with_mut(|a| a.truncate(mark));
+        self.call_stack.record_transient_arena_base(arena_base(mark));
+        for cleanup in cleanups { cleanup(); }
+        result
+    }
+
+    #[inline]
     fn transient_alloc(&self, frame_id: u32, payload: TransientPayload) -> u32 {
         let (idx, base) = self.transient_arena.with_mut(|a| {
             let idx = a.alloc(frame_id, payload);

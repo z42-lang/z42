@@ -24,6 +24,19 @@ void test_exit_code_all_passed_is_success() {
 static class InvocationFixture {
     public static void Returns() { }
     public static void Throws() { throw new InvalidOperationException("fixture"); }
+    public static void Mismatch() { Assert.Equal(123, 456); }
+}
+
+[Test]
+void test_runner_preserves_assertion_values_and_exception_type() {
+    var entries = new TestCase[0];
+    var e = new TestCase("InvocationFixture.Mismatch", 1, methodof(InvocationFixture.Mismatch));
+    TestResult failed = Runner._runOne(e, entries, true);
+    Assert.Equal("failed", failed.Status);
+    Assert.Equal("Std.TestFailure: values not equal (expected 123, actual 456)", failed.Reason);
+    e.ShouldThrow = true;
+    e.Expected = typeof(TestFailure);
+    Assert.Equal("passed", Runner._runOne(e, entries, true).Status);
 }
 
 [Test]

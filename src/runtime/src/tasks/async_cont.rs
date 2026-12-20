@@ -127,6 +127,7 @@ pub(crate) fn capture_frame(
     suspension: Suspension<'_>,
     regs: &[Value],
     method_type_args: &[String],
+    refs: &[z42_abi::types::AbiRefWriteback],
 ) -> Result<()> {
     let Some((head, tail)) = ctx.exec().take_async_cont() else {
         bail!("__async_suspend slow path entered without a pending continuation chain");
@@ -134,8 +135,8 @@ pub(crate) fn capture_frame(
     let mut pins = ctx.heap().pinned_roots();
     pins.pin(Value::Object(head));
 
-    let callee_returns_sret = continuation_meta(&tail)
-        .is_some_and(|m| m.return_sret_reg().is_some());
+    let child = continuation_meta(&tail);
+    let callee_returns_sret = child.as_ref().is_some_and(|m| m.return_sret_reg().is_some());
     let (call_site_offset, effective_dst_reg, expects_sret) = match suspension {
         Suspension::DirectCall if callee_returns_sret => {
             let sret_dst = direct_call_sret_reg(func, block_idx, suspend_instr_idx)
@@ -160,10 +161,53 @@ pub(crate) fn capture_frame(
         (func.method_flags & METHOD_FLAG_SRET != 0).then_some(func.param_count as u32);
     let (cached_func_name, cached_display_name, cached_file, site_opt) =
         func.suspend_site(block_idx, suspend_instr_idx);
-    let live_regs: Arc<[u16]> = match site_opt {
+    let mut live_regs: Arc<[u16]> = match site_opt {
         Some(site) => Arc::clone(&site.live_regs),
         None => Arc::from([]),
     };
+
+    // Copy-out is an implicit use at return, even when the body never reads
+    // the parameter again. Preserve the caller's destination on the throw path too.
+    use crate::object::{RefKind, RefTarget};
+    let mut writebacks = Vec::new();
+    let mut owners = Vec::new();
+    let mut writable_locals = false;
+    let capture_refs = || -> Result<()> {
+        let mut keep = |reg: u32| -> Result<()> {
+            let slot = u16::try_from(reg)?;
+            anyhow::ensure!((reg as usize) < regs.len(), "invalid ref register {reg}");
+            if !live_regs.contains(&slot) {
+                let mut all = live_regs.to_vec();
+                all.push(slot);
+                live_regs = all.into();
+            }
+            Ok(())
+        };
+        for r in refs {
+            keep(r.reg)?;
+            let (target, owner) = match ctx.exec().ref_kind(r.idx, r.frame_id)? {
+                RefKind::Stack { frame_idx, slot } => {
+                    anyhow::ensure!(frame_idx as usize + 2 == ctx.exec().frame_stack_depth(),
+                        "suspended ref does not target its direct caller");
+                    (RefTarget::Local(slot), Value::Null)
+                }
+                RefKind::Array { gc_ref, idx } => (RefTarget::Element(idx), Value::Array(gc_ref)),
+                RefKind::Field { gc_ref, field_name } => (RefTarget::Field(field_name), Value::Object(gc_ref)),
+            };
+            writebacks.push((r.reg, target));
+            owners.push(owner);
+        }
+        if let Some(child) = child {
+            for (_, target) in &child.writebacks {
+                if let RefTarget::Local(slot) = target {
+                    keep(*slot)?;
+                    writable_locals = true;
+                }
+            }
+        }
+        Ok(())
+    };
+    capture_refs().inspect_err(|_| super::task_sched::abandon_wait(ctx, head))?;
 
     let mut live_values: SmallVec<[Value; 16]> = SmallVec::with_capacity(live_regs.len());
     let mut struct_bits: u64 = 0;
@@ -237,6 +281,8 @@ pub(crate) fn capture_frame(
             }
         }
     }
+    // One owner per binding follows the live registers.
+    live_values.extend(owners);
     if !live_values.is_empty() {
         pins.extend(live_values.iter().copied());
     }
@@ -265,7 +311,7 @@ pub(crate) fn capture_frame(
             call_site_offset & 0xffff,
         )
     };
-    let meta = ContinuationInfo::new_frame(
+    let mut meta = ContinuationInfo::new_frame(
         func.id.get(),
         Arc::clone(cached_func_name),
         block_idx as u32,
@@ -282,6 +328,8 @@ pub(crate) fn capture_frame(
     .with_struct_views(struct_views.map(Vec::into_boxed_slice))
     .with_location(Arc::clone(cached_display_name), Arc::clone(cached_file), line, column);
 
+    meta.writebacks = writebacks.into_boxed_slice();
+    meta.writable_locals = writable_locals;
     let cont_val = alloc_continuation(ctx.heap(), Arc::new(meta), &live_values);
     let Value::Object(caller_cont) = cont_val else {
         super::task_sched::abandon_wait(ctx, head);
