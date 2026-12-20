@@ -41,9 +41,10 @@ void bench_property_attributes_32(Bencher b) { measure(b, 32); }
 [Benchmark]
 void bench_property_attributes_128(Bencher b) { measure(b, 128); }
 
+// 独立 A/B 运行固定采样数。构建独立清单时传 --internal-of z42c.emission。
 void Main() {
     foreach (int n in new int[] { 0, 1, 32, 128 }) {
-        var b = Bencher.fixed(12, 64);
+        var b = Bencher.fixed(64, 512);
         measure(b, n);
         b.printSummary("property_attributes_" + n.ToString());
     }
