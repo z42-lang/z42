@@ -36,7 +36,7 @@ public class HashSet<T> : IBoxedStorage<T> where T: IEquatable {
     /// 加入元素；已存在返回 false（不重复、位置不变），新增返回 true 并追加到末尾。
     public bool Add(T item) {
         int hc = item.GetHashCode();
-        int h = (hc ^ (hc >> 31)) & 0x7FFFFFFF;
+        int h = (hc + (hc >> 31)) & 0x7FFFFFFF;
         // 探测循环就地展开（同 `_slotOf`），省一次调用。
         int[] index = this._index;
         int[] hs = this._hashes;
@@ -73,7 +73,7 @@ public class HashSet<T> : IBoxedStorage<T> where T: IEquatable {
     /// 是否含元素。
     public bool Contains(T item) {
         int hc = item.GetHashCode();
-        int h = (hc ^ (hc >> 31)) & 0x7FFFFFFF;
+        int h = (hc + (hc >> 31)) & 0x7FFFFFFF;
         int[] index = this._index;
         int[] hs = this._hashes;
         int mask = index.Length - 1;

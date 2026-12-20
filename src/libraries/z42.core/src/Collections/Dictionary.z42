@@ -51,7 +51,7 @@ public class Dictionary<TKey, TValue> : IBoxedStorage<TKey>, IBoxedStorage<TValu
         get {
             // 不存在时返回 default (null)；调用方应先 ContainsKey。
             int hc = key.GetHashCode();
-            int h = (hc ^ (hc >> 31)) & 0x7FFFFFFF;
+            int h = (hc + (hc >> 31)) & 0x7FFFFFFF;
             int[] index = this._index;
             int[] hs = this._hashes;
             int mask = index.Length - 1;
@@ -71,7 +71,7 @@ public class Dictionary<TKey, TValue> : IBoxedStorage<TKey>, IBoxedStorage<TValu
         }
         set {
             int hc = key.GetHashCode();
-            int h = (hc ^ (hc >> 31)) & 0x7FFFFFFF;
+            int h = (hc + (hc >> 31)) & 0x7FFFFFFF;
             int[] index = this._index;
             int[] hs = this._hashes;
             int mask = index.Length - 1;
@@ -142,7 +142,7 @@ public class Dictionary<TKey, TValue> : IBoxedStorage<TKey>, IBoxedStorage<TValu
     /// 是否含 key。
     public bool ContainsKey(TKey key) {
         int hc = key.GetHashCode();
-        int h = (hc ^ (hc >> 31)) & 0x7FFFFFFF;
+        int h = (hc + (hc >> 31)) & 0x7FFFFFFF;
         int[] index = this._index;
         int[] hs = this._hashes;
         int mask = index.Length - 1;
