@@ -43,8 +43,12 @@ void _flowPlannerChecks(FlowConfig cfg) {
     _gateAssert(_flowHas(sdk.Steps, "green") && _flowHas(sdk.Steps, "sdk"), "full gate preserves external SDK checks");
     FlowPlan docs = _flowSelect(cfg, new string[]{ "README.md", "docs/internals/src/devinfra/ci.md" }, root);
     _gateAssert(docs.DocsOnly && !docs.Publish && _flowHas(docs.Steps, "docs"), "docs select actual validation");
-    FlowPlan learn = _flowSelect(cfg, new string[]{ "docs/learn/src/basics.md", "README.md" }, root);
-    _gateAssert(!learn.DocsOnly && _flowHas(learn.Steps, "learn"), "learn keeps transcripts");
+    FlowPlan learn = _flowSelect(cfg, new string[]{ "docs/learn/src/basics.md" }, root);
+    FlowStep[] book = _flowJobSteps(cfg, learn, "planner");
+    _gateAssert(learn.DocsOnly && !learn.Publish && String.Join(",", _flowOutputs(cfg, learn)) == "docs_checks"
+        && book.Length == 1 && book[0].Id == "learn"
+        && String.Join(" ", _flowArgs(cfg.Find("learn"), book[0])) == "test docs examples --book-only",
+        "learn pages validate references in the planner and retain documentation checks");
     string minimal = "version = 1\nfull = [\"check\"]\n[flows.check]\ncommand = [\"check\", \"flows\"]\nrequires = [\"build\"]\n[flows.build]\naffects = [\"unrelated\"]\n[flows.unrelated]\n[[inputs]]\nid = \"test\"\ninclude = [\"tests/**\"]\nselect = [\"check\"]\n";
     FlowConfig tiny = _flowParse(minimal);
     _gateAssert(_flowParse(minimal.Replace("\n", "\r\n")).Digest == tiny.Digest, "configuration identity is stable across LF and CRLF checkouts");

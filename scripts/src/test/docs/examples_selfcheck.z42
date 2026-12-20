@@ -106,6 +106,12 @@ void _selfcheckExampleParallel() {
     _gateAssert(allOnce, "each session executes exactly once");
     _gateAssert(_runExampleSessions(new string[0], 0, (string name) => new ExampleRunResult()).Length == 0, "empty example queue starts no workers");
     _gateAssert(_runExampleSessions(new string[]{ "one" }, 8, (string name) => new ExampleRunResult()).Length == 1, "worker count can exceed session count");
+    var order = new List<string>();
+    _runExampleSessions(new string[]{ "b", "a" }, 1, (string name) => {
+        order.Add(name);
+        return new ExampleRunResult();
+    });
+    _gateAssert(String.Join(",", order.ToArray()) == "b,a", "single-worker bless executes in input order");
     var invalid = new ExamplesOptions(); invalid.Jobs = -1;
     _gateAssert(_testExamples(invalid) != 0, "negative jobs fail before SDK preparation");
     string dir = Directory.CreateTempDir("xtask-example-order");

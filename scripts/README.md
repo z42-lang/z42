@@ -170,7 +170,7 @@ scripts/
     │   │   ├── links.z42               相对链接死链 + 文档分层 / README 关联文档检查
     │   │   ├── examples.z42            `test docs examples`：学习手册配套示例门
     │   │   ├── examples_{book,run,transcript}.z42  书↔examples 引用校验、`*.console` 会话重放与改写
-    │   │   ├── examples_parallel.z42  examples 会话的并行 worker 队列（每个 worker 独占结果槽；报告与 --bless 留在调用方）
+    │   │   ├── examples_parallel.z42  用 Parallel.ForThreads 重放会话，按输入顺序汇报，--bless 串行执行
     │   │   ├── examples_selfcheck.z42  examples stage 跳过与显式 SDK 消费回归，随 stage 自检跑
     │   │   └── learn-prose-diag-allow.txt  学习手册正文里可不配演示的诊断码（examples_book 读）
     │   ├── check/                `check <name>`：静态检查与 xtask 自身契约回归（也是 GREEN 的 stage）

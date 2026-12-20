@@ -91,10 +91,10 @@ void _ciSelectionChecks(FlowConfig cfg) {
                 p.Event = kind; p.ReleaseRequired = "false";
                 File.WriteAllText(output, ""); _flowWriteOutputs(cfg, p, output);
                 string text = File.ReadAllText(output);
-                _gateAssert(text.Contains("toolchain_build=true") == (role != "docs"), "only shared-toolchain consumers request artifact build " + kind + "/" + role);
+                _gateAssert(text.Contains("toolchain_build=true") == (role != "docs" && role != "learn"), "only shared-toolchain consumers request artifact build " + kind + "/" + role);
                 _gateAssert(text.Contains("platform_package=true") == (role == "platform"), "platform package selection " + kind + "/" + role);
                 _gateAssert(text.Contains("host_package=true") == (role == "sdk" || role == "platform"), "host SDK selection " + kind + "/" + role);
-                _gateAssert(text.Contains("examples=true") == (role == "examples" || role == "learn"), "example selection " + kind + "/" + role);
+                _gateAssert(text.Contains("examples=true") == (role == "examples"), "example selection " + kind + "/" + role);
                 p.ReleaseRequired = "";
                 File.WriteAllText(output, ""); _flowWriteOutputs(cfg, p, output); text = File.ReadAllText(output);
                 _gateAssert(text.Contains("platform_package=true") == (kind != "pull_request" || role == "platform"), "unknown cumulative release retains packages");
