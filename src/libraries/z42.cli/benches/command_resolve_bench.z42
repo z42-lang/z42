@@ -69,3 +69,16 @@ void cli_match_leaf_alias(Bencher b) {
     Assert.Equal("src", match.Result().GetOption("target"));
     b.iter(() => { GC.KeepAlive(root.Match(argv)); });
 }
+
+[Benchmark]
+void cli_strip_declared(Bencher b) {
+    var p = new ArgParser("tool", "");
+    p.AddFlag("verbose", "v", "");
+    p.AddOption("config", "c", "", "");
+    string[] argv = new string[] { "build", "-v", "--config=first", "--other", "-csecond", "--config", "third", "--", "-v" };
+    var stripped = p.StripDeclared(argv);
+    Assert.Equal(4, stripped.Kept.Length);
+    Assert.Equal("third", stripped.Result.GetOption("config"));
+    Assert.True(stripped.Result.GetFlag("verbose"));
+    b.iter(() => { GC.KeepAlive(p.StripDeclared(argv)); });
+}

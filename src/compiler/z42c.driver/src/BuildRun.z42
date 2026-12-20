@@ -16,7 +16,7 @@ using Z42.Emission;
 
 
 // ── `_build` 相位级拆分的结果载体（z42 函数只能返回一个值；PathClosureOut 同款惯例）──
-// 约定：Rc != 0 = 失败（诊断已打印，调用方透传返回）；Rc == 0 = 成功。PrepareOut 的 Rc 另有 -1 哨兵。
+// 约定：Rc != 0 = 失败（诊断已打印，调用方透传返回）；Rc == 0 = 成功。
 public sealed class BuildSourcesOut {
     public int Rc;
     public ProjectManifest Pm;
@@ -41,20 +41,12 @@ public sealed class PluginSetupOut {
                                // `_bundleSeed` 不播种它们（插件不链入产物）。
     public int DepNamesN;
 }
-public sealed class PackDecisionOut {
-    public int Rc;
-    public bool IsExe; public bool IsPacked;
-}
+internal union PackDecision { Indexed, Packed, Rejected(int code) }
 public sealed class BuildDirsOut {
     public string DistDir; public string EffCacheDir; public bool WriteCache;
 }
-// 增量 probe 的结果：Rc == -1 = 未 preserved、继续正常编译（Prep 供后续相位复用）；
-// 其他 Rc = 调用方应立即返回的退出码（preserved 早退动作已在内部完成，或失败诊断已打印）。
-public sealed class PrepareOut {
-    public int Rc;            // -1 哨兵见上
-    public bool Preserved;
-    public IncrPrep Prep;
-}
+// 只有增量编译需要传递探测结果。缓存命中和已报告的错误都直接返回退出码。
+internal union BuildProbe { Full, Incremental(IncrPrep prep), Finished(int code) }
 public sealed class ParseAllOut {
     public CompilationUnit[] Cus;
     public NameListZ[] Idents; public NameSurfacesZ[] Surfaces;
@@ -101,9 +93,10 @@ int _buildWithLayout(string tomlPath, bool isRelease, string outputDirOverride, 
     // ── ④ 源文本读入 + 源 hash（per-file 并行）──
     SourceInputs sh = _readAndHashSources(srcs, handlerFp);
     // ── ⑤ exe / pack 决议（含 indexed 与 flat workspace / --release 的不兼容拦截）──
-    PackDecisionOut pd = _decidePacked(pm, tomlPath, tier, outputDirOverride, isRelease, libsDirsCount);
-    if (pd.Rc != 0) { return pd.Rc; }
-    bool isExe = pd.IsExe; bool isPacked = pd.IsPacked;
+    PackDecision pd = _decidePacked(pm, tomlPath, tier, outputDirOverride, isRelease, libsDirsCount);
+    if (pd is PackDecision.Rejected(packError)) { return packError; }
+    bool isExe = pm.Project.Kind == "exe" || pm.ExeCount > 0;
+    bool isPacked = pd is PackDecision.Packed;
     // ── ⑥ 输出目录与 cache 布局（dist / 生效 cache 目录 / 是否写 cache）──
     BuildDirsOut bd = _resolveBuildDirs(pm, projectDir, isRelease, outputDirOverride, cacheDirOverride);
     string distDir = bd.DistDir;
@@ -123,11 +116,12 @@ int _buildWithLayout(string tomlPath, bool isRelease, string outputDirOverride, 
         isPacked && srcs.Length >= 8 && azPaths == null && !fix && pm.ExeCount == 0
             && !noIncremental && pm.Build.Incremental && (outputDirOverride == "" || cacheDirOverride != ""), isExe);
     PackageReplay replay = PackageReplay.Create(pm, bd, kn, deps.Files, srcs, sh.Hashes, !noIncremental && !fix && internalOf == "" && azPaths == null);
-    PrepareOut po = _prepareIncremental(pm, srcs, dispSrcs, sh.Texts, sh.Hashes, scanTier, projectDir, bd.EffCacheDir,
+    BuildProbe probe = _prepareIncremental(pm, srcs, dispSrcs, sh.Texts, sh.Hashes, scanTier, projectDir, bd.EffCacheDir,
         feats, distDir, isPacked, isExe, ld.Closure, libsDirs, libsDirsN, isRelease,
         outputDirOverride, cacheDirOverride, noIncremental, replay, pl.DepNames, pl.DepNamesN, deps);
-    if (po.Rc != -1) { return po.Rc; }   // preserved 早退已完成（Ok）或失败（诊断已打印）
-    IncrPrep prep = po.Prep;
+    if (probe is BuildProbe.Finished(exitCode)) { return exitCode; }
+    IncrPrep prep = null;
+    if (probe is BuildProbe.Incremental(cached)) { prep = cached; }
     // ── ⑨ parse-all（增量复用 prep.Cus / 全量 ParseAllTk）──
     ParseAllOut pa = _parseAllSources(srcs, dispSrcs, sh.Texts, prep, feats);
     NameListZ[] metaIdents = pa.Idents; NameSurfacesZ[] metaSurfaces = pa.Surfaces;
@@ -360,15 +354,12 @@ SourceInputs _readAndHashSources(string[] srcs, string handlerFp) {
 }
 
 // ── ⑤ exe / pack 决议 ────────────────────────────────────────────────────────────
-PackDecisionOut _decidePacked(ProjectManifest pm, string tomlPath, WsTier tier, string outputDirOverride, bool isRelease, int libsDirsCount) {
-    PackDecisionOut o = new PackDecisionOut();
-    // exe 判定：显式 kind=exe，或声明了 `[[exe]]` 多目标（unify-run-modes P3）。
-    o.IsExe = pm.Project.Kind == "exe" || pm.ExeCount > 0;
+PackDecision _decidePacked(ProjectManifest pm, string tomlPath, WsTier tier, string outputDirOverride, bool isRelease, int libsDirsCount) {
     // pack 决议（add-indexed-zpkg-min-patch）：[project].pack 显式 > 内置默认
     //（debug→false=indexed / release→true=packed）。[profile] 层随 profiles 延后线
     //（z42c 尚未解析 profile 段）；`[[exe]]` 多目标已由产物写相位的多产物分支消费。
     // indexed 为开发态：与 release strip 冲突即拦。
-    o.IsPacked = pm.Project.HasPack ? pm.Project.Pack : isRelease;
+    bool packed = pm.Project.HasPack ? pm.Project.Pack : isRelease;
     // fix-flat-workspace-packed：flat workspace（`--workspace --output-dir`，全部成员共用一个 dist；
     // 判据同 WsTier 的定义 `MemberDirs == 0`）一律 packed。indexed 的散装 zbc 按**工程内相对路径**落在
     // dist 下 ⇒ 两个成员都有 `x.z42` 时后者覆盖前者（前一个包加载到别人的代码），`_cleanOrphanZbc`
@@ -379,20 +370,20 @@ PackDecisionOut _decidePacked(ProjectManifest pm, string tomlPath, WsTier tier, 
             ConsoleError.WriteLine("z42c build: " + tomlPath + ": pack=false (indexed) is incompatible with a flat workspace"
                 + " build (--workspace --output-dir): members share one dist and their loose .zbc files would collide;"
                 + " drop `pack = false`, or build without --output-dir (per-member layout)");
-            o.Rc = ExitCode.UsageError; return o;
+            return PackDecision.Rejected(ExitCode.UsageError);
         }
-        o.IsPacked = true;
+        packed = true;
     }
     // fix-path-dep-closure-scope：path 依赖的**闭包代建**（调用约定：tier == null 且带 libsDirs）默认 packed。
     // 它的产物是给消费方用的依赖，要被 exe 装配进 dist；indexed 主文件的散装 zbc 装配不过去（落在 dist
     // 根下会与消费方自己的 zbc 撞名）⇒ 此前 debug 构建的 exe 只要有 path 依赖，运行期就
     // `undefined function`。indexed 的最小 patch 好处只属于正在开发的那个包，依赖用不上。显式 `pack` 照旧优先。
-    if (tier == null && libsDirsCount > 0 && !pm.Project.HasPack) { o.IsPacked = true; }
-    if (!o.IsPacked && isRelease) {
+    if (tier == null && libsDirsCount > 0 && !pm.Project.HasPack) { packed = true; }
+    if (!packed && isRelease) {
         ConsoleError.WriteLine("z42c build: pack=false (indexed) is dev-mode only and incompatible with --release strip; build without --release or set pack=true");
-        o.Rc = ExitCode.UsageError; return o;
+        return PackDecision.Rejected(ExitCode.UsageError);
     }
-    return o;
+    return packed ? PackDecision.Packed : PackDecision.Indexed;
 }
 
 // ── ⑥ 输出目录与 cache 布局 ──────────────────────────────────────────────────────
@@ -440,14 +431,12 @@ KnobResult _resolveKnobs(ProjectManifest pm, string tomlPath, bool isRelease, in
 // 文件级增量（add-file-level-incremental）：种子 + token 保守边闭包 + cached 读回。
 // 全命中 → 完全跳过重编/重写（沿用 preserved 路径）；部分命中 → 失效子集重编、
 // 其余 IrModule 从 cache 读回（meta 残留已回填）。单工程 --output-dir 平铺不走（workspace 成员走）。
-PrepareOut _prepareIncremental(ProjectManifest pm, string[] srcs, string[] dispSrcs, string[] texts, string[] srcHashes, WsTier tier,
+BuildProbe _prepareIncremental(ProjectManifest pm, string[] srcs, string[] dispSrcs, string[] texts, string[] srcHashes, WsTier tier,
                                string projectDir, string effCacheDir, LanguageFeatures feats,
                                string distDir, bool isPacked, bool isExe,
                                PathClosureOut closure, string[] libsDirs, int libsDirsN, bool isRelease,
                                string outputDirOverride, string cacheDirOverride, bool noIncremental,
                                PackageReplay replay, string[] routedDeps, int routedN, CliDependencyState deps) {
-    PrepareOut o = new PrepareOut();
-    o.Rc = -1;   // -1 = 未 preserved，调用方继续正常编译
     // `[build] incremental = false` 关增量（wire-build-incremental）。此前这个键**被解析进
     // BuildConfig.Incremental 就再没人读过**——`docs/reference/src/toolchain/z42-toml.md:223/242` 明文
     // 承诺「基于 source hash 跳过未改动文件，默认 true」，当时的 workspace 示例
@@ -473,12 +462,12 @@ PrepareOut _prepareIncremental(ProjectManifest pm, string[] srcs, string[] dispS
         // 全命中也要核对最终诊断是否能从文件快照完整回放。
         bool canPreserve = replay != null
             && File.Exists(lastZpkg) && _distModeMatches(lastZpkg, isPacked, deps, replay);
-        o.Prep = IncrementalCompilation.Prepare(srcs, dispSrcs, texts, srcHashes, srcs.Length, projectDir, probeCache, deps.Files, canPreserve, feats);
-        if (canPreserve && o.Prep.Plan.AllCached) {
-            _reportCacheHits(o.Prep.Plan);
+        IncrPrep prep = IncrementalCompilation.Prepare(srcs, dispSrcs, texts, srcHashes, srcs.Length, projectDir, probeCache, deps.Files, canPreserve, feats);
+        if (canPreserve && prep.Plan.AllCached) {
+            _reportCacheHits(prep.Plan);
             if (isExe) {
                 int sbc = _finishExeDeployment(pm, closure, distDir, libsDirs, libsDirsN, tier, routedDeps, routedN, isRelease, effCacheDir);
-                if (sbc != 0) { o.Rc = sbc; return o; }
+                if (sbc != 0) { return BuildProbe.Finished(sbc); }
             }
             // 🔴 警告必须在 preserved 路径上也打印（warnings-survive-cache），理由与上面侧车
             // 那条**一模一样**：早退跳过了用户仍然需要看见的东西。实测：带 W0700 的工程连续
@@ -487,7 +476,7 @@ PrepareOut _prepareIncremental(ProjectManifest pm, string[] srcs, string[] dispS
             // 诊断此刻已经在手（`prep.Plan.Metas[*].Diags`，v7 meta 起随条目回放），不需要编译。
             int pwi = 0;
             while (pwi < srcs.Length) {
-                CacheMeta pm2 = o.Prep.Plan.Metas[pwi];
+                CacheMeta pm2 = prep.Plan.Metas[pwi];
                 if (pm2 != null && pm2.DiagCount > 0) {
                     ConsoleError.WriteLine("z42c build: " + pm2.DiagCount.ToString() + " warning(s) in " + dispSrcs[pwi]);
                     int pwd = 0;
@@ -496,11 +485,11 @@ PrepareOut _prepareIncremental(ProjectManifest pm, string[] srcs, string[] dispS
                 pwi = pwi + 1;
             }
             BuildLog.Progress("no changes; preserved -> " + BuildLayout.Display(lastZpkg));
-            o.Preserved = true; o.Rc = ExitCode.Ok;
-            return o;
+            return BuildProbe.Finished(ExitCode.Ok);
         }
+        return BuildProbe.Incremental(prep);
     }
-    return o;
+    return BuildProbe.Full;
 }
 
 // ── ⑨ parse-all ──────────────────────────────────────────────────────────────────

@@ -21,19 +21,10 @@ class TranscriptStep {
 }
 
 // 文件的一项：一个步骤，或一行锚点（--bless 改写时原样保留锚点位置）。
-class TranscriptItem {
-    public TranscriptStep Step   { get; set; }   // null = 锚点行
-    public string         Anchor { get; set; }
-}
-
-bool _isAnchorLine(string line) {
-    string t = line.Trim();
-    return t.StartsWith("# ANCHOR:") || t.StartsWith("# ANCHOR_END:");
-}
+internal union TranscriptItem { Step(TranscriptStep step), Anchor(string line) }
 
 // `[exit: N]` → N；不是该形态返回 -1。
-int _exitMarker(string line) {
-    string t = line.Trim();
+int _exitMarker(string t) {
     if (!t.StartsWith("[exit:") || !t.EndsWith("]")) { return 0 - 1; }
     string n = t.Substring(6, t.Length - 7).Trim();
     try { return int.Parse(n); } catch (Exception e) { return 0 - 1; }
@@ -54,19 +45,18 @@ TranscriptItem[] _parseTranscript(string text) {
             cur.ExitCode = 0;
             cur.Line = i + 1;
             buf = new List<string>();
-            TranscriptItem it = new TranscriptItem();
-            it.Step = cur;
-            items.Add(it);
+            items.Add(TranscriptItem.Step(cur));
         } else if (cur != null && i == cur.Line && l == "[stderr]") {
             cur.StderrOnly = true;
-        } else if (_isAnchorLine(l)) {
-            TranscriptItem ai = new TranscriptItem();
-            ai.Anchor = l;
-            items.Add(ai);
-        } else if (cur != null && _exitMarker(l) >= 0) {
-            cur.ExitCode = _exitMarker(l);
-        } else if (cur != null) {
-            buf.Add(l);
+        } else {
+            string trimmed = l.Trim();
+            if (trimmed.StartsWith("# ANCHOR:") || trimmed.StartsWith("# ANCHOR_END:")) {
+                items.Add(TranscriptItem.Anchor(l));
+            } else if (cur != null) {
+                int code = _exitMarker(trimmed);
+                if (code >= 0) { cur.ExitCode = code; }
+                else { buf.Add(l); }
+            }
         }
         i = i + 1;
     }
@@ -77,6 +67,7 @@ TranscriptItem[] _parseTranscript(string text) {
 string[] _trimTrailingBlank(string[] lines) {
     int end = lines.Length;
     while (end > 0 && lines[end - 1].Trim().Length == 0) { end = end - 1; }
+    if (end == lines.Length) { return lines; }
     string[] r = new string[end];
     Array.Copy(lines, r, end);
     return r;
@@ -181,13 +172,13 @@ int _firstMismatch(string[] exp, string[] act) {
 string _renderTranscript(TranscriptItem[] items) {
     string s = "";
     foreach (var it in items) {
-        if (it.Step == null) {
-            s = s + it.Anchor + "\n";
-        } else {
-            s = s + "$ " + it.Step.Command + "\n";
-            if (it.Step.StderrOnly) { s = s + "[stderr]\n"; }
-            foreach (var line in it.Step.Expected) { s = s + line + "\n"; }
-            if (it.Step.ExitCode != 0) { s = s + "[exit: " + it.Step.ExitCode.ToString() + "]\n"; }
+        if (it is TranscriptItem.Anchor(line)) {
+            s = s + line + "\n";
+        } else if (it is TranscriptItem.Step(step)) {
+            s = s + "$ " + step.Command + "\n";
+            if (step.StderrOnly) { s = s + "[stderr]\n"; }
+            foreach (var output in step.Expected) { s = s + output + "\n"; }
+            if (step.ExitCode != 0) { s = s + "[exit: " + step.ExitCode.ToString() + "]\n"; }
         }
     }
     return s;

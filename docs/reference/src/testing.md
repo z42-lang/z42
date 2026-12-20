@@ -453,7 +453,7 @@ error: no [Test] or [Benchmark] found in `…/demo.test.empty_tests.zpkg`
 compiled: ./artifacts/demo/debug/build/app.zpkg
 compiled: ././artifacts/test-targets/math_tests/build/app.zpkg
   PASS Demo.Tests.test_add_ok
-  FAIL Demo.Tests.test_add_wrong: Std.TestFailure: values not equal
+  FAIL Demo.Tests.test_add_wrong: Std.TestFailure: values not equal (expected 6, actual 5)
   SKIP Demo.Tests.test_not_ready (not implemented yet)
 
   Result: 1 passed, 1 failed, 1 skipped
@@ -464,14 +464,13 @@ compiled: ././artifacts/test-targets/math_tests/build/app.zpkg
 | 行 | 形状 |
 |---|---|
 | 通过 | `  PASS <完全限定函数名>` |
-| 失败（抛异常） | `  FAIL <名>: <异常 FullName>: <Message>` |
+| 失败（抛异常） | `  FAIL <名>: <异常 FullName>: <异常详情>` |
 | 失败（`[ShouldThrow]` 不符） | `  FAIL <名> (expected throw <E>, got <实际类型 \| no throw>)` |
 | 跳过（`[Skip]`） | `  SKIP <名> (<reason>)` |
 | 跳过（`[Ignore]`） | `  SKIP <名> (ignored)` |
 
-> 失败行只给**异常的类型名和 message**。`Assert.Equal` 失败时 message 固定是 `values not equal`，
-> **不含具体的期望值 / 实际值**，也没有 file:line。要在报告里看见值，就自己把值写进
-> message：`if (a != b) { Assert.Fail($"add: expected {b}, got {a}"); }`。
+> `Assert.Equal` 失败时，报告在 `values not equal` 后列出期望值和实际值。
+> 这里的 `Assert.Equal(6, MathX.Add(2, 3))` 期望得到 6，实际得到 5。
 
 基准的汇总行直接写在它自己的 `PASS` 行之前：
 
@@ -493,7 +492,7 @@ bench[addition] min=375ns median=417ns max=3583ns mean=432ns stddev=109ns sample
   "results": [
     { "name": "Demo.Tests.test_add_ok", "status": "passed", "is_benchmark": false },
     { "name": "Demo.Tests.test_add_wrong", "status": "failed", "is_benchmark": false,
-      "reason": "Std.TestFailure: values not equal" },
+      "reason": "Std.TestFailure: values not equal (expected 6, actual 5)" },
     { "name": "Demo.Tests.test_not_ready", "status": "skipped", "is_benchmark": false,
       "reason": "not implemented yet" }
   ]

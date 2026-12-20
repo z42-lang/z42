@@ -2,7 +2,9 @@ namespace Std.Cli;
 
 internal union DeclaredToken {
     Unmatched,
-    Matched(int next)
+    Flag(int slot),
+    Separate(int slot),
+    Inline(int slot)
 }
 
 /// `ArgParser` 的 partial 碎片 —— persistent 剥离。
@@ -14,7 +16,7 @@ public partial class ArgParser {
 
     /// 把本 parser 已注册的 flag / option 从 argv 的**任意位置**剥出并解析。
     ///
-    /// 命中的 token（及其取值 token）进本 parser 的 Parse，其余原样保留在
+    /// 命中的 token 按声明的槽位直接写入解析结果，其余原样保留在
     /// `Kept`（保序）。只识别 `--long` / `--long=v` / `--long v` / `-s` / `-s v` /
     /// `-sv` 六种形态；不认识的 token、`-h/--help`、以及 `--` 之后的 token 全部留在
     /// `Kept`（`--` 之后的剥离语义归叶子 parser 的 positional，不归全局旗标）。
@@ -27,101 +29,82 @@ public partial class ArgParser {
     /// `limit` 起的尾巴原样留在
     /// `Kept`（透传叶子的参数不归全局旗标）。
     public _StripOutcome StripDeclared(string[] argv, int limit) {
-        string[] persistent = new string[argv.Length * 2 + 1];
-        int pc = 0;
+        ParseResult parsed = this.NewResult();
+        bool pass = this._variadicPassthrough && this._positionalCount == 0;
+        // 延后内联值诊断，保持独立值缺失优先的原有顺序。
+        string error = null;
         string[] kept = new string[argv.Length];
         int kc = 0;
-        bool sawSeparator = false;
         int i = 0;
-        while (i < argv.Length) {
+        while (i < argv.Length && i < limit) {
             string t = argv[i];
-            if (i >= limit || sawSeparator || t == "--" || t.Length < 2 || t.CharAt(0) != '-' ||
-                t == "-h" || t == "--help") {
-                if (t == "--") { sawSeparator = true; }
-                kept[kc] = t;
-                kc = kc + 1;
-                i = i + 1;
-                continue;
-            }
-            var token = t.CharAt(1) == '-' ? this._ClassifyLong(argv, i) : this._ClassifyShort(argv, i);
-            if (token is DeclaredToken.Matched(next)) {
-                while (i < next) {
-                    persistent[pc] = argv[i];
-                    pc = pc + 1;
-                    i = i + 1;
+            if (t == "--") { break; }
+            i++;
+            if (t.Length < 2 || t.CharAt(0) != '-') { kept[kc++] = t; continue; }
+            var token = this._classify(t, i < argv.Length);
+            if (token is DeclaredToken.Unmatched) { kept[kc++] = t; continue; }
+            if (pass) {
+                parsed._variadic.Append(t);
+                if (token is DeclaredToken.Separate(_)) { parsed._variadic.Append(argv[i++]); }
+            } else if (token is DeclaredToken.Flag(fi)) {
+                int eq = t.IndexOf('=');
+                if (eq >= 0 && t.CharAt(1) == '-' && error == null) {
+                    error = "flag '" + t.Substring(0, eq) + "' does not take a value";
                 }
-            } else {
-                kept[kc] = t;
-                kc = kc + 1;
-                i = i + 1;
+                parsed._flagValues[fi] = true;
+            } else if (token is DeclaredToken.Separate(oi)) {
+                this._SetOption(parsed, oi, argv[i++]);
+            } else if (token is DeclaredToken.Inline(ai)) {
+                bool longForm = t.CharAt(1) == '-';
+                int start = longForm ? t.IndexOf('=') + 1 : (t.CharAt(2) == '=' ? 3 : 2);
+                if (!longForm && start == t.Length) {
+                    string opt = t.Substring(0, 2);
+                    if (error == null) { error = "option '" + opt + "' requires a value (attached form '" + opt + "=' is empty)"; }
+                    continue;
+                }
+                this._SetOption(parsed, ai, t.Substring(start, t.Length - start));
             }
         }
-        // 剥出的 token 只含已声明项，Parse 不可能报 unknown；空剥出也解析一次（取默认值）。
-        ParseResult parsed = pc > 0 ? this.Parse(_Exact(persistent, pc)) : this.Parse(new string[0]);
-        return new _StripOutcome(_Exact(kept, kc), parsed);
+        if (error != null) { throw new CliException(error); }
+        int tail = argv.Length - i;
+        if (tail > 0) { Array.CopyRange(argv, i, kept, kc, tail); }
+        this._CheckRequired(parsed);
+        this._CheckMutex(parsed);
+        return new _StripOutcome(kc + tail == argv.Length ? kept : (string[])Array.Snapshot(kept, 0, kc + tail), parsed);
     }
 
-    /// `argv[i]` 是本 parser 声明过的 flag / option 时，返回它（含取值 token）之后的下标。
-    ///
-    /// 否则 -1。按本 parser 的声明识别。
+    /// 返回已声明选项及其值之后的下标，未命中返回 -1。
     public int DeclaredTokenEnd(string[] argv, int i) {
         string t = argv[i];
-        if (t.Length < 2 || t.CharAt(0) != '-' || t == "--" || t == "-h" || t == "--help") { return -1; }
-        var token = t.CharAt(1) == '-' ? this._ClassifyLong(argv, i) : this._ClassifyShort(argv, i);
-        if (token is DeclaredToken.Matched(next)) { return next; }
-        return -1;
+        if (t.Length < 2 || t.CharAt(0) != '-' || t == "--") { return -1; }
+        var token = this._classify(t, i + 1 < argv.Length);
+        if (token is DeclaredToken.Unmatched) { return -1; }
+        return token is DeclaredToken.Separate(_) ? i + 2 : i + 1;
     }
 
-    private DeclaredToken _ClassifyLong(string[] argv, int i) {
-        string t = argv[i];
-        string name = t;
-        bool hasValue = false;
-        int eq = t.IndexOf('=');
-        if (eq >= 0) {
-            name = t.Substring(2, eq - 2);
-            hasValue = true;
-        } else {
-            name = t.Substring(2, t.Length - 2);
+    private DeclaredToken _classify(string t, bool hasNext) {
+        if (t == "-h" || t == "--help") {
+            return DeclaredToken.Unmatched;
         }
-        if (this._flagCount > 0 && this.FindFlagByLong(name) >= 0) {
-            return DeclaredToken.Matched(i + 1);
+        bool longForm = t.CharAt(1) == '-';
+        int eq = longForm ? t.IndexOf('=') : -1;
+        int start = longForm ? 2 : 1;
+        string name = t.Substring(start, (eq < 0 ? t.Length : eq) - start);
+        if (this._flagCount > 0) {
+            int fi = longForm ? this.FindFlagByLong(name) : this.FindFlagByShort(name);
+            if (fi >= 0) { return DeclaredToken.Flag(fi); }
         }
-        if (this.FindOptionByLong(name) >= 0) {
-            if (hasValue) { return DeclaredToken.Matched(i + 1); }
-            if (i + 1 >= argv.Length) {
-                throw new CliException("option '--" + name + "' requires a value");
-            }
-            return DeclaredToken.Matched(i + 2);
+        int oi = longForm ? this.FindOptionByLong(name) : this.FindOptionByShort(name);
+        if (oi >= 0) {
+            if (eq >= 0) { return DeclaredToken.Inline(oi); }
+            if (!hasNext) { throw new CliException("option '" + t + "' requires a value"); }
+            return DeclaredToken.Separate(oi);
+        }
+        if (!longForm && name.Length > 1) {
+            int ai = this.FindOptionByShort(name.Substring(0, 1));
+            if (ai >= 0) { return DeclaredToken.Inline(ai); }
         }
         return DeclaredToken.Unmatched;
-    }
-
-    // short token 分类：整名注册的 flag / option（`-s` / `-s v`），或首字符是 option
-    // 短名的紧贴形态（`-sv`）。
-    private DeclaredToken _ClassifyShort(string[] argv, int i) {
-        string t = argv[i];
-        string name = t.Substring(1, t.Length - 1);
-        if (this._flagCount > 0 && this.FindFlagByShort(name) >= 0) {
-            return DeclaredToken.Matched(i + 1);
-        }
-        if (this.FindOptionByShort(name) >= 0) {
-            if (i + 1 >= argv.Length) {
-                throw new CliException("option '-" + name + "' requires a value");
-            }
-            return DeclaredToken.Matched(i + 2);
-        }
-        if (name.Length > 1 && this.FindOptionByShort(name.Substring(0, 1)) >= 0) {
-            return DeclaredToken.Matched(i + 1);
-        }
-        return DeclaredToken.Unmatched;
-    }
-
-    // 拷出前 n 个元素的精确长度副本。
-    private static string[] _Exact(string[] a, int n) {
-        string[] r = new string[n];
-        int i = 0;
-        while (i < n) { r[i] = a[i]; i = i + 1; }
-        return r;
     }
 }
 

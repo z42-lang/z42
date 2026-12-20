@@ -365,7 +365,7 @@ z42: unknown runtime knob `gc-mdoe` in --set; did you mean `gc-mode`?
 $ z42 test
 ── test target: Basic ──
   PASS ProbeKProj.Tests.BasicTests.Passes$0
-  FAIL ProbeKProj.Tests.BasicTests.Fails$0: Std.TestFailure: values not equal
+  FAIL ProbeKProj.Tests.BasicTests.Fails$0: Std.TestFailure: values not equal (expected 1, actual 2)
 
   Result: 1 passed, 1 failed, 0 skipped
 ```
@@ -373,7 +373,7 @@ $ z42 test
 `--format json` 输出单行 JSON：
 
 ```json
-{"tool":"z42b","module":"…/probe.test.Basic.zpkg","summary":{"total":2,"passed":1,"failed":1,"skipped":0},"results":[{"name":"…Passes$0","status":"passed","is_benchmark":false},{"name":"…Fails$0","status":"failed","is_benchmark":false,"reason":"Std.TestFailure: values not equal"}]}
+{"tool":"z42b","module":"…/probe.test.Basic.zpkg","summary":{"total":2,"passed":1,"failed":1,"skipped":0},"results":[{"name":"…Passes$0","status":"passed","is_benchmark":false},{"name":"…Fails$0","status":"failed","is_benchmark":false,"reason":"Std.TestFailure: values not equal (expected 1, actual 2)"}]}
 ```
 
 ## `z42 bench [options] [<目标>]`
