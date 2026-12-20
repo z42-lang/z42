@@ -8,8 +8,8 @@
 ## GC 回收适配边界
 
 上下文身份、关联表与回收适配归 Loader。VM 装配时把 Loader 提供的回收服务交给堆。
-标记完成后，GC 将已标记对象交给本轮快照观察；完整清扫或增量 major 的最后一个清扫切片完成后，
-才调用快照回收标记完成时已进入 Unloading 且未被保留的上下文。快照及提供方只持有注册表的弱引用。
+标记完成时，GC 对已进入 Unloading 的上下文取快照。完整清扫或增量 major 的最后一个清扫切片结束时，
+GC 在暂停期间遍历幸存对象，回收快照中没有被保留的上下文。快照及提供方只持有注册表的弱引用。
 
 ## 为什么需要
 
@@ -63,7 +63,7 @@ owned `Module`）。root context(0) + root assembly(0) 由 `ContextRegistry::new
 - `Assembly.GetTypes()` 用 `make_type_object` 建 `Std.Type` 后，往其 `__asmId` 隐藏槽
   stamp 该类型所属 `AssemblyId`；`typeof(T)` / `obj.GetType()` **不 stamp**（→ Null → root）。
 - `__type_is_collectible` / `__type_assembly` 读 `__asmId` → 注册表查 context 可回收性 /
-  建 `Assembly`。Null/0 → root → `false`。
+  建 `Assembly`。Null/0 表示定义属于 root。构造类型的 `IsCollectible` 还要检查实参和数组元素。
 
 观测行为与"context 挂在 TypeDesc 上"完全一致，且保住 `TypeDesc` 无锁读的写一次契约。这为将来
 `type identity = (context, type)`（版本共存）留出可达路径（Type → asmId → context）。
@@ -80,6 +80,7 @@ root 的执行依赖逐包登记。`AssemblyLoadContext.Load` 调用
 
 ## 卸载 / 回收
 
+VM 存活期间，丢失最后一个托管句柄不会触发卸载。宿主应保留句柄直到发出卸载请求。
 `AssemblyLoadContext.Unload()` 标记 collectible context 为 **Unloading**，由 GC 惰性回收其
 arena。Erlang current/old 语义——**有活实例/反射引用就不回收，等它们自然死**（无 tombstone；
 强制清理未实施）。`Unload()` 是 `void`（fire-and-forget，不保证立即回收）；root 卸载抛
@@ -95,14 +96,15 @@ Active ──Unload()──▶ Unloading ──(GC 判定无引用)──▶ Rec
 ### 机制（GC 驱动，major STW）
 
 1. **待卸载索引**。首次进入 `Unloading` 时，程序集成员已固定。注册表将上下文编号、程序集编号及
-   类型描述符的 `Arc::as_ptr` 写入 `ContextRegistry.pending`。GC 复制这份索引，无需遍历活动插件
+   已解析的 `TypeId` 和类型描述符的 `Arc::as_ptr` 写入 `ContextRegistry.pending`。GC 复制这份索引，无需遍历活动插件
    或历史上下文。索引不持有模块或描述符的强引用。没有程序集的上下文也能被上下文句柄保留。
-2. **保留边扫描**（`unloading_count > 0` 才激活，零回归）：major GC mark 后、sweep 前，`Heap::scan_marked_contexts`
-   遍历 marked `ScriptObject`，解析其**两类保留边** → 累积 `live_contexts`：
-   - **活实例**：`obj.type_desc` ptr → 反查表；
-   - **反射对象**：`obj.native` 为 `TypeHandle`/`AssemblyHandle`/`LoadContextHandle` 指向 collectible
-     （`typeof(collectibleType)` 的 `Std.Type` 其 `type_desc` 在 root，但 native 句柄钉住 collectible——
-     只看 `type_desc` 会漏，提前 free 仍被引用的 arena；这条是正确性关键）。
+2. **保留边扫描**。仅当有待卸载上下文时，`Heap::reclaim_contexts` 在清扫结束后遍历幸存的
+   `ScriptObject`，包括增量清扫切片之间分配的对象。
+   - 实例通过描述符地址保留所属上下文。持有私有实参的构造泛型实例还会按声明编号递归保留实参、
+     嵌套泛型和数组元素的上下文，即使实例没有字段或容器为空。
+   - 反射句柄和成员投影保留其声明与依赖的上下文。
+   - 对待卸载程序集的描述符，堆只移除已无幸存对象借用的强引用。模块及其他元数据使用者仍各自持有
+     自己的 `Arc`，后续分配会重新登记借用。
 3. **reclaim**（sweep 后，STW 内）：从标记完成时的 `Unloading` 快照中回收不在 `live_contexts` 的 context，
    清扫切片之间进入 `Unloading` 的 context 由下轮 major 判定。回收时移除待卸载索引项，
    释放 `AssemblyEntry.module` 的强引用并标记 `Reclaimed`。仍持有模块的反射查询结束后，

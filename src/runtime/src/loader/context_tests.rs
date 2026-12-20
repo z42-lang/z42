@@ -551,3 +551,74 @@ fn unload_releases_snapshot_capacity_with_a_pinned_sibling() {
     assert!(sizes.iter().all(|&n| n < 1024), "retained capacities: {sizes:?}");
     assert_eq!(registry.reclaim(&next, &HashSet::new()).0, 1);
 }
+
+#[test]
+fn collectible_instance_descriptor_pin_ends_after_the_last_borrower() {
+    use crate::gc::Heap;
+    for incremental in [false, true] {
+        let heap = Heap::default();
+        let loader = crate::loader::LoaderState::new(Arc::new(crate::pal::fs::MemoryFs::new()));
+        heap.set_context_reclaimer(loader.context_reclaimer(Arc::new(|_, _| {})));
+        let (ctx, module, ty) = {
+            let mut registry = loader.context_registry.lock();
+            let ctx = registry.create_collectible("plugin");
+            let aid = registry.load_into(ctx, "dep", mk_module(&["Demo.A"])).unwrap();
+            let module = Arc::downgrade(&registry.assembly_module(aid).unwrap());
+            let ty = Arc::downgrade(&registry.assembly_types(aid)[0]);
+            (ctx, module, ty)
+        };
+        let collect = || {
+            if incremental {
+                for _ in 0..1024 {
+                    if heap.run_major_slice_for_test(1) { return; }
+                }
+                panic!("major collection did not finish");
+            }
+            heap.collect_full();
+        };
+        let instance = heap.alloc_object(ty.upgrade().unwrap(), vec![], NativeData::None);
+        let pin = heap.pin_root(instance);
+        loader.context_registry.lock().unload(ctx);
+        collect();
+        assert!(module.upgrade().is_some() && ty.upgrade().is_some());
+        heap.unpin_root(pin);
+        collect();
+        assert!(module.upgrade().is_none() && ty.upgrade().is_none());
+    }
+}
+
+#[test]
+fn instance_allocated_between_sweep_slices_protects_its_descriptor() {
+    use crate::gc::{GcMode, Heap};
+    let heap = Heap::default();
+    heap.set_mode(GcMode::GenerationalMarkSweep);
+    heap.set_nursery_bytes_for_test(1 << 40);
+    let loader = crate::loader::LoaderState::new(Arc::new(crate::pal::fs::MemoryFs::new()));
+    heap.set_context_reclaimer(loader.context_reclaimer(Arc::new(|_, _| {})));
+    let garbage = dummy_type_desc("Garbage");
+    let _keep = heap.pin_root(heap.alloc_object(garbage.clone(), vec![], NativeData::None));
+    for _ in 0..12_000 {
+        heap.alloc_object(garbage.clone(), vec![], NativeData::None);
+    }
+    let (ctx, ty) = {
+        let mut registry = loader.context_registry.lock();
+        let ctx = registry.create_collectible("plugin");
+        let aid = registry.load_into(ctx, "dep", mk_module(&["Demo.A"])).unwrap();
+        registry.unload(ctx);
+        (ctx, Arc::downgrade(&registry.assembly_types(aid)[0]))
+    };
+    for _ in 0..1024 {
+        if heap.major_cycle_sweeping_for_test() { break; }
+        assert!(!heap.run_major_slice_for_test(1));
+    }
+    assert!(heap.major_cycle_sweeping_for_test());
+    let instance = heap.alloc_object(ty.upgrade().unwrap(), vec![], NativeData::None);
+    let pin = heap.pin_root(instance);
+    assert!(heap.finish_major_cycle_for_test());
+    assert_eq!(loader.context_registry.lock().context_state(ctx), Some(ContextState::Unloading));
+    assert!(ty.upgrade().is_some());
+    heap.unpin_root(pin);
+    heap.collect_full();
+    assert_eq!(loader.context_registry.lock().context_state(ctx), Some(ContextState::Reclaimed));
+    assert!(ty.upgrade().is_none());
+}

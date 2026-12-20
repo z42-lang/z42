@@ -21,6 +21,20 @@ pub(crate) enum ReflectedTypeKey {
 }
 
 impl ReflectedTypeKey {
+    pub(crate) fn visit_definitions(&self, visit: &mut impl FnMut(TypeId)) {
+        match self {
+            Self::Definition(id) => visit(*id),
+            Self::Array(Some(element)) => element.visit_definitions(visit),
+            Self::Constructed { definition, arguments } => {
+                definition.visit_definitions(visit);
+                for argument in arguments.iter() {
+                    argument.visit_definitions(visit);
+                }
+            }
+            Self::Array(None) | Self::Symbol(_) => {}
+        }
+    }
+
     pub(crate) fn depends_on(&self, types: &std::collections::HashSet<TypeId>) -> bool {
         match self {
             Self::Definition(id) => types.contains(id),

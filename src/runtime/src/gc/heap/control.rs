@@ -74,25 +74,20 @@ impl crate::gc::Heap {
         // **add-gc-softref **: revive soft-ref targets that
         // are unmarked but below the pressure threshold.
         self.revive_soft_refs();
-        // **add-lazy-context-unload **: after mark (marks set),
-        // before sweep (which clears them), scan marked objects for retained
-        // collectible contexts. Gated on `is_unloading` → zero cost normally.
-        let mut ctx_snapshot = {
+        // Freeze unload eligibility now. Only survivors will be inspected after sweep.
+        let ctx_snapshot = {
             let g = self.context_reclaimer.lock();
             match g.as_ref() {
                 Some(r) if r.is_unloading() => Some(r.snapshot()),
                 _ => None,
             }
         };
-        if let Some(snapshot) = ctx_snapshot.as_mut() {
-            self.observe_marked_objects(snapshot.as_mut());
-        }
         let freed = {
             let _t = self.phase_timer("sweep");
             self.sweep_phase()
         };
         // Reclaim Unloading contexts with no live references (post-sweep, STW).
-        if let Some(snapshot) = ctx_snapshot { snapshot.reclaim(); }
+        if let Some(snapshot) = ctx_snapshot { self.reclaim_contexts(snapshot); }
         // Prune dead soft-ref entries after sweep.
         if self.has_soft_refs.load(std::sync::atomic::Ordering::Acquire) {
             self.inner.lock().soft_registry.prune_dead();

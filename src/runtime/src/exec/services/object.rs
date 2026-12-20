@@ -244,9 +244,22 @@ unsafe fn obj_new_alloc<'a>(
     let mta_slice = unsafe { opaque_mta((*frame).method_type_args) };
     let recv_ref = unsafe { native_regs(frame) }.first();
     let env = TypeParamEnv::new(mta_slice, recv_ref);
+    let identity = env.instance_identity(ctx, site_args, type_desc);
     let site_args = env.instantiate(ctx, site_args);
     let inst_args = instance_type_args(site_args, type_desc);
-    let obj_val = if stack_alloc && crate::exec::stack_alloc::stack_alloc_enabled(ctx) {
+    // Scoped arguments need a GC-visible owner even when the site allows stack allocation.
+    let obj_val = if let Some(identity) = identity {
+        let mut object = crate::object::OwnedObject::new_instance(resolved_class.into_arc(), inst_args);
+        object.install_instance_identity(identity);
+        let value = ctx.heap().alloc_script_object(object);
+        if matches!(value, Value::Null) {
+            ctx.exec().set_exception(crate::exec::exception::make_oom_exception(
+                ctx, module, format!("cannot allocate `{cls}`: heap limit exceeded"),
+            ));
+            return Err(1);
+        }
+        value
+    } else if stack_alloc && crate::exec::stack_alloc::stack_alloc_enabled(ctx) {
         let fid = unsafe { lazy_frame_id(ctx, &mut (*frame).frame_id) };
         ctx.exec().alloc_stack_instance(fid, resolved_class.into_arc(), inst_args)
     } else {

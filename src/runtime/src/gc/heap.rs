@@ -562,7 +562,8 @@ pub struct Heap {
     /// plain objects borrow their `TypeDesc` and are pure POD).
     region_var: Mutex<VarRegion>,
     /// Strong references keeping non-`TypeTable` `TypeDesc`s (standalone tests, fallback
-    /// descriptors, corelib native singletons) alive until after `region_var` drops.
+    /// descriptors, corelib native singletons) alive while borrowed. Only collectible
+    /// pins with no surviving borrowers are removed during a post-sweep pause.
     /// Declared strictly after `region_var` so drop order frees blocks first.
     retained_type_descs: parking_lot::RwLock<rustc_hash::FxHashMap<usize, Arc<crate::object::TypeDesc>>>,
     /// **Object model R6 / R9**: the remembered set — old objects and arrays that may hold a young

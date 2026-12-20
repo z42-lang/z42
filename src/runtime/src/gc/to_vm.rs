@@ -41,6 +41,8 @@ pub(crate) unsafe trait GcToVm: GcRoots {
 pub(crate) trait ContextReclaimSnapshot: Send {
     fn is_empty(&self) -> bool;
     fn observe_live_object(&mut self, object: &ScriptObject);
+    /// Descriptor addresses owned by contexts eligible for this sweep.
+    fn visit_descriptors(&self, _visit: &mut dyn FnMut(usize)) {}
     /// Called only after sweep finishes, while the world is still suspended.
     fn reclaim(self: Box<Self>);
 }

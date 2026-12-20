@@ -84,7 +84,7 @@ fn run(incremental: bool) {
 }
 
 #[test]
-fn full_collection_observes_marked_objects_before_sweep_and_reclaims_after() {
+fn full_collection_observes_only_survivors_before_reclaim() {
     run(false);
 }
 

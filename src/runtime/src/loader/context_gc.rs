@@ -56,8 +56,20 @@ impl ContextReclaimSnapshot for ContextSnapshot {
     fn is_empty(&self) -> bool {
         self.associations.is_empty()
     }
+    fn visit_descriptors(&self, visit: &mut dyn FnMut(usize)) {
+        for &ptr in self.associations.td_to_ctx.keys() {
+            visit(ptr);
+        }
+    }
     fn observe_live_object(&mut self, object: &ScriptObject) {
         let ptr = std::ptr::from_ref(&*object.type_desc) as usize;
+        if let Some(key) = object.instance_identity() {
+            key.visit_definitions(&mut |id| {
+                if let Some(&owner) = self.associations.definitions.get(&id) {
+                    self.live.insert(owner);
+                }
+            });
+        }
         let native = object.native();
         if let Some(id) = self.associations.retained_context(ptr, &native) {
             self.live.insert(id);

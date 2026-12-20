@@ -184,6 +184,20 @@ pub(crate) fn class_type_arg(ctx: &VmContext, recv: &Value, idx: i64, owner: &cr
         return make_constructed_type(ctx, "T", &[]);
     }
     let owner = (!owner.is_empty()).then(|| owner.to_string());
+    if let Value::Object(obj) | Value::BoxedStruct(obj) = recv {
+        let key = {
+            let object = obj.borrow();
+            let own = crate::zpkg::index::type_names::erased(&object.type_desc.name);
+            match object.instance_identity() {
+                Some(ReflectedTypeKey::Constructed { arguments, .. }) if owner.as_deref().is_none_or(|n| crate::zpkg::index::type_names::erased(n) == own) =>
+                    arguments.get(idx as usize).cloned(),
+                _ => None,
+            }
+        };
+        if let Some(key) = key {
+            return type_from_identity(ctx, &key, AssemblyId::ROOT).unwrap_or(Value::Null);
+        }
+    }
     match resolve_class_type_arg(ctx, recv, idx as usize, owner.as_deref()) {
         Some(n) => make_type_from_name(ctx, &n),
         None => make_constructed_type(ctx, "T", &[]),

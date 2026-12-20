@@ -107,7 +107,8 @@ pub(crate) struct ContextRegistry {
 /// without locking the registry per object.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ContextLiveness {
-    td_to_ctx: HashMap<usize, ContextId>,
+    pub(super) td_to_ctx: HashMap<usize, ContextId>,
+    pub(super) definitions: HashMap<TypeId, ContextId>,
     asm_to_ctx: HashMap<u32, ContextId>,
     unloading: HashSet<ContextId>,
 }
@@ -239,6 +240,9 @@ impl ContextRegistry {
                     self.pending.asm_to_ctx.insert(aid.0, ctx);
                     if let Some(module) = &self.assemblies[aid.0 as usize].module {
                         for td in module.type_registry.values() {
+                            if td.id != TypeId::UNRESOLVED {
+                                self.pending.definitions.insert(td.id, ctx);
+                            }
                             self.pending.td_to_ctx.insert(Arc::as_ptr(td) as usize, ctx);
                         }
                     }
@@ -279,6 +283,7 @@ impl ContextRegistry {
                         assemblies.insert(aid);
                         for td in module.type_registry.values() {
                             self.pending.td_to_ctx.remove(&(Arc::as_ptr(td) as usize));
+                            self.pending.definitions.remove(&td.id);
                             types.insert(td.id);
                         }
                         // `module` drops here → Arc<TypeDesc>/functions/strings freed.
@@ -299,6 +304,9 @@ impl ContextRegistry {
             }
             if let Some(target) = unload_index_target(pending.td_to_ctx.len(), pending.td_to_ctx.capacity()) {
                 pending.td_to_ctx.shrink_to(target);
+            }
+            if let Some(target) = unload_index_target(pending.definitions.len(), pending.definitions.capacity()) {
+                pending.definitions.shrink_to(target);
             }
             if let Some(target) = unload_index_target(pending.unloading.len(), pending.unloading.capacity()) {
                 pending.unloading.shrink_to(target);
