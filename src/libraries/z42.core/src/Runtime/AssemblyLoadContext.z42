@@ -18,6 +18,16 @@ public sealed class AssemblyLoadContext {
     [Native("__lctx_create_collectible")]
     public static extern AssemblyLoadContext CreateCollectible(string name);
 
+    /// 当前 VM 内不复用的标识。单独保留标识不会阻止回收。
+    [Native("__lctx_id")]
+    public extern long Id { get; }
+
+    /// 查询当前 VM 内的 Active、Unloading、Reclaimed 或 Unknown 状态。
+    ///
+    /// 若卸载请求已参加过 major GC，Unloading 后还会列出上次清扫观察到的各类保留边数量。
+    [Native("__lctx_diagnostics")]
+    public static extern string GetUnloadDiagnostics(long id);
+
     /// 上下文名字（root 恒为 "root"）。
     [Native("__lctx_name")]
     public extern string Name { get; }

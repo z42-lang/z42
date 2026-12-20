@@ -639,3 +639,22 @@ fn repeated_unload_drops_registry_entries_without_reusing_ids() {
     }
     assert_eq!(r.context_state(ContextId(4097)), None);
 }
+
+#[test]
+fn diagnostics_only_observe_retaining_edges_from_the_last_sweep() {
+    let heap = crate::gc::Heap::default();
+    let loader = crate::loader::LoaderState::new(Arc::new(crate::pal::fs::MemoryFs::new()));
+    heap.set_context_reclaimer(loader.context_reclaimer(Arc::new(|_, _| {})));
+    let id = loader.context_registry.lock().create_collectible("observed");
+    let report = || loader.context_registry.lock().diagnostics(id);
+    assert_eq!(report(), "Active");
+    let handle = heap.alloc_object(dummy_type_desc("Context"), vec![], NativeData::LoadContextHandle(id));
+    let pin = heap.pin_root(handle);
+    loader.context_registry.lock().unload(id);
+    assert_eq!(report(), "Unloading");
+    heap.collect_full();
+    assert!(report().contains("Context=1"));
+    heap.unpin_root(pin);
+    heap.collect_full();
+    assert_eq!(report(), "Reclaimed");
+}

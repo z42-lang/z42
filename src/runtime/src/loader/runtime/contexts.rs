@@ -40,6 +40,10 @@ impl RuntimeLoader<'_> {
         self.state.context_registry.lock().unload(context)
     }
 
+    pub(crate) fn context_diagnostics(&self, id: ContextId) -> String {
+        self.state.context_registry.lock().diagnostics(id)
+    }
+
     pub(crate) fn context_name(&self, context: ContextId) -> Option<String> {
         self.state.context_registry.lock().context_name(context)
     }

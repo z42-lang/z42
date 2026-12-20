@@ -273,6 +273,16 @@ pub(crate) mod typed {
     #[builtin(name = "__lctx_unload")]
     pub(crate) fn unload(ctx: &VmContext, this: &Value) -> Result<(), BuiltinError> { lctx_unload(ctx, this) }
 
+    #[builtin(name = "__lctx_id")]
+    pub(crate) fn id(this: &Value) -> Result<Value, BuiltinError> {
+        Ok(Value::I64(ctx_handle_of(this)?.0.into()))
+    }
+
+    #[builtin(name = "__lctx_diagnostics")]
+    pub(crate) fn diagnostics(ctx: &VmContext, id: i64) -> String {
+        u32::try_from(id).map_or_else(|_| "Unknown".into(), |id| ctx.loader().context_diagnostics(ContextId(id)))
+    }
+
     #[builtin(name = "__lctx_name")]
     pub(crate) fn name(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> { lctx_name(ctx, this) }
 

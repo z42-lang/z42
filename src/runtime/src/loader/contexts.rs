@@ -65,6 +65,17 @@ pub(crate) enum UnloadOutcome {
     NotFound,
 }
 
+/// Counts of retaining edges in the last completed major sweep, never handles.
+#[derive(Debug, Default)]
+pub(super) struct Retention {
+    pub(super) contexts: usize,
+    pub(super) assemblies: usize,
+    pub(super) types: usize,
+    pub(super) members: usize,
+    pub(super) instances: usize,
+    pub(super) generic_arguments: usize,
+}
+
 /// One load context: a name, whether it is collectible, its lifecycle state,
 /// and the assemblies loaded into it.
 #[derive(Debug)]
@@ -72,6 +83,7 @@ struct ContextEntry {
     name: String,
     is_collectible: bool,
     state: ContextState,
+    retained: Option<Retention>,
     assemblies: Vec<AssemblyId>,
 }
 
@@ -173,6 +185,7 @@ impl ContextRegistry {
                 name: "root".to_string(),
                 is_collectible: false,
                 state: ContextState::Active,
+                retained: None,
                 assemblies: vec![AssemblyId::ROOT],
             })]),
             assemblies: BTreeMap::from([(0, AssemblyEntry {
@@ -199,6 +212,7 @@ impl ContextRegistry {
             name: name.to_string(),
             is_collectible: true,
             state: ContextState::Active,
+            retained: None,
             assemblies: Vec::new(),
         });
         id
@@ -256,6 +270,29 @@ impl ContextRegistry {
                 UnloadOutcome::Marked
             }
             ContextState::Unloading | ContextState::Reclaimed => UnloadOutcome::AlreadyUnloading,
+        }
+    }
+
+    pub(super) fn publish_retention(&mut self, observed: HashMap<ContextId, Retention>) {
+        for (id, counts) in observed {
+            if let Some(entry) = self.contexts.get_mut(&id.0) {
+                entry.retained = Some(counts);
+            }
+        }
+    }
+
+    pub(crate) fn diagnostics(&self, id: ContextId) -> String {
+        match self.context_state(id) {
+            None => "Unknown".into(),
+            Some(ContextState::Active) => "Active".into(),
+            Some(ContextState::Reclaimed) => "Reclaimed".into(),
+            Some(ContextState::Unloading) => match &self.contexts[&id.0].retained {
+                None => "Unloading".into(),
+                Some(r) => format!(
+                    "Unloading Context={} Assembly={} Type={} Member={} Instance={} GenericArgument={}",
+                    r.contexts, r.assemblies, r.types, r.members, r.instances, r.generic_arguments,
+                ),
+            },
         }
     }
 
