@@ -1,0 +1,128 @@
+struct Point {
+    public int X;
+    public Point(int x) { this.X = x; }
+}
+
+class Box {
+    public int X;
+    public Box(int x) { this.X = x; }
+}
+
+union Wide { None, Text(string), Pair(long, long) }
+
+int Bump(ref int n) { return ++n; }
+
+void CheckBinary(bool write) {
+    int x = 1;
+    Assert.Equal(3, x + (x = 2));
+    Assert.Equal(2, x);
+    Assert.False(x == ++x);
+    Assert.Equal(0, x - x++);
+    Assert.Equal(4, x);
+    Assert.Equal(9, x + Bump(ref x));
+    x += (x = 3);
+    Assert.Equal(8, x);
+    Assert.Equal(write ? 10 : 8, x + (write ? x = 2 : 0));
+    Assert.Equal(write ? 2 : 8, x);
+    string s = "a";
+    Assert.Equal("ab", s + (s = "b"));
+    Assert.False(false && Bump(ref x) > 0);
+    Assert.True(true || Bump(ref x) > 0);
+    Assert.Equal(write ? 2 : 8, x);
+}
+
+void CheckLiterals() {
+    int n = 1;
+    int[] values = [n, ++n, n = 3, ++n, n];
+    Assert.Equal(1, values[0]);
+    Assert.Equal(2, values[1]);
+    Assert.Equal(3, values[2]);
+    Assert.Equal(4, values[3]);
+    Assert.Equal(4, values[4]);
+
+    var p = new Point(1);
+    Assert.False(p == (p = new Point(2)));
+    Point[] points = [p, p = new Point(3), p];
+    p.X++;
+    Assert.Equal(2, points[0].X);
+    Assert.Equal(3, points[1].X);
+    Assert.Equal(3, points[2].X);
+
+    var item = new Box(1);
+    Box[] boxes = [item, item = new Box(2), item];
+    item.X++;
+    Assert.Equal(1, boxes[0].X);
+    Assert.Equal(3, boxes[1].X);
+    Assert.Equal(3, boxes[2].X);
+}
+
+int Replace(ref int[] target, int[] other) {
+    target = other;
+    return 0;
+}
+
+void CheckIndex() {
+    int[] first = [10];
+    int[] second = [30];
+    int[] a = first;
+    Assert.Equal(10, a[Replace(ref a, second)]);
+    Assert.Equal(30, a[0]);
+    a = first;
+    a[Replace(ref a, second)] = 11;
+    Assert.Equal(11, first[0]);
+    Assert.Equal(30, second[0]);
+    a = first;
+    Bump(ref a[Replace(ref a, second)]);
+    Assert.Equal(12, first[0]);
+    Assert.Equal(30, second[0]);
+}
+
+int Advance(ref int x) {
+    x++;
+    return 0;
+}
+
+Box Select(Box box, ref int x) {
+    x++;
+    return box;
+}
+
+void CheckStore() {
+    int x = 4;
+    int[] values = [0];
+    values[Advance(ref x)] = x;
+    Assert.Equal(4, values[0]);
+    Assert.Equal(5, x);
+    var box = new Box(0);
+    Select(box, ref x).X = x;
+    Assert.Equal(5, box.X);
+    Assert.Equal(6, x);
+}
+
+void CheckValueArrays() {
+    Point[] first = [new Point(2)];
+    Point[] second = [new Point(6)];
+    Point[] a = first;
+    Point old = a[(a = second).Length - 1];
+    Assert.Equal(2, old.X);
+    a = first;
+    a[(a = second).Length - 1].X = 9;
+    Assert.Equal(9, first[0].X);
+    Assert.Equal(6, second[0].X);
+    Assert.Equal(2, old.X);
+
+    Wide[] words = [Wide.Text("old")];
+    Wide[] other = [Wide.Text("new")];
+    var saved = words[(words = other).Length - 1];
+    Assert.True(saved is Wide.Text("old"));
+    Assert.True(words[0] is Wide.Text("new"));
+}
+
+void Main() {
+    CheckBinary(true);
+    CheckBinary(false);
+    CheckLiterals();
+    CheckIndex();
+    CheckStore();
+    CheckValueArrays();
+}
