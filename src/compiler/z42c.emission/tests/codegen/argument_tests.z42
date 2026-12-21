@@ -1,0 +1,38 @@
+namespace ArgumentLoweringTests;
+using Z42.Emission;
+using Z42.Optimization;
+using Std.Harness;
+
+[Test]
+void preserve_a_local_before_the_next_argument_writes_it() {
+    string src = "int Pair(int a, int b) { return a*10+b; } int F(int x) { return Pair(x, x=2); }";
+    string ir = IrDump.DumpFuncOpt(src, "F", Opt.None);
+    Assert.Contains(" = copy %0", ir);
+    Assert.Contains("call @Pair(", ir);
+    Assert.False(ir.Contains("call @Pair(%0, %0)"));
+}
+
+[Test]
+void fresh_values_and_the_final_argument_need_no_copy() {
+    string src = "int Pair(int a, int b) { return a*10+b; } int F(int x) { return Pair(x+1, x); }";
+    string ir = IrDump.DumpFuncOpt(src, "F", Opt.None);
+    Assert.Contains("call @Pair(", ir);
+    Assert.False(ir.Contains(" = copy "));
+}
+
+[Test]
+void forwarding_and_literal_arguments_need_no_copy_even_without_optimization() {
+    string src = "int Read(int a, int b, int c) { return a+b+c; } int F(int x, int y) { return Read(x, y, 1); }";
+    string ir = IrDump.DumpFuncOpt(src, "F", Opt.None);
+    Assert.Contains("call @Read(%0, %1,", ir);
+    Assert.False(ir.Contains(" = copy "));
+}
+
+[Test]
+void read_only_suffix_does_not_hide_an_earlier_write() {
+    string src = "int Read(int a, int b, int c) { return a+b+c; } int F(int x) { return Read(x, x=2, x); }";
+    string ir = IrDump.DumpFuncOpt(src, "F", Opt.None);
+    Assert.Contains(" = copy %0", ir);
+    Assert.Contains("call @Read(", ir);
+    Assert.False(ir.Contains("call @Read(%0,"));
+}
