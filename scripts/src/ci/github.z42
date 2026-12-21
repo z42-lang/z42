@@ -20,10 +20,10 @@ class CiGitHub {
         }
         return all;
     }
-    public virtual void PendingNightly(string path, string url, string attempt) {
+    public virtual void ReportStatus(string path, string url, string context, string state, string description) {
         new Process("gh").Arg("api").Arg("--silent").Arg(path)
-            .Arg("-f").Arg("context=Nightly SDK").Arg("-f").Arg("state=pending")
-            .Arg("-f").Arg("description=Retrying CI after runner acquisition failure (attempt " + attempt + "/3)")
+            .Arg("-f").Arg("context=" + context).Arg("-f").Arg("state=" + state)
+            .Arg("-f").Arg("description=" + description)
             .Arg("-f").Arg("target_url=" + url).Run().EnsureSuccess();
     }
     public virtual void Post(string path) {

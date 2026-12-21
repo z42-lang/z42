@@ -11,6 +11,7 @@ class CiFakeGitHub : CiGitHub {
     public JsonValue Compare;
     public int Posts;
     public int Signals;
+    public string RetryState = "";
     public JsonValue Status = JsonValue.Parse("{\"statuses\":[{\"context\":\"Nightly SDK\",\"state\":\"failure\",\"target_url\":\"https://github.com/owner/repo/actions/runs/42\"}]}");
     public int Reads;
     public string Race = "";
@@ -50,9 +51,16 @@ class CiFakeGitHub : CiGitHub {
         if (path.EndsWith("/check-runs/7/annotations?per_page=100")) { return this.Annotations; }
         throw new Exception("unexpected fake API pages " + path);
     }
-    public override void PendingNightly(string path, string url, string attempt) {
+    public override void ReportStatus(string path, string url, string context, string state, string description) {
+        if (context == "CI runner retry") {
+            _gateAssert(path == "repos/owner/repo/statuses/abc" && url == "https://github.com/owner/repo/actions/runs/42",
+                "PR retry status belongs to the tested commit and run");
+            _gateAssert(state != "pending" || (this.Posts == 1 && description.Contains("/3)")), "pending only after accepted retry");
+            this.RetryState = this.RetryState + state;
+            return;
+        }
         if (this.Posts != 1 || path != "repos/owner/repo/statuses/abc" || url != "https://github.com/owner/repo/actions/runs/42"
-            || attempt != "2") { throw new Exception("wrong pending signal"); }
+            || context != "Nightly SDK" || state != "pending" || !description.Contains("2/3)")) { throw new Exception("wrong pending signal"); }
         this.Signals = this.Signals + 1;
     }
     public override void Post(string path) {
@@ -61,9 +69,42 @@ class CiFakeGitHub : CiGitHub {
     }
 }
 
+void _ciPrRetryStatusChecks() {
+    var api = new CiFakeGitHub();
+    string url = "https://github.com/owner/repo/actions/runs/42";
+    api.RunData.Set("html_url", JsonValue.OfString(url));
+    _ciRetry(api, "owner/repo", "42", 1L, true);
+    _gateAssert(api.RetryState == "", "dry run never signals pending");
+    _ciRetry(api, "owner/repo", "42", 1L, false);
+    _gateAssert(api.RetryState == "pending", "accepted PR retry restores waiting");
+    api.RunData.Set("run_attempt", JsonValue.OfLong(2L));
+    api.RunData.Set("conclusion", JsonValue.OfString("success"));
+    _ciRetry(api, "owner/repo", "42", 2L, false);
+    var signal = api.Status.Get("statuses").At(0);
+    signal.Set("context", JsonValue.OfString("CI runner retry"));
+    signal.Set("target_url", JsonValue.OfString(url + "0"));
+    _ciRetry(api, "owner/repo", "42", 2L, false);
+    signal.Set("target_url", JsonValue.OfString(url));
+    _ciRetry(api, "owner/repo", "42", 3L, false);
+    _gateAssert(api.RetryState == "pending", "unrelated runs, missing signals and stale events are ignored");
+    _ciRetry(api, "owner/repo", "42", 2L, false);
+    _gateAssert(api.RetryState == "pendingsuccess", "successful retry closes waiting");
+    api.RunData.Set("conclusion", JsonValue.OfString("cancelled"));
+    _ciRetry(api, "owner/repo", "42", 2L, false);
+    _gateAssert(api.RetryState == "pendingsuccesserror", "cancellation cannot leave a green or pending signal");
+    api.RetryState = ""; api.Posts = 0;
+    api.RunData.Set("conclusion", JsonValue.OfString("failure"));
+    _ciRetry(api, "owner/repo", "42", 2L, false);
+    _gateAssert(api.RetryState == "pending", "no intermediate failure before the last retry");
+    api.RunData.Set("run_attempt", JsonValue.OfLong(3L));
+    _ciRetry(api, "owner/repo", "42", 3L, false);
+    _gateAssert(api.RetryState == "pendingfailure" && api.Posts == 1, "exhausted retry closes waiting");
+}
+
 void _ciRetryChecks() {
     _ciPrSupersedeChecks();
     _ciMainRetryChecks();
+    _ciPrRetryStatusChecks();
     var api = new CiFakeGitHub();
     _gateAssert(_ciRetry(api, "owner/repo", "42", 1L, false).Contains("2/3") && api.Posts == 1, "runner acquisition retry");
     api = new CiFakeGitHub(); api.RunData.Set("run_attempt", JsonValue.OfLong(2L));
