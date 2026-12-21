@@ -263,7 +263,8 @@ gh workflow run retry-ci-runner.yml --ref main -f run_id=<失败运行ID>
 覆盖基线、选路、计划过期、恢复竞态、上传收据、自举与产物传递。只读诊断：
 `GITHUB_REPOSITORY=z42-lang/z42 xtask ci retry-runner --run-id <ID> --dry-run`。
 
-`detect-changes` 用种子 SDK 构建当前 xtask 后生成 `ci-plan` artifact，并输出下游 job 开关。
+`detect-changes` 和基准规划 `bench-scope` 在 Linux ARM64 上运行，避免和 x64 构建共用队列。
+`detect-changes` 用宿主种子 SDK 构建当前 xtask 后生成 `ci-plan` artifact，并输出下游 job 开关。
 所有目录分类、stage 选择与发布输入规则集中在 `scripts/flows.toml`，不在 YAML 中复制路径清单。
 配置、两种依赖边与本地复现方式见[按改动规划流程](flows.md)。
 
@@ -300,7 +301,7 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 | `test-ios-sim(macos-arm64)` | `test-ios` | `platform_package ‖ ios`（PR smoke；schedule / dispatch 3 shard 全量） | 1 / 3 shard |
 | `test-android-emu(linux-x64)` | `test-android` | `platform_package ‖ android`（PR smoke；schedule / dispatch 3 shard 全量） | 1 / 3 shard |
 | `publish-nightly` | `publish-nightly` | （push to main 且 `sdk` 非 false）‖ dispatch | — |
-| `ci-ok` | `ci-ok` | 总跑（`if: always()`） | — |
+| `ci-ok` | `ci-ok` | 总跑（`if: always()`） | `ubuntu-slim`，仅 Bash 和 jq |
 
 **`ci-ok` 是本 workflow 的单一结论，也是 main 分支保护唯一的必需检查**（钉在 GitHub Actions app 上，别的应用
 冒充不了同名检查）：`needs` 全部其它 job，任一 failure / cancelled 即红，success / skipped 即绿。所以**凡在它
