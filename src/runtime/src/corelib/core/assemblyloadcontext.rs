@@ -296,6 +296,16 @@ pub(crate) mod typed {
         u32::try_from(id).map_or_else(|_| "Unknown".into(), |id| ctx.loader().context_diagnostics(ContextId(id)))
     }
 
+    #[builtin(name = "__lctx_path")]
+    pub(crate) fn path(ctx: &VmContext, id: i64, max_nodes: i64) -> Result<Value, BuiltinError> {
+        let limit = usize::try_from(max_nodes).ok().filter(|&n| n > 0)
+            .ok_or_else(|| BuiltinError::ArgumentOutOfRange("maxNodes must be positive".into()))?;
+        let path = u32::try_from(id).map_or_else(|_| Vec::new(), |id| {
+            crate::diagnostics::unload_path(ctx, ContextId(id), limit)
+        });
+        Ok(ctx.heap().alloc_array(path.into_iter().map(|s| Value::Str(s.into())).collect()))
+    }
+
     #[builtin(name = "__lctx_name")]
     pub(crate) fn name(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> { lctx_name(ctx, this) }
 

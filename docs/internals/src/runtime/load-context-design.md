@@ -2,7 +2,7 @@
 
 > **页型**: 决策页 ｜ **代码**: —
 > **相关**: [load-context.md](load-context.md)
-> 待办：**强制清理**（tombstone/trap）、`whyRetained` 完整诊断（L3 引用链 / 具体根名 / 框架边常驻注册）、同一 VM 内跨 context 执行和原地更新尚未实施。独立 VM 插件支持整实例替换。已实现部分（`AssemblyLoadContext` 运行时模型 + zpkg 身份 `Std.Reflection.Assembly` + `Std.Type.IsCollectible`/`.Assembly`；惰性卸载）见 [load-context.md](load-context.md)。
+> 待办：**强制清理**（tombstone/trap）、`whyRetained` 完整诊断（多路径 / 栈帧名 / 框架边常驻注册）、同一 VM 内跨 context 执行和原地更新尚未实施。独立 VM 插件支持整实例替换。已实现部分（`AssemblyLoadContext` 运行时模型 + zpkg 身份 `Std.Reflection.Assembly` + `Std.Type.IsCollectible`/`.Assembly`；惰性卸载）见 [load-context.md](load-context.md)。
 >
 > **决策**：目标含**强制内存清理**轴（tombstone/trap 模型：STW → 间接槽改陷阱 + 活对象类型降 tombstone → 确定性 free 码/元数据大头，类型身份 tombstone 随活实例惰性收尾）；§3 "整体卸载"**粒度可调**（context 单元大小由用户决定，可细至单 zpkg / 单类型的 micro-context）。
 
@@ -76,8 +76,8 @@ context 自己 arena 内的缓存随 arena 整丢，无所谓；跨 context / �
 > **已泛化实现**：本节的「保留根诊断」不绑定 AssemblyLoadContext，做成**通用**
 > `Std.Diagnostics.Heap`（任意对象）——见 [`docs/internals/src/runtime/heap-diagnostics.md`](heap-diagnostics.md)。
 > 已实现**第 2 层堆路径路线的 L1（直接引用者）+ L2（保留根，类别级）**（按需反向图堆扫描 + 触发 GC 保准）；
-> **L3 完整引用链 + 具体根名 + 第 1 层框架边常驻注册**未实施。context 卸载不回收的诊断 = 对其保留者对象
-> 调用本通用工具。下文为完整设计（含未实施部分）。
+> [卸载路径查询](load-context.md#查询阻止卸载的引用链)按上下文 ID 从根正向查找一条最短路径，
+> 可定位静态字段。通用多路径、栈帧名和第 1 层框架边常驻注册仍待实施。
 
 ### 为何 z42 能、.NET 不能
 z42 **自有 GC**：可达性扫描时能记录"引用从哪来"；.NET GC 不暴露 root 来源，用户只能外部 profiler 硬挖。z42 做成内建、context-aware。

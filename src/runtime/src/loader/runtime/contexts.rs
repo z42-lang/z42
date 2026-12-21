@@ -1,6 +1,6 @@
 //! Reflection context operations keep registry guards inside Loader.
 use super::{Arc, Module, NamedFunction, RuntimeLoader};
-use crate::loader::contexts::{AssemblyId, ContextId, ContextLoadError, ContextState, PluginEndpoint, UnloadOutcome};
+use crate::loader::contexts::{AssemblyId, ContextId, ContextLiveness, ContextLoadError, ContextState, PluginEndpoint, UnloadOutcome};
 use crate::object::TypeDesc;
 use crate::object::tokens::TypeId;
 
@@ -54,6 +54,11 @@ impl RuntimeLoader<'_> {
 
     pub(crate) fn plugin(&self, id: ContextId) -> Option<PluginEndpoint> {
         self.state.context_registry.lock().plugin(id)
+    }
+
+    pub(crate) fn unloading_snapshot(&self, id: ContextId) -> Option<ContextLiveness> {
+        let registry = self.state.context_registry.lock();
+        (registry.context_state(id) == Some(ContextState::Unloading)).then(|| registry.liveness_snapshot())
     }
 
     pub(crate) fn context_diagnostics(&self, id: ContextId) -> String {
