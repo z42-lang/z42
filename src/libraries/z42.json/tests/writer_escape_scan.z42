@@ -25,3 +25,16 @@ void writer_preserves_unicode_and_del_and_escapes_quotes_and_backslashes() {
     Assert.Equal("{\"中\\\"😀\":\"" + text + "\\\\\"}", JsonValue.Stringify(obj));
     Assert.Equal(text + "\\", JsonValue.Parse(JsonValue.StringifyPretty(obj)).Get("中\"😀").AsString());
 }
+
+[Test]
+void writer_skips_long_unicode_runs_between_adjacent_escapes() {
+    char[] chars = new char[16384];
+    for (int i = 0; i < chars.Length; i++) { chars[i] = '中'; }
+    string gap = "😀" + String.FromChars(chars) + "é";
+    string text = "\n\\" + gap + "\"\t" + gap + "\r";
+    string expected = "\"\\n\\\\" + gap + "\\\"\\t" + gap + "\\r\"";
+    JsonValue value = JsonValue.OfString(text);
+    Assert.Equal(expected, JsonValue.Stringify(value));
+    Assert.Equal(expected, JsonValue.StringifyPretty(value));
+    Assert.Equal(text, JsonValue.Parse(expected).AsString());
+}
