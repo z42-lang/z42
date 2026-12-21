@@ -229,6 +229,8 @@ void test_periodic_timer_and_disposable_timer_lifecycle() {
         reached.Task.Wait();
     }
     Assert.False(escapedRef.IsRunning());
+    // Dispose 只请求停止。等已经分派的回调退出后，计数才应保持不变。
+    escapedRef.StopAndJoin();
     int snap = ticks.Load();
     Task.Sleep(25);
     Assert.Equal(snap, ticks.Load());
