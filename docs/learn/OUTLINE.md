@@ -59,7 +59,7 @@
 | # | 章节 | 路径 | 要点 | 状态 |
 |---|------|------|------|------|
 | 26 | 文件与目录 | `stdlib/files` | 整读整写、路径、目录与 Glob，按异常类型处理失败 | 🟢 |
-| 27 | 流式 I/O | `stdlib/streams` | 指定文本编码，逐行处理文件、逐条转换 CSV / TSV，用 `using` 释放资源 | 🟢 |
+| 27 | 流式 I/O | `stdlib/streams` | 指定文本编码，逐行处理文件、按需筛选并转换 CSV / TSV，用 `using` 释放资源 | 🟢 |
 | 28 | 数据格式 | `stdlib/data-formats` | JSON 值树及序列化，读取 TOML / YAML，解析错误与格式差异 | 🟢 |
 | 29 | 文本处理 | `stdlib/text` | 用 `StringBuilder` 生成多行文本，用正则校验并提取命名字段 | 🟢 |
 | 30 | 命令行程序 | `stdlib/cli` | 参数解析、逐行读取、输出 JSON、退出码，串联测试与发布 | 🟢 |

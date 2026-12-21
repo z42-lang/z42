@@ -1,0 +1,82 @@
+namespace Std.Collections;
+
+// 一层操作独占其上游枚举器。先断开引用再释放，避免枚举结束、异常和 foreach 清理重复释放同一个源。
+internal abstract class _SequenceIterator<TSource, TResult> : IEnumerator<TResult> {
+    private IEnumerator<TSource> _source;
+    private TResult _current;
+
+    protected _SequenceIterator(IEnumerator<TSource> source) { this._source = source; }
+
+    protected abstract bool Advance(IEnumerator<TSource> source, ref TResult value);
+
+    /// 读取下一项。耗尽或抛错时停止本次遍历并释放上游。
+    public bool MoveNext() {
+        if (this._source == null) return false;
+        bool moved = false;
+        try {
+            moved = this.Advance(this._source, ref this._current);
+        } finally {
+            if (!moved) this.Dispose();
+        }
+        return moved;
+    }
+
+    /// 最近一次成功推进得到的值。
+    public TResult Current => this._current;
+
+    /// 释放上游并清空已缓存的当前项。
+    public void Dispose() {
+        var source = this._source;
+        this._source = null;
+        this._current = default(TResult);
+        if (source != null) source.Dispose();
+    }
+}
+
+internal sealed class _WhereIterator<T> : _SequenceIterator<T, T> {
+    private readonly Predicate<T> _predicate;
+
+    internal _WhereIterator(IEnumerator<T> source, Predicate<T> predicate) : base(source) {
+        this._predicate = predicate;
+    }
+
+    protected override bool Advance(IEnumerator<T> source, ref T value) {
+        while (source.MoveNext()) {
+            T item = source.Current;
+            if (this._predicate(item)) {
+                value = item;
+                return true;
+            }
+        }
+        return false;
+    }
+}
+
+internal sealed class _SelectIterator<TSource, TResult> : _SequenceIterator<TSource, TResult> {
+    private readonly Func<TSource, TResult> _selector;
+
+    internal _SelectIterator(IEnumerator<TSource> source, Func<TSource, TResult> selector) : base(source) {
+        this._selector = selector;
+    }
+
+    protected override bool Advance(IEnumerator<TSource> source, ref TResult value) {
+        if (!source.MoveNext()) return false;
+        value = this._selector(source.Current);
+        return true;
+    }
+}
+
+internal sealed class _TakeIterator<T> : _SequenceIterator<T, T> {
+    private int _remaining;
+
+    internal _TakeIterator(IEnumerator<T> source, int count) : base(source) {
+        this._remaining = count;
+    }
+
+    protected override bool Advance(IEnumerator<T> source, ref T value) {
+        if (this._remaining == 0 || !source.MoveNext()) return false;
+        value = source.Current;
+        this._remaining--;
+        return true;
+    }
+}
