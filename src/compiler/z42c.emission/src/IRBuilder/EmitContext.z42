@@ -60,7 +60,6 @@ public sealed class EmitContext {
     public string CurFnName;                                  // lift 命名用（port-z42c-closures）
     public int LambdaIdx;                                     // 本函数 lambda 计数（镜像 NextLambdaIndex）
     public bool InLambdaEnv;                                  // lift env 版：BoundCapturedIdent → array_get env(reg0)
-    public string[] CaptureNames; public int CaptureNameCount;  // 当前 lifted lambda 的捕获名（env 布局序）→ 嵌套 lambda 解析外层捕获
     public StrMap LocalFnNames;     // impl-local-fn-l2：局部函数 local 名 → lifted 名（free call emit 改写）
     // 当前函数（及其 lifted lambda / 局部函数）所在泛型方法的**方法级**型参名。泛型方法体对型参位走装箱模型：
     // 静态类型是这些型参的值必须是自有副本 —— 读 struct 数组元素得到的是帧内视图，要经 `__box_struct` 快照。
@@ -93,7 +92,6 @@ public sealed class EmitContext {
         this.ActiveNs = null; this.ActiveNsCount = 0;
         this.ExcTable = new IrExcEntry[2]; this.ExcCount = 0;
         this.CurFnName = ""; this.LambdaIdx = 0; this.InLambdaEnv = false;
-        this.CaptureNames = new string[0]; this.CaptureNameCount = 0;
         this.LocalFnNames = new StrMap();
     }
 

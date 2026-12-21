@@ -5,6 +5,12 @@ $ z42 run capture.z42
 # ANCHOR: shared
 2
 # ANCHOR_END: shared
+# ANCHOR: private-state
+2
+3
+2
+1
+# ANCHOR_END: private-state
 # ANCHOR: write
 false
 42

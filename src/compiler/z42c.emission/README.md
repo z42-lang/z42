@@ -19,6 +19,7 @@
 | 包编译 | `PackageCompilation` 收集声明，`Emit` 返回 `CompiledModuleZ[]`。一次性入口为 `IrDump.BuildPackage` 和 `BuildPackageCus` |
 | 有错不生成 | `CuCompile.GenerateIfClean(gen, cu, model, optSet)` |
 | Bound → IR 模块 | `new IrGen().Generate(cu, model, optSet)`（末尾调 `IrOptPipeline.Run`）|
+| 闭包捕获与写回 | `IRBuilder/ExprEmitter.Captures.z42` 的 `_emitCapturesInto` 和 `_capturePlace` 处理 lambda 与局部函数的快照和可写存储 |
 | 单态化不收敛诊断 | `SpecializationGuard`（E0503）|
 | 包级 `global using` 告警 | `GlobalUsingLint.Check`（W0607；级别由调用方传入）|
 

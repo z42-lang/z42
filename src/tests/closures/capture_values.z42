@@ -1,0 +1,86 @@
+class Item {
+    public int Value;
+    public Item(int value) { this.Value = value; }
+}
+
+struct Point {
+    public int X;
+    public Point(int x) { this.X = x; }
+}
+
+union Wide { Empty, Range(long, long), Text(string) }
+
+void CheckReference() {
+    var item = new Item(1);
+    () -> int change = () => {
+        item.Value++;
+        item = new Item(item.Value + 10);
+        return item.Value;
+    };
+    Assert.Equal(12, change());
+    Assert.Equal(2, item.Value);
+    GC.Collect();
+    Assert.Equal(23, change());
+    Assert.Equal(2, item.Value);
+}
+
+() -> int Snapshot() {
+    var point = new Point(4);
+    () -> int read = () => point.X;
+    point.X++;
+    return read;
+}
+
+() -> int Move() {
+    var point = new Point(1);
+    () -> int move = () => {
+        var before = point;
+        point.X++;
+        point = new Point(point.X + 2);
+        Assert.Equal(before.X + 3, point.X);
+        return point.X;
+    };
+    point.X = 100;
+    return move;
+}
+
+void CheckNestedStruct() {
+    var point = new Point(4);
+    () -> () -> int make = () => {
+        point.X++;
+        return () => point.X++;
+    };
+    var a = make();
+    var b = make();
+    GC.Collect();
+    Assert.Equal(5, a());
+    Assert.Equal(6, a());
+    Assert.Equal(6, b());
+    Assert.Equal(4, point.X);
+}
+
+() -> bool SwitchValue() {
+    var value = Wide.Range(1L, 2L);
+    return () => {
+        if (value is Wide.Range(1L, 2L)) {
+            value = Wide.Text("saved");
+            return false;
+        }
+        return value is Wide.Text("saved");
+    };
+}
+
+void Main() {
+    CheckReference();
+    CheckNestedStruct();
+    var snapshot = Snapshot();
+    var move = Move();
+    var read = SwitchValue();
+    GC.Collect();
+    Assert.Equal(4, snapshot());
+    Assert.Equal(4, move());
+    Assert.False(read());
+    GC.Collect();
+    Assert.Equal(7, move());
+    Assert.True(read());
+}
