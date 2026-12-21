@@ -174,13 +174,15 @@ public sealed class YamlParser {
 
     // Depth-guarded entry to the block funnel (every block nesting level recurses
     // through here). try/finally decrements on all return paths.
-    private YamlValue _ParseBlockValue(int requiredIndent) {
+    private YamlValue _ParseBlockValue(int requiredIndent, bool compactMapping = false) {
         this._depth = this._depth + 1;
         if (this._depth > 256) {
             this._depth = this._depth - 1;
             throw this._Err("nesting too deep (max 256)");
         }
         try {
+            // 序列短横线后的首键已定位，与换行写法共用深度限制。
+            if (compactMapping) return this._ParseBlockMapping(requiredIndent, true);
             return this._ParseBlockValueInner(requiredIndent);
         } finally {
             this._depth = this._depth - 1;
@@ -210,18 +212,7 @@ public sealed class YamlParser {
         }
         char first = this._chars[contentPos];
 
-        // Block sequence: line starts with `- ` (or just `-` at EOL).
-        if (first == '-') {
-            // Peek to confirm it's a real sequence dash, not start of a
-            // negative number scalar (e.g. `-42`). It's a sequence dash
-            // iff the next char is whitespace or EOL.
-            if (contentPos + 1 >= this._src.Length
-                || this._chars[contentPos + 1] == ' '
-                || this._chars[contentPos + 1] == '\n'
-                || this._chars[contentPos + 1] == '\r') {
-                return this._ParseBlockSequence(actualIndent);
-            }
-        }
+        if (this._IsSequenceDash(contentPos)) return this._ParseBlockSequence(actualIndent);
 
         // Flow style — single-line `[…]` or `{…}` value at this indent.
         if (first == '[' || first == '{') {
@@ -250,7 +241,7 @@ public sealed class YamlParser {
 
     // ── Block mapping ────────────────────────────────────────────────────
 
-    private YamlValue _ParseBlockMapping(int indent) {
+    private YamlValue _ParseBlockMapping(int indent, bool atKey = false) {
         YamlValue m = YamlValue.OfMapping();
         // Save outer mapping's merged-key table so nested mappings don't clobber
         // it; reset for this mapping; restore on every return path.
@@ -258,129 +249,97 @@ public sealed class YamlParser {
         int      savedMergedCount = this._mergedCount;
         this._mergedKeys  = new string[8];
         this._mergedCount = 0;
-        YamlValue result = this._ParseBlockMappingBody(m, indent);
-        this._mergedKeys  = savedMergedKeys;
-        this._mergedCount = savedMergedCount;
-        return result;
+        try {
+            if (atKey) this._ParseMappingEntry(m, indent);
+            while (this._MoveToMappingKey(indent)) {
+                this._ParseMappingEntry(m, indent);
+            }
+            return m;
+        } finally {
+            this._mergedKeys = savedMergedKeys;
+            this._mergedCount = savedMergedCount;
+        }
     }
 
-    [Suppress("style.fnLinesHard", "97 body lines；拆分见 code-organization.md")]
-    private YamlValue _ParseBlockMappingBody(YamlValue m, int indent) {
-        while (true) {
-            this._SkipBlankLines();
-            if (this._pos >= this._src.Length) { break; }
-            // Doc boundary terminates the mapping (multi-doc support).
-            if (this._IsDocBoundary()) { break; }
-            int lineIndent = this._CurrentLineIndent();
-            if (lineIndent < indent) { break; }
-            if (lineIndent > indent) {
-                // Over-indented child line at the mapping level is an error
-                // — it should have been absorbed by the previous value's
-                // recursive descent.
-                throw this._Err("unexpected indent at mapping level (expected "
-                    + indent.ToString() + ", got " + lineIndent.ToString() + ")");
-            }
-            int contentPos = this._pos + indent;
-            // Refuse to parse a `- ` sequence entry inline with a mapping.
-            char first = this._chars[contentPos];
-            if (first == '-' && (contentPos + 1 >= this._src.Length
-                || this._chars[contentPos + 1] == ' '
-                || this._chars[contentPos + 1] == '\n'
-                || this._chars[contentPos + 1] == '\r')) {
-                break;  // sibling block sequence shouldn't happen at exact mapping indent
-            }
-            this._pos = contentPos;
-            this._col = indent + 1;
+    private bool _MoveToMappingKey(int indent) {
+        this._SkipBlankLines();
+        if (this._pos >= this._src.Length || this._IsDocBoundary()) return false;
+        int lineIndent = this._CurrentLineIndent();
+        if (lineIndent < indent) return false;
+        if (lineIndent > indent) {
+            throw this._Err("unexpected indent at mapping level (expected "
+                + indent.ToString() + ", got " + lineIndent.ToString() + ")");
+        }
+        int start = this._pos + indent;
+        if (this._IsSequenceDash(start)) return false;
+        this._pos = start;
+        this._col = indent + 1;
+        return true;
+    }
 
-            // Parse key (plain or quoted scalar before unquoted `:`).
-            string key = this._ParseMappingKey();
-            bool keyQuoted = this._lastKeyQuoted;
-            this._SkipInlineSpaces();
-            if (this._pos >= this._src.Length || this._chars[this._pos] != ':') {
-                throw this._Err("expected ':' after mapping key '" + key + "'");
-            }
-            this._pos = this._pos + 1;  // consume ':'
-            this._col = this._col + 1;
-            this._SkipInlineSpaces();
+    private bool _IsSequenceDash(int pos) {
+        if (pos >= this._src.Length || this._chars[pos] != '-') return false;
+        if (pos + 1 == this._src.Length) return true;
+        char c = this._chars[pos + 1];
+        return c == ' ' || c == '\n' || c == '\r' || c == '\t';
+    }
 
-            // What follows: inline value on this line, or block value on next.
-            YamlValue val;
-            if (this._pos >= this._src.Length
-                || this._chars[this._pos] == '\n'
+    private void _ParseMappingEntry(YamlValue m, int indent) {
+        string key = this._ParseMappingKey();
+        bool keyQuoted = this._lastKeyQuoted;
+        this._SkipInlineSpaces();
+        if (this._pos >= this._src.Length || this._chars[this._pos] != ':') {
+            throw this._Err("expected ':' after mapping key '" + key + "'");
+        }
+        this._Advance();
+        this._SkipInlineSpaces();
+        YamlValue val = this._ParseEntryValue(indent, false);
+
+        if (key == "<<" && !keyQuoted) {
+            this._ApplyMerge(m, val);
+            return;
+        }
+        if (m.ContainsKey(key)) {
+            int mi = this._IndexOfMergedKey(key);
+            if (mi < 0) throw this._Err("duplicate mapping key '" + key + "'");
+            this._RemoveMergedKeyAt(mi);
+        }
+        m.Set(key, val);
+    }
+
+    // 映射的冒号和序列的短横线之后共享值解析。仅映射值允许同列块序列。
+    private YamlValue _ParseEntryValue(int indent, bool sequenceItem) {
+        if (this._pos >= this._src.Length || this._chars[this._pos] == '\n'
                 || this._chars[this._pos] == '\r'
                 || (this._chars[this._pos] == '#' && this._IsCommentStart())) {
-                // Empty inline value → check next line.
-                this._ConsumeRestOfLine();
-                this._SkipBlankLines();
-                if (this._pos >= this._src.Length) {
-                    val = YamlValue.OfNull();
-                } else {
-                    int nextIndent = this._CurrentLineIndent();
-                    if (nextIndent > indent) {
-                        val = this._ParseBlockValue(nextIndent);
-                    } else if (nextIndent == indent
-                            && nextIndent < this._src.Length - this._pos
-                            && this._chars[this._pos + nextIndent] == '-') {
-                        // YAML allows a mapping value to be a block sequence at the SAME
-                        // indent as the mapping key — `key:\n- item`. The YamlWriter emits
-                        // sequences this way. Confirm it's a real sequence dash (followed
-                        // by WS or EOL) before committing.
-                        int dashNext = this._pos + nextIndent + 1;
-                        bool isDash = dashNext >= this._src.Length
-                            || this._chars[dashNext] == ' '
-                            || this._chars[dashNext] == '\n'
-                            || this._chars[dashNext] == '\r';
-                        if (isDash) {
-                            val = this._ParseBlockSequence(nextIndent);
-                        } else {
-                            val = YamlValue.OfNull();
-                        }
-                    } else {
-                        val = YamlValue.OfNull();
-                    }
-                }
-            } else if (this._chars[this._pos] == '[' || this._chars[this._pos] == '{') {
-                val = this._ParseFlow();
-                this._SkipInlineSpacesAndOptionalComment();
-                this._ConsumeRestOfLine();
-            } else {
-                // Dispatch precedence: tag → anchor/alias → block scalar → plain.
-                YamlValue tagged = this._TryParseTag(indent);
-                if (tagged != null) {
-                    val = tagged;
-                } else {
-                    YamlValue anchored = this._TryParseAnchorOrAlias(indent);
-                    if (anchored != null) {
-                        val = anchored;
-                    } else {
-                        YamlValue block = this._TryParseBlockScalar(indent);
-                        if (block != null) {
-                            val = block;
-                        } else {
-                            val = this._ParseBlockScalarValue();
-                            this._ConsumeRestOfLine();
-                        }
-                    }
-                }
+            this._ConsumeRestOfLine();
+            this._SkipBlankLines();
+            if (this._pos >= this._src.Length || this._IsDocBoundary()) return YamlValue.OfNull();
+            int next = this._CurrentLineIndent();
+            if (next > indent || (!sequenceItem && next == indent && this._IsSequenceDash(this._pos + next))) {
+                return this._ParseBlockValue(next);
             }
-
-            // Unquoted plain `<<` is a merge directive; quoted `"<<"` / `'<<'` keeps
-            // its literal string-key meaning (escape hatch).
-            if (key == "<<" && !keyQuoted) {
-                this._ApplyMerge(m, val);
-            } else if (m.ContainsKey(key)) {
-                int mi = this._IndexOfMergedKey(key);
-                if (mi >= 0) {
-                    m.Set(key, val);
-                    this._RemoveMergedKeyAt(mi);
-                } else {
-                    throw this._Err("duplicate mapping key '" + key + "'");
-                }
-            } else {
-                m.Set(key, val);
-            }
+            return YamlValue.OfNull();
         }
-        return m;
+        if (this._chars[this._pos] == '[' || this._chars[this._pos] == '{') {
+            YamlValue flow = this._ParseFlow();
+            this._SkipInlineSpacesAndOptionalComment();
+            this._ConsumeRestOfLine();
+            return flow;
+        }
+        if (sequenceItem && this._LineHasMappingColon(this._pos)) {
+            // 续行对齐首键的实际列，短横线后可以有多个空格。
+            return this._ParseBlockValue(this._col - 1, true);
+        }
+        YamlValue tagged = this._TryParseTag(indent);
+        if (tagged != null) return tagged;
+        YamlValue anchored = this._TryParseAnchorOrAlias(indent);
+        if (anchored != null) return anchored;
+        YamlValue block = this._TryParseBlockScalar(indent);
+        if (block != null) return block;
+        YamlValue scalar = this._ParseBlockScalarValue();
+        this._ConsumeRestOfLine();
+        return scalar;
     }
 
     private string _ParseMappingKey() {
@@ -424,7 +383,6 @@ public sealed class YamlParser {
 
     // ── Block sequence ──────────────────────────────────────────────────
 
-    [Suppress("style.fnLinesHard", "92 body lines；拆分见 code-organization.md")]
     private YamlValue _ParseBlockSequence(int indent) {
         YamlValue seq = YamlValue.OfSequence();
         while (true) {
@@ -439,101 +397,11 @@ public sealed class YamlParser {
                     + indent.ToString() + ", got " + lineIndent.ToString() + ")");
             }
             int contentPos = this._pos + indent;
-            if (contentPos >= this._src.Length || this._chars[contentPos] != '-') {
-                break;
-            }
-            // Must be a dash followed by WS / EOL.
-            if (contentPos + 1 < this._src.Length) {
-                char nx = this._chars[contentPos + 1];
-                if (nx != ' ' && nx != '\n' && nx != '\r' && nx != '\t') {
-                    break;
-                }
-            }
-            // Consume `- ` (or just `-` at EOL).
+            if (!this._IsSequenceDash(contentPos)) break;
             this._pos = contentPos + 1;
             this._col = indent + 2;
             this._SkipInlineSpaces();
-
-            // The "value" starts at this column. It may be:
-            //   - inline scalar / flow
-            //   - empty (newline immediately) → child block on next line
-            //   - inline `key: …` indicating a single-line mapping entry,
-            //     where the rest of the mapping continues at deeper indent
-            //     under the same `-` (rare — v0 supports inline single
-            //     k:v form only, multi-line nested mapping under `- ` is
-            //     out of v0 scope; raise an error)
-            YamlValue item;
-            if (this._pos >= this._src.Length
-                || this._chars[this._pos] == '\n'
-                || this._chars[this._pos] == '\r'
-                || (this._chars[this._pos] == '#' && this._IsCommentStart())) {
-                this._ConsumeRestOfLine();
-                this._SkipBlankLines();
-                if (this._pos >= this._src.Length) {
-                    item = YamlValue.OfNull();
-                } else {
-                    int nextIndent = this._CurrentLineIndent();
-                    if (nextIndent > indent) {
-                        item = this._ParseBlockValue(nextIndent);
-                    } else {
-                        item = YamlValue.OfNull();
-                    }
-                }
-            } else if (this._chars[this._pos] == '[' || this._chars[this._pos] == '{') {
-                item = this._ParseFlow();
-                this._SkipInlineSpacesAndOptionalComment();
-                this._ConsumeRestOfLine();
-            } else {
-                // Could be a plain scalar OR an inline `key: value` mapping
-                // entry. If the line contains an unquoted `:` followed by
-                // WS/EOL, treat as a single-pair inline mapping.
-                int probePos = this._pos;
-                if (this._LineHasMappingColon(probePos)) {
-                    // Inline mapping under `- `. v0: support exactly one
-                    // k:v on the same line; deeper nested mapping under
-                    // the dash is a v1 case.
-                    string key = this._ParseMappingKey();
-                    this._SkipInlineSpaces();
-                    if (this._pos >= this._src.Length || this._chars[this._pos] != ':') {
-                        throw this._Err("expected ':' in inline mapping under '- '");
-                    }
-                    this._pos = this._pos + 1;
-                    this._col = this._col + 1;
-                    this._SkipInlineSpaces();
-                    YamlValue val;
-                    if (this._pos >= this._src.Length
-                        || this._chars[this._pos] == '\n'
-                        || this._chars[this._pos] == '\r') {
-                        val = YamlValue.OfNull();
-                    } else if (this._chars[this._pos] == '[' || this._chars[this._pos] == '{') {
-                        val = this._ParseFlow();
-                    } else {
-                        val = this._ParseBlockScalarValue();
-                    }
-                    item = YamlValue.OfMapping();
-                    item.Set(key, val);
-                    this._ConsumeRestOfLine();
-                } else {
-                    // Dispatch precedence: tag → anchor/alias → block scalar → plain.
-                    YamlValue tagged = this._TryParseTag(indent);
-                    if (tagged != null) {
-                        item = tagged;
-                    } else {
-                        YamlValue anchored = this._TryParseAnchorOrAlias(indent);
-                        if (anchored != null) {
-                            item = anchored;
-                        } else {
-                            YamlValue block = this._TryParseBlockScalar(indent);
-                            if (block != null) {
-                                item = block;
-                            } else {
-                                item = this._ParseBlockScalarValue();
-                                this._ConsumeRestOfLine();
-                            }
-                        }
-                    }
-                }
-            }
+            YamlValue item = this._ParseEntryValue(indent, true);
             seq.Add(item);
         }
         return seq;

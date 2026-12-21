@@ -1,0 +1,102 @@
+namespace Z42YamlSequenceMappingsTests;
+
+using Std.Yaml;
+using Std.Harness;
+
+[Test]
+void compact_entries_preserve_order_and_round_trip() {
+    string text = "people:\n  - name: bob\n    age: 3\n  - name: alice\n    age: 5\nenabled: true\n";
+    YamlValue first = YamlValue.Parse(text);
+    YamlValue again = YamlValue.Parse(YamlValue.Stringify(first));
+    foreach (YamlValue doc in new YamlValue[] { first, again }) {
+        var people = doc.Get("people");
+        Assert.Equal(2, people.Length());
+        Assert.Equal("bob", people.At(0).Get("name").AsString());
+        Assert.Equal(3L, people.At(0).Get("age").AsInt());
+        Assert.Equal("alice", people.At(1).Get("name").AsString());
+        Assert.Equal(5L, people.At(1).Get("age").AsInt());
+        Assert.True(doc.Get("enabled").AsBool());
+    }
+}
+
+[Test]
+void compact_first_key_uses_its_actual_column() {
+    string text = "-   'a: b': 1 # note\r\n\r\n    # next key\r\n    b: [x, y]\r\n- name: z";
+    var doc = YamlValue.Parse(text);
+    Assert.Equal(1L, doc.At(0).Get("a: b").AsInt());
+    Assert.Equal("y", doc.At(0).Get("b").At(1).AsString());
+    Assert.Equal("z", doc.At(1).Get("name").AsString());
+}
+
+[Test]
+void compact_values_can_begin_on_later_lines() {
+    var row = YamlValue.Parse("- owner: # person\n    id: 7\n  jobs:\n    - name: run\n      args: [a, b]\n  empty:\n  value: ok").At(0);
+    Assert.Equal(7L, row.Get("owner").Get("id").AsInt());
+    var job = row.Get("jobs").At(0);
+    Assert.Equal("run", job.Get("name").AsString());
+    Assert.Equal("b", job.Get("args").At(1).AsString());
+    Assert.True(row.Get("empty").IsNull());
+    Assert.Equal("ok", row.Get("value").AsString());
+}
+
+[Test]
+void indentless_sequence_value_stops_at_the_next_field() {
+    var doc = YamlValue.Parse("- children:\n  - id: 1\n    tag: a\n  - id: 2\n  total: 2\n- children: []");
+    Assert.Equal("a", doc.At(0).Get("children").At(0).Get("tag").AsString());
+    Assert.Equal(2L, doc.At(0).Get("total").AsInt());
+    Assert.Equal(0, doc.At(1).Get("children").Length());
+}
+
+[Test]
+void compact_first_key_supports_merge_and_local_override() {
+    string text = "base: &base\n  retry: 1\n  host: home\njobs:\n  - <<: *base\n    retry: 2\n  - <<: *base\n    host: work\n";
+    var jobs = YamlValue.Parse(text).Get("jobs");
+    Assert.Equal(2L, jobs.At(0).Get("retry").AsInt());
+    Assert.Equal("home", jobs.At(0).Get("host").AsString());
+    Assert.Equal(1L, jobs.At(1).Get("retry").AsInt());
+    Assert.Equal("work", jobs.At(1).Get("host").AsString());
+}
+
+[Test]
+void block_scalar_and_quoted_merge_key_stop_at_document_end() {
+    var docs = YamlValue.ParseAll("- note: |-\n    hello\n    world\n  '<<': raw\n---\n- id: 7\n  x: 1");
+    Assert.Equal(2, docs.Length);
+    Assert.Equal("hello\nworld", docs[0].At(0).Get("note").AsString());
+    Assert.Equal("raw", docs[0].At(0).Get("<<").AsString());
+    Assert.Equal(7L, docs[1].At(0).Get("id").AsInt());
+}
+
+[Test]
+void compact_mapping_rejects_duplicates_and_misaligned_fields() {
+    Assert.Throws("YamlException", () => YamlValue.Parse("- a: 1\n  a: 2\n"));
+    Assert.Throws("YamlException", () => YamlValue.Parse("- a: 1\n   b: 2\n"));
+    Assert.Throws("YamlException", () => YamlValue.Parse("- a: 1\n b: 2\n"));
+    Assert.Throws("YamlException", () => YamlValue.Parse("- a: 1\n  bad\n"));
+}
+
+[Test]
+void compact_mapping_shares_the_block_depth_limit() {
+    string doc = "";
+    string indent = "";
+    for (int i = 0; i < 129; i++) {
+        doc += indent + "- child:\n";
+        indent += "  ";
+    }
+    bool caught = false;
+    try {
+        YamlValue.Parse(doc);
+    } catch (YamlException e) {
+        caught = true;
+        Assert.Contains("nesting too deep", e.Message);
+    }
+    Assert.True(caught);
+}
+
+[Test]
+void colons_in_quoted_items_and_urls_are_not_fields() {
+    var items = YamlValue.Parse("- https://example.org/a\n- 'not: a field'\n- -42\n- k: 1\n  v: 2");
+    Assert.Equal("https://example.org/a", items.At(0).AsString());
+    Assert.Equal("not: a field", items.At(1).AsString());
+    Assert.Equal(-42L, items.At(2).AsInt());
+    Assert.Equal(2L, items.At(3).Get("v").AsInt());
+}
