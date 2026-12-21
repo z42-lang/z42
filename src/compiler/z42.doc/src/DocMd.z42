@@ -28,13 +28,20 @@ public static class DocMd {
         DocMd._warnings(sb, nd);
         sb.Append("\n");
 
-        DocItem[] tops = ix.Members(nsId);
-        int i = 0;
-        while (i < tops.Length) {
-            if (tops[i].IsType() && DocMd._isPublic(tops[i])) { DocMd._type(sb, ix, tops[i], "## "); }
-            i = i + 1;
+        // 保留主命名空间原有的标题和链接。其他命名空间用限定名区分同名类型。
+        DocMd._packageTypes(sb, ix, nsId, "## ");
+        foreach (string other in DocMd.Namespaces(ix)) {
+            if (other != nsId) DocMd._packageTypes(sb, ix, other, "## " + other + ".");
         }
         return sb.ToString();
+    }
+
+    private static void _packageTypes(StringBuilder sb, DocIndex ix, string nsId, string heading) {
+        foreach (var group in DocMd.TopLevelTypeGroups(ix, nsId)) {
+            foreach (var decl in group.Decls) {
+                DocMd._type(sb, ix, decl, heading);
+            }
+        }
     }
 
     // 顶层 public 类型：`split = "type"` 的候选（未分组；分组见 TopLevelTypeGroups）。
@@ -111,7 +118,8 @@ public static class DocMd {
             DocItem it = ix.At(i);
             string ns = "";
             if (it.Kind == DocKind.Namespace) { ns = it.Id; }
-            else if (it.IsType()) { ns = it.Parent; }
+            // 嵌套类型的 Id 使用 Outer+Inner，Parent 指向外层类型。
+            else if (it.IsType() && !it.Id.Contains("+")) { ns = it.Parent; }
             if (ns.Length > 0 && !DocMd._contains(acc, n, ns)) {
                 if (n == acc.Length) { string[] g = new string[n * 2]; Array.Copy(acc, g, n); acc = g; }
                 acc[n] = ns; n = n + 1;

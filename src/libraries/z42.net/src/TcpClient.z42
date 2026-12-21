@@ -32,8 +32,11 @@
 //!     var input = response.OpenEventStream();
 //!     while (true) {
 //!         var item = input.ReadEvent();
-//!         if (item == null) break;
-//!         Console.WriteLine(item.EventType + " " + item.Data);
+//!         if (item != null) {
+//!             Console.WriteLine(item.EventType + " " + item.Data);
+//!         } else {
+//!             break;
+//!         }
 //!     }
 //! } finally {
 //!     response.BodyStream.Close();

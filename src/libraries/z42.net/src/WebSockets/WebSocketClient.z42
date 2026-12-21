@@ -482,6 +482,7 @@ public class WebSocketClient : IDisposable {
 }
 
 /// `ws://` 与 `wss://` URL 的解析结果（内部值载体）。
+/// @hidden
 public class _WsUrl {
     /// 主机名（不含端口）。
     public string Host;
@@ -502,6 +503,7 @@ public class _WsUrl {
 }
 
 /// 内部异步行读取器；运行在 `BufferedStream` 之上，避免逐字节系统调用且不越过头边界丢帧。
+/// @hidden
 public class _WsLineReader {
     private Stream _stream;
     private byte[] _one;

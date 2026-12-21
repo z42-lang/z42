@@ -385,6 +385,7 @@ public static class Zip {
 }
 
 /// 供 `Zip.Write` 使用的可增长字节缓冲，单趟组装归档；容量不足时翻倍。
+/// @hidden
 public class _GrowBuf {
     private byte[] _buf;
     private int    _count;

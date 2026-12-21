@@ -6,6 +6,7 @@ using Std.IO;
 ///
 /// 实现 Stream.Read 契约，按 Content-Length / chunked / 读到 EOF 三种方式解帧；
 /// 流持有底层 TcpClient + _LineReader，Close() 释放 socket。
+/// @hidden
 public class _HttpBodyStream : Stream {
     static int MODE_LENGTH  = 0;
     static int MODE_CHUNKED = 1;
