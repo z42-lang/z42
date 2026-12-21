@@ -360,3 +360,13 @@ void test_dump_keywords_matches_table() {
     Assert.Equal(lx.KeywordCount(), nonEmpty);
     Assert.Equal(lx.KeywordNameAt(0), lines[0]);
 }
+
+[Test]
+void test_decode_adjacent_escapes_and_unicode() {
+    Assert.Equal("", Lexer.DecodeString("\"\""));
+    Assert.Equal("汉😀", Lexer.DecodeString("\"汉😀\""));
+    Assert.Equal("汉\\\n😀\r", Lexer.DecodeString("\"汉\\\\\\n😀\\r\""));
+    Assert.Equal("\\n", Lexer.DecodeString("\"\"\"\\n\"\"\""));
+    Assert.Equal(_cp(0), LexerEscapes.DecodeOne('0'));
+    Assert.Equal("汉", LexerEscapes.DecodeOne('汉'));
+}

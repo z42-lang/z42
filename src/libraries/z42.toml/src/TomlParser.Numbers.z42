@@ -16,40 +16,20 @@ public sealed partial class TomlParser {
 
     // 扫描一个数字 token，按内容分派到整数 / 浮点。
     // 处理：可选 `+`/`-`、十进制数字、`.`、`eE` 指数、`nan` / `inf` 字面量。
-    [Suppress("style.fnLinesHard", "79 body lines；拆分见 code-organization.md")]
     private TomlValue ParseNumber() {
         int start = this._pos;
-        bool isFloat = false;
-
-        // Special-case nan / inf with optional sign.
-        if (this.Peek() == '+' || this.Peek() == '-') {
-            // Peek ahead to detect inf/nan.
-            int p = this._pos + 1;
-            if (p + 2 < this._src.Length) {
-                string ahead = this._src.Substring(p, 3);
-                if (ahead == "inf" || ahead == "nan") {
-                    bool neg = (this.Peek() == '-');
-                    this.Advance(); // sign
-                    this.Advance(); this.Advance(); this.Advance(); // inf / nan
-                    if (ahead == "nan") {
-                        // Z42 has no NaN literal; produce 0.0 / 0.0 via __math?
-                        // Use a known sentinel: positive nan via parse.
-                        return TomlValue.OfDouble(double.Parse("nan"));
-                    }
-                    double d = double.Parse("inf");
-                    if (neg) { d = 0.0 - d; }
-                    return TomlValue.OfDouble(d);
-                }
-            }
-            this.Advance();
-        }
-        if (this._pos + 2 < this._src.Length) {
-            string ahead = this._src.Substring(this._pos, 3);
-            if (ahead == "inf") {
+        bool negative = this.Peek() == '-';
+        if (negative || this.Peek() == '+') { this.Advance(); }
+        int digits = this._pos;
+        // 只在首字符可能命中时向前看，普通数字不截取临时字符串。
+        if (digits + 2 < this._chars.Length) {
+            char first = this._chars[digits];
+            if (first == 'i' && this._chars[digits + 1] == 'n' && this._chars[digits + 2] == 'f') {
                 this.Advance(); this.Advance(); this.Advance();
-                return TomlValue.OfDouble(double.Parse("inf"));
+                double inf = double.Parse("inf");
+                return TomlValue.OfDouble(negative ? 0.0 - inf : inf);
             }
-            if (ahead == "nan") {
+            if (first == 'n' && this._chars[digits + 1] == 'a' && this._chars[digits + 2] == 'n') {
                 this.Advance(); this.Advance(); this.Advance();
                 return TomlValue.OfDouble(double.Parse("nan"));
             }
@@ -71,14 +51,23 @@ public sealed partial class TomlParser {
             }
         }
 
+        return this.ParseDecimal(start, digits);
+    }
+
+    private TomlValue ParseDecimal(int start, int digits) {
+        bool isFloat = false;
+        int separators = 0;
+        int wholeDigits = 0;
         while (!this.Eof()) {
             char c = this.Peek();
             int cc = (int)c;
             if (cc >= 48 && cc <= 57) {       // 0-9
+                if (!isFloat) { wholeDigits++; }
                 this.Advance();
             } else if (c == '_') {
                 // TOML 1.0: underscore separator must be between two digits.
                 this.ValidateUnderscoreBetweenDigits();
+                separators++;
                 this.Advance();
             } else if (c == '.') {
                 isFloat = true;
@@ -96,45 +85,22 @@ public sealed partial class TomlParser {
         if (this._pos == start) {
             throw this.Err("expected number");
         }
-        string raw = this._src.Substring(start, this._pos - start);
-        string clean = this.StripUnderscores(raw);
-        // TOML 1.0: reject leading zeros on decimal integers (`042`); `0`, `0.5`,
-        // `0e0` stay valid. 0x/0o/0b handled above (early return).
-        this.RejectLeadingZeros(clean);
-        // Malformed shapes the scan let through (`1.2.3`, `1e5e5`) make
-        // double/long.Parse throw; re-raise as a TomlException with line/col
-        // instead of a bare exception.
+        if (wholeDigits > 1 && this._chars[digits] == '0') { this.RejectLeadingZeros(); }
+        string clean = this.NumberText(start, separators);
         try {
-            if (isFloat) {
-                return TomlValue.OfDouble(double.Parse(clean));
-            }
+            if (isFloat) return TomlValue.OfDouble(double.Parse(clean));
             return TomlValue.OfLong(long.Parse(clean));
         } catch (Exception e) {
-            throw this.Err("invalid number: '" + raw + "'");
+            throw this.Err("invalid number: '" + this._src.Substring(start, this._pos - start) + "'");
         }
     }
 
-    // 拒绝整数部分带冗余前导零的十进制数（TOML 1.0 §Integer / §Float）。`s` 是去下划线后的 token，
-    // 可能带符号。`0`、`0.x`、`0ex` 允许；`042` / `01.5` 不允许。
-    private void RejectLeadingZeros(string s) {
-        string mag = s;
-        if (mag.Length > 0) {
-            char c0 = mag.CharAt(0);
-            if (c0 == '+' || c0 == '-') { mag = mag.Substring(1); }
+    private void RejectLeadingZeros() {
+        // （第二格）`07:32:00` 先撞「前导零」；`_pos` 停在 token 之后。
+        if (!this.Eof() && this.Peek() == ':') {
+            throw this.Err("TOML's 4 datetime types (offset/local date-time, local date, local time) are not supported yet; quote it as a string if you just need to carry the text");
         }
-        int ip = 0;
-        while (ip < mag.Length) {
-            char mc = mag.CharAt(ip);
-            if (mc == '.' || mc == 'e' || mc == 'E') { break; }
-            ip = ip + 1;
-        }
-        if (ip > 1 && mag.CharAt(0) == '0') {
-            // （第二格）`07:32:00` 先撞「前导零」；`_pos` 停在 token 之后。
-            if (!this.Eof() && this.Peek() == ':') {
-                throw this.Err("TOML's 4 datetime types (offset/local date-time, local date, local time) are not supported yet; quote it as a string if you just need to carry the text");
-            }
-            throw this.Err("invalid number: leading zeros not allowed");
-        }
+        throw this.Err("invalid number: leading zeros not allowed");
     }
 
     // 校验 `_pos` 处的下划线前后都是数字。
@@ -157,32 +123,17 @@ public sealed partial class TomlParser {
         }
     }
 
-    // 去掉数字字面量里所有的 `_`（扫描阶段已校验）。
-    private string StripUnderscores(string raw) {
-        // Fast path: no underscores → return as-is.
-        bool hasUnderscore = false;
-        int i = 0;
-        while (i < raw.Length) {
-            if (raw.CharAt(i) == '_') { hasUnderscore = true; break; }
-            i = i + 1;
+    // 扫描时已统计分隔符，按最终长度一次分配。
+    private string NumberText(int start, int separators) {
+        int length = this._pos - start;
+        if (separators == 0) return this._src.Substring(start, length);
+        char[] buf = new char[length - separators];
+        int written = 0;
+        for (int i = start; i < this._pos; i++) {
+            char c = this._chars[i];
+            if (c != '_') { buf[written++] = c; }
         }
-        if (!hasUnderscore) { return raw; }
-        char[] buf = new char[raw.Length];
-        int j = 0;
-        int k = 0;
-        while (j < raw.Length) {
-            char c = raw.CharAt(j);
-            if (c != '_') {
-                buf[k] = c;
-                k = k + 1;
-            }
-            j = j + 1;
-        }
-        // Slice buf[0..k] via a separate char[].
-        char[] tight = new char[k];
-        int m = 0;
-        while (m < k) { tight[m] = buf[m]; m = m + 1; }
-        return String.FromChars(tight);
+        return String.FromChars(buf);
     }
 
     // `c` 是否为 base `radix` 下的合法数字（radix ∈ {2, 8, 10, 16}）。
@@ -202,6 +153,7 @@ public sealed partial class TomlParser {
     // 数字之间允许下划线。
     private TomlValue ParseNonDecimalInt(int radix) {
         int digitStart = this._pos;
+        long n = 0L;
         bool prevWasUnderscore = true;   // disallow leading `_`
         while (!this.Eof()) {
             char c = this.Peek();
@@ -213,33 +165,18 @@ public sealed partial class TomlParser {
                 this.Advance();
                 continue;
             }
-            if (this.IsDigitChar(c, radix)) {
-                prevWasUnderscore = false;
-                this.Advance();
-                continue;
-            }
-            break;
+            if (!this.IsDigitChar(c, radix)) { break; }
+            int code = (int)c;
+            int digit = code <= 57 ? code - 48 : (code <= 70 ? code - 55 : code - 87);
+            n = n * (long)radix + (long)digit;
+            prevWasUnderscore = false;
+            this.Advance();
         }
         if (this._pos == digitStart) {
             throw this.Err("expected digit after non-decimal prefix");
         }
         if (prevWasUnderscore) {
             throw this.Err("underscore must precede a digit (no trailing)");
-        }
-        string raw   = this._src.Substring(digitStart, this._pos - digitStart);
-        string clean = this.StripUnderscores(raw);
-        // Manual base parse — long.Parse only handles decimal.
-        long n = 0;
-        int i = 0;
-        while (i < clean.Length) {
-            char c = clean.CharAt(i);
-            long d = 0;
-            int code = (int)c;
-            if (code >= 48 && code <= 57)      { d = (long)(code - 48);      }
-            else if (code >= 65 && code <= 70) { d = (long)(code - 65 + 10); }
-            else                                { d = (long)(code - 97 + 10); }
-            n = (n * (long)radix) + d;
-            i = i + 1;
         }
         return TomlValue.OfLong(n);
     }
