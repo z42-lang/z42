@@ -48,3 +48,15 @@ void bench_toml_parse_numbers(Bencher b) {
         GC.KeepAlive(TomlValue.Parse(doc));
     });
 }
+
+[Benchmark]
+void bench_toml_parse_strings(Bencher b) {
+    string doc = "x = [";
+    for (int i = 0; i < 24; i++) {
+        doc = doc + "\"abc\", 'xyz', \"汉😀\", '12345', \"\"\"abc\"\"\", '''xyz''', \"a\\nb\", ";
+    }
+    doc = doc + "]\n";
+    b.iter(() => {
+        GC.KeepAlive(TomlValue.Parse(doc));
+    });
+}
