@@ -60,3 +60,37 @@ void bench_toml_parse_strings(Bencher b) {
         GC.KeepAlive(TomlValue.Parse(doc));
     });
 }
+
+[Benchmark]
+void bench_toml_write_wide(Bencher b) {
+    var t = TomlValue.OfTable();
+    for (int i = 0; i < 256; i++) { t.Set("key" + i.ToString(), TomlValue.OfLong((long)i)); }
+    b.iter(() => { GC.KeepAlive(TomlValue.Stringify(t)); });
+}
+
+[Benchmark]
+void bench_toml_write_text(Bencher b) {
+    var t = TomlValue.OfTable();
+    string s = "";
+    for (int i = 0; i < 64; i++) { s = s + "文😀abcdefghijklmnopqrstuvwxyz\\\n"; }
+    t.Set("long title", TomlValue.OfString(s));
+    b.iter(() => { GC.KeepAlive(TomlValue.Stringify(t)); });
+}
+
+[Benchmark]
+void bench_toml_write_dense_escapes(Bencher b) {
+    var t = TomlValue.OfTable();
+    string s = "";
+    for (int i = 0; i < 100; i++) { s = s + "\\\n\t\r\""; }
+    t.Set("esc", TomlValue.OfString(s));
+    b.iter(() => { GC.KeepAlive(TomlValue.Stringify(t)); });
+}
+
+[Benchmark]
+void bench_toml_write_small(Bencher b) {
+    var t = TomlValue.OfTable();
+    t.Set("count", TomlValue.OfLong(3L));
+    t.Set("mode", TomlValue.OfString("debug"));
+    t.Set("on", TomlValue.OfBool(true));
+    b.iter(() => { GC.KeepAlive(TomlValue.Stringify(t)); });
+}
