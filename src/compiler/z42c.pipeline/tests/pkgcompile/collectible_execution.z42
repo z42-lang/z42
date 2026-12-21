@@ -362,3 +362,74 @@ void test_private_type_initialization() {
         Directory.Delete(dir, true);
     }
 }
+
+StaticPair _closedStaticPair(string path) {
+    var pair = new StaticPair();
+    var a = AssemblyLoadContext.CreateCollectible("closed");
+    var b = AssemblyLoadContext.CreateCollectible("closed");
+    bool ready = false;
+    try {
+        Type first = _initType(a.Load(path), "Entry");
+        Type second = _initType(b.Load(path), "Entry");
+        Assert.Equal(92, _initRead(first, "Put"));
+        Assert.Equal("ok", (string)_privateMethod(first, "Text").Invoke(null, new object[0]));
+        Assert.Equal(8, _initRead(first, "First"));
+        Assert.Equal(9, _initRead(first, "First"));
+        Assert.Equal(7, _initRead(first, "Second"));
+        Assert.Equal(8, _initRead(second, "First"));
+        object receiver = Activator.CreateInstance(second);
+        Assert.Null(_privateMethod(first, "Exchange").Invoke(null, new object[] { receiver }));
+        Assert.Null(_privateMethod(first, "Other").Invoke(null, new object[0]));
+        Assert.Null(_privateMethod(second, "Exchange").Invoke(null, new object[] { null }));
+        pair.Owner = a;
+        pair.First = a.Id;
+        pair.Second = b.Id;
+        ready = true;
+        return pair;
+    } finally {
+        b.Unload();
+        if (!ready) { a.Unload(); }
+    }
+}
+
+void _clearClosedStatic(AssemblyLoadContext owner) {
+    Type entry = _initType(owner.GetAssemblies()[0], "Entry");
+    object previous = _privateMethod(entry, "Exchange").Invoke(null, new object[] { null });
+    Assert.True(previous.GetType() != entry);
+}
+
+void _releaseClosedStatics(StaticPair pair) {
+    try {
+        GC.ForceCollect();
+        string[] path = AssemblyLoadContext.GetUnloadPath(pair.Second);
+        Assert.True(path[0].Contains("StaticField PrivateClosed.Box<int>.Saved"));
+        _clearClosedStatic(pair.Owner);
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.Second));
+        Assert.Equal("Active", AssemblyLoadContext.GetUnloadDiagnostics(pair.First));
+    } finally {
+        pair.Owner.Unload();
+        pair.Owner = null;
+    }
+}
+
+[Test]
+void test_private_closed_statics() {
+    string dir = File.CreateTempDir("generic-static");
+    try {
+        string source = "namespace PrivateClosed; public class Box<T> { public static int Count = 7; public static object Saved; public static T Slot; }"
+            + " public class Entry {"
+            + " public static int Put() { Box<int>.Slot = 92; Box<string>.Slot = \"ok\"; return Box<int>.Slot; }"
+            + " public static string Text() { return Box<string>.Slot; }"
+            + " public static int First() { Box<int>.Count++; return Box<int>.Count; }"
+            + " public static int Second() { return Box<string>.Count; }"
+            + " public static object Exchange(object x) { object old = Box<int>.Saved; Box<int>.Saved = x; return old; }"
+            + " public static object Other() { return Box<string>.Saved; } }";
+        StaticPair pair = _closedStaticPair(_privatePackage(dir, "closed", source));
+        _releaseClosedStatics(pair);
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.First));
+    } finally {
+        Directory.Delete(dir, true);
+    }
+}

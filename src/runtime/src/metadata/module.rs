@@ -77,7 +77,14 @@ impl Module {
         let mut references = rustc_hash::FxHashSet::default();
         let mut fields = FxHashMap::default();
         for td in self.type_registry.values() {
-            if !td.type_params().is_empty() || super::statics::is_module_pseudo_type(&td.name) { continue; }
+            if super::statics::is_module_pseudo_type(&td.name) { continue; }
+            // Specialized descriptors retain the definition's type parameters
+            // for reflection. Only complete, concrete arguments own storage.
+            if !td.type_params().is_empty() && (td.type_args().len() != td.type_params().len()
+                || !td.type_args_handle().is_concrete())
+            {
+                continue;
+            }
             if let Some(func) = td.cctor_func() {
                 let (_, registry) = initializers.get_or_insert_with(|| (assembly, Box::<CctorRegistry>::default()));
                 registry.register(&td.name, func);

@@ -726,6 +726,34 @@ fn with_private_static() -> Module {
 }
 
 #[test]
+fn private_generic_statics_require_complete_concrete_arguments() {
+    let mut module = mk_module(&[]);
+    for (name, arity) in [
+        ("Demo.Box", 1),
+        ("Demo.Box<T>", 1),
+        ("Demo.Box<Demo.List<T>>", 1),
+        ("Demo.Pair<int>", 2),
+        ("Demo.Box<Demo.List<int>>", 1),
+    ] {
+        let mut td = with_private_static().type_registry.remove("Demo.A").unwrap();
+        let desc = Arc::make_mut(&mut td);
+        desc.name = name.into();
+        let cold = desc.cold_mut();
+        cold.type_params = ["T".to_string(), "U".to_string()][..arity].into();
+        cold.type_args = crate::object::TypeArgs::intern(&crate::object::type_args_from_name(name));
+        cold.cctor_func = Some(format!("{name}.$cctor").into());
+        module.type_registry.insert(name.into(), td);
+    }
+    module.prepare_private_statics(AssemblyId(1));
+    let private = module.private.as_ref().unwrap();
+    let (_, registry) = private.initializers.as_ref().unwrap();
+    assert_eq!(registry.registered_count(), 1);
+    for name in module.type_registry.keys() {
+        assert_eq!(private.read(&format!("{name}.Saved")).is_some(), name == "Demo.Box<Demo.List<int>>");
+    }
+}
+
+#[test]
 fn private_static_cycle_needs_an_external_owner_in_both_major_collectors() {
     use crate::object::Value;
     for incremental in [false, true] {
