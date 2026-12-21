@@ -199,36 +199,31 @@ internal class JsonWriteBuffer {
             this.Put("\"");
             return;
         }
-        char[] cs = s.ToCharArray();
-        int n = cs.Length;
-        int runStart = 0;   // start of the current run of ordinary (unescaped) chars
-        for (int i = firstEscape; i < n; i++) {
-            int cc = (int)cs[i];
-            if (cc >= 32 && cc != 34 && cc != 92) { continue; }
-            if (i > runStart) { this.Put(s.Substring(runStart, i - runStart)); }
-            this.Put(JsonWriteBuffer.Escape(cc));
-            runStart = i + 1;
+        int n = s.Length;
+        int start = 0;
+        int escape = firstEscape;
+        while (escape >= 0) {
+            if (escape > start) { this.Put(s.Substring(start, escape - start)); }
+            this.Put(JsonWriteBuffer.Escape((int)s[escape]));
+            start = escape + 1;
+            if (start == n) { break; }
+            escape = s.IndexOfAnyAscii(JsonWriteBuffer._escapeChars, start);
         }
-        if (n > runStart) { this.Put(s.Substring(runStart, n - runStart)); }
+        if (start < n) { this.Put(s.Substring(start, n - start)); }
         this.Put("\"");
     }
+
+    // C0 控制字符按码点查表。整文档与流式写出共用相同的短转义和大写十六进制。
+    private static readonly string[] _controls = new string[] {
+        "\\u0000", "\\u0001", "\\u0002", "\\u0003", "\\u0004", "\\u0005", "\\u0006", "\\u0007",
+        "\\b", "\\t", "\\n", "\\u000B", "\\f", "\\r", "\\u000E", "\\u000F",
+        "\\u0010", "\\u0011", "\\u0012", "\\u0013", "\\u0014", "\\u0015", "\\u0016", "\\u0017",
+        "\\u0018", "\\u0019", "\\u001A", "\\u001B", "\\u001C", "\\u001D", "\\u001E", "\\u001F"
+    };
 
     internal static string Escape(int v) {
         if (v == 34) { return "\\\""; }
         if (v == 92) { return "\\\\"; }
-        if (v == 10) { return "\\n"; }
-        if (v == 9)  { return "\\t"; }
-        if (v == 13) { return "\\r"; }
-        if (v == 8)  { return "\\b"; }
-        if (v == 12) { return "\\f"; }
-        string hex = "0123456789ABCDEF";
-        char[] arr = new char[6];
-        arr[0] = '\\';
-        arr[1] = 'u';
-        arr[2] = hex.CharAt((v >> 12) & 0xF);
-        arr[3] = hex.CharAt((v >> 8) & 0xF);
-        arr[4] = hex.CharAt((v >> 4) & 0xF);
-        arr[5] = hex.CharAt(v & 0xF);
-        return String.FromChars(arr);
+        return JsonWriteBuffer._controls[v];
     }
 }
