@@ -9,6 +9,7 @@ internal sealed class CacheCleanupSubscription : IDisposable {
 
     internal CacheCleanupSubscription(long id) { this._id = id; }
 
+    /// 撤销本次登记，可重复调用。已被清理操作取走的回调仍会执行。
     public void Dispose() { UnloadCaches.Remove(this._id, this); }
 }
 
