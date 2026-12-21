@@ -497,9 +497,7 @@ impl crate::gc::Heap {
     fn finish_incremental_marking(&self, cycle: &mut Cycle) {
         crate::gc::satb::end_marking(self.epoch);
         // Contexts unloaded during sweep must wait for the next major.
-        cycle.context_reclaim = self.context_reclaimer.lock().as_ref()
-            .filter(|r| r.is_unloading())
-            .map(|r| r.snapshot());
+        cycle.context_reclaim = self.finish_context_marking();
         cycle.stage = SweepStage::Var;
         cycle.cursor = 0;
         self.incremental.phase.store(SWEEPING, Ordering::Relaxed);

@@ -41,6 +41,10 @@ pub(crate) unsafe trait GcToVm: GcRoots {
 pub(crate) trait ContextReclaimSnapshot: Send {
     fn is_empty(&self) -> bool;
     fn observe_live_object(&mut self, object: &ScriptObject);
+    /// Conditional roots become strong only when their owner is reachable.
+    fn has_conditional_roots(&self) -> bool { false }
+    fn activate_roots(&mut self, _object: &ScriptObject, _queue: &mut Vec<Value>) {}
+    fn discard_inactive_roots(&mut self) {}
     /// Descriptor addresses owned by contexts eligible for this sweep.
     fn visit_descriptors(&self, _visit: &mut dyn FnMut(usize)) {}
     /// Called only after sweep finishes, while the world is still suspended.
@@ -49,6 +53,8 @@ pub(crate) trait ContextReclaimSnapshot: Send {
 
 pub(crate) trait ContextReclaim: Send + Sync {
     fn is_unloading(&self) -> bool;
+    /// Minor collections keep all slots. Major collections start with active owners.
+    fn visit_static_roots(&self, _minor: bool, _visit: &mut dyn FnMut(&Value)) {}
     fn snapshot(&self) -> Box<dyn ContextReclaimSnapshot>;
 }
 

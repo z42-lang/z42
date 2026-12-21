@@ -18,6 +18,7 @@ pub struct Module {
 #[derive(Debug, Default)]
 pub(crate) struct PrivateLinkage {
     fields: parking_lot::Mutex<FxHashMap<String, Value>>,
+    references: rustc_hash::FxHashSet<String>,
     pub(crate) checked: parking_lot::Mutex<rustc_hash::FxHashSet<usize>>,
 }
 
@@ -29,26 +30,66 @@ impl PrivateLinkage {
     pub(crate) fn write(&self, name: &str, value: Value) -> bool {
         let mut fields = self.fields.lock();
         let Some(slot) = fields.get_mut(name) else { return false };
-        if std::mem::discriminant(slot) != std::mem::discriminant(&value) { return false; }
+        if self.references.contains(name) {
+            // Frame-local byrefs and unboxed registers cannot outlive this call.
+            if !matches!(value, Value::Null | Value::Object(_) | Value::BoxedStruct(_)
+                | Value::Array(_) | Value::Str(_) | Value::InterfaceRef(_) | Value::Closure(_)) {
+                return false;
+            }
+            crate::gc::satb::record_overwrite(slot);
+        } else if std::mem::discriminant(slot) != std::mem::discriminant(&value) {
+            return false;
+        }
         *slot = value;
         true
     }
+
+    pub(crate) fn has_references(&self) -> bool { !self.references.is_empty() }
+
+    pub(crate) fn has_live_slots(&self) -> bool {
+        let fields = self.fields.lock();
+        self.references.iter().any(|name| !matches!(fields[name], Value::Null))
+    }
+
+    pub(crate) fn visit_references(&self, visit: &mut dyn FnMut(&str, &Value)) {
+        let fields = self.fields.lock();
+        for name in &self.references {
+            let value = &fields[name];
+            if !matches!(value, Value::Null) { visit(name, value); }
+        }
+    }
+
+    /// Marking is over. Never expose white targets between incremental sweep slices.
+    pub(crate) fn clear_references(&self) {
+        let mut fields = self.fields.lock();
+        for name in &self.references {
+            *fields.get_mut(name).unwrap() = Value::Null;
+        }
+    }
 }
 impl Module {
-    // This storage is outside the traced heap. Only non-reference values
-    // are admitted, including on writes. The module owns its lifetime.
     pub(crate) fn prepare_private_statics(&mut self) {
+        let mut references = rustc_hash::FxHashSet::default();
         let mut fields = FxHashMap::default();
         for td in self.type_registry.values() {
             if td.cctor_func().is_some() || !td.type_params().is_empty() { continue; }
             for field in td.static_fields() {
                 let zero = crate::object::default_value_for(&field.type_tag);
-                if matches!(zero, Value::I64(_) | Value::F64(_) | Value::Char(_) | Value::Bool(_)) {
-                    fields.insert(format!("{}.{}", td.name, field.name), zero);
+                let name = format!("{}.{}", td.name, field.name);
+                if matches!(zero, Value::Null) {
+                    let tag: &str = &field.type_tag;
+                    if !matches!(tag, "object" | "Std.Object" | "string" | "Std.String")
+                        && !tag.ends_with("[]")
+                        && !self.type_registry.get(tag).is_some_and(|ty| ty.class_flags & ir::CLASS_FLAG_STRUCT == 0)
+                    {
+                        continue;
+                    }
+                    references.insert(name.clone());
                 }
+                fields.insert(name, zero);
             }
         }
-        self.private = Some(Box::new(PrivateLinkage { fields: fields.into(), ..Default::default() }));
+        self.private = Some(Box::new(PrivateLinkage { fields: fields.into(), references, ..Default::default() }));
     }
 
     /// Local row only. An invalid index must never become an id in the lazy package range.

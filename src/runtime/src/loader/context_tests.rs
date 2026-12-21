@@ -680,3 +680,129 @@ fn private_execution_plans_release_module_only_after_explicit_unload() {
     ctx.heap().collect_full();
     assert!(weak.upgrade().is_none());
 }
+
+fn with_private_static() -> Module {
+    let mut module = mk_module(&["Demo.A"]);
+    let ty = Arc::make_mut(module.type_registry.get_mut("Demo.A").unwrap());
+    ty.cold_mut().static_fields = vec![crate::zpkg::ir::FieldDesc {
+        name: "Saved".into(), type_tag: "object".into(), attributes: Box::new([]), visibility: 0,
+    }].into_boxed_slice();
+    module
+}
+
+#[test]
+fn private_static_cycle_needs_an_external_owner_in_both_major_collectors() {
+    use crate::object::Value;
+    for incremental in [false, true] {
+        let heap = crate::gc::Heap::default();
+        let loader = crate::loader::LoaderState::new(Arc::new(crate::pal::fs::MemoryFs::new()));
+        heap.set_context_reclaimer(loader.context_reclaimer(Arc::new(|_, _| {})));
+        let make = || {
+            let mut registry = loader.context_registry.lock();
+            let id = registry.create_collectible("same");
+            let aid = registry.load_into(id, "dep", with_private_static()).unwrap();
+            let module = registry.assembly_module(aid).unwrap();
+            let obj = heap.alloc_object(module.type_registry["Demo.A"].clone(), vec![], NativeData::None);
+            (id, module, obj)
+        };
+        let (a, first, x) = make();
+        let (b, second, y) = make();
+        let wx = heap.make_weak(&x).unwrap();
+        let wy = heap.make_weak(&y).unwrap();
+        let fields = first.private.as_ref().unwrap();
+        assert!(matches!(fields.read("Demo.A.Saved"), Some(Value::Null)));
+        assert!(!fields.write("Demo.A.Saved", Value::I64(1)));
+        assert!(fields.write("Demo.A.Saved", heap.alloc_array(vec![y])));
+        assert!(second.private.as_ref().unwrap().write("Demo.A.Saved", x));
+        let collect = || {
+            if incremental {
+                for _ in 0..1024 {
+                    if heap.run_major_slice_for_test(1) { return; }
+                }
+                panic!("major collection did not finish");
+            }
+            heap.collect_full();
+        };
+        loader.context_registry.lock().unload(b);
+        collect();
+        assert!(heap.upgrade_weak(&wx).is_some() && heap.upgrade_weak(&wy).is_some());
+        let pin = heap.pin_root(x);
+        loader.context_registry.lock().unload(a);
+        collect();
+        assert!(heap.upgrade_weak(&wy).is_some());
+        assert!(matches!(fields.read("Demo.A.Saved"), Some(Value::Array(_))));
+        heap.unpin_root(pin);
+        collect();
+        assert!(heap.upgrade_weak(&wx).is_none() && heap.upgrade_weak(&wy).is_none());
+        assert!(matches!(fields.read("Demo.A.Saved"), Some(Value::Null)));
+        let registry = loader.context_registry.lock();
+        for id in [a, b] { assert_eq!(registry.context_state(id), Some(ContextState::Reclaimed)); }
+        assert_eq!(registry.static_owners.load(Ordering::Acquire), 0);
+    }
+}
+
+#[test]
+fn private_static_minor_keeps_young_references_until_overwritten() {
+    use crate::object::Value;
+    let heap = crate::gc::Heap::default();
+    heap.set_mode(crate::gc::GcMode::GenerationalMarkSweep);
+    let loader = crate::loader::LoaderState::new(Arc::new(crate::pal::fs::MemoryFs::new()));
+    heap.set_context_reclaimer(loader.context_reclaimer(Arc::new(|_, _| {})));
+    let (id, module) = {
+        let mut registry = loader.context_registry.lock();
+        let id = registry.create_collectible("young");
+        let aid = registry.load_into(id, "dep", with_private_static()).unwrap();
+        (id, registry.assembly_module(aid).unwrap())
+    };
+    let fields = module.private.as_ref().unwrap();
+    let host = heap.alloc_object(dummy_type_desc("Host"), vec![], NativeData::None);
+    let weak = heap.make_weak(&host).unwrap();
+    assert!(fields.write("Demo.A.Saved", host));
+    heap.collect_cycles();
+    assert!(heap.upgrade_weak(&weak).is_some());
+    assert!(fields.write("Demo.A.Saved", Value::Null));
+    heap.collect_full();
+    assert!(heap.upgrade_weak(&weak).is_none());
+    assert_eq!(loader.context_registry.lock().context_state(id), Some(ContextState::Active));
+    loader.context_registry.lock().unload(id);
+    heap.collect_full();
+    assert_eq!(loader.context_registry.lock().context_state(id), Some(ContextState::Reclaimed));
+}
+
+#[test]
+fn private_static_changes_between_incremental_slices_are_observed_before_sweep() {
+    let heap = crate::gc::Heap::default();
+    let loader = crate::loader::LoaderState::new(Arc::new(crate::pal::fs::MemoryFs::new()));
+    heap.set_context_reclaimer(loader.context_reclaimer(Arc::new(|_, _| {})));
+    let (id, module) = {
+        let mut registry = loader.context_registry.lock();
+        let id = registry.create_collectible("late");
+        let aid = registry.load_into(id, "dep", with_private_static()).unwrap();
+        (id, registry.assembly_module(aid).unwrap())
+    };
+    let ty = dummy_type_desc("Host");
+    let child = heap.alloc_object(ty.clone(), vec![], NativeData::None);
+    let weak = heap.make_weak(&child).unwrap();
+    let array = heap.alloc_array(vec![child]);
+    let pin = heap.pin_root(heap.alloc_object(ty.clone(), vec![], NativeData::None));
+    for _ in 0..4096 { heap.alloc_object(ty.clone(), vec![], NativeData::None); }
+    assert!(!heap.run_major_slice_for_test(1));
+    assert!(heap.major_cycle_marking_for_test());
+    let fields = module.private.as_ref().unwrap();
+    assert!(fields.write("Demo.A.Saved", array));
+    assert!(heap.finish_major_cycle_for_test());
+    assert!(heap.upgrade_weak(&weak).is_some());
+
+    loader.context_registry.lock().unload(id);
+    for _ in 0..4096 { heap.alloc_object(ty.clone(), vec![], NativeData::None); }
+    for _ in 0..1024 {
+        if heap.major_cycle_sweeping_for_test() { break; }
+        assert!(!heap.run_major_slice_for_test(1));
+    }
+    assert!(heap.major_cycle_sweeping_for_test());
+    assert!(matches!(fields.read("Demo.A.Saved"), Some(crate::object::Value::Null)));
+    assert!(heap.finish_major_cycle_for_test());
+    assert!(heap.upgrade_weak(&weak).is_none());
+    assert_eq!(loader.context_registry.lock().context_state(id), Some(ContextState::Reclaimed));
+    heap.unpin_root(pin);
+}

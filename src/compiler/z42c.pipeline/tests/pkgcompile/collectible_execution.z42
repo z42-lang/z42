@@ -19,6 +19,9 @@ class HostRoot {
 string _sharedPackage(string dir, string version) {
     string source = "namespace PrivateDemo; public class Entry {"
         + " public object Saved; public int Count;"
+        + " private static object last;"
+        + " public object Exchange(object value) { object old = last; last = value; return old; }"
+        + " public object Read() { return last; }"
         + " public Entry() { this.Count = 41; }"
         + " public object Store(object value) { this.Saved = value; return this.Saved; }"
         + " public object Current { get { return this.Saved; } set { this.Saved = value; } }"
@@ -173,5 +176,70 @@ void test_unload_cache_cleanup_is_once_and_per_context() {
     } finally {
         a.Unload();
         b.Unload();
+    }
+}
+
+class StaticPair {
+    public AssemblyLoadContext Owner;
+    public long First;
+    public long Second;
+}
+
+StaticPair _makeStaticPair(string path) {
+    var pair = new StaticPair();
+    var a = AssemblyLoadContext.CreateCollectible("same");
+    var b = AssemblyLoadContext.CreateCollectible("same");
+    bool ready = false;
+    try {
+        Type t = a.Load(path).GetTypes()[0];
+        Type u = b.Load(path).GetTypes()[0];
+        object x = Activator.CreateInstance(t);
+        object y = Activator.CreateInstance(u);
+        Assert.Null(_privateMethod(t, "Exchange").Invoke(x, new object[] { y }));
+        Assert.Null(_privateMethod(u, "Exchange").Invoke(y, new object[] { x }));
+        pair.Owner = a;
+        pair.First = a.Id;
+        pair.Second = b.Id;
+        ready = true;
+        return pair;
+    } finally {
+        b.Unload();
+        if (!ready) { a.Unload(); }
+    }
+}
+
+void _keepRetainedPair(StaticPair pair) {
+    Type t = pair.Owner.GetAssemblies()[0].GetTypes()[0];
+    object x = Activator.CreateInstance(t);
+    object y = _privateMethod(t, "Read").Invoke(x, new object[0]);
+    Assert.True(y.GetType() != t);
+    object original = _privateMethod(y.GetType(), "Read").Invoke(y, new object[0]);
+    Assert.True(original.GetType() == t);
+    HostRoot.Saved = original;
+    pair.Owner.Unload();
+    pair.Owner = null;
+}
+
+[Test]
+void test_private_static_references() {
+    string dir = File.CreateTempDir("shared-statics");
+    try {
+        StaticPair pair = _makeStaticPair(_sharedPackage(dir, "same"));
+        GC.ForceCollect();
+        Assert.Equal("Active", AssemblyLoadContext.GetUnloadDiagnostics(pair.First));
+        string[] active = AssemblyLoadContext.GetUnloadPath(pair.Second);
+        Assert.True(active[0].Contains("StaticField PrivateDemo.Entry.last"));
+        _keepRetainedPair(pair);
+        GC.ForceCollect();
+        string[] paths = AssemblyLoadContext.GetUnloadPaths(pair.Second);
+        Assert.True(paths[0].Contains("HostRoot.Saved"));
+        Assert.True(paths[0].Contains("StaticField PrivateDemo.Entry.last"));
+        HostRoot.Saved = null;
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.First));
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.Second));
+    } finally {
+        HostRoot.Saved = null;
+        Directory.Delete(dir, true);
     }
 }
