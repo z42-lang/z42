@@ -53,6 +53,17 @@ impl RuntimeLoader<'_> {
         registry.context_assemblies(id).first().copied()
     }
 
+    /// Diagnostic root walk. The caller holds the VM pause and copies only
+    /// labels and values to a pause-local traversal.
+    pub(crate) fn visit_private_statics(
+        &self, mut visit: impl FnMut(ContextId, AssemblyId, bool, &str, &crate::object::Value),
+    ) {
+        let registry = self.state.context_registry.lock();
+        registry.visit_static_modules(|id, aid, active, module| {
+            module.private.as_ref().unwrap().visit_references(&mut |name, v| visit(id, aid, active, name, v));
+        });
+    }
+
     pub(crate) fn unloading_snapshot(&self, id: ContextId) -> Option<ContextLiveness> {
         let registry = self.state.context_registry.lock();
         (registry.context_state(id) == Some(ContextState::Unloading)).then(|| registry.liveness_snapshot())

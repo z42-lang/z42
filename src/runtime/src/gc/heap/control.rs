@@ -75,13 +75,7 @@ impl crate::gc::Heap {
         // are unmarked but below the pressure threshold.
         self.revive_soft_refs();
         // Freeze unload eligibility now. Only survivors will be inspected after sweep.
-        let ctx_snapshot = {
-            let g = self.context_reclaimer.lock();
-            match g.as_ref() {
-                Some(r) if r.is_unloading() => Some(r.snapshot()),
-                _ => None,
-            }
-        };
+        let ctx_snapshot = self.finish_context_marking();
         let freed = {
             let _t = self.phase_timer("sweep");
             self.sweep_phase()

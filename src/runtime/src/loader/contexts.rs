@@ -113,6 +113,9 @@ pub(crate) struct ContextRegistry {
     /// hook on this being > 0 (zero-cost when no unload is in flight). `Arc` so
     /// the GC can read it cheaply without locking the registry.
     unloading_count: Arc<AtomicUsize>,
+    /// Only modules declaring traced static slots participate in root scans.
+    static_modules: HashMap<ContextId, Vec<AssemblyId>>,
+    pub(super) static_owners: Arc<AtomicUsize>,
 }
 
 /// Snapshot of the context↔object association, taken once per GC collect (only
@@ -200,6 +203,8 @@ impl ContextRegistry {
                 module: None,
             })]),
             pending: ContextLiveness::default(),
+            static_modules: HashMap::new(),
+            static_owners: Arc::new(AtomicUsize::new(0)),
             unloading_count: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -236,13 +241,30 @@ impl ContextRegistry {
         if owner.is_collectible { module.prepare_private_statics(); }
         let aid = AssemblyId(self.next_assembly);
         self.next_assembly = self.next_assembly.checked_add(1).expect("assembly ID exhaustion");
+        let module = Arc::new(module);
+        if module.private.as_ref().is_some_and(|p| p.has_references()) {
+            self.static_modules.entry(ctx).or_default().push(aid);
+            self.static_owners.store(self.static_modules.len(), Ordering::Release);
+        }
         self.assemblies.insert(aid.0, AssemblyEntry {
             name: name.to_string(),
             context: ctx,
-            module: Some(Arc::new(module)),
+            module: Some(module),
         });
         owner.assemblies.push(aid);
         Ok(aid)
+    }
+
+    pub(super) fn visit_static_modules(
+        &self, mut visit: impl FnMut(ContextId, AssemblyId, bool, &Arc<Module>),
+    ) {
+        for (&id, assemblies) in &self.static_modules {
+            let active = self.contexts[&id.0].state == ContextState::Active;
+            for &aid in assemblies {
+                let module = self.assemblies[&aid.0].module.as_ref().expect("private module");
+                visit(id, aid, active, module);
+            }
+        }
     }
 
     /// The lifecycle state of `ctx`, or `None` if unknown.
@@ -324,11 +346,15 @@ impl ContextRegistry {
         let mut assemblies = HashSet::new();
         let mut types = HashSet::new();
         for cid in &to_reclaim {
+            self.static_modules.remove(cid);
             let context = self.contexts.remove(&cid.0).expect("verified unloading context");
             for &aid in &context.assemblies {
                 self.pending.asm_to_ctx.remove(&aid.0);
                 if let Some(entry) = self.assemblies.remove(&aid.0) {
                     if let Some(module) = entry.module {
+                        // A reflective query can hold an Arc past registry removal.
+                        // Do not leave any GC pointers in that detached module.
+                        if let Some(private) = &module.private { private.clear_references(); }
                         assemblies.insert(aid);
                         for td in module.type_registry.values() {
                             self.pending.td_to_ctx.remove(&(Arc::as_ptr(td) as usize));
@@ -341,6 +367,14 @@ impl ContextRegistry {
             }
             self.pending.unloading.remove(cid);
             self.unloading_count.fetch_sub(1, Ordering::Relaxed);
+        }
+        if !to_reclaim.is_empty() {
+            self.static_owners.store(self.static_modules.len(), Ordering::Release);
+            if let Some(target) = crate::metadata::reflection::unload_index_target(
+                self.static_modules.len(), self.static_modules.capacity(),
+            ) {
+                self.static_modules.shrink_to(target);
+            }
         }
         if self.pending.is_empty() {
             self.pending = ContextLiveness::default();

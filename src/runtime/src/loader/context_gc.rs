@@ -1,8 +1,9 @@
-//! Loader-owned context reclamation after GC sweep.
+//! Loader-owned static roots during marking and context reclamation after sweep.
 use super::contexts::{AssemblyId, ContextId, ContextLiveness, ContextRegistry, Retention, RetentionKind};
 use super::LoaderState;
 use crate::gc::to_vm::{ContextReclaim, ContextReclaimHook, ContextReclaimSnapshot};
-use crate::object::{NativeData, ScriptObject};
+use crate::object::{NativeData, ScriptObject, Value};
+use crate::metadata::Module;
 use crate::object::tokens::TypeId;
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
@@ -14,9 +15,11 @@ type ReclaimObserver = Arc<dyn Fn(&HashSet<AssemblyId>, &HashSet<TypeId>) + Send
 impl LoaderState {
     /// Give the heap a reclamation service without extending the loader's lifetime.
     pub(crate) fn context_reclaimer(&self, on_reclaim: ReclaimObserver) -> ContextReclaimHook {
+        let registry = self.context_registry.lock();
         Box::new(ContextReclaimer {
             registry: Arc::downgrade(&self.context_registry),
-            unloading: self.context_registry.lock().unloading_flag(),
+            unloading: registry.unloading_flag(),
+            static_owners: registry.static_owners.clone(),
             on_reclaim,
         })
     }
@@ -25,6 +28,7 @@ impl LoaderState {
 struct ContextReclaimer {
     registry: Weak<Mutex<ContextRegistry>>,
     unloading: Arc<AtomicUsize>,
+    static_owners: Arc<AtomicUsize>,
     on_reclaim: ReclaimObserver,
 }
 
@@ -32,15 +36,32 @@ impl ContextReclaim for ContextReclaimer {
     fn is_unloading(&self) -> bool {
         self.unloading.load(Ordering::Relaxed) > 0
     }
-    fn snapshot(&self) -> Box<dyn ContextReclaimSnapshot> {
-        let associations = self
-            .registry
-            .upgrade()
-            .map(|registry| registry.lock().liveness_snapshot())
-            .unwrap_or_default();
+    fn visit_static_roots(&self, minor: bool, visit: &mut dyn FnMut(&Value)) {
+        if self.static_owners.load(Ordering::Acquire) == 0 { return; }
+        let Some(registry) = self.registry.upgrade() else { return };
+        let registry = registry.lock();
+        registry.visit_static_modules(|_, _, active, module| {
+            if minor || active {
+                module.private.as_ref().unwrap().visit_references(&mut |_, value| visit(value));
+            }
+        });
+    }
+
+    fn snapshot(&self, marked: &dyn Fn(&Value) -> bool) -> Box<dyn ContextReclaimSnapshot> {
+        let mut conditional = HashMap::new();
+        let associations = self.registry.upgrade().map(|registry| {
+            let registry = registry.lock();
+            registry.visit_static_modules(|id, _, active, module| {
+                if !active && module.private.as_ref().unwrap().needs_tracing(marked) {
+                    conditional.entry(id).or_insert_with(Vec::new).push(module.clone());
+                }
+            });
+            registry.liveness_snapshot()
+        }).unwrap_or_default();
         Box::new(ContextSnapshot {
             registry: self.registry.clone(),
             associations,
+            conditional,
             live: HashMap::new(),
             on_reclaim: self.on_reclaim.clone(),
         })
@@ -49,6 +70,7 @@ impl ContextReclaim for ContextReclaimer {
 struct ContextSnapshot {
     registry: Weak<Mutex<ContextRegistry>>,
     associations: ContextLiveness,
+    conditional: HashMap<ContextId, Vec<Arc<Module>>>,
     live: HashMap<ContextId, Retention>,
     on_reclaim: ReclaimObserver,
 }
@@ -56,6 +78,24 @@ impl ContextReclaimSnapshot for ContextSnapshot {
     fn is_empty(&self) -> bool {
         self.associations.is_empty()
     }
+    fn has_conditional_roots(&self) -> bool { !self.conditional.is_empty() }
+
+    fn activate_roots(&mut self, object: &ScriptObject, queue: &mut Vec<Value>) {
+        self.associations.visit_retainers(object, |owner, _| {
+            if let Some(modules) = self.conditional.remove(&owner) {
+                for module in modules {
+                    module.private.as_ref().unwrap().visit_references(&mut |_, v| queue.push(*v));
+                }
+            }
+        });
+    }
+
+    fn discard_inactive_roots(&mut self) {
+        for module in self.conditional.drain().flat_map(|(_, modules)| modules) {
+            module.private.as_ref().unwrap().clear_references();
+        }
+    }
+
     fn visit_descriptors(&self, visit: &mut dyn FnMut(usize)) {
         for &ptr in self.associations.td_to_ctx.keys() {
             visit(ptr);
