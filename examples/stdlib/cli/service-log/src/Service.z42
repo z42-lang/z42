@@ -2,7 +2,6 @@ namespace ServiceExample;
 using Std.Diagnostics;
 using Std.IO;
 using Std.Threading;
-using Std.Time;
 using Std.Toml;
 
 /// 服务示例的日志配置。
@@ -45,22 +44,19 @@ public sealed class Request {
 
 /// 向默认日志或调用方提供的写入器记录请求完成事件。
 public sealed class Service {
-    private Mutex<TextWriter> _output;
+    private LogSink _output;
     /// 借用写入器，传入 null 时沿用默认日志。调用方负责刷新和关闭。
     public Service(TextWriter? writer) {
-        if (writer != null) { this._output = new Mutex<TextWriter>(writer); }
+        if (writer != null) { this._output = LogSink.Text(writer); }
     }
 
     /// 通过级别过滤后仅记录请求编号。同一实例串行写入，写入异常传给调用方。
     public void Completed(Request request) {
         if (!Log.IsEnabled(LogLevel.Info)) { return; }
         // Allowlist numeric metadata only. Never serialize the request or its headers.
-        var fields = new LogFields().Add("request", request.Id.ToString());
-        if (this._output == null) { Log.Info("completed", fields); return; }
-        string line = Log.FormatHeader(LogLevel.Info, DateTime.UtcNow()) + " completed" + fields.Format() + "\n";
-        this._output.Lock((TextWriter writer) => {
-            writer.Write(line);
-            return writer;
-        });
+        using ScopeGuard requestId = Log.WithRequestId(request.Id.ToString());
+        if (this._output == null) { Log.Info("completed"); return; }
+        using ScopeGuard output = Log.WithSink(this._output);
+        Log.Info("completed");
     }
 }

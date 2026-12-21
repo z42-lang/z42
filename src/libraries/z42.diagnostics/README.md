@@ -1,11 +1,10 @@
 # z42.diagnostics
 
 ## 职责
-`Std.Diagnostics` 命名空间——运行时可观测性 stdlib。三个面：**日志门面**（`Log`，level filter，
-输出 stderr）、**堆保留诊断**（`Heap`，「某对象为什么活着 / 被谁钉住」反向图查询）、**运行时计数**
+`Std.Diagnostics` 提供**日志门面**（`Log`，等级过滤、任务局部字段、文本或逐行 JSON 输出）、**堆保留诊断**（`Heap`，「某对象为什么活着 / 被谁钉住」反向图查询）、**运行时计数**
 （`RuntimeStats.Counters()`，把 VM 的 counter + 堆派生快照暴露给 z42 脚本）。
 
-**不包含**：日志 sink 路由（文件 / syslog / OTel）、JSON 日志格式化、async / batch buffering；
+**不包含**：后台批量写入、日志轮转、远程导出；
 完整引用链（堆诊断 L3）；并发探针 / 采样 profiler。
 
 ## 功能索引
@@ -13,8 +12,9 @@
 
 | 功能 | 入口 / 文件 |
 |------|-----------|
-| 全局日志（TRACE…ERROR + level filter + logfmt 字段） | `Log.z42` 的 `Log.Info(...)` / `Log.*(msg, LogFields)` |
-| 结构化日志字段（固定单行键，值中的引号、反斜线和 CR、LF 自动转义） | `LogFields.z42` 的 `.Add(k, v)` |
+| 日志（全局等级过滤，默认写 stderr） | `Log.z42` 的 `Log.Info(...)` / `Log.*(msg, LogFields)` |
+| 请求编号与作用域字段 | `Log.WithRequestId`、`Log.RequestId`、`Log.WithFields`、`LogFields.Add` |
+| 注入文本或 JSON 输出 | `Log.WithSink`、`LogSink.Text`、`LogSink.Json` |
 | 堆直接引用者查询（L1） | `Heap.z42` 的 `Heap.DirectReferrers(obj) → Retainer[]` |
 | 堆保留根查询（L2，类别级 GC 根） | `Heap.z42` 的 `Heap.RetainingRoots(obj) → RootRef[]` |
 | 运行时计数快照暴露给脚本 | `RuntimeStats.z42` 的 `RuntimeStats.Counters() → RuntimeCounters` |
@@ -25,7 +25,7 @@
 using Std.Diagnostics;
 
 // 日志
-Log.SetMinLevel(LogLevel.DEBUG);              // 默认 INFO
+Log.SetMinLevel(LogLevel.Debug);              // 默认 INFO
 Log.Info("server ready on port " + port.ToString());
 
 // 堆保留诊断（诊断非热路径，每次查询先触发一次 full GC）
@@ -39,6 +39,8 @@ Console.WriteLine("allocations so far: " + c.Allocations.ToString());
 
 ## 服务示例
 
+使用 `using var` 绑定日志上下文时，需导入 `Std.Diagnostics` 和 `Std.Threading`。请求编号由应用生成或验证，子任务继承创建时的字段和输出设置。
+
 [service-log](../../../examples/stdlib/cli/service-log/src/Service.z42) 在应用层组合配置与输出。默认最低等级为 `info`。程序依次读取 [TOML 文件](../../../examples/stdlib/cli/service-log/service.toml) 的 `level`、非空环境变量 `SERVICE_LOG_LEVEL` 和命令行第二个参数，后一项覆盖前一项。取值为小写 `trace`、`debug`、`info`、`warn` 或 `error`。各层都要合法，配置错误以状态码 2 退出。
 
 在仓库根目录运行。配置文件将最低等级设为 `warn`，显式指定 `info` 可看到一条请求日志。
@@ -50,7 +52,7 @@ z42 test "$sample" --release
 z42 bench "$sample" --release
 ```
 
-默认输出沿用 `Log.Info` 的 stderr。自定义输出见[注入 TextWriter 的测试](../../../examples/stdlib/cli/service-log/tests/service_tests.z42)。多个线程应共享同一 `Service` 实例。调用方负责关闭写入器，写入失败和同线程重入异常直接传给调用方。
+示例通过 `Log.WithRequestId` 绑定 `request_id`，默认写 stderr。自定义输出见[注入 TextWriter 的测试](../../../examples/stdlib/cli/service-log/tests/service_tests.z42)。多个线程应共享同一 `LogSink` 实例，示例将它保存在 `Service` 内。调用方负责关闭写入器，写入失败和同线程重入异常直接传给调用方。
 
 ## 如何测试验证
 
@@ -72,11 +74,12 @@ src/runtime/Cargo.toml --release --lib diagnostics`。
 |------|------|
 | `src/LogLevel.z42` | `LogLevel` static — TRACE/DEBUG/INFO/WARN/ERROR 常量 + `Name(int)` |
 | `src/Log.z42` | `Log` static — `Trace/Debug/Info/Warn/Error/SetMinLevel/GetMinLevel/IsEnabled` + 每 level 一个 `(msg, LogFields)` 重载 |
-| `src/LogFields.z42` | `LogFields` builder — chainable `.Add(key, value)` → logfmt 后缀（自动 escape）|
+| `src/LogFields.z42` | `LogFields` 构建器、字段快照和文本转义 |
+| `src/LogSink.z42` | 共用一个 `TextWriter`，串行写入文本或逐行 JSON |
 | `src/Heap.z42` | `Heap` static — `DirectReferrers`（L1）/ `RetainingRoots`（L2）堆反向图查询 |
 | `src/Retainer.z42` / `src/RootRef.z42` / `src/RootKind.z42` | 堆诊断结果对象（VM-written）|
 | `src/RuntimeStats.z42` | `RuntimeStats` static — `Counters()` 运行时计数快照入口（`[Native("__diag_counters")]`）|
 | `src/RuntimeCounters.z42` | `Counters()` 返回类型 — 11 只读 auto-property（7 counter + allocations + 3 分代 GC）|
 
 ## 依赖关系
-`z42.core`（基础类型 + `Std.Time` 的 ISO8601 时间戳）+ `z42.io`（`Ansi` 颜色）；输出走 core 的 `ConsoleError`。
+`z42.core` 提供时间、任务上下文和同步原语，`z42.io` 提供 `TextWriter` 和终端颜色，`z42.json` 负责 JSON 序列化。

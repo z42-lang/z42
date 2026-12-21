@@ -20,11 +20,11 @@ default_members = [
     "z42.threading",
     "z42.io",
     "z42.toml",
-    "z42.diagnostics", # core / io
     "z42.uri",
     "z42.regex",
     "z42.cli",
     "z42.json",
+    "z42.diagnostics",
     "z42.random",
     "z42.numerics",
     "z42.crypto",
@@ -54,7 +54,7 @@ cache_dir  = "${output_dir}/cache"
 "z42.compression" = ["z42.core", "z42.io"]
 "z42.core" = []
 "z42.crypto" = ["z42.core", "z42.encoding", "z42.numerics"]
-"z42.diagnostics" = ["z42.core", "z42.io"]
+"z42.diagnostics" = ["z42.core", "z42.io", "z42.json"]
 "z42.encoding" = ["z42.core"]
 "z42.harness" = ["z42.core", "z42.json"]
 "z42.io" = ["z42.core", "z42.collections", "z42.text", "z42.encoding"]

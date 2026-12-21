@@ -1,35 +1,75 @@
 //! 日志与运行时自省。
 //!
-//! 三组互不相干的能力：
+//! `Log` 默认以文本写入 stderr，全局最低等级为 Info。通过 `Log.WithSink` 可以在任务内绑定
+//! 文本或逐行 JSON 输出。为共用的写入器创建一个 `LogSink`，所有使用它的任务结束后再刷新和关闭写入器。
 //!
-//! 1. **日志**（`Log` / `LogLevel` / `LogFields`）—— 全局静态门面，按最低级别过滤，
-//!    写 **stderr**，logfmt 风格的结构化字段可选。
-//! 2. **运行时计数**（`RuntimeStats` / `RuntimeCounters`）—— 在脚本里读 VM 的 alloc / GC /
-//!    异常 / JIT 累计计数快照。
-//! 3. **堆保留诊断**（`Heap` / `Retainer` / `RootRef` / `RootKind`）—— 回答「这个对象为什么
-//!    还活着、被谁钉住」。
+//! ## 记录请求与子任务
 //!
-//! 没有 tracing / span、没有 metrics 导出、没有计时器（计时用 `Std.Time.Stopwatch`，见
-//! [Stopwatch](core.Stopwatch.md)）。
+//! 在请求处理函数中绑定由应用生成或校验的编号，只显式添加允许记录的字段。
+//! 使用 `using` 绑定作用域需导入 `Std.Threading`。下例另外导入 `Std.Diagnostics` 和 `Std.IO`。
+//! 两条日志具有相同的 request_id。
 //!
-//! ## 不支持
+//! ```z42
+//! var buffer = new StringWriter();
+//! using var output = Log.WithSink(LogSink.Json(buffer));
+//! using var request = Log.WithRequestId("r-42");
+//! using var fields = Log.WithFields(new LogFields().Add("route", "/reports"));
+//! using var tasks = Task.Scope();
+//! var worker = tasks.Spawn(() => { Log.Info("working"); });
+//! worker.Wait();
+//! Log.Info("completed", new LogFields().Add("status", "200"));
+//! Console.Write(buffer.ToString());
+//! ```
 //!
-//! - **named logger**：只有一个全局 `Log`，没有 `Log.Get("module.x")`、没有按模块独立的
-//!   最低级别。要分模块就自己在 message 或 `LogFields` 里带前缀。
-//! - **可插拔 sink**：目的地硬编码 stderr，不能加文件 / 网络 / OTel collector。
-//! - **JSON 日志**：输出是人类可读文本 + logfmt 字段，没有整行 JSON 模式。
-//! - **自定义格式 / 时间戳格式**：`[LEVEL ISO8601] msg` 固定，只能通过 `FormatHeader`
-//!   自己拼一行再写 stderr。
-//! - **异步 / 批量缓冲**：每条直接写 stderr。
-//! - **tracing / span / metrics**：没有。计时用 `Std.Time.Stopwatch`。
-//! - **完整引用链**：`RetainingRoots` 只给根的**类别**，不给「哪个 static 字段 / 哪个局部」
-//!   的名字，也不给 target → root 的整条路径。
+//! 字段与输出按任务存放。子任务继承创建时的设置，独立线程需自行绑定。
+//! 使用 `using` 嵌套，退出时恢复外层设置。单条日志的同名字段优先，其次是内层，再次是外层。
+//! JSON 的自定义字段都放在 fields 中，即使键为 level 或 message 也不会覆盖日志元数据。
+//! 每次写入同步完成，未提供后台队列、自动轮转或分布式追踪。
+//!
+//! `RuntimeStats` 提供运行时计数快照。`Heap` 查询直接引用者和保留根类别，不提供完整引用链。
+//! 计时见 [Stopwatch](core.Stopwatch.md)。
 namespace Std.Diagnostics;
+
+using Std.Collections;
 using Std.IO;
+using Std.Threading;
 using Std.Time;
 
-/// 全局单例日志门面，无 named logger、无 sink 配置。
+/// 统一日志入口。全局按等级过滤，字段和输出目标随当前任务传播。
 public static class Log {
+    private static TaskLocal<Dictionary<string, string>> _fields = new TaskLocal<Dictionary<string, string>>();
+    private static TaskLocal<LogSink> _sink = new TaskLocal<LogSink>();
+
+    /// 在当前任务内绑定日志输出，离开 using 作用域时恢复。不会改变全局日志等级。
+    public static ScopeGuard WithSink(LogSink sink) {
+        if (sink == null) throw new ArgumentNullException("sink");
+        return Log._sink.With(sink);
+    }
+
+    /// 给当前任务绑定字段快照。后续修改原 LogFields 不会影响快照。
+    ///
+    /// 键区分大小写。重复键后者优先，输出顺序按首次出现。子任务继承创建时的快照。
+    public static ScopeGuard WithFields(LogFields fields) {
+        if (fields == null) throw new ArgumentNullException("fields");
+        return Log._fields.With(LogFields.Merge(Log._fields.Value, fields));
+    }
+
+    /// 将应用提供的非空请求编号绑定到 request_id 字段，随当前任务传播。
+    public static ScopeGuard WithRequestId(string requestId) {
+        if (requestId == null) throw new ArgumentNullException("requestId");
+        if (requestId.Length == 0) throw new ArgumentException("empty requestId");
+        return Log.WithFields(new LogFields().Add("request_id", requestId));
+    }
+
+    /// 当前作用域的 request_id 字段，未绑定时为 null。单条日志的覆盖不影响此值。
+    public static string? RequestId {
+        get {
+            var fields = Log._fields.Value;
+            if (fields == null) return null;
+            return fields["request_id"];
+        }
+    }
+
     /// 设置全局最低输出级别，低于该级别的调用被整条丢弃。
     public static void SetMinLevel(int level) {
         RuntimeErrorLog.SetMinLevel(level);
@@ -46,39 +86,38 @@ public static class Log {
     }
 
     /// 输出一条 TRACE 级别日志。
-    public static void Trace(string msg) { Log.Write(LogLevel.Trace, msg); }
+    public static void Trace(string msg) { Log.Write(LogLevel.Trace, msg, null); }
     /// 输出一条 DEBUG 级别日志。
-    public static void Debug(string msg) { Log.Write(LogLevel.Debug, msg); }
+    public static void Debug(string msg) { Log.Write(LogLevel.Debug, msg, null); }
     /// 输出一条 INFO 级别日志。
-    public static void Info(string msg)  { Log.Write(LogLevel.Info,  msg); }
+    public static void Info(string msg)  { Log.Write(LogLevel.Info,  msg, null); }
     /// 输出一条 WARN 级别日志。
-    public static void Warn(string msg)  { Log.Write(LogLevel.Warn,  msg); }
+    public static void Warn(string msg)  { Log.Write(LogLevel.Warn,  msg, null); }
     /// 输出一条 ERROR 级别日志。
-    public static void Error(string msg) { Log.Write(LogLevel.Error, msg); }
+    public static void Error(string msg) { Log.Write(LogLevel.Error, msg, null); }
 
     /// 输出一条 TRACE 级别日志，可附加结构化字段（`fields` 为 null 等同不带字段）。
-    public static void Trace(string msg, LogFields fields) { Log.WriteF(LogLevel.Trace, msg, fields); }
+    public static void Trace(string msg, LogFields fields) { Log.Write(LogLevel.Trace, msg, fields); }
     /// 输出一条 DEBUG 级别日志，可附加结构化字段（`fields` 为 null 等同不带字段）。
-    public static void Debug(string msg, LogFields fields) { Log.WriteF(LogLevel.Debug, msg, fields); }
+    public static void Debug(string msg, LogFields fields) { Log.Write(LogLevel.Debug, msg, fields); }
     /// 输出一条 INFO 级别日志，可附加结构化字段（`fields` 为 null 等同不带字段）。
-    public static void Info(string msg, LogFields fields)  { Log.WriteF(LogLevel.Info,  msg, fields); }
+    public static void Info(string msg, LogFields fields)  { Log.Write(LogLevel.Info,  msg, fields); }
     /// 输出一条 WARN 级别日志，可附加结构化字段（`fields` 为 null 等同不带字段）。
-    public static void Warn(string msg, LogFields fields)  { Log.WriteF(LogLevel.Warn,  msg, fields); }
+    public static void Warn(string msg, LogFields fields)  { Log.Write(LogLevel.Warn,  msg, fields); }
     /// 输出一条 ERROR 级别日志，可附加结构化字段（`fields` 为 null 等同不带字段）。
-    public static void Error(string msg, LogFields fields) { Log.WriteF(LogLevel.Error, msg, fields); }
+    public static void Error(string msg, LogFields fields) { Log.Write(LogLevel.Error, msg, fields); }
 
-    private static void Write(int level, string msg) {
-        if (!Log.IsEnabled(level)) { return; }
+    private static void Write(int level, string msg, LogFields fields) {
+        if (!Log.IsEnabled(level)) return;
         DateTime now = DateTime.UtcNow();
-        ConsoleError.WriteLine(Log.FormatHeader(level, now) + " " + msg);
-    }
-
-    private static void WriteF(int level, string msg, LogFields fields) {
-        if (!Log.IsEnabled(level)) { return; }
-        DateTime now = DateTime.UtcNow();
-        string suffix = "";
-        if (fields != null) suffix = fields.Format();
-        ConsoleError.WriteLine(Log.FormatHeader(level, now) + " " + msg + suffix);
+        string message = msg == null ? "" : msg;
+        var values = LogFields.Merge(Log._fields.Value, fields);
+        var sink = Log._sink.Value;
+        if (sink != null) {
+            sink.Write(level, now, message, values);
+        } else {
+            ConsoleError.WriteLine(Log.FormatHeader(level, now) + " " + LogFields.TextBody(message, values));
+        }
     }
 
     /// 单独生成 `[LEVEL 时间戳]` 头，供调用方 / 测试探查格式而不必绕 stderr。

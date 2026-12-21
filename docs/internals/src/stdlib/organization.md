@@ -54,11 +54,11 @@ stdlib 上的特化。
 | **3** | `z42.cli` | core, text, io |
 | | `z42.compression` | core, io |
 | | `z42.crypto` | core, encoding, numerics |
-| | `z42.diagnostics` | core, io |
 | | `z42.json` | core, text, io |
 | | `z42.harness` | core, io |
 | | `z42.toml` / `z42.yaml` | core, io |
 | **4** | `z42.net` | core, text, io, encoding, random, crypto, compression, uri |
+| | `z42.diagnostics` | core, io, json |
 | **5** | `z42.scripting` | core, io, build, test, z42c.core, z42c.syntax |
 
 几处值得记住的形状：
