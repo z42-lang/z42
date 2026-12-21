@@ -15,26 +15,25 @@ public sealed partial class ExprEmitter {
 
     internal TypedReg _emitBefore(BoundExpr first, BoundExpr next) {
         if (next.PreservesLocals) { return this.Emit(first); }
-        return this._emitOperand(first, true, false);
+        return this._emitOperand(first, true);
     }
 
     // 标量和对象引用只需保存已有槽。结构体的寄存器保存句柄，即使是新寄存器也可能指向旧值区。
-    internal TypedReg _emitOperand(BoundExpr expr, bool preserve, bool copyStructs) {
+    internal TypedReg _emitOperand(BoundExpr expr, bool preserve) {
         int firstTemp = this._ctx.NextReg;
         TypedReg value = this.Emit(expr);
         if (expr is BoundRefArg) { return value; }
-        Z42Type type = expr.Type();
-        if (UnionCaseSymbol.UnionOf(type) != null) { return this._snapshotUnion(value, type); }
-        if ((preserve || copyStructs) && !(expr is BoundNew) && this._isBlobStruct(type)) {
-            return this._copyBlobValue(value, type);
-        }
+        if (!(expr is BoundNew)) { value = this._copyArgument(value, expr.Type()); }
         if (!preserve || value.Id >= firstTemp) { return value; }
         TypedReg copy = this._ctx.Alloc(value.Type);
         this._ctx.Emit(new CopyInstr(copy, value));
         return copy;
     }
 
-    internal TypedReg _copyBlobValue(TypedReg value, Z42Type type) {
+    // 普通实参和 setter 的隐式 value 共用复制规则。标量和对象引用由调用指令按值传入。
+    internal TypedReg _copyArgument(TypedReg value, Z42Type type) {
+        if (UnionCaseSymbol.UnionOf(type) != null) { return this._snapshotUnion(value, type); }
+        if (!this._isBlobStruct(type)) { return value; }
         string layout = this._blobStructName(type);
         int size = this._ctx.Gen.Layouts.StructSize(layout);
         TypedReg slot = this._ctx.Alloc(IrType.Ref);

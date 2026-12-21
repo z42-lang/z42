@@ -259,8 +259,12 @@ GitHub 放弃获取 runner 时，job API 可能报告 `cancelled`，`needs` 矩�
 - 一次 API 请求重跑失败 job 及其下游（含 `ci-ok`），复用成功 job 的产物。最多两次自动重试，总 attempt
   上限为 3；用户手动重试也计入这个上限。请求前再次检查运行状态与分支 head，避免恢复已过期的运行。
 - 仅当宿主测试或打包任务确认未获得 runner 时，main 上的 `publish-nightly` 才允许随之恢复，且其唯一失败步骤必须是 `Verify nightly inputs`。归档汇总或上传失败仍需人工排查。
-- 恢复 workflow 只执行自身可信 revision 的脚本，不检出 PR、不消费 PR artifacts。写权限用于请求重跑和更新 main 的发布状态。
-- 仅重跑失败作业时，已成功的规划作业不会重新写入等待状态。GitHub 接受 main 重试请求后，恢复程序将同一运行的 `Nightly SDK` 失败状态改回 pending，标明重试轮次。已发布的 SDK、其他运行和 PR 的状态保持不变。首轮失败仍保留在 Actions 记录中，最终结果由重跑的 `ci-ok` 写入。
+- 恢复 workflow 只执行自身可信 revision 的脚本，不检出 PR、不消费 PR artifacts。写权限用于请求重跑、报告 PR 重试进度和更新 main 的发布状态。
+- 仅重跑失败作业时，已成功的规划作业不会重新写入等待状态。GitHub 接受 main 重试请求后，恢复程序将同一运行的 `Nightly SDK` 失败状态改回 pending，标明重试轮次。已发布的 SDK 和其他运行的发布状态保持不变。首轮失败仍保留在 Actions 记录中，最终结果由重跑的 `ci-ok` 写入。
+- GitHub 接受 PR 自动重试后，在受测提交上写入独立的 `CI runner retry` 状态，显示 pending、轮次和原运行链接。
+  继续重试时直接更新轮次。PR 重跑结束后，维护流程核对运行 URL 和轮次，再按 CI 结果报告成功、失败或取消等异常。
+  首轮正常通过的 PR 不增加维护作业。手动重跑没有对应状态时不新建状态。
+  GitHub 会保留上一轮的红叉，失败到重试获准之间也可能短暂显示红色。该提示不覆盖原生检查，不应列为必需检查。
 
 auto-merge 等待实际测试与 `ci-ok` 重跑通过后继续；恢复 workflow 自己成功不代表 PR 已通过。
 重试耗尽仍失败时保持阻挡，需排查 runner 容量或改用有保障的 runner。

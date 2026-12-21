@@ -20,7 +20,7 @@
 | 有错不生成 | `CuCompile.GenerateIfClean(gen, cu, model, optSet)` |
 | Bound → IR 模块 | `new IrGen().Generate(cu, model, optSet)`（末尾调 `IrOptPipeline.Run`）|
 | 闭包捕获与写回 | `IRBuilder/ExprEmitter.Captures.z42` 的 `_emitCapturesInto` 和 `_capturePlace` 处理 lambda 与局部函数的快照和可写存储 |
-| 操作数取值 | `IRBuilder/ExprEmitter.Operands.z42` 统一处理实参、二元运算、数组和赋值中会被后续求值覆盖的局部槽 |
+| 操作数取值 | `IRBuilder/ExprEmitter.Operands.z42` 统一处理实参与 setter 的按值复制，以及二元运算、数组和赋值中会被后续求值覆盖的局部槽 |
 | 单态化不收敛诊断 | `SpecializationGuard`（E0503）|
 | 包级 `global using` 告警 | `GlobalUsingLint.Check`（W0607；级别由调用方传入）|
 

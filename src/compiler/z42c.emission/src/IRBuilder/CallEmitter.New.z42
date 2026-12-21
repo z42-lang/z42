@@ -40,7 +40,7 @@ public sealed partial class CallEmitter {
             this._ctx.Emit(new BuiltinInstr(acdst, "__activator_create", acargs, 1));
             return acdst;
         }
-        TypedReg[] args = this._emitArgs(n.Args, n.ArgCount, false);
+        TypedReg[] args = this._emitArgs(n.Args, n.ArgCount);
         this._boxErasedCtorArgs(n, args);
         return this._emitNewValue(n.Type(), n.TypeName, n.CtorName, args, n.ArgCount);
     }

@@ -1,0 +1,99 @@
+struct Point { public int X; }
+class Box { public int X; }
+struct Payload { public Box Shared; public int Count; }
+
+interface IReceiver {
+    int Take(Point p);
+    Point Position { get; set; }
+}
+
+class Receiver : IReceiver {
+    public int Seen;
+    public Point Stored;
+
+    public int Take(Point p) { return ++p.X; }
+    public void Change(ref Point p) { p.X++; }
+    public int TakeBoth(Point a, Point b) { a.X++; return b.X; }
+    public void Update(Payload p) { p.Shared.X++; p.Count++; }
+    public Point Position {
+        get { return this.Stored; }
+        set { value.X++; this.Stored = value; }
+    }
+    public int Bare(Point p) { Position = p; return p.X; }
+    public Point this[int i] {
+        get { return this.Stored; }
+        set { value.X += i; this.Seen = value.X; }
+    }
+
+    public static int Saved;
+    public static Point Global {
+        get { return new Point(); }
+        set { value.X++; Receiver.Saved = value.X; }
+    }
+}
+
+class Parent {
+    public int Seen;
+    public Parent(Point p) { this.Seen = ++p.X; }
+}
+
+class Child : Parent {
+    public int Local;
+    public Child(Point p) : base(p) { this.Local = p.X; }
+}
+
+struct Wrapper {
+    public int Seen;
+    public int Local;
+    public Wrapper(Point p) { this.Seen = ++p.X; }
+    public Wrapper(Point p, int n) : this(p) { this.Local = p.X + n; }
+}
+
+void Main() {
+    var p = new Point();
+    p.X = 6;
+    var target = new Receiver();
+    IReceiver other = target;
+    Assert.Equal(7, target.Take(p));
+    Assert.Equal(6, p.X);
+    Assert.Equal(7, other.Take(p));
+    Assert.Equal(6, p.X);
+    Assert.Equal(6, target.TakeBoth(p, p));
+    Assert.Equal(6, p.X);
+
+    Point result = (target.Position = p);
+    Assert.Equal(7, target.Stored.X);
+    Assert.Equal(6, result.X);
+    Assert.Equal(6, p.X);
+    target.Stored.X = 0;
+    Assert.Equal(6, target.Bare(p));
+    Assert.Equal(7, target.Stored.X);
+    target.Stored.X = 0;
+    other.Position = p;
+    Assert.Equal(7, target.Stored.X);
+    Assert.Equal(6, p.X);
+    Receiver.Global = p;
+    Assert.Equal(7, Receiver.Saved);
+    Assert.Equal(6, p.X);
+    target[2] = p;
+    Assert.Equal(8, target.Seen);
+    Assert.Equal(6, p.X);
+
+    var child = new Child(p);
+    Assert.Equal(7, child.Seen);
+    Assert.Equal(6, child.Local);
+    Assert.Equal(6, p.X);
+    var w = new Wrapper(p, 2);
+    Assert.Equal(7, w.Seen);
+    Assert.Equal(8, w.Local);
+    Assert.Equal(6, p.X);
+
+    var data = new Payload();
+    data.Shared = new Box();
+    target.Update(data);
+    Assert.Equal(1, data.Shared.X);
+    Assert.Equal(0, data.Count);
+
+    target.Change(ref p);
+    Assert.Equal(7, p.X);
+}

@@ -87,9 +87,11 @@ public sealed class BoundCall : BoundExpr {
         return new BoundCall("free", "", name, args, count, sig, null, span);
     }
 
-    // 第一个实参是 this，基类构造器使用直接调用。
-    public static BoundCall BaseCtor(Z42ClassType owner, string ownerKey, string key, BoundExpr[] args, Span span) {
+    // this(...) 与 base(...) 都在原接收者上初始化，不能把它当作按值实参复制。
+    public static BoundCall BaseCtor(BoundExpr receiver, Z42ClassType owner, string ownerKey, string key,
+                                     BoundExpr[] args, Span span) {
         var call = new BoundCall("base_ctor", ownerKey, key, args, args.Length, null, new Z42VoidType(), span);
+        call.Receiver = receiver;
         call.OwnerCt = owner;
         return call;
     }

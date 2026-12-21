@@ -209,7 +209,11 @@ Bound 树 + `SemanticModel` → `IrModule`。逐个类方法与顶层函数交�
 - 二元运算、下标和赋值用 `ExprEmitter._emitBefore` 检查下一步求值。数组访问要保留求下标前的数组引用，赋值还要保留定位写入位置前的右值。短路运算仍由控制流决定是否求右侧。
 - 数组字面量和 `CallEmitter._emitArgs` 从末尾跳过连续的只读表达式。普通调用、函数值调用和立即调用的 lambda 都按绑定后的形参位置发射实参，随后求接收者，因此接收者也可能覆盖最后一个实参读过的槽。
 
-`ExprEmitter._emitOperand` 在求值前记下 `NextReg`。标量和对象引用的结果寄存器若小于这个界限，就可能借用了已有槽。后续求值可能写入时先用 `CopyInstr` 保存，独立临时寄存器可直接使用。`ref` 保留地址，联合类型用 `_snapshotUnion` 处理紧凑值与宽值槽。结构体句柄可能指向已有值区，按值复制时需要独立存储，`new` 已经提供独立槽。回归用例见 `src/tests/basic/argument_snapshots.z42` 和 `operand_snapshots.z42`。
+`ExprEmitter._emitOperand` 在求值前记下 `NextReg`。标量和对象引用的结果寄存器若小于这个界限，就可能借用了已有槽。后续求值可能写入时先用 `CopyInstr` 保存，独立临时寄存器可直接使用。`ref` 保留地址。回归用例见 `src/tests/basic/argument_snapshots.z42` 和 `operand_snapshots.z42`。
+
+结构体实参即使排在最后，方法体也可能修改它。调用和属性 setter 共用 `ExprEmitter._copyArgument`。结构体按布局复制到独立值区，联合类型由 `_snapshotUnion` 处理紧凑值与宽值槽。直接传入 `new` 的结果时已有独立值区。setter 单独接收 `value`，对它的修改不会改变赋值表达式的结果。
+
+构造器初始化子句 `this(...)` 和 `base(...)` 在 `BoundCall.Receiver` 中保存当前实例。`Args` 只含显式或补齐的实参。发射直接调用时才把接收者放到首位，因此委托构造器能初始化原实例，同时按值复制结构体参数。回归用例见 `src/tests/structs/by_value_arguments.z42`。
 
 ### 宽联合的返回与解构
 
@@ -327,7 +331,7 @@ z42 无独立的 finally 执行机制——`StmtEmitter._emitTry`（语句 & 控
 其余 `foreach (T x in coll)` 按目标静态类型走**三-path 决策树**（`StmtBinder._bindForeach`，优先级从上到下、首个命中即用）：
 
 1. **数组**（`coll` 是 `Z42ArrayType`）→ `ArrayLen` 求长 + `ConstI32` 计数器 + `ArrayGet` 取元素（`_emitForeach` 计数器循环）。
-2. **索引鸭子**（类有 `get_Item` **且** `Count` 字段、方法或属性）→ 循环前读取 `Count`，再以 `get_Item(i)` 访问元素（`List` 等；比 C# 更快，省 enumerator 构造 + 每步两次 VCall）。
+2. **整数索引器**：按优先级选择 `Count` 或 `Length`（字段、属性或方法），循环前求值一次。接收者或元素是非标量结构体时，`_bindStructIndexLoop` 保存接收者，再把计数、下标读取和循环体绑定为普通 `for`。这样结构体方法使用直接调用，具体结构体返回值使用隐藏返回槽，擦除类型参数的索引器沿用普通下标的拆箱规则。其余索引器走 `_emitForeach` 的计数循环。
 3. **IEnumerable 协议**（既非数组、也无 `get_Item`+`Count`，但有 `GetEnumerator()`）→ **binder 脱糖**（`_bindForeachEnumerable`）成既有 AST：
    ```
    { var __e = <coll>.GetEnumerator();
