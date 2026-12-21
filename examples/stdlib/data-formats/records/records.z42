@@ -1,0 +1,21 @@
+using Std.IO;
+using Std.Json;
+using Std.Yaml;
+using Std.Encoding;
+
+class Stock {
+    public string Name;
+    public int Qty;
+}
+
+void Main() {
+    var rule = YamlValue.Parse("- label: 补货\n  min: 5").At(0);
+    long min = rule.Get("min").AsInt();
+    string label = rule.Get("label").AsString();
+    string json = "[{\"Name\":\"纸\",\"Qty\":7},{\"Name\":\"笔\",\"Qty\":2}]";
+    var source = new MemoryStream(Encoding.GetUtf8().GetBytes(json));
+    JsonSerializer.DeserializeArray<Stock>(source, row => {
+        if (row.Qty < min) Console.WriteLine(label + " " + row.Name);
+    });
+    source.Close();
+}
