@@ -91,3 +91,10 @@ void cli_resolution_predicates(Bencher b) {
         GC.KeepAlive(result.IsMatch() || result.IsHelp() || result.IsVersion() || result.IsUnknown());
     });
 }
+
+[Benchmark]
+void cli_resolution_help_text(Bencher b) {
+    var result = CommandResolution.Unknown("missing", "usage");
+    Assert.Equal("usage", result.HelpText());
+    b.iter(() => { GC.KeepAlive(result.HelpText()); });
+}
