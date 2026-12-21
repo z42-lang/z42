@@ -12,12 +12,15 @@ struct Node {
     value: Value,
     parent: Option<usize>,
     root: RootKind,
+    origin: usize,
 }
 
 #[derive(Default)]
 struct Search {
     queue: Vec<Node>,
-    seen: HashSet<usize>,
+    seen: HashSet<(usize, usize, RootKind)>,
+    per_root: bool,
+    found: HashSet<(usize, RootKind)>,
     truncated: bool,
 }
 
@@ -27,32 +30,42 @@ impl Search {
             return;
         }
         let Some(block) = value.gc_block() else { return };
-        if !self.seen.insert(block.addr()) {
+        // In multi-path mode a shared child can be reached through more
+        // than one root. Charge each (origin, block) visit to the budget.
+        let origin = if self.per_root {
+            parent.map_or_else(|| block.addr(), |i| self.queue[i].origin)
+        } else { 0 };
+        let kind = if self.per_root { root } else { RootKind::StaticField };
+        if self.found.contains(&(origin, kind)) || !self.seen.insert((block.addr(), origin, kind)) {
             return;
         }
         if self.queue.len() == limit {
             self.truncated = true;
             return;
         }
-        self.queue.push(Node { value: *value, parent, root });
+        self.queue.push(Node { value: *value, parent, root, origin });
     }
 
     // Resolve labels only on the winning path, never for the whole heap.
-    fn describe(&self, ctx: &VmContext, mut node: Node, reason: String) -> Vec<String> {
+    fn describe(
+        &self, ctx: &VmContext, pause: &crate::threads::safepoint::GcPauseGuard<'_>,
+        mut node: Node, reason: String, limit: usize,
+    ) -> (Vec<String>, Vec<String>) {
         let mut path = vec![reason, label(node.value, None)];
         while let Some(parent) = node.parent {
             let child = node.value;
             node = self.queue[parent];
             path.push(label(node.value, Some(child)));
         }
-        let root = match node.root {
-            RootKind::StaticField => ctx.statics().root_name(node.value)
-                .map_or_else(|| "StaticField".into(), |name| format!("StaticField {name}")),
-            kind => format!("{kind:?}"),
-        };
-        path.push(root);
+        let mut names = if node.root == RootKind::StaticField {
+            ctx.statics().root_names(node.value, limit).into_iter()
+                .map(|name| format!("StaticField {name}")).collect::<Vec<_>>()
+        } else if self.per_root && node.root == RootKind::StackFrame {
+            pause.retaining_frames(node.origin, limit)
+        } else { Vec::new() };
+        if names.is_empty() { names.push(format!("{:?}", node.root)); }
         path.reverse();
-        path
+        (names, path)
     }
 }
 
@@ -89,13 +102,26 @@ fn label(value: Value, child: Option<Value>) -> String {
 }
 
 pub(crate) fn unload_path(ctx: &VmContext, id: ContextId, limit: usize) -> Vec<String> {
+    search_paths(ctx, id, limit, None)
+}
+
+/// One shortest path for each root, including distinct static aliases.
+/// Keep the existing single-path API's flat, per-hop result unchanged.
+pub(crate) fn unload_paths(ctx: &VmContext, id: ContextId, limit: usize, paths: usize) -> Vec<String> {
+    search_paths(ctx, id, limit, Some(paths))
+}
+
+fn search_paths(ctx: &VmContext, id: ContextId, limit: usize, paths: Option<usize>) -> Vec<String> {
     super::with_heap_pause(ctx, |pause| {
         let Some(snapshot) = ctx.loader().unloading_snapshot(id) else { return Vec::new() };
-        let mut search = Search::default();
+        let mut search = Search { per_root: paths.is_some(), ..Default::default() };
+        let mut results = Vec::new();
         pause.inspect_heap().roots(&mut |v, root| search.push(v, None, root, limit));
         let mut cursor = 0;
         while cursor < search.queue.len() {
             let node = search.queue[cursor];
+            cursor += 1;
+            if search.found.contains(&(node.origin, node.root)) { continue; }
             if let Value::Object(obj) | Value::BoxedStruct(obj) = node.value {
                 let mut reason = None;
                 snapshot.visit_retainers(&obj.borrow(), |owner, kind| {
@@ -104,18 +130,30 @@ pub(crate) fn unload_path(ctx: &VmContext, id: ContextId, limit: usize) -> Vec<S
                     }
                 });
                 if let Some(kind) = reason {
-                    return search.describe(ctx, node, format!("{kind:?}"));
+                    let room = paths.map_or(1, |max| (max - results.len()).saturating_add(1));
+                    let (names, path) = search.describe(ctx, pause, node, format!("{kind:?}"), room);
+                    let Some(max) = paths else { return names.into_iter().chain(path).collect() };
+                    search.found.insert((node.origin, node.root));
+                    let suffix = path.join(" -> ");
+                    for name in names {
+                        if results.len() == max {
+                            results.push("Truncated".into());
+                            return results;
+                        }
+                        results.push(format!("{name} -> {suffix}"));
+                    }
+                    continue;
                 }
             }
             // After overflow the queued BFS prefix still contains shortest paths.
             // Finish matching it, but never expand past a skipped node.
             if !search.truncated {
                 node.value.visit_gc_children(None, &mut |v| {
-                    search.push(v, Some(cursor), node.root, limit)
+                    search.push(v, Some(cursor - 1), node.root, limit)
                 });
             }
-            cursor += 1;
         }
-        if search.truncated { vec!["Truncated".into()] } else { Vec::new() }
+        if search.truncated { results.push("Truncated".into()); }
+        results
     })
 }

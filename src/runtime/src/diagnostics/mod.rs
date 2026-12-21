@@ -53,7 +53,7 @@ pub(crate) mod sampling;
 pub(crate) use sampling::Sampling;
 pub(crate) mod retention;
 mod unload;
-pub(crate) use unload::unload_path;
+pub(crate) use unload::{unload_path, unload_paths};
 
 use crate::gc::types::PauseHistogram;
 use crate::threads::safepoint::NativeParkGuard;

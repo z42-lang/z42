@@ -132,10 +132,39 @@ try {
 栈和固定根只标 `StackFrame` 或 `Pinned`。无法解析字段或下标时只标类型或节点类别。
 
 查询暂停当前 VM，从 GC 根广度优先遍历，按堆块去重，使用与清扫相同的上下文归属判定。
-只在查询时构建队列，返回值不持有被查对象。查询不请求卸载或强制 GC，也不进入插件工作 VM。
+只在查询时构建队列，返回值不持有被查对象。查询不请求卸载或强制 GC，执行期间不调用插件代码。
 `maxNodes` 必须为正，限制入队的对象、数组和闭包等节点数，不限制根或边扫描耗时。
 若预算不足且已入队的节点中没有目标，返回 `["Truncated"]`。没有可达路径或状态不为
 `Unloading` 时返回空数组。清除引用后仍需等待 GC，用 `GetUnloadDiagnostics` 确认回收。
+
+### 多个引用来源与缓存清理
+
+`GetUnloadPaths(id, maxPaths = 16, maxNodes = 100000)` 返回字符串数组，每条文本用
+` -> ` 连接一个根到目标的最短路径。例如两个静态字段同时缓存同一个实例时，可以同时看到
+`StaticField Host.First -> Demo.Entry -> Instance` 和
+`StaticField Host.Second -> Demo.Entry -> Instance`。帧寄存器匹配时显示方法名，
+调试信息可用时附文件和行列。临时存储和固定根可能只有类别，路径不包含对象内容。
+
+多路径查询按根类别、根对象和访问对象去重，两个根走到同一个对象时分别计入预算。
+同一根上的多条分支只取一条最短路径。同一对象的静态字段别名和匹配的栈帧分别列出。
+达到节点或路径上限且有未检查项时，末尾附加 `Truncated`。查询暂停 VM，宜按需诊断。
+
+```z42
+var context = plugin.LoadContext;
+context.RegisterCacheCleanup(() => { Host.Cache = null; });
+long id = context.Id;
+plugin.Unload();
+```
+
+参照 [.NET 的 Unloading 通知](https://github.com/dotnet/runtime/blob/main/src/libraries/System.Private.CoreLib/src/System/Runtime/Loader/AssemblyLoadContext.cs)，
+宿主可以为活动的可卸载上下文登记一次性清理动作。z42 只在显式请求后进入卸载，不通过终结器发起卸载。
+同一上下文的多个句柄共用登记表。回调在托管堆上保存，执行前先从表里取走，在锁外按登记顺序执行。
+一个回调抛出异常会记入错误日志，后续回调继续执行。请避免在回调中捕获无关对象。
+
+`context.ClearCaches()` 可主动执行已登记动作，返回尝试执行的数量；再次使用缓存需要重新登记。
+`Unload()` 先禁止新加载及新登记，再执行清理。两种路径都会移除该上下文可重建的解释器计划。
+活动调用持有自己的计划，静态状态和存活的反射句柄保持有效。清理操作不会代替 GC，
+也不会重写未登记的宿主字段。观察回收时应先离开持有插件对象和上下文的作用域。
 
 ## 卸载 / 回收
 
@@ -177,7 +206,7 @@ GC 经 `ContextReclaim` 驱动。Loader 在适配器和快照中保存对注册�
 
 ## 边界与后续
 
-- **不含**：**强制卸载 / tombstone/trap**（有引用就不回收）、多路径诊断、细粒度
+- **不含**：**强制卸载 / tombstone/trap**（有引用就不回收）、枚举同一根的全部路径、细粒度
   hot-reload 和私有代码的 JIT 编译。
 - 既有 `Std.Runtime.Runtime.LoadZpkg` / `CallStatic`（DEFERRED stub）保留不动；`AssemblyLoadContext.Load`
   是动态加载能力的正确归宿，是后续收敛的方向。

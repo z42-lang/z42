@@ -34,8 +34,8 @@ impl StaticFields<'_> {
         self.table.register_union(field, ty)
     }
 
-    pub(crate) fn root_name(&self, target: Value) -> Option<String> {
-        self.table.root_name(target)
+    pub(crate) fn root_names(&self, target: Value, limit: usize) -> Vec<String> {
+        self.table.root_names(target, limit)
     }
 
     /// Read a user-class static field by name. Unset fields read as `Value::Null`.

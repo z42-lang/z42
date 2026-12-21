@@ -1261,6 +1261,31 @@ impl ThreadExecState {
         unsafe { self.call_stack.scan_parked(f) }
     }
 
+    /// # Safety
+    /// The GC pause must cover the frame and register scan. Only text escapes.
+    pub(crate) unsafe fn describe_parked_roots(&self, addr: usize, limit: usize, result: &mut Vec<String>) {
+        // SAFETY: the caller holds the pause for the whole scan.
+        unsafe {
+            self.scan_frames_parked(true, |frames| {
+                for frame in frames.iter().rev() {
+                    if result.len() == limit { break; }
+                    let mut found = false;
+                    super::stack::visit_roots(std::slice::from_ref(frame), |value| {
+                        found |= value.gc_block().is_some_and(|b| b.addr() == addr);
+                    });
+                    if found {
+                        let frame = frame.snapshot();
+                        result.push(if frame.line == 0 {
+                            format!("StackFrame {}", frame.func_name)
+                        } else {
+                            format!("StackFrame {} ({}:{}:{})", frame.func_name, frame.file, frame.line, frame.column)
+                        });
+                    }
+                }
+            });
+        }
+    }
+
     /// Visit every register of this context's frames as a GC root. Same contract as
     /// [`Self::scan_frames_parked`].
     ///

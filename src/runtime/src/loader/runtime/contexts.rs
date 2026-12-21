@@ -43,6 +43,10 @@ impl RuntimeLoader<'_> {
         self.state.context_registry.lock().unload(context)
     }
 
+    pub(crate) fn context_active(&self, id: ContextId) -> bool {
+        self.state.context_registry.lock().context_state(id) == Some(ContextState::Active)
+    }
+
     pub(crate) fn active_plugin(&self, id: ContextId) -> Option<AssemblyId> {
         let registry = self.state.context_registry.lock();
         if registry.context_state(id) != Some(ContextState::Active) { return None; }

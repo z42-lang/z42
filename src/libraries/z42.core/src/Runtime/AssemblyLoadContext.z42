@@ -39,6 +39,36 @@ public sealed class AssemblyLoadContext {
     [Native("__lctx_path")]
     private static extern string[] FindUnloadPath(long id, int maxNodes);
 
+    /// 每个根返回一条最短引用链。共享对象经不同静态字段到达时分别列出。
+    /// 结果只含文本。超出路径或节点预算时追加 "Truncated"。
+    public static string[] GetUnloadPaths(long id, int maxPaths = 16, int maxNodes = 100000) {
+        return AssemblyLoadContext.FindUnloadPaths(id, maxPaths, maxNodes);
+    }
+
+    [Native("__lctx_paths")]
+    private static extern string[] FindUnloadPaths(long id, int maxPaths, int maxNodes);
+
+    /// 登记一次性缓存清理动作，手动清理或卸载时执行。仅适用于活动的可卸载上下文。
+    public void RegisterCacheCleanup(Action cleanup) {
+        if (cleanup == null) { throw new Std.ArgumentNullException("cleanup"); }
+        if (!this.IsCollectible) { throw new Std.InvalidOperationException("Root context"); }
+        UnloadCaches.Register(this, cleanup);
+    }
+
+    /// 取走本上下文已登记的清理动作并在锁外执行，返回尝试执行的数量。
+    /// 此操作不会请求卸载或触发 GC。再次使用缓存时应重新登记。
+    public int ClearCaches() {
+        if (!this.IsCollectible) { throw new Std.InvalidOperationException("Root context"); }
+        this.DropPlans();
+        return UnloadCaches.Drain(this.Id);
+    }
+
+    [Native("__lctx_drop_plans")]
+    private extern void DropPlans();
+
+    [Native("__lctx_active")]
+    internal extern bool IsActive();
+
     /// 上下文名字（root 恒为 "root"）。
     [Native("__lctx_name")]
     public extern string Name { get; }
@@ -65,6 +95,7 @@ public sealed class AssemblyLoadContext {
                 "root AssemblyLoadContext 永驻，不可卸载");
         }
         this.__unload();
+        this.ClearCaches();
     }
 
     // 标记本上下文为 Unloading（native）。root 检查在上面的 Unload() 里做（抛类型化异常）。
@@ -96,6 +127,9 @@ public sealed class PluginInstance {
 
     /// 可传给 AssemblyLoadContext.GetUnloadDiagnostics 的非持有标识。
     public long ContextId { get { return this._context.Id; } }
+
+    /// 在此上下文登记宿主缓存清理动作。
+    public AssemblyLoadContext LoadContext { get { return this._context; } }
 
     /// 直接访问插件对象。持有此引用会延迟卸载，直接反射调用由调用者同步。
     public object Instance { get { return this._instance; } }
