@@ -368,6 +368,14 @@ public struct TomlEntries {
     /// 创建视图时的条目数。
     public int Count { get { return this._count; } }
 
+    /// 按创建视图时的插入顺序读取键值对。
+    public KeyValuePair<string, TomlValue> this[int index] {
+        get {
+            if (index < 0 || index >= this._count) { throw new ArgumentOutOfRangeException("index"); }
+            return new KeyValuePair<string, TomlValue>(this._owner.TableKeyAt(index), this._owner.TableValueAt(index));
+        }
+    }
+
     /// 从第一项之前开始新的遍历。
     public TomlEntries GetEnumerator() { return new TomlEntries(this._owner, this._count); }
 

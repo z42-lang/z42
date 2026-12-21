@@ -175,6 +175,17 @@ void entries_keep_order_and_original_count_across_growth() {
     Assert.Equal(0, empty.Count);
     Assert.False(empty.MoveNext());
     Assert.Equal(2, entries.Count);
+    Assert.Equal("z", entries[0].Key);
+    Assert.Equal(3L, entries[0].Value.AsLong());
+    Assert.Equal("中", entries[1].Key);
+    Assert.Throws("ArgumentOutOfRangeException", () => { var pair = entries[-1]; });
+    Assert.Throws("ArgumentOutOfRangeException", () => { var pair = entries[2]; });
+    var cursor = entries.GetEnumerator();
+    Assert.True(cursor.MoveNext());
+    Assert.Equal(entries[0].Key, cursor.Current.Key);
+    Assert.True(cursor.MoveNext());
+    Assert.Equal(entries[1].Value.AsLong(), cursor.Current.Value.AsLong());
+    Assert.False(cursor.MoveNext());
     Assert.Equal(34, node.Entries().Count);
     for (int pass = 0; pass < 2; pass++) {
         string seen = "";

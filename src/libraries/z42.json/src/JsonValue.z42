@@ -424,6 +424,14 @@ public struct JsonEntries {
     /// 创建视图时的条目数。
     public int Count { get { return this._count; } }
 
+    /// 按创建视图时的插入顺序读取键值对。
+    public KeyValuePair<string, JsonValue> this[int index] {
+        get {
+            if (index < 0 || index >= this._count) { throw new ArgumentOutOfRangeException("index"); }
+            return new KeyValuePair<string, JsonValue>(this._owner._objectKeys[index], this._owner._objectValues[index]);
+        }
+    }
+
     /// 从第一项之前开始新的遍历。
     public JsonEntries GetEnumerator() { return new JsonEntries(this._owner, this._count); }
 

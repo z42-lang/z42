@@ -69,7 +69,7 @@
 | `src/TypeChecking/ExprTyper.z42` / `AssignTyper.z42` / `CollectionTyper.z42` / `ConstructTyper.z42` / `TypeOpTyper.z42` | 各类表达式的绑定与类型推断（`TypeChecker` 的 `*Typer` 分工：一般表达式 / 赋值 / 集合与索引 / new·构造 / is·as·typeof·cast）|
 | `src/Binding/MemberResolver.z42`（+ `.Bare` / `.Func` / `.Generic` / `.Nested` / `.Prim` / `.Static` / `.Subst` / `.TypeParam` 碎片） | 成员解析：实例 / 静态 / 基元 / 型参 / 函数类型成员，含泛型代换；`.Generic` = 泛型方法调用的类型实参解析 / 推断与返回类型代换（收尾在 `GenericCallRet.z42`） |
 | `src/OverloadResolution/OverloadResolver.z42` / `OverloadBinder.z42`（含 `.Candidates` 和 `.Resolve`） | 决议重载并按形参顺序绑定实参。签名键由 `z42c.symbols` 的 `DispatchKeys` 提供。 |
-| `src/Binding/DeclBinder.z42` / `StmtBinder.z42` | 声明（类 / 方法体 / 属性）与语句绑定 |
+| `src/Binding/DeclBinder.z42` / `StmtBinder.z42` / `StmtBinder.Foreach.z42` | 声明（类 / 方法体 / 属性）与语句绑定 |
 | `src/TypeChecking/AsyncSemantics.z42`（+ `.Task` / `.Fork` 碎片） | 异步与结构化并发前端语义：调用点 `await` / `async` 绑定与 `Task` 解包、隐式/显式 `TaskScope` 与 `__SpawnUnscoped` 降级、三态目标分类与冗余 `await` 告警（W0702）、`[NoSuspend]` 边界校验（E0515/E0517）、`ref` 跨 `await` 检查与 `using` 取消屏蔽 |
 | `src/Constraints/GenericCandidateFilter.z42` | 泛型重载候选预筛。按原顺序保留原始方法与代换签名，供重载决议使用，最终绑定时才提交诊断。 |
 | `src/FlowAnalysis/ExhaustCheck.z42` / `UnionCoverage.z42` | 检查 switch 穷尽性与联合类型分支覆盖 |
