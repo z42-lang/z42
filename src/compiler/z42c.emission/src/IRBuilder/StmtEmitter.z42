@@ -83,19 +83,17 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
     }
 
     private void _emitWideUnionLocal(BoundVarDeclStmt decl, Z42Type type, UnionStorageLayout layout) {
-        var constructor = decl.Init as BoundCall;
-        TypedReg slot;
-        if (constructor != null && constructor.UnionCase != null) {
-            // A case constructor writes its entire slot on every execution.
-            slot = this._fe._expr.Emit(constructor);
-        } else {
-            slot = this._fe._expr._allocWideUnion(type, layout);
-            if (decl.Init != null) {
-                TypedReg value = this._fe._expr.Emit(decl.Init);
-                this._fe._ctx.Emit(new StructCopyInstr(slot, value, layout.Size));
-            }
+        var ctx = this._fe._ctx;
+        int firstNew = ctx.NextReg;
+        TypedReg value = decl.Init == null ? null : this._fe._expr.Emit(decl.Init);
+        // 构造器和按值返回的调用都能提供独立槽。借用的局部或参数仍须复制。
+        if (decl.Init is BoundCall && value.Id >= firstNew && ctx.IsReservedValueSlot(value)) {
+            ctx.Locals.Put(decl.Name, value);
+            return;
         }
-        this._fe._ctx.Locals.Put(decl.Name, slot);
+        TypedReg slot = this._fe._expr._allocWideUnion(type, layout);
+        if (value != null) { ctx.Emit(new StructCopyInstr(slot, value, layout.Size)); }
+        ctx.Locals.Put(decl.Name, slot);
     }
 
     public Unit VisitDeconstructDecl(BoundDeconstructDeclStmt dd, Unit d) {
@@ -111,6 +109,19 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
         bool hasV = ret.HasValue;
         TypedReg rv = null;
         if (hasV) {
+            var ctx = this._fe._ctx;
+            // 仅直接构造且无需经过 finally 或擦除转换时，才可写入调用方的返回槽。
+            if (ctx.RetIsStruct && this._fe._finDepth == 0 && ctx.SretErasedType == null
+                && ret.Value is BoundCall call && call.UnionCase != null) {
+                var type = ctx.ConcreteUnionType(call.Type());
+                var layout = UnionStorageLayout.WideFor(type);
+                if (layout != null && layout.ReferenceCount > 0) {
+                    ctx.Gen.NoteUnionInstance(type, layout);
+                    this._fe._expr._emitUnionConstruction(call, ctx.SretReg);
+                    ctx.EndBlock(new RetTerm(false, null));
+                    return d;
+                }
+            }
             rv = this._fe._expr.Emit(ret.Value);
             // A plain generic argument can still arrive boxed in a union-specialized member.
             var erased = this._fe._ctx.SretErasedType;

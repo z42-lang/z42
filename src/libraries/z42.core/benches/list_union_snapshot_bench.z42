@@ -46,3 +46,26 @@ void bench_union_field_switch(Bencher b) {
     Assert.Equal(2, holder.Kind());
     b.iter(() => { GC.KeepAlive(holder.Kind()); });
 }
+
+union Measurement { Failed, Completed(bool regression, bool repeated, string report) }
+
+Measurement _measure(int i) {
+    if (i % 17 == 0) { return Measurement.Failed; }
+    return Measurement.Completed(i % 5 == 0, i % 3 == 0, "{}");
+}
+
+[Benchmark]
+void bench_union_return_and_bind(Bencher b) {
+    b.iter(() => {
+        int score = 0;
+        for (int i = 0; i < 256; i++) {
+            var result = _measure(i);
+            if (result is Measurement.Completed(regression, repeated, report)) {
+                if (regression) { score++; }
+                if (repeated) { score++; }
+                score = score + report.Length;
+            }
+        }
+        GC.KeepAlive(score);
+    });
+}

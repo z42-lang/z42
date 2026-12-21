@@ -979,3 +979,27 @@ void test_union_validation_visits_sparse_fields_and_methods_after_rehash() {
     Assert.Equal(1, invalid.ErrorCount);
     Assert.True(invalid.DiagMsgs()[0].Contains("E0501"));
 }
+
+[Test]
+void test_reference_union_direct_return_and_shared_payload_word() {
+    string source = "union U { End, Pair(bool, bool, string) } "
+        + "U Make(bool x, bool y, string s) { return U.Pair(x, y, s); } "
+        + "bool Use(string s) { var v = Make(true, false, s); "
+        + "if (v is U.Pair(a, b, text)) { return a && !b && text == s; } return false; }";
+    string ir = IrDump.DumpModule(source);
+    Assert.True(ir.Contains("__union_store"));
+    Assert.Equal(2, ir.Split("struct_alloc").Length);
+    Assert.False(ir.Contains("struct_copy"));
+    // One read for the tag, one for both booleans, and a separate GC reference.
+    Assert.Equal(3, ir.Split("__union_cell").Length);
+    Assert.Equal(2, ir.Split("__union_ref").Length);
+    Assert.False(ir.Contains("shl i64"));
+    Assert.False(ir.Contains("shr i64"));
+}
+
+[Test]
+void test_reference_union_borrowed_local_still_copies() {
+    string ir = IrDump.DumpModule("union U { End, Text(string) } "
+        + "bool Read(U input) { var copy = input; copy = U.End; return input is U.Text(_); }");
+    Assert.True(ir.Contains("struct_copy"));
+}
