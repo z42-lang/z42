@@ -57,7 +57,7 @@ fn check_function(module: &Module, func: &Function, pending: &mut Vec<usize>) ->
                         .ok_or_else(|| format!("Unlinked private call {}", site.func))?;
                     if !callee.is_static || callee.param_count != site.args.len()
                         || declaration_owner_name(&callee.name).and_then(|n| module.type_registry.get(n))
-                            .is_some_and(|td| td.cctor_func().is_some() || !td.type_params().is_empty())
+                            .is_some_and(|td| td.cctor_func() == Some(callee.name.as_str()) || !td.type_params().is_empty())
                     {
                         return Err(format!("Unsupported private call {}", site.func));
                     }
@@ -88,7 +88,7 @@ pub(crate) fn instance_target<'m>(
     module: &'m Module, td: &TypeDesc, method: &str, arity: usize,
 ) -> Result<(usize, &'m Function), String> {
     if !module.type_registry.get(&td.name).is_some_and(|decl| std::ptr::eq(&**decl, td))
-        || td.cctor_func().is_some() || !td.type_params().is_empty()
+        || !td.type_params().is_empty()
     {
         return Err(format!("Invalid collectible receiver for {method}"));
     }
@@ -101,7 +101,7 @@ pub(crate) fn instance_target<'m>(
         }
     };
     let (row, func) = module.function_row(name).ok_or_else(|| format!("Missing private method {name}"))?;
-    if func.is_static || func.param_count != arity + 1 || func.name != name
+    if td.cctor_func() == Some(name) || func.is_static || func.param_count != arity + 1 || func.name != name
         || declaration_owner_name(name) != Some(td.name.as_str())
     {
         return Err(format!("Unsupported private method {name}"));

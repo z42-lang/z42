@@ -681,6 +681,41 @@ fn private_execution_plans_release_module_only_after_explicit_unload() {
     assert!(weak.upgrade().is_none());
 }
 
+#[cfg(feature = "interp")]
+#[test]
+fn private_initializer_failure_is_local_and_released_with_the_assembly() {
+    let name = "Demo.A.$cctor";
+    let fixture = |include_body| {
+        let mut module = with_private_static();
+        Arc::make_mut(module.type_registry.get_mut("Demo.A").unwrap()).cold_mut().cctor_func = Some(name.into());
+        if include_body {
+            module.func_index.insert(name.into(), 0);
+            module.functions.push(stub_function(name));
+        }
+        module
+    };
+    let ctx = crate::vm::VmContext::with_module(fixture(true));
+    ctx.loader().install_lazy_loader(None, 0);
+    let broken = ctx.loader().load_reflection_fixture(fixture(false));
+    let working = ctx.loader().load_reflection_fixture(fixture(true));
+    let failed = ctx.loader().assembly_module(broken).unwrap();
+    let sibling = ctx.loader().assembly_module(working).unwrap();
+    let weak = Arc::downgrade(&failed);
+    let init = ctx.initialization();
+    assert!(init.ensure_private_init(&failed, "Demo.A").is_err());
+    assert!(init.ensure_private_init(&sibling, "Demo.A").is_ok());
+    assert!(init.ensure_private_init(&failed, "Demo.A").is_err());
+    assert!(!ctx.core().runtime().cctors.is_done("Demo.A"));
+    let context = ctx.loader().assembly_context(broken).unwrap();
+    drop(failed);
+    ctx.heap().collect_full();
+    assert!(weak.upgrade().is_some());
+    ctx.loader().unload_context(context);
+    ctx.heap().collect_full();
+    assert!(weak.upgrade().is_none());
+    assert!(init.ensure_private_init(&sibling, "Demo.A").is_ok());
+}
+
 fn with_private_static() -> Module {
     let mut module = mk_module(&["Demo.A"]);
     let ty = Arc::make_mut(module.type_registry.get_mut("Demo.A").unwrap());

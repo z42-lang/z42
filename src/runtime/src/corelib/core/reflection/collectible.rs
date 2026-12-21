@@ -18,6 +18,9 @@ pub(super) fn run(
     invoke::invoke_arity_check(&func.name, func.param_count, args.len()).map_err(BuiltinError::from_exception)?;
     check_body(module, row).map_err(invalid)?;
     let _sync = ctx.exec().enter_no_suspend();
+    if let Some(owner) = declaration_owner_name(&func.name).filter(|_| func.is_static) {
+        ctx.initialization().ensure_private_init(module, owner).map_err(BuiltinError::Thrown)?;
+    }
     let outcome = ctx.core().exec().engines.invoke_private(ctx, assembly, module, row, args)
         .map_err(BuiltinError::from_exception)?;
     invoke::synchronous_result(ctx, outcome, &func.name)
@@ -33,7 +36,7 @@ pub(super) fn call(
     let name = declaration_name(ctx, declaration, assembly).ok_or_else(|| invalid("Missing declaration"))?;
     let (row, func) = module.function_row(&name).ok_or_else(|| invalid("Missing private method"))?;
     let owner = declaration_owner_name(&name).and_then(|n| module.type_registry.get(n));
-    if owner.is_some_and(|td| td.cctor_func().is_some() || !td.type_params().is_empty()) {
+    if owner.is_some_and(|td| td.cctor_func() == Some(func.name.as_str()) || !td.type_params().is_empty()) {
         return Err(invalid("Unsupported collectible declaring type"));
     }
     if owner.is_some() && !func.is_static {
@@ -55,7 +58,7 @@ pub(super) fn construct(
     pins.pin(*handle);
     let module = module(ctx, assembly)?;
     if !module.type_registry.get(&td.name).is_some_and(|decl| Arc::ptr_eq(decl, &td))
-        || !td.id.is_resolved() || !td.type_params().is_empty() || td.cctor_func().is_some()
+        || !td.id.is_resolved() || !td.type_params().is_empty() || crate::metadata::statics::is_module_pseudo_type(&td.name)
         || td.base_name.as_deref().is_some_and(|base| base != STD_OBJECT && base != "object")
         || td.class_flags & (ir::CLASS_FLAG_ABSTRACT | ir::CLASS_FLAG_INTERFACE
             | ir::CLASS_FLAG_STRUCT | ir::CLASS_FLAG_DELEGATE | ir::CLASS_FLAG_HAS_INLINE_STRUCT) != 0
@@ -78,6 +81,7 @@ pub(super) fn construct(
         None if ctors.is_empty() && constructor.is_none() => None,
         None => return Err(invalid("No matching collectible constructor")),
     };
+    ctx.initialization().ensure_private_init(&module, &td.name).map_err(BuiltinError::Thrown)?;
     let key = ReflectedTypeKey::Definition(td.id);
     let obj = invoke::alloc_default(ctx, &td, crate::object::TypeArgs::empty(), Some(key));
     if matches!(obj, Value::Null) { return Err(invalid("Private instance allocation failed")); }

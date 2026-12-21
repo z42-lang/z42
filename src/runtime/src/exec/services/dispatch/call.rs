@@ -55,7 +55,10 @@ pub(super) unsafe extern "C" fn bind_callee(
 }
 
 pub(super) fn check_barriers_impl(ctx: &VmContext, module: &Module, callee: &Function) -> Option<Value> {
-    if module.private.is_some() { return None; }
+    if module.private.is_some() {
+        let owner = crate::metadata::declaration_owner_name(&callee.name)?;
+        return ctx.initialization().ensure_private_init(module, owner).err();
+    }
     if let Err(msg) = ctx.initialization().ensure_module_inits(Some(&callee.name)) {
         return Some(crate::exec::make_type_init_exception(ctx, module, &msg));
     }
@@ -83,6 +86,15 @@ pub(super) unsafe extern "C" fn run_call_barriers(
     let Some(callee) = (unsafe { func.cast::<Function>().as_ref() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
+    // Private barriers must not depend on the host registry's pending count,
+    // or publish host readiness while a private initializer is re-entering.
+    if module.private.is_some() {
+        if let Some(exc) = check_barriers_impl(ctx, module, callee) {
+            ctx.exec().set_exception(exc);
+            return ComponentStatus::THROWN;
+        }
+        return ComponentStatus::OK;
+    }
     if check_ambiguity != 0 {
         if let Some(exc) =
             crate::exec::symbol_resolution::ambiguous_function_exception(ctx, module, &callee.name)
