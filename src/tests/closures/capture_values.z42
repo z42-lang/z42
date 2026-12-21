@@ -8,7 +8,32 @@ struct Point {
     public Point(int x) { this.X = x; }
 }
 
+struct State {
+    public int Count;
+    public Item Shared;
+    public State(int n) { this.Count = n; this.Shared = new Item(n); }
+}
+
 union Wide { Empty, Range(long, long), Text(string) }
+
+void CheckSharedField() {
+    var state = new State(1);
+    () -> int step = () => {
+        state.Shared.Value++;
+        return ++state.Count;
+    };
+    () -> int read = () => state.Shared.Value;
+    Assert.Equal(2, step());
+    GC.Collect();
+    Assert.Equal(3, step());
+    Assert.Equal(1, state.Count);
+    Assert.Equal(3, read());
+    Assert.Equal(3, state.Shared.Value);
+    state.Shared = new Item(10);
+    Assert.Equal(4, step());
+    Assert.Equal(4, read());
+    Assert.Equal(10, state.Shared.Value);
+}
 
 void CheckReference() {
     var item = new Item(1);
@@ -71,6 +96,7 @@ void CheckNestedStruct() {
 }
 
 void Main() {
+    CheckSharedField();
     CheckReference();
     CheckNestedStruct();
     var snapshot = Snapshot();

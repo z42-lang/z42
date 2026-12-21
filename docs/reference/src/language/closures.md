@@ -3,7 +3,8 @@
 lambda 的写法、函数类型 `(T) -> R` 的写法、局部函数的声明形式见[函数与方法](functions.md)。
 本页只讲一件事：**lambda 引用了外层的变量时，它到底看见什么。**
 
-一句话：**值类型按快照捕获，引用类型按对象身份共享。**
+**创建闭包时复制变量的当前值。** 值类型复制值，引用类型复制指向对象的引用。
+结构体按值复制时，其中的引用字段仍然指向原来的对象。
 
 ## 值类型按快照捕获
 
@@ -86,35 +87,47 @@ C# 5 只修了 `foreach`。
 > 上面第二个 `foreach` 的循环变量必须写出 `() -> int` 而不能用 `var`：函数值必须先落到一个
 > **写明函数类型**的变量上才能调用，理由见[函数与方法](functions.md)。
 
-## 要在闭包里改外部状态：用引用类型
+## 如何把修改传给外层
 
-因为值类型是快照，「在闭包里赋值给捕获来的变量」只改到闭包自己的副本：
+**调用方需要更新自己的变量**时，让函数返回新值，由调用方赋回。例如 `x = plusOne(x)` 每次都从外层当前的 `x` 算起。
+**多个回调需要共享进度**时，把整数放进同一个对象的字段，让所有读写方都访问这个字段。
 
-```z42
-bool seen = false;
-var w = () => { seen = true; };
-w();
-Console.WriteLine(seen);   // false —— 写的是闭包的局部副本
-```
-
-这在「用闭包把结果发布出来」的写法里最容易踩到（回调、线程体、事件处理器）。两条修法：
+<!-- z42-check -->
 
 ```z42
-// 路 A —— 用一个 class 装（推荐，语义最清楚）
-class Cell { public bool seen = false; }
-var cell = new Cell();
-var w1 = () => { cell.seen = true; };
-w1();
-Console.WriteLine(cell.seen);   // true
+using Std.IO;
 
-// 路 B —— 单元素数组当 cell（轻量惯用法，数组是引用类型）
-bool[] box = new bool[1];
-var w2 = () => { box[0] = true; };
-w2();
-Console.WriteLine(box[0]);      // true
+class Counter {
+    public int Value;
+    public Counter(int initial) { this.Value = initial; }
+}
+
+void Main() {
+    int x = 1;
+    (int) -> int plusOne = (int n) => n + 1;
+    x = plusOne(x);
+    Console.WriteLine(x);
+
+    var state = new Counter(x);
+    () -> int next = () => ++state.Value;
+    () -> int read = () => state.Value;
+    next();
+    Console.WriteLine(read());
+    Console.WriteLine(x);
+    x = state.Value;
+    Console.WriteLine(x);
+}
 ```
 
-给引用变量重新赋值（如 `cell = new Cell()`）只会让当前闭包改指另一个对象。写字段（`cell.seen = ...`）或数组元素（`box[0] = ...`）会修改对象本身，所有持有该对象的代码都能看到。
+```text
+2
+3
+2
+3
+```
+
+`new Counter(x)` 只复制初值。调用 `next()` 后，`read()` 已经能读到 3，外层的 `x` 要等到显式赋值后才会更新。
+也可以用单元素数组共享 `box[0]`。给捕获的引用重新赋值（如 `state = new Counter(0)`）只会让当前闭包改指另一个对象。
 
 z42 **不提供** Rust 风格的 `Ref<T>` / `Box<T>` 包装类型——共享可变状态的推荐路径就是 class。
 
@@ -123,9 +136,7 @@ z42 **不提供** Rust 风格的 `Ref<T>` / `Box<T>` 包装类型——共享可
 
 ## 捕获的边界
 
-- `ref` 形参**可以**被 lambda 捕获，但捕获到的是一份**值快照**（与其它值类型一致），
-  不是调用方那个存储位置。想经闭包改到调用方的变量，走上一节的 class / 数组 cell。
-  （`out` / `in` 已随 add-single-ref-keyword 移除，z42 只有 `ref`。）
+- 同步调用可以用 [`ref` 形参](parameter-modifiers.md) 写回调用方的变量。lambda 捕获 `ref` 形参时只复制当时的值，后续调用闭包不会沿 `ref` 写回。数组元素的局部引用不能被捕获。
 - 局部函数与 lambda 的捕获规则完全一致。
 
 ## 单目标：没有多播
