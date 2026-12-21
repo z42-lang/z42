@@ -96,6 +96,17 @@ void bench_toml_write_small(Bencher b) {
 }
 
 [Benchmark]
+void toml_entries_256(Bencher b) {
+    var node = TomlValue.OfTable();
+    for (int i = 0; i < 256; i++) { node.Set(i.ToString(), TomlValue.OfLong(i)); }
+    b.iter(() => {
+        long sum = 0L;
+        foreach (var (key, value) in node.Entries()) { sum += value.AsLong(); }
+        GC.KeepAlive(sum);
+    });
+}
+
+[Benchmark]
 void bench_toml_read_nested(Bencher b) {
     var doc = TomlValue.Parse(_doc());
     b.iter(() => {
