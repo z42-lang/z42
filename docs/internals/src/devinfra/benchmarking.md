@@ -377,7 +377,7 @@ criterion 层噪声底的实测（同一个 PR 的四次跑，**每次 base 与 
 触发路径包括 Runtime、标准库、编译器、`src/benches/`、xtask 源码和工程清单、判定自检脚本及本 workflow。
 纯 Markdown 改动由 `!**/*.md` 排除。
 
-workflow 由前置轻量 job `bench-scope(linux-x64)` 启动：checkout 并轻量自举 xtask 后，执行 `xtask ci bench-scope --event-file` 与 `xtask bench check`（判定自检，纯 verdict 改动时到此即完成，不启动下游重型 job）。`bench-scope` 从同一份 `scripts/flows.toml` 规划独立的测量类别，保存 `artifacts/bench-plan.json` 并导出 `base_sha`、`bench_owners`、`ab_mode` 等输出：
+基准规划使用 Linux ARM64，实际 A/B 测量仍在 Linux x64 上运行。workflow 由前置轻量 job `bench-scope(linux-arm64)` 启动：checkout 并轻量自举 xtask 后，执行 `xtask ci bench-scope --event-file` 与 `xtask bench check`（判定自检，纯 verdict 改动时到此即完成，不启动下游重型 job）。`bench-scope` 从同一份 `scripts/flows.toml` 规划独立的测量类别，保存 `artifacts/bench-plan.json` 并导出 `base_sha`、`bench_owners`、`ab_mode` 等输出：
 
 | 信号 | 内容 | 消费 job / 构建前提 |
 |---|---|---|

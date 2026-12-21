@@ -25,7 +25,7 @@ jobs:
   changes:
     name: detect-changes
     timeout-minutes: 15
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     permissions:
       actions: write        # 累计验证基线：最近成功的 main CI
       contents: read
@@ -1143,7 +1143,7 @@ jobs:
       - test-ios
       - test-android
       - test-desktop
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
       - name: Every job succeeded or was skipped
