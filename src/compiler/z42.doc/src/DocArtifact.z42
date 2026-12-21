@@ -55,9 +55,8 @@ public sealed class DocArtifact {
     private static bool _included(DocIndex index, DocItem item, bool includePrivate, Dictionary<string, bool> parents) {
         if ((!includePrivate && item.Vis != "public") || DocParser.Parse(item.Doc).Hidden) { return false; }
         if (item.Parent.Length == 0) return true;
-        bool visible = false;
-        if (parents.TryGetValue(item.Parent, ref visible)) return visible;
-        visible = DocArtifact._ancestorsVisible(index, item.Parent, includePrivate);
+        if (parents.ContainsKey(item.Parent)) return parents.Get(item.Parent);
+        bool visible = DocArtifact._ancestorsVisible(index, item.Parent, includePrivate);
         parents.Set(item.Parent, visible);
         return visible;
     }
