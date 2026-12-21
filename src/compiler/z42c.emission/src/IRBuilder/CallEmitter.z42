@@ -16,11 +16,11 @@ public sealed partial class CallEmitter {
     private ExprEmitter _ee;   // 反向引用：递归 .Emit() + struct/typeof/cast 谓词委回 ExprEmitter
     public CallEmitter(EmitContext ctx, ExprEmitter ee) { this._ctx = ctx; this._ee = ee; }
 
-    internal TypedReg[] _emitArgs(BoundExpr[] expressions, int count, bool copyStructs, BoundExpr receiver = null) {
+    internal TypedReg[] _emitArgs(BoundExpr[] expressions, int count, BoundExpr receiver = null) {
         TypedReg[] args = new TypedReg[count];
         int lastWrite = ExprEmitter.LastPossibleWrite(expressions, count, receiver);
         for (int i = 0; i < count; i++) {
-            args[i] = this._ee._emitOperand(expressions[i], i < lastWrite, copyStructs);
+            args[i] = this._ee._emitOperand(expressions[i], i < lastWrite);
         }
         return args;
     }
@@ -147,17 +147,18 @@ public sealed partial class CallEmitter {
     // 调用分派：free → call @f / static → call @Class.m / instance → vcall recv.m。
     internal TypedReg _emitCall(BoundCall c) {
         if (c.Kind == "witness") {
-            TypedReg[] args = this._emitArgs(c.Args, c.ArgCount, true);
+            TypedReg[] args = this._emitArgs(c.Args, c.ArgCount);
             TypedReg function = this._ctx.Alloc(IrType.Ref);
             this._ctx.Emit(new LoadMethodWitnessInsn(function, c.WitnessSlot));
             return this._emitIndirectCall(function, args, c.ArgCount, c.Type());
         }
-        // base ctor call：call @QualBaseCls.CtorKey %0, ...args（静态 direct call，args 含 this）
+        // 委托构造与基类构造都直接调用，接收者在组装调用指令时放到首位。
         if (c.Kind == "base_ctor") {
-            TypedReg[] bargs = this._emitArgs(c.Args, c.ArgCount, false);
+            TypedReg[] args = this._emitArgs(c.Args, c.ArgCount);
+            TypedReg[] bargs = CallEmitter._instanceArgs(this._ee.Emit(c.Receiver), args, c.ArgCount, null);
             string fqCtor = this._qualifyOwner(c) + "." + c.MethodName;
             TypedReg bdst = this._ctx.Alloc(IrType.Ref);
-            this._ctx.Emit(new CallInstr(bdst, fqCtor, bargs, c.ArgCount));
+            this._ctx.Emit(new CallInstr(bdst, fqCtor, bargs, bargs.Length));
             return bdst;
         }
         if (c.Kind == "instance") { return this._emitInstanceCall(c); }
@@ -186,7 +187,7 @@ public sealed partial class CallEmitter {
         if (this._ee._isBlobStruct(c.Receiver.Type())) { return this._emitStructCall(c); }
 
         // 实参先于接收者求值。选定派发方式后只使用寄存器，避免重复求值。
-        TypedReg[] args = this._emitArgs(c.Args, c.ArgCount, false, c.Receiver);
+        TypedReg[] args = this._emitArgs(c.Args, c.ArgCount, c.Receiver);
         TypedReg recv = this._ee.Emit(c.Receiver);
         return this._dispatchInstance(c, recv, args);
     }
@@ -238,7 +239,7 @@ public sealed partial class CallEmitter {
             }
             return this._emitBoxedStructObjectCall(c, c.MethodName);
         }
-        TypedReg[] sargs = this._emitArgs(c.Args, c.ArgCount, true, c.Receiver);
+        TypedReg[] sargs = this._emitArgs(c.Args, c.ArgCount, c.Receiver);
         // Object-protocol overrides operate on the array element's value snapshot.
         TypedReg srecv = objectMethod ? this._ee.Emit(c.Receiver) : this._ee._emitStructReceiver(c.Receiver);
         string sname = this._ee._blobStructName(c.Receiver.Type());
@@ -338,7 +339,7 @@ public sealed partial class CallEmitter {
     }
 
     private TypedReg _emitNamedCall(BoundCall c) {
-        TypedReg[] args = this._emitArgs(c.Args, c.ArgCount, true);   // A-use：struct 实参 copy-in（值语义）
+        TypedReg[] args = this._emitArgs(c.Args, c.ArgCount);
         // 静态调用先查 DepIndex（stdlib；арity 键→bare 键，镜像 C# EmitStaticBoundCall）
         // path C：本包自有类（LocalClasses）恒走本地 emit，不查 DepIndex——否则当某依赖含**同短类名**
         // 类（converge 期 z42.project 的 SourceDiscovery/ManifestLoader 与 z42c.project 自有同名）时，
@@ -698,7 +699,7 @@ public sealed partial class CallEmitter {
     // 实参先于 receiver（match struct 发射序），receiver 经 __box_struct 得 BoxedStruct 句柄 → VCall
     // 命中 runtime 装箱-struct Object 协议。GetHashCode/ToString 0 参、Equals 1 参。
     private TypedReg _emitBoxedStructObjectCall(BoundCall c, string method) {
-        TypedReg[] oargs = this._emitArgs(c.Args, c.ArgCount, true, c.Receiver);
+        TypedReg[] oargs = this._emitArgs(c.Args, c.ArgCount, c.Receiver);
         TypedReg boxed = this._ee._emitStructBox(c.Receiver);
         TypedReg odst = this._ctx.Alloc(this._ctx.ToIrType(c.Type()));
         this._ctx.Emit(new VCallInstr(odst, boxed, method, oargs, c.ArgCount));

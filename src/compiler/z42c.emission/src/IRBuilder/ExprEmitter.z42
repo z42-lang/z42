@@ -376,7 +376,7 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
             if (inlineUnion && i + 1 < al.ElemCount) {
                 elemRegs[i] = this._snapshotUnion(this.Emit(element), at.Elem);
             } else {
-                elemRegs[i] = i < lastWrite ? this._emitOperand(element, true, false) : this.Emit(element);
+                elemRegs[i] = i < lastWrite ? this._emitOperand(element, true) : this.Emit(element);
             }
         }
         TypedReg dst = this._ctx.Alloc(IrType.Ref);
@@ -408,7 +408,7 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
     }
     public TypedReg VisitLambda(BoundLambda n, Unit d) { return this._emitLambda(n); }
     public TypedReg VisitIndirectCall(BoundIndirectCall ic, Unit d) {
-        TypedReg[] args = this._call._emitArgs(ic.Args, ic.ArgCount, true, ic.Callee);
+        TypedReg[] args = this._call._emitArgs(ic.Args, ic.ArgCount, ic.Callee);
         if (ic.Callee is BoundLambda && ic.AsyncConsume == 0 && !this._isBlobStruct(ic.Type())) {
             BoundLambda lam = ic.Callee as BoundLambda;
             if (this._canCallDirect(lam)) { return this._directLambda(lam, args, ic.Type()); }
