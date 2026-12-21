@@ -15,6 +15,9 @@ public sealed class AssignTyper {
 
     [Suppress("style.fnLinesHard", "赋值的专用路径与普通路径共同使用同一绑定入口；拆分见 code-organization.md")]
     internal BoundExpr _bindAssign(AssignExpr a, TypeEnv env) {
+            if (ViewBinding.Reverse(a.Target)) {
+                return ViewBinding.Update(this._tc, a.Target, a.Op, a.Value, env);
+            }
             if (a.Op == "=" && a.Target is IdentExpr) {
                 var id = a.Target as IdentExpr;
                 object binding = env.LookupVarBinding(id.Name);
@@ -153,6 +156,10 @@ public sealed class AssignTyper {
                 }
             }
             BoundExpr target = a.Op == "=" ? this._et.BindAssignmentTarget(a.Target, env) : this._et._bindExpr(a.Target, env);
+            if (a.Op != "=" && a.Target is IndexExpr) {
+                var update = ViewBinding.IndexedUpdate(this._tc, a.Target, target, a.Op, a.Value, env);
+                if (update != null) return update;
+            }
             string method = ProtocolNames.CompoundAssign(a.Op);
             if (method != "" && this._hasCompoundAssignment(target.Type(), method, env)) {
                 return this._tc._member.BindCompoundAssignment(a, target, method, env);

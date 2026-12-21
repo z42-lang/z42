@@ -173,10 +173,11 @@ C ABI、文件与网络 I/O 也全按 UTF-8 走——选 UTF-16 等于每次跨�
 
 ### 范围和切片
 
-`a..b` 与 `a..=b` 构造 `Std.IntRange`，每次遍历调用 `GetEnumerator()` 取得独立游标。
+直接遍历整数范围会降为计数循环。保存为 `Std.IntRange` 后再遍历，每次调用 `GetEnumerator()` 取得独立游标。
 游标在处理闭区间终点后标记结束，避免对最大整数再加一。
 下标内的范围由解析器单独处理，切片和倒数读取分别调用 `Std.SequenceSlice.Copy` 和 `At`。
-数组切片通过 `Array.CopyRange` 复制元素，字符串切片使用 `Substring`。
+数组切片通过 `Array.CopyRange` 复制元素，字符串切片使用 `Substring`。字符串切片与字面量比较时可直接校验区间并比较。
+视图切片共享底层存储。同步引用遍历保留数组和物理下标。部分基本类型的数组视图遍历在循环外读取起点和长度，循环内直接读取数组。只读字符视图也可能引用字符串，不能假定其来源是数组。
 
 → [控制流](https://z42-lang.github.io/z42/reference/language/control-flow.html)、
 [数组](https://z42-lang.github.io/z42/reference/language/arrays.html)

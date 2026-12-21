@@ -22,8 +22,32 @@ public sealed class Array {
     /// 创建共享源数组的可写视图，不复制元素。
     public static Span<T> AsSpan<T>(T[] source) { return new Span<T>(source); }
 
+    /// 从索引 `start` 开始直到末尾，返回共享原数组的可写视图。
+    public static Span<T> AsSpan<T>(T[] source, int start) {
+        if (source == null) throw new ArgumentNullException("source");
+        if (start < 0 || start > source.Length) throw new ArgumentOutOfRangeException("start");
+        return new Span<T>(source, start, source.Length - start);
+    }
+
+    /// 从索引 `start` 开始取 `length` 个元素，返回共享原数组的可写视图。
+    public static Span<T> AsSpan<T>(T[] source, int start, int length) {
+        return new Span<T>(source, start, length);
+    }
+
     /// 创建共享源数组的只读视图，不复制元素。
     public static ReadOnlySpan<T> AsReadOnlySpan<T>(T[] source) { return new ReadOnlySpan<T>(source); }
+
+    /// 从索引 `start` 开始直到末尾，返回共享原数组的只读视图。
+    public static ReadOnlySpan<T> AsReadOnlySpan<T>(T[] source, int start) {
+        if (source == null) throw new ArgumentNullException("source");
+        if (start < 0 || start > source.Length) throw new ArgumentOutOfRangeException("start");
+        return new ReadOnlySpan<T>(source, start, source.Length - start);
+    }
+
+    /// 从索引 `start` 开始取 `length` 个元素，返回共享原数组的只读视图。
+    public static ReadOnlySpan<T> AsReadOnlySpan<T>(T[] source, int start, int length) {
+        return new ReadOnlySpan<T>(source, start, length);
+    }
 
     /// 元素个数。实际值由 IR `array_len` 直读，此字段仅为类型检查占位。
     public int Length;
