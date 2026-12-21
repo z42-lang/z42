@@ -124,8 +124,7 @@ pub(crate) fn lctx_create_collectible(ctx: &VmContext, name: &Str) -> Result<Val
 }
 
 /// `ctx.Load(string zpkgPath)` (instance) → the loaded `Assembly`.
-/// Phase 1: loads the zpkg into the context's private arena, reflection-visible;
-/// the assembly's functions are NOT yet cross-context executable.
+/// Collectible code is reached through assembly-qualified reflection.
 pub(crate) fn lctx_load(ctx: &VmContext, this: &Value, path: &Str) -> Result<Value, BuiltinError> {
     let cid = ctx_handle_of(this)?;
     let path = path.as_ref();
@@ -251,7 +250,6 @@ pub(crate) fn type_assembly(ctx: &VmContext, this: &Value) -> Result<Value, Buil
 #[path = "assemblyloadcontext_tests.rs"]
 mod assemblyloadcontext_tests;
 
-/// Plugin calls park the host and run managed code only in a separate VM.
 #[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
@@ -272,18 +270,18 @@ pub(crate) mod typed {
     #[builtin(name = "__lctx_unload")]
     pub(crate) fn unload(ctx: &VmContext, this: &Value) -> Result<(), BuiltinError> { lctx_unload(ctx, this) }
 
-    #[builtin(name = "__lctx_start_plugin")]
+    #[builtin(name = "__lctx_create_plugin", reenters)]
     pub(crate) fn start_plugin(
-        ctx: &VmContext, this: &Value, path: String, class: String,
-    ) -> Result<crate::exec::builtin_abi::Then<()>, BuiltinError> {
-        super::super::reflection::plugin::start(ctx, ctx_handle_of(this)?, path, class)
+        ctx: &VmContext, this: &Value, path: &Str, class: &Str,
+    ) -> Result<Value, BuiltinError> {
+        super::super::reflection::plugin::start(ctx, this, ctx_handle_of(this)?, path, class)
     }
 
-    #[builtin(name = "__lctx_invoke_plugin")]
+    #[builtin(name = "__lctx_call_plugin", reenters)]
     pub(crate) fn invoke_plugin(
-        ctx: &VmContext, this: &Value, input: String,
-    ) -> Result<crate::exec::builtin_abi::Blocking<String>, BuiltinError> {
-        super::super::reflection::plugin::call(ctx, ctx_handle_of(this)?, input)
+        ctx: &VmContext, this: &Value, receiver: &Value, input: &Value,
+    ) -> Result<Value, BuiltinError> {
+        super::super::reflection::plugin::call(ctx, ctx_handle_of(this)?, receiver, input)
     }
 
     #[builtin(name = "__lctx_id")]
@@ -304,6 +302,35 @@ pub(crate) mod typed {
             crate::diagnostics::unload_path(ctx, ContextId(id), limit)
         });
         Ok(ctx.heap().alloc_array(path.into_iter().map(|s| Value::Str(s.into())).collect()))
+    }
+
+    #[builtin(name = "__lctx_active")]
+    pub(crate) fn active(ctx: &VmContext, this: &Value) -> Result<bool, BuiltinError> {
+        Ok(ctx.loader().context_active(ctx_handle_of(this)?))
+    }
+
+    #[builtin(name = "__lctx_drop_plans")]
+    pub(crate) fn drop_plans(ctx: &VmContext, this: &Value) -> Result<(), BuiltinError> {
+        let id = ctx_handle_of(this)?;
+        if ctx.loader().context_is_collectible(id) != Some(true) {
+            return Err(BuiltinError::InvalidOperation("Not a collectible context".into()));
+        }
+        // Active calls hold their own Arc. Neither static values nor live
+        // reflection handle identities are invalidated by trimming plans.
+        let assemblies = ctx.loader().context_assemblies(id).into_iter().collect();
+        ctx.core().exec().engines.reclaim_assembly_plans(&assemblies);
+        Ok(())
+    }
+
+    #[builtin(name = "__lctx_paths")]
+    pub(crate) fn paths(ctx: &VmContext, id: i64, max_paths: i64, max_nodes: i64) -> Result<Value, BuiltinError> {
+        let positive = |n: i64| usize::try_from(n).ok().filter(|&n| n > 0)
+            .ok_or_else(|| BuiltinError::ArgumentOutOfRange("path and node budgets must be positive".into()));
+        let (paths, nodes) = (positive(max_paths)?, positive(max_nodes)?);
+        let paths = u32::try_from(id).map_or_else(|_| Vec::new(), |id| {
+            crate::diagnostics::unload_paths(ctx, ContextId(id), nodes, paths)
+        });
+        Ok(ctx.heap().alloc_array(paths.into_iter().map(|s| Value::Str(s.into())).collect()))
     }
 
     #[builtin(name = "__lctx_name")]

@@ -1,5 +1,6 @@
 //! Per-VM module linkage and link-time copy-on-write views of package data.
 use super::Function;
+use crate::object::Value;
 use crate::zpkg::image::{ModuleData, PackageImage};
 use crate::{zpkg::ir, object::TypeDesc};
 use rustc_hash::FxHashMap;
@@ -11,8 +12,45 @@ pub struct Module {
     data: Arc<ModuleData>,
     pub functions: Vec<Function>,
     pub type_registry: TypeRegistry,
+    pub(crate) private: Option<Box<PrivateLinkage>>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct PrivateLinkage {
+    fields: parking_lot::Mutex<FxHashMap<String, Value>>,
+    pub(crate) checked: parking_lot::Mutex<rustc_hash::FxHashSet<usize>>,
+}
+
+impl PrivateLinkage {
+    pub(crate) fn read(&self, name: &str) -> Option<Value> {
+        self.fields.lock().get(name).copied()
+    }
+
+    pub(crate) fn write(&self, name: &str, value: Value) -> bool {
+        let mut fields = self.fields.lock();
+        let Some(slot) = fields.get_mut(name) else { return false };
+        if std::mem::discriminant(slot) != std::mem::discriminant(&value) { return false; }
+        *slot = value;
+        true
+    }
 }
 impl Module {
+    // This storage is outside the traced heap. Only non-reference values
+    // are admitted, including on writes. The module owns its lifetime.
+    pub(crate) fn prepare_private_statics(&mut self) {
+        let mut fields = FxHashMap::default();
+        for td in self.type_registry.values() {
+            if td.cctor_func().is_some() || !td.type_params().is_empty() { continue; }
+            for field in td.static_fields() {
+                let zero = crate::object::default_value_for(&field.type_tag);
+                if matches!(zero, Value::I64(_) | Value::F64(_) | Value::Char(_) | Value::Bool(_)) {
+                    fields.insert(format!("{}.{}", td.name, field.name), zero);
+                }
+            }
+        }
+        self.private = Some(Box::new(PrivateLinkage { fields: fields.into(), ..Default::default() }));
+    }
+
     /// Local row only. An invalid index must never become an id in the lazy package range.
     #[inline]
     pub(crate) fn function_row(&self, name: &str) -> Option<(usize, &Function)> {
@@ -22,6 +60,7 @@ impl Module {
 
     pub fn new(data: ModuleData, functions: Vec<Function>, type_registry: TypeRegistry) -> Self {
         Self {
+            private: None,
             data: Arc::new(data),
             functions,
             type_registry,
@@ -41,6 +80,7 @@ impl Module {
     }
     pub(crate) fn from_image(image: Arc<PackageImage>) -> Self {
         Self {
+            private: None,
             data: image.data(),
             functions: image
                 .definitions()
@@ -65,7 +105,7 @@ impl Module {
         let Self {
             data,
             functions,
-            type_registry,
+            type_registry, ..
         } = self;
         (Arc::unwrap_or_clone(data), functions, type_registry)
     }

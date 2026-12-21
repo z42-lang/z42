@@ -9,6 +9,11 @@ use super::Engine;
 
 /// A continuation always resumes on the baseline engine, including after JIT suspension.
 pub(crate) trait BaselineEngine: Engine {
+    /// A private plan cache using this same VM's engine services and thread.
+    fn private_tier(&self) -> Result<BaselineTier> {
+        bail!("baseline backend does not support collectible code")
+    }
+
     #[cfg(feature = "interp")]
     fn resume(
         &self,
@@ -31,6 +36,8 @@ pub(crate) trait BaselineEngine: Engine {
 pub(crate) struct BaselineTier {
     api: z42_abi::component::BaselineEngineApi,
     handle: z42_abi::types::EngineHandle,
+    instance: z42_abi::types::InstanceHandle,
+    config: z42_abi::component::AbiBaselineConfig,
 }
 
 // SAFETY: `BaselineEngineApi` contract requires thread-safe concurrent access on `handle`;
@@ -58,7 +65,7 @@ impl BaselineTier {
         if st != z42_abi::component::ComponentStatus::OK || handle.is_null() {
             bail!("baseline engine create_engine failed: status {}", st.0);
         }
-        Ok(Self { api, handle })
+        Ok(Self { api, handle, instance, config })
     }
 }
 
@@ -123,6 +130,10 @@ impl Engine for BaselineTier {
 }
 
 impl BaselineEngine for BaselineTier {
+    fn private_tier(&self) -> Result<BaselineTier> {
+        Self::create(self.api, self.instance, self.config)
+    }
+
     #[cfg(feature = "interp")]
     fn resume(
         &self,

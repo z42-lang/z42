@@ -1186,6 +1186,8 @@ long _exercisePluginVersions(string first, string second) {
     try {
         var b = new PluginInstance(second, "Isolated.Entry");
         try {
+            Assert.True(a.Instance.GetType().IsCollectible);
+            Assert.True(a.Instance.GetType() != b.Instance.GetType());
             Assert.Equal("a17你好", a.Invoke("你好"));
             Assert.Equal("b17!", b.Invoke("!"));
             bool rejected = false;

@@ -2,7 +2,7 @@
 
 > **页型**: 决策页 ｜ **代码**: —
 > **相关**: [load-context.md](load-context.md)
-> 待办：**强制清理**（tombstone/trap）、`whyRetained` 完整诊断（多路径 / 栈帧名 / 框架边常驻注册）、同一 VM 内跨 context 执行和原地更新尚未实施。独立 VM 插件支持整实例替换。已实现部分（`AssemblyLoadContext` 运行时模型 + zpkg 身份 `Std.Reflection.Assembly` + `Std.Type.IsCollectible`/`.Assembly`；惰性卸载）见 [load-context.md](load-context.md)。
+> 待办：**强制清理**（tombstone/trap）、`whyRetained` 完整诊断（同一根的全部分支 / 框架边常驻注册）、完整的跨 context 调用和原地更新尚未实施。共享堆上的同步反射调用支持整实例替换。已实现部分（`AssemblyLoadContext` 运行时模型 + zpkg 身份 `Std.Reflection.Assembly` + `Std.Type.IsCollectible`/`.Assembly`；惰性卸载）见 [load-context.md](load-context.md)。
 >
 > **决策**：目标含**强制内存清理**轴（tombstone/trap 模型：STW → 间接槽改陷阱 + 活对象类型降 tombstone → 确定性 free 码/元数据大头，类型身份 tombstone 随活实例惰性收尾）；§3 "整体卸载"**粒度可调**（context 单元大小由用户决定，可细至单 zpkg / 单类型的 micro-context）。
 

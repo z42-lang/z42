@@ -145,7 +145,11 @@ impl<'m, 't> TypeParamEnv<'m, 't> {
     ) -> Option<bool> {
         use crate::zpkg::index::type_names::erased;
         let target = bound.unwrap_or(declared);
-        if !target.contains('<') || erased(name) != erased(target) { return None; }
+        // A forwarded T may refer to this exact private declaration even
+        // when the host also declares the same fully qualified name.
+        if !target.contains('<') {
+            if !matches!(actual, Some(ReflectedTypeKey::Definition(_))) || name != target { return None; }
+        } else if erased(name) != erased(target) { return None; }
         let (owner, arguments) = binding.map_or(("", &[][..]), |(name, args)| (erased(name), args));
         let mut used = false;
         let wanted = forwarded_key(ctx, declared, owner, arguments, self.method_args, &mut used);

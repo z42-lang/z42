@@ -45,6 +45,7 @@ mod enums;
 mod fields;
 mod generics;
 mod invoke;
+mod collectible;
 mod member_types;
 mod methodof;
 mod methods;

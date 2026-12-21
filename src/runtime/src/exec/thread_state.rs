@@ -104,6 +104,7 @@ pub struct ThreadExecState {
     scheduler_driver_depth: AtomicUsize,
     /// Nesting depth of synchronous callback boundaries that forbid task suspension.
     no_suspend_depth: AtomicU32,
+    private_depth: AtomicU32,
     /// True while parked inside the scheduler's own idle wait (not user blocking native code).
     scheduler_idle_park: AtomicBool,
     /// Lock-free single-element LIFO handoff slot (`0` = empty) for zero-contention local scheduling.
@@ -188,6 +189,7 @@ impl ThreadExecState {
             scheduler_worker_id: AtomicUsize::new(usize::MAX),
             scheduler_driver_depth: AtomicUsize::new(0),
             no_suspend_depth: AtomicU32::new(0),
+            private_depth: AtomicU32::new(0),
             scheduler_idle_park: AtomicBool::new(false),
             local_runnext: AtomicU64::new(0),
             ready_turn: AtomicUsize::new(0),
@@ -279,6 +281,18 @@ impl ThreadExecState {
     #[inline]
     pub(crate) fn is_driving_scheduler(&self) -> bool {
         self.scheduler_driver_depth.load(Ordering::Relaxed) > 0
+    }
+
+    #[inline]
+    pub(crate) fn with_private_plans<R>(&self, call: impl FnOnce() -> R) -> R {
+        struct Restore<'a>(&'a AtomicU32, u32);
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) { self.0.store(self.1, Ordering::Relaxed); }
+        }
+        let depth = self.private_depth.load(Ordering::Relaxed);
+        let _restore = Restore(&self.private_depth, depth);
+        self.private_depth.store(depth + 1, Ordering::Relaxed);
+        call()
     }
 
     #[inline]
@@ -1247,6 +1261,31 @@ impl ThreadExecState {
         unsafe { self.call_stack.scan_parked(f) }
     }
 
+    /// # Safety
+    /// The GC pause must cover the frame and register scan. Only text escapes.
+    pub(crate) unsafe fn describe_parked_roots(&self, addr: usize, limit: usize, result: &mut Vec<String>) {
+        // SAFETY: the caller holds the pause for the whole scan.
+        unsafe {
+            self.scan_frames_parked(true, |frames| {
+                for frame in frames.iter().rev() {
+                    if result.len() == limit { break; }
+                    let mut found = false;
+                    super::stack::visit_roots(std::slice::from_ref(frame), |value| {
+                        found |= value.gc_block().is_some_and(|b| b.addr() == addr);
+                    });
+                    if found {
+                        let frame = frame.snapshot();
+                        result.push(if frame.line == 0 {
+                            format!("StackFrame {}", frame.func_name)
+                        } else {
+                            format!("StackFrame {} ({}:{}:{})", frame.func_name, frame.file, frame.line, frame.column)
+                        });
+                    }
+                }
+            });
+        }
+    }
+
     /// Visit every register of this context's frames as a GC root. Same contract as
     /// [`Self::scan_frames_parked`].
     ///
@@ -1306,6 +1345,7 @@ pub fn push_frame(ctx: &crate::vm::VmContext, frame: crate::exec::frames::VmFram
 pub fn current_tier(ctx: &crate::vm::VmContext) -> Option<&super::engine::ActiveTier> {
     #[cfg(feature = "jit")]
     {
+        if ctx.exec().private_depth.load(Ordering::Relaxed) != 0 { return None; }
         let pointer = ctx.exec().jit_head.jit.load(std::sync::atomic::Ordering::Acquire);
         // SAFETY: construction and refresh only cache tiers from the core the
         // context owns. The registry retains the installed tier for its lifetime.

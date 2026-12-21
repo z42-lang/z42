@@ -53,7 +53,6 @@ pub(crate) fn freeze(extensions: VmExtensions) -> ExtensionState {
     add(&mut defaults, crate::loader::native_library::SearchPaths(crate::loader::native_paths::candidates));
     add(&mut defaults, corelib::application::Services {
         run_isolated,
-        with_plugin,
         report_on_exit,
         interp_available,
         jit_available,
@@ -172,18 +171,6 @@ pub(crate) fn resolve_package_search(
 fn run_isolated(path: &str, entry: Option<&str>, libs: Option<PathBuf>, vfs: &Arc<dyn Vfs>) -> anyhow::Result<()> {
     let program = load_isolated(path, libs, vfs)?;
     program.run_with_exit_report(|| program.run_entry(entry))
-}
-
-fn with_plugin(
-    path: &str, libs: Option<PathBuf>, vfs: &Arc<dyn Vfs>, run: &mut dyn FnMut(&VmContext) -> anyhow::Result<()>,
-) -> anyhow::Result<()> {
-    let program = load_isolated(path, libs, vfs)?;
-    let ctx = program.context();
-    #[cfg(feature = "native-interop")]
-    let _vm = crate::exec::VmGuard::enter(ctx);
-    let _heap = crate::gc::ambient::HeapGuard::enter(ctx.heap());
-    ctx.loader().drain_pending_type_loads();
-    run(ctx)
 }
 
 fn load_isolated(

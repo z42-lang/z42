@@ -659,22 +659,24 @@ fn diagnostics_only_observe_retaining_edges_from_the_last_sweep() {
     assert_eq!(report(), "Reclaimed");
 }
 
+#[cfg(feature = "interp")]
 #[test]
-fn plugin_endpoint_lives_through_unload_and_in_flight_calls() {
-    use std::sync::mpsc::{channel, TryRecvError};
-    let mut registry = ContextRegistry::new();
-    let id = registry.create_collectible("worker");
-    let (tx, rx) = channel();
-    assert!(!registry.attach_plugin(ContextId::ROOT, tx.clone()));
-    assert!(registry.attach_plugin(id, tx.clone()));
-    assert!(!registry.attach_plugin(id, tx));
-    assert_eq!(registry.reclaim(&registry.liveness_snapshot(), &HashSet::new()).0, 0);
-    let accepted = registry.plugin(id).unwrap();
-    registry.unload(id);
-    assert!(registry.plugin(id).is_none());
-    assert_eq!(registry.reclaim(&registry.liveness_snapshot(), &HashSet::from([id])).0, 0);
-    assert_eq!(registry.reclaim(&registry.liveness_snapshot(), &HashSet::new()).0, 1);
-    assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
-    drop(accepted);
-    assert!(matches!(rx.try_recv(), Err(TryRecvError::Disconnected)));
+fn private_execution_plans_release_module_only_after_explicit_unload() {
+    let ctx = crate::vm::VmContext::with_module(mk_module(&[]));
+    ctx.loader().install_lazy_loader(None, 0);
+    let mut module = mk_module(&[]);
+    module.func_index.insert("Ping".into(), 0);
+    module.functions.push(stub_function("Ping"));
+    let assembly = ctx.loader().load_reflection_fixture(module);
+    let context = ctx.loader().assembly_context(assembly).unwrap();
+    let module = ctx.loader().assembly_module(assembly).unwrap();
+    let weak = Arc::downgrade(&module);
+    ctx.core().exec().engines.invoke_private(&ctx, assembly, &module, 0, &[]).unwrap();
+    drop(module);
+    ctx.heap().collect_full();
+    assert!(weak.upgrade().is_some());
+    assert_eq!(ctx.loader().context_diagnostics(context), "Active");
+    ctx.loader().unload_context(context);
+    ctx.heap().collect_full();
+    assert!(weak.upgrade().is_none());
 }

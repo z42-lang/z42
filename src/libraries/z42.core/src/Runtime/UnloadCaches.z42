@@ -1,0 +1,47 @@
+namespace Std.Runtime;
+
+using Std.Collections;
+using Std.Threading;
+
+// 同一上下文可经 Assembly.AssemblyLoadContext 取得不同句柄。只按 VM 内唯一 ID 登记。
+// 委托是托管根，首次清理时先移出表。锁内不执行用户代码。
+internal static class UnloadCaches {
+    private static readonly object _gate = Monitor.New();
+    private static readonly Dictionary<long, List<Action>> _pending = new Dictionary<long, List<Action>>();
+
+    internal static void Register(AssemblyLoadContext context, Action cleanup) {
+        long id = context.Id;
+        Monitor.Enter(UnloadCaches._gate);
+        try {
+            if (!context.IsActive()) { throw new InvalidOperationException("Context is unloading"); }
+            if (!UnloadCaches._pending.ContainsKey(id)) {
+                UnloadCaches._pending[id] = new List<Action>();
+            }
+            UnloadCaches._pending[id].Add(cleanup);
+        } finally {
+            Monitor.Exit(UnloadCaches._gate);
+        }
+    }
+
+    internal static int Drain(long id) {
+        List<Action> pending = null;
+        Monitor.Enter(UnloadCaches._gate);
+        try {
+            if (UnloadCaches._pending.ContainsKey(id)) {
+                pending = UnloadCaches._pending[id];
+                UnloadCaches._pending.Remove(id);
+            }
+        } finally {
+            Monitor.Exit(UnloadCaches._gate);
+        }
+        if (pending == null) { return 0; }
+        foreach (Action cleanup in pending) {
+            try { cleanup(); }
+            catch (Exception ex) {
+                try { RuntimeErrorLog.Write("AssemblyLoadContext cleanup failed: " + ex.Message); }
+                catch (Exception ignored) {}
+            }
+        }
+        return pending.Count;
+    }
+}

@@ -36,6 +36,34 @@ pub use decode::{decode_program_file, decode_program_bytes};
 pub use indices::build_block_indices;
 
 
+/// Link only manifest dependencies present beside a trusted plugin. Never
+/// publish a private dependency to the VM-wide package or function tables.
+pub(crate) fn decode_private(vfs: &dyn Vfs, path: &str, siblings: bool) -> Result<Module> {
+    let entry = decode_program_file(vfs, path)?;
+    if !siblings { return Ok(entry.module); }
+    let base = Path::new(path).parent().unwrap_or(Path::new(""));
+    let mut seen = std::collections::HashSet::from([Path::new(path).to_owned()]);
+    let mut modules = vec![entry.module];
+    let mut pending = entry.dependencies;
+    while let Some(dep) = pending.pop() {
+        let file = Path::new(&dep.file);
+        if file.file_name() != Some(file.as_os_str()) || file.extension().is_none_or(|ext| ext != "zpkg") {
+            continue;
+        }
+        let next = base.join(file);
+        if !seen.insert(next.clone()) { continue; }
+        let name = next.to_str().context("invalid plugin dependency path")?;
+        if !vfs.exists(name) { continue; }
+        let dep = decode_program_file(vfs, name)?;
+        pending.extend(dep.dependencies);
+        modules.push(dep.module);
+    }
+    if modules.len() == 1 { return Ok(modules.pop().unwrap()); }
+    let mut linked = merge_modules(modules)?;
+    prepare_module(&mut linked)?;
+    Ok(linked)
+}
+
 /// Build the type registry, validate it, then prepare execution indices.
 fn prepare_module(module: &mut Module) -> Result<()> {
     union_layout::validate_fields(&module.classes)?;

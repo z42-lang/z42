@@ -90,6 +90,14 @@ pub fn resolve_frame_vcall<'a>(
     ctx: &'a VmContext, module: &'a Module, obj_val: &Value, method: &str, arity: usize,
     ic: Option<&VCallIc>, caller_type_args: &[String], caller_this: Option<&Value>,
 ) -> Result<ResolvedVCall<'a>> {
+    // Private virtual calls currently admit only primitive ToString. Never
+    // look up a plugin receiver's vtable entry in the host function table.
+    if module.private.is_some()
+        && !(method == "ToString" && arity == 0 && matches!(obj_val,
+            Value::I64(_) | Value::F64(_) | Value::Char(_) | Value::Bool(_) | Value::Str(_)))
+    {
+        bail!("unsupported collectible virtual receiver for {method}");
+    }
     if let Some((interface, arguments, member)) = iface_slot_method_template(method) {
         let env = crate::exec::type_param_env::TypeParamEnv::new(caller_type_args, caller_this);
         let bound = env.substituted(ctx, arguments);
