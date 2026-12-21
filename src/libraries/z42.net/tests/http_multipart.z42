@@ -1,0 +1,150 @@
+// requires-caps: entropy, socket-listen
+namespace Z42NetHttpMultipartTests;
+
+using Std.Encoding;
+using Std.Harness;
+using Std.IO;
+using Std.Net.Http;
+using Std.Threading;
+
+class ForwardUpload : Stream {
+    public bool Closed;
+    public MemoryStream Input = new MemoryStream(Utf8.GetBytes("one pass"));
+    public override bool CanRead() { return !this.Closed; }
+    public override void Close() { this.Closed = true; }
+    public override int Read(byte[] buffer, int offset, int count) {
+        return this.Input.Read(buffer, offset, count > 2 ? 2 : count);
+    }
+}
+
+string uploadBody(string boundary, string value) {
+    string prefix = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"";
+    return prefix + "tag\"\r\n\r\n日记\r\n" + prefix + "file\"; filename=\"a.txt\"\r\n"
+        + "Content-Type: text/plain; charset=utf-8\r\n\r\n" + value + "\r\n--" + boundary + "--\r\n";
+}
+
+void checkFixed(HttpRequest req, string boundary, string expected) {
+    Assert.Equal(HttpMethod.Post, req.Method);
+    Assert.Equal("multipart/form-data; boundary=" + boundary, req.Headers.Get("Content-Type"));
+    Assert.False(req.Headers.Contains("Transfer-Encoding"));
+    Assert.Equal(Utf8.GetBytes(expected).Length.ToString(), req.Headers.Get("Content-Length"));
+    Assert.Equal(expected, Utf8.GetString(req.Body));
+}
+
+[Test]
+void seekable_form_replays_same_range_through_307_then_308() {
+    using var server = new HttpServer();
+    server.Bind("127.0.0.1", 0);
+    string url = "http://127.0.0.1:" + server.LocalPort().ToString() + "/start";
+    var file = new MemoryStream(Utf8.GetBytes("skip你好\0z42\r\n"));
+    file.Seek(4L, SeekOrigin.Begin);
+    var form = new MultipartFormData();
+    form.AddField("tag", "日记").AddFile("file", "a.txt", file, "text/plain; charset=utf-8");
+    string expected = uploadBody(form.Boundary, "你好\0z42\r\n");
+    var req = new HttpRequest(HttpMethod.Post, url);
+    req.SetMultipartForm(form).SetHeader("Transfer-Encoding", "identity");
+    Thread worker = Thread.Start(() => {
+        server.HandleNext(ctx => {
+            checkFixed(ctx.Request, form.Boundary, expected);
+            var redirect = new HttpResponse(307, "Temporary Redirect", new HttpHeaders(), new byte[0]);
+            redirect.Headers.Set("Location", "/middle");
+            ctx.Send(redirect);
+        });
+        server.HandleNext(ctx => {
+            Assert.Equal("/middle", ctx.Request.Url);
+            checkFixed(ctx.Request, form.Boundary, expected);
+            var redirect = new HttpResponse(308, "Permanent Redirect", new HttpHeaders(), new byte[0]);
+            redirect.Headers.Set("Location", "/finish");
+            ctx.Send(redirect);
+        });
+        server.HandleNext(ctx => {
+            Assert.Equal("/finish", ctx.Request.Url);
+            checkFixed(ctx.Request, form.Boundary, expected);
+            ctx.SendText(200, "uploaded");
+        });
+    });
+    using var client = new HttpClient();
+    client.SetMaxRedirects(2);
+    client.SetTimeout(10000);
+    var result = client.Send(req);
+    worker.Join();
+    Assert.Equal(200, result.StatusCode);
+    Assert.Equal("uploaded", result.BodyAsString());
+    Assert.Equal(file.Length(), file.Position());
+}
+
+void checkForward(int status) {
+    using var server = new HttpServer();
+    server.Bind("127.0.0.1", 0);
+    string url = "http://127.0.0.1:" + server.LocalPort().ToString() + "/start";
+    var file = new ForwardUpload();
+    var form = new MultipartFormData();
+    form.AddField("tag", "日记").AddFile("file", "a.txt", file, "text/plain; charset=utf-8");
+    var req = new HttpRequest(HttpMethod.Post, url);
+    req.SetMultipartForm(form).SetHeader("Content-Length", "1");
+    Thread worker = Thread.Start(() => {
+        server.HandleNext(ctx => {
+            Assert.Equal("multipart/form-data; boundary=" + form.Boundary, ctx.Request.Headers.Get("Content-Type"));
+            Assert.Equal("chunked", ctx.Request.Headers.Get("Transfer-Encoding"));
+            var resp = new HttpResponse(status, "Redirect", new HttpHeaders(), ctx.Request.Body);
+            if (ctx.Request.Headers.Contains("Content-Length")) resp.Headers.Set("X-Conflicting-Length", "yes");
+            resp.Headers.Set("Location", "/again");
+            ctx.Send(resp);
+        });
+        server.Stop();
+    });
+    using var client = new HttpClient();
+    client.SetTimeout(10000);
+    client.SetMaxRedirects(1);
+    var result = client.Send(req);
+    worker.Join();
+    Assert.Equal(status, result.StatusCode);
+    Assert.False(result.Headers.Contains("X-Conflicting-Length"));
+    Assert.Equal(uploadBody(form.Boundary, "one pass"), result.BodyAsString());
+    Assert.Equal("/again", result.Headers.Get("Location"));
+    Assert.False(file.Closed);
+}
+
+[Test]
+void chunked_form_returns_307_without_resending() {
+    checkForward(307);
+}
+
+[Test]
+void chunked_form_returns_308_without_resending() {
+    checkForward(308);
+}
+
+[Test]
+void streaming_response_echoes_binary_file_across_multiple_upload_buffers() {
+    using var server = new HttpServer();
+    server.Bind("127.0.0.1", 0);
+    string url = "http://127.0.0.1:" + server.LocalPort().ToString() + "/binary";
+    byte[] data = new byte[65537];
+    for (int i = 0; i < data.Length; i++) data[i] = (byte)(i & 255);
+    var form = new MultipartFormData();
+    form.AddFile("f", "bytes", new MemoryStream(data));
+    string head = "--" + form.Boundary + "\r\nContent-Disposition: form-data; name=\"f\"; filename=\"bytes\""
+        + "\r\nContent-Type: application/octet-stream\r\n\r\n";
+    Thread worker = Thread.Start(() => {
+        server.HandleNext(ctx => {
+            ctx.Send(new HttpResponse(200, "OK", new HttpHeaders(), ctx.Request.Body));
+        });
+    });
+    using var client = new HttpClient();
+    client.SetTimeout(10000);
+    var response = client.SendStreaming(new HttpRequest(HttpMethod.Post, url).SetMultipartForm(form));
+    try {
+        var body = response.BodyStream;
+        if (body == null) throw new IOException("missing echo body");
+        Assert.Equal(head, Utf8.GetString(body.ReadExactly(Utf8.GetBytes(head).Length)));
+        byte[] received = body.ReadExactly(data.Length);
+        for (int i = 0; i < data.Length; i++) {
+            if (received[i] != data[i]) throw new IOException("echo differs at " + i.ToString());
+        }
+        Assert.Equal("\r\n--" + form.Boundary + "--\r\n", Utf8.GetString(body.ReadAllBytes()));
+    } finally {
+        response.BodyStream.Close();
+        worker.Join();
+    }
+}
