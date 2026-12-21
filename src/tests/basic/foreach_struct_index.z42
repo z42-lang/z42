@@ -1,0 +1,44 @@
+using Std.Collections;
+
+[Record] public struct Row(int Number, int Other);
+
+struct RowView {
+    public int Length;
+    public KeyValuePair<int, int> this[int i] { get { return new KeyValuePair<int, int>(i, i + 1); } }
+}
+
+class Rows {
+    public int Counts;
+    public int Reads;
+    public int Count() { this.Counts++; return 5; }
+    public Row this[int i] { get { this.Reads++; return new Row(i, i + 1); } }
+}
+
+class Source {
+    public int Calls;
+    public Rows Value = new Rows();
+    public Rows Load() { this.Calls++; return this.Value; }
+}
+
+void Main() {
+    var source = new Source();
+    int sum = 0;
+    foreach (var item in source.Load()) {
+        if (item.Number == 1) { continue; }
+        sum += item.Other;
+        if (item.Number == 3) { break; }
+    }
+    Assert.Equal(8, sum);
+    Assert.Equal(1, source.Calls);
+    Assert.Equal(1, source.Value.Counts);
+    Assert.Equal(4, source.Value.Reads);
+
+    var view = new RowView();
+    view.Length = 3;
+    sum = 0;
+    foreach (var (a, b) in view) { sum += a + b; }
+    Assert.Equal(9, sum);
+    var rows = new List<Row>();
+    rows.Add(new Row(1, 7));
+    foreach (var row in rows) { Assert.Equal(7, row.Other); }
+}

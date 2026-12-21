@@ -81,6 +81,8 @@ int TotalLength(Message[] messages) {
 > `Count` 写成**属性**也认：auto 属性的存储叫 `__prop_Count`、计算属性根本没有存储，所以不能按源名发 `field_get`。
 
 
+当集合或元素是结构体时，也可以使用整数索引器。集合表达式和计数成员在循环开始前各求值一次，进入每一轮时读取相应下标。JSON 对象和 TOML 表的 `Entries()` 视图支持这种遍历，也支持 `foreach (var (key, value) in node.Entries())` 解构。
+
 ### 路径 3：枚举器协议
 
 类型提供 `GetEnumerator()` 即可，**不要求显式实现 `IEnumerable<T>`**——按形状匹配，

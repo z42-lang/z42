@@ -315,7 +315,7 @@ z42 无独立的 finally 执行机制——`StmtEmitter._emitTry`（语句 & 控
 其余 `foreach (T x in coll)` 按目标静态类型走**三-path 决策树**（`StmtBinder._bindForeach`，优先级从上到下、首个命中即用）：
 
 1. **数组**（`coll` 是 `Z42ArrayType`）→ `ArrayLen` 求长 + `ConstI32` 计数器 + `ArrayGet` 取元素（`_emitForeach` 计数器循环）。
-2. **索引鸭子**（类有 `get_Item` **且** `Count` 字段、方法或属性）→ 循环前读取 `Count`，再以 `get_Item(i)` 访问元素（`List` 等；比 C# 更快，省 enumerator 构造 + 每步两次 VCall）。
+2. **整数索引器**：按优先级选择 `Count` 或 `Length`（字段、属性或方法），循环前求值一次。接收者或元素是非标量结构体时，`_bindStructIndexLoop` 保存接收者，再把计数、下标读取和循环体绑定为普通 `for`。这样结构体方法使用直接调用，具体结构体返回值使用隐藏返回槽，擦除类型参数的索引器沿用普通下标的拆箱规则。其余索引器走 `_emitForeach` 的计数循环。
 3. **IEnumerable 协议**（既非数组、也无 `get_Item`+`Count`，但有 `GetEnumerator()`）→ **binder 脱糖**（`_bindForeachEnumerable`）成既有 AST：
    ```
    { var __e = <coll>.GetEnumerator();
