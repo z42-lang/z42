@@ -10,6 +10,8 @@ class CiFakeGitHub : CiGitHub {
     public JsonValue Annotations;
     public JsonValue Compare;
     public int Posts;
+    public int Signals;
+    public JsonValue Status = JsonValue.Parse("{\"statuses\":[{\"context\":\"Nightly SDK\",\"state\":\"failure\",\"target_url\":\"https://github.com/owner/repo/actions/runs/42\"}]}");
     public int Reads;
     public string Race = "";
     public CiFakeGitHub() {
@@ -24,6 +26,7 @@ class CiFakeGitHub : CiGitHub {
         this.Compare = JsonValue.Parse("{\"files\":[]}");
     }
     public override JsonValue Get(string path) {
+        if (path == "repos/owner/repo/commits/abc/status?per_page=100") { return this.Status; }
         if (path.Contains("/compare/")) { return this.Compare; }
         if (path.EndsWith("/pulls/3")) { return this.Pr; }
         if (path.EndsWith("/git/ref/heads/main")) {
@@ -46,6 +49,11 @@ class CiFakeGitHub : CiGitHub {
         if (path.EndsWith("/jobs?filter=latest&per_page=100") && key == "jobs") { return this.Jobs; }
         if (path.EndsWith("/check-runs/7/annotations?per_page=100")) { return this.Annotations; }
         throw new Exception("unexpected fake API pages " + path);
+    }
+    public override void PendingNightly(string path, string url, string attempt) {
+        if (this.Posts != 1 || path != "repos/owner/repo/statuses/abc" || url != "https://github.com/owner/repo/actions/runs/42"
+            || attempt != "2") { throw new Exception("wrong pending signal"); }
+        this.Signals = this.Signals + 1;
     }
     public override void Post(string path) {
         _gateAssert(path == "repos/owner/repo/actions/runs/42/rerun-failed-jobs", "retry queues failed jobs and ci-ok together");
@@ -77,6 +85,7 @@ void _ciRetryChecks() {
 
 CiFakeGitHub _ciFailedMain() {
     var api = new CiFakeGitHub();
+    api.RunData.Set("html_url", JsonValue.OfString("https://github.com/owner/repo/actions/runs/42"));
     api.RunData.Set("event", JsonValue.OfString("push"));
     api.RunData.Set("head_branch", JsonValue.OfString("main"));
     api.RunData.Set("pull_requests", JsonValue.OfArray());
@@ -88,7 +97,17 @@ CiFakeGitHub _ciFailedMain() {
 void _ciMainRetryChecks() {
     _ciNightlyInputChecks();
     var api = _ciFailedMain();
-    _gateAssert(_ciRetry(api, "owner/repo", "42", 1L, false).Contains("2/3") && api.Posts == 1, "main recovers a blocked nightly");
+    _gateAssert(_ciRetry(api, "owner/repo", "42", 1L, false).Contains("2/3") && api.Posts == 1 && api.Signals == 1, "main signals pending after a blocked nightly retry");
+    api = _ciFailedMain();
+    api.Jobs.At(3).Set("conclusion", JsonValue.OfString("skipped"));
+    _ciRetry(api, "owner/repo", "42", 1L, false);
+    _gateAssert(api.Signals == 1, "runner cancellation skipped publication; rerun reuses the planner");
+    foreach (var field in new string[]{ "context", "target_url", "state" }) {
+        api = _ciFailedMain();
+        api.Status.Get("statuses").At(0).Set(field, JsonValue.OfString(field == "state" ? "success" : "other"));
+        _ciRetry(api, "owner/repo", "42", 1L, false);
+        _gateAssert(api.Posts == 1 && api.Signals == 0, "retry preserves unrelated or verified status: " + field);
+    }
     api = _ciFailedMain(); api.Race = "main"; _ciAssertSkipped(api, "main advanced");
     api = _ciFailedMain(); api.RunData.Get("head_repository").Set("full_name", JsonValue.OfString("fork/repo"));
     _ciAssertSkipped(api, "foreign push");

@@ -256,7 +256,8 @@ GitHub 放弃获取 runner 时，job API 可能报告 `cancelled`，`needs` 矩�
 - 一次 API 请求重跑失败 job 及其下游（含 `ci-ok`），复用成功 job 的产物。最多两次自动重试，总 attempt
   上限为 3；用户手动重试也计入这个上限。请求前再次检查运行状态与分支 head，避免恢复已过期的运行。
 - 仅当宿主测试或打包任务确认未获得 runner 时，main 上的 `publish-nightly` 才允许随之恢复，且其唯一失败步骤必须是 `Verify nightly inputs`。归档汇总或上传失败仍需人工排查。
-- 恢复 workflow 只执行自身可信 revision 的脚本，不检出 PR、不消费 PR artifacts；写权限只用于请求重跑。
+- 恢复 workflow 只执行自身可信 revision 的脚本，不检出 PR、不消费 PR artifacts。写权限用于请求重跑和更新 main 的发布状态。
+- 仅重跑失败作业时，已成功的规划作业不会重新写入等待状态。GitHub 接受 main 重试请求后，恢复程序将同一运行的 `Nightly SDK` 失败状态改回 pending，标明重试轮次。已发布的 SDK、其他运行和 PR 的状态保持不变。首轮失败仍保留在 Actions 记录中，最终结果由重跑的 `ci-ok` 写入。
 
 auto-merge 等待实际测试与 `ci-ok` 重跑通过后继续；恢复 workflow 自己成功不代表 PR 已通过。
 重试耗尽仍失败时保持阻挡，需排查 runner 容量或改用有保障的 runner。

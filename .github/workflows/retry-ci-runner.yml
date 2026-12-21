@@ -14,6 +14,7 @@ on:
 permissions:
   contents: read
   actions: write
+  statuses: write  # Restore pending only for an accepted main retry.
   checks: read
   pull-requests: read
 

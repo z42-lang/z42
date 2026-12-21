@@ -73,6 +73,23 @@ bool _ciFailedInputCheck(JsonValue job) {
     return blocked;
 }
 
+// Failed-jobs reruns reuse a successful planner, so its waiting signal does not run again.
+// Only replace this run's failed publication status, never a verified SDK or another run.
+void _ciRetryNightly(CiGitHub api, string prefix, JsonValue run, string next) {
+    string url = _ciString(run, "html_url");
+    if (url.Length == 0) { return; }
+    string head = _ciString(run, "head_sha");
+    JsonValue statuses = api.Get(prefix + "/commits/" + head + "/status?per_page=100").Get("statuses");
+    for (int i = 0; i < statuses.Count(); i = i + 1) {
+        JsonValue item = statuses.At(i);
+        if (_ciString(item, "context") != "Nightly SDK") { continue; }
+        if (_ciString(item, "target_url") == url && _ciString(item, "state") == "failure") {
+            api.PendingNightly(prefix + "/statuses/" + head, url, next);
+        }
+        return;
+    }
+}
+
 string _ciRetry(CiGitHub api, string repo, string id, long attempt, bool dryRun) {
     string prefix = "repos/" + repo;
     string path = prefix + "/actions/runs/" + id;
@@ -101,8 +118,13 @@ string _ciRetry(CiGitHub api, string repo, string id, long attempt, bool dryRun)
     if (blocked && !missingProducer) { return "Skipped: nightly input check failed independently."; }
     JsonValue fresh = api.Get(path);
     if (!_ciEligibleRun(fresh, run.Get("run_attempt").AsLong()) || !_ciCurrentHead(api, prefix, fresh)) { return "Skipped: the head or run changed during inspection."; }
-    string message = "Retry attempt " + (run.Get("run_attempt").AsLong() + 1L).ToString() + "/3: " + names + "; rerun ci-ok too.";
+    string next = (run.Get("run_attempt").AsLong() + 1L).ToString();
+    string message = "Retry attempt " + next + "/3: " + names + "; rerun ci-ok too.";
     if (dryRun) { return "Dry run: " + message; }
     api.Post(path + "/rerun-failed-jobs");
+    if (_ciMainPush(fresh, repo)) {
+        try { _ciRetryNightly(api, prefix, fresh, next); }
+        catch (Exception e) { return message + " Warning: could not refresh Nightly SDK status: " + e.Message; }
+    }
     return message;
 }
