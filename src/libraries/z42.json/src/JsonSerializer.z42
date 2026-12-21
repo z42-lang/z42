@@ -55,6 +55,41 @@ public static class JsonSerializer {
         return JsonBinder.FromJson(type, JsonValue.Parse(json));
     }
 
+    /// 按顺序将严格 UTF-8 顶层数组的每一项绑定为 T，绑定成功后立即调用 consume。
+    ///
+    /// 只构建当前元素的值树。单个词元的字符上限与 JsonTokenReader 相同。
+    /// JSON null 可交付给引用类型，值类型收到 null 时抛 JsonException。
+    /// 绑定错误带从零开始的数组下标和成员路径。数组结束后仍校验文档尾部。
+    /// 读取、绑定或回调失败时立即停止，已发生的回调不会回滚。源流可能预读，始终由调用方关闭。
+    public static void DeserializeArray<T>(Stream source, Action<T> consume, int maxTokenChars = 1048576) {
+        if (consume == null) throw new ArgumentNullException("consume");
+        var input = new JsonTokenReader(source, maxTokenChars);
+        if (!input.Read() || input.Kind != JsonTokenKind.StartArray) {
+            throw new JsonException("expected JSON array at root");
+        }
+        Type target = typeof(T);
+        // 反射结果可能是装箱的基元。复用一个类型化槽位，在进入泛型回调前按 T 拆箱。
+        T[] slot = new T[1];
+        Array storage = (Array)slot;
+        long index = 0;
+        while (true) {
+            try {
+                if (!input.Read() || input.Kind == JsonTokenKind.EndArray) break;
+                JsonValue value = input.ReadCurrentValue();
+                if (value.IsNull() && target.IsValueType) {
+                    throw new JsonException("cannot bind null to " + target.FullName);
+                }
+                storage.SetValue(JsonBinder.BindValue(target, value), 0);
+            } catch (JsonException e) {
+                e.Message = "$[" + index.ToString() + "]" + e._bindingPath + ": " + e.Message;
+                throw e;
+            }
+            consume(slot[0]);
+            index++;
+        }
+        input.Read();
+    }
+
     private static bool _isScalarTarget<T>(object value) { return value is T; }
 
     // A null writer requests a DOM value. Otherwise emit into the current traversal.
