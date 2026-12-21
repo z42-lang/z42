@@ -62,6 +62,9 @@ pub(crate) fn write_union(ctx: &VmContext, field: &str, value: &Value) -> OpResu
 
 /// `StaticGet`。`field_id` = 解析好的槽号（`None` → 按名找，惰性分配槽号）。
 pub fn static_get(ctx: &VmContext, module: &Module, field: &str, field_id: Option<u32>) -> OpResult<Value> {
+    if let Some(fields) = &module.private {
+        return fields.read(field).ok_or_else(|| OpError::internal(format!("unsupported private static {field}")));
+    }
     barrier(ctx, module, field, field_id)?;
     let v = match field_id {
         Some(id) => ctx.statics().get(StaticFieldId(id)),
@@ -83,6 +86,12 @@ pub fn static_get(ctx: &VmContext, module: &Module, field: &str, field_id: Optio
 
 /// `StaticSet`。
 pub fn static_set(ctx: &VmContext, module: &Module, field: &str, field_id: Option<u32>, v: Value) -> OpResult<()> {
+    if let Some(fields) = &module.private {
+        if !fields.write(field, v) {
+            return Err(OpError::internal(format!("invalid private static assignment {field}")));
+        }
+        return Ok(());
+    }
     barrier(ctx, module, field, field_id)?;
     store(ctx, field, field_id, v)
 }

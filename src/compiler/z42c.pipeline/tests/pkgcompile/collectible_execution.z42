@@ -1,0 +1,115 @@
+namespace Z42cPipelinePkgCompileTests;
+using Std.Harness;
+using Std.IO;
+using Std.Reflection;
+using Z42.Pipeline;
+using Z42.Package;
+
+public class HostMessage {
+    public int Number;
+}
+
+class HostRoot {
+    public static object Saved;
+}
+
+string _sharedPackage(string dir, string version) {
+    string source = "namespace PrivateDemo; public class Entry {"
+        + " public object Saved; public int Count;"
+        + " public Entry() { this.Count = 41; }"
+        + " public object Store(object value) { this.Saved = value; return this.Saved; }"
+        + " public object Current { get { return this.Saved; } set { this.Saved = value; } }"
+        + " public string Invoke(string input) { return input; }"
+        + " public int Next() { this.Count = this.Count + 1; return this.Count; }"
+        + " public string Version() { return \"" + version + "\"; } }";
+    CompileInputs inputs = _inputs(source, "lib");
+    inputs.Name = "private.demo";
+    inputs.LibsDirs = Environment.GetEnvironmentVariable("Z42_LIBS", "").Split(":");
+    inputs.LibsDirsN = inputs.LibsDirs.Length;
+    CompileArtifacts art = PackageCompile.Compile(inputs);
+    Assert.Equal(0, art.ErrorCount);
+    string path = Path.Join(dir, version + ".zpkg");
+    File.WriteAllBytes(path, ZpkgWriterZ.WritePacked(art.Z, false).ToBytes());
+    return path;
+}
+
+MethodInfo _privateMethod(Type type, string name) {
+    foreach (MethodInfo method in type.GetMethods()) {
+        if (method.Name == name) { return method; }
+    }
+    throw new InvalidOperationException(name);
+}
+
+long _keepPrivateInstance(string first, string second) {
+    var a = AssemblyLoadContext.CreateCollectible("a");
+    var b = AssemblyLoadContext.CreateCollectible("b");
+    try {
+        Type t = a.Load(first).GetTypes()[0];
+        Type u = b.Load(second).GetTypes()[0];
+        object instance = Activator.CreateInstance(t);
+        object other = u.GetConstructors()[0].Invoke(new object[0]);
+        Assert.True(instance.GetType() == t);
+        Assert.True(other.GetType() == u);
+        Assert.True(t != u);
+        Assert.True(instance.GetType().IsCollectible);
+        Assert.Null(Type.GetType("PrivateDemo.Entry"));
+        var message = new HostMessage();
+        message.Number = 17;
+        object result = _privateMethod(t, "Store").Invoke(instance, new object[] { message });
+        Assert.True(Object.ReferenceEquals(message, result));
+        GC.ForceCollect();
+        PropertyInfo current = t.GetProperties()[0];
+        Assert.True(Object.ReferenceEquals(message, current.GetValue(instance)));
+        current.SetValue(instance, instance);
+        Assert.True(Object.ReferenceEquals(instance, current.GetValue(instance)));
+        Assert.Equal(42, (int)_privateMethod(t, "Next").Invoke(instance, new object[0]));
+        Assert.Equal("first", (string)_privateMethod(t, "Version").Invoke(instance, new object[0]));
+        Assert.Equal("second", (string)_privateMethod(u, "Version").Invoke(other, new object[0]));
+        bool rejected = false;
+        try { _privateMethod(t, "Next").Invoke(other, new object[0]); }
+        catch (InvalidOperationException ex) { rejected = true; }
+        Assert.True(rejected);
+        HostRoot.Saved = instance;
+        return a.Id;
+    } finally {
+        a.Unload();
+        b.Unload();
+    }
+}
+
+long _retainPluginReceiver(string path) {
+    var plugin = new PluginInstance(path, "PrivateDemo.Entry");
+    try {
+        object receiver = plugin.Instance;
+        var message = new HostMessage();
+        object value = _privateMethod(receiver.GetType(), "Store").Invoke(receiver, new object[] { message });
+        Assert.True(Object.ReferenceEquals(message, value));
+        HostRoot.Saved = receiver;
+        return plugin.ContextId;
+    } finally {
+        plugin.Unload();
+    }
+}
+
+[Test]
+void test_collectible_shared_heap() {
+    string dir = File.CreateTempDir("shared-heap");
+    try {
+        string first = _sharedPackage(dir, "first");
+        long id = _keepPrivateInstance(first, _sharedPackage(dir, "second"));
+        GC.ForceCollect();
+        Assert.True(AssemblyLoadContext.GetUnloadDiagnostics(id).Contains("Instance=1"));
+        HostRoot.Saved = null;
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(id));
+        long pluginId = _retainPluginReceiver(first);
+        GC.ForceCollect();
+        Assert.True(AssemblyLoadContext.GetUnloadDiagnostics(pluginId).Contains("Instance=1"));
+        HostRoot.Saved = null;
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pluginId));
+    } finally {
+        HostRoot.Saved = null;
+        Directory.Delete(dir, true);
+    }
+}

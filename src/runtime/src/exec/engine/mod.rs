@@ -25,7 +25,9 @@ pub(crate) use tier::OptimizingTier;
 pub(crate) use tier::install_optimizing_tier;
 use tier::OPTIMIZING_ENGINE;
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
+use crate::object::identity::AssemblyId;
+use std::collections::{HashMap, HashSet};
 use anyhow::{bail, Result};
 use crate::zpkg::ExecMode;
 use crate::object::Value;
@@ -48,7 +50,15 @@ struct OptimizingFactory {
 unsafe impl Send for OptimizingFactory {}
 unsafe impl Sync for OptimizingFactory {}
 
+// Plans borrow function IR. Destroy the private backend before dropping its
+// module, including during VM teardown and when a call outlives the registry lock.
+struct AssemblyPlans {
+    tier: BaselineTier,
+    module: Arc<Module>,
+}
+
 pub(crate) struct EngineRegistry {
+    private: parking_lot::Mutex<HashMap<AssemblyId, Arc<AssemblyPlans>>>,
     baseline: OnceLock<Box<dyn BaselineEngine>>,
     #[cfg(all(test, feature = "interp"))]
     test_baseline_enabled: bool,
@@ -65,6 +75,7 @@ pub(crate) struct EngineRegistry {
 impl EngineRegistry {
     pub fn new() -> Self {
         Self {
+            private: Default::default(),
             baseline: OnceLock::new(),
             #[cfg(all(test, feature = "interp"))]
             test_baseline_enabled: false,
@@ -155,6 +166,33 @@ impl EngineRegistry {
     }
     pub fn tier(&self) -> Option<&ActiveTier> { self.tier.get() }
     pub fn install_tier(&self, tier: ActiveTier) -> Result<(), ActiveTier> { self.tier.set(tier) }
+    pub(crate) fn invoke_private(
+        &self, ctx: &VmContext, assembly: AssemblyId, module: &Arc<Module>, row: usize, args: &[Value],
+    ) -> Result<ExecOutcome> {
+        let plans = {
+            let mut private = self.private.lock();
+            match private.entry(assembly) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.get().clone(),
+                std::collections::hash_map::Entry::Vacant(entry) => entry.insert(Arc::new(AssemblyPlans {
+                    tier: self.baseline()?.private_tier()?,
+                    module: module.clone(),
+                })).clone(),
+            }
+        };
+        anyhow::ensure!(Arc::ptr_eq(&plans.module, module), "private module identity changed");
+        let func = module.functions.get(row).ok_or_else(|| anyhow::anyhow!("invalid private function"))?;
+        ctx.exec().with_private_plans(|| plans.tier.invoke(ctx, module, func, CallArgs::Values(args), &[]))
+    }
+
+    pub(crate) fn reclaim_assembly_plans(&self, assemblies: &HashSet<AssemblyId>) {
+        if !assemblies.is_empty() {
+            let mut private = self.private.lock();
+            for id in assemblies {
+                private.remove(id);
+            }
+        }
+    }
+
     pub(crate) fn reclaim_baseline_plans(&self, ir_ids: &[u64]) -> usize {
         if ir_ids.is_empty() {
             return 0;

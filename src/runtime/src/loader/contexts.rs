@@ -65,14 +65,6 @@ pub(crate) enum UnloadOutcome {
     NotFound,
 }
 
-/// Dropping the last sender lets the isolated VM finish its queue and exit.
-/// Only owned text crosses the VM boundary.
-pub(crate) type PluginEndpoint = std::sync::mpsc::Sender<PluginRequest>;
-pub(crate) struct PluginRequest {
-    pub(crate) input: String,
-    pub(crate) reply: std::sync::mpsc::Sender<Result<String, String>>,
-}
-
 /// Counts of retaining edges in the last completed major sweep, never handles.
 #[derive(Debug, Default)]
 pub(super) struct Retention {
@@ -92,7 +84,6 @@ struct ContextEntry {
     is_collectible: bool,
     state: ContextState,
     retained: Option<Retention>,
-    plugin: Option<PluginEndpoint>,
     assemblies: Vec<AssemblyId>,
 }
 
@@ -201,7 +192,6 @@ impl ContextRegistry {
                 is_collectible: false,
                 state: ContextState::Active,
                 retained: None,
-                plugin: None,
                 assemblies: vec![AssemblyId::ROOT],
             })]),
             assemblies: BTreeMap::from([(0, AssemblyEntry {
@@ -229,7 +219,6 @@ impl ContextRegistry {
             is_collectible: true,
             state: ContextState::Active,
             retained: None,
-            plugin: None,
             assemblies: Vec::new(),
         });
         id
@@ -239,11 +228,12 @@ impl ContextRegistry {
     /// Decoding runs outside the registry lock. Check again before publishing
     /// the assembly, under the same lock as unload.
     pub(crate) fn load_into(
-        &mut self, ctx: ContextId, name: &str, module: Module,
+        &mut self, ctx: ContextId, name: &str, mut module: Module,
     ) -> Result<AssemblyId, ContextLoadError> {
         let owner = self.contexts.get_mut(&ctx.0)
             .filter(|entry| entry.state == ContextState::Active)
             .ok_or(ContextLoadError::Inactive)?;
+        if owner.is_collectible { module.prepare_private_statics(); }
         let aid = AssemblyId(self.next_assembly);
         self.next_assembly = self.next_assembly.checked_add(1).expect("assembly ID exhaustion");
         self.assemblies.insert(aid.0, AssemblyEntry {
@@ -288,21 +278,6 @@ impl ContextRegistry {
             }
             ContextState::Unloading | ContextState::Reclaimed => UnloadOutcome::AlreadyUnloading,
         }
-    }
-
-    pub(super) fn attach_plugin(&mut self, id: ContextId, endpoint: PluginEndpoint) -> bool {
-        let Some(entry) = self.contexts.get_mut(&id.0) else { return false };
-        if !entry.is_collectible || entry.state != ContextState::Active || entry.plugin.is_some() {
-            return false;
-        }
-        entry.plugin = Some(endpoint);
-        true
-    }
-
-    pub(super) fn plugin(&self, id: ContextId) -> Option<PluginEndpoint> {
-        let entry = self.contexts.get(&id.0)?;
-        if entry.state != ContextState::Active { return None; }
-        entry.plugin.clone()
     }
 
     pub(super) fn publish_retention(&mut self, observed: HashMap<ContextId, Retention>) {

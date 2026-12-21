@@ -55,6 +55,7 @@ pub(super) unsafe extern "C" fn bind_callee(
 }
 
 pub(super) fn check_barriers_impl(ctx: &VmContext, module: &Module, callee: &Function) -> Option<Value> {
+    if module.private.is_some() { return None; }
     if let Err(msg) = ctx.initialization().ensure_module_inits(Some(&callee.name)) {
         return Some(crate::exec::make_type_init_exception(ctx, module, &msg));
     }

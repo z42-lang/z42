@@ -72,19 +72,22 @@ public sealed class AssemblyLoadContext {
     private extern void __unload();
 }
 
-/// 在独立 VM 中运行一个有状态的插件实例。只在 VM 间传递字符串。
+/// 在宿主 VM 的托管堆上运行一个有状态的插件实例。
 ///
 /// 入口为公开的无参构造类，须声明 public string Invoke(string input)。
 /// 插件与宿主具有相同的进程权限，只能加载受信任的代码。
 public sealed class PluginInstance {
     private AssemblyLoadContext _context;
+    private object _instance;
+    private object _gate;
 
     /// 从插件包构造独立实例，依赖按插件所在目录解析。
     public PluginInstance(string path, string className) {
+        this._gate = Std.Threading.Monitor.New();
         this._context = AssemblyLoadContext.CreateCollectible(className);
         bool ready = false;
         try {
-            PluginInstance.Start(this._context, path, className);
+            this._instance = PluginInstance.Start(this._context, path, className);
             ready = true;
         } finally {
             if (!ready) { this._context.Unload(); }
@@ -94,9 +97,17 @@ public sealed class PluginInstance {
     /// 可传给 AssemblyLoadContext.GetUnloadDiagnostics 的非持有标识。
     public long ContextId { get { return this._context.Id; } }
 
+    /// 直接访问插件对象。持有此引用会延迟卸载，直接反射调用由调用者同步。
+    public object Instance { get { return this._instance; } }
+
     /// 在同一实例上串行执行入口。插件失败或实例已卸载时抛出 InvalidOperationException。
     public string Invoke(string input) {
-        return PluginInstance.Call(this._context, input);
+        Std.Threading.Monitor.Enter(this._gate);
+        try {
+            return PluginInstance.Call(this._context, this._instance, input);
+        } finally {
+            Std.Threading.Monitor.ExitOne(this._gate);
+        }
     }
 
     /// 先构造新版本，成功后显式卸载旧版本并返回替代实例。失败时旧版本仍可调用。
@@ -106,12 +117,12 @@ public sealed class PluginInstance {
         return next;
     }
 
-    /// 停止接受新调用。已接受的调用可完成，最后一个引用消失后由 major GC 请求工作线程退出。
+    /// 停止接受新调用。已接受的调用可完成，最后一个引用消失后由 major GC 回收程序集。
     public void Unload() { this._context.Unload(); }
 
-    [Native("__lctx_start_plugin")]
-    private static extern void Start(AssemblyLoadContext context, string path, string className);
+    [Native("__lctx_create_plugin")]
+    private static extern object Start(AssemblyLoadContext context, string path, string className);
 
-    [Native("__lctx_invoke_plugin")]
-    private static extern string Call(AssemblyLoadContext context, string input);
+    [Native("__lctx_call_plugin")]
+    private static extern string Call(AssemblyLoadContext context, object receiver, string input);
 }

@@ -100,7 +100,7 @@ fn method_invoke_mode(
         }
         MethodDeclarationKey::Interface(..) => Err(BuiltinError::from_exception(anyhow::anyhow!("MethodInfo.Invoke: interface method has no executable body"))),
         _ if ctx.loader().assembly_is_collectible(key.assembly) => {
-            Err(BuiltinError::from_exception(anyhow::anyhow!("MethodInfo.Invoke: collectible assembly is reflection-only")))
+            collectible::call(ctx, &mi, key.assembly, &key.declaration, &call_args)
         }
         declaration => {
             let name = declaration_name(ctx, &declaration, key.assembly)
@@ -442,7 +442,7 @@ pub(super) fn construction_target(
 fn collectible_construction(ctx: &VmContext, ty: &Value) -> Result<Option<ReflectedTypeKey>, BuiltinError> {
     let owner = super::super::assemblyloadcontext::type_asm_id(std::slice::from_ref(ty));
     if ctx.loader().assembly_is_collectible(owner) {
-        return Err(BuiltinError::InvalidOperation("collectible assembly is reflection-only".into()));
+        return Err(BuiltinError::InvalidOperation("private type cannot use the root constructor".into()));
     }
     if !has_collectible_component(ctx, ty) {
         return Ok(None);
@@ -461,7 +461,7 @@ fn instance_args(ty: &Value) -> crate::object::TypeArgs {
 /// A default-initialised instance of `td` with generic arguments `type_args` — fields zeroed as
 /// `ObjNew` zeroes them (type-parameter fields included), arguments installed before the object
 /// is published (object model R4). `Null` under strict-OOM refusal.
-fn alloc_default(
+pub(super) fn alloc_default(
     ctx: &VmContext, td: &Arc<TypeDesc>, type_args: crate::object::TypeArgs,
     identity: Option<ReflectedTypeKey>,
 ) -> Value {
@@ -483,6 +483,11 @@ fn alloc_default(
 /// Only no-arg construction (test-class instantiation for the reflective test runner);
 /// parameterised CreateInstance is deferred.
 pub(crate) fn activator_create(ctx: &VmContext, t: &Value) -> Result<Value, BuiltinError> {
+    let assembly = super::super::assemblyloadcontext::type_asm_id(std::slice::from_ref(t));
+    if ctx.loader().assembly_is_collectible(assembly) {
+        let td = type_handle_of(t).ok_or_else(|| BuiltinError::InvalidOperation("Missing private type".into()))?;
+        return collectible::construct(ctx, t, assembly, td, None, &[]);
+    }
     let identity = collectible_construction(ctx, t)?;
     let args = [*t];
     let args: &[Value] = &args;
@@ -614,7 +619,13 @@ pub(crate) fn ctor_invoke(ctx: &VmContext, ci: &Value, args_arr: &Value) -> Resu
     let key = ctx.core().runtime().reflection_members.method(member_handle_of(&ci))
         .ok_or_else(|| BuiltinError::from_exception(anyhow::anyhow!("ConstructorInfo.Invoke: missing constructor declaration")))?;
     if ctx.loader().assembly_is_collectible(key.assembly) {
-        return Err(BuiltinError::InvalidOperation("collectible assembly is reflection-only".into()));
+        let td = key.declaring_type.as_ref().and_then(|k| reflected_owner_desc(ctx, &ci, k))
+            .ok_or_else(|| BuiltinError::InvalidOperation("Missing private constructor type".into()))?;
+        let args: Vec<_> = match args_arr {
+            Value::Array(a) => a.borrow().iter_boxed().map(unbox_reflective_arg).collect(),
+            _ => Vec::new(),
+        };
+        return collectible::construct(ctx, &ci, key.assembly, td, Some(&key.declaration), &args);
     }
     let linked = match key.declaration {
         MethodDeclarationKey::Function(id) => ctx.funcs().get(id),

@@ -1,6 +1,6 @@
 //! Reflection context operations keep registry guards inside Loader.
 use super::{Arc, Module, NamedFunction, RuntimeLoader};
-use crate::loader::contexts::{AssemblyId, ContextId, ContextLiveness, ContextLoadError, ContextState, PluginEndpoint, UnloadOutcome};
+use crate::loader::contexts::{AssemblyId, ContextId, ContextLiveness, ContextLoadError, ContextState, UnloadOutcome};
 use crate::object::TypeDesc;
 use crate::object::tokens::TypeId;
 
@@ -21,39 +21,32 @@ impl RuntimeLoader<'_> {
         context: ContextId,
         path: &str,
     ) -> Result<AssemblyId, ContextLoadError> {
+        self.load_private(context, path, false)
+    }
+
+    pub(crate) fn load_private(
+        &self, context: ContextId, path: &str, siblings: bool,
+    ) -> Result<AssemblyId, ContextLoadError> {
         if self.state.context_registry.lock().context_state(context) != Some(ContextState::Active) {
             return Err(ContextLoadError::Inactive);
         }
-        let decoded = crate::loader::package::decode_program_file(
-            self.state.vfs.as_ref(),
-            path,
-        )
-        .map_err(ContextLoadError::Decode)?;
+        let module = crate::loader::package::decode_private(self.state.vfs.as_ref(), path, siblings)
+            .map_err(ContextLoadError::Decode)?;
         let name = std::path::Path::new(path)
             .file_stem()
             .and_then(|name| name.to_str())
             .unwrap_or(path);
-        self.state.context_registry.lock().load_into(context, name, decoded.module)
+        self.state.context_registry.lock().load_into(context, name, module)
     }
 
     pub(crate) fn unload_context(&self, context: ContextId) -> UnloadOutcome {
         self.state.context_registry.lock().unload(context)
     }
 
-    /// Share only the SDK location, never the parent's program or plugin search roots.
-    pub(crate) fn plugin_libraries(&self) -> Option<std::path::PathBuf> {
-        self.search_dirs_snapshot().into_iter().find(|dir| {
-            dir.join(crate::loader::prelude::PRELUDE_FILE).to_str()
-                .is_some_and(|path| self.state.vfs.exists(path))
-        })
-    }
-
-    pub(crate) fn attach_plugin(&self, id: ContextId, endpoint: PluginEndpoint) -> bool {
-        self.state.context_registry.lock().attach_plugin(id, endpoint)
-    }
-
-    pub(crate) fn plugin(&self, id: ContextId) -> Option<PluginEndpoint> {
-        self.state.context_registry.lock().plugin(id)
+    pub(crate) fn active_plugin(&self, id: ContextId) -> Option<AssemblyId> {
+        let registry = self.state.context_registry.lock();
+        if registry.context_state(id) != Some(ContextState::Active) { return None; }
+        registry.context_assemblies(id).first().copied()
     }
 
     pub(crate) fn unloading_snapshot(&self, id: ContextId) -> Option<ContextLiveness> {

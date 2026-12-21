@@ -433,7 +433,6 @@ fn empty_generic_instance_preserves_nested_private_identities_until_last_root_dr
     assert!(!type_is_assignable_from(&ctx, &closed, &swapped));
     assert!(matches!(alc::type_is_collectible(&ctx, &closed), Ok(Value::Bool(true))));
     assert!(matches!(alc::type_is_collectible(&ctx, &def), Ok(Value::Bool(false))));
-    assert!(matches!(invoke::activator_create(&ctx, &a), Err(BuiltinError::InvalidOperation(_))));
     let expected = reflected_type_key(&closed).unwrap();
     let nested_key = reflected_type_key(&nested);
     assert!(!ctx.heap().has_private_instances());

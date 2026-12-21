@@ -92,7 +92,7 @@ impl ContextLiveness {
         &self, object: &ScriptObject, mut visit: impl FnMut(ContextId, RetentionKind),
     ) {
         let ptr = std::ptr::from_ref(&*object.type_desc) as usize;
-        if let Some(key) = object.instance_identity() {
+        if let Some(key @ crate::object::ReflectedTypeKey::Constructed { .. }) = object.instance_identity() {
             key.visit_definitions(&mut |id| {
                 if let Some(&owner) = self.definitions.get(&id) {
                     visit(owner, RetentionKind::GenericArgument);

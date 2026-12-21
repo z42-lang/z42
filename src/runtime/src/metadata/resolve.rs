@@ -348,7 +348,7 @@ pub fn resolve_function_tokens(
         // ordering doesn't matter. Resolution is "always succeed" — if the
         // name was first seen in this module, this is the allocation site.
         let static_field_tokens: Vec<AtomicU32> = static_site_names.iter()
-            .map(|name| AtomicU32::new(svc.statics().resolve(name).0))
+            .map(|name| AtomicU32::new(if module.private.is_some() { UNRESOLVED } else { svc.statics().resolve(name).0 }))
             .collect();
 
         // defer-class-initialization (T3): 静态字段引用是「首次主动使用」的一种，
@@ -364,6 +364,7 @@ pub fn resolve_function_tokens(
         // 否则会在函数解析期就跑掉类型初始化器，破坏「首次使用前」语义。
         let mut pending_type_loads: Vec<String> = Vec::new();
         for name in &static_site_names {
+            if module.private.is_some() { break; }
             let Some((class_fq, _field)) = name.rsplit_once('.') else { continue };
             if svc.has_loaded_type(class_fq) { continue; }
             pending_type_loads.push(class_fq.to_string());

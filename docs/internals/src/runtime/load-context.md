@@ -24,7 +24,7 @@ GC 在暂停期间遍历幸存对象，回收快照中没有被保留的上下�
       root context(0)     collectible "A"(1)          collectible "B"(2)
       IsCollectible=F     IsCollectible=T             IsCollectible=T
       入口与依赖逐包登记   上下文持有已加载模块          上下文持有已加载模块
-      执行查找             载入的 zpkg → 反射可见         ...
+      执行查找             载入的 zpkg → 反射与同步调用         ...
 ```
 
 - **root**（`ContextId(0)`，VM 存活期间常驻）承载入口与已登记的执行依赖。
@@ -37,9 +37,9 @@ GC 在暂停期间遍历幸存对象，回收快照中没有被保留的上下�
 | `Std.Runtime.AssemblyLoadContext` | `Default()`（静态） | 永驻 root 上下文 |
 | | `CreateCollectible(name)`（静态） | 建可回收上下文 |
 | | `Id` / `GetUnloadDiagnostics(id)` | 用 VM 内编号查询卸载状态和保留边 |
-| `Std.Runtime.PluginInstance` | `Invoke` / `Reload` / `Unload` | 独立 VM 中的有状态实例 |
+| `Std.Runtime.PluginInstance` | `Instance` / `Invoke` / `Reload` / `Unload` | 宿主堆上的有状态实例 |
 | `Std.Runtime.AssemblyLoadContext` | `Name` / `IsCollectible`（实例属性） | 名字 / 是否可回收 |
-| | `Load(zpkgPath) -> Assembly`（实例） | 载入 zpkg（反射可见，暂不可跨 context 调用） |
+| | `Load(zpkgPath) -> Assembly`（实例） | 载入 zpkg，支持下述同步反射调用 |
 | | `GetAssemblies()`（实例） | 已载入的 assembly |
 | | `Unload()`（实例） | 标记 Unloading，GC 惰性回收（root 抛 `InvalidOperationException`）——见下「卸载 / 回收」 |
 | `Std.Reflection.Assembly` | `Name` / `IsCollectible` / `AssemblyLoadContext` / `GetTypes()` | zpkg 的运行时反射投影 |
@@ -77,8 +77,16 @@ root 的执行依赖逐包登记。`AssemblyLoadContext.Load` 调用
 若卸载已开始则拒绝登记，不分配程序集编号，也不写入类型反向索引。此操作不向 root 执行注册表发布符号。Builtin 将返回的 assembly ID
 包装为托管对象，并负责映射加载错误。`GetTypes()` 按 FQ 名有序返回（`assembly_types` sort，避免 HashMap 非确定序）。
 
-根上下文的类型描述符记录各自声明的实例构造器。构造器反射按 TypeId 取得已注册描述符，入口包和
-惰性加载包共用该清单。仅存于隔离上下文的类型走反射可见性边界，构造器枚举返回空集合。
+所有上下文共用宿主 VM 的托管堆。私有类型通过声明编号和所属程序集区分。
+`Activator.CreateInstance` 和 `ConstructorInfo.Invoke` 在宿主堆上构造实例，
+`MethodInfo.Invoke` 和属性访问器按程序集定位函数。宿主可以直接传入对象，插件保存并返回的仍是原引用。
+同名程序集的实例不能互换。调用期间固定反射句柄或实例，保证 GC 能看见活动调用的保留边。
+
+私有代码使用按程序集分开的解释器执行计划，同一个宿主可使用 JIT。回收程序集时先释放执行计划，
+再释放其借用的模块。静态标量按模块存储，未注册到宿主静态表。私有代码当前支持普通非泛型类、
+同步控制流、标量运算、字符串、实例字段、数组访问和包内静态调用。不支持私有类型初始化器、
+引用型静态字段访问、任意虚分派、异步挂起及私有泛型方法执行。入口执行前检查其可达的直接调用，
+不支持的指令会报错。已支持的宿主泛型以私有类型为实参时，仍按实参声明跟踪生命周期。
 
 ### 插件发现与执行
 
@@ -86,9 +94,9 @@ root 的执行依赖逐包登记。`AssemblyLoadContext.Load` 调用
 在 `finally` 中请求卸载。它们仍通过 `ModuleLoader.Load` 在宿主执行，使用宿主的接口和对象。
 临时上下文只管理枚举所用的副本。测试发现保存可调用的自由函数投影，仍使用默认上下文。
 
-`PluginInstance` 适合需要按版本替换且能通过字符串交换数据的受信任插件。每个实例拥有独立的
-解释器 VM、工作线程、堆、类型表和静态字段。入口包目录先于宿主标准库目录解析依赖。
-宿主和插件共享进程权限以及 VFS。宿主可使用解释器或 JIT，插件不依赖宿主对象布局。
+`PluginInstance` 为每个版本建立可卸载上下文，同目录中清单声明的依赖随入口链接到一个私有模块。
+插件与宿主共享进程权限和 VFS，只能加载受信任的代码。通过 `plugin.Instance` 取得托管对象后，
+可用反射传递对象引用。直接调用由调用者同步。
 
 ```z42
 var plugin = new PluginInstance("v1/plugin.zpkg", "Demo.Entry");
@@ -101,12 +109,10 @@ try {
 }
 ```
 
-插件类提供公开无参构造与 `public string Invoke(string input)`。工作线程在构造成功后才应答，
-把实例固定在子堆内，串行处理请求。宿主等待时进入 GC 安全点。通道只传递拥有独立存储的字符串，
-插件异常转换为宿主的 `InvalidOperationException`。替换失败时仍可使用旧实例。成功时
-`Reload` 调用旧版本的 `Unload()` 并返回新实例，调用方负责发布返回值。并发发布应由宿主同步。
-卸载后拒绝新调用，已获通道的调用可以完成。GC 移除上下文时释放通道，工作线程排空队列后退出；
-`Reclaimed` 表示宿主已移除记录，不保证工作线程已经退出。没有卸载请求时，丢失代理也不会关闭通道。
+插件类提供公开无参构造与 `public string Invoke(string input)`。`PluginInstance.Invoke` 对同一实例串行调用。
+替换失败时仍可使用旧实例。成功时 `Reload` 调用旧版本的 `Unload()` 并返回新实例，调用方负责发布返回值。
+卸载请求后包装器拒绝新调用，已接受的调用可以完成。继续持有包装器、实例或反射成员都会延迟回收。
+未调用 `Unload()` 时，即使包装器和实例都已不可达，程序集仍保持活动。
 
 ### 无强引用的卸载观察
 
@@ -172,7 +178,7 @@ GC 经 `ContextReclaim` 驱动。Loader 在适配器和快照中保存对注册�
 ## 边界与后续
 
 - **不含**：**强制卸载 / tombstone/trap**（有引用就不回收）、多路径诊断、细粒度
-  hot-reload、**同一 VM 内跨 context 执行**（collectible zpkg 只保证反射可见，其函数暂不可跨 context 调用）。
+  hot-reload 和私有代码的 JIT 编译。
 - 既有 `Std.Runtime.Runtime.LoadZpkg` / `CallStatic`（DEFERRED stub）保留不动；`AssemblyLoadContext.Load`
   是动态加载能力的正确归宿，是后续收敛的方向。
 
