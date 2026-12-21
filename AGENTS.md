@@ -19,7 +19,7 @@
    （见 [CI 期间的基线同步](docs/agent/rules/workflow.md#ci-期间的基线同步)）。
 2. **PR 冲突自动解决**：保留双方有效意图、适配调用点与测试、重新验证并推送；仅未授权的设计取舍需要裁决
    （workflow.md 阶段 6）。
-3. **验证按改动选范围，不默认全量**：开发中 `xtask test changed`，提交前 `xtask test --changed origin/main --merge-base`；
+3. **验证按改动选范围，不默认全量**：开发中 `xtask test changed`，提交前 `xtask test changed origin/main --merge-base --gate`；
    完整 `xtask test` 只用于冷验证、改门禁自身等情况（见 [workflow.md 阶段 5](docs/agent/rules/workflow.md#阶段-5验证verify)）。
 4. **没问题自动合并并清理**：并入最新 main 后按改动范围的 GREEN 全绿，即 squash 合并并清理本轮临时工作文件、
    分支与 worktree，无需等 User 确认（范围与保护条件见 workflow.md 阶段 6 第 5 步）。
@@ -31,6 +31,7 @@
    源码注释只写代码自表达不了的不变量 / 约束（判据见 workflow.md「核心模型」）。
 8. **持续迭代、持续发起 PR**：在 User 指定目标内逐轮实施、验证、开 PR、跟进至合并，再推进下一轮；
    不为每个 PR 重复索要「继续」（见 [持续迭代](docs/agent/rules/workflow.md#持续迭代与持续发起-pr)）。
+9. **结果偏离预期就继续排查**：即使门禁通过，正确性或性能未达目标也要查明原因，修复相关实现问题并用原场景复验（见[验证结果与预期不符](docs/agent/rules/workflow.md#验证结果与预期不符)）。
 
 ## 跨会话记忆（memory）
 

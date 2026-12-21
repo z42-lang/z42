@@ -1,0 +1,85 @@
+struct Counter {
+    public int Raw;
+    public int Writes;
+    public int Scale {
+        get { return this.Raw; }
+        set { this.Raw = value * 2; this.Writes++; }
+    }
+    public void Write(int n) { Scale = n; }
+    public int Read() { return Scale; }
+}
+
+struct Packet<T> {
+    public T Data;
+    public int Raw;
+    public int Level {
+        get { return this.Raw; }
+        set { this.Raw = value * 3; }
+    }
+    public void Write(int n) { Level = n; }
+    public int Read() { return Level; }
+}
+
+struct Point { public int X; }
+
+struct Holder {
+    public Point Stored;
+    public Point Position {
+        get { return this.Stored; }
+        set { value.X++; this.Stored = value; }
+    }
+}
+
+class Host { public Counter Item; }
+
+struct Outer {
+    public Counter Item;
+    public void Write(int n) { Item.Scale = n; }
+}
+
+int Next(ref int calls) { return calls++; }
+
+void Main() {
+    var c = new Counter();
+    c.Scale = 3;
+    Assert.Equal(6, c.Read());
+    c.Write(4);
+    Assert.Equal(8, c.Scale);
+    Assert.Equal(8, c.Scale++);
+    Assert.Equal(18, c.Raw);
+    Assert.Equal(3, c.Writes);
+
+    Counter[] slots = [new Counter()];
+    slots[0].Scale = 11;
+    Assert.Equal(22, slots[0].Raw);
+    var host = new Host();
+    host.Item.Scale = 12;
+    Assert.Equal(24, host.Item.Raw);
+
+    var outer = new Outer();
+    outer.Item.Scale = 13;
+    Assert.Equal(26, outer.Item.Raw);
+    outer.Write(14);
+    Assert.Equal(28, outer.Item.Raw);
+    Outer[] items = [outer];
+    int calls = 0;
+    items[Next(ref calls)].Item.Scale = 15;
+    Assert.Equal(1, calls);
+    Assert.Equal(30, items[0].Item.Raw);
+    Assert.Equal(28, outer.Item.Raw);
+
+    var box = new Packet<int>();
+    box.Data = 100;
+    box.Write(3);
+    Assert.Equal(9, box.Level);
+    box.Level = 4;
+    Assert.Equal(12, box.Read());
+    Assert.Equal(100, box.Data);
+
+    var holder = new Holder();
+    var point = new Point();
+    point.X = 6;
+    holder.Position = point;
+    Assert.Equal(7, holder.Position.X);
+    Assert.Equal(6, point.X);
+}
