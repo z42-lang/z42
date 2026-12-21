@@ -141,7 +141,10 @@ PR 的 xtask，而 xtask 的 `_root()` 取 cwd 的仓库根 = base-src（base �
 | `schedule`（每日 16:00 UTC） | 无条件全跑，外加只在这里跑的 Tier-2 平台测试 |
 | `workflow_dispatch` | 无条件全跑；格式 bump 后手动重发 nightly 的逃生口 |
 
-**空 PR 快速通道**：Git 差异为空且没有全量回退时，xtask 不选择 `host_checks`、`toolchain_build` 或 `test_assets`。只运行轻量 `detect-changes` 和必需汇总 `ci-ok`；四平台宿主、工具链及依赖链跳过。Draft 状态不作为跳过依据，有真实改动的 draft PR 正常验证。非 PR 的累计 SDK 发布与显式完整策略保留构建前提。
+**空 PR 快速通道**：只有 PR 事件明确报告整个 PR 的 `changed_files` 为数字 0 时，`detect-changes` 和 `ci-ok` 才在分配 runner 前跳过。
+保留工作流触发和必需检查名，GitHub 可将作业级 skipped 视为满足保护规则。文件数缺失、非零或类型异常时继续规划。
+Draft 状态和最后一次提交是否为空均不影响判断。首次推送文件改动时，`synchronize` 自动恢复检查。
+`workflow_run` 不提供文件数，维护流程只用带对应 head SHA 的空 PR 运行标题跳过旧运行清理。标题不参与验证或重试授权。
 
 **文档快速通道**：普通文档由 `flows.toml` 选择 `docs_checks`，在 `detect-changes` 内复用已经安装的种子 SDK，执行 `xtask check docs`，聚合链接、诊断码与测试布局检查。链接失败会在下游 job 创建之前停止；学习手册页面额外执行 `xtask test docs examples --book-only`，检查书稿与示例之间的引用。
 
@@ -293,7 +296,7 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 
 | display 名 | job key | 门控 | 矩阵 |
 |---|---|---|---|
-| `detect-changes` | `changes` | 总跑（含纯文档 `xtask check docs` 快速通道） | — |
+| `detect-changes` | `changes` | 除明确空 PR 外均运行（含纯文档检查） | — |
 | `check-archives(<plat>)` | `archive-checks` | `archive_checks && !host_package` | linux-x64 / linux-arm64 / macos-arm64 / windows-x64 |
 | `test-host(<plat>)` | `build-and-test` | `host_checks` | linux-x64 / linux-arm64 / macos-arm64 / windows-x64 |
 | `compile-toolchain(linux-x64)` | `toolchain-bootstrap` | `toolchain_build` | — |
@@ -311,7 +314,7 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 | `test-ios-sim(macos-arm64)` | `test-ios` | `platform_package ‖ ios`（PR smoke；schedule / dispatch 3 shard 全量） | 1 / 3 shard |
 | `test-android-emu(linux-x64)` | `test-android` | `platform_package ‖ android`（PR smoke；schedule / dispatch 3 shard 全量） | 1 / 3 shard |
 | `publish-nightly` | `publish-nightly` | （push to main 且 `sdk` 非 false）‖ dispatch | — |
-| `ci-ok` | `ci-ok` | 总跑（`if: always()`） | `ubuntu-slim`，Bash、jq 和 gh |
+| `ci-ok` | `ci-ok` | 除明确空 PR 且规划已跳过外均运行 | `ubuntu-slim`，Bash、jq 和 gh |
 
 **`ci-ok` 是本 workflow 的单一结论，也是 main 分支保护唯一的必需检查**（钉在 GitHub Actions app 上，别的应用
 冒充不了同名检查）：`needs` 全部其它 job，任一 failure / cancelled 即红，success / skipped 即绿。所以**凡在它
@@ -321,7 +324,7 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 在 job 级被 `if:` 整体跳过的**矩阵** job 只上报一个未展开的名字（如 `test-host(${{ matrix.platform }})`），按平台名
 列的必需检查（`test-host(linux-x64)`……）永远不会出现——纯文档 PR 走快速通道时就是这样卡住的。
 
-`if: always()` 是关键：没有它，上游一红它就被 skip，而被 skip 的必需检查视同通过。新增 job 时记得加进它的 `needs`。
+汇总条件中的 `always()` 是关键：没有它，上游一红它就被 skip，而被 skip 的必需检查视同通过。新增 job 时记得加进它的 `needs`。
 
 几条不显然的编排理由：
 

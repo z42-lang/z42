@@ -193,6 +193,10 @@ void _ciSchedulingChecks() {
         _gateAssert(section.Contains("fail-fast: ${{ github.event_name == 'pull_request' }}"), "PR matrix failure releases sibling jobs: " + name);
     }
     string aggregate = _ciJobSection(workflow, "ci-ok");
+    string validate = "github.event_name != 'pull_request' || toJSON(github.event.pull_request.changed_files) != '0'";
+    _gateAssert(planner.Contains("if: " + validate)
+        && aggregate.Contains("if: always() && (needs.changes.result != 'skipped' || " + validate + ")"),
+        "only an explicit empty PR skips both runners; failed or cancelled planners still reach ci-ok");
     _gateAssert(aggregate.Contains("if: always()") && aggregate.Contains("runs-on: ubuntu-slim")
         && !aggregate.Contains(" uses:") && aggregate.Contains("statuses: write"), "aggregate runs even after cancellation without checkout or build dependencies");
     _gateAssert(!workflow.Contains("ci-macos-arm64-") && !workflow.Contains("macos_queue")
@@ -223,6 +227,10 @@ void _ciBootstrapAvailabilityChecks() {
         && retry.Contains("github.event.action == 'completed' && github.event.workflow_run.conclusion == 'failure'"),
         "bounded recovery includes failed main pushes");
     _gateAssert(retry.Contains("ref: ${{ github.workflow_sha }}") && retry.Contains("persist-credentials: false") && !retry.Contains("sparse-checkout:"), "privileged retry executes a complete trusted checkout");
+    _gateAssert(workflow.Contains("github.event_name == 'pull_request' && toJSON(github.event.pull_request.changed_files) == '0'")
+        && workflow.Contains("format('Empty PR @ {0}', github.event.pull_request.head.sha)")
+        && retry.Contains("github.event.workflow_run.display_title != format('Empty PR @ {0}', github.event.workflow_run.head_sha)"),
+        "skip requested cleanup only for an empty PR marker matching the run head");
     _gateAssert(retry.Contains("types: [requested, completed]") && retry.Contains("run: xtask ci supersede")
         && retry.Contains("github.event.action == 'requested'"), "stale cleanup starts from a requested event before the old run can finish");
 }
