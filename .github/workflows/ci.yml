@@ -14,19 +14,23 @@ on:
   schedule:
     - cron: '0 16 * * *'
 
-# Let one main build finish and coalesce pending pushes before they need a runner.
-# main-scope includes changes from pushes replaced while pending.
+# Give each push a visible check immediately. Other events still replace older runs.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_id || 'latest' }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   # 规划器输出重 job 开关；schedule / dispatch 使用完整验证策略。
   changes:
     name: detect-changes
+    # Only coalesce pushes waiting for planning. main-scope covers replaced commits.
+    concurrency:
+      group: plan-${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || github.run_id }}
+      cancel-in-progress: false
     timeout-minutes: 15
     runs-on: ubuntu-24.04-arm
     permissions:
+      statuses: write
       actions: write        # 累计验证基线：最近成功的 main CI
       contents: read
     outputs:
@@ -54,6 +58,16 @@ jobs:
       # 当前 nightly → 本 commit 的累计改动是否影响 SDK；只在 push to main 上判，其余事件为空（= 照常发布）。
       sdk: ${{ steps.main_scope.outputs.sdk }}
     steps:
+      - name: Signal nightly waiting
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --silent "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f context="Nightly SDK" \
+            -f state=pending -f description="Waiting for CI and publication checks" \
+            -f target_url="${GITHUB_SERVER_URL:?}/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
       - uses: actions/checkout@v7
 
       - name: Bootstrap planner (xtask only)
@@ -764,6 +778,9 @@ jobs:
   #   https://github.com/<owner>/z42/releases/download/nightly/z42-sdk-nightly-<rid>.{tar.gz,zip}）。不签名，--prerelease。
   publish-nightly:
     name: publish-nightly
+    outputs:
+      update: ${{ steps.update.outcome }}
+      stale: ${{ steps.stale.outputs.stale }}
     timeout-minutes: 40
     # Normal workflow cancellation must not interrupt an already-started asset update.
     if: >-
@@ -789,6 +806,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       actions: read     # setup-z42-sdk 回退（gh run download）
+      statuses: write
       contents: write   # gh release upload / edit / create + tag ref PATCH
     steps:
       - uses: actions/checkout@v7
@@ -832,10 +850,21 @@ jobs:
           ls -la artifacts/packages/
           xtask package release nightly --channel nightly --tag nightly --version nightly
 
+      - name: Signal nightly publishing
+        if: github.event_name == 'push' && steps.stale.outputs.stale == 'false'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --silent "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f context="Nightly SDK" \
+            -f state=pending -f description="Publishing and verifying SDK assets" \
+            -f target_url="${GITHUB_SERVER_URL:?}/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
       # 原地更新 nightly，绝不删了重建：GitHub 上旧 tag 的延迟删除可能落在新 tag 之后，Release 失去 tag 会静默变回
       # draft——其它运行的 GITHUB_TOKEN 看不见它，所有种子下载失败、CI 死锁。所以只做：上传（--clobber）→ 删掉本次
       # 不再发的资产 → PATCH 移动 tag → 改标题 / 说明。
       - name: Update nightly release in place
+        id: update
         if: always() && steps.aggregate.outcome == 'success' && steps.stale.outputs.stale == 'false'
         shell: bash
         env:
@@ -1123,6 +1152,8 @@ jobs:
   # `if: always()`：上游失败时本 job 也要跑出红（被 skip 的必需检查视同通过）。新增 job 时加进 needs。
   ci-ok:
     name: ci-ok
+    permissions:
+      statuses: write
     if: always()
     needs:
       - changes
@@ -1175,3 +1206,28 @@ jobs:
             echo "note: publish-nightly 被更新的 main 运行接管（发布排队被顶替），nightly 由它发布"
           fi
           echo "✓ all jobs green or skipped"
+
+      # Use the verified upload step, not the job conclusion: a stale release also exits green.
+      - name: Report nightly result
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN: ${{ needs.changes.result }}
+          SDK: ${{ needs.changes.outputs.sdk }}
+          PUBLISH: ${{ needs.publish-nightly.result }}
+          UPDATE: ${{ needs.publish-nightly.outputs.update }}
+          STALE: ${{ needs.publish-nightly.outputs.stale }}
+        run: |
+          set -euo pipefail
+          state=success
+          case "${PLAN:?}:${SDK:-}:${PUBLISH:?}:${UPDATE:-}:${STALE:-}" in
+            success:*:success:success:false) message="Published and verified" ;;
+            success:false:skipped:*:*) message="No SDK changes; publication not required" ;;
+            success:*:success:skipped:true) message="Skipped: superseded or equivalent SDK" ;;
+            cancelled:*|*:*:cancelled:*) state=error; message="Cancelled; publication not confirmed" ;;
+            *) state=failure; message="Publication failed or blocked" ;;
+          esac
+          gh api --silent "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f context="Nightly SDK" \
+            -f state="$state" -f description="$message" \
+            -f target_url="${GITHUB_SERVER_URL:?}/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

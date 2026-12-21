@@ -155,11 +155,20 @@ PR 与 main 的不可变基线、未知输入回退及重命名边界见[流程�
 
 ### main 的累计验证与资产替换
 
-main 的 push 共用一个工作流并发组。GitHub Actions 保留正在执行的运行，新 push 替换组内等待的运行，无需先分配 runner。
-例如 A 执行期间依次收到 B、C，A 继续构建和发布，C 接替 B 等待。C 按累计范围覆盖 B 的改动，即使 C 只改了文档也不会漏发 B 的 SDK。
-新 push 需要等当前整轮 CI 结束才能启动。PR、每日全量和手动运行按 ref 和事件独立分组，组内允许取消正在执行的运行。
+main 每次 push 用独立的工作流并发组，让 GitHub 尽早创建 `detect-changes` 检查。只有规划作业共用一个等待槽。
+A 正在规划时收到 B、C，C 可以替换等待中的 B。A 结束规划后 C 即可开始规划，无需等待 A 的整轮构建。
+C 按累计范围覆盖 B 的改动。不同提交的构建可能重叠，nightly 写入仍由独立发布锁串行保护。
+PR、每日全量和手动运行按 ref 和事件独立分组，组内允许取消正在执行的运行。
 
-旧并发组仍可能有尚未结束的运行。
+main push 的规划作业拿到 runner 后，提交下新增 `Nightly SDK` 状态，链接指向该次 CI。
+等待验证和上传期间为 pending。汇总作业 `ci-ok` 根据实际发布步骤的结果更新状态：
+
+- `Published and verified` 表示本轮完成了标签、发布元数据和资产摘要校验。
+- `No SDK changes` 或 `Skipped` 表示无需发包、已有等效版本或已被更新版本取代。这些情况也可显示绿色，未上传新 SDK。
+- 取消、失败或缺少预期的发布结果时不会报告发布成功。运行被强制终止或状态接口不可用时，状态可能缺失或停在 pending。
+
+检查显示取决于 GitHub 调度。确认当前可下载的版本时仍应核对 nightly 标签和发布索引。
+
 `xtask ci supersede` 只检查最近 100 次 main push CI，先按 `scripts/flows.toml` 的 `publish` 属性检查本次 push 的 `before..head`：
 
 - 本次 push 存在资产改动，且确认当前 head 是旧 head 的后代：取消较早的运行，释放旧构建和测试。
@@ -224,7 +233,7 @@ API 的完成竞态按已完成处理，其它错误显式失败；`--dry-run` �
 
 主 CI 不设置 macOS 数量上限或仓库槽位，宿主、打包、标准库与 iOS job 可直接并行申请 runner。
 实际开始时间仍取决于 GitHub 的可用资源。整个 workflow 保留 PR 旧 head 替换和 main 资产差异取消；
-只有 nightly 写入使用 job 级互斥，避免并发修改同一个 Release。
+规划与 nightly 写入分别使用 job 级互斥，后者避免并发修改同一个 Release。
 
 macOS main push 的任务拿到 runner 后，先用种子 SDK 执行 `xtask ci refresh-plan --role <职责>`。
 它以最近成功的 main 祖先重新计算尚未验证的改动，核对完整 Git 差异后替换本 job 的本地计划；
@@ -301,7 +310,7 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 | `test-ios-sim(macos-arm64)` | `test-ios` | `platform_package ‖ ios`（PR smoke；schedule / dispatch 3 shard 全量） | 1 / 3 shard |
 | `test-android-emu(linux-x64)` | `test-android` | `platform_package ‖ android`（PR smoke；schedule / dispatch 3 shard 全量） | 1 / 3 shard |
 | `publish-nightly` | `publish-nightly` | （push to main 且 `sdk` 非 false）‖ dispatch | — |
-| `ci-ok` | `ci-ok` | 总跑（`if: always()`） | `ubuntu-slim`，仅 Bash 和 jq |
+| `ci-ok` | `ci-ok` | 总跑（`if: always()`） | `ubuntu-slim`，Bash、jq 和 gh |
 
 **`ci-ok` 是本 workflow 的单一结论，也是 main 分支保护唯一的必需检查**（钉在 GitHub Actions app 上，别的应用
 冒充不了同名检查）：`needs` 全部其它 job，任一 failure / cancelled 即红，success / skipped 即绿。所以**凡在它
