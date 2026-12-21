@@ -32,14 +32,14 @@ void test_decode_basic() {
 
 [Test]
 void test_decode_lowercase_hex() {
-    Assert.Equal("a b", Uri.DecodeComponent("a%20b"));
-    Assert.Equal("a b", Uri.DecodeComponent("a%20b"));
+    Assert.Equal("a+b", Uri.DecodeComponent("a%2bb"));
 }
 
 [Test]
-void test_decode_plus_to_space() {
-    // Form-url-encoding extension '+' → ' ' is widely expected.
-    Assert.Equal("hello world", Uri.DecodeComponent("hello+world"));
+void test_decode_plus_only_becomes_space_in_forms() {
+    Assert.Equal("hello+world", Uri.DecodeComponent("hello+world"));
+    Assert.Equal("hello+world", UriCodec.Decode("hello+world"));
+    Assert.Equal("hello world", Uri.DecodeFormComponent("hello+world"));
 }
 
 [Test]
