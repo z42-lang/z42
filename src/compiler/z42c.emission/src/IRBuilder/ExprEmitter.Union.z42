@@ -57,7 +57,7 @@ public sealed partial class ExprEmitter {
         return result;
     }
 
-    internal TypedReg _emitUnionField(TypedReg packed, Z42Type type, UnionStorageLayout layout, UnionStorageField field) {
+    internal TypedReg _emitUnionField(TypedReg packed, Z42Type type, UnionStorageLayout layout, UnionStorageField field, TypedReg word) {
         int offset = layout.PayloadOffset + field.Offset;
         if (field.Nested != null) {
             return this._unpackUnionAggregate(packed, type, layout, offset, field);
@@ -65,20 +65,25 @@ public sealed partial class ExprEmitter {
         if (StructLeafKind.IsRef(field.Kind)) {
             return this._readUnionReference(packed, field.ReferenceIndex, this._ctx.ToIrType(field.Type));
         }
-        return this._unpackUnionScalar(packed, type, layout, offset, field);
+        return this._unpackUnionScalar(packed, type, layout, offset, field, word);
     }
 
     private TypedReg _unpackUnionScalar(TypedReg packed, Z42Type type, UnionStorageLayout layout,
-                                       int offset, UnionStorageField field) {
+                                       int offset, UnionStorageField field, TypedReg word = null) {
         int width = layout.CellWidth();
-        TypedReg word = this._readUnionCell(packed, type, layout, offset / width);
-        TypedReg shifted = this._shiftUnionRight(word, offset % width);
+        if (word == null) { word = this._readUnionCell(packed, type, layout, offset / width); }
         int tag = this._ctx.ToIrType(field.Type);
         TypedReg result = this._ctx.Alloc(tag);
         if (tag == IrType.Bool) {
-            TypedReg bits = this._unionMask(shifted, field.Size);
-            this._ctx.Emit(new EqInstr(result, bits, this._unionI64(1L)));
-        } else if (tag == IrType.F32 || tag == IrType.F64) {
+            // 比较原位字节，保留整个字节等于 1 的语义。
+            long shift = (long)(offset % width) * 8L;
+            TypedReg bits = this._ctx.Alloc(IrType.I64);
+            this._ctx.Emit(new BitAndInstr(bits, word, this._unionI64(255L << shift)));
+            this._ctx.Emit(new EqInstr(result, bits, this._unionI64(1L << shift)));
+            return result;
+        }
+        TypedReg shifted = this._shiftUnionRight(word, offset % width);
+        if (tag == IrType.F32 || tag == IrType.F64) {
             string intrinsic = tag == IrType.F32 ? "__single_from_bits" : "__double_from_bits";
             this._ctx.Emit(new BuiltinInstr(result, intrinsic, new TypedReg[] { shifted }, 1));
         } else {
@@ -98,6 +103,10 @@ public sealed partial class ExprEmitter {
             this._ctx.Emit(new ShlInstr(shifted, bits, this._unionI64((long)shift)));
             bits = shifted;
         }
+        this._joinUnionBits(cells, at, bits);
+    }
+
+    private void _joinUnionBits(TypedReg[] cells, int at, TypedReg bits) {
         if (cells[at] != null) {
             TypedReg joined = this._ctx.Alloc(IrType.I64);
             this._ctx.Emit(new BitOrInstr(joined, cells[at], bits));
@@ -139,7 +148,7 @@ public sealed partial class ExprEmitter {
         }
     }
 
-    private TypedReg _readUnionCell(TypedReg storage, Z42Type type, UnionStorageLayout layout, int cell) {
+    internal TypedReg _readUnionCell(TypedReg storage, Z42Type type, UnionStorageLayout layout, int cell) {
         if (layout.Size <= 8) { return storage; }
         TypedReg result = this._ctx.Alloc(IrType.I64);
         if (layout.ReferenceCount > 0) {
@@ -240,30 +249,37 @@ public sealed partial class ExprEmitter {
         return copy;
     }
 
-    private TypedReg _unionPayloadBits(TypedReg value, Z42Type type) {
+    private void _packUnionScalar(UnionValueParts parts, int offset, UnionStorageField field, TypedReg value) {
         TypedReg result = this._ctx.Alloc(IrType.I64);
-        int tag = this._ctx.ToIrType(type);
+        int tag = this._ctx.ToIrType(field.Type);
+        if (tag == IrType.Bool) {
+            // 分支已经将布尔值规范化，可直接生成目标位置的常量。
+            long bit = 1L << ((long)(offset % parts.Width) * 8L);
+            this._emitUnionBool(value, result, bit);
+            this._joinUnionBits(parts.Cells, offset / parts.Width, result);
+            return;
+        }
         if (tag == IrType.F32 || tag == IrType.F64) {
             string intrinsic = tag == IrType.F32 ? "__single_to_bits" : "__double_to_bits";
             this._ctx.Emit(new BuiltinInstr(result, intrinsic, new TypedReg[] { value }, 1));
-            return result;
-        }
-        if (tag != IrType.Bool) {
+        } else {
             this._ctx.Emit(new ConvertInstr(result, value));
-            return result;
         }
+        this._mergeUnionBits(parts.Cells, parts.Width, offset, result, field.Size);
+    }
+
+    private void _emitUnionBool(TypedReg value, TypedReg result, long bit) {
         string yes = this._ctx.Fresh("union_bool_true");
         string no = this._ctx.Fresh("union_bool_false");
         string end = this._ctx.Fresh("union_bool_end");
         this._ctx.EndBlock(new BrCondTerm(value, yes, no));
         this._ctx.StartBlock(yes);
-        this._ctx.Emit(new ConstI64Instr(result, "1"));
+        this._ctx.Emit(new ConstI64Instr(result, bit.ToString()));
         this._ctx.EndBlock(new BrTerm(end));
         this._ctx.StartBlock(no);
         this._ctx.Emit(new ConstI64Instr(result, "0"));
         this._ctx.EndBlock(new BrTerm(end));
         this._ctx.StartBlock(end);
-        return result;
     }
 
     private TypedReg _unionMask(TypedReg word, int bytes) {

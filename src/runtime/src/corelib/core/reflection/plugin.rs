@@ -1,14 +1,12 @@
 //! The managed PluginInstance owns its receiver. No native handle roots it.
 use super::{collectible, *};
-use crate::loader::contexts::ContextId;
 
 pub(crate) fn start(
-    ctx: &VmContext, handle: &Value, id: ContextId, path: &str, class: &str,
+    ctx: &VmContext, handle: &Value, assembly: AssemblyId, class: &str,
 ) -> Result<Value, BuiltinError> {
     let invalid = BuiltinError::InvalidOperation;
-    let assembly = ctx.loader().load_private(id, path, true)
-        .map_err(|e| invalid(format!("Cannot load plugin {path}: {e:?}")))?;
-    let module = ctx.loader().assembly_module(assembly).ok_or_else(|| invalid("Missing plugin".into()))?;
+    let module = ctx.loader().active_plugin_module(assembly)
+        .ok_or_else(|| invalid("Expected an active collectible plugin assembly".into()))?;
     let td = module.type_registry.get(class)
         .ok_or_else(|| invalid(format!("Unknown plugin class {class}")))?;
     let method = format!("{class}.Invoke");
@@ -27,11 +25,11 @@ pub(crate) fn start(
 }
 
 pub(crate) fn call(
-    ctx: &VmContext, id: ContextId, receiver: &Value, input: &Value,
+    ctx: &VmContext, assembly: AssemblyId, receiver: &Value, input: &Value,
 ) -> Result<Value, BuiltinError> {
     let invalid = BuiltinError::InvalidOperation;
-    let assembly = ctx.loader().active_plugin(id).ok_or_else(|| invalid("Inactive plugin".into()))?;
-    let module = ctx.loader().assembly_module(assembly).ok_or_else(|| invalid("Missing plugin".into()))?;
+    let module = ctx.loader().active_plugin_module(assembly)
+        .ok_or_else(|| invalid("Inactive plugin".into()))?;
     let Value::Object(obj) = receiver else { return Err(invalid("Missing plugin receiver".into())); };
     let td = obj.type_desc();
     if !module.type_registry.get(&td.name).is_some_and(|decl| std::ptr::eq(&**decl, td)) {

@@ -106,11 +106,22 @@ public sealed class PatternEmitter : IBoundPatternVisitor<Unit, PatCtx> {
         string hit = fieldsToMatch == 0 ? d.MatchL : this._ctx.Fresh("union_match");
         this._ctx.EndBlock(new BrCondTerm(matches, hit, d.FailL));
         UnionPayloadLayout branch = layout.Cases[pp.UnionCase.Tag];
+        // 连续绑定可以共用同一个载荷字。其他子模式可能执行用户代码。
+        int lastCell = -1;
+        TypedReg word = null;
         for (int i = 0; i < pp.ElemCount; i = i + 1) {
             if (pp.Elems[i] is BoundWildcardPattern) { continue; }
             this._ctx.StartBlock(hit);
             UnionStorageField shape = branch.Fields[i];
-            TypedReg field = this._ee._emitUnionField(d.Subj, type, layout, shape);
+            if (shape.Kind == StructLeafKind.Prim && layout.Size > 8) {
+                int cell = (layout.PayloadOffset + shape.Offset) / layout.CellWidth();
+                if (lastCell != cell) {
+                    word = this._ee._readUnionCell(d.Subj, type, layout, cell);
+                    lastCell = cell;
+                }
+            }
+            TypedReg field = this._ee._emitUnionField(d.Subj, type, layout, shape, word);
+            if (!(pp.Elems[i] is BoundBindingPattern)) { lastCell = -1; }
             if (this._ctx.UnionTypeArgs != null && shape.Nested != null) {
                 field = this._ctx.OwnIfMethodTypeParam(field, pp.FieldTypes[i]);
             }

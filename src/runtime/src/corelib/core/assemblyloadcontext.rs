@@ -270,18 +270,29 @@ pub(crate) mod typed {
     #[builtin(name = "__lctx_unload")]
     pub(crate) fn unload(ctx: &VmContext, this: &Value) -> Result<(), BuiltinError> { lctx_unload(ctx, this) }
 
-    #[builtin(name = "__lctx_create_plugin", reenters)]
-    pub(crate) fn start_plugin(
-        ctx: &VmContext, this: &Value, path: &Str, class: &Str,
-    ) -> Result<Value, BuiltinError> {
-        super::super::reflection::plugin::start(ctx, this, ctx_handle_of(this)?, path, class)
+    #[builtin(name = "__lctx_load_linked", reenters)]
+    pub(crate) fn load_linked(ctx: &VmContext, this: &Value, path: &Str) -> Result<Value, BuiltinError> {
+        let id = ctx_handle_of(this)?;
+        if id == ContextId::ROOT {
+            return Err(BuiltinError::InvalidOperation("Linking local dependencies requires a collectible context".into()));
+        }
+        let assembly = ctx.loader().load_private(id, path.as_ref(), true)
+            .map_err(|e| BuiltinError::InvalidOperation(format!("Cannot load assembly {path}: {e:?}")))?;
+        build_assembly(ctx, assembly).map_err(BuiltinError::from_exception)
     }
 
-    #[builtin(name = "__lctx_call_plugin", reenters)]
-    pub(crate) fn invoke_plugin(
-        ctx: &VmContext, this: &Value, receiver: &Value, input: &Value,
+    #[builtin(name = "__lctx_activate_plugin", reenters)]
+    pub(crate) fn start_plugin(
+        ctx: &VmContext, assembly: &Value, class: &Str,
     ) -> Result<Value, BuiltinError> {
-        super::super::reflection::plugin::call(ctx, ctx_handle_of(this)?, receiver, input)
+        super::super::reflection::plugin::start(ctx, assembly, asm_handle_of(assembly)?, class)
+    }
+
+    #[builtin(name = "__lctx_invoke_plugin", reenters)]
+    pub(crate) fn invoke_plugin(
+        ctx: &VmContext, assembly: &Value, receiver: &Value, input: &Value,
+    ) -> Result<Value, BuiltinError> {
+        super::super::reflection::plugin::call(ctx, asm_handle_of(assembly)?, receiver, input)
     }
 
     #[builtin(name = "__lctx_id")]

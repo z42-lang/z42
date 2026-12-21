@@ -79,6 +79,8 @@ GC 在暂停期间遍历幸存对象，回收快照中没有被保留的上下�
 | | `Load(zpkgPath) -> Assembly`（实例） | 先询问解析器，全部未命中时直接加载 |
 | | `SubscribeResolving(resolver) -> IDisposable` | 按上下文登记可撤销的解析器 |
 | | `LoadFromPath(zpkgPath) -> Assembly` | 跳过回调，直接加载到当前上下文 |
+| | `Load(path, includeLocalDependencies)` | 先解析入口，未命中时按选项加载 |
+| | `LoadFromPath(path, includeLocalDependencies)` | 直接加载，可将同目录依赖和入口链接为一个程序集 |
 | | `GetAssemblies()`（实例） | 已载入的 assembly |
 | | `Unload()`（实例） | 标记 Unloading，GC 惰性回收（root 抛 `InvalidOperationException`）——见下「卸载 / 回收」 |
 | `Std.Reflection.Assembly` | `Name` / `IsCollectible` / `LoadContext` / `GetTypes()` | zpkg 的运行时反射投影 |
@@ -251,6 +253,43 @@ try {
 替换失败时仍可使用旧实例。成功时 `Reload` 调用旧版本的 `Unload()` 并返回新实例，调用方负责发布返回值。
 卸载请求后包装器拒绝新调用，已接受的调用可以完成。继续持有包装器、实例或反射成员都会延迟回收。
 未调用 `Unload()` 时，即使包装器和实例都已不可达，程序集仍保持活动。
+
+### 宿主指定程序集和卸载单元
+
+上面的路径构造方式适合独立替换一个版本。宿主需要控制装载位置时，可以先取得 `Assembly`。
+只需枚举类型、反射调用或通过共享接口使用实例时，可以直接操作程序集和对象。
+`PluginInstance` 是针对固定 `Invoke(string)` 入口的可选包装器。
+
+```z42
+var group = AssemblyLoadContext.CreateCollectible("workers");
+try {
+    var first = group.Load("v1/plugin.zpkg", true);
+    var second = group.Load("v2/plugin.zpkg", true);
+    var a = new PluginInstance(first, "Demo.Entry");
+    var b = new PluginInstance(second, "Demo.Entry");
+    string one = a.Invoke("hello");
+    string two = b.Invoke("hello");
+} finally {
+    group.Unload();
+}
+```
+
+第二个参数 `includeLocalDependencies` 控制同目录清单依赖的链接。省略或传 `false` 时只加载入口。
+传 `true` 时，直接加载要求目标 ALC 可卸载。每个入口与其同目录依赖一起登记为一个程序集，
+不会为每个依赖调用解析器。两个目录中同名的依赖可以分别保留自己的静态字段。
+
+`Load(path, true)` 先询问入口解析器。回调返回现有程序集时直接采用该结果，不追加依赖。
+回调也可以调用 `target.LoadFromPath(path, true)`，将入口和同目录依赖一起加载到指定上下文。
+此时应由 `target` 的所有者管理卸载。无回调命中时，才按请求方的参数直接加载。
+
+| 创建方式 | 谁负责卸载 | 构造失败时 |
+|---|---|---|
+| `new PluginInstance(path, className)` | 包装器拥有新上下文，可调用 `Unload`、`Reload` | 请求卸载新上下文 |
+| `new PluginInstance(assembly, className)` | 宿主拥有上下文，包装器的 `Unload` 和 `Reload` 抛出 `InvalidOperationException` | 原程序集继续登记，已有实例不受影响 |
+
+包装器持有程序集句柄。激活与调用都按该句柄的程序集编号查找模块，并在加载器锁内检查所属上下文仍为活动状态。
+同一 ALC 内的同名类型按各自声明区分。用同一程序集创建多个实例时，它们共享静态字段，各自拥有实例字段。
+卸载整个 ALC 后，所有关联包装器都拒绝新调用。需要独立卸载的插件应分配到不同的 ALC。
 
 ### 无强引用的卸载观察
 

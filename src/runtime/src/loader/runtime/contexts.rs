@@ -47,10 +47,14 @@ impl RuntimeLoader<'_> {
         self.state.context_registry.lock().context_state(id) == Some(ContextState::Active)
     }
 
-    pub(crate) fn active_plugin(&self, id: ContextId) -> Option<AssemblyId> {
+    /// Admit a call and acquire the exact assembly under the same lock as unload.
+    pub(crate) fn active_plugin_module(&self, assembly: AssemblyId) -> Option<Arc<Module>> {
         let registry = self.state.context_registry.lock();
-        if registry.context_state(id) != Some(ContextState::Active) { return None; }
-        registry.context_assemblies(id).first().copied()
+        let owner = registry.assembly_context(assembly)?;
+        if owner == ContextId::ROOT || registry.context_state(owner) != Some(ContextState::Active) {
+            return None;
+        }
+        registry.assembly_module(assembly)
     }
 
     /// Diagnostic root walk. The caller holds the VM pause and copies only
