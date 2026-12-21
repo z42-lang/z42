@@ -19,6 +19,7 @@
 namespace Std.Toml;
 
 using Std.IO;
+using Std.Collections;
 
 /// 值树的唯一节点类型，同时是包的入口点。
 ///
@@ -308,6 +309,14 @@ public class TomlValue {
     internal string TableKeyAt(int index) { return this._tableKeys[index]; }
     internal TomlValue TableValueAt(int index) { return this._tableValues[index]; }
 
+    /// 按插入顺序遍历键值对。创建时固定条目数，覆盖已有键会更新视图中的值。
+    ///
+    /// 可用 `foreach (var (key, value) in node.Entries())` 解构，非表抛 `TomlException`。
+    public TomlEntries Entries() {
+        if (!this.IsTable()) { throw new TomlException("Entries() on non-table value (" + this.KindName() + ")"); }
+        return new TomlEntries(this, this._tableCount);
+    }
+
     /// 当前表键的插入顺序快照。
     public string[] Keys() {
         if (this._kind != 5) {
@@ -365,5 +374,39 @@ public class TomlValue {
         }
         this._arrayItems[this._arrayCount] = v;
         this._arrayCount = this._arrayCount + 1;
+    }
+}
+
+/// TOML 键值对的只读视图。持有原值树，新增键不进入已有视图。
+public struct TomlEntries {
+    private int _index;
+    private TomlValue _owner;
+    private int _count;
+
+    internal TomlEntries(TomlValue owner, int count) {
+        this._owner = owner;
+        this._index = -1;
+        this._count = count;
+    }
+
+    /// 创建视图时的条目数。
+    public int Count { get { return this._count; } }
+
+    /// 从第一项之前开始新的遍历。
+    public TomlEntries GetEnumerator() { return new TomlEntries(this._owner, this._count); }
+
+    /// 前进一项，耗尽后返回 false。
+    public bool MoveNext() {
+        if (this._index < this._count) { this._index++; }
+        return this._index < this._count;
+    }
+
+    /// 当前键值对。定位到首项前或遍历结束后读取会抛出异常。
+    public KeyValuePair<string, TomlValue> Current {
+        get {
+            int index = this._index;
+            if (index < 0 || index >= this._count) { throw new InvalidOperationException("No current entry"); }
+            return new KeyValuePair<string, TomlValue>(this._owner.TableKeyAt(index), this._owner.TableValueAt(index));
+        }
     }
 }

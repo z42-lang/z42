@@ -55,3 +55,35 @@ void operations_do_not_share_mutable_arguments() {
     Dictionary<string, int> empty = JsonSerializer.Deserialize<Dictionary<string, int>>("{}");
     Assert.Equal("{}", JsonSerializer.Serialize(empty));
 }
+
+[Test]
+void entries_keep_order_and_original_count_across_growth() {
+    var node = JsonValue.OfObject();
+    var empty = node.Entries();
+    node.Set("z", JsonValue.OfLong(1));
+    node.Set("中", JsonValue.OfLong(2));
+    var entries = node.Entries();
+    for (int i = 0; i < 32; i++) { node.Set(i.ToString(), JsonValue.OfLong(i)); }
+    node.Set("z", JsonValue.OfLong(3));
+    Assert.Equal(0, empty.Count);
+    Assert.False(empty.MoveNext());
+    Assert.Equal(2, entries.Count);
+    Assert.Equal(34, node.Entries().Count);
+    for (int pass = 0; pass < 2; pass++) {
+        string seen = "";
+        foreach (var (key, value) in entries) { seen += key + value.AsLong().ToString(); }
+        Assert.Equal("z3中2", seen);
+    }
+    Assert.Throws("JsonException", () => JsonValue.OfArray().Entries());
+}
+
+[Test]
+void dictionary_binding_reads_replaced_values_after_index_growth() {
+    var node = JsonValue.OfObject();
+    for (int i = 0; i < 32; i++) { node.Set(i.ToString(), JsonValue.OfLong(i)); }
+    node.Set("7", JsonValue.OfLong(42));
+    var map = JsonSerializer.Deserialize<Dictionary<string, int>>(JsonValue.Stringify(node));
+    Assert.Equal(32, map.Count);
+    Assert.Equal(42, map["7"]);
+    Assert.Equal(31, map["31"]);
+}

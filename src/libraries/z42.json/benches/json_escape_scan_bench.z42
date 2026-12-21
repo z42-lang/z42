@@ -85,3 +85,14 @@ void json_escape_scan_controls() {
     for (int i = 0; i < chars.Length; i++) { chars[i] = (char)(i % 32); }
     MeasureJsonEscapeScan("json_escape_scan_controls", JsonValue.OfString(String.FromChars(chars)), false, 4);
 }
+
+[Benchmark]
+void json_entries_256(Bencher b) {
+    var node = JsonValue.OfObject();
+    for (int i = 0; i < 256; i++) { node.Set(i.ToString(), JsonValue.OfLong(i)); }
+    b.iter(() => {
+        long sum = 0L;
+        foreach (var (key, value) in node.Entries()) { sum += value.AsLong(); }
+        GC.KeepAlive(sum);
+    });
+}

@@ -102,15 +102,15 @@ public static class JsonBinder {
         }
         Type valT = JsonReflect.GenericArg(t, 1);
         object dict = Activator.CreateInstance(t);
-        string[] keys = v.Keys();
-        if (keys.Length == 0) { return dict; }
+        int count = v._objectCount;
+        if (count == 0) { return dict; }
         MethodInfo setter = JsonReflect.BindMethod(t, "set_Item", new Type[] { keyT, valT });
         object[] args = new object[2];
         int i = 0;
-        while (i < keys.Length) {
-            string k = keys[i];
+        while (i < count) {
+            string k = v._objectKeys[i];
             args[0] = k;
-            args[1] = JsonBinder._bind(valT, v.Get(k), k, -1);
+            args[1] = JsonBinder._bind(valT, v._objectValues[i], k, -1);
             setter.Invoke(dict, args);
             i = i + 1;
         }
