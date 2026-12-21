@@ -131,3 +131,28 @@ void test_trygetvalue_wrong_kind_message_names_the_key() {
     Assert.True(msg.StartsWith("`version`: "));
     Assert.True(msg.Contains("expected string"));
 }
+
+[Test]
+void test_grown_collections_keep_distinct_access_rules() {
+    var items = TomlValue.OfArray();
+    var map = TomlValue.OfTable();
+    for (int i = 0; i < 16; i++) {
+        var v = TomlValue.OfLong((long)i);
+        items.Add(v);
+        map.Set(i.ToString(), v);
+    }
+    Assert.Equal(16, items.Count());
+    Assert.Equal(15L, items.At(15).AsLong());
+    var sentinel = items.At(3);
+    Assert.False(items.ContainsKey("3"));
+    Assert.False(items.TryGet("3", ref sentinel));
+    Assert.Equal(3L, sentinel.AsLong());
+
+    var keys = map.Keys();
+    keys[0] = "changed";
+    map.Set("0", items.At(15));
+    Assert.Equal(16, map.Count());
+    Assert.Equal("0", map.Keys()[0]);
+    Assert.Equal("15", keys[15]);
+    Assert.Equal(15L, map.Get("0").AsLong());
+}

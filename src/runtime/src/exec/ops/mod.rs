@@ -6,6 +6,7 @@ pub(crate) mod union_frame;
 pub(crate) mod union_heap;
 pub(crate) mod semantic_builtins;
 pub mod vcall;
+pub(crate) mod shared_interface;
 pub mod obj_new;
 pub mod cast;
 pub(crate) mod exception;

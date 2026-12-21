@@ -1,6 +1,6 @@
 # 加载上下文（AssemblyLoadContext / ALC 地基）
 
-> 待办：强制清理、多路径诊断和同一 VM 内跨上下文执行尚未实施。目标架构全景见
+> 已支持共享堆上的同步调用和多路径诊断。跨上下文的插件依赖绑定仍在设计中。目标架构全景见
 > [`docs/internals/src/runtime/load-context-design.md`](load-context-design.md)、
 > [`docs/internals/src/runtime/tiered-execution.md`](tiered-execution.md)。
 > 本页写已实现部分：代码边界 + zpkg 运行时身份；惰性卸载（`Unload()` + GC 回收）。
@@ -39,10 +39,12 @@ GC 在暂停期间遍历幸存对象，回收快照中没有被保留的上下�
 | | `Id` / `GetUnloadDiagnostics(id)` | 用 VM 内编号查询卸载状态和保留边 |
 | `Std.Runtime.PluginInstance` | `Instance` / `Invoke` / `Reload` / `Unload` | 宿主堆上的有状态实例 |
 | `Std.Runtime.AssemblyLoadContext` | `Name` / `IsCollectible`（实例属性） | 名字 / 是否可回收 |
-| | `Load(zpkgPath) -> Assembly`（实例） | 载入 zpkg，支持下述同步反射调用 |
+| | `Load(zpkgPath) -> Assembly`（实例） | 先询问解析器，全部未命中时直接加载 |
+| | `SubscribeResolving(resolver) -> IDisposable` | 按上下文登记可撤销的解析器 |
+| | `LoadFromPath(zpkgPath) -> Assembly` | 跳过回调，直接加载到当前上下文 |
 | | `GetAssemblies()`（实例） | 已载入的 assembly |
 | | `Unload()`（实例） | 标记 Unloading，GC 惰性回收（root 抛 `InvalidOperationException`）——见下「卸载 / 回收」 |
-| `Std.Reflection.Assembly` | `Name` / `IsCollectible` / `AssemblyLoadContext` / `GetTypes()` | zpkg 的运行时反射投影 |
+| `Std.Reflection.Assembly` | `Name` / `IsCollectible` / `LoadContext` / `GetTypes()` | zpkg 的运行时反射投影 |
 | `Std.Type` | `IsCollectible` / `Assembly`（新增） | 镜像 .NET `Type.IsCollectible` / `Type.Assembly`；root 类型恒 `false` |
 
 > **语言约束**：z42 stdlib 无静态属性先例，静态成员（`Default` / `CreateCollectible`）用
@@ -70,8 +72,42 @@ owned `Module`）。root context(0) + root assembly(0) 由 `ContextRegistry::new
 观测行为与"context 挂在 TypeDesc 上"完全一致，且保住 `TypeDesc` 无锁读的写一次契约。这为将来
 `type identity = (context, type)`（版本共存）留出可达路径（Type → asmId → context）。
 
+### 由宿主选择 zpkg 归属
+
+宿主可以在请求方登记解析器。下面将指定路径交给另一个上下文，其余请求留给请求方。
+
+```z42
+var app = AssemblyLoadContext.CreateCollectible("app");
+var shared = AssemblyLoadContext.CreateCollectible("shared");
+var token = app.SubscribeResolving((requester, path) => {
+    if (path == "contracts.zpkg") { return shared.LoadFromPath(path); }
+    return null;
+});
+try {
+    var assembly = app.Load("contracts.zpkg");
+    Assert.Equal(shared.Id, assembly.LoadContext.Id);
+} finally {
+    token.Dispose();
+    app.Unload();
+    shared.Unload();
+}
+```
+
+`Load` 将请求方和原始路径传给回调，按登记顺序采用首个非空结果。回调可以直接返回已有程序集。
+请求方不会登记副本，也不自动缓存返回值。需要复用时，宿主应保存并返回同一程序集。
+所有回调都返回 `null` 时调用请求方的 `LoadFromPath`。回调抛出的异常直接传播。
+同一线程在解析中再次请求相同上下文和相同路径会抛出 `InvalidOperationException`，
+包括经过其他上下文绕回的情况。请求方或返回程序集所属上下文已开始卸载时也会拒绝解析。
+
+同一上下文的不同句柄按 ID 共用订阅。每次解析在锁内取快照，锁外调用用户代码。
+`Dispose()` 可重复调用，只移除本次订阅，不改变已取出的快照。`ClearCaches()` 保留加载策略。
+`Unload()` 自动移除该上下文的订阅。root 永驻，宿主应主动撤销其订阅，以释放委托捕获的插件对象。
+
+这个入口只影响显式的 `AssemblyLoadContext.Load`。启动依赖、`ModuleLoader.Load` 和
+`PluginInstance` 内部链接不经过此回调。逐依赖绑定见[上下文设计](load-context-design.md)。
+
 ### 加载路径分叉（`loader/runtime/contexts.rs`）
-root 的执行依赖逐包登记。`AssemblyLoadContext.Load` 调用
+root 的执行依赖逐包登记。`AssemblyLoadContext.LoadFromPath` 调用
 `RuntimeLoader::load_context_program`，由 Loader 检查 context 活动状态，通过配置的 VFS 读取并解码产物，
 再将模块注册到指定 context 的反射表。读取和解码在注册表锁外进行。登记时在锁内重新检查活动状态，
 若卸载已开始则拒绝登记，不分配程序集编号，也不写入类型反向索引。此操作不向 root 执行注册表发布符号。Builtin 将返回的 assembly ID
@@ -90,7 +126,32 @@ root 的执行依赖逐包登记。`AssemblyLoadContext.Load` 调用
 同名的宿主类型或其他上下文的对象不能代替该类型，查找失败也不会转向宿主函数表。
 空接收者抛出 `NullReferenceException`，跨上下文接收者抛出 `InvalidOperationException`。
 
-包级初始化器、继承和接口分派、异步挂起及私有泛型方法执行仍不支持。
+私有模块内的普通类可以通过本模块声明的接口调用自身实现的方法。调用前按接口声明核对实例方法名、
+参数数量和接口类型实参数量。分派时使用编译器按签名建立的完整接口槽，例如
+`Demo.IHandler<string>#Handle`。这能区分同名重载和同一接口的不同闭合类型。
+接收者必须属于当前私有模块并实现该槽。缺少精确映射时抛出 `InvalidOperationException`，
+不会尝试擦除类型实参、调用同名方法或查找宿主实现。调用结果不写入宿主的虚调用缓存。
+
+宿主可以用 `is`、`as` 或显式转换取得插件实例实现的共享接口。例如，插件引用标准库的
+`IFormattable` 时，宿主可以直接传入格式字符串。
+
+```z42
+IFormattable formatter = plugin.Instance as IFormattable;
+if (formatter != null) {
+    string text = formatter.ToString("x");
+}
+```
+
+这里的共享接口必须能在宿主解析，插件包内不能再声明同名类型。当前支持无继承、非泛型的公开接口，
+要求至少有一个成员，且每个成员都映射到普通插件类的公开非泛型实例方法。参数和返回值按内置类型
+逐项匹配，允许返回 `void`。调用时根据接收者的类型描述符定位所属程序集，在该程序集内检查并解释执行
+精确槽对应的方法。宿主使用 JIT 时也遵循同一规则。
+
+转换保留原对象身份。调用 `plugin.Unload()` 后，已保存的接口引用仍然可以调用，并继续阻止回收。
+可用 `AssemblyLoadContext.GetUnloadPath(id)` 查找保存它的宿主字段。清空最后一个强引用后，
+后续 GC 才能回收已请求卸载的上下文，并移除类型描述符到程序集的索引。该索引本身不持有对象。
+
+包级初始化器、继承分派、开放泛型接口、异步挂起及私有泛型方法执行仍不支持。
 已支持的宿主泛型以私有类型为实参时，仍按实参声明跟踪生命周期。
 
 ### 私有类型初始化

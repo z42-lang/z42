@@ -322,8 +322,8 @@ public class HttpServer : IDisposable {
                 ctx.ShouldCloseConnection = true;
             }
             return ctx;
-        } catch (_HttpLimitException le) {
-            // 流式请求可能在响应已开始后才触发限额，此时只能中断连接。
+        } catch (_HttpRequestException le) {
+            // 读取流式请求时响应可能已开始，此时只能中断连接。
             if (ctx == null || !ctx.ResponseSent) {
                 this._tryEmitErrorResponse(stream, le.StatusCode, le.ReasonPhrase, le.Message);
             }

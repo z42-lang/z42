@@ -433,3 +433,185 @@ void test_private_closed_statics() {
         Directory.Delete(dir, true);
     }
 }
+
+string _callInterface(MethodInfo method, object receiver) {
+    return (string)method.Invoke(null, new object[] { receiver });
+}
+
+void _rejectInterface(MethodInfo method, object receiver) {
+    bool rejected = false;
+    try { _callInterface(method, receiver); }
+    catch (InvalidOperationException ex) { rejected = true; }
+    Assert.True(rejected);
+}
+
+StaticPair _exerciseInterfaces(string path) {
+    var a = AssemblyLoadContext.CreateCollectible("interfaces");
+    var b = AssemblyLoadContext.CreateCollectible("interfaces");
+    var pair = new StaticPair();
+    try {
+        Assembly first = a.Load(path);
+        Assembly second = b.Load(path);
+        Type entry = _initType(first, "Entry");
+        MethodInfo plain = _privateMethod(entry, "Plain");
+        MethodInfo closed = _privateMethod(entry, "Closed");
+        MethodInfo nominal = _privateMethod(entry, "Nominal");
+        object worker = Activator.CreateInstance(_initType(first, "Worker"));
+        object other = Activator.CreateInstance(_initType(second, "Worker"));
+        object unrelated = Activator.CreateInstance(_initType(first, "Unrelated"));
+        Assert.Equal("plain:x", _callInterface(plain, worker));
+        Assert.Equal("closed:y", _callInterface(closed, worker));
+        Assert.Equal("nominal", _callInterface(nominal, worker));
+        _rejectInterface(nominal, other);
+        _rejectInterface(plain, other);
+        _rejectInterface(plain, unrelated);
+        _rejectInterface(closed, other);
+        _rejectInterface(closed, unrelated);
+        _rejectInterface(closed, Activator.CreateInstance(_initType(first, "OnlyInt")));
+        _rejectInterface(plain, new HostMessage());
+        bool missing = false;
+        try { _callInterface(plain, null); }
+        catch (NullReferenceException ex) { missing = true; }
+        Assert.True(missing);
+        GC.ForceCollect();
+        Assert.Equal("plain:x", _callInterface(plain, worker));
+        pair.First = a.Id;
+        pair.Second = b.Id;
+        return pair;
+    } finally {
+        a.Unload();
+        b.Unload();
+    }
+}
+
+long _invokeInterfacePlugin(string path) {
+    var plugin = new PluginInstance(path, "PrivateDispatch.Worker");
+    try {
+        Assert.Equal("plain:input", plugin.Invoke("input"));
+        Assert.Equal("plain:again", plugin.Invoke("again"));
+        return plugin.ContextId;
+    } finally {
+        plugin.Unload();
+    }
+}
+
+[Test]
+void test_private_interface_dispatch() {
+    string dir = File.CreateTempDir("private-interfaces");
+    try {
+        string source = "namespace PrivateDispatch; public interface IPlain { string Get(string x); }"
+            + " public interface IClosed<T> { string Pick(T x); }"
+            + " public class OnlyInt : IClosed<int> { public string Pick(int x) { return \"other\"; } }"
+            + " public class Worker : IPlain, IClosed<string>, IClosed<Worker> {"
+            + " public string Invoke(string input) { IPlain local = this; return local.Get(input); }"
+            + " public string Get(int x) { return \"wrong\"; }"
+            + " public string Get(string x) { return \"plain:\" + x; }"
+            + " public string Pick(Worker x) { return \"nominal\"; }"
+            + " public string Pick(int x) { return \"wrong\"; }"
+            + " public string Pick(string x) { return \"closed:\" + x; } }"
+            + " public class Unrelated { public string Get(string x) { return x; } public string Pick(string x) { return x; } }"
+            + " public class Entry {"
+            + " public static string Plain(IPlain obj) { return obj.Get(\"x\"); }"
+            + " public static string Nominal(IClosed<Worker> obj) { return obj.Pick(null); }"
+            + " public static string Closed(IClosed<string> obj) { return obj.Pick(\"y\"); } }";
+        string path = _privatePackage(dir, "iface", source);
+        StaticPair pair = _exerciseInterfaces(path);
+        long pluginId = _invokeInterfacePlugin(path);
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pluginId));
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.First));
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.Second));
+    } finally {
+        Directory.Delete(dir, true);
+    }
+}
+
+public interface ILocalContract {
+    string Format(string value);
+}
+
+class SharedHost {
+    public static IFormattable Saved;
+}
+
+string _formatShared(IFormattable target, string value) {
+    return target.ToString(value);
+}
+
+string _sharedContractPackage(string dir, string version) {
+    string source = "namespace SharedDemo; using Std; public class Entry : IFormattable, IDisposable {"
+        + " private string prefix = \"" + version + ":\";"
+        + " public string Invoke(string input) { return input; }"
+        + " public string ToString(int format) { return \"wrong\"; }"
+        + " public string ToString(string format) { return prefix + format; }"
+        + " public void Dispose() { prefix = \"done:\"; } }";
+    return _privatePackage(dir, version, source);
+}
+
+StaticPair _publishShared(string first, string second) {
+    var a = new PluginInstance(first, "SharedDemo.Entry");
+    var b = new PluginInstance(second, "SharedDemo.Entry");
+    var pair = new StaticPair();
+    try {
+        object instance = a.Instance;
+        Assert.True(instance is IFormattable);
+        IFormattable contract = instance as IFormattable;
+        Assert.True(Object.ReferenceEquals(instance, contract));
+        IFormattable other = (IFormattable)b.Instance;
+        for (int i = 0; i < 12; i++) {
+            Assert.Equal("a:first", _formatShared(contract, "first"));
+            Assert.Equal("b:other", _formatShared(other, "other"));
+        }
+        IDisposable disposable = b.Instance as IDisposable;
+        disposable.Dispose();
+        Assert.Equal("done:other", _formatShared(other, "other"));
+        SharedHost.Saved = contract;
+        pair.First = a.ContextId;
+        pair.Second = b.ContextId;
+        return pair;
+    } finally {
+        a.Unload();
+        b.Unload();
+    }
+}
+
+void _useShared(StaticPair pair) {
+    GC.ForceCollect();
+    Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.Second));
+    Assert.True(AssemblyLoadContext.GetUnloadDiagnostics(pair.First).Contains("Instance=1"));
+    Assert.True(AssemblyLoadContext.GetUnloadPath(pair.First)[0].Contains("SharedHost.Saved"));
+    Assert.Equal("a:second", _formatShared(SharedHost.Saved, "second"));
+    SharedHost.Saved = null;
+}
+
+long _shadowContract(string dir) {
+    string source = "namespace Z42cPipelinePkgCompileTests;"
+        + " public interface ILocalContract { string Format(string value); }"
+        + " public class Entry : ILocalContract { public string Format(string value) { return value; } }";
+    var owner = AssemblyLoadContext.CreateCollectible("local");
+    try {
+        Assembly assembly = owner.Load(_privatePackage(dir, "shadow", source));
+        object local = Activator.CreateInstance(_initType(assembly, "Entry"));
+        Assert.False(local is ILocalContract);
+        Assert.Null(local as ILocalContract);
+        return owner.Id;
+    } finally {
+        owner.Unload();
+    }
+}
+
+[Test]
+void test_shared_interface_dispatch() {
+    string dir = File.CreateTempDir("shared-contract");
+    try {
+        long shadow = _shadowContract(dir);
+        StaticPair pair = _publishShared(_sharedContractPackage(dir, "a"), _sharedContractPackage(dir, "b"));
+        _useShared(pair);
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.First));
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(shadow));
+    } finally {
+        SharedHost.Saved = null;
+        Directory.Delete(dir, true);
+    }
+}

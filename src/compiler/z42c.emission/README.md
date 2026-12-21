@@ -20,6 +20,7 @@
 | 有错不生成 | `CuCompile.GenerateIfClean(gen, cu, model, optSet)` |
 | Bound → IR 模块 | `new IrGen().Generate(cu, model, optSet)`（末尾调 `IrOptPipeline.Run`）|
 | 闭包捕获与写回 | `IRBuilder/ExprEmitter.Captures.z42` 的 `_emitCapturesInto` 和 `_capturePlace` 处理 lambda 与局部函数的快照和可写存储 |
+| 操作数取值 | `IRBuilder/ExprEmitter.Operands.z42` 统一处理实参、二元运算、数组和赋值中会被后续求值覆盖的局部槽 |
 | 单态化不收敛诊断 | `SpecializationGuard`（E0503）|
 | 包级 `global using` 告警 | `GlobalUsingLint.Check`（W0607；级别由调用方传入）|
 
@@ -63,7 +64,8 @@
 | `src/IRBuilder/EmitContext.z42` | **codegen 共享状态 + 低层助手**：寄存器分配 Alloc / Emit / 基本块 StartBlock·EndBlock / Fresh 标签 / 循环标签栈 PushLoop·PopLoop / Z42Type→IrType 映射（`z42.package` 的 IR 层不引用 Z42Type，映射在此）。FunctionEmitter 与 ExprEmitter 共用一个 ctx |
 | `src/DebugInfo/DebugSnapshot.z42` | 普通函数、合成的相等比较与 lambda 共用的行表和局部变量快照。行号去重和路径缓存仍由 `EmitContext.TrackLine` 负责。 |
 | `src/IRBuilder/ExprEmitter.z42` | **表达式 lowering**：`IBoundExprVisitor<TypedReg, Unit>` 双分派（`Emit(BoundExpr)` 记行 + Accept；完备性由接口保证）。字面量 / ident·字段 / 二元（算术·比较·位·拼接）/ 一元（!·-·~）/ 赋值 / 成员 / 调用 / new / 数组索引 / is·as / **块化：短路 &&·‖、三目 ?:、??**（中途分块 + 结果寄存器 copy 汇合）。**sealed 去虚化**（`_emitCall` instance 分支，receiver 静态类型是**本地或 imported** 类（`DevirtReceiverClass`，含泛型——解包 `Z42InstantiatedType.Def`、短名走 `_classShortName` 的 `$N` 条件 arity-mangle）+ `EmitContext.ResolveSealedTarget(…, classSealed)` 在 declClass 处门控 `classSealed ‖ ms.IsSealed`（整类 sealed **或** sealed override 方法）解出目标 → `VCall` 降级直接 `Call`，`Opt.Devirt` 门控 → 解锁 `IrInline`。imported 定义类经 `Deps.Statics` 校验 FQ 真实发射，排除 TSIG 展平的继承方法）|
-| `src/IRBuilder/FunctionEmitter.z42` | **codegen 函数入口**：EmitFunction（建 ctx + 形参/this/字段绑定 → 出 IrFunction）；语句与控制流在 `StmtEmitter`（`IBoundStmtVisitor<Unit, Unit>` 双分派；if/while/break/continue → 多块 + Br/BrCond，委托 _ctx 块管理 + _expr 表达式） |
+| `src/IRBuilder/FunctionEmitter.z42` | `EmitFunction` 建立上下文，绑定接收者、形参和返回槽，交给 `StmtEmitter` 发射函数体，最后组装签名和调试信息 |
+| `src/IRBuilder/AccessEmitter.z42` 和 `.Store`、`.Static`、`.Union` | 通过成员符号区分字段与属性。赋值和自增、递减共用 `_emitStoreTo`，按存储位置处理写入 |
 | `src/IRBuilder/IrGen.z42` | codegen 模块级驱动：Layouts / 接口表 / 静态初始化 → `IrGenTypeEmitter` / `IrGenAuxEmitter` 按固定顺序往 `IrGenSink` 追加 → lifted → IrModule + IrOptPipeline |
 | `src/IRBuilder/IrGenSink.z42` | 模块级累加器（Funcs / Classes + AddFunc / AddClass）；发射顺序 = byte-identical 的唯一约束点 |
 | `src/IRBuilder/IrGenTypeEmitter.z42` | 类 / struct：**partial 主碎片（min-path）发 1 条合并 TYPE record**，成员循环（→ MemberEmitter），合成隐式 ctor、struct blob-equals、**`[Record]` 值语义**（`RecordSynth`）；impl 块方法 |
@@ -77,7 +79,7 @@
 | `src/Compilation/CuPreprocess.z42` | **CU 预处理 + 命名空间遮蔽/作用域解析辅助**：global using 注入（`_injectGlobalUsings`）、file-scoped using 强制（`_enforceFileScope`→E0436）、活跃 ns 集（`_activeNamespaces`，static call using-scoped 消歧）、local-wins 遮蔽剔除（`_filterShadowedFuncs`）、文件 stem（`_stem`） |
 | `src/Exports/CompiledModuleZ.z42` | 带依赖编译的产物束：`Module`/`Exported`/按条保留的诊断（`DiagAt` 取条，`DiagMsgs()` 按需渲染成行）/`Namespace`/`Usings`/`UsedDepNs`/`ErrorCount`。独立数据文件，跨包消费透明 |
 | `src/IRBuilder/SigTypeNames.z42` | 已解析类型 → SIGS 签名拼写（类 / 接口 / enum 写 FQN，构造泛型与实例化接口带实参）；方法签名与 extern / abstract 桩共用 |
-| `src/IRBuilder/CallEmitter.z42`（+ `.New`）/ `AccessEmitter.z42` / `StmtEmitter.z42` / `OperatorEmitter.z42` / `TypeOpEmitter.z42` / `StubEmitter.z42` | 调用 / 成员访问 / 语句 / 运算符（含 record `==` 拦截脱糖）/ is·as·cast / 桩函数 的 IR 发射 |
+| `src/IRBuilder/CallEmitter.z42`（+ `.New`）/ `StmtEmitter.z42` / `OperatorEmitter.z42` / `TypeOpEmitter.z42` / `StubEmitter.z42` | 调用 / 语句 / 运算符（含 record `==` 拦截脱糖）/ is·as·cast / 桩函数 的 IR 发射 |
 | `src/IRBuilder/ClassDescBuilder.z42`（+ `.GenericInst` / `.AttrRefs`）/ `ExprEmitter.GenericInst.z42` / `GenericBodySrc.z42` / `IrGenFacts.z42` | 类描述构建 / 泛型实例化发射 / 泛型体源 / 发射期 IR 助手（类型标签、方法标志、形参元数据）|
 | `src/Lowering/IfaceBridgeSynth.z42` / `ModuleInitSynth.z42` / `RecordSynth.z42` | 接口桥合成 / 模块初始化合成 / record 值语义合成 |
 | `src/Compilation/GlobalUsingLint.z42` | 包级告警：全包没有文件用到的 `global using X;` ⇒ W0607（作用于编译产物，与 `CuPreprocess._enforceFileScope` 同层）。由 `z42c.pipeline` 的 `UsingLintGate` 调用并传入级别，本包不判 `[lints]` |

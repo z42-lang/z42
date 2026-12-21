@@ -2,6 +2,12 @@ namespace Std.Yaml;
 
 using Std.Text;
 
+// 只有未加引号的 << 是合并指令。键的含义必须跨过值的递归解析保持不变。
+internal union MappingKey {
+    Literal(string name),
+    Merge
+}
+
 // YAML 1.2 subset parser.
 //
 // Algorithm: single-pass recursive descent. Each block recursion tracks
@@ -34,8 +40,9 @@ public sealed class YamlParser {
     private string _src;
     // Bulk-materialised source chars — one `ToCharArray()` up front so the
     // per-char cursor reads are O(1) array indexing (ArrayGet) instead of a
-    // `CharAt` builtin call each. `_src` is kept for `.Length` / `.Substring`.
+    // `CharAt` builtin call each. `_src` is kept for `.Substring`.
     private char[] _chars;
+    private int    _length;
     private int    _pos;
     private int    _line;
     private int    _col;
@@ -45,12 +52,6 @@ public sealed class YamlParser {
     private string[]    _anchorNames;
     private YamlValue[] _anchorValues;
     private int         _anchorCount;
-
-    // The most recent mapping/flow key was produced from a quoted string literal
-    // (`"<<"` / `'<<'`). The merge-key dispatcher only fires on an unquoted plain `<<`,
-    // so quoted keys remain literal — the documented escape hatch for users who
-    // genuinely need `<<` as data. Set by _ParseMappingKey / _ParseFlowKey on every call.
-    private bool _lastKeyQuoted;
 
     // Per-mapping table of keys that were inserted via a `<<:` merge rather than an
     // explicit entry. Used by the mapping parsers so an explicit key can overwrite a
@@ -69,15 +70,13 @@ public sealed class YamlParser {
     public YamlParser(string src) {
         this._src  = src;
         this._chars = src.ToCharArray();
+        this._length = this._chars.Length;
         this._pos  = 0;
         this._line = 1;
         this._col  = 1;
         this._anchorNames  = new string[4];
         this._anchorValues = new YamlValue[4];
         this._anchorCount  = 0;
-        this._lastKeyQuoted = false;
-        this._mergedKeys   = new string[8];
-        this._mergedCount  = 0;
         this._depth        = 0;
     }
 
@@ -89,11 +88,11 @@ public sealed class YamlParser {
         // Leftover (beyond a trailing `...` + blanks) = a second document or junk; strict
         // single-doc mode rejects both, naming the **public** entry `YamlValue.ParseAll`.
         this._SkipBlankLines();
-        if (this._pos < this._src.Length && this._PeekLineIs("...")) {
+        if (this._pos < this._length && this._PeekLineIs("...")) {
             this._ConsumeRestOfLine();
             this._SkipBlankLines();
         }
-        if (this._pos < this._src.Length) {
+        if (this._pos < this._length) {
             throw this._Err("unexpected trailing content after document (use YamlValue.ParseAll for multi-doc YAML)");
         }
         return root;
@@ -105,7 +104,7 @@ public sealed class YamlParser {
         int count = 0;
         while (true) {
             this._SkipBlankLines();
-            if (this._pos >= this._src.Length) { break; }
+            if (this._pos >= this._length) { break; }
             YamlValue doc = this._ParseOneDocBody();
             // Grow if needed.
             if (count == docs.Length) {
@@ -121,7 +120,7 @@ public sealed class YamlParser {
             count = count + 1;
             // Allow optional `...` end-of-document marker between docs.
             this._SkipBlankLines();
-            if (this._pos < this._src.Length && this._PeekLineIs("...")) {
+            if (this._pos < this._length && this._PeekLineIs("...")) {
                 this._ConsumeRestOfLine();
             }
         }
@@ -143,7 +142,7 @@ public sealed class YamlParser {
         // Reset anchor table — anchors are scoped per-document.
         this._anchorCount = 0;
         this._SkipBlankLines();
-        if (this._pos >= this._src.Length) {
+        if (this._pos >= this._length) {
             return YamlValue.OfNull();
         }
         // Optional document-start marker — consumed here, opens this doc.
@@ -151,7 +150,7 @@ public sealed class YamlParser {
             this._ConsumeRestOfLine();
             this._SkipBlankLines();
             // Empty doc (immediately another boundary or EOF).
-            if (this._pos >= this._src.Length || this._IsDocBoundary()) {
+            if (this._pos >= this._length || this._IsDocBoundary()) {
                 return YamlValue.OfNull();
             }
         }
@@ -191,7 +190,7 @@ public sealed class YamlParser {
 
     private YamlValue _ParseBlockValueInner(int requiredIndent) {
         this._SkipBlankLines();
-        if (this._pos >= this._src.Length) {
+        if (this._pos >= this._length) {
             return YamlValue.OfNull();
         }
         // Doc boundary `---` / `...` at root-indent terminates the block —
@@ -207,7 +206,7 @@ public sealed class YamlParser {
         // Inspect first non-WS char to decide block flavour.
         int lineStart = this._pos;
         int contentPos = lineStart + actualIndent;
-        if (contentPos >= this._src.Length) {
+        if (contentPos >= this._length) {
             return YamlValue.OfNull();
         }
         char first = this._chars[contentPos];
@@ -247,7 +246,7 @@ public sealed class YamlParser {
         // it; reset for this mapping; restore on every return path.
         string[] savedMergedKeys = this._mergedKeys;
         int      savedMergedCount = this._mergedCount;
-        this._mergedKeys  = new string[8];
+        this._mergedKeys = null;
         this._mergedCount = 0;
         try {
             if (atKey) this._ParseMappingEntry(m, indent);
@@ -263,7 +262,7 @@ public sealed class YamlParser {
 
     private bool _MoveToMappingKey(int indent) {
         this._SkipBlankLines();
-        if (this._pos >= this._src.Length || this._IsDocBoundary()) return false;
+        if (this._pos >= this._length || this._IsDocBoundary()) return false;
         int lineIndent = this._CurrentLineIndent();
         if (lineIndent < indent) return false;
         if (lineIndent > indent) {
@@ -278,43 +277,47 @@ public sealed class YamlParser {
     }
 
     private bool _IsSequenceDash(int pos) {
-        if (pos >= this._src.Length || this._chars[pos] != '-') return false;
-        if (pos + 1 == this._src.Length) return true;
+        if (pos >= this._length || this._chars[pos] != '-') return false;
+        if (pos + 1 == this._length) return true;
         char c = this._chars[pos + 1];
         return c == ' ' || c == '\n' || c == '\r' || c == '\t';
     }
 
-    private void _ParseMappingEntry(YamlValue m, int indent) {
-        string key = this._ParseMappingKey();
-        bool keyQuoted = this._lastKeyQuoted;
-        this._SkipInlineSpaces();
-        if (this._pos >= this._src.Length || this._chars[this._pos] != ':') {
-            throw this._Err("expected ':' after mapping key '" + key + "'");
+    private void _ParseMappingEntry(YamlValue m, int indent, bool flow = false) {
+        MappingKey key = this._ParseMappingKey(flow);
+        if (flow) { this._SkipFlowWS(); } else { this._SkipInlineSpaces(); }
+        if (this._pos >= this._length || this._chars[this._pos] != ':') {
+            string label = flow ? "flow mapping" : "mapping";
+            string text = "<<";
+            if (key is MappingKey.Literal(raw)) { text = raw; }
+            throw this._Err("expected ':' after " + label + " key '" + text + "'");
         }
         this._Advance();
-        this._SkipInlineSpaces();
-        YamlValue val = this._ParseEntryValue(indent, false);
+        if (flow) { this._SkipFlowWS(); } else { this._SkipInlineSpaces(); }
+        YamlValue val = flow ? this._ParseFlowValue() : this._ParseEntryValue(indent, false);
 
-        if (key == "<<" && !keyQuoted) {
-            this._ApplyMerge(m, val);
+        if (key is MappingKey.Literal(name)) {
+            if (m.TryAdd(name, val)) { return; }
+            int mi = this._IndexOfMergedKey(name);
+            if (mi < 0) {
+                string kind = flow ? "flow mapping" : "mapping";
+                throw this._Err("duplicate " + kind + " key '" + name + "'");
+            }
+            this._RemoveMergedKeyAt(mi);
+            m.Set(name, val);
             return;
         }
-        if (m.ContainsKey(key)) {
-            int mi = this._IndexOfMergedKey(key);
-            if (mi < 0) throw this._Err("duplicate mapping key '" + key + "'");
-            this._RemoveMergedKeyAt(mi);
-        }
-        m.Set(key, val);
+        this._ApplyMerge(m, val);
     }
 
     // 映射的冒号和序列的短横线之后共享值解析。仅映射值允许同列块序列。
     private YamlValue _ParseEntryValue(int indent, bool sequenceItem) {
-        if (this._pos >= this._src.Length || this._chars[this._pos] == '\n'
+        if (this._pos >= this._length || this._chars[this._pos] == '\n'
                 || this._chars[this._pos] == '\r'
                 || (this._chars[this._pos] == '#' && this._IsCommentStart())) {
             this._ConsumeRestOfLine();
             this._SkipBlankLines();
-            if (this._pos >= this._src.Length || this._IsDocBoundary()) return YamlValue.OfNull();
+            if (this._pos >= this._length || this._IsDocBoundary()) return YamlValue.OfNull();
             int next = this._CurrentLineIndent();
             if (next > indent || (!sequenceItem && next == indent && this._IsSequenceDash(this._pos + next))) {
                 return this._ParseBlockValue(next);
@@ -342,27 +345,36 @@ public sealed class YamlParser {
         return scalar;
     }
 
-    private string _ParseMappingKey() {
-        if (this._pos >= this._src.Length) {
-            throw this._Err("expected mapping key, got EOF");
+    private MappingKey _ParseMappingKey(bool flow) {
+        if (this._pos >= this._length) {
+            throw this._Err(flow ? "expected flow mapping key, got EOF" : "expected mapping key, got EOF");
         }
         char c = this._chars[this._pos];
         if (c == '"') {
-            this._lastKeyQuoted = true;
-            return this._ParseDoubleQuotedString();
+            return MappingKey.Literal(this._ParseDoubleQuotedString());
         }
         if (c == '\'') {
-            this._lastKeyQuoted = true;
-            return this._ParseSingleQuotedString();
+            return MappingKey.Literal(this._ParseSingleQuotedString());
         }
-        this._lastKeyQuoted = false;
+
+        int start = this._pos;
+        if (flow) { this._ScanFlowKey(); } else { this._ScanBlockKey(); }
+        int end = this._pos;
+        while (!flow && end > start && this._chars[end - 1].IsWhiteSpace()) { end--; }
+        if (end - start == 2 && this._chars[start] == '<' && this._chars[start + 1] == '<') {
+            return MappingKey.Merge;
+        }
+        return MappingKey.Literal(this._src.Substring(start, end - start));
+    }
+
+    private void _ScanBlockKey() {
         // Plain key: read until ':' (followed by space or EOL) or EOL.
         int start = this._pos;
-        while (this._pos < this._src.Length) {
+        while (this._pos < this._length) {
             char ch = this._chars[this._pos];
             if (ch == ':') {
                 // Mapping key terminator iff next is WS/EOL/EOF.
-                if (this._pos + 1 >= this._src.Length
+                if (this._pos + 1 >= this._length
                     || this._chars[this._pos + 1] == ' '
                     || this._chars[this._pos + 1] == '\n'
                     || this._chars[this._pos + 1] == '\r'
@@ -377,8 +389,6 @@ public sealed class YamlParser {
         if (start == this._pos) {
             throw this._Err("expected mapping key, got empty");
         }
-        string raw = this._src.Substring(start, this._pos - start);
-        return raw.TrimEnd();
     }
 
     // ── Block sequence ──────────────────────────────────────────────────
@@ -387,7 +397,7 @@ public sealed class YamlParser {
         YamlValue seq = YamlValue.OfSequence();
         while (true) {
             this._SkipBlankLines();
-            if (this._pos >= this._src.Length) { break; }
+            if (this._pos >= this._length) { break; }
             // Doc boundary terminates the sequence (multi-doc support).
             if (this._IsDocBoundary()) { break; }
             int lineIndent = this._CurrentLineIndent();
@@ -430,7 +440,7 @@ public sealed class YamlParser {
         this._Advance();  // consume '['
         YamlValue seq = YamlValue.OfSequence();
         this._SkipFlowWS();
-        if (this._pos < this._src.Length && this._chars[this._pos] == ']') {
+        if (this._pos < this._length && this._chars[this._pos] == ']') {
             this._Advance();
             return seq;
         }
@@ -438,7 +448,7 @@ public sealed class YamlParser {
             YamlValue v = this._ParseFlowValue();
             seq.Add(v);
             this._SkipFlowWS();
-            if (this._pos >= this._src.Length) {
+            if (this._pos >= this._length) {
                 throw this._Err("unterminated flow sequence (missing ']')");
             }
             char ch = this._chars[this._pos];
@@ -460,7 +470,7 @@ public sealed class YamlParser {
         this._Advance();  // consume '{'
         YamlValue m = YamlValue.OfMapping();
         this._SkipFlowWS();
-        if (this._pos < this._src.Length && this._chars[this._pos] == '}') {
+        if (this._pos < this._length && this._chars[this._pos] == '}') {
             this._Advance();
             return m;
         }
@@ -468,7 +478,7 @@ public sealed class YamlParser {
         // (mirrors _ParseBlockMapping).
         string[] savedMergedKeys = this._mergedKeys;
         int      savedMergedCount = this._mergedCount;
-        this._mergedKeys  = new string[8];
+        this._mergedKeys = null;
         this._mergedCount = 0;
         YamlValue result = this._ParseFlowMappingBody(m);
         this._mergedKeys  = savedMergedKeys;
@@ -478,30 +488,9 @@ public sealed class YamlParser {
 
     private YamlValue _ParseFlowMappingBody(YamlValue m) {
         while (true) {
-            string key = this._ParseFlowKey();
-            bool keyQuoted = this._lastKeyQuoted;
+            this._ParseMappingEntry(m, 0, true);
             this._SkipFlowWS();
-            if (this._pos >= this._src.Length || this._chars[this._pos] != ':') {
-                throw this._Err("expected ':' after flow mapping key '" + key + "'");
-            }
-            this._Advance();
-            this._SkipFlowWS();
-            YamlValue v = this._ParseFlowValue();
-            if (key == "<<" && !keyQuoted) {
-                this._ApplyMerge(m, v);
-            } else if (m.ContainsKey(key)) {
-                int mi = this._IndexOfMergedKey(key);
-                if (mi >= 0) {
-                    m.Set(key, v);
-                    this._RemoveMergedKeyAt(mi);
-                } else {
-                    throw this._Err("duplicate flow mapping key '" + key + "'");
-                }
-            } else {
-                m.Set(key, v);
-            }
-            this._SkipFlowWS();
-            if (this._pos >= this._src.Length) {
+            if (this._pos >= this._length) {
                 throw this._Err("unterminated flow mapping (missing '}')");
             }
             char ch = this._chars[this._pos];
@@ -519,23 +508,10 @@ public sealed class YamlParser {
         return m;  // unreachable
     }
 
-    private string _ParseFlowKey() {
-        if (this._pos >= this._src.Length) {
-            throw this._Err("expected flow mapping key, got EOF");
-        }
-        char c = this._chars[this._pos];
-        if (c == '"') {
-            this._lastKeyQuoted = true;
-            return this._ParseDoubleQuotedString();
-        }
-        if (c == '\'') {
-            this._lastKeyQuoted = true;
-            return this._ParseSingleQuotedString();
-        }
-        this._lastKeyQuoted = false;
+    private void _ScanFlowKey() {
         // Plain flow key: until ':' or ',' or '}' or whitespace
         int start = this._pos;
-        while (this._pos < this._src.Length) {
+        while (this._pos < this._length) {
             char ch = this._chars[this._pos];
             if (ch == ':' || ch == ',' || ch == '}' || ch == ']'
                 || ch == '\n' || ch == '\r' || ch == ' ' || ch == '\t') { break; }
@@ -544,11 +520,10 @@ public sealed class YamlParser {
         if (start == this._pos) {
             throw this._Err("expected flow mapping key, got empty");
         }
-        return this._src.Substring(start, this._pos - start);
     }
 
     private YamlValue _ParseFlowValue() {
-        if (this._pos >= this._src.Length) {
+        if (this._pos >= this._length) {
             throw this._Err("expected flow value, got EOF");
         }
         char c = this._chars[this._pos];
@@ -573,15 +548,7 @@ public sealed class YamlParser {
             }
             return target.DeepClone();
         }
-        // Plain scalar: until ',' or ']' or '}' or EOL
-        int start = this._pos;
-        while (this._pos < this._src.Length) {
-            char ch = this._chars[this._pos];
-            if (ch == ',' || ch == ']' || ch == '}' || ch == '\n' || ch == '\r') { break; }
-            this._Advance();
-        }
-        string raw = this._src.Substring(start, this._pos - start);
-        return this._ParseScalarLiteral(raw.Trim());
+        return this._ParseScalarLiteral(this._ConsumePlainScalar(true));
     }
 
     // ── Scalars (quoted strings + plain literal type detection) ─────────
@@ -592,7 +559,7 @@ public sealed class YamlParser {
         // Run-flush: accumulate ordinary chars, flush as one Substring; only
         // escapes / the closing quote break the run (O(escapes) allocations).
         int runStart = this._pos;
-        while (this._pos < this._src.Length) {
+        while (this._pos < this._length) {
             char c = this._chars[this._pos];
             if (c == '"') {
                 if (this._pos > runStart) { sb.Append(this._src.Substring(runStart, this._pos - runStart)); }
@@ -602,7 +569,7 @@ public sealed class YamlParser {
             if (c == '\\') {
                 if (this._pos > runStart) { sb.Append(this._src.Substring(runStart, this._pos - runStart)); }
                 this._Advance();
-                if (this._pos >= this._src.Length) {
+                if (this._pos >= this._length) {
                     throw this._Err("unterminated string escape");
                 }
                 char esc = this._chars[this._pos];
@@ -615,7 +582,7 @@ public sealed class YamlParser {
                 else if (esc == '/')  { sb.Append('/'); }
                 else if (esc == '0')  { sb.Append((char)0); }
                 else if (esc == 'u') {
-                    if (this._pos + 4 > this._src.Length) {
+                    if (this._pos + 4 > this._length) {
                         throw this._Err("incomplete \\uXXXX escape");
                     }
                     string hex = this._src.Substring(this._pos, 4);
@@ -654,11 +621,11 @@ public sealed class YamlParser {
         // Run-flush: single-quoted has only the '' → ' escape; ordinary chars
         // accumulate into a run flushed as one Substring.
         int runStart = this._pos;
-        while (this._pos < this._src.Length) {
+        while (this._pos < this._length) {
             char c = this._chars[this._pos];
             if (c == '\'') {
                 // YAML 1.2: '' inside a single-quoted string is a literal '.
-                if (this._pos + 1 < this._src.Length && this._chars[this._pos + 1] == '\'') {
+                if (this._pos + 1 < this._length && this._chars[this._pos + 1] == '\'') {
                     if (this._pos > runStart) { sb.Append(this._src.Substring(runStart, this._pos - runStart)); }
                     sb.Append('\'');
                     this._Advance();
@@ -683,7 +650,7 @@ public sealed class YamlParser {
     // reading + type detection. Caller is responsible for `_ConsumeRestOfLine()` after —
     // this helper only consumes up to the end of the scalar token.
     private YamlValue _ParseBlockScalarValue() {
-        if (this._pos < this._src.Length) {
+        if (this._pos < this._length) {
             char first = this._chars[this._pos];
             if (first == '"') {
                 return YamlValue.OfString(this._ParseDoubleQuotedString());
@@ -692,7 +659,7 @@ public sealed class YamlParser {
                 return YamlValue.OfString(this._ParseSingleQuotedString());
             }
         }
-        string raw = this._ConsumeLinePlainScalar();
+        string raw = this._ConsumePlainScalar(false);
         return this._ParseScalarLiteral(raw);
     }
 
@@ -702,19 +669,19 @@ public sealed class YamlParser {
     // / `!!bool` / `!!null`. Unknown / local tags (e.g. `!myTag`) silently
     // fall back to plain-scalar type inference (z42 v0 has no user tag registry).
     private YamlValue _TryParseTag(int parentIndent) {
-        if (this._pos >= this._src.Length) { return null; }
+        if (this._pos >= this._length) { return null; }
         if (this._chars[this._pos] != '!') { return null; }
         string tag = this._ParseTagName();
         this._SkipInlineSpaces();
         // Parse the following scalar value verbatim (raw text), then coerce.
         YamlValue raw;
-        if (this._pos < this._src.Length && this._chars[this._pos] == '"') {
+        if (this._pos < this._length && this._chars[this._pos] == '"') {
             raw = YamlValue.OfString(this._ParseDoubleQuotedString());
             this._ConsumeRestOfLine();
-        } else if (this._pos < this._src.Length && this._chars[this._pos] == '\'') {
+        } else if (this._pos < this._length && this._chars[this._pos] == '\'') {
             raw = YamlValue.OfString(this._ParseSingleQuotedString());
             this._ConsumeRestOfLine();
-        } else if (this._pos >= this._src.Length
+        } else if (this._pos >= this._length
                 || this._chars[this._pos] == '\n'
                 || this._chars[this._pos] == '\r'
                 || (this._chars[this._pos] == '#' && this._IsCommentStart())) {
@@ -730,7 +697,7 @@ public sealed class YamlParser {
             this._ConsumeRestOfLine();
             return flow;
         } else {
-            string lit = this._ConsumeLinePlainScalar();
+            string lit = this._ConsumePlainScalar(false);
             raw = YamlValue.OfString(lit);
         }
         return this._ApplyTagCoercion(tag, raw);
@@ -744,10 +711,10 @@ public sealed class YamlParser {
     private string _ParseTagName() {
         int start = this._pos;
         this._Advance();                          // first `!`
-        if (this._pos < this._src.Length && this._chars[this._pos] == '!') {
+        if (this._pos < this._length && this._chars[this._pos] == '!') {
             this._Advance();                      // optional second `!`
         }
-        while (this._pos < this._src.Length) {
+        while (this._pos < this._length) {
             char c = this._chars[this._pos];
             bool ok = (c >= 'a' && c <= 'z')
                 || (c >= 'A' && c <= 'Z')
@@ -809,7 +776,7 @@ public sealed class YamlParser {
     // of the line containing the indicator; needed when the anchored value
     // is a block at deeper indent.
     private YamlValue _TryParseAnchorOrAlias(int parentIndent) {
-        if (this._pos >= this._src.Length) { return null; }
+        if (this._pos >= this._length) { return null; }
         char c = this._chars[this._pos];
         if (c != '&' && c != '*') { return null; }
         bool isAnchor = (c == '&');
@@ -834,14 +801,14 @@ public sealed class YamlParser {
         // Anchor declaration: parse the value that follows.
         this._SkipInlineSpaces();
         YamlValue val;
-        if (this._pos >= this._src.Length
+        if (this._pos >= this._length
                 || this._chars[this._pos] == '\n'
                 || this._chars[this._pos] == '\r'
                 || (this._chars[this._pos] == '#' && this._IsCommentStart())) {
             // Block value: anchored content is on subsequent indented lines.
             this._ConsumeRestOfLine();
             this._SkipBlankLines();
-            if (this._pos >= this._src.Length) {
+            if (this._pos >= this._length) {
                 val = YamlValue.OfNull();
             } else {
                 int nextIndent = this._CurrentLineIndent();
@@ -874,7 +841,7 @@ public sealed class YamlParser {
     /// indicators.
     private string _ParseAnchorName() {
         int start = this._pos;
-        while (this._pos < this._src.Length) {
+        while (this._pos < this._length) {
             char c = this._chars[this._pos];
             bool ok = (c >= 'a' && c <= 'z')
                 || (c >= 'A' && c <= 'Z')
@@ -970,12 +937,12 @@ public sealed class YamlParser {
     }
 
     private void _MergeOneSource(YamlValue dst, YamlValue source) {
-        string[] keys = source.Keys();
+        int count = source.Count();
         int i = 0;
-        while (i < keys.Length) {
-            string k = keys[i];
+        while (i < count) {
+            string k = source.MapKeyAt(i);
             if (!dst.ContainsKey(k)) {
-                dst.Set(k, source.Get(k).DeepClone());
+                dst.Set(k, source.MapValueAt(i).DeepClone());
                 this._AppendMergedKey(k);
             }
             i = i + 1;
@@ -983,15 +950,9 @@ public sealed class YamlParser {
     }
 
     private void _AppendMergedKey(string key) {
+        if (this._mergedKeys == null) { this._mergedKeys = new string[8]; }
         if (this._mergedCount == this._mergedKeys.Length) {
-            int newCap = this._mergedKeys.Length * 2;
-            string[] bigger = new string[newCap];
-            int j = 0;
-            while (j < this._mergedCount) {
-                bigger[j] = this._mergedKeys[j];
-                j = j + 1;
-            }
-            this._mergedKeys = bigger;
+            this._mergedKeys = Array.Resize(this._mergedKeys, this._mergedCount * 2);
         }
         this._mergedKeys[this._mergedCount] = key;
         this._mergedCount = this._mergedCount + 1;
@@ -1028,7 +989,7 @@ public sealed class YamlParser {
     // more than this.
     [Suppress("style.fnLinesHard", "122 body lines；拆分见 code-organization.md")]
     private YamlValue _TryParseBlockScalar(int parentIndent) {
-        if (this._pos >= this._src.Length) { return null; }
+        if (this._pos >= this._length) { return null; }
         char first = this._chars[this._pos];
         if (first != '|' && first != '>') { return null; }
         bool literal = (first == '|');
@@ -1039,7 +1000,7 @@ public sealed class YamlParser {
         int chomp = 0;
         int explicitIndent = -1;
         int passes = 0;
-        while (passes < 2 && this._pos < this._src.Length) {
+        while (passes < 2 && this._pos < this._length) {
             char c = this._chars[this._pos];
             if ((c == '-' || c == '+') && chomp == 0) {
                 if (c == '-') { chomp = 1; }
@@ -1062,16 +1023,16 @@ public sealed class YamlParser {
         int pendingBlanks = 0;
         bool sawContent = false;
         bool prevWasBlank = false;
-        while (this._pos < this._src.Length) {
+        while (this._pos < this._length) {
             int lineStart = this._pos;
             int lineIndent = 0;
-            while (lineStart + lineIndent < this._src.Length
+            while (lineStart + lineIndent < this._length
                     && this._chars[lineStart + lineIndent] == ' ') {
                 lineIndent = lineIndent + 1;
             }
             int probe = lineStart + lineIndent;
             bool blank = false;
-            if (probe >= this._src.Length) {
+            if (probe >= this._length) {
                 blank = true;
             } else {
                 char pc = this._chars[probe];
@@ -1113,7 +1074,7 @@ public sealed class YamlParser {
             // Capture the line text starting at contentIndent.
             int textStart = lineStart + contentIndent;
             int textEnd = textStart;
-            while (textEnd < this._src.Length
+            while (textEnd < this._length
                     && this._chars[textEnd] != '\n'
                     && this._chars[textEnd] != '\r') {
                 textEnd = textEnd + 1;
@@ -1174,32 +1135,30 @@ public sealed class YamlParser {
         return YamlValue.OfString(body);
     }
 
-    /// Consume from current pos through the rest of the line.
-    ///
-    /// Returns the trimmed content, stripped of any end-of-line `#…` comment.
-    private string _ConsumeLinePlainScalar() {
+    // 块映射中的普通标量停在行尾或注释前，流式集合中的普通标量停在分隔符前。
+    private string _ConsumePlainScalar(bool flow) {
         int start = this._pos;
-        int commentStart = -1;
-        while (this._pos < this._src.Length) {
-            char c = this._chars[this._pos];
+        int end = start;
+        while (end < this._length) {
+            char c = this._chars[end];
             if (c == '\n' || c == '\r') { break; }
-            // YAML allows `#` inside a plain scalar only when not preceded
-            // by whitespace; an inline comment requires `␣#`.
-            if (c == '#' && this._pos > start) {
-                char prev = this._chars[this._pos - 1];
-                if (prev == ' ' || prev == '\t') {
-                    commentStart = this._pos;
-                    break;
-                }
+            if (flow) {
+                if (c == ',' || c == ']' || c == '}') { break; }
+            } else if (c == '#' && end > start) {
+                char prev = this._chars[end - 1];
+                if (prev == ' ' || prev == '\t') { break; }
             }
-            this._Advance();
+            end++;
         }
-        int end = commentStart >= 0 ? commentStart : this._pos;
-        string raw = this._src.Substring(start, end - start);
-        return raw.Trim();
+        // 两种标量都停在行尾之前，按未裁剪的宽度更新列号。
+        this._col = this._col + (end - start);
+        this._pos = end;
+        while (start < end && this._chars[start].IsWhiteSpace()) { start++; }
+        while (end > start && this._chars[end - 1].IsWhiteSpace()) { end--; }
+        return this._src.Substring(start, end - start);
     }
 
-    /// Type-detect a plain (unquoted, untrimmed) scalar.
+    /// Type-detect a trimmed plain scalar.
     ///
     ///   "" / "~" / "null"  → null
     ///   "true" / "false"   → bool
@@ -1208,23 +1167,16 @@ public sealed class YamlParser {
     ///   otherwise          → string
     private YamlValue _ParseScalarLiteral(string raw) {
         if (raw.Length == 0)      { return YamlValue.OfNull(); }
-        if (raw == "~")           { return YamlValue.OfNull(); }
-        if (raw == "null")        { return YamlValue.OfNull(); }
-        if (raw == "Null")        { return YamlValue.OfNull(); }
-        if (raw == "NULL")        { return YamlValue.OfNull(); }
-        if (raw == "true")        { return YamlValue.OfBool(true); }
-        if (raw == "True")        { return YamlValue.OfBool(true); }
-        if (raw == "TRUE")        { return YamlValue.OfBool(true); }
-        if (raw == "false")       { return YamlValue.OfBool(false); }
-        if (raw == "False")       { return YamlValue.OfBool(false); }
-        if (raw == "FALSE")       { return YamlValue.OfBool(false); }
-        // YAML 1.2 hex / octal literals. Checked before decimal so `0xFF` / `0o755`
-        // aren't matched as string.
-        if (this._LooksLikeHex(raw)) {
-            return YamlValue.OfInt(this._ParseHex(raw));
+        char first = raw.CharAt(0);
+        if ((first < '0' || first > '9') && first != '+' && first != '-' && first != '.') {
+            if (raw == "~" || raw == "null" || raw == "Null" || raw == "NULL") { return YamlValue.OfNull(); }
+            if (raw == "true" || raw == "True" || raw == "TRUE") { return YamlValue.OfBool(true); }
+            if (raw == "false" || raw == "False" || raw == "FALSE") { return YamlValue.OfBool(false); }
+            return YamlValue.OfString(raw);
         }
-        if (this._LooksLikeOctal(raw)) {
-            return YamlValue.OfInt(this._ParseOctal(raw));
+        if (first == '0') {
+            if (this._LooksLikeHex(raw)) { return YamlValue.OfInt(this._ParseHex(raw)); }
+            if (this._LooksLikeOctal(raw)) { return YamlValue.OfInt(this._ParseOctal(raw)); }
         }
         // ISO 8601 timestamp before numeric inference. `YYYY-...` shape doesn't overlap
         // int/float lexical patterns so there's no false positive on numeric input. Parse
@@ -1377,7 +1329,7 @@ public sealed class YamlParser {
     private int _CurrentLineIndent() {
         int i = this._pos;
         int n = 0;
-        while (i < this._src.Length) {
+        while (i < this._length) {
             char c = this._chars[i];
             if (c == ' ') { n = n + 1; i = i + 1; continue; }
             if (c == '\t') {
@@ -1389,15 +1341,15 @@ public sealed class YamlParser {
     }
 
     private void _SkipBlankLines() {
-        while (this._pos < this._src.Length) {
+        while (this._pos < this._length) {
             int save = this._pos;
             int indent = 0;
             // Skip leading spaces.
-            while (save < this._src.Length && this._chars[save] == ' ') {
+            while (save < this._length && this._chars[save] == ' ') {
                 save = save + 1;
                 indent = indent + 1;
             }
-            if (save >= this._src.Length) { this._pos = save; return; }
+            if (save >= this._length) { this._pos = save; return; }
             char c = this._chars[save];
             if (c == '\n' || c == '\r' || c == '#') {
                 this._pos = save;
@@ -1410,7 +1362,7 @@ public sealed class YamlParser {
     }
 
     private void _SkipInlineSpaces() {
-        while (this._pos < this._src.Length) {
+        while (this._pos < this._length) {
             char c = this._chars[this._pos];
             if (c == ' ' || c == '\t') { this._Advance(); } else { break; }
         }
@@ -1418,9 +1370,9 @@ public sealed class YamlParser {
 
     private void _SkipInlineSpacesAndOptionalComment() {
         this._SkipInlineSpaces();
-        if (this._pos < this._src.Length && this._chars[this._pos] == '#') {
+        if (this._pos < this._length && this._chars[this._pos] == '#') {
             // Skip until EOL.
-            while (this._pos < this._src.Length) {
+            while (this._pos < this._length) {
                 char c = this._chars[this._pos];
                 if (c == '\n' || c == '\r') { break; }
                 this._Advance();
@@ -1429,14 +1381,14 @@ public sealed class YamlParser {
     }
 
     private void _SkipFlowWS() {
-        while (this._pos < this._src.Length) {
+        while (this._pos < this._length) {
             char c = this._chars[this._pos];
             if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
                 this._Advance();
                 continue;
             }
             if (c == '#') {
-                while (this._pos < this._src.Length && this._chars[this._pos] != '\n') {
+                while (this._pos < this._length && this._chars[this._pos] != '\n') {
                     this._Advance();
                 }
                 continue;
@@ -1446,7 +1398,7 @@ public sealed class YamlParser {
     }
 
     private void _ConsumeRestOfLine() {
-        while (this._pos < this._src.Length) {
+        while (this._pos < this._length) {
             char c = this._chars[this._pos];
             if (c == '\n') {
                 this._pos = this._pos + 1;
@@ -1456,7 +1408,7 @@ public sealed class YamlParser {
             }
             if (c == '\r') {
                 this._pos = this._pos + 1;
-                if (this._pos < this._src.Length && this._chars[this._pos] == '\n') {
+                if (this._pos < this._length && this._chars[this._pos] == '\n') {
                     this._pos = this._pos + 1;
                 }
                 this._line = this._line + 1;
@@ -1470,13 +1422,13 @@ public sealed class YamlParser {
     private bool _PeekLineIs(string marker) {
         int i = this._pos;
         int m = 0;
-        while (i < this._src.Length && m < marker.Length) {
+        while (i < this._length && m < marker.Length) {
             if (this._chars[i] != marker.CharAt(m)) { return false; }
             i = i + 1;
             m = m + 1;
         }
         if (m < marker.Length) { return false; }
-        if (i >= this._src.Length) { return true; }
+        if (i >= this._length) { return true; }
         char nx = this._chars[i];
         return nx == '\n' || nx == '\r' || nx == ' ' || nx == '\t';
     }
@@ -1499,18 +1451,18 @@ public sealed class YamlParser {
         int i = start;
         bool inSingleQuote = false;
         bool inDoubleQuote = false;
-        while (i < this._src.Length) {
+        while (i < this._length) {
             char c = this._chars[i];
             if (c == '\n' || c == '\r') { return false; }
             if (inDoubleQuote) {
-                if (c == '\\' && i + 1 < this._src.Length) { i = i + 2; continue; }
+                if (c == '\\' && i + 1 < this._length) { i = i + 2; continue; }
                 if (c == '"') { inDoubleQuote = false; }
                 i = i + 1;
                 continue;
             }
             if (inSingleQuote) {
                 if (c == '\'') {
-                    if (i + 1 < this._src.Length && this._chars[i + 1] == '\'') {
+                    if (i + 1 < this._length && this._chars[i + 1] == '\'') {
                         i = i + 2; continue;
                     }
                     inSingleQuote = false;
@@ -1526,7 +1478,7 @@ public sealed class YamlParser {
                 if (prev == ' ' || prev == '\t') { return false; }
             }
             if (c == ':') {
-                if (i + 1 >= this._src.Length) { return true; }
+                if (i + 1 >= this._length) { return true; }
                 char nx = this._chars[i + 1];
                 if (nx == ' ' || nx == '\t' || nx == '\n' || nx == '\r') {
                     return true;
@@ -1538,7 +1490,7 @@ public sealed class YamlParser {
     }
 
     private void _Advance() {
-        if (this._pos < this._src.Length) {
+        if (this._pos < this._length) {
             char c = this._chars[this._pos];
             this._pos = this._pos + 1;
             if (c == '\n') {
