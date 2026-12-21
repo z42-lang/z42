@@ -172,7 +172,7 @@ fn private_vcall_uses_only_the_receivers_assembly_and_leaves_host_pic_empty() {
     let receiver = object(&ctx, "Demo.Entry", "Run", "Demo.Entry.Run$0");
     let Value::Object(obj) = receiver else { unreachable!() };
     private.type_registry.insert("Demo.Entry".into(), obj.clone_type_desc());
-    private.prepare_private_statics();
+    private.prepare_private_statics(crate::object::identity::AssemblyId(1));
     let ic = VCallIc::default();
     let r = resolve_frame_vcall(&ctx, &private, &receiver, "Run", 0, Some(&ic), &[], None).unwrap();
     assert_eq!(local(&r.target), (&private.functions[0] as *const Function, Some(0)));

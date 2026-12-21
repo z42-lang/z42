@@ -1,5 +1,6 @@
 //! Per-VM module linkage and link-time copy-on-write views of package data.
-use super::Function;
+use super::{Function, statics::CctorRegistry};
+use crate::object::identity::AssemblyId;
 use crate::object::Value;
 use crate::zpkg::image::{ModuleData, PackageImage};
 use crate::{zpkg::ir, object::TypeDesc};
@@ -17,6 +18,7 @@ pub struct Module {
 
 #[derive(Debug, Default)]
 pub(crate) struct PrivateLinkage {
+    pub(crate) initializers: Option<(AssemblyId, Box<CctorRegistry>)>,
     fields: parking_lot::Mutex<FxHashMap<String, Value>>,
     references: rustc_hash::FxHashSet<String>,
     pub(crate) checked: parking_lot::Mutex<rustc_hash::FxHashSet<usize>>,
@@ -70,11 +72,23 @@ impl PrivateLinkage {
     }
 }
 impl Module {
-    pub(crate) fn prepare_private_statics(&mut self) {
+    pub(crate) fn prepare_private_statics(&mut self, assembly: AssemblyId) {
+        let mut initializers = None;
         let mut references = rustc_hash::FxHashSet::default();
         let mut fields = FxHashMap::default();
         for td in self.type_registry.values() {
-            if td.cctor_func().is_some() || !td.type_params().is_empty() { continue; }
+            if super::statics::is_module_pseudo_type(&td.name) { continue; }
+            // Specialized descriptors retain the definition's type parameters
+            // for reflection. Only complete, concrete arguments own storage.
+            if !td.type_params().is_empty() && (td.type_args().len() != td.type_params().len()
+                || !td.type_args_handle().is_concrete())
+            {
+                continue;
+            }
+            if let Some(func) = td.cctor_func() {
+                let (_, registry) = initializers.get_or_insert_with(|| (assembly, Box::<CctorRegistry>::default()));
+                registry.register(&td.name, func);
+            }
             for field in td.static_fields() {
                 let zero = crate::object::default_value_for(&field.type_tag);
                 let name = format!("{}.{}", td.name, field.name);
@@ -91,7 +105,7 @@ impl Module {
                 fields.insert(name, zero);
             }
         }
-        self.private = Some(Box::new(PrivateLinkage { fields: fields.into(), references, ..Default::default() }));
+        self.private = Some(Box::new(PrivateLinkage { initializers, fields: fields.into(), references, ..Default::default() }));
     }
 
     /// Local row only. An invalid index must never become an id in the lazy package range.

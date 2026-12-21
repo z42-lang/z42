@@ -33,6 +33,10 @@ string _sharedPackage(string dir, string version) {
         + " public int Indirect() { return this.Unsupported(); }"
         + " public int Twice(int amount) { this.Advance(amount); return this.Advance(amount); }"
         + " public string Version() { return \"" + version + "\"; } }";
+    return _privatePackage(dir, version, source);
+}
+
+string _privatePackage(string dir, string version, string source) {
     CompileInputs inputs = _inputs(source, "lib");
     inputs.Name = "private.demo";
     inputs.LibsDirs = Environment.GetEnvironmentVariable("Z42_LIBS", "").Split(":");
@@ -262,6 +266,170 @@ void test_private_static_references() {
         Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.Second));
     } finally {
         HostRoot.Saved = null;
+        Directory.Delete(dir, true);
+    }
+}
+
+Type _initType(Assembly assembly, string name) {
+    foreach (Type t in assembly.GetTypes()) {
+        if (t.Name == name) { return t; }
+    }
+    throw new InvalidOperationException(name);
+}
+
+int _initRead(Type type, string name) {
+    return (int)_privateMethod(type, name).Invoke(null, new object[0]);
+}
+
+void _exerciseInit(Assembly assembly) {
+    Type probe = _initType(assembly, "Probe");
+    Type entry = _initType(assembly, "Entry");
+    Assert.Equal(0, _initRead(probe, "Count"));
+    object first = Activator.CreateInstance(entry);
+    Assert.Equal(1, _initRead(probe, "Count"));
+    object second = Activator.CreateInstance(entry);
+    Assert.Equal(42, (int)_privateMethod(entry, "Read").Invoke(second, new object[0]));
+    Assert.Equal(1, _initRead(probe, "Count"));
+    Assert.Equal(7, _initRead(probe, "Call"));
+    Assert.Equal(2, _initRead(probe, "Count"));
+    Assert.Equal(19, _initRead(probe, "Field"));
+    Assert.Equal(3, _initRead(probe, "Count"));
+    Assert.Equal(26, _initRead(probe, "Write"));
+    Assert.Equal(23, _initRead(probe, "Synthetic"));
+    GC.ForceCollect();
+    Assert.Equal("ready", (string)_privateMethod(entry, "Label").Invoke(first, new object[0]));
+    int caught = 0;
+    for (int i = 0; i < 2; i++) {
+        try { _initRead(probe, "Broken"); }
+        catch (TypeInitializationException ex) { caught++; }
+    }
+    Assert.Equal(2, caught);
+    Assert.Equal(5, _initRead(probe, "Count"));
+    Type direct = _initType(assembly, "Direct");
+    Assert.Equal(31, _initRead(direct, "Get"));
+    Assert.Equal(6, _initRead(probe, "Count"));
+    Assert.Equal(0, assembly.LoadContext.ClearCaches());
+    Assert.Equal(31, _initRead(direct, "Get"));
+    Assert.Equal(6, _initRead(probe, "Count"));
+}
+
+StaticPair _initPair(string path) {
+    var pair = new StaticPair();
+    var a = AssemblyLoadContext.CreateCollectible("init");
+    var b = AssemblyLoadContext.CreateCollectible("init");
+    try {
+        Assembly first = a.Load(path);
+        Assembly second = b.Load(path);
+        _exerciseInit(first);
+        _exerciseInit(second);
+        Assert.Equal(6, _initRead(_initType(first, "Probe"), "Count"));
+        pair.First = a.Id;
+        pair.Second = b.Id;
+        return pair;
+    } finally {
+        a.Unload();
+        b.Unload();
+    }
+}
+
+[Test]
+void test_private_type_initialization() {
+    string dir = File.CreateTempDir("private-init");
+    try {
+        string source = "namespace PrivateInit; public class Probe {"
+            + " public static int Runs; public static int Zero;"
+            + " public static int Count() { return Runs; }"
+            + " public static int Call() { return Later.Get(); }"
+            + " public static int Field() { return Fields.Value; }"
+            + " public static int Write() { Written.Value = 26; return Written.Value; }"
+            + " public static int Synthetic() { return Defaults.Value; }"
+            + " public static int Broken() { return Bad.Value; } }"
+            + " public class Entry { private static int value = 41; private static string label = \"ready\";"
+            + " static Entry() { Probe.Runs++; value++; }"
+            + " public int Read() { return value; } public string Label() { return label; } }"
+            + " public class Direct { static Direct() { Probe.Runs++; } public static int Get() { return 31; } }"
+            + " public class Later { static Later() { Probe.Runs++; } public static int Get() { return 7; } }"
+            + " public class Fields { public static int Value = 19; static Fields() { Probe.Runs++; } }"
+            + " public class Written { public static int Value; static Written() { Probe.Runs++; Value = 5; } }"
+            + " public class Defaults { public static int Value = 23; }"
+            + " public class Bad { public static int Value; static Bad() { Probe.Runs++; Value = 1 / Probe.Zero; } }";
+        string path = _privatePackage(dir, "init", source);
+        StaticPair pair = _initPair(path);
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.First));
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.Second));
+    } finally {
+        Directory.Delete(dir, true);
+    }
+}
+
+StaticPair _closedStaticPair(string path) {
+    var pair = new StaticPair();
+    var a = AssemblyLoadContext.CreateCollectible("closed");
+    var b = AssemblyLoadContext.CreateCollectible("closed");
+    bool ready = false;
+    try {
+        Type first = _initType(a.Load(path), "Entry");
+        Type second = _initType(b.Load(path), "Entry");
+        Assert.Equal(92, _initRead(first, "Put"));
+        Assert.Equal("ok", (string)_privateMethod(first, "Text").Invoke(null, new object[0]));
+        Assert.Equal(8, _initRead(first, "First"));
+        Assert.Equal(9, _initRead(first, "First"));
+        Assert.Equal(7, _initRead(first, "Second"));
+        Assert.Equal(8, _initRead(second, "First"));
+        object receiver = Activator.CreateInstance(second);
+        Assert.Null(_privateMethod(first, "Exchange").Invoke(null, new object[] { receiver }));
+        Assert.Null(_privateMethod(first, "Other").Invoke(null, new object[0]));
+        Assert.Null(_privateMethod(second, "Exchange").Invoke(null, new object[] { null }));
+        pair.Owner = a;
+        pair.First = a.Id;
+        pair.Second = b.Id;
+        ready = true;
+        return pair;
+    } finally {
+        b.Unload();
+        if (!ready) { a.Unload(); }
+    }
+}
+
+void _clearClosedStatic(AssemblyLoadContext owner) {
+    Type entry = _initType(owner.GetAssemblies()[0], "Entry");
+    object previous = _privateMethod(entry, "Exchange").Invoke(null, new object[] { null });
+    Assert.True(previous.GetType() != entry);
+}
+
+void _releaseClosedStatics(StaticPair pair) {
+    try {
+        GC.ForceCollect();
+        string[] path = AssemblyLoadContext.GetUnloadPath(pair.Second);
+        Assert.True(path[0].Contains("StaticField PrivateClosed.Box<int>.Saved"));
+        _clearClosedStatic(pair.Owner);
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.Second));
+        Assert.Equal("Active", AssemblyLoadContext.GetUnloadDiagnostics(pair.First));
+    } finally {
+        pair.Owner.Unload();
+        pair.Owner = null;
+    }
+}
+
+[Test]
+void test_private_closed_statics() {
+    string dir = File.CreateTempDir("generic-static");
+    try {
+        string source = "namespace PrivateClosed; public class Box<T> { public static int Count = 7; public static object Saved; public static T Slot; }"
+            + " public class Entry {"
+            + " public static int Put() { Box<int>.Slot = 92; Box<string>.Slot = \"ok\"; return Box<int>.Slot; }"
+            + " public static string Text() { return Box<string>.Slot; }"
+            + " public static int First() { Box<int>.Count++; return Box<int>.Count; }"
+            + " public static int Second() { return Box<string>.Count; }"
+            + " public static object Exchange(object x) { object old = Box<int>.Saved; Box<int>.Saved = x; return old; }"
+            + " public static object Other() { return Box<string>.Saved; } }";
+        StaticPair pair = _closedStaticPair(_privatePackage(dir, "closed", source));
+        _releaseClosedStatics(pair);
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.First));
+    } finally {
         Directory.Delete(dir, true);
     }
 }

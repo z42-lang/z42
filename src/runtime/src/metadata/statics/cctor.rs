@@ -107,6 +107,7 @@ struct ModuleInitEntry {
 /// Registration follows loader-write-lock -> map-lock order; no data operation
 /// accesses the loader while holding the map. The execution layer shares map and
 /// Condvar within this crate so it can claim and wait under that same lock.
+#[derive(Debug)]
 pub struct CctorRegistry {
     /// 类 FQ → 登记项。
     pub map: Mutex<FxHashMap<String, CctorEntry>>,

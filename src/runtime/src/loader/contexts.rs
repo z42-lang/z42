@@ -238,8 +238,8 @@ impl ContextRegistry {
         let owner = self.contexts.get_mut(&ctx.0)
             .filter(|entry| entry.state == ContextState::Active)
             .ok_or(ContextLoadError::Inactive)?;
-        if owner.is_collectible { module.prepare_private_statics(); }
         let aid = AssemblyId(self.next_assembly);
+        if owner.is_collectible { module.prepare_private_statics(aid); }
         self.next_assembly = self.next_assembly.checked_add(1).expect("assembly ID exhaustion");
         let module = Arc::new(module);
         if module.private.as_ref().is_some_and(|p| p.has_references()) {
