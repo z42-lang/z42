@@ -1,0 +1,123 @@
+namespace Std.Runtime;
+
+using Std.Collections;
+using Std.Reflection;
+using Std.Threading;
+
+// The caller may keep the token indefinitely. Only the registry owns the delegate.
+internal sealed class ResolverSubscription : IDisposable {
+    private readonly long _id;
+
+    internal ResolverSubscription(long id) { this._id = id; }
+
+    public void Dispose() { AssemblyResolvers.Remove(this._id, this); }
+}
+
+internal sealed class ResolverEntry {
+    internal ResolverSubscription Token;
+    internal Func<AssemblyLoadContext, string, Assembly> Handler;
+
+    internal ResolverEntry(ResolverSubscription token, Func<AssemblyLoadContext, string, Assembly> handler) {
+        this.Token = token;
+        this.Handler = handler;
+    }
+}
+
+// Detect A -> B -> A without preventing another thread resolving the same path.
+internal sealed class ResolutionRequest {
+    internal long ThreadId;
+    internal long ContextId;
+    internal string Path;
+
+    internal ResolutionRequest(long threadId, long id, string path) {
+        this.ThreadId = threadId;
+        this.ContextId = id;
+        this.Path = path;
+    }
+}
+
+internal static class AssemblyResolvers {
+    private static readonly object _gate = Monitor.New();
+    private static readonly Dictionary<long, List<ResolverEntry>> _handlers = new Dictionary<long, List<ResolverEntry>>();
+    private static readonly List<ResolutionRequest> _active = new List<ResolutionRequest>();
+
+    private static void CheckActive(AssemblyLoadContext context) {
+        if (!context.IsActive()) { throw new InvalidOperationException("Context is unloading"); }
+    }
+
+    internal static IDisposable Register(AssemblyLoadContext context, Func<AssemblyLoadContext, string, Assembly> handler) {
+        if (handler == null) { throw new ArgumentNullException("resolver"); }
+        long id = context.Id;
+        var token = new ResolverSubscription(id);
+        Monitor.Enter(AssemblyResolvers._gate);
+        try {
+            AssemblyResolvers.CheckActive(context);
+            if (!AssemblyResolvers._handlers.ContainsKey(id)) {
+                AssemblyResolvers._handlers[id] = new List<ResolverEntry>();
+            }
+            AssemblyResolvers._handlers[id].Add(new ResolverEntry(token, handler));
+        } finally { Monitor.Exit(AssemblyResolvers._gate); }
+        return token;
+    }
+
+    internal static void Remove(long id, ResolverSubscription token) {
+        Monitor.Enter(AssemblyResolvers._gate);
+        try {
+            if (!AssemblyResolvers._handlers.ContainsKey(id)) { return; }
+            List<ResolverEntry> entries = AssemblyResolvers._handlers[id];
+            for (int i = 0; i < entries.Count; i++) {
+                if (Object.ReferenceEquals(entries[i].Token, token)) {
+                    entries.RemoveAt(i);
+                    if (entries.Count == 0) { AssemblyResolvers._handlers.Remove(id); }
+                    return;
+                }
+            }
+        } finally { Monitor.Exit(AssemblyResolvers._gate); }
+    }
+
+    internal static void Detach(long id) {
+        Monitor.Enter(AssemblyResolvers._gate);
+        try { AssemblyResolvers._handlers.Remove(id); }
+        finally { Monitor.Exit(AssemblyResolvers._gate); }
+    }
+
+    internal static Assembly Resolve(AssemblyLoadContext context, string path) {
+        long id = context.Id;
+        ResolverEntry[] handlers = null;
+        ResolutionRequest request = null;
+        Monitor.Enter(AssemblyResolvers._gate);
+        try {
+            AssemblyResolvers.CheckActive(context);
+            if (AssemblyResolvers._handlers.ContainsKey(id)) {
+                long threadId = Thread.CurrentThreadId();
+                foreach (ResolutionRequest active in AssemblyResolvers._active) {
+                    if (active.ThreadId == threadId && active.ContextId == id && active.Path == path) {
+                        throw new InvalidOperationException("Recursive assembly resolution: " + path);
+                    }
+                }
+                handlers = AssemblyResolvers._handlers[id].ToArray();
+                request = new ResolutionRequest(threadId, id, path);
+                AssemblyResolvers._active.Add(request);
+            }
+        } finally { Monitor.Exit(AssemblyResolvers._gate); }
+
+        // User code and package I/O always run outside the registry lock.
+        if (handlers == null) { return context.LoadFromPath(path); }
+        try {
+            foreach (ResolverEntry entry in handlers) {
+                Func<AssemblyLoadContext, string, Assembly> handler = entry.Handler;
+                Assembly result = handler(context, path);
+                AssemblyResolvers.CheckActive(context);
+                if (result != null) {
+                    AssemblyResolvers.CheckActive(result.LoadContext);
+                    return result;
+                }
+            }
+        } finally {
+            Monitor.Enter(AssemblyResolvers._gate);
+            try { AssemblyResolvers._active.Remove(request); }
+            finally { Monitor.Exit(AssemblyResolvers._gate); }
+        }
+        return context.LoadFromPath(path);
+    }
+}
