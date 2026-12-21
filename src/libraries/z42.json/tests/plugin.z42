@@ -1,0 +1,20 @@
+namespace Z42JsonPluginTests;
+using Std.Collections;
+using Std.Harness;
+using Std.Json;
+
+[Test]
+void dispatch_binds_nested_generic_arguments_and_preserves_null() {
+    string result = JsonPlugin.Dispatch<List<List<int>>, List<int>>(
+        "[[1],[2,3]]", (List<List<int>> rows) => rows[1]);
+    Assert.Equal("[2,3]", result);
+    Assert.Equal("null", JsonPlugin.Dispatch<string, string>("null", (string s) => s));
+}
+
+[Test]
+void dispatch_rejects_bad_input_before_running_the_handler() {
+    Assert.Throws("JsonException", () =>
+        JsonPlugin.Dispatch<int, int>("{", (int value) => { throw new InvalidOperationException("called"); }));
+    Assert.Throws("ArgumentNullException", () => JsonPlugin.Dispatch<int, int>("1", null));
+    Assert.Throws("ArgumentNullException", () => JsonPlugin.Invoke<string>(null, "hello"));
+}

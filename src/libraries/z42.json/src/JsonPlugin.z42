@@ -1,0 +1,23 @@
+namespace Std.Json;
+
+/// 通过 JSON 在宿主和独立插件 VM 之间按值传递请求和响应。
+///
+/// 两侧可使用不同的类型名。只传递 JsonSerializer 支持的数据，
+/// 不保留对象身份，也不传递委托、句柄或类型元数据。
+public static class JsonPlugin {
+    /// 在宿主序列化请求，调用已加载的插件并按 TResult 解析响应。
+    ///
+    /// 调用方仍负责显式卸载插件。响应解析失败时插件可能已完成操作。
+    public static TResult Invoke<TResult>(PluginInstance plugin, object request) {
+        if (plugin == null) { throw new ArgumentNullException("plugin"); }
+        string response = plugin.Invoke(JsonSerializer.Serialize(request));
+        return JsonSerializer.Deserialize<TResult>(response);
+    }
+
+    /// 在插件的 Invoke 入口解析请求，执行本地处理函数并序列化响应。
+    public static string Dispatch<TRequest, TResult>(string input, Func<TRequest, TResult> handler) {
+        if (handler == null) { throw new ArgumentNullException("handler"); }
+        TRequest request = JsonSerializer.Deserialize<TRequest>(input);
+        return JsonSerializer.Serialize(handler(request));
+    }
+}

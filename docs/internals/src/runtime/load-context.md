@@ -108,6 +108,42 @@ try {
 卸载后拒绝新调用，已获通道的调用可以完成。GC 移除上下文时释放通道，工作线程排空队列后退出；
 `Reclaimed` 表示宿主已移除记录，不保证工作线程已经退出。没有卸载请求时，丢失代理也不会关闭通道。
 
+### 用 JSON 传递请求和响应
+
+需要传递结构化数据时，宿主和插件可分别引用 `Std.Json`。例如插件把一组计数的第一项加一。
+
+```z42
+namespace Worker;
+using Std.Json;
+
+public class Entry {
+    public string Invoke(string input) {
+        return JsonPlugin.Dispatch<int[], int[]>(input, (int[] counts) => {
+            counts[0] = counts[0] + 1;
+            return counts;
+        });
+    }
+}
+```
+
+宿主传入数组，在自己的 VM 中解析返回值。
+
+```z42
+var plugin = new PluginInstance("worker.zpkg", "Worker.Entry");
+try {
+    int[] request = new int[] { 41 };
+    int[] reply = JsonPlugin.Invoke<int[]>(plugin, request);
+    // reply[0] 为 42，request[0] 仍为 41。
+} finally {
+    plugin.Unload();
+}
+```
+
+两端按 `JsonSerializer` 的字段、属性和集合规则绑定，类型名称可以不同。通道只传 JSON 文本，
+处理函数留在插件内。返回对象不引用插件堆。对象身份、循环引用、句柄和委托不属于此协议。
+宿主解析非法响应时抛出 `JsonException`，插件内未处理的异常在宿主表现为
+`InvalidOperationException`。响应解析失败时插件可能已经产生副作用，接口不会自动重试。
+
 ### 无强引用的卸载观察
 
 保存 `AssemblyLoadContext.Id` 或 `PluginInstance.ContextId`，放下所有对象后用

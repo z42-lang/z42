@@ -1,0 +1,60 @@
+namespace Z42cPipelinePkgCompileTests;
+using Std.Harness;
+using Std.IO;
+using Std.Json;
+using Z42.Pipeline;
+using Z42.Package;
+
+public class HostPayload {
+    public string Text;
+    public int[] Counts;
+    public long Context;
+}
+
+HostPayload _callJsonPlugin(string path, HostPayload request) {
+    var plugin = new PluginInstance(path, "Worker.Entry");
+    try {
+        // Errors on either side leave the instance available for the next call.
+        Assert.Throws("InvalidOperationException", () => plugin.Invoke("{"));
+        Assert.Throws("JsonException", () => JsonPlugin.Invoke<HostPayload>(plugin, null));
+        HostPayload result = JsonPlugin.Invoke<HostPayload>(plugin, request);
+        result.Context = plugin.ContextId;
+        return result;
+    } finally {
+        plugin.Unload();
+    }
+}
+
+[Test]
+void test_json_plugin_results_do_not_retain_the_plugin() {
+    CompileInputs entry = _inputs("namespace Worker; using Std.Json;"
+        + " public class Message { public string Text; public int[] Counts; }"
+        + " public class Entry {"
+        + " public string Invoke(string input) {"
+        + " if (input == \"null\") { return \"{\"; }"
+        + " return JsonPlugin.Dispatch<Message, Message>(input, (Message m) => {"
+        + " m.Counts[0] = m.Counts[0] + 1; return m; }); } }", "lib");
+    entry.Name = "demo.jsonplugin";
+    entry.LibsDirs = Environment.GetEnvironmentVariable("Z42_LIBS", "").Split(":");
+    entry.LibsDirsN = entry.LibsDirs.Length;
+    CompileArtifacts art = PackageCompile.Compile(entry);
+    Assert.Equal(0, art.ErrorCount);
+    string temp = File.CreateTempDir("z42-plugin-json");
+    try {
+        string path = Path.Join(temp, "demo.jsonplugin.zpkg");
+        File.WriteAllBytes(path, ZpkgWriterZ.WritePacked(art.Z, false).ToBytes());
+        var request = new HostPayload();
+        request.Text = "你好\n\"plugin\"";
+        request.Counts = new int[] { 41, 7 };
+        HostPayload reply = _callJsonPlugin(path, request);
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(reply.Context));
+        Assert.Equal(41, request.Counts[0]);
+        Assert.Equal(42, reply.Counts[0]);
+        Assert.Equal(7, reply.Counts[1]);
+        Assert.Equal(request.Text, reply.Text);
+        Assert.Null(Type.GetType("Worker.Message"));
+    } finally {
+        Directory.Delete(temp, true);
+    }
+}

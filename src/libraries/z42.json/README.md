@@ -13,6 +13,7 @@ JSON RFC 8259 reader / writer + **对象 ↔ JSON serde**（`JsonSerializer`）�
 | JSONPath 选择 | `JsonPath.z42` 的 `Select(root, "$.a.b[0]")` |
 | **对象 → JSON** | `JsonSerializer.z42` 的 `Serialize` / `SerializePretty` / `SerializeTo` / `SerializeToPretty` |
 | **JSON → 对象** | `JsonSerializer.z42` 的 `Deserialize<T>` / `Deserialize(Type, json)` |
+| 插件按值调用 | `JsonPlugin.z42` 的宿主端 `Invoke<TResult>` 与插件端 `Dispatch<TRequest, TResult>` |
 | **成员改名 / 忽略** | `[JsonProperty("k")]` / `[JsonIgnore]`（字段 + 属性均生效，含计算属性） |
 
 ## 核心文件
