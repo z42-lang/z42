@@ -27,6 +27,11 @@ string _sharedPackage(string dir, string version) {
         + " public object Current { get { return this.Saved; } set { this.Saved = value; } }"
         + " public string Invoke(string input) { return input; }"
         + " public int Next() { this.Count = this.Count + 1; return this.Count; }"
+        + " public int Advance(int amount) { this.Count = this.Count + amount; return this.Count; }"
+        + " public int Forward(Entry target, int amount) { return target.Advance(amount); }"
+        + " public int Unsupported() { this.Count = 0; Entry next = new Entry(); return next.Count; }"
+        + " public int Indirect() { return this.Unsupported(); }"
+        + " public int Twice(int amount) { this.Advance(amount); return this.Advance(amount); }"
         + " public string Version() { return \"" + version + "\"; } }";
     CompileInputs inputs = _inputs(source, "lib");
     inputs.Name = "private.demo";
@@ -71,6 +76,23 @@ long _keepPrivateInstance(string first, string second) {
         Assert.Equal(42, (int)_privateMethod(t, "Next").Invoke(instance, new object[0]));
         Assert.Equal("first", (string)_privateMethod(t, "Version").Invoke(instance, new object[0]));
         Assert.Equal("second", (string)_privateMethod(u, "Version").Invoke(other, new object[0]));
+        Assert.Equal(48, (int)_privateMethod(t, "Twice").Invoke(instance, new object[] { 3 }));
+        MethodInfo forward = _privateMethod(t, "Forward");
+        Assert.Equal(50, (int)forward.Invoke(instance, new object[] { instance, 2 }));
+        bool foreign = false;
+        try { forward.Invoke(instance, new object[] { other, 7 }); }
+        catch (InvalidOperationException ex) { foreign = true; }
+        Assert.True(foreign);
+        bool missing = false;
+        try { forward.Invoke(instance, new object[] { null, 7 }); }
+        catch (NullReferenceException ex) { missing = true; }
+        Assert.True(missing);
+        bool unsupported = false;
+        try { _privateMethod(t, "Indirect").Invoke(instance, new object[0]); }
+        catch (InvalidOperationException ex) { unsupported = true; }
+        Assert.True(unsupported);
+        Assert.Equal(42, (int)_privateMethod(u, "Next").Invoke(other, new object[0]));
+        Assert.Equal(51, (int)forward.Invoke(instance, new object[] { instance, 1 }));
         bool rejected = false;
         try { _privateMethod(t, "Next").Invoke(other, new object[0]); }
         catch (InvalidOperationException ex) { rejected = true; }

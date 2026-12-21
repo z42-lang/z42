@@ -116,24 +116,3 @@ pub(in super::super) fn projected_declaring_type(ctx: &VmContext, member: &Value
     }
     type_from_identity(ctx, owner, member_assembly_of(member))
 }
-
-/// Find the owner portion of a function name. The owner's arity suffix and
-/// dots in its type arguments are part of the owner.
-pub(in super::super) fn declaration_owner_name(qualified: &str) -> Option<&str> {
-    let mut depth = 0;
-    let mut separator = None;
-    for (offset, ch) in qualified.char_indices() {
-        match ch {
-            '<' => depth += 1,
-            '>' => depth -= 1,
-            '.' if depth == 0 => separator = Some(offset),
-            '$' if depth == 0 => {
-                let suffix = &qualified[offset + 1..];
-                let arity = suffix.trim_start_matches(|ch: char| ch.is_ascii_digit());
-                if arity.is_empty() || arity.starts_with('$') { break; }
-            }
-            _ => {}
-        }
-    }
-    separator.map(|offset| &qualified[..offset])
-}

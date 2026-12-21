@@ -21,6 +21,8 @@ pub mod dispatch;
 mod function;
 pub(crate) mod lowered_ir;
 mod module;
+pub(crate) mod private_dispatch;
+pub(crate) use private_dispatch::declaration_owner_name;
 mod sites;
 #[cfg_attr(not(feature = "interp"), allow(dead_code))]
 mod suspend_liveness;

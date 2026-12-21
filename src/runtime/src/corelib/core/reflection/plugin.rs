@@ -22,7 +22,7 @@ pub(crate) fn start(
     {
         return Err(invalid("Expected a public plugin class with public string Invoke(string)".into()));
     }
-    collectible::check_body(&module, row)?;
+    crate::metadata::private_dispatch::check_body(&module, row).map_err(BuiltinError::InvalidOperation)?;
     collectible::construct(ctx, handle, assembly, td.clone(), None, &[])
 }
 

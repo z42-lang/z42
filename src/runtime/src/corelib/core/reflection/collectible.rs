@@ -1,6 +1,7 @@
 //! Synchronous execution of assembly-local code on the caller's VM and heap.
 use super::*;
-use crate::zpkg::{Instruction, Terminator, ir};
+use crate::zpkg::ir;
+use crate::metadata::private_dispatch::check_body;
 
 fn invalid(message: impl Into<String>) -> BuiltinError {
     BuiltinError::InvalidOperation(message.into())
@@ -10,71 +11,12 @@ fn module(ctx: &VmContext, assembly: AssemblyId) -> Result<Arc<Module>, BuiltinE
     ctx.loader().assembly_module(assembly).ok_or_else(|| invalid("Missing collectible assembly"))
 }
 
-// Keep unlinked operations out of host resolution. In particular a private
-// static, closure or call target must never alias a host slot of the same name.
-pub(super) fn check_body(module: &Module, row: usize) -> Result<(), BuiltinError> {
-    let linkage = module.private.as_ref().ok_or_else(|| invalid("Missing collectible linkage"))?;
-    if linkage.checked.lock().contains(&row) { return Ok(()); }
-    let mut pending = vec![row];
-    let mut seen = std::collections::HashSet::new();
-    while let Some(row) = pending.pop() {
-        if !seen.insert(row) { continue; }
-        check_function(module, &module.functions[row], &mut pending)?;
-    }
-    linkage.checked.lock().extend(seen);
-    Ok(())
-}
-
-fn check_function(module: &Module, func: &Function, pending: &mut Vec<usize>) -> Result<(), BuiltinError> {
-    use Instruction::*;
-    if func.blocks.is_empty() || !func.type_params().is_empty()
-        || func.method_flags & (ir::METHOD_FLAG_ABSTRACT | ir::METHOD_FLAG_SRET) != 0
-    {
-        return Err(invalid(format!("Unsupported collectible method {}", func.name)));
-    }
-    for block in &func.blocks {
-        for op in &block.instructions {
-            match op {
-                StaticGet(site) if module.private.as_ref().and_then(|p| p.read(&site.field)).is_some() => {}
-                StaticSet(site) if module.private.as_ref().and_then(|p| p.read(&site.field)).is_some() => {}
-                VCall(site) if site.method.as_ref() == "ToString" && site.args.is_empty() && site.method_type_args.is_empty() => {}
-                Call(site) => {
-                    let (row, callee) = module.function_row(&site.func)
-                        .ok_or_else(|| invalid(format!("Unlinked private call {}", site.func)))?;
-                    if !callee.is_static || callee.param_count != site.args.len()
-                        || declaration_owner_name(&callee.name).and_then(|n| module.type_registry.get(n))
-                            .is_some_and(|td| td.cctor_func().is_some() || !td.type_params().is_empty())
-                    {
-                        return Err(invalid(format!("Unsupported private call {}", site.func)));
-                    }
-                    pending.push(row);
-                }
-                ConstStr { .. } | ConstI32 { .. } | ConstI64 { .. } | ConstF64 { .. }
-                | ConstBool { .. } | ConstChar { .. } | ConstNull { .. } | Copy { .. }
-                | Add { .. } | Sub { .. } | Mul { .. } | Div { .. } | Rem { .. }
-                | And { .. } | Or { .. } | Not { .. } | Neg { .. } | BitAnd { .. }
-                | BitOr { .. } | BitXor { .. } | BitNot { .. } | Shl { .. } | Shr { .. }
-                | Eq { .. } | Ne { .. } | Lt { .. } | Le { .. } | Gt { .. } | Ge { .. }
-                | Convert { .. } | StrConcat { .. } | FieldGet(_) | FieldSet(_)
-                | ArrayGet { .. } | ArraySet { .. } | ArrayLen { .. } => {}
-                _ => return Err(invalid(format!("{} needs unsupported collectible linkage: {op:?}", func.name))),
-            }
-        }
-        if !matches!(block.terminator, Terminator::Ret { .. } | Terminator::Br { .. }
-            | Terminator::BrCond { .. } | Terminator::Throw { .. })
-        {
-            return Err(invalid("Unsupported collectible control flow"));
-        }
-    }
-    Ok(())
-}
-
 pub(super) fn run(
     ctx: &VmContext, assembly: AssemblyId, module: &Arc<Module>, row: usize, args: &[Value],
 ) -> Result<Value, BuiltinError> {
     let func = &module.functions[row];
     invoke::invoke_arity_check(&func.name, func.param_count, args.len()).map_err(BuiltinError::from_exception)?;
-    check_body(module, row)?;
+    check_body(module, row).map_err(invalid)?;
     let _sync = ctx.exec().enter_no_suspend();
     let outcome = ctx.core().exec().engines.invoke_private(ctx, assembly, module, row, args)
         .map_err(BuiltinError::from_exception)?;
