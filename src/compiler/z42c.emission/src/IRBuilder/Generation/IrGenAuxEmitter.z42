@@ -11,9 +11,9 @@ using Z42.IR;
 public sealed class IrGenAuxEmitter {
     private IrGen _g;
     private SemanticModel _model;
-    private IrGenSink _out;
+    private IIrGenSink _out;
 
-    public IrGenAuxEmitter(IrGen g, SemanticModel model, IrGenSink sink) { this._g = g; this._model = model; this._out = sink; }
+    public IrGenAuxEmitter(IrGen g, SemanticModel model, IIrGenSink sink) { this._g = g; this._model = model; this._out = sink; }
 
     // zbc 1.19（add-reflection-interface-class-predicates）：接口 emit 最小 TYPE 条目（Flags=abstract|interface），
     // Concat 在 classes 之后 → typeof(IFoo) 解析真句柄 + IsInterface。partial 接口仅主碎片发一条合并 record。

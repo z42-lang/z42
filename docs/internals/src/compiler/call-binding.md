@@ -1,6 +1,6 @@
 # 调用绑定、重载与派发键
 
-> **代码** `src/compiler/z42c.semantics/src/Binding/` · `src/compiler/z42c.symbols/src/Declarations/MemberCollector.z42` · `src/compiler/z42c.emission/src/IRBuilder/CallEmitter.z42`
+> **代码** `src/compiler/z42c.semantics/src/Binding/` · `src/compiler/z42c.symbols/src/Declarations/MemberCollector.z42` · `src/compiler/z42c.emission/src/IRBuilder/Calls/CallEmitter.z42`
 >
 > **相关** [名称绑定](name-binding.md) · [方法派发、JIT 桥接与内建调用](../runtime/dispatch-and-jit-bridge.md)
 

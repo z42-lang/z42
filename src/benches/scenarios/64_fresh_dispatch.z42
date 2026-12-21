@@ -1,0 +1,23 @@
+// tier: full
+// Expected output: 4500000
+namespace Bench.FreshDispatch;
+using Std.IO;
+
+interface IReader { int Read(); }
+class Reader : IReader {
+    public int Read() { return 7; }
+    public int Value { get { return 2; } }
+}
+
+int Step() {
+    IReader a = new Reader();
+    int x = a.Read();
+    Reader b = new Reader();
+    return x + b.Value;
+}
+
+void Main() {
+    int total = 0;
+    for (int i = 0; i < 500000; i++) { total += Step(); }
+    Console.WriteLine(total.ToString());
+}

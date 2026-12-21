@@ -1,0 +1,31 @@
+namespace DispatchTests;
+
+using Z42.Optimization;
+using Z42.Emission;
+using Std.Harness;
+
+[Test]
+void test_exact_interface_slot_and_unknown_receiver() {
+    string src = "interface I { int Read(); } class A : I { public int Read() { return 42; } }"
+        + " int Fresh() { I v = new A(); return v.Read(); }"
+        + " int Unknown(I v) { return v.Read(); }"
+        + " int Join(I other, bool b) { I v = new A(); if (b) { v = other; } return v.Read(); }";
+    Assert.Contains("call @A.Read", IrDump.DumpFuncOpt(src, "Fresh", Opt.Devirt));
+    Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Fresh", Opt.None));
+    Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Unknown", Opt.Devirt));
+    Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Join", Opt.Devirt));
+}
+
+[Test]
+void test_exact_accessors() {
+    string src = "class A { public int Count { get; set; } public int Twice { get { return this.Count * 2; } } }"
+        + " int Computed(int x) { A a = new A(); return x + a.Twice; }"
+        + " int Read() { A a = new A(); return a.Count; }"
+        + " void Write() { A a = new A(); a.Count = 4; }"
+        + " int Unknown(A a) { return a.Count; }";
+    Assert.Contains("call @A.get_Twice", IrDump.DumpFuncOpt(src, "Computed", Opt.Devirt));
+    Assert.Contains("call @A.get_Count", IrDump.DumpFuncOpt(src, "Read", Opt.Devirt));
+    Assert.Contains("call @A.set_Count", IrDump.DumpFuncOpt(src, "Write", Opt.Devirt));
+    Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Read", Opt.None));
+    Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Unknown", Opt.Devirt));
+}

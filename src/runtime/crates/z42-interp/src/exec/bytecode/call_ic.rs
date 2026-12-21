@@ -609,22 +609,24 @@ impl Program {
                 }
                 if (ov.tag == value_tag::OBJECT || ov.tag == value_tag::I64) && !vs.ic_ptr.is_null()
                 {
-                    if vs.args.len <= 1 && (vs.args.len == 0 || !vs.args.ptr.is_null()) {
-                        if let Some(next_sp) = unsafe {
-                            self.try_exec_vcall_leaf_bc(
-                                env, vs, site, frame, ov, dst, sp_rem, sp_init,
-                            )
-                        } {
-                            return (pc_idx + 1, next_sp);
-                        }
-                    }
-                    if ov.tag == value_tag::OBJECT && !env.has_opt_engine {
-                        if let Some(fn_id) =
-                            unsafe { z42_rs::engine::layout::try_inline_vcall_ic(layout, ov, vs.ic_ptr) }
-                        {
-                            if let Some(target_plan) =
-                                unsafe { env.engine.plan_by_fn_id(env.thread, env.module, fn_id) }
-                            {
+                    let try_leaf = vs.args.len <= 1 && (vs.args.len == 0 || !vs.args.ptr.is_null());
+                    let try_nested = ov.tag == value_tag::OBJECT && !env.has_opt_engine;
+                    if try_leaf || try_nested {
+                        let target = unsafe {
+                            z42_rs::engine::layout::try_inline_vcall_ic(layout, ov, vs.ic_ptr)
+                                .and_then(|id| env.engine.plan_by_fn_id(env.thread, env.module, id))
+                        };
+                        if let Some(target_plan) = target {
+                            if try_leaf {
+                                if let Some(next_sp) = unsafe {
+                                    self.try_exec_vcall_leaf_bc(
+                                        env, target_plan, vs, site, frame, ov, dst, sp_rem, sp_init,
+                                    )
+                                } {
+                                    return (pc_idx + 1, next_sp);
+                                }
+                            }
+                            if try_nested {
                                 let unresolved = layout.unresolved_token;
                                 if target_plan.has_direct_field_reader == 0
                                     && (target_plan.method_flags & IR_METHOD_FLAG_VCALL_FORWARD)
@@ -746,6 +748,7 @@ impl Program {
     pub(super) unsafe fn try_exec_vcall_leaf_bc(
         &self,
         env: &ExecEnv<'_>,
+        target_plan: &PreparedPlan,
         vs: &z42_rs::engine::ir::IrVCallSite,
         site: u16,
         frame: &mut InterpFrame,
@@ -755,8 +758,6 @@ impl Program {
         sp_init: u32,
     ) -> Option<u64> {
         let layout = &env.engine.services.layout;
-        let fn_id = unsafe { z42_rs::engine::layout::try_inline_vcall_ic(layout, ov, vs.ic_ptr) }?;
-        let target_plan = unsafe { env.engine.plan_by_fn_id(env.thread, env.module, fn_id) }?;
         let leaf = target_plan.scalar_return.as_deref()?.vcall_leaf()?;
         let (out_tag, out_payload, tid_opt) = if leaf.uses_i64_receiver() {
             if ov.tag != value_tag::I64 {

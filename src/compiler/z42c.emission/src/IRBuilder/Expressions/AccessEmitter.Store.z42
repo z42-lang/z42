@@ -125,7 +125,7 @@ public sealed partial class AccessEmitter {
 
     private void _emitSetter(TypedReg obj, string name, TypedReg value) {
         TypedReg dst = this._ctx.Alloc(IrType.Void);
-        this._ctx.Emit(new VCallInstr(dst, obj, "set_" + name, new TypedReg[] { value }, 1));
+        this._ctx.Emit(CallPlan.Accessor(this._ctx, dst, obj, "set_" + name, new TypedReg[] { value }));
     }
 
     private void _storeComputedStructProperty(BoundMember member, TypedReg value) {

@@ -119,7 +119,7 @@ public sealed partial class AccessEmitter {
                 return this._ee._emitStructReturningGetterVCall(obj, "get_" + m.MemberName, m.Type());
             }
             TypedReg[] noArgs = new TypedReg[0];
-            this._ctx.Emit(new VCallInstr(dst, obj, "get_" + m.MemberName, noArgs, 0));
+            this._ctx.Emit(CallPlan.Accessor(this._ctx, dst, obj, "get_" + m.MemberName, noArgs));
             return dst;
         }
         FieldGetInstr fg = new FieldGetInstr(dst, obj, m.MemberName);

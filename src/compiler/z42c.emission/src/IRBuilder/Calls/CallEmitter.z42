@@ -286,21 +286,10 @@ public sealed partial class CallEmitter {
         return owner == null ? "" : this._ctx.ResolveSealedTarget(owner, c.MethodName, c.ArgCount, true);
     }
 
-    // 直呼把接收者放到首位，虚调用单独传接收者。两者都把结构体返回槽放在末尾。
-    private static TypedReg[] _instanceArgs(TypedReg recv, TypedReg[] args, int count, TypedReg slot) {
-        if (recv == null && slot == null) { return args; }
-        int offset = recv != null ? 1 : 0;
-        TypedReg[] full = new TypedReg[count + offset + (slot != null ? 1 : 0)];
-        if (recv != null) { full[0] = recv; }
-        for (int i = 0; i < count; i = i + 1) { full[i + offset] = args[i]; }
-        if (slot != null) { full[count + offset] = slot; }
-        return full;
-    }
-
     private TypedReg _dispatchInstance(BoundCall c, TypedReg recv, TypedReg[] args) {
         string narrow = this._narrowTarget(c);
         if (narrow != "") {
-            TypedReg[] full = CallEmitter._instanceArgs(recv, args, c.ArgCount, null);
+            TypedReg[] full = CallPlan.Arguments(recv, args, c.ArgCount, null);
             TypedReg dst = this._ctx.Alloc(this._ctx.ToIrType(c.Type()));
             this._ctx.Emit(new CallInstr(dst, narrow, full, full.Length));
             return dst;
@@ -316,24 +305,19 @@ public sealed partial class CallEmitter {
         int itag = this._ctx.ToIrType(c.Type());
         if (this._ee._castUnknownChain(c.Receiver)) { itag = IrType.Unknown; }
         string target = this._directTarget(c);
-        TypedReg[] actual = CallEmitter._instanceArgs(target != "" ? recv : null, args, c.ArgCount, sretH);
-        TypedReg result = this._ctx.Alloc(retStruct ? IrType.Void : itag);
-        if (target != "") {
-            var direct = new CallInstr(result, target, actual, actual.Length);
-            if (c.MethodTypeArgCount > 0) {
-                direct.MethodTypeArgs = this._methodTypeArgNames(c);
-                direct.MethodTypeArgCount = c.MethodTypeArgCount;
+        if (target == "" && c.MethodTypeArgCount == 0 && !retStruct && c.OpenIfaceSlot == null) {
+            if (c.IfaceSlot != "") {
+                target = this._ctx.FreshTarget(recv, c.IfaceSlot, c.ArgCount, true);
+            } else if (c.ArgCount == 0 && c.MethodName.StartsWith("get_")) {
+                // A computed property binds as a method call, not a field access.
+                target = this._ctx.FreshTarget(recv, c.MethodName, 0, false);
             }
-            this._ctx.Emit(direct);
-        } else {
-            int count = c.ArgCount + (retStruct ? 1 : 0);
-            var virtualCall = new VCallInstr(result, recv, this._vcallName(c), actual, count);
-            if (c.MethodTypeArgCount > 0) {
-                virtualCall.MethodTypeArgs = this._methodTypeArgNames(c);
-                virtualCall.MethodTypeArgCount = c.MethodTypeArgCount;
-            }
-            this._ctx.Emit(virtualCall);
         }
+        TypedReg result = this._ctx.Alloc(retStruct ? IrType.Void : itag);
+        string method = target == "" ? this._vcallName(c) : "";
+        string[] types = c.MethodTypeArgCount > 0 ? this._methodTypeArgNames(c) : null;
+        this._ctx.Emit(CallPlan.Instance(result, recv, target, method, args, c.ArgCount,
+            sretH, types, c.MethodTypeArgCount));
         return retStruct ? sretH : result;
     }
 
