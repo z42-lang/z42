@@ -1,34 +1,71 @@
-# 加载上下文（AssemblyLoadContext / ALC 地基）
+# 程序集加载流程与 AssemblyLoadContext
 
-> 已支持共享堆上的同步调用和多路径诊断。跨上下文的插件依赖绑定仍在设计中。目标架构全景见
-> [`docs/internals/src/runtime/load-context-design.md`](load-context-design.md)、
-> [`docs/internals/src/runtime/tiered-execution.md`](tiered-execution.md)。
-> 本页写已实现部分：代码边界 + zpkg 运行时身份；惰性卸载（`Unload()` + GC 回收）。
+> 当前实现见本页。[加载上下文设计](load-context-design.md)说明跨 ALC 依赖绑定和回收策略的设计取舍。
+
+**加载入口决定谁选择 ALC。** 程序启动和 `ModuleLoader` 使用宿主的执行环境。显式加载时由调用者指定
+请求方，解析器可以返回属于另一个上下文的程序集。`PluginInstance` 为每个插件版本创建自己的上下文。
+同一 VM 内所有上下文共享一个托管堆。
+
+## 加载入口与归属
+
+| 加载入口 | 谁决定归属 | 依赖如何处理 | 调用 `SubscribeResolving` 登记的回调 |
+|---|---|---|---|
+| 主程序、标准库、启动及按需依赖 | VM，生命周期随 root | 启动时登记或按需解析，保留各包的执行身份 | 否 |
+| `ModuleLoader.Load(path)` / `LoadBytes(bytes)` | 宿主 VM，生命周期随 root | 通过宿主加载器解析依赖，发布类型和函数 | 否 |
+| `ctx.Load(path)` | 第一个返回程序集的解析器决定结果，全部未命中时归 `ctx` | 直接加载只解码指定包，回调也可复用已有程序集 | 仅请求方的回调 |
+| `ctx.LoadFromPath(path)` | 调用者指定的 `ctx`，包括 `Default()` | 只解码指定包，不遍历同目录依赖 | 否 |
+| `new PluginInstance(path, className)` / `Reload` | 包装器为新版本创建 collectible ALC | 将入口和可找到的同目录清单依赖链接为一个私有模块 | 否 |
+
+### 从请求到登记
+
+```text
+程序启动 / ModuleLoader ──→ 宿主执行注册表 ──→ 按符号查找类型和函数
+
+ctx.Load(path) ──→ 依序执行 ctx 的解析器
+                     ├─ 返回 Assembly ──→ 保留其原有 LoadContext，结束
+                     ├─ 抛出异常 ──────→ 传播异常，结束
+                     └─ 全部返回 null 或无订阅
+                              ↓
+ctx.LoadFromPath(path) ──→ load_private(ctx.Id, path, false) ─┐
+                                                             ├→ ContextRegistry.load_into
+PluginInstance ──→ 新 ALC → load_private(新 Id, path, true) ──┘
+```
+
+托管入口在 `src/libraries/z42.core/src/Runtime/AssemblyLoadContext.z42`，回调顺序由同目录的
+`AssemblyResolvers.z42` 决定。VM 侧的 `src/runtime/src/loader/runtime/contexts.rs` 中，
+`load_private` 的第一个参数决定目标上下文，布尔参数控制是否链接同目录依赖。
+如果回调调用了 `shared.LoadFromPath(path)`，实际登记发生在该次直接加载中，外层 `ctx.Load` 只返回结果。
+
+### 启动和动态执行
+
+1. `loader/program.rs` 的 `prepare_startup` 保留入口模块，准备预加载包和按需加载候选。
+   文件系统模式通常先加载 prelude，再按需解析依赖。启用预加载时会先读取传递依赖。
+2. `loader/runtime/modules.rs` 的 `install_startup_packages` 安装加载器，先登记入口的符号，
+   再逐包登记已解码的依赖。首次使用其他符号时由[依赖懒加载器](lazy-loader.md)查找所属包。
+3. 运行中调用 `ModuleLoader.Load` 或 `LoadBytes` 会走 `reload_module`，让宿主可按名称找到新增符号。
+   嵌入宿主也可以提供 `FileResolver`，按逻辑文件名供给依赖字节。它负责从哪里读取，不能指定 ALC。
+
+**执行注册表与程序集登记表的用途不同。** `Default()` 是 ID 为 0 的常驻上下文。
+`ContextRegistry` 为它预置了一个名为 `root` 的程序集占位项。启动包和 `ModuleLoader` 加载的包
+不会逐个写入这张表，因此 `Default().GetAssemblies()` 不能用来盘点全部执行依赖。
+反过来，`Default().LoadFromPath(path)` 会向 root 的程序集列表追加记录，但不会把该包的符号
+发布到宿主执行注册表，也不能在 VM 存活期间卸载。包的执行身份见[包装配与程序集身份](merge-retirement.md)。
+
+### 如何核对加载结果
+
+- 从 `assembly.LoadContext.Id` 读取实际所有者。通过 `Assembly.LoadContext` 得到的句柄可能与原句柄不同，
+  应按同一 VM 内的 `Id` 比较。名称可重复。
+- 从 `plugin.LoadContext` 或 `plugin.ContextId` 查插件版本。入口及一起链接的依赖只有一个程序集记录。
+- `ctx.GetAssemblies()` 只枚举归该上下文所有的记录。每次成功的直接加载都会分配新程序集编号，
+  即使路径相同。要复用同一个程序集，应让解析器返回已加载的 `Assembly`。
+- 需要卸载时，对可卸载的实际所有者调用 `Unload()`。请求方卸载不会连带卸载回调返回的其他 ALC。
+  活动上下文即使没有引用也不会自动卸载。用数字 ID [查询保留路径](#查询阻止卸载的引用链)可避免诊断工具长期保存句柄。
 
 ## GC 回收适配边界
 
 上下文身份、关联表与回收适配归 Loader。VM 装配时把 Loader 提供的回收服务交给堆。
 标记完成时，GC 对已进入 Unloading 的上下文取快照。完整清扫或增量 major 的最后一个清扫切片结束时，
 GC 在暂停期间遍历幸存对象，回收快照中没有被保留的上下文。快照及提供方只持有注册表的弱引用。
-
-## 为什么需要
-
-每个 zpkg 有独立的程序集身份。Loader 用上下文组织程序集的反射归属和卸载生命周期。入口与依赖的执行注册见[包装配与程序集身份](merge-retirement.md)。
-
-## 模型：root + collectible
-
-```
-              ContextRegistry（VmCore.loader.context_registry）
-              ┌──────────────────┬───────────────────────────┐
-              ▼                   ▼                           ▼
-      root context(0)     collectible "A"(1)          collectible "B"(2)
-      IsCollectible=F     IsCollectible=T             IsCollectible=T
-      入口与依赖逐包登记   上下文持有已加载模块          上下文持有已加载模块
-      执行查找             载入的 zpkg → 反射与同步调用         ...
-```
-
-- **root**（`ContextId(0)`，VM 存活期间常驻）承载入口与已登记的执行依赖。
-- **collectible** 由 `CreateCollectible` 建立。上下文拥有自己加载的模块，回收时以整个上下文为单位。
 
 ## 对外 API（z42）
 
@@ -60,17 +97,15 @@ owned `Module`）。root context(0) + root assembly(0) 由 `ContextRegistry::new
 携句柄（仿 `Std.Type` 的 `TypeHandle`），不可用户构造。Builtin 经 `RuntimeLoader` 创建、卸载和查询
 上下文。Loader 返回 ID 或拥有所有权的查询结果，注册表锁在构造托管对象前释放。
 
-### 关键决策：关联放注册表 + Type 对象 `__asmId` 槽，不 mutate TypeDesc
-`Type.IsCollectible` / `Type.Assembly` 的解析**不改 `TypeDesc`**（它只 derive `Debug`、非
-`Clone`，且加载后被 `Arc` 别名进两处注册表，mutate 代价大且要改 loader build 路径）。改为：
+### 类型如何找回程序集
 
-- `Assembly.GetTypes()` 用 `make_type_object` 建 `Std.Type` 后，往其 `__asmId` 隐藏槽
-  stamp 该类型所属 `AssemblyId`；`typeof(T)` / `obj.GetType()` **不 stamp**（→ Null → root）。
-- `__type_is_collectible` / `__type_assembly` 读 `__asmId` → 注册表查 context 可回收性 /
-  建 `Assembly`。Null/0 表示定义属于 root。构造类型的 `IsCollectible` 还要检查实参和数组元素。
+`Assembly.GetTypes()` 在生成的 `Type` 对象上记录 `__asmId`。普通宿主类型省略该值时归 root。
+对带私有声明身份的实例，`obj.GetType()` 从实例身份恢复定义及其程序集，因此可通过
+`obj.GetType().Assembly.LoadContext.Id` 查到插件所属上下文。实现见 `corelib/core/object.rs` 的
+`obj_get_type_impl` 和 `reflection/type_object/identity_projection.rs` 的 `type_from_identity`。
 
-观测行为与"context 挂在 TypeDesc 上"完全一致，且保住 `TypeDesc` 无锁读的写一次契约。这为将来
-`type identity = (context, type)`（版本共存）留出可达路径（Type → asmId → context）。
+构造泛型的定义和类型实参可能来自不同上下文。例如宿主的 `List<T>` 以插件类型为实参时，
+泛型定义仍归宿主。判断可回收性和跟踪引用时，还需递归检查类型实参和数组元素。
 
 ### 由宿主选择 zpkg 归属
 
@@ -106,8 +141,9 @@ try {
 这个入口只影响显式的 `AssemblyLoadContext.Load`。启动依赖、`ModuleLoader.Load` 和
 `PluginInstance` 内部链接不经过此回调。逐依赖绑定见[上下文设计](load-context-design.md)。
 
-### 加载路径分叉（`loader/runtime/contexts.rs`）
-root 的执行依赖逐包登记。`AssemblyLoadContext.LoadFromPath` 调用
+### 直接加载时的登记与调用
+
+`AssemblyLoadContext.LoadFromPath` 调用
 `RuntimeLoader::load_context_program`，由 Loader 检查 context 活动状态，通过配置的 VFS 读取并解码产物，
 再将模块注册到指定 context 的反射表。读取和解码在注册表锁外进行。登记时在锁内重新检查活动状态，
 若卸载已开始则拒绝登记，不分配程序集编号，也不写入类型反向索引。此操作不向 root 执行注册表发布符号。Builtin 将返回的 assembly ID
@@ -194,7 +230,9 @@ if (formatter != null) {
 在 `finally` 中请求卸载。它们仍通过 `ModuleLoader.Load` 在宿主执行，使用宿主的接口和对象。
 临时上下文只管理枚举所用的副本。测试发现保存可调用的自由函数投影，仍使用默认上下文。
 
-`PluginInstance` 为每个版本建立可卸载上下文，同目录中清单声明的依赖随入口链接到一个私有模块。
+`PluginInstance` 为每个版本建立可卸载上下文。`corelib/core/reflection/plugin.rs` 的 `start`
+调用 `load_private`，由 `loader/package/mod.rs` 的 `decode_private` 递归处理清单依赖。
+只跟随文件名不带目录且在入口目录中存在的 `.zpkg`，按路径去重，最后随入口链接成一个私有模块。
 插件与宿主共享进程权限和 VFS，只能加载受信任的代码。通过 `plugin.Instance` 取得托管对象后，
 可用反射传递对象引用。直接调用由调用者同步。
 
@@ -281,18 +319,17 @@ token.Dispose();
 `ClearCaches()` 或 `Unload()` 已取走的批次会执行完毕。活动上下文的回调可重新登记，
 新动作留到下次清理。进入卸载后拒绝新登记。
 
-## 卸载 / 回收
+## 卸载与回收
 
 VM 存活期间，丢失最后一个托管句柄不会触发卸载。宿主应保留句柄直到发出卸载请求。
-`AssemblyLoadContext.Unload()` 标记 collectible context 为 **Unloading**，由 GC 惰性回收其
-arena。Erlang current/old 语义——**有活实例/反射引用就不回收，等它们自然死**（无 tombstone；
-强制清理未实施）。`Unload()` 是 `void`（fire-and-forget，不保证立即回收）；root 卸载抛
-`InvalidOperationException`；对 Unloading context 再 `Load` 抛异常。
+`AssemblyLoadContext.Unload()` 把可卸载上下文标为 **Unloading**，移除解析订阅并清理已登记的缓存。
+方法返回时仍可能有存活的实例或反射引用。GC 在确认没有保留引用后才回收该上下文。
+对 root 调用 `Unload()` 或对正在卸载的上下文调用 `Load` 都会抛出 `InvalidOperationException`。
 
 ### 状态机
 
 ```
-Active ──Unload()──▶ Unloading ──(GC 判定无引用)──▶ Reclaimed（arena freed）
+Active ──Unload()──▶ Unloading ──(GC 判定无引用)──▶ Reclaimed
                         └─ 有活实例/反射引用 → 保持 Unloading，下轮 GC 再判
 ```
 
@@ -319,15 +356,16 @@ Active ──Unload()──▶ Unloading ──(GC 判定无引用)──▶ Rec
 GC 经 `ContextReclaim` 驱动。Loader 在适配器和快照中保存对注册表的弱引用，将注册表锁留在 Loader 内。
 回收只在 major collect 的完整根集合上运行。
 
-## 边界与后续
+## 问题与后续
 
 - **不含**：**强制卸载 / tombstone/trap**（有引用就不回收）、枚举同一根的全部路径、细粒度
   hot-reload 和私有代码的 JIT 编译。
-- 既有 `Std.Runtime.Runtime.LoadZpkg` / `CallStatic`（DEFERRED stub）保留不动；`AssemblyLoadContext.Load`
-  是动态加载能力的正确归宿，是后续收敛的方向。
+- `Runtime.LoadZpkg` 和 `Runtime.CallStatic` 当前抛出 `NotImplementedException`。
+  需要按路径加载时，按上表选择 `ModuleLoader` 或 `AssemblyLoadContext`。
+- `PluginInstance` 内部还不能为单个清单依赖指定 ALC。见[逐依赖绑定设计](load-context-design.md#插件清单依赖的后续设计)。
 
 ## 关联
 
-- 目标架构：[load-context.md](load-context-design.md) /
+- 目标架构：[加载上下文设计](load-context-design.md) /
   [tiered-execution.md](tiered-execution.md) /
   [safepoint.md](safepoint-design.md)。
