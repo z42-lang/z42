@@ -764,7 +764,7 @@ publish = false
 
 [[inputs]]
 id = "ci-bootstrap-artifact"
-include = [".github/actions/xtask-bootstrap-artifact/**"]
+include = [".github/actions/xtask-bootstrap-artifact/**", ".github/actions/assemble-current-sdk/**"]
 select = ["xtask", "green", "ci-validation"]
 publish = false
 

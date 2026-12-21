@@ -1,4 +1,5 @@
 namespace Std;
+using Std.Buffers;
 
 /// 内置 `ushort` 类型（16 位无符号整数）的包装结构体，实现 IComparable / IEquatable / INumber。
 public struct UInt16 : IComparable, IEquatable, INumber {
@@ -40,4 +41,19 @@ public struct UInt16 : IComparable, IEquatable, INumber {
     public static ushort op_Divide(ushort a, ushort b)   { return (ushort)(a / b); }
     /// 取模。
     public static ushort op_Modulo(ushort a, ushort b)   { return (ushort)(a % b); }
+
+    /// 将只读字符视图解析为 UInt16，解析失败时抛出异常。
+    public static ushort ParseSpan(ReadOnlySpan<char> s) {
+        long v = 0L;
+        SequenceSlice.ParseSigned(s, UInt16.MinValue, UInt16.MaxValue, true, ref v);
+        return (ushort)v;
+    }
+
+    /// 尝试将只读字符视图解析为 UInt16，成功时写入 value 并返回 true，失败时返回 false。
+    public static bool TryParseSpan(ReadOnlySpan<char> s, ref ushort value) {
+        long v = 0L;
+        bool ok = SequenceSlice.ParseSigned(s, UInt16.MinValue, UInt16.MaxValue, false, ref v);
+        value = (ushort)v;
+        return ok;
+    }
 }

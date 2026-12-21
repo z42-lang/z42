@@ -199,6 +199,12 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
     [Suppress("style.fnLinesHard", "61 body lines；拆分见 code-organization.md")]
     private BoundExpr _bindIndex(IndexExpr ix, TypeEnv env) {
             BoundExpr target = this._bindExpr(ix.Target, env);
+            // 全字符串视图的单次读取与字符串索引使用相同的标量单位和越界异常。
+            if (ix.IndexCount == 1 && target is BoundCall call && call.ArgCount == 0
+                && (call.MethodName == "AsSpan" || call.MethodName == "AsReadOnlySpan") && call.Receiver != null
+                && call.Receiver.Type().CanonName() == "string" && ViewBinding.IsChars(call.Type())) {
+                target = call.Receiver;
+            }
             Z42Type tt = target.Type();
             if (tt is Z42ArrayType) {
                 Z42ArrayType at = tt as Z42ArrayType;
@@ -523,6 +529,16 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
     private BoundExpr _bindBinary(BinaryExpr bin, TypeEnv env) {
         BoundExpr left  = this._bindExpr(bin.Left, env);
         BoundExpr right = this._bindExpr(bin.Right, env);
+        if (bin.Op == "==" || bin.Op == "!=") {
+            BoundExpr fused = ViewBinding.SliceComparison(bin, left, right);
+            if (fused != null) { return fused; }
+        }
+        if ((bin.Op == "==" || bin.Op == "!=") && (ViewBinding.IsChars(left.Type()) || ViewBinding.IsChars(right.Type()))) {
+            var cmp = this._tc._member.BindViewHelper("SequenceSlice", "TextEquals", new MemberExpr(bin.Left, "TextEquals", bin.Span),
+                left, new BoundExpr[]{ ViewBinding.ReadOnly(right, env) }, 1, new Expr[]{ bin.Right }, env, bin.Span);
+            if (bin.Op == "!=") { return new BoundUnary("!", cmp, cmp.Type(), bin.Span); }
+            return cmp;
+        }
         return this.BindBinaryBound(bin.Op, left, right, bin.Span, env);
     }
 
@@ -715,11 +731,18 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
     }
 
     private BoundExpr _bindUnary(UnaryExpr u, TypeEnv env) {
+        if ((u.Op == "++" || u.Op == "--" || u.Op == "pre++" || u.Op == "pre--") && ViewBinding.Reverse(u.Operand)) {
+            return ViewBinding.Update(this._tc, u.Operand, u.Op, null, env);
+        }
         if (u.Op == "await") { return AsyncSemantics.BindAwait(this._tc, u.Operand, u.Span, env); }
         if (u.Op == "async") { return AsyncSemantics.BindAsyncFork(this._tc, u.Operand, u.Span, env); }
         if (u.Op == "sync")  { return AsyncSemantics.BindSync(this._tc, u.Operand, u.Span, env); }
         if (u.Op == "spawn") { return AsyncSemantics.BindSpawn(this._tc, u.Operand, u.Span, env); }
         BoundExpr operand = this._bindExpr(u.Operand, env);
+        if (u.Operand is IndexExpr && (u.Op == "++" || u.Op == "--" || u.Op == "pre++" || u.Op == "pre--")) {
+            var update = ViewBinding.IndexedUpdate(this._tc, u.Operand, operand, u.Op, null, env);
+            if (update != null) return update;
+        }
         Z42Type ot = operand.Type();
         if (ot is Z42ErrorType) {
             return new BoundUnary(u.Op, operand, new Z42ErrorType(), u.Span);

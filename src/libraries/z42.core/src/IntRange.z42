@@ -46,7 +46,7 @@ public sealed class IntRangeEnumerator {
 }
 
 /// 下标边界先按源序求值，再按序列长度换算。数组切片复制元素，视图切片共享存储。
-public static class SequenceSlice {
+public static partial class SequenceSlice {
     private static int _offset(int length, int index, bool reverse) {
         if (index < 0 || index > length) { throw new IndexOutOfRangeException("slice index out of range"); }
         return reverse ? length - index : index;

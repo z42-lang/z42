@@ -136,6 +136,27 @@ void Main() {
 
 完整的字符串成员清单见标准库参考的 `Std.String`。
 
+## 字符视图
+
+字符串和字符数组都可通过 `AsSpan` 或 `AsReadOnlySpan` 取[共享区间](arrays.md#共享数组视图)。裁剪和切分保留原来的读写权限。
+
+```z42
+string text = "  123  ";
+char[] chars = text.ToCharArray();
+var a = text.AsSpan().Trim();
+var b = chars.AsSpan().Trim();
+Assert.True(a == b);
+Assert.Equal(123, int.Parse(a));
+b[^1] = '4';
+Assert.Equal("124", b.ToString());
+Assert.Equal("123", a.ToString());
+```
+
+`Span<char>` 和 `ReadOnlySpan<char>` 都支持 `Trim`、`TrimStart`、`TrimEnd`、`StartsWith`、`EndsWith`、`Contains`、`IndexOf`、`LastIndexOf` 和 `ToString`。
+`==` 和 `!=` 按字符比较两个字符视图，或比较字符视图与字符串。查找返回相对于窗口起点的位置，未找到时返回 -1。
+
+内置整数和浮点类型的 `Parse`、`TryParse` 接受两种字符视图。整数直接读取窗口。浮点解析会临时创建字符串，沿用现有浮点解析器。
+
 ## 逐字符遍历
 
 `foreach` 与下标 `s[i]` 都可以，两者都按**字符**（Unicode 标量）而非字节走：
