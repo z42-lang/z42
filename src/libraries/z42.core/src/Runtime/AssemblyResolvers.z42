@@ -10,6 +10,7 @@ internal sealed class ResolverSubscription : IDisposable {
 
     internal ResolverSubscription(long id) { this._id = id; }
 
+    /// 撤销本次解析订阅。可重复调用，已取得的回调快照仍然有效。
     public void Dispose() { AssemblyResolvers.Remove(this._id, this); }
 }
 

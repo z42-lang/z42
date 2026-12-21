@@ -83,6 +83,8 @@ public sealed class AssemblyLoadContext {
     [Native("__lctx_is_collectible")]
     public extern bool IsCollectible { get; }
 
+    /// 为当前加载上下文登记可撤销的 zpkg 解析回调。
+    ///
     /// 按登记顺序解析 zpkg 路径。返回 null 交给下一项，全部未命中时载入本上下文。
     /// 回调可返回已有程序集，或在指定上下文调用 LoadFromPath。释放订阅即可撤销。
     /// 同一上下文的不同句柄共享订阅。Unload 移除订阅，ClearCaches 保留订阅。
