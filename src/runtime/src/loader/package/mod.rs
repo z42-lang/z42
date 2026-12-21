@@ -36,27 +36,52 @@ pub use decode::{decode_program_file, decode_program_bytes};
 pub use indices::build_block_indices;
 
 
-/// Link only manifest dependencies present beside a trusted plugin. Never
-/// publish a private dependency to the VM-wide package or function tables.
-pub(crate) fn decode_private(vfs: &dyn Vfs, path: &str, siblings: bool) -> Result<Module> {
+/// A private load binds each manifest file name once, within this link only.
+/// A missing override probes beside the referring package. An explicit path
+/// is authoritative and must decode to the requested package.
+pub(crate) fn decode_private(
+    vfs: &dyn Vfs, path: &str, siblings: bool,
+    mut resolve: impl FnMut(&str, &str) -> Result<Option<String>>,
+) -> Result<Module> {
     let entry = decode_program_file(vfs, path)?;
     if !siblings { return Ok(entry.module); }
-    let base = Path::new(path).parent().unwrap_or(Path::new(""));
-    let mut seen = std::collections::HashSet::from([Path::new(path).to_owned()]);
+    let mut seen = std::collections::HashSet::new();
+    if let Some(name) = Path::new(path).file_name().and_then(|n| n.to_str()) {
+        seen.insert(name.to_owned());
+    }
+    // A renamed entry can be referenced by its manifest name in a back edge.
+    if let Some(name) = &entry.package_name {
+        seen.insert(format!("{name}.zpkg"));
+    }
+    let mut sources = vec![path.to_owned()];
     let mut modules = vec![entry.module];
-    let mut pending = entry.dependencies;
-    while let Some(dep) = pending.pop() {
-        let file = Path::new(&dep.file);
-        if file.file_name() != Some(file.as_os_str()) || file.extension().is_none_or(|ext| ext != "zpkg") {
+    let mut pending: Vec<_> = entry.dependencies.into_iter().map(|dep| (0usize, dep.file)).collect();
+    while let Some((parent, file)) = pending.pop() {
+        let Some(package) = file.strip_suffix(".zpkg") else { continue };
+        if package.is_empty() || file.contains(['/', '\\', ':', '\0']) || !seen.insert(file.clone()) {
             continue;
         }
-        let next = base.join(file);
-        if !seen.insert(next.clone()) { continue; }
-        let name = next.to_str().context("invalid plugin dependency path")?;
-        if !vfs.exists(name) { continue; }
-        let dep = decode_program_file(vfs, name)?;
-        pending.extend(dep.dependencies);
-        modules.push(dep.module);
+        let requester = &sources[parent];
+        let selected = resolve(requester, &file)?;
+        let explicit = selected.is_some();
+        let name = match selected {
+            Some(name) => name,
+            None => {
+                let next = Path::new(requester).with_file_name(&file);
+                let name = next.to_str().context("invalid plugin dependency path")?;
+                if !vfs.exists(name) { continue; }
+                name.to_owned()
+            }
+        };
+        let decoded = decode_program_file(vfs, &name)
+            .with_context(|| format!("resolving {file} from {requester} at {name}"))?;
+        if explicit && decoded.package_name.as_deref() != Some(package) {
+            bail!("expected dependency {package} from {requester}, found {:?} at {name}", decoded.package_name);
+        }
+        let index = sources.len();
+        sources.push(name);
+        pending.extend(decoded.dependencies.into_iter().map(|dep| (index, dep.file)));
+        modules.push(decoded.module);
     }
     if modules.len() == 1 { return Ok(modules.pop().unwrap()); }
     let mut linked = merge_modules(modules)?;

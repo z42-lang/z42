@@ -281,6 +281,30 @@ pub(crate) mod typed {
         build_assembly(ctx, assembly).map_err(BuiltinError::from_exception)
     }
 
+    #[builtin(name = "__lctx_load_resolved", reenters)]
+    pub(crate) fn load_resolved(
+        ctx: &VmContext, this: &Value, path: &Str, resolver: &Value,
+    ) -> Result<Value, BuiltinError> {
+        let id = ctx_handle_of(this)?;
+        let invalid = BuiltinError::InvalidOperation;
+        if id == ContextId::ROOT {
+            return Err(invalid("Linking local dependencies requires a collectible context".into()));
+        }
+        let callback = *resolver;
+        let _pins = ctx.heap().pin_all([*this, callback]);
+        let path = path.to_string();
+        let assembly = ctx.loader().load_private_resolving(id, &path, true, |requester, file| {
+            let selected = super::super::reflection::plugin::resolve_dependency(ctx, callback, requester, file)?;
+            anyhow::ensure!(ctx.loader().context_active(id), "Context unloaded during dependency resolution");
+            Ok(selected)
+        }).map_err(|error| match error {
+            ContextLoadError::Inactive => invalid("Inactive context".into()),
+            ContextLoadError::Decode(error) => error.downcast::<BuiltinError>()
+                .unwrap_or_else(|e| invalid(format!("Cannot load assembly {path}: {e:#}"))),
+        })?;
+        build_assembly(ctx, assembly).map_err(BuiltinError::from_exception)
+    }
+
     #[builtin(name = "__lctx_activate_plugin", reenters)]
     pub(crate) fn start_plugin(
         ctx: &VmContext, assembly: &Value, class: &Str,

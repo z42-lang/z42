@@ -82,21 +82,23 @@ internal static class AssemblyResolvers {
         finally { Monitor.Exit(AssemblyResolvers._gate); }
     }
 
-    internal static Assembly Resolve(AssemblyLoadContext context, string path, bool includeLocalDependencies) {
+    internal static Assembly Resolve(AssemblyLoadContext context, string path, bool includeLocalDependencies,
+                                     Func<string, string, string> resolveDependency) {
         long id = context.Id;
         ResolverEntry[] handlers = null;
         ResolutionRequest request = null;
         Monitor.Enter(AssemblyResolvers._gate);
         try {
             AssemblyResolvers.CheckActive(context);
-            if (AssemblyResolvers._handlers.ContainsKey(id)) {
+            bool registered = AssemblyResolvers._handlers.ContainsKey(id);
+            if (registered || resolveDependency != null || AssemblyResolvers._active.Count > 0) {
                 long threadId = Thread.CurrentThreadId();
                 foreach (ResolutionRequest active in AssemblyResolvers._active) {
                     if (active.ThreadId == threadId && active.ContextId == id && active.Path == path) {
                         throw new InvalidOperationException("Recursive assembly resolution: " + path);
                     }
                 }
-                handlers = AssemblyResolvers._handlers[id].ToArray();
+                handlers = registered ? AssemblyResolvers._handlers[id].ToArray() : new ResolverEntry[0];
                 request = new ResolutionRequest(threadId, id, path);
                 AssemblyResolvers._active.Add(request);
             }
@@ -114,6 +116,7 @@ internal static class AssemblyResolvers {
                     return result;
                 }
             }
+            if (resolveDependency != null) { return context.LoadResolved(path, resolveDependency); }
         } finally {
             Monitor.Enter(AssemblyResolvers._gate);
             try { AssemblyResolvers._active.Remove(request); }
