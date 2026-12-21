@@ -83,9 +83,28 @@ public sealed class AssemblyLoadContext {
     [Native("__lctx_is_collectible")]
     public extern bool IsCollectible { get; }
 
-    /// 把一个 zpkg 载入本上下文，返回其运行时 Assembly 投影。
+    /// 为当前加载上下文登记可撤销的 zpkg 解析回调。
+    ///
+    /// 按登记顺序解析 zpkg 路径。返回 null 交给下一项，全部未命中时载入本上下文。
+    /// 回调可返回已有程序集，或在指定上下文调用 LoadFromPath。释放订阅即可撤销。
+    /// 同一上下文的不同句柄共享订阅。Unload 移除订阅，ClearCaches 保留订阅。
+    /// 仅影响显式 Load，不拦截启动依赖、ModuleLoader 和 PluginInstance 内部加载。
+    /// @throws ArgumentNullException resolver 为空。
+    /// @throws InvalidOperationException 上下文已开始卸载。
+    public IDisposable SubscribeResolving(Func<AssemblyLoadContext, string, Std.Reflection.Assembly> resolver) {
+        return AssemblyResolvers.Register(this, resolver);
+    }
+
+    /// 解析并加载 zpkg。返回程序集仍归其实际加载上下文所有。
+    /// 回调异常直接传播。不会缓存解析结果。
+    /// @throws InvalidOperationException 同线程循环解析相同上下文和路径，或请求方、结果所属上下文正在卸载。
+    public Std.Reflection.Assembly Load(string zpkgPath) {
+        return AssemblyResolvers.Resolve(this, zpkgPath);
+    }
+
+    /// 直接把 zpkg 载入本上下文，跳过解析回调。
     [Native("__lctx_load")]
-    public extern Std.Reflection.Assembly Load(string zpkgPath);
+    public extern Std.Reflection.Assembly LoadFromPath(string zpkgPath);
 
     /// 本上下文已载入的 assembly 列表。
     [Native("__lctx_assemblies")]
@@ -101,6 +120,7 @@ public sealed class AssemblyLoadContext {
                 "root AssemblyLoadContext 永驻，不可卸载");
         }
         this.__unload();
+        AssemblyResolvers.Detach(this.Id);
         this.ClearCaches();
     }
 
