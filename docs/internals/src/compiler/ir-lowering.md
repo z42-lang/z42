@@ -211,6 +211,12 @@ Bound 树 + `SemanticModel` → `IrModule`。逐个类方法与顶层函数交�
 
 `ExprEmitter._emitOperand` 在求值前记下 `NextReg`。标量和对象引用的结果寄存器若小于这个界限，就可能借用了已有槽。后续求值可能写入时先用 `CopyInstr` 保存，独立临时寄存器可直接使用。`ref` 保留地址，联合类型用 `_snapshotUnion` 处理紧凑值与宽值槽。结构体句柄可能指向已有值区，按值复制时需要独立存储，`new` 已经提供独立槽。回归用例见 `src/tests/basic/argument_snapshots.z42` 和 `operand_snapshots.z42`。
 
+### 宽联合的返回与解构
+
+对带引用的宽联合，直接返回分支构造表达式时，`StmtEmitter` 先求出所有实参，再将完整值写入调用方的隐藏返回槽。需要执行 `finally` 或做擦除转换时仍走常规返回路径。声明局部变量时，只有调用产生了本次求值新分配的独立值槽，才将该槽绑定到局部。借用其他局部或参数时仍按值复制。
+
+`PatternEmitter` 在单个分支模式内复用连续绑定所读的同一载荷字。切换存储单元或经过可能执行用户代码的子模式后，下一次读取重新取值。布尔字段按字节偏移直接生成真值位，读取时在原位置比较整个字节。执行用例见 `src/tests/types/reference_union.z42`。
+
 ### 闭合联合集合的数组快照
 
 闭合联合实参通过 `ExprEmitter._rtArgName` 注册具体布局，同时保留名义类型名。

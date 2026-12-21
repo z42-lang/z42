@@ -90,7 +90,42 @@ void CheckReferenceKinds() {
     Assert.True(ReferenceKind.Number(42) is ReferenceKind.Number(42.0));
 }
 
+union Flags {
+    End,
+    Row(bool, bool, bool, bool, bool, bool, bool, bool, bool, string),
+}
+
+Flags MakeFlags(bool first, bool last) {
+    if (!first && !last) { return Flags.End; }
+    return Flags.Row(first, false, true, false, true, false, true, last, first, "ok");
+}
+
+Flags PreserveFlags() {
+    var source = MakeFlags(true, false);
+    try { return source; }
+    finally { source = Flags.End; }
+}
+
+void CheckFlags() {
+    for (int i = 0; i < 4; i++) {
+        bool first = i % 2 == 1;
+        bool last = i >= 2;
+        var v = MakeFlags(first, last);
+        var copy = v;
+        v = Flags.End;
+        if (copy is Flags.Row(a, b, c, d, e, f, g, h, j, text)) {
+            Assert.True(a == first && !b && c && !d && e && !f && g);
+            Assert.True(h == last && j == first);
+            Assert.Equal("ok", text);
+        } else {
+            Assert.Equal(0, i);
+        }
+    }
+    Assert.True(PreserveFlags() is Flags.Row(true, _, _, _, _, _, _, false, true, "ok"));
+}
+
 void Main() {
+    CheckFlags();
     var watch = new Watch();
     CheckLive(watch);
     GC.ForceCollect();

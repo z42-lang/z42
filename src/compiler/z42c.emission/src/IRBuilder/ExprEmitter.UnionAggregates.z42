@@ -28,8 +28,7 @@ public sealed partial class ExprEmitter {
         } else if (StructLeafKind.IsRef(field.Kind)) {
             parts.References[field.ReferenceIndex] = value;
         } else {
-            TypedReg bits = this._unionPayloadBits(value, field.Type);
-            this._mergeUnionBits(parts.Cells, parts.Width, offset, bits, field.Size);
+            this._packUnionScalar(parts, offset, field, value);
         }
     }
 
@@ -66,8 +65,7 @@ public sealed partial class ExprEmitter {
                 if (StructLeafKind.IsRef(field.Kind)) {
                     parts.References[referenceIndex + field.ReferenceIndex] = leaf;
                 } else {
-                    TypedReg bits = this._unionPayloadBits(leaf, field.Type);
-                    this._mergeUnionBits(parts.Cells, parts.Width, at, bits, field.Size);
+                    this._packUnionScalar(parts, at, field, leaf);
                 }
             }
         }
