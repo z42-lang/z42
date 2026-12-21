@@ -19,7 +19,7 @@ internal static class SourceUri {
         var u = Uri.Parse(uri);
         if (u.HasUserInfo() || u.HasPort() || u.HasQuery() || u.HasFragment()
             || (u.HasHost() && u.GetHost() != "localhost")) { return ""; }
-        string path = Uri.DecodeComponent(u.GetPath().Replace("+", "%2B"));
+        string path = Uri.DecodeComponent(u.GetPath());
         if (Platform.IsWindows() && path.Length >= 3 && path.CharAt(0) == '/' && path.CharAt(2) == ':') {
             path = path.Substring(1);
         }
