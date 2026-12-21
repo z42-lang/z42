@@ -1,0 +1,194 @@
+// requires-caps: socket-listen
+namespace Z42NetHttpSseTests;
+
+using Std.IO;
+using Std.Threading;
+using Std.Net.Http;
+using Std.Net.Sockets;
+using Std.Encoding;
+using Std.Harness;
+
+SseEvent requireEvent(SseReader input) {
+    var item = input.ReadEvent();
+    if (item == null) throw new InvalidOperationException("expected an SSE event");
+    return item;
+}
+
+[Test]
+void progress_arrives_before_server_is_allowed_to_finish() {
+    using var server = new HttpServer();
+    server.Bind("127.0.0.1", 0);
+    string url = "http://127.0.0.1:" + server.LocalPort().ToString() + "/events";
+    var received = new Semaphore(0);
+    Thread worker = Thread.Start(() => {
+        server.HandleNext(ctx => {
+            ctx.SendEventStream(events => {
+                events.WriteRetry(1500L);
+                events.WriteComment("ping");
+                events.WriteEvent("准备\n😀", "progress", "42");
+                if (received.Wait(10000L)) events.WriteEvent("done");
+            });
+        });
+    });
+    using var client = new HttpClient();
+    client.SetTimeout(10000);
+    var response = client.SendStreaming(new HttpRequest(HttpMethod.Get, url));
+    try {
+        Assert.Equal("text/event-stream; charset=utf-8", response.Headers.Get("Content-Type"));
+        Assert.Equal("no-cache", response.Headers.Get("Cache-Control"));
+        Assert.Equal("chunked", response.Headers.Get("Transfer-Encoding"));
+        Assert.False(response.Headers.Contains("Content-Length"));
+        var input = response.OpenEventStream();
+        var first = requireEvent(input);
+        Assert.Equal("progress", first.EventType);
+        Assert.Equal("准备\n😀", first.Data);
+        Assert.Equal(1500L, input.RetryMilliseconds);
+        received.Release();
+        var last = requireEvent(input);
+        Assert.Equal("message", last.EventType);
+        Assert.Equal("42", last.LastEventId);
+        Assert.Equal("done", last.Data);
+        Assert.Null(input.ReadEvent());
+    } finally {
+        response.BodyStream.Close();
+        worker.Join();
+    }
+}
+
+// 模拟响应头和首个事件一起到达。在消费这个事件前再读网络会阻塞长连接。
+class FirstBurst : Stream {
+    private byte[] _bytes;
+    public FirstBurst(string wire) { this._bytes = Utf8.GetBytes(wire); }
+    public override bool CanRead() { return true; }
+    public override int Read(byte[] dest, int offset, int count) {
+        if (this._bytes == null) throw new IOException("waited for more network data");
+        int n = this._bytes.Length;
+        if (n > count) throw new IOException("burst too large");
+        Array.CopyRange(this._bytes, 0, dest, offset, n);
+        this._bytes = null;
+        return n;
+    }
+}
+
+[Test]
+void already_buffered_events_do_not_wait_for_the_rest_of_the_body() {
+    var fixedSource = new FirstBurst("header\r\ndata: first\n\n");
+    var fixedLines = new _LineReader(fixedSource);
+    Assert.Equal("header", fixedLines.ReadLine());
+    var body = _HttpBodyStream.OfLength(fixedSource, fixedSource, fixedLines, 100);
+    Assert.Equal("first", requireEvent(new SseReader(body)).Data);
+    body.Close();
+
+    var chunkSource = new FirstBurst("40\r\ndata: first\n\n");
+    var chunkLines = new _LineReader(chunkSource);
+    var chunked = _HttpBodyStream.OfChunked(chunkSource, chunkSource, chunkLines);
+    Assert.Equal("first", requireEvent(new SseReader(chunked)).Data);
+    chunked.Close();
+
+    var eofSource = new FirstBurst("header\r\ndata: first\n\n");
+    var eofLines = new _LineReader(eofSource);
+    Assert.Equal("header", eofLines.ReadLine());
+    var eofBody = _HttpBodyStream.OfEof(eofSource, eofSource, eofLines);
+    Assert.Equal("first", requireEvent(new SseReader(eofBody)).Data);
+    eofBody.Close();
+}
+
+[Test]
+void client_checks_status_media_type_and_streaming_mode() {
+    var response = new HttpResponse(200, "OK", new HttpHeaders(), new byte[0]);
+    Assert.Throws("InvalidOperationException", () => response.OpenEventStream());
+    response.BodyStream = new MemoryStream(Utf8.GetBytes("data: abc\n\n"));
+    Assert.Throws("HttpProtocolException", () => response.OpenEventStream());
+    response.Headers.Set("Content-Type", "text/event-stream-extra");
+    Assert.Throws("HttpProtocolException", () => response.OpenEventStream());
+    response.Headers.Set("Content-Type", "Text/Event-Stream ; charset=UTF-8");
+    response.StatusCode = 204;
+    Assert.Throws("HttpProtocolException", () => response.OpenEventStream());
+    response.StatusCode = 200;
+    Assert.True(response.BodyStream.CanRead());
+    var input = response.OpenEventStream(32, 2);
+    Assert.Throws("FormatException", () => input.ReadEvent());
+    Assert.True(response.BodyStream.CanRead());
+    response.BodyStream.Close();
+}
+
+[Test]
+void head_commits_only_headers_and_never_runs_producer() {
+    var output = new MemoryStream();
+    var ctx = new HttpServerContext(new HttpRequest(HttpMethod.Head, "/"), output);
+    Assert.Throws("ArgumentNullException", () => ctx.SendEventStream(null));
+    Assert.False(ctx.ResponseSent);
+    ctx.SendEventStream(events => { throw new IOException("unexpected HEAD callback"); });
+    Assert.True(ctx.ResponseSent);
+    string wire = Utf8.GetString(output.ToArray());
+    Assert.Contains("Content-Type: text/event-stream", wire);
+    Assert.True(wire.EndsWith("\r\n\r\n"));
+    Assert.False(wire.Contains("0\r\n\r\n"));
+    Assert.Throws("InvalidOperationException", () => ctx.SendStatus(500));
+}
+
+[Test]
+void chunk_writer_lifetime_and_final_chunk() {
+    var output = new MemoryStream();
+    var ctx = new HttpServerContext(new HttpRequest(HttpMethod.Get, "/"), output);
+    var saved = new SseWriter[1];
+    ctx.SendEventStream(events => {
+        saved[0] = events;
+        events.WriteEvent("a");
+    });
+    Assert.Throws("InvalidOperationException", () => saved[0].WriteEvent("late"));
+    Assert.Throws("InvalidOperationException", () => ctx.SendEventStream(events => events.WriteEvent("late")));
+    string wire = Utf8.GetString(output.ToArray());
+    Assert.True(wire.EndsWith("\r\n\r\n9\r\ndata: a\n\n\r\n0\r\n\r\n"));
+    Assert.True(output.CanWrite());
+}
+
+[Test]
+void producer_failure_cannot_start_another_response_or_finish_the_stream() {
+    var output = new MemoryStream();
+    var ctx = new HttpServerContext(new HttpRequest(HttpMethod.Get, "/"), output);
+    var saved = new SseWriter[1];
+    bool caught = false;
+    try {
+        ctx.SendEventStream(events => {
+            saved[0] = events;
+            events.WriteEvent("sent");
+            throw new IOException("cancelled");
+        });
+    } catch (IOException e) {
+        caught = true;
+        Assert.Equal("cancelled", e.Message);
+    }
+    Assert.True(caught);
+    Assert.True(ctx.ResponseSent);
+    Assert.Throws("InvalidOperationException", () => saved[0].WriteEvent("late"));
+    Assert.Throws("InvalidOperationException", () => ctx.SendText(500, "late"));
+    Assert.True(Utf8.GetString(output.ToArray()).EndsWith("data: sent\n\n\r\n"));
+}
+
+[Test]
+void body_limit_after_first_event_aborts_without_appending_a_413() {
+    using var server = new HttpServer();
+    server.Bind("127.0.0.1", 0);
+    server.SetStreamRequestBodies(true);
+    server.SetMaxBodyBytes(1);
+    Thread worker = Thread.Start(() => {
+        server.HandleNext(ctx => {
+            ctx.SendEventStream(events => {
+                events.WriteEvent("start");
+                ctx.OpenRequestBodyStream().ReadByte();
+            });
+        });
+    });
+    using var client = TcpClient.ConnectTo("127.0.0.1", server.LocalPort());
+    client.SetReadTimeout(10000);
+    var stream = client.GetStream();
+    // 仅声明超限分块，服务器在读取负载之前就应拒绝它。
+    stream.WriteAllBytes(Utf8.GetBytes("POST / HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n"));
+    string wire = Utf8.GetString(stream.ReadAllBytes());
+    worker.Join();
+    Assert.True(wire.StartsWith("HTTP/1.1 200 OK"));
+    Assert.Contains("data: start", wire);
+    Assert.False(wire.Contains("HTTP/1.1 413"));
+    Assert.False(wire.EndsWith("0\r\n\r\n"));
+}

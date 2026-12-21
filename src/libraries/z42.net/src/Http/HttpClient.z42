@@ -348,7 +348,7 @@ public class HttpClient : IDisposable {
         if (request.BodyStreamLength >= 0L) {
             HttpClient._copyFixedBodyStream(request.BodyStream, transport, request.BodyStreamLength);
         } else {
-            HttpClient._copyChunkedBodyStream(request.BodyStream, transport);
+            _HttpChunkWriter.CopyBody(request.BodyStream, transport);
         }
     }
 
@@ -364,43 +364,6 @@ public class HttpClient : IDisposable {
             dst.Write(buf, 0, got);
             remaining = remaining - (long)got;
         }
-    }
-
-    private static void _copyChunkedBodyStream(Stream src, Stream dst) {
-        byte[] buf = new byte[16384];
-        byte[] crlf = Utf8.GetBytes("\r\n");
-        while (true) {
-            int got = src.Read(buf, 0, buf.Length);
-            if (got <= 0) {
-                break;
-            }
-            byte[] sizeHdr = Utf8.GetBytes(HttpClient._toHex(got) + "\r\n");
-            dst.Write(sizeHdr, 0, sizeHdr.Length);
-            dst.Write(buf, 0, got);
-            dst.Write(crlf, 0, crlf.Length);
-        }
-        byte[] tail = Utf8.GetBytes("0\r\n\r\n");
-        dst.Write(tail, 0, tail.Length);
-    }
-
-    private static string _toHex(int value) {
-        if (value == 0) return "0";
-        string digits = "0123456789abcdef";
-        char[] rev = new char[8];
-        int len = 0;
-        int n = value;
-        while (n > 0) {
-            rev[len] = digits.CharAt(n & 15);
-            len = len + 1;
-            n = n >> 4;
-        }
-        char[] outChars = new char[len];
-        int i = 0;
-        while (i < len) {
-            outChars[i] = rev[len - 1 - i];
-            i = i + 1;
-        }
-        return String.FromChars(outChars);
     }
 
     private void _closeAllPooled() {

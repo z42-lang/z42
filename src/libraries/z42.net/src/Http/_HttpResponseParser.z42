@@ -218,6 +218,7 @@ internal static class _HttpResponseParser {
 }
 
 /// 响应头解析结果载体（内部）。
+/// @hidden
 public class _HttpResponseHead {
     /// HTTP 状态码（如 200）。
     public int StatusCode;
@@ -238,6 +239,7 @@ public class _HttpResponseHead {
 }
 
 /// 从字节流异步读 CRLF 结尾行的读取器（内部）；容忍纯 LF 结尾。
+/// @hidden
 public class _LineReader {
     private Stream _stream;
     private byte[] _buf;

@@ -28,6 +28,8 @@
 | `src/Http/HttpMethod.z42` / `HttpStatusCode.z42` / `HttpUrl.z42` | 常量 / URL 解析 | method 与常见状态码常量；scheme / host / port / path / query 解析 |
 | `src/Http/Cookie.z42` / `CookieJar.z42` | `Cookie` / `CookieJar` | 线程安全 RFC 6265 子集 cookie 记录、存储与匹配 |
 | `src/Http/HttpServer.z42` / `HttpServerContext.z42` | `HttpServer` / `HttpServerContext` | 异步并发 HTTP/1.1 + HTTPS 服务端（keep-alive、431/413 限流、流式收发、`AcceptWebSocket` 升级与 `Shutdown` 优雅关停） |
+| `src/Http/SseReader.z42` / `SseWriter.z42` | `SseReader` / `SseEvent` / `SseWriter` | 逐条读写服务器发送事件。服务端用 `HttpServerContext.SendEventStream`，客户端用 `SendStreaming` 和 `HttpResponse.OpenEventStream` |
+| `src/Http/_HttpChunkWriter.z42` | internal | 上传、流式响应与 SSE 共用的 HTTP 分块写入器 |
 | `src/Http/_HttpDigestAuth.z42` / `_HttpResponseParser.z42` / `_HttpRedirect.z42` / `_HttpRequestParser.z42` / `_HttpBodyStream.z42` | internal | Digest 认证、客户端响应解析、重定向单跳构造、服务端请求与流式 body 解析 |
 | `src/Http/HttpException.z42` / `HttpProtocolException.z42` | 异常 | HTTP 基类异常 / wire format 违规 |
 | `src/WebSockets/WebSocketClient.z42` / `WebSocketServer.z42` / `WebSocketConnection.z42` | RFC 6455 全双工客户端 / 服务端 / 连接句柄 | 读写分离全双工收发、CSPRNG 掩码、分片重组、`ws://` 与 `wss://`（`BindTls`） |

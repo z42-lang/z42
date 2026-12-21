@@ -81,7 +81,9 @@ z42 doc <args>                      launcher：`doc` 原样转发
 `DocMd.PackagePage` 把一个包的语法级索引渲染成 `reference/stdlib/<pkg>.md`：页首「由 z42 doc 生成」
 注释、标题（包名 —— `//!` 摘要）、包路径与命名空间行、`//!` 正文与 `@warning`、每个类型一个 `##`
 （类型文档 + ```` ```z42 ```` 签名总览块）、每个 public 成员一个 `###`（正文、`@param` 表、`@throws`、
-`@example`）。private 成员不进参考页。
+`@example`）。单页包先列主命名空间中的公开类型，保留原有标题，随后用命名空间限定的标题列出
+其余公开类型，如 `Std.Net.Http.SseReader`。同一类型的 partial 声明共用一个章节，嵌套类型的外层
+类型名不计作命名空间。private 成员和 `@hidden` 声明不进参考页。
 
 - **成员导航**：每个成员带一个 `<a id>` 锚点（Doc ID 的 slug），类型标题下一行成员索引链到各锚点。mdBook 的
   SUMMARY 不支持锚点条目，成员级导航只能放在页内。

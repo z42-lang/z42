@@ -1,0 +1,139 @@
+namespace Std.Net.Http;
+
+using Std.Collections;
+using Std.IO;
+using Std.Text;
+
+/// 一条完整的服务器发送事件。后续读取不会改变这条事件的内容。
+public sealed class SseEvent {
+    private string _data;
+    private string _type;
+    private string _id;
+
+    internal SseEvent(string data, string eventType, string id) {
+        this._data = data;
+        this._type = eventType;
+        this._id = id;
+    }
+
+    /// 所有 data 行的内容，用 LF 连接。单个空 data 行产生空字符串。
+    public string Data => this._data;
+    /// 事件名。省略或为空时取 message。
+    public string EventType => this._type;
+    /// 派发时有效的最后一个事件 ID，可从前面的事件继承。
+    public string LastEventId => this._id;
+}
+
+/// 从严格 UTF-8 字节流逐条读取服务器发送事件（SSE），不接管流的生命周期。
+///
+/// 忽略开头的一个 UTF-8 BOM。识别 CR、LF 和 CRLF，字段名区分大小写。
+/// 不自动重连。读取器可能预读，后续事件应继续通过同一个读取器取得。
+public sealed class SseReader {
+    private StreamReader _source;
+    private int _lineLimit;
+    private int _eventLimit;
+    private bool _first = true;
+    private bool _skipLf;
+    private bool _failed;
+    private string _lastId = "";
+    private long _retry = -1L;
+
+    /// 从当前位置开始读。两个上限都必须为正，按 Unicode 标量数计算。
+    ///
+    /// maxLineChars 限制单行，含字段名，不含行结束符及开头的 BOM。
+    /// maxEventChars 限制合并后的 Data，计入各 data 行之间的 LF。
+    public SseReader(Stream source, int maxLineChars = 65536, int maxEventChars = 1048576) {
+        if (maxLineChars <= 0) throw new ArgumentOutOfRangeException("maxLineChars");
+        if (maxEventChars <= 0) throw new ArgumentOutOfRangeException("maxEventChars");
+        this._source = new StreamReader(source);
+        this._lineLimit = maxLineChars;
+        this._eventLimit = maxEventChars;
+    }
+
+    /// 最近一个已结束的事件块留下的 ID。初始为空，空 id 字段可将其清空。
+    public string LastEventId => this._lastId;
+
+    /// 最近收到的非负重连间隔，单位为毫秒。尚未收到合法 retry 字段时为 -1。
+    public long RetryMilliseconds => this._retry;
+
+    /// 返回下一条带 data 的完整事件，流结束时返回 null。未以空行结束的事件会被丢弃。
+    ///
+    /// 注释及未知字段被忽略。超限或 UTF-8 非法抛 FormatException。
+    /// 读取失败后不能继续使用此读取器。调用方负责关闭源流。
+    public SseEvent? ReadEvent() {
+        if (this._failed) throw new InvalidOperationException("SSE: reader unavailable");
+        this._failed = true;
+        SseEvent? result = this.Next();
+        this._failed = false;
+        return result;
+    }
+
+    private SseEvent? Next() {
+        var data = new StringBuilder();
+        int size = 0;
+        bool hasData = false;
+        string name = "";
+        string id = this._lastId;
+        while (true) {
+            string line = this.ReadLine();
+            if (line == null) return null;
+            if (line.Length == 0) {
+                this._lastId = id;
+                if (hasData) return new SseEvent(data.ToString(), name == "" ? "message" : name, id);
+                name = "";
+                continue;
+            }
+            int colon = line.IndexOf(':');
+            if (colon == 0) continue;
+            string key = colon < 0 ? line : line.Substring(0, colon);
+            int start = colon < 0 ? line.Length : colon + 1;
+            if (start < line.Length && line[start] == ' ') start++;
+            string value = line.Substring(start);
+            if (key == "data") {
+                if (hasData) {
+                    if (size == this._eventLimit) throw new FormatException("SSE: event too large");
+                    data.Append('\n');
+                    size++;
+                }
+                if (value.Length > this._eventLimit - size) throw new FormatException("SSE: event too large");
+                data.Append(value);
+                size += value.Length;
+                hasData = true;
+            } else if (key == "event") {
+                name = value;
+            } else if (key == "id" && value.IndexOf('\0') < 0) {
+                id = value;
+            } else if (key == "retry") {
+                this.SetRetry(value);
+            }
+        }
+    }
+
+    private void SetRetry(string value) {
+        if (value.Length == 0) return;
+        foreach (char c in value.ToCharArray()) {
+            if (c < '0' || c > '9') return;
+        }
+        long ms = 0L;
+        if (Int64.TryParse(value, ref ms)) this._retry = ms;
+    }
+
+    private string? ReadLine() {
+        int c = this._source.Read();
+        if (this._first) {
+            this._first = false;
+            if (c == 0xFEFF) c = this._source.Read();
+        }
+        // 等下一行开始时再吞掉可选的 LF，单独的 CR 也能立即结束事件。
+        if (this._skipLf && c == 10) c = this._source.Read();
+        var chars = new List<char>();
+        while (c >= 0 && c != 10 && c != 13) {
+            if (chars.Count == this._lineLimit) throw new FormatException("SSE: line too long");
+            chars.Add((char)c);
+            c = this._source.Read();
+        }
+        this._skipLf = c == 13;
+        if (c < 0) return null;
+        return String.FromChars(chars.ToArray());
+    }
+}

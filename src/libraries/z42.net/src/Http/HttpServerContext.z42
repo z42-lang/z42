@@ -163,11 +163,43 @@ public class HttpServerContext {
             if (contentLength >= 0L) {
                 HttpServerContext._streamFixed(bodyStream, this._stream, contentLength);
             } else {
-                HttpServerContext._streamChunked(bodyStream, this._stream);
+                _HttpChunkWriter.CopyBody(bodyStream, this._stream);
             }
         }
         this._stream.Flush();
         this.ResponseSent = true;
+    }
+
+    /// 发送 text/event-stream 响应。回调每写一条事件、注释或重试间隔都会刷新连接。
+    ///
+    /// 仅在回调内使用写入器。正常返回时结束分块响应，抛错时中断连接并传播异常。
+    /// HEAD 请求只发送响应头，不调用回调。
+    public void SendEventStream(Action<SseWriter> send) {
+        if (send == null) throw new ArgumentNullException("send");
+        if (this.ResponseSent) throw new InvalidOperationException("HttpServerContext: response already sent");
+        var headers = new HttpHeaders();
+        headers.Set("Content-Type", "text/event-stream; charset=utf-8");
+        headers.Set("Cache-Control", "no-cache");
+        headers.Set("Transfer-Encoding", "chunked");
+        this._applyConnectionHeader(headers);
+        byte[] head = HttpServerContext._encodeResponseHead(200, "OK", headers);
+        var chunks = new _HttpChunkWriter(this._stream);
+        // 一旦开始发送就不能在流中追加 500。只有完整结束的响应才能复用连接。
+        bool close = this.ShouldCloseConnection;
+        this.ResponseSent = true;
+        this.ShouldCloseConnection = true;
+        try {
+            this._stream.Write(head, 0, head.Length);
+            this._stream.Flush();
+            if (this.Request.Method != HttpMethod.Head) {
+                send(new SseWriter(chunks));
+                chunks.Finish();
+                this._stream.Flush();
+            }
+            this.ShouldCloseConnection = close;
+        } finally {
+            chunks.Close();
+        }
     }
 
     /// 异步用基础字段构造并发送响应（指定 `Content-Type`）。
@@ -235,41 +267,6 @@ public class HttpServerContext {
             dst.Write(buf, 0, got);
             rem = rem - (long)got;
         }
-    }
-
-    private static void _streamChunked(Stream src, Stream dst) {
-        byte[] buf = new byte[16384];
-        byte[] crlf = Utf8.GetBytes("\r\n");
-        while (true) {
-            int got = src.Read(buf, 0, buf.Length);
-            if (got <= 0) { break; }
-            byte[] hdr = Utf8.GetBytes(HttpServerContext._toHex(got) + "\r\n");
-            dst.Write(hdr, 0, hdr.Length);
-            dst.Write(buf, 0, got);
-            dst.Write(crlf, 0, crlf.Length);
-        }
-        byte[] tail = Utf8.GetBytes("0\r\n\r\n");
-        dst.Write(tail, 0, tail.Length);
-    }
-
-    private static string _toHex(int value) {
-        if (value == 0) return "0";
-        string digits = "0123456789abcdef";
-        char[] rev = new char[8];
-        int len = 0;
-        int n = value;
-        while (n > 0) {
-            rev[len] = digits.CharAt(n & 15);
-            len = len + 1;
-            n = n >> 4;
-        }
-        char[] outChars = new char[len];
-        int i = 0;
-        while (i < len) {
-            outChars[i] = rev[len - 1 - i];
-            i = i + 1;
-        }
-        return String.FromChars(outChars);
     }
 
     static string _reasonFor(int code) {

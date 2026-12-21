@@ -15,6 +15,7 @@ internal class _HttpLimitException : HttpProtocolException {
 }
 
 /// 服务端 HTTP/1.1 请求解析器（内部）。
+/// @hidden
 public static class _HttpRequestParser {
     /// 异步从流解析完整请求（默认上限：请求头 64 KB、请求体 64 MB、缓冲 body）。
     public static HttpRequest ReadRequest(Stream stream) {
@@ -386,6 +387,7 @@ internal class _PrefixedReadStream : Stream {
 }
 
 /// 内部 CRLF/LF 容忍行读取器；可在同一条 HTTP/1.1 keep-alive 连接上跨多个请求复用。
+/// @hidden
 public class _ReqLineReader {
     private Stream _stream;
     private byte[] _buf;

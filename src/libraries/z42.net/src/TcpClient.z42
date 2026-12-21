@@ -12,6 +12,40 @@
 //!
 //! wasm32 目标上所有 socket 操作抛 `NetUnsupportedException`。
 //!
+//! ## 服务器发送事件（SSE）
+//!
+//! 在 `Std.Net.Http` 中，服务端可以在请求处理函数中调用 `ctx.SendEventStream`，逐条发送进度并立即刷新。
+//!
+//! ```z42
+//! ctx.SendEventStream(events => {
+//!     events.WriteRetry(3000L);
+//!     events.WriteEvent("50%", "progress", "1");
+//!     events.WriteEvent("100%", "progress", "2");
+//! });
+//! ```
+//!
+//! 客户端使用 `SendStreaming`。读取器每次返回一条完整的事件，流结束时返回 null。
+//!
+//! ```z42
+//! var response = client.SendStreaming(new HttpRequest(HttpMethod.Get, url));
+//! try {
+//!     var input = response.OpenEventStream();
+//!     while (true) {
+//!         var item = input.ReadEvent();
+//!         if (item != null) {
+//!             Console.WriteLine(item.EventType + " " + item.Data);
+//!         } else {
+//!             break;
+//!         }
+//!     }
+//! } finally {
+//!     response.BodyStream.Close();
+//! }
+//! ```
+//!
+//! `SseReader` 和 `SseWriter` 也能直接接收字节流。使用严格 UTF-8，连接中断时由调用方决定是否重连。
+//! 可以读取 `RetryMilliseconds` 和 `LastEventId`，在下一次请求中设置 `Last-Event-ID`。
+//!
 //! ## 不支持
 //!
 //! - HTTP/2、HTTP/3：只有 HTTP/1.1
