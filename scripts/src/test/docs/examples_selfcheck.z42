@@ -11,6 +11,8 @@ int _selfcheckExamplesStage() {
     string[] trimmed = _trimTrailingBlank(new string[]{ "a", "", "b", " ", "" });
     _gateAssert(trimmed.Length == 3 && trimmed[1] == "" && trimmed[2] == "b", "preserve interior blank lines");
     _gateAssert(_trimTrailingBlank(new string[]{ " ", "" }).Length == 0, "all blank transcript");
+    string[] args = _splitCommand("  run\t'你 好' a\" 😀 \"b '' 'tail");
+    _gateAssert(args.Length == 5 && args[1] == "你 好" && args[2] == "a 😀 b" && args[3] == "" && args[4] == "tail", "command quoting and unfinished tail");
     _selfcheckExampleParallel();
     _selfcheckExampleStderr();
     string anchored = "# ANCHOR: a\n$ cat x\nfirst\n# ANCHOR_END: a\n$ cat y\n[stderr]\nsecond\n[exit: 2]\n";

@@ -68,7 +68,8 @@ void _ciBootstrapChecks() {
 
 void _ciGoldenChecks() {
     string workflow = File.ReadAllText(Path.Join(_root(), ".github/workflows/ci.yml"));
-    string producer = _ciShellBody(workflow, "- name: Assemble .z42 toolchain (package dev-sdk) + bundle goldens");
+    string action = File.ReadAllText(Path.Join(_root(), ".github/actions/assemble-current-sdk/action.yml"));
+    string producer = _ciShellBody(action, "- name: Assemble .z42 toolchain (package dev-sdk) + bundle goldens");
     string dir = _xtaskWork(_root(), "ci golden transfer");
     try {
         foreach (var includeLibrary in new bool[]{ false, true }) {

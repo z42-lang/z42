@@ -1,0 +1,196 @@
+namespace Z42.Semantics;
+using Z42.Core;
+using Z42.IR;
+using Z42.Symbols;
+using Z42.Syntax;
+
+internal static class ViewBinding {
+    // 避免改变原生 Parse / TryParse 的导出键，旧字节码仍可调用字符串重载。
+    internal static MemberExpr ParseMember(Z42ClassType ct, MemberExpr mem, BoundExpr[] args, int n, TypeEnv env) {
+        if ((mem.Name != "Parse" && mem.Name != "TryParse") || n == 0 || args[0] == null || !ViewBinding.IsChars(args[0].Type())) return mem;
+        if (ct == null || ct.Namespace != "Std") return mem;
+        string name = ct.Name();
+        if (name == "Int32" || name == "Int64" || name == "Int16" || name == "SByte" || name == "UInt16"
+            || name == "Byte" || name == "UInt32" || name == "UInt64" || name == "Single" || name == "Double") {
+            args[0] = ViewBinding.ReadOnly(args[0], env);
+            return new MemberExpr(mem.Target, mem.Name + "Span", mem.Span);
+        }
+        return mem;
+    }
+
+    internal static bool IsChars(Z42Type t) {
+        var v = t as Z42InstantiatedType;
+        return v != null && v.ArgCount == 1 && v.TypeArgs[0].CanonName() == "char"
+            && (v.Def.Fqn() == "Std.Buffers.ReadOnlySpan" || v.Def.Fqn() == "Std.Buffers.Span");
+    }
+
+    // 文本操作共享只读实现。裁剪保留原始访问权限，不经过此转换。
+    internal static BoundExpr ReadOnly(BoundExpr e, TypeEnv env) {
+        if (!ViewBinding.IsChars(e.Type())) return e;
+        var v = e.Type() as Z42InstantiatedType;
+        if (v.Def.Fqn() != "Std.Buffers.Span") return e;
+        var dest = env.Symbols.GetClass("Std.Buffers.ReadOnlySpan");
+        var ret = new Z42InstantiatedType(dest, v.TypeArgs, 1);
+        return BoundCall.InstanceWithoutSignature(e, v.Def.Fqn(), "AsReadOnly", new BoundExpr[0], 0, ret, e.Span);
+    }
+
+    internal static string Helper(Z42Type t, string name) {
+        if (t is Z42ArrayType && (name == "AsSpan" || name == "AsReadOnlySpan")) { return "Array"; }
+        if (ViewBinding.TextMethod(name) && ViewBinding.IsChars(t)) { return "SequenceSlice"; }
+        return "";
+    }
+
+    private static bool TextMethod(string name) {
+        return name == "Trim" || name == "TrimStart" || name == "TrimEnd" || name == "StartsWith"
+            || name == "EndsWith" || name == "IndexOf" || name == "LastIndexOf" || name == "Contains" || name == "ToString";
+    }
+
+    // 仅融合与字面量比较的内建字符串切片，避免改变端点检查相对于另一侧副作用的顺序。
+    internal static BoundExpr SliceComparison(BinaryExpr bin, BoundExpr left, BoundExpr right) {
+        BoundCall copy = left as BoundCall;
+        BoundExpr literal = right;
+        if (left is BoundLitStr) { copy = right as BoundCall; literal = left; }
+        if (!(literal is BoundLitStr) || copy == null || copy.ArgCount != 6 || copy.OwnerCt == null
+            || copy.OwnerCt.Fqn() != "Std.SequenceSlice" || !copy.MethodName.StartsWith("Copy")
+            || copy.Type().CanonName() != "string") return null;
+        var cls = copy.OwnerCt;
+        if (!cls.Methods.ContainsKey("MatchesSlice")) return null;
+        var args = new BoundExpr[7];
+        Array.Copy(copy.Args, args, 6);
+        args[6] = literal;
+        var boolean = Z42ClassType.Builtin("bool");
+        var cmp = BoundCall.Static(cls, copy.OwnerClass, "MatchesSlice", args, 7, null, bin.Span, boolean);
+        if (bin.Op == "!=") return new BoundUnary("!", cmp, boolean, bin.Span);
+        return cmp;
+    }
+
+    // 字符只读视图也可能持有字符串。未闭合的 T 同样不能假定是数组。
+    internal static bool CanIterateArray(Z42Type type, Z42Type element) {
+        var v = type as Z42InstantiatedType;
+        if (v == null || v.ArgCount != 1 || v.TypeArgs[0].CanonName() != element.CanonName()) return false;
+        string name = v.Def.Fqn();
+        if (name != "Std.Buffers.Span" && name != "Std.Buffers.ReadOnlySpan") return false;
+        string e = element.CanonName();
+        return e == "int" || e == "long" || e == "byte" || e == "bool" || e == "double" || e == "float"
+            || (e == "char" && name == "Std.Buffers.Span");
+    }
+
+    // 循环外取出底层数组及窗口边界。构造视图时已校验 start + length <= array.Length。
+    internal static BoundStmt ArrayLoop(TypeChecker tc, BoundExpr source, Z42Type element, ForeachStmt fe, BoundStmt body) {
+        Span sp = fe.Span;
+        string suffix = tc._expr._freshColl();
+        var integer = Z42ClassType.Builtin("int");
+        var boolean = Z42ClassType.Builtin("bool");
+        var view = new BoundIdent("$view" + suffix, source.Type(), sp);
+        var array = new BoundIdent("$storage" + suffix, new Z42ArrayType(element), sp);
+        var index = new BoundIdent("$pos" + suffix, integer, sp);
+        var limit = new BoundIdent("$limit" + suffix, integer, sp);
+        var length = new BoundMember(view, "_length", integer, sp);
+        BoundStmt[] block = new BoundStmt[5];
+        block[0] = new BoundVarDeclStmt(view.Name, source.Type(), source, sp);
+        block[1] = new BoundVarDeclStmt(array.Name, array.Type(), new BoundMember(view, "_array", array.Type(), sp), sp);
+        block[2] = new BoundVarDeclStmt(index.Name, integer, new BoundMember(view, "_start", integer, sp), sp);
+        block[3] = new BoundVarDeclStmt(limit.Name, integer, new BoundBinary("+", index, length, integer, sp), sp);
+        BoundExpr add = new BoundBinary("+", index, new BoundLitInt("1", integer, sp), integer, sp);
+        var advance = new BoundAssign(index, add, integer, sp);
+        var test = new BoundBinary("<", index, limit, boolean, sp);
+        var load = new BoundVarDeclStmt(fe.Name, element, new BoundIndex(array, index, element, sp), sp);
+        var loopBody = new BoundBlock(new BoundStmt[]{ load, body }, 2, sp);
+        block[4] = new BoundFor(false, null, true, test, true, advance, loopBody, sp);
+        return new BoundBlock(block, 5, sp);
+    }
+
+    internal static bool Reverse(Expr e) { return e is CallExpr && (e as CallExpr).IsEndIndex; }
+
+    internal static Z42Type Element(Z42Type type) {
+        if (type is Z42ArrayType arr) { return arr.Elem; }
+        var view = type as Z42InstantiatedType;
+        if (view != null && view.Def.Fqn() == "Std.Buffers.Span" && view.ArgCount == 1) { return view.TypeArgs[0]; }
+        return null;
+    }
+
+    internal static BoundBlock Reject(TypeChecker tc, Span sp) {
+        tc._diags.Error(DiagnosticCodes.RefArgNotAddressable,
+            "expected a writable array or Span element with an int index in a synchronous function", sp);
+        return new BoundBlock(new BoundStmt[0], 0, sp);
+    }
+
+    // 迭代源已被冻结，循环条件保证下标在窗口内。普通引用在声明处检查并保存物理下标。
+    internal static BoundBlock Store(TypeChecker tc, VarDeclStmt decl, BoundExpr target, BoundExpr index,
+            Z42Type element, bool reverse, TypeEnv env) {
+        Span sp = decl.Span;
+        bool view = target.Type() is Z42InstantiatedType;
+        Z42Type integer = index.Type();
+        string suffix = tc._expr._freshColl();
+        BoundStmt[] prep = new BoundStmt[3];
+        int n = 0;
+        BoundExpr owner = target;
+        if (!decl.IsIterationRef) {
+            string name = "$owner" + suffix;
+            prep[n++] = new BoundVarDeclStmt(name, target.Type(), target, sp);
+            owner = new BoundIdent(name, target.Type(), sp);
+        }
+        BoundExpr array = owner;
+        BoundExpr offset = index;
+        if (view) {
+            array = new BoundMember(owner, "_array", new Z42ArrayType(element), sp);
+            if (!decl.IsIterationRef) {
+                var len = new BoundMember(owner, "_length", integer, sp);
+                var dist = new BoundLitBool(reverse, Z42ClassType.Builtin("bool"), sp);
+                var cls = env.Symbols.GetClass("Std.SequenceSlice");
+                offset = BoundCall.Static(cls, "Std.SequenceSlice", "ElementOffset",
+                    new BoundExpr[]{ len, index, dist }, 3, null, sp, integer);
+            }
+            offset = new BoundBinary("+", new BoundMember(owner, "_start", integer, sp), offset, integer, sp);
+        } else if (reverse) {
+            offset = new BoundBinary("-", new BoundMember(owner, "Length", integer, sp), index, integer, sp);
+        }
+        if (!decl.IsIterationRef) {
+            string name = "$offset" + suffix;
+            prep[n++] = new BoundVarDeclStmt(name, integer, offset, sp);
+            offset = new BoundIdent(name, integer, sp);
+        }
+        var slot = new BoundIndex(array, offset, element, sp);
+        env.RefLocals.Put(decl.Name, slot);
+        if (!view && !decl.IsIterationRef) { prep[n++] = new BoundExprStmt(slot, sp); }
+        return new BoundBlock(prep, n, sp);
+    }
+
+    internal static BoundExpr IndexedUpdate(TypeChecker tc, Expr target, BoundExpr bound, string op, Expr value, TypeEnv env) {
+        if (bound is BoundConvert conversion) { bound = conversion.E; }
+        var getter = bound as BoundCall;
+        if (getter == null || getter.Receiver == null || getter.ArgCount != 1 || getter.MethodName != "get_Item") return null;
+        var type = getter.Receiver.Type();
+        if (type is Z42InstantiatedType v && v.Def.Fqn() == "Std.Buffers.Span") {
+            return ViewBinding.Update(tc, target, op, value, env, getter);
+        }
+        if (type.CanonName() == "string" || (type is Z42InstantiatedType && (type as Z42InstantiatedType).Def.Fqn() == "Std.Buffers.ReadOnlySpan")) {
+            tc._diags.Error(DiagnosticCodes.AssignTargetNotLvalue, "cannot modify a read-only element", target.Span);
+            return new BoundError("read-only element", new Z42ErrorType(), target.Span);
+        }
+        return null;
+    }
+
+    internal static BoundExpr Update(TypeChecker tc, Expr target, string op, Expr value, TypeEnv env, BoundCall getter = null) {
+        Span sp = target.Span;
+        string name = tc._expr._freshColl();
+        var local = env.PushScope();
+        var decl = new VarDeclStmt(NamedType.Synth("var", new TypeExpr[0], 0, sp), name, target, sp);
+        BoundBlock prep = null;
+        if (getter == null) {
+            prep = RefLocalBinder.Bind(tc, decl, local) as BoundBlock;
+        } else {
+            Z42Type element = ViewBinding.Element(getter.Receiver.Type());
+            tc.DefineLocal(local, name, element, sp);
+            local.RefLocals = new StrMap();
+            local.HasRefLocals = true;
+            prep = ViewBinding.Store(tc, decl, getter.Receiver, getter.Args[0], element, false, local);
+        }
+        if (prep.Count == 0) { return new BoundError("invalid end index", new Z42ErrorType(), sp); }
+        var id = new IdentExpr(name, sp);
+        Expr update = new UnaryExpr(op, id, sp);
+        if (value != null) { update = new AssignExpr(op, id, value, sp); }
+        var result = tc._expr._bindExpr(update, local);
+        return new BoundSeqExpr(prep.Stmts, prep.Count, result, result.Type(), sp);
+    }
+}

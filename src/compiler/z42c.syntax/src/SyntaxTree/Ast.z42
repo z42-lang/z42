@@ -317,6 +317,7 @@ public sealed class AssignExpr : Expr {
 }
 
 public sealed class CallExpr : Expr {
+    public bool IsEndIndex;
     public override R Accept<R, D>(IExprVisitor<R, D> v, D d) { return v.VisitCallExpr(this, d); }
     public Expr   Callee;
     public Expr[] Args;

@@ -57,7 +57,7 @@ public sealed class BitSet {
         long fill = value ? -1L : 0L;
         foreach (ref long word in this._words) { word = fill; }
         int tail = this._length & 63;
-        if (value && tail != 0) { this._words[this._words.Length - 1] = ~(-1L << tail); }
+        if (value && tail != 0) { this._words[^1] = ~(-1L << tail); }
     }
 
     /// 加入 other 的全部成员。传入 null 或长度不一致时抛 ArgumentException 或其子类。
