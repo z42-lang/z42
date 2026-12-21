@@ -119,18 +119,21 @@ class LibUnitsCommand : Command {
 
 // 编译器：不带 part = GREEN 里那三项（自举不动点 + [Test] 单元 + e2e）；其余是按需跑的专项。
 class TestCompilerCommand : Command {
-    [Option("reuse the release VM, compiler and stdlib (default suite & jit-fixpoint)")]
+    [Option("reuse the release VM, compiler and stdlib (default suite, cli & jit-fixpoint)")]
     public bool NoBuild;
+    [Option("cli: exact fixture directory name")] public string File = "";
     [Option("bootstrap: target RID (default: host)")] public string Rid = "";
     [Argument("one on-demand check (default: fixpoint + units + e2e)",
-              choices: new string[]{ "incremental", "bootstrap", "jit-fixpoint" })]
+              choices: new string[]{ "cli", "incremental", "bootstrap", "jit-fixpoint" })]
     public string Part = "";
 
-    public TestCompilerCommand() : base("compiler", "z42c fixpoint + units + e2e; or incremental | bootstrap | jit-fixpoint") {}
+    public TestCompilerCommand() : base("compiler", "z42c fixpoint + units + e2e; or cli | incremental | bootstrap | jit-fixpoint") {}
 
     public override int Run() {
+        if (this.Part == "cli") { return _testCompiler(this.NoBuild, true, this.File); }
+        if (this.File.Length > 0) { throw new CliException("--file requires test compiler cli"); }
         if (this.NoBuild && this.Part.Length > 0 && this.Part != "jit-fixpoint") {
-            throw new CliException("--no-build is only supported by the default compiler suite and jit-fixpoint");
+            throw new CliException("--no-build is only supported by the default compiler suite, cli and jit-fixpoint");
         }
         if (this.Part == "incremental")  { return _testIncremental(); }         // 文件级增量暴力对账（D4/D8）
         if (this.Part == "bootstrap")    { return _bootstrapCheck(this.Rid); }  // staged-bootstrap 边界检查

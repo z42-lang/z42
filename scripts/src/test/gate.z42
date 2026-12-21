@@ -197,14 +197,25 @@ class GateStage {
     }
 }
 
-GateStage[] _gateStages(bool noBuild, string[] benchProjects = null, string[] testProjects = null, bool fullE2e = false) {
+GateStage[] _gateStages(bool noBuild, string[] benchProjects = null, string[] testProjects = null, bool fullE2e = false, FlowPlan plan = null) {
+    string cross = _flowFixtureName(plan, "cross-package-fixtures");
+    string cli = _flowFixtureName(plan, "compiler-cli-fixtures");
+    var stages = new List<GateStage>();
+    // ci-bootstrap already built the release compiler and libraries. Fixture-only PRs
+    // consume the debug VM but never read or update the language golden baselines.
+    bool fixturesOnly = noBuild && (_ciOnlyInput(plan, "cross-package-fixtures") || _ciOnlyInput(plan, "multi-exe-fixtures"));
+    if (fixturesOnly) {
+        stages.Add(new GateStage("", "build debug VM for fixtures", () => _buildDebugVmAndCompression()));
+    } else {
+        stages.Add(new GateStage("", "build wave (debug vm + regen)", () => _gateBuildWave(noBuild)));
+    }
+    stages.Add(new GateStage("rust-units", "rust units (lib tests + test-target build)", "rust", () => _testRuntimeUnits()));
+    if (!fixturesOnly) {
+        stages.Add(new GateStage("", fullE2e ? "e2e goldens (interp jit)" : "e2e goldens (interp; jit → vm-jit-consistency)",
+            () => _testE2eCore(fullE2e ? "interp jit" : "interp", false, true, "4", new int[2], "", "")));
+    }
     GateStage[] product = new GateStage[]{
-        new GateStage("", "build wave (debug vm + regen)", () => _gateBuildWave(noBuild)),
-        new GateStage("rust-units", "rust units (lib tests + test-target build)", "rust", () => _testRuntimeUnits()),
-        // interp 本地必跑；JIT 由独立 CI job 覆盖。build wave 已构建 debug VM，这里 noBuild=true 不重复调 cargo。
-        new GateStage("", fullE2e ? "e2e goldens (interp jit)" : "e2e goldens (interp; jit → vm-jit-consistency)",
-            () => _testE2eCore(fullE2e ? "interp jit" : "interp", false, true, "4", new int[2], "", "")),
-        new GateStage("cross-zpkg", "e2e cross-zpkg", "z42", () => _testCrossZpkgCore("interp", true)),
+        new GateStage("cross-zpkg", "e2e cross-zpkg" + (cross.Length > 0 ? " " + cross : ""), "z42", () => _testCrossZpkgCore("interp", true, cross)),
         new GateStage("multi-exe", "e2e multi-exe", "z42", () => _testMultiExeCore("interp", true)),
         new GateStage("stdlib", "stdlib [Test]", "z42",
             () => _testLibCore("test", testProjects == null ? _allUnitProjects(_root(), "test") : testProjects,
@@ -216,10 +227,9 @@ GateStage[] _gateStages(bool noBuild, string[] benchProjects = null, string[] te
                 true, "", "4", "interp", null, "", "", "", true)),
         new GateStage("targets", "manifest targets + z42b contract smokes", "z42", () => _gateTargets()),
         new GateStage("examples", "examples (learn book transcripts)", "z42", () => _gateExamples()),
-        new GateStage("compiler", "compiler", "z42", () => _testCompiler(true)),
+        new GateStage("compiler", cli.Length > 0 ? "compiler cli " + cli : "compiler", "z42", () => _testCompiler(true, cli.Length > 0, cli)),
         new GateStage("gcgen", "gc modes (z42c.semantics build)", "z42", () => _testGcModes())
     };
-    var stages = new List<GateStage>();
     foreach (var stage in product) { stages.Add(stage); }
     foreach (var stage in _checkStages()) { stages.Add(stage); }
     return stages.ToArray();
@@ -299,8 +309,8 @@ int _runGateStages(GateStage[] stages, string skip, List<StageTiming> log, bool 
 }
 
 // 顺序、首败短路、skip 与只读列表均消费同一张 stage 表；静态部分见 _checkStages。
-int _testAll(bool noBuild, string skip, string[] benchProjects = null, string[] testProjects = null) {
-    return _testStages(_gateStages(noBuild, benchProjects, testProjects), noBuild, skip, null);
+int _testAll(bool noBuild, string skip, string[] benchProjects = null, string[] testProjects = null, FlowPlan plan = null) {
+    return _testStages(_gateStages(noBuild, benchProjects, testProjects, false, plan), noBuild, skip, null);
 }
 
 int _testStages(GateStage[] stages, bool noBuild, string skip, ChangedRun run) {

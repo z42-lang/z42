@@ -44,10 +44,10 @@ int _z42bPublish(string vm, string z42bZpkg, string libs, string apphostStub, st
 // z42c 编译（xtask 驱动 z42vm 跑 z42c.driver）走 interp 还是 jit 的单一开关。
 // **默认 jit**：四平台 z42c workspace 编译 interp==jit 逐字节一致，自举不动点的信任基线在 JIT。
 // 逃生舱 Z42C_BUILD_MODE=interp|jit（格式-bump 窗口 / 确定性审计 / 调试时回解释器）。
-string _z42cMode() {
+string _z42cMode(string fallback = "jit") {
     string m = Environment.GetEnvironmentVariable("Z42C_BUILD_MODE", "");
     if (m == "interp" || m == "jit") { return m; }
-    return "jit";
+    return fallback;
 }
 
 // z42c `build --workspace --release` 的单一封装：stdlib / compiler gen1 / gen2

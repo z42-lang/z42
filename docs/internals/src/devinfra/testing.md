@@ -25,6 +25,7 @@
 | 语言 / VM | `xtask test e2e` | `src/tests/**` 的 golden，interp + JIT 双模；`--dir cross-zpkg` / `multi-exe` 是多包夹具 |
 | 库 | `xtask test stdlib [<lib>]` | `src/libraries/<lib>/tests/` 与编译器域库的 `[Test]`，由 `z42b` 调度 |
 | 编译器 | `xtask test compiler` | 自举不动点（gen1 == gen2 逐字节）+ 编译器 `[Test]` 单元 + 编译器 e2e |
+| | `xtask test compiler cli [--file <name>] [--no-build]` | 只跑命令行与构建夹具，按目录名精确选择 |
 | | `xtask test compiler incremental` | 清理夹具前核对 driver 目录中的编译器包、同名标准库副本及可选调试旁文件的构建 ID。逐文件 touch，增量结果与全量**逐字节**相同 |
 | | `xtask test compiler bootstrap [--rid <rid>]` | 自举边界：上一 nightly 的 z42c 能不能编当前 z42c 源 |
 | 工具链 | `xtask test toolchain [<comp>] [--target <name>]` | 各工程约定的 `tests/`、清单显式声明的 `[[test]]` 或 `[tests].include` 匹配的源。builder 的清单和命令行夹具单独执行 |
@@ -186,13 +187,17 @@ xtask 的 `--jobs N` 是**上层 unit 级**批宽（每批 N 个 unit 同时 com
 ### 编译器 / Rust VM
 
 ```bash
-./xtask test compiler                                      # 不动点 + [Test] unit
+./xtask test compiler                                      # 单元、CLI 夹具和自举不动点
+./xtask test compiler cli --file build-run-app             # 一个 CLI 夹具的所有步骤
+./xtask test e2e --dir cross-zpkg --file available_skew    # 一组跨包依赖和运行结果
 ./xtask test runtime                                       # cargo test（串行化）
 (cd src/runtime && cargo test <substr>)  # 按名过滤
 ```
 
 已构建当前源码的 release VM、编译器和标准库时，可用 `xtask test compiler --no-build` 复用它们。
-测试仍编译并运行单元与 CLI 夹具，并强制重建 gen2，与已有 gen1 对账。此选项用于默认编译器测试套件。
+测试仍编译并运行单元与 CLI 夹具，并强制重建 gen2，与已有 gen1 对账。单独运行 `test compiler cli --no-build` 也可复用这些产物，仅准备 builder 和运行 CLI 夹具。
+编译器单元工程按空闲线程领取任务，无需等待同批最慢的工程。CLI 独立目录最多并行 4 个，可用 `Z42_REGEN_JOBS=1` 串行排查。每个目录内的增量构建、产物比较和运行按声明顺序执行，
+最终按目录名汇总。指定 `--file` 时只匹配完整目录名，找不到用例会失败。
 
 CI 只在 Windows 腿跑 `cargo test`，容易静默腐烂——改 ClassDesc / 反射 / 版本相关代码后
 **本地必跑**；版本 bump 还要更新 `reader/reader_tests.rs` 里的 version-pin 测试。

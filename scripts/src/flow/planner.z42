@@ -23,7 +23,8 @@ class FlowPlan {
     public string Policy = "local";
     public string Fallback = "";
     public string[] Files = new string[0];
-    // Transient diagnostics in Files order. Never serialized or used to run a command.
+    // Reconstructed from the checkout on replay. Matches follow Files order.
+    public string Root = "";
     public List<FlowInputMatch> InputMatches = new List<FlowInputMatch>();
     public FlowStep[] Steps = new FlowStep[0];
     public string Event = "";
@@ -35,6 +36,7 @@ class FlowPlan {
 
 FlowPlan _flowSelect(FlowConfig cfg, string[] files, string root, bool full = false) {
     var plan = new FlowPlan();
+    plan.Root = root;
     plan.Files = _dedupeNonEmpty(files);
     plan.DocsOnly = plan.Files.Length > 0 && !full;
     var selected = new List<FlowStep>();
