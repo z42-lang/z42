@@ -45,6 +45,16 @@ public sealed partial class AccessEmitter {
         return field.PropBackingName;
     }
 
+    // 结构体的自动属性在布局中有后备字段。带体访问器只能通过方法访问。
+    private static bool _computedProperty(FieldSymbol field) {
+        return field != null && field.IsProp && field.PropBackingName == "";
+    }
+
+    // 泛型结构体访问器和实例方法必须使用同一份闭合布局。
+    private string _structAccessor(string layout, string method) {
+        return this._ctx.QualifyLayout(layout) + "." + method;
+    }
+
     private string _layoutFieldName(Z42Type containerType, string name) {
         Z42ClassType owner = this._ee._receiverClassType(containerType);
         return AccessEmitter._storageName(AccessEmitter._memberField(owner, name), name);
@@ -68,17 +78,10 @@ public sealed partial class AccessEmitter {
             // 自动属性的后备字节在结构体内。只有计算属性才通过方法读取。
             Z42ClassType sct = this._ee._receiverClassType(m.Target.Type());
             FieldSymbol sf = AccessEmitter._memberField(sct, m.MemberName);
-            if (AccessEmitter._hasGetter(sct, sf, m.MemberName) && (sf == null || sf.PropBackingName == "")) {
-                // struct 无虚方法：走**静态 Call 传 handle**（sret-aware），非 VCall（会崩 expected object）。
-                TypedReg sobj = this._ee.Emit(m.Target);
-                // generic-struct-erased-slot-value-copy：特化过的实例化要派发到**特化那份** getter，
-                // 否则 getter 体按定义偏移读（`GBox<int>` 定义 tag@8、实例化 tag@4、blob 只有 8B）
-                // ⇒ `struct field read out of blob bounds (off=8, w=4, len=8)`。
-                string gname = this._ee._blobStructName(m.Target.Type());
-                string fqGetter = (gname.IndexOf('<') >= 0 ? this._ee._qualifyInstName(gname)
-                                                           : this._ctx.QualifyType(sct, sct.Name()))
-                                  + ".get_" + m.MemberName;
-                return this._ee._emitStructPropGet(fqGetter, sobj, m.Type());
+            if (AccessEmitter._computedProperty(sf) || (sf == null && AccessEmitter._hasGetter(sct, sf, m.MemberName))) {
+                string layout = this._ee._blobStructName(m.Target.Type());
+                string getter = this._structAccessor(layout, "get_" + m.MemberName);
+                return this._ee._emitStructPropGet(getter, this._ee.Emit(m.Target), m.Type());
             }
             return this._emitBlobFieldGet(m);
         }
@@ -566,6 +569,10 @@ public sealed partial class AccessEmitter {
         int _sl0 = this._ctx.ConstLocals.FindHashed(id.Name, _h); if (_sl0 >= 0) { return this._ee._emitConstVal(this._ctx.ConstLocals.ValAt(_sl0) as ConstValue, this._ctx.ToIrType(id.Type())); }
         int _sl1 = this._ctx.Locals.FindHashed(id.Name, _h); if (_sl1 >= 0) { return this._ctx.Locals.ValAt(_sl1) as TypedReg; }
         FieldSymbol field = this._ownerField(id.Name, _h);
+        if (this._ctx.OwnerStructName != "" && AccessEmitter._computedProperty(field)) {
+            string getter = this._structAccessor(this._ctx.OwnerStructName, "get_" + id.Name);
+            return this._ee._emitStructPropGet(getter, new TypedReg(0, IrType.Ref), id.Type());
+        }
         if (field != null && field.IsProp && this._ctx.OwnerStructName == "") {
             TypedReg wide = this._tryReadWideUnionProperty(new TypedReg(0, IrType.Ref), "get_" + id.Name, id.Type());
             if (wide != null) { return wide; }

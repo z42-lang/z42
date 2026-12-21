@@ -115,12 +115,18 @@ throw-on-switch-expr-no-match 之前的答案是「没人写」—— 循环走�
 | 普通字段 | 使用字段名，读取时沿用 `IsReadonly`。同名的 `get_X`、`set_X` 普通方法不改变字段访问 |
 | 类的实例属性 | 根据 `FieldSymbol.IsProp` 和 `IsPropNoSetter` 派发访问器。裸写 `X = v` 和 `this.X = v` 经过同一条 `_storeClassField` 路径 |
 | 只读自动属性 | `AssignTyper` 用 E0452 限制非法写入。合法的构造器写入使用 `PropBackingName` |
-| 结构体 | 自动属性使用值区内的后备字段。计算属性读取直接调用 getter，嵌套字段写入保留原存储位置 |
+| 结构体 | 自动属性按布局访问后备字段。计算属性直接调用闭合类型的 getter 或 setter，接收者是结构体句柄 |
 | 只有访问器的外部成员 | 没有字段符号时可以按方法表解析访问器。接口继续通过接口槽派发 |
 
 基类的字段符号由 `_passInheritFields` 并入子类，子类方法表可能缺少继承的访问器。因此不能只靠
 当前类是否声明了 `set_X` 判断写入是否会调用 setter。参见 `src/tests/classes/field_resolution.z42`、
 `auto_property_access.z42` 和 `z42c.emission/tests/codegen/field_resolution_tests.z42`。
+
+结构体的计算属性没有字段偏移。裸名和显式访问都使用对应布局的访问器，返回结构体的 getter
+沿用隐藏返回槽。setter 对数组元素和类内可写字段复用实例方法的接收者。若接收者是嵌套在值区内的
+可写结构体字段，`_storeComputedStructProperty` 保存根句柄和字段路径，复制出接收者，
+调用正常返回后沿原路径写回。根表达式中的下标只求一次。结构体类型的 `value` 参数有独立副本。
+见 `src/tests/structs/computed_property.z42`。
 
 ## 嵌套类型的展平（NestedFlatten）
 
