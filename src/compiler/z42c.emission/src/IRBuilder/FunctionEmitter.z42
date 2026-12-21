@@ -433,8 +433,8 @@ public sealed class FunctionEmitter {
         this._ctx.NextReg = regCount;
         this._ctx.MaxReg = this._ctx.NextReg;
         this._ctx.InLambdaEnv = hasEnv;
-        this._expr.SetCaptures(lam.Captures);
         this._ctx.StartBlock("entry");
+        this._expr.BindCaptures(lam);
         if (lam.HasBlock) {
             this._stmt._emitBlockChildren(lam.BlockBody);
             if (!this._ctx.Ended) { this._ctx.EndBlock(new RetTerm(false, null)); }

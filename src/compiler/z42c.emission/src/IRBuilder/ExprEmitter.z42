@@ -152,7 +152,6 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
     public TypedReg VisitIndex(BoundIndex n, Unit d) { return this._access._emitIndex(n); }
 
     internal TypedReg _emitStructReceiver(BoundExpr receiver, bool projectFields = true) {
-        if (receiver is BoundCapturedIdent id) { receiver = this._capturePlace(id); }
         // An array element used as a receiver names the element's storage.
         // Ordinary array reads still produce independent values.
         if (receiver is BoundIndex) {

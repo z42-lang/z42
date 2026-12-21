@@ -478,7 +478,6 @@ public sealed partial class AccessEmitter {
     // 嵌套字段链的根 blob 句柄：沿链下降到根 lvalue，只 Emit 根一次。根 = 局部 ident / 返回 struct 的调用……
     // 或**拥有者 struct 的裸字段**（`a.x` 即 `this.a.x`，此时根 blob = this 句柄 reg0，路径见 _structChainPath）。
     private TypedReg _structChainRoot(BoundExpr e) {
-        if (e is BoundCapturedIdent captured) { e = this._ee._capturePlace(captured); }
         if (e is BoundMember) {
             BoundMember m = e as BoundMember;
             if (this._isInlineChainLink(m)) { return this._structChainRoot(m.Target); }

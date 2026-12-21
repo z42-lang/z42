@@ -2,6 +2,7 @@ namespace CaptureStateTests;
 
 using Std.Harness;
 using Z42.Emission;
+using Z42.IR;
 using Z42.Optimization;
 
 [Test]
@@ -39,4 +40,26 @@ void inner_write_does_not_make_the_outer_capture_writable() {
     string nested = IrDump.DumpModuleOpt(src, Opt.None);
     Assert.Contains("arr.new.lit", nested);
     Assert.Contains("array_set", nested);
+}
+
+[Test]
+void captured_struct_storage_is_resolved_outside_the_loop() {
+    string src = "struct P { public int X; } "
+        + "(P[]) -> void Fill(P p) { return (P[] a) => { for (int i=0; i<3; i++) { a[i]=p; } }; }";
+    var result = IrDump.BuildModuleDOpt(src, "capture.z42", null, null, Opt.None);
+    Assert.Equal(0, result.ErrorCount);
+    int stores = 0;
+    for (int f = 0; f < result.Module.FuncCount; f++) {
+        IrFunction fn = result.Module.Functions[f];
+        if (!fn.Name.Contains("__lambda_")) { continue; }
+        for (int b = 1; b < fn.BlockCount; b++) {
+            IrBlock block = fn.Blocks[b];
+            for (int i = 0; i < block.InstrCount; i++) {
+                Assert.False(block.Instrs[i] is StructAllocInstr);
+                if (block.Instrs[i] is ArrayGetInstr) { stores++; }
+            }
+        }
+    }
+    // 每轮只取一次目标元素句柄。源结构体只在入口定位。
+    Assert.Equal(1, stores);
 }
