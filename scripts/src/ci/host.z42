@@ -109,6 +109,10 @@ bool _ciMergeLatestMain(string root) {
         Console.WriteLine("CI latest-main preflight unavailable; normal diagnostic checks still apply");
         return false;
     }
+    // The gate already checked this tree. Only merge and rescan if main has new commits.
+    if (new Process("git").Arg("-C").Arg(root).Args(new string[]{ "merge-base", "--is-ancestor", "FETCH_HEAD", "HEAD" }).Run().ExitCode == 0) {
+        return false;
+    }
     ProcessResult merge = new Process("git").Arg("-C").Arg(root)
         .Args(new string[]{ "-c", "user.name=ci", "-c", "user.email=ci@z42.invalid", "merge", "--no-edit", "FETCH_HEAD" }).Run();
     if (merge.ExitCode == 0) { return true; }

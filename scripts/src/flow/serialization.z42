@@ -79,10 +79,11 @@ int _flowCommand(FlowPlanCommand options, bool run) {
         if (options.EventFile.Length > 0) { _flowReportPlan(plan, "Initial selection"); }
     }
     if (options.Format == "json") { Console.WriteLine(json); }
-    FlowStep[] execution = options.Job.Length == 0 ? _flowLocalSteps(cfg, plan) : _flowJobSteps(cfg, plan, options.Job);
+    if (options.Format == "json" && (!run || options.DryRun)) { return 0; }
+    FlowInvocation[] execution = _flowInvocations(cfg, plan, options.Job);
     if (options.Format != "json") { Console.WriteLine(_flowSummary(cfg, plan, execution, options.Job, options.Out)); }
     if (!run || options.DryRun) { return 0; }
-    int rc = _flowExecute(cfg, execution, options.Job.Length > 0, options.Job.Length == 0 ? plan : null);
+    int rc = _invokeFlows(execution, null);
     if (rc != 0 && options.Plan == "artifacts/ci-plan.json" && options.Job.Length > 0) {
         _flowReportPlan(plan, "Failed flow job", options.Job);
     }
@@ -115,7 +116,7 @@ string _flowPlanMarkdown(FlowPlan plan, string title, string job = "") {
         + "\n\nAffected flows: " + selected + replay + "\n\nInspect the job's `artifacts/ci-plan.json` and the planning step log.\n\n";
 }
 
-string _flowSummary(FlowConfig cfg, FlowPlan plan, FlowStep[] execution, string job, string outPath) {
+string _flowSummary(FlowConfig cfg, FlowPlan plan, FlowInvocation[] execution, string job, string outPath) {
     var lines = new List<string>();
     string scope = plan.Policy + (plan.Event.Length > 0 ? " " + plan.Event : "");
     string range = plan.Full ? "full" : plan.Base + " -> " + plan.Head;
@@ -133,16 +134,11 @@ string _flowSummary(FlowConfig cfg, FlowPlan plan, FlowStep[] execution, string 
         lines.Add("  [" + role + "] " + s.Id + " ← " + s.Reason);
     }
     if (execution.Length < plan.Steps.Length) {
-        lines.Add(job.Length > 0 ? "  filtered to job " + job : "  covered flows omitted from local commands");
+        lines.Add(job.Length > 0 ? "  filtered to job " + job : "  only effective local commands shown");
     }
     lines.Add(job.Length == 0 ? "local commands:" : "job commands: " + job);
-    var seen = new List<string>();
-    foreach (var step in execution) {
-        string[] args = _flowUniqueArgs(cfg.Find(step.Id), step, job.Length > 0, job.Length == 0 ? plan : null, seen);
-        if (args.Length == 0) { continue; }
-        lines.Add("  xtask " + String.Join(" ", args));
-    }
-    if (seen.Count == 0) { lines.Add("  (none)"); }
+    foreach (var call in execution) { lines.Add("  " + call.Display()); }
+    if (execution.Length == 0) { lines.Add("  (none)"); }
     return String.Join("\n", lines.ToArray());
 }
 
@@ -159,9 +155,15 @@ bool _flowCiOutput(FlowPlan plan, string[] selected, string key) {
         || (key == "toolchain_build" && _flowReleaseRequired(plan));
 }
 
-// Only a single focused PR target may narrow replay. All other inputs retain the full suite.
+// CI delegates book-only checks to the planner. Push and scheduled runs keep full replay.
 string _flowExampleFilter(FlowPlan plan) {
-    if (plan.Event != "pull_request" || plan.Full) { return ""; }
+    if (plan.Event != "pull_request") { return ""; }
+    string target = _flowExampleTarget(plan);
+    return target == "--book-only" ? "" : target;
+}
+
+string _flowExampleTarget(FlowPlan plan) {
+    if (plan.Full) { return ""; }
     string filter = "";
     foreach (var step in plan.Steps) {
         if (step.Prerequisite || step.Id == "docs" || step.Id == "learn") { continue; }
@@ -171,7 +173,7 @@ string _flowExampleFilter(FlowPlan plan) {
             filter = "examples/" + step.Chapter + "/";
         } else { return ""; }
     }
-    return filter;
+    return filter.Length == 0 && _flowHas(plan.Steps, "learn") ? "--book-only" : filter;
 }
 
 void _flowWriteOutputs(FlowConfig cfg, FlowPlan plan, string path) {
@@ -201,38 +203,30 @@ string _flowSkipStages(FlowConfig cfg, FlowPlan plan, bool fullE2e = false) {
     return String.Join(",", skip.ToArray());
 }
 
-// The text preview and executor must agree on argv boundaries, job overrides and duplicates.
-string[] _flowUniqueArgs(FlowNode node, FlowStep step, bool ci, FlowPlan localPlan, List<string> seen) {
-    string[] args = localPlan != null ? _flowLocalArgs(node, step, localPlan)
-        : _flowExpandArgs(ci && node.CiCommand.Length > 0 ? node.CiCommand : node.Command, step);
-    if (args.Length == 0) { return args; }
-    string key = JsonValue.StringifyPretty(_jStrs(args));
-    if (seen.Contains(key)) { return new string[0]; }
-    seen.Add(key);
-    return args;
-}
-
 class FlowInvocation {
     public string Id;
     public string[] Args;
     public FlowInvocation(string id, string[] args) { this.Id = id; this.Args = args; }
+    public string Display() { return "xtask " + String.Join(" ", this.Args); }
     public int Invoke() { return _xtaskCli().Invoke(this.Args); }
 }
 
-FlowInvocation[] _flowInvocations(FlowConfig cfg, FlowStep[] execution, bool ci, FlowPlan localPlan) {
-    var commands = new List<string>();
+// Preview, execution and reports share one expansion and deduplicate by argv, not display text.
+FlowInvocation[] _flowInvocations(FlowConfig cfg, FlowPlan plan, string job = "") {
+    FlowStep[] steps = job.Length == 0 ? _flowLocalSteps(cfg, plan) : _flowJobSteps(cfg, plan, job);
+    var seen = new List<string>();
     var pending = new List<FlowInvocation>();
-    foreach (var step in execution) {
+    foreach (var step in steps) {
         FlowNode node = cfg.Find(step.Id);
-        string[] args = _flowUniqueArgs(node, step, ci, localPlan, commands);
+        string[] args = job.Length == 0 ? _flowLocalArgs(node, step, plan)
+            : _flowExpandArgs(node.CiCommand.Length > 0 ? node.CiCommand : node.Command, step);
         if (args.Length == 0) { continue; }
+        string key = JsonValue.StringifyPretty(_jStrs(args));
+        if (seen.Contains(key)) { continue; }
+        seen.Add(key);
         pending.Add(new FlowInvocation(step.Id, args));
     }
     return pending.ToArray();
-}
-
-int _flowExecute(FlowConfig cfg, FlowStep[] execution, bool ci, FlowPlan localPlan = null) {
-    return _invokeFlows(_flowInvocations(cfg, execution, ci, localPlan), null);
 }
 
 int _invokeFlows(FlowInvocation[] pending, ChangedRun run) {
@@ -241,7 +235,7 @@ int _invokeFlows(FlowInvocation[] pending, ChangedRun run) {
         run.Begin("commands");
     }
     foreach (var call in pending) {
-        Console.WriteLine("▶ flow " + call.Id + ": xtask " + String.Join(" ", call.Args));
+        Console.WriteLine("▶ flow " + call.Id + ": " + call.Display());
         int rc = run == null ? call.Invoke() : run.Execute(() => call.Invoke());
         if (rc != 0) { return rc; }
     }

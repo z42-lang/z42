@@ -186,7 +186,7 @@ class GateStage {
     public string[] Args = new string[0];
     public GateStage(FlowInvocation call) {
         this.Key = ""; this.Changes = ""; this.Args = call.Args;
-        this.Name = "xtask " + String.Join(" ", call.Args);
+        this.Name = call.Display();
         this.Body = () => call.Invoke();
     }
     public GateStage(string key, string name, Func<int> body) {
@@ -317,13 +317,15 @@ int _testStages(GateStage[] stages, bool noBuild, string skip, ChangedRun run) {
 
 // SDK 只在 stage 实际执行时准备；显式工具链直接消费，不改写它。
 // --no-build 跳过 z42c / stdlib 构建波，apphost 与开发 SDK 仍由本 stage 准备。
-int _gateExamples() {
+int _gateExamples(string target = "") {
+    var options = new TestDocsCommand();
+    if (target == "--book-only") { options.BookOnly = true; return _testExamples(options); }
+    options.Under = target;
     string sdk = _toolchainDir(_root());
     if (sdk.Length == 0) {
         int c = _buildToolchain(); if (c != 0) { return c; }
         c = _packageDevSdk(""); if (c != 0) { return c; }
     }
-    var options = new TestDocsCommand();
     options.Sdk = sdk;
     return _testExamples(options);
 }

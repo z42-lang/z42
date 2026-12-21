@@ -199,9 +199,15 @@ FlowStep[] _flowLocalSuiteSteps(FlowConfig cfg, FlowStep[] steps) {
         if (args[1] == "e2e") { e2e = true; }
         if (args[1] == "stdlib") { stdlib = true; }
     }
-    if (!e2e && !stdlib && result.Count == 0) { return steps; }
+    bool docs = _flowHas(steps, "docs");
+    bool examples = _flowHas(steps, "examples");
+    bool replay = examples || _flowHas(steps, "chapter") || _flowHas(steps, "reference");
     foreach (var step in steps) {
         if (step.Id == "doc-lints") { continue; }
+        if (docs && step.Id == "layout") { continue; }
+        // Every replay checks book references first. Full replay includes all chapters and reference.
+        if (replay && step.Id == "learn") { continue; }
+        if (examples && (step.Id == "chapter" || step.Id == "reference")) { continue; }
         string[] args = _flowArgs(cfg.Find(step.Id), step);
         if (e2e && args.Length == 4 && args[0] == "test" && args[1] == "e2e" && args[2] == "--dir"
             && (args[3] == "cross-zpkg" || args[3] == "multi-exe")) { continue; }
@@ -214,12 +220,7 @@ FlowStep[] _flowLocalSuiteSteps(FlowConfig cfg, FlowStep[] steps) {
 
 string[] _flowLocalCommands(FlowConfig cfg, FlowPlan plan) {
     var commands = new List<string>();
-    foreach (var step in _flowLocalSteps(cfg, plan)) {
-        string[] args = _flowLocalArgs(cfg.Find(step.Id), step, plan);
-        if (args.Length == 0) { continue; }
-        string command = "xtask " + String.Join(" ", args);
-        if (!commands.Contains(command)) { commands.Add(command); }
-    }
+    foreach (var call in _flowInvocations(cfg, plan)) { commands.Add(call.Display()); }
     return commands.ToArray();
 }
 

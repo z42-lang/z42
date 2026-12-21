@@ -42,7 +42,7 @@ ChangedScope _changedScope(string base_, string head, bool mergeBase) {
         scope.Plan = null;
         return scope;
     }
-    scope.Calls = _flowInvocations(scope.Config, _flowLocalSteps(scope.Config, scope.Plan), false, scope.Plan);
+    scope.Calls = _flowInvocations(scope.Config, scope.Plan);
     foreach (var call in scope.Calls) { if (call.Id == "e2e") { scope.FullE2e = true; } }
     scope.Skip = _flowSkipStages(scope.Config, scope.Plan, scope.FullE2e);
     return scope;
@@ -66,10 +66,13 @@ GateStage[] _changedStages(ChangedScope scope, bool noBuild) {
     }
     string[] benches = _scopedUnitProjects(scope.Config, scope.Plan, "bench");
     string[] tests = _scopedUnitProjects(scope.Config, scope.Plan, "test");
+    string target = _flowExampleTarget(scope.Plan);
     foreach (var stage in _gateStages(noBuild, benches, tests, scope.FullE2e)) {
         // The full Rust harness runs the unit tests too, but not the Cargo contract.
         if (runtime && stage.Key == "rust-units") {
             stages.Add(new GateStage("rust-units", "runtime Cargo contract", () => _selfcheckRuntimeCargo()));
+        } else if (stage.Key == "examples" && target.Length > 0) {
+            stages.Add(new GateStage("examples", "example replay: " + target, () => _gateExamples(target)));
         } else { stages.Add(stage); }
     }
     stages.AddRange(extra.ToArray());
@@ -104,7 +107,7 @@ int _testChangedRun(string base_, string head, bool mergeBase, bool dryRun, bool
             if (stage.Key.Length == 0 || !_skipHas(skip, stage.Key)) { Console.WriteLine("  → " + stage.Name); }
         }
     } else {
-        foreach (var call in scope.Calls) { Console.WriteLine("  → xtask " + String.Join(" ", call.Args)); }
+        foreach (var call in scope.Calls) { Console.WriteLine("  → " + call.Display()); }
     }
     if (dryRun) { Console.WriteLine("[test-changed] --dry-run: not executing"); return 0; }
     ChangedRun run;

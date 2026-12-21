@@ -406,7 +406,7 @@ Linux x64 宿主的 micro 可运行检查与 A/B 使用同一计划的包范围�
 对这条 CI 太贵。
 
 替代是 `test-host(linux-x64)` 末尾的 **抢号预检** 步骤：GREEN 已经跑完、树可以随便动，
-于是 `git merge` 进**最新** main，重跑一次纯文本扫描的 `xtask check diagcodes`（秒级）。
+若当前 HEAD 已包含最新 main，沿用门禁的诊断码扫描结果。否则尝试合入最新 main，成功后再跑一次 `xtask check diagcodes`。
 窗口从「PR 的整个生命周期」缩到「最后一次 CI 到合并之间」；**按下 merge 前重跑一次这个 job
 就能把窗口压到近零**。挖不到共同祖先（浅克隆）或与 main 有文本冲突时它**放行**——
 前者是环境限制，后者 GitHub 本身已经挡住合并，不重复报警。
