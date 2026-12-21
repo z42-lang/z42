@@ -1,0 +1,13 @@
+// tier: full
+namespace Bench.SpanWindow;
+using Std.IO;
+void Main() {
+    int[] a = new int[16386];
+    for (int i = 0; i < a.Length; i++) { a[i] = i & 7; }
+    var window = Array.AsReadOnlySpan(a).Slice(1, 16384);
+    long sum = 0L;
+    for (int n = 0; n < 128; n++) {
+        foreach (var x in window) { sum += (long)x; }
+    }
+    Console.WriteLine(sum);
+}

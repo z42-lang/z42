@@ -3,7 +3,7 @@ using Std.IO;
 void Main() {
     // ANCHOR: code
     int[] values = [10, 20, 30, 40];
-    var middle = Array.AsSpan(values)[1..^1];
+    var middle = values.AsSpan()[1..^1];
     var read = middle.AsReadOnly();
     middle[0] = 99;
     Console.WriteLine(read[0]);

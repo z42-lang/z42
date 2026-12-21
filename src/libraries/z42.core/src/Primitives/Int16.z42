@@ -1,4 +1,5 @@
 namespace Std;
+using Std.Buffers;
 
 /// 内置 `short` 类型（16 位有符号整数）的包装结构体，实现 IComparable / IEquatable / INumber。
 public struct Int16 : IComparable, IEquatable, INumber {
@@ -40,4 +41,19 @@ public struct Int16 : IComparable, IEquatable, INumber {
     public static short op_Divide(short a, short b)   { return (short)(a / b); }
     /// 取模。
     public static short op_Modulo(short a, short b)   { return (short)(a % b); }
+
+    /// 将只读字符视图解析为 Int16，解析失败时抛出异常。
+    public static short ParseSpan(ReadOnlySpan<char> s) {
+        long v = 0L;
+        SequenceSlice.ParseSigned(s, Int16.MinValue, Int16.MaxValue, true, ref v);
+        return (short)v;
+    }
+
+    /// 尝试将只读字符视图解析为 Int16，成功时写入 value 并返回 true，失败时返回 false。
+    public static bool TryParseSpan(ReadOnlySpan<char> s, ref short value) {
+        long v = 0L;
+        bool ok = SequenceSlice.ParseSigned(s, Int16.MinValue, Int16.MaxValue, false, ref v);
+        value = (short)v;
+        return ok;
+    }
 }

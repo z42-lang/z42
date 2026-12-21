@@ -23,6 +23,9 @@ public struct Span<T> {
         this._length = length;
     }
 
+    /// 视图长度为零时返回 true。
+    public bool IsEmpty { get { return this._length == 0; } }
+
     /// 视图内的元素数。
     public int Length { get { return this._length; } }
 
@@ -45,6 +48,12 @@ public struct Span<T> {
         return new Span<T>(this._array, this._start + start, length);
     }
 
+    /// 从当前视图的相对索引 `start` 到末尾创建可写子视图，允许在末尾取得空视图。
+    public Span<T> Slice(int start) {
+        if (start < 0 || start > this._length) throw new ArgumentOutOfRangeException("slice");
+        return this.Slice(start, this._length - start);
+    }
+
     /// 将当前区间浅复制到新数组。
     public T[] ToArray() {
         if (this._length == 0) return new T[0];
@@ -58,11 +67,29 @@ public struct Span<T> {
     }
 }
 
-/// 数组的只读视图，切分后仍共享底层存储。
+/// 数组或字符串的只读视图，切分后仍共享底层存储。
 public struct ReadOnlySpan<T> {
     private T[] _array;
     private int _start;
     private int _length;
+    private string? _text;
+
+    /// 返回共享当前数组区间的只读视图，源数组的修改仍然可见。
+    public ReadOnlySpan<T> AsReadOnly() { return this; }
+
+    internal string? MaterializeText() {
+        string? text = this._text;
+        if (text == null) return null;
+        return text.Substring(this._start, this._length);
+    }
+
+    // 仅由 String.AsSpan 构造字符视图。两个偏移都按 Unicode 标量计算。
+    internal ReadOnlySpan(string text, int start, int length) {
+        if (start < 0 || length < 0 || start > text.Length - length) throw new ArgumentOutOfRangeException("span");
+        this._text = text;
+        this._start = start;
+        this._length = length;
+    }
 
     /// 查看整个数组。
     public ReadOnlySpan(T[] source) {
@@ -81,6 +108,9 @@ public struct ReadOnlySpan<T> {
         this._length = length;
     }
 
+    /// 视图长度为零时返回 true。
+    public bool IsEmpty { get { return this._length == 0; } }
+
     /// 视图内的元素数。
     public int Length { get { return this._length; } }
 
@@ -88,6 +118,8 @@ public struct ReadOnlySpan<T> {
     public T this[int index] {
         get {
             if (index < 0 || index >= this._length) throw new IndexOutOfRangeException("span index out of range");
+            string? text = this._text;
+            if (text != null) { return text.CharAt(this._start + index); }
             return this._array[this._start + index];
         }
     }
@@ -95,13 +127,26 @@ public struct ReadOnlySpan<T> {
     /// 返回子视图，不会复制数组元素。
     public ReadOnlySpan<T> Slice(int start, int length) {
         if (start < 0 || length < 0 || start > this._length - length) throw new ArgumentOutOfRangeException("slice");
+        string? text = this._text;
+        if (text != null) return new ReadOnlySpan<T>(text, this._start + start, length);
         if (this._array == null) return default(ReadOnlySpan<T>);
         return new ReadOnlySpan<T>(this._array, this._start + start, length);
+    }
+
+    /// 从当前视图的相对索引 `start` 到末尾创建只读子视图，允许在末尾取得空视图。
+    public ReadOnlySpan<T> Slice(int start) {
+        if (start < 0 || start > this._length) throw new ArgumentOutOfRangeException("slice");
+        return this.Slice(start, this._length - start);
     }
 
     /// 将当前区间浅复制到新数组。
     public T[] ToArray() {
         if (this._length == 0) return new T[0];
+        if (this._text != null) {
+            T[] result = new T[this._length];
+            for (int i = 0; i < this._length; i++) { result[i] = this[i]; }
+            return result;
+        }
         return (T[])Array.Snapshot(this._array, this._start, this._length);
     }
 }

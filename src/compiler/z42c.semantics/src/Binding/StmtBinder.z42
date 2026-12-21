@@ -226,6 +226,9 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
                         + " indexer plus a `Count`/`Length`, or a `GetEnumerator()`", fe.Span);
                 }
             }
+            if (feIsClassIter && ViewBinding.CanIterateArray(ct0, feElem)) {
+                return ViewBinding.ArrayLoop(this._tc, feIter, feElem, fe, febody);
+            }
             return new BoundForeach(fe.Name, feElem, feIter, febody, feIsClassIter,
                 fePlan.CountIsField, fePlan.CountMember, fe.Span);
     }
