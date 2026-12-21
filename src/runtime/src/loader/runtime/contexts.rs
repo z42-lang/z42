@@ -113,6 +113,10 @@ impl RuntimeLoader<'_> {
         self.state.context_registry.lock().reflection_type_by_id(id, assembly)
     }
 
+    pub(crate) fn private_interface_owner(&self, td: &TypeDesc) -> Option<(AssemblyId, Arc<Module>)> {
+        self.state.context_registry.lock().private_interface_owner(td)
+    }
+
     pub(crate) fn assembly_module(&self, assembly: AssemblyId) -> Option<Arc<Module>> {
         if assembly == AssemblyId::ROOT {
             return None;
