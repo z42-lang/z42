@@ -18,7 +18,7 @@ z42 标准库的 `.z42` 源码 workspace（清单 `z42.workspace.toml`）。每�
 | [`z42.uri/`](z42.uri/README.md) · [`z42.regex/`](z42.regex/README.md) | URI 解析与编解码 / 回溯式正则 |
 | [`z42.cli/`](z42.cli/README.md) · [`z42.random/`](z42.random/README.md) · [`z42.numerics/`](z42.numerics/README.md) | 声明式 CLI 与 argv 解析 / PCG PRNG / `BigInt`·`Complex`·`Decimal` |
 | [`z42.crypto/`](z42.crypto/README.md) · [`z42.compression/`](z42.compression/README.md) | 密码学算法与 `SecureRandom` / 压缩（Gzip·Zlib·Zstd·Brotli·LZ4）与 Tar·Zip 归档 |
-| [`z42.net/`](z42.net/README.md) · [`z42.threading/`](z42.threading/README.md) · [`z42.diagnostics/`](z42.diagnostics/README.md) | TCP·UDP·DNS·TLS·HTTP·multipart 上传·SSE·WebSocket / 定时器与高阶并发工具（`Timer`·`PeriodicTimer`·`StateMachine`·`Once`·`CountdownEvent`·`Barrier`·`Parallel`） / 日志与堆诊断 |
+| [`z42.net/`](z42.net/README.md) · [`z42.threading/`](z42.threading/README.md) · [`z42.diagnostics/`](z42.diagnostics/README.md) | TCP·UDP·DNS·TLS·HTTP·multipart 流式收发·SSE·WebSocket / 定时器与高阶并发工具（`Timer`·`PeriodicTimer`·`StateMachine`·`Once`·`CountdownEvent`·`Barrier`·`Parallel`） / 日志与堆诊断 |
 
 ## 基础用法
 

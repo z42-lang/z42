@@ -1,0 +1,209 @@
+namespace Z42NetMultipartReaderTests;
+
+using Std.IO;
+using Std.Encoding;
+using Std.Harness;
+using Std.Net.Http;
+
+class SliceSource : Stream {
+    public MemoryStream Input;
+    public int Step;
+    public bool Closed;
+    public int Limit;
+
+    public SliceSource(string text, int step) {
+        this.Input = new MemoryStream(Utf8.GetBytes(text));
+        this.Step = step;
+        this.Limit = (int)this.Input.Length();
+    }
+    public override bool CanRead() { return !this.Closed; }
+    public override void Close() { this.Closed = true; }
+    public override int Read(byte[] buffer, int offset, int count) {
+        int left = this.Limit - (int)this.Input.Position();
+        if (left == 0 && this.Input.Position() < this.Input.Length()) throw new IOException("read ahead");
+        if (count > left) count = left;
+        if (count > this.Step) count = this.Step;
+        return this.Input.Read(buffer, offset, count);
+    }
+}
+
+string media() { return "multipart/form-data; boundary=B"; }
+string header() { return "Content-Disposition: form-data; name=\"数据\"\r\n\r\n"; }
+string part(string body) { return "--B\r\n" + header() + body + "\r\n"; }
+MemoryStream wire(string text) { return new MemoryStream(Utf8.GetBytes(text)); }
+
+MultipartSection nextPart(MultipartReader reader) {
+    var value = reader.ReadNext();
+    if (value == null) throw new IOException("missing part");
+    return value;
+}
+
+void rejects(Action read) {
+    bool failed = false;
+    try { read(); }
+    catch (HttpProtocolException e) { failed = true; }
+    Assert.True(failed);
+}
+
+[Test]
+void quoted_parameters_empty_filename_and_utf8_are_independent_of_read_size() {
+    string type = "Multipart/Form-Data ; charset=utf-8; BOUNDARY = \"one + two\"";
+    string head = "preamble\r\n--one + two \t\r\ncontent-Disposition: Form-Data; NAME=\"a;b\"; "
+        + "filename=\"图\\\"\\\\.jpg\"\r\nContent-Type: image/jpeg\r\nX-Test: ok\r\n\r\n";
+    string data = "\0中😀\r\n--one + twoX\r\n--one + two--extra\r\n--one + tw\r\n\r";
+    string tail = "\r\n--one + two\r\nContent-Disposition: form-data; filename=\"\"; name=other\r\n\r\n"
+        + "\r\n--one + two--\t\r\nepilogue";
+    for (int step = 1; step < 18; step++) {
+        var source = new SliceSource(head + data + tail, step);
+        var reader = new MultipartReader(source, type);
+        Assert.Equal(0L, source.Input.Position());
+        var first = nextPart(reader);
+        Assert.Equal("a;b", first.Name);
+        Assert.Equal("图\"\\.jpg", first.FileName);
+        Assert.Equal("image/jpeg", first.Headers.Get("content-type"));
+        Assert.Equal("ok", first.Headers.Get("X-Test"));
+        Assert.Equal(data, Utf8.GetString(first.Body.ReadAllBytes()));
+        Assert.Equal(-1, first.Body.ReadByte());
+        var empty = nextPart(reader);
+        Assert.Equal("", empty.FileName);
+        Assert.Equal(-1, empty.Body.ReadByte());
+        Assert.Null(reader.ReadNext());
+        Assert.Null(reader.ReadNext());
+        Assert.Equal(source.Input.Length(), source.Input.Position());
+        Assert.False(source.Closed);
+    }
+}
+
+[Test]
+void advance_drains_closed_or_partial_sections_and_invalidates_their_streams() {
+    var source = wire(part("one") + part("two") + part("three") + "--B--");
+    var reader = new MultipartReader(source, media());
+    var first = nextPart(reader);
+    Assert.Null(first.FileName);
+    Assert.True(first.Body.CanRead());
+    Assert.False(first.Body.CanSeek());
+    Assert.False(first.Body.CanWrite());
+    byte[] bytes = new byte[3];
+    Assert.Equal(0, first.Body.Read(bytes, 3, 0));
+    Assert.Equal(1, first.Body.Read(bytes, 2, 1));
+    Assert.Equal(111, (int)bytes[2]);
+    var second = nextPart(reader);
+    Assert.False(first.Body.CanRead());
+    Assert.Throws("InvalidOperationException", () => first.Body.ReadByte());
+    second.Body.Close();
+    Assert.True(source.CanRead());
+    var third = nextPart(reader);
+    Assert.Equal("数据", third.Name);
+    Assert.Equal("three", Utf8.GetString(third.Body.ReadAllBytes()));
+    Assert.Null(reader.ReadNext());
+    Assert.False(third.Body.CanRead());
+    Assert.Equal("数据", first.Name);
+}
+
+[Test]
+void field_can_be_read_before_the_next_part_is_available() {
+    string first = part("abc") + "--B\r\n";
+    var source = new SliceSource(first + header() + "last\r\n--B--\r\n", 8192);
+    source.Limit = Utf8.GetBytes(first).Length;
+    var reader = new MultipartReader(source, media());
+    Assert.Equal("abc", Utf8.GetString(nextPart(reader).Body.ReadAllBytes()));
+    source.Limit = (int)source.Input.Length();
+    Assert.Equal("last", Utf8.GetString(nextPart(reader).Body.ReadAllBytes()));
+    Assert.Null(reader.ReadNext());
+}
+
+[Test]
+void binary_bytes_and_boundary_straddling_the_fixed_buffer_survive_copy() {
+    string prefix = "--B\r\n" + header();
+    for (int overlap = 0; overlap < 10; overlap++) {
+        int length = 16384 - Utf8.GetBytes(prefix).Length - overlap;
+        byte[] file = new byte[length];
+        for (int i = 0; i < length; i++) file[i] = (byte)(i & 255);
+        var input = new MemoryStream();
+        input.WriteAllBytes(Utf8.GetBytes(prefix));
+        input.WriteAllBytes(file);
+        input.WriteAllBytes(Utf8.GetBytes("\r\n--B--\r\n"));
+        input.Seek(0L, SeekOrigin.Begin);
+        var reader = new MultipartReader(input, media());
+        var output = new MemoryStream();
+        nextPart(reader).Body.CopyTo(output, 257);
+        Assert.Equal(Hex.Encode(file), Hex.Encode(output.ToArray()));
+        Assert.Null(reader.ReadNext());
+    }
+}
+
+[Test]
+void empty_form_and_preamble_are_not_sections() {
+    Assert.Null(new MultipartReader(wire("--B--\r\n"), media()).ReadNext());
+    Assert.Null(new MultipartReader(wire("pre\r\n--B--"), media()).ReadNext());
+}
+
+[Test]
+void exact_limits_pass_and_one_byte_over_fails_even_when_skipping() {
+    int bytes = Utf8.GetBytes(header()).Length;
+    string data = part("中") + part("") + "--B--";
+    var exact = new MultipartReader(wire(data), media(), bytes, 2, 3L);
+    Assert.Equal("中", Utf8.GetString(nextPart(exact).Body.ReadAllBytes()));
+    Assert.Equal(-1, nextPart(exact).Body.ReadByte());
+    Assert.Null(exact.ReadNext());
+    var head = new MultipartReader(wire(data), media(), bytes - 1);
+    rejects(() => head.ReadNext());
+    var limited = new MultipartReader(wire(data), media(), bytes, 2, 2L);
+    var current = nextPart(limited);
+    Assert.Equal(2, current.Body.ReadExactly(2).Length);
+    rejects(() => current.Body.ReadByte());
+    Assert.Throws("InvalidOperationException", () => limited.ReadNext());
+    var skip = new MultipartReader(wire(data), media(), bytes, 2, 0L);
+    nextPart(skip).Body.Close();
+    rejects(() => skip.ReadNext());
+    var count = new MultipartReader(wire(data), media(), bytes, 1);
+    nextPart(count);
+    rejects(() => count.ReadNext());
+}
+
+[Test]
+void malformed_media_types_and_bad_limits_are_rejected() {
+    foreach (string type in new string[] {
+        "text/plain; boundary=B", "multipart/form-data", media() + "; boundary=A", "\r\n" + media(),
+        "multipart/form-data; boundary=\"\"", "multipart/form-data; boundary=\"x \"",
+        "multipart/form-data; boundary=\"a\r\nb\"", "multipart/form-data; boundary=\"x",
+        "multipart/form-data; boundary=01234567890123456789012345678901234567890123456789012345678901234567890"
+    }) {
+        rejects(() => new MultipartReader(wire(""), type));
+    }
+    Assert.Throws("ArgumentOutOfRangeException", () => new MultipartReader(wire(""), media(), 0));
+    Assert.Throws("ArgumentOutOfRangeException", () => new MultipartReader(wire(""), media(), 1, 0));
+    Assert.Throws("ArgumentOutOfRangeException", () => new MultipartReader(wire(""), media(), 1, 1, -2L));
+    Assert.Throws("ArgumentException", () => new MultipartReader(new Stream(), media()));
+}
+
+[Test]
+void malformed_headers_and_invalid_utf8_fail_without_resynchronizing() {
+    string cd = "Content-Disposition: form-data; name=x";
+    foreach (string bad in new string[] {
+        "missing", "Content-Disposition: attachment; name=x", "Content-Disposition: form-data",
+        cd + "; name=y", cd + "; filename=\"one\"; filename=two", cd + "\r\n" + cd,
+        cd + "\r\nbad name: z", cd + "\r\nX: bad\0value", cd + "\nX: y", cd + "; filename=\"unfinished"
+    }) {
+        var reader = new MultipartReader(wire("--B\r\n" + bad + "\r\n\r\nvalue\r\n--B--"), media());
+        rejects(() => reader.ReadNext());
+        Assert.Throws("InvalidOperationException", () => reader.ReadNext());
+    }
+    byte[] bytes = Utf8.GetBytes(part("ok") + "--B--");
+    bytes[6] = (byte)255;
+    var invalid = new MultipartReader(new MemoryStream(bytes), media());
+    rejects(() => invalid.ReadNext());
+}
+
+[Test]
+void truncation_cannot_look_like_a_clean_end() {
+    foreach (string tail in new string[] { "", "--B", "--B-", "--B--x", "--B--\r" }) {
+        var reader = new MultipartReader(wire(part("data") + tail), media());
+        var section = nextPart(reader);
+        rejects(() => section.Body.ReadAllBytes());
+        Assert.Throws("InvalidOperationException", () => section.Body.ReadByte());
+        Assert.Throws("InvalidOperationException", () => reader.ReadNext());
+    }
+    var missing = new MultipartReader(wire("not a form"), media());
+    rejects(() => missing.ReadNext());
+}

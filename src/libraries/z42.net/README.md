@@ -26,6 +26,7 @@
 | `src/Http/HttpClient.z42` | `HttpClient` | 异步 `Get` / `Post` / `PostString` / `Send` / `SendStreaming`；统一 HTTP + HTTPS keep-alive 池、流式上传、自定义根证书、超时、重定向、cookie jar、自动解压 |
 | `src/Http/HttpRequest.z42` / `HttpResponse.z42` / `HttpHeaders.z42` | 请求 / 响应 / 大小写不敏感 header | 请求体支持 `SetBody`、`SetBodyStream` 和 `SetMultipartForm`。响应支持 `IsSuccess()` / `BodyAsString()` |
 | `src/Http/MultipartFormData.z42` / `_MultipartStream.z42` | `MultipartFormData` | 按顺序上传重复字段与文件，按需读取文件流。可定位时定长并支持 307 和 308 重放，否则分块上传 |
+| `src/Http/MultipartReader.z42` / `_MultipartHeaders.z42` / `_MultipartInput.z42` | `MultipartReader` / `MultipartSection` | 通过 `HttpServerContext.OpenMultipartForm` 或正文流逐段接收字段与文件，限制段头字节数、段数和单段大小 |
 | `src/Http/HttpMethod.z42` / `HttpStatusCode.z42` / `HttpUrl.z42` | 常量 / URL 解析 | method 与常见状态码常量；scheme / host / port / path / query 解析 |
 | `src/Http/Cookie.z42` / `CookieJar.z42` | `Cookie` / `CookieJar` | 线程安全 RFC 6265 子集 cookie 记录、存储与匹配 |
 | `src/Http/HttpServer.z42` / `HttpServerContext.z42` | `HttpServer` / `HttpServerContext` | 异步并发 HTTP/1.1 + HTTPS 服务端（keep-alive、431/413 限流、流式收发、`AcceptWebSocket` 升级与 `Shutdown` 优雅关停） |

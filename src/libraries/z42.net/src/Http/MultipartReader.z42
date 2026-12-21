@@ -1,0 +1,135 @@
+namespace Std.Net.Http;
+
+using Std.IO;
+
+/// 表单中的一个字段或文件。元数据可保留，正文流只在当前段有效。
+public sealed class MultipartSection {
+    private string _name;
+    private string _fileName;
+    private HttpHeaders _headers;
+    private Stream _body;
+
+    internal MultipartSection(HttpHeaders headers, Stream body) {
+        var disposition = _MultipartHeaders.Disposition(headers);
+        this._name = disposition.Name;
+        this._fileName = disposition.FileName;
+        this._headers = headers;
+        this._body = body;
+    }
+
+    /// Content-Disposition 中的字段名，保留大小写和重复项。
+    public string Name => this._name;
+
+    /// 客户端声明的文件名。省略时为 null，显式空值为空串。不可直接用作本地路径。
+    public string? FileName => this._fileName;
+
+    /// 当前段的头，可用 Get("Content-Type") 读取可选的媒体类型。
+    public HttpHeaders Headers => this._headers;
+
+    /// 只能向前读的原始内容，不含分隔符前的 CRLF。关闭它不会关闭请求流。
+    public Stream Body => this._body;
+}
+
+/// 从一份完整的 multipart/form-data 正文按序读取字段和文件。
+///
+/// 使用独占的、在正文末尾返回 EOF 的流。读取器会预读，不关闭底层流。
+/// 格式错误或超限抛 HttpProtocolException。读取失败后不能再使用此读取器。
+public sealed class MultipartReader {
+    private _MultipartInput _input;
+    private int _maxHeaderBytes;
+    private int _maxParts;
+    private long _maxPartBytes;
+    private int _count;
+    private long _remaining;
+    private bool _failed;
+    private bool _finished;
+    private _MultipartBody _body;
+
+    /// 从当前位置开始，contentType 为含 boundary 参数的完整媒体类型。
+    ///
+    /// maxHeaderBytes 按每段的 UTF-8 头字节计，包含行尾和空行。maxParts 限制段数。
+    /// 两者必须为正。maxPartBytes 限制每段的正文字节数，-1 表示不另设单段上限。
+    public MultipartReader(Stream source, string contentType, int maxHeaderBytes = 16384,
+                           int maxParts = 1024, long maxPartBytes = -1L) {
+        if (source == null) throw new ArgumentNullException("source");
+        if (!source.CanRead()) throw new ArgumentException("multipart: source must be readable");
+        if (maxHeaderBytes <= 0) throw new ArgumentOutOfRangeException("maxHeaderBytes");
+        if (maxParts <= 0) throw new ArgumentOutOfRangeException("maxParts");
+        if (maxPartBytes < -1L) throw new ArgumentOutOfRangeException("maxPartBytes");
+        this._input = new _MultipartInput(source, _MultipartHeaders.Boundary(contentType));
+        this._maxHeaderBytes = maxHeaderBytes;
+        this._maxParts = maxParts;
+        this._maxPartBytes = maxPartBytes;
+    }
+
+    /// 跳过上一段未读完的内容并使其流失效，返回下一段。读完尾声后返回 null。
+    ///
+    /// 跳过的内容同样受限。请逐段读到 null，以确认结束边界完整并允许 HTTP 连接复用。
+    public MultipartSection? ReadNext() {
+        if (this._failed) throw new InvalidOperationException("multipart: reader unavailable");
+        if (this._finished) return null;
+        this._failed = true;
+        if (this._body != null) {
+            this._body.Close();
+            while (this.Consume(null, 0, 8192) > 0) { }
+        } else {
+            while (this._input.ReadPayload(null, 0, 8192) > 0) { }
+        }
+        if (this._input.Final) {
+            this._input.Finish();
+            this._finished = true;
+            this._failed = false;
+            return null;
+        }
+        if (this._count == this._maxParts) throw _MultipartHeaders.Limit("too many parts");
+        HttpHeaders headers = this._input.ReadHeaders(this._maxHeaderBytes);
+        this._count++;
+        this._remaining = this._maxPartBytes;
+        this._body = new _MultipartBody(this);
+        var section = new MultipartSection(headers, this._body);
+        this._failed = false;
+        return section;
+    }
+
+    internal int ReadBody(byte[] buffer, int offset, int count) {
+        if (this._failed) throw new InvalidOperationException("multipart: reader unavailable");
+        this._failed = true;
+        int n = this.Consume(buffer, offset, count);
+        this._failed = false;
+        return n;
+    }
+
+    private int Consume(byte[] buffer, int offset, int count) {
+        if (count == 0) return 0;
+        if (this._remaining == 0L) {
+            if (this._input.ReadPayload(null, 0, 1) != 0) throw _MultipartHeaders.Limit("part too large");
+            return 0;
+        }
+        if (this._remaining > 0L && this._remaining < (long)count) count = (int)this._remaining;
+        int n = this._input.ReadPayload(buffer, offset, count);
+        if (this._remaining > 0L) this._remaining -= (long)n;
+        return n;
+    }
+}
+
+internal sealed class _MultipartBody : Stream {
+    private MultipartReader _reader;
+
+    internal _MultipartBody(MultipartReader reader) {
+        this._reader = reader;
+    }
+
+    /// 推进到下一段或关闭后不可读。
+    public override bool CanRead() { return this._reader != null; }
+
+    /// 最多读取当前段剩余的正文。到达分隔行后返回 0。
+    public override int Read(byte[] buffer, int offset, int count) {
+        if (this._reader == null) throw new InvalidOperationException("multipart: section closed");
+        if (buffer == null) throw new ArgumentNullException("buffer");
+        if (offset < 0 || count < 0 || offset > buffer.Length - count) throw new ArgumentException("Read range");
+        return this._reader.ReadBody(buffer, offset, count);
+    }
+
+    /// 停止读取当前段。由 ReadNext 跳过余下的正文。
+    public override void Close() { this._reader = null; }
+}

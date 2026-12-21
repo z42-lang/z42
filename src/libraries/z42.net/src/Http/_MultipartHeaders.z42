@@ -1,0 +1,129 @@
+namespace Std.Net.Http;
+
+using Std.Text;
+
+// Content-Type 与 Content-Disposition 都允许带引号及转义的参数，不能按分号直接拆分。
+internal sealed class _MultipartHeaders {
+    private char[] _text;
+    private int _pos;
+    private string _boundary;
+    internal string Name;
+    internal string FileName;
+
+    private _MultipartHeaders(string value, string expected) {
+        if (value == null) throw _MultipartHeaders.Bad("missing " + expected);
+        int semi = value.IndexOf(';');
+        string kind = semi < 0 ? value : value.Substring(0, semi);
+        if (kind.Trim().ToLower() != expected) throw _MultipartHeaders.Bad("expected " + expected);
+        if (semi < 0) return;
+        this._text = value.ToCharArray();
+        this._pos = semi;
+        while (this._pos < this._text.Length) {
+            this.Take(';');
+            this.SkipSpaces();
+            string key = this.Token().ToLower();
+            this.SkipSpaces();
+            this.Take('=');
+            this.SkipSpaces();
+            string param = this.Peek() == '"' ? this.Quoted() : this.Token();
+            this.SkipSpaces();
+            if (key == "boundary") this._boundary = _MultipartHeaders.Unique(this._boundary, param);
+            if (key == "name") this.Name = _MultipartHeaders.Unique(this.Name, param);
+            if (key == "filename") this.FileName = _MultipartHeaders.Unique(this.FileName, param);
+        }
+    }
+
+    internal static _HttpRequestException Bad(string reason) {
+        return new _HttpRequestException(400, "Bad Request", "multipart: " + reason);
+    }
+
+    internal static _HttpRequestException Limit(string reason) {
+        return new _HttpRequestException(413, "Payload Too Large", "multipart: " + reason);
+    }
+
+    internal static string Boundary(string contentType) {
+        if (contentType == null) throw new ArgumentNullException("contentType");
+        if (contentType.Contains("\r") || contentType.Contains("\n") || contentType.Contains("\0")) {
+            throw _MultipartHeaders.Bad("invalid Content-Type");
+        }
+        var parsed = new _MultipartHeaders(contentType, "multipart/form-data");
+        string value = parsed._boundary;
+        if (value == null || value.Length == 0 || value.Length > 70 || value.EndsWith(" ")) {
+            throw _MultipartHeaders.Bad("invalid boundary");
+        }
+        for (int i = 0; i < value.Length; i++) {
+            char c = value.CharAt(i);
+            if (c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z') continue;
+            if ("'()+_,-./:=? ".IndexOf(c) < 0) throw _MultipartHeaders.Bad("invalid boundary character");
+        }
+        return value;
+    }
+
+    internal static _MultipartHeaders Disposition(HttpHeaders headers) {
+        var parsed = new _MultipartHeaders(headers.Get("Content-Disposition"), "form-data");
+        if (parsed.Name == null) throw _MultipartHeaders.Bad("missing field name");
+        return parsed;
+    }
+
+    internal static void AddLine(HttpHeaders headers, string line) {
+        int colon = line.IndexOf(':');
+        if (colon <= 0) throw _MultipartHeaders.Bad("invalid part header");
+        for (int i = 0; i < colon; i++) {
+            if (!_MultipartHeaders.IsToken(line.CharAt(i))) throw _MultipartHeaders.Bad("invalid header name");
+        }
+        string key = line.Substring(0, colon);
+        string lower = key.ToLower();
+        if ((lower == "content-disposition" || lower == "content-type") && headers.Contains(key)) {
+            throw _MultipartHeaders.Bad("duplicate part header");
+        }
+        headers.Add(key, line.Substring(colon + 1).Trim());
+    }
+
+    private static string Unique(string previous, string value) {
+        if (previous != null) throw _MultipartHeaders.Bad("duplicate parameter");
+        return value;
+    }
+
+    private char Peek() {
+        return this._pos < this._text.Length ? this._text[this._pos] : '\0';
+    }
+
+    private void Take(char expected) {
+        if (this.Peek() != expected) throw _MultipartHeaders.Bad("invalid parameter");
+        this._pos++;
+    }
+
+    private void SkipSpaces() {
+        while (this.Peek() == ' ' || this.Peek() == '\t') this._pos++;
+    }
+
+    private static bool IsToken(char c) {
+        return (int)c > 32 && (int)c < 127 && "()<>@,;:\\\"/[]?=".IndexOf(c) < 0;
+    }
+
+    private string Token() {
+        int start = this._pos;
+        while (_MultipartHeaders.IsToken(this.Peek())) this._pos++;
+        if (this._pos == start) throw _MultipartHeaders.Bad("expected token");
+        var token = new char[this._pos - start];
+        Array.CopyRange(this._text, start, token, 0, token.Length);
+        return String.FromChars(token);
+    }
+
+    private string Quoted() {
+        this.Take('"');
+        var value = new StringBuilder();
+        while (this._pos < this._text.Length) {
+            char c = this._text[this._pos];
+            this._pos++;
+            if (c == '"') return value.ToString();
+            if (c == '\\') {
+                c = this.Peek();
+                this._pos++;
+            }
+            if ((int)c < 32 || (int)c == 127) throw _MultipartHeaders.Bad("invalid quoted parameter");
+            value.Append(c);
+        }
+        throw _MultipartHeaders.Bad("unterminated quoted parameter");
+    }
+}
