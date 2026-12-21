@@ -6,7 +6,6 @@ using Std.Json;
 using Std.Encoding;
 using Std.Harness;
 
-// 仅试验无参构造、标量成员的这一种记录，不改变 Deserialize 的整份文档验证顺序。
 class Row {
     public static string Trace;
     public static string Fault;
@@ -42,53 +41,16 @@ class Row {
     [JsonIgnore] public string Hidden = "kept";
 }
 
-// 每条记录只保留各目标成员最后一次出现的值。缺失槽是空引用，JSON null 是 JsonValue。
-class RecordReader {
-    private JsonMember[] _members = JsonMembers.For(typeof(Row));
-
-    public void Visit(Stream source, Action<Row> consume) {
-        var input = new JsonTokenReader(source);
-        if (!input.Read() || input.Kind != JsonTokenKind.StartArray) { throw new JsonException("expected array"); }
-        while (input.Read() && input.Kind != JsonTokenKind.EndArray) {
-            if (input.Kind != JsonTokenKind.StartObject) { throw new JsonException("expected record"); }
-            consume(this.ReadRow(input));
-        }
-        // 继续读取以拒绝数组后的尾随内容。
-        input.Read();
-    }
-
-    private Row ReadRow(JsonTokenReader input) {
-        JsonValue[] slots = new JsonValue[this._members.Length];
-        while (input.Read() && input.Kind != JsonTokenKind.EndObject) {
-            string name = input.Value.AsString();
-            input.Read();
-            for (int i = 0; i < this._members.Length; i++) {
-                JsonMember m = this._members[i];
-                if (!m.CanWrite || m.JsonKey != name) { continue; }
-                // 只需保留容器种类以延迟标量类型错误，后续同名键仍可覆盖它。
-                if (input.Kind == JsonTokenKind.StartArray) { slots[i] = JsonValue.OfArray(); }
-                else if (input.Kind == JsonTokenKind.StartObject) { slots[i] = JsonValue.OfObject(); }
-                else { slots[i] = input.Value; }
-            }
-            input.SkipValue();
-        }
-        Row row = new Row();
-        for (int i = 0; i < this._members.Length; i++) {
-            JsonMember m = this._members[i];
-            if (slots[i] != null) { m.Set(row, JsonBinder.FromJson(m.MemberType, slots[i])); }
-        }
-        return row;
-    }
-}
-
 MemoryStream sourceOf(string json) { return new MemoryStream(Encoding.GetUtf8().GetBytes(json)); }
 
 void project(Stream source, Stream dest, bool direct) {
     var writer = new JsonTokenWriter(dest, 1);
     writer.WriteStartArray();
     if (direct) {
-        var reader = new RecordReader();
-        reader.Visit(source, row => writer.WriteLong(row.Id));
+        JsonSerializer.DeserializeArray<Row>(source, row => {
+            if (row == null) throw new JsonException("expected record");
+            writer.WriteLong(row.Id);
+        });
     } else {
         Row[] rows = (Row[])JsonBinder.FromJson(typeof(Row[]), JsonValue.ParseStream(source));
         foreach (Row row in rows) { writer.WriteLong(row.Id); }
@@ -106,8 +68,7 @@ void record_members_match_dom_in_member_order() {
     string events = Row.Trace;
     Row.Trace = "";
     var actual = new List<Row>();
-    var reader = new RecordReader();
-    reader.Visit(sourceOf(text), row => actual.Add(row));
+    JsonSerializer.DeserializeArray<Row>(sourceOf(text), row => actual.Add(row));
     Assert.Equal(events, Row.Trace);
     Assert.Equal("CILCICL", events);
     Assert.Equal(3, actual.Count);
@@ -193,8 +154,7 @@ void checkVisit(string text, bool direct, string fault, string expectedError, st
         string error = "";
         try {
             if (direct) {
-                var reader = new RecordReader();
-                reader.Visit(source, consume);
+                JsonSerializer.DeserializeArray<Row>(source, consume);
             } else {
                 Row[] rows = (Row[])JsonBinder.FromJson(typeof(Row[]), JsonValue.ParseStream(source));
                 foreach (var row in rows) { consume(row); }

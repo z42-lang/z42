@@ -264,6 +264,24 @@ YAML 支持缩进嵌套、序列、多文档、块标量。kind 比另两个多�
 {{#include ../../../../examples/stdlib/data-formats/yaml/run.console:block}}
 ```
 
+## 用 YAML 规则逐条筛选 JSON 记录
+
+库存低于 5 才需要补货。把规则写成 YAML 列表时，第二行的 `min` 要与第一行的 `label` 对齐。
+再把库存数组交给 `DeserializeArray<Stock>`。每读完一条记录，回调就能检查一次库存量。
+
+```z42
+// examples/stdlib/data-formats/records/records.z42
+{{#include ../../../../examples/stdlib/data-formats/records/records.z42}}
+```
+
+```console
+{{#include ../../../../examples/stdlib/data-formats/records/run.console}}
+```
+
+真实文件也可以直接传入流。读取器只为当前元素构建值树，流由调用方关闭。
+如果第二条的数量超出 `int` 范围，错误路径会指向 `$[1].Qty`，第一条回调已经执行。
+需要整批生效时，可先暂存结果，等函数成功返回后再提交。
+
 ## 出错时抛什么
 
 三个包各有自己的异常类型，都是解析到第一个错误就停（不会攒一堆错误再报）：

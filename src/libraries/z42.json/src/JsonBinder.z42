@@ -19,7 +19,7 @@ public static class JsonBinder {
     // 成功时不拼接路径。出错时由内向外补上成员名或下标，到根节点再生成消息。
     private static object _bind(Type t, JsonValue v, string key, int index) {
         try {
-            return JsonBinder._fromValue(t, v);
+            return JsonBinder.BindValue(t, v);
         } catch (JsonException e) {
             if (key != null) {
                 e._bindingPath = "." + key + e._bindingPath;
@@ -32,7 +32,8 @@ public static class JsonBinder {
         }
     }
 
-    private static object _fromValue(Type t, JsonValue v) {
+    // 入口负责加上根路径，嵌套成员和下标经 _bind 累积。
+    internal static object BindValue(Type t, JsonValue v) {
         if (v.IsNull()) { return null; }
         string fn = t.FullName;
         // 基元目标：fix-type-reflection-names 起，反射 FieldType/PropertyType 与 typeof(T)/

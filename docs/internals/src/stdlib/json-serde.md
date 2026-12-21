@@ -41,6 +41,11 @@ FromJson(t, v):
 例如 `$.items[2].Qty`。合法对象仍允许缺键和多余键。DOM 与对象的整文档写出
 共用 `PutDouble`，在调用目标流前拒绝非有限数。
 
+`DeserializeArray<T>` 复用 `JsonTokenReader` 校验顶层数组、嵌套深度、单个词元长度和文档尾部。
+`ReadCurrentValue` 从当前词元组装一个元素的值树，交给同一个 `JsonBinder.BindValue` 绑定。
+单个元素仍需能放入内存。入口捕获读取和绑定阶段的 `JsonException`，在已累积的路径前补上元素下标，
+例如 `$[1].Items[0].qty`。回调在捕获范围之外执行，回调异常会直接终止读取。
+
 **为什么不按 JSON 值的 kind 分派**：JSON number 在 DOM 层统一落成 `long` 或 `double`，但目标成员可能
 是 `int` / `long` / `double`。按 kind 分派拿不到「该 coerce 成什么」这个信息；按目标类型分派才能正确
 窄化。序列化方向 `_toJson` 也按运行期类型分派。标量先通过泛型目标的 `is T` 判别，编译器在同包的具体调用点
