@@ -1,0 +1,35 @@
+namespace ByValueArgumentTests;
+
+using Std.Harness;
+using Z42.Emission;
+using Z42.Optimization;
+
+[Test]
+void instance_calls_copy_existing_structs_but_keep_fresh_values_and_addresses() {
+    string src = "struct P { public int X; }"
+        + " class C { public void Take(P p) { p.X++; } public void Change(ref P p) { p.X++; } }"
+        + " void Existing(C c, P p) { c.Take(p); } void Fresh(C c) { c.Take(new P()); }"
+        + " void Address(C c, P p) { c.Change(ref p); }";
+    Assert.Contains("struct_copy %1", IrDump.DumpFuncOpt(src, "Existing", Opt.None));
+    Assert.False(IrDump.DumpFuncOpt(src, "Fresh", Opt.None).Contains("struct_copy"));
+    Assert.False(IrDump.DumpFuncOpt(src, "Address", Opt.None).Contains("struct_copy"));
+}
+
+[Test]
+void class_and_static_setters_get_independent_values() {
+    string src = "struct P { public int X; } class C {"
+        + " public P A { get { return new P(); } set { value.X++; } }"
+        + " public static P B { get { return new P(); } set { value.X++; } } }"
+        + " void Instance(C c, P p) { c.A = p; } void Static(P p) { C.B = p; }";
+    Assert.Contains("struct_copy %1", IrDump.DumpFuncOpt(src, "Instance", Opt.None));
+    Assert.Contains("struct_copy %0", IrDump.DumpFuncOpt(src, "Static", Opt.None));
+}
+
+[Test]
+void base_constructor_receives_original_this_and_a_copy_of_the_argument() {
+    string src = "struct P { public int X; } class B { public B(P p) { p.X++; } }"
+        + " class D : B { public D(P p) : base(p) {} }";
+    string ir = IrDump.DumpFuncOpt(src, "D.D", Opt.None);
+    Assert.Contains("struct_copy %1", ir);
+    Assert.Contains("call @B.B(%0,", ir);
+}

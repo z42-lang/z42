@@ -47,12 +47,44 @@ s2.x = 99;        // s1.x 仍是 1 —— 两份独立的值
 对值类型，下面每一处都会产生一次复制：
 
 - 赋值给另一个变量：`var b = a;`
-- 传给方法（没有 `ref` / `out` / `in` 修饰时）
+- 按值传给函数、方法或构造器，包括属性和索引器 setter 的隐式参数 `value`
 - 从方法返回
 - 存进数组、字段或其它容器
 - `foreach` 每一轮拿到的循环变量
 
 对引用类型，上面每一处复制的都是引用，指向的对象只有一个。
+
+例如，下面的 setter 修改传入的结构体。属性保存的是修改后的副本，调用方的变量保持原值。
+如果结构体中有对象字段，复制后两边的字段仍指向同一对象。
+
+<!-- z42-check -->
+
+```z42
+using Std.IO;
+
+struct Point { public int X; }
+class View {
+    Point stored;
+    public Point Position {
+        get { return stored; }
+        set { value.X++; stored = value; }
+    }
+}
+
+void Main() {
+    var p = new Point();
+    p.X = 6;
+    var view = new View();
+    view.Position = p;
+    Console.WriteLine(view.Position.X);
+    Console.WriteLine(p.X);
+}
+```
+
+```text
+7
+6
+```
 
 ## ref：按引用传参
 
