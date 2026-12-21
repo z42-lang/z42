@@ -286,6 +286,10 @@ golden 用例的文件约定：
 `<base>` 默认 `HEAD`（工作区对最近提交），也可以给 ref 或用 `Z42_TEST_CHANGED_BASE`。`--dry-run` 一次打印两条命令的结果：
 本地命令表，以及 `--changed` 需要与跳过的重 stage。读不到改动时 `test changed` 返回 2，`test --changed` 一个 stage 都不跳。
 
+改动标准库包的 `src/**/*.z42` 或 `plugins/**/*.z42` 时，`test changed` 在局部测试前先运行
+`xtask check doc-lints`，检查整个标准库的公开接口文档。跨包改动只检查一次，缺少 `///` 等问题会直接报错并停止。
+仅修改包测试或基准不会触发这项检查。若计划已选择完整 GREEN，沿用其中的文档检查。
+
 谁都有看不到的一半，不单独代替对方：
 
 - **`test changed` 只执行带本地命令的节点**。编译器 / 标准库 / 运行时生产源改动经 `@z42` 聚合节点登记的消费者
