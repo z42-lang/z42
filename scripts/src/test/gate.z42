@@ -183,6 +183,12 @@ class GateStage {
     public string Name;
     public string Changes;
     public Func<int> Body;
+    public string[] Args = new string[0];
+    public GateStage(FlowInvocation call) {
+        this.Key = ""; this.Changes = ""; this.Args = call.Args;
+        this.Name = "xtask " + String.Join(" ", call.Args);
+        this.Body = () => call.Invoke();
+    }
     public GateStage(string key, string name, Func<int> body) {
         this.Key = key; this.Name = name; this.Changes = ""; this.Body = body;
     }
@@ -191,13 +197,13 @@ class GateStage {
     }
 }
 
-GateStage[] _gateStages(bool noBuild, string[] benchProjects = null, string[] testProjects = null) {
+GateStage[] _gateStages(bool noBuild, string[] benchProjects = null, string[] testProjects = null, bool fullE2e = false) {
     GateStage[] product = new GateStage[]{
         new GateStage("", "build wave (debug vm + regen)", () => _gateBuildWave(noBuild)),
         new GateStage("rust-units", "rust units (lib tests + test-target build)", "rust", () => _testRuntimeUnits()),
         // interp 本地必跑；JIT 由独立 CI job 覆盖。build wave 已构建 debug VM，这里 noBuild=true 不重复调 cargo。
-        new GateStage("", "e2e goldens (interp; jit → vm-jit-consistency)",
-            () => _testE2eCore("interp", false, true, "4", new int[2], "", "")),
+        new GateStage("", fullE2e ? "e2e goldens (interp jit)" : "e2e goldens (interp; jit → vm-jit-consistency)",
+            () => _testE2eCore(fullE2e ? "interp jit" : "interp", false, true, "4", new int[2], "", "")),
         new GateStage("cross-zpkg", "e2e cross-zpkg", "z42", () => _testCrossZpkgCore("interp", true)),
         new GateStage("multi-exe", "e2e multi-exe", "z42", () => _testMultiExeCore("interp", true)),
         new GateStage("stdlib", "stdlib [Test]", "z42",
@@ -274,7 +280,7 @@ int _runGateStages(GateStage[] stages, string skip, List<StageTiming> log, bool 
     if (run != null) {
         foreach (var stage in stages) {
             if (stage.Key.Length == 0 || !_skipHas(skip, stage.Key)) {
-                run.Select(stage.Name, new string[0]);
+                run.Select(stage.Name, stage.Args);
             }
         }
         run.Begin("stages", skip, noBuild);
@@ -293,10 +299,14 @@ int _runGateStages(GateStage[] stages, string skip, List<StageTiming> log, bool 
 }
 
 // 顺序、首败短路、skip 与只读列表均消费同一张 stage 表；静态部分见 _checkStages。
-int _testAll(bool noBuild, string skip, string[] benchProjects = null, string[] testProjects = null, ChangedRun run = null) {
+int _testAll(bool noBuild, string skip, string[] benchProjects = null, string[] testProjects = null) {
+    return _testStages(_gateStages(noBuild, benchProjects, testProjects), noBuild, skip, null);
+}
+
+int _testStages(GateStage[] stages, bool noBuild, string skip, ChangedRun run) {
     Stopwatch sw = _procStart("test");
     List<StageTiming> log = new List<StageTiming>();
-    int rc = _runGateStages(_gateStages(noBuild, benchProjects, testProjects), skip, log, true, run, noBuild);
+    int rc = _runGateStages(stages, skip, log, true, run, noBuild);
     if (run != null) { rc = run.Finish(rc); }
     if (rc != 0) { return rc; }
     Console.WriteLine("\n✅ GREEN — all stages passed");

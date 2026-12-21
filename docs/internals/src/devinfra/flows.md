@@ -40,14 +40,13 @@ tracked diff 与未跟踪文件的内容。配置在解析时将 CRLF 规范为 
 工作区摘要仍保留原始内容校验；配置实质变更仍会使计划失效。执行时重新规划并核对整个计划；提交、配置或输入发生变化时拒绝旧计划。
 提交模式还要求工作区干净。计划不携带可直接信任的任意 Shell，命令从当前配置重新推导。
 
-`test changed [base]` 与 `test --changed <base>` 与 `flow plan` 走同一份改动检测与规划（`_flowCreate`，上表三种范围的写法相同），
-再分别取得本地命令或 gate stage 的补集；执行前的前提（`HEAD` 与计划一致、提交区间要求工作区干净）也与 `flow run` 共用。
+`test changed [base] [--gate]` 与 `flow plan` 共用改动检测和规划（`_flowCreate`）。执行前检查 HEAD 与计划一致，提交区间要求工作区干净。
 若本地计划已运行完整的 `test e2e`，它会负责 cross-zpkg 和 multi-exe，两套夹具各跑一次。仅修改夹具时仍运行对应的单套命令。
 同理，完整的 `test stdlib` 已覆盖各单包测试，本地不再重复执行这些命令。单包基准与 CI 的包归属信息仍保留。
 改动整程序 benchmark 时，本地流程用一条 `bench --quick` 命令点名所有当前存在的改动场景。仅删除场景时抽样剩余语料。
 配置按每次操作读取；workspace 归属缓存仅存活于本次规划中。Git 读取由 `common/git.z42` 共用，成员归属在 `flow/owners.z42`，stage 键从 GREEN 执行注册表取得。
-两者互补：本地命令只含带 `command` 的节点，仅以 `stages` 登记的聚合节点（`@z42` 消费者）由 `test --changed` 执行；
-`outside` 义务只出现在本地命令里。`test --changed` / `test --plan` 另把 gate 的 `stdlib`、`bench` 两个 stage 收窄到
+默认执行带 `command` 的本地节点。加 `--gate` 时合并 `stages` 登记的消费者，去掉已覆盖的命令并保留 `outside` 义务。
+`test changed --gate` 和 `test --plan` 都把 gate 的 `stdlib`、`bench` 两个阶段收窄到
 计划点名的包（改动包及其反向依赖，与 CI 的 `test stdlib --plan` 同一份归属）；没点名、全量回退或解析不了时跑全集。
 
 ## 配置与两种边

@@ -966,3 +966,16 @@ void test_switch_reads_wide_field_once() {
     Assert.False(payload.Contains("__union_field_tag"));
     Assert.False(payload.Contains("struct_copy"));
 }
+
+[Test]
+void test_union_validation_visits_sparse_fields_and_methods_after_rehash() {
+    string source = "public union Choice { End, Bytes(string) } public class Wide { ";
+    for (int i = 0; i < 65; i++) {
+        source += "public int F" + i.ToString() + "; public int M" + i.ToString() + "() => 1; ";
+    }
+    var ok = IrDump.BuildModuleD(source + "public Choice Last; }", "wide.z42", null, null);
+    Assert.Equal(0, ok.ErrorCount);
+    var invalid = IrDump.BuildModuleD(source + "public void Send(ref Choice[] values) {} }", "wide.z42", null, null);
+    Assert.Equal(1, invalid.ErrorCount);
+    Assert.True(invalid.DiagMsgs()[0].Contains("E0501"));
+}

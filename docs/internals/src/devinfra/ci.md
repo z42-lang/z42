@@ -566,5 +566,5 @@ CI 的分解只为并行；本地默认按改动选范围（[怎么跑测试 §4
 ./xtask test --no-build      # 消费上面两者，不重编
 ```
 
-`xtask test changed` / `test --changed` 与 CI 消费同一份规划，是提交前的默认验证。
+`xtask test changed origin/main --merge-base --gate` 与 CI 消费同一份规划，是提交前的默认验证。
 任何测试失败（含 pre-existing）都不得 commit / push。

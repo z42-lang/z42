@@ -49,3 +49,12 @@ void Main() {
         b.printSummary("property_attributes_" + n.ToString());
     }
 }
+
+[Benchmark]
+void bench_union_wide_fields(Bencher b) {
+    string source = "public union Choice { End, Bytes(string) } public class Wide { ";
+    for (int i = 0; i < 256; i++) { source += "public int F" + i.ToString() + "; "; }
+    source += "public Choice Last; }";
+    Assert.Equal(0, IrDump.BuildModuleD(source, "wide.z42", null, null).ErrorCount);
+    b.iter(() => { GC.KeepAlive(IrDump.BuildModuleD(source, "wide.z42", null, null)); });
+}

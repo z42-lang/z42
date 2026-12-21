@@ -322,11 +322,12 @@ Div/Rem(除零陷阱)、FieldGet/ArrayGet(NPE/越界)、Call*/*Set 等不在白�
 **pass 0 函数内联（`IrInline`，`Opt.Inline`；跑在清理 pass 之前）**：模块级逐 caller 展开合格直接调用点。
 IrModule = 单 CU，callee 在同模块内解析（函数共享 StringPool → 内联后 `const.str` 池索引仍有效）。
 
-- **资格（D4，`_eligibleCallee`）**：① 直接 `CallInstr`（`VCall` 不入本 pass）；② 同模块按名解析到 callee；
+- **资格（D4，`_eligibleCallee`）**：① 直接 `CallInstr`（不展开虚调用目标）；② 同模块按名解析到 callee；
   ③ 非递归（`callee.Name ≠ caller.Name`）；④ callee **单块**且终结子 = `RetTerm`（v1 不做多块重贴标签/续延块）；
   ⑤ 无异常表 / 无 varargs / 实参数 == 形参数（精确 arity，避开默认值·params 打包）；⑥ curated 体（见下）；
   ⑦ `instrCount ≤ 24` **或**全模块单调用点（恒内联）；⑧ per-caller 预算 `INLINE_CALLER_BUDGET=256`。
-- **curated 指令集**：内联通过统一操作数接口 `Clone` + `SetDefReg` / `SetReadAt` 克隆并重命名寄存器，`_isInlinable` 只表达「哪些指令内联安全」的**策略**。允许集合覆盖：const*（i32/i64/f64/bool/char/str/null）/ copy / 算术（add/sub/mul/div/rem）/ 比较（eq/ne/lt/le/gt/ge）/ 位·一元（bit_and/or/xor/shl/shr/not/neg/bit_not/convert）/ 字段与数组操作（field_get/field_set/array_get/array_set/array_len）/ 字符串操作（str_concat/to_str）/ 目标不含 `$mta:` 或 `$cta:` 型参标记的 `is_instance` 与 `as_cast`。共享泛型体中的方法级或类级型参仍由原激活解析；callee 体含任一**非** curated 指令（call/vcall/obj_new/array_new*/static_*/取址/...）→ **跳过整个 callee**，天然排除嵌套调用（无递归展开）、对象/数组分配与 ref/out 取址。
+- **curated 指令集**：内联通过统一操作数接口 `Clone` + `SetDefReg` / `SetReadAt` 克隆并重命名寄存器，`_isInlinable` 只表达「哪些指令内联安全」的**策略**。允许集合覆盖：const*（i32/i64/f64/bool/char/str/null）/ copy / 算术（add/sub/mul/div/rem）/ 比较（eq/ne/lt/le/gt/ge）/ 位·一元（bit_and/or/xor/shl/shr/not/neg/bit_not/convert）/ 字段与数组操作（field_get/field_set/array_get/array_set/array_len）/ 字符串操作（str_concat/to_str）/ 目标不含 `$mta:` 或 `$cta:` 型参标记的 `is_instance` 与 `as_cast`。共享泛型体中的方法级或类级型参仍由原激活解析。其他指令（包括分配、取址和普通调用）会阻止整个函数内联。
+- **字符串包装函数**：接收者为 `IrType.Str` 时，允许函数体保留无参虚调用 `get_Length` 或对模块外 `Std.String` 的 `get_Length`、`get_ByteLength`、`IndexOfAnyAscii` 直接调用。仅接受参数数量匹配且不带方法类型实参的调用。内联只移除包装函数这一层，保留字符串操作的分派、异常和执行顺序。同模块同名函数不走这条例外。
 - **展开（D5）**：`offset = caller.MaxReg`（fresh reg 区，> 所有 caller reg → 无碰撞）；callee reg `r` → caller
   reg `r+offset`。① **形参绑定**：**只读**形参（body 从不写它）→ body 中直接**代入调用方
   实参寄存器**、不 emit copy（只读形参只作读操作数、从不是 dst → 代入安全，等价调用点求值）；**被写**形参

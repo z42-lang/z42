@@ -19,7 +19,7 @@ int _selfcheckChangedGit() {
         string fixtureIndex = Path.Join(dir, "fixture-index");
         Environment.SetEnvironmentVariable("GIT_INDEX_FILE", fixtureIndex);
         _gateAssert(_testChangedRun("HEAD", "", false, true) == 2, "explicit changed command rejects a non-repository");
-        _gateAssert(_changedGateScope("HEAD", "", false).Skip.Length == 0, "non-repository retains every GREEN stage");
+        _gateAssert(_changedScope("HEAD", "", false).Skip.Length == 0, "non-repository retains every GREEN stage");
         _gitOutput(new string[]{ "init", "--quiet" });
         File.WriteAllText(Path.Join(dir, ".gitignore"), "fixture-index*\nartifacts/\n");
         File.WriteAllText(Path.Join(dir, "README.md"), "base\n");
@@ -28,7 +28,7 @@ int _selfcheckChangedGit() {
         _gitOutput(new string[]{ "-c", "user.name=xtask", "-c", "user.email=xtask@example.invalid",
             "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "fixture" });
         _gateAssert(_changedFiles("HEAD").Length == 0, "clean Git diff remains empty");
-        _gateAssert(_changedGateScope("HEAD", "", false).Skip == String.Join(",", _gateStageKeys()), "clean diff skips scoped stages");
+        _gateAssert(_changedScope("HEAD", "", false).Skip == String.Join(",", _gateStageKeys()), "clean diff skips scoped stages");
 
         _checkWorkspaceChangedGit(dir);
 
@@ -37,18 +37,19 @@ int _selfcheckChangedGit() {
         File.WriteAllText(Path.Join(dir, "src/runtime/tests/new.rs"), "// untracked\n");
         string[] files = _changedFiles("HEAD");
         _gateAssert(String.Join(",", files) == "README.md,src/runtime/tests/new.rs", "tracked and untracked Git changes");
-        _gateAssert(!_skipHas(_changedGateScope("HEAD", "", false).Skip, "rust-units"), "untracked runtime test keeps Rust units");
+        _gateAssert(!_skipHas(_changedScope("HEAD", "", false).Skip, "rust-units"), "untracked runtime test keeps Rust units");
 
+        _checkMergedStages("xtask test runtime", "runtime Cargo contract");
         _checkSdkChangedGit(dir);
 
         // rev-parse 仍成功，但 diff / ls-files 会因损坏索引失败。
         File.WriteAllText(fixtureIndex, "bad index");
         _gateAssert(_testChangedRun("HEAD", "", false, true) == 2, "bad index must fail explicit changed command");
-        _gateAssert(_changedGateScope("HEAD", "", false).Skip.Length == 0, "bad index must keep every stage");
+        _gateAssert(_changedScope("HEAD", "", false).Skip.Length == 0, "bad index must keep every stage");
         File.Delete(fixtureIndex);
 
         _gateAssert(_testChangedRun("xtask-missing-base", "", false, true) == 2, "invalid base must fail explicit changed command");
-        _gateAssert(_changedGateScope("xtask-missing-base", "", false).Skip.Length == 0, "invalid base must keep every stage");
+        _gateAssert(_changedScope("xtask-missing-base", "", false).Skip.Length == 0, "invalid base must keep every stage");
 
         _checkChangedRanges(dir);
     } finally {
@@ -95,18 +96,16 @@ void _checkChangedRanges(string dir) {
     string[] commits = _changedPlan(cfg, trunk, "HEAD", true, dir).Files;
     _gateAssert(String.Join(";", commits) == libTest, "commit range stops at HEAD and excludes the working tree");
 
-    string narrow = _changedGateScope(trunk, "", true).Skip;
+    string narrow = _changedScope(trunk, "", true).Skip;
     _gateAssert(!_skipHas(narrow, "stdlib") && !_skipHas(narrow, "rust-units") && _skipHas(narrow, "compiler"),
         "merge-base keeps only the stages this branch needs");
-    _gateAssert(_changedGateScope(trunk, "", false).Skip.Length == 0, "a moved base branch keeps every stage without merge-base");
+    _gateAssert(_changedScope(trunk, "", false).Skip.Length == 0, "a moved base branch keeps every stage without merge-base");
 
     _gateAssert(_testChangedRun(trunk, "HEAD", true, true) == 0, "commit range dry run needs no clean worktree");
     _gateAssert(!Directory.Exists(Path.Join(_testReportsDir(dir), "changed")), "dry run writes no execution record");
     _gateAssert(_testChangedRun(trunk, "HEAD", true, false) == 2, "commit range refuses to run over a dirty worktree");
+    _gateAssert(_testChangedRun(trunk, "HEAD", true, false, true) == 2, "gate rejects a dirty commit range");
     bool refused = false;
-    try { _testChangedGate(trunk, "HEAD", true, true, ""); } catch (Exception) { refused = true; }
-    _gateAssert(refused, "the gate refuses a commit range over a dirty worktree");
-    refused = false;
     try { _flowRequireCurrent(_changedPlan(cfg, trunk, landed, true, dir), dir); } catch (Exception) { refused = true; }
     _gateAssert(refused, "a commit range must name the checked-out HEAD");
 
@@ -144,13 +143,14 @@ void _checkChangedReports(FlowConfig cfg, FlowPlan plan, string dir) {
     GateStage[] stages = new GateStage[]{
         new GateStage("omit", "skip me", () => 91),
         new GateStage("", "required", () => 17),
-        new GateStage("later", "later", () => 0)
+        new GateStage(new FlowInvocation("docs", new string[]{ "check", "docs" }))
     };
     int rc = _runGateStages(stages, "omit", new List<StageTiming>(), false, failed);
     _gateAssert(failed.Finish(rc) == 17, "selected gate preserves first failure");
     string[] rows = File.ReadAllText(failed.Report).Trim().Split("\n");
     JsonValue header = JsonValue.Parse(rows[0]);
     _gateAssert(header.Get("steps").Count() == 2 && header.Get("steps").At(1).Get("state").AsString() == "not_started"
+        && header.Get("steps").At(1).Get("argv").At(1).AsString() == "docs"
         && header.Get("tree").AsString() == plan.Tree && header.Get("config_digest").AsString() == cfg.Digest,
         "report records selection before short circuit");
     _gateAssert(rows.Length == 4 && JsonValue.Parse(rows[1]).Get("state").AsString() == "running"
@@ -201,7 +201,7 @@ void _checkWorkspaceChangedGit(string root) {
     _gateAssert(preview.Files.Length == 1 && preview.Files[0] == newTest
         && preview.InputMatches[0].Describe() == "rule=library-tests package=lib.declared",
         "untracked input preview uses the manifest name, not its directory");
-    string skip = _changedGateScope("HEAD", "", false).Skip;
+    string skip = _changedScope("HEAD", "", false).Skip;
     _gateAssert(!_skipHas(skip, "stdlib") && _skipHas(skip, "compiler") && _skipHas(skip, "rust-units"),
         "private library tests stay narrow even under a workspace directory named src");
     File.Delete(Path.Join(root, newTest));
@@ -211,6 +211,7 @@ void _checkWorkspaceChangedGit(string root) {
     File.WriteAllText(ws, saved + "# modified\n");
     _gateAssert(String.Join(";", _flowTestCommands(_changedFiles("HEAD"), root)) == "xtask test stdlib;xtask test e2e",
         "workspace manifest chooses the library domain without a package argument");
+    _checkMergedStages("", "e2e goldens (interp jit)");
     File.WriteAllText(ws, saved);
 
     _gitOutput(new string[]{ "mv", lib + "/source.z42", lib + "/tests/renamed.z42" });
@@ -242,11 +243,33 @@ void _checkSdkChangedGit(string dir) {
     File.WriteAllText(Path.Join(fixture, "expect.toml"), "# SDK fixture\n");
     _gateAssert(String.Join(";", _flowTestCommands(_changedFiles("HEAD"))) == "xtask package sdk --verify",
         "real Git SDK roles select one verification command");
-    _gateAssert(_changedGateScope("HEAD", "", false).Skip == String.Join(",", _gateStageKeys()),
+    _gateAssert(_changedScope("HEAD", "", false).Skip == String.Join(",", _gateStageKeys()),
         "SDK verification does not claim GREEN stages");
     Directory.Create(Path.Join(dir, "scripts/src/common"));
     File.WriteAllText(Path.Join(dir, "scripts/src/common/shared.z42"), "// untracked shared script\n");
     _gateAssert(_strIn(_flowTestCommands(_changedFiles("HEAD")), "xtask package sdk --verify") && _strIn(_flowTestCommands(_changedFiles("HEAD")), "xtask test"),
         "real Git full fallback preserves SDK verification");
-    _gateAssert(_testChangedRun("HEAD", "", false, true) == 0, "mixed SDK dry run");
+    var outside = new List<string>();
+    foreach (string command in _flowTestCommands(_changedFiles("HEAD"))) {
+        if (command != "xtask test") { outside.Add(command); }
+    }
+    _checkMergedStages(String.Join(";", outside.ToArray()), "build wave (debug vm + regen)");
+    _gateAssert(_testChangedRun("HEAD", "", false, true, true) == 0, "mixed SDK gate dry run");
+}
+
+void _checkMergedStages(string expectedExtra, string required) {
+    ChangedScope scope = _changedScope("HEAD", "", false);
+    var extras = new List<string>();
+    int matches = 0;
+    foreach (var stage in _changedStages(scope, false)) {
+        if (_skipHas(scope.Skip, stage.Key)) { continue; }
+        if (stage.Args.Length > 0) { extras.Add(stage.Name); }
+        if (stage.Name == required) { matches++; }
+    }
+    _gateAssert(matches == 1 && String.Join(";", extras.ToArray()) == expectedExtra,
+        "gate expects " + required + " with extra commands: " + expectedExtra + ", got " + String.Join(";", extras.ToArray()));
+    if (scope.FullE2e) {
+        _gateAssert(!_skipHas(scope.Skip, "cross-zpkg") && !_skipHas(scope.Skip, "multi-exe"),
+            "full e2e keeps both fixtures");
+    }
 }

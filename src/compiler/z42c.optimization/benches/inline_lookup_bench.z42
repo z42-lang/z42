@@ -54,3 +54,16 @@ public static class InlineLookupFixture {
         return new IrModule("inline_lookup", new string[] { "" }, 1, new IrClassDesc[0], 0, functions, functions.Length);
     }
 }
+
+int stringSize(string text) { return text.Length + text.ByteLength; }
+int firstMarker(string text) { return text.IndexOfAnyAscii("az"); }
+
+[Benchmark]
+void bench_inline_string_wrappers(Bencher b) {
+    string text = "中😀az";
+    b.iter(() => {
+        int sum = 0;
+        for (int i = 0; i < 1000; i++) { sum += stringSize(text) + firstMarker(text); }
+        GC.KeepAlive(sum);
+    });
+}

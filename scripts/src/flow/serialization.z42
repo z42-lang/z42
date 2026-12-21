@@ -191,10 +191,13 @@ void _flowWriteOutputs(FlowConfig cfg, FlowPlan plan, string path) {
     File.AppendAllText(path, text);
 }
 
-string _flowSkipStages(FlowConfig cfg, FlowPlan plan) {
+string _flowSkipStages(FlowConfig cfg, FlowPlan plan, bool fullE2e = false) {
     string[] needed = _flowStages(cfg, plan);
     var skip = new List<string>();
-    foreach (var stage in _gateStageKeys()) { if (!_strIn(needed, stage)) { skip.Add(stage); } }
+    foreach (var stage in _gateStageKeys()) {
+        if (fullE2e && (stage == "cross-zpkg" || stage == "multi-exe")) { continue; }
+        if (!_strIn(needed, stage)) { skip.Add(stage); }
+    }
     return String.Join(",", skip.ToArray());
 }
 
@@ -216,7 +219,7 @@ class FlowInvocation {
     public int Invoke() { return _xtaskCli().Invoke(this.Args); }
 }
 
-int _flowExecute(FlowConfig cfg, FlowStep[] execution, bool ci, FlowPlan localPlan = null, ChangedRun run = null) {
+FlowInvocation[] _flowInvocations(FlowConfig cfg, FlowStep[] execution, bool ci, FlowPlan localPlan) {
     var commands = new List<string>();
     var pending = new List<FlowInvocation>();
     foreach (var step in execution) {
@@ -224,9 +227,19 @@ int _flowExecute(FlowConfig cfg, FlowStep[] execution, bool ci, FlowPlan localPl
         string[] args = _flowUniqueArgs(node, step, ci, localPlan, commands);
         if (args.Length == 0) { continue; }
         pending.Add(new FlowInvocation(step.Id, args));
-        if (run != null) { run.Select(step.Id, args); }
     }
-    if (run != null) { run.Begin("commands"); }
+    return pending.ToArray();
+}
+
+int _flowExecute(FlowConfig cfg, FlowStep[] execution, bool ci, FlowPlan localPlan = null) {
+    return _invokeFlows(_flowInvocations(cfg, execution, ci, localPlan), null);
+}
+
+int _invokeFlows(FlowInvocation[] pending, ChangedRun run) {
+    if (run != null) {
+        foreach (var call in pending) { run.Select(call.Id, call.Args); }
+        run.Begin("commands");
+    }
     foreach (var call in pending) {
         Console.WriteLine("▶ flow " + call.Id + ": xtask " + String.Join(" ", call.Args));
         int rc = run == null ? call.Invoke() : run.Execute(() => call.Invoke());
