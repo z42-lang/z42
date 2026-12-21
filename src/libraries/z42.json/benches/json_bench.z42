@@ -72,3 +72,13 @@ void bench_json_path_segments(Bencher b) {
         GC.KeepAlive(JsonPath.Select(root, "$.missing.a.b[10].c"));
     });
 }
+
+[Benchmark]
+void bench_parse_escaped_unicode(Bencher b) {
+    string raw = "\"";
+    for (int i = 0; i < 64; i++) { raw = raw + "a\\t文\\n\\u0062\\uD83D\\uDE00"; }
+    raw = raw + "\"";
+    b.iter(() => {
+        GC.KeepAlive(JsonValue.Parse(raw).AsString());
+    });
+}
