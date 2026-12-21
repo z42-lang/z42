@@ -62,6 +62,23 @@ public class HttpServerContext {
         return new MemoryStream(bytes);
     }
 
+    /// 打开 multipart/form-data 表单。大文件上传请先在服务端启用 SetStreamRequestBodies(true)。
+    ///
+    /// 各上限同 MultipartReader，仍受服务器请求体总上限约束。流式请求只打开一次，逐段读到 null。
+    /// 响应开始前，未捕获的表单格式错误返回 400，超限返回 413。文件名仅供参考。
+    public MultipartReader OpenMultipartForm(int maxHeaderBytes = 16384, int maxParts = 1024,
+                                             long maxPartBytes = -1L) {
+        var headers = this.Request.Headers;
+        string contentType = headers.Get("Content-Type");
+        if (contentType == null) throw _MultipartHeaders.Bad("missing Content-Type");
+        int seen = 0;
+        for (int i = 0; i < headers.Count(); i++) {
+            if (headers.GetNameAt(i).ToLower() == "content-type") seen++;
+        }
+        if (seen > 1) throw _MultipartHeaders.Bad("duplicate Content-Type");
+        return new MultipartReader(this.OpenRequestBodyStream(), contentType, maxHeaderBytes, maxParts, maxPartBytes);
+    }
+
     /// 当前请求是否为合法的 WebSocket 升级握手（`GET` + `Upgrade: websocket`）。
     public bool IsWebSocketUpgrade() {
         if (this.Request.Method != "GET") return false;
