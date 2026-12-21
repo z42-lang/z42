@@ -43,3 +43,31 @@ void test_yaml_bench_bodies_run() {
     Assert.Equal(3, b.Samples);
     Assert.True(b.TotalNs > 0L);
 }
+
+[Benchmark]
+void bench_yaml_read_nested(Bencher b) {
+    var doc = YamlValue.Parse(_doc());
+    b.iter(() => {
+        GC.KeepAlive(doc.Get("server").Get("limits").Get("timeouts").At(4));
+    });
+}
+
+[Benchmark]
+void bench_yaml_write_nested(Bencher b) {
+    var doc = YamlValue.Parse(_doc());
+    b.iter(() => { GC.KeepAlive(YamlValue.Stringify(doc)); });
+}
+
+[Benchmark]
+void bench_yaml_parse_merge(Bencher b) {
+    string doc = "defaults: &d {host: localhost, port: 80}\n"
+        + "prod: {<<: *d, port: 443, '<<': literal}\n";
+    b.iter(() => { GC.KeepAlive(YamlValue.Parse(doc)); });
+}
+
+[Benchmark]
+void bench_yaml_write_wide(Bencher b) {
+    var m = YamlValue.OfMapping();
+    for (int i = 0; i < 256; i++) { m.Set("key" + i.ToString(), YamlValue.OfInt((long)i)); }
+    b.iter(() => { GC.KeepAlive(YamlValue.Stringify(m)); });
+}

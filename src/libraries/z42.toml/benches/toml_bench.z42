@@ -94,3 +94,17 @@ void bench_toml_write_small(Bencher b) {
     t.Set("on", TomlValue.OfBool(true));
     b.iter(() => { GC.KeepAlive(TomlValue.Stringify(t)); });
 }
+
+[Benchmark]
+void bench_toml_read_nested(Bencher b) {
+    var doc = TomlValue.Parse(_doc());
+    b.iter(() => {
+        GC.KeepAlive(doc.Get("server").Get("limits").Get("timeouts").At(4));
+    });
+}
+
+[Benchmark]
+void bench_toml_write_nested(Bencher b) {
+    var doc = TomlValue.Parse(_doc());
+    b.iter(() => { GC.KeepAlive(TomlValue.Stringify(doc)); });
+}

@@ -2,6 +2,12 @@ namespace Std.Yaml;
 
 using Std.Text;
 
+// 只有未加引号的 << 是合并指令。键的含义必须跨过值的递归解析保持不变。
+internal union MappingKey {
+    Literal(string name),
+    Merge
+}
+
 // YAML 1.2 subset parser.
 //
 // Algorithm: single-pass recursive descent. Each block recursion tracks
@@ -46,12 +52,6 @@ public sealed class YamlParser {
     private YamlValue[] _anchorValues;
     private int         _anchorCount;
 
-    // The most recent mapping/flow key was produced from a quoted string literal
-    // (`"<<"` / `'<<'`). The merge-key dispatcher only fires on an unquoted plain `<<`,
-    // so quoted keys remain literal — the documented escape hatch for users who
-    // genuinely need `<<` as data. Set by _ParseMappingKey / _ParseFlowKey on every call.
-    private bool _lastKeyQuoted;
-
     // Per-mapping table of keys that were inserted via a `<<:` merge rather than an
     // explicit entry. Used by the mapping parsers so an explicit key can overwrite a
     // merged value, while explicit-vs-explicit collisions still throw. Saved + restored
@@ -75,9 +75,7 @@ public sealed class YamlParser {
         this._anchorNames  = new string[4];
         this._anchorValues = new YamlValue[4];
         this._anchorCount  = 0;
-        this._lastKeyQuoted = false;
-        this._mergedKeys   = new string[8];
-        this._mergedCount  = 0;
+
         this._depth        = 0;
     }
 
@@ -247,7 +245,7 @@ public sealed class YamlParser {
         // it; reset for this mapping; restore on every return path.
         string[] savedMergedKeys = this._mergedKeys;
         int      savedMergedCount = this._mergedCount;
-        this._mergedKeys  = new string[8];
+        this._mergedKeys = null;
         this._mergedCount = 0;
         try {
             if (atKey) this._ParseMappingEntry(m, indent);
@@ -285,26 +283,36 @@ public sealed class YamlParser {
     }
 
     private void _ParseMappingEntry(YamlValue m, int indent) {
-        string key = this._ParseMappingKey();
-        bool keyQuoted = this._lastKeyQuoted;
+        MappingKey key = this._ParseMappingKey();
         this._SkipInlineSpaces();
         if (this._pos >= this._src.Length || this._chars[this._pos] != ':') {
-            throw this._Err("expected ':' after mapping key '" + key + "'");
+            throw this._Err("expected ':' after mapping key '" + this._KeyText(key) + "'");
         }
         this._Advance();
         this._SkipInlineSpaces();
         YamlValue val = this._ParseEntryValue(indent, false);
 
-        if (key == "<<" && !keyQuoted) {
-            this._ApplyMerge(m, val);
+        this._StoreEntry(m, key, val, false);
+    }
+
+    private string _KeyText(MappingKey key) {
+        if (key is MappingKey.Literal(name)) { return name; }
+        return "<<";
+    }
+
+    private void _StoreEntry(YamlValue m, MappingKey key, YamlValue val, bool flow) {
+        if (key is MappingKey.Literal(name)) {
+            if (m.TryAdd(name, val)) { return; }
+            int mi = this._IndexOfMergedKey(name);
+            if (mi < 0) {
+                string kind = flow ? "flow mapping" : "mapping";
+                throw this._Err("duplicate " + kind + " key '" + name + "'");
+            }
+            this._RemoveMergedKeyAt(mi);
+            m.Set(name, val);
             return;
         }
-        if (m.ContainsKey(key)) {
-            int mi = this._IndexOfMergedKey(key);
-            if (mi < 0) throw this._Err("duplicate mapping key '" + key + "'");
-            this._RemoveMergedKeyAt(mi);
-        }
-        m.Set(key, val);
+        this._ApplyMerge(m, val);
     }
 
     // 映射的冒号和序列的短横线之后共享值解析。仅映射值允许同列块序列。
@@ -342,20 +350,18 @@ public sealed class YamlParser {
         return scalar;
     }
 
-    private string _ParseMappingKey() {
+    private MappingKey _ParseMappingKey() {
         if (this._pos >= this._src.Length) {
             throw this._Err("expected mapping key, got EOF");
         }
         char c = this._chars[this._pos];
         if (c == '"') {
-            this._lastKeyQuoted = true;
-            return this._ParseDoubleQuotedString();
+            return MappingKey.Literal(this._ParseDoubleQuotedString());
         }
         if (c == '\'') {
-            this._lastKeyQuoted = true;
-            return this._ParseSingleQuotedString();
+            return MappingKey.Literal(this._ParseSingleQuotedString());
         }
-        this._lastKeyQuoted = false;
+
         // Plain key: read until ':' (followed by space or EOL) or EOL.
         int start = this._pos;
         while (this._pos < this._src.Length) {
@@ -378,7 +384,9 @@ public sealed class YamlParser {
             throw this._Err("expected mapping key, got empty");
         }
         string raw = this._src.Substring(start, this._pos - start);
-        return raw.TrimEnd();
+        string key = raw.TrimEnd();
+        if (key == "<<") { return MappingKey.Merge; }
+        return MappingKey.Literal(key);
     }
 
     // ── Block sequence ──────────────────────────────────────────────────
@@ -468,7 +476,7 @@ public sealed class YamlParser {
         // (mirrors _ParseBlockMapping).
         string[] savedMergedKeys = this._mergedKeys;
         int      savedMergedCount = this._mergedCount;
-        this._mergedKeys  = new string[8];
+        this._mergedKeys = null;
         this._mergedCount = 0;
         YamlValue result = this._ParseFlowMappingBody(m);
         this._mergedKeys  = savedMergedKeys;
@@ -478,28 +486,15 @@ public sealed class YamlParser {
 
     private YamlValue _ParseFlowMappingBody(YamlValue m) {
         while (true) {
-            string key = this._ParseFlowKey();
-            bool keyQuoted = this._lastKeyQuoted;
+            MappingKey key = this._ParseFlowKey();
             this._SkipFlowWS();
             if (this._pos >= this._src.Length || this._chars[this._pos] != ':') {
-                throw this._Err("expected ':' after flow mapping key '" + key + "'");
+                throw this._Err("expected ':' after flow mapping key '" + this._KeyText(key) + "'");
             }
             this._Advance();
             this._SkipFlowWS();
             YamlValue v = this._ParseFlowValue();
-            if (key == "<<" && !keyQuoted) {
-                this._ApplyMerge(m, v);
-            } else if (m.ContainsKey(key)) {
-                int mi = this._IndexOfMergedKey(key);
-                if (mi >= 0) {
-                    m.Set(key, v);
-                    this._RemoveMergedKeyAt(mi);
-                } else {
-                    throw this._Err("duplicate flow mapping key '" + key + "'");
-                }
-            } else {
-                m.Set(key, v);
-            }
+            this._StoreEntry(m, key, v, true);
             this._SkipFlowWS();
             if (this._pos >= this._src.Length) {
                 throw this._Err("unterminated flow mapping (missing '}')");
@@ -519,20 +514,18 @@ public sealed class YamlParser {
         return m;  // unreachable
     }
 
-    private string _ParseFlowKey() {
+    private MappingKey _ParseFlowKey() {
         if (this._pos >= this._src.Length) {
             throw this._Err("expected flow mapping key, got EOF");
         }
         char c = this._chars[this._pos];
         if (c == '"') {
-            this._lastKeyQuoted = true;
-            return this._ParseDoubleQuotedString();
+            return MappingKey.Literal(this._ParseDoubleQuotedString());
         }
         if (c == '\'') {
-            this._lastKeyQuoted = true;
-            return this._ParseSingleQuotedString();
+            return MappingKey.Literal(this._ParseSingleQuotedString());
         }
-        this._lastKeyQuoted = false;
+
         // Plain flow key: until ':' or ',' or '}' or whitespace
         int start = this._pos;
         while (this._pos < this._src.Length) {
@@ -544,7 +537,9 @@ public sealed class YamlParser {
         if (start == this._pos) {
             throw this._Err("expected flow mapping key, got empty");
         }
-        return this._src.Substring(start, this._pos - start);
+        string key = this._src.Substring(start, this._pos - start);
+        if (key == "<<") { return MappingKey.Merge; }
+        return MappingKey.Literal(key);
     }
 
     private YamlValue _ParseFlowValue() {
@@ -970,12 +965,12 @@ public sealed class YamlParser {
     }
 
     private void _MergeOneSource(YamlValue dst, YamlValue source) {
-        string[] keys = source.Keys();
+        int count = source.Count();
         int i = 0;
-        while (i < keys.Length) {
-            string k = keys[i];
+        while (i < count) {
+            string k = source.MapKeyAt(i);
             if (!dst.ContainsKey(k)) {
-                dst.Set(k, source.Get(k).DeepClone());
+                dst.Set(k, source.MapValueAt(i).DeepClone());
                 this._AppendMergedKey(k);
             }
             i = i + 1;
@@ -983,15 +978,9 @@ public sealed class YamlParser {
     }
 
     private void _AppendMergedKey(string key) {
+        if (this._mergedKeys == null) { this._mergedKeys = new string[8]; }
         if (this._mergedCount == this._mergedKeys.Length) {
-            int newCap = this._mergedKeys.Length * 2;
-            string[] bigger = new string[newCap];
-            int j = 0;
-            while (j < this._mergedCount) {
-                bigger[j] = this._mergedKeys[j];
-                j = j + 1;
-            }
-            this._mergedKeys = bigger;
+            this._mergedKeys = Array.Resize(this._mergedKeys, this._mergedCount * 2);
         }
         this._mergedKeys[this._mergedCount] = key;
         this._mergedCount = this._mergedCount + 1;

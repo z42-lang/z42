@@ -57,19 +57,14 @@ public class YamlValue {
     private long _int;
     private double _float;
     private string _str;
-    // Timestamp slot (kind == 7). Stores both parsed DateTime + raw lexeme so
+    // Timestamp slot (kind == 7). _str holds the raw lexeme so
     // Stringify can reproduce the original offset / precision the parser saw.
     private DateTime _ts;
-    private string _tsRaw;
 
-    // Sequence storage (when kind == 5)
-    private YamlValue[] _seqItems;
-    private int _seqCount;
-
-    // Mapping storage as parallel key/value arrays (when kind == 6)
+    // 数组和映射共用子节点存储，只有映射分配键数组。
+    private YamlValue[] _items;
+    private int _count;
     private string[] _mapKeys;
-    private YamlValue[] _mapValues;
-    private int _mapCount;
 
     // ── Public entry points (parse / stringify) ──────────────────────────
 
@@ -169,7 +164,7 @@ public class YamlValue {
         YamlValue v = new YamlValue();
         v._kind = 7;
         v._ts = dt;
-        v._tsRaw = "";
+        v._str = "";
         return v;
     }
 
@@ -178,7 +173,7 @@ public class YamlValue {
         YamlValue v = new YamlValue();
         v._kind = 7;
         v._ts = DateTime.ParseIso8601(iso);
-        v._tsRaw = iso;
+        v._str = iso;
         return v;
     }
 
@@ -186,8 +181,8 @@ public class YamlValue {
     public static YamlValue OfSequence() {
         YamlValue v = new YamlValue();
         v._kind = 5;
-        v._seqItems = new YamlValue[4];
-        v._seqCount = 0;
+        v._items = new YamlValue[4];
+        v._count = 0;
         return v;
     }
 
@@ -196,8 +191,8 @@ public class YamlValue {
         YamlValue v = new YamlValue();
         v._kind = 6;
         v._mapKeys = new string[4];
-        v._mapValues = new YamlValue[4];
-        v._mapCount = 0;
+        v._items = new YamlValue[4];
+        v._count = 0;
         return v;
     }
 
@@ -281,7 +276,7 @@ public class YamlValue {
         if (this._kind != 7) {
             throw new YamlException("expected timestamp, got " + this.KindName());
         }
-        return this._tsRaw;
+        return this._str;
     }
 
     // ── Sequence operations (only valid when IsSequence()) ──────────────
@@ -291,7 +286,7 @@ public class YamlValue {
         if (this._kind != 5) {
             throw new YamlException("Length() on non-sequence value (" + this.KindName() + ")");
         }
-        return this._seqCount;
+        return this._count;
     }
 
     /// 取第 i 个元素；越界抛 YamlException（不是 VM abort）。
@@ -299,10 +294,10 @@ public class YamlValue {
         if (this._kind != 5) {
             throw new YamlException("At() on non-sequence value (" + this.KindName() + ")");
         }
-        if (i < 0 || i >= this._seqCount) {
+        if (i < 0 || i >= this._count) {
             throw new YamlException("sequence index out of range");
         }
-        return this._seqItems[i];
+        return this._items[i];
     }
 
     /// 追加元素到序列末尾。
@@ -310,16 +305,11 @@ public class YamlValue {
         if (this._kind != 5) {
             throw new YamlException("Add() on non-sequence value (" + this.KindName() + ")");
         }
-        if (this._seqCount == this._seqItems.Length) {
-            int newCap = this._seqItems.Length * 2;
-            if (newCap < 4) { newCap = 4; }
-            YamlValue[] grown = new YamlValue[newCap];
-            int j = 0;
-            while (j < this._seqCount) { grown[j] = this._seqItems[j]; j = j + 1; }
-            this._seqItems = grown;
+        if (this._count == this._items.Length) {
+            this._items = Array.Resize(this._items, this._count * 2);
         }
-        this._seqItems[this._seqCount] = v;
-        this._seqCount = this._seqCount + 1;
+        this._items[this._count] = v;
+        this._count = this._count + 1;
     }
 
     // ── Mapping operations (only valid when IsMapping()) ────────────────
@@ -328,7 +318,7 @@ public class YamlValue {
     public bool ContainsKey(string key) {
         if (this._kind != 6) { return false; }
         int i = 0;
-        while (i < this._mapCount) {
+        while (i < this._count) {
             if (this._mapKeys[i] == key) { return true; }
             i = i + 1;
         }
@@ -341,8 +331,8 @@ public class YamlValue {
             throw new YamlException("Get on non-mapping value (" + this.KindName() + ")");
         }
         int i = 0;
-        while (i < this._mapCount) {
-            if (this._mapKeys[i] == key) { return this._mapValues[i]; }
+        while (i < this._count) {
+            if (this._mapKeys[i] == key) { return this._items[i]; }
             i = i + 1;
         }
         throw new YamlException("key not found: " + key);
@@ -365,8 +355,8 @@ public class YamlValue {
     public bool TryGet(string key, ref YamlValue value) {
         if (this._kind != 6) { return false; }
         int i = 0;
-        while (i < this._mapCount) {
-            if (this._mapKeys[i] == key) { value = this._mapValues[i]; return true; }
+        while (i < this._count) {
+            if (this._mapKeys[i] == key) { value = this._items[i]; return true; }
             i = i + 1;
         }
         return false;
@@ -400,54 +390,52 @@ public class YamlValue {
 
     /// 写键值对（键已存在则覆盖）。
     public void Set(string key, YamlValue v) {
+        this._Put(key, v, true);
+    }
+
+    internal bool TryAdd(string key, YamlValue v) {
+        return this._Put(key, v, false);
+    }
+
+    private bool _Put(string key, YamlValue v, bool overwrite) {
         if (this._kind != 6) {
             throw new YamlException("Set on non-mapping value (" + this.KindName() + ")");
         }
         int i = 0;
-        while (i < this._mapCount) {
+        while (i < this._count) {
             if (this._mapKeys[i] == key) {
-                this._mapValues[i] = v;
-                return;
+                if (!overwrite) { return false; }
+                this._items[i] = v;
+                return true;
             }
             i = i + 1;
         }
-        if (this._mapCount == this._mapKeys.Length) {
-            int newCap = this._mapKeys.Length * 2;
-            if (newCap < 4) { newCap = 4; }
-            string[] nk = new string[newCap];
-            YamlValue[] nv = new YamlValue[newCap];
-            int j = 0;
-            while (j < this._mapCount) {
-                nk[j] = this._mapKeys[j];
-                nv[j] = this._mapValues[j];
-                j = j + 1;
-            }
-            this._mapKeys = nk;
-            this._mapValues = nv;
+        if (this._count == this._mapKeys.Length) {
+            int newCap = this._count * 2;
+            this._mapKeys = Array.Resize(this._mapKeys, newCap);
+            this._items = Array.Resize(this._items, newCap);
         }
-        this._mapKeys[this._mapCount] = key;
-        this._mapValues[this._mapCount] = v;
-        this._mapCount = this._mapCount + 1;
+        this._mapKeys[this._count] = key;
+        this._items[this._count] = v;
+        this._count = this._count + 1;
+        return true;
     }
+
+    // 包内顺序遍历，避免为每个键重新查找值。
+    internal string MapKeyAt(int index) { return this._mapKeys[index]; }
+    internal YamlValue MapValueAt(int index) { return this._items[index]; }
 
     /// 当前映射键的插入顺序快照。
     public string[] Keys() {
         if (this._kind != 6) {
             throw new YamlException("Keys() on non-mapping value (" + this.KindName() + ")");
         }
-        string[] result = new string[this._mapCount];
-        int i = 0;
-        while (i < this._mapCount) {
-            result[i] = this._mapKeys[i];
-            i = i + 1;
-        }
-        return result;
+        return (string[])Array.Snapshot(this._mapKeys, 0, this._count);
     }
 
     /// 序列元素数 / 映射键数；其余 kind 抛 YamlException。
     public int Count() {
-        if (this._kind == 5) { return this._seqCount; }
-        if (this._kind == 6) { return this._mapCount; }
+        if (this._kind == 5 || this._kind == 6) { return this._count; }
         throw new YamlException("Count() on non-collection value (" + this.KindName() + ")");
     }
 
@@ -462,14 +450,14 @@ public class YamlValue {
             YamlValue v = new YamlValue();
             v._kind  = 7;
             v._ts    = this._ts;
-            v._tsRaw = this._tsRaw;
+            v._str = this._str;
             return v;
         }
         if (this._kind == 5) {
             YamlValue seq = YamlValue.OfSequence();
             int i = 0;
-            while (i < this._seqCount) {
-                YamlValue child = this._seqItems[i];
+            while (i < this._count) {
+                YamlValue child = this._items[i];
                 YamlValue childClone = child.DeepClone();
                 seq.Add(childClone);
                 i = i + 1;
@@ -479,8 +467,8 @@ public class YamlValue {
         // Mapping (kind == 6)
         YamlValue m = YamlValue.OfMapping();
         int j = 0;
-        while (j < this._mapCount) {
-            YamlValue v = this._mapValues[j];
+        while (j < this._count) {
+            YamlValue v = this._items[j];
             YamlValue vClone = v.DeepClone();
             m.Set(this._mapKeys[j], vClone);
             j = j + 1;
