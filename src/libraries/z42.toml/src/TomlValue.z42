@@ -35,14 +35,10 @@ public class TomlValue {
     private double _double;
     private bool _bool;
 
-    // 数组存储（kind == 4）。
-    private TomlValue[] _arrayItems;
-    private int _arrayCount;
-
-    // 表存储：并行 key/value 数组（kind == 5）。
+    // 数组和映射共用子节点存储，只有映射分配键数组。
+    private TomlValue[] _items;
+    private int _count;
     private string[] _tableKeys;
-    private TomlValue[] _tableValues;
-    private int _tableCount;
 
     // ── 入口点（parse / stringify）──────────────────────────────────────
 
@@ -120,8 +116,8 @@ public class TomlValue {
     public static TomlValue OfArray() {
         TomlValue v = new TomlValue();
         v._kind = 4;
-        v._arrayItems = new TomlValue[4];
-        v._arrayCount = 0;
+        v._items = new TomlValue[4];
+        v._count = 0;
         return v;
     }
 
@@ -130,8 +126,8 @@ public class TomlValue {
         TomlValue v = new TomlValue();
         v._kind = 5;
         v._tableKeys = new string[4];
-        v._tableValues = new TomlValue[4];
-        v._tableCount = 0;
+        v._items = new TomlValue[4];
+        v._count = 0;
         return v;
     }
 
@@ -201,7 +197,8 @@ public class TomlValue {
     // ── 表操作（仅 IsTable() 时有效）────────────────────────────────────
 
     private int _indexOf(string key) {
-        for (int i = 0; i < this._tableCount; i++) {
+        if (this._kind != 5) { return -1; }
+        for (int i = 0; i < this._count; i++) {
             if (this._tableKeys[i] == key) { return i; }
         }
         return -1;
@@ -210,7 +207,7 @@ public class TomlValue {
     // 解析器不会写入 null，因此可用 null 表示缺失。
     internal TomlValue FindChild(string key) {
         int i = this._indexOf(key);
-        return i < 0 ? null : this._tableValues[i];
+        return i < 0 ? null : this._items[i];
     }
 
     /// 表是否含该键；非表值返回 false，不抛。
@@ -224,7 +221,7 @@ public class TomlValue {
             throw new TomlException("Get on non-table value (" + this.KindName() + ")");
         }
         int i = this._indexOf(key);
-        if (i >= 0) { return this._tableValues[i]; }
+        if (i >= 0) { return this._items[i]; }
         throw new TomlException("key not found: " + key);
     }
 
@@ -232,7 +229,7 @@ public class TomlValue {
     public bool TryGet(string key, ref TomlValue value) {
         int i = this._indexOf(key);
         if (i < 0) { return false; }
-        value = this._tableValues[i];
+        value = this._items[i];
         return true;
     }
 
@@ -280,52 +277,36 @@ public class TomlValue {
         int i = this._indexOf(key);
         if (i >= 0) {
             if (!overwrite) { return false; }
-            this._tableValues[i] = v;
+            this._items[i] = v;
             return true;
         }
         // 追加；容量不足时扩容。
-        if (this._tableCount == this._tableKeys.Length) {
-            int newCap = this._tableKeys.Length * 2;
-            if (newCap < 4) { newCap = 4; }
-            string[] nk = new string[newCap];
-            TomlValue[] nv = new TomlValue[newCap];
-            int j = 0;
-            while (j < this._tableCount) {
-                nk[j] = this._tableKeys[j];
-                nv[j] = this._tableValues[j];
-                j = j + 1;
-            }
-            this._tableKeys = nk;
-            this._tableValues = nv;
+        if (this._count == this._tableKeys.Length) {
+            int newCap = this._count * 2;
+            this._tableKeys = Array.Resize(this._tableKeys, newCap);
+            this._items = Array.Resize(this._items, newCap);
         }
-        this._tableKeys[this._tableCount] = key;
-        this._tableValues[this._tableCount] = v;
-        this._tableCount = this._tableCount + 1;
+        this._tableKeys[this._count] = key;
+        this._items[this._count] = v;
+        this._count = this._count + 1;
         return true;
     }
 
     // 写出时按插入顺序遍历已知的表，避免复制键快照后再按键线性查找。
     internal string TableKeyAt(int index) { return this._tableKeys[index]; }
-    internal TomlValue TableValueAt(int index) { return this._tableValues[index]; }
+    internal TomlValue TableValueAt(int index) { return this._items[index]; }
 
     /// 当前表键的插入顺序快照。
     public string[] Keys() {
         if (this._kind != 5) {
             throw new TomlException("Keys() on non-table value (" + this.KindName() + ")");
         }
-        string[] result = new string[this._tableCount];
-        int i = 0;
-        while (i < this._tableCount) {
-            result[i] = this._tableKeys[i];
-            i = i + 1;
-        }
-        return result;
+        return (string[])Array.Snapshot(this._tableKeys, 0, this._count);
     }
 
     /// 表键数（数组则为元素数）；其余 kind 抛 `TomlException`。
     public int Count() {
-        if (this._kind == 4) { return this._arrayCount; }
-        if (this._kind == 5) { return this._tableCount; }
+        if (this._kind == 4 || this._kind == 5) { return this._count; }
         throw new TomlException("Count() on non-collection value (" + this.KindName() + ")");
     }
 
@@ -336,7 +317,7 @@ public class TomlValue {
         if (this._kind != 4) {
             throw new TomlException("Length() on non-array value (" + this.KindName() + ")");
         }
-        return this._arrayCount;
+        return this._count;
     }
 
     /// 取数组元素；越界抛 `TomlException`（不是 VM abort）。
@@ -344,10 +325,10 @@ public class TomlValue {
         if (this._kind != 4) {
             throw new TomlException("At() on non-array value (" + this.KindName() + ")");
         }
-        if (i < 0 || i >= this._arrayCount) {
+        if (i < 0 || i >= this._count) {
             throw new TomlException("array index out of range");
         }
-        return this._arrayItems[i];
+        return this._items[i];
     }
 
     /// 追加元素到数组末尾。
@@ -355,15 +336,10 @@ public class TomlValue {
         if (this._kind != 4) {
             throw new TomlException("Add() on non-array value (" + this.KindName() + ")");
         }
-        if (this._arrayCount == this._arrayItems.Length) {
-            int newCap = this._arrayItems.Length * 2;
-            if (newCap < 4) { newCap = 4; }
-            TomlValue[] na = new TomlValue[newCap];
-            int j = 0;
-            while (j < this._arrayCount) { na[j] = this._arrayItems[j]; j = j + 1; }
-            this._arrayItems = na;
+        if (this._count == this._items.Length) {
+            this._items = Array.Resize(this._items, this._count * 2);
         }
-        this._arrayItems[this._arrayCount] = v;
-        this._arrayCount = this._arrayCount + 1;
+        this._items[this._count] = v;
+        this._count = this._count + 1;
     }
 }

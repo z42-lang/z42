@@ -252,3 +252,32 @@ void test_duplicate_explicit_key_after_merge_still_errors() {
     }
     Assert.True(caught);
 }
+
+[Test]
+void test_nested_literal_merge_keys_round_trip() {
+    var doc = YamlValue.Parse("'<<': {<<: {a: 1}, \"<<\": 2, a: 3}\n"
+        + "outer:\n  <<: {x: 1}\n  child: {'<<': 4}\n  x: 5\n");
+    var copy = YamlValue.Parse(YamlValue.Stringify(doc));
+    Assert.Equal(3L, copy.Get("<<").Get("a").AsInt());
+    Assert.Equal(2L, copy.Get("<<").Get("<<").AsInt());
+    Assert.Equal(4L, copy.Get("outer").Get("child").Get("<<").AsInt());
+    Assert.Equal(5L, copy.Get("outer").Get("x").AsInt());
+}
+
+[Test]
+void test_grown_merge_table_allows_one_override_per_key() {
+    string doc = "<<: {a: 0, b: 1, c: 2, d: 3, e: 4, f: 5, g: 6, h: 7, i: 8}\na: 9\ni: 10\n";
+    var m = YamlValue.Parse(doc);
+    Assert.Equal(9, m.Count());
+    Assert.Equal(9L, m.Get("a").AsInt());
+    Assert.Equal(10L, m.Get("i").AsInt());
+    Assert.Throws("YamlException", () => { YamlValue.Parse(doc + "i: 11\n"); });
+}
+
+[Test]
+void test_plain_merge_key_with_trailing_spaces() {
+    var doc = YamlValue.Parse("<<  : {x: 1}\n'<< ' : 2\nx\t: 3\n");
+    Assert.Equal(2, doc.Count());
+    Assert.Equal(2L, doc.Get("<< ").AsInt());
+    Assert.Equal(3L, doc.Get("x").AsInt());
+}
