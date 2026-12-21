@@ -372,12 +372,16 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-  # ── current-sdk：组装 `.z42` 布局 + 打包 golden .zbc，给 test-consume / test-vm-jit。单独成 job，不拖关键路径。
+      # PR 复用当前构建树，避免四个消费方一起等第二台 Linux runner。
+      - uses: ./.github/actions/assemble-current-sdk
+        if: github.event_name == 'pull_request' && needs.changes.outputs.test_assets == 'true'
+
+  # 非 PR 独立组装，避免测试资产阻塞 nightly 打包和发布。
   assemble-current-sdk:
     name: compile-test-assets(linux-x64)
     timeout-minutes: 30
     needs: [changes, toolchain-bootstrap]
-    if: needs.changes.outputs.test_assets == 'true'
+    if: github.event_name != 'pull_request' && needs.changes.outputs.test_assets == 'true'
     # 消费方只下载 linux 这一份。
     runs-on: ubuntu-latest
     steps:
@@ -388,35 +392,18 @@ jobs:
         with:
           vm: prebuilt
 
-      # golden .zbc 只在这里编一次，下游 interp / jit 跑同一份字节（.zbc 与执行模式无关）。
-      - name: Build golden .zbc test assets (compile shared assets once)
-        shell: bash
-        run: |
-          xtask build test
-
-      - name: Assemble .z42 toolchain (package dev-sdk) + bundle goldens
-        shell: bash
-        run: |
-          set -euo pipefail
-          xtask package dev-sdk --out "$RUNNER_TEMP/z42sdk"
-          # Keep the build mirror paths so both consumers find language and library goldens.
-          cd artifacts/build
-          shopt -s nullglob
-          tar -cf "$RUNNER_TEMP/z42sdk/goldens.tar" tests libraries/*/release/tests
-
-      - name: Upload current-sdk-ubuntu-latest
-        uses: actions/upload-artifact@v7
-        with:
-          name: current-sdk-ubuntu-latest
-          path: ${{ runner.temp }}/z42sdk/
-          retention-days: 3
-          if-no-files-found: error
+      - uses: ./.github/actions/assemble-current-sdk
 
   # ── 证明下载来的 current-sdk 是自包含工具链：只用它自己的 z42vm / z42c / libs 编并跑一个真实工程（xtask）。
   consume-current-sdk:
     name: test-consume(linux-x64)
     timeout-minutes: 30
-    needs: assemble-current-sdk
+    # PR 的独立组装 job 会跳过，显式判断实际生产方的结果。
+    needs: [changes, toolchain-bootstrap, assemble-current-sdk]
+    if: >-
+      !cancelled() && needs.toolchain-bootstrap.result == 'success' &&
+      needs.changes.outputs.test_assets == 'true' &&
+      (github.event_name == 'pull_request' || needs.assemble-current-sdk.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -463,8 +450,11 @@ jobs:
     name: test-vm-jit(${{ matrix.platform }})
     timeout-minutes: 45
     needs: [changes, toolchain-bootstrap, assemble-current-sdk]
-    # vm 或 compiler 改动都要跑：编译器的优化 pass 会重排 IR，JIT 的输入变了（test-host 只覆盖 interp）。
-    if: ${{ needs.changes.outputs.vm == 'true' || needs.changes.outputs.compiler == 'true' }}
+    if: >-
+      !cancelled() && needs.toolchain-bootstrap.result == 'success' &&
+      needs.changes.outputs.test_assets == 'true' &&
+      (github.event_name == 'pull_request' || needs.assemble-current-sdk.result == 'success') &&
+      (needs.changes.outputs.vm == 'true' || needs.changes.outputs.compiler == 'true')
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' }}
       matrix:

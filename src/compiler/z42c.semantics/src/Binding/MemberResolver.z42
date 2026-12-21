@@ -84,6 +84,10 @@ public sealed partial class MemberResolver {
         BoundExpr nsm = this._bindNestedStaticMember(m, env, writing); if (nsm != null) { return nsm; }
         BoundExpr target = this._tc._expr._bindExpr(m.Target, env);
         Z42Type tt = target.Type();
+        if (m.Name == "Length" && target is BoundIdent id && id.Name.StartsWith("$refArray")
+            && tt is Z42InstantiatedType && ViewBinding.Element(tt) != null) {
+            return new BoundMember(target, "_length", Z42ClassType.Builtin("int"), m.Span);
+        }
         if (MustDisposeCheck.IsMustDispose(env.Symbols, tt) && !(target is BoundIdent)) {
             this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
                 "temporary value of `[MustDispose]` type `" + Z42Type.DiagName(tt)
@@ -105,6 +109,8 @@ public sealed partial class MemberResolver {
 
     // 保留调用语法，供重载决议和选中方法的泛型实参、where 约束检查共用。
     internal BoundExpr _bindInstanceMemberCall(MemberExpr mem, BoundExpr recv, Z42Type rt, BoundExpr[] args, int argCount, Expr[] rawArgs, TypeEnv env, Span sp, CallExpr call) {
+        string helper = ViewBinding.Helper(rt, mem.Name);
+        if (helper != "") { return this.BindViewHelper(helper, mem.Name, mem, recv, args, argCount, rawArgs, env, sp); }
         if (MustDisposeCheck.IsMustDispose(env.Symbols, rt) && !(recv is BoundIdent)) {
             this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
                 "temporary value of `[MustDispose]` type `" + Z42Type.DiagName(rt)

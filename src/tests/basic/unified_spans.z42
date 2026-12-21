@@ -1,0 +1,102 @@
+namespace Demo;
+using Std.Buffers;
+
+int[] Source(int[] a, ref int calls) { calls++; return a; }
+
+void Main() {
+    string text = "  中😀123中  ";
+    ReadOnlySpan<char> s = text.AsSpan().Trim();
+    Assert.Equal(6, s.Length);
+    Assert.Equal('😀', s[1]);
+    Assert.Equal('中', s[^1]);
+    Assert.True(s.StartsWith("中😀"));
+    Assert.True(s.EndsWith("3中"));
+    Assert.True(s.Contains("😀12"));
+    Assert.True(s.Contains('2'));
+    Assert.Equal(1, s.IndexOf("😀"));
+    Assert.Equal(5, s.LastIndexOf('中'));
+    Assert.Equal(-1, s.IndexOf("abc"));
+    Assert.True(s == "中😀123中");
+    Assert.True("中😀123中" == s);
+    Assert.True(s != s.Slice(1));
+    Assert.True(s == text.AsSpan(2, 6));
+    Assert.Equal("123", s[2..^1].ToString());
+    Assert.Equal("😀1", String.FromChars(s[1..=2].ToArray()));
+    Assert.True(text[2..4] == "中😀");
+    Assert.True("123" != text[2..4]);
+    Assert.True(text.AsSpan(text.Length).IsEmpty);
+    Assert.Equal(123, int.Parse(s[2..^1]));
+    Assert.Equal(-2147483648, int.Parse("  -2147483648 ".AsSpan()));
+    Assert.Equal(long.MinValue, long.Parse("-9223372036854775808".AsSpan()));
+    Assert.Equal(123, int.Parse("123"));
+    Assert.Equal(ulong.MaxValue, ulong.Parse("18446744073709551615".AsSpan()));
+    ulong big = 1;
+    Assert.False(ulong.TryParse("18446744073709551616".AsSpan(), ref big));
+    Assert.Equal((ulong)0, big);
+    Assert.Equal(1.25, double.Parse("1.25".AsSpan()));
+    Assert.Equal((byte)255, byte.Parse("255".AsSpan()));
+    Assert.Equal((uint)4294967295, uint.Parse("4294967295".AsSpan()));
+    int number = 9;
+    Assert.False(int.TryParse("2147483648".AsSpan(), ref number));
+    Assert.Equal(0, number);
+    Assert.True(Int32.TryParse("+42".AsSpan(), ref number));
+    Assert.Equal(42, number);
+    Assert.False(int.TryParse("+".AsSpan(), ref number));
+    var chars = s.ToArray();
+    var read = chars.AsReadOnlySpan(1, 3);
+    chars[1] = 'X';
+    Assert.Equal("X12", read.ToString());
+    Assert.Equal('😀', s[1]);
+    var empty = default(ReadOnlySpan<char>);
+    Assert.True(empty.Trim() == "");
+    char[] digits = " 123 ".ToCharArray();
+    var writable = digits.AsSpan().Trim();
+    var frozen = " 123 ".AsSpan().Trim();
+    Assert.True(frozen == writable);
+    Assert.True(writable == frozen);
+    Assert.True(writable == "123");
+    Assert.Equal(123, int.Parse(writable));
+    Assert.Equal(0, writable.IndexOf('1'));
+    Assert.True(writable.Contains("23"));
+    writable[^1] = '4';
+    Assert.Equal("124", writable.ToString());
+    Assert.Equal('4', digits[^2]);
+    Assert.Equal("123", frozen.ToString());
+    Assert.True(" 123 ".AsReadOnlySpan(1, 3) == frozen);
+    Assert.True(" 123 ".AsSpan(1).AsReadOnly() == "123 ");
+    Assert.Equal('😀', text.AsSpan()[3]);
+    Assert.Equal('😀', text.AsReadOnlySpan()[3]);
+    Assert.True(digits.AsReadOnlySpan().Trim() == "124");
+    int[] a = [10,20,30,40];
+    var view = a.AsSpan(1, 2);
+    var saved = view;
+    int calls = 0;
+    int i = 1;
+    Source(a, ref calls)[^i++] += 2;
+    Assert.Equal(1, calls);
+    Assert.Equal(2, i);
+    Assert.Equal(42, a[3]);
+    view[^1] = 32;
+    ref var first = ref view[^2];
+    view = a.AsSpan(0, 1);
+    first++;
+    Assert.Equal(21, a[1]);
+    foreach (ref var y in saved) { y *= 2; }
+    Assert.Equal(42, a[1]);
+    Assert.Equal(64, a[2]);
+    saved[0] += 3;
+    saved[0]++;
+    Assert.Equal(46, a[1]);
+    saved[^2] -= 4;
+    Assert.Equal(42, a[1]);
+    int total = 0;
+    foreach (var x in saved.AsReadOnly()) { total += x; }
+    Assert.Equal(106, total);
+    bool failed = false;
+    try { saved[^0] = 999; } catch (IndexOutOfRangeException e) { failed = true; }
+    Assert.True(failed);
+    Assert.Equal(42, a[3]);
+    failed = false;
+    try { ref int bad = ref saved[2]; } catch (IndexOutOfRangeException e) { failed = true; }
+    Assert.True(failed);
+}

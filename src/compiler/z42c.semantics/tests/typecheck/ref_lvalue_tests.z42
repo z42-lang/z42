@@ -113,3 +113,9 @@ void array_alias_requires_matching_storage() {
 void array_alias_cannot_be_captured() {
     Assert.Equal("E0470", SemanticDump.FirstErrorCode("void Main(){ int[] a=[1]; ref int x = ref a[0]; () -> int f = () => x; }"));
 }
+
+[Test]
+void reverse_index_requires_writable_storage() {
+    Assert.Equal("E0470", SemanticDump.FirstErrorCode("void Main(){ string s = \"abc\"; s[^1] = 'x'; }"));
+    Assert.Equal("E0470", SemanticDump.FirstErrorCode("void Main(){ int[] a = [1]; ref var x = ref a[^1]; () -> int f = () => x; }"));
+}
