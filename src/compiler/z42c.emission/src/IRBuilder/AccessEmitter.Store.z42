@@ -60,6 +60,10 @@ public sealed partial class AccessEmitter {
         string root = this._ctx.OwnerStructName;
         Z42Type type = this._ctx.ConcreteUnionType(id.Type());
         if (root != "") {
+            if (AccessEmitter._computedProperty(field)) {
+                this._emitStructSetter(self, root, id.Name, type, value);
+                return;
+            }
             string name = AccessEmitter._storageName(field, id.Name);
             if (PackedUnion.HasInlineStorage(type)) {
                 int[] path = new int[] { this._ctx.Gen.Layouts.FieldIndexOf(root, name) };
@@ -84,6 +88,12 @@ public sealed partial class AccessEmitter {
         Z42Type receiver = member.Target.Type();
         // 嵌套结构体的叶子写入要沿原存储寻址。先把接收者读成独立值会写入副本。
         if (this._ee._isBlobStruct(receiver)) {
+            Z42ClassType owner = this._ee._receiverClassType(receiver);
+            FieldSymbol field = AccessEmitter._memberField(owner, member.MemberName);
+            if (AccessEmitter._computedProperty(field)) {
+                this._storeComputedStructProperty(member, value);
+                return;
+            }
             this._emitBlobFieldSet(member, value);
             return;
         }
@@ -116,6 +126,48 @@ public sealed partial class AccessEmitter {
     private void _emitSetter(TypedReg obj, string name, TypedReg value) {
         TypedReg dst = this._ctx.Alloc(IrType.Void);
         this._ctx.Emit(new VCallInstr(dst, obj, "set_" + name, new TypedReg[] { value }, 1));
+    }
+
+    private void _storeComputedStructProperty(BoundMember member, TypedReg value) {
+        BoundExpr receiver = member.Target;
+        string layout = this._ee._blobStructName(receiver.Type());
+        Z42Type type = this._ctx.ConcreteUnionType(member.Type());
+        if (!this._nestedStructStorage(receiver)) {
+            this._emitStructSetter(this._ee._emitStructReceiver(receiver), layout, member.MemberName, type, value);
+            return;
+        }
+        // 值区内嵌的结构体没有独立句柄。只求一次根和下标，调用后写回原来的字段路径。
+        TypedReg root = this._structChainRoot(receiver);
+        string owner = this._ctx.QualifyLayout(this._structChainRootType(receiver));
+        int[] path = this._structChainPath(receiver);
+        TypedReg part = this._copyStructOut(root, owner, path, layout, receiver.Type());
+        this._emitStructSetter(part, layout, member.MemberName, type, value);
+        this._copyRegion(part, this._ctx.QualifyLayout(layout), new int[0], root, owner, path, layout);
+    }
+
+    // 类内可写字段已经由实例方法的接收者投影处理。属性和只读字段仍提供独立值。
+    private bool _nestedStructStorage(BoundExpr receiver) {
+        BoundExpr current = receiver;
+        while (current is BoundMember) {
+            BoundMember link = current as BoundMember;
+            if (!this._isInlineChainLink(link)
+                || !this._canProjectField(this._ee._receiverClassType(link.Target.Type()), link.MemberName)) {
+                return false;
+            }
+            current = link.Target;
+        }
+        if (this._isOwnerStructField(current)) {
+            return this._canProjectField(this._ctx.OwnerCt, (current as BoundIdent).Name);
+        }
+        return current != receiver && !this._isOwnerInlineField(current);
+    }
+
+    // 结构体方法直接接收 this 句柄。setter 的 value 形参按值传递，修改它不能影响源变量。
+    private void _emitStructSetter(TypedReg receiver, string layout, string name, Z42Type type, TypedReg value) {
+        if (UnionCaseSymbol.UnionOf(type) != null) { value = this._ee._snapshotUnion(value, type); }
+        else if (this._ee._isBlobStruct(type)) { value = this._ee._copyBlobValue(value, type); }
+        string setter = this._structAccessor(layout, "set_" + name);
+        this._ctx.Emit(new CallInstr(this._ctx.Alloc(IrType.Void), setter, new TypedReg[] { receiver, value }, 2));
     }
 
     // 泛型字段的声明类型可能仍是型参，优先使用闭合后的内联布局。
