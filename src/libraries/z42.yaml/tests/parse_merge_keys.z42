@@ -273,3 +273,11 @@ void test_grown_merge_table_allows_one_override_per_key() {
     Assert.Equal(10L, m.Get("i").AsInt());
     Assert.Throws("YamlException", () => { YamlValue.Parse(doc + "i: 11\n"); });
 }
+
+[Test]
+void test_plain_merge_key_with_trailing_spaces() {
+    var doc = YamlValue.Parse("<<  : {x: 1}\n'<< ' : 2\nx\t: 3\n");
+    Assert.Equal(2, doc.Count());
+    Assert.Equal(2L, doc.Get("<< ").AsInt());
+    Assert.Equal(3L, doc.Get("x").AsInt());
+}

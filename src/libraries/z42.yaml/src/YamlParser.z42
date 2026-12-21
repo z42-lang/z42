@@ -75,7 +75,6 @@ public sealed class YamlParser {
         this._anchorNames  = new string[4];
         this._anchorValues = new YamlValue[4];
         this._anchorCount  = 0;
-
         this._depth        = 0;
     }
 
@@ -282,25 +281,19 @@ public sealed class YamlParser {
         return c == ' ' || c == '\n' || c == '\r' || c == '\t';
     }
 
-    private void _ParseMappingEntry(YamlValue m, int indent) {
-        MappingKey key = this._ParseMappingKey();
-        this._SkipInlineSpaces();
+    private void _ParseMappingEntry(YamlValue m, int indent, bool flow = false) {
+        MappingKey key = this._ParseMappingKey(flow);
+        if (flow) { this._SkipFlowWS(); } else { this._SkipInlineSpaces(); }
         if (this._pos >= this._src.Length || this._chars[this._pos] != ':') {
-            throw this._Err("expected ':' after mapping key '" + this._KeyText(key) + "'");
+            string label = flow ? "flow mapping" : "mapping";
+            string text = "<<";
+            if (key is MappingKey.Literal(raw)) { text = raw; }
+            throw this._Err("expected ':' after " + label + " key '" + text + "'");
         }
         this._Advance();
-        this._SkipInlineSpaces();
-        YamlValue val = this._ParseEntryValue(indent, false);
+        if (flow) { this._SkipFlowWS(); } else { this._SkipInlineSpaces(); }
+        YamlValue val = flow ? this._ParseFlowValue() : this._ParseEntryValue(indent, false);
 
-        this._StoreEntry(m, key, val, false);
-    }
-
-    private string _KeyText(MappingKey key) {
-        if (key is MappingKey.Literal(name)) { return name; }
-        return "<<";
-    }
-
-    private void _StoreEntry(YamlValue m, MappingKey key, YamlValue val, bool flow) {
         if (key is MappingKey.Literal(name)) {
             if (m.TryAdd(name, val)) { return; }
             int mi = this._IndexOfMergedKey(name);
@@ -350,9 +343,9 @@ public sealed class YamlParser {
         return scalar;
     }
 
-    private MappingKey _ParseMappingKey() {
+    private MappingKey _ParseMappingKey(bool flow) {
         if (this._pos >= this._src.Length) {
-            throw this._Err("expected mapping key, got EOF");
+            throw this._Err(flow ? "expected flow mapping key, got EOF" : "expected mapping key, got EOF");
         }
         char c = this._chars[this._pos];
         if (c == '"') {
@@ -362,6 +355,17 @@ public sealed class YamlParser {
             return MappingKey.Literal(this._ParseSingleQuotedString());
         }
 
+        int start = this._pos;
+        if (flow) { this._ScanFlowKey(); } else { this._ScanBlockKey(); }
+        int end = this._pos;
+        while (!flow && end > start && this._chars[end - 1].IsWhiteSpace()) { end--; }
+        if (end - start == 2 && this._chars[start] == '<' && this._chars[start + 1] == '<') {
+            return MappingKey.Merge;
+        }
+        return MappingKey.Literal(this._src.Substring(start, end - start));
+    }
+
+    private void _ScanBlockKey() {
         // Plain key: read until ':' (followed by space or EOL) or EOL.
         int start = this._pos;
         while (this._pos < this._src.Length) {
@@ -383,10 +387,6 @@ public sealed class YamlParser {
         if (start == this._pos) {
             throw this._Err("expected mapping key, got empty");
         }
-        string raw = this._src.Substring(start, this._pos - start);
-        string key = raw.TrimEnd();
-        if (key == "<<") { return MappingKey.Merge; }
-        return MappingKey.Literal(key);
     }
 
     // ── Block sequence ──────────────────────────────────────────────────
@@ -486,15 +486,7 @@ public sealed class YamlParser {
 
     private YamlValue _ParseFlowMappingBody(YamlValue m) {
         while (true) {
-            MappingKey key = this._ParseFlowKey();
-            this._SkipFlowWS();
-            if (this._pos >= this._src.Length || this._chars[this._pos] != ':') {
-                throw this._Err("expected ':' after flow mapping key '" + this._KeyText(key) + "'");
-            }
-            this._Advance();
-            this._SkipFlowWS();
-            YamlValue v = this._ParseFlowValue();
-            this._StoreEntry(m, key, v, true);
+            this._ParseMappingEntry(m, 0, true);
             this._SkipFlowWS();
             if (this._pos >= this._src.Length) {
                 throw this._Err("unterminated flow mapping (missing '}')");
@@ -514,18 +506,7 @@ public sealed class YamlParser {
         return m;  // unreachable
     }
 
-    private MappingKey _ParseFlowKey() {
-        if (this._pos >= this._src.Length) {
-            throw this._Err("expected flow mapping key, got EOF");
-        }
-        char c = this._chars[this._pos];
-        if (c == '"') {
-            return MappingKey.Literal(this._ParseDoubleQuotedString());
-        }
-        if (c == '\'') {
-            return MappingKey.Literal(this._ParseSingleQuotedString());
-        }
-
+    private void _ScanFlowKey() {
         // Plain flow key: until ':' or ',' or '}' or whitespace
         int start = this._pos;
         while (this._pos < this._src.Length) {
@@ -537,9 +518,6 @@ public sealed class YamlParser {
         if (start == this._pos) {
             throw this._Err("expected flow mapping key, got empty");
         }
-        string key = this._src.Substring(start, this._pos - start);
-        if (key == "<<") { return MappingKey.Merge; }
-        return MappingKey.Literal(key);
     }
 
     private YamlValue _ParseFlowValue() {
