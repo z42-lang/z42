@@ -1,0 +1,20 @@
+namespace Z42DocArtifactBench;
+
+using Std.Harness;
+using Z42.Doc;
+
+[Benchmark]
+void bench_write_sibling_docs(Bencher b) {
+    var index = new DocIndex();
+    for (int i = 0; i < 12; i++) {
+        string id = "Example.Box" + i.ToString();
+        index.Add(new DocItem(id, "class", "Box", "Example", "", 1, "public", "Example container."));
+        for (int j = 0; j < 32; j++) {
+            string name = "Item" + j.ToString();
+            index.Add(new DocItem(id + "." + name, "field", name, id, "", 2, "public", "Field documentation."));
+        }
+    }
+    b.iter(() => {
+        GC.KeepAlive(DocArtifact.Write("sample", index, false));
+    });
+}

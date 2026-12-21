@@ -101,3 +101,23 @@ void test_source_symbol_precedes_same_named_installed_symbol() {
         Directory.Delete(root, true);
     }
 }
+
+[Test]
+void test_sibling_visibility_is_scoped_to_one_export() {
+    string source = "namespace Demo;\n"
+        + "internal class Inside { public int A; public int B; }\n"
+        + "/// @hidden\npublic class Hidden { public int C; public int D; }\n"
+        + "public class Outside { public int E; private int F; public int G; }\n";
+    var index = new DocIndex();
+    index.AddAll(SyntaxIndexer.IndexSource(source, "src/Types.z42"));
+    string all = DocArtifact.Write("demo", index, true);
+    Assert.Contains("Demo.Inside.A", all);
+    Assert.Contains("Demo.Inside.B", all);
+    Assert.False(all.Contains("Demo.Hidden"));
+    string api = DocArtifact.Write("demo", index, false);
+    Assert.False(api.Contains("Demo.Inside"));
+    Assert.False(api.Contains("Demo.Hidden"));
+    Assert.Contains("Demo.Outside.E", api);
+    Assert.False(api.Contains("Demo.Outside.F"));
+    Assert.Contains("Demo.Outside.G", api);
+}

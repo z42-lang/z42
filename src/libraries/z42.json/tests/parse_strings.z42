@@ -69,3 +69,11 @@ void test_string_with_special_chars_unescaped() {
     var v = JsonValue.Parse("\"café\"");
     Assert.Equal("café", v.AsString());
 }
+
+[Test]
+void test_adjacent_escapes_in_keys_and_values() {
+    var v = JsonValue.Parse("{\"a\\tb\":[\"汉\\n\\u0000\\uD83D\\uDE00\\\\\\\"尾\",\"后续\"]}");
+    var values = v.Get("a\tb");
+    Assert.Equal("汉\n\0😀\\\"尾", values.At(0).AsString());
+    Assert.Equal("后续", values.At(1).AsString());
+}

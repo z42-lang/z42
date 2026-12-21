@@ -135,3 +135,16 @@ void test_moderate_nesting_ok() {
     while (i < n) { cur = cur.At(0); i = i + 1; }
     Assert.Equal(7L, cur.AsLong());
 }
+
+[Test]
+void test_error_position_uses_source_after_decoding_newlines() {
+    bool caught = false;
+    try {
+        JsonValue.Parse("[\n\"汉\\n😀\\u000a\",\"\\t\n\"]");
+    } catch (JsonException e) {
+        Assert.Equal(2, e.Line);
+        Assert.Equal(17, e.Column);
+        caught = true;
+    }
+    Assert.True(caught);
+}

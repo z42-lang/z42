@@ -40,9 +40,11 @@ public sealed class DocArtifact {
         root.Set("level", JsonValue.OfString("syntax"));
         root.Set("package", JsonValue.OfString(packageName));
         JsonValue items = JsonValue.OfArray();
+        // 同一容器的成员共享祖先可见性。缓存限于本次导出，避免污染不同的 includePrivate 选项。
+        var parents = new Dictionary<string, bool>();
         for (int i = 0; i < index.Count(); i++) {
             DocItem item = index.At(i);
-            if (DocArtifact._included(index, item, includePrivate)) {
+            if (DocArtifact._included(index, item, includePrivate, parents)) {
                 items.Add(DocArtifact._writeItem(item));
             }
         }
@@ -50,9 +52,16 @@ public sealed class DocArtifact {
         return new JsonWriter(true).Write(root) + "\n";
     }
 
-    private static bool _included(DocIndex index, DocItem item, bool includePrivate) {
+    private static bool _included(DocIndex index, DocItem item, bool includePrivate, Dictionary<string, bool> parents) {
         if ((!includePrivate && item.Vis != "public") || DocParser.Parse(item.Doc).Hidden) { return false; }
-        string parent = item.Parent;
+        if (item.Parent.Length == 0) return true;
+        if (parents.ContainsKey(item.Parent)) return parents.Get(item.Parent);
+        bool visible = DocArtifact._ancestorsVisible(index, item.Parent, includePrivate);
+        parents.Set(item.Parent, visible);
+        return visible;
+    }
+
+    private static bool _ancestorsVisible(DocIndex index, string parent, bool includePrivate) {
         while (parent.Length > 0) {
             DocItem ancestor = DocArtifact._container(index, parent);
             if (ancestor == null) { break; }
