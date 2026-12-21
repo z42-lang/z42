@@ -24,13 +24,21 @@ public static class LexerEscapes {
         for (int i = first; i + 1 < end; i++) {
             if (raw[i] == '\\') { size--; i++; }
         }
+        return LexerEscapes.DecodeSegment(raw, 1, end, size, false);
+    }
+
+    // size 是扫描时扣除转义对后的标量数。插值文本还要把双花括号还原为单个。
+    internal static string DecodeSegment(string raw, int start, int end, int size, bool interpolated) {
+        if (size == end - start) return raw.Substring(start, size);
         char[] result = new char[size];
         int written = 0;
-        for (int i = 1; i < end; i++) {
+        for (int i = start; i < end; i++) {
             char c = raw[i];
             if (c == '\\' && i + 1 < end) {
                 i++;
                 c = LexerEscapes.DecodeChar(raw[i]);
+            } else if (interpolated && (c == '{' || c == '}') && i + 1 < end && raw[i + 1] == c) {
+                i++;
             }
             result[written++] = c;
         }

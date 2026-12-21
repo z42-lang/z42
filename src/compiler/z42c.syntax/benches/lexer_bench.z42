@@ -14,3 +14,14 @@ void bench_decode_string(Bencher b) {
         GC.KeepAlive(Lexer.DecodeString(raw));
     });
 }
+
+[Benchmark]
+void bench_parse_interpolated_text(Bencher b) {
+    string raw = "$\"";
+    for (int i = 0; i < 96; i++) { raw = raw + "abc\\n{{😀}}"; }
+    raw = raw + "{x}tail\"";
+    b.iter(() => {
+        var p = new Parser(raw, "t.z42");
+        GC.KeepAlive(p.ParseExpression());
+    });
+}

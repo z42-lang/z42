@@ -393,103 +393,99 @@ public sealed partial class TomlParser {
 
     // ── String parsing ───────────────────────────────────────────────────
 
+    // 只在首次转义时创建缓冲区。结束引号已消费，最后一段可直接取自原文。
+    private string FinishString(StringBuilder sb, int start, int quotes) {
+        int length = this._pos - start - quotes;
+        if (sb == null) return this._src.Substring(start, length);
+        if (length > 0) { sb.Append(this._src.Substring(start, length)); }
+        return sb.ToString();
+    }
+
+    // 连续四或五个引号中，最后三个是结束符，前面的引号属于正文。
+    private void CloseTriple(char quote) {
+        this.Advance(); this.Advance(); this.Advance();
+        for (int i = 0; i < 2 && !this.Eof() && this.Peek() == quote; i++) { this.Advance(); }
+    }
+
+    // 单行字符串的普通字符不跨行，按 Unicode 标量批量推进列号。
+    private void ScanStringRun(char quote, bool escapes) {
+        int i = this._pos;
+        char[] chars = this._chars;
+        while (i < chars.Length) {
+            char c = chars[i];
+            if (c == quote || c == '\n' || (escapes && c == '\\')) break;
+            i++;
+        }
+        this._col += i - this._pos;
+        this._pos = i;
+    }
+
+    private void AppendEscape(StringBuilder sb, char esc) {
+        if (esc == '"')  { sb.Append("\""); }
+        else if (esc == '\\') { sb.Append("\\"); }
+        else if (esc == 'n') { sb.Append("\n"); }
+        else if (esc == 't') { sb.Append("\t"); }
+        else if (esc == 'r') { sb.Append("\r"); }
+        else if (esc == '0') { sb.Append('\0'); }
+        else if (esc == 'b') { sb.Append('\b'); }
+        else if (esc == 'f') { sb.Append('\f'); }
+        else if (esc == 'u') {
+            sb.Append(this.ParseUnicodeEscape(4));
+        } else if (esc == 'U') {
+            sb.Append(this.ParseUnicodeEscape(8));
+        } else {
+            throw this.Err("unknown escape: \\" + this.CharToString(esc));
+        }
+    }
+
     private string ParseBasicString() {
         this.Expect('"', "'\"'");
-        StringBuilder sb = new StringBuilder();
-        // Run-flush: flush spans of ordinary chars as one Substring (O(escapes)
-        // allocations instead of O(chars)). `runStart` = source index of run start.
-        int runStart = this._pos;
-        while (!this.Eof()) {
+        StringBuilder sb = null;
+        while (true) {
+            int start = this._pos;
+            this.ScanStringRun('"', true);
+            if (this.Eof()) throw this.Err("unterminated basic string");
             char c = this.Peek();
             if (c == '"') {
-                if (this._pos > runStart) { sb.Append(this._src.Substring(runStart, this._pos - runStart)); }
                 this.Advance();
-                return sb.ToString();
+                return this.FinishString(sb, start, 1);
             }
-            if (c == '\n') {
-                throw this.Err("newline in basic string (use multi-line \"\"\" — unsupported in v0)");
-            }
-            if (c == '\\') {
-                if (this._pos > runStart) { sb.Append(this._src.Substring(runStart, this._pos - runStart)); }
-                this.Advance();
-                char esc = this.Peek();
-                if (this.Eof()) { throw this.Err("unterminated string escape"); }
-                this.Advance();
-                if (esc == '"')  { sb.Append("\""); }
-                else if (esc == '\\') { sb.Append("\\"); }
-                else if (esc == 'n') { sb.Append("\n"); }
-                else if (esc == 't') { sb.Append("\t"); }
-                else if (esc == 'r') { sb.Append("\r"); }
-                else if (esc == '0') { sb.Append('\0'); }
-                else if (esc == 'b') { sb.Append('\b'); }
-                else if (esc == 'f') { sb.Append('\f'); }
-                else if (esc == 'u') {
-                    sb.Append(this.ParseUnicodeEscape(4));
-                } else if (esc == 'U') {
-                    sb.Append(this.ParseUnicodeEscape(8));
-                } else {
-                    throw this.Err("unknown escape: \\" + this.CharToString(esc));
-                }
-                runStart = this._pos;
-            } else {
-                this.Advance();
-            }
+            if (c == '\n') throw this.Err("newline in basic string (use multi-line \"\"\" — unsupported in v0)");
+            if (sb == null) { sb = new StringBuilder(); }
+            if (this._pos > start) { sb.Append(this._src.Substring(start, this._pos - start)); }
+            this.Advance();
+            if (this.Eof()) throw this.Err("unterminated string escape");
+            this.AppendEscape(sb, this.Advance());
         }
-        throw this.Err("unterminated basic string");
     }
 
     private string ParseLiteralString() {
         this.Expect('\'', "'\\''");
-        StringBuilder sb = new StringBuilder();
-        // Run-flush: literal strings have no escapes, so the whole body is one
-        // run flushed as a single Substring at the closing quote.
-        int runStart = this._pos;
-        while (!this.Eof()) {
-            char c = this.Peek();
-            if (c == '\'') {
-                if (this._pos > runStart) { sb.Append(this._src.Substring(runStart, this._pos - runStart)); }
-                this.Advance();
-                return sb.ToString();
-            }
-            if (c == '\n') {
-                throw this.Err("newline in literal string (multi-line ''' unsupported in v0)");
-            }
-            this.Advance();
-        }
-        throw this.Err("unterminated literal string");
+        int start = this._pos;
+        this.ScanStringRun('\'', false);
+        if (this.Eof()) throw this.Err("unterminated literal string");
+        if (this.Peek() == '\n') throw this.Err("newline in literal string (multi-line ''' unsupported in v0)");
+        this.Advance();
+        return this._src.Substring(start, this._pos - start - 1);
     }
 
     // TOML 1.0 多行基本字符串 `"""…"""`：转义同单行，另支持 `\<newline>` 行尾续行折叠；紧跟开引号的换行被裁掉。
-    [Suppress("style.fnLinesHard", "66 body lines；拆分见 code-organization.md")]
     private string ParseMultiLineBasicString() {
         // Consume opening triple.
         this.Advance(); this.Advance(); this.Advance();
         // Optional immediate newline is trimmed per spec.
         if (!this.Eof() && this.Peek() == '\r') { this.Advance(); }
         if (!this.Eof() && this.Peek() == '\n') { this.Advance(); }
-        StringBuilder sb = new StringBuilder();
-        // Run-flush: ordinary chars (incl. verbatim newlines) accumulate into a
-        // run flushed as one Substring; only escapes / line-continuation folds /
-        // the closing triple break the run.
+        StringBuilder sb = null;
         int runStart = this._pos;
         while (!this.Eof()) {
-            // Closing triple: but TOML allows up to 2 `"` chars before
-            // `"""` (so a value of `foo"""` ends with `"foo"""""`).
             if (this.PeekTriple('"')) {
-                if (this._pos > runStart) { sb.Append(this._src.Substring(runStart, this._pos - runStart)); }
-                this.Advance(); this.Advance(); this.Advance();
-                // After consuming closing triple, allow at most 2 more `"`s
-                // to be appended (e.g. `"""""` = `""` content + closing).
-                int extra = 0;
-                while (extra < 2 && !this.Eof() && this.Peek() == '"') {
-                    sb.Append("\"");
-                    this.Advance();
-                    extra = extra + 1;
-                }
-                return sb.ToString();
+                this.CloseTriple('"');
+                return this.FinishString(sb, runStart, 3);
             }
             char c = this.Peek();
             if (c == '\\') {
+                if (sb == null) { sb = new StringBuilder(); }
                 if (this._pos > runStart) { sb.Append(this._src.Substring(runStart, this._pos - runStart)); }
                 this.Advance();
                 if (this.Eof()) { throw this.Err("unterminated multi-line basic string"); }
@@ -525,19 +521,7 @@ public sealed partial class TomlParser {
                     this._pos = save;
                 }
                 this.Advance();   // consume the escape char
-                if      (esc == '"')  { sb.Append("\"");                          }
-                else if (esc == '\\') { sb.Append("\\");                          }
-                else if (esc == 'n')  { sb.Append("\n");                          }
-                else if (esc == 't')  { sb.Append("\t");                          }
-                else if (esc == 'r')  { sb.Append("\r");                          }
-                else if (esc == '0')  { sb.Append('\0'); }
-                else if (esc == 'b')  { sb.Append('\b'); }
-                else if (esc == 'f')  { sb.Append('\f'); }
-                else if (esc == 'u')  { sb.Append(this.ParseUnicodeEscape(4)); }
-                else if (esc == 'U')  { sb.Append(this.ParseUnicodeEscape(8)); }
-                else {
-                    throw this.Err("unknown escape: \\" + this.CharToString(esc));
-                }
+                this.AppendEscape(sb, esc);
                 runStart = this._pos;   // escape produced output — next run starts after it
                 continue;
             }
@@ -552,20 +536,11 @@ public sealed partial class TomlParser {
         this.Advance(); this.Advance(); this.Advance();
         if (!this.Eof() && this.Peek() == '\r') { this.Advance(); }
         if (!this.Eof() && this.Peek() == '\n') { this.Advance(); }
-        StringBuilder sb = new StringBuilder();
-        // Run-flush: literal multi-line has no escapes — verbatim body is one run.
         int runStart = this._pos;
         while (!this.Eof()) {
             if (this.PeekTriple('\'')) {
-                if (this._pos > runStart) { sb.Append(this._src.Substring(runStart, this._pos - runStart)); }
-                this.Advance(); this.Advance(); this.Advance();
-                int extra = 0;
-                while (extra < 2 && !this.Eof() && this.Peek() == '\'') {
-                    sb.Append("'");
-                    this.Advance();
-                    extra = extra + 1;
-                }
-                return sb.ToString();
+                this.CloseTriple('\'');
+                return this._src.Substring(runStart, this._pos - runStart - 3);
             }
             this.Advance();
         }
