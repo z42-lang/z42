@@ -50,9 +50,15 @@ public sealed class AssemblyLoadContext {
 
     /// 登记一次性缓存清理动作，手动清理或卸载时执行。仅适用于活动的可卸载上下文。
     public void RegisterCacheCleanup(Action cleanup) {
-        if (cleanup == null) { throw new Std.ArgumentNullException("cleanup"); }
-        if (!this.IsCollectible) { throw new Std.InvalidOperationException("Root context"); }
-        UnloadCaches.Register(this, cleanup);
+        UnloadCaches.Register(this, cleanup, null);
+    }
+
+    /// 登记可撤销的一次性清理动作。释放订阅只移除这一次登记，不执行清理。
+    /// 清理已取走的批次仍会执行。订阅本身不保留上下文或回调。
+    public IDisposable SubscribeCacheCleanup(Action cleanup) {
+        var subscription = new CacheCleanupSubscription(this.Id);
+        UnloadCaches.Register(this, cleanup, subscription);
+        return subscription;
     }
 
     /// 取走本上下文已登记的清理动作并在锁外执行，返回尝试执行的数量。

@@ -3,28 +3,67 @@ namespace Std.Runtime;
 using Std.Collections;
 using Std.Threading;
 
-// 同一上下文可经 Assembly.AssemblyLoadContext 取得不同句柄。只按 VM 内唯一 ID 登记。
+// 订阅只保存数字标识。即使宿主长期保留订阅，也不会经它保留回调或上下文。
+internal sealed class CacheCleanupSubscription : IDisposable {
+    private readonly long _id;
+
+    internal CacheCleanupSubscription(long id) { this._id = id; }
+
+    public void Dispose() { UnloadCaches.Remove(this._id, this); }
+}
+
+internal sealed class CacheCleanupEntry {
+    internal Action Cleanup;
+    internal CacheCleanupSubscription Subscription;
+
+    internal CacheCleanupEntry(Action cleanup, CacheCleanupSubscription subscription) {
+        this.Cleanup = cleanup;
+        this.Subscription = subscription;
+    }
+}
+
+// 同一上下文可经 Assembly.LoadContext 取得不同句柄。只按 VM 内唯一 ID 登记。
 // 委托是托管根，首次清理时先移出表。锁内不执行用户代码。
 internal static class UnloadCaches {
     private static readonly object _gate = Monitor.New();
-    private static readonly Dictionary<long, List<Action>> _pending = new Dictionary<long, List<Action>>();
+    private static readonly Dictionary<long, List<CacheCleanupEntry>> _pending = new Dictionary<long, List<CacheCleanupEntry>>();
 
-    internal static void Register(AssemblyLoadContext context, Action cleanup) {
+    internal static void Register(AssemblyLoadContext context, Action cleanup, CacheCleanupSubscription subscription) {
+        if (cleanup == null) { throw new ArgumentNullException("cleanup"); }
+        if (!context.IsCollectible) { throw new InvalidOperationException("Root context"); }
         long id = context.Id;
         Monitor.Enter(UnloadCaches._gate);
         try {
             if (!context.IsActive()) { throw new InvalidOperationException("Context is unloading"); }
             if (!UnloadCaches._pending.ContainsKey(id)) {
-                UnloadCaches._pending[id] = new List<Action>();
+                UnloadCaches._pending[id] = new List<CacheCleanupEntry>();
             }
-            UnloadCaches._pending[id].Add(cleanup);
+            UnloadCaches._pending[id].Add(new CacheCleanupEntry(cleanup, subscription));
+        } finally {
+            Monitor.Exit(UnloadCaches._gate);
+        }
+    }
+
+    // Remove 和 Drain 在同一把锁下决定归属。已被 Drain 取走的批次由它执行。
+    internal static void Remove(long id, CacheCleanupSubscription subscription) {
+        Monitor.Enter(UnloadCaches._gate);
+        try {
+            if (!UnloadCaches._pending.ContainsKey(id)) { return; }
+            List<CacheCleanupEntry> pending = UnloadCaches._pending[id];
+            for (int i = 0; i < pending.Count; i++) {
+                if (Object.ReferenceEquals(pending[i].Subscription, subscription)) {
+                    pending.RemoveAt(i);
+                    if (pending.Count == 0) { UnloadCaches._pending.Remove(id); }
+                    return;
+                }
+            }
         } finally {
             Monitor.Exit(UnloadCaches._gate);
         }
     }
 
     internal static int Drain(long id) {
-        List<Action> pending = null;
+        List<CacheCleanupEntry> pending = null;
         Monitor.Enter(UnloadCaches._gate);
         try {
             if (UnloadCaches._pending.ContainsKey(id)) {
@@ -35,7 +74,8 @@ internal static class UnloadCaches {
             Monitor.Exit(UnloadCaches._gate);
         }
         if (pending == null) { return 0; }
-        foreach (Action cleanup in pending) {
+        foreach (CacheCleanupEntry entry in pending) {
+            Action cleanup = entry.Cleanup;
             try { cleanup(); }
             catch (Exception ex) {
                 try { RuntimeErrorLog.Write("AssemblyLoadContext cleanup failed: " + ex.Message); }
