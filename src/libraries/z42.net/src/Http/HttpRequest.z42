@@ -65,6 +65,19 @@ public class HttpRequest {
         return this;
     }
 
+    /// 绑定 multipart/form-data 请求体，替换原正文、媒体类型及长度和分块头。
+    ///
+    /// 所有文件可定位时按总长度发送，HttpClient.Send 可在 307 和 308 时回放。
+    /// 含只能向前读取的文件时分块发送，遇到上述重定向返回原响应。调用方负责关闭文件流。
+    public HttpRequest SetMultipartForm(MultipartFormData form) {
+        if (form == null) throw new ArgumentNullException("form");
+        Stream body = form.OpenBody();
+        this.Headers.Set("Content-Type", "multipart/form-data; boundary=" + form.Boundary);
+        this.Headers.Remove("Content-Length");
+        this.Headers.Remove("Transfer-Encoding");
+        return this.SetBodyStream(body, body.CanSeek() ? body.Length() : -1L);
+    }
+
     /// 写 `Authorization: Basic base64(user:password)`（覆盖同名头）；仅建议在 TLS 上使用。
     public HttpRequest WithBasicAuth(string user, string password) {
         string creds = user + ":" + password;

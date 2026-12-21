@@ -185,7 +185,7 @@ public sealed class JsonTokenWriter {
                 int b = (int)this._scan[i] & 255;
                 if (b >= 32 && b != 34 && b != 92) { continue; }
                 this.Copy(text, run, start + i);
-                this.Put(JsonWriteBuffer.Escape(b));
+                this.Put(JsonWriteBuffer._escapes[b]);
                 run = start + i + 1;
             }
             start = start + count;

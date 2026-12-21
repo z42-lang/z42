@@ -197,3 +197,19 @@ void test_object_stream_pretty_write_and_flush_failure_order() {
     Assert.Equal(1, sink.Flushes);
     Assert.False(sink.Closed);
 }
+
+[Test]
+void adjacent_escapes_preserve_runs_across_buffer_growth() {
+    string raw = "";
+    string escaped = "";
+    for (int i = 1; i <= 65; i++) {
+        raw += "中😀\n\\\"abc";
+        escaped += "中😀\\n\\\\\\\"abc";
+        if (i % 16 == 0 || i % 16 == 1 || i % 16 == 15) {
+            object[] values = new object[] { raw, "\t" + raw + "\r", "tail" };
+            string expected = "[\"" + escaped + "\",\"\\t" + escaped + "\\r\",\"tail\"]";
+            Assert.Equal(expected, JsonSerializer.Serialize(values));
+            Assert.Equal(expected, toText(values, false));
+        }
+    }
+}
