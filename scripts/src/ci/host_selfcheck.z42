@@ -40,6 +40,8 @@ void _ciHostChecks(FlowConfig cfg) {
         _gateAssert(_ciMergeLatestMain(client) && _flowCommit(client, "HEAD") == _flowCommit(origin, "HEAD"), "latest-main preflight merges a reachable update");
         _scWrite(client, "README.md", "branch\n"); _scGit(client, new string[]{ "commit", "-qam", "branch" });
         string head = _flowCommit(client, "HEAD");
+        _gateAssert(!_ciMergeLatestMain(client) && _flowCommit(client, "HEAD") == head,
+            "main already included: skip duplicate diagnostic scan");
         _scWrite(origin, "README.md", "conflict\n"); _scGit(origin, new string[]{ "commit", "-qam", "conflict" });
         _gateAssert(!_ciMergeLatestMain(client) && _flowCommit(client, "HEAD") == head && _scGit(client, new string[]{ "status", "--porcelain" }).Length == 0, "conflicted preflight aborts without changing the tested head");
         _scGit(client, new string[]{ "remote", "remove", "origin" });

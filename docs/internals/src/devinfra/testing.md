@@ -20,8 +20,8 @@
 
 | 类别 | 命令 | 测什么 |
 |---|---|---|
-| 门禁 | `xtask test [--no-build] [--skip <csv>] [--changed <base> [--merge-base \| --head <ref>]]` / `--list` | 完整 GREEN gate；`--changed <base>` 按改动跳过用不到的重 stage（范围写法见 §4）；`--list` 只读列出执行顺序与 skip 键 |
-| | `xtask test changed [<base>] [--merge-base] [--head <ref>] [--dry-run]` | 按改动推导本地命令（§4） |
+| 门禁 | `xtask test [--no-build] [--skip <csv>] [--plan <path>]` / `--list` | 完整 GREEN 或读取已保存的计划。`--list` 列出执行顺序与 skip 键 |
+| | `xtask test changed [<base>] [--merge-base] [--head <ref>] [--gate] [--dry-run]` | 默认跑本地命令，加 `--gate` 合并按改动选择的 GREEN（§4） |
 | 语言 / VM | `xtask test e2e` | `src/tests/**` 的 golden，interp + JIT 双模；`--dir cross-zpkg` / `multi-exe` 是多包夹具 |
 | 库 | `xtask test stdlib [<lib>]` | `src/libraries/<lib>/tests/` 与编译器域库的 `[Test]`，由 `z42b` 调度 |
 | 编译器 | `xtask test compiler` | 自举不动点（gen1 == gen2 逐字节）+ 编译器 `[Test]` 单元 + 编译器 e2e |
@@ -268,14 +268,14 @@ golden 用例的文件约定：
 
 ## 4. 缩窄迭代范围
 
-本地与 CI 共用同一个规划器（[流程规划](flows.md)）。两条命令互补，合起来是本次改动的完整本地验证：
+本地与 CI 共用同一个规划器（[流程规划](flows.md)）。同一条命令按需选择验证范围：
 
 | 命令 | 跑什么 | 用于 |
 |---|---|---|
 | `xtask test changed [<base>] [--merge-base] [--head <ref>] [--dry-run]` | 计划里的本地命令，首败即停；含 GREEN 之外的义务（`test runtime` 完整 harness、`package sdk --verify`、`bench --quick`） | 开发中反复跑 |
-| `xtask test --changed <base> [--merge-base] [--head <ref>]` | 完整 gate 减去本次改动用不到的重 stage；构建波、goldens 与全部静态检查恒跑，`stdlib` / `bench` 只跑计划点名的包及其反向依赖 | 提交 / 合并前 |
+| `xtask test changed origin/main --merge-base --gate` | 在同一份计划中合并本地命令与受影响的 GREEN 阶段，重叠检查只跑一次，首败即停 | 提交 / 合并前 |
 
-两条命令的改动检测与 `flow plan` 是同一份实现，三种范围的写法一致：
+两种模式与 `flow plan` 共用改动检测，范围写法一致：
 
 | 范围 | 写法 | 比的是什么 |
 |---|---|---|
@@ -283,25 +283,19 @@ golden 用例的文件约定：
 | 分叉点 | `--merge-base` | 先取 `<base>` 与 `HEAD` 的 merge-base，再比到工作区；main 前进后不用先并入，别人的提交不算进来 |
 | 提交区间 | `--head <ref>` | 只比 `<base>..<head>` 两个提交，不含工作区；执行时要求 `HEAD` 就是 `<head>` 且工作区干净 |
 
-`<base>` 默认 `HEAD`（工作区对最近提交），也可以给 ref 或用 `Z42_TEST_CHANGED_BASE`。`--dry-run` 一次打印两条命令的结果：
-本地命令表，以及 `--changed` 需要与跳过的重 stage。读不到改动时 `test changed` 返回 2，`test --changed` 一个 stage 都不跳。
+`<base>` 默认 `HEAD`（工作区对最近提交），也可以给 ref 或用 `Z42_TEST_CHANGED_BASE`。`--dry-run` 只预览当前模式，加 `--gate` 可看合并后的执行顺序和跳过项。
+Git 范围读取失败时，快速模式返回 2，门禁模式回退到完整 GREEN。只有门禁模式接受 `--no-build` 和 `--skip <csv>`，后者只影响具名阶段。
 
 改动标准库包的 `src/**/*.z42` 或 `plugins/**/*.z42` 时，`test changed` 在局部测试前先运行
 `xtask check doc-lints`，检查整个标准库的公开接口文档。跨包改动只检查一次，缺少 `///` 等问题会直接报错并停止。
 仅修改包测试或基准不会触发这项检查。若计划已选择完整 GREEN，沿用其中的文档检查。
 
-谁都有看不到的一半，不单独代替对方：
+提交前跑一次 `--gate` 即可。构建波、goldens 和静态检查默认保留，`@z42` 等聚合节点补齐消费者阶段。
+完整 E2E 选中时，goldens 跑 interp 和 JIT，两个多包夹具各跑一次。选中 `test runtime` 时保留 Cargo 契约校验，
+由完整 Rust harness 统一跑单元和集成测试。SDK 验证、正式基准等额外命令排在门禁阶段之后，写入同一份执行记录。
+标准库测试与冒烟基准按包及反向依赖收窄。未识别路径保守选择全量，发现缺失的消费者时补跑并更新 `scripts/flows.toml`。
 
-- **`test changed` 只执行带本地命令的节点**。编译器 / 标准库 / 运行时生产源改动经 `@z42` 聚合节点登记的消费者
-  stage（stdlib、toolchain、gcgen 等）没有本地命令，由 `test --changed` 跑。
-- **`test --changed` 不执行 GREEN 之外的义务**。Rust 集成测试（`src/runtime/tests/*.rs`）只在 `test runtime` 里运行，
-  `rust-units` stage 只编译它们；改这些文件必须跑 `test changed`。
-- 规划按目录归属，不理解跨文件的语义依赖（改 stdlib 内部 helper 不会触发依赖它的 cross-zpkg 用例）；
-  未识别路径回退全量策略（完整 gate 加 SDK、Rust harness 与 bench 义务）。发现消费者没被选中时补跑对应命令，
-  并在 `scripts/flows.toml` 补上归属。
-
-计划只选中静态检查（`xtask check …`）或为空时——纯文档、纯元数据改动——`test --changed` 多跑的构建波与 goldens
-和改动无关，可以省略；CI 对这类改动同样只跑文档快速通道。
+纯文档等只选中静态检查的改动可省略 `--gate`。空差异下快速模式直接返回，门禁模式仍跑必需阶段。
 
 更小的内循环：单跑一个用例 / 类别 / 库（`xtask test e2e --file <name>`、`--dir <cat>`、`xtask test stdlib <lib> -k <name>`），
 或跳过重建波（`--no-build`，golden 那边是 `--no-rebuild`）。标准姿势是先完整跑一次 `xtask test`（或 `build`）备好工具链，
@@ -319,7 +313,7 @@ xtask test
 
 ## 5. 我改了 X，该验什么
 
-通用前提：提交前按 §4 跑完本次改动的计划——`test changed` 加 `test --changed`。下表给每类改动的窄命令、
+通用前提：提交前按 §4 跑完本次改动的计划——`test changed origin/main --merge-base --gate`。下表给每类改动的窄命令、
 规划器选不到的额外必跑项，以及 CI 另有的覆盖。
 
 | 改动 | 快速迭代 | commit 前额外必跑 | CI 替你验的 |

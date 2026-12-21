@@ -1,4 +1,8 @@
 name: CI
+# workflow_run lacks changed_files. This marker only suppresses redundant cleanup.
+run-name: >-
+  ${{ github.event_name == 'pull_request' && toJSON(github.event.pull_request.changed_files) == '0'
+      && format('Empty PR @ {0}', github.event.pull_request.head.sha) || '' }}
 
 on:
   # 纯文档改动照样触发（要跑死链门禁），走 docs-only 快速通道（见 detect-changes）。
@@ -23,6 +27,8 @@ jobs:
   # 规划器输出重 job 开关；schedule / dispatch 使用完整验证策略。
   changes:
     name: detect-changes
+    # GitHub coerces null to numeric zero. Only an explicit JSON 0 can skip validation.
+    if: github.event_name != 'pull_request' || toJSON(github.event.pull_request.changed_files) != '0'
     # Only coalesce pushes waiting for planning. main-scope covers replaced commits.
     concurrency:
       group: plan-${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || github.run_id }}
@@ -1154,7 +1160,8 @@ jobs:
     name: ci-ok
     permissions:
       statuses: write
-    if: always()
+    # Keep the required check on the PR. Only skip it when the empty-PR planner also skipped.
+    if: always() && (needs.changes.result != 'skipped' || github.event_name != 'pull_request' || toJSON(github.event.pull_request.changed_files) != '0')
     needs:
       - changes
       - archive-checks

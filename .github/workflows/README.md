@@ -23,7 +23,7 @@
 
 在仓库根目录用 `./xtask flow plan` 查看选测原因。只改本目录的 Markdown 时运行 `./xtask check docs`；
 改动工作流 YAML 时运行 `./xtask check xtask`。混合改动用 `./xtask test changed` 覆盖两类检查。
-提交前运行 `./xtask test --changed origin/main --merge-base`，在 PR 上核对各工作流实际执行与跳过的任务。
+提交前运行 `./xtask test changed origin/main --merge-base --gate`，在 PR 上核对各工作流实际执行与跳过的任务。
 
 ## 关联文档
 

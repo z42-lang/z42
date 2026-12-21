@@ -152,11 +152,11 @@ User 授权一组 PR / 计划时，记录目标、清单、依赖与授权依据
 ## 阶段 5：验证（Verify）
 
 **GREEN 按改动范围取得，不默认全量。** 验证范围由本次改动推导，本地与 CI 共用同一个规划器；
-两条命令合起来是本次改动的完整本地验证（命令细节、取舍与「改了 X 该验什么」见
+开发时可快速选测，提交前一次执行即可覆盖本次改动（命令细节、取舍与「改了 X 该验什么」见
 [怎么跑测试](../../internals/src/devinfra/testing.md)）：
 
 - **开发中**：`./xtask test changed` 跑计划选中的窄命令及 GREEN 之外的义务（`test runtime`、`package sdk --verify`、`bench` 等）；最后一次相关改动后跑过即可，不因提交重跑。
-- **提交 / 合并前**：`./xtask test --changed origin/main --merge-base` 跑按改动范围的 GREEN（仅选中静态检查时跑 `test changed` 即可；参数细节见[怎么跑测试](../../internals/src/devinfra/testing.md)）。
+- **提交 / 合并前**：`./xtask test changed origin/main --merge-base --gate` 合并执行本地命令与按改动范围的 GREEN（仅选中静态检查时跑 `test changed` 即可；参数细节见[怎么跑测试](../../internals/src/devinfra/testing.md)）。
 
 任一必跑项失败都不得标 ready 或合并；「验证与结果」写明验证命令与跳过的 stage。
 发行版 / 跨平台 / 嵌入接口变更追加 `xtask package sdk --verify`。
@@ -166,7 +166,7 @@ User 授权一组 PR / 计划时，记录目标、清单、依赖与授权依据
 - 改动影响编译产物（编译器 / 清单解析 / 发现规则）：合并前清掉热产物冷跑一轮，做法见
   [怎么跑测试](../../internals/src/devinfra/testing.md)。
 - 改了门禁与选测自身：`scripts/src/test/gate*.z42`、`scripts/src/test/changed*.z42`、`scripts/flows.toml`、`scripts/src/flow/`。
-- 规划器回退全量（未识别路径、读不到 base）：此时 `--changed` 本身就是全量，不手工缩窄。
+- 规划器回退全量（未识别路径、读不到 base）：此时 `test changed --gate` 本身就是全量，不手工缩窄。
 - 格式 bump 与自举链变更：另按 [bootstrap-and-formats.md](bootstrap-and-formats.md) 的清单。
 
 本地与 CI 共用规划器，规划漏选两边都看不到：发现某类改动的消费者没被选中，当轮补跑，并在同一 PR 修规划配置。
@@ -200,7 +200,7 @@ User 授权一组 PR / 计划时，记录目标、清单、依赖与授权依据
    ```bash
    git fetch origin
    git merge --no-edit origin/main
-   ./xtask test --changed origin/main --merge-base   # 纯文档等只选中静态检查的改动用 ./xtask test changed
+   ./xtask test changed origin/main --merge-base --gate   # 纯文档等只选中静态检查的改动用 ./xtask test changed
    git push origin <branch>
    gh pr ready                             # 仅 draft 需要
    gh pr merge --squash --delete-branch --match-head-commit <验证head>
