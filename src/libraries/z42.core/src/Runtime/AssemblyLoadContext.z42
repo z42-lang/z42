@@ -99,12 +99,30 @@ public sealed class AssemblyLoadContext {
     /// 回调异常直接传播。不会缓存解析结果。
     /// @throws InvalidOperationException 同线程循环解析相同上下文和路径，或请求方、结果所属上下文正在卸载。
     public Std.Reflection.Assembly Load(string zpkgPath) {
-        return AssemblyResolvers.Resolve(this, zpkgPath);
+        return AssemblyResolvers.Resolve(this, zpkgPath, false);
+    }
+
+    /// 先解析入口。未命中时可将同目录的清单依赖链接到入口程序集。
+    ///
+    /// includeLocalDependencies 只影响默认加载。回调返回的程序集保持原状。
+    public Std.Reflection.Assembly Load(string zpkgPath, bool includeLocalDependencies) {
+        return AssemblyResolvers.Resolve(this, zpkgPath, includeLocalDependencies);
     }
 
     /// 直接把 zpkg 载入本上下文，跳过解析回调。
     [Native("__lctx_load")]
     public extern Std.Reflection.Assembly LoadFromPath(string zpkgPath);
+
+    /// 跳过解析回调，直接载入入口包，可选择递归链接同目录的清单依赖。
+    ///
+    /// 依赖和入口共享一个程序集编号。仅可卸载上下文支持链接同目录依赖。
+    public Std.Reflection.Assembly LoadFromPath(string zpkgPath, bool includeLocalDependencies) {
+        if (includeLocalDependencies) { return this.LoadLinked(zpkgPath); }
+        return this.LoadFromPath(zpkgPath);
+    }
+
+    [Native("__lctx_load_linked")]
+    private extern Std.Reflection.Assembly LoadLinked(string path);
 
     /// 本上下文已载入的 assembly 列表。
     [Native("__lctx_assemblies")]
@@ -135,6 +153,8 @@ public sealed class AssemblyLoadContext {
 /// 插件与宿主具有相同的进程权限，只能加载受信任的代码。
 public sealed class PluginInstance {
     private AssemblyLoadContext _context;
+    private Std.Reflection.Assembly _assembly;
+    private bool _ownsContext;
     private object _instance;
     private object _gate;
 
@@ -142,13 +162,28 @@ public sealed class PluginInstance {
     public PluginInstance(string path, string className) {
         this._gate = Std.Threading.Monitor.New();
         this._context = AssemblyLoadContext.CreateCollectible(className);
+        this._ownsContext = true;
         bool ready = false;
         try {
-            this._instance = PluginInstance.Start(this._context, path, className);
+            this._assembly = this._context.LoadFromPath(path, true);
+            this._instance = PluginInstance.Start(this._assembly, className);
             ready = true;
         } finally {
             if (!ready) { this._context.Unload(); }
         }
+    }
+
+    /// 从已加载的程序集构造实例。上下文由调用者管理。
+    ///
+    /// 可从同一程序集构造多个实例。它们共享静态字段，各自保留实例状态。
+    /// 此包装器不允许调用 Unload 或 Reload。请由宿主统一卸载所属上下文。
+    public PluginInstance(Std.Reflection.Assembly assembly, string className) {
+        if (assembly == null) { throw new ArgumentNullException("assembly"); }
+        this._gate = Std.Threading.Monitor.New();
+        this._context = assembly.LoadContext;
+        this._assembly = assembly;
+        this._ownsContext = false;
+        this._instance = PluginInstance.Start(assembly, className);
     }
 
     /// 可传给 AssemblyLoadContext.GetUnloadDiagnostics 的非持有标识。
@@ -164,25 +199,37 @@ public sealed class PluginInstance {
     public string Invoke(string input) {
         Std.Threading.Monitor.Enter(this._gate);
         try {
-            return PluginInstance.Call(this._context, this._instance, input);
+            return PluginInstance.Call(this._assembly, this._instance, input);
         } finally {
             Std.Threading.Monitor.ExitOne(this._gate);
         }
     }
 
     /// 先构造新版本，成功后显式卸载旧版本并返回替代实例。失败时旧版本仍可调用。
+    /// @throws InvalidOperationException 实例由宿主提供的程序集构造。
     public PluginInstance Reload(string path, string className) {
+        this.RequireOwner();
         PluginInstance next = new PluginInstance(path, className);
         this.Unload();
         return next;
     }
 
     /// 停止接受新调用。已接受的调用可完成，最后一个引用消失后由 major GC 回收程序集。
-    public void Unload() { this._context.Unload(); }
+    /// @throws InvalidOperationException 实例由宿主提供的程序集构造。
+    public void Unload() {
+        this.RequireOwner();
+        this._context.Unload();
+    }
 
-    [Native("__lctx_create_plugin")]
-    private static extern object Start(AssemblyLoadContext context, string path, string className);
+    private void RequireOwner() {
+        if (!this._ownsContext) {
+            throw new InvalidOperationException("The host owns this AssemblyLoadContext");
+        }
+    }
 
-    [Native("__lctx_call_plugin")]
-    private static extern string Call(AssemblyLoadContext context, object receiver, string input);
+    [Native("__lctx_activate_plugin")]
+    private static extern object Start(Std.Reflection.Assembly assembly, string className);
+
+    [Native("__lctx_invoke_plugin")]
+    private static extern string Call(Std.Reflection.Assembly assembly, object receiver, string input);
 }

@@ -1,0 +1,79 @@
+namespace Z42cPipelinePkgCompileTests;
+using Std.Harness;
+using Std.IO;
+using Std.Reflection;
+
+void _checkBorrowedLifetime(PluginInstance a, PluginInstance b, Assembly assembly) {
+    bool rejected = false;
+    try { a.Unload(); } catch (InvalidOperationException ex) { rejected = true; }
+    Assert.True(rejected);
+    rejected = false;
+    try { b.Reload("missing.zpkg", "Isolated.Entry"); }
+    catch (InvalidOperationException ex) { rejected = ex.Message.Contains("host owns"); }
+    Assert.True(rejected);
+    rejected = false;
+    try { var bad = new PluginInstance(assembly, "Isolated.Missing"); }
+    catch (InvalidOperationException ex) { rejected = true; }
+    Assert.True(rejected);
+    Assert.Equal("a38!", a.Invoke("!"));
+    Assert.Equal("b28!", b.Invoke("!"));
+}
+
+StaticPair _loadPluginGroup(string first, string second) {
+    var source = AssemblyLoadContext.CreateCollectible("source");
+    var owner = AssemblyLoadContext.CreateCollectible("group");
+    try {
+        var token = source.SubscribeResolving((requester, path) => owner.LoadFromPath(path, true));
+        Assembly one = source.Load(first);
+        var fallback = owner.SubscribeResolving((requester, path) => null);
+        Assembly two = owner.Load(second, true);
+        Assert.Equal(0, source.GetAssemblies().Length);
+        Assert.Equal(2, owner.GetAssemblies().Length);
+        Assert.Equal(owner.Id, one.LoadContext.Id);
+        Assert.Equal(owner.Id, two.LoadContext.Id);
+        var a = new PluginInstance(one, "Isolated.Entry");
+        var b = new PluginInstance(two, "Isolated.Entry");
+        var c = new PluginInstance(one, "Isolated.Entry");
+        Assert.True(a.Instance.GetType() != b.Instance.GetType());
+        Assert.True(a.Instance.GetType() == c.Instance.GetType());
+        source.Unload();
+        GC.ForceCollect();
+        Assert.Equal("a17?", a.Invoke("?"));
+        Assert.Equal("b17?", b.Invoke("?"));
+        Assert.Equal("a27?", c.Invoke("?"));
+        _checkBorrowedLifetime(a, b, one);
+        owner.Unload();
+        bool closed = false;
+        try { b.Invoke("late"); } catch (InvalidOperationException ex) { closed = true; }
+        Assert.True(closed);
+        closed = false;
+        try { var late = new PluginInstance(one, "Isolated.Entry"); }
+        catch (InvalidOperationException ex) { closed = true; }
+        Assert.True(closed);
+        var pair = new StaticPair();
+        pair.First = source.Id;
+        pair.Second = owner.Id;
+        return pair;
+    } finally {
+        source.Unload();
+        owner.Unload();
+    }
+}
+
+[Test]
+void test_host_selected_plugin_assemblies() {
+    string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
+    string temp = File.CreateTempDir("host-owned-plugins");
+    try {
+        string first = _pluginVersion(Path.Join(temp, "a"), "a", libs);
+        string second = _pluginVersion(Path.Join(temp, "b"), "b", libs);
+        bool rejected = false;
+        try { AssemblyLoadContext.Default().LoadFromPath(first, true); }
+        catch (InvalidOperationException ex) { rejected = true; }
+        Assert.True(rejected);
+        StaticPair pair = _loadPluginGroup(first, second);
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.First));
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.Second));
+    } finally { Directory.Delete(temp, true); }
+}
