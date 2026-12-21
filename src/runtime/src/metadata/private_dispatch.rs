@@ -51,7 +51,11 @@ fn check_function(module: &Module, func: &Function, pending: &mut Vec<usize>) ->
             match op {
                 StaticGet(site) if module.private.as_ref().and_then(|p| p.read(&site.field)).is_some() => {}
                 StaticSet(site) if module.private.as_ref().and_then(|p| p.read(&site.field)).is_some() => {}
-                VCall(site) if site.method_type_args.is_empty() && !site.method.contains('#') => {}
+                VCall(site) if site.method_type_args.is_empty() => {
+                    if let Some((interface, member)) = site.method.rsplit_once('#') {
+                        check_interface_slot(module, interface, member, site.args.len())?;
+                    }
+                }
                 Call(site) => {
                     let (row, callee) = module.function_row(&site.func)
                         .ok_or_else(|| format!("Unlinked private call {}", site.func))?;
@@ -83,6 +87,28 @@ fn check_function(module: &Module, func: &Function, pending: &mut Vec<usize>) ->
     Ok(())
 }
 
+/// Resolve the declaration locally once, when checking the calling body.
+/// Generic arguments stay in the dispatch key even when the contract is
+/// described by its generic definition.
+fn check_interface_slot(module: &Module, interface: &str, member: &str, arity: usize) -> Result<(), String> {
+    let args = crate::object::type_args_from_name(interface);
+    let definition = TypeDesc::erased_definition_name(interface).unwrap_or(interface);
+    let valid = module.type_registry.get(definition).is_some_and(|td| {
+        td.class_flags & ir::CLASS_FLAG_INTERFACE != 0
+            && td.type_params().len() == args.len()
+            // Exact slot keys use short nominal names (e.g. Worker). Open
+            // calls use an erased key or a caller-dependent marker instead.
+            && !crate::zpkg::index::type_param_markers::has_markers(interface)
+            && td.iface_methods().iter().any(|sig| {
+                !sig.is_static && sig.name == member && sig.param_types.len() == arity
+            })
+    });
+    if !valid {
+        return Err(format!("Unlinked private interface slot {interface}#{member}"));
+    }
+    Ok(())
+}
+
 /// No host table fallback. A method spelling alone cannot establish ownership.
 pub(crate) fn instance_target<'m>(
     module: &'m Module, td: &TypeDesc, method: &str, arity: usize,
@@ -95,6 +121,7 @@ pub(crate) fn instance_target<'m>(
     let direct;
     let name = match td.vtable_index.get(method).and_then(|&slot| td.vtable.get(slot)) {
         Some((_, target)) => target.as_str(),
+        None if method.contains('#') => return Err(format!("Missing private interface slot {method}")),
         None => {
             direct = format!("{}.{method}", td.name);
             &direct

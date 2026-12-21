@@ -377,6 +377,58 @@ fn iface_slot_key_dispatches_through_the_alias() {
     assert_eq!(target_name(&r), "Demo.W.Get$1$string", "falls back to the erased slot key");
 }
 
+#[test]
+fn private_interface_requires_an_exact_slot_and_never_populates_the_host_pic() {
+    let ctx = VmContext::with_module(w_module());
+    let mut private = w_module();
+    let key = "Demo.IFoo<string>#Get";
+    let receiver = w_object(&ctx, &[("Demo.IFoo#Get", 0), (key, 1)]);
+    let Value::Object(obj) = receiver else { unreachable!() };
+    private.type_registry.insert("Demo.W".into(), obj.clone_type_desc());
+    private.prepare_private_statics(crate::object::identity::AssemblyId(1));
+    let ic = VCallIc::default();
+    let resolved = resolve_frame_vcall(&ctx, &private, &receiver, key, 1, Some(&ic), &[], None).unwrap();
+    assert_eq!(local(&resolved.target), (&private.functions[1] as *const Function, Some(1)));
+    assert_eq!(vcall_ic_hit(Some(&ic), &receiver), None);
+    for missing in ["Demo.IFoo<int>#Get", "Demo.IPlain#Get"] {
+        assert!(crate::metadata::private_dispatch::instance_target(&private, obj.type_desc(), missing, 1).is_err());
+    }
+}
+
+#[test]
+fn private_interface_body_checks_the_local_contract_before_execution() {
+    use crate::zpkg::ir::{CLASS_FLAG_INTERFACE, IfaceMethodSig, VCallInsn};
+    let ctx = VmContext::with_module(w_module());
+    let Value::Object(obj) = w_object(&ctx, &[]) else { unreachable!() };
+    let mut contract = obj.clone_type_desc();
+    let td = Arc::make_mut(&mut contract);
+    td.name = "Demo.IFoo".into();
+    td.class_flags = CLASS_FLAG_INTERFACE;
+    let cold = td.cold_mut();
+    cold.type_params = vec!["T".into()].into();
+    cold.iface_methods = vec![IfaceMethodSig {
+        name: "Get".into(), ret_type: "int".into(), param_types: vec!["T".into()].into(), is_static: false,
+    }].into();
+    for (key, argc, valid) in [
+        ("Demo.IFoo<string>#Get", 1, true),
+        ("Demo.IFoo<Worker>#Get", 1, true),
+        ("Demo.IFoo#Get", 1, false),
+        ("Demo.IFoo<@$mta:0>#Get", 1, false),
+        ("Demo.IFoo<string>#Get", 0, false),
+        ("Demo.IFoo<string>#Unknown", 1, false),
+        ("External.IFoo<string>#Get", 1, false),
+    ] {
+        let mut body = method("Demo.W.Call", 0);
+        body.blocks[0].instructions.push(Instruction::VCall(Box::new(VCallInsn {
+            dst: 1, obj: 0, method: key.into(), args: vec![2; argc].into(), method_type_args: Box::new([]),
+        })));
+        let mut private = module("Plugin", vec![body]);
+        private.type_registry.insert(contract.name.clone(), contract.clone());
+        private.prepare_private_statics(crate::object::identity::AssemblyId(1));
+        assert_eq!(crate::metadata::private_dispatch::check_body(&private, 0).is_ok(), valid, "{key}");
+    }
+}
+
 /// A receiver type without a slot table (compiled before slots existed) still dispatches by
 /// the bare interface method name.
 #[test]
