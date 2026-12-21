@@ -9,16 +9,22 @@ namespace Z42Xtask;
 using Std.IO;
 using Std.Collections;
 
+internal union ExampleOutcome { Passed(int steps), Rewritten(int steps), Failed(string diagnostics) }
+
 class ExampleRunResult {
-    public string Diagnostics { get; set; } = "";
-    public int  Steps  { get; set; }
-    public bool Failed { get; set; }
-    public bool Blessed { get; set; }   // --bless 改写了文件
+    internal ExampleOutcome Outcome;
+    public string Sandbox;
+
+    internal ExampleRunResult(ExampleOutcome outcome, string sandbox = "") {
+        this.Outcome = outcome;
+        this.Sandbox = sandbox;
+    }
 }
 
 // 重放 `consolePath`。sdk = SDK 根目录。bless=true 时把失配步骤的期望替换为实际输出并写回。
 ExampleRunResult _runTranscript(string sdk, string consolePath, int timeoutMs, bool bless, bool keep) {
-    ExampleRunResult res = new ExampleRunResult();
+    int steps = 0;
+    bool changed = false;
     TranscriptItem[] items = _parseTranscript(File.ReadAllText(consolePath));
     string srcDir = Path.GetDirectoryName(consolePath);
     string root = File.CreateTempDir("z42-example-");
@@ -28,9 +34,8 @@ ExampleRunResult _runTranscript(string sdk, string consolePath, int timeoutMs, b
     _copyExampleTree(srcDir, work);
     string cwd = work;
     foreach (var item in items) {
-        if (res.Failed) { break; }
         if (item is TranscriptItem.Step(st)) {
-            res.Steps = res.Steps + 1;
+            steps++;
             string[] argv = _splitCommand(st.Command);
             int rc = 0;
             string sout = "";
@@ -59,28 +64,24 @@ ExampleRunResult _runTranscript(string sdk, string consolePath, int timeoutMs, b
                 if (bless && !wrongStream && rc != 124 && rc != 127) {
                     st.Expected = actual;
                     st.ExitCode = rc;
-                    res.Blessed = true;
+                    changed = true;
                 } else {
-                    res.Failed = true;
-                    res.Diagnostics = res.Diagnostics + "    ✗ " + consolePath + ":" + st.Line.ToString() + "  $ " + st.Command + "\n";
+                    string report = "    ✗ " + consolePath + ":" + st.Line.ToString() + "  $ " + st.Command + "\n";
                     if (wrongStream) {
-                        res.Diagnostics = res.Diagnostics + "      expected empty stdout for [stderr] step\n";
+                        report = report + "      expected empty stdout for [stderr] step\n";
                     }
                     if (rc != st.ExitCode) {
-                        res.Diagnostics = res.Diagnostics + "      exit code: expected " + st.ExitCode.ToString() + ", got " + rc.ToString() + "\n";
+                        report = report + "      exit code: expected " + st.ExitCode.ToString() + ", got " + rc.ToString() + "\n";
                     }
-                    res.Diagnostics = res.Diagnostics + _diffReport(st.Expected, actual);
+                    report = report + _diffReport(st.Expected, actual);
+                    return new ExampleRunResult(ExampleOutcome.Failed(report), root);
                 }
             }
         }
     }
-    if (res.Blessed && !res.Failed) { File.WriteAllText(consolePath, _renderTranscript(items)); }
-    if (res.Failed || keep) {
-        res.Diagnostics = res.Diagnostics + "      sandbox kept: " + root + "\n";
-    } else {
-        Directory.Delete(root, true);
-    }
-    return res;
+    if (changed) { File.WriteAllText(consolePath, _renderTranscript(items)); }
+    if (!keep) { Directory.Delete(root, true); }
+    return new ExampleRunResult(changed ? ExampleOutcome.Rewritten(steps) : ExampleOutcome.Passed(steps), keep ? root : "");
 }
 
 // 运行 SDK 里的 z42。环境清空后只放行必要变量；超时返回 null（进程树已被杀）。
@@ -107,7 +108,9 @@ ProcessResult _runSdkZ42(string sdk, string home, string cwd, string[] argv, int
 
 // 沙箱内的相对路径 → 绝对路径（不做 `..` 规范化以外的解析；越出沙箱由调用方拒绝）。
 string _sandboxPath(string cwd, string rel) {
-    string p = Path.IsRooted(rel) ? rel : Path.Join(cwd, rel);
+    // cwd 已规范化。普通文件名不需要再次拆分和合并整条路径。
+    string p = Path.Join(cwd, rel);
+    if (rel != "." && rel != ".." && !rel.Contains("/") && !rel.Contains("\\")) { return p; }
     return _collapseDots(p);
 }
 

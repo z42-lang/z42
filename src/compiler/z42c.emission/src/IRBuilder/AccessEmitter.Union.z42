@@ -83,14 +83,24 @@ public sealed partial class AccessEmitter {
         return this._ee._readWideUnionArrayElement(array, subscript, type, layout);
     }
 
-    private TypedReg _tryReadUnionField(BoundExpr receiver, string name, Z42Type type) {
+    internal TypedReg _tryReadUnionField(BoundExpr receiver, string name, Z42Type type, bool tagOnly = false) {
         type = this._ctx.ConcreteUnionType(type);
-        if (!PackedUnion.HasInlineStorage(type)) { return null; }
+        UnionStorageLayout layout = UnionStorageLayout.For(type);
+        if (layout == null || !layout.SupportsInlineStorage() || (tagOnly && layout.Size <= 8)) { return null; }
         Z42ClassType owner = receiver == null ? this._ctx.OwnerCt : this._ee._receiverClassType(receiver.Type());
         var field = owner == null ? null : owner.Fields.Get(name) as FieldSymbol;
         if (!PackedUnion.IsInlineField(owner, field)) { return null; }
 
         TypedReg obj = receiver == null ? new TypedReg(0, IrType.Ref) : this._ee.Emit(receiver);
+        if (tagOnly) {
+            TypedReg key = this._ctx.Alloc(IrType.Str);
+            this._ctx.Emit(new ConstStrInstr(key, this._ctx.Gen.Intern(name)));
+            TypedReg width = this._ctx.Alloc(IrType.I64);
+            this._ctx.Emit(new ConstI64Instr(width, layout.TagBytes.ToString()));
+            TypedReg tag = this._ctx.Alloc(IrType.I64);
+            this._ctx.Emit(new BuiltinInstr(tag, "__union_field_tag", new TypedReg[] { obj, key, width }, 3));
+            return tag;
+        }
         return this._readClassUnion(obj, name, type);
     }
 
