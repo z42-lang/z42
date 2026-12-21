@@ -201,16 +201,20 @@ GateStage[] _gateStages(bool noBuild, string[] benchProjects = null, string[] te
     string cross = _flowFixtureName(plan, "cross-package-fixtures");
     string cli = _flowFixtureName(plan, "compiler-cli-fixtures");
     var stages = new List<GateStage>();
-    // ci-bootstrap already built the release compiler and libraries. Fixture-only PRs
-    // consume the debug VM but never read or update the language golden baselines.
-    bool fixturesOnly = noBuild && (_ciOnlyInput(plan, "cross-package-fixtures") || _ciOnlyInput(plan, "multi-exe-fixtures"));
-    if (fixturesOnly) {
-        stages.Add(new GateStage("", "build debug VM for fixtures", () => _buildDebugVmAndCompression()));
+    // Fixture-only plans consume no language goldens. CLI cases use the release VM;
+    // package fixtures still execute their products with debug assertions enabled.
+    bool cliOnly = cli.Length > 0;
+    bool packagesOnly = _flowOnlyInput(plan, "cross-package-fixtures") || _flowOnlyInput(plan, "multi-exe-fixtures");
+    if (cliOnly) {
+        if (!noBuild) { stages.Add(new GateStage("", "build compiler for CLI fixtures", () => _buildCompiler())); }
+    } else if (packagesOnly) {
+        stages.Add(new GateStage("", "prepare package fixtures",
+            () => noBuild ? _buildDebugVmAndCompression() : _ensureFixtureToolchain(false)));
     } else {
         stages.Add(new GateStage("", "build wave (debug vm + regen)", () => _gateBuildWave(noBuild)));
     }
     stages.Add(new GateStage("rust-units", "rust units (lib tests + test-target build)", "rust", () => _testRuntimeUnits()));
-    if (!fixturesOnly) {
+    if (!cliOnly && !packagesOnly) {
         stages.Add(new GateStage("", fullE2e ? "e2e goldens (interp jit)" : "e2e goldens (interp; jit → vm-jit-consistency)",
             () => _testE2eCore(fullE2e ? "interp jit" : "interp", false, true, "4", new int[2], "", "")));
     }

@@ -30,6 +30,7 @@ int _selfcheckChangedGit() {
         _gateAssert(_changedFiles("HEAD").Length == 0, "clean Git diff remains empty");
         _gateAssert(_changedScope("HEAD", "", false).Skip == String.Join(",", _gateStageKeys()), "clean diff skips scoped stages");
 
+        _checkFixtureChangedGit(dir);
         _checkWorkspaceChangedGit(dir);
 
         File.WriteAllText(Path.Join(dir, "README.md"), "changed\n");
@@ -271,5 +272,22 @@ void _checkMergedStages(string expectedExtra, string required) {
     if (scope.FullE2e) {
         _gateAssert(!_skipHas(scope.Skip, "cross-zpkg") && !_skipHas(scope.Skip, "multi-exe"),
             "full e2e keeps both fixtures");
+    }
+}
+
+void _checkFixtureChangedGit(string dir) {
+    string cross = "src/compiler/z42c.pipeline/tests/fixtures/cross-zpkg/sample/main/z42.toml";
+    string cli = "src/compiler/z42c.driver/tests/fixtures/cli/sample/expect.toml";
+    foreach (var file in new string[]{ cross, cli }) {
+        _scWrite(dir, file, "input");
+        ChangedScope scope = _changedScope("HEAD", "", false);
+        string command = file == cross ? "xtask test e2e --dir cross-zpkg" : "xtask test compiler cli";
+        _gateAssert(scope.Calls.Length == 1 && scope.Calls[0].Display() == command + " --file sample", "one changed fixture");
+        string name = file == cross ? "e2e cross-zpkg sample" : "compiler cli sample";
+        _checkMergedStages("", name);
+        foreach (var stage in _changedStages(scope, true)) {
+            _gateAssert(!stage.Name.Contains("goldens") && !stage.Name.Contains("regen"), "no golden replay for isolated fixture");
+        }
+        File.Delete(Path.Join(dir, file));
     }
 }

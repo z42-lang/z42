@@ -296,6 +296,8 @@ Git 范围读取失败时，快速模式返回 2，门禁模式回退到完整 G
 仅修改包测试或基准不会触发这项检查。若计划已选择完整 GREEN，沿用其中的文档检查。
 
 提交前跑一次 `--gate` 即可。构建波、goldens 和静态检查默认保留，`@z42` 等聚合节点补齐消费者阶段。
+仅改一个现存 CLI 夹具，或仅改 cross-zpkg、仅改 multi-exe 时，`test changed --gate` 和 `test --plan` 只准备相应工具链并保留静态检查，跳过语言 golden 的生成和回放。
+`test changed --dry-run` 查看命令，追加 `--gate` 查看相同范围内的实际阶段；单个 CLI 或跨包用例的阶段名包含目录名。
 完整 E2E 选中时，goldens 跑 interp 和 JIT，两个多包夹具各跑一次。选中 `test runtime` 时保留 Cargo 契约校验，
 由完整 Rust harness 统一跑单元和集成测试。SDK 验证、正式基准等额外命令排在门禁阶段之后，写入同一份执行记录。
 标准库测试与冒烟基准按包及反向依赖收窄。未识别路径保守选择全量，发现缺失的消费者时补跑并更新 `scripts/flows.toml`。

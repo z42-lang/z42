@@ -11,20 +11,11 @@ bool _ciHostStdlibInHost(FlowPlan plan, string[] outputs, string rid) {
         && _strIn(outputs, "stdlib");
 }
 
-bool _ciOnlyInput(FlowPlan plan, string rule) {
-    if (plan == null || plan.Policy != "ci" || plan.Event != "pull_request" || plan.Full
-        || plan.Files.Length == 0 || plan.Files.Length != plan.InputMatches.Count) { return false; }
-    foreach (var match in plan.InputMatches) {
-        if (match.Rule == null || match.Rule.Id != rule) { return false; }
-    }
-    return true;
-}
-
 // Only Linux x64 executes cross-package fixtures. Other changes keep the desktop matrix.
 string _ciHostMatrix(FlowPlan plan) {
     var include = JsonValue.OfArray();
     include.Add(_ciHostLeg("linux-x64"));
-    if (!_ciOnlyInput(plan, "cross-package-fixtures")) {
+    if (plan.Event != "pull_request" || !_flowOnlyInput(plan, "cross-package-fixtures")) {
         foreach (var rid in new string[]{ "linux-arm64", "macos-arm64", "windows-x64" }) { include.Add(_ciHostLeg(rid)); }
     }
     var matrix = JsonValue.OfObject();

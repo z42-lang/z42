@@ -155,15 +155,22 @@ bool _flowCiOutput(FlowPlan plan, string[] selected, string key) {
         || (key == "toolchain_build" && _flowReleaseRequired(plan));
 }
 
+bool _flowOnlyInput(FlowPlan plan, string rule) {
+    if (plan == null || (plan.Policy == "ci" && plan.Event != "pull_request") || plan.Full
+        || plan.Files.Length == 0 || plan.Files.Length != plan.InputMatches.Count) { return false; }
+    foreach (var match in plan.InputMatches) {
+        if (match.Rule == null || match.Rule.Id != rule) { return false; }
+    }
+    return true;
+}
+
 // Narrow only when every changed path belongs to one existing case. A deleted
 // file, mixed input, suite-level edit or unsafe argument keeps the full suite.
 string _flowFixtureName(FlowPlan plan, string rule) {
-    if (plan == null || plan.Full || (plan.Policy == "ci" && plan.Event != "pull_request")
-        || plan.Files.Length == 0 || plan.Files.Length != plan.InputMatches.Count) { return ""; }
+    if (!_flowOnlyInput(plan, rule)) { return ""; }
     string selected = "";
     for (int i = 0; i < plan.Files.Length; i++) {
         FlowInput input = plan.InputMatches[i].Rule;
-        if (input == null || input.Id != rule) { return ""; }
         string path = plan.Files[i];
         if (input.Include.Length != 1 || !input.Include[0].EndsWith("/**")) { return ""; }
         string prefix = input.Include[0].Substring(0, input.Include[0].Length - 2);
