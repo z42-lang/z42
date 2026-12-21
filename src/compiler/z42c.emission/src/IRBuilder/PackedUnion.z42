@@ -46,16 +46,18 @@ internal static class PackedUnion {
 
     internal static bool HasDependentFields(Z42ClassType owner, bool instanceOnly = false) {
         if (owner == null || owner.GenericParamCount == 0) { return false; }
-        foreach (var name in owner.Fields.Keys()) {
-            var field = owner.Fields.Get(name) as FieldSymbol;
+        foreach (var slot in owner.Fields.ValArr()) {
+            if (slot == null) { continue; }
+            var field = slot as FieldSymbol;
             if (PackedUnion.IsDependentField(owner, field) && (!instanceOnly || !field.IsStatic)) { return true; }
         }
         return false;
     }
 
     internal static bool CheckDependentHost(Z42ClassType owner, Z42InstantiatedType instance, DiagnosticBag diags, Span span) {
-        foreach (var name in owner.Fields.Keys()) {
-            var field = owner.Fields.Get(name) as FieldSymbol;
+        foreach (var slot in owner.Fields.ValArr()) {
+            if (slot == null) { continue; }
+            var field = slot as FieldSymbol;
             if (!PackedUnion.IsDependentField(owner, field)) { continue; }
             if (instance == null) {
                 diags.Error(DiagnosticCodes.UnsupportedSyntax, "union member storage requires a concrete generic host", span);
@@ -167,8 +169,9 @@ internal static class PackedUnion {
                 && PackedUnion._hasUnsupportedPublicPayload(owner)) {
                 return "payloads of a public union require supported cross-package type metadata";
             }
-            foreach (var name in owner.Fields.Keys()) {
-                var field = owner.Fields.Get(name) as FieldSymbol;
+            foreach (var slot in owner.Fields.ValArr()) {
+                if (slot == null) { continue; }
+                var field = slot as FieldSymbol;
                 if (field == null || (field.IsProp && field.PropBackingName == "")) { continue; }
                 if (PackedUnion.Contains(field.FieldType)
                     && PackedUnion.FieldStorageName(owner, field) == "" && !PackedUnion.IsDependentField(owner, field)) {
@@ -179,8 +182,9 @@ internal static class PackedUnion {
                 return "union values in exported, generic or indirect signatures require runtime type metadata";
             }
         }
-        foreach (var name in symbols.InterfacesByFqn.Keys()) {
-            var owner = symbols.InterfacesByFqn.Get(name) as Z42InterfaceType;
+        foreach (var slot in symbols.InterfacesByFqn.ValArr()) {
+            if (slot == null) { continue; }
+            var owner = slot as Z42InterfaceType;
             if (owner != null && !owner.IsImported && PackedUnion._unsupportedInterfaceSignatures(owner)) {
                 return "union values in interface signatures require runtime type metadata";
             }
@@ -203,8 +207,9 @@ internal static class PackedUnion {
                     if (PackedUnion._hasUnsupportedLayout(branch.Signature, layouts, checked)) { return true; }
                 }
             }
-            foreach (var name in owner.Fields.Keys()) {
-                var field = owner.Fields.Get(name) as FieldSymbol;
+            foreach (var slot in owner.Fields.ValArr()) {
+                if (slot == null) { continue; }
+                var field = slot as FieldSymbol;
                 if (field == null) { continue; }
                 // A layout copy is only valid when every imported payload is resolved.
                 if (!field.IsStatic && (!field.IsProp || field.PropBackingName != "")
@@ -217,8 +222,9 @@ internal static class PackedUnion {
             }
             if (PackedUnion._exposesUnsupportedSignature(owner.Methods, layouts, checked)) { return true; }
         }
-        foreach (var name in symbols.InterfacesByFqn.Keys()) {
-            var owner = symbols.InterfacesByFqn.Get(name) as Z42InterfaceType;
+        foreach (var slot in symbols.InterfacesByFqn.ValArr()) {
+            if (slot == null) { continue; }
+            var owner = slot as Z42InterfaceType;
             if (owner != null && !owner.IsImported
                 && PackedUnion._exposesUnsupportedSignature(owner.Methods, layouts, checked)) {
                 return true;
@@ -232,8 +238,9 @@ internal static class PackedUnion {
     }
 
     private static bool _exposesUnsupportedSignature(StrMap methods, UnionExportLayouts layouts, StrMap checked) {
-        foreach (var name in methods.Keys()) {
-            var method = methods.Get(name) as MethodSymbol;
+        foreach (var slot in methods.ValArr()) {
+            if (slot == null) { continue; }
+            var method = slot as MethodSymbol;
             if (method != null && PackedUnion._exported(method.Visibility)
                 && PackedUnion._hasUnsupportedLayout(method.Signature, layouts, checked)) { return true; }
         }
@@ -241,25 +248,22 @@ internal static class PackedUnion {
     }
 
     private static bool _hasUnsupportedLayout(Z42Type type, UnionExportLayouts layouts, StrMap checked) {
-        if (type is Z42ArrayType) {
+        if (type is Z42ClassType direct) {
+            if (!direct.IsStruct || direct.UnionCases != null || PackedUnion._isScalar(direct)) { return false; }
+        } else if (type is Z42ArrayType) {
             return PackedUnion._hasUnsupportedLayout((type as Z42ArrayType).Elem, layouts, checked);
-        }
-        if (type is Z42FuncType) {
+        } else if (type is Z42FuncType) {
             var signature = type as Z42FuncType;
             return PackedUnion._hasUnsupportedLayout(signature.Ret, layouts, checked)
                 || PackedUnion._anyUnsupportedLayout(signature.ParamTypes, signature.ParamCount, layouts, checked);
-        }
-        if (type is Z42InstantiatedInterfaceType) {
+        } else if (type is Z42InstantiatedInterfaceType) {
             var instance = type as Z42InstantiatedInterfaceType;
             return PackedUnion._anyUnsupportedLayout(instance.TypeArgs, instance.ArgCount, layouts, checked);
-        }
-        if (type is Z42InstantiatedType) {
+        } else if (type is Z42InstantiatedType) {
             var instance = type as Z42InstantiatedType;
             if (PackedUnion._anyUnsupportedLayout(instance.TypeArgs, instance.ArgCount, layouts, checked)) { return true; }
             if (!instance.Def.IsStruct) { return false; }
-        } else if (!(type is Z42ClassType) || !(type as Z42ClassType).IsStruct
-            || UnionCaseSymbol.UnionOf(type) != null) { return false; }
-        if (type is Z42ClassType scalar && PackedUnion._isScalar(scalar)) { return false; }
+        } else { return false; }
         string key = LayoutKey.Of(type);
         return layouts.Get().IsStructType(key)
             && PackedUnion._unsupportedStructLayout(key, layouts.Get(), checked);
@@ -316,8 +320,9 @@ internal static class PackedUnion {
     }
 
     private static bool _unsupportedSignatures(StrMap methods, Z42ClassType owner = null) {
-        foreach (var name in methods.Keys()) {
-            var method = methods.Get(name) as MethodSymbol;
+        foreach (var slot in methods.ValArr()) {
+            if (slot == null) { continue; }
+            var method = slot as MethodSymbol;
             if (method == null || !PackedUnion.Contains(method.Signature)) { continue; }
             // A closed union has one ABI across every instantiation of the host.
             bool open = UnionCaseSymbol.HasOpenSignature(method.Signature);
@@ -363,8 +368,9 @@ internal static class PackedUnion {
     }
 
     private static bool _unsupportedInterfaceSignatures(Z42InterfaceType owner) {
-        foreach (var name in owner.Methods.Keys()) {
-            var method = owner.Methods.Get(name) as MethodSymbol;
+        foreach (var slot in owner.Methods.ValArr()) {
+            if (slot == null) { continue; }
+            var method = slot as MethodSymbol;
             if (method == null || !PackedUnion.Contains(method.Signature)) { continue; }
             if (owner.Visibility != "public" || (method.Decl == null && method.Property == null)
                 || method.IsStatic || (method.Property != null && Mod.Has(method.Property.ModFlags, Mod.Static))
@@ -481,11 +487,12 @@ internal static class PackedUnion {
     }
 
     internal static bool Contains(Z42Type type) {
-        if (UnionCaseSymbol.UnionOf(type) != null) { return true; }
+        if (type is Z42ClassType direct) { return direct.UnionCases != null; }
         if (type is Z42ArrayType) { return PackedUnion.Contains((type as Z42ArrayType).Elem); }
         if (type is Z42InstantiatedType) {
             var instance = type as Z42InstantiatedType;
-            return PackedUnion._any(instance.TypeArgs, instance.ArgCount);
+            return (instance.Def != null && instance.Def.UnionCases != null)
+                || PackedUnion._any(instance.TypeArgs, instance.ArgCount);
         }
         if (type is Z42InstantiatedInterfaceType) {
             var instance = type as Z42InstantiatedInterfaceType;

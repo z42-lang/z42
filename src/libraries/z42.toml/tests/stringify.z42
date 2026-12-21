@@ -162,3 +162,24 @@ void test_writer_escape_batches_preserve_partial_and_full_tails() {
         }
     }
 }
+
+[Test]
+void entries_keep_order_and_original_count_across_growth() {
+    var node = TomlValue.OfTable();
+    var empty = node.Entries();
+    node.Set("z", TomlValue.OfLong(1));
+    node.Set("中", TomlValue.OfLong(2));
+    var entries = node.Entries();
+    for (int i = 0; i < 32; i++) { node.Set(i.ToString(), TomlValue.OfLong(i)); }
+    node.Set("z", TomlValue.OfLong(3));
+    Assert.Equal(0, empty.Count);
+    Assert.False(empty.MoveNext());
+    Assert.Equal(2, entries.Count);
+    Assert.Equal(34, node.Entries().Count);
+    for (int pass = 0; pass < 2; pass++) {
+        string seen = "";
+        foreach (var (key, value) in entries) { seen += key + value.AsLong().ToString(); }
+        Assert.Equal("z3中2", seen);
+    }
+    Assert.Throws("TomlException", () => TomlValue.OfArray().Entries());
+}
