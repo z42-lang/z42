@@ -90,13 +90,26 @@ pub fn resolve_frame_vcall<'a>(
     ctx: &'a VmContext, module: &'a Module, obj_val: &Value, method: &str, arity: usize,
     ic: Option<&VCallIc>, caller_type_args: &[String], caller_this: Option<&Value>,
 ) -> Result<ResolvedVCall<'a>> {
-    // Private virtual calls currently admit only primitive ToString. Never
-    // look up a plugin receiver's vtable entry in the host function table.
-    if module.private.is_some()
-        && !(method == "ToString" && arity == 0 && matches!(obj_val,
-            Value::I64(_) | Value::F64(_) | Value::Char(_) | Value::Bool(_) | Value::Str(_)))
+    if module.private.is_some() && !(method == "ToString" && arity == 0 && matches!(obj_val,
+        Value::I64(_) | Value::F64(_) | Value::Char(_) | Value::Bool(_) | Value::Str(_)))
     {
-        bail!("unsupported collectible virtual receiver for {method}");
+        // Private rows belong to this assembly's interpreter plans. Never
+        // publish one as a host FnId or fall back to host lookup on a miss.
+        let host = ctx.module().map_or(module, |m| m.as_ref());
+        let resolved = match obj_val {
+            Value::Null => return null_receiver(ctx, host, method),
+            Value::Object(obj) => crate::metadata::private_dispatch::instance_target(
+                module, obj.type_desc(), method, arity,
+            ),
+            _ => Err(format!("Invalid collectible receiver for {method}")),
+        };
+        let target = match resolved {
+            Ok((id, func)) => VCallTarget::Local { func, id: Some(id) },
+            Err(message) => VCallTarget::Thrown(crate::exec::exception::make_stdlib_exception(
+                ctx, host, "Std.InvalidOperationException", message,
+            )?),
+        };
+        return Ok(ResolvedVCall { target, this: *obj_val });
     }
     if let Some((interface, arguments, member)) = iface_slot_method_template(method) {
         let env = crate::exec::type_param_env::TypeParamEnv::new(caller_type_args, caller_this);

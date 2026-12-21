@@ -165,6 +165,27 @@ fn local(target: &VCallTarget<'_>) -> (*const Function, Option<usize>) {
     }
 }
 
+#[test]
+fn private_vcall_uses_only_the_receivers_assembly_and_leaves_host_pic_empty() {
+    let ctx = VmContext::with_module(module("Host", vec![method("Demo.Entry.Run$0", 1)]));
+    let mut private = module("Plugin", vec![method("Demo.Entry.Run$0", 7)]);
+    let receiver = object(&ctx, "Demo.Entry", "Run", "Demo.Entry.Run$0");
+    let Value::Object(obj) = receiver else { unreachable!() };
+    private.type_registry.insert("Demo.Entry".into(), obj.clone_type_desc());
+    private.prepare_private_statics();
+    let ic = VCallIc::default();
+    let r = resolve_frame_vcall(&ctx, &private, &receiver, "Run", 0, Some(&ic), &[], None).unwrap();
+    assert_eq!(local(&r.target), (&private.functions[0] as *const Function, Some(0)));
+    assert_eq!(vcall_ic_hit(Some(&ic), &receiver), None);
+
+    use crate::metadata::private_dispatch::instance_target;
+    assert!(instance_target(&private, obj.type_desc(), "Run", 1).is_err());
+    assert!(instance_target(&private, obj.type_desc(), "Missing", 0).is_err());
+    let foreign = object(&ctx, "Demo.Entry", "Run", "Demo.Entry.Run$0");
+    let Value::Object(other) = foreign else { unreachable!() };
+    assert!(instance_target(&private, other.type_desc(), "Run", 0).is_err());
+}
+
 /// Resolution hands back the lazily loaded callee with its `FnId` and installs that id
 /// in the PIC; the hit reads the same function back through the `FuncTable`.
 #[test]

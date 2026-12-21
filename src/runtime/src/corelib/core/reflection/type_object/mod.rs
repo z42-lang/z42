@@ -4,7 +4,7 @@ mod allocation;
 use allocation::{build_type, build_type_ex, finish_type_initialization, TypeProjection};
 mod identity_projection;
 pub(in crate::corelib::core) use identity_projection::{has_collectible_component, type_from_identity};
-pub(super) use identity_projection::{declaration_owner_name, member_assemblies, projected_declaring_type};
+pub(super) use identity_projection::{member_assemblies, projected_declaring_type};
 use identity_projection::descriptor_from_key;
 
 // ── Type-object construction ────────────────────────────────────────────────
