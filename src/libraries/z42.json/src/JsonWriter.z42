@@ -106,12 +106,16 @@ internal class JsonWriteBuffer {
         this.Put(this._pretty ? ": " : ":");
     }
 
+    private static string[] Grow(string[] parts, int used) {
+        string[] bigger = new string[parts.Length * 2];
+        Array.Copy(parts, bigger, used);
+        return bigger;
+    }
+
     internal void Put(string s) {
         int n = this._n;
         if (n == this._parts.Length) {
-            string[] bigger = new string[n * 2];
-            Array.Copy(this._parts, bigger, n);
-            this._parts = bigger;
+            this._parts = JsonWriteBuffer.Grow(this._parts, n);
         }
         this._parts[n] = s;
         this._n = n + 1;
@@ -202,28 +206,42 @@ internal class JsonWriteBuffer {
         int n = s.Length;
         int start = 0;
         int escape = firstEscape;
+        string[] parts = this._parts;
+        int used = this._n;
+        string[] escapes = JsonWriteBuffer._escapes;
+        // 每轮最多追加一段普通文本和一个转义。循环内只更新局部游标，结束后再写回。
         while (escape >= 0) {
-            if (escape > start) { this.Put(s.Substring(start, escape - start)); }
-            this.Put(JsonWriteBuffer.Escape((int)s[escape]));
+            if (used + 2 > parts.Length) { parts = JsonWriteBuffer.Grow(parts, used); }
+            if (escape > start) {
+                parts[used] = s.Substring(start, escape - start);
+                used++;
+            }
+            parts[used] = escapes[(int)s[escape]];
+            used++;
             start = escape + 1;
             if (start == n) { break; }
             escape = s.IndexOfAnyAscii(JsonWriteBuffer._escapeChars, start);
         }
+        this._parts = parts;
+        this._n = used;
         if (start < n) { this.Put(s.Substring(start, n - start)); }
         this.Put("\"");
     }
 
     // C0 控制字符按码点查表。整文档与流式写出共用相同的短转义和大写十六进制。
-    private static readonly string[] _controls = new string[] {
-        "\\u0000", "\\u0001", "\\u0002", "\\u0003", "\\u0004", "\\u0005", "\\u0006", "\\u0007",
-        "\\b", "\\t", "\\n", "\\u000B", "\\f", "\\r", "\\u000E", "\\u000F",
-        "\\u0010", "\\u0011", "\\u0012", "\\u0013", "\\u0014", "\\u0015", "\\u0016", "\\u0017",
-        "\\u0018", "\\u0019", "\\u001A", "\\u001B", "\\u001C", "\\u001D", "\\u001E", "\\u001F"
-    };
+    internal static readonly string[] _escapes = JsonWriteBuffer.MakeEscapes();
 
-    internal static string Escape(int v) {
-        if (v == 34) { return "\\\""; }
-        if (v == 92) { return "\\\\"; }
-        return JsonWriteBuffer._controls[v];
+    private static string[] MakeEscapes() {
+        string[] controls = new string[] {
+            "\\u0000", "\\u0001", "\\u0002", "\\u0003", "\\u0004", "\\u0005", "\\u0006", "\\u0007",
+            "\\b", "\\t", "\\n", "\\u000B", "\\f", "\\r", "\\u000E", "\\u000F",
+            "\\u0010", "\\u0011", "\\u0012", "\\u0013", "\\u0014", "\\u0015", "\\u0016", "\\u0017",
+            "\\u0018", "\\u0019", "\\u001A", "\\u001B", "\\u001C", "\\u001D", "\\u001E", "\\u001F"
+        };
+        string[] escapes = new string[93];
+        Array.Copy(controls, escapes, controls.Length);
+        escapes[34] = "\\\"";
+        escapes[92] = "\\\\";
+        return escapes;
     }
 }
