@@ -17,6 +17,42 @@ class Owner {
 
 class Child : Owner {}
 
+Owner Visit(Owner owner) {
+    owner.Sibling++;
+    return owner;
+}
+
+bool Replace(Owner owner) {
+    owner.Value = Envelope.Empty;
+    GC.ForceCollect();
+    return false;
+}
+
+void CheckSwitch() {
+    var owner = new Owner();
+    owner.Sibling = 0L;
+    owner.Value = Envelope.Nested(Payload.Item(new Item(42)), "original");
+    int code = Visit(owner).Value switch {
+        Envelope.Nested(_, _) if Replace(owner) => -1,
+        Envelope.Nested(Payload.Item(item), "original") => item.Code,
+        _ => 0,
+    };
+    Assert.Equal(42, code);
+    Assert.Equal(1L, owner.Sibling);
+    Assert.True(owner.Value is Envelope.Empty);
+
+    owner.Value = Envelope.Nested(Payload.Empty, "another");
+    int hit = 0;
+    switch (Visit(owner).Value) {
+        case Envelope.Nested(_, _) if Replace(owner): hit = -1; break;
+        case Envelope.Nested(_, _): hit = 1; break;
+        default: hit = 2; break;
+    }
+    Assert.Equal(1, hit);
+    Assert.Equal(2L, owner.Sibling);
+    Assert.True(owner.Value is Envelope.Empty);
+}
+
 void Fill(Owner owner, Watch watch) {
     var item = new Item(42);
     watch.Weak = WeakHandle.MakeWeak(item);
@@ -34,6 +70,7 @@ void CheckLive(Owner owner, Watch watch) {
 }
 
 void Main() {
+    CheckSwitch();
     var watch = new Watch();
     var owner = new Child();
     owner.Sibling = 17L;

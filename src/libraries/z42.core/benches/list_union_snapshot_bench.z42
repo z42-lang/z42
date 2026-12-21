@@ -28,3 +28,21 @@ void bench_readonly_union_snapshot(Bencher b) {
     Assert.True(view.ToArray()[255] is Entry.Text("x"));
     b.iter(() => { GC.KeepAlive(view.ToArray()); });
 }
+
+class EntryHolder {
+    internal Entry Value;
+
+    public int Kind() => this.Value switch {
+        Entry.Empty => 0,
+        Entry.Text(_) => 1,
+        Entry.Pair(_, _) => 2,
+    };
+}
+
+[Benchmark]
+void bench_union_field_switch(Bencher b) {
+    var holder = new EntryHolder();
+    holder.Value = Entry.Pair(1, 2);
+    Assert.Equal(2, holder.Kind());
+    b.iter(() => { GC.KeepAlive(holder.Kind()); });
+}

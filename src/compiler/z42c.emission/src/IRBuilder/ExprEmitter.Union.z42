@@ -6,16 +6,21 @@ using Z42.Semantics;
 using Z42.Symbols;
 
 public sealed partial class ExprEmitter {
-    // A tag test consumes no payload. Decide before emitting the receiver so fallback
-    // cannot run a getter or a receiver with side effects twice.
-    internal TypedReg _tryUnionFieldTest(BoundIsPatternExpr test) {
-        if (!(test.E is BoundMember) || !(test.Pat is BoundPositionalPattern)) { return null; }
-        var member = test.E as BoundMember;
-        var pattern = test.Pat as BoundPositionalPattern;
-        if (member.InstGetter != null || pattern.UnionCase == null) { return null; }
+    private static bool _onlyUnionTag(BoundPattern pat) {
+        if (!(pat is BoundPositionalPattern)) { return false; }
+        var pattern = pat as BoundPositionalPattern;
+        if (pattern.UnionCase == null) { return false; }
         for (int i = 0; i < pattern.ElemCount; i++) {
-            if (!(pattern.Elems[i] is BoundWildcardPattern)) { return null; }
+            if (!(pattern.Elems[i] is BoundWildcardPattern)) { return false; }
         }
+        return true;
+    }
+
+    internal TypedReg _tryUnionFieldTest(BoundIsPatternExpr test) {
+        if (!(test.E is BoundMember) || !ExprEmitter._onlyUnionTag(test.Pat)) { return null; }
+        var member = test.E as BoundMember;
+        if (member.InstGetter != null) { return null; }
+        var pattern = test.Pat as BoundPositionalPattern;
         TypedReg tag = this._access._tryReadUnionField(member.Target, member.MemberName, member.Type(), true);
         return tag == null ? null : this._emitUnionTagMatch(tag, pattern.UnionCase.Tag);
     }
@@ -39,15 +44,6 @@ public sealed partial class ExprEmitter {
             this._packUnionField(parts, layout.PayloadOffset + field.Offset, field, value);
         }
         return this._materializeUnion(parts, type, layout, storage);
-    }
-
-    // The switch snapshot dominates every arm. Payload subpatterns use their own subject.
-    internal TypedReg _switchUnionTag(TypedReg packed, Z42Type type, int count) {
-        if (count < 2 || UnionCaseSymbol.UnionOf(type) == null) { return null; }
-        type = this._ctx.ConcreteUnionType(type);
-        UnionStorageLayout layout = UnionStorageLayout.For(type);
-        if (layout == null || !layout.SupportsInlineStorage()) { return null; }
-        return this._unionTag(packed, type, layout);
     }
 
     internal TypedReg _unionTag(TypedReg packed, Z42Type type, UnionStorageLayout layout) {
@@ -179,8 +175,43 @@ public sealed partial class ExprEmitter {
         return boxed;
     }
 
-    internal TypedReg _emitMatchSubject(BoundExpr expr) {
-        return this._snapshotUnion(this.Emit(expr), expr.Type());
+    // Decide before evaluating the receiver. Even a later arm must observe the
+    // original payload if an earlier guard replaces the field.
+    private static bool _tagOnlySwitch(BoundSwitchArm[] arms, BoundSwitchCase[] cases, int count) {
+        for (int i = 0; i < count; i++) {
+            BoundPattern pat;
+            if (arms != null) {
+                if (!arms[i].HasPattern) { continue; }
+                pat = arms[i].Pattern;
+            } else {
+                if (!cases[i].HasPattern) { continue; }
+                pat = cases[i].Pattern;
+            }
+            if (!(pat is BoundWildcardPattern) && !ExprEmitter._onlyUnionTag(pat)) { return false; }
+        }
+        return true;
+    }
+
+    internal TypedReg _emitMatchSubject(BoundExpr expr, BoundSwitchArm[] arms, BoundSwitchCase[] cases,
+                                       int count, ref TypedReg tag) {
+        if (UnionCaseSymbol.UnionOf(expr.Type()) == null) { return this.Emit(expr); }
+        Z42Type type = this._ctx.ConcreteUnionType(expr.Type());
+        UnionStorageLayout layout = UnionStorageLayout.For(type);
+        TypedReg value = null;
+        if (expr is BoundMember && layout != null && layout.Size > 8) {
+            var member = expr as BoundMember;
+            if (member.InstGetter == null) {
+                bool tagOnly = ExprEmitter._tagOnlySwitch(arms, cases, count);
+                // The field read already owns a fresh slot when payloads are needed.
+                value = this._access._tryReadUnionField(member.Target, member.MemberName, type, tagOnly);
+                if (value != null && tagOnly) { tag = value; return value; }
+            }
+        }
+        if (value == null) { value = this._snapshotUnion(this.Emit(expr), expr.Type()); }
+        if (count >= 2 && layout != null && layout.SupportsInlineStorage()) {
+            tag = this._unionTag(value, type, layout);
+        }
+        return value;
     }
 
     // Struct builtins consume a frame slot even when the union fits in one register.

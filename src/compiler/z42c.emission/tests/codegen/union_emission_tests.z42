@@ -950,3 +950,19 @@ void test_wide_union_field_tag_only_reads() {
     Assert.True(payload.Contains("__union_field_read"));
     Assert.False(payload.Contains("__union_field_tag"));
 }
+
+[Test]
+void test_switch_reads_wide_field_once() {
+    string prefix = "union Choice { None, Pair(string, string) } class Holder { private Choice _item; ";
+    string tags = IrDump.DumpModule(prefix + "int Kind() => this._item switch { "
+        + "Choice.None => 0, Choice.Pair(_, _) => 1 }; }");
+    Assert.Equal(2, tags.Split("__union_field_tag").Length);
+    Assert.False(tags.Contains("__union_field_read"));
+    Assert.False(tags.Contains("struct_alloc"));
+
+    string payload = IrDump.DumpModule(prefix + "string Read() { switch (this._item) { "
+        + "case Choice.None: return \"\"; case Choice.Pair(_, x): return x; default: return \"\"; } } }");
+    Assert.Equal(2, payload.Split("__union_field_read").Length);
+    Assert.False(payload.Contains("__union_field_tag"));
+    Assert.False(payload.Contains("struct_copy"));
+}

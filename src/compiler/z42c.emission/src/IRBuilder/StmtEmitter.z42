@@ -317,8 +317,8 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
     // switch (subject) { case P: body; default: body }（镜像 C# EmitBoundSwitchStmt）：
     // 等值比较链；break → sw_end，continue 透传外层 loop。
     private void _emitSwitch(BoundSwitch sw) {
-        TypedReg subj = this._fe._expr._emitMatchSubject(sw.Subject);
-        TypedReg unionTag = this._fe._expr._switchUnionTag(subj, sw.Subject.Type(), sw.CaseCount);
+        TypedReg unionTag = null;
+        TypedReg subj = this._fe._expr._emitMatchSubject(sw.Subject, null, sw.Cases, sw.CaseCount, ref unionTag);
         string endL = this._fe._ctx.Fresh("sw_end");
         string outerCont = this._fe._ctx.InLoop() ? this._fe._ctx.CurContinue() : endL;
         // switch：break→本 sw_end（floor=当前深）；continue 转发外层循环 → floor 继承外层 continue-floor
