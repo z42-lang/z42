@@ -1,0 +1,35 @@
+namespace Z42DocIndexCacheBench;
+
+using Std.Harness;
+using Std.IO;
+using Z42.Doc;
+
+void measure_index(Bencher b, bool cached) {
+    string root = Directory.CreateTempDir("z42doc-index-bench");
+    try {
+        for (int i = 0; i < 24; i++) {
+            string id = "C" + i.ToString();
+            string source = "namespace Example;\npublic class " + id + " {\n";
+            for (int j = 0; j < 16; j++) {
+                source = source + "/// 第 " + j.ToString() + " 个字段 😀\n"
+                    + "/// The next line carries a short description of the value.\n"
+                    + "public int Field" + j.ToString() + ";\n";
+            }
+            File.WriteAllText(Path.Join(root, id + ".z42"), source + "}\n");
+        }
+        SourceFile[] files = SourceTree.Collect(root);
+        string cache = cached ? Path.Join(root, "index.idx") : "";
+        IndexCache.Build(root, files, cache);
+        b.iter(() => {
+            GC.KeepAlive(IndexCache.Build(root, files, cache));
+        });
+    } finally {
+        Directory.Delete(root, true);
+    }
+}
+
+[Benchmark]
+void bench_warm_index(Bencher b) { measure_index(b, true); }
+
+[Benchmark]
+void bench_uncached_index(Bencher b) { measure_index(b, false); }
