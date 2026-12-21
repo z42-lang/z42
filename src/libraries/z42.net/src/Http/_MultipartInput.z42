@@ -1,0 +1,126 @@
+namespace Std.Net.Http;
+
+using Std.Encoding;
+using Std.IO;
+
+// 正文不经文本解码。仅在 CR 处向前探查，完整匹配分隔行后才消费它。
+// 首行前补一个虚拟 CRLF，使首个边界和后续边界使用相同的判定。
+internal sealed class _MultipartInput {
+    private Stream _source;
+    private byte[] _marker;
+    private byte[] _buffer = new byte[8192];
+    private int _start;
+    private int _end;
+    private bool _eof;
+    internal bool AtBoundary;
+    internal bool Final;
+
+    internal _MultipartInput(Stream source, string boundary) {
+        this._source = source;
+        this._marker = Utf8.GetBytes("\r\n--" + boundary);
+        this._buffer[0] = (byte)13;
+        this._buffer[1] = (byte)10;
+        this._end = 2;
+    }
+
+    // 只在当前数据不足以判断边界时补读。游标以当前候选行起点为基准，搬移后仍有效。
+    private bool Ensure(int count) {
+        while (this._end - this._start < count) {
+            if (this._eof) return false;
+            if (this._start > 0) {
+                int left = this._end - this._start;
+                if (left > 0) Array.CopyRange(this._buffer, this._start, this._buffer, 0, left);
+                this._start = 0;
+                this._end = left;
+            }
+            int n = this._source.Read(this._buffer, this._end, this._buffer.Length - this._end);
+            if (n < 0 || n > this._buffer.Length - this._end) throw new IOException("multipart: invalid read count");
+            if (n == 0) this._eof = true;
+            this._end += n;
+        }
+        return true;
+    }
+
+    private int Peek(int offset) {
+        if (!this.Ensure(offset + 1)) return -1;
+        return (int)this._buffer[this._start + offset] & 255;
+    }
+
+    private bool TryDelimiter() {
+        int pos = 0;
+        while (pos < this._marker.Length) {
+            if (this.Peek(pos) != (int)this._marker[pos]) return false;
+            pos++;
+        }
+        bool final = this.Peek(pos) == 45 && this.Peek(pos + 1) == 45;
+        if (final) pos += 2;
+        // 分隔行允许水平留白。限定探查范围，避免为伪边界保留无限长的文件内容。
+        while (this.Peek(pos) == 32 || this.Peek(pos) == 9) {
+            pos++;
+            if (pos >= this._buffer.Length - 2) return false;
+        }
+        if (this.Peek(pos) == 13 && this.Peek(pos + 1) == 10) pos += 2;
+        else if (!final || this.Peek(pos) != -1) return false;
+        this._start += pos;
+        this.AtBoundary = true;
+        this.Final = final;
+        return true;
+    }
+
+    // dest 为 null 时跳过正文。返回已确定属于正文的连续片段，不等待下一个候选行。
+    internal int ReadPayload(byte[] dest, int offset, int count) {
+        if (this.AtBoundary || count == 0) return 0;
+        if (!this.Ensure(1)) throw _MultipartHeaders.Bad("missing closing delimiter");
+        if ((int)this._buffer[this._start] == 13 && this.TryDelimiter()) return 0;
+        int take = this._end - this._start;
+        if (take > count) take = count;
+        int n = 1;
+        while (n < take) {
+            int at = this._start + n;
+            if ((int)this._buffer[at] == 13 && (at + 1 == this._end || (int)this._buffer[at + 1] == 10)) break;
+            n++;
+        }
+        if (dest != null) Array.CopyRange(this._buffer, this._start, dest, offset, n);
+        this._start += n;
+        return n;
+    }
+
+    internal HttpHeaders ReadHeaders(int maxBytes) {
+        var headers = new HttpHeaders();
+        int left = maxBytes;
+        while (true) {
+            string line = this.ReadLine(ref left);
+            if (line.Length == 0) break;
+            _MultipartHeaders.AddLine(headers, line);
+        }
+        this.AtBoundary = false;
+        return headers;
+    }
+
+    private string ReadLine(ref int left) {
+        var line = new MemoryStream();
+        while (true) {
+            if (left < 2) throw _MultipartHeaders.Limit("part headers too large");
+            int c = this.Peek(0);
+            if (c == 13 && this.Peek(1) == 10) {
+                this._start += 2;
+                left -= 2;
+                break;
+            }
+            if (c < 32 && c != 9 || c == 127) throw _MultipartHeaders.Bad("invalid part header");
+            line.WriteByte((byte)c);
+            this._start++;
+            left--;
+        }
+        try {
+            return Utf8.GetString(line.ToArray());
+        } catch (FormatException e) {
+            throw _MultipartHeaders.Bad("invalid UTF-8 in part headers");
+        }
+    }
+
+    // 读完帧内尾声与 HTTP 终止块后，服务端才能安全复用连接。
+    internal void Finish() {
+        while (this.Ensure(1)) this._start = this._end;
+    }
+}
