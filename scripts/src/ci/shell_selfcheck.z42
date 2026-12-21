@@ -102,6 +102,11 @@ void _ciGoldenChecks() {
 
 void _ciBenchCacheChecks(string root) {
     string workflow = File.ReadAllText(Path.Join(root, ".github/workflows/bench-pr.yml"));
+    string ci = File.ReadAllText(Path.Join(root, ".github/workflows/ci.yml"));
+    foreach (var planner in new string[]{ _ciJobSection(ci, "changes"), _ciJobSection(workflow, "bench-scope") }) {
+        _gateAssert(planner.Contains("runs-on: ubuntu-24.04-arm") && planner.Contains("xtask-only: \"true\"")
+            && !planner.Contains("rid: linux-x64"), "ARM planners bootstrap only xtask with the host SDK");
+    }
     string warm = _ciJobSection(workflow, "bench-cache-warm");
     _gateAssert(warm.Contains("save-if: ${{ github.event_name != 'pull_request' }}")
         && warm.Contains("if: steps.rust-cache.outputs.cache-hit != 'true'"), "read-only PRs and no rebuild on exact cache hits");
@@ -109,7 +114,7 @@ void _ciBenchCacheChecks(string root) {
         string section = _ciJobSection(workflow, job);
         int cache = section.IndexOf("- *bench-cache");
         int seed = section.IndexOf(job == "bench-vm-criterion" ? "- &seed-base" : "- *seed-base");
-        _gateAssert(cache >= 0 && cache < seed && seed < section.IndexOf("uses: ./.github/actions/ci-bootstrap"),
+        _gateAssert(section.Contains("runs-on: ubuntu-latest") && cache >= 0 && cache < seed && seed < section.IndexOf("uses: ./.github/actions/ci-bootstrap"),
             "both measurements start with independent dependency copies: " + job);
     }
     string body = _ciShellBody(workflow, "- &seed-base");
@@ -150,7 +155,9 @@ void _ciSchedulingChecks() {
         section = section.Substring(0, section.IndexOf("matrix:"));
         _gateAssert(section.Contains("fail-fast: ${{ github.event_name == 'pull_request' }}"), "PR matrix failure releases sibling jobs: " + name);
     }
-    _gateAssert(workflow.Substring(workflow.IndexOf("\n  ci-ok:")).Contains("if: always()"), "cancelled current-head validation still reaches the required aggregate gate");
+    string aggregate = _ciJobSection(workflow, "ci-ok");
+    _gateAssert(aggregate.Contains("if: always()") && aggregate.Contains("runs-on: ubuntu-slim")
+        && !aggregate.Contains("uses:"), "aggregate runs even after cancellation without checkout or build dependencies");
     _gateAssert(!workflow.Contains("ci-macos-arm64-") && !workflow.Contains("macos_queue")
         && !workflow.Contains("queue: max"), "product jobs have no repository-defined macOS slot or queue limit");
     _gateAssert(release.Contains("group: publish-nightly-${{ github.ref }}"), "only nightly writes retain their correctness mutex");
