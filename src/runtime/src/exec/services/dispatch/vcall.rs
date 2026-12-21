@@ -7,6 +7,7 @@ use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ModuleHandle, 
 
 use crate::exec::args::CallArgs;
 use crate::exec::ir_lower::lookup::fn_of;
+use crate::exec::ops::shared_interface;
 use crate::exec::ops::vcall::{resolve_frame_vcall, VCallTarget};
 use crate::exec::outcome::ExecOutcome;
 use crate::exec::type_param_env::TypeParamEnv;
@@ -147,6 +148,38 @@ unsafe fn dispatch_vcall_common(
                 }
             }
             return on_local(func, Some(id), obj_val, regs, arg_regs, reader_site);
+        }
+    }
+
+    // A plugin row belongs to its assembly's interpreter plans. Never
+    // publish it as a host function id, even when the host is running JIT.
+    if module.private.is_none() && matches!(&obj_val, Value::Object(obj) if shared_interface::is_plugin(ctx, obj))
+        && method_str.contains('#')
+    {
+        let result = (|| {
+            anyhow::ensure!(mta.is_empty(), "Unsupported generic plugin call {method_str}");
+            reg_ref(regs, dst)?;
+            let mut args = Vec::with_capacity(arg_regs.len() + 1);
+            args.push(obj_val);
+            for &reg in arg_regs {
+                args.push(*reg_ref(regs, reg)?);
+            }
+            shared_interface::invoke(ctx, module, method_str, &args)
+        })();
+        match result {
+            Ok(ExecOutcome::Returned(value)) => {
+                unsafe { native_regs_mut(frame)[dst as usize] = value.unwrap_or(Value::Null) };
+                return 0;
+            }
+            Ok(ExecOutcome::Thrown(exc)) => {
+                ctx.exec().set_exception(exc);
+                return 1;
+            }
+            Ok(_) => {
+                let err = crate::exec::outcome::reject_suspension(ctx, "plugin interface");
+                return status_to_frame_rc(raise_op_error(ctx, Some(module), err.into()));
+            }
+            Err(err) => return status_to_frame_rc(raise_op_error(ctx, Some(module), err.into())),
         }
     }
 
