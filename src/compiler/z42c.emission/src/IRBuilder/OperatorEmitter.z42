@@ -25,7 +25,7 @@ public sealed class OperatorEmitter {
         if ((sop == "==" || sop == "!=") && PackedUnion.HasInlineStorage(b.Left.Type())) {
             return this._emitUnionEquality(b.Left, b.Right, sop == "==");
         }
-        TypedReg a = this._ee.Emit(b.Left);
+        TypedReg a = this._ee._emitBefore(b.Left, b.Right);
         TypedReg c = this._ee.Emit(b.Right);
         string op = b.Op;
         if (op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=") {

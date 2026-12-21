@@ -16,41 +16,11 @@ public sealed partial class CallEmitter {
     private ExprEmitter _ee;   // 反向引用：递归 .Emit() + struct/typeof/cast 谓词委回 ExprEmitter
     public CallEmitter(EmitContext ctx, ExprEmitter ee) { this._ctx = ctx; this._ee = ee; }
 
-    // 从末尾跳过只读实参，避免给参数转发引入副本。复合表达式保守地视为可能写局部槽。
-    private static bool _readOnlyArgument(BoundExpr e) {
-        return e is BoundIdent || e is BoundCapturedIdent || e is BoundLambda
-            || e is BoundLitInt || e is BoundLitStr || e is BoundLitBool
-            || e is BoundLitChar || e is BoundLitFloat || e is BoundLitNull;
-    }
-
-    // 实参按形参顺序求值，接收者随后求值。ref 保留地址，按值传递的实参须在后续写入前定值。
     internal TypedReg[] _emitArgs(BoundExpr[] expressions, int count, bool copyStructs, BoundExpr receiver = null) {
         TypedReg[] args = new TypedReg[count];
-        int lastWrite = count;
-        if (receiver == null || CallEmitter._readOnlyArgument(receiver)) {
-            lastWrite = count - 1;
-            while (lastWrite > 0 && CallEmitter._readOnlyArgument(expressions[lastWrite])) { lastWrite--; }
-        }
-        for (int i = 0; i < count; i = i + 1) {
-            BoundExpr expression = expressions[i];
-            int firstTemp = this._ctx.NextReg;
-            TypedReg a = this._ee.Emit(expression);
-            if (expression is BoundRefArg) {
-                args[i] = a;
-            } else if (UnionCaseSymbol.UnionOf(expression.Type()) != null) {
-                args[i] = this._ee._snapshotUnion(a, expression.Type());
-            } else if (copyStructs && !(expression is BoundNew) && this._ee._isBlobStruct(expression.Type())) {
-                string sn = this._ee._blobStructName(expression.Type());
-                int sz = this._ctx.Gen.Layouts.StructSize(sn);
-                TypedReg cp = this._ctx.Alloc(IrType.Ref);
-                this._ctx.Emit(new StructAllocInstr(cp, this._ee._blobAllocationName(expression.Type(), sn), sz));
-                this._ctx.Emit(new StructCopyInstr(cp, a, sz));
-                args[i] = cp;
-            } else if (i < lastWrite && a.Id < firstTemp) {
-                // Emit 可能直接返回已有局部槽（含赋值表达式）。新分配的临时寄存器已独立。
-                args[i] = this._ctx.Alloc(a.Type);
-                this._ctx.Emit(new CopyInstr(args[i], a));
-            } else { args[i] = a; }
+        int lastWrite = ExprEmitter.LastPossibleWrite(expressions, count, receiver);
+        for (int i = 0; i < count; i++) {
+            args[i] = this._ee._emitOperand(expressions[i], i < lastWrite, copyStructs);
         }
         return args;
     }
