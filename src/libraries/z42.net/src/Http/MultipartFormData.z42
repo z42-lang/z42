@@ -1,0 +1,107 @@
+namespace Std.Net.Http;
+
+using Std.Collections;
+using Std.Crypto;
+using Std.Encoding;
+using Std.IO;
+
+/// 按添加顺序编码 multipart/form-data。支持重复的字段名和多个文件。
+///
+/// 通过 HttpRequest.SetMultipartForm 绑定到一个请求，绑定后不能再添加内容或重复绑定。
+/// 字段和各段头以 UTF-8 暂存，文件从调用方提供的流按需读取。
+public sealed class MultipartFormData {
+    private List<_MultipartSegment> _segments = new List<_MultipartSegment>();
+    private string _boundary;
+
+    /// 使用系统随机数生成本次表单的边界。需要平台支持系统熵源。
+    public MultipartFormData() {
+        this._boundary = "z42-" + Hex.Encode(SecureRandom.GetBytes(16));
+    }
+
+    /// 分隔各段的边界值，不含分隔行开头的两个连字符。
+    public string Boundary => this._boundary;
+
+    /// 追加文本字段，保留原始换行和空值。字段名不能含控制字符。
+    public MultipartFormData AddField(string name, string value) {
+        this.CheckMutable();
+        if (value == null) throw new ArgumentNullException("value");
+        string header = this.Disposition(name) + "\r\n\r\n";
+        this.AppendText(header + value);
+        return this;
+    }
+
+    /// 从当前位置追加文件。调用方负责提供文件名、保持流可读和内容稳定，并在发送完成后关闭流。
+    ///
+    /// 可定位的流使用加入时的剩余范围，提前结束抛 EndOfStreamException。
+    /// 只能向前读取的流读到 EOF，同一个这样的流只能加入一次。不要传入本机完整路径。
+    /// 文件名不能含控制字符，媒体类型使用可打印 ASCII。
+    public MultipartFormData AddFile(string name, string fileName, Stream content,
+                                     string contentType = "application/octet-stream") {
+        this.CheckMutable();
+        if (content == null) throw new ArgumentNullException("content");
+        if (!content.CanRead()) throw new ArgumentException("multipart: file is not readable");
+        MultipartFormData.CheckContentType(contentType);
+        string header = this.Disposition(name) + "; filename=\"" + MultipartFormData.Quote(fileName)
+            + "\"\r\nContent-Type: " + contentType + "\r\n\r\n";
+        var file = new _MultipartSegment(content);
+        if (file.Size < 0L) {
+            for (int i = 0; i < this._segments.Count; i++) {
+                if (this._segments[i].Source == content) {
+                    throw new ArgumentException("multipart: cannot repeat a forward-only source");
+                }
+            }
+        }
+        this.AppendText(header);
+        this._segments.Add(file);
+        return this;
+    }
+
+    internal Stream OpenBody() {
+        this.CheckMutable();
+        this.AppendText(this.Delimiter() + "--\r\n");
+        var segments = this._segments;
+        this._segments = null;
+        return new _MultipartStream(segments);
+    }
+
+    private void CheckMutable() {
+        if (this._segments == null) throw new InvalidOperationException("multipart: form already bound");
+    }
+
+    private void AppendText(string text) {
+        this._segments.Add(new _MultipartSegment(new MemoryStream(Utf8.GetBytes(text))));
+    }
+
+    private string Delimiter() {
+        return (this._segments.Count == 0 ? "--" : "\r\n--") + this._boundary;
+    }
+
+    private string Disposition(string name) {
+        return this.Delimiter() + "\r\nContent-Disposition: form-data; name=\""
+            + MultipartFormData.Quote(name) + "\"";
+    }
+
+    private static string Quote(string value) {
+        if (value == null) throw new ArgumentNullException("multipart: name or filename");
+        for (int i = 0; i < value.Length; i++) {
+            int c = (int)value.CharAt(i);
+            if (c < 32 || c == 127) throw new ArgumentException("multipart: control character in name");
+        }
+        return value.Replace("\\", "\\\\").Replace("\"", "\\\"");
+    }
+
+    private static void CheckContentType(string value) {
+        if (value == null) throw new ArgumentNullException("contentType");
+        int slash = -1;
+        int end = value.Length;
+        for (int i = 0; i < value.Length; i++) {
+            char c = value.CharAt(i);
+            if ((int)c < 32 || (int)c > 126) throw new ArgumentException("multipart: invalid content type");
+            if (i >= end) continue;
+            if (c == ';') end = i;
+            else if (c == '/' && slash < 0) slash = i;
+            else if ("()<>@,:\\\"/[]?= ".IndexOf(c) >= 0) throw new ArgumentException("multipart: invalid media type");
+        }
+        if (slash <= 0 || slash >= end - 1) throw new ArgumentException("multipart: expected type/subtype");
+    }
+}

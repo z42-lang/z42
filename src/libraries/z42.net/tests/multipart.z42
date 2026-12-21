@@ -1,0 +1,187 @@
+// requires-caps: entropy
+namespace Z42NetMultipartTests;
+
+using Std.Encoding;
+using Std.Harness;
+using Std.IO;
+using Std.Net.Http;
+
+HttpRequest request() {
+    return new HttpRequest(HttpMethod.Post, "http://localhost/upload");
+}
+
+Stream bodyOf(HttpRequest req) {
+    var body = req.BodyStream;
+    if (body == null) throw new InvalidOperationException("missing multipart body");
+    return body;
+}
+
+class ShortFile : Stream {
+    public int Reads;
+    public bool Closed;
+    public override bool CanRead() { return !this.Closed; }
+    public override void Close() { this.Closed = true; }
+    public override int Read(byte[] buffer, int offset, int count) {
+        this.Reads++;
+        if (this.Reads == 3) return 0;
+        buffer[offset] = (byte)this.Reads;
+        return 1;
+    }
+}
+
+class DeclaredFile : Stream {
+    public long Size;
+    public int Reads;
+    public long Cursor;
+    public override bool CanRead() { return true; }
+    public override bool CanSeek() { return true; }
+    public override long Length() { return this.Size; }
+    public override long Position() { return this.Cursor; }
+    public override long Seek(long offset, int origin) {
+        this.Cursor = offset;
+        return offset;
+    }
+    public override int Read(byte[] buffer, int offset, int count) {
+        this.Reads++;
+        return 0;
+    }
+}
+
+[Test]
+void fields_preserve_order_escaping_and_utf8_byte_length() {
+    var form = new MultipartFormData();
+    form.AddField("城市", "上海😀\n第二行").AddField("城市", "").AddField("a\"\\b", "x");
+    var req = request().SetBody(Utf8.GetBytes("old")).SetHeader("content-type", "text/plain");
+    req.AddHeader("Content-Length", "3").AddHeader("TRANSFER-Encoding", "chunked");
+    req.SetMultipartForm(form);
+    Assert.Null(req.Body);
+    Assert.Equal(1, req.Headers.Count());
+    Assert.Equal("multipart/form-data; boundary=" + form.Boundary, req.Headers.Get("Content-Type"));
+    string start = "--" + form.Boundary + "\r\nContent-Disposition: form-data; name=\"";
+    string expected = start + "城市\"\r\n\r\n上海😀\n第二行\r\n" + start + "城市\"\r\n\r\n\r\n"
+        + start + "a\\\"\\\\b\"\r\n\r\nx\r\n--" + form.Boundary + "--\r\n";
+    var body = bodyOf(req);
+    Assert.True(body.CanSeek());
+    Assert.Equal((long)Utf8.GetBytes(expected).Length, req.BodyStreamLength);
+    Assert.Equal(expected, Utf8.GetString(body.ReadAllBytes()));
+    Assert.Equal(req.BodyStreamLength, body.Position());
+    Assert.Equal(-1, body.ReadByte());
+}
+
+[Test]
+void empty_form_has_only_closing_delimiter_and_freezes_on_binding() {
+    var form = new MultipartFormData();
+    var body = bodyOf(request().SetMultipartForm(form));
+    Assert.Equal("--" + form.Boundary + "--\r\n", Utf8.GetString(body.ReadAllBytes()));
+    Assert.Throws("InvalidOperationException", () => form.AddField("late", "edit"));
+    Assert.Throws("InvalidOperationException", () => form.AddFile("late", "edit", new MemoryStream()));
+    var req = request().SetBody(Utf8.GetBytes("keep"));
+    Assert.Throws("InvalidOperationException", () => req.SetMultipartForm(form));
+    Assert.Equal("keep", Utf8.GetString(req.Body));
+    Assert.Equal(0, req.Headers.Count());
+}
+
+[Test]
+void empty_and_binary_files_at_nonzero_offsets_include_only_the_captured_ranges() {
+    var data = new MemoryStream();
+    data.WriteAllBytes(new byte[] { 1, 0, 255, 13, 10 });
+    var form = new MultipartFormData();
+    form.AddFile("f", "empty", data);
+    data.Seek(1L, SeekOrigin.Begin);
+    form.AddFile("f", "图\".bin", data, "image/png");
+    data.Seek(0L, SeekOrigin.End);
+    data.WriteByte((byte)42);
+    string head = "--" + form.Boundary + "\r\nContent-Disposition: form-data; name=\"f\"; filename=\"";
+    var expected = new MemoryStream();
+    expected.WriteAllBytes(Utf8.GetBytes(head + "empty\"\r\nContent-Type: application/octet-stream\r\n\r\n\r\n"
+        + head + "图\\\".bin\"\r\nContent-Type: image/png\r\n\r\n"));
+    long start = expected.Position();
+    expected.WriteAllBytes(new byte[] { 0, 255, 13, 10 });
+    expected.WriteAllBytes(Utf8.GetBytes("\r\n--" + form.Boundary + "--\r\n"));
+    var body = bodyOf(request().SetMultipartForm(form));
+    Assert.Equal(6L, data.Position());
+    Assert.Equal(expected.Length(), body.Length());
+    Assert.Equal(Hex.Encode(expected.ToArray()), Hex.Encode(body.ReadAllBytes()));
+    Assert.Equal(start + 1L, body.Seek(start + 1L, SeekOrigin.Begin));
+    Assert.Equal(255, body.ReadByte());
+    Assert.Equal(start, body.Seek(-2L, SeekOrigin.Current));
+    Assert.Equal(0, body.ReadByte());
+    Assert.Equal(body.Length() - 2L, body.Seek(-2L, SeekOrigin.End));
+    Assert.Equal("\r\n", Utf8.GetString(body.ReadAllBytes()));
+    Assert.Throws("ArgumentOutOfRangeException", () => body.Seek(Int64.MaxValue, SeekOrigin.Current));
+    Assert.Equal(body.Length(), body.Position());
+    body.Seek(0L, SeekOrigin.Begin);
+    Assert.Equal(Hex.Encode(expected.ToArray()), Hex.Encode(body.ReadAllBytes()));
+    body.Close();
+    Assert.True(data.CanRead());
+    Assert.False(body.CanRead());
+    Assert.Throws("InvalidOperationException", () => body.ReadByte());
+}
+
+[Test]
+void forward_only_file_is_lazy_and_short_reads_do_not_end_the_form() {
+    var file = new ShortFile();
+    var form = new MultipartFormData();
+    form.AddFile("f", "two", file).AddField("tail", "ok");
+    Assert.Throws("ArgumentException", () => form.AddFile("g", "again", file));
+    var req = request().SetMultipartForm(form);
+    var body = bodyOf(req);
+    Assert.False(body.CanSeek());
+    Assert.Equal(-1L, req.BodyStreamLength);
+    Assert.Throws("NotSupportedException", () => body.Length());
+    Assert.Throws("NotSupportedException", () => body.Seek(0L, SeekOrigin.Begin));
+    string head = "--" + form.Boundary + "\r\nContent-Disposition: form-data; name=\"f\"; filename=\"two\""
+        + "\r\nContent-Type: application/octet-stream\r\n\r\n";
+    Assert.Equal(head, Utf8.GetString(body.ReadExactly(Utf8.GetBytes(head).Length)));
+    byte[] buf = new byte[4];
+    Assert.Equal(0, body.Read(buf, 4, 0));
+    Assert.Equal(0, file.Reads);
+    Assert.Equal(1, body.Read(buf, 2, 2));
+    Assert.Equal(1, (int)buf[2]);
+    Assert.Equal(2, body.ReadByte());
+    string tail = "\r\n--" + form.Boundary + "\r\nContent-Disposition: form-data; name=\"tail\"\r\n\r\nok"
+        + "\r\n--" + form.Boundary + "--\r\n";
+    Assert.Equal(tail, Utf8.GetString(body.ReadAllBytes()));
+    Assert.Equal(3, file.Reads);
+    body.Close();
+    Assert.False(file.Closed);
+}
+
+[Test]
+void large_file_lengths_are_not_narrowed_or_read_and_premature_eof_fails() {
+    var file = new DeclaredFile();
+    file.Size = 4294967296L;
+    var form = new MultipartFormData();
+    var req = request().SetMultipartForm(form.AddFile("f", "big", file));
+    Assert.True(req.BodyStreamLength > file.Size);
+    var body = bodyOf(req);
+    body.Seek(4294967295L, SeekOrigin.Begin);
+    Assert.Equal(0, file.Reads);
+    Assert.Throws("EndOfStreamException", () => body.ReadByte());
+    Assert.Equal(1, file.Reads);
+    Assert.True(file.Cursor > 2147483647L);
+    file.Size = Int64.MaxValue;
+    var tooBig = new MultipartFormData();
+    tooBig.AddFile("f", "overflow", file);
+    file.Cursor = 0L;
+    tooBig.AddFile("f", "overflow", file);
+    Assert.Throws("IOException", () => req.SetMultipartForm(tooBig));
+    Assert.True(req.BodyStream == body);
+}
+
+[Test]
+void rejected_parts_leave_no_partial_headers() {
+    var form = new MultipartFormData();
+    var file = new MemoryStream();
+    Assert.Throws("ArgumentException", () => form.AddField("a\r\nX: y", "bad"));
+    Assert.Throws("ArgumentException", () => form.AddFile("f", "a\nb", file));
+    Assert.Throws("ArgumentException", () => form.AddFile("f", "a\0b", file));
+    Assert.Throws("ArgumentException", () => form.AddFile("f", "a", file, "text/plain;\r\nX: y"));
+    Assert.Throws("ArgumentException", () => form.AddFile("f", "a", file, "bad"));
+    Assert.Throws("ArgumentException", () => form.AddFile("f", "a", new Stream()));
+    Assert.Throws("ArgumentNullException", () => form.AddFile("f", "a", null));
+    Assert.Throws("ArgumentNullException", () => form.AddField("f", null));
+    Assert.Throws("ArgumentNullException", () => request().SetMultipartForm(null));
+    var body = bodyOf(request().SetMultipartForm(form));
+    Assert.Equal("--" + form.Boundary + "--\r\n", Utf8.GetString(body.ReadAllBytes()));
+}

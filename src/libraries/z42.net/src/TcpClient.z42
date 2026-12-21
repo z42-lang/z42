@@ -12,6 +12,23 @@
 //!
 //! wasm32 目标上所有 socket 操作抛 `NetUnsupportedException`。
 //!
+//! ## 流式上传表单和文件
+//!
+//! 在 `Std.Net.Http` 中，用 `MultipartFormData` 按顺序添加字段和文件。下面的例子借用
+//! `Std.IO.FileStream`，从当前位置上传到文件末尾，发送完成后由调用方关闭文件。
+//!
+//! ```z42
+//! using var file = new FileStream("report.csv");
+//! var form = new MultipartFormData();
+//! form.AddField("tag", "月报").AddField("tag", "销售");
+//! form.AddFile("attachment", "report.csv", file, "text/csv");
+//! var request = new HttpRequest(HttpMethod.Post, url);
+//! var response = client.Send(request.SetMultipartForm(form));
+//! ```
+//!
+//! 绑定后表单冻结，自动生成带边界的 `Content-Type`。文件都可定位时使用 `Content-Length`，
+//! 启用重定向后 `Send` 可重放 307 和 308。若含只能向前读的流，则分块上传并保留原 307 或 308 响应。
+//!
 //! ## 服务器发送事件（SSE）
 //!
 //! 在 `Std.Net.Http` 中，服务端可以在请求处理函数中调用 `ctx.SendEventStream`，逐条发送进度并立即刷新。
