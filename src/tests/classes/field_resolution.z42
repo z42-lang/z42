@@ -1,0 +1,61 @@
+class BaseCounter {
+    int _value = 0;
+    public int Writes = 0;
+    public int Value {
+        get { return this._value; }
+        set { this._value = value * 2; this.Writes++; }
+    }
+}
+
+class Counter : BaseCounter {
+    public void Bare() { Value = 3; }
+    public void Named() { this.Value = 3; }
+    public int Bump() { return Value++; }
+    public void Add() { Value += 1; }
+    public int Shadow(int Value) { Value = 5; return Value; }
+}
+
+class Plain {
+    public int N = 0;
+    public int get_N() { return 99; }
+    public void set_N(int v) { N = v + 10; }
+    public int Read() { return N; }
+}
+
+struct Pair {
+    public int N;
+    public int get_N() { return 42; }
+}
+
+void Main() {
+    var c = new Counter();
+    c.Bare();
+    Assert.Equal(6, c.Value);
+    Assert.Equal(1, c.Writes);
+    c.Named();
+    Assert.Equal(6, c.Value);
+    Assert.Equal(2, c.Writes);
+    Assert.Equal(6, c.Bump());
+    Assert.Equal(14, c.Value);
+    c.Add();
+    Assert.Equal(30, c.Value);
+    Assert.Equal(4, c.Writes);
+    Assert.Equal(5, c.Shadow(0));
+    Assert.Equal(30, c.Value);
+    Assert.Equal(4, c.Writes);
+
+    var p = new Plain();
+    p.N = 3;
+    Assert.Equal(3, p.N);
+    Assert.Equal(3, p.Read());
+    p.N++;
+    Assert.Equal(4, p.N);
+    p.set_N(2);
+    Assert.Equal(12, p.N);
+    Assert.Equal(99, p.get_N());
+
+    var pair = new Pair();
+    pair.N = 7;
+    Assert.Equal(7, pair.N);
+    Assert.Equal(42, pair.get_N());
+}

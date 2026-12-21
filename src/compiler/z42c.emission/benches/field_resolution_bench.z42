@@ -1,0 +1,39 @@
+namespace FieldResolutionBench;
+
+using Std.Harness;
+using Z42.Semantics;
+using Z42.Emission;
+using Z42.Optimization;
+
+// 固定方法数和实际访问的字段数，改变同一类中其余字段的数量。绑定和检查不计时。
+void Measure(Bencher b, int fields) {
+    string source = "class Sample {";
+    for (int i = 0; i < fields; i++) {
+        source = source + "int n" + i.ToString() + ";";
+    }
+    for (int i = 0; i < 16; i++) {
+        source = source + "public int F" + i.ToString() + "(int x) { n0 = x; return n0; }";
+    }
+    var front = FrontEnd.Check(source + "}", "fields.z42", null);
+    if (front.Diags.HasErrors()) { throw new Exception(front.Diags.Get(0).Message); }
+    var sample = new IrGen().Generate(front.Cu, front.Model, Opt.None);
+    Assert.True(sample.FuncCount >= 16);
+    b.iter(() => { GC.KeepAlive(new IrGen().Generate(front.Cu, front.Model, Opt.None)); });
+}
+
+[Benchmark]
+void bench_fields_1(Bencher b) { Measure(b, 1); }
+
+[Benchmark]
+void bench_fields_16(Bencher b) { Measure(b, 16); }
+
+[Benchmark]
+void bench_fields_96(Bencher b) { Measure(b, 96); }
+
+void Main() {
+    foreach (int n in new int[] { 1, 16, 96 }) {
+        var b = Bencher.fixed(12, 64);
+        Measure(b, n);
+        b.printSummary("fields_" + n.ToString());
+    }
+}

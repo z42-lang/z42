@@ -1,0 +1,149 @@
+namespace Z42.Emission;
+
+using Z42.IR;
+using Z42.Semantics;
+using Z42.Symbols;
+
+public sealed partial class AccessEmitter {
+    internal TypedReg _emitAssign(BoundAssign a) {
+        if (a.Target is BoundIdent local && a.Value is BoundCall call && call.UnionCase != null) {
+            UnionStorageLayout layout = UnionStorageLayout.WideFor(this._ctx.ConcreteUnionType(a.Target.Type()));
+            TypedReg destination = this._ctx.Locals.Get(local.Name) as TypedReg;
+            if (layout != null && layout.ReferenceCount > 0 && destination != null) {
+                // A case constructor finishes evaluating its arguments before replacing the slot.
+                return this._ee._emitUnionConstruction(call, destination);
+            }
+        }
+        // 先算右值，再定位写入位置。接收者或下标可能改写右值借用的局部槽。
+        BoundExpr location = a.Target is BoundMember member ? member.Target : a.Target;
+        TypedReg val = this._ee._emitBefore(a.Value, location);
+        return this._emitStoreTo(a.Target, val);
+    }
+
+    // 赋值和自增、递减共用写回入口。局部赋值返回目标槽，其余写入返回已求出的右值。
+    internal TypedReg _emitStoreTo(BoundExpr target, TypedReg value) {
+        if (target is BoundCapturedIdent capture) { target = this._ee._capturePlace(capture); }
+        if (target is BoundIdent id) { return this._storeIdent(id, value); }
+        if (target is BoundStaticGet field) { this._emitStaticStore(field, value); }
+        else if (target is BoundMember member) { this._storeMember(member, value); }
+        else if (target is BoundIndex element) { this._storeElement(element, value); }
+        return value;
+    }
+
+    // 裸名先查局部遮蔽，再查当前实例的属性和字段，最后才是无初始化声明的首次赋值。
+    private TypedReg _storeIdent(BoundIdent id, TypedReg value) {
+        TypedReg local = this._ctx.Locals.Get(id.Name) as TypedReg;
+        if (local != null) {
+            if (local.Id == value.Id) { return local; }
+            if (this._ee._isBlobStruct(id.Type())) {
+                int size = this._ctx.Gen.Layouts.StructSize(this._ee._blobStructName(id.Type()));
+                this._ctx.Emit(new StructCopyInstr(local, value, size));
+            } else {
+                this._ctx.Emit(new CopyInstr(local, value));
+            }
+            return local;
+        }
+        FieldSymbol field = this._ownerField(id.Name, id.Name.GetHashCode());
+        if (field != null) {
+            this._storeOwnerField(id, field, value);
+            return value;
+        }
+        // 首次赋值分配独立槽，后续写入不能覆盖右值所借用的寄存器。
+        TypedReg slot = this._ctx.Alloc(value.Type);
+        this._ctx.Locals.Put(id.Name, slot);
+        this._ctx.Emit(new CopyInstr(slot, value));
+        return slot;
+    }
+
+    private void _storeOwnerField(BoundIdent id, FieldSymbol field, TypedReg value) {
+        TypedReg self = new TypedReg(0, IrType.Ref);
+        string root = this._ctx.OwnerStructName;
+        Z42Type type = this._ctx.ConcreteUnionType(id.Type());
+        if (root != "") {
+            string name = AccessEmitter._storageName(field, id.Name);
+            if (PackedUnion.HasInlineStorage(type)) {
+                int[] path = new int[] { this._ctx.Gen.Layouts.FieldIndexOf(root, name) };
+                this._writeStructUnion(self, this._ctx.QualifyLayout(root), path, type, value);
+            } else if (this._ctx.Gen.Layouts.FieldIsStruct(root, name)) {
+                string layout = this._ctx.Gen.Layouts.FieldTypeName(root, name);
+                int index = this._ctx.Gen.Layouts.FieldIndexOf(root, name);
+                this._copyIntoField(self, root, index, layout, value);
+            } else {
+                this._emitStructFieldSet(root, name, self, value);
+            }
+            return;
+        }
+        if (!PackedUnion.HasInlineStorage(type) && this._isOwnerInlineField(id)) {
+            this._storeInlineField(self, this._ctx.OwnerClassName, id.Name, id.Type(), value);
+            return;
+        }
+        this._storeClassField(self, this._ctx.OwnerCt, field, id.Name, value);
+    }
+
+    private void _storeMember(BoundMember member, TypedReg value) {
+        Z42Type receiver = member.Target.Type();
+        // 嵌套结构体的叶子写入要沿原存储寻址。先把接收者读成独立值会写入副本。
+        if (this._ee._isBlobStruct(receiver)) {
+            this._emitBlobFieldSet(member, value);
+            return;
+        }
+        string name = member.MemberName;
+        TypedReg obj = this._ee.Emit(member.Target);
+        if (!PackedUnion.HasInlineStorage(this._ctx.ConcreteUnionType(member.Type())) && this._isInlineStructFieldRoot(member)) {
+            this._storeInlineField(obj, this._ee._classLayoutName(receiver), name, member.Type(), value);
+            return;
+        }
+        if (receiver is Z42InterfaceType) {
+            this._emitSetter(obj, name, value);
+            return;
+        }
+        Z42ClassType owner = this._ee._receiverClassType(receiver);
+        this._storeClassField(obj, owner, AccessEmitter._memberField(owner, name), name, value);
+    }
+
+    private void _storeClassField(TypedReg obj, Z42ClassType owner, FieldSymbol field, string name, TypedReg value) {
+        // 继承的属性符号带有 setter 信息。只有缺少字段符号的导入成员才需要查访问器名。
+        bool setter = field != null ? field.IsProp && !field.IsPropNoSetter
+                                    : owner != null && owner.Methods.ContainsKey("set_" + name);
+        if (setter) {
+            this._emitSetter(obj, name, value);
+            return;
+        }
+        // 只有 getter 的自动属性在构造器内写后备字段，合法性由 AssignTyper 检查。
+        this._ctx.Emit(new FieldSetInstr(obj, AccessEmitter._storageName(field, name), value));
+    }
+
+    private void _emitSetter(TypedReg obj, string name, TypedReg value) {
+        TypedReg dst = this._ctx.Alloc(IrType.Void);
+        this._ctx.Emit(new VCallInstr(dst, obj, "set_" + name, new TypedReg[] { value }, 1));
+    }
+
+    // 泛型字段的声明类型可能仍是型参，优先使用闭合后的内联布局。
+    private void _storeInlineField(TypedReg obj, string owner, string name, Z42Type type, TypedReg value) {
+        string layout = this._ctx.Gen.Layouts.InlineFieldTypeName(owner, name);
+        if (layout == "") { layout = this._ee._blobStructName(type); }
+        int index = this._ctx.Gen.Layouts.ObjectFieldIndexOf(owner, name);
+        this._copyIntoField(obj, owner, index, layout, value);
+    }
+
+    private void _copyIntoField(TypedReg obj, string owner, int index, string layout, TypedReg value) {
+        int[] path = AccessEmitter._pathAppend(new int[0], index);
+        this._copyRegion(value, this._ctx.QualifyLayout(layout), new int[0],
+                         obj, this._ctx.QualifyLayout(owner), path, layout);
+    }
+
+    private void _storeElement(BoundIndex element, TypedReg value) {
+        Z42Type type = this._ctx.ConcreteUnionType(element.Type());
+        string layout = PackedUnion.HasInlineStorage(type) ? "" : this._ee._arrayElementBlobName(element.Type());
+        if (layout != "") {
+            // 结构体整元素赋值必须复制进数组自己的值区。
+            TypedReg handle = this._emitArrayElemHandle(element);
+            string root = this._ctx.QualifyLayout(layout);
+            this._copyRegion(value, root, new int[0], handle, root, new int[0], layout);
+            return;
+        }
+        TypedReg array = this._ee._emitBefore(element.Target, element.Index);
+        TypedReg index = this._ee.Emit(element.Index);
+        this._ctx.Emit(new ArraySetInstr(array, index, value));
+    }
+}
