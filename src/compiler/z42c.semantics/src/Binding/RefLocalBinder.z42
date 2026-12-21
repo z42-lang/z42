@@ -8,14 +8,22 @@ using Z42.Syntax;
 internal static class RefLocalBinder {
     internal static BoundStmt Bind(TypeChecker tc, VarDeclStmt decl, TypeEnv env) {
         Span sp = decl.Span;
-        BoundExpr init = tc._expr._bindExpr(decl.Init, env);
-        BoundIndex access = init as BoundIndex;
-        if (access == null || !(access.Target.Type() is Z42ArrayType) || tc._inAsyncFn) {
-            tc._diags.Error(DiagnosticCodes.RefArgNotAddressable,
-                "ref locals require an array element in a synchronous function", sp);
-            return new BoundBlock(new BoundStmt[0], 0, sp);
+        bool reverse = ViewBinding.Reverse(decl.Init);
+        Expr source = null;
+        Expr subscript = null;
+        if (reverse) {
+            var call = decl.Init as CallExpr;
+            source = call.Args[0];
+            subscript = call.Args[1];
+        } else if (decl.Init is IndexExpr ix && ix.IndexCount == 1) {
+            source = ix.Target;
+            subscript = ix.Indices[0];
         }
-        Z42Type element = access.Type();
+        if (source == null || (tc._inAsyncFn && decl.IsRefLocal)) { return ViewBinding.Reject(tc, sp); }
+        var target = tc._expr._bindExpr(source, env);
+        var index = tc._expr._bindExpr(subscript, env);
+        Z42Type element = ViewBinding.Element(target.Type());
+        if (element == null || index.Type().CanonName() != "int") { return ViewBinding.Reject(tc, sp); }
         if (!(decl.Type is NamedType && (decl.Type as NamedType).Name == "var")
             && !RefArgCheck.MatchesStorage(element, env.ResolveType(decl.Type), true)) {
             tc._diags.Error(DiagnosticCodes.TypeMismatch, "ref local type must match the array element type", sp);
@@ -23,21 +31,7 @@ internal static class RefLocalBinder {
         tc.DefineLocal(env, decl.Name, element, sp);
         if (env.RefLocals == null) { env.RefLocals = new StrMap(); }
         env.HasRefLocals = true;
-        if (decl.IsIterationRef) {
-            env.RefLocals.Put(decl.Name, access);
-            return new BoundBlock(new BoundStmt[0], 0, sp);
-        }
-        // 保存数组和下标，不能在后续每次读写别名时重新求值。声明时即检查越界。
-        string suffix = sp.Start.ToString();
-        BoundIdent array = new BoundIdent("$owner" + suffix, access.Target.Type(), sp);
-        BoundIdent offset = new BoundIdent("$offset" + suffix, access.Index.Type(), sp);
-        BoundIndex slot = new BoundIndex(array, offset, element, sp);
-        env.RefLocals.Put(decl.Name, slot);
-        BoundStmt[] prep = new BoundStmt[3];
-        prep[0] = new BoundVarDeclStmt(array.Name, array.Type(), access.Target, sp);
-        prep[1] = new BoundVarDeclStmt(offset.Name, offset.Type(), access.Index, sp);
-        prep[2] = new BoundExprStmt(slot, sp);
-        return new BoundBlock(prep, 3, sp);
+        return ViewBinding.Store(tc, decl, target, index, element, reverse, env);
     }
 
     internal static BoundExpr Lookup(TypeChecker tc, IdentExpr id, TypeEnv env) {

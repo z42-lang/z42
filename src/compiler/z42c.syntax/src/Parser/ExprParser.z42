@@ -165,7 +165,9 @@ public sealed partial class ExprParser {
         }
         this._p._expect(TokenKind.RBracket, "]");
         Expr owner = new MemberExpr(new IdentExpr("Std", sp), "SequenceSlice", sp);
-        return new CallExpr(new MemberExpr(owner, range ? "Copy" : "At", sp), args, count, sp);
+        CallExpr call = new CallExpr(new MemberExpr(owner, range ? "Copy" : "At", sp), args, count, sp);
+        call.IsEndIndex = !range;
+        return call;
     }
 
     private Expr _applyCallIndexInc(Expr left, int pf) {

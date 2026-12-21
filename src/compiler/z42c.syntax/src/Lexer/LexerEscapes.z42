@@ -11,7 +11,7 @@ public static class LexerEscapes {
     public static string Decode(string raw) {
         // raw 串 """...""": 剥三引号，内容逐字保留（不处理转义）。lexer 见 3 引号即走
         // _lexRawString，故任何以 """ 起的 lexeme 必是 raw 串。
-        if (raw.Length >= 6 && raw.Substring(0, 3) == "\"\"\"" && raw.Substring(raw.Length - 3, 3) == "\"\"\"") {
+        if (raw.Length >= 6 && raw.StartsWith("\"\"\"") && raw.EndsWith("\"\"\"")) {
             return raw.Substring(3, raw.Length - 6);
         }
         if (raw.Length < 2) { return raw; }

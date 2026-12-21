@@ -102,6 +102,7 @@ public sealed partial class MemberResolver {
     // （诊断用）与发射端的类键。
     internal BoundExpr _bindClassStaticCall(Z42ClassType ct, string recvName, MemberExpr mem, BoundExpr[] args, int argCount,
                                             Expr[] rawArgs, TypeEnv env, Span sp, CallExpr call) {
+        mem = ViewBinding.ParseMember(ct, mem, args, argCount, env);
         var target = mem.Target as IdentExpr;
         Z42InstantiatedType instance = null;
         if (target != null && target.TypeArgCount > 0) {
