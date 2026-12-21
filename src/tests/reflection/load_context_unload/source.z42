@@ -15,6 +15,22 @@ long makeUnloadDrop() {
     return c.Id;
 }
 
+class Holder {
+    public static Holder Saved;
+    public Holder Cycle;
+    public AssemblyLoadContext[] Items;
+}
+
+long keepPlugin() {
+    AssemblyLoadContext plugin = AssemblyLoadContext.CreateCollectible("plugin");
+    Holder h = new Holder();
+    h.Cycle = h;
+    h.Items = new AssemblyLoadContext[]{ null, plugin };
+    Holder.Saved = h;
+    plugin.Unload();
+    return plugin.Id;
+}
+
 void Main() {
     // A. root 卸载 → 抛 InvalidOperationException（永驻不可卸载）。
     bool rootRejected = false;
@@ -45,4 +61,27 @@ void Main() {
     long freed = GC.ForceCollect();
     Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(dropped));
     Assert.Equal("Unknown", AssemblyLoadContext.GetUnloadDiagnostics(-1));
+
+    Assert.Equal(0, AssemblyLoadContext.GetUnloadPath(dropped).Length);
+    Assert.Equal(0, AssemblyLoadContext.GetUnloadPath(-1).Length);
+    long kept = keepPlugin();
+    string[] path = AssemblyLoadContext.GetUnloadPath(kept);
+    Assert.Equal(5, path.Length);
+    Assert.Equal("StaticField Demo.Holder.Saved", path[0]);
+    Assert.Equal("Demo.Holder.Items", path[1]);
+    Assert.Equal("Array[1]", path[2]);
+    Assert.Equal("Std.Runtime.AssemblyLoadContext", path[3]);
+    Assert.Equal("Context", path[4]);
+    Assert.Equal("Truncated", AssemblyLoadContext.GetUnloadPath(kept, 1)[0]);
+    bool rejected = false;
+    try {
+        AssemblyLoadContext.GetUnloadPath(kept, 0);
+    } catch (ArgumentOutOfRangeException e) {
+        rejected = true;
+    }
+    Assert.True(rejected);
+    Holder.Saved = null;
+    GC.ForceCollect();
+    Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(kept));
+    Assert.Equal("Context", path[4]);
 }

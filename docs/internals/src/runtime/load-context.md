@@ -1,6 +1,6 @@
 # 加载上下文（AssemblyLoadContext / ALC 地基）
 
-> 待办：强制清理、完整根路径诊断和同一 VM 内跨上下文执行尚未实施。目标架构全景见
+> 待办：强制清理、多路径诊断和同一 VM 内跨上下文执行尚未实施。目标架构全景见
 > [`docs/internals/src/runtime/load-context-design.md`](load-context-design.md)、
 > [`docs/internals/src/runtime/tiered-execution.md`](tiered-execution.md)。
 > 本页写已实现部分：代码边界 + zpkg 运行时身份；惰性卸载（`Unload()` + GC 回收）。
@@ -114,7 +114,22 @@ try {
 `AssemblyLoadContext.GetUnloadDiagnostics(id)` 查询。记录按递增编号存入有序表，编号在 VM 内不复用。
 未分配的编号返回 `Unknown`，已分配但已移除的返回 `Reclaimed`。首次卸载请求至首次参与清扫之间
 返回 `Unloading`，之后附上上轮的上下文、程序集、类型、成员、实例和泛型实参保留边计数。
-同一对象可能产生多条边。计数仅用于定位引用类别，不能推导完整 GC 根路径。
+同一对象可能产生多条边。计数只描述上次清扫，不代表当前可达性。
+
+### 查询阻止卸载的引用链
+
+调用 `AssemblyLoadContext.GetUnloadPath(id, maxNodes = 100000)` 可按当前强引用图定位一条最短路径。
+例如宿主静态字段保存了一个对象，其数组的第二项仍持有上下文，返回的字符串数组依次为
+`StaticField Demo.Holder.Saved`、`Demo.Holder.Items`、`Array[1]`、
+`Std.Runtime.AssemblyLoadContext`、`Context`。最后一项也可能是 `Assembly`、`Type`、
+`Member`、`Instance` 或 `GenericArgument`。同长度路径任选一条。
+栈和固定根只标 `StackFrame` 或 `Pinned`。无法解析字段或下标时只标类型或节点类别。
+
+查询暂停当前 VM，从 GC 根广度优先遍历，按堆块去重，使用与清扫相同的上下文归属判定。
+只在查询时构建队列，返回值不持有被查对象。查询不请求卸载或强制 GC，也不进入插件工作 VM。
+`maxNodes` 必须为正，限制入队的对象、数组和闭包等节点数，不限制根或边扫描耗时。
+若预算不足且已入队的节点中没有目标，返回 `["Truncated"]`。没有可达路径或状态不为
+`Unloading` 时返回空数组。清除引用后仍需等待 GC，用 `GetUnloadDiagnostics` 确认回收。
 
 ## 卸载 / 回收
 
@@ -156,7 +171,7 @@ GC 经 `ContextReclaim` 驱动。Loader 在适配器和快照中保存对注册�
 
 ## 边界与后续
 
-- **不含**：**强制卸载 / tombstone/trap**（有引用就不回收）、完整 GC 根路径诊断、细粒度
+- **不含**：**强制卸载 / tombstone/trap**（有引用就不回收）、多路径诊断、细粒度
   hot-reload、**同一 VM 内跨 context 执行**（collectible zpkg 只保证反射可见，其函数暂不可跨 context 调用）。
 - 既有 `Std.Runtime.Runtime.LoadZpkg` / `CallStatic`（DEFERRED stub）保留不动；`AssemblyLoadContext.Load`
   是动态加载能力的正确归宿，是后续收敛的方向。

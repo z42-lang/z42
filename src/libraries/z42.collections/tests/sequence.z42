@@ -1,0 +1,231 @@
+namespace Z42SequenceTests;
+
+using Std.Collections;
+using Std.Harness;
+using Std.IO;
+using Std.Threading;
+
+class Probe : IEnumerable<int> {
+    public int Opens;
+    public int Moves;
+    public int Closes;
+    public int FailAt;
+
+    public IEnumerator<int> GetEnumerator() {
+        this.Opens++;
+        return new Cursor(this);
+    }
+}
+
+class Cursor : IEnumerator<int> {
+    private Probe _owner;
+    private int _value;
+
+    public Cursor(Probe owner) { this._owner = owner; }
+
+    public bool MoveNext() {
+        this._owner.Moves++;
+        this._value++;
+        if (this._owner.FailAt == this._value) throw new IOException("read failed");
+        return this._value <= 6;
+    }
+
+    public int Current => this._value;
+
+    public void Dispose() { this._owner.Closes++; }
+}
+
+[Test]
+void test_query_pulls_only_through_last_match() {
+    var source = new Probe();
+    source.FailAt = 5;
+    var query = new Sequence<int>(source)
+        .Where((int i) => i % 2 == 0)
+        .Select<string>((int i) => $"item{i}")
+        .Take(2);
+    Assert.Equal(0, source.Opens);
+    Assert.Equal(0, source.Moves);
+    string[] items = query.ToArray();
+    Assert.Equal(2, items.Length);
+    Assert.Equal("item2", items[0]);
+    Assert.Equal("item4", items[1]);
+    Assert.Equal(4, source.Moves);
+    Assert.Equal(1, source.Closes);
+    Assert.Equal("item2", query.ToArray()[0]);
+    Assert.Equal(2, source.Opens);
+    Assert.Equal(2, source.Closes);
+}
+
+[Test]
+void test_take_zero_never_opens_input() {
+    var source = new Probe();
+    var empty = new Sequence<int>(source).Where((int i) => true).Take(0);
+    Assert.False(empty.Any());
+    Assert.Equal(0, empty.ToArray().Length);
+    Assert.Equal(0, source.Opens);
+    Assert.Equal(0, source.Closes);
+}
+
+[Test]
+void test_any_stops_on_first_match_or_exhaustion() {
+    var source = new Probe();
+    var query = new Sequence<int>(source);
+    Assert.True(query.Any());
+    Assert.Equal(1, source.Moves);
+    Assert.Equal(1, source.Closes);
+    Assert.True(query.Any((int i) => i == 3));
+    Assert.Equal(4, source.Moves);
+    Assert.Equal(2, source.Closes);
+    Assert.False(query.Any((int i) => i < 0));
+    Assert.Equal(11, source.Moves);
+    Assert.Equal(3, source.Closes);
+}
+
+[Test]
+void test_early_break_and_manual_dispose() {
+    var source = new Probe();
+    var query = new Sequence<int>(source).Where((int i) => i > 1).Take(4);
+    foreach (int item in query) {
+        Assert.Equal(2, item);
+        break;
+    }
+    Assert.Equal(2, source.Moves);
+    Assert.Equal(1, source.Closes);
+    var it = query.GetEnumerator();
+    it.Dispose();
+    it.Dispose();
+    Assert.False(it.MoveNext());
+    Assert.Equal(2, source.Closes);
+    Assert.Equal(2, source.Moves);
+}
+
+[Test]
+void test_move_and_callback_errors_close_input_once() {
+    var source = new Probe();
+    var query = new Sequence<int>(source);
+    source.FailAt = 2;
+    Assert.Throws("IOException", () => query.Take(3).ToArray());
+    Assert.Equal(1, source.Closes);
+    source.FailAt = 0;
+    Assert.Throws("FormatException", () => query.Any((int i) => { throw new FormatException("bad match"); }));
+    Assert.Equal(2, source.Closes);
+    var mapped = query.Select<string>((int i) => { throw new FormatException("bad item"); });
+    var it = mapped.GetEnumerator();
+    Assert.Throws("FormatException", () => it.MoveNext());
+    Assert.Equal(3, source.Closes);
+    Assert.False(it.MoveNext());
+    it.Dispose();
+    Assert.Equal(3, source.Closes);
+}
+
+[Test]
+void test_null_arguments_and_negative_take_fail_before_enumeration() {
+    var source = new Probe();
+    var query = new Sequence<int>(source);
+    IEnumerable<int> missing = null;
+    Assert.Throws("ArgumentNullException", () => new Sequence<int>(missing));
+    Assert.Throws("ArgumentNullException", () => Sequence<int>.FromArray(null));
+    Assert.Throws("ArgumentNullException", () => query.Where(null));
+    Assert.Throws("ArgumentNullException", () => query.Select<string>(null));
+    Assert.Throws("ArgumentNullException", () => query.Any(null));
+    Assert.Throws("ArgumentOutOfRangeException", () => query.Take(-1));
+    Assert.Equal(0, source.Opens);
+}
+
+[Test]
+void test_live_array_and_independent_enumerators() {
+    string[] data = new string[] { "old", null, "" };
+    var query = Sequence<string>.FromArray(data).Take(9);
+    data[0] = "new";
+    using var left = query.GetEnumerator();
+    using var right = query.GetEnumerator();
+    Assert.True(left.MoveNext());
+    Assert.True(left.MoveNext());
+    Assert.True(right.MoveNext());
+    Assert.Null(left.Current);
+    Assert.Equal("new", right.Current);
+    Assert.Equal(3, query.ToArray().Length);
+    Assert.False(Sequence<int>.FromArray(new int[0]).Any());
+}
+
+[Test]
+void test_projection_is_evaluated_once_per_requested_element() {
+    var calls = new List<int>();
+    var query = Sequence<int>.FromArray(new int[] { 1, 2, 3 })
+        .Select<string>((int i) => {
+            calls.Add(i);
+            return i == 1 ? null : "ok";
+        }).Take(2);
+    using var it = query.GetEnumerator();
+    Assert.Equal(0, calls.Count);
+    Assert.True(it.MoveNext());
+    Assert.Null(it.Current);
+    Assert.Null(it.Current);
+    Assert.Equal(1, calls.Count);
+    Assert.True(it.MoveNext());
+    Assert.Equal("ok", it.Current);
+    Assert.False(it.MoveNext());
+    Assert.False(it.MoveNext());
+    Assert.Equal(2, calls.Count);
+    Assert.Equal(1, calls[0]);
+    Assert.Equal(2, calls[1]);
+}
+
+[Test]
+void test_list_reads_updates_and_respects_operator_order() {
+    var list = new List<int>();
+    list.Add(3);
+    list.Add(4);
+    var query = new Sequence<int>(list);
+    Assert.False(query.Take(1).Where((int i) => i == 4).Any());
+    Assert.Equal(4, query.Where((int i) => i == 4).Take(1).ToArray()[0]);
+    list.Add(5);
+    Assert.Equal(3, query.ToArray().Length);
+}
+
+[Test]
+void test_channel_leaves_unread_items_for_next_consumer() {
+    var ch = new Channel<int>(3);
+    ch.Send(1);
+    ch.Send(2);
+    ch.Send(3);
+    ch.Close();
+    var query = new Sequence<int>(ch);
+    Assert.True(query.Any((int i) => i == 2));
+    Assert.Equal(1, ch.Count());
+    Assert.Equal(3, query.Take(1).ToArray()[0]);
+    Assert.False(query.Any());
+}
+
+[Test]
+void test_first_ten_nonempty_lines_leave_the_rest_unprocessed() {
+    string path = File.CreateTempFile("z42_seq_limit_", ".txt");
+    try {
+        File.WriteAllText(path, "\n1\n2\n\n3\n4\n5\n6\n7\n8\n9\n10\ninvalid\n");
+        int[] numbers = new Sequence<string>(File.ReadLines(path))
+            .Where((string line) => line.Length > 0)
+            .Select<int>((string line) => Int32.Parse(line))
+            .Take(10).ToArray();
+        Assert.Equal(10, numbers.Length);
+        for (int i = 0; i < 10; i++) Assert.Equal(i + 1, numbers[i]);
+    } finally {
+        if (File.Exists(path)) File.Delete(path);
+    }
+}
+
+[Test]
+void test_file_read_lines_reopens_for_each_pass() {
+    string path = File.CreateTempFile("z42_seq_", ".txt");
+    try {
+        var first = new Sequence<string>(File.ReadLines(path))
+            .Where((string s) => s.Length > 0).Take(1);
+        File.WriteAllText(path, "\r\n第一行\nsecond\n");
+        Assert.Equal("第一行", first.ToArray()[0]);
+        File.WriteAllText(path, "changed");
+        Assert.Equal("changed", first.ToArray()[0]);
+        File.Delete(path);
+        Assert.False(first.Take(0).Any());
+    } finally {
+        if (File.Exists(path)) File.Delete(path);
+    }
+}

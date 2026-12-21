@@ -935,3 +935,18 @@ void test_unmarked_and_unrelated_storage_interfaces_do_not_enable_union_argument
     Assert.True(IrDump.BuildModuleD(plain, "plain.z42", null, null).DiagMsgs()[0].Contains("E0501"));
     Assert.True(IrDump.BuildModuleD(unrelated, "unrelated.z42", null, null).DiagMsgs()[0].Contains("E0501"));
 }
+
+[Test]
+void test_wide_union_field_tag_only_reads() {
+    string prefix = "union Choice { None, Pair(string, string) } class Holder { private Choice _item; ";
+    string tags = IrDump.DumpModule(prefix + "bool Has() => this._item is Choice.Pair(_, _); "
+        + "bool Empty() => this._item is Choice.None; }");
+    Assert.True(tags.Contains("__union_field_tag"));
+    Assert.False(tags.Contains("struct_alloc"));
+    Assert.False(tags.Contains("__union_field_read"));
+
+    string payload = IrDump.DumpModule(prefix + "string First() { "
+        + "if (this._item is Choice.Pair(x, _)) { return x; } return \"\"; } }");
+    Assert.True(payload.Contains("__union_field_read"));
+    Assert.False(payload.Contains("__union_field_tag"));
+}

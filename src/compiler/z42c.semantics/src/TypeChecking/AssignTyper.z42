@@ -195,6 +195,7 @@ public sealed class AssignTyper {
                 }
             }
             value = this._finishValue(value, target.Type(), a.Value.Span, env);
+            this._et.MarkCaptureWrite(target);
             return new BoundAssign(target, value, target.Type(), a.Span);
     }
 

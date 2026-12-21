@@ -110,3 +110,25 @@ fn unknown_ids_degrade_safely() {
     assert!(!r.assembly_is_collectible(AssemblyId(999)));
     assert!(r.assembly_types(AssemblyId(999)).is_empty());
 }
+
+#[test]
+fn unload_path_is_shortest_bounded_and_does_not_pin_the_target() {
+    use crate::{diagnostics::unload_path, object::{NativeData, Value}, vm::VmContext};
+    let ctx = VmContext::with_module(mk_module(&[]));
+    let id = ctx.loader().create_collectible_context("plugin");
+    let handle = ctx.heap().alloc_object(dummy_type_desc("Handle"), vec![], NativeData::LoadContextHandle(id));
+    let inner = ctx.heap().alloc_array(vec![Value::Null, handle]);
+    let outer = ctx.heap().alloc_array(vec![inner, handle]);
+    let pin = ctx.heap().pin_root(outer);
+    assert!(unload_path(&ctx, id, 10).is_empty());
+    assert_eq!(ctx.loader().context_diagnostics(id), "Active");
+    ctx.loader().unload_context(id);
+    assert_eq!(unload_path(&ctx, id, 1), ["Truncated"]);
+    assert_eq!(unload_path(&ctx, id, 3), ["Pinned", "Array[1]", "Handle", "Context"]);
+    ctx.heap().unpin_root(pin);
+    assert!(unload_path(&ctx, id, 10).is_empty());
+    assert!(ctx.loader().context_diagnostics(id).starts_with("Unloading"));
+    ctx.heap().collect_full();
+    assert_eq!(ctx.loader().context_diagnostics(id), "Reclaimed");
+    assert!(unload_path(&ctx, id, 10).is_empty());
+}

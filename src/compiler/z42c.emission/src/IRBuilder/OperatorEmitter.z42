@@ -182,75 +182,30 @@ public sealed class OperatorEmitter {
         // fix-enum-bitwise：enum 结果载荷域 i64（ToIrType(enum)=Ref 是引用语义）。
         if (op == "~") { int nIr = Z42.Symbols.TypeFacts.IsEnum(u.Type()) ? IrType.I64 : this._ctx.ToIrType(u.Type()); TypedReg d = this._ctx.Alloc(nIr); this._ctx.Emit(new BitNotInstr(d, x)); return d; }
         if (op == "+") { return x; }
-        // 前置 ++/--（"pre++"/"pre--"）：x = x ± 1，返回**新值**（区别于后置返回旧值）。
-        // BoundIdent（`++i`）与非-ident（`++arr[i]`/`++obj.f`）都经通用 store 写回。
-        if (op == "pre++" || op == "pre--") {
-            return this._emitPreIncDec(u, x, op);
-        }
-        // post-increment / post-decrement（镜像 C# EmitBoundPostfix）：
-        // 1. savedOld = copy x（表达式返回旧值）
-        // 2. newVal = x ± 1
-        // 3. 经通用 store（`_emitStoreTo`）写回 newVal——ident / 非-ident 同一套 lowering
-        //    （fix-post-inc-nonident / fix-bare-incdec-writeback）。
-        TypedReg ph = this._ctx.Alloc(this._ctx.ToIrType(u.Type()));
-        this._ctx.Emit(new CopyInstr(ph, x));
-        if (u.Operand is BoundIdent) {
-            TypedReg one = this._ctx.Alloc(IrType.I64);
-            TypedReg nv  = this._ctx.Alloc(this._ctx.ToIrType(u.Type()));
-            this._ctx.Emit(new ConstI64Instr(one, "1"));
-            if (op == "++") { this._ctx.Emit(new AddInstr(nv, x, one)); }
-            else             { this._ctx.Emit(new SubInstr(nv, x, one)); }
-            // 写回走通用 store（返回旧值 ph），理由同上方前置分支（fix-bare-incdec-writeback）。
-            this._ee._emitStoreTo(u.Operand, nv);
-        } else if (u.Operand is BoundStaticGet) {   // Class.staticField++ → static_set 写回（返回旧值 ph）
-            BoundStaticGet st = u.Operand as BoundStaticGet;
-            TypedReg one = this._ctx.Alloc(IrType.I64);
-            TypedReg nv  = this._ctx.Alloc(this._ctx.ToIrType(u.Type()));
-            this._ctx.Emit(new ConstI64Instr(one, "1"));
-            if (op == "++") { this._ctx.Emit(new AddInstr(nv, x, one)); } else { this._ctx.Emit(new SubInstr(nv, x, one)); }
-            this._ee._emitStaticStore(st, nv);   // add-static-properties：属性走 set_X
-        } else if (u.Operand is BoundIndex || u.Operand is BoundMember) {
-            // fix-post-inc-nonident：非-ident 左值（`arr[i]++` / `obj.field++` / `obj.Prop++`）。
-            // ph 已是旧值（x 的拷贝，x=顶部 `_ee.Emit` 发的 ArrayGet/FieldGet/get_X）；算新值经
-            // **通用 store**（`_emitStoreTo`）写回，覆盖 ArraySet/FieldSet/属性 set_X/blob 全部情形，
-            // 返回旧值 ph。索引/接收者随 store 再发一次——与复合赋值 `arr[i] += v` 的求值次数一致。
-            TypedReg one = this._ctx.Alloc(IrType.I64);
-            TypedReg nv  = this._ctx.Alloc(this._ctx.ToIrType(u.Type()));
-            this._ctx.Emit(new ConstI64Instr(one, "1"));
-            if (op == "++") { this._ctx.Emit(new AddInstr(nv, x, one)); } else { this._ctx.Emit(new SubInstr(nv, x, one)); }
-            this._ee._emitStoreTo(u.Operand, nv);
-        }
-        return ph;
+        bool prefix = op == "pre++" || op == "pre--";
+        if (!prefix && op != "++" && op != "--") { return x; }
+        return this._emitIncDec(u, x, prefix, op == "++" || op == "pre++");
     }
 
-    private TypedReg _emitPreIncDec(BoundUnary u, TypedReg x, string op) {
-        if (u.Operand is BoundIdent) {
-            TypedReg one = this._ctx.Alloc(IrType.I64);
-            TypedReg nv  = this._ctx.Alloc(this._ctx.ToIrType(u.Type()));
-            this._ctx.Emit(new ConstI64Instr(one, "1"));
-            if (op == "pre++") { this._ctx.Emit(new AddInstr(nv, x, one)); }
-            else                { this._ctx.Emit(new SubInstr(nv, x, one)); }
-            return this._ee._emitStoreTo(u.Operand, nv);
+    private TypedReg _emitIncDec(BoundUnary u, TypedReg value, bool prefix, bool increment) {
+        BoundExpr target = u.Operand;
+        if (!(target is BoundIdent || target is BoundStaticGet || target is BoundIndex || target is BoundMember)) {
+            return value;
         }
-        if (u.Operand is BoundStaticGet) {
-            BoundStaticGet st = u.Operand as BoundStaticGet;
-            TypedReg one = this._ctx.Alloc(IrType.I64);
-            TypedReg nv  = this._ctx.Alloc(this._ctx.ToIrType(u.Type()));
-            this._ctx.Emit(new ConstI64Instr(one, "1"));
-            if (op == "pre++") { this._ctx.Emit(new AddInstr(nv, x, one)); } else { this._ctx.Emit(new SubInstr(nv, x, one)); }
-            this._ee._emitStaticStore(st, nv);
-            return nv;
+        int tag = this._ctx.ToIrType(u.Type());
+        TypedReg result = null;
+        if (!prefix) {
+            result = this._ctx.Alloc(tag);
+            this._ctx.Emit(new CopyInstr(result, value));
         }
-        if (u.Operand is BoundIndex || u.Operand is BoundMember) {
-            TypedReg one = this._ctx.Alloc(IrType.I64);
-            TypedReg nv  = this._ctx.Alloc(this._ctx.ToIrType(u.Type()));
-            this._ctx.Emit(new ConstI64Instr(one, "1"));
-            if (op == "pre++") { this._ctx.Emit(new AddInstr(nv, x, one)); }
-            else                { this._ctx.Emit(new SubInstr(nv, x, one)); }
-            this._ee._emitStoreTo(u.Operand, nv);
-            return nv;
-        }
-        return x;
+        TypedReg one = this._ctx.Alloc(IrType.I64);
+        TypedReg next = this._ctx.Alloc(tag);
+        this._ctx.Emit(new ConstI64Instr(one, "1"));
+        if (increment) { this._ctx.Emit(new AddInstr(next, value, one)); }
+        else { this._ctx.Emit(new SubInstr(next, value, one)); }
+        this._ee._emitStoreTo(target, next);
+        // 前置返回计算出的新值，不能借用下一个实参仍可能改写的目标槽。
+        return prefix ? next : result;
     }
 
     // ════ 块化表达式（CG-1E-2）：中途分块 + 结果寄存器经 copy/const 汇合 ════════════════

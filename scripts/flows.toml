@@ -107,6 +107,9 @@ requires = ["host-validation"]
 command = ["test", "toolchain", "builder"]
 stages = ["toolchain", "targets"]
 
+[flows.doc-lints]
+command = ["check", "doc-lints"]
+
 [flows.layout]
 command = ["check", "layout"]
 
@@ -464,7 +467,7 @@ id = "library-implementation"
 include = ["src/libraries/**"]
 workspace = "src/libraries/z42.workspace.toml"
 relative = ["src/**/*.z42", "plugins/**/*.z42"]
-select = ["library-implementation"]
+select = ["doc-lints", "library-implementation"]
 
 [[inputs]]
 id = "library-production"

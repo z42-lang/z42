@@ -442,6 +442,11 @@ fn empty_generic_instance_preserves_nested_private_identities_until_last_root_dr
     let mut roots = ctx.heap().pinned_roots();
     roots.pin(instance);
     for cid in [first, second, other] { ctx.loader().unload_context(cid); }
+    for cid in [first, second] {
+        let path = crate::diagnostics::unload_path(&ctx, cid, 100);
+        assert_eq!(path.last().map(String::as_str), Some("GenericArgument"));
+    }
+    assert!(crate::diagnostics::unload_path(&ctx, other, 100).is_empty());
     ctx.heap().collect_full();
     assert!(other_module.upgrade().is_none());
     assert!(first_module.upgrade().is_some() && second_module.upgrade().is_some());

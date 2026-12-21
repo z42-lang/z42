@@ -6,6 +6,20 @@ using Z42.Semantics;
 using Z42.Symbols;
 
 public sealed partial class ExprEmitter {
+    // A tag test consumes no payload. Decide before emitting the receiver so fallback
+    // cannot run a getter or a receiver with side effects twice.
+    internal TypedReg _tryUnionFieldTest(BoundIsPatternExpr test) {
+        if (!(test.E is BoundMember) || !(test.Pat is BoundPositionalPattern)) { return null; }
+        var member = test.E as BoundMember;
+        var pattern = test.Pat as BoundPositionalPattern;
+        if (member.InstGetter != null || pattern.UnionCase == null) { return null; }
+        for (int i = 0; i < pattern.ElemCount; i++) {
+            if (!(pattern.Elems[i] is BoundWildcardPattern)) { return null; }
+        }
+        TypedReg tag = this._access._tryReadUnionField(member.Target, member.MemberName, member.Type(), true);
+        return tag == null ? null : this._emitUnionTagMatch(tag, pattern.UnionCase.Tag);
+    }
+
     internal TypedReg _emitUnionConstruction(BoundCall call, TypedReg storage = null) {
         Z42Type type = this._ctx.ConcreteUnionType(call.Type());
         UnionStorageLayout layout = UnionStorageLayout.For(type);

@@ -1,4 +1,4 @@
-//! Whole-value access to inline union instance fields.
+//! Snapshot and discriminant access to inline union instance fields.
 use crate::exec::ops::object::error::{OpError, OpResult};
 use crate::exec::ops::object::struct_leaf::as_struct_ref;
 use crate::exec::ops::union_heap;
@@ -23,12 +23,45 @@ fn field<'a>(object: &'a ScriptObject, name: &str) -> Option<Storage<'a>> {
     Some((access, expected, plan))
 }
 
+fn with_field<T>(
+    ctx: &VmContext, owner: &Value, name: &str,
+    read: impl FnOnce(&ScriptObject, Storage<'_>) -> Result<T>,
+) -> OpResult<T> {
+    let load = |object: &ScriptObject| {
+        let storage = field(object, name)
+            .ok_or_else(|| anyhow::anyhow!("unknown inline union field `{name}`"))?;
+        read(object, storage)
+    };
+    let result = match owner {
+        Value::Object(object) => load(&object.borrow()),
+        Value::StackObject { idx, frame_id } => ctx.exec().with_stack_object(*idx, *frame_id, load)?,
+        Value::Null => return Err(OpError::null_field_read(name)),
+        _ => return Err(OpError::internal(format!("invalid receiver for inline union field `{name}`"))),
+    };
+    Ok(result?)
+}
+
+pub(crate) fn tag(ctx: &VmContext, owner: &Value, name: &str, width: i64) -> OpResult<i64> {
+    with_field(ctx, owner, name, |object, (access, _, plan)| {
+        ensure!(matches!(width, 1 | 2 | 4) && access.width > 8,
+            "invalid union tag width {width}");
+        let cells = object.cells();
+        // Use the whole field width so the lock matches concurrent snapshot writes.
+        let _guard = union_blob::lock(&cells, access.offset as usize, access.width as usize);
+        let tag = cells.load_bits(access.offset as usize, width as usize)
+            .ok_or_else(|| anyhow::anyhow!("union tag exceeds storage"))?;
+        if let Some(plan) = plan {
+            ensure!(width == i64::from(plan.root().tag_bytes), "union tag width mismatch");
+            ensure!((tag as usize) < plan.root().cases.len(), "invalid union tag {tag}");
+        }
+        Ok(tag as i64)
+    })
+}
+
 pub(crate) fn read(
     ctx: &VmContext, owner: &Value, name: &str, target: &Value,
 ) -> OpResult<Value> {
-    let load = |object: &ScriptObject| {
-        let (access, expected, plan) = field(object, name)
-            .ok_or_else(|| anyhow::anyhow!("unknown inline union field `{name}`"))?;
+    with_field(ctx, owner, name, |object, (access, expected, plan)| {
         let width = access.width as usize;
         let offset = access.offset as usize;
         let cells = object.cells();
@@ -49,14 +82,7 @@ pub(crate) fn read(
             }
         })??;
         Ok(Value::Null)
-    };
-    let result: Result<Value> = match owner {
-        Value::Object(object) => load(&object.borrow()),
-        Value::StackObject { idx, frame_id } => ctx.exec().with_stack_object(*idx, *frame_id, load)?,
-        Value::Null => return Err(OpError::null_field_read(name)),
-        _ => return Err(OpError::internal(format!("invalid receiver for inline union field `{name}`"))),
-    };
-    Ok(result?)
+    })
 }
 
 pub(crate) fn try_write_heap(

@@ -68,7 +68,7 @@ public sealed partial class AccessEmitter {
         return n.Substring(0, d);
     }
 
-    internal void _emitStaticStore(BoundStaticGet st, TypedReg val) {
+    private void _emitStaticStore(BoundStaticGet st, TypedReg val) {
         if (st.IsProp) {
             if (st.PropSetter != "") {
                 TypedReg[] sargs = new TypedReg[1]; sargs[0] = val;

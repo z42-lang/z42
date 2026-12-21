@@ -2,17 +2,13 @@ using Std.IO;
 using Std.IO.Csv;
 
 void Main() {
-    var source = new StringReader("tea\tgreen, light\ncoffee\tdark");
+    var source = new StringReader("tea\tgreen, light\n\ncoffee\tdark\nmilk\twhite");
     var sink = new StringWriter();
     var reader = new CsvReader(source, '\t');
     var writer = new CsvWriter(sink);
-    while (true) {
-        string[]? row = reader.ReadRow();
-        if (row != null) {
-            writer.WriteRow(row);
-        } else {
-            break;
-        }
+    var rows = reader.ReadRows().Where((string[] row) => row.Length == 2).Take(2);
+    foreach (string[] row in rows) {
+        writer.WriteRow(row);
     }
     Console.Write(sink.ToString());
 }

@@ -190,15 +190,18 @@ FlowStep[] _flowLocalSteps(FlowConfig cfg, FlowPlan plan) {
 FlowStep[] _flowLocalSuiteSteps(FlowConfig cfg, FlowStep[] steps) {
     bool e2e = false;
     bool stdlib = false;
+    // 文档检查只依赖源码。混合改动也先检查，避免耗时的构建或测试先失败。
+    var result = new List<FlowStep>();
     foreach (var step in steps) {
+        if (step.Id == "doc-lints") { result.Add(step); continue; }
         string[] args = _flowArgs(cfg.Find(step.Id), step);
         if (args.Length != 2 || args[0] != "test") { continue; }
         if (args[1] == "e2e") { e2e = true; }
         if (args[1] == "stdlib") { stdlib = true; }
     }
-    if (!e2e && !stdlib) { return steps; }
-    var result = new List<FlowStep>();
+    if (!e2e && !stdlib && result.Count == 0) { return steps; }
     foreach (var step in steps) {
+        if (step.Id == "doc-lints") { continue; }
         string[] args = _flowArgs(cfg.Find(step.Id), step);
         if (e2e && args.Length == 4 && args[0] == "test" && args[1] == "e2e" && args[2] == "--dir"
             && (args[3] == "cross-zpkg" || args[3] == "multi-exe")) { continue; }

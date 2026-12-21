@@ -12,6 +12,7 @@ void Main() {
     var owner = new Derived();
     Assert.True(owner.IsEmpty());
     var weak = owner.Fill(41);
+    owner.VerifyTag();
     GC.ForceCollect();
     Assert.True(IsAlive(weak));
     Assert.Equal(41, owner.Read());

@@ -135,6 +135,12 @@ pub(crate) struct ContextLiveness {
     unloading: HashSet<ContextId>,
 }
 
+/// One edge from a live object to an unloading context.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum RetentionKind {
+    Context, Assembly, Type, Member, Instance, GenericArgument,
+}
+
 impl ContextLiveness {
     /// Which collectible context (if any) a live `ScriptObject` retains — via
     /// its instance `type_desc` ptr, or its reflection native handle
