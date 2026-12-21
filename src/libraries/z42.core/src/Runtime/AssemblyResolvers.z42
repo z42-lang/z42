@@ -82,7 +82,7 @@ internal static class AssemblyResolvers {
         finally { Monitor.Exit(AssemblyResolvers._gate); }
     }
 
-    internal static Assembly Resolve(AssemblyLoadContext context, string path) {
+    internal static Assembly Resolve(AssemblyLoadContext context, string path, bool includeLocalDependencies) {
         long id = context.Id;
         ResolverEntry[] handlers = null;
         ResolutionRequest request = null;
@@ -103,7 +103,7 @@ internal static class AssemblyResolvers {
         } finally { Monitor.Exit(AssemblyResolvers._gate); }
 
         // User code and package I/O always run outside the registry lock.
-        if (handlers == null) { return context.LoadFromPath(path); }
+        if (handlers == null) { return context.LoadFromPath(path, includeLocalDependencies); }
         try {
             foreach (ResolverEntry entry in handlers) {
                 Func<AssemblyLoadContext, string, Assembly> handler = entry.Handler;
@@ -119,6 +119,6 @@ internal static class AssemblyResolvers {
             try { AssemblyResolvers._active.Remove(request); }
             finally { Monitor.Exit(AssemblyResolvers._gate); }
         }
-        return context.LoadFromPath(path);
+        return context.LoadFromPath(path, includeLocalDependencies);
     }
 }
