@@ -304,6 +304,10 @@ public class TomlValue {
         return true;
     }
 
+    // 写出时按插入顺序遍历已知的表，避免复制键快照后再按键线性查找。
+    internal string TableKeyAt(int index) { return this._tableKeys[index]; }
+    internal TomlValue TableValueAt(int index) { return this._tableValues[index]; }
+
     /// 当前表键的插入顺序快照。
     public string[] Keys() {
         if (this._kind != 5) {
