@@ -1,0 +1,64 @@
+namespace Std.Net.Http;
+
+using Std.Encoding;
+using Std.IO;
+using Std.Text;
+
+/// 将服务器发送事件（SSE）写成 UTF-8，每次写入后立即刷新。底层流由调用方关闭。
+///
+/// 同一时刻只允许一个写入者。发生 I/O 错误后不能继续使用。
+public sealed class SseWriter {
+    private Stream _dest;
+    private bool _failed;
+
+    /// 绑定可写流，不写入 BOM 或 HTTP 头。
+    public SseWriter(Stream destination) {
+        if (destination == null) throw new ArgumentNullException("destination");
+        if (!destination.CanWrite()) throw new NotSupportedException("SSE: destination not writable");
+        this._dest = destination;
+    }
+
+    /// 发送一个事件。data 可包含换行，接收端统一读成 LF，保留空行和尾部换行。
+    ///
+    /// eventType 为空时使用默认的 message。id 为 null 时沿用之前的值，空串会清除 ID。
+    /// 事件名和 ID 不得含 CR 或 LF，ID 也不得含 NUL。非法字段抛 ArgumentException。
+    public void WriteEvent(string data, string eventType = "", string? id = null) {
+        if (data == null) throw new ArgumentNullException("data");
+        if (eventType == null) throw new ArgumentNullException("eventType");
+        if (eventType.IndexOfAnyAscii("\r\n") >= 0) throw new ArgumentException("SSE: invalid event type");
+        if (id != null && (id.IndexOfAnyAscii("\r\n") >= 0 || id.IndexOf('\0') >= 0)) {
+            throw new ArgumentException("SSE: invalid id");
+        }
+        var frame = new StringBuilder();
+        if (eventType.Length > 0) frame.Append("event: ").Append(eventType).Append('\n');
+        if (id != null) frame.Append("id: ").Append(id).Append('\n');
+        frame.Append(SseWriter.Lines("data: ", data));
+        this.Send(frame.ToString());
+    }
+
+    /// 写入注释，可用作心跳。每一行都是注释，不会触发事件。
+    public void WriteComment(string text) {
+        if (text == null) throw new ArgumentNullException("text");
+        this.Send(SseWriter.Lines(": ", text));
+    }
+
+    /// 写入非负的重连间隔，单位为毫秒，不触发事件。
+    public void WriteRetry(long milliseconds) {
+        if (milliseconds < 0L) throw new ArgumentOutOfRangeException("milliseconds");
+        this.Send("retry: " + milliseconds.ToString() + "\n\n");
+    }
+
+    private static string Lines(string prefix, string text) {
+        string normalized = text.Replace("\r\n", "\n").Replace("\r", "\n");
+        return prefix + normalized.Replace("\n", "\n" + prefix) + "\n\n";
+    }
+
+    private void Send(string frame) {
+        if (this._failed) throw new InvalidOperationException("SSE: writer unavailable");
+        byte[] bytes = Utf8.GetBytes(frame);
+        this._failed = true;
+        this._dest.Write(bytes, 0, bytes.Length);
+        this._dest.Flush();
+        this._failed = false;
+    }
+}

@@ -323,7 +323,10 @@ public class HttpServer : IDisposable {
             }
             return ctx;
         } catch (_HttpLimitException le) {
-            this._tryEmitErrorResponse(stream, le.StatusCode, le.ReasonPhrase, le.Message);
+            // 流式请求可能在响应已开始后才触发限额，此时只能中断连接。
+            if (ctx == null || !ctx.ResponseSent) {
+                this._tryEmitErrorResponse(stream, le.StatusCode, le.ReasonPhrase, le.Message);
+            }
             return null;
         } catch (Exception e) {
             if (!parsed) {

@@ -152,13 +152,12 @@ public class _HttpBodyStream : Stream {
         return got;
     }
 
-    // 先排干 _LineReader 的预读缓冲，再从底层 socket 流读，最多 count 字节。
+    // 预读的正文可能已包含完整事件。先交给调用方，避免等待对端的下一次写入。
     private int _fillFromBufferThenStream(byte[] buffer, int offset, int count) {
         _LineReader lr = (_LineReader)this._lr;
         int filled = lr.DrainBuffered(buffer, offset, count);
-        if (filled >= count) { return filled; }
-        int more = this._stream.Read(buffer, offset + filled, count - filled);
-        return filled + more;
+        if (filled > 0) return filled;
+        return this._stream.Read(buffer, offset, count);
     }
 
     /// 标记关闭并释放底层连接；幂等。
