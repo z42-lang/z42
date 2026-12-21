@@ -226,6 +226,9 @@ void _ciBootstrapAvailabilityChecks() {
     _gateAssert(retry.Contains("github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'")
         && retry.Contains("github.event.action == 'completed' && github.event.workflow_run.conclusion == 'failure'"),
         "bounded recovery includes failed main pushes");
+    _gateAssert(retry.Contains("github.event.action == 'completed' && github.event.workflow_run.event == 'pull_request' &&")
+        && retry.Contains("github.event.workflow_run.run_attempt > 1") && retry.Contains("statuses: write"),
+        "PR rerun completion settles the retry status even on success or cancellation");
     _gateAssert(retry.Contains("ref: ${{ github.workflow_sha }}") && retry.Contains("persist-credentials: false") && !retry.Contains("sparse-checkout:"), "privileged retry executes a complete trusted checkout");
     _gateAssert(workflow.Contains("github.event_name == 'pull_request' && toJSON(github.event.pull_request.changed_files) == '0'")
         && workflow.Contains("format('Empty PR @ {0}', github.event.pull_request.head.sha)")
