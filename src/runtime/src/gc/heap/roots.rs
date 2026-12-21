@@ -102,13 +102,13 @@ impl crate::gc::Heap {
     /// are ephemeron-like: only reachable objects can activate their owner.
     pub(super) fn finish_context_marking(&self) -> Option<Box<dyn crate::gc::to_vm::ContextReclaimSnapshot>> {
         let mut queue = Vec::new();
+        let kind = self.major_mark();
         let mut snapshot = {
             let guard = self.context_reclaimer.lock();
             let service = guard.as_ref()?;
             service.visit_static_roots(false, &mut |v| queue.push(*v));
-            service.is_unloading().then(|| service.snapshot())
+            service.is_unloading().then(|| service.snapshot(&|v| Self::is_marked_value(v, kind)))
         };
-        let kind = self.major_mark();
         let mut conditional = snapshot.as_mut().filter(|s| s.has_conditional_roots());
         if let Some(roots) = conditional.as_mut() {
             self.region_var.lock().iterate_alive_of(BlockType::Object, |h, header| {

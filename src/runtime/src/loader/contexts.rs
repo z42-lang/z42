@@ -352,6 +352,9 @@ impl ContextRegistry {
                 self.pending.asm_to_ctx.remove(&aid.0);
                 if let Some(entry) = self.assemblies.remove(&aid.0) {
                     if let Some(module) = entry.module {
+                        // A reflective query can hold an Arc past registry removal.
+                        // Do not leave any GC pointers in that detached module.
+                        if let Some(private) = &module.private { private.clear_references(); }
                         assemblies.insert(aid);
                         for td in module.type_registry.values() {
                             self.pending.td_to_ctx.remove(&(Arc::as_ptr(td) as usize));

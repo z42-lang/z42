@@ -55,7 +55,7 @@ pub(crate) trait ContextReclaim: Send + Sync {
     fn is_unloading(&self) -> bool;
     /// Minor collections keep all slots. Major collections start with active owners.
     fn visit_static_roots(&self, _minor: bool, _visit: &mut dyn FnMut(&Value)) {}
-    fn snapshot(&self) -> Box<dyn ContextReclaimSnapshot>;
+    fn snapshot(&self, marked: &dyn Fn(&Value) -> bool) -> Box<dyn ContextReclaimSnapshot>;
 }
 
 pub(crate) type ContextReclaimHook = Box<dyn ContextReclaim>;

@@ -262,7 +262,7 @@ fn reclaim_considers_only_contexts_unloading_when_marking_finished() {
         (pending, active)
     };
     let reclaimer = loader.context_reclaimer(Arc::new(|_, _| {}));
-    let marked = reclaimer.snapshot();
+    let marked = reclaimer.snapshot(&|_| false);
 
     let (new_context, new_assembly) = {
         let mut registry = loader.context_registry.lock();
@@ -282,7 +282,7 @@ fn reclaim_considers_only_contexts_unloading_when_marking_finished() {
         assert_eq!(registry.assembly_types(new_assembly).len(), 1);
     }
 
-    reclaimer.snapshot().reclaim();
+    reclaimer.snapshot(&|_| false).reclaim();
     let registry = loader.context_registry.lock();
     assert_eq!(registry.context_state(active), Some(ContextState::Reclaimed));
     assert_eq!(registry.context_state(new_context), Some(ContextState::Reclaimed));
@@ -804,5 +804,30 @@ fn private_static_changes_between_incremental_slices_are_observed_before_sweep()
     assert!(heap.finish_major_cycle_for_test());
     assert!(heap.upgrade_weak(&weak).is_none());
     assert_eq!(loader.context_registry.lock().context_state(id), Some(ContextState::Reclaimed));
+    heap.unpin_root(pin);
+}
+
+#[test]
+fn private_static_already_marked_targets_skip_conditional_scan() {
+    let heap = crate::gc::Heap::default();
+    let loader = crate::loader::LoaderState::new(Arc::new(crate::pal::fs::MemoryFs::new()));
+    let service = loader.context_reclaimer(Arc::new(|_, _| {}));
+    let (id, module) = {
+        let mut registry = loader.context_registry.lock();
+        let id = registry.create_collectible("fast");
+        let aid = registry.load_into(id, "dep", with_private_static()).unwrap();
+        registry.unload(id);
+        (id, registry.assembly_module(aid).unwrap())
+    };
+    let target = heap.alloc_object(dummy_type_desc("Host"), vec![], NativeData::None);
+    let pin = heap.pin_root(target);
+    let fields = module.private.as_ref().unwrap();
+    assert!(fields.write("Demo.A.Saved", target));
+    assert!(service.snapshot(&|_| false).has_conditional_roots());
+    assert!(!service.snapshot(&|_| true).has_conditional_roots());
+    heap.set_context_reclaimer(service);
+    heap.collect_full();
+    assert_eq!(loader.context_registry.lock().context_state(id), Some(ContextState::Reclaimed));
+    assert!(matches!(fields.read("Demo.A.Saved"), Some(crate::object::Value::Null)));
     heap.unpin_root(pin);
 }

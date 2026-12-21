@@ -46,9 +46,11 @@ impl PrivateLinkage {
 
     pub(crate) fn has_references(&self) -> bool { !self.references.is_empty() }
 
-    pub(crate) fn has_live_slots(&self) -> bool {
+    /// A previously marked target already has its entire transitive closure
+    /// traced. Its slot cannot dangle, even if this owner is reclaimed.
+    pub(crate) fn needs_tracing(&self, marked: &dyn Fn(&Value) -> bool) -> bool {
         let fields = self.fields.lock();
-        self.references.iter().any(|name| !matches!(fields[name], Value::Null))
+        self.references.iter().any(|name| !marked(&fields[name]))
     }
 
     pub(crate) fn visit_references(&self, visit: &mut dyn FnMut(&str, &Value)) {

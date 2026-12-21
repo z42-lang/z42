@@ -47,12 +47,12 @@ impl ContextReclaim for ContextReclaimer {
         });
     }
 
-    fn snapshot(&self) -> Box<dyn ContextReclaimSnapshot> {
+    fn snapshot(&self, marked: &dyn Fn(&Value) -> bool) -> Box<dyn ContextReclaimSnapshot> {
         let mut conditional = HashMap::new();
         let associations = self.registry.upgrade().map(|registry| {
             let registry = registry.lock();
             registry.visit_static_modules(|id, _, active, module| {
-                if !active && module.private.as_ref().unwrap().has_live_slots() {
+                if !active && module.private.as_ref().unwrap().needs_tracing(marked) {
                     conditional.entry(id).or_insert_with(Vec::new).push(module.clone());
                 }
             });
