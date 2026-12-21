@@ -92,6 +92,7 @@ public sealed class BoundBinary : BoundExpr {
     private Z42Type _type;
     public BoundBinary(string op, BoundExpr left, BoundExpr right, Z42Type type, Span span) { this.Span = span;
         this.Op = op; this.Left = left; this.Right = right; this._type = type;
+        this.PreservesLocals = left.PreservesLocals && right.PreservesLocals;
     }
     public override Z42Type Type() { return this._type; }
     public override R Accept<R, D>(IBoundExprVisitor<R, D> v, D d) { return v.VisitBinary(this, d); }
@@ -278,6 +279,7 @@ public sealed class BoundConvert : BoundExpr {
     private Z42Type _type;
     public bool InterfaceProjection;
     public BoundConvert(BoundExpr e, Z42Type type, Span span) {
+        this.PreservesLocals = e.PreservesLocals;
         this.Span = span; this.E = e; this._type = type;
         this.CheckedRefCast = false; this.InterfaceProjection = false;
     }
@@ -391,6 +393,8 @@ public sealed class BoundLambda : BoundExpr {
     public BoundLambda(string[] paramNames, Z42Type[] paramTypes, int paramCount,
                        bool hasBlock, BoundExpr exprBody, BoundStmt blockBody,
                        BoundCapture[] captures, int captureCount, Z42Type t, Span span) {
+        // 创建闭包只捕获当前值，函数体在调用时执行。
+        this.PreservesLocals = true;
         this.Span = span; this.ParamNames = paramNames; this.ParamTypes = paramTypes; this.ParamCount = paramCount;
         this.HasBlock = hasBlock; this.ExprBody = exprBody; this.BlockBody = blockBody;
         this.Captures = captures; this.CaptureCount = captureCount; this._t = t;

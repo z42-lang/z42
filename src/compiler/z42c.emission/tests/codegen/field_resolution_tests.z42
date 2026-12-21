@@ -1,0 +1,36 @@
+namespace FieldResolutionTests;
+
+using Std.Harness;
+using Z42.Emission;
+using Z42.Optimization;
+
+[Test]
+void inherited_setters_use_the_same_slot_with_or_without_this() {
+    string src = "class A { int n; public int P { get { return n; } set { n = value; } } } "
+        + "class B : A { public void Bare(int x) { P = x; } public void Named(int x) { this.P = x; } }";
+    string bare = IrDump.DumpFuncOpt(src, "B.Bare", Opt.None);
+    string named = IrDump.DumpFuncOpt(src, "B.Named", Opt.None);
+    Assert.Contains("vcall %0.set_P(%1)", bare);
+    Assert.Contains("vcall %0.set_P(%1)", named);
+    Assert.False(bare.Contains("field_set"));
+}
+
+[Test]
+void ordinary_methods_with_accessor_names_do_not_override_a_field() {
+    string src = "class A { public int N; public int get_N() { return 1; } public void set_N(int v) {} } "
+        + "int F(A a, int x) { a.N = x; return a.N; }";
+    string ir = IrDump.DumpFuncOpt(src, "F", Opt.None);
+    Assert.Contains("field_set %0.N, %1", ir);
+    Assert.Contains("field_get %0.N", ir);
+    Assert.False(ir.Contains("vcall"));
+}
+
+[Test]
+void an_inherited_property_does_not_take_precedence_over_a_parameter() {
+    string src = "class A { public int P { get; set; } } "
+        + "class B : A { public int F(int P) { P = 7; return P; } }";
+    string ir = IrDump.DumpFuncOpt(src, "B.F", Opt.None);
+    Assert.Contains("ret %1", ir);
+    Assert.False(ir.Contains("vcall"));
+    Assert.False(ir.Contains("field_set"));
+}

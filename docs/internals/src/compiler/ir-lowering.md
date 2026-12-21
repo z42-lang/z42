@@ -103,39 +103,24 @@ throw-on-switch-expr-no-match 之前的答案是「没人写」—— 循环走�
 追加在类型自身的标注之后，键为 `$Property:属性名:标注类型名`。只在遇到带标注的计算属性时创建
 临时列表，扫描完成后一次转为数组。`extern` 属性不参与收集，字段可空标记也不会进入类型的标注表。
 
-于是有一条**不变量**：凡是属性，发射端要么走访问器（`vcall get_X` / `vcall set_X`），要么落到
-`__prop_X`——**永远不能按源名 `X` 发 `field_get` / `field_set`**，那是一个不存在的字段。
+写入时，`AccessEmitter._emitStoreTo` 把闭包捕获还原成存储位置，再按局部名、静态成员、实例成员或
+数组元素分派。赋值、自增和递减共用这个入口。接收者、形参和隐藏返回槽由 `FunctionEmitter`
+分别绑定。实例方法保留声明类型 `OwnerCt` 供成员查找，用闭合实例的布局名计算字节偏移。
 
-这条不变量有四个潜在漏口，全部表现为**编译干净、运行期读回 `null` 或写入丢失**：
+裸名先查局部常量和局部变量，再由 `_ownerField` 查询实例成员。没有实例接收者或命中静态字段时
+不走隐式 `this`。每个方法直接读取绑定阶段已经填好的 `OwnerCt.Fields`，保留继承来的属性信息。
 
-| 路径 | 违反时的行为 | 根因 |
-|------|--------|------|
-| `this.X = v`，`X` 无 setter | 按源名 `field_set` | setter 派发只在 `ct.Methods` 有 `set_X` 时触发 |
-| 类内裸写 `X = v` | 当成「首次赋值一个新局部」，属性根本没被写 | 裸 ident 路径只认 `_ctx.Fields`，未命中就落局部分配 |
-| 类内裸读 `X` | `field_get %0.X` → 恒 `Null` | 同上，`_ctx.Fields` 由 `owner.Fields.Keys()`（**源名**）填 |
-| 经子类引用读/写基类属性 | `field_get obj.X` → 恒 `Null` | `ct.Methods` **不含继承来的**访问器（只有 `_passInheritFields` 把基类 `FieldSymbol` 并进子类 `Fields`） |
+| 成员 | 读写规则 |
+|---|---|
+| 普通字段 | 使用字段名，读取时沿用 `IsReadonly`。同名的 `get_X`、`set_X` 普通方法不改变字段访问 |
+| 类的实例属性 | 根据 `FieldSymbol.IsProp` 和 `IsPropNoSetter` 派发访问器。裸写 `X = v` 和 `this.X = v` 经过同一条 `_storeClassField` 路径 |
+| 只读自动属性 | `AssignTyper` 用 E0452 限制非法写入。合法的构造器写入使用 `PropBackingName` |
+| 结构体 | 自动属性使用值区内的后备字段。计算属性读取直接调用 getter，嵌套字段写入保留原存储位置 |
+| 只有访问器的外部成员 | 没有字段符号时可以按方法表解析访问器。接口继续通过接口槽派发 |
 
-做法是把这条落差**显式带给下游**，而不是在每个发射点各自猜：
-
-- `FieldSymbol` 带三个标志：`IsProp`（这其实是属性）/ `IsPropNoSetter`（没有 setter）/
-  `PropBackingName`（`__prop_X`；计算属性为 `""`）。**继承自动带过来**——`_passInheritFields`
-  把基类的 `FieldSymbol` **对象本身**放进子类 `Fields`，所以子类那份带着同样的标志。
-- 成员路径（`obj.X`）的 getter / setter 判据，从「`ct.Methods` 有 `get_X`/`set_X`」放宽为
-  「有 `get_X`/`set_X` **或** 该成员是属性」——继承来的访问器编译期不在 `ct.Methods`，但运行期经
-  vtable 找得到。无 setter 的属性落 `field_set obj.__prop_X`。
-- 裸 ident 路径（`X`）：`EmitContext` 带 `InstProps` / `InstPropHasSet`（`FunctionEmitter` 从
-  `owner.Fields` 填），判定**先于** `_ctx.Fields`，让裸 `X` 与 `this.X` 同义。局部遮蔽不受影响——
-  `Locals` 的查找本来就在更前面。**struct 属主（`OwnerStructName != ""`）保守不启用**，其 blob
-  布局另有一套 `StructFieldGet/SetPrim` 翻转路径。
-
-配套的**合法性**判据在 binder 侧（`AssignTyper`，新码 **E0452**）：get-only auto-property 只能在
-构造函数内经 `this` 写（对标 C# CS0200 的只读自动属性），计算属性任何位置都不可赋值。没有它，
-上面「无 setter 就落 `__prop_X`」会把 `{ get; }` 变成一个**处处可写**的字段。
-两者必须同时成立。
-
-回归守卫：`src/tests/classes/auto_property_access.z42`（e2e，四条路径 + 继承）+
-`src/compiler/z42c.semantics/tests/typecheck/property_access_tests.z42`（E0452 边界 9 例，含
-「普通字段 / `readonly` 字段不受影响」的不回归断言）。
+基类的字段符号由 `_passInheritFields` 并入子类，子类方法表可能缺少继承的访问器。因此不能只靠
+当前类是否声明了 `set_X` 判断写入是否会调用 setter。参见 `src/tests/classes/field_resolution.z42`、
+`auto_property_access.z42` 和 `z42c.emission/tests/codegen/field_resolution_tests.z42`。
 
 ## 嵌套类型的展平（NestedFlatten）
 
@@ -209,13 +194,16 @@ Bound 树 + `SemanticModel` → `IrModule`。逐个类方法与顶层函数交�
 
 源码定位沿用绑定节点的 `Span`，`StmtEmitter` 按语句调用 `TrackLine`，同一语句中的多个调用可以共享行表条目。局部函数提升时仍要读取 `BoundLocalFunction.Decl` 的形参和修饰符，函数体则取自已绑定的 `Body`。这些信息无需通过重新遍历原始调用表达式获得。
 
-### 实参的值与局部槽
+### 操作数的值与局部槽
 
-普通调用、函数值调用和立即调用的 lambda 共用 `CallEmitter._emitArgs`。绑定阶段已经把实参归到形参位置。发射时先依次求实参，再求接收者，因此接收者也可能改写最后一个实参读过的局部槽。
+`Pair(x, x = 2)`、`x + (x = 2)` 和 `[x, x = 2]` 都要保留第一次读到的 `x`。发射器若只记录寄存器编号，等到指令使用它时，局部槽可能已经被覆盖。
 
-以 `Pair(x, x = 2)` 为例，直接记录两次求值返回的寄存器会让两个参数都读到改写后的 `x`。发射器在每个实参开始前记下 `NextReg`。寄存器按序分配，编号小于这个界限的结果可能借用了已有槽。如果后续求值可能改写局部槽，就先用 `CopyInstr` 保存这个值。末尾连续的标识符或字面量只读，`Pair(x, x)` 可以直接转发两个寄存器操作数。新临时值也可以直接传递，前置自增直接返回算术结果。
+`BoundExpr.PreservesLocals` 表示求值期间可证明不会改写局部槽。绑定节点在构造时汇总子表达式的标记，发射时无需重复遍历右子树。新节点默认按可能写入处理。该标记只用于判断能否复用操作数，不能据此删除或移动表达式。
 
-`ref` 保留地址，联合类型用 `_snapshotUnion` 处理紧凑值与宽值槽。要求按值复制的结构体使用独立存储，`new` 已提供独立槽。回归用例见 `src/tests/basic/argument_snapshots.z42`。
+- 二元运算、下标和赋值用 `ExprEmitter._emitBefore` 检查下一步求值。数组访问要保留求下标前的数组引用，赋值还要保留定位写入位置前的右值。短路运算仍由控制流决定是否求右侧。
+- 数组字面量和 `CallEmitter._emitArgs` 从末尾跳过连续的只读表达式。普通调用、函数值调用和立即调用的 lambda 都按绑定后的形参位置发射实参，随后求接收者，因此接收者也可能覆盖最后一个实参读过的槽。
+
+`ExprEmitter._emitOperand` 在求值前记下 `NextReg`。标量和对象引用的结果寄存器若小于这个界限，就可能借用了已有槽。后续求值可能写入时先用 `CopyInstr` 保存，独立临时寄存器可直接使用。`ref` 保留地址，联合类型用 `_snapshotUnion` 处理紧凑值与宽值槽。结构体句柄可能指向已有值区，按值复制时需要独立存储，`new` 已经提供独立槽。回归用例见 `src/tests/basic/argument_snapshots.z42` 和 `operand_snapshots.z42`。
 
 ### 闭合联合集合的数组快照
 

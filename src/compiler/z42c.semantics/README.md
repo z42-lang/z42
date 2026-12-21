@@ -49,7 +49,7 @@
 | 文件 | 职责 |
 |------|------|
 | `src/OverloadResolution/CallParams.z42` | **按名字找形参的唯一出处**：`CanName` / `Count` / `IndexOf`——本地看 `MethodDecl`、导入看 `Z42FuncType.ParamNames`。`OverloadResolver.Map`（重载决议）与 `OverloadBinder._adaptArgs`（实参归位）共用。机制见 [book 命名实参](../../../docs/reference/src/language/named-arguments.md) |
-| `src/BoundTree/BoundExpr.z42` | Bound 树**主/取值表达式节点**：抽象 base `BoundExpr`（`Type()` / `Accept`）+ 字面量 / 插值 / ident / func-ref / 成员·索引访问 / static-get / 捕获 / default / error，virtual Dump 出含类型注解 s-expr |
+| `src/BoundTree/BoundExpr.z42` | 表达式基类 `BoundExpr` 定义 `Type()`、`Accept`、`Dump` 和保守判断局部变量是否保持不变的 `PreservesLocals`。同文件包括字面量、插值、标识符、函数引用、成员与索引访问、静态读取、捕获、默认值和错误节点 |
 | `src/BoundTree/BoundCall.z42` | 直接、虚方法、基类构造器、union 和静态见证调用的构造入口，集中保存接收者、目标签名与结果类型 |
 | `src/BoundTree/BoundExprOp.z42` | 运算、方法组、间接调用、类型转换、构造和 lambda 等表达式节点 |
 | `src/BoundTree/BoundStmt.z42` | Bound 树**语句节点**：base `BoundStmt` + decl / return / expr-stmt / local-fn / block / if / try·catch·finally / throw / while·do-while / switch / for / foreach / break / continue；BoundSwitchCase/BoundSwitchArm 持 BoundPattern + Guard |

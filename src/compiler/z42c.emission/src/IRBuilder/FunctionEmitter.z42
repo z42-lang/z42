@@ -46,7 +46,6 @@ public sealed class FunctionEmitter {
     // isStaticMethod = SIGS IsStatic 标志（仅静态类方法 true；**自由函数 false**，与 C# byte-identical 一致——
     //   自由函数无 this 但 IsStatic=0，故二者分离）。
     // owner = 实例方法所属类（裸字段识别）；classTp = 类活跃型参（CG-2，ResolveTypeP）。
-    [Suppress("style.fnLinesHard", "107 body lines；拆分见 code-organization.md")]
     public IrFunction EmitFunction(string name, MethodDecl md, BoundStmt body, bool isInstance, bool isStaticMethod,
                                    Z42ClassType owner, string[] classTp, int classTpCount, ITypeParamMap unionArgs = null,
                                    Z42FuncType unionSignature = null) {
@@ -70,91 +69,13 @@ public sealed class FunctionEmitter {
         this._applyMethodTp(md.TypeParams.Names, md.TypeParams.Count);
         string[] tp = this._mergeTp(classTp, classTpCount, md.TypeParams.Names, md.TypeParams.Count);
         int tpc = classTpCount + md.TypeParams.Count;
-        int paramOffset = 0;
-        int totalParams = md.ParamCount + (isInstance ? 1 : 0);
-        string[] paramTypes = new string[totalParams];   // SIGS：每形参（含 this 槽）类型名
-        if (isInstance) {
-            paramOffset = 1;
-            this._ctx.Locals.Put("this", new TypedReg(0, IrType.Ref));
-            this._ctx.RecordReg(0, IrType.Ref);
-            paramTypes[0] = (owner != null) ? owner.Name() : "?";   // this 槽类型 = 所属类
-            // add-struct-value-semantics A-use：所属类是 blob 值 struct → `this` 是 StructRef 句柄，
-            // 其字段 access（裸 `x` 或 `this.x`）翻转到 StructFieldGet/SetPrim（含 ctor 的 `this.f = a`）。
-            if (owner != null && this._gen.Layouts != null && this._gen.Layouts.IsBlobStruct(LayoutKey.OfClass(owner))) {
-                // generic-struct-erased-slot-value-copy：特化通道下用**实例化名** ⇒ 体内 `this.f` 的
-                // 字节偏移按实例化布局烘焙。这是 B1 的核心：定义布局里型参字段一律 8B 句柄，
-                // 实例化布局里是内联字节，两者 size 与后续字段偏移都可能不同（P3 为 12B 时 Second 从 @8 挪到 @12）。
-                this._ctx.OwnerStructName = this._gen.SpecInstName != "" ? this._gen.SpecInstName : LayoutKey.OfClass(owner);
-            }
-            // add-struct-heap-inline (P3b)：记所属类短名（含非-struct class）供裸 `pt`/`pt.x` 内联字段解析。
-            // struct owner 无内联字段（其字段是嵌套展平，非堆内联）→ InlineFieldByteOffset 恒 -1，安全共存。
-            // generic-struct-erased-slot-value-copy（形态 ②）：特化通道下用实例化名 ⇒ 体内裸字段
-            // （`item` 即 `this.item`）按**实例化的内联布局**解析 offset。
-            if (owner != null) { this._ctx.OwnerClassName = this._gen.SpecInstName != "" ? this._gen.SpecInstName : LayoutKey.OfClass(owner); }
-            if (owner != null) {   // 实例方法：裸字段 → field_get(reg0)
-                string[] fnames = owner.Fields.Keys();
-                int fi = 0;
-                while (fi < fnames.Length) {
-                    FieldSymbol ofs = owner.Fields.Get(fnames[fi]) as FieldSymbol;
-                    // add-static-properties：static / const 不进裸字段表——裸名静态成员已在绑定期改写成
-                    // BoundStaticGet（`C.x`）；留在表里只会让同名 BoundIdent 被发成 `field_get reg0.x`。
-                    if (ofs != null && ofs.IsStatic) { fi = fi + 1; continue; }
-                    this._ctx.Fields.Put(fnames[fi], "f");
-                    // add-readonly-fields-opt：记 readonly 字段名 → 裸 ident field_get 打 Readonly 标志
-                    if (ofs != null && ofs.IsReadonly) { this._ctx.ReadonlyFields.Put(fnames[fi], "1"); }
-                    // fix-autoprop-getonly-backing-write：实例属性另记一表 —— 裸 ident 须走访问器而非字段
-                    // （属性以源名 X 登记 FieldSymbol，存储却叫 __prop_X）。静态属性不入表（不经 reg0）。
-                    if (ofs != null && ofs.IsProp && !ofs.IsStatic) {
-                        this._ctx.InstProps.Put(fnames[fi], ofs.PropBackingName);
-                        if (owner.Methods.ContainsKey("set_" + fnames[fi])) { this._ctx.InstPropHasSet.Put(fnames[fi], "1"); }
-                    }
-                    fi = fi + 1;
-                }
-            }
-        }
-        int p = 0;
-        while (p < md.ParamCount) {
-            Z42Type pt = unionSignature == null ? this._symbols.ResolveTypeP(md.Params[p].Type, tp, tpc)
-                : this._ctx.ConcreteUnionType(unionSignature.ParamTypes[p]);
-            // 形参 REGT tag 镜像 C# 语法重载 ToIrType(TypeExpr)=TypeRegistry.GetIrType(name)：
-            // prim 名→prim tag / array→Ref / 其它非基本 NamedType（class·interface·func·泛型）→Unknown
-            // （GetIrType 表只含 prim；体内局部值才走语义 ToIrType→class=Ref。REGT 字节实证两形态）。
-            int ptag = IrType.Unknown;
-            if (UnionCaseSymbol.UnionOf(pt) != null) { ptag = this._ctx.ToIrType(pt); }
-            else if (pt is Z42ClassType) { int _pc = pt.PrimCode(); if (_pc >= 0) { ptag = PrimModel.IrTagOfCode(_pc); } }   // 内建形参（int→Z42ClassType(Int32)）按名归一到 IR 标签
-            else if (pt is Z42ArrayType) { ptag = IrType.Ref; }
-            this._ctx.Locals.Put(md.Params[p].Name, new TypedReg(p + paramOffset, ptag));
-            this._ctx.RecordReg(p + paramOffset, ptag);
-            string unionName = unionSignature == null ? "" : this._specializedUnionSigName(pt, md.Span);
-            paramTypes[p + paramOffset] = unionName != "" ? unionName : this._sigTypeName(md.Params[p].Type, tp, tpc);
-            p = p + 1;
-        }
-        // add-struct-value-semantics A-use sret：函数返回 blob 值 struct → 末尾加隐藏 sret 参数（reg=totalParams，
-        // caller 预留的返回 blob handle）。**不入 SIGS**（内部 ABI，caller 显式在 Call args 末尾传，运行时按 arg
-        // 数 collect_args 填此 reg）→ 反射/跨包签名不受污染。callee `return s`→StructCopy(sret,s)+ret void。
-        // ctor 除外（ctor 填的是传入 handle、隐式返回，不走 sret）。
-        int regCount = totalParams;   // reg 分配总数（含 sret）；totalParams 仍是 SIGS param count（**不含 sret**，
-                                      // 故 paramTypes 数组 len==totalParams 不越界）。
-        string retName = "void";
-        if (!md.IsCtor) {
-            Z42Type rt = unionSignature == null ? this._symbols.ResolveTypeP(md.RetType, tp, tpc)
-                : this._ctx.ConcreteUnionType(unionSignature.Ret);
-            retName = unionSignature == null ? "" : this._specializedUnionSigName(rt, md.Span);
-            if (retName == "") { retName = this._sigTypeName(md.RetType, tp, tpc); }
-            UnionStorageLayout union = UnionStorageLayout.WideFor(rt);
-            string rsn = union == null ? this._blobStructNameT(rt) : "";
-            if (union != null || rsn != "") {
-                this._ctx.RetIsStruct = true;
-                this._ctx.RetStructSize = union != null ? union.Size : this._gen.Layouts.StructSize(rsn);
-                if (this._gen.SpecUnionHost != null && unionSignature != null && rt is Z42GenericParamType param) {
-                    this._ctx.SretErasedType = this._ctx.UnionTypeArgs.Map(param);
-                }
-                this._ctx.SretReg = new TypedReg(totalParams, IrType.Ref);   // sret reg = 末尾（totalParams）
-                this._ctx.RecordReg(totalParams, IrType.Ref);
-                regCount = totalParams + 1;   // sret 占额外 reg，但不计入 SIGS param count
-            }
-        }
-        this._ctx.NextReg = regCount;
+        int offset = isInstance ? 1 : 0;
+        int totalParams = md.ParamCount + offset;
+        string[] paramTypes = new string[totalParams];
+        if (isInstance) { paramTypes[0] = this._bindReceiver(owner); }
+        this._bindParameters(md, tp, tpc, unionSignature, offset, paramTypes);
+        string retName = this._bindReturn(md, tp, tpc, unionSignature, totalParams);
+        this._ctx.NextReg = totalParams + (this._ctx.RetIsStruct ? 1 : 0);
         this._ctx.MaxReg = this._ctx.NextReg;
         this._ctx.StartBlock("entry");
         // 顶层方法体：直接循环子语句（镜像 C# EmitFunction 的 foreach EmitBoundStmt——体 block 自身不 TrackLine；
@@ -169,6 +90,65 @@ public sealed class FunctionEmitter {
         }
         if (!this._ctx.Ended) { this._ctx.EndBlock(new RetTerm(false, null)); }   // 隐式 ret
         this._ctx.PrependValueSlots();
+        return this._finishFunction(name, md, isStaticMethod, paramTypes, retName);
+    }
+
+    private string _bindReceiver(Z42ClassType owner) {
+        this._ctx.Locals.Put("this", new TypedReg(0, IrType.Ref));
+        this._ctx.RecordReg(0, IrType.Ref);
+        if (owner == null) { return "?"; }
+        // 解析成员用声明类型的符号，字节偏移用闭合实例的布局。结构体的 this 是值区句柄。
+        string definition = LayoutKey.OfClass(owner);
+        this._ctx.OwnerClassName = this._gen.SpecInstName != "" ? this._gen.SpecInstName : definition;
+        if (this._gen.Layouts != null && this._gen.Layouts.IsBlobStruct(definition)) {
+            this._ctx.OwnerStructName = this._ctx.OwnerClassName;
+        }
+        return owner.Name();
+    }
+
+    private void _bindParameters(MethodDecl md, string[] tp, int tpc, Z42FuncType unionSignature,
+                                 int offset, string[] paramTypes) {
+        for (int p = 0; p < md.ParamCount; p++) {
+            Z42Type type = unionSignature == null ? this._symbols.ResolveTypeP(md.Params[p].Type, tp, tpc)
+                : this._ctx.ConcreteUnionType(unionSignature.ParamTypes[p]);
+            // 形参表只为基元、数组和联合类型标记具体类型，普通类和型参保留 Unknown。
+            int tag = IrType.Unknown;
+            if (UnionCaseSymbol.UnionOf(type) != null) { tag = this._ctx.ToIrType(type); }
+            else if (type is Z42ClassType) {
+                int code = type.PrimCode();
+                if (code >= 0) { tag = PrimModel.IrTagOfCode(code); }
+            }
+            else if (type is Z42ArrayType) { tag = IrType.Ref; }
+            int reg = p + offset;
+            this._ctx.Locals.Put(md.Params[p].Name, new TypedReg(reg, tag));
+            this._ctx.RecordReg(reg, tag);
+            string unionName = unionSignature == null ? "" : this._specializedUnionSigName(type, md.Span);
+            paramTypes[reg] = unionName != "" ? unionName : this._sigTypeName(md.Params[p].Type, tp, tpc);
+        }
+    }
+
+    // 返回大值时，调用方提供的隐藏目标槽排在形参末尾，不计入反射和跨包签名。
+    private string _bindReturn(MethodDecl md, string[] tp, int tpc, Z42FuncType unionSignature, int totalParams) {
+        if (md.IsCtor) { return "void"; }
+        Z42Type type = unionSignature == null ? this._symbols.ResolveTypeP(md.RetType, tp, tpc)
+            : this._ctx.ConcreteUnionType(unionSignature.Ret);
+        string name = unionSignature == null ? "" : this._specializedUnionSigName(type, md.Span);
+        if (name == "") { name = this._sigTypeName(md.RetType, tp, tpc); }
+        UnionStorageLayout union = UnionStorageLayout.WideFor(type);
+        string layout = union == null ? this._blobStructNameT(type) : "";
+        if (union == null && layout == "") { return name; }
+        this._ctx.RetIsStruct = true;
+        this._ctx.RetStructSize = union != null ? union.Size : this._gen.Layouts.StructSize(layout);
+        if (this._gen.SpecUnionHost != null && unionSignature != null && type is Z42GenericParamType param) {
+            this._ctx.SretErasedType = this._ctx.UnionTypeArgs.Map(param);
+        }
+        this._ctx.SretReg = new TypedReg(totalParams, IrType.Ref);
+        this._ctx.RecordReg(totalParams, IrType.Ref);
+        return name;
+    }
+
+    private IrFunction _finishFunction(string name, MethodDecl md, bool isStaticMethod, string[] paramTypes, string retName) {
+        int totalParams = paramTypes.Length;
         int[] regTypes = new int[this._ctx.RegTagCount];
         int rt = 0;
         while (rt < this._ctx.RegTagCount) { regTypes[rt] = this._ctx.RegTags[rt]; rt = rt + 1; }
