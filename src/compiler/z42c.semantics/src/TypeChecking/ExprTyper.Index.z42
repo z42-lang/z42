@@ -1,0 +1,77 @@
+namespace Z42.Semantics;
+
+using Z42.Syntax;
+using Z42.Core;
+using Z42.Symbols;
+
+public sealed partial class ExprTyper {
+    private BoundExpr _bindIndex(IndexExpr ix, TypeEnv env, BoundExpr target = null) {
+        if (target == null) { target = this._bindExpr(ix.Target, env); }
+        // 全字符串视图与字符串索引的标量单位和越界行为相同。
+        if (ix.IndexCount == 1 && target is BoundCall call && call.ArgCount == 0
+            && (call.MethodName == "AsSpan" || call.MethodName == "AsReadOnlySpan") && call.Receiver != null
+            && call.Receiver.Type().CanonName() == "string" && ViewBinding.IsChars(call.Type())) {
+            target = call.Receiver;
+        }
+        Z42Type type = target.Type();
+        if (type is Z42ArrayType array) {
+            BoundExpr index = this._bindExpr(ix.Indices[0], env);
+            if (ix.IndexCount == 1) { return new BoundIndex(target, index, array.Elem, ix.Span); }
+            this._tc._diags.Error(DiagnosticCodes.TypeMismatch,
+                "array does not support multi-dimensional index `a[i, j]` (use jagged `a[i][j]`)", ix.Span);
+            return new BoundIndex(target, index, new Z42ErrorType(), ix.Span);
+        }
+        BoundExpr getter = this.BindIndexer(ix, target, env);
+        if (getter != null) { return getter; }
+        BoundExpr index = this._bindExpr(ix.Indices[0], env);
+        if (!(type is Z42ErrorType) && !(type is Z42UnknownType)) {
+            this._tc._diags.Error(DiagnosticCodes.TypeMismatch, "index on non-array `" + type.Name() + "`", ix.Span);
+        }
+        return new BoundIndex(target, index, new Z42ErrorType(), ix.Span);
+    }
+
+    // 先解析访问器，再绑定所有下标。写入只在最后追加 value，找不到 setter 时保留普通赋值路径。
+    internal BoundExpr BindIndexer(IndexExpr ix, BoundExpr target, TypeEnv env, AssignExpr assignment = null) {
+        string key = assignment == null ? "get_Item" : "set_Item";
+        Z42Type type = target.Type();
+        Z42InterfaceType slot = null;
+        MethodSymbol method = null;
+        string owner = "";
+        if (type is Z42InterfaceType it) {
+            var hit = InterfaceClosure.Find(env.Symbols, it, key);
+            if (hit == null) { return null; }
+            method = hit.Sym;
+            slot = hit.Owner;
+            owner = it.Name();
+        } else {
+            var cls = ExprTyper.ReceiverClass(type);
+            if (cls == null) { return null; }
+            method = cls.Methods.Get(key) as MethodSymbol;
+            if (method == null || method.Signature == null) { return null; }
+            owner = cls.Name();
+        }
+        int count = ix.IndexCount + (assignment != null ? 1 : 0);
+        var args = new BoundExpr[count];
+        for (int i = 0; i < ix.IndexCount; i++) { args[i] = this._bindExpr(ix.Indices[i], env); }
+        if (assignment != null) {
+            var value = this._bindExpr(assignment.Value, env);
+            this._assign._rejectMustDisposeValue(value, assignment.Value.Span, env);
+            args[ix.IndexCount] = value;
+        }
+        this._tc.BoxArgs(args, count, method, env.Symbols);
+        if (assignment != null) {
+            var setter = BoundCall.Instance(target, owner, key, args, count, method.Signature, assignment.Span, new Z42VoidType());
+            if (slot != null) { setter.BindIfaceSlot(slot, method.Name); }
+            return setter;
+        }
+        Z42Type raw = method.Signature.Ret;
+        Z42Type result = slot == null ? MemberResolver.SubstForRecv(raw, type) : MemberResolver.InterfaceResult(raw, type, slot);
+        Z42Type unbox = this._tc.StructUnboxTarget(raw, type);
+        if (unbox != null || result is Z42GenericParamType) { result = new Z42UnknownType(); }
+        var getter = BoundCall.Instance(target, owner, key, args, count, method.Signature, ix.Span, result);
+        if (slot != null) { getter.BindIfaceSlot(slot, method.Name); }
+        if (unbox == null) { return getter; }
+        getter.InstRetType = unbox;
+        return new BoundConvert(getter, unbox, ix.Span);
+    }
+}

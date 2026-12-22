@@ -24,7 +24,7 @@ public sealed partial class MemberResolver {
             + " cannot be chosen — give the receiver an explicit type", sp);
     }
 
-    internal BoundExpr _bindMember(MemberExpr m, TypeEnv env, bool writing = false) {
+    internal BoundExpr _bindMember(MemberExpr m, TypeEnv env, bool writing = false, BoundExpr receiver = null) {
         if (MemberResolver.ImplicitCase(m) != null) { return this.BindImplicitCase(m, null, null, env); }
         if (env.Symbols.HasUnions()) {
             BoundExpr unionValue = this._tryBindUnionCase(m, null, env);
@@ -82,7 +82,7 @@ public sealed partial class MemberResolver {
             if (etk != null) { return this._bindEnumMember(etk, tid.Name, m, env); }
         }
         BoundExpr nsm = this._bindNestedStaticMember(m, env, writing); if (nsm != null) { return nsm; }
-        BoundExpr target = this._tc._expr._bindExpr(m.Target, env);
+        BoundExpr target = receiver != null ? receiver : this._tc._expr._bindExpr(m.Target, env);
         Z42Type tt = target.Type();
         if (m.Name == "Length" && target is BoundIdent id && id.Name.StartsWith("$refArray")
             && tt is Z42InstantiatedType && ViewBinding.Element(tt) != null) {
@@ -354,8 +354,7 @@ public sealed partial class MemberResolver {
                 }
                 // self-return-type-substitution：属性 getter 同款（`interface IBox { Self Inner { get; } }`）；
                 // 接口型参也同款代换（`IBox<int>.Cur` 是 int 而非 T）。getter 无形参，不必补查实参。
-                Z42Type gRet = MemberResolver._substSelf(ig.Signature.Ret, it);
-                if (gown is Z42InstantiatedInterfaceType) { gRet = MemberResolver._substIfaceArgs(gRet, gown as Z42InstantiatedInterfaceType); }
+                Z42Type gRet = MemberResolver.InterfaceResult(ig.Signature.Ret, it, gown);
                 BoundCall gcall = BoundCall.Instance(target, it.Name(), "get_" + m.Name,
                     new BoundExpr[0], 0, ig.Signature, m.Span, gRet);
                 gcall.BindIfaceSlot(gown, ig.Name);   // fix-interface-overload-dispatch：同方法那条

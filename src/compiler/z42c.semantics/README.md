@@ -66,7 +66,8 @@
 | `src/Validation/NullableValueTypes.z42` | E0476 的语义半边：类型写法里 `X?` 的 X 解析成 struct / enum ⇒ 报错（基元关键字由解析器报）；挂在 `ChkAmbiguousBareNameT`（方法体类型位）与 `DeclTypeUses`（声明位） |
 | `src/Validation/DepUseCollector.z42` | 绑定树上的跨包依赖收集（bound visitor，完备性由编译器保证）：补「接收者类型没写出来」的导入实例调用；与绑定期 `NoteDepUse` 合并成文件依赖集（`CuCompile.DepRefsOf`，DEPS / E0436 / W0607 的判据），不经代码生成 |
 | `src/Validation/UsingLint.z42` | 多余 `using` 告警：W0607 不必要（没用到 / prelude / 外围）、W0608 重复（同文件 / 已有 global using）；判据与 E0436 同一份用法集合。由 `z42c.pipeline` 的 `UsingLintGate` 在包编译后调用并传入级别（清单 `[lints]` 可按码调级） |
-| `src/TypeChecking/ExprTyper.z42` / `AssignTyper.z42` / `CollectionTyper.z42` / `ConstructTyper.z42` / `TypeOpTyper.z42` | 各类表达式的绑定与类型推断（`TypeChecker` 的 `*Typer` 分工：一般表达式 / 赋值 / 集合与索引 / new·构造 / is·as·typeof·cast）|
+| `src/TypeChecking/ExprTyper.z42` / `AssignTyper.z42` / `CollectionTyper.z42` / `ConstructTyper.z42` / `TypeOpTyper.z42` | 各类表达式的绑定与类型推断。普通写入与 setter 查找复用已绑定的接收者 |
+| `src/TypeChecking/ExprTyper.Index.z42` | 数组下标与索引器读写。类和接口共用参数绑定，继承的接口访问器按声明接口选择派发槽 |
 | `src/Binding/MemberResolver.z42`（+ `.Bare` / `.Func` / `.Generic` / `.Nested` / `.Prim` / `.Static` / `.Subst` / `.TypeParam` 碎片） | 成员解析：实例 / 静态 / 基元 / 型参 / 函数类型成员，含泛型代换；`.Generic` = 泛型方法调用的类型实参解析 / 推断与返回类型代换（收尾在 `GenericCallRet.z42`） |
 | `src/OverloadResolution/OverloadResolver.z42` / `OverloadBinder.z42`（含 `.Candidates` 和 `.Resolve`） | 决议重载并按形参顺序绑定实参。签名键由 `z42c.symbols` 的 `DispatchKeys` 提供。 |
 | `src/Binding/DeclBinder.z42` / `StmtBinder.z42` / `StmtBinder.Foreach.z42` | 声明（类 / 方法体 / 属性）与语句绑定 |

@@ -79,8 +79,14 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
         return new BoundLitNull(new Z42UnknownType(), e.Span);   // NullLitExpr（dispatch 已保证是字面量之一）
     }
 
-    internal BoundExpr BindAssignmentTarget(Expr target, TypeEnv env) {
-        if (target is MemberExpr) { return this._tc._member._bindMember(target as MemberExpr, env, true); }
+    internal static Z42ClassType ReceiverClass(Z42Type type) {
+        if (type is Z42InstantiatedType inst) { return inst.Def; }
+        return type as Z42ClassType;
+    }
+
+    internal BoundExpr BindAssignmentTarget(Expr target, TypeEnv env, BoundExpr receiver) {
+        if (target is MemberExpr member) { return this._tc._member._bindMember(member, env, true, receiver); }
+        if (target is IndexExpr index) { return this._bindIndex(index, env, receiver); }
         if (target is IdentExpr) { return this._bindIdent(target as IdentExpr, env, true); }
         return this._bindExpr(target, env);
     }
@@ -200,91 +206,6 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
             Z42FuncType rawExpected = new Z42FuncType(lpts, lam2.ParamCount, new Z42UnknownType());
             rawExpected.IsAsync = lam2.IsAsync;
             return this._tc._stmt._bindLambda(lam2, rawExpected, env);
-    }
-
-    [Suppress("style.fnLinesHard", "61 body lines；拆分见 code-organization.md")]
-    private BoundExpr _bindIndex(IndexExpr ix, TypeEnv env) {
-            BoundExpr target = this._bindExpr(ix.Target, env);
-            // 全字符串视图的单次读取与字符串索引使用相同的标量单位和越界异常。
-            if (ix.IndexCount == 1 && target is BoundCall call && call.ArgCount == 0
-                && (call.MethodName == "AsSpan" || call.MethodName == "AsReadOnlySpan") && call.Receiver != null
-                && call.Receiver.Type().CanonName() == "string" && ViewBinding.IsChars(call.Type())) {
-                target = call.Receiver;
-            }
-            Z42Type tt = target.Type();
-            if (tt is Z42ArrayType) {
-                Z42ArrayType at = tt as Z42ArrayType;
-                BoundExpr index = this._bindExpr(ix.Indices[0], env);
-                if (ix.IndexCount != 1) {
-                    // z42 数组是单维 jagged（多维用 a[i][j]）；多维数组 int[,] 不在支持范围。
-                    this._tc._diags.Error(DiagnosticCodes.TypeMismatch, "array does not support multi-dimensional index `a[i, j]` (use jagged `a[i][j]`)", ix.Span);
-                    return new BoundIndex(target, index, new Z42ErrorType(), ix.Span);
-                }
-                return new BoundIndex(target, index, at.Elem, ix.Span);
-            }
-            // 类索引器读 obj[i, ...] → get_Item(i, ...) 虚调用。返回位按收者代换（`List<Entry>[i]` → Entry，
-            // 与 `foreach (var x in c)` 同一出处 `SubstForRecv`）；代换后仍是裸型参的擦除为 Unknown。
-            Z42ClassType ixCls = null;
-            if (tt is Z42ClassType) { ixCls = tt as Z42ClassType; }
-            else if (tt is Z42InstantiatedType) { ixCls = (tt as Z42InstantiatedType).Def; }
-            if (ixCls != null && ixCls.Methods.ContainsKey("get_Item")) {
-                MethodSymbol gm = ixCls.Methods.Get("get_Item") as MethodSymbol;
-                Z42Type gret = MemberResolver.SubstForRecv(gm.Signature.Ret, tt);
-                // 绑定全部下标（N 维）；add-struct-generic-boxing (P3a)：get_Item 索引实参（key，type-param）
-                // 逐位装箱——否则 struct 键裸 StructRef 进 FindSlot 的 key.GetHashCode() VCall 崩（读路径手搭、绕过 BoxArgs）。
-                int n = ix.IndexCount;
-                bool gboxable = gm.Signature != null && gm.Signature.ParamTypes != null && gm.Signature.ParamTypes.Length >= n;
-                BoundExpr[] ia = new BoundExpr[n];
-                int i = 0;
-                while (i < n) {
-                    BoundExpr iarg = this._bindExpr(ix.Indices[i], env);
-                    if (gboxable) { iarg = this._tc.BoxIfNeeded(iarg, gm.Signature.ParamTypes[i]); iarg = this._tc.ConvertIfNeeded(iarg, gm.Signature.ParamTypes[i], env.Symbols); }
-                    ia[i] = iarg;
-                    i = i + 1;
-                }
-                // add-struct-generic-boxing (P3a)：元素类型 subst 为 blob 值 struct → get_Item 返回装箱值 →
-                // 包 BoundConvert 拆箱回值 struct（内层 call 类型 Unknown 触发 _emitConvert 的 AsCast 拆箱臂）。
-                Z42Type ubT = this._tc.StructUnboxTarget(gm.Signature.Ret, tt);
-                if (ubT != null) {
-                    BoundCall rawGet = BoundCall.Instance(target, ixCls.Name(), "get_Item",
-                        ia, n, gm.Signature, ix.Span, new Z42UnknownType());
-                    rawGet.InstRetType = ubT;
-                    return new BoundConvert(rawGet, ubT, ix.Span);
-                }
-                if (gret is Z42GenericParamType) { gret = new Z42UnknownType(); }
-                return BoundCall.Instance(target, ixCls.Name(), "get_Item", ia, n, gm.Signature, ix.Span, gret);
-            }
-            // fix-iface-self-completeness-gaps A3：接口静态类型收者的索引器 `IBox b; b[i]` → get_Item 虚调用。
-            // 此前 `_bindIndex` 只认数组 + Z42ClassType/Z42InstantiatedType（经 get_Item），接口收者落到下面
-            // "index on non-array" 假报——接口索引器（`MemberCollector._fillInterface` 已 lower 成 get_Item）
-            // 根本没有解析路径。补齐：解析接口的 get_Item，返回位 Self→接口自身（同 #527 接口收者返回替换口径，
-            // 且 `_substSelf` 现已下钻 Func ⇒ `Self this[int]` 与 `Func<Self,int> this[int]` 都正确替换），
-            // 裸型参擦除为 Unknown（运行期经 DepIndex 真实派发）。
-            if (tt is Z42InterfaceType) {
-                Z42InterfaceType ixIf = tt as Z42InterfaceType;
-                if (ixIf.Methods.ContainsKey("get_Item")) {
-                    MethodSymbol gm = ixIf.Methods.Get("get_Item") as MethodSymbol;
-                    Z42Type gret = MemberResolver.SubstForRecv(gm.Signature.Ret, ixIf);
-                    int n = ix.IndexCount;
-                    bool gboxable = gm.Signature != null && gm.Signature.ParamTypes != null && gm.Signature.ParamTypes.Length >= n;
-                    BoundExpr[] ia = new BoundExpr[n];
-                    int i = 0;
-                    while (i < n) {
-                        BoundExpr iarg = this._bindExpr(ix.Indices[i], env);
-                        if (gboxable) { iarg = this._tc.BoxIfNeeded(iarg, gm.Signature.ParamTypes[i]); iarg = this._tc.ConvertIfNeeded(iarg, gm.Signature.ParamTypes[i], env.Symbols); }
-                        ia[i] = iarg;
-                        i = i + 1;
-                    }
-                    if (gret is Z42GenericParamType) { gret = new Z42UnknownType(); }
-                    return BoundCall.Instance(target, ixIf.Name(), "get_Item", ia, n, gm.Signature, ix.Span, gret);
-                }
-            }
-            BoundExpr index0 = this._bindExpr(ix.Indices[0], env);
-            if ((tt is Z42ErrorType) || (tt is Z42UnknownType)) {
-                return new BoundIndex(target, index0, new Z42ErrorType(), ix.Span);
-            }
-            this._tc._diags.Error(DiagnosticCodes.TypeMismatch, "index on non-array `" + tt.Name() + "`", ix.Span);
-            return new BoundIndex(target, index0, new Z42ErrorType(), ix.Span);
     }
 
     private BoundExpr _bindSwitchExpr(SwitchExpr se, TypeEnv env, Z42Type target = null) {

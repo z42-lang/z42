@@ -243,7 +243,9 @@ IBox b = new ArrBox(...);
 int v = b[0];                         // → b.get_Item(0)，虚派发到实现类
 ```
 
-返回位的 `Self` 换成接口自身（与接口方法返回 `Self` 同口径）；类型参数在运行期经依赖索引派发。
+子接口可以读写父接口声明的属性与索引器，仍须遵守访问器的读写限制。
+例如 `INames : ITable<string>` 继承 `ITable<T>` 的 `T this[int i]` 后，
+通过 `INames` 读取元素得到 `string`。返回类型中的 `Self` 取接收者的静态接口类型。
 
 ### 约束与边界
 
