@@ -66,3 +66,22 @@ void fresh_struct_return_constructs_in_the_callers_slot() {
     Assert.Contains("struct_alloc", guarded);
     Assert.Contains("struct_copy", guarded);
 }
+
+[Test]
+void direct_calls_forward_only_the_outer_struct_return_slot() {
+    string src = "struct P { public int x; public P(int n) { this.x = n; } } "
+        + "P Make(int n) { return new P(n); } "
+        + "P Forward(int n) { return Make(n); } "
+        + "P Nested(int n) { return Make(Make(n).x); } "
+        + "P Guarded(int n) { try { return Make(n); } finally { n++; } }";
+    string ir = IrDump.DumpFuncOpt(src, "Forward", Opt.None);
+    Assert.Contains("call @Make(%0, %1)", ir);
+    Assert.False(ir.Contains("struct_alloc"));
+    Assert.False(ir.Contains("struct_copy"));
+    string nested = IrDump.DumpFuncOpt(src, "Nested", Opt.None);
+    Assert.Contains("struct_alloc", nested);
+    Assert.False(nested.Contains("struct_copy"));
+    string guarded = IrDump.DumpFuncOpt(src, "Guarded", Opt.None);
+    Assert.Contains("struct_alloc", guarded);
+    Assert.Contains("struct_copy", guarded);
+}

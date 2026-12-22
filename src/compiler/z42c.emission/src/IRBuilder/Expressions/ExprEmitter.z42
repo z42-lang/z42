@@ -58,7 +58,7 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
     // 每表达式入口记源码行（镜像 C# EmitExpr 入口 TrackLine；同行去重在 ctx）。
     // 配合 _emitStmt 的语句级 TrackLine，覆盖跨多行的表达式（如多行 return 拼接）。
     // 合成 __static_init__ 走 EmitStaticInit 丢弃行表，不受此影响（镜像 C#）。
-    public TypedReg Emit(BoundExpr e) {
+    public TypedReg Emit(BoundExpr e, TypedReg destination = null) {
         this._ctx.TrackLine(e.Span);
         if (this._ctx.Symbols.HasUnions()) {
             // A ref argument has an untyped address. Project the writable slot in the active specialization.
@@ -74,6 +74,17 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
             if (PackedUnion.NeedsRuntimeMetadata(e, type)) {
                 this._ctx.Gen.Diags.Error(DiagnosticCodes.UnsupportedSyntax, "this union use requires runtime type metadata", e.Span);
                 return this._emitConcreteDefault(e.Type());
+            }
+        }
+        // 仅最外层表达式可消费返回槽。嵌套实参照常求值，各自拥有临时槽。
+        if (destination != null) {
+            if (e is BoundNew fresh && !fresh.IsMethodTypeParam && fresh.ClassParamIndex < 0
+                && this._isBlobStruct(e.Type()) && this._blobStructName(e.Type()) == this._ctx.SretLayout) {
+                return this._call._emitNew(fresh, destination);
+            }
+            if (e is BoundCall call && call.UnionCase == null && call.AsyncConsume == 0
+                && (call.Kind == "free" || call.Kind == "static")) {
+                return this._call._emitNamedCall(call, destination);
             }
         }
         return e.Accept<TypedReg, Unit>(this, Unit.Value);
@@ -320,15 +331,6 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
     public TypedReg VisitCast(BoundCast n, Unit d) { return this._top._emitCast(n); }
     public TypedReg VisitConvert(BoundConvert n, Unit d) { return this._top._emitConvert(n); }
     public TypedReg VisitBox(BoundBox n, Unit d) { return this._top._emitBox(n); }
-    internal bool _tryConstructReturn(BoundNew n) {
-        if (n.IsMethodTypeParam || n.ClassParamIndex >= 0 || this._ctx.SretLayout == ""
-            || !this._isBlobStruct(n.Type()) || this._blobStructName(n.Type()) != this._ctx.SretLayout) {
-            return false;
-        }
-        this._call._emitNew(n, this._ctx.SretReg);
-        return true;
-    }
-
     public TypedReg VisitNew(BoundNew n, Unit d) { return this._call._emitNew(n); }
     public TypedReg VisitRefArg(BoundRefArg ra, Unit d) {
         // `out var n` 内联声明：先为 n 分配槽寄存器 + 登记 Locals（调用后读 n 命中），
