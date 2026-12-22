@@ -15,7 +15,15 @@ int Next(ref int n) {
     return n;
 }
 
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Add(int a, int b) { return a + b; }
+int Twice(int n) { return Add(n, n); }
+int Inc(int n) { return Add(n, 1); }
+
 void Main() {
+    int counter = 3;
+    Assert.Equal(9, Inc(Twice(Next(ref counter))));
+    Assert.Equal(4, counter);
     int n = 4;
     Assert.Equal(1, Reverse(Next(ref n), Next(ref n)));
     Assert.Equal(6, n);

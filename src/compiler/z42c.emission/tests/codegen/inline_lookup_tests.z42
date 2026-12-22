@@ -202,3 +202,15 @@ void test_inline_forwarder_matches_each_source_type_after_rotation() {
         + " long Run(int b, long c, long a) { return Rotate(b, c, a); }";
     Assert.Contains("call @Sub(%2, %0, %1)", IrDump.DumpFuncOpt(src, "Run", Opt.Inline));
 }
+
+[Test]
+void test_forward_one_literal_or_repeat_an_evaluated_argument() {
+    string src = "[MethodImpl(MethodImplOptions.NoInlining)] int Add(int a, int b) { return a + b; }"
+        + " int Twice(int x) { return Add(x, x); } int Inc(int x) { return Add(x, 1); }"
+        + " int A(int n) { return Twice(n); } int B(int n) { return Inc(n); }"
+        + " int Compute(int n) { return Add(n, n + 1); } int C(int n) { return Compute(n); }";
+    Assert.Contains("call @Add(%0, %0)", IrDump.DumpFuncOpt(src, "A", Opt.Inline));
+    Assert.Contains("call @Add", IrDump.DumpFuncOpt(src, "B", Opt.Inline));
+    Assert.Contains("call @Inc", IrDump.DumpFuncOpt(src, "B", Opt.None));
+    Assert.Contains("call @Compute", IrDump.DumpFuncOpt(src, "C", Opt.Inline));
+}
