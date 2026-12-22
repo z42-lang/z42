@@ -108,6 +108,12 @@ throw-on-switch-expr-no-match 之前的答案是「没人写」—— 循环走�
 通过 `InterfaceClosure.Find` 查找声明接口，按它的类型实参代换返回值并绑定派发槽。
 见 `src/tests/interfaces/inherited_accessors.z42`。
 
+普通复合赋值和自增自减由 `UpdateTarget` 固定读写位置。绑定时沿内联结构体字段向外找到
+对象引用，或找到数组与下标。需要保存的表达式按求值顺序放进 `BoundSeqExpr` 的前置局部声明，
+读取、二元重载调用和写回共用定位后的目标。即使右侧重新绑定数组或下标，也不会写到另一个元素。
+已知不会被后续求值改写的局部直接复用。实例复合运算符和视图元素沿用各自的绑定入口。
+见 `src/tests/operators/update_target.z42`。
+
 写入时，`AccessEmitter._emitStoreTo` 把闭包捕获还原成存储位置，再按局部名、静态成员、实例成员或
 数组元素分派。赋值、自增和递减共用这个入口。接收者、形参和隐藏返回槽由 `FunctionEmitter`
 分别绑定。实例方法保留声明类型 `OwnerCt` 供成员查找，用闭合实例的布局名计算字节偏移。

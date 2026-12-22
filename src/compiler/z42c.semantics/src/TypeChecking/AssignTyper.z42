@@ -64,7 +64,11 @@ public sealed class AssignTyper {
         this._checkConstAssign(a, target, env);
         this._checkReadonlyAssign(a, target, env);
         BoundExpr value = this._et.BindWithTarget(a.Value, target.Type(), env);
+        this._et.MarkCaptureWrite(target);
+        UpdateTarget update = null;
         if (a.Op != "=") {
+            update = new UpdateTarget(this._et, env, target, value.PreservesLocals);
+            target = update.Target;
             string op = a.Op.Substring(0, a.Op.Length - 1);
             BoundExpr combined = this._et.BindBinaryBound(op, target, value, a.Span, env);
             // 内建复合赋值沿用目标类型（如 byte += 1）。重载保留绑定出的调用和返回类型。
@@ -72,8 +76,9 @@ public sealed class AssignTyper {
             else { value = combined; }
         }
         value = this._finishValue(value, target.Type(), a.Value.Span, env);
-        this._et.MarkCaptureWrite(target);
-        return new BoundAssign(target, value, target.Type(), a.Span);
+        var result = new BoundAssign(target, value, target.Type(), a.Span);
+        if (update != null) { return update.Wrap(result); }
+        return result;
     }
 
     // 本地属性有字段符号，交给普通写入。导入属性可能只导出访问器。
