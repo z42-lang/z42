@@ -233,6 +233,25 @@ try {
   `GetUnloadPath(id)` 可显示 `dependency demo.privateversion.zpkg`。清理缓存不会撤销有效绑定。
   请求方卸载并失去最后一个外部引用后，这条边不再阻止目标回收。目标自己也必须显式请求卸载。
 
+### 按版本选择共享依赖
+
+`Assembly.PackageName` 和 `Assembly.PackageVersion` 来自入口包清单，重命名文件不改变它们。
+没有可卸载入口清单时这两个属性返回空串。依赖表只记录文件名和符号，最低版本由宿主提供。
+下面在解析回调中选择版本，`older` 和 `newer` 是已加载的程序集。
+
+```z42
+var choices = new Std.Reflection.Assembly[] { older, newer };
+var plugin = client.LoadWithSharedDependencies("plugin.zpkg",
+    (parent, file) => file == "demo.counter.zpkg"
+        ? AssemblyLoadContext.SelectSharedDependency(file, new Version(1, 9), choices)
+        : null);
+```
+
+选择器只考虑活动可卸载上下文中清单名匹配、版本可由 `Std.Version` 解析的候选。
+它按数字分段比较，允许跨主版本，选择不低于下限的最高版本。没有匹配或最高版本对应多个不同候选时，
+抛出 `InvalidOperationException`，避免回退到同目录的不兼容副本。需要限定主版本或接受预发布版本的宿主
+可以自行比较清单属性。装载器仍会验证符号并在发布时复查状态。已绑定的依赖不随候选集改变。
+
 ### 在插件中构造共享程序集的实例
 
 当 `LoadWithSharedDependencies` 的回调为 `demo.counter.zpkg` 返回一个程序集后，
@@ -338,7 +357,19 @@ if (formatter != null) {
 可用 `AssemblyLoadContext.GetUnloadPath(id)` 查找保存它的宿主字段。清空最后一个强引用后，
 后续 GC 才能回收已请求卸载的上下文，并移除类型描述符到程序集的索引。该索引本身不持有对象。
 
-包级初始化器、泛型基类链、开放泛型接口、异步挂起及私有泛型方法执行仍不支持。
+### 共享泛型基类和挂起帧
+
+普通派生类可通过 `class Leaf : Box<int>` 继承共享包的泛型类。加载器按导入表找到 `Box` 的真实声明，
+复用字段布局，按具体实参设置零值并校验基类构造器。反射的 `BaseType`、继承方法签名和虚调用保留实参，
+因此从 `Box<int>` 取得的成员不能用于 `Box<string>` 实例。只支持前述标量实参，泛型基类不能声明
+静态字段或类型初始化器。开放泛型基类链、包级初始化器、开放泛型接口及私有泛型方法执行仍不支持。
+
+通过 `MethodInfo.Invoke` 调用的私有方法可以使用 `Std.Threading.Task.Yield()`，也可调用会主动让出执行的共享方法。
+每个挂起帧记录自己的程序集，恢复时使用该程序集的解释器计划。挂起的静态方法即使没有活跃对象参数，
+也能阻止已请求卸载的上下文被提前回收。诊断中的 `Continuation` 表示这种引用。
+构造器、初始化器、解析回调和 `PluginInstance.Invoke` 保持同步。尚未开放任意任务等待、异步 I/O 或创建任务。
+
+
 已支持的宿主泛型以私有类型为实参时，仍按实参声明跟踪生命周期。
 
 ### 私有类型初始化
@@ -454,7 +485,7 @@ try {
 例如宿主静态字段保存了一个对象，其数组的第二项仍持有上下文，返回的字符串数组依次为
 `StaticField Demo.Holder.Saved`、`Demo.Holder.Items`、`Array[1]`、
 `Std.Runtime.AssemblyLoadContext`、`Context`。最后一项也可能是 `Assembly`、`Type`、
-`Member`、`Instance` 或 `GenericArgument`。同长度路径任选一条。
+`Member`、`Instance`、`GenericArgument` 或 `Continuation`。同长度路径任选一条。
 栈和固定根只标 `StackFrame` 或 `Pinned`。无法解析字段或下标时只标类型或节点类别。
 
 查询暂停当前 VM，从 GC 根广度优先遍历，按堆块去重，使用与清扫相同的上下文归属判定。

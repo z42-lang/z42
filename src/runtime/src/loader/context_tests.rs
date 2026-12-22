@@ -937,3 +937,46 @@ fn private_type_owner_tracks_descriptor_until_reclaim() {
     assert_eq!(registry.reclaim(&registry.liveness_snapshot(), &HashSet::new()).0, 1);
     assert!(registry.private_type_owner(&tb).is_none());
 }
+
+#[cfg(feature = "interp")]
+#[test]
+fn suspended_static_frame_alone_keeps_private_plans_until_return() {
+    use crate::object::Value;
+    use crate::exec::outcome::ExecOutcome;
+    use crate::tasks::async_cont::{ContinuationStep, resume_continuation_step};
+    use crate::zpkg::ir::{Instruction, BuiltinInsn, Terminator};
+    let mut host = mk_module(&[]);
+    host.func_index.insert("Pause".into(), 0);
+    host.functions.push(stub_function("Pause"));
+    let ctx = crate::vm::VmContext::with_module(host);
+    ctx.loader().install_lazy_loader(None, 0);
+    let mut module = mk_module(&[]);
+    let mut function = stub_function("Pause");
+    function.ret_type = "int".into();
+    function.blocks[0].instructions = vec![
+        Instruction::ConstI64 { dst: 0, val: 42 },
+        Instruction::Builtin(Box::new(BuiltinInsn { dst: 1, name: "__async_yield".into(), args: Box::new([]) })),
+    ];
+    function.blocks[0].terminator = Terminator::Ret { reg: Some(0) };
+    function.prepare();
+    module.func_index.insert("Pause".into(), 0);
+    module.functions.push(function);
+    let assembly = ctx.loader().load_reflection_fixture(module);
+    let context = ctx.loader().assembly_context(assembly).unwrap();
+    let module = ctx.loader().assembly_module(assembly).unwrap();
+    let weak = Arc::downgrade(&module);
+    let outcome = ctx.core().exec().engines.invoke_private(&ctx, assembly, &module, 0, &[]).unwrap();
+    assert!(matches!(outcome, ExecOutcome::Suspended));
+    drop(module);
+    let (head, _) = ctx.exec().take_async_cont().unwrap();
+    let root = ctx.heap().pin_root(Value::Object(head));
+    ctx.loader().unload_context(context);
+    ctx.heap().collect_full();
+    assert!(weak.upgrade().is_some());
+    assert!(ctx.loader().context_diagnostics(context).contains("Continuation=1"));
+    let result = resume_continuation_step(&ctx, ctx.module().unwrap(), head).unwrap();
+    assert!(matches!(result, ContinuationStep::Completed(ExecOutcome::Returned(Some(Value::I64(42))))));
+    ctx.heap().unpin_root(root);
+    ctx.heap().collect_full();
+    assert!(weak.upgrade().is_none());
+}

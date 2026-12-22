@@ -164,19 +164,17 @@ pub(super) unsafe fn exec_call<const DEBUG: bool>(
     };
     let args_slice = unsafe { args.as_slice() };
 
-    let (target_plan, callee_id) = if token != unresolved {
-        if let Some(p) = unsafe { engine.plan_by_fn_id(thread, module, token) } {
-            (p, Some(token as usize))
-        } else {
-            unsafe { (engine.services.frame.set_top_frame_pc)(thread, linear_offset) };
-            match unsafe { bind_call_slow(engine, thread, module, fname, args, token_ptr, frame, dst) } {
-                Ok(pair) => pair,
-                Err(res) => return res,
-            }
-        }
+    let cached = if token == unresolved { None } else {
+        unsafe { engine.plan_by_fn_id(thread, module, token) }
+    };
+    let (target_plan, callee_id) = if let Some(plan) = cached {
+        (plan, Some(token as usize))
     } else {
         unsafe { (engine.services.frame.set_top_frame_pc)(thread, linear_offset) };
-        match unsafe { bind_call_slow(engine, thread, module, fname, args, token_ptr, frame, dst) } {
+        match unsafe {
+            bind_call_slow(engine, thread, module, fname, args, token_ptr, frame, dst,
+                caller_func, ir, block_idx, instr_idx)
+        } {
             Ok(pair) => pair,
             Err(res) => return res,
         }
@@ -370,6 +368,10 @@ unsafe fn bind_call_slow<'a>(
     token_ptr: *const c_void,
     frame: &mut InterpFrame,
     dst: u32,
+    caller_func: FuncHandle,
+    ir: &IrFunction,
+    block_idx: usize,
+    instr_idx: usize,
 ) -> Result<(&'a PreparedPlan, Option<usize>), StepResult> {
     let mut func: FuncHandle = core::ptr::null();
     let mut fn_id: u32 = engine.services.layout.unresolved_token;
@@ -387,14 +389,7 @@ unsafe fn bind_call_slow<'a>(
             )
         };
         if status != ComponentStatus::OK { return Err(StepResult::InternalError); }
-        return Err(match out.kind {
-            AbiOutcomeKind::ReturnedValue | AbiOutcomeKind::ReturnedVoid => {
-                frame.set(dst, out.value);
-                StepResult::Continue
-            }
-            AbiOutcomeKind::Thrown => StepResult::Thrown(out.value),
-            _ => StepResult::InternalError,
-        });
+        return Err(apply_call_outcome(engine, thread, caller_func, ir, frame, block_idx, instr_idx, dst, out));
     }
     if st != ComponentStatus::OK || func.is_null() {
         return Err(unsafe { take_exception_or_fatal(engine, thread, core::ptr::null(), 0, 0, st) });

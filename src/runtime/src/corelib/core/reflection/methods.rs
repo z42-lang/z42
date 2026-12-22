@@ -60,9 +60,22 @@ impl MethodCandidate<'_> {
         simple.split('$').next().unwrap_or(simple)
     }
 
+    fn declaring_owner(&self, owner: MethodOwner, scopes: &MemberScopes<'_>) -> MethodOwner {
+        if owner.assembly() != AssemblyId::ROOT {
+            if let Self::Function { qualified, .. } = self {
+                if let Some(scope) = scopes.for_method(qualified) {
+                    return MethodOwner::of_assembly(super::super::assemblyloadcontext::type_asm_id(
+                        std::slice::from_ref(&scope.reflected_type)));
+                }
+            }
+        }
+        owner
+    }
+
     fn has_signature(
         &self, ctx: &VmContext, owner: MethodOwner, scopes: &MemberScopes<'_>, wanted: &[ReflectedTypeKey],
     ) -> bool {
+        let owner = self.declaring_owner(owner, scopes);
         let matches = |tags: &[String], subst: Option<&MemberSubst>, shadowed: &[String]| {
             let signature = SignatureScope::new(ctx, owner.assembly(), subst, shadowed);
             tags.len() == wanted.len()
@@ -89,6 +102,7 @@ impl MethodCandidate<'_> {
     fn materialize(
         self, ctx: &VmContext, owner: MethodOwner, scopes: &MemberScopes<'_>,
     ) -> Result<Value, BuiltinError> {
+        let owner = self.declaring_owner(owner, scopes);
         match self {
             Self::Function { simple, qualified, is_virtual } => {
                 let subst = scopes.for_method(qualified).or_else(|| scopes.leaf());

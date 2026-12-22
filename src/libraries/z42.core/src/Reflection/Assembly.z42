@@ -10,6 +10,14 @@ public sealed class Assembly {
     [Native("__asm_name")]
     public extern string Name { get; }
 
+    /// 可卸载程序集入口清单中的包名。没有入口清单时返回空串。
+    [Native("__asm_package_name")]
+    public extern string PackageName { get; }
+
+    /// 入口 zpkg 的原始版本字符串。没有入口清单时返回空串。
+    [Native("__asm_package_version")]
+    public extern string PackageVersion { get; }
+
     /// 是否在可回收上下文（等于其 AssemblyLoadContext.IsCollectible）。
     [Native("__asm_is_collectible")]
     public extern bool IsCollectible { get; }

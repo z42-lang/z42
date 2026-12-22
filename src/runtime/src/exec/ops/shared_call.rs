@@ -58,15 +58,24 @@ fn execute(
     let module = &target.module;
     let func = &module.functions[row];
     let _pins = ctx.heap().pin_all(args.iter().copied());
-    for (ty, value) in func.param_types().iter().zip(args).skip(usize::from(!func.is_static)) {
-        if !matches!((crate::zpkg::index::type_names::builtin_keyword(ty), value),
-            (Some("string"), Value::Str(_) | Value::Null) | (Some("int" | "long"), Value::I64(_))
-            | (Some("double"), Value::F64(_)) | (Some("bool"), Value::Bool(_)) | (Some("char"), Value::Char(_)))
-        {
+    use crate::metadata::private_binding::{lineage, valid_scalar_args};
+    if !valid_scalar_args(func, args, None) {
+        let projected = match args.first() {
+            Some(Value::Object(obj)) if !func.is_static => ctx.loader().private_receiver(obj.type_desc()),
+            _ => None,
+        };
+        let valid = projected.as_ref().is_some_and(|receiver| {
+            let Value::Object(obj) = args[0] else { return false };
+            let owner = declaration_owner_name(&func.name);
+            lineage(&receiver.module, obj.type_desc()).any(|base| {
+                !base.arguments.is_empty() && std::ptr::eq(base.module, &**module)
+                    && Some(base.td.name.as_str()) == owner && valid_scalar_args(func, args, Some(base))
+            })
+        });
+        if !valid {
             return rejected(ctx, module, "Std.InvalidOperationException", format!("Invalid shared argument for {}", func.name));
         }
     }
-    let _sync = ctx.exec().enter_no_suspend();
     if func.is_static {
         let owner = declaration_owner_name(&func.name).ok_or_else(|| anyhow::anyhow!("Missing shared owner"))?;
         if let Err(exc) = ctx.initialization().ensure_private_init(module, owner) {
@@ -101,6 +110,7 @@ pub(crate) fn construct(
         let mut call = Vec::with_capacity(args.len() + 1);
         call.push(obj);
         call.extend_from_slice(args);
+        let _sync = ctx.exec().enter_no_suspend();
         match execute(ctx, target, row, &call)? {
             ExecOutcome::Returned(_) => {}
             other => return Ok(other),

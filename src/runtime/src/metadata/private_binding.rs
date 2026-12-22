@@ -8,7 +8,26 @@ use crate::zpkg::{ir, index::type_names::builtin_keyword};
 pub(crate) struct Declaration<'a> {
     pub module: &'a Module,
     pub td: &'a TypeDesc,
+    /// Closed scalar arguments from the incoming base edge, never the host registry.
+    pub arguments: &'a str,
     pub import: Option<&'a SharedTarget>,
+}
+
+impl Declaration<'_> {
+    pub fn substitute<'b>(&'b self, tag: &'b str) -> &'b str {
+        self.td.type_params().iter().position(|p| p == tag)
+            .and_then(|index| self.arguments.split(',').nth(index)).map(str::trim).unwrap_or(tag)
+    }
+}
+
+/// A generic definition can share its layout for closed scalar arguments.
+/// Generic statics would need storage keyed by the full instantiation.
+pub(crate) fn base_arguments<'a>(name: &'a str, td: &TypeDesc) -> Option<&'a str> {
+    if td.type_params().is_empty() { return (name == td.name).then_some(""); }
+    let args = name.strip_prefix(&td.name)?.strip_prefix('<')?.strip_suffix('>')?;
+    (td.cctor_func().is_none() && td.static_fields().is_empty()
+        && args.split(',').count() == td.type_params().len()
+        && args.split(',').all(|t| super::private_dispatch::scalar(t.trim()))).then_some(args)
 }
 
 /// Local cycles are bounded by the local declaration count. Imports
@@ -16,18 +35,21 @@ pub(crate) struct Declaration<'a> {
 pub(crate) fn lineage<'a>(module: &'a Module, td: &TypeDesc) -> impl Iterator<Item = Declaration<'a>> {
     let first = module.type_registry.get(&td.name).map(|d| &**d)
         .filter(|decl| std::ptr::eq(*decl, td))
-        .map(|td| (Declaration { module, td, import: None }, module.type_registry.len()));
+        .map(|td| (Declaration { module, td, arguments: "", import: None }, module.type_registry.len()));
     std::iter::successors(first, |(cur, remaining)| {
         let name = cur.td.base_name.as_deref()?;
         if matches!(name, "Std.Object" | "object") { return None; }
         if let Some(td) = cur.module.type_registry.get(name) {
-            return (*remaining > 1).then(|| (Declaration { td, ..*cur }, remaining - 1));
+            return (*remaining > 1 && td.type_params().is_empty())
+                .then(|| (Declaration { td, arguments: "", ..*cur }, remaining - 1));
         }
-        let target = cur.module.private.as_ref()?.imports.type_target(name)?;
+        let key = TypeDesc::erased_definition_name(name).unwrap_or(name);
+        let target = cur.module.private.as_ref()?.imports.type_target(key)?;
         let module = &*target.module;
-        let td = module.type_registry.get(name)?;
-        Some((Declaration { td, module, import: Some(target) }, module.type_registry.len()))
-    }).map(|(d, _)| d).take_while(|d| d.td.type_params().is_empty())
+        let td = module.type_registry.get(key)?;
+        let arguments = base_arguments(name, td)?;
+        Some((Declaration { td, module, arguments, import: Some(target) }, module.type_registry.len()))
+    }).map(|(d, _)| d).take_while(|d| d.td.type_params().is_empty() || !d.arguments.is_empty())
 }
 
 /// Resolve a class only in the requesting module or its explicit imports.
@@ -50,6 +72,16 @@ pub(crate) fn assignable(actual: &Module, td: &TypeDesc, expected: &TypeDesc) ->
     lineage(actual, td).any(|decl| std::ptr::eq(decl.td, expected))
 }
 
+pub(crate) fn valid_scalar_args(func: &Function, args: &[crate::object::Value], base: Option<Declaration<'_>>) -> bool {
+    use crate::object::Value;
+    func.param_types().len() == args.len() && func.param_types().iter().zip(args).skip(usize::from(!func.is_static)).all(|(ty, value)| {
+        let ty = base.as_ref().map_or(&**ty, |decl| decl.substitute(ty));
+        matches!((builtin_keyword(ty), value),
+            (Some("string"), Value::Str(_) | Value::Null) | (Some("int" | "long"), Value::I64(_))
+            | (Some("double"), Value::F64(_)) | (Some("bool"), Value::Bool(_)) | (Some("char"), Value::Char(_)))
+    })
+}
+
 pub(crate) fn same_scalar(a: &str, b: &str) -> bool {
     (a == "void" && b == "void") || builtin_keyword(a).is_some_and(|k| builtin_keyword(b) == Some(k))
 }
@@ -61,12 +93,17 @@ pub(crate) fn matches_signature(sig: &ir::IfaceMethodSig, f: &Function) -> bool 
         && sig.param_types.iter().zip(&f.param_types()[1..]).all(|(a, b)| same_scalar(a, b))
 }
 
-fn compatible(base: BoundCall<'_>, selected: BoundCall<'_>) -> bool {
+fn compatible(base: BoundCall<'_>, selected: BoundCall<'_>, receiver: &Module, td: &TypeDesc) -> bool {
     let contract = base.function();
     let implementation = selected.function();
     if std::ptr::eq(contract, implementation) { return true; }
     if contract.method_flags & ir::METHOD_FLAG_SEALED != 0 { return false; }
+    let projected = declaration_owner_name(&contract.name)
+        .and_then(|n| base.owner.module.type_registry.get(n))
+        .filter(|owner| !owner.type_params().is_empty())
+        .and_then(|owner| lineage(receiver, td).find(|d| std::ptr::eq(d.td, &**owner)));
     let same = |a: &str, b: &str| {
+        let a = projected.as_ref().map_or(a, |decl| decl.substitute(a));
         if same_scalar(a, b) { return true; }
         if std::ptr::eq(&*base.owner.module, &*selected.owner.module) { return a == b; }
         class(&base.owner.module, a).zip(class(&selected.owner.module, b))
@@ -127,7 +164,7 @@ impl SharedTarget {
             // A non-virtual member with the same spelling hides the base
             // member. It does not implement the virtual slot.
             if selected.function().method_flags & ir::METHOD_FLAG_VIRTUAL == 0 { continue; }
-            if !compatible(contract, selected) {
+            if !compatible(contract, selected, &self.module, td) {
                 return Err(format!("Incompatible collectible override {key}"));
             }
             return Ok(selected);

@@ -3,6 +3,27 @@ use super::{Function, Module, private_binding::{instance_method, lineage, slot}}
 use crate::object::TypeDesc;
 use crate::zpkg::{Instruction, Terminator, ir};
 
+/// Link the standard yield operation without admitting general host calls.
+/// Preserve the instruction position so live-register and debug maps agree.
+pub(crate) fn link_yield(module: &mut Module, imports: &super::private_imports::PrivateImports) {
+    const YIELD: &str = "Std.Threading.Task.Yield$0";
+    if module.type_registry.contains_key("Std.Threading.Task") || imports.type_target("Std.Threading.Task").is_some()
+        || module.function_row(YIELD).is_some() { return; }
+    let is_yield = |op: &Instruction| matches!(op, Instruction::Call(site)
+        if &*site.func == YIELD && site.args.is_empty() && site.method_type_args.is_empty());
+    for function in &mut module.functions {
+        if !function.blocks.iter().flat_map(|b| &b.instructions).any(is_yield) { continue; }
+        for op in function.blocks.iter_mut().flat_map(|b| &mut b.instructions) {
+            if !is_yield(op) { continue; }
+            let Instruction::Call(site) = op else { unreachable!() };
+            *op = Instruction::Builtin(Box::new(ir::BuiltinInsn {
+                dst: site.dst, name: "__async_yield".into(), args: Box::new([]),
+            }));
+        }
+        function.prepare();
+    }
+}
+
 /// Find the owner portion of a function name. The owner's arity suffix and
 /// dots in its type arguments are part of the owner.
 pub(crate) fn declaration_owner_name(qualified: &str) -> Option<&str> {
@@ -55,10 +76,12 @@ fn base_constructor(module: &Module, caller: &Function, callee: &Function) -> bo
     td.own_constructors().iter().any(|name| **name == caller.name)
         && lineage(module, td).nth(1).is_some_and(|base| {
             base.td.own_constructors().iter().any(|name| **name == callee.name)
+                && (base.import.is_none() || callee.param_types().iter().skip(1)
+                    .all(|ty| scalar(base.substitute(ty))))
         })
 }
 
-fn scalar(ty: &str) -> bool {
+pub(super) fn scalar(ty: &str) -> bool {
     matches!(crate::zpkg::index::type_names::builtin_keyword(ty),
         Some("string" | "int" | "long" | "bool" | "double" | "char"))
 }
@@ -153,13 +176,17 @@ fn check_function<'a>(module: &'a Module, func: &Function, pending: &mut Vec<(&'
                         site.args.len(), site.ctor_known)?;
                     if let Some(row) = ctor.row { pending.push((&ctor.target.module, row)); }
                 }
+                Builtin(site) if &*site.name == "__async_yield" && site.args.is_empty() => {}
+                Builtin(site) if &*site.name == "__async_suspend" && site.args.len() == 1 => {}
                 Call(site) => {
                     if let Some((call, _)) = module.private_call(&site.func)? {
                         let target = call.owner;
                         let callee = call.function();
                         let base_ctor = !callee.is_static && site.args.first() == Some(&0)
                             && base_constructor(module, func, callee)
-                            && shared_parameters(callee, site.args.len());
+                            && callee.visibility == 0 && callee.type_params().is_empty()
+                            && callee.param_count == site.args.len()
+                            && callee.param_types().len() == callee.param_count;
                         if !site.method_type_args.is_empty() || callee.name != *site.func
                             || !(base_ctor || shared_signature(&target.module, callee, site.args.len()))
                         {
