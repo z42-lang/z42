@@ -2,10 +2,9 @@
 //! stack-alloc). These exercise the arena's core logic — allocation, validated
 //! access, frame_id staleness diagnostics, and LIFO truncation — directly,
 //! without needing full z42 e2e (which is CI-gated behind the format bump).
-//! Array slots are independent of the element type.
 
 use super::StackArena;
-use crate::object::Value;
+use crate::object::{ElemKind, Value};
 
 fn arr(vals: &[i64]) -> Vec<Value> {
     vals.iter().copied().map(Value::I64).collect()
@@ -27,9 +26,19 @@ fn alloc_and_read_back() {
 fn mutate_through_arena() {
     let mut a = StackArena::default();
     let idx = a.alloc_arr(3, arr(&[1, 2, 3]));
-    a.with_arr_mut(idx, 3, |x| x[0] = Value::I64(99)).unwrap();
+    a.with_arr_mut(idx, 3, |x, _| x[0] = Value::I64(99)).unwrap();
     let v = a.with_arr(idx, 3, |x| x[0]).unwrap();
     assert_eq!(v, Value::I64(99));
+}
+
+#[test]
+fn filled_array_uses_the_resolved_kind_and_preserves_element_identity() {
+    let mut a = StackArena::default();
+    let elem = crate::object::ElemType::intern("Std.Int32");
+    let idx = a.alloc_typed_arr_filled(7, elem, ElemKind::I32, 2, Value::I64(1 << 31));
+    assert_eq!(a.arr_elem_type(idx, 7).unwrap(), elem);
+    assert_eq!(a.with_arr(idx, 7, |xs| xs[1]).unwrap(), Value::I64(i32::MIN as i64));
+    assert!(a.with_arr_mut(idx, 8, |_, _| panic!("stale frame")).is_err());
 }
 
 #[test]
@@ -208,7 +217,7 @@ fn linear_slabs_rewind_and_drop_destroys_stack_objects() {
     {
         let mut a = StackArena::default();
         let o1 = a.alloc_instance(1, Arc::clone(&td), TypeArgs::empty());
-        let a1 = a.alloc_typed_arr_filled(1, ElemType::empty(), 4, Value::I64(7));
+        let a1 = a.alloc_typed_arr_filled(1, ElemType::empty(), ElemKind::Mixed, 4, Value::I64(7));
         assert_eq!(Arc::strong_count(&td), 2);
         assert!(a.obj_slab.len() > 0);
         assert_eq!(a.val_slab.len(), 4);
@@ -224,7 +233,7 @@ fn linear_slabs_rewind_and_drop_destroys_stack_objects() {
 
         // Next frame reuses existing slab capacity without reallocating.
         let _o2 = a.alloc_instance(2, Arc::clone(&td), TypeArgs::empty());
-        let _a2 = a.alloc_typed_arr_filled(2, ElemType::empty(), 4, Value::I64(9));
+        let _a2 = a.alloc_typed_arr_filled(2, ElemType::empty(), ElemKind::Mixed, 4, Value::I64(9));
         assert_eq!(a.obj_slab.capacity(), obj_cap);
         assert_eq!(a.val_slab.capacity(), val_cap);
         assert_eq!(Arc::strong_count(&td), 2);

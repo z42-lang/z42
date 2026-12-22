@@ -658,6 +658,7 @@ fn stack_object_and_stack_array_match_runtime_types() {
     let stack_arr = ctx.exec().alloc_typed_stack_array_iter(
         frame_id,
         crate::object::ElemType::intern("int"),
+        crate::object::ElemKind::I32,
         [crate::object::Value::I64(1), crate::object::Value::I64(2)].into_iter(),
     );
     for (target, expected) in [("int[]", true), ("Std.Object", true), ("string[]", false)] {

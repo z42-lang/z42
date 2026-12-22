@@ -233,6 +233,10 @@ arena 索引在子帧里无意义。每个线程的 `ThreadExecState` 持有自�
   > 栈访问并非「非热路径、直接 hashmap 即可」：对象**传进 callee 反复读字段**时哈希查找主导，使
   > 栈分配在该模式下反被堆（有 IC）反超；接 IC 后栈字段访问≈堆。实测密集字段访问 8M：**interp +5%**（jit
   > 不受影响——JIT 忽略 flag、对象走堆、本就用堆 IC）。
+- **数组元素宽度**。分配时将解析后的 `ElemKind` 映射为 `ArrayMode`，与元素类型标识一起保存在 `StackArrSlot`。
+  栈数组的槽位保存完整的 `Value`。填充值、字面量和下标写入都经过 `ArrayMode::stored_value`，
+  与堆数组解码时共用整数宽度规则。这样 `byte[]` 的低 8 位零扩展，`int[]` 的低 32 位符号扩展，
+  `long[]` 保留原值。覆盖见 `src/tests/operators/int_array_width.z42`。
 - **生命期（LIFO 截断）**：帧入栈 `push_frame` 记录 arena 长度基线（`VmFrame::stack_obj_base/arr_base`）；
   帧退出 `pop_frame` 截断回基线，bulk-free 该帧的栈分配。嵌套（对象 ctor 里再 `new`）自然 LIFO 正确。
 - **GC**：`Value` 的 `trace_children` 视栈句柄为叶。根扫描器在 safepoint 经执行状态访问栈对象的引用字段
