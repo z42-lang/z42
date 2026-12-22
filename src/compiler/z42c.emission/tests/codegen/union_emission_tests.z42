@@ -932,6 +932,8 @@ void test_unmarked_and_unrelated_storage_interfaces_do_not_enable_union_argument
     string call = " union U { End, Text(string) } void Main() { var x = new Box<U>(); }";
     string plain = "class Box<T> {}" + call;
     string unrelated = "namespace Demo; interface IBoxedStorage<T> {} class Box<T> : IBoxedStorage<T> {}" + call;
+    string field = "union U { End, Text(string) } class Box<T> {} class Host { private Box<U> data; } void Main() {}";
+    Assert.True(IrDump.BuildModuleD(field, "field.z42", null, null).DiagMsgs()[0].Contains("E0501"));
     Assert.True(IrDump.BuildModuleD(plain, "plain.z42", null, null).DiagMsgs()[0].Contains("E0501"));
     Assert.True(IrDump.BuildModuleD(unrelated, "unrelated.z42", null, null).DiagMsgs()[0].Contains("E0501"));
 }
