@@ -1,0 +1,45 @@
+namespace Z42cSemanticsCompoundConversionTests;
+
+using Z42.Semantics;
+using Std.Harness;
+
+void expect_compound_error(string code, string src) {
+    Assert.Equal(code, SemanticDump.FirstErrorCode(src));
+    Assert.Equal(1, SemanticDump.ErrorCount(src));
+}
+
+[Test]
+void compound_checks_binary_result_on_writeback() {
+    foreach (var op in new string[] { "+", "-", "*", "/", "%" }) {
+        expect_compound_error("E0439", "void F(int n) { n = n " + op + " 2.5; }");
+        expect_compound_error("E0439", "void F(int n) { n " + op + "= 2.5; }");
+    }
+    expect_compound_error("E0439", "void F(float x) { x *= 2.5; }");
+    expect_compound_error("E0439", "void F(int n, long bits) { n |= bits; }");
+    expect_compound_error("E0402", "void F(int n) { n += \"x\"; }");
+}
+
+[Test]
+void compound_checks_member_and_index_writeback() {
+    expect_compound_error("E0439", "class C { public int X; } void F(C c) { c.X -= 2.5; }");
+    expect_compound_error("E0439", "class C { public int P { get; set; } } void F(C c) { c.P += 2.5; }");
+    expect_compound_error("E0439", "void F(int[] a) { a[0] += 2.5; }");
+}
+
+[Test]
+void compound_integer_promotion_obeys_constant_range() {
+    Assert.Equal(0, SemanticDump.ErrorCount("void F(byte b, byte c) { b += 255; b |= c; }"));
+    Assert.Equal(0, SemanticDump.ErrorCount("void F(short s, uint u) { s += -2; u += 1; }"));
+    expect_compound_error("E0439", "void F(byte b) { b += 256; }");
+    expect_compound_error("E0439", "void F(byte b, int i) { b += i; }");
+    expect_compound_error("E0439", "void F(uint u) { u += -1; }");
+    expect_compound_error("E0439", "void F(int n) { n -= 1L; }");
+}
+
+[Test]
+void compound_preserves_operator_diagnostics() {
+    expect_compound_error("E0402", "void F(int n) { n <<= 2.5; }");
+    expect_compound_error("E0402", "void F(float x) { x &= 2; }");
+    expect_compound_error("E0401", "void F(int n) { n += missing; }");
+    expect_compound_error("E0402", "class C { public static double op_Add(C a, int b) { return 2.5; } } void F(C c) { c += 1; }");
+}

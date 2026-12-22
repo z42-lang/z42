@@ -118,6 +118,11 @@ throw-on-switch-expr-no-match 之前的答案是「没人写」—— 循环走�
 已知不会被后续求值改写的局部直接复用。实例复合运算符和视图元素沿用各自的绑定入口。
 见 `src/tests/operators/update_target.z42`。
 
+`ExprTyper.BindBinaryBound` 为普通二元表达式和复合赋值检查操作数、选择重载并确定结果类型。
+内建复合移位保留左侧类型。整数提升到 `int` 时，右值能隐式写入才保留左侧类型。
+`AssignTyper` 将绑定结果直接交给 `CheckAndConvert` 检查写回，操作数已出错时跳过级联诊断。
+见 `src/compiler/z42c.semantics/tests/typecheck/compound_conversion_tests.z42`。
+
 写入时，`AccessEmitter._emitStoreTo` 把闭包捕获还原成存储位置，再按局部名、静态成员、实例成员或
 数组元素分派。赋值、自增和递减共用这个入口。接收者、形参和隐藏返回槽由 `FunctionEmitter`
 分别绑定。实例方法保留声明类型 `OwnerCt` 供成员查找，用闭合实例的布局名计算字节偏移。
