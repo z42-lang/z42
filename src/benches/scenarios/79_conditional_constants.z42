@@ -1,0 +1,19 @@
+// tier: full
+// Expected output: 3000000
+namespace Bench.ConditionalConstants;
+using Std.IO;
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Slow(int x) { return x + 2; }
+
+int Sum(bool enabled) {
+    int mode;
+    if (enabled) { mode = 7; } else { mode = 3 + 4; }
+    int result = 0;
+    for (int i = 0; i < 1500000; i++) {
+        if (mode == 7) { result += 2; } else { result = Slow(result); }
+    }
+    return result;
+}
+
+void Main() { Console.WriteLine(Sum(true).ToString()); }

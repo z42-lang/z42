@@ -12,7 +12,7 @@
 | 能力 | 入口 |
 |---|---|
 | 跑优化管线 | `IrOptPipeline.Run(m, optSet)`（`z42c.emission` 的 `IrGen.Generate` 末尾调用；`Opt.None` = -O0 整体跳过） |
-| 函数内优化 | `IrCopyProp.Run` 传播拷贝，`IrConstFold.Run` 折叠常量并报告是否产生拷贝，`IrCse.Run` 消除重复计算并合并跨块的单定义临时寄存器，`IrTempDce.Run` 删除无用临时值。各自从当前 IR 计算所需的读写计数。 |
+| 函数内优化 | `IrCopyProp.Run` 传播拷贝，`IrConstFold.Run` 折叠常量并报告是否产生拷贝，`IrCse.Run` 消除重复计算并合并跨块的单定义临时寄存器，`IrTempDce.Run` 删除无用临时值。循环外提和公共子表达式消除共享同一函数的分析结果。 |
 | 行表随优化重排 | `IrLineTable`（`IrOptPipeline.Run` 首尾调用：入口 `Annotate` 给每条指令标 `IrInstr.LineRef`，出口 `Rebuild` 按最终指令序回写 DBUG 行表；各 pass 不直接管行表） |
 | 优化开关 | `Opt.ConstFold` / `CopyProp` / `Inline` / … / `All`、`Opt.Has` / `ByName` / `ProfileDefault` / `Resolve` / `FromToml` |
 | IR 读写分析 | `IrOptInfo`（定义 / 读操作数 / 改写 / 纯度 / 常量折叠）、`IrRegCounts`、`IrReceiverOrigins` |
@@ -48,7 +48,9 @@
 | `src/Transform/IrLoopRotate.z42` | 在循环不变量与循环分配复用外提后，将具有干净 pre-header 的顶测纯条件自然循环旋转为底测循环，并合并可达单前驱无条件跳转链。 |
 | `src/Analysis/IrIntegerTemps.z42` | 按生存区间规划整数临时槽，固定调试局部变量。 |
 | `src/Analysis/IrTempLiveness.z42` | 通过支配关系和前驱遍历计算跨块生存区间。 |
-| `src/Analysis/IrJoinConstants.z42` | 检查多次写入的常量是否一致以及每条读取路径是否已赋值。 |
+| `src/Analysis/IrAnalysisManager.z42` | 在函数内按需提供 CFG、遍历顺序、寄存器读写计数和活跃区间分析，指令改写后丢弃计数。 |
+| `src/Analysis/IrJoinConstants.z42` | 沿可执行边传播整数与布尔常量，按寄存器使用点重访块，检查多定义寄存器的赋值覆盖。 |
+| `src/Transform/IrInduction.z42` | 识别零起点、固定上界的单位步长循环，在最终更新也不会溢出时消除下标乘法。 |
 | `src/Transform/IrObjectScalars.z42` | 将只读局部对象的字段替换为构造实参。 |
 | `src/Transform/IrCompactRegs.z42` | 在优化末尾按原顺序消除寄存器编号空洞，保留参数、隐藏返回槽和调试位置。 |
 | `src/Transform/IrDeadBranch.z42` | **常量条件死分支消除 pass**（`Opt.DeadBranch`）：单赋值 `ConstBoolInstr` 条件的 `br.cond`→无条件 `br` 折叠 + `ExcCount==0` 时可达性 BFS 移不可达块（`RunChanged` 返回是否改动 CFG 供管线决定是否补跑收口）。**`ExcCount>0` 只折不移**（CFG 铁律：异常隐式边不在终结子 CFG，镜像 IrLicm 跳过）。见 book optimization-pipeline |

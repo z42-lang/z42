@@ -7,8 +7,9 @@ internal sealed class IrCse {
     // 块内 value-number：`op|操作数ids` 首现记 dst；同 key 复现 → 记 dupDst→firstDst 映射，
     // 之后用 ReplaceReads 全函数把 dupDst 使用点改写为 firstDst、删重复计算指令。
     // 块内检测（同块 firstDst 在前 → 支配 dupDst 及其所有使用点，值恒等）；跨块不做（避支配分析）。
-    public static void Run(IrFunction f, int optSet, PureTable pureTable) {
-        int[] defs = IrRegCounts.Defs(f);
+    public static void Run(IrAnalysisManager analysis, int optSet, PureTable pureTable) {
+        IrFunction f = analysis.Function;
+        int[] defs = analysis.Defs();
         int pc = f.ParamCount;
         // add-readonly-fields-opt：readonly-fget 失效——凡函数内被 field_set 写过的字段，跳过其 readonly CSE
         // （保守正确：readonly 字段只在 ctor 经 this 写 → 仅 ctor 自身不消重、非热点；普通方法无 readonly 写 → 全消重）。

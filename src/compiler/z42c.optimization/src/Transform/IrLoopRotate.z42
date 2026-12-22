@@ -54,7 +54,8 @@ public sealed class IrLoopRotate {
     }
 
     private static bool _rotateOne(IrFunction f, bool[] localVarRegs) {
-        LoopCfg cfg = IrLoopUtil.BuildCfg(f);
+        var analysis = new IrAnalysisManager(f);
+        LoopCfg cfg = analysis.Graph();
         if (cfg == null) { return false; }
         bool[] isHeader = IrLoopUtil.Headers(cfg);
         int[] defsGlobal = null;
@@ -68,8 +69,8 @@ public sealed class IrLoopRotate {
                 int ph = IrLoopUtil.CleanPreheader(f, cfg, h, inLoop);
                 if (ph >= 0 && IrLoopRotate._shapeEligible(f, cfg, h, inLoop)) {
                     if (defsGlobal == null) {
-                        defsGlobal = IrRegCounts.Defs(f);
-                        totalReads = IrRegCounts.Reads(f);
+                        defsGlobal = analysis.Defs();
+                        totalReads = analysis.Reads();
                     }
                     if (IrLoopRotate._headerInstrsEligible(f.Blocks[h], fixedParams, defsGlobal, totalReads, localVarRegs)) {
                         IrLoopRotate._cloneHeaderIntoPreheader(f, f.Blocks[ph], f.Blocks[h]);

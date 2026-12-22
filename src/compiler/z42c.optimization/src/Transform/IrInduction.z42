@@ -1,0 +1,90 @@
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+// Replace the entire unit-stride counter with its scaled value. Restrict
+// the product to a single immediately following use before the increment.
+internal static class IrInduction {
+    public static bool Reduce(IrAnalysisManager analysis, int ph, int h) {
+        IrFunction f = analysis.Function;
+        LoopCfg cfg = analysis.Graph();
+        IrBlock header = f.Blocks[h];
+        int body = cfg.S0[h];
+        if (body < 0 || body == h || cfg.S1[h] < 0 || header.InstrCount != 1
+            || !(header.Term is BrCondTerm) || !(header.Instrs[0] is LtInstr)) { return false; }
+        var cmp = header.Instrs[0] as LtInstr;
+        int id = cmp.A.Id;
+        if (id < f.ParamCount || cmp.A.Type != IrType.I32 || cmp.B.Type != IrType.I32
+            || (header.Term as BrCondTerm).Cond.Id != cmp.Dst.Id || analysis.Defs()[id] != 2
+            || analysis.Reads()[cmp.Dst.Id] != 1) { return false; }
+        IrBlock pre = f.Blocks[ph];
+        var init = IrInduction._literal(pre, id);
+        var limit = IrInduction._privateLiteral(analysis, pre, cmp.B.Id);
+        if (init == null || init.Dst.Type != IrType.I32 || IrOptInfo.ConstI64Val(init) != 0L || limit == null || limit.Dst.Type != IrType.I32) { return false; }
+        int tail = body;
+        if (cfg.S0[body] != h) { tail = cfg.S0[body]; }
+        if (tail < 0 || cfg.S0[tail] != h || cfg.S1[tail] >= 0 || cfg.S1[body] >= 0
+            || cfg.PredOff[body + 1] - cfg.PredOff[body] != 1
+            || cfg.PredOff[tail + 1] - cfg.PredOff[tail] != 1
+            || cfg.PredOff[h + 1] - cfg.PredOff[h] != 2) { return false; }
+        IrBlock latch = f.Blocks[tail];
+        if (latch.InstrCount == 0) { return false; }
+        // Postfix i++ may leave an unused snapshot until DCE.
+        int reads = analysis.Reads()[id];
+        if (reads == 4 && latch.InstrCount >= 2) {
+            var old = latch.Instrs[latch.InstrCount - 2] as CopyInstr;
+            if (old != null && old.Src.Id == id && old.Dst.Id > f.ParamCount
+                && analysis.Reads()[old.Dst.Id] == 0) { reads--; }
+        }
+        if (reads != 3) { return false; }
+        var add = latch.Instrs[latch.InstrCount - 1] as AddInstr;
+        if (add == null || add.Dst.Id != id || add.A.Id != id || add.Dst.Type != IrType.I32
+            || add.A.Type != IrType.I32 || (add.B.Type != IrType.I32 && add.B.Type != IrType.I64)) { return false; }
+        var step = IrInduction._privateLiteral(analysis, pre, add.B.Id);
+        if (step == null || step.Dst.Type != add.B.Type || IrOptInfo.ConstI64Val(step) != 1L) { return false; }
+        return IrInduction._scale(analysis, f.Blocks[body], pre, cmp.A, limit, step);
+    }
+
+    private static ConstI64Instr _literal(IrBlock pre, int id) {
+        for (int i = 0; i < pre.InstrCount; i++) {
+            if (pre.Instrs[i] is ConstI64Instr c && c.Dst.Id == id && (c.Dst.Type == IrType.I32 || c.Dst.Type == IrType.I64)) { return c; }
+        }
+        return null;
+    }
+
+    private static ConstI64Instr _privateLiteral(IrAnalysisManager analysis, IrBlock pre, int id) {
+        if (id < analysis.Function.ParamCount || analysis.Defs()[id] != 1 || analysis.Reads()[id] != 1) { return null; }
+        return IrInduction._literal(pre, id);
+    }
+
+    private static bool _scale(IrAnalysisManager analysis, IrBlock b, IrBlock pre, TypedReg index,
+                               ConstI64Instr limit, ConstI64Instr step) {
+        for (int i = 0; i + 1 < b.InstrCount; i++) {
+            var mul = b.Instrs[i] as MulInstr;
+            if (mul == null || mul.Dst.Type != IrType.I32 || mul.A.Type != IrType.I32 || mul.B.Type != IrType.I32
+                || mul.Dst.Id < analysis.Function.ParamCount || analysis.Defs()[mul.Dst.Id] != 1
+                || analysis.Reads()[mul.Dst.Id] != 1) { continue; }
+            if (mul.A.Id != index.Id && mul.B.Id != index.Id) { continue; }
+            int factor = mul.A.Id == index.Id ? mul.B.Id : mul.A.Id;
+            var c = IrInduction._privateLiteral(analysis, pre, factor);
+            if (c == null || c.Dst.Type != IrType.I32) { continue; }
+            long scale = IrOptInfo.ConstI64Val(c);
+            long bound = IrOptInfo.ConstI64Val(limit);
+            // Include the final increment in the proof, even for an unused exit value.
+            if (scale <= 1L || bound <= 0L || bound > 2147483647L / scale) { continue; }
+            IrInstr use = b.Instrs[i + 1];
+            for (int j = 0; j < use.ReadCount(); j++) {
+                TypedReg r = use.ReadAt(j);
+                if (r == null || r.Id != mul.Dst.Id || r.Type != IrType.I32) { continue; }
+                use.SetReadAt(j, index);
+                step.Text = scale.ToString();
+                limit.Text = (bound * scale).ToString();
+                b.InstrCount--;
+                for (int k = i; k < b.InstrCount; k++) { b.Instrs[k] = b.Instrs[k + 1]; }
+                analysis.InstructionsChanged();
+                return true;
+            }
+        }
+        return false;
+    }
+}

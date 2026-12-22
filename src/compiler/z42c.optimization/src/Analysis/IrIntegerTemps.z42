@@ -22,7 +22,8 @@ internal static class IrIntegerTemps {
     }
 
     private static int[] _lastReads(IrFunction f) {
-        var ranges = new IrTempLiveness(f);
+        var analysis = new IrAnalysisManager(f);
+        var ranges = analysis.Liveness();
         int prev = f.ParamCount - 1;
         int pos = 1;
         for (int bi = 0; bi < f.BlockCount; bi++) {

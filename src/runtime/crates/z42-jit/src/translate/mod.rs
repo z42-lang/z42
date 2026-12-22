@@ -711,6 +711,16 @@ pub(crate) fn translate_function(
     let allow_if_convert = exceptions.is_empty() && entry_mode != EntryMode::AsyncResume;
     let (bce_by_pre, bce_by_body) =
         bce::compute_bce_loops(blocks, insns, exceptions, reg_types, &reg_defs, strs, entry_mode);
+    let mut fast_targets = if bce_by_pre.values().any(|b| b.body_idx != b.latch_idx) {
+        cl_blocks.clone()
+    } else {
+        Vec::new()
+    };
+    for (bi, target) in fast_targets.iter_mut().enumerate() {
+        if bce_by_body.get(&bi).is_some_and(|b| b.body_idx != b.latch_idx) {
+            *target = builder.create_block();
+        }
+    }
     let mut bce_fast_blocks: std::collections::HashMap<usize, (cranelift_codegen::ir::Block, Vec<u32>)> =
         std::collections::HashMap::new();
 
@@ -771,7 +781,14 @@ pub(crate) fn translate_function(
                 };
                 builder.switch_to_block(*fast_blk);
                 block_int_consts.fill(None);
-                (Some((*bce, active_extra.as_slice())), Some(*fast_blk))
+                let back = if bce.body_idx == bce.latch_idx {
+                    Some(*fast_blk)
+                } else if block_idx == bce.latch_idx {
+                    Some(fast_targets[bce.body_idx])
+                } else {
+                    None
+                };
+                (Some((*bce, active_extra.as_slice())), back)
             } else {
                 (None, None)
             };
@@ -825,7 +842,9 @@ pub(crate) fn translate_function(
                 reg_defs: &reg_defs,
                 first_local: first_local as u32,
                 max_reg: func.max_reg,
-                cl_blocks: &cl_blocks,
+                // Only internal forward edges use cloned targets. The latch
+                // keeps its normal exit and redirects only the backedge.
+                cl_blocks: if is_bce_fast && cur_bce_back.is_none() { &fast_targets } else { &cl_blocks },
                 regs_base,
                 frame_val,
                 ctx_val,
@@ -1333,8 +1352,16 @@ pub(crate) fn translate_function(
                                 || cx.scoped_hoists.get_array(a, bce.body_idx).is_some()
                         })
                         .collect();
-                    let fast_blk = cx.builder.create_block();
-                    bce_fast_blocks.insert(bce.body_idx, (fast_blk, active_extra.clone()));
+                    let fast_blk = if bce.body_idx == bce.latch_idx {
+                        let target = cx.builder.create_block();
+                        bce_fast_blocks.insert(bce.body_idx, (target, active_extra.clone()));
+                        target
+                    } else {
+                        for (offset, &target) in fast_targets[bce.body_idx..=bce.latch_idx].iter().enumerate() {
+                            bce_fast_blocks.insert(bce.body_idx + offset, (target, active_extra.clone()));
+                        }
+                        fast_targets[bce.body_idx]
+                    };
                     Some((bce, fast_blk, active_extra))
                 })
             } else {

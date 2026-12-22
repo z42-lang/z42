@@ -17,7 +17,12 @@ using Z42.IR;
 public sealed class IrLicm {
 
     public static void Run(IrFunction f, int optSet, PureTable pureTable) {
-        LoopCfg cfg = IrLoopUtil.BuildCfg(f);
+        IrLicm.RunWith(new IrAnalysisManager(f), optSet, pureTable);
+    }
+
+    internal static void RunWith(IrAnalysisManager analysis, int optSet, PureTable pureTable) {
+        IrFunction f = analysis.Function;
+        LoopCfg cfg = analysis.Graph();
         if (cfg == null) { return; }   // <2 块 / 有异常表 → 跳过
         int n = cfg.N;
         bool[] isHeader = IrLoopUtil.Headers(cfg);
@@ -31,8 +36,11 @@ public sealed class IrLicm {
                 int ph = IrLoopUtil.CleanPreheader(f, cfg, h, inLoop);
                 if (ph >= 0) {
                     bool hasSuspend = IrSuspendLiveness.LoopHasSuspend(f, inLoop, null, pureTable);
-                    if (defsGlobal == null) { defsGlobal = IrRegCounts.Defs(f); }
-                    IrLicm._hoistInvariants(f, n, inLoop, ph, h, cfg, optSet, pureTable, defsGlobal, hasSuspend);
+                    if (defsGlobal == null) { defsGlobal = analysis.Defs(); }
+                    IrLicm._hoistInvariants(f, analysis.DominatorOrder(), inLoop, ph, h, cfg, optSet, pureTable, defsGlobal, hasSuspend);
+                    if (!hasSuspend && Opt.Has(optSet, Opt.Licm) && IrInduction.Reduce(analysis, ph, h)) {
+                        defsGlobal = null;
+                    }
                 }
             }
             h = h + 1;
@@ -41,8 +49,9 @@ public sealed class IrLicm {
 
     // 不变量分析 + 外提到 pre-header。
     [Suppress("style.fnLinesHard", "80 body lines；拆分见 code-organization.md")]
-    private static void _hoistInvariants(IrFunction f, int n, bool[] inLoop, int ph, int h, LoopCfg cfg,
+    private static void _hoistInvariants(IrFunction f, int[] order, bool[] inLoop, int ph, int h, LoopCfg cfg,
                                          int optSet, PureTable pureTable, int[] defsGlobal, bool hasSuspend) {
+        int n = cfg.N;
         int rc = f.MaxReg + 2;
         // defInLoop[reg] = 该 reg 在**被 header 支配的任一块**中定义（= 循环支配域，**含**异常/多出口退出块——
         // 后者被「latch 反向可达」的循环体排除，但仍受 header 支配。用 header 支配域而非反向可达体，
@@ -77,8 +86,8 @@ public sealed class IrLicm {
         StrMap loopWrittenFields = IrLicm._collectLoopWrittenFields(f, n, inLoop);
         bool ordinary = Opt.Has(optSet, Opt.Licm);
         bool[] invariantReg = new bool[rc];
-        b = 0;
-        while (b < n) {
+        for (int k = 0; k < n; k++) {
+            b = order[k];
             if (inLoop[b]) {
                 IrBlock blk = f.Blocks[b];
                 bool headerPrefixPure = (b == h);
@@ -100,14 +109,13 @@ public sealed class IrLicm {
                     ii = ii + 1;
                 }
             }
-            b = b + 1;
         }
         // 收集外提指令（程序序）+ 从循环体删除
         IrInstr[] hoist = new IrInstr[8];
         int hc = 0;
         bool any = false;
-        b = 0;
-        while (b < n) {
+        for (int k = 0; k < n; k++) {
+            b = order[k];
             if (inLoop[b]) {
                 IrBlock blk = f.Blocks[b];
                 int keep = 0;
@@ -133,7 +141,6 @@ public sealed class IrLicm {
                     any = true;
                 }
             }
-            b = b + 1;
         }
         if (!any) { return; }
         // 插入 pre-header 终结子之前（append 到指令尾）
