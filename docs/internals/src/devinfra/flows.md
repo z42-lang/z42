@@ -82,7 +82,7 @@ outside = true
 
 `z42.text` 的 Unicode 数据生成和核验工具选中本包测试和文档注释检查，许可文件选中文档检查。
 工具使用外部 UCD 数据，更新数据时还需按[包说明](https://github.com/z42-lang/z42/blob/main/src/libraries/z42.text/README.md)执行逐标量核验。
-生成的 `src/UnicodeData.z42` 随库发布，按标准库实现选择消费者和基准。
+生成的 `src/UnicodeData.z42` 和 `src/UnicodeSequenceData.z42` 随库发布，按标准库实现选择消费者和基准。
 全量回退只留给有意保留的文件：每个入库文件都要被某条规则认领，或登记在 `flow/scope_selfcheck.z42`
 的 `_flowDeliberatelyUnowned` 里；两样都不占的新文件会让 `xtask check flows` 报红，登记项一旦有了归属同样报红。
 编译器私有测试与基准按当前成员细分，整个编译器目录另有生产归属：成员移除后仍验证编译器及其消费者，

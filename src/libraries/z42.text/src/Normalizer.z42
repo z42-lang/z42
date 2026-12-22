@@ -1,0 +1,148 @@
+namespace Std.Text;
+
+// UAX #15。规范分解递归展开，排序只移动非起始符，NFC 再在同一个缓冲区中合成。
+internal sealed class Normalizer {
+    private char[] _chars;
+    private int _length;
+
+    private Normalizer(int capacity) {
+        this._chars = new char[capacity];
+        this._length = 0;
+    }
+
+    internal static string Normalize(string text, bool compose) {
+        if (text == null) throw new ArgumentNullException("text");
+        if (text.ByteLength == text.Length) return text;
+        var buffer = new Normalizer(text.Length);
+        foreach (char c in text.ToCharArray()) buffer.Decompose((int)c);
+        int[] classes = buffer.Order();
+        if (compose) buffer.Compose(classes);
+        if (buffer._length == buffer._chars.Length) return string.FromChars(buffer._chars);
+        return string.FromChars(Array.Resize(buffer._chars, buffer._length));
+    }
+
+    private void Append(int cp) {
+        if (this._length == this._chars.Length) {
+            this._chars = Array.Resize(this._chars, this._length * 2);
+        }
+        this._chars[this._length] = (char)cp;
+        this._length++;
+    }
+
+    // Unicode §3.12。19 个初声 × 21 个中声 × 28 种终声（含空终声）。
+    private void Decompose(int cp) {
+        int syllable = cp - 0xAC00;
+        if (syllable >= 0 && syllable < 11172) {
+            this.Append(0x1100 + syllable / 588);
+            this.Append(0x1161 + (syllable % 588) / 28);
+            if (syllable % 28 != 0) this.Append(0x11A7 + syllable % 28);
+            return;
+        }
+        if (cp >= 128) {
+            var rows = UnicodeSequenceData.Decomposition;
+            int index = Unicode.Find(rows, cp, 18);
+            if (index >= 0) {
+                string row = rows[index / 16];
+                int offset = (index % 16) * 18;
+                if (Unicode.Read(row, offset, 6) == cp) {
+                    this.Decompose(Unicode.Read(row, offset + 6, 6));
+                    int second = Unicode.Read(row, offset + 12, 6);
+                    if (second != 0) this.Decompose(second);
+                    return;
+                }
+            }
+        }
+        this.Append(cp);
+    }
+
+    private int[] Order() {
+        int[] classes = new int[this._length];
+        int start = 0;
+        bool sorted = true;
+        for (int i = 0; i < this._length; i++) {
+            int cp = (int)this._chars[i];
+            int rank = cp < 128 ? 0 : Unicode.Lookup(UnicodeSequenceData.CombiningClass, cp, 8);
+            classes[i] = rank;
+            if (rank == 0) {
+                if (!sorted) this.SortMarks(classes, start, i);
+                start = i + 1;
+                sorted = true;
+            } else if (i > start && rank < classes[i - 1]) {
+                sorted = false;
+            }
+        }
+        if (!sorted) this.SortMarks(classes, start, this._length);
+        return classes;
+    }
+
+    // 组合类是一个字节。仅对乱序段做稳定计数排序，避免长串组合符反复移动。
+    private void SortMarks(int[] classes, int start, int end) {
+        int[] offsets = new int[256];
+        for (int i = start; i < end; i++) offsets[classes[i]]++;
+        int pos = 0;
+        for (int k = 1; k < offsets.Length; k++) {
+            int count = offsets[k];
+            offsets[k] = pos;
+            pos += count;
+        }
+        char[] marks = new char[end - start];
+        for (int i = start; i < end; i++) {
+            int rank = classes[i];
+            marks[offsets[rank]] = this._chars[i];
+            offsets[rank]++;
+        }
+        int next = start;
+        for (int k = 1; k < offsets.Length; k++) {
+            while (next < start + offsets[k]) classes[next++] = k;
+        }
+        Array.CopyRange(marks, 0, this._chars, start, marks.Length);
+    }
+
+    private void Compose(int[] classes) {
+        int starter = -1;
+        int previous = 0;
+        int written = 0;
+        for (int i = 0; i < this._length; i++) {
+            int rank = classes[i];
+            int cp = (int)this._chars[i];
+            // 只看未消去的字符。相同或更高的非零组合类会阻塞，已合成的字符不参与阻塞。
+            if (starter >= 0 && (previous == 0 || previous < rank)) {
+                int combined = Normalizer.Pair((int)this._chars[starter], cp);
+                if (combined >= 0) {
+                    this._chars[starter] = (char)combined;
+                    continue;
+                }
+            }
+            if (rank == 0) starter = written;
+            previous = rank;
+            this._chars[written++] = (char)cp;
+        }
+        this._length = written;
+    }
+
+    private static int Pair(int first, int second) {
+        if (first >= 0x1100 && first < 0x1113 && second >= 0x1161 && second < 0x1176) {
+            return 0xAC00 + (first - 0x1100) * 588 + (second - 0x1161) * 28;
+        }
+        int syllable = first - 0xAC00;
+        if (syllable >= 0 && syllable < 11172 && syllable % 28 == 0
+            && second > 0x11A7 && second < 0x11C3) {
+            return first + second - 0x11A7;
+        }
+        var rows = UnicodeSequenceData.Composition;
+        int last = rows.Length - 1;
+        int lo = 0;
+        int hi = last * 16 + rows[last].Length / 18;
+        while (lo < hi) {
+            int mid = lo + (hi - lo) / 2;
+            string row = rows[mid / 16];
+            int offset = (mid % 16) * 18;
+            int diff = Unicode.Read(row, offset, 6) - first;
+            if (diff == 0) diff = Unicode.Read(row, offset + 6, 6) - second;
+            if (diff == 0) return Unicode.Read(row, offset + 12, 6);
+            if (diff < 0) lo = mid + 1;
+            else hi = mid;
+        }
+        return -1;
+    }
+}

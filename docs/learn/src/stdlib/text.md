@@ -59,6 +59,23 @@
 
 对自然语言文本使用 `Unicode.ToUpper`、`Unicode.ToLower` 和 `Unicode.IsLetter` 等方法。例如 `Unicode.IsLetter('中')` 返回 `true`。协议里只允许 ASCII 字母和数字时，可以继续用 `Char.IsLetterOrDigit`。
 
+## 比较重音拼写，按字素簇截取预览
+
+标题里的 `é` 可能是单个标量，也可能由 `e` 和组合锐音符 U+0301 组成。把下面的代码保存为 `graphemes.z42`。它用第二种拼写构造标题，匹配第一种拼写，再取前五个**扩展字素簇**作为预览。
+
+```z42
+// examples/stdlib/text/graphemes.z42
+{{#include ../../../../examples/stdlib/text/graphemes.z42}}
+```
+
+```console
+{{#include ../../../../examples/stdlib/text/run.console:graphemes}}
+```
+
+`Unicode.NormalizeNfc` 把这两种拼写都转成预组形式，便于比较。搜索词来自用户输入时，也要对搜索词做相同的规范化。`Unicode.NormalizeNfd` 会把 `é` 分解为两个标量，所以最后一行输出 `2`。
+
+`Unicode.Graphemes` 每次返回原文中一个完整的字素簇。预览中的第五项 `👩🏽‍💻` 包含人物、肤色、零宽连接符和电脑四个标量。直接按标量截取前五位会丢掉后三个标量。字素簇的数量也不能直接当作终端显示宽度。
+
 ## 小结
 
 - 用 `StringBuilder` 在循环里追加片段，最后用 `ToString()` 取出结果。更多用法见 [文本处理 API](https://z42-lang.github.io/z42/reference/stdlib/text.html)。
