@@ -128,20 +128,16 @@ public static class CuCompile {
 
     private static string[] _depRefsOf(NsUseRecorder used, SemanticModel model) {
         string[] walk = DepUseCollector.Collect(model);
-        string[] r = new string[used.DepCount + walk.Length];
-        int n = 0;
-        int t = 0;
-        while (t < used.DepCount) { r[n] = used.DepItems[t]; n = n + 1; t = t + 1; }
-        int w = 0;
-        while (w < walk.Length) {
-            bool dup = false;
-            int q = 0; while (q < n) { if (r[q] == walk[w]) { dup = true; } q = q + 1; }
-            if (!dup) { r[n] = walk[w]; n = n + 1; }
-            w = w + 1;
+        if (used.DepCount == 0) { return walk; }
+        // walk 已去重且有序。原地压紧新增项，只需查询绑定期集合。
+        int added = 0;
+        foreach (string entry in walk) {
+            if (!used.HasDep(entry)) { walk[added++] = entry; }
         }
-        string[] res = new string[n];
-        int k = 0; while (k < n) { res[k] = r[k]; k = k + 1; }
-        return res;
+        string[] refs = new string[used.DepCount + added];
+        Array.Copy(used.DepItems, refs, used.DepCount);
+        if (added > 0) { Array.Copy(walk, 0, refs, used.DepCount, added); }
+        return refs;
     }
 
     // **有类型错误就不进代码生成**（诊断收敛 D3）：诊断已经报过、产物不会落盘（`ErrorCount > 0`），而绑定器为

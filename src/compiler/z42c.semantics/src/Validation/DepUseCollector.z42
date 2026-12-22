@@ -13,29 +13,17 @@ using Z42.Symbols;
 public sealed class DepUseCollector : IBoundExprVisitor<Unit, Unit>, IBoundStmtVisitor<Unit, Unit>,
                                       IBoundPatternVisitor<Unit, Unit> {
     private SymbolTable _symbols;
-    private string[] _items;
-    private int _count;
+    private NsUseRecorder _deps;
 
-    public DepUseCollector(SymbolTable symbols) {
-        this._symbols = symbols;
-        this._items = new string[8];
-        this._count = 0;
-    }
+    public DepUseCollector(SymbolTable symbols) { this._symbols = symbols; }
 
-    // **排序后**返回：遍历顺序跟着 `SemanticModel.Bodies`（哈希表，迭代顺序不确定）走，不排序的话
-    // DEPS 条目顺序随之漂 ⇒ 产物不确定（自举不动点 gen1≠gen2 实测抓到）。
+    // 哈希槽顺序不能进入 DEPS，否则两轮自举可能生成不同的包。
     public string[] Items() {
-        string[] r = new string[this._count];
-        int i = 0; while (i < this._count) { r[i] = this._items[i]; i = i + 1; }
-        int a = 1;
-        while (a < r.Length) {
-            string x = r[a];
-            int b = a - 1;
-            while (b >= 0 && r[b].CompareTo(x) > 0) { r[b + 1] = r[b]; b = b - 1; }
-            r[b + 1] = x;
-            a = a + 1;
-        }
-        return r;
+        if (this._deps == null) { return new string[0]; }
+        string[] refs = new string[this._deps.DepCount];
+        Array.Copy(this._deps.DepItems, refs, refs.Length);
+        if (refs.Length > 1) { Array.Sort<string>(refs); }
+        return refs;
     }
 
     // 方法体 + 静态字段初始化器（与 emission 发射的范围一致）。
@@ -55,15 +43,8 @@ public sealed class DepUseCollector : IBoundExprVisitor<Unit, Unit>, IBoundStmtV
     private void _note(string ns, string pkg, string sym) {
         if (pkg == "") { return; }
         string e = DepRef.EncodeSym(ns, pkg, sym);
-        int i = 0;
-        while (i < this._count) { if (this._items[i] == e) { return; } i = i + 1; }
-        if (this._count == this._items.Length) {
-            string[] g = new string[this._count * 2];
-            int k = 0; while (k < this._count) { g[k] = this._items[k]; k = k + 1; }
-            this._items = g;
-        }
-        this._items[this._count] = e;
-        this._count = this._count + 1;
+        if (this._deps == null) { this._deps = new NsUseRecorder(); }
+        this._deps.NoteDep(e);
     }
 
     // 接收者静态类型来自导入包 ⇒ 记它的 ns + 归属包。本包类型 / 基元 / 型参：`ImportedPkgOf` 为 "" 不记。
