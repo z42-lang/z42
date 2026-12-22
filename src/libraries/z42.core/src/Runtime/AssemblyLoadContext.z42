@@ -137,6 +137,7 @@ public sealed class AssemblyLoadContext {
     }
 
     /// 在共享依赖回调中按清单名和宿主指定的最低版本选择唯一的最高版本。
+    ///
     /// 仅比较 Std.Version 可解析的数字版本，允许跨主版本。没有匹配或最高版本有歧义时抛出异常。
     public static Std.Reflection.Assembly SelectSharedDependency(string file, Version minimum,
             Std.Reflection.Assembly[] candidates) {
