@@ -1,0 +1,56 @@
+//! Calls into an already bound collectible assembly use its private plans.
+use crate::exec::outcome::ExecOutcome;
+use crate::metadata::{Module, declaration_owner_name, private_dispatch, private_imports::SharedTarget};
+use crate::object::Value;
+use crate::vm::VmContext;
+
+fn rejected(ctx: &VmContext, module: &Module, class: &str, message: String) -> anyhow::Result<ExecOutcome> {
+    let host = ctx.module().map_or(module, |m| m.as_ref());
+    Ok(ExecOutcome::Thrown(crate::exec::exception::make_stdlib_exception(ctx, host, class, message)?))
+}
+
+pub(crate) fn invoke_virtual(
+    ctx: &VmContext, target: &SharedTarget, method: &str, args: &[Value],
+) -> anyhow::Result<ExecOutcome> {
+    let Some(Value::Object(obj)) = args.first() else { anyhow::bail!("Missing shared receiver") };
+    let (row, func) = match private_dispatch::instance_target(&target.module, obj.type_desc(), method, args.len() - 1) {
+        Ok(pair) => pair,
+        Err(message) => return rejected(ctx, &target.module, "Std.InvalidOperationException", message),
+    };
+    if !private_dispatch::shared_signature(&target.module, func, args.len()) {
+        return rejected(ctx, &target.module, "Std.InvalidOperationException", format!("Unsupported shared call {method}"));
+    }
+    invoke(ctx, target, row, args)
+}
+
+pub(crate) fn invoke(
+    ctx: &VmContext, target: &SharedTarget, row: usize, args: &[Value],
+) -> anyhow::Result<ExecOutcome> {
+    let module = &target.module;
+    let func = &module.functions[row];
+    let _pins = ctx.heap().pin_all(args.iter().copied());
+    let owner = declaration_owner_name(&func.name).ok_or_else(|| anyhow::anyhow!("Missing shared owner"))?;
+    if !func.is_static {
+        if matches!(args.first(), Some(Value::Null)) {
+            return rejected(ctx, module, "Std.NullReferenceException", format!("Null receiver for {}", func.name));
+        }
+        if !args.first().is_some_and(|value| target.accepts(owner, value)) {
+            return rejected(ctx, module, "Std.InvalidOperationException", format!("Invalid shared receiver for {}", func.name));
+        }
+    }
+    for (ty, value) in func.param_types().iter().zip(args).skip(usize::from(!func.is_static)) {
+        if !matches!((crate::zpkg::index::type_names::builtin_keyword(ty), value),
+            (Some("string"), Value::Str(_) | Value::Null) | (Some("int" | "long"), Value::I64(_))
+            | (Some("double"), Value::F64(_)) | (Some("bool"), Value::Bool(_)) | (Some("char"), Value::Char(_)))
+        {
+            return rejected(ctx, module, "Std.InvalidOperationException", format!("Invalid shared argument for {}", func.name));
+        }
+    }
+    let _sync = ctx.exec().enter_no_suspend();
+    if func.is_static {
+        if let Err(exc) = ctx.initialization().ensure_private_init(module, owner) {
+            return Ok(ExecOutcome::Thrown(exc));
+        }
+    }
+    ctx.core().exec().engines.invoke_private(ctx, target.assembly, module, row, args)
+}

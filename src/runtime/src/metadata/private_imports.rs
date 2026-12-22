@@ -12,6 +12,13 @@ pub(crate) struct SharedTarget {
     pub module: Arc<Module>,
 }
 
+impl SharedTarget {
+    pub fn accepts(&self, name: &str, value: &Value) -> bool {
+        let Value::Object(obj) = value else { return false };
+        self.module.type_registry.get(name).is_some_and(|td| std::ptr::eq(&**td, obj.type_desc()))
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct PrivateImports {
     pub package: Option<String>,
@@ -41,8 +48,12 @@ impl PrivateImports {
         Ok(())
     }
 
+    pub fn type_target(&self, name: &str) -> Option<&SharedTarget> {
+        self.targets.get(self.owners.get(name)?)
+    }
+
     pub fn target(&self, name: &str) -> Option<&SharedTarget> {
         if self.owners.is_empty() { return None; }
-        self.targets.get(self.owners.get(declaration_owner_name(name)?)?)
+        self.type_target(declaration_owner_name(name)?)
     }
 }
