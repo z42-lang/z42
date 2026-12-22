@@ -34,6 +34,7 @@ public sealed class IrOptPipeline {
             noSuspend = IrNoSuspendTable.Compute(m);
         }
         if (Opt.Has(optSet, Opt.StackAlloc)) { IrEscapeAnalysis.Run(m, noSuspend); }
+        if (Opt.Has(optSet, Opt.StackAlloc) && Opt.Has(optSet, Opt.CopyProp)) { IrFieldForward.Run(m); }
         // pass: loop-alloc-reuse（模块级，**escape 之后**）—— 依赖 StackAlloc 标志判「迭代内可复用」，
         // 把循环体内可复用的 ObjNew/ArrayNew hoist 到 pre-header（只分配一次）+ 循环体重初始化。
         // 复用 IrLoopUtil 的 CFG/循环机件；单独开也需 StackAlloc 先跑（否则无候选，安全空转）——design D5。

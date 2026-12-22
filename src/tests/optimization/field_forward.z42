@@ -1,0 +1,23 @@
+class Cell {
+    public int X;
+    public long Y;
+    public Cell() { this.X = 0; }
+}
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+void Replace(Cell c) { c.X = 17; }
+
+void Main() {
+    Cell c = new Cell();
+    for (int i = -8; i <= 8; i++) {
+        c.X = i * 3;
+        int first = c.X;
+        c.Y = 4294967296L + i;
+        long second = c.Y;
+        Assert.Equal(i * 3, first);
+        Assert.Equal(4294967296L + i, second);
+        c.X = i;
+        Replace(c);
+        Assert.Equal(17, c.X);
+    }
+}
