@@ -66,6 +66,7 @@
 | `src/IRBuilder/ExprEmitter.z42` | **表达式 lowering**：`IBoundExprVisitor<TypedReg, Unit>` 双分派（`Emit(BoundExpr)` 记行 + Accept；完备性由接口保证）。字面量 / ident·字段 / 二元（算术·比较·位·拼接）/ 一元（!·-·~）/ 赋值 / 成员 / 调用 / new / 数组索引 / is·as / **块化：短路 &&·‖、三目 ?:、??**（中途分块 + 结果寄存器 copy 汇合）。**sealed 去虚化**（`_emitCall` instance 分支，receiver 静态类型是**本地或 imported** 类（`DevirtReceiverClass`，含泛型——解包 `Z42InstantiatedType.Def`、短名走 `_classShortName` 的 `$N` 条件 arity-mangle）+ `EmitContext.ResolveSealedTarget(…, classSealed)` 在 declClass 处门控 `classSealed ‖ ms.IsSealed`（整类 sealed **或** sealed override 方法）解出目标 → `VCall` 降级直接 `Call`，`Opt.Devirt` 门控 → 解锁 `IrInline`。imported 定义类经 `Deps.Statics` 校验 FQ 真实发射，排除 TSIG 展平的继承方法）|
 | `src/IRBuilder/FunctionEmitter.z42` | `EmitFunction` 建立上下文，绑定接收者、形参和返回槽，交给 `StmtEmitter` 发射函数体，最后组装签名和调试信息 |
 | `src/IRBuilder/AccessEmitter.z42` 和 `.Store`、`.Static`、`.Union` | 通过成员符号区分字段与属性。赋值和自增、递减共用 `_emitStoreTo`，按存储位置处理写入 |
+| `src/IRBuilder/AccessEmitter.Path.z42` | 一次解析结构体字段的根句柄、布局和序号路径。深度基准见 `benches/field_resolution_bench.z42` |
 | `src/IRBuilder/IrGen.z42` | codegen 模块级驱动：Layouts / 接口表 / 静态初始化 → `IrGenTypeEmitter` / `IrGenAuxEmitter` 按固定顺序往 `IrGenSink` 追加 → lifted → IrModule + IrOptPipeline |
 | `src/IRBuilder/IrGenSink.z42` | 模块级累加器（Funcs / Classes + AddFunc / AddClass）；发射顺序 = byte-identical 的唯一约束点 |
 | `src/IRBuilder/IrGenTypeEmitter.z42` | 类 / struct：**partial 主碎片（min-path）发 1 条合并 TYPE record**，成员循环（→ MemberEmitter），合成隐式 ctor、struct blob-equals、**`[Record]` 值语义**（`RecordSynth`）；impl 块方法 |

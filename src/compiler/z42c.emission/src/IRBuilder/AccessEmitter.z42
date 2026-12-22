@@ -1,9 +1,5 @@
-// 字段/成员/元素 访问 + 赋值 + struct 值语义机制 lowering（CG-1E follow-up：从 ExprEmitter
-// 按职责抽出）。承载 Bound{Assign,Member,Index,StaticGet} → IR，以及 blob 值 struct 的字段
-// get/set、内联字段链偏移解析、跨帧字节 blob 拷贝（_copyRegion）等值语义机制——它们是 assign/
-// member/index 访问的共同底座，聚在一处，内部互调不外泄。共享 EmitContext（与 ExprEmitter 同一
-// ctx）；递归 .Emit()、struct 谓词（_isBlobStruct/_blobStructName/_receiverClassType）、cast-Unknown
-// 链判定与 tag→IrType 映射（_tagToIrType）经父反向引用 _ee 委回 ExprEmitter 中心工具。
+// 成员、数组元素与赋值的 IR 发射。与 ExprEmitter 共用 EmitContext，子表达式交回 _ee.Emit。
+// 字段路径见 AccessEmitter.Path，写入分派见 AccessEmitter.Store。
 namespace Z42.Emission;
 
 using Z42.Semantics;
@@ -55,11 +51,6 @@ public sealed partial class AccessEmitter {
         return this._ctx.QualifyLayout(layout) + "." + method;
     }
 
-    private string _layoutFieldName(Z42Type containerType, string name) {
-        Z42ClassType owner = this._ee._receiverClassType(containerType);
-        return AccessEmitter._storageName(AccessEmitter._memberField(owner, name), name);
-    }
-
     internal TypedReg _emitMember(BoundMember m) {
         // fix-generic-property-return：返回类级型参的属性读走方法调用的返回协议（拆箱 / 特化 sret）。
         if (m.InstGetter != null) { return this._ee.Emit(m.InstGetter); }
@@ -83,9 +74,13 @@ public sealed partial class AccessEmitter {
                 string getter = this._structAccessor(layout, "get_" + m.MemberName);
                 return this._ee._emitStructPropGet(getter, this._ee.Emit(m.Target), m.Type());
             }
-            return this._emitBlobFieldGet(m);
+            return this._emitBlobField(m.Target, AccessEmitter._storageName(sf, m.MemberName), m.Type());
         }
-        if (this._isInlineStructFieldRoot(m)) { return this._emitInlineClassFieldCopy(m); }
+        int index = this._inlineObjectIndex(m);
+        if (index >= 0) {
+            return this._emitInlineClassFieldCopy(this._ee.Emit(m.Target), this._ee._classLayoutName(m.Target.Type()),
+                                                  m.MemberName, m.Type(), index);
+        }
         TypedReg obj = this._ee.Emit(m.Target);
         // G18i/G19a：receiver 是 `as`-cast 到**类**（Z42ClassType/Z42InstantiatedType，跨-ns 与否
         // 均然）时，字段读结果 tag → Unknown（镜像 C#：cast-to-class 不加载目标类字段 → 字段类型
@@ -94,55 +89,48 @@ public sealed partial class AccessEmitter {
         // 同样 Unknown（z42c.semantics·ir 实证），真因是 cast receiver 而非跨-ns。
         int ftag = this._ctx.ToIrType(m.Type());
         if (this._ee._castUnknownChain(m.Target)) { ftag = IrType.Unknown; }
-        TypedReg dst = this._ctx.Alloc(ftag);
-        // 接口接收者：接口无字段，成员访问定义上就是属性 getter → 恒 VCall get_X
-        // （fix-crosspkg-virtual-override 同源：接口经 vtable 派发到具体实现的 get_X；
-        // 否则落下方 FieldGet "X" 在实现类找不到同名字段 → 返 Null，如 `IPipelineContext
-        // ctx; ctx.Dirs` 跨 zpkg 读 PipelineContext auto-property Dirs 时崩 FieldGet null）。
+        // 接口成员通过访问器派发，实现类的属性不一定有同名字段。
         if (m.Target.Type() is Z42InterfaceType) {
-            TypedReg[] ifArgs = new TypedReg[0];
-            this._ctx.Emit(new VCallInstr(dst, obj, "get_" + m.MemberName, ifArgs, 0));
-            return dst;
+            return this._emitGetter(obj, m.MemberName, m.Type(), ftag);
         }
-        // Issue B：auto-property getter dispatch — class 有 get_MemberName → VCall（镜像 C#）
-        // feat/delegate-base-class：委托族接收者（函数类型 / `(Delegate)` 上转值）例外——
-        // 委托值无 TypeDesc / vtable，VCall 必 bail（"expected object, got Closure"）；
-        // 直呼 `Std.Delegate` 的 [Native] stub getter（receiver 作 arg0），见 helper 注释。
+        // 委托值没有对象虚表，先尝试直接调用 Std.Delegate 的原生访问器。
         TypedReg dgProp = this._emitDelegateBasePropGet(m, obj, ftag);
         if (dgProp != null) { return dgProp; }
         Z42ClassType owner = this._ee._receiverClassType(m.Target.Type());
         FieldSymbol field = AccessEmitter._memberField(owner, m.MemberName);
         if (AccessEmitter._hasGetter(owner, field, m.MemberName)) {
-            TypedReg wide = this._tryReadWideUnionProperty(obj, "get_" + m.MemberName, m.Type());
-            if (wide != null) { return wide; }
-            if (this._ee._isBlobStruct(m.Type())) {
-                return this._ee._emitStructReturningGetterVCall(obj, "get_" + m.MemberName, m.Type());
-            }
-            TypedReg[] noArgs = new TypedReg[0];
-            this._ctx.Emit(new VCallInstr(dst, obj, "get_" + m.MemberName, noArgs, 0));
-            return dst;
+            return this._emitGetter(obj, m.MemberName, m.Type(), ftag);
         }
+        TypedReg dst = this._ctx.Alloc(ftag);
         FieldGetInstr fg = new FieldGetInstr(dst, obj, m.MemberName);
         if (field != null) { fg.Readonly = field.IsReadonly; }
         this._ctx.Emit(fg);
         return this._unboxZeroWidthField(dst, m.Type());
     }
 
-    // Read a class's inline field into an independent value with the field's type identity.
-    private TypedReg _emitInlineClassFieldCopy(BoundMember m) {
-        string ownerLayout = this._ee._classLayoutName(m.Target.Type());
-        string fs = this._ctx.Gen.Layouts.InlineFieldTypeName(ownerLayout, m.MemberName);
-        if (fs == "") { fs = this._ee._blobStructName(m.Type()); }
-        string allocationLayout = this._ee._hasTypeParam(m.Type()) && this._ee._isBlobStruct(m.Type())
-            ? this._ee._blobStructName(m.Type()) : fs;
-        string allocationName = this._ee._blobAllocationName(m.Type(), allocationLayout);
-        TypedReg objReg = this._ee.Emit(m.Target);
-        int sz = this._ctx.Gen.Layouts.StructSize(fs);
+    // 访问器的返回约定由属性类型决定。裸名、显式成员和接口调用都需要传入结构体返回槽。
+    private TypedReg _emitGetter(TypedReg obj, string name, Z42Type type, int tag) {
+        string getter = "get_" + name;
+        TypedReg wide = this._tryReadWideUnionProperty(obj, getter, type);
+        if (wide != null) { return wide; }
+        if (this._ee._isBlobStruct(type)) {
+            return this._ee._emitStructReturningGetterVCall(obj, getter, type);
+        }
+        TypedReg dst = this._ctx.Alloc(tag);
+        this._ctx.Emit(new VCallInstr(dst, obj, getter, new TypedReg[0], 0));
+        return dst;
+    }
+
+    // 裸名和显式成员都按实例布局拷出，保留泛型字段的实际类型。
+    private TypedReg _emitInlineClassFieldCopy(TypedReg obj, string owner, string name, Z42Type type, int index) {
+        string fs = this._ctx.Gen.Layouts.InlineFieldTypeName(owner, name);
+        if (fs == "") { fs = this._ee._blobStructName(type); }
+        string allocationLayout = this._ee._hasTypeParam(type) && this._ee._isBlobStruct(type)
+            ? this._ee._blobStructName(type) : fs;
+        string allocationName = this._ee._blobAllocationName(type, allocationLayout);
         TypedReg cp = this._ctx.Alloc(IrType.Ref);
-        this._ctx.Emit(new StructAllocInstr(cp, allocationName, sz));
-        this._copyRegion(objReg, this._ctx.QualifyLayout(ownerLayout),
-                         AccessEmitter._pathAppend(new int[0], this._ctx.Gen.Layouts.ObjectFieldIndexOf(ownerLayout, m.MemberName)),
-                         cp, allocationName, new int[0], fs);
+        this._ctx.Emit(new StructAllocInstr(cp, allocationName, this._ctx.Gen.Layouts.StructSize(fs)));
+        this._copyRegion(obj, this._ctx.QualifyLayout(owner), new int[] { index }, cp, allocationName, new int[0], fs);
         return cp;
     }
 
@@ -174,48 +162,36 @@ public sealed partial class AccessEmitter {
         return dst;
     }
 
-    // ── add-struct-nested-fields：嵌套 struct 字段读写（沿成员链累积 byte offset） ──────────
-    // blob 值 struct 字段读（含嵌套 line.a.x）：叶子 → 单条累积-offset StructFieldGetPrim；字段本身是
-    // struct（P p = line.a）→ 分配新 blob 逐叶子复制出（值副本，非别名）。
-    private TypedReg _emitBlobFieldGet(BoundMember m) {
-        string cont = this._ee._blobStructName(m.Target.Type());
-        TypedReg base_ = this._structChainRoot(m.Target);
-        string ln = this._layoutFieldName(m.Target.Type(), m.MemberName);     // auto-prop → __prop_X
-        // symbolic-struct-field-access P2：根类型名 + 前缀路径 + 叶子那一级。
-        string rootTy = this._structChainRootType(m.Target);
-        int[] path = AccessEmitter._pathAppend(this._structChainPath(m.Target), this._ctx.Gen.Layouts.FieldIndexOf(cont, ln));
-        Z42Type union = this._ctx.ConcreteUnionType(m.Type());
-        if (PackedUnion.HasInlineStorage(union)) { return this._readStructUnion(base_, this._ctx.QualifyLayout(rootTy), path, union); }
-        if (this._ctx.Gen.Layouts.FieldIsStruct(cont, ln)) {
-            string fs = this._ctx.Gen.Layouts.FieldTypeName(cont, ln);
-            return this._copyStructOut(base_, this._ctx.QualifyLayout(rootTy), path, fs, m.Type());
-        }
-        int tag = Tag.FromName(this._ctx.Gen.Layouts.FieldTypeName(cont, ln));
-        TypedReg dst = this._ctx.Alloc(this._ctx.ToIrType(m.Type()));
-        this._ctx.Emit(new StructFieldGetPrimInstr(dst, base_, this._ctx.QualifyLayout(rootTy), path, tag));
-        return dst;
-    }
+    // 裸字段（target 为空）和显式成员共用布局与复制规则。没有写入值时读取。
+    private TypedReg _emitBlobField(BoundExpr target, string storage, Z42Type fieldType, TypedReg value = null) {
+        string owner = target == null ? this._ctx.OwnerStructName : this._ee._blobStructName(target.Type());
+        StructLayoutInfo layout = this._ctx.Gen.Layouts.LayoutOf(owner);
+        int index = layout.FieldIndexOf(storage);
+        var path = target == null
+            ? new StructFieldPath(new TypedReg(0, IrType.Ref), this._ctx.QualifyLayout(owner), 1)
+            : this._structPath(target, 1);
+        path.Append(index);
 
-    // blob 值 struct 字段原地写（含嵌套 line.a.x=3）：叶子 → 单条累积-offset StructFieldSetPrim；字段本身
-    // 是 struct（line.a = p）→ 逐叶子把 val(P blob) 复制进 base_@off。
-    private void _emitBlobFieldSet(BoundMember tm, TypedReg val) {
-        string cont = this._ee._blobStructName(tm.Target.Type());
-        TypedReg base_ = this._structChainRoot(tm.Target);
-        string ln = this._layoutFieldName(tm.Target.Type(), tm.MemberName);   // auto-prop → __prop_X
-        string rootTy = this._structChainRootType(tm.Target);
-        int[] path = AccessEmitter._pathAppend(this._structChainPath(tm.Target), this._ctx.Gen.Layouts.FieldIndexOf(cont, ln));
-        Z42Type union = this._ctx.ConcreteUnionType(tm.Type());
-        if (PackedUnion.HasInlineStorage(union)) {
-            this._writeStructUnion(base_, this._ctx.QualifyLayout(rootTy), path, union, val);
-            return;
+        Z42Type type = this._ctx.ConcreteUnionType(fieldType);
+        if (PackedUnion.HasInlineStorage(type)) {
+            if (value == null) { return this._readStructUnion(path.Root, path.Layout, path.Indices, type); }
+            this._writeStructUnion(path.Root, path.Layout, path.Indices, type, value);
+            return value;
         }
-        if (this._ctx.Gen.Layouts.FieldIsStruct(cont, ln)) {
-            string fs = this._ctx.Gen.Layouts.FieldTypeName(cont, ln);
-            this._copyRegion(val, this._ctx.QualifyLayout(fs), new int[0], base_, this._ctx.QualifyLayout(rootTy), path, fs);
-            return;
+        string name = layout.FieldTypeNames[index];
+        if (layout.FieldKinds[index] == StructLeafKind.Struct) {
+            if (value == null) { return this._copyStructOut(path.Root, path.Layout, path.Indices, name, fieldType); }
+            this._copyRegion(value, this._ctx.QualifyLayout(name), new int[0], path.Root, path.Layout, path.Indices, name);
+            return value;
         }
-        int tag = Tag.FromName(this._ctx.Gen.Layouts.FieldTypeName(cont, ln));
-        this._ctx.Emit(new StructFieldSetPrimInstr(base_, this._ctx.QualifyLayout(rootTy), path, tag, val));
+        int tag = Tag.FromName(name);
+        if (value != null) {
+            this._ctx.Emit(new StructFieldSetPrimInstr(path.Root, path.Layout, path.Indices, tag, value));
+            return value;
+        }
+        TypedReg dst = this._ctx.Alloc(this._ctx.ToIrType(fieldType));
+        this._ctx.Emit(new StructFieldGetPrimInstr(dst, path.Root, path.Layout, path.Indices, tag));
+        return dst;
     }
 
     // feat/delegate-base-class：委托族接收者的属性 getter 直呼。委托值（FuncRef / Closure）
@@ -247,108 +223,15 @@ public sealed partial class AccessEmitter {
         return bdst;
     }
 
-    // fix-generic-struct-chain-access：`m` 是否是一节**内联**链——容器是 blob struct，且该字段在容器布局里
-    // 真的**展平内联**（`FieldIsStruct`）。只有这时 `m` 的字节才在容器 blob 里、偏移才能累加。
-    //
-    // 🔴 只看「容器是 blob struct」不够：泛型 struct 的字段按声明类型 `T` 布局（擦除成一个引用叶子），
-    // 实例化后 `m` 的静态类型虽是 struct（`ValueTuple2<int,string>`），存储却是**另一块 blob 的句柄**。
-    // 把它当内联累加偏移 = 在外层 blob 里读写 ⇒ `t.Item1.Item2` 读到外层 `Item2`、`pp.First.Y = 5`
-    // 写进外层别的字段（静默错值 / 装箱崩）。属性 getter（无布局存储）同理。非内联链节断链：它自己当根
-    // （`_ee.Emit` 取出句柄 / 调 getter），偏移从 0 重新累加。
-    private bool _isInlineChainLink(BoundMember m) {
-        if (!this._ee._isBlobStruct(m.Target.Type())) { return false; }
-        return this._ctx.Gen.Layouts.FieldIsStruct(this._ee._blobStructName(m.Target.Type()), m.MemberName);
-    }
-
-    // 嵌套字段链的根 blob 句柄：沿链下降到根 lvalue，只 Emit 根一次。根 = 局部 ident / 返回 struct 的调用……
-    // 或**拥有者 struct 的裸字段**（`a.x` 即 `this.a.x`，此时根 blob = this 句柄 reg0，路径见 _structChainPath）。
-    private TypedReg _structChainRoot(BoundExpr e) {
-        if (e is BoundMember) {
-            BoundMember m = e as BoundMember;
-            if (this._isInlineChainLink(m)) { return this._structChainRoot(m.Target); }
-            // add-struct-heap-inline (P3b)：内联 struct 字段根 = 堆对象句柄（Value::Object）；
-            // 后续叶子由 _structChainPath 累积**字段序号**（根类型名 = 该 class ⇒ 运行期索引对象合成布局）。
-            if (this._isInlineStructFieldRoot(e)) { return this._ee.Emit(m.Target); }
-        }
-        // add-static-struct-bytecization (PR-2 S)：static struct 字段作叶子链根（`Holder.P.X`）→ 根 blob =
-        // 装箱盒句柄（BoxedStruct，就地读写，引用身份）。**不拆箱**（拆箱会拷贝出副本 → 叶子写丢失）；
-        // 叶子由 _structChainPath 从 struct 布局累积**字段序号**（根类型名 = 该 struct ⇒ 运行期索引 blob 布局）。
-        if (e is BoundStaticGet && !(e as BoundStaticGet).IsProp && this._ee._isBlobStruct(e.Type())) { return this._emitStaticGetRaw(e as BoundStaticGet); }
-        if (this._isOwnerStructField(e)) { return new TypedReg(0, IrType.Ref); }
-        // add-struct-heap-inline (P3b)：裸内联字段 `pt`（class C 方法内）根 = this 对象句柄 reg0。
-        if (this._isOwnerInlineField(e)) { return new TypedReg(0, IrType.Ref); }
-        // add-struct-array-codegen (P3b follow-up)：`arr[i]`（value-struct 数组元素）链根 = 元素**句柄**
-        // （StructRefHeap，ArrayGet 直发不拷贝）——供 `arr[i].x` 原地叶子读写；路径前缀为空（元素起点，_structChainPath 默认返空）。
-        if (e is BoundIndex && this._ee._isBlobStruct(e.Type())) { return this._emitArrayElemHandle(e as BoundIndex); }
-        return this._ee.Emit(e);
-    }
-
-    // ── symbolic-struct-field-access P2：与 _structChainRoot 同构的另外两遍 ──
-    //
-    // P2 把烘焙的「累积字节偏移」换成「**根类型名 + 字段序号路径**」。两者信息量相同，
-    // 但序号路径把**编号空间**显式化了：根名解析成 class ⇒ 运行期索引对象合成布局；
-    // 解析成 struct ⇒ 索引 blob 布局。此前那个和**不带任何空间标记**，靠两侧各自同意
-    // （审计 R2「判据复制」在 struct 路径上的实例）。
-    //
-    // 这两遍与 `_structChainRoot`（发射根）**逐个分支对应**（`_structChainOffset` 已随本刀删除），
-    // 刻意保持同构 —— 分支判据只有一处真相（`_isInlineChainLink` / `_isInlineStructFieldRoot` /
-    // `_isOwnerStructField` / `_isOwnerInlineField`），四遍都问同一组谓词。
-
-    // 链根的**类型名**（同时决定运行期用哪个编号空间）。
-    private string _structChainRootType(BoundExpr e) {
-        if (e is BoundMember) {
-            BoundMember m = e as BoundMember;
-            if (this._isInlineChainLink(m)) { return this._structChainRootType(m.Target); }
-            if (this._isInlineStructFieldRoot(e)) { return this._ee._classLayoutName(m.Target.Type()); }
-        }
-        if (e is BoundStaticGet && !(e as BoundStaticGet).IsProp && this._ee._isBlobStruct(e.Type())) {
-            return this._ee._blobStructName(e.Type());
-        }
-        if (this._isOwnerStructField(e)) { return this._ctx.OwnerStructName; }
-        if (this._isOwnerInlineField(e)) { return this._ctx.OwnerClassName; }
-        if (e is BoundIndex && this._ee._isBlobStruct(e.Type())) { return this._ee._blobStructName(e.Type()); }
-        return this._ee._blobStructName(e.Type());
-    }
-
-    // 链**前缀**的字段序号路径（叶子那一级由调用方追加）。
-    private int[] _structChainPath(BoundExpr e) {
-        if (e is BoundMember) {
-            BoundMember m = e as BoundMember;
-            if (this._isInlineChainLink(m)) {
-                int[] parent = this._structChainPath(m.Target);
-                int idx = this._ctx.Gen.Layouts.FieldIndexOf(
-                    this._ee._blobStructName(m.Target.Type()),
-                    this._layoutFieldName(m.Target.Type(), m.MemberName));
-                return AccessEmitter._pathAppend(parent, idx);
-            }
-            if (this._isInlineStructFieldRoot(e)) {
-                return AccessEmitter._pathAppend(new int[0],
-                    this._ctx.Gen.Layouts.ObjectFieldIndexOf(this._ee._classLayoutName(m.Target.Type()), m.MemberName));
-            }
-        }
-        if (this._isOwnerStructField(e)) {
-            BoundIdent id = e as BoundIdent;
-            string name = AccessEmitter._storageName(this._ownerField(id.Name, id.Name.GetHashCode()), id.Name);
-            return AccessEmitter._pathAppend(new int[0],
-                this._ctx.Gen.Layouts.FieldIndexOf(this._ctx.OwnerStructName, name));
-        }
-        if (this._isOwnerInlineField(e)) {
-            BoundIdent id = e as BoundIdent;
-            return AccessEmitter._pathAppend(new int[0],
-                this._ctx.Gen.Layouts.ObjectFieldIndexOf(this._ctx.OwnerClassName, id.Name));
-        }
-        return new int[0];
-    }
-
     // Inline receiver paths require writable storage along their entire length.
     internal bool _isInlineClassReceiver(BoundExpr receiver) {
         if (receiver is BoundMember) {
             BoundMember member = receiver as BoundMember;
             if (!this._canProjectField(this._ee._receiverClassType(member.Target.Type()), member.MemberName)) { return false; }
-            return this._isInlineStructFieldRoot(member)
-                || (this._isInlineChainLink(member) && this._isInlineClassReceiver(member.Target));
+            return this._inlineObjectIndex(member) >= 0
+                || (this._inlineStructIndex(member) >= 0 && this._isInlineClassReceiver(member.Target));
         }
-        return this._isOwnerInlineField(receiver)
+        return this._ownerObjectIndex(receiver) >= 0
             && this._canProjectField(this._ctx.OwnerCt, (receiver as BoundIdent).Name);
     }
 
@@ -373,13 +256,12 @@ public sealed partial class AccessEmitter {
     }
 
     internal TypedReg _emitInlineStructReceiver(BoundExpr receiver) {
-        TypedReg owner = this._structChainRoot(receiver);
-        string root = this._ctx.QualifyLayout(this._structChainRootType(receiver));
+        var path = this._structPath(receiver, 0);
         TypedReg rootReg = this._ctx.Alloc(IrType.Str);
-        this._ctx.Emit(new ConstStrInstr(rootReg, this._ctx.Gen.Intern(root)));
-        TypedReg pathReg = this._emitStructPath(this._structChainPath(receiver));
+        this._ctx.Emit(new ConstStrInstr(rootReg, this._ctx.Gen.Intern(path.Layout)));
+        TypedReg pathReg = this._emitStructPath(path.Indices);
         TypedReg dst = this._ctx.Alloc(IrType.Ref);
-        this._ctx.Emit(new BuiltinInstr(dst, "__struct_field_receiver", new TypedReg[] { owner, rootReg, pathReg }, 3));
+        this._ctx.Emit(new BuiltinInstr(dst, "__struct_field_receiver", new TypedReg[] { path.Root, rootReg, pathReg }, 3));
         return dst;
     }
 
@@ -398,71 +280,12 @@ public sealed partial class AccessEmitter {
     // 追加一级序号。⚠️ `idx < 0` 表示布局里查不到这个字段 —— 烘焙偏移的年代这会变成
     // `-1` 被求和吃掉、产出一个看起来合法的错偏移；序号不参与求和，所以这里能直接拦。
     internal static int[] _pathAppend(int[] prefix, int idx) {
-        if (idx < 0) {
-            throw new Std.Exception("struct field path: layout lookup failed (index -1) — the field is not in the layout table; baking this would have produced a wrong offset");
-        }
+        StructFieldPath.CheckIndex(idx);
         int[] r = new int[prefix.Length + 1];
         int i = 0;
         while (i < prefix.Length) { r[i] = prefix[i]; i = i + 1; }
         r[prefix.Length] = idx;
         return r;
-    }
-
-    // symbolic-struct-field-access P2：`_structChainOffset`（累加字节偏移）已删 ——
-    // 它的位置由 `_structChainPath`（累积字段序号）接替。**删掉它本身就是「没有任何站点
-    // 还在烘焙偏移」的证明**；留着一个没人调用的偏移累加器，下一个人会以为两条路并存。
-
-    // ── add-struct-heap-inline (P3b)：堆对象的**内联 struct 字段**（`class C{ Point pt; }` 的 `c.pt`）──────
-    // e 是否 = 「堆对象/class 的内联 struct 字段访问」——即字段声明类型是 blob struct，但**容器不是** blob
-    // struct（是 class/堆对象）。此时该 struct 内联在对象 struct_bytes 里，根 blob = 对象句柄（Value::Object），
-    // 对象相对 offset = InlineFieldByteOffset。区别于容器-是-struct 的嵌套链（那走 _isBlobStruct 递归）。
-    private bool _isInlineStructFieldRoot(BoundExpr e) {
-        if (!(e is BoundMember)) { return false; }
-        BoundMember m = e as BoundMember;
-        // generic-struct-erased-slot-value-copy（形态 ②）：字段静态类型是**型参**时该判据恒假
-        // （泛型 class 的 `T` 字段在定义下就是 `A`）⇒ 特化体里 `this.Item = a` 仍发 `field_set`
-        // 引用槽写 ⇒ 存进去的是栈帧 arena 句柄（use-after-free）。故型参字段改由**内联布局**定夺
-        // （它已按实例化算过）。⚠️ 只放宽「型参」这一种，不能整条去掉——否则 `m.Type()` 可能为
-        // null/不可名，`_classLayoutName` 取 `.Name()` 直接崩（实测编译器自身挂掉）。
-        // generic-struct-erased-slot-value-copy（形态 ②）：字段静态类型是**型参**时该判据恒假
-        // （泛型 class 的 `T` 字段在定义下就是 `A`）⇒ 特化体里 `this.Item = a` 仍发 `field_set`
-        // 引用槽写 ⇒ 存的是栈帧 arena 句柄（use-after-free）。故型参字段改由**内联布局**定夺。
-        // ⚠️ 这道判据同时**护着下游**：放宽后必须让下游的 struct 名也改从内联布局取
-        // （`InlineFieldTypeName`），否则 `_blobStructName(型参)` 直接崩——我第一次只放宽判据
-        // 没动下游，编译器自身挂掉。
-        bool tpField = m.Type() is Z42GenericParamType;
-        if (!tpField && !this._ee._isBlobStruct(m.Type())) { return false; }
-        if (this._ee._isBlobStruct(m.Target.Type())) { return false; }    // 容器是 struct → 归嵌套链，非本例
-        Z42ClassType oc = this._ee._receiverClassType(m.Target.Type());
-        if (oc == null) { return false; }                            // 容器须是 class（堆对象）
-        if (this._ctx.Gen.Layouts == null) { return false; }
-        // generic-struct-erased-slot-value-copy（形态 ②）：按**实例化**的内联布局判定
-        return this._ctx.Gen.Layouts.InlineFieldByteOffset(this._ee._classLayoutName(m.Target.Type()), m.MemberName) >= 0;
-    }
-
-
-    // e 是否 = 所属**非-struct class** 的裸内联 struct 字段引用（`pt` 即 `this.pt`，class C 的方法内）——
-    // 其根 blob = this 对象句柄 reg0，对象相对 offset = InlineFieldByteOffset(OwnerClassName, name)。
-    // 未被局部/const 遮蔽且确为字段。struct owner 走 OwnerStructName 路径（其字段无内联，此处 -1 自然排除）。
-    private bool _isOwnerInlineField(BoundExpr e) {
-        if (!(e is BoundIdent)) { return false; }
-        if (this._ctx.OwnerClassName == "") { return false; }
-        BoundIdent id = e as BoundIdent;
-        if (this._ctx.Locals.ContainsKey(id.Name)) { return false; }
-        if (this._ctx.ConstLocals.ContainsKey(id.Name)) { return false; }
-        if (this._ownerField(id.Name, id.Name.GetHashCode()) == null) { return false; }
-        if (this._ctx.Gen.Layouts == null) { return false; }
-        return this._ctx.Gen.Layouts.InlineFieldByteOffset(this._ctx.OwnerClassName, id.Name) >= 0;
-    }
-
-    // e 是否**拥有者 blob struct 的裸字段引用**（`a` 即 `this.a`，非被局部/const 遮蔽）——其根 blob = this(reg0)。
-    private bool _isOwnerStructField(BoundExpr e) {
-        if (!(e is BoundIdent)) { return false; }
-        if (this._ctx.OwnerStructName == "") { return false; }
-        BoundIdent id = e as BoundIdent;
-        if (this._ctx.Locals.ContainsKey(id.Name)) { return false; }
-        if (this._ctx.ConstLocals.ContainsKey(id.Name)) { return false; }
-        return this._ownerField(id.Name, id.Name.GetHashCode()) != null;
     }
 
     // 从 srcBase@srcOff 处复制出一个 struct 值副本到新分配的 blob，返回其句柄（complete-struct：模式嵌套
@@ -574,46 +397,18 @@ public sealed partial class AccessEmitter {
             return this._ee._emitStructPropGet(getter, new TypedReg(0, IrType.Ref), id.Type());
         }
         if (field != null && field.IsProp && this._ctx.OwnerStructName == "") {
-            TypedReg wide = this._tryReadWideUnionProperty(new TypedReg(0, IrType.Ref), "get_" + id.Name, id.Type());
-            if (wide != null) { return wide; }
-            TypedReg pDst = this._ctx.Alloc(this._ctx.ToIrType(id.Type()));
-            TypedReg[] pNoArgs = new TypedReg[0];
-            this._ctx.Emit(new VCallInstr(pDst, new TypedReg(0, IrType.Ref), "get_" + id.Name, pNoArgs, 0));
-            return pDst;
+            return this._emitGetter(new TypedReg(0, IrType.Ref), id.Name, id.Type(), this._ctx.ToIrType(id.Type()));
         }
         if (field != null) {
             TypedReg unionValue = this._tryReadUnionField(null, id.Name, id.Type());
             if (unionValue != null) { return unionValue; }
-            // A-use：所属类是 blob 值 struct → 裸字段（`this.f`）读翻转为 StructFieldGetPrim(reg0=句柄)。
             if (this._ctx.OwnerStructName != "") {
-                // fix-struct-autoprop-layout-name：裸 auto-prop（读 `X`，无 this.）的存储是 __prop_X。
-                string rbn = AccessEmitter._storageName(field, id.Name);
-                Z42Type union = this._ctx.ConcreteUnionType(id.Type());
-                if (PackedUnion.HasInlineStorage(union)) {
-                    string root = this._ctx.OwnerStructName;
-                    int[] path = new int[] { this._ctx.Gen.Layouts.FieldIndexOf(root, rbn) };
-                    return this._readStructUnion(new TypedReg(0, IrType.Ref), this._ctx.QualifyLayout(root), path, union);
-                }
-                // add-struct-nested-fields：裸 owner 字段本身是 struct（`P p = a;`）→ 值复制出（reg0=this，off=字段 offset）。
-                if (this._ctx.Gen.Layouts.FieldIsStruct(this._ctx.OwnerStructName, rbn)) {
-                    string fs = this._ctx.Gen.Layouts.FieldTypeName(this._ctx.OwnerStructName, rbn);
-                    int fieldIndex = this._ctx.Gen.Layouts.FieldIndexOf(this._ctx.OwnerStructName, rbn);
-                    return this._copyStructOut(new TypedReg(0, IrType.Ref), this._ctx.QualifyLayout(this._ctx.OwnerStructName),
-                                               AccessEmitter._pathAppend(new int[0], fieldIndex), fs, id.Type());
-                }
-                return this._emitStructFieldGet(this._ctx.OwnerStructName, rbn, new TypedReg(0, IrType.Ref), this._ctx.ToIrType(id.Type()));
+                return this._emitBlobField(null, AccessEmitter._storageName(field, id.Name), id.Type());
             }
-            // add-struct-heap-inline (P3b)：裸内联 struct 字段整读（`Point p = pt`，class C 方法内）→ 拷出新局部
-            // blob（值语义）。裸叶子 `pt.x` 由 _emitBlobFieldGet 经 _isOwnerInlineField 根处理。
-            if (this._isOwnerInlineField(id)) {
-                string fs = this._ee._blobStructName(id.Type());
-                int sz = this._ctx.Gen.Layouts.StructSize(fs);
-                TypedReg cp = this._ctx.Alloc(IrType.Ref);
-                this._ctx.Emit(new StructAllocInstr(cp, this._ee._blobAllocationName(id.Type(), fs), sz));
-                this._copyRegion(new TypedReg(0, IrType.Ref), this._ctx.QualifyLayout(this._ctx.OwnerClassName),
-                                 AccessEmitter._pathAppend(new int[0], this._ctx.Gen.Layouts.ObjectFieldIndexOf(this._ctx.OwnerClassName, id.Name)),
-                                 cp, this._ctx.QualifyLayout(fs), new int[0], fs);
-                return cp;
+            int index = this._ownerObjectIndex(id);
+            if (index >= 0) {
+                return this._emitInlineClassFieldCopy(new TypedReg(0, IrType.Ref), this._ctx.OwnerClassName,
+                                                      id.Name, id.Type(), index);
             }
             TypedReg dst = this._ctx.Alloc(this._ctx.ToIrType(id.Type()));
             FieldGetInstr bfg = new FieldGetInstr(dst, new TypedReg(0, IrType.Ref), id.Name);

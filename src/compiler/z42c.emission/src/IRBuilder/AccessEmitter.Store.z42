@@ -64,21 +64,12 @@ public sealed partial class AccessEmitter {
                 this._emitStructSetter(self, root, id.Name, type, value);
                 return;
             }
-            string name = AccessEmitter._storageName(field, id.Name);
-            if (PackedUnion.HasInlineStorage(type)) {
-                int[] path = new int[] { this._ctx.Gen.Layouts.FieldIndexOf(root, name) };
-                this._writeStructUnion(self, this._ctx.QualifyLayout(root), path, type, value);
-            } else if (this._ctx.Gen.Layouts.FieldIsStruct(root, name)) {
-                string layout = this._ctx.Gen.Layouts.FieldTypeName(root, name);
-                int index = this._ctx.Gen.Layouts.FieldIndexOf(root, name);
-                this._copyIntoField(self, root, index, layout, value);
-            } else {
-                this._emitStructFieldSet(root, name, self, value);
-            }
+            this._emitBlobField(null, AccessEmitter._storageName(field, id.Name), id.Type(), value);
             return;
         }
-        if (!PackedUnion.HasInlineStorage(type) && this._isOwnerInlineField(id)) {
-            this._storeInlineField(self, this._ctx.OwnerClassName, id.Name, id.Type(), value);
+        int index = PackedUnion.HasInlineStorage(type) ? -1 : this._ownerObjectIndex(id);
+        if (index >= 0) {
+            this._storeInlineField(self, this._ctx.OwnerClassName, id.Name, id.Type(), index, value);
             return;
         }
         this._storeClassField(self, this._ctx.OwnerCt, field, id.Name, type, value);
@@ -94,13 +85,14 @@ public sealed partial class AccessEmitter {
                 this._storeComputedStructProperty(member, value);
                 return;
             }
-            this._emitBlobFieldSet(member, value);
+            this._emitBlobField(member.Target, AccessEmitter._storageName(field, member.MemberName), member.Type(), value);
             return;
         }
         string name = member.MemberName;
         TypedReg obj = this._ee.Emit(member.Target);
-        if (!PackedUnion.HasInlineStorage(this._ctx.ConcreteUnionType(member.Type())) && this._isInlineStructFieldRoot(member)) {
-            this._storeInlineField(obj, this._ee._classLayoutName(receiver), name, member.Type(), value);
+        int index = PackedUnion.HasInlineStorage(this._ctx.ConcreteUnionType(member.Type())) ? -1 : this._inlineObjectIndex(member);
+        if (index >= 0) {
+            this._storeInlineField(obj, this._ee._classLayoutName(receiver), name, member.Type(), index, value);
             return;
         }
         if (receiver is Z42InterfaceType) {
@@ -139,12 +131,10 @@ public sealed partial class AccessEmitter {
             return;
         }
         // 值区内嵌的结构体没有独立句柄。只求一次根和下标，调用后写回原来的字段路径。
-        TypedReg root = this._structChainRoot(receiver);
-        string owner = this._ctx.QualifyLayout(this._structChainRootType(receiver));
-        int[] path = this._structChainPath(receiver);
-        TypedReg part = this._copyStructOut(root, owner, path, layout, receiver.Type());
+        var path = this._structPath(receiver, 0);
+        TypedReg part = this._copyStructOut(path.Root, path.Layout, path.Indices, layout, receiver.Type());
         this._emitStructSetter(part, layout, member.MemberName, type, value);
-        this._copyRegion(part, this._ctx.QualifyLayout(layout), new int[0], root, owner, path, layout);
+        this._copyRegion(part, this._ctx.QualifyLayout(layout), new int[0], path.Root, path.Layout, path.Indices, layout);
     }
 
     // 类内可写字段已经由实例方法的接收者投影处理。属性和只读字段仍提供独立值。
@@ -152,16 +142,16 @@ public sealed partial class AccessEmitter {
         BoundExpr current = receiver;
         while (current is BoundMember) {
             BoundMember link = current as BoundMember;
-            if (!this._isInlineChainLink(link)
+            if (this._inlineStructIndex(link) < 0
                 || !this._canProjectField(this._ee._receiverClassType(link.Target.Type()), link.MemberName)) {
                 return false;
             }
             current = link.Target;
         }
-        if (this._isOwnerStructField(current)) {
+        if (this._ownerStructIndex(current) >= 0) {
             return this._canProjectField(this._ctx.OwnerCt, (current as BoundIdent).Name);
         }
-        return current != receiver && !this._isOwnerInlineField(current);
+        return current != receiver && this._ownerObjectIndex(current) < 0;
     }
 
     private void _emitStructSetter(TypedReg receiver, string layout, string name, Z42Type type, TypedReg value) {
@@ -171,17 +161,11 @@ public sealed partial class AccessEmitter {
     }
 
     // 泛型字段的声明类型可能仍是型参，优先使用闭合后的内联布局。
-    private void _storeInlineField(TypedReg obj, string owner, string name, Z42Type type, TypedReg value) {
+    private void _storeInlineField(TypedReg obj, string owner, string name, Z42Type type, int index, TypedReg value) {
         string layout = this._ctx.Gen.Layouts.InlineFieldTypeName(owner, name);
         if (layout == "") { layout = this._ee._blobStructName(type); }
-        int index = this._ctx.Gen.Layouts.ObjectFieldIndexOf(owner, name);
-        this._copyIntoField(obj, owner, index, layout, value);
-    }
-
-    private void _copyIntoField(TypedReg obj, string owner, int index, string layout, TypedReg value) {
-        int[] path = AccessEmitter._pathAppend(new int[0], index);
         this._copyRegion(value, this._ctx.QualifyLayout(layout), new int[0],
-                         obj, this._ctx.QualifyLayout(owner), path, layout);
+                         obj, this._ctx.QualifyLayout(owner), new int[] { index }, layout);
     }
 
     private void _storeElement(BoundIndex element, TypedReg value) {

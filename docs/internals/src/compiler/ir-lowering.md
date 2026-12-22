@@ -122,8 +122,12 @@ throw-on-switch-expr-no-match 之前的答案是「没人写」—— 循环走�
 当前类是否声明了 `set_X` 判断写入是否会调用 setter。参见 `src/tests/classes/field_resolution.z42`、
 `auto_property_access.z42` 和 `z42c.emission/tests/codegen/field_resolution_tests.z42`。
 
-结构体的计算属性没有字段偏移。裸名和显式访问都使用对应布局的访问器，返回结构体的 getter
-沿用隐藏返回槽。setter 对数组元素和类内可写字段复用实例方法的接收者。若接收者是嵌套在值区内的
+结构体的计算属性没有字段偏移。访问 `Current.Last.X` 时，`AccessEmitter._structPath` 在
+`Current` 处调用 getter，以返回值为根解析 `Last.X`。结构体用直接调用，类的裸名、显式成员和
+接口属性共用 `_emitGetter` 做虚调用。两种调用都为按值返回的结构体传入隐藏返回槽。
+同名参数优先于隐式接收者。相关用例见 `src/tests/structs/property_paths.z42`。
+
+setter 对数组元素和类内可写字段复用实例方法的接收者。若接收者是嵌套在值区内的
 可写结构体字段，`_storeComputedStructProperty` 保存根句柄和字段路径，复制出接收者，
 调用正常返回后沿原路径写回。根表达式中的下标只求一次。结构体类型的 `value` 参数有独立副本。
 见 `src/tests/structs/computed_property.z42`。

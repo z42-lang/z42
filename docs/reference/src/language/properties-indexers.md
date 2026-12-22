@@ -56,6 +56,10 @@ public int Count { get; set; } = 0;
 `set { <stmts>; }` 自定义写入逻辑（体内隐式变量 `value` = 被赋的值，类型 = 属性类型）。语义与
 C# 一致。带体访问器**不合成后备字段**——由用户自备字段管理存储。
 
+如果 `Current` 的 getter 返回结构体，在实例方法里读 `Current.Last.X` 和 `this.Current.Last.X`
+都会先调用一次 getter，再从返回值读取字段。若参数或局部变量也叫 `Current`，裸名指向该变量，
+仍可用 `this.Current` 访问属性。
+
 ```z42
 public class Box {
     int n;

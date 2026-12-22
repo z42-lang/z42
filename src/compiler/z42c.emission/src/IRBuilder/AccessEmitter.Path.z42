@@ -1,0 +1,112 @@
+namespace Z42.Emission;
+
+using Z42.IR;
+using Z42.Semantics;
+using Z42.Symbols;
+
+// 根布局决定第一层序号属于对象字段表还是结构体布局表。
+internal sealed class StructFieldPath {
+    public TypedReg Root;
+    public string Layout;
+    public int[] Indices;
+    private int _count;
+
+    public StructFieldPath(TypedReg root, string layout, int length) {
+        this.Root = root;
+        this.Layout = layout;
+        this.Indices = new int[length];
+    }
+
+    public static void CheckIndex(int index) {
+        if (index < 0) {
+            throw new Std.Exception("struct field path: layout lookup failed (index -1) — the field is not in the layout table; baking this would have produced a wrong offset");
+        }
+    }
+
+    public void Append(int index) {
+        StructFieldPath.CheckIndex(index);
+        this.Indices[this._count] = index;
+        this._count++;
+    }
+}
+
+public sealed partial class AccessEmitter {
+    // 沿内联字段向根递归时累计剩余层数，到根后一次分配序号数组，返回时从根向叶填写。
+    // 访问叶子时预留一格，调用接收者使用完整路径。整个过程只发射一次根表达式。
+    private StructFieldPath _structPath(BoundExpr expr, int remaining) {
+        if (expr is BoundMember member) {
+            int index = this._inlineStructIndex(member);
+            if (index >= 0) {
+                var path = this._structPath(member.Target, remaining + 1);
+                path.Append(index);
+                return path;
+            }
+            index = this._inlineObjectIndex(member);
+            if (index >= 0) {
+                string owner = this._ee._classLayoutName(member.Target.Type());
+                return this._fieldRoot(this._ee.Emit(member.Target), owner, index, remaining);
+            }
+        }
+        if (expr is BoundIdent id) {
+            int index = this._ownerStructIndex(id);
+            if (index >= 0) {
+                return this._fieldRoot(new TypedReg(0, IrType.Ref), this._ctx.OwnerStructName, index, remaining);
+            }
+            index = this._ownerObjectIndex(id);
+            if (index >= 0) {
+                return this._fieldRoot(new TypedReg(0, IrType.Ref), this._ctx.OwnerClassName, index, remaining);
+            }
+        }
+        // 静态字段和数组元素要保留原存储。计算属性、擦除的引用叶子等从求值结果重新起算。
+        TypedReg root = null;
+        if (expr is BoundStaticGet st && !st.IsProp && this._ee._isBlobStruct(st.Type())) {
+            root = this._emitStaticGetRaw(st);
+        } else if (expr is BoundIndex idx && this._ee._isBlobStruct(idx.Type())) {
+            root = this._emitArrayElemHandle(idx);
+        } else {
+            root = this._ee.Emit(expr);
+        }
+        return new StructFieldPath(root, this._ctx.QualifyLayout(this._ee._blobStructName(expr.Type())), remaining);
+    }
+
+    private StructFieldPath _fieldRoot(TypedReg obj, string owner, int index, int remaining) {
+        var path = new StructFieldPath(obj, this._ctx.QualifyLayout(owner), remaining + 1);
+        path.Append(index);
+        return path;
+    }
+
+    // 泛型类字段的声明类型可能仍是型参，是否内联由闭合实例的布局决定。
+    private int _inlineObjectIndex(BoundMember member) {
+        if (!(member.Type() is Z42GenericParamType) && !this._ee._isBlobStruct(member.Type())) { return -1; }
+        Z42Type owner = member.Target.Type();
+        if (this._ee._isBlobStruct(owner) || this._ee._receiverClassType(owner) == null) { return -1; }
+        if (this._ctx.Gen.Layouts == null) { return -1; }
+        return this._ctx.Gen.Layouts.ObjectFieldIndexOf(this._ee._classLayoutName(owner), member.MemberName);
+    }
+
+    private int _ownerObjectIndex(BoundExpr expr) {
+        if (this._ctx.OwnerStructName != "" || this._ctx.OwnerClassName == "" || !(expr is BoundIdent)) { return -1; }
+        string name = (expr as BoundIdent).Name;
+        if (this._ctx.Locals.ContainsKey(name) || this._ctx.ConstLocals.ContainsKey(name)) { return -1; }
+        if (this._ownerField(name, name.GetHashCode()) == null || this._ctx.Gen.Layouts == null) { return -1; }
+        return this._ctx.Gen.Layouts.ObjectFieldIndexOf(this._ctx.OwnerClassName, name);
+    }
+
+    // 泛型擦除后即使字段的静态类型是结构体，也可能存放独立句柄。只有内联条目能延长路径。
+    private int _inlineStructIndex(BoundMember member) {
+        Z42Type owner = member.Target.Type();
+        if (!this._ee._isBlobStruct(owner)) { return -1; }
+        return this._ctx.Gen.Layouts.LayoutOf(this._ee._blobStructName(owner)).InlineStructIndexOf(member.MemberName);
+    }
+
+    // 裸名也必须有真实内联存储。计算属性虽有字段符号，但读取要调用 getter。
+    private int _ownerStructIndex(BoundExpr expr) {
+        if (this._ctx.OwnerStructName == "" || !(expr is BoundIdent)) { return -1; }
+        string name = (expr as BoundIdent).Name;
+        if (this._ctx.Locals.ContainsKey(name) || this._ctx.ConstLocals.ContainsKey(name)) { return -1; }
+        FieldSymbol field = this._ownerField(name, name.GetHashCode());
+        if (field == null || AccessEmitter._computedProperty(field)) { return -1; }
+        string storage = AccessEmitter._storageName(field, name);
+        return this._ctx.Gen.Layouts.LayoutOf(this._ctx.OwnerStructName).InlineStructIndexOf(storage);
+    }
+}
