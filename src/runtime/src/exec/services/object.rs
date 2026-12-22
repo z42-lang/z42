@@ -420,10 +420,27 @@ unsafe extern "C" fn obj_new_ctorless_fast(
     0
 }
 
+#[cold]
+#[allow(clippy::too_many_arguments)]
+unsafe fn shared_obj_new(
+    ctx: &VmContext, caller: &Module, frame: *mut NativeFrame, dst: u32,
+    class: &str, ctor: &str, known: bool, indices: &[u32],
+) -> u8 {
+    // Copy before reentry. The destination may alias an argument register.
+    let regs = unsafe { native_regs(frame) };
+    let Some(args) = indices.iter().map(|&i| regs.get(i as usize).copied()).collect::<Option<Vec<_>>>()
+        else { return 4 };
+    match crate::exec::ops::shared_call::construct(ctx, caller, class, ctor, known, &args) {
+        Ok(ExecOutcome::Returned(Some(obj))) => unsafe { obj_new_store(ctx, frame, dst, obj) },
+        other => ctor_outcome_rc(ctx, caller, other),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 unsafe extern "C" fn obj_new_interp(
     frame: *mut NativeFrame,
     thread: ThreadHandle,
+    module: ModuleHandle,
     dst: u32,
     cls_ptr: *const u8,
     cls_len: usize,
@@ -440,12 +457,17 @@ unsafe extern "C" fn obj_new_interp(
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
         return 4;
     };
-    let Some(module) = active_module(ctx) else {
+    let Some(module) = (unsafe { module_ref(module) }).or_else(|| active_module(ctx)) else {
         let _ = record_internal_error(ctx, anyhow::anyhow!("ObjNew: missing active module"));
         return 4;
     };
     let cls = unsafe { baked_str(cls_ptr, cls_len) };
     let ctor_str = unsafe { baked_str(ctor_ptr, ctor_len) };
+    if module.private.is_some() {
+        if args_ptr.is_null() && argc != 0 { return 4; }
+        let indices = if argc == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(args_ptr, argc) } };
+        return unsafe { shared_obj_new(ctx, module, frame, dst, cls, ctor_str, ctor_known & 1 != 0, indices) };
+    }
     let mut lazy_holder = None;
     let (obj_val, ctor) = match unsafe {
         obj_new_alloc(

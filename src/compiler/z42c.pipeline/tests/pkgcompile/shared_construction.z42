@@ -1,0 +1,105 @@
+namespace Z42cPipelinePkgCompileTests;
+using Std.Harness;
+using Std.IO;
+using Std.Reflection;
+using Z42.Pipeline;
+using Z42.Package;
+
+string _counterLibrary(string dir, string file, string constructors) {
+    CompileInputs inputs = _inputs("namespace CounterLib; public class Counter {"
+        + " private static int count = 10; private int n;" + constructors
+        + " public int Read() { return this.n; } }"
+        + " public class Plain { public int Value; }", "lib");
+    inputs.Name = "demo.counter";
+    CompileArtifacts lib = PackageCompile.Compile(inputs);
+    Assert.Equal(0, lib.ErrorCount);
+    string path = Path.Join(dir, file);
+    File.WriteAllBytes(path, ZpkgWriterZ.WritePacked(lib.Z, false).ToBytes());
+    return path;
+}
+
+string _counterFactory(string dir) {
+    CompileInputs call = _inputs("namespace CounterClient; using CounterLib; public class Factory {"
+        + " public Counter Make(int n) { return new Counter(n); }"
+        + " public int DefaultValue() { Counter c = new Counter(); return c.Read(); }"
+        + " public Plain Empty() { return new Plain(); } }", "lib");
+    call.Name = "demo.factory";
+    call.LibsDirs = new string[] { dir, Environment.GetEnvironmentVariable("Z42_LIBS", "") };
+    call.LibsDirsN = 2;
+    call.DeclaredDeps = new string[] { "demo.counter" };
+    call.DepCount = 1;
+    CompileArtifacts art = PackageCompile.Compile(call);
+    Assert.Equal(0, art.ErrorCount);
+    string path = Path.Join(dir, "demo.factory.zpkg");
+    File.WriteAllBytes(path, ZpkgWriterZ.WritePacked(art.Z, false).ToBytes());
+    return path;
+}
+
+Type _bindFactory(AssemblyLoadContext client, string path, Assembly shared) {
+    return client.LoadWithSharedDependencies(path,
+        (parent, file) => file == "demo.counter.zpkg" ? shared : null).GetTypes()[0];
+}
+
+long _constructShared(string path, string library, string older) {
+    var source = AssemblyLoadContext.CreateCollectible("source");
+    var client = AssemblyLoadContext.CreateCollectible("factory");
+    try {
+        Assembly shared = source.LoadFromPath(library);
+        Type factory = _bindFactory(client, path, shared);
+        object caller = Activator.CreateInstance(factory);
+        MethodInfo make = _privateMethod(factory, "Make");
+        bool thrown = false;
+        try { make.Invoke(caller, new object[] { 0 }); }
+        catch (DivideByZeroException ex) { thrown = true; }
+        Assert.True(thrown);
+        object first = make.Invoke(caller, new object[] { 2 });
+        Type counter = first.GetType();
+        Assert.True(counter == make.ReturnType);
+        Assert.Equal(source.Id, counter.Assembly.LoadContext.Id);
+        Assert.Equal(13, (int)_privateMethod(counter, "Read").Invoke(first, new object[0]));
+        Assert.Equal(12, (int)_privateMethod(factory, "DefaultValue").Invoke(caller, new object[0]));
+        object empty = _privateMethod(factory, "Empty").Invoke(caller, new object[0]);
+        Assert.Equal(source.Id, empty.GetType().Assembly.LoadContext.Id);
+
+        Type missing = _bindFactory(client, path, source.LoadFromPath(older));
+        bool rejected = false;
+        try { _privateMethod(missing, "Make").Invoke(Activator.CreateInstance(missing), new object[] { 9 }); }
+        catch (InvalidOperationException ex) { rejected = true; }
+        Assert.True(rejected);
+        rejected = false;
+        try { _privateMethod(missing, "DefaultValue").Invoke(Activator.CreateInstance(missing), new object[0]); }
+        catch (InvalidOperationException ex) { rejected = true; }
+        Assert.True(rejected);
+        source.Unload();
+        GC.ForceCollect();
+        object next = make.Invoke(caller, new object[] { 3 });
+        Assert.True(next.GetType() == counter);
+        Assert.Equal(16, (int)_privateMethod(counter, "Read").Invoke(next, new object[0]));
+        HostRoot.Saved = next;
+        return source.Id;
+    } finally {
+        client.Unload();
+        source.Unload();
+    }
+}
+
+[Test]
+void test_shared_construction() {
+    string dir = File.CreateTempDir("shared-construction");
+    try {
+        string library = _counterLibrary(dir, "demo.counter.zpkg",
+            " public Counter() { count = count + 1; this.n = count; }"
+            + " public Counter(int start) { int step = start / start; count = count + step; this.n = count + start; }");
+        string path = _counterFactory(dir);
+        string older = _counterLibrary(dir, "older.zpkg", "");
+        long id = _constructShared(path, library, older);
+        GC.ForceCollect();
+        Assert.True(AssemblyLoadContext.GetUnloadPath(id)[0].Contains("HostRoot.Saved"));
+        HostRoot.Saved = null;
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(id));
+    } finally {
+        HostRoot.Saved = null;
+        Directory.Delete(dir, true);
+    }
+}

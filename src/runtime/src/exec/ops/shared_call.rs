@@ -54,3 +54,36 @@ pub(crate) fn invoke(
     }
     ctx.core().exec().engines.invoke_private(ctx, target.assembly, module, row, args)
 }
+
+/// Construction always publishes a heap instance with the defining type's
+/// identity. An escape hint from the caller cannot describe a foreign body.
+pub(crate) fn construct(
+    ctx: &VmContext, caller: &Module, class: &str, ctor: &str, known: bool, args: &[Value],
+) -> anyhow::Result<ExecOutcome> {
+    use crate::object::{ReflectedTypeKey, TypeArgs};
+    let private_dispatch::SharedConstructor { target, class: td, row } = private_dispatch::shared_constructor(caller, class, ctor, args.len(), known)
+        .map_err(anyhow::Error::msg)?;
+    let mut pins = ctx.heap().pinned_roots();
+    for arg in args { pins.pin(*arg); }
+    if let Err(exc) = ctx.initialization().ensure_private_init(&target.module, class) {
+        return Ok(ExecOutcome::Thrown(exc));
+    }
+    let obj = super::obj_new::alloc_default(ctx, td, TypeArgs::empty(), Some(ReflectedTypeKey::Definition(td.id)));
+    if matches!(obj, Value::Null) {
+        let host = ctx.module().map_or(caller, |m| m.as_ref());
+        return Ok(ExecOutcome::Thrown(crate::exec::exception::make_oom_exception(
+            ctx, host, format!("cannot allocate `{class}`: heap limit exceeded"),
+        )));
+    }
+    if let Some(row) = row {
+        pins.pin(obj);
+        let mut call = Vec::with_capacity(args.len() + 1);
+        call.push(obj);
+        call.extend_from_slice(args);
+        match invoke(ctx, target, row, &call)? {
+            ExecOutcome::Returned(_) => {}
+            other => return Ok(other),
+        }
+    }
+    Ok(ExecOutcome::Returned(Some(obj)))
+}

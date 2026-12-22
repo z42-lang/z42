@@ -24,18 +24,58 @@ pub(crate) fn declaration_owner_name(qualified: &str) -> Option<&str> {
     separator.map(|offset| &qualified[..offset])
 }
 
+pub(crate) fn constructible(td: &TypeDesc) -> bool {
+    td.id.is_resolved() && td.type_params().is_empty() && !super::statics::is_module_pseudo_type(&td.name)
+        && td.base_name.as_deref().is_none_or(|base| base == "Std.Object" || base == "object")
+        && td.class_flags & (ir::CLASS_FLAG_ABSTRACT | ir::CLASS_FLAG_INTERFACE
+            | ir::CLASS_FLAG_STRUCT | ir::CLASS_FLAG_DELEGATE | ir::CLASS_FLAG_HAS_INLINE_STRUCT) == 0
+}
+
+fn scalar(ty: &str) -> bool {
+    matches!(crate::zpkg::index::type_names::builtin_keyword(ty),
+        Some("string" | "int" | "long" | "bool" | "double" | "char"))
+}
+
+fn shared_parameters(callee: &Function, argc: usize) -> bool {
+    let start = usize::from(!callee.is_static);
+    callee.visibility == 0 && callee.type_params().is_empty() && callee.param_count == argc
+        && callee.param_types().len() == argc && argc >= start
+        && callee.param_types()[start..].iter().all(|t| scalar(t))
+}
+
+pub(crate) struct SharedConstructor<'a> {
+    pub target: &'a super::private_imports::SharedTarget,
+    pub class: &'a std::sync::Arc<TypeDesc>,
+    pub row: Option<usize>,
+}
+
+/// A missing constructor is legal only if neither side declares one. Never
+/// fall back to a same-named class or constructor in the host.
+pub(crate) fn shared_constructor<'a>(
+    caller: &'a Module, class: &str, ctor: &str, argc: usize, known: bool,
+) -> Result<SharedConstructor<'a>, String> {
+    let target = caller.private.as_ref().and_then(|p| p.imports.type_target(class))
+        .ok_or_else(|| format!("Unlinked private allocation {class}"))?;
+    let td = target.module.type_registry.get(class)
+        .filter(|td| td.visibility == 0 && constructible(td))
+        .ok_or_else(|| format!("Unsupported shared class {class}"))?;
+    if !known && argc == 0 && td.own_constructors().is_empty() {
+        return Ok(SharedConstructor { target, class: td, row: None });
+    }
+    let (row, _) = target.module.function_row(ctor).filter(|(_, f)| {
+        !f.is_static && f.name == ctor && declaration_owner_name(ctor) == Some(class)
+            && td.own_constructors().iter().any(|name| &**name == ctor)
+            && shared_parameters(f, argc + 1)
+    }).ok_or_else(|| format!("Missing or incompatible shared constructor {ctor}"))?;
+    Ok(SharedConstructor { target, class: td, row: Some(row) })
+}
+
 // The physical signature of an instance method includes its receiver.
 // It is checked against the bound descriptor, never as a scalar argument.
 pub(crate) fn shared_signature(module: &Module, callee: &Function, argc: usize) -> bool {
     let Some(td) = declaration_owner_name(&callee.name).and_then(|owner| module.type_registry.get(owner))
         else { return false };
-    let scalar = |ty: &str| matches!(crate::zpkg::index::type_names::builtin_keyword(ty),
-        Some("string" | "int" | "long" | "bool" | "double" | "char"));
-    let start = usize::from(!callee.is_static);
-    callee.visibility == 0 && callee.type_params().is_empty() && callee.param_count == argc
-        && callee.param_types().len() == argc && argc >= start
-        && callee.param_types()[start..].iter().all(|t| scalar(t))
-        && (scalar(&callee.ret_type) || callee.ret_type == "void")
+    shared_parameters(callee, argc) && (scalar(&callee.ret_type) || callee.ret_type == "void")
         && td.visibility == 0 && td.type_params().is_empty()
         && td.cctor_func() != Some(callee.name.as_str())
         && !td.own_constructors().iter().any(|name| **name == callee.name)
@@ -78,6 +118,11 @@ fn check_function<'a>(module: &'a Module, func: &Function, pending: &mut Vec<(&'
                     if let Some((interface, member)) = site.method.rsplit_once('#') {
                         check_interface_slot(module, interface, member, site.args.len())?;
                     }
+                }
+                ObjNew(site) if site.type_args.is_empty() => {
+                    let ctor = shared_constructor(module, &site.class_name, &site.ctor_name,
+                        site.args.len(), site.ctor_known)?;
+                    if let Some(row) = ctor.row { pending.push((&ctor.target.module, row)); }
                 }
                 Call(site) => {
                     if let Some(target) = module.private.as_ref().and_then(|p| p.imports.target(&site.func)) {

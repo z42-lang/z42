@@ -750,6 +750,7 @@ pub(super) unsafe fn exec_obj_new<const DEBUG: bool>(
         (engine.services.object.obj_new_interp)(
             &mut frame.native,
             thread,
+            module,
             dst,
             class_name.ptr,
             class_name.len,

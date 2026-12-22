@@ -1,6 +1,5 @@
 //! Synchronous execution of assembly-local code on the caller's VM and heap.
 use super::*;
-use crate::zpkg::ir;
 use crate::metadata::private_dispatch::check_body;
 
 fn invalid(message: impl Into<String>) -> BuiltinError {
@@ -66,10 +65,7 @@ pub(super) fn construct(
     pins.pin(*handle);
     let module = module(ctx, assembly)?;
     if !module.type_registry.get(&td.name).is_some_and(|decl| Arc::ptr_eq(decl, &td))
-        || !td.id.is_resolved() || !td.type_params().is_empty() || crate::metadata::statics::is_module_pseudo_type(&td.name)
-        || td.base_name.as_deref().is_some_and(|base| base != STD_OBJECT && base != "object")
-        || td.class_flags & (ir::CLASS_FLAG_ABSTRACT | ir::CLASS_FLAG_INTERFACE
-            | ir::CLASS_FLAG_STRUCT | ir::CLASS_FLAG_DELEGATE | ir::CLASS_FLAG_HAS_INLINE_STRUCT) != 0
+        || !crate::metadata::private_dispatch::constructible(&td)
     {
         return Err(invalid(format!("Unsupported collectible class {}", td.name)));
     }
@@ -91,7 +87,7 @@ pub(super) fn construct(
     };
     ctx.initialization().ensure_private_init(&module, &td.name).map_err(BuiltinError::Thrown)?;
     let key = ReflectedTypeKey::Definition(td.id);
-    let obj = invoke::alloc_default(ctx, &td, crate::object::TypeArgs::empty(), Some(key));
+    let obj = crate::exec::ops::obj_new::alloc_default(ctx, &td, crate::object::TypeArgs::empty(), Some(key));
     if matches!(obj, Value::Null) { return Err(invalid("Private instance allocation failed")); }
     pins.pin(obj);
     if let Some(row) = row {
