@@ -161,7 +161,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 .builder
                 .ins()
                 .load(load_ty, flags, cell_v, self.layout.static_payload_offset);
-            self.builder.def_var(Variable::from_u32(dst), val);
+            write_promoted(self.builder, self.reg_types, dst, val);
         } else {
             let bits = self
                 .builder
@@ -245,7 +245,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         );
         self.continue_unless(other_kind, slow);
         let bits = if promoted {
-            let raw = self.builder.use_var(Variable::from_u32(val));
+            let raw = read_promoted(self.builder, val);
             if self.promoted_tag(val) == TAG_F64 {
                 self.builder.ins().bitcast(types::I64, MemFlagsData::new(), raw)
             } else {

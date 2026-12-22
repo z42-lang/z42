@@ -28,6 +28,10 @@ void Main() {
     var scale = new Scale();
     var counter = new Counting();
     for (int i = 0; i < 128; i++) {
+        // 让同一调用点在缓存命中时也检查有符号 int 的高位。
+        Assert.True((long)Invoke(add, 2147483647) == -2147483640L);
+        Assert.True((long)Invoke(reflect, -2147483648) == -2147483637L);
+        Assert.True((long)Invoke(scale, 2147483647) == 2147483645L);
         Assert.Equal(i + 9, Invoke(add, i));
         Assert.Equal(11 - i, Invoke(reflect, i));
         Assert.Equal(i * 3, Invoke(scale, i));

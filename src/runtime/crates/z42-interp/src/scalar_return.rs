@@ -2,7 +2,7 @@
 //! Never execute a partial callee: a miss enters the original function at entry.
 
 use crate::fusion::{FusionKnobs, SuperInsn};
-use z42_rs::engine::ir::{IrBlock, IrFunction, IrInsn, IrTerm};
+use z42_rs::engine::ir::{IrBlock, IrFunction, IrInsn, IrTerm, IrType};
 use z42_rs::engine::scalar::{eval_cmp_i64, CmpOp, ScalarIntLeaf};
 use z42_abi::types::{value_tag, AbiValue};
 
@@ -26,6 +26,7 @@ enum Shape {
     VCallLeaf(ScalarIntLeaf),
     Binary {
         op: Binary,
+        i32_result: bool,
         a: u32,
         b: u32,
     },
@@ -79,7 +80,8 @@ impl ScalarReturn {
                     IrInsn::Mul { dst, a, b } => (Binary::Mul, dst, a, b),
                     _ => return None,
                 };
-                (dst == reg && a < 2 && b < 2).then_some(Self(Shape::Binary { op, a, b }))
+                let i32_result = unsafe { ir.reg_types() }.get(dst as usize) == Some(&IrType::I32);
+                (dst == reg && a < 2 && b < 2).then_some(Self(Shape::Binary { op, a, b, i32_result }))
             }
             (1, [load, _], IrTerm::BrCond { .. }) => {
                 let SuperInsn::CmpBr {
@@ -136,15 +138,16 @@ impl ScalarReturn {
         };
         let result = match (&self.0, args) {
             (Shape::UnaryConst(leaf), [arg]) => leaf.eval(read(*arg)?),
-            (Shape::Binary { op, a, b }, [left, right]) => {
+            (Shape::Binary { op, a, b, i32_result }, [left, right]) => {
                 // Check both arguments even if one is unused: a ref needs copy-in/out.
                 let values = [read(*left)?, read(*right)?];
                 let (x, y) = (values[*a as usize], values[*b as usize]);
-                match op {
+                let n = match op {
                     Binary::Add => x.wrapping_add(y),
                     Binary::Sub => x.wrapping_sub(y),
                     Binary::Mul => x.wrapping_mul(y),
-                }
+                };
+                z42_rs::engine::scalar::wrap_int(*i32_result, n)
             }
             (
                 Shape::Guard {

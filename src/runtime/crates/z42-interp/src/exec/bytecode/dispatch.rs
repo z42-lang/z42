@@ -1,5 +1,16 @@
 use super::*;
 
+/// Publish the same signed result to the register and to fused consumers.
+///
+/// # Safety
+/// `dst` must be an in-bounds register in `regs` (as for `write_reg_i64`).
+#[inline(always)]
+unsafe fn write_int_result(regs: *mut AbiValue, types: &[IrType], dst: u16, n: i64) -> i64 {
+    let value = int_result(types, u32::from(dst), n);
+    unsafe { fast_mem::write_reg_i64(regs, dst, value) };
+    value
+}
+
 pub(super) const COLD_RETURN: usize = usize::MAX;
 
 #[inline(always)]
@@ -120,7 +131,8 @@ unsafe fn eval_vcall_leaf_pic(
             return None;
         }
         let x = av.payload as i64;
-        match op {
+        use z42_rs::engine::scalar::{wrap_int, PIC_ARITH_I32};
+        let n = match op & !PIC_ARITH_I32 {
             PIC_OP_ADD => Some(x.wrapping_add(lit)),
             PIC_OP_REVERSE_SUB => Some(lit.wrapping_sub(x)),
             PIC_OP_MUL => Some(x.wrapping_mul(lit)),
@@ -128,7 +140,8 @@ unsafe fn eval_vcall_leaf_pic(
             PIC_OP_BIT_OR => Some(x | lit),
             PIC_OP_BIT_XOR => Some(x ^ lit),
             _ => None,
-        }
+        }?;
+        Some(wrap_int(op & PIC_ARITH_I32 != 0, n))
     }
 }
 
@@ -171,6 +184,7 @@ impl Program {
         }
 
         let ir = unsafe { plan.ir() };
+        let reg_types = unsafe { ir.reg_types() };
         let layout = &engine.services.layout;
         let safepoint_slot = unsafe {
             &*(thread
@@ -435,7 +449,7 @@ impl Program {
                     if unsafe { both_i64(regs, idx, bound) } {
                         let next = (unsafe { reg_payload(regs, idx) } as i64)
                             .wrapping_add(i64::from(step));
-                        unsafe { write_reg_i64(regs, idx, next) };
+                        let next = unsafe { write_int_result(regs, reg_types, idx, next) };
                         let c = eval_cmp_i64(
                             decode_cmp_op(op_flags),
                             next,
@@ -484,7 +498,7 @@ impl Program {
                     if unsafe { both_i64(regs, a, b) } {
                         let res = (unsafe { reg_payload(regs, a) } as i64)
                             .wrapping_add(unsafe { reg_payload(regs, b) } as i64);
-                        unsafe { write_reg_i64(regs, dst, res) };
+                        unsafe { write_int_result(regs, reg_types, dst, res) };
                         pc = unsafe { pc.add(1) };
                         continue;
                     }
@@ -495,7 +509,7 @@ impl Program {
                     if unsafe { both_i64(regs, a, b) } {
                         let res = (unsafe { reg_payload(regs, a) } as i64)
                             .wrapping_sub(unsafe { reg_payload(regs, b) } as i64);
-                        unsafe { write_reg_i64(regs, dst, res) };
+                        unsafe { write_int_result(regs, reg_types, dst, res) };
                         pc = unsafe { pc.add(1) };
                         continue;
                     }
@@ -506,7 +520,7 @@ impl Program {
                     if unsafe { both_i64(regs, a, b) } {
                         let res = (unsafe { reg_payload(regs, a) } as i64)
                             .wrapping_mul(unsafe { reg_payload(regs, b) } as i64);
-                        unsafe { write_reg_i64(regs, dst, res) };
+                        unsafe { write_int_result(regs, reg_types, dst, res) };
                         pc = unsafe { pc.add(1) };
                         continue;
                     }
@@ -522,7 +536,7 @@ impl Program {
                     if unsafe { reg_tag(regs, src) } == value_tag::I64 {
                         let res =
                             (unsafe { reg_payload(regs, src) } as i64).wrapping_add(i64::from(imm));
-                        unsafe { write_reg_i64(regs, dst, res) };
+                        unsafe { write_int_result(regs, reg_types, dst, res) };
                         pc = unsafe { pc.add(1) };
                         continue;
                     }
@@ -546,7 +560,7 @@ impl Program {
                     if unsafe { reg_tag(regs, src) } == value_tag::I64 {
                         let res =
                             (unsafe { reg_payload(regs, src) } as i64).wrapping_sub(i64::from(imm));
-                        unsafe { write_reg_i64(regs, dst, res) };
+                        unsafe { write_int_result(regs, reg_types, dst, res) };
                         pc = unsafe { pc.add(1) };
                         continue;
                     }
@@ -571,7 +585,7 @@ impl Program {
                     if unsafe { reg_tag(regs, src) } == value_tag::I64 {
                         let res =
                             (unsafe { reg_payload(regs, src) } as i64).wrapping_add(i64::from(imm));
-                        unsafe { write_reg_i64(regs, dst, res) };
+                        unsafe { write_int_result(regs, reg_types, dst, res) };
                         on_backedge!(target_pc);
                     }
                     let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
@@ -595,7 +609,7 @@ impl Program {
                     if unsafe { reg_tag(regs, src) } == value_tag::I64 {
                         let res =
                             (unsafe { reg_payload(regs, src) } as i64).wrapping_sub(i64::from(imm));
-                        unsafe { write_reg_i64(regs, dst, res) };
+                        unsafe { write_int_result(regs, reg_types, dst, res) };
                         on_backedge!(target_pc);
                     }
                     let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
@@ -618,7 +632,7 @@ impl Program {
                     if unsafe { both_i64(regs, a, b) } {
                         let res = (unsafe { reg_payload(regs, a) } as i64)
                             .wrapping_add(unsafe { reg_payload(regs, b) } as i64);
-                        unsafe { write_reg_i64(regs, dst, res) };
+                        unsafe { write_int_result(regs, reg_types, dst, res) };
                         on_backedge!(target_pc);
                     }
                     let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
@@ -629,7 +643,7 @@ impl Program {
                         let x = unsafe { reg_payload(regs, src) } as i64;
                         let bias = (((x >> 63) as u64) >> (64 - shift)) as i64;
                         let q = x.wrapping_add(bias) >> shift;
-                        unsafe { write_reg_i64(regs, dst, q) };
+                        unsafe { write_int_result(regs, reg_types, dst, q) };
                         pc = unsafe { pc.add(1) };
                         continue;
                     }
@@ -639,7 +653,7 @@ impl Program {
                 BcOp::BitAndImm { dst, src, imm } => {
                     if unsafe { reg_tag(regs, src) } == value_tag::I64 {
                         let res = (unsafe { reg_payload(regs, src) } as i64) & i64::from(imm);
-                        unsafe { write_reg_i64(regs, dst, res) };
+                        unsafe { write_int_result(regs, reg_types, dst, res) };
                         pc = unsafe { pc.add(1) };
                         continue;
                     }
@@ -673,7 +687,7 @@ impl Program {
                             BinKind::RemU => uint_rem(x, y),
                             _ => unreachable!(),
                         };
-                        unsafe { write_reg_i64(regs, dst, z) };
+                        unsafe { write_int_result(regs, reg_types, dst, z) };
                         pc = unsafe { pc.add(1) };
                         continue;
                     }
@@ -761,7 +775,7 @@ impl Program {
                         let taken_non_imm = core::hint::select_unpredictable(
                             is_reg,
                             val_reg_val,
-                            old.wrapping_add(b_val),
+                            int_result(reg_types, u32::from(dst), old.wrapping_add(b_val)),
                         );
                         let taken = core::hint::select_unpredictable(
                             mode == SELECT_MODE_IMM,
@@ -783,7 +797,7 @@ impl Program {
                     let spayload = unsafe { reg_payload(regs, src) };
                     match kind {
                         UnaryKind::Neg if stag == value_tag::I64 => {
-                            unsafe { write_reg_i64(regs, dst, (spayload as i64).wrapping_neg()) };
+                            unsafe { write_int_result(regs, reg_types, dst, (spayload as i64).wrapping_neg()) };
                             pc = unsafe { pc.add(1) };
                             continue;
                         }
@@ -799,7 +813,7 @@ impl Program {
                             continue;
                         }
                         UnaryKind::BitNot if stag == value_tag::I64 => {
-                            unsafe { write_reg_i64(regs, dst, !(spayload as i64)) };
+                            unsafe { write_int_result(regs, reg_types, dst, !(spayload as i64)) };
                             pc = unsafe { pc.add(1) };
                             continue;
                         }
@@ -857,7 +871,7 @@ impl Program {
                             unsafe { fast_mem::try_load_array_i32_reg(layout, regs, arr, idx) }
                         {
                             let sum = (unsafe { reg_payload(regs, acc) } as i64).wrapping_add(elem);
-                            unsafe { write_reg_i64(regs, dst, sum) };
+                            unsafe { write_int_result(regs, reg_types, dst, sum) };
                             pc = unsafe { pc.add(1) };
                             continue;
                         }
@@ -1050,7 +1064,7 @@ impl Program {
                     if let Some(cf) = self.call_fasts.get(usize::from(site)) {
                         let mono = cf.mono.load(Ordering::Acquire);
                         if mono != MONO_EMPTY
-                            && unsafe { try_call_fast(layout, cf, mono, regs, dst) }
+                            && unsafe { try_call_fast(layout, cf, mono, regs, dst, reg_types) }
                         {
                             sp_rem -= 1;
                             if sp_rem == 0 {

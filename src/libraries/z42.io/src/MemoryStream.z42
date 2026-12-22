@@ -40,7 +40,7 @@ public class MemoryStream : Stream {
     /// 从当前位置填充 buffer[offset..offset+count]，返回实际读到的字节数，0 = EOF。
     public override int Read(byte[] buffer, int offset, int count) {
         if (this._buffer == null) throw new InvalidOperationException("MemoryStream: stream is closed");
-        if (offset < 0 || count < 0 || offset + count > buffer.Length) {
+        if (offset < 0 || count < 0 || offset > buffer.Length - count) {
             throw new ArgumentException("Read: buffer / offset / count out of range");
         }
         int available = this._length - this._position;
@@ -69,15 +69,13 @@ public class MemoryStream : Stream {
         if (!this._writable) {
             throw new NotSupportedException("Write: MemoryStream is read-only");
         }
-        if (offset < 0 || count < 0 || offset + count > buffer.Length) {
+        if (offset < 0 || count < 0 || offset > buffer.Length - count) {
             throw new ArgumentException("Write: buffer / offset / count out of range");
         }
-        int writeEnd = this._position + count;
-        if (writeEnd > this._buffer.Length) {
-            this._EnsureCapacity(writeEnd);
-        }
-        if (count > 0) { Array.CopyRange(buffer, offset, this._buffer, this._position, count); }
-        this._position = this._position + count;
+        if (count == 0) { return; }
+        int writeEnd = this._prepareWrite(count);
+        Array.CopyRange(buffer, offset, this._buffer, this._position, count);
+        this._position = writeEnd;
         if (this._position > this._length) {
             this._length = this._position;
         }
@@ -89,10 +87,7 @@ public class MemoryStream : Stream {
         if (!this._writable) {
             throw new NotSupportedException("Write: MemoryStream is read-only");
         }
-        int writeEnd = this._position + 1;
-        if (writeEnd > this._buffer.Length) {
-            this._EnsureCapacity(writeEnd);
-        }
+        int writeEnd = this._prepareWrite(1);
         this._buffer[this._position] = b;
         this._position = writeEnd;
         if (this._position > this._length) {
@@ -167,13 +162,20 @@ public class MemoryStream : Stream {
 
     // ── 内部 ─────────────────────────────────────────────────
 
-    private void _EnsureCapacity(int needed) {
-        if (this._buffer.Length >= needed) { return; }
+    private int _prepareWrite(int count) {
+        if (count > int.MaxValue - this._position) {
+            throw new ArgumentException("MemoryStream: write exceeds Int32 max");
+        }
+        int needed = this._position + count;
+        if (this._buffer.Length >= needed) { return needed; }
         int newCap = this._buffer.Length;
         if (newCap < 16) { newCap = 16; }
-        while (newCap < needed) { newCap = newCap * 2; }
+        while (newCap < needed) {
+            newCap = newCap > int.MaxValue / 2 ? needed : newCap * 2;
+        }
         byte[] grown = new byte[newCap];
         if (this._length > 0) { Array.CopyRange(this._buffer, 0, grown, 0, this._length); }
         this._buffer = grown;
+        return needed;
     }
 }

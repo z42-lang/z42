@@ -762,7 +762,15 @@ pub(super) fn compute_promotable_regs(
                         disq(&mut ok, dst);
                     }
                 }
-                I::FieldGet { obj, .. } | I::FieldSet { obj, .. } => disq(&mut ok, obj),
+                I::FieldGet { dst, obj, .. } => {
+                    disq(&mut ok, obj);
+                    // A field kind mismatch falls back to the actual field value.
+                    // A native I32 variable would truncate an I64 payload on reload.
+                    if rt.get(dst as usize) == Some(&IrType::I32) {
+                        disq(&mut ok, dst);
+                    }
+                }
+                I::FieldSet { obj, .. } => disq(&mut ok, obj),
                 I::VCall { dst, obj, .. } | I::CallNativeVtable { dst, obj, .. } => {
                     disq(&mut ok, dst);
                     disq(&mut ok, obj);

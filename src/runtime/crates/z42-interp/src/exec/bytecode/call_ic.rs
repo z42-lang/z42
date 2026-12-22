@@ -103,6 +103,7 @@ impl Program {
             if unsafe { fast_mem::both_i64(regs, add_acc, val_reg) } {
                 let sum = (unsafe { fast_mem::reg_payload(regs, add_acc) } as i64)
                     .wrapping_add(unsafe { fast_mem::reg_payload(regs, val_reg) } as i64);
+                let sum = int_result(unsafe { env.ir.reg_types() }, u32::from(cf.tail_dst), sum);
                 unsafe { fast_mem::write_reg_i64(regs, cf.tail_dst, sum) };
                 return (next_idx, next_sp);
             }

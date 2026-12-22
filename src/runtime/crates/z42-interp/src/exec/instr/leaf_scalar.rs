@@ -4,7 +4,7 @@ use z42_abi::component::ComponentStatus;
 use z42_rs::engine::ir::{IrInsn, IrType};
 use z42_rs::engine::scalar::{
     add_numeric, bit_and, bit_not, bit_or, bit_xor, convert_primitive, div_numeric,
-    logical_not, mul_numeric, neg_numeric, pair_u64, reg_is_u64, rem_numeric, shl, shr,
+    logical_not, mul_numeric, neg_numeric, numeric_result, pair_u64, reg_is_u64, rem_numeric, shl, shr,
     sub_numeric, CmpOp, ScalarError,
 };
 use z42_rs::engine::services::TypeOpKind;
@@ -95,7 +95,7 @@ pub(super) unsafe fn exec_leaf_scalar(
             let vb = get_reg!(engine, thread, func, block_idx, instr_idx, frame, b);
             match sub_numeric(va, vb, pair_u64(reg_types, a, b)) {
                 Ok(res) => {
-                    frame.set(dst, res);
+                    frame.set(dst, numeric_result(reg_types, dst, res));
                     StepResult::Continue
                 }
                 Err(e) => unsafe {
@@ -108,7 +108,7 @@ pub(super) unsafe fn exec_leaf_scalar(
             let vb = get_reg!(engine, thread, func, block_idx, instr_idx, frame, b);
             match mul_numeric(va, vb, pair_u64(reg_types, a, b)) {
                 Ok(res) => {
-                    frame.set(dst, res);
+                    frame.set(dst, numeric_result(reg_types, dst, res));
                     StepResult::Continue
                 }
                 Err(e) => unsafe {
@@ -121,7 +121,7 @@ pub(super) unsafe fn exec_leaf_scalar(
             let vb = get_reg!(engine, thread, func, block_idx, instr_idx, frame, b);
             match div_numeric(va, vb, pair_u64(reg_types, a, b)) {
                 Ok(res) => {
-                    frame.set(dst, res);
+                    frame.set(dst, numeric_result(reg_types, dst, res));
                     StepResult::Continue
                 }
                 Err(e) => unsafe {
@@ -134,7 +134,7 @@ pub(super) unsafe fn exec_leaf_scalar(
             let vb = get_reg!(engine, thread, func, block_idx, instr_idx, frame, b);
             match rem_numeric(va, vb, pair_u64(reg_types, a, b)) {
                 Ok(res) => {
-                    frame.set(dst, res);
+                    frame.set(dst, numeric_result(reg_types, dst, res));
                     StepResult::Continue
                 }
                 Err(e) => unsafe {
@@ -232,7 +232,7 @@ pub(super) unsafe fn exec_leaf_scalar(
             let v = get_reg!(engine, thread, func, block_idx, instr_idx, frame, src);
             match neg_numeric(v) {
                 Ok(res) => {
-                    frame.set(dst, res);
+                    frame.set(dst, numeric_result(reg_types, dst, res));
                     StepResult::Continue
                 }
                 Err(e) => unsafe {
@@ -245,7 +245,7 @@ pub(super) unsafe fn exec_leaf_scalar(
             let vb = get_reg!(engine, thread, func, block_idx, instr_idx, frame, b);
             match bit_and(va, vb) {
                 Ok(res) => {
-                    frame.set(dst, res);
+                    frame.set(dst, numeric_result(reg_types, dst, res));
                     StepResult::Continue
                 }
                 Err(e) => unsafe {
@@ -258,7 +258,7 @@ pub(super) unsafe fn exec_leaf_scalar(
             let vb = get_reg!(engine, thread, func, block_idx, instr_idx, frame, b);
             match bit_or(va, vb) {
                 Ok(res) => {
-                    frame.set(dst, res);
+                    frame.set(dst, numeric_result(reg_types, dst, res));
                     StepResult::Continue
                 }
                 Err(e) => unsafe {
@@ -271,7 +271,7 @@ pub(super) unsafe fn exec_leaf_scalar(
             let vb = get_reg!(engine, thread, func, block_idx, instr_idx, frame, b);
             match bit_xor(va, vb) {
                 Ok(res) => {
-                    frame.set(dst, res);
+                    frame.set(dst, numeric_result(reg_types, dst, res));
                     StepResult::Continue
                 }
                 Err(e) => unsafe {
@@ -283,7 +283,7 @@ pub(super) unsafe fn exec_leaf_scalar(
             let v = get_reg!(engine, thread, func, block_idx, instr_idx, frame, src);
             match bit_not(v) {
                 Ok(res) => {
-                    frame.set(dst, res);
+                    frame.set(dst, numeric_result(reg_types, dst, res));
                     StepResult::Continue
                 }
                 Err(e) => unsafe {
@@ -296,7 +296,7 @@ pub(super) unsafe fn exec_leaf_scalar(
             let vb = get_reg!(engine, thread, func, block_idx, instr_idx, frame, b);
             match shl(va, vb) {
                 Ok(res) => {
-                    frame.set(dst, res);
+                    frame.set(dst, numeric_result(reg_types, dst, res));
                     StepResult::Continue
                 }
                 Err(e) => unsafe {
@@ -309,7 +309,7 @@ pub(super) unsafe fn exec_leaf_scalar(
             let vb = get_reg!(engine, thread, func, block_idx, instr_idx, frame, b);
             match shr(va, vb, reg_is_u64(reg_types, a)) {
                 Ok(res) => {
-                    frame.set(dst, res);
+                    frame.set(dst, numeric_result(reg_types, dst, res));
                     StepResult::Continue
                 }
                 Err(e) => unsafe {
@@ -467,7 +467,9 @@ pub(in crate::exec) unsafe fn exec_add(
     if va.tag == value_tag::I64 && vb.tag == value_tag::I64 {
         frame.set(
             dst,
-            AbiValue::from_i64((va.payload as i64).wrapping_add(vb.payload as i64)),
+            AbiValue::from_i64(z42_rs::engine::scalar::int_result(
+                reg_types, dst, (va.payload as i64).wrapping_add(vb.payload as i64),
+            )),
         );
         return StepResult::Continue;
     }

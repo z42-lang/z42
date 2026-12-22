@@ -656,6 +656,7 @@ public sealed class MemberCollector {
             }
             return;
         }
+        cv = cv.DeclaredAs(fsym.FieldType);
         fsym.ConstVal = cv;
         classConstEnv.Put(fd.Name, cv);
         classConstEnv.Put(className + "." + fd.Name, cv);

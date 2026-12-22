@@ -29,7 +29,7 @@ public class ProcessStdinStream : Stream {
         if (this._closed) {
             throw new InvalidOperationException("ProcessStdinStream: stream is closed");
         }
-        if (offset < 0 || count < 0 || offset + count > buffer.Length) {
+        if (offset < 0 || count < 0 || offset > buffer.Length - count) {
             throw new ArgumentException("Write: buffer / offset / count out of range");
         }
         if (count == 0) { return; }

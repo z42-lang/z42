@@ -40,6 +40,27 @@ pub enum ScalarError {
     FallbackToRuntime = 7,
 }
 
+/// Integer payloads use i64 even when the IR operation produces a signed int.
+/// Apply its width at the definition, before a consumer can observe the high bits.
+#[inline(always)]
+pub fn int_result(types: &[IrType], dst: u32, n: i64) -> i64 {
+    wrap_int(types.get(dst as usize) == Some(&IrType::I32), n)
+}
+
+#[inline(always)]
+pub const fn wrap_int(i32_result: bool, n: i64) -> i64 {
+    if i32_result { n as i32 as i64 } else { n }
+}
+
+#[inline(always)]
+pub fn numeric_result(types: &[IrType], dst: u32, value: AbiValue) -> AbiValue {
+    if value.tag == value_tag::I64 {
+        AbiValue::from_i64(int_result(types, dst, value.payload as i64))
+    } else {
+        value
+    }
+}
+
 /// True iff `types[r]` is statically `IrType::U64`.
 #[inline(always)]
 pub fn reg_is_u64(types: &[IrType], r: u32) -> bool {
@@ -523,6 +544,9 @@ pub const PIC_OP_BIT_OR: u64 = 6;
 pub const PIC_OP_BIT_XOR: u64 = 7;
 pub const PIC_OP_IDENTITY: u64 = 8;
 pub const PIC_OP_EQ_I64: u64 = 9;
+/// Arithmetic ops occupy 2..=7, leaving 10..=15 for their signed 32-bit variants.
+/// Identity and equality (8, 9) are separate primitives, never arithmetic hits.
+pub const PIC_ARITH_I32: u64 = 8;
 
 const PIC_IMM_SHIFT: u32 = 36;
 const PIC_IMM_MIN: i64 = -(1i64 << 27);
@@ -534,6 +558,7 @@ const PIC_IMM_MAX: i64 = (1i64 << 27) - 1;
 pub struct ScalarIntLeaf {
     pub literal: i64,
     pub op: IntLeafOp,
+    pub i32_result: bool,
 }
 
 impl ScalarIntLeaf {
@@ -595,6 +620,7 @@ impl ScalarIntLeaf {
         ok.then_some(Self {
             literal: 0,
             op: IntLeafOp::Identity,
+            i32_result: false,
         })
     }
 
@@ -621,6 +647,7 @@ impl ScalarIntLeaf {
         Some(Self {
             literal: 0,
             op: IntLeafOp::Eq,
+            i32_result: false,
         })
     }
 
@@ -651,6 +678,7 @@ impl ScalarIntLeaf {
         Some(Self {
             literal,
             op: IntLeafOp::Const,
+            i32_result: false,
         })
     }
 
@@ -707,13 +735,14 @@ impl ScalarIntLeaf {
         Some(Self {
             literal,
             op: ordered,
+            i32_result: reg_types[dst as usize] == IrType::I32,
         })
     }
 
     #[inline(always)]
     pub const fn eval(self, x: i64) -> i64 {
         let k = self.literal;
-        match self.op {
+        let n = match self.op {
             IntLeafOp::Add => x.wrapping_add(k),
             IntLeafOp::Sub => x.wrapping_sub(k),
             IntLeafOp::ReverseSub => k.wrapping_sub(x),
@@ -724,7 +753,8 @@ impl ScalarIntLeaf {
             IntLeafOp::Const => k,
             IntLeafOp::Identity => x,
             IntLeafOp::Eq => 0,
-        }
+        };
+        wrap_int(self.i32_result, n)
     }
 
     /// Pack `(type_id, op, signed 28-bit literal)` into one atomic 64-bit word for inline JIT PICs.
@@ -754,6 +784,7 @@ impl ScalarIntLeaf {
         if lit < PIC_IMM_MIN || lit > PIC_IMM_MAX {
             return None;
         }
+        let pic_op = if self.i32_result { pic_op | PIC_ARITH_I32 } else { pic_op };
         let imm_bits = ((lit as u64) & 0x0FFF_FFFF) << PIC_IMM_SHIFT;
         Some((type_id as u64) | (pic_op << 32) | imm_bits)
     }

@@ -191,6 +191,13 @@ reads/defs + 单测逐 pass 单独开跑 golden。**顺序**只影响效果不�
 **pass 顺序（`IrOptPipeline._optFunc`）**：先跑 **copy-prop**（消除局部初始化与内联留下的拷贝，把常量与规范寄存器直接暴露给下游），再依次跑 **const-fold**（若代数恒等式产出新 `CopyInstr` 则就地补跑一次 copy-prop）、**dead-branch**（若实际折叠或删块，再做一次轻量 copy-prop / const-fold 收口）、**LICM**、**CSE**，最后 **temp-DCE**。
 `IrOptPipeline._simplify` 统一首轮和死分支消除后的简化顺序。实现分布在包内的 `IrCopyProp`、`IrConstFold`、`IrCse` 与 `IrTempDce`。读写计数只在各自的变换内使用，删块之后重新计算。即使未启用复制传播，常量折叠仍独立执行。
 
+声明常量和默认参数在绑定阶段由 `ConstEval` 求值。求值器与表达式绑定共享整数字面量的定宽规则，
+并用 `TypeFacts.ArithmeticResult` 计算每一步的类型。常量引用按声明类型参与下一次运算。
+
+在 IR 优化阶段，`IrOptInfo` 先把 `I32` 算术结果绕回到有符号 32 位，再判断能否用非负字面量表示。
+负结果保留原运算。恒等式替换为复制时必须保证原值的高位已符合目标类型。
+局部公共子表达式的键包含结果类型，避免在复制传播后把操作数相同的 `int` 和 `long` 运算合并。
+
 **pass copy-prop**：两相：
 - **① producer-retarget**：SSA-lite lowering 系统性 emit `t = expr; copy local, t`（每个命名局部赋值一条 Copy）。
   相邻 producer→copy 且 t 单赋值(defs==1)单读(reads==1，那唯一读即本 Copy)、t≠local 时,把 producer 的 Dst

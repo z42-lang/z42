@@ -44,7 +44,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             IrInsn::ConstF64 { dst, val } => {
                 if self.promoted.get(dst as usize).copied().unwrap_or(false) {
                     let v = self.builder.ins().f64const(val);
-                    self.builder.def_var(Variable::from_u32(dst), v);
+                    write_promoted(self.builder, self.reg_types, dst, v);
                 } else if is_typed(self.reg_types, dst, IrType::F64)
                     || is_typed(self.reg_types, dst, IrType::F32)
                 {
@@ -112,7 +112,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let dt = self.reg_types.get(dst as usize).copied().unwrap_or(IrType::Unknown);
                 let st = self.reg_types.get(src as usize).copied().unwrap_or(IrType::Unknown);
                 if dt.is_integer() && st.is_integer() {
-                    let v = load_int(self.builder, self.cache, self.promoted, self.regs_base, src);
+                    let narrow = native_i32(self.cache, self.promoted, dst);
+                    let v = load_int_as(self.builder, self.cache, self.promoted, self.regs_base, src, narrow);
                     store_int(self.builder, self.cache, self.promoted, dst, v);
                 } else if dt == IrType::F64
                     && st == IrType::F64
@@ -121,7 +122,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     let v = load_f64(self.builder, self.promoted, self.regs_base, src);
                     store_f64(self.builder, self.promoted, self.regs_base, dst, v);
                 } else if self.is_promoted(src) && dst <= self.max_reg {
-                    let v = self.builder.use_var(Variable::from_u32(src));
+                    let v = read_promoted(self.builder, src);
                     let dst_addr = reg_addr(self.builder, self.regs_base, dst);
                     let tag = self.promoted_tag(src);
                     store_const_tag(self.builder, dst_addr, tag, v);

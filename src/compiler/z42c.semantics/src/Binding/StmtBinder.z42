@@ -452,6 +452,7 @@ public sealed partial class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
             }
             return;
         }
+        cv = cv.DeclaredAs(bvd.VarType);
         bvd.ConstVal = cv;
         env.DefineConst(v.Name, cv);
     }
