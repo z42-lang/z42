@@ -1,0 +1,70 @@
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+// For an ordered, single-definition integer program, local uses end at the
+// read position. A cross-block use keeps its value through each predecessor
+// exit back to the definition. This includes the latch on a loop backedge.
+internal sealed class IrTempLiveness {
+    private IrFunction _function;
+    private LoopCfg _cfg;
+    private int[] _owner;
+    private int[] _end;
+    private int[] _work;
+    private int[] _seen;
+    public int[] Last;
+
+    public IrTempLiveness(IrFunction f) {
+        this._function = f;
+        this.Last = new int[f.RegTypeCount];
+        this._owner = new int[f.RegTypeCount];
+    }
+
+    public void Define(int id, int block, int pos) {
+        this._owner[id] = block;
+        this.Last[id] = pos;
+    }
+
+    public bool Read(int id, int block, int pos) {
+        if (id < this._function.ParamCount) { return true; }
+        if (id >= this.Last.Length || this.Last[id] == 0) { return false; }
+        if (this.Last[id] < pos) { this.Last[id] = pos; }
+        int def = this._owner[id];
+        if (block == def) { return true; }
+        if (this._cfg == null) { this._initGraph(); }
+        if (this._cfg == null || !IrLoopUtil.DomHas(this._cfg, block, def)) { return false; }
+
+        int count = 1;
+        this._work[0] = block;
+        this._seen[block] = id + 1;
+        while (count > 0) {
+            count--;
+            int b = this._work[count];
+            for (int p = this._cfg.PredOff[b]; p < this._cfg.PredOff[b + 1]; p++) {
+                int pred = this._cfg.Preds[p];
+                // A range wrapping around the linear order would need a
+                // split interval. Fall back to plain compaction instead.
+                if (pred < def) { return false; }
+                if (this.Last[id] < this._end[pred]) { this.Last[id] = this._end[pred]; }
+                if (pred == def || this._seen[pred] == id + 1) { continue; }
+                this._seen[pred] = id + 1;
+                this._work[count] = pred;
+                count++;
+            }
+        }
+        return true;
+    }
+
+    private void _initGraph() {
+        IrFunction f = this._function;
+        this._cfg = IrLoopUtil.BuildCfg(f);
+        this._work = new int[f.BlockCount];
+        this._seen = new int[f.BlockCount];
+        this._end = new int[f.BlockCount];
+        int pos = 0;
+        for (int i = 0; i < f.BlockCount; i++) {
+            pos += f.Blocks[i].InstrCount + 1;
+            this._end[i] = pos;
+        }
+    }
+}

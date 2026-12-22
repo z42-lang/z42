@@ -1,0 +1,18 @@
+// tier: full
+// Expected output: 345735376
+namespace Bench.LiveRanges;
+using Std.IO;
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Mix(int n) {
+    int seed = n ^ 37;
+    if (n < 128) {
+        return (((((((seed + 3) ^ 17) + 5) ^ 29) + 7) ^ 43) + 11) ^ 61;
+    }
+    return (((((((seed ^ 19) + 23) ^ 31) + 37) ^ 47) + 53) ^ 59) + 67;
+}
+void Main() {
+    int sum = 0;
+    for (int i = 0; i < 1500000; i++) { sum += Mix(i & 255); }
+    Console.WriteLine(sum.ToString());
+}

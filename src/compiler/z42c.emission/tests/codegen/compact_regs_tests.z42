@@ -148,3 +148,46 @@ void test_branches_share_temps_but_keep_the_live_entry_value() {
     IrOptPipeline.Run(m, Opt.CompactRegs);
     Assert.Equal(before, f.Dump());
 }
+
+IrFunction _rangeFixture(bool backedge, bool named) {
+    var x = new TypedReg(0, IrType.I32);
+    var cond = new TypedReg(1, IrType.Bool);
+    var seed = new TypedReg(2, IrType.I32);
+    int[] types = new int[27];
+    for (int i = 0; i < types.Length; i++) { types[i] = IrType.I32; }
+    types[1] = IrType.Bool;
+    var ins = new IrInstr[24];
+    TypedReg prev = seed;
+    for (int i = 0; i < ins.Length; i++) {
+        var dst = new TypedReg(i + 3, IrType.I32);
+        ins[i] = new AddInstr(dst, prev, x);
+        prev = dst;
+    }
+    var blocks = new IrBlock[] {
+        new IrBlock("entry", new IrInstr[] { new AddInstr(seed, x, x) }, 1, new BrTerm("body"), true),
+        new IrBlock("body", ins, 24, new BrCondTerm(cond, backedge ? "body" : "exit", "exit"), true),
+        new IrBlock("exit", new IrInstr[0], 0, new RetTerm(true, prev), true)
+    };
+    var f = new IrFunction("range", 2, "int", true, blocks, 3, 27, "Interp",
+        new string[] { "int", "bool" }, 2, types, 27, new IrLineEntry[0], 0,
+        new IrLocalVarEntry[] { new IrLocalVarEntry("seed", 2) }, named ? 1 : 0);
+    var m = new IrModule("fixture", new string[] { "" }, 1, new IrClassDesc[0], 0, new IrFunction[] { f }, 1);
+    IrOptPipeline.Run(m, Opt.CompactRegs);
+    return f;
+}
+
+[Test]
+void test_cross_block_reuse_stops_at_backedges_and_debug_locals() {
+    var straight = _rangeFixture(false, false);
+    Assert.Equal(4, straight.MaxReg);
+    Assert.Equal(2, straight.Blocks[1].Instrs[1].DefReg().Id);
+    var loop = _rangeFixture(true, false);
+    Assert.Equal(5, loop.MaxReg);
+    var named = _rangeFixture(false, true);
+    Assert.Equal(5, named.MaxReg);
+    Assert.Equal(2, named.LocalVars[0].RegId);
+    for (int i = 0; i < 24; i++) {
+        Assert.False(loop.Blocks[1].Instrs[i].DefReg().Id == 2);
+        Assert.False(named.Blocks[1].Instrs[i].DefReg().Id == 2);
+    }
+}
