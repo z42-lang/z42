@@ -1,0 +1,22 @@
+class Pair {
+    public int X;
+    public int Y;
+    public Pair(int x, int y) { this.X = x; this.Y = y; }
+}
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Sum(int n) {
+    Pair p = new Pair(n, n + 1);
+    return p.X + p.Y;
+}
+
+Pair Escape(int x) { return new Pair(x, x + 1); }
+
+void Main() {
+    for (int i = -100; i <= 100; i++) { Assert.Equal(i * 2 + 1, Sum(i)); }
+    Pair a = Escape(4);
+    Pair b = Escape(4);
+    a.X = 12;
+    Assert.Equal(4, b.X);
+    Assert.Equal(17, a.X + a.Y);
+}

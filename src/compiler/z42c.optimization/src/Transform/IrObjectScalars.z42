@@ -1,0 +1,83 @@
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+// Eliminate a local object only when every use can be replaced by a
+// constructor input. Stack allocation alone does not prove this.
+internal static class IrObjectScalars {
+    public static bool Run(IrModule m, IrFunction f, InlineCallees functions) {
+        int[] reads = null;
+        int[] defs = null;
+        bool changed = false;
+        for (int bi = 0; bi < f.BlockCount; bi++) {
+            IrBlock b = f.Blocks[bi];
+            for (int i = 0; i < b.InstrCount; i++) {
+                ObjNewInstr obj = b.Instrs[i] as ObjNewInstr;
+                if (obj == null || !obj.StackAlloc || obj.TypeArgCount != 0 || obj.ArgCount == 0
+                    || obj.Dst.Id < f.ParamCount) { continue; }
+                if (reads == null) {
+                    reads = IrRegCounts.Reads(f);
+                    defs = IrRegCounts.Defs(f);
+                }
+                int n = reads[obj.Dst.Id];
+                if (n == 0 || n >= b.InstrCount - i) { continue; }
+                IrBlock ctor = IrObjectScalars._constructor(m, obj, functions);
+                if (ctor == null || !IrObjectScalars._replace(f, b, i, obj, ctor, defs, n)) { continue; }
+                for (int j = i + 1; j < b.InstrCount; j++) { b.Instrs[j - 1] = b.Instrs[j]; }
+                b.InstrCount--;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    // No base initialization, type initializer, calls, implicit conversions
+    // or writes other than one direct store per declared integer field.
+    private static IrBlock _constructor(IrModule m, ObjNewInstr obj, InlineCallees functions) {
+        IrFunction ctor = functions.Find(obj.CtorName);
+        if (ctor == null || ctor.BlockCount != 1 || ctor.IsStatic || ctor.ExcCount != 0
+            || ctor.TypeParamCount != 0 || ctor.ParamCount != obj.ArgCount + 1
+            || ctor.MethodFlags != 0 || IrAsync.MaySuspend(ctor)) { return null; }
+        IrBlock body = ctor.Blocks[0];
+        if (!body.HasTerm || !(body.Term is RetTerm) || (body.Term as RetTerm).HasReg) { return null; }
+        IrClassDesc c = null;
+        for (int i = 0; i < m.ClassCount; i++) {
+            if (m.Classes[i].Name == obj.ClassName) { c = m.Classes[i]; break; }
+        }
+        if (c == null || (c.Flags != 0 && c.Flags != 2) || c.AttrCount != 0 || c.StaticFieldCount != 0
+            || c.TypeParamCount != 0 || (c.HasBase && c.BaseName != "Std.Object")
+            || c.FieldCount != body.InstrCount || c.FieldCount > 16) { return null; }
+        for (int i = 0; i < c.FieldCount; i++) {
+            FieldSetInstr set = body.Instrs[i] as FieldSetInstr;
+            IrFieldDesc field = c.Fields[i];
+            if (set == null || set.Obj.Id != 0 || set.Field != field.Name || field.AttrCount != 0
+                || set.Val.Id < 1 || set.Val.Id > obj.ArgCount || set.Val.Type != obj.Args[set.Val.Id - 1].Type
+                || !IrFieldForward.MatchesStorage(field, set.Val.Type)) { return null; }
+        }
+        return body;
+    }
+
+    // Count all reads, including terminators, before changing any instruction.
+    // Contiguous loads exclude aliasing writes. Require stable inputs so
+    // that reading the input still yields the value captured at allocation.
+    private static bool _replace(IrFunction f, IrBlock b, int at, ObjNewInstr obj, IrBlock ctor, int[] defs, int n) {
+        TypedReg[] values = new TypedReg[n];
+        for (int i = 0; i < n; i++) {
+            FieldGetInstr get = b.Instrs[at + 1 + i] as FieldGetInstr;
+            if (get == null || get.Obj.Id != obj.Dst.Id || get.IsArrayLength) { return false; }
+            for (int j = 0; j < ctor.InstrCount; j++) {
+                FieldSetInstr set = ctor.Instrs[j] as FieldSetInstr;
+                if (set.Field == get.Field) { values[i] = obj.Args[set.Val.Id - 1]; break; }
+            }
+            TypedReg v = values[i];
+            if (v == null || v.Type != get.Dst.Type || defs[v.Id] != (v.Id < f.ParamCount ? 0 : 1)) { return false; }
+        }
+        for (int i = 0; i < n; i++) {
+            FieldGetInstr get = b.Instrs[at + 1 + i] as FieldGetInstr;
+            var copy = new CopyInstr(get.Dst, values[i]);
+            copy.LineRef = get.LineRef;
+            b.Instrs[at + 1 + i] = copy;
+        }
+        return true;
+    }
+}

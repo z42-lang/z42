@@ -1,0 +1,22 @@
+// tier: full
+// Expected output: 24000000
+namespace Bench.ScalarPair;
+using Std.IO;
+
+class Pair {
+    public int X;
+    public int Y;
+    public Pair(int x, int y) { this.X = x; this.Y = y; }
+}
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Sum(int n) {
+    Pair p = new Pair(n, n + 1);
+    return p.X + p.Y;
+}
+
+void Main() {
+    int result = 0;
+    for (int i = 0; i < 1500000; i++) { result += Sum(i & 15); }
+    Console.WriteLine(result.ToString());
+}

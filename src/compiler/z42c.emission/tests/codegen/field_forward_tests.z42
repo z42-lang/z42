@@ -19,3 +19,21 @@ void test_only_reload_from_adjacent_private_integer_store_is_forwarded() {
     Assert.Contains("field_get", IrDump.DumpFuncOpt(src, "Other", Opt.All));
     Assert.Contains("field_get", IrDump.DumpFuncOpt(src, "Barrier", Opt.All));
 }
+
+[Test]
+void test_scalar_replacement_requires_a_pure_constructor_and_only_field_reads() {
+    string src = "class Pair { public int X; public int Y; public Pair(int x, int y) { this.X = x; this.Y = y; } }"
+        + " class Counted { public static int Count; public int X; public Counted(int x) { Count++; this.X = x; } }"
+        + " int Sum(int n) { Pair p = new Pair(n, n + 1); return p.X + p.Y; }"
+        + " int Count(int n) { Counted p = new Counted(n); return p.X; }"
+        + " Pair Escape(int n) { return new Pair(n, n); }"
+        + " int Write(int n) { Pair p = new Pair(n, n); p.X = 7; return p.Y; }";
+    string sum = IrDump.DumpFuncOpt(src, "Sum", Opt.All);
+    Assert.Contains("add", sum);
+    Assert.False(sum.Contains("obj_new"));
+    Assert.False(sum.Contains("field_get"));
+    Assert.Contains("obj_new", IrDump.DumpFuncOpt(src, "Sum", Opt.None));
+    Assert.Contains("obj_new", IrDump.DumpFuncOpt(src, "Count", Opt.All));
+    Assert.Contains("obj_new", IrDump.DumpFuncOpt(src, "Escape", Opt.All));
+    Assert.Contains("obj_new", IrDump.DumpFuncOpt(src, "Write", Opt.All));
+}
