@@ -733,7 +733,7 @@ fn imported_receiver_uses_the_bound_virtual_slot_without_caching_a_host_id() {
     caller.prepare_private_statics(crate::object::identity::AssemblyId(23));
     let imports = &mut caller.private.as_mut().unwrap().imports;
     imports.bind("lib.zpkg".into(), target, Value::Null);
-    imports.owners.insert("Demo.Entry".into(), "lib.zpkg".into());
+    imports.fixture_symbol("lib.zpkg", "Demo.Entry");
     let ic = VCallIc::default();
     let mut regs = [receiver, Value::Null];
     for _ in 0..2 {
@@ -804,11 +804,11 @@ fn shared_slots_require_a_declared_member_and_compatible_override() {
         caller.prepare_private_statics(AssemblyId(2));
         let imports = &mut caller.private.as_mut().unwrap().imports;
         imports.bind("lib.zpkg".into(), target.clone(), Value::Null);
-        imports.owners.insert("Base".into(), "lib.zpkg".into());
+        imports.fixture_symbol("lib.zpkg", "Base");
         let bound = target.bind_virtual(&caller, &td, "Run");
         assert_eq!(bound.as_ref().ok().map(|c| c.function().name.as_str()), expected);
         assert!(target.bind_virtual(&caller, &td, "Extra").is_err());
-        caller.private.as_mut().unwrap().imports.owners.insert("Child".into(), "lib.zpkg".into());
+        caller.private.as_mut().unwrap().imports.fixture_symbol("lib.zpkg", "Child");
         if child_flags == 0 {
             assert!(target.bind_virtual(&caller, &td, "Run").unwrap_err().contains("Ambiguous"));
         }

@@ -31,6 +31,7 @@ string _hierarchyClient(string dir, bool factory) {
         : "namespace Consumer; using SharedModel; public class Caller {"
         + " public bool Accept(object value) { return value is Counter; }"
         + " public Counter Cast(object value) { return value as Counter; }"
+        + " public int Batch(Counter value) { int total = 0; for (int i = 0; i < 512; i++) { total = total + value.Read(); } return total; }"
         + " public int Step(Counter value) { return value.Next(); }"
         + " public int Read(Counter value) { return value.Read(); } }", "lib");
     input.Name = factory ? "demo.maker" : "demo.consumer";

@@ -431,7 +431,7 @@ fn shared_new_never_uses_a_host_constructor_or_silently_drops_a_known_one() {
     assert!(shared_constructor(&caller, name, ctor_name, 0, false).is_err());
     let imports = &mut caller.private.as_mut().unwrap().imports;
     imports.bind("lib.zpkg".into(), target, Value::Null);
-    imports.owners.insert(name.into(), "lib.zpkg".into());
+    imports.fixture_symbol("lib.zpkg", name);
     let bound = shared_constructor(&caller, name, ctor_name, 0, false).unwrap();
     assert!(Arc::ptr_eq(bound.class, &td));
     assert!(bound.row.is_none());

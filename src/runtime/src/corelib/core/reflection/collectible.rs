@@ -51,13 +51,12 @@ pub(super) fn call(
             return Err(invalid("Missing collectible receiver"));
         };
         let actual = receiver.type_desc();
-        if !ctx.loader().private_assignable(owner, actual) {
-            return Err(invalid("Receiver belongs to a different declaration"));
-        }
-        if !std::ptr::eq(actual, &**owner) && func.method_flags & crate::zpkg::ir::METHOD_FLAG_VIRTUAL != 0 {
-            let target = ctx.loader().private_receiver(actual).ok_or_else(|| invalid("Missing receiver assembly"))?;
+        if !std::ptr::eq(actual, &**owner) {
+            let target = ctx.loader().private_derived(owner, actual)
+                .ok_or_else(|| invalid("Receiver belongs to a different declaration"))?;
             let slot = TypeDesc::derive_simple_method_name(&owner.name, &name);
-            let contract = BoundCall { owner: SharedTarget { assembly, module }, row };
+            let owner = SharedTarget { assembly, module };
+            let contract = BoundCall { owner: &owner, row };
             let call = target.dispatch(actual, slot, contract).map_err(invalid)?;
             return run(ctx, call.owner.assembly, &call.owner.module, call.row, args);
         }

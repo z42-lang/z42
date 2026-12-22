@@ -84,7 +84,8 @@ void test_shared_contract() {
         object caller = Activator.CreateInstance(entry);
         MethodInfo step = _privateMethod(entry, "Step");
         MethodInfo read = _privateMethod(entry, "Read");
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < 3; i++) {
+            if (i == 2) { client.ClearCaches(); }
             long id = _useImplementation(plugin, shared, copy, caller, step, read);
             GC.ForceCollect();
             Assert.True(AssemblyLoadContext.GetUnloadPath(id)[0].Contains("HostRoot.Saved"));
@@ -98,6 +99,34 @@ void test_shared_contract() {
         owner.Unload();
         other.Unload();
         client.Unload();
+        Directory.Delete(dir, true);
+    }
+}
+
+// Manual timing entry. Keep package compilation, loading, and member lookup
+// outside the samples. Each invocation performs 512 calls in private code.
+void measure_shared_calls() {
+    string dir = File.CreateTempDir("shared-calls");
+    var owner = AssemblyLoadContext.CreateCollectible("contract");
+    var client = AssemblyLoadContext.CreateCollectible("client");
+    var plugin = AssemblyLoadContext.CreateCollectible("plugin");
+    try {
+        Assembly shared = owner.LoadFromPath(_hierarchyLibrary(dir));
+        Assembly bound = client.LoadWithSharedDependencies(_hierarchyClient(dir, false),
+            (parent, file) => file == "demo.hierarchy.zpkg" ? shared : null);
+        Assembly library = plugin.LoadWithSharedDependencies(_implementation(dir),
+            (parent, file) => file == "demo.hierarchy.zpkg" ? shared : null);
+        Type entry = bound.GetTypes()[0];
+        object caller = Activator.CreateInstance(entry);
+        MethodInfo batch = _privateMethod(entry, "Batch");
+        var args = new object[] { Activator.CreateInstance(_initType(library, "Leaf")) };
+        var b = Bencher.fixed(20, 120);
+        b.iter(() => { Assert.Equal(5120, (int)batch.Invoke(caller, args)); });
+        b.printSummary("shared_inherited_read_512");
+    } finally {
+        plugin.Unload();
+        client.Unload();
+        owner.Unload();
         Directory.Delete(dir, true);
     }
 }

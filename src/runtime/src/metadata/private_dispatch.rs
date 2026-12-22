@@ -154,8 +154,8 @@ fn check_function<'a>(module: &'a Module, func: &Function, pending: &mut Vec<(&'
                     if let Some(row) = ctor.row { pending.push((&ctor.target.module, row)); }
                 }
                 Call(site) => {
-                    if let Some(call) = module.private_call(&site.func)? {
-                        let target = &call.owner;
+                    if let Some((call, _)) = module.private_call(&site.func)? {
+                        let target = call.owner;
                         let callee = call.function();
                         let base_ctor = !callee.is_static && site.args.first() == Some(&0)
                             && base_constructor(module, func, callee)

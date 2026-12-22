@@ -61,7 +61,7 @@ pub(crate) fn matches_signature(sig: &ir::IfaceMethodSig, f: &Function) -> bool 
         && sig.param_types.iter().zip(&f.param_types()[1..]).all(|(a, b)| same_scalar(a, b))
 }
 
-fn compatible(base: &BoundCall, selected: &BoundCall) -> bool {
+fn compatible(base: BoundCall<'_>, selected: BoundCall<'_>) -> bool {
     let contract = base.function();
     let implementation = selected.function();
     if std::ptr::eq(contract, implementation) { return true; }
@@ -85,14 +85,14 @@ pub(crate) fn slot<'a>(td: &'a TypeDesc, key: &str) -> Option<&'a str> {
     td.vtable_index.get(key).and_then(|&i| td.vtable.get(i)).map(|(_, name)| name.as_str())
 }
 
-#[derive(Debug)]
-pub(crate) struct BoundCall {
-    pub owner: SharedTarget,
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct BoundCall<'a> {
+    pub owner: &'a SharedTarget,
     pub row: usize,
 }
 
-impl BoundCall {
-    pub fn function(&self) -> &Function { &self.owner.module.functions[self.row] }
+impl<'a> BoundCall<'a> {
+    pub fn function(self) -> &'a Function { &self.owner.module.functions[self.row] }
 }
 
 /// Lookup only. A cast must validate the slot without executing its body.
@@ -112,12 +112,12 @@ pub(crate) fn instance_method<'a>(
 }
 
 impl SharedTarget {
-    fn method(&self, td: &TypeDesc, name: &str) -> Option<BoundCall> {
+    fn method(&self, td: &TypeDesc, name: &str) -> Option<BoundCall<'_>> {
         let (decl, row, _) = instance_method(&self.module, td, name).ok()?;
-        Some(BoundCall { owner: decl.import.unwrap_or(self).clone(), row })
+        Some(BoundCall { owner: decl.import.unwrap_or(self), row })
     }
 
-    pub fn dispatch(&self, td: &TypeDesc, key: &str, contract: BoundCall) -> Result<BoundCall, String> {
+    pub fn dispatch<'a>(&'a self, td: &TypeDesc, key: &str, contract: BoundCall<'a>) -> Result<BoundCall<'a>, String> {
         let declared = contract.function();
         if declared.method_flags & ir::METHOD_FLAG_VIRTUAL == 0 { return Ok(contract); }
         for decl in lineage(&self.module, td) {
@@ -127,7 +127,7 @@ impl SharedTarget {
             // A non-virtual member with the same spelling hides the base
             // member. It does not implement the virtual slot.
             if selected.function().method_flags & ir::METHOD_FLAG_VIRTUAL == 0 { continue; }
-            if !compatible(&contract, &selected) {
+            if !compatible(contract, selected) {
                 return Err(format!("Incompatible collectible override {key}"));
             }
             return Ok(selected);
@@ -135,9 +135,9 @@ impl SharedTarget {
         Err(format!("Missing collectible implementation {key}"))
     }
 
-    pub fn bind_virtual(&self, caller: &Module, td: &TypeDesc, key: &str) -> Result<BoundCall, String> {
+    pub fn bind_virtual<'a>(&'a self, caller: &'a Module, td: &TypeDesc, key: &str) -> Result<BoundCall<'a>, String> {
         let imports = &caller.private.as_ref().ok_or("Missing caller linkage")?.imports;
-        let mut result: Option<BoundCall> = None;
+        let mut result: Option<BoundCall<'_>> = None;
         for decl in lineage(&self.module, td) {
             let Some(target) = imports.type_target(&decl.td.name) else { continue };
             if !std::ptr::eq(&*target.module, decl.module) { continue; }

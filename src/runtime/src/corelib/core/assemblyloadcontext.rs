@@ -365,8 +365,13 @@ pub(crate) mod typed {
         }
         // Active calls hold their own Arc. Neither static values nor live
         // reflection handle identities are invalidated by trimming plans.
-        let assemblies = ctx.loader().context_assemblies(id).into_iter().collect();
-        ctx.core().exec().engines.reclaim_assembly_plans(&assemblies);
+        let assemblies = ctx.loader().context_assemblies(id);
+        for &assembly in &assemblies {
+            if let Some(module) = ctx.loader().assembly_module(assembly) {
+                if let Some(private) = &module.private { private.imports.clear_receivers(); }
+            }
+        }
+        ctx.core().exec().engines.reclaim_assembly_plans(&assemblies.into_iter().collect());
         Ok(())
     }
 

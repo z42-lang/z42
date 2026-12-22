@@ -134,7 +134,13 @@ impl RuntimeLoader<'_> {
     }
 
     pub(crate) fn private_assignable(&self, expected: &TypeDesc, td: &TypeDesc) -> bool {
-        std::ptr::eq(expected, td) || self.private_receiver(td).is_some_and(|actual| {
+        std::ptr::eq(expected, td) || self.private_derived(expected, td).is_some()
+    }
+
+    pub(crate) fn private_derived(
+        &self, expected: &TypeDesc, td: &TypeDesc,
+    ) -> Option<crate::metadata::private_imports::SharedTarget> {
+        self.private_receiver(td).filter(|actual| {
             crate::metadata::private_binding::assignable(&actual.module, td, expected)
         })
     }
