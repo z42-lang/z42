@@ -37,49 +37,52 @@ pub use indices::build_block_indices;
 
 
 /// A private load binds each manifest file name once, within this link only.
-/// A missing override probes beside the referring package. An explicit path
-/// is authoritative and must decode to the requested package.
+/// A local miss belongs to the requester. Only a verified package binds
+/// its name for all other requesters in the graph.
 pub(crate) fn decode_private(
     vfs: &dyn Vfs, path: &str, siblings: bool,
     mut resolve: impl FnMut(&str, &str) -> Result<Option<String>>,
 ) -> Result<Module> {
     let entry = decode_program_file(vfs, path)?;
     if !siblings { return Ok(entry.module); }
-    let mut seen = std::collections::HashSet::new();
-    if let Some(name) = Path::new(path).file_name().and_then(|n| n.to_str()) {
-        seen.insert(name.to_owned());
-    }
-    // A renamed entry can be referenced by its manifest name in a back edge.
+    let mut bound = std::collections::HashSet::new();
+    // A renamed entry owns its manifest identity, not its file name.
     if let Some(name) = &entry.package_name {
-        seen.insert(format!("{name}.zpkg"));
+        bound.insert(format!("{name}.zpkg"));
+    } else if let Some(name) = Path::new(path).file_name().and_then(|n| n.to_str()) {
+        bound.insert(name.to_owned());
     }
-    let mut sources = vec![path.to_owned()];
+    let mut sources = vec![(path.to_owned(), std::collections::HashSet::new())];
     let mut modules = vec![entry.module];
     let mut pending: Vec<_> = entry.dependencies.into_iter().map(|dep| (0usize, dep.file)).collect();
     while let Some((parent, file)) = pending.pop() {
         let Some(package) = file.strip_suffix(".zpkg") else { continue };
-        if package.is_empty() || file.contains(['/', '\\', ':', '\0']) || !seen.insert(file.clone()) {
+        if package.is_empty() || file.contains(['/', '\\', ':', '\0']) || bound.contains(&file) {
             continue;
         }
-        let requester = &sources[parent];
+        let (requester, misses) = &mut sources[parent];
+        if misses.contains(&file) { continue; }
         let selected = resolve(requester, &file)?;
-        let explicit = selected.is_some();
         let name = match selected {
             Some(name) => name,
             None => {
                 let next = Path::new(requester).with_file_name(&file);
                 let name = next.to_str().context("invalid plugin dependency path")?;
-                if !vfs.exists(name) { continue; }
+                if !vfs.exists(name) {
+                    misses.insert(file);
+                    continue;
+                }
                 name.to_owned()
             }
         };
         let decoded = decode_program_file(vfs, &name)
             .with_context(|| format!("resolving {file} from {requester} at {name}"))?;
-        if explicit && decoded.package_name.as_deref() != Some(package) {
+        if decoded.package_name.as_deref() != Some(package) {
             bail!("expected dependency {package} from {requester}, found {:?} at {name}", decoded.package_name);
         }
+        bound.insert(file);
         let index = sources.len();
-        sources.push(name);
+        sources.push((name, std::collections::HashSet::new()));
         pending.extend(decoded.dependencies.into_iter().map(|dep| (index, dep.file)));
         modules.push(decoded.module);
     }
