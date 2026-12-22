@@ -28,10 +28,8 @@ public sealed partial class MemberResolver {
                 sg.IsProp = true;
                 sg.PropBacking = sfs.PropBackingName;
                 if (!sfs.IsPropNoSetter) { sg.PropSetter = "set_" + name; }
-                if (MemberResolver.IsUnionPropertyType(sfs.FieldType)) {
-                    if (!writing && sfs.GetterVis != "") {
-                        this._tc._access.CheckAccess(sfs.GetterVis, sfs.ContainingTypeName, env, env.Symbols, "property getter", name, sp);
-                    }
+                this._tc._access.CheckGetter(sfs, writing, env, sp);
+                if (sfs.SetterVis != "" || MemberResolver.IsUnionPropertyType(sfs.FieldType)) {
                     sg.PropSetterSymbol = sct.Methods.Get(sg.PropSetter) as MethodSymbol;
                 }
             }
@@ -49,21 +47,20 @@ public sealed partial class MemberResolver {
                                                  MethodSymbol getter, Span sp, TypeEnv env, bool writing) {
         MethodSymbol setter = owner.Methods.Get("set_" + name) as MethodSymbol;
         if (setter != null && !setter.IsStatic) { setter = null; }
-        bool union = getter.RequiredUnionTypes != null || (setter != null && setter.RequiredUnionTypes != null);
-        MethodSymbol accessor = union && writing && setter != null ? setter : getter;
-        if (accessor == getter) {
+        // 直接写入只需要 setter。它的权限和签名在 CheckWrite 中统一检查。
+        if (!writing || setter == null) {
             this._tc._access.CheckAccess(getter.Visibility, getter.ContainingTypeName, env, env.Symbols, "property", name, sp);
             this._tc._access.CheckDeprecatedM(getter, name, sp);
-        }
-        if (!this._tc._overload.CheckUnionSignature(accessor, env.Symbols, sp)) {
-            return new BoundError("unavailable property layout", new Z42ErrorType(), sp);
+            if (!this._tc._overload.CheckUnionSignature(getter, env.Symbols, sp)) {
+                return new BoundError("unavailable property layout", new Z42ErrorType(), sp);
+            }
         }
         var access = new BoundStaticGet(clsName, name, getter.Signature.Ret, sp);
         access.OwnerCt = owner;
         access.IsProp = true;
         if (setter != null) {
             access.PropSetter = "set_" + name;
-            if (union) { access.PropSetterSymbol = setter; }
+            access.PropSetterSymbol = setter;
         }
         return access;
     }

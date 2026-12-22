@@ -56,15 +56,8 @@ public sealed class AssignTyper {
     }
 
     private BoundExpr _bindStorage(AssignExpr a, BoundExpr target, TypeEnv env) {
-        this._checkAssignable(a, target);
-        if (target is BoundIdent id && env.IsUsingResource(id.Name)) {
-            this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
-                "cannot reassign `using` resource variable `" + id.Name + "`", a.Span);
-        }
-        this._checkConstAssign(a, target, env);
-        this._checkReadonlyAssign(a, target, env);
+        this.CheckWrite(target, a.Op, a.Span, env);
         BoundExpr value = this._et.BindWithTarget(a.Value, target.Type(), env);
-        this._et.MarkCaptureWrite(target);
         UpdateTarget update = null;
         if (a.Op != "=") {
             update = new UpdateTarget(this._et, env, target, value.PreservesLocals);
@@ -208,165 +201,117 @@ public sealed class AssignTyper {
         return name == "Std.Array" || name == "Std.String" || name == "string";
     }
 
-    // E0482：赋值目标必须是**左值**（有存储的位置）。此前这道检查**根本不存在**——
-    // `42 = a;` 编得过、跑得过、什么也不发生，一条诊断都没有。
-    //
-    // 最伤人的形态是表达式体成员，那里 `=>` 后面只能是**表达式**（`_parseArrowBody` 发
-    // `_parseExpr`），于是花括号体里会被当作解构声明的 `(A, B) = (a, b)` 到了这里就是
-    // 「给元组字面量赋值」：
-    //
-    //     public Pair(int a, int b) => (A, B) = (a, b);   // 字段全 0，零诊断
-    //
-    // 读起来完全像给两个字段赋值。同一行换成花括号体是解构声明（走 W0701 提示遮蔽），
-    // 而表达式体位置连那条路都没有——它就是个丢弃结果的非左值赋值。
-    //
-    // 判据用**白名单**：只有标识符 / 成员 / 下标 / 静态字段 / 捕获变量有存储。属性写在上面
-    // 已分流成 `set_X` 调用，到这里的成员访问是字段。`BoundError` 放行（前面已报过，别叠加）。
-    //
-    // 与 **E0470**（`ref` 实参左值，`ExprTyper._chkRefArgLvalue`）的分工：那条要的是**可取址**，
-    // 严得多（静态字段 / 值 struct 字段 / 属性一律拒）；赋值只要求**有存储**，那三样都合法。
-    // 同一个词「左值」，两个强度，故两码。
-    private void _checkAssignable(AssignExpr a, BoundExpr target) {
-        if (AssignTyper.IsReadOnlySizeMember(target)) {
-            this._tc._diags.Error(DiagnosticCodes.AssignTargetNotLvalue, "cannot assign to a read-only size member", a.Span);
-            return;
+    // =、复合赋值和自增自减在保存接收者之前检查原目标。属性可以写入，
+    // 但不能取址，ref 实参仍由 ExprTyper._chkRefArgLvalue 单独检查。
+    internal bool CheckWrite(BoundExpr target, string op, Span span, TypeEnv env) {
+        if (target is BoundError) { return false; }
+        if (target is BoundIndex) { return true; }
+        if (target is BoundCapturedIdent capture) {
+            if (!this._checkLocal(capture.Name, span, env)) { return false; }
+            this._tc._lambdaCaps[capture.CaptureIdx].IsWritten = true;
+            return true;
         }
-        if (target is BoundIdent) { return; }
-        if (target is BoundMember) { return; }
-        if (target is BoundIndex) { return; }
-        if (target is BoundStaticGet) { return; }
-        if (target is BoundCapturedIdent) { return; }
-        if (target is BoundError) { return; }
-        string msg = "the left-hand side of `" + a.Op + "` must be a variable, field, or indexer element; this target has no storage to assign to";
-        // `(A, B) = (a, b)` 在表达式位置绑成「造一个新元组再赋值给它」。这是表达式体成员里
-        // 最容易写出来的那一种，单说「不是左值」读者对不上号，直接点名。
-        if (AssignTyper._isTupleCtor(target)) {
-            msg = msg + ". `(" + "...) = ..." + "` here builds a new tuple and assigns to it — z42 has no destructuring assignment, only destructuring declaration (a statement, so it cannot appear in an expression-bodied member). Assign the members one by one (`this.X = x;`) in a braced body";
+        if (target is BoundIdent id) {
+            if (!this._checkLocal(id.Name, span, env)) { return false; }
+            // 只检查词法绑定选中的成员。局部和参数可以遮蔽同名字段。
+            var field = env.LookupVarBinding(id.Name) as FieldSymbol;
+            return this._checkInstanceWrite(field, true, span, env);
         }
-        this._tc._diags.Error(DiagnosticCodes.AssignTargetNotLvalue, msg, a.Span);
+        if (target is BoundMember member) {
+            if (AssignTyper.IsReadOnlySizeMember(member)) {
+                this._tc._diags.Error(DiagnosticCodes.AssignTargetNotLvalue, "cannot assign to a read-only size member", span);
+                return false;
+            }
+            var owner = ExprTyper.ReceiverClass(member.Target.Type());
+            if (owner == null) { return true; }
+            var field = this._tc._member._findField(env.Symbols, owner, member.MemberName);
+            bool self = member.Target is BoundIdent receiver && receiver.Name == "this";
+            return this._checkInstanceWrite(field, self, span, env);
+        }
+        if (target is BoundStaticGet access) { return this._checkStaticWrite(access, span, env); }
+        string msg = "the left-hand side of `" + op + "` must be a variable, field, or indexer element; this target has no storage to assign to";
+        if (op == "++" || op == "--") {
+            msg = "the operand of `" + op + "` must be a writable variable, field, or indexer element";
+        } else if (target is BoundNew && TypeFactsTc.IsTupleTypeName(target.Type().Name())) {
+            msg += ". `(" + "...) = ...` here builds a new tuple and assigns to it — z42 has no destructuring assignment, only destructuring declaration (a statement, so it cannot appear in an expression-bodied member). Assign the members one by one (`this.X = x;`) in a braced body";
+        }
+        this._tc._diags.Error(DiagnosticCodes.AssignTargetNotLvalue, msg, span);
+        return false;
     }
 
-    // 判据与 `PatternBinder._bindTuple` 共用 `TypeFactsTc.IsTupleTypeName`（此前这里是
-    // `StartsWith("ValueTuple")`、那里是 `IndexOf(...) >= 0` —— 同一个问题两种形态）。
-    // 这条只用于**改进诊断文案**（点名「这是在造一个新元组」），判据收紧不会放过/挡住任何赋值。
-    private static bool _isTupleCtor(BoundExpr target) {
-        if (!(target is BoundNew)) { return false; }
-        return TypeFactsTc.IsTupleTypeName(target.Type().Name());
+    private bool _checkLocal(string name, Span span, TypeEnv env) {
+        if (env.IsUsingResource(name)) {
+            this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation, "cannot reassign `using` resource variable `" + name + "`", span);
+            return false;
+        }
+        if (env.IsConstName(name)) {
+            this._tc._diags.Error(DiagnosticCodes.ConstAssignment, "cannot assign to const `" + name + "`", span);
+            return false;
+        }
+        return true;
     }
 
-    // add-const-keyword：const 不可赋值——局部 const（BoundIdent 名在 TypeEnv const 表）与
-    // const 字段（BoundStaticGet 指向 IsConst 字段）。const 无存储，赋值无从谈起 → 一律报错。
-    private void _checkConstAssign(AssignExpr a, BoundExpr target, TypeEnv env) {
-        if (target is BoundIdent) {
-            string nm = (target as BoundIdent).Name;
-            if (env.IsConstName(nm)) {
-                this._tc._diags.Error(DiagnosticCodes.ConstAssignment, "cannot assign to const `" + nm + "`", a.Span);
-                return;
-            }
+    private bool _checkInstanceWrite(FieldSymbol field, bool self, Span span, TypeEnv env) {
+        if (field == null) { return true; }
+        bool initializing = self && env.InCtor();
+        if (field.IsReadonly && (!initializing || field.RequiredUnionType != null)) {
+            this._tc._diags.Error(DiagnosticCodes.ReadonlyAssignment,
+                "cannot assign to readonly field `" + field.Name + "` outside constructor", span);
+            return false;
         }
-        if (target is BoundStaticGet) {
-            BoundStaticGet sg = target as BoundStaticGet;
-            Z42ClassType sgc = env.Symbols.GetClass(sg.ClassName);
-            if (sgc != null) {
-                FieldSymbol fs = sgc.Fields.Get(sg.FieldName) as FieldSymbol;
-                if (fs != null && fs.IsConst) {
-                    this._tc._diags.Error(DiagnosticCodes.ConstAssignment, "cannot assign to const field `" + fs.Name + "`", a.Span);
-                }
-            }
-        }
-    }
-
-    // add-readonly-fields-opt：readonly 字段仅可在声明类实例 ctor 内经 `this` 赋值（含注入的字段初始化器）。
-    // 覆盖两种写法：`recv.field = v`（BoundMember）与裸 `field = v`（BoundIdent，隐式接收者 this）。
-    // 裸名沿用词法环境选中的绑定。若局部或参数遮蔽了字段，此处不能再次按 this 查找。
-    private void _checkReadonlyAssign(AssignExpr a, BoundExpr target, TypeEnv env) {
-        FieldSymbol fs = null;
-        bool recvIsThis = false;
-        if (target is BoundMember) {
-            BoundMember bm = target as BoundMember;
-            fs = this._fieldOf(bm.Target.Type(), bm.MemberName);
-            if (a.Target is MemberExpr) {
-                Expr rt = (a.Target as MemberExpr).Target;
-                recvIsThis = (rt is IdentExpr) && ((rt as IdentExpr).Name == "this");
-            }
-        } else if (target is BoundIdent) {
-            fs = env.LookupVarBinding((target as BoundIdent).Name) as FieldSymbol;
-            recvIsThis = fs != null;
-        } else if (target is BoundStaticGet && (target as BoundStaticGet).IsProp) {
-            this._checkStaticPropertyAssign(target as BoundStaticGet, env, a.Span);
-            return;
-        } else if (target is BoundStaticGet) {
-            // fix-static-readonly-not-enforced：**静态**字段的 readonly 此前完全没进这个检查
-            // （只覆盖 BoundMember / BoundIdent 两种实例写法）→ `C.A = 99` 静默放行，
-            // `readonly` 加在静态字段上只是个装饰品、说了不算。查法镜像 _checkConstAssign 的
-            // BoundStaticGet 分支（那条一直是对的）。
-            BoundStaticGet sg = target as BoundStaticGet;
-            Z42ClassType sgc = env.Symbols.GetClass(sg.ClassName);
-            if (sgc != null) { fs = sgc.Fields.Get(sg.FieldName) as FieldSymbol; }
-            // recvIsThis 保持 false —— 静态字段没有 `this`。唯一合法写点是字段初始化器，
-            // 而初始化器由 FunctionEmitter 直接合成成 __static_init__ 里的 StaticSet，
-            // **不经过 AssignExpr 绑定** → 不会在这里被误报。
-        }
-        if (fs != null && fs.IsReadonly) {
-            bool isStatic = (target is BoundStaticGet);
-            // ⚠️ 与「静态构造函数不执行」那个 bug 的**耦合点**：C# 允许静态 ctor 给
-            // static readonly 赋值。z42 今天静态 ctor 体根本不跑，故此处对静态一律报错是
-            // 正确的。修好静态 ctor 时**必须回到这里**：给 TypeEnv 加 InStaticCtor 并在此放行，
-            // 否则合法的静态 ctor 赋值会被误报。写在这里而不是留个 TODO，是为了让耦合可见。
-            // add-static-constructors：兑现 #544 在此标注的耦合点——C# 允许**静态 ctor** 给
-            // 本类的 static readonly 赋值。限「本类」：静态 ctor 里写**别的类**的 static readonly
-            // 仍是错（对标 C#），故要比对 ClassName。
-            bool ok = false;
-            if (isStatic) {
-                BoundStaticGet sgt = target as BoundStaticGet;
-                ok = env.InStaticCtor && sgt.ClassName == env.ClassName;
-            } else {
-                ok = recvIsThis && env.InCtor() && fs.RequiredUnionType == null;
-            }
-            if (!ok) {
-                string whereTxt = isStatic ? "outside its initializer" : "outside constructor";
-                this._tc._diags.Error(DiagnosticCodes.ReadonlyAssignment,
-                    "cannot assign to readonly field `" + fs.Name + "` " + whereTxt, a.Span);
-            }
-        }
-        // fix-autoprop-getonly-backing-write：没有 setter 的属性此前**任何位置**都能赋值且静默写丢
-        // （落到「按源名 X 发 field_set」，而存储在 __prop_X）。这里补上唯一合法的写法边界：
-        //   `X { get; }`（auto，有后备字段）→ 仅 ctor 内 `this.X = v`（对标 C# CS0200 只读自动属性）；
-        //   `X { get {..} }`（计算，无存储）→ 任何位置都不可赋值。
-        // 静态属性不落这里（上面 BoundStaticGet+IsProp 分支已处理并返回）。
-        if (fs != null && fs.IsPropNoSetter) {
-            bool inCtorThis = recvIsThis && env.InCtor();
-            if (fs.PropBackingName.Length == 0) {
+        if (!field.IsProp) { return true; }
+        if (field.IsPropNoSetter) {
+            if (field.PropBackingName == "") {
                 this._tc._diags.Error(DiagnosticCodes.PropertyNoSetter,
-                    "cannot assign to property `" + fs.Name + "`: it has no setter", a.Span);
-            } else if (!inCtorThis) {
-                this._tc._diags.Error(DiagnosticCodes.PropertyNoSetter,
-                    "cannot assign to get-only property `" + fs.Name + "` outside constructor", a.Span);
+                    "cannot assign to property `" + field.Name + "`: it has no setter", span);
+                return false;
             }
+            if (!initializing) {
+                this._tc._diags.Error(DiagnosticCodes.PropertyNoSetter,
+                    "cannot assign to get-only property `" + field.Name + "` outside constructor", span);
+                return false;
+            }
+        } else if (field.SetterVis != "") {
+            this._tc._access.CheckAccess(field.SetterVis, field.ContainingTypeName, env, env.Symbols, "property setter", field.Name, span);
         }
-        // add-accessor-visibility：属性有 setter 但 setter 可见性比属性级更严（`public int P { get; private set; }`）
-        // → 写属性受 setter 可见性约束。FieldSymbol.Visibility 是属性级（getter），普通字段访问检查放行；这里
-        // 对 SetterVis 额外做一道 CheckAccess（本地类属性走 FieldSymbol 路径，不经导入类的 set_X CheckAccess）。
-        if (fs != null && fs.IsProp && !fs.IsPropNoSetter && fs.SetterVis != "") {
-            this._tc._access.CheckAccess(fs.SetterVis, fs.ContainingTypeName, env, env.Symbols, "property setter", fs.Name, a.Span);
-        }
+        return true;
     }
 
-    private void _checkStaticPropertyAssign(BoundStaticGet property, TypeEnv env, Span span) {
+    private bool _checkStaticWrite(BoundStaticGet access, Span span, TypeEnv env) {
+        if (access.IsProp) { return this._checkStaticPropertyAssign(access, env, span); }
+        Z42ClassType owner = access.OwnerCt;
+        if (owner == null) { owner = env.Symbols.GetClass(access.ClassName); }
+        if (owner == null) { return true; }
+        var field = owner.Fields.Get(access.FieldName) as FieldSymbol;
+        if (field == null) { return true; }
+        if (field.IsConst) {
+            this._tc._diags.Error(DiagnosticCodes.ConstAssignment, "cannot assign to const field `" + field.Name + "`", span);
+            return false;
+        }
+        if (field.IsReadonly && !(env.InStaticCtor && access.ClassName == env.ClassName)) {
+            this._tc._diags.Error(DiagnosticCodes.ReadonlyAssignment,
+                "cannot assign to readonly field `" + field.Name + "` outside its initializer", span);
+            return false;
+        }
+        return true;
+    }
+
+    private bool _checkStaticPropertyAssign(BoundStaticGet property, TypeEnv env, Span span) {
         var setter = property.PropSetterSymbol;
         if (setter != null) {
             this._tc._access.CheckAccess(setter.Visibility, setter.ContainingTypeName, env, env.Symbols,
                 "property setter", property.FieldName, span);
             this._tc._overload.CheckUnionSignature(setter, env.Symbols, span);
         }
-        if (property.PropSetter != "") { return; }
+        if (property.PropSetter != "") { return true; }
         if (property.PropBacking == "") {
             this._tc._diags.Error(DiagnosticCodes.PropertyNoSetter,
                 "cannot assign to property `" + property.FieldName + "`: it has no setter", span);
         } else if (!(env.InStaticCtor && property.ClassName == env.ClassName)) {
             this._tc._diags.Error(DiagnosticCodes.PropertyNoSetter,
                 "cannot assign to get-only property `" + property.FieldName + "` outside its static constructor", span);
-        }
+        } else { return true; }
+        return false;
     }
 
     internal void _rejectMustDisposeValue(BoundExpr val, Span sp, TypeEnv env) {
@@ -376,9 +321,4 @@ public sealed class AssignTyper {
         }
     }
 
-    // 从接收者类型取字段符号（class / 泛型实例）；非类或无此字段 → null。
-    private FieldSymbol _fieldOf(Z42Type recvType, string name) {
-        Z42ClassType cls = ExprTyper.ReceiverClass(recvType);
-        return cls == null ? null : cls.Fields.Get(name) as FieldSymbol;
-    }
 }

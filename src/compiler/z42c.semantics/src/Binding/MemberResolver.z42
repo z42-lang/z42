@@ -447,6 +447,7 @@ public sealed partial class MemberResolver {
                 Z42Type fType = MemberResolver._substGeneric(itFs.FieldType, instT);
                 BoundMember bm = new BoundMember(target, m.Name, fType, m.Span);
                 if (itFs.IsProp) {
+                    this._tc._access.CheckGetter(itFs, writing, env, m.Span);
                     MethodSymbol pg = this._tc._overload._findMethod(env.Symbols, itDef, "get_" + m.Name);
                     if (pg != null && pg.Signature != null) {
                         bm.InstGetter = this._instTypeParamGetter(target, itDef, pg, instT, m.Span);
@@ -520,9 +521,7 @@ public sealed partial class MemberResolver {
             FieldSymbol fs = this._findField(env.Symbols, ct, m.Name);
             if (fs != null) {
                 this._tc._access.CheckAccess(fs.Visibility, fs.ContainingTypeName, env, env.Symbols, "field", m.Name, m.Span);   // enforce-access-control
-                if (!writing && fs.GetterVis != "" && MemberResolver.IsUnionPropertyType(fs.FieldType)) {
-                    this._tc._access.CheckAccess(fs.GetterVis, fs.ContainingTypeName, env, env.Symbols, "property getter", fs.Name, m.Span);
-                }
+                this._tc._access.CheckGetter(fs, writing, env, m.Span);
                 this._tc._access.CheckDeprecatedF(fs, m.Name, m.Span);   // add-deprecated-directive
                 if (fs.RequiredUnionType != null && !this._tc._overload.CheckUnionField(fs, env.Symbols, m.Span)) {
                     return new BoundError("unavailable union field layout", new Z42ErrorType(), m.Span);
@@ -562,7 +561,7 @@ public sealed partial class MemberResolver {
             return new BoundMember(target, m.Name, new Z42ErrorType(), m.Span);
     }
 
-    private FieldSymbol _findField(SymbolTable symbols, Z42ClassType ct, string name) {
+    internal FieldSymbol _findField(SymbolTable symbols, Z42ClassType ct, string name) {
         Z42ClassType cur = ct;
         bool more = true;
         while (more) {
