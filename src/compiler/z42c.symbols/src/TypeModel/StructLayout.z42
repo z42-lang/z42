@@ -80,6 +80,18 @@ public sealed class StructLayoutInfo {
         this.FieldKinds = new int[0]; this.FieldTypeNames = new string[0]; this.FieldCount = 0;
         this.RefLeafOffsets = new int[0]; this.RefLeafKinds = new int[0]; this.RefLeafCount = 0;
     }
+    public int FieldIndexOf(string name) {
+        for (int i = 0; i < this.FieldCount; i++) {
+            if (this.FieldNames[i] == name) { return i; }
+        }
+        return -1;
+    }
+
+    public int InlineStructIndexOf(string name) {
+        int index = this.FieldIndexOf(name);
+        return index >= 0 && this.FieldKinds[index] == StructLeafKind.Struct ? index : -1;
+    }
+
     public void AddField(string name, int off, int size, int kind, string typeName) {
         if (this.FieldCount == this.FieldNames.Length) {
             int cap = this.FieldNames.Length * 2; if (cap == 0) { cap = 4; }
@@ -412,38 +424,17 @@ public sealed partial class StructLayout {
         return this.InlineLayoutOf(className).FieldCount > 0;
     }
 
-    // 某内联 struct 字段在对象字节区的对象相对 byte offset（**非**内联 struct 字段返 -1）。
-    // 供 codegen（stage 4）烘焙，同时作 `_isOwnerInlineField`/`_isInlineStructFieldRoot` 的判据
-    // （`>= 0` ⟺「是内联 struct 字段」）。
-    //
-    // unify-object-byte-layout PR-2：**判据仍走 InlineLayoutOf**（只含 struct 字段，非 struct 字段
-    // 不在其中 → 返 -1 → 判据 false → 走普通 FieldGet，绝不能误判基元/引用字段为内联 struct）；但
-    // 确认是内联 struct 字段后，返回的 **offset 改用 ObjectLayoutOf**（struct 字段夹在全部直接字段间的
-    // composed 对象布局 offset）——runtime 现把所有字段字节内联进 ScriptObject.bytes，struct 字段字节
-    // 窗口起点 = 其对象布局 offset。（无 base 类时 = composed offset；含 base 字段的派生类 base-shift
-    // 组合见后续。）
-    // generic-struct-erased-slot-value-copy（形态 ②）：内联字段的**struct 类型名**，取自内联布局。
-    // 泛型 class 的 `T` 字段静态类型是型参 `A`，从静态类型取不出 struct 名（`_blobStructName` 会
-    // 对它 `.Name()` 直接崩）。内联布局已按实例化算过，知道那是 `P2` —— 它才是权威来源。
+    // 泛型类的字段声明可能仍是型参，从闭合实例的内联布局取实际类型名。
     public string InlineFieldTypeName(string className, string fieldName) {
         StructLayoutInfo inl = this.InlineLayoutOf(className);
-        int i = 0;
-        while (i < inl.FieldCount) { if (inl.FieldNames[i] == fieldName) { return inl.FieldTypeNames[i]; } i = i + 1; }
-        return "";
+        int index = inl.FieldIndexOf(fieldName);
+        return index < 0 ? "" : inl.FieldTypeNames[index];
     }
 
+    // 只接受内联结构体字段，偏移取自包含基元和引用字段的完整对象布局。
     public int InlineFieldByteOffset(string className, string fieldName) {
-        // 判据：仅内联 struct 字段（InlineLayoutOf）才有内联 offset。
-        StructLayoutInfo inl = this.InlineLayoutOf(className);
-        bool found = false;
-        int i = 0;
-        while (i < inl.FieldCount) { if (inl.FieldNames[i] == fieldName) { found = true; break; } i = i + 1; }
-        if (!found) { return -1; }
-        // offset：取对象全字段布局中该 struct 字段的 composed offset。
-        StructLayoutInfo obj = this.ObjectLayoutOf(className);
-        int j = 0;
-        while (j < obj.FieldCount) { if (obj.FieldNames[j] == fieldName) { return obj.FieldOffsets[j]; } j = j + 1; }
-        return -1;
+        int index = this.ObjectFieldIndexOf(className, fieldName);
+        return index < 0 ? -1 : this.ObjectLayoutOf(className).FieldOffsets[index];
     }
 
     // ── unify-object-byte-layout PR-1：对象全字段布局（8B 引用，休眠元数据）───────────
