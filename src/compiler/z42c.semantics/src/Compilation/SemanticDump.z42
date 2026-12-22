@@ -114,20 +114,19 @@ public static class SemanticDump {
         FrontEndResult fe = FrontEnd.Check(src, "<input>", null);
         DiagnosticBag diags = fe.Diags;
         SemanticModel model = fe.Model;
-        string[] keys = model.Bodies.Keys();
-        string s = "";
-        int i = 0;
-        while (i < keys.Length) {
-            if (i > 0) { s = s + "\n"; }
-            s = s + keys[i] + ": " + model.GetBody(keys[i]).Dump();
-            i = i + 1;
-        }
+        var map = model.Bodies;
+        var used = map.UsedArr();
+        var bodies = map.ValArr();
         int ec = diags.ErrorCount();
-        if (ec > 0) {
-            if (s != "") { s = s + "\n"; }
-            s = s + "(" + ec.ToString() + " error(s))";
+        string[] lines = new string[map.Count() + (ec > 0 ? 1 : 0)];
+        int n = 0;
+        for (int i = 0; i < used.Length; i++) {
+            if (!used[i]) { continue; }
+            var body = bodies[i] as BoundStmt;
+            lines[n++] = map.KeyAt(i) + ": " + body.Dump();
         }
-        return s;
+        if (ec > 0) { lines[n] = "(" + ec.ToString() + " error(s))"; }
+        return String.Join("\n", lines);
     }
 
     // 首条诊断的 "line:col"（span 链验证；无诊断 → ""）。
