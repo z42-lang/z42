@@ -43,6 +43,26 @@ impl ArrayObject {
         }
     }
 
+    /// Search packed integer cells at their actual atomic width. A needle
+    /// outside the stored domain cannot match; truncating it would alias a
+    /// different value (e.g. 255 and -1 in byte storage).
+    pub(crate) fn search_integer_elems(
+        &self, needle: i64, mut range: std::ops::Range<usize>, backwards: bool,
+    ) -> Option<usize> {
+        debug_assert!(range.end <= self.len());
+        let cells = self.cells();
+        let mut search = |width: usize, bits: u64| {
+            let matches = |&i: &usize| cells.load_bits(i * width, width) == Some(bits);
+            if backwards { range.rfind(matches) } else { range.find(matches) }
+        };
+        match self.mode() {
+            ArrayMode::Bytes => search(1, u8::try_from(needle).ok()? as u64),
+            ArrayMode::I32 => search(4, i32::try_from(needle).ok()? as u32 as u64),
+            ArrayMode::I64 => search(8, needle as u64),
+            _ => None,
+        }
+    }
+
     /// Search a checked range with string/null equality. The caller checks the
     /// declared element type; a non-string value declines to custom equality.
     pub(crate) fn search_string_elems(&self, value: &Value, range: std::ops::Range<usize>,
