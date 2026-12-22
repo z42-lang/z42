@@ -119,3 +119,24 @@ void bench_toml_write_nested(Bencher b) {
     var doc = TomlValue.Parse(_doc());
     b.iter(() => { GC.KeepAlive(TomlValue.Stringify(doc)); });
 }
+
+void _lookup(Bencher b, int count) {
+    var table = TomlValue.OfTable();
+    string[] keys = new string[count];
+    for (int i = 0; i < count; i++) {
+        keys[i] = "field_" + i.ToString();
+        table.Set(keys[i], TomlValue.OfLong(1));
+    }
+    Assert.Equal(count, table.Count());
+    b.iter(() => {
+        long sum = 0L;
+        for (int i = 0; i < count; i++) { sum += table.Get(keys[i]).AsLong(); }
+        GC.KeepAlive(sum);
+    });
+}
+
+[Benchmark]
+void bench_toml_lookup_small(Bencher b) { _lookup(b, 8); }
+
+[Benchmark]
+void bench_toml_lookup_large(Bencher b) { _lookup(b, 256); }

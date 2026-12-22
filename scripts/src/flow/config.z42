@@ -41,22 +41,18 @@ class FlowConfig {
     }
 }
 
-string[] _flowList(TomlValue v, string key) {
-    if (!v.ContainsKey(key)) { return new string[0]; }
-    TomlValue a = v.Get(key);
+string[] _flowList(TomlValue a, string key) {
     if (!a.IsArray()) { throw new Exception("flows.toml: " + key + " must be an array"); }
-    var result = new List<string>();
-    for (int i = 0; i < a.Count(); i = i + 1) {
-        if (!a.At(i).IsString() || a.At(i).AsString().Length == 0) {
+    string[] result = new string[a.Count()];
+    for (int i = 0; i < result.Length; i++) {
+        var item = a.At(i);
+        string text = item.IsString() ? item.AsString() : "";
+        if (text.Length == 0) {
             throw new Exception("flows.toml: " + key + " must contain nonempty strings");
         }
-        result.Add(a.At(i).AsString());
+        result[i] = text;
     }
-    return result.ToArray();
-}
-
-bool _flowBool(TomlValue v, string key, bool fallback) {
-    return v.ContainsKey(key) ? v.Get(key).AsBool() : fallback;
+    return result;
 }
 
 void _flowKeys(TomlValue v, string[] allowed, string location) {
@@ -74,43 +70,55 @@ FlowConfig _flowParse(string text) {
     if (doc.Get("version").AsLong() != 1L) { throw new Exception("flows.toml: unsupported version"); }
     var cfg = new FlowConfig();
     cfg.Digest = _flowDigest(text);
-    cfg.Full = _flowList(doc, "full");
+    cfg.Full = doc.ContainsKey("full") ? _flowList(doc.Get("full"), "full") : new string[0];
     TomlValue table = doc.Get("flows");
     string[] keys = table.Keys();
     Array.Sort(keys);
-    var nodes = new List<FlowNode>();
-    foreach (var key in keys) { nodes.Add(_flowParseNode(key, table.Get(key))); }
-    cfg.Nodes = nodes.ToArray();
+    cfg.Nodes = new FlowNode[keys.Length];
+    for (int i = 0; i < keys.Length; i++) {
+        string key = keys[i];
+        cfg.Nodes[i] = _flowParseNode(key, table.Get(key));
+    }
     TomlValue inputs = doc.Get("inputs");
-    var rules = new List<FlowInput>();
-    for (int i = 0; i < inputs.Count(); i = i + 1) { rules.Add(_flowParseInput(inputs.At(i))); }
-    cfg.Inputs = rules.ToArray();
+    cfg.Inputs = new FlowInput[inputs.Count()];
+    for (int i = 0; i < cfg.Inputs.Length; i++) { cfg.Inputs[i] = _flowParseInput(inputs.At(i)); }
     _flowValidate(cfg);
     return cfg;
 }
 
 FlowNode _flowParseNode(string id, TomlValue v) {
-    _flowKeys(v, new string[]{ "command", "affects", "requires", "stages", "outputs", "outside", "job", "ci_command" }, id);
     var n = new FlowNode();
     n.Id = id;
-    n.Job = v.ContainsKey("job") ? v.Get("job").AsString() : id;
-    n.CiCommand = _flowList(v, "ci_command");
-    n.Command = _flowList(v, "command"); n.Affects = _flowList(v, "affects");
-    n.Requires = _flowList(v, "requires"); n.Stages = _flowList(v, "stages");
-    n.Outputs = _flowList(v, "outputs"); n.Outside = _flowBool(v, "outside", false);
+    n.Job = id;
+    foreach (var (key, value) in v.Entries()) {
+        if (key == "command") { n.Command = _flowList(value, key); }
+        else if (key == "ci_command") { n.CiCommand = _flowList(value, key); }
+        else if (key == "affects") { n.Affects = _flowList(value, key); }
+        else if (key == "requires") { n.Requires = _flowList(value, key); }
+        else if (key == "stages") { n.Stages = _flowList(value, key); }
+        else if (key == "outputs") { n.Outputs = _flowList(value, key); }
+        else if (key == "job") { n.Job = value.AsString(); }
+        else if (key == "outside") { n.Outside = value.AsBool(); }
+        else { throw new Exception("flows.toml: unknown " + id + " key '" + key + "'"); }
+    }
     _flowValidateCommand(n.Command, id);
     _flowValidateCommand(n.CiCommand, id);
     return n;
 }
 
 FlowInput _flowParseInput(TomlValue v) {
-    _flowKeys(v, new string[]{ "id", "include", "exclude", "select", "workspace", "relative", "docs", "publish" }, "input");
     var r = new FlowInput();
-    r.Id = v.Get("id").AsString(); r.Include = _flowList(v, "include");
-    r.Exclude = _flowList(v, "exclude"); r.Select = _flowList(v, "select");
-    r.Relative = _flowList(v, "relative");
-    r.Workspace = v.ContainsKey("workspace") ? v.Get("workspace").AsString() : "";
-    r.Docs = _flowBool(v, "docs", false); r.Publish = _flowBool(v, "publish", true);
+    foreach (var (key, value) in v.Entries()) {
+        if (key == "id") { r.Id = value.AsString(); }
+        else if (key == "include") { r.Include = _flowList(value, key); }
+        else if (key == "exclude") { r.Exclude = _flowList(value, key); }
+        else if (key == "select") { r.Select = _flowList(value, key); }
+        else if (key == "relative") { r.Relative = _flowList(value, key); }
+        else if (key == "workspace") { r.Workspace = value.AsString(); }
+        else if (key == "docs") { r.Docs = value.AsBool(); }
+        else if (key == "publish") { r.Publish = value.AsBool(); }
+        else { throw new Exception("flows.toml: unknown input key '" + key + "'"); }
+    }
     if (r.Id.Length == 0 || r.Include.Length == 0) { throw new Exception("flows.toml: input needs id and include"); }
     if (r.Workspace.Length == 0 && r.Relative.Length > 0) { throw new Exception("flows.toml: relative needs workspace"); }
     return r;
@@ -125,12 +133,13 @@ void _flowValidate(FlowConfig cfg) {
         inputs.Add(r.Id);
         foreach (var id in r.Select) { cfg.Find(id); }
     }
+    var stageKeys = _gateStageKeys();
     foreach (var n in cfg.Nodes) {
         foreach (var id in n.Affects) { cfg.Find(id); }
         foreach (var id in n.Requires) { cfg.Find(id); }
         foreach (var output in n.Outputs) { _flowValidateOutput(output); }
         foreach (var stage in n.Stages) {
-            if (stage != "@z42" && stage != "@all" && !_strIn(_gateStageKeys(), stage)) {
+            if (stage != "@z42" && stage != "@all" && !_strIn(stageKeys, stage)) {
                 throw new Exception("flows.toml: unknown gate stage " + stage);
             }
         }
