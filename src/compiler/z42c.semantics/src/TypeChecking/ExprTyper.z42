@@ -382,7 +382,7 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
             || e is DictLitExpr || e is EmptyBraceLitExpr;
     }
 
-    // 合成局部名计数器（$c0, $c1, ...）——集合字面量与对象初始化器脱糖共用，故留 hub。
+    // 集合字面量、对象初始化器、视图和读改写共用的合成局部名。
     internal string _freshColl() {
         string n = "$c" + this._collSeq.ToString();
         this._collSeq = this._collSeq + 1;
@@ -658,7 +658,8 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
     }
 
     private BoundExpr _bindUnary(UnaryExpr u, TypeEnv env) {
-        if ((u.Op == "++" || u.Op == "--" || u.Op == "pre++" || u.Op == "pre--") && ViewBinding.Reverse(u.Operand)) {
+        bool writes = u.Op == "++" || u.Op == "--" || u.Op == "pre++" || u.Op == "pre--";
+        if (writes && ViewBinding.Reverse(u.Operand)) {
             return ViewBinding.Update(this._tc, u.Operand, u.Op, null, env);
         }
         if (u.Op == "await") { return AsyncSemantics.BindAwait(this._tc, u.Operand, u.Span, env); }
@@ -666,7 +667,7 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
         if (u.Op == "sync")  { return AsyncSemantics.BindSync(this._tc, u.Operand, u.Span, env); }
         if (u.Op == "spawn") { return AsyncSemantics.BindSpawn(this._tc, u.Operand, u.Span, env); }
         BoundExpr operand = this._bindExpr(u.Operand, env);
-        if (u.Operand is IndexExpr && (u.Op == "++" || u.Op == "--" || u.Op == "pre++" || u.Op == "pre--")) {
+        if (writes && u.Operand is IndexExpr) {
             var update = ViewBinding.IndexedUpdate(this._tc, u.Operand, operand, u.Op, null, env);
             if (update != null) return update;
         }
@@ -674,15 +675,18 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
         if (ot is Z42ErrorType) {
             return new BoundUnary(u.Op, operand, new Z42ErrorType(), u.Span);
         }
-        bool writes = u.Op == "++" || u.Op == "--" || u.Op == "pre++" || u.Op == "pre--";
-        if (writes) { this.MarkCaptureWrite(operand); }
-        if (writes && AssignTyper.IsReadOnlySizeMember(operand)) {
-            this._tc._diags.Error(DiagnosticCodes.AssignTargetNotLvalue, "cannot modify a read-only size member", u.Span);
-            return new BoundUnary(u.Op, operand, new Z42ErrorType(), u.Span);
+        if (writes) {
+            this.MarkCaptureWrite(operand);
+            if (AssignTyper.IsReadOnlySizeMember(operand)) {
+                this._tc._diags.Error(DiagnosticCodes.AssignTargetNotLvalue, "cannot modify a read-only size member", u.Span);
+                return new BoundUnary(u.Op, operand, new Z42ErrorType(), u.Span);
+            }
+            var update = new UpdateTarget(this, env, operand, true);
+            return update.Wrap(this._bindBuiltinUnary(u, update.Target, ot));
         }
         // fix-unary-op-overload：用户类型的一元重载（op_UnaryNegation / op_UnaryPlus /
         // op_LogicalNot / op_OnesComplement）——镜像 BindBinaryBound 的次序：先 op_ 派发、
-        // 不命中回落原生表（数值 / bool 零行为变化）。`++`/`--` 不在一元表（`""`）天然跳过。
+        // 不命中回落原生表。自增自减已在上面按写入处理。
         // 泛型型参的约束派发（二元有）刻意不做：现有协议未声明一元操作符。
         if (ot is Z42ClassType && !ot.IsScalarType()) {
             string unaryMethod = TypeFactsTc._unaryOperatorMethodNameTc(u.Op);
@@ -704,6 +708,10 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
         if (u.Op == "~" && TypeFacts.IsEnum(ot)) {
             return new BoundUnary(u.Op, operand, ot, u.Span);
         }
+        return this._bindBuiltinUnary(u, operand, ot);
+    }
+
+    private BoundExpr _bindBuiltinUnary(UnaryExpr u, BoundExpr operand, Z42Type ot) {
         BinaryRule rule = BinaryTypeTable.LookupUnary(u.Op);
         if (!rule.Known) {
             return new BoundUnary(u.Op, operand, ot, u.Span);

@@ -141,6 +141,13 @@ public sealed class BoundMember : BoundExpr {
     public BoundMember(BoundExpr target, string memberName, Z42Type type, Span span) { this.Span = span;
         this.Target = target; this.MemberName = memberName; this._type = type; this.InstGetter = null;
     }
+    // 绑定期间固定写入接收者时，泛型属性的读取也要走同一临时局部。
+    internal void SetReceiver(BoundExpr receiver) {
+        this.Target = receiver;
+        if (this.InstGetter is BoundConvert conversion && conversion.E is BoundCall getter) {
+            getter.Receiver = receiver;
+        }
+    }
     public override Z42Type Type() { return this._type; }
     public override R Accept<R, D>(IBoundExprVisitor<R, D> v, D d) { return v.VisitMember(this, d); }
     public override string  Dump() {

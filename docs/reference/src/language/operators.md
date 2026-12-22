@@ -151,7 +151,7 @@ c >>> 1         // 9223372036854775807 —— 无符号类型上与 `>>` 等价
 ## 复合赋值
 
 对 `+=` 和 `-=`，先查左侧类型是否声明了对应的[实例重载](operator-overloading.md#复合赋值重载)。
-命中时左侧只求值一次，无需写回。以下等价式、类型规则和求值次数适用于**没有对应实例重载**的情况。
+命中时左侧只求值一次，无需写回。没有对应实例重载时，下表的 `x` 表示已确定的同一个存储位置。
 
 | 运算符 | 等价于 | 运算符 | 等价于 |
 |--------|--------|--------|--------|
@@ -186,29 +186,29 @@ flags |= 0x4;
 
 局部变量、数组元素、实例字段、嵌套 struct 字段、静态字段、静态属性，包括跨包导入的成员。
 
-### ⚠️ 左值的下标 / 接收者会求值两次
+### 复合赋值和自增自减只定位一次
+
+先求接收者，再求下标，读取原值后才计算右侧。写回时沿用第一次确定的位置。
+例如 `arr[Next()] += 5` 只调用一次 `Next()`。
 
 ```z42
 using Std.IO;
 
-class Counter {
-    public static int Side = 0;
-    public static int F() { Counter.Side = Counter.Side + 1; return 0; }
-}
+int Next(ref int calls) { return calls++; }
 
 void Main() {
-    int[] arr = [10, 20, 30];
-    arr[Counter.F()] += 5;
-    Console.WriteLine($"arr0={arr[0]} calls={Counter.Side}");   // arr0=15 calls=2
+    int[] arr = [10, 20];
+    int calls = 0;
+    arr[Next(ref calls)] += 5;
+    Console.WriteLine($"{arr[0]}, {arr[1]}, calls={calls}");   // 15, 20, calls=1
 }
 ```
 
-结果值是对的，但 `F()` 被调用了 **2 次**。左值里有副作用时，先把它算进一个局部变量：
+即使右侧修改了下标变量，写入位置也保持不变。例如 `i` 初值为 `0` 时，
+`arr[i] += (i = 1)` 更新 `arr[0]`。普通赋值 `arr[i] = (i = 1)` 先计算右侧，写入 `arr[1]`。
 
-```z42
-int i = Counter.F();
-arr[i] += 5;              // F() 只调一次
-```
+`++` 和 `--` 也只定位一次。后缀形式返回旧值，前缀形式返回新值。
+更新属性时，先调用一次 getter 读取旧值，再调用一次 setter 写回。
 
 ## `default(T)`
 
