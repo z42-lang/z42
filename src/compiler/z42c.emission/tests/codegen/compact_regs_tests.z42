@@ -191,3 +191,29 @@ void test_cross_block_reuse_stops_at_backedges_and_debug_locals() {
         Assert.False(named.Blocks[1].Instrs[i].DefReg().Id == 2);
     }
 }
+
+[Test]
+void test_unary_temporaries_reuse_higher_numbered_owners_after_last_read() {
+    var value = new TypedReg(0, IrType.I32);
+    var types = new int[26];
+    types[0] = IrType.I32;
+    var ops = new IrInstr[25];
+    for (int i = 0; i < 25; i++) {
+        types[25 - i] = IrType.I32;
+        var next = new TypedReg(25 - i, IrType.I32);
+        ops[i] = new BitNotInstr(next, value);
+        value = next;
+    }
+    var b = new IrBlock("entry", ops, 25, new RetTerm(true, value), true);
+    var f = new IrFunction("reverse", 1, "int", true, new IrBlock[] { b }, 1, 26, "Interp",
+        new string[] { "int" }, 1, types, 26, new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
+    var m = new IrModule("fixture", new string[] { "" }, 1, new IrClassDesc[0], 0, new IrFunction[] { f }, 1);
+    IrOptPipeline.Run(m, Opt.CompactRegs);
+    Assert.Equal(3, f.MaxReg);
+    Assert.Equal(ops[0].DefReg().Id, ops[2].DefReg().Id);
+    Assert.Equal(ops[24].DefReg().Id, b.Term.ReadReg().Id);
+    for (int i = 1; i < 25; i++) {
+        Assert.Equal(ops[i - 1].DefReg().Id, ops[i].ReadAt(0).Id);
+        Assert.False(ops[i].DefReg().Id == ops[i].ReadAt(0).Id);
+    }
+}
