@@ -4,7 +4,51 @@ using Z42.Symbols;
 using Z42.Syntax;
 using Z42.Optimization;
 
+internal sealed class PendingSlotCall {
+    public int Block;
+    public int Index;
+    public PendingSlotCall Next;
+}
+
 public sealed partial class EmitContext {
+    private PendingSlotCall _slotCalls;
+
+    internal void RecordSlotCall() {
+        if (this.BlockCount == 0 || !this.DevirtEnabled()) { return; }
+        var site = new PendingSlotCall();
+        site.Block = this.BlockCount;
+        site.Index = this.CurCount;
+        site.Next = this._slotCalls;
+        this._slotCalls = site;
+    }
+
+    // Entry definitions dominate all later blocks. Count writes only after
+    // lowering the entire function, including loop backedges and address takes.
+    internal void ResolveSlotCalls(IrFunction f) {
+        if (this._slotCalls == null || this.Symbols == null || f.ExcCount != 0
+            || this.RetIsStruct) { return; }
+        int[] defs = IrRegCounts.Defs(f);
+        ObjNewInstr[] exact = new ObjNewInstr[defs.Length];
+        IrBlock entry = f.Blocks[0];
+        for (int i = 0; i < entry.InstrCount; i++) {
+            IrInstr ins = entry.Instrs[i];
+            TypedReg dst = ins.DefReg();
+            if (dst == null || dst.Id < f.ParamCount || dst.Type != IrType.Ref || defs[dst.Id] != 1) { continue; }
+            if (ins is ObjNewInstr obj) { exact[dst.Id] = obj; }
+            if (ins is CopyInstr cp && cp.Src.Type == IrType.Ref) { exact[dst.Id] = exact[cp.Src.Id]; }
+        }
+        for (PendingSlotCall site = this._slotCalls; site != null; site = site.Next) {
+            IrBlock block = f.Blocks[site.Block];
+            VCallInstr call = block.Instrs[site.Index] as VCallInstr;
+            if (call == null) { continue; }
+            string target = this._allocatedTarget(exact[call.Obj.Id], call.Method, call.ArgCount, true);
+            if (target == "") { continue; }
+            IrInstr direct = CallPlan.Instance(call.Dst, call.Obj, target, "", call.Args, call.ArgCount, null, null, 0);
+            direct.LineRef = call.LineRef;
+            block.Instrs[site.Index] = direct;
+        }
+    }
+
     // Follow only a straight-line chain of copies and integer literals.
     // No calls, address writes, casts or merges may intervene after allocation.
     private ObjNewInstr _freshObject(int id) {
@@ -24,7 +68,10 @@ public sealed partial class EmitContext {
 
     internal string FreshTarget(TypedReg recv, string key, int argc, bool viaSlot) {
         if (!this.DevirtEnabled() || this.Symbols == null) { return ""; }
-        ObjNewInstr obj = this._freshObject(recv.Id);
+        return this._allocatedTarget(this._freshObject(recv.Id), key, argc, viaSlot);
+    }
+
+    private string _allocatedTarget(ObjNewInstr obj, string key, int argc, bool viaSlot) {
         if (obj == null || obj.TypeArgCount != 0) { return ""; }
         Z42ClassType ct = this.Symbols.GetClass(obj.ClassName);
         if (ct == null || ct.IsStruct || ct.GenericParamCount != 0 || !this.IsLocalClass(ct)

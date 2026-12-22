@@ -16,7 +16,19 @@ int Select(bool replace) {
     return value.Read(7);
 }
 
+int Loop(bool replace) {
+    IReader reader = new First();
+    int sum = 0;
+    for (int i = 0; i < 3; i++) {
+        sum += reader.Read(7);
+        if (replace) { reader = new Second(); }
+    }
+    return sum;
+}
+
 void Main() {
+    Assert.Equal(24, Loop(false));
+    Assert.Equal(26, Loop(true));
     IReader reader = new First();
     Assert.Equal(8, reader.Read(7));
     reader = new Second();
