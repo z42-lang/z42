@@ -1,0 +1,71 @@
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+// A multi-definition integer is constant if all its writes agree and no
+// executable path from entry can read it before the first write. The normal
+// dead-branch pass prunes infeasible edges before the next simplification.
+internal static class IrJoinConstants {
+    public static void Record(IrFunction f, int[] defs, bool[] known, long[] values) {
+        if (f.BlockCount < 2 || f.ExcCount != 0 || IrAsync.MaySuspend(f)) { return; }
+        int[] matches = null;
+        for (int bi = 0; bi < f.BlockCount; bi++) {
+            IrBlock b = f.Blocks[bi];
+            for (int i = 0; i < b.InstrCount; i++) {
+                ConstI64Instr c = b.Instrs[i] as ConstI64Instr;
+                if (c == null || c.Dst.Id < f.ParamCount || defs[c.Dst.Id] < 2
+                    || (c.Dst.Type != IrType.I32 && c.Dst.Type != IrType.I64)) { continue; }
+                int id = c.Dst.Id;
+                if (id >= f.RegTypeCount || f.RegTypes[id] != c.Dst.Type) { continue; }
+                if (matches == null) { matches = new int[defs.Length]; }
+                long value = IrOptInfo.ConstI64Val(c);
+                if (matches[id] == 0) { values[id] = value; }
+                if (values[id] == value) { matches[id]++; }
+            }
+        }
+        if (matches == null) { return; }
+        LoopCfg cfg = null;
+        for (int id = f.ParamCount; id < matches.Length; id++) {
+            // Address takes and nonliteral writes count in defs, never matches.
+            if (matches[id] == 0 || matches[id] != defs[id]) { continue; }
+            if (cfg == null) { cfg = IrLoopUtil.BuildCfg(f); }
+            if (cfg != null && IrJoinConstants._covered(f, cfg, id)) { known[id] = true; }
+        }
+    }
+
+    // Traverse only the subgraph where the value is still undefined. Each
+    // block enters the worklist at most once, including on loop backedges.
+    private static bool _covered(IrFunction f, LoopCfg cfg, int id) {
+        bool[] seen = new bool[f.BlockCount];
+        int[] work = new int[f.BlockCount];
+        int count = 1;
+        work[0] = 0;
+        seen[0] = true;
+        while (count > 0) {
+            count--;
+            int bi = work[count];
+            IrBlock b = f.Blocks[bi];
+            bool defined = false;
+            for (int i = 0; i < b.InstrCount; i++) {
+                IrInstr ins = b.Instrs[i];
+                if (ins is ConstI64Instr c && c.Dst.Id == id) { defined = true; break; }
+                for (int j = 0; j < ins.ReadCount(); j++) {
+                    TypedReg r = ins.ReadAt(j);
+                    if (r != null && r.Id == id) { return false; }
+                }
+            }
+            if (defined) { continue; }
+            if (!b.HasTerm) { return false; }
+            TypedReg term = b.Term.ReadReg();
+            if (term != null && term.Id == id) { return false; }
+            for (int edge = 0; edge < 2; edge++) {
+                int next = edge == 0 ? cfg.S0[bi] : cfg.S1[bi];
+                if (next < 0 || seen[next]) { continue; }
+                seen[next] = true;
+                work[count] = next;
+                count++;
+            }
+        }
+        return true;
+    }
+}
