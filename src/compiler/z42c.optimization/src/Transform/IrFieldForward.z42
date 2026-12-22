@@ -22,6 +22,7 @@ internal static class IrFieldForward {
         bool changed = false;
         for (int bi = 0; bi < f.BlockCount; bi++) {
             IrBlock b = f.Blocks[bi];
+            bool removed = false;
             for (int i = 0; i < b.InstrCount; i++) {
                 IrInstr ins = b.Instrs[i];
                 if (bi == 0 && ins is ObjNewInstr obj && obj.StackAlloc && obj.TypeArgCount == 0
@@ -29,23 +30,49 @@ internal static class IrFieldForward {
                     if (local == null) { local = new ObjNewInstr[f.MaxReg + 2]; }
                     local[obj.Dst.Id] = obj;
                 }
-                // Adjacency excludes calls, intervening aliases and source redefinitions.
-                if (local == null || i == 0 || !(ins is FieldGetInstr)
-                    || !(b.Instrs[i - 1] is FieldSetInstr)) { continue; }
-                FieldGetInstr get = ins as FieldGetInstr;
-                FieldSetInstr set = b.Instrs[i - 1] as FieldSetInstr;
-                ObjNewInstr origin = local[get.Obj.Id];
-                if (origin == null || get.Obj.Id != set.Obj.Id || get.Field != set.Field
-                    || get.Readonly || get.IsArrayLength || get.Dst.Type != set.Val.Type
-                    || !IrFieldForward._exactField(m, origin.ClassName, get)) { continue; }
+                if (local == null || !(ins is FieldSetInstr)) { continue; }
+                var set = ins as FieldSetInstr;
+                ObjNewInstr origin = local[set.Obj.Id];
+                if (origin == null || !IrFieldForward._exactField(m, origin.ClassName, set)) { continue; }
+                if (IrFieldForward._forward(b, i, set)) {
+                    changed = true;
+                    if (b.Instrs[i] == null) { removed = true; }
+                }
+            }
+            if (local == null) { return false; }
+            if (!removed) { continue; }
+            int keep = 0;
+            for (int i = 0; i < b.InstrCount; i++) {
+                if (b.Instrs[i] != null) { b.Instrs[keep++] = b.Instrs[i]; }
+            }
+            b.InstrCount = keep;
+        }
+        return changed;
+    }
+
+    // Only cross non-throwing, effect-free operations. A second store
+    // kills the first even when the original value register was reused.
+    private static bool _forward(IrBlock b, int at, FieldSetInstr set) {
+        bool stable = true;
+        for (int i = at + 1; i < b.InstrCount; i++) {
+            IrInstr ins = b.Instrs[i];
+            if (ins is FieldSetInstr next) {
+                if (next.Obj.Id != set.Obj.Id || next.Field != set.Field || next.Val.Type != set.Val.Type) { return false; }
+                b.Instrs[at] = null;
+                return true;
+            }
+            if (ins is FieldGetInstr get) {
+                if (!stable || get.Obj.Id != set.Obj.Id || get.Field != set.Field
+                    || get.Readonly || get.IsArrayLength || get.Dst.Type != set.Val.Type) { return false; }
                 var copy = new CopyInstr(get.Dst, set.Val);
                 copy.LineRef = get.LineRef;
                 b.Instrs[i] = copy;
-                changed = true;
+                return true;
             }
-            if (local == null) { return false; }
+            if (!ins.IsPure() || ins is LoadLocalAddrInstr) { return false; }
+            if (IrOptInfo.DstId(ins) == set.Val.Id) { stable = false; }
         }
-        return changed;
+        return false;
     }
 
     // Require the declared storage width too. Matching IR tags alone cannot
@@ -54,15 +81,15 @@ internal static class IrFieldForward {
         return (field.Type == "int" && tag == IrType.I32) || (field.Type == "long" && tag == IrType.I64);
     }
 
-    private static bool _exactField(IrModule m, string name, FieldGetInstr get) {
+    private static bool _exactField(IrModule m, string name, FieldSetInstr set) {
         for (int i = 0; i < m.ClassCount; i++) {
             IrClassDesc c = m.Classes[i];
             if (c.Name != name) { continue; }
             if (c.HasBase && c.BaseName != "Std.Object") { return false; }
             for (int j = 0; j < c.FieldCount; j++) {
                 IrFieldDesc field = c.Fields[j];
-                if (field.Name != get.Field) { continue; }
-                return field.AttrCount == 0 && IrFieldForward.MatchesStorage(field, get.Dst.Type);
+                if (field.Name != set.Field) { continue; }
+                return field.AttrCount == 0 && IrFieldForward.MatchesStorage(field, set.Val.Type);
             }
             return false;
         }
