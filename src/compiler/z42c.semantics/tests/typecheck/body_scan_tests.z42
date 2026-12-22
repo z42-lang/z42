@@ -1,0 +1,37 @@
+namespace BodyScanTests;
+
+using Std.Harness;
+using Z42.Semantics;
+using Z42.Symbols;
+
+[Test]
+void dependencies_follow_live_bodies_after_replacement_and_growth() {
+    var symbols = new SymbolTable();
+    var model = new SemanticModel(symbols);
+    Assert.Equal(0, DepUseCollector.Collect(model).Length);
+    for (int i = 0; i < 80; i++) {
+        string name = i == 0 ? "Replaced" : (i == 1 ? "Start" : "Run");
+        symbols.NoteFuncOrigin(name, "Tools", "test.tools");
+        var call = BoundCall.Free(name, new BoundExpr[0], 0, null, null);
+        call.FreeNs = "Tools";
+        call.FreeImported = true;
+        model.AddBody("Body" + i.ToString(), new BoundExprStmt(call, null));
+    }
+    model.AddBody("Body0", new BoundBlock(new BoundStmt[0], 0, null));
+    string[] deps = DepUseCollector.Collect(model);
+    Assert.Equal(2, deps.Length);
+    Assert.Equal("Tools#test.tools#Tools.Run", deps[0]);
+    Assert.Equal("Tools#test.tools#Tools.Start", deps[1]);
+}
+
+[Test]
+void dump_separates_live_bodies_and_diagnostic_count() {
+    Assert.Equal("", SemanticDump.DumpAll(""));
+    string src = "int First() { return 1; } int Second() { return 2; }";
+    string dump = SemanticDump.DumpAll(src);
+    string first = "First: " + SemanticDump.DumpBody(src, "First");
+    string second = "Second: " + SemanticDump.DumpBody(src, "Second");
+    Assert.True(dump == first + "\n" + second || dump == second + "\n" + first);
+    string bad = SemanticDump.DumpAll("int Bad() { return missing; }");
+    Assert.True(bad.EndsWith("\n(1 error(s))"));
+}

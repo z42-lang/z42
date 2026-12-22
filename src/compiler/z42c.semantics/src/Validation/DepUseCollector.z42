@@ -41,9 +41,12 @@ public sealed class DepUseCollector : IBoundExprVisitor<Unit, Unit>, IBoundStmtV
     // 方法体 + 静态字段初始化器（与 emission 发射的范围一致）。
     public static string[] Collect(SemanticModel model) {
         DepUseCollector c = new DepUseCollector(model.Symbols);
-        string[] keys = model.Bodies.Keys();
-        int i = 0;
-        while (i < keys.Length) { c._stmt(model.GetBody(keys[i])); i = i + 1; }
+        // 绑定已完成，遍历期间不会写入 Bodies。按槽扫描与 Keys() 使用相同顺序。
+        var used = model.Bodies.UsedArr();
+        var bodies = model.Bodies.ValArr();
+        for (int i = 0; i < used.Length; i++) {
+            if (used[i]) { c._stmt(bodies[i] as BoundStmt); }
+        }
         int s = 0;
         while (s < model.SiCount) { c._expr(model.SiInit[s]); s = s + 1; }
         return c.Items();
