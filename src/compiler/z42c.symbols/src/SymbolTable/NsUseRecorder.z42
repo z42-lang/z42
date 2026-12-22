@@ -7,6 +7,8 @@
 // 线程安全：每个文件一个 TypeChecker、一份记录器，并行段内互不共享。
 namespace Z42.Symbols;
 
+using Z42.IR;
+
 public sealed class NsUseRecorder {
     public string[] Items;
     public int      Count;
@@ -35,18 +37,45 @@ public sealed class NsUseRecorder {
     public string[] DepItems;
     public int      DepCount;
 
+    // 小集合直接扫描首现序数组。第九个不同条目触发建索引，后续插入只探测一次。
+    private StrMap _depIndex;
+
     public void NoteDep(string entry) {
         if (!this.Active) { return; }
-        if (this.DepItems == null) { this.DepItems = new string[4]; this.DepCount = 0; }
-        int i = 0;
-        while (i < this.DepCount) { if (this.DepItems[i] == entry) { return; } i = i + 1; }
-        if (this.DepCount == this.DepItems.Length) {
-            string[] b = new string[this.DepItems.Length * 2];
-            int k = 0; while (k < this.DepCount) { b[k] = this.DepItems[k]; k = k + 1; }
-            this.DepItems = b;
+        int n = this.DepCount;
+        if (this.DepItems == null) { this.DepItems = new string[4]; }
+        else if (this._depIndex != null) {
+            if (!this._depIndex.TryAdd(entry, entry)) { return; }
+        } else {
+            for (int i = 0; i < n; i++) {
+                if (this.DepItems[i] == entry) { return; }
+            }
         }
-        this.DepItems[this.DepCount] = entry;
-        this.DepCount = this.DepCount + 1;
+        if (n == this.DepItems.Length) { this._growDeps(n, entry); }
+        this.DepItems[n] = entry;
+        this.DepCount = n + 1;
+    }
+
+    private void _growDeps(int n, string entry) {
+        this.DepItems = Array.Resize(this.DepItems, n * 2);
+        if (n < 8 || this._depIndex != null) { return; }
+        this._depIndex = new StrMap();
+        this._depIndex.EnsureCapacity(n * 2);
+        for (int i = 0; i < n; i++) {
+            string key = this.DepItems[i];
+            this._depIndex.Put(key, key);
+        }
+        this._depIndex.Put(entry, entry);
+    }
+
+    public bool HasDep(string entry) {
+        if (this._depIndex != null) { return this._depIndex.ContainsKey(entry); }
+        var items = this.DepItems;
+        int n = this.DepCount;
+        for (int i = 0; i < n; i++) {
+            if (items[i] == entry) { return true; }
+        }
+        return false;
     }
 
     public string[] ToArray() {
