@@ -288,7 +288,7 @@ publish = false
 
 [[inputs]]
 id = "documentation"
-include = ["docs/**", "**/*.md", "LICENSE*", "README*"]
+include = ["docs/**", "**/*.md", "LICENSE*", "README*", "src/libraries/z42.text/LICENSE-UNICODE.txt"]
 select = ["docs"]
 docs = true
 publish = false
@@ -449,6 +449,14 @@ publish = false
 id = "libraries-workspace"
 include = ["src/libraries/z42.workspace.toml"]
 select = ["stdlib", "e2e", "z42-consumers"]
+
+[[inputs]]
+id = "unicode-data-tools"
+include = ["src/libraries/z42.text/tools/**"]
+workspace = "src/libraries/z42.workspace.toml"
+relative = ["tools/generate_unicode.z42", "tools/verify_unicode.z42"]
+select = ["doc-lints", "library"]
+publish = false
 
 [[inputs]]
 id = "library-test-directories"
