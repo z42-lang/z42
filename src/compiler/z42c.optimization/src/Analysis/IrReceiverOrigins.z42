@@ -6,17 +6,18 @@ using Z42.IR;
 // definition site: the allocation alone need not imply the copy ran.
 public sealed class IrReceiverOrigins {
     private IrFunction _function;
-    private LoopCfg _cfg;
+    private IrAnalysisManager _analysis;
     private ObjNewInstr[] _origin;
     private int[] _block;
     private int[] _index;
-    // A pending arm is not proof. A confirmed join defines the type on entry.
+    // A pending arm is not proof. Check path coverage at each joined use.
     private static int Pending = -2;
     private static int Joined = -1;
 
     public IrReceiverOrigins(IrFunction f) {
         this._function = f;
-        int[] defs = IrRegCounts.Defs(f);
+        this._analysis = new IrAnalysisManager(f);
+        int[] defs = this._analysis.Defs();
         this._origin = new ObjNewInstr[defs.Length];
         this._block = new int[defs.Length];
         this._index = new int[defs.Length];
@@ -27,14 +28,14 @@ public sealed class IrReceiverOrigins {
             for (int i = 0; i < block.InstrCount; i++) {
                 IrInstr ins = block.Instrs[i];
                 TypedReg dst = ins.DefReg();
-                if (dst == null || dst.Id < f.ParamCount || dst.Type != IrType.Ref || defs[dst.Id] > 2) { continue; }
+                if (dst == null || dst.Id < f.ParamCount || dst.Type != IrType.Ref) { continue; }
                 ObjNewInstr obj = ins as ObjNewInstr;
                 if (ins is CopyInstr cp && cp.Src.Type == IrType.Ref) {
                     obj = this.At(cp.Src.Id, b, i);
                 }
                 if (obj == null) { continue; }
-                if (defs[dst.Id] == 2) {
-                    this._recordArm(dst.Id, b, obj);
+                if (defs[dst.Id] > 1) {
+                    this._recordArm(dst.Id, defs[dst.Id], obj);
                     continue;
                 }
                 this._origin[dst.Id] = obj;
@@ -44,38 +45,32 @@ public sealed class IrReceiverOrigins {
         }
     }
 
-    // Require two distinct unconditional predecessors, each defining the
-    // receiver, and no third edge bypassing them. Address takes count as
-    // writes in Defs but never supply an arm.
-    private void _recordArm(int id, int block, ObjNewInstr obj) {
+    // Address takes and unknown definitions count in the total but never
+    // contribute an exact class. The count can reach total only once.
+    private void _recordArm(int id, int total, ObjNewInstr obj) {
         if (obj.TypeArgCount != 0 || this._function.ExcCount != 0) { return; }
-        IrBlock arm = this._function.Blocks[block];
-        if (!arm.HasTerm || !(arm.Term is BrTerm)) { return; }
         if (this._origin[id] == null) {
             this._origin[id] = obj;
-            this._block[id] = block;
             this._index[id] = IrReceiverOrigins.Pending;
-            return;
         }
-        int first = this._block[id];
-        if (first == block || this._origin[id].ClassName != obj.ClassName) { return; }
-        if (this._cfg == null) { this._cfg = IrLoopUtil.BuildCfg(this._function); }
-        if (this._cfg == null) { return; }
-        int join = this._cfg.S0[block];
-        if (join <= block || this._cfg.S0[first] != join
-            || this._cfg.PredOff[join + 1] - this._cfg.PredOff[join] != 2) { return; }
-        this._block[id] = join;
-        this._index[id] = IrReceiverOrigins.Joined;
+        if (this._origin[id].ClassName != obj.ClassName) { return; }
+        this._block[id]++;
+        if (this._block[id] == total) { this._index[id] = IrReceiverOrigins.Joined; }
     }
 
     public ObjNewInstr At(int id, int block, int index) {
         ObjNewInstr obj = this._origin[id];
         if (obj == null || this._index[id] == IrReceiverOrigins.Pending || this._function.ExcCount != 0) { return null; }
+        if (this._index[id] == IrReceiverOrigins.Joined) {
+            LoopCfg graph = this._analysis.Graph();
+            if (graph == null || !IrDefinitionCoverage.Covers(this._function, graph, id, block, index)) { return null; }
+            return obj;
+        }
         int def = this._block[id];
         if (def == block) { return this._index[id] < index ? obj : null; }
         if (def == 0) { return obj; }
-        if (this._cfg == null) { this._cfg = IrLoopUtil.BuildCfg(this._function); }
-        if (this._cfg == null || !IrLoopUtil.DomHas(this._cfg, block, def)) { return null; }
+        LoopCfg cfg = this._analysis.Graph();
+        if (cfg == null || !IrLoopUtil.DomHas(cfg, block, def)) { return null; }
         return obj;
     }
 }
