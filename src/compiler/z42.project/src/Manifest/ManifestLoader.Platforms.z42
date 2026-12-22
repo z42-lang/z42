@@ -1,0 +1,130 @@
+namespace Z42.Project;
+
+using Std.Toml;
+
+public static partial class ManifestLoader {
+    // ── [platform.*] ─────────────────────────────────────────────────────────
+    private static string _platformDir(TomlValue row, string key) {
+        // ManifestKeys reports a type mismatch with the platform table name.
+        TomlValue v = null;
+        return row.TryGet(key, ref v) && v.IsString() ? v.AsString() : "";
+    }
+
+    private static PlatformSet _parsePlatform(TomlValue root) {
+        bool hasIOS = false;     iOSConfig     ios     = null;
+        bool hasAndroid = false; AndroidConfig android = null;
+        bool hasDesktop = false; DesktopConfig desktop = null;
+        bool hasWasm = false;    WasmConfig    wasm    = null;
+        TomlValue pf = null;
+        TomlValue sec = null;
+        if (root.TryGet("platform", ref pf)) {
+            if (pf.TryGet("desktop", ref sec)) { desktop = ManifestLoader._parseDesktop(sec); hasDesktop = true; }
+            if (pf.TryGet("ios",     ref sec)) { ios     = ManifestLoader._parseIOS(sec);     hasIOS     = true; }
+            if (pf.TryGet("android", ref sec)) { android = ManifestLoader._parseAndroid(sec); hasAndroid = true; }
+            if (pf.TryGet("wasm",    ref sec)) { wasm    = ManifestLoader._parseWasm(sec);    hasWasm    = true; }
+        }
+        return new PlatformSet(hasIOS, ios, hasAndroid, android, hasDesktop, desktop, hasWasm, wasm);
+    }
+
+    private static string _platformLink(TomlValue table, string family) {
+        if (!table.ContainsKey("link")) { return PlatformSet.DefaultLink(family); }
+        string value = "";
+        if (!table.TryGetValue<string>("link", ref value) || (value != "static" && value != "dynamic")) {
+            throw new TomlException("[platform." + family + "] link must be static or dynamic");
+        }
+        if (family == "wasm" && value != "static") {
+            throw new TomlException("[platform.wasm] only supports link = \"static\"");
+        }
+        return value;
+    }
+
+    private static DesktopConfig _parseDesktop(TomlValue d) {
+        bool apphost = false;
+        string publishDir = ManifestLoader._platformDir(d, "publish_dir");
+        bool hasIcon = false; string icon = "";
+        bool hasBundleId = false; string bundleId = "";
+        string bin = ""; string payload = "";
+        d.TryGetValue<bool>("apphost", ref apphost);
+        hasIcon     = d.TryGetValue<string>("icon",      ref icon);
+        hasBundleId = d.TryGetValue<string>("bundle_id", ref bundleId);
+        d.TryGetValue<string>("bin",     ref bin);
+        d.TryGetValue<string>("payload", ref payload);
+        DesktopConfig dc = new DesktopConfig(apphost, publishDir, hasIcon, icon, hasBundleId, bundleId, bin, payload);
+        dc.Link = ManifestLoader._platformLink(d, "desktop");
+        dc.ExportDir = ManifestLoader._platformDir(d, "export_dir");
+        return dc;
+    }
+
+    private static iOSConfig _parseIOS(TomlValue d) {
+        string bundleId = ""; string displayName = "";
+        bool hasVersion = false; string version = "";
+        string minIOS = "";
+        bool hasTeamId = false; string teamId = "";
+        int[] fams = new int[0];
+        string[] caps = new string[0];
+        d.TryGetValue<string>("bundle_id",    ref bundleId);
+        d.TryGetValue<string>("display_name", ref displayName);
+        hasVersion = d.TryGetValue<string>("version", ref version);
+        d.TryGetValue<string>("min_ios", ref minIOS);
+        hasTeamId  = d.TryGetValue<string>("team_id", ref teamId);
+        TomlValue arr2 = null;
+        if (d.TryGet("device_families", ref arr2)) { fams = ManifestLoader._intArray(arr2); }
+        if (d.TryGet("capabilities",    ref arr2)) { caps = ManifestLoader._strArray(arr2); }
+        iOSConfig config = new iOSConfig(bundleId, displayName, hasVersion, version, minIOS, hasTeamId, teamId,
+                             fams, fams.Length, caps, caps.Length);
+        config.Link = ManifestLoader._platformLink(d, "ios");
+        config.ExportDir = ManifestLoader._platformDir(d, "export_dir");
+        config.PublishDir = ManifestLoader._platformDir(d, "publish_dir");
+        return config;
+    }
+
+    private static AndroidConfig _parseAndroid(TomlValue d) {
+        string appId = ""; string displayName = "";
+        int versionCode = 0; string versionName = "";
+        int minSdk = 0; int targetSdk = 0;
+        string[] perms = new string[0];
+        d.TryGetValue<string>("app_id",       ref appId);
+        d.TryGetValue<string>("display_name", ref displayName);
+        d.TryGetValue<string>("version_name", ref versionName);
+        // TOML 整数是 i64，这三项落进 int 字段 ⇒ 用 long 中转再窄化（共用一个出参）。
+        long num = 0;
+        if (d.TryGetValue<long>("version_code", ref num)) { versionCode = (int)num; }
+        if (d.TryGetValue<long>("min_sdk",      ref num)) { minSdk      = (int)num; }
+        if (d.TryGetValue<long>("target_sdk",   ref num)) { targetSdk   = (int)num; }
+        TomlValue permsv = null;
+        if (d.TryGet("permissions", ref permsv)) { perms = ManifestLoader._strArray(permsv); }
+        AndroidConfig config = new AndroidConfig(appId, displayName, versionCode, versionName, minSdk, targetSdk,
+                                 perms, perms.Length);
+        config.Link = ManifestLoader._platformLink(d, "android");
+        config.ExportDir = ManifestLoader._platformDir(d, "export_dir");
+        config.PublishDir = ManifestLoader._platformDir(d, "publish_dir");
+        return config;
+    }
+
+    private static WasmConfig _parseWasm(TomlValue d) {
+        bool hasTitle = false; string title = "";
+        hasTitle = d.TryGetValue<string>("title", ref title);
+        WasmConfig config = new WasmConfig(hasTitle, title);
+        config.Link = ManifestLoader._platformLink(d, "wasm");
+        config.ExportDir = ManifestLoader._platformDir(d, "export_dir");
+        config.PublishDir = ManifestLoader._platformDir(d, "publish_dir");
+        return config;
+    }
+
+    // ── 数组辅助 ─────────────────────────────────────────────────────────────
+    private static string[] _strArray(TomlValue a) {
+        int n = a.Length();
+        string[] r = new string[n];
+        int i = 0;
+        while (i < n) { r[i] = a.At(i).AsString(); i = i + 1; }
+        return r;
+    }
+
+    private static int[] _intArray(TomlValue a) {
+        int n = a.Length();
+        int[] r = new int[n];
+        int i = 0;
+        while (i < n) { r[i] = (int)a.At(i).AsLong(); i = i + 1; }
+        return r;
+    }
+}

@@ -1,0 +1,168 @@
+namespace Z42.Project;
+
+using Std.Toml;
+
+public static partial class ManifestLoader {
+    // ── [project] ──────────────────────────────────────────────────────────
+    private static ProjectInfo _parseProject(TomlValue root) {
+        string name = ""; string version = ""; string kind = "lib";
+        bool hasPack = false; bool pack = false;
+        TomlValue p = null;
+        if (root.TryGet("project", ref p)) {
+            p.TryGetValue<string>("name",    ref name);
+            p.TryGetValue<string>("version", ref version);
+            p.TryGetValue<string>("kind",    ref kind);      // 未命中保留默认 "lib"；合法性由 ManifestKnobs.Resolve 判
+            // plugin-minimal-manifest：插件工程可省略 version（默认 "0.1.0"）——最小插件清单只剩
+            // name + kind 两行（sources 默认 src/**、契约包免声明、stdlib 免声明）。lib/exe 不缺省：
+            // 发布版本是库/应用对外契约的一部分，写错默认值会静默漂移；插件多为仓内工件，版本负担不值。
+            if (version.Length == 0 && kind == "plugin") { version = "0.1.0"; }
+            hasPack  = p.TryGetValue<bool>("pack",    ref pack);
+        }
+        // `[project] entry` 不是清单键（入口由 z42c 自动检测唯一的 `Main()`）；写了由 ManifestKeys 报错。
+        ProjectInfo pi = new ProjectInfo(name, version, kind, false, "", hasPack, pack);
+        if (p != null) {
+            string meta = "";
+            if (p.TryGetValue<string>("description", ref meta)) { pi.Description = meta; }
+            if (p.TryGetValue<string>("license",     ref meta)) { pi.License = meta; }
+            TomlValue au = null;
+            if (p.TryGet("authors", ref au)) { pi.Authors = ManifestLoader._strArray(au); }
+        }
+        return pi;
+    }
+
+    // ── [sources] ──────────────────────────────────────────────────────────
+    // 默认 include = ["src/**/*.z42"]（段缺失或无 include 键时回落），exclude 默认 []。
+    private static Sources _parseSources(TomlValue root) {
+        string[] inc = new string[1]; inc[0] = "src/**/*.z42";
+        string[] exc = new string[0];
+        TomlValue s = null;
+        TomlValue tv = null;
+        if (root.TryGet("sources", ref s)) {
+            if (s.TryGet("include", ref tv)) { inc = ManifestLoader._strArray(tv); }
+            if (s.TryGet("exclude", ref tv)) { exc = ManifestLoader._strArray(tv); }
+        }
+        return new Sources(inc, inc.Length, exc, exc.Length);
+    }
+
+    // ── [build] ────────────────────────────────────────────────────────────
+    private static BuildConfig _parseBuild(TomlValue root) {
+        bool hasOut = false; string outDir = "";
+        bool hasCache = false; string cacheDir = "";
+        bool hasDist = false; string distDir = "";
+        bool incremental = true;
+        bool hasGen = false; string genDir = "";
+        TomlValue b = null;
+        if (root.TryGet("build", ref b)) {
+            hasOut   = b.TryGetValue<string>("output_dir", ref outDir);
+            hasCache = b.TryGetValue<string>("cache_dir",  ref cacheDir);
+            hasDist  = b.TryGetValue<string>("dist_dir",   ref distDir);
+            b.TryGetValue<bool>("incremental", ref incremental);   // 未命中保留默认 true
+            // `[build] hooks` 已删除（unify-plugin-packages 1b）：hook 插件改经 [plugins] 引用，
+            // 写了旧键按未知键报错（键审计表同步删行）。
+            // add-member-forwarding：generator 产出源码的落盘目录（"" = 不落盘）。
+            hasGen   = b.TryGetValue<string>("generated_dir", ref genDir);
+        }
+        BuildConfig bc = new BuildConfig(hasOut, outDir, hasCache, cacheDir, hasDist, distDir, incremental);
+        bc.HasGeneratedDir = hasGen; bc.GeneratedDir = genDir;
+        return bc;
+    }
+
+    // ── [profile.<name>] ─────────────────────────────────────────────────────
+    //
+    // `[profile.<n>]` 本身只是命名空间，内容是两个具名子表（restructure-profile-sections）：
+    //   [profile.<n>.runtime]      运行时旋钮 → 侧车 [runtime]
+    //   [profile.<n>.properties]   应用属性   → 侧车 [properties]
+    //
+    // 边界是**结构性**的——不再有「哪些键名不算旋钮」的排除清单，因此新增任何一边都
+    // 不会泄到另一边。
+    private static Profile[] _parseProfiles(TomlValue root) {
+        TomlValue pt = null;
+        if (!root.TryGet("profile", ref pt)) { return new Profile[0]; }
+        string[] names = pt.Keys();
+        Profile[] r = new Profile[names.Length];
+        int i = 0;
+        while (i < names.Length) {
+            var pv = pt.Get(names[i]);
+            // `[profile.X]` 自己不接受任何键——但**校验归消费方**（仓内约定：z42.project
+            // 只搬运，报错在 driver，同 `[[exe]]` 缺 entry 的处理）。这里只把违规键搬出来。
+            // 静默忽略对正在迁移的人是最坏手感（`mode = "interp"` 突然不生效且无提示），
+            // 所以 driver 见到非空就明确报错并给出正确位置。
+            string[] bad = new string[pv.Keys().Length];
+            int badN = 0;
+            string[] direct = pv.Keys();
+            int d = 0;
+            while (d < direct.Length) {
+                string dk = direct[d];
+                if (dk != "runtime" && dk != "properties" && dk != "components") { bad[badN] = dk; badN = badN + 1; }
+                d = d + 1;
+            }
+            string[] knobs = new string[0];
+            TomlValue rt = null;
+            if (pv.TryGet("runtime", ref rt) && rt.IsTable()) { knobs = _profileKnobs(rt); }
+            TomlValue props = TomlValue.OfTable();
+            TomlValue pp = null;
+            if (pv.TryGet("properties", ref pp) && pp.IsTable()) { props = pp; }
+            string[] badKeys = new string[badN];
+            int bi = 0;
+            while (bi < badN) { badKeys[bi] = bad[bi]; bi = bi + 1; }
+            r[i] = new Profile(names[i], knobs, props, badKeys, ComponentPolicy.Read(pv, names[i]));
+            i = i + 1;
+        }
+        return r;
+    }
+
+    // `[profile.<n>.runtime]` 的键，扁平 `"key=value"`。旋钮名的合法性由 **VM 的登记表**判定，
+    // manifest 侧不复制一份清单（否则加一个旋钮要改两处）。
+    //
+    // **字符串数组**（`probing-paths = ["../a", "../b"]`）用 `"\n"` 连接成一个值。
+    // 🔴 为什么是 `\n` 而不是路径分隔符：路径分隔符是**平台相关**的（unix `:` / win `;`），
+    // 在清单解析这一层拼就绑死了构建机的平台 —— 跨平台清单必然在某个平台上错（#842 正是如此）。
+    // `\n` 只是个**运输用的标记**：侧车写入器据它还原成 TOML 数组，最终由 **VM**（它知道自己
+    // 在哪个平台）摊平。⇒ 平台假设被推到唯一有权做它的地方。
+    // 此前数组被**静默跳过** ⇒ 用户写了数组等于没配，又一个「配了以为生效」。
+    //
+    // 子表仍跳过：结构化配置属于 `[properties]`。
+    private static string[] _profileKnobs(TomlValue rt) {
+        string[] keys = rt.Keys();
+        string[] tmp = new string[keys.Length];
+        int n = 0;
+        int i = 0;
+        while (i < keys.Length) {
+            string k = keys[i];
+            TomlValue v = rt.Get(k);
+            string s = "";
+            if (v.IsString())      { s = v.AsString(); }
+            else if (v.IsLong())   { s = v.AsLong().ToString(); }
+            else if (v.IsBool())   { s = v.AsBool() ? "true" : "false"; }
+            else if (v.IsDouble()) { s = v.AsDouble().ToString(); }
+            else if (v.IsArray())  { s = _joinKnobArray(v); }
+            if (s.Length > 0) { tmp[n] = k + "=" + s; n = n + 1; }
+            i = i + 1;
+        }
+        string[] outv = new string[n];
+        int j = 0;
+        while (j < n) { outv[j] = tmp[j]; j = j + 1; }
+        return outv;
+    }
+
+    // 旋钮数组 → `"\n"` 连接（见 `_profileKnobs` 头注：`\n` 是运输标记，不是路径分隔符）。
+    // 非标量元素跳过；全空 → 返回 ""，于是该键被当作没配。
+    private static string _joinKnobArray(TomlValue arr) {
+        int n = arr.Count();
+        string outv = "";
+        int i = 0;
+        while (i < n) {
+            TomlValue e = arr.At(i);
+            i = i + 1;
+            string piece = "";
+            if (e.IsString())      { piece = e.AsString().Trim(); }
+            else if (e.IsLong())   { piece = e.AsLong().ToString(); }
+            else if (e.IsBool())   { piece = e.AsBool() ? "true" : "false"; }
+            else if (e.IsDouble()) { piece = e.AsDouble().ToString(); }
+            if (piece.Length == 0) { continue; }
+            if (outv.Length > 0) { outv = outv + "\n"; }
+            outv = outv + piece;
+        }
+        return outv;
+    }
+}

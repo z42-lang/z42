@@ -1,0 +1,93 @@
+// `z42.toml` 单清单加载器 —— 把 TOML 文本解析为组合式 ProjectManifest。
+//
+// 这是 z42c 与 z42.build / z42b **共享的唯一 manifest 真相源**的加载入口：
+//   - 用 stdlib Std.Toml 解析（不 hand-roll TOML）。
+//   - 产出 z42.project 的组合式模型（ProjectInfo / Sources / BuildConfig / Profile[] /
+//     DepEntry[] / ExeTarget[] / PlatformSet），比 z42c.project 的扁平模型更完整：额外解析
+//     `[profile.*]` / `[[exe]]` / `[platform.*]`（平台配置 z42c 解析后忽略，z42.build 消费）。
+//
+// 数组段用 `Keys().Length` / `Length()` 预定大小，免去 grow/trim 与 holder 类型（无泛型子集）。
+// 缺省平台配置传 null（HasX 标志守卫，消费方先查 HasX —— L1「空值 + 调用方检查」idiom）。
+namespace Z42.Project;
+
+using Std.IO;
+using Std.Toml;
+
+// [plugins] 的布尔开关、显式引用和导出子表分别进入不同的清单字段。
+internal union PluginDirective {
+    Ignore,
+    Disable(string name),
+    Load(DepEntry entry),
+    Exports(TomlValue table)
+}
+
+public static partial class ManifestLoader {
+
+    /// 通过解析后的顶层 TOML 表判定清单类型。
+    public static int KindOf(string path) {
+        try {
+            var root = TomlValue.Parse(File.ReadAllText(path));
+            TomlValue section = null;
+            bool hasProject = root.TryGet("project", ref section);
+            bool hasWorkspace = root.TryGet("workspace", ref section);
+            if (hasProject == hasWorkspace) { throw new TomlException("expected exactly one of [project] or [workspace]"); }
+            string key = hasProject ? "project" : "workspace";
+            if (!root.Get(key).IsTable()) { throw new TomlException("expected [" + key + "] to be a table"); }
+            return hasProject ? ManifestLocateKind.Project : ManifestLocateKind.Workspace;
+        } catch (TomlException e) { throw ManifestLoader._atPath(path, e); }
+    }
+
+    private static TomlException _atPath(string path, TomlException e) {
+        string at = e.Line > 0 ? ":" + e.Line.ToString() + ":" + e.Column.ToString() : "";
+        return new TomlException(path + at + ": " + e.Message, e.Line, e.Column);
+    }
+
+    /// 从文件路径加载单项目清单。
+    /// 清单写错（TOML 语法 / 值类型）抛 `TomlException`，消息前缀 `<路径>[:行:列]: `——各 CLI 入口接住后
+    /// 原样打印一行，用户不必再从未捕获异常的栈里猜是哪个文件。
+    public static ProjectManifest Load(string tomlPath) {
+        string text = File.ReadAllText(tomlPath);
+        try { return ManifestLoader.ParseText(text); }
+        catch (TomlException e) { throw ManifestLoader._atPath(tomlPath, e); }
+    }
+
+    /// 从 TOML 文本解析单项目清单（fs-free —— REPL / playground 可复用）。
+    public static ProjectManifest ParseText(string text) {
+        var root = TomlValue.Parse(text);
+        ProjectInfo project  = ManifestLoader._parseProject(root);
+        Sources     sources  = ManifestLoader._parseSources(root);
+        BuildConfig build    = ManifestLoader._parseBuild(root);
+        Profile[]   profiles = ManifestLoader._parseProfiles(root);
+        DepEntry[]  deps     = ManifestLoader._parseDeps(root, "dependencies");
+        ExeTarget[] exes     = ManifestLoader._parseExes(root);
+        PlatformSet platform = ManifestLoader._parsePlatform(root);
+        // dev 目标段（复数名，避免与单数 [[test]]/[[bench]]/[[example]] array key 撞）
+        TargetSection testsSec = ManifestLoader._parseTargetSection(root, "tests",    ManifestLoader._defaultInclude("tests"));
+        TargetSection benchSec = ManifestLoader._parseTargetSection(root, "benches",  ManifestLoader._defaultInclude("benches"));
+        TargetSection exSec    = ManifestLoader._parseTargetSection(root, "examples", ManifestLoader._defaultInclude("examples"));
+        RunTarget[] tests    = ManifestLoader._parseRunTargets(root, "test");
+        RunTarget[] benches  = ManifestLoader._parseRunTargets(root, "bench");
+        RunTarget[] examples = ManifestLoader._parseRunTargets(root, "example");
+        ProjectManifest pm = new ProjectManifest(project, sources, build,
+                                   profiles, profiles.Length,
+                                   deps, deps.Length,
+                                   exes, exes.Length,
+                                   platform,
+                                   testsSec, benchSec, exSec,
+                                   tests, tests.Length,
+                                   benches, benches.Length,
+                                   examples, examples.Length);
+        ManifestLoader._parseOptimize(root, pm);   // [optimize] 逐 pass 具名开关（构造后填，见 ProjectManifest）
+        ManifestLoader._parseSyntax(root, pm);     // [syntax] 语法特性开关（构造后填，见 ProjectManifest）
+        ManifestLoader._parsePlugins(root, pm);     // [plugins] 插件 zpkg 引用（同构造后填）
+        ManifestLoader._parseLints(root, pm);       // [lints] 诊断规则开关 / severity 覆盖（同构造后填）
+        ManifestLoader._parseNative(root, pm);       // [native.*] 本包携带的私有 native 库（同构造后填）
+        // [properties] 应用自定义属性基表（add-app-properties，同构造后填）。
+        // 只搬运、不解释——z42.project 与 VM 都不理解它的含义。
+        TomlValue bp = null;
+        if (root.TryGet("properties", ref bp) && bp.IsTable()) { pm.Properties = bp; }
+        // 不认识的键：只收集，消费方报错（见 ManifestKeys）。
+        pm.UnknownKeys = ManifestKeys.AuditProject(root).Unknown();
+        return pm;
+    }
+}

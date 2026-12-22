@@ -1,0 +1,125 @@
+// z42c driver 的两个编译命令体（自 Main.z42 拆出，Pc3 大文件拆分）：
+// SingleFileCommand = --emit-zbc / --dump-ir / dump-* 的单文件路径；BuildRun = `z42c build`
+// 的整包编译本体（清单校验 → 源发现 → 依赖扫描 → 增量 → 编译 → 诊断）；产物写
+//（generator 落盘 / exe 目标 / 单产物）在 BuildOutputs.z42。与
+// BuildCommand.z42（参数解析与清单定位）、Main.z42（CLI 分发 + usage）分片同一命名空间自由函数。
+
+namespace Z42.Driver;
+
+using Z42.Core;      // LanguageFeatures —— [syntax] 解出的语法特性开关
+using Std.IO;
+using Z42.Project;
+using Z42.Pipeline;
+
+// `z42c build <toml>`：manifest → 源发现 → 逐文件编译 → packed zpkg → dist/<name>.zpkg。
+// 单工程与 workspace 成员共用本路径（成员经 memberDomain / tier 区分，见下）。
+// cacheDirOverride：workspace 构建由 WorkspaceLayoutPlan 给出成员 cache 目录（成员 toml 通常无 [build]，按单工程解析会落进
+// 源码树）；"" = 按本工程 manifest 解析（BuildLayout）。
+// tier：解析**分档**（见 z42c.pipeline 的 WsTier.z42）——成员 dist 只答成员包、外部档只答
+// 非成员包，外加「拓扑序排在本成员之后的成员整个不可见」。null = 非 workspace 路径，全可见。
+// 本函数原为 386 行整块（fnlines 棘轮账本头名），现只剩相位编排（fnlines 只降不升）；
+// 各相位的实现与叙事注释随相位走（下方 `_resolve*` / `_prepare*` / `_report*` / `_write*`）。
+int _build(string tomlPath, bool isRelease, string outputDirOverride, string cacheDirOverride, string[] libsDirsOverride, int libsDirsCount, bool noIncremental, int cliAdd, int cliRemove, bool fix, WsTier tier, string internalOf) {
+    return _build(tomlPath, isRelease, outputDirOverride, cacheDirOverride, libsDirsOverride, libsDirsCount,
+                  noIncremental, cliAdd, cliRemove, fix, tier, internalOf, null, false);
+}
+
+int _build(string tomlPath, bool isRelease, string outputDirOverride, string cacheDirOverride, string[] libsDirsOverride, int libsDirsCount,
+           bool noIncremental, int cliAdd, int cliRemove, bool fix, WsTier tier, string internalOf, BundleDomain memberDomain, bool inProcessGraph) {
+    return _buildWithLayout(tomlPath, isRelease, outputDirOverride, cacheDirOverride, libsDirsOverride,
+        libsDirsCount, noIncremental, cliAdd, cliRemove, fix, tier, internalOf, memberDomain, inProcessGraph, false);
+}
+
+int _buildWithLayout(string tomlPath, bool isRelease, string outputDirOverride, string cacheDirOverride, string[] libsDirsOverride, int libsDirsCount,
+           bool noIncremental, int cliAdd, int cliRemove, bool fix, WsTier tier, string internalOf, BundleDomain memberDomain, bool inProcessGraph, bool forcePacked) {
+    // ── ① manifest 校验 + 源发现（旋钮 / deploy 清单级 fail-fast 都在编译前）──
+    BuildSourcesOut sr = _resolveBuildSources(tomlPath, memberDomain == null ? null : memberDomain.Manifest);
+    if (sr.Rc != 0) { return sr.Rc; }
+    ProjectManifest pm = sr.Pm; string[] srcs = sr.Srcs; string[] dispSrcs = sr.DispSrcs; string projectDir = sr.ProjectDir;
+    if (forcePacked) { pm.Project.HasPack = true; pm.Project.Pack = true; }
+    // ── ② 依赖域组装（Z42_LIBS / path 闭包 / vendored zpkg / SDK 库可见性 → 扫描档）──
+    LibsDomainOut ld = _resolveLibsDomain(pm, tomlPath, projectDir, isRelease, noIncremental, cliAdd, cliRemove,
+        libsDirsOverride, libsDirsCount, tier, memberDomain);
+    if (ld.Rc != 0) { return ld.Rc; }
+    string[] libsDirs = ld.LibsDirs; int libsDirsN = ld.LibsDirsN;
+    WsTier scanTier = ld.ScanTier;
+    // ── ③ 编译器侧插件解析（显式 [plugins] ∪ 携带链）+ 身份指纹 ──
+    PluginSetupOut pl = _resolvePluginSetup(pm, projectDir, tomlPath, libsDirs, libsDirsN,
+        isRelease, noIncremental, cliAdd, cliRemove, tier, inProcessGraph);
+    if (pl.Rc != 0) { return pl.Rc; }
+    string[] azPaths = pl.AzPaths; string handlerFp = pl.HandlerFp;
+    // ── ④ 源文本读入 + 源 hash（per-file 并行）──
+    SourceInputs sh = _readAndHashSources(srcs, handlerFp);
+    // ── ⑤ exe / pack 决议（含 indexed 与 flat workspace / --release 的不兼容拦截）──
+    PackDecision pd = _decidePacked(pm, tomlPath, tier, outputDirOverride, isRelease, libsDirsCount);
+    if (pd is PackDecision.Rejected(packError)) { return packError; }
+    bool isExe = pm.Project.Kind == "exe" || pm.ExeCount > 0;
+    bool isPacked = pd is PackDecision.Packed;
+    // ── ⑥ 输出目录与 cache 布局（dist / 生效 cache 目录 / 是否写 cache）──
+    BuildDirsOut bd = _resolveBuildDirs(pm, projectDir, isRelease, outputDirOverride, cacheDirOverride);
+    string distDir = bd.DistDir;
+    // 不使用缓存目录的构建（单工程 `--output-dir`）不在解析出的 cache 目录里留任何文件。
+    string hashCacheDir = bd.WriteCache ? bd.EffCacheDir : "";
+    // ── ⑦ 旋钮决议（optimize / syntax / lints；CLI > toml > profile）──
+    KnobResult kn = _resolveKnobs(pm, tomlPath, isRelease, cliAdd, cliRemove);
+    if (kn == null) { return ExitCode.UsageError; }
+    int effOptSet = kn.OptSet; LanguageFeatures feats = kn.Features;
+    // ── ⑧ 依赖身份（缓存键扩展）+ 增量 probe；全命中 → preserved 早退 ──
+    // 文件 IR 的缓存键按依赖的**导入面**算（TYPE / SIGS / 命名空间 / 依赖名的投影，不是依赖的字节），workspace
+    // 成员同样适用：成员的 IR 只经导入面依赖上游，上游只改方法体时下游成员的缓存照用。小于 8 个文件的包
+    // （摊不平一次依赖面归一）、带插件 / `--fix` / 多 exe 的构建仍用完整身份。产物能否原样沿用另有一道闸，
+    // 见 `CliDependencyState`。
+    CliDependencyState deps = CliDependencyState.Observe(pm, effOptSet, isRelease, libsDirs, libsDirsN, scanTier,
+        bd.EffCacheDir, Path.Join(distDir, pm.Project.Name + ".zpkg"),
+        isPacked && srcs.Length >= 8 && azPaths == null && !fix && pm.ExeCount == 0
+            && !noIncremental && pm.Build.Incremental && (outputDirOverride == "" || cacheDirOverride != ""), isExe);
+    PackageReplay replay = PackageReplay.Create(pm, bd, kn, deps.Files, srcs, sh.Hashes, !noIncremental && !fix && internalOf == "" && azPaths == null);
+    BuildProbe probe = _prepareIncremental(pm, srcs, dispSrcs, sh.Texts, sh.Hashes, scanTier, projectDir, bd.EffCacheDir,
+        feats, distDir, isPacked, isExe, ld.Closure, libsDirs, libsDirsN, isRelease,
+        outputDirOverride, cacheDirOverride, noIncremental, replay, pl.DepNames, pl.DepNamesN, deps);
+    if (probe is BuildProbe.Finished(exitCode)) { return exitCode; }
+    IncrPrep prep = null;
+    if (probe is BuildProbe.Incremental(cached)) { prep = cached; }
+    // ── ⑨ parse-all（增量复用 prep.Cus / 全量 ParseAllTk）──
+    ParseAllOut pa = _parseAllSources(srcs, dispSrcs, sh.Texts, prep, feats);
+    NameListZ[] metaIdents = pa.Idents; NameSurfacesZ[] metaSurfaces = pa.Surfaces;
+    // ── ⑩ 编译核心：依赖存在性校验 → cached meta 回填 → CompileInputs → PackageCompile.Compile ──
+    CompileInputs cin = _fillCompileInputs(sr, sh, pa.Cus, prep, isRelease, fix, ld, pl, kn, internalOf);
+    if (cin == null) { return ExitCode.BuildError; }
+    CompileArtifacts art = PackageCompile.Compile(cin);
+    if (prep != null) { _reportCacheHits(prep.Plan); }
+    // ── ⑪ 诊断呈现（错误 / 警告 / entry 校验——生成 CU 与用户 CU 同口径）──
+    int erc = _reportCompileErrors(art, dispSrcs); if (erc != 0) { return erc; }
+    int wrc = _reportWarningsAndEntry(art, dispSrcs, isExe, pm); if (wrc != 0) { return wrc; }
+    // ── ⑫ generator 产出源码落盘 ──
+    int wgr = _writeGeneratedSources(pm, projectDir, isRelease, outputDirOverride, tier, art); if (wgr != 0) { return wgr; }
+    // ── ⑬ 产物写出（多 exe 多产物 / 单产物；cache 落盘；exe 依赖 bundling）──
+    if (isPacked) { _stabilizeSourceIdentity(art.Z, projectDir); }   // 可复现 build_id（BuildPaths.z42）
+    Directory.Create(distDir);
+    if (pm.ExeCount > 0) {
+        int xr = _writeExeTargets(pm, art, bd, isPacked, isRelease, projectDir, srcs, prep);
+        if (xr != 0) { return xr; }
+        // 依赖 bundling 一次（各 exe 共享同一 dist）。
+        int mbc = _finishExeDeployment(pm, ld.Closure, distDir, libsDirs, libsDirsN, tier, pl.DepNames, pl.DepNamesN, isRelease,
+            hashCacheDir);
+        if (mbc != 0) { return mbc; }
+        // 多 exe 同样落 cache（cache-dir-layout：此前此分支提前 return，从不写 cache）。
+        if (bd.WriteCache) { _writeBuildCache(pm, projectDir, isRelease, cacheDirOverride, srcs, sh.Texts, sh.Hashes, art.Cms, art.Mods, prep, metaIdents, metaSurfaces, deps.Files, feats, art.CuDiags); }
+        return ExitCode.Ok;
+    }
+    int wor = _writeSingleOutput(pm, art, distDir, isPacked, isRelease, hashCacheDir, projectDir, srcs, prep, replay);
+    if (wor != 0) { return wor; }
+    if (bd.WriteCache) { _writeBuildCache(pm, projectDir, isRelease, cacheDirOverride, srcs, sh.Texts, sh.Hashes, art.Cms, art.Mods, prep, metaIdents, metaSurfaces, deps.Files, feats, art.CuDiags); }
+    return _finishSingleBuild(pm, isExe, distDir, ld, tier, pl, isRelease, deps, hashCacheDir);
+}
+
+int _finishSingleBuild(ProjectManifest pm, bool isExe, string distDir, LibsDomainOut ld, WsTier tier,
+                       PluginSetupOut pl, bool isRelease, CliDependencyState deps, string hashCacheDir) {
+    if (isExe) {
+        int rc = _finishExeDeployment(pm, ld.Closure, distDir, ld.LibsDirs, ld.LibsDirsN,
+            tier, pl.DepNames, pl.DepNamesN, isRelease, hashCacheDir);
+        if (rc != 0) { return rc; }
+    }
+    deps.SaveProduct();
+    return ExitCode.Ok;
+}
