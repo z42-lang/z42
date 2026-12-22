@@ -97,6 +97,8 @@ fn promotes_typed_array_len_and_scalar_field_get_destinations() {
         IrType::F64, // r3: FieldGet f64 dst -> promoted
         IrType::Ref, // r4: FieldGet ref dst -> not promoted
         IrType::I64, // r5: integer receiver misused in FieldGet -> disqualified
+        IrType::I32, // r6: a mismatched field can return an I64 payload
+        IrType::I32, // r7: the arithmetic result is still narrow
     ];
     let insns = [
         IrInsn::ArrayLen { dst: 1, arr: 0 },
@@ -118,19 +120,28 @@ fn promotes_typed_array_len_and_scalar_field_get_destinations() {
             ic_ptr: core::ptr::null(),
             name_idx: 0,
         },
+        IrInsn::FieldGet {
+            dst: 6,
+            obj: 0,
+            ic_ptr: core::ptr::null(),
+            name_idx: 0,
+        },
+        IrInsn::Add { dst: 7, a: 6, b: 1 },
     ];
     let blocks = [IrBlock {
         insns_start: 0,
         insns_len: insns.len() as u32,
         terminator: IrTerm::RetVal { reg: 2 },
     }];
-    let ok = compute_promotable_regs(&rt, 5, 1, &blocks, &insns, &[], true);
+    let ok = compute_promotable_regs(&rt, 7, 1, &blocks, &insns, &[], true);
     assert!(!ok[0], "Ref receiver cannot be promoted");
     assert!(ok[1], "typed integer ArrayLen dst should be promoted");
     assert!(ok[2], "typed integer FieldGet dst should be promoted");
     assert!(ok[3], "typed F64 FieldGet dst should be promoted");
     assert!(!ok[4], "reference FieldGet dst must stay in frame.regs");
     assert!(!ok[5], "FieldGet receiver must be disqualified");
+    assert!(!ok[6], "FieldGet must preserve the helper's full payload");
+    assert!(ok[7], "I32 arithmetic still wraps at the definition");
 }
 
 #[test]
