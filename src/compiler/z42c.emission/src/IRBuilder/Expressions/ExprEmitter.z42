@@ -258,7 +258,7 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
             this._ctx.Emit(new ConstBoolInstr(drb, false));
             return drb;
         }
-        if (dtag == IrType.I32 || dtag == IrType.I8 || dtag == IrType.I16 || dtag == IrType.U8 || dtag == IrType.U16 || dtag == IrType.U32) {
+        if (EmitContext.ArithmeticTag(dtag) == IrType.I32) {
             TypedReg dri = this._ctx.Alloc(IrType.I32);
             this._ctx.Emit(new ConstI32Instr(dri, "0"));
             return dri;
@@ -358,7 +358,6 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
             elemName = this._arrayElemName(at.Elem);
         }
         // ElemTag：直接用实际元素 Z42Type 走 ToIrType（泛型形参→Unknown 0x00，非 Ref）。
-        // 修 PrimTag 对泛型形参名回落 Ref 的 bug：通过 Z42PrimType 包装会调 PrimTag("T")→Ref。
         int elemTag = at != null ? this._ctx.ToIrType(at.Elem) : IrType.Ref;
         if (at != null && at.Elem is Z42GenericParamType) {
             string concrete = this._arrayElementBlobName(at.Elem);

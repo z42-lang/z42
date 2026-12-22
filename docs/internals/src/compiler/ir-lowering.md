@@ -123,6 +123,11 @@ throw-on-switch-expr-no-match 之前的答案是「没人写」—— 循环走�
 `AssignTyper` 将绑定结果直接交给 `CheckAndConvert` 检查写回，操作数已出错时跳过级联诊断。
 见 `src/compiler/z42c.semantics/tests/typecheck/compound_conversion_tests.z42`。
 
+整数寄存器使用 64 位载荷，算术指令的结果标签本身不能保证截位。`EmitContext.ArithmeticTag`
+为 8 位、16 位整数和 `uint` 选择 `I32` 中间结果。`OperatorEmitter._finishArithmetic`
+在运算类型和目标类型不同时复用显式转换的 `ConvertInstr`。复合赋值和前缀更新返回写入的值，
+后缀更新先保存旧值。普通 `byte + int` 保留提升结果。见 `src/tests/operators/promoted_integer_updates.z42`。
+
 写入时，`AccessEmitter._emitStoreTo` 把闭包捕获还原成存储位置，再按局部名、静态成员、实例成员或
 数组元素分派。赋值、自增和递减共用这个入口。接收者、形参和隐藏返回槽由 `FunctionEmitter`
 分别绑定。实例方法保留声明类型 `OwnerCt` 供成员查找，用闭合实例的布局名计算字节偏移。

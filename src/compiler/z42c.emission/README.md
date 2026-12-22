@@ -21,6 +21,7 @@
 | Bound → IR 模块 | `new IrGen().Generate(cu, model, optSet)`（末尾调 `IrOptPipeline.Run`）|
 | 闭包捕获与写回 | `IRBuilder/Expressions/ExprEmitter.Captures.z42` 的 `_emitCapturesInto` 和 `_capturePlace` 处理 lambda 与局部函数的快照和可写存储 |
 | 操作数取值 | `IRBuilder/Expressions/ExprEmitter.Operands.z42` 统一处理实参与 setter 的按值复制，以及二元运算、数组和赋值中会被后续求值覆盖的局部槽 |
+| 整数提升与写回 | `EmitContext.ArithmeticTag` 选择运算宽度，`OperatorEmitter._finishArithmetic` 将复合赋值、自增自减的提升结果转回目标类型 |
 | 单态化不收敛诊断 | `SpecializationGuard`（E0503）|
 | 包级 `global using` 告警 | `GlobalUsingLint.Check`（W0607；级别由调用方传入）|
 
