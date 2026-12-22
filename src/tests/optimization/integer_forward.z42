@@ -1,0 +1,15 @@
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Mix(int a, int b) {
+    return (((a + 3) ^ 17) + (b - 5)) ^ 29;
+}
+
+int Forward(int a, int b) { return Mix(a, b); }
+
+void Main() {
+    for (int i = 0; i < 100; i++) {
+        int a = i + 3;
+        int b = 2 * i - 5;
+        int expected = ((a ^ 17) + b) ^ 29;
+        Assert.Equal(expected, Forward(i, 2 * i));
+    }
+}

@@ -11,7 +11,7 @@
 //   比较（eq/ne/lt/le/gt/ge）/ 位与一元（bit_and/or/xor/shl/shr/not/neg/bit_not/convert）/
 //   字段与数组读写（field_get/field_set/array_get/array_set/array_len）/
 //   字符串（str_concat/to_str、长度与 ASCII 查找）/ 目标不含 `$mta:` 或 `$cta:` 型参标记的 is_instance 与 as_cast。
-// callee 体含任何**非** curated 指令（普通 call/vcall/obj_new/array_new*/static_*/取址/...）→
+// 唯一的本地调用例外为 _forwardsToLeaf 验证的整数参数原样转发。其余 callee 体含任何**非** curated 指令（普通 call/vcall/obj_new/array_new*/static_*/取址/...）→
 // **跳过该 callee**（不内联，保守正确），排除嵌套的模块内调用（无递归展开）、对象/数组分配与 ref/out 取址。
 //
 // ── 资格（D4，逐条见 _eligibleCallee）─────────────────────────────────────────────────
@@ -384,6 +384,9 @@ public sealed class IrInline {
         if (callee.ExcCount != 0) { return null; }                       // ⑤ 无异常表
         if (callee.ParamsFrom != 255) { return null; }                   // ⑤ 无 varargs
         if (call.ArgCount != callee.ParamCount) { return null; }         // ⑤ 精确 arity
+        if (!hasAsyncBarrier && callee.BlockCount == 1 && callee.Blocks[0].InstrCount == 1
+            && callee.Blocks[0].Instrs[0] is CallInstr inner
+            && IrInline._forwardsToLeaf(caller, call, callee, inner, callees)) { return callee; }
         // ④ 每块：终结子 ∈ {Ret,Br,BrCond}（Throw 不可内联）+ 全 curated 指令。多块由 Phase B 拆块内联。
         int total = 0;
         int bi = 0;
@@ -404,6 +407,36 @@ public sealed class IrInline {
             if (!callees.IsSingleSite(call.Func)) { return null; }
         }
         return callee;
+    }
+
+    // Only splice a direct, identity forwarding call. The implementation
+    // stays out of line, even if it is marked NoInlining.
+    private static bool _forwardsToLeaf(IrFunction caller, CallInstr call, IrFunction wrapper,
+                                        CallInstr inner, InlineCallees callees) {
+        IrBlock b = wrapper.Blocks[0];
+        if (!b.HasTerm || !(b.Term is RetTerm) || call.MethodTypeArgCount != 0 || inner.MethodTypeArgCount != 0
+            || wrapper.IsStatic || wrapper.TypeParamCount != 0 || wrapper.MethodFlags != 0 || IrAsync.MaySuspend(wrapper)
+            || inner.ArgCount != wrapper.ParamCount || inner.Func == caller.Name || inner.Func == wrapper.Name
+            || (wrapper.RetType != "int" && wrapper.RetType != "long")) { return false; }
+        RetTerm ret = b.Term as RetTerm;
+        if (!ret.HasReg || ret.Reg.Id != inner.Dst.Id || inner.Dst.Id < wrapper.ParamCount
+            || inner.Dst.Type != call.Dst.Type) { return false; }
+        IrFunction leaf = callees.Find(inner.Func);
+        if (leaf == null || leaf.IsStatic || leaf.BlockCount != 1 || leaf.ExcCount != 0 || leaf.TypeParamCount != 0
+            || leaf.ParamsFrom != 255 || (leaf.MethodFlags & 8) != 0 || IrAsync.MaySuspend(leaf)
+            || leaf.RetType != wrapper.RetType || leaf.ParamCount != inner.ArgCount
+            || leaf.ParamTypeCount != inner.ArgCount || wrapper.ParamTypeCount != inner.ArgCount) { return false; }
+        for (int i = 0; i < inner.ArgCount; i++) {
+            string t = wrapper.ParamTypes[i];
+            if (inner.Args[i].Id != i || (t != "int" && t != "long") || t != leaf.ParamTypes[i]
+                || inner.Args[i].Type != call.Args[i].Type) { return false; }
+        }
+        IrBlock body = leaf.Blocks[0];
+        if (!body.HasTerm || !(body.Term is RetTerm)) { return false; }
+        for (int i = 0; i < body.InstrCount; i++) {
+            if (!IrInline._isInlinable(body.Instrs[i], callees)) { return false; }
+        }
+        return true;
     }
 
     // 可内联的终结子：Ret（→绑返回值+br cont）/ Br / BrCond（目标 relabel）。Throw 不可内联。

@@ -318,6 +318,7 @@ public sealed partial class CallEmitter {
         if (target == "" && c.MethodTypeArgCount == 0 && !retStruct && c.OpenIfaceSlot == null) {
             if (c.IfaceSlot != "") {
                 target = this._ctx.FreshTarget(recv, c.IfaceSlot, c.ArgCount, true);
+                if (target == "") { this._ctx.RecordSlotCall(); }
             } else if (c.ArgCount == 0 && c.MethodName.StartsWith("get_")) {
                 // A computed property binds as a method call, not a field access.
                 target = this._ctx.FreshTarget(recv, c.MethodName, 0, false);

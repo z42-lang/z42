@@ -75,3 +75,38 @@ void test_layout_disabled_preserves_registers() {
     Assert.Equal(12, f.Blocks[0].Term.ReadReg().Id);
     Assert.Equal(13, f.MaxReg);
 }
+
+[Test]
+void test_integer_temps_keep_live_operands_separate() {
+    var regs = new TypedReg[27];
+    int[] types = new int[27];
+    for (int i = 0; i < 27; i++) {
+        types[i] = IrType.I32;
+        regs[i] = new TypedReg(i, IrType.I32);
+    }
+    var ins = new IrInstr[26];
+    for (int i = 0; i < 26; i += 2) {
+        ins[i] = new ConstI64Instr(regs[i + 1], "1");
+        ins[i + 1] = new AddInstr(regs[i + 2], regs[i], regs[i + 1]);
+    }
+    var b = new IrBlock("entry", ins, 22, new RetTerm(true, regs[22]), true);
+    var f = new IrFunction("mix", 1, "int", true, new IrBlock[] { b }, 1, 23, "Interp",
+        new string[] { "int" }, 1, types, 23, new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
+    var m = new IrModule("fixture", new string[] { "" }, 1, new IrClassDesc[0], 0, new IrFunction[] { f }, 1);
+    IrOptPipeline.Run(m, Opt.CompactRegs);
+    Assert.Equal(23, f.MaxReg);
+    b.InstrCount = 26;
+    b.Term = new RetTerm(true, regs[26]);
+    f.MaxReg = 27;
+    f.RegTypeCount = 27;
+    IrOptPipeline.Run(m, Opt.CompactRegs);
+    Assert.Equal(16, f.MaxReg);
+    Assert.Equal(16, f.RegTypeCount);
+    Assert.Equal(0, ins[1].ReadAt(0).Id);
+    Assert.Equal(3, ins[2].DefReg().Id);
+    Assert.Equal(2, ins[3].ReadAt(0).Id);
+    Assert.Equal(4, ins[3].DefReg().Id);
+    Assert.Equal(4, ins[5].ReadAt(0).Id);
+    Assert.Equal(2, b.Term.ReadReg().Id);
+    Assert.Equal(6, regs[6].Id);
+}

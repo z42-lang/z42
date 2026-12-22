@@ -178,6 +178,7 @@ public sealed class FunctionEmitter {
             irf.TypeParamCount = md.TypeParams.Count;
             this._gen._classDescB.FillMethodConstraints(irf, md, this._symbols);
         }
+        if (!Mod.Has(md.ModFlags, Mod.Async) && !md.MaySuspend) { this._ctx.ResolveSlotCalls(irf); }
         return irf;
     }
 
