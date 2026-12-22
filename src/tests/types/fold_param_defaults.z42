@@ -21,6 +21,7 @@ class H {
     public double FNeg(double x = -3.14) { return x; }
     public bool BNot(bool f = !false) { return f; }
     public int Bits(int a = 1 << 4, int b = 0xF0 & 0x0F) { return a; }
+    public long Limit(long v = 2147483647 + 1, long wide = 2147483647L + 1) { return v; }
     public bool Cmp(bool r = 3 > 2) { return r; }
     // NOT folded (deferred): enum member / string concat (need symbol resolution)
     public Color Enu(Color c = Color.Green) { return c; }
@@ -60,6 +61,10 @@ void Main() {
     Assert.Equal(16, (int)(long)dvOf("Bits", 0));      // 1<<4
     Assert.Equal(0, (int)(long)dvOf("Bits", 1));       // 0xF0 & 0x0F
     Assert.True((bool)dvOf("Cmp", 0));                 // 3>2
+
+    Assert.True((long)dvOf("Limit", 0) == -2147483648L);
+    Assert.True((long)dvOf("Limit", 1) == 2147483648L);
+    Assert.True(new H().Limit() == -2147483648L);
 
     double fv = (double)dvOf("FNeg", 0);               // -3.14
     Assert.True(fv < -3.13 && fv > -3.15);

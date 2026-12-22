@@ -101,7 +101,7 @@ internal static class AttributeDataEmitter {
 
     private static ConstValue Scalar(BoundExpr expr, int depth) {
         if (depth >= 64) { return null; }
-        if (expr is BoundLitInt) { return ConstValue.Int(ZbcInstr._parseIntLit((expr as BoundLitInt).Text)); }
+        if (expr is BoundLitInt) { return ConstValue.Int(ZbcInstr._parseIntLit((expr as BoundLitInt).Text), expr.Type()); }
         if (expr is BoundLitBool) { return ConstValue.Bool((expr as BoundLitBool).Value); }
         if (expr is BoundLitChar) { return ConstValue.Char((long)(int)(expr as BoundLitChar).Value); }
         if (expr is BoundLitStr) { return ConstValue.Str(Lexer.DecodeString((expr as BoundLitStr).Raw)); }
@@ -140,13 +140,13 @@ internal static class AttributeDataEmitter {
                     double value = source == "ulong" ? (double)(ulong)bits : (double)bits;
                     return ConstValue.Float(ZbcInstr.DoubleToBits(value));
                 }
-                if (target == "sbyte") { return ConstValue.Int((long)(sbyte)bits); }
-                if (target == "byte") { return ConstValue.Int((long)(byte)bits); }
-                if (target == "short") { return ConstValue.Int((long)(short)bits); }
-                if (target == "ushort") { return ConstValue.Int((long)(ushort)bits); }
-                if (target == "int") { return ConstValue.Int((long)(int)bits); }
-                if (target == "uint") { return ConstValue.Int((long)(uint)bits); }
-                if (target == "long" || target == "ulong") { return ConstValue.Int(bits); }
+                if (target == "sbyte") { return ConstValue.Int((long)(sbyte)bits, conversion.Type()); }
+                if (target == "byte") { return ConstValue.Int((long)(byte)bits, conversion.Type()); }
+                if (target == "short") { return ConstValue.Int((long)(short)bits, conversion.Type()); }
+                if (target == "ushort") { return ConstValue.Int((long)(ushort)bits, conversion.Type()); }
+                if (target == "int") { return ConstValue.Int((long)(int)bits, conversion.Type()); }
+                if (target == "uint") { return ConstValue.Int((long)(uint)bits, conversion.Type()); }
+                if (target == "long" || target == "ulong") { return ConstValue.Int(bits, conversion.Type()); }
             }
             if (inner.Kind == ConstValue.KFloat && (target == "float" || target == "double")) { return inner; }
         }
