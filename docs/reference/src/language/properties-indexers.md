@@ -32,9 +32,8 @@ class Person {
   （如 `private set`），覆盖属性级可见性；不写则继承属性级。上例的 `Age` 是「读公开、写私有」——
   类内经 `this.Age = v` 可写，**外部写报 E0404**（access-denied），外部读正常。反射也报告访问器的真实
   可见性。用于「外部只读、内部可写」的封装（对标 C# `{ get; private set; }`）。
-  > 实现：访问器可见性进 `get_X`/`set_X` 符号 + IR（`MemberCollector` / `IrGenMemberEmitter`）；本地类属性
-  > 以源名 FieldSymbol 登记、写走 FieldSymbol 路径，故写属性时 `AssignTyper` 对 `SetterVis` 额外做一道
-  > `CheckAccess`（属性级 `Visibility` ≈ getter，setter 可更严）。
+  普通赋值 `c.P = 1` 只需要能写。对数值属性执行 `c.P += 1`、`++c.P` 或 `c.P--` 时先读再写，
+  因此 `private get` 和 `private set` 都会阻止类外更新。静态数值属性也遵守这条规则。
 - **只读属性**：只写 `{ get; }`。**只能在本类构造函数内经 `this` 赋值**（对标 C# CS0200 的只读
   自动属性），其它位置赋值报 **E0452**；计算属性（`get { ... }`）无存储，**任何位置**都不可赋值。
 - **初始化器**：`T Name { get; set; } = expr;` 给后备字段一个初值。语义对标 C#：

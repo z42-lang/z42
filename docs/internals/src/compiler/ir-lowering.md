@@ -108,6 +108,10 @@ throw-on-switch-expr-no-match 之前的答案是「没人写」—— 循环走�
 通过 `InterfaceClosure.Find` 查找声明接口，按它的类型实参代换返回值并绑定派发槽。
 见 `src/tests/interfaces/inherited_accessors.z42`。
 
+绑定写入时，`AssignTyper.CheckWrite` 对原始目标统一检查存储位置、常量、只读限制和 setter 权限。
+普通赋值跳过 getter 检查。需要读取旧值时，`AccessChecker.CheckGetter` 检查显式声明的 getter 权限。
+前缀与后缀自增自减共用数值规则，`BoundUnary` 保留前后缀区别供发射器选择返回值。
+
 普通复合赋值和自增自减由 `UpdateTarget` 固定读写位置。绑定时沿内联结构体字段向外找到
 对象引用，或找到数组与下标。需要保存的表达式按求值顺序放进 `BoundSeqExpr` 的前置局部声明，
 读取、二元重载调用和写回共用定位后的目标。即使右侧重新绑定数组或下标，也不会写到另一个元素。

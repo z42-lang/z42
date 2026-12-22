@@ -113,9 +113,7 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
                 if (!this._tc._overload.CheckUnionField(field, env.Symbols, id.Span)) {
                     return new BoundError("unavailable union field layout", new Z42ErrorType(), id.Span);
                 }
-                if (!writing && field.GetterVis != "") {
-                    this._tc._access.CheckAccess(field.GetterVis, field.ContainingTypeName, env, env.Symbols, "property getter", field.Name, id.Span);
-                }
+                this._tc._access.CheckGetter(field, writing, env, id.Span);
                 t = field.FieldType;
             }
             if (t == null) {
@@ -189,10 +187,6 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
         this._tc._lambdaCaps[slot] = new BoundCapture(name, type);
         this._tc._lambdaCapCount = slot + 1;
         return slot;
-    }
-
-    internal void MarkCaptureWrite(BoundExpr target) {
-        if (target is BoundCapturedIdent id) { this._tc._lambdaCaps[id.CaptureIdx].IsWritten = true; }
     }
 
     private BoundExpr _bindLambdaArg(LambdaExpr lam2, TypeEnv env) {
@@ -658,7 +652,11 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
     }
 
     private BoundExpr _bindUnary(UnaryExpr u, TypeEnv env) {
-        bool writes = u.Op == "++" || u.Op == "--" || u.Op == "pre++" || u.Op == "pre--";
+        // 前后缀只影响结果取旧值还是新值。查规则和报告诊断都用源码里的运算符。
+        string op = u.Op;
+        if (op == "pre++") { op = "++"; }
+        if (op == "pre--") { op = "--"; }
+        bool writes = op == "++" || op == "--";
         if (writes && ViewBinding.Reverse(u.Operand)) {
             return ViewBinding.Update(this._tc, u.Operand, u.Op, null, env);
         }
@@ -676,13 +674,11 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
             return new BoundUnary(u.Op, operand, new Z42ErrorType(), u.Span);
         }
         if (writes) {
-            this.MarkCaptureWrite(operand);
-            if (AssignTyper.IsReadOnlySizeMember(operand)) {
-                this._tc._diags.Error(DiagnosticCodes.AssignTargetNotLvalue, "cannot modify a read-only size member", u.Span);
+            if (!this._assign.CheckWrite(operand, op, u.Span, env)) {
                 return new BoundUnary(u.Op, operand, new Z42ErrorType(), u.Span);
             }
             var update = new UpdateTarget(this, env, operand, true);
-            return update.Wrap(this._bindBuiltinUnary(u, update.Target, ot));
+            return update.Wrap(this._bindBuiltinUnary(u, update.Target, op));
         }
         // fix-unary-op-overload：用户类型的一元重载（op_UnaryNegation / op_UnaryPlus /
         // op_LogicalNot / op_OnesComplement）——镜像 BindBinaryBound 的次序：先 op_ 派发、
@@ -708,15 +704,16 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
         if (u.Op == "~" && TypeFacts.IsEnum(ot)) {
             return new BoundUnary(u.Op, operand, ot, u.Span);
         }
-        return this._bindBuiltinUnary(u, operand, ot);
+        return this._bindBuiltinUnary(u, operand, op);
     }
 
-    private BoundExpr _bindBuiltinUnary(UnaryExpr u, BoundExpr operand, Z42Type ot) {
-        BinaryRule rule = BinaryTypeTable.LookupUnary(u.Op);
+    private BoundExpr _bindBuiltinUnary(UnaryExpr u, BoundExpr operand, string op) {
+        Z42Type ot = operand.Type();
+        BinaryRule rule = BinaryTypeTable.LookupUnary(op);
         if (!rule.Known) {
             return new BoundUnary(u.Op, operand, ot, u.Span);
         }
-        this._tc._checkOperand(rule.Left, rule.Requirement, ot, u.Op, u.Operand.Span);
+        this._tc._checkOperand(rule.Left, rule.Requirement, ot, op, u.Operand.Span);
         return new BoundUnary(u.Op, operand, BinaryTypeTable.ResultType(rule.Out, ot, ot), u.Span);
     }
 

@@ -134,12 +134,12 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 
 | 码 | 含义 | 状态 | 触发示例 |
 |---|---|---|---|
-| E0415 | `readonly` 字段在构造函数外（静态字段则在初始化器外）被赋值 | ✅ AssignTyper.z42（`_checkConstAssign`） | 普通方法里写 `this.RoField = 1;` |
+| E0415 | 在允许初始化的位置以外写入 `readonly` 字段 | ✅ `AssignTyper.CheckWrite` | 普通方法里写 `this.RoField = 1;` 或 `this.RoField++;` |
 | E0416 | `const` 声明缺初始化器 | ✅ StmtBinder.z42（`BoundDeconstructDeclStmt`）、MemberCollector.z42（`Z42FuncType`） | `const int K;` |
 | E0417 | `const` 初始化器不是编译期常量 | ✅ StmtBinder.z42（`BoundDeconstructDeclStmt`）、MemberCollector.z42（`Z42FuncType`） | `const int K = f();` |
-| E0418 | 给 `const` 赋值 | ✅ AssignTyper.z42（`BoundAssign` / `_finishValue`） | `K = 2;` |
+| E0418 | 给 `const` 赋值或对它自增自减 | ✅ `AssignTyper.CheckWrite` | `K = 2;`、`++K;` |
 | E0419 | 常量表达式引用了尚未定义的 `const` | ✅ StmtBinder.z42（`BoundDeconstructDeclStmt`）、MemberCollector.z42（`Z42FuncType`） | `const int A = B; const int B = 1;` |
-| E0452 | 给没有 setter 的属性赋值：`X { get; }` 只读自动属性仅可在构造函数内经 `this` 写；`X { get {..} }` 计算属性任何位置都不可赋值（对标 C# CS0200）。静态属性同理，仅本类静态 ctor 内可写 | ✅ AssignTyper.z42（`_isStaticRecv` / `_checkConstAssign`）、DeclBinder.z42（`_bindClass`） | `obj.GetOnly = 1;` |
+| E0452 | 给没有 setter 的属性写入。只读自动属性仅可在构造器内通过 `this` 初始化，静态自动属性在本类静态构造器中初始化。只有 getter 的计算属性始终只读 | ✅ `AssignTyper.CheckWrite`、`DeclBinder._bindClass` | `obj.GetOnly = 1;`、`obj.GetOnly--;` |
 
 ### 转换与重载
 
@@ -176,7 +176,7 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 | E0477 | 取一个**重载自由函数**的引用时，目标委托类型在场，但**没有任何重载**的签名（形参逐位 + 返回）与该委托**精确相等**。诊断列出该名字下全部候选签名。见 [delegates §2.5](../language/delegates-events.md#25-重载自由函数取引用按目标委托消解) | ✅ `ExprTyper.Funcref.z42`（`_bindFuncRefTargeted`，发 `DiagnosticCodes.FuncRefNoMatchingOverload`） | `Func<string,bool> b = Parse;`，`Parse` 无 `(string)->bool` 重载 |
 | E0478 | 直接解引用受检的形参、调用结果或接收该值的局部变量。先判空，调用结果先存入局部变量。见[空值检查](../language/null-checks.md)。 | ✅ `FlowAnalyzer.z42` | `int M(string? s) { return s.Length; }` |
 | E0479 | [空值检查](../language/null-checks.md) · 把「可能为 null」的值 `return` 给**未标 `?`** 的返回类型。未标的返回类型意味着「调用方不必检查」，放行就等于凭空造一个洞。两条修法诊断里都给：给返回类型加 `?`（把义务传给调用方），或在这里先检查。⚠️ 只认**确定性**来源（标 `?` 的名字 / 标 `?` 的调用结果）；裸 `return null;` **不报**——那是「建议加 `?`」的反向推导，另有其码 | ✅ `FlowAnalyzer.z42` | `string M(string? s) { return s; }` |
-| E0482 | 赋值目标不是左值（没有可写的存储）：`42 = a` / `f() = x` / `(A, B) = (a, b)` 在**表达式位置**。三种写法若放行都是什么也不发生。最伤人的是表达式体成员 `Pair(int a, int b) => (A, B) = (a, b);`：读起来完全像给两个字段赋值，实际字段全 0。⚠️ 与 **E0470**（`ref` 实参左值）不是一回事：那条要「可取址」，严得多；赋值只要「有存储」。| ✅ `AssignTyper.z42`（`_checkAssignable`，发 `DiagnosticCodes.AssignTargetNotLvalue`） | `42 = a;` |
+| E0482 | 赋值或自增自减的目标没有可写存储。表达式位置的 `(A, B)` 会构造新元组，不能用来解构赋值。`ref` 实参还要求能取址，见 E0470 | ✅ `AssignTyper.CheckWrite` | `42 = a;`、`42++;`、`f() = x;` |
 | E0483 | 值类型表达式与 `null` 比较（`==` / `!=`）。值类型永不含 null ⇒ 该比较是**静默恒假/恒真**。 | ✅ `TypeChecker.z42`（`_checkValueTypeNullCompare`，发 `DiagnosticCodes.ValueTypeNullComparison`） | `int x = 1; if (x == null) { }` |
 | E0480 | 使用了已移除的空值运算符 —— `?.`（空条件成员访问）或 `??`（空合并）。**两者同码**：它们是同一个口子的两种写法，都把「可能为 null」静默收尾掉。诊断给迁移写法，并把表达式按等价合法形态解析完（`?.` 按 `.`、`??` 只取左侧）以免级联错（同 E0471 对 `out`/`in` 的手法）。「读设置取默认值」优先换成接受默认值的 API（全仓 70 处 `GetEnvironmentVariable("X") ?? ""` 即如此迁移）。⚠️ 顺带修掉一个真 bug：`?.` 旧脱糖把接收者**绑定两次** ⇒ `F()?.X` **调用 `F` 两次** | ✅ `ExprParser.z42` | `var v = n?.value;` / `string s = a ?? b;` |
 | E0481 | 接口声明了**非法成员**——字段（静态/实例）或嵌套类型。接口只能声明方法、属性、索引器、事件、关联类型。若静默跳过（`interface I { static int X; }`）则 X 无处可用 | ✅ `MemberCollector.z42`（`_fillInterface`） | `interface I { static int X; }` |
