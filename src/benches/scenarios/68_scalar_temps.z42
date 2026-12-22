@@ -1,0 +1,16 @@
+// tier: full
+// Expected output: 359243280
+// A straight-line scalar expression with disjoint temporary lifetimes.
+namespace Bench.ScalarTemps;
+using Std.IO;
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Mix(int n) {
+    return (((((((((((((((n + 3) ^ 17) + 5) ^ 29) + 7) ^ 43) + 11) ^ 61) + 13) ^ 71) + 19) ^ 83) + 23) ^ 89) + 31) ^ 97;
+}
+
+void Main() {
+    int sum = 0;
+    for (int i = 0; i < 1500000; i++) { sum += Mix(i & 255); }
+    Console.WriteLine(sum.ToString());
+}
