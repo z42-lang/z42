@@ -412,6 +412,16 @@ fn resolve_vcall_unchecked<'a>(
     };
     let recv_type = type_desc.id.0;
 
+    // GetType belongs to the host Object protocol. A private base chain
+    // cannot be walked through the host's nominal registry.
+    if method == "GetType" && arity == 0 && module.private.is_none()
+        && matches!(obj_val, Value::Object(obj) if super::shared_interface::is_plugin(ctx, obj))
+    {
+        let target = target_by_name(ctx, module, "Std.Object.GetType")
+            .ok_or_else(|| anyhow::anyhow!("Missing Std.Object.GetType"))?;
+        return Ok(ResolvedVCall { target, this: *obj_val });
+    }
+
     // 4a. vtable_index (fastest; pre-built descriptor). fix-jit-vcall-overload-dispatch: this
     //     is consulted FIRST because it maps a (possibly overloaded) method name to the exact
     //     override slot the compiler bound the site to; `resolve_virtual`'s `Class.method`
