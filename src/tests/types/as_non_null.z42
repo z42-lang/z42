@@ -1,0 +1,37 @@
+namespace Demo;
+
+interface IBox<T> { T Get(); }
+
+class Box<T> : IBox<T> {
+    T value;
+    public Box(T item) { this.value = item; }
+    public T Get() { return this.value; }
+}
+
+class Source {
+    public int Calls;
+    public object Next() {
+        this.Calls += 1;
+        return new Box<int>(7);
+    }
+}
+
+bool Matches(object item) { return (item as Box<int>) != null; }
+bool Implements(object item) { return null != (item as IBox<int>); }
+
+void Main() {
+    object hit = new Box<int>(7);
+    object miss = new Box<string>("x");
+    Assert.True(Matches(hit));
+    Assert.True(Implements(hit));
+    Assert.False(Matches(miss));
+    Assert.False(Implements(miss));
+    Assert.False(Matches(null));
+    Assert.False(Implements(null));
+
+    var source = new Source();
+    Assert.True((source.Next() as IBox<int>) != null);
+    Assert.Equal(1, source.Calls);
+    Assert.True(Matches(hit) || (source.Next() as Box<int>) != null);
+    Assert.Equal(1, source.Calls);
+}
