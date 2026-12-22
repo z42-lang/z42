@@ -231,12 +231,24 @@ GateStage[] _gateStages(bool noBuild, string[] benchProjects = null, string[] te
                 true, "", "4", "interp", null, "", "", "", true)),
         new GateStage("targets", "manifest targets + z42b contract smokes", "z42", () => _gateTargets()),
         new GateStage("examples", "examples (learn book transcripts)", "z42", () => _gateExamples()),
-        new GateStage("compiler", cli.Length > 0 ? "compiler cli " + cli : "compiler", "z42", () => _testCompiler(true, cli.Length > 0, cli)),
+        _compilerGateStage(noBuild, cli),
         new GateStage("gcgen", "gc modes (z42c.semantics build)", "z42", () => _testGcModes())
     };
     foreach (var stage in product) { stages.Add(stage); }
     foreach (var stage in _checkStages()) { stages.Add(stage); }
     return stages.ToArray();
+}
+
+// 指定 SDK 时构建波只重生 golden，编译器单测却从工作树 dist 加载成员包。
+// 补建放在 compiler 阶段内，跳过该阶段时不触发。单个 CLI 夹具已有独立构建步骤。
+GateStage _compilerGateStage(bool noBuild, string cli) {
+    if (cli.Length > 0) {
+        return new GateStage("compiler", "compiler cli " + cli, "z42", () => _testCompiler(true, true, cli));
+    }
+    if (!noBuild && _toolchainDir(_root()).Length > 0) {
+        return new GateStage("compiler", "compiler (build from source + test)", "z42", () => _testCompiler(false));
+    }
+    return new GateStage("compiler", "compiler", "z42", () => _testCompiler(true));
 }
 
 // GREEN 的静态部分从检查登记表组合：进 GREEN 的叶子各占一个 stage（skip 键就是 `xtask check` 的名字），

@@ -91,6 +91,10 @@ skip 键与 `xtask check` 的子命令名是同一个；完整键表用 `xtask t
 schedule / dispatch 保留全量。测试差异基线不替代 nightly 发布的累计 SDK 差异判定。
 
 `--no-build` 复用已有 z42c / stdlib；完整 `test` 仍确保本地 debug VM 并重生 golden。
+指定 `Z42_HOME` 或 `--toolchain` 时，构建波用指定工具链重生 golden。编译器单测读取工作树的
+成员包，因此完整门禁和 `test changed --gate` 选中 `compiler` 时会先从当前源码构建编译器。
+跳过该阶段或显式传入 `--no-build` 时不补建。单个 CLI 夹具沿用独立的编译器构建步骤。
+
 专项 e2e 在指定 `--toolchain <sdk>` 时直接使用该工具链的 VM。examples stage 实际执行时仍负责构建 apphost、
 组装当前开发 SDK（已有 z42c / stdlib 不重建）；`--toolchain <sdk>` 则直接在指定 SDK 上重放，不准备开发 SDK。
 显式 skip、改动分流跳过 examples 或只列 stage 时，均不准备 SDK。

@@ -30,6 +30,7 @@ int _selfcheckChangedGit() {
         _gateAssert(_changedFiles("HEAD").Length == 0, "clean Git diff remains empty");
         _gateAssert(_changedScope("HEAD", "", false).Skip == String.Join(",", _gateStageKeys()), "clean diff skips scoped stages");
 
+        _checkCompilerChangedGit(dir);
         _checkFixtureChangedGit(dir);
         _checkWorkspaceChangedGit(dir);
 
@@ -272,6 +273,27 @@ void _checkMergedStages(string expectedExtra, string required) {
     if (scope.FullE2e) {
         _gateAssert(!_skipHas(scope.Skip, "cross-zpkg") && !_skipHas(scope.Skip, "multi-exe"),
             "full e2e keeps both fixtures");
+    }
+}
+
+void _checkCompilerChangedGit(string dir) {
+    string file = "src/compiler/z42c.emission/src/Example.z42";
+    string? home = Environment.GetEnvironmentVariable("Z42_HOME");
+    _scWrite(dir, file, "input");
+    try {
+        Environment.SetEnvironmentVariable("Z42_HOME", Path.Join(dir, "sdk"));
+        ChangedScope scope = _changedScope("HEAD", "", false);
+        _gateAssert(!_skipHas(scope.Skip, "compiler"), "compiler changes run compiler tests");
+        _checkMergedStages("", "compiler (build from source + test)");
+        foreach (var stage in _changedStages(scope, true)) {
+            if (stage.Key == "compiler") { _gateAssert(stage.Name == "compiler", "--no-build reuses compiler"); }
+        }
+        Environment.UnsetEnvironmentVariable("Z42_HOME");
+        _checkMergedStages("", "compiler");
+    } finally {
+        if (home == null) { Environment.UnsetEnvironmentVariable("Z42_HOME"); }
+        else { Environment.SetEnvironmentVariable("Z42_HOME", home); }
+        File.Delete(Path.Join(dir, file));
     }
 }
 
