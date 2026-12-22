@@ -1,0 +1,12 @@
+using Std.IO;
+using Std.Text;
+
+void Main() {
+    string[] titles = ["更新 Straße 地图", "整理 Café 照片", "检查 STRASSE 拼写"];
+    string keyword = Unicode.CaseFold("strasse");
+    foreach (string title in titles) {
+        if (Unicode.CaseFold(title).Contains(keyword)) {
+            Console.WriteLine(title);
+        }
+    }
+}

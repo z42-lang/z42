@@ -24,6 +24,7 @@ int _checkFlows() {
         if (_ciInstallerChecks("all") != 0) { return 1; }
         _checkChangedPlans(cfg);
         _checkSelectionGapPlans(cfg);
+        _checkUnicodeDataPlans(cfg);
         _checkOutsideGatePlans(cfg);
         _selfcheckChangedGit();
         Console.WriteLine("✓ flows: configuration, ownership, impact, prerequisites, fallback");
@@ -122,6 +123,24 @@ void _flowRemovedOwnerChecks(FlowConfig cfg) {
     _gateAssert(domain.InputMatches[0].Describe() == "rule=domain", "later domain match supersedes unresolved workspace");
     _gateAssert(_flowHas(domain.Steps, "domain") && !_flowHas(domain.Steps, "member") && !_flowHas(domain.Steps, "all"), "unavailable member uses only an explicit later domain rule");
     Console.WriteLine("  ✓ removed ownership: explicit domains, conservative compiler consumers and unknown fallback");
+}
+
+void _checkUnicodeDataPlans(FlowConfig cfg) {
+    string root = _root();
+    string lib = "src/libraries/z42.text/";
+    foreach (string file in new string[]{ "tools/generate_unicode.z42", "tools/verify_unicode.z42" }) {
+        var plan = _flowSelect(cfg, new string[]{ lib + file }, root);
+        var commands = _flowLocalCommands(cfg, plan);
+        _gateAssert(!plan.Full && !plan.Publish && _strIn(commands, "xtask check doc-lints")
+            && _strIn(commands, "xtask test stdlib z42.text") && _strIn(_flowOutputs(cfg, plan), "stdlib"),
+            "Unicode maintenance selects text tests and doc lints: " + file);
+    }
+    var license = _flowSelect(cfg, new string[]{ lib + "LICENSE-UNICODE.txt" }, root);
+    _gateAssert(!license.Publish && String.Join(";", _flowLocalCommands(cfg, license)) == "xtask check docs",
+        "Unicode license selects documentation");
+    var data = _flowSelect(cfg, new string[]{ lib + "src/UnicodeData.z42" }, root);
+    _gateAssert(data.Publish && _flowHas(data.Steps, "library-implementation"),
+        "Unicode tables keep production consumers");
 }
 
 void _flowInputPreviewChecks(FlowConfig cfg, string root) {

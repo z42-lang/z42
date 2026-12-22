@@ -1,0 +1,136 @@
+namespace Std.Text;
+
+/// 基于 Unicode 17.0.0 的通用类别与默认大小写映射。处理单位是 Unicode 标量。
+///
+/// 字符串转换允许一对多映射。不应用语言或地区定制，不做规范化。
+/// 需要 ASCII 规则时，使用 Char 的字母与数字分类以及 string 的大小写转换。
+public static class Unicode {
+    /// 返回 Unicode 通用类别，例如“中”属于 OtherLetter。
+    public static UnicodeCategory GetCategory(char value) {
+        int category = Unicode.Properties((int)value) & 31;
+        return (UnicodeCategory)category;
+    }
+
+    /// 是否为字母，包括 Lu、Ll、Lt、Lm、Lo。
+    public static bool IsLetter(char value) {
+        if ((int)value < 128) return value.IsLetter();
+        return Unicode.GetCategory(value) <= UnicodeCategory.OtherLetter;
+    }
+
+    /// 是否为十进制数字（Nd）。罗马数字、分数和上标数字不属于此类。
+    public static bool IsDigit(char value) {
+        if ((int)value < 128) return value.IsDigit();
+        return Unicode.GetCategory(value) == UnicodeCategory.DecimalDigitNumber;
+    }
+
+    /// 是否为字母或十进制数字（L* 或 Nd）。
+    public static bool IsLetterOrDigit(char value) {
+        if ((int)value < 128) return value.IsLetterOrDigit();
+        var kind = Unicode.GetCategory(value);
+        return kind <= UnicodeCategory.OtherLetter || kind == UnicodeCategory.DecimalDigitNumber;
+    }
+
+    /// 默认完整大写映射，例如 Straße 变为 STRASSE。传入 null 抛 ArgumentNullException。
+    public static string ToUpper(string text) {
+        return Unicode.Map(text, UnicodeData.Upper, true, false);
+    }
+
+    /// 默认完整小写映射，按原文上下文处理希腊词尾 Σ。传入 null 抛 ArgumentNullException。
+    public static string ToLower(string text) {
+        return Unicode.Map(text, UnicodeData.Lower, false, true);
+    }
+
+    /// 默认完整大小写折叠（CaseFolding 的 C 与 F 映射），可用于忽略大小写的比较。
+    ///
+    /// 例如 ς 和 σ 都折叠为 σ。不会合并预组字符与分解序列。传入 null 抛 ArgumentNullException。
+    public static string CaseFold(string text) {
+        return Unicode.Map(text, UnicodeData.Fold, false, false);
+    }
+
+    // 每行 16 条记录，最后一行可不足 16 条。读取定宽 ASCII 十六进制字段。
+    private static int Read(string row, int offset, int width) {
+        int result = 0;
+        for (int i = 0; i < width; i++) {
+            int n = (int)row.CharAt(offset + i) - 48;
+            result = (result << 4) | (n > 9 ? n - 7 : n);
+        }
+        return result;
+    }
+
+    // 属性表存区间起点与标志，映射表存精确的源和目标码位。查找最后一个不大于 cp 的键。
+    private static int Lookup(string[] rows, int cp, int width) {
+        int last = rows.Length - 1;
+        int lo = 0;
+        int hi = last * 16 + rows[last].Length / width;
+        while (lo < hi) {
+            int mid = lo + (hi - lo) / 2;
+            int key = Unicode.Read(rows[mid / 16], (mid % 16) * width, 6);
+            if (key <= cp) lo = mid + 1;
+            else hi = mid;
+        }
+        int index = lo - 1;
+        if (index < 0) return cp;
+        string row = rows[index / 16];
+        int offset = (index % 16) * width;
+        if (width == 12 && Unicode.Read(row, offset, 6) != cp) return cp;
+        return Unicode.Read(row, offset + 6, width - 6);
+    }
+
+    private static int Properties(int cp) {
+        return Unicode.Lookup(UnicodeData.Properties, cp, 8);
+    }
+
+    // Unicode §3.13 Final_Sigma 跳过所有 Case_Ignorable，包括同时具有 Cased 属性的标量。
+    private static bool AdjacentCased(char[] input, int pos, int step) {
+        for (int i = pos + step; i >= 0 && i < input.Length; i += step) {
+            int flags = Unicode.Properties((int)input[i]);
+            if ((flags & 64) == 0) return (flags & 32) != 0;
+        }
+        return false;
+    }
+
+    private static string Map(string text, string[] rows, bool upper, bool lower) {
+        if (text == null) throw new ArgumentNullException("text");
+        if (text.Length == 0) return text;
+        char[] input = text.ToCharArray();
+        int[] mapped = new int[input.Length];
+        int length = input.Length;
+        for (int i = 0; i < input.Length; i++) {
+            char c = input[i];
+            if ((int)c < 128) {
+                mapped[i] = (int)(upper ? c.ToUpper() : c.ToLower());
+            } else if (lower && c == 'Σ' && Unicode.AdjacentCased(input, i, -1)
+                       && !Unicode.AdjacentCased(input, i, 1)) {
+                mapped[i] = (int)'ς';
+            } else {
+                mapped[i] = Unicode.Lookup(rows, (int)c, 12);
+            }
+            // 超出标量上界的值指向扩展表。每条记录至多三个标量，零表示没有第三个。
+            if (mapped[i] >= 0x110000) {
+                int n = mapped[i] - 0x110000;
+                int last = Unicode.Read(UnicodeData.Expansions[n / 16], (n % 16) * 18 + 12, 6);
+                length += last == 0 ? 1 : 2;
+            }
+        }
+        return Unicode.Render(mapped, length);
+    }
+
+    private static string Render(int[] mapped, int length) {
+        char[] result = new char[length];
+        int pos = 0;
+        foreach (int value in mapped) {
+            if (value < 0x110000) {
+                result[pos++] = (char)value;
+            } else {
+                int n = value - 0x110000;
+                string row = UnicodeData.Expansions[n / 16];
+                int start = (n % 16) * 18;
+                result[pos++] = (char)Unicode.Read(row, start, 6);
+                result[pos++] = (char)Unicode.Read(row, start + 6, 6);
+                int third = Unicode.Read(row, start + 12, 6);
+                if (third != 0) result[pos++] = (char)third;
+            }
+        }
+        return string.FromChars(result);
+    }
+}

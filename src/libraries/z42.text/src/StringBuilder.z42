@@ -1,8 +1,18 @@
 //! 字符串构建与文本工具。
 //!
-//! 三个类型：可变字符串缓冲 [`StringBuilder`]、字符串 shaping 静态工具 [`Strings`]、编辑距离静态工具
-//! [`Levenshtein`]。`string` 本身的方法（`Substring` / `Split` / `Replace` / `IndexOf` / `CharAt` …）
-//! 在 prelude 的 `Std.String` 上，不需要导入本包；正则表达式在 [`Std.Regex.Regex`]，不在本包。
+//! [`StringBuilder`] 用于构建字符串，[`Strings`] 提供填充等操作，[`Levenshtein`] 计算编辑距离。
+//! [`Unicode`] 提供 Unicode 17.0.0 通用类别、默认大小写转换与折叠。使用 `using Std.Text;` 导入。
+//! `Std.String` 的常用方法无需导入。正则表达式见 [`Std.Regex.Regex`]。
+//!
+//! ## 多语言文本
+//!
+//! `Unicode.IsLetter('中')` 为 true，`Unicode.IsDigit('٣')` 为 true。
+//! `Unicode.ToUpper("café")` 返回 `CAFÉ`，`Unicode.ToLower("ΟΣ")` 返回 `ος`。
+//! 忽略大小写比较时，对两边分别调用 `Unicode.CaseFold`。例如 `Straße` 与 `STRASSE` 均折叠为
+//! `strasse`。结果长度可能变化。默认映射不按语言定制，也不做 Unicode 规范化或字素切分。
+//! `Char` 的字母和数字分类以及 `string.ToUpper()`、`string.ToLower()` 仍按 ASCII 处理。
+//! 字符数据源为 [Unicode UCD 17.0.0](https://www.unicode.org/Public/17.0.0/ucd/)，
+//! 参见 [Unicode 许可](https://www.unicode.org/license.txt)。
 //!
 //! ## 不支持
 //!
