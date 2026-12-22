@@ -25,7 +25,7 @@ internal static class IrCompactRegs {
             if (block.HasTerm) { IrOptInfo.AddTermReads(map, block.Term); }
         }
 
-        int[] reuse = IrCompactRegs._integerTemps(f, fixedCount);
+        int[] reuse = IrIntegerTemps.Plan(f, fixedCount);
         int count = 0;
         bool moved = false;
         for (int i = 0; i < map.Length; i++) {
@@ -48,59 +48,6 @@ internal static class IrCompactRegs {
         f.RegTypes = types;
         f.RegTypeCount = count;
         f.MaxReg = count;
-    }
-
-    // A binary expression needs at most three slots for two operands and
-    // a separate destination when no other values are live. Keep this pool
-    // bounded and leave additional simultaneously live values alone.
-    private static int[] _integerTemps(IrFunction f, int fixedCount) {
-        if (f.BlockCount != 1 || f.ExcCount != 0
-            || fixedCount != f.ParamCount || IrAsync.MaySuspend(f)) { return null; }
-        for (int i = 0; i < f.LocalVarCount; i++) {
-            if (f.LocalVars[i].RegId >= fixedCount) { return null; }
-        }
-        IrBlock b = f.Blocks[0];
-        // Small frames already fit the interpreter's inline buffer
-        // (z42-interp/runtime/frame.rs). Reuse there can slow dispatch.
-        if (fixedCount + b.InstrCount <= 24 || !b.HasTerm || !(b.Term is RetTerm)) { return null; }
-        int[] last = new int[f.RegTypeCount];
-        int prev = fixedCount - 1;
-        for (int i = 0; i < b.InstrCount; i++) {
-            IrInstr ins = b.Instrs[i];
-            if (!(ins is ConstI64Instr) && !(ins is IrBinInstr)) { return null; }
-            TypedReg dst = ins.DefReg();
-            if (dst.Id <= prev || dst.Id >= last.Length || f.RegTypes[dst.Id] != dst.Type
-                || (dst.Type != IrType.I32 && dst.Type != IrType.I64)) { return null; }
-            for (int j = 0; j < ins.ReadCount(); j++) {
-                TypedReg r = ins.ReadAt(j);
-                if (r.Id >= dst.Id || r.Type != dst.Type || (r.Id >= fixedCount && last[r.Id] == 0)) { return null; }
-                last[r.Id] = i + 1;
-            }
-            last[dst.Id] = i + 1;
-            prev = dst.Id;
-        }
-        TypedReg ret = b.Term.ReadReg();
-        if (ret == null || ret.Id >= last.Length) { return null; }
-        last[ret.Id] = b.InstrCount + 1;
-
-        int[] slots = new int[3];
-        int used = 0;
-        int[] reuse = new int[f.MaxReg + 1];
-        for (int i = 0; i < b.InstrCount; i++) {
-            // The interpreter folds single-definition literals into immediates.
-            if (b.Instrs[i] is ConstI64Instr) { continue; }
-            int id = b.Instrs[i].DefReg().Id;
-            int k = 0;
-            while (k < used && (last[slots[k]] > i || f.RegTypes[slots[k]] != f.RegTypes[id])) { k++; }
-            if (k < used) {
-                reuse[id] = slots[k] + 1;
-                last[slots[k]] = last[id];
-            } else if (used < slots.Length) {
-                slots[used] = id;
-                used++;
-            }
-        }
-        return reuse;
     }
 
     // TypedReg instances can be shared. Replace operands, never mutate their Id.

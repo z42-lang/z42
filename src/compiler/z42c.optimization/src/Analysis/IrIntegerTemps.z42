@@ -1,0 +1,90 @@
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+// Only block-local integer results may share slots. This makes the pool
+// reusable across branches without assuming that block order is execution order.
+internal static class IrIntegerTemps {
+    public static int[] Plan(IrFunction f, int fixedCount) {
+        if (f.ExcCount != 0 || fixedCount != f.ParamCount || IrAsync.MaySuspend(f)) { return null; }
+        // Smaller frames already fit the interpreter's inline buffer.
+        int count = fixedCount;
+        for (int i = 0; i < f.BlockCount; i++) { count += f.Blocks[i].InstrCount; }
+        if (count <= 24) { return null; }
+        for (int i = 0; i < f.LocalVarCount; i++) {
+            if (f.LocalVars[i].RegId >= fixedCount) { return null; }
+        }
+        int[] last = IrIntegerTemps._lastReads(f);
+        if (last == null) { return null; }
+        return IrIntegerTemps._assign(f, last);
+    }
+
+    // Zero means undefined. A read outside the defining block permanently
+    // pins the value (-1), even if later blocks contain further reads.
+    private static bool _read(int[] last, int id, int paramsCount, int start, int pos) {
+        if (id < paramsCount) { return true; }
+        if (id >= last.Length || last[id] == 0) { return false; }
+        last[id] = last[id] < start ? -1 : pos;
+        return true;
+    }
+
+    private static int[] _lastReads(IrFunction f) {
+        int[] last = new int[f.RegTypeCount];
+        int prev = f.ParamCount - 1;
+        int pos = 1;
+        for (int bi = 0; bi < f.BlockCount; bi++) {
+            IrBlock b = f.Blocks[bi];
+            int start = pos;
+            if (!b.HasTerm || (!(b.Term is RetTerm) && !(b.Term is BrTerm) && !(b.Term is BrCondTerm))) { return null; }
+            for (int i = 0; i < b.InstrCount; i++) {
+                IrInstr ins = b.Instrs[i];
+                if (!(ins is ConstI64Instr) && !(ins is IrBinInstr)) { return null; }
+                TypedReg dst = ins.DefReg();
+                if (dst.Id <= prev || dst.Id >= last.Length || f.RegTypes[dst.Id] != dst.Type
+                    || (dst.Type != IrType.I32 && dst.Type != IrType.I64 && dst.Type != IrType.Bool)) { return null; }
+                for (int j = 0; j < ins.ReadCount(); j++) {
+                    TypedReg r = ins.ReadAt(j);
+                    if (dst.Type != IrType.Bool && r.Type != dst.Type) { return null; }
+                    if (!IrIntegerTemps._read(last, r.Id, f.ParamCount, start, pos)) { return null; }
+                }
+                last[dst.Id] = pos;
+                prev = dst.Id;
+                pos++;
+            }
+            TypedReg term = b.Term.ReadReg();
+            if (term != null && !IrIntegerTemps._read(last, term.Id, f.ParamCount, start, pos)) { return null; }
+            pos++;
+        }
+        return last;
+    }
+
+    // Keep a bounded pool for two operands and a distinct result. Strictly
+    // increasing definitions let compact-regs resolve each alias in one pass.
+    private static int[] _assign(IrFunction f, int[] last) {
+        int[] slots = new int[3];
+        int used = 0;
+        int[] reuse = new int[f.MaxReg + 1];
+        int pos = 0;
+        for (int bi = 0; bi < f.BlockCount; bi++) {
+            IrBlock b = f.Blocks[bi];
+            for (int i = 0; i < b.InstrCount; i++) {
+                pos++;
+                // The interpreter folds single-definition literals into immediates.
+                if (b.Instrs[i] is ConstI64Instr) { continue; }
+                int id = b.Instrs[i].DefReg().Id;
+                if (last[id] < 0 || f.RegTypes[id] == IrType.Bool) { continue; }
+                int k = 0;
+                while (k < used && (last[slots[k]] >= pos || f.RegTypes[slots[k]] != f.RegTypes[id])) { k++; }
+                if (k < used) {
+                    reuse[id] = slots[k] + 1;
+                    last[slots[k]] = last[id];
+                } else if (used < slots.Length) {
+                    slots[used] = id;
+                    used++;
+                }
+            }
+            pos++;
+        }
+        return reuse;
+    }
+}
