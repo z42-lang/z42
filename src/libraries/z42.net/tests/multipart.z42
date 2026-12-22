@@ -185,3 +185,36 @@ void rejected_parts_leave_no_partial_headers() {
     var body = bodyOf(request().SetMultipartForm(form));
     Assert.Equal("--" + form.Boundary + "--\r\n", Utf8.GetString(body.ReadAllBytes()));
 }
+
+[Test]
+void fragmented_utf8_survives_growth_gc_and_seek_within_a_segment() {
+    var form = new MultipartFormData();
+    string expected = "";
+    for (int i = 0; i < 18; i++) {
+        string value = "图" + i.ToString();
+        form.AddField("field", value);
+        if (i > 0) expected += "\r\n";
+        expected += "--" + form.Boundary + "\r\nContent-Disposition: form-data; name=\"field\"\r\n\r\n" + value;
+    }
+    byte[] wire = Utf8.GetBytes(expected + "\r\n--" + form.Boundary + "--\r\n");
+    var body = bodyOf(request().SetMultipartForm(form));
+    GC.ForceCollect();
+    Assert.Equal((long)wire.Length, body.Length());
+    byte[] buf = new byte[9];
+    buf[0] = (byte)42;
+    buf[8] = (byte)43;
+    int at = 0;
+    while (at < wire.Length) {
+        int n = body.Read(buf, 1, 7);
+        Assert.True(n > 0 && n <= 7);
+        for (int j = 0; j < n; j++) Assert.Equal((int)wire[at + j], (int)buf[1 + j]);
+        at += n;
+    }
+    Assert.Equal(42, (int)buf[0]);
+    Assert.Equal(43, (int)buf[8]);
+    Assert.Equal(-1, body.ReadByte());
+    body.Seek(3L, SeekOrigin.Begin);
+    Assert.Equal((int)wire[3], body.ReadByte());
+    body.Seek(1L, SeekOrigin.Current);
+    Assert.Equal((int)wire[5], body.ReadByte());
+}

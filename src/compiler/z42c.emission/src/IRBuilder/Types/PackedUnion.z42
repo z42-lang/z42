@@ -173,8 +173,11 @@ internal static class PackedUnion {
                 if (slot == null) { continue; }
                 var field = slot as FieldSymbol;
                 if (field == null || (field.IsProp && field.PropBackingName == "")) { continue; }
-                if (PackedUnion.Contains(field.FieldType)
-                    && PackedUnion.FieldStorageName(owner, field) == "" && !PackedUnion.IsDependentField(owner, field)) {
+                if (!PackedUnion.Contains(field.FieldType)) { continue; }
+                // A closed boxed container occupies one ordinary reference slot. Only its elements need union storage.
+                if (!field.IsProp && !PackedUnion._exported(field.Visibility)
+                    && PackedUnion._isBoxedStorage(field.FieldType)) { continue; }
+                if (PackedUnion.FieldStorageName(owner, field) == "" && !PackedUnion.IsDependentField(owner, field)) {
                     return "union field storage requires runtime layout support";
                 }
             }
