@@ -46,12 +46,15 @@
 | `src/Analysis/IrOptInfo.z42` | **IR 优化基石**：逐 opcode 的写寄存器 `DstId`/`AddDef` / 读寄存器 `AddReads`+`AddTermReads`（经 z42.package 统一操作数接口 `DefReg`/`ReadAt`/`ReadReg` 枚举）/ **读操作数重写 `ReplaceReads`+`ReplaceTermReads`**（按 remap 改写读操作数，供 use-site copy-prop / CSE 复用）/ **CSE value-number `CseKey`+`DstReg`**（单赋值常量与纯计算 op 的 value-number key + dst 提取）/ 可删性 `IsPure`（白名单，未知 opcode 保留）/ retarget `SetDst`（copy-prop）/ `TryConstFold`（分离恒等转换、整数双常量求值、比较和单常量恒等式，先检查操作数和结果类型） |
 | `src/Pipeline/OptSet.z42` | **可独立开关的具名优化位集**（`Opt` static class）：`ConstFold=1/CopyProp=2/Dce=4/Inline=8/Cse=16/Licm=32/StackAlloc=64/LoopAllocReuse=128/ReadonlyLoad=256/PureCall=512/DeadBranch=1024/Devirt=2048/CompactRegs=4096/LoopRotate=8192/All=16383`、`KnownNames` + `Has`/`ByName`/`ProfileDefault(isRelease)`（debug=None/-O0、release=All）/`Resolve`（CLI>toml>profile）|
 | `src/Transform/IrLoopRotate.z42` | 在循环不变量与循环分配复用外提后，将具有干净 pre-header 的顶测纯条件自然循环旋转为底测循环，并合并可达单前驱无条件跳转链。 |
-| `src/Analysis/IrIntegerTemps.z42` | 按生存区间规划整数临时槽，固定调试局部变量。 |
+| `src/Analysis/IrIntegerTemps.z42` | 按生存区间规划整数一元及二元运算的临时槽，固定调试局部变量。 |
 | `src/Analysis/IrTempLiveness.z42` | 通过支配关系和前驱遍历计算跨块生存区间。 |
 | `src/Analysis/IrAnalysisManager.z42` | 在函数内按需提供 CFG、遍历顺序、寄存器读写计数和活跃区间分析，指令改写后丢弃计数。 |
+| `src/Analysis/IrDefinitionCoverage.z42` | 验证每条到达使用点的路径都已赋值，供常量传播和接收者类型合并复用。 |
 | `src/Analysis/IrJoinConstants.z42` | 沿可执行边传播整数与布尔常量，按寄存器使用点重访块，检查多定义寄存器的赋值覆盖。 |
 | `src/Transform/IrInduction.z42` | 识别零起点、固定上界的单位步长循环，在最终更新也不会溢出时消除下标乘法。 |
-| `src/Transform/IrObjectScalars.z42` | 将只读局部对象的字段替换为构造实参。 |
+| `src/Transform/IrObjectScalars.z42` | 将只读局部对象的字段替换为稳定的构造实参，支持入口分配的跨块读取。 |
+| `src/Transform/IrArrayScalars.z42` | 验证小型整数数组的常量下标读写，跟踪各元素在读取时的值。 |
+| `src/Transform/IrInlineForward.z42` | 校验整型参数转发，按调用者预算合成多层实参映射。 |
 | `src/Transform/IrCompactRegs.z42` | 在优化末尾按原顺序消除寄存器编号空洞，保留参数、隐藏返回槽和调试位置。 |
 | `src/Transform/IrDeadBranch.z42` | **常量条件死分支消除 pass**（`Opt.DeadBranch`）：单赋值 `ConstBoolInstr` 条件的 `br.cond`→无条件 `br` 折叠 + `ExcCount==0` 时可达性 BFS 移不可达块（`RunChanged` 返回是否改动 CFG 供管线决定是否补跑收口）。**`ExcCount>0` 只折不移**（CFG 铁律：异常隐式边不在终结子 CFG，镜像 IrLicm 跳过）。见 book optimization-pipeline |
 | `src/Analysis/IrPureFunctionTable.z42` | **纯函数推断**：`PureTable`（funcName 集）+ `Compute(m)` 模块**单调不动点**（与 escape 相反：乐观全纯→发现副作用/读可变/抛/调非纯→降级→收敛；扫描路径重建名字集并按数量判断收敛，长链按需转入负向工作队列）。`pure(f)`=每指令 IsPure∪对纯函数 call∪readonly-fget 且无 throw 终结。供 CSE/LICM 判纯调用可消重/外提。无体/imported→保守非纯 |
@@ -63,7 +66,7 @@
 | `src/Analysis/IrLoopUtil.z42` | **自然循环分析共享机件**（供 IrLicm + IrLoopAllocReuse）：`LoopCfg`（后继/稀疏前驱/支配）+ `BuildCfg`（<2 块 / 有异常表 → null）+ `Headers`（回边目标）+ `LoopBody`（并同 header 多回边体）+ `CleanPreheader`（唯一循环外 `br h` 前驱）+ `BlockIdx`。≥128 块时建立 first-wins 标签索引，小函数保留直接扫描 |
 | `src/Transform/IrLicm.z42` | **循环不变量外提 pass**（`Opt.Licm`，入 All）：CFG/循环机件复用 `IrLoopUtil` + 不变量（IsPure + 非参数单赋值 dst + 输入在循环外定义或已判定外提）+ 外提。**跳过有异常表的函数**（`ExcCount>0`——CFG 不含异常隐式边）。`Run(f, optSet)` 增 `_isHoistableReadonlyFget` 分支（`Opt.ReadonlyLoad` 门控）——接收者 `this`（reg0 恒非空）的 readonly `field_get` + 循环体内该字段无 `field_set` → 外提。`Run(f, optSet, pureTable)` 增 `_isHoistablePureCall` 分支（`Opt.PureCall` 门控）——纯 `CallInstr`（callee 在纯表、含 no-throw）+ args 全循环不变 → 外提。见 book optimization-pipeline |
 | `src/Verification/LoopReuseSafety.z42` | 对象和数组的循环复用资格检查，读取当前 IR 和分析结果，检查迭代内使用、构造器字段先写后读和数组重新初始化条件 |
-| `src/Transform/IrFieldForward.z42` | 复用已证明不逃逸对象的相邻字段写入结果。 |
+| `src/Transform/IrFieldForward.z42` | 复用不逃逸对象的字段写入结果，消除观察前被覆盖的写入。 |
 | `src/Transform/IrCopyProp.z42`、`IrConstFold.z42`、`IrCse.z42`、`IrTempDce.z42` | 函数内拷贝传播、常量折叠、公共子表达式消除和临时值清理，调用顺序由 Pipeline 维护 |
 | `src/Transform/IrLoopAllocReuse.z42` | **循环内分配 hoist + 对象复用 pass**（`Opt.LoopAllocReuse=128`，入 All；escape 之后）：复用 `IrLoopUtil`，把循环体内**迭代内可复用**的 `ObjNew`/`ArrayNew`（C1 StackAlloc + C2 前向 copy 闭包无多赋值 = 不跨迭代携带 + C3 数组 Size 循环不变 + C4 对象 ctor 单块/数组常量下标读前写全）hoist 到 pre-header 只分配一次 + 循环体重初始化（对象=空 ctor 名裸分配 + `Call ctor(%r,args)`；数组=整条移走）。无格式 bump。主正确性门=`--no-opt loop-alloc-reuse` 开/关对拍 |
 | `src/Analysis/IrReceiverOrigins.z42` | 按定义位置和支配关系追踪引用复制的分配来源，供发射器解析接口调用。 |

@@ -6,7 +6,7 @@
 //
 // ── curated 集（策略白名单）─────────────────────────────────────────────────────────
 // `_cloneRemap` 经统一操作数接口（`Clone`/`DefReg`/`SetDefReg`/`ReadAt`/`SetReadAt`）克隆并重命名寄存器，
-// `_isInlinable` 只表达允许内联的指令白名单：
+// `IsInlinable` 只表达允许内联的指令白名单：
 //   const（i32/i64/f64/bool/char/str/null）/ copy / 算术（add/sub/mul/div/rem）/
 //   比较（eq/ne/lt/le/gt/ge）/ 位与一元（bit_and/or/xor/shl/shr/not/neg/bit_not/convert）/
 //   字段与数组读写（field_get/field_set/array_get/array_set/array_len）/
@@ -164,6 +164,16 @@ public sealed class IrInline {
                     IrInline._record(st, offset, callee, cb.InstrCount);
                 } else {
                     if (callee != null) { multi = true; }
+                    else if (ins is CallInstr direct && !IrInline._passesAddress(direct, addrRegs)
+                        && !IrInline._hasFollowingSuspendBarrier(blk, ii)) {
+                        var shorter = IrInlineForward.Chain(caller, direct, st, callees);
+                        if (shorter != null) {
+                            // Keep the body visible to lazy call counting in sync with this edit.
+                            blk.Instrs[ii] = shorter;
+                            callees.Redirect(direct.Func, shorter.Func);
+                            ins = shorter;
+                        }
+                    }
                     outI = IrInline._push(outI, oc, ins); oc = oc + 1;
                 }
                 ii = ii + 1;
@@ -386,7 +396,7 @@ public sealed class IrInline {
         if (call.ArgCount != callee.ParamCount) { return null; }         // ⑤ 精确 arity
         CallInstr inner = InlineCallees.ForwardedCall(callee);
         if (!hasAsyncBarrier && inner != null
-            && IrInline._forwardsToLeaf(caller, call, callee, inner, callees)) { return callee; }
+            && IrInlineForward.ToLeaf(caller, call, callee, inner, callees)) { return callee; }
         // ④ 每块：终结子 ∈ {Ret,Br,BrCond}（Throw 不可内联）+ 全 curated 指令。多块由 Phase B 拆块内联。
         int total = 0;
         int bi = 0;
@@ -396,7 +406,7 @@ public sealed class IrInline {
             if (!IrInline._termInlinable(cbk.Term)) { return null; }
             int ci = 0;
             while (ci < cbk.InstrCount) {
-                if (!IrInline._isInlinable(cbk.Instrs[ci], callees)) { return null; }
+                if (!IrInline.IsInlinable(cbk.Instrs[ci], callees)) { return null; }
                 ci = ci + 1;
             }
             total = total + cbk.InstrCount;
@@ -409,63 +419,13 @@ public sealed class IrInline {
         return callee;
     }
 
-    // Forward each integer parameter at least once. _rr substitutes already evaluated
-    // argument registers, so a permutation cannot reorder caller side effects.
-    private static bool _forwardsToLeaf(IrFunction caller, CallInstr call, IrFunction wrapper,
-                                        CallInstr inner, InlineCallees callees) {
-        IrBlock b = wrapper.Blocks[0];
-        if (!b.HasTerm || !(b.Term is RetTerm) || call.MethodTypeArgCount != 0 || inner.MethodTypeArgCount != 0
-            || wrapper.IsStatic || wrapper.TypeParamCount != 0 || wrapper.MethodFlags != 0 || IrAsync.MaySuspend(wrapper)
-            || inner.ArgCount < wrapper.ParamCount || inner.Func == caller.Name || inner.Func == wrapper.Name
-            || (wrapper.RetType != "int" && wrapper.RetType != "long")) { return false; }
-        RetTerm ret = b.Term as RetTerm;
-        if (!ret.HasReg || ret.Reg.Id != inner.Dst.Id || inner.Dst.Id < wrapper.ParamCount
-            || inner.Dst.Type != call.Dst.Type) { return false; }
-        IrFunction leaf = callees.Find(inner.Func);
-        if (leaf == null || leaf.IsStatic || leaf.BlockCount != 1 || leaf.ExcCount != 0 || leaf.TypeParamCount != 0
-            || leaf.ParamsFrom != 255 || (leaf.MethodFlags & 8) != 0 || IrAsync.MaySuspend(leaf)
-            || leaf.RetType != wrapper.RetType || leaf.ParamCount != inner.ArgCount
-            || leaf.ParamTypeCount != inner.ArgCount || wrapper.ParamTypeCount != wrapper.ParamCount) { return false; }
-        if (!IrInline._forwardedArgs(call, wrapper, inner, leaf)) { return false; }
-        IrBlock body = leaf.Blocks[0];
-        if (!body.HasTerm || !(body.Term is RetTerm)) { return false; }
-        for (int i = 0; i < body.InstrCount; i++) {
-            if (!IrInline._isInlinable(body.Instrs[i], callees)) { return false; }
-        }
-        return true;
-    }
-
-    private static bool _forwardedArgs(CallInstr call, IrFunction wrapper, CallInstr inner, IrFunction leaf) {
-        IrBlock block = wrapper.Blocks[0];
-        TypedReg literal = block.InstrCount == 2 ? block.Instrs[0].DefReg() : null;
-        if (literal != null && (literal.Id < wrapper.ParamCount || literal.Id == inner.Dst.Id)) { return false; }
-        bool usedLiteral = false;
-        bool[] seen = new bool[wrapper.ParamCount];
-        for (int i = 0; i < inner.ArgCount; i++) {
-            TypedReg arg = inner.Args[i];
-            string t = leaf.ParamTypes[i];
-            if (t != "int" && t != "long") { return false; }
-            if (literal != null && arg.Id == literal.Id) {
-                if (arg.Type != literal.Type || arg.Type != (t == "int" ? IrType.I32 : IrType.I64)) { return false; }
-                usedLiteral = true;
-            } else {
-                int source = arg.Id;
-                if (source < 0 || source >= wrapper.ParamCount || wrapper.ParamTypes[source] != t
-                    || arg.Type != call.Args[source].Type) { return false; }
-                seen[source] = true;
-            }
-        }
-        for (int i = 0; i < seen.Length; i++) { if (!seen[i]) { return false; } }
-        return literal == null || usedLiteral;
-    }
-
     // 可内联的终结子：Ret（→绑返回值+br cont）/ Br / BrCond（目标 relabel）。Throw 不可内联。
     private static bool _termInlinable(IrTerminator t) {
         return (t is RetTerm) || (t is BrTerm) || (t is BrCondTerm);
     }
 
     // ── curated 白名单（必须与 _cloneRemap 覆盖集完全一致）──────────────────────────────
-    private static bool _isInlinable(IrInstr ins, InlineCallees callees) {
+    internal static bool IsInlinable(IrInstr ins, InlineCallees callees) {
         if (ins is ConstI32Instr)  { return true; }
         if (ins is ConstI64Instr)  { return true; }
         if (ins is ConstF64Instr)  { return true; }
@@ -543,7 +503,7 @@ public sealed class IrInline {
     }
 
     // 逐指令克隆 + 按 ctx 重映射寄存器（统一操作数接口：Clone → 重映射定义寄存器与全部读操作数）。
-    // 仅 curated 集（_isInlinable 已保证）；接口对所有指令通用，白名单只表达「哪些指令内联安全」的策略。
+    // 仅 curated 集（IsInlinable 已保证）；接口对所有指令通用，白名单只表达「哪些指令内联安全」的策略。
     private static IrInstr _cloneRemap(IrInstr ins, InlineCtx ctx) {
         IrInstr c = ins.Clone();
         TypedReg d = c.DefReg();

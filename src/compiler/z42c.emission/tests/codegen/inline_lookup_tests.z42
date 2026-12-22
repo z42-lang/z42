@@ -214,3 +214,19 @@ void test_forward_one_literal_or_repeat_an_evaluated_argument() {
     Assert.Contains("call @Inc", IrDump.DumpFuncOpt(src, "B", Opt.None));
     Assert.Contains("call @Compute", IrDump.DumpFuncOpt(src, "C", Opt.Inline));
 }
+
+[Test]
+void test_inline_forward_chain_composes_maps_and_respects_barriers() {
+    string src = "int Run(int a, int b) { return First(a, b); }"
+        + " int First(int a, int b) { return Second(b, a); }"
+        + " int Second(int a, int b) { return Third(b, a); }"
+        + " int Third(int a, int b) { return Diff(b, a); }"
+        + " [MethodImpl(MethodImplOptions.NoInlining)] int Diff(int a, int b) { return a - b; }"
+        + " int Keep(int a, int b) { return Stop(a, b); }"
+        + " [MethodImpl(MethodImplOptions.NoInlining)] int Stop(int a, int b) { return First(a, b); }"
+        + " int Cycle(int a) { return Back(a); } int Back(int a) { return Cycle(a); }";
+    Assert.Contains("call @Diff(%1, %0)", IrDump.DumpFuncOpt(src, "Run", Opt.Inline));
+    Assert.Contains("call @First", IrDump.DumpFuncOpt(src, "Run", Opt.None));
+    Assert.Contains("call @Stop", IrDump.DumpFuncOpt(src, "Keep", Opt.Inline));
+    Assert.Contains("call @Back", IrDump.DumpFuncOpt(src, "Cycle", Opt.Inline));
+}
