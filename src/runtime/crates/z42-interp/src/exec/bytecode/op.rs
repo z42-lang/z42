@@ -374,6 +374,18 @@ pub(crate) enum BcOp {
         yes_pc: u16,
         no_pc: u16,
     },
+    ArrayGetI64Add {
+        dst: u16,
+        acc: u16,
+        arr: u16,
+        idx: u16,
+    },
+    FieldGetAdd {
+        dst: u16,
+        acc: u16,
+        obj: u16,
+        ic_ptr: *const c_void,
+    },
     ArrayGetI64 {
         dst: u16,
         arr: u16,
@@ -431,6 +443,12 @@ pub(crate) enum BcOp {
         dst: u16,
         idx: u32,
     },
+    CallRet {
+        dst: u16,
+        site: u16,
+        block: u16,
+        ii: u16,
+    },
     Call {
         dst: u16,
         site: u16,
@@ -467,15 +485,74 @@ pub(super) const VCALL_ARG_NONE: u16 = u16::MAX;
 /// Sentinel in `VCallLeafPic::arg` for sites ineligible for the scalar-leaf PIC.
 pub(super) const VCALL_ARG_INELIGIBLE: u16 = u16::MAX - 1;
 
-/// Single-cache-line 4-slot 64-bit `ScalarIntLeaf` PIC plus pre-validated arg register.
+/// Four primary entries and three overflow entries for a seven-way scalar PIC plus pre-validated arg register.
 pub(crate) struct VCallLeafPic {
+    overflow: [AtomicU64; 3],
     pub(crate) slots: [AtomicU64; VCALL_LEAF_PIC_SLOTS],
     pub(crate) arg: u16,
 }
 
 impl VCallLeafPic {
+    // Each immutable word contains the entire guard and result. No associated
+    // data needs publishing. Contiguous insertion permits an early empty exit.
+    #[inline(always)]
+    pub(super) fn lookup(&self, tid: u32) -> Option<u64> {
+        self.lookup_from(self.slots[0].load(Ordering::Relaxed), tid)
+    }
+
+    #[inline(always)]
+    pub(super) fn lookup_from(&self, first: u64, tid: u32) -> Option<u64> {
+        if first == VCALL_LEAF_PIC_EMPTY {
+            return None;
+        }
+        if first as u32 == tid {
+            return Some(first);
+        }
+        for slot in &self.slots[1..] {
+            let word = slot.load(Ordering::Relaxed);
+            if word == VCALL_LEAF_PIC_EMPTY {
+                return None;
+            }
+            if word as u32 == tid {
+                return Some(word);
+            }
+        }
+        self.lookup_overflow(tid)
+    }
+
+    #[inline(never)]
+    fn lookup_overflow(&self, tid: u32) -> Option<u64> {
+        for slot in &self.overflow {
+            let word = slot.load(Ordering::Relaxed);
+            if word == VCALL_LEAF_PIC_EMPTY {
+                return None;
+            }
+            if word as u32 == tid {
+                return Some(word);
+            }
+        }
+        None
+    }
+
+    pub(super) fn insert(&self, word: u64) {
+        for slot in self.slots.iter().chain(&self.overflow) {
+            let current = slot.load(Ordering::Relaxed);
+            if current as u32 == word as u32 {
+                return;
+            }
+            if current == VCALL_LEAF_PIC_EMPTY {
+                match slot.compare_exchange(current, word, Ordering::Relaxed, Ordering::Relaxed) {
+                    Ok(_) => return,
+                    Err(actual) if actual as u32 == word as u32 => return,
+                    Err(_) => continue,
+                }
+            }
+        }
+    }
+
     pub(super) fn new(arg: u16) -> Self {
         Self {
+            overflow: [const { AtomicU64::new(VCALL_LEAF_PIC_EMPTY) }; 3],
             slots: [const { AtomicU64::new(VCALL_LEAF_PIC_EMPTY) }; VCALL_LEAF_PIC_SLOTS],
             arg,
         }

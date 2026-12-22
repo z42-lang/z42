@@ -691,7 +691,7 @@ impl Program {
 
     #[cold]
     #[inline(never)]
-    pub(super) unsafe fn exec_array_get_pair_cold(&self, env: &ExecEnv<'_>, pc_idx: usize) -> usize {
+    pub(super) unsafe fn exec_load_pair_cold(&self, env: &ExecEnv<'_>, pc_idx: usize) -> usize {
         let (block_u16, ii_u16) = self.locs[pc_idx];
         let block_idx = usize::from(block_u16);
         let ii = usize::from(ii_u16);

@@ -93,8 +93,8 @@ unsafe fn eval_vcall_leaf_pic(
     regs: *const AbiValue,
     obj: u16,
 ) -> Option<i64> {
-    let w0 = pic.slots[0].load(Ordering::Relaxed);
-    if w0 == VCALL_LEAF_PIC_EMPTY {
+    let first = pic.slots[0].load(Ordering::Relaxed);
+    if first == VCALL_LEAF_PIC_EMPTY {
         return None;
     }
     let ov = unsafe { *regs.add(usize::from(obj)) };
@@ -102,25 +102,7 @@ unsafe fn eval_vcall_leaf_pic(
         return None;
     }
     let tid = unsafe { fast_mem::object_type_id(layout, ov.payload) }?;
-    let matched = if (w0 as u32) == tid {
-        w0
-    } else {
-        let mut hit = 0u64;
-        for slot in &pic.slots[1..] {
-            let w = slot.load(Ordering::Relaxed);
-            if (w as u32) == tid {
-                hit = w;
-                break;
-            }
-            if w == VCALL_LEAF_PIC_EMPTY {
-                return None;
-            }
-        }
-        if hit == 0 {
-            return None;
-        }
-        hit
-    };
+    let matched = pic.lookup_from(first, tid)?;
     let (_, op, lit) = ScalarIntLeaf::decode_pic_word(matched);
     let arg = pic.arg;
     if arg == VCALL_ARG_NONE {
@@ -211,6 +193,8 @@ impl Program {
 
         let code_base = self.code.as_ptr();
         let mut pc = unsafe { code_base.add(entry_pc as usize) };
+        #[cfg(feature = "opcode-profile")]
+        let mut previous = None;
 
         macro_rules! on_backedge {
             ($target_pc:expr) => {{
@@ -248,6 +232,8 @@ impl Program {
         }
 
         loop {
+            #[cfg(feature = "opcode-profile")]
+            super::profile::record(&mut previous, unsafe { &*pc });
             match unsafe { *pc } {
                 BcOp::RetVoid => {
                     flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
@@ -865,6 +851,49 @@ impl Program {
                     let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
                     cold_step!(self.exec_ir_cold(&env, pc_idx));
                 }
+                BcOp::FieldGetAdd {
+                    dst,
+                    acc,
+                    obj,
+                    ic_ptr,
+                } => {
+                    if unsafe { reg_tag(regs, acc) } == value_tag::I64 {
+                        let receiver = unsafe { *regs.add(usize::from(obj)) };
+                        if let Some(v) =
+                            unsafe { fast_mem::try_inline_field_get(layout, receiver, ic_ptr) }
+                        {
+                            if v.tag == value_tag::I64 {
+                                let sum = (unsafe { reg_payload(regs, acc) } as i64)
+                                    .wrapping_add(v.payload as i64);
+                                unsafe { write_int_result(regs, reg_types, dst, sum) };
+                                pc = unsafe { pc.add(1) };
+                                continue;
+                            }
+                        }
+                    }
+                    let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
+                    cold_step!(self.exec_load_pair_cold(&env, pc_idx));
+                }
+                BcOp::ArrayGetI64Add { dst, acc, arr, idx } => {
+                    if unsafe { reg_tag(regs, acc) } == value_tag::I64 {
+                        let elem = unsafe {
+                            fast_mem::try_inline_array_get(
+                                layout,
+                                *regs.add(usize::from(arr)),
+                                *regs.add(usize::from(idx)),
+                            )
+                        };
+                        if let Some(v) = elem.filter(|v| v.tag == value_tag::I64) {
+                            let sum = (unsafe { reg_payload(regs, acc) } as i64)
+                                .wrapping_add(v.payload as i64);
+                            unsafe { write_int_result(regs, reg_types, dst, sum) };
+                            pc = unsafe { pc.add(1) };
+                            continue;
+                        }
+                    }
+                    let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
+                    cold_step!(self.exec_load_pair_cold(&env, pc_idx));
+                }
                 BcOp::ArrayGetI32AddI64 { dst, acc, arr, idx } => {
                     if unsafe { reg_tag(regs, acc) } == value_tag::I64 {
                         if let Some(elem) =
@@ -877,7 +906,7 @@ impl Program {
                         }
                     }
                     let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
-                    cold_step!(self.exec_array_get_pair_cold(&env, pc_idx));
+                    cold_step!(self.exec_load_pair_cold(&env, pc_idx));
                 }
                 BcOp::ArrayGetI32CmpJump {
                     op_flags,
@@ -1055,39 +1084,70 @@ impl Program {
                     let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
                     cold_step!(self.exec_const_str_bc(&env, pc_idx, dst, idx));
                 }
-                BcOp::Call {
+                BcOp::CallRet {
+                    dst,
+                    site,
+                    block,
+                    ii,
+                }
+                | BcOp::Call {
                     dst,
                     site,
                     block,
                     ii,
                 } => {
-                    if let Some(cf) = self.call_fasts.get(usize::from(site)) {
+                    let returns = matches!(unsafe { *pc }, BcOp::CallRet { .. });
+                    let hit = self.call_fasts.get(usize::from(site)).is_some_and(|cf| {
                         let mono = cf.mono.load(Ordering::Acquire);
-                        if mono != MONO_EMPTY
+                        mono != MONO_EMPTY
                             && unsafe { try_call_fast(layout, cf, mono, regs, dst, reg_types) }
-                        {
-                            sp_rem -= 1;
-                            if sp_rem == 0 {
-                                (sp_rem, sp_init) = unpack_sp(unsafe {
-                                    refill_or_poll_safepoint(&env, sp_init)
-                                });
-                            }
+                    });
+                    if hit {
+                        sp_rem -= 1;
+                        if sp_rem == 0 {
+                            (sp_rem, sp_init) =
+                                unpack_sp(unsafe { refill_or_poll_safepoint(&env, sp_init) });
+                            regs = unsafe { (*env.frame).native.regs.ptr };
+                        }
+                        if !returns {
                             pc = unsafe { pc.add(1) };
                             continue;
                         }
+                    } else {
+                        let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
+                        let (next_idx, packed_sp) = unsafe {
+                            self.exec_call_bc(
+                                &env,
+                                pack_sp(sp_rem, sp_init),
+                                pc_idx,
+                                dst,
+                                site,
+                                block,
+                                ii,
+                            )
+                        };
+                        if next_idx == COLD_RETURN {
+                            return env.outcome.get();
+                        }
+                        (sp_rem, sp_init) = unpack_sp(packed_sp);
+                        regs = unsafe { (*env.frame).native.regs.ptr };
+                        if !returns {
+                            osr_threshold = unsafe { (*env.frame).osr_threshold };
+                            pc = unsafe { code_base.add(next_idx) };
+                            continue;
+                        }
                     }
-                    let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
-                    let (next_idx, packed_sp) = unsafe {
-                        self.exec_call_bc(&env, pack_sp(sp_rem, sp_init), pc_idx, dst, site, block, ii)
-                    };
-                    if next_idx == COLD_RETURN {
-                        return env.outcome.get();
+                    let val = unsafe { *regs.add(usize::from(dst)) };
+                    flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
+                    let f = unsafe { &mut *env.frame };
+                    if !f.ref_writebacks.is_empty()
+                        && !unsafe {
+                            run_ref_writebacks_slow(env.engine, env.thread, env.module, f)
+                        }
+                    {
+                        return AbiExecOutcome::INTERNAL_ERROR;
                     }
-                    (sp_rem, sp_init) = unpack_sp(packed_sp);
-                    regs = unsafe { (*env.frame).native.regs.ptr };
-                    osr_threshold = unsafe { (*env.frame).osr_threshold };
-                    pc = unsafe { code_base.add(next_idx) };
-                    continue;
+                    return AbiExecOutcome::returned(val);
                 }
                 BcOp::VCall {
                     dst,
@@ -1106,7 +1166,36 @@ impl Program {
                                 regs = unsafe { (*env.frame).native.regs.ptr };
                             }
                             pc = unsafe { pc.add(1) };
+                            // VCall always has a following slot. Retain its result
+                            // across the poll before consuming a numeric add.
+                            if let BcOp::AddI64 { dst, a, b } = unsafe { *pc } {
+                                if unsafe { both_i64(regs, a, b) } {
+                                    let sum = (unsafe { reg_payload(regs, a) } as i64)
+                                        .wrapping_add(unsafe { reg_payload(regs, b) } as i64);
+                                    unsafe { write_int_result(regs, reg_types, dst, sum) };
+                                    pc = unsafe { pc.add(1) };
+                                }
+                            }
                             continue;
+                        }
+                        // Zero-argument field getters use a separate guarded field IC.
+                        // As in exec_vcall_bc, a hit only reads memory and never calls.
+                        if pic.arg == VCALL_ARG_NONE {
+                            let vs = &unsafe { env.ir.vcall_sites() }[usize::from(site)];
+                            let ov = unsafe { *regs.add(usize::from(obj)) };
+                            if ov.tag == value_tag::OBJECT && !vs.field_reader_entry_ptr.is_null() {
+                                if let Some(v) = unsafe {
+                                    fast_mem::try_inline_field_get_mono(
+                                        layout,
+                                        ov,
+                                        vs.field_reader_entry_ptr,
+                                    )
+                                } {
+                                    unsafe { fast_mem::write_reg_raw(regs, dst, v.tag, v.payload) };
+                                    pc = unsafe { pc.add(1) };
+                                    continue;
+                                }
+                            }
                         }
                     }
                     let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };

@@ -1,0 +1,18 @@
+// tier: full
+// Expected output: 4194304
+namespace Bench.LongElements;
+using Std.IO;
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+long Sum(long[] a) {
+    long total = 0L;
+    for (int i = 0; i < a.Length; i++) { total += a[i]; }
+    return total;
+}
+void Main() {
+    long[] a = new long[4096];
+    for (int i = 0; i < a.Length; i++) { a[i] = 1L; }
+    long result = 0L;
+    for (int j = 0; j < 1024; j++) { result += Sum(a); }
+    Console.WriteLine(result.ToString());
+}
