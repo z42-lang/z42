@@ -16,10 +16,30 @@ public sealed class OperatorEmitter {
 
     public OperatorEmitter(EmitContext ctx, ExprEmitter ee) { this._ctx = ctx; this._ee = ee; }
 
+    // object as T 与 null 比较时只需要匹配结果。结构体拆箱和 record 相等仍走原路径。
+    private TypedReg _tryEmitCastTest(BoundExpr expr) {
+        if (!(expr is BoundCast)) { return null; }
+        BoundCast cast = expr as BoundCast;
+        if (!Conversion._isObjectPrim(cast.E.Type())) { return null; }
+        Z42Type target = cast.Type();
+        if (!(target is Z42InterfaceType)) {
+            Z42ClassType cls = target is Z42InstantiatedType ? (target as Z42InstantiatedType).Def : target as Z42ClassType;
+            if (cls == null || cls.IsStruct || cls.IsEnum || cls.IsRecord || UnionCaseSymbol.UnionOf(target) != null) { return null; }
+        }
+        TypedReg obj = this._ee.Emit(cast.E);
+        TypedReg result = this._ctx.Alloc(IrType.Bool);
+        this._ctx.Emit(new IsInstanceInstr(result, obj, this._ee._typeTestName(target, cast.TypeName)));
+        return result;
+    }
+
     // 二元运算：逻辑短路 &&·‖·?? 先拦截（操作数条件求值，不能预先 Emit 两侧）；
     // 否则算术 + − × ÷ % / 比较 / 位 / 字符串拼接。
     internal TypedReg _emitBinary(BoundBinary b) {
         string sop = b.Op;
+        if (sop == "!=" && (b.Right is BoundLitNull || b.Left is BoundLitNull)) {
+            TypedReg test = this._tryEmitCastTest(b.Right is BoundLitNull ? b.Left : b.Right);
+            if (test != null) { return test; }
+        }
         if (sop == "&&") { return this._emitShortCircuit(b, true); }
         if (sop == "||") { return this._emitShortCircuit(b, false); }
         if ((sop == "==" || sop == "!=") && PackedUnion.HasInlineStorage(b.Left.Type())) {

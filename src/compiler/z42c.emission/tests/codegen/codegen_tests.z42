@@ -289,6 +289,28 @@ void test_is_instance() {
 }
 
 [Test]
+void test_as_non_null_emits_type_test_for_reference_targets() {
+    string src = "class Item {} interface IBox<T> { T Get(); }"
+        + " bool Check(object o) { return (o as Item) != null; }"
+        + " bool Reversed(object o) { return null != (o as IBox<Item>); }"
+        + " Item Keep(object o) { return o as Item; }";
+    string check = IrDump.DumpFuncOpt(src, "Check", Opt.All);
+    Assert.Contains("is_instance %0, Item", check);
+    Assert.False(check.Contains("as_cast"));
+    Assert.False(check.Contains("const.null"));
+    string reversed = IrDump.DumpFuncOpt(src, "Reversed", Opt.All);
+    Assert.Contains("is_instance %0, IBox<Item>", reversed);
+    Assert.False(reversed.Contains("as_cast"));
+    Assert.Contains("as_cast", IrDump.DumpFuncOpt(src, "Keep", Opt.All));
+}
+
+[Test]
+void test_as_non_null_keeps_record_equality() {
+    string src = "[Record] class Pair(int A, int B); bool Check(object o) { return (o as Pair) != null; }";
+    Assert.Contains("as_cast", IrDump.DumpFuncOpt(src, "Check", Opt.All));
+}
+
+[Test]
 void test_as_cast() {
     string src = "class A { } class B : A { } class C { B Down(A a) { return a as B; } }";
     Assert.Equal("fn @C.Down(2) -> B {\nentry:\n  %2 = as_cast %1, B\n  ret %2\n}",
