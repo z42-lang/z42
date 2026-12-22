@@ -27,8 +27,7 @@ using Std.Collections;
 public class TomlValue {
     // 标量和集合独立存储，避免在每次访问时复制联合载荷。
     // 整数与浮点分两个槽位（不统一为 f64）——TOML 整数是 i64、浮点是 f64，分开存避免 2^53+ 整数精度丢失。
-    // 内部存储用 raw `TomlValue[]` 与并行 `string[]` / `TomlValue[]`（parallel arrays）代替
-    // `List<T>` / `Dictionary<K,V>`。
+    // 键和值按插入顺序保存在并行数组中。大表只额外存下标，覆盖值不改变下标。
     // Kind 编码（私有，通过 Is*() 谓词暴露）。0=String 1=Long 2=Double 3=Bool 4=Array 5=Table
     private int _kind;
     private string _str;
@@ -40,6 +39,9 @@ public class TomlValue {
     private TomlValue[] _items;
     private int _count;
     private string[] _tableKeys;
+    // 0 表示空槽，正数是键下标加一。表只追加或覆盖，没有删除，探测遇空即可停止。
+    private int[] _tableIndex;
+    private const int LinearLimit = 16;
 
     // ── 入口点（parse / stringify）──────────────────────────────────────
 
@@ -199,10 +201,32 @@ public class TomlValue {
 
     private int _indexOf(string key) {
         if (this._kind != 5) { return -1; }
-        for (int i = 0; i < this._count; i++) {
-            if (this._tableKeys[i] == key) { return i; }
+        var keys = this._tableKeys;
+        int n = this._count;
+        if (n <= LinearLimit) {
+            for (int i = 0; i < n; i++) {
+                if (keys[i] == key) { return i; }
+            }
+            return -1;
+        }
+        var index = this._tableIndex;
+        int mask = index.Length - 1;
+        int slot = key == null ? 0 : key.GetHashCode() & mask;
+        while (index[slot] != 0) {
+            int pos = index[slot] - 1;
+            if (keys[pos] == key) { return pos; }
+            slot = (slot + 1) & mask;
         }
         return -1;
+    }
+
+    private void _indexKey(int pos) {
+        var index = this._tableIndex;
+        int mask = index.Length - 1;
+        string key = this._tableKeys[pos];
+        int slot = key == null ? 0 : key.GetHashCode() & mask;
+        while (index[slot] != 0) { slot = (slot + 1) & mask; }
+        index[slot] = pos + 1;
     }
 
     // 解析器不会写入 null，因此可用 null 表示缺失。
@@ -281,15 +305,21 @@ public class TomlValue {
             this._items[i] = v;
             return true;
         }
-        // 追加；容量不足时扩容。
-        if (this._count == this._tableKeys.Length) {
-            int newCap = this._count * 2;
+        int n = this._count;
+        if (n == this._tableKeys.Length) {
+            int newCap = n * 2;
             this._tableKeys = Array.Resize(this._tableKeys, newCap);
             this._items = Array.Resize(this._items, newCap);
+            // 与键数组一起翻倍，容量始终为二次幂，负载不超过一半。
+            if (n >= LinearLimit) {
+                this._tableIndex = new int[newCap * 2];
+                for (int j = 0; j < n; j++) { this._indexKey(j); }
+            }
         }
-        this._tableKeys[this._count] = key;
-        this._items[this._count] = v;
-        this._count = this._count + 1;
+        this._tableKeys[n] = key;
+        this._items[n] = v;
+        if (n >= LinearLimit) { this._indexKey(n); }
+        this._count = n + 1;
         return true;
     }
 
