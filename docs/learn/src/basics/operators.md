@@ -66,6 +66,16 @@
 表达式里——单独一行 `n++;` 永远不会有歧义。
 
 如果 `x` 是 `int`，写 `x += 2.5;` 会报 `E0439`，因为相加得到的 `double` 不能直接存回整数。
+
+```z42
+// examples/basics/operators/arith/compound.z42
+{{#include ../../../../examples/basics/operators/arith/compound.z42}}
+```
+
+```console
+{{#include ../../../../examples/basics/operators/arith/run.console:compound}}
+```
+
 想保留小数，可以把 `x` 声明为 `double`。只想加上整数部分，可以写 `x += (int)2.5;`。
 完整规则见语言参考的[运算符语义](https://z42-lang.github.io/z42/reference/language/operators.html)。
 
