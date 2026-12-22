@@ -1,0 +1,63 @@
+namespace Demo;
+
+class Probe {
+    public static int Calls = 0;
+    public static int Cleanups = 0;
+    public static bool Test(bool value) {
+        Calls++;
+        return value;
+    }
+}
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+bool Direct(bool value) {
+    if (Probe.Test(value)) { return true; }
+    return false;
+}
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+bool Inverse(bool value) {
+    if (value) { return false; }
+    return true;
+}
+
+bool Select(bool left, bool right) {
+    return (left && Probe.Test(right)) ? false : true;
+}
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+bool Store(bool value, ref bool slot) {
+    slot = value ? false : true;
+    return slot;
+}
+
+bool Track(bool value) {
+    try {
+        if (value) { Probe.Calls++; return true; }
+        return false;
+    } finally {
+        Probe.Cleanups++;
+    }
+}
+
+void Main() {
+    Assert.True(Direct(true));
+    Assert.False(Direct(false));
+    Assert.Equal(2, Probe.Calls);
+    Assert.True(Inverse(false));
+    Assert.False(Inverse(true));
+    Assert.True(Select(false, true));
+    Assert.Equal(2, Probe.Calls);
+    Assert.False(Select(true, true));
+    Assert.True(Select(true, false));
+    Assert.Equal(4, Probe.Calls);
+    bool slot = true;
+    Assert.False(Store(true, ref slot));
+    Assert.False(slot);
+    Assert.True(Store(false, ref slot));
+    Assert.True(slot);
+    Assert.False(Track(false));
+    Assert.True(Track(true));
+    Assert.Equal(5, Probe.Calls);
+    Assert.Equal(2, Probe.Cleanups);
+}

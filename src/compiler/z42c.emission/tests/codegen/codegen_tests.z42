@@ -892,6 +892,33 @@ void test_const_local_substituted() {
     Assert.Contains("const.i64 42", IrDump.DumpFunc(src, "F"));
 }
 
+[Test]
+void test_dead_branch_returns_boolean_condition_or_inverse() {
+    string src = "bool Accept(int x) { if (x < 32) { return true; } return false; }"
+        + " bool Reject(int x) { if (x < 32) { return false; } return true; }"
+        + " bool Select(bool b) { return b ? true : false; }";
+    Assert.Contains("br.cond", IrDump.DumpFuncOpt(src, "Accept", Opt.None));
+    string direct = IrDump.DumpFuncOpt(src, "Accept", Opt.DeadBranch);
+    Assert.Contains("lt i32", direct);
+    Assert.False(direct.Contains("br.cond"));
+    Assert.False(direct.Contains("const.bool"));
+    string inverse = IrDump.DumpFuncOpt(src, "Reject", Opt.All);
+    Assert.Contains("not ", inverse);
+    Assert.False(inverse.Contains("br.cond"));
+    string select = IrDump.DumpFuncOpt(src, "Select", Opt.All);
+    Assert.Contains("ret %0", select);
+    Assert.False(select.Contains("br.cond"));
+}
+
+[Test]
+void test_dead_branch_preserves_boolean_arm_effects_and_different_slots() {
+    string src = "class State { public static int hits; }"
+        + " bool Track(bool b) { if (b) { State.hits++; return true; } return false; }"
+        + " bool Choose(bool b, bool x, bool y) { if (b) { x = true; } else { y = false; } return x == y; }";
+    Assert.Contains("br.cond", IrDump.DumpFuncOpt(src, "Track", Opt.All));
+    Assert.Contains("br.cond", IrDump.DumpFuncOpt(src, "Choose", Opt.All));
+}
+
 // dead-branch：br.cond(常量 bool)→br 折叠（Opt.DeadBranch 单独门控；默认 dump 路径不含它）。
 [Test]
 void test_dead_branch_folds_const_condition() {

@@ -37,18 +37,20 @@ public sealed class IrDeadBranch {
         return changed;
     }
 
-    // 收集单赋值 ConstBoolInstr 的值 → 折恒定 br.cond。返回是否至少折掉一条分支。
+    // 折叠恒定条件，或把两臂返回的相反布尔常量还原为条件值。
     private static bool _foldBranches(IrFunction f) {
         int n = f.MaxReg + 2;
         bool[] known = new bool[n];
         bool[] bval  = new bool[n];
         int[] defs = IrRegCounts.Defs(f);
+        int boolConstants = 0;
         int bi = 0;
         while (bi < f.BlockCount) {
             IrBlock blk = f.Blocks[bi];
             int ii = 0;
             while (ii < blk.InstrCount) {
                 if (blk.Instrs[ii] is ConstBoolInstr) {
+                    boolConstants++;
                     ConstBoolInstr cb = blk.Instrs[ii] as ConstBoolInstr;
                     int d = cb.Dst.Id;
                     if (d >= 0 && d < n && defs[d] == 1) { known[d] = true; bval[d] = cb.Value; }
@@ -69,11 +71,58 @@ public sealed class IrDeadBranch {
                     if (bval[c]) { taken = bc.TrueLabel; }
                     blk.Term = new BrTerm(taken);
                     changed = true;
+                } else if (boolConstants >= 2 && f.ExcCount == 0 && IrDeadBranch._foldBoolResult(f, blk, bc, defs)) {
+                    changed = true;
                 }
             }
             bi = bi + 1;
         }
         return changed;
+    }
+
+    // 只接纳恰好装入一个布尔常量的分支。条件已求值，保留其副作用和短路路径。
+    private static IrBlock _boolArm(IrFunction f, string label) {
+        int i = IrDeadBranch._indexOf(f, label);
+        if (i <= 0) { return null; }
+        IrBlock arm = f.Blocks[i];
+        if (!arm.HasTerm || arm.InstrCount != 1 || !(arm.Instrs[0] is ConstBoolInstr)) { return null; }
+        return arm;
+    }
+
+    private static bool _foldBoolResult(IrFunction f, IrBlock blk, BrCondTerm bc, int[] defs) {
+        if (bc.Cond.Type != IrType.Bool) { return false; }
+        IrBlock yes = IrDeadBranch._boolArm(f, bc.TrueLabel);
+        if (yes == null) { return false; }
+        IrBlock no = IrDeadBranch._boolArm(f, bc.FalseLabel);
+        if (no == null) { return false; }
+        ConstBoolInstr a = yes.Instrs[0] as ConstBoolInstr;
+        ConstBoolInstr b = no.Instrs[0] as ConstBoolInstr;
+        if (a.Value == b.Value || a.Dst.Type != IrType.Bool || b.Dst.Type != IrType.Bool) { return false; }
+
+        if (yes.Term is RetTerm && no.Term is RetTerm) {
+            RetTerm t = yes.Term as RetTerm;
+            RetTerm e = no.Term as RetTerm;
+            // 直接返回时会省略写入，故只允许未取址的单定义临时量。
+            if (!t.HasReg || !e.HasReg || t.Reg.Id != a.Dst.Id || e.Reg.Id != b.Dst.Id
+                || a.Dst.Id < f.ParamCount || b.Dst.Id < f.ParamCount
+                || defs[a.Dst.Id] != 1 || defs[b.Dst.Id] != 1) { return false; }
+            blk.Term = new RetTerm(true, a.Value ? bc.Cond : a.Dst);
+            if (a.Value) { return true; }
+        } else if (yes.Term is BrTerm && no.Term is BrTerm) {
+            // 三目或内联结果必须在两条路径上写同一槽，再跳往同一汇合点。
+            string join = (yes.Term as BrTerm).Label;
+            if (join != (no.Term as BrTerm).Label || a.Dst.Id != b.Dst.Id) { return false; }
+            blk.Term = new BrTerm(join);
+        } else { return false; }
+
+        IrInstr result = a.Value ? (IrInstr)new CopyInstr(a.Dst, bc.Cond) : new NotInstr(a.Dst, bc.Cond);
+        result.LineRef = a.LineRef;
+        IrInstr[] next = new IrInstr[blk.InstrCount + 1];
+        for (int i = 0; i < blk.InstrCount; i++) { next[i] = blk.Instrs[i]; }
+        next[blk.InstrCount] = result;
+        blk.Instrs = next;
+        blk.InstrCount++;
+        return true;
     }
 
     // 从 entry(block0) 可达性 BFS，移除不可达块。仅 ExcCount==0 调用。返回是否至少移除一个块。
