@@ -1,0 +1,98 @@
+namespace Z42cPipelinePkgCompileTests;
+using Std.Harness;
+using Std.IO;
+using Std.Reflection;
+using Z42.Pipeline;
+using Z42.Package;
+
+// Both contexts load the exact same file. A name or package comparison
+// would incorrectly allow the second instance to cross this boundary.
+long _exerciseSharedReceiver(string library, string client) {
+    var source = AssemblyLoadContext.CreateCollectible("counter");
+    var duplicate = AssemblyLoadContext.CreateCollectible("other");
+    var consumer = AssemblyLoadContext.CreateCollectible("caller");
+    try {
+        Assembly shared = source.LoadFromPath(library);
+        Type counter = shared.GetTypes()[0];
+        Type other = duplicate.LoadFromPath(library).GetTypes()[0];
+        Assembly bound = consumer.LoadWithSharedDependencies(client,
+            (parent, file) => file == "demo.counter.zpkg" ? shared : null);
+        Type entry = bound.GetTypes()[0];
+        object caller = Activator.CreateInstance(entry);
+        object instance = Activator.CreateInstance(counter);
+        object wrong = Activator.CreateInstance(other);
+        MethodInfo advance = _privateMethod(entry, "Advance");
+        Assert.Equal(7, (int)advance.Invoke(caller, new object[] { instance, 2 }));
+        Type parameter = advance.GetParameters()[0].ParameterType;
+        Assert.True(parameter == counter);
+        Assert.Equal(source.Id, parameter.Assembly.LoadContext.Id);
+        MethodInfo read = _privateMethod(entry, "Current");
+        Assert.Equal(7, (int)read.Invoke(caller, new object[] { instance }));
+        Assert.True(entry.GetMethod("Advance", counter, typeof(int)) == advance);
+        Assert.True(entry.GetMethod("Advance", other, typeof(int)) == null);
+        MethodInfo echo = _privateMethod(entry, "Echo");
+        Assert.True(echo.ReturnType == counter);
+        Assert.True(Object.ReferenceEquals(instance, echo.Invoke(caller, new object[] { instance })));
+        bool rejected = false;
+        try { echo.Invoke(caller, new object[] { wrong }); }
+        catch (InvalidOperationException ex) { rejected = true; }
+        Assert.True(rejected);
+        rejected = false;
+        try { advance.Invoke(caller, new object[] { wrong, 20 }); }
+        catch (InvalidOperationException ex) { rejected = true; }
+        Assert.True(rejected);
+        bool missing = false;
+        try { advance.Invoke(caller, new object[] { null, 1 }); }
+        catch (NullReferenceException ex) { missing = true; }
+        Assert.True(missing);
+        source.Unload();
+        GC.ForceCollect();
+        Assert.Equal(10, (int)advance.Invoke(caller, new object[] { instance, 3 }));
+        Assert.Equal(10, (int)read.Invoke(caller, new object[] { instance }));
+        Assert.Equal(5, (int)_privateMethod(other, "Read").Invoke(wrong, new object[0]));
+        HostRoot.Saved = instance;
+        return source.Id;
+    } finally {
+        source.Unload();
+        duplicate.Unload();
+        consumer.Unload();
+    }
+}
+
+[Test]
+void test_shared_receiver() {
+    string dir = File.CreateTempDir("shared-receiver");
+    try {
+        CompileInputs dep = _inputs("namespace CounterLib; public class Counter {"
+            + " private int n; public Counter() { this.n = 5; }"
+            + " public int Add(int step) { this.n = this.n + step; return this.n; }"
+            + " public virtual int Read() { return this.n; } }", "lib");
+        dep.Name = "demo.counter";
+        CompileArtifacts lib = PackageCompile.Compile(dep);
+        Assert.Equal(0, lib.ErrorCount);
+        string path = Path.Join(dir, "demo.counter.zpkg");
+        File.WriteAllBytes(path, ZpkgWriterZ.WritePacked(lib.Z, false).ToBytes());
+        CompileInputs call = _inputs("namespace CounterClient; using CounterLib; public class Caller {"
+            + " public int Current(Counter value) { return value.Read(); }"
+            + " public Counter Echo(Counter value) { return value; }"
+            + " public int Advance(Counter value, int step) { return value.Add(step); } }", "lib");
+        call.Name = "demo.counter.client";
+        call.LibsDirs = new string[] { dir, Environment.GetEnvironmentVariable("Z42_LIBS", "") };
+        call.LibsDirsN = 2;
+        call.DeclaredDeps = new string[] { "demo.counter" };
+        call.DepCount = 1;
+        CompileArtifacts art = PackageCompile.Compile(call);
+        Assert.Equal(0, art.ErrorCount);
+        string client = Path.Join(dir, "demo.counter.client.zpkg");
+        File.WriteAllBytes(client, ZpkgWriterZ.WritePacked(art.Z, false).ToBytes());
+        long id = _exerciseSharedReceiver(path, client);
+        GC.ForceCollect();
+        Assert.True(AssemblyLoadContext.GetUnloadPath(id)[0].Contains("HostRoot.Saved"));
+        HostRoot.Saved = null;
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(id));
+    } finally {
+        HostRoot.Saved = null;
+        Directory.Delete(dir, true);
+    }
+}

@@ -165,8 +165,15 @@ impl<'a> SignatureScope<'a> {
         self.subst.and_then(|scope| scope.argument(tag, self.shadowed))
     }
 
+    fn declaration(&self, tag: &str) -> Option<(AssemblyId, &Arc<TypeDesc>)> {
+        let module = self.module.as_ref()?;
+        if let Some(td) = module.type_registry.get(tag) { return Some((self.assembly, td)); }
+        let target = module.private.as_ref()?.imports.type_target(tag)?;
+        Some((target.assembly, target.module.type_registry.get(tag)?))
+    }
+
     pub(super) fn resolve(&self, tag: &str) -> Option<Arc<TypeDesc>> {
-        self.module.as_ref().and_then(|module| module.type_registry.get(tag).cloned())
+        self.declaration(tag).map(|(_, td)| td.clone())
             .or_else(|| resolve_named_type(self.ctx, tag))
     }
 
@@ -228,20 +235,16 @@ impl<'a> SignatureScope<'a> {
             }
             return ty;
         }
-        if let Some(td) = self.module.as_ref().and_then(|module| module.type_registry.get(tag)) {
+        if let Some((assembly, td)) = self.declaration(tag) {
             let ty = make_type_object(self.ctx, td.clone());
-            super::super::assemblyloadcontext::set_type_asm_id(&ty, self.assembly);
+            super::super::assemblyloadcontext::set_type_asm_id(&ty, assembly);
             return ty;
         }
         make_type_from_name(self.ctx, tag)
     }
 
     pub(super) fn definition_assembly(&self, name: &str) -> AssemblyId {
-        if self.module.as_ref().is_some_and(|m| m.type_registry.contains_key(name)) {
-            self.assembly
-        } else {
-            AssemblyId::ROOT
-        }
+        self.declaration(name).map_or(AssemblyId::ROOT, |(assembly, _)| assembly)
     }
 }
 

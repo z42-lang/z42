@@ -153,8 +153,12 @@ unsafe fn dispatch_vcall_common(
 
     // A plugin row belongs to its assembly's interpreter plans. Never
     // publish it as a host function id, even when the host is running JIT.
-    if module.private.is_none() && matches!(&obj_val, Value::Object(obj) if shared_interface::is_plugin(ctx, obj))
-        && method_str.contains('#')
+    let imported = match (module.private.as_ref(), &obj_val) {
+        (Some(private), Value::Object(obj)) => private.imports.type_target(&obj.type_desc().name),
+        _ => None,
+    };
+    if imported.is_some() || (module.private.is_none() && matches!(&obj_val, Value::Object(obj) if shared_interface::is_plugin(ctx, obj))
+        && method_str.contains('#'))
     {
         let result = (|| {
             anyhow::ensure!(mta.is_empty(), "Unsupported generic plugin call {method_str}");
@@ -164,7 +168,10 @@ unsafe fn dispatch_vcall_common(
             for &reg in arg_regs {
                 args.push(*reg_ref(regs, reg)?);
             }
-            shared_interface::invoke(ctx, module, method_str, &args)
+            match imported {
+                Some(target) => crate::exec::ops::shared_call::invoke_virtual(ctx, target, method_str, &args),
+                None => shared_interface::invoke(ctx, module, method_str, &args),
+            }
         })();
         match result {
             Ok(ExecOutcome::Returned(value)) => {

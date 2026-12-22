@@ -714,3 +714,31 @@ fn erased_interface_slots_follow_the_published_definition() {
     let own = object(&ctx, "Demo.Box<int>", "Demo.I#Get", "Demo.Box.Local");
     assert_eq!(resolve_iface_slot(&ctx, &caller, &own, "Demo.I#Get", true).as_deref(), Some("Demo.I#Get"));
 }
+
+#[cfg(feature = "interp")]
+#[test]
+fn imported_receiver_uses_the_bound_virtual_slot_without_caching_a_host_id() {
+    use crate::metadata::private_imports::SharedTarget;
+    let ctx = VmContext::with_module(module("Host", vec![method("Demo.Entry.Run$0", 1)]));
+    ctx.loader().install_lazy_loader(None, 0);
+    let receiver = object(&ctx, "Demo.Entry", "Run", "Demo.Entry.Run$0");
+    let Value::Object(obj) = receiver else { unreachable!() };
+    let mut run = method("Demo.Entry.Run$0", 7);
+    run.param_types = Box::new(["Demo.Entry".into()]);
+    let mut dep = module("Library", vec![run]);
+    dep.type_registry.insert("Demo.Entry".into(), obj.clone_type_desc());
+    let assembly = ctx.loader().load_reflection_fixture(dep);
+    let target = SharedTarget { assembly, module: ctx.loader().assembly_module(assembly).unwrap() };
+    let mut caller = module("Caller", vec![]);
+    caller.prepare_private_statics(crate::object::identity::AssemblyId(23));
+    let imports = &mut caller.private.as_mut().unwrap().imports;
+    imports.targets.insert("lib.zpkg".into(), target);
+    imports.owners.insert("Demo.Entry".into(), "lib.zpkg".into());
+    let ic = VCallIc::default();
+    let mut regs = [receiver, Value::Null];
+    for _ in 0..2 {
+        assert!(test_vcall(&ctx, &caller, &mut regs, &[], 1, 0, "Run", &[], Some(&ic), &[]).unwrap().is_none());
+        assert!(matches!(regs[1], Value::I64(7)));
+        assert_eq!(vcall_ic_hit(Some(&ic), &receiver), None);
+    }
+}

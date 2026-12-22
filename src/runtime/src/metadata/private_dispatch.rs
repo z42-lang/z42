@@ -24,6 +24,23 @@ pub(crate) fn declaration_owner_name(qualified: &str) -> Option<&str> {
     separator.map(|offset| &qualified[..offset])
 }
 
+// The physical signature of an instance method includes its receiver.
+// It is checked against the bound descriptor, never as a scalar argument.
+pub(crate) fn shared_signature(module: &Module, callee: &Function, argc: usize) -> bool {
+    let Some(td) = declaration_owner_name(&callee.name).and_then(|owner| module.type_registry.get(owner))
+        else { return false };
+    let scalar = |ty: &str| matches!(crate::zpkg::index::type_names::builtin_keyword(ty),
+        Some("string" | "int" | "long" | "bool" | "double" | "char"));
+    let start = usize::from(!callee.is_static);
+    callee.visibility == 0 && callee.type_params().is_empty() && callee.param_count == argc
+        && callee.param_types().len() == argc && argc >= start
+        && callee.param_types()[start..].iter().all(|t| scalar(t))
+        && (scalar(&callee.ret_type) || callee.ret_type == "void")
+        && td.visibility == 0 && td.type_params().is_empty()
+        && td.cctor_func() != Some(callee.name.as_str())
+        && !td.own_constructors().iter().any(|name| **name == callee.name)
+}
+
 // Keep unlinked operations out of host resolution. In particular a private
 // static, closure or call target must never alias a host slot of the same name.
 pub(crate) fn check_body(module: &Module, row: usize) -> Result<(), String> {
@@ -66,16 +83,8 @@ fn check_function<'a>(module: &'a Module, func: &Function, pending: &mut Vec<(&'
                     if let Some(target) = module.private.as_ref().and_then(|p| p.imports.target(&site.func)) {
                         let (row, callee) = target.module.function_row(&site.func)
                             .ok_or_else(|| format!("Missing shared method {}", site.func))?;
-                        let owner = declaration_owner_name(&site.func).unwrap();
-                        let scalar = |ty: &str| matches!(crate::zpkg::index::type_names::builtin_keyword(ty),
-                            Some("string" | "int" | "long" | "bool" | "double" | "char"));
-                        if !callee.is_static || callee.visibility != 0 || callee.param_count != site.args.len()
-                            || callee.param_types().len() != callee.param_count
-                            || !callee.param_types().iter().all(|t| scalar(t))
-                            || !(scalar(&callee.ret_type) || callee.ret_type == "void")
-                            || !site.method_type_args.is_empty()
-                            || !target.module.type_registry.get(owner).is_some_and(|td| td.visibility == 0
-                                && td.type_params().is_empty() && td.cctor_func() != Some(callee.name.as_str()))
+                        if !site.method_type_args.is_empty() || callee.name != *site.func
+                            || !shared_signature(&target.module, callee, site.args.len())
                         {
                             return Err(format!("Unsupported shared call {}", site.func));
                         }

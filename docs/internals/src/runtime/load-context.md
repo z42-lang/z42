@@ -225,13 +225,30 @@ try {
 - 返回的程序集必须属于活动的可卸载 ALC。加载器校验包内名称和清单引用的公开类型，
   拒绝与本地声明重名的类型。登记前在锁内复查请求方和目标状态。失败时不登记入口。
   共享程序集保留原来的所有者，不出现在请求方的 `GetAssemblies()` 中。
-- 调用依赖于清单中的精确符号。当前支持公开非泛型类型上的公开非泛型静态方法，
-  参数和返回值限于 `string`、`int`、`long`、`bool`、`double`、`char`，也可返回 `void`。
-  加载时不协商版本。首次执行入口前会检查可达方法体，目标方法缺失或不受支持会拒绝执行。
+- 调用依赖于清单中的精确符号。当前支持公开非泛型类型上的公开非泛型静态方法和实例方法。
+  除实例本身外，跨程序集方法的参数和返回值限于 `string`、`int`、`long`、`bool`、`double`、`char`，也可返回 `void`。
+  加载时不协商版本。首次执行前检查可达的直接调用。虚方法在取得实例后检查目标声明和方法体。
   静态构造器、静态字段和解释器计划都归目标程序集所有。暂不支持跨程序集构造对象或直接读写静态字段。
 - 目标调用 `Unload()` 后拒绝新绑定，已有调用方仍可使用它。共享堆的 GC 追踪请求方到程序集句柄的引用，
   `GetUnloadPath(id)` 可显示 `dependency demo.privateversion.zpkg`。清理缓存不会撤销有效绑定。
   请求方卸载并失去最后一个外部引用后，这条边不再阻止目标回收。目标自己也必须显式请求卸载。
+
+### 传入共享程序集的实例
+
+例如，宿主用 `Activator.CreateInstance(counterType)` 从共享程序集创建了一个计数器。
+插件方法 `Advance(Counter value, int step)` 调用 `value.Add(step)` 时，实例状态保留在原对象中。
+宿主可用反射传递该对象。下面的 `callerType` 属于请求方程序集，`counterType` 属于回调返回的依赖。
+
+```z42
+object counter = Activator.CreateInstance(counterType);
+object caller = Activator.CreateInstance(callerType);
+var advance = callerType.GetMethod("Advance", counterType, typeof(int));
+int result = (int)advance.Invoke(caller, new object[] { counter, 2 });
+```
+
+反射参数、返回类型和重载查找都使用绑定的声明。即使两个上下文加载同一文件，另一个副本的实例也不能用作
+`Counter` 参数。传入 `null` 后，实际调用实例方法时会抛出 `NullReferenceException`。共享实例调用只支持
+接收类型自身声明的方法。请求方卸载后，宿主保留的实例仍能阻止所属程序集回收，可用 `GetUnloadPath` 定位。
 
 ### 直接加载时的登记与调用
 

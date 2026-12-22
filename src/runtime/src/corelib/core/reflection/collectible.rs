@@ -16,6 +16,14 @@ pub(super) fn run(
 ) -> Result<Value, BuiltinError> {
     let func = &module.functions[row];
     invoke::invoke_arity_check(&func.name, func.param_count, args.len()).map_err(BuiltinError::from_exception)?;
+    if let Some(private) = module.private.as_ref().filter(|p| !p.imports.targets.is_empty()) {
+        for (tag, value) in func.param_types().iter().zip(args) {
+            let Some(target) = private.imports.type_target(tag) else { continue };
+            if !matches!(value, Value::Null) && !target.accepts(tag, value) {
+                return Err(invalid(format!("Argument belongs to a different declaration of {tag}")));
+            }
+        }
+    }
     check_body(module, row).map_err(invalid)?;
     let _sync = ctx.exec().enter_no_suspend();
     if let Some(owner) = declaration_owner_name(&func.name).filter(|_| func.is_static) {

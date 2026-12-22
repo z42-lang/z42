@@ -245,20 +245,7 @@ pub(super) unsafe extern "C" fn invoke_cold_call(
         let Some(values) = indices.iter().map(|&i| regs.get(i as usize).copied()).collect::<Option<Vec<_>>>() else {
             return ComponentStatus::INVALID_ARGUMENT;
         };
-        for (ty, value) in callee.param_types().iter().zip(&values) {
-            if !matches!((crate::zpkg::index::type_names::builtin_keyword(ty), value),
-                (Some("string"), Value::Str(_) | Value::Null) | (Some("int" | "long"), Value::I64(_))
-                | (Some("double"), Value::F64(_)) | (Some("bool"), Value::Bool(_)) | (Some("char"), Value::Char(_)))
-            {
-                return ComponentStatus::INVALID_ARGUMENT;
-            }
-        }
-        let _pins = ctx.heap().pin_all(values.iter().copied());
-        if let Some(exc) = check_barriers_impl(ctx, &target.module, callee) {
-            *out_outcome = AbiExecOutcome::thrown(val_to_abi(exc));
-            return ComponentStatus::OK;
-        }
-        return match ctx.core().exec().engines.invoke_private(ctx, target.assembly, &target.module, row, &values) {
+        return match crate::exec::ops::shared_call::invoke(ctx, target, row, &values) {
             Ok(outcome) => {
                 *out_outcome = encode_outcome(outcome);
                 ComponentStatus::OK
