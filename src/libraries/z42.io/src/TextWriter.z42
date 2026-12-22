@@ -27,7 +27,7 @@ public class TextWriter : IDisposable {
 
     /// 默认批量写字符：写 buffer[offset..offset+count]。
     public void WriteCharsBase(char[] buffer, int offset, int count) {
-        if (offset < 0 || count < 0 || offset + count > buffer.Length) {
+        if (offset < 0 || count < 0 || offset > buffer.Length - count) {
             throw new ArgumentException("WriteCharsBase: buffer / offset / count out of range");
         }
         if (count == 0) { return; }

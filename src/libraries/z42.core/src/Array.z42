@@ -365,7 +365,7 @@ public sealed class Array {
     public static void Clear<T>(T[] array, int index, int length) {
         int n = array.Length;
         if (index < 0 || length < 0 || index > n || length > n - index) {
-            throw new Exception($"Array.Clear: range [{index}, {index + length}) out of bounds (len={n})");
+            throw new Exception($"Array.Clear: range [{index}, {(long)index + length}) out of bounds (len={n})");
         }
         if (length == 0 || Array.TryClearRange(array, index, length)) return;
         for (int i = 0; i < length; i++) { array[index + i] = default(T); }
@@ -395,7 +395,7 @@ public sealed class Array {
 
     // 区间重载共用的边界检查：`[index, index+length)` 越界即抛。
     static void _checkRange<T>(T[] array, int index, int length) {
-        if (index < 0 || length < 0 || index + length > array.Length) {
+        if (index < 0 || length < 0 || index > array.Length - length) {
             throw new Exception($"Array: range [{index}, {index + length}) out of bounds (length={array.Length})");
         }
     }
@@ -435,8 +435,8 @@ public sealed class Array {
     /// 重叠区间按 memmove 语义（向高索引移动时反向拷贝）。
     public static void Copy<T>(T[] source, int sourceIndex, T[] destination, int destinationIndex, int length) {
         if (length < 0 || sourceIndex < 0 || destinationIndex < 0
-            || sourceIndex + length > source.Length
-            || destinationIndex + length > destination.Length) {
+            || sourceIndex > source.Length - length
+            || destinationIndex > destination.Length - length) {
             throw new Exception($"Array.Copy: range out of bounds (srcIdx={sourceIndex}, dstIdx={destinationIndex}, len={length}, src={source.Length}, dst={destination.Length})");
         }
         Array.CopyRange(source, sourceIndex, destination, destinationIndex, length);

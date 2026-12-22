@@ -71,3 +71,18 @@ void empty_ranges_at_end_remain_valid() {
     var sw = new StreamWriter(ms); sw.Write(chars, 1, 0);
     var text = new StringWriter(); text.Write(chars, 1, 0); Assert.Equal("", text.ToString());
 }
+
+[Test]
+void memory_write_rejects_position_overflow_before_growth() {
+    var s = new MemoryStream();
+    byte[] b = new byte[1];
+    s.Seek(2147483647L, SeekOrigin.Begin);
+    s.Write(b, 1, 0);
+    Assert.Throws("ArgumentException", () => s.Write(b, 0, 1));
+    Assert.Throws("ArgumentException", () => s.WriteByte((byte)7));
+    Assert.Equal(2147483647L, s.Position());
+    Assert.Equal(0L, s.Length());
+    s.Seek(0L, SeekOrigin.Begin);
+    s.WriteByte((byte)7);
+    Assert.Equal((byte)7, s.ToArray()[0]);
+}

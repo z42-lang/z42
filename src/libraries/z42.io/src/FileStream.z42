@@ -54,7 +54,7 @@ public class FileStream : Stream {
         if (this._mode != FileMode.Read && this._mode != FileMode.ReadWrite) {
             throw new NotSupportedException("FileStream: not opened for reading");
         }
-        if (offset < 0 || count < 0 || offset + count > buffer.Length) {
+        if (offset < 0 || count < 0 || offset > buffer.Length - count) {
             throw new ArgumentException("Read: buffer / offset / count out of range");
         }
         if (count == 0) { return 0; }
@@ -76,7 +76,7 @@ public class FileStream : Stream {
         if (this._mode == FileMode.Read) {
             throw new NotSupportedException("FileStream: not opened for writing");
         }
-        if (offset < 0 || count < 0 || offset + count > buffer.Length) {
+        if (offset < 0 || count < 0 || offset > buffer.Length - count) {
             throw new ArgumentException("Write: buffer / offset / count out of range");
         }
         if (count == 0) { return; }

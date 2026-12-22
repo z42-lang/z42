@@ -33,7 +33,7 @@ public class StringWriter : TextWriter {
     /// 追加字符区间 buffer[offset..offset+count]。
     public void Write(char[] buffer, int offset, int count) {
         this.EnsureOpen();
-        if (offset < 0 || count < 0 || offset + count > buffer.Length) {
+        if (offset < 0 || count < 0 || offset > buffer.Length - count) {
             throw new ArgumentException("Write: buffer / offset / count out of range");
         }
         if (count == 0) { return; }

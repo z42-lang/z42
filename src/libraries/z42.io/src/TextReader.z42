@@ -30,7 +30,7 @@ public class TextReader : IDisposable {
 
     /// 默认批量读：循环 Read()，返回实际填入数（0 = EOF）。
     public int ReadBufferBase(char[] buffer, int offset, int count) {
-        if (offset < 0 || count < 0 || offset + count > buffer.Length) {
+        if (offset < 0 || count < 0 || offset > buffer.Length - count) {
             throw new ArgumentException("ReadBufferBase: buffer / offset / count out of range");
         }
         if (count == 0) { return 0; }
