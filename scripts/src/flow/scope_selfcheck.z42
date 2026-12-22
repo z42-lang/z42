@@ -391,8 +391,7 @@ string[] _flowDeliberatelyUnowned() {
         "scripts/src/build/golden_assets.z42", "scripts/src/build/seed.z42", "scripts/src/build/toolchain.z42",
         "scripts/src/common/components.z42", "scripts/src/common/fs.z42", "scripts/src/common/logging.z42",
         "scripts/src/common/repository.z42", "scripts/src/common/toolchain.z42", "scripts/src/common/toolset.z42",
-        "scripts/src/common/harness/execution_profile.z42", "scripts/src/common/harness/fixture_build.z42",
-        "scripts/src/common/harness/fixture_tools.z42"
+        "scripts/src/common/harness/execution_profile.z42"
     };
 }
 

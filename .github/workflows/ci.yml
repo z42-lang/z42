@@ -53,6 +53,7 @@ jobs:
       vm: ${{ steps.filter.outputs.vm }}
       runtime_checks: ${{ steps.filter.outputs.runtime_checks }}
       host_checks: ${{ steps.filter.outputs.host_checks }}
+      host_matrix: ${{ steps.filter.outputs.host_matrix }}
       toolchain_build: ${{ steps.filter.outputs.toolchain_build }}
       test_assets: ${{ steps.filter.outputs.test_assets }}
       android: ${{ steps.filter.outputs.android }}
@@ -268,7 +269,7 @@ jobs:
     if: needs.changes.outputs.host_checks == 'true'
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' }}
-      matrix: *host-matrix
+      matrix: ${{ fromJSON(needs.changes.outputs.host_matrix) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

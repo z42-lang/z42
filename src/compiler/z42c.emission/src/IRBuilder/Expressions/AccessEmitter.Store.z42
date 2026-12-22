@@ -81,7 +81,7 @@ public sealed partial class AccessEmitter {
             this._storeInlineField(self, this._ctx.OwnerClassName, id.Name, id.Type(), value);
             return;
         }
-        this._storeClassField(self, this._ctx.OwnerCt, field, id.Name, value);
+        this._storeClassField(self, this._ctx.OwnerCt, field, id.Name, type, value);
     }
 
     private void _storeMember(BoundMember member, TypedReg value) {
@@ -104,28 +104,30 @@ public sealed partial class AccessEmitter {
             return;
         }
         if (receiver is Z42InterfaceType) {
-            this._emitSetter(obj, name, value);
+            this._emitSetter(obj, name, member.Type(), value);
             return;
         }
         Z42ClassType owner = this._ee._receiverClassType(receiver);
-        this._storeClassField(obj, owner, AccessEmitter._memberField(owner, name), name, value);
+        this._storeClassField(obj, owner, AccessEmitter._memberField(owner, name), name, member.Type(), value);
     }
 
-    private void _storeClassField(TypedReg obj, Z42ClassType owner, FieldSymbol field, string name, TypedReg value) {
+    private void _storeClassField(TypedReg obj, Z42ClassType owner, FieldSymbol field, string name,
+                                  Z42Type type, TypedReg value) {
         // 继承的属性符号带有 setter 信息。只有缺少字段符号的导入成员才需要查访问器名。
         bool setter = field != null ? field.IsProp && !field.IsPropNoSetter
                                     : owner != null && owner.Methods.ContainsKey("set_" + name);
         if (setter) {
-            this._emitSetter(obj, name, value);
+            this._emitSetter(obj, name, type, value);
             return;
         }
         // 只有 getter 的自动属性在构造器内写后备字段，合法性由 AssignTyper 检查。
         this._ctx.Emit(new FieldSetInstr(obj, AccessEmitter._storageName(field, name), value));
     }
 
-    private void _emitSetter(TypedReg obj, string name, TypedReg value) {
+    private void _emitSetter(TypedReg obj, string name, Z42Type type, TypedReg value) {
+        TypedReg arg = this._ee._copyArgument(value, type);
         TypedReg dst = this._ctx.Alloc(IrType.Void);
-        this._ctx.Emit(CallPlan.Accessor(this._ctx, dst, obj, "set_" + name, new TypedReg[] { value }));
+        this._ctx.Emit(CallPlan.Accessor(this._ctx, dst, obj, "set_" + name, new TypedReg[] { arg }));
     }
 
     private void _storeComputedStructProperty(BoundMember member, TypedReg value) {
@@ -162,12 +164,10 @@ public sealed partial class AccessEmitter {
         return current != receiver && !this._isOwnerInlineField(current);
     }
 
-    // 结构体方法直接接收 this 句柄。setter 的 value 形参按值传递，修改它不能影响源变量。
     private void _emitStructSetter(TypedReg receiver, string layout, string name, Z42Type type, TypedReg value) {
-        if (UnionCaseSymbol.UnionOf(type) != null) { value = this._ee._snapshotUnion(value, type); }
-        else if (this._ee._isBlobStruct(type)) { value = this._ee._copyBlobValue(value, type); }
+        TypedReg arg = this._ee._copyArgument(value, type);
         string setter = this._structAccessor(layout, "set_" + name);
-        this._ctx.Emit(new CallInstr(this._ctx.Alloc(IrType.Void), setter, new TypedReg[] { receiver, value }, 2));
+        this._ctx.Emit(new CallInstr(this._ctx.Alloc(IrType.Void), setter, new TypedReg[] { receiver, arg }, 2));
     }
 
     // 泛型字段的声明类型可能仍是型参，优先使用闭合后的内联布局。

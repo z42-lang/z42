@@ -71,7 +71,7 @@ public sealed partial class AccessEmitter {
     private void _emitStaticStore(BoundStaticGet st, TypedReg val) {
         if (st.IsProp) {
             if (st.PropSetter != "") {
-                TypedReg[] sargs = new TypedReg[1]; sargs[0] = val;
+                TypedReg[] sargs = new TypedReg[] { this._ee._copyArgument(val, st.Type()) };
                 this._emitStaticAccessor(st, st.PropSetter, sargs, 1, new Z42VoidType());
                 return;
             }

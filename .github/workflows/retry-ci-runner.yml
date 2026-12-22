@@ -14,7 +14,7 @@ on:
 permissions:
   contents: read
   actions: write
-  statuses: write  # Restore pending only for an accepted main retry.
+  statuses: write  # Report accepted runner retries and their outcomes.
   checks: read
   pull-requests: read
 
@@ -28,6 +28,8 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event.action == 'requested' && github.event.workflow_run.event == 'pull_request' &&
         github.event.workflow_run.display_title != format('Empty PR @ {0}', github.event.workflow_run.head_sha)) ||
+      (github.event.action == 'completed' && github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.run_attempt > 1) ||
       (github.event.action == 'completed' && github.event.workflow_run.conclusion == 'failure' &&
         (github.event.workflow_run.event == 'pull_request' ||
           (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')))
@@ -52,7 +54,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: xtask ci supersede
 
-      - name: Retry only unacquired hosted runner jobs
+      - name: Recover unacquired runners and report retry results
         if: github.event_name == 'workflow_dispatch' || github.event.action == 'completed'
         env:
           GH_TOKEN: ${{ github.token }}

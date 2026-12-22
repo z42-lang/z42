@@ -51,3 +51,18 @@ void inlined_field_only_consumer_reads_original_struct() {
     Assert.Contains("struct_fget_prim", ir);
     Assert.False(ir.Contains("struct_copy"));
 }
+
+[Test]
+void fresh_struct_return_constructs_in_the_callers_slot() {
+    string src = "struct P { public int x; public P(int n) { this.x = n; } } "
+        + "P Fresh(int n) { return new P(n); } P Existing(P p) { return p; } "
+        + "P Guarded(int n) { try { return new P(n); } finally { n++; } }";
+    string fresh = IrDump.DumpFuncOpt(src, "Fresh", Opt.None);
+    Assert.Contains("call @P.P", fresh);
+    Assert.False(fresh.Contains("struct_alloc"));
+    Assert.False(fresh.Contains("struct_copy"));
+    Assert.Contains("struct_copy", IrDump.DumpFuncOpt(src, "Existing", Opt.None));
+    string guarded = IrDump.DumpFuncOpt(src, "Guarded", Opt.None);
+    Assert.Contains("struct_alloc", guarded);
+    Assert.Contains("struct_copy", guarded);
+}

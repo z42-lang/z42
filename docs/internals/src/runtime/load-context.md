@@ -14,6 +14,9 @@
 | `ModuleLoader.Load(path)` / `LoadBytes(bytes)` | 宿主 VM，生命周期随 root | 通过宿主加载器解析依赖，发布类型和函数 | 否 |
 | `ctx.Load(path)` | 第一个返回程序集的解析器决定结果，全部未命中时归 `ctx` | 直接加载只解码指定包，回调也可复用已有程序集 | 仅请求方的回调 |
 | `ctx.LoadFromPath(path)` | 调用者指定的 `ctx`，包括 `Default()` | 只解码指定包，不遍历同目录依赖 | 否 |
+| `ctx.Load(path, true)` / `ctx.LoadFromPath(path, true)` | 直接加载时归指定的可卸载 ALC | 将同目录清单依赖链接进入口 | 仅 `Load` 询问入口解析器 |
+| `ctx.Load(path, resolveDependency)` | 入口未被接管时归 `ctx` | 允许为每个依赖文件名指定路径，仍链接为一个程序集 | 先询问入口解析器 |
+| `new PluginInstance(assembly, className)` | 已有程序集的所有者 | 直接使用已加载的程序集 | 否 |
 | `new PluginInstance(path, className)` / `Reload` | 包装器为新版本创建 collectible ALC | 将入口和可找到的同目录清单依赖链接为一个私有模块 | 否 |
 
 ### 从请求到登记
@@ -21,14 +24,20 @@
 ```text
 程序启动 / ModuleLoader ──→ 宿主执行注册表 ──→ 按符号查找类型和函数
 
-ctx.Load(path) ──→ 依序执行 ctx 的解析器
+ctx.Load(...) ──→ 依序执行 ctx 的入口解析器
                      ├─ 返回 Assembly ──→ 保留其原有 LoadContext，结束
                      ├─ 抛出异常 ──────→ 传播异常，结束
-                     └─ 全部返回 null 或无订阅
-                              ↓
-ctx.LoadFromPath(path) ──→ load_private(ctx.Id, path, false) ─┐
-                                                             ├→ ContextRegistry.load_into
-PluginInstance ──→ 新 ALC → load_private(新 Id, path, true) ──┘
+                     └─ 全部返回 null 或无订阅 ──→ 根据参数选择直接加载方式
+
+直接加载
+  Load(path) 或 LoadFromPath(path)             → 只解码入口
+  Load(path, true) 或 LoadFromPath(path, true) → 递归查找同目录依赖
+  Load(path, resolveDependency)                → 回调选择依赖路径，null 时查同目录
+                                                ↓
+                                  链接完成后调用 ContextRegistry.load_into
+
+new PluginInstance(path, className) → 新 ALC → LoadFromPath(path, true) → 激活
+new PluginInstance(assembly, className) → 校验程序集和所属 ALC → 激活
 ```
 
 托管入口在 `src/libraries/z42.core/src/Runtime/AssemblyLoadContext.z42`，回调顺序由同目录的
@@ -80,6 +89,7 @@ GC 在暂停期间遍历幸存对象，回收快照中没有被保留的上下�
 | | `SubscribeResolving(resolver) -> IDisposable` | 按上下文登记可撤销的解析器 |
 | | `LoadFromPath(zpkgPath) -> Assembly` | 跳过回调，直接加载到当前上下文 |
 | | `Load(path, includeLocalDependencies)` | 先解析入口，未命中时按选项加载 |
+| | `Load(path, resolveDependency)` | 为本次加载的清单依赖指定文件路径 |
 | | `LoadFromPath(path, includeLocalDependencies)` | 直接加载，可将同目录依赖和入口链接为一个程序集 |
 | | `GetAssemblies()`（实例） | 已载入的 assembly |
 | | `Unload()`（实例） | 标记 Unloading，GC 惰性回收（root 抛 `InvalidOperationException`）——见下「卸载 / 回收」 |
@@ -132,7 +142,7 @@ try {
 
 `Load` 将请求方和原始路径传给回调，按登记顺序采用首个非空结果。回调可以直接返回已有程序集。
 请求方不会登记副本，也不自动缓存返回值。需要复用时，宿主应保存并返回同一程序集。
-所有回调都返回 `null` 时调用请求方的 `LoadFromPath`。回调抛出的异常直接传播。
+所有回调都返回 `null` 时由请求方按本次加载参数直接加载。回调抛出的异常直接传播。
 同一线程在解析中再次请求相同上下文和相同路径会抛出 `InvalidOperationException`，
 包括经过其他上下文绕回的情况。请求方或返回程序集所属上下文已开始卸载时也会拒绝解析。
 
@@ -142,6 +152,41 @@ try {
 
 这个入口只影响显式的 `AssemblyLoadContext.Load`。启动依赖、`ModuleLoader.Load` 和
 `PluginInstance` 内部链接不经过此回调。逐依赖绑定见[上下文设计](load-context-design.md)。
+
+### 选择清单依赖路径
+
+如果只需更换依赖文件，可以给这一次 `Load` 传入同步函数。下面让入口使用另一个目录的
+`demo.privateversion.zpkg`，其他依赖仍在各自的请求包旁查找。
+
+```z42
+var group = AssemblyLoadContext.CreateCollectible("workers");
+try {
+    var assembly = group.Load("v1/demo.isolated.zpkg", (requester, file) => {
+        if (file == "demo.privateversion.zpkg") {
+            return "v2/demo.privateversion.zpkg";
+        }
+        return null;
+    });
+    var worker = new PluginInstance(assembly, "Isolated.Entry");
+    string reply = worker.Invoke("hello");
+} finally {
+    group.Unload();
+}
+```
+
+1. 先执行 `SubscribeResolving` 登记的入口解析器。若已返回程序集，就不再读取入口或调用依赖回调。
+2. 否则要求当前 ALC 可卸载。加载器解码入口，递归处理清单中的简单 `.zpkg` 文件名。
+   `requester` 是直接引用该依赖的包的实际路径，`file` 是清单文件名。
+   回调在注册表锁外执行，可以查询已加载程序集。本次加载结束后加载器不保存委托。
+3. 返回非空路径时，按该路径通过 VFS 读取包，校验包内声明的名称等于清单文件名去掉 `.zpkg` 后的名称。
+   路径不存在、格式错误或包名不符都会终止加载。返回 `null` 时，尝试在 `requester` 所在目录查找，
+   找不到时跳过该依赖。若后来执行的代码需要缺失符号，仍可能失败。
+4. 一次链接中同一个清单文件名只处理一次。重定向的包还可以有自己的依赖，下一层将收到重定向后的请求包路径。
+   链接完成后只登记一个程序集。回调抛出的异常原样传播，卸载中或链接失败时不会登记本次入口。
+   回调自己发起的其他加载有独立的生命周期。
+
+这项能力只选择文件。同一入口内无法同时绑定同名依赖的两个版本，也无法通过路径复用另一 ALC 的静态状态。
+需要不同版本时可分别加载两个入口。需要共享已加载程序集时见[加载上下文设计](load-context-design.md#显式复用同一程序集)。
 
 ### 直接加载时的登记与调用
 
@@ -232,9 +277,9 @@ if (formatter != null) {
 在 `finally` 中请求卸载。它们仍通过 `ModuleLoader.Load` 在宿主执行，使用宿主的接口和对象。
 临时上下文只管理枚举所用的副本。测试发现保存可调用的自由函数投影，仍使用默认上下文。
 
-`PluginInstance` 为每个版本建立可卸载上下文。`corelib/core/reflection/plugin.rs` 的 `start`
-调用 `load_private`，由 `loader/package/mod.rs` 的 `decode_private` 递归处理清单依赖。
-只跟随文件名不带目录且在入口目录中存在的 `.zpkg`，按路径去重，最后随入口链接成一个私有模块。
+按路径构造 `PluginInstance` 时，包装器创建独立的可卸载上下文，并调用 `LoadFromPath(path, true)`。
+`loader/package/mod.rs` 的 `decode_private` 负责链接同目录依赖。
+`corelib/core/reflection/plugin.rs` 的 `start` 在已加载的程序集内查找入口并构造对象。
 插件与宿主共享进程权限和 VFS，只能加载受信任的代码。通过 `plugin.Instance` 取得托管对象后，
 可用反射传递对象引用。直接调用由调用者同步。
 

@@ -99,15 +99,30 @@ public sealed class AssemblyLoadContext {
     /// 回调异常直接传播。不会缓存解析结果。
     /// @throws InvalidOperationException 同线程循环解析相同上下文和路径，或请求方、结果所属上下文正在卸载。
     public Std.Reflection.Assembly Load(string zpkgPath) {
-        return AssemblyResolvers.Resolve(this, zpkgPath, false);
+        return AssemblyResolvers.Resolve(this, zpkgPath, false, null);
     }
 
     /// 先解析入口。未命中时可将同目录的清单依赖链接到入口程序集。
     ///
     /// includeLocalDependencies 只影响默认加载。回调返回的程序集保持原状。
     public Std.Reflection.Assembly Load(string zpkgPath, bool includeLocalDependencies) {
-        return AssemblyResolvers.Resolve(this, zpkgPath, includeLocalDependencies);
+        return AssemblyResolvers.Resolve(this, zpkgPath, includeLocalDependencies, null);
     }
+
+    /// 加载入口和清单依赖，允许宿主为每个依赖文件名指定路径。
+    ///
+    /// 入口解析器未命中时，向 resolveDependency 传入请求包路径及清单文件名。
+    /// 返回 null 时在请求包所在目录查找。显式路径必须指向具有匹配包名的 zpkg。
+    /// 回调只在本次加载中使用。全部依赖与入口共享一个程序集和卸载生命周期。
+    /// @throws ArgumentNullException resolveDependency 为空。
+    /// @throws InvalidOperationException 上下文不支持链接，或指定依赖无法加载。
+    public Std.Reflection.Assembly Load(string zpkgPath, Func<string, string, string> resolveDependency) {
+        if (resolveDependency == null) { throw new ArgumentNullException("resolveDependency"); }
+        return AssemblyResolvers.Resolve(this, zpkgPath, true, resolveDependency);
+    }
+
+    [Native("__lctx_load_resolved")]
+    internal extern Std.Reflection.Assembly LoadResolved(string path, Func<string, string, string> resolver);
 
     /// 直接把 zpkg 载入本上下文，跳过解析回调。
     [Native("__lctx_load")]

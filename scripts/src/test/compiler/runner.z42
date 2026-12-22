@@ -4,10 +4,11 @@ namespace Z42Xtask;
 using Std.Collections;
 using Std.IO;
 using Std.Time;
+using Std.Threading;
 
 // 产物存在性 smoke + [Test] 单元 + e2e 夹具 + 自举不动点。成员清单取 workspace 的 default_members（单一事实源，
 // 同 _stdlibList）。noBuild=true 时复用已有 release VM、gen1 和 stdlib，仍实际重建 gen2。
-int _testCompiler(bool noBuild) {
+int _testCompiler(bool noBuild, bool cliOnly = false, string file = "") {
     Stopwatch sw = _procStart("test compiler");
     if (!noBuild) {
         int bc = _buildCompiler();
@@ -27,22 +28,23 @@ int _testCompiler(bool noBuild) {
     if (fail > 0) { return 1; }
 
     // ── z42c [Test] units ────────────────────────────────────────────────
-    int __rc = _testCompilerUnits(root, profile, members);
-    if (__rc == 0) { __rc = _testCompilerE2e(root, _builtVm(root, profile), _libsDir(root)); }
-    if (__rc == 0) { __rc = _testSelfHostByteIdentical(root, _builtVm(root, profile), members, profile); }
+    string vm = _builtVm(root, profile);
+    string flat = _libsDir(root);
+    int __rc = _buildZ42bWith(root, vm, _driverZpkg(root, profile), flat);
+    if (__rc == 0 && !cliOnly) { __rc = _testCompilerUnits(root, profile, members); }
+    if (__rc == 0) { __rc = _testCompilerE2e(root, vm, flat, file); }
+    if (__rc == 0 && !cliOnly) { __rc = _testSelfHostByteIdentical(root, vm, members, profile); }
     if (__rc == 0) { _procEnd("test compiler", sw); }
     return __rc;
 }
 
 // 独立工程的选择使用同一份 ManifestLocator；直接委派 `z42b test <toml> --release` 单进程构建并跑反射测试，
-// 各独立测试工程产物根互不相交，按 `_regenJobs()` 波次并行执行并按确定序汇总输出。
+// 各独立测试工程产物根互不相交，工作线程按空闲顺序领取工程，输出按发现顺序汇总。
 int _testCompilerUnits(string root, string profile, string[] members) {
     string flat = _libsDir(root);
     string vm = _builtVm(root, "release");
     string driverZpkg = _driverZpkg(root, profile);
     string builderZpkg = _toolchainZpkg(root, _z42bToml());
-    int bc = _buildZ42bWith(root, vm, driverZpkg, flat);
-    if (bc != 0) { return bc; }
     _selfcheckCompilerProjects(root, vm, flat, driverZpkg, builderZpkg);
 
     List<string> labels = new List<string>();
@@ -62,24 +64,17 @@ int _testCompilerUnits(string root, string profile, string[] members) {
 
     int total = tomls.Count;
     int failed = 0;
-    int jobs = _regenJobs();
-    int k = 0;
-    while (k < total) {
-        int bsz = jobs;
-        if (k + bsz > total) { bsz = total - k; }
-        ProcessHandle[] hs = new ProcessHandle[bsz];
-        for (int b = 0; b < bsz; b = b + 1) {
-            hs[b] = _compilerTestProjectProc(vm, flat, builderZpkg, tomls[k + b])
-                .Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe()).Spawn();
-        }
-        for (int b = 0; b < bsz; b = b + 1) {
-            ProcessResult r = hs[b].Wait();
-            Console.WriteLine("\n── z42c test: " + labels[k + b] + " ──");
-            if (r.Stdout.Length > 0) { Console.Write(r.Stdout); }
-            if (r.Stderr.Length > 0) { ConsoleError.Write(r.Stderr); }
-            if (r.ExitCode != 0) { failed = failed + 1; }
-        }
-        k = k + bsz;
+    ProcessResult[] results = new ProcessResult[total];
+    Parallel.ForThreads(0, total, (int i) => {
+        results[i] = _compilerTestProjectProc(vm, flat, builderZpkg, tomls[i])
+            .Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe()).Run();
+    }, _regenJobs());
+    for (int i = 0; i < total; i++) {
+        ProcessResult r = results[i];
+        Console.WriteLine("\n── z42c test: " + labels[i] + " ──");
+        if (r.Stdout.Length > 0) { Console.Write(r.Stdout); }
+        if (r.Stderr.Length > 0) { ConsoleError.Write(r.Stderr); }
+        if (r.ExitCode != 0) { failed++; }
     }
     Console.WriteLine("");
     if (failed > 0) {

@@ -352,7 +352,19 @@ select = ["runtime-source"]
 [[inputs]]
 id = "cross-package-fixtures"
 include = ["src/compiler/z42c.pipeline/tests/fixtures/cross-zpkg/**"]
-select = ["cross-zpkg", "compiler", "stdlib"]
+select = ["cross-zpkg"]
+publish = false
+
+[[inputs]]
+id = "multi-package-fixture-tools"
+include = ["scripts/src/common/harness/fixture_build.z42"]
+select = ["xtask", "cross-zpkg", "multi-exe"]
+publish = false
+
+[[inputs]]
+id = "cli-fixture-tools"
+include = ["scripts/src/common/harness/fixture_tools.z42"]
+select = ["xtask", "compiler", "toolchain"]
 publish = false
 
 [[inputs]]
@@ -364,7 +376,7 @@ publish = false
 [[inputs]]
 id = "multi-exe-fixtures"
 include = ["src/compiler/z42c.pipeline/tests/fixtures/multi-exe/**"]
-select = ["multi-exe", "compiler", "stdlib"]
+select = ["multi-exe"]
 publish = false
 
 [[inputs]]
@@ -485,6 +497,13 @@ select = ["compiler-source", "stdlib"]
 id = "format-baselines"
 include = ["src/compiler/z42.package/tests/fixtures/zbc-format/**", "src/compiler/z42.package/tests/fixtures/zpkg-format/**"]
 select = ["compiler", "stdlib", "runtime"]
+publish = false
+
+# CLI fixture trees are owned by the driver harness, not by stdlib unit discovery.
+[[inputs]]
+id = "compiler-cli-fixtures"
+include = ["src/compiler/z42c.driver/tests/fixtures/cli/**"]
+select = ["compiler"]
 publish = false
 
 [[inputs]]

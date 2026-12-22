@@ -111,6 +111,13 @@ int _selfcheckFixtureSuite() {
         foreach (var jobs in new int[]{ 1, 4 }) {
             int[] counts = _runFixtureSuite(dir, suite, jobs);
             _gateAssert(counts[0] == 2 && counts[1] == 2, "fixture selection, isolated steps and failures");
+            suite.OnlyName = "first";
+            counts = _runFixtureSuite(dir, suite, jobs);
+            _gateAssert(counts[0] == 1 && counts[1] == 0, "exact fixture only");
+            suite.OnlyName = "fir";
+            counts = _runFixtureSuite(dir, suite, jobs);
+            _gateAssert(counts[0] == 0 && counts[1] == 1, "a partial fixture name must fail");
+            suite.OnlyName = "";
         }
     } finally { Directory.Delete(dir, true); }
     return 0;
