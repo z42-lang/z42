@@ -170,49 +170,34 @@ public sealed partial class StructLayout {
     // ⚠️ 返回 -1 = 查不到。与 `FieldByteOffset` 不同的是：**序号不参与求和**，所以 -1
     // 不会被加成一个看起来合法的正数（那正是烘焙偏移年代的隐患）。调用方直接判。
     public int FieldIndexOf(string structName, string fieldName) {
-        StructLayoutInfo li = this.LayoutOf(structName);
-        int i = 0;
-        while (i < li.FieldCount) { if (li.FieldNames[i] == fieldName) { return i; } i = i + 1; }
-        return -1;
+        return this.LayoutOf(structName).FieldIndexOf(fieldName);
     }
 
     // 内联 struct 字段在**对象全字段布局**里的序号（class 根路径的第一级）。
     // 判据与 `InlineFieldByteOffset` 一致：先确认它确实是内联 struct 字段，再取对象布局里的序号。
     public int ObjectFieldIndexOf(string className, string fieldName) {
-        StructLayoutInfo inl = this.InlineLayoutOf(className);
-        bool found = false;
-        int i = 0;
-        while (i < inl.FieldCount) { if (inl.FieldNames[i] == fieldName) { found = true; break; } i = i + 1; }
-        if (!found) { return -1; }
-        StructLayoutInfo obj = this.ObjectLayoutOf(className);
-        int j = 0;
-        while (j < obj.FieldCount) { if (obj.FieldNames[j] == fieldName) { return j; } j = j + 1; }
-        return -1;
+        if (this.InlineLayoutOf(className).FieldIndexOf(fieldName) < 0) { return -1; }
+        return this.ObjectLayoutOf(className).FieldIndexOf(fieldName);
     }
 
     // struct 直接字段的 byte offset（未找到 -1）。供 codegen 烘焙 StructFieldGet/SetPrim 立即数。
     public int FieldByteOffset(string structName, string fieldName) {
         StructLayoutInfo li = this.LayoutOf(structName);
-        int i = 0;
-        while (i < li.FieldCount) { if (li.FieldNames[i] == fieldName) { return li.FieldOffsets[i]; } i = i + 1; }
-        return -1;
+        int index = li.FieldIndexOf(fieldName);
+        return index < 0 ? -1 : li.FieldOffsets[index];
     }
 
     // struct 直接字段的声明类型名（未找到 ""）。供 codegen 算运行期 TypeTag（Tag.FromName）。
     public string FieldTypeName(string structName, string fieldName) {
         StructLayoutInfo li = this.LayoutOf(structName);
-        int i = 0;
-        while (i < li.FieldCount) { if (li.FieldNames[i] == fieldName) { return li.FieldTypeNames[i]; } i = i + 1; }
-        return "";
+        int index = li.FieldIndexOf(fieldName);
+        return index < 0 ? "" : li.FieldTypeNames[index];
     }
 
     // struct 直接字段是否本身也是 blob struct（嵌套值字段：读/写走区间复制而非 prim；A-use 首版暂不支持嵌套，
     // 调用方据此回退/报错，避免误当 prim 读单叶子）。
     public bool FieldIsStruct(string structName, string fieldName) {
-        StructLayoutInfo li = this.LayoutOf(structName);
-        int i = 0;
-        while (i < li.FieldCount) { if (li.FieldNames[i] == fieldName) { return li.FieldKinds[i] == StructLeafKind.Struct; } i = i + 1; }
-        return false;
+        return this.LayoutOf(structName).InlineStructIndexOf(fieldName) >= 0;
     }
 
     // struct 总字节大小（供 StructAlloc 立即数）。

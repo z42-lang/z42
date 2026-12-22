@@ -84,7 +84,7 @@ public sealed partial class AccessEmitter {
     }
 
     // add-static-struct-bytecization (PR-2 S)：发 StaticGet 取**原始存储值**（static struct 字段 = 装箱盒
-    // 句柄，不拆箱）。供 Emit 整读（外层再 AsCast 拆箱）与 `_structChainRoot` 叶子根（直接用盒句柄就地读写）复用。
+    // 句柄，不拆箱）。供 Emit 整读（外层再 AsCast 拆箱）与 `_structPath` 叶子根（直接用盒句柄就地读写）复用。
     internal TypedReg _emitStaticGetRaw(BoundStaticGet sg) {
         // StaticGet 结果寄存器 = Unknown（C# REGT 字节实证：静态字段读 IR 层擦除）。
         // G17b：用 QualifyClass（非 Qualify）→ 同包跨-ns 类静态字段限定到声明 ns。
