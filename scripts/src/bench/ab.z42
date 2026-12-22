@@ -2,15 +2,10 @@ namespace Z42Xtask;
 
 using Std.IO;
 using Std.Json;
+using Std.Collections;
 
 // Result of running one scenario×mode A/B comparison.
-class AbOutcome {
-    public int Rc;            // 0 = ok, 2 = tool error (compile/hyperfine failed)
-    public bool IsRegression;
-    public bool Resampled;    // consumed one unit of the caller's resample budget
-    public string Json;       // one ab.json result fragment ("" on error)
-    public AbOutcome() { this.Rc = 0; this.IsRegression = false; this.Resampled = false; this.Json = ""; }
-}
+internal union AbOutcome { ToolError, Measured(bool regression, bool resampled, string json) }
 
 // 一侧的 scenario .zbc 路径。side ∈ {"base","head"}：两个词**等长**是承重的——.zbc 路径进被测进程的
 // argv，两侧 argv 字节数不同就会挪动内存布局、把同一份代码测出快慢（benchmarking.md「两侧必须同形」）。
@@ -86,15 +81,14 @@ AbOutcome _abOneScenario(string work, string name, string ns, string m, string s
     string baseVm, string baseDriver, string baseLibs,
     string prVm, string prDriver, string prLibs,
     string warmup, string runs, double thr, int extraRounds, bool startsWithPr) {
-    AbOutcome o = new AbOutcome();
     string baseZbc = _abZbcPath(work, name, "base");
     string prZbc   = _abZbcPath(work, name, "head");
-    if (_abEmitZbc(baseVm, baseDriver, baseLibs, src, baseZbc) != 0) { o.Rc = 2; return o; }
-    if (_abEmitZbc(prVm,   prDriver,   prLibs,   src, prZbc)   != 0) { o.Rc = 2; return o; }
+    if (_abEmitZbc(baseVm, baseDriver, baseLibs, src, baseZbc) != 0) { return AbOutcome.ToolError; }
+    if (_abEmitZbc(prVm,   prDriver,   prLibs,   src, prZbc)   != 0) { return AbOutcome.ToolError; }
     string baseCmd = "env Z42_LIBS=" + baseLibs + " " + baseVm + " " + baseZbc + " " + ns + ".Main --mode " + m;
     string prCmd   = "env Z42_LIBS=" + prLibs   + " " + prVm   + " " + prZbc   + " " + ns + ".Main --mode " + m;
     AbRound r1 = _abOneRound(work, name, m, 1, startsWithPr, baseCmd, prCmd, warmup, runs);
-    if (r1.Rc != 0) { o.Rc = 2; return o; }
+    if (r1.Rc != 0) { return AbOutcome.ToolError; }
     double nRuns = Double.Parse(runs);
     AbVerdict v = _abVerdict(r1.BaseMean, r1.BaseSd, nRuns, r1.PrMean, r1.PrSd, nRuns, thr);
     string ratios = r1.Ratio().ToString();
@@ -106,24 +100,21 @@ AbOutcome _abOneScenario(string work, string name, string ns, string m, string s
         rs[0] = r1.Ratio();
         for (int i = 0; i < extraRounds; i = i + 1) {
             AbRound rn = _abOneRound(work, name, m, i + 2, startsWithPr, baseCmd, prCmd, warmup, runs);
-            if (rn.Rc != 0) { o.Rc = 2; return o; }
+            if (rn.Rc != 0) { return AbOutcome.ToolError; }
             rs[i + 1] = rn.Ratio();
             ratios = ratios + "," + rs[i + 1].ToString();
         }
-        o.Resampled = true;
         v = _abResampleVerdict(rs, thr);
     }
-    o.IsRegression = v.IsRegression;
-    o.Json = _abResultJson(name, m, r1, v, ratios);
     _abPrint(name, m, v);
-    return o;
+    return _abMeasured(name, m, r1, v, ratios);
 }
 
 // one ab.json result object. Means/stddevs are ROUND 1's (hyperfine seconds → ms);
 // `round_ratios` carries every round's ratio so a resampled verdict can be re-derived
 // from the artifact without re-running the job.
-string _abResultJson(string name, string m, AbRound r1, AbVerdict v, string ratios) {
-    return "    {\n      \"name\": \"" + name + "\",\n      \"mode\": \"" + m + "\""
+AbOutcome _abMeasured(string name, string m, AbRound r1, AbVerdict v, string ratios) {
+    string json = "    {\n      \"name\": \"" + name + "\",\n      \"mode\": \"" + m + "\""
         + ",\n      \"base_mean_ms\": " + (r1.BaseMean * 1000.0).ToString()
         + ",\n      \"base_stddev_ms\": " + (r1.BaseSd * 1000.0).ToString()
         + ",\n      \"pr_mean_ms\": " + (r1.PrMean * 1000.0).ToString()
@@ -132,6 +123,7 @@ string _abResultJson(string name, string m, AbRound r1, AbVerdict v, string rati
         + ",\n      \"round_ratios\": [" + ratios + "]"
         + ",\n      \"ratio\": " + v.Ratio.ToString() + ",\n      \"r_lower\": " + v.RLower.ToString()
         + ",\n      \"r_upper\": " + v.RUpper.ToString() + ",\n      \"verdict\": \"" + v.Verdict + "\"\n    }";
+    return AbOutcome.Measured(v.IsRegression, v.Rounds > 1, json);
 }
 
 // human-readable one-line A/B verdict.
@@ -194,8 +186,8 @@ int _benchAb(BenchCommand cmd) {
     if (e.Rc != 0) { return e.Rc; }
     string work = Directory.CreateTempDir("xtask-bench-ab");
     try {
-        string items = "";
-        int nb = 0; int regr = 0; int toolErr = 0;
+        var items = new List<string>();
+        int regr = 0; int toolErr = 0;
         // Balance first rounds separately in each mode, even when a mode skips a scenario.
         bool[] nextPrFirst = new bool[e.Modes.Length];
         foreach (var s in scen) {
@@ -206,26 +198,27 @@ int _benchAb(BenchCommand cmd) {
                 AbOutcome o = _abOneScenario(work, s.Name, s.Ns, m, s.Src,
                     baseVm, baseDriver, baseLibs, e.Vm, e.Driver, e.Libs, warmup, runs, thr, mayResample, nextPrFirst[mi]);
                 nextPrFirst[mi] = !nextPrFirst[mi];
-                if (o.Rc != 0) { toolErr = toolErr + 1; continue; }
-                if (o.Resampled) { resampleBudget = resampleBudget - 1; }
-                if (o.IsRegression && mayResample == 0 && extraRounds > 0) {
-                    Console.WriteLine("  ⚠️  resample budget exhausted — this verdict is the "
-                        + "single-round one (see _abResampleVerdict on why that interval is optimistic)");
-                }
-                if (nb > 0) { items = items + ",\n"; }
-                items = items + o.Json; nb = nb + 1;
-                if (o.IsRegression) { regr = regr + 1; }
+                if (o is AbOutcome.Measured(regression, resampled, json)) {
+                    if (resampled) { resampleBudget = resampleBudget - 1; }
+                    if (regression && mayResample == 0 && extraRounds > 0) {
+                        Console.WriteLine("  ⚠️  resample budget exhausted — this verdict is the "
+                            + "single-round one (see _abResampleVerdict on why that interval is optimistic)");
+                    }
+                    items.Add(json);
+                    if (regression) { regr = regr + 1; }
+                } else { toolErr = toolErr + 1; continue; }
                 if (s.ReportsPause) {
                     AbOutcome po = _abPauseScenario(s.Name, m, baseVm, _abZbcPath(work, s.Name, "base"), baseLibs,
                         e.Vm, _abZbcPath(work, s.Name, "head"), e.Libs, s.Ns + ".Main", pauseCap, pauseThr, pauseMaxThr);
-                    if (po.Rc != 0) { toolErr = toolErr + 1; continue; }
-                    items = items + ",\n" + po.Json; nb = nb + 1;
-                    if (po.IsRegression) { regr = regr + 1; }
+                    if (po is AbOutcome.Measured(pauseRegression, _, pauseJson)) {
+                        items.Add(pauseJson);
+                        if (pauseRegression) { regr = regr + 1; }
+                    } else { toolErr = toolErr + 1; }
                 }
             }
         }
-        _abWriteJson(e.Root, e.ResultsDir, items);
-        return _abFinish(nb, regr, toolErr);
+        _abWriteJson(e.Root, e.ResultsDir, String.Join(",\n", items.ToArray()));
+        return _abFinish(items.Count, regr, toolErr);
     } finally {
         if (Directory.Exists(work)) { Directory.Delete(work, true); }
     }
@@ -245,11 +238,11 @@ void _abWriteJson(string root, string resultsDir, string items) {
 int _abFinish(int nb, int regr, int toolErr) {
     Console.WriteLine("");
     if (toolErr > 0) {
-        Console.WriteLine("⚠️  " + toolErr.ToString() + " scenario(s) errored (compile/hyperfine)");
+        Console.WriteLine("⚠️  " + toolErr.ToString() + " A/B comparison(s) failed to produce a measurement");
         return 2;
     }
     if (regr > 0) {
-        Console.WriteLine("❌ " + regr.ToString() + " regression(s) — R_lower > 1+thr (out of "
+        Console.WriteLine("❌ " + regr.ToString() + " regression(s) (out of "
             + nb.ToString() + " same-runner A/B comparisons)");
         return 1;
     }

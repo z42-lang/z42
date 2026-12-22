@@ -114,30 +114,29 @@ string _abPauseJson(string name, string m, PauseMedian b, PauseMedian p, double 
 }
 
 // A/B 一个 scenario×mode 的停顿：两边各跑 3 次取中位数，按 `_abPauseIsRegression` 判定。
-// 返回 (Rc, IsRegression, Json)，复用 AbOutcome。
+// 停顿测量与普通比较共用结果格式，不消耗复测预算。
 AbOutcome _abPauseScenario(string name, string m, string baseCmdVm, string baseZbc, string baseLibs,
     string prVm, string prZbc, string prLibs, string entry, double capMs, double thr, double maxThr) {
-    AbOutcome o = new AbOutcome();
     Console.WriteLine("→ A/B pause " + name + " [" + m + "] (3 runs each)...");
     PauseMedian b = _benchPauseRun(baseCmdVm, baseZbc, entry, m, baseLibs, 3);
-    if (b.Rc != 0) { o.Rc = 2; return o; }
+    if (b.Rc != 0) { return AbOutcome.ToolError; }
     PauseMedian p = _benchPauseRun(prVm, prZbc, entry, m, prLibs, 3);
-    if (p.Rc != 0) { o.Rc = 2; return o; }
-    o.IsRegression = _abPauseIsRegression(b, p, capMs, thr, maxThr);
-    o.Json = _abPauseJson(name, m, b, p, capMs, o.IsRegression);
-    Console.WriteLine("  " + name + " [" + m + "] pause  " + (o.IsRegression ? "↑ regression" : "ok")
+    if (p.Rc != 0) { return AbOutcome.ToolError; }
+    bool regression = _abPauseIsRegression(b, p, capMs, thr, maxThr);
+    string json = _abPauseJson(name, m, b, p, capMs, regression);
+    Console.WriteLine("  " + name + " [" + m + "] pause  " + (regression ? "↑ regression" : "ok")
         + "  base max=" + b.MaxMs.ToString() + "ms p99=" + b.P99Ms.ToString()
         + "ms  pr max=" + p.MaxMs.ToString() + "ms p99=" + p.P99Ms.ToString()
         + "ms  cap=" + capMs.ToString() + "ms  (red: p99 > cap & > base×" + (1.0 + thr).ToString()
         + ", or max > cap & > base×" + (1.0 + maxThr).ToString() + ")");
-    if (!o.IsRegression && p.MaxMs > capMs) {
+    if (!regression && p.MaxMs > capMs) {
         // 只报告：max 是单次停顿的极值，没差出 base 一倍就当调度噪声（见文件头）。
         Console.WriteLine("::warning title=gc pause max over cap (report only)::" + name + " [" + m
             + "] pr max=" + p.MaxMs.ToString() + "ms > cap " + capMs.ToString() + "ms, but p99 "
             + p.P99Ms.ToString() + "ms is within the gate and max is not > base×" + (1.0 + maxThr).ToString()
             + " (base max=" + b.MaxMs.ToString() + "ms) — single-pause extreme, not judged");
     }
-    return o;
+    return AbOutcome.Measured(regression, false, json);
 }
 
 // `bench --ab-selftest` 的停顿判定用例，读 BenchThresholds 里的默认三元组（门禁实际用的那组）。
