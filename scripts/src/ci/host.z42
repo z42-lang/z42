@@ -11,40 +11,54 @@ bool _ciHostStdlibInHost(FlowPlan plan, string[] outputs, string rid) {
         && _strIn(outputs, "stdlib");
 }
 
-string _ciStdlibMatrix(FlowConfig cfg, FlowPlan plan, string[] outputs) {
+// Only Linux x64 executes cross-package fixtures. Other changes keep the desktop matrix.
+string _ciHostMatrix(FlowPlan plan) {
     var include = JsonValue.OfArray();
-    // PR shards share one toolchain across both modes. Keep independent non-PR legs.
-    bool pr = plan.Event == "pull_request";
-    string mode = pr ? "both" : "jit";
-    if (pr && !plan.Full && _strIn(outputs, "stdlib") && _flowUnitProjects(cfg, plan, "test", "").Length == 1) {
-        include.Add(_ciStdlibLeg("ubuntu-latest", "linux-x64", mode, ""));
-    } else {
-        include.Add(_ciStdlibLeg("ubuntu-latest", "linux-x64", mode, "1/2"));
-        include.Add(_ciStdlibLeg("ubuntu-latest", "linux-x64", mode, "2/2"));
-    }
-    if (!pr) { include.Add(_ciStdlibLeg("ubuntu-latest", "linux-x64", "interp", "")); }
-    if (!_ciHostStdlibInHost(plan, outputs, "linux-arm64")) {
-        include.Add(_ciStdlibLeg("ubuntu-24.04-arm", "linux-arm64", "interp", ""));
-    }
-    if (plan.Event == "schedule" || plan.Event == "workflow_dispatch") {
-        include.Add(_ciStdlibLeg("ubuntu-24.04-arm", "linux-arm64", "jit", ""));
-    }
-    if (!_ciHostStdlibInHost(plan, outputs, "macos-arm64")) {
-        include.Add(_ciStdlibLeg("macos-26", "macos-arm64", "interp", ""));
-    }
-    if (!_ciHostStdlibInHost(plan, outputs, "windows-x64")) {
-        include.Add(_ciStdlibLeg("windows-latest", "windows-x64", "interp", ""));
+    include.Add(_ciHostLeg("linux-x64"));
+    if (plan.Event != "pull_request" || !_flowOnlyInput(plan, "cross-package-fixtures")) {
+        foreach (var rid in new string[]{ "linux-arm64", "macos-arm64", "windows-x64" }) { include.Add(_ciHostLeg(rid)); }
     }
     var matrix = JsonValue.OfObject();
     matrix.Set("include", include);
     return JsonValue.Stringify(matrix);
 }
 
-JsonValue _ciStdlibLeg(string os, string platform, string mode, string shard) {
+string _ciStdlibMatrix(FlowConfig cfg, FlowPlan plan, string[] outputs) {
+    var include = JsonValue.OfArray();
+    // PR shards share one toolchain across both modes. Keep independent non-PR legs.
+    bool pr = plan.Event == "pull_request";
+    string mode = pr ? "both" : "jit";
+    if (pr && !plan.Full && _strIn(outputs, "stdlib") && _flowUnitProjects(cfg, plan, "test", "").Length == 1) {
+        include.Add(_ciHostLeg("linux-x64", mode, ""));
+    } else {
+        include.Add(_ciHostLeg("linux-x64", mode, "1/2"));
+        include.Add(_ciHostLeg("linux-x64", mode, "2/2"));
+    }
+    if (!pr) { include.Add(_ciHostLeg("linux-x64", "interp", "")); }
+    if (!_ciHostStdlibInHost(plan, outputs, "linux-arm64")) {
+        include.Add(_ciHostLeg("linux-arm64", "interp", ""));
+    }
+    if (plan.Event == "schedule" || plan.Event == "workflow_dispatch") {
+        include.Add(_ciHostLeg("linux-arm64", "jit", ""));
+    }
+    if (!_ciHostStdlibInHost(plan, outputs, "macos-arm64")) {
+        include.Add(_ciHostLeg("macos-arm64", "interp", ""));
+    }
+    if (!_ciHostStdlibInHost(plan, outputs, "windows-x64")) {
+        include.Add(_ciHostLeg("windows-x64", "interp", ""));
+    }
+    var matrix = JsonValue.OfObject();
+    matrix.Set("include", include);
+    return JsonValue.Stringify(matrix);
+}
+
+JsonValue _ciHostLeg(string platform, string mode = "", string shard = "") {
+    string os = platform == "linux-x64" ? "ubuntu-latest" : platform == "linux-arm64" ? "ubuntu-24.04-arm"
+        : platform == "macos-arm64" ? "macos-26" : "windows-latest";
     var leg = JsonValue.OfObject();
     leg.Set("os", JsonValue.OfString(os));
     leg.Set("platform", JsonValue.OfString(platform));
-    leg.Set("mode", JsonValue.OfString(mode));
+    if (mode.Length > 0) { leg.Set("mode", JsonValue.OfString(mode)); }
     if (shard.Length > 0) { leg.Set("shard", JsonValue.OfString(shard)); }
     return leg;
 }
@@ -76,7 +90,7 @@ int _ciTestHost(string path) {
     if (rid == "linux-x64" && _strIn(outputs, "bench_stdlib")) {
         benches = _flowUnitProjects(cfg, plan, "bench", "");
     }
-    int rc = _testAll(true, _ciHostSkips(cfg, plan, rid), benches); if (rc != 0) { return rc; }
+    int rc = _testAll(true, _ciHostSkips(cfg, plan, rid), benches, null, plan); if (rc != 0) { return rc; }
     rc = _ciCheckGoldenBaselines(root); if (rc != 0) { return rc; }
     if (_ciHostStdlibInHost(plan, outputs, rid)) {
         rc = _testLibCore("test", _flowUnitProjects(cfg, plan, "test", ""), true,

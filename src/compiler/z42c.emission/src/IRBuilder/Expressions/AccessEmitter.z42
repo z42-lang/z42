@@ -117,7 +117,7 @@ public sealed partial class AccessEmitter {
             return this._ee._emitStructReturningGetterVCall(obj, getter, type);
         }
         TypedReg dst = this._ctx.Alloc(tag);
-        this._ctx.Emit(new VCallInstr(dst, obj, getter, new TypedReg[0], 0));
+        this._ctx.Emit(CallPlan.Accessor(this._ctx, dst, obj, getter, new TypedReg[0]));
         return dst;
     }
 

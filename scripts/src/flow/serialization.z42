@@ -155,6 +155,37 @@ bool _flowCiOutput(FlowPlan plan, string[] selected, string key) {
         || (key == "toolchain_build" && _flowReleaseRequired(plan));
 }
 
+bool _flowOnlyInput(FlowPlan plan, string rule) {
+    if (plan == null || (plan.Policy == "ci" && plan.Event != "pull_request") || plan.Full
+        || plan.Files.Length == 0 || plan.Files.Length != plan.InputMatches.Count) { return false; }
+    foreach (var match in plan.InputMatches) {
+        if (match.Rule == null || match.Rule.Id != rule) { return false; }
+    }
+    return true;
+}
+
+// Narrow only when every changed path belongs to one existing case. A deleted
+// file, mixed input, suite-level edit or unsafe argument keeps the full suite.
+string _flowFixtureName(FlowPlan plan, string rule) {
+    if (!_flowOnlyInput(plan, rule)) { return ""; }
+    string selected = "";
+    for (int i = 0; i < plan.Files.Length; i++) {
+        FlowInput input = plan.InputMatches[i].Rule;
+        string path = plan.Files[i];
+        if (input.Include.Length != 1 || !input.Include[0].EndsWith("/**")) { return ""; }
+        string prefix = input.Include[0].Substring(0, input.Include[0].Length - 2);
+        if (!path.StartsWith(prefix) || !File.Exists(Path.Join(plan.Root, path))) { return ""; }
+        string relative = path.Substring(prefix.Length);
+        int slash = relative.IndexOf("/");
+        if (slash <= 0) { return ""; }
+        string name = relative.Substring(0, slash);
+        if (selected.Length > 0 && selected != name) { return ""; }
+        if (selected.Length == 0 && !Regex.Compile("^[A-Za-z0-9][A-Za-z0-9_-]*$").IsMatch(name)) { return ""; }
+        selected = name;
+    }
+    return selected;
+}
+
 // CI delegates book-only checks to the planner. Push and scheduled runs keep full replay.
 string _flowExampleFilter(FlowPlan plan) {
     if (plan.Event != "pull_request") { return ""; }
@@ -189,6 +220,7 @@ void _flowWriteOutputs(FlowConfig cfg, FlowPlan plan, string path) {
     text = text + "platform_package=" + (platform ? "true" : "false") + "\n";
     text = text + "host_package=" + (host ? "true" : "false") + "\n";
     text = text + "example_filter=" + _flowExampleFilter(plan) + "\n";
+    text = text + "host_matrix=" + _ciHostMatrix(plan) + "\n";
     text = text + "stdlib_matrix=" + _ciStdlibMatrix(cfg, plan, selected) + "\n";
     File.AppendAllText(path, text);
 }
@@ -221,6 +253,17 @@ FlowInvocation[] _flowInvocations(FlowConfig cfg, FlowPlan plan, string job = ""
         string[] args = job.Length == 0 ? _flowLocalArgs(node, step, plan)
             : _flowExpandArgs(node.CiCommand.Length > 0 ? node.CiCommand : node.Command, step);
         if (args.Length == 0) { continue; }
+        if (step.Id == "compiler" || step.Id == "cross-zpkg") {
+            string rule = step.Id == "compiler" ? "compiler-cli-fixtures" : "cross-package-fixtures";
+            string file = _flowFixtureName(plan, rule);
+            if (file.Length > 0) {
+                var focused = new List<string>();
+                focused.AddRange(args);
+                if (step.Id == "compiler") { focused.Add("cli"); }
+                focused.Add("--file"); focused.Add(file);
+                args = focused.ToArray();
+            }
+        }
         string key = JsonValue.StringifyPretty(_jStrs(args));
         if (seen.Contains(key)) { continue; }
         seen.Add(key);

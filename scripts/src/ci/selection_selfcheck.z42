@@ -75,8 +75,17 @@ void _ciSelectionChecks(FlowConfig cfg) {
         && hostPackage.Split("xtask test docs examples").Length == 2, "packaged examples run once on Linux x64");
     _gateAssert(hostPackage.Contains("matrix: &host-matrix")
         && _ciJobSection(workflow, "archive-checks").Contains("matrix: *host-matrix")
-        && _ciJobSection(workflow, "build-and-test").Contains("matrix: *host-matrix"),
-        "packaging, archive and host checks share the validated desktop platforms");
+        && workflow.Contains("host_matrix: ${{ steps.filter.outputs.host_matrix }}")
+        && _ciJobSection(workflow, "build-and-test").Contains("matrix: ${{ fromJSON(needs.changes.outputs.host_matrix) }}"),
+        "host checks use the plan while packaging and archives retain every desktop platform");
+    var hosts = JsonValue.Parse(_ciHostMatrix(new FlowPlan())).Get("include");
+    string[] rids = _wfJobMatrixValues(workflow, "host-package", "platform");
+    string[] systems = _wfJobMatrixValues(workflow, "host-package", "os");
+    _gateAssert(hosts.Count() == rids.Length && systems.Length == rids.Length, "complete host matrix");
+    for (int i = 0; i < hosts.Count(); i++) {
+        _gateAssert(hosts.At(i).Get("platform").AsString() == rids[i] && hosts.At(i).Get("os").AsString() == systems[i],
+            "validation runner matches packaging: " + rids[i]);
+    }
     _ciAggregateChecks(workflow);
     _ciExecutionChecks(cfg, root, workflow);
     _ciLearnExamplesChecks(cfg, root, workflow);

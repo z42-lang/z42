@@ -16,15 +16,38 @@ void bench_opt_pipeline_copy_fold_cse_64(Bencher b) {
     b.iter(() => { GC.KeepAlive(exercise(64)); });
 }
 
+[Benchmark]
+void bench_opt_pipeline_cross_block_copy(Bencher b) {
+    b.iter(() => { GC.KeepAlive(OptPipelineFixture.CrossBlock(Opt.Cse | Opt.CopyProp)); });
+}
+
 void Main() {
     string[] args = Environment.GetCommandLineArgs();
     int n = args.Length > 0 ? int.Parse(args[0]) : 64;
     var b = new Bencher(10, 20);
-    b.iter(() => { GC.KeepAlive(exercise(n)); });
+    if (args.Length > 1 && args[1] == "cross") {
+        bench_opt_pipeline_cross_block_copy(b);
+    } else {
+        b.iter(() => { GC.KeepAlive(exercise(n)); });
+    }
     b.printSummary("opt_pipeline_copy_fold_cse_" + n.ToString());
 }
 
 public static class OptPipelineFixture {
+    public static IrFunction CrossBlock(int flags) {
+        var arg = new TypedReg(0, IrType.I32);
+        var first = new TypedReg(1, IrType.I32);
+        var second = new TypedReg(2, IrType.I32);
+        var entry = new IrBlock("entry", new IrInstr[] { new AddInstr(first, arg, arg) }, 1, new BrTerm("next"), true);
+        var next = new IrBlock("next", new IrInstr[] { new AddInstr(second, arg, arg) }, 1, new BrTerm("exit"), true);
+        var exit = new IrBlock("exit", new IrInstr[0], 0, new RetTerm(true, second), true);
+        var f = new IrFunction("chain", 1, "int", true, new IrBlock[] { entry, next, exit }, 3, 3, "Interp",
+            new string[0], 0, new int[0], 0, new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
+        var m = new IrModule("chain", new string[] { "" }, 1, new IrClassDesc[0], 0, new IrFunction[] { f }, 1);
+        IrOptPipeline.Run(m, flags);
+        return f;
+    }
+
     public static IrFunction Make(int repeats) {
         // Param %0 (i32). Entry copies consts & param, branches on copied const false,
         // and repeats duplicate (p0 + 1) / (copy(p0) + 1) expressions in live block.

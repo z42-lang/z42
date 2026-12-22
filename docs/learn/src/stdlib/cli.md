@@ -99,7 +99,7 @@ log-summary-counter = { path = "counter" }
 {{#include ../../../../examples/stdlib/cli/service-log/run.console}}
 ```
 
-查看 `src/Service.z42` 中的 `Completed` 方法。它先判断等级，再选择要记录的字段。请求里还带有认证信息，日志只写入请求编号。测试把输出写入内存，检查字段选择、并发写入和失败后的行为。
+查看 `src/Service.z42` 中的 `Completed` 方法。它先判断等级，再选择要记录的字段。`Log.WithRequestId` 将请求编号绑定到当前任务的 `request_id` 字段，离开作用域时恢复原值。请求中的认证信息不会写入日志。`Log.WithSink` 允许测试临时改用 `TextWriter`。测试把输出写入内存，检查字段选择、并发写入和失败后的行为。
 
 ## 小结
 

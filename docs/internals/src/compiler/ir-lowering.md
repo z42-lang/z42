@@ -124,7 +124,8 @@ throw-on-switch-expr-no-match 之前的答案是「没人写」—— 循环走�
 
 结构体的计算属性没有字段偏移。访问 `Current.Last.X` 时，`AccessEmitter._structPath` 在
 `Current` 处调用 getter，以返回值为根解析 `Last.X`。结构体用直接调用，类的裸名、显式成员和
-接口属性共用 `_emitGetter` 做虚调用。两种调用都为按值返回的结构体传入隐藏返回槽。
+接口属性共用 `_emitGetter`。两种调用都为按值返回的结构体传入隐藏返回槽。
+普通标量 getter 交由 `CallPlan.Accessor` 选择直接或虚调用。
 同名参数优先于隐式接收者。相关用例见 `src/tests/structs/property_paths.z42`。
 
 setter 对数组元素和类内可写字段复用实例方法的接收者。若接收者是嵌套在值区内的
@@ -218,6 +219,17 @@ Bound 树 + `SemanticModel` → `IrModule`。逐个类方法与顶层函数交�
 结构体实参即使排在最后，方法体也可能修改它。调用和属性 setter 共用 `ExprEmitter._copyArgument`。结构体按布局复制到独立值区，联合类型由 `_snapshotUnion` 处理紧凑值与宽值槽。直接传入 `new` 的结果时已有独立值区。setter 单独接收 `value`，对它的修改不会改变赋值表达式的结果。
 
 构造器初始化子句 `this(...)` 和 `base(...)` 在 `BoundCall.Receiver` 中保存当前实例。`Args` 只含显式或补齐的实参。发射直接调用时才把接收者放到首位，因此委托构造器能初始化原实例，同时按值复制结构体参数。回归用例见 `src/tests/structs/by_value_arguments.z42`。
+
+### 结构体的直接返回
+
+调用方为按值返回的结构体分配已清零的隐藏返回槽（sret）。当函数直接执行
+`return new P(args);`，且构造类型和返回类型使用相同的已知结构体布局时，
+发射器按原顺序求出实参，再把返回槽作为构造器的 `this`。这样可以省去被调函数内的
+`struct_alloc` 和 `struct_copy`，调用方仍持有独立的值。
+
+返回已有变量时仍复制值。动态类型参数构造、需要擦除转换的返回值以及
+`try`、`catch`、`finally` 内的返回沿用原有路径。构造器可能在写入部分字段后抛出异常，
+这时捕获异常的分支必须能返回一个干净的值。
 
 ### 宽联合的返回与解构
 

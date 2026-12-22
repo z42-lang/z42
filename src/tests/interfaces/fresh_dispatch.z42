@@ -1,0 +1,26 @@
+// The interface slot selects the second overload, including after reassignment.
+interface IReader { int Read(int x); }
+
+class First : IReader {
+    public int Read(string text) { return 99; }
+    public int Read(int x) { return x + 1; }
+}
+
+class Second : IReader {
+    public int Read(int x) { return x + 2; }
+}
+
+int Select(bool replace) {
+    IReader value = new First();
+    if (replace) { value = new Second(); }
+    return value.Read(7);
+}
+
+void Main() {
+    IReader reader = new First();
+    Assert.Equal(8, reader.Read(7));
+    reader = new Second();
+    Assert.Equal(9, reader.Read(7));
+    Assert.Equal(8, Select(false));
+    Assert.Equal(9, Select(true));
+}

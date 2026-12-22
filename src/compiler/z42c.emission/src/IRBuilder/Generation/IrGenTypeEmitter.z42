@@ -12,10 +12,10 @@ using Z42.IR;
 public sealed class IrGenTypeEmitter {
     private IrGen _g;
     private SemanticModel _model;
-    private IrGenSink _out;
+    private IIrGenSink _out;
     private IrGenMemberEmitter _members;
 
-    public IrGenTypeEmitter(IrGen g, SemanticModel model, IrGenSink sink) {
+    public IrGenTypeEmitter(IrGen g, SemanticModel model, IIrGenSink sink) {
         this._g = g; this._model = model; this._out = sink;
         this._members = new IrGenMemberEmitter(g, model, sink);
     }

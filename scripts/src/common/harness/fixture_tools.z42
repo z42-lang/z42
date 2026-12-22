@@ -14,7 +14,7 @@ public sealed class DevFixtureTool : FixtureTool {
         Driver = "";
     }
     public override Process Begin(string exe, string libs) {
-        if (Driver.Length > 0) { return _z42cProcMode(exe, libs, Driver, ""); }
+        if (Driver.Length > 0) { return _z42cProcMode(exe, libs, Driver, _z42cMode("interp")); }
         return Probing ? _z42bProc(exe, libs) : _z42Proc(exe, libs);
     }
 }

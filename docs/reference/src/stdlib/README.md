@@ -21,11 +21,11 @@
 | [z42.threading](threading.md) | `Std.Threading` | 定时与高阶并发工具库。 |
 | [z42.io](io.md) | `Std.IO` | 流式 I/O、二进制读写与子进程。 |
 | [z42.toml](toml.md) | `Std.Toml` | 把 TOML 1.0 文本解析成值树（[`TomlValue`]），或把值树写回 canonical TOML 文本。 |
-| [z42.diagnostics](diagnostics.md) | `Std.Diagnostics` | 日志与运行时自省。 |
 | [z42.uri](uri.md) | `Std.Uri` | URI 解析与 percent 编解码。 |
 | [z42.regex](regex.md) | `Std.Regex` | 正则表达式编译与匹配。 |
 | [z42.cli](cli.md) | `Std.Cli` | 命令行参数解析。 |
 | [z42.json](json.md) | `Std.Json` | JSON 读写与对象序列化。 |
+| [z42.diagnostics](diagnostics.md) | `Std.Diagnostics` | 日志与运行时自省。 |
 | [z42.random](random.md) | `Std.Random` | 确定性伪随机数：给同一个 seed 得到同一串数。 |
 | [z42.numerics](numerics.md) | `Std.Numerics` | 任意精度整数 / 十进制定点 / 复数。 |
 | [z42.crypto](crypto.md) | `Std.Crypto` | 加密原语。 |

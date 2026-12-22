@@ -11,7 +11,7 @@ using Z42.IR;
 public sealed class IrGenMemberEmitter {
     private IrGen _g;
     private SemanticModel _model;
-    private IrGenSink _out;
+    private IIrGenSink _out;
 
     private IrFunction _emitMethodBody(string name, MethodDecl method, BoundStmt body, bool instance,
                                        Z42ClassType owner, ClassDecl declaration, Decl rawMethod) {
@@ -34,7 +34,7 @@ public sealed class IrGenMemberEmitter {
         return irf;
     }
 
-    public IrGenMemberEmitter(IrGen g, SemanticModel model, IrGenSink sink) { this._g = g; this._model = model; this._out = sink; }
+    public IrGenMemberEmitter(IrGen g, SemanticModel model, IIrGenSink sink) { this._g = g; this._model = model; this._out = sink; }
 
     // 方法：GS3 重载键 Name$arity / unique 裸名；HasBody → 编译体；extern → builtin 桩；实例 abstract → signature-only 桩。
     // generic-struct-erased-slot-value-copy：成员 IR 名的 owner 前缀。特化通道下换成**实例化名**

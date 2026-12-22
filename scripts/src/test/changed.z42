@@ -67,7 +67,7 @@ GateStage[] _changedStages(ChangedScope scope, bool noBuild) {
     string[] benches = _scopedUnitProjects(scope.Config, scope.Plan, "bench");
     string[] tests = _scopedUnitProjects(scope.Config, scope.Plan, "test");
     string target = _flowExampleTarget(scope.Plan);
-    foreach (var stage in _gateStages(noBuild, benches, tests, scope.FullE2e)) {
+    foreach (var stage in _gateStages(noBuild, benches, tests, scope.FullE2e, scope.Plan)) {
         // The full Rust harness runs the unit tests too, but not the Cargo contract.
         if (runtime && stage.Key == "rust-units") {
             stages.Add(new GateStage("rust-units", "runtime Cargo contract", () => _selfcheckRuntimeCargo()));
@@ -122,7 +122,7 @@ int _testChangedRun(string base_, string head, bool mergeBase, bool dryRun, bool
 
 // 计划点名的包只在这里收窄；没点名或解析不了时 stage 跑全集。
 int _testScopedGate(FlowConfig cfg, FlowPlan plan, bool noBuild, string skip) {
-    return _testAll(noBuild, skip, _scopedUnitProjects(cfg, plan, "bench"), _scopedUnitProjects(cfg, plan, "test"));
+    return _testAll(noBuild, skip, _scopedUnitProjects(cfg, plan, "bench"), _scopedUnitProjects(cfg, plan, "test"), plan);
 }
 
 string[] _scopedUnitProjects(FlowConfig cfg, FlowPlan plan, string kind) {

@@ -42,6 +42,7 @@ public sealed class FixtureSuite {
     public string TmpTag;        // `outside_repo` 用例的 /tmp 目录名中段（`_e2eTmpRoot`）
     public string DefaultTool;   // 步骤不写 `tool` 时用哪个
     public string DefaultLibs;   // `libs` 缺省时的 Z42_LIBS（只对 Libs = true 的工具有意义）
+    public string OnlyName = "";  // Exact directory name, never a path or glob.
     public string OnlyTag;       // 非空：只跑 `tags` 含它的用例
     public FixtureTool[] Tools;
     public FixturePair[] Vars;   // 套件占位符：A = 名（不带花括号），B = 值
@@ -131,6 +132,7 @@ int[] _runFixtureSuite(string root, FixtureSuite suite, int jobs = 1) {
 
 // null 表示未选中，空字符串表示通过。单个用例的步骤始终按声明顺序执行。
 string _fxRunDirectory(string root, FixtureSuite suite, string staged, string name) {
+    if (suite.OnlyName.Length > 0 && suite.OnlyName != name) { return null; }
     string dir = Path.Join(staged, name);
     string path = Path.Join(dir, "expect.toml");
     if (!Directory.Exists(dir) || !File.Exists(path)) { return null; }
