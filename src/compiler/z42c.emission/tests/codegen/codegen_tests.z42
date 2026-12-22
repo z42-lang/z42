@@ -635,6 +635,29 @@ void test_identity_mul_one() {
                  IrDump.DumpFunc(src, "F"));
 }
 
+[Test]
+void test_integer_identities_keep_string_and_float_operations() {
+    string src = "string L(string x) { return 0 + x; } string R(string x) { return x + 0; }"
+        + " double M(double x) { return x * 0; } double F(double x) { return x % 1; }";
+    foreach (var opt in new int[] { Opt.ConstFold, Opt.All }) {
+        Assert.Contains("add str", IrDump.DumpFuncOpt(src, "L", opt));
+        Assert.Contains("add str", IrDump.DumpFuncOpt(src, "R", opt));
+        Assert.Contains("mul f64", IrDump.DumpFuncOpt(src, "M", opt));
+        Assert.Contains("rem f64", IrDump.DumpFuncOpt(src, "F", opt));
+    }
+}
+
+[Test]
+void test_integer_identities_respect_operand_order() {
+    string src = "int L(int x) { return 0 + x; } int R(int x) { return x - 0; }"
+        + " int S(int x) { return 0 - x; } int D(int x) { return 1 / x; } int F(int x) { return 1 % x; }";
+    Assert.Contains("copy", IrDump.DumpFuncOpt(src, "L", Opt.ConstFold));
+    Assert.Contains("copy", IrDump.DumpFuncOpt(src, "R", Opt.ConstFold));
+    Assert.Contains("sub i32", IrDump.DumpFuncOpt(src, "S", Opt.ConstFold));
+    Assert.Contains("div i32", IrDump.DumpFuncOpt(src, "D", Opt.ConstFold));
+    Assert.Contains("rem i32", IrDump.DumpFuncOpt(src, "F", Opt.ConstFold));
+}
+
 // ── use-site copy 级联传播（improve-copy-prop-cascade）─────────────────────
 [Test]
 void test_copyprop_cascade_removes_param_copy() {
