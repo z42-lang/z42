@@ -24,11 +24,49 @@ pub(crate) fn declaration_owner_name(qualified: &str) -> Option<&str> {
     separator.map(|offset| &qualified[..offset])
 }
 
-pub(crate) fn constructible(td: &TypeDesc) -> bool {
-    td.id.is_resolved() && td.type_params().is_empty() && !super::statics::is_module_pseudo_type(&td.name)
-        && td.base_name.as_deref().is_none_or(|base| base == "Std.Object" || base == "object")
-        && td.class_flags & (ir::CLASS_FLAG_ABSTRACT | ir::CLASS_FLAG_INTERFACE
-            | ir::CLASS_FLAG_STRUCT | ir::CLASS_FLAG_DELEGATE | ir::CLASS_FLAG_HAS_INLINE_STRUCT) == 0
+/// Start with the actual descriptor, never with a same-named declaration
+/// from another assembly. Only follow base links resolved in this module.
+pub(crate) fn lineage<'a>(module: &'a Module, td: &'a TypeDesc) -> impl Iterator<Item = &'a TypeDesc> {
+    let first = module.type_registry.get(&td.name).map(|d| &**d)
+        .filter(|decl| std::ptr::eq(*decl, td));
+    std::iter::successors(first, move |current| {
+        let name = current.base_name.as_deref()?;
+        // A private registry omits Std.Object, so even merged local links can carry base_unmerged.
+        if matches!(name, "Std.Object" | "object") { return None; }
+        module.type_registry.get(name).map(|d| &**d)
+    }).take(module.type_registry.len()).take_while(|decl| decl.type_params().is_empty())
+}
+
+pub(crate) fn constructible(module: &Module, td: &TypeDesc) -> bool {
+    if td.class_flags & ir::CLASS_FLAG_ABSTRACT != 0 { return false; }
+    let mut child: Option<&TypeDesc> = None;
+    for decl in lineage(module, td) {
+        if !decl.id.is_resolved() || super::statics::is_module_pseudo_type(&decl.name)
+            || decl.class_flags & (ir::CLASS_FLAG_INTERFACE | ir::CLASS_FLAG_STRUCT
+                | ir::CLASS_FLAG_DELEGATE | ir::CLASS_FLAG_HAS_INLINE_STRUCT) != 0
+        {
+            return false;
+        }
+        if let Some(child) = child {
+            if decl.class_flags & ir::CLASS_FLAG_SEALED != 0
+                || (child.own_constructors().is_empty() && !decl.own_constructors().is_empty())
+            {
+                return false;
+            }
+        }
+        if matches!(decl.base_name.as_deref(), None | Some("Std.Object" | "object")) { return true; }
+        child = Some(decl);
+    }
+    false
+}
+
+fn base_constructor(module: &Module, caller: &Function, callee: &Function) -> bool {
+    let Some(td) = declaration_owner_name(&caller.name).and_then(|name| module.type_registry.get(name))
+        else { return false };
+    td.own_constructors().iter().any(|name| **name == caller.name)
+        && lineage(module, td).nth(1).is_some_and(|base| {
+            base.own_constructors().iter().any(|name| **name == callee.name)
+        })
 }
 
 fn scalar(ty: &str) -> bool {
@@ -57,7 +95,7 @@ pub(crate) fn shared_constructor<'a>(
     let target = caller.private.as_ref().and_then(|p| p.imports.type_target(class))
         .ok_or_else(|| format!("Unlinked private allocation {class}"))?;
     let td = target.module.type_registry.get(class)
-        .filter(|td| td.visibility == 0 && constructible(td))
+        .filter(|td| td.visibility == 0 && constructible(&target.module, td))
         .ok_or_else(|| format!("Unsupported shared class {class}"))?;
     if !known && argc == 0 && td.own_constructors().is_empty() {
         return Ok(SharedConstructor { target, class: td, row: None });
@@ -138,7 +176,9 @@ fn check_function<'a>(module: &'a Module, func: &Function, pending: &mut Vec<(&'
                     }
                     let (row, callee) = module.function_row(&site.func)
                         .ok_or_else(|| format!("Unlinked private call {}", site.func))?;
-                    if !callee.is_static || callee.param_count != site.args.len()
+                    let base_ctor = !callee.is_static && site.args.first() == Some(&0)
+                        && site.method_type_args.is_empty() && base_constructor(module, func, callee);
+                    if (!callee.is_static && !base_ctor) || callee.param_count != site.args.len()
                         || declaration_owner_name(&callee.name).and_then(|n| module.type_registry.get(n))
                             .is_some_and(|td| td.cctor_func() == Some(callee.name.as_str()) || !td.type_params().is_empty())
                     {
@@ -207,8 +247,11 @@ pub(crate) fn instance_target<'m>(
         }
     };
     let (row, func) = module.function_row(name).ok_or_else(|| format!("Missing private method {name}"))?;
-    if td.cctor_func() == Some(name) || func.is_static || func.param_count != arity + 1 || func.name != name
-        || declaration_owner_name(name) != Some(td.name.as_str())
+    let owner = declaration_owner_name(name)
+        .and_then(|n| lineage(module, td).find(|d| d.name == n))
+        .ok_or_else(|| format!("Invalid private method owner {name}"))?;
+    if owner.cctor_func() == Some(name) || func.is_static || func.param_count != arity + 1 || func.name != name
+        || owner.own_constructors().iter().any(|key| &**key == name)
     {
         return Err(format!("Unsupported private method {name}"));
     }

@@ -1,0 +1,103 @@
+namespace Z42cPipelinePkgCompileTests;
+using Std.Harness;
+using Std.IO;
+using Std.Reflection;
+using Z42.Pipeline;
+using Z42.Package;
+
+string _hierarchyLibrary(string dir) {
+    CompileInputs input = _inputs("namespace SharedModel;"
+        + " public class Counter { public int Number; public Counter(int n) { this.Number = n; }"
+        + " public virtual int Next() { this.Number = this.Number + 1; return this.Number; }"
+        + " public int Read() { return this.Number; } }"
+        + " public class DoubleCounter : Counter { public DoubleCounter() : base(10) { }"
+        + " public override int Next() { this.Number = this.Number + 2; return this.Number; } }"
+        + " public class Leaf : DoubleCounter { public Leaf() : base() { } }", "lib");
+    input.Name = "demo.hierarchy";
+    CompileArtifacts lib = PackageCompile.Compile(input);
+    Assert.Equal(0, lib.ErrorCount);
+    string path = Path.Join(dir, "demo.hierarchy.zpkg");
+    File.WriteAllBytes(path, ZpkgWriterZ.WritePacked(lib.Z, false).ToBytes());
+    return path;
+}
+
+string _hierarchyClient(string dir, bool factory) {
+    // The manifest names only Counter. The receiver's exact class is unknown to this caller.
+    CompileInputs input = _inputs(factory ? "namespace Consumer; using SharedModel; public class Maker { public Leaf Make() { return new Leaf(); } }"
+        : "namespace Consumer; using SharedModel; public class Caller {"
+        + " public int Step(Counter value) { return value.Next(); }"
+        + " public int Read(Counter value) { return value.Read(); } }", "lib");
+    input.Name = factory ? "demo.maker" : "demo.consumer";
+    input.LibsDirs = new string[] { dir, Environment.GetEnvironmentVariable("Z42_LIBS", "") };
+    input.LibsDirsN = 2;
+    input.DeclaredDeps = new string[] { "demo.hierarchy" };
+    input.DepCount = 1;
+    CompileArtifacts art = PackageCompile.Compile(input);
+    Assert.Equal(0, art.ErrorCount);
+    string path = Path.Join(dir, input.Name + ".zpkg");
+    File.WriteAllBytes(path, ZpkgWriterZ.WritePacked(art.Z, false).ToBytes());
+    return path;
+}
+
+long _runHierarchy(string library, string consumer, string factory) {
+    var owner = AssemblyLoadContext.CreateCollectible("owner");
+    var other = AssemblyLoadContext.CreateCollectible("duplicate");
+    var client = AssemblyLoadContext.CreateCollectible("client");
+    try {
+        Assembly shared = owner.LoadFromPath(library);
+        Type leaf = _initType(shared, "Leaf");
+        object instance = Activator.CreateInstance(leaf);
+        object foreign = Activator.CreateInstance(_initType(other.LoadFromPath(library), "Leaf"));
+        Assembly bound = client.LoadWithSharedDependencies(consumer,
+            (parent, file) => file == "demo.hierarchy.zpkg" ? shared : null);
+        Type callerType = bound.GetTypes()[0];
+        object caller = Activator.CreateInstance(callerType);
+        MethodInfo step = _privateMethod(callerType, "Step");
+        MethodInfo read = _privateMethod(callerType, "Read");
+        Type counter = _initType(shared, "Counter");
+        Assert.True(step.GetParameters()[0].ParameterType == counter);
+        Assert.Equal(10, (int)read.Invoke(caller, new object[] { instance }));
+        Assert.Equal(12, (int)step.Invoke(caller, new object[] { instance }));
+        bool rejected = false;
+        try { step.Invoke(caller, new object[] { foreign }); }
+        catch (InvalidOperationException ex) { rejected = true; }
+        Assert.True(rejected);
+        Type maker = client.LoadWithSharedDependencies(factory, (parent, file) => shared).GetTypes()[0];
+        object made = _privateMethod(maker, "Make").Invoke(Activator.CreateInstance(maker), new object[0]);
+        Assert.True(made.GetType() == leaf);
+        MethodInfo next = _privateMethod(counter, "Next");
+        Assert.Equal(12, (int)next.Invoke(made, new object[0]));
+        rejected = false;
+        try { next.Invoke(foreign, new object[0]); }
+        catch (InvalidOperationException ex) { rejected = true; }
+        Assert.True(rejected);
+        owner.Unload();
+        GC.ForceCollect();
+        Assert.Equal(14, (int)step.Invoke(caller, new object[] { instance }));
+        Assert.Equal(14, (int)read.Invoke(caller, new object[] { instance }));
+        Assert.Equal(16, (int)next.Invoke(instance, new object[0]));
+        HostRoot.Saved = instance;
+        return owner.Id;
+    } finally {
+        owner.Unload();
+        other.Unload();
+        client.Unload();
+    }
+}
+
+[Test]
+void test_shared_inheritance() {
+    string dir = File.CreateTempDir("shared-inheritance");
+    try {
+        string library = _hierarchyLibrary(dir);
+        long id = _runHierarchy(library, _hierarchyClient(dir, false), _hierarchyClient(dir, true));
+        GC.ForceCollect();
+        Assert.True(AssemblyLoadContext.GetUnloadPath(id)[0].Contains("HostRoot.Saved"));
+        HostRoot.Saved = null;
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(id));
+    } finally {
+        HostRoot.Saved = null;
+        Directory.Delete(dir, true);
+    }
+}

@@ -154,7 +154,7 @@ unsafe fn dispatch_vcall_common(
     // A plugin row belongs to its assembly's interpreter plans. Never
     // publish it as a host function id, even when the host is running JIT.
     let imported = match (module.private.as_ref(), &obj_val) {
-        (Some(private), Value::Object(obj)) => private.imports.type_target(&obj.type_desc().name),
+        (Some(private), Value::Object(obj)) => private.imports.receiver_target(obj.type_desc()),
         _ => None,
     };
     if imported.is_some() || (module.private.is_none() && matches!(&obj_val, Value::Object(obj) if shared_interface::is_plugin(ctx, obj))
