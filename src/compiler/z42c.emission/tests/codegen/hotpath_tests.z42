@@ -85,3 +85,18 @@ void direct_calls_forward_only_the_outer_struct_return_slot() {
     Assert.Contains("struct_alloc", guarded);
     Assert.Contains("struct_copy", guarded);
 }
+
+[Test]
+void test_literal_array_store_plan_commits_only_after_validating_all_uses() {
+    string src = "int Update(int x) { int[] a = [x,0]; a[1] = x + 1; return a[0] + a[1]; }"
+        + " int Dynamic(int x) { int[] a = [x,0]; a[1] = 9; return a[x]; }"
+        + " int Bad(int x) { int[] a = [x,0]; a[2] = 9; return a[1]; }"
+        + " int Snapshot(int x) { int[] a = [1,0]; a[0] = x; x += 1; return x + a[0]; }";
+    string update = IrDump.DumpFuncOpt(src, "Update", Opt.All);
+    Assert.False(update.Contains("arr.new.lit"));
+    Assert.False(update.Contains("array_get"));
+    Assert.False(update.Contains("array_set"));
+    Assert.Contains("array_set", IrDump.DumpFuncOpt(src, "Dynamic", Opt.All));
+    Assert.Contains("array_set", IrDump.DumpFuncOpt(src, "Bad", Opt.All));
+    Assert.Contains("array_set", IrDump.DumpFuncOpt(src, "Snapshot", Opt.All));
+}

@@ -20,7 +20,7 @@ internal static class IrObjectScalars {
                     defs = IrRegCounts.Defs(f);
                 }
                 int n = reads[obj.Dst.Id];
-                if (n == 0 || n >= b.InstrCount - i) { continue; }
+                if (n == 0 || (bi != 0 && n >= b.InstrCount - i)) { continue; }
                 IrBlock ctor = IrObjectScalars._constructor(m, obj, functions);
                 if (ctor == null || !IrObjectScalars._replace(f, b, i, obj, ctor, defs, n)) { continue; }
                 for (int j = i + 1; j < b.InstrCount; j++) { b.Instrs[j - 1] = b.Instrs[j]; }
@@ -57,26 +57,40 @@ internal static class IrObjectScalars {
         return body;
     }
 
-    // Count all reads, including terminators, before changing any instruction.
-    // Contiguous loads exclude aliasing writes. Require stable inputs so
-    // that reading the input still yields the value captured at allocation.
+    // Entry dominates every reachable block. Elsewhere stay in the
+    // allocation block so a loop cannot reuse a previous instance's fields.
+    // Collect sites before rewriting. A store, alias or terminator use
+    // consumes a read in the global count without supplying a field load.
     private static bool _replace(IrFunction f, IrBlock b, int at, ObjNewInstr obj, IrBlock ctor, int[] defs, int n) {
+        IrBlock[] owners = new IrBlock[n];
+        int[] offsets = new int[n];
         TypedReg[] values = new TypedReg[n];
-        for (int i = 0; i < n; i++) {
-            FieldGetInstr get = b.Instrs[at + 1 + i] as FieldGetInstr;
-            if (get == null || get.Obj.Id != obj.Dst.Id || get.IsArrayLength) { return false; }
-            for (int j = 0; j < ctor.InstrCount; j++) {
-                FieldSetInstr set = ctor.Instrs[j] as FieldSetInstr;
-                if (set.Field == get.Field) { values[i] = obj.Args[set.Val.Id - 1]; break; }
+        int found = 0;
+        int blocks = b == f.Blocks[0] ? f.BlockCount : 1;
+        for (int bi = 0; bi < blocks && found < n; bi++) {
+            IrBlock block = bi == 0 ? b : f.Blocks[bi];
+            int start = bi == 0 ? at + 1 : 0;
+            for (int i = start; i < block.InstrCount && found < n; i++) {
+                var get = block.Instrs[i] as FieldGetInstr;
+                if (get == null || get.Obj.Id != obj.Dst.Id) { continue; }
+                if (get.IsArrayLength) { return false; }
+                for (int j = 0; j < ctor.InstrCount; j++) {
+                    var set = ctor.Instrs[j] as FieldSetInstr;
+                    if (set.Field == get.Field) { values[found] = obj.Args[set.Val.Id - 1]; break; }
+                }
+                TypedReg v = values[found];
+                if (v == null || v.Type != get.Dst.Type || defs[v.Id] != (v.Id < f.ParamCount ? 0 : 1)) { return false; }
+                owners[found] = block;
+                offsets[found] = i;
+                found++;
             }
-            TypedReg v = values[i];
-            if (v == null || v.Type != get.Dst.Type || defs[v.Id] != (v.Id < f.ParamCount ? 0 : 1)) { return false; }
         }
+        if (found != n) { return false; }
         for (int i = 0; i < n; i++) {
-            FieldGetInstr get = b.Instrs[at + 1 + i] as FieldGetInstr;
+            var get = owners[i].Instrs[offsets[i]] as FieldGetInstr;
             var copy = new CopyInstr(get.Dst, values[i]);
             copy.LineRef = get.LineRef;
-            b.Instrs[at + 1 + i] = copy;
+            owners[i].Instrs[offsets[i]] = copy;
         }
         return true;
     }

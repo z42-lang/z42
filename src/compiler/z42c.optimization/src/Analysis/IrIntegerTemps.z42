@@ -24,16 +24,16 @@ internal static class IrIntegerTemps {
     private static int[] _lastReads(IrFunction f) {
         var analysis = new IrAnalysisManager(f);
         var ranges = analysis.Liveness();
-        int prev = f.ParamCount - 1;
         int pos = 1;
         for (int bi = 0; bi < f.BlockCount; bi++) {
             IrBlock b = f.Blocks[bi];
             if (!b.HasTerm || (!(b.Term is RetTerm) && !(b.Term is BrTerm) && !(b.Term is BrCondTerm))) { return null; }
             for (int i = 0; i < b.InstrCount; i++) {
                 IrInstr ins = b.Instrs[i];
-                if (!(ins is ConstI64Instr) && !(ins is IrBinInstr)) { return null; }
+                if (!(ins is ConstI64Instr) && !(ins is IrBinInstr)
+                    && !(ins is NegInstr) && !(ins is BitNotInstr)) { return null; }
                 TypedReg dst = ins.DefReg();
-                if (dst.Id <= prev || dst.Id >= f.RegTypeCount || f.RegTypes[dst.Id] != dst.Type
+                if (dst.Id < f.ParamCount || dst.Id >= f.RegTypeCount || ranges.Last[dst.Id] != 0 || f.RegTypes[dst.Id] != dst.Type
                     || (dst.Type != IrType.I32 && dst.Type != IrType.I64 && dst.Type != IrType.Bool)) { return null; }
                 for (int j = 0; j < ins.ReadCount(); j++) {
                     TypedReg r = ins.ReadAt(j);
@@ -41,7 +41,6 @@ internal static class IrIntegerTemps {
                     if (!ranges.Read(r.Id, bi, pos)) { return null; }
                 }
                 ranges.Define(dst.Id, bi, pos);
-                prev = dst.Id;
                 pos++;
             }
             TypedReg term = b.Term.ReadReg();
@@ -51,8 +50,8 @@ internal static class IrIntegerTemps {
         return ranges.Last;
     }
 
-    // Keep a bounded pool for two operands and a distinct result. Strictly
-    // increasing definitions let compact-regs resolve each alias in one pass.
+    // Keep a bounded pool for two operands and a distinct result. Each alias
+    // refers directly to a pool owner, even when its register id is higher.
     private static int[] _assign(IrFunction f, int[] last) {
         int[] slots = new int[3];
         int used = 0;

@@ -31,7 +31,6 @@ internal static class IrCompactRegs {
         for (int i = 0; i < map.Length; i++) {
             if (map[i] == 0) { map[i] = -1; }
             else if (reuse != null && reuse[i] != 0) {
-                map[i] = map[reuse[i] - 1];
                 moved = true;
             }
             else {
@@ -40,6 +39,13 @@ internal static class IrCompactRegs {
             }
         }
         if (!moved) { return; }
+        // Allocate all owners before resolving aliases. An inlined
+        // producer may execute before a consumer with a lower id.
+        if (reuse != null) {
+            for (int i = 0; i < map.Length; i++) {
+                if (reuse[i] != 0) { map[i] = map[reuse[i] - 1]; }
+            }
+        }
         IrCompactRegs._rewrite(f, map);
         int[] types = new int[count];
         for (int i = 0; i < f.RegTypeCount && i < map.Length; i++) {

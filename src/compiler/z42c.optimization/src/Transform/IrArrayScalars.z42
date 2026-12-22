@@ -1,43 +1,56 @@
 namespace Z42.Optimization;
 using Z42.IR;
 
-// 小整数数组的所有读都位于创建之后的同一块，且只取常量下标或长度时，直接读元素寄存器。
+// 小整数数组的所有读都位于创建之后的同一块，且只读写常量下标或读取长度时，直接读元素寄存器。
 // 单独计数整个函数的读（含终结子），不假定所有未逃逸数组都可消除。
 internal static class IrArrayScalars {
     internal static void Fold(IrFunction fn, IrBlock block, int at, ArrayNewLitInstr lit, int[] defs, int[] reads) {
         int id = lit.Dst.Id;
         if (id < fn.ParamCount || reads[id] == 0 || lit.ElemCount > 16) { return; }
         if (lit.ElemName != "int" && lit.ElemName != "long") { return; }
+        int tag = lit.ElemName == "int" ? IrType.I32 : IrType.I64;
+        // Keep speculative updates separate from the literal. A later
+        // dynamic index or escape must leave every earlier store intact.
+        TypedReg[] slots = new TypedReg[lit.ElemCount];
+        for (int i = 0; i < lit.ElemCount; i++) { slots[i] = lit.Elems[i]; }
         int remaining = reads[id];
         int end = at + 1;
-        // 限制向前扫描距离，避免包含很多数组的巨型基本块出现二次开销。
+        IrInstr[] replacements = new IrInstr[48];
         while (remaining > 0 && end < block.InstrCount && end - at <= 48) {
             IrInstr ins = block.Instrs[end];
-            if (IrArrayScalars._length(ins, id) != null) { remaining--; }
-            else if (ins is ArrayGetInstr && (ins as ArrayGetInstr).Arr.Id == id) {
-                ArrayGetInstr get = ins as ArrayGetInstr;
-                int index = IrArrayScalars._index(block, at, end, get.Idx.Id, defs);
-                if (index < 0 || index >= lit.ElemCount) { return; }
-                TypedReg elem = lit.Elems[index];
-                if (defs[elem.Id] > (elem.Id < fn.ParamCount ? 0 : 1)) { return; }
-                if ((elem.Type != IrType.I32 && elem.Type != IrType.I64)
-                    || get.Dst.Type != (lit.ElemName == "int" ? IrType.I32 : IrType.I64)) { return; }
+            int pos = end - at - 1;
+            TypedReg len = IrArrayScalars._length(ins, id);
+            if (len != null) {
+                replacements[pos] = new ConstI32Instr(len, lit.ElemCount.ToString());
                 remaining--;
+            } else if (ins is ArraySetInstr set && set.Arr.Id == id) {
+                int index = IrArrayScalars._index(block, end, set.Idx.Id, defs, fn.ParamCount);
+                if (index < 0 || index >= lit.ElemCount || set.Val.Type != tag) { return; }
+                slots[index] = set.Val;
+                remaining--;
+            } else if (ins is ArrayGetInstr get && get.Arr.Id == id) {
+                int index = IrArrayScalars._index(block, end, get.Idx.Id, defs, fn.ParamCount);
+                if (index < 0 || index >= lit.ElemCount) { return; }
+                TypedReg elem = slots[index];
+                if (defs[elem.Id] != (elem.Id < fn.ParamCount ? 0 : 1)) { return; }
+                if ((elem.Type != IrType.I32 && elem.Type != IrType.I64) || get.Dst.Type != tag) { return; }
+                replacements[pos] = new ConvertInstr(get.Dst, elem);
+                remaining--;
+            } else if (ins is CallInstr || ins is VCallInstr || ins is CallIndirectInstr || ins is BuiltinInstr) {
+                return;
             }
-            if (ins is CallInstr || ins is VCallInstr || ins is CallIndirectInstr || ins is BuiltinInstr) { return; }
             end++;
         }
         if (remaining != 0) { return; }
         for (int i = at + 1; i < end; i++) {
             IrInstr ins = block.Instrs[i];
-            TypedReg len = IrArrayScalars._length(ins, id);
-            if (len != null) { block.Instrs[i] = new ConstI32Instr(len, lit.ElemCount.ToString()); }
-            else if (ins is ArrayGetInstr && (ins as ArrayGetInstr).Arr.Id == id) {
-                ArrayGetInstr get = ins as ArrayGetInstr;
-                int index = IrArrayScalars._index(block, at, i, get.Idx.Id, defs);
-                block.Instrs[i] = new ConvertInstr(get.Dst, lit.Elems[index]);
+            IrInstr replacement = replacements[i - at - 1];
+            if (replacement != null) {
+                replacement.LineRef = ins.LineRef;
+                block.Instrs[i] = replacement;
+            } else if (ins is ArraySetInstr set && set.Arr.Id == id) {
+                block.Instrs[i] = null;
             }
-            block.Instrs[i].LineRef = ins.LineRef;
         }
         block.Instrs[at] = null;
     }
@@ -51,11 +64,11 @@ internal static class IrArrayScalars {
         return null;
     }
 
-    private static int _index(IrBlock block, int at, int use, int reg, int[] defs) {
-        if (defs[reg] != 1) { return -1; }
-        for (int i = use - 1; i > at; i--) {
+    private static int _index(IrBlock block, int use, int reg, int[] defs, int paramCount) {
+        if (reg < paramCount || defs[reg] != 1) { return -1; }
+        for (int i = use - 1; i >= 0 && use - i <= 48; i--) {
             IrInstr ins = block.Instrs[i];
-            if (IrOptInfo.DstId(ins) != reg) { continue; }
+            if (ins == null || IrOptInfo.DstId(ins) != reg) { continue; }
             string text = "";
             if (ins is ConstI32Instr) { text = (ins as ConstI32Instr).Text; }
             if (ins is ConstI64Instr) { text = (ins as ConstI64Instr).Text; }

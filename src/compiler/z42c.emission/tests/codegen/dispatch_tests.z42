@@ -86,3 +86,16 @@ void test_join_requires_the_same_concrete_class_on_both_paths() {
     Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Mixed", Opt.Devirt));
     Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Unknown", Opt.Devirt));
 }
+
+[Test]
+void test_nested_join_tracks_exact_derived_class_and_rejects_mixed_arms() {
+    string src = "interface I { int Read(); } class Base { public int Value; }"
+        + " class A : Base, I { public int Read() { return this.Value; } }"
+        + " class B : Base, I { public int Read() { return 2; } }"
+        + " int Same(int n) { I v; if (n == 1) { v = new A(); } else if (n == 2) { v = new A(); }"
+        + " else { v = new A(); } return v.Read(); }"
+        + " int Other(int n) { I v; if (n == 1) { v = new A(); } else if (n == 2) { v = new B(); }"
+        + " else { v = new A(); } return v.Read(); }";
+    Assert.Contains("call @A.Read", IrDump.DumpFuncOpt(src, "Same", Opt.Devirt));
+    Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Other", Opt.Devirt));
+}
