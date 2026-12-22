@@ -88,9 +88,9 @@ pub struct ObjectService {
         site_ptr: *const c_void,
         out_val: *mut AbiValue,
     ) -> u8,
-    /// Baseline-interpreter `ObjNew`: same arguments and resolution as `obj_new_frame`, but an
-    /// interpreted constructor is handed back instead of being invoked through Core.
-    /// `0` = done (`frame.regs[dst]` written; no ctor, or the optimizing tier ran it);
+    /// Baseline-interpreter `ObjNew`: the caller module selects the private bindings.
+    /// Only a local constructor can be handed back to the caller's interpreter.
+    /// `0` = done (`frame.regs[dst]` written, including after a shared constructor);
     /// `1` = exception pending; `4` = internal error; `3` = the caller must run `*out_ctor`
     /// with receiver `*out_obj` and the `args_ptr` registers, then store `*out_obj` into
     /// `frame.regs[dst]`. On `3` the new object is referenced only by `*out_obj`: the caller
@@ -98,6 +98,7 @@ pub struct ObjectService {
     pub obj_new_interp: unsafe extern "C" fn(
         frame: *mut NativeFrame,
         thread: ThreadHandle,
+        module: ModuleHandle,
         dst: u32,
         cls_ptr: *const u8,
         cls_len: usize,
@@ -191,6 +192,6 @@ pub struct ObjectService {
 }
 unsafe impl ComponentInterface for ObjectService {
     const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.obj.v1");
-    const VERSION: u32 = 4;
+    const VERSION: u32 = 5;
 }
 

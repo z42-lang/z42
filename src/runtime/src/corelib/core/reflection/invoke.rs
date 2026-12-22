@@ -1,4 +1,5 @@
 use super::*;
+use crate::exec::ops::obj_new::alloc_default;
 
 // ── Reflective invocation (add-method-invoke-non-generic, 0.3.12) ────────────
 
@@ -456,24 +457,6 @@ fn collectible_construction(ctx: &VmContext, ty: &Value) -> Result<Option<Reflec
 fn instance_args(ty: &Value) -> crate::object::TypeArgs {
     let names = type_value_name(ty).map(|n| crate::object::type_args_from_name(&n)).unwrap_or_default();
     crate::object::TypeArgs::intern(&names)
-}
-
-/// A default-initialised instance of `td` with generic arguments `type_args` — fields zeroed as
-/// `ObjNew` zeroes them (type-parameter fields included), arguments installed before the object
-/// is published (object model R4). `Null` under strict-OOM refusal.
-pub(super) fn alloc_default(
-    ctx: &VmContext, td: &Arc<TypeDesc>, type_args: crate::object::TypeArgs,
-    identity: Option<ReflectedTypeKey>,
-) -> Value {
-    let mut inst = crate::object::OwnedObject::of_type(td.clone());
-    for (i, f) in td.fields.iter().enumerate() {
-        inst.set_field_value(i, &crate::object::default_value_for(&f.type_tag));
-    }
-    inst.install_type_args(type_args);
-    match identity {
-        Some(key) => ctx.heap().alloc_private_instance(inst, key),
-        None => ctx.heap().alloc_script_object(inst),
-    }
 }
 
 /// `__activator_create(type: Type) -> object` — no-arg reflective construction.

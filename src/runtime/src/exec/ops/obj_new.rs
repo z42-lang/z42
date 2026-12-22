@@ -16,6 +16,24 @@ use crate::vm::VmContext;
 use crate::metadata::dispatch::fn_by_id;
 use crate::metadata::dispatch::make_fallback_type_desc;
 
+/// A default-initialised instance of `td` with generic arguments `type_args` — fields zeroed as
+/// `ObjNew` zeroes them (type-parameter fields included), arguments installed before the object
+/// is published (object model R4). `Null` under strict-OOM refusal.
+pub(crate) fn alloc_default(
+    ctx: &VmContext, td: &Arc<TypeDesc>, type_args: crate::object::TypeArgs,
+    identity: Option<crate::object::ReflectedTypeKey>,
+) -> Value {
+    let mut inst = crate::object::OwnedObject::of_type(td.clone());
+    for (i, f) in td.fields.iter().enumerate() {
+        inst.set_field_value(i, &crate::object::default_value_for(&f.type_tag));
+    }
+    inst.install_type_args(type_args);
+    match identity {
+        Some(key) => ctx.heap().alloc_private_instance(inst, key),
+        None => ctx.heap().alloc_script_object(inst),
+    }
+}
+
 /// A class descriptor resolved for an `ObjNew` site: `Borrowed` on cache hits (zero `Arc::clone`,
 /// pinned by `ObjNewSite::class` + `TypeTable`) and `Owned` on first-time or fallback resolution.
 pub enum ResolvedClass<'a> {

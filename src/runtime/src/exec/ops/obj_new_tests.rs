@@ -414,3 +414,27 @@ fn obj_new_site_caches_init_ready_epoch_and_borrows_type_desc() {
     ctx.core().runtime().cctors.register("Other.Init", "Other.Init.$cctor");
     assert_ne!(ctx.core().runtime().cctors.barrier_epoch(), site.init_ready.load(Ordering::Acquire));
 }
+
+#[test]
+fn shared_new_never_uses_a_host_constructor_or_silently_drops_a_known_one() {
+    use crate::metadata::{private_dispatch::shared_constructor, private_imports::SharedTarget};
+    use crate::object::identity::AssemblyId;
+    let name = "Pkg.Foo";
+    let ctor_name = "Pkg.Foo.Foo$0";
+    let host = module("Host", vec![ctor(ctor_name, 1)], vec![class(name, false)]);
+    let ctx = VmContext::with_module(host);
+    let td = class(name, false);
+    let assembly = ctx.loader().load_reflection_fixture(module("Lib", vec![], vec![td.clone()]));
+    let target = SharedTarget { assembly, module: ctx.loader().assembly_module(assembly).unwrap() };
+    let mut caller = module("Caller", vec![], vec![]);
+    caller.prepare_private_statics(AssemblyId(23));
+    assert!(shared_constructor(&caller, name, ctor_name, 0, false).is_err());
+    let imports = &mut caller.private.as_mut().unwrap().imports;
+    imports.targets.insert("lib.zpkg".into(), target);
+    imports.owners.insert(name.into(), "lib.zpkg".into());
+    let bound = shared_constructor(&caller, name, ctor_name, 0, false).unwrap();
+    assert!(Arc::ptr_eq(bound.class, &td));
+    assert!(bound.row.is_none());
+    assert!(shared_constructor(&caller, name, ctor_name, 0, true).is_err());
+    assert!(shared_constructor(&caller, name, ctor_name, 1, false).is_err());
+}
