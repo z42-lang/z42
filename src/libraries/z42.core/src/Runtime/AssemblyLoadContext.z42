@@ -112,7 +112,8 @@ public sealed class AssemblyLoadContext {
     /// 加载入口和清单依赖，允许宿主为每个依赖文件名指定路径。
     ///
     /// 入口解析器未命中时，向 resolveDependency 传入请求包路径及清单文件名。
-    /// 返回 null 时在请求包所在目录查找。显式路径必须指向具有匹配包名的 zpkg。
+    /// 返回 null 时在请求包所在目录查找。该目录找不到文件时，其他请求包仍可发起解析。
+    /// 文件的包名必须匹配。首次绑定成功后，同名依赖复用本次绑定。
     /// 回调只在本次加载中使用。全部依赖与入口共享一个程序集和卸载生命周期。
     /// @throws ArgumentNullException resolveDependency 为空。
     /// @throws InvalidOperationException 上下文不支持链接，或指定依赖无法加载。

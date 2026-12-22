@@ -130,4 +130,45 @@ void _checkNestedDependency(string dir, string libs, string other) {
         Assert.Equal(1, probe.Count);
         Assert.Equal("b17!", new PluginInstance(assembly, "Isolated.Entry").Invoke("!"));
     } finally { ctx.Unload(); }
+    _checkDependencyDiamond(dir, path, other, art.Z);
+}
+
+// The outer package and the redirected child both request the same library.
+// Only the child's directory has a matching copy.
+void _checkDependencyDiamond(string dir, string path, string other, ZpkgFileZ outer) {
+    outer.Deps = new ZpkgDepZ[] {
+        new ZpkgDepZ("demo.isolated.zpkg", new string[0], 0),
+        new ZpkgDepZ("demo.privateversion.zpkg", new string[0], 0)
+    };
+    outer.DepCount = 2;
+    var bytes = ZpkgWriterZ.WritePacked(outer, false).ToBytes();
+    File.WriteAllBytes(path, bytes);
+    var ctx = AssemblyLoadContext.CreateCollectible("diamond");
+    try {
+        Assembly assembly = ctx.Load(path, (requester, name) => name == "demo.isolated.zpkg" ? other : null);
+        Assert.Equal("b17!", new PluginInstance(assembly, "Isolated.Entry").Invoke("!"));
+        string renamed = Path.Join(dir, "demo.privateversion.zpkg");
+        File.WriteAllBytes(renamed, bytes);
+        bool mismatch = false;
+        try { ctx.LoadFromPath(path, true); }
+        catch (InvalidOperationException ex) {
+            mismatch = ex.Message.Contains("expected dependency demo.privateversion")
+                && ex.Message.Contains("demo.outer");
+        }
+        Assert.True(mismatch);
+        Assert.Equal(1, ctx.GetAssemblies().Length);
+
+        // An entry alias must not claim the dependency's manifest identity.
+        var probe = new DependencyProbe();
+        Assembly alias = ctx.Load(renamed, (requester, name) => {
+            if (name == "demo.isolated.zpkg") { return other; }
+            if (name == "demo.privateversion.zpkg") {
+                probe.Count = probe.Count + 1;
+                return Path.Join(Path.Join(dir, "b"), name);
+            }
+            return null;
+        });
+        Assert.Equal(1, probe.Count);
+        Assert.Equal("b17!", new PluginInstance(alias, "Isolated.Entry").Invoke("!"));
+    } finally { ctx.Unload(); }
 }
