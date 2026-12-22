@@ -30,6 +30,7 @@ public sealed class EmitContext {
     public int         RetStructSize;
     public TypedReg    SretReg;
     internal Z42Type   SretErasedType;
+    internal string    SretLayout = "";
     public StrMap      ConstLocals;    // add-const-keyword：局部 const 名 → ConstValue（裸 ident 引用替换为字面量；存储正常发射，全替换后 DCE 清理）
     public IrBlock[]   Blocks;   public int BlockCount;
     public IrInstr[]   Cur;      public int CurCount;     // 当前块指令累积

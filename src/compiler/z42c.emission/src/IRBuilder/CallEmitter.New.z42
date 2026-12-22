@@ -28,7 +28,7 @@ public sealed partial class CallEmitter {
     }
 
     // new T(args) / new Box<int>(args) → obj_new（结果 ref）。泛型实例化携 resolved type-args。ctor 解析延后。
-    internal TypedReg _emitNew(BoundNew n) {
+    internal TypedReg _emitNew(BoundNew n, TypedReg destination = null) {
         // add-generic-methods：`new T()` 其中 T 为方法级泛型形参 → 物化具体 Std.Type（读 frame 槽）+
         // __activator_create（无参反射构造）。零实参已由绑定期保证。
         if (n.IsMethodTypeParam || n.ClassParamIndex >= 0) {
@@ -42,11 +42,11 @@ public sealed partial class CallEmitter {
         }
         TypedReg[] args = this._emitArgs(n.Args, n.ArgCount);
         this._boxErasedCtorArgs(n, args);
-        return this._emitNewValue(n.Type(), n.TypeName, n.CtorName, args, n.ArgCount);
+        return this._emitNewValue(n.Type(), n.TypeName, n.CtorName, args, n.ArgCount, destination);
     }
 
     [Suppress("style.fnLinesHard", "构造字节码的类型身份、布局与构造器名须一致")]
-    internal TypedReg _emitNewValue(Z42Type type, string className, string ctorName, TypedReg[] args, int argCount) {
+    internal TypedReg _emitNewValue(Z42Type type, string className, string ctorName, TypedReg[] args, int argCount, TypedReg destination = null) {
         TypedReg dst = this._ctx.Alloc(IrType.Ref);  // obj.new 结果始终 Ref（镜像 C# Alloc(IrType.Ref)）
         string[] targs = new string[0];
         int tcount = 0;
@@ -94,8 +94,11 @@ public sealed partial class CallEmitter {
             string identN = this._ee._instIdentityName(type);
             string qualAlloc = identN != "" ? this._ee._qualifyInstName(identN) : qualCls;
             string ctorOwner = sname.IndexOf('<') >= 0 ? this._ee._qualifyInstName(sname) : qualCls;
-            TypedReg handle = this._ctx.Alloc(IrType.Ref);   // StructRef 句柄（Ref tag）
-            this._ctx.Emit(new StructAllocInstr(handle, qualAlloc, size));
+            TypedReg handle = destination;
+            if (handle == null) {
+                handle = this._ctx.Alloc(IrType.Ref);
+                this._ctx.Emit(new StructAllocInstr(handle, qualAlloc, size));
+            }
             fqCtor = ctorOwner + "." + ctorName;
             // 仅在 ctor **真实存在**时 Call：_ctorKey 有 ctor→"Name$arity"∈Methods、无 ctor→裸 name∉Methods。
             // 无 ctor struct（如 partial `new Vec2()`）：StructAlloc 已零初始化 blob，字段随后逐个赋值——

@@ -12,6 +12,7 @@ using Z42.Symbols;
 using Z42.IR;
 
 public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
+    private int _tryDepth;
     private FunctionEmitter _fe;   // hub 反向引用：共享 _ctx/_expr/finally 栈 + 函数级 lift 委回
     public StmtEmitter(FunctionEmitter fe) { this._fe = fe; }
 
@@ -110,6 +111,13 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
         TypedReg rv = null;
         if (hasV) {
             var ctx = this._fe._ctx;
+            // 构造器可能写入部分字段后抛出异常。若本函数能捕获异常并再次返回，
+            // 或 finally 可能改写结果，就不能提前写入调用方的返回槽。
+            if (ctx.RetIsStruct && this._tryDepth == 0 && ctx.SretErasedType == null
+                && ret.Value is BoundNew fresh && this._fe._expr._tryConstructReturn(fresh)) {
+                ctx.EndBlock(new RetTerm(false, null));
+                return d;
+            }
             // 仅直接构造且无需经过 finally 或擦除转换时，才可写入调用方的返回槽。
             if (ctx.RetIsStruct && this._fe._finDepth == 0 && ctx.SretErasedType == null
                 && ret.Value is BoundCall call && call.UnionCase != null) {
@@ -169,7 +177,12 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
         return d;
     }
     public Unit VisitIf(BoundIf n, Unit d) { this._emitIf(n); return d; }
-    public Unit VisitTry(BoundTry n, Unit d) { this._emitTry(n); return d; }
+    public Unit VisitTry(BoundTry n, Unit d) {
+        this._tryDepth++;
+        this._emitTry(n);
+        this._tryDepth--;
+        return d;
+    }
     public Unit VisitThrow(BoundThrow th, Unit d) {
         TypedReg r = this._fe._expr.Emit(th.E);
         this._fe._ctx.EndBlock(new ThrowTerm(r));
