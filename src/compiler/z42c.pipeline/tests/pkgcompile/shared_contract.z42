@@ -28,7 +28,7 @@ string _implementation(string dir) {
 long _useImplementation(string path, Assembly contract, Assembly copy, object caller, MethodInfo step, MethodInfo read) {
     var implementation = AssemblyLoadContext.CreateCollectible("A");
     try {
-        Assembly library = implementation.LoadWithSharedDependencies(path, (parent, file) => file == "demo.hierarchy.zpkg" ? contract : null);
+        Assembly library = implementation.Load(path, contract);
         Type leaf = _initType(library, "Leaf");
         bool failed = false;
         try { Activator.CreateInstance(_initType(library, "Broken")); }
@@ -79,7 +79,7 @@ void test_shared_contract() {
         string plugin = _implementation(dir);
         Assembly shared = owner.LoadFromPath(path);
         Assembly copy = other.LoadFromPath(path);
-        Assembly bound = client.LoadWithSharedDependencies(consumer, (parent, file) => file == "demo.hierarchy.zpkg" ? shared : null);
+        Assembly bound = client.Load(consumer, shared);
         Type entry = bound.GetTypes()[0];
         object caller = Activator.CreateInstance(entry);
         MethodInfo step = _privateMethod(entry, "Step");
@@ -112,10 +112,8 @@ void measure_shared_calls() {
     var plugin = AssemblyLoadContext.CreateCollectible("plugin");
     try {
         Assembly shared = owner.LoadFromPath(_hierarchyLibrary(dir));
-        Assembly bound = client.LoadWithSharedDependencies(_hierarchyClient(dir, false),
-            (parent, file) => file == "demo.hierarchy.zpkg" ? shared : null);
-        Assembly library = plugin.LoadWithSharedDependencies(_implementation(dir),
-            (parent, file) => file == "demo.hierarchy.zpkg" ? shared : null);
+        Assembly bound = client.Load(_hierarchyClient(dir, false), shared);
+        Assembly library = plugin.Load(_implementation(dir), shared);
         Type entry = bound.GetTypes()[0];
         object caller = Activator.CreateInstance(entry);
         MethodInfo batch = _privateMethod(entry, "Batch");

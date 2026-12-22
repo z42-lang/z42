@@ -37,12 +37,13 @@ void test_shared_generic_base() {
             + " public class Special : Box<int> { public Special() : base(3) { } public override int Read() { return 99; } }"
             + " public class Text : Box<string> { public Text() : base(\"abc\") { } }", true);
         Assembly shared = owner.LoadFromPath(path);
-        Assembly bound = client.LoadWithSharedDependencies(plugin, (parent, file) => file == "demo.generic.zpkg" ? shared : null);
+        Assembly bound = client.Load(plugin, shared);
         Type leaf = _initType(bound, "Leaf");
         object instance = Activator.CreateInstance(leaf);
         MethodInfo read = _privateMethod(leaf, "Read");
         Assert.True(read.ReturnType == typeof(int));
         Assert.Equal("demo.generic", leaf.BaseType.Assembly.PackageName);
+        Assert.True(Object.ReferenceEquals(shared, leaf.BaseType.Assembly));
         Assert.True(leaf.BaseType == shared.GetTypes()[0].MakeGenericType(new Type[] { typeof(int) }));
         Assert.Equal(42, (int)read.Invoke(instance, new object[0]));
         Type text = _initType(bound, "Text");

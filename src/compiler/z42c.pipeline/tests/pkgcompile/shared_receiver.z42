@@ -15,8 +15,7 @@ long _exerciseSharedReceiver(string library, string client) {
         Assembly shared = source.LoadFromPath(library);
         Type counter = shared.GetTypes()[0];
         Type other = duplicate.LoadFromPath(library).GetTypes()[0];
-        Assembly bound = consumer.LoadWithSharedDependencies(client,
-            (parent, file) => file == "demo.counter.zpkg" ? shared : null);
+        Assembly bound = consumer.Load(client, shared);
         Type entry = bound.GetTypes()[0];
         object caller = Activator.CreateInstance(entry);
         object instance = Activator.CreateInstance(counter);

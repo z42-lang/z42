@@ -55,8 +55,7 @@ long _runHierarchy(string library, string consumer, string factory) {
         Type leaf = _initType(shared, "Leaf");
         object instance = Activator.CreateInstance(leaf);
         object foreign = Activator.CreateInstance(_initType(other.LoadFromPath(library), "Leaf"));
-        Assembly bound = client.LoadWithSharedDependencies(consumer,
-            (parent, file) => file == "demo.hierarchy.zpkg" ? shared : null);
+        Assembly bound = client.Load(consumer, shared);
         Type callerType = bound.GetTypes()[0];
         object caller = Activator.CreateInstance(callerType);
         MethodInfo step = _privateMethod(callerType, "Step");
@@ -69,7 +68,7 @@ long _runHierarchy(string library, string consumer, string factory) {
         try { step.Invoke(caller, new object[] { foreign }); }
         catch (InvalidOperationException ex) { rejected = true; }
         Assert.True(rejected);
-        Type maker = client.LoadWithSharedDependencies(factory, (parent, file) => file == "demo.hierarchy.zpkg" ? shared : null).GetTypes()[0];
+        Type maker = client.Load(factory, shared).GetTypes()[0];
         object made = _privateMethod(maker, "Make").Invoke(Activator.CreateInstance(maker), new object[0]);
         Assert.True(made.GetType() == leaf);
         MethodInfo next = _privateMethod(counter, "Next");
