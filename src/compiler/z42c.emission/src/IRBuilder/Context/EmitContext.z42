@@ -514,13 +514,23 @@ public sealed partial class EmitContext {
         return TypeSubst.Apply(type, this.UnionTypeArgs);
     }
 
-    // Z42Type → IrType 标签（z42c.ir 是无依赖叶子不能引用 Z42Type，故映射在 semantics 侧）。
+    // 与 TypeFacts.ArithmeticResult 一致，8/16 位整数和 uint 使用 int 运算。
+    internal static int ArithmeticTag(int tag) {
+        if (tag == IrType.I8 || tag == IrType.U8 || tag == IrType.I16 || tag == IrType.U16 || tag == IrType.U32) {
+            return IrType.I32;
+        }
+        return tag;
+    }
+
+    internal TypedReg EmitConvert(TypedReg value, int tag) {
+        TypedReg result = this.Alloc(tag);
+        this.Emit(new ConvertInstr(result, value));
+        return result;
+    }
+
+    // 内建标量也用 Z42ClassType 表示，先查基元标签再回退到引用类型。
     public int ToIrType(Z42Type t) {
         if (t is Z42VoidType) { return IrType.Void; }
-        // unify-value-types Phase 1（2.2 双路）：翻转后内建（int→Int32 phantom struct）以 Z42ClassType
-        // 承载——按名归一到内建 IR 标签，须在通用 ClassType→Ref 之前。IsBuiltin 覆盖 Scalar 值类型 +
-        // string/object；IrTag 保留 string→Str、object→Ref（与历史 PrimTag 逐字节同义）。翻转前无内建名
-        // Z42ClassType 流经此处（源码不以 wrapper/FQ 名声明类型），故此分支当前对 self-host 输出中立。
         if (t is Z42ClassType) {
             if ((t as Z42ClassType).UnionCases != null) {
                 return UnionStorageLayout.WideFor(t) == null ? IrType.I64 : IrType.Ref;
@@ -538,23 +548,7 @@ public sealed partial class EmitContext {
         return IrType.Unknown;
     }
 
-    // prim 名（关键字或 BCL 包装名，ResolveType 不规范化）→ IrType 标签。
-    public int PrimTag(string n) {
-        if (n == "int" || n == "Int32") { return IrType.I32; }
-        if (n == "long" || n == "Int64") { return IrType.I64; }
-        if (n == "sbyte" || n == "SByte") { return IrType.I8; }
-        if (n == "short" || n == "Int16") { return IrType.I16; }
-        if (n == "byte" || n == "Byte") { return IrType.U8; }
-        if (n == "ushort" || n == "UInt16") { return IrType.U16; }
-        if (n == "uint" || n == "UInt32") { return IrType.U32; }
-        if (n == "ulong" || n == "UInt64") { return IrType.U64; }
-        if (n == "float" || n == "Single") { return IrType.F32; }
-        if (n == "double" || n == "Double") { return IrType.F64; }
-        if (n == "bool" || n == "Boolean") { return IrType.Bool; }
-        if (n == "char" || n == "Char") { return IrType.Char; }
-        if (n == "string" || n == "String") { return IrType.Str; }
-        return IrType.Ref;   // object / 未知 → ref
-    }
+    public int PrimTag(string n) { return PrimModel.IrTag(n); }
 }
 
 

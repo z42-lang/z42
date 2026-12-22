@@ -73,7 +73,7 @@ public sealed class OperatorEmitter {
         // fix-enum-bitwise：enum 结果的**载荷域**是 i64（z42 每个枚举 long 背书）——
         // ToIrType(enum)=Ref 是引用语义，位运算产物是标量，须 Alloc I64。
         int dIr = Z42.Symbols.TypeFacts.IsEnum(b.Type()) ? IrType.I64 : this._ctx.ToIrType(b.Type());
-        TypedReg d = this._ctx.Alloc(dIr);
+        TypedReg d = this._ctx.Alloc(EmitContext.ArithmeticTag(dIr));
         if (op == "-") { this._ctx.Emit(new SubInstr(d, a, c)); }
         else if (op == "*") { this._ctx.Emit(new MulInstr(d, a, c)); }
         else if (op == "/") { this._ctx.Emit(new DivInstr(d, a, c)); }
@@ -108,7 +108,13 @@ public sealed class OperatorEmitter {
             this._ctx.Emit(new AddInstr(d, a, c));
         }
         else { this._ctx.Emit(new AddInstr(d, a, c)); }   // && / || → CG-1E-2（占位）
-        return d;
+        return this._finishArithmetic(d, dIr);
+    }
+
+    // 整数运算的物理结果是 i64。提升后的值在写回和作为表达式结果使用前只截位一次。
+    private TypedReg _finishArithmetic(TypedReg value, int tag) {
+        if (value.Type == tag) { return value; }
+        return this._ctx.EmitConvert(value, tag);
     }
 
     // fix-ushr：`>>>` 的左操作数重解释为同宽无符号（signed 窄数先 Convert 截位零扩展；
@@ -122,9 +128,7 @@ public sealed class OperatorEmitter {
         else if (n == "int")   { u = IrType.U32; }
         else if (n == "long")  { u = IrType.U64; }
         if (u == 0) { return x; }
-        TypedReg d = this._ctx.Alloc(u);
-        this._ctx.Emit(new ConvertInstr(d, x));
-        return d;
+        return this._ctx.EmitConvert(x, u);
     }
 
     // 比较 → bool（操作数类型透传到指令文本）。
@@ -219,10 +223,11 @@ public sealed class OperatorEmitter {
             this._ctx.Emit(new CopyInstr(result, value));
         }
         TypedReg one = this._ctx.Alloc(IrType.I64);
-        TypedReg next = this._ctx.Alloc(tag);
+        TypedReg next = this._ctx.Alloc(EmitContext.ArithmeticTag(tag));
         this._ctx.Emit(new ConstI64Instr(one, "1"));
         if (increment) { this._ctx.Emit(new AddInstr(next, value, one)); }
         else { this._ctx.Emit(new SubInstr(next, value, one)); }
+        next = this._finishArithmetic(next, tag);
         this._ee._emitStoreTo(target, next);
         // 前置返回计算出的新值，不能借用下一个实参仍可能改写的目标槽。
         return prefix ? next : result;
