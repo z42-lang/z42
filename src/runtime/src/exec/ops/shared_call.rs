@@ -10,34 +10,54 @@ fn rejected(ctx: &VmContext, module: &Module, class: &str, message: String) -> a
 }
 
 pub(crate) fn invoke_virtual(
-    ctx: &VmContext, target: &SharedTarget, method: &str, args: &[Value],
+    ctx: &VmContext, caller: &Module, target: &SharedTarget, method: &str, args: &[Value],
 ) -> anyhow::Result<ExecOutcome> {
     let Some(Value::Object(obj)) = args.first() else { anyhow::bail!("Missing shared receiver") };
-    let (row, func) = match private_dispatch::instance_target(&target.module, obj.type_desc(), method, args.len() - 1) {
-        Ok(pair) => pair,
+    let call = match target.bind_virtual(caller, obj.type_desc(), method) {
+        Ok(call) => call,
         Err(message) => return rejected(ctx, &target.module, "Std.InvalidOperationException", message),
     };
+    let target = call.owner;
+    let row = call.row;
+    let func = &target.module.functions[row];
+    if let Err(message) = private_dispatch::check_body(&target.module, row) {
+        return rejected(ctx, &target.module, "Std.InvalidOperationException", message);
+    }
     if !private_dispatch::shared_signature(&target.module, func, args.len()) {
         return rejected(ctx, &target.module, "Std.InvalidOperationException", format!("Unsupported shared call {method}"));
     }
-    invoke(ctx, target, row, args)
+    // Slot binding already proved the receiver belongs to the implementation's
+    // lineage. Do not look it up in the registry a second time.
+    execute(ctx, target, row, args)
 }
 
 pub(crate) fn invoke(
+    ctx: &VmContext, call: crate::metadata::private_binding::BoundCall<'_>,
+    guard: &crate::metadata::private_imports::ReceiverGuard, args: &[Value],
+) -> anyhow::Result<ExecOutcome> {
+    let module = &call.owner.module;
+    let func = call.function();
+    if !func.is_static {
+        if matches!(args.first(), Some(Value::Null)) {
+            return rejected(ctx, module, "Std.NullReferenceException", format!("Null receiver for {}", func.name));
+        }
+        let valid = matches!(args.first(), Some(Value::Object(obj)) if guard.accepts(obj.type_desc().id, || {
+            declaration_owner_name(&func.name).and_then(|n| module.type_registry.get(n))
+                .is_some_and(|td| ctx.loader().private_assignable(td, obj.type_desc()))
+        }));
+        if !valid {
+            return rejected(ctx, module, "Std.InvalidOperationException", format!("Invalid shared receiver for {}", func.name));
+        }
+    }
+    execute(ctx, call.owner, call.row, args)
+}
+
+fn execute(
     ctx: &VmContext, target: &SharedTarget, row: usize, args: &[Value],
 ) -> anyhow::Result<ExecOutcome> {
     let module = &target.module;
     let func = &module.functions[row];
     let _pins = ctx.heap().pin_all(args.iter().copied());
-    let owner = declaration_owner_name(&func.name).ok_or_else(|| anyhow::anyhow!("Missing shared owner"))?;
-    if !func.is_static {
-        if matches!(args.first(), Some(Value::Null)) {
-            return rejected(ctx, module, "Std.NullReferenceException", format!("Null receiver for {}", func.name));
-        }
-        if !args.first().is_some_and(|value| target.accepts(owner, value)) {
-            return rejected(ctx, module, "Std.InvalidOperationException", format!("Invalid shared receiver for {}", func.name));
-        }
-    }
     for (ty, value) in func.param_types().iter().zip(args).skip(usize::from(!func.is_static)) {
         if !matches!((crate::zpkg::index::type_names::builtin_keyword(ty), value),
             (Some("string"), Value::Str(_) | Value::Null) | (Some("int" | "long"), Value::I64(_))
@@ -48,6 +68,7 @@ pub(crate) fn invoke(
     }
     let _sync = ctx.exec().enter_no_suspend();
     if func.is_static {
+        let owner = declaration_owner_name(&func.name).ok_or_else(|| anyhow::anyhow!("Missing shared owner"))?;
         if let Err(exc) = ctx.initialization().ensure_private_init(module, owner) {
             return Ok(ExecOutcome::Thrown(exc));
         }
@@ -65,7 +86,7 @@ pub(crate) fn construct(
         .map_err(anyhow::Error::msg)?;
     let mut pins = ctx.heap().pinned_roots();
     for arg in args { pins.pin(*arg); }
-    if let Err(exc) = ctx.initialization().ensure_private_init(&target.module, class) {
+    if let Err(exc) = ctx.initialization().ensure_private_construction(&target.module, td) {
         return Ok(ExecOutcome::Thrown(exc));
     }
     let obj = super::obj_new::alloc_default(ctx, td, TypeArgs::empty(), Some(ReflectedTypeKey::Definition(td.id)));
@@ -80,7 +101,7 @@ pub(crate) fn construct(
         let mut call = Vec::with_capacity(args.len() + 1);
         call.push(obj);
         call.extend_from_slice(args);
-        match invoke(ctx, target, row, &call)? {
+        match execute(ctx, target, row, &call)? {
             ExecOutcome::Returned(_) => {}
             other => return Ok(other),
         }

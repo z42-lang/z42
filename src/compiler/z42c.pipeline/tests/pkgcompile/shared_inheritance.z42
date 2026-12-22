@@ -7,7 +7,11 @@ using Z42.Package;
 
 string _hierarchyLibrary(string dir) {
     CompileInputs input = _inputs("namespace SharedModel;"
-        + " public class Counter { public int Number; public Counter(int n) { this.Number = n; }"
+        + " public class Counter { public int Number; public object Saved;"
+        + " public static int Seed; static Counter() { Seed = 100; }"
+        + " public Counter(int n) { this.Number = Seed / n; }"
+        + " public void Save(object item) { this.Saved = item; }"
+        + " public object Recall() { return this.Saved; }"
         + " public virtual int Next() { this.Number = this.Number + 1; return this.Number; }"
         + " public int Read() { return this.Number; } }"
         + " public class DoubleCounter : Counter { public DoubleCounter() : base(10) { }"
@@ -25,6 +29,9 @@ string _hierarchyClient(string dir, bool factory) {
     // The manifest names only Counter. The receiver's exact class is unknown to this caller.
     CompileInputs input = _inputs(factory ? "namespace Consumer; using SharedModel; public class Maker { public Leaf Make() { return new Leaf(); } }"
         : "namespace Consumer; using SharedModel; public class Caller {"
+        + " public bool Accept(object value) { return value is Counter; }"
+        + " public Counter Cast(object value) { return value as Counter; }"
+        + " public int Batch(Counter value) { int total = 0; for (int i = 0; i < 512; i++) { total = total + value.Read(); } return total; }"
         + " public int Step(Counter value) { return value.Next(); }"
         + " public int Read(Counter value) { return value.Read(); } }", "lib");
     input.Name = factory ? "demo.maker" : "demo.consumer";
@@ -62,7 +69,7 @@ long _runHierarchy(string library, string consumer, string factory) {
         try { step.Invoke(caller, new object[] { foreign }); }
         catch (InvalidOperationException ex) { rejected = true; }
         Assert.True(rejected);
-        Type maker = client.LoadWithSharedDependencies(factory, (parent, file) => shared).GetTypes()[0];
+        Type maker = client.LoadWithSharedDependencies(factory, (parent, file) => file == "demo.hierarchy.zpkg" ? shared : null).GetTypes()[0];
         object made = _privateMethod(maker, "Make").Invoke(Activator.CreateInstance(maker), new object[0]);
         Assert.True(made.GetType() == leaf);
         MethodInfo next = _privateMethod(counter, "Next");

@@ -40,10 +40,9 @@ pub(super) unsafe extern "C" fn bind_callee(
     };
     let name_str = unsafe { abi_str(name) }.unwrap_or("<invalid>");
     // The caller cannot prepare a local plan or cache a foreign row number.
-    if let Some(target) = module.private.as_ref().and_then(|p| p.imports.target(name_str)) {
-        let Some((_, callee)) = target.module.function_row(name_str) else {
-            return ComponentStatus::INVALID_ARGUMENT;
-        };
+    let Ok(imported) = module.private_call(name_str) else { return ComponentStatus::INVALID_ARGUMENT };
+    if let Some((call, _)) = imported {
+        let callee = call.function();
         *out_func = (callee as *const Function).cast();
         *out_fn_id = UNRESOLVED;
         return ComponentStatus::UNAVAILABLE;

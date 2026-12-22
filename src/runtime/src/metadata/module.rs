@@ -47,19 +47,19 @@ impl PrivateLinkage {
         true
     }
 
-    pub(crate) fn has_references(&self) -> bool { !self.references.is_empty() || !self.imports.targets.is_empty() }
+    pub(crate) fn has_references(&self) -> bool { !self.references.is_empty() || !self.imports.is_empty() }
 
     /// A previously marked target already has its entire transitive closure
     /// traced. Its slot cannot dangle, even if this owner is reclaimed.
     pub(crate) fn needs_tracing(&self, marked: &dyn Fn(&Value) -> bool) -> bool {
         let fields = self.fields.lock();
         self.references.iter().any(|name| !marked(&fields[name]))
-            || self.imports.handles.lock().iter().any(|(_, value)| !marked(value))
+            || self.imports.needs_tracing(marked)
     }
 
     pub(crate) fn visit_references(&self, visit: &mut dyn FnMut(&str, &Value)) {
         let fields = self.fields.lock();
-        for (key, handle) in self.imports.handles.lock().iter() { visit(key, handle); }
+        self.imports.visit_references(visit);
         for name in &self.references {
             let value = &fields[name];
             if !matches!(value, Value::Null) { visit(name, value); }
@@ -69,7 +69,7 @@ impl PrivateLinkage {
     /// Marking is over. Never expose white targets between incremental sweep slices.
     pub(crate) fn clear_references(&self) {
         let mut fields = self.fields.lock();
-        self.imports.handles.lock().clear();
+        self.imports.clear_references();
         for name in &self.references {
             *fields.get_mut(name).unwrap() = Value::Null;
         }

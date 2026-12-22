@@ -110,7 +110,7 @@ pub(crate) struct ContextRegistry {
     /// need not scan active plugins or the history of reclaimed contexts.
     pending: ContextLiveness,
     // Non-owning descriptor addresses, valid until the assembly is detached.
-    interface_owners: HashMap<usize, AssemblyId>,
+    type_owners: HashMap<usize, AssemblyId>,
     /// Number of contexts in `Unloading` state. GC gates its per-object liveness
     /// hook on this being > 0 (zero-cost when no unload is in flight). `Arc` so
     /// the GC can read it cheaply without locking the registry.
@@ -205,7 +205,7 @@ impl ContextRegistry {
                 module: None,
             })]),
             pending: ContextLiveness::default(),
-            interface_owners: HashMap::new(),
+            type_owners: HashMap::new(),
             static_modules: HashMap::new(),
             static_owners: Arc::new(AtomicUsize::new(0)),
             unloading_count: Arc::new(AtomicUsize::new(0)),
@@ -245,7 +245,7 @@ impl ContextRegistry {
         &mut self, ctx: ContextId, name: &str, mut module: Module,
         imports: crate::metadata::private_imports::PrivateImports,
     ) -> Result<AssemblyId, ContextLoadError> {
-        for target in imports.targets.values() {
+        for target in imports.targets() {
             let state = self.assembly_context(target.assembly).and_then(|id| self.context_state(id));
             if state != Some(ContextState::Active) { return Err(ContextLoadError::Inactive); }
         }
@@ -264,8 +264,8 @@ impl ContextRegistry {
             self.static_owners.store(self.static_modules.len(), Ordering::Release);
         }
         if owner.is_collectible {
-            for td in module.type_registry.values().filter(|td| !td.own_iface_slots().is_empty()) {
-                self.interface_owners.insert(Arc::as_ptr(td) as usize, aid);
+            for td in module.type_registry.values() {
+                self.type_owners.insert(Arc::as_ptr(td) as usize, aid);
             }
         }
         self.assemblies.insert(aid.0, AssemblyEntry {
@@ -380,7 +380,7 @@ impl ContextRegistry {
                         assemblies.insert(aid);
                         for td in module.type_registry.values() {
                             let address = Arc::as_ptr(td) as usize;
-                            self.interface_owners.remove(&address);
+                            self.type_owners.remove(&address);
                             self.pending.td_to_ctx.remove(&address);
                             self.pending.definitions.remove(&td.id);
                             types.insert(td.id);
@@ -395,9 +395,9 @@ impl ContextRegistry {
         if !to_reclaim.is_empty() {
             self.static_owners.store(self.static_modules.len(), Ordering::Release);
             if let Some(target) = crate::metadata::reflection::unload_index_target(
-                self.interface_owners.len(), self.interface_owners.capacity(),
+                self.type_owners.len(), self.type_owners.capacity(),
             ) {
-                self.interface_owners.shrink_to(target);
+                self.type_owners.shrink_to(target);
             }
             if let Some(target) = crate::metadata::reflection::unload_index_target(
                 self.static_modules.len(), self.static_modules.capacity(),
@@ -526,8 +526,8 @@ impl ContextRegistry {
         })
     }
 
-    pub(crate) fn private_interface_owner(&self, td: &TypeDesc) -> Option<(AssemblyId, Arc<Module>)> {
-        let id = *self.interface_owners.get(&(std::ptr::from_ref(td) as usize))?;
+    pub(crate) fn private_type_owner(&self, td: &TypeDesc) -> Option<(AssemblyId, Arc<Module>)> {
+        let id = *self.type_owners.get(&(std::ptr::from_ref(td) as usize))?;
         Some((id, self.assembly_module(id)?))
     }
 

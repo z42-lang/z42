@@ -1,6 +1,6 @@
 //! Synchronous execution of assembly-local code on the caller's VM and heap.
 use super::*;
-use crate::metadata::private_dispatch::{check_body, instance_target, lineage};
+use crate::metadata::{private_dispatch::check_body, private_binding::BoundCall, private_imports::SharedTarget};
 
 fn invalid(message: impl Into<String>) -> BuiltinError {
     BuiltinError::InvalidOperation(message.into())
@@ -15,12 +15,12 @@ pub(super) fn run(
 ) -> Result<Value, BuiltinError> {
     let func = &module.functions[row];
     invoke::invoke_arity_check(&func.name, func.param_count, args.len()).map_err(BuiltinError::from_exception)?;
-    if let Some(private) = module.private.as_ref().filter(|p| !p.imports.targets.is_empty()) {
-        for (tag, value) in func.param_types().iter().zip(args) {
-            let Some(target) = private.imports.type_target(tag) else { continue };
-            if !matches!(value, Value::Null) && !target.accepts(tag, value) {
-                return Err(invalid(format!("Argument belongs to a different declaration of {tag}")));
-            }
+    for (tag, value) in func.param_types().iter().zip(args).skip(usize::from(!func.is_static)) {
+        let Some(td) = crate::metadata::private_binding::class(module, tag) else { continue };
+        if !matches!(value, Value::Null)
+            && !matches!(value, Value::Object(obj) if ctx.loader().private_assignable(td, obj.type_desc()))
+        {
+            return Err(invalid(format!("Argument belongs to a different declaration of {tag}")));
         }
     }
     check_body(module, row).map_err(invalid)?;
@@ -51,16 +51,14 @@ pub(super) fn call(
             return Err(invalid("Missing collectible receiver"));
         };
         let actual = receiver.type_desc();
-        if !lineage(&module, actual).any(|td| std::ptr::eq(td, &**owner)) {
-            return Err(invalid("Receiver belongs to a different declaration"));
-        }
-        if !std::ptr::eq(actual, &**owner) && func.method_flags & crate::zpkg::ir::METHOD_FLAG_VIRTUAL != 0 {
-            let slot = TypeDesc::derive_simple_method_name(&owner.name, &func.name);
-            let (target, method) = instance_target(&module, actual, slot, args.len() - 1).map_err(invalid)?;
-            if method.visibility != func.visibility || method.param_types().get(1..) != func.param_types().get(1..) {
-                return Err(invalid("Invalid collectible override"));
-            }
-            return run(ctx, assembly, &module, target, args);
+        if !std::ptr::eq(actual, &**owner) {
+            let target = ctx.loader().private_derived(owner, actual)
+                .ok_or_else(|| invalid("Receiver belongs to a different declaration"))?;
+            let slot = TypeDesc::derive_simple_method_name(&owner.name, &name);
+            let owner = SharedTarget { assembly, module };
+            let contract = BoundCall { owner: &owner, row };
+            let call = target.dispatch(actual, slot, contract).map_err(invalid)?;
+            return run(ctx, call.owner.assembly, &call.owner.module, call.row, args);
         }
     }
     run(ctx, assembly, &module, row, args)
@@ -92,7 +90,7 @@ pub(super) fn construct(
         None if ctors.is_empty() && constructor.is_none() => None,
         None => return Err(invalid("No matching collectible constructor")),
     };
-    ctx.initialization().ensure_private_init(&module, &td.name).map_err(BuiltinError::Thrown)?;
+    ctx.initialization().ensure_private_construction(&module, &td).map_err(BuiltinError::Thrown)?;
     let key = ReflectedTypeKey::Definition(td.id);
     let obj = crate::exec::ops::obj_new::alloc_default(ctx, &td, crate::object::TypeArgs::empty(), Some(key));
     if matches!(obj, Value::Null) { return Err(invalid("Private instance allocation failed")); }

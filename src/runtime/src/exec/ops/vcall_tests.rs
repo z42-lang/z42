@@ -732,8 +732,8 @@ fn imported_receiver_uses_the_bound_virtual_slot_without_caching_a_host_id() {
     let mut caller = module("Caller", vec![]);
     caller.prepare_private_statics(crate::object::identity::AssemblyId(23));
     let imports = &mut caller.private.as_mut().unwrap().imports;
-    imports.targets.insert("lib.zpkg".into(), target);
-    imports.owners.insert("Demo.Entry".into(), "lib.zpkg".into());
+    imports.bind("lib.zpkg".into(), target, Value::Null);
+    imports.fixture_symbol("lib.zpkg", "Demo.Entry");
     let ic = VCallIc::default();
     let mut regs = [receiver, Value::Null];
     for _ in 0..2 {
@@ -767,4 +767,50 @@ fn private_inheritance_rejects_missing_cyclic_and_unrelated_declarations() {
     dep.type_registry.insert(base.name.clone(), Arc::new(base));
     dep.prepare_private_statics(crate::object::identity::AssemblyId(23));
     assert!(instance_target(&dep, &leaf, "Run", 0).unwrap_err().contains("Invalid private method owner"));
+}
+
+#[test]
+fn shared_slots_require_a_declared_member_and_compatible_override() {
+    use crate::metadata::private_imports::SharedTarget;
+    use crate::object::identity::AssemblyId;
+    use crate::zpkg::ir::{METHOD_FLAG_SEALED, METHOD_FLAG_VIRTUAL};
+    let ctx = VmContext::new();
+    let Value::Object(base) = object(&ctx, "Base", "Run", "Base.Run") else { unreachable!() };
+    let Value::Object(child) = object(&ctx, "Child", "Run", "Child.Run") else { unreachable!() };
+    let mut td = child.type_desc().clone();
+    td.base_name = Some("Base".into());
+    td.vtable_index.insert("Extra".into(), 1);
+    td.vtable.push(("Extra".into(), "Child.Extra".into()));
+    let td = Arc::new(td);
+    for (flags, child_flags, ret, expected) in [
+        (0, 0, "int", Some("Base.Run")),
+        (METHOD_FLAG_VIRTUAL, 0, "int", Some("Base.Run")),
+        (METHOD_FLAG_VIRTUAL, METHOD_FLAG_VIRTUAL, "int", Some("Child.Run")),
+        (METHOD_FLAG_VIRTUAL, METHOD_FLAG_VIRTUAL, "string", None),
+        (METHOD_FLAG_VIRTUAL | METHOD_FLAG_SEALED, METHOD_FLAG_VIRTUAL, "int", None),
+    ] {
+        let mut declared = method("Base.Run", 1);
+        declared.param_types = Box::new(["Base".into()]);
+        declared.method_flags = flags;
+        let mut implementation = method("Child.Run", 2);
+        implementation.param_types = Box::new(["Child".into()]);
+        implementation.ret_type = ret.into();
+        implementation.method_flags = child_flags;
+        let mut library = module("Shared", vec![declared, implementation, method("Child.Extra", 3)]);
+        library.type_registry.insert("Base".into(), base.clone_type_desc());
+        library.type_registry.insert("Child".into(), td.clone());
+        let target = SharedTarget { assembly: AssemblyId(1), module: Arc::new(library) };
+        let mut caller = module("Caller", vec![]);
+        caller.prepare_private_statics(AssemblyId(2));
+        let imports = &mut caller.private.as_mut().unwrap().imports;
+        imports.bind("lib.zpkg".into(), target.clone(), Value::Null);
+        imports.fixture_symbol("lib.zpkg", "Base");
+        let bound = target.bind_virtual(&caller, &td, "Run");
+        assert_eq!(bound.as_ref().ok().map(|c| c.function().name.as_str()), expected);
+        assert!(target.bind_virtual(&caller, &td, "Extra").is_err());
+        caller.private.as_mut().unwrap().imports.fixture_symbol("lib.zpkg", "Child");
+        if child_flags == 0 {
+            assert!(target.bind_virtual(&caller, &td, "Run").unwrap_err().contains("Ambiguous"));
+        }
+    }
 }

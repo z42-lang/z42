@@ -1,5 +1,5 @@
 //! Collectible method validation shared by reflection and private dispatch.
-use super::{Function, Module};
+use super::{Function, Module, private_binding::{instance_method, lineage, slot}};
 use crate::object::TypeDesc;
 use crate::zpkg::{Instruction, Terminator, ir};
 
@@ -24,23 +24,12 @@ pub(crate) fn declaration_owner_name(qualified: &str) -> Option<&str> {
     separator.map(|offset| &qualified[..offset])
 }
 
-/// Start with the actual descriptor, never with a same-named declaration
-/// from another assembly. Only follow base links resolved in this module.
-pub(crate) fn lineage<'a>(module: &'a Module, td: &'a TypeDesc) -> impl Iterator<Item = &'a TypeDesc> {
-    let first = module.type_registry.get(&td.name).map(|d| &**d)
-        .filter(|decl| std::ptr::eq(*decl, td));
-    std::iter::successors(first, move |current| {
-        let name = current.base_name.as_deref()?;
-        // A private registry omits Std.Object, so even merged local links can carry base_unmerged.
-        if matches!(name, "Std.Object" | "object") { return None; }
-        module.type_registry.get(name).map(|d| &**d)
-    }).take(module.type_registry.len()).take_while(|decl| decl.type_params().is_empty())
-}
 
 pub(crate) fn constructible(module: &Module, td: &TypeDesc) -> bool {
     if td.class_flags & ir::CLASS_FLAG_ABSTRACT != 0 { return false; }
     let mut child: Option<&TypeDesc> = None;
-    for decl in lineage(module, td) {
+    for entry in lineage(module, td) {
+        let decl = entry.td;
         if !decl.id.is_resolved() || super::statics::is_module_pseudo_type(&decl.name)
             || decl.class_flags & (ir::CLASS_FLAG_INTERFACE | ir::CLASS_FLAG_STRUCT
                 | ir::CLASS_FLAG_DELEGATE | ir::CLASS_FLAG_HAS_INLINE_STRUCT) != 0
@@ -65,7 +54,7 @@ fn base_constructor(module: &Module, caller: &Function, callee: &Function) -> bo
         else { return false };
     td.own_constructors().iter().any(|name| **name == caller.name)
         && lineage(module, td).nth(1).is_some_and(|base| {
-            base.own_constructors().iter().any(|name| **name == callee.name)
+            base.td.own_constructors().iter().any(|name| **name == callee.name)
         })
 }
 
@@ -152,6 +141,8 @@ fn check_function<'a>(module: &'a Module, func: &Function, pending: &mut Vec<(&'
             match op {
                 StaticGet(site) if module.private.as_ref().and_then(|p| p.read(&site.field)).is_some() => {}
                 StaticSet(site) if module.private.as_ref().and_then(|p| p.read(&site.field)).is_some() => {}
+                IsInstance(site) if super::private_binding::class(module, &site.class_name).is_some() => {}
+                AsCast(site) if super::private_binding::class(module, &site.class_name).is_some() => {}
                 VCall(site) if site.method_type_args.is_empty() => {
                     if let Some((interface, member)) = site.method.rsplit_once('#') {
                         check_interface_slot(module, interface, member, site.args.len())?;
@@ -163,15 +154,18 @@ fn check_function<'a>(module: &'a Module, func: &Function, pending: &mut Vec<(&'
                     if let Some(row) = ctor.row { pending.push((&ctor.target.module, row)); }
                 }
                 Call(site) => {
-                    if let Some(target) = module.private.as_ref().and_then(|p| p.imports.target(&site.func)) {
-                        let (row, callee) = target.module.function_row(&site.func)
-                            .ok_or_else(|| format!("Missing shared method {}", site.func))?;
+                    if let Some((call, _)) = module.private_call(&site.func)? {
+                        let target = call.owner;
+                        let callee = call.function();
+                        let base_ctor = !callee.is_static && site.args.first() == Some(&0)
+                            && base_constructor(module, func, callee)
+                            && shared_parameters(callee, site.args.len());
                         if !site.method_type_args.is_empty() || callee.name != *site.func
-                            || !shared_signature(&target.module, callee, site.args.len())
+                            || !(base_ctor || shared_signature(&target.module, callee, site.args.len()))
                         {
                             return Err(format!("Unsupported shared call {}", site.func));
                         }
-                        pending.push((&target.module, row));
+                        pending.push((&target.module, call.row));
                         continue;
                     }
                     let (row, callee) = module.function_row(&site.func)
@@ -232,27 +226,17 @@ fn check_interface_slot(module: &Module, interface: &str, member: &str, arity: u
 pub(crate) fn instance_target<'m>(
     module: &'m Module, td: &TypeDesc, method: &str, arity: usize,
 ) -> Result<(usize, &'m Function), String> {
-    if !module.type_registry.get(&td.name).is_some_and(|decl| std::ptr::eq(&**decl, td))
-        || !td.type_params().is_empty()
-    {
-        return Err(format!("Invalid collectible receiver for {method}"));
-    }
     let direct;
-    let name = match td.vtable_index.get(method).and_then(|&slot| td.vtable.get(slot)) {
-        Some((_, target)) => target.as_str(),
+    let name = match slot(td, method) {
+        Some(target) => target,
         None if method.contains('#') => return Err(format!("Missing private interface slot {method}")),
         None => {
             direct = format!("{}.{method}", td.name);
             &direct
         }
     };
-    let (row, func) = module.function_row(name).ok_or_else(|| format!("Missing private method {name}"))?;
-    let owner = declaration_owner_name(name)
-        .and_then(|n| lineage(module, td).find(|d| d.name == n))
-        .ok_or_else(|| format!("Invalid private method owner {name}"))?;
-    if owner.cctor_func() == Some(name) || func.is_static || func.param_count != arity + 1 || func.name != name
-        || owner.own_constructors().iter().any(|key| &**key == name)
-    {
+    let (owner, row, func) = instance_method(module, td, name)?;
+    if owner.import.is_some() || func.param_count != arity + 1 {
         return Err(format!("Unsupported private method {name}"));
     }
     check_body(module, row)?;

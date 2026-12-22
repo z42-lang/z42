@@ -127,7 +127,7 @@ public sealed class AssemblyLoadContext {
     /// 回调返回活动可卸载上下文的程序集或 null。返回 null 时继续查找同目录依赖。
     /// 共享依赖保留原有静态状态。支持公开非泛型类型的公开非泛型静态和实例方法。
     /// 插件可用 new 调用共享普通类的公开构造器。实例归共享程序集所有。
-    /// 宿主可传入绑定类型或同一程序集内的派生类实例。虚调用执行实际类型的重写，同名副本不能互换。
+    /// 宿主可传入绑定类型或显式共享该基类的派生类实例。虚调用执行实际类型的重写，同名副本不能互换。
     /// @throws ArgumentNullException resolveDependency 为空。
     /// @throws InvalidOperationException 包名不符或上下文不支持共享。
     public Std.Reflection.Assembly LoadWithSharedDependencies(string zpkgPath,
