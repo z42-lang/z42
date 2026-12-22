@@ -5,7 +5,23 @@ int Mix(int a, int b) {
 
 int Forward(int a, int b) { return Mix(a, b); }
 
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Subtract(int a, int b) { return a - b; }
+
+int Reverse(int a, int b) { return Subtract(b, a); }
+
+int Next(ref int n) {
+    n++;
+    return n;
+}
+
 void Main() {
+    int n = 4;
+    Assert.Equal(1, Reverse(Next(ref n), Next(ref n)));
+    Assert.Equal(6, n);
+    Assert.Equal(1, Reverse(n, Next(ref n)));
+    Assert.Equal(7, n);
+    Assert.Equal(0, Reverse(n, n));
     for (int i = 0; i < 100; i++) {
         int a = i + 3;
         int b = 2 * i - 5;

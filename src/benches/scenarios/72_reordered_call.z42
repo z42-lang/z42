@@ -1,0 +1,15 @@
+// tier: full
+// Expected output: 1000000
+namespace Bench.ReorderedCall;
+using Std.IO;
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Subtract(int value, int delta) { return value - delta; }
+
+int Step(int delta, int value) { return Subtract(value, delta); }
+
+void Main() {
+    int result = 4000000;
+    for (int i = 0; i < 1500000; i++) { result = Step(2, result); }
+    Console.WriteLine(result.ToString());
+}
