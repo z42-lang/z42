@@ -596,7 +596,7 @@ public sealed partial class ClassDescBuilder {
 
     private StrMap _importedLayouts;
 
-    internal void EmitImportedLayouts(IrGenSink sink) {
+    internal void EmitImportedLayouts(IIrGenSink sink) {
         if (this._importedLayouts == null) { return; }
         foreach (var key in this._importedLayouts.Keys()) {
             var desc = this._importedLayouts.Get(key) as IrClassDesc;

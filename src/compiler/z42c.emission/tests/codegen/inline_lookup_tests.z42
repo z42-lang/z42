@@ -145,3 +145,23 @@ void test_inline_rejects_unrelated_virtual_getters_and_local_namesakes() {
     Assert.True(m.Functions[2].Blocks[0].Instrs[0] is CallInstr);
     Assert.Equal(1, m.Functions[3].Blocks[0].InstrCount);
 }
+
+[Test]
+void test_inline_large_site_counts() {
+    IrModule single = InlineLookupFixture.Large(65, false);
+    IrInline.Run(single);
+    Assert.Equal(26, single.Functions[129].Blocks[0].InstrCount);
+    IrModule shared = InlineLookupFixture.Large(65, true);
+    IrInline.Run(shared);
+    Assert.True(shared.Functions[65].Blocks[0].Instrs[0] is CallInstr);
+    Assert.True(shared.Functions[129].Blocks[0].Instrs[0] is CallInstr);
+}
+
+[Test]
+void test_inline_size_limit_is_inclusive() {
+    IrModule m = InlineLookupFixture.Large(2, true);
+    m.Functions[0].Blocks[0].InstrCount = 24;
+    IrInline.Run(m);
+    Assert.Equal(25, m.Functions[2].Blocks[0].InstrCount);
+    Assert.Equal(25, m.Functions[3].Blocks[0].InstrCount);
+}

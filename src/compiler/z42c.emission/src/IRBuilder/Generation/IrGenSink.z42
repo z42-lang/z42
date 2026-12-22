@@ -6,7 +6,12 @@ namespace Z42.Emission;
 
 using Z42.IR;
 
-public sealed class IrGenSink {
+public interface IIrGenSink {
+    void AddFunc(IrFunction f);
+    void AddClass(IrClassDesc c);
+}
+
+public sealed class IrGenSink : IIrGenSink {
     public IrFunction[]  Funcs;   public int Fc;
     public IrClassDesc[] Classes; public int Cc;
 

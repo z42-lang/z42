@@ -14,6 +14,8 @@
 - [src/exec/bytecode/](src/exec/bytecode/)（`op` / `prepare` / `dispatch` / `call_ic` / `cold`）与 [src/exec/fast_mem.rs](src/exec/fast_mem.rs)：全函数定宽 16B `BcOp` 扁平预解码与单层 PC 分发循环、双 64 位对齐寄存器读写及基于 `VmLayout` 的数组/字段/静态成员/追加内联快路径。
 - [src/exec/mod.rs](src/exec/mod.rs) 与 [src/exec/instr/mod.rs](src/exec/instr/mod.rs)：完整 68-opcode 通用执行与精确回退、`execute_blocks::<DEBUG>`、异步挂起与 `resume_entry`、`ref`/`out` 写回及异常处理。
 
+在 `call_ic.rs` 中，虚调用的标量叶子路径和普通嵌套调用共用本次命中的执行计划。进入通用派发时重新执行检查，计划引用不跨安全点缓存。
+
 ## 如何测试验证
 
 在 `src/runtime` 下运行以下命令：

@@ -637,7 +637,7 @@ public sealed class IrGen {
         return key;
     }
 
-    private void _emitSpecializedFreeFn(string specName, SemanticModel model, IrGenSink sink) {
+    private void _emitSpecializedFreeFn(string specName, SemanticModel model, IIrGenSink sink) {
         StrBox rk = this.GenericFnInsts.Get(specName) as StrBox;
         if (rk == null) { return; }
         GenericBodySrc src = this.GenericBodies.Get(rk.Value) as GenericBodySrc;

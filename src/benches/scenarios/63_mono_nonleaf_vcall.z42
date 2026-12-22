@@ -1,0 +1,22 @@
+// tier: full
+// A one-argument method with a field read cannot use the scalar-leaf PIC.
+// Expected output: 6000000
+namespace Bench.MonoNonleaf;
+using Std.IO;
+
+class Counter {
+    public int Step;
+    public virtual int Advance(int n) { return n + this.Step; }
+}
+
+int Drive(Counter c, int count) {
+    int result = 0;
+    for (int i = 0; i < count; i++) { result = c.Advance(result); }
+    return result;
+}
+
+void Main() {
+    Counter c = new Counter();
+    c.Step = 2;
+    Console.WriteLine(Drive(c, 3000000).ToString());
+}

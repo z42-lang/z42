@@ -98,6 +98,12 @@ z42 源码 ──z42c──> z42 IR
 > `ObjNew`/`ArrayNew`/`ArrayNewLit` 改到帧局部 arena 分配、绕过 GC。分析算法（CFG-free 规则表引擎）、
 > 运行时 per-context arena、诊断防线详见 [逃逸分析与栈上分配](escape-analysis.md)。
 
+> **局部分配点去虚化**（`Opt.Devirt`）在生成实例调用时检查当前基本块末尾的八条指令。
+> `EmitContext.FreshTarget` 只追踪接收者的复制和不改写该寄存器的整数常量，直到匹配到本包非泛型引用类的 `obj_new`。
+> 属性访问按访问器键解析，接口调用按完整接口槽匹配实现的注册键，并校验实现确实由该类声明。
+> 未命中、跨块、泛型方法、开放槽和需要隐藏返回槽的接口调用均保留原派发路径。
+> `CallPlan.Instance` 统一构造实例调用。直呼把接收者放在首位，虚调用单独存放接收者，隐藏返回槽都在参数末尾。
+>
 > **基于 sealed 的去虚化（`Opt.Devirt=2048`）**：receiver 静态类型是
 > 本地非泛型 **sealed 类** → 目标编译期唯一 → `CallEmitter._emitCall` **emit 时就地**把 `VCallInstr`
 > 降级为直接 `CallInstr`（天然在 `IrInline` 前，解锁 virtual 方法内联；`VCall` inline pass 吃不进）。
@@ -191,6 +197,7 @@ reads/defs + 单测逐 pass 单独开跑 golden。**顺序**只影响效果不�
 **pass CSE（公共子表达式消除，`Opt.Cse`；跑在 copy-prop / const-fold / dead-branch / licm 之后）**：分两层：
 - **块内稳定值编号（Layer 1）**：对单赋值常量（`ConstI64` / `ConstBool`，按值与目标类型键化）、数组长度、readonly 字段读、纯调用与纯计算 op（arith/cmp/位/一元/convert）建 key，同块同 key 复现即复用首个结果并改写跨块使用点。
 - **单前驱扩展基本块（EBB）CSE（Layer 2，`ExcCount==0`）**：沿唯一前驱边（`predCount[B]==1 && uniquePred[B]==P && P!=B`）向下继承轻量值表（覆盖非单赋值循环变量与原语/字符串 `ArrayGet`，排除 `LoadLocalAddr` 取址槽与 `struct`/`Ref` 数组）。遇寄存器覆写即 kill 依赖项，遇非只读指令（白名单外的一切指令，含 `ArraySet`/`FieldSet`/`Call*`/`LoadElemAddr`）即 kill 全部 `ArrayGet` 项，遇挂起屏障清表；仅当重复单赋值定义的使用全部落在当前块内且命中寄存器后续未被覆写才删指令，多赋值纯计算目标改写为 `CopyInstr`（保写副作用、消除重复算术）。
+- 开启 `CopyProp` 时，EBB 消重可直接记录跨块的寄存器替换，遍历结束后统一改写使用点。仅处理同类型、未取址、单定义的非参数临时寄存器，不重复计算读写计数。多定义写入仍然保留。
 > **安全边界**：① Layer 1 操作数须稳定（`defs==1` 或未重写形参）；Layer 2 允许非单赋值操作数，但严格受单前驱继承 + 逐指令 kill + 块内局部使用判定约束。② `Div`/`Rem` 可入——首个在前，若 trap 则控制流到不了第二个，否则同值。
 > ③ Layer 2 `ArrayGet` 仅限不可变原语与字符串（`I8..Str`），排除按值拷贝的 `struct[]`；任意写内存或调用即清空内存值表。④ 常量与 `convert` key 均含目标类型标签（同值不同目标类型不可复用）。
 
@@ -326,6 +333,8 @@ IrModule = 单 CU，callee 在同模块内解析（函数共享 StringPool → �
   ③ 非递归（`callee.Name ≠ caller.Name`）；④ callee **单块**且终结子 = `RetTerm`（v1 不做多块重贴标签/续延块）；
   ⑤ 无异常表 / 无 varargs / 实参数 == 形参数（精确 arity，避开默认值·params 打包）；⑥ curated 体（见下）；
   ⑦ `instrCount ≤ 24` **或**全模块单调用点（恒内联）；⑧ per-caller 预算 `INLINE_CALLER_BUDGET=256`。
+  首次遇到超限候选时，`InlineCallees` 统计直接调用点。单块替换在提交块时批量扣除，多块拆分在每次替换后扣除。
+  内联白名单禁止引入新的模块内调用。单块扫描没有发现合格的多块目标时跳过第二轮扫描。
 - **curated 指令集**：内联通过统一操作数接口 `Clone` + `SetDefReg` / `SetReadAt` 克隆并重命名寄存器，`_isInlinable` 只表达「哪些指令内联安全」的**策略**。允许集合覆盖：const*（i32/i64/f64/bool/char/str/null）/ copy / 算术（add/sub/mul/div/rem）/ 比较（eq/ne/lt/le/gt/ge）/ 位·一元（bit_and/or/xor/shl/shr/not/neg/bit_not/convert）/ 字段与数组操作（field_get/field_set/array_get/array_set/array_len）/ 字符串操作（str_concat/to_str）/ 目标不含 `$mta:` 或 `$cta:` 型参标记的 `is_instance` 与 `as_cast`。共享泛型体中的方法级或类级型参仍由原激活解析。其他指令（包括分配、取址和普通调用）会阻止整个函数内联。
 - **字符串包装函数**：接收者为 `IrType.Str` 时，允许函数体保留无参虚调用 `get_Length` 或对模块外 `Std.String` 的 `get_Length`、`get_ByteLength`、`IndexOfAnyAscii` 直接调用。仅接受参数数量匹配且不带方法类型实参的调用。内联只移除包装函数这一层，保留字符串操作的分派、异常和执行顺序。同模块同名函数不走这条例外。
 - **展开（D5）**：`offset = caller.MaxReg`（fresh reg 区，> 所有 caller reg → 无碰撞）；callee reg `r` → caller

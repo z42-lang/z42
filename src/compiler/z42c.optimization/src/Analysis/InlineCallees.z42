@@ -26,4 +26,37 @@ public sealed class InlineCallees {
         }
         return null;
     }
+
+    // Only oversized candidates need counts. The inline whitelist never introduces
+    // a new call to a local function, but a previously small body can grow.
+    private StrIndex _counts;
+
+    public bool IsSingleSite(string name) {
+        if (this._counts == null) {
+            this._counts = new StrIndex();
+            for (int i = 0; i < this._module.FuncCount; i++) {
+                IrFunction f = this._module.Functions[i];
+                for (int b = 0; b < f.BlockCount; b++) {
+                    IrBlock block = f.Blocks[b];
+                    for (int j = 0; j < block.InstrCount; j++) {
+                        if (block.Instrs[j] is CallInstr call) {
+                            int n = this._counts.Get(call.Func);
+                            this._counts.Put(call.Func, n < 0 ? 1 : n + 1);
+                        }
+                    }
+                }
+            }
+        }
+        return this._counts.Get(name) == 1;
+    }
+
+    // Commit removals together with the rewritten block. The first request
+    // for counts can occur midway through building its replacement.
+    public void RemovedSites(IrFunction[] functions, int start, int end) {
+        if (this._counts == null) { return; }
+        for (int i = start; i < end; i++) {
+            string name = functions[i].Name;
+            this._counts.Put(name, this._counts.Get(name) - 1);
+        }
+    }
 }
