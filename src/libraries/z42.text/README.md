@@ -7,7 +7,7 @@ z42 文本处理类型。**纯脚本实现** —— 严格遵循 [`src/libraries
 
 ## 功能索引
 
-公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/text.md)（由源码 `///` 生成）；提供 `Std.Text.StringBuilder`、`Std.Text.Levenshtein`、`Std.Text.Strings`。
+公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/text.md)。导入 `Std.Text` 即可使用。多语言搜索示例见 [search.z42](../../../examples/stdlib/text/search.z42)。
 
 ## 核心文件
 
@@ -16,6 +16,8 @@ z42 文本处理类型。**纯脚本实现** —— 严格遵循 [`src/libraries
 | `StringBuilder.z42` | `StringBuilder` | 可变字符串缓冲（Script-First，`string[]` 收集片段，单片段复用或 `String.ConcatParts` 批量拼接） |
 | `Levenshtein.z42`   | `Levenshtein` static class | 编辑距离 + 归一化相似度（fuzzy search / 拼写纠错） |
 | `Strings.z42`       | `Strings` static class | 字符串 shaping 静态工具 |
+| `Unicode.z42`、`UnicodeCategory.z42` | `Unicode`、`UnicodeCategory` | 通用类别、默认大小写映射与折叠 |
+| `UnicodeData.z42` | 内部表 | Unicode 17.0.0 的属性区间和映射 |
 
 > 正则在 [`z42.regex`](../z42.regex)，不在本包。
 
@@ -30,6 +32,20 @@ z42 文本处理类型。**纯脚本实现** —— 严格遵循 [`src/libraries
 `Remove`/`Replace`）不能直接落在分段 buffer 上，故先 `ToString()` 收敛成单段字符串
 再 `_setSingle` 重置为一段，单次编辑 O(n)——契合 StringBuilder「大量 Append、偶发编辑」
 的使用画像。索引器 getter 走分段遍历（O(段数)），不做 collapse。
+
+## Unicode 数据
+
+`Unicode` 使用 [Unicode 17.0.0 字符数据库](https://www.unicode.org/Public/17.0.0/ucd/UCD.zip) 生成的表，按 [Unicode License v3](LICENSE-UNICODE.txt) 分发。生成器将原文件转换为十六进制记录。构建与运行无需下载数据库。处理单位为 Unicode 标量。默认大小写规则不根据地区变化，不做规范化。现有 `Char` 的字母和数字分类及 `string` 大小写转换保留 ASCII 语义。
+
+在本目录执行以下命令。`ucd` 目录应包含解压后的 `ReadMe.txt`、`UnicodeData.txt`、`SpecialCasing.txt`、`CaseFolding.txt`、`DerivedCoreProperties.txt` 和 `extracted/DerivedGeneralCategory.txt`。官方 UCD.zip 的 SHA-256 为 `2066d1909b2ea93916ce092da1c0ee4808ea3ef8407c94b4f14f5b7eb263d28e`。
+
+```sh
+z42 run --mode jit tools/generate_unicode.z42 -- ucd src/UnicodeData.z42
+# 重建 SDK 后，用包含新表的版本逐标量核验
+z42 run --mode jit tools/verify_unicode.z42 -- ucd
+```
+
+属性记录保存区间起点与通用类别，并标记 Cased 和 Case_Ignorable，用于词尾 Σ。映射记录按源码位排序，目标大于 U+10FFFF 时表示扩展表下标加 0x110000。扩展表每项存两到三个标量，最后一位为零时输出两个。升级数据版本时同步修改生成器版本检查和公开文档，检查新增条件与展开长度，重新生成并验证。
 
 ## 如何测试验证
 

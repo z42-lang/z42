@@ -42,6 +42,23 @@
 
 试着给 `lines` 同时加上 `"TASK-105: 检查输出"` 和 `"task-106: 小写编号"`。再运行一次，看看哪条出现在摘要里，以及跳过的行数如何变化。
 
+## 忽略大小写搜索多语言标题
+
+有两条待办分别用了 `Straße` 和 `STRASSE`。输入 `strasse` 时，希望同时找到它们，并保留标题原本的拼写。把下面的代码保存为 `search.z42`。
+
+```z42
+// examples/stdlib/text/search.z42
+{{#include ../../../../examples/stdlib/text/search.z42}}
+```
+
+```console
+{{#include ../../../../examples/stdlib/text/run.console:search}}
+```
+
+`Unicode.CaseFold` 把两种拼写都折叠为 `strasse`。由于 `ß` 展开为两个字符，折叠后的下标可能与原文不同。这里用折叠结果判断是否匹配，输出时仍用原文。折叠不会自动合并组成方式不同的重音字符。
+
+对自然语言文本使用 `Unicode.ToUpper`、`Unicode.ToLower` 和 `Unicode.IsLetter` 等方法。例如 `Unicode.IsLetter('中')` 返回 `true`。协议里只允许 ASCII 字母和数字时，可以继续用 `Char.IsLetterOrDigit`。
+
 ## 小结
 
 - 用 `StringBuilder` 在循环里追加片段，最后用 `ToString()` 取出结果。更多用法见 [文本处理 API](https://z42-lang.github.io/z42/reference/stdlib/text.html)。

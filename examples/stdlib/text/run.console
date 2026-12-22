@@ -11,3 +11,8 @@ $ z42 run extract.z42
 - BUG-27 更新手册
 跳过 2 行
 # ANCHOR_END: extract
+# ANCHOR: search
+$ z42 run search.z42
+更新 Straße 地图
+检查 STRASSE 拼写
+# ANCHOR_END: search

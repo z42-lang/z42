@@ -1,0 +1,92 @@
+// 用已构建的 SDK 按官方数据逐个标量核验，独立于生成器读取派生类别和映射。
+using Std.IO;
+using Std.Text;
+
+int Number(string text) {
+    int n = 0;
+    foreach (char digit in text.Trim()) {
+        int d = "0123456789ABCDEF".IndexOf(digit);
+        if (d < 0) throw new FormatException(text);
+        n = n * 16 + d;
+    }
+    return n;
+}
+
+string Decode(string text) {
+    var parts = text.Trim().Split(" ");
+    char[] chars = new char[parts.Length];
+    for (int i = 0; i < parts.Length; i++) chars[i] = (char)Number(parts[i]);
+    return string.FromChars(chars);
+}
+
+string[] Data(string line) {
+    var fields = line.Split("#")[0].Trim();
+    if (fields == "") return null;
+    return fields.Split(";");
+}
+
+void CheckCategories(string dir) {
+    string[] tags = "Lu Ll Lt Lm Lo Mn Mc Me Nd Nl No Zs Zl Zp Cc Cf Cs Co Pc Pd Ps Pe Pi Pf Po Sm Sc Sk So Cn".Split(" ");
+    int count = 0;
+    foreach (var line in File.ReadLines(Path.Join(dir, "extracted", "DerivedGeneralCategory.txt"))) {
+        var f = Data(line);
+        if (f == null || f[1].Trim() == "Cs") continue;
+        var range = f[0].Split("..");
+        int end = Number(range[range.Length - 1]);
+        string tag = f[1].Trim();
+        for (int cp = Number(range[0]); cp <= end; cp++) {
+            var actual = Unicode.GetCategory((char)cp);
+            if (tags[(int)actual] != tag) throw new FormatException("category " + cp.ToString());
+            count++;
+        }
+    }
+    if (count != 0x110000 - 0x800) throw new FormatException("incomplete categories");
+    Console.WriteLine("categories " + count.ToString());
+}
+
+void DefaultMappings(string dir, string[] upper, string[] lower, string[] fold) {
+    foreach (var line in File.ReadLines(Path.Join(dir, "UnicodeData.txt"))) {
+        var f = line.Split(";");
+        int n = Number(f[0]);
+        if (f[12] != "") upper[n] = Decode(f[12]);
+        if (f[13] != "") lower[n] = Decode(f[13]);
+    }
+    foreach (var line in File.ReadLines(Path.Join(dir, "SpecialCasing.txt"))) {
+        var f = Data(line);
+        if (f == null || f[4].Trim() != "") continue;
+        int n = Number(f[0]);
+        lower[n] = Decode(f[1]);
+        upper[n] = Decode(f[3]);
+    }
+    foreach (var line in File.ReadLines(Path.Join(dir, "CaseFolding.txt"))) {
+        var f = Data(line);
+        if (f == null || (f[1].Trim() != "C" && f[1].Trim() != "F")) continue;
+        fold[Number(f[0])] = Decode(f[2]);
+    }
+}
+
+void CheckMappings(string[] expected, string name, Func<string, string> convert) {
+    int checkedCount = 0;
+    // 每个标量独立转换，Σ 的上下文规则另由单元测试覆盖。
+    for (int cp = 0; cp < expected.Length; cp++) {
+        if (cp >= 0xD800 && cp < 0xE000) continue;
+        string source = ((char)cp).ToString();
+        string want = expected[cp] == null ? source : expected[cp];
+        if (convert(source) != want) throw new FormatException(name + " " + cp.ToString());
+        checkedCount++;
+    }
+    Console.WriteLine(name + " " + checkedCount.ToString());
+}
+
+void Main() {
+    var args = Environment.GetCommandLineArgs();
+    if (args.Length != 1) throw new ArgumentException("expected UCD directory");
+    CheckCategories(args[0]);
+    var upper = new string[0x110000];
+    var lower = new string[0x110000];
+    var fold = new string[0x110000];
+    DefaultMappings(args[0], upper, lower, fold);
+    CheckMappings(upper, "upper", s => Unicode.ToUpper(s));
+    CheckMappings(lower, "lower", s => Unicode.ToLower(s));
+    CheckMappings(fold, "fold", s => Unicode.CaseFold(s));
+}
