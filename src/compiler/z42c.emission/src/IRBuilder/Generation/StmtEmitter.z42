@@ -11,7 +11,7 @@ using Z42.Symbols;
 
 using Z42.IR;
 
-public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
+public sealed partial class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
     private int _tryDepth;
     private FunctionEmitter _fe;   // hub 反向引用：共享 _ctx/_expr/finally 栈 + 函数级 lift 委回
     public StmtEmitter(FunctionEmitter fe) { this._fe = fe; }
@@ -287,114 +287,6 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
         this._fe._ctx.StartBlock(condL);
         TypedReg cond = this._fe._expr.Emit(dw.Cond);
         this._fe._ctx.EndBlock(new BrCondTerm(cond, bodyL, endL));
-        this._fe._ctx.StartBlock(endL);
-    }
-
-    // 仅对严格递增的 int 常量段做二分，守卫、有序匹配和重复标签留给原比较链。
-    private static int _orderedCases(BoundSwitch sw, TypedReg subject) {
-        int count = sw.CaseCount;
-        if (count < 12 || subject.Type != IrType.I32) { return 0; }
-        if (!sw.Cases[count - 1].HasPattern) { count--; }
-        int last = 0;
-        for (int i = 0; i < count; i++) {
-            BoundSwitchCase c = sw.Cases[i];
-            if (!c.HasPattern || c.Guard != null || !(c.Pattern is BoundConstantPattern)) { return 0; }
-            BoundExpr value = (c.Pattern as BoundConstantPattern).Value;
-            if (!(value is BoundLitInt)) { return 0; }
-            int key = 0;
-            if (!Int32.TryParse((value as BoundLitInt).Text, ref key) || (i > 0 && key <= last)) { return 0; }
-            last = key;
-        }
-        return count;
-    }
-
-    private void _emitCaseBody(BoundSwitchCase c, string endL) {
-        for (int i = 0; i < c.BodyCount && !this._fe._ctx.Ended; i++) { this._emitStmt(c.Body[i]); }
-        if (!this._fe._ctx.Ended) { this._fe._ctx.EndBlock(new BrTerm(endL)); }
-    }
-
-    private void _emitCaseTree(BoundSwitch sw, TypedReg subj, int lo, int hi, string miss, string endL) {
-        if (hi - lo <= 3) {
-            for (int i = lo; i < hi; i++) {
-                string hit = this._fe._ctx.Fresh("sw_case");
-                string next = i + 1 == hi ? miss : this._fe._ctx.Fresh("sw_next");
-                this._fe._expr._pat.EmitMatch(subj, sw.Cases[i].Pattern, hit, next, null);
-                this._fe._ctx.StartBlock(hit);
-                this._emitCaseBody(sw.Cases[i], endL);
-                if (i + 1 < hi) { this._fe._ctx.StartBlock(next); }
-            }
-            return;
-        }
-        int mid = lo + (hi - lo) / 2;
-        TypedReg pivot = this._fe._expr.Emit((sw.Cases[mid].Pattern as BoundConstantPattern).Value);
-        TypedReg test = this._fe._ctx.Alloc(IrType.Bool);
-        string left = this._fe._ctx.Fresh("sw_left");
-        string right = this._fe._ctx.Fresh("sw_right");
-        this._fe._ctx.Emit(new LtInstr(test, subj, pivot));
-        this._fe._ctx.EndBlock(new BrCondTerm(test, left, right));
-        this._fe._ctx.StartBlock(left);
-        this._emitCaseTree(sw, subj, lo, mid, miss, endL);
-        this._fe._ctx.StartBlock(right);
-        this._emitCaseTree(sw, subj, mid, hi, miss, endL);
-    }
-
-    // switch (subject) { case P: body; default: body }（镜像 C# EmitBoundSwitchStmt）：
-    // 等值比较链；break → sw_end，continue 透传外层 loop。
-    private void _emitSwitch(BoundSwitch sw) {
-        TypedReg unionTag = null;
-        TypedReg subj = this._fe._expr._emitMatchSubject(sw.Subject, null, sw.Cases, sw.CaseCount, ref unionTag);
-        string endL = this._fe._ctx.Fresh("sw_end");
-        string outerCont = this._fe._ctx.InLoop() ? this._fe._ctx.CurContinue() : endL;
-        // switch：break→本 sw_end（floor=当前深）；continue 转发外层循环 → floor 继承外层 continue-floor
-        // （无外层则同当前深），确保 switch 内 continue 跨越 switch 与外层循环间的 try-finally 时跑其 finally。
-        int swContFloor = this._fe._ctx.InLoop() ? this._fe._ctx.CurContFinFloor() : this._fe._finDepth;
-        this._fe._ctx.PushLoop(outerCont, endL, this._fe._finDepth, swContFloor);
-        // `default` **位置无关**：只在所有 case 都不匹配时才走。故这一轮只发射带模式的 case、
-        // 把 default 记下来，等比较链全部落空后（= 最后一个 sw_next 块里）再发射它的体。
-        //
-        // 曾经是「就地发射 default 并 `ci = sw.CaseCount` 跳出」，于是写在 default 之后的 case
-        // **根本没被 emit**，永远不可达且零诊断（`switch (2) { default: …; case 2: … }` 打 default）。
-        //
-        // ⚠️ default 体必须仍在下面的 PushLoop/PopLoop 区间内发射——它里面的 `break` 要跳到本
-        // switch 的 sw_end、`continue` 要透传外层循环。挪到 PopLoop 之后会绑错循环。
-        //
-        // default 写在最后（绝大多数写法）时，发射顺序与改动前逐字相同：带模式的 case 依次成链，
-        // default 体落在最后一个 sw_next 块里。Fresh 的调用序列不变 ⇒ 标签编号不变 ⇒ IR 不变。
-        int defIdx = -1;
-        int ci = StmtEmitter._orderedCases(sw, subj);
-        if (ci > 0) {
-            string miss = this._fe._ctx.Fresh("sw_miss");
-            this._emitCaseTree(sw, subj, 0, ci, miss, endL);
-            this._fe._ctx.StartBlock(miss);
-        }
-        while (ci < sw.CaseCount) {
-            BoundSwitchCase c = sw.Cases[ci];
-            if (!c.HasPattern) {
-                if (defIdx < 0) { defIdx = ci; }   // 多个 default：仍是第一个胜出（与改动前一致）
-                ci = ci + 1;
-            } else {
-                string bodyL = this._fe._ctx.Fresh("sw_case");
-                string nextL = this._fe._ctx.Fresh("sw_next");
-                // 模式匹配（含绑定）→ bodyL；失败 → nextL。常量模式 lowering 与旧 Eq 链 byte-identical。
-                this._fe._expr._pat.EmitMatch(subj, c.Pattern, bodyL, nextL, unionTag);
-                this._fe._ctx.StartBlock(bodyL);
-                if (c.Guard != null) {   // 守卫：匹配后评估，假 → nextL
-                    TypedReg g = this._fe._expr.Emit(c.Guard);
-                    string gokL = this._fe._ctx.Fresh("sw_guard");
-                    this._fe._ctx.EndBlock(new BrCondTerm(g, gokL, nextL));
-                    this._fe._ctx.StartBlock(gokL);
-                }
-                this._emitCaseBody(c, endL);
-                this._fe._ctx.StartBlock(nextL);
-                ci = ci + 1;
-            }
-        }
-        // 比较链全部落空 → 当前块就是最后一个 sw_next（无 case 时是入口块），在这里发射 default。
-        if (defIdx >= 0) {
-            this._emitCaseBody(sw.Cases[defIdx], endL);
-        }
-        this._fe._ctx.PopLoop();
-        if (!this._fe._ctx.Ended) { this._fe._ctx.EndBlock(new BrTerm(endL)); }
         this._fe._ctx.StartBlock(endL);
     }
 

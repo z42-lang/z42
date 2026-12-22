@@ -6,6 +6,31 @@ using Z42.Optimization;
 using Z42.Emission;
 using Std.Harness;
 
+string OrderedReturns(int step, int last) {
+    string src = "switch (x) {";
+    for (int i = 0; i < 12; i++) {
+        int value = i == 11 ? last : i;
+        src += "case " + (i * step).ToString() + ": return " + value.ToString() + ";";
+    }
+    return src + "default: return -1; }";
+}
+
+[Test]
+void test_ordered_switch_computes_ordinal_only_for_regular_returns() {
+    string fn = "int F(int x) { ";
+    string sparse = IrDump.DumpFuncOpt(fn + OrderedReturns(4, 11) + "}", "F", Opt.All);
+    Assert.Contains("bit_and i32", sparse);
+    Assert.Contains("shr i32", sparse);
+    Assert.False(sparse.Contains("sw_left"));
+    string dense = IrDump.DumpFuncOpt(fn + OrderedReturns(1, 11) + "}", "F", Opt.All);
+    Assert.False(dense.Contains("bit_and"));
+    Assert.False(dense.Contains("sw_left"));
+    Assert.Contains("sw_left", IrDump.DumpFuncOpt(fn + OrderedReturns(3, 11) + "}", "F", Opt.All));
+    Assert.Contains("sw_left", IrDump.DumpFuncOpt(fn + OrderedReturns(2, 99) + "}", "F", Opt.All));
+    string cleanup = fn + "try {" + OrderedReturns(2, 11) + "} finally { x++; } }";
+    Assert.Contains("sw_left", IrDump.DumpFuncOpt(cleanup, "F", Opt.None));
+}
+
 [Test]
 void test_return_int_literal() {
     string src = "int F() { return 5; }";
