@@ -41,7 +41,11 @@ tracked diff 与未跟踪文件的内容。配置在解析时将 CRLF 规范为 
 提交模式还要求工作区干净。计划不携带可直接信任的任意 Shell，命令从当前配置重新推导。
 
 `test changed [base] [--gate]` 与 `flow plan` 共用改动检测和规划（`_flowCreate`）。执行前检查 HEAD 与计划一致，提交区间要求工作区干净。
-若本地计划已运行完整的 `test e2e`，它会负责 cross-zpkg 和 multi-exe，两套夹具各跑一次。仅修改夹具时仍运行对应的单套命令。
+若本地计划已运行完整的 `test e2e`，它会负责 cross-zpkg 和 multi-exe，两套夹具各跑一次。只改 cross-zpkg 或 multi-exe 夹具时不再连带选择编译器单元和标准库测试。
+只改一个现存的 cross-zpkg 或编译器 CLI 用例时，本地选测和 PR 根据目录名生成 `--file`，同一目录的多个文件只选一次。
+文件已删除、目录改名、套件根文件、多目录或混合改动都保留对应套件的完整执行。main、定时和手动 CI 不按用例缩小范围。
+夹具构建助手只选择 cross-zpkg 与 multi-exe，CLI 工具工厂选择 compiler 与 toolchain，两者都保留 xtask 自检。
+保存的计划仍以 Git 差异重建并校验，执行命令从校验后的输入生成。
 本地 `check docs` 已包含 `layout`。示例重放包含手册引用检查，完整重放也覆盖单章与语言参考，选测时省去重复命令。
 `test changed --gate` 对纯手册改动只校验引用，不为示例组装 SDK。单章或仅语言参考沿用 PR 的筛选规则，多章或混合代码改动仍完整重放。
 同理，完整的 `test stdlib` 已覆盖各单包测试，本地不再重复执行这些命令。单包基准与 CI 的包归属信息仍保留。

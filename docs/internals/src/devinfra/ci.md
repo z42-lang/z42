@@ -384,7 +384,13 @@ Linux x64 宿主的 micro 可运行检查与 A/B 使用同一计划的包范围�
 完整 harness 使用同一 workspace、feature 与串行参数，覆盖窄版的库单测和所有 target 编译，并执行集成与文档测试。
 其余情况下，窄版 `rust-units` 是否执行由改动映射决定：例如仅标准库改动不选 Rust 阶段，
 未知输入或无法读取基线则保留保守的全量路径。本地不带改动分流的 `xtask test` 仍运行 `rust-units`。
-四个桌面宿主（含 Windows）统一执行上述 `test` 阶段与 **zbc-format 字节基线门**
+仅修改 cross-zpkg 夹具的 PR 只启动实际执行该套件的 Linux x64 宿主，保留 debug VM 和静态检查。
+仅修改 cross-zpkg 或仅修改 multi-exe 夹具的 PR 复用自举产物，跳过无关的语言 golden 再生成和回放。
+若全部路径属于同一个现存用例，只编跑这个用例及其依赖。仅修改一个编译器 CLI 夹具的 PR 由
+`compiler-checks` 复用同轮工具链并运行 `test compiler --no-build cli --file <name>`，不触发标准库矩阵。
+夹具与生产源码混合修改时仍按生产代码的消费者范围验证。宿主打包和归档验证的矩阵不变。
+
+常规四个桌面宿主（含 Windows）统一执行上述 `test` 阶段与 **zbc-format 字节基线门**
 （`git diff --quiet -- src/compiler/z42.package/tests/fixtures/zbc-format`；regen 就地重写了基线，
 有 diff = 提交的基线过期），失败经 `ci-ok` 挡合并。
 

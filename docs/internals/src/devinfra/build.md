@@ -153,7 +153,9 @@ windows-x64 / macos-arm64 四平台）确认 z42c `--workspace` 编译在 **inte
 1.67×（小包）～3.6×（大包如 `z42.core`）。
 
 逃生舱：`Z42C_BUILD_MODE=interp`（格式-bump 窗口、确定性审计、调 codegen 时用），`=jit` 亦可显式指定。
-**例外**是 `xtask test compiler bootstrap`：它恒用 interp，因为要走上一版 nightly 种子最稳的解释路径，不随本默认变。
+CLI、cross-zpkg 和 multi-exe 夹具会频繁启动短进程，这些小工程默认在 release VM 上用 interp 执行 z42c，仍可通过 `Z42C_BUILD_MODE` 覆盖。
+这只影响编译夹具的 driver，不改变产物的执行模式、自举不动点或 JIT 一致性检查。
+另一个例外是 `xtask test compiler bootstrap`：它恒用 interp，因为要走上一版 nightly 种子最稳的解释路径，不随本默认变。
 
 ## 5. 增量编译：判据下沉到名字
 

@@ -1,11 +1,13 @@
 namespace Z42Xtask;
 
 using Std.IO;
+using Std.Json;
 
 int _checkFlows() {
     try {
         FlowConfig cfg = _flowLoad(Path.Join(_root(), "scripts/flows.toml"));
         _flowPlannerChecks(cfg);
+        _flowFixtureChecks(cfg);
         _flowRemovedOwnerChecks(cfg);
         _flowGitChecks(cfg);
         _ciSelectionChecks(cfg);
@@ -412,4 +414,52 @@ string[] _flowTestCommands(string[] changed, string root = "") {
     if (root.Length == 0) { root = _root(); }
     FlowConfig cfg = _flowConfigFor(root);
     return _flowLocalCommands(cfg, _flowSelect(cfg, changed, root));
+}
+
+void _flowFixtureChecks(FlowConfig cfg) {
+    string cross = "src/compiler/z42c.pipeline/tests/fixtures/cross-zpkg/";
+    string cli = "src/compiler/z42c.driver/tests/fixtures/cli/";
+    foreach (string helper in new string[]{ "fixture_build", "fixture_tools" }) {
+        FlowPlan tools = _flowSelect(cfg, new string[]{ "scripts/src/common/harness/" + helper + ".z42" }, _root());
+        string[] stages = _flowStages(cfg, tools);
+        _gateAssert(!tools.Publish && !_flowHas(tools.Steps, "green") && _flowHas(tools.Steps, "xtask")
+            && (helper == "fixture_build" ? _strIn(stages, "cross-zpkg") && _strIn(stages, "multi-exe")
+                : _strIn(stages, "compiler") && _strIn(stages, "toolchain")), "fixture helpers cover their consumers: " + helper);
+    }
+    string dir = _xtaskWork(_root(), "flow fixtures"); _resetDir(dir);
+    try { _flowFixtureSelectionChecks(cfg, dir, cross, cli); }
+    finally { Directory.Delete(dir, true); }
+}
+
+void _flowFixtureSelectionChecks(FlowConfig cfg, string dir, string cross, string cli) {
+    string one = cross + "available_skew/skew-absent.txt";
+    string command = cli + "build-run-app/expect.toml";
+    _scWrite(dir, one, "");
+    _scWrite(dir, command, "");
+    _scWrite(dir, cross + "available_present/main/z42.toml", "");
+    _scWrite(dir, cross + "README.md", "");
+    FlowPlan plan = _flowSelect(cfg, new string[]{ one }, dir);
+    plan.Policy = "ci"; plan.Event = "pull_request";
+    _gateAssert(String.Join(",", _flowOutputs(cfg, plan)) == "host_checks"
+        && String.Join(";", _flowLocalCommands(cfg, plan)) == "xtask test e2e --dir cross-zpkg --file available_skew"
+        && JsonValue.Parse(_ciHostMatrix(plan)).Get("include").Count() == 1, "isolated cross case uses one Linux runner");
+    foreach (var stage in _gateStages(true, null, null, false, plan)) {
+        _gateAssert(!stage.Name.Contains("goldens") && !stage.Name.Contains("regen"), "fixture-only PR skips language goldens");
+    }
+    plan.Event = "push";
+    _gateAssert(_gateStages(true, null, null, false, plan)[2].Name.Contains("goldens"), "push retains goldens");
+    _gateAssert(_flowFixtureName(plan, "cross-package-fixtures") == "" && JsonValue.Parse(_ciHostMatrix(plan)).Get("include").Count() == 4,
+        "push retains full replay and hosts");
+    plan = _flowSelect(cfg, new string[]{ command }, dir);
+    _gateAssert(String.Join(";", _flowLocalCommands(cfg, plan)) == "xtask test compiler cli --file build-run-app"
+        && _flowInvocations(cfg, plan, "compiler-checks")[0].Display() == "xtask test compiler --no-build cli --file build-run-app"
+        && !_strIn(_flowOutputs(cfg, plan), "stdlib"), "one CLI case reuses the compiler job without library tests");
+    foreach (string other in new string[]{ cross + "available_present/main/z42.toml", cross + "available_skew/removed.txt",
+        cross + "README.md", command, "src/compiler/z42c.driver/src/Main.z42" }) {
+        FlowPlan mixed = _flowSelect(cfg, new string[]{ one, other }, dir);
+        mixed.Policy = "ci"; mixed.Event = "pull_request";
+        _gateAssert(_flowFixtureName(mixed, "cross-package-fixtures").Length == 0
+            && _flowFixtureName(mixed, "compiler-cli-fixtures").Length == 0, "conservative fixture scope: " + other);
+        if (other == command) { _gateAssert(JsonValue.Parse(_ciHostMatrix(mixed)).Get("include").Count() == 4, "mixed PR retains every host"); }
+    }
 }

@@ -24,7 +24,7 @@ bool _invokeBuildCompiler(string vmBin, string driverZpkg, string stdlibDist, st
     try {
         _copyStdlibZpkgs(stdlibDist, libs);
         _copyZpkgs(Path.Join(pkgDir, "libs"), libs);
-        ProcessResult r = _z42cProc(vmBin, libs, driverZpkg).Arg("build").Arg(toml)
+        ProcessResult r = _z42cProcMode(vmBin, libs, driverZpkg, _z42cMode("interp")).Arg("build").Arg(toml)
             .Arg("--output-dir").Arg(outDir).Arg("--release")
             .WorkingDirectory(pkgDir).Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe()).Run();
         string output = r.Stdout + r.Stderr;
