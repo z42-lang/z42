@@ -1,40 +1,33 @@
 namespace Std.Net.Http;
 
-using Std.Collections;
 using Std.IO;
 
-// 同一条可定位流可贡献多个区间。每次进入一段时才恢复它的起点。
-internal sealed class _MultipartSegment {
-    internal Stream Source;
-    internal long Start;
-    internal long Size = -1L;
-
-    internal _MultipartSegment(Stream source) {
-        this.Source = source;
-        if (source.CanSeek()) {
-            this.Start = source.Position();
-            long end = source.Length();
-            if (this.Start < 0L || end < this.Start) throw new IOException("multipart: invalid file range");
-            this.Size = end - this.Start;
-        }
-    }
+// 段头和文本直接保留编码后的字节。文件只借用流，可定位时记录添加时的区间。
+internal union _MultipartSegment {
+    Bytes(byte[] data),
+    Range(Stream source, long start, long size),
+    Forward(Stream source)
 }
 
 // 把段头、文本、文件和结束行看成同一个只读流。每次 Read 最多读一个非空段，
 // 已有数据时不等待下一段的文件 I/O，也不会为定位或重放复制文件。
 internal sealed class _MultipartStream : Stream {
-    private List<_MultipartSegment> _segments;
+    private _MultipartSegment[] _segments;
+    private int _count;
     private long _length;
     private long _position;
     private int _index;
     private long _offset;
-    private bool _enter = true;
+    private byte[] _data;
+    private Stream _source;
+    private long _remaining;
     private bool _closed;
 
-    internal _MultipartStream(List<_MultipartSegment> segments) {
+    internal _MultipartStream(_MultipartSegment[] segments, int count) {
         this._segments = segments;
-        for (int i = 0; i < segments.Count; i++) {
-            long size = segments[i].Size;
+        this._count = count;
+        for (int i = 0; i < count; i++) {
+            long size = _MultipartStream.SegmentLength(segments[i]);
             if (size < 0L) {
                 this._length = -1L;
                 return;
@@ -54,6 +47,8 @@ internal sealed class _MultipartStream : Stream {
     public override void Close() {
         this._closed = true;
         this._segments = null;
+        this._data = null;
+        this._source = null;
     }
 
     /// 返回已知的总字节数。含非定位流时不可用。
@@ -85,9 +80,9 @@ internal sealed class _MultipartStream : Stream {
         this._position = start + offset;
         this._offset = this._position;
         this._index = 0;
-        this._enter = true;
-        while (this._index < this._segments.Count) {
-            long size = this._segments[this._index].Size;
+        this._remaining = 0L;
+        while (this._index < this._count) {
+            long size = _MultipartStream.SegmentLength(this._segments[this._index]);
             if (this._offset < size) break;
             this._offset -= size;
             this._index++;
@@ -101,35 +96,54 @@ internal sealed class _MultipartStream : Stream {
         if (buffer == null) throw new ArgumentNullException("buffer");
         if (offset < 0 || count < 0 || offset > buffer.Length - count) throw new ArgumentException("Read range");
         if (count == 0) return 0;
-        while (this._index < this._segments.Count) {
-            var part = this._segments[this._index];
-            if (part.Size != this._offset) {
-                int n = this.ReadPart(part, buffer, offset, count);
-                if (n > 0) {
-                    this._offset += (long)n;
-                    this._position += (long)n;
-                    return n;
+        while (true) {
+            while (this._remaining == 0L) {
+                if (this._index == this._count) return 0;
+                this.Enter();
+            }
+            long left = this._remaining;
+            if (left > 0L && left < (long)count) count = (int)left;
+            int n = count;
+            if (this._data != null) {
+                Array.CopyRange(this._data, this._data.Length - (int)left, buffer, offset, count);
+            } else {
+                n = this._source.Read(buffer, offset, count);
+                if (n < 0 || n > count) throw new IOException("multipart: invalid read count");
+                if (n == 0) {
+                    if (left > 0L) throw new EndOfStreamException("multipart: truncated file");
+                    this._remaining = 0L;
+                    continue;
                 }
             }
-            this._index++;
-            this._offset = 0L;
-            this._enter = true;
+            if (left > 0L) this._remaining = left - (long)n;
+            this._position += (long)n;
+            return n;
         }
-        return 0;
     }
 
-    private int ReadPart(_MultipartSegment part, byte[] buffer, int offset, int count) {
-        if (part.Size >= 0L) {
-            if (this._enter) {
-                part.Source.Seek(part.Start + this._offset, SeekOrigin.Begin);
-                this._enter = false;
-            }
-            long left = part.Size - this._offset;
-            if (left < (long)count) count = (int)left;
+    // 只在切换段时解构。定位只改变待进入的段，下一次非空读取再移动文件。
+    private void Enter() {
+        var part = this._segments[this._index];
+        if (part is _MultipartSegment.Bytes(data)) {
+            this._data = data;
+            this._remaining = (long)data.Length - this._offset;
+        } else if (part is _MultipartSegment.Range(source, start, size)) {
+            if (size > this._offset) source.Seek(start + this._offset, SeekOrigin.Begin);
+            this._data = null;
+            this._source = source;
+            this._remaining = size - this._offset;
+        } else if (part is _MultipartSegment.Forward(stream)) {
+            this._data = null;
+            this._source = stream;
+            this._remaining = -1L;
         }
-        int n = part.Source.Read(buffer, offset, count);
-        if (n < 0 || n > count) throw new IOException("multipart: invalid read count");
-        if (n == 0 && part.Size >= 0L) throw new EndOfStreamException("multipart: truncated file");
-        return n;
+        this._offset = 0L;
+        this._index++;
+    }
+
+    private static long SegmentLength(_MultipartSegment part) {
+        if (part is _MultipartSegment.Bytes(data)) return (long)data.Length;
+        if (part is _MultipartSegment.Range(_, _, size)) return size;
+        return -1L;
     }
 }

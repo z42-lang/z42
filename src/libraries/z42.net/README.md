@@ -43,7 +43,7 @@
 
 ```bash
 xtask test stdlib z42.net    # 本库全部 [Test]（本机 loopback，无外网依赖）
-xtask bench stdlib z42.net   # 本库异步 TCP / UDP / TLS / HTTPS 微基准
+xtask bench stdlib z42.net   # 本库异步 TCP / UDP / TLS / HTTPS 与 multipart 表单编码、重放微基准
 ```
 
 ## 关联文档

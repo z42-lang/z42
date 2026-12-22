@@ -1,6 +1,5 @@
 namespace Std.Net.Http;
 
-using Std.Collections;
 using Std.Crypto;
 using Std.Encoding;
 using Std.IO;
@@ -10,12 +9,15 @@ using Std.IO;
 /// 通过 HttpRequest.SetMultipartForm 绑定到一个请求，绑定后不能再添加内容或重复绑定。
 /// 字段和各段头以 UTF-8 暂存，文件从调用方提供的流按需读取。
 public sealed class MultipartFormData {
-    private List<_MultipartSegment> _segments = new List<_MultipartSegment>();
+    private _MultipartSegment[] _segments = new _MultipartSegment[4];
+    private int _count;
     private string _boundary;
+    private string _nextDelimiter;
 
     /// 使用系统随机数生成本次表单的边界。需要平台支持系统熵源。
     public MultipartFormData() {
         this._boundary = "z42-" + Hex.Encode(SecureRandom.GetBytes(16));
+        this._nextDelimiter = "\r\n--" + this._boundary;
     }
 
     /// 分隔各段的边界值，不含分隔行开头的两个连字符。
@@ -43,16 +45,24 @@ public sealed class MultipartFormData {
         MultipartFormData.CheckContentType(contentType);
         string header = this.Disposition(name) + "; filename=\"" + MultipartFormData.Quote(fileName)
             + "\"\r\nContent-Type: " + contentType + "\r\n\r\n";
-        var file = new _MultipartSegment(content);
-        if (file.Size < 0L) {
-            for (int i = 0; i < this._segments.Count; i++) {
-                if (this._segments[i].Source == content) {
+        _MultipartSegment file;
+        if (content.CanSeek()) {
+            long start = content.Position();
+            long end = content.Length();
+            if (start < 0L || end < start) throw new IOException("multipart: invalid file range");
+            file = _MultipartSegment.Range(content, start, end - start);
+        } else {
+            for (int i = 0; i < this._count; i++) {
+                var part = this._segments[i];
+                if ((part is _MultipartSegment.Forward(stream) && stream == content)
+                    || (part is _MultipartSegment.Range(source, _, _) && source == content)) {
                     throw new ArgumentException("multipart: cannot repeat a forward-only source");
                 }
             }
+            file = _MultipartSegment.Forward(content);
         }
         this.AppendText(header);
-        this._segments.Add(file);
+        this.Append(file);
         return this;
     }
 
@@ -61,19 +71,29 @@ public sealed class MultipartFormData {
         this.AppendText(this.Delimiter() + "--\r\n");
         var segments = this._segments;
         this._segments = null;
-        return new _MultipartStream(segments);
+        return new _MultipartStream(segments, this._count);
     }
 
     private void CheckMutable() {
         if (this._segments == null) throw new InvalidOperationException("multipart: form already bound");
     }
 
+    private void Append(_MultipartSegment part) {
+        if (this._count == this._segments.Length) {
+            var grown = new _MultipartSegment[this._count * 2];
+            Array.CopyRange(this._segments, 0, grown, 0, this._count);
+            this._segments = grown;
+        }
+        this._segments[this._count] = part;
+        this._count++;
+    }
+
     private void AppendText(string text) {
-        this._segments.Add(new _MultipartSegment(new MemoryStream(Utf8.GetBytes(text))));
+        this.Append(_MultipartSegment.Bytes(Utf8.GetBytes(text)));
     }
 
     private string Delimiter() {
-        return (this._segments.Count == 0 ? "--" : "\r\n--") + this._boundary;
+        return this._count == 0 ? "--" + this._boundary : this._nextDelimiter;
     }
 
     private string Disposition(string name) {
@@ -83,10 +103,14 @@ public sealed class MultipartFormData {
 
     private static string Quote(string value) {
         if (value == null) throw new ArgumentNullException("multipart: name or filename");
-        for (int i = 0; i < value.Length; i++) {
+        bool escape = false;
+        int length = value.Length;
+        for (int i = 0; i < length; i++) {
             int c = (int)value.CharAt(i);
+            if (c == 34 || c == 92) escape = true;
             if (c < 32 || c == 127) throw new ArgumentException("multipart: control character in name");
         }
+        if (!escape) return value;
         return value.Replace("\\", "\\\\").Replace("\"", "\\\"");
     }
 
@@ -94,7 +118,8 @@ public sealed class MultipartFormData {
         if (value == null) throw new ArgumentNullException("contentType");
         int slash = -1;
         int end = value.Length;
-        for (int i = 0; i < value.Length; i++) {
+        int length = value.Length;
+        for (int i = 0; i < length; i++) {
             char c = value.CharAt(i);
             if ((int)c < 32 || (int)c > 126) throw new ArgumentException("multipart: invalid content type");
             if (i >= end) continue;
