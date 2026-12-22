@@ -1,0 +1,88 @@
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+internal interface IIrFunctionPass {
+    void Run(IrAnalysisManager analysis, int bits, PureTable table);
+}
+
+// One immutable schedule per module. Each pass invalidates what it changes.
+internal sealed class IrFunctionPasses {
+    private int _bits;
+    private PureTable _table;
+    private IIrFunctionPass[] _passes;
+    private int _count;
+
+    public IrFunctionPasses(int bits, PureTable table) {
+        this._bits = bits;
+        this._table = table;
+        this._passes = new IIrFunctionPass[5];
+        if (Opt.Has(bits, Opt.CopyProp) || Opt.Has(bits, Opt.ConstFold)) { this._add(new SimplifyPass()); }
+        if (Opt.Has(bits, Opt.DeadBranch)) { this._add(new BranchPass()); }
+        bool shared = Opt.Has(bits, Opt.ReadonlyLoad) || Opt.Has(bits, Opt.PureCall);
+        if (shared || Opt.Has(bits, Opt.Licm)) { this._add(new LicmPass()); }
+        if (shared || Opt.Has(bits, Opt.Cse)) { this._add(new CsePass()); }
+        if (Opt.Has(bits, Opt.Dce)) { this._add(new DcePass()); }
+    }
+
+    private void _add(IIrFunctionPass pass) {
+        this._passes[this._count] = pass;
+        this._count++;
+    }
+
+    public void Run(IrFunction f, bool check) {
+        if (this._count == 0 || f.BlockCount == 0 || IrMethodImpl.Has(f, IrMethodImpl.NoOptimization)) { return; }
+        var analysis = new IrAnalysisManager(f);
+        for (int i = 0; i < this._count; i++) {
+            this._passes[i].Run(analysis, this._bits, this._table);
+            if (check) { IrVerifier.CheckFunction(f, "pass " + i.ToString()); }
+        }
+    }
+
+    // 复制传播先暴露常量。折叠产生新拷贝时才需要再次传播。
+    public static void Simplify(IrFunction f, int optSet) {
+        bool copy = Opt.Has(optSet, Opt.CopyProp);
+        if (copy) { IrCopyProp.Run(f); }
+        if (!Opt.Has(optSet, Opt.ConstFold)) { return; }
+        bool emittedCopy = IrConstFold.Run(f);
+        if (copy && emittedCopy) {
+            IrCopyProp.Run(f);
+        }
+    }
+}
+
+internal sealed class SimplifyPass : IIrFunctionPass {
+    public void Run(IrAnalysisManager analysis, int bits, PureTable table) {
+        IrFunctionPasses.Simplify(analysis.Function, bits);
+        analysis.InstructionsChanged();
+    }
+}
+
+internal sealed class BranchPass : IIrFunctionPass {
+    public void Run(IrAnalysisManager analysis, int bits, PureTable table) {
+        if (IrDeadBranch.RunChanged(analysis.Function)) {
+            analysis.GraphChanged();
+            IrFunctionPasses.Simplify(analysis.Function, bits);
+        }
+    }
+}
+
+internal sealed class LicmPass : IIrFunctionPass {
+    public void Run(IrAnalysisManager analysis, int bits, PureTable table) {
+        IrLicm.RunWith(analysis, bits, table);
+    }
+}
+
+internal sealed class CsePass : IIrFunctionPass {
+    public void Run(IrAnalysisManager analysis, int bits, PureTable table) {
+        IrCse.Run(analysis, bits, table);
+        analysis.InstructionsChanged();
+    }
+}
+
+internal sealed class DcePass : IIrFunctionPass {
+    public void Run(IrAnalysisManager analysis, int bits, PureTable table) {
+        IrTempDce.Run(analysis.Function);
+        analysis.InstructionsChanged();
+    }
+}

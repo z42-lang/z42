@@ -368,3 +368,20 @@ void test_scaled_counter_includes_final_update_and_preserves_observable_index() 
     Assert.True(_scaledLoop("536870912", false).Blocks[2].Instrs[0] is MulInstr);
     Assert.True(_scaledLoop("8", true).Blocks[2].Instrs[0] is MulInstr);
 }
+
+[Test]
+void test_checked_pipeline_accepts_non_ssa_and_rejects_malformed_blocks() {
+    var f = _scaledLoop("4", true);
+    var m = new IrModule("checked", new string[0], 0, new IrClassDesc[0], 0, new IrFunction[] { f }, 1);
+    Assert.True(IrVerifier.Validate(f));
+    IrOptPipeline.RunChecked(m, Opt.All);
+    Assert.True(IrVerifier.Validate(f));
+    var entry = f.Blocks[0];
+    entry.Term = new BrTerm("missing");
+    Assert.False(IrVerifier.Validate(f));
+    entry.Term = new RetTerm(true, new TypedReg(f.MaxReg + 1, IrType.I32));
+    Assert.False(IrVerifier.Validate(f));
+    entry.Term = new RetTerm(false, null);
+    entry.InstrCount = entry.Instrs.Length + 1;
+    Assert.False(IrVerifier.Validate(f));
+}

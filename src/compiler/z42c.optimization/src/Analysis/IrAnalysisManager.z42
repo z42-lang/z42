@@ -56,6 +56,13 @@ internal sealed class IrAnalysisManager {
 
     public IrTempLiveness Liveness() { return new IrTempLiveness(this); }
 
+    public void GraphChanged() {
+        this._built = false;
+        this._graph = null;
+        this._order = null;
+        this.InstructionsChanged();
+    }
+
     public void InstructionsChanged() {
         this._defs = null;
         this._reads = null;

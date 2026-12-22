@@ -139,7 +139,7 @@ z42 源码 ──z42c──> z42 IR
 > `HandlerRegistry.MethodImplFlags` 把它烘进 `IrFunction.MethodFlags`（`IrMethodImpl`，zbc `method_flags`
 > bit4 / bit5），本包各 pass 按位跳过：**NoInlining** = 调用方把它当黑盒——`IrInline` 不内联、
 > `IrPureFunctionTable` 与 `IrEscapeSummary` 不给它出摘要（调用不被 CSE / LICM 消掉、实参保守标逃逸）；
-> **NoOptimization** = 它自己的体原样保留——`_optFunc`、`IrEscapeAnalysis`、`IrLoopAllocReuse` 都跳过它，
+> **NoOptimization** = 它自己的体原样保留——`IrFunctionPasses.Run`、`IrEscapeAnalysis`、`IrLoopAllocReuse` 都跳过它，
 > `IrInline` 也不往里内联。JIT 目前没有跨函数内联、也不消除调用，没有要跳过的东西；将来做其一时须读这两位。
 > **典型用户**是 `Std.GC.KeepAlive` 与 harness 计时壳的逐次消费（纯 z42，不需要 native；
 > 原 `BenchHelpers.blackBox` 已删除）。
@@ -205,7 +205,11 @@ reads/defs + 单测逐 pass 单独开跑 golden。**顺序**只影响效果不�
 单测见 `codegen_tests.z42`、`constant_table_tests.z42` 和 `opt_pipeline_tests.z42`，运行用例见
 `src/tests/optimization/integer_fold_types.z42`。
 
-**pass 顺序（`IrOptPipeline._optFunc`）**：先跑 **copy-prop**（消除局部初始化与内联留下的拷贝，把常量与规范寄存器直接暴露给下游），再依次跑 **const-fold**（若代数恒等式产出新 `CopyInstr` 则就地补跑一次 copy-prop）、**dead-branch**（若实际折叠或删块，再做一次轻量 copy-prop / const-fold 收口）、**LICM**、**CSE**，最后 **temp-DCE**。
+每个模块按优化位集构造一次 `IIrFunctionPass` 序列。每个函数独享一个 `IrAnalysisManager`。指令改写调用 `InstructionsChanged` 清空读写计数，改写边或删除块调用 `GraphChanged`，同时清空 CFG 和遍历顺序。活跃区间按需重算。后续模块级变换独立建立分析，不能沿用函数级快照。
+
+测试可用 `IrOptPipeline.RunChecked` 检查输入、内联结果、每个函数级阶段及最终输出。它检查块标签唯一性、跳转目标、终结符、操作数范围、异常表和局部变量槽。允许非 SSA 多次赋值，也允许压缩前用 `MaxReg` 本身作为目标。生产入口 `Run` 默认关闭检查。
+
+**pass 顺序（`IrFunctionPasses`）**：先跑 **copy-prop**（消除局部初始化与内联留下的拷贝，把常量与规范寄存器直接暴露给下游），再依次跑 **const-fold**（若代数恒等式产出新 `CopyInstr` 则就地补跑一次 copy-prop）、**dead-branch**（若实际折叠或删块，再做一次轻量 copy-prop / const-fold 收口）、**LICM**、**CSE**，最后 **temp-DCE**。
 `IrOptPipeline._simplify` 统一首轮和死分支消除后的简化顺序。实现分布在包内的 `IrCopyProp`、`IrConstFold`、`IrCse` 与 `IrTempDce`。读写计数只在各自的变换内使用，删块之后重新计算。即使未启用复制传播，常量折叠仍独立执行。
 
 声明常量和默认参数在绑定阶段由 `ConstEval` 求值。求值器与表达式绑定共享整数字面量的定宽规则，
@@ -457,6 +461,12 @@ IrModule = 单 CU，callee 在同模块内解析（函数共享 StringPool → �
 1. 将 `h` 的纯条件指令克隆到 `ph` 末尾（分配新鲜寄存器并扩展 `RegTypes`/`MaxReg`，保留 `LineRef`），把 `ph` 终结子改写为与 `h` 同目标的 `br.cond`（守住零迭代语义）；
 2. 将 `h` 下沉到该自然循环最后一个基本块之后，保证 `h -> body` 成为向后回边（`bodyIdx < hIdx`），保留解释器与 JIT 在回边上的安全点及 OSR 触发；
 3. 对可达块上的单前驱无条件跳转链（`A` 终结于 `br B`、`B > 0`、`B != A` 且可达前驱数为 1）做线性合并，使单块 `while`/`for`/`foreach` 收敛为单个底测自循环基本块，消除每轮迭代的无条件跳转。
+
+### 定长小循环展开
+
+`IrBlockCoalesce` 合并直线块后，`IrSmallLoop` 在同一 `LoopRotate` 开关下寻找单块自回边。入口和回边必须用同一 32 位计数器与上界做小于比较，两个失败分支指向同一出口。入口常量、全函数写计数和唯一前驱共同证明从零开始、步长为一、执行 2 到 4 次。取址可能增加写计数，证明不成立时保留循环。
+
+每个函数最多展开一处，最多生成 16 条纯整数运算。保留最后一次自增和每条克隆指令的行号。异常表、可挂起函数、调用和可能抛异常的循环体不参与展开。移除回边后重新合并直线块，原 CFG 不再使用。
 
 ### 最终寄存器布局
 
