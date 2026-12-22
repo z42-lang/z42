@@ -2,9 +2,11 @@
 
 > 当前行为与代码入口见[程序集加载流程与 ALC 归属](load-context.md#加载入口与归属)。
 > 本页区分已实现的显式加载、共享静态和实例方法绑定和后续的完整类型绑定。
-> 待办：**强制清理**（tombstone/trap）、`whyRetained` 完整诊断（同一根的全部分支 / 框架边常驻注册）、完整的跨 context 调用和原地更新尚未实施。共享堆上的同步反射调用支持整实例替换。已实现部分（`AssemblyLoadContext` 运行时模型 + zpkg 身份 `Std.Reflection.Assembly` + `Std.Type.IsCollectible`/`.Assembly`；惰性卸载）见 [load-context.md](load-context.md)。
+> 待办：`whyRetained` 完整诊断（同一根的全部分支 / 框架边常驻注册）、完整的跨 context 调用和原地更新尚未实施。共享堆上的同步反射调用支持整实例替换。已实现部分（`AssemblyLoadContext` 运行时模型 + zpkg 身份 `Std.Reflection.Assembly` + `Std.Type.IsCollectible`/`.Assembly`；惰性卸载）见 [load-context.md](load-context.md)。
 >
-> **决策**：目标含**强制内存清理**轴（tombstone/trap 模型：STW → 间接槽改陷阱 + 活对象类型降 tombstone → 确定性 free 码/元数据大头，类型身份 tombstone 随活实例惰性收尾）；§3 "整体卸载"**粒度可调**（context 单元大小由用户决定，可细至单 zpkg / 单类型的 micro-context）。
+> **生命周期约束**：仅显式 `Unload()` 后才允许回收。有活引用时保留可观察的类型、代码和状态。
+> `ClearCaches()` 仅清理可重建的缓存及已登记的清理动作。强制使活对象失效的 tombstone 方案不进入本设计。
+> 跨程序集的实现边界及迁移顺序见[程序集绑定与调用设计](load-context-binding.md)。
 
 > 本文设计 z42 的 **AssemblyLoadContext（ALC）式机制**：把 zpkg 加载进可卸载的上下文，实现代码重载更新，并对不再使用的已加载 zpkg **卸载、回收内存**（含运行时内部 metadata / 缓存池）。
 >
@@ -206,7 +208,7 @@ context 持有的 native 扩展库句柄（ext.rs dlopen 的 `libz42_*`）teardo
 | # | 决策 |
 |---|---|
 | a | 按 ALC 整体卸载，按程序集中的声明区分同名类型及其版本 |
-| b | GC 惰性卸载为基线，另设强制内存清理轴（见页头）；**必须有保留根诊断**（§5） |
+| b | 显式请求卸载，GC 确认可回收后释放；**必须有保留根诊断**（§5） |
 | c | **内部态/缓存池同等回收**（§4）：context arena 确定性 free + 缓存不自钉铁律 |
 
 ---

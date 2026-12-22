@@ -136,6 +136,7 @@
 - [IR intrinsic 特化](runtime/ir-specialization-design.md)
 - [诊断事件模型](runtime/diagnostics-design.md)
 - [加载上下文设计、依赖绑定与卸载](runtime/load-context-design.md)
+- [程序集绑定与调用设计](runtime/load-context-binding.md)
 
 # 产物格式
 
