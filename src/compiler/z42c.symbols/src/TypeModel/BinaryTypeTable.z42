@@ -157,6 +157,10 @@ public sealed class BinaryRule {
 // 运算符 → 规则（镜像 C# BinaryTypeTable.Rules / UnaryTypeTable.Rules；if-else 串替代 Dictionary）。
 // is/as 用独立 AST 节点（IsExpr/AsExpr，1D），不经此表。
 public static class BinaryTypeTable {
+    public static bool IsShift(string op) {
+        return op == "<<" || op == ">>" || op == ">>>";
+    }
+
     public static BinaryRule Lookup(string op) {
         // 算术：两侧 numeric → 拓宽
         if (op == "+" || op == "-" || op == "*" || op == "/" || op == "%") {
@@ -175,7 +179,7 @@ public static class BinaryTypeTable {
             return new BinaryRule(true, OperandKind.Bool, OperandKind.Bool, ResultKind.Bool, "bool");
         }
         // 位运算/移位：两侧 integral → 拓宽（`>>>` 逻辑右移同规，fix-ushr）
-        if (op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>" || op == ">>>") {
+        if (op == "&" || op == "|" || op == "^" || BinaryTypeTable.IsShift(op)) {
             return new BinaryRule(true, OperandKind.Integral, OperandKind.Integral, ResultKind.Arith, "integral");
         }
         return new BinaryRule(false, OperandKind.None, OperandKind.None, ResultKind.Unknown, "");

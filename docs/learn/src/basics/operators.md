@@ -65,10 +65,19 @@
 `n++` 放在表达式里时给出的是**旧值**，加 1 发生在之后。分不清就别把 `++` 写进更大的
 表达式里——单独一行 `n++;` 永远不会有歧义。
 
-> ⚠️ **`+=` 不做窄化检查。** `int x` 写 `x = x + 2.5;` 会被编译器拦下，但等价的
-> `x += 2.5;` 能通过编译，到运行期才出问题。混用不同数值类型时写成显式的
-> `x = x + (int)y;`。完整规则见语言参考的
-> [运算符语义](https://z42-lang.github.io/z42/reference/language/operators.html)。
+如果 `x` 是 `int`，写 `x += 2.5;` 会报 `E0439`，因为相加得到的 `double` 不能直接存回整数。
+
+```z42
+// examples/basics/operators/arith/compound.z42
+{{#include ../../../../examples/basics/operators/arith/compound.z42}}
+```
+
+```console
+{{#include ../../../../examples/basics/operators/arith/run.console:compound}}
+```
+
+想保留小数，可以把 `x` 声明为 `double`。只想加上整数部分，可以写 `x += (int)2.5;`。
+完整规则见语言参考的[运算符语义](https://z42-lang.github.io/z42/reference/language/operators.html)。
 
 ## 比较
 

@@ -532,6 +532,12 @@ public sealed class TypeChecker {
         return this._checkImplicitKind(value, target, syms, sp, ctx, Conversion.ClassifyKind(value.Type(), target, syms));
     }
 
+    // 复合赋值的整数提升和普通写入共用隐式转换与整型常量范围规则。
+    internal bool AllowsImplicitKind(BoundExpr value, Z42Type target, int kind) {
+        return ConvResult.IsImplicitKind(kind)
+            || (kind == ConvKind.ExplicitNumeric && this._constIntInRange(value, target));
+    }
+
     private bool _checkImplicitKind(BoundExpr value, Z42Type target, SymbolTable syms, Span sp, string ctx, int kind) {
         // enforce-value-type-non-null：`null` 不能给值类型。此前 `int x = null;` **编译通过** ——
         // 于是一个 Null 静默进了 int 槽，到下游才以 `type mismatch in arithmetic: Null vs I64(1)`
@@ -547,9 +553,7 @@ public sealed class TypeChecker {
         }
         Z42Type from = value.Type();
         if (!MustDisposeCheck.CheckImplicitFlow(this._diags, syms, from, target, sp, ctx)) { return false; }
-        if (ConvResult.IsImplicitKind(kind)) { return true; }   // tighten-implicit-conversions T4：收紧门（ExplicitNumeric 落入常量例外/E0439）
-        // C# 常量在范围内例外（整数/char 目标，逐值可证无损）：byte b = 48; ✓
-        if (kind == ConvKind.ExplicitNumeric && this._constIntInRange(value, target)) { return true; }
+        if (this.AllowsImplicitKind(value, target, kind)) { return true; }
         if (kind != ConvKind.None) {
             this._diags.Error(DiagnosticCodes.ImplicitNarrowingConversion,
                 "cannot implicitly convert '" + from.Name() + "' to '" + target.Name()
@@ -694,13 +698,13 @@ public sealed class TypeChecker {
     }
 
     // 操作数约束检查（None / unknown / error → 跳过，防级联）。镜像 C# CheckBinaryOperand。
-    public void _checkOperand(int kind, string req, Z42Type t, string op, Span sp) {
-        if (kind == OperandKind.None) { return; }
-        if ((t is Z42UnknownType) || (t is Z42ErrorType)) { return; }
-        if (!TypeFacts.SatisfiesKind(kind, t)) {
-            this._diags.Error(DiagnosticCodes.TypeMismatch,
-                "operator `" + op + "` requires " + req + " operand, got `" + t.Name() + "`", sp);
-        }
+    public bool _checkOperand(int kind, string req, Z42Type t, string op, Span sp) {
+        if (kind == OperandKind.None) { return true; }
+        if ((t is Z42UnknownType) || (t is Z42ErrorType)) { return false; }
+        if (TypeFacts.SatisfiesKind(kind, t)) { return true; }
+        this._diags.Error(DiagnosticCodes.TypeMismatch,
+            "operator `" + op + "` requires " + req + " operand, got `" + t.Name() + "`", sp);
+        return false;
     }
 
     // make-enum-distinct-type：二元运算的**跨操作数** enum 配对检查。

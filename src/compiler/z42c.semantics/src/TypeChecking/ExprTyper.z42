@@ -463,17 +463,8 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
         return this.BindBinaryBound(bin.Op, left, right, bin.Span, env);
     }
 
-    // fix-compound-assign-operand-check：二元运算「操作数已绑好之后」的全部规则——字符串拼接特例
-    // → 运算符重载派发（型参约束 / 类的 `op_X`）→ 查表 + 逐侧操作数检查 + enum 配对 + 值类型比 null。
-    //
-    // 抽出来是因为**复合赋值 `x op= v` 从来没走过这条路**：`AssignTyper` 直接 `new BoundBinary(...)`，
-    // 于是同一件事的两种写法口径相反 ——
-    //   · `Money c = a + b;`  → 走 `op_Add`，✅
-    //   · `a += b;`           → 零诊断，运行期崩 `type mismatch in arithmetic`（**不可 catch**）
-    //   · `bool c = b + b;`   → 编译期 E0402「requires numeric operand」
-    //   · `b += b;`           → 零诊断，同样运行期崩
-    // 即：凡 `x op y` 该报的错，`x op= y` 一律漏报；凡 `x op y` 该派发的用户运算符，`x op= y` 一律不派发。
-    internal BoundExpr BindBinaryBound(string op, BoundExpr left, BoundExpr right, Span sp, TypeEnv env) {
+    // 普通二元表达式与复合赋值共用操作数检查和重载派发。写回时保留实际结果类型。
+    internal BoundExpr BindBinaryBound(string op, BoundExpr left, BoundExpr right, Span sp, TypeEnv env, bool compound = false) {
         Z42Type lt = left.Type();
         Z42Type rt = right.Type();
         if ((lt is Z42ErrorType) || (rt is Z42ErrorType)) {
@@ -515,11 +506,27 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
         if ((op == "+" || op == "-") && ((lt is Z42FuncType) || (rt is Z42FuncType))) {
             return this._reportFuncCombineError(op, left, right, lt, rt, sp);
         }
-        this._tc._checkOperand(rule.Left,  rule.Requirement, lt, op, left.Span);
-        this._tc._checkOperand(rule.Right, rule.Requirement, rt, op, right.Span);
+        bool leftOk = this._tc._checkOperand(rule.Left,  rule.Requirement, lt, op, left.Span);
+        bool rightOk = this._tc._checkOperand(rule.Right, rule.Requirement, rt, op, right.Span);
         this._tc._checkEnumOperands(lt, rt, op, sp);
         this._tc._checkValueTypeNullCompare(left, right, op, sp);
-        return new BoundBinary(op, left, right, BinaryTypeTable.ResultType(rule.Out, lt, rt), sp);
+        Z42Type result = BinaryTypeTable.ResultType(rule.Out, lt, rt);
+        if (compound) {
+            // 操作数已报错，避免再对推测的结果类型报写回错误。
+            if (!leftOk || !rightOk) { result = new Z42ErrorType(); }
+            else if (this._keepsIntegerTarget(op, lt, right, result, env)) { result = lt; }
+        }
+        return new BoundBinary(op, left, right, result, sp);
+    }
+
+    private bool _keepsIntegerTarget(string op, Z42Type target, BoundExpr right, Z42Type result, TypeEnv env) {
+        if (!TypeFacts.IsIntegral(target) || !TypeFacts.IsIntegral(right.Type())) { return false; }
+        // 移位量只决定移动的位数，不参与写回。
+        if (BinaryTypeTable.IsShift(op)) { return true; }
+        // byte += 1 等运算会提升为 int。仅当右值本身能隐式写入时才保留目标类型。
+        if (result.CanonName() != "int" || target.CanonName() == "int") { return false; }
+        int kind = Conversion.ClassifyKind(right.Type(), target, env.Symbols);
+        return this._tc.AllowsImplicitKind(right, target, kind);
     }
 
     private void _checkMustDisposeBinary(TypeEnv env, string op, BoundExpr left, BoundExpr right, Z42Type lt, Z42Type rt) {

@@ -9,6 +9,8 @@
 | 值类型与引用类型 | [装箱](#装箱与拆箱) | 拆箱，目标类型必须匹配 |
 | 用户定义 | `implicit operator` | `implicit operator` 或 `explicit operator` |
 
+[复合赋值](operators.md#两条类型规则)写回时也要检查运算结果的类型。整数提升和移位量的处理见该节。
+
 `null` 可以赋给引用类型。标记 `?` 的检查见[可空标记与空值检查](null-checks.md)。
 
 ## 数值转换

@@ -63,10 +63,7 @@ public sealed class AssignTyper {
             update = new UpdateTarget(this._et, env, target, value.PreservesLocals);
             target = update.Target;
             string op = a.Op.Substring(0, a.Op.Length - 1);
-            BoundExpr combined = this._et.BindBinaryBound(op, target, value, a.Span, env);
-            // 内建复合赋值沿用目标类型（如 byte += 1）。重载保留绑定出的调用和返回类型。
-            if (combined is BoundBinary) { value = new BoundBinary(op, target, value, target.Type(), a.Span); }
-            else { value = combined; }
+            value = this._et.BindBinaryBound(op, target, value, a.Span, env, true);
         }
         value = this._finishValue(value, target.Type(), a.Value.Span, env);
         var result = new BoundAssign(target, value, target.Type(), a.Span);
