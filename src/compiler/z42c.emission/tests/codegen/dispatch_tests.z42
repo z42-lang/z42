@@ -61,3 +61,15 @@ void test_loop_receiver_requires_single_unaliased_entry_definition() {
     Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Change", Opt.Devirt));
     Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Alias", Opt.Devirt));
 }
+
+[Test]
+void test_interface_alias_in_loop_after_conditional_allocation() {
+    string src = "interface I { int Read(); } class A : I { public int Read() { return 42; } }"
+        + " int Sum(bool enabled, int n) { if (!enabled) { return 0; } A a = new A(); int s = 0;"
+        + " while (n > 0) { I alias = a; s += alias.Read(); n--; } return s; }"
+        + " int Change(I other, int n) { I source = new A(); int s = 0;"
+        + " while (n > 0) { I alias = source; s += alias.Read(); source = other; n--; } return s; }";
+    Assert.Contains("call @A.Read", IrDump.DumpFuncOpt(src, "Sum", Opt.Devirt));
+    Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Sum", Opt.None));
+    Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Change", Opt.Devirt));
+}

@@ -15,7 +15,7 @@
 | 函数内优化 | `IrCopyProp.Run` 传播拷贝，`IrConstFold.Run` 折叠常量并报告是否产生拷贝，`IrCse.Run` 消除重复计算并合并跨块的单定义临时寄存器，`IrTempDce.Run` 删除无用临时值。各自从当前 IR 计算所需的读写计数。 |
 | 行表随优化重排 | `IrLineTable`（`IrOptPipeline.Run` 首尾调用：入口 `Annotate` 给每条指令标 `IrInstr.LineRef`，出口 `Rebuild` 按最终指令序回写 DBUG 行表；各 pass 不直接管行表） |
 | 优化开关 | `Opt.ConstFold` / `CopyProp` / `Inline` / … / `All`、`Opt.Has` / `ByName` / `ProfileDefault` / `Resolve` / `FromToml` |
-| IR 读写分析 | `IrOptInfo`（定义 / 读操作数 / 改写 / 纯度 / 常量折叠）、`IrRegCounts` |
+| IR 读写分析 | `IrOptInfo`（定义 / 读操作数 / 改写 / 纯度 / 常量折叠）、`IrRegCounts`、`IrReceiverOrigins` |
 
 ## 如何测试验证
 本包无独立 `tests/`：优化的正确性靠「源码 → IrGen → 优化」整条链断言，住
@@ -59,6 +59,7 @@
 | `src/Verification/LoopReuseSafety.z42` | 对象和数组的循环复用资格检查，读取当前 IR 和分析结果，检查迭代内使用、构造器字段先写后读和数组重新初始化条件 |
 | `src/Transform/IrCopyProp.z42`、`IrConstFold.z42`、`IrCse.z42`、`IrTempDce.z42` | 函数内拷贝传播、常量折叠、公共子表达式消除和临时值清理，调用顺序由 Pipeline 维护 |
 | `src/Transform/IrLoopAllocReuse.z42` | **循环内分配 hoist + 对象复用 pass**（`Opt.LoopAllocReuse=128`，入 All；escape 之后）：复用 `IrLoopUtil`，把循环体内**迭代内可复用**的 `ObjNew`/`ArrayNew`（C1 StackAlloc + C2 前向 copy 闭包无多赋值 = 不跨迭代携带 + C3 数组 Size 循环不变 + C4 对象 ctor 单块/数组常量下标读前写全）hoist 到 pre-header 只分配一次 + 循环体重初始化（对象=空 ctor 名裸分配 + `Call ctor(%r,args)`；数组=整条移走）。无格式 bump。主正确性门=`--no-opt loop-alloc-reuse` 开/关对拍 |
+| `src/Analysis/IrReceiverOrigins.z42` | 按定义位置和支配关系追踪引用复制的分配来源，供发射器解析接口调用。 |
 | `src/Analysis/IrRegCounts.z42` | **寄存器读/写计数单一实现**（`Defs` / `DefsCap` / `Reads`，扫全函数累加 `IrOptInfo.AddDef`/`AddReads`/`AddTermReads` 并计入 `LoadLocalAddrInstr` 取址槽位）；IrOptPipeline / IrDeadBranch / IrLicm / IrEscapeAnalysis / IrLoopAllocReuse 共用。 |
 | `src/Pipeline/IrLineTable.z42` | **行表随指令流重排**：DBUG 行表条目按 (block, instr) 定位，优化挪动指令下标后条目失准（release 构建的栈回溯报错行）。管线入口 `Annotate` 让每条指令记下自己所在的条目（`IrInstr.LineRef`），出口 `Rebuild` 按最终指令序回写。搬动、删除既有指令对象的 pass 不用管；新造或替换指令的 pass 须给 `LineRef`——const-fold / 循环内分配复用继承被替换者，`IrInline` 的克隆体与形参 copy 归调用点。无体 / 无行表 / `NoOptimization` 的函数跳过，`Opt.None` 不进这套机制。单测住 emission 的 codegen（`line_table_tests.z42`），e2e 主门 `src/tests/optimization/stack_trace_lines.z42`。 |
 | `src/Pipeline/IrOptPipeline.z42` | **编译期 IR 优化管线**（IrGen.Generate 末尾）：`Run(m, optSet)` 按 `Opt.Has` 门控每 pass（`None`→整体跳过=-O0）；首尾各一趟 `IrLineTable.Annotate` / `Rebuild`，行表随优化后的指令流重排（入口标注须早于 inline）。先模块级 inline（`IrInline.Run`），再逐函数 **copy-prop**（producer-retarget + use-site 级联，先消拷贝向后续暴露常量与规范寄存器）→ **const-fold**（代数恒等式产出新 Copy 时补跑 copy-prop）→ **dead-branch**（若改 CFG 则补跑一次 copy-prop/const-fold 收口）→ **licm** → **cse**（块内即时级联常量与纯计算消重）→ temp-DCE。interp-first，见 book optimization-pipeline |

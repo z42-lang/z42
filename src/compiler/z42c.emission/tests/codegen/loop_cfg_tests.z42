@@ -267,3 +267,26 @@ void test_licm_hoists_pure_and_array_length_across_calls_while_gating_readonly_l
     Assert.True(body.Instrs[1] is CallInstr);
 }
 
+
+[Test]
+void test_receiver_copy_must_dominate_use_even_when_allocation_dominates() {
+    var cond = new TypedReg(0, IrType.Bool);
+    var obj = new TypedReg(1, IrType.Ref);
+    var alias = new TypedReg(2, IrType.Ref);
+    var alloc = new ObjNewInstr(obj, "Cell", "Cell.Cell", new string[0], 0, new TypedReg[0], 0);
+    var blocks = new IrBlock[] {
+        new IrBlock("entry", new IrInstr[] { alloc }, 1, new BrCondTerm(cond, "copy", "join"), true),
+        new IrBlock("copy", new IrInstr[] { new CopyInstr(alias, obj) }, 1, new BrTerm("use"), true),
+        new IrBlock("use", new IrInstr[0], 0, new BrTerm("join"), true),
+        new IrBlock("join", new IrInstr[0], 0, new RetTerm(false, null), true)
+    };
+    var f = new IrFunction("test", 1, "void", false, blocks, 4, 3, "Interp",
+        new string[] { "bool" }, 1, new int[] { IrType.Bool, IrType.Ref, IrType.Ref }, 3,
+        new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
+    var origins = new IrReceiverOrigins(f);
+    Assert.True(origins.At(2, 1, 0) == null);
+    Assert.True(origins.At(2, 1, 1) == alloc);
+    Assert.True(origins.At(2, 2, 0) == alloc);
+    Assert.True(origins.At(2, 3, 0) == null);
+    Assert.True(origins.At(1, 3, 0) == alloc);
+}
