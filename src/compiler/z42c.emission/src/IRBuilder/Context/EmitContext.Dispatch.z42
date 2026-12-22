@@ -22,26 +22,17 @@ public sealed partial class EmitContext {
         this._slotCalls = site;
     }
 
-    // Entry definitions dominate all later blocks. Count writes only after
-    // lowering the entire function, including loop backedges and address takes.
+    // Wait for all writes, including loop backedges and address takes.
     internal void ResolveSlotCalls(IrFunction f) {
         if (this._slotCalls == null || this.Symbols == null || f.ExcCount != 0
             || this.RetIsStruct) { return; }
-        int[] defs = IrRegCounts.Defs(f);
-        ObjNewInstr[] exact = new ObjNewInstr[defs.Length];
-        IrBlock entry = f.Blocks[0];
-        for (int i = 0; i < entry.InstrCount; i++) {
-            IrInstr ins = entry.Instrs[i];
-            TypedReg dst = ins.DefReg();
-            if (dst == null || dst.Id < f.ParamCount || dst.Type != IrType.Ref || defs[dst.Id] != 1) { continue; }
-            if (ins is ObjNewInstr obj) { exact[dst.Id] = obj; }
-            if (ins is CopyInstr cp && cp.Src.Type == IrType.Ref) { exact[dst.Id] = exact[cp.Src.Id]; }
-        }
+        var origins = new IrReceiverOrigins(f);
         for (PendingSlotCall site = this._slotCalls; site != null; site = site.Next) {
             IrBlock block = f.Blocks[site.Block];
             VCallInstr call = block.Instrs[site.Index] as VCallInstr;
             if (call == null) { continue; }
-            string target = this._allocatedTarget(exact[call.Obj.Id], call.Method, call.ArgCount, true);
+            ObjNewInstr obj = origins.At(call.Obj.Id, site.Block, site.Index);
+            string target = this._allocatedTarget(obj, call.Method, call.ArgCount, true);
             if (target == "") { continue; }
             IrInstr direct = CallPlan.Instance(call.Dst, call.Obj, target, "", call.Args, call.ArgCount, null, null, 0);
             direct.LineRef = call.LineRef;
