@@ -181,7 +181,19 @@ impl EngineRegistry {
         };
         anyhow::ensure!(Arc::ptr_eq(&plans.module, module), "private module identity changed");
         let func = module.functions.get(row).ok_or_else(|| anyhow::anyhow!("invalid private function"))?;
-        ctx.exec().with_private_plans(|| plans.tier.invoke(ctx, module, func, CallArgs::Values(args), &[]))
+        ctx.exec().with_private_plans(assembly, || plans.tier.invoke(ctx, module, func, CallArgs::Values(args), &[]))
+    }
+
+    #[cfg(feature = "interp")]
+    pub(crate) fn resume_private(
+        &self, ctx: &VmContext, cur: &crate::object::ObjRef, meta: &crate::object::ContinuationInfo,
+        incoming: crate::tasks::async_cont::StepInput,
+    ) -> Result<ExecOutcome> {
+        let plans = self.private.lock().get(&meta.assembly).cloned()
+            .ok_or_else(|| anyhow::anyhow!("Missing suspended assembly {}", meta.assembly.0))?;
+        ctx.exec().with_private_plans(meta.assembly, || {
+            plans.tier.resume(ctx, &plans.module, cur, meta, incoming)
+        })
     }
 
     pub(crate) fn reclaim_assembly_plans(&self, assemblies: &HashSet<AssemblyId>) {

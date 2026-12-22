@@ -104,7 +104,7 @@ pub struct ThreadExecState {
     scheduler_driver_depth: AtomicUsize,
     /// Nesting depth of synchronous callback boundaries that forbid task suspension.
     no_suspend_depth: AtomicU32,
-    private_depth: AtomicU32,
+    private_assembly: AtomicU32,
     /// True while parked inside the scheduler's own idle wait (not user blocking native code).
     scheduler_idle_park: AtomicBool,
     /// Lock-free single-element LIFO handoff slot (`0` = empty) for zero-contention local scheduling.
@@ -189,7 +189,7 @@ impl ThreadExecState {
             scheduler_worker_id: AtomicUsize::new(usize::MAX),
             scheduler_driver_depth: AtomicUsize::new(0),
             no_suspend_depth: AtomicU32::new(0),
-            private_depth: AtomicU32::new(0),
+            private_assembly: AtomicU32::new(0),
             scheduler_idle_park: AtomicBool::new(false),
             local_runnext: AtomicU64::new(0),
             ready_turn: AtomicUsize::new(0),
@@ -284,14 +284,19 @@ impl ThreadExecState {
     }
 
     #[inline]
-    pub(crate) fn with_private_plans<R>(&self, call: impl FnOnce() -> R) -> R {
+    pub(crate) fn private_assembly(&self) -> crate::object::identity::AssemblyId {
+        crate::object::identity::AssemblyId(self.private_assembly.load(Ordering::Relaxed))
+    }
+
+    #[inline]
+    pub(crate) fn with_private_plans<R>(&self, assembly: crate::object::identity::AssemblyId, call: impl FnOnce() -> R) -> R {
         struct Restore<'a>(&'a AtomicU32, u32);
         impl Drop for Restore<'_> {
             fn drop(&mut self) { self.0.store(self.1, Ordering::Relaxed); }
         }
-        let depth = self.private_depth.load(Ordering::Relaxed);
-        let _restore = Restore(&self.private_depth, depth);
-        self.private_depth.store(depth + 1, Ordering::Relaxed);
+        let previous = self.private_assembly.load(Ordering::Relaxed);
+        let _restore = Restore(&self.private_assembly, previous);
+        self.private_assembly.store(assembly.0, Ordering::Relaxed);
         call()
     }
 
@@ -1347,7 +1352,7 @@ pub fn push_frame(ctx: &crate::vm::VmContext, frame: crate::exec::frames::VmFram
 pub fn current_tier(ctx: &crate::vm::VmContext) -> Option<&super::engine::ActiveTier> {
     #[cfg(feature = "jit")]
     {
-        if ctx.exec().private_depth.load(Ordering::Relaxed) != 0 { return None; }
+        if ctx.exec().private_assembly.load(Ordering::Relaxed) != 0 { return None; }
         let pointer = ctx.exec().jit_head.jit.load(std::sync::atomic::Ordering::Acquire);
         // SAFETY: construction and refresh only cache tiers from the core the
         // context owns. The registry retains the installed tier for its lifetime.

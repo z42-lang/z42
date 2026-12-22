@@ -109,7 +109,9 @@ fn base_declaration(
         return None;
     }
     let projected = subst.and_then(|scope| projected_base_type(ctx, td, scope));
-    if let Some(base) = projected.or_else(|| name.contains('<').then(|| make_type_from_name(ctx, name))) {
+    if let Some(base) = projected.or_else(|| name.contains('<').then(|| {
+        SignatureScope::new(ctx, resolution.assembly(), None, &[]).materialize(name)
+    })) {
         let definition = type_handle_of(&base)?;
         roots.pin(base);
         return Some((definition, member_subst(&base)));

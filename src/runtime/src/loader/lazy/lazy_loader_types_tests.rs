@@ -47,6 +47,7 @@ fn decoded(module_name: &str, classes: Vec<ClassDesc>) -> crate::loader::package
         import_namespaces: vec![],
         impl_pairs: vec![],
         package_name: Some(module_name.to_lowercase()),
+        package_version: None,
         content_id: None,
     }
 }

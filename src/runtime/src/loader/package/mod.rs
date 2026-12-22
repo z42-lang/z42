@@ -52,9 +52,9 @@ pub(crate) fn decode_private(
     let entry = decode_program_file(vfs, path)?;
     let mut imports = PrivateImports::default();
     imports.package = entry.package_name.clone();
+    imports.version = entry.package_version;
     imports.declarations = entry.module.classes.iter().filter(|c| c.visibility == 0)
         .map(|c| c.name.clone()).collect();
-    if !siblings { return Ok((entry.module, imports)); }
     let mut bound = std::collections::HashSet::new();
     // A renamed entry owns its manifest identity, not its file name.
     if let Some(name) = &entry.package_name {
@@ -64,7 +64,9 @@ pub(crate) fn decode_private(
     }
     let mut sources = vec![(path.to_owned(), std::collections::HashSet::new())];
     let mut modules = vec![entry.module];
-    let mut pending: Vec<_> = entry.dependencies.into_iter().map(|dep| (0usize, dep)).collect();
+    let mut pending: Vec<_> = if siblings {
+        entry.dependencies.into_iter().map(|dep| (0usize, dep)).collect()
+    } else { Vec::new() };
     while let Some((parent, dep)) = pending.pop() {
         let file = dep.file;
         if imports.contains(&file) {
@@ -117,6 +119,7 @@ pub(crate) fn decode_private(
         prepare_module(&mut linked)?;
         linked
     };
+    crate::metadata::private_dispatch::link_yield(&mut linked, &imports);
     imports.link(&linked)?;
     crate::metadata::types::link_private_bases(&mut linked, &imports)?;
     Ok((linked, imports))

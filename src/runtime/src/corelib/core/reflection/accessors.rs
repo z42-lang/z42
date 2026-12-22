@@ -57,9 +57,9 @@ fn with_accessor(
     })?;
     if ctx.loader().assembly_is_collectible(assembly) {
         if plain_setter {
-            return collectible::call(ctx, property, assembly, &declaration, &[args[0], unbox_reflective_arg(args[1])]);
+            return collectible::call(ctx, property, assembly, &declaration, &[args[0], unbox_reflective_arg(args[1])], false);
         }
-        return collectible::call(ctx, property, assembly, &declaration, args);
+        return collectible::call(ctx, property, assembly, &declaration, args, false);
     }
     let call = |function: &Function| {
         if plain_setter {
