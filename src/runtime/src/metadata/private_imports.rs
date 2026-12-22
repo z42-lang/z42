@@ -15,7 +15,7 @@ pub(crate) struct SharedTarget {
 impl SharedTarget {
     pub fn accepts(&self, name: &str, value: &Value) -> bool {
         let Value::Object(obj) = value else { return false };
-        self.module.type_registry.get(name).is_some_and(|td| std::ptr::eq(&**td, obj.type_desc()))
+        super::private_dispatch::lineage(&self.module, obj.type_desc()).any(|td| td.name == name)
     }
 }
 
@@ -46,6 +46,17 @@ impl PrivateImports {
             anyhow::ensure!(!module.type_registry.contains_key(name), "Conflicting private type {name}");
         }
         Ok(())
+    }
+
+    /// A caller may import only the base class. The concrete class is
+    /// supplied by the host, and must belong to the very same target.
+    pub fn receiver_target(&self, td: &crate::object::TypeDesc) -> Option<&SharedTarget> {
+        if let Some(target) = self.type_target(&td.name) { return Some(target); }
+        self.targets.values().find(|target| {
+            super::private_dispatch::lineage(&target.module, td).skip(1).any(|base| {
+                self.type_target(&base.name).is_some_and(|owner| owner.assembly == target.assembly)
+            })
+        })
     }
 
     pub fn type_target(&self, name: &str) -> Option<&SharedTarget> {

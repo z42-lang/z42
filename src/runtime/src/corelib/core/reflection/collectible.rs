@@ -1,6 +1,6 @@
 //! Synchronous execution of assembly-local code on the caller's VM and heap.
 use super::*;
-use crate::metadata::private_dispatch::check_body;
+use crate::metadata::private_dispatch::{check_body, instance_target, lineage};
 
 fn invalid(message: impl Into<String>) -> BuiltinError {
     BuiltinError::InvalidOperation(message.into())
@@ -46,12 +46,21 @@ pub(super) fn call(
     if owner.is_some_and(|td| td.cctor_func() == Some(func.name.as_str()) || !td.type_params().is_empty()) {
         return Err(invalid("Unsupported collectible declaring type"));
     }
-    if owner.is_some() && !func.is_static {
+    if let Some(owner) = owner.filter(|_| !func.is_static) {
         let Some(Value::Object(receiver)) = args.first() else {
             return Err(invalid("Missing collectible receiver"));
         };
-        if !owner.is_some_and(|td| std::ptr::eq(&**td, receiver.type_desc())) {
+        let actual = receiver.type_desc();
+        if !lineage(&module, actual).any(|td| std::ptr::eq(td, &**owner)) {
             return Err(invalid("Receiver belongs to a different declaration"));
+        }
+        if !std::ptr::eq(actual, &**owner) && func.method_flags & crate::zpkg::ir::METHOD_FLAG_VIRTUAL != 0 {
+            let slot = TypeDesc::derive_simple_method_name(&owner.name, &func.name);
+            let (target, method) = instance_target(&module, actual, slot, args.len() - 1).map_err(invalid)?;
+            if method.visibility != func.visibility || method.param_types().get(1..) != func.param_types().get(1..) {
+                return Err(invalid("Invalid collectible override"));
+            }
+            return run(ctx, assembly, &module, target, args);
         }
     }
     run(ctx, assembly, &module, row, args)
@@ -64,9 +73,7 @@ pub(super) fn construct(
     let mut pins = ctx.heap().pinned_roots();
     pins.pin(*handle);
     let module = module(ctx, assembly)?;
-    if !module.type_registry.get(&td.name).is_some_and(|decl| Arc::ptr_eq(decl, &td))
-        || !crate::metadata::private_dispatch::constructible(&td)
-    {
+    if !crate::metadata::private_dispatch::constructible(&module, &td) {
         return Err(invalid(format!("Unsupported collectible class {}", td.name)));
     }
     let ctors = td.own_constructors();

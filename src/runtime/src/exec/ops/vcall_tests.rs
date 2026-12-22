@@ -742,3 +742,29 @@ fn imported_receiver_uses_the_bound_virtual_slot_without_caching_a_host_id() {
         assert_eq!(vcall_ic_hit(Some(&ic), &receiver), None);
     }
 }
+
+#[test]
+fn private_inheritance_rejects_missing_cyclic_and_unrelated_declarations() {
+    use crate::metadata::private_dispatch::{constructible, instance_target};
+    let ctx = VmContext::new();
+    let Value::Object(obj) = object(&ctx, "Demo.Leaf", "Run", "Demo.Other.Run") else { unreachable!() };
+    let mut leaf = obj.type_desc().clone();
+    leaf.base_name = Some("Demo.Base".into());
+    let mut dep = module("Library", vec![method("Demo.Other.Run", 7)]);
+    let leaf = Arc::new(leaf);
+    dep.type_registry.insert(leaf.name.clone(), leaf.clone());
+    assert!(!constructible(&dep, &leaf));
+    let mut base = (*leaf).clone();
+    base.name = "Demo.Base".into();
+    base.base_name = Some(leaf.name.clone());
+    dep.type_registry.insert(base.name.clone(), Arc::new(base.clone()));
+    assert!(!constructible(&dep, &leaf));
+    base.base_name = Some("Std.Object".into());
+    dep.type_registry.insert(base.name.clone(), Arc::new(base.clone()));
+    assert!(constructible(&dep, &leaf));
+    assert!(!constructible(&dep, &(*leaf).clone()));
+    base.name = "Demo.Other".into();
+    dep.type_registry.insert(base.name.clone(), Arc::new(base));
+    dep.prepare_private_statics(crate::object::identity::AssemblyId(23));
+    assert!(instance_target(&dep, &leaf, "Run", 0).unwrap_err().contains("Invalid private method owner"));
+}
