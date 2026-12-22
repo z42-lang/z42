@@ -164,18 +164,39 @@ void _ciNightlyStatusChecks(string workflow) {
     }
 }
 
+void _ciQueueStatusChecks(string retry) {
+    string body = _ciShellBody(retry, "Report nightly queue");
+    string stub = "gh() { case $2 in */status*) echo \"$CURRENT\" ;; */runs/*) echo \"$LIVE\" ;; --silent) echo \"$@\" ;; *) return 1 ;; esac; }\n";
+    string url = "https://github.com/owner/repo/actions/runs/42";
+    foreach (var row in new string[]{
+        "requested|pending||pending", "requested|queued||pending", "requested|success||",
+        "requested|in_progress||", "requested|pending|success @|", "requested|cancelled||",
+        "completed|cancelled|pending @|error", "completed|cancelled|pending @0|",
+        "completed|cancelled|success @|", "completed|queued|pending @|"
+    }) {
+        string[] v = row.Split("|");
+        ProcessResult r = new Process("bash").Arg("-c").Arg(stub + body)
+            .Env("GITHUB_REPOSITORY", "owner/repo").Env("HEAD_SHA", "head").Env("RUN_ID", "42")
+            .Env("GITHUB_SERVER_URL", "https://github.com").Env("ACTION", v[0]).Env("LIVE", v[1])
+            .Env("CURRENT", v[2].Replace("@", url)).Run();
+        _gateAssert(r.ExitCode == 0 && (v[3].Length == 0 ? r.Stdout.Length == 0 :
+            r.Stdout.Contains("repos/owner/repo/statuses/head") && r.Stdout.Contains("context=Nightly SDK")
+            && r.Stdout.Contains("state=" + v[3] + " ") && r.Stdout.Contains("target_url=" + url)),
+            "main queue status " + row + r.Stderr);
+    }
+}
+
 void _ciSchedulingChecks() {
     string workflow = File.ReadAllText(Path.Join(_root(), ".github/workflows/ci.yml"));
     string workflowHeader = workflow.Substring(0, workflow.IndexOf("\njobs:"));
     string planner = _ciJobSection(workflow, "changes");
-    _gateAssert(workflowHeader.Contains("github.event_name == 'push' && github.run_id || 'latest'")
+    _gateAssert(workflowHeader.Contains("group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}\n")
         && workflowHeader.Contains("cancel-in-progress: ${{ github.event_name != 'push' }}")
-        && planner.Contains("group: plan-${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || github.run_id }}")
-        && planner.Contains("cancel-in-progress: false"),
-        "push checks appear before planner concurrency; PRs still replace obsolete runs");
+        && !planner.Contains("concurrency:") && planner.Contains("actions: read"),
+        "one running push and one pending successor; other events still replace obsolete runs");
     _ciNightlyStatusChecks(workflow);
-    _gateAssert(workflow.Contains("run: xtask ci main-scope") && workflow.Contains("run: xtask ci supersede"),
-        "main includes replaced pushes in cumulative scope and cleans up older concurrency groups");
+    _gateAssert(workflow.Contains("run: xtask ci main-scope") && !workflow.Contains("run: xtask ci supersede"),
+        "cumulative planning covers replaced pushes without cancelling a running build");
     int publish = workflow.IndexOf("\n  publish-nightly:");
     string release = workflow.Substring(publish);
     int inputs = release.IndexOf("run: xtask ci check-publication --verify-inputs");
@@ -223,6 +244,7 @@ void _ciBootstrapAvailabilityChecks() {
         && packageJob.IndexOf("actions/xtask-bootstrap-artifact") < packageJob.IndexOf("actions/setup-wasm-opt"),
         "release prepares Binaryen only on the WASM runner after bootstrap");
     string retry = File.ReadAllText(Path.Join(_root(), ".github/workflows/retry-ci-runner.yml"));
+    _ciQueueStatusChecks(retry);
     _gateAssert(retry.Contains("github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'")
         && retry.Contains("github.event.action == 'completed' && github.event.workflow_run.conclusion == 'failure'"),
         "bounded recovery includes failed main pushes");
