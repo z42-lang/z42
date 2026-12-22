@@ -1,0 +1,123 @@
+namespace Std.Text;
+
+internal sealed class GraphemeSequence : IEnumerable<string> {
+    private readonly string _text;
+
+    internal GraphemeSequence(string text) {
+        this._text = text;
+    }
+
+    /// 创建独立的字素簇枚举器。
+    public IEnumerator<string> GetEnumerator() {
+        return new GraphemeCursor(this._text);
+    }
+}
+
+internal sealed class GraphemeCursor : IEnumerator<string> {
+    // 低四位对应生成器的 Grapheme_Cluster_Break 编号。其上依次为图形标志和 InCB。
+    private const int CR = 1;
+    private const int LF = 2;
+    private const int Control = 3;
+    private const int Extend = 4;
+    private const int ZWJ = 5;
+    private const int Regional = 6;
+    private const int Prepend = 7;
+    private const int SpacingMark = 8;
+    private const int L = 9;
+    private const int V = 10;
+    private const int T = 11;
+    private const int LV = 12;
+    private const int LVT = 13;
+    private const int Pictographic = 16;
+    private const int Consonant = 32;
+    private const int IndicExtend = 64;
+    private const int Linker = 96;
+
+    private char[] _chars;
+    private int _pos;
+    private int _next;
+    private string _current;
+
+    internal GraphemeCursor(string text) {
+        // 非 ASCII 字符串按标量随机访问需要扫描前缀。一次展开后只向前读。
+        this._chars = text.ToCharArray();
+        this._pos = 0;
+        if (this._chars.Length > 0) this._next = GraphemeCursor.Flags(this._chars[0]);
+    }
+
+    /// 最近一次推进得到的原文片段。
+    public string Current => this._current;
+
+    /// 读取一个扩展字素簇，至多预读下一个簇的首个标量。
+    public bool MoveNext() {
+        if (this._chars == null || this._pos == this._chars.Length) {
+            this.Dispose();
+            return false;
+        }
+        int start = this._pos;
+        this.Advance();
+        int size = this._pos - start;
+        if (size == 1) {
+            this._current = this._chars[start].ToString();
+        } else {
+            char[] cluster = new char[size];
+            Array.CopyRange(this._chars, start, cluster, 0, size);
+            this._current = string.FromChars(cluster);
+        }
+        return true;
+    }
+
+    /// 释放对原文和当前片段的引用。
+    public void Dispose() {
+        this._chars = null;
+        this._current = null;
+    }
+
+    private static int Flags(char c) {
+        if ((int)c >= 32 && (int)c < 127) return 0;
+        return Unicode.Lookup(UnicodeSequenceData.Grapheme, (int)c, 8);
+    }
+
+    private void Advance() {
+        bool pictograph = false;
+        bool oddRegional = false;
+        int indic = 0;
+        while (true) {
+            int flags = this._next;
+            int left = flags & 15;
+            this._pos++;
+            if (this._pos == this._chars.Length) return;
+            this._next = GraphemeCursor.Flags(this._chars[this._pos]);
+
+            // GB9c 只保留从辅音开始、经过 Extend 或 Linker 的后缀。
+            int part = flags & 96;
+            if (part == GraphemeCursor.Consonant) indic = GraphemeCursor.Consonant;
+            else if (part == GraphemeCursor.Linker && indic != 0) indic = GraphemeCursor.Linker;
+            else if (part != GraphemeCursor.IndicExtend) indic = 0;
+
+            // GB11 要求 ZWJ 紧跟在 Extended_Pictographic Extend* 之后。
+            bool joined = pictograph && left == GraphemeCursor.ZWJ;
+            if (left != GraphemeCursor.Extend) pictograph = (flags & GraphemeCursor.Pictographic) != 0;
+            oddRegional = left == GraphemeCursor.Regional && !oddRegional;
+            if (!GraphemeCursor.Connect(left, this._next, indic, joined, oddRegional)) return;
+        }
+    }
+
+    // UAX #29 的规则按优先级匹配，控制符的边界优先于 Extend 和 Prepend。
+    private static bool Connect(int left, int flags, int indic, bool joined, bool oddRegional) {
+        int right = flags & 15;
+        if (left == GraphemeCursor.CR && right == GraphemeCursor.LF) return true;
+        if (left >= GraphemeCursor.CR && left <= GraphemeCursor.Control) return false;
+        if (right >= GraphemeCursor.CR && right <= GraphemeCursor.Control) return false;
+        if (left == GraphemeCursor.L && (right == GraphemeCursor.L || right == GraphemeCursor.V
+            || right == GraphemeCursor.LV || right == GraphemeCursor.LVT)) return true;
+        if ((left == GraphemeCursor.LV || left == GraphemeCursor.V)
+            && (right == GraphemeCursor.V || right == GraphemeCursor.T)) return true;
+        if ((left == GraphemeCursor.LVT || left == GraphemeCursor.T) && right == GraphemeCursor.T) return true;
+        if (right == GraphemeCursor.Extend || right == GraphemeCursor.ZWJ
+            || right == GraphemeCursor.SpacingMark || left == GraphemeCursor.Prepend) return true;
+        if (indic == GraphemeCursor.Linker && (flags & 96) == GraphemeCursor.Consonant) return true;
+        if (joined && (flags & GraphemeCursor.Pictographic) != 0) return true;
+        return oddRegional && right == GraphemeCursor.Regional;
+    }
+}

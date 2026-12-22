@@ -1,8 +1,8 @@
 namespace Std.Text;
 
-/// 基于 Unicode 17.0.0 的通用类别与默认大小写映射。处理单位是 Unicode 标量。
+/// Unicode 17.0.0 的通用类别、默认大小写映射、规范化和扩展字素簇遍历。
 ///
-/// 字符串转换允许一对多映射。不应用语言或地区定制，不做规范化。
+/// 大小写转换允许一对多映射，不应用语言或地区定制。需要规范化时显式调用 NormalizeNfc 或 NormalizeNfd。
 /// 需要 ASCII 规则时，使用 Char 的字母与数字分类以及 string 的大小写转换。
 public static class Unicode {
     /// 返回 Unicode 通用类别，例如“中”属于 OtherLetter。
@@ -47,8 +47,30 @@ public static class Unicode {
         return Unicode.Map(text, UnicodeData.Fold, false, false);
     }
 
+    /// 返回规范组合形式 NFC。先规范分解并排序，再组合未被阻塞的字符对。
+    ///
+    /// 例如 e 加组合锐音符变为 é。保留兼容字符的区别。传入 null 抛 ArgumentNullException。
+    public static string NormalizeNfc(string text) {
+        return Normalizer.Normalize(text, true);
+    }
+
+    /// 返回规范分解形式 NFD，按规范组合类稳定排序。例如 é 分解为 e 加组合锐音符。
+    ///
+    /// 不进行兼容分解。传入 null 抛 ArgumentNullException。
+    public static string NormalizeNfd(string text) {
+        return Normalizer.Normalize(text, false);
+    }
+
+    /// 按 UAX #29 默认扩展字素边界依次返回原文片段，例如国旗和带肤色的职业表情各为一项。
+    ///
+    /// 可重复遍历，空串无元素。传入 null 在调用时抛 ArgumentNullException。
+    public static IEnumerable<string> Graphemes(string text) {
+        if (text == null) throw new ArgumentNullException("text");
+        return new GraphemeSequence(text);
+    }
+
     // 每行 16 条记录，最后一行可不足 16 条。读取定宽 ASCII 十六进制字段。
-    private static int Read(string row, int offset, int width) {
+    internal static int Read(string row, int offset, int width) {
         int result = 0;
         for (int i = 0; i < width; i++) {
             int n = (int)row.CharAt(offset + i) - 48;
@@ -58,7 +80,7 @@ public static class Unicode {
     }
 
     // 属性表存区间起点与标志，映射表存精确的源和目标码位。查找最后一个不大于 cp 的键。
-    private static int Lookup(string[] rows, int cp, int width) {
+    internal static int Find(string[] rows, int cp, int width) {
         int last = rows.Length - 1;
         int lo = 0;
         int hi = last * 16 + rows[last].Length / width;
@@ -68,7 +90,11 @@ public static class Unicode {
             if (key <= cp) lo = mid + 1;
             else hi = mid;
         }
-        int index = lo - 1;
+        return lo - 1;
+    }
+
+    internal static int Lookup(string[] rows, int cp, int width) {
+        int index = Unicode.Find(rows, cp, width);
         if (index < 0) return cp;
         string row = rows[index / 16];
         int offset = (index % 16) * width;

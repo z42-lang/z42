@@ -11,7 +11,7 @@ z42 标准库的 `.z42` 源码 workspace（清单 `z42.workspace.toml`）。每�
 | [`z42.core/`](z42.core/README.md) | 核心类型 + 隐式 prelude（Object / String / primitive / 集合三件套 / 核心并发原语 `Std.Threading` / 异常 / 委托 / 反射 / 时间 / GC / `Assert` 及 io·net·threading native 语义层） |
 | [`z42.collections/`](z42.collections/README.md) | 惰性序列 `Sequence<T>`、次级集合、并发容器与对象池，含 `Queue` / `Stack` / `LinkedList` / `SortedSet` / `PriorityQueue` / `ArrayPool` / `Std.Collections.Concurrent` |
 | [`z42.io/`](z42.io/README.md) | IO 应用层：`Stream` 家族 / `Pipe` / `TextReader`·`TextWriter` / `Std.IO.Csv` / `Process` / `Signals` / `Ansi` / `Std.IO.Binary` |
-| [`z42.text/`](z42.text/README.md) | `StringBuilder` / `Levenshtein` / `Strings` / `Unicode` 分类、大小写映射与折叠 |
+| [`z42.text/`](z42.text/README.md) | `StringBuilder` / `Levenshtein` / `Strings` / `Unicode` 分类、大小写映射与折叠、规范化和字素簇遍历 |
 | [`z42.encoding/`](z42.encoding/README.md) | `Hex` / `Base64` / `Base64Url` / `Base32*` / `Utf8` / `Utf16` / `Utf32` |
 | [`z42.harness/`](z42.harness/README.md) | 测试与基准运行时：`TestIO` / `Bencher` / `TestRunner` / `Runner` / `TestReport` |
 | [`z42.toml/`](z42.toml/README.md) · [`z42.json/`](z42.json/README.md) · [`z42.yaml/`](z42.yaml/README.md) | TOML / JSON（含对象 serde）/ YAML 子集 reader·writer |

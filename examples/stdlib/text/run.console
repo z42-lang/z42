@@ -16,3 +16,9 @@ $ z42 run search.z42
 更新 Straße 地图
 检查 STRASSE 拼写
 # ANCHOR_END: search
+# ANCHOR: graphemes
+$ z42 run graphemes.z42
+匹配 Café
+Café👩🏽‍💻
+2
+# ANCHOR_END: graphemes

@@ -1,7 +1,7 @@
 //! 字符串构建与文本工具。
 //!
 //! [`StringBuilder`] 用于构建字符串，[`Strings`] 提供填充等操作，[`Levenshtein`] 计算编辑距离。
-//! [`Unicode`] 提供 Unicode 17.0.0 通用类别、默认大小写转换与折叠。使用 `using Std.Text;` 导入。
+//! [`Unicode`] 提供 Unicode 17.0.0 分类、大小写映射、规范化与字素簇遍历。使用 `using Std.Text;` 导入。
 //! `Std.String` 的常用方法无需导入。正则表达式见 [`Std.Regex.Regex`]。
 //!
 //! ## 多语言文本
@@ -9,7 +9,9 @@
 //! `Unicode.IsLetter('中')` 为 true，`Unicode.IsDigit('٣')` 为 true。
 //! `Unicode.ToUpper("café")` 返回 `CAFÉ`，`Unicode.ToLower("ΟΣ")` 返回 `ος`。
 //! 忽略大小写比较时，对两边分别调用 `Unicode.CaseFold`。例如 `Straße` 与 `STRASSE` 均折叠为
-//! `strasse`。结果长度可能变化。默认映射不按语言定制，也不做 Unicode 规范化或字素切分。
+//! `strasse`。结果长度可能变化。默认映射不按语言定制，也不自动规范化。
+//! 比较规范等价的拼写时，可对两边调用 `Unicode.NormalizeNfc`。需要分解形式时用 `Unicode.NormalizeNfd`。
+//! 用 `Unicode.Graphemes` 逐簇读取原文，可以避免截断组合重音、国旗或 Emoji 连接序列。
 //! `Char` 的字母和数字分类以及 `string.ToUpper()`、`string.ToLower()` 仍按 ASCII 处理。
 //! 字符数据源为 [Unicode UCD 17.0.0](https://www.unicode.org/Public/17.0.0/ucd/)，
 //! 参见 [Unicode 许可](https://www.unicode.org/license.txt)。
