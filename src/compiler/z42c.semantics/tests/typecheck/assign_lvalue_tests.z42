@@ -23,6 +23,29 @@ namespace Z42cSemanticsAssignLvalueTests;
 using Z42.Semantics;
 using Std.Harness;
 
+[Test]
+void assignment_reports_each_unbound_receiver_once() {
+    string src = "void F() { missingArray[0] = 1; missingObject.X = 2; }";
+    Assert.Equal("E0401", SemanticDump.FirstErrorCode(src));
+    Assert.Equal(2, SemanticDump.ErrorCount(src));
+}
+
+[Test]
+void inherited_accessors_use_the_declaring_interfaces_type_arguments() {
+    string decl = "interface I<T> { T Value { get; set; } T this[int i] { get; set; } } "
+        + "interface Child : I<string> {} ";
+    Assert.Equal("", SemanticDump.FirstErrorCode(decl
+        + "string F(Child c) { c[1] = c.Value; c.Value = c[0]; return c[2]; }"));
+    Assert.True(SemanticDump.ErrorCount(decl + "int F(Child c) { return c[0]; }") > 0);
+}
+
+[Test]
+void inherited_read_only_indexer_still_rejects_writes() {
+    string src = "interface Base { int this[int i] { get; } } interface Child : Base {} "
+        + "void F(Child c) { c[0] = 1; }";
+    Assert.Equal("E0482", SemanticDump.FirstErrorCode(src));
+}
+
 // ── 合法赋值形态：不应报错 ────────────────────────────────────────
 
 [Test]

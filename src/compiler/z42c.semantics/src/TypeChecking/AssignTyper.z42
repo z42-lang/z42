@@ -13,190 +13,110 @@ public sealed class AssignTyper {
     private ExprTyper _et;   // 反向引用：递归 _bindExpr + target-typed BindWithTarget 委回 ExprTyper
     public AssignTyper(TypeChecker tc, ExprTyper et) { this._tc = tc; this._et = et; }
 
-    [Suppress("style.fnLinesHard", "赋值的专用路径与普通路径共同使用同一绑定入口；拆分见 code-organization.md")]
     internal BoundExpr _bindAssign(AssignExpr a, TypeEnv env) {
-            if (ViewBinding.Reverse(a.Target)) {
-                return ViewBinding.Update(this._tc, a.Target, a.Op, a.Value, env);
+        if (ViewBinding.Reverse(a.Target)) {
+            return ViewBinding.Update(this._tc, a.Target, a.Op, a.Value, env);
+        }
+        if (a.Op == "=") { return this._bindSimple(a, env); }
+
+        BoundExpr target = this._et._bindExpr(a.Target, env);
+        if (a.Target is IndexExpr) {
+            var update = ViewBinding.IndexedUpdate(this._tc, a.Target, target, a.Op, a.Value, env);
+            if (update != null) { return update; }
+        }
+        string method = ProtocolNames.CompoundAssign(a.Op);
+        if (method != "" && this._hasCompoundAssignment(target.Type(), method, env)) {
+            return this._tc._member.BindCompoundAssignment(a, target, method, env);
+        }
+        return this._bindStorage(a, target, env);
+    }
+
+    // setter 和普通写入共用一次接收者绑定，避免重复诊断、捕获和合成局部。
+    private BoundExpr _bindSimple(AssignExpr a, TypeEnv env) {
+        if (a.Target is IdentExpr id) {
+            object binding = env.LookupVarBinding(id.Name);
+            MemberExpr access = null;
+            if (binding == null) { access = this._tc._member.ImportedUnionPropertyAccess(id, env); }
+            else if (binding is FieldSymbol field) {
+                access = MemberResolver.ImplicitStructUnionProperty(id, field, env);
             }
-            if (a.Op == "=" && a.Target is IdentExpr) {
-                var id = a.Target as IdentExpr;
-                object binding = env.LookupVarBinding(id.Name);
-                MemberExpr access = null;
-                if (binding == null) { access = this._tc._member.ImportedUnionPropertyAccess(id, env); }
-                else if (binding is FieldSymbol field) {
-                    access = MemberResolver.ImplicitStructUnionProperty(id, field, env);
-                }
-                if (access != null) { a = new AssignExpr(a.Op, access, a.Value, a.Span); }
-            }
-            // 类索引器写 obj[i] = v → set_Item(i, v) 虚调用（仅简单 `=`；否则落普通路径）。
-            if (a.Op == "=" && a.Target is IndexExpr) {
-                IndexExpr aix = a.Target as IndexExpr;
-                BoundExpr arecv = this._et._bindExpr(aix.Target, env);
-                Z42Type att = arecv.Type();
-                Z42ClassType aCls = null;
-                if (att is Z42ClassType) { aCls = att as Z42ClassType; }
-                else if (att is Z42InstantiatedType) { aCls = (att as Z42InstantiatedType).Def; }
-                if (aCls != null && aCls.Methods.ContainsKey("set_Item")) {
-                    // 多维：全部下标 + value 传给 set_Item（N 下标 → N+1 实参）。
-                    // add-struct-generic-boxing (P3a)：indexer-set 手搭 BoundCall **绕过 BoxArgs** → 对
-                    // set_Item 形参（type-param K/V）逐位装箱（否则 struct 键/值裸 StructRef 进容器堆数组悬垂）。
-                    int an = aix.IndexCount;
-                    MethodSymbol sms = aCls.Methods.Get("set_Item") as MethodSymbol;
-                    bool sboxable = sms != null && sms.Signature != null && sms.Signature.ParamTypes != null
-                                    && sms.Signature.ParamTypes.Length >= an + 1;
-                    BoundExpr[] sa = new BoundExpr[an + 1];
-                    int ai = 0;
-                    while (ai < an) {
-                        BoundExpr aidx = this._et._bindExpr(aix.Indices[ai], env);
-                        if (sboxable) { aidx = this._tc.BoxIfNeeded(aidx, sms.Signature.ParamTypes[ai]); aidx = this._tc.ConvertIfNeeded(aidx, sms.Signature.ParamTypes[ai], env.Symbols); }
-                        sa[ai] = aidx;
-                        ai = ai + 1;
-                    }
-                    BoundExpr aval = this._et._bindExpr(a.Value, env);
-                    this._rejectMustDisposeValue(aval, a.Value.Span, env);
-                    if (sboxable) { aval = this._tc.BoxIfNeeded(aval, sms.Signature.ParamTypes[an]); aval = this._tc.ConvertIfNeeded(aval, sms.Signature.ParamTypes[an], env.Symbols); }
-                    sa[an] = aval;
-                    return BoundCall.InstanceWithoutSignature(arecv, aCls.Name(), "set_Item", sa, an + 1, new Z42VoidType(), a.Span);
-                }
-                // fix-iface-self-completeness-gaps A3：接口静态类型收者的索引器写 `IMutBox m; m[i] = v` →
-                // set_Item 虚调用（镜像上面的类分支；读侧对称在 ExprTyper._bindIndex 的接口分支）。此前
-                // 接口收者不进本分支 → 落普通赋值路径、`set_Item` 从不派发。
-                if (att is Z42InterfaceType) {
-                    Z42InterfaceType aIf = att as Z42InterfaceType;
-                    if (aIf.Methods.ContainsKey("set_Item")) {
-                        int an = aix.IndexCount;
-                        MethodSymbol sms = aIf.Methods.Get("set_Item") as MethodSymbol;
-                        bool sboxable = sms != null && sms.Signature != null && sms.Signature.ParamTypes != null
-                                        && sms.Signature.ParamTypes.Length >= an + 1;
-                        BoundExpr[] sa = new BoundExpr[an + 1];
-                        int ai = 0;
-                        while (ai < an) {
-                            BoundExpr aidx = this._et._bindExpr(aix.Indices[ai], env);
-                            if (sboxable) { aidx = this._tc.BoxIfNeeded(aidx, sms.Signature.ParamTypes[ai]); aidx = this._tc.ConvertIfNeeded(aidx, sms.Signature.ParamTypes[ai], env.Symbols); }
-                            sa[ai] = aidx;
-                            ai = ai + 1;
-                        }
-                        BoundExpr aval = this._et._bindExpr(a.Value, env);
-                    this._rejectMustDisposeValue(aval, a.Value.Span, env);
-                        if (sboxable) { aval = this._tc.BoxIfNeeded(aval, sms.Signature.ParamTypes[an]); aval = this._tc.ConvertIfNeeded(aval, sms.Signature.ParamTypes[an], env.Symbols); }
-                        sa[an] = aval;
-                        return BoundCall.InstanceWithoutSignature(arecv, aIf.Name(), "set_Item", sa, an + 1, new Z42VoidType(), a.Span);
-                    }
-                }
-            }
-            // fix-crosspkg-property-assign（wire-z42b 2b 暴露）：imported 类**属性**赋值
-            // `ctx.Target = t`——imported 类无属性名字段（只有 __prop_X 后备 + get_/set_ 方法），
-            // 泛化 _bindExpr(target) 走 _bindMember 的 getter fallback 得 BoundCall → _emitAssign
-            // 认不出（非 BoundMember）→ 赋值**静默丢弃**。此处拦截：receiver 类无字段 X 但有
-            // set_X → 直接绑 setter 调用。本地类属性有 FieldSymbol（BoundMember 路径 + emit 侧
-            // set_ 派发）不进此分支 → 本地 emit 零变化。
-            if (a.Op == "=" && a.Target is MemberExpr) {
-                MemberExpr pmt = a.Target as MemberExpr;
-                // 静态成员赋值（`ZbcReader._lastN = n`——receiver 是类名而非值）不进本分支：
-                // 类名当表达式绑会误报 E0401。类名被同名局部遮蔽时仍走实例路径（LookupVar 先查）。
-                bool staticRecv = this._isStaticRecv(pmt, env);
-                if (staticRecv) { }
-                else {
-                BoundExpr precv = this._et._bindExpr(pmt.Target, env);
-                Z42Type prt = precv.Type();
-                if (prt is Z42GenericParamType) {
-                    BoundExpr constrained = this._bindConstrainedUnionSetter(a, pmt.Name, precv, env);
-                    if (constrained != null) { return constrained; }
-                }
-                // fix-iface-property-setter：接口静态类型收者的属性写 `IMutBox b; b.V = x` → set_V 虚调用
-                // （镜像上面索引器的 set_Item 接口分支 + 下面类的 set_X 路径）。接口成员恒 public 无需 CheckAccess。
-                // 此前接口收者不进本分支（pcls 恒 null）→ 落普通赋值路径、set_V 从不派发 → 赋值静默丢弃（与
-                // fix-crosspkg-property-assign 的类侧同族洞，接口侧漏网）。value 参按 setter 形参类型 box/convert。
-                if (prt is Z42InterfaceType) {
-                    Z42InterfaceType pIf = prt as Z42InterfaceType;
-                    string psetKey = "set_" + pmt.Name;
-                    IfaceMethodHit slot = InterfaceClosure.Find(env.Symbols, pIf, psetKey);
-                    if (slot != null && AssignTyper._unionSetter(slot.Sym)) {
-                        return this._bindUnionSetter(a, precv, pIf.Name(), slot.Sym, env, slot.Owner);
-                    }
-                    IfaceMethodHit getter = InterfaceClosure.Find(env.Symbols, pIf, "get_" + pmt.Name);
-                    if (slot == null && getter != null && AssignTyper._unionGetter(getter.Sym)) {
-                        return this._reportGetOnly(pmt.Name, a.Span);
-                    }
-                    if (pIf.Methods.ContainsKey(psetKey)) {
-                        MethodSymbol isetter = pIf.Methods.Get(psetKey) as MethodSymbol;
-                        if (isetter != null && isetter.Signature != null) {
-                            BoundExpr pval = this._et._bindExpr(a.Value, env);
-                            this._rejectMustDisposeValue(pval, a.Value.Span, env);
-                            if (isetter.Signature.ParamTypes != null && isetter.Signature.ParamTypes.Length >= 1) {
-                                pval = this._tc.BoxIfNeeded(pval, isetter.Signature.ParamTypes[0]);
-                                pval = this._tc.ConvertIfNeeded(pval, isetter.Signature.ParamTypes[0], env.Symbols);
-                            }
-                            BoundExpr[] pargs = new BoundExpr[1]; pargs[0] = pval;
-                            return BoundCall.InstanceWithoutSignature(precv, pIf.Name(), psetKey, pargs, 1, new Z42VoidType(), a.Span);
-                        }
-                    }
-                }
-                Z42ClassType pcls = null;
-                if (prt is Z42ClassType) { pcls = prt as Z42ClassType; }
-                else if (prt is Z42InstantiatedType) { pcls = (prt as Z42InstantiatedType).Def; }
-                var property = pcls == null ? null : pcls.Fields.Get(pmt.Name) as FieldSymbol;
-                if (pcls != null && (property == null || MemberResolver.IsComputedStructUnionProperty(pcls, property))) {
-                    MethodSymbol setter = this._tc._overload._findMethod(env.Symbols, pcls, "set_" + pmt.Name);
-                    if (setter != null && setter.Signature != null) {
-                        this._tc._access.CheckAccess(setter.Visibility, setter.ContainingTypeName, env, env.Symbols, "property", pmt.Name, a.Span);   // enforce-access-control
-                        if (AssignTyper._unionSetter(setter)) {
-                            return this._bindUnionSetter(a, precv, pcls.Name(), setter, env);
-                        }
-                        BoundExpr pval = this._et._bindExpr(a.Value, env);
-                        this._rejectMustDisposeValue(pval, a.Value.Span, env);
-                        BoundExpr[] pargs = new BoundExpr[1]; pargs[0] = pval;
-                        return BoundCall.InstanceWithoutSignature(precv, pcls.Name(), "set_" + pmt.Name, pargs, 1, new Z42VoidType(), a.Span);
-                    }
-                    MethodSymbol getter = this._tc._overload._findMethod(env.Symbols, pcls, "get_" + pmt.Name);
-                    if (setter == null && AssignTyper._unionGetter(getter)) {
-                        return this._reportGetOnly(pmt.Name, a.Span);
-                    }
-                }
-                }
-            }
-            BoundExpr target = a.Op == "=" ? this._et.BindAssignmentTarget(a.Target, env) : this._et._bindExpr(a.Target, env);
-            if (a.Op != "=" && a.Target is IndexExpr) {
-                var update = ViewBinding.IndexedUpdate(this._tc, a.Target, target, a.Op, a.Value, env);
-                if (update != null) return update;
-            }
-            string method = ProtocolNames.CompoundAssign(a.Op);
-            if (method != "" && this._hasCompoundAssignment(target.Type(), method, env)) {
-                return this._tc._member.BindCompoundAssignment(a, target, method, env);
-            }
-            this._checkAssignable(a, target);            // E0482：赋值目标须是左值
-            if ((target is BoundIdent) && env.IsUsingResource((target as BoundIdent).Name)) {
-                this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
-                    "cannot reassign `using` resource variable `" + (target as BoundIdent).Name + "`", a.Span);
-            }
-            this._checkConstAssign(a, target, env);      // add-const-keyword：const（局部 / 字段）不可赋值
-            this._checkReadonlyAssign(a, target, env);   // add-readonly-fields-opt：readonly 字段仅 ctor-this 可写
-            // add-target-typed-new：`x = new()` RHS 以 LHS 类型为目标（含实例字段初始化器 `this.f = new()`）。
-            BoundExpr value = this._et.BindWithTarget(a.Value, target.Type(), env);
-            // 复合赋值 `x op= v` desugar → `x = x op v`（原 binder 忽略 a.Op 直存 value →
-            // `+=` 退化成 `=`，丢旧值；arr[0]+=5 得 5 非 15）。binop = 去掉末尾 '='。
-            if (a.Op != "=") {
-                string binop = a.Op.Substring(0, a.Op.Length - 1);
-                // fix-compound-assign-operand-check：走**与 `x op v` 同一条**绑定路径，而不是
-                // 直接 `new BoundBinary`。此前这一行绕过了操作数检查与运算符重载派发，于是
-                // `Money a, b`（有 `op_Add`）写 `a + b` 正确、写 `a += b` **零诊断 + 运行期崩
-                // 不可 catch 的 `type mismatch in arithmetic`**；`b += b`（bool）同理，而
-                // `bool c = b + b;` 是规规矩矩的 E0402。
-                BoundExpr combined = this._et.BindBinaryBound(binop, target, value, a.Span, env);
-                // 结果类型仍取 **target 的类型**：复合赋值隐含「算完转回目标类型」（同 C#），
-                // 而 `ResultType` 给的是拓宽后的算术类型 —— 直接采用会让 `byte b; b += 1;`
-                // 这类既有合法代码在下面的 `CheckImplicitConvert` 撞上窄化诊断。故只有当共用
-                // 路径**派发到了运算符方法**（返回 BoundCall）时按原样采用，否则重挂 target 类型
-                // ⇒ 今天能编过的代码发射逐字节不变，新增的只有诊断与 `op_X` 派发。
-                if (combined is BoundBinary) {
-                    value = new BoundBinary(binop, target, value, target.Type(), a.Span);
-                } else {
-                    value = combined;
-                }
-            }
-            value = this._finishValue(value, target.Type(), a.Value.Span, env);
-            this._et.MarkCaptureWrite(target);
-            return new BoundAssign(target, value, target.Type(), a.Span);
+            if (access != null) { a = new AssignExpr(a.Op, access, a.Value, a.Span); }
+        }
+        BoundExpr receiver = null;
+        if (a.Target is IndexExpr index) {
+            receiver = this._et._bindExpr(index.Target, env);
+            BoundExpr setter = this._et.BindIndexer(index, receiver, env, a);
+            if (setter != null) { return setter; }
+        } else if (a.Target is MemberExpr member && !this._isStaticRecv(member, env)) {
+            receiver = this._et._bindExpr(member.Target, env);
+            BoundExpr setter = this._bindPropertySetter(a, member.Name, receiver, env);
+            if (setter != null) { return setter; }
+        }
+        return this._bindStorage(a, this._et.BindAssignmentTarget(a.Target, env, receiver), env);
+    }
+
+    private BoundExpr _bindStorage(AssignExpr a, BoundExpr target, TypeEnv env) {
+        this._checkAssignable(a, target);
+        if (target is BoundIdent id && env.IsUsingResource(id.Name)) {
+            this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                "cannot reassign `using` resource variable `" + id.Name + "`", a.Span);
+        }
+        this._checkConstAssign(a, target, env);
+        this._checkReadonlyAssign(a, target, env);
+        BoundExpr value = this._et.BindWithTarget(a.Value, target.Type(), env);
+        if (a.Op != "=") {
+            string op = a.Op.Substring(0, a.Op.Length - 1);
+            BoundExpr combined = this._et.BindBinaryBound(op, target, value, a.Span, env);
+            // 内建复合赋值沿用目标类型（如 byte += 1）。重载保留绑定出的调用和返回类型。
+            if (combined is BoundBinary) { value = new BoundBinary(op, target, value, target.Type(), a.Span); }
+            else { value = combined; }
+        }
+        value = this._finishValue(value, target.Type(), a.Value.Span, env);
+        this._et.MarkCaptureWrite(target);
+        return new BoundAssign(target, value, target.Type(), a.Span);
+    }
+
+    // 本地属性有字段符号，交给普通写入。导入属性可能只导出访问器。
+    private BoundExpr _bindPropertySetter(AssignExpr a, string name, BoundExpr receiver, TypeEnv env) {
+        Z42Type type = receiver.Type();
+        if (type is Z42GenericParamType) { return this._bindConstrainedUnionSetter(a, name, receiver, env); }
+        if (type is Z42InterfaceType it) { return this._bindInterfaceSetter(a, name, receiver, it, env); }
+        var owner = ExprTyper.ReceiverClass(type);
+        if (owner == null) { return null; }
+        var field = owner.Fields.Get(name) as FieldSymbol;
+        if (field != null && !MemberResolver.IsComputedStructUnionProperty(owner, field)) { return null; }
+        MethodSymbol setter = this._tc._overload._findMethod(env.Symbols, owner, "set_" + name);
+        if (setter == null) {
+            MethodSymbol getter = this._tc._overload._findMethod(env.Symbols, owner, "get_" + name);
+            if (AssignTyper._unionGetter(getter)) { return this._reportGetOnly(name, a.Span); }
+            return null;
+        }
+        if (setter.Signature == null) { return null; }
+        this._tc._access.CheckAccess(setter.Visibility, setter.ContainingTypeName, env, env.Symbols, "property", name, a.Span);
+        if (AssignTyper._unionSetter(setter)) { return this._bindUnionSetter(a, receiver, owner.Name(), setter, env); }
+        BoundExpr value = this._et._bindExpr(a.Value, env);
+        this._rejectMustDisposeValue(value, a.Value.Span, env);
+        return BoundCall.InstanceWithoutSignature(receiver, owner.Name(), "set_" + name,
+            new BoundExpr[] { value }, 1, new Z42VoidType(), a.Span);
+    }
+
+    private BoundExpr _bindInterfaceSetter(AssignExpr a, string name, BoundExpr receiver, Z42InterfaceType it, TypeEnv env) {
+        string key = "set_" + name;
+        var slot = InterfaceClosure.Find(env.Symbols, it, key);
+        if (slot == null) {
+            var getter = InterfaceClosure.Find(env.Symbols, it, "get_" + name);
+            if (getter != null && AssignTyper._unionGetter(getter.Sym)) { return this._reportGetOnly(name, a.Span); }
+            return null;
+        }
+        if (AssignTyper._unionSetter(slot.Sym)) {
+            return this._bindUnionSetter(a, receiver, it.Name(), slot.Sym, env, slot.Owner);
+        }
+        BoundExpr value = this._et._bindExpr(a.Value, env);
+        this._rejectMustDisposeValue(value, a.Value.Span, env);
+        var args = this._tc.BoxArgs(new BoundExpr[] { value }, 1, slot.Sym, env.Symbols);
+        var call = BoundCall.Instance(receiver, it.Name(), key, args, 1, slot.Sym.Signature, a.Span, new Z42VoidType());
+        call.BindIfaceSlot(slot.Owner, slot.Sym.Name);
+        return call;
     }
 
     private static bool _unionGetter(MethodSymbol getter) {
@@ -245,8 +165,7 @@ public sealed class AssignTyper {
     }
 
     private bool _hasCompoundAssignment(Z42Type receiver, string method, TypeEnv env) {
-        Z42ClassType owner = receiver as Z42ClassType;
-        if (receiver is Z42InstantiatedType) { owner = (receiver as Z42InstantiatedType).Def; }
+        Z42ClassType owner = ExprTyper.ReceiverClass(receiver);
         return owner != null && !owner.IsStruct && !owner.IsBuiltinType()
             && this._tc._overload._findMethod(env.Symbols, owner, method) != null;
     }
@@ -445,7 +364,7 @@ public sealed class AssignTyper {
         }
     }
 
-    private void _rejectMustDisposeValue(BoundExpr val, Span sp, TypeEnv env) {
+    internal void _rejectMustDisposeValue(BoundExpr val, Span sp, TypeEnv env) {
         if (val != null && MustDisposeCheck.IsMustDispose(env.Symbols, val.Type())) {
             this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
                 "cannot store `[MustDispose]` value of type `" + Z42Type.DiagName(val.Type()) + "`", sp);
@@ -454,11 +373,7 @@ public sealed class AssignTyper {
 
     // 从接收者类型取字段符号（class / 泛型实例）；非类或无此字段 → null。
     private FieldSymbol _fieldOf(Z42Type recvType, string name) {
-        Z42ClassType cls = null;
-        if (recvType is Z42ClassType) { cls = recvType as Z42ClassType; }
-        else if (recvType is Z42InstantiatedType) { cls = (recvType as Z42InstantiatedType).Def; }
-        if (cls == null) { return null; }
-        if (!cls.Fields.ContainsKey(name)) { return null; }
-        return cls.Fields.Get(name) as FieldSymbol;
+        Z42ClassType cls = ExprTyper.ReceiverClass(recvType);
+        return cls == null ? null : cls.Fields.Get(name) as FieldSymbol;
     }
 }

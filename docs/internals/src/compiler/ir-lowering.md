@@ -103,6 +103,11 @@ throw-on-switch-expr-no-match 之前的答案是「没人写」—— 循环走�
 追加在类型自身的标注之后，键为 `$Property:属性名:标注类型名`。只在遇到带标注的计算属性时创建
 临时列表，扫描完成后一次转为数组。`extern` 属性不参与收集，字段可空标记也不会进入类型的标注表。
 
+对普通赋值，`AssignTyper._bindSimple` 在查找 setter 和绑定普通写入目标时复用同一个接收者。
+`ExprTyper.BindIndexer` 共用下标参数的装箱与转换，写入时在末尾追加 `value`。接口属性和索引器
+通过 `InterfaceClosure.Find` 查找声明接口，按它的类型实参代换返回值并绑定派发槽。
+见 `src/tests/interfaces/inherited_accessors.z42`。
+
 写入时，`AccessEmitter._emitStoreTo` 把闭包捕获还原成存储位置，再按局部名、静态成员、实例成员或
 数组元素分派。赋值、自增和递减共用这个入口。接收者、形参和隐藏返回槽由 `FunctionEmitter`
 分别绑定。实例方法保留声明类型 `OwnerCt` 供成员查找，用闭合实例的布局名计算字节偏移。
