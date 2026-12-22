@@ -16,6 +16,7 @@ pub(crate) struct SharedTarget {
 #[derive(Debug, Default)]
 pub(crate) struct PrivateImports {
     pub package: Option<String>,
+    pub version: Option<String>,
     pub declarations: FxHashSet<String>,
     files: FxHashMap<String, usize>,
     targets: Vec<SharedTarget>,

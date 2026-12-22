@@ -101,7 +101,7 @@ fn method_invoke_mode(
         }
         MethodDeclarationKey::Interface(..) => Err(BuiltinError::from_exception(anyhow::anyhow!("MethodInfo.Invoke: interface method has no executable body"))),
         _ if ctx.loader().assembly_is_collectible(key.assembly) => {
-            collectible::call(ctx, &mi, key.assembly, &key.declaration, &call_args)
+            collectible::call(ctx, &mi, key.assembly, &key.declaration, &call_args, allow_suspend)
         }
         declaration => {
             let name = declaration_name(ctx, &declaration, key.assembly)

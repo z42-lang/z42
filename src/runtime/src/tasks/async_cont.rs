@@ -6,6 +6,7 @@ use crate::exec::ops::structs::box_struct_slot;
 use crate::exec::outcome::ExecOutcome;
 use crate::metadata::dispatch::fn_by_id;
 use crate::metadata::{Function, Module};
+use crate::object::identity::AssemblyId;
 use crate::object::{
     alloc_continuation, continuation_meta, continuation_next,
     set_continuation_next, ContinuationInfo, ObjRef, Value,
@@ -329,6 +330,7 @@ pub(crate) fn capture_frame(
     .with_location(Arc::clone(cached_display_name), Arc::clone(cached_file), line, column);
 
     meta.writebacks = writebacks.into_boxed_slice();
+    meta.assembly = ctx.exec().private_assembly();
     meta.writable_locals = writable_locals;
     let cont_val = alloc_continuation(ctx.heap(), Arc::new(meta), &live_values);
     let Value::Object(caller_cont) = cont_val else {
@@ -410,7 +412,11 @@ pub(crate) fn resume_continuation_with_input(
 
         let meta = continuation_meta(&cur)
             .ok_or_else(|| anyhow!("corrupt continuation object: missing ContinuationInfo"))?;
-        let outcome = crate::exec::engine::baseline(ctx)?.resume(ctx, module, &cur, &meta, incoming)?;
+        let outcome = if meta.assembly == AssemblyId::ROOT {
+            crate::exec::engine::baseline(ctx)?.resume(ctx, module, &cur, &meta, incoming)?
+        } else {
+            ctx.core().exec().engines.resume_private(ctx, &cur, &meta, incoming)?
+        };
         match outcome {
             ExecOutcome::Returned(ret_opt) => match parent_opt {
                 Some(parent) => {
@@ -445,6 +451,10 @@ pub(crate) fn resolve_continuation_fn<'a>(
     meta: &ContinuationInfo,
     lazy_holder: &'a mut Option<Arc<Function>>,
 ) -> Result<&'a Function> {
+    if meta.assembly != AssemblyId::ROOT {
+        return module.function_row(&meta.func_name).map(|(_, f)| f)
+            .ok_or_else(|| anyhow!("Missing private continuation {}", meta.func_name));
+    }
     if let Some(id) = meta.func_id {
         if let Some(f) = fn_by_id(ctx.funcs(), module, id.0) {
             return Ok(f);

@@ -18,6 +18,7 @@ struct CachedProgram {
     import_namespaces: Vec<String>,
     impl_pairs: Vec<(String, String)>,
     package_name: Option<String>,
+    package_version: Option<String>,
     content_id: Option<String>,
     // Package registration consumes the decoded type registry before any
     // per-VM preparation. These descriptors are templates for that registry.
@@ -33,6 +34,7 @@ impl CachedProgram {
             import_namespaces: decoded.import_namespaces,
             impl_pairs: decoded.impl_pairs,
             package_name: decoded.package_name,
+            package_version: decoded.package_version,
             content_id: decoded.content_id,
             type_registry: decoded.module.type_registry,
         }
@@ -50,6 +52,7 @@ impl CachedProgram {
             import_namespaces: self.import_namespaces.clone(),
             impl_pairs: self.impl_pairs.clone(),
             package_name: self.package_name.clone(),
+            package_version: self.package_version.clone(),
             content_id: self.content_id.clone(),
         }
     }

@@ -321,6 +321,9 @@ pub(crate) mod typed {
                 Err(()) => DECLINED,
             };
         }
+        if let Value::I64(needle) = value {
+            return array.search_integer_elems(*needle, range, backwards).map_or(-1, |i| i as i64);
+        }
         let find = |index| (array.get_boxed(index) == *value).then_some(index as i64);
         if backwards { range.rev().find_map(find) } else { range.find_map(find) }.unwrap_or(-1)
     }

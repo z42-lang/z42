@@ -158,33 +158,20 @@ PR 与 main 的不可变基线、未知输入回退及重命名边界见[流程�
 
 ### main 的累计验证与资产替换
 
-main 每次 push 用独立的工作流并发组，让 GitHub 尽早创建 `detect-changes` 检查。只有规划作业共用一个等待槽。
-A 正在规划时收到 B、C，C 可以替换等待中的 B。A 结束规划后 C 即可开始规划，无需等待 A 的整轮构建。
-C 按累计范围覆盖 B 的改动。不同提交的构建可能重叠，nightly 写入仍由独立发布锁串行保护。
-PR、每日全量和手动运行按 ref 和事件独立分组，组内允许取消正在执行的运行。
+main push 按 workflow、ref 和事件共用一个并发组，保留一轮正在执行的 CI 和一个等待位置。
+A 构建时连续收到 B、C，GitHub 让 A 继续执行，用 C 替换尚未启动的 B。C 获得执行位置后再按累计范围规划，覆盖 B 的改动。
+同一轮内的独立 job 仍并行。PR、每日全量和手动运行按 ref 和事件独立分组，组内允许取消正在执行的运行。
 
-main push 的规划作业拿到 runner 后，提交下新增 `Nightly SDK` 状态，链接指向该次 CI。
-等待验证和上传期间为 pending。汇总作业 `ci-ok` 根据实际发布步骤的结果更新状态：
+等待工作流执行位置时，`retry-ci-runner.yml` 的 `queue-status` 在收到 `workflow_run: requested` 后检查当前运行和提交状态。
+仍在排队且没有已有信号时，轻量任务给该提交写入 `Nightly SDK` pending 并链接到对应 CI，无需自举。
+取消或替换排队运行后，只结束链接仍指向本次运行的 pending，报告取消，保留已验证的发布结果。
+规划作业启动时也会写入等待状态。等待验证和上传期间为 pending。汇总作业 `ci-ok` 根据实际发布步骤的结果更新状态：
 
 - `Published and verified` 表示本轮完成了标签、发布元数据和资产摘要校验。
 - `No SDK changes` 或 `Skipped` 表示无需发包、已有等效版本或已被更新版本取代。这些情况也可显示绿色，未上传新 SDK。
 - 取消、失败或缺少预期的发布结果时不会报告发布成功。运行被强制终止或状态接口不可用时，状态可能缺失或停在 pending。
 
 检查显示取决于 GitHub 调度。确认当前可下载的版本时仍应核对 nightly 标签和发布索引。
-
-`xtask ci supersede` 只检查最近 100 次 main push CI，先按 `scripts/flows.toml` 的 `publish` 属性检查本次 push 的 `before..head`：
-
-- 本次 push 存在资产改动，且确认当前 head 是旧 head 的后代：取消较早的运行，释放旧构建和测试。
-- 只有文档、私有测试或其他不发布改动：保留旧运行，不打断前一提交的 nightly。
-- 身份、祖先关系或差异不可确认：不取消旧运行，显式记录错误，当前 CI 继续正常验证。
-
-GitHub compare 最多返回 300 个文件。截断列表里只要出现已登记的发布输入（含重命名前路径），
-就足以证明本次 push 影响资产，仍可替换验证过身份和祖先关系的旧运行；若只看到文档、测试或未知路径，
-则不能据此断言没有遗漏资产，保留旧运行并报告差异不完整。完整列表的未知路径仍按保守发布规则处理。
-
-资产提交的规划器只取消同仓库、同 workflow、较小 run number 的运行；写请求前再读取身份与 main head。
-若 main 已前进，仅在完整比较确认后续提交都不影响发布输入、也未改动 workflow 时允许继续，避免连续合入私有测试导致资产替换漏执行。非资产 push 自身仍不取消旧运行。
-main 只发送普通取消，不 force-cancel，以允许已开始的资产写入完成。
 
 `detect-changes` 用 `xtask ci main-scope` 分别规划两条累计范围：
 
@@ -235,8 +222,8 @@ API 的完成竞态按已完成处理，其它错误显式失败；`--dry-run` �
 ### macOS 并行与 runner 获取失败恢复
 
 主 CI 不设置 macOS 数量上限或仓库槽位，宿主、打包、标准库与 iOS job 可直接并行申请 runner。
-实际开始时间仍取决于 GitHub 的可用资源。整个 workflow 保留 PR 旧 head 替换和 main 资产差异取消；
-规划与 nightly 写入分别使用 job 级互斥，后者避免并发修改同一个 Release。
+实际开始时间仍取决于 GitHub 的可用资源。main push 的串行范围覆盖整轮工作流。
+nightly 写入另有 job 级互斥，避免手动运行与 main push 并发修改同一个 Release。
 
 macOS main push 的任务拿到 runner 后，先用种子 SDK 执行 `xtask ci refresh-plan --role <职责>`。
 它以最近成功的 main 祖先重新计算尚未验证的改动，核对完整 Git 差异后替换本 job 的本地计划；
@@ -256,8 +243,9 @@ GitHub 放弃获取 runner 时，job API 可能报告 `cancelled`，`needs` 矩�
 - 运行已结束且结论为 failure；不恢复手动取消、被新提交取消的运行，也不处理过期的完成事件。
 - 除汇总门 `ci-ok` 和下述发布前置检查外，每个失败 / 取消的 job 都必须没有 runner、没有执行步骤，且所有 failure
   annotation 均明确说明 hosted runner 获取失败。出现任意实际编译 / 测试错误或无法识别的故障就不重试。
-- 一次 API 请求重跑失败 job 及其下游（含 `ci-ok`），复用成功 job 的产物。最多两次自动重试，总 attempt
-  上限为 3；用户手动重试也计入这个上限。请求前再次检查运行状态与分支 head，避免恢复已过期的运行。
+- 一次 API 请求重跑失败 job 及其下游（含 `ci-ok`），复用成功 job 的产物。总轮次含首轮和手动重跑，PR 上限为 3，main push 上限为 6。
+  前两次自动重试直接请求，第 4、5、6 轮自动请求前分别等待 60、120、240 秒。等待由恢复任务承担，不占用 macOS runner。
+  请求前再次检查运行状态与分支 head，避免恢复已过期的运行。手动触发恢复和 `--dry-run` 不等待。
 - 仅当宿主测试或打包任务确认未获得 runner 时，main 上的 `publish-nightly` 才允许随之恢复，且其唯一失败步骤必须是 `Verify nightly inputs`。归档汇总或上传失败仍需人工排查。
 - 恢复 workflow 只执行自身可信 revision 的脚本，不检出 PR、不消费 PR artifacts。写权限用于请求重跑、报告 PR 重试进度和更新 main 的发布状态。
 - 仅重跑失败作业时，已成功的规划作业不会重新写入等待状态。GitHub 接受 main 重试请求后，恢复程序将同一运行的 `Nightly SDK` 失败状态改回 pending，标明重试轮次。已发布的 SDK 和其他运行的发布状态保持不变。首轮失败仍保留在 Actions 记录中，最终结果由重跑的 `ci-ok` 写入。
@@ -556,7 +544,7 @@ minor 不一致就会把所有 job 推进两代自举那条已知会挂的路。
 | `release.yml` | `verify-version` / `package-<rid>` ×9 / `publish-release` | tag 触发的正式发布，见[打包与发版](release.md) |
 | `deploy-book.yml` | `build` / `deploy` | 三本书 + 安装脚本发到 GitHub Pages；构建前 xtask-only bootstrap 后 `xtask build docs` 现生成 reference 的 stdlib 包页（不入库），所以 stdlib 源码 / `z42.doc` / `scripts/src/build/docs/generate.z42` 的改动也触发 |
 | `jit-fixpoint-check.yml` | `jit-fixpoint(<rid>)` | JIT 不动点实验腿 |
-| `retry-ci-runner.yml` | `retry` | PR 和 main 推送的 CI 在 hosted runner 获取失败时有限重试，见上文资源队列与恢复规则 |
+| `retry-ci-runner.yml` | `queue-status` / `retry` | main 排队状态，PR 和 main 推送的 CI 在 hosted runner 获取失败时有限重试，见上文资源队列与恢复规则 |
 
 ## 5. 本地镜像 CI
 

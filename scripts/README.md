@@ -247,8 +247,7 @@ scripts/
     │   ├── retry.z42             `ci retry-runner`：hosted runner 未分配时的有界重试判定
     │   ├── retry_selfcheck.z42   retry-runner 回归
     │   ├── pr_supersede.z42      `ci supersede` 入口 + PR 上被新提交取代的旧运行取消
-    │   ├── main_supersede.z42    main 上资产已被取代的旧运行取消
-    │   ├── {pr,main}_supersede_selfcheck.z42  supersede 回归
+    │   ├── pr_supersede_selfcheck.z42  PR 旧运行清理回归
     │   ├── bench.z42             `ci bench-scope`：bench-pr.yml 的基准检查范围
     │   ├── bench_gap.z42         `ci bench-gap`：base 与 PR 的 zbc/zpkg 格式与 stdlib 命名空间代差检测
     │   ├── selection_selfcheck.z42  改动选择与工作流文本的回归

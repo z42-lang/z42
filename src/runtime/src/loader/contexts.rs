@@ -74,6 +74,7 @@ pub(super) struct Retention {
     pub(super) members: usize,
     pub(super) instances: usize,
     pub(super) generic_arguments: usize,
+    pub(super) continuations: usize,
 }
 
 /// One load context: a name, whether it is collectible, its lifecycle state,
@@ -134,7 +135,7 @@ pub(crate) struct ContextLiveness {
 /// One edge from a live object to an unloading context.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum RetentionKind {
-    Context, Assembly, Type, Member, Instance, GenericArgument,
+    Context, Assembly, Type, Member, Instance, GenericArgument, Continuation,
 }
 
 impl ContextLiveness {
@@ -156,6 +157,7 @@ impl ContextLiveness {
             NativeData::MemberAssembly(aid) | NativeData::MemberProjection { assembly: aid, .. } => {
                 self.asm_to_ctx.get(&aid.0).copied()
             }
+            NativeData::Continuation(frame) => self.asm_to_ctx.get(&frame.assembly.0).copied(),
             NativeData::AssemblyHandle(aid) => self.asm_to_ctx.get(&aid.0).copied(),
             NativeData::LoadContextHandle(cid) => {
                 self.unloading.contains(cid).then_some(*cid)
@@ -340,8 +342,8 @@ impl ContextRegistry {
             Some(ContextState::Unloading) => match &self.contexts[&id.0].retained {
                 None => "Unloading".into(),
                 Some(r) => format!(
-                    "Unloading Context={} Assembly={} Type={} Member={} Instance={} GenericArgument={}",
-                    r.contexts, r.assemblies, r.types, r.members, r.instances, r.generic_arguments,
+                    "Unloading Context={} Assembly={} Type={} Member={} Instance={} GenericArgument={} Continuation={}",
+                    r.contexts, r.assemblies, r.types, r.members, r.instances, r.generic_arguments, r.continuations,
                 ),
             },
         }
