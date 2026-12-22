@@ -1,0 +1,67 @@
+namespace Z42.Semantics;
+
+using Z42.IR;
+
+public sealed partial class FlowAnalyzer {
+    // ── 集合助手 ────────────────────────────────────────────────────────────
+
+    private static StrMap _copy(StrMap m) {
+        StrMap r = new StrMap();
+        int i = 0;
+        while (i < m.Capacity()) {
+            if (m.UsedAt(i)) { r.Put(m.KeyAt(i), "1"); }
+            i = i + 1;
+        }
+        return r;
+    }
+
+    // `_copy` 把所有键一律写 "1"（它服务的是 `_assigned` 那个纯集合）。
+    // `_maybeNull` 的值有意义（"1" 可能为 null / "0" 已窄化），必须原样搬。
+    private static StrMap _copyNull(StrMap m) {
+        StrMap r = new StrMap();
+        int i = 0;
+        while (i < m.Capacity()) {
+            if (m.UsedAt(i)) { r.Put(m.KeyAt(i), (m.Get(m.KeyAt(i)) as string)); }
+            i = i + 1;
+        }
+        return r;
+    }
+
+    // 「可能为 null」是 **may** 集合（与 `_assigned` 的 must 集合方向相反）：
+    // 只要某条可达支上它仍可能为 null，合并之后就仍然可能。
+    private static StrMap _joinNull(StrMap a, StrMap b) {
+        StrMap r = FlowAnalyzer._copyNull(a);
+        int i = 0;
+        while (i < b.Capacity()) {
+            if (b.UsedAt(i)) {
+                string k = b.KeyAt(i);
+                if ((b.Get(k) as string) == "1") { r.Put(k, "1"); }
+            }
+            i = i + 1;
+        }
+        return r;
+    }
+
+    private static void _union(StrMap dst, StrMap src) {
+        int i = 0;
+        while (i < src.Capacity()) {
+            if (src.UsedAt(i)) { dst.Put(src.KeyAt(i), "1"); }
+            i = i + 1;
+        }
+    }
+
+    // a 与 b 的交集（新表）。
+    private static StrMap _common(StrMap a, StrMap b) {
+        StrMap r = new StrMap();
+        int i = 0;
+        while (i < a.Capacity()) {
+            if (a.UsedAt(i) && b.ContainsKey(a.KeyAt(i))) { r.Put(a.KeyAt(i), "1"); }
+            i = i + 1;
+        }
+        return r;
+    }
+
+    private static void _unionCommon(StrMap dst, StrMap a, StrMap b) {
+        FlowAnalyzer._union(dst, FlowAnalyzer._common(a, b));
+    }
+}

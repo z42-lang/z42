@@ -31,7 +31,7 @@ public static class ConstEval {
     public static ConstValue Eval(Expr e, StrMap env) {
         if (e is IntLitExpr) {
             string text = (e as IntLitExpr).Value;
-            long value = ZbcInstr._parseIntLit(text);
+            long value = NumericLiteral.ParseInteger(text);
             return ConstValue.Int(value, ConstEval.IntLiteralType(text, value));
         }
         if (e is BoolLitExpr)  { return ConstValue.Bool((e as BoolLitExpr).Value); }

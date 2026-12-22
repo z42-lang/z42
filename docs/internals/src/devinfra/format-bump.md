@@ -47,7 +47,7 @@ z42 pre-1.0 是 **strict-pin**：Rust reader 精确匹配 writer 的 major + min
 ### Bumping `.zbc` minor version —— 5 步
 
 1. **`src/compiler/z42.package/src/BinaryFormat/ZbcFormat.z42`** — `ZbcVersion.Minor++`，常量旁注释本次 bump 内容
-   （参考已有行格式）。若 bump 改了指令 / section 布局，`ZbcInstr.z42`（编码）+ `ZbcReaderInstr.z42`（解码）或
+   （参考已有行格式）。若 bump 改了指令 / section 布局，`ZbcInstr.z42`（编码）+ `ZbcInstructionReader.z42`（解码）或
    `ZbcWriter.z42` 的对应 `Build*` / `_assemble` 逻辑同步。
 2. **`src/runtime/crates/z42-zpkg/src/format/versions.rs`** — `ZBC_VERSION_MINOR` 同步，**同时改钉值单测**
    `reader/reader_tests.rs` 的 `zbc_version_constants_pinned` / `zpkg_version_constants_pinned`；并在常量上方 changelog

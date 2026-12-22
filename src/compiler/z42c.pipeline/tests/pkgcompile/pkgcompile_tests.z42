@@ -740,7 +740,7 @@ void test_no_generator_zpkgs_no_change() {
 
 // ── generator 产出的编译错误必须可见（fix-generated-cu-errors-invisible）────────────
 //
-// 症状：`[Forward]` 跨包转发时 z42c 崩在 `ZpkgWriterZ._buildSectionList` 的
+// 症状：`[Forward]` 跨包转发时 z42c 崩在 `ZpkgSections.Build` 的
 // `FieldGet ... got Null (field NsCount)` —— 一句和真实原因毫无关系的话。
 //
 // 真因：driver 的诊断循环按 **srcs.Length** 迭代，而 generator 产出后 `cms` 是 **union**

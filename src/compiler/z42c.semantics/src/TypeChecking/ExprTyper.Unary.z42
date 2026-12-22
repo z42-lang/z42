@@ -1,0 +1,97 @@
+namespace Z42.Semantics;
+
+using Z42.Syntax;
+using Z42.Core;
+using Z42.Symbols;
+
+public sealed partial class ExprTyper {
+    private BoundExpr _bindUnary(UnaryExpr u, TypeEnv env) {
+        // 前后缀只影响结果取旧值还是新值。查规则和报告诊断都用源码里的运算符。
+        string op = u.Op;
+        if (op == "pre++") { op = "++"; }
+        if (op == "pre--") { op = "--"; }
+        bool writes = op == "++" || op == "--";
+        if (writes && ViewBinding.Reverse(u.Operand)) {
+            return ViewBinding.Update(this._tc, u.Operand, u.Op, null, env);
+        }
+        if (u.Op == "await") { return AsyncSemantics.BindAwait(this._tc, u.Operand, u.Span, env); }
+        if (u.Op == "async") { return AsyncSemantics.BindAsyncFork(this._tc, u.Operand, u.Span, env); }
+        if (u.Op == "sync")  { return AsyncSemantics.BindSync(this._tc, u.Operand, u.Span, env); }
+        if (u.Op == "spawn") { return AsyncSemantics.BindSpawn(this._tc, u.Operand, u.Span, env); }
+        BoundExpr operand = this._bindExpr(u.Operand, env);
+        if (writes && u.Operand is IndexExpr) {
+            var update = ViewBinding.IndexedUpdate(this._tc, u.Operand, operand, u.Op, null, env);
+            if (update != null) return update;
+        }
+        Z42Type ot = operand.Type();
+        if (ot is Z42ErrorType) {
+            return new BoundUnary(u.Op, operand, new Z42ErrorType(), u.Span);
+        }
+        if (writes) {
+            if (!this._assign.CheckWrite(operand, op, u.Span, env)) {
+                return new BoundUnary(u.Op, operand, new Z42ErrorType(), u.Span);
+            }
+            var update = new UpdateTarget(this, env, operand, true);
+            return update.Wrap(this._bindBuiltinUnary(u, update.Target, op));
+        }
+        // fix-unary-op-overload：用户类型的一元重载（op_UnaryNegation / op_UnaryPlus /
+        // op_LogicalNot / op_OnesComplement）——镜像 BindBinaryBound 的次序：先 op_ 派发、
+        // 不命中回落原生表。自增自减已在上面按写入处理。
+        // 泛型型参的约束派发（二元有）刻意不做：现有协议未声明一元操作符。
+        if (ot is Z42ClassType && !ot.IsScalarType()) {
+            string unaryMethod = TypeFactsTc._unaryOperatorMethodNameTc(u.Op);
+            if (unaryMethod != "") {
+                Z42ClassType ct = ot as Z42ClassType;
+                BoundExpr[] opArgs = new BoundExpr[1];
+                opArgs[0] = operand;
+                MethodSymbol opMs = this._tc._overload._resolveOverload(env.Symbols, ct, unaryMethod, opArgs, 1, null, u.Span, null, env);
+                if (opMs != null) {
+                    // CallKey 而非裸 RegKey：同 BindBinaryBound 的 unify-blob-return-abi 纪律。
+                    Z42ClassType declaration = MemberResolver._declClassOf(env.Symbols, ct, opMs);
+                    if (declaration == null) { declaration = ct; }
+                    return BoundCall.Static(declaration, declaration.Name(), opMs.CallKey(), opArgs, 1, opMs.Signature, u.Span);
+                }
+            }
+        }
+        // fix-enum-bitwise：enum 的 `~`（[Flags] 「全集补集」惯用法）——底层 i64 直通，
+        // 结果该 enum（C# 同款）。位于 op_ 派发之后：用户类型的 op_OnesComplement 优先。
+        if (u.Op == "~" && TypeFacts.IsEnum(ot)) {
+            return new BoundUnary(u.Op, operand, ot, u.Span);
+        }
+        return this._bindBuiltinUnary(u, operand, op);
+    }
+
+    private BoundExpr _bindBuiltinUnary(UnaryExpr u, BoundExpr operand, string op) {
+        Z42Type ot = operand.Type();
+        BinaryRule rule = BinaryTypeTable.LookupUnary(op);
+        if (!rule.Known) {
+            return new BoundUnary(u.Op, operand, ot, u.Span);
+        }
+        this._tc._checkOperand(rule.Left, rule.Requirement, ot, op, u.Operand.Span);
+        return new BoundUnary(u.Op, operand, BinaryTypeTable.ResultType(rule.Out, ot, ot), u.Span);
+    }
+
+    private BoundExpr _bindDefault(DefaultExpr d, TypeEnv env) {
+        Z42Type t = env.ResolveType(d.Target);
+        this._tc._chkTypeRef(t, env, d.Target.Span);   // enforce-class-access：default(T) 类型引用
+        if (t is Z42GenericParamType) {
+            string pname = t.Name();
+            // add-generic-methods：就近优先——方法级形参先查（发 MethodDefaultInsn 读 frame 槽）；
+            // 否则类级（发 DefaultOfInstr 读 instance.type_args）。
+            int mIdx = env.MethodParamIndexOf(pname);
+            if (mIdx >= 0) {
+                BoundDefault bd = new BoundDefault(t, mIdx, d.Span);
+                bd.IsMethodLevel = true;
+                return bd;
+            }
+            int idx = 0;
+            int pi = 0;
+            while (pi < env.TypeParamCount) {
+                if (env.TypeParamNames[pi] == pname) { idx = pi; pi = env.TypeParamCount + 1; }
+                else { pi = pi + 1; }
+            }
+            return new BoundDefault(t, idx, d.Span);
+        }
+        return new BoundDefault(t, -1, d.Span);
+    }
+}

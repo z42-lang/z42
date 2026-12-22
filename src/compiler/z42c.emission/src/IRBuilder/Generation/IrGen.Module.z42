@@ -1,0 +1,194 @@
+namespace Z42.Emission;
+
+using Z42.Semantics;
+using Z42.Symbols;
+using Z42.Syntax;
+using Z42.IR;
+using Z42.Optimization;
+
+public sealed partial class IrGen {
+    [Suppress("style.fnLinesHard", "122 body lines；拆分见 code-organization.md")]
+    public IrModule Generate(CompilationUnit cu, SemanticModel model, int optSet) {
+        this._symbols = model.Symbols;
+        this.OptSet = optSet;   // add-sealed-devirt：供 emit 时 devirt 门控（EmitContext.Gen.OptSet）
+        // add-struct-value-semantics Phase A-use：计算所有 struct 的字节布局（供值 struct 操作翻转查询）。
+        // 惰性阶段仅计算不消费；递归自含诊断（E0416）待值语义生效后再发（现引用语义下自引用 struct 合法）。
+        // perf-layouts-once：布局只依赖 SymbolTable.Classes/Interfaces（包级、CU 循环期只读——AddOwnField
+        // 仅在 SymbolCollector/ImportedSymbolLoader 阶段写），故包编译路径由 BuildPackageCus 算一次并注入
+        // （见 CuCompile._compileCu）；此处仅在未注入时（单文件 dump / 测试路径）自行计算。
+        if (this.Layouts == null) { this.Layouts = StructLayout.BuildFromSymbols(model.Symbols); }
+        NestedFlatten.Flatten(cu);   // add-nested-types：嵌套类型提升为顶层（幂等；Collect 通常已展平过）
+        // 本 CU 声明的接口：**FQN** → ClassDecl（接口传递闭包展开用：IB:IA → Widget:IB 也含 IA）。
+        // fqn-tables 5d：此前按短名键，同短名的导入接口会被当成本 CU 那个展开。
+        this.IfaceDecls = new StrMap();
+        string ifdNs = cu.HasNamespace ? cu.Namespace : "";
+        this.MgThunks = new StrMap();
+        int ifd = 0;
+        while (ifd < cu.DeclCount) {
+            Decl dfd = DeclFacts._unwrap(cu.Decls[ifd]);
+            if (dfd is ClassDecl) {
+                ClassDecl cfd = dfd as ClassDecl;
+                if (cfd.Kind == "interface") { this.IfaceDecls.Put(SymbolTable.QualOf(ifdNs, cfd.Name), cfd); }
+            }
+            ifd = ifd + 1;
+        }
+        if (this.Lifted == null) { this.Lifted = new IrFunction[2]; this.LiftedCount = 0; }
+        this.Ns = "";
+        if (cu.HasNamespace) { this.Ns = cu.Namespace; }
+        // refactor-split-irgen-generate：模块级累加器 + 三个 emitter；下方调用顺序 = 此前 Generate 内联顺序
+        // （byte-identical：静态初始化 → 每个类/struct（TYPE record → 成员 → 合成 ctor → struct Equals → record 合成）
+        //   与 impl（声明序交错）→ 接口 TYPE → enum → delegate → 自由函数 → lifted）。
+        IrGenSink sink = new IrGenSink();
+        IrGenTypeEmitter types = new IrGenTypeEmitter(this, model, sink);
+        IrGenAuxEmitter aux = new IrGenAuxEmitter(this, model, sink);
+        // add-partial-types：本 CU 内已发过合并 TYPE record 的 partial 类型名（同文件多碎片时防重复 emit）。
+        StrMap emittedPartial = new StrMap();
+        // unify-static-init-into-cctor：静态字段初始化器按**宿主类**分组，各自成为该类型的
+        // 类型初始化器（发射名 = 该类 cctor 名），不再合成 per-CU `__static_init__`。
+        //
+        // 按**类声明序**发射：无依赖关系的类型之间，相对顺序因此与改前逐字一致（design D6）；
+        // 有依赖关系的则由运行期屏障按真实依赖拓扑序触发——这正是改前会静默读到未初始化值的场景。
+        //
+        // 只遍历顶层 ClassDecl 即可：`TypeChecker` 只对顶层类调 `_bindClass`，`AddStaticInit`
+        // 的宿主类名因此必然是顶层类名（嵌套类的静态初始化器改前也不曾进过 __static_init__）。
+        this.SynthCctorClasses = new StrMap();
+        if (model.SiCount > 0) {
+            int sidx = 0;
+            while (sidx < cu.DeclCount) {
+                Decl sd = DeclFacts._unwrap(cu.Decls[sidx]);
+                if (sd is ClassDecl) {
+                    ClassDecl sc = sd as ClassDecl;
+                    string ownerKey = this._classIrShortName(sc);
+                    if ((sc.Kind == "class" || sc.Kind == "struct")
+                        && !this.SynthCctorClasses.ContainsKey(ownerKey)
+                        && model.HasStaticInitFor(ownerKey)) {
+                        var owner = this._symbols.GetClass(ownerKey);
+                        if (!this._symbols.HasUnions() || owner == null || !owner.NeedsConcreteUnionBody()) {
+                            this.SynthCctorClasses.Put(ownerKey, "1");
+                            var sfe = new FunctionEmitter(this._symbols, this);
+                            sink.AddFunc(sfe.EmitStaticInit(this._q(ownerKey) + "." + IrStaticCtor.MethodKey, model, ownerKey));
+                        }
+                    }
+                }
+                sidx = sidx + 1;
+            }
+        }
+        // complete-generic-instantiation S1：泛型体登记表。包构建时由 `IrDump` 注入**包级**的那份
+        // （泛型可能声明在别的文件里）；单文件 dump / 测试路径没有注入 ⇒ 就地按本 CU 扫一遍。
+        if (!this.PkgRegistryInjected) {
+            CompilationUnit[] one = new CompilationUnit[1]; one[0] = cu;
+            SemanticModel[] om = new SemanticModel[1]; om[0] = model;
+            IrGen.ScanGenericBodies(one, 1, om, model.Symbols, this.GenericBodies, this.GenericTypeDecls);
+        }
+        // 两遍（byte-identical：module.Functions 序 = 类方法（声明序）→ 自由函数（声明序），SIGS 字节实证）。
+        int i = 0;
+        while (i < cu.DeclCount) {
+            Decl d = DeclFacts._unwrap(cu.Decls[i]);
+            if (d is ClassDecl) {
+                ClassDecl c = d as ClassDecl;
+                if (c.Kind == "class" || c.Kind == "struct") { types.EmitClass(cu.Decls[i], c, emittedPartial); }
+            } else if (d is ImplDecl) {
+                types.EmitImpl(d as ImplDecl);
+            } else if (d is UnionDecl) {
+                types.EmitUnion(d as UnionDecl);
+            }
+            i = i + 1;
+        }
+        aux.EmitInterfaces(cu, emittedPartial);
+        aux.EmitEnums(cu);
+        aux.EmitDelegates(cu);
+        aux.EmitFreeFunctions(cu);
+        // add-module-init-hook：包级初始化器 —— 本 CU 有 `[ModuleInit]` ⇒ 追加 `<ns>.$Module`
+        // 伪类型 + 其类型初始化器（复用 `$Cctor` 哨兵 ⇒ 零格式变更）。无站点时不产任何字节，
+        // 故对既有包 byte-identical。合法性已由包级 ModuleInitScan.CheckPackage 校验过。
+        ModuleInitSynth.Emit(this, model, cu, sink);
+        // generic-struct-erased-slot-value-copy（B1）：为命中闸门的实例化重发泛型类型的成员。
+        // **工作表 + 不动点**：特化过程本身可能发现新的实例化（嵌套 `Pair<Pair<P2,int>,int>`，
+        // 或成员体里用到的别的实例化），故循环到集合不再增长为止。
+        StrMap specDone = new StrMap();
+        bool specMore = true;
+        while (specMore) {
+            specMore = false;
+            string[] pend = this.InstLayouts.Keys();
+            int pi = 0;
+            while (pi < pend.Length) {
+                if (!specDone.ContainsKey(pend[pi])) {
+                    specDone.Put(pend[pi], "1"); SpecializationGuard.Note(this, pend[pi]);
+                    // A closed base can own union accessors that require their own specialized bodies.
+                    if (this._symbols.HasUnions()) { this._noteUnionBaseInstance(pend[pi]); }
+                    // 身份与布局解耦：**描述符**对所有实例化都投送（见下方 InstLayouts 循环），
+                    // 但**成员特化**只对「需要自己一份体」的做 —— 判据与派发侧共用
+                    // `InstNeedsOwnBody`（布局不同 或 定义有静态状态），见其注释。
+                    if (this.InstNeedsOwnBody(pend[pi])) {
+                        types.EmitInstantiation(pend[pi]);
+                    }
+                    specMore = true;   // 本轮有新增 ⇒ 再扫一遍（体内可能又登记了新实例化）
+                }
+                pi = pi + 1;
+            }
+            // complete-generic-instantiation S1：**泛型体**的工作项与实例化类型共用同一个不动点 ——
+            // 特化一个体可能发现新的实例化（体内 `new Loc<T,int>` 在代换后成为真实例化），
+            // 而特化一个实例化的成员又可能调用新的泛型体。两类必须在同一循环里互相喂。
+            string[] fpend = this.GenericFnInsts.Keys();
+            int fi2 = 0;
+            while (fi2 < fpend.Length) {
+                if (!specDone.ContainsKey(fpend[fi2])) {
+                    specDone.Put(fpend[fi2], "1"); SpecializationGuard.Note(this, fpend[fi2]);
+                    this._emitSpecializedFreeFn(fpend[fi2], model, sink);
+                    specMore = true;
+                }
+                fi2 = fi2 + 1;
+            }
+            // 上限：工作项理应有限（来自源码中出现的调用×实参组合），但递归泛型能让类型实参
+            // 逐层加深而无限产生新项 ⇒ 报 E0503 并停下，不让编译器 100% CPU 不返回。
+            if (SpecializationGuard.Exceeded(this, cu, specDone)) { break; }
+        }
+        // generic-struct-erased-slot-value-copy：为本 CU 用到的、命中闸门的泛型实例化追加**合成类描述符**
+        // （名 = 实例化规范名，携带该实例化的 struct 布局块）。TYPE 段是 `count + count×描述符`，
+        // 追加条目是**格式中立**的（reader 按 count 循环）⇒ 零 bump。
+        //
+        // complete-generic-class-identity P1：这里必须**走到不动点**。造一条描述符本身会发现新的
+        // 实例化 —— `Sub<int>` 的基是 `Bag<int>`，而基表上的实例化只有在造 `Sub<int>` 的描述符时
+        // 才被登记。快照一次 `Keys()` 就会把它漏掉，运行期报
+        // `base type Demo…Bag<int> of Demo…SubBag<int> could not be resolved`（实测）。
+        StrMap ilDone = new StrMap();
+        bool ilMore = true;
+        while (ilMore) {
+            ilMore = false;
+            string[] ilKeys = this.InstLayouts.Keys();
+            int ilI = 0;
+            while (ilI < ilKeys.Length) {
+                if (!ilDone.ContainsKey(ilKeys[ilI])) {
+                    ilDone.Put(ilKeys[ilI], "1"); SpecializationGuard.Note(this, ilKeys[ilI]);
+                    ilMore = true;
+                    IrClassDesc sd = this._classDescB._instLayoutDesc(ilKeys[ilI]);
+                    if (sd != null) { sink.AddClass(sd); }
+                }
+                ilI = ilI + 1;
+            }
+            // 同上：基表逐层加深（`class Rec<T> : Base<Rec<Rec<T>>>`）时描述符也展不完。
+            if (SpecializationGuard.Exceeded(this, cu, ilDone)) { break; }
+        }
+        // lift 函数末尾追加（port-z42c-closures；镜像 C# _liftedFunctions AddRange）
+        this._classDescB.EmitImportedLayouts(sink);
+        // Constructed hosts and inline fields can require additional union storage descriptors.
+        if (this._unionInstances != null) {
+            foreach (var key in this._unionInstances.Keys()) {
+                types.EmitUnionInstance(key, this._unionInstances.Get(key) as Z42Type);
+            }
+        }
+        IrFunction[] funcs = sink.Funcs; int fc = sink.Fc;
+        IrClassDesc[] classes = sink.Classes; int cc = sink.Cc;
+        int li2 = 0;
+        while (li2 < this.LiftedCount) {
+            funcs = IrGenFacts._pushFunc(funcs, fc, this.Lifted[li2]);
+            fc = fc + 1;
+            li2 = li2 + 1;
+        }
+        string modName = "main";   // 模块名 = 根命名空间（对齐 C# `cu.Namespace ?? "main"`）
+        if (cu.HasNamespace) { modName = cu.Namespace; }
+        IrModule irm = new IrModule(modName, this._pool, this._poolCount, classes, cc, funcs, fc);
+        IrOptPipeline.Run(irm, optSet);   // 编译期 IR 优化管线（可独立开关的 OptSet，interp-first）
+        return irm;
+    }
+}

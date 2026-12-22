@@ -6,6 +6,9 @@
 本包是 **host-platform-independent 可移植前端**，供 z42c 编译器与 scripting / playground / runtime 共享；不属于 `Std.*` 标准库 API 面，只是恰好与 stdlib 同处 build + ship。冷启动破环预建见 [self-hosting.md](../../../docs/internals/src/compiler/self-hosting.md) 轴 ④。
 
 ## 功能索引
+
+[Parser](src/Parser/Parser.z42) 维护令牌和恢复状态，分片负责指令、语句和编译单元。[ExprParser](src/Parser/ExprParser.z42) 分离模式、参数、基本表达式与 lambda。
+
 | 功能 | 入口 |
 |------|------|
 | 词法化 | `Z42.Syntax.Lexer`：`Tokenize()` → `TokenCount()` / `TokenAt(i)` |

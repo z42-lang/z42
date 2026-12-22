@@ -8,6 +8,9 @@
 在 `src/` 下，`Session` 编排请求和单包编译，`Dependency` 扫描依赖并解析可见域，`Incremental` 处理失效和缓存，`Plugins` 负责插件决议与前置处理，`Diagnostics` 汇总检查与报告，`Packaging` 生成产物及旁文件。宿主共享接口保留在 `Contracts`。
 
 ## 功能索引
+
+[CompileContracts](src/Session/CompileContracts.z42) 定义会话输入和产物。[PackageCompile](src/Session/PackageCompile.z42) 组织依赖解析、缓存恢复、诊断和打包。
+
 命名空间 `Z42.Pipeline`。
 
 | 功能 | 入口 |

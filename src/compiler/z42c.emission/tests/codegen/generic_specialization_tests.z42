@@ -81,3 +81,12 @@ void test_recursive_class_generic_still_compiles() {
     CompiledModuleZ cm = IrDump.BuildModuleD(src, "recc.z42", null, null);
     Assert.Equal(0, cm.ErrorCount);
 }
+
+[Test]
+void test_specialization_allows_finite_value_type_instantiations() {
+    string src = "namespace D; T Identity<T>(T x) { return x; }\n"
+               + "long Use(int x) { return Identity<long>((long)Identity<int>(x)); }";
+    CompiledModuleZ cm = IrDump.BuildModuleD(src, "finite.z42", null, null);
+    Assert.Equal(0, cm.ErrorCount);
+    Assert.True(cm.Module.FuncCount > 0);
+}

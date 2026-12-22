@@ -1,0 +1,198 @@
+namespace Z42.Semantics;
+
+using Z42.Core;
+using Z42.IR;
+
+public sealed partial class FlowAnalyzer {
+    // ── 表达式 reads 遍（Visit 按原 `_reads` 分派臂顺序，叶子集中文末）──────
+    //
+    // 只有「登记在 uninit 且尚未 assigned」的名字才报。其余（形参 / 带初始化器的局部 /
+    // 字段 / 静态）一律不进 uninit，故天然不会被判红。文末的一行式是**无局部读的叶子**
+    //（D4 保守方向的显式化，等价于原分派链落尾）。
+
+    public Unit VisitIdent(BoundIdent id, Unit d) {
+        if (this._uninit.ContainsKey(id.Name) && !this._assigned.ContainsKey(id.Name)) {
+            this._diags.Error(DiagnosticCodes.UninitializedVariable,
+                "use of unassigned local variable `" + id.Name + "`", id.Span);
+            // 报一次就当它已赋值 —— 同一个变量在后面每处再报一遍只是噪声。
+            this._assigned.Put(id.Name, "1");
+        }
+        return d;
+    }
+
+    public Unit VisitAssign(BoundAssign a, Unit d) {
+        // 赋值：只读 RHS。**不读 Target** —— 给未赋值的变量赋值正是让它变成已赋值。
+        this._reads(a.Value);
+        if (!(a.Target is BoundIdent)) { this._reads(a.Target); }   // `arr[i] = v` 的 arr/i 要读
+        else {
+            // 重新赋值会**改写**空值事实（两个方向都要）：赋一个可空调用的结果 ⇒ 重新受检；
+            // 赋一个已知非空的值 ⇒ 义务解除。只往一个方向走都会错。
+            this._propagate((a.Target as BoundIdent).Name, a.Value);
+        }
+        return d;
+    }
+
+    public Unit VisitBinary(BoundBinary b, Unit d) {
+        this._reads(b.Left);
+        // 短路求值自带窄化：`s == null || s.Length == 0`（String.IsNullOrEmpty 的原型）里
+        // 右操作数只在左边为**假**时求值 ⇒ 那时 s 必非 null。`&&` 对称。
+        // 不做这一步就会在这个最常见的写法上误报（D3：误报 = 漏了一种结构）。
+        if (b.Op == "&&") { this._narrowNotNull(b.Left, true); }
+        if (b.Op == "||") { this._narrowNotNull(b.Left, false); }
+        this._reads(b.Right);
+        return d;
+    }
+
+    public Unit VisitUnary(BoundUnary u, Unit d) {
+        this._reads(u.Operand);
+        return d;
+    }
+
+    public Unit VisitMember(BoundMember m, Unit d) {
+        this._checkDeref(m.Target); this._reads(m.Target);
+        return d;
+    }
+
+    public Unit VisitIndex(BoundIndex ix, Unit d) {
+        this._checkDeref(ix.Target);
+        this._reads(ix.Target); this._reads(ix.Index);
+        return d;
+    }
+
+    public Unit VisitConditional(BoundConditional c, Unit d) {
+        this._reads(c.Cond);
+        this._narrowNotNull(c.Cond, true);    // `s != null ? s.Length : 0`
+        this._reads(c.Then);
+        this._narrowNotNull(c.Cond, false);   // `s == null ? 0 : s.Length`
+        this._reads(c.Else);
+        return d;
+    }
+
+    public Unit VisitCall(BoundCall c, Unit d) {
+        if (c.Receiver != null) { this._checkDeref(c.Receiver); this._reads(c.Receiver); }
+        int i = 0; while (i < c.ArgCount) { this._reads(c.Args[i]); i = i + 1; }
+        return d;
+    }
+
+    public Unit VisitIndirectCall(BoundIndirectCall c, Unit d) {
+        this._reads(c.Callee);
+        int i = 0; while (i < c.ArgCount) { this._reads(c.Args[i]); i = i + 1; }
+        return d;
+    }
+
+    public Unit VisitNew(BoundNew n, Unit d) {
+        int i = 0; while (i < n.ArgCount) { this._reads(n.Args[i]); i = i + 1; }
+        return d;
+    }
+
+    public Unit VisitArrayLit(BoundArrayLit a, Unit d) {
+        int i = 0; while (i < a.ElemCount) { this._reads(a.Elems[i]); i = i + 1; }
+        return d;
+    }
+
+    public Unit VisitArrayNew(BoundArrayNew an, Unit d) {
+        this._reads(an.Size);
+        return d;
+    }
+
+    // `Expect` —— **读 Target 但不 `_checkDeref` 它**：确定赋值（E0407）照常管
+    // （`x.Expect(…)` 里 x 没赋值仍是错），空检查义务则在这里解除。两件事不同源，别合并。
+    public Unit VisitExpect(BoundExpect e, Unit d) {
+        this._reads(e.Target);
+        return d;
+    }
+
+    public Unit VisitCast(BoundCast c, Unit d) {
+        this._reads(c.E);
+        return d;
+    }
+
+    public Unit VisitConvert(BoundConvert cv, Unit d) {
+        // enforce-null-at-cast：转换到**不可空值类型** = 运行期必然解引用
+        //（#746：null→值类型抛 NullReferenceException；null→引用类型合法通过）。
+        // 判据**复用 TypeChecker._isNonNullableValueType，不另写一份**
+        //（「编译期与运行期各判各的」正是 `where T : struct` 那个 bug 的形状）。
+        if (TypeChecker._isNonNullableValueType(cv.Type())) { this._checkDeref(cv.E); }
+        this._reads(cv.E);
+        return d;
+    }
+
+    public Unit VisitBox(BoundBox b, Unit d) {
+        this._reads(b.E);
+        return d;
+    }
+
+    public Unit VisitIsExpr(BoundIsExpr e, Unit d) {
+        this._reads(e.E);
+        return d;
+    }
+
+    public Unit VisitIsPatternExpr(BoundIsPatternExpr e, Unit d) {
+        this._reads(e.E);
+        return d;
+    }
+
+    public Unit VisitRefArg(BoundRefArg r, Unit d) {
+        // `ref x`：取址即视为赋值（被取址的无 init 局部在声明处已回填 default(T)，
+        // 见 simplify-ref-parameters）——不读、且标为已赋值。
+        if (r.Inner is BoundIdent) { this._assigned.Put((r.Inner as BoundIdent).Name, "1"); }
+        else { this._reads(r.Inner); }
+        return d;
+    }
+
+    public Unit VisitInterpolatedStr(BoundInterpolatedStr s, Unit d) {
+        int i = 0;
+        while (i < s.PartCount) {
+            if (s.Parts[i] is BoundInterpHole) { this._reads((s.Parts[i] as BoundInterpHole).Inner); }
+            i = i + 1;
+        }
+        return d;
+    }
+
+    public Unit VisitSeqExpr(BoundSeqExpr q, Unit d) {
+        int i = 0; while (i < q.PreludeCount) { this._stmt(q.Prelude[i]); i = i + 1; }
+        this._reads(q.Value);
+        return d;
+    }
+
+    public Unit VisitSwitchExpr(BoundSwitchExpr sx, Unit d) {
+        this._reads(sx.Subject);
+        int i = 0;
+        while (i < sx.ArmCount) {
+            if (sx.Arms[i].Guard != null) { this._reads(sx.Arms[i].Guard); }
+            this._reads(sx.Arms[i].Body);
+            i = i + 1;
+        }
+        return d;
+    }
+
+    // BoundLambda：体内的读用外层快照查，但不回传赋值（捕获时机不确定）。
+    // 只看 `ExprBody`（块体 lambda 不入查——D4 漏报方向，原实现即如此）。
+    public Unit VisitLambda(BoundLambda lm, Unit d) {
+        if (lm.ExprBody != null) {
+            StrMap prev = this._assigned;
+            this._assigned = FlowAnalyzer._copy(prev);
+            this._reads(lm.ExprBody);
+            this._assigned = prev;
+        }
+        return d;
+    }
+
+    // 叶子（无局部读）：字面量 / null / typeof / methodof / 静态读 / 方法组 / 捕获标识符等。
+    public Unit VisitLitInt(BoundLitInt n, Unit d)          { return d; }
+    public Unit VisitLitChar(BoundLitChar n, Unit d)        { return d; }
+    public Unit VisitLitFloat(BoundLitFloat n, Unit d)      { return d; }
+    public Unit VisitLitStr(BoundLitStr n, Unit d)          { return d; }
+    public Unit VisitLitBool(BoundLitBool n, Unit d)        { return d; }
+    public Unit VisitLitNull(BoundLitNull n, Unit d)        { return d; }
+    public Unit VisitFuncRef(BoundFuncRef n, Unit d)        { return d; }
+    public Unit VisitStaticGet(BoundStaticGet n, Unit d)    { return d; }
+    public Unit VisitCapturedIdent(BoundCapturedIdent n, Unit d) { return d; }
+    public Unit VisitDefault(BoundDefault n, Unit d)        { return d; }
+    public Unit VisitError(BoundError n, Unit d)            { return d; }
+    public Unit VisitMethodGroup(BoundMethodGroup n, Unit d) { return d; }
+    public Unit VisitTypeof(BoundTypeof n, Unit d)          { return d; }
+    public Unit VisitMethodOf(BoundMethodOf n, Unit d)      { return d; }
+    public Unit VisitFieldOf(BoundFieldOf n, Unit d)        { return d; }
+    public Unit VisitSymAvailable(BoundSymAvailable n, Unit d) { return d; }
+}

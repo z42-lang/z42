@@ -5,7 +5,7 @@
 > `src/toolchain/launcher/src/launcher.z42`（`run` / `version` / SDK 布局）、
 > `src/toolchain/launcher/src/launcher_export.z42`（`publish` / `export`）、
 > `src/toolchain/launcher/src/launcher_workload.z42`（`workload`）、
-> `src/compiler/z42.project/src/ManifestLocator.z42`（工程定位）、
+> `src/compiler/z42.project/src/Manifest/ManifestLocator.z42`（工程定位）、
 > `src/toolchain/devtools/src/cli/doc_cmd.z42` 与 `src/compiler/z42.doc/src/`（`doc`）
 >
 > 清单字段（`[project]` / `[[exe]]` / `[platform.*]` / `[profile.*]`…）见

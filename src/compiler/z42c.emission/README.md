@@ -10,6 +10,9 @@
 （`z42c.optimization`）；清单解析、依赖扫描、workspace 与增量（`z42c.pipeline` / `z42c.driver`）。
 
 ## 功能索引
+
+[IrGen](src/IRBuilder/Generation/) 分离生成上下文、模块生成与泛型特化。[ExprEmitter](src/IRBuilder/Expressions/) 按表达式种类和存储操作组织。
+
 命名空间 `Z42.Emission`。
 
 | 功能 | 入口 |
@@ -79,7 +82,7 @@
 | `src/IRBuilder/Generation/IrGenTypeEmitter.z42` | 类 / struct：**partial 主碎片（min-path）发 1 条合并 TYPE record**，成员循环（→ MemberEmitter），合成隐式 ctor、struct blob-equals、**`[Record]` 值语义**（`RecordSynth`）；impl 块方法 |
 | `src/IRBuilder/Generation/IrGenMemberEmitter.z42` | 成员 → IR 函数：方法（体 / extern 桩 / abstract 桩）、属性（计算 getter / extern getter / auto-prop 桩）、索引器 get_Item / set_Item |
 | `src/IRBuilder/Generation/IrGenAuxEmitter.z42` | 接口最小 TYPE 条目、enum 类型、delegate 类型 + Invoke 桩、自由函数 |
-| `src/IRBuilder/Types/SpecializationGuard.z42` | **单态化不收敛 → E0503**：值类型实例化工作表的两道判据（类型实参嵌套深度超 `DepthCap` / 工作表总量超 `IrGen.SpecializationCap`），诊断报在泛型声明处；本包唯一报用户诊断的地方——这个事实只在展开时才存在 |
+| `src/IRBuilder/Types/SpecializationGuard.z42` | **单态化不收敛 → E0503**：值类型实例化工作表的两道判据（类型实参嵌套深度超 `DepthCap` / 工作表总量超 `SpecializationGuard.SpecializationCap`），诊断报在泛型声明处；本包唯一报用户诊断的地方——这个事实只在展开时才存在 |
 | `src/Lowering/RecordSynth.z42` | **`[Record]` 值语义合成**：`RecordSynthEmitter` 为 record 类型直接搭 EmitContext 发 IR（无 SemanticModel body）。class → member-wise `Equals`（**裸名** + type-exact `GetType().FullName` 门 + 逐字段短路，字段直读 other 不经 as_cast）/ `GetHashCode`（h·31+field.hash）/ 记录式 `ToString`；struct → 只 `ToString`（相等/哈希用既有 blob/native）。裸名 + 无-as_cast 是 **jit 派发/编码正确性**硬约束（见 [book record-attribute 实现原理](../../../docs/reference/src/language/record-attribute.md)）。record-class `==`/`!=` 由 `OperatorEmitter` 拦截脱糖 |
 | `src/Compilation/IrDump.z42` | IR 文本、字节码与单文件编译入口，保留一次性包编译接口 |
 | `src/Compilation/PackageCompilation.z42` | 全包收集、约束和字段推导、union 检查、准备共享布局与泛型体，逐文件并行发射并汇总诊断 |

@@ -71,7 +71,7 @@ graph TD
 
 `_ensureSeed` 判断 in-tree 产物能不能当种子，**不能只看文件在不在**——还要看它是哪一代：
 读 `z42c.driver.zpkg` 与 `z42.core.zpkg` 头里的 zpkg **格式 minor**（`'Z''P''K'0 | major:u16le
-| minor:u16le`，见 `z42.package` 的 `ZpkgWriterZ._assemble`），与**本源码树写端**的
+| minor:u16le`，见 `z42.package` 的 `ZpkgSections.Assemble`），与**本源码树写端**的
 `ZpkgWriterZ.Minor` 比对；不等就丢弃 `artifacts/build/{compiler,libraries}` 整代产物、
 退回冷启动重新供种，并打印一行说明。
 

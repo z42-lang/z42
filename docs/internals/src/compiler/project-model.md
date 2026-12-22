@@ -1,6 +1,6 @@
 # 工程模型、依赖解析与工作区编译
 
-> **页型**: 机制页 ｜ **代码**: `src/compiler/z42.project/` · `src/compiler/z42c.pipeline/` · `src/compiler/z42.package/src/DependencyIndex.z42`
+> **页型**: 机制页 ｜ **代码**: `src/compiler/z42.project/` · `src/compiler/z42c.pipeline/` · `src/compiler/z42.package/src/Exports/DependencyIndex.z42`
 > **相关**: [源代码编译流程](source-compile.md) · [架构总览](architecture.md) · [zbc 字节码格式](../formats/zbc.md) · [zpkg 包格式](../formats/zpkg.md)
 
 ## 概述
@@ -22,7 +22,7 @@ graph LR
 
 #### 未知键审计：收集在 z42.project，呈现在消费方
 
-清单里能写哪些键只有一张表：`z42.project/src/ManifestKeys.z42`（各段 `/` 分隔的合法键；`[lints]` 只校验值）。`ManifestLoader` 解析完后跑 `ManifestKeys.AuditProject` / `AuditWorkspace`，把结果挂到
+清单里能写哪些键只有一张表：`z42.project/src/Manifest/ManifestKeys.z42`（各段 `/` 分隔的合法键；`[lints]` 只校验值）。`ManifestLoader` 解析完后跑 `ManifestKeys.AuditProject` / `AuditWorkspace`，把结果挂到
 清单对象上，**不抛异常**——有的调用方（xtask `_loadManifestOr`）会吞异常回落默认，抛了反而把错误藏起来：
 
 | 字段 | 含义 | 谁呈现 | 怎么呈现 |
@@ -481,16 +481,16 @@ zbc、meta、`package.meta` 的**写盘是普通写**（`File.Write*`）：缓�
 
 | 关注点 | 关键文件 |
 |--------|---------|
-| 工程模型 | `z42.project/src/ManifestLoader.z42`、`ProjectManifest.z42`、`SourceDiscovery.z42`；`z42.package/src/PackageTypes.z42` |
-| 清单键审计 | `z42.project/src/ManifestKeys.z42`；呈现：`z42c.pipeline/src/Session/ManifestKnobs.z42`、`z42.project/src/WorkspacePlan.z42`、`z42c.driver/src/WorkspaceBuild.z42` |
+| 工程模型 | `z42.project/src/Manifest/ManifestLoader.z42`、`ProjectManifest.z42`、`SourceDiscovery.z42`；`z42.package/src/Package/Model/PackageTypes.z42` |
+| 清单键审计 | `z42.project/src/Manifest/ManifestKeys.z42`；呈现：`z42c.pipeline/src/Session/ManifestKnobs.z42`、`z42.project/src/Workspace/WorkspacePlan.z42`、`z42c.driver/src/Workspace/WorkspaceBuild.z42` |
 | 包级缓存身份 | `z42c.pipeline/src/Incremental/BuildCacheIdentity.z42`、`DepIdentity.z42`、`IncrementalCompilation.z42`、`CacheStore.z42` |
 | 依赖扫描 | `z42c.pipeline/src/Dependency/DepScan.z42`；跨成员 memo：`DepScanCache.z42`（F2） |
-| 依赖索引 | `z42.package/src/DependencyIndex.z42` |
+| 依赖索引 | `z42.package/src/Exports/DependencyIndex.z42` |
 | 跨包符号导入 | [扫描、重建与符号表装载](imported-symbols.md) |
-| 工作区规划 | `z42.project/src/WorkspacePlan.z42`（z42c driver 与 z42b 共用）；z42b 逐成员编排：`src/toolchain/builder/src/builder_workspace.z42`；增量：`IncrementalBuild.z42` |
-| 产物组装 | `z42.package/src/ZpkgBuilder.z42`、`ZpkgWriter.z42` |
-| 插件解析域 / `[plugins]` 解析 | 编译器目录 `z42c.pipeline/src/Session/BuildSession.z42`（`CompilerDomain.Dirs`）；SDK 库可见性 `z42c.pipeline/src/Dependency/SdkLibs.z42`；`[plugins]` 条目规划 / 验头与 `[dependencies]` 分流的判据 `z42c.pipeline/src/Plugins/PluginResolution.z42`、携带的消费侧解析 `z42c.pipeline/src/Plugins/PluginCarry.z42`（z42c 与 z42b 共用）；`z42c.driver/src/PluginRefs.z42`（`_resolvePluginZpkgs` 代建 / `_pluginFingerprint`）；`${compiler_libs}` 宏 `ExeDeps.z42`；接线在 `Main.z42` |
-| handler 加载与执行 | `z42c.plugin/src/AnalyzerLoader.z42`、`z42c.plugin/src/GeneratorLoader.z42`、`z42c.pipeline/src/Session/PackageCompile.z42` |
+| 工作区规划 | `z42.project/src/Workspace/WorkspacePlan.z42`（z42c driver 与 z42b 共用）；z42b 逐成员编排：`src/toolchain/builder/src/builder_workspace.z42`；增量：`IncrementalBuild.z42` |
+| 产物组装 | `z42.package/src/Package/Writing/ZpkgBuilder.z42`、`ZpkgWriter.z42` |
+| 插件解析域 / `[plugins]` 解析 | 编译器目录 `z42c.pipeline/src/Session/BuildSession.z42`（`CompilerDomain.Dirs`）；SDK 库可见性 `z42c.pipeline/src/Dependency/SdkLibs.z42`；`[plugins]` 条目规划 / 验头与 `[dependencies]` 分流的判据 `z42c.pipeline/src/Plugins/PluginResolution.z42`、携带的消费侧解析 `z42c.pipeline/src/Plugins/PluginCarry.z42`（z42c 与 z42b 共用）；`z42c.driver/src/Plugins/PluginRefs.z42`（`_resolvePluginZpkgs` 代建 / `_pluginFingerprint`）；`${compiler_libs}` 宏 `ExeDeps.z42`；接线在 `Main.z42` |
+| handler 加载与执行 | `z42c.plugin/src/Analysis/AnalyzerLoader.z42`、`z42c.plugin/src/Generation/GeneratorLoader.z42`、`z42c.pipeline/src/Session/PackageCompile.z42` |
 
 ## 边界与限制
 

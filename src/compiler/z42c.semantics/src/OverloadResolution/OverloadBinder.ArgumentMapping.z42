@@ -1,0 +1,214 @@
+namespace Z42.Semantics;
+
+using Z42.Syntax;
+using Z42.Core;
+using Z42.Symbols;
+
+public sealed partial class OverloadBinder {
+    // fix-overload-defaults-named-args：映射决议 + 歧义诊断（无匹配时返回 null，由调用方报「找不到」）。
+    internal MethodSymbol _resolveMappedOrReport(MethodSymbol[] cands, ArgShape shape, string name, Span sp,
+                                                 SymbolTable symbols) {
+        OverloadResult r = OverloadResolver.ResolveMapped(cands, cands.Length, shape, symbols);
+        if (r is OverloadResult.Resolved(selected)) { return selected; }
+        if (r is OverloadResult.Ambiguous) {
+            this._tc._diags.Error(DiagnosticCodes.AmbiguousOverload,
+                "ambiguous call to overloaded `" + name + "`; add an explicit cast to disambiguate", sp);
+        }
+        return null;
+    }
+
+    // fix-overload-defaults-named-args：由调用点的实参建出决议用的实参形态。
+    //   · 命名实参（`ExprTyper.IsNamedArg`）→ 名字 + 值的类型；位置实参按出现顺序
+    //   · 已绑定的位置实参取其类型；延迟实参（target-typed `new()` / lambda，`args` 里为 null）按通配（null）
+    //   · `args == null`（构造器路径尚未绑定）时就地绑定非延迟的 raw 实参取类型
+    internal ArgShape _argShape(BoundExpr[] args, Expr[] rawArgs, int argCount, TypeEnv env) {
+        int named = 0;
+        int i = 0;
+        while (i < argCount) {
+            if (rawArgs != null && i < rawArgs.Length && ExprTyper.IsNamedArg(rawArgs[i], env)) { named = named + 1; }
+            i = i + 1;
+        }
+        ArgShape a = new ArgShape(argCount - named, named);
+        int pos = 0;
+        int nm = 0;
+        i = 0;
+        while (i < argCount) {
+            Expr raw = (rawArgs != null && i < rawArgs.Length) ? rawArgs[i] : null;
+            if (raw != null && ExprTyper.IsNamedArg(raw, env)) {
+                AssignExpr ae = raw as AssignExpr;
+                a.Names[nm] = (ae.Target as IdentExpr).Name;
+                a.NamedTypes[nm] = this._typeOfArgExpr(ae.Value, env);
+                nm = nm + 1;
+            } else {
+                Z42Type t = null;
+                if (args != null && i < args.Length && args[i] != null) { t = RefArgCheck.ArgumentType(args[i]); }
+                else if (raw != null) { t = this._typeOfArgExpr(raw, env); }
+                a.PosTypes[pos] = t;
+                a.PosByRef[pos] = raw is RefArgExpr || (args != null && i < args.Length && args[i] is BoundRefArg);
+                pos = pos + 1;
+            }
+            i = i + 1;
+        }
+        return a;
+    }
+
+    private Z42Type _typeOfArgExpr(Expr e, TypeEnv env) {
+        // add-target-typed-funcref-resolution：重载 funcref 实参同 lambda/target-new——延迟位无类型，避免急切绑 → 误报 E0425。
+        if (ExprTyper.NeedsConstructionTarget(e) || ExprTyper.IsLambdaArg(e) || ExprTyper.IsOverloadedFuncRefArg(e, env)) { return null; }
+        BoundExpr b = this._tc._expr._bindExpr(e, env);
+        if (b == null) { return null; }
+        Z42Type t = RefArgCheck.ArgumentType(b);
+        if ((t is Z42ErrorType) || (t is Z42UnknownType)) { return null; }
+        return t;
+    }
+
+    // complete-named-arguments：raw 实参里有没有命名实参（判据与 `_bindCall` 的延迟判据同一份）。
+    internal bool _hasNamedArg(Expr[] rawArgs, int rawArgCount, TypeEnv env) {
+        if (rawArgs == null) { return false; }
+        int i = 0;
+        while (i < rawArgCount) {
+            if (i < rawArgs.Length && ExprTyper.IsNamedArg(rawArgs[i], env)) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    // fix-crosspkg-named-args：`ms` 可以是本地方法（按 MethodDecl 归位、补默认值表达式）或导入方法（按签名上的
+    // ParamNames 归位、缺位走 `_crossPkgDefault`）。形参名 → 序号统一经 `CallParams`，与重载决议同一份判据。
+    // 导入方法没有形参名 → 不可适配（null，交既有路径）。
+    internal BoundExpr[] _adaptArgs(MethodSymbol ms, Expr[] callArgs, int callArgCount, TypeEnv env, Span sp, bool strict = false) {
+        if (!CallParams.CanName(ms)) { return null; }
+        MethodDecl md = CallParams.DeclOf(ms);
+        int pc = CallParams.Count(ms);
+        if (callArgCount > pc) { return null; }
+        BoundExpr[] slots = new BoundExpr[pc];
+        bool[] filled = new bool[pc];
+        bool seenNamed = false;
+        int pos = 0;
+        int i = 0;
+        while (i < callArgCount) {
+            Expr a = callArgs[i];
+            // restore-named-arguments 🔴 **既有 bug 修复**：此前这里把**任何**
+            // `AssignExpr(Ident, …)` 都当命名实参，不看那个标识符是不是作用域内的变量。
+            // 于是一个货真价实的赋值实参 `f(who = "Bob")`（who 是局部变量）被误判成
+            // 「名为 who 的命名实参」→ 没有这个形参 → 整个 `_adaptArgs` 返回 null →
+            // **默认参数填充被跳过**，可选形参静默留 null（实测：`Greet(who = "Bob")`
+            // 打印 `null, Bob` 而非 `Hello, Bob`；种子编译器同样如此，非本 change 引入）。
+            // 判据统一到 `ExprTyper.IsNamedArg`（与 `_bindCall` 的延迟判据同一份）。
+            if (ExprTyper.IsNamedArg(a, env)) {
+                AssignExpr ae = a as AssignExpr;
+                string nm = (ae.Target as IdentExpr).Name;
+                int idx = CallParams.IndexOf(ms, nm);
+                seenNamed = true;
+                if (idx < 0 || filled[idx]) {
+                    if (strict) {
+                        string code = idx < 0 ? DiagnosticCodes.UnknownArgumentName
+                            : (idx < pos ? DiagnosticCodes.ParameterDoublySpecified : DiagnosticCodes.DuplicateArgumentName);
+                        string reason = idx < 0 ? "unknown argument name" : "argument supplied more than once";
+                        this._tc._diags.Error(code, reason + " `" + nm + "` for `" + ms.Name + "`", a.Span);
+                    }
+                    return null;
+                }
+                // add-target-typed-new：命名实参按对应形参类型绑定（支持 `f(x: new())`）。
+                Z42Type npt = this._adaptParamType(ms, md, idx, env);
+                slots[idx] = this._tc._expr.BindWithTarget(ae.Value, npt, env); filled[idx] = true;
+                // add-argument-type-check：命名实参路径不经 `_checkArgTypes` 汇聚点（本方法直接产
+                // 形参序 slots），须就地检查——否则 `f(x: wrongType)` 与 ctor 的命名实参成为漏网。
+                if (!OverloadBinder._paramMentionsTypeParam(ms, idx)) {
+                    slots[idx] = this._checkAndProjectArg(slots[idx], npt, ae.Value.Span, env);
+                }
+            } else {
+                if (strict && seenNamed) {
+                    this._tc._diags.Error(DiagnosticCodes.PositionalAfterNamed, "positional argument after a named argument", a.Span);
+                    return null;
+                }
+                if (pos >= pc) { return null; }
+                // add-target-typed-new：位置实参按对应形参类型绑定（支持 `f(new())`）。
+                Z42Type ppt = this._adaptParamType(ms, md, pos, env);
+                slots[pos] = this._tc._expr.BindWithTarget(a, ppt, env); filled[pos] = true;
+                // 🔴 `params` 尾参、**等 arity**、且实参本身不是数组 → 它是**一个元素**，
+                // 该按**元素类型**校验（打包由调用方做）。
+                //
+                // 此前一律拿形参声明类型（`object[]`）比 ⇒ `new P(new R())` 对
+                // `P(params object[] xs)` 在这里就报「cannot assign R to Object[]」。
+                // 实参多于形参那一侧不会走到这儿（上面 `callArgCount > pc` 已 return null，
+                // 由调用方的 params 展开处理），所以坏的恰好只有「恰好一个实参」这一种形态。
+                Z42Type chk = ppt;
+                if (this._isParamsSlot(ms, md, pos) && (ppt is Z42ArrayType)
+                    && slots[pos] != null && slots[pos].Type() != null
+                    && !slots[pos].Type().IsAssignableTo(ppt)) {
+                    chk = (ppt as Z42ArrayType).Elem;
+                }
+                if (!OverloadBinder._paramMentionsTypeParam(ms, pos)) {
+                    slots[pos] = this._checkAndProjectArg(slots[pos], chk, a.Span, env);
+                }
+                pos = pos + 1;
+            }
+            i = i + 1;
+        }
+        return this._fillAdaptedDefaults(ms, md, slots, filled, env, sp) ? slots : null;
+    }
+
+    private bool _fillAdaptedDefaults(MethodSymbol ms, MethodDecl md, BoundExpr[] slots, bool[] filled, TypeEnv env, Span sp) {
+        int k = 0;
+        while (k < slots.Length) {
+            if (!filled[k] && this._isParamsSlot(ms, md, k) && (this._adaptParamType(ms, md, k, env) is Z42ArrayType)) {
+                // fix-crosspkg-named-args：`params` 尾参没被给（`P(head: "h")`）= 空尾包，与位置调用
+                // `_withParamsExpansion` 打的包同形。此前这里当「缺实参且无默认」返回 null ⇒ 命名实参调用 params 方法一律失败。
+                Z42Type pelem = (this._adaptParamType(ms, md, k, env) as Z42ArrayType).Elem;
+                slots[k] = new BoundArrayLit(new BoundExpr[0], 0, PrimModel.SurfaceName(pelem.Name()), new Z42ArrayType(pelem), sp);
+            } else if (!filled[k] && md == null) {
+                // 导入：缺位必须有 `$Default` / caller 宏，取值与位置调用的跨包补位同一条（_crossPkgDefault）。
+                if (this._crossPkgMissingRequired(ms.Signature, k) == k) { return false; }
+                slots[k] = this._crossPkgDefault(ms.Signature, k, env, sp);
+            } else if (!filled[k]) {
+                Expr dflt = md.Params[k].Default;
+                if (dflt == null) { return false; }   // 缺实参且无默认 → 不可适配
+                if (MacroRegistry.IsMacro(dflt)) {
+                    // PR6b：同包 caller 宏注入（跨包对称走 _crossPkgDefault）。截在 _bindExpr 前——
+                    // 否则 IdentExpr("$macro:*") 会落到 ExprTyper._bindIdent 报 E0450（误用检测）。
+                    slots[k] = this._callerLiteral(MacroRegistry.KindOf(MacroRegistry.NameOf(dflt)), env.ResolveType(md.Params[k].Type), sp);
+                } else {
+                    slots[k] = this._tc._expr._bindExpr(dflt, env);
+                }
+            }
+            k = k + 1;
+        }
+        return true;
+    }
+
+    private bool _isParamsSlot(MethodSymbol ms, MethodDecl md, int i) {
+        if (md != null) { return md.Params[i].IsParams; }
+        return ms.Signature.ParamsFrom == i;
+    }
+
+    // `_adaptArgs` 的形参类型：本地按声明的类型表达式在调用环境解析（沿用既有口径），导入取签名上的已解析类型。
+    // fix-ctor-param-resolved-in-caller-scope：该形参的**声明类型里含不含型参**（递归：`G<U>` 含、
+    // `U[]` 含、`int` 不含）。含则**本路径不检查它**，交给按 receiver 实参代换后的补查
+    // （ctor 走 `ConstructTyper._chkCtorSubstArgs`，方法走 `MemberResolver` 的
+    // `CheckSubstitutedArgs`）—— 与那条既有纪律「只补查原签名含型参的那些位」正好分区，
+    // 不重不漏、不会同 span 报两条。
+    //
+    // 🔴 **为什么这里必须跳过**：`_adaptParamType` 在 `md != null` 时拿
+    // `env.ResolveType(md.Params[i].Type)` —— 那是在**调用点**的环境里重新解析声明类型，而声明
+    // 类型里的型参（`U`）在调用点根本不存在 ⇒ 解析成 `Unknown`。
+    // 裸 `U` / `U[]` 侥幸无害（`Unknown` 被转换格吸收 ⇒ 静默放行，本身是**漏报**）；
+    // 嵌套的 `G<U>` 则变成 `G<<unknown>>`，与实参 `G<int>` 结构比 ⇒ **假红**：
+    //   `class Wrap<U> { Wrap(G<U> inner) {…} }` 的 `new Wrap<int>(new G<int>(p))`
+    //   报 `E0402: cannot assign G<Int32> to G<<unknown>>` —— 这个类**根本构造不出来**。
+    // ⇒ 同一个根因的两副面孔：一边漏报、一边误报。
+    private static bool _paramMentionsTypeParam(MethodSymbol ms, int i) {
+        if (ms == null || ms.Signature == null) { return false; }
+        if (i < 0 || i >= ms.Signature.ParamCount) { return false; }
+        Z42Type type = ms.Signature.ParamTypes[i];
+        return Conversion._hasGenericParam(type) && !UnionCaseSymbol.IsOpenValue(type);
+    }
+
+    private Z42Type _adaptParamType(MethodSymbol ms, MethodDecl md, int i, TypeEnv env) {
+        Z42Type type = ms.Signature.ParamTypes[i];
+        Z42Type value = type is Z42ArrayType array ? array.Elem : type;
+        if (UnionCaseSymbol.UnionOf(value) != null) { return type; }
+        if (md != null) { return env.ResolveType(md.Params[i].Type); }
+        return type;
+    }
+}
