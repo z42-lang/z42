@@ -1,0 +1,71 @@
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+// A stack-eligible allocation has one definition, no address writes and a
+// constructor proven not to leak this. Restrict to entry allocations so that
+// the object dominates all later accesses, including those in loop bodies.
+internal static class IrFieldForward {
+    public static void Run(IrModule m) {
+        var functions = new InlineCallees(m);
+        for (int i = 0; i < m.FuncCount; i++) {
+            IrFunction f = m.Functions[i];
+            if (f.BlockCount == 0 || f.ExcCount != 0 || IrMethodImpl.Has(f, IrMethodImpl.NoOptimization)
+                || IrAsync.MaySuspend(f)) { continue; }
+            bool scalar = IrObjectScalars.Run(m, f, functions);
+            if (IrFieldForward._fold(m, f) || scalar) { IrCopyProp.Run(f); }
+        }
+    }
+
+    private static bool _fold(IrModule m, IrFunction f) {
+        ObjNewInstr[] local = null;
+        bool changed = false;
+        for (int bi = 0; bi < f.BlockCount; bi++) {
+            IrBlock b = f.Blocks[bi];
+            for (int i = 0; i < b.InstrCount; i++) {
+                IrInstr ins = b.Instrs[i];
+                if (bi == 0 && ins is ObjNewInstr obj && obj.StackAlloc && obj.TypeArgCount == 0
+                    && obj.Dst.Id >= f.ParamCount) {
+                    if (local == null) { local = new ObjNewInstr[f.MaxReg + 2]; }
+                    local[obj.Dst.Id] = obj;
+                }
+                // Adjacency excludes calls, intervening aliases and source redefinitions.
+                if (local == null || i == 0 || !(ins is FieldGetInstr)
+                    || !(b.Instrs[i - 1] is FieldSetInstr)) { continue; }
+                FieldGetInstr get = ins as FieldGetInstr;
+                FieldSetInstr set = b.Instrs[i - 1] as FieldSetInstr;
+                ObjNewInstr origin = local[get.Obj.Id];
+                if (origin == null || get.Obj.Id != set.Obj.Id || get.Field != set.Field
+                    || get.Readonly || get.IsArrayLength || get.Dst.Type != set.Val.Type
+                    || !IrFieldForward._exactField(m, origin.ClassName, get)) { continue; }
+                var copy = new CopyInstr(get.Dst, set.Val);
+                copy.LineRef = get.LineRef;
+                b.Instrs[i] = copy;
+                changed = true;
+            }
+            if (local == null) { return false; }
+        }
+        return changed;
+    }
+
+    // Require the declared storage width too. Matching IR tags alone cannot
+    // rule out a narrowing store, user-defined layout or an inherited field.
+    internal static bool MatchesStorage(IrFieldDesc field, int tag) {
+        return (field.Type == "int" && tag == IrType.I32) || (field.Type == "long" && tag == IrType.I64);
+    }
+
+    private static bool _exactField(IrModule m, string name, FieldGetInstr get) {
+        for (int i = 0; i < m.ClassCount; i++) {
+            IrClassDesc c = m.Classes[i];
+            if (c.Name != name) { continue; }
+            if (c.HasBase && c.BaseName != "Std.Object") { return false; }
+            for (int j = 0; j < c.FieldCount; j++) {
+                IrFieldDesc field = c.Fields[j];
+                if (field.Name != get.Field) { continue; }
+                return field.AttrCount == 0 && IrFieldForward.MatchesStorage(field, get.Dst.Type);
+            }
+            return false;
+        }
+        return false;
+    }
+}

@@ -26,6 +26,7 @@ internal sealed class IrConstFold {
             }
         }
 
+        IrJoinConstants.Record(f, defs, cint, cval);
         bool emittedCopy = false;
         for (int bi = 0; bi < f.BlockCount; bi++) {
             IrBlock blk = f.Blocks[bi];

@@ -2,8 +2,7 @@ namespace Z42.Optimization;
 
 using Z42.IR;
 
-// Only block-local integer results may share slots. This makes the pool
-// reusable across branches without assuming that block order is execution order.
+// Reuse only integer results with disjoint live intervals.
 internal static class IrIntegerTemps {
     public static int[] Plan(IrFunction f, int fixedCount) {
         if (f.ExcCount != 0 || fixedCount != f.ParamCount || IrAsync.MaySuspend(f)) { return null; }
@@ -11,51 +10,44 @@ internal static class IrIntegerTemps {
         int count = fixedCount;
         for (int i = 0; i < f.BlockCount; i++) { count += f.Blocks[i].InstrCount; }
         if (count <= 24) { return null; }
-        for (int i = 0; i < f.LocalVarCount; i++) {
-            if (f.LocalVars[i].RegId >= fixedCount) { return null; }
-        }
         int[] last = IrIntegerTemps._lastReads(f);
         if (last == null) { return null; }
+        // Keep debugger-visible locals distinct without excluding their whole function.
+        for (int i = 0; i < f.LocalVarCount; i++) {
+            int id = f.LocalVars[i].RegId;
+            if (id < 0 || id >= last.Length) { return null; }
+            last[id] = -1;
+        }
         return IrIntegerTemps._assign(f, last);
     }
 
-    // Zero means undefined. A read outside the defining block permanently
-    // pins the value (-1), even if later blocks contain further reads.
-    private static bool _read(int[] last, int id, int paramsCount, int start, int pos) {
-        if (id < paramsCount) { return true; }
-        if (id >= last.Length || last[id] == 0) { return false; }
-        last[id] = last[id] < start ? -1 : pos;
-        return true;
-    }
-
     private static int[] _lastReads(IrFunction f) {
-        int[] last = new int[f.RegTypeCount];
+        var ranges = new IrTempLiveness(f);
         int prev = f.ParamCount - 1;
         int pos = 1;
         for (int bi = 0; bi < f.BlockCount; bi++) {
             IrBlock b = f.Blocks[bi];
-            int start = pos;
             if (!b.HasTerm || (!(b.Term is RetTerm) && !(b.Term is BrTerm) && !(b.Term is BrCondTerm))) { return null; }
             for (int i = 0; i < b.InstrCount; i++) {
                 IrInstr ins = b.Instrs[i];
                 if (!(ins is ConstI64Instr) && !(ins is IrBinInstr)) { return null; }
                 TypedReg dst = ins.DefReg();
-                if (dst.Id <= prev || dst.Id >= last.Length || f.RegTypes[dst.Id] != dst.Type
+                if (dst.Id <= prev || dst.Id >= f.RegTypeCount || f.RegTypes[dst.Id] != dst.Type
                     || (dst.Type != IrType.I32 && dst.Type != IrType.I64 && dst.Type != IrType.Bool)) { return null; }
                 for (int j = 0; j < ins.ReadCount(); j++) {
                     TypedReg r = ins.ReadAt(j);
                     if (dst.Type != IrType.Bool && r.Type != dst.Type) { return null; }
-                    if (!IrIntegerTemps._read(last, r.Id, f.ParamCount, start, pos)) { return null; }
+                    if (!ranges.Read(r.Id, bi, pos)) { return null; }
                 }
-                last[dst.Id] = pos;
+                ranges.Define(dst.Id, bi, pos);
                 prev = dst.Id;
                 pos++;
             }
             TypedReg term = b.Term.ReadReg();
-            if (term != null && !IrIntegerTemps._read(last, term.Id, f.ParamCount, start, pos)) { return null; }
+            if (term != null && !ranges.Read(term.Id, bi, pos)) { return null; }
             pos++;
         }
-        return last;
+        return ranges.Last;
     }
 
     // Keep a bounded pool for two operands and a distinct result. Strictly

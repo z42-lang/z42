@@ -1,0 +1,28 @@
+// tier: full
+// Expected output: 5000000
+namespace Bench.JoinDispatch;
+using Std.IO;
+
+interface IReader { int Read(); }
+class Reader : IReader {
+    public int Value;
+    public int Read() { return this.Value; }
+}
+
+int Sum(bool first) {
+    IReader reader;
+    if (first) {
+        Reader a = new Reader();
+        a.Value = 2;
+        reader = a;
+    } else {
+        Reader b = new Reader();
+        b.Value = 3;
+        reader = b;
+    }
+    int result = 0;
+    for (int i = 0; i < 1000000; i++) { result += reader.Read(); }
+    return result;
+}
+
+void Main() { Console.WriteLine((Sum(true) + Sum(false)).ToString()); }

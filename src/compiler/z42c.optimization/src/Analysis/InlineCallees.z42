@@ -50,6 +50,16 @@ public sealed class InlineCallees {
         return this._counts.Get(name) == 1;
     }
 
+    // Recognition and call-count maintenance must agree on the nested site.
+    internal static CallInstr ForwardedCall(IrFunction f) {
+        if (f.BlockCount != 1) { return null; }
+        IrBlock b = f.Blocks[0];
+        if (b.InstrCount == 1 || (b.InstrCount == 2 && b.Instrs[0] is ConstI64Instr)) {
+            return b.Instrs[b.InstrCount - 1] as CallInstr;
+        }
+        return null;
+    }
+
     // Commit removals together with the rewritten block. The first request
     // for counts can occur midway through building its replacement.
     public void RemovedSites(IrFunction[] functions, int start, int end) {
@@ -57,8 +67,8 @@ public sealed class InlineCallees {
         for (int i = start; i < end; i++) {
             string name = functions[i].Name;
             this._counts.Put(name, this._counts.Get(name) - 1);
-            IrFunction f = functions[i];
-            if (f.BlockCount == 1 && f.Blocks[0].InstrCount == 1 && f.Blocks[0].Instrs[0] is CallInstr inner) {
+            CallInstr inner = InlineCallees.ForwardedCall(functions[i]);
+            if (inner != null) {
                 int n = this._counts.Get(inner.Func);
                 this._counts.Put(inner.Func, n < 0 ? 1 : n + 1);
             }

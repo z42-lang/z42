@@ -1,0 +1,18 @@
+// tier: full
+// Expected output: 11250000
+namespace Bench.FieldReload;
+using Std.IO;
+
+class Cell {
+    public int Value;
+    public Cell() { this.Value = 0; }
+}
+void Main() {
+    Cell cell = new Cell();
+    int sum = 0;
+    for (int i = 0; i < 1500000; i++) {
+        cell.Value = i & 15;
+        sum += cell.Value;
+    }
+    Console.WriteLine(sum.ToString());
+}

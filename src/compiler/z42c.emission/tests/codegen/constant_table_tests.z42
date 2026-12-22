@@ -53,3 +53,35 @@ void test_single_definition_constant_chain_still_propagates() {
     Assert.True(b.Instrs[3] is ConstI64Instr);
     Assert.Equal("5", (b.Instrs[3] as ConstI64Instr).Text);
 }
+
+IrBlock _join(bool bypass, bool different, bool takeAddress) {
+    var cond = new TypedReg(0, IrType.Bool);
+    var branches = new BrCondTerm(cond, "a", "b");
+    var arm = new ConstI64Instr(_reg(1), different ? "8" : "7");
+    var use = new IrInstr[] {
+        new ConstI64Instr(_reg(2), "3"), new AddInstr(_reg(3), _reg(1), _reg(2)),
+        new LoadLocalAddrInstr(new TypedReg(4, IrType.Ref), _reg(1))
+    };
+    var blocks = new IrBlock[] {
+        new IrBlock("entry", new IrInstr[0], 0, new BrCondTerm(cond, "choose", bypass ? "use" : "choose"), true),
+        new IrBlock("choose", new IrInstr[0], 0, branches, true),
+        new IrBlock("a", new IrInstr[] { new ConstI64Instr(_reg(1), "7") }, 1, new BrTerm("use"), true),
+        new IrBlock("b", new IrInstr[] { arm }, 1, new BrTerm("use"), true),
+        new IrBlock("use", use, takeAddress ? 3 : 2, new RetTerm(true, _reg(3)), true)
+    };
+    var f = new IrFunction("join", 1, "long", true, blocks, 5, 5, "Interp",
+        new string[] { "bool" }, 1, new int[] { IrType.Bool, IrType.I64, IrType.I64, IrType.I64, IrType.Ref },
+        5, new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
+    var m = new IrModule("fixture", new string[] { "" }, 1, new IrClassDesc[0], 0, new IrFunction[] { f }, 1);
+    IrOptPipeline.Run(m, Opt.ConstFold);
+    return blocks[4];
+}
+
+[Test]
+void test_join_constant_requires_coverage_and_no_other_writes() {
+    var folded = _join(false, false, false);
+    Assert.Equal("10", (folded.Instrs[1] as ConstI64Instr).Text);
+    Assert.True(_join(true, false, false).Instrs[1] is AddInstr);
+    Assert.True(_join(false, true, false).Instrs[1] is AddInstr);
+    Assert.True(_join(false, false, true).Instrs[1] is AddInstr);
+}

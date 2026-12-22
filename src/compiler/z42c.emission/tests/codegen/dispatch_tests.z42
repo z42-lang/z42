@@ -73,3 +73,16 @@ void test_interface_alias_in_loop_after_conditional_allocation() {
     Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Sum", Opt.None));
     Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Change", Opt.Devirt));
 }
+
+[Test]
+void test_join_requires_the_same_concrete_class_on_both_paths() {
+    string src = "interface I { int Read(); } class A : I { public int Read() { return 1; } }"
+        + " class B : I { public int Read() { return 2; } }"
+        + " int Same(bool b) { I x; if (b) { x = new A(); } else { x = new A(); } return x.Read(); }"
+        + " int Mixed(bool b) { I x; if (b) { x = new A(); } else { x = new B(); } return x.Read(); }"
+        + " int Unknown(bool b, I y) { I x; if (b) { x = y; } else { x = new A(); } return x.Read(); }";
+    Assert.Contains("call @A.Read", IrDump.DumpFuncOpt(src, "Same", Opt.Devirt));
+    Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Same", Opt.None));
+    Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Mixed", Opt.Devirt));
+    Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Unknown", Opt.Devirt));
+}
