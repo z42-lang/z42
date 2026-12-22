@@ -516,6 +516,28 @@ fn search_prims_preserves_ranges_and_declines_unknown_storage() {
 }
 
 #[test]
+fn search_prims_respects_stored_integer_width_and_direction() {
+    use super::typed::search_prims;
+    let ctx = ctx();
+    for (tag, stored, alias) in [
+        ("byte", 255, -1), ("int", -1, u32::MAX as i64), ("int", i32::MIN as i64, 1 << 31),
+        ("long", i64::MIN, 0), ("long", i64::MAX, -1),
+    ] {
+        let array = ArrayObject::alloc_typed_filled(
+            ctx.heap(), crate::object::ElemType::intern(tag), 5, Value::I64(1),
+        );
+        let Value::Array(handle) = array else { unreachable!() };
+        let needle = Value::I64(stored);
+        for index in [1, 3] { handle.borrow().set_boxed(index, needle); }
+        assert_eq!(search_prims(&array, &needle, 0, 5, false), 1);
+        assert_eq!(search_prims(&array, &needle, 4, 0, true), 3);
+        assert_eq!(search_prims(&array, &needle, 2, 3, false), -1);
+        assert_eq!(search_prims(&array, &needle, 2, 1, true), 1);
+        assert_eq!(search_prims(&array, &Value::I64(alias), 0, 5, false), -1);
+    }
+}
+
+#[test]
 fn search_prims_accepts_null_in_string_arrays() {
     use super::typed::search_prims;
     let ctx = ctx();

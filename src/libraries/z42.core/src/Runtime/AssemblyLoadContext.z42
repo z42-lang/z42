@@ -136,6 +136,37 @@ public sealed class AssemblyLoadContext {
         return AssemblyResolvers.Resolve(this, zpkgPath, true, resolveDependency);
     }
 
+    /// 在共享依赖回调中按清单名和宿主指定的最低版本选择唯一的最高版本。
+    ///
+    /// 仅比较 Std.Version 可解析的数字版本，允许跨主版本。没有匹配或最高版本有歧义时抛出异常。
+    public static Std.Reflection.Assembly SelectSharedDependency(string file, Version minimum,
+            Std.Reflection.Assembly[] candidates) {
+        if (file == null) { throw new ArgumentNullException("file"); }
+        if (minimum == null) { throw new ArgumentNullException("minimum"); }
+        if (candidates == null) { throw new ArgumentNullException("candidates"); }
+        Std.Reflection.Assembly selected = null;
+        Version highest = minimum;
+        bool ambiguous = false;
+        foreach (var candidate in candidates) {
+            if (candidate == null || !candidate.IsCollectible || !candidate.LoadContext.IsActive()
+                    || candidate.PackageName + ".zpkg" != file) { continue; }
+            var version = Version.TryParse(candidate.PackageVersion);
+            if (version != null) {
+                int order = version.CompareTo(highest);
+                if (order > 0 || (order == 0 && selected == null)) {
+                    selected = candidate;
+                    highest = version;
+                    ambiguous = false;
+                } else if (order == 0 && selected != candidate) {
+                    ambiguous = true;
+                }
+            }
+        }
+        if (selected == null) { throw new InvalidOperationException("No compatible shared dependency " + file); }
+        if (ambiguous) { throw new InvalidOperationException("Ambiguous shared dependency " + file); }
+        return selected;
+    }
+
     [Native("__lctx_load_resolved")]
     internal extern Std.Reflection.Assembly LoadResolved(string path, object resolver);
 

@@ -402,6 +402,20 @@ pub(crate) mod typed {
     #[builtin(name = "__asm_name")]
     pub(crate) fn asm_name_of(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> { asm_name(ctx, this) }
 
+    #[builtin(name = "__asm_package_name")]
+    pub(crate) fn package_name(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
+        let module = ctx.loader().assembly_module(asm_handle_of(this)?);
+        let name = module.as_ref().and_then(|m| m.private.as_ref()).and_then(|p| p.imports.package.as_deref());
+        Ok(Value::Str(name.unwrap_or_default().into()))
+    }
+
+    #[builtin(name = "__asm_package_version")]
+    pub(crate) fn package_version(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
+        let module = ctx.loader().assembly_module(asm_handle_of(this)?);
+        let version = module.as_ref().and_then(|m| m.private.as_ref()).and_then(|p| p.imports.version.as_deref());
+        Ok(Value::Str(version.unwrap_or_default().into()))
+    }
+
     #[builtin(name = "__asm_is_collectible")]
     pub(crate) fn asm_is_coll(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> { asm_is_collectible(ctx, this) }
 

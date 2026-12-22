@@ -51,6 +51,9 @@ pub struct ContinuationInfo {
     pub is_yield_sentinel: bool,
     /// Non-zero when this leaf sentinel parks the unwinding task on `WaitSlot` #`wait_slot_id`.
     pub wait_slot_id: u64,
+    /// A live frame retains the defining collectible context even when its
+    /// last receiver and all its arguments are dead.
+    pub(crate) assembly: crate::object::identity::AssemblyId,
     pub func_id: Option<FnId>,
     pub func_name: Arc<str>,
     pub display_name: Arc<str>,
@@ -130,6 +133,7 @@ impl ContinuationInfo {
         let display_name = Arc::clone(&func_name);
         Self {
             is_yield_sentinel: false,
+            assembly: crate::object::identity::AssemblyId::ROOT,
             wait_slot_id: 0,
             func_id,
             func_name,
@@ -204,6 +208,7 @@ impl ContinuationInfo {
         let name = static_yield_name();
         Self {
             is_yield_sentinel: true,
+            assembly: crate::object::identity::AssemblyId::ROOT,
             wait_slot_id,
             func_id: None,
             func_name: Arc::clone(&name),

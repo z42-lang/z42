@@ -39,7 +39,7 @@ pub(crate) fn call(
         .ok_or_else(|| invalid("Missing plugin entry".into()))?;
     let mut pins = ctx.heap().pinned_roots();
     pins.pin(*receiver);
-    match collectible::run(ctx, assembly, &module, row, &[*receiver, *input]) {
+    match collectible::run(ctx, assembly, &module, row, &[*receiver, *input], false) {
         Ok(value @ Value::Str(_)) => Ok(value),
         Ok(_) => Err(invalid("Plugin did not return a string".into())),
         Err(BuiltinError::Thrown(value)) => Err(invalid(crate::exec::exception::format_uncaught(&value, ctx, &module))),

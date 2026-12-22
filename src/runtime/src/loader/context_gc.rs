@@ -111,6 +111,7 @@ impl ContextReclaimSnapshot for ContextSnapshot {
                 RetentionKind::Type => counts.types += 1,
                 RetentionKind::Instance => counts.instances += 1,
                 RetentionKind::GenericArgument => counts.generic_arguments += 1,
+                RetentionKind::Continuation => counts.continuations += 1,
             }
         });
     }
@@ -144,6 +145,7 @@ impl ContextLiveness {
             visit(id, match native {
                 NativeData::LoadContextHandle(_) => RetentionKind::Context,
                 NativeData::AssemblyHandle(_) => RetentionKind::Assembly,
+                NativeData::Continuation(_) => RetentionKind::Continuation,
                 NativeData::MemberProjection { .. } | NativeData::MemberAssembly(_) => RetentionKind::Member,
                 NativeData::TypeHandle(_) | NativeData::TypeShape(_) => RetentionKind::Type,
                 _ => RetentionKind::Instance,
