@@ -94,7 +94,6 @@ void _ciSelectionChecks(FlowConfig cfg) {
     _ciTriggerChecks(cfg, root);
     _ciMainScopeChecks();
     _ciQueuedChecks(cfg);
-    _ciMainSupersedeChecks();
     _ciBootstrapAvailabilityChecks();
     string output = _xtaskWork(_root(), "flow-package-output");
     try {

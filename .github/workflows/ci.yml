@@ -18,9 +18,9 @@ on:
   schedule:
     - cron: '0 16 * * *'
 
-# Give each push a visible check immediately. Other events still replace older runs.
+# Keep one running main push and one pending successor. main-scope includes replaced pushes.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_id || 'latest' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
@@ -29,15 +29,11 @@ jobs:
     name: detect-changes
     # GitHub coerces null to numeric zero. Only an explicit JSON 0 can skip validation.
     if: github.event_name != 'pull_request' || toJSON(github.event.pull_request.changed_files) != '0'
-    # Only coalesce pushes waiting for planning. main-scope covers replaced commits.
-    concurrency:
-      group: plan-${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || github.run_id }}
-      cancel-in-progress: false
     timeout-minutes: 15
     runs-on: ubuntu-24.04-arm
     permissions:
       statuses: write
-      actions: write        # 累计验证基线：最近成功的 main CI
+      actions: read         # 累计验证基线：最近成功的 main CI
       contents: read
     outputs:
       platform: ${{ steps.filter.outputs.platform }}
@@ -82,13 +78,6 @@ jobs:
         with:
           gh-token: ${{ secrets.GITHUB_TOKEN }}
           xtask-only: "true"
-
-      - name: Release superseded main asset runs
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: xtask ci supersede
 
       - name: Select cumulative main validation and publication
         id: main_scope

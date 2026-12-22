@@ -4,10 +4,21 @@ using Std.Json;
 
 string _ciAcquisitionError() { return "The job was not acquired by Runner of type hosted even after multiple attempts"; }
 
+bool _ciMainPush(JsonValue run, string repo) {
+    return _ciString(run, "path") == ".github/workflows/ci.yml"
+        && _ciString(run, "event") == "push" && _ciString(run, "head_branch") == "main"
+        && _ciString(run.Get("head_repository"), "full_name") == repo
+        && _ciString(run, "head_sha").Length > 0;
+}
+
+long _ciRetryLimit(JsonValue run) {
+    return _ciString(run, "event") == "push" ? 6L : 3L;
+}
+
 bool _ciEligibleRun(JsonValue run, long attempt) {
     return _ciString(run, "path") == ".github/workflows/ci.yml"
         && _ciString(run, "status") == "completed"
-        && _ciString(run, "conclusion") == "failure" && run.Get("run_attempt").AsLong() < 3L
+        && _ciString(run, "conclusion") == "failure" && run.Get("run_attempt").AsLong() < _ciRetryLimit(run)
         && (attempt == 0L || run.Get("run_attempt").AsLong() == attempt);
 }
 
@@ -81,7 +92,7 @@ void _ciReportRetry(CiGitHub api, string prefix, JsonValue run, string next) {
     string path = prefix + "/statuses/" + head;
     bool pr = _ciString(run, "event") == "pull_request";
     string context = pr ? "CI runner retry" : "Nightly SDK";
-    string waiting = "Retrying CI after runner acquisition failure (attempt " + next + "/3)";
+    string waiting = "Retrying CI after runner acquisition failure (attempt " + next + "/" + _ciRetryLimit(run).ToString() + ")";
     if (pr && next.Length > 0) {
         api.ReportStatus(path, url, context, "pending", waiting);
         return;
@@ -143,10 +154,15 @@ string _ciQueueRetry(CiGitHub api, string prefix, string path, JsonValue run, lo
     }
     if (names.Length == 0) { return "Skipped: no acquisition failures."; }
     if (blocked && !missingProducer) { return "Skipped: nightly input check failed independently."; }
+    // Main only reaches attempts 4–6. Recheck the branch after backing off.
+    long tried = run.Get("run_attempt").AsLong();
+    if (!dryRun && attempt > 0L && tried >= 3L) {
+        api.Delay(tried == 3L ? 60 : (tried == 4L ? 120 : 240));
+    }
     JsonValue fresh = api.Get(path);
     if (!_ciEligibleRun(fresh, run.Get("run_attempt").AsLong()) || !_ciCurrentHead(api, prefix, fresh)) { return "Skipped: the head or run changed during inspection."; }
     string next = (run.Get("run_attempt").AsLong() + 1L).ToString();
-    string message = "Retry attempt " + next + "/3: " + names + "; rerun ci-ok too.";
+    string message = "Retry attempt " + next + "/" + _ciRetryLimit(run).ToString() + ": " + names + "; rerun ci-ok too.";
     if (dryRun) { return "Dry run: " + message; }
     api.Post(path + "/rerun-failed-jobs");
     accepted = next;

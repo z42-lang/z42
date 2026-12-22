@@ -11,6 +11,8 @@ class CiFakeGitHub : CiGitHub {
     public JsonValue Compare;
     public int Posts;
     public int Signals;
+    public int Seconds;
+    public override void Delay(int seconds) { this.Seconds += seconds; }
     public string RetryState = "";
     public JsonValue Status = JsonValue.Parse("{\"statuses\":[{\"context\":\"Nightly SDK\",\"state\":\"failure\",\"target_url\":\"https://github.com/owner/repo/actions/runs/42\"}]}");
     public int Reads;
@@ -60,7 +62,7 @@ class CiFakeGitHub : CiGitHub {
             return;
         }
         if (this.Posts != 1 || path != "repos/owner/repo/statuses/abc" || url != "https://github.com/owner/repo/actions/runs/42"
-            || context != "Nightly SDK" || state != "pending" || !description.Contains("2/3)")) { throw new Exception("wrong pending signal"); }
+            || context != "Nightly SDK" || state != "pending" || !description.Contains("/6)")) { throw new Exception("wrong pending signal"); }
         this.Signals = this.Signals + 1;
     }
     public override void Post(string path) {
@@ -138,7 +140,7 @@ CiFakeGitHub _ciFailedMain() {
 void _ciMainRetryChecks() {
     _ciNightlyInputChecks();
     var api = _ciFailedMain();
-    _gateAssert(_ciRetry(api, "owner/repo", "42", 1L, false).Contains("2/3") && api.Posts == 1 && api.Signals == 1, "main signals pending after a blocked nightly retry");
+    _gateAssert(_ciRetry(api, "owner/repo", "42", 1L, false).Contains("2/6") && api.Posts == 1 && api.Signals == 1, "main signals pending after a blocked nightly retry");
     api = _ciFailedMain();
     api.Jobs.At(3).Set("conclusion", JsonValue.OfString("skipped"));
     _ciRetry(api, "owner/repo", "42", 1L, false);
@@ -149,7 +151,19 @@ void _ciMainRetryChecks() {
         _ciRetry(api, "owner/repo", "42", 1L, false);
         _gateAssert(api.Posts == 1 && api.Signals == 0, "retry preserves unrelated or verified status: " + field);
     }
-    api = _ciFailedMain(); api.Race = "main"; _ciAssertSkipped(api, "main advanced");
+    for (long tried = 3L; tried <= 6L; tried++) {
+        api = _ciFailedMain();
+        api.RunData.Set("run_attempt", JsonValue.OfLong(tried));
+        _ciRetry(api, "owner/repo", "42", tried, true);
+        _gateAssert(api.Seconds == 0 && api.Posts == 0, "dry run never sleeps or queues");
+        _ciRetry(api, "owner/repo", "42", tried, false);
+        int delay = tried == 3L ? 60 : tried == 4L ? 120 : tried == 5L ? 240 : 0;
+        _gateAssert(api.Seconds == delay && api.Posts == (tried < 6L ? 1 : 0) && api.Signals == api.Posts, "bounded main backoff");
+    }
+    api = _ciFailedMain(); api.Race = "main";
+    api.RunData.Set("run_attempt", JsonValue.OfLong(4L));
+    _ciRetry(api, "owner/repo", "42", 4L, false);
+    _gateAssert(api.Seconds == 120 && api.Posts == 0 && api.Signals == 0, "main advanced during backoff");
     api = _ciFailedMain(); api.RunData.Get("head_repository").Set("full_name", JsonValue.OfString("fork/repo"));
     _ciAssertSkipped(api, "foreign push");
     api = _ciFailedMain(); api.Jobs.At(3).Get("steps").At(0).Set("name", JsonValue.OfString("Release aggregate (nightly)"));

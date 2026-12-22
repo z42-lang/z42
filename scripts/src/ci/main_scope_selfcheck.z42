@@ -114,3 +114,14 @@ void _ciMainScopeChecks() {
     }
     Console.WriteLine("  ✓ main scope: cumulative validation, identity, ancestry, API failures and independent publication");
 }
+
+JsonValue _ciTruncatedMainDiff(string path, string previous, int position) {
+    JsonValue diff = JsonValue.OfObject(); JsonValue files = JsonValue.OfArray();
+    for (int i = 0; i < 300; i = i + 1) {
+        JsonValue item = JsonValue.OfObject();
+        item.Set("filename", JsonValue.OfString(i == position ? path : "docs/page" + i.ToString() + ".md"));
+        if (i == position && previous.Length > 0) { item.Set("previous_filename", JsonValue.OfString(previous)); }
+        files.Add(item);
+    }
+    diff.Set("status", JsonValue.OfString("ahead")); diff.Set("files", files); return diff;
+}
