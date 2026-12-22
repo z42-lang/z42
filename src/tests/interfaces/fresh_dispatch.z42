@@ -41,7 +41,28 @@ int Scoped(bool enabled, bool replace) {
     return sum;
 }
 
+class OffsetReader : IReader {
+    public int Offset;
+    public int Read(int x) { return x + this.Offset; }
+}
+
+int Joined(bool left) {
+    IReader reader;
+    if (left) {
+        OffsetReader a = new OffsetReader();
+        a.Offset = 5;
+        reader = a;
+    } else {
+        OffsetReader b = new OffsetReader();
+        b.Offset = 9;
+        reader = b;
+    }
+    return reader.Read(1);
+}
+
 void Main() {
+    Assert.Equal(6, Joined(true));
+    Assert.Equal(10, Joined(false));
     Assert.Equal(0, Scoped(false, true));
     Assert.Equal(48, Scoped(true, false));
     Assert.Equal(50, Scoped(true, true));
