@@ -43,6 +43,17 @@ public sealed partial class EmitContext {
         return this.ResolveSealedTarget(ct, key, argc, true);
     }
 
+    // 在声明类内绑定 this 的私有实例方法，派生类同名成员不能替换它。
+    // 仅接受当前类自己的声明，不沿基链猜测，也不绕过桥接或联合特化规则。
+    internal string PrivateThisTarget(Z42Type type, string key, int argc) {
+        Z42ClassType ct = this.DevirtReceiverClass(type);
+        if (ct == null || ct.IsStruct || !this.IsLocalClass(ct) || !ct.Methods.ContainsKey(key)) { return ""; }
+        MethodSymbol method = ct.Methods.Get(key) as MethodSymbol;
+        if (method == null || method.Visibility != "private" || method.IsStatic || method.Decl == null
+            || Mod.Has(method.Decl.ModFlags, Mod.Virtual | Mod.Override | Mod.Abstract)) { return ""; }
+        return this.ResolveSealedTarget(ct, key, argc, true);
+    }
+
     // ── add-sealed-devirt：基于 sealed 的去虚化 ──────────────────────────────
     // devirt 是否启用（Opt.Devirt 位；Gen.OptSet 由 IrGen.Generate 顶设）。
     public bool DevirtEnabled() {

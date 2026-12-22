@@ -272,6 +272,12 @@ public sealed partial class CallEmitter {
     private string _directTarget(BoundCall c) {
         Z42Type type = c.Receiver.Type();
         if (type is Z42InterfaceType) { return ""; }
+        if (c.Receiver is BoundIdent self && self.Name == "this" && c.IfaceSlot == "" && c.OpenIfaceSlot == null) {
+            string direct = this._ctx.PrivateThisTarget(type, c.MethodName, c.ArgCount);
+            if (direct != "") {
+                return this._needsUnionBody(direct) ? this._specializeGenericBody(direct, c) : direct;
+            }
+        }
         if (this._ctx.DevirtEnabled() && !this._ee._castUnknownChain(c.Receiver)) {
             Z42ClassType sealedReceiver = this._ctx.DevirtReceiverClass(type);
             if (sealedReceiver != null) {

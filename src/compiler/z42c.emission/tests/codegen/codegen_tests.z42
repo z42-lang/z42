@@ -185,9 +185,9 @@ void test_free_call_args() {
 
 [Test]
 void test_instance_call() {
-    // this.Compute() → vcall（虚分派）
+    // 默认 private 实例方法绑定本类，接收者作为第一个实参
     string src = "class C { int Compute() { return 1; } int Get() { return this.Compute(); } }";
-    Assert.Equal("fn @C.Get(1) -> int {\nentry:\n  %1 = vcall %0.Compute()\n  ret %1\n}",
+    Assert.Equal("fn @C.Get(1) -> int {\nentry:\n  %1 = call @C.Compute(%0)\n  ret %1\n}",
                  IrDump.DumpFunc(src, "C.Get"));
 }
 
@@ -809,8 +809,8 @@ void test_inline_multiblock_callee() {
 
 [Test]
 void test_inline_skips_vcall() {
-    // 实例方法经 vcall 分派 → 不入内联 pass（仅直接 CallInstr 才内联）。
-    string src = "class C { int Compute() { return 1; } int Get() { return this.Compute(); } }";
+    // 可重写方法经 vcall 分派 → 不入内联 pass（仅直接 CallInstr 才内联）。
+    string src = "class C { public virtual int Compute() { return 1; } int Get() { return this.Compute(); } }";
     Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "C.Get", Opt.All));
 }
 

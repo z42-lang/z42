@@ -104,6 +104,9 @@ z42 源码 ──z42c──> z42 IR
 > 未命中、跨块、泛型方法、开放槽和需要隐藏返回槽的接口调用均保留原派发路径。
 > `CallPlan.Instance` 统一构造实例调用。直呼把接收者放在首位，虚调用单独存放接收者，隐藏返回槽都在参数末尾。
 >
+> **私有实例调用**：本地类中通过显式或隐式 `this` 调用本类声明的非虚私有方法时，直接绑定声明类的实现。
+> 派生类的同名私有方法不能覆盖该目标。此规则在关闭优化时同样生效，接口槽、虚方法和桥接调用仍沿用各自的派发路径。
+
 > **基于 sealed 的去虚化（`Opt.Devirt=2048`）**：receiver 静态类型是
 > 本地非泛型 **sealed 类** → 目标编译期唯一 → `CallEmitter._emitCall` **emit 时就地**把 `VCallInstr`
 > 降级为直接 `CallInstr`（天然在 `IrInline` 前，解锁 virtual 方法内联；`VCall` inline pass 吃不进）。
@@ -330,10 +333,12 @@ Div/Rem(除零陷阱)、FieldGet/ArrayGet(NPE/越界)、Call*/*Set 等不在白�
 IrModule = 单 CU，callee 在同模块内解析（函数共享 StringPool → 内联后 `const.str` 池索引仍有效）。
 
 - **资格（D4，`_eligibleCallee`）**：① 直接 `CallInstr`（不展开虚调用目标）；② 同模块按名解析到 callee；
-  ③ 非递归（`callee.Name ≠ caller.Name`）；④ callee **单块**且终结子 = `RetTerm`（v1 不做多块重贴标签/续延块）；
+  ③ 非递归（`callee.Name ≠ caller.Name`）；④ 各块以返回、无条件分支或条件分支结束；
   ⑤ 无异常表 / 无 varargs / 实参数 == 形参数（精确 arity，避开默认值·params 打包）；⑥ curated 体（见下）；
   ⑦ `instrCount ≤ 24` **或**全模块单调用点（恒内联）；⑧ per-caller 预算 `INLINE_CALLER_BUDGET=256`。
   首次遇到超限候选时，`InlineCallees` 统计直接调用点。单块替换在提交块时批量扣除，多块拆分在每次替换后扣除。
+  同时启用 `CopyProp` 时，在多块内联拆分前先传播同块内的单读二元操作数快照。
+  例如 `sum += F(a)` 可以在续延块直接读取未改写的 `sum`。源寄存器被取址或在使用前被重写时保留快照。
   内联白名单禁止引入新的模块内调用。单块扫描没有发现合格的多块目标时跳过第二轮扫描。
 - **curated 指令集**：内联通过统一操作数接口 `Clone` + `SetDefReg` / `SetReadAt` 克隆并重命名寄存器，`_isInlinable` 只表达「哪些指令内联安全」的**策略**。允许集合覆盖：const*（i32/i64/f64/bool/char/str/null）/ copy / 算术（add/sub/mul/div/rem）/ 比较（eq/ne/lt/le/gt/ge）/ 位·一元（bit_and/or/xor/shl/shr/not/neg/bit_not/convert）/ 字段与数组操作（field_get/field_set/array_get/array_set/array_len）/ 字符串操作（str_concat/to_str）/ 目标不含 `$mta:` 或 `$cta:` 型参标记的 `is_instance` 与 `as_cast`。共享泛型体中的方法级或类级型参仍由原激活解析。其他指令（包括分配、取址和普通调用）会阻止整个函数内联。
 - **字符串包装函数**：接收者为 `IrType.Str` 时，允许函数体保留无参虚调用 `get_Length` 或对模块外 `Std.String` 的 `get_Length`、`get_ByteLength`、`IndexOfAnyAscii` 直接调用。仅接受参数数量匹配且不带方法类型实参的调用。内联只移除包装函数这一层，保留字符串操作的分派、异常和执行顺序。同模块同名函数不走这条例外。

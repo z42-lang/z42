@@ -12,6 +12,19 @@ union Wide { None, Text(string), Pair(long, long) }
 
 int Bump(ref int n) { return ++n; }
 
+int Choose(int n) {
+    if (n > 0) { return n + 1; }
+    return 0;
+}
+
+void CheckCompoundSnapshot() {
+    int n = 3;
+    n += Choose(Bump(ref n));
+    Assert.Equal(8, n);
+    n += Choose(n = 2);
+    Assert.Equal(11, n);
+}
+
 void CheckBinary(bool write) {
     int x = 1;
     Assert.Equal(3, x + (x = 2));
@@ -119,6 +132,7 @@ void CheckValueArrays() {
 }
 
 void Main() {
+    CheckCompoundSnapshot();
     CheckBinary(true);
     CheckBinary(false);
     CheckLiterals();

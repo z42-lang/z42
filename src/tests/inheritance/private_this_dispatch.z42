@@ -1,0 +1,22 @@
+class Parent {
+    private int Read(int n) { return n + 1; }
+    public int ViaThis(int n) { return this.Read(n); }
+    public int ViaBare(int n) { return Read(n); }
+    public virtual int Value() { return 3; }
+    public int ViaVirtual() { return this.Value(); }
+}
+
+class Child : Parent {
+    private int Read(int n) { return n + 10; }
+    public int ViaChild(int n) { return this.Read(n); }
+    public override int Value() { return 4; }
+}
+
+void Main() {
+    Child child = new Child();
+    Parent parent = child;
+    Assert.Equal(2, parent.ViaThis(1));
+    Assert.Equal(2, parent.ViaBare(1));
+    Assert.Equal(11, child.ViaChild(1));
+    Assert.Equal(4, parent.ViaVirtual());
+}
