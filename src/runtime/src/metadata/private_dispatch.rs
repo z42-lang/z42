@@ -29,17 +29,23 @@ pub(crate) fn declaration_owner_name(qualified: &str) -> Option<&str> {
 pub(crate) fn check_body(module: &Module, row: usize) -> Result<(), String> {
     let linkage = module.private.as_ref().ok_or_else(|| "Missing collectible linkage".to_string())?;
     if linkage.checked.lock().contains(&row) { return Ok(()); }
-    let mut pending = vec![row];
+    let mut pending = vec![(module, row)];
     let mut seen = std::collections::HashSet::new();
-    while let Some(row) = pending.pop() {
-        if !seen.insert(row) { continue; }
-        check_function(module, &module.functions[row], &mut pending)?;
+    let mut validated = Vec::new();
+    while let Some((owner, row)) = pending.pop() {
+        if !seen.insert((std::ptr::from_ref(owner), row)) { continue; }
+        check_function(owner, &owner.functions[row], &mut pending)?;
+        validated.push((owner, row));
     }
-    linkage.checked.lock().extend(seen);
+    // Publish only after all reachable bodies, including imported callees,
+    // have passed. Row numbers are meaningful only within their module.
+    for (owner, row) in validated {
+        owner.private.as_ref().unwrap().checked.lock().insert(row);
+    }
     Ok(())
 }
 
-fn check_function(module: &Module, func: &Function, pending: &mut Vec<usize>) -> Result<(), String> {
+fn check_function<'a>(module: &'a Module, func: &Function, pending: &mut Vec<(&'a Module, usize)>) -> Result<(), String> {
     use Instruction::*;
     if func.blocks.is_empty() || !func.type_params().is_empty()
         || func.method_flags & (ir::METHOD_FLAG_ABSTRACT | ir::METHOD_FLAG_SRET) != 0
@@ -57,6 +63,25 @@ fn check_function(module: &Module, func: &Function, pending: &mut Vec<usize>) ->
                     }
                 }
                 Call(site) => {
+                    if let Some(target) = module.private.as_ref().and_then(|p| p.imports.target(&site.func)) {
+                        let (row, callee) = target.module.function_row(&site.func)
+                            .ok_or_else(|| format!("Missing shared method {}", site.func))?;
+                        let owner = declaration_owner_name(&site.func).unwrap();
+                        let scalar = |ty: &str| matches!(crate::zpkg::index::type_names::builtin_keyword(ty),
+                            Some("string" | "int" | "long" | "bool" | "double" | "char"));
+                        if !callee.is_static || callee.visibility != 0 || callee.param_count != site.args.len()
+                            || callee.param_types().len() != callee.param_count
+                            || !callee.param_types().iter().all(|t| scalar(t))
+                            || !(scalar(&callee.ret_type) || callee.ret_type == "void")
+                            || !site.method_type_args.is_empty()
+                            || !target.module.type_registry.get(owner).is_some_and(|td| td.visibility == 0
+                                && td.type_params().is_empty() && td.cctor_func() != Some(callee.name.as_str()))
+                        {
+                            return Err(format!("Unsupported shared call {}", site.func));
+                        }
+                        pending.push((&target.module, row));
+                        continue;
+                    }
                     let (row, callee) = module.function_row(&site.func)
                         .ok_or_else(|| format!("Unlinked private call {}", site.func))?;
                     if !callee.is_static || callee.param_count != site.args.len()
@@ -65,7 +90,7 @@ fn check_function(module: &Module, func: &Function, pending: &mut Vec<usize>) ->
                     {
                         return Err(format!("Unsupported private call {}", site.func));
                     }
-                    pending.push(row);
+                    pending.push((module, row));
                 }
                 ConstStr { .. } | ConstI32 { .. } | ConstI64 { .. } | ConstF64 { .. }
                 | ConstBool { .. } | ConstChar { .. } | ConstNull { .. } | Copy { .. }

@@ -39,6 +39,15 @@ pub(super) unsafe extern "C" fn bind_callee(
         return ComponentStatus::INVALID_ARGUMENT;
     };
     let name_str = unsafe { abi_str(name) }.unwrap_or("<invalid>");
+    // The caller cannot prepare a local plan or cache a foreign row number.
+    if let Some(target) = module.private.as_ref().and_then(|p| p.imports.target(name_str)) {
+        let Some((_, callee)) = target.module.function_row(name_str) else {
+            return ComponentStatus::INVALID_ARGUMENT;
+        };
+        *out_func = (callee as *const Function).cast();
+        *out_fn_id = UNRESOLVED;
+        return ComponentStatus::UNAVAILABLE;
+    }
     let site = unsafe { ic_ptr.cast::<AtomicU32>().as_ref() };
     let mut holder: Option<std::sync::Arc<Function>> = None;
     match crate::exec::ops::call::bind_callee(ctx, module, name_str, argc, site, &mut holder) {

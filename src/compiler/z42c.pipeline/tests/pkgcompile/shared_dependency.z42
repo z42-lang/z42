@@ -1,0 +1,118 @@
+namespace Z42cPipelinePkgCompileTests;
+using Std.Harness;
+using Std.IO;
+using Std.Reflection;
+using Z42.Pipeline;
+using Z42.Package;
+
+long _bindSharedPlugins(string entry, string lib, AssemblyLoadContext a, AssemblyLoadContext b) {
+    var owner = AssemblyLoadContext.CreateCollectible("shared");
+    try {
+        Assembly shared = owner.LoadFromPath(lib);
+        Assembly first = a.LoadWithSharedDependencies(entry, (parent, file) => {
+            if (file != "demo.privateversion.zpkg") { return null; }
+            Assert.Equal(entry, parent);
+            GC.ForceCollect();
+            return shared;
+        });
+        Assembly second = b.LoadWithSharedDependencies(entry,
+            (parent, file) => file == "demo.privateversion.zpkg" ? shared : null);
+        Assert.Equal(a.Id, first.LoadContext.Id);
+        Assert.Equal(b.Id, second.LoadContext.Id);
+        Assert.Equal("s417!", new PluginInstance(first, "Isolated.Entry").Invoke("!"));
+        Assert.Equal("s517!", new PluginInstance(second, "Isolated.Entry").Invoke("!"));
+        bool mismatch = false;
+        try {
+            a.LoadWithSharedDependencies(entry,
+                (parent, file) => file == "demo.privateversion.zpkg" ? second : null);
+        } catch (InvalidOperationException ex) { mismatch = ex.Message.Contains("expected dependency"); }
+        Assert.True(mismatch);
+        owner.Unload();
+        bool inactive = false;
+        try {
+            a.LoadWithSharedDependencies(entry,
+                (parent, file) => file == "demo.privateversion.zpkg" ? shared : null);
+        } catch (InvalidOperationException ex) { inactive = true; }
+        Assert.True(inactive);
+        Assert.Equal(1, a.GetAssemblies().Length);
+        return owner.Id;
+    } finally { owner.Unload(); }
+}
+
+void _invokeRetainedDependency(AssemblyLoadContext client) {
+    Assembly existing = client.GetAssemblies()[0];
+    Assert.Equal("s627!", new PluginInstance(existing, "Isolated.Entry").Invoke("!"));
+}
+
+long _exerciseSharedClients(string entry, string lib) {
+    var a = AssemblyLoadContext.CreateCollectible("client-a");
+    var b = AssemblyLoadContext.CreateCollectible("client-b");
+    try {
+        long id = _bindSharedPlugins(entry, lib, a, b);
+        a.Unload();
+        GC.ForceCollect();
+        string[] path = AssemblyLoadContext.GetUnloadPath(id);
+        Assert.True(path[0].Contains("dependency demo.privateversion.zpkg"));
+        _invokeRetainedDependency(b);
+        return id;
+    } finally {
+        a.Unload();
+        b.Unload();
+    }
+}
+
+[Test]
+void test_shared_dependency() {
+    string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
+    string dir = File.CreateTempDir("shared-dependency");
+    try {
+        string entry = _pluginVersion(Path.Join(dir, "local"), "local", libs);
+        CompileInputs dep = _inputs("namespace LocalDep; public static class Version {"
+            + " private static int count = 3; public static string Get() {"
+            + " count = count + 1; return \"s\" + count.ToString(); }"
+            + " public static string Echo(string s) { return s + s; } }", "lib");
+        dep.Name = "demo.privateversion";
+        CompileArtifacts art = PackageCompile.Compile(dep);
+        Assert.Equal(0, art.ErrorCount);
+        string lib = Path.Join(dir, "renamed.zpkg");
+        File.WriteAllBytes(lib, ZpkgWriterZ.WritePacked(art.Z, false).ToBytes());
+        _checkSharedSignature(dir, libs, lib);
+        long id = _exerciseSharedClients(entry, lib);
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(id));
+    } finally { Directory.Delete(dir, true); }
+}
+
+void _checkSharedSignature(string dir, string libs, string lib) {
+    string canonical = Path.Join(dir, "demo.privateversion.zpkg");
+    File.WriteAllBytes(canonical, File.ReadAllBytes(lib));
+    CompileInputs call = _inputs("namespace Consumer; using LocalDep; public class Entry {"
+        + " public string Invoke(string s) { return Version.Echo(s); } }", "lib");
+    call.Name = "demo.consumer";
+    call.LibsDirs = new string[] { dir, libs };
+    call.LibsDirsN = 2;
+    call.DeclaredDeps = new string[] { "demo.privateversion" };
+    call.DepCount = 1;
+    CompileArtifacts caller = PackageCompile.Compile(call);
+    Assert.Equal(0, caller.ErrorCount);
+    string path = Path.Join(dir, "demo.consumer.zpkg");
+    File.WriteAllBytes(path, ZpkgWriterZ.WritePacked(caller.Z, false).ToBytes());
+    var source = AssemblyLoadContext.CreateCollectible("api");
+    var client = AssemblyLoadContext.CreateCollectible("consumer");
+    try {
+        Assembly api = source.LoadFromPath(lib);
+        Assembly consumer = client.LoadWithSharedDependencies(path,
+            (parent, file) => file == "demo.privateversion.zpkg" ? api : null);
+        Assert.Equal("okok", new PluginInstance(consumer, "Consumer.Entry").Invoke("ok"));
+        Assembly older = source.LoadFromPath(Path.Join(Path.Join(dir, "local"), "demo.privateversion.zpkg"));
+        Assembly missing = client.LoadWithSharedDependencies(path,
+            (parent, file) => file == "demo.privateversion.zpkg" ? older : null);
+        bool rejected = false;
+        try { var plugin = new PluginInstance(missing, "Consumer.Entry"); }
+        catch (InvalidOperationException ex) { rejected = ex.Message.Contains("Missing shared method"); }
+        Assert.True(rejected);
+    } finally {
+        source.Unload();
+        client.Unload();
+    }
+}

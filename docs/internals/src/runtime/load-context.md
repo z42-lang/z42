@@ -15,6 +15,7 @@
 | `ctx.Load(path)` | 第一个返回程序集的解析器决定结果，全部未命中时归 `ctx` | 直接加载只解码指定包，回调也可复用已有程序集 | 仅请求方的回调 |
 | `ctx.LoadFromPath(path)` | 调用者指定的 `ctx`，包括 `Default()` | 只解码指定包，不遍历同目录依赖 | 否 |
 | `ctx.Load(path, true)` / `ctx.LoadFromPath(path, true)` | 直接加载时归指定的可卸载 ALC | 将同目录清单依赖链接进入口 | 仅 `Load` 询问入口解析器 |
+| `ctx.LoadWithSharedDependencies(path, resolver)` | 入口归请求方，共享依赖保留原 ALC | 回调返回已加载程序集或回退到同目录 | 先询问入口解析器 |
 | `ctx.Load(path, resolveDependency)` | 入口未被接管时归 `ctx` | 允许为每个依赖文件名指定路径，仍链接为一个程序集 | 先询问入口解析器 |
 | `new PluginInstance(assembly, className)` | 已有程序集的所有者 | 直接使用已加载的程序集 | 否 |
 | `new PluginInstance(path, className)` / `Reload` | 包装器为新版本创建 collectible ALC | 将入口和可找到的同目录清单依赖链接为一个私有模块 | 否 |
@@ -32,9 +33,10 @@ ctx.Load(...) ──→ 依序执行 ctx 的入口解析器
 直接加载
   Load(path) 或 LoadFromPath(path)             → 只解码入口
   Load(path, true) 或 LoadFromPath(path, true) → 递归查找同目录依赖
+  LoadWithSharedDependencies(path, resolver)  → 回调选择已有程序集，null 时查同目录
   Load(path, resolveDependency)                → 回调选择依赖路径，null 时查同目录
                                                 ↓
-                                  链接完成后调用 ContextRegistry.load_into
+                                  链接完成后调用 ContextRegistry.load_linked
 
 new PluginInstance(path, className) → 新 ALC → LoadFromPath(path, true) → 激活
 new PluginInstance(assembly, className) → 校验程序集和所属 ALC → 激活
@@ -89,6 +91,7 @@ GC 在暂停期间遍历幸存对象，回收快照中没有被保留的上下�
 | | `SubscribeResolving(resolver) -> IDisposable` | 按上下文登记可撤销的解析器 |
 | | `LoadFromPath(zpkgPath) -> Assembly` | 跳过回调，直接加载到当前上下文 |
 | | `Load(path, includeLocalDependencies)` | 先解析入口，未命中时按选项加载 |
+| | `LoadWithSharedDependencies(path, resolver)` | 为清单依赖返回已加载的程序集 |
 | | `Load(path, resolveDependency)` | 为本次加载的清单依赖指定文件路径 |
 | | `LoadFromPath(path, includeLocalDependencies)` | 直接加载，可将同目录依赖和入口链接为一个程序集 |
 | | `GetAssemblies()`（实例） | 已载入的 assembly |
@@ -189,7 +192,46 @@ try {
    回调自己发起的其他加载有独立的生命周期。
 
 这项能力只选择文件。同一入口内无法同时绑定同名依赖的两个版本，也无法通过路径复用另一 ALC 的静态状态。
-需要不同版本时可分别加载两个入口。需要共享已加载程序集时见[加载上下文设计](load-context-design.md#显式复用同一程序集)。
+需要不同版本时可分别加载两个入口。需要共享已加载程序集时见[共享已加载的清单依赖](#共享已加载的清单依赖)。
+
+### 共享已加载的清单依赖
+
+宿主先将依赖载入一个可卸载 ALC，再用 `LoadWithSharedDependencies` 把现有程序集交给请求方。
+例如，两个插件在各自的上下文中执行，同时使用同一个计数器。
+
+```z42
+var common = AssemblyLoadContext.CreateCollectible("counter");
+var a = AssemblyLoadContext.CreateCollectible("a");
+var b = AssemblyLoadContext.CreateCollectible("b");
+try {
+    var counter = common.LoadFromPath("shared/demo.privateversion.zpkg");
+    var first = a.LoadWithSharedDependencies("a/demo.isolated.zpkg",
+        (parent, file) => file == "demo.privateversion.zpkg" ? counter : null);
+    var second = b.LoadWithSharedDependencies("b/demo.isolated.zpkg",
+        (parent, file) => file == "demo.privateversion.zpkg" ? counter : null);
+    var left = new PluginInstance(first, "Isolated.Entry");
+    var right = new PluginInstance(second, "Isolated.Entry");
+    left.Invoke("a");
+    right.Invoke("b");
+} finally {
+    a.Unload();
+    b.Unload();
+    common.Unload();
+}
+```
+
+- 入口仍先经过 `SubscribeResolving`。未被接管时，依赖回调收到直接请求包的路径和清单文件名。
+  返回 `null` 沿用同目录查找。成功绑定后，本次链接中同名依赖复用同一个目标。
+- 返回的程序集必须属于活动的可卸载 ALC。加载器校验包内名称和清单引用的公开类型，
+  拒绝与本地声明重名的类型。登记前在锁内复查请求方和目标状态。失败时不登记入口。
+  共享程序集保留原来的所有者，不出现在请求方的 `GetAssemblies()` 中。
+- 调用依赖于清单中的精确符号。当前支持公开非泛型类型上的公开非泛型静态方法，
+  参数和返回值限于 `string`、`int`、`long`、`bool`、`double`、`char`，也可返回 `void`。
+  加载时不协商版本。首次执行入口前会检查可达方法体，目标方法缺失或不受支持会拒绝执行。
+  静态构造器、静态字段和解释器计划都归目标程序集所有。暂不支持跨程序集构造对象或直接读写静态字段。
+- 目标调用 `Unload()` 后拒绝新绑定，已有调用方仍可使用它。共享堆的 GC 追踪请求方到程序集句柄的引用，
+  `GetUnloadPath(id)` 可显示 `dependency demo.privateversion.zpkg`。清理缓存不会撤销有效绑定。
+  请求方卸载并失去最后一个外部引用后，这条边不再阻止目标回收。目标自己也必须显式请求卸载。
 
 ### 直接加载时的登记与调用
 
@@ -449,7 +491,7 @@ GC 经 `ContextReclaim` 驱动。Loader 在适配器和快照中保存对注册�
   hot-reload 和私有代码的 JIT 编译。
 - `Runtime.LoadZpkg` 和 `Runtime.CallStatic` 当前抛出 `NotImplementedException`。
   需要按路径加载时，按上表选择 `ModuleLoader` 或 `AssemblyLoadContext`。
-- `PluginInstance` 内部还不能为单个清单依赖指定 ALC。见[逐依赖绑定设计](load-context-design.md#插件清单依赖的后续设计)。
+- 使用 `PluginInstance(path, className)` 时不能指定共享依赖，可先绑定再使用程序集构造函数。见[逐依赖绑定设计](load-context-design.md#插件清单依赖的后续设计)。
 
 ## 关联
 

@@ -293,10 +293,23 @@ pub(crate) mod typed {
         let callback = *resolver;
         let _pins = ctx.heap().pin_all([*this, callback]);
         let path = path.to_string();
+        use crate::loader::package::DependencySource;
+        use crate::metadata::private_imports::SharedTarget;
+        let mut handles = ctx.heap().pinned_roots();
         let assembly = ctx.loader().load_private_resolving(id, &path, true, |requester, file| {
             let selected = super::super::reflection::plugin::resolve_dependency(ctx, callback, requester, file)?;
             anyhow::ensure!(ctx.loader().context_active(id), "Context unloaded during dependency resolution");
-            Ok(selected)
+            match selected {
+                Value::Null => Ok(None),
+                Value::Str(path) => Ok(Some(DependencySource::Path(path.to_string()))),
+                handle => {
+                    handles.pin(handle);
+                    let assembly = asm_handle_of(&handle)?;
+                    let module = ctx.loader().active_plugin_module(assembly)
+                        .ok_or_else(|| invalid("Expected an active collectible dependency".into()))?;
+                    Ok(Some(DependencySource::Shared(SharedTarget { assembly, module }, handle)))
+                }
+            }
         }).map_err(|error| match error {
             ContextLoadError::Inactive => invalid("Inactive context".into()),
             ContextLoadError::Decode(error) => error.downcast::<BuiltinError>()

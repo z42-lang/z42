@@ -83,7 +83,7 @@ internal static class AssemblyResolvers {
     }
 
     internal static Assembly Resolve(AssemblyLoadContext context, string path, bool includeLocalDependencies,
-                                     Func<string, string, string> resolveDependency) {
+                                     object resolveDependency) {
         long id = context.Id;
         ResolverEntry[] handlers = null;
         ResolutionRequest request = null;

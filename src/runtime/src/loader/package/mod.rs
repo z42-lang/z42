@@ -36,15 +36,27 @@ pub use decode::{decode_program_file, decode_program_bytes};
 pub use indices::build_block_indices;
 
 
+use crate::metadata::private_imports::{PrivateImports, SharedTarget};
+pub(crate) enum DependencySource {
+    Path(String),
+    Shared(SharedTarget, crate::object::Value),
+}
+
 /// A private load binds each manifest file name once, within this link only.
 /// A local miss belongs to the requester. Only a verified package binds
 /// its name for all other requesters in the graph.
 pub(crate) fn decode_private(
     vfs: &dyn Vfs, path: &str, siblings: bool,
-    mut resolve: impl FnMut(&str, &str) -> Result<Option<String>>,
-) -> Result<Module> {
+    mut resolve: impl FnMut(&str, &str) -> Result<Option<DependencySource>>,
+) -> Result<(Module, PrivateImports)> {
     let entry = decode_program_file(vfs, path)?;
-    if !siblings { return Ok(entry.module); }
+    let mut imports = PrivateImports {
+        package: entry.package_name.clone(),
+        declarations: entry.module.classes.iter().filter(|c| c.visibility == 0)
+            .map(|c| c.name.clone()).collect(),
+        ..Default::default()
+    };
+    if !siblings { return Ok((entry.module, imports)); }
     let mut bound = std::collections::HashSet::new();
     // A renamed entry owns its manifest identity, not its file name.
     if let Some(name) = &entry.package_name {
@@ -54,8 +66,13 @@ pub(crate) fn decode_private(
     }
     let mut sources = vec![(path.to_owned(), std::collections::HashSet::new())];
     let mut modules = vec![entry.module];
-    let mut pending: Vec<_> = entry.dependencies.into_iter().map(|dep| (0usize, dep.file)).collect();
-    while let Some((parent, file)) = pending.pop() {
+    let mut pending: Vec<_> = entry.dependencies.into_iter().map(|dep| (0usize, dep)).collect();
+    while let Some((parent, dep)) = pending.pop() {
+        let file = dep.file;
+        if imports.targets.contains_key(&file) {
+            imports.bind_symbols(&file, dep.symbols)?;
+            continue;
+        }
         let Some(package) = file.strip_suffix(".zpkg") else { continue };
         if package.is_empty() || file.contains(['/', '\\', ':', '\0']) || bound.contains(&file) {
             continue;
@@ -64,7 +81,17 @@ pub(crate) fn decode_private(
         if misses.contains(&file) { continue; }
         let selected = resolve(requester, &file)?;
         let name = match selected {
-            Some(name) => name,
+            Some(DependencySource::Path(name)) => name,
+            Some(DependencySource::Shared(target, handle)) => {
+                let actual = target.module.private.as_ref().and_then(|p| p.imports.package.as_deref());
+                if actual != Some(package) {
+                    bail!("expected dependency {package} from {requester}, found {actual:?}");
+                }
+                imports.handles.get_mut().push((format!("dependency {file}"), handle));
+                imports.targets.insert(file.clone(), target);
+                imports.bind_symbols(&file, dep.symbols)?;
+                continue;
+            }
             None => {
                 let next = Path::new(requester).with_file_name(&file);
                 let name = next.to_str().context("invalid plugin dependency path")?;
@@ -83,13 +110,18 @@ pub(crate) fn decode_private(
         bound.insert(file);
         let index = sources.len();
         sources.push((name, std::collections::HashSet::new()));
-        pending.extend(decoded.dependencies.into_iter().map(|dep| (index, dep.file)));
+        pending.extend(decoded.dependencies.into_iter().map(|dep| (index, dep)));
         modules.push(decoded.module);
     }
-    if modules.len() == 1 { return Ok(modules.pop().unwrap()); }
-    let mut linked = merge_modules(modules)?;
-    prepare_module(&mut linked)?;
-    Ok(linked)
+    let linked = if modules.len() == 1 {
+        modules.pop().unwrap()
+    } else {
+        let mut linked = merge_modules(modules)?;
+        prepare_module(&mut linked)?;
+        linked
+    };
+    imports.validate(&linked)?;
+    Ok((linked, imports))
 }
 
 /// Build the type registry, validate it, then prepare execution indices.

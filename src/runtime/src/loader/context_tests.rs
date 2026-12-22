@@ -170,6 +170,22 @@ fn snapshot_preserves_empty_context_handles_and_late_unloads_across_sweeps() {
 }
 
 #[test]
+fn publication_rechecks_the_dependency_after_resolver_reentry() {
+    use crate::metadata::private_imports::{PrivateImports, SharedTarget};
+    let mut registry = ContextRegistry::new();
+    let owner = registry.create_collectible("owner");
+    let client = registry.create_collectible("client");
+    let assembly = registry.load_into(owner, "library", mk_module(&["Demo.Lib"])).unwrap();
+    let module = registry.assembly_module(assembly).unwrap();
+    let mut imports = PrivateImports::default();
+    imports.targets.insert("library.zpkg".into(), SharedTarget { assembly, module });
+    registry.unload(owner);
+    assert!(matches!(registry.load_linked(client, "entry", mk_module(&[]), imports),
+        Err(super::ContextLoadError::Inactive)));
+    assert!(registry.context_assemblies(client).is_empty());
+}
+
+#[test]
 fn repeated_unload_releases_private_metadata_but_keeps_the_live_sibling() {
     let mut registry = ContextRegistry::new();
     let sibling = registry.create_collectible("sibling");

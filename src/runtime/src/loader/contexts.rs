@@ -232,17 +232,31 @@ impl ContextRegistry {
         id
     }
 
-    /// Register a loaded module as an assembly in `ctx`, returning its id.
-    /// Decoding runs outside the registry lock. Check again before publishing
-    /// the assembly, under the same lock as unload.
+    #[cfg(test)]
     pub(crate) fn load_into(
-        &mut self, ctx: ContextId, name: &str, mut module: Module,
+        &mut self, ctx: ContextId, name: &str, module: Module,
     ) -> Result<AssemblyId, ContextLoadError> {
+        self.load_linked(ctx, name, module, Default::default())
+    }
+
+    /// Decoding and user callbacks run outside the registry lock. Recheck
+    /// both sides under the unload lock before publishing any identity.
+    pub(crate) fn load_linked(
+        &mut self, ctx: ContextId, name: &str, mut module: Module,
+        imports: crate::metadata::private_imports::PrivateImports,
+    ) -> Result<AssemblyId, ContextLoadError> {
+        for target in imports.targets.values() {
+            let state = self.assembly_context(target.assembly).and_then(|id| self.context_state(id));
+            if state != Some(ContextState::Active) { return Err(ContextLoadError::Inactive); }
+        }
         let owner = self.contexts.get_mut(&ctx.0)
             .filter(|entry| entry.state == ContextState::Active)
             .ok_or(ContextLoadError::Inactive)?;
         let aid = AssemblyId(self.next_assembly);
-        if owner.is_collectible { module.prepare_private_statics(aid); }
+        if owner.is_collectible {
+            module.prepare_private_statics(aid);
+            module.private.as_mut().unwrap().imports = imports;
+        }
         self.next_assembly = self.next_assembly.checked_add(1).expect("assembly ID exhaustion");
         let module = Arc::new(module);
         if module.private.as_ref().is_some_and(|p| p.has_references()) {
