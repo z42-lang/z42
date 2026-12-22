@@ -168,17 +168,21 @@ void test_inline_size_limit_is_inclusive() {
 }
 
 [Test]
-void test_inline_identity_forwarder_only() {
+void test_inline_integer_forwarding_permutations() {
     string src = "[MethodImpl(MethodImplOptions.NoInlining)] int Diff(int x, int y) { return x - y; }"
         + " int Step(int x, int y) { return Diff(x, y); }"
         + " int Swap(int x, int y) { return Diff(y, x); }"
         + " [MethodImpl(MethodImplOptions.NoInlining)] int Keep(int x, int y) { return Diff(x, y); }"
         + " int Run(int x, int y) { return Step(x, y); }"
+        + " int Repeat(int x, int y) { return Diff(y, y); }"
+        + " int Repeated(int x, int y) { return Repeat(x, y); }"
         + " int Swapped(int x, int y) { return Swap(x, y); }"
         + " int Kept(int x, int y) { return Keep(x, y); }";
     Assert.Contains("call @Diff", IrDump.DumpFuncOpt(src, "Run", Opt.Inline));
     Assert.Contains("call @Step", IrDump.DumpFuncOpt(src, "Run", Opt.None));
-    Assert.Contains("call @Swap", IrDump.DumpFuncOpt(src, "Swapped", Opt.Inline));
+    Assert.Contains("call @Diff(%1, %0)", IrDump.DumpFuncOpt(src, "Swapped", Opt.Inline));
+    Assert.Contains("call @Swap", IrDump.DumpFuncOpt(src, "Swapped", Opt.None));
+    Assert.Contains("call @Repeat", IrDump.DumpFuncOpt(src, "Repeated", Opt.Inline));
     Assert.Contains("call @Keep", IrDump.DumpFuncOpt(src, "Kept", Opt.Inline));
 }
 
@@ -189,4 +193,12 @@ void test_forwarding_updates_cached_call_counts() {
     Assert.True(lookup.IsSingleSite("leaf0"));
     lookup.RemovedSites(new IrFunction[] { m.Functions[2] }, 0, 1);
     Assert.False(lookup.IsSingleSite("leaf0"));
+}
+
+[Test]
+void test_inline_forwarder_matches_each_source_type_after_rotation() {
+    string src = "[MethodImpl(MethodImplOptions.NoInlining)] long Sub(long a, int b, long c) { return a - b - c; }"
+        + " long Rotate(int b, long c, long a) { return Sub(a, b, c); }"
+        + " long Run(int b, long c, long a) { return Rotate(b, c, a); }";
+    Assert.Contains("call @Sub(%2, %0, %1)", IrDump.DumpFuncOpt(src, "Run", Opt.Inline));
 }

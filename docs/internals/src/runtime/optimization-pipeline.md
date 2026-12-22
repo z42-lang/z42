@@ -347,7 +347,9 @@ IrModule = 单 CU，callee 在同模块内解析（函数共享 StringPool → �
   首次遇到超限候选时，`InlineCallees` 统计直接调用点。单块替换在提交块时批量扣除，多块拆分在每次替换后扣除。
   同时启用 `CopyProp` 时，在多块内联拆分前先传播同块内的单读二元操作数快照。
   例如 `sum += F(a)` 可以在续延块直接读取未改写的 `sum`。源寄存器被取址或在使用前被重写时保留快照。
-  普通模块内调用只有一种例外。包装函数仅按原顺序转发所有整数参数并直接返回结果时，允许将这条调用复制到调用者。
+  普通模块内调用只有一种例外。包装函数将每个 `int` 或 `long` 形参恰好转发一次并直接返回结果时，允许将这条调用复制到调用者。
+  例如 `Reverse(a, b)` 可以转发到 `Subtract(b, a)`。调用者先按原顺序求值，内联器只调整已求值的寄存器顺序，并按来源位置核对参数类型。
+  重复、漏传、转换或计算参数时保留原调用。
   目标必须是同模块中符合指令白名单的单块叶函数。提交替换时同时增加目标调用计数，目标上的 `NoInlining` 仍然生效。
   单块扫描没有发现合格的多块目标时跳过第二轮扫描。
 - **curated 指令集**：内联通过统一操作数接口 `Clone` + `SetDefReg` / `SetReadAt` 克隆并重命名寄存器，`_isInlinable` 只表达「哪些指令内联安全」的**策略**。允许集合覆盖：const*（i32/i64/f64/bool/char/str/null）/ copy / 算术（add/sub/mul/div/rem）/ 比较（eq/ne/lt/le/gt/ge）/ 位·一元（bit_and/or/xor/shl/shr/not/neg/bit_not/convert）/ 字段与数组操作（field_get/field_set/array_get/array_set/array_len）/ 字符串操作（str_concat/to_str）/ 目标不含 `$mta:` 或 `$cta:` 型参标记的 `is_instance` 与 `as_cast`。共享泛型体中的方法级或类级型参仍由原激活解析。其他指令（包括分配、取址和普通调用）会阻止整个函数内联。

@@ -11,7 +11,7 @@
 //   比较（eq/ne/lt/le/gt/ge）/ 位与一元（bit_and/or/xor/shl/shr/not/neg/bit_not/convert）/
 //   字段与数组读写（field_get/field_set/array_get/array_set/array_len）/
 //   字符串（str_concat/to_str、长度与 ASCII 查找）/ 目标不含 `$mta:` 或 `$cta:` 型参标记的 is_instance 与 as_cast。
-// 唯一的本地调用例外为 _forwardsToLeaf 验证的整数参数原样转发。其余 callee 体含任何**非** curated 指令（普通 call/vcall/obj_new/array_new*/static_*/取址/...）→
+// 唯一的本地调用例外为 _forwardsToLeaf 验证的整数参数一一转发。其余 callee 体含任何**非** curated 指令（普通 call/vcall/obj_new/array_new*/static_*/取址/...）→
 // **跳过该 callee**（不内联，保守正确），排除嵌套的模块内调用（无递归展开）、对象/数组分配与 ref/out 取址。
 //
 // ── 资格（D4，逐条见 _eligibleCallee）─────────────────────────────────────────────────
@@ -409,8 +409,8 @@ public sealed class IrInline {
         return callee;
     }
 
-    // Only splice a direct, identity forwarding call. The implementation
-    // stays out of line, even if it is marked NoInlining.
+    // Forward each integer parameter once. _rr substitutes already evaluated
+    // argument registers, so a permutation cannot reorder caller side effects.
     private static bool _forwardsToLeaf(IrFunction caller, CallInstr call, IrFunction wrapper,
                                         CallInstr inner, InlineCallees callees) {
         IrBlock b = wrapper.Blocks[0];
@@ -426,10 +426,14 @@ public sealed class IrInline {
             || leaf.ParamsFrom != 255 || (leaf.MethodFlags & 8) != 0 || IrAsync.MaySuspend(leaf)
             || leaf.RetType != wrapper.RetType || leaf.ParamCount != inner.ArgCount
             || leaf.ParamTypeCount != inner.ArgCount || wrapper.ParamTypeCount != inner.ArgCount) { return false; }
+        bool[] seen = new bool[wrapper.ParamCount];
         for (int i = 0; i < inner.ArgCount; i++) {
-            string t = wrapper.ParamTypes[i];
-            if (inner.Args[i].Id != i || (t != "int" && t != "long") || t != leaf.ParamTypes[i]
-                || inner.Args[i].Type != call.Args[i].Type) { return false; }
+            int source = inner.Args[i].Id;
+            if (source < 0 || source >= wrapper.ParamCount || seen[source]) { return false; }
+            seen[source] = true;
+            string t = wrapper.ParamTypes[source];
+            if ((t != "int" && t != "long") || t != leaf.ParamTypes[i]
+                || inner.Args[i].Type != call.Args[source].Type) { return false; }
         }
         IrBlock body = leaf.Blocks[0];
         if (!body.HasTerm || !(body.Term is RetTerm)) { return false; }
