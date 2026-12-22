@@ -169,14 +169,14 @@ pub(super) unsafe fn exec_call<const DEBUG: bool>(
             (p, Some(token as usize))
         } else {
             unsafe { (engine.services.frame.set_top_frame_pc)(thread, linear_offset) };
-            match unsafe { bind_call_slow(engine, thread, module, fname, args_slice.len(), token_ptr) } {
+            match unsafe { bind_call_slow(engine, thread, module, fname, args, token_ptr, frame, dst) } {
                 Ok(pair) => pair,
                 Err(res) => return res,
             }
         }
     } else {
         unsafe { (engine.services.frame.set_top_frame_pc)(thread, linear_offset) };
-        match unsafe { bind_call_slow(engine, thread, module, fname, args_slice.len(), token_ptr) } {
+        match unsafe { bind_call_slow(engine, thread, module, fname, args, token_ptr, frame, dst) } {
             Ok(pair) => pair,
             Err(res) => return res,
         }
@@ -366,16 +366,36 @@ unsafe fn bind_call_slow<'a>(
     thread: ThreadHandle,
     module: ModuleHandle,
     fname: AbiStr,
-    argc: usize,
+    args: AbiU32Span,
     token_ptr: *const c_void,
+    frame: &mut InterpFrame,
+    dst: u32,
 ) -> Result<(&'a PreparedPlan, Option<usize>), StepResult> {
     let mut func: FuncHandle = core::ptr::null();
     let mut fn_id: u32 = engine.services.layout.unresolved_token;
     let st = unsafe {
         (engine.services.dispatch.bind_callee)(
-            thread, module, fname, argc, token_ptr, &mut func, &mut fn_id,
+            thread, module, fname, args.len, token_ptr, &mut func, &mut fn_id,
         )
     };
+    if st == ComponentStatus::UNAVAILABLE && !func.is_null() {
+        let call = AbiCallArgs::registers(frame.regs().as_ptr(), frame.regs().len(), args.ptr, args.len);
+        let mut out = AbiExecOutcome::VOID;
+        let status = unsafe {
+            (engine.services.dispatch.invoke_cold_call)(
+                thread, module, func, &call, AbiOpaqueSpan::EMPTY, 0, 1, &mut out,
+            )
+        };
+        if status != ComponentStatus::OK { return Err(StepResult::InternalError); }
+        return Err(match out.kind {
+            AbiOutcomeKind::ReturnedValue | AbiOutcomeKind::ReturnedVoid => {
+                frame.set(dst, out.value);
+                StepResult::Continue
+            }
+            AbiOutcomeKind::Thrown => StepResult::Thrown(out.value),
+            _ => StepResult::InternalError,
+        });
+    }
     if st != ComponentStatus::OK || func.is_null() {
         return Err(unsafe { take_exception_or_fatal(engine, thread, core::ptr::null(), 0, 0, st) });
     }

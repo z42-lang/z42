@@ -50,7 +50,7 @@ pub(crate) fn call(
 /// Keep the closure and both managed strings live across reentrant code and GC.
 pub(crate) fn resolve_dependency(
     ctx: &VmContext, callback: Value, requester: &str, file: &str,
-) -> Result<Option<String>, BuiltinError> {
+) -> Result<Value, BuiltinError> {
     let (id, env) = match callback {
         Value::FuncRef(id) => (id, None),
         Value::Closure(c) => {
@@ -67,13 +67,8 @@ pub(crate) fn resolve_dependency(
     let name = Value::Str(file.into());
     pins.pin(name);
     let _sync = ctx.exec().enter_no_suspend();
-    let result = match env {
+    match env {
         Some(env) => invoke::invoke_function(ctx, target, &[env, source, name], &[]),
         None => invoke::invoke_function(ctx, target, &[source, name], &[]),
-    }?;
-    match result {
-        Value::Null => Ok(None),
-        Value::Str(path) => Ok(Some(path.to_string())),
-        _ => Err(BuiltinError::Argument("Expected dependency path or null".into())),
     }
 }

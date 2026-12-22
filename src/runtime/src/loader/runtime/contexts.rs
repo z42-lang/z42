@@ -32,18 +32,18 @@ impl RuntimeLoader<'_> {
 
     pub(crate) fn load_private_resolving(
         &self, context: ContextId, path: &str, siblings: bool,
-        resolve: impl FnMut(&str, &str) -> anyhow::Result<Option<String>>,
+        resolve: impl FnMut(&str, &str) -> anyhow::Result<Option<crate::loader::package::DependencySource>>,
     ) -> Result<AssemblyId, ContextLoadError> {
         if !self.context_active(context) {
             return Err(ContextLoadError::Inactive);
         }
-        let module = crate::loader::package::decode_private(self.state.vfs.as_ref(), path, siblings, resolve)
+        let (module, imports) = crate::loader::package::decode_private(self.state.vfs.as_ref(), path, siblings, resolve)
             .map_err(ContextLoadError::Decode)?;
         let name = std::path::Path::new(path)
             .file_stem()
             .and_then(|name| name.to_str())
             .unwrap_or(path);
-        self.state.context_registry.lock().load_into(context, name, module)
+        self.state.context_registry.lock().load_linked(context, name, module, imports)
     }
 
     pub(crate) fn unload_context(&self, context: ContextId) -> UnloadOutcome {

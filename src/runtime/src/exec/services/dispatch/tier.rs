@@ -232,6 +232,40 @@ pub(super) unsafe extern "C" fn invoke_cold_call(
     let Some(out_outcome) = (unsafe { out_outcome.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
+    if let Some(target) = module.private.as_ref().and_then(|p| p.imports.target(&callee.name)) {
+        let Some((row, linked)) = target.module.function_row(&callee.name) else {
+            return ComponentStatus::INVALID_ARGUMENT;
+        };
+        let Some(CallArgs::Registers { regs, indices }) = (unsafe { decode_call_args(args) }) else {
+            return ComponentStatus::INVALID_ARGUMENT;
+        };
+        if !std::ptr::eq(linked, callee) || indices.len() != callee.param_count {
+            return ComponentStatus::INVALID_ARGUMENT;
+        }
+        let Some(values) = indices.iter().map(|&i| regs.get(i as usize).copied()).collect::<Option<Vec<_>>>() else {
+            return ComponentStatus::INVALID_ARGUMENT;
+        };
+        for (ty, value) in callee.param_types().iter().zip(&values) {
+            if !matches!((crate::zpkg::index::type_names::builtin_keyword(ty), value),
+                (Some("string"), Value::Str(_) | Value::Null) | (Some("int" | "long"), Value::I64(_))
+                | (Some("double"), Value::F64(_)) | (Some("bool"), Value::Bool(_)) | (Some("char"), Value::Char(_)))
+            {
+                return ComponentStatus::INVALID_ARGUMENT;
+            }
+        }
+        let _pins = ctx.heap().pin_all(values.iter().copied());
+        if let Some(exc) = check_barriers_impl(ctx, &target.module, callee) {
+            *out_outcome = AbiExecOutcome::thrown(val_to_abi(exc));
+            return ComponentStatus::OK;
+        }
+        return match ctx.core().exec().engines.invoke_private(ctx, target.assembly, &target.module, row, &values) {
+            Ok(outcome) => {
+                *out_outcome = encode_outcome(outcome);
+                ComponentStatus::OK
+            }
+            Err(err) => record_internal_error(ctx, err),
+        };
+    }
     if check_ambiguity != 0 {
         if let Some(exc) =
             crate::exec::symbol_resolution::ambiguous_function_exception(ctx, module, &callee.name)

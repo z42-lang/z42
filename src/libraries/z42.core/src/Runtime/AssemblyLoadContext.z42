@@ -122,8 +122,20 @@ public sealed class AssemblyLoadContext {
         return AssemblyResolvers.Resolve(this, zpkgPath, true, resolveDependency);
     }
 
+    /// 加载入口，允许宿主按清单文件名共享已加载的程序集。
+    ///
+    /// 回调返回活动可卸载上下文的程序集或 null。返回 null 时继续查找同目录依赖。
+    /// 共享依赖保留原有静态状态。当前支持公开非泛型类型的公开静态非泛型方法。
+    /// @throws ArgumentNullException resolveDependency 为空。
+    /// @throws InvalidOperationException 包名不符或上下文不支持共享。
+    public Std.Reflection.Assembly LoadWithSharedDependencies(string zpkgPath,
+            Func<string, string, Std.Reflection.Assembly> resolveDependency) {
+        if (resolveDependency == null) { throw new ArgumentNullException("resolveDependency"); }
+        return AssemblyResolvers.Resolve(this, zpkgPath, true, resolveDependency);
+    }
+
     [Native("__lctx_load_resolved")]
-    internal extern Std.Reflection.Assembly LoadResolved(string path, Func<string, string, string> resolver);
+    internal extern Std.Reflection.Assembly LoadResolved(string path, object resolver);
 
     /// 直接把 zpkg 载入本上下文，跳过解析回调。
     [Native("__lctx_load")]
