@@ -8,6 +8,9 @@ z42c / z42b / REPL·分析工具经本库**共享**「emit IR → zbc/zpkg 读�
 **内容模型**，zbc 是它的编码，zpkg 是容器。工程清单模型在 `z42.project`（命名空间 `Z42.Project`）。
 
 ## 功能索引
+
+[IR 模型](src/IR/Model/) 与 [指令](src/IR/Instructions/) 由 [编码器](src/BinaryFormat/Encoding/) 写入字节码。[包写入](src/Package/Writing/) 负责组织容器，版本号仍由 `src/ZpkgWriter.z42` 提供。读取端复用 [段解码](src/Package/Sections/) 和 [签名重建](src/Reconciliation/)。
+
 命名空间：`Z42.IR`（IR 模型）/ `Z42.IR.BinaryFormat`（zbc 编解码）/ `Z42.Package`（zpkg 后端）。
 IR 由 `z42c.emission` 的 IrGen 构建；本库只提供模型 + 序列化。
 
@@ -34,17 +37,18 @@ IR 由 `z42c.emission` 的 IrGen 构建；本库只提供模型 + 序列化。
 ## 核心文件
 | 分组 | 文件 | 职责 |
 |------|------|------|
-| IR 模型 | `IrType` / `TypedReg` / `IrModule` / `IrInstr`（基类 + **统一操作数接口** `DefReg`/`ReadAt`/`StrAt`/`Clone` + 编码 `Write` / 头部 tag 来源 `TagReg` / 可删性 `IsPure` + 共享形状基类 `IrDefOnlyInstr`/`IrUnInstr`/`IrBinInstr`）+ 指令类按类别分文件 `IrInstrConst` / `IrInstrArith` / `IrInstrCall` / `IrInstrObject` / `IrTerminator`（`ReadReg`）/ `ObjectMethods` | 寄存器式 SSA IR（IrModule→IrFunction→IrBlock→IrInstr/Terminator）+ 类型标签 + 对象协议方法。**新增指令**：加 class 实现接口（操作数序 = REGT 访问序 = 池化序；`Write` 编码）+ `ZbcReaderInstr` 解码；REGT 收集与读端回填、串池预扫、优化 pass 读写计数/改写、内联克隆、逃逸兜底自动覆盖。泛型方法：`Call`/`VCall` 携 `MethodTypeArgs`，另有 `MethodTypeArgInsn`/`MethodDefaultInsn`（方法级 `typeof(T)`/`new T()`/`default(T)`） |
-| 读侧线格式 | `ZpkgWire.z42`（`ZpkgCursor` / `ZpkgSection` / `SectionDir` / `StrsCodec` / `ConstraintCodec` / `SigsCodec` / `WireStr`）| `.zbc` / `.zpkg` / `.zsym` 三个读者（`ZbcReader` / `ZpkgReader` / `SidecarReader`）共用的**唯一**解码实现：游标、段目录、STRS 串池、型参约束包、SIGS 条目。写端对应物在 `ZbcWriter`（`BuildStrs` / `WriteSigEntries` / 约束包）。改线格式 = 改这里一处 + 写端一处 |
-| zbc 格式 | `BinaryFormat/ByteWriter` / `ZbcFormat` / `ZbcStringPool` / `TokenAllocator` / `ZbcEncoder` / `ZbcInstr` / `ZbcReader` / `ZbcReaderInstr` / `ZbcWriter` | 确定性的 `.zbc` 写/读（8-section）+ 指令编解码（`ZbcEncoder` = 单条指令的编码上下文，供 `IrInstr.Write`）+ 串池 + token 分配 |
-| zpkg 后端 | `ZpkgWriter` / `ZpkgWriterIndexed` / `ZpkgReader` / `ZpkgBuilder` / `PackageTypes` / `TsigReconcile` | `.zpkg` 包格式读/写/构建 + 类型签名（TSIG）重建（含本地 enum 导出 → 跨包 enum 导入）+ 包类型模型 |
-| sidecar | `SidecarReader` | 读 `.zsym` SymOnly sidecar（META + STRS + MDBG + BLID），建 frame-name → 行表索引，供离线符号化 |
-| TSIG 重建索引 | `TsigIndex.z42`（`ReconClassIndex` / `SigsClassIndex`）| 类 FQ → (包,模块,类) 与 SIGS 按类分桶两张索引，使 `Rebuild` 的 world 扫描与祖先模块扫描为线性 |
-| 惰性跨包类型世界 | `LazyReconWorld.z42`（`LazyReconWorld` / `ReconWorldPkg`） | 按包懒填 TYPE/SIGS + 命名空间路由（`EnsureFq`）——`Rebuild` 基类链只解析引用闭包，开销随引用数而非库总量增长 |
-| 元数据 | `ExportedTypes` / `DependencyIndex` | 导出类型面 + 跨包依赖调用索引 |
+| IR 模型 | `IR/Model`、`IR/Metadata`、`IR/Instructions` | 模块、函数、基本块、元数据及指令的操作数接口 |
+| 字面量 | `Literals/NumericLiteral.z42` | 语义分析、常量折叠和编码共享整数解析与浮点文本规范化 |
+| 读侧线格式 | `Package/Sections` | 三类容器共用游标、段目录、串池、约束和签名解码 |
+| zbc 格式 | `BinaryFormat/ZbcFormat.z42`、`BinaryFormat/Encoding`、`BinaryFormat/Decoding` | 版本、操作码、确定性写入和解码 |
+| zpkg 后端 | `Package/Model`、`Package/Reading`、`Package/Writing` | `ZpkgSections` 生成共享段，`IPackagePayload` 选择 SIGS/MODS 或 FILE |
+| sidecar | `Debugging` | 调试符号读写与行表索引 |
+| 插件 | `Plugins/PluginCapabilities.z42` | 插件能力与包类型标志 |
+| 签名重建 | `Reconciliation` | `TsigReconcile` 通过 `IClassResolver` 查找基类和声明位置 |
+| 元数据 | `Exports` | 导出类型与跨包依赖调用索引 |
 | 包头探测 | `ZpkgHeader.Parse` / `Read` | 校验基本长度和魔数后读取版本、标志位，允许识别旧版本。完整读取使用 `ZpkgReader.Open` |
 | 模块编码 | `ZpkgModuleEncoder` / `IZpkgModuleScheduler` | 默认串行。调用方可指定各模块的编码顺序，所有模块完成后仍按原序拼装 |
-| util | `StrMap` / `StrIndex` | `StrMap`：string→object 开放寻址 map（编译器全程用）；`TryAdd` 单次探测并保持 first-wins，重复键不扩容；`StrIndex`：string→int 反查索引（无装箱、无删除），给插入序数组配 O(1) 查下标，`ZbcStringPool` / `IrGen` 字面量池用。内容哈希（BLID build_id、源文件变更检测）用 core 的 `Std.Hashing.Murmur3` |
+| Collections | `StrMap` / `StrIndex` | `StrMap`：string→object 开放寻址 map（编译器全程用）；`TryAdd` 单次探测并保持 first-wins，重复键不扩容；`StrIndex`：string→int 反查索引（无装箱、无删除），给插入序数组配 O(1) 查下标，`ZbcStringPool` / `IrGen` 字面量池用。内容哈希（BLID build_id、源文件变更检测）用 core 的 `Std.Hashing.Murmur3` |
 
 `benches/strmap_tryadd_bench.z42` 覆盖增长、预留容量、混合重复键与纯重复键四条路径；
 `benches/codec_bench.z42` 覆盖 `ZbcWriter.BuildStrs`、`StrsCodec.Decode` 与 `ByteWriter` UTF-8/varint/i64 热路径；

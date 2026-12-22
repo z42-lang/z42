@@ -1,0 +1,111 @@
+namespace Z42.IR.BinaryFormat;
+using Z42.Package;
+
+public static partial class ZbcReader {
+    // ── SIGS ────────────────────────────────────────────────────────────────────
+
+    private static SigEntryZ[] _readSigs(byte[] data, ZpkgSection[] dir, string[] pool) {
+        ZpkgSection s = SectionDir.Find(dir, "SIGS");
+        if (s == null || s.Size < 4) { return null; }
+        ZpkgCursor c = new ZpkgCursor(data, s.Offset);
+        int n = c.U32();
+        SigEntryZ[] r = new SigEntryZ[n];
+        int i = 0;
+        while (i < n) {
+            SigEntryZ e = SigsCodec.ReadEntry(c, pool);
+            // workspace-read-cache：编译期没有参数名的函数（struct 合成的 Equals、属性 setter 等 ParamNames 为空）writer 写
+            // 占位 "?"。读回若原样留下，打包 writer 会把 "?" 当真名预扫入池 ⇒ 重打包 STRS/SIGS 与全量不同。
+            // 全部参数名都是占位 ⇒ 还原为空；部分有名则保持原样（`?` 不是合法标识符，编译期不会与真名混排）。
+            int noNames = 0;
+            int p = 0;
+            while (p < e.ParamCount) { if (e.ParamNames[p] == "?") { noNames = noNames + 1; } p = p + 1; }
+            if (e.ParamCount > 0 && noNames == e.ParamCount) { e.ParamNames = new string[0]; }
+            // writer：ParamAttrsLen=0 → 全零块 ⇒ 全空的每参 attr 块还原为 0 长，往返等价。
+            bool anyPa = false;
+            int pa = 0;
+            while (pa < e.ParamAttrsLen) { if (e.ParamAttrs[pa].Count > 0) { anyPa = true; } pa = pa + 1; }
+            if (!anyPa) { e.ParamAttrs = new IrAttrRefList[0]; e.ParamAttrsLen = 0; }
+            r[i] = e;
+            i = i + 1;
+        }
+        return r;
+    }
+
+    // ── FUNC ────────────────────────────────────────────────────────────────────
+
+    private static IrFunction[] _readFunc(byte[] data, ZpkgSection[] dir, string[] pool,
+                                          SigEntryZ[] sigs, int fnCount,
+                                          string[] fnNames, string[] clsNames, int clsCount) {
+        ZpkgSection s = SectionDir.Find(dir, "FUNC");
+        if (s == null || s.Size < 4) { return null; }
+        ZpkgCursor c = new ZpkgCursor(data, s.Offset);
+        int n = c.U32();
+        if (n != fnCount) { return null; }
+        IrFunction[] fns = new IrFunction[n];
+        int fi = 0;
+        while (fi < n) {
+            IrFunction f = ZbcReader._readOneFunc(data, c, pool, sigs[fi], fnNames, fnCount, clsNames, clsCount);
+            if (f == null) { return null; }
+            fns[fi] = f;
+            fi = fi + 1;
+        }
+        return fns;
+    }
+
+    private static IrFunction _readOneFunc(byte[] data, ZpkgCursor c, string[] pool, SigEntryZ sig,
+                                           string[] fnNames, int fnCount, string[] clsNames, int clsCount) {
+        int flags = c.U8();
+        bool wideRegs   = (flags & 1) != 0;
+        bool wideBlocks = (flags & 2) != 0;
+        bool hasExc     = (flags & 4) != 0;
+        int blockCount = c.Varint();
+        int instrLen   = c.Varint();
+
+        int excCount = 0;
+        IrExcEntry[] excTable = null;
+        if (hasExc) {
+            excCount = c.Varint();
+            excTable = new IrExcEntry[excCount];
+            int xe = 0;
+            while (xe < excCount) {
+                int ts = wideBlocks ? c.U16() : c.U8();
+                int te = wideBlocks ? c.U16() : c.U8();
+                int cb = wideBlocks ? c.U16() : c.U8();
+                int ctRaw = c.Varint();
+                int cr = wideRegs ? c.U16() : c.U8();
+                bool hasT = ctRaw != 0;
+                string ct = hasT ? ZbcReader._p(pool, ctRaw - 1) : "";
+                excTable[xe] = new IrExcEntry(ZbcReader._blk(ts), ZbcReader._blk(te), ZbcReader._blk(cb),
+                                              hasT, ct, new TypedReg(cr, IrType.Unknown));
+                xe = xe + 1;
+            }
+        }
+        int[] blockLens = new int[blockCount];
+        int bi = 0;
+        while (bi < blockCount) { blockLens[bi] = c.Varint(); bi = bi + 1; }
+
+        int instrBase = c.Pos;
+        int curPos = instrBase;
+        IrBlock[] blocks = new IrBlock[blockCount];
+        bi = 0;
+        while (bi < blockCount) {
+            int bEnd = curPos + blockLens[bi];
+            ZpkgCursor bc = new ZpkgCursor(data, curPos);
+            DecodedBlockZ db = ZbcReaderInstr.DecodeBlockCompact(bc, bEnd, wideRegs, wideBlocks, pool, fnNames, fnCount, clsNames, clsCount);
+            if (!db.Ok) { return null; }
+            blocks[bi] = new IrBlock(ZbcReader._blk(bi), db.Instrs, db.InstrCount, db.Term, db.HasTerm);
+            curPos = bEnd;
+            bi = bi + 1;
+        }
+        if (curPos != instrBase + instrLen) { return null; }
+        c.Pos = instrBase + instrLen;
+        IrFunction f = SigsCodec.ToFunction(sig, blocks, blockCount, 0);
+        if (excCount > 0) { f.ExcTable = excTable; f.ExcCount = excCount; }
+        return f;
+    }
+
+    private static string _blk(int idx) {
+        if (idx == 0) { return "entry"; }
+        return "block_" + idx.ToString();
+    }
+}

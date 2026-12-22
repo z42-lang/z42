@@ -182,13 +182,7 @@ void test_deps_roundtrip_empty_when_no_deps() {
     Assert.Equal(0, ZpkgReader.ReadDependencies(info).Length);
 }
 
-// ── indexed SIGS 预扫：写端读到的每个池串都必须先 intern（fix-zbc-writer-silent-truncation）──────
-//
-// indexed 包没有 MODS 体，SIGS 用到的串全靠 `ZpkgWriterIndexed._internSigStrings` 手抄一份
-// 「WriteSigEntries 会读哪些串」。它漏了两项：参数名缺省占位 `"?"`（合成函数无参数名）与
-// 方法级型参名。漏的后果此前是写成 0xFFFFFFFF、消费方读包时越界；`ZbcStringPool.Idx` 改为
-// 未命中即抛之后，是写包当场失败。夹具故意让两个串**只**出现在这两个位置：
-// 型参名不出现在参数/返回类型里，参数没有名字。
+// Indexed 包从散装 .zbc 恢复签名。夹具让型参名只出现在方法类型参数中，缺省参数名使用占位串。
 [Test]
 void test_loose_signatures_preserve_placeholder_and_method_constraints() {
     IrBlock[] blocks = new IrBlock[0];
@@ -467,4 +461,27 @@ void test_module_schedule_does_not_change_wire_order() {
     Assert.Equal(2, reverse.Count);
     Assert.Equal(expected.Length, actual.Length);
     for (int i = 0; i < expected.Length; i++) { Assert.Equal((int)expected[i], (int)actual[i]); }
+}
+
+[Test]
+void test_packed_and_indexed_share_header_and_metadata_order() {
+    var mod = _mod("Demo", "Demo.Main");
+    var z = ZpkgBuilder.BuildPacked("sample", "1.2.3", true, true, "Demo.Main", new ZbcFileZ[] { mod }, 1);
+    var packed = ZpkgReader.Open(ZpkgWriterZ.WritePacked(z, false).ToBytes());
+    string[] hashes = new string[] { "00000000000000000000000000000000" };
+    var indexed = ZpkgReader.Open(ZpkgIndexedWriter.WriteIndexedMain(z, hashes, new string[] { "a.zbc" }).ToBytes());
+    Assert.True(packed.Packed);
+    Assert.False(indexed.Packed);
+    Assert.True(packed.IsExe && indexed.IsExe);
+    Assert.Equal(packed.Name, indexed.Name);
+    Assert.Equal(packed.Entry, indexed.Entry);
+    Assert.Equal(packed.Version, indexed.Version);
+    string[] tags = new string[] { "META", "STRS", "NSPC", "DEPS" };
+    for (int i = 0; i < tags.Length; i++) {
+        Assert.Equal(tags[i], packed.Sections[i].Tag);
+        Assert.Equal(tags[i], indexed.Sections[i].Tag);
+    }
+    Assert.Equal("SIGS", packed.Sections[4].Tag);
+    Assert.Equal("MODS", packed.Sections[5].Tag);
+    Assert.Equal("FILE", indexed.Sections[4].Tag);
 }

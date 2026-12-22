@@ -1,0 +1,24 @@
+namespace Z42.IR;
+
+// 顶层模块：函数 + 类描述 + 字符串池（1-based，0=无）。
+public sealed class IrModule {
+    public string         Name;
+    public string[]       StringPool;   // 1-based：StringPool[0] 占位 ""
+    public int            StringCount;  // 含占位
+    public IrClassDesc[]  Classes;
+    public int            ClassCount;
+    public IrFunction[]   Functions;
+    public int            FuncCount;
+    public IrModule(string name, string[] pool, int strCount,
+                    IrClassDesc[] classes, int classCount, IrFunction[] funcs, int funcCount) {
+        this.Name = name; this.StringPool = pool; this.StringCount = strCount;
+        this.Classes = classes; this.ClassCount = classCount;
+        this.Functions = funcs; this.FuncCount = funcCount;
+    }
+    public string Dump() {
+        string s = "module \"" + this.Name + "\"";
+        int i = 0;
+        while (i < this.FuncCount) { s = s + "\n\n" + this.Functions[i].Dump(); i = i + 1; }
+        return s;
+    }
+}

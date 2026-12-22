@@ -101,14 +101,14 @@ internal static class AttributeDataEmitter {
 
     private static ConstValue Scalar(BoundExpr expr, int depth) {
         if (depth >= 64) { return null; }
-        if (expr is BoundLitInt) { return ConstValue.Int(ZbcInstr._parseIntLit((expr as BoundLitInt).Text), expr.Type()); }
+        if (expr is BoundLitInt) { return ConstValue.Int(NumericLiteral.ParseInteger((expr as BoundLitInt).Text), expr.Type()); }
         if (expr is BoundLitBool) { return ConstValue.Bool((expr as BoundLitBool).Value); }
         if (expr is BoundLitChar) { return ConstValue.Char((long)(int)(expr as BoundLitChar).Value); }
         if (expr is BoundLitStr) { return ConstValue.Str(Lexer.DecodeString((expr as BoundLitStr).Raw)); }
         if (expr is BoundLitNull) { return ConstValue.Null(); }
         if (expr is BoundLitFloat) {
             BoundLitFloat lit = expr as BoundLitFloat;
-            double value = Convert.ToDouble(ZbcInstr._cleanFloat(lit.Text));
+            double value = Convert.ToDouble(NumericLiteral.NormalizeFloat(lit.Text));
             return ConstValue.Float(ZbcInstr.DoubleToBits(value));
         }
         if (expr is BoundUnary) {

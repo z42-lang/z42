@@ -1,0 +1,114 @@
+namespace Z42.IR.BinaryFormat;
+
+public static partial class ZbcWriter {
+    // ── SIGS：count + 每函数签名（zbc 1.11 含 attrCount）─────────────────────────────
+    public static ByteWriter BuildSigs(IrFunction[] fns, int fnCount, ZbcStringPool pool) {
+        var w = new ByteWriter();
+        w.WriteU32(fnCount);
+        ZbcWriter.WriteSigEntries(w, fns, fnCount, pool);
+        return w;
+    }
+
+    // SIGS 条目（无 count 头；zbc 1.51 紧凑格式：sig_flags + varint + 条件子块，与 SigsCodec / Rust 对称）。
+    public static void WriteSigEntries(ByteWriter w, IrFunction[] fns, int fnCount, ZbcStringPool pool) {
+        int fi = 0;
+        while (fi < fnCount) {
+            ZbcWriter.WriteSigEntry(w, fns[fi], pool);
+            fi = fi + 1;
+        }
+    }
+
+    internal static void WriteSigEntry(ByteWriter w, IrFunction f, ZbcStringPool pool) {
+        int pc = f.ParamCount;
+        int em = ExecMode.FromName(f.ExecMode);
+        int dfltMin = f.IsStatic ? pc : (pc > 0 ? pc - 1 : 0);
+        bool hasOpt = f.MinArg != dfltMin || f.ParamsFrom != 255 || ZbcWriter._hasParamDefaults(f, pc);
+        bool hasAttrs = f.AttrCount > 0 || ZbcWriter._hasParamAttrs(f, pc);
+        int flags = (f.IsStatic ? 1 : 0) | ((f.Visibility & 3) << 1);
+        if (f.MethodFlags != 0)   { flags = flags | 8; }
+        if (hasOpt)               { flags = flags | 16; }
+        if (f.TypeParamCount > 0) { flags = flags | 32; }
+        if (hasAttrs)             { flags = flags | 64; }
+        if (em != 0)              { flags = flags | 128; }
+
+        w.WriteU8(flags);
+        w.WriteVarint(pool.Idx(f.Name));
+        w.WriteVarint(pc);
+        w.WriteVarint(pool.Idx(f.RetType));
+        if (em != 0)            { w.WriteU8(em); }
+        if (f.MethodFlags != 0) { w.WriteU8(f.MethodFlags); }
+        if (hasOpt) {
+            w.WriteVarint(f.MinArg);
+            w.WriteU8(f.ParamsFrom);
+        }
+        int p = 0;
+        while (p < pc) {
+            string pt = (p < f.ParamTypeCount) ? f.ParamTypes[p] : "?";
+            w.WriteVarint(pool.Idx(pt));
+            string pname = (p < f.ParamNames.Length) ? f.ParamNames[p] : "?";
+            w.WriteVarint(pool.Idx(pname));
+            if (hasOpt) {
+                int dk = (p < f.ParamDefaultKinds.Length) ? f.ParamDefaultKinds[p] : 0;
+                w.WriteU8(dk);
+                if (dk == 2 || dk == 3) { w.WriteI64(f.ParamDefaultVals[p]); }
+                else if (dk == 4) { w.WriteU8((int)f.ParamDefaultVals[p]); }
+                else if (dk == 5) { w.WriteVarint(pool.Idx(f.ParamDefaultStrs[p])); }
+            }
+            p = p + 1;
+        }
+        if (f.TypeParamCount > 0) {
+            w.WriteU8(f.TypeParamCount);
+            int mtpi = 0;
+            while (mtpi < f.TypeParamCount) {
+                w.WriteVarint(pool.Idx(f.TypeParams[mtpi]));
+                ZbcWriter._writeConstraintBundle(w, f.TypeParamConstraints, mtpi, pool);
+                mtpi = mtpi + 1;
+            }
+        }
+        if (hasAttrs) { ZbcWriter._writeSigAttrs(w, f, pc, pool); }
+    }
+
+    private static bool _hasParamDefaults(IrFunction f, int pc) {
+        int i = 0;
+        while (i < pc && i < f.ParamDefaultKinds.Length) {
+            if (f.ParamDefaultKinds[i] != 0) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    private static bool _hasParamAttrs(IrFunction f, int pc) {
+        int i = 0;
+        while (i < pc && i < f.ParamAttrsLen) {
+            if (f.ParamAttrs[i].Count > 0) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    private static void _writeSigAttrs(ByteWriter w, IrFunction f, int pc, ZbcStringPool pool) {
+        w.WriteVarint(f.AttrCount);
+        int fai = 0;
+        while (fai < f.AttrCount) {
+            w.WriteVarint(pool.Idx(f.Attrs[fai].TypeName));
+            w.WriteVarint(pool.Idx(f.Attrs[fai].FactoryFunc));
+            fai = fai + 1;
+        }
+        int pa = 0;
+        while (pa < pc) {
+            if (pa < f.ParamAttrsLen) {
+                IrAttrRefList pl = f.ParamAttrs[pa];
+                w.WriteVarint(pl.Count);
+                int pj = 0;
+                while (pj < pl.Count) {
+                    w.WriteVarint(pool.Idx(pl.Items[pj].TypeName));
+                    w.WriteVarint(pool.Idx(pl.Items[pj].FactoryFunc));
+                    pj = pj + 1;
+                }
+            } else {
+                w.WriteVarint(0);
+            }
+            pa = pa + 1;
+        }
+    }
+}

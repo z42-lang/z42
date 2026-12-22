@@ -6,7 +6,7 @@ use super::{ZBC_MAGIC, ZPKG_MAGIC};
 // Strict-pin policy (freeze-zbc-v1):
 // reader accepts exactly major == ZBC_VERSION_MAJOR && minor == ZBC_VERSION_MINOR.
 // Bumping either requires synchronized update of:
-//   1. src/compiler/z42.package/src/BinaryFormat/ZbcWriter.z42 (ZbcFormat.Major / .Minor)
+//   1. src/compiler/z42.package/src/BinaryFormat/ZbcFormat.z42 (ZbcVersion.Major / .Minor)
 //   2. these two constants
 //   3. docs/internals/src/formats/zbc.md "Minor changelog" table
 //   4. the committed byte baselines — BOTH src/compiler/z42.package/tests/fixtures/zbc-format/ AND

@@ -1,0 +1,264 @@
+namespace Z42.IR;
+using Z42.IR.BinaryFormat;
+
+// ── 调用（CG-1C）──────────────────────────────────────────────────────────────────
+// 直接调用（自由函数 / 静态方法，按限定名）。void 结果 dst 未读（镜像 C#，恒带 dst）。
+public sealed class CallInstr : IrInstr {
+    public TypedReg   Dst;
+    public string     Func;
+    public TypedReg[] Args;
+    public int        ArgCount;
+    // add-generic-methods：泛型方法调用 `Foo<A,B>()` 的解析后 FQ 类型实参名（非泛型调用为空）。
+    // 运行期拷入 callee frame.method_type_args。默认空数组 → Dump/zbc 编码零额外（byte-identical）。
+    public string[]   MethodTypeArgs;
+    public int        MethodTypeArgCount;
+    public CallInstr(TypedReg dst, string func, TypedReg[] args, int argCount) {
+        this.Dst = dst; this.Func = func; this.Args = args; this.ArgCount = argCount;
+        this.MethodTypeArgs = new string[0]; this.MethodTypeArgCount = 0;
+    }
+    public override string Dump() {
+        string s = this.Dst.Dump() + " = call @" + this.Func;
+        if (this.MethodTypeArgCount > 0) {
+            s = s + "<";
+            int t = 0;
+            while (t < this.MethodTypeArgCount) { if (t > 0) { s = s + ", "; } s = s + this.MethodTypeArgs[t]; t = t + 1; }
+            s = s + ">";
+        }
+        s = s + "(";
+        int i = 0;
+        while (i < this.ArgCount) { if (i > 0) { s = s + ", "; } s = s + this.Args[i].Dump(); i = i + 1; }
+        return s + ")";
+    }
+    public override TypedReg DefReg() { return this.Dst; }
+    public override void SetDefReg(TypedReg r) { this.Dst = r; }
+    public override int ReadCount() { return this.ArgCount; }
+    public override TypedReg ReadAt(int i) { if (i >= 0 && i < this.ArgCount) { return this.Args[i]; } return null; }
+    public override void SetReadAt(int i, TypedReg r) { if (i >= 0 && i < this.ArgCount) { this.Args[i] = r; } }
+    // 池化序：Func，再 MethodTypeArgs。
+    public override int StrCount() { return 1 + this.MethodTypeArgCount; }
+    public override string StrAt(int i) {
+        if (i == 0) { return this.Func; }
+        if (i >= 1 && i <= this.MethodTypeArgCount) { return this.MethodTypeArgs[i - 1]; }
+        return null;
+    }
+    public override IrInstr Clone() {
+        CallInstr c = new CallInstr(this.Dst, this.Func, IrInstr.CloneRegs(this.Args), this.ArgCount);
+        c.MethodTypeArgs = this.MethodTypeArgs; c.MethodTypeArgCount = this.MethodTypeArgCount;
+        return c;
+    }
+    public override void Write(ZbcEncoder e) {
+        // add-generic-methods：携方法类型实参 → CallGeneric（非泛型仍走 Op.Call，byte-identical）。
+        if (this.MethodTypeArgCount > 0) {
+            e.Head(Op.CallGeneric, this.Dst); e.MethodTok(this.Func);
+            e.Mta(this.MethodTypeArgs, this.MethodTypeArgCount);
+            e.Args(this.Args, this.ArgCount);
+            return;
+        }
+        e.Head(Op.Call, this.Dst); e.MethodTok(this.Func);
+        e.Args(this.Args, this.ArgCount);
+    }
+}
+
+// builtin 调用（legacy `[Native("__name")]` extern 桩函数体；镜像 C# BuiltinInstr，opcode 0x51）。
+public sealed class BuiltinInstr : IrInstr {
+    public TypedReg   Dst;
+    public string     Name;
+    public TypedReg[] Args;
+    public int        ArgCount;
+    public BuiltinInstr(TypedReg dst, string name, TypedReg[] args, int argCount) {
+        this.Dst = dst; this.Name = name; this.Args = args; this.ArgCount = argCount;
+    }
+    public override string Dump() {
+        string s = this.Dst.Dump() + " = builtin " + this.Name + "(";
+        int i = 0;
+        while (i < this.ArgCount) { if (i > 0) { s = s + ", "; } s = s + this.Args[i].Dump(); i = i + 1; }
+        return s + ")";
+    }
+    public override TypedReg DefReg() { return this.Dst; }
+    public override void SetDefReg(TypedReg r) { this.Dst = r; }
+    public override int ReadCount() { return this.ArgCount; }
+    public override TypedReg ReadAt(int i) { if (i >= 0 && i < this.ArgCount) { return this.Args[i]; } return null; }
+    public override void SetReadAt(int i, TypedReg r) { if (i >= 0 && i < this.ArgCount) { this.Args[i] = r; } }
+    public override int StrCount() { return 1; }
+    public override string StrAt(int i) { if (i == 0) { return this.Name; } return null; }
+    public override IrInstr Clone() { return new BuiltinInstr(this.Dst, this.Name, IrInstr.CloneRegs(this.Args), this.ArgCount); }
+    public override void Write(ZbcEncoder e) {
+        e.Head(Op.Builtin, this.Dst);
+        e.Str(this.Name);   // builtin 名直接 pool idx（非 method token）
+        e.Args(this.Args, this.ArgCount);
+    }
+}
+
+// 限定 native 调用（opcode 0x53）：空 Type 查询 Module 的函数，非空 Type 查询 Tier 1 类型方法。
+public sealed class CallNativeInstr : IrInstr {
+    public TypedReg   Dst;
+    public string     Module;
+    public string     Type;
+    public string     Symbol;
+    public TypedReg[] Args;
+    public int        ArgCount;
+    public CallNativeInstr(TypedReg dst, string modu, string typ, string sym, TypedReg[] args, int argCount) {
+        this.Dst = dst; this.Module = modu; this.Type = typ; this.Symbol = sym; this.Args = args; this.ArgCount = argCount;
+    }
+    public override string Dump() {
+        string s = this.Dst.Dump() + " = call.native " + this.Module + "::" + (this.Type == "" ? "" : this.Type + "::") + this.Symbol + "(";
+        int i = 0;
+        while (i < this.ArgCount) { if (i > 0) { s = s + ", "; } s = s + this.Args[i].Dump(); i = i + 1; }
+        return s + ")";
+    }
+    public override TypedReg DefReg() { return this.Dst; }
+    public override void SetDefReg(TypedReg r) { this.Dst = r; }
+    public override int ReadCount() { return this.ArgCount; }
+    public override TypedReg ReadAt(int i) { if (i >= 0 && i < this.ArgCount) { return this.Args[i]; } return null; }
+    public override void SetReadAt(int i, TypedReg r) { if (i >= 0 && i < this.ArgCount) { this.Args[i] = r; } }
+    // 池化序：Module, Type, Symbol。
+    public override int StrCount() { return 3; }
+    public override string StrAt(int i) {
+        if (i == 0) { return this.Module; }
+        if (i == 1) { return this.Type; }
+        if (i == 2) { return this.Symbol; }
+        return null;
+    }
+    public override IrInstr Clone() {
+        return new CallNativeInstr(this.Dst, this.Module, this.Type, this.Symbol, IrInstr.CloneRegs(this.Args), this.ArgCount);
+    }
+    public override void Write(ZbcEncoder e) {
+        // OP_CALL_NATIVE(0x53)：dst + module/type/symbol（3× pool idx u32）+ args；镜像 VM metadata/reader/instr_decode.rs 解码。
+        e.Head(Op.CallNative, this.Dst);
+        e.Str(this.Module); e.Str(this.Type); e.Str(this.Symbol);
+        e.Args(this.Args, this.ArgCount);
+    }
+}
+
+// 虚分派（实例方法，经 receiver 的 vtable）。
+public sealed class VCallInstr : IrInstr {
+    public TypedReg   Dst;
+    public TypedReg   Obj;
+    public string     Method;
+    public TypedReg[] Args;
+    public int        ArgCount;
+    // add-generic-methods：泛型实例方法调用类型实参（见 CallInstr）。默认空 → byte-identical。
+    public string[]   MethodTypeArgs;
+    public int        MethodTypeArgCount;
+    public VCallInstr(TypedReg dst, TypedReg obj, string method, TypedReg[] args, int argCount) {
+        this.Dst = dst; this.Obj = obj; this.Method = method; this.Args = args; this.ArgCount = argCount;
+        this.MethodTypeArgs = new string[0]; this.MethodTypeArgCount = 0;
+    }
+    public override string Dump() {
+        string s = this.Dst.Dump() + " = vcall " + this.Obj.Dump() + "." + this.Method;
+        if (this.MethodTypeArgCount > 0) {
+            s = s + "<";
+            int t = 0;
+            while (t < this.MethodTypeArgCount) { if (t > 0) { s = s + ", "; } s = s + this.MethodTypeArgs[t]; t = t + 1; }
+            s = s + ">";
+        }
+        s = s + "(";
+        int i = 0;
+        while (i < this.ArgCount) { if (i > 0) { s = s + ", "; } s = s + this.Args[i].Dump(); i = i + 1; }
+        return s + ")";
+    }
+    public override TypedReg DefReg() { return this.Dst; }
+    public override void SetDefReg(TypedReg r) { this.Dst = r; }
+    // 读序：Obj，再 Args。
+    public override int ReadCount() { return 1 + this.ArgCount; }
+    public override TypedReg ReadAt(int i) {
+        if (i == 0) { return this.Obj; }
+        if (i >= 1 && i <= this.ArgCount) { return this.Args[i - 1]; }
+        return null;
+    }
+    public override void SetReadAt(int i, TypedReg r) {
+        if (i == 0) { this.Obj = r; return; }
+        if (i >= 1 && i <= this.ArgCount) { this.Args[i - 1] = r; }
+    }
+    // 池化序：Method，再 MethodTypeArgs。
+    public override int StrCount() { return 1 + this.MethodTypeArgCount; }
+    public override string StrAt(int i) {
+        if (i == 0) { return this.Method; }
+        if (i >= 1 && i <= this.MethodTypeArgCount) { return this.MethodTypeArgs[i - 1]; }
+        return null;
+    }
+    public override IrInstr Clone() {
+        VCallInstr c = new VCallInstr(this.Dst, this.Obj, this.Method, IrInstr.CloneRegs(this.Args), this.ArgCount);
+        c.MethodTypeArgs = this.MethodTypeArgs; c.MethodTypeArgCount = this.MethodTypeArgCount;
+        return c;
+    }
+    public override void Write(ZbcEncoder e) {
+        if (this.MethodTypeArgCount > 0) {
+            e.Head(Op.VCallGeneric, this.Dst); e.Str(this.Method); e.Reg(this.Obj);
+            e.Mta(this.MethodTypeArgs, this.MethodTypeArgCount);
+            e.Args(this.Args, this.ArgCount);
+            return;
+        }
+        e.Head(Op.VCall, this.Dst); e.Str(this.Method); e.Reg(this.Obj);
+        e.Args(this.Args, this.ArgCount);
+    }
+}
+
+// 闭包三指令（port-z42c-closures）：间接调用 + 构造闭包（load_fn 见 TypeInstructions.z42）。
+public sealed class CallIndirectInstr : IrInstr {
+    public TypedReg Dst; public TypedReg Callee;
+    public TypedReg[] Args; public int ArgCount;
+    public CallIndirectInstr(TypedReg dst, TypedReg callee, TypedReg[] args, int argCount) {
+        this.Dst = dst; this.Callee = callee; this.Args = args; this.ArgCount = argCount;
+    }
+    public override string Dump() {
+        string s = "%" + this.Dst.Id.ToString() + " = call_ind %" + this.Callee.Id.ToString() + "(";
+        int i = 0;
+        while (i < this.ArgCount) {
+            if (i > 0) { s = s + ", "; }
+            s = s + "%" + this.Args[i].Id.ToString();
+            i = i + 1;
+        }
+        return s + ")";
+    }
+    public override TypedReg DefReg() { return this.Dst; }
+    public override void SetDefReg(TypedReg r) { this.Dst = r; }
+    // 读序：Callee，再 Args。
+    public override int ReadCount() { return 1 + this.ArgCount; }
+    public override TypedReg ReadAt(int i) {
+        if (i == 0) { return this.Callee; }
+        if (i >= 1 && i <= this.ArgCount) { return this.Args[i - 1]; }
+        return null;
+    }
+    public override void SetReadAt(int i, TypedReg r) {
+        if (i == 0) { this.Callee = r; return; }
+        if (i >= 1 && i <= this.ArgCount) { this.Args[i - 1] = r; }
+    }
+    public override IrInstr Clone() { return new CallIndirectInstr(this.Dst, this.Callee, IrInstr.CloneRegs(this.Args), this.ArgCount); }
+    public override void Write(ZbcEncoder e) {
+        e.Head(Op.CallIndirect, this.Dst); e.Reg(this.Callee);
+        e.Args(this.Args, this.ArgCount);
+    }
+}
+
+public sealed class MkClosInstr : IrInstr {
+    public TypedReg Dst; public string Func;
+    public TypedReg[] Captures; public int CaptureCount;
+    public MkClosInstr(TypedReg dst, string func, TypedReg[] captures, int captureCount) {
+        this.Dst = dst; this.Func = func; this.Captures = captures; this.CaptureCount = captureCount;
+    }
+    public override string Dump() {
+        string s = "%" + this.Dst.Id.ToString() + " = mk_clos @" + this.Func + "(";
+        int i = 0;
+        while (i < this.CaptureCount) {
+            if (i > 0) { s = s + ", "; }
+            s = s + "%" + this.Captures[i].Id.ToString();
+            i = i + 1;
+        }
+        return s + ")";
+    }
+    public override TypedReg DefReg() { return this.Dst; }
+    public override void SetDefReg(TypedReg r) { this.Dst = r; }
+    public override int ReadCount() { return this.CaptureCount; }
+    public override TypedReg ReadAt(int i) { if (i >= 0 && i < this.CaptureCount) { return this.Captures[i]; } return null; }
+    public override void SetReadAt(int i, TypedReg r) { if (i >= 0 && i < this.CaptureCount) { this.Captures[i] = r; } }
+    public override int StrCount() { return 1; }
+    public override string StrAt(int i) { if (i == 0) { return this.Func; } return null; }
+    public override IrInstr Clone() {
+        return new MkClosInstr(this.Dst, this.Func, IrInstr.CloneRegs(this.Captures), this.CaptureCount);
+    }
+    public override void Write(ZbcEncoder e) {
+        e.Head(Op.MkClos, this.Dst); e.MethodTok(this.Func);
+        e.Args(this.Captures, this.CaptureCount);
+    }
+}

@@ -1,0 +1,47 @@
+namespace Z42.Package;
+using Z42.IR;
+
+// 型参约束包（写端 = ZbcWriter 的 TYPE / SIGS 约束包）：
+//   flags u8 → [bit2 base u32] → [bit3 tpCount u8 + u32×] → ifaceCount u8 + u32× → [bit6 funcSig: pc u8 + u32×pc + ret u32]
+//            → [bit7 assoc: count u8 + (name u32, type u32)×n]；bit0/1/4/5 无载荷。
+// **必须按完整布局消费**——少吃一个可选块，后面整段错位。
+// 运行时侧的同一布局：Rust `metadata/reader/type_reader.rs::read_constraint_bundle`（两边须一致）。
+public static class ConstraintCodec {
+    public static IrConstraintDesc Read(ZpkgCursor c, string[] pool) {
+        IrConstraintDesc bundle = new IrConstraintDesc();
+        int cflags = c.U8();
+        bundle.RequiresClass  = (cflags & 0x01) != 0;
+        bundle.RequiresStruct = (cflags & 0x02) != 0;
+        if ((cflags & 0x04) != 0) { bundle.BaseClass = WireStr.At(pool, c.U32()); }
+        if ((cflags & 0x08) != 0) {
+            int count = c.U8();
+            bundle.TypeParamRefs = new string[count];
+            for (int i = 0; i < count; i = i + 1) { bundle.TypeParamRefs[i] = WireStr.At(pool, c.U32()); }
+        }
+        int ifc = c.U8();
+        bundle.Interfaces = new string[ifc]; bundle.InterfaceCount = ifc;
+        int ifi = 0;
+        while (ifi < ifc) { bundle.Interfaces[ifi] = WireStr.At(pool, c.U32()); ifi = ifi + 1; }
+        bundle.RequiresCtor = (cflags & 0x10) != 0;
+        bundle.RequiresEnum = (cflags & 0x20) != 0;
+        if ((cflags & 0x40) != 0) {
+            int pc = c.U8();
+            bundle.FuncParamTypes = new string[pc];
+            for (int pi = 0; pi < pc; pi = pi + 1) {
+                bundle.FuncParamTypes[pi] = WireStr.At(pool, c.U32());
+            }
+            bundle.FuncReturnType = WireStr.At(pool, c.U32());
+        }
+        if ((cflags & 0x80) != 0) {
+            int abc = c.U8();
+            bundle.AssocBindingNames = new string[abc]; bundle.AssocBindingTypeNames = new string[abc]; bundle.AssocBindingCount = abc;
+            int abi = 0;
+            while (abi < abc) {
+                bundle.AssocBindingNames[abi] = WireStr.At(pool, c.U32());
+                bundle.AssocBindingTypeNames[abi] = WireStr.At(pool, c.U32());
+                abi = abi + 1;
+            }
+        }
+        return bundle;
+    }
+}

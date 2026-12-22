@@ -1,0 +1,166 @@
+namespace Z42.IR;
+
+public sealed class IrFieldDesc {
+    public string Name;
+    public string Type;   // 类型名文本（Z42Type.Name）
+    public IrAttrRef[] Attrs; public int AttrCount;   // zbc 1.14：字段 attr-ref（默认空）
+    public int Visibility;   // add-member-visibility（zbc 1.23）：0=public / 1=private / 2=protected（默认 0）
+    public IrFieldDesc(string name, string type) { this.Name = name; this.Type = type;
+        this.Attrs = new IrAttrRef[0]; this.AttrCount = 0;
+        this.Visibility = 0;
+    }
+}
+
+// 类型参数约束描述 —— 与语义侧 ConstraintBundle 和运行期 validate_type_arg_constraint 的七项一一对应。
+//
+// 承载位与 zbc 约束 bundle 的 flag 位对应关系（权威定义见 runtime 的
+// metadata/reader/type_reader.rs::read_constraint_bundle）：
+//   bit0 0x01 requires_class       → RequiresClass
+//   bit1 0x02 requires_struct      → RequiresStruct
+//   bit2 0x04 has_base             → BaseClass（"" = 无）
+//   bit3 0x08 has_type_param       → TypeParamRefs
+//   bit4 0x10 requires_constructor → RequiresCtor
+//   bit5 0x20 requires_enum        → RequiresEnum
+//   bit6 0x40 has_func_sig         → FuncParamTypes / FuncReturnType
+//   （无 flag）iface_count + 名列表 → Interfaces / InterfaceCount（裸名，design D1）
+//
+public sealed class IrConstraintDesc {
+    public string[] Interfaces;
+    public int      InterfaceCount;
+    public string[] TypeParamRefs;         // 被引用的形参名（bit3）
+    public bool     RequiresClass;         // `where T : class`（bit0）
+    public bool     RequiresStruct;        // `where T : struct`（bit1）
+    public string   BaseClass;             // 全限定基类及其实参；"" 表无（bit2）
+    public bool     RequiresCtor;          // `where T : new()`（bit4）
+    public bool     RequiresEnum;          // `where T : enum`（bit5）
+    public string[] FuncParamTypes;
+    public string   FuncReturnType;        // 空串表示无函数类型约束，"void" 表示无返回值的签名。
+    // 关联类型绑定（zbc 1.42，assoc-type-crosspkg）：`where T : IEnum<Item = int>` 的 `Item=int`。
+    // 平行数组：AssocBindingNames[i]=绑定名（"Item"）、AssocBindingTypeNames[i]=已解析类型 surface 名（"int"）。
+    // 承载位 = 约束 bundle bit7（此前跨包 100% 丢失，迫使 ConstraintChecker 用 IsImported 守卫保守跳过）。
+    public string[] AssocBindingNames; public string[] AssocBindingTypeNames; public int AssocBindingCount;
+    public IrConstraintDesc() {
+        this.Interfaces = new string[0]; this.InterfaceCount = 0; this.TypeParamRefs = new string[0];
+        this.RequiresClass = false; this.RequiresStruct = false; this.BaseClass = "";
+        this.RequiresCtor = false; this.RequiresEnum = false;
+        this.FuncParamTypes = new string[0]; this.FuncReturnType = "";
+        this.AssocBindingNames = new string[0]; this.AssocBindingTypeNames = new string[0]; this.AssocBindingCount = 0;
+    }
+}
+
+// 类/结构描述：名 + 基类 + 字段（slot 序）。
+public sealed class IrClassDesc {
+    public string        Name;
+    public bool          HasBase;
+    public string        BaseName;
+    public IrFieldDesc[] Fields;
+    public int           FieldCount;
+    public IrFieldDesc[] StaticFields; public int StaticFieldCount;   // zbc 1.13（SA-3）
+    public string[] Interfaces; public int InterfaceCount;   // zbc 1.17：TYPE 接口块。**FQ 名**（zbc 1.20 起，`ClassDescBuilder` 经 `_qClass` 限定；原注释写「bare 名」是过时的）。对**接口**装的是它的父接口（已展开成传递闭包）
+    public int Flags;   // class-shape flags（zbc 1.12）：bit0 abstract / bit1 sealed / bit2 struct / bit3 record / bit4 interface / bit5 enum
+    public int Visibility;   // enforce-class-access（zbc 1.33）：类声明可见性 0=public/1=private/2=protected/3=internal（默认 0）。TYPE 记录紧随 Flags 的独立字节；跨包 internal 类引用强制据此。
+    public string[]           TypeParams;           public int TypeParamCount;        // zbc L3-G1
+    public IrConstraintDesc[] TypeParamConstraints; // aligned with TypeParams（null = empty bundles）
+    public IrAttrRef[] Attrs; public int AttrCount;   // zbc 1.10：类 attr-ref（默认空）
+    // enum 类型元数据（zbc 1.21→? add-enum-type-metadata / unify P1-a）：Flags bit5=enum 时，
+    // 成员名+i64 值随 TYPE 记录尾部 emit（供反射 IsEnum/GetNames/GetValues + typeof）。非 enum 空。
+    public string[] EnumMemberNames; public long[] EnumMemberValues; public int EnumMemberCount;
+    // 接口方法签名块（zbc 1.28，fix-crosspkg-interface-impl）：Flags bit4=interface 时随 TYPE 记录
+    // 尾部 emit——跨包接口实现（class X : IFace@其他包）须能从依赖 zpkg 恢复接口方法名/签名
+    // （抽象方法无 body 不入 SIGS、EXPT 已删 → TYPE 是唯一载体）。平行数组 + 扁平参数表：
+    // 方法 i 的参数类型段 = IfaceMethodParamTypes[前缀和(counts,i) .. +IfaceMethodParamCounts[i])。
+    // 非接口全空、零字节（flag-gated，同 enum 块模式）。
+    public string[] IfaceMethodNames; public string[] IfaceMethodRets;
+    public int[]    IfaceMethodParamCounts; public int IfaceMethodCount;
+    public string[] IfaceMethodParamTypes;  public int IfaceMethodParamTotal;
+    // 接口方法 static 位（zbc 1.41，fix-imported-iface-static-fidelity）：平行于 IfaceMethodNames，
+    // 1=static abstract 成员 / 0=常规实例接口方法。此前接口方法块零 flags → static 位一路丢成 false，
+    // 迫使 InheritanceResolver 对导入接口跳过 static 校验（#636 临时守卫）。镜像 SIGS 的 is_static:u8。
+    public int[]    IfaceMethodStatic;
+    // 关联类型统一块（zbc 1.42，assoc-type-crosspkg）：TYPE 记录尾部 always-present。
+    // 接口写 (Item, "")=声明的关联类型名单（Z42InterfaceType.AssocTypeNames）；
+    // 类写 (Item, int)=类侧绑定（Z42ClassType.AssocBinding*）。消费端按 Flags bit4(接口)/否(类) 路由。
+    // 此前接口名单 + 类侧绑定都无 wire 承载，跨包关联类型 100% 丢失。
+    public string[] AssocNames; public string[] AssocTypes; public int AssocCount;
+    // 值 struct 字节+引用布局块（zbc 1.31，add-struct-value-semantics A-use）：Flags bit2=struct 时随 TYPE
+    // 记录尾部 emit。StructSize=字节总数（供反射/装箱/校验）；平行数组 RefLeafOffsets/RefLeafKinds 是**带种类
+    // 引用位图**（种类：1=ArcString/2=GcRef），供运行时 GC 定位 blob 内引用叶子 + StructCopy 逐叶子 clone。
+    // 访问指令（StructFieldGet/SetPrim）的 byte_offset/size 由 codegen 直接烘焙为立即数，不经此块。
+    // 非 struct 全空、gated 零字节（同 enum/iface 块模式）。
+    public int StructSize;
+    public int[] StructRefOffsets; public int[] StructRefKinds; public int StructRefCount;
+    // ── class_flags2（zbc 1.45，change `type-section-flags2-and-struct-fields`）────────────
+    //
+    // 既有 `Flags` 是 **u8 且 8 位已用满**（abstract/sealed/struct/record/iface/enum/inline-struct…）。
+    // 位用光的后果已经现形：zbc 1.33/1.34 的对象全字段块只能用一个**推导谓词**当闸门
+    // （「非 struct/接口/枚举/委托」，写端 `(cd.Flags & 116) == 0`），而那个谓词在**两侧各抄一份**
+    // —— 正是审计 R2「判据复制」的样本。`Flags2` 就是为「新块按位 gated、判据下沉为数据」开的位面。
+    //
+    // bit0 = HAS_STRUCT_FIELD_TABLE（下面那张表在场）。
+    // bit1 = HAS_IFACE_SLOTS（接口槽表在场，fix-interface-overload-dispatch，见下）。其余位留空。
+    public int Flags2;
+    public IrUnionLayoutNode[] UnionLayout;
+    // ── 接口槽表（Flags2 bit1 gated，TYPE 记录最末尾，assoc 块之后）─────────────────────
+    //
+    // 平行数组：接口槽键（`Demo.IFoo<string>#Get` / `Demo.IFoo#Get`，见 z42c.symbols `IfaceSlotKeys`）→
+    // 实现方法的 vtable 键（RegKey，如 `Get$1$string`）。由编译期接口满足性校验按签名定案；运行期建
+    // vtable 时把键作为**别名**指向实现所在的槽（`merge_with_base`），接口调用点发接口槽键派发。
+    // 没有的类零字节（bit 不置位）。
+    public string[] IfaceSlotKeys; public string[] IfaceSlotImpls; public int IfaceSlotCount;
+    // ── 值 struct 的**逐字段**布局表（zbc 1.45）────────────────────────────────────────
+    //
+    // 平行于 `Fields`（同序同长），每项 = 该直接字段在 blob 内的 (offset, size, kind)。
+    // 字段**名与类型名不在本表** —— `Fields[i].Name` / `.Type` 已经有了，不重复承载。
+    //
+    // 🔴 为什么要它：`StructFieldGetPrim/SetPrim` 的 byte_offset 今天由 codegen **烘焙成立即数**，
+    // 这是「泛型必须按实例化单态化」的**唯一实际动因**（`IrGen.InstNeedsOwnBody` 的另一条
+    // `DefHasStaticState` 实测在产品代码零命中）。承载了逐字段偏移，运行期才**有可能**自己解析
+    // ⇒ 是符号化访问（`symbolic-struct-field-access` 提案 P0）的前置条件。
+    //
+    // ⚠️ 本 change 只**承载**，无人消费 —— 与 `ObjFieldOffsets`（zbc 1.34「PR-1 休眠元数据」）
+    // 同一条纪律：support 先行、晚一个 nightly 再 use（`self-hosting.md`）。
+    // ⚠️ 数据零新计算：`StructLayoutInfo` 早就算好了 `FieldOffsets/FieldSizes/FieldKinds`，
+    // 此前只是没写进 wire。
+    public int[] StructFieldOffsets; public int[] StructFieldSizes; public int[] StructFieldKinds;
+    public int StructFieldCount;
+    // 合成内联 struct 布局块（zbc 1.32，add-struct-heap-inline P3b）：Flags bit7(0x80)=class 有内联 struct 字段时
+    // 随 TYPE 尾部 emit（在 struct 块之后）。InlineSize=对象内联字节区总大小（供 ScriptObject alloc）；平行数组
+    // InlineRefOffsets/InlineRefKinds 是**对象相对带种类引用位图**（GC 定位内联 struct 字段引用叶子 + 写屏障）。
+    // 同 struct 块 shape，reader 复用 StructLayoutDesc。非内联 class 全空、gated 零字节。
+    public int InlineSize;
+    public int[] InlineRefOffsets; public int[] InlineRefKinds; public int InlineRefCount;
+    // 对象全字段布局块（zbc 1.34，unify-object-byte-layout PR-1）：普通引用类（非 struct/interface/
+    // enum/delegate）随 TYPE 尾部 emit（在 inline 块之后，派生谓词 gated）。ObjectSize=对象字节区总大小
+    // （8B 引用）；平行数组 ObjFieldOffsets/ObjFieldSizes/ObjFieldKinds 是**每个直接字段**的 offset/size/kind
+    // （供 FieldGet/反射）；ObjRefOffsets/ObjRefKinds 是**扁平 8B 引用位图**（含内联 struct 内部叶子，供 GC）。
+    // PR-1 休眠元数据（runtime 暂不消费）。
+    public int ObjectSize;
+    public int[] ObjFieldOffsets; public int[] ObjFieldSizes; public int[] ObjFieldKinds; public int ObjFieldCount;
+    public int[] ObjRefOffsets; public int[] ObjRefKinds; public int ObjRefCount;
+    public IrClassDesc(string name, bool hasBase, string baseName, IrFieldDesc[] fields, int fieldCount) {
+        this.Name = name; this.HasBase = hasBase; this.BaseName = baseName;
+        this.Fields = fields; this.FieldCount = fieldCount;
+        this.StaticFields = new IrFieldDesc[0]; this.StaticFieldCount = 0;
+        this.Interfaces = new string[0]; this.InterfaceCount = 0;
+        this.Flags = 0;
+        this.Visibility = 0;   // enforce-class-access：默认 public（未显式设置的 desc 安全默认，绝不误拒）
+        this.TypeParams = new string[0]; this.TypeParamCount = 0;
+        this.TypeParamConstraints = new IrConstraintDesc[0];
+        this.Attrs = new IrAttrRef[0]; this.AttrCount = 0;
+        this.EnumMemberNames = new string[0]; this.EnumMemberValues = new long[0]; this.EnumMemberCount = 0;
+        this.IfaceMethodNames = new string[0]; this.IfaceMethodRets = new string[0];
+        this.IfaceMethodParamCounts = new int[0]; this.IfaceMethodCount = 0;
+        this.IfaceMethodParamTypes = new string[0]; this.IfaceMethodParamTotal = 0;
+        this.IfaceMethodStatic = new int[0];
+        this.AssocNames = new string[0]; this.AssocTypes = new string[0]; this.AssocCount = 0;
+        this.StructSize = 0; this.StructRefOffsets = new int[0]; this.StructRefKinds = new int[0]; this.StructRefCount = 0;
+        this.Flags2 = 0;
+        this.IfaceSlotKeys = new string[0]; this.IfaceSlotImpls = new string[0]; this.IfaceSlotCount = 0;
+        this.StructFieldOffsets = new int[0]; this.StructFieldSizes = new int[0];
+        this.StructFieldKinds = new int[0]; this.StructFieldCount = 0;
+        this.InlineSize = 0; this.InlineRefOffsets = new int[0]; this.InlineRefKinds = new int[0]; this.InlineRefCount = 0;
+        this.ObjectSize = 0;
+        this.ObjFieldOffsets = new int[0]; this.ObjFieldSizes = new int[0]; this.ObjFieldKinds = new int[0]; this.ObjFieldCount = 0;
+        this.ObjRefOffsets = new int[0]; this.ObjRefKinds = new int[0]; this.ObjRefCount = 0;
+    }
+}

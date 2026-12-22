@@ -1,0 +1,176 @@
+// fullMode .zbc → IrModule 读取器（add-file-level-incremental D5；对照 git 历史 C#
+// ZbcReader.cs 移植，覆盖 z42 ZbcWriter 实际发射面）。消费方 = 增量编译 cached 文件重建。
+// 严格 strict-pin：major/minor 与 writer 不符 → null（调用方按坏 cache 降级 fresh）。
+// FRCS/BLID z42 writer 不发射，目录驱动天然跳过。
+// 占位块 label + C#-style 模块池重建（ConstStr 首现序）——真实 label / 池原序
+// 是 writer 残留，由集成层持 cache meta 回填（design D5a）。
+namespace Z42.IR.BinaryFormat;
+
+using Z42.Package;   // unify-package-codecs：ZpkgCursor / ZpkgSection / SectionDir / StrsCodec / ConstraintCodec / SigsCodec
+
+// SIGS 条目（组装 IrFunction 用的中转）。
+public sealed class SigEntryZ {
+    public string   Name;
+    public int      ParamCount;
+    public string   RetType;
+    public string   ExecMode;
+    public bool     IsStatic;
+    public int      Visibility;   // add-member-visibility（zbc 1.23）：0/1/2
+    public int      MethodFlags;  // add-method-modifiers（zbc 1.24）：bit0=virtual/bit1=abstract
+    public int      MinArg;       // add-param-metadata（zbc 1.25）：必填逻辑参数个数
+    public int      ParamsFrom;   // add-param-metadata：params 逻辑 index（255=无）
+    public string[] ParamNames;   // add-param-metadata：每参源名（含 this 槽）
+    public int[]    ParamDefaultKinds; // 0=无/1=null/2=i64/3=f64bits/4=bool/5=str
+    public long[]   ParamDefaultVals;  // kind 2/3/4 载荷
+    public string[] ParamDefaultStrs;  // kind 5 字符串值
+    public string[] ParamTypes; public int ParamTypeCount;
+    public IrConstraintDesc[] TypeParamConstraints;
+    public int      TypeParamCount;   // add-array-paired-sort：方法级泛型形参个数（SIGS 早已存 tp 块，此前 reader 读弃；现捕获供泛型 arity 重载过滤）。无格式 bump。
+    public string[] TypeParams;       // workspace-read-cache：方法级泛型形参名。此前只读个数、名字丢弃 ⇒ 增量 cache 读回的
+                                      // IrFunction 没有泛型形参 ⇒ 重新打包的 SIGS 丢掉 tp 块（z42.core 实测少 240B，下游 E0402）。
+    public IrAttrRef[] Attrs; public int AttrCount;
+    public IrAttrRefList[] ParamAttrs; public int ParamAttrsLen;
+    public SigEntryZ() {
+        this.Name = ""; this.ParamCount = 0; this.RetType = "void"; this.ExecMode = "Interp";
+        this.IsStatic = false;
+        this.Visibility = 0;
+        this.MethodFlags = 0;
+        this.MinArg = 0; this.ParamsFrom = 255;
+        this.ParamNames = new string[0]; this.ParamDefaultKinds = new int[0];
+        this.ParamDefaultVals = new long[0]; this.ParamDefaultStrs = new string[0];
+        this.ParamTypes = new string[0]; this.ParamTypeCount = 0;
+        this.TypeParamCount = 0; this.TypeParams = new string[0];
+        this.Attrs = new IrAttrRef[0]; this.AttrCount = 0;
+        this.ParamAttrs = new IrAttrRefList[0]; this.ParamAttrsLen = 0;
+    }
+}
+
+public static partial class ZbcReader {
+
+    // 顶层：zbc 字节 → IrModule；任何不符（magic/pin/未知 opcode/截断）→ null。
+    [Suppress("style.fnLinesHard", "69 body lines；拆分见 code-organization.md")]
+    public static IrModule Read(byte[] data) {
+        ZpkgSection[] dir = ZbcReader._readDirectory(data);
+        if (dir == null) { return null; }
+
+        string nspc = ZbcReader._readNspc(data, dir);
+        string[] pool = ZbcReader._readStrs(data, dir);
+        if (pool == null) { return null; }
+        IrClassDesc[] classes = ZbcReader._readType(data, dir, pool);
+        int classCount = classes.Length;
+        SigEntryZ[] sigs = ZbcReader._readSigs(data, dir, pool);
+        if (sigs == null) { return null; }
+        int fnCount = sigs.Length;
+
+        // token 解析表（SIGS/TYPE 插入序，镜像 TokenAllocator.FromModule）。
+        string[] fnNames = new string[fnCount];
+        int i = 0;
+        while (i < fnCount) { fnNames[i] = sigs[i].Name; i = i + 1; }
+        string[] clsNames = new string[classCount];
+        i = 0;
+        while (i < classCount) { clsNames[i] = classes[i].Name; i = i + 1; }
+
+        IrFunction[] fns = ZbcReader._readFunc(data, dir, pool, sigs, fnCount, fnNames, clsNames, classCount);
+        if (fns == null) { return null; }
+        if (!ZbcReader._applyRegt(data, dir, fns, fnCount)) { return null; }
+        ZbcReader._applyDbug(data, dir, pool, fns, fnCount);
+
+        // 类型回填（REGT 就位后）。
+        i = 0;
+        while (i < fnCount) { ZbcReaderInstr.Retype(fns[i]); i = i + 1; }
+
+        // 模块池重建（ConstStr 首现序）+ ConstStr.Idx 全局 STRS → 1-based 模块池。
+        string[] localPool = new string[8];
+        localPool[0] = "";
+        int localN = 1;
+        int[] strsToLocal = new int[pool.Length];
+        i = 0;
+        while (i < pool.Length) { strsToLocal[i] = 0 - 1; i = i + 1; }
+        i = 0;
+        while (i < fnCount) {
+            IrFunction f = fns[i];
+            int b = 0;
+            while (b < f.BlockCount) {
+                IrBlock blk = f.Blocks[b];
+                int k = 0;
+                while (k < blk.InstrCount) {
+                    if (blk.Instrs[k] is ConstStrInstr) {
+                        ConstStrInstr cs = blk.Instrs[k] as ConstStrInstr;
+                        int gi = cs.Idx;
+                        if (gi >= 0 && gi < pool.Length) {
+                            if (strsToLocal[gi] < 0) {
+                                if (localN == localPool.Length) {
+                                    string[] bigger = new string[localPool.Length * 2];
+                                    int m = 0; while (m < localN) { bigger[m] = localPool[m]; m = m + 1; }
+                                    localPool = bigger;
+                                }
+                                localPool[localN] = pool[gi];
+                                strsToLocal[gi] = localN;
+                                localN = localN + 1;
+                            }
+                            cs.Idx = strsToLocal[gi];
+                        }
+                    }
+                    k = k + 1;
+                }
+                b = b + 1;
+            }
+            i = i + 1;
+        }
+
+        IrModule irm = new IrModule(nspc, localPool, localN, classes, classCount, fns, fnCount);
+
+        return irm;
+    }
+
+    // ── 目录与基础段 ────────────────────────────────────────────────────────────
+
+    private static ZpkgSection[] _readDirectory(byte[] data) {
+        if (data.Length < 16) { return null; }
+        if ((int)data[0] != 90 || (int)data[1] != 66 || (int)data[2] != 67 || (int)data[3] != 0) { return null; }
+        ZpkgCursor h = new ZpkgCursor(data, 4);
+        int major = h.U16();
+        int minor = h.U16();
+        h.U16();                             // flags
+        int secCount = h.U16();
+        if (major != ZbcVersion.Major || minor != ZbcVersion.Minor || secCount == 0) { return null; }
+        return SectionDir.Read(data, secCount);
+    }
+
+    internal static IrModule ReadMetadata(byte[] data) {
+        ZpkgSection[] dir = ZbcReader._readDirectory(data);
+        if (dir == null) { return null; }
+        string[] pool = ZbcReader._readStrs(data, dir);
+        if (pool == null) { return null; }
+        IrClassDesc[] classes = ZbcReader._readType(data, dir, pool);
+        ZpkgSection section = SectionDir.Find(dir, "SIGS");
+        if (section == null || section.Size < 4) { return null; }
+        var c = new ZpkgCursor(data, section.Offset);
+        IrFunction[] functions = new IrFunction[c.U32()];
+        int i = 0;
+        while (i < functions.Length) {
+            functions[i] = SigsCodec.ToFunction(SigsCodec.ReadEntry(c, pool), new IrBlock[0], 0, 0);
+            i = i + 1;
+        }
+        return new IrModule(ZbcReader._readNspc(data, dir), pool, pool.Length,
+            classes, classes.Length, functions, functions.Length);
+    }
+
+    private static string _readNspc(byte[] data, ZpkgSection[] dir) {
+        ZpkgSection s = SectionDir.Find(dir, "NSPC");
+        if (s == null || s.Size < 2) { return ""; }
+        ZpkgCursor c = new ZpkgCursor(data, s.Offset);
+        int len = c.U16();
+        return c.Str(len);
+    }
+
+    // STRS segment-dict（zbc 1.21）：段字典 + 每串段索引序列 → join('.') 还原。
+    private static string[] _readStrs(byte[] data, ZpkgSection[] dir) {
+        ZpkgSection s = SectionDir.Find(dir, "STRS");
+        if (s == null || s.Size < 8) { return null; }
+        return StrsCodec.Decode(data, s.Offset);
+    }
+
+    // STRS segment-dict 解码 —— 实现在 StrsCodec（三个读者共用）；保留此名供跨成员单测调用。
+    public static string[] DecodeStrs(byte[] data, int offset) { return StrsCodec.Decode(data, offset); }
+}

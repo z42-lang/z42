@@ -1,0 +1,124 @@
+namespace Z42.IR;
+using Z42.IR.BinaryFormat;
+
+// ── blob 值类型（add-struct-value-semantics Phase A）───────────────────────────────
+// 多字段 struct 内联字节表示：值以字节 blob 存在 per-context 字节 arena，寄存器持 StructRef 句柄。
+// 操作数按「base 句柄 + byte_offset + size/kind」引用字节区间。字节大小/偏移由编译期 StructLayout 烘焙为
+// 立即数（运行时无需查表）。z42c 在 A-use（2c）才发射；A-support 只加编解码/执行能力。
+// 接口语义：StructAlloc / FieldGetPrim 定义 Dst；StructCopy / FieldSetPrim 是原地副作用（句柄由 StructAlloc
+// 定义、blob 被写）→ 无定义寄存器；StructCopy 的 `Dst` 是被写句柄 = **读操作数**（序：Dst, Src）。
+public sealed class StructAllocInstr : IrDefOnlyInstr {
+    public string   TypeName;   // FQ 值类型名（arena 记录，供 GC 按引用位图扫描 + 装箱取精确类型）
+    public int      Size;       // blob 字节数（StructLayout.Size）
+    public StructAllocInstr(TypedReg dst, string typeName, int size) {
+        this.Dst = dst; this.TypeName = typeName; this.Size = size;
+    }
+    public override string Dump() { return this.Dst.Dump() + " = struct_alloc " + this.TypeName + " [" + this.Size.ToString() + "B]"; }
+    public override int StrCount() { return 1; }
+    public override string StrAt(int i) { if (i == 0) { return this.TypeName; } return null; }
+    public override IrInstr Clone() { return new StructAllocInstr(this.Dst, this.TypeName, this.Size); }
+    public override void Write(ZbcEncoder e) {
+        e.Head(Op.StructAlloc, this.Dst); e.Str(this.TypeName); e.Varint(this.Size);
+    }
+}
+
+public sealed class StructCopyInstr : IrInstr {
+    public TypedReg Dst;
+    public TypedReg Src;
+    public int      Size;       // 复制字节数（= 值类型 blob 大小）
+    public StructCopyInstr(TypedReg dst, TypedReg src, int size) {
+        this.Dst = dst; this.Src = src; this.Size = size;
+    }
+    public override string Dump() { return this.Dst.Dump() + " = struct_copy " + this.Src.Dump() + " [" + this.Size.ToString() + "B]"; }
+    public override int ReadCount() { return 2; }
+    public override TypedReg ReadAt(int i) { if (i == 0) { return this.Dst; } if (i == 1) { return this.Src; } return null; }
+    public override void SetReadAt(int i, TypedReg r) { if (i == 0) { this.Dst = r; } else if (i == 1) { this.Src = r; } }
+    public override IrInstr Clone() { return new StructCopyInstr(this.Dst, this.Src, this.Size); }
+    public override TypedReg TagReg() { return this.Dst; }
+    public override void Write(ZbcEncoder e) {
+        e.Head(Op.StructCopy, this.Dst); e.Reg(this.Src); e.Varint(this.Size);
+    }
+}
+
+// Both registers hold existing slots. Copying writes the destination slot, not its register.
+public sealed class StructCopyDynamicInstr : IrInstr {
+    public TypedReg Dst;
+    public TypedReg Src;
+    public StructCopyDynamicInstr(TypedReg dst, TypedReg src) { this.Dst = dst; this.Src = src; }
+    public override string Dump() { return this.Dst.Dump() + " = struct_copy_dynamic " + this.Src.Dump(); }
+    public override int ReadCount() { return 2; }
+    public override TypedReg ReadAt(int i) { if (i == 0) { return this.Dst; } if (i == 1) { return this.Src; } return null; }
+    public override void SetReadAt(int i, TypedReg r) { if (i == 0) { this.Dst = r; } else if (i == 1) { this.Src = r; } }
+    public override IrInstr Clone() { return new StructCopyDynamicInstr(this.Dst, this.Src); }
+    public override TypedReg TagReg() { return this.Dst; }
+    public override void Write(ZbcEncoder e) { e.Head(Op.StructCopyDynamic, this.Dst); e.Reg(this.Src); }
+}
+
+// symbolic-struct-field-access P2（zbc 1.46，方案 A）：烘焙字节偏移 → `(RootType, Path)`。
+//
+// ⚠️ **RootType 不只是「所属类型」，它同时是编号空间的判别器。**
+// 偏移活在两个互不相容的编号空间里 —— struct blob 相对（`FieldByteOffset`，嵌套累加）
+// 与 composed 对象相对（`InlineFieldByteOffset`）—— 而此前**指令里一个字都没记是哪个**：
+// 正确性靠编译器（`AccessEmitter._isInlineStructFieldRoot`）与运行时（按 `Value` 变体分派）
+// 各自独立地同意。那是结构审计 R2「判据复制」在 struct 路径上的实例，也是 P2 真正要消掉的东西
+// （符号化的**性能是中性的** —— 字段访问在 JIT 里恒是 helper 调用，偏移只是个 iconst 实参）。
+//
+// `Path` 是**字段序号**路径（长度 >= 1）。用序号而非字段名：**序号实例化不变、偏移才变**
+// （`Pair<A,B>` 的 First/Second 永远 0/1）⇒ 运行期解析是 O(1) 下标，无哈希、无字符串、不需要 IC。
+// 嵌套链（`line.a.x`）此前被求和展平成一个立即数，现在保留为路径；实测绝大多数为深度 1（最深 4）。
+public sealed class StructFieldGetPrimInstr : IrInstr {
+    public TypedReg Dst;        // 目标寄存器（收基元值）
+    public TypedReg Base;       // struct blob 句柄 / 堆对象 / 数组元素句柄
+    public string   RootType;   // 路径根的类型名 —— 兼任编号空间判别器
+    public int[]    Path;       // 字段序号路径（长度 >= 1）
+    public int      Kind;       // 基元叶子种类（StructLeafKind：字节宽/解码方式）
+    public StructFieldGetPrimInstr(TypedReg dst, TypedReg base_, string rootType, int[] path, int kind) {
+        this.Dst = dst; this.Base = base_; this.RootType = rootType; this.Path = path; this.Kind = kind;
+    }
+    public override string Dump() { return this.Dst.Dump() + " = struct_fget_prim " + this.Base.Dump() + " " + this.RootType + IrInstrDumpPath.Of(this.Path); }
+    public override TypedReg DefReg() { return this.Dst; }
+    public override void SetDefReg(TypedReg r) { this.Dst = r; }
+    public override int ReadCount() { return 1; }
+    public override TypedReg ReadAt(int i) { if (i == 0) { return this.Base; } return null; }
+    public override void SetReadAt(int i, TypedReg r) { if (i == 0) { this.Base = r; } }
+    public override IrInstr Clone() { return new StructFieldGetPrimInstr(this.Dst, this.Base, this.RootType, this.Path, this.Kind); }
+    public override void Write(ZbcEncoder e) {
+        // dst | base(u16) | root_type(u32 池) | depth(u8) | idx(u16)×depth | kind(u8)
+        e.Head(Op.StructFieldGetPrim, this.Dst); e.Reg(this.Base); e.Str(this.RootType);
+        e.FieldPath(this.Path);
+        e.U8(this.Kind);
+    }
+}
+
+public sealed class StructFieldSetPrimInstr : IrInstr {
+    public TypedReg Base;
+    public string   RootType;
+    public int[]    Path;
+    public int      Kind;
+    public TypedReg Val;        // 源基元值寄存器
+    public StructFieldSetPrimInstr(TypedReg base_, string rootType, int[] path, int kind, TypedReg val) {
+        this.Base = base_; this.RootType = rootType; this.Path = path; this.Kind = kind; this.Val = val;
+    }
+    public override string Dump() { return "struct_fset_prim " + this.Base.Dump() + " " + this.RootType + IrInstrDumpPath.Of(this.Path) + ", " + this.Val.Dump(); }
+    public override int ReadCount() { return 2; }
+    public override TypedReg ReadAt(int i) { if (i == 0) { return this.Base; } if (i == 1) { return this.Val; } return null; }
+    public override void SetReadAt(int i, TypedReg r) { if (i == 0) { this.Base = r; } else if (i == 1) { this.Val = r; } }
+    public override IrInstr Clone() { return new StructFieldSetPrimInstr(this.Base, this.RootType, this.Path, this.Kind, this.Val); }
+    public override TypedReg TagReg() { return this.Val; }
+    public override void Write(ZbcEncoder e) {
+        // 无 dst | base(u16) | root_type(u32 池) | depth(u8) | idx(u16)×depth | kind(u8) | val(u16)
+        e.HeadNoDst(Op.StructFieldSetPrim, this.Val); e.Reg(this.Base); e.Str(this.RootType);
+        e.FieldPath(this.Path);
+        e.U8(this.Kind); e.Reg(this.Val);
+    }
+}
+
+// `Dump()` 用的路径渲染：`.0.2` 这样。IR 文本是 golden 的一部分，所以格式要稳定。
+public static class IrInstrDumpPath {
+    public static string Of(int[] path) {
+        string s = "";
+        int i = 0;
+        while (i < path.Length) { s = s + "." + path[i].ToString(); i = i + 1; }
+        return s;
+    }
+}

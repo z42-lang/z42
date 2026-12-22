@@ -1,0 +1,91 @@
+namespace Z42.Package;
+using Z42.IR;
+
+public static partial class TsigReconcile {
+    // ── 字段重建：链 topmost-first 实例字段，再本类 static ─────────────────────────────
+    private static ExportedFieldZ[] _reconFields(IrClassDesc cd, IrClassDesc[] chain, int chainLen, ReconBaseArgs args, bool isStruct) {
+        ExportedFieldZ[] fields = new ExportedFieldZ[8]; int fldc = 0;
+        int ci = chainLen - 1;
+        while (ci >= 0) {
+            IrClassDesc anc = chain[ci];
+            int fi = 0;
+            while (fi < anc.FieldCount) {
+                if (fldc == fields.Length) { ExportedFieldZ[] b = new ExportedFieldZ[fields.Length * 2]; int k = 0; while (k < fldc) { b[k] = fields[k]; k = k + 1; } fields = b; }
+                string declaredType = anc.Fields[fi].Type;
+                string fieldType = TsigReconcile._renameSpellRange(declaredType, args.Names, args.Args, args.Start[ci], args.Count[ci]);
+                ExportedFieldZ efz = new ExportedFieldZ(anc.Fields[fi].Name, fieldType, TsigReconcile._visStr(anc.Fields[fi].Visibility), false);
+                if (fieldType != declaredType) { efz.StorageTypeName = declaredType; }
+                TsigReconcile._reconUnionField(efz, anc.Fields[fi], isStruct);
+                efz.IsDeprecated = IrDeprecation.Has(anc.Fields[fi].Attrs, anc.Fields[fi].AttrCount); efz.DeprecationMsg = IrDeprecation.Msg(anc.Fields[fi].Attrs, anc.Fields[fi].AttrCount);   // add-deprecated-directive（attr-ref 哨兵）
+                efz.IsNullable = IrParamDefault.IsNullable(anc.Fields[fi].Attrs, anc.Fields[fi].AttrCount);   // carry-field-null-marks（同一条 attr-ref 通道）
+                efz.IsAsyncDelegate = IrAsync.Has(anc.Fields[fi].Attrs, anc.Fields[fi].AttrCount, IrAsync.DelegateSentinel);
+                efz.IsInferredAsyncDelegate = efz.IsAsyncDelegate && IrAsync.Has(anc.Fields[fi].Attrs, anc.Fields[fi].AttrCount, IrAsync.InferredSentinel);
+                fields[fldc] = efz;
+                fldc = fldc + 1; fi = fi + 1;
+            }
+            ci = ci - 1;
+        }
+        int sfi = 0;
+        while (sfi < cd.StaticFieldCount) {
+            if (fldc == fields.Length) { ExportedFieldZ[] b = new ExportedFieldZ[fields.Length * 2]; int k = 0; while (k < fldc) { b[k] = fields[k]; k = k + 1; } fields = b; }
+            ExportedFieldZ sefz = new ExportedFieldZ(cd.StaticFields[sfi].Name, cd.StaticFields[sfi].Type, TsigReconcile._visStr(cd.StaticFields[sfi].Visibility), true);
+            TsigReconcile._reconUnionField(sefz, cd.StaticFields[sfi]);
+            sefz.IsDeprecated = IrDeprecation.Has(cd.StaticFields[sfi].Attrs, cd.StaticFields[sfi].AttrCount); sefz.DeprecationMsg = IrDeprecation.Msg(cd.StaticFields[sfi].Attrs, cd.StaticFields[sfi].AttrCount);   // add-deprecated-directive（attr-ref 哨兵）
+            sefz.IsNullable = IrParamDefault.IsNullable(cd.StaticFields[sfi].Attrs, cd.StaticFields[sfi].AttrCount);   // carry-field-null-marks
+            sefz.IsAsyncDelegate = IrAsync.Has(cd.StaticFields[sfi].Attrs, cd.StaticFields[sfi].AttrCount, IrAsync.DelegateSentinel);
+            sefz.IsInferredAsyncDelegate = sefz.IsAsyncDelegate && IrAsync.Has(cd.StaticFields[sfi].Attrs, cd.StaticFields[sfi].AttrCount, IrAsync.InferredSentinel);
+            fields[fldc] = sefz;
+            fldc = fldc + 1; sfi = sfi + 1;
+        }
+        return TsigReconcile._trimF(fields, fldc);
+    }
+
+    private static void _reconUnionField(ExportedFieldZ field, IrFieldDesc storage, bool structInstance = false) {
+        // Consumers must know backing storage when copying the struct, even without accessor calls.
+        if (field.Visibility != "public" && field.Visibility != "protected"
+            && !(structInstance && field.Name.StartsWith("__prop_"))) { return; }
+        string name = IrUnionSignature.ValueNameOfStorage(field.TypeName);
+        if (name == "") { return; }
+        field.StorageTypeName = field.TypeName;
+        field.TypeName = name;
+        field.IsReadonly = IrUnionSignature.IsReadonlyField(storage.Attrs, storage.AttrCount);
+    }
+
+    private static ReconBaseArgs _reconBaseArgs(IrClassDesc[] chain, int chainLen) {
+        // feat/multicast-base-class（跨包段）：每跳祖先的型参改名表（祖先型参名 → 子类 $BaseRef
+        // 声明的实参拼写），沿链**复合**（上溯先建表、展平时套用）。此前祖先方法按基类自己的
+        // 型参拼写（`THandler`）混入派生导出——加载侧解析不出（松签名）且与 #1923 链上代换版
+        // 并存成伪重载（E0437/E0401）。闭合基无 $BaseRef（不改名，保持既有行为）。
+        // 平面表（无锯齿数组）：全局 names/args + 每跳 [start, start+count) 区间；复合改名为线性拼接
+        int capNames = 0;
+        int hc = 0;
+        while (hc < chainLen) { capNames = capNames + chain[hc].TypeParamCount + 1; hc = hc + 1; }
+        ReconBaseArgs args = new ReconBaseArgs(capNames, chainLen);
+        int tot = 0;
+        int hi = 1;
+        while (hi < chainLen) {
+            args.Start[hi] = tot;
+            args.Count[hi] = 0;
+            string spell = IrBaseRef.Spelling(chain[hi - 1].Attrs, chain[hi - 1].AttrCount);
+            if (spell != "" && chain[hi].TypeParamCount > 0) {
+                string[] anames = chain[hi].TypeParams;
+                string[] aargs = TsigReconcile._topLevelArgs(spell);
+                int cnt = anames.Length < aargs.Length ? anames.Length : aargs.Length;
+                int ai = 0;
+                while (ai < cnt) {
+                    string composed = aargs[ai];
+                    if (hi >= 2 && args.Count[hi - 1] > 0) {
+                        composed = TsigReconcile._renameSpellRange(composed, args.Names, args.Args, args.Start[hi - 1], args.Count[hi - 1]);
+                    }
+                    args.Names[tot] = anames[ai];
+                    args.Args[tot] = composed;
+                    tot = tot + 1;
+                    args.Count[hi] = args.Count[hi] + 1;
+                    ai = ai + 1;
+                }
+            }
+            hi = hi + 1;
+        }
+        return args;
+    }
+}
