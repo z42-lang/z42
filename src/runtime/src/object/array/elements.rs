@@ -3,6 +3,18 @@
 #![allow(unused_imports)]
 use crate::object::*;
 
+impl ArrayMode {
+    /// Apply the width of an integer cell even when its backing stores a full Value.
+    #[inline]
+    pub(crate) fn stored_value(self, value: Value) -> Value {
+        match (self, value) {
+            (Self::Bytes, Value::I64(n)) => Value::I64(n as u8 as i64),
+            (Self::I32, Value::I64(n)) => Value::I64(n as i32 as i64),
+            _ => value,
+        }
+    }
+}
+
 /// 一个 `Value` 与它要写进的**基元数组**类型不符时的信号（make-silent-fallbacks-signal）。
 ///
 /// 「类型不符」回落存 0：`0` 是程序**完全无法与合法写入区分**的答案 —— 一个 `int[]` 里的 `0`
@@ -72,9 +84,7 @@ impl ArrayObject {
                 let bits = self.cells().load_bits(i * w, w).unwrap_or(0);
                 match m {
                     ArrayMode::Bool => Value::Bool(bits != 0),
-                    ArrayMode::Bytes => Value::I64(bits as u8 as i64),
-                    ArrayMode::I32 => Value::I64(bits as u32 as i32 as i64),
-                    ArrayMode::I64 => Value::I64(bits as i64),
+                    ArrayMode::Bytes | ArrayMode::I32 | ArrayMode::I64 => m.stored_value(Value::I64(bits as i64)),
                     ArrayMode::Chars => Value::Char(decode_char(bits)),
                     _ => Value::F64(f64::from_bits(bits)),
                 }

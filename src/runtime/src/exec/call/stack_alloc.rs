@@ -29,7 +29,7 @@ use crate::object::header::{BlockType, GcBlockHeader, GcWord, BLOCK_ALIGN};
 use crate::object::header::KIND_WORD_OFFSET;
 #[cfg(test)]
 use crate::object::OwnedObject;
-use crate::object::{ElemType, ObjHeader, ScriptObject, TypeArgs, TypeDesc, Value};
+use crate::object::{ArrayMode, ElemKind, ElemType, ObjHeader, ScriptObject, TypeArgs, TypeDesc, Value};
 
 /// Bytes of the trailing meta word on generic / native-backed objects.
 const META_BYTES: usize = std::mem::size_of::<*const ()>();
@@ -50,9 +50,11 @@ struct StackObjSlot {
 }
 
 /// One frame-owned stack array living directly inside [`StackArena::val_slab`].
+#[derive(Clone, Copy)]
 struct StackArrSlot {
     frame_id: u32,
     elem_type: ElemType,
+    mode: ArrayMode,
     val_off: u32,
     len: u32,
 }
@@ -236,7 +238,7 @@ impl StackArena {
         elem_type: ElemType,
         elems: Vec<Value>,
     ) -> u32 {
-        self.alloc_typed_arr_iter(frame_id, elem_type, elems.into_iter())
+        self.alloc_typed_arr_iter(frame_id, elem_type, elem_type.kind(), elems.into_iter())
     }
 
     /// Bump-allocate a filled stack array directly into `val_slab` (zero intermediate `Vec`).
@@ -245,20 +247,14 @@ impl StackArena {
         &mut self,
         frame_id: u32,
         elem_type: ElemType,
+        kind: ElemKind,
         len: usize,
         fill: Value,
     ) -> u32 {
         let val_off = self.val_slab.len();
-        self.val_slab.resize(val_off + len, fill);
-        let idx = self.arrs.len() as u32;
-        self.arrs.push(StackArrSlot {
-            frame_id,
-            elem_type,
-            val_off: val_off as u32,
-            len: len as u32,
-        });
-        self.arr_allocs += 1;
-        idx
+        let mode = ArrayMode::of_kind(kind);
+        self.val_slab.resize(val_off + len, mode.stored_value(fill));
+        self.record_arr(frame_id, elem_type, mode, val_off)
     }
 
     /// Bump-allocate a stack array from an exact-size iterator directly into `val_slab`.
@@ -267,17 +263,24 @@ impl StackArena {
         &mut self,
         frame_id: u32,
         elem_type: ElemType,
+        kind: ElemKind,
         elems: impl ExactSizeIterator<Item = Value>,
     ) -> u32 {
         let val_off = self.val_slab.len();
-        self.val_slab.extend(elems);
-        let len = self.val_slab.len() - val_off;
+        let mode = ArrayMode::of_kind(kind);
+        self.val_slab.extend(elems.map(|v| mode.stored_value(v)));
+        self.record_arr(frame_id, elem_type, mode, val_off)
+    }
+
+    #[inline]
+    fn record_arr(&mut self, frame_id: u32, elem_type: ElemType, mode: ArrayMode, val_off: usize) -> u32 {
         let idx = self.arrs.len() as u32;
         self.arrs.push(StackArrSlot {
             frame_id,
             elem_type,
+            mode,
             val_off: val_off as u32,
-            len: len as u32,
+            len: (self.val_slab.len() - val_off) as u32,
         });
         self.arr_allocs += 1;
         idx
@@ -314,7 +317,7 @@ impl StackArena {
     }
 
     #[inline]
-    pub fn with_arr<R>(&self, idx: u32, frame_id: u32, f: impl FnOnce(&[Value]) -> R) -> Result<R> {
+    fn arr_slot(&self, idx: u32, frame_id: u32) -> Result<StackArrSlot> {
         let slot = self
             .arrs
             .get(idx as usize)
@@ -322,20 +325,19 @@ impl StackArena {
         if slot.frame_id != frame_id {
             return Err(stack_stale_err("array", idx, frame_id));
         }
+        Ok(*slot)
+    }
+
+    #[inline]
+    pub fn with_arr<R>(&self, idx: u32, frame_id: u32, f: impl FnOnce(&[Value]) -> R) -> Result<R> {
+        let slot = self.arr_slot(idx, frame_id)?;
         let start = slot.val_off as usize;
         Ok(f(&self.val_slab[start..start + slot.len as usize]))
     }
 
     #[inline]
     pub fn arr_elem_type(&self, idx: u32, frame_id: u32) -> Result<ElemType> {
-        let slot = self
-            .arrs
-            .get(idx as usize)
-            .ok_or_else(|| stack_stale_err("array", idx, frame_id))?;
-        if slot.frame_id != frame_id {
-            return Err(stack_stale_err("array", idx, frame_id));
-        }
-        Ok(slot.elem_type)
+        Ok(self.arr_slot(idx, frame_id)?.elem_type)
     }
 
     #[inline]
@@ -343,18 +345,12 @@ impl StackArena {
         &mut self,
         idx: u32,
         frame_id: u32,
-        f: impl FnOnce(&mut [Value]) -> R,
+        f: impl FnOnce(&mut [Value], ArrayMode) -> R,
     ) -> Result<R> {
-        let slot = self
-            .arrs
-            .get(idx as usize)
-            .ok_or_else(|| stack_stale_err("array", idx, frame_id))?;
-        if slot.frame_id != frame_id {
-            return Err(stack_stale_err("array", idx, frame_id));
-        }
+        let slot = self.arr_slot(idx, frame_id)?;
         let start = slot.val_off as usize;
         let end = start + slot.len as usize;
-        Ok(f(&mut self.val_slab[start..end]))
+        Ok(f(&mut self.val_slab[start..end], slot.mode))
     }
 
     /// GC root scan: visit every heap `Value` reachable from live stack objects and arrays.

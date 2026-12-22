@@ -117,8 +117,8 @@ pub fn array_set(ctx: &VmContext, arr: &Value, idx: &Value, v: &Value) -> OpResu
 fn array_set_rare(ctx: &VmContext, arr: &Value, idx: &Value, v: &Value) -> OpResult<()> {
     match arr {
         Value::StackArray { idx: aidx, frame_id } => {
-            ctx.exec().with_stack_array_mut(*aidx, *frame_id, |a| {
-                checked_index(ArrayOp::Set, idx, a.len()).map(|i| a[i] = *v)
+            ctx.exec().with_stack_array_mut(*aidx, *frame_id, |a, mode| {
+                checked_index(ArrayOp::Set, idx, a.len()).map(|i| a[i] = mode.stored_value(*v))
             })?
         }
         other => Err(not_an_array(ArrayOp::Set, other)),
@@ -224,6 +224,7 @@ pub fn array_new<F: FnOnce() -> u32>(
         return Ok(ctx.exec().alloc_typed_stack_array_filled(
             frame_id(),
             bound.unwrap_or(element_type),
+            kind,
             n,
             default,
         ));
@@ -376,7 +377,7 @@ pub fn array_new_lit<F: FnOnce() -> u32>(
         ElemMode::Kind(k) => k,
     };
     if let Some(frame_id) = stack {
-        return Ok(ctx.exec().alloc_typed_stack_array_iter(frame_id(), element_type, elems));
+        return Ok(ctx.exec().alloc_typed_stack_array_iter(frame_id(), element_type, kind, elems));
     }
     alloc(ArrayObject::alloc_from_iter(ctx.heap(), element_type, kind, n, elems), || format!("array literal[{n}]"))
 }

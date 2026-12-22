@@ -171,6 +171,32 @@ fn array_roundtrip_heap_and_stack() {
 }
 
 #[test]
+fn stack_and_heap_arrays_keep_the_same_integer_width() {
+    let vm = VmContext::new();
+    for (name, input, expected) in [
+        ("int", i32::MAX as i64 + 1, i32::MIN as i64),
+        ("int", i32::MIN as i64 - 1, i32::MAX as i64),
+        ("byte", -1, 255),
+        ("byte", 256, 0),
+        ("uint", 4294967295, 4294967295),
+        ("long", i64::MAX, i64::MAX),
+    ] {
+        let elem = ElemType::intern(name);
+        let values = [Value::I64(input), Value::I64(0)];
+        let heap = array_new_lit(&vm, values.into_iter(), elem, None::<fn() -> u32>).unwrap();
+        let stack = array_new_lit(&vm, values.into_iter(), elem, Some(|| 3)).unwrap();
+        assert!(matches!(stack, Value::StackArray { .. }));
+        for a in [heap, stack] {
+            array_set(&vm, &a, &Value::I64(1), &Value::I64(input)).unwrap();
+            for i in 0..2 {
+                let value = array_get(&vm, &a, &Value::I64(i), false, no_fid).unwrap();
+                assert_eq!(value, Value::I64(expected), "{name} [{i}]");
+            }
+        }
+    }
+}
+
+#[test]
 fn null_array_throws_null_reference() {
     let vm = VmContext::new();
     let n = Value::Null;

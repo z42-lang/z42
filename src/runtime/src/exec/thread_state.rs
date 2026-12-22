@@ -3,7 +3,7 @@ use std::cell::UnsafeCell;
 use std::collections::VecDeque;
 use std::sync::{Arc, atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering}};
 use parking_lot::Mutex;
-use crate::object::{ObjRef, PinnedViewData, RefKind, StructArrayElem, Value};
+use crate::object::{ArrayMode, ElemKind, ObjRef, PinnedViewData, RefKind, StructArrayElem, Value};
 use super::call::struct_arena::{StructArena, StructSlotMut, StructSlotRef};
 use super::call::transient_arena::{StructView, TransientArena, TransientPayload};
 
@@ -840,11 +840,12 @@ impl ThreadExecState {
         &self,
         frame_id: u32,
         elem_type: crate::object::ElemType,
+        kind: ElemKind,
         len: usize,
         fill: Value,
     ) -> Value {
         let (idx, obj_base, arr_base) = self.stack_arena.with_mut(|a| {
-            let idx = a.alloc_typed_arr_filled(frame_id, elem_type, len, fill);
+            let idx = a.alloc_typed_arr_filled(frame_id, elem_type, kind, len, fill);
             let (o, ar) = a.bases();
             (idx, o, ar)
         });
@@ -859,10 +860,11 @@ impl ThreadExecState {
         &self,
         frame_id: u32,
         elem_type: crate::object::ElemType,
+        kind: ElemKind,
         elems: impl ExactSizeIterator<Item = Value>,
     ) -> Value {
         let (idx, obj_base, arr_base) = self.stack_arena.with_mut(|a| {
-            let idx = a.alloc_typed_arr_iter(frame_id, elem_type, elems);
+            let idx = a.alloc_typed_arr_iter(frame_id, elem_type, kind, elems);
             let (o, ar) = a.bases();
             (idx, o, ar)
         });
@@ -898,7 +900,7 @@ impl ThreadExecState {
 
     #[inline]
     pub(super) fn with_stack_array_mut<R>(
-        &self, idx: u32, frame_id: u32, f: impl FnOnce(&mut [Value]) -> R,
+        &self, idx: u32, frame_id: u32, f: impl FnOnce(&mut [Value], ArrayMode) -> R,
     ) -> anyhow::Result<R> {
         self.stack_arena.with_mut(|a| a.with_arr_mut(idx, frame_id, f))
     }
