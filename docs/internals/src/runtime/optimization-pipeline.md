@@ -318,6 +318,7 @@ pre-header）。
   `br(命中分支)`。**始终安全**（条件跳转→无条件跳转，不移块）；折掉的 `cond` 读消失，其 `ConstBool`
   producer 由后续 temp-DCE 清。
 - **② 短路跳线、空跳板块直连、单前驱合并与移块（仅 `ExcCount==0`）**：
+  - 若两个后继块各自只装入一个相反的布尔常量并立即返回该值，则直接返回条件或其取反。只省略未取址、单定义的非参数临时量写入。若两臂写同一槽后跳往同一汇合点，则用 `copy` 或 `not` 保留写入。两种形式都保留条件求值和短路路径，原块由可达性分析清理。回归见 `src/tests/optimization/boolean_result.z42`。
   - 对空块 `M`（`br.cond %c, T, F` 且全函数仅 `M` 读 `%c`），无条件跳到 `M` 且尾指令为 `%c = const.bool val` 的前驱 `P` 直接改跳 `T/F`；仅当 `M` 其余所有前驱均无条件重定义 `%c` 时删去 `P` 的 `const.bool`（避免误删 `while (flag)` 跨循环初始化写）。
   - 空跳板块 `E`（`br T`）直连目标 `T`（若 `T` 含回边则保留来自 `br.cond` 的空块，避免破坏 `IrLicm`/`IrLoopAllocReuse` 的干净 pre-header），并折叠 `br.cond c, X, X → br X`。
   - 从 entry(block0) 可达性 BFS 移除不可达块，并将唯一前驱无条件跳转的直线块 `A → B` 合并，暴露单前驱 EBB 给下游 `IrCse` 与 `IrLoopRotate`。
