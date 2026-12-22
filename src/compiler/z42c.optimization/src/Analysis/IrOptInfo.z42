@@ -95,21 +95,27 @@ public sealed class IrOptInfo {
             else { r = a >> (int)b; }
         }
         else { return null; }
-        // ConstI64 的文本编码只接受非负字面量。
+        // 先按运算结果的宽度绕回，再决定是否可以编码为非负字面量。
+        if (i.Dst.Type == IrType.I32) { r = (long)(int)r; }
         if (r < 0) { return null; }
         return new ConstI64Instr(i.Dst, r.ToString());
     }
 
     // right 表示常量在右侧。非交换运算只能对这个方向应用恒等式。
     private static IrInstr _identity(IrBinInstr i, long value, TypedReg other, bool right) {
+        if ((value == 0 && (i is MulInstr || i is BitAndInstr)) || (value == 1 && right && i is RemInstr)) {
+            return new ConstI64Instr(i.Dst, "0");
+        }
+        // 被复制的值也必须已经按 int 符号扩展。uint 的最高位可能置位。
+        if (i.Dst.Type == IrType.I32 && (other.Type == IrType.U32 || other.Type == IrType.I64 || other.Type == IrType.U64)) {
+            return null;
+        }
         if (value == 0) {
-            if (i is MulInstr || i is BitAndInstr) { return new ConstI64Instr(i.Dst, "0"); }
             if (i is AddInstr || i is BitOrInstr || i is BitXorInstr) { return new CopyInstr(i.Dst, other); }
             if (right && (i is SubInstr || i is ShlInstr || i is ShrInstr)) { return new CopyInstr(i.Dst, other); }
         }
         if (value == 1) {
             if (i is MulInstr || (right && i is DivInstr)) { return new CopyInstr(i.Dst, other); }
-            if (right && i is RemInstr) { return new ConstI64Instr(i.Dst, "0"); }
         }
         return null;
     }
@@ -209,7 +215,6 @@ public sealed class IrOptInfo {
         string op = IrOptInfo._cseOpName(ins);
         if (op == null) { return null; }
         if (ins is IrBinInstr) { IrBinInstr b = ins as IrBinInstr; return IrOptInfo._binKey(op, b.Dst, b.A, b.B, defs, paramCount); }
-        if (ins is ConvertInstr) { ConvertInstr cv = ins as ConvertInstr; return IrOptInfo._unKeyT(op, cv.Dst, cv.Src, defs, paramCount); }
         IrUnInstr u = ins as IrUnInstr;
         return IrOptInfo._unKey(op, u.Dst, u.Src, defs, paramCount);
     }
@@ -256,18 +261,12 @@ public sealed class IrOptInfo {
     private static string _binKey(string op, TypedReg dst, TypedReg a, TypedReg b, int[] defs, int pc) {
         if (!IrOptInfo._dstOk(dst, defs)) { return null; }
         if (!IrOptInfo._stableR(a, defs, pc) || !IrOptInfo._stableR(b, defs, pc)) { return null; }
-        return op + "|" + a.Id.ToString() + "|" + b.Id.ToString();
+        return op + "|t" + dst.Type.ToString() + "|" + a.Id.ToString() + "|" + b.Id.ToString();
     }
     private static string _unKey(string op, TypedReg dst, TypedReg s, int[] defs, int pc) {
         if (!IrOptInfo._dstOk(dst, defs)) { return null; }
         if (!IrOptInfo._stableR(s, defs, pc)) { return null; }
-        return op + "|" + s.Id.ToString();
-    }
-    // convert 结果类型随 Dst.Type → key 含目标类型标签（同 src 不同目标类型不可复用）。
-    private static string _unKeyT(string op, TypedReg dst, TypedReg s, int[] defs, int pc) {
-        if (!IrOptInfo._dstOk(dst, defs)) { return null; }
-        if (!IrOptInfo._stableR(s, defs, pc)) { return null; }
-        return op + "|" + s.Id.ToString() + "|t" + dst.Type.ToString();
+        return op + "|t" + dst.Type.ToString() + "|" + s.Id.ToString();
     }
     private static bool _dstOk(TypedReg d, int[] defs) { return d.Id >= 0 && d.Id < defs.Length && defs[d.Id] == 1; }
     private static bool _stableR(TypedReg r, int[] defs, int pc) {

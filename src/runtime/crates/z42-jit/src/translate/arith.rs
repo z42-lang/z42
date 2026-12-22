@@ -9,16 +9,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         match *instr {
             IrInsn::Add { dst, a, b } => {
                 if is_int_typed(self.reg_types, dst, a, b) {
-                    emit_i64_binop(
-                        self.builder,
-                        self.regs_base,
-                        self.cache,
-                        self.promoted,
-                        dst,
-                        a,
-                        b,
-                        BinopKind::Add,
-                    );
+                    self.emit_int_binop(dst, a, b, BinopKind::Add);
                 } else if is_f64_typed(self.reg_types, dst, a, b) {
                     emit_f64_binop(
                         self.builder,
@@ -36,16 +27,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             }
             IrInsn::Sub { dst, a, b } => {
                 if is_int_typed(self.reg_types, dst, a, b) {
-                    emit_i64_binop(
-                        self.builder,
-                        self.regs_base,
-                        self.cache,
-                        self.promoted,
-                        dst,
-                        a,
-                        b,
-                        BinopKind::Sub,
-                    );
+                    self.emit_int_binop(dst, a, b, BinopKind::Sub);
                 } else if is_f64_typed(self.reg_types, dst, a, b) {
                     emit_f64_binop(
                         self.builder,
@@ -62,16 +44,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             }
             IrInsn::Mul { dst, a, b } => {
                 if is_int_typed(self.reg_types, dst, a, b) {
-                    emit_i64_binop(
-                        self.builder,
-                        self.regs_base,
-                        self.cache,
-                        self.promoted,
-                        dst,
-                        a,
-                        b,
-                        BinopKind::Mul,
-                    );
+                    self.emit_int_binop(dst, a, b, BinopKind::Mul);
                 } else if is_f64_typed(self.reg_types, dst, a, b) {
                     emit_f64_binop(
                         self.builder,
@@ -225,16 +198,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             }
             IrInsn::BitAnd { dst, a, b } => {
                 if is_int_typed(self.reg_types, dst, a, b) {
-                    emit_i64_binop(
-                        self.builder,
-                        self.regs_base,
-                        self.cache,
-                        self.promoted,
-                        dst,
-                        a,
-                        b,
-                        BinopKind::BitAnd,
-                    );
+                    self.emit_int_binop(dst, a, b, BinopKind::BitAnd);
                 } else {
                     self.spill_promoted_regs_slice(&[a, b]);
                     let (d, av, bv) = (self.ri(dst), self.ri(a), self.ri(b));
@@ -248,16 +212,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             }
             IrInsn::BitOr { dst, a, b } => {
                 if is_int_typed(self.reg_types, dst, a, b) {
-                    emit_i64_binop(
-                        self.builder,
-                        self.regs_base,
-                        self.cache,
-                        self.promoted,
-                        dst,
-                        a,
-                        b,
-                        BinopKind::BitOr,
-                    );
+                    self.emit_int_binop(dst, a, b, BinopKind::BitOr);
                 } else {
                     self.spill_promoted_regs_slice(&[a, b]);
                     let (d, av, bv) = (self.ri(dst), self.ri(a), self.ri(b));
@@ -271,16 +226,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             }
             IrInsn::BitXor { dst, a, b } => {
                 if is_int_typed(self.reg_types, dst, a, b) {
-                    emit_i64_binop(
-                        self.builder,
-                        self.regs_base,
-                        self.cache,
-                        self.promoted,
-                        dst,
-                        a,
-                        b,
-                        BinopKind::BitXor,
-                    );
+                    self.emit_int_binop(dst, a, b, BinopKind::BitXor);
                 } else {
                     self.spill_promoted_regs_slice(&[a, b]);
                     let (d, av, bv) = (self.ri(dst), self.ri(a), self.ri(b));
@@ -316,16 +262,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             }
             IrInsn::Shl { dst, a, b } => {
                 if is_int_typed(self.reg_types, dst, a, b) {
-                    emit_i64_binop(
-                        self.builder,
-                        self.regs_base,
-                        self.cache,
-                        self.promoted,
-                        dst,
-                        a,
-                        b,
-                        BinopKind::Shl,
-                    );
+                    self.emit_int_binop(dst, a, b, BinopKind::Shl);
                 } else {
                     self.spill_promoted_regs_slice(&[a, b]);
                     let (d, av, bv) = (self.ri(dst), self.ri(a), self.ri(b));
@@ -344,16 +281,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     } else {
                         BinopKind::Shr
                     };
-                    emit_i64_binop(
-                        self.builder,
-                        self.regs_base,
-                        self.cache,
-                        self.promoted,
-                        dst,
-                        a,
-                        b,
-                        kind,
-                    );
+                    self.emit_int_binop(dst, a, b, kind);
                 } else {
                     self.spill_promoted_regs_slice(&[a, b]);
                     let (d, av, bv) = (self.ri(dst), self.ri(a), self.ri(b));
@@ -366,6 +294,15 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 }
             }
             _ => return Err("tr_arith: unexpected opcode in category dispatch".to_string()),
+        }
+        // Native I32 variables already wrap. Keep the full-width frame/cache
+        // representation canonical too, including guarded helper results.
+        if let Some(dst) = instr.written_reg() {
+            if !self.is_promoted(dst) && is_typed(self.reg_types, dst, IrType::I32) {
+                let value = load_int(self.builder, self.cache, self.promoted, self.regs_base, dst);
+                let value = sign_extend_int32(self.builder, value);
+                store_int(self.builder, self.cache, self.promoted, dst, value);
+            }
         }
         Ok(())
     }

@@ -619,7 +619,12 @@ pub(crate) fn translate_function(
     if any_promoted {
         for (reg, &p) in promoted.iter().enumerate() {
             let is_f64 = reg_types.get(reg).copied() == Some(IrType::F64);
-            let var = builder.declare_var(if is_f64 { types::F64 } else { types::I64 });
+            let ty = match reg_types.get(reg) {
+                Some(IrType::I32) => types::I32,
+                Some(IrType::F64) => types::F64,
+                _ => types::I64,
+            };
+            let var = builder.declare_var(ty);
             debug_assert_eq!(var, Variable::from_u32(reg as u32));
             if p {
                 let seed = if entry_mode == EntryMode::Normal && reg >= first_local {
@@ -636,7 +641,7 @@ pub(crate) fn translate_function(
                         load_payload_i64(&mut builder, addr)
                     }
                 };
-                builder.def_var(var, seed);
+                write_promoted(&mut builder, reg_types, reg as u32, seed);
             }
         }
     }
@@ -797,7 +802,7 @@ pub(crate) fn translate_function(
             } else {
                 None
             };
-            let mut cache = RegCache::new();
+            let mut cache = RegCache::new(reg_types);
             let mut cx = TxCtx {
                 builder: &mut builder,
                 cache: &mut cache,

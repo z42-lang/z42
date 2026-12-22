@@ -592,6 +592,7 @@ pub(super) unsafe fn try_call_fast(
     mono: u64,
     regs: *mut AbiValue,
     dst: u16,
+    reg_types: &[IrType],
 ) -> bool {
     let ready = unsafe { (*cf.ready_ptr.load(Ordering::Relaxed)).load(Ordering::Relaxed) };
     let epoch = unsafe { (*cf.epoch_ptr.load(Ordering::Relaxed)).load(Ordering::Relaxed) };
@@ -640,6 +641,7 @@ pub(super) unsafe fn try_call_fast(
                         };
                         let sum = (unsafe { fast_mem::reg_payload(regs, dst) } as i64)
                             .wrapping_add(rhs);
+                        let sum = int_result(reg_types, u32::from(cf.tail_dst), sum);
                         unsafe { fast_mem::write_reg_i64(regs, cf.tail_dst, sum) };
                         return true;
                     }

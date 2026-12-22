@@ -28,7 +28,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
     pub(super) fn store_promoted_or_i64(&mut self, dst: u32, val: cranelift_codegen::ir::Value) {
         if self.is_promoted(dst) {
-            self.builder.def_var(Variable::from_u32(dst), val);
+            write_promoted(self.builder, self.reg_types, dst, val);
         } else {
             let dest = reg_addr(self.builder, self.regs_base, dst);
             store_const_tag(self.builder, dest, TAG_I64, val);
@@ -138,13 +138,13 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     idx_int_ok(self.reg_types, idx),
                 ) {
                     let idx_v = if self.promoted.get(idx as usize).copied().unwrap_or(false) {
-                        self.builder.use_var(Variable::from_u32(idx))
+                        read_promoted(self.builder, idx)
                     } else {
                         let idx_addr = reg_addr(self.builder, self.regs_base, idx);
                         load_payload_i64(self.builder, idx_addr)
                     };
                     let val_v = if self.promoted.get(val as usize).copied().unwrap_or(false) {
-                        let raw = self.builder.use_var(Variable::from_u32(val));
+                        let raw = read_promoted(self.builder, val);
                         if is_typed(self.reg_types, val, IrType::F64) {
                             self.builder
                                 .ins()
@@ -327,7 +327,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         erased_arg: cranelift_codegen::ir::Value,
     ) {
         let index = if self.promoted.get(idx as usize).copied().unwrap_or(false) {
-            self.builder.use_var(Variable::from_u32(idx))
+            read_promoted(self.builder, idx)
         } else {
             let idx_addr = reg_addr(self.builder, self.regs_base, idx);
             load_payload_i64(self.builder, idx_addr)
@@ -351,7 +351,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     } else {
                         element
                     };
-                    self.builder.def_var(Variable::from_u32(dst), val);
+                    write_promoted(self.builder, self.reg_types, dst, val);
                 } else {
                     let dest = reg_addr(self.builder, self.regs_base, dst);
                     store_const_tag(self.builder, dest, tag, element);
@@ -397,7 +397,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             } else {
                 element
             };
-            self.builder.def_var(Variable::from_u32(dst), val);
+            write_promoted(self.builder, self.reg_types, dst, val);
         } else {
             let dest = reg_addr(self.builder, self.regs_base, dst);
             store_const_tag(self.builder, dest, tag, element);
@@ -494,7 +494,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     ) {
         let flags = MemFlagsData::trusted();
         let idx_v = if self.promoted.get(idx as usize).copied().unwrap_or(false) {
-            self.builder.use_var(Variable::from_u32(idx))
+            read_promoted(self.builder, idx)
         } else {
             let idx_addr = reg_addr(self.builder, self.regs_base, idx);
             load_payload_i64(self.builder, idx_addr)
@@ -714,7 +714,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         erased_arg: cranelift_codegen::ir::Value,
     ) {
         let idx_v = if self.promoted.get(idx as usize).copied().unwrap_or(false) {
-            self.builder.use_var(Variable::from_u32(idx))
+            read_promoted(self.builder, idx)
         } else {
             let idx_addr = reg_addr(self.builder, self.regs_base, idx);
             load_payload_i64(self.builder, idx_addr)

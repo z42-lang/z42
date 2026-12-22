@@ -1,6 +1,6 @@
 // E2E benchmark scenario: tight integer arithmetic loop.
 // Workload: 100k iterations of (mul + add). Exercises interp dispatch + i32 ops.
-// Expected output: 333328333350000
+// Expected output: 216474736 (low 32 bits of 333328333350000)
 // tier: full — 算术循环，与 01/04 覆盖面重叠
 namespace Bench.MathLoop;
 using Std.IO;
@@ -14,5 +14,7 @@ int SumSquares(int n) {
 }
 
 void Main() {
-    Console.WriteLine(SumSquares(100000));
+    int sum = SumSquares(100000);
+    Assert.True((long)sum == 216474736L);
+    Console.WriteLine(sum);
 }
