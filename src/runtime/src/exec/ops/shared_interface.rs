@@ -1,19 +1,14 @@
 //! Host calls through an interface referenced, but not defined, by a private module.
 use crate::exec::outcome::ExecOutcome;
-use crate::metadata::{Module, private_dispatch};
+use crate::metadata::{Module, private_binding::{instance_method, matches_signature, slot}, private_dispatch};
 use crate::object::{ObjRef, ReflectedTypeKey, TypeDesc, Value};
 use crate::vm::VmContext;
-use crate::zpkg::{ir::CLASS_FLAG_INTERFACE, index::type_names::builtin_keyword};
+use crate::zpkg::ir::CLASS_FLAG_INTERFACE;
 
 #[inline]
 pub(crate) fn is_plugin(ctx: &VmContext, obj: &ObjRef) -> bool {
     ctx.heap().has_private_instances()
         && matches!(obj.borrow().instance_identity(), Some(ReflectedTypeKey::Definition(_)))
-}
-
-fn same_type(expected: &str, actual: &str) -> bool {
-    (expected == "void" && actual == "void")
-        || builtin_keyword(expected).is_some_and(|kw| builtin_keyword(actual) == Some(kw))
 }
 
 fn contract(
@@ -32,20 +27,13 @@ fn contract(
     Some(contract)
 }
 
-fn matches_signature(sig: &crate::zpkg::ir::IfaceMethodSig, func: &crate::metadata::Function) -> bool {
-    !sig.is_static && !func.is_static && func.visibility == 0 && func.type_params().is_empty()
-        && func.param_count == sig.param_types.len() + 1 && func.param_types().len() == func.param_count
-        && same_type(&sig.ret_type, &func.ret_type)
-        && sig.param_types.iter().zip(&func.param_types()[1..]).all(|(a, b)| same_type(a, b))
-}
-
 pub(crate) fn implements(ctx: &VmContext, host: &Module, td: &TypeDesc, name: &str) -> bool {
-    let Some((_, private)) = ctx.loader().private_interface_owner(td) else { return false };
+    let Some((_, private)) = ctx.loader().private_type_owner(td) else { return false };
     let Some(interface) = contract(ctx, host, &private, td, name) else { return false };
     interface.iface_methods().iter().all(|sig| {
         let key = format!("{name}#{}", sig.name);
-        let Some((_, target)) = td.vtable_index.get(&key).and_then(|&i| td.vtable.get(i)) else { return false };
-        private.function_row(target).is_some_and(|(_, func)| matches_signature(sig, func))
+        let Some(target) = slot(td, &key) else { return false };
+        instance_method(&private, td, target).is_ok_and(|(_, _, func)| matches_signature(sig, func))
     })
 }
 
@@ -57,16 +45,19 @@ pub(crate) fn invoke(
     };
     let td = receiver.type_desc();
     let _pins = ctx.heap().pin_all(args.iter().copied());
-    let (assembly, private) = ctx.loader().private_interface_owner(td)
+    let (assembly, private) = ctx.loader().private_type_owner(td)
         .ok_or_else(|| anyhow::anyhow!("Missing interface owner for {key}"))?;
     let (name, member) = key.rsplit_once('#').ok_or_else(|| anyhow::anyhow!("Invalid interface slot"))?;
     let interface = contract(ctx, host, &private, td, name)
         .ok_or_else(|| anyhow::anyhow!("Unshared interface {name}"))?;
-    let (row, func) = private_dispatch::instance_target(&private, td, key, params.len())
-        .map_err(anyhow::Error::msg)?;
+    let name = slot(td, key).ok_or_else(|| anyhow::anyhow!("Missing interface slot {key}"))?;
+    let (decl, row, func) = instance_method(&private, td, name).map_err(anyhow::Error::msg)?;
+    anyhow::ensure!(func.param_count == params.len() + 1, "Invalid interface arity {key}");
+    let (assembly, module) = decl.import.map_or((assembly, &private), |t| (t.assembly, &t.module));
     anyhow::ensure!(interface.iface_methods().iter().any(|sig| {
         sig.name == member && matches_signature(sig, func)
     }), "Incompatible interface slot {key}");
+    private_dispatch::check_body(module, row).map_err(anyhow::Error::msg)?;
     let _sync = ctx.exec().enter_no_suspend();
-    ctx.core().exec().engines.invoke_private(ctx, assembly, &private, row, args)
+    ctx.core().exec().engines.invoke_private(ctx, assembly, module, row, args)
 }

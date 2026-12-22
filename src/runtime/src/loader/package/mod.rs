@@ -50,12 +50,10 @@ pub(crate) fn decode_private(
     mut resolve: impl FnMut(&str, &str) -> Result<Option<DependencySource>>,
 ) -> Result<(Module, PrivateImports)> {
     let entry = decode_program_file(vfs, path)?;
-    let mut imports = PrivateImports {
-        package: entry.package_name.clone(),
-        declarations: entry.module.classes.iter().filter(|c| c.visibility == 0)
-            .map(|c| c.name.clone()).collect(),
-        ..Default::default()
-    };
+    let mut imports = PrivateImports::default();
+    imports.package = entry.package_name.clone();
+    imports.declarations = entry.module.classes.iter().filter(|c| c.visibility == 0)
+        .map(|c| c.name.clone()).collect();
     if !siblings { return Ok((entry.module, imports)); }
     let mut bound = std::collections::HashSet::new();
     // A renamed entry owns its manifest identity, not its file name.
@@ -69,7 +67,7 @@ pub(crate) fn decode_private(
     let mut pending: Vec<_> = entry.dependencies.into_iter().map(|dep| (0usize, dep)).collect();
     while let Some((parent, dep)) = pending.pop() {
         let file = dep.file;
-        if imports.targets.contains_key(&file) {
+        if imports.contains(&file) {
             imports.bind_symbols(&file, dep.symbols)?;
             continue;
         }
@@ -87,8 +85,7 @@ pub(crate) fn decode_private(
                 if actual != Some(package) {
                     bail!("expected dependency {package} from {requester}, found {actual:?}");
                 }
-                imports.handles.get_mut().push((format!("dependency {file}"), handle));
-                imports.targets.insert(file.clone(), target);
+                imports.bind(file.clone(), target, handle);
                 imports.bind_symbols(&file, dep.symbols)?;
                 continue;
             }
@@ -113,14 +110,15 @@ pub(crate) fn decode_private(
         pending.extend(decoded.dependencies.into_iter().map(|dep| (index, dep)));
         modules.push(decoded.module);
     }
-    let linked = if modules.len() == 1 {
+    let mut linked = if modules.len() == 1 {
         modules.pop().unwrap()
     } else {
         let mut linked = merge_modules(modules)?;
         prepare_module(&mut linked)?;
         linked
     };
-    imports.validate(&linked)?;
+    imports.link(&linked)?;
+    crate::metadata::types::link_private_bases(&mut linked, &imports)?;
     Ok((linked, imports))
 }
 

@@ -124,8 +124,19 @@ impl RuntimeLoader<'_> {
         self.state.context_registry.lock().reflection_type_by_id(id, assembly)
     }
 
-    pub(crate) fn private_interface_owner(&self, td: &TypeDesc) -> Option<(AssemblyId, Arc<Module>)> {
-        self.state.context_registry.lock().private_interface_owner(td)
+    pub(crate) fn private_type_owner(&self, td: &TypeDesc) -> Option<(AssemblyId, Arc<Module>)> {
+        self.state.context_registry.lock().private_type_owner(td)
+    }
+
+    pub(crate) fn private_receiver(&self, td: &TypeDesc) -> Option<crate::metadata::private_imports::SharedTarget> {
+        let (assembly, module) = self.private_type_owner(td)?;
+        Some(crate::metadata::private_imports::SharedTarget { assembly, module })
+    }
+
+    pub(crate) fn private_assignable(&self, expected: &TypeDesc, td: &TypeDesc) -> bool {
+        std::ptr::eq(expected, td) || self.private_receiver(td).is_some_and(|actual| {
+            crate::metadata::private_binding::assignable(&actual.module, td, expected)
+        })
     }
 
     pub(crate) fn assembly_module(&self, assembly: AssemblyId) -> Option<Arc<Module>> {

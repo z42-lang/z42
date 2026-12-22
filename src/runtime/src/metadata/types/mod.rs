@@ -3,7 +3,7 @@ mod registry;
 mod embedded_unions;
 mod constraints;
 pub(crate) use registry::{
-    build_package_type_registry, try_fixup_inheritance_after_publication,
+    link_private_bases, build_package_type_registry, try_fixup_inheritance_after_publication,
     try_fixup_inheritance_with_erased_bases, unconverged_type_names,
 };
 #[cfg(test)]

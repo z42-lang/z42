@@ -10,13 +10,19 @@ fn rejected(ctx: &VmContext, module: &Module, class: &str, message: String) -> a
 }
 
 pub(crate) fn invoke_virtual(
-    ctx: &VmContext, target: &SharedTarget, method: &str, args: &[Value],
+    ctx: &VmContext, caller: &Module, target: &SharedTarget, method: &str, args: &[Value],
 ) -> anyhow::Result<ExecOutcome> {
     let Some(Value::Object(obj)) = args.first() else { anyhow::bail!("Missing shared receiver") };
-    let (row, func) = match private_dispatch::instance_target(&target.module, obj.type_desc(), method, args.len() - 1) {
-        Ok(pair) => pair,
+    let call = match target.bind_virtual(caller, obj.type_desc(), method) {
+        Ok(call) => call,
         Err(message) => return rejected(ctx, &target.module, "Std.InvalidOperationException", message),
     };
+    let target = &call.owner;
+    let row = call.row;
+    let func = &target.module.functions[row];
+    if let Err(message) = private_dispatch::check_body(&target.module, row) {
+        return rejected(ctx, &target.module, "Std.InvalidOperationException", message);
+    }
     if !private_dispatch::shared_signature(&target.module, func, args.len()) {
         return rejected(ctx, &target.module, "Std.InvalidOperationException", format!("Unsupported shared call {method}"));
     }
@@ -34,7 +40,8 @@ pub(crate) fn invoke(
         if matches!(args.first(), Some(Value::Null)) {
             return rejected(ctx, module, "Std.NullReferenceException", format!("Null receiver for {}", func.name));
         }
-        if !args.first().is_some_and(|value| target.accepts(owner, value)) {
+        if !matches!(args.first(), Some(Value::Object(obj)) if module.type_registry.get(owner)
+            .is_some_and(|td| ctx.loader().private_assignable(td, obj.type_desc()))) {
             return rejected(ctx, module, "Std.InvalidOperationException", format!("Invalid shared receiver for {}", func.name));
         }
     }
@@ -65,7 +72,7 @@ pub(crate) fn construct(
         .map_err(anyhow::Error::msg)?;
     let mut pins = ctx.heap().pinned_roots();
     for arg in args { pins.pin(*arg); }
-    if let Err(exc) = ctx.initialization().ensure_private_init(&target.module, class) {
+    if let Err(exc) = ctx.initialization().ensure_private_construction(&target.module, td) {
         return Ok(ExecOutcome::Thrown(exc));
     }
     let obj = super::obj_new::alloc_default(ctx, td, TypeArgs::empty(), Some(ReflectedTypeKey::Definition(td.id)));

@@ -153,8 +153,10 @@ unsafe fn dispatch_vcall_common(
 
     // A plugin row belongs to its assembly's interpreter plans. Never
     // publish it as a host function id, even when the host is running JIT.
-    let imported = match (module.private.as_ref(), &obj_val) {
-        (Some(private), Value::Object(obj)) => private.imports.receiver_target(obj.type_desc()),
+    let imported = match &obj_val {
+        Value::Object(obj) if crate::metadata::private_binding::needs_external_dispatch(
+            module, obj.type_desc(), method_str,
+        ) => ctx.loader().private_receiver(obj.type_desc()),
         _ => None,
     };
     if imported.is_some() || (module.private.is_none() && matches!(&obj_val, Value::Object(obj) if shared_interface::is_plugin(ctx, obj))
@@ -169,7 +171,7 @@ unsafe fn dispatch_vcall_common(
                 args.push(*reg_ref(regs, reg)?);
             }
             match imported {
-                Some(target) => crate::exec::ops::shared_call::invoke_virtual(ctx, target, method_str, &args),
+                Some(target) => crate::exec::ops::shared_call::invoke_virtual(ctx, module, &target, method_str, &args),
                 None => shared_interface::invoke(ctx, module, method_str, &args),
             }
         })();

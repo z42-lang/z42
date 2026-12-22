@@ -463,6 +463,19 @@ impl Initialization<'_> {
 }
 
 impl Initialization<'_> {
+    /// Initialize base declarations before the derived constructor, even
+    /// when the base has no explicit instance constructor.
+    pub(crate) fn ensure_private_construction(
+        &self, module: &crate::metadata::Module, td: &crate::object::TypeDesc,
+    ) -> Result<(), crate::object::Value> {
+        let pending: Vec<_> = crate::metadata::private_binding::lineage(module, td)
+            .filter(|decl| decl.td.cctor_func().is_some()).collect();
+        for decl in pending.into_iter().rev() {
+            self.ensure_private_init(decl.module, &decl.td.name)?;
+        }
+        Ok(())
+    }
+
     /// Use the assembly's own registry even when a host type has the same
     /// name. Only the claimant executes code, without holding the map lock.
     pub(crate) fn ensure_private_init(

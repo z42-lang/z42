@@ -232,10 +232,9 @@ pub(super) unsafe extern "C" fn invoke_cold_call(
     let Some(out_outcome) = (unsafe { out_outcome.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
-    if let Some(target) = module.private.as_ref().and_then(|p| p.imports.target(&callee.name)) {
-        let Some((row, linked)) = target.module.function_row(&callee.name) else {
-            return ComponentStatus::INVALID_ARGUMENT;
-        };
+    let Ok(imported) = module.private_call(&callee.name) else { return ComponentStatus::INVALID_ARGUMENT };
+    if let Some(call) = imported {
+        let linked = call.function();
         let Some(CallArgs::Registers { regs, indices }) = (unsafe { decode_call_args(args) }) else {
             return ComponentStatus::INVALID_ARGUMENT;
         };
@@ -245,7 +244,7 @@ pub(super) unsafe extern "C" fn invoke_cold_call(
         let Some(values) = indices.iter().map(|&i| regs.get(i as usize).copied()).collect::<Option<Vec<_>>>() else {
             return ComponentStatus::INVALID_ARGUMENT;
         };
-        return match crate::exec::ops::shared_call::invoke(ctx, target, row, &values) {
+        return match crate::exec::ops::shared_call::invoke(ctx, &call.owner, call.row, &values) {
             Ok(outcome) => {
                 *out_outcome = encode_outcome(outcome);
                 ComponentStatus::OK

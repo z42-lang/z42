@@ -375,6 +375,16 @@ pub(crate) fn type_is_assignable_from(ctx: &VmContext, this: &Value, c: &Value) 
     use super::super::assemblyloadcontext::type_asm_id;
     if type_asm_id(std::slice::from_ref(c)) != AssemblyId::ROOT {
         let Some(target) = identities.0.as_ref() else { return false };
+        if matches!(identities, (Some(ReflectedTypeKey::Definition(_)), Some(ReflectedTypeKey::Definition(_)))) {
+            if let (Some(expected), Some(actual)) = (type_handle_of(this), type_handle_of(c)) {
+                if expected.class_flags & crate::zpkg::ir::CLASS_FLAG_INTERFACE == 0
+                    && expected.type_params().is_empty() && actual.type_params().is_empty()
+                {
+                    return ctx.loader().private_assignable(&expected, &actual)
+                        || visit_interfaces(ctx, c, |ty| reflected_type_key(&ty).as_ref() == Some(target));
+                }
+            }
+        }
         // A name-only walk through the root module loses the defining assembly and
         // the actual arguments of projected bases. Follow the reflected types instead.
         let mut roots = ctx.heap().pin_all([*this, *c]);
