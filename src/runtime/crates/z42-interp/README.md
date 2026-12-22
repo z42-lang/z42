@@ -11,10 +11,12 @@
 - [src/lib.rs](src/lib.rs) 与 [src/component.rs](src/component.rs)：导出 `z42_interp_init`，提供 `BaselineEngineApi`（`create_engine` / `destroy_engine` / `invoke` / `resume_frame` / `reclaim_plans`）。
 - [src/fusion.rs](src/fusion.rs) 与 [src/scalar_return.rs](src/scalar_return.rs)：基于扁平 `IrFunction` 生成块尾融合计划（`CmpBr` / `AddBr`）、`GuardedAppend` 与零建帧标量返回摘要，支持 `Z42_NO_FUSION` / `Z42_NO_TYPED_FUSION` / `Z42_FUSION_DEBUG`。
 - [src/runtime/mod.rs](src/runtime/mod.rs) 与 [src/runtime/frame.rs](src/runtime/frame.rs)：`ServiceBundle`、`BaselineEngine`（单调 `engine_id` + 无锁 TLS 计划缓存）与 `InterpFrame`（内联小帧 + TLS 寄存器池 + GC 根帧同步 + 调试/MTA 守卫）。
-- [src/exec/bytecode/](src/exec/bytecode/)（`op` / `prepare` / `dispatch` / `call_ic` / `cold`）与 [src/exec/fast_mem.rs](src/exec/fast_mem.rs)：全函数定宽 16B `BcOp` 扁平预解码与单层 PC 分发循环、双 64 位对齐寄存器读写及基于 `VmLayout` 的数组/字段/静态成员/追加内联快路径。
+- [src/exec/bytecode/](src/exec/bytecode/)（`op` / `analysis` / `prepare` / `lower` / `dispatch` / `call_ic` / `cold`）与 [src/exec/fast_mem.rs](src/exec/fast_mem.rs)：全函数定宽 16B `BcOp` 扁平预解码与单层 PC 分发循环、双 64 位对齐寄存器读写及基于 `VmLayout` 的数组/字段/静态成员/追加内联快路径。
 - [src/exec/mod.rs](src/exec/mod.rs) 与 [src/exec/instr/mod.rs](src/exec/instr/mod.rs)：完整 68-opcode 通用执行与精确回退、`execute_blocks::<DEBUG>`、异步挂起与 `resume_entry`、`ref`/`out` 写回及异常处理。
 
 在 `call_ic.rs` 中，虚调用的标量叶子路径和普通嵌套调用共用本次命中的执行计划。进入通用派发时重新执行检查，计划引用不跨安全点缓存。
+
+- [src/exec/bytecode/profile.rs](src/exec/bytecode/profile.rs) 记录线程内各执行帧的相邻派发指令。构建解释器时加 `--features opcode-profile`，默认关闭。
 
 ## 如何测试验证
 

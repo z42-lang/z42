@@ -1,0 +1,84 @@
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+// Post-rotation only. Keep the final increment (the index may be live out).
+// Clone at most 16 integer operations. No calls, traps or hidden control edges.
+internal static class IrSmallLoop {
+    public static void Run(IrFunction f) {
+        if (IrAsync.MaySuspend(f)) { return; }
+        var analysis = new IrAnalysisManager(f);
+        LoopCfg cfg = analysis.Graph();
+        if (cfg == null) { return; }
+        bool changed = false;
+        for (int h = 1; h < cfg.N; h++) {
+            if (cfg.S0[h] != h || cfg.S1[h] < 0 || cfg.S1[h] == h
+                || cfg.PredOff[h + 1] - cfg.PredOff[h] != 2) { continue; }
+            int ph = cfg.Preds[cfg.PredOff[h]];
+            if (ph >= h || cfg.S0[ph] != h || cfg.S1[ph] != cfg.S1[h]) { continue; }
+            if (IrSmallLoop._expand(analysis, f.Blocks[ph], f.Blocks[h])) {
+                // No more queries against this graph after removing its backedge.
+                changed = true;
+                break;
+            }
+        }
+        if (changed) { IrBlockCoalesce.Run(f); }
+    }
+
+    private static bool _expand(IrAnalysisManager analysis, IrBlock pre, IrBlock body) {
+        int n = body.InstrCount - 1;
+        if (n < 2 || n > 4 || pre.InstrCount < 4) { return false; }
+        var guard = pre.Instrs[pre.InstrCount - 1] as LtInstr;
+        var test = body.Instrs[n] as LtInstr;
+        var inc = body.Instrs[n - 1] as AddInstr;
+        if (guard == null || test == null || inc == null) { return false; }
+        int id = test.A.Id;
+        int bound = test.B.Id;
+        int step = inc.B.Id;
+        int fixed = analysis.Function.ParamCount;
+        if ((analysis.Function.MethodFlags & 8) != 0) { fixed++; }
+        if (id < fixed || bound < fixed || step < fixed || guard.Dst.Id < fixed || test.Dst.Id < fixed
+            || guard.A.Id != id || guard.B.Id != bound || inc.Dst.Id != id || inc.A.Id != id
+            || guard.A.Type != IrType.I32 || guard.B.Type != IrType.I32
+            || test.A.Type != IrType.I32 || test.B.Type != IrType.I32
+            || inc.A.Type != IrType.I32 || inc.Dst.Type != IrType.I32 || (inc.B.Type != IrType.I32 && inc.B.Type != IrType.I64)
+            || (pre.Term as BrCondTerm).Cond.Id != guard.Dst.Id
+            || (body.Term as BrCondTerm).Cond.Id != test.Dst.Id) { return false; }
+        int[] defs = analysis.Defs();
+        int[] reads = analysis.Reads();
+        if (defs[id] != 2 || defs[bound] != 1 || defs[step] != 1
+            || defs[guard.Dst.Id] != 1 || defs[test.Dst.Id] != 1
+            || reads[guard.Dst.Id] != 1 || reads[test.Dst.Id] != 1) { return false; }
+        for (int i = 0; i < n; i++) {
+            var op = body.Instrs[i] as IrBinInstr;
+            if (op == null || !op.IsPure() || op.Dst.Type != IrType.I32
+                || op.A.Type != IrType.I32 || (i < n - 1 && op.B.Type != IrType.I32)) { return false; }
+        }
+        long trips = IrSmallLoop._literal(pre, bound);
+        if (trips < 2L || trips > 4L || IrSmallLoop._literal(pre, id) != 0L
+            || IrSmallLoop._literal(pre, step) != 1L) { return false; }
+        int size = n * (int)trips;
+        IrInstr[] expanded = new IrInstr[size];
+        for (int i = 0; i < size; i++) {
+            IrInstr src = body.Instrs[i % n];
+            IrInstr copy = src.Clone();
+            copy.LineRef = src.LineRef;
+            expanded[i] = copy;
+        }
+        pre.InstrCount--;
+        pre.Term = new BrTerm(body.Label);
+        body.Term = new BrTerm((body.Term as BrCondTerm).FalseLabel);
+        body.Instrs = expanded;
+        body.InstrCount = size;
+        return true;
+    }
+
+    private static long _literal(IrBlock pre, int id) {
+        for (int i = 0; i < pre.InstrCount; i++) {
+            if (pre.Instrs[i] is ConstI64Instr c && c.Dst.Id == id && (c.Dst.Type == IrType.I32 || c.Dst.Type == IrType.I64)) {
+                return IrOptInfo.ConstI64Val(c);
+            }
+        }
+        return -1L;
+    }
+}

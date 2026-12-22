@@ -1,0 +1,30 @@
+class Cell { public int N; }
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Read(Cell c, int x) { return x + c.N; }
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+long Element(long[] a, int i, long x) { return a[i] + x; }
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+long Forward(long[] a, int i, long x) { return Element(a, i, x); }
+
+void Main() {
+    Cell c = new Cell();
+    c.N = 1;
+    Assert.Equal(-2147483647 - 1, Read(c, 2147483647));
+    long[] a = new long[1];
+    a[0] = 41L;
+    Assert.Equal(42L, Forward(a, 0, 1L));
+    bool caught = false;
+    try {
+        long value = Forward(a, 1, 1L);
+        Assert.Equal(0L, value);
+    } catch (IndexOutOfRangeException e) { caught = true; }
+    Assert.True(caught);
+    int i = 0;
+    int sum = 0;
+    while (i < 4) { sum += i; i++; }
+    Assert.Equal(6, sum);
+    Assert.Equal(4, i);
+}

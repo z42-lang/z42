@@ -1,5 +1,5 @@
 use super::*;
-use super::dispatch::{flush_safepoint_batch, refill_or_poll_safepoint, ExecEnv};
+use super::dispatch::{flush_safepoint_batch, refill_or_poll_safepoint, ExecEnv, COLD_RETURN};
 
 impl Program {
     #[allow(clippy::too_many_arguments)]
@@ -401,6 +401,13 @@ impl Program {
                         };
                         match outcome.kind {
                             AbiOutcomeKind::ReturnedValue => {
+                                if matches!(self.code[pc_idx], BcOp::CallRet { .. })
+                                    && frame.ref_writebacks.is_empty()
+                                {
+                                    flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
+                                    env.outcome.set(outcome);
+                                    return (COLD_RETURN, pack_sp(sp_rem, sp_init));
+                                }
                                 unsafe {
                                     fast_mem::write_reg_raw(
                                         frame.native.regs.ptr,
@@ -500,25 +507,8 @@ impl Program {
             let ov = unsafe { *regs.add(usize::from(obj)) };
             if ov.tag == value_tag::I64 {
                 let tid = layout.vcall_prim_i64_id;
-                let w0 = pic.slots[0].load(Ordering::Relaxed);
-                if tid != 0 && tid != layout.unresolved_token && w0 != VCALL_LEAF_PIC_EMPTY {
-                    let matched = if (w0 as u32) == tid {
-                        w0
-                    } else {
-                        let mut hit = 0u64;
-                        for slot in &pic.slots[1..] {
-                            let w = slot.load(Ordering::Relaxed);
-                            if (w as u32) == tid {
-                                hit = w;
-                                break;
-                            }
-                            if w == VCALL_LEAF_PIC_EMPTY {
-                                break;
-                            }
-                        }
-                        hit
-                    };
-                    if matched != 0 {
+                if tid != 0 && tid != layout.unresolved_token {
+                    if let Some(matched) = pic.lookup(tid) {
                         let (_, op, _) = ScalarIntLeaf::decode_pic_word(matched);
                         let arg = pic.arg;
                         let hit = if arg == VCALL_ARG_NONE && op == PIC_OP_IDENTITY {
@@ -590,7 +580,8 @@ impl Program {
                         }
                     }
                 }
-                if vs.args.len == 0
+                if self.vcall_leaf_pics[usize::from(site)].arg != VCALL_ARG_NONE
+                    && vs.args.len == 0
                     && ov.tag == value_tag::OBJECT
                     && !vs.field_reader_entry_ptr.is_null()
                 {
@@ -802,24 +793,7 @@ impl Program {
             if pic.arg != VCALL_ARG_INELIGIBLE {
                 if let Some(tid) = tid_opt {
                     if let Some(word) = leaf.pack_pic_word(tid) {
-                        for slot in &pic.slots {
-                            let cur = slot.load(Ordering::Relaxed);
-                            if (cur as u32) == tid {
-                                break;
-                            }
-                            if cur == VCALL_LEAF_PIC_EMPTY
-                                && slot
-                                    .compare_exchange(
-                                        VCALL_LEAF_PIC_EMPTY,
-                                        word,
-                                        Ordering::Relaxed,
-                                        Ordering::Relaxed,
-                                    )
-                                    .is_ok()
-                            {
-                                break;
-                            }
-                        }
+                        pic.insert(word);
                     }
                 }
             }

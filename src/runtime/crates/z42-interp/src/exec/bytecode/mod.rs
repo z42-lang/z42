@@ -44,10 +44,14 @@ use super::{
     run_ref_writebacks_slow, take_exception_or_fatal, throw_here, try_osr_cold, Unwind,
 };
 
+mod analysis;
+mod lower;
 mod call_ic;
 mod cold;
 mod dispatch;
 mod op;
+#[cfg(feature = "opcode-profile")]
+mod profile;
 mod prepare;
 
 use dispatch::{load_safepoint_batch, pack_sp, unpack_sp};

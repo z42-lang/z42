@@ -1,0 +1,60 @@
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+// Structural checks for optimizer tests and diagnostics. MaxReg itself can
+// be a destination before compaction. This IR is not SSA.
+public static class IrVerifier {
+    internal static void Check(IrModule m, string phase) {
+        for (int i = 0; i < m.FuncCount; i++) { IrVerifier.CheckFunction(m.Functions[i], phase); }
+    }
+
+    internal static void CheckFunction(IrFunction f, string phase) {
+        if (!IrVerifier.Validate(f)) { throw new Exception("Invalid IR in " + f.Name + " after " + phase); }
+    }
+
+    private static bool _valid(TypedReg r, int limit) {
+        return r != null && r.Id >= 0 && r.Id <= limit;
+    }
+
+    public static bool Validate(IrFunction f) {
+        if (f == null || f.BlockCount < 0 || f.MaxReg < 0 || f.ParamCount < 0) { return false; }
+        if (f.BlockCount == 0) { return f.ExcCount == 0; }
+        if (f.Blocks == null || f.BlockCount > f.Blocks.Length || f.ParamCount > f.MaxReg + 1
+            || f.ExcCount < 0 || (f.ExcCount > 0 && (f.ExcTable == null || f.ExcCount > f.ExcTable.Length))
+            || f.LocalVarCount < 0 || (f.LocalVarCount > 0 && (f.LocalVars == null || f.LocalVarCount > f.LocalVars.Length))) { return false; }
+        for (int i = 0; i < f.BlockCount; i++) {
+            var b = f.Blocks[i];
+            if (b == null || b.Label == null || !b.HasTerm || b.Term == null || b.InstrCount < 0
+                || (b.InstrCount > 0 && (b.Instrs == null || b.InstrCount > b.Instrs.Length))) { return false; }
+        }
+        for (int i = 0; i < f.BlockCount; i++) {
+            var b = f.Blocks[i];
+            if (IrLoopUtil.BlockIdx(f, b.Label) != i) { return false; }
+            if (b.Term is BrTerm br && IrLoopUtil.BlockIdx(f, br.Label) < 0) { return false; }
+            if (b.Term is BrCondTerm bc && (IrLoopUtil.BlockIdx(f, bc.TrueLabel) < 0
+                || IrLoopUtil.BlockIdx(f, bc.FalseLabel) < 0 || bc.Cond == null)) { return false; }
+            var t = b.Term.ReadReg();
+            if (t != null && !IrVerifier._valid(t, f.MaxReg)) { return false; }
+            for (int j = 0; j < b.InstrCount; j++) {
+                var ins = b.Instrs[j];
+                if (ins == null) { return false; }
+                var d = ins.DefReg();
+                if (d != null && !IrVerifier._valid(d, f.MaxReg)) { return false; }
+                for (int k = 0; k < ins.ReadCount(); k++) {
+                    if (!IrVerifier._valid(ins.ReadAt(k), f.MaxReg)) { return false; }
+                }
+            }
+        }
+        for (int i = 0; i < f.ExcCount; i++) {
+            var entry = f.ExcTable[i];
+            if (entry == null || !IrVerifier._valid(entry.CatchReg, f.MaxReg)
+                || IrLoopUtil.BlockIdx(f, entry.TryStart) < 0 || IrLoopUtil.BlockIdx(f, entry.TryEnd) < 0
+                || IrLoopUtil.BlockIdx(f, entry.CatchLabel) < 0) { return false; }
+        }
+        for (int i = 0; i < f.LocalVarCount; i++) {
+            if (f.LocalVars[i] == null || f.LocalVars[i].RegId < 0 || f.LocalVars[i].RegId > f.MaxReg) { return false; }
+        }
+        return true;
+    }
+}
