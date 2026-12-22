@@ -47,7 +47,7 @@ public sealed partial class CallEmitter {
     }
     // add-generic-methods：带方法类型实参的变体（mta = FQ 名数组，写入 CallInstr.MethodTypeArgs）。
     private TypedReg _emitCallSretAwareG(string fq, TypedReg recv, TypedReg[] args, int argCount, Z42Type retType,
-                                         string[] mta, int mtaCount) {
+                                         string[] mta, int mtaCount, TypedReg destination = null) {
         retType = this._ctx.ConcreteUnionType(retType);
         bool hasRecv = recv != null;
         bool retStruct = this._ee._isBlobStruct(retType);
@@ -58,7 +58,10 @@ public sealed partial class CallEmitter {
         int i = 0; while (i < argCount) { full[k] = args[i]; k = k + 1; i = i + 1; }
         TypedReg retHandle = null;
         if (retStruct) {
-            retHandle = this._allocReturnSlot(retType, "");
+            // 以特化后的实际调用布局为准，宽联合保留独立的返回协议。
+            bool forward = destination != null && UnionStorageLayout.WideFor(retType) == null
+                && this._ee._blobStructName(retType) == this._ctx.SretLayout;
+            retHandle = forward ? destination : this._allocReturnSlot(retType, "");
             full[k] = retHandle; k = k + 1;
         }
         int dtag = retStruct ? IrType.Void : this._ctx.ToIrType(retType);
@@ -322,7 +325,7 @@ public sealed partial class CallEmitter {
         return retStruct ? sretH : result;
     }
 
-    private TypedReg _emitNamedCall(BoundCall c) {
+    internal TypedReg _emitNamedCall(BoundCall c, TypedReg destination = null) {
         TypedReg[] args = this._emitArgs(c.Args, c.ArgCount);
         // 静态调用先查 DepIndex（stdlib；арity 键→bare 键，镜像 C# EmitStaticBoundCall）
         // path C：本包自有类（LocalClasses）恒走本地 emit，不查 DepIndex——否则当某依赖含**同短类名**
@@ -340,7 +343,7 @@ public sealed partial class CallEmitter {
                 // 只有静态这条漏了。改走同一个 sret-aware 发射器，顺带把 mta 一并交给它。
                 return this._emitCallSretAwareG(depFq, null, args, c.ArgCount, c.Type(),
                     c.MethodTypeArgCount > 0 ? this._methodTypeArgNames(c) : new string[0],
-                    c.MethodTypeArgCount);
+                    c.MethodTypeArgCount, destination);
             }
         }
         // func-typed 局部/参数值调用：`f(x)` where f 是 Locals 中的 Func 值（含泛型
@@ -379,7 +382,7 @@ public sealed partial class CallEmitter {
                 if (host != null) { ret = TypeSubst.Apply(ret, new ClassArgsMap(host)); }
             }
         }
-        return this._emitCallSretAwareG(func, null, args, c.ArgCount, ret, payload, payload.Length);
+        return this._emitCallSretAwareG(func, null, args, c.ArgCount, ret, payload, payload.Length, destination);
     }
 
     // static / base_ctor 的目标类限定：绑定期记下了类型对象（`OwnerCt`）就按它的声明 ns，否则按短名（fqn-tables 5d）。
