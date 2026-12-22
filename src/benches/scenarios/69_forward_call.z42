@@ -1,0 +1,15 @@
+// tier: full
+// The implementation stays out of line. Only the forwarding call can disappear.
+// Expected output: 3000000
+namespace Bench.ForwardCall;
+using Std.IO;
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Advance(int value, int delta) { return value + delta; }
+int Step(int value, int delta) { return Advance(value, delta); }
+
+void Main() {
+    int result = 0;
+    for (int i = 0; i < 1500000; i++) { result = Step(result, 2); }
+    Console.WriteLine(result.ToString());
+}

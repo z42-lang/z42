@@ -1,3 +1,4 @@
+using Z42.Emission;
 using Z42.IR;
 using Z42.Optimization;
 using InlineLookupBench;
@@ -164,4 +165,28 @@ void test_inline_size_limit_is_inclusive() {
     IrInline.Run(m);
     Assert.Equal(25, m.Functions[2].Blocks[0].InstrCount);
     Assert.Equal(25, m.Functions[3].Blocks[0].InstrCount);
+}
+
+[Test]
+void test_inline_identity_forwarder_only() {
+    string src = "[MethodImpl(MethodImplOptions.NoInlining)] int Diff(int x, int y) { return x - y; }"
+        + " int Step(int x, int y) { return Diff(x, y); }"
+        + " int Swap(int x, int y) { return Diff(y, x); }"
+        + " [MethodImpl(MethodImplOptions.NoInlining)] int Keep(int x, int y) { return Diff(x, y); }"
+        + " int Run(int x, int y) { return Step(x, y); }"
+        + " int Swapped(int x, int y) { return Swap(x, y); }"
+        + " int Kept(int x, int y) { return Keep(x, y); }";
+    Assert.Contains("call @Diff", IrDump.DumpFuncOpt(src, "Run", Opt.Inline));
+    Assert.Contains("call @Step", IrDump.DumpFuncOpt(src, "Run", Opt.None));
+    Assert.Contains("call @Swap", IrDump.DumpFuncOpt(src, "Swapped", Opt.Inline));
+    Assert.Contains("call @Keep", IrDump.DumpFuncOpt(src, "Kept", Opt.Inline));
+}
+
+[Test]
+void test_forwarding_updates_cached_call_counts() {
+    IrModule m = InlineLookupFixture.Make(2);
+    InlineCallees lookup = new InlineCallees(m);
+    Assert.True(lookup.IsSingleSite("leaf0"));
+    lookup.RemovedSites(new IrFunction[] { m.Functions[2] }, 0, 1);
+    Assert.False(lookup.IsSingleSite("leaf0"));
 }

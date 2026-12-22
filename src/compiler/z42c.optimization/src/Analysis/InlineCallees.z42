@@ -27,8 +27,8 @@ public sealed class InlineCallees {
         return null;
     }
 
-    // Only oversized candidates need counts. The inline whitelist never introduces
-    // a new call to a local function, but a previously small body can grow.
+    // Only oversized candidates need counts. Forwarding wrappers also add
+    // a call to their implementation when their replacement is committed.
     private StrIndex _counts;
 
     public bool IsSingleSite(string name) {
@@ -57,6 +57,11 @@ public sealed class InlineCallees {
         for (int i = start; i < end; i++) {
             string name = functions[i].Name;
             this._counts.Put(name, this._counts.Get(name) - 1);
+            IrFunction f = functions[i];
+            if (f.BlockCount == 1 && f.Blocks[0].InstrCount == 1 && f.Blocks[0].Instrs[0] is CallInstr inner) {
+                int n = this._counts.Get(inner.Func);
+                this._counts.Put(inner.Func, n < 0 ? 1 : n + 1);
+            }
         }
     }
 }
