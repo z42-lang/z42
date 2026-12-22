@@ -87,17 +87,17 @@ public sealed class IrInline {
     // 在其自身处理时把内部调用内联成了 curated 直线体，随后处理的 caller 会看到这份「已内联的」body 并可
     // 再内联它——即沿声明序向后自然传导。结果对声明序确定（同源同序 → 同输出，自举不动点成立，D7）；
     // 每函数只处理一次 + per-caller 预算 → 终止且有界。
-    public static void Run(IrModule m) {
+    public static void Run(IrModule m, bool copyProp = false) {
         InlineCallees callees = new InlineCallees(m);
         int fi = 0;
         while (fi < m.FuncCount) {
-            IrInline._inlineInto(m.Functions[fi], callees);
+            IrInline._inlineInto(m.Functions[fi], callees, copyProp);
             fi = fi + 1;
         }
     }
 
     // 把 caller 内所有合格调用点内联：Phase A 单块 callee 就地 splice；Phase B 多块 callee split+insert。
-    private static void _inlineInto(IrFunction caller, InlineCallees callees) {
+    private static void _inlineInto(IrFunction caller, InlineCallees callees, bool copyProp) {
         if (caller.BlockCount == 0) { return; }   // 抽象/extern 桩：无体
         if (IrMethodImpl.Has(caller, IrMethodImpl.NoOptimization)) { return; }   // ⑨ 体原样保留
         InlineState st = new InlineState(caller.MaxReg);
@@ -108,6 +108,12 @@ public sealed class IrInline {
         // Cloning an eligible body cannot introduce a local call. Only revisit
         // the caller if the first walk found a multi-block candidate.
         if (IrInline._inlineSingleBlock(caller, st, addrRegs, callees)) {
+            // 多块展开会把左操作数快照和唯一读拆到不同块。趁二者仍在同一块时
+            // 做局部传播。单块展开已分配新寄存器，计数数组必须覆盖这些寄存器。
+            if (copyProp) {
+                caller.MaxReg = st.RunningMax;
+                IrCopyProp.BeforeSplit(caller);
+            }
             IrInline._inlineMultiBlock(caller, st, addrRegs, callees);
         }
         if (!st.Changed) { return; }

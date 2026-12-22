@@ -218,7 +218,11 @@ internal sealed class IrCopyProp {
     // ── pass 1c: 同块单读 copy 消除（覆盖循环变量等非稳定源，如 `sum += (long)i`）──
     // 若 `d = copy s` 中 d 单赋值、全函数单读，且该唯一读在本块后续且在 s 被改写前出现（s 未被取址），
     // 直接把该读改指 s 并删除该 copy。
-    private static void _passLocalCopyProp(IrFunction f) {
+    internal static void BeforeSplit(IrFunction f) {
+        IrCopyProp._passLocalCopyProp(f, true);
+    }
+
+    private static void _passLocalCopyProp(IrFunction f, bool beforeSplit = false) {
         int[] defs = IrRegCounts.Defs(f);
         int[] reads = IrRegCounts.Reads(f);
         bool[] typeSensitive = IrCopyProp._collectTypeSensitiveReads(f);
@@ -239,7 +243,7 @@ internal sealed class IrCopyProp {
                         && d != s && defs[d] == 1 && reads[d] == 1 && !addrTaken[s]
                         && (c.Dst.Type == IrType.U64) == (c.Src.Type == IrType.U64)
                         && (c.Dst.Type == c.Src.Type || !typeSensitive[d])) {
-                        if (IrCopyProp._tryReplaceLocalUse(blk, k, d, c.Src)) {
+                        if (IrCopyProp._tryReplaceLocalUse(blk, k, d, c.Src, beforeSplit)) {
                             removed[k] = true;
                             removedCount = removedCount + 1;
                         }
@@ -262,7 +266,7 @@ internal sealed class IrCopyProp {
         }
     }
 
-    private static bool _tryReplaceLocalUse(IrBlock blk, int copyIdx, int d, TypedReg src) {
+    private static bool _tryReplaceLocalUse(IrBlock blk, int copyIdx, int d, TypedReg src, bool beforeSplit) {
         int s = src.Id;
         int m = copyIdx + 1;
         while (m < blk.InstrCount) {
@@ -272,6 +276,8 @@ internal sealed class IrCopyProp {
             while (ri < rc) {
                 TypedReg r = ins.ReadAt(ri);
                 if (r != null && r.Id == d) {
+                    // 内联尚未完成时，不改实参或接收者，保持取址与调用点判据有效。
+                    if (beforeSplit && !(ins is IrBinInstr)) { return false; }
                     ins.SetReadAt(ri, src);
                     return true;
                 }
