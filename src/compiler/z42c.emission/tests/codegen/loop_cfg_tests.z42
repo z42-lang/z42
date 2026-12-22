@@ -314,3 +314,57 @@ void test_two_equal_allocations_do_not_cover_a_third_join_edge() {
     Assert.True(complete.At(1, 4, 0) != null);
     Assert.True(complete.At(1, 1, 0) == null);
 }
+
+[Test]
+void test_licm_visits_dominating_definition_before_earlier_layout_use() {
+    var f = LoopCfgFixture.Make(5, 0);
+    f.ParamCount = 1;
+    f.MaxReg = 3;
+    var a = new TypedReg(1, IrType.I64);
+    var b = new TypedReg(2, IrType.I64);
+    f.Blocks[0].Term = new BrTerm("b1");
+    f.Blocks[1].Term = new BrCondTerm(new TypedReg(0, IrType.Bool), "b3", "b4");
+    f.Blocks[3] = new IrBlock("b3", new IrInstr[] { new ConstI64Instr(a, "5") }, 1, new BrTerm("b2"), true);
+    f.Blocks[2] = new IrBlock("b2", new IrInstr[] { new AddInstr(b, a, a) }, 1, new BrTerm("b1"), true);
+    IrLicm.Run(f, Opt.Licm, null);
+    Assert.Equal(2, f.Blocks[0].InstrCount);
+    Assert.True(f.Blocks[0].Instrs[0] is ConstI64Instr);
+    Assert.True(f.Blocks[0].Instrs[1] is AddInstr);
+    Assert.Equal(0, f.Blocks[2].InstrCount);
+}
+
+IrFunction _scaledLoop(string limit, bool observe) {
+    var f = LoopCfgFixture.Make(4, 0);
+    f.ParamCount = 1;
+    f.MaxReg = 8;
+    var sum = new TypedReg(0, IrType.I32);
+    var index = new TypedReg(1, IrType.I32);
+    var end = new TypedReg(2, IrType.I32);
+    var scale = new TypedReg(3, IrType.I32);
+    var step = new TypedReg(4, IrType.I32);
+    var cond = new TypedReg(5, IrType.Bool);
+    var tmp = new TypedReg(6, IrType.I32);
+    f.Blocks[0] = new IrBlock("b0", new IrInstr[] {
+        new ConstI64Instr(index, "0"), new ConstI64Instr(end, limit),
+        new ConstI64Instr(scale, "4"), new ConstI64Instr(step, "1")
+    }, 4, new BrTerm("b1"), true);
+    f.Blocks[1] = new IrBlock("b1", new IrInstr[] { new LtInstr(cond, index, end) },
+        1, new BrCondTerm(cond, "b2", "b3"), true);
+    f.Blocks[2] = new IrBlock("b2", new IrInstr[] {
+        new MulInstr(tmp, index, scale), new AddInstr(sum, sum, tmp), new AddInstr(index, index, step)
+    }, 3, new BrTerm("b1"), true);
+    f.Blocks[3].Term = new RetTerm(true, observe ? index : sum);
+    IrLicm.Run(f, Opt.Licm, null);
+    return f;
+}
+
+[Test]
+void test_scaled_counter_includes_final_update_and_preserves_observable_index() {
+    var f = _scaledLoop("536870911", false);
+    Assert.Equal(2, f.Blocks[2].InstrCount);
+    Assert.Equal("2147483644", (f.Blocks[0].Instrs[1] as ConstI64Instr).Text);
+    Assert.Equal("4", (f.Blocks[0].Instrs[3] as ConstI64Instr).Text);
+    Assert.Equal(1, (f.Blocks[2].Instrs[0] as AddInstr).B.Id);
+    Assert.True(_scaledLoop("536870912", false).Blocks[2].Instrs[0] is MulInstr);
+    Assert.True(_scaledLoop("8", true).Blocks[2].Instrs[0] is MulInstr);
+}

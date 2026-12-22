@@ -7,6 +7,7 @@ using Z42.IR;
 // exit back to the definition. This includes the latch on a loop backedge.
 internal sealed class IrTempLiveness {
     private IrFunction _function;
+    private IrAnalysisManager _analysis;
     private LoopCfg _cfg;
     private int[] _owner;
     private int[] _end;
@@ -14,7 +15,9 @@ internal sealed class IrTempLiveness {
     private int[] _seen;
     public int[] Last;
 
-    public IrTempLiveness(IrFunction f) {
+    public IrTempLiveness(IrAnalysisManager analysis) {
+        this._analysis = analysis;
+        IrFunction f = analysis.Function;
         this._function = f;
         this.Last = new int[f.RegTypeCount];
         this._owner = new int[f.RegTypeCount];
@@ -57,7 +60,7 @@ internal sealed class IrTempLiveness {
 
     private void _initGraph() {
         IrFunction f = this._function;
-        this._cfg = IrLoopUtil.BuildCfg(f);
+        this._cfg = this._analysis.Graph();
         this._work = new int[f.BlockCount];
         this._seen = new int[f.BlockCount];
         this._end = new int[f.BlockCount];

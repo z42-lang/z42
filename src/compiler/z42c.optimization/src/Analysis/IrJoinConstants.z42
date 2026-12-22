@@ -5,36 +5,138 @@ using Z42.IR;
 // A multi-definition integer is constant if all its writes agree and no
 // executable path from entry can read it before the first write. The normal
 // dead-branch pass prunes infeasible edges before the next simplification.
-internal static class IrJoinConstants {
+// Sparse conditional propagation on non-SSA registers. Each executable
+// definition joins the same lattice cell. A missing reaching definition,
+// address escape or unsupported producer forces the value to varying.
+internal sealed class IrJoinConstants {
+    private IrFunction _fn;
+    private LoopCfg _cfg;
+    private int[] _defs;
+    private int[] _state; // 0 pending, 1 constant, 2 varying
+    private bool[] _known;
+    private long[] _values;
+    private bool[] _live;
+    private bool[] _queued;
+    private int[] _work;
+    private int _count;
+    private int[] _first;
+    private int[] _next;
+    private int[] _user;
+    private int _used;
+
     public static void Record(IrFunction f, int[] defs, bool[] known, long[] values) {
         if (f.BlockCount < 2 || f.ExcCount != 0 || IrAsync.MaySuspend(f)) { return; }
-        int[] matches = null;
-        for (int bi = 0; bi < f.BlockCount; bi++) {
-            IrBlock b = f.Blocks[bi];
-            for (int i = 0; i < b.InstrCount; i++) {
-                ConstI64Instr c = b.Instrs[i] as ConstI64Instr;
-                if (c == null || c.Dst.Id < f.ParamCount || defs[c.Dst.Id] < 2
-                    || (c.Dst.Type != IrType.I32 && c.Dst.Type != IrType.I64)) { continue; }
-                int id = c.Dst.Id;
-                if (id >= f.RegTypeCount || f.RegTypes[id] != c.Dst.Type) { continue; }
-                if (matches == null) { matches = new int[defs.Length]; }
-                long value = IrOptInfo.ConstI64Val(c);
-                if (matches[id] == 0) { values[id] = value; }
-                if (values[id] == value) { matches[id]++; }
-            }
+        bool join = false;
+        for (int i = f.ParamCount; i < defs.Length; i++) {
+            if (defs[i] > 1) { join = true; break; }
         }
-        if (matches == null) { return; }
-        LoopCfg cfg = null;
-        for (int id = f.ParamCount; id < matches.Length; id++) {
-            // Address takes and nonliteral writes count in defs, never matches.
-            if (matches[id] == 0 || matches[id] != defs[id]) { continue; }
-            if (cfg == null) { cfg = IrLoopUtil.BuildCfg(f); }
-            if (cfg != null && IrJoinConstants._covered(f, cfg, id)) { known[id] = true; }
+        if (!join) { return; }
+        var pass = new IrJoinConstants();
+        pass._fn = f;
+        pass._defs = defs;
+        pass._cfg = new IrAnalysisManager(f).Graph();
+        if (pass._cfg == null) { return; }
+        pass._known = new bool[defs.Length];
+        pass._values = new long[defs.Length];
+        pass._index();
+        pass._enqueue(0);
+        while (pass._count > 0) {
+            pass._count--;
+            int bi = pass._work[pass._count];
+            pass._queued[bi] = false;
+            pass._visit(bi);
+        }
+        for (int i = f.ParamCount; i < defs.Length; i++) {
+            if (pass._known[i] && f.RegTypes[i] != IrType.Bool) { known[i] = true; values[i] = pass._values[i]; }
         }
     }
 
-    // Traverse only the subgraph where the value is still undefined. Each
-    // block enters the worklist at most once, including on loop backedges.
+    private void _index() {
+        IrFunction f = this._fn;
+        int n = this._defs.Length;
+        this._state = new int[n];
+        this._first = new int[n];
+        this._work = new int[f.BlockCount];
+        this._live = new bool[f.BlockCount];
+        this._queued = new bool[f.BlockCount];
+        for (int i = 0; i < n; i++) {
+            if (i < f.ParamCount || i >= f.RegTypeCount || this._defs[i] == 0) { this._state[i] = 2; }
+        }
+        int cap = 1 + f.BlockCount;
+        for (int b = 0; b < f.BlockCount; b++) {
+            IrBlock blk = f.Blocks[b];
+            for (int i = 0; i < blk.InstrCount; i++) { cap += blk.Instrs[i].ReadCount(); }
+        }
+        this._next = new int[cap];
+        this._user = new int[cap];
+        for (int b = 0; b < f.BlockCount; b++) {
+            IrBlock blk = f.Blocks[b];
+            for (int i = 0; i < blk.InstrCount; i++) {
+                IrInstr ins = blk.Instrs[i];
+                if (ins is LoadLocalAddrInstr addr) { this._state[addr.Slot.Id] = 2; }
+                for (int j = 0; j < ins.ReadCount(); j++) { this._link(ins.ReadAt(j), b); }
+            }
+            if (blk.HasTerm) { this._link(blk.Term.ReadReg(), b); }
+        }
+    }
+
+    private void _link(TypedReg r, int b) {
+        if (r == null || r.Id < 0 || r.Id >= this._first.Length) { return; }
+        this._used++;
+        this._next[this._used] = this._first[r.Id];
+        this._user[this._used] = b;
+        this._first[r.Id] = this._used;
+    }
+
+    private void _enqueue(int b) {
+        if (b < 0 || this._queued[b]) { return; }
+        this._live[b] = true;
+        this._queued[b] = true;
+        this._work[this._count] = b;
+        this._count++;
+    }
+
+    private void _visit(int b) {
+        IrBlock blk = this._fn.Blocks[b];
+        for (int i = 0; i < blk.InstrCount; i++) {
+            IrInstr ins = blk.Instrs[i];
+            TypedReg dst = ins.DefReg();
+            if (dst != null && dst.Id >= 0 && this._state[dst.Id] != 2) { this._evaluate(ins, dst); }
+        }
+        int t = this._cfg.S0[b];
+        int e = this._cfg.S1[b];
+        if (blk.HasTerm && blk.Term is BrCondTerm br && this._known[br.Cond.Id]) {
+            if (this._values[br.Cond.Id] == 0L) { t = -1; } else { e = -1; }
+        }
+        if (t >= 0 && !this._live[t]) { this._enqueue(t); }
+        if (e >= 0 && !this._live[e]) { this._enqueue(e); }
+    }
+
+    private void _evaluate(IrInstr ins, TypedReg dst) {
+        int id = dst.Id;
+        int tag = dst.Type;
+        bool valid = this._fn.RegTypes[id] == tag && (tag == IrType.I32 || tag == IrType.I64 || tag == IrType.Bool);
+        long value = 0L;
+        if (valid) {
+            IrInstr v = ins;
+            if (v is IrBinInstr) { v = IrOptInfo.TryConstFold(ins, this._known, this._values); }
+            if (v is ConstI64Instr && tag != IrType.Bool) { value = IrOptInfo.ConstI64Val(v); }
+            else if (v is ConstBoolInstr cb && tag == IrType.Bool) { if (cb.Value) { value = 1L; } }
+            else if (v is CopyInstr cp && cp.Src.Type == tag && this._known[cp.Src.Id]) { value = this._values[cp.Src.Id]; }
+            else { valid = false; }
+        }
+        if (valid && this._state[id] == 1 && this._values[id] == value) { return; }
+        if (this._state[id] == 1) { valid = false; }
+        if (valid && this._defs[id] > 1) { valid = IrJoinConstants._covered(this._fn, this._cfg, id); }
+        this._state[id] = valid ? 1 : 2;
+        this._known[id] = valid;
+        this._values[id] = value;
+        for (int p = this._first[id]; p != 0; p = this._next[p]) {
+            int b = this._user[p];
+            if (this._live[b]) { this._enqueue(b); }
+        }
+    }
+
     private static bool _covered(IrFunction f, LoopCfg cfg, int id) {
         bool[] seen = new bool[f.BlockCount];
         int[] work = new int[f.BlockCount];
@@ -48,11 +150,11 @@ internal static class IrJoinConstants {
             bool defined = false;
             for (int i = 0; i < b.InstrCount; i++) {
                 IrInstr ins = b.Instrs[i];
-                if (ins is ConstI64Instr c && c.Dst.Id == id) { defined = true; break; }
                 for (int j = 0; j < ins.ReadCount(); j++) {
                     TypedReg r = ins.ReadAt(j);
                     if (r != null && r.Id == id) { return false; }
                 }
+                if (IrOptInfo.DstId(ins) == id) { defined = true; break; }
             }
             if (defined) { continue; }
             if (!b.HasTerm) { return false; }

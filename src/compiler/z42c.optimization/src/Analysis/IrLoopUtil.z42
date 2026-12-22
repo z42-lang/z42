@@ -191,7 +191,7 @@ public sealed class IrLoopUtil {
 
     // 从入口迭代 DFS，返回逆后序在 order 中的起点。rank 暂存栈帧的后继游标，
     // 正数为出栈后的一基逆后序编号，0 为未访问。缺失标签沿用无边语义。
-    private static int _reversePostorder(LoopCfg cfg, int[] stack, int[] order, int[] rank) {
+    internal static int ReversePostorder(LoopCfg cfg, int[] stack, int[] order, int[] rank) {
         int start = cfg.N;
         int top = 0;
         stack[0] = 0;
@@ -247,7 +247,7 @@ public sealed class IrLoopUtil {
         int[] stack = new int[n];
         int[] order = new int[n];
         int[] rank = new int[n];
-        int start = IrLoopUtil._reversePostorder(cfg, stack, order, rank);
+        int start = IrLoopUtil.ReversePostorder(cfg, stack, order, rank);
         int[] parent = IrLoopUtil._immediateDominators(cfg, order, rank, start);
         // 复用逆后序工作区存子链，入口不会成为子节点，故 0 可作链尾。
         int[] first = order;

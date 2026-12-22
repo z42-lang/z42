@@ -55,12 +55,13 @@ public sealed class IrOptPipeline {
             IrOptPipeline._simplify(f, optSet);
         }
         // pass: licm —— 循环不变量外提
+        var analysis = new IrAnalysisManager(f);
         if (Opt.Has(optSet, Opt.Licm) || Opt.Has(optSet, Opt.ReadonlyLoad) || Opt.Has(optSet, Opt.PureCall)) {
-            IrLicm.Run(f, optSet, pureTable);
+            IrLicm.RunWith(analysis, optSet, pureTable);
         }
         // pass: cse —— 块内公共子表达式消除
         if (Opt.Has(optSet, Opt.Cse) || Opt.Has(optSet, Opt.ReadonlyLoad) || Opt.Has(optSet, Opt.PureCall)) {
-            IrCse.Run(f, optSet, pureTable);
+            IrCse.Run(analysis, optSet, pureTable);
         }
         // pass: temp-DCE —— 从当前 IR 重算读计数；参数寄存器 live-out
         if (Opt.Has(optSet, Opt.Dce)) {
