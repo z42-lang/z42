@@ -164,6 +164,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                             self.builder.ins().iconst(types::I64, 0),
                         )
                     };
+                    // The last executed index is at most len - 1. Keep
+                    // signed 32-bit wraparound on the checked path.
+                    if bce.body_idx != bce.latch_idx && self.reg_types[bce.idx_reg as usize] == IrType::I32 {
+                        let safe = self.builder.ins().icmp_imm_s(
+                            IntCC::UnsignedLessThanOrEqual, bound_len, i32::MAX as i64,
+                        );
+                        ok = self.builder.ins().band(ok, safe);
+                    }
                     for &extra_arr in active_extra {
                         if let Some((_, elen, ewidth)) = self.lookup_hoisted_array(extra_arr) {
                             let req_w = bce
