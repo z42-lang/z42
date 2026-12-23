@@ -1,0 +1,114 @@
+namespace Z42.Emission;
+
+using Z42.Semantics;
+using Z42.Symbols;
+using Z42.IR;
+using Z42.IR.BinaryFormat;
+
+public sealed partial class ExprEmitter {
+    // zbc tag → IrType（供 _copyRegion 临时寄存器类型；ref 类 Str/Object/Array → Ref）。
+    internal int _tagToIrType(int tag) {
+        if (tag == Tag.Bool) { return IrType.Bool; }
+        if (tag == Tag.I8)  { return IrType.I8; }
+        if (tag == Tag.I16) { return IrType.I16; }
+        if (tag == Tag.I32) { return IrType.I32; }
+        if (tag == Tag.I64) { return IrType.I64; }
+        if (tag == Tag.U8)  { return IrType.U8; }
+        if (tag == Tag.U16) { return IrType.U16; }
+        if (tag == Tag.U32) { return IrType.U32; }
+        if (tag == Tag.U64) { return IrType.U64; }
+        if (tag == Tag.F32) { return IrType.F32; }
+        if (tag == Tag.F64) { return IrType.F64; }
+        if (tag == Tag.Char) { return IrType.Char; }
+        if (tag == Tag.Str) { return IrType.Str; }
+        return IrType.Ref;
+    }
+
+
+
+
+    // FQ 运行期类型名：prim→关键字 / array→`_arrayElemName(elem)[]` / class·iface→QualifyClass /
+    // instantiated→QualifyClass(def)（args 另发）/ generic-param→裸名（镜像 C# Z42TypeName）。
+    internal string _typeofName(Z42Type t) {
+        if (t is Z42ArrayType) { return this._arrayElemName((t as Z42ArrayType).Elem) + "[]"; }
+        // unify-value-types Phase 1：翻转后内建（int→Z42ClassType(Int32)）的 typeof 名须回到历史
+        // Z42PrimType 拼写（PrimModel.Keyword: Int32→"int"），而非 QualifyClass 的 FQ "Std.Int32"。
+        if (t is Z42ClassType) { int _c = t.PrimCode(); if (_c >= 0) { return PrimModel.KeywordOfCode(_c); } }
+        if (t is Z42ClassType) { return this._ctx.QualifyType(t, t.Name()); }
+        if (t is Z42InterfaceType) { return this._ctx.QualifyType(t, t.Name()); }
+        if (t is Z42InstantiatedType) { return this._ctx.QualifyType(t, (t as Z42InstantiatedType).Def.Name()); }
+        // 函数类型：委托名 + 成分（`Std.Func<int,int>`），与身份名同一拼写（`LayoutKey.OfFunc`）。
+        if (t is Z42FuncType) {
+            string fk = LayoutKey.OfFunc(t as Z42FuncType);
+            if (fk != "") { return fk; }
+        }
+        // fix-emit-zbc-swallows-diagnostics：未解析类型的内部哨兵**不得以尖括号形态**进 IR。
+        // `Z42UnknownType.Name()` 是字面串 `<unknown>`，落到下面的 `t.Name()` 后被 intern 进 zbc
+        // 的字符串池；运行期 `make_type_from_name` 见它 `<` 开头 `>` 结尾 → **误判为构造泛型**，
+        // 拆出 base="" 去造类型 → 得到 Name/FullName 全空、GetMethods()==0、BaseType==null 的
+        // 「非 null 但全空」Type（指纹：GetGenericArguments().Length == 1，实参为 "unknown"）。
+        // 沿用仓库既有约定 —— `FunctionEmitter` 的 SIGS 拼写早已是 `<unknown>` → `"unknown"` ——
+        // 去掉尖括号即让运行期无法再把它当泛型解析。
+        //
+        // 注：类型未解析时 `_chkTypeRef` 已 raise E0443，且 P1 落地后有错即不写产物，故正常路径
+        // 走不到这里；本分支是**纵深防御**，防「未来某条路径在有错状态下仍继续 emit」。
+        if (t is Z42UnknownType) { return "unknown"; }
+        return t.Name();
+    }
+
+    // typeof 实参侧 FQ 名（add-reflection-nested-generic-args）：构造泛型实参递归产**带尖括号**
+    // 的完整名 `Box<Pair<int,string>>`，让 runtime `make_type_from_name` 解析尖括号 → 嵌套构造
+    // Type（其 GetGenericArguments 再递归）。此前 instantiated 实参被 `_typeofName` 压成裸定义名
+    // `"Pair"`、内层 args 丢失。顶层与嵌套实参同款递归；非泛型实参复用 `_typeofName` 叶子名。
+    // 无 zbc/zpkg 格式改动（TypeofInstr 仍携 string[]，仅实参串内容带括号）。
+    internal string _typeofArgName(Z42Type t) {
+        if (t is Z42InstantiatedType) {
+            Z42InstantiatedType it = t as Z42InstantiatedType;
+            string s = this._ctx.QualifyType(it, it.Def.Name()) + "<";
+            int k = 0;
+            while (k < it.ArgCount) { if (k > 0) { s = s + ","; } s = s + this._typeofArgName(it.TypeArgs[k]); k = k + 1; }
+            return s + ">";
+        }
+        // 构造泛型接口同理带实参（`IFoo<int>`）：`_typeofName` 给的是裸名（`Name()` 刻意不带实参），
+        // 作实参时会让 `List<IFoo<int>>` 与 `List<IFoo<string>>` 落成同一个名字。
+        if (t is Z42InstantiatedInterfaceType) {
+            Z42InstantiatedInterfaceType ii = t as Z42InstantiatedInterfaceType;
+            string s2 = this._typeofName(ii) + "<";
+            int j = 0;
+            while (j < ii.ArgCount) { if (j > 0) { s2 = s2 + ","; } s2 = s2 + this._typeofArgName(ii.TypeArgs[j]); j = j + 1; }
+            return s2 + ">";
+        }
+        return this._typeofName(t);
+    }
+
+
+    // cast 目标是否为类（Z42ClassType / Z42InstantiatedType）——field.get / instance-call 在
+    // cast-to-class receiver 上结果 tag → Unknown 的门（G19a；prim/array/iface cast 不触发）。
+    private static bool _isClassCast(Z42Type t) {
+        return (t is Z42ClassType) || (t is Z42InstantiatedType);
+    }
+
+    // receiver 表达式是否处于 cast-to-class 的「Unknown 链」上（镜像 C#：cast-to-class 的
+    // field/method 结果语义类型 Unknown，链式 `(x as T).f.Name()` 整条 Unknown）。结构化沿
+    // member.Target / call.Receiver 递归——只穿 cast→field→call 链，不误判同 REGT-Unknown 的
+    // 无关寄存器（REGT-tag 传播曾过度匹配 522 处）。BoundIdent/param/this 等非链节点 → false。
+    internal bool _castUnknownChain(BoundExpr e) {
+        if ((e is BoundCast) && ExprEmitter._isClassCast(e.Type())) { return true; }
+        if (e is BoundMember) { return this._castUnknownChain((e as BoundMember).Target); }
+        if (e is BoundCall) {
+            BoundCall bc = e as BoundCall;
+            if (bc.Receiver != null) { return this._castUnknownChain(bc.Receiver); }
+        }
+        return false;
+    }
+
+    // feat/delegate-base-class：收者是委托族——函数类型本身，或经 `(Delegate)` 上转后的
+    // **stdlib** Delegate 类（Namespace 判据排除用户自造同名类；本地/导入两侧都填 Std）。
+    // CallEmitter（成员调用路）与 AccessEmitter（属性读路）共用。
+    internal bool _isDelegateFamilyRecv(Z42Type t) {
+        if (t is Z42FuncType) { return true; }
+        Z42ClassType dc = t as Z42ClassType;
+        return dc != null && dc.Name() == "Delegate" && dc.Namespace == "Std";
+    }
+
+}

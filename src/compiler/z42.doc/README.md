@@ -6,6 +6,9 @@
 Rust 运行时的索引）一并并入。命令行与打印在 z42d（`src/toolchain/devtools`）。
 
 ## 功能索引
+
+[解析](src/Parsing/) 生成 [文档模型](src/Model/)，由 [索引](src/Indexing/)、[查询和校验](src/Analysis/) 及 [渲染](src/Rendering/) 使用。
+
 | 功能 | 入口 |
 |------|------|
 | 一次查询（选项 → 输出文本 + 退出码） | `DocQuery.Run(DocQueryOptions)` |
@@ -34,17 +37,17 @@ Rust 运行时的索引）一并并入。命令行与打印在 z42d（`src/toolc
 ## 核心文件
 | 文件 | 职责 |
 |------|------|
-| `src/DocItem.z42` | 索引条目（Doc ID / 种类 / 签名 / 位置 / 可见性 / doc 原文）与 `DocKind` |
-| `src/DocParser.z42` | doc 原文 → `DocComment`（摘要 / 正文 / `@tag` / 链接 / 示例），`DocComment` / `DocTag` / `DocExample` 模型 |
-| `src/DocMd.z42` | 包索引 → reference 包页 markdown（页首 / 标题 / 签名总览块 / 成员参数表 / 异常 / 示例） |
-| `src/SyntaxIndexer.z42` | AST → 条目：Doc ID、默认可见性、impl 方法并入目标类型 |
-| `src/DocSig.z42` | 声明 → 单行签名（含默认值的源码写法） |
-| `src/DocIndex.z42` | 条目集合与查询：四级名字解析、成员、搜索 |
-| `src/DocFormat.z42` | 文本 / JSON 输出 |
-| `src/SourceTree.z42` | 索引根定位、源文件遍历、按最近的清单归包 |
-| `src/IndexCache.z42` | 增量缓存（核对大小、修改时间和包名，仅复用早于缓存的文件）；条目行读写（外部索引复用） |
-| `src/ExternalIndex.z42` | 读 `artifacts/doc/*.idx`（Rust 运行时条目，`xtask build docs index` 产出）并检查过期 |
-| `src/DocQuery.z42` | 查询编排 |
+| `src/Model/DocItem.z42` | 索引条目（Doc ID / 种类 / 签名 / 位置 / 可见性 / doc 原文）与 `DocKind` |
+| `src/Parsing/DocParser.z42` | doc 原文 → `DocComment`（摘要 / 正文 / `@tag` / 链接 / 示例），`DocComment` / `DocTag` / `DocExample` 模型 |
+| `src/Rendering/DocMd.z42` | 包索引 → reference 包页 markdown（页首 / 标题 / 签名总览块 / 成员参数表 / 异常 / 示例） |
+| `src/Indexing/SyntaxIndexer.z42` | AST → 条目：Doc ID、默认可见性、impl 方法并入目标类型 |
+| `src/Model/DocSig.z42` | 声明 → 单行签名（含默认值的源码写法） |
+| `src/Indexing/DocIndex.z42` | 条目集合与查询：四级名字解析、成员、搜索 |
+| `src/Model/DocFormat.z42` | 文本 / JSON 输出 |
+| `src/Indexing/SourceTree.z42` | 索引根定位、源文件遍历、按最近的清单归包 |
+| `src/Indexing/IndexCache.z42` | 增量缓存（核对大小、修改时间和包名，仅复用早于缓存的文件）；条目行读写（外部索引复用） |
+| `src/Indexing/ExternalIndex.z42` | 读 `artifacts/doc/*.idx`（Rust 运行时条目，`xtask build docs index` 产出）并检查过期 |
+| `src/Analysis/DocQuery.z42` | 查询编排 |
 
 ## 依赖关系
 `z42c.core`、`z42c.syntax`。被 z42d（`src/toolchain/devtools`）以 path 依赖引用并复制进其程序目录。

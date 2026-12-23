@@ -1,0 +1,63 @@
+namespace Z42.Pipeline;
+
+using Z42.Core;
+using Z42.Emission;
+
+public static partial class PackageCompile {
+    // 加载 [plugins] zpkg → 对每个已 parse 的 CU 跑 AnalyzerDriver → 诊断合入 cms[i]（PR3a-load）。
+    // 某个 `using` 的名字是否可接受。三条，缺一条就会误伤真实代码：
+    //   ① 相等 —— 就是一个已知命名空间。
+    //   ② **父命名空间算已知**（存在某已知 ns 以 `<ns>.` 开头）—— 否则 `using Std;` 会在
+    //      只注册了 `Std.IO`/`Std.Text` 的世界里误报。
+    //   ③ **去掉最后一段之后是已知命名空间** —— 因为 z42 允许 `using <类型全名>`：
+    //      `Std.Math` 看着像命名空间，其实是 `namespace Std` 里的 `class Math`（REPL 的默认
+    //      usings 就带着它，examples 门禁实测因此判红）。此类 using 当前被静默接受并忽略。
+    //      ⇒ **本诊断只管「命名空间部分整个不存在」**；最后一段拼错属于类型层面，是 E0443 的活。
+    private static bool _usingAcceptable(string ns, string[] known, int n) {
+        string pfx = ns + ".";
+        int i = 0;
+        while (i < n) {
+            string k = known[i];
+            if (k == ns) { return true; }                                  // ①
+            if (k.Length > pfx.Length && k.StartsWith(pfx)) { return true; }   // ②
+            i = i + 1;
+        }
+        int dot = ns.LastIndexOf('.');                                     // ③
+        if (dot > 0) {
+            string head = ns.Substring(0, dot);
+            int j = 0;
+            while (j < n) {
+                if (known[j] == head) { return true; }
+                j = j + 1;
+            }
+        }
+        return false;
+    }
+
+
+
+
+    // 零发现的消息：把「声明了哪些」摆出来，再给两条成因与各自的处置。
+    private static string _noHandlersMessage(CompileInputs inp) {
+        string list = "";
+        int i = 0;
+        while (i < inp.AnalyzerZpkgCount) {
+            list = list + (i > 0 ? "、" : "") + "`" + inp.AnalyzerZpkgs[i] + "`";
+            i = i + 1;
+        }
+        return "[plugins] 声明的插件 zpkg 里没有发现任何 analyzer / generator："
+            + list + "。加载是成功的、头里也标着 analyzer / generator，但其中的类型对不上当前的契约接口"
+            + " —— 它由另一代编译器编出；用当前工具链重建该插件工程即可。";
+    }
+
+    // 把 analyzer 诊断 append 进 CompiledModuleZ（格式镜像 IrDump BuildModule*）。仅 Error 级增 ErrorCount
+    // （analyzer 默认 Warning → 不 fail 编译，仅可见）。
+    private static void _mergeDiags(CompiledModuleZ cm, DiagnosticBag bag) { cm.AddAll(bag); }
+
+    private static int _errorCount(CompiledModuleZ[] cms, int srcCount) {
+        int total = 0;
+        int i = 0;
+        while (i < srcCount) { if (cms[i].ErrorCount > 0) { total = total + cms[i].ErrorCount; } i = i + 1; }
+        return total;
+    }
+}

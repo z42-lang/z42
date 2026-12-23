@@ -1,0 +1,41 @@
+namespace Z42.Project;
+
+using Std.Toml;
+
+public static partial class ManifestLoader {
+    // ── [dependencies] / [workspace.dependencies] ────────────────────────────
+    private static DepEntry[] _parseDeps(TomlValue parent, string key) {
+        TomlValue table = null;
+        if (!parent.TryGet(key, ref table)) { return new DepEntry[0]; }
+        return ManifestLoader._dependencyTable(table, false);
+    }
+
+    private static DepEntry[] _dependencyTable(TomlValue table, bool exported) {
+        string[] keys = table.Keys();
+        DepEntry[] deps = new DepEntry[keys.Length];
+        for (int i = 0; i < keys.Length; i++) {
+            deps[i] = ManifestLoader._dependency(keys[i], table.Get(keys[i]), exported);
+        }
+        return deps;
+    }
+
+    // 普通依赖和显式插件读取 deploy。导出插件只额外读取 internal。
+    private static DepEntry _dependency(string name, TomlValue value, bool exported) {
+        if (!value.IsTable()) { return new DepEntry(name, value.AsString(), ""); }
+        string version = "";
+        string path = "";
+        value.TryGetValue<string>("version", ref version);
+        value.TryGetValue<string>("path", ref path);
+        var entry = new DepEntry(name, version, path);
+        if (exported) {
+            bool grant = false;
+            value.TryGetValue<bool>("internal", ref grant);
+            entry.Internal = grant;
+        } else {
+            string deploy = "";
+            value.TryGetValue<string>("deploy", ref deploy);
+            entry.Deploy = deploy;
+        }
+        return entry;
+    }
+}

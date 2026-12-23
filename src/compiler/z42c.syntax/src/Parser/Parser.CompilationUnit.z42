@@ -1,0 +1,224 @@
+namespace Z42.Syntax;
+
+using Z42.Core;
+
+public sealed partial class Parser {
+    // reject-using-after-decl：`using` / `global using` / `using X = T;` 必须排在文件里所有类型 / 函数声明之前
+    // （对齐 C# CS1529）。此前写在声明之后也照常生效（作用到整个文件，包括上面的声明），读者从文件顶部看不出
+    // 某个名字从哪来。只报错、照常收下这条 using（不级联出「undefined」）。与 `namespace` 的相对顺序仍不限。
+    private void _chkUsingPos(bool sawTypeDecl, string what, Span sp) {
+        if (!sawTypeDecl) { return; }
+        this._diags.Error(DiagnosticCodes.UsingAfterDeclaration, "`" + what + "` must appear before any type or function declaration in the file"
+            + " — move it to the top of the file", sp);
+    }
+
+    // ════ 顶层声明 ══════════════════════════════════════════════════════════
+    [Suppress("style.fnLinesHard", "103 body lines；拆分见 code-organization.md")]
+    public CompilationUnit ParseCompilationUnit() {
+        Span cusp = this._peek().Span;
+        bool hasNs = false;
+        string ns = "";
+        // fix-multiple-file-scoped-namespaces：是否已解析过**类型/函数**声明（using / using alias /
+        // global using 不算——它们本来就允许排在 `namespace` 前后）。用于判 `namespace` 位置是否合法。
+        bool sawTypeDecl = false;
+        Decl[] decls = new Decl[16];
+        int n = 0;
+        while (this._peek().Kind != TokenKind.Eof) {
+            int k = this._peek().Kind;
+            // PR3c：顶层声明列表边界的 `#suppress`/`#restore`（可圈定整个顶层声明）。非指令的 `#` 落回错误路径。
+            if (k == TokenKind.Hash) {
+                if (this._tryParseSuppressDirective()) { continue; }
+            }
+            if (k == TokenKind.Namespace) {
+                // fix-multiple-file-scoped-namespaces：z42 的编译单元只有**一个**命名空间
+                // （`CompilationUnit.Namespace` 是单值），而本分支在顶层声明循环里，此前每命中一次
+                // 就把 `ns` 整个覆盖掉、且不报任何错 ⇒ 写多个 `namespace X;` 会**静默 last-wins**：
+                // 声明在 `namespace First;` 底下的类被登记进最后那个 ns，连限定名都随之解析错
+                // （实测 `A.Helper.Who()` 打印的是 B 的实现）。同理，`namespace` 写在类声明**之后**
+                // 也会静默回溯生效。两种都不是「少报一条诊断」，是**解析到错误的类型**。
+                //
+                // z42 只支持文件级 `namespace X;`（块形式 `namespace X { }` 是 parse 错误），
+                // 所以这里的正确行为是**拒绝编译器表示不了的写法**，对齐 C# 的 CS8907/CS8955。
+                // 恢复策略：保留**第一个** ns（读者对文件顶部那一行的直觉），不被后来者覆盖。
+                Span nssp = this._peek().Span;
+                this._advance();
+                string nsName = this._declP._parseQualifiedName();
+                this._expectSemi();
+                if (hasNs) {
+                    this._diags.Error(DiagnosticCodes.FileScopedNamespaceMisplaced,
+                        "a file may declare only one namespace (`" + ns + "` was already declared above)"
+                        + " — split the file, or move all declarations under a single namespace", nssp);
+                } else if (sawTypeDecl) {
+                    this._diags.Error(DiagnosticCodes.FileScopedNamespaceMisplaced,
+                        "`namespace` must appear before any type or function declaration in the file", nssp);
+                    ns = nsName; hasNs = true;
+                } else {
+                    ns = nsName; hasNs = true;
+                }
+                continue;
+            }
+            // add-global-using：`global`（上下文 token，非关键字）+ `using` → 包级 using。
+            // 置于普通 using 判定前——`global` 是 Identifier，仅在紧跟 `using` 时特判。
+            if (k == TokenKind.Identifier && this._peek().Text == "global" && this._peekAt(1).Kind == TokenKind.Using) {
+                Span gsp = this._peek().Span;
+                this._chkUsingPos(sawTypeDecl, "global using", gsp);
+                this._advance();   // global
+                this._advance();   // using
+                string gn = this._declP._parseQualifiedName(); this._expectSemi();
+                UsingDecl gu = new UsingDecl(gn, gsp); gu.IsGlobal = true;
+                decls = this._declP._growDecls(decls, n); decls[n] = gu; n = n + 1;
+                continue;
+            }
+            if (k == TokenKind.Using) {
+                Span usp = this._peek().Span;
+                this._chkUsingPos(sawTypeDecl, "using", usp);
+                this._advance();
+                // add-type-alias：`using Id = Type;`——`using` 后 Identifier 紧跟 `=` → 类型别名。
+                if (this._peek().Kind == TokenKind.Identifier && this._peekAt(1).Kind == TokenKind.Eq) {
+                    Token an = this._peek();
+                    this._advance();   // Id
+                    this._advance();   // =
+                    TypeExpr at = this._typeP._parseType();
+                    this._expectSemi();
+                    decls = this._declP._growDecls(decls, n); decls[n] = new UsingAliasDecl(an.Text, at, usp); n = n + 1;
+                    continue;
+                }
+                string un = this._declP._parseQualifiedName(); this._expectSemi();
+                decls = this._declP._growDecls(decls, n); decls[n] = new UsingDecl(un, usp); n = n + 1;
+                continue;
+            }
+            int docTok = this._pos;
+            AttrList attrs = this._declP._parseAttributes();
+            int docAfterAttrs = this._pos;
+            string mods = this._declP._parseModifiers();
+            int dk = this._peek().Kind;
+            bool isUnion = dk == TokenKind.Identifier && DeclParser.IsUnionDeclaration(this._lx, this._pos);
+            // access-top-scope：顶层 class/struct/interface/enum/delegate 放行 private/protected——
+            // private=本文件、protected=本命名空间。protected 要求文件声明了 namespace：空 ns 等价
+            // internal，会静默骗过「收窄」意图，声明期拒绝（E0442 转生）。顶层函数无引用点强制管线，
+            // 维持 E0442（complete-class-access-control ③ 的收窄面）。嵌套类型/成员经 MemberParser
+            // 不走此路径。
+            int modsF = Mod.Parse(mods);
+            if (dk == TokenKind.Class || dk == TokenKind.Struct || dk == TokenKind.Interface
+                || dk == TokenKind.Enum || dk == TokenKind.Delegate || isUnion) {
+                if (Mod.Has(modsF, Mod.Protected) && !hasNs) {
+                    this._diags.Error(DiagnosticCodes.TopLevelAccessModifier,
+                        "top-level `protected` is namespace-scoped: this file must declare a `namespace` first",
+                        this._peek().Span);
+                }
+            } else if (this._isTypeKeyword(dk) || dk == TokenKind.Identifier || dk == TokenKind.LParen || dk == TokenKind.Async) {
+                if (Mod.Has(modsF, Mod.Private) || Mod.Has(modsF, Mod.Protected)) {
+                    this._diags.Error(DiagnosticCodes.TopLevelAccessModifier,
+                        "top-level functions accept neither private nor protected (use internal or public)",
+                        this._peek().Span);
+                }
+            }
+            Decl d = new UsingDecl("<error>", this._peek().Span);
+            bool ok = true;
+            if (dk == TokenKind.Class || dk == TokenKind.Struct || dk == TokenKind.Interface) {
+                string kind = "class";
+                if (dk == TokenKind.Struct) { kind = "struct"; }
+                else if (dk == TokenKind.Interface) { kind = "interface"; }
+                d = this._declP._parseTypeDecl(mods, kind, attrs, docTok);   // add-record-attribute：传 attrs 供位置参数就地判 [Record]；param-docs：docTok 透传
+            } else if (dk == TokenKind.Impl) {
+                d = this._declP._parseImplDecl(mods);
+            } else if (dk == TokenKind.Enum) {
+                d = this._declP._parseEnum(mods);
+            } else if (dk == TokenKind.Delegate) {
+                d = this._declP._parseDelegate(mods);
+            } else if (isUnion) {
+                d = this._declP._parseUnion(mods);
+            } else if (this._isTypeKeyword(dk) || dk == TokenKind.Identifier || dk == TokenKind.LParen || dk == TokenKind.Async) {
+                // 顶层自由函数：Type Name(params) { body }（Type 可为元组类型 `(int,string) f()` 或函数类型返回）
+                d = this._declP._parseTopLevelFunc(mods);
+            } else {
+                this._diags.Error(DiagnosticCodes.UnexpectedToken, "expected declaration (class/struct/interface/enum/union/delegate/func)", this._peek().Span);
+                this._advance();
+                ok = false;
+            }
+            if (ok) {
+                if (attrs.Count > 0) { d = new AttributedDecl(attrs.Items, attrs.Count, d, d.Span); }
+                this._attachDoc(d, docTok, docAfterAttrs);
+                decls = this._declP._growDecls(decls, n); decls[n] = d; n = n + 1;
+                sawTypeDecl = true;   // fix-multiple-file-scoped-namespaces：`namespace` 不得再出现在此后
+            }
+        }
+        int cuEnd = this._peek().Span.End;   // Eof 位置 = 未闭合抑制区的排他上界
+        CompilationUnit cu = new CompilationUnit(hasNs, ns, decls, n, cusp);
+        this._finalizeSuppress(cu, cuEnd);   // PR3c：未闭合 `#suppress` 延伸到 EOF，挂区间到 CU
+        this._finalizeDocs(cu);
+        // fix-lexer-diags-dropped：并入 lexer 诊断（收尾，晚于 incomplete 判定）。
+        this._ensureLexDiagsMerged();
+        // fix-parse-diags-dropped：把 parse 诊断挂上 CU，供下游 typecheck 汇点合并上浮。
+        cu.ParseDiags = this._diags;
+        return cu;
+    }
+
+
+
+    // 前置 attribute：连续的 `[ Name [(args)] [, Name2 ...] ]` 组（args 为表达式，命名参数即 AssignExpr）。
+    // 仅在声明/成员起始位置调用（此处 `[` 不会与索引/数组类型歧义）。
+
+
+
+    // mods 串（空格分隔）是否含指定修饰词。
+
+    // class / struct / interface 共用：消费关键字 + 名字 + 基类/接口列表 + 成员块。
+    // 三者结构同构（仅 Kind 不同）；语义差异（struct 值类型、interface 仅签名）留给后端。
+
+    // impl <Trait> for <Target> { methods }  —— 跨包 trait 实现（port-z42c-impl-block）。
+    // 镜像 C# ParseImplDecl：消费 impl → trait 类型 → for → target 类型 → 成员块（方法）。
+    // 方法经 _parseMember（owner = target 简名）解析；extern 校验留给 semantics。
+
+    // enum Color [: int] { Red, Green = 5, Blue }  —— 成员 name [= [-]int]；值仅捕获文本，自增/校验留给后端。
+
+    // delegate R Name<T>(params) where ...;
+
+    // 顶层自由函数：retType Name<T>(params) where ... { body }（命名空间级，无 this）。
+
+    // [Record] class/struct Name<T> [(pos params)] [: base] [where ...] { members }  /  [Record] class Name(...) ;
+    //   （`record` 关键字已删——位置参数由 _parseTypeDecl 就地展开，[Record]→public 字段 / 无→private）
+
+
+
+    // 索引器 `T this[params] { get { body } set { body } }`（GS5）。
+    // 下游 SymbolCollector/TypeChecker/IrGen/ExportedTypeExtractor 暂跳过——仅防 parse 崩溃。
+
+    // auto-property `{ [vis]? get; [ [vis]? set; ] }` [= init;]。get/set 为上下文标识符（非关键字）。
+
+
+    // 参数列表 `( T a, T b )`（消费两端括号）。method/ctor/func/delegate/record 位置参数共用。
+
+    // 基类/接口列表 `: A, B, C`（假定 peek==Colon）。
+
+    // ctor 占位返回类型（永不 Dump）。
+    // 运算符符号 → 重载方法名（镜像 C#：op_Add/op_Subtract/op_Multiply/op_Divide/op_Modulo）。
+
+
+    // method / ctor / 顶层 func 尾部：参数列表 + 可选 where + body（`{}`）或无体（`;`）。
+
+
+    // 类型形参声明 `<T>` / `<K, V>`（仅名字，单层；closing 单 `>`）。无 → 空 TypeParamList。
+
+    // where 子句：`where T : C1, C2 [where U : ...]`（可多段）。约束含类型 / new() / class / struct。
+
+
+    // 结构化类型（incr 6d）：限定名 + 泛型 <...>（递归，含 >>/>>> 拆分）+ 数组 [] + nullable ?。
+
+    // 函数类型 `(T1, T2, ...) -> R`。调用时 peek 在 `(`。
+
+    // 消费一个类型实参闭合 `>`：优先用 pending（来自上层 GtGt 拆分），否则吃 Gt，或把 GtGt 拆成两个 `>`。
+
+
+    // lambda 检测：单 IDENT => 或括号组后随 =>（有限 lookahead 扫平衡括号）。
+
+    // lambda 解析（镜像 C# ParseLambda）：参数（可带类型）→ => → 表达式体（BpAssign-1 级）或块体。
+
+    // char 字面量解码（镜像 C# UnescapeChar）：剥引号 → 复用 Lexer.DecodeString 还原转义 → 取首字符。
+    // GS4：$"...{expr}..." → InterpolatedStringExpr。
+    // 算法：逐字扫描 token body（剥 $" 前缀 + " 后缀）；
+    //   文本段：处理 \n/\t/\r/\\/\" 转义 + {{/}} 字面；
+    //   {expr} 洞：深度追踪定位 closing }，子 Parser 解析内部 expr。
+    // 镜像 C# ExprParser.Atoms.ParseInterpolatedString 逻辑。
+
+}

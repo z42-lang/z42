@@ -1,0 +1,75 @@
+namespace Z42.Semantics;
+
+using Z42.Syntax;
+using Z42.Symbols;
+
+public sealed partial class ExprTyper {
+    // add-target-typed-new：某表达式是否是省略了类名的 target-typed new / 对象初始化器。
+    public static bool NeedsConstructionTarget(Expr e) {
+        if (MemberResolver.ImplicitCase(e) != null) { return true; }
+        if (e is ObjNewExpr)  { return (e as ObjNewExpr).Type == null; }
+        if (e is ObjInitExpr) { return (e as ObjInitExpr).Type == null; }
+        return false;
+    }
+
+    // 目标类型已知的绑定入口：target-typed new/obj-init 用目标类型定型，其余表达式回落普通绑定。
+    // target 为 null 时 target-typed new 会经 _bindNew/_bindObjInit 报 E0437。
+    // add-static-properties：成员初始化器右值（见 AssignTyper.BindInitValue）。
+    internal BoundExpr BindInitValue(Expr init, Z42Type target, TypeEnv env) { return this._assign.BindInitValue(init, target, env); }
+
+    public BoundExpr BindWithTarget(Expr e, Z42Type target, TypeEnv env) {
+        if (e is TernaryExpr && UnionCaseSymbol.UnionOf(target) != null) { return this._bindTernary(e as TernaryExpr, env, target); }
+        if (e is SwitchExpr && UnionCaseSymbol.UnionOf(target) != null) { return this._bindSwitchExpr(e as SwitchExpr, env, target); }
+        var implicitCase = MemberResolver.ImplicitCase(e);
+        if (implicitCase != null) { return this._tc._member.BindImplicitCase(implicitCase, e as CallExpr, target, env); }
+        if (e is ObjNewExpr && (e as ObjNewExpr).Type == null)   { return this._construct._bindNew(e as ObjNewExpr, env, target); }
+        if (e is ObjInitExpr && (e as ObjInitExpr).Type == null) { return this._construct._bindObjInit(e as ObjInitExpr, env, target); }
+        // add-argument-type-check R5：**目标定型的 lambda 实参**。`_bindLambda` 本就接受 expected 签名
+        // （形参未标注时取 expected.ParamTypes、block 体按 expected.Ret 绑体），只是调用点从不喂目标——
+        // lambda 实参在重载决议**之前**被急切 `_bindExpr`，只能落 `_bindLambdaArg` 的 Unknown 返回
+        // ⇒ 语句体 lambda 得 `Func<<unknown>>`，传 `Action` 形参失败（`Thread.Start(() => {...})`）。
+        // 经 `BindArgsToSignature` 的延迟位把形参类型喂进来后，此处按目标定型。
+        if ((e is LambdaExpr) && (target is Z42FuncType)) {
+            return this._tc._stmt._bindLambda(e as LambdaExpr, target as Z42FuncType, env);
+        }
+        // add-target-typed-funcref-resolution：裸自由函数名 + 目标委托类型 → 按委托签名精确选中重载。
+        // 返回 null = 该标识符不是自由函数名（局部变量 / 静态成员 / 枚举 / undefined）⇒ 回落普通绑定。
+        if ((e is IdentExpr) && (target is Z42FuncType)) {
+            BoundExpr fr = this._bindFuncRefTargeted(e as IdentExpr, target as Z42FuncType, env);
+            if (fr != null) { return fr; }
+        }
+        // feat/method-group-target-typed：成员访问形式的重载方法组（obj.M / C.F）+ 目标委托类型
+        // → 同款精确选中。返回 null = 非重载方法组形态 ⇒ 回落普通绑定。
+        if ((e is MemberExpr) && (target is Z42FuncType)) {
+            BoundExpr mg = this._bindMethodGroupTargeted(e as MemberExpr, target as Z42FuncType, env);
+            if (mg != null) { return mg; }
+        }
+        return this._bindExpr(e, env);
+    }
+
+    // add-argument-type-check R5：lambda 实参须**延迟**到重载决议之后再绑（同 target-typed `new`），
+    // 否则拿不到形参类型。`_bindCall` 据此留 null 占位，`BindArgsToSignature` 按选定签名回填；
+    // 签名不可知（sig=null）时回落 `_bindExpr` → 与改动前逐位一致。
+    public static bool IsLambdaArg(Expr e) { return e is LambdaExpr; }
+
+    // complete-named-arguments：实参位上的 `name = value` 是否**命名实参**。
+    //
+    // z42 的命名实参写法是**赋值式** `f(x = 1)`（不是 C# 的 `f(x: 1)`——parser 无 Colon 分支），
+    // 由 `OverloadBinder._adaptArgs` 按形参名匹配。此前它只在**构造函数**上真的生效：
+    // `_bindNew` 把 raw args 直接交给 `_adaptArgs`，而方法/静态/自由调用在 `_bindCall` 里
+    // **先把实参当普通表达式绑了** ⇒ `y` 作为标识符解析失败、报 `undefined: y`，
+    // 根本走不到命名匹配那一步。
+    //
+    // 🔴 判据必须保守：`f(x = 1)` 里若 `x` **是作用域内的变量**，那是一个合法的**赋值表达式实参**
+    // （赋值后把值传进去），不能当命名实参延迟。故只延迟「否则本来就会绑失败」的那些 ——
+    // 对既有代码零行为变化，这也是本改动能做到字节不动的原因。
+    public static bool IsNamedArg(Expr e, TypeEnv env) {
+        if (!(e is AssignExpr)) { return false; }
+        AssignExpr ae = e as AssignExpr;
+        if (ae.Op != "=") { return false; }              // `+=` 之类不是命名实参
+        if (!(ae.Target is IdentExpr)) { return false; }
+        string n = (ae.Target as IdentExpr).Name;
+        return env.LookupVar(n) == null;                 // 是变量 → 真赋值；不是 → 命名实参
+    }
+
+}

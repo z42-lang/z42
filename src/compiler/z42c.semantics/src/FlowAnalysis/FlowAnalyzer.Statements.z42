@@ -1,0 +1,278 @@
+namespace Z42.Semantics;
+
+using Z42.Core;
+using Z42.IR;
+
+public sealed partial class FlowAnalyzer {
+    // ── 语句遍（按 IBoundStmtVisitor 声明顺序）──────────────────────────────
+
+    public Unit VisitVarDecl(BoundVarDeclStmt v, Unit d) {
+        if (v.Init != null) {
+            this._reads(v.Init);
+            // 「存进局部再检查」正是返回值标记的逃生口（调用结果没有名字可窄化），
+            // 所以这条传播是必须的，不是可选的优化。
+            this._propagate(v.Name, v.Init);
+        }
+        else { this._uninit.Put(v.Name, "1"); }
+        return d;
+    }
+
+    public Unit VisitDeconstructDecl(BoundDeconstructDeclStmt s, Unit d) {
+        // 解构声明：初始化器必被读；绑出的名字视为已赋值（名字在 Pattern 里，
+        // 这里不拆——未登记进 uninit 的名字本就不会被判红，保守且正确）。
+        this._reads(s.Init);
+        return d;
+    }
+
+    public Unit VisitReturn(BoundReturn r, Unit d) {
+        if (r.HasValue) {
+            this._reads(r.Value);
+            this._checkReturn(r.Value);
+        }
+        return d;
+    }
+
+    public Unit VisitExprStmt(BoundExprStmt e, Unit d) {
+        this._reads(e.E);
+        this._collectAssign(e.E);
+        return d;
+    }
+
+    public Unit VisitLocalFunction(BoundLocalFunction lf, Unit d) {
+        // 局部函数体单独成域：只查它内部的读，不与外层共享赋值状态
+        // （它的调用时机不确定，把外层赋值算进去会漏报、把它的赋值传出会误报）。
+        FlowAnalyzer inner = new FlowAnalyzer(this._diags);
+        if (lf.Decl != null) {
+            int i = 0;
+            while (i < lf.Decl.ParamCount) { inner._assigned.Put(lf.Decl.Params[i].Name, "1"); i = i + 1; }
+        }
+        inner._stmt(lf.Body);
+        return d;
+    }
+
+    public Unit VisitBlock(BoundBlock b, Unit d) {
+        int i = 0;
+        while (i < b.Count) { this._stmt(b.Stmts[i]); i = i + 1; }
+        return d;
+    }
+
+    public Unit VisitIf(BoundIf f, Unit d) { this._if(f); return d; }
+
+    public Unit VisitTry(BoundTry t, Unit d) { this._try(t); return d; }
+
+    public Unit VisitThrow(BoundThrow th, Unit d) {
+        this._checkDeref(th.E); this._reads(th.E);
+        return d;
+    }
+
+    public Unit VisitWhile(BoundWhile w, Unit d) {
+        // 循环体可能**零次执行** ⇒ 体内赋值不传出。
+        this._reads(w.Cond);
+        this._inScratch(w.Body);
+        return d;
+    }
+
+    public Unit VisitDoWhile(BoundDoWhile dw, Unit d) {
+        // 体**必执行一次** ⇒ 赋值传出（与 while 相反，这条容易写反）。
+        this._stmt(dw.Body);
+        this._reads(dw.Cond);
+        return d;
+    }
+
+    public Unit VisitSwitch(BoundSwitch sw, Unit d) { this._switch(sw); return d; }
+
+    public Unit VisitFor(BoundFor f, Unit d) {
+        if (f.HasInit) { this._stmt(f.Init); }       // init 必执行 ⇒ 赋值传出
+        if (f.HasCond) { this._reads(f.Cond); }
+        this._inScratch(f.Body);                      // 体与 incr 可能零次执行
+        if (f.HasIncr) { this._readsScratch(f.Incr); }
+        return d;
+    }
+
+    public Unit VisitForeach(BoundForeach fe, Unit d) {
+        this._checkDeref(fe.Collection);
+        this._reads(fe.Collection);
+        this._assigned.Put(fe.VarName, "1");          // 迭代变量由 foreach 赋值
+        this._inScratch(fe.Body);                     // 集合可能为空 ⇒ 体内赋值不传出
+        return d;
+    }
+
+    // break / continue：无赋值语义，且 D4 的保守兜底（原先是分派链落尾）。
+    public Unit VisitBreak(BoundBreak n, Unit d)       { return d; }
+    public Unit VisitContinue(BoundContinue n, Unit d) { return d; }
+
+    // if / else 的合并（老实现 VisitIf 的逐条移植）。
+    private void _if(BoundIf f) {
+        this._reads(f.Cond);
+        StrMap prev = this._assigned;
+
+        StrMap prevNull = this._maybeNull;
+
+        StrMap thenA = FlowAnalyzer._copy(prev);
+        this._assigned = thenA;
+        this._maybeNull = FlowAnalyzer._copyNull(prevNull);
+        this._narrowNotNull(f.Cond, true);
+        this._stmt(f.Then);
+        StrMap thenN = this._maybeNull;
+
+        // else 路径。**没有 else 时它依然存在** —— 就是「条件为假直接落下来」那条路，
+        // 早返回守卫 `if (s == null) { return; }` 全靠它。
+        StrMap elseA = FlowAnalyzer._copy(prev);
+        this._maybeNull = FlowAnalyzer._copyNull(prevNull);
+        this._narrowNotNull(f.Cond, false);
+        if (f.HasElse) { this._assigned = elseA; this._stmt(f.Else); }
+        StrMap elseN = this._maybeNull;
+
+        bool thenOut = FlowAnalyzer.AlwaysReturns(f.Then);
+        bool elseOut = f.HasElse && FlowAnalyzer.AlwaysReturns(f.Else);
+
+        // 只收还活着的那些支。这一步不做的话，`if (s != null) { return 1; } return s.Length;`
+        // ——一个**必定** NRE 的写法——会因为 then 支的窄化漏出来而被完全放过。
+        if (thenOut && elseOut)  { this._maybeNull = prevNull; }   // 落不下来
+        else if (thenOut)        { this._maybeNull = elseN; }
+        else if (elseOut)        { this._maybeNull = thenN; }
+        else                     { this._maybeNull = FlowAnalyzer._joinNull(thenN, elseN); }
+
+        if (!f.HasElse) {
+            // 无 else：条件假时会落下来 ⇒ then 里的赋值**不算**。
+            this._assigned = prev;
+            return;
+        }
+        this._assigned = prev;
+        if (thenOut && !elseOut)       { FlowAnalyzer._union(this._assigned, elseA); }
+        else if (!thenOut && elseOut)  { FlowAnalyzer._union(this._assigned, thenA); }
+        else if (!thenOut && !elseOut) { FlowAnalyzer._unionCommon(this._assigned, thenA, elseA); }
+        // 两支都退出 → 控制流落不下来，prev 不动。
+    }
+
+    // switch：各 case 的**交集**；必定退出的 case 跳过（同 if/else 的道理）。
+    private void _switch(BoundSwitch sw) {
+        this._reads(sw.Subject);
+        StrMap prev = this._assigned;
+        StrMap common = null;
+        bool sawFallthrough = false;
+        int i = 0;
+        while (i < sw.CaseCount) {
+            BoundSwitchCase c = sw.Cases[i];
+            StrMap caseA = FlowAnalyzer._copy(prev);
+            this._assigned = caseA;
+            if (c.Guard != null) { this._reads(c.Guard); }
+            int j = 0;
+            bool outs = false;
+            while (j < c.BodyCount) {
+                this._stmt(c.Body[j]);
+                if (FlowAnalyzer.AlwaysReturns(c.Body[j])) { outs = true; }
+                j = j + 1;
+            }
+            if (!outs) {
+                sawFallthrough = true;
+                if (common == null) { common = caseA; }
+                else { common = FlowAnalyzer._common(common, caseA); }
+            }
+            i = i + 1;
+        }
+        this._assigned = prev;
+        // 只有**每个**正常结束的 case 都赋了才传出；且必须有 default（否则可能一个 case 都不进）。
+        if (sawFallthrough && common != null && FlowAnalyzer._hasDefault(sw)) {
+            FlowAnalyzer._union(this._assigned, common);
+        }
+    }
+
+    private static bool _hasDefault(BoundSwitch sw) {
+        int i = 0;
+        while (i < sw.CaseCount) {
+            if (!sw.Cases[i].HasPattern) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    // try / catch / finally。
+    //
+    // ## 这条规则是三方权衡的结果，改它之前先看完
+    //
+    // **老实现（C# 编译器）**：try 体直接在当前状态上走（赋值保留）、**catch 也拿到 try 的赋值**、
+    // 事后状态 = try 的赋值。零误报，但漏掉「catch 里读 try 赋的值」这种真 bug。
+    //
+    // **我最初写的严格版**：事后状态 = try 与各 catch 的交集。它在 z42.net 的
+    // `HttpServer.ServeThreaded` 上**误报**了：
+    //
+    // ```z42
+    // TcpClient peer;
+    // try { peer = accept(); }
+    // catch (SocketClosedException e) { return; }        // 必定退出，跳过 ✓
+    // catch (Exception e) { log(...); continue; }        // ← `continue` 不算「必定退出」⇒ 被纳入交集 ⇒ peer 被判未赋值
+    // peer.Dispose();
+    // ```
+    //
+    // 把 `break`/`continue` 也算进「必定退出」能修这一例，但会**打坏 switch**——
+    // `case 1: x = 1; break;` 的 break 是 case 的正常收尾，算成「退出」后各 case 都不进交集、
+    // `switch` 整个不传播赋值 ⇒ 换来一批新的误报。控制流转移在「块内顺序」与「switch case 收尾」
+    // 两种语境下含义相反，一个谓词表达不了。
+    //
+    // **选定（严格优于老实现，又无误报）**：
+    // - try 体在当前状态上走 ⇒ 赋值**保留**（避开上面那个误报；代价是漏掉「异常在赋值前抛出」）
+    // - 每个 catch 从 **try 之前**的状态副本开始 ⇒ 「catch 里读 try 赋的值」**照样报**（老实现漏的那条）
+    // - 事后状态 = try 体之后（catch 不参与收紧）
+    // - finally 必执行 ⇒ 在事后状态上走，赋值传出
+    //
+    // 净效果：比老实现多抓一类真 bug，且零误报。剩下的漏报（异常在赋值前抛出）是 D4 认可的方向。
+    private void _try(BoundTry t) {
+        StrMap preTry = FlowAnalyzer._copy(this._assigned);
+
+        this._stmt(t.TryBody);                     // 就地走：try 的赋值保留
+        StrMap postTry = this._assigned;
+
+        int i = 0;
+        while (i < t.CatchCount) {
+            BoundCatchClause c = t.Catches[i];
+            StrMap catchA = FlowAnalyzer._copy(preTry);   // ← preTry，不是 postTry
+            if (c.HasVar) { catchA.Put(c.VarName, "1"); }
+            this._assigned = catchA;
+            this._stmt(c.Body);
+            i = i + 1;
+        }
+
+        this._assigned = postTry;
+        if (t.FaultPreFinally != null) { this._inScratch(t.FaultPreFinally); }
+        if (t.HasFinally) { this._stmt(t.Finally); }
+    }
+
+    // 在一份**快照**上走（体内赋值不传出）。while / for 体 / foreach 体用。
+    private void _inScratch(BoundStmt body) {
+        StrMap prev = this._assigned;
+        StrMap prevNull = this._maybeNull;
+        this._assigned = FlowAnalyzer._copy(prev);
+        this._maybeNull = FlowAnalyzer._copyNull(prevNull);
+        this._stmt(body);
+        this._assigned = prev;
+        this._maybeNull = prevNull;   // 循环体内的窄化不外泄（体可能一次都不执行）
+    }
+
+    private void _readsScratch(BoundExpr e) {
+        StrMap prev = this._assigned;
+        StrMap prevNull = this._maybeNull;
+        this._assigned = FlowAnalyzer._copy(prev);
+        this._maybeNull = FlowAnalyzer._copyNull(prevNull);
+        this._reads(e);
+        this._collectAssign(e);
+        this._assigned = prev;
+        this._maybeNull = prevNull;
+    }
+
+    // ── 赋值收集 ────────────────────────────────────────────────────────────
+
+    private void _collectAssign(BoundExpr e) {
+        if (e == null) { return; }
+        if (e is BoundAssign) {
+            BoundAssign a = e as BoundAssign;
+            this._collectAssign(a.Value);                 // 嵌套赋值 `a = b = 1`
+            if (a.Target is BoundIdent) {
+                this._assigned.Put((a.Target as BoundIdent).Name, "1");
+            }
+            return;
+        }
+        if (e is BoundSeqExpr) { this._collectAssign((e as BoundSeqExpr).Value); return; }
+        // 其余形态不产生对局部名的确定性赋值（D4 的保守兜底）。
+    }
+}

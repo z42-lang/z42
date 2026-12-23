@@ -1,0 +1,225 @@
+namespace Z42.IR.BinaryFormat;
+using Z42.Package;
+
+public static partial class ZbcReader {
+    // ── TYPE ────────────────────────────────────────────────────────────────────
+
+    private static IrClassDesc[] _readType(byte[] data, ZpkgSection[] dir, string[] pool) {
+        ZpkgSection s = SectionDir.Find(dir, "TYPE");
+        if (s == null || s.Size < 4) { return new IrClassDesc[0]; }
+        return ZbcReader.ReadTypeAt(data, s.Offset, pool);
+    }
+
+    // TYPE 段体解析（给定偏移；reconcile-tsig-from-runtime-sections 公开——zpkg MODS 每模块
+    // 记录内嵌的 TYPE 字节与 zbc TYPE 段同构，ZpkgReader.ReadModuleTypes 复用本入口）。
+    [Suppress("style.fnLinesHard", "165 body lines；拆分见 code-organization.md")]
+    public static IrClassDesc[] ReadTypeAt(byte[] data, int offset, string[] pool) {
+        ZpkgCursor c = new ZpkgCursor(data, offset);
+        int n = c.U32();
+        IrClassDesc[] classes = new IrClassDesc[n];
+        int ci = 0;
+        while (ci < n) {
+            string name = ZbcReader._p(pool, c.U32());
+            int baseRaw = c.U32();
+            bool hasBase = !ZbcReader._isNoneU32(baseRaw);
+            string baseName = hasBase ? ZbcReader._p(pool, baseRaw) : "";
+            int fc = c.U16();
+            IrFieldDesc[] fields = new IrFieldDesc[fc];
+            int f = 0;
+            while (f < fc) {
+                string fname = ZbcReader._p(pool, c.U32());
+                c.U8();   // type_tag（提示位；串为准，1.7 约定）
+                string ft = ZbcReader._p(pool, c.U32());
+                IrFieldDesc fd = new IrFieldDesc(fname, ft);
+                ZbcReader._readFieldAttrs(c, pool, fd);
+                fd.Visibility = c.U8();   // add-member-visibility（zbc 1.23）：attrs 后
+                fields[f] = fd;
+                f = f + 1;
+            }
+            IrClassDesc cd = new IrClassDesc(name, hasBase, baseName, fields, fc);
+            int tpc = c.U8();
+            cd.TypeParams = new string[tpc]; cd.TypeParamCount = tpc;
+            cd.TypeParamConstraints = new IrConstraintDesc[tpc];
+            int tpi = 0;
+            while (tpi < tpc) {
+                cd.TypeParams[tpi] = ZbcReader._p(pool, c.U32());
+                cd.TypeParamConstraints[tpi] = ConstraintCodec.Read(c, pool);
+                tpi = tpi + 1;
+            }
+            int ac = c.U16();
+            cd.Attrs = new IrAttrRef[ac]; cd.AttrCount = ac;
+            int ai = 0;
+            while (ai < ac) {
+                string tn = ZbcReader._p(pool, c.U32());
+                cd.Attrs[ai] = new IrAttrRef(tn, ZbcReader._p(pool, c.U32()));
+                ai = ai + 1;
+            }
+            cd.Flags = c.U8();
+            cd.Visibility = c.U8();   // enforce-class-access（zbc 1.33）：类声明可见性字节（紧随 Flags）
+            // class_flags2（zbc 1.45）：always-present u16，紧随 Visibility。**必须与 ZbcWriter 对称** ——
+            // 不读会致游标错位、后续字段读越界（同 struct 块那条注释的理由）。
+            cd.Flags2 = c.U16();
+            int sfc = c.U16();
+            cd.StaticFields = new IrFieldDesc[sfc]; cd.StaticFieldCount = sfc;
+            int sf = 0;
+            while (sf < sfc) {
+                string sn = ZbcReader._p(pool, c.U32());
+                c.U8();
+                string st = ZbcReader._p(pool, c.U32());
+                IrFieldDesc sd = new IrFieldDesc(sn, st);
+                ZbcReader._readFieldAttrs(c, pool, sd);
+                sd.Visibility = c.U8();   // add-member-visibility（zbc 1.23）：attrs 后
+                cd.StaticFields[sf] = sd;
+                sf = sf + 1;
+            }
+            int ifn = c.U16();
+            cd.Interfaces = new string[ifn]; cd.InterfaceCount = ifn;
+            int ix = 0;
+            while (ix < ifn) { cd.Interfaces[ix] = ZbcReader._p(pool, c.U32()); ix = ix + 1; }
+            // enum 成员块（Flags bit5 gated；add-enum-type-metadata）：此前 z42c 侧未消费——
+            // enum 记录一旦出现会致游标错位（潜伏），随 1.28 一并补齐消费（读入 cd）。
+            if ((cd.Flags & 32) != 0) {
+                int emc = c.U16();
+                cd.EnumMemberNames = new string[emc]; cd.EnumMemberValues = new long[emc]; cd.EnumMemberCount = emc;
+                int emx = 0;
+                while (emx < emc) {
+                    cd.EnumMemberNames[emx] = ZbcReader._p(pool, c.U32());
+                    cd.EnumMemberValues[emx] = c.I64();
+                    emx = emx + 1;
+                }
+            }
+            // 接口方法签名块（zbc 1.28，fix-crosspkg-interface-impl；zbc 1.41 加 is_static；Flags bit4 gated）：
+            // mcount:u16 + (name:u32, ret:u32, pcount:u8, is_static:u8, ptype:u32×pc)×n → 平行数组 + 扁平参数表。
+            if ((cd.Flags & 16) != 0) {
+                int imc = c.U16();
+                cd.IfaceMethodNames = new string[imc]; cd.IfaceMethodRets = new string[imc];
+                cd.IfaceMethodParamCounts = new int[imc]; cd.IfaceMethodCount = imc;
+                cd.IfaceMethodStatic = new int[imc];   // zbc 1.41：is_static 平行数组
+                string[] ipts = new string[8];
+                int iptc = 0;
+                int imr = 0;
+                while (imr < imc) {
+                    cd.IfaceMethodNames[imr] = ZbcReader._p(pool, c.U32());
+                    cd.IfaceMethodRets[imr] = ZbcReader._p(pool, c.U32());
+                    int ipc = c.U8();
+                    cd.IfaceMethodParamCounts[imr] = ipc;
+                    cd.IfaceMethodStatic[imr] = c.U8();   // zbc 1.41：is_static（pcount 后、ptypes 前）
+                    int ipr = 0;
+                    while (ipr < ipc) {
+                        if (iptc == ipts.Length) {
+                            string[] b = new string[ipts.Length * 2];
+                            int k = 0; while (k < iptc) { b[k] = ipts[k]; k = k + 1; }
+                            ipts = b;
+                        }
+                        ipts[iptc] = ZbcReader._p(pool, c.U32());
+                        iptc = iptc + 1;
+                        ipr = ipr + 1;
+                    }
+                    imr = imr + 1;
+                }
+                cd.IfaceMethodParamTypes = ipts; cd.IfaceMethodParamTotal = iptc;
+            }
+            // 值 struct 布局块（zbc 1.31，add-struct-value-semantics A-use）：Flags bit2(0x04)=struct 时
+            // 追加 size:u32 + ref_count:u16 + (byte_off:u32, kind:u8)×n。**必须与 ZbcWriter.BuildType 对称**
+            // ——DepScan/TsigReconcile 读依赖 zpkg 的 TYPE 段时不消费此块会致游标错位、后续类字段读越界。
+            if ((cd.Flags & 4) != 0) {
+                cd.StructSize = c.U32();
+                int src = c.U16();
+                cd.StructRefOffsets = new int[src]; cd.StructRefKinds = new int[src]; cd.StructRefCount = src;
+                int srx = 0;
+                while (srx < src) {
+                    cd.StructRefOffsets[srx] = c.U32();
+                    cd.StructRefKinds[srx] = c.U8();
+                    srx = srx + 1;
+                }
+            }
+            // 值 struct 的逐字段布局表（zbc 1.45）：Flags2 bit0 gated，紧随上面的引用位图块。
+            // 同样**必须对称消费**，否则游标错位。
+            if ((cd.Flags2 & 1) != 0) {
+                int slc = c.U16();   // struct 布局字段数（与上面的静态字段数 `sfc` 不是同一个量，不能同名）
+                cd.StructFieldOffsets = new int[slc]; cd.StructFieldSizes = new int[slc];
+                cd.StructFieldKinds = new int[slc]; cd.StructFieldCount = slc;
+                int sfx = 0;
+                while (sfx < slc) {
+                    cd.StructFieldOffsets[sfx] = c.U32();
+                    cd.StructFieldSizes[sfx] = c.U32();
+                    cd.StructFieldKinds[sfx] = c.U8();
+                    sfx = sfx + 1;
+                }
+            }
+            // 合成内联 struct 布局块（zbc 1.32，add-struct-heap-inline P3b）：Flags bit7(0x80) gated，随 struct 块之后。
+            // z42c/stdlib 零生产内联字段类 → 此块实际从不出现在 z42c 读的依赖里；但为与 ZbcWriter.BuildType 对称、
+            // 防未来错位，仍按序消费（gated 不出现即零字节）。
+            if ((cd.Flags & 128) != 0) {
+                cd.InlineSize = c.U32();
+                int irc = c.U16();
+                cd.InlineRefOffsets = new int[irc]; cd.InlineRefKinds = new int[irc]; cd.InlineRefCount = irc;
+                int irx = 0;
+                while (irx < irc) {
+                    cd.InlineRefOffsets[irx] = c.U32();
+                    cd.InlineRefKinds[irx] = c.U8();
+                    irx = irx + 1;
+                }
+            }
+            // 对象全字段布局块（zbc 1.34，unify-object-byte-layout PR-1）：普通引用类（Flags 不含
+            // struct(4)/interface(16)/enum(32)/delegate(64)=116）随 inline 块之后。**必须与 ZbcWriter 对称**——
+            // z42c/stdlib 大量产普通类 → DepScan/TsigReconcile 读依赖 TYPE 段不消费此块会致游标错位、后续读越界。
+            if ((cd.Flags & 116) == 0) {   // 116 = 4|16|32|64
+                cd.ObjectSize = c.U32();
+                int ofc = c.U16();
+                cd.ObjFieldOffsets = new int[ofc]; cd.ObjFieldSizes = new int[ofc]; cd.ObjFieldKinds = new int[ofc]; cd.ObjFieldCount = ofc;
+                int ofx = 0;
+                while (ofx < ofc) {
+                    cd.ObjFieldOffsets[ofx] = c.U32();
+                    cd.ObjFieldSizes[ofx] = c.U32();
+                    cd.ObjFieldKinds[ofx] = c.U8();
+                    ofx = ofx + 1;
+                }
+                int orc = c.U16();
+                cd.ObjRefOffsets = new int[orc]; cd.ObjRefKinds = new int[orc]; cd.ObjRefCount = orc;
+                int orx = 0;
+                while (orx < orc) {
+                    cd.ObjRefOffsets[orx] = c.U32();
+                    cd.ObjRefKinds[orx] = c.U8();
+                    orx = orx + 1;
+                }
+            }
+            // 关联类型统一 assoc 块（zbc 1.42，assoc-type-crosspkg）：TYPE 记录尾部 always-present。
+            // assoc_count:u16 + (name,type)×n。接口=声明名单、类=类侧绑定；消费端（TsigReconcile）按 Flags 路由。
+            int aac = c.U16();
+            cd.AssocNames = new string[aac]; cd.AssocTypes = new string[aac]; cd.AssocCount = aac;
+            int aar = 0;
+            while (aar < aac) {
+                cd.AssocNames[aar] = ZbcReader._p(pool, c.U32());
+                cd.AssocTypes[aar] = ZbcReader._p(pool, c.U32());
+                aar = aar + 1;
+            }
+            // 接口槽表（fix-interface-overload-dispatch）：Flags2 bit1 gated，记录最末尾。
+            if ((cd.Flags2 & 2) != 0) {
+                int isc = c.U16();
+                cd.IfaceSlotKeys = new string[isc]; cd.IfaceSlotImpls = new string[isc]; cd.IfaceSlotCount = isc;
+                int isr = 0;
+                while (isr < isc) {
+                    cd.IfaceSlotKeys[isr] = ZbcReader._p(pool, c.U32());
+                    cd.IfaceSlotImpls[isr] = ZbcReader._p(pool, c.U32());
+                    isr = isr + 1;
+                }
+            }
+            if ((cd.Flags2 & 4) != 0) { cd.UnionLayout = ZbcUnionLayout.Read(c); }
+            classes[ci] = cd;
+            ci = ci + 1;
+        }
+        return classes;
+    }
+
+    private static void _readFieldAttrs(ZpkgCursor c, string[] pool, IrFieldDesc fd) {
+        int n = c.U16();
+        fd.Attrs = new IrAttrRef[n]; fd.AttrCount = n;
+        int i = 0;
+        while (i < n) {
+            string tn = ZbcReader._p(pool, c.U32());
+            fd.Attrs[i] = new IrAttrRef(tn, ZbcReader._p(pool, c.U32()));
+            i = i + 1;
+        }
+    }
+}

@@ -2,7 +2,6 @@
 // sections and their private strings are written to a paired .zsym.
 namespace Z42.Package;
 
-using Z42.IR;
 using Z42.IR.BinaryFormat;
 
 // 写入结果：主 zpkg 字节 + 可选 .zsym sidecar（release strip 模式才有）。
@@ -54,8 +53,8 @@ public static class ZpkgWriterZ {
 
     // 主 zpkg（不含 BLID/sidecar）。debug 单包 / 测试用；release strip 走 WritePackedWithSidecar。
     public static ByteWriter WritePacked(ZpkgFileZ zpkg, bool isRelease) {
-        ZpkgSectionList s = ZpkgWriterZ._buildSectionList(zpkg, isRelease);
-        return ZpkgWriterZ._assemble(s.Tags, s.Datas, s.SecCount, s.Flags);
+        ZpkgSectionList s = ZpkgSections.Build(zpkg, new PackedPayload(isRelease, null));
+        return ZpkgSections.Assemble(s.Tags, s.Datas, s.SecCount, s.Flags);
     }
 
     // release → strip：主 zpkg MODS dbug_len=0（_buildSectionList isRelease 已保证）+ 末尾 BLID +
@@ -65,9 +64,9 @@ public static class ZpkgWriterZ {
     }
 
     public static ZpkgWriteResult WritePackedWithSidecar(ZpkgFileZ zpkg, bool isRelease, IZpkgModuleScheduler scheduler) {
-        ZpkgSectionList s = ZpkgWriterZ._buildSectionList(zpkg, isRelease, scheduler);
+        ZpkgSectionList s = ZpkgSections.Build(zpkg, new PackedPayload(isRelease, scheduler));
         if (!isRelease) {
-            byte[] mainDbg = ZpkgWriterZ._assemble(s.Tags, s.Datas, s.SecCount, s.Flags).ToBytes();
+            byte[] mainDbg = ZpkgSections.Assemble(s.Tags, s.Datas, s.SecCount, s.Flags).ToBytes();
             return new ZpkgWriteResult(mainDbg, false, null);
         }
         // ── strip：追加 BLID 占位段（恒最后）→ 装配 → 算 build_id → 回填末尾 16B ──
@@ -77,7 +76,7 @@ public static class ZpkgWriterZ {
         int i = 0;
         while (i < n) { stags[i] = s.Tags[i]; sdatas[i] = s.Datas[i]; i = i + 1; }
         stags[n] = "BLID"; sdatas[n] = ZpkgWriterZ._zeros(16);
-        byte[] mainBytes = ZpkgWriterZ._assemble(stags, sdatas, n + 1, s.Flags).ToBytes();
+        byte[] mainBytes = ZpkgSections.Assemble(stags, sdatas, n + 1, s.Flags).ToBytes();
         // build_id = MurmurHash3 x86_128 over 主字节（末尾 16B BLID 占位为零）。
         // 非密码学 —— build_id 只做「zpkg ↔ zsym 配对识别」，不参与信任决策，Rust 侧只读取
         // 两个值比相等、从不重算（`metadata::format::build_id::compute` 全 runtime 无调用点）。解释执行
@@ -86,7 +85,7 @@ public static class ZpkgWriterZ {
         int k = 0;
         while (k < 16) { mainBytes[mainBytes.Length - 16 + k] = buildId[k]; k = k + 1; }
         // ── sidecar（META + STRS(symPool) + MDBG + BLID）──
-        byte[] sidecar = ZpkgWriterZ._buildSidecar(zpkg, buildId);
+        byte[] sidecar = ZpkgSidecarWriter.Build(zpkg, buildId);
         return new ZpkgWriteResult(mainBytes, true, sidecar);
     }
 
@@ -104,318 +103,5 @@ public static class ZpkgWriterZ {
         int i = 0;
         while (i < count) { w.WriteU8(0); i = i + 1; }
         return w;
-    }
-
-    // add-offline-symbolication: build the frame-name key for a function — MUST
-    // mirror Rust `metadata::debug::format_frame_name` byte-for-byte so a
-    // crash-trace frame (`at <name>(<types>) +0x…`) matches the .zsym key. Format:
-    // `Name(t0,t1,…)`; when ParamTypes is absent but ParamCount>0, fall back to
-    // `?` placeholders. Pinned by the symbolicate round-trip e2e test.
-    private static string _frameName(IrFunction f) {
-        string s = f.Name + "(";
-        if (f.ParamTypeCount > 0) {
-            int i = 0;
-            while (i < f.ParamTypeCount) {
-                if (i > 0) { s = s + ","; }
-                s = s + f.ParamTypes[i];
-                i = i + 1;
-            }
-        } else if (f.ParamCount > 0) {
-            int i = 0;
-            while (i < f.ParamCount) {
-                if (i > 0) { s = s + ","; }
-                s = s + "?";
-                i = i + 1;
-            }
-        }
-        return s + ")";
-    }
-
-    // sidecar zpkg：独立 symPool（namespace + DBUG 串 + per-func frame-name key）+ MDBG + BLID。
-    // flags = Packed|SymOnly（1|4=5）。不可作工程包加载（ZpkgReader.ReadSidecar 专读）。
-    private static byte[] _buildSidecar(ZpkgFileZ zpkg, byte[] buildId) {
-        var symPool = new ZbcStringPool();
-        // namespaces（全模块）→ DBUG 串（file 路径 + 局部变量名）+ 每函数 frame-name key
-        //（add-offline-symbolication B：.zsym 自足，per-func 嵌 FQN(带签名) → 离线名→行表）。
-        int mi = 0;
-        while (mi < zpkg.ModuleCount) { symPool.Intern(zpkg.Modules[mi].Namespace); mi = mi + 1; }
-        mi = 0;
-        while (mi < zpkg.ModuleCount) {
-            IrModule irm = zpkg.Modules[mi].Module;
-            int fi = 0;
-            while (fi < irm.FuncCount) {
-                IrFunction f = irm.Functions[fi];
-                symPool.Intern(ZpkgWriterZ._frameName(f));   // frame-name key（镜像 Rust format_frame_name）
-                int le = 0;
-                while (le < f.LineCount) { if (f.LineTable[le].HasFile) { symPool.Intern(f.LineTable[le].File); } le = le + 1; }
-                int lv = 0;
-                while (lv < f.LocalVarCount) { symPool.Intern(f.LocalVars[lv].Name); lv = lv + 1; }
-                fi = fi + 1;
-            }
-            mi = mi + 1;
-        }
-        // MDBG（zpkg 0.34，add-offline-symbolication B）：u32 module_count；每模块
-        //   u32 ns_idx + u32 funcCount + (u32 frameName_idx)×funcCount + u32 dbug_len + dbug 体。
-        // frameName 数组与 dbug 的 per-func 行表按 index 对齐；离线 symbolicate 靠它建 名→行表。
-        var mdbg = new ByteWriter();
-        mdbg.WriteU32(zpkg.ModuleCount);
-        mi = 0;
-        while (mi < zpkg.ModuleCount) {
-            IrModule irm = zpkg.Modules[mi].Module;
-            mdbg.WriteU32(symPool.Idx(zpkg.Modules[mi].Namespace));
-            mdbg.WriteU32(irm.FuncCount);
-            int fi = 0;
-            while (fi < irm.FuncCount) {
-                mdbg.WriteU32(symPool.Idx(ZpkgWriterZ._frameName(irm.Functions[fi])));
-                fi = fi + 1;
-            }
-            ByteWriter d = ZbcWriter.BuildDbug(irm.Functions, irm.FuncCount, symPool);
-            mdbg.WriteU32(d.Len());
-            if (d.Len() > 0) { mdbg.AppendWriter(d); }
-            mi = mi + 1;
-        }
-        var blid = new ByteWriter();
-        int b = 0;
-        while (b < 16) { blid.WriteU8((int)buildId[b]); b = b + 1; }
-        string[]     stags  = new string[4];
-        ByteWriter[] sdatas = new ByteWriter[4];
-        stags[0] = "META"; sdatas[0] = ZpkgWriterZ._buildMeta(zpkg);
-        stags[1] = "STRS"; sdatas[1] = ZbcWriter.BuildStrs(symPool);
-        stags[2] = "MDBG"; sdatas[2] = mdbg;
-        stags[3] = "BLID"; sdatas[3] = blid;
-        int sidecarFlags = 1 | 4;   // Packed | SymOnly
-        return ZpkgWriterZ._assemble(stags, sdatas, 4, sidecarFlags).ToBytes();
-    }
-
-    internal static void _internMetadata(ZpkgFileZ zpkg, ZbcStringPool pool) {
-        int i = 0;
-        while (i < zpkg.NsCount) { pool.Intern(zpkg.Namespaces[i]); i = i + 1; }
-        i = 0;
-        while (i < zpkg.DepCount) {
-            pool.Intern(zpkg.Deps[i].File);
-            int j = 0;
-            while (j < zpkg.Deps[i].SymCount) { pool.Intern(zpkg.Deps[i].Symbols[j]); j = j + 1; }
-            i = i + 1;
-        }
-        // PLGS 串（1c 携带表：名 + 版本；无携带零新增）
-        i = 0;
-        while (i < zpkg.CarriedCount) {
-            pool.Intern(zpkg.Carried[i].Name);
-            pool.Intern(zpkg.Carried[i].Version);
-            i = i + 1;
-        }
-        // ── intern：IMPL 串（drop-tsig-expt P3：TSIG 段已删；仅保 IMPL 需要的 target/trait/method 串）──
-        i = 0;
-        while (i < zpkg.ExportedCount) { ZpkgImplWriter.InternStrings(pool, zpkg.Exported[i]); i = i + 1; }
-    }
-
-    internal static int _implModuleCount(ZpkgFileZ zpkg) {
-        int count = 0;
-        int i = 0;
-        while (i < zpkg.ExportedCount) {
-            if (zpkg.Exported[i].ImplCount > 0) { count = count + 1; }
-            i = i + 1;
-        }
-        return count;
-    }
-
-    public static ZpkgSectionList _buildSectionList(ZpkgFileZ zpkg, bool isRelease, IZpkgModuleScheduler scheduler = null) {
-        var pool = new ZbcStringPool();
-        ZpkgWriterZ._internMetadata(zpkg, pool);
-        // ── intern：逐模块（ns → 模块全量串；MODS 已删死字段 src/src_hash）。
-        // z42 无交错数组 int[][] → per-module remap 不在此持有；_buildMods 内按模块重算
-        //（ZbcStringPool.Intern 幂等：全部串已入池 → 重算得到相同索引，零新增）。
-        int mi = 0;
-        while (mi < zpkg.ModuleCount) {
-            ZbcFileZ m = zpkg.Modules[mi];
-            pool.Intern(m.Namespace);
-            int[] remap = new int[m.Module.StringCount];
-            ZbcWriter.InternPoolStrings(m.Module, pool, remap, !isRelease);
-            mi = mi + 1;
-        }
-
-        // ── 段（drop-tsig-expt / unify P3：删 EXPT + TSIG——EXPT 写而不读、TSIG 由 TYPE/SIGS
-        //    经 TsigReconcile.Rebuild 无损重建取代。IMPL 保留（D2 跨包 impl 关联））──
-        var meta = ZpkgWriterZ._buildMeta(zpkg);
-        var strs = ZbcWriter.BuildStrs(pool);
-        var nspc = ZpkgWriterZ._buildNspc(zpkg, pool);
-        var deps = ZpkgWriterZ._buildDeps(zpkg, pool);
-        var sigs = ZpkgWriterZ._buildSigs(zpkg, pool);
-        var mods = ZpkgWriterZ._buildMods(zpkg, pool, isRelease, scheduler);
-
-        int secCount = 6;
-        int implCount = ZpkgWriterZ._implModuleCount(zpkg);
-        if (implCount > 0) { secCount = secCount + 1; }
-        if (zpkg.CarriedCount > 0)   { secCount = secCount + 1; }  // + PLGS（1c 携带表，仅携带包写）
-        string[]     tags  = new string[secCount];
-        ByteWriter[] datas = new ByteWriter[secCount];
-        tags[0] = "META"; datas[0] = meta;
-        tags[1] = "STRS"; datas[1] = strs;
-        tags[2] = "NSPC"; datas[2] = nspc;
-        tags[3] = "DEPS"; datas[3] = deps;
-        tags[4] = "SIGS"; datas[4] = sigs;
-        tags[5] = "MODS"; datas[5] = mods;
-        int si = 6;
-        if (implCount > 0) { tags[si] = "IMPL"; datas[si] = ZpkgImplWriter.Build(zpkg, pool, implCount); si = si + 1; }
-        if (zpkg.CarriedCount > 0)   { tags[si] = "PLGS"; datas[si] = ZpkgWriterZ._buildPlgs(zpkg, pool); }
-
-        int flags = 1;                       // FlagPacked
-        if (zpkg.IsExe) { flags = flags | 2; }   // FlagExe
-        flags = flags | PluginCaps.Mask(zpkg.PluginCaps);   // 插件能力位（bit3–5）
-        flags = PkgKind.Put(flags, zpkg.PkgKind);            // 包类型位（bit6–7；0=lib 与旧文件兼容）
-        return new ZpkgSectionList(tags, datas, secCount, flags);
-    }
-
-    // META：name + version + entry（各 u16 长 + UTF-8；lib entry 空串）。
-    public static ByteWriter _buildMeta(ZpkgFileZ zpkg) {
-        var w = new ByteWriter();
-        w.WriteStr(zpkg.Name);
-        w.WriteStr(zpkg.Version);
-        w.WriteStr(zpkg.Entry);
-        return w;
-    }
-
-    public static ByteWriter _buildNspc(ZpkgFileZ zpkg, ZbcStringPool pool) {
-        var w = new ByteWriter();
-        w.WriteU32(zpkg.NsCount);
-        int i = 0;
-        while (i < zpkg.NsCount) { w.WriteU32(pool.Idx(zpkg.Namespaces[i])); i = i + 1; }
-        return w;
-    }
-
-    public static ByteWriter _buildDeps(ZpkgFileZ zpkg, ZbcStringPool pool) {
-        var w = new ByteWriter();
-        w.WriteU32(zpkg.DepCount);
-        int i = 0;
-        while (i < zpkg.DepCount) {
-            ZpkgDepZ d = zpkg.Deps[i];
-            w.WriteU32(pool.Idx(d.File));
-            int j = 0;
-            // precise-pkg-refs（0.52）：本包引用到的、由该依赖定义的类型 / 自由函数全名。
-            w.WriteU32(d.SymCount);
-            while (j < d.SymCount) { w.WriteU32(pool.Idx(d.Symbols[j])); j = j + 1; }
-            i = i + 1;
-        }
-        return w;
-    }
-
-    // SIGS：全模块函数总数 + 平铺条目（条目层复用 zbc WriteSigEntries——单源防漂移）。
-    // PLGS：u32 count + 每条 { u32 name_idx; u32 ver_idx }（走 STRS 池）。旧 reader 按段目录寻址、
-    // 未见过的 tag 查不到即跳过——新段对旧代透明，未 bump 版本（同能力位的不 bump 理由）。
-    public static ByteWriter _buildPlgs(ZpkgFileZ zpkg, ZbcStringPool pool) {
-        var w = new ByteWriter();
-        w.WriteU32(zpkg.CarriedCount);
-        int i = 0;
-        while (i < zpkg.CarriedCount) {
-            w.WriteU32(pool.Idx(zpkg.Carried[i].Name));
-            w.WriteU32(pool.Idx(zpkg.Carried[i].Version));
-            i = i + 1;
-        }
-        return w;
-    }
-
-    public static ByteWriter _buildSigs(ZpkgFileZ zpkg, ZbcStringPool pool) {
-        var w = new ByteWriter();
-        int total = 0;
-        int i = 0;
-        while (i < zpkg.ModuleCount) { total = total + zpkg.Modules[i].Module.FuncCount; i = i + 1; }
-        w.WriteU32(total);
-        i = 0;
-        while (i < zpkg.ModuleCount) {
-            IrModule m = zpkg.Modules[i].Module;
-            ZbcWriter.WriteSigEntries(w, m.Functions, m.FuncCount, pool);
-            i = i + 1;
-        }
-        return w;
-    }
-
-    // MODS：count + 每模块{ns idx u32 + fnCount u16 +
-    //        func_len+体, type_len+体, dbug_len+体, regt_len+体}。
-    // 体复用 zbc 段构建器（全局池 + per-module remap + per-module TokenAllocator）。
-    //
-    // 各模块的段体互不相干、且此时池已冻结（预扫已全量 intern，构建器只 `Idx` 读）⇒ 按模块并行算体，再按模块序串行拼装 ⇒ 产物与串行逐字节一致。
-    public static ByteWriter _buildMods(ZpkgFileZ zpkg, ZbcStringPool pool, bool isRelease, IZpkgModuleScheduler scheduler) {
-        int n = zpkg.ModuleCount;
-        var bodies = new ZpkgModuleEncoder(zpkg, pool, isRelease);
-        if (scheduler == null || n <= 1) {
-            for (int i = 0; i < n; i++) { bodies.Encode(i); }
-        } else {
-            scheduler.EncodeAll(n, bodies);
-        }
-        var w = new ByteWriter();
-        w.WriteU32(n);
-        int mi = 0;
-        while (mi < n) {
-            ZbcFileZ m = zpkg.Modules[mi];
-            IrModule irm = m.Module;
-            w.WriteU32(pool.Idx(m.Namespace));
-            w.WriteU16(irm.FuncCount);
-            ZpkgWriterZ._appendSized(w, bodies.Func[mi], true);
-            ZpkgWriterZ._appendSized(w, bodies.Type[mi], false);
-            ZpkgWriterZ._appendSized(w, bodies.Dbug[mi], false);
-            ZpkgWriterZ._appendSized(w, bodies.Regt[mi], false);
-            mi = mi + 1;
-        }
-        return w;
-    }
-
-    // `len u32` + 体（空体只写长度；func 体恒写，与历史一致）。
-    private static void _appendSized(ByteWriter w, ByteWriter body, bool always) {
-        w.WriteU32(body.Len());
-        if (always || body.Len() > 0) { w.AppendWriter(body); }
-    }
-
-    // 装配：header("ZPK\0" + major + minor + flags + secCount + reserved) + directory + data。
-    public static ByteWriter _assemble(string[] tags, ByteWriter[] datas, int secCount, int flags) {
-        var w = new ByteWriter();
-        w.WriteUtf8Bytes("ZPK");
-        w.WriteU8(0);
-        w.WriteU16(ZpkgWriterZ.Major);
-        w.WriteU16(ZpkgWriterZ.Minor);
-        w.WriteU16(flags);
-        w.WriteU16(secCount);
-        w.WriteU32(0);
-        int offset = 16 + secCount * 12;
-        int i = 0;
-        while (i < secCount) {
-            w.WriteUtf8Bytes(tags[i]);
-            w.WriteU32(offset);
-            w.WriteU32(datas[i].Len());
-            offset = offset + datas[i].Len();
-            i = i + 1;
-        }
-        i = 0;
-        while (i < secCount) { w.AppendWriter(datas[i]); i = i + 1; }
-        return w;
-    }
-}
-
-// 调用方可调度各模块的编码。返回前须恰好完成每个索引一次，拼装顺序由写端保证。
-public interface IZpkgModuleScheduler {
-    void EncodeAll(int count, ZpkgModuleEncoder encoder);
-}
-
-public sealed class ZpkgModuleEncoder {
-    ZpkgFileZ _zpkg; ZbcStringPool _pool; bool _isRelease;
-    internal ByteWriter[] Func; internal ByteWriter[] Type; internal ByteWriter[] Dbug; internal ByteWriter[] Regt;
-    internal ZpkgModuleEncoder(ZpkgFileZ zpkg, ZbcStringPool pool, bool isRelease) {
-        this._zpkg = zpkg; this._pool = pool; this._isRelease = isRelease;
-        int n = zpkg.ModuleCount;
-        this.Func = new ByteWriter[n]; this.Type = new ByteWriter[n]; this.Dbug = new ByteWriter[n];
-        this.Regt = new ByteWriter[n];
-    }
-    public void Encode(int mi) {
-        IrModule irm = this._zpkg.Modules[mi].Module;
-        ZbcStringPool pool = this._pool;
-        var alloc = TokenAllocator.FromModule(irm);
-        // remap：预扫已全量入池 ⇒ 纯查（`Idx`，并行下不得写池）。
-        int[] remap = new int[irm.StringCount];
-        int si = 1;
-        while (si < irm.StringCount) { remap[si] = pool.Idx(irm.StringPool[si]); si = si + 1; }
-        this.Func[mi] = ZbcWriter.BuildFunc(irm.Functions, irm.FuncCount, pool, remap, alloc);
-        this.Type[mi] = irm.ClassCount > 0 ? ZbcWriter.BuildType(irm.Classes, irm.ClassCount, pool) : new ByteWriter();
-        this.Dbug[mi] = (!this._isRelease && ZbcWriter.HasDebug(irm))
-            ? ZbcWriter.BuildDbug(irm.Functions, irm.FuncCount, pool) : new ByteWriter();
-        this.Regt[mi] = ZbcWriter.BuildRegt(irm.Functions, irm.FuncCount);
     }
 }

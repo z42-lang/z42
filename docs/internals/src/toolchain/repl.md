@@ -51,7 +51,7 @@ z42 repl                                  launcher（特判命令，不走生成
 
 ## 2. 一轮 eval：从字符串到装箱值
 
-`Script.Eval(state, input)` 的主干（`z42.scripting/src/Script.z42`）：
+`Script.Eval(state, input)` 的主干（`z42.scripting/src/Session/Script.z42`）：
 
 ```mermaid
 flowchart TD
@@ -471,12 +471,12 @@ park 期间它的 z42 根是冻结的，收集器可以安全扫描。Tab 补全
 | 想改什么 | 落点 |
 |---|---|
 | 加 / 改元指令 | `interactive/src/interactive_main.z42`（`.` 分支 + `_help`）；同时同步 launcher 的 `_printReplHelp` |
-| 输入怎么分类（新的声明形态） | `z42.scripting/src/Classifier.z42`（`Classify` / `_typeRefEnd`） |
-| 续读判定 | `z42.scripting/src/Completeness.z42` + parser 的置位点（`Parser.z42` 的 `_expect` / `_expectSemi` / `_errorOrIncomplete`） |
-| 每轮生成源的形状（prelude / wrapper / carry-forward） | `z42.scripting/src/Script.z42` |
+| 输入怎么分类（新的声明形态） | `z42.scripting/src/Interactive/Classifier.z42`（`Classify` / `_typeRefEnd`） |
+| 续读判定 | `z42.scripting/src/Interactive/Completeness.z42` + parser 的置位点（`Parser.z42` 的 `_expect` / `_expectSemi` / `_errorOrIncomplete`） |
+| 每轮生成源的形状（prelude / wrapper / carry-forward） | `z42.scripting/src/Session/Script.z42` |
 | 编译器侧的增量世界 / 回退重试 / 补全遍历 | `z42c.pipeline/src/Session/Z42cReplCompiler.z42`（改门面签名要同步 `z42c.pipeline/src/Contracts/IReplCompiler.z42`） |
 | 键位行为 | `interactive/repl/src/ReplEditing.z42`（策略）+ `crates/z42-repl/src/editing.rs`（`parse_action` 译码）+ `lib.rs`（键绑定） |
-| 补全候选来源 | `z42.scripting/src/Completer.z42`（过滤/上下文）+ 门面三个查询方法（世界遍历） |
+| 补全候选来源 | `z42.scripting/src/Interactive/Completer.z42`（过滤/上下文）+ 门面三个查询方法（世界遍历） |
 | `z42 repl` 的旗标 | `launcher/src/launcher_cli.z42` 的 `_forwardRepl` / `_printReplHelp` |
 
 ## 相关

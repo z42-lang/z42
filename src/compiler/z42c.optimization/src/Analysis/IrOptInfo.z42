@@ -13,14 +13,13 @@
 namespace Z42.Optimization;
 
 using Z42.IR;
-using Z42.IR.BinaryFormat;   // ZbcInstr._parseIntLit（const-fold 复用编译器权威字面量解析）
 
 public sealed class IrOptInfo {
 
     // ── const-fold 支持 ─────────────────────────────────────────────────────────────
     // 整数常量值：ConstI64Instr → _parseIntLit(Text)（canonical，与 ZbcWriter 编码同一解析）。
     public static bool IsConstI64(IrInstr ins) { return ins is ConstI64Instr; }
-    public static long ConstI64Val(IrInstr ins) { return ZbcInstr._parseIntLit((ins as ConstI64Instr).Text); }
+    public static long ConstI64Val(IrInstr ins) { return NumericLiteral.ParseInteger((ins as ConstI64Instr).Text); }
 
     // 同一条 Add 可表示整数加法、浮点加法或字符串拼接。常量表只说明某个操作数的值，
     // 不能决定整个表达式的语义。先验证类型，再让双常量和单常量规则共享这个前提。

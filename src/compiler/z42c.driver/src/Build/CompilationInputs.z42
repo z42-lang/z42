@@ -1,0 +1,82 @@
+namespace Z42.Driver;
+
+using Z42.Core;      // LanguageFeatures —— [syntax] 解出的语法特性开关
+using Z42.Syntax;
+using Z42.Package;
+using Z42.Project;
+using Z42.Pipeline;
+
+// ── ⑨ parse-all ──────────────────────────────────────────────────────────────────
+// 增量复用 prep.Cus / 全量 ParseAllTk：cus 喂编译核心，idents/surfaces 供 cache 落盘。
+ParseAllOut _parseAllSources(string[] srcs, string[] dispSrcs, string[] texts, IncrPrep prep, LanguageFeatures feats) {
+    ParseAllOut o = new ParseAllOut();
+    if (prep != null && prep.Cus != null) {
+        o.Cus = prep.Cus;
+        o.Idents = prep.Idents;
+        o.Surfaces = prep.Surfaces;
+    } else {
+        // 全量路径（--no-incremental / 增量未启 / workspace）：parse 时捕获标识符供 meta 写盘
+        //（D8 修正——零第二遍 lex）。cache-dir-layout：cache 恒落盘 → 恒捕获。
+        bool[] want = new bool[srcs.Length];
+        int wi = 0;
+        while (wi < srcs.Length) { want[wi] = true; wi = wi + 1; }
+        ParsedPkg pk = IncrementalCompilation.ParseAllTk(texts, dispSrcs, srcs.Length, want, feats);
+        o.Cus = pk.Cus;
+        o.Idents = pk.Idents;
+        o.Surfaces = pk.Surfaces;
+    }
+    return o;
+}
+
+void _reportCacheHits(IncrFilePlan plan) {
+    BuildLog.ProgressErr("cached: " + (plan.Total - plan.FreshCount).ToString() + "/" + plan.Total.ToString() + " files");
+}
+
+CompileInputs _fillCompileInputs(BuildSourcesOut sources, SourceInputs input, CompilationUnit[] cus, IncrPrep prep,
+                                 bool isRelease, bool fix, LibsDomainOut libs, PluginSetupOut plugins,
+                                 KnobResult kn, string internalOf) {
+    ProjectManifest pm = sources.Pm;
+    string[] declared = RuntimeDependencies.Resolve(pm, libs.LibsDirs, libs.LibsDirsN, plugins.DepNames,
+        libs.SdkPlan, new ConsoleReporter("z42c build: "));
+    if (declared == null) { return null; }
+    CompileInputs cin = new CompileInputs();
+    cin.SourceRoot = sources.ProjectDir;
+    // 🔴 cin.Files 必须是**真实路径**，不能换成显示名：它直接成为 `ZbcFileZ.SourceFile`
+    // （PackageCompile.z42 `string rel = files[i]`）进而进入 zpkg，由 `_stabilizeSourceIdentity`
+    // 按 projectDir 相对化来保证「同一份源换目录编出的字节相同」。换成 cwd 相对的显示名后，
+    // 那次相对化会因前缀不匹配而失效 ⇒ 可复现 build_id 判红。
+    // 显示名只走 Parser（诊断位置）与诊断呈现两处，不进产物。
+    cin.Texts = input.Texts; cin.Files = sources.Srcs; cin.SrcHashes = input.Hashes; cin.SrcCount = sources.Srcs.Length;
+    cin.Cus = cus; cin.CachedMods = prep != null ? prep.Cached : null;
+    cin.CachedMetas = IncrementalMetadata.From(prep, cin.SrcCount);
+    cin.FilePlan = prep != null ? prep.Plan : null;
+    cin.Name = pm.Project.Name; cin.Version = pm.Project.Version; cin.Kind = pm.Project.Kind;
+    // plugin-internal-access：--internal-of 传入宿主包名 ⇒ 宿主按同包待遇加载（internal 可见），
+    // 与测试单元的 ParentPkg 同一机制。空 = 普通编译（逐字节不变）。
+    cin.ParentPkg = internalOf;
+    cin.HasEntry = pm.Project.HasEntry; cin.Entry = pm.Project.Entry;
+    cin.IsRelease = isRelease;
+    cin.Fix = fix;         // PR7-wire：`--fix` → _runAnalyzers 传 6-参 Run，analyzer 携修复就地重写源
+    cin.Features = kn.Features; cin.OptSet = kn.OptSet;
+    cin.LibsDirs = libs.LibsDirs; cin.LibsDirsN = libs.LibsDirsN; cin.Tier = libs.ScanTier;
+    cin.DeclaredDeps = declared; cin.DepCount = declared.Length;
+    // fix-crosspkg-ns-reachability：走到这里就是**真的读了一份 manifest**（`pm`）⇒ 执行依赖契约（E0497）。
+    // REPL / 单测 / 裸 emit 不经本函数，保持默认 false——它们没有「声明」可依据。
+    // 单文件同样走这里，但 launcher 已把 SDK libs 写进它的合成清单，故自然放行。
+    cin.EnforceDeclaredDeps = true;
+    if (plugins.AzPaths != null) {
+        cin.AnalyzerZpkgs = plugins.AzPaths; cin.AnalyzerZpkgCount = plugins.AzPaths.Length;
+    }
+    // 1c 携带：[plugins.export] → PLGS 段条目（PluginCarry.Resolve，dev 快路径 / release 验产物）。
+    // 解析失败判构建失败——携带是发布承诺，钉不进就别让 lib 过。
+    if (pm.PluginExportCount > 0) {
+        PluginCarryZ[] carried = PluginCarry.Resolve(pm, sources.ProjectDir, isRelease);
+        if (carried == null) { return null; }
+        cin.CarriedPlugins = carried; cin.CarriedCount = carried.Length;
+    }
+    // attribute-handler-registry PR3b：[lints] 中性字段 → LintConfig 决策器（severity 覆盖 +
+    // EnabledByDefault 门 + warnings_as_errors）。仅 analyzer 运行时消费；z42c 自建无 [lints] →
+    // LintCount==0 && !WAE → 空配置（等价 null）→ 逐字节不动。
+    cin.Lints = kn.Lints;   // null = 无 [lints]（等价空配置）
+    return cin;
+}

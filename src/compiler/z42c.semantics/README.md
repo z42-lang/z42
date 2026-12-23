@@ -6,6 +6,9 @@
 **不做**：代码生成与编译编排（Bound → IR、`IrDump` / `CuCompile`、`CompiledModuleZ`）——在 [`z42c.emission`](../z42c.emission/README.md)；IR 优化在 [`z42c.optimization`](../z42c.optimization/README.md)。
 
 ## 功能索引
+
+[FlowAnalyzer](src/FlowAnalysis/) 按语句、表达式、空值检查与事实集合组织。[重载解析](src/OverloadResolution/) 分离默认值、实参映射和签名检查。
+
 命名空间 `Z42.Semantics`。
 
 | 功能 | 入口 |

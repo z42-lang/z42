@@ -1,0 +1,46 @@
+namespace Z42.IR;
+
+public static class IrAsync {
+    public static string Sentinel = "$Async";
+    public static string PassthroughSentinel = "$PassthroughAsync";
+    public static string DelegateSentinel = "$AsyncDelegate";
+    public static string IfaceSentinel = "$IfaceAsync";
+    public static string IfacePassthroughSentinel = "$IfacePassthroughAsync";
+    public static string IfaceDelegateSentinel = "$IfaceAsyncDelegate";
+    public static string NoSuspendSentinel = "$NoSuspend";
+    public static string IfaceNoSuspendSentinel = "$IfaceNoSuspend";
+    public static string InferredSentinel = "$InferredAsync";
+    public static string RetSlot = "r";
+
+    public static string EncodeSlot(int methodIndex, string slot) {
+        return methodIndex.ToString() + ":" + slot;
+    }
+
+    public static bool Has(IrAttrRef[] attrs, int count, string sentinel) {
+        int i = 0;
+        while (i < count) {
+            if (attrs[i] != null && attrs[i].TypeName == sentinel) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    public static bool Has(IrFunction f, string sentinel) {
+        return f != null && IrAsync.Has(f.Attrs, f.AttrCount, sentinel);
+    }
+
+    public static bool MaySuspend(IrFunction f) {
+        return f != null
+            && (IrAsync.Has(f.Attrs, f.AttrCount, IrAsync.Sentinel)
+                || IrAsync.Has(f.Attrs, f.AttrCount, IrAsync.InferredSentinel));
+    }
+
+    public static bool HasPayload(IrAttrRef[] attrs, int count, string sentinel, string payload) {
+        int i = 0;
+        while (i < count) {
+            if (attrs[i] != null && attrs[i].TypeName == sentinel && attrs[i].FactoryFunc == payload) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+}

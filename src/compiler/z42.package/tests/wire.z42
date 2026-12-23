@@ -1,4 +1,4 @@
-// 读侧线格式编解码单测（unify-package-codecs）：ZpkgWire.z42 是 .zbc / .zpkg / .zsym 三个读者共用的唯一实现。
+// 读侧线格式编解码单测。Package/Sections 由 .zbc、.zpkg 和 .zsym 三个读者共享。
 namespace Z42cPackageWireTests;
 
 using Z42.Package;
@@ -212,4 +212,13 @@ void test_ir_negative_decimal_constants_preserve_sign() {
     Assert.Equal(-1000L, ZbcInstr._parseIntLit("-1_000L"));
     Assert.Equal(0x8000000000000000L, ZbcInstr._parseIntLit("-9223372036854775808"));
     Assert.Equal(255L, ZbcInstr._parseIntLit("0xff"));
+}
+
+[Test]
+void test_numeric_literal_shared_with_seed_entry_points() {
+    Assert.Equal(10L, NumericLiteral.ParseInteger("0b1_010u"));
+    Assert.Equal(-1000L, NumericLiteral.ParseInteger("-1_000L"));
+    Assert.Equal(ZbcInstr._parseIntLit("0x7f_FF"), NumericLiteral.ParseInteger("0x7f_FF"));
+    Assert.Equal("12.34", NumericLiteral.NormalizeFloat("1_2.3_4f"));
+    Assert.Equal(ZbcInstr._cleanFloat("2.5e-2D"), NumericLiteral.NormalizeFloat("2.5e-2D"));
 }

@@ -1,0 +1,44 @@
+namespace Z42.Package;
+using Z42.IR;
+
+public static partial class TsigReconcile {
+    // 先按继承顺序合并实例方法，随后只追加本类的静态方法。
+    private static ExportedMethodZ[] _reconMethods(IrClassDesc cd, IrClassDesc[] chain, int[] chainPkg, int[] chainMod,
+                                                   int chainLen, LazyReconWorld world, bool isStruct, ReconBaseArgs args) {
+        var methods = new ExportedMethodTable(isStruct);
+        ZpkgModuleSigs selfSigs = null;
+        for (int ci = chainLen - 1; ci >= 0; ci = ci - 1) {
+            if (chainPkg[ci] < 0 || chainMod[ci] < 0) { continue; }
+            ZpkgModuleSigs sigs = world.Wp[chainPkg[ci]].Sigs[chainMod[ci]];
+            if (sigs == null) { continue; }
+            TsigReconcile._mergeInstanceSigs(methods, chain[ci].Name, sigs, args, ci);
+            if (ci == 0) { selfSigs = sigs; }
+        }
+        if (selfSigs != null) { TsigReconcile._appendStaticSigs(methods, cd, selfSigs); }
+        return TsigReconcile._trimM(methods.Items, methods.Count);
+    }
+
+    private static bool _isExportedMethodKey(string key) {
+        return key != "__static_init__" && key.IndexOf("__lambda") < 0 && key.IndexOf("__local_") < 0;
+    }
+
+    private static void _mergeInstanceSigs(ExportedMethodTable methods, string owner, ZpkgModuleSigs sigs,
+                                           ReconBaseArgs args, int ci) {
+        // 闭合基类的描述符名带实参，SIGS 的桶和函数名前缀却使用定义名。
+        int lt = owner.IndexOf('<');
+        if (lt >= 0) { owner = owner.Substring(0, lt); }
+        for (int si = SigsClassIndex.First(sigs, owner); si >= 0; si = sigs.ByClassNext[si]) {
+            IrFunction f = sigs.Functions[si];
+            if (f.IsStatic) { continue; }
+            string key = f.Name.Substring(owner.Length + 1);
+            if (!TsigReconcile._isExportedMethodKey(key)) { continue; }
+            ExportedMethodZ em = TsigReconcile._methodFromSig(f, key);
+            if (args.Count[ci] > 0) {
+                TsigReconcile._renameMethodSpell(em, args.Names, args.Args, args.Start[ci], args.Count[ci]);
+            }
+            // SIGS 的 virtual 位只表示显式 virtual，覆盖和抽象声明均不置位。
+            bool replaced = methods.MergeInstance(em);
+            if (replaced || em.IsAbstract) { em.IsVirtual = false; }
+        }
+    }
+}

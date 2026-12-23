@@ -1,0 +1,12 @@
+namespace Z42.Package;
+
+using Z42.IR;
+
+// EnsureFq makes the relevant namespace available. A negative slot denotes a miss.
+public interface IClassResolver {
+    void EnsureFq(string fq);
+    int FindClass(string fq);
+    int FoundPkg(int slot);
+    int FoundMod(int slot);
+    IrClassDesc FoundDesc(int slot);
+}

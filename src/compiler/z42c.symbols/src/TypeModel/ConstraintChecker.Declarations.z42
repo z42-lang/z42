@@ -1,0 +1,142 @@
+namespace Z42.Symbols;
+
+using Z42.Syntax;
+using Z42.Core;
+
+public sealed partial class ConstraintChecker {
+    // ════ CheckDeclTypeRefs（声明位校验，check-constraints-all-type-refs H1）═══════
+    // 此前约束满足性只在 `new T<>()`（ConstructTyper）与泛型方法调用（MemberResolver）两处校验；
+    // 字段/属性/索引器/方法形参·返回/基类·接口列表这些**声明位**的泛型类型引用（`HashSet<NoEq> f;`
+    // / `void g(Dict<Bad,V> d)`）从不校验 → 语言健全性洞。收集期 `SymbolCollector._chkTypeRefT`
+    // 也解析了这些类型，但约束在 CollectAll 之后才 Resolve、当时不可查 ⇒ 只能放绑定期本 pass。
+    //
+    // 走 **AST 自有声明**（不走 `ct.Fields`/`ct.Methods` —— 那含继承展平成员，跨类会双报），
+    // 类型上下文（类型参 + 方法型参）与 SymbolCollector._methodSymbol 逐字对齐，`ResolveTypeP` 重解析
+    // 后交 `Check`（含 H2 递归）。基类位类型实参未存 Z42ClassType（只有裸名），故也从 AST c.Bases 重解析。
+    // 体内位（局部/new/cast/is/as/default/typeof）由 TypeChecker._chkTypeRef 覆盖，与本 pass 不重叠。
+    public void CheckDeclTypeRefs(CompilationUnit cu, SymbolTable symbols) {
+        var root = TypeEnv.Root(symbols);
+        int i = 0;
+        while (i < cu.DeclCount) {
+            Decl d = this._unwrap(cu.Decls[i]);
+            if (d is ClassDecl) { this._checkClassDeclRefs(root, d as ClassDecl); }
+            else if (d is UnionDecl) { this._checkUnionDeclRefs(root, d as UnionDecl); }
+            else if (d is MethodDecl) { this._checkMethodDeclRefs(root, d as MethodDecl); }
+            else if (d is ImplDecl) { this._checkImplDeclRefs(root, d as ImplDecl); }
+            i = i + 1;
+        }
+    }
+
+    private void _checkUnionDeclRefs(TypeEnv root, UnionDecl decl) {
+        var owner = root;
+        if (decl.TypeParams.Count > 0) {
+            owner = root.WithClassGeneric(decl.Name, decl.TypeParams.Names, decl.TypeParams.Count);
+        }
+        for (int i = 0; i < decl.CaseCount; i = i + 1) {
+            UnionCaseDecl branch = decl.Cases[i];
+            for (int j = 0; j < branch.FieldCount; j = j + 1) {
+                this._checkDeclTypeRef(owner, branch.Fields[j].Type);
+            }
+        }
+    }
+
+    private void _checkClassDeclRefs(TypeEnv root, ClassDecl c) {
+        var owner = root;
+        if (c.TypeParams.Count > 0) {
+            owner = root.WithClassGeneric(c.Name, c.TypeParams.Names, c.TypeParams.Count);
+            owner.IsInterfaceScope = c.Kind == "interface";
+        }
+        int b = 0;
+        while (b < c.BaseCount) {   // 基类 / 接口列表
+            this._checkDeclTypeRef(owner, c.Bases[b]);
+            b = b + 1;
+        }
+        int m = 0;
+        while (m < c.MemberCount) {
+            Decl mem = this._unwrap(c.Members[m]);
+            if (mem is FieldDecl) {
+                FieldDecl fd = mem as FieldDecl;
+                this._checkDeclTypeRef(owner, fd.Type);
+            } else if (mem is PropertyDecl) {
+                PropertyDecl pd = mem as PropertyDecl;
+                this._checkDeclTypeRef(owner, pd.Type);
+            } else if (mem is IndexerDecl) {
+                IndexerDecl ix = mem as IndexerDecl;
+                this._checkDeclTypeRef(owner, ix.RetType);
+                int p = 0;
+                while (p < ix.ParamCount) {
+                    this._checkDeclTypeRef(owner, ix.Params[p].Type);
+                    p = p + 1;
+                }
+            } else if (mem is MethodDecl) {
+                this._checkMethodDeclRefs(owner, mem as MethodDecl);
+            }
+            m = m + 1;
+        }
+    }
+
+    private void _checkImplDeclRefs(TypeEnv root, ImplDecl decl) {
+        var target = ImplTargets.Resolve(root.Symbols, decl);
+        if (target == null) { return; }
+        var owner = root.WithClassGeneric(target.Name(), decl.TargetParamNames, decl.TargetParamNames.Length);
+        owner.ImplTarget = target;
+        for (int i = 0; i < decl.MethodCount; i = i + 1) {
+            var method = this._unwrap(decl.Methods[i]) as MethodDecl;
+            if (method != null && method.RegKey != "") { this._checkMethodDeclRefs(owner, method); }
+        }
+    }
+
+    private void _checkMethodDeclRefs(TypeEnv owner, MethodDecl md) {
+        var scope = owner;
+        if (md.TypeParams.Count > 0 || md.WhereCount > 0) {
+            int ownerCount = owner.ClassTypeParamCount;
+            string[] names = this._mergeParams(owner.TypeParamNames, ownerCount, md.TypeParams.Names, md.TypeParams.Count);
+            scope = owner.WithClassGenericMethod(owner.ClassName, names, names.Length, ownerCount, false);
+            scope.EnclosingMethod = md;
+            scope.IsInterfaceScope = owner.IsInterfaceScope;
+            scope.ImplTarget = owner.ImplTarget;
+        }
+        int k = 0;
+        while (k < md.ParamCount) {
+            this._checkDeclTypeRef(scope, md.Params[k].Type);
+            k = k + 1;
+        }
+        if (!md.IsCtor) {   // ctor RetType 是占位空名（同 SymbolCollector 跳过）
+            this._checkDeclTypeRef(scope, md.RetType);
+        }
+    }
+
+    private void _checkDeclTypeRef(TypeEnv scope, TypeExpr type) {
+        this.Check(scope, scope.Symbols.ResolveTypeP(type, scope.TypeParamNames, scope.TypeParamCount), type.Span);
+    }
+
+    private string[] _mergeParams(string[] a, int ac, string[] b, int bc) {
+        string[] r = new string[ac + bc];
+        int i = 0;
+        while (i < ac) { r[i] = a[i]; i = i + 1; }
+        int j = 0;
+        while (j < bc) { r[ac + j] = b[j]; j = j + 1; }
+        return r;
+    }
+
+    private void _fillInterfaceConstraint(SymbolTable symbols, ConstraintBundle bundle, NamedType nt,
+                                          string[] pnames, int pc, bool report) {
+        Z42InstantiatedInterfaceType iface = null;
+        if (nt.ArgCount > 0 && !(nt.Args[0] is AssocBindingType)) {
+            iface = symbols.ResolveTypeP(nt, pnames, pc) as Z42InstantiatedInterfaceType;
+        }
+        bundle.AddInterface(nt.Name, iface);
+        var def = symbols.GetInterface(nt.Name);
+        for (int i = 0; i < nt.ArgCount; i = i + 1) {
+            var binding = nt.Args[i] as AssocBindingType;
+            if (binding != null) {
+                var resolved = symbols.ResolveTypeP(binding.Bound, pnames, pc);
+                bundle.AddAssocBinding(binding.Name, TypeNameResolver.SurfaceTypeName(resolved));
+                if (report && def != null && !def.HasAssocType(binding.Name)) {
+                    this._diags.Error(DiagnosticCodes.AssocTypeBinding,
+                        "interface `" + nt.Name + "` has no associated type `" + binding.Name + "`", binding.Span);
+                }
+            }
+        }
+    }
+}

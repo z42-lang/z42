@@ -1,0 +1,230 @@
+namespace Z42.Symbols;
+
+using Z42.IR;
+using Z42.Syntax;
+
+public sealed partial class SymbolTable {
+    // parallelize-package-compile：per-file 别名视图（线程安全根治）。共享其余数据字段的
+    // 引用（并行段内只读），仅换 CurrentAliases。每个文件的 typecheck/codegen 持自己的视图 →
+    // 段内零共享可变（旧代码 `symbols.CurrentAliases = ...` 覆写共享表在并行下会数据竞争）。
+    public SymbolTable WithAliases(StrMap aliases) {
+        SymbolTable t = new SymbolTable(this);
+        t.CurrentAliases = aliases;
+        return t;
+    }
+
+    // unify-type-identity-fqn：per-CU 视图（别名 + 引用方 ns 一次设齐）。取代散在各处的
+    // `WithAliases(BuildAliases(cu))` —— 那种写法只带别名、不带 ns，是裸名解析撞 ns 赢家的入口。
+    public SymbolTable WithCu(CompilationUnit cu) {
+        SymbolTable t = this.WithAliases(SymbolTable.BuildAliases(cu));
+        t._setScope(cu);
+        return t;
+    }
+
+    // 只设作用域、**不动别名**。collector 阶段用 —— 那里 CurrentAliases 本就是 null，
+    // 借 WithCu 会顺带把别名解析引进收集期，改动面超出本 change（别名在 collector 是否生效是另一件事）。
+    public SymbolTable WithScopeOf(CompilationUnit cu) {
+        SymbolTable t = this.WithAliases(this.CurrentAliases);
+        t._setScope(cu);
+        return t;
+    }
+
+    // A5b-2d：把另一个 CU 的 `using` 并进本视图（去重）。partial 类型的合并 ClassDecl 用：成员来自多个文件，
+    // 代码生成期再解析成员类型名时没有「哪个文件」可言 ⇒ 用各碎片 using 的并集（各碎片同 ns）。
+    // 成员类型在收集期已按各自碎片的作用域解析过，这里只是 TYPE 段写 FQN 时的再解析。
+    public void AddScopeUsingsOf(CompilationUnit cu) {
+        int ui = 0;
+        while (ui < cu.DeclCount) {
+            if (cu.Decls[ui] is UsingDecl) {
+                string nm = (cu.Decls[ui] as UsingDecl).Name;
+                bool dup = false;
+                int k = 0;
+                while (k < this.ScopeUsingCount) { if (this.ScopeUsings[k] == nm) { dup = true; } k = k + 1; }
+                if (!dup) {
+                    if (this.ScopeUsingCount == this.ScopeUsings.Length) {
+                        string[] bigger = new string[this.ScopeUsings.Length * 2 + 1];
+                        int z = 0; while (z < this.ScopeUsingCount) { bigger[z] = this.ScopeUsings[z]; z = z + 1; }
+                        this.ScopeUsings = bigger;
+                    }
+                    this.ScopeUsings[this.ScopeUsingCount] = nm; this.ScopeUsingCount = this.ScopeUsingCount + 1;
+                }
+            }
+            ui = ui + 1;
+        }
+    }
+
+    private void _setScope(CompilationUnit cu) {
+        this.ScopeNs = cu.HasNamespace ? cu.Namespace : "";
+        this.ScopeChain = NsScope.Chain(this.ScopeNs);
+        string[] us = new string[8];
+        int un = 0;
+        int ui = 0;
+        while (ui < cu.DeclCount) {
+            if (cu.Decls[ui] is UsingDecl) {
+                if (un == us.Length) {
+                    string[] bigger = new string[us.Length * 2];
+                    int z = 0; while (z < un) { bigger[z] = us[z]; z = z + 1; }
+                    us = bigger;
+                }
+                us[un] = (cu.Decls[ui] as UsingDecl).Name; un = un + 1;
+            }
+            ui = ui + 1;
+        }
+        this.ScopeUsings = us; this.ScopeUsingCount = un;
+    }
+
+
+    public static string QualOf(string ns, string name) { return ns == "" ? name : ns + "." + name; }
+
+
+
+
+
+
+
+
+
+
+    // fix-enum-type-identity（A5b-2b-2）：本地造 enum 类型的**唯一出口**——`Z42ClassType.Enum(短名)` + 声明 ns。
+    // key 是 `EnumTypes` 的键（FQN，见 `EnumKey`），不是源码里写的名字。此前只有 `ResolveTypeP` 的裸名分支
+    // 查了 `EnumTypeNs`；嵌套 plusKey 分支与 `E.Member` 常量读（MemberResolver）各自 `Enum(name)` 了事 ⇒
+    // Namespace 为空、`Fqn()` 退化成裸名。类型相等按 `Name()` 比，所以类型检查照样过——洞是静默的：
+    // 按 FQN 的门（E0601 / E0497 / 规则 2 的 `using` 可见性）在这条轴上是瞎的。
+    // （导入侧 `ImportedSymbolLoader._resolveTypeName` 读的是 ImportedSymbols 自己的表，另有一份。）
+    public Z42ClassType EnumType(string key) {
+        int at = this.EnumTypeNs.Find(key);
+        if (at < 0) { return Z42ClassType.Enum(key); }   // make-enum-distinct-type：带 IsEnum 标志
+        string ns = (this.EnumTypeNs.ValAt(at) as StrBox).Value;
+        Z42ClassType ect = Z42ClassType.Enum(ns == "" ? key : key.Substring(ns.Length + 1, key.Length - ns.Length - 1));
+        ect.Namespace = ns;
+        // access-top-scope：显式 private/protected 的 enum 回填（合成点唯一 ⇒ 这里是唯一回填位）。
+        // 值带 "imp:" 前缀 = 导入（_mergeImportedEnums）⇒ 置 IsImported：private 文件比对恒不中、
+        // protected 跨包一律拒（同名 ns 也不放行）——与类那半边（IsImported）同一判据。
+        int vat = this.EnumTypeVis.Find(key);
+        if (vat >= 0) {
+            string v = this.EnumTypeVis.ValAt(vat) as string;
+            if (v != null && v.Length > 4 && v.Substring(0, 4) == "imp:") {
+                ect.Visibility = v.Substring(4, v.Length - 4);
+                ect.IsImported = true;
+            } else {
+                ect.Visibility = v;
+                int fat = this.EnumTypeFile.Find(key);
+                if (fat >= 0) { ect.DeclFile = this.EnumTypeFile.ValAt(fat) as string; }
+            }
+        }
+        return ect;
+    }
+
+    // enum / delegate 表的键：声明 ns + "." + 名字（全局 ns 为裸名）。与 `Z42ClassType.Fqn()` 同形，
+    // 所以手里有类型时 `DeclKey(ct.Namespace, ct.Name())` 就是它的键。
+    public static string DeclKey(string ns, string name) {
+        if (ns == null || ns == "") { return name; }
+        return ns + "." + name;
+    }
+
+    // fix-arity-mangle-package-wide：把 cu 里 class/struct 的 arity 累积进包级 MultiArityNames。
+    // 调用方须在**任何** `_passClassStubs` 之前把全部 CU 都喂一遍（多 CU 路径），
+    // 否则先注册的那些 CU 仍会按不完整的信息决定 mangle —— 那正是修前的形状。
+    public void NoteArities(CompilationUnit cu) {
+        int i = 0;
+        while (i < cu.DeclCount) {
+            Decl d = cu.Decls[i];
+            if (d is AttributedDecl) { d = (d as AttributedDecl).Inner; }
+            if (d is ClassDecl) {
+                ClassDecl c = d as ClassDecl;
+                if (c.Kind == "class" || c.Kind == "struct") {
+                    this._noteArity(c.Name, c.TypeParams.Count);
+                }
+            } else if (d is UnionDecl) {
+                UnionDecl unionDecl = d as UnionDecl;
+                this._noteArity(unionDecl.Name, unionDecl.TypeParams.Count);
+            }
+            i = i + 1;
+        }
+    }
+
+
+
+    private void _noteArity(string name, int count) {
+        string arity = count.ToString();
+        int at = this._firstArity.Find(name);
+        if (at < 0) { this._firstArity.Put(name, new StrBox(arity)); }
+        else if ((this._firstArity.ValAt(at) as StrBox).Value != arity) {
+            this.MultiArityNames.Put(name, "1");
+        }
+    }
+
+
+    // add-type-alias：扫 CU 的 UsingAliasDecl → name → Target TypeExpr（文件级）。无别名返回 null。
+    public static StrMap BuildAliases(CompilationUnit cu) {
+        StrMap m = null;
+        int i = 0;
+        while (i < cu.DeclCount) {
+            if (cu.Decls[i] is UsingAliasDecl) {
+                UsingAliasDecl a = cu.Decls[i] as UsingAliasDecl;
+                if (m == null) { m = new StrMap(); }
+                m.Put(a.Name, a.Target);
+            }
+            i = i + 1;
+        }
+        return m;
+    }
+
+    // ── 基表分流的**唯一判定**（qualified-base-name）──────────────────────────────────
+    // 「源码里写下的这个基类型名，指的是接口吗？」是则返回接口的 FQN，
+    // 不是则返回 ""（调用方按类处理）。
+    //
+    // 🔴 **必须只有这一份**。此前判据有两处各写一遍 —— `StubCollector._passClassStubs`（符号层）
+    // 与 `ClassDescBuilder._classDesc`（发射层）—— 且两处都直接拿**源码原样串**查 `Interfaces`
+    // （键是裸短名）⇒ 限定名一律查不中、被当成基类。两份同错时症状还只是「接口关系丢了」；
+    // 一旦**只修一份**，就变成「符号层认得、发射层不认」：`class E : Std.IDisposable, Base`
+    // 编译通过而运行期 `VCall: Demo.E.Tag not found`（实测踩过）。同一形状仓里记过多次 ——
+    // `_constraintDescs` 抬头那条「writer 与 checker 从此共用同一个判定」就是上一次。
+    //
+    // 判据（fqn-tables 3）：写法按**作用域**解析得到接口 ⇒ 是接口（外围 ns → FQN → using → prelude，即
+    // `GetInterface` 那一个出口）；返回其 **FQN**（存进 `InterfaceNames`；随后的 `_passQualifyIfaceNames*` 对 FQN 幂等）。
+    // fqn-tables 5d：此前返回短名、再按作用域限定 ⇒ `class C : Std.IDisposable` 而本包另有 `IDisposable` 时，
+    // 短名被限定成本包那个，真正写的 `Std.IDisposable` 丢了（实测 `o is Std.IDisposable` 判 false）。
+    // `table` 必须是声明方 CU 的作用域视图（`_passClassStubs` 与发射端 `model.Symbols` 都是）。
+    // 此前按全局短名表判：任何 ns（含没 using 的导入包）里有个同名接口，`class X : Foo` 就把 `Foo` 当成接口，
+    // 哪怕本作用域看得见的 `Foo` 是个类。
+    public static string InterfaceKeyOf(SymbolTable table, string written) {
+        Z42InterfaceType it = table.GetInterface(written);
+        if (it == null) { return ""; }
+        return it.Fqn();
+    }
+
+    // 取最后一段（`Std.IDisposable` → `IDisposable`）。无点则恒等。
+    public static string ShortNameOf(string n) {
+        int dot = 0 - 1;
+        int i = 0;
+        while (i < n.Length) { if (n.CharAt(i) == '.') { dot = i; } i = i + 1; }
+        if (dot < 0) { return n; }
+        return n.Substring(dot + 1, n.Length - dot - 1);
+    }
+
+    // ── 类型查找的四个访问器（`GetClass` / `HasClass` / `GetInterface` / `HasInterface`）──────────────
+    // fqn-symbol-key 绞杀者三步走完：步 1 双键（FQN 优先、短名回落）→ 步 2 名字数组与声明键翻 FQN →
+    // 步 3 探针清掉残留短名调用方、删回落支（A5b-2c）。现在四个都走作用域感知的解析
+    // （外围 ns 链 → FQN → using → prelude），**不再查短名表**（短名表本身已于 fqn-tables 5 删除）。
+    // 接口名 → 它的 **FQN**（interface-names-fqn 的唯一归一出口）。查不到就原样返回 ——
+    // 型参名 / 未解析名 / 还没进表的东西都走这条，交给别处报错，这里不猜。
+    // 双键 `GetInterface` 让本函数**幂等**：喂 FQN 进来仍得同一个 FQN。
+    public static string IfaceFqnOf(SymbolTable table, string name) {
+        // 🔴 **必须容忍 null**：`InterfaceNames` 里实测存在 `i < InterfaceCount` 却为 null 的槽
+        // （导入侧 `nct.InterfaceNames = cl.Interfaces` 直接接管数组、长度与 count 不一定对齐）。
+        // 而 `GetInterface(null)` 会一路走到 `StrMap.Find` → `null.GetHashCode()` ⇒ **SIGSEGV**
+        // （不是可捕获的 NullReferenceException），栈顶停在 `String.GetHashCode`、离真因很远。
+        if (name == null) { return name; }
+        Z42InterfaceType it = table.GetInterface(name);
+        if (it == null) { return name; }
+        return it.Fqn();
+    }
+
+    // A5b-2c：三个访问器与 `GetClass` 同口径 —— 都走作用域感知的解析（外围链 → FQN → using → prelude）。
+    // 此前它们是「FQN 不中就查裸名表」，**没有作用域这一层**，裸名表在替它们兜「外围 ns 的短名」。
+    // 改口径前探针实测（stdlib + 编译器全量）：三者在带作用域的视图上与旧答案**零分歧**。
+    public bool HasClass(string name) { return this._resolveClass(name) != null; }
+    public bool HasInterface(string name) { return this._resolveIface(name, 0) != null; }
+    public Z42InterfaceType GetInterface(string name) { return this._resolveIface(name, 0); }
+}

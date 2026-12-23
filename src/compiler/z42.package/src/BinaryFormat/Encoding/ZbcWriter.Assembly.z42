@@ -1,0 +1,30 @@
+namespace Z42.IR.BinaryFormat;
+
+public static partial class ZbcWriter {
+    // ── 组装：header(16) + directory(secCount×12) + section data；offset 绝对回填 ──────────
+    private static ByteWriter _assemble(string[] tags, ByteWriter[] datas, int secCount, int flags) {
+        var w = new ByteWriter();
+        // header
+        w.WriteUtf8Bytes("ZBC");
+        w.WriteU8(0);
+        w.WriteU16(ZbcVersion.Major);
+        w.WriteU16(ZbcVersion.Minor);
+        w.WriteU16(flags);      // bit1 = HasDebug
+        w.WriteU16(secCount);
+        w.WriteU32(0);          // reserved
+        // directory：offset 从 header+dir 之后起，逐段累加 size。
+        int offset = 16 + secCount * 12;
+        int i = 0;
+        while (i < secCount) {
+            w.WriteUtf8Bytes(tags[i]);
+            w.WriteU32(offset);
+            w.WriteU32(datas[i].Len());
+            offset = offset + datas[i].Len();
+            i = i + 1;
+        }
+        // section data
+        i = 0;
+        while (i < secCount) { w.AppendWriter(datas[i]); i = i + 1; }
+        return w;
+    }
+}

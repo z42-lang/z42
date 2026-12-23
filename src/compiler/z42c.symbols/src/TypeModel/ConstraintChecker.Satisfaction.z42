@@ -1,0 +1,226 @@
+namespace Z42.Symbols;
+
+using Z42.Syntax;
+using Z42.Core;
+
+public sealed partial class ConstraintChecker {
+    // where T : enum —— 运行期判据是 `td.is_enum()`；编译期对应 `symbols.EnumTypes`
+    // （本地 + 导入两侧都 seed）。未解析型参 / error / unknown 按满足处理，同 _satisfiesInterface。
+    private bool _isEnumArg(SymbolTable symbols, Z42Type arg) {
+        if ((arg is Z42GenericParamType) || (arg is Z42ErrorType) || (arg is Z42UnknownType)) { return true; }
+        if (arg is Z42ClassType) { Z42ClassType act = arg as Z42ClassType; return symbols.EnumTypes.ContainsKey(SymbolTable.DeclKey(act.Namespace, act.Name())); }
+        return false;
+    }
+
+    // where T : new() —— 照抄运行期 `generics.rs`：
+    //   · 基元满足；
+    //   · 类实参须 **非 abstract**，且「有可用无参 ctor」——**完全没有显式 ctor 也算满足**
+    //     （默认构造），只有「声明了 ctor 但没有一个能零实参调用」才不满足。
+    // 「能零实参调用」的判据复用 ConstructTyper 的同款规则（params 变长 / 尾参带默认值都算）。
+    // imported / 无 Decl 的 ctor 无法内省 → 不参与判定，避免误报。
+    private bool _hasNoArgCtor(SymbolTable symbols, Z42Type arg) {
+        if ((arg is Z42GenericParamType) || (arg is Z42ErrorType) || (arg is Z42UnknownType)) { return true; }
+        Z42ClassType cls = null;
+        if (arg is Z42ClassType) { cls = arg as Z42ClassType; }
+        else if (arg is Z42InstantiatedType) { cls = (arg as Z42InstantiatedType).Def; }
+        if (cls == null) { return false; }              // 数组 / func / void
+        if (cls.IsScalarType()) { return true; }   // 基元恒满足（同运行期）
+        if (cls.IsAbstract) { return false; }
+        MethodSymbol[] ctors = cls.InstanceCtors();   // 静态 ctor 不是可 `new` 的构造器
+        bool anyDeclared = false;
+        int ci = 0;
+        while (ci < ctors.Length) {
+            MethodSymbol cm = ctors[ci];
+            if (cm.HasDecl && cm.Decl != null) {
+                anyDeclared = true;
+                int pc = cm.Decl.ParamCount;
+                bool isParams = pc > 0 && cm.Decl.Params[pc - 1].IsParams;
+                if (isParams) {
+                    if (pc - 1 <= 0) { return true; }   // `C(params T[] xs)` 可零实参
+                } else {
+                    bool ok = true;
+                    int p = 0;
+                    while (p < pc) { if (cm.Decl.Params[p].Default == null) { ok = false; } p = p + 1; }
+                    if (ok) { return true; }            // 无参，或全部形参带默认值
+                }
+            }
+            ci = ci + 1;
+        }
+        return !anyDeclared;   // 一个显式 ctor 都没有 → 默认构造 → 满足
+    }
+
+    // arg 满足接口约束（裸名匹配，design D1——不校验接口的类型实参，与运行期
+    // `constraint_satisfied_by` 拿到的同样是常量池裸名，两边不产生分歧）。
+    private bool _satisfiesInterface(SymbolTable symbols, Z42Type arg, string ifaceName) {
+        // add-value-auto-iequatable：值类型自动满足 IEquatable（Self 版）——blob struct 的
+        // Equals/GetHashCode 由编译器合成、enum 经 Std.Int64 重定向，语义上都是「自相等」；
+        // 对齐 C#「所有值类型隐式实现 IEquatable<T>」，裸 struct 无三件套样板即可作
+        // Dictionary/HashSet 键。运行期 reflection 自检（generics.rs constraint_satisfied_by）
+        // 有同款臂，两边不分歧。裸名/限定名两种拼写都认（下方 design D1 的约束名形态）。
+        string bare = ifaceName;
+        int dot = ifaceName.LastIndexOf('.');
+        if (dot >= 0) { bare = ifaceName.Substring(dot + 1); }
+        if (bare == "IEquatable" && TypeFacts.IsNonNullableValueType(arg)) { return true; }
+        if (arg is Z42ClassType) { return symbols.Implements((arg as Z42ClassType).Fqn(), ifaceName); }
+        if (arg is Z42InstantiatedType) { return symbols.Implements((arg as Z42InstantiatedType).Def.Fqn(), ifaceName); }
+        if (arg is Z42InterfaceType) {
+            // 接口自身作实参：同名满足；否则沿父接口链判（IDerived 满足 IBase）。
+            // interface-assignability：改走与其余消费点同一个出口。此前这里是**唯一**没落空的
+            // 消费点（`InterfaceDerivesFrom` 比 `BaseNames` 字符串），换成 `BaseAt` 那条链后
+            // 顺带认了限定拼写（`: Std.IFoo`）与链上的型参代换。
+            return InterfaceClosure.IsInterfaceSubtypeByName(symbols, arg as Z42InterfaceType, ifaceName);
+        }
+        // 未解析的型参（`class Outer<T> { Box<T> b; }` 里的 T）：此处无从判定——T 的约束
+        // 由 Outer 自己的实例化点校验。**按满足处理**，否则每个泛型类内部转发都会误报。
+        if (arg is Z42GenericParamType) { return true; }
+        // 数组 / func / void / error / unknown：不实现任何用户接口。error/unknown 已由别处报错，
+        // 这里不叠加二次诊断。
+        if ((arg is Z42ErrorType) || (arg is Z42UnknownType)) { return true; }
+        return false;
+    }
+
+    private void _err(Z42Type arg, string param, string constraint, string owner, Span sp) {
+        this._diags.Error(DiagnosticCodes.TypeMismatch,
+            "type argument `" + arg.Name() + "` for `" + param + "` does not satisfy constraint `" + constraint + "` on `" + owner + "`",
+            sp);
+    }
+
+    // arg 满足 base-class 约束：arg 是 baseName 或其子类（prim/array 不满足）。
+    private bool _satisfiesBase(SymbolTable symbols, Z42Type arg, Z42Type target, TypeEnv caller) {
+        if (target == null || target is Z42UnknownType || target is Z42ErrorType) { return true; }
+        if (arg is Z42FuncType) {
+            string baseName = LayoutKey.Of(target);
+            return baseName == "Delegate" || baseName == "Std.Delegate"
+                || baseName == "object" || baseName == "Object" || baseName == "Std.Object";
+        }
+        return this._satisfiesParamRef(symbols, arg, target, caller);
+    }
+
+    // where U : T —— U 的实参须在名义类型关系上可赋给 T 的实参。
+    private bool _satisfiesParamRef(SymbolTable symbols, Z42Type arg, Z42Type other, TypeEnv caller) {
+        if (arg is Z42GenericParamType) {
+            if (caller == null || other is Z42ErrorType || other is Z42UnknownType) { return true; }
+            if (other is Z42GenericParamType) {
+                return ConstraintChecker._satisfiesForwardedParamRef(caller, arg.Name(), other.Name());
+            }
+            return ConstraintChecker._satisfiesForwardedBound(caller, arg.Name(), other);
+        }
+        if (arg is Z42ErrorType || arg is Z42UnknownType) { return true; }
+        if (other is Z42ClassType || other is Z42InstantiatedType) {
+            return ConstraintChecker._satisfiesClassParamRef(symbols, arg, other);
+        }
+        if (other is Z42InterfaceType) {
+            var target = other as Z42InterfaceType;
+            return (ConstraintChecker._isEquatableBound(target) && TypeFacts.IsNonNullableValueType(arg))
+                || symbols.ImplementsInterfaceType(arg, target);
+        }
+        if (arg.Name() == other.Name()) { return true; }
+        return arg.IsAssignableTo(other);
+    }
+
+    private static bool _isEquatableBound(Z42InterfaceType target) {
+        return !(target is Z42InstantiatedInterfaceType) && target.Fqn() == "Std.IEquatable";
+    }
+
+    private static bool _satisfiesClassParamRef(SymbolTable symbols, Z42Type arg, Z42Type other) {
+        var instance = arg as Z42InstantiatedType;
+        var source = instance == null ? arg as Z42ClassType : instance.Def;
+        if (source == null) { return arg.IsAssignableTo(other); }
+
+        string sourceKey = LayoutKey.Of(arg);
+        if (sourceKey != "" && sourceKey == LayoutKey.Of(other)) { return true; }
+        if (other is Z42ClassType) {
+            return symbols.IsSubclassOfType(source, other as Z42ClassType);
+        }
+        return symbols.HasExactConstructedBase(source, instance, other as Z42InstantiatedType, false);
+    }
+
+    // 值类型判定 —— **镜像运行期** `validate_type_arg_constraint` 的 `is_value`
+    // （`corelib/core/reflection/generics.rs`：`class_flags & CLASS_FLAG_STRUCT`，取不到 TypeDef 时
+    // 回落基元表）。本页抬头写明「判定规则的唯一真相源是运行期，编译期照抄同一套规则，两边不
+    // 各判各的」——此前这里**确实各判各的**：
+    //
+    //   | 实参        | 旧 `where T : class` | 旧 `where T : struct` |
+    //   |------------|---------------------|----------------------|
+    //   | `int` 基元  | 拒（对）             | 过（对）              |
+    //   | 用户 struct | 🔴 **放行**          | 🔴 **拒**             |
+    //   | `enum`      | 🔴 **放行**          | 🔴 **拒**             |
+    //
+    // 即 `where T : struct` 只接受六个基元 wrapper，用户自己写的 struct 一律被拒；而 `class`
+    // 反过来把 struct 与 enum 全放了进去。运行期那份从一开始就是对的，两边只在**反射入口**
+    // （`MakeGenericType`）才会撞上，普通调用走不到，于是一直没人发现。
+    //
+    // ⚠️ 不读 `arg` 自己的 `IsStruct` 位：薄类型上它可能没被填充（同 `PatternBinder
+    // ._structSubjectBoxed` 的告诫）。一律按名字回符号表查真类型。
+    // ⚠️ `enum` 的 `IsStruct` **是 false 且必须保持 false**（它还喂 `StructLayout` 的字段内联
+    // 展平，而 enum 没有字段，见 Z42Type.z42:191）——所以这里单独并上 `IsEnum`。
+    private bool _isValueTypeArg(SymbolTable symbols, Z42Type arg) {
+        if (arg.IsScalarType()) { return true; }               // 六个基元 wrapper
+        string n = "";
+        string k = "";   // enum 表键（FQN）
+        if (arg is Z42ClassType) { Z42ClassType act = arg as Z42ClassType; n = act.Name(); k = SymbolTable.DeclKey(act.Namespace, n); }
+        else if (arg is Z42InstantiatedType) { n = (arg as Z42InstantiatedType).Def.Name(); k = SymbolTable.DeclKey((arg as Z42InstantiatedType).Def.Namespace, n); }
+        else { return false; }
+        if (symbols.EnumTypes.ContainsKey(k)) { return true; } // enum 是值类型（IsEnum 位见上）
+        Z42ClassType def = symbols.GetClass(n);
+        if (def == null) { return false; }                     // 查不到：按引用类型处理（同运行期的保守回落）
+        return def.IsStruct;
+    }
+
+    // 实参类型没解析出来（型参未被推断 / 前面已报过错）→ 一律放行，别在上面叠加一条假的约束
+    // 违反。`_isEnumArg` 与 `_hasNoArgCtor` 一直是这么做的，class/struct 两条**漏了**——于是
+    // `SV v = ...; wantStruct(v);` 推断没绑住 T 时，报的是「type argument `T` 不满足 struct」，
+    // 把「推断失败」说成「约束违反」，读者照着约束去改永远改不对。
+    private bool _unresolved(Z42Type arg) {
+        return (arg is Z42GenericParamType) || (arg is Z42ErrorType) || (arg is Z42UnknownType);
+    }
+
+    private bool _isClassArg(SymbolTable symbols, Z42Type arg) {
+        if (this._unresolved(arg)) { return true; }
+        if (!((arg is Z42ClassType) || (arg is Z42InstantiatedType))) { return false; }
+        return !this._isValueTypeArg(symbols, arg);            // string / object / 用户 class 仍满足
+    }
+
+    private bool _isStructArg(SymbolTable symbols, Z42Type arg) {
+        if (this._unresolved(arg)) { return true; }
+        return this._isValueTypeArg(symbols, arg);
+    }
+
+    public void CheckMethod(TypeEnv caller, MethodSymbol method, Z42Type[] args, int argCount, Span sp) {
+        SymbolTable symbols = caller.GetSymbols();
+        ConstraintSet constraints = method.HasDecl ? symbols.MethodConstraintsOf(method.Decl) : method.TypeParamConstraints;
+        this._checkSet(symbols, constraints, args, argCount, method.Name, sp, caller);
+    }
+
+    private void _checkSet(SymbolTable symbols, ConstraintSet constraints, Z42Type[] args,
+                           int argCount, string owner, Span sp, TypeEnv caller = null, bool typeReference = false) {
+        if (constraints == null) { return; }
+        int n = argCount < constraints.Count ? argCount : constraints.Count;
+        for (int i = 0; i < n; i = i + 1) {
+            ConstraintBundle bundle = constraints.Bundles[i];
+            if (!bundle.IsEmpty()) {
+                // Explicit type arguments belong to the caller. Unresolved method inference slots do not.
+                if (typeReference && args[i] is Z42GenericParamType && (bundle.RequiresClass || bundle.RequiresStruct)) {
+                    int slot = ConstraintChecker._callerParamSlot(caller, args[i].Name());
+                    if (slot >= 0 && !ConstraintChecker._hasForwardedBound(caller, slot, -1, null, bundle)) {
+                        this._err(args[i], constraints.ParamNames[i], bundle.RequiresClass ? "class" : "struct", owner, sp);
+                    }
+                }
+                this._checkBundle(symbols, constraints.ParamNames, constraints.Count, args, argCount,
+                                  bundle, args[i], owner, i, sp, caller);
+            }
+        }
+    }
+
+    private int _indexOfName(string[] pnames, int pc, string name) {
+        int i = 0;
+        while (i < pc) { if (pnames[i] == name) { return i; } i = i + 1; }
+        return -1;
+    }
+
+    private Decl _unwrap(Decl d) {
+        if (d is AttributedDecl) { AttributedDecl ad = d as AttributedDecl; return ad.Inner; }
+        return d;
+    }
+
+}

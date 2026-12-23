@@ -81,7 +81,7 @@
 | `src/Transform/IrInline.z42` | **函数内联 pass**（`Opt.Inline`）：模块级逐 caller 展开合格直接调用点。curated 集（const/copy/算术/比较/位·一元/convert/field_get·field_set/array_get·array_set·array_len/str_concat·to_str/具体目标 is_instance·as_cast），callee 非递归/无异常表·varargs/精确 arity；offset=caller.MaxReg 重映射寄存器 + reg_types 同步扩 + 稳定序（自举不动点）。**只读形参直代入实参寄存器**（`InlineCtx`/`_writtenParamsAll`，免 param copy）。**Phase A 单块就地 splice + Phase B 多块 split+insert**（`InlineState`/`_spliceMultiBlock`/`_cloneCalleeBlock`，含控制流 callee 拆块内联、唯一 relabel、Ret→续延块）。资格/展开 |
 
 ## 依赖关系
-`z42.package`（IR 模型 `Z42.IR`；常量折叠复用 `ZbcInstr._parseIntLit` 的权威字面量解析）。
+`z42.package`（IR 模型 `Z42.IR`；常量折叠复用 `NumericLiteral.ParseInteger` 的权威字面量解析）。
 被依赖：`z42c.emission`（`IrGen` 调管线、`Opt` 供 devirt 门控）、`z42c.pipeline`（`ManifestKnobs` / `PackageCompile` 解析开关）、
 `z42c.driver`（`--opt` / `--no-opt` / `--opt-all`）。
 

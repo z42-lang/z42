@@ -9,6 +9,9 @@ z42 项目「编译 → 发布」管线的**框架库**（全 z42 实现）。�
 （见 `src/toolchain/workload/`），通过 `: WorkloadBase` 子类提供。
 
 ## 功能索引
+
+[构建管线](src/Pipeline/)、[调度](src/Scheduling/) 和 [部署](src/Deployment/) 共享 [构建模型](src/Model/)。
+
 - `Pipeline.Run(ctx)` —— 由编排器（`z42b`）/ driver 构造（注入 Compiler/Hooks/Workload）后调用
 - `ICompiler` —— 编译抽象；默认直接构造编译器实现，也可显式替换（接口在 `z42c.pipeline`），Compile 相位 in-process 调用
 - `WorkloadBase` / `BuildHooks` —— workload 与项目的继承扩展点
@@ -54,16 +57,16 @@ class iOSBuild         class iOSWorkload            class WorkloadBase
 ## 核心文件
 | 文件 | 职责 |
 |------|------|
-| `src/DeploymentCopies.z42` | 驱动与发布器共用的复制计划、原子记录与失效文件清理 |
-| `src/Blake3Memo.z42` | 文件字节的 BLAKE3-128 记忆（原生 Murmur3-128 为键）；`Open(cacheDir)` 落盘复用，`Ephemeral()` 只在进程内有效 |
-| `src/Pipeline.z42` | 管线驱动 —— **流程**：八相位顺序，head（z42.build 拥有）+ tail（workload 拥有） |
-| `src/WorkloadBase.z42` | 平台尾相位扩展点（Preflight/Configure/GenerateProject/NativeBuild/Package） |
-| `src/BuildHooks.z42` | 平台无关头相位 hook 扩展点（Before/After × Compile/Trim/Assets）+ `ProvideNative`（专用窄相位：产本包私有 native 库） |
-| `src/IPipelineContext.z42` | **相位上下文契约**：项目模型 + 能力受限 fs + exec + 日志 + 产物登记 + 平台原语 + preflight 原语 |
-| `src/PipelineContext.z42` | `IPipelineContext` 的 SDK 实现（骨架）—— 受限 fs / exec / 平台原语 / 产物登记的落地点。编排器构造它注入 ctx。**归属本库** |
-| `src/BuildLog.z42` | 构建进度输出去向开关（进程级，进度走 stderr 以保 `--format json` 的 stdout 纯净） |
-| `src/Models.z42` | 管线运行期记录（Target/Dirs/Inputs/Output/ExecResult；项目模型在 z42.project） |
-| `src/BuildKinds.z42` | 常量：TargetFamily / BuildMode / Phase（用 const，避开 enum） |
+| `src/Deployment/DeploymentCopies.z42` | 驱动与发布器共用的复制计划、原子记录与失效文件清理 |
+| `src/Model/Blake3Memo.z42` | 文件字节的 BLAKE3-128 记忆（原生 Murmur3-128 为键）；`Open(cacheDir)` 落盘复用，`Ephemeral()` 只在进程内有效 |
+| `src/Pipeline/Pipeline.z42` | 管线驱动 —— **流程**：八相位顺序，head（z42.build 拥有）+ tail（workload 拥有） |
+| `src/Pipeline/WorkloadBase.z42` | 平台尾相位扩展点（Preflight/Configure/GenerateProject/NativeBuild/Package） |
+| `src/Pipeline/BuildHooks.z42` | 平台无关头相位 hook 扩展点（Before/After × Compile/Trim/Assets）+ `ProvideNative`（专用窄相位：产本包私有 native 库） |
+| `src/Pipeline/IPipelineContext.z42` | **相位上下文契约**：项目模型 + 能力受限 fs + exec + 日志 + 产物登记 + 平台原语 + preflight 原语 |
+| `src/Pipeline/PipelineContext.z42` | `IPipelineContext` 的 SDK 实现（骨架）—— 受限 fs / exec / 平台原语 / 产物登记的落地点。编排器构造它注入 ctx。**归属本库** |
+| `src/Pipeline/BuildLog.z42` | 构建进度输出去向开关（进程级，进度走 stderr 以保 `--format json` 的 stdout 纯净） |
+| `src/Model/Models.z42` | 管线运行期记录（Target/Dirs/Inputs/Output/ExecResult；项目模型在 z42.project） |
+| `src/Model/BuildKinds.z42` | 常量：TargetFamily / BuildMode / Phase（用 const，避开 enum） |
 
 ## 依赖关系
 - 依赖 `z42.project`（项目清单模型 ProjectInfo / ProjectManifest / PlatformSet + typed 平台配置，path 依赖）、`z42.core`、`z42.io`、`z42.crypto`、`z42.encoding`、`z42.threading`
@@ -71,4 +74,4 @@ class iOSBuild         class iOSWorkload            class WorkloadBase
 
 本库静态依赖 `z42c.pipeline`，`Pipeline.Compiler` 默认构造 `Z42cCompiler`；属性仍接受自定义 `ICompiler`。契约与编译实现同包，pipeline 不依赖本库的编排实现。使用 build 框架的 hook / workload 也须装配编译器后端闭包。
 
-`src/RuntimeDeployment.z42` records complete per-application managed runtime selection separately from copy ownership, including empty and in-place sets.
+`src/Deployment/RuntimeDeployment.z42` records complete per-application managed runtime selection separately from copy ownership, including empty and in-place sets.

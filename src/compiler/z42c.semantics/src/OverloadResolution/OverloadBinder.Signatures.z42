@@ -1,0 +1,110 @@
+namespace Z42.Semantics;
+
+using Z42.Syntax;
+using Z42.Core;
+using Z42.Symbols;
+
+public sealed partial class OverloadBinder {
+    internal string _ctorKey(Z42ClassType ct, int argCount) {
+        // fix-nested-ctor-key：ctor 的注册名是**源码拼写**（嵌套类型 `Outer+Inner` 的 ctor 注册在
+        // `Inner`），故查找与回落都用 `CtorMemberName()`，理由见 `Z42ClassType.CtorMemberName`。
+        string name = ct.CtorMemberName();
+        string ak = name + "$" + argCount.ToString();
+        // fix-ctor-init-silent-bugs：静态 ctor 恒全签名 mangle ⇒ 无参静态 ctor 正好注册在 `Name$0`，
+        // 只看键在不在会把它当成实例 ctor 选中。
+        int akSlot = ct.Methods.Find(ak);
+        if (akSlot >= 0) {
+            MethodSymbol akSym = ct.Methods.ValAt(akSlot) as MethodSymbol;
+            if (akSym == null || !akSym.IsStatic) { return ak; }
+        }
+        // stabilize-instance-dispatch-keys：ctor 也走 primary/非-primary 键——非-primary ctor 现注册为全签名键
+        // （如 `Box$2$int$int`），不再是老的 `Box$argCount`。上面 `Box$argCount` 查不到 → 按 argCount 在本类 ctor
+        // 里找到匹配者返其 RegKey（primary 裸 / 非-primary 全键），否则回落裸名（单 ctor）。否则 `new Box(3,4)` 会
+        // emit 裸 `Box` → 运行期 ObjNew 命中 primary(arity-1) ctor → 错 ctor（ctor_overload 回归）。
+        MethodSymbol[] ctors = ct.InstanceCtors();
+        int i = 0;
+        while (i < ctors.Length) {
+            if (ctors[i].Signature != null && ctors[i].Signature.ParamCount == argCount) { return ctors[i].RegKey; }
+            i = i + 1;
+        }
+        return name;
+    }
+
+    // typeArgs = 调用点显式写出的类型实参（`MethodTypeArgSubst.ExplicitTypeArgs`），没写 `<>` 传 null。
+    internal MethodSymbol _resolveOverload(SymbolTable symbols, Z42ClassType ct, string name,
+                                          BoundExpr[] args, int argCount, Z42Type[] typeArgs, Span sp,
+                                          Expr[] rawArgs, TypeEnv env, Z42InstantiatedType receiver = null) {
+        MethodSymbol[] candidates = this._collectOverloads(symbols, ct, name);
+        MethodSymbol[] projected = !symbols.HasUnions() ? candidates
+            : MemberResolver.ProjectUnionHostOverloads(candidates, receiver);
+        if (projected != candidates) {
+            MethodSymbol selected = this._resolveOverloadCands(symbols, projected, name, args, argCount,
+                typeArgs, sp, rawArgs, env);
+            for (int i = 0; i < projected.Length; i = i + 1) {
+                if (projected[i] == selected) {
+                    this.CheckUnionSignature(candidates[i], symbols, sp);
+                    return candidates[i];
+                }
+            }
+            return null;
+        }
+        MethodSymbol method = this._resolveOverloadCands(symbols, candidates, name, args, argCount, typeArgs, sp, rawArgs, env);
+        if (method != null) { this.CheckUnionSignature(method, symbols, sp); }
+        return method;
+    }
+
+    // free-function-overloads：自由函数重载决议——候选来自 SymbolTable.GetFuncCandidates（跨 ns 由调用点先定好 ns），
+    // 决议核心与类方法完全同一套（arity 过滤 / params / 默认值 / 命名实参 / type-based 最具体 / 歧义诊断），
+    // 只是候选来源不同。返回选中符号（其 RegKey 即发射键）；null = no-match 或歧义（歧义已报 E0425）。
+    internal MethodSymbol _resolveFreeOverload(SymbolTable symbols, MethodSymbol[] cands, string name,
+                                          BoundExpr[] args, int argCount, Z42Type[] typeArgs, Span sp,
+                                          Expr[] rawArgs, TypeEnv env) {
+        MethodSymbol method = this._resolveOverloadCands(symbols, cands, name, args, argCount, typeArgs, sp, rawArgs, env);
+        if (method != null) { this.CheckUnionSignature(method, symbols, sp); }
+        return method;
+    }
+
+    internal bool CheckUnionSignature(MethodSymbol method, SymbolTable symbols, Span span, Z42FuncType projected = null) {
+        if (method.RequiredUnionTypes == null) { return true; }
+        foreach (string name in method.RequiredUnionTypes) {
+            if (!this._checkUnionLayout(name, method.Name, "signature of", symbols, span, projected != null ? projected : method.Signature)) { return false; }
+        }
+        return true;
+    }
+
+    internal bool CheckUnionField(FieldSymbol field, SymbolTable symbols, Span span) {
+        return field.RequiredUnionType == null
+            || this._checkUnionLayout(field.RequiredUnionType, field.Name, "field", symbols, span);
+    }
+
+    private static bool _hasSignatureLayout(Z42ClassType owner, Z42FuncType signature) {
+        if (owner.GenericParamCount == 0) {
+            return owner.UnionStorage != null && owner.UnionStorage.SupportsInlineStorage();
+        }
+        if (signature == null) { return false; }
+        // The dependency names the definition once, even for several different instantiations.
+        bool found = false;
+        for (int i = 0; i <= signature.ParamCount; i = i + 1) {
+            Z42Type type = i == signature.ParamCount ? signature.Ret : signature.ParamTypes[i];
+            if (type is Z42ArrayType array) { type = array.Elem; }
+            if (UnionCaseSymbol.UnionOf(type) != owner) { continue; }
+            var layout = UnionStorageLayout.For(type);
+            if (layout == null || !layout.SupportsInlineStorage()) { return false; }
+            found = true;
+        }
+        return found;
+    }
+
+    private bool _checkUnionLayout(string name, string member, string kind, SymbolTable symbols, Span span, Z42FuncType signature = null) {
+        var owner = symbols.ClassesByFqn.Get(name) as Z42ClassType;
+        if (owner == null || !OverloadBinder._hasSignatureLayout(owner, signature)) {
+            this._tc._diags.Error(DiagnosticCodes.InvalidUnionLayout,
+                kind + " `" + member + "` requires the layout of union `" + name
+                + "`; add its defining package and payload type packages to the project dependencies", span);
+            return false;
+        }
+        symbols.ReportTypeOrigin(name, this._tc._diags, span);
+        symbols.NoteDepUse(owner.Namespace, symbols.ImportedPkgOf(name), name);
+        return true;
+    }
+}

@@ -11,6 +11,9 @@
 只有第一档时，两次泛型元数查询共用一张只读表。
 
 ## 功能索引
+
+[SymbolTable](src/SymbolTable/) 将作用域和类型解析分开。[ConstraintChecker](src/TypeModel/ConstraintChecker.z42) 按声明、实参和约束满足性组织。
+
 | 功能 | 入口 |
 |------|------|
 | 符号收集 | `SymbolCollector.CollectAll`（各簇 pass 见 `src/Declarations/StubCollector.z42` 等） |

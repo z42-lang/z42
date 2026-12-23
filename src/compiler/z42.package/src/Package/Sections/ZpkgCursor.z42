@@ -1,0 +1,120 @@
+namespace Z42.Package;
+
+// 读取游标（byte[] + pos；LE 助手）。.zbc / .zpkg / .zsym 三种容器共用这一个（unify-package-codecs：
+// 此前 ZbcReader 另有一份逐字相同的 ZbcCursor——理由「z42c.ir 是叶子包不能反向依赖」随两包合并成 z42.package 已不成立）。
+public sealed class ZpkgCursor {
+    public byte[] Data;
+    public int    Pos;
+    public ZpkgCursor(byte[] data, int pos) { this.Data = data; this.Pos = pos; }
+    // ⚠️ 性能（perf/zpkg-cursor）：U16/U32/Varint/I64 **刻意不复用 U8/U16**，字节展开是有意的重复。
+    // 解释执行下建一个 VmFrame 的成本与被调函数体大小无关（一层纯转发 ≈ 0.5% 全负载），
+    // 原写法读一个 u32 = U32+2×U16+4×U8 = 7 个帧；`.zpkg` 全是 u32 池索引，量级极大。
+    // 位运算逐位等价于原转发版（U32 仍按两个 16 位半字合成）。**别"重构"回转发。**
+    public int U8()  { int v = (int)this.Data[this.Pos]; this.Pos = this.Pos + 1; return v; }
+    public int U16() {
+        byte[] d = this.Data;
+        int p = this.Pos;
+        this.Pos = p + 2;
+        return ((int)d[p]) | (((int)d[p + 1]) << 8);
+    }
+    public int U32() {
+        byte[] d = this.Data;
+        int p = this.Pos;
+        this.Pos = p + 4;
+        int a = ((int)d[p])     | (((int)d[p + 1]) << 8);
+        int b = ((int)d[p + 2]) | (((int)d[p + 3]) << 8);
+        return a | (b << 16);
+    }
+    // 无符号 LEB128（STRS segment-dict）。最多 5 字节防越界死循环。
+    public int Varint() {
+        byte[] d = this.Data;
+        int p = this.Pos;
+        int b0 = (int)d[p];
+        if (b0 < 128) { this.Pos = p + 1; return b0; }
+        int result = b0 & 0x7F;
+        p = p + 1;
+        int shift = 7;
+        int guard = 1;
+        while (guard < 5) {
+            int b = (int)d[p];
+            p = p + 1;
+            result = result | ((b & 0x7F) << shift);
+            if ((b & 0x80) == 0) { this.Pos = p; return result; }
+            shift = shift + 7;
+            guard = guard + 1;
+        }
+        this.Pos = p;
+        return result;
+    }
+    public int SVarint32() {
+        byte[] d = this.Data;
+        int p = this.Pos;
+        long b0 = (long)((int)d[p]);
+        if (b0 < 128L) {
+            this.Pos = p + 1;
+            return (int)((b0 >> 1) ^ -(b0 & 1L));
+        }
+        long u = b0 & 0x7FL;
+        p = p + 1;
+        int shift = 7;
+        int guard = 1;
+        while (guard < 5) {
+            long b = (long)((int)d[p]);
+            p = p + 1;
+            u = u | ((b & 0x7FL) << shift);
+            if ((b & 0x80L) == 0L) {
+                this.Pos = p;
+                return (int)(((u >> 1) & 0x7FFFFFFFL) ^ -(u & 1L));
+            }
+            shift = shift + 7;
+            guard = guard + 1;
+        }
+        this.Pos = p;
+        return (int)(((u >> 1) & 0x7FFFFFFFL) ^ -(u & 1L));
+    }
+    public long SVarint64() {
+        byte[] d = this.Data;
+        int p = this.Pos;
+        long b0 = (long)((int)d[p]);
+        if (b0 < 128L) {
+            this.Pos = p + 1;
+            return (b0 >> 1) ^ -(b0 & 1L);
+        }
+        long u = b0 & 0x7FL;
+        p = p + 1;
+        int shift = 7;
+        int guard = 1;
+        while (guard < 10) {
+            long b = (long)((int)d[p]);
+            p = p + 1;
+            u = u | ((b & 0x7FL) << shift);
+            if ((b & 0x80L) == 0L) {
+                this.Pos = p;
+                return ((u >> 1) & 0x7FFFFFFFFFFFFFFFL) ^ -(u & 1L);
+            }
+            shift = shift + 7;
+            guard = guard + 1;
+        }
+        this.Pos = p;
+        return ((u >> 1) & 0x7FFFFFFFFFFFFFFFL) ^ -(u & 1L);
+    }
+    public long I64() {
+        byte[] d = this.Data;
+        int p = this.Pos;
+        this.Pos = p + 8;
+        int loA = ((int)d[p])     | (((int)d[p + 1]) << 8);
+        int loB = ((int)d[p + 2]) | (((int)d[p + 3]) << 8);
+        int hiA = ((int)d[p + 4]) | (((int)d[p + 5]) << 8);
+        int hiB = ((int)d[p + 6]) | (((int)d[p + 7]) << 8);
+        long lo = (long)(loA | (loB << 16));
+        long hi = (long)(hiA | (hiB << 16));
+        return (lo & 0xFFFFFFFFL) | (hi << 32);
+    }
+    // len 字节 UTF-8 → string，游标前移。直接从源缓冲切片解码，不分配临时 byte[]。
+    public string Str(int len) {
+        if (len == 0) { return ""; }
+        int p = this.Pos;
+        this.Pos = p + len;
+        return String.FromUtf8(this.Data, p, len);
+    }
+}

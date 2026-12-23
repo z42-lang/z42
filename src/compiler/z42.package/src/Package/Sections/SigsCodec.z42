@@ -1,0 +1,132 @@
+namespace Z42.Package;
+using Z42.IR;
+using Z42.IR.BinaryFormat;
+
+// SIGS 条目（写端 = ZbcWriter.WriteSigEntries，zbc 1.51 紧凑格式）：
+//   sig_flags:u8 + name:varint + paramCount:varint + retType:varint
+//   + [bit7 execMode:u8] + [bit3 methodFlags:u8] + [bit4 minArg:varint, paramsFrom:u8]
+//   + params×{ type:varint, name:varint, [bit4 defaultKind+payload] }
+//   + [bit5 tpCount:u8 + tp×{ name:varint, 约束包 }]
+//   + [bit6 attrCount:varint + attr× + paramCount×{ pn:varint + attr× }]
+public static class SigsCodec {
+    public static SigEntryZ ReadEntry(ZpkgCursor c, string[] pool) {
+        SigEntryZ e = new SigEntryZ();
+        int flags = c.U8();
+        e.IsStatic = (flags & 1) != 0;
+        e.Visibility = (flags >> 1) & 3;
+        bool hasMethodFlags = (flags & 8) != 0;
+        bool hasOptOrParams = (flags & 16) != 0;
+        bool hasTypeParams  = (flags & 32) != 0;
+        bool hasAttrs       = (flags & 64) != 0;
+        bool hasExecMode    = (flags & 128) != 0;
+
+        e.Name = WireStr.At(pool, c.Varint());
+        int pc = c.Varint();
+        e.ParamCount = pc;
+        e.RetType = WireStr.At(pool, c.Varint());
+        if (hasExecMode) {
+            int em = c.U8();
+            if (em == 1) { e.ExecMode = "Jit"; } else if (em == 2) { e.ExecMode = "Aot"; } else { e.ExecMode = "Interp"; }
+        }
+        if (hasMethodFlags) { e.MethodFlags = c.U8(); }
+        if (hasOptOrParams) {
+            e.MinArg = c.Varint();
+            e.ParamsFrom = c.U8();
+        } else {
+            if (e.IsStatic) { e.MinArg = pc; }
+            else if (pc > 0) { e.MinArg = pc - 1; }
+            else { e.MinArg = 0; }
+            e.ParamsFrom = 255;
+        }
+        SigsCodec._readParams(c, pool, e, pc, hasOptOrParams);
+        if (hasTypeParams) { SigsCodec._readTypeParams(c, pool, e); }
+        SigsCodec._readAttrs(c, pool, e, pc, hasAttrs);
+        return e;
+    }
+
+    private static void _readParams(ZpkgCursor c, string[] pool, SigEntryZ e, int pc, bool hasOpt) {
+        e.ParamTypes = new string[pc]; e.ParamTypeCount = pc;
+        e.ParamNames = new string[pc];
+        e.ParamDefaultKinds = new int[pc];
+        e.ParamDefaultVals = new long[pc];
+        e.ParamDefaultStrs = new string[pc];
+        int p = 0;
+        while (p < pc) {
+            e.ParamTypes[p] = WireStr.At(pool, c.Varint());
+            e.ParamNames[p] = WireStr.At(pool, c.Varint());
+            if (hasOpt) {
+                int dk = c.U8();
+                e.ParamDefaultKinds[p] = dk;
+                long dv = 0; string ds = "";
+                if (dk == 2 || dk == 3) { dv = c.I64(); }
+                else if (dk == 4) { dv = (long)c.U8(); }
+                else if (dk == 5) { ds = WireStr.At(pool, c.Varint()); }
+                e.ParamDefaultVals[p] = dv; e.ParamDefaultStrs[p] = ds;
+            } else {
+                e.ParamDefaultStrs[p] = "";
+            }
+            p = p + 1;
+        }
+    }
+
+    private static void _readTypeParams(ZpkgCursor c, string[] pool, SigEntryZ e) {
+        int tpc = c.U8();
+        e.TypeParamCount = tpc;
+        e.TypeParams = new string[tpc];
+        e.TypeParamConstraints = new IrConstraintDesc[tpc];
+        int t = 0;
+        while (t < tpc) {
+            e.TypeParams[t] = WireStr.At(pool, c.Varint());
+            e.TypeParamConstraints[t] = ConstraintCodec.Read(c, pool);
+            t = t + 1;
+        }
+    }
+
+    private static void _readAttrs(ZpkgCursor c, string[] pool, SigEntryZ e, int pc, bool hasAttrs) {
+        e.ParamAttrs = new IrAttrRefList[pc]; e.ParamAttrsLen = pc;
+        if (!hasAttrs) {
+            int pa0 = 0;
+            while (pa0 < pc) { e.ParamAttrs[pa0] = new IrAttrRefList(new IrAttrRef[0], 0); pa0 = pa0 + 1; }
+            return;
+        }
+        int ac = c.Varint();
+        e.Attrs = new IrAttrRef[ac]; e.AttrCount = ac;
+        int a = 0;
+        while (a < ac) {
+            string tn = WireStr.At(pool, c.Varint());
+            e.Attrs[a] = new IrAttrRef(tn, WireStr.At(pool, c.Varint()));
+            a = a + 1;
+        }
+        int pa = 0;
+        while (pa < pc) {
+            int pn = c.Varint();
+            IrAttrRef[] items = new IrAttrRef[pn];
+            int pj = 0;
+            while (pj < pn) {
+                string tn = WireStr.At(pool, c.Varint());
+                items[pj] = new IrAttrRef(tn, WireStr.At(pool, c.Varint()));
+                pj = pj + 1;
+            }
+            e.ParamAttrs[pa] = new IrAttrRefList(items, pn);
+            pa = pa + 1;
+        }
+    }
+
+    // 条目 → IrFunction（签名 stub 传空块）。字段映射只此一处。
+    public static IrFunction ToFunction(SigEntryZ e, IrBlock[] blocks, int blockCount, int regCount) {
+        IrFunction f = new IrFunction(e.Name, e.ParamCount, e.RetType, e.IsStatic,
+                                      blocks, blockCount, regCount,
+                                      e.ExecMode, e.ParamTypes, e.ParamTypeCount,
+                                      new int[0], 0,
+                                      new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
+        f.Visibility = e.Visibility; f.MethodFlags = e.MethodFlags;
+        f.MinArg = e.MinArg; f.ParamsFrom = e.ParamsFrom;
+        f.ParamNames = e.ParamNames; f.ParamDefaultKinds = e.ParamDefaultKinds;
+        f.ParamDefaultVals = e.ParamDefaultVals; f.ParamDefaultStrs = e.ParamDefaultStrs;
+        f.TypeParams = e.TypeParams; f.TypeParamCount = e.TypeParamCount;
+        f.TypeParamConstraints = e.TypeParamConstraints;
+        f.Attrs = e.Attrs; f.AttrCount = e.AttrCount;
+        f.ParamAttrs = e.ParamAttrs; f.ParamAttrsLen = e.ParamAttrsLen;
+        return f;
+    }
+}

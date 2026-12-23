@@ -6,7 +6,7 @@
 // **唯一**报用户诊断的地方：不是「检查漏到了后端」，而是这个事实只在这里才存在。
 //
 // 两道判据，先到先报：① 某一项的类型实参**嵌套深度**超过 `DepthCap`（对齐 Rust 实例化递归上限的思路；
-// 真实程序的嵌套不过个位数）—— 无限链靠它在百来项内失败；② 工作表总量超过 `IrGen.SpecializationCap`
+// 真实程序的嵌套不过个位数）—— 无限链靠它在百来项内失败；② 工作表总量超过 `SpecializationGuard.SpecializationCap`
 // —— 兜「不加深却无限变宽」的情形。只有 ② 时实测要 85 秒才报：实例化名随深度线性变长，总开销近平方。
 // 引用类型实例化共用一份代码、不进工作表，所以同形状的 `class Rec<T>` 展开有界、照常编过 ——
 // 不能改成一条静态的「禁止递归泛型」规则。
@@ -23,6 +23,8 @@ using Z42.Core;
 public static class SpecializationGuard {
 
     public static int DepthCap = 100;
+    // Bound the total number of specializations even for shallow type arguments.
+    public static int SpecializationCap = 2000;
 
     // Pair<T,T> can double the emitted name on each substitution without approaching DepthCap.
     internal static bool CheckUnionKey(IrGen g, string key, string name, Span span) {
@@ -50,7 +52,7 @@ public static class SpecializationGuard {
     // 超深或超量 ⇒ 报 E0503（每个 IrGen 只报一次）并返回 true，调用方据此跳出不动点循环。
     public static bool Exceeded(IrGen g, CompilationUnit cu, StrMap done) {
         bool deep = g.SpecDeepKey != "";
-        if (!deep && done.Count() <= IrGen.SpecializationCap) { return false; }
+        if (!deep && done.Count() <= SpecializationGuard.SpecializationCap) { return false; }
         if (g.SpecDiverged) { return true; }
         g.SpecDiverged = true;
         string worst = g.SpecDeepKey;
@@ -63,7 +65,7 @@ public static class SpecializationGuard {
         string shown = worst.Length > 120 ? worst.Substring(0, 120) + "…" : worst;
         string why = deep
             ? "type arguments nested more than " + SpecializationGuard.DepthCap.ToString() + " levels deep"
-            : "gave up after " + IrGen.SpecializationCap.ToString() + " instantiations";
+            : "gave up after " + SpecializationGuard.SpecializationCap.ToString() + " instantiations";
         string msg = "generic instantiation of `" + owner + "` never terminates: compiling it needs a copy with a"
             + " deeper type argument, which needs a deeper one again (" + why + ", e.g. `" + shown + "`)."
             + " Value-type instantiations each get their own code, so a generic whose body uses itself with"

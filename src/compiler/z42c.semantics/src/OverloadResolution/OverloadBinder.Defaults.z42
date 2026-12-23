@@ -1,0 +1,304 @@
+namespace Z42.Semantics;
+
+using Z42.Syntax;
+using Z42.Core;
+using Z42.Symbols;
+
+public sealed partial class OverloadBinder {
+    // add-call-arity-diagnostics：`staticForm` = 调用点是**静态形式**（`Class.m(...)` / `int.m(...)` / `A.B.Class.m(...)`）。
+    // 静态形式选中**实例**方法 = 「接收者作首参」写法（`Int32.ToString(n)`），实参数必须恰为形参数 + 1。
+    [Suppress("style.fnLinesHard", "70 body lines；拆分见 code-organization.md")]
+    internal BoundExpr[] _withDefaults(MethodSymbol ms, BoundExpr[] args, Expr[] rawArgs, int rawArgCount, TypeEnv env, Span sp, bool staticForm) {
+        // add-call-arity-diagnostics：实参个数校验。此前这里对「个数不符」**全程不报**——少传且缺位无默认值时
+        // 原样返回不足的实参（同包）或补零值（跨包，连运行期签名判定都拦不住），多传则直接发码。
+        // `arityReported` 保证一次调用最多一条（下面三处判定互斥地各报各的形态）。
+        bool recvFirst = staticForm && !ms.IsStatic && ms.Signature != null && ms.Signature.ParamsFrom < 0;
+        bool arityReported = false;
+        if (recvFirst && rawArgCount != ms.Signature.ParamCount + 1) {
+            this._reportArity(ms, true, rawArgCount, ms.Signature.ParamCount + 1, "", sp);
+            arityReported = true;
+        }
+        // fix-static-form-receiver-slot：「接收者作首参」写法里，**args[0] 是接收者、形参从 args[1] 起**，
+        // 而本函数底下的每一步（BindArgsToSignature 的延迟位回填 / BoxArgs / CheckArgTypes / _adaptArgs
+        // 的默认值填充）都**按位置**把 args[i] 对到 ParamTypes[i] ⇒ 整条流水线错位一格。实测三格：
+        //
+        //   C.Check(c, 5)            // 完全正确的调用 → 被拒：cannot assign C to Int32（拿接收者对首参）
+        //   C.Check("bogus", 5)      // 接收者类型错   → 报了，但理由是错的
+        //   C.Check(c, "not-int")    // 末参类型错     → 报的还是接收者那格，**末参从不检查**
+        //
+        // 它一直没暴露，是因为现实中只在**零参**方法上用这个写法（`Int32.ToString(n)` / `C.Show(c)`）
+        // —— 那时没有形参可错位。带参一用就中，且「接收者恰好可赋给首参」时**放行** ⇒ 运行期拿错
+        // 接收者：方法体碰 `this` 就崩不可 catch 的 `VCall: expected object`，不碰就**静默错答案**。
+        //
+        // 修法不是逐步教每一步「偏一格」（那是给四处各加一份判据），而是**把接收者摘出来**、
+        // 让整条既有流水线看到**正常形状**、最后原样接回 ⇒ 每一步的位置映射自然正确。
+        if (recvFirst && rawArgCount == ms.Signature.ParamCount + 1 && args != null && args.Length >= 1) {
+            BoundExpr recv = args[0];
+            // 接收者自己的类型检查（静态形式唯一需要额外做的一格）。解析不到 containing 类型时
+            // 跳过——只做错位修正，不引入新的误报。
+            Z42ClassType rct = env.Symbols.GetClass(ms.ContainingTypeName);
+            if (rct != null && recv != null) {
+                this._tc.CheckImplicitConvert(recv, rct, env.Symbols, recv.Span, "receiver");
+            }
+            int restCount = rawArgCount - 1;
+            BoundExpr[] rest = new BoundExpr[restCount];
+            int ri = 0;
+            while (ri < restCount) { rest[ri] = args[ri + 1]; ri = ri + 1; }
+            Expr[] rawRest = null;
+            if (rawArgs != null) {
+                rawRest = new Expr[restCount];
+                ri = 0;
+                while (ri < restCount) { rawRest[ri] = (ri + 1 < rawArgs.Length) ? rawArgs[ri + 1] : null; ri = ri + 1; }
+            }
+            // staticForm 传 false：形参段已是普通形状，不能再触发 recvFirst 那套判定。
+            BoundExpr[] done = this._withDefaults(ms, rest, rawRest, restCount, env, sp, false);
+            BoundExpr[] merged = new BoundExpr[done.Length + 1];
+            merged[0] = recv;
+            ri = 0;
+            while (ri < done.Length) { merged[ri + 1] = done[ri]; ri = ri + 1; }
+            return merged;
+        }
+        // complete-named-arguments：**命名实参必须在任何绑定步骤之前处理**。
+        //
+        // 🔴 为什么是「之前」：下面第一步 `BindArgsToSignature` 会把 `_bindCall` 延迟下来的
+        // `null` 槽**按位置**重新绑（`BindWithTarget(rawArgs[i], ParamTypes[i])`）——命名实参
+        // 的槽位这时还没确定，按位置绑等于把 `y = 2` 当普通表达式绑，`y` 立刻 `undefined`。
+        // `_adaptArgs` 自己按形参名把 raw 实参绑到正确的槽（含目标类型、类型检查、可选参填充），
+        // 所以命名调用整条路交给它，不要先经过位置绑定。
+        //
+        // 此前命名实参只有**构造函数**真能用：`_bindNew` 直接把 raw args 交给 `_adaptArgs`，
+        // 而方法/静态/自由调用都要先过这里。
+        if (CallParams.CanName(ms) && this._hasNamedArg(rawArgs, rawArgCount, env)) {
+            BoundExpr[] named = this._adaptArgs(ms, rawArgs, rawArgCount, env, sp);
+            if (named != null) {
+                RefArgCheck.CheckAdaptedSlots(this._tc, named, ms.Signature);
+                RefArgCheck.CheckResolvedGenericSlots(this._tc, named, named.Length, ms.MethodErasedSig, ms.Signature);
+                return named;
+            }
+            // 适配不了（名字对不上 / 重复 / 实参多于形参）→ 落回原路，由既有诊断报。
+        }
+        // generic-inference-lambda-args：绑定 lambda 延迟位**之前**，从非-lambda 实参 + lambda 标注推断
+        // 部分方法级型参、**只代换 Func 形参位** ⇒ 无标注/有标注 lambda 都拿到具体形参类型能编、能跑。
+        // 非-Func 形参位不动 ⇒ 非-lambda 实参绑定/装箱/params/默认值逐字节不变（design I1'/D1）。
+        // 显式 `<>` 路径 ms.Signature 已由 ForExplicitTypeArgs 全代换成具体 ⇒ 此处 InferPreBinding
+        // 推不出型参、SubstituteFuncParams no-op，天然不重复。
+        MethodSymbol method = ms;
+        ms = this._inferFuncParamSubst(ms, args, rawArgs, rawArgCount, env);
+        // add-target-typed-new：先回填延迟的 target-typed new 实参（按 ms 形参类型），再走装箱/默认值。
+        // 必须在 BoxArgs 之前——BoxArgs 遍历 args 会对 null 位崩。
+        this._bindDeferredArgs(args, rawArgs, rawArgCount, ms.Signature, env);
+        Z42FuncType checkSig = MethodTypeArgSubst.ForwardingCheckSignature(method, ms.Signature, args, rawArgCount, env);
+        this.CheckArgTypes(args, rawArgs, rawArgCount, checkSig, env);
+        RefArgCheck.CheckResolvedGenericSlots(this._tc, args, rawArgCount, method.MethodErasedSig, checkSig);
+        // add-primitive-value-boxing: 实参整数 → object/接口 形参 装箱（本方法是 5 处调用点的
+        // 公共汇聚步——就地按 ms 形参类型逐位装箱；BoxArgs 对非整数/非 object·接口位 no-op）。
+        // params 尾包（object[]/T[] 元素）不在此覆盖：ParamTypes[pf] 是数组类型 → BoxIfNeeded no-op（罕见）。
+        args = this._tc.BoxArgs(args, rawArgCount, ms, env.Symbols);
+        // add-params-varargs：选中的方法带 params 形参 → 走独立的打包路径（既非默认参数填充，
+        // 也不复用 _adaptArgs 的命名实参匹配；_resolveOverload/_resolveParamsOverload 已选定 ms）。
+        if (ms.Signature != null && ms.Signature.ParamsFrom >= 0) {
+            return this._withParamsExpansion(ms, args, rawArgCount, sp, env.Symbols);
+        }
+        if (ms.HasDecl && ms.Decl != null && rawArgCount < ms.Decl.ParamCount) {
+            BoundExpr[] ad = this._adaptArgs(ms, rawArgs, rawArgCount, env, sp);
+            if (ad != null) { return ad; }
+            // 补不齐：缺位里有无默认值的形参 → E1005。算不出缺谁（命名实参名字对不上 / 重复）→ 交既有诊断。
+            string miss = recvFirst ? "" : this._firstMissingRequired(ms.Decl, rawArgs, rawArgCount, env);
+            if (!arityReported && miss != "") {
+                this._reportArity(ms, false, rawArgCount, ms.Decl.ParamCount, "`" + miss + "`", sp);
+                arityReported = true;
+            }
+        }
+        if ((!ms.HasDecl || ms.Decl == null) && ms.Signature != null
+            && rawArgCount < ms.Signature.ParamCount) {
+            int pc = ms.Signature.ParamCount;
+            int missAt = this._crossPkgMissingRequired(ms.Signature, rawArgCount);
+            if (!arityReported && !recvFirst && missAt >= 0) {
+                this._reportArity(ms, false, rawArgCount, pc, "#" + (missAt + 1).ToString(), sp);
+                arityReported = true;
+            }
+            BoundExpr[] filled = new BoundExpr[pc];
+            int i = 0;
+            while (i < rawArgCount) { filled[i] = args[i]; i = i + 1; }
+            while (i < pc) {
+                filled[i] = this._crossPkgDefault(ms.Signature, i, env, sp);
+                i = i + 1;
+            }
+            return filled;
+        }
+        if (!arityReported && !recvFirst && ms.Signature != null && ms.Signature.ParamsFrom < 0
+            && args.Length > ms.Signature.ParamCount) {
+            this._reportArity(ms, false, args.Length, ms.Signature.ParamCount, "", sp);
+        }
+        return args;
+    }
+
+    // add-call-arity-diagnostics：普通调用实参个数不符的**唯一**发码点（消息形状对齐构造器 E0426）。
+    // `missing` 非空 = 少传且缺位无默认值（形参名 `name` = 同包 / `#k` = 跨包序号——导入签名不带形参名）。
+    internal void _reportArity(MethodSymbol ms, bool recvFirst, int got, int expected, string missing, Span sp) {
+        string who = ms.ContainingTypeName != null && ms.ContainingTypeName != "" ? ms.ContainingTypeName + "." + ms.Name : ms.Name;
+        OverloadBinder.ReportArity(this._tc._diags, "`" + who + "`", recvFirst, got, expected, missing, sp);
+    }
+
+    internal static void ReportArity(DiagnosticBag diags, string who, bool recvFirst, int got, int expected, string missing, Span sp) {
+        string tail = "; got " + got.ToString() + " argument(s)";
+        if (recvFirst) {
+            diags.Error(got > expected ? DiagnosticCodes.TooManyArguments : DiagnosticCodes.MissingRequiredArgument, "instance method " + who + " called in static form takes the receiver as its first argument: expects "
+                + expected.ToString() + " argument(s)" + tail, sp);
+        } else if (missing != "") {
+            diags.Error(DiagnosticCodes.MissingRequiredArgument, who + " is missing required argument " + missing + " (no default value)" + tail, sp);
+        } else if (got > expected) {
+            diags.Error(DiagnosticCodes.TooManyArguments, "too many arguments to " + who + ": expects " + expected.ToString() + tail, sp);
+        } else {
+            diags.Error(DiagnosticCodes.MissingRequiredArgument, "too few arguments to " + who + ": expects " + expected.ToString() + tail, sp);
+        }
+    }
+
+    // 同包：按「前 N 个位置实参 + 命名实参按名」标记已给的形参，返回第一个**既没给、也无默认值**的形参名；
+    // 命名实参对不上任何形参时返回 ""（那是另一种错误，交既有诊断，不冒充「缺实参」）。
+    private string _firstMissingRequired(MethodDecl md, Expr[] rawArgs, int rawArgCount, TypeEnv env) {
+        int pc = md.ParamCount;
+        bool[] given = new bool[pc];
+        int pos = 0;
+        int i = 0;
+        while (i < rawArgCount) {
+            if (rawArgs != null && i < rawArgs.Length && ExprTyper.IsNamedArg(rawArgs[i], env)) {
+                string nm = ((rawArgs[i] as AssignExpr).Target as IdentExpr).Name;
+                int idx = 0 - 1;
+                int p = 0;
+                while (p < pc) { if (md.Params[p].Name == nm) { idx = p; } p = p + 1; }
+                if (idx < 0) { return ""; }
+                given[idx] = true;
+            } else if (pos < pc) {
+                given[pos] = true;
+                pos = pos + 1;
+            }
+            i = i + 1;
+        }
+        int k = 0;
+        while (k < pc) {
+            if (!given[k] && md.Params[k].Default == null) { return md.Params[k].Name; }
+            k = k + 1;
+        }
+        return "";
+    }
+
+    // 跨包：从第 `from` 位起第一个既无 caller 宏、也无 `$Default` 的形参序号；全有 → -1。
+    // 判据与 `_crossPkgDefault` 取默认值的两个来源逐字对应（它在这种位上只能补零值）。
+    internal int _crossPkgMissingRequired(Z42FuncType sig, int from) {
+        int i = from;
+        while (i < sig.ParamCount) {
+            bool caller = sig.ParamCallers != null && i < sig.ParamCallers.Length && sig.ParamCallers[i] != null && sig.ParamCallers[i] != "";
+            bool dflt = sig.ParamDefaults != null && i < sig.ParamDefaults.Length && sig.ParamDefaults[i] != null && sig.ParamDefaults[i] != "";
+            if (!caller && !dflt) { return i; }
+            i = i + 1;
+        }
+        return 0 - 1;
+    }
+
+    // 局部函数：签名不携带默认值（`StmtBinder` 注册时只有形参类型），故按精确个数校验。
+    internal void _checkLocalFnArity(string name, Z42FuncType sig, int got, Span sp) {
+        this._checkFuncValueArity("local function `" + name + "`", sig, got, sp);
+    }
+
+    // add-delegate-invoke-syntax：**函数类型值**调用的实参个数校验 —— `f(args)` 与
+    // `f.Invoke(args)` 两种拼写共用这一条（间接调用只有一个绑定节点 `BoundIndirectCall`）。
+    //
+    // 此前这条路**从不校验个数**，两个方向各有一副面孔（形参 1 个时实测）：
+    //   `f(1, 2)` → 🔴 多余实参被**静默丢掉**，lambda 照常收到 x=1、返回 2，零诊断
+    //   `f()`     → 🔴 形参拿到 `Null`，崩在**别处**（`type mismatch in arithmetic: Null vs I64(2)`，
+    //                 栈顶指向 lambda 体而不是调用点）
+    // 实参**类型**一直是查的（`BindArgsToSignature` → E0402），缺的只有个数。
+    //
+    // 默认值按「精确个数」判，与局部函数同口径：委托形参写了默认值今天是**静默失效**的
+    // （`delegate void D(int a, int b = 5)` 调 `d(1)` 运行期得 `b=null` 而非 5），
+    // 于是这里报 E1005 是把静默错值换成编译期错误 —— 严格更好。真要让默认值生效是另一刀。
+    // （摸底：全仓 81 个 delegate 声明里带默认值的 **0 个**。）
+    //
+    // ⚠️ **型参收者不走这里**（`where T : Func<..>` 的 `T f`）：它的返回类型是 Unknown、
+    // 形参表在擦除后不可信，校验会误报。
+    internal void _checkFuncValueArity(string who, Z42FuncType sig, int got, Span sp) {
+        if (sig == null || sig.ParamsFrom >= 0 || got == sig.ParamCount) { return; }
+        OverloadBinder.ReportArity(this._tc._diags, who, false, got, sig.ParamCount, "", sp);
+    }
+
+    // PR6：跨包省略实参的默认值物化——从导入签名的 `$Default` ConstBlob 解码 → AST → 重绑（复用
+    // BindWithTarget 的类型强转 / array / new），替代旧的 `BoundDefault(T,-1)` **零值**（修跨包塌零 bug）。
+    // 无 ConstBlob（真无默认值）→ 回落零值占位（不崩）；该形态已由调用方经 `_crossPkgMissingRequired` 报 E1005（add-call-arity-diagnostics）。
+    internal BoundExpr _crossPkgDefault(Z42FuncType sig, int i, TypeEnv env, Span sp) {
+        // PR6b：caller 宏跨包注入（ParamCallers[i] = "member"/"line"/"file"/"module"，由
+        // ImportedSymbolLoader 从 `$Caller:*` 哨兵填）→ 注入调用点上下文字面量（先于 $Default 判定）。
+        if (sig.ParamCallers != null && i < sig.ParamCallers.Length && sig.ParamCallers[i] != null && sig.ParamCallers[i] != "") {
+            return this._callerLiteral(sig.ParamCallers[i], sig.ParamTypes[i], sp);
+        }
+        if (sig.ParamDefaults != null && i < sig.ParamDefaults.Length && sig.ParamDefaults[i] != null && sig.ParamDefaults[i] != "") {
+            ConstBlobReader rdr = new ConstBlobReader(sig.ParamDefaults[i], sp);
+            Expr e = rdr.Read();
+            if (e != null) { return this._tc._expr.BindWithTarget(e, sig.ParamTypes[i], env); }
+        }
+        return new BoundDefault(sig.ParamTypes[i], 0 - 1, sp);
+    }
+
+    // PR6b：caller 宏默认值 → 调用点上下文字面量。kind ∈ {member,line,file,module}。
+    // member = enclosing 成员名（_curMemberName）；line/file = 调用表达式 Span 的行号/文件；
+    // module = 调用点命名空间（_currentNs）。字符串走三引号 raw 形式（Lexer.DecodeString 逐字保留，
+    // 免转义处理，值内不含 `"""`——成员名/命名空间/文件路径皆安全）。类型取形参声明类型（定义侧
+    // 已校验 member/file/module=string、line=int，故直接吻合、无需再转换）。
+    internal BoundExpr _callerLiteral(string kind, Z42Type pty, Span sp) {
+        if (kind == "line") {
+            return new BoundLitInt(sp.Line.ToString(), pty, sp);
+        }
+        string val = "";
+        if (kind == "member") { val = this._tc._curMemberName; }
+        else if (kind == "file") { val = sp.File; }
+        else if (kind == "module") { val = this._tc._currentNs; }
+        return new BoundLitStr("\"\"\"" + val + "\"\"\"", pty, sp);
+    }
+
+    // params 尾位「直接传数组」（规范形态）判定。具体形参类型照旧按 `IsAssignableTo`；形参元素类型**含型参**
+    // （`params T[]` / `params Task<T>[]`）时 `IsAssignableTo` 按元素 CanonName 比（`"Task<int>" != "Task<T>"`）恒 false
+    // ⇒ 此前一律走展开形态，把整个数组再包一层（`WhenAll<T>(ts)` 收到 `Task<int>[][]`，运行期
+    // `VCall: expected object, got Array`）。含型参时改按元素级隐式可转判定（对齐 C#：能按规范形态就按规范形态）。
+    private static bool _isParamsNormalForm(Z42Type argType, Z42ArrayType paramType, SymbolTable syms) {
+        if (argType == null) { return false; }
+        if (argType.IsAssignableTo(paramType)) { return true; }
+        if (!Conversion._hasGenericParam(paramType.Elem)) { return false; }
+        Z42ArrayType argArr = argType as Z42ArrayType;
+        if (argArr == null || syms == null) { return false; }
+        return Conversion.IsImplicit(argArr.Elem, paramType.Elem, syms);
+    }
+
+    internal BoundExpr[] _withParamsExpansion(MethodSymbol ms, BoundExpr[] args, int rawArgCount, Span sp, SymbolTable syms) {
+        Z42FuncType sig = ms.Signature;
+        int pf = sig.ParamsFrom;
+        Z42ArrayType at = sig.ParamTypes[pf] as Z42ArrayType;
+        Z42Type elem = at.Elem;
+        if (rawArgCount == sig.ParamCount && OverloadBinder._isParamsNormalForm(args[pf].Type(), at, syms)) {
+            return args;
+        }
+        int packCount = rawArgCount - pf;
+        BoundExpr[] packed = new BoundExpr[packCount];
+        int i = 0;
+        // add-primitive-value-boxing: params 尾包元素按元素类型装箱（`params object[]` 收整数
+        // 实参 → 逐个装箱成精确宽度）。BoxArgs 在 _withDefaults 入口按 ParamTypes[pf]=数组类型
+        // 判定 → 对尾位 no-op，故此处补按 elem（元素类型）装箱，镜像 _bindArrayInit。
+        while (i < packCount) { packed[i] = this._tc.BoxIfNeeded(args[pf + i], elem); packed[i] = this._tc.ConvertIfNeeded(packed[i], elem, syms); i = i + 1; }   // tighten-implicit-conversions；add-user-conversions
+        BoundExpr arrLit = new BoundArrayLit(packed, packCount, PrimModel.SurfaceName(elem.Name()), new Z42ArrayType(elem), sp);
+        BoundExpr[] finalArgs = new BoundExpr[sig.ParamCount];
+        int k = 0;
+        while (k < pf) { finalArgs[k] = args[k]; k = k + 1; }
+        finalArgs[pf] = arrLit;
+        return finalArgs;
+    }
+
+    // fix-overload-defaults-named-args：有没有「形参比实参多、多出的都带默认值」的非 params 候选（廉价预判，免得每次都建实参形态）。
+    private bool _anyNeedsDefaults(MethodSymbol[] all, int argCount) {
+        int i = 0;
+        while (i < all.Length) {
+            Z42FuncType sig = all[i].Signature;
+            if (sig != null && sig.ParamsFrom < 0 && sig.ParamCount > argCount) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+}

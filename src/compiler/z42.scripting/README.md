@@ -6,6 +6,9 @@ REPL / 脚本场景的**跨平台编译+执行内核**（scripting-charter Form 
 **编译期静态依赖 `z42c.pipeline`**：`ReplCompilerHost` 惰性构造并缓存 `Z42cReplCompiler`，通过同包 `IReplCompiler` 门面操作增量世界。SDK 必须携带后端闭包，详见 [编译门面与静态绑定](../../../docs/internals/src/toolchain/repl.md#3-编译门面与静态绑定)。
 
 ## 功能索引
+
+[会话](src/Session/) 保存脚本状态。[编译](src/Compilation/) 和 [交互服务](src/Interactive/) 分别处理执行准备与补全。
+
 命名空间 `Z42.Scripting`（编译器域统一 `Z42.*`；`Std.*` 只属用户 stdlib）。
 
 | 功能 | 入口 / 文件 |
