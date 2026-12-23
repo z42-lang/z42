@@ -1,0 +1,174 @@
+namespace Z42.Symbols;
+
+using Z42.Syntax;
+using Z42.Core;
+
+public sealed partial class InheritanceResolver {
+    // impl-sealed-semantics-devirt：sealed 语义强制。三项检查（本地 + 跨包，跨包 sealed 性由
+    // ImportedSymbolLoader 从 CLASS_FLAG_SEALED / METHOD_FLAG_SEALED 还原）：
+    //   ① 继承 sealed 类 → E0416
+    //   ② 方法级 sealed（含简写）无匹配基类 virtual → E0418（封死一个非 override 方法无意义）
+    //   ③ override（含 sealed 简写）一个 sealed 基方法 → E0417
+    // 在 _passFixupOverrides 之后运行（regKey/签名已定案），复用 _findVirtualOrigin 的按签名上溯匹配。
+    [Suppress("style.fnLinesHard", "67 body lines；拆分见 code-organization.md")]
+    internal void _passSealedEnforce(SymbolTable table, CompilationUnit cu) {
+        SymbolTable sv = table.WithScopeOf(cu);   // A5b-2b-3：本 CU 作用域（类自身的声明查找 + 接口成员校验里的 ResolveTypeP）
+        int i = 0;
+        while (i < cu.DeclCount) {
+            Decl d = this._sc._unwrap(cu.Decls[i]);
+            if (d is ClassDecl) {
+                ClassDecl c = d as ClassDecl;
+                if (c.Kind == "class" || c.Kind == "struct") {
+                    Z42ClassType ct = sv.LocalClassOf(cu.HasNamespace ? cu.Namespace : "", c);
+                    if (ct != null) {
+                        // ⑤ add-associated-types PR-3：实现了带关联类型的接口，就必须把每个关联类型
+                        //    绑上。**放在这个 pass 里**是因为它要求「接口的 `type Item;` 已收集完」——
+                        //    `_fillInterface` 与 `_fillClass` 在同一个 `_passMembers` 循环里，声明序 /
+                        //    跨 CU 都不保证接口先到，故不能在 `_fillClass` 末尾就地查。本 pass 在成员
+                        //    填充全部结束后跑，且三条入口路径（单文件 / 包级 / deps）都调它。
+                        this._checkAssocBindingsComplete(table, ct, c);
+                        // ⑥ add-interface-satisfaction-check：实现接口就必须**补齐其成员**（名字在 +
+                        //    签名匹配）。与 ⑤ 同一时机、同一理由（要求接口成员已收集完）。
+                        this._checkIfaceMembersComplete(sv, ct, c);
+                        this._recordIfaceInsts(sv, ct, c);
+                        // ① 继承 sealed 类
+                        if (table.BaseOf(ct) != null) {
+                            Z42ClassType baseCt = table.BaseOf(ct);
+                            if (baseCt != null && baseCt.IsSealed) {
+                                this._sc.Diags.Error(DiagnosticCodes.SealedInheritance,
+                                    "cannot inherit from sealed class `" + ct.BaseName + "`", c.Span);
+                            }
+                        }
+                        // ④ static-class 强制（fix-static-class-instance-members）：static 类只容纳静态成员，
+                        //   不得声明基类 / 实现接口 / 含实例成员（对标 C# CS0708/0710/0713/0714）。
+                        //   `static` 仅对 `class` 有意义（struct 无 static 变体）。
+                        bool clsStatic = c.Kind == "class" && Mod.Has(c.ModFlags, Mod.Static);
+                        if (clsStatic) {
+                            if (ct.HasBase && ct.BaseName != "") {
+                                this._sc.Diags.Error(DiagnosticCodes.StaticClassInstanceMember,
+                                    "static class `" + c.Name + "` cannot have a base class", c.Span);
+                            }
+                            if (ct.InterfaceCount > 0) {
+                                this._sc.Diags.Error(DiagnosticCodes.StaticClassInstanceMember,
+                                    "static class `" + c.Name + "` cannot implement interfaces", c.Span);
+                            }
+                        }
+                        // ②③ 逐方法；④ static 类的实例成员（与上同 change）
+                        int j = 0;
+                        while (j < c.MemberCount) {
+                            Decl mem = this._sc._unwrap(c.Members[j]);
+                            if (clsStatic) { this._checkStaticClassMember(c.Name, mem); }
+                            if (mem is MethodDecl) {
+                                MethodDecl md = mem as MethodDecl;
+                                if (!md.IsCtor) {
+                                    bool mSealed = Mod.Has(md.ModFlags, Mod.Sealed);
+                                    bool mOverride = Mod.Has(md.ModFlags, Mod.Override) || mSealed;
+                                    if (mSealed || mOverride) {
+                                        MethodSymbol localSym = ct.Methods.Get(md.RegKey) as MethodSymbol;
+                                        if (localSym != null) {
+                                            MethodSymbol near = this._nearestBaseMethod(table, ct,
+                                                localSym.Name, localSym.Signature);
+                                            // ② sealed 无基类 virtual
+                                            if (mSealed && near == null) {
+                                                this._sc.Diags.Error(DiagnosticCodes.SealedMethodNoBase,
+                                                    "sealed method `" + localSym.Name + "` must override a base virtual method", md.Span);
+                                            }
+                                            // ③ override 一个 sealed 基方法（含 sealed 简写覆盖 sealed）
+                                            if (near != null && near.IsSealed) {
+                                                this._sc.Diags.Error(DiagnosticCodes.SealedOverride,
+                                                    "cannot override sealed method `" + localSym.Name + "`", md.Span);
+                                            }
+                                            // define-null-check-marks D7：`?` 方向一致性（见 _checkNullableDirection）。
+                                            if (near != null) {
+                                                this._checkNullableDirection("base method", ct.Name(),
+                                                    near.Name, near, localSym, md.Span);
+                                                this._checkAsyncDirection("base method", ct.Name(),
+                                                    near.Name, near, localSym, md.Span);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            j = j + 1;
+                        }
+                    }
+                }
+            }
+            i = i + 1;
+        }
+        // add-iface-return-bridge：⑦ 「需桥接」标记沿基链下推 —— **不在这里做**，见 `_propagateBridgeMarks`。
+    }
+
+    // 「需桥接」标记下推：子类 `override` 是**另一个** MethodSymbol、从不经过接口满足性校验，
+    // 不下推就会出现「基类改名 + 基类桥接 + 子类覆盖仍占裸名且带 sret」⇒ 对子类实例走接口派发时
+    // 同一个崩溃换个入口回来（实测：`Derived.Get … takes 2 physical argument(s), the call passes 1`）。
+    //
+    // 标记必须落在**符号**上而不是只在发射期上溯：`MethodSymbol.CallKey()`（调用点目标名的唯一
+    // 出口）读的就是这个字段 —— 只修发射期会让「`Derived` 类型收者的直接调用」拿到裸名、打在桥接上。
+    //
+    // ⚠️ 调用时机（perf-bridge-marks-once）：**所有 CU 的 `_passSealedEnforce` 之后调一次**，由收集入口负责。
+    // 必须在 ⑥ 之后——标记由 ⑥ 的满足性校验打在「声明接口的那个类」上，类的处理顺序不保证基类先到。
+    // 此前它挂在 `_passSealedEnforce(table, cu)` 末尾 ⇒ 包级收集每个 CU 都把**整张表**（含全部导入类）跑一遍
+    // 不动点 ⇒ O(CU × 类 × 方法)，实测占 z42c.semantics 全量编译约 5%。只跑一次结果相同：⑥ 无条件写、
+    // 本函数只写空位，两者都单调，最终不动点与中途穿插无关。
+    // 遍历 FQN 视图（`SortedClasses`）：短名表同短名只留一份，被遮住的类此前拿不到下推的标记。
+    internal void _propagateBridgeMarks(SymbolTable table) {
+        Z42ClassType[] all = table.SortedClasses();
+        bool changed = true;
+        // 迭代到不动点：一次遍历的类序不保证自上而下，A→B→C 三层可能要两轮才推到底。
+        // 不设轮数上限：每轮至少把一个空位填上（只写空位、单调）⇒ 轮数不超过方法总数；层数也不设上限
+        // （此前 `pass < 32` 让深于 32 层的链推不到底）。
+        while (changed) {
+            changed = false;
+            int i = 0;
+            while (i < all.Length) {
+                Z42ClassType ct = all[i];
+                if (ct != null && table.BaseOf(ct) != null) {
+                    Z42ClassType b = table.BaseOf(ct);
+                    if (b != null) {
+                        string[] mk = ct.Methods.Keys();
+                        int j = 0;
+                        while (j < mk.Length) {
+                            MethodSymbol dm = ct.Methods.Get(mk[j]) as MethodSymbol;
+                            if (dm != null && dm.IfaceBridgeRet == "" && b.Methods.ContainsKey(mk[j])) {
+                                MethodSymbol bm = b.Methods.Get(mk[j]) as MethodSymbol;
+                                if (bm != null && bm.IfaceBridgeRet != "") {
+                                    dm.IfaceBridgeRet = bm.IfaceBridgeRet;
+                                    changed = true;
+                                }
+                            }
+                            j = j + 1;
+                        }
+                    }
+                }
+                i = i + 1;
+            }
+        }
+    }
+
+    // 沿 base 链找 (name, paramTypes) 的**最近**匹配 MethodSymbol（用于 sealed override 强制：最近的被
+    // 覆盖方法若 sealed 即非法）。与 _findVirtualOrigin（找**最初**声明）互补：此处首个命中即返回。
+    private MethodSymbol _nearestBaseMethod(SymbolTable table, Z42ClassType ct, string name, Z42FuncType signature) {
+        string wantCanon = DispatchKeys.MethodKey(name, signature);
+        Z42ClassType cur = ct;
+        bool more = table.BaseOf(cur) != null;
+        while (more) {
+            Z42ClassType baseCt = table.BaseOf(cur);
+            if (baseCt == null) { more = false; }
+            else {
+                string[] keys = baseCt.Methods.Keys();
+                int k = 0;
+                while (k < keys.Length) {
+                    MethodSymbol sym = baseCt.Methods.Get(keys[k]) as MethodSymbol;
+                    if (sym != null && sym.Name == name) {
+                        string symCanon = DispatchKeys.MethodKey(sym.Name, sym.Signature);
+                        if (symCanon == wantCanon) { return sym; }   // 最近命中即返回
+                    }
+                    k = k + 1;
+                }
+                cur = baseCt; more = table.BaseOf(cur) != null;
+            }
+        }
+        return null;
+    }
+}

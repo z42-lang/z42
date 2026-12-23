@@ -12,6 +12,8 @@
 
 ## 功能索引
 
+[SymbolCollector](src/Declarations/SymbolCollector.z42) 保留收集顺序，分部文件处理导入、基类、方法和类型检查。[InheritanceResolver](src/Declarations/InheritanceResolver.z42) 组织继承解析，分别检查实现、字段、密封限制与成员契约。[MaySuspendInfer](src/Declarations/MaySuspendInfer.z42) 负责调用关系传播，[函数体访问器](src/Declarations/MaySuspendInfer.Body.z42) 发现挂起点，[契约检查](src/Declarations/MaySuspendInfer.Contracts.z42) 校验声明。
+
 [SymbolTable](src/SymbolTable/) 将作用域和类型解析分开。[ConstraintChecker](src/TypeModel/ConstraintChecker.z42) 按声明、实参和约束满足性组织。
 
 | 功能 | 入口 |

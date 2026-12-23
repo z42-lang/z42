@@ -1,0 +1,464 @@
+namespace Z42.Symbols;
+
+using Z42.Core;
+using Z42.Syntax;
+
+public static partial class MaySuspendInfer {
+    private static bool _isTaskScopeType(Z42Type t) {
+        if (t is Z42ClassType) { return (t as Z42ClassType).Fqn() == "Std.Threading.TaskScope"; }
+        return false;
+    }
+
+    private static bool _definiteAsyncDispose(SymbolTable sv, Z42Type t) {
+        if (t == null) { return false; }
+        Z42ClassType ct = null;
+        if (t is Z42ClassType) { ct = t as Z42ClassType; }
+        else if (t is Z42InstantiatedType) { ct = (t as Z42InstantiatedType).Def; }
+        if (ct != null) {
+            MethodSymbol dp = PassthroughAsyncInfer._findClassMethod(sv, ct, ProtocolNames.Dispose, 0);
+            return dp != null && dp.Signature != null && dp.Signature.IsAsync;
+        }
+        if (t is Z42InterfaceType) {
+            MethodSymbol idp = InterfaceClosure.FindMethod(sv, t as Z42InterfaceType, ProtocolNames.Dispose);
+            return idp != null && idp.Signature != null && idp.Signature.IsAsync;
+        }
+        return false;
+    }
+
+    private static bool _definiteAsyncIterate(SymbolTable sv, Z42Type t) {
+        if (t == null || (t is Z42ArrayType) || t.CanonName() == "string") { return false; }
+        Z42ClassType ct = null;
+        if (t is Z42ClassType) { ct = t as Z42ClassType; }
+        else if (t is Z42InstantiatedType) { ct = (t as Z42InstantiatedType).Def; }
+        Z42Type et = null;
+        if (ct != null) {
+            MethodSymbol ge = PassthroughAsyncInfer._findClassMethod(sv, ct, ProtocolNames.GetEnumerator, 0);
+            if (ge != null && ge.Signature != null) { et = ge.Signature.Ret; }
+        } else if (t is Z42InterfaceType) {
+            MethodSymbol ige = InterfaceClosure.FindMethod(sv, t as Z42InterfaceType, ProtocolNames.GetEnumerator);
+            if (ige != null && ige.Signature != null) { et = ige.Signature.Ret; }
+        }
+        if (et == null) { return false; }
+        Z42ClassType ect = null;
+        if (et is Z42ClassType) { ect = et as Z42ClassType; }
+        else if (et is Z42InstantiatedType) { ect = (et as Z42InstantiatedType).Def; }
+        if (ect != null) {
+            MethodSymbol mn = PassthroughAsyncInfer._findClassMethod(sv, ect, ProtocolNames.MoveNext, 0);
+            if (mn != null && mn.Signature != null && mn.Signature.IsAsync) { return true; }
+            MethodSymbol dp = PassthroughAsyncInfer._findClassMethod(sv, ect, ProtocolNames.Dispose, 0);
+            return dp != null && dp.Signature != null && dp.Signature.IsAsync;
+        }
+        return false;
+    }
+
+    private static bool _isVarTypeExpr(TypeExpr te) {
+        if (te == null) { return true; }
+        if (te is NamedType) {
+            NamedType nt = te as NamedType;
+            return nt.ArgCount == 0 && nt.Name == "var";
+        }
+        return false;
+    }
+
+    // 返回 true 表示发现本函数体内存在可挂起位点。
+    private sealed class BodyVisitor : IExprVisitor<bool, MaySuspendUnit>, IStmtVisitor<bool, MaySuspendUnit> {
+        private SymbolTable _table;
+        private SymbolTable _sv;
+        private string _cuNs;
+        private Z42ClassType _ownerCt;
+        private MethodDecl _md;
+        private Z42FuncType _sig;
+        private bool _retIsTask;
+        private int _scopeDepth;
+        private string[] _localNames;
+        private Z42Type[] _localTypes;
+        private int _localCount;
+
+        public BodyVisitor(SymbolTable table, SymbolTable sv, string cuNs, Z42ClassType ownerCt, MethodDecl md, Z42FuncType sig, bool retIsTask) {
+            this._table = table;
+            this._sv = sv;
+            this._cuNs = cuNs;
+            this._ownerCt = ownerCt;
+            this._md = md;
+            this._sig = sig;
+            this._retIsTask = retIsTask;
+            this._scopeDepth = 0;
+            this._localNames = new string[8];
+            this._localTypes = new Z42Type[8];
+            this._localCount = 0;
+        }
+
+        public bool Check(Stmt body) { return this._s(body); }
+
+        private void _pushLocal(string name, Z42Type t) {
+            if (name == "" || t == null) { return; }
+            if (this._localCount >= this._localNames.Length) {
+                int nl = this._localNames.Length * 2;
+                string[] nn = new string[nl];
+                Z42Type[] nt = new Z42Type[nl];
+                int i = 0;
+                while (i < this._localCount) { nn[i] = this._localNames[i]; nt[i] = this._localTypes[i]; i = i + 1; }
+                this._localNames = nn;
+                this._localTypes = nt;
+            }
+            this._localNames[this._localCount] = name;
+            this._localTypes[this._localCount] = t;
+            this._localCount = this._localCount + 1;
+        }
+
+        private bool _e(Expr x) { return x == null ? false : x.Accept<bool, MaySuspendUnit>(this, MaySuspendUnit.Value); }
+        private bool _s(Stmt x) { return x == null ? false : x.Accept<bool, MaySuspendUnit>(this, MaySuspendUnit.Value); }
+        private bool _es(Expr[] xs, int n) {
+            if (xs == null) { return false; }
+            int i = 0;
+            while (i < n) { if (this._e(xs[i])) { return true; } i = i + 1; }
+            return false;
+        }
+
+        private Z42Type _identType(string name) {
+            if (name == "this" && this._ownerCt != null) { return this._ownerCt; }
+            int li = this._localCount - 1;
+            while (li >= 0) {
+                if (this._localNames[li] == name) { return this._localTypes[li]; }
+                li = li - 1;
+            }
+            int i = 0;
+            while (i < this._md.ParamCount && i < this._sig.ParamCount) {
+                if (this._md.Params[i].Name == name) { return this._sig.ParamTypes[i]; }
+                i = i + 1;
+            }
+            if (this._ownerCt != null) {
+                FieldSymbol fs = PassthroughAsyncInfer._findClassField(this._sv, this._ownerCt, name);
+                if (fs != null) { return fs.FieldType; }
+                MethodSymbol propGet = PassthroughAsyncInfer._findClassMethod(this._sv, this._ownerCt, "get_" + name, 0);
+                if (propGet != null && propGet.Signature != null) { return propGet.Signature.Ret; }
+            }
+            return null;
+        }
+
+        private MethodSymbol _resolveCallTarget(CallExpr call) {
+            if (call.Callee is IdentExpr) {
+                string fnName = (call.Callee as IdentExpr).Name;
+                if (this._identType(fnName) != null) { return null; }
+                if (this._ownerCt != null) {
+                    MethodSymbol own = PassthroughAsyncInfer._findClassMethod(this._sv, this._ownerCt, fnName, call.ArgCount);
+                    if (own != null) { return own; }
+                }
+                MethodSymbol localFn = this._table.GetFuncIn(this._cuNs, fnName);
+                if (localFn != null) { return localFn; }
+                string resolvedNs = this._sv.ResolveFuncNs(fnName);
+                if (resolvedNs != null) {
+                    return this._table.GetFuncIn(resolvedNs, fnName);
+                }
+                return null;
+            }
+            if (call.Callee is MemberExpr) {
+                MemberExpr mem = call.Callee as MemberExpr;
+                Z42ClassType ct = null;
+                Z42Type recv = this._inferExprType(mem.Target);
+                if (recv is Z42ClassType) { ct = recv as Z42ClassType; }
+                else if (recv is Z42InstantiatedType) { ct = (recv as Z42InstantiatedType).Def; }
+                else if (recv is Z42InterfaceType) {
+                    return InterfaceClosure.FindMethod(this._sv, recv as Z42InterfaceType, mem.Name);
+                }
+                if (ct == null && (mem.Target is IdentExpr)) {
+                    ct = this._sv.GetClass((mem.Target as IdentExpr).Name);
+                }
+                if (ct == null) {
+                    string path = MaySuspendInfer._dottedPath(mem.Target);
+                    if (path != "") { ct = this._sv.GetClass(path); }
+                }
+                if (ct != null) {
+                    MethodSymbol direct = PassthroughAsyncInfer._findClassMethod(this._sv, ct, mem.Name, call.ArgCount);
+                    if (direct != null) { return direct; }
+                    return MaySuspendInfer._findAnyAsyncClassMethod(this._sv, ct, mem.Name);
+                }
+            }
+            return null;
+        }
+
+        private Z42Type _inferExprType(Expr e) {
+            if (e == null) { return null; }
+            if (e is IdentExpr) { return this._identType((e as IdentExpr).Name); }
+            if (e is StringLitExpr || e is InterpolatedStringExpr) { return Z42ClassType.Builtin("string"); }
+            if (e is ArrayNewExpr || e is ArrayInitExpr || e is ArrayLitExpr || e is ArrayRepeatExpr) {
+                return new Z42ArrayType(Z42ClassType.Builtin("object"));
+            }
+            if (e is ObjNewExpr) {
+                ObjNewExpr ne = e as ObjNewExpr;
+                return ne.Type == null ? null : this._sv.ResolveType(ne.Type);
+            }
+            if (e is MemberExpr) {
+                MemberExpr mem = e as MemberExpr;
+                Z42Type recv = this._inferExprType(mem.Target);
+                Z42ClassType ct = null;
+                if (recv is Z42ClassType) { ct = recv as Z42ClassType; }
+                else if (recv is Z42InstantiatedType) { ct = (recv as Z42InstantiatedType).Def; }
+                else if (recv == null && (mem.Target is IdentExpr)) {
+                    ct = this._sv.GetClass((mem.Target as IdentExpr).Name);
+                }
+                if (ct != null) {
+                    FieldSymbol fs = PassthroughAsyncInfer._findClassField(this._sv, ct, mem.Name);
+                    if (fs != null) { return fs.FieldType; }
+                    MethodSymbol propGet = PassthroughAsyncInfer._findClassMethod(this._sv, ct, "get_" + mem.Name, 0);
+                    if (propGet != null && propGet.Signature != null) { return propGet.Signature.Ret; }
+                }
+                return null;
+            }
+            if (e is CallExpr) {
+                MethodSymbol target = this._resolveCallTarget(e as CallExpr);
+                if (target != null && target.Signature != null) { return target.Signature.Ret; }
+                return null;
+            }
+            if (e is CastExpr) { return this._sv.ResolveType((e as CastExpr).Type); }
+            if (e is AsExpr) { return this._sv.ResolveType((e as AsExpr).Type); }
+            return null;
+        }
+
+        private Z42Type _resolveDeclaredOrInferred(TypeExpr te, Expr init) {
+            if (!MaySuspendInfer._isVarTypeExpr(te)) {
+                return this._sv.ResolveType(te);
+            }
+            return this._inferExprType(init);
+        }
+
+        // ── 语句层 ──
+        public bool VisitBlockStmt(BlockStmt n, MaySuspendUnit d) {
+            int savedLocals = this._localCount;
+            int savedScopes = this._scopeDepth;
+            int i = 0;
+            while (i < n.Count) {
+                if (this._s(n.Stmts[i])) {
+                    this._localCount = savedLocals;
+                    this._scopeDepth = savedScopes;
+                    return true;
+                }
+                i = i + 1;
+            }
+            this._localCount = savedLocals;
+            this._scopeDepth = savedScopes;
+            return false;
+        }
+        public bool VisitExprStmt(ExprStmt n, MaySuspendUnit d) { return this._e(n.E); }
+        public bool VisitThrowStmt(ThrowStmt n, MaySuspendUnit d) { return this._e(n.E); }
+        public bool VisitReturnStmt(ReturnStmt n, MaySuspendUnit d) { return n.HasValue ? this._e(n.Value) : false; }
+        public bool VisitVarDeclStmt(VarDeclStmt n, MaySuspendUnit d) {
+            if (this._e(n.Init)) { return true; }
+            this._pushLocal(n.Name, this._resolveDeclaredOrInferred(n.Type, n.Init));
+            return false;
+        }
+        public bool VisitDeconstructDeclStmt(DeconstructDeclStmt n, MaySuspendUnit d) { return this._e(n.Init); }
+        public bool VisitIfStmt(IfStmt n, MaySuspendUnit d) {
+            if (this._e(n.Cond) || this._s(n.Then)) { return true; }
+            return n.HasElse ? this._s(n.Else) : false;
+        }
+        public bool VisitWhileStmt(WhileStmt n, MaySuspendUnit d) { return this._e(n.Cond) || this._s(n.Body); }
+        public bool VisitDoWhileStmt(DoWhileStmt n, MaySuspendUnit d) { return this._s(n.Body) || this._e(n.Cond); }
+        public bool VisitForStmt(ForStmt n, MaySuspendUnit d) {
+            int savedLocals = this._localCount;
+            if (n.HasInit && this._s(n.Init)) { this._localCount = savedLocals; return true; }
+            if (n.HasCond && this._e(n.Cond)) { this._localCount = savedLocals; return true; }
+            if (n.HasIncr && this._e(n.Incr)) { this._localCount = savedLocals; return true; }
+            bool hit = this._s(n.Body);
+            this._localCount = savedLocals;
+            return hit;
+        }
+        public bool VisitForeachStmt(ForeachStmt n, MaySuspendUnit d) {
+            if (this._e(n.Iter)) { return true; }
+            Z42Type it = this._inferExprType(n.Iter);
+            if (MaySuspendInfer._definiteAsyncIterate(this._sv, it)) { return true; }
+            int savedLocals = this._localCount;
+            if (!MaySuspendInfer._isVarTypeExpr(n.Type)) {
+                this._pushLocal(n.Name, this._sv.ResolveType(n.Type));
+            }
+            bool hit = this._s(n.Body);
+            this._localCount = savedLocals;
+            return hit;
+        }
+        public bool VisitUsingStmt(UsingStmt n, MaySuspendUnit d) {
+            if ((n.Init is IdentExpr) && (n.Init as IdentExpr).Name == "$scope_init") {
+                return true;
+            }
+            if (this._e(n.Init)) { return true; }
+            Z42Type rt = n.HasDecl
+                ? this._resolveDeclaredOrInferred(n.Type, n.Init)
+                : this._inferExprType(n.Init);
+            if (MaySuspendInfer._definiteAsyncDispose(this._sv, rt)) { return true; }
+            bool isTaskScope = MaySuspendInfer._isTaskScopeType(rt);
+            if (n.IsScoped) {
+                if (n.HasDecl) { this._pushLocal(n.Name, rt); }
+                if (isTaskScope) { this._scopeDepth = this._scopeDepth + 1; }
+                return false;
+            }
+            int savedLocals = this._localCount;
+            if (n.HasDecl) { this._pushLocal(n.Name, rt); }
+            if (isTaskScope) { this._scopeDepth = this._scopeDepth + 1; }
+            bool hit = this._s(n.Body);
+            if (isTaskScope) { this._scopeDepth = this._scopeDepth - 1; }
+            this._localCount = savedLocals;
+            return hit;
+        }
+        public bool VisitSwitchStmt(SwitchStmt n, MaySuspendUnit d) {
+            if (this._e(n.Subject)) { return true; }
+            int i = 0;
+            while (i < n.CaseCount) {
+                SwitchCase c = n.Cases[i];
+                if (this._e(c.Guard)) { return true; }
+                int j = 0;
+                while (j < c.BodyCount) { if (this._s(c.Body[j])) { return true; } j = j + 1; }
+                i = i + 1;
+            }
+            return false;
+        }
+        public bool VisitTryCatchStmt(TryCatchStmt n, MaySuspendUnit d) {
+            if (this._s(n.TryBody)) { return true; }
+            int i = 0;
+            while (i < n.CatchCount) {
+                if (this._s(n.Catches[i].Body)) { return true; }
+                i = i + 1;
+            }
+            return n.HasFinally ? this._s(n.Finally) : false;
+        }
+        public bool VisitLocalFunctionStmt(LocalFunctionStmt n, MaySuspendUnit d) { return false; }
+        public bool VisitBreakStmt(BreakStmt n, MaySuspendUnit d) { return false; }
+        public bool VisitContinueStmt(ContinueStmt n, MaySuspendUnit d) { return false; }
+
+        // ── 表达式层 ──
+        public bool VisitUnaryExpr(UnaryExpr n, MaySuspendUnit d) {
+            if (n.Op == "await") {
+                if (n.Operand is CallExpr) {
+                    CallExpr ac = n.Operand as CallExpr;
+                    if (this._e(ac.Callee) || this._es(ac.Args, ac.ArgCount)) { return true; }
+                    MethodSymbol target = this._resolveCallTarget(ac);
+                    if (target != null && target.Signature != null && !target.Signature.IsAsync
+                        && !MaySuspendInfer._isTaskReturnType(this._sv, target.Signature.Ret)) {
+                        // 仅当调用接收者为闭合派发（非虚非接口）时可证冗余 await 不挂起
+                        bool closed = target.IsStatic || !(ac.Callee is MemberExpr)
+                            || (!Mod.Has(target.HasDecl && target.Decl != null ? target.Decl.ModFlags : 0, Mod.Virtual)
+                                && !Mod.Has(target.HasDecl && target.Decl != null ? target.Decl.ModFlags : 0, Mod.Abstract));
+                        if (closed && target.HasDecl) { return false; }
+                    }
+                }
+                return true;
+            }
+            if (n.Op == "async") {
+                if (this._scopeDepth == 0 && !this._retIsTask) {
+                    return true;
+                }
+                if (n.Operand is CallExpr) {
+                    CallExpr fc = n.Operand as CallExpr;
+                    return this._e(fc.Callee) || this._es(fc.Args, fc.ArgCount);
+                }
+                return false;
+            }
+            return this._e(n.Operand);
+        }
+        public bool VisitLambdaExpr(LambdaExpr n, MaySuspendUnit d) { return false; }
+        public bool VisitCallExpr(CallExpr n, MaySuspendUnit d) {
+            if (this._e(n.Callee) || this._es(n.Args, n.ArgCount)) { return true; }
+            MethodSymbol target = this._resolveCallTarget(n);
+            if (target != null && target.Signature != null && target.Signature.IsAsync && !target.Signature.IsNoSuspend) {
+                if (target.Signature.IsPassthroughAsync && MaySuspendInfer._allLambdaArgsSync(n)) {
+                    return false;
+                }
+                return true;
+            }
+            return false;
+        }
+        public bool VisitRefArgExpr(RefArgExpr n, MaySuspendUnit d) { return this._e(n.Inner); }
+        public bool VisitBinaryExpr(BinaryExpr n, MaySuspendUnit d) { return this._e(n.Left) || this._e(n.Right); }
+        public bool VisitAssignExpr(AssignExpr n, MaySuspendUnit d) { return this._e(n.Target) || this._e(n.Value); }
+        public bool VisitMemberExpr(MemberExpr n, MaySuspendUnit d) { return this._e(n.Target); }
+        public bool VisitIndexExpr(IndexExpr n, MaySuspendUnit d) { return this._e(n.Target) || this._es(n.Indices, n.IndexCount); }
+        public bool VisitTernaryExpr(TernaryExpr n, MaySuspendUnit d) { return this._e(n.Cond) || this._e(n.Then) || this._e(n.Else); }
+        public bool VisitIsExpr(IsExpr n, MaySuspendUnit d) { return this._e(n.E); }
+        public bool VisitAsExpr(AsExpr n, MaySuspendUnit d) { return this._e(n.E); }
+        public bool VisitCastExpr(CastExpr n, MaySuspendUnit d) { return this._e(n.E); }
+        public bool VisitIsPatternExpr(IsPatternExpr n, MaySuspendUnit d) { return this._e(n.E); }
+        public bool VisitSwitchExpr(SwitchExpr n, MaySuspendUnit d) {
+            if (this._e(n.Subject)) { return true; }
+            int i = 0;
+            while (i < n.ArmCount) {
+                if (this._e(n.Arms[i].Guard) || this._e(n.Arms[i].Body)) { return true; }
+                i = i + 1;
+            }
+            return false;
+        }
+        public bool VisitWithExpr(WithExpr n, MaySuspendUnit d) { return this._e(n.Target) || this._es(n.FieldValues, n.FieldCount); }
+        public bool VisitArrayNewExpr(ArrayNewExpr n, MaySuspendUnit d) { return this._e(n.Size); }
+        public bool VisitArrayInitExpr(ArrayInitExpr n, MaySuspendUnit d) { return this._es(n.Elems, n.ElemCount); }
+        public bool VisitObjNewExpr(ObjNewExpr n, MaySuspendUnit d) { return this._es(n.Args, n.ArgCount); }
+        public bool VisitObjInitExpr(ObjInitExpr n, MaySuspendUnit d) { return this._es(n.Args, n.ArgCount) || this._es(n.FieldValues, n.FieldCount); }
+        public bool VisitArrayLitExpr(ArrayLitExpr n, MaySuspendUnit d) { return this._es(n.Elems, n.ElemCount); }
+        public bool VisitListLitExpr(ListLitExpr n, MaySuspendUnit d) { return this._es(n.Elems, n.ElemCount); }
+        public bool VisitTupleExpr(TupleExpr n, MaySuspendUnit d) { return this._es(n.Elems, n.Count); }
+        public bool VisitArrayRepeatExpr(ArrayRepeatExpr n, MaySuspendUnit d) { return this._e(n.Value) || this._e(n.Count); }
+        public bool VisitDictLitExpr(DictLitExpr n, MaySuspendUnit d) { return this._es(n.Keys, n.Count) || this._es(n.Values, n.Count); }
+        public bool VisitInterpolatedStringExpr(InterpolatedStringExpr n, MaySuspendUnit d) {
+            int i = 0;
+            while (i < n.PartCount) {
+                if ((n.Parts[i] is InterpHole) && this._e((n.Parts[i] as InterpHole).Inner)) { return true; }
+                i = i + 1;
+            }
+            return false;
+        }
+        public bool VisitTypeofExpr(TypeofExpr n, MaySuspendUnit d) { return false; }
+        public bool VisitMethodOfExpr(MethodOfExpr n, MaySuspendUnit d) { return false; }
+        public bool VisitFieldOfExpr(FieldOfExpr n, MaySuspendUnit d) { return false; }
+        public bool VisitDefaultExpr(DefaultExpr n, MaySuspendUnit d) { return false; }
+        public bool VisitIntLitExpr(IntLitExpr n, MaySuspendUnit d) { return false; }
+        public bool VisitFloatLitExpr(FloatLitExpr n, MaySuspendUnit d) { return false; }
+        public bool VisitStringLitExpr(StringLitExpr n, MaySuspendUnit d) { return false; }
+        public bool VisitCharLitExpr(CharLitExpr n, MaySuspendUnit d) { return false; }
+        public bool VisitBoolLitExpr(BoolLitExpr n, MaySuspendUnit d) { return false; }
+        public bool VisitNullLitExpr(NullLitExpr n, MaySuspendUnit d) { return false; }
+        public bool VisitIdentExpr(IdentExpr n, MaySuspendUnit d) { return false; }
+        public bool VisitEmptyBraceLitExpr(EmptyBraceLitExpr n, MaySuspendUnit d) { return false; }
+    }
+
+    private static string _dottedPath(Expr e) {
+        if (e is IdentExpr) { return (e as IdentExpr).Name; }
+        if (e is MemberExpr) {
+            MemberExpr m = e as MemberExpr;
+            string p = MaySuspendInfer._dottedPath(m.Target);
+            return p == "" ? "" : (p + "." + m.Name);
+        }
+        return "";
+    }
+
+    private static MethodSymbol _findAnyAsyncClassMethod(SymbolTable sv, Z42ClassType ct, string name) {
+        Z42ClassType cur = ct;
+        MethodSymbol asyncCand = null;
+        while (cur != null) {
+            if (cur.Methods != null) {
+                string[] keys = cur.Methods.Keys();
+                int i = 0;
+                while (i < keys.Length) {
+                    MethodSymbol cand = cur.Methods.Get(keys[i]) as MethodSymbol;
+                    if (cand != null && cand.Name == name && cand.Signature != null) {
+                        if (!cand.Signature.IsAsync) { return null; }
+                        asyncCand = cand;
+                    }
+                    i = i + 1;
+                }
+                if (asyncCand != null) { return asyncCand; }
+            }
+            if (!cur.HasBase || cur.BaseName == "" || sv == null) { return null; }
+            cur = sv.BaseOf(cur);
+        }
+        return null;
+    }
+
+    private static bool _allLambdaArgsSync(CallExpr call) {
+        bool sawLambda = false;
+        int i = 0;
+        while (i < call.ArgCount) {
+            if (call.Args[i] is LambdaExpr) {
+                sawLambda = true;
+                if ((call.Args[i] as LambdaExpr).IsAsync) { return false; }
+            }
+            i = i + 1;
+        }
+        return sawLambda;
+    }
+}

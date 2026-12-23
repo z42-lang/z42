@@ -11,6 +11,8 @@
 
 ## 功能索引
 
+[CallEmitter](src/IRBuilder/Calls/CallEmitter.z42) 组织调用发射，参数及返回槽、派发、泛型特化、值类型调用分别实现。[ClassDescBuilder](src/IRBuilder/Metadata/ClassDescBuilder.z42) 组织类描述符构建，类型名、约束、接口方法与布局可按分部文件查找。
+
 [IrGen](src/IRBuilder/Generation/) 分离生成上下文、模块生成与泛型特化。[ExprEmitter](src/IRBuilder/Expressions/) 按表达式种类和存储操作组织。
 
 命名空间 `Z42.Emission`。

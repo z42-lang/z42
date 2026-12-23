@@ -1,0 +1,121 @@
+namespace Z42.Semantics;
+
+using Z42.Syntax;
+using Z42.Core;
+using Z42.Symbols;
+
+public sealed partial class StmtBinder {
+    private BoundStmt _bindReturn(ReturnStmt r, TypeEnv env, Z42Type ret) {
+            if (r.HasValue) {
+                // add-target-typed-new：`return new()` 以函数返回类型为目标。
+                BoundExpr val = this._tc._expr.BindWithTarget(r.Value, ret, env);
+                if (MustDisposeCheck.IsMustDispose(env.Symbols, val.Type()) && StmtBinder._escapesBoundMustDisposeVar(val)) {
+                    this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                        "cannot return `[MustDispose]` variable of type `" + Z42Type.DiagName(val.Type())
+                        + "` — a `using` resource is disposed when its scope exits; only a newly constructed `[MustDispose]` value may be returned from a factory",
+                        r.Value.Span);
+                }
+                val = this._tc.ConvertInterfaceVariance(val, ret, env.Symbols);
+                val = this._tc.CheckAndConvert(val, ret, env.Symbols, r.Value.Span, "return");
+                return new BoundReturn(true, val, r.Span);
+            }
+            return new BoundReturn(false, new BoundLitNull(new Z42VoidType(), r.Span), r.Span);
+    }
+
+    internal static bool _escapesBoundMustDisposeVar(BoundExpr e) {
+        if (e == null) { return false; }
+        if (e is BoundIdent) {
+            string nm = (e as BoundIdent).Name;
+            return nm.IndexOf('$') < 0;
+        }
+        if (e is BoundCapturedIdent) { return true; }
+        if (e is BoundConvert) { return StmtBinder._escapesBoundMustDisposeVar((e as BoundConvert).E); }
+        if (e is BoundCast) { return StmtBinder._escapesBoundMustDisposeVar((e as BoundCast).E); }
+        if (e is BoundBox) { return StmtBinder._escapesBoundMustDisposeVar((e as BoundBox).E); }
+        if (e is BoundSeqExpr) { return StmtBinder._escapesBoundMustDisposeVar((e as BoundSeqExpr).Value); }
+        if (e is BoundConditional) {
+            BoundConditional c = e as BoundConditional;
+            return StmtBinder._escapesBoundMustDisposeVar(c.Then) || StmtBinder._escapesBoundMustDisposeVar(c.Else);
+        }
+        if (e is BoundSwitchExpr) {
+            BoundSwitchExpr sw = e as BoundSwitchExpr;
+            int i = 0;
+            while (i < sw.ArmCount) {
+                if (StmtBinder._escapesBoundMustDisposeVar(sw.Arms[i].Body)) { return true; }
+                i = i + 1;
+            }
+        }
+        return false;
+    }
+
+    private BoundStmt _bindVarDecl(VarDeclStmt v, TypeEnv env, Z42Type ret) {
+            bool isUsingRes = this._tc._usingResourceDecl != null && v == this._tc._usingResourceDecl;
+            if (isUsingRes) { this._tc._usingResourceDecl = null; }
+            BoundExpr init = null;
+            if (v.Init is LambdaExpr) {                              // lambda + 显式 Func 类型 → expected 推导
+                Z42Type declared = env.ResolveType(v.Type);          // `var` → Unknown，自然跳过
+                if (declared is Z42FuncType) {
+                    init = this._bindLambda(v.Init as LambdaExpr, declared as Z42FuncType, env);
+                }
+            }
+            // 集合字面量：把声明侧类型作为目标类型传下（`var` → NamedType("var") 非集合类型，_bindCollLit
+            // 走推断路径）。target-typed 让 `List<long> x = {1,2,3}` / 空 `[]`·`{}` 解析出正确元素/容器类型。
+            if (init == null && v.Init != null && ExprTyper.IsCollLit(v.Init)) {
+                TypeExpr collTarget = null;
+                if (!((v.Type is NamedType) && ((v.Type as NamedType).Name == "var"))) { collTarget = v.Type; }
+                init = this._tc._expr._bindCollLit(v.Init, collTarget, env);
+            }
+            // add-target-typed-new：`A a = new()` 以声明类型为目标（`var a = new()` → Unknown → 报 E0437）。
+            if (init == null && v.Init != null && (ExprTyper.NeedsConstructionTarget(v.Init) || v.Init is TernaryExpr || v.Init is SwitchExpr)) {
+                init = this._tc._expr.BindWithTarget(v.Init, env.ResolveType(v.Type), env);
+            }
+            // add-target-typed-funcref-resolution：`Func<...> f = Overloaded;` 裸函数名 + 声明委托类型 → 按签名消解。
+            // `var`（→ 非 Z42FuncType）自然跳过；非 funcref 的 ident（局部变量）BindWithTarget 内部回落 _bindExpr。
+            // feat/method-group-target-typed：MemberExpr 初始化器（`Func<..> f = obj.M / C.F;` 重载方法组）同路。
+            if (init == null && v.Init != null && (v.Init is IdentExpr || v.Init is MemberExpr)) {
+                Z42Type declaredFt = env.ResolveType(v.Type);
+                if (declaredFt is Z42FuncType) { init = this._tc._expr.BindWithTarget(v.Init, declaredFt, env); }
+            }
+            if (init == null && v.Init != null) { init = this._tc._expr._bindExpr(v.Init, env); }   // G8：无 init 则 init 留 null
+            Z42Type vt = this._varType(env, v, init);
+            if (init != null && (!(v.Type is NamedType) || (v.Type as NamedType).Name != "var")) {
+                init = this._tc.ConvertInterfaceVariance(init, vt, env.Symbols);
+                init = this._tc.CheckAndConvert(init, vt, env.Symbols, v.Init.Span, "var-decl");
+            } else if (init != null) {
+                init = this._tc.BoxIfNeeded(init, vt);
+                init = this._tc.ConvertIfNeeded(init, vt, env.Symbols);
+            }
+            if (isUsingRes) { this._tc.DefineUsingLocal(env, v.Name, vt, v.Span); }
+            else { this._tc.DefineLocal(env, v.Name, vt, v.Span); }
+            BoundVarDeclStmt bvd = new BoundVarDeclStmt(v.Name, vt, init, v.Span);
+            if (v.IsConst) { this._bindLocalConst(v, env, bvd); }   // add-const-keyword：求值 + 登记 + 诊断
+            // simplify-ref-parameters：无初始化器 → 登记。若随后被 `ref` 取址，`_bindRefArg`
+            // 会回头补 `default(T)`，使槽位在**声明处**零初始化。未被取址的保持「不发 IR」，
+            // 故其余函数的指令流 byte-identical（否则 golden 大面积 churn）。
+            if (init == null && !v.IsConst) { this._tc._noInitLocals.Put(v.Name, bvd); }
+            return bvd;
+    }
+
+    // add-const-keyword：局部 const —— 求值初始化器，登记进 TypeEnv（供后续 const 引用 + 赋值检查），
+    // 结果挂 BoundVarDeclStmt（emit 阶段登记替换表；存储正常发射，全替换后由 DCE 清理）。
+    private void _bindLocalConst(VarDeclStmt v, TypeEnv env, BoundVarDeclStmt bvd) {
+        bvd.IsConst = true;
+        if (v.Init == null) {
+            this._tc._diags.Error(DiagnosticCodes.ConstNeedsInit, "const `" + v.Name + "` must have an initializer", v.Span);
+            return;
+        }
+        ConstValue cv = ConstEval.Eval(v.Init, env.CollectConsts());
+        if (cv == null) {
+            bool pureRef = (v.Init is IdentExpr) || (v.Init is MemberExpr && (v.Init as MemberExpr).Target is IdentExpr);
+            if (pureRef) {
+                this._tc._diags.Error(DiagnosticCodes.ConstExprBadRef, "const expression can only reference already-defined const values", v.Span);
+            } else {
+                this._tc._diags.Error(DiagnosticCodes.ConstNotConstantInit, "const `" + v.Name + "` initializer must be a compile-time constant", v.Span);
+            }
+            return;
+        }
+        cv = cv.DeclaredAs(bvd.VarType);
+        bvd.ConstVal = cv;
+        env.DefineConst(v.Name, cv);
+    }
+}
