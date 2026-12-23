@@ -7,6 +7,8 @@
 
 ## 功能索引
 
+[TypeChecker](src/TypeChecking/TypeChecker.z42) 保存绑定上下文并组织推断。类型引用、装箱、转换和操作数规则分别见同名前缀的分部文件。[StmtBinder](src/Binding/StmtBinder.z42) 负责语句派发，资源释放、控制流、解构、局部变量与函数绑定分别实现。
+
 [FlowAnalyzer](src/FlowAnalysis/) 按语句、表达式、空值检查与事实集合组织。[重载解析](src/OverloadResolution/) 分离默认值、实参映射和签名检查。
 
 命名空间 `Z42.Semantics`。

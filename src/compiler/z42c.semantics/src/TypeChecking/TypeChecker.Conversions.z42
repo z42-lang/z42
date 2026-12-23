@@ -1,0 +1,238 @@
+namespace Z42.Semantics;
+
+using Z42.Core;
+using Z42.IR;
+using Z42.Symbols;
+
+public sealed partial class TypeChecker {
+    // ════ tighten-implicit-conversions（PR2）：隐式数值转换的检查 + ConvertInstr 插入 ═════════
+    //
+    // ConvertIfNeeded：镜像 BoxIfNeeded，在协变点（return/var-decl/assign/call-arg）当运行期**表示类**
+    // 变化（int↔float、char→数值）时包 BoundConvert → codegen `_emitConvert` 发 ConvertInstr。等宽整数
+    // 拓宽（byte→int→long，运行期同 I64）与 f32→f64（运行期同 F64）是 no-op → 不插，最小化字节扰动。
+    // 到达这里的值已过 CheckImplicitConvert（Identity/ImplicitNumeric/常量例外窄化），不会误插被拒转换。
+    internal BoundExpr ConvertInterfaceVariance(BoundExpr value, Z42Type target, SymbolTable syms) {
+        if (value == null || value is BoundRefArg || !(value.Type() is Z42InstantiatedInterfaceType)
+            || !(target is Z42InstantiatedInterfaceType)) { return value; }
+        if (!TypeChecker.CanProjectInterface(value.Type() as Z42InstantiatedInterfaceType,
+                                             target as Z42InstantiatedInterfaceType, syms)) { return value; }
+        var conversion = new BoundConvert(value, target, value.Span);
+        conversion.InterfaceProjection = true;
+        return conversion;
+    }
+
+    // Overload applicability and expression lowering must agree about projection.
+    internal static bool CanProjectInterface(Z42InstantiatedInterfaceType from, Z42InstantiatedInterfaceType to,
+                                             SymbolTable syms) {
+        if (syms == null) { return false; }
+        if (from.ArgCount == 0 || from.ArgCount != to.ArgCount || from.Def.Fqn() != to.Def.Fqn()
+            || !IfaceSlotKeys.IsClosed(from) || !IfaceSlotKeys.IsClosed(to)) { return false; }
+
+        bool changed = false;
+        int i = 0;
+        while (i < from.ArgCount) {
+            Z42Type sourceArg = from.TypeArgs[i];
+            Z42Type targetArg = to.TypeArgs[i];
+            string sourceKey = LayoutKey.Of(sourceArg);
+            string targetKey = LayoutKey.Of(targetArg);
+            if (sourceKey == "" || targetKey == "") { return false; }
+            if (sourceKey != targetKey) {
+                if (!TypeChecker._allowsVariantArgument(sourceArg, targetArg, from.Def.ParameterVariance(i), syms)) {
+                    return false;
+                }
+                changed = true;
+            }
+            i = i + 1;
+        }
+        return changed;
+    }
+
+    private static bool _allowsVariantArgument(Z42Type source, Z42Type target, InterfaceVariance direction, SymbolTable syms) {
+        if (direction == InterfaceVariance.Invariant) { return false; }
+        Z42Type derivedType = direction == InterfaceVariance.Covariant ? source : target;
+        Z42Type baseArg = direction == InterfaceVariance.Covariant ? target : source;
+        var targetBase = baseArg as Z42InstantiatedType;
+        var baseType = targetBase != null ? targetBase.Def : baseArg as Z42ClassType;
+        var derivedInstance = derivedType as Z42InstantiatedType;
+        var derived = derivedInstance != null ? derivedInstance.Def : derivedType as Z42ClassType;
+        if (derived == null || baseType == null || derived.IsStruct || baseType.IsStruct || derived.IsEnum || baseType.IsEnum
+            || derived.IsScalarType() || baseType.IsScalarType()) { return false; }
+        if (targetBase != null) {
+            return syms.HasExactConstructedBase(derived, derivedInstance, targetBase);
+        }
+        if (baseType.GenericParamCount > 0) { return false; }
+        return baseType.Fqn() == "Std.Object" || baseType.Fqn() == "object" || syms.IsSubclassOfType(derived, baseType);
+    }
+
+    public BoundExpr ConvertIfNeeded(BoundExpr value, Z42Type target, SymbolTable syms) {
+        if (value == null || target == null) { return value; }
+        if (syms != null) {
+            var plan = Conversion.Plan(value.Type(), target, syms);
+            if (plan is ConversionPlan.User(method, owner) && method.Name == "op_Implicit") {
+                return TypeChecker._lowerOperator(value, method, owner);
+            }
+        }
+        return TypeChecker._convertNumeric(value, target);
+    }
+
+    // 诊断基于原表达式。装箱后类型已经是目标类型，不能再套用原值的运算符。
+    internal BoundExpr CheckAndConvert(BoundExpr value, Z42Type target, SymbolTable syms, Span sp, string ctx) {
+        if (value == null || target == null) { return value; }
+        var plan = Conversion.Plan(value.Type(), target, syms);
+        this._checkImplicitKind(value, target, syms, sp, ctx, Conversion.PlanKind(plan));
+        BoundExpr boxed = this.BoxIfNeeded(value, target);
+        if (boxed != value) { return boxed; }
+        if (plan is ConversionPlan.User(method, owner) && method.Name == "op_Implicit") {
+            return TypeChecker._lowerOperator(value, method, owner);
+        }
+        return TypeChecker._convertNumeric(value, target);
+    }
+
+    private static BoundExpr _convertNumeric(BoundExpr value, Z42Type target) {
+        Z42Type vt = value.Type();
+        // unify-value-types Phase 1：两侧均数值 Scalar（Z42PrimType 或翻转后 Z42ClassType(Scalar)）才
+        // 考虑表示转换。_isScalarNumeric 经 PrimModel.IsNumeric 兼容 wrapper 名；翻转前 ≡ 两侧均数值 prim。
+        if (!TypeChecker._isScalarNumeric(vt) || !TypeChecker._isScalarNumeric(target)) { return value; }
+        if (TypeChecker._repClass(vt.Name()) == TypeChecker._repClass(target.Name())) { return value; }   // 同表示类 → no-op（_repClass 经中心化 Canon wrapper-aware）
+        return new BoundConvert(value, target, value.Span);
+    }
+
+    // add-user-conversions：用户转换 lower 成静态 op_Implicit/op_Explicit 调用（复用运算符重载 op_Add 脱糖路径）。
+    // 返回类型取 ms.Signature.Ret（= 转换目标）；类名取声明所在类 ms.ContainingTypeName；实参 = 被转值。
+    internal static BoundExpr _lowerUserConv(BoundExpr value, ConvResult ur) {
+        return TypeChecker._lowerOperator(value, ur.Method, ur.OwnerCt);
+    }
+
+    private static BoundExpr _lowerOperator(BoundExpr value, MethodSymbol ms, Z42ClassType owner) {
+        BoundExpr[] a = new BoundExpr[1];
+        a[0] = value;
+        return BoundCall.Static(owner, ms.ContainingTypeName, ms.RegKey, a, 1, ms.Signature, value.Span);
+    }
+
+    // add-user-conversions ③：A→C 无用户/内建转换，但存在 A→B 与 B→C 两跳用户转换时，返回中间类名 B（否则 ""）。
+    // 诊断专用，按 FQN 排序遍历全部类（`SortedClasses`：确定序，含被同短名遮住的类）。
+    // 仅在存在用户转换时才可能非空 → 无用户转换代码零影响。
+    internal string _suggestVia(Z42Type from, Z42Type to, SymbolTable syms) {
+        if (from == null || to == null || syms == null) { return ""; }
+        string r = "";
+        Z42ClassType[] all = syms.SortedClasses();
+        int i = 0;
+        while (i < all.Length && r == "") {
+            Z42ClassType b = all[i];
+            if (b != null && b.Name() != from.Name() && b.Name() != to.Name()) {
+                if (Conversion.HasUserConversionVia(from, b, to, syms)) {
+                    r = b.Name();
+                }
+            }
+            i = i + 1;
+        }
+        return r;
+    }
+
+    // 运行期表示类：float/double → 1(FLOAT，运行期同 F64)；char → 2(CHAR，Value::Char)；其余整数族 → 0(INT，运行期同 I64)。
+    private static int _repClass(string n) {
+        string c = PrimModel.Canon(n);
+        if (c == "float" || c == "double") { return 1; }
+        if (c == "char") { return 2; }
+        return 0;
+    }
+
+    // CheckImplicitConvert：隐式上下文（赋值/return/传参）的**表达式感知**可转检查。
+    // 返回 true=可隐式放行；false=已报诊断（E0439 存在显式转换缺 cast / TypeMismatch 根本无转换）。
+    // T1/T2 阶段用宽松门 ImplicitOkPermissive() → 行为中立（ExplicitNumeric 仍放行，常量例外/E0439 不触发）；
+    // T4 收紧时把这里改成 ImplicitOk()，ExplicitNumeric 才落入常量例外 / E0439。
+    public bool CheckImplicitConvert(BoundExpr value, Z42Type target, SymbolTable syms, Span sp, string ctx) {
+        if (value == null || target == null) { return true; }
+        return this._checkImplicitKind(value, target, syms, sp, ctx, Conversion.ClassifyKind(value.Type(), target, syms));
+    }
+
+    // 复合赋值的整数提升和普通写入共用隐式转换与整型常量范围规则。
+    internal bool AllowsImplicitKind(BoundExpr value, Z42Type target, int kind) {
+        return ConvResult.IsImplicitKind(kind)
+            || (kind == ConvKind.ExplicitNumeric && this._constIntInRange(value, target));
+    }
+
+    private bool _checkImplicitKind(BoundExpr value, Z42Type target, SymbolTable syms, Span sp, string ctx, int kind) {
+        // enforce-value-type-non-null：`null` 不能给值类型。此前 `int x = null;` **编译通过** ——
+        // 于是一个 Null 静默进了 int 槽，到下游才以 `type mismatch in arithmetic: Null vs I64(1)`
+        // 或 `__box_prim: expected integer value, got Null` 这类**内部错误**炸出来，离现场很远。
+        //
+        // 挂在这道门上而不是逐站点接线：本方法的注释自述它是「赋值 / return / var-decl 同一条门」，
+        // 实参也经 ConvertIfNeeded 前的同一检查 ⇒ 一处覆盖全部流入点。
+        if ((value is BoundLitNull) && TypeChecker._isNonNullableValueType(target)) {
+            this._diags.Error(DiagnosticCodes.NullableToNonNullableValue,
+                "cannot assign `null` to `" + target.Name() + "` — it is a value type and can never be null "
+                + "(" + ctx + ")", sp);
+            return false;
+        }
+        Z42Type from = value.Type();
+        if (!MustDisposeCheck.CheckImplicitFlow(this._diags, syms, from, target, sp, ctx)) { return false; }
+        if (this.AllowsImplicitKind(value, target, kind)) { return true; }
+        if (kind != ConvKind.None) {
+            this._diags.Error(DiagnosticCodes.ImplicitNarrowingConversion,
+                "cannot implicitly convert '" + from.Name() + "' to '" + target.Name()
+                + "'; an explicit conversion exists (are you missing a cast?)", sp);
+            return false;
+        }
+        // `DiagName` 而非 `Name()`：实例化接口的 `Name()` 是裸名 ⇒ 实参不符会打印成
+        // 「cannot assign IBox to IBox」，读起来像胡话。这条门是赋值 / 实参 / return **共用**的
+        // 唯一漏斗（见本方法抬头），改这一处三个位置一起受益。
+        string msg = "cannot assign " + Z42Type.DiagName(from) + " to " + Z42Type.DiagName(target) + " (" + ctx + ")";
+        string via = this._suggestVia(from, target, syms);   // add-user-conversions ③：走中间类型提示
+        if (via != "") { msg = msg + "; a conversion through '" + via + "' exists — write (" + target.Name() + ")(" + via + ")x"; }
+        this._diags.Error(DiagnosticCodes.TypeMismatch, msg, sp);
+        return false;
+    }
+
+    // 数值 Scalar 值类型（Z42PrimType 或翻转后 Z42ClassType(Scalar)，名归一为数值基元）。
+    private static bool _isScalarNumeric(Z42Type t) {
+        return (t is Z42ClassType) && t.IsNumericType();
+    }
+
+    // 编译期常量整数且落在目标整数/char 范围内？（浮点目标恒 false → 有损浮点无例外，决策 3）。
+    private bool _constIntInRange(BoundExpr value, Z42Type target) {
+        // unify-value-types Phase 1：目标为整数/char 基元（Z42PrimType 或翻转后 Z42ClassType(Scalar)）；
+        // 下方按 PrimModel.Canon（wrapper-aware）归一到关键字名做范围判定。
+        bool _tScalar = (target is Z42ClassType) && target.IsScalarType();
+        if (!_tScalar) { return false; }
+        if (!TypeChecker._isConstInt(value)) { return false; }
+        long v = TypeChecker._constIntValue(value);
+        string t = target.CanonName();
+        if (t == "sbyte")  { return v >= (0 - 128) && v <= 127; }
+        if (t == "byte")   { return v >= 0 && v <= 255; }
+        if (t == "short")  { return v >= (0 - 32768) && v <= 32767; }
+        if (t == "ushort") { return v >= 0 && v <= 65535; }
+        if (t == "int")    { return v >= (0 - 2147483647 - 1) && v <= 2147483647; }
+        if (t == "uint")   { return v >= 0 && v <= 4294967295; }
+        if (t == "long")   { return true; }               // 任意 long 常量在 long 范围
+        if (t == "ulong")  { return v >= 0; }             // long 上界 < ulong 上界，故仅需非负
+        if (t == "char") { return v >= 0 && v <= 1114111; } // Unicode 标量上界 0x10FFFF
+        return false;   // float / bool / 非整数 → 无常量例外
+    }
+
+    // 编译期整数常量：字面量 或 一元负号包裹的字面量（const 局部在类型检查期仍是 BoundIdent，未折叠，PR2 不覆盖）。
+    private static bool _isConstInt(BoundExpr e) {
+        if (e is BoundLitInt) { return true; }
+        if (e is BoundUnary) {
+            BoundUnary u = e as BoundUnary;
+            if (u.Op == "-" && (u.Operand is BoundLitInt)) { return true; }
+        }
+        return false;
+    }
+    private static long _constIntValue(BoundExpr e) {
+        if (e is BoundLitInt) { return NumericLiteral.ParseInteger((e as BoundLitInt).Text); }
+        BoundUnary u = e as BoundUnary;
+        return 0 - NumericLiteral.ParseInteger((u.Operand as BoundLitInt).Text);
+    }
+
+    // 整数基元 → FQ 包装名（装箱用）；非整数 → ""（不装箱信号）。
+    // unify-value-types Phase 1：委托 PrimModel（IsInteger/Fq），兼容翻转后 wrapper 名 "Int32"；
+    // 对历史 keyword/短名输入逐条同义（IsInteger 判整数族、Fq 产 Std.Int32…）。
+    private static string _intPrimFQ(string n) {
+        if (!PrimModel.IsInteger(n)) { return ""; }
+        return PrimModel.Fq(n);
+    }
+    private static bool _isObjectName(string n) {
+        return n == "object" || n == "Object" || n == "Std.Object";
+    }
+}

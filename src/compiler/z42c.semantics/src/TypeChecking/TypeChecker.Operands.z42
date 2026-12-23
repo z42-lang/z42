@@ -1,0 +1,96 @@
+namespace Z42.Semantics;
+
+using Z42.Core;
+using Z42.Symbols;
+
+public sealed partial class TypeChecker {
+    // 操作数约束检查（None / unknown / error → 跳过，防级联）。镜像 C# CheckBinaryOperand。
+    internal bool _checkOperand(int kind, string req, Z42Type t, string op, Span sp) {
+        if (kind == OperandKind.None) { return true; }
+        if ((t is Z42UnknownType) || (t is Z42ErrorType)) { return false; }
+        if (TypeFacts.SatisfiesKind(kind, t)) { return true; }
+        this._diags.Error(DiagnosticCodes.TypeMismatch,
+            "operator `" + op + "` requires " + req + " operand, got `" + t.Name() + "`", sp);
+        return false;
+    }
+
+    // make-enum-distinct-type：二元运算的**跨操作数** enum 配对检查。
+    //
+    // 为什么单独一道：`_checkOperand` 是**逐侧**的（"这一侧是不是 numeric/orderable"），而
+    // `==`/`!=` 的 BinaryRule 压根不带操作数约束（OperandKind.None）⇒ 两者合起来对
+    // 「左右两侧类型配不配」零覆盖。enum-as-int 时代这没问题（成员就是 long，`Color.Red == 0`
+    // 实际是 `long == int`）；enum 成为独立类型后，那行就是「拿枚举比整数」，C# 要求先 cast。
+    //
+    // 规则（对齐 C#）：只要**任一侧**是 enum，就要求**两侧是同一个 enum**。
+    //   `Color.Red == Color.Blue`  ✅        `c1 < c2`（同 enum）✅
+    //   `Color.Red == 0`           ❌ 补 `(long)`   `Color.Red == Direction.North` ❌ 异种 enum
+    // 算术（`+`/`-`/…）不必在此拦：`IsNumeric(enum)` 为 false，`_checkOperand` 已先报
+    // 「requires numeric operand」——这里只补它盖不到的「配对」维度。
+    //
+    // error/unknown 一侧直接跳过（防级联，与 `_checkOperand` 同口径）。
+    internal void _checkEnumOperands(Z42Type lt, Z42Type rt, string op, Span sp) {
+        // 只管**比较**运算符。上面那段说明「算术不必在此拦，`_checkOperand` 已先报」——但那只是
+        // 意图，不加这道闸门就没被实现：`Color.Red + 1` 会同时收到 `_checkOperand` 的
+        // 「requires numeric operand」和本检查的「cannot mix」，同一位置同一个错报两遍。
+        // 新加的检查先问「与既有检查覆盖面重叠吗」，这里的答案是：比较运算符**不重叠**
+        // （`==` 的 rule 是 OperandKind.None，逐侧检查放行一切），算术**完全重叠**。
+        if (!TypeChecker._isComparisonOp(op)) { return; }
+        if ((lt is Z42UnknownType) || (lt is Z42ErrorType)) { return; }
+        if ((rt is Z42UnknownType) || (rt is Z42ErrorType)) { return; }
+        bool le = TypeFacts.IsEnum(lt);
+        bool re = TypeFacts.IsEnum(rt);
+        if (!le && !re) { return; }
+        if (le && re && lt.Name() == rt.Name()) { return; }
+        this._diags.Error(DiagnosticCodes.TypeMismatch,
+            "operator `" + op + "` cannot mix `" + lt.Name() + "` and `" + rt.Name()
+            + "`; enum needs an explicit cast (e.g. `(long)x`)", sp);
+    }
+
+    // enforce-value-type-non-null：值类型与 `null` 比较无意义 —— 值类型永不为 null，该分支永不执行。
+    //
+    // **静默恒假是最坏的形态**：代码看起来做了检查，实际那个分支从不进入（#715 `==` 恒假同族）。
+    // 故编译期直接拒绝，而不是让它悄悄地永远为 false。
+    //
+    // 覆盖面自查（照 `_checkEnumOperands` 的规矩先问一遍）：`==`/`!=` 的 rule 是
+    // `OperandKind.None`，逐侧的 `_checkOperand` 放行一切 ⇒ **与既有检查不重叠**，不会同位置双报。
+    //
+    // 边界：
+    // - 未约束泛型 `T`：既可能是值类型也可能是引用类型 ⇒ **不报**（保守）
+    // - `object` / `string`：引用类型 ⇒ 不报（`IsStruct` 对它们为假）
+    // - error / unknown：吸收
+    internal void _checkValueTypeNullCompare(BoundExpr l, BoundExpr r, string op, Span sp) {
+        if (op != "==" && op != "!=") { return; }
+        bool ln = l is BoundLitNull;
+        bool rn = r is BoundLitNull;
+        if (ln == rn) { return; }   // 两边都是 null / 都不是 → 与本检查无关
+        Z42Type vt = rn ? l.Type() : r.Type();
+        if (vt == null) { return; }
+        if ((vt is Z42UnknownType) || (vt is Z42ErrorType)) { return; }
+        if (!TypeChecker._isNonNullableValueType(vt)) { return; }
+        this._diags.Error(DiagnosticCodes.ValueTypeNullComparison,
+            "`" + vt.Name() + "` is a value type and can never be null — this comparison is always "
+            + (op == "==" ? "false" : "true"), sp);
+    }
+
+    // 「永不为 null 的值类型」：带 IsStruct 的 Z42ClassType（基元 wrapper + 用户 struct）或 enum。
+    // `string` / `object` 不是（`PrimModel.IsScalarValue` 挡下 ⇒ IsStruct 为假）；裸型参也不是。
+    // ⚠️ `internal` 而非 `private`：`MemberResolver` 的 `Expect` intrinsic 要用同一个判据挡住
+    // 值类型收者。**不另写一份**——「编译期与运行期各判各的」正是 `where T : struct` 那个 bug 的形状。
+    internal static bool _isNonNullableValueType(Z42Type t) {
+        return TypeFacts.IsNonNullableValueType(t);   // semantics-split：实现下沉 Types/TypeFacts
+    }
+
+    // 相等 / 关系运算符 —— `_checkEnumOperands` 的适用面（enum 在这些位置**合法**，只有配对要管）。
+    private static bool _isComparisonOp(string op) {
+        return op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=";
+    }
+
+    // 条件必须 bool（if/while）。error/unknown 吸收。镜像 C# RequireBool。
+    internal void _requireBool(Z42Type t, string context, Span sp) {
+        if ((t is Z42ErrorType) || (t is Z42UnknownType)) { return; }
+        if (!TypeFacts.IsBool(t)) {
+            this._diags.Error(DiagnosticCodes.TypeMismatch,
+                "`" + context + "` condition must be `bool`, got `" + t.Name() + "`", sp);
+        }
+    }
+}

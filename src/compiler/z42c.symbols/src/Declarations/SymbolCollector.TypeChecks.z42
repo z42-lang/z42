@@ -1,0 +1,89 @@
+namespace Z42.Symbols;
+
+using Z42.Syntax;
+using Z42.Core;
+
+public sealed partial class SymbolCollector {
+    // default-member-private：无修饰符默认可见性 = 最小封闭作用域（access-control.md）。
+    // 成员（字段/方法/构造器/属性/索引器/嵌套类）默认 `private`（封闭层=类）；顶层类型/自由函数默认
+    // `internal`（封闭层=模块）。故 dflt 由调用点按位置传入（成员 "private" / 顶层 "internal"）。
+    // enforce-class-access：收集期（声明签名位置）类型引用访问校验——字段/属性/索引器/方法参·返回/基类·接口。
+    // 委托静态 AccessChecker.CheckTypeRef，emit 到本 collector 的 Diags（收集期 diag bag）。cls=声明这些签名的类。
+    internal void _chkTypeRef(Z42Type t, string cls, SymbolTable table, Span sp) {
+        this._chkTypeRefT(t, null, cls, table, sp);
+    }
+
+    // 带源 TypeExpr 的版本：除访问校验外，**声明位的裸名歧义**（E0456）也在这里判。
+    //
+    // 为什么补这条：E0456 原本 11 个调用点全在语句/表达式位（catch / var / typeof / is / as / 模式），
+    // **声明位（字段 / 属性 / 形参 / 返回 / 基类 / 约束 / 索引器）一个都没有** ⇒ 歧义的
+    // `public Widget w;` 静默选个赢家。unify-type-identity-fqn 的发射端守卫只保证「不写错答案」
+    // （歧义时退回短名），但歧义代码本身仍该报错 —— 这条补的就是那半边。
+    //
+    // 判据与消息都在 `SymbolTable`（IsBareNameAmbiguous / AmbiguousBareNameMsg），此处不重写。
+    // `table` 必须是**带作用域的 per-CU 视图**（_passMembers 顶部建），否则 ScopeNs/ScopeUsings 为空、
+    // 判据恒返回 false —— 那就成了「装了个从不响的门」。
+    internal void _chkTypeRefT(Z42Type t, TypeExpr te, string cls, SymbolTable table, Span sp) {
+        SymbolCollector.CheckAsyncTypeExpr(this.Diags, t, te, sp);
+        TypeRefAccess.CheckTypeRef(t, cls, table.ScopeNs, table, this.Diags, sp);   // access-top-scope：curNs=本 CU 作用域 ns（顶层 protected 判定）
+        this._chkTypeRefPkg(t, table, sp);   // report-crosspkg-duplicate-type：E0601 / E0606（声明位）
+        string name = table.FirstAmbiguousBareName(te);   // 含嵌套位置（`List<Widget>` / `Widget[]`）；限定名跳过
+        if (name == "") { return; }
+        string msg = table.AmbiguousBareNameMsg(name);
+        if (msg != "") { this.Diags.Error(DiagnosticCodes.AmbiguousBareTypeName, msg, sp); }
+    }
+
+    // 声明位的类型引用来源判定（E0601 / E0606 / E0497）；判据与消息在 SymbolTable.ReportTypeOrigin。
+    // 只看**解析结果的 FQN**（重复的是 FQN 本身，写全限定名一样分不开）；与 E0456（看源码写法）不同。
+    internal void _chkTypeRefPkg(Z42Type t, SymbolTable table, Span sp) {
+        table.ReportTypeOrigin(SymbolCollector.PkgCheckFqn(t), this.Diags, sp);
+    }
+
+    public static void CheckAsyncTypeExpr(DiagnosticBag diags, Z42Type t, TypeExpr te, Span sp) {
+        if (te == null || diags == null) { return; }
+        if (te is NullableType) { SymbolCollector.CheckAsyncTypeExpr(diags, t, (te as NullableType).Inner, sp); return; }
+        if (te is ArrayType && t is Z42ArrayType) {
+            SymbolCollector.CheckAsyncTypeExpr(diags, (t as Z42ArrayType).Elem, (te as ArrayType).Elem, sp);
+            return;
+        }
+        if (te is NamedType) {
+            NamedType nt = te as NamedType;
+            if (nt.IsAsync && t != null && !(t is Z42FuncType) && !(t is Z42UnknownType) && !(t is Z42ErrorType)) {
+                diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                    "`async` type modifier is only valid on delegate or function types, got `" + Z42Type.DiagName(t) + "`", nt.Span);
+            }
+            if (t is Z42InstantiatedType) {
+                Z42InstantiatedType it = t as Z42InstantiatedType;
+                bool isMulti = it.Def != null && it.Def.Name().StartsWith("Multicast");
+                int i = 0;
+                while (i < nt.ArgCount && i < it.ArgCount) {
+                    if (isMulti && (it.TypeArgs[i] is Z42FuncType) && (it.TypeArgs[i] as Z42FuncType).IsAsync) {
+                        diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                            "multicast type `" + it.Def.Name() + "` cannot use `async` delegate handler `" + Z42Type.DiagName(it.TypeArgs[i]) + "` — use `Channel<T>` for async event streams",
+                            nt.Args[i].Span);
+                    }
+                    SymbolCollector.CheckAsyncTypeExpr(diags, it.TypeArgs[i], nt.Args[i], nt.Args[i].Span);
+                    i = i + 1;
+                }
+            }
+        }
+    }
+
+    // 取一个类型引用的 FQN（类 / 泛型实例化的定义类 / 接口）；其余（型参、基元、数组…）返回 ""。
+    // 两个消费端共用，避免各写一份「哪些类型算数」的判据。
+    public static string PkgCheckFqn(Z42Type t) {
+        if (t == null) { return ""; }
+        if (t is Z42InstantiatedType) {
+            Z42ClassType d = (t as Z42InstantiatedType).Def;
+            return d == null ? "" : d.Fqn();
+        }
+        if (t is Z42ClassType) { return (t as Z42ClassType).Fqn(); }
+        if (t is Z42InterfaceType) { return (t as Z42InterfaceType).Fqn(); }
+        return "";
+    }
+
+    // 字符串形态的成员可见性（符号表存字符串）；判定表在 DeclFacts._visCode（含 override → public）。
+    internal string _vis(int mods, string dflt) {
+        return DeclFacts.classVisStr(DeclFacts._visCode(mods, DeclFacts.visCodeOf(dflt)));
+    }
+}

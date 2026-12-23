@@ -1,0 +1,69 @@
+namespace Z42.Symbols;
+
+using Z42.Syntax;
+
+public sealed partial class InheritanceResolver {
+    // 继承字段合并（_passMembers 后）：把基类链上的实例字段并入派生类 Fields（own-wins，跳 static）。
+    // Z42ClassType.Fields 供 binder env（裸 ident → 字段类型）+ FunctionEmitter（裸 ident → field_get reg0）
+    // 读取；此前仅含自有字段 → 派生类裸访问继承字段（`name = n`）解析失败 → 写入幻影局部 → 运行期 null。
+    // _classDesc 用 AST c.Members 发 TYPE 段字段，不读此表 → 合并不污染字段布局。
+    internal void _passInheritFields(SymbolTable table, CompilationUnit cu) {
+        table.CurrentAliases = SymbolTable.BuildAliases(cu);   // add-type-alias
+        table = table.WithScopeOf(cu);   // A5b-2d：基类实参（`class IntBox : Box<int>`）按本 CU 作用域解析，同 _passImpls
+        int i = 0;
+        while (i < cu.DeclCount) {
+            Decl d = this._sc._unwrap(cu.Decls[i]);
+            if (d is ClassDecl) {
+                ClassDecl c = d as ClassDecl;
+                if (c.Kind == "class" || c.Kind == "struct") {
+                    Z42ClassType ct = table.LocalClassOf(cu.HasNamespace ? cu.Namespace : "", c);
+                    if (ct != null) {
+                        Z42ClassType cur = ct;
+                        // fix-inherited-typeparam-field-type：`curInst` = **把 `cur` 看成从 `ct` 出发
+                        // 实例化出来的样子**。ct 自身是定义（其型参就是它自己的），故起点为 null。
+                        // 每上一层就把「本层写给基类的实参」与已积累的代换**组合**一次
+                        // ⇒ 任意深度的 `Deep : DInt : GBox<int>` 都能把 `T` 换到底。
+                        // 组合手法照 `InterfaceClosure.BaseAt`（那边是接口侧的同一件事）。
+                        Z42InstantiatedType curInst = null;
+                        int depth = 0;
+                        while (cur != null && table.BaseOf(cur) != null) {
+                            Z42ClassType baseCt = table.BaseOf(cur);
+                            if (baseCt == null) { cur = null; }
+                            else {
+                                Z42InstantiatedType baseInst = table.ProjectBaseInstance(cur, curInst);
+                                string[] bfns = baseCt.Fields.Keys();
+                                int k = 0;
+                                while (k < bfns.Length) {
+                                    FieldSymbol bfs = baseCt.Fields.Get(bfns[k]) as FieldSymbol;
+                                    if (bfs != null && !bfs.IsStatic && !ct.Fields.ContainsKey(bfns[k])) {
+                                        ct.Fields.Put(bfns[k], this._substField(bfs, baseInst));
+                                    }
+                                    k = k + 1;
+                                }
+                                curInst = baseInst;
+                                cur = baseCt;
+                                depth = SymbolTable.NextBaseHop(depth);
+                            }
+                        }
+                    }
+                }
+            }
+            i = i + 1;
+        }
+    }
+
+    // 基类字段搬进派生类时按 `baseInst` 代换字段类型。**必须产出新的 FieldSymbol** ——
+    // 原对象被基类的 Fields 表共享，就地改会把基类自己的字段类型也改掉
+    //（`GBox<int>` 与 `GBox<string>` 两个派生类会互相污染）。
+    //
+    // 不代换就原样返回同一个对象（零额外分配，且保持既有行为不劣化）：
+    // 无实参 / 代换后是 Unknown（形参名不在基类形参表里，例如种子旧 TSIG 没带 GenericParamNames）
+    // ⇒ 宁可留着原类型，也不要把它降成 Unknown。
+    private FieldSymbol _substField(FieldSymbol bfs, Z42InstantiatedType baseInst) {
+        if (baseInst == null) { return bfs; }
+        Z42Type ft = TypeSubst.Apply(bfs.FieldType, new ClassArgsMap(baseInst));
+        if (ft == null || ft is Z42UnknownType) { return bfs; }
+        if (ft.Name() == bfs.FieldType.Name()) { return bfs; }
+        return bfs.WithType(ft);
+    }
+}

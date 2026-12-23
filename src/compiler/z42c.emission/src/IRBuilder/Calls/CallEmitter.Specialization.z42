@@ -1,0 +1,167 @@
+namespace Z42.Emission;
+
+using Z42.Core;
+using Z42.Semantics;
+using Z42.Symbols;
+
+public sealed partial class CallEmitter {
+    // static / base_ctor 的目标类限定：绑定期记下了类型对象（`OwnerCt`）就按它的声明 ns，否则按短名（fqn-tables 5d）。
+    private string _qualifyOwner(BoundCall c) {
+        if (this._requiresUnionHost(c)) {
+            return this._qualifyUnionHostCall(c);
+        }
+        if (c.OwnerCt != null) { return this._ctx.QualifyType(c.OwnerCt, c.OwnerClass); }
+        return this._ctx.QualifyClass(c.OwnerClass);
+    }
+
+    private bool _requiresUnionHost(BoundCall call) {
+        return this._ctx.Symbols.HasUnions() && call.OwnerCt != null
+            && call.MethodTypeArgCount == 0 && call.OwnerCt.NeedsConcreteUnionBody();
+    }
+
+    private Z42InstantiatedType _resolveUnionHost(BoundCall call) {
+        var current = this._ctx.Gen.SpecUnionHost;
+        Z42Type owner = call.StaticOwnerInstance;
+        if (owner == null && current != null && current.Def == call.OwnerCt) { return current; }
+        if (owner == null && call.Kind == "base_ctor" && this._ctx.OwnerCt != null) {
+            owner = this._ctx.OwnerCt.BoundBaseInstance;
+        }
+        if (this._ctx.UnionTypeArgs != null && !IfaceSlotKeys.IsClosed(owner)) {
+            owner = TypeSubst.Apply(owner, this._ctx.UnionTypeArgs);
+        }
+        return IfaceSlotKeys.IsClosed(owner) ? owner as Z42InstantiatedType : null;
+    }
+
+    private string _qualifyUnionHostCall(BoundCall call) {
+        var owner = this._resolveUnionHost(call);
+        if (owner != null) {
+            if (!SpecializationGuard.CheckUnionKey(this._ctx.Gen, LayoutKey.Of(owner), call.OwnerCt.Fqn(), call.Span)) {
+                return this._ctx.QualifyType(call.OwnerCt, call.OwnerClass);
+            }
+            string instance = this._ee._instIdentityName(owner);
+            if (instance != "") { return this._ee._qualifyInstName(instance); }
+        }
+        this._ctx.Gen.Diags.Error(DiagnosticCodes.UnsupportedSyntax, "union member calls require a concrete generic host", call.Span);
+        return this._ctx.QualifyType(call.OwnerCt, call.OwnerClass);
+    }
+
+    // 实例调用的**声明类**类型对象：从接收者类型沿基链找 `Name() == OwnerClass` 的那一层；找不到 null。
+    private Z42ClassType _declOwnerOfInstance(BoundCall c) {
+        if (c.Receiver == null || this._ctx.Symbols == null) { return null; }
+        Z42ClassType ct = this._ee._receiverClassType(c.Receiver.Type());
+        int hops = 0;
+        while (ct != null) {
+            if (ct.Name() == c.OwnerClass) { return ct; }
+            ct = this._ctx.Symbols.BaseOf(ct);
+            hops = SymbolTable.NextBaseHop(hops);
+        }
+        return null;
+    }
+
+    // VCall 的方法名：接口方法调用发**接口槽键**（fix-interface-overload-dispatch，见 `IfaceSlotKeys`
+    // 抬头 —— 运行期经类描述符的接口槽别名按签名落到实现）；其余照旧（含实例泛型方法的特化名）。
+    private string _vcallName(BoundCall c) {
+        if (c.IfaceSlot != "") {
+            if (c.OpenIfaceSlot != null) {
+                string args = "";
+                int i = 0;
+                while (i < c.OpenIfaceSlot.ArgCount) {
+                    string arg = this._ee._rtArgName(c.OpenIfaceSlot.TypeArgs[i]);
+                    if (arg == "") { return c.IfaceSlot; }
+                    if (i > 0) { args = args + ","; }
+                    args = args + arg;
+                    i = i + 1;
+                }
+                int hash = c.IfaceSlot.IndexOf('#');
+                return c.IfaceSlot.Substring(0, hash) + "<@" + args + ">"
+                    + c.IfaceSlot.Substring(hash, c.IfaceSlot.Length - hash);
+            }
+            return c.IfaceSlot;
+        }
+        return this._specializeVCallName(c);
+    }
+
+    private bool _needsUnionBody(string key) {
+        return this._ctx.Symbols.HasUnions() && this._ctx.Gen != null && this._ctx.Gen.RequiresUnionSpecialization(key);
+    }
+
+    // complete-generic-instantiation S1-c：实例泛型方法的 vcall 简单名 → 特化简单名。
+    // 登记的工作项键是**完整** IR 名（`<OwnerFq>.<简单名>:<实参…>`），与运行期解析拼出的名字一致。
+    private string _specializeVCallName(BoundCall c) {
+        if (this._ctx.Symbols.HasUnions() && c.MethodTypeArgCount > 0) {
+            var owner = this._declOwnerOfInstance(c);
+            if (owner != null) {
+                string key = this._ctx.QualifyType(owner, c.OwnerClass) + "." + c.MethodName;
+                if (this._needsUnionBody(key)) {
+                    string specialized = this._specializeGenericBody(key, c);
+                    return c.MethodName + specialized.Substring(key.Length, specialized.Length - key.Length);
+                }
+            }
+        }
+        if (c.MethodTypeArgCount <= 0) { return c.MethodName; }
+        // The receiver's closed class already has a generic body built for its field layout.
+        // A method-only specialization of the open class would use the erased layout.
+        if (this._ee._instLayoutName(c.Receiver.Type()) != "") { return c.MethodName; }
+        IrGen g = this._ctx.Gen;
+        if (g == null || g.GenericBodies == null) { return c.MethodName; }
+        // 体登记表按方法的 IR 名建键（`IrGen.ScanGenericBodies`）：接收者类型的声明 ns + 类名 + 方法键。
+        string lookup = SymbolTable.QualOf(EmitContext.DeclNsOf(c.Receiver.Type()), c.OwnerClass) + "." + c.MethodName;
+        if (!g.GenericBodies.ContainsKey(lookup)) { return c.MethodName; }   // 非本包 / 虚方法（刻意排除）
+        string suffix = "";
+        int i = 0;
+        while (i < c.MethodTypeArgCount) {
+            if (!this._ee._isConcreteTypeArg(c.MethodTypeArgs[i])) { return c.MethodName; }
+            string an = this._ee._canonTypeName(c.MethodTypeArgs[i]);
+            if (an == "") { return c.MethodName; }
+            suffix = suffix + ":" + an;
+            i = i + 1;
+        }
+        Z42ClassType oct = this._declOwnerOfInstance(c);
+        string specFq = (oct != null ? this._ctx.QualifyType(oct, c.OwnerClass) : this._ctx.QualifyClass(c.OwnerClass))
+                        + "." + c.MethodName + suffix;
+        if (!g.GenericFnInsts.ContainsKey(specFq)) { g.GenericFnInsts.Put(specFq, new StrBox(lookup)); }
+        // S1-d：虚派发可能落到**子类**的 override 上 ⇒ 本 CU 内同名的每个声明都要各特化一份，
+        // 否则那些接收者会 miss（运行期不沿基类链继承特化名，故是大声报错而非静默调错）。
+        g._noteSpecOverrides(c.MethodName, suffix);
+        return c.MethodName + suffix;
+    }
+
+    // complete-generic-instantiation S1：把对本包泛型体的调用改派到**按具体实参特化的体**，并登记工作项。
+    // 不该特化（非泛型 / 非本包 / 实参不全具体）时原样返回 `func`。
+    //
+    // 覆盖**自由函数**与类上的**静态**泛型方法（两者都走直接调用）。实例泛型方法走 `vcall` 按
+    // 简单名派发，改派要连 vtable 一起动，留给 S1-c。
+    //
+    // 特化名的拼法与 `IrGen.GenericFnInsts` 的注释一致：用 `:` 而非 `<…>` —— RegKey 本身就可能
+    // 含尖括号（`ReadSecondS$1$Loc<T,int>`），再套一层没法无歧义解析。
+    private string _specializeGenericBody(string func, BoundCall c) {
+        if (c.MethodTypeArgCount <= 0) {
+            if (this._ctx.Symbols.HasUnions() && this._ctx.Gen != null
+                && this._ctx.Gen.RequiresUnionSpecialization(func)) {
+                this._ctx.Gen.Diags.Error(DiagnosticCodes.UnsupportedSyntax,
+                    "this union function needs concrete type arguments", c.Span);
+            }
+            return func;
+        }
+        IrGen g = this._ctx.Gen;
+        if (g == null || g.GenericBodies == null) { return func; }
+        // 体登记表按 IR 名建键（静态方法 `ns.Owner.RegKey` / 自由函数 `ns.RegKey`），`func` 就是它。
+        // 跨 ns 同名（`A.Util.Tag<T>` / `B.Util.Tag<T>`）各取各的体。
+        var body = g.GenericBodies.Get(func) as GenericBodySrc;
+        if (body == null) { return func; }
+        if (body.Model != null && body.Model.RequiresUnionSpecialization(body.BodyKey)) {
+            return g.NoteUnionFunctionCall(func, c, body, this._ctx.UnionTypeArgs);
+        }
+        string spec = func;
+        int i = 0;
+        while (i < c.MethodTypeArgCount) {
+            if (!this._ee._isConcreteTypeArg(c.MethodTypeArgs[i])) { return func; }   // 伪实例化：留在擦除体
+            string an = this._ee._canonTypeName(c.MethodTypeArgs[i]);
+            if (an == "") { return func; }
+            spec = spec + ":" + an;
+            i = i + 1;
+        }
+        if (!g.GenericFnInsts.ContainsKey(spec)) { g.GenericFnInsts.Put(spec, new StrBox(func)); }
+        return spec;
+    }
+}

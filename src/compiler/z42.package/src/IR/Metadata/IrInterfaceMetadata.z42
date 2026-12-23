@@ -13,7 +13,7 @@ namespace Z42.IR;
 //
 // 编码：每个标了 `?` 的槽一条哨兵，`TypeName` = `$IfaceNull`、`FactoryFunc` = `"<mi>:r"`
 // （返回位）或 `"<mi>:<pi>"`（第 pi 个形参）。`mi` 是该方法在**接口方法块里的下标** ——
-// 生产方（`_interfaceDesc` 的 `_IfaceMethodBuf`）与消费方（`TsigReconcile._rebuildInterface`）
+// 生产方（`_interfaceDesc` 的 `InterfaceMethodBuffer`）与消费方（`TsigReconcile._rebuildInterface`）
 // 按同一顺序遍历同一个数组，下标天然对齐。
 //
 // ⚠️ payload 放 `FactoryFunc` 而不是像 `$Caller:` 那样拼进 `TypeName`：`TypeName` 保持**单一
