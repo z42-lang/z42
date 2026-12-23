@@ -20,7 +20,7 @@ public sealed class Diagnostic {
     public bool IsWarning() { return this.Severity == DiagnosticSeverity.Warning; }
 
     // 诊断行的**唯一**格式："file(line,col): CODE: message"（z42c / z42b / REPL 打印的就是它；
-    // 严重级别由码的前缀 E / W 表达，不另写）。`CompiledModuleZ.Add` 经它渲染 —— 别处不要再手拼。
+    // 严重级别由码的前缀 E / W 表达，不另写）。`CompiledModule.Add` 经它渲染 —— 别处不要再手拼。
     public string Format() {
         return this.Span.File + "(" + this.Span.Line.ToString() + ","
             + this.Span.Column.ToString() + "): " + this.Code + ": " + this.Message;

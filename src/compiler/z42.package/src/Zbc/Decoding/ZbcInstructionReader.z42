@@ -10,13 +10,13 @@ namespace Z42.IR.BinaryFormat;
 using Z42.Package;   // unify-package-codecs：ZpkgCursor
 
 // 单块解码结果（z42 无 tuple）。
-public sealed class DecodedBlockZ {
+public sealed class DecodedBlock {
     public IrInstr[]     Instrs;
     public int           InstrCount;
     public IrTerminator  Term;
     public bool          HasTerm;
     public bool          Ok;
-    public DecodedBlockZ() {
+    public DecodedBlock() {
         this.Instrs = new IrInstr[0]; this.InstrCount = 0;
         this.Term = null; this.HasTerm = false; this.Ok = true;
     }
@@ -35,17 +35,17 @@ public static class ZbcInstructionReader {
     }
 
     // 窄模式快捷入口（供单块单元测试调用）。
-    public static DecodedBlockZ DecodeBlock(ZpkgCursor c, int end, string[] pool,
+    public static DecodedBlock DecodeBlock(ZpkgCursor c, int end, string[] pool,
                                             string[] fnNames, int fnCount,
                                             string[] clsNames, int clsCount) {
         return ZbcInstructionReader.DecodeBlockCompact(c, end, false, false, pool, fnNames, fnCount, clsNames, clsCount);
     }
 
     // 一个块的字节区间 → 指令 + 终结符（zbc 1.51 紧凑格式）。
-    public static DecodedBlockZ DecodeBlockCompact(ZpkgCursor c, int end, bool wideRegs, bool wideBlocks,
+    public static DecodedBlock DecodeBlockCompact(ZpkgCursor c, int end, bool wideRegs, bool wideBlocks,
                                                    string[] pool, string[] fnNames, int fnCount,
                                                    string[] clsNames, int clsCount) {
-        DecodedBlockZ r = new DecodedBlockZ();
+        DecodedBlock r = new DecodedBlock();
         IrInstr[] instrs = new IrInstr[8];
         int n = 0;
         while (c.Pos < end) {

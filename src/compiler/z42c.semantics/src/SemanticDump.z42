@@ -30,17 +30,17 @@ public static class SemanticDump {
     // 导出类型签名（TSIG 形态）确定性 dump：每类 `Name(Base) F:[n:t(s?),...] M:[n(/flags)?,...]`。
     // flags：s=static / v=virtual / a=abstract。验证继承字段展开 + 方法合并序 + override flags（G18 回归守护）。
     public static string DumpExports(string src) {
-        ExportedModuleZ em = FrontEnd.ExtractExports(src, "t.z42", "");
+        ExportedModule em = FrontEnd.ExtractExports(src, "t.z42", "");
         string s = "";
         int i = 0;
         while (i < em.ClassCount) {
-            ExportedClassZ c = em.Classes[i];
+            ExportedClass c = em.Classes[i];
             if (i > 0) { s = s + "\n"; }
             s = s + c.Name + "(" + c.BaseName + ") F:[";
             int f = 0;
             while (f < c.FieldCount) {
                 if (f > 0) { s = s + ","; }
-                ExportedFieldZ fd = c.Fields[f];
+                ExportedField fd = c.Fields[f];
                 s = s + fd.Name + ":" + fd.TypeName;
                 if (fd.IsStatic) { s = s + "(s)"; }
                 f = f + 1;
@@ -49,7 +49,7 @@ public static class SemanticDump {
             int m = 0;
             while (m < c.MethodCount) {
                 if (m > 0) { s = s + ","; }
-                ExportedMethodZ md = c.Methods[m];
+                ExportedMethod md = c.Methods[m];
                 s = s + md.Name;
                 string fl = "";
                 if (md.IsStatic)   { fl = fl + "s"; }
@@ -66,10 +66,10 @@ public static class SemanticDump {
 
     // 指定类方法的 TSIG 导出返回类型名（G18d 守护：方法签名类型规范化 byte[]→u8[]）。
     public static string ExportMethodRet(string src, string className, string methodName) {
-        ExportedModuleZ em = FrontEnd.ExtractExports(src, "t.z42", "");
+        ExportedModule em = FrontEnd.ExtractExports(src, "t.z42", "");
         int i = 0;
         while (i < em.ClassCount) {
-            ExportedClassZ c = em.Classes[i];
+            ExportedClass c = em.Classes[i];
             if (c.Name == className) {
                 int m = 0;
                 while (m < c.MethodCount) {
@@ -84,10 +84,10 @@ public static class SemanticDump {
 
     // 指定类字段的 TSIG 导出类型名（字段仍用源拼写 byte[]，区别于方法签名）。
     public static string ExportFieldType(string src, string className, string fieldName) {
-        ExportedModuleZ em = FrontEnd.ExtractExports(src, "t.z42", "");
+        ExportedModule em = FrontEnd.ExtractExports(src, "t.z42", "");
         int i = 0;
         while (i < em.ClassCount) {
-            ExportedClassZ c = em.Classes[i];
+            ExportedClass c = em.Classes[i];
             if (c.Name == className) {
                 int f = 0;
                 while (f < c.FieldCount) {

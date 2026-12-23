@@ -5,7 +5,7 @@ using Z42.IR.BinaryFormat;
 
 public static class ZpkgIndexedWriter {
     // FILE entries are in module order. Each loose .zbc supplies its own NSPC, TYPE and SIGS.
-    public static ByteWriter WriteIndexedMain(ZpkgFileZ zpkg, string[] zbcHashes, string[] zbcRels) {
+    public static ByteWriter WriteIndexedMain(ZpkgFile zpkg, string[] zbcHashes, string[] zbcRels) {
         var sections = ZpkgSections.Build(zpkg, new IndexedPayload(zbcHashes, zbcRels));
         return ZpkgSections.Assemble(sections.Tags, sections.Datas, sections.SecCount, sections.Flags);
     }
@@ -22,16 +22,16 @@ internal sealed class IndexedPayload : IPackagePayload {
 
     public bool IsPacked() { return false; }
 
-    public void Intern(ZpkgFileZ zpkg, ZbcStringPool pool) {
+    public void Intern(ZpkgFile zpkg, ZbcStringPool pool) {
         for (int i = 0; i < zpkg.ModuleCount; i++) { pool.Intern(this._paths[i]); }
     }
 
-    public void Write(ZpkgFileZ zpkg, ZbcStringPool pool, string[] tags, ByteWriter[] data) {
+    public void Write(ZpkgFile zpkg, ZbcStringPool pool, string[] tags, ByteWriter[] data) {
         tags[4] = "FILE";
         data[4] = IndexedPayload._buildFile(zpkg, pool, this._hashes, this._paths);
     }
 
-    private static ByteWriter _buildFile(ZpkgFileZ zpkg, ZbcStringPool pool, string[] hashes, string[] rels) {
+    private static ByteWriter _buildFile(ZpkgFile zpkg, ZbcStringPool pool, string[] hashes, string[] rels) {
         var w = new ByteWriter();
         w.WriteU32(zpkg.ModuleCount);
         int mi = 0;

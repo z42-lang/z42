@@ -10,9 +10,9 @@ public sealed class Z42FuncType : Z42Type {
     public Z42Type   Ret;
     public int       ParamsFrom;   // add-params-varargs：变长形参 0-based 索引（= ParamCount-1）；-1 = 非变长。
                                    // 构造后由 SymbolCollector / ImportedSymbolLoader 设置；不入 Dump（默认 -1 → 现有签名 Dump 不变）。
-    public string[]  ParamDefaults; // PR6：跨包每参 `$Default` ConstBlob 串（"" = 无默认值）；ImportedSymbolLoader 从 ExportedParamZ 填。
+    public string[]  ParamDefaults; // PR6：跨包每参 `$Default` ConstBlob 串（"" = 无默认值）；ImportedSymbolLoader 从 ExportedParam 填。
     public string[]  ParamCallers;  // PR6：跨包每参 caller 宏种类（"member"/"line"/"file"/"module"；"" = 非 caller）。
-    public string[]  ParamNames;    // fix-crosspkg-named-args：跨包每参源名（空数组 = 未知）；ImportedSymbolLoader 从 ExportedParamZ 填。
+    public string[]  ParamNames;    // fix-crosspkg-named-args：跨包每参源名（空数组 = 未知）；ImportedSymbolLoader 从 ExportedParam 填。
                                     // 本地签名不填——本地命名实参按 MethodDecl 的形参名归位。与 ParamDefaults 同一批搬运点。
     public bool[]    ParamIsRef;    // simplify-ref-parameters：每参是否带 `ref`（空数组 = 未知/全否）。
                                     // **不进 Name()/Dump()** —— `ref` 不参与类型身份、不参与重载判重（同 ParamNames 等平行数组）。

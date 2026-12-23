@@ -14,7 +14,7 @@ string _counterLibrary(string dir, string file, string constructors) {
     CompileArtifacts lib = PackageCompile.Compile(inputs);
     Assert.Equal(0, lib.ErrorCount);
     string path = Path.Join(dir, file);
-    File.WriteAllBytes(path, ZpkgWriterZ.WritePacked(lib.Z, false).ToBytes());
+    File.WriteAllBytes(path, ZpkgWriter.WritePacked(lib.Z, false).ToBytes());
     return path;
 }
 
@@ -31,7 +31,7 @@ string _counterFactory(string dir) {
     CompileArtifacts art = PackageCompile.Compile(call);
     Assert.Equal(0, art.ErrorCount);
     string path = Path.Join(dir, "demo.factory.zpkg");
-    File.WriteAllBytes(path, ZpkgWriterZ.WritePacked(art.Z, false).ToBytes());
+    File.WriteAllBytes(path, ZpkgWriter.WritePacked(art.Z, false).ToBytes());
     return path;
 }
 

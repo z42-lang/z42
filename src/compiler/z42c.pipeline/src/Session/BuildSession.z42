@@ -265,7 +265,7 @@ public sealed class BuildSession {
         // 用户 CU 之后）。同一个文件既有错又有警告时，警告仍是警告。
         int ci2 = 0;
         while (ci2 < art.CmCount) {
-            CompiledModuleZ cm = art.Cms[ci2];
+            CompiledModule cm = art.Cms[ci2];
             int di = 0;
             while (di < cm.DiagCount) { rep.Diag(cm.DiagAt(di).IsError(), cm.DiagText(di)); di = di + 1; }
             ci2 = ci2 + 1;
@@ -298,7 +298,7 @@ public sealed class BuildSession {
         // 可复现 build_id：SourceFile 相对源根、SourceHash 置空（同 driver `_stabilizeSourceIdentity`）。
         int si = 0;
         while (si < art.Z.ModuleCount) {
-            ZbcFileZ sm = art.Z.Modules[si];
+            ZbcFile sm = art.Z.Modules[si];
             sm.SourceFile = IncrementalBuild.Rel(o.ProjectDir, sm.SourceFile);
             sm.SourceHash = "";
             si = si + 1;
@@ -336,7 +336,7 @@ public sealed class BuildSession {
         if (outDir.Length > 0) { Directory.Create(outDir); }
         DepScanCache.InvalidateOutput(outZpkg);
         File.WriteAllBytes(outZpkg, wres.Main);
-        string zsym = ZpkgWriterZ.SidecarPath(outZpkg);
+        string zsym = ZpkgWriter.SidecarPath(outZpkg);
         if (wres.HasSidecar) {
             File.WriteAllBytes(zsym, wres.Sidecar);
             return zsym;
@@ -450,7 +450,7 @@ public static class CompilerDomain {
 bool _attachCarried(CompileInputs inp, ProjectManifest pm, BuildOptions o, string[] azPaths) {
     if (azPaths != null) { inp.AnalyzerZpkgs = azPaths; inp.AnalyzerZpkgCount = azPaths.Length; }
     if (pm.PluginExportCount == 0) { return true; }
-    PluginCarryZ[] carried = PluginCarry.Resolve(pm, o.ProjectDir, o.IsRelease, o.Reporter);
+    CarriedPlugin[] carried = PluginCarry.Resolve(pm, o.ProjectDir, o.IsRelease, o.Reporter);
     if (carried == null) { return false; }
     inp.CarriedPlugins = carried; inp.CarriedCount = carried.Length;
     return true;

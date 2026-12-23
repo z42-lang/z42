@@ -3,7 +3,7 @@ using Z42.IR;
 
 public static partial class TsigReconcile {
     // 先按继承顺序合并实例方法，随后只追加本类的静态方法。
-    private static ExportedMethodZ[] _reconMethods(IrClassDesc cd, IrClassDesc[] chain, int[] chainPkg, int[] chainMod,
+    private static ExportedMethod[] _reconMethods(IrClassDesc cd, IrClassDesc[] chain, int[] chainPkg, int[] chainMod,
                                                    int chainLen, LazyReconWorld world, bool isStruct, ReconBaseArgs args) {
         var methods = new ExportedMethodTable(isStruct);
         ZpkgModuleSigs selfSigs = null;
@@ -32,7 +32,7 @@ public static partial class TsigReconcile {
             if (f.IsStatic) { continue; }
             string key = f.Name.Substring(owner.Length + 1);
             if (!TsigReconcile._isExportedMethodKey(key)) { continue; }
-            ExportedMethodZ em = TsigReconcile._methodFromSig(f, key);
+            ExportedMethod em = TsigReconcile._methodFromSig(f, key);
             if (args.Count[ci] > 0) {
                 TsigReconcile._renameMethodSpell(em, args.Names, args.Args, args.Start[ci], args.Count[ci]);
             }

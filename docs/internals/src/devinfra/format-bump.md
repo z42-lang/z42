@@ -34,7 +34,7 @@ z42 pre-1.0 是 **strict-pin**：Rust reader 精确匹配 writer 的 major + min
 |----|------|------|
 | zbc writer（z42c） | `src/compiler/z42.package/src/Zbc/ZbcFormat.z42` | `ZbcVersion.Major` / `.Minor` |
 | zbc reader（Rust） | `src/runtime/crates/z42-zpkg/src/format/versions.rs` | `ZBC_VERSION_MAJOR` / `_MINOR` |
-| zpkg writer（z42c） | `src/compiler/z42.package/src/ZpkgWriter.z42` | `ZpkgWriterZ.Major` / `.Minor` |
+| zpkg writer（z42c） | `src/compiler/z42.package/src/ZpkgWriter.z42` | `ZpkgWriter.Major` / `.Minor` |
 | zpkg reader（Rust） | `src/runtime/crates/z42-zpkg/src/format/versions.rs` | `ZPKG_VERSION_MAJOR` / `_MINOR` |
 
 > 🔒 **本表有防腐门**：`cargo test --test format_fixture_versions` 的
@@ -81,7 +81,7 @@ z42 pre-1.0 是 **strict-pin**：Rust reader 精确匹配 writer 的 major + min
 
 **zbc minor bump 必须同步 bump zpkg minor**（zpkg 内嵌 zbc，见 [zpkg.md](../formats/zpkg.md)）。在上述 5 步外加：
 
-6. **`src/compiler/z42.package/src/ZpkgWriter.z42`** — `ZpkgWriterZ.Minor++`，注释更新内嵌 zbc 版本。
+6. **`src/compiler/z42.package/src/ZpkgWriter.z42`** — `ZpkgWriter.Minor++`，注释更新内嵌 zbc 版本。
 7. **`format/versions.rs`** — `ZPKG_VERSION_MINOR` 同步；上方 zpkg changelog 注释块追加一行（指明耦合的 inner zbc minor）。
 8. **[zpkg.md](../formats/zpkg.md)** — 页内不写当前版本号；只有 outer 布局变化时才改对应章节。
    zpkg 的逐 minor 记录写在写端常量旁（步骤 6 已覆盖）。

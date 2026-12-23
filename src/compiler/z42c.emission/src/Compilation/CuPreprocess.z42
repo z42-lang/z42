@@ -100,7 +100,7 @@ public static class CuPreprocess {
     // 判据集 = `UsedNs`（类型检查期记下的、源码里**写出来**的引用，含同包跨 ns、纯类型注解；全限定写法不记）。
     // 依赖集 `UsedDepNs`（DEPS 用，含编译器推导出的接收者 / 返回类型）**不**参与：那些名字源码里没写，
     // 不需要 using（C# 同）。cached 文件的 `UsedNs` 由 cache meta 回填。
-    internal static void _enforceFileScope(CompilationUnit cu, string file, CompiledModuleZ cm) {
+    internal static void _enforceFileScope(CompilationUnit cu, string file, CompiledModule cm) {
         string[] all = cm.UsedNs;
         int an = all.Length;
         int u = 0;

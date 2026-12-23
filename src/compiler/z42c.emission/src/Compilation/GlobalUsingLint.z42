@@ -1,5 +1,5 @@
 // 包级 `global using` 告警：全包没有任何文件用到的 `global using X;` ⇒ W0607。
-// 跑在**整包编译之后**、作用于编译产物（`CompiledModuleZ` 的用法集合与诊断列表），与 `CuPreprocess._enforceFileScope`
+// 跑在**整包编译之后**、作用于编译产物（`CompiledModule` 的用法集合与诊断列表），与 `CuPreprocess._enforceFileScope`
 // 同属编排层，由 z42c.pipeline 的 `UsingLintGate` 调用并传入级别（清单 `[lints]` 可把 W0607 升 error 或关掉）；
 // 单文件那半（多余 / 重复 `using`）住 z42c.semantics 的 `UsingLint`，两者共用其 `_has`。
 namespace Z42.Emission;
@@ -16,7 +16,7 @@ public static class GlobalUsingLint {
     // 少了它就会把只被 cached 文件用到的 global using 误报成没用。
     // 不判：包里有错误（用法集合不可信）；编译器注入的副本（`Injected`）；prelude（`UsingLint` 已在声明处报过）。
     // unnecessarySev：W0607 的级别，-1 = 不报，其余取 DiagnosticSeverity.*。`#suppress W0607` 区间盖住声明的同样不报。
-    public static void Check(CompilationUnit[] cus, CompiledModuleZ[] cms, int n, int unnecessarySev) {
+    public static void Check(CompilationUnit[] cus, CompiledModule[] cms, int n, int unnecessarySev) {
         if (unnecessarySev < 0) { return; }
         int e = 0;
         while (e < n) { if (cms[e] != null && cms[e].ErrorCount > 0) { return; } e = e + 1; }
@@ -42,7 +42,7 @@ public static class GlobalUsingLint {
         }
     }
 
-    private static bool _usedAnywhere(CompiledModuleZ[] cms, int n, string ns) {
+    private static bool _usedAnywhere(CompiledModule[] cms, int n, string ns) {
         int i = 0;
         while (i < n) {
             if (cms[i] != null) {

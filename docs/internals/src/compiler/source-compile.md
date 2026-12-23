@@ -49,7 +49,7 @@ flowchart TD
   BIND["⑤ 包级编译 PackageCompilation<br/>收集 → 类型检查 → IR 生成 → IR 优化<br/>（见下「⑤ 展开」）"]
   BIND --> POST["⑥ 回填缓存元数据 → E0436 文件级 using → exe 入口检查<br/>→ 并入 ④ 暂存的 analyzer 诊断"]
   POST --> TAIL["⑦ 未知 using 检查 → 错误门：任一 CU 有错误则不产出"]
-  TAIL --> ASM["⑧ 组装：CtorKnownFixup → ZbcFileZ → ZpkgBuilder → 内存 ZpkgFileZ"]
+  TAIL --> ASM["⑧ 组装：CtorKnownFixup → ZbcFile → ZpkgBuilder → 内存 ZpkgFile"]
 ```
 
 **前置线与主编译线**（③④ 的实现集中在 `z42c.pipeline` 的 `FrontLine`，`PackageCompile.Compile` 只剩顺序骨架）：①–④ 是「源码层」——解析、脱糖、generator 改写源码、analyzer 检查源码，都只操作 AST；⑤ 起才是「编译层」，
@@ -80,7 +80,7 @@ flowchart TD
       G5 --> O["**IrOptPipeline.Run(irm, optSet)**（z42c.optimization）<br/>Inline（模块级）→ 逐函数 ConstFold · DeadBranch · LICM · CSE · CopyProp · DCE<br/>→ 逃逸分析 StackAlloc → LoopAllocReuse"]
     end
     G --> G1
-    O --> C4["CompiledModuleZ + 文件诊断"]
+    O --> C4["CompiledModule + 文件诊断"]
   end
   PAR --> RESTORE["恢复缓存的命名空间用法和诊断 → 文件快照 → using 校验与包诊断"]
 ```

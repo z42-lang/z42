@@ -46,7 +46,7 @@ sealed class PackageReplay {
         string[] saved = File.ReadAllText(this._path).Split("\n");
         if (saved.Length != 3 || saved[0] != this._key || saved[1] != Murmur3.Hash128Hex(product)) { return false; }
         if (!packed) { return true; }
-        string sidecar = ZpkgWriterZ.SidecarPath(productPath);
+        string sidecar = ZpkgWriter.SidecarPath(productPath);
         if (!File.Exists(sidecar)) { return saved[2] == "-"; }
         return saved[2] == Murmur3.Hash128Hex(File.ReadAllBytes(sidecar));
     }

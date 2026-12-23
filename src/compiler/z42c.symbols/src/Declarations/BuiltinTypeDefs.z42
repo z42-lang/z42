@@ -8,11 +8,11 @@ using Z42.Core;   // ProtocolNames —— 协议成员名的唯一 SoT（本表�
 public static class BuiltinTypeDefs {
 
     // static abstract 接口成员（INumber op_*）
-    private static ExportedMethodZ _ims(string name, string ret, string[] paramTypes, int pc) {
-        ExportedParamZ[] ps = new ExportedParamZ[pc];
+    private static ExportedMethod _ims(string name, string ret, string[] paramTypes, int pc) {
+        ExportedParam[] ps = new ExportedParam[pc];
         int i = 0;
-        while (i < pc) { ps[i] = new ExportedParamZ("p" + i.ToString(), paramTypes[i]); i = i + 1; }
-        return new ExportedMethodZ(name, ret, "public", true, false, true, pc, ps, pc);
+        while (i < pc) { ps[i] = new ExportedParam("p" + i.ToString(), paramTypes[i]); i = i + 1; }
+        return new ExportedMethod(name, ret, "public", true, false, true, pc, ps, pc);
     }
 
     private static string[] _t0() { return new string[0]; }
@@ -21,19 +21,19 @@ public static class BuiltinTypeDefs {
 
     private static string[] _t2(string a, string b) { string[] r = new string[2]; r[0] = a; r[1] = b; return r; }
 
-    private static ExportedInterfaceZ _iface(string name, string[] tps, int tpc, ExportedMethodZ[] ms, int mc) {
-        return new ExportedInterfaceZ(name, ms, mc, tps, tpc);
+    private static ExportedInterface _iface(string name, string[] tps, int tpc, ExportedMethod[] ms, int mc) {
+        return new ExportedInterface(name, ms, mc, tps, tpc);
     }
 
-    internal static ExportedInterfaceZ[] _builtinInterfaces() {
-        ExportedInterfaceZ[] r = new ExportedInterfaceZ[11];
-        ExportedMethodZ[] m;
-        m = new ExportedMethodZ[3];
+    internal static ExportedInterface[] _builtinInterfaces() {
+        ExportedInterface[] r = new ExportedInterface[11];
+        ExportedMethod[] m;
+        m = new ExportedMethod[3];
         m[0] = BuiltinTypeDefs._im("Get", "TD", BuiltinTypeDefs._t0(), 0);
         m[1] = BuiltinTypeDefs._im("IsAlive", "bool", BuiltinTypeDefs._t0(), 0);
         m[2] = BuiltinTypeDefs._im("OnInvoked", "void", BuiltinTypeDefs._t0(), 0);
         r[0] = BuiltinTypeDefs._iface("ISubscription", BuiltinTypeDefs._t1("TD"), 1, m, 3);
-        m = new ExportedMethodZ[4];
+        m = new ExportedMethod[4];
         m[0] = BuiltinTypeDefs._im(ProtocolNames.Count, "int", BuiltinTypeDefs._t0(), 0);
         m[1] = BuiltinTypeDefs._im("IsEmpty", "bool", BuiltinTypeDefs._t0(), 0);
         m[2] = BuiltinTypeDefs._im("Clear", "void", BuiltinTypeDefs._t0(), 0);
@@ -43,34 +43,34 @@ public static class BuiltinTypeDefs {
         // tpc=0（非泛型），签名里的「实现方自己」写作 "Self"。此表必须与
         // z42.core/src/Protocols/*.z42 的声明**逐字锁步**，否则冷启动 prelude 与真实
         // 元数据打架。
-        m = new ExportedMethodZ[1];
+        m = new ExportedMethod[1];
         m[0] = BuiltinTypeDefs._im("CompareTo", "int", BuiltinTypeDefs._t1("Self"), 1);
         r[2] = BuiltinTypeDefs._iface("IComparable", BuiltinTypeDefs._t0(), 0, m, 1);
-        m = new ExportedMethodZ[1];
+        m = new ExportedMethod[1];
         m[0] = BuiltinTypeDefs._im("Compare", "int", BuiltinTypeDefs._t2("T", "T"), 2);
         r[3] = BuiltinTypeDefs._iface("IComparer", BuiltinTypeDefs._t1("T"), 1, m, 1);
-        m = new ExportedMethodZ[1];
+        m = new ExportedMethod[1];
         m[0] = BuiltinTypeDefs._im(ProtocolNames.Dispose, "void", BuiltinTypeDefs._t0(), 0);
         r[4] = BuiltinTypeDefs._iface("IDisposable", BuiltinTypeDefs._t0(), 0, m, 1);
-        m = new ExportedMethodZ[1];
+        m = new ExportedMethod[1];
         m[0] = BuiltinTypeDefs._im(ProtocolNames.GetEnumerator, "IEnumerator", BuiltinTypeDefs._t0(), 0);
         r[5] = BuiltinTypeDefs._iface("IEnumerable", BuiltinTypeDefs._t1("T"), 1, m, 1);
-        m = new ExportedMethodZ[2];
+        m = new ExportedMethod[2];
         m[0] = BuiltinTypeDefs._im(ProtocolNames.MoveNext, "bool", BuiltinTypeDefs._t0(), 0);
         m[1] = BuiltinTypeDefs._im(ProtocolNames.GetterPrefix + ProtocolNames.Current, "T", BuiltinTypeDefs._t0(), 0);
         r[6] = BuiltinTypeDefs._iface("IEnumerator", BuiltinTypeDefs._t1("T"), 1, m, 2);
-        m = new ExportedMethodZ[2];
+        m = new ExportedMethod[2];
         m[0] = BuiltinTypeDefs._im("Equals", "bool", BuiltinTypeDefs._t2("T", "T"), 2);
         m[1] = BuiltinTypeDefs._im("GetHashCode", "int", BuiltinTypeDefs._t1("T"), 1);
         r[7] = BuiltinTypeDefs._iface("IEqualityComparer", BuiltinTypeDefs._t1("T"), 1, m, 2);
-        m = new ExportedMethodZ[2];
+        m = new ExportedMethod[2];
         m[0] = BuiltinTypeDefs._im("Equals", "bool", BuiltinTypeDefs._t1("Self"), 1);
         m[1] = BuiltinTypeDefs._im("GetHashCode", "int", BuiltinTypeDefs._t0(), 0);
         r[8] = BuiltinTypeDefs._iface("IEquatable", BuiltinTypeDefs._t0(), 0, m, 2);
-        m = new ExportedMethodZ[1];
+        m = new ExportedMethod[1];
         m[0] = BuiltinTypeDefs._im("ToString", "string", BuiltinTypeDefs._t1("string"), 1);
         r[9] = BuiltinTypeDefs._iface("IFormattable", BuiltinTypeDefs._t0(), 0, m, 1);
-        m = new ExportedMethodZ[5];
+        m = new ExportedMethod[5];
         // INumber 五方法是 static abstract 接口成员（C# 11 形态）：flags = static|abstract（=5，非 virtual）
         m[0] = BuiltinTypeDefs._ims("op_Add", "Self", BuiltinTypeDefs._t2("Self", "Self"), 2);
         m[1] = BuiltinTypeDefs._ims("op_Subtract", "Self", BuiltinTypeDefs._t2("Self", "Self"), 2);
@@ -81,25 +81,25 @@ public static class BuiltinTypeDefs {
         return r;
     }
 
-    public static ExportedEnumZ[] _builtinEnums() {
-        ExportedEnumMemberZ[] mems = new ExportedEnumMemberZ[2];
-        mems[0] = new ExportedEnumMemberZ("Weak", 0L);
-        mems[1] = new ExportedEnumMemberZ("Strong", 1L);
-        ExportedEnumZ[] r = new ExportedEnumZ[1];
-        r[0] = new ExportedEnumZ("GCHandleType", mems, 2);
+    public static ExportedEnum[] _builtinEnums() {
+        ExportedEnumMember[] mems = new ExportedEnumMember[2];
+        mems[0] = new ExportedEnumMember("Weak", 0L);
+        mems[1] = new ExportedEnumMember("Strong", 1L);
+        ExportedEnum[] r = new ExportedEnum[1];
+        r[0] = new ExportedEnum("GCHandleType", mems, 2);
         return r;
     }
 
     // Action×5（0..4 参）/ Func×5（R 殿后）/ Predicate；参数名 arg{i}；container 均无
-    private static ExportedDelegateZ _del(string name, string ret, string[] tps, int tpc, int argc, string[] argTypes) {
-        ExportedParamZ[] ps = new ExportedParamZ[argc];
+    private static ExportedDelegate _del(string name, string ret, string[] tps, int tpc, int argc, string[] argTypes) {
+        ExportedParam[] ps = new ExportedParam[argc];
         int i = 0;
-        while (i < argc) { ps[i] = new ExportedParamZ("arg" + i.ToString(), argTypes[i]); i = i + 1; }
-        return new ExportedDelegateZ(name, ret, ps, argc, tps, tpc, false, "");
+        while (i < argc) { ps[i] = new ExportedParam("arg" + i.ToString(), argTypes[i]); i = i + 1; }
+        return new ExportedDelegate(name, ret, ps, argc, tps, tpc, false, "");
     }
 
-    public static ExportedDelegateZ[] _builtinDelegates() {
-        ExportedDelegateZ[] r = new ExportedDelegateZ[14];
+    public static ExportedDelegate[] _builtinDelegates() {
+        ExportedDelegate[] r = new ExportedDelegate[14];
         string[] t = BuiltinTypeDefs._t0();
         r[0] = BuiltinTypeDefs._del("Action", "void", t, 0, 0, t);
         r[1] = BuiltinTypeDefs._del("Action", "void", BuiltinTypeDefs._t1("T"), 1, 1, BuiltinTypeDefs._t1("T"));
@@ -128,12 +128,12 @@ public static class BuiltinTypeDefs {
         return r;
     }
 
-    // ExportedMethodZ 构造快捷方式（public + virtual + abstract，flags=6，minArg=参数数）。
+    // ExportedMethod 构造快捷方式（public + virtual + abstract，flags=6，minArg=参数数）。
     // 本类（内建接口面）与 Exports 的 ClassExtractor（接口方法）共用 —— 放在语义层这一侧，导出层反过来引用它。
-    public static ExportedMethodZ _im(string name, string ret, string[] paramTypes, int pc) {
-        ExportedParamZ[] ps = new ExportedParamZ[pc];
+    public static ExportedMethod _im(string name, string ret, string[] paramTypes, int pc) {
+        ExportedParam[] ps = new ExportedParam[pc];
         int i = 0;
-        while (i < pc) { ps[i] = new ExportedParamZ("p" + i.ToString(), paramTypes[i]); i = i + 1; }
-        return new ExportedMethodZ(name, ret, "public", false, true, true, pc, ps, pc);
+        while (i < pc) { ps[i] = new ExportedParam("p" + i.ToString(), paramTypes[i]); i = i + 1; }
+        return new ExportedMethod(name, ret, "public", false, true, true, pc, ps, pc);
     }
 }

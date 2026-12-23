@@ -20,7 +20,7 @@ public static class ZsymReader {
         var vc = new ZpkgCursor(data, 4);
         int major = vc.U16();
         int minor = vc.U16();
-        if (major != ZpkgWriterZ.Major || minor != ZpkgWriterZ.Minor) { return null; }
+        if (major != ZpkgWriter.Major || minor != ZpkgWriter.Minor) { return null; }
         var c = new ZpkgCursor(data, 8);
         int flags = c.U16();
         int secCount = c.U16();

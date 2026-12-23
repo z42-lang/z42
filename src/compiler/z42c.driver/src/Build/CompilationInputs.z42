@@ -41,7 +41,7 @@ CompileInputs _fillCompileInputs(BuildSourcesOut sources, SourceInputs input, Co
     if (declared == null) { return null; }
     CompileInputs cin = new CompileInputs();
     cin.SourceRoot = sources.ProjectDir;
-    // 🔴 cin.Files 必须是**真实路径**，不能换成显示名：它直接成为 `ZbcFileZ.SourceFile`
+    // 🔴 cin.Files 必须是**真实路径**，不能换成显示名：它直接成为 `ZbcFile.SourceFile`
     // （PackageCompile.z42 `string rel = files[i]`）进而进入 zpkg，由 `_stabilizeSourceIdentity`
     // 按 projectDir 相对化来保证「同一份源换目录编出的字节相同」。换成 cwd 相对的显示名后，
     // 那次相对化会因前缀不匹配而失效 ⇒ 可复现 build_id 判红。
@@ -70,7 +70,7 @@ CompileInputs _fillCompileInputs(BuildSourcesOut sources, SourceInputs input, Co
     // 1c 携带：[plugins.export] → PLGS 段条目（PluginCarry.Resolve，dev 快路径 / release 验产物）。
     // 解析失败判构建失败——携带是发布承诺，钉不进就别让 lib 过。
     if (pm.PluginExportCount > 0) {
-        PluginCarryZ[] carried = PluginCarry.Resolve(pm, sources.ProjectDir, isRelease);
+        CarriedPlugin[] carried = PluginCarry.Resolve(pm, sources.ProjectDir, isRelease);
         if (carried == null) { return null; }
         cin.CarriedPlugins = carried; cin.CarriedCount = carried.Length;
     }

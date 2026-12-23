@@ -9,9 +9,9 @@ public interface IZpkgModuleScheduler {
 }
 
 public sealed class ZpkgModuleEncoder {
-    ZpkgFileZ _zpkg; ZbcStringPool _pool; bool _isRelease;
+    ZpkgFile _zpkg; ZbcStringPool _pool; bool _isRelease;
     internal ByteWriter[] Func; internal ByteWriter[] Type; internal ByteWriter[] Dbug; internal ByteWriter[] Regt;
-    internal ZpkgModuleEncoder(ZpkgFileZ zpkg, ZbcStringPool pool, bool isRelease) {
+    internal ZpkgModuleEncoder(ZpkgFile zpkg, ZbcStringPool pool, bool isRelease) {
         this._zpkg = zpkg; this._pool = pool; this._isRelease = isRelease;
         int n = zpkg.ModuleCount;
         this.Func = new ByteWriter[n]; this.Type = new ByteWriter[n]; this.Dbug = new ByteWriter[n];

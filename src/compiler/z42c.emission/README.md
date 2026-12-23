@@ -3,7 +3,7 @@
 ## 职责
 代码生成 + 编译编排：把 [`z42c.semantics`](../z42c.semantics/README.md) 产出的 `Bound` 树降成 IR（`IrGen` /
 各 `*Emitter` / IR 级合成），出 IR 后交 [`z42c.optimization`](../z42c.optimization/README.md) 的 IR 优化管线；
-并把「前端 + 代码生成」串成单文件 / 包编译的门面（`IrDump`、`PackageCompilation`、`CuCompile`），产出 `.zbc` 字节与 `CompiledModuleZ` 束。
+并把「前端 + 代码生成」串成单文件 / 包编译的门面（`IrDump`、`PackageCompilation`、`CuCompile`），产出 `.zbc` 字节与 `CompiledModule` 束。
 **只处理通过检查的程序**：本 CU 或包的收集期有错误就不进代码生成（`CuCompile.GenerateIfClean`）。
 
 **不做**：符号收集与声明校验（`z42c.symbols`）、绑定、类型检查和 TSIG 导出面提取（`z42c.semantics`）；IR → IR 优化
@@ -19,7 +19,7 @@
 |------|------|
 | 源 → IR 文本 dump | `IrDump.DumpFunc` / `DumpModule` / `DumpFuncOpt` / `DumpModuleOpt` |
 | 源 → zbc | `IrDump.ZbcBytes*` / `DumpZbcHex*` / `BuildModuleD*`（driver `--emit-zbc` / `--dump-ir`）|
-| 包编译 | `PackageCompilation` 收集声明，`Emit` 返回 `CompiledModuleZ[]`。一次性入口为 `IrDump.BuildPackage` 和 `BuildPackageCus` |
+| 包编译 | `PackageCompilation` 收集声明，`Emit` 返回 `CompiledModule[]`。一次性入口为 `IrDump.BuildPackage` 和 `BuildPackageCus` |
 | 有错不生成 | `CuCompile.GenerateIfClean(gen, cu, model, optSet)` |
 | Bound → IR 模块 | `new IrGen().Generate(cu, model, optSet)`（末尾调 `IrOptPipeline.Run`）|
 | 闭包捕获与写回 | `IRBuilder/Expressions/ExprEmitter.Captures.z42` 的 `_emitCapturesInto` 和 `_capturePlace` 处理 lambda 与局部函数的快照和可写存储 |
@@ -86,7 +86,7 @@
 | `src/PackageCompilation.z42` | 全包收集、约束和字段推导、union 检查、准备共享布局与泛型体，逐文件并行发射并汇总诊断 |
 | `src/CuCompile.z42` | 单个编译单元的绑定、发射和 partial 碎片合并。单文件入口也负责检查 union |
 | `src/Compilation/CuPreprocess.z42` | **CU 预处理 + 命名空间遮蔽/作用域解析辅助**：global using 注入（`_injectGlobalUsings`）、file-scoped using 强制（`_enforceFileScope`→E0436）、活跃 ns 集（`_activeNamespaces`，static call using-scoped 消歧）、local-wins 遮蔽剔除（`_filterShadowedFuncs`）、文件 stem（`_stem`） |
-| `src/Compilation/CompiledModuleZ.z42` | 带依赖编译的产物束：`Module`/`Exported`/按条保留的诊断（`DiagAt` 取条，`DiagMsgs()` 按需渲染成行）/`Namespace`/`Usings`/`UsedDepNs`/`ErrorCount`。独立数据文件，跨包消费透明 |
+| `src/Compilation/CompiledModule.z42` | 带依赖编译的产物束：`Module`/`Exported`/按条保留的诊断（`DiagAt` 取条，`DiagMsgs()` 按需渲染成行）/`Namespace`/`Usings`/`UsedDepNs`/`ErrorCount`。独立数据文件，跨包消费透明 |
 | `src/IRBuilder/Metadata/SigTypeNames.z42` | 已解析类型 → SIGS 签名拼写（类 / 接口 / enum 写 FQN，构造泛型与实例化接口带实参）；方法签名与 extern / abstract 桩共用 |
 | `src/IRBuilder/Calls/CallEmitter.z42`（+ `.New`）/ `StmtEmitter.z42`（+ `.Switch`） / `OperatorEmitter.z42` / `TypeOpEmitter.z42` / `StubEmitter.z42` | 调用 / 语句 / 运算符（含 record `==` 拦截脱糖）/ is·as·cast / 桩函数 的 IR 发射 |
 | `src/IRBuilder/Metadata/ClassDescBuilder.z42`（+ `.GenericInst` / `.AttrRefs`）/ `ExprEmitter.GenericInst.z42` / `GenericBodySrc.z42` / `IrGenFacts.z42` | 类描述构建 / 泛型实例化发射 / 泛型体源 / 发射期 IR 助手（类型标签、方法标志、形参元数据）|

@@ -82,7 +82,7 @@ int _buildWithLayout(string tomlPath, bool isRelease, string outputDirOverride, 
     if (probe is BuildProbe.Incremental(cached)) { prep = cached; }
     // ── ⑨ parse-all（增量复用 prep.Cus / 全量 ParseAllTk）──
     ParseAllOut pa = _parseAllSources(srcs, dispSrcs, sh.Texts, prep, feats);
-    NameListZ[] metaIdents = pa.Idents; NameSurfacesZ[] metaSurfaces = pa.Surfaces;
+    NameList[] metaIdents = pa.Idents; NameSurfaces[] metaSurfaces = pa.Surfaces;
     // ── ⑩ 编译核心：依赖存在性校验 → cached meta 回填 → CompileInputs → PackageCompile.Compile ──
     CompileInputs cin = _fillCompileInputs(sr, sh, pa.Cus, prep, isRelease, fix, ld, pl, kn, internalOf);
     if (cin == null) { return ExitCode.BuildError; }

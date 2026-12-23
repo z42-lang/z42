@@ -15,10 +15,10 @@ public sealed class PackageCompilation {
     private string[] _files;
     private int _count;
     private DiagnosticBag _diags;
-    private ExportedFuncZ[] _functions;
+    private ExportedFunc[] _functions;
     private IrModule[] _cached;
     private CuBinding[] _bindings;
-    private CompiledModuleZ[] _results;
+    private CompiledModule[] _results;
 
     internal SymbolTable Symbols;
     internal DependencyIndex Deps;
@@ -48,7 +48,7 @@ public sealed class PackageCompilation {
         if (count > 0) { CuCompile.CheckUnionEmission(this.Symbols, this._diags, cus[0].Span); }
     }
 
-    public CompiledModuleZ[] Emit(DependencyIndex deps, bool release, IrModule[] cached, int optSet,
+    public CompiledModule[] Emit(DependencyIndex deps, bool release, IrModule[] cached, int optSet,
                                   bool upstreamErrors, StrMap debugSources) {
         this.Deps = deps;
         this.IsRelease = release;
@@ -59,7 +59,7 @@ public sealed class PackageCompilation {
         this.LocalClasses = LocalClassSet.Build(this._cus, this._count, this.Symbols);
 
         // 导出依赖全包自由函数，即使所有 IR 都命中也要重建。
-        var funcs = new List<ExportedFuncZ>();
+        var funcs = new List<ExportedFunc>();
         bool anyFresh = false;
         for (int i = 0; i < this._count; i++) {
             if (cached == null || cached[i] == null) { anyFresh = true; }
@@ -67,7 +67,7 @@ public sealed class PackageCompilation {
         }
         this._functions = funcs.ToArray();
         if (anyFresh) { this._prepareBindings(); }
-        this._results = new CompiledModuleZ[this._count];
+        this._results = new CompiledModule[this._count];
         Parallel.ForThreads(0, this._count, (int i) => { this._emitOne(i); }, ParallelConfig.Jobs(this._count));
         this._distributeDiagnostics();
         return this._results;
@@ -101,7 +101,7 @@ public sealed class PackageCompilation {
         var cu = this._cus[i];
         if (this._cached != null && this._cached[i] != null) {
             string[] us = IrDump.UsingsOf(cu);
-            this._results[i] = new CompiledModuleZ(this._cached[i], cu.HasNamespace ? cu.Namespace : "",
+            this._results[i] = new CompiledModule(this._cached[i], cu.HasNamespace ? cu.Namespace : "",
                 us, us.Length, new string[0], 0, 0);
         } else {
             this._results[i] = CuCompile._compileCu(cu, this._files[i], this, this._bindings[i]);

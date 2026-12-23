@@ -171,7 +171,7 @@ public static class CuCompile {
         return new CuBinding(model, diags, checker.UsedNs);
     }
 
-    internal static CompiledModuleZ _compileCu(CompilationUnit cu, string file, PackageCompilation pkg, CuBinding binding) {
+    internal static CompiledModule _compileCu(CompilationUnit cu, string file, PackageCompilation pkg, CuBinding binding) {
         if (binding == null) { binding = CuCompile.Bind(cu, pkg.Symbols); }
         var diags = binding.Diags;
         var model = binding.Model;
@@ -199,7 +199,7 @@ public static class CuCompile {
         string ns = "";
         if (cu.HasNamespace) { ns = cu.Namespace; }
         // deterministic-zpkg-deps：DEPS 的输入 = 本文件真正引用到的导入符号（带归属包），见 `DepRefsOf`。
-        var cm2 = new CompiledModuleZ(irm, ns, usings, usings.Length, depRefs, depRefs.Length, 0);
+        var cm2 = new CompiledModule(irm, ns, usings, usings.Length, depRefs, depRefs.Length, 0);
         cm2.UsedNs = binding.UsedNs.ToArray();   // using-csharp-rules PR-2
         cm2.AddAll(diags);
         return cm2;

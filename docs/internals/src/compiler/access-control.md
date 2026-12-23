@@ -119,7 +119,7 @@ split 辅助类（Parser/DeclParser/MemberParser/TypeParser 等）的**同包互
 `internal`，显式修饰符优先（与成员级 `_vis` 同款「最小封闭作用域」）。可见性存内存态 `Z42ClassType.Visibility`
 （本地类由 `SymbolCollector` 从 `Mods` 设，imported 类由 `ImportedSymbolLoader` 从 zbc 可见性字节还原）。
 **跨包 internal 类强制**：可见性经 zbc 1.33/zpkg 0.38 TYPE 记录可见性字节序列化（链路
-`IrClassDesc.Visibility → ZbcWriter → ZbcReader → TsigReconcile._visStr → ExportedClassZ.Visibility →
+`IrClassDesc.Visibility → ZbcWriter → ZbcReader → TsigReconcile._visStr → ExportedClass.Visibility →
 ImportedSymbolLoader → Z42ClassType.Visibility`），故 imported internal 类的 `CheckTypeRef` internal 分支
 （`IsImported` → E0404 `from another package`）生效。
 
@@ -161,7 +161,7 @@ z42c/stdlib 自身无嵌套类越界引用 → `gen1==gen2` 保持）。`CheckTy
 `Z42InterfaceType` 与 `Z42ClassType` 对称加 `Visibility` + `IsImported`。接口经 `ClassDescBuilder._interfaceDesc`
 产同一 `IrClassDesc`（Flags bit4），走同一 TYPE 记录——`WriteU8(cd.Visibility)` 对每条记录无条件写，
 故接口 TYPE 本就携带该字节。6 处接口分支写入/还原真实可见性：`SymbolCollector._passInterfaces`
-（从 `Mods`）、`_interfaceDesc`（emit）、`ExportedInterfaceZ.Visibility` + `TsigReconcile._rebuildInterface`
+（从 `Mods`）、`_interfaceDesc`（emit）、`ExportedInterface.Visibility` + `TsigReconcile._rebuildInterface`
 （跨包 round-trip）、`ImportedSymbolLoader`（传播）、`CheckTypeRef` 接口分支。跨包引用 internal 接口 → E0404。
 
 ### ③ 顶层声明拒绝 private/protected（E0442）

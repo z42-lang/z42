@@ -14,7 +14,7 @@
 //
 // **跨包约束（add-associated-types PR-1）**：此前「跨包 100% 不校验」——`ClassConstraints` 的唯一
 // 写入点只遍历本包 CU 的 ClassDecl，导入类型全程不碰，`Check` 第一行 `HasConstraints` 即返回。
-// 现已接通：zbc TYPE 段的约束 bundle → ZbcReader → TsigReconcile → ExportedClassZ →
+// 现已接通：zbc TYPE 段的约束 bundle → ZbcReader → TsigReconcile → ExportedClass →
 // ImportedSymbolLoader._constraintSetOf → SymbolTable.ClassConstraints（键 = 类的 FQN，见 SymbolTable.ClassConstraintKey）。
 // 本包与导入走**同一个** _checkBundle，判定口径完全一致。
 //

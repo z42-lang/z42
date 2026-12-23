@@ -25,7 +25,7 @@ public sealed class ZpkgSectionList {
     }
 }
 
-public static class ZpkgWriterZ {
+public static class ZpkgWriter {
     // 版本（须与 Rust reader 的 ZPKG_VERSION_* 一致；strict-pin。bump 清单见 docs/internals/src/devinfra/format-bump.md）。
     public static int Major = 0;
     public static int Minor = 60;   // 内嵌 zbc 1.54；FILE 只索引散装 zbc；MODS、DEPS 和 IMPL 去重。
@@ -52,18 +52,18 @@ public static class ZpkgWriterZ {
 
 
     // 主 zpkg（不含 BLID/sidecar）。debug 单包 / 测试用；release strip 走 WritePackedWithSidecar。
-    public static ByteWriter WritePacked(ZpkgFileZ zpkg, bool isRelease) {
+    public static ByteWriter WritePacked(ZpkgFile zpkg, bool isRelease) {
         ZpkgSectionList s = ZpkgSections.Build(zpkg, new PackedPayload(isRelease, null));
         return ZpkgSections.Assemble(s.Tags, s.Datas, s.SecCount, s.Flags);
     }
 
     // release → strip：主 zpkg MODS dbug_len=0（_buildSectionList isRelease 已保证）+ 末尾 BLID +
     // 配套 .zsym sidecar。debug → 主包内联 DBUG、无 sidecar。镜像 C# ZpkgWriter.WritePacked(stripSymbols)。
-    public static ZpkgWriteResult WritePackedWithSidecar(ZpkgFileZ zpkg, bool isRelease) {
-        return ZpkgWriterZ.WritePackedWithSidecar(zpkg, isRelease, null);
+    public static ZpkgWriteResult WritePackedWithSidecar(ZpkgFile zpkg, bool isRelease) {
+        return ZpkgWriter.WritePackedWithSidecar(zpkg, isRelease, null);
     }
 
-    public static ZpkgWriteResult WritePackedWithSidecar(ZpkgFileZ zpkg, bool isRelease, IZpkgModuleScheduler scheduler) {
+    public static ZpkgWriteResult WritePackedWithSidecar(ZpkgFile zpkg, bool isRelease, IZpkgModuleScheduler scheduler) {
         ZpkgSectionList s = ZpkgSections.Build(zpkg, new PackedPayload(isRelease, scheduler));
         if (!isRelease) {
             byte[] mainDbg = ZpkgSections.Assemble(s.Tags, s.Datas, s.SecCount, s.Flags).ToBytes();
@@ -75,7 +75,7 @@ public static class ZpkgWriterZ {
         ByteWriter[] sdatas = new ByteWriter[n + 1];
         int i = 0;
         while (i < n) { stags[i] = s.Tags[i]; sdatas[i] = s.Datas[i]; i = i + 1; }
-        stags[n] = "BLID"; sdatas[n] = ZpkgWriterZ._zeros(16);
+        stags[n] = "BLID"; sdatas[n] = ZpkgWriter._zeros(16);
         byte[] mainBytes = ZpkgSections.Assemble(stags, sdatas, n + 1, s.Flags).ToBytes();
         // build_id = MurmurHash3 x86_128 over 主字节（末尾 16B BLID 占位为零）。
         // 非密码学 —— build_id 只做「zpkg ↔ zsym 配对识别」，不参与信任决策，Rust 侧只读取

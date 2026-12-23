@@ -34,7 +34,7 @@ public sealed class CacheFixture {
             this.Sources[i] = Path.Join(root, "F" + i.ToString() + ".z42");
             this.Hashes[i] = ZpkgBuilder.SourceHashHex(texts[i]); i = i + 1;
         }
-        CompiledModuleZ[] cms = new CompiledModuleZ[count];
+        CompiledModule[] cms = new CompiledModule[count];
         if (sharedPackage) { cms = IrDump.BuildPackage(texts, this.Sources, count, null, null, false); }
         else {
             i = 0;
@@ -42,10 +42,10 @@ public sealed class CacheFixture {
                 cms[i] = IrDump.BuildModuleD(texts[i], this.Sources[i], null, null); i = i + 1;
             }
         }
-        ZbcFileZ[] mods = new ZbcFileZ[count]; string[] zbcHashes = new string[count]; i = 0;
+        ZbcFile[] mods = new ZbcFile[count]; string[] zbcHashes = new string[count]; i = 0;
         while (i < count) {
             if (cms[i].ErrorCount != 0) { throw new Exception("cache fixture source failed: " + String.ConcatParts(cms[i].DiagMsgs(), cms[i].DiagCount)); }
-            mods[i] = new ZbcFileZ(this.Sources[i], this.Hashes[i], cms[i].Namespace, cms[i].Usings, cms[i].UsingCount, cms[i].Module);
+            mods[i] = new ZbcFile(this.Sources[i], this.Hashes[i], cms[i].Namespace, cms[i].Usings, cms[i].UsingCount, cms[i].Module);
             zbcHashes[i] = IncrementalCompilation.WriteCacheZbc(this.Cache, root, this.Sources[i], cms[i].Module);
             this.Expected[i] = Std.Hashing.Murmur3.Hash128Hex(ZbcWriter.Write(cms[i].Module).ToBytes()); i = i + 1;
         }

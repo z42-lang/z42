@@ -12,7 +12,7 @@ namespace Z42.Pipeline;
 using Z42.Core;
 using Z42.Syntax;
 using Z42.Symbols;   // ImportedSymbols
-using Z42.Package;    // ZpkgWriterZ（格式版本）
+using Z42.Package;    // ZpkgWriter（格式版本）
 using Z42.Generators;
 using Z42.Analyzers;
 
@@ -24,7 +24,7 @@ public sealed class FrontLineResult {
     public string[] GenFiles; public string[] GenTexts; public int GenCount;
     // generator 护栏（E0448）+ handler zpkg 加载失败（E0493）：调用方并入首个 CU。
     public DiagnosticBag Diags;
-    // analyzer 诊断按 CU 暂存（null = 该 CU 无诊断）：此时 CompiledModuleZ 还不存在，调用方在
+    // analyzer 诊断按 CU 暂存（null = 该 CU 无诊断）：此时 CompiledModule 还不存在，调用方在
     // E0436 / exe 入口检查之后并入对应 CU。
     public DiagnosticBag[] AnalyzerDiags;
     // 两个 loader 打的是同一批 zpkg、同一个加载入口，失败必然同时失败 ⇒ generator 侧失败即 false，
@@ -233,8 +233,8 @@ public static class FrontLine {
             var header = ZpkgHeader.Read(p);
             if (header != null && !header.IsCurrent()) {
                 note = note + "。`" + p + "` 是 zpkg " + header.Major.ToString() + "." + header.Minor.ToString()
-                     + " 格式，而本编译器只认 " + ZpkgWriterZ.Major.ToString() + "."
-                     + ZpkgWriterZ.Minor.ToString()
+                     + " 格式，而本编译器只认 " + ZpkgWriter.Major.ToString() + "."
+                     + ZpkgWriter.Minor.ToString()
                      + " —— 它由**另一代编译器**编出，用当前工具链重建该 handler 工程";
             }
         }

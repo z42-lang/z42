@@ -32,10 +32,10 @@ using Z42.Core;
 using Z42.Package;
 
 // 名字表（token 集 / 定义名集；z42 无嵌套数组字段 → 专用小类）。
-public sealed class NameListZ {
+public sealed class NameList {
     public string[] Items;
     public int      Count;
-    public NameListZ(string[] items, int count) { this.Items = items; this.Count = count; }
+    public NameList(string[] items, int count) { this.Items = items; this.Count = count; }
 }
 
 // 文件级 probe 结论。Fresh[i] 与 srcs[i] 对齐；Metas[i] 仅 !Fresh[i] 时有效。
@@ -60,7 +60,7 @@ public sealed class IncrFilePlan {
 public static class IncrementalBuild {
 
     // ① 失效种子（hash/条目/清单级；闭包由 ② Close 在 parse 后补）。
-    // hashes[i] = 源文本指纹（`ZpkgBuilder.SourceHashHex`；调用方算一次三处复用——probe/ZbcFileZ/meta）。
+    // hashes[i] = 源文本指纹（`ZpkgBuilder.SourceHashHex`；调用方算一次三处复用——probe/ZbcFile/meta）。
     public static IncrFilePlan ProbeFiles(string[] srcs, string[] hashes, int n,
                                           string projectDir, string cacheDir, string depsId) {
         bool debug = (Environment.GetEnvironmentVariable("Z42_INCR_DEBUG", "")) == "1";
@@ -116,11 +116,11 @@ public static class IncrementalBuild {
     //   seedChanged   = 种子失效文件里指纹变了/新增/删除的名字（调用方 diff 得出）
     // 每个变化名字仅处理一次；反向索引只访问使用它的文件。
     public static void Close(IncrFilePlan plan, string[] srcs, string projectDir,
-                             NameListZ[] tokens, NameListZ[] surfIdents, NameListZ[] names,
-                             NameListZ seedChanged) {
+                             NameList[] tokens, NameList[] surfIdents, NameList[] names,
+                             NameList seedChanged) {
         if (seedChanged.Count == 0) { plan.AllCached = plan.FreshCount == 0; return; }
         // 常见的体内修改或单跳影响无需建立全量反向索引。
-        NameListZ pending = IncrementalBuild._firstWave(plan, srcs, projectDir, tokens, surfIdents, names, seedChanged);
+        NameList pending = IncrementalBuild._firstWave(plan, srcs, projectDir, tokens, surfIdents, names, seedChanged);
         if (pending == null || plan.FreshCount == plan.Total) { plan.AllCached = plan.FreshCount == 0; return; }
         InvalidationQueue work = new InvalidationQueue(plan, srcs, projectDir, names);
         int i = 0;
@@ -135,9 +135,9 @@ public static class IncrementalBuild {
     }
 
     // 先按文件顺序扫描一轮；仅新增传播名字时才需要队列继续闭包。
-    private static NameListZ _firstWave(IncrFilePlan plan, string[] srcs, string projectDir,
-                                       NameListZ[] tokens, NameListZ[] surface, NameListZ[] names,
-                                       NameListZ seedChanged) {
+    private static NameList _firstWave(IncrFilePlan plan, string[] srcs, string projectDir,
+                                       NameList[] tokens, NameList[] surface, NameList[] names,
+                                       NameList seedChanged) {
         StrMap changed = new StrMap();
         int c = 0;
         while (c < seedChanged.Count) { changed.Put(seedChanged.Items[c], seedChanged); c = c + 1; }
@@ -164,11 +164,11 @@ public static class IncrementalBuild {
         }
         if (changed.Count() == initial) { return null; }
         string[] keys = changed.Keys();
-        return new NameListZ(keys, changed.Count());
+        return new NameList(keys, changed.Count());
     }
 
     // 命中「别人的」已变名字：跳过本文件自己定义的名字（见 spread 处的说明）。
-    private static bool _hitsExternal(NameListZ list, NameListZ own, StrMap changed) {
+    private static bool _hitsExternal(NameList list, NameList own, StrMap changed) {
         if (list == null) { return false; }
         StrMap mine = new StrMap();
         int k = 0;
@@ -181,7 +181,7 @@ public static class IncrementalBuild {
         return false;
     }
 
-    private static bool _hits(NameListZ list, StrMap changed) {
+    private static bool _hits(NameList list, StrMap changed) {
         if (list == null) { return false; }
         int i = 0;
         while (i < list.Count) {
@@ -191,7 +191,7 @@ public static class IncrementalBuild {
         return false;
     }
 
-    private static string _firstHit(NameListZ list, StrMap changed) {
+    private static string _firstHit(NameList list, StrMap changed) {
         if (list == null) { return "?"; }
         int i = 0;
         while (i < list.Count) {

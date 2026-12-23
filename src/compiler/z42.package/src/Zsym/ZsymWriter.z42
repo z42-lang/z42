@@ -31,7 +31,7 @@ internal static class ZsymWriter {
 
     // sidecar zpkg：独立 symPool（namespace + DBUG 串 + per-func frame-name key）+ MDBG + BLID。
     // flags = Packed|SymOnly（1|4=5）。不可作工程包加载（ZsymReader.Read 专读）。
-    internal static byte[] Write(ZpkgFileZ zpkg, byte[] buildId) {
+    internal static byte[] Write(ZpkgFile zpkg, byte[] buildId) {
         var symPool = new ZbcStringPool();
         // namespaces（全模块）→ DBUG 串（file 路径 + 局部变量名）+ 每函数 frame-name key
         //（add-offline-symbolication B：.zsym 自足，per-func 嵌 FQN(带签名) → 离线名→行表）。

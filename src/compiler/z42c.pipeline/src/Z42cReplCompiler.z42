@@ -87,7 +87,7 @@ public class Z42cReplCompiler : IReplCompiler {
         }
         // 结果打包：成功 → packed 字节；失败 → 空字节 + 原始诊断（调用方 _remapDiag 回映行号）。
         byte[] bytes;
-        if (art.ErrorCount == 0) { bytes = ZpkgWriterZ.WritePacked(art.Z, false).ToBytes(); }
+        if (art.ErrorCount == 0) { bytes = ZpkgWriter.WritePacked(art.Z, false).ToBytes(); }
         else { bytes = new byte[0]; }
         string[] diags = new string[0];
         if (art.CmCount > 0) { diags = art.Cms[0].DiagMsgs(); }
@@ -224,7 +224,7 @@ public class Z42cReplCompiler : IReplCompiler {
         // ① 已 reconcile 顶层可命名符号（类/接口/枚举/自由函数）——无 ns 过滤（已 reconcile = 已确认活跃）。
         int mi = 0;
         while (mi < sc.ExportedCount) {
-            ExportedModuleZ m = sc.Exported[mi];
+            ExportedModule m = sc.Exported[mi];
             int c = 0;  while (c < m.ClassCount)     { outp.Add(m.Classes[c].Name);                        c = c + 1; }
             int f = 0;  while (f < m.InterfaceCount) { outp.Add(m.Interfaces[f].Name);                     f = f + 1; }
             int e = 0;  while (e < m.EnumCount)      { outp.Add(m.Enums[e].Name);                          e = e + 1; }
@@ -248,20 +248,20 @@ public class Z42cReplCompiler : IReplCompiler {
         List<string> outp = new List<string>();
         int mi = 0;
         while (mi < sc.ExportedCount) {
-            ExportedModuleZ m = sc.Exported[mi];
+            ExportedModule m = sc.Exported[mi];
             int ci = 0;
             while (ci < m.ClassCount) {
-                ExportedClassZ cl = m.Classes[ci];
+                ExportedClass cl = m.Classes[ci];
                 if (cl.Name == typeName) {
                     int j = 0;
                     while (j < cl.MethodCount) {
-                        ExportedMethodZ mm = cl.Methods[j];
+                        ExportedMethod mm = cl.Methods[j];
                         if (mm.IsStatic && mm.Visibility == "public") { outp.Add(Z42cReplCompiler._cleanName(mm.Name)); }
                         j = j + 1;
                     }
                     int fj = 0;
                     while (fj < cl.FieldCount) {
-                        ExportedFieldZ fd = cl.Fields[fj];
+                        ExportedField fd = cl.Fields[fj];
                         if (fd.IsStatic && fd.Visibility == "public") { outp.Add(fd.Name); }
                         fj = fj + 1;
                     }
@@ -270,7 +270,7 @@ public class Z42cReplCompiler : IReplCompiler {
             }
             int ei = 0;
             while (ei < m.EnumCount) {
-                ExportedEnumZ en = m.Enums[ei];
+                ExportedEnum en = m.Enums[ei];
                 if (en.Name == typeName) {
                     int k = 0;
                     while (k < en.MemberCount) { outp.Add(en.Members[k].Name); k = k + 1; }
@@ -286,7 +286,7 @@ public class Z42cReplCompiler : IReplCompiler {
     private static void _ensureReconciled(DepScanResult sc, string typeName, string[] activeNs, int nsCount) {
         int mi = 0;
         while (mi < sc.ExportedCount) {
-            ExportedModuleZ m = sc.Exported[mi];
+            ExportedModule m = sc.Exported[mi];
             int ci = 0;
             while (ci < m.ClassCount) { if (m.Classes[ci].Name == typeName) { return; } ci = ci + 1; }
             int ei = 0;

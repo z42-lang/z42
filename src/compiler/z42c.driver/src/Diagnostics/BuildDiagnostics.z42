@@ -7,7 +7,7 @@ using Z42.Emission;
 
 // ── ⑪a 错误呈现（逐文件，**全部**有错 CU 报完再返回——对齐 BuildSession ⑦ 的口径）──────
 int _reportCompileErrors(CompileArtifacts art, string[] dispSrcs) {
-    CompiledModuleZ[] cms = art.Cms;
+    CompiledModule[] cms = art.Cms;
     // 🔴 循环上界必须是 **art.CmCount 而不是 srcs.Length**（fix-generated-cu-errors-invisible）：
     // generator 产出后 `cms` 是 **union**（用户 CU + 生成 CU），比 `srcs` 长。按 `srcs.Length`
     // 迭代 ⇒ **生成 CU 里的编译错误一条也不会被检查**：既不打印、也不返回 BuildError，
@@ -49,7 +49,7 @@ string _cuOrigin(string[] dispSrcs, int i) {
 }
 
 // 一个 CU 的一类诊断（错误或警告）成段：段头的条数与段内的行数一致——同文件的警告不属于错误段。
-void _reportDiagGroup(CompiledModuleZ cm, string origin, bool errors) {
+void _reportDiagGroup(CompiledModule cm, string origin, bool errors) {
     int n = cm.ErrorCount;
     if (!errors) { n = cm.DiagCount - cm.ErrorCount; }
     if (n <= 0) { return; }
@@ -64,7 +64,7 @@ void _reportDiagGroup(CompiledModuleZ cm, string origin, bool errors) {
 
 // 警告逐文件成段。不看 `ErrorCount`：有错的构建同样打——修完错再构建，不该才第一次看到别的文件的警告。
 // warning 不改退出码，只出 stderr。
-void _reportWarnings(CompiledModuleZ[] cms, int count, string[] dispSrcs) {
+void _reportWarnings(CompiledModule[] cms, int count, string[] dispSrcs) {
     int wi = 0;
     while (wi < count) {
         _reportDiagGroup(cms[wi], _cuOrigin(dispSrcs, wi), false);

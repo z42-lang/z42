@@ -23,7 +23,7 @@ using Z42.Project;   // BuildLayout.Display —— 进度行里的路径相对�
 // 生成 CU 无真实源文件 → 文件名取 `mods[i].SourceFile`（用户 CU 位置与 srcs[i] 逐字相同 ⇒ 无
 // generator 时产物字节不动；生成 CU 位置是引擎合成名，如 `__gen$Foo$augment.z42` / AddSource hint）。
 byte[] _writeIndexedDist(string distDir, string cacheDir, string projectDir, string[] srcs,
-                      ZpkgFileZ z, ZbcFileZ[] mods, int n, IncrPrep prep) {
+                      ZpkgFile z, ZbcFile[] mods, int n, IncrPrep prep) {
     string[] zbcHashes = new string[n];
     string[] rels = new string[n];
     int srcN = srcs.Length;

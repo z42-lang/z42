@@ -10,9 +10,9 @@ public static class FuncImplExtractor {
     // 提取 `impl Trait for Target { methods }`（镜像 C# ExtractImpls）。
     // target/trait 短名按本 CU 作用域解析出声明 ns → "<declNs>.<name>"，解析不到 → "<currentNs>.<name>"（fqn-tables 5d：
     // 此前查「短名 → ns」图，同短名本包覆盖导入）。
-    internal static ExportedImplZ[] _extractImpls(CompilationUnit cu, string currentNs, SymbolTable symbols) {
+    internal static ExportedImpl[] _extractImpls(CompilationUnit cu, string currentNs, SymbolTable symbols) {
         SymbolTable view = null;   // 按需建（多数文件没有 impl）
-        ExportedImplZ[] result = new ExportedImplZ[4];
+        ExportedImpl[] result = new ExportedImpl[4];
         int rc = 0;
         int i = 0;
         while (i < cu.DeclCount) {
@@ -27,12 +27,12 @@ public static class FuncImplExtractor {
                     string targetFq = target == null ? FuncImplExtractor._fqOf(targetName, currentNs, view) : target.Fqn();
                     string traitFq = FuncImplExtractor._fqOf(traitName, currentNs, view);
                     string[] argStrs = FuncImplExtractor._implArgs(implD);
-                    ExportedMethodZ[] ms = new ExportedMethodZ[implD.MethodCount];
+                    ExportedMethod[] ms = new ExportedMethod[implD.MethodCount];
                     int mc = 0;
                     for (int mj = 0; mj < implD.MethodCount; mj = mj + 1) {
                         MethodDecl md = ExportedTypeExtractor._unwrap(implD.Methods[mj]) as MethodDecl;
                         if (md != null) {
-                            ExportedMethodZ method = FuncImplExtractor._implMethod(view, md, implD.TargetParamNames);
+                            ExportedMethod method = FuncImplExtractor._implMethod(view, md, implD.TargetParamNames);
                             if (md.HasBody && target != null && md.RegKey != "") {
                                 method.ImplFunctionName = ImplTargets.FunctionName(target, targetName, md.RegKey,
                                     cu.HasNamespace ? cu.Namespace : "");
@@ -42,22 +42,22 @@ public static class FuncImplExtractor {
                         }
                     }
                     if (rc == result.Length) {
-                        ExportedImplZ[] b = new ExportedImplZ[result.Length * 2];
+                        ExportedImpl[] b = new ExportedImpl[result.Length * 2];
                         int k = 0; while (k < rc) { b[k] = result[k]; k = k + 1; }
                         result = b;
                     }
-                    result[rc] = new ExportedImplZ(targetFq, traitFq, argStrs, argStrs.Length, ms, mc);
+                    result[rc] = new ExportedImpl(targetFq, traitFq, argStrs, argStrs.Length, ms, mc);
                     rc = rc + 1;
                 }
             }
             i = i + 1;
         }
-        ExportedImplZ[] trimmed = new ExportedImplZ[rc];
+        ExportedImpl[] trimmed = new ExportedImpl[rc];
         int t = 0; while (t < rc) { trimmed[t] = result[t]; t = t + 1; }
         return trimmed;
     }
 
-    private static ExportedMethodZ _implMethod(SymbolTable view, MethodDecl method, string[] classParams) {
+    private static ExportedMethod _implMethod(SymbolTable view, MethodDecl method, string[] classParams) {
         string[] typeParams = classParams;
         if (classParams.Length > 0 && method.TypeParams.Count > 0) {
             typeParams = new string[classParams.Length + method.TypeParams.Count];
@@ -66,16 +66,16 @@ public static class FuncImplExtractor {
                 typeParams[classParams.Length + i] = method.TypeParams.Names[i];
             }
         }
-        var ps = new ExportedParamZ[method.ParamCount];
+        var ps = new ExportedParam[method.ParamCount];
         for (int i = 0; i < method.ParamCount; i = i + 1) {
             Param p = method.Params[i];
-            ps[i] = new ExportedParamZ(p.Name, FuncImplExtractor._implTypeName(view, p.Type, typeParams));
+            ps[i] = new ExportedParam(p.Name, FuncImplExtractor._implTypeName(view, p.Type, typeParams));
             Z42Type rpt = view.ResolveTypeP(p.Type, typeParams, typeParams.Length);
             ps[i].IsAsyncDelegate = (rpt is Z42FuncType) && (rpt as Z42FuncType).IsAsync;
         }
         string ret = method.IsCtor ? "void" : FuncImplExtractor._implTypeName(view, method.RetType, typeParams);
         string vis = DeclFacts.classVisStr(DeclFacts._visCode(method.ModFlags, 0));
-        ExportedMethodZ im = new ExportedMethodZ(method.Name, ret, vis, Mod.Has(method.ModFlags, Mod.Static),
+        ExportedMethod im = new ExportedMethod(method.Name, ret, vis, Mod.Has(method.ModFlags, Mod.Static),
             Mod.Has(method.ModFlags, Mod.Virtual), Mod.Has(method.ModFlags, Mod.Abstract),
             ExportedTypeExtractor._requiredCount(method.Params, method.ParamCount), ps, method.ParamCount);
         im.IsAsync = Mod.Has(method.ModFlags, Mod.Async) || method.MaySuspend;
@@ -123,12 +123,12 @@ public static class FuncImplExtractor {
     }
 
 
-    internal static ExportedFuncZ _extractFunc(MethodDecl md, string declNs, SymbolTable symbols) {
+    internal static ExportedFunc _extractFunc(MethodDecl md, string declNs, SymbolTable symbols) {
         // free-function-overloads：按 **RegKey** 精确取 THIS 重载（FunctionsByFqn 键 = QualOf(ns, RegKey)；
         // primary 的 RegKey=裸名 ⇒ 与旧的按 md.Name 取等价，字节稳定）。重载各份 RegKey 唯一 → 取到正确签名，
         // 不再像旧的按 md.Name 取到 primary 的错签名。
         MethodSymbol ms = symbols.GetFuncIn(declNs, md.RegKey);
-        ExportedParamZ[] ps = new ExportedParamZ[0];
+        ExportedParam[] ps = new ExportedParam[0];
         string ret = "void";
         int pc = 0;
         int paramsFrom = 0 - 1;
@@ -137,10 +137,10 @@ public static class FuncImplExtractor {
         if (ms != null && ms.Signature.ParamCount == md.ParamCount) {
             Z42FuncType sig = ms.Signature;
             pc = sig.ParamCount;
-            ps = new ExportedParamZ[pc];
+            ps = new ExportedParam[pc];
             int i = 0;
             while (i < pc) {
-                ps[i] = new ExportedParamZ(md.Params[i].Name, TypeNameResolver._hybridTypeName(md.Params[i].Type, sig.ParamTypes[i]));   // fix-crosspkg-named-args：源名
+                ps[i] = new ExportedParam(md.Params[i].Name, TypeNameResolver._hybridTypeName(md.Params[i].Type, sig.ParamTypes[i]));   // fix-crosspkg-named-args：源名
                 ps[i].IsAsyncDelegate = (sig.ParamTypes[i] is Z42FuncType) && (sig.ParamTypes[i] as Z42FuncType).IsAsync;
                 i = i + 1;
             }
@@ -148,17 +148,17 @@ public static class FuncImplExtractor {
             paramsFrom = sig.ParamsFrom;
         } else {
             pc = md.ParamCount;
-            ps = new ExportedParamZ[pc];
+            ps = new ExportedParam[pc];
             int i = 0;
             while (i < pc) {
-                ps[i] = new ExportedParamZ(md.Params[i].Name, TypeNameResolver.TsigTypeName(md.Params[i].Type));
+                ps[i] = new ExportedParam(md.Params[i].Name, TypeNameResolver.TsigTypeName(md.Params[i].Type));
                 i = i + 1;
             }
             ret = TypeNameResolver.TsigTypeName(md.RetType);
         }
         // free-function-overloads：导出名 = RegKey（primary=裸名→字节稳定；非-primary 带签名后缀）。
         // 导入侧 base 名可由 RegKey 剥首个 `$` 复原（标识符不含 `$`），故无需新增 TSIG 字段。
-        ExportedFuncZ ef = new ExportedFuncZ(md.RegKey, ret, ExportedTypeExtractor._requiredCount(md.Params, pc), ps, pc);
+        ExportedFunc ef = new ExportedFunc(md.RegKey, ret, ExportedTypeExtractor._requiredCount(md.Params, pc), ps, pc);
         ef.ParamsFrom = paramsFrom;
         if (ms != null && ms.Signature != null) {
             ef.IsAsync = ms.Signature.IsAsync;

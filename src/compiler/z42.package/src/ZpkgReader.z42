@@ -20,7 +20,7 @@ public sealed class ZpkgInfo {
     public int           PluginCaps;  // 头 flags 的插件能力位（见 PluginCaps）；非插件包 0
     public int           PkgKind;     // 头 flags 的包类型位（见 PkgKind；旧文件 0=lib）
     /// PLGS 段读出的携带插件表（1c）；无段 = 空数组（不是 null）。构造后赋值。
-    public PluginCarryZ[] Carried;     public int CarriedCount;
+    public CarriedPlugin[] Carried;     public int CarriedCount;
     public ZpkgInfo(string name, string version, string entry, bool isExe, bool packed,
                     string[] pool, int poolCount, ZpkgSection[] sections, int sectionCount, byte[] data) {
         this.Name = name; this.Version = version; this.Entry = entry; this.IsExe = isExe;
@@ -28,7 +28,7 @@ public sealed class ZpkgInfo {
         this.Pool = pool; this.PoolCount = poolCount;
         this.Sections = sections; this.SectionCount = sectionCount; this.Data = data;
         this.PluginCaps = 0;
-        this.Carried = new PluginCarryZ[0]; this.CarriedCount = 0;
+        this.Carried = new CarriedPlugin[0]; this.CarriedCount = 0;
     }
     public bool HasSection(string tag) { return SectionDir.Find(this.Sections, tag) != null; }
     public ZpkgSection Section(string tag) { return SectionDir.Find(this.Sections, tag); }
@@ -65,7 +65,7 @@ public static class ZpkgReader {
         string who = origin == "" ? "a .zpkg" : "`" + origin + "`";
         ConsoleError.WriteLine("warning: skipping " + who + " — it was built for z42 package format "
             + ver + ", this toolchain reads "
-            + ZpkgWriterZ.Major.ToString() + "." + ZpkgWriterZ.Minor.ToString()
+            + ZpkgWriter.Major.ToString() + "." + ZpkgWriter.Minor.ToString()
             + " (strict-pin: there is no cross-version compatibility).");
         ConsoleError.WriteLine("  A skipped package is invisible to dependency resolution, so this usually "
             + "resurfaces far from here as bogus `undefined: <Type>` / `undefined function` errors.");
@@ -93,7 +93,7 @@ public static class ZpkgReader {
         var vc = new ZpkgCursor(data, 4);
         int major = vc.U16();
         int minor = vc.U16();
-        if (major != ZpkgWriterZ.Major || minor != ZpkgWriterZ.Minor) {
+        if (major != ZpkgWriter.Major || minor != ZpkgWriter.Minor) {
             ZpkgReader._warnVersionSkew(origin, major, minor);
             return null;
         }
@@ -157,17 +157,17 @@ public static class ZpkgReader {
     //
     // PLGS 段（unify-plugin-packages 1c）：`u32 count` + 每条 { u32 name_idx; u32 ver_idx }。
     // 消费方（z42c / z42b 的携带解析）按名在插件目录定位、比对版本。无段 → 空数组。
-    public static PluginCarryZ[] ReadCarried(ZpkgInfo z) {
+    public static CarriedPlugin[] ReadCarried(ZpkgInfo z) {
         ZpkgSection s = z.Section("PLGS");
-        if (s == null) { return new PluginCarryZ[0]; }
+        if (s == null) { return new CarriedPlugin[0]; }
         var c = new ZpkgCursor(z.Data, s.Offset);
         int n = c.U32();
-        PluginCarryZ[] r = new PluginCarryZ[n];
+        CarriedPlugin[] r = new CarriedPlugin[n];
         int i = 0;
         while (i < n) {
             string name = z.Pool[c.U32()];
             string ver  = z.Pool[c.U32()];
-            r[i] = new PluginCarryZ(name, ver);
+            r[i] = new CarriedPlugin(name, ver);
             i = i + 1;
         }
         return r;
@@ -356,7 +356,7 @@ public static class ZpkgReader {
     }
 
     // The module and function ordinals are shared with MODS or FILE and SIGS.
-    internal static void ReadImplInto(ZpkgInfo z, ExportedModuleZ[] exports, ZpkgModuleSigs[] sigs) {
+    internal static void ReadImplInto(ZpkgInfo z, ExportedModule[] exports, ZpkgModuleSigs[] sigs) {
         ZpkgSection section = z.Section("IMPL");
         if (section == null) { return; }
         var c = new ZpkgCursor(z.Data, section.Offset);
@@ -367,7 +367,7 @@ public static class ZpkgReader {
             int mi = c.Varint();
             int n = c.Varint();
             if (mi <= previous || mi >= exports.Length || n <= 0) { throw new Exception("zpkg: invalid IMPL group"); }
-            var impls = new ExportedImplZ[n];
+            var impls = new ExportedImpl[n];
             int j = 0;
             while (j < n) {
                 impls[j] = ZpkgReader._readImpl(c, z.Pool, sigs[mi]);
@@ -380,13 +380,13 @@ public static class ZpkgReader {
         }
     }
 
-    private static ExportedImplZ _readImpl(ZpkgCursor c, string[] pool, ZpkgModuleSigs sigs) {
+    private static ExportedImpl _readImpl(ZpkgCursor c, string[] pool, ZpkgModuleSigs sigs) {
         string target = pool[c.U32()];
         string trait = pool[c.U32()];
         string[] args = new string[c.Varint()];
         int a = 0;
         while (a < args.Length) { args[a] = pool[c.U32()]; a = a + 1; }
-        var methods = new ExportedMethodZ[c.Varint()];
+        var methods = new ExportedMethod[c.Varint()];
         int m = 0;
         while (m < methods.Length) {
             string name = pool[c.Varint()];
@@ -394,7 +394,7 @@ public static class ZpkgReader {
             methods[m] = TsigReconcile._methodFromSig(f, name);
             m = m + 1;
         }
-        return new ExportedImplZ(target, trait, args, args.Length, methods, methods.Length);
+        return new ExportedImpl(target, trait, args, args.Length, methods, methods.Length);
     }
 
     private static IrFunction _readImplSignature(ZpkgCursor c, string[] pool, ZpkgModuleSigs sigs) {

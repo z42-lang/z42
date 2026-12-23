@@ -30,6 +30,6 @@ public sealed class ZpkgHeader {
     }
 
     public bool IsCurrent() {
-        return this.Major == ZpkgWriterZ.Major && this.Minor == ZpkgWriterZ.Minor;
+        return this.Major == ZpkgWriter.Major && this.Minor == ZpkgWriter.Minor;
     }
 }

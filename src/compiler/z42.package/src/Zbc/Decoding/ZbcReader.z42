@@ -9,7 +9,7 @@ namespace Z42.IR.BinaryFormat;
 using Z42.Package;   // unify-package-codecs：ZpkgCursor / ZpkgSection / SectionDir / StrsCodec / ConstraintCodec / SigsCodec
 
 // SIGS 条目（组装 IrFunction 用的中转）。
-public sealed class SigEntryZ {
+public sealed class SignatureEntry {
     public string   Name;
     public int      ParamCount;
     public string   RetType;
@@ -30,7 +30,7 @@ public sealed class SigEntryZ {
                                       // IrFunction 没有泛型形参 ⇒ 重新打包的 SIGS 丢掉 tp 块（z42.core 实测少 240B，下游 E0402）。
     public IrAttrRef[] Attrs; public int AttrCount;
     public IrAttrRefList[] ParamAttrs; public int ParamAttrsLen;
-    public SigEntryZ() {
+    public SignatureEntry() {
         this.Name = ""; this.ParamCount = 0; this.RetType = "void"; this.ExecMode = "Interp";
         this.IsStatic = false;
         this.Visibility = 0;
@@ -58,7 +58,7 @@ public static partial class ZbcReader {
         if (pool == null) { return null; }
         IrClassDesc[] classes = ZbcReader._readType(data, dir, pool);
         int classCount = classes.Length;
-        SigEntryZ[] sigs = ZbcReader._readSigs(data, dir, pool);
+        SignatureEntry[] sigs = ZbcReader._readSigs(data, dir, pool);
         if (sigs == null) { return null; }
         int fnCount = sigs.Length;
 

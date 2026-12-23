@@ -194,7 +194,7 @@ REPL 每读一行都要回答「当前累积的输入写完了没」。早期靠
 | `1 +` | 裸 `1 +` | EOF | ✅ |
 
 所以完整性判定与求值是**两条路**，只共享 `Classifier`。探针不走 `PackageCompile`，信号也就只需要挂在
-parser 的 `DiagnosticBag` 上，不必透传到 `CompiledModuleZ` / `CompileArtifacts` / `EvalResult`。
+parser 的 `DiagnosticBag` 上，不必透传到 `CompiledModule` / `CompileArtifacts` / `EvalResult`。
 
 ### 4.2 两个标志，按入口取舍
 

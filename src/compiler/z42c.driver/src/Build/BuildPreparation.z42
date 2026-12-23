@@ -6,7 +6,7 @@ using Z42.Package;
 using Z42.Project;
 using Z42.Pipeline;
 
-// ── ④ 源文本读入 + 源 hash（probe / ZbcFileZ / meta 三处复用）。
+// ── ④ 源文本读入 + 源 hash（probe / ZbcFile / meta 三处复用）。
 //    per-file 读+哈希并行（各写独立槽，确定性）。
 SourceInputs _readAndHashSources(string[] srcs, string handlerFp) {
     return SourceReader.Read(srcs, handlerFp, ParallelConfig.Jobs(srcs.Length));

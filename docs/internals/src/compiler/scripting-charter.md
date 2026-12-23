@@ -55,7 +55,7 @@ compiler 域的包都在 [`src/compiler/`](https://github.com/z42-lang/z42/blob/
 | `z42c.optimization` | L2 | `Z42.Optimization` | `IrOptPipeline` / `Opt` / 各优化 pass |
 | `z42c.symbols` | L2 | `Z42.Symbols` | `SymbolCollector` / `SymbolTable` / `Z42Type` / `StructLayout` |
 | `z42c.semantics` | L2 | `Z42.Semantics` | `TypeChecker` / `Bound*` / `FrontEnd` |
-| `z42c.emission` | L2 | `Z42.Emission` | `IrGen` / 各 `*Emitter` / `IrDump` / `CompiledModuleZ` |
+| `z42c.emission` | L2 | `Z42.Emission` | `IrGen` / 各 `*Emitter` / `IrDump` / `CompiledModule` |
 | `z42.project` | L2 | — | manifest 解析 / source discovery |
 | `z42c.pipeline` | L2 | `Z42.Pipeline` | `Z42cCompiler` / `PackageCompile` |
 | `z42.scripting` | L3 | — | `Script.Eval` / `ScriptState` / `Engine` |

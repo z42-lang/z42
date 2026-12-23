@@ -30,8 +30,8 @@ public static class IncrementalCompilation {
     public static ParsedPkg ParseAllTk(string[] texts, string[] names, int n, bool[] want,
                                        LanguageFeatures feats) {
         CompilationUnit[] cus = new CompilationUnit[n];
-        NameListZ[] idents = new NameListZ[n];
-        NameSurfacesZ[] surfaces = new NameSurfacesZ[n];
+        NameList[] idents = new NameList[n];
+        NameSurfaces[] surfaces = new NameSurfaces[n];
         // 每个文件独占自己的输出槽，解析时同时收集缓存所需的名字和声明面。
         Parallel.ForThreads(0, n, (int i) => {
             var parser = new Parser(texts[i], names[i]);
@@ -76,32 +76,32 @@ public static class IncrementalCompilation {
 
         // 闭包三份输入（incr-name-level-invalidation）。**cached 行一律从上次 meta 取**——源未变，
         // 这三样都不变，零重算（D8 教训：为闭包对全部文件多走一遍 lex，增量会反比全量慢）。
-        NameListZ[] tokens = new NameListZ[n];      // 全部标识符（含体内）—— 失效判据
-        NameListZ[] surfIdents = new NameListZ[n];  // 声明面标识符 —— 传播判据
-        NameListZ[] names = new NameListZ[n];       // 本文件定义的名字
+        NameList[] tokens = new NameList[n];      // 全部标识符（含体内）—— 失效判据
+        NameList[] surfIdents = new NameList[n];  // 声明面标识符 —— 传播判据
+        NameList[] names = new NameList[n];       // 本文件定义的名字
         i = 0;
         while (i < n) {
             if (plan.Fresh[i]) {
                 // 种子失效行：token 集 Close 用不到（只查 !Fresh 行），给空表省内存。
-                tokens[i] = new NameListZ(new string[0], 0);
+                tokens[i] = new NameList(new string[0], 0);
                 if (pk.Surfaces[i] != null) {
-                    surfIdents[i] = new NameListZ(pk.Surfaces[i].SurfIdents, pk.Surfaces[i].SurfIdentCount);
-                    names[i] = new NameListZ(pk.Surfaces[i].Names, pk.Surfaces[i].Count);
+                    surfIdents[i] = new NameList(pk.Surfaces[i].SurfIdents, pk.Surfaces[i].SurfIdentCount);
+                    names[i] = new NameList(pk.Surfaces[i].Names, pk.Surfaces[i].Count);
                 } else if (plan.Prev[i] != null) {
-                    surfIdents[i] = new NameListZ(plan.Prev[i].SurfIdents, plan.Prev[i].SurfIdentCount);
-                    names[i] = new NameListZ(plan.Prev[i].NsNames, plan.Prev[i].NsCount);
+                    surfIdents[i] = new NameList(plan.Prev[i].SurfIdents, plan.Prev[i].SurfIdentCount);
+                    names[i] = new NameList(plan.Prev[i].NsNames, plan.Prev[i].NsCount);
                 }
             } else {
-                tokens[i] = new NameListZ(plan.Metas[i].Tokens, plan.Metas[i].TokenCount);
-                surfIdents[i] = new NameListZ(plan.Metas[i].SurfIdents, plan.Metas[i].SurfIdentCount);
-                names[i] = new NameListZ(plan.Metas[i].NsNames, plan.Metas[i].NsCount);
+                tokens[i] = new NameList(plan.Metas[i].Tokens, plan.Metas[i].TokenCount);
+                surfIdents[i] = new NameList(plan.Metas[i].SurfIdents, plan.Metas[i].SurfIdentCount);
+                names[i] = new NameList(plan.Metas[i].NsNames, plan.Metas[i].NsCount);
             }
             i = i + 1;
         }
 
         // 种子已变名字：逐名字 diff 当前指纹 vs 上次 meta（新增 / 删除 / 指纹变 三者都算变）。
         // 没有上次条目（首建 / 换 meta 版本）→ 该文件当前全部名字计入，保守。
-        NameListZ seedChanged = IncrementalCompilation._seedChangedNames(plan, pk.Surfaces, n, srcs, projectDir, incrDebug);
+        NameList seedChanged = IncrementalCompilation._seedChangedNames(plan, pk.Surfaces, n, srcs, projectDir, incrDebug);
         IncrementalCompilation._invalidateGlobalContext(plan, seedChanged);
         IncrementalBuild.Close(plan, srcs, projectDir, tokens, surfIdents, names, seedChanged);
 
@@ -144,24 +144,24 @@ public static class IncrementalCompilation {
         plan.AllCached = plan.FreshCount == 0;
         // fresh 行标识符汇总（WriteMetas 消费）：种子 fresh = parse 时捕获；闭包/降级
         // 转 fresh 的行源未变 → 从留存 meta 取（零 lex）。两者皆无 → WriteMetas 兜底 lex。
-        NameListZ[] idents = new NameListZ[n];
+        NameList[] idents = new NameList[n];
         i = 0;
         while (i < n) {
             if (plan.Fresh[i]) {
                 if (pk.Idents[i] != null) { idents[i] = pk.Idents[i]; }
-                else if (metas0[i] != null) { idents[i] = new NameListZ(metas0[i].Tokens, metas0[i].TokenCount); }
+                else if (metas0[i] != null) { idents[i] = new NameList(metas0[i].Tokens, metas0[i].TokenCount); }
             }
             i = i + 1;
         }
         // 同款来源规则给名字级声明面：种子 fresh = parse 时算的；闭包/降级转 fresh 的行源未变
         // → 沿用上次 meta 里的值（零重算）。两者皆无 → WriteMetas 兜底重算。
-        NameSurfacesZ[] surfaces = new NameSurfacesZ[n];
+        NameSurfaces[] surfaces = new NameSurfaces[n];
         i = 0;
         while (i < n) {
             if (plan.Fresh[i]) {
                 if (pk.Surfaces[i] != null) { surfaces[i] = pk.Surfaces[i]; }
                 else if (metas0[i] != null) {
-                    surfaces[i] = new NameSurfacesZ(metas0[i].NsNames, metas0[i].NsHashes, metas0[i].NsCount,
+                    surfaces[i] = new NameSurfaces(metas0[i].NsNames, metas0[i].NsHashes, metas0[i].NsCount,
                                                    metas0[i].SurfIdents, metas0[i].SurfIdentCount);
                 }
             }
@@ -176,7 +176,7 @@ public static class IncrementalCompilation {
         return prep;
     }
 
-    private static void _invalidateGlobalContext(IncrFilePlan plan, NameListZ changed) {
+    private static void _invalidateGlobalContext(IncrFilePlan plan, NameList changed) {
         int i = 0;
         while (i < changed.Count) {
             if (changed.Items[i] == SurfaceHash.GlobalImports) {
@@ -199,8 +199,8 @@ public static class IncrementalCompilation {
     // perf-parallel-write-metas：逐文件 meta 互不依赖（各写自己的 meta 文件），并行（jobs=1 时 Parallel.ForThreads 内联）；
     // 包级源清单在全部 meta 之后串行写。任一文件失败照旧整体失败（抛出首条消息）。
     public static void WriteMetas(string cacheDir, string projectDir, string[] srcs, string[] texts,
-                                  string[] hashes, int n, CompiledModuleZ[] cms, ZbcFileZ[] mods,
-                                  IncrFilePlan plan, NameListZ[] idents, NameSurfacesZ[] surfaces, string depsId,
+                                  string[] hashes, int n, CompiledModule[] cms, ZbcFile[] mods,
+                                  IncrFilePlan plan, NameList[] idents, NameSurfaces[] surfaces, string depsId,
                                   LanguageFeatures feats, CuDiagSnapshot[] cuDiags, string[] zbcHashes) {
         string[] rels = new string[n];
         int i = 0;
@@ -261,7 +261,7 @@ public static class IncrementalCompilation {
         int p = 0;
         while (p < meta.PoolCount) {
             newPool[p + 1] = meta.Pool[p];
-            poolIdx.Put(meta.Pool[p], new IntBoxZ(p + 1));
+            poolIdx.Put(meta.Pool[p], new IntBox(p + 1));
             p = p + 1;
         }
         f = 0;
@@ -311,7 +311,7 @@ public static class IncrementalCompilation {
         if (curIdx <= 0 || curIdx >= irm.StringCount) { return 0 - 1; }
         string v = irm.StringPool[curIdx];
         if (!poolIdx.ContainsKey(v)) { return 0 - 1; }
-        return (poolIdx.Get(v) as IntBoxZ).Value;
+        return (poolIdx.Get(v) as IntBox).Value;
     }
 
     // ── D3 保守边输入 ────────────────────────────────────────────────────────────
@@ -323,14 +323,14 @@ public static class IncrementalCompilation {
     // 指纹**不同**的名字。没有上次条目（首建 / 换 meta 版本）→ 该文件当前全部名字保守计入。
     // 只有**种子**失效行（源 hash 真的变了）才可能引入已变名字：闭包/降级转 fresh 的行源未变，
     // 它们的名字要不要计入由 Close 的「声明面提到已变名字才继续传」那条规则决定。
-    private static NameListZ _seedChangedNames(IncrFilePlan plan, NameSurfacesZ[] surfaces, int n,
+    private static NameList _seedChangedNames(IncrFilePlan plan, NameSurfaces[] surfaces, int n,
                                                string[] srcs, string projectDir, bool debug) {
         StrMap seen = new StrMap();
         string[] items = new string[16];
         int cnt = 0;
         int i = 0;
         while (i < n) {
-            NameSurfacesZ cur = surfaces[i];
+            NameSurfaces cur = surfaces[i];
             if (plan.Fresh[i] && cur != null) {
                 CacheMeta prev = plan.Prev[i];
                 StrMap prevH = new StrMap();
@@ -372,17 +372,17 @@ public static class IncrementalCompilation {
             }
             i = i + 1;
         }
-        return new NameListZ(items, cnt);
+        return new NameList(items, cnt);
     }
 
-    internal static NameListZ _tokensOf(string text, string file) {
+    internal static NameList _tokensOf(string text, string file) {
         var lx = new Lexer(text, file);
         lx.Tokenize();
         return IncrementalCompilation._identsOf(lx);
     }
 
     // 声明面指纹的兜底重算（需要 AST 定体边界 → 重 parse 一次；正常路径走 ParseAllTk 的捕获）。
-    internal static NameSurfacesZ _surfaceOfText(string text, string file, LanguageFeatures feats) {
+    internal static NameSurfaces _surfaceOfText(string text, string file, LanguageFeatures feats) {
         var pp = new Parser(text, file);
         pp._features = feats;
         CompilationUnit raw = pp.ParseCompilationUnit();
@@ -390,7 +390,7 @@ public static class IncrementalCompilation {
     }
 
     // 从已 lex 的 token 流提取标识符去重集（零额外 lex）。
-    internal static NameListZ _identsOf(Lexer lx) {
+    internal static NameList _identsOf(Lexer lx) {
         StrMap seen = new StrMap();
         string[] items = new string[16];
         int n = 0;
@@ -408,7 +408,7 @@ public static class IncrementalCompilation {
             }
             i = i + 1;
         }
-        return new NameListZ(items, n);
+        return new NameList(items, n);
     }
 
 

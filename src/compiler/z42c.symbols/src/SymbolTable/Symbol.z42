@@ -26,10 +26,10 @@ public sealed class MethodSymbol {
     public string      DeprecationMsg;        // 本地由 SymbolCollector 从 attr 设置，导入由 ImportedSymbolLoader 还原。
     public int         TypeParamCount;        // add-array-paired-sort：方法级泛型形参个数（`Sort<T>`=1 / `Sort<TKey,TValue>`=2）。
                                               // 本地由 SymbolCollector 从 Decl.TypeParams.Count 设；导入由 ImportedSymbolLoader
-                                              // 从 ExportedMethodZ.TypeParamCount 还原。供泛型 arity 重载过滤（默认 0）。
+                                              // 从 ExportedMethod.TypeParamCount 还原。供泛型 arity 重载过滤（默认 0）。
     public string[]    TypeParamNames;        // fix-explicit-type-arg-not-substituted：方法级泛型形参**名**（声明序）。
                                               // 与 TypeParamCount 同源同步设置，长度恰为 TypeParamCount（本地从
-                                              // Decl.TypeParams.Names 裁出；导入 ExportedMethodZ.TypeParams）。`TypeParamCount` 只够做 arity 过滤，
+                                              // Decl.TypeParams.Names 裁出；导入 ExportedMethod.TypeParams）。`TypeParamCount` 只够做 arity 过滤，
                                               // 而**按名代换**签名（`Sort<int>` 的 `Comparison<T>` → `Comparison<int>`）
                                               // 必须有名字——导入侧此前把这些名字读出来只当解析上下文用，没留在符号上。
     public ConstraintSet TypeParamConstraints;

@@ -2,21 +2,21 @@ namespace Z42.Package;
 using Z42.IR;
 
 public static partial class TsigReconcile {
-    private static ExportedModuleZ _rebuildModule(ZpkgModuleTypes mt, ZpkgModuleSigs ms,
+    private static ExportedModule _rebuildModule(ZpkgModuleTypes mt, ZpkgModuleSigs ms,
                                                   LazyReconWorld world,
-                                                  ExportedFuncZ[] pkgFuncs, int pkgFuncCount) {
+                                                  ExportedFunc[] pkgFuncs, int pkgFuncCount) {
         string ns = mt.Namespace;
         // classes / interfaces / enums / delegates 拆分
-        ExportedClassZ[] classes = new ExportedClassZ[8]; int cc = 0;
+        ExportedClass[] classes = new ExportedClass[8]; int cc = 0;
         // 接口重建（fix-crosspkg-interface-impl，zbc 1.28）：TYPE 接口条目携方法签名块 →
-        // 恢复 ExportedInterfaceZ（名+方法）。此前跳过（em.Interfaces 恒空）致跨包
+        // 恢复 ExportedInterface（名+方法）。此前跳过（em.Interfaces 恒空）致跨包
         // `class X : IFace@其他包` 被当基类、is/as/接口派发全失配。
-        ExportedInterfaceZ[] ifaces = new ExportedInterfaceZ[4]; int ific = 0;
-        // 本地 enum：从 TYPE 段的 enum 成员（add-enum-type-metadata，zbc 1.22）重建 ExportedEnumZ，
+        ExportedInterface[] ifaces = new ExportedInterface[4]; int ific = 0;
+        // 本地 enum：从 TYPE 段的 enum 成员（add-enum-type-metadata，zbc 1.22）重建 ExportedEnum，
         // 使跨包 `using` 能 resolve 用户 enum 类型（add-repl-decls-multiline：REPL 声明累积；亦修
         // 一般跨包 enum 导入——此前恒被排除、只留内建 GCHandleType）。无格式 bump（数据已在 zbc）。
-        ExportedEnumZ[] enums = new ExportedEnumZ[4]; int ec = 0;
-        ExportedDelegateZ[] dels = new ExportedDelegateZ[2]; int dc = 0;
+        ExportedEnum[] enums = new ExportedEnum[4]; int ec = 0;
+        ExportedDelegate[] dels = new ExportedDelegate[2]; int dc = 0;
         int i = 0;
         while (i < mt.ClassCount) {
             IrClassDesc cd = mt.Classes[i];
@@ -25,12 +25,12 @@ public static partial class TsigReconcile {
             if ((cd.Flags & 64) != 0) {
                 IrFunction inv = TsigReconcile._findFunc(ms, cd.Name + ".Invoke");
                 if (inv != null) {
-                    ExportedParamZ[] dps = TsigReconcile._params(inv, true);
+                    ExportedParam[] dps = TsigReconcile._params(inv, true);
                     string dbare = TsigReconcile._bare(cd.Name, ns);
                     int plus = dbare.LastIndexOf('+');
                     string[] dtp = cd.TypeParams != null ? cd.TypeParams : new string[0];
-                    if (dc == dels.Length) { ExportedDelegateZ[] b = new ExportedDelegateZ[dels.Length * 2]; int k = 0; while (k < dc) { b[k] = dels[k]; k = k + 1; } dels = b; }
-                    dels[dc] = new ExportedDelegateZ(dbare, inv.RetType, dps, dps.Length, dtp, cd.TypeParamCount,
+                    if (dc == dels.Length) { ExportedDelegate[] b = new ExportedDelegate[dels.Length * 2]; int k = 0; while (k < dc) { b[k] = dels[k]; k = k + 1; } dels = b; }
+                    dels[dc] = new ExportedDelegate(dbare, inv.RetType, dps, dps.Length, dtp, cd.TypeParamCount,
                                                      plus > 0, plus > 0 ? dbare.Substring(0, plus) : "");
                     dels[dc].Visibility = TsigReconcile._visStr(cd.Visibility);   // access-top-scope：跨包可见性还原
                     dels[dc].IsAsync = IrAsync.Has(inv.Attrs, inv.AttrCount, IrAsync.Sentinel) || IrAsync.Has(cd.Attrs, cd.AttrCount, IrAsync.Sentinel);
@@ -40,31 +40,31 @@ public static partial class TsigReconcile {
                 i = i + 1;
                 continue;
             }
-            if ((cd.Flags & 32) != 0) {                          // enum：TYPE 成员块 → ExportedEnumZ
-                ExportedEnumMemberZ[] mems = new ExportedEnumMemberZ[cd.EnumMemberCount];
+            if ((cd.Flags & 32) != 0) {                          // enum：TYPE 成员块 → ExportedEnum
+                ExportedEnumMember[] mems = new ExportedEnumMember[cd.EnumMemberCount];
                 int em = 0;
-                while (em < cd.EnumMemberCount) { mems[em] = new ExportedEnumMemberZ(cd.EnumMemberNames[em], cd.EnumMemberValues[em]); em = em + 1; }
-                if (ec == enums.Length) { ExportedEnumZ[] b = new ExportedEnumZ[enums.Length * 2]; int k = 0; while (k < ec) { b[k] = enums[k]; k = k + 1; } enums = b; }
-                enums[ec] = new ExportedEnumZ(TsigReconcile._bare(cd.Name, ns), mems, cd.EnumMemberCount);
+                while (em < cd.EnumMemberCount) { mems[em] = new ExportedEnumMember(cd.EnumMemberNames[em], cd.EnumMemberValues[em]); em = em + 1; }
+                if (ec == enums.Length) { ExportedEnum[] b = new ExportedEnum[enums.Length * 2]; int k = 0; while (k < ec) { b[k] = enums[k]; k = k + 1; } enums = b; }
+                enums[ec] = new ExportedEnum(TsigReconcile._bare(cd.Name, ns), mems, cd.EnumMemberCount);
                 enums[ec].Visibility = TsigReconcile._visStr(cd.Visibility);   // access-top-scope：跨包可见性还原
                 ec = ec + 1;
                 i = i + 1;
                 continue;
             }
-            if ((cd.Flags & 16) != 0) {                          // 接口：TYPE 方法块 → ExportedInterfaceZ
-                if (ific == ifaces.Length) { ExportedInterfaceZ[] b = new ExportedInterfaceZ[ifaces.Length * 2]; int k = 0; while (k < ific) { b[k] = ifaces[k]; k = k + 1; } ifaces = b; }
+            if ((cd.Flags & 16) != 0) {                          // 接口：TYPE 方法块 → ExportedInterface
+                if (ific == ifaces.Length) { ExportedInterface[] b = new ExportedInterface[ifaces.Length * 2]; int k = 0; while (k < ific) { b[k] = ifaces[k]; k = k + 1; } ifaces = b; }
                 ifaces[ific] = TsigReconcile._rebuildInterface(cd, ns);
                 ific = ific + 1;
                 i = i + 1;
                 continue;
             }
-            if (cc == classes.Length) { ExportedClassZ[] b = new ExportedClassZ[classes.Length * 2]; int k = 0; while (k < cc) { b[k] = classes[k]; k = k + 1; } classes = b; }
+            if (cc == classes.Length) { ExportedClass[] b = new ExportedClass[classes.Length * 2]; int k = 0; while (k < cc) { b[k] = classes[k]; k = k + 1; } classes = b; }
             classes[cc] = TsigReconcile._rebuildClass(cd, ns, world);
             cc = cc + 1;
             i = i + 1;
         }
         // enums：本地 enum（上面重建）→ 导出，使跨包 `using` resolve 用户 enum 类型。
-        return new ExportedModuleZ(ns, classes, cc,
+        return new ExportedModule(ns, classes, cc,
                                    ifaces, ific,
                                    enums, ec,
                                    pkgFuncs, pkgFuncCount,
@@ -80,18 +80,18 @@ public static partial class TsigReconcile {
     }
 
     // 接口重建（fix-crosspkg-interface-impl）：TYPE 接口条目的方法签名块（zbc 1.28）→
-    // ExportedInterfaceZ（bare 名 + ExportedMethodZ[]）。参数名合成 p0/p1…（TSIG 消费只按位）。
-    private static ExportedInterfaceZ _rebuildInterface(IrClassDesc cd, string ns) {
+    // ExportedInterface（bare 名 + ExportedMethod[]）。参数名合成 p0/p1…（TSIG 消费只按位）。
+    private static ExportedInterface _rebuildInterface(IrClassDesc cd, string ns) {
         string bare = TsigReconcile._bare(cd.Name, ns);
-        ExportedMethodZ[] methods = new ExportedMethodZ[cd.IfaceMethodCount];
+        ExportedMethod[] methods = new ExportedMethod[cd.IfaceMethodCount];
         int ipbase = 0;
         int mi = 0;
         while (mi < cd.IfaceMethodCount) {
             int ipc = cd.IfaceMethodParamCounts[mi];
-            ExportedParamZ[] ps = new ExportedParamZ[ipc];
+            ExportedParam[] ps = new ExportedParam[ipc];
             int pi = 0;
             while (pi < ipc) {
-                ps[pi] = new ExportedParamZ("p" + pi.ToString(), cd.IfaceMethodParamTypes[ipbase + pi]);
+                ps[pi] = new ExportedParam("p" + pi.ToString(), cd.IfaceMethodParamTypes[ipbase + pi]);
                 // carry-iface-null-marks：形参的 `?`。接口方法块本身没有 attr 槽 ⇒ 标记住在
                 // **类级** attr-ref 块里，按 (方法下标, 形参下标) 寻址（见 `IrIfaceNullable`）。
                 ps[pi].IsNullable = IrIfaceNullable.Has(cd.Attrs, cd.AttrCount, mi, pi.ToString());
@@ -102,9 +102,9 @@ public static partial class TsigReconcile {
             // fix-imported-iface-static-fidelity（zbc 1.41）：static 位取自 wire（此前硬编码 false）。
             // virtual 派生：static 接口成员经类型参数见证派发、非 vtable 虚方法 → !isStat；abstract 恒 true（接口方法无 body）。
             bool isStat = cd.IfaceMethodStatic[mi] != 0;
-            methods[mi] = new ExportedMethodZ(cd.IfaceMethodNames[mi], cd.IfaceMethodRets[mi], "public",
+            methods[mi] = new ExportedMethod(cd.IfaceMethodNames[mi], cd.IfaceMethodRets[mi], "public",
                                               isStat, !isStat, true, ipc, ps, ipc);
-            // carry-iface-null-marks：返回位的 `?`（同 `ExportedMethodZ.RetIsNullable` 在类那半
+            // carry-iface-null-marks：返回位的 `?`（同 `ExportedMethod.RetIsNullable` 在类那半
             // 由 `$RetNullable` 填的位——消费侧 `ImportedSymbolLoader._fillParamMeta` 是同一个漏斗）。
             methods[mi].RetIsNullable = IrIfaceNullable.Has(cd.Attrs, cd.AttrCount, mi, IrIfaceNullable.RetSlot);
             methods[mi].RefInfoKnown = IrIfaceRef.Has(cd.Attrs, cd.AttrCount, IrIfaceRef.SignatureSentinel, mi.ToString());
@@ -117,13 +117,13 @@ public static partial class TsigReconcile {
             ipbase = ipbase + ipc;
             mi = mi + 1;
         }
-        ExportedInterfaceZ eiz = new ExportedInterfaceZ(bare, methods, cd.IfaceMethodCount,
+        ExportedInterface eiz = new ExportedInterface(bare, methods, cd.IfaceMethodCount,
                                       cd.TypeParams, cd.TypeParamCount);
         eiz.TypeParamConstraints = cd.TypeParamConstraints;
         eiz.VarianceDirections = IrIfaceVariance.Read(cd.Attrs, cd.AttrCount, cd.TypeParamCount);
         eiz.Visibility = TsigReconcile._visStr(cd.Visibility);   // complete-class-access-control ④：接口可见性字节 → 字符串（跨包 internal 接口引用强制）
         // 关联类型名单（zbc 1.42，assoc-type-crosspkg）：接口记录的 TYPE assoc 块 = 声明的 `type Item;` 名列表
-        // （type 恒 ""）→ ExportedInterfaceZ.AssocTypeNames，供 ImportedSymbolLoader.AddAssocType 恢复。
+        // （type 恒 ""）→ ExportedInterface.AssocTypeNames，供 ImportedSymbolLoader.AddAssocType 恢复。
         if (cd.AssocCount > 0) {
             string[] atn = new string[cd.AssocCount];
             int an = 0;
@@ -133,7 +133,7 @@ public static partial class TsigReconcile {
         // 父接口名单（fix-crosspkg-iface-basenames）：TYPE 记录的 Interfaces 块对**接口**装的就是它的
         // 父接口（`ClassDescBuilder._interfaceDesc` 写入，已展开成传递闭包）。此前没人搬，导入侧因此
         // 恢复不出接口继承关系 ⇒ 跨包接口上调继承来的成员一律 E0401。数据早在 zbc 里 ⇒ 无格式 bump。
-        // FQ 名原样搬运（消费侧自己剥短名，见 ExportedInterfaceZ.BaseNames 抬头）。
+        // FQ 名原样搬运（消费侧自己剥短名，见 ExportedInterface.BaseNames 抬头）。
         if (cd.InterfaceCount > 0) {
             string[] bns = new string[cd.InterfaceCount];
             int bn = 0;

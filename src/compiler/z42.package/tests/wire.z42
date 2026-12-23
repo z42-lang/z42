@@ -11,7 +11,7 @@ using Std.Harness;
 byte[] _sidecar(int segIdx) {
     var w = new ByteWriter();
     w.WriteU8(90); w.WriteU8(80); w.WriteU8(75); w.WriteU8(0);   // "ZPK\0"
-    w.WriteU16(ZpkgWriterZ.Major); w.WriteU16(ZpkgWriterZ.Minor);
+    w.WriteU16(ZpkgWriter.Major); w.WriteU16(ZpkgWriter.Minor);
     w.WriteU16(4);                                               // flags: SymOnly
     w.WriteU16(3);                                               // secCount
     w.WriteU32(0);                                               // 头部填充到 16

@@ -4,8 +4,8 @@ using Std.Harness;
 using Z42.IR;
 using Z42.Package;
 
-ExportedMethodZ _method(string key, string ret, bool isStatic) {
-    return new ExportedMethodZ(key, ret, "public", isStatic, false, false, 0, new ExportedParamZ[0], 0);
+ExportedMethod _method(string key, string ret, bool isStatic) {
+    return new ExportedMethod(key, ret, "public", isStatic, false, false, 0, new ExportedParam[0], 0);
 }
 
 [Test]
@@ -53,9 +53,9 @@ void test_packed_signatures_merge_ancestors_and_filter_generated_methods() {
     };
     var mod = new IrModule("Demo", new string[] { "" }, 1, new IrClassDesc[] { parent, child, value },
                            3, functions, functions.Length);
-    var file = new ZbcFileZ("methods.z42", "", "Demo", new string[0], 0, mod);
-    var pkg = ZpkgBuilder.BuildPacked("methods", "0.1.0", false, false, "", new ZbcFileZ[] { file }, 1);
-    ZpkgInfo info = ZpkgReader.Open(ZpkgWriterZ.WritePacked(pkg, false).ToBytes());
+    var file = new ZbcFile("methods.z42", "", "Demo", new string[0], 0, mod);
+    var pkg = ZpkgBuilder.BuildPacked("methods", "0.1.0", false, false, "", new ZbcFile[] { file }, 1);
+    ZpkgInfo info = ZpkgReader.Open(ZpkgWriter.WritePacked(pkg, false).ToBytes());
     var world = new LazyReconWorld(new ZpkgInfo[] { info }, new string[] { "" }, 1);
     var classes = TsigReconcile.Rebuild(info, "", world)[0].Classes;
     Assert.True(classes[0].Methods[4].IsVirtual);

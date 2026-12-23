@@ -100,7 +100,7 @@ public sealed partial class SymbolTable {
     // report-crosspkg-duplicate-function：**自由函数名 → 声明它的全部来源**，每条形如 `ns#pkg`
     // （值 StrBox，"|" 连接；`pkg` 为空串 = **本包**声明的那份）。
     //
-    // 为什么必须单独存、且必须把 ns 和 pkg 一起存：`Functions` 的键是**裸函数名**（`ExportedFuncZ.Name`
+    // 为什么必须单独存、且必须把 ns 和 pkg 一起存：`Functions` 的键是**裸函数名**（`ExportedFunc.Name`
     // 就是 `md.Name`，从来没有 ns 前缀）⇒ 它比类那边还糊——类至少有 `ClassesByFqn`，自由函数
     // **连 FQN 视图都没有**，同名者无论在不在同一个 ns 都撞同一个键、first-wins。
     // 于是三种形状都得靠这张表才判得出来：

@@ -38,5 +38,5 @@ public sealed class BuildDirsOut {
 internal union BuildProbe { Full, Incremental(IncrPrep prep), Finished(int code) }
 public sealed class ParseAllOut {
     public CompilationUnit[] Cus;
-    public NameListZ[] Idents; public NameSurfacesZ[] Surfaces;
+    public NameList[] Idents; public NameSurfaces[] Surfaces;
 }

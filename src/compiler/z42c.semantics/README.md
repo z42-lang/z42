@@ -3,7 +3,7 @@
 ## 职责
 接收 [z42c.symbols](../z42c.symbols/README.md) 收集的符号表，在绑定时检查类型、决议重载并生成带类型的 Bound 树，再分析控制流与依赖。单文件前端由 `FrontEnd` 统一调度，也可单独提取导出签名。
 
-**不做**：代码生成与编译编排（Bound → IR、`IrDump` / `CuCompile`、`CompiledModuleZ`）——在 [`z42c.emission`](../z42c.emission/README.md)；IR 优化在 [`z42c.optimization`](../z42c.optimization/README.md)。
+**不做**：代码生成与编译编排（Bound → IR、`IrDump` / `CuCompile`、`CompiledModule`）——在 [`z42c.emission`](../z42c.emission/README.md)；IR 优化在 [`z42c.optimization`](../z42c.optimization/README.md)。
 
 ## 功能索引
 
@@ -17,7 +17,7 @@
 | 绑定 + 类型检查（Pass 1） | `new TypeChecker(diags).Infer(cu, symbols)` → `SemanticModel` |
 | Bound dump | `SemanticDump.DumpBody(src, key)` / `ErrorCount(src)` |
 | 单文件前端 | `FrontEnd.Check(src, file, imported)` / `Collect(src, file)` → `FrontEndResult` |
-| 源 → TSIG 导出面 | `FrontEnd.ExtractExports(src, file, ns)` → `ExportedModuleZ`（只看声明，不经代码生成）|
+| 源 → TSIG 导出面 | `FrontEnd.ExtractExports(src, file, ns)` → `ExportedModule`（只看声明，不经代码生成）|
 
 ## 目录结构
 
@@ -90,7 +90,7 @@ TSIG 导出面提取：用户类/函数按 **CU 声明序**（hashed StrMap 不�
 | 文件 | 职责 |
 |------|------|
 | `src/Exports/ExportedTypeExtractor.z42` | **hub**：提取编排入口 Extract*/ExtractFuncs + `_extractCore`（遍历 CU 声明序调各簇）+ 共享叶子 `_unwrap`/`_requiredCount`/`_im`（被 ≥2 簇用 → 留 hub） |
-| `src/Exports/ClassExtractor.z42` | 类/结构/接口提取：`_extractClass`（base 链字段·方法合并、override 保留祖先位）/ `_extractInterface` / `_fromSymbol`·`_fromImportedMethod`（method→ExportedMethodZ）/ `_indexOf` |
+| `src/Exports/ClassExtractor.z42` | 类/结构/接口提取：`_extractClass`（base 链字段·方法合并、override 保留祖先位）/ `_extractInterface` / `_fromSymbol`·`_fromImportedMethod`（method→ExportedMethod）/ `_indexOf` |
 | `src/Exports/FuncImplExtractor.z42` | 自由函数 + trait impl 提取：`_extractFunc` / `_extractImpls` + `_fqOf`/`_typeShortName`/`_visFromMods` |
 
 **设计模型**：静态类变体——spoke 与 hub 均 `static class`，用限定静态调（`ClassExtractor._extractClass` / `ExportedTypeExtractor._unwrap`）单向委回，无实例 `_ref` 字段。唯一 spoke→spoke 边 = ClassExtractor / FuncImplExtractor → `TypeNameResolver`（单向进纯叶子工具，干净分层）；其余全经 hub。跨类方法 `private→internal`。

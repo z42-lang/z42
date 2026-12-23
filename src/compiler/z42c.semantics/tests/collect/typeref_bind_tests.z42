@@ -286,7 +286,7 @@ void test_derived_assigns_to_own_namespace_base_despite_same_named_base_elsewher
     srcs[1] = srcB();
     srcs[2] = "namespace App; using A; void Main() { A.Base x = new D(); }";
     string[] files = new string[3]; files[0] = "a.z42"; files[1] = "b.z42"; files[2] = "main.z42";
-    CompiledModuleZ[] cms = IrDump.BuildPackage(srcs, files, 3, null, null, false);
+    CompiledModule[] cms = IrDump.BuildPackage(srcs, files, 3, null, null, false);
     int n = 0;
     int i = 0;
     while (i < cms.Length) {

@@ -11,13 +11,13 @@ using Z42.IR;
 using Z42.Emission;
 using Std.Harness;
 
-CompiledModuleZ[] frBuild(string src) {
+CompiledModule[] frBuild(string src) {
     string[] srcs = new string[1]; srcs[0] = src;
     string[] files = new string[1]; files[0] = "t.z42";
     return IrDump.BuildPackage(srcs, files, 1, null, null, false);
 }
 
-int frCode(CompiledModuleZ[] cms, string code) {
+int frCode(CompiledModule[] cms, string code) {
     int n = 0; int i = 0;
     while (i < cms.Length) {
         int j = 0;
@@ -27,13 +27,13 @@ int frCode(CompiledModuleZ[] cms, string code) {
     return n;
 }
 
-int frDiags(CompiledModuleZ[] cms) {
+int frDiags(CompiledModule[] cms) {
     int n = 0; int i = 0;
     while (i < cms.Length) { n = n + cms[i].DiagCount; i = i + 1; }
     return n;
 }
 
-string frAllDiags(CompiledModuleZ[] cms) {
+string frAllDiags(CompiledModule[] cms) {
     string s = ""; int i = 0;
     while (i < cms.Length) {
         int j = 0;
@@ -43,7 +43,7 @@ string frAllDiags(CompiledModuleZ[] cms) {
     return s;
 }
 
-string frDump(CompiledModuleZ[] cms, string fname) {
+string frDump(CompiledModule[] cms, string fname) {
     int i = 0;
     while (i < cms.Length) {
         IrModule m = cms[i].Module;
@@ -71,7 +71,7 @@ string frDecls() {
 
 [Test]
 void assign_int_delegate_selects_int_overload() {
-    CompiledModuleZ[] cms = frBuild(frDecls() + "int Main() { IntUn a = Twice; return a(3); }");
+    CompiledModule[] cms = frBuild(frDecls() + "int Main() { IntUn a = Twice; return a(3); }");
     Assert.Equal("", frAllDiags(cms));                       // 修前：E0425
     // primary（int 重载）= 裸键 Twice。
     Assert.Equal(true, frDump(cms, "App.Main").Contains("@App.Twice"));
@@ -79,7 +79,7 @@ void assign_int_delegate_selects_int_overload() {
 
 [Test]
 void assign_long_delegate_selects_long_overload() {
-    CompiledModuleZ[] cms = frBuild(frDecls() + "long Main2() { LongUn b = Twice; return b(3); }");
+    CompiledModule[] cms = frBuild(frDecls() + "long Main2() { LongUn b = Twice; return b(3); }");
     Assert.Equal("", frAllDiags(cms));                       // 修前：E0425
     // 非-primary（long 重载）= mangle 键（含 `$`）。
     Assert.Equal(true, frDump(cms, "App.Main2").Contains("@App.Twice$"));
@@ -89,7 +89,7 @@ void assign_long_delegate_selects_long_overload() {
 
 [Test]
 void call_argument_selects_by_parameter_delegate() {
-    CompiledModuleZ[] cms = frBuild(frDecls()
+    CompiledModule[] cms = frBuild(frDecls()
         + "int applyI(IntUn g, int v) { return g(v); }\n"
         + "long applyL(LongUn g, long v) { return g(v); }\n"
         + "int Main() { return applyI(Twice, 5); }\n"
@@ -101,7 +101,7 @@ void call_argument_selects_by_parameter_delegate() {
 
 [Test]
 void no_overload_matches_target_reports_E0477() {
-    CompiledModuleZ[] cms = frBuild(frDecls() + "int Main() { StrUn s = Twice; return 0; }");
+    CompiledModule[] cms = frBuild(frDecls() + "int Main() { StrUn s = Twice; return 0; }");
     Assert.Equal(1, frCode(cms, "E0477"));
     Assert.Equal(0, frCode(cms, "E0425"));
 }
@@ -110,7 +110,7 @@ void no_overload_matches_target_reports_E0477() {
 
 [Test]
 void no_target_position_reports_E0425() {
-    CompiledModuleZ[] cms = frBuild(frDecls() + "int Main() { var x = Twice; return 0; }");
+    CompiledModule[] cms = frBuild(frDecls() + "int Main() { var x = Twice; return 0; }");
     Assert.Equal(1, frCode(cms, "E0425"));
     Assert.Equal(0, frCode(cms, "E0477"));
 }
@@ -119,7 +119,7 @@ void no_target_position_reports_E0425() {
 
 [Test]
 void single_funcref_still_works() {
-    CompiledModuleZ[] cms = frBuild(
+    CompiledModule[] cms = frBuild(
         "namespace App;\npublic delegate int IntUn(int x);\n"
         + "int Solo(int x) { return x; }\n"
         + "int Main() { IntUn f = Solo; return f(1); }");
@@ -131,7 +131,7 @@ void single_funcref_still_works() {
 
 [Test]
 void return_position_selects_overload() {
-    CompiledModuleZ[] cms = frBuild(frDecls() + "IntUn make() { return Twice; }");
+    CompiledModule[] cms = frBuild(frDecls() + "IntUn make() { return Twice; }");
     Assert.Equal("", frAllDiags(cms));
     Assert.Equal(true, frDump(cms, "App.make").Contains("@App.Twice"));
 }
@@ -140,6 +140,6 @@ void return_position_selects_overload() {
 
 [Test]
 void field_initializer_selects_overload() {
-    CompiledModuleZ[] cms = frBuild(frDecls() + "class C { public LongUn F = Twice; }");
+    CompiledModule[] cms = frBuild(frDecls() + "class C { public LongUn F = Twice; }");
     Assert.Equal("", frAllDiags(cms));
 }

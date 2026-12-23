@@ -75,7 +75,7 @@ void test_shared_dependency() {
         CompileArtifacts art = PackageCompile.Compile(dep);
         Assert.Equal(0, art.ErrorCount);
         string lib = Path.Join(dir, "renamed.zpkg");
-        File.WriteAllBytes(lib, ZpkgWriterZ.WritePacked(art.Z, false).ToBytes());
+        File.WriteAllBytes(lib, ZpkgWriter.WritePacked(art.Z, false).ToBytes());
         _checkSharedSignature(dir, libs, lib);
         long id = _exerciseSharedClients(entry, lib);
         GC.ForceCollect();
@@ -96,7 +96,7 @@ void _checkSharedSignature(string dir, string libs, string lib) {
     CompileArtifacts caller = PackageCompile.Compile(call);
     Assert.Equal(0, caller.ErrorCount);
     string path = Path.Join(dir, "demo.consumer.zpkg");
-    File.WriteAllBytes(path, ZpkgWriterZ.WritePacked(caller.Z, false).ToBytes());
+    File.WriteAllBytes(path, ZpkgWriter.WritePacked(caller.Z, false).ToBytes());
     var source = AssemblyLoadContext.CreateCollectible("api");
     var client = AssemblyLoadContext.CreateCollectible("consumer");
     try {

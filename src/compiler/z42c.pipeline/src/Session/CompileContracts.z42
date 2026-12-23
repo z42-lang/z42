@@ -153,7 +153,7 @@ public sealed class CompileInputs {
     public string[] AnalyzerZpkgs; public int AnalyzerZpkgCount;
     // 携带的插件表（1c）：[plugins.export] 解析结果（名 + 精确版本，PluginCarry.Resolve），组装时写进
     /// zpkg PLGS 段。空 → 不写段（非携带包逐字节不动）。解析失败在调用方（driver / BuildSession）判失败。
-    public PluginCarryZ[] CarriedPlugins; public int CarriedCount;
+    public CarriedPlugin[] CarriedPlugins; public int CarriedCount;
     // attribute-handler-registry PR3b：[lints] 决策器（由 driver 从 manifest 中性字段构造）。null →
     // AnalyzerDriver 用 LintConfig.Empty()（仅 EnabledByDefault + DefaultSeverity，无覆盖/无 WAE）。
     // 仅在 AnalyzerZpkgCount>0 时相关；z42c 自建无 analyzer → 不参与 → 逐字节不动。
@@ -188,9 +188,9 @@ public sealed class CompileInputs {
 
 // 组装好的 in-memory 包 + 结果状态。ErrorCount>0 时 Z/Mods 为 null，调用方按 Cms 逐文件呈现诊断。
 public sealed class CompileArtifacts {
-    public ZpkgFileZ Z;                                  // 组装好的包（未写盘）；ErrorCount>0 时 null
-    public ZbcFileZ[] Mods; public int ModCount;        // ErrorCount>0 时 null
-    public CompiledModuleZ[] Cms; public int CmCount;   // 恒有（driver 逐文件错误呈现）
+    public ZpkgFile Z;                                  // 组装好的包（未写盘）；ErrorCount>0 时 null
+    public ZbcFile[] Mods; public int ModCount;        // ErrorCount>0 时 null
+    public CompiledModule[] Cms; public int CmCount;   // 恒有（driver 逐文件错误呈现）
     public int ErrorCount;
     public string EntryStatus;   // "ok" | "ambiguous" | "missing"（isExe 专属；调用方定报错措辞）
     // 本次编译用到的依赖 scan（perf ②）：CachedScan 为 null 时是本核心新建的、非 null 时回显传入的。
@@ -206,8 +206,8 @@ public sealed class CompileArtifacts {
     // 快照点在 `EnforceFileScopeAll`（E0436）与 `_runAnalyzers` **之前** —— 那两层每次构建都会
     // 重新发，存进 cache 就会重复打印。driver 拿它写 meta，不要改用 `Cms[i].DiagMsgs()`。
     public CuDiagSnapshot[] CuDiags;
-    public CompileArtifacts(ZpkgFileZ z, ZbcFileZ[] mods, int modCount,
-                            CompiledModuleZ[] cms, int cmCount, int errorCount, string entryStatus) {
+    public CompileArtifacts(ZpkgFile z, ZbcFile[] mods, int modCount,
+                            CompiledModule[] cms, int cmCount, int errorCount, string entryStatus) {
         this.Z = z; this.Mods = mods; this.ModCount = modCount;
         this.Cms = cms; this.CmCount = cmCount; this.ErrorCount = errorCount; this.EntryStatus = entryStatus;
         this.Scan = null;

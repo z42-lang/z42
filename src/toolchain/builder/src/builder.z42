@@ -55,14 +55,14 @@ int _orchestrate(ProjectManifest manifest, Target target, string sourceDir,
 // VM 按目标包的文件名查找符号。复用 dist 时一并清理无配对符号的旧文件。
 void _copyBuilderPackage(string source, string dest, string sidecar) {
     File.Copy(source, dest);
-    string destSym = ZpkgWriterZ.SidecarPath(dest);
+    string destSym = ZpkgWriter.SidecarPath(dest);
     if (sidecar.Length > 0) { File.Copy(sidecar, destSym); }
     else if (File.Exists(destSym)) { File.Delete(destSym); }
 }
 
 // 已建的依赖从主包旁读取配套符号。
 void _copyBuilderPackage(string source, string dest, bool includeSymbols) {
-    string sidecar = ZpkgWriterZ.SidecarPath(source);
+    string sidecar = ZpkgWriter.SidecarPath(source);
     if (!includeSymbols || !File.Exists(sidecar)) { sidecar = ""; }
     _copyBuilderPackage(source, dest, sidecar);
 }

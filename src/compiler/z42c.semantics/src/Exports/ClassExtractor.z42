@@ -5,18 +5,18 @@ using Z42.IR;
 using Z42.Symbols;
 
 internal sealed class ExtractedFields {
-    public ExportedFieldZ[] Items;
+    public ExportedField[] Items;
     public int Count;
 }
 
 // 类/结构/接口的导出提取（从 ExportedTypeExtractor 分出）：base 链字段·方法合并、
-// override 保留祖先位、method→ExportedMethodZ 转换。hub 经 ExportedTypeExtractor._extractCore 调度。
+// override 保留祖先位、method→ExportedMethod 转换。hub 经 ExportedTypeExtractor._extractCore 调度。
 public static class ClassExtractor {
 
     // 本地接口导出（方法 flags=virtual|abstract，p{i} 参名——内建接口同形态）。
-    internal static ExportedInterfaceZ _extractInterface(ClassDecl c, SymbolTable symbols) {
+    internal static ExportedInterface _extractInterface(ClassDecl c, SymbolTable symbols) {
         Z42InterfaceType it = symbols.GetInterface(c.Name);
-        ExportedMethodZ[] ms = new ExportedMethodZ[c.MemberCount + 4];
+        ExportedMethod[] ms = new ExportedMethod[c.MemberCount + 4];
         int mc = 0;
         int j = 0;
         while (j < c.MemberCount) {
@@ -31,7 +31,7 @@ public static class ClassExtractor {
                     int x = 0;
                     while (x < sig.ParamCount) { pts[x] = TypeNameResolver._hybridTypeName(md.Params[x].Type, sig.ParamTypes[x]); x = x + 1; }
                     string iret = TypeNameResolver._hybridTypeName(md.RetType, sig.Ret);
-                    ExportedMethodZ imz = BuiltinTypeDefs._im(md.Name, iret, pts, sig.ParamCount);   // 接口方法无重载，bare Name
+                    ExportedMethod imz = BuiltinTypeDefs._im(md.Name, iret, pts, sig.ParamCount);   // 接口方法无重载，bare Name
                     imz.IsAsync = sig.IsAsync;
                     imz.IsPassthroughAsync = sig.IsPassthroughAsync;
                     imz.IsNoSuspend = sig.IsNoSuspend;
@@ -61,14 +61,14 @@ public static class ClassExtractor {
             }
             j = j + 1;
         }
-        ExportedInterfaceZ eiz = new ExportedInterfaceZ(c.Name, ms, mc, c.TypeParams.Names, c.TypeParams.Count);
+        ExportedInterface eiz = new ExportedInterface(c.Name, ms, mc, c.TypeParams.Names, c.TypeParams.Count);
         eiz.Visibility = DeclFacts.classVis(c.ModFlags, c.Name.IndexOf('+') >= 0);   // complete-class-access-control ④：同包导出模型一致携带接口可见性（跨包走 TsigReconcile；此处防未来消费者读默认误判）
         return eiz;
     }
 
     // ── 用户类：字段（继承实例 → 自有实例 → 自有 static）+ 方法（Object 四方法 → base 链合并实例 → 自有 static）──
     // pkgClassMap：全包 类 FQN→ClassDecl，用于跨文件 base 类方法继承（G18 部分修复）。
-    internal static ExportedClassZ _extractClass(ClassDecl c, SymbolTable symbols, StrMap classMap, StrMap pkgClassMap) {
+    internal static ExportedClass _extractClass(ClassDecl c, SymbolTable symbols, StrMap classMap, StrMap pkgClassMap) {
         // Arity-mangle：泛型类以 Name$N 键注册时从 Name$N 取 CT。
         string ecCtKey = c.Name;
         if (c.TypeParams.Count > 0 && symbols != null) {
@@ -104,7 +104,7 @@ public static class ClassExtractor {
 
         // 导出名用裸名（镜像 C# ExportedClassDef：ct.Name，非 IrName()）。
         string ecExportName = c.Name;
-        ExportedClassZ ez = new ExportedClassZ(ecExportName, !isStruct, isStruct ? "" : baseName, f.Items, f.Count, m.Items, m.Count, c.TypeParams.Names, c.TypeParams.Count);
+        ExportedClass ez = new ExportedClass(ecExportName, !isStruct, isStruct ? "" : baseName, f.Items, f.Count, m.Items, m.Count, c.TypeParams.Names, c.TypeParams.Count);
         ez.IsAbstract = Mod.Has(c.ModFlags, Mod.Abstract);
         if (ct != null) { ez.IsMustDispose = ct.IsMustDispose; }
         if (ct != null && ct.InterfaceCount > 0) {                  // 类接口表（port-z42c-interface）
@@ -117,7 +117,7 @@ public static class ClassExtractor {
     // ── 字段收集：继承实例字段（base 链 topmost → self）→ 自有 static 字段 ──────────────
     private static ExtractedFields _collectFields(ClassDecl c, Z42ClassType ct, Z42ClassType[] chain, int chainLen) {
         ExtractedFields o = new ExtractedFields();
-        o.Items = new ExportedFieldZ[4];
+        o.Items = new ExportedField[4];
         o.Count = 0;
         // ── 实例字段：base 链展开（topmost 祖先在前 → 本类自有），镜像 C# SymbolCollector 第二趟
         //    mergedFields = new Dict(base.Fields) ∪ own。z42c Fields 是 hashed StrMap 不可按序迭代，
@@ -131,11 +131,11 @@ public static class ClassExtractor {
                 // OwnFieldNames 包含：普通实例字段（原名）+ auto-property 后备字段（__prop_X）。
                 // 镜像 C# ct.Fields 全量导出（不过滤 __prop_X）。
                 if (o.Count == o.Items.Length) {
-                    ExportedFieldZ[] b = new ExportedFieldZ[o.Items.Length * 2];
+                    ExportedField[] b = new ExportedField[o.Items.Length * 2];
                     int k = 0; while (k < o.Count) { b[k] = o.Items[k]; k = k + 1; }
                     o.Items = b;
                 }
-                ExportedFieldZ instEfz = new ExportedFieldZ(anc.OwnFieldNames[fi], anc.OwnFieldSpellings[fi], anc.OwnFieldVis[fi], false);
+                ExportedField instEfz = new ExportedField(anc.OwnFieldNames[fi], anc.OwnFieldSpellings[fi], anc.OwnFieldVis[fi], false);
                 FieldSymbol instFs = anc.Fields.Get(anc.OwnFieldNames[fi]) as FieldSymbol;
                 if (instFs == null && anc.OwnFieldNames[fi].StartsWith("__prop_")) {
                     instFs = anc.Fields.Get(anc.OwnFieldNames[fi].Substring(7, anc.OwnFieldNames[fi].Length - 7)) as FieldSymbol;
@@ -160,11 +160,11 @@ public static class ClassExtractor {
                     string vis = "internal";
                     if (fs != null) { tn = TypeNameResolver._resolvedTypeName(fs.FieldType); vis = fs.Visibility; }
                     if (o.Count == o.Items.Length) {
-                        ExportedFieldZ[] b = new ExportedFieldZ[o.Items.Length * 2];
+                        ExportedField[] b = new ExportedField[o.Items.Length * 2];
                         int k = 0; while (k < o.Count) { b[k] = o.Items[k]; k = k + 1; }
                         o.Items = b;
                     }
-                    ExportedFieldZ statEfz = new ExportedFieldZ(fd.Name, tn, vis, true);
+                    ExportedField statEfz = new ExportedField(fd.Name, tn, vis, true);
                     statEfz.IsAsyncDelegate = fs != null && (fs.FieldType is Z42FuncType) && (fs.FieldType as Z42FuncType).IsAsync;
                     statEfz.IsInferredAsyncDelegate = statEfz.IsAsyncDelegate && (fs.FieldType as Z42FuncType).IsInferredAsync;
                     o.Items[o.Count] = statEfz;
@@ -194,7 +194,7 @@ public static class ClassExtractor {
                 string omkey = chain[mci].OwnMethodNames[omi];
                 MethodSymbol oms = chain[mci].Methods.Get(omkey) as MethodSymbol;
                 if (oms != null) {
-                    ExportedMethodZ omem = ClassExtractor._fromImportedMethod(omkey, oms, chain[mci].OwnMethodIsVirtual[omi], chain[mci].OwnMethodIsAbstract[omi]);
+                    ExportedMethod omem = ClassExtractor._fromImportedMethod(omkey, oms, chain[mci].OwnMethodIsVirtual[omi], chain[mci].OwnMethodIsAbstract[omi]);
                     m.MergeInstance(omem);
                 }
                 omi = omi + 1;
@@ -238,7 +238,7 @@ public static class ClassExtractor {
                     string gret = TypeNameResolver.TsigTypeName(apd.Type);
                     bool gVirt = Mod.Has(apd.ModFlags, Mod.Virtual);
                     bool gAbs = Mod.Has(apd.ModFlags, Mod.Abstract);
-                    m.MergeInstance(new ExportedMethodZ(gkey, gret, gms.Visibility, false, gVirt, gAbs, 0, new ExportedParamZ[0], 0));
+                    m.MergeInstance(new ExportedMethod(gkey, gret, gms.Visibility, false, gVirt, gAbs, 0, new ExportedParam[0], 0));
                 }
             }
         } else {
@@ -252,10 +252,10 @@ public static class ClassExtractor {
                         bool gVirt = Mod.Has(id.ModFlags, Mod.Virtual);
                         bool gAbs = Mod.Has(id.ModFlags, Mod.Abstract);
                         int gpc = id.ParamCount;
-                        ExportedParamZ[] gps = new ExportedParamZ[gpc];
+                        ExportedParam[] gps = new ExportedParam[gpc];
                         int qi = 0;
-                        while (qi < gpc) { gps[qi] = new ExportedParamZ("p" + qi.ToString(), TypeNameResolver.TsigTypeName(id.Params[qi].Type)); qi = qi + 1; }
-                        m.MergeInstance(new ExportedMethodZ(gkey, gret, gms.Visibility, false, gVirt, gAbs, gpc, gps, gpc));
+                        while (qi < gpc) { gps[qi] = new ExportedParam("p" + qi.ToString(), TypeNameResolver.TsigTypeName(id.Params[qi].Type)); qi = qi + 1; }
+                        m.MergeInstance(new ExportedMethod(gkey, gret, gms.Visibility, false, gVirt, gAbs, gpc, gps, gpc));
                     }
                 }
                 if (id.HasSet) {
@@ -265,11 +265,11 @@ public static class ClassExtractor {
                         bool sVirt = Mod.Has(id.ModFlags, Mod.Virtual);
                         bool sAbs = Mod.Has(id.ModFlags, Mod.Abstract);
                         int spc = id.ParamCount + 1;
-                        ExportedParamZ[] sps = new ExportedParamZ[spc];
+                        ExportedParam[] sps = new ExportedParam[spc];
                         int qi = 0;
-                        while (qi < id.ParamCount) { sps[qi] = new ExportedParamZ("p" + qi.ToString(), TypeNameResolver.TsigTypeName(id.Params[qi].Type)); qi = qi + 1; }
-                        sps[id.ParamCount] = new ExportedParamZ("p" + id.ParamCount.ToString(), TypeNameResolver.TsigTypeName(id.RetType));
-                        m.MergeInstance(new ExportedMethodZ(skey, "void", sms.Visibility, false, sVirt, sAbs, spc, sps, spc));
+                        while (qi < id.ParamCount) { sps[qi] = new ExportedParam("p" + qi.ToString(), TypeNameResolver.TsigTypeName(id.Params[qi].Type)); qi = qi + 1; }
+                        sps[id.ParamCount] = new ExportedParam("p" + id.ParamCount.ToString(), TypeNameResolver.TsigTypeName(id.RetType));
+                        m.MergeInstance(new ExportedMethod(skey, "void", sms.Visibility, false, sVirt, sAbs, spc, sps, spc));
                     }
                 }
             }
@@ -310,10 +310,10 @@ public static class ClassExtractor {
                     MethodSymbol ams = ct.Methods.Get(akeys[ak]) as MethodSymbol;
                     if (ams != null && ams.IsStatic) {
                         if (ak == 0) {
-                            m.Append(new ExportedMethodZ(akeys[0], ptn, ams.Visibility, true, false, false, 0, new ExportedParamZ[0], 0));
+                            m.Append(new ExportedMethod(akeys[0], ptn, ams.Visibility, true, false, false, 0, new ExportedParam[0], 0));
                         } else {
-                            ExportedParamZ[] sps = new ExportedParamZ[1]; sps[0] = new ExportedParamZ("value", ptn);
-                            m.Append(new ExportedMethodZ(akeys[1], "void", ams.Visibility, true, false, false, 1, sps, 1));
+                            ExportedParam[] sps = new ExportedParam[1]; sps[0] = new ExportedParam("value", ptn);
+                            m.Append(new ExportedMethod(akeys[1], "void", ams.Visibility, true, false, false, 1, sps, 1));
                         }
                     }
                     ak = ak + 1;
@@ -324,17 +324,17 @@ public static class ClassExtractor {
     }
 
     // GS3：methKey = 重载时 Name$arity，unique 时 bare Name（镜像 C# FuncToMethod mn=registry key）。
-    // ExportedMethodZ 用 methKey 作名（TSIG byte-identical：C# TSIG 方法名含 $arity 后缀）。
-    private static ExportedMethodZ _fromSymbol(MethodDecl md, MethodSymbol ms, bool isStatic, string methKey) {
+    // ExportedMethod 用 methKey 作名（TSIG byte-identical：C# TSIG 方法名含 $arity 后缀）。
+    private static ExportedMethod _fromSymbol(MethodDecl md, MethodSymbol ms, bool isStatic, string methKey) {
         Z42FuncType sig = ms.Signature;
         // 用 sig（resolved Z42Type）而非 AST TypeExpr：镜像 C# FuncToMethod TypeToString(sig.Params[i]) /
         // TypeToString(sig.Ret)。Predicate<T>→Func<T,bool>、ISubscription<X>→裸名 ISubscription 等均由
         // Z42Type.Name() 正确处理。ctor 的 sig.Ret 是 Z42VoidType → _resolvedTypeName → "void"。
         int pc = md.ParamCount;
-        ExportedParamZ[] ps = new ExportedParamZ[pc];
+        ExportedParam[] ps = new ExportedParam[pc];
         int i = 0;
         while (i < pc) {
-            ps[i] = new ExportedParamZ(md.Params[i].Name, TypeNameResolver._hybridTypeName(md.Params[i].Type, sig.ParamTypes[i]));   // fix-crosspkg-named-args：源名
+            ps[i] = new ExportedParam(md.Params[i].Name, TypeNameResolver._hybridTypeName(md.Params[i].Type, sig.ParamTypes[i]));   // fix-crosspkg-named-args：源名
             ps[i].IsAsyncDelegate = (sig.ParamTypes[i] is Z42FuncType) && (sig.ParamTypes[i] as Z42FuncType).IsAsync;
             i = i + 1;
         }
@@ -345,7 +345,7 @@ public static class ClassExtractor {
         string ret = "void";
         if (!md.IsCtor) { ret = TypeNameResolver._hybridTypeName(md.RetType, sig.Ret); }
         int reqd = ExportedTypeExtractor._requiredCount(md.Params, pc);
-        ExportedMethodZ em = new ExportedMethodZ(methKey, ret, ms.Visibility,
+        ExportedMethod em = new ExportedMethod(methKey, ret, ms.Visibility,
                                    isStatic, isVirtual, isAbstract, reqd, ps, pc);
         em.ParamsFrom = sig.ParamsFrom;
         em.IsAsync = sig.IsAsync;
@@ -356,21 +356,21 @@ public static class ClassExtractor {
         return em;
     }
 
-    // G18-import：imported 祖先方法（无 MethodDecl）→ 从 MethodSymbol 构建 ExportedMethodZ。
+    // G18-import：imported 祖先方法（无 MethodDecl）→ 从 MethodSymbol 构建 ExportedMethod。
     // 类比 _fromSymbol 但用 _resolvedTypeName（无 AST TypeExpr nullable 补 "?"）。
-    private static ExportedMethodZ _fromImportedMethod(string methKey, MethodSymbol ms, bool isVirtual, bool isAbstract) {
+    private static ExportedMethod _fromImportedMethod(string methKey, MethodSymbol ms, bool isVirtual, bool isAbstract) {
         Z42FuncType sig = ms.Signature;
         int pc = sig.ParamCount;
-        ExportedParamZ[] ps = new ExportedParamZ[pc];
+        ExportedParam[] ps = new ExportedParam[pc];
         int i = 0;
         while (i < pc) {
             string ipn = (sig.ParamNames != null && i < sig.ParamNames.Length) ? sig.ParamNames[i] : "p" + i.ToString();   // fix-crosspkg-named-args：导入祖先沿用其源名
-            ps[i] = new ExportedParamZ(ipn, TypeNameResolver._resolvedTypeName(sig.ParamTypes[i]));
+            ps[i] = new ExportedParam(ipn, TypeNameResolver._resolvedTypeName(sig.ParamTypes[i]));
             ps[i].IsAsyncDelegate = (sig.ParamTypes[i] is Z42FuncType) && (sig.ParamTypes[i] as Z42FuncType).IsAsync;
             i = i + 1;
         }
         string ret = TypeNameResolver._resolvedTypeName(sig.Ret);
-        ExportedMethodZ em = new ExportedMethodZ(methKey, ret, ms.Visibility, false, isVirtual, isAbstract, pc, ps, pc);
+        ExportedMethod em = new ExportedMethod(methKey, ret, ms.Visibility, false, isVirtual, isAbstract, pc, ps, pc);
         em.ParamsFrom = sig.ParamsFrom;
         em.IsAsync = sig.IsAsync;
         em.IsInferredAsync = sig.IsInferredAsync;

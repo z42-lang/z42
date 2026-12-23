@@ -45,7 +45,7 @@ public static class DeclFacts {
         return "public";
     }
 
-    // 便捷：直接从 Mods + 是否嵌套算可见性字符串（Z42ClassType.Visibility / ExportedClassZ.Visibility 本地面）。
+    // 便捷：直接从 Mods + 是否嵌套算可见性字符串（Z42ClassType.Visibility / ExportedClass.Visibility 本地面）。
     public static string classVis(int mods, bool isNested) {
         return DeclFacts.classVisStr(DeclFacts.classVisCode(mods, isNested));
     }

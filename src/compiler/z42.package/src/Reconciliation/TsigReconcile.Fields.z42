@@ -3,17 +3,17 @@ using Z42.IR;
 
 public static partial class TsigReconcile {
     // ── 字段重建：链 topmost-first 实例字段，再本类 static ─────────────────────────────
-    private static ExportedFieldZ[] _reconFields(IrClassDesc cd, IrClassDesc[] chain, int chainLen, ReconBaseArgs args, bool isStruct) {
-        ExportedFieldZ[] fields = new ExportedFieldZ[8]; int fldc = 0;
+    private static ExportedField[] _reconFields(IrClassDesc cd, IrClassDesc[] chain, int chainLen, ReconBaseArgs args, bool isStruct) {
+        ExportedField[] fields = new ExportedField[8]; int fldc = 0;
         int ci = chainLen - 1;
         while (ci >= 0) {
             IrClassDesc anc = chain[ci];
             int fi = 0;
             while (fi < anc.FieldCount) {
-                if (fldc == fields.Length) { ExportedFieldZ[] b = new ExportedFieldZ[fields.Length * 2]; int k = 0; while (k < fldc) { b[k] = fields[k]; k = k + 1; } fields = b; }
+                if (fldc == fields.Length) { ExportedField[] b = new ExportedField[fields.Length * 2]; int k = 0; while (k < fldc) { b[k] = fields[k]; k = k + 1; } fields = b; }
                 string declaredType = anc.Fields[fi].Type;
                 string fieldType = TsigReconcile._renameSpellRange(declaredType, args.Names, args.Args, args.Start[ci], args.Count[ci]);
-                ExportedFieldZ efz = new ExportedFieldZ(anc.Fields[fi].Name, fieldType, TsigReconcile._visStr(anc.Fields[fi].Visibility), false);
+                ExportedField efz = new ExportedField(anc.Fields[fi].Name, fieldType, TsigReconcile._visStr(anc.Fields[fi].Visibility), false);
                 if (fieldType != declaredType) { efz.StorageTypeName = declaredType; }
                 TsigReconcile._reconUnionField(efz, anc.Fields[fi], isStruct);
                 efz.IsDeprecated = IrDeprecation.Has(anc.Fields[fi].Attrs, anc.Fields[fi].AttrCount); efz.DeprecationMsg = IrDeprecation.Msg(anc.Fields[fi].Attrs, anc.Fields[fi].AttrCount);   // add-deprecated-directive（attr-ref 哨兵）
@@ -27,8 +27,8 @@ public static partial class TsigReconcile {
         }
         int sfi = 0;
         while (sfi < cd.StaticFieldCount) {
-            if (fldc == fields.Length) { ExportedFieldZ[] b = new ExportedFieldZ[fields.Length * 2]; int k = 0; while (k < fldc) { b[k] = fields[k]; k = k + 1; } fields = b; }
-            ExportedFieldZ sefz = new ExportedFieldZ(cd.StaticFields[sfi].Name, cd.StaticFields[sfi].Type, TsigReconcile._visStr(cd.StaticFields[sfi].Visibility), true);
+            if (fldc == fields.Length) { ExportedField[] b = new ExportedField[fields.Length * 2]; int k = 0; while (k < fldc) { b[k] = fields[k]; k = k + 1; } fields = b; }
+            ExportedField sefz = new ExportedField(cd.StaticFields[sfi].Name, cd.StaticFields[sfi].Type, TsigReconcile._visStr(cd.StaticFields[sfi].Visibility), true);
             TsigReconcile._reconUnionField(sefz, cd.StaticFields[sfi]);
             sefz.IsDeprecated = IrDeprecation.Has(cd.StaticFields[sfi].Attrs, cd.StaticFields[sfi].AttrCount); sefz.DeprecationMsg = IrDeprecation.Msg(cd.StaticFields[sfi].Attrs, cd.StaticFields[sfi].AttrCount);   // add-deprecated-directive（attr-ref 哨兵）
             sefz.IsNullable = IrParamDefault.IsNullable(cd.StaticFields[sfi].Attrs, cd.StaticFields[sfi].AttrCount);   // carry-field-null-marks
@@ -40,7 +40,7 @@ public static partial class TsigReconcile {
         return TsigReconcile._trimF(fields, fldc);
     }
 
-    private static void _reconUnionField(ExportedFieldZ field, IrFieldDesc storage, bool structInstance = false) {
+    private static void _reconUnionField(ExportedField field, IrFieldDesc storage, bool structInstance = false) {
         // Consumers must know backing storage when copying the struct, even without accessor calls.
         if (field.Visibility != "public" && field.Visibility != "protected"
             && !(structInstance && field.Name.StartsWith("__prop_"))) { return; }

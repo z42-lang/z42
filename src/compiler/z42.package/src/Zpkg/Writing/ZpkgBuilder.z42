@@ -9,16 +9,16 @@ using Z42.IR;
 public static class ZpkgBuilder {
     // packed 组装：namespaces 去重（首现序）+ exports FQ 限定（幂等）+ entry（显式或自动检测）。
     // entryError 经返回值外带：entry=="<ambiguous>" 表歧义（调用方报错退出）。
-    public static ZpkgFileZ BuildPacked(string name, string version, bool isExe, bool hasExplicitEntry,
-                                        string explicitEntry, ZbcFileZ[] modules, int moduleCount) {
+    public static ZpkgFile BuildPacked(string name, string version, bool isExe, bool hasExplicitEntry,
+                                        string explicitEntry, ZbcFile[] modules, int moduleCount) {
         return ZpkgBuilder.BuildPackedD(name, version, isExe, hasExplicitEntry, explicitEntry,
-                                        modules, moduleCount, new ZpkgDepZ[0], 0);
+                                        modules, moduleCount, new ZpkgDep[0], 0);
     }
 
     // 带 DEPS 条目（CI-4）。
-    public static ZpkgFileZ BuildPackedD(string name, string version, bool isExe, bool hasExplicitEntry,
-                                         string explicitEntry, ZbcFileZ[] modules, int moduleCount,
-                                         ZpkgDepZ[] deps, int depCount) {
+    public static ZpkgFile BuildPackedD(string name, string version, bool isExe, bool hasExplicitEntry,
+                                         string explicitEntry, ZbcFile[] modules, int moduleCount,
+                                         ZpkgDep[] deps, int depCount) {
         // namespaces：首现序去重（镜像 C# Distinct 保序）
         string[] nss = new string[4];
         int nsc = 0;
@@ -39,43 +39,43 @@ public static class ZpkgBuilder {
             i = i + 1;
         }
         // exports：平铺 + FQ 限定（幂等：已带 ns 前缀不再加，镜像 C# QualifyExport）
-        ZpkgExportZ[] exps = new ZpkgExportZ[8];
+        ZpkgExport[] exps = new ZpkgExport[8];
         int ec = 0;
         i = 0;
         while (i < moduleCount) {
-            ZbcFileZ m = modules[i];
+            ZbcFile m = modules[i];
             int x = 0;
             while (x < m.ExportCount) {
                 string sym = ZpkgBuilder._qualifyExport(m.Namespace, m.Exports[x]);
                 if (ec == exps.Length) {
-                    ZpkgExportZ[] b = new ZpkgExportZ[exps.Length * 2];
+                    ZpkgExport[] b = new ZpkgExport[exps.Length * 2];
                     int k = 0; while (k < ec) { b[k] = exps[k]; k = k + 1; }
                     exps = b;
                 }
-                exps[ec] = new ZpkgExportZ(sym, "func"); ec = ec + 1;
+                exps[ec] = new ZpkgExport(sym, "func"); ec = ec + 1;
                 x = x + 1;
             }
             i = i + 1;
         }
         string entry = "";
         if (isExe) { entry = hasExplicitEntry ? explicitEntry : ZpkgBuilder.DetectModuleEntry(modules, moduleCount); }
-        return new ZpkgFileZ(name, version, isExe, entry, nss, nsc, exps, ec,
+        return new ZpkgFile(name, version, isExe, entry, nss, nsc, exps, ec,
                              deps, depCount, modules, moduleCount);
     }
 
     // Use raw exported names for the VM entry, including unqualified Main in a global module.
-    public static string DetectModuleEntry(ZbcFileZ[] modules, int count) {
+    public static string DetectModuleEntry(ZbcFile[] modules, int count) {
         int capacity = 0;
         for (int i = 0; i < count; i++) { capacity += modules[i].ExportCount; }
-        ZpkgExportZ[] candidates = new ZpkgExportZ[capacity];
+        ZpkgExport[] candidates = new ZpkgExport[capacity];
         int n = 0;
         for (int i = 0; i < count; i++) {
-            ZbcFileZ mod = modules[i];
+            ZbcFile mod = modules[i];
             IrModule ir = mod.Module;
             bool aligned = ir != null && ir.FuncCount == mod.ExportCount;
             for (int j = 0; j < mod.ExportCount; j++) {
                 if (aligned && ZpkgBuilder._hasThis(ir.Functions[j])) { continue; }
-                candidates[n++] = new ZpkgExportZ(mod.Exports[j], "func");
+                candidates[n++] = new ZpkgExport(mod.Exports[j], "func");
             }
         }
         return ZpkgBuilder.AutoDetectEntry(candidates, n);
@@ -86,7 +86,7 @@ public static class ZpkgBuilder {
     // 扁平 (file,ns) 对收集（去重保序）+ 二遍按 file 首现序聚合，holder 返回。
     // selfZpkgFile（"pkgname.zpkg"）= 当前包自身 zpkg 文件名；nsMap 含 self 后此处过滤自依赖
     // （镜像 C# BuildDependencyMap 的 `if (depFile == selfZpkgName) return` 行）。
-    public static ZpkgDepList BuildDependencyMap(ZbcFileZ[] modules, int moduleCount,
+    public static ZpkgDepList BuildDependencyMap(ZbcFile[] modules, int moduleCount,
                                                  string[] nsNames, string[] nsFiles, int nsCount,
                                                  string selfZpkgFile) {
         // fix-crosspkg-ns-reachability：扩容搬进 `ZpkgDepPairs.Add`（此前调用方两处各抄一遍，
@@ -94,7 +94,7 @@ public static class ZpkgBuilder {
         ZpkgDepPairs buf = new ZpkgDepPairs();
         int mi = 0;
         while (mi < moduleCount) {
-            ZbcFileZ m = modules[mi];
+            ZbcFile m = modules[mi];
             int u = 0;
             while (u < m.UsingCount) {
                 ZpkgBuilder._addProviders(buf, nsNames, nsFiles, nsCount, m.Usings[u], selfZpkgFile);
@@ -121,7 +121,7 @@ public static class ZpkgBuilder {
             if (!seen) { files[fileCount] = pairFile[i]; fileCount = fileCount + 1; }
             i = i + 1;
         }
-        ZpkgDepZ[] deps = new ZpkgDepZ[fileCount];
+        ZpkgDep[] deps = new ZpkgDep[fileCount];
         i = 0;
         while (i < fileCount) {
             int n = 0;
@@ -134,7 +134,7 @@ public static class ZpkgBuilder {
                 if (pairFile[j] == files[i]) { nsList[k] = pairNs[j]; k = k + 1; }
                 j = j + 1;
             }
-            deps[i] = new ZpkgDepZ(files[i], nsList, n);
+            deps[i] = new ZpkgDep(files[i], nsList, n);
             i = i + 1;
         }
         return new ZpkgDepList(deps, fileCount);
@@ -169,7 +169,7 @@ public static class ZpkgBuilder {
     // 第 1 / 3 级同时认类里的静态无参方法：它的 IR 名带零参重载后缀（`Ns.Program.Main$0`），返回的就是这个
     // 真实名字 —— VM 按函数名精确匹配（`resolve_entry_in`），写成 `Ns.Program.Main` 运行期找不到。
     // 带参的 `Main$1` 不是候选（VM 以零实参调用入口）；实例方法由调用方按 `this` 参数槽先滤掉。
-    public static string AutoDetectEntry(ZpkgExportZ[] exports, int count) {
+    public static string AutoDetectEntry(ZpkgExport[] exports, int count) {
         string r = ZpkgBuilder._pick(exports, count, ".Main", "Main");
         if (r != "") { return r; }
         return ZpkgBuilder._pick(exports, count, ".main", "main");
@@ -179,7 +179,7 @@ public static class ZpkgBuilder {
         return f.ParamNames != null && f.ParamNames.Length > 0 && f.ParamNames[0] == "this";
     }
 
-    private static string _pick(ZpkgExportZ[] exports, int count, string fqSuffix, string bare) {
+    private static string _pick(ZpkgExport[] exports, int count, string fqSuffix, string bare) {
         string fqHit = "";
         int fqN = 0;
         string bareHit = "";

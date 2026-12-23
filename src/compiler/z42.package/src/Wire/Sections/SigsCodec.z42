@@ -9,8 +9,8 @@ using Z42.IR.BinaryFormat;
 //   + [bit5 tpCount:u8 + tp×{ name:varint, 约束包 }]
 //   + [bit6 attrCount:varint + attr× + paramCount×{ pn:varint + attr× }]
 public static class SigsCodec {
-    public static SigEntryZ ReadEntry(ZpkgCursor c, string[] pool) {
-        SigEntryZ e = new SigEntryZ();
+    public static SignatureEntry ReadEntry(ZpkgCursor c, string[] pool) {
+        SignatureEntry e = new SignatureEntry();
         int flags = c.U8();
         e.IsStatic = (flags & 1) != 0;
         e.Visibility = (flags >> 1) & 3;
@@ -44,7 +44,7 @@ public static class SigsCodec {
         return e;
     }
 
-    private static void _readParams(ZpkgCursor c, string[] pool, SigEntryZ e, int pc, bool hasOpt) {
+    private static void _readParams(ZpkgCursor c, string[] pool, SignatureEntry e, int pc, bool hasOpt) {
         e.ParamTypes = new string[pc]; e.ParamTypeCount = pc;
         e.ParamNames = new string[pc];
         e.ParamDefaultKinds = new int[pc];
@@ -69,7 +69,7 @@ public static class SigsCodec {
         }
     }
 
-    private static void _readTypeParams(ZpkgCursor c, string[] pool, SigEntryZ e) {
+    private static void _readTypeParams(ZpkgCursor c, string[] pool, SignatureEntry e) {
         int tpc = c.U8();
         e.TypeParamCount = tpc;
         e.TypeParams = new string[tpc];
@@ -82,7 +82,7 @@ public static class SigsCodec {
         }
     }
 
-    private static void _readAttrs(ZpkgCursor c, string[] pool, SigEntryZ e, int pc, bool hasAttrs) {
+    private static void _readAttrs(ZpkgCursor c, string[] pool, SignatureEntry e, int pc, bool hasAttrs) {
         e.ParamAttrs = new IrAttrRefList[pc]; e.ParamAttrsLen = pc;
         if (!hasAttrs) {
             int pa0 = 0;
@@ -113,7 +113,7 @@ public static class SigsCodec {
     }
 
     // 条目 → IrFunction（签名 stub 传空块）。字段映射只此一处。
-    public static IrFunction ToFunction(SigEntryZ e, IrBlock[] blocks, int blockCount, int regCount) {
+    public static IrFunction ToFunction(SignatureEntry e, IrBlock[] blocks, int blockCount, int regCount) {
         IrFunction f = new IrFunction(e.Name, e.ParamCount, e.RetType, e.IsStatic,
                                       blocks, blockCount, regCount,
                                       e.ExecMode, e.ParamTypes, e.ParamTypeCount,

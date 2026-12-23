@@ -35,7 +35,7 @@ int _emitOneFile(string file, string outPath, bool emit, int ezOpt, DepScanResul
             ezScan.Exported, ezScan.ExportedPkg, ezScan.ExportedCount, ezUsings, ezUsings.Length);
         ezIndex = ezScan.Index;
     }
-    CompiledModuleZ ezCm = IrDump.BuildModuleCuOpt(ezCu, file, ezIndex, ezImported, ezOpt);
+    CompiledModule ezCm = IrDump.BuildModuleCuOpt(ezCu, file, ezIndex, ezImported, ezOpt);
     if (ezCm.ErrorCount > 0) {
         ConsoleError.WriteLine("z42c: " + ezCm.ErrorCount.ToString() + " error(s) in " + file);
         string[] ezMsgs = ezCm.DiagMsgs();

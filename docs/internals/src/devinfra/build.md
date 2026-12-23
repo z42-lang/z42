@@ -72,7 +72,7 @@ graph TD
 `_ensureSeed` 判断 in-tree 产物能不能当种子，**不能只看文件在不在**——还要看它是哪一代：
 读 `z42c.driver.zpkg` 与 `z42.core.zpkg` 头里的 zpkg **格式 minor**（`'Z''P''K'0 | major:u16le
 | minor:u16le`，见 `z42.package` 的 `ZpkgSections.Assemble`），与**本源码树写端**的
-`ZpkgWriterZ.Minor` 比对；不等就丢弃 `artifacts/build/{compiler,libraries}` 整代产物、
+`ZpkgWriter.Minor` 比对；不等就丢弃 `artifacts/build/{compiler,libraries}` 整代产物、
 退回冷启动重新供种，并打印一行说明。
 
 - **期望版本从源码读、不用编进 xtask 的常量**（`_srcIntConst`）——xtask 自身可能是旧二进制，
@@ -218,7 +218,7 @@ dist 清空后全命中重装配三轮，每轮都要求增量 dist 与 `--no-in
 已知的两处：
 
 - **E0436（文件级 `using` 强制）**：它的输入是 `cm.UsedDepNs`，而 cached 分支构造
-  `CompiledModuleZ` 时那个数组是**空的**（typecheck 产物，本轮没跑），真正的回填在
+  `CompiledModule` 时那个数组是**空的**（typecheck 产物，本轮没跑），真正的回填在
   `PackageCompile` 从 cache meta 补 —— 比检查原本所在的调用点（`IrDump` 的 per-file 并行体）**晚**。
   于是 cached 文件**永远不可能报 E0436**。检查因此放在回填之后
   （`IrDump.EnforceFileScopeAll`）。

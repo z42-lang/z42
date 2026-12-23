@@ -17,7 +17,7 @@ string _genericPackage(string dir, string name, string source, bool client) {
     CompileArtifacts art = PackageCompile.Compile(input);
     Assert.Equal(0, art.ErrorCount);
     string path = Path.Join(dir, name + ".zpkg");
-    File.WriteAllBytes(path, ZpkgWriterZ.WritePacked(art.Z, false).ToBytes());
+    File.WriteAllBytes(path, ZpkgWriter.WritePacked(art.Z, false).ToBytes());
     return path;
 }
 

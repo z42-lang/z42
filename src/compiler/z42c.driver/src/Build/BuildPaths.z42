@@ -41,10 +41,10 @@ bool _distModeMatches(string zpkgPath, bool isPacked, CliDependencyState deps, P
 // SourceHash 置空。二者进 zpkg 主体 → 参与 build_id，但运行期与编译器都不读（增量判定走 .meta）：
 // 绝对路径让「同一份源换个目录编」字节不同，源哈希让「只改注释/空白」字节不同。
 // SourceFile 的契约本就是「项目相对路径」（PackageTypes.z42），此前 PackageCompile 传的是发现到的原样路径。
-void _stabilizeSourceIdentity(ZpkgFileZ z, string projectDir) {
+void _stabilizeSourceIdentity(ZpkgFile z, string projectDir) {
     int i = 0;
     while (i < z.ModuleCount) {
-        ZbcFileZ m = z.Modules[i];
+        ZbcFile m = z.Modules[i];
         m.SourceFile = IncrementalBuild.Rel(projectDir, m.SourceFile);
         m.SourceHash = "";
         i = i + 1;

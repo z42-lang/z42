@@ -10,7 +10,7 @@ include = ["**/*.z42"]
 
 [dependencies]
 "z42c.pipeline" = "0.1.0"
-"z42.package"   = "0.1.0"   # ZpkgWriterZ / ExportedModuleZ
+"z42.package"   = "0.1.0"   # ZpkgWriter / ExportedModule
 
 [build]
 # Build output → artifacts mirror (mirror-build-output-per-component):

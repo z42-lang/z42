@@ -84,7 +84,7 @@ public static partial class TsigReconcile {
     }
 
     // 对展平来的祖先方法做形参/返回类型拼写的词级改名（区间版）。
-    private static void _renameMethodSpell(ExportedMethodZ em, string[] names, string[] args, int start, int count) {
+    private static void _renameMethodSpell(ExportedMethod em, string[] names, string[] args, int start, int count) {
         int pi = 0;
         while (pi < em.ParamCount) { em.Params[pi].TypeName = TsigReconcile._renameSpellRange(em.Params[pi].TypeName, names, args, start, count); pi = pi + 1; }
         em.ReturnType = TsigReconcile._renameSpellRange(em.ReturnType, names, args, start, count);
@@ -96,7 +96,7 @@ public static partial class TsigReconcile {
             if (!f.IsStatic) { continue; }
             string key = f.Name.Substring(cd.Name.Length + 1);
             if (!TsigReconcile._isExportedMethodKey(key)) { continue; }
-            ExportedMethodZ em = TsigReconcile._methodFromSig(f, key);
+            ExportedMethod em = TsigReconcile._methodFromSig(f, key);
             em.IsVirtual = false;
             methods.Append(em);
         }

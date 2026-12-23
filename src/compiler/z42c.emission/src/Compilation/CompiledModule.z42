@@ -5,9 +5,9 @@ using Z42.IR;
 using Z42.Core;
 
 // 带依赖编译的产物束（CI-4）。
-public sealed class CompiledModuleZ {
+public sealed class CompiledModule {
     public IrModule Module;
-    public ExportedModuleZ Exported;   // PS-1：包级提取（全包函数泄漏镜像）
+    public ExportedModule Exported;   // PS-1：包级提取（全包函数泄漏镜像）
     // 诊断按条保留到入口：级别 / 码 / 位置随条可取（`DiagAt`），渲染后的行由 `DiagMsgs()` 按需物化。
     private Diagnostic[] _diagItems;   // [0, DiagCount) 有效；容量按倍增
     private string[] _diagTexts;       // 与 _diagItems 平行：非 null = 已带渲染行（cache meta 回填的诊断只有文本）
@@ -20,7 +20,7 @@ public sealed class CompiledModuleZ {
     // cached 文件为空数组（类型检查跳过；持久化进 cache meta 需 driver 配合，晚一个 nightly）。
     public string[] UsedNs;
     public int      ErrorCount;
-    public CompiledModuleZ(IrModule irm, string ns, string[] usings, int usingCount,
+    public CompiledModule(IrModule irm, string ns, string[] usings, int usingCount,
                            string[] usedDepNs, int usedDepNsCount, int errorCount) {
         this.Module = irm; this.Namespace = ns; this.Usings = usings; this.UsingCount = usingCount;
         this.UsedDepNs = usedDepNs; this.UsedDepNsCount = usedDepNsCount; this.ErrorCount = errorCount;

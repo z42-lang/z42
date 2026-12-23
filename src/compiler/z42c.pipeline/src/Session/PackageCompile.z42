@@ -1,4 +1,4 @@
-// 包编译核心（extract-compile-pipeline-api）：源+依赖 → 组装好的 in-memory ZpkgFileZ + 结构化诊断。
+// 包编译核心（extract-compile-pipeline-api）：源+依赖 → 组装好的 in-memory ZpkgFile + 结构化诊断。
 //
 // 从 z42c.driver/_build 抽出的**纯核心**（② 依赖解析 → ③④ 前置线 → ⑤ 包级编译 → ⑥⑦ 诊断收口 + 错误门 → ⑧ 组装；
 // 编号与 docs/internals/src/compiler/source-compile.md 的流程图一致）：不落盘、不写
@@ -69,7 +69,7 @@ public static partial class PackageCompile {
         var compilation = new PackageCompilation(cus, files, srcCount, imported);
         string contextKey = PackageReuse.ContextKey(inp, fl);
         IrModule[] cachedMods = PackageReuse.SelectCached(inp, fl, contextKey);
-        CompiledModuleZ[] cms = compilation.Emit(depIndex, inp.IsRelease, cachedMods, optSet,
+        CompiledModule[] cms = compilation.Emit(depIndex, inp.IsRelease, cachedMods, optSet,
             fl.HasErrors(), PackageCompile._debugSources(inp, files, cus, srcCount));
         if (report != null) { report.PackageNs = report.Lap(); }
         CuDiagSnapshot[] snap = PackageCompile._restoreAndSnapshot(inp, cms, cachedMods, srcCount);
@@ -105,7 +105,7 @@ public static partial class PackageCompile {
             return errArt;
         }
 
-        // ── ⑧ 组装（`_assembleZpkg`：ZbcFileZ[] → BuildDependencyMap → BuildPackedD → ZpkgFileZ）──
+        // ── ⑧ 组装（`_assembleZpkg`：ZbcFile[] → BuildDependencyMap → BuildPackedD → ZpkgFile）──
         CompileArtifacts result = PackageCompile._assembleZpkg(inp, cms, srcCount, files, deps, pluginCaps, fl, snap);
         if (report != null) {
             report.AssemblyNs = report.Lap();

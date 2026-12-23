@@ -7,28 +7,28 @@ using Z42.Package;
 using Z42.IR;
 using Std.Harness;
 
-ZbcFileZ _pmod() {
+ZbcFile _pmod() {
     string[] exports = new string[1];
     exports[0] = "F";
     string[] pool = new string[1];
     IrClassDesc[] classes = new IrClassDesc[0];
     IrFunction[] fns = new IrFunction[0];
     var irm = new IrModule("Demo", pool, 1, classes, 0, fns, 0);
-    return new ZbcFileZ("a.z42", "HASH", "Demo", exports, 1, irm);
+    return new ZbcFile("a.z42", "HASH", "Demo", exports, 1, irm);
 }
 
 // 写一个带指定能力位的 packed zpkg 再读回来，返回 reader 侧看到的能力位。
 int _roundtrip(int caps) {
-    ZpkgFileZ z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", _one(), 1);
+    ZpkgFile z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", _one(), 1);
     z.PluginCaps = caps;
-    byte[] bytes = ZpkgWriterZ.WritePacked(z, false).ToBytes();
+    byte[] bytes = ZpkgWriter.WritePacked(z, false).ToBytes();
     ZpkgInfo info = ZpkgReader.Open(bytes, "p.zpkg");
     Assert.NotNull(info);
     return info.PluginCaps;
 }
 
-ZbcFileZ[] _one() {
-    ZbcFileZ[] m = new ZbcFileZ[1];
+ZbcFile[] _one() {
+    ZbcFile[] m = new ZbcFile[1];
     m[0] = _pmod();
     return m;
 }
@@ -50,9 +50,9 @@ void test_caps_roundtrip_all_combinations() {
 [Test]
 void test_header_bytes_carry_caps() {
     // 头 flags 字节级：Packed(bit0) | Analyzer(bit3) | Hook(bit5) = 0x01|0x08|0x20 = 0x29。
-    ZpkgFileZ z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", _one(), 1);
+    ZpkgFile z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", _one(), 1);
     z.PluginCaps = PluginCaps.Analyzer | PluginCaps.Hook;
-    byte[] b = ZpkgWriterZ.WritePacked(z, false).ToBytes();
+    byte[] b = ZpkgWriter.WritePacked(z, false).ToBytes();
     Assert.Equal(0x29, (int)b[8]);      // flags 低字节（LE）
     Assert.Equal(0x00, (int)b[9]);      // 高字节
 }
@@ -91,8 +91,8 @@ void test_caps_describe() {
 
 // ── PLGS 段（1c 携带）往返 ──────────────────────────────────────────────────
 
-ZpkgFileZ _carryPkg(PluginCarryZ[] carried, int n) {
-    ZpkgFileZ z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", _one(), 1);
+ZpkgFile _carryPkg(CarriedPlugin[] carried, int n) {
+    ZpkgFile z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", _one(), 1);
     z.Carried = carried;
     z.CarriedCount = n;
     return z;
@@ -101,10 +101,10 @@ ZpkgFileZ _carryPkg(PluginCarryZ[] carried, int n) {
 [Test]
 void test_plgs_roundtrip() {
     // 携带表写进 PLGS 段再读回来：名 + 精确版本逐条保留、序不变；packed 与 indexed 两种布局同。
-    PluginCarryZ[] cs = new PluginCarryZ[2];
-    cs[0] = new PluginCarryZ("foo.gen", "1.2.0");
-    cs[1] = new PluginCarryZ("bar.lint", "0.0.3");
-    byte[] packed = ZpkgWriterZ.WritePacked(_carryPkg(cs, 2), false).ToBytes();
+    CarriedPlugin[] cs = new CarriedPlugin[2];
+    cs[0] = new CarriedPlugin("foo.gen", "1.2.0");
+    cs[1] = new CarriedPlugin("bar.lint", "0.0.3");
+    byte[] packed = ZpkgWriter.WritePacked(_carryPkg(cs, 2), false).ToBytes();
     ZpkgInfo pi = ZpkgReader.Open(packed, "p.zpkg");
     Assert.NotNull(pi);
     Assert.Equal(2, pi.CarriedCount);
@@ -117,8 +117,8 @@ void test_plgs_roundtrip() {
 [Test]
 void test_plgs_absent_means_empty() {
     // 无携带 → 不写 PLGS 段 → 读出空数组（不是 null）；非携带包逐字节不受新段影响。
-    ZpkgFileZ z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", _one(), 1);
-    byte[] b = ZpkgWriterZ.WritePacked(z, false).ToBytes();
+    ZpkgFile z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", _one(), 1);
+    byte[] b = ZpkgWriter.WritePacked(z, false).ToBytes();
     ZpkgInfo pi = ZpkgReader.Open(b, "p.zpkg");
     Assert.NotNull(pi);
     Assert.Equal(0, pi.CarriedCount);
@@ -128,20 +128,20 @@ void test_plgs_absent_means_empty() {
 [Test]
 void test_plgs_section_present_when_carried() {
     // 有携带 → 段在；且名字串走 STRS 池（不重复 intern，往返可读）。
-    PluginCarryZ[] cs = new PluginCarryZ[1];
-    cs[0] = new PluginCarryZ("demo.toolkit", "9.9.9");
-    byte[] b = ZpkgWriterZ.WritePacked(_carryPkg(cs, 1), false).ToBytes();
+    CarriedPlugin[] cs = new CarriedPlugin[1];
+    cs[0] = new CarriedPlugin("demo.toolkit", "9.9.9");
+    byte[] b = ZpkgWriter.WritePacked(_carryPkg(cs, 1), false).ToBytes();
     ZpkgInfo pi = ZpkgReader.Open(b, "p.zpkg");
     Assert.True(pi.HasSection("PLGS"));
     Assert.Equal("demo.toolkit", pi.Carried[0].Name);
 }
 
 // ── 包类型位（deps-plugin-routing 第③刀）：往返 + 判别 + 旧代兜底 ────────────────
-// 复用上面 _roundtrip 的装配路径：ZpkgFileZ.PkgKind → flags bit6–7 → ZpkgInfo.PkgKind。
+// 复用上面 _roundtrip 的装配路径：ZpkgFile.PkgKind → flags bit6–7 → ZpkgInfo.PkgKind。
 int _kindRoundtrip(int kind) {
-    ZpkgFileZ z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", _one(), 1);
+    ZpkgFile z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", _one(), 1);
     z.PkgKind = kind;
-    byte[] bytes = ZpkgWriterZ.WritePacked(z, false).ToBytes();
+    byte[] bytes = ZpkgWriter.WritePacked(z, false).ToBytes();
     ZpkgInfo info = ZpkgReader.Open(bytes, "p.zpkg");
     Assert.NotNull(info);
     return info.PkgKind;

@@ -4,7 +4,7 @@ namespace Z42.Package;
 using Z42.IR;
 
 // 单源文件编译产物（镜像 C# ZbcFile）。
-public sealed class ZbcFileZ {
+public sealed class ZbcFile {
     public string   SourceFile;   // 项目相对路径（fixture 实证；跨机器可复现）
     public string   SourceHash;   // 源文本哈希；packed 产物写盘前置空（不进 build_id，见 z42c.driver `_stabilizeSourceIdentity`）
     public string   Namespace;    // 根命名空间（"" = 无 → "main"？C# 用 cu.Namespace；MODS ns_idx 引用）
@@ -13,7 +13,7 @@ public sealed class ZbcFileZ {
     public IrModule Module;
     public string[] Usings;     public int UsingCount;       // DEPS 用（CI-4）
     public string[] UsedDepNs;  public int UsedDepNsCount;   // codegen 期命中的依赖 ns
-    public ZbcFileZ(string sourceFile, string sourceHash, string ns,
+    public ZbcFile(string sourceFile, string sourceHash, string ns,
                     string[] exports, int exportCount, IrModule irm) {
         this.SourceFile = sourceFile; this.SourceHash = sourceHash; this.Namespace = ns;
         this.Exports = exports; this.ExportCount = exportCount; this.Module = irm;
@@ -52,20 +52,20 @@ public sealed class ZpkgDepPairs {
 
 // DEPS 条目束（BuildDependencyMap 返回；z42 无 out 参）。
 public sealed class ZpkgDepList {
-    public ZpkgDepZ[] Items;
+    public ZpkgDep[] Items;
     public int        Count;
-    public ZpkgDepList(ZpkgDepZ[] items, int count) { this.Items = items; this.Count = count; }
+    public ZpkgDepList(ZpkgDep[] items, int count) { this.Items = items; this.Count = count; }
 }
 
 // 导出符号（镜像 C# ZpkgExport；kind: "func"=0/"type"=1/"const"=2）。
-public sealed class ZpkgExportZ {
+public sealed class ZpkgExport {
     public string Symbol;
     public string Kind;
-    public ZpkgExportZ(string symbol, string kind) { this.Symbol = symbol; this.Kind = kind; }
+    public ZpkgExport(string symbol, string kind) { this.Symbol = symbol; this.Kind = kind; }
 }
 
 // 依赖记录（镜像 C# ZpkgDep；MVP DEPS 空表，模型留位）。
-public sealed class ZpkgDepZ {
+public sealed class ZpkgDep {
     public string   File;
     public string[] Namespaces;
     public int      NsCount;
@@ -73,14 +73,14 @@ public sealed class ZpkgDepZ {
     // Semantics.DepRef.SymKey）。运行期据此精确路由。**body 字段、不进 ctor**（种子 ABI）：构造后赋值。
     public string[] Symbols;
     public int      SymCount;
-    public ZpkgDepZ(string file, string[] namespaces, int nsCount) {
+    public ZpkgDep(string file, string[] namespaces, int nsCount) {
         this.File = file; this.Namespaces = namespaces; this.NsCount = nsCount;
         this.Symbols = new string[0]; this.SymCount = 0;
     }
 }
 
 // packed 包（镜像 C# ZpkgFile 的 packed 子集；indexed/files[] 延后）。
-public sealed class ZpkgFileZ {
+public sealed class ZpkgFile {
     public string        Name;
     public string        Version;
     public bool          IsExe;       // kind=exe（flags Exe 位 + entry 必填）
@@ -90,38 +90,38 @@ public sealed class ZpkgFileZ {
     public int           PkgKind;
     public string        Entry;       // "" = lib 无入口
     public string[]      Namespaces;  public int NsCount;
-    public ZpkgExportZ[] Exports;     public int ExportCount;
-    public ZpkgDepZ[]    Deps;        public int DepCount;
-    public ZbcFileZ[]    Modules;     public int ModuleCount;
-    public ExportedModuleZ[] Exported; public int ExportedCount;   // TSIG/IMPL（每模块一条）
+    public ZpkgExport[] Exports;     public int ExportCount;
+    public ZpkgDep[]    Deps;        public int DepCount;
+    public ZbcFile[]    Modules;     public int ModuleCount;
+    public ExportedModule[] Exported; public int ExportedCount;   // TSIG/IMPL（每模块一条）
     // 插件能力位（`PluginCaps` 的 bit3–5，写进头 flags）。非插件包恒 0。构造后赋值：ctor 签名是种子 ABI，不动。
     public int           PluginCaps;
     /// 携带的插件引用（unify-plugin-packages 1c，写进 PLGS 段）：lib 用 [plugins.export] 声明「依赖我的
     /// 工程自动获得这些插件」。条目 = 名 + 精确版本（引用而非内联——lib 不含插件代码，插件 zpkg 分发在
     /// 插件目录）。非携带包恒空。构造后赋值：ctor 签名是种子 ABI，不动。
-    public PluginCarryZ[] Carried; public int CarriedCount;
+    public CarriedPlugin[] Carried; public int CarriedCount;
 
-    public ZpkgFileZ(string name, string version, bool isExe, string entry,
+    public ZpkgFile(string name, string version, bool isExe, string entry,
                      string[] namespaces, int nsCount,
-                     ZpkgExportZ[] exports, int exportCount,
-                     ZpkgDepZ[] deps, int depCount,
-                     ZbcFileZ[] modules, int moduleCount) {
+                     ZpkgExport[] exports, int exportCount,
+                     ZpkgDep[] deps, int depCount,
+                     ZbcFile[] modules, int moduleCount) {
         this.Name = name; this.Version = version; this.IsExe = isExe; this.Entry = entry;
         this.Namespaces = namespaces; this.NsCount = nsCount;
         this.Exports = exports; this.ExportCount = exportCount;
         this.Deps = deps; this.DepCount = depCount;
         this.Modules = modules; this.ModuleCount = moduleCount;
-        this.Exported = new ExportedModuleZ[0]; this.ExportedCount = 0;
+        this.Exported = new ExportedModule[0]; this.ExportedCount = 0;
         this.PluginCaps = 0;
         this.PkgKind = 0;
     }
 }
 
 /// 一条携带的插件引用（PLGS 段条目 / [plugins.export] 条目的产物形态）。
-public sealed class PluginCarryZ {
+public sealed class CarriedPlugin {
     /// 插件包名（= 插件 zpkg 文件名基干）。
     public string Name;
     /// 精确版本（分发对齐用；解析按名，版本不符报错）。
     public string Version;
-    public PluginCarryZ(string name, string version) { this.Name = name; this.Version = version; }
+    public CarriedPlugin(string name, string version) { this.Name = name; this.Version = version; }
 }

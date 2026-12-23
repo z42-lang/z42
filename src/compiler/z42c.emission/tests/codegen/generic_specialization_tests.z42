@@ -33,13 +33,13 @@ void test_recursive_generic_does_not_hang() {
 // 就得先编 `Rec<Rec<int>>`，再编 `Rec<Rec<Rec<int>>>`……没有尽头。类型检查完全合法，只有展开时才看得出来
 // （Rust 同样在单态化阶段报这一类）。此前撞上限后抛一个未捕获异常、打出整段栈。
 
-bool gsHasCode(CompiledModuleZ cm, string code) {
+bool gsHasCode(CompiledModule cm, string code) {
     int i = 0;
     while (i < cm.DiagCount) { if (cm.DiagMsgs()[i].Contains(code)) { return true; } i = i + 1; }
     return false;
 }
 
-string gsMsg(CompiledModuleZ cm, string code) {
+string gsMsg(CompiledModule cm, string code) {
     int i = 0;
     while (i < cm.DiagCount) { if (cm.DiagMsgs()[i].Contains(code)) { return cm.DiagMsgs()[i]; } i = i + 1; }
     return "";
@@ -50,7 +50,7 @@ void test_invalid_type_arguments_stop_before_call_emission() {
     string src = "namespace D;\n"
         + "class C { public int F(int x) { return 0; } public int F(string s) { return 1; } }\n"
         + "class U { int M(C c) { return c.F<int>(1); } }";
-    CompiledModuleZ cm = IrDump.BuildModuleD(src, "bad-call.z42", null, null);
+    CompiledModule cm = IrDump.BuildModuleD(src, "bad-call.z42", null, null);
     Assert.Equal(1, cm.ErrorCount);
     Assert.True(gsHasCode(cm, "E0446"));
     Assert.Equal(0, cm.Module.FuncCount);
@@ -62,7 +62,7 @@ void test_recursive_struct_generic_reports_e0503() {
     string src = "namespace D;\n"
                + "struct Rec<T> { public T V; public Rec<Rec<T>> Next() { return new Rec<Rec<T>>(); } }\n"
                + "void Main() { Rec<int> r = new Rec<int>(); var n = r.Next(); }\n";
-    CompiledModuleZ cm = IrDump.BuildModuleD(src, "rec.z42", null, null);
+    CompiledModule cm = IrDump.BuildModuleD(src, "rec.z42", null, null);
     Assert.Equal(true, cm.ErrorCount > 0);
     Assert.Equal(true, gsHasCode(cm, "E0503"));
     string m = gsMsg(cm, "E0503");
@@ -78,7 +78,7 @@ void test_recursive_class_generic_still_compiles() {
     string src = "namespace D;\n"
                + "class Rec<T> { public Rec<Rec<T>> Next() { return new Rec<Rec<T>>(); } }\n"
                + "void Main() { Rec<int> r = new Rec<int>(); var n = r.Next(); }\n";
-    CompiledModuleZ cm = IrDump.BuildModuleD(src, "recc.z42", null, null);
+    CompiledModule cm = IrDump.BuildModuleD(src, "recc.z42", null, null);
     Assert.Equal(0, cm.ErrorCount);
 }
 
@@ -86,7 +86,7 @@ void test_recursive_class_generic_still_compiles() {
 void test_specialization_allows_finite_value_type_instantiations() {
     string src = "namespace D; T Identity<T>(T x) { return x; }\n"
                + "long Use(int x) { return Identity<long>((long)Identity<int>(x)); }";
-    CompiledModuleZ cm = IrDump.BuildModuleD(src, "finite.z42", null, null);
+    CompiledModule cm = IrDump.BuildModuleD(src, "finite.z42", null, null);
     Assert.Equal(0, cm.ErrorCount);
     Assert.True(cm.Module.FuncCount > 0);
 }

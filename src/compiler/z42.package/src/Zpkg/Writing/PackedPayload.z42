@@ -14,13 +14,13 @@ internal sealed class PackedPayload : IPackagePayload {
 
     public bool IsPacked() { return true; }
 
-    public void Intern(ZpkgFileZ zpkg, ZbcStringPool pool) {
+    public void Intern(ZpkgFile zpkg, ZbcStringPool pool) {
         // ── intern：逐模块（ns → 模块全量串；MODS 已删死字段 src/src_hash）。
         // z42 无交错数组 int[][] → per-module remap 不在此持有；_buildMods 内按模块重算
         //（ZbcStringPool.Intern 幂等：全部串已入池 → 重算得到相同索引，零新增）。
         int mi = 0;
         while (mi < zpkg.ModuleCount) {
-            ZbcFileZ m = zpkg.Modules[mi];
+            ZbcFile m = zpkg.Modules[mi];
             pool.Intern(m.Namespace);
             int[] remap = new int[m.Module.StringCount];
             ZbcWriter.InternPoolStrings(m.Module, pool, remap, !this._release);
@@ -28,12 +28,12 @@ internal sealed class PackedPayload : IPackagePayload {
         }
     }
 
-    public void Write(ZpkgFileZ zpkg, ZbcStringPool pool, string[] tags, ByteWriter[] data) {
+    public void Write(ZpkgFile zpkg, ZbcStringPool pool, string[] tags, ByteWriter[] data) {
         tags[4] = "SIGS"; data[4] = PackedPayload._buildSigs(zpkg, pool);
         tags[5] = "MODS"; data[5] = PackedPayload._buildMods(zpkg, pool, this._release, this._scheduler);
     }
 
-    private static ByteWriter _buildSigs(ZpkgFileZ zpkg, ZbcStringPool pool) {
+    private static ByteWriter _buildSigs(ZpkgFile zpkg, ZbcStringPool pool) {
         var w = new ByteWriter();
         int total = 0;
         int i = 0;
@@ -53,7 +53,7 @@ internal sealed class PackedPayload : IPackagePayload {
     // 体复用 zbc 段构建器（全局池 + per-module remap + per-module TokenAllocator）。
     //
     // 各模块的段体互不相干、且此时池已冻结（预扫已全量 intern，构建器只 `Idx` 读）⇒ 按模块并行算体，再按模块序串行拼装 ⇒ 产物与串行逐字节一致。
-    private static ByteWriter _buildMods(ZpkgFileZ zpkg, ZbcStringPool pool, bool isRelease, IZpkgModuleScheduler scheduler) {
+    private static ByteWriter _buildMods(ZpkgFile zpkg, ZbcStringPool pool, bool isRelease, IZpkgModuleScheduler scheduler) {
         int n = zpkg.ModuleCount;
         var bodies = new ZpkgModuleEncoder(zpkg, pool, isRelease);
         if (scheduler == null || n <= 1) {
@@ -65,7 +65,7 @@ internal sealed class PackedPayload : IPackagePayload {
         w.WriteU32(n);
         int mi = 0;
         while (mi < n) {
-            ZbcFileZ m = zpkg.Modules[mi];
+            ZbcFile m = zpkg.Modules[mi];
             IrModule irm = m.Module;
             w.WriteU32(pool.Idx(m.Namespace));
             w.WriteU16(irm.FuncCount);

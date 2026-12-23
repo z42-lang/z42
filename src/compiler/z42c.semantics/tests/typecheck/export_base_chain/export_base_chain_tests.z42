@@ -9,13 +9,13 @@ using Z42.IR;
 using Z42.Emission;
 using Std.Harness;
 
-ExportedClassZ ebcClass(ExportedModuleZ em, string name) {
+ExportedClass ebcClass(ExportedModule em, string name) {
     int i = 0;
     while (i < em.ClassCount) { if (em.Classes[i].Name == name) { return em.Classes[i]; } i = i + 1; }
     return null;
 }
 
-bool ebcHasMethod(ExportedClassZ c, string name) {
+bool ebcHasMethod(ExportedClass c, string name) {
     int i = 0;
     while (i < c.MethodCount) { if (c.Methods[i].Name == name) { return true; } i = i + 1; }
     return false;
@@ -28,7 +28,7 @@ void test_imported_ancestor_does_not_bind_local_same_short_name() {
     string[] nss = new string[1]; nss[0] = "Dep.Core";
     string[] pkgs = new string[1]; pkgs[0] = "dep";
     string[] us = new string[1]; us[0] = "Dep.Core";
-    ExportedModuleZ[] ems = new ExportedModuleZ[1];
+    ExportedModule[] ems = new ExportedModule[1];
     ems[0] = FrontEnd.ExtractExports(srcs[0], "dep0.z42", nss[0]);
     ImportedSymbols imp = ImportedSymbolLoader.Load(ems, pkgs, 1, us, 1);
 
@@ -37,8 +37,8 @@ void test_imported_ancestor_does_not_bind_local_same_short_name() {
         + "public class Base { public int Q() { return 2; } }\n"
         + "public class Mine : Dep.Core.Base { }\n";
     string[] files = new string[1]; files[0] = "main.z42";
-    CompiledModuleZ[] cms = IrDump.BuildPackage(msrc, files, 1, null, imp, false);
-    ExportedClassZ mine = ebcClass(cms[0].Exported, "Mine");
+    CompiledModule[] cms = IrDump.BuildPackage(msrc, files, 1, null, imp, false);
+    ExportedClass mine = ebcClass(cms[0].Exported, "Mine");
     Assert.True(mine != null);
     Assert.True(ebcHasMethod(mine, "P"));
     Assert.False(ebcHasMethod(mine, "Q"));

@@ -6,7 +6,7 @@
 //
 // 🔴 **跨包负例此前没有自动门**——`src/tests/README.md` 白纸黑字记着这个缺口：「跨包 / 多文件的
 // 期望报错今天仍靠手工验证 fixture + README 描述步骤，**没有自动门**」。下面的 `dupImports`
-// 就是补上的那条原语：用 `IrDump.ExtractExports` 把源码合成 `ExportedModuleZ`（= 一个依赖包的
+// 就是补上的那条原语：用 `IrDump.ExtractExports` 把源码合成 `ExportedModule`（= 一个依赖包的
 // 导出面），配上**包名**喂给 `ImportedSymbolLoader.Load`，即可在单测里造出任意跨包形状。
 // 它不依赖磁盘上的 .zpkg，故可复用于任何「跨包期望报错」的用例。
 namespace Z42cSemanticsCrossPkgDuplicateTests;
@@ -24,7 +24,7 @@ using Std.Harness;
 // 把 N 份源码合成 N 个「依赖包的导出面」。nss[i] / pkgs[i] 与 srcs[i] 平行。
 // 同一个包的多个模块 = 多个条目共用同一个 pkgs[i]（用来验「同包不误报」）。
 ImportedSymbols dupImports(string[] srcs, string[] nss, string[] pkgs, string[] usings) {
-    ExportedModuleZ[] ems = new ExportedModuleZ[srcs.Length];
+    ExportedModule[] ems = new ExportedModule[srcs.Length];
     int i = 0;
     while (i < srcs.Length) {
         ems[i] = FrontEnd.ExtractExports(srcs[i], "dep" + i.ToString() + ".z42", nss[i]);
@@ -37,12 +37,12 @@ ImportedSymbols dupImports(string[] srcs, string[] nss, string[] pkgs, string[] 
 string[] dupDiags(string mainSrc, ImportedSymbols imp) {
     string[] srcs = new string[1];  srcs[0] = mainSrc;
     string[] files = new string[1]; files[0] = "main.z42";
-    CompiledModuleZ[] cms = IrDump.BuildPackage(srcs, files, 1, null, imp, false);
+    CompiledModule[] cms = IrDump.BuildPackage(srcs, files, 1, null, imp, false);
     string[] all = new string[16];
     int n = 0;
     int i = 0;
     while (i < cms.Length) {
-        CompiledModuleZ cm = cms[i];
+        CompiledModule cm = cms[i];
         int j = 0;
         while (j < cm.DiagCount) {
             if (n == all.Length) {
@@ -69,13 +69,13 @@ int dupCount(string[] msgs, string code) {
 
 [Test]
 void crosspkg_duplicate_impl_reports_both_packages() {
-    ExportedModuleZ[] modules = new ExportedModuleZ[3];
+    ExportedModule[] modules = new ExportedModule[3];
     modules[0] = FrontEnd.ExtractExports("namespace Demo.Owner; public interface I {} public class C {}", "owner.z42", "Demo.Owner");
     modules[1] = FrontEnd.ExtractExports("namespace Demo.Alpha; public class Alpha {}", "alpha.z42", "Demo.Alpha");
     modules[2] = FrontEnd.ExtractExports("namespace Demo.Beta; public class Beta {}", "beta.z42", "Demo.Beta");
-    ExportedImplZ entry = new ExportedImplZ("Demo.Owner.C", "Demo.Owner.I", new string[0], 0, new ExportedMethodZ[0], 0);
-    modules[1].Impls = new ExportedImplZ[]{entry};
-    modules[2].Impls = new ExportedImplZ[]{entry};
+    ExportedImpl entry = new ExportedImpl("Demo.Owner.C", "Demo.Owner.I", new string[0], 0, new ExportedMethod[0], 0);
+    modules[1].Impls = new ExportedImpl[]{entry};
+    modules[2].Impls = new ExportedImpl[]{entry};
     modules[1].ImplCount = 1;
     modules[2].ImplCount = 1;
     string[] pkgs = new string[]{"demo.owner", "demo.alpha", "demo.beta"};
@@ -93,7 +93,7 @@ void concrete_impl_registry_spans_files_and_keeps_namespaces_distinct() {
         "namespace Two; interface I {} class C {} impl I for C {}",
         "namespace Three; impl One.I for One.C {}"
     };
-    CompiledModuleZ[] modules = IrDump.BuildPackage(sources, files, 3, null, null, false);
+    CompiledModule[] modules = IrDump.BuildPackage(sources, files, 3, null, null, false);
     Assert.Equal(0, dupCount(modules[0].DiagMsgs(), "E0413"));
     Assert.Equal(0, dupCount(modules[1].DiagMsgs(), "E0413"));
     Assert.Equal(1, dupCount(modules[2].DiagMsgs(), "E0413"));
@@ -169,7 +169,7 @@ void local_interface_shadowing_import_errors() {
 
 // ── report-crosspkg-duplicate-function：自由函数 / 静态调用位 ──────────────────────
 //
-// 🔴 自由函数比类更糊：`ImportedSymbols.Functions` 的键曾是**裸名**（`ExportedFuncZ.Name` 就是
+// 🔴 自由函数比类更糊：`ImportedSymbols.Functions` 的键曾是**裸名**（`ExportedFunc.Name` 就是
 // `md.Name`，从来没有 ns 前缀），连 FQN 视图都没有 ⇒ 同名者无论同不同 ns 都撞同一个键、
 // first-wins，且**没有任何写法能指到输的那份**（自由函数只有裸名一种调用形态）。
 // （resolve-free-functions-by-namespace 起改为 `FunctionsByFqn`；同 FQN 跨包仍指不开，故本组码不变。）
@@ -178,12 +178,12 @@ void local_interface_shadowing_import_errors() {
 
 // 多 CU 消费方 + imported（自由函数用例要两个 CU：一个声明本包那份、一个 using 后调用）。
 string[] dupDiags2(string[] srcs, string[] files, ImportedSymbols imp) {
-    CompiledModuleZ[] cms = IrDump.BuildPackage(srcs, files, srcs.Length, null, imp, false);
+    CompiledModule[] cms = IrDump.BuildPackage(srcs, files, srcs.Length, null, imp, false);
     string[] all = new string[16];
     int n = 0;
     int i = 0;
     while (i < cms.Length) {
-        CompiledModuleZ cm = cms[i];
+        CompiledModule cm = cms[i];
         int j = 0;
         while (j < cm.DiagCount) {
             if (n == all.Length) {
@@ -365,28 +365,28 @@ void static_member_on_unique_type_is_not_duplicate() {
 // 🔴 **enum 不能用 `dupImports` 造**：`ExportedTypeExtractor.Extract` **从不抽取源码里的 enum**
 // （那一行硬编码 `BuiltinTypeDefs._builtinEnums()`）—— 真实跨包 enum 是 `TsigReconcile` 从 zbc 的
 // TYPE 段重建的。我第一版照搬 `dupImports` 写这两条用例，结果**用例红、而真实三包 e2e 是绿的**，
-// 差点回头去"修"一个并不存在的实现问题。故此处**手工构造** `ExportedEnumZ` 直连 loader；
+// 差点回头去"修"一个并不存在的实现问题。故此处**手工构造** `ExportedEnum` 直连 loader；
 // 真实 TSIG 那条路由 e2e fixture `cross-zpkg/dup_enum_crosspkg` 守着。
 ImportedSymbols dupEnumImports(int pkgCount) { return dupEnumImports(pkgCount, "Color"); }
 
 // enumName 可以是嵌套名（`Outer+Color`：NestedFlatten 的 `+` 键，跨包 TYPE 段里就是这个形状）。
 ImportedSymbols dupEnumImports(int pkgCount, string enumName) {
-    ExportedModuleZ[] ems = new ExportedModuleZ[pkgCount];
+    ExportedModule[] ems = new ExportedModule[pkgCount];
     string[] pkgs = new string[pkgCount];
     int k = 0;
     while (k < pkgCount) {
         // 成员顺序**故意相反** —— 这正是「静默错值」的来源（Green 一边 1、一边 0）
-        ExportedEnumMemberZ[] mem = new ExportedEnumMemberZ[2];
-        if (k == 0) { mem[0] = new ExportedEnumMemberZ("Red", 0); mem[1] = new ExportedEnumMemberZ("Green", 1); }
-        else        { mem[0] = new ExportedEnumMemberZ("Green", 0); mem[1] = new ExportedEnumMemberZ("Red", 1); }
-        ExportedEnumZ[] ens = new ExportedEnumZ[1];
-        ens[0] = new ExportedEnumZ(enumName, mem, 2);
-        ems[k] = new ExportedModuleZ("Demo.Dup",
-            new ExportedClassZ[0], 0,
-            new ExportedInterfaceZ[0], 0,
+        ExportedEnumMember[] mem = new ExportedEnumMember[2];
+        if (k == 0) { mem[0] = new ExportedEnumMember("Red", 0); mem[1] = new ExportedEnumMember("Green", 1); }
+        else        { mem[0] = new ExportedEnumMember("Green", 0); mem[1] = new ExportedEnumMember("Red", 1); }
+        ExportedEnum[] ens = new ExportedEnum[1];
+        ens[0] = new ExportedEnum(enumName, mem, 2);
+        ems[k] = new ExportedModule("Demo.Dup",
+            new ExportedClass[0], 0,
+            new ExportedInterface[0], 0,
             ens, 1,
-            new ExportedFuncZ[0], 0,
-            new ExportedDelegateZ[0], 0);
+            new ExportedFunc[0], 0,
+            new ExportedDelegate[0], 0);
         pkgs[k] = k == 0 ? "demo.alpha" : "demo.beta";
         k = k + 1;
     }
