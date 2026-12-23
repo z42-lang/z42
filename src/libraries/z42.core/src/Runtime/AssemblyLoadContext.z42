@@ -86,7 +86,8 @@ public sealed class AssemblyLoadContext {
     /// 按登记顺序解析 zpkg 路径。返回 null 交给下一项，全部未命中时载入本上下文。
     /// 回调可返回已有程序集，或在指定上下文调用 LoadFromPath。释放订阅即可撤销。
     /// 订阅按上下文登记。Unload 移除订阅，ClearCaches 保留订阅。
-    /// 仅影响显式 Load，不拦截启动依赖、ModuleLoader 和 PluginInstance 内部加载。
+    /// LoadFromAssemblyName 在本地未命中时传入包名加 .zpkg，不自动读文件。
+    /// 不拦截启动依赖、ModuleLoader 和 PluginInstance 内部加载。
     /// @throws ArgumentNullException resolver 为空。
     /// @throws InvalidOperationException 上下文已开始卸载。
     public IDisposable SubscribeResolving(Func<AssemblyLoadContext, string, Std.Reflection.Assembly> resolver) {
@@ -146,6 +147,20 @@ public sealed class AssemblyLoadContext {
         return AssemblyResolvers.Resolve(this, zpkgPath, true, resolveDependency);
     }
 
+    /// 按清单包名复用本上下文中唯一的最高数字版本，未命中时调用解析器。
+    public Std.Reflection.Assembly LoadFromAssemblyName(string name) {
+        return this.LoadFromAssemblyName(name, new Version(0, 0));
+    }
+
+    /// 按清单包名和最低版本解析程序集。名称不含目录和文件扩展名。
+    ///
+    /// 本地没有兼容版本时，解析器收到 name + ".zpkg"。首个非空结果须符合名称和版本要求。
+    /// 不搜索工作目录，不在请求方缓存外部结果。
+    /// @throws InvalidOperationException 最高版本有歧义、没有兼容结果或上下文已开始卸载。
+    public Std.Reflection.Assembly LoadFromAssemblyName(string name, Version minimum) {
+        return AssemblyResolvers.ResolveName(this, name, minimum);
+    }
+
     /// 在共享依赖回调中按清单名和宿主指定的最低版本选择唯一的最高版本。
     ///
     /// 仅比较 Std.Version 可解析的数字版本，允许跨主版本。没有匹配或最高版本有歧义时抛出异常。
@@ -154,26 +169,8 @@ public sealed class AssemblyLoadContext {
         if (file == null) { throw new ArgumentNullException("file"); }
         if (minimum == null) { throw new ArgumentNullException("minimum"); }
         if (candidates == null) { throw new ArgumentNullException("candidates"); }
-        Std.Reflection.Assembly selected = null;
-        Version highest = minimum;
-        bool ambiguous = false;
-        foreach (var candidate in candidates) {
-            if (candidate == null || !candidate.IsCollectible || !candidate.LoadContext.IsActive()
-                    || candidate.PackageName + ".zpkg" != file) { continue; }
-            var version = Version.TryParse(candidate.PackageVersion);
-            if (version != null) {
-                int order = version.CompareTo(highest);
-                if (order > 0 || (order == 0 && selected == null)) {
-                    selected = candidate;
-                    highest = version;
-                    ambiguous = false;
-                } else if (order == 0 && selected != candidate) {
-                    ambiguous = true;
-                }
-            }
-        }
+        var selected = AssemblyResolvers.FindCompatible(file, minimum, candidates);
         if (selected == null) { throw new InvalidOperationException("No compatible shared dependency " + file); }
-        if (ambiguous) { throw new InvalidOperationException("Ambiguous shared dependency " + file); }
         return selected;
     }
 

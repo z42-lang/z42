@@ -83,6 +83,44 @@ void test_shared_dependency() {
     } finally { Directory.Delete(dir, true); }
 }
 
+void _checkNameResolution(AssemblyLoadContext source, AssemblyLoadContext client, Assembly api) {
+    string name = api.PackageName;
+    var probe = new ResolutionProbe();
+    var token = source.SubscribeResolving((requester, file) => {
+        probe.Calls = probe.Calls + 1;
+        return api;
+    });
+    try {
+        Assert.True(Object.ReferenceEquals(api, source.LoadFromAssemblyName(name)));
+        Assert.Equal(0, probe.Calls);
+        Assert.True(Object.ReferenceEquals(api, source.Load(name + ".zpkg")));
+        Assert.Equal(1, probe.Calls);
+    } finally { token.Dispose(); }
+
+    var fallback = client.SubscribeResolving((requester, file) => {
+        Assert.True(Object.ReferenceEquals(client, requester));
+        probe.Calls = probe.Calls + 1;
+        return api;
+    });
+    try {
+        Assert.True(Object.ReferenceEquals(api, client.LoadFromAssemblyName(name, new Version(1, 9))));
+        bool wrong = false;
+        try { client.LoadFromAssemblyName("another.package"); }
+        catch (InvalidOperationException ex) { wrong = true; }
+        Assert.True(wrong);
+        bool old = false;
+        try { client.LoadFromAssemblyName(name, new Version(2, 0)); }
+        catch (InvalidOperationException ex) { old = true; }
+        Assert.True(old);
+        Assert.Equal(4, probe.Calls);
+        Assert.Equal(0, client.GetAssemblies().Length);
+    } finally { fallback.Dispose(); }
+    bool missing = false;
+    try { client.LoadFromAssemblyName(name); }
+    catch (InvalidOperationException ex) { missing = true; }
+    Assert.True(missing);
+}
+
 void _checkSharedSignature(string dir, string libs, string lib) {
     string canonical = Path.Join(dir, "demo.privateversion.zpkg");
     File.WriteAllBytes(canonical, File.ReadAllBytes(lib));
@@ -113,8 +151,8 @@ void _checkSharedSignature(string dir, string libs, string lib) {
         Assembly[] choices = new Assembly[] { older, api, alias };
         string fileName = "demo.privateversion.zpkg";
         Assert.True(AssemblyLoadContext.SelectSharedDependency(fileName, new Version(0, 1), choices) == api);
-        Assembly consumer = client.LoadWithSharedDependencies(path,
-            (parent, file) => file == fileName ? AssemblyLoadContext.SelectSharedDependency(file, new Version(1, 9), choices) : null);
+        _checkNameResolution(source, client, api);
+        Assembly consumer = client.Load(path, source.LoadFromAssemblyName("demo.privateversion", new Version(1, 9)));
         Assert.Equal("okok", new PluginInstance(consumer, "Consumer.Entry").Invoke("ok"));
         bool incompatible = false;
         try {
@@ -128,6 +166,10 @@ void _checkSharedSignature(string dir, string libs, string lib) {
                 new Assembly[] { api, source.LoadFromPath(lib) });
         } catch (InvalidOperationException ex) { ambiguous = true; }
         Assert.True(ambiguous);
+        bool conflict = false;
+        try { source.LoadFromAssemblyName(api.PackageName); }
+        catch (InvalidOperationException ex) { conflict = ex.Message.Contains("Ambiguous"); }
+        Assert.True(conflict);
         Assembly missing = client.LoadWithSharedDependencies(path,
             (parent, file) => file == "demo.privateversion.zpkg" ? older : null);
         bool rejected = false;
