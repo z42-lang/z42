@@ -92,6 +92,9 @@ void _checkNameResolution(AssemblyLoadContext source, AssemblyLoadContext client
     });
     try {
         Assert.True(Object.ReferenceEquals(api, source.LoadFromAssemblyName(name)));
+        source.ClearCaches();
+        GC.ForceCollect();
+        Assert.True(Object.ReferenceEquals(api, source.LoadFromAssemblyName(name)));
         Assert.Equal(0, probe.Calls);
         Assert.True(Object.ReferenceEquals(api, source.Load(name + ".zpkg")));
         Assert.Equal(1, probe.Calls);
@@ -153,6 +156,7 @@ void _checkSharedSignature(string dir, string libs, string lib) {
         Assert.True(AssemblyLoadContext.SelectSharedDependency(fileName, new Version(0, 1), choices) == api);
         _checkNameResolution(source, client, api);
         Assembly consumer = client.Load(path, source.LoadFromAssemblyName("demo.privateversion", new Version(1, 9)));
+        Assert.True(Object.ReferenceEquals(consumer, client.LoadFromAssemblyName("demo.consumer")));
         Assert.Equal("okok", new PluginInstance(consumer, "Consumer.Entry").Invoke("ok"));
         bool incompatible = false;
         try {

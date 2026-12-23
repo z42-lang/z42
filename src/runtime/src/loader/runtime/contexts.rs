@@ -85,6 +85,14 @@ impl RuntimeLoader<'_> {
         self.state.context_registry.lock().context_assemblies(context)
     }
 
+    pub(crate) fn package_assemblies(&self, context: ContextId, name: &str) -> Vec<AssemblyId> {
+        self.state.context_registry.lock().package_assemblies(context, name)
+    }
+
+    pub(crate) fn clear_package_index(&self, context: ContextId) {
+        self.state.context_registry.lock().clear_package_index(context);
+    }
+
     pub(crate) fn assembly_name(&self, assembly: AssemblyId) -> Option<String> {
         self.state.context_registry.lock().assembly_name(assembly)
     }

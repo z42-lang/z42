@@ -91,6 +91,15 @@ struct ContextEntry {
     state: ContextState,
     retained: Option<Retention>,
     assemblies: Vec<AssemblyId>,
+    packages: Option<Box<PackageIndex>>,
+}
+
+/// Assemblies are append-only until their whole context is reclaimed.
+/// Only named requests pay for indexing, and only published IDs are kept.
+#[derive(Debug, Default)]
+struct PackageIndex {
+    indexed: usize,
+    by_name: HashMap<String, Vec<AssemblyId>>,
 }
 
 /// One loaded assembly: a name, its owning context, and (for collectible loads)
@@ -207,6 +216,7 @@ impl ContextRegistry {
                 state: ContextState::Active,
                 retained: None,
                 assemblies: vec![AssemblyId::ROOT],
+                packages: None,
             })]),
             assemblies: BTreeMap::from([(0, AssemblyEntry {
                 projection: Default::default(),
@@ -239,6 +249,7 @@ impl ContextRegistry {
             state: ContextState::Active,
             retained: None,
             assemblies: Vec::new(),
+            packages: None,
         });
         id
     }
@@ -317,6 +328,7 @@ impl ContextRegistry {
         match entry.state {
             ContextState::Active => {
                 entry.state = ContextState::Unloading;
+                entry.packages = None;
                 self.pending.unloading.insert(ctx);
                 for &aid in &entry.assemblies {
                     self.pending.asm_to_ctx.insert(aid.0, ctx);
@@ -451,6 +463,24 @@ impl ContextRegistry {
 
     pub(crate) fn context_is_collectible(&self, ctx: ContextId) -> Option<bool> {
         self.contexts.get(&ctx.0).map(|c| c.is_collectible)
+    }
+
+    pub(crate) fn package_assemblies(&mut self, ctx: ContextId, name: &str) -> Vec<AssemblyId> {
+        let Some(owner) = self.contexts.get_mut(&ctx.0) else { return Vec::new(); };
+        if !owner.is_collectible || owner.state != ContextState::Active { return Vec::new(); }
+        let index = owner.packages.get_or_insert_with(Default::default);
+        for &id in &owner.assemblies[index.indexed..] {
+            let module = self.assemblies[&id.0].module.as_ref().expect("private module");
+            if let Some(package) = module.private.as_ref().and_then(|p| p.imports.package.as_ref()) {
+                index.by_name.entry(package.clone()).or_default().push(id);
+            }
+        }
+        index.indexed = owner.assemblies.len();
+        index.by_name.get(name).cloned().unwrap_or_default()
+    }
+
+    pub(crate) fn clear_package_index(&mut self, ctx: ContextId) {
+        if let Some(owner) = self.contexts.get_mut(&ctx.0) { owner.packages = None; }
     }
 
     pub(crate) fn context_assemblies(&self, ctx: ContextId) -> Vec<AssemblyId> {

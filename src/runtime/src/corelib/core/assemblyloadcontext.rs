@@ -154,7 +154,16 @@ pub(crate) mod typed {
     #[builtin(name = "__lctx_assemblies")]
     pub(crate) fn lctx_assemblies(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
         let cid = ctx_handle_of(this)?;
-        let aids = ctx.loader().context_assemblies(cid);
+        assembly_array(ctx, ctx.loader().context_assemblies(cid))
+    }
+
+    #[builtin(name = "__lctx_package_assemblies")]
+    pub(crate) fn package_assemblies(ctx: &VmContext, this: &Value, name: &Str) -> Result<Value, BuiltinError> {
+        let cid = ctx_handle_of(this)?;
+        assembly_array(ctx, ctx.loader().package_assemblies(cid, name.as_ref()))
+    }
+
+    fn assembly_array(ctx: &VmContext, aids: Vec<AssemblyId>) -> Result<Value, BuiltinError> {
         let mut out = Vec::with_capacity(aids.len());
         let mut pins = ctx.heap().pinned_roots();
         for aid in aids {
@@ -253,6 +262,7 @@ pub(crate) mod typed {
         }
         // Active calls hold their own Arc. Neither static values nor live
         // reflection handle identities are invalidated by trimming plans.
+        ctx.loader().clear_package_index(id);
         let assemblies = ctx.loader().context_assemblies(id);
         for &assembly in &assemblies {
             if let Some(module) = ctx.loader().assembly_module(assembly) {

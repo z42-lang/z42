@@ -45,7 +45,7 @@ internal sealed class AssemblyResolvers {
         }
         AssemblyResolvers.CheckActive(context);
         string file = name + ".zpkg";
-        Assembly? local = AssemblyResolvers.FindCompatible(file, minimum, context.GetAssemblies());
+        Assembly? local = AssemblyResolvers.FindCompatible(file, minimum, context.PackageAssemblies(name));
         AssemblyResolvers.CheckActive(context);
         if (local != null) { return local; }
         Assembly? result = AssemblyResolvers.TryResolve(context, file, null);
