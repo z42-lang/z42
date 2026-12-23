@@ -576,8 +576,13 @@ jobs:
   # macos-26 arm64) + iOS Rust targets. The source bootstrap also builds z42c.
   package-ios:
     name: package-ios(macos-arm64)
-    timeout-minutes: 45
-    # 平台打包和单独的 WASM 验证共用这一份 runtime pack。
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 60 || 45 }}
+    env:
+      BUILD_IOS_DEVICE: ${{ github.event_name != 'pull_request' || needs.changes.outputs.platform_package == 'true' }}
+    permissions:
+      actions: read
+      contents: read
+      checks: write
     needs: [changes, toolchain-bootstrap]
     if: needs.changes.outputs.platform_package == 'true' || needs.changes.outputs.ios == 'true'
     runs-on: macos-26
@@ -595,11 +600,11 @@ jobs:
         if: steps.refresh.outputs.needed != 'false'
         with:
           cache-key: ios-v2
-          rust-targets: aarch64-apple-ios,aarch64-apple-ios-sim
+          rust-targets: ${{ env.BUILD_IOS_DEVICE == 'true' && 'aarch64-apple-ios,aarch64-apple-ios-sim' || 'aarch64-apple-ios-sim' }}
 
       # Publish the host VM before cross-compiling, separately from simulator and release packs.
       - name: Upload macOS ARM64 host VM for simulator tests
-        if: steps.refresh.outputs.needed != 'false'
+        if: steps.refresh.outputs.needed != 'false' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
           name: z42vm-macos-arm64
@@ -609,19 +614,25 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-      - name: Package ios-arm64 + iossim-arm64 (xtask package)
+      - name: Package iOS device runtime
+        if: steps.refresh.outputs.needed != 'false' && env.BUILD_IOS_DEVICE == 'true'
+        run: xtask package runtime --rid ios-arm64 --archive --label nightly
+
+      - name: Build, verify and stage the simulator runtime once
         if: steps.refresh.outputs.needed != 'false'
         shell: bash
         run: |
           set -euo pipefail
-          # --archive：平台 tooling 包只由主 RID（ios-arm64）出归档，iossim 那份说明后跳过。
-          for rid in ios-arm64 iossim-arm64; do
-            xtask package runtime --rid "$rid" --archive --label nightly
-          done
-          xtask package runtime --rid iossim-arm64 --no-build --verify --stage-dir "$RUNNER_TEMP/runtime-pack-iossim-arm64"
+          xtask package runtime --rid iossim-arm64 --archive --label nightly --verify --stage-dir "$RUNNER_TEMP/runtime-pack-iossim-arm64"
+
+      - name: Run PR simulator smoke on the packaging host
+        if: steps.refresh.outputs.needed != 'false' && github.event_name == 'pull_request'
+        uses: ./.github/actions/test-ios
+        env:
+          Z42_RUNTIME_DIR: ${{ runner.temp }}/runtime-pack-iossim-arm64
 
       - name: Upload iossim-arm64 runtime pack
-        if: steps.refresh.outputs.needed != 'false'
+        if: steps.refresh.outputs.needed != 'false' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
           name: runtime-pack-iossim-arm64
@@ -956,10 +967,10 @@ jobs:
     timeout-minutes: 60
     needs: [changes, toolchain-bootstrap, package-ios]
     # Platform changes run embedding/JIT/compression smoke; nightly/manual retains the full corpus.
-    if: needs.changes.outputs.platform_package == 'true' || needs.changes.outputs.ios == 'true'
+    if: github.event_name != 'pull_request' && (needs.changes.outputs.platform_package == 'true' || needs.changes.outputs.ios == 'true')
     # 嵌入语料全量分 3 片，每片约 155 个用例，压在模拟器 60 分钟墙内；每片自己起模拟器，R1–R7 并进同一次运行。
     strategy:
-      fail-fast: ${{ github.event_name == 'pull_request' }}
+      fail-fast: false
       matrix:
         shard: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '[1,2,3]' || '[1]') }}
     runs-on: macos-26
@@ -985,34 +996,12 @@ jobs:
         with:
           name: runtime-pack-iossim-arm64
           path: .runtime-pack-ios
-      # 一条命令，与本地相同：这一片的嵌入语料 + R1–R7 走一次 `xcodebuild test`，z42b 复用预构建 runtime pack 并写 JUnit。
-      - name: xtask test app ios (shard ${{ matrix.shard }}/3, one simulator run)
+      - uses: ./.github/actions/test-ios
         if: steps.refresh.outputs.needed != 'false'
-        shell: bash
         env:
           Z42_RUNTIME_DIR: ${{ github.workspace }}/.runtime-pack-ios
-        run: |
-          set -euo pipefail
-          if [ "${{ github.event_name }}" = schedule ] || [ "${{ github.event_name }}" = workflow_dispatch ]; then
-            xtask test app ios --shard ${{ matrix.shard }}/3
-          else
-            xtask test app ios --filter z42.compression
-          fi
-      - name: Publish iOS test report (GitHub Check)
-        uses: dorny/test-reporter@v3
-        if: steps.refresh.outputs.needed != 'false' && (always())
         with:
-          name: platform-tests / ios (shard ${{ matrix.shard }})
-          path: artifacts/reports/tests/ios/junit.xml
-          reporter: java-junit
-          fail-on-error: false
-      - name: Upload iOS JUnit
-        if: steps.refresh.outputs.needed != 'false' && (always())
-        uses: actions/upload-artifact@v7
-        with:
-          name: junit-ios-${{ matrix.shard }}
-          path: artifacts/reports/tests/ios/**
-          if-no-files-found: warn
+          shard: ${{ matrix.shard }}
 
   test-android:
     name: test-android-emu(linux-x64) shard ${{ matrix.shard }}

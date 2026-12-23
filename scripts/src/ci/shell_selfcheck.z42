@@ -208,7 +208,7 @@ void _ciSchedulingChecks() {
         && release.Contains("run: xtask ci check-publication") && release.Contains("run: xtask ci publish-nightly")
         && !release.Contains("gh release edit nightly") && !release.Contains("gh release create nightly"),
         "normal cancellation retains only a prepared release update; failed prerequisites and older nightly writes are rejected");
-    foreach (var name in new string[]{ "archive-checks", "build-and-test", "host-package", "vm-jit-consistency", "stdlib-consistency", "test-wasm", "test-ios", "test-android" }) {
+    foreach (var name in new string[]{ "archive-checks", "build-and-test", "host-package", "vm-jit-consistency", "stdlib-consistency", "test-wasm", "test-android" }) {
         string section = _ciJobSection(workflow, name);
         section = section.Substring(0, section.IndexOf("matrix:"));
         _gateAssert(section.Contains("fail-fast: ${{ github.event_name == 'pull_request' }}"), "PR matrix failure releases sibling jobs: " + name);
@@ -269,11 +269,36 @@ bool _ciSimulatorHostAccepts(string dir, string body, string os = "macOS", strin
         .Env("EXPECTED_VM_VERSION", _vRead(_root(), "project.version")).Run().ExitCode == 0;
 }
 
+void _ciIosSmokeChecks(string producer, string consumer) {
+    string action = File.ReadAllText(Path.Join(_root(), ".github/actions/test-ios/action.yml"));
+    _gateAssert(producer.Contains("github.event_name == 'pull_request'\n        uses: ./.github/actions/test-ios")
+        && producer.Contains("Z42_RUNTIME_DIR: ${{ runner.temp }}/runtime-pack-iossim-arm64")
+        && producer.Contains("BUILD_IOS_DEVICE: ${{ github.event_name != 'pull_request' || needs.changes.outputs.platform_package == 'true' }}")
+        && producer.Split("xtask package runtime --rid iossim-arm64").Length == 2
+        && producer.Split("github.event_name != 'pull_request'\n        uses: actions/upload-artifact").Length == 3
+        && consumer.Contains("if: github.event_name != 'pull_request' && (needs.changes.outputs.platform_package")
+        && consumer.Contains("fail-fast: false") && consumer.Contains("uses: ./.github/actions/test-ios")
+        && consumer.Contains("shard: ${{ matrix.shard }}"), "PR runs one local simulator smoke; non-PR shards consume artifacts");
+    string dir = _xtaskWork(_root(), "ios staged pack"); _resetDir(dir);
+    string script = "xtask() { echo \"$*\"; return 7; }\n" + _ciShellBody(action, "Run simulator tests");
+    try {
+        Directory.Create(Path.Join(dir, "native"));
+        foreach (string kind in new string[]{ "push", "pull_request", "schedule", "workflow_dispatch" }) {
+            string args = kind == "push" || kind == "pull_request" ? "--filter z42.compression" : "--shard 2/3";
+            ProcessResult r = new Process("bash").Arg("-c").Arg(script).Env("Z42_RUNTIME_DIR", dir)
+                .Env("GITHUB_EVENT_NAME", kind).Env("SHARD", "2").Run();
+            _gateAssert(r.ExitCode == 7 && r.Stdout.Trim() == "test app ios " + args,
+                "iOS command and failure propagation: " + kind + r.Stderr);
+        }
+    } finally { Directory.Delete(dir, true); }
+}
+
 void _ciSimulatorHostChecks() {
     string workflow = File.ReadAllText(Path.Join(_root(), ".github/workflows/ci.yml"));
     string action = File.ReadAllText(Path.Join(_root(), ".github/actions/xtask-bootstrap-artifact/action.yml"));
     string producer = _ciJobSection(workflow, "package-ios");
     string consumer = _ciJobSection(workflow, "test-ios");
+    _ciIosSmokeChecks(producer, consumer);
     _gateAssert(producer.Contains("runs-on: macos-26") && consumer.Contains("runs-on: macos-26")
         && producer.Contains("name: z42vm-macos-arm64") && producer.Contains("release-dynamic/*.dylib")
         && consumer.Contains("needs: [changes, toolchain-bootstrap, package-ios]")
