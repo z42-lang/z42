@@ -328,7 +328,7 @@ void _checkSelectionGapPlans(FlowConfig cfg) {
             "committed format baselines keep their Rust reader tests: " + file);
     }
     // 同一个测试还按文本读这两个源文件里的版本常量：挪动或改名常量也要让它跑到。
-    foreach (var file in new string[]{ "src/compiler/z42.package/src/BinaryFormat/ZbcFormat.z42", "src/compiler/z42.package/src/ZpkgWriter.z42" }) {
+    foreach (var file in new string[]{ "src/compiler/z42.package/src/Zbc/ZbcFormat.z42", "src/compiler/z42.package/src/ZpkgWriter.z42" }) {
         FlowPlan pin = _flowSelect(cfg, new string[]{ file }, root);
         string[] pinFlags = _flowOutputs(cfg, pin);
         _gateAssert(pin.Publish && _strIn(pinFlags, "compiler_checks") && _strIn(pinFlags, "bench_stdlib")

@@ -8,7 +8,6 @@ namespace Z42.Symbols;
 
 using Z42.Syntax;
 using Z42.IR;
-using Z42.IR.BinaryFormat;
 
 public static class ConstEval {
     // 与普通表达式绑定共享字面量类型。显式后缀优先，无后缀才按值域定宽。
@@ -36,7 +35,7 @@ public static class ConstEval {
         }
         if (e is BoolLitExpr)  { return ConstValue.Bool((e as BoolLitExpr).Value); }
         if (e is CharLitExpr)  { return ConstValue.Char((long)(int)(e as CharLitExpr).Value); }
-        if (e is FloatLitExpr) { return ConstValue.Float(ZbcInstr.DoubleToBits(Convert.ToDouble(DeclFacts._stripFloatSuffix((e as FloatLitExpr).Value)))); }
+        if (e is FloatLitExpr) { return ConstValue.Float(BitConverter.DoubleToBits(Convert.ToDouble(DeclFacts._stripFloatSuffix((e as FloatLitExpr).Value)))); }
         if (e is StringLitExpr){ return ConstValue.Str(Lexer.DecodeString((e as StringLitExpr).Raw)); }
         if (e is NullLitExpr)  { return ConstValue.Null(); }
         if (e is IdentExpr)    { return ConstEval._lookup(env, (e as IdentExpr).Name); }
@@ -68,7 +67,7 @@ public static class ConstEval {
         if (o == null) { return null; }
         if (op == "-") {
             if (o.Kind == ConstValue.KInt)   { return ConstValue.Int(0 - o.IntVal, o.IntType); }
-            if (o.Kind == ConstValue.KFloat) { return ConstValue.Float(ZbcInstr.DoubleToBits(0.0 - ZbcReaderInstr.BitsToDouble(o.IntVal))); }
+            if (o.Kind == ConstValue.KFloat) { return ConstValue.Float(BitConverter.DoubleToBits(0.0 - BitConverter.DoubleFromBits(o.IntVal))); }
         } else if (op == "+") {
             if (o.Kind == ConstValue.KInt || o.Kind == ConstValue.KFloat) { return o; }
         } else if (op == "!") {
@@ -116,12 +115,12 @@ public static class ConstEval {
     }
 
     private static ConstValue _binFloat(string op, long ab, long cb) {
-        double a = ZbcReaderInstr.BitsToDouble(ab);
-        double c = ZbcReaderInstr.BitsToDouble(cb);
-        if (op == "+") { return ConstValue.Float(ZbcInstr.DoubleToBits(a + c)); }
-        if (op == "-") { return ConstValue.Float(ZbcInstr.DoubleToBits(a - c)); }
-        if (op == "*") { return ConstValue.Float(ZbcInstr.DoubleToBits(a * c)); }
-        if (op == "/") { return ConstValue.Float(ZbcInstr.DoubleToBits(a / c)); }
+        double a = BitConverter.DoubleFromBits(ab);
+        double c = BitConverter.DoubleFromBits(cb);
+        if (op == "+") { return ConstValue.Float(BitConverter.DoubleToBits(a + c)); }
+        if (op == "-") { return ConstValue.Float(BitConverter.DoubleToBits(a - c)); }
+        if (op == "*") { return ConstValue.Float(BitConverter.DoubleToBits(a * c)); }
+        if (op == "/") { return ConstValue.Float(BitConverter.DoubleToBits(a / c)); }
         if (op == "==") { return ConstValue.Bool(a == c); }
         if (op == "!=") { return ConstValue.Bool(a != c); }
         if (op == "<")  { return ConstValue.Bool(a < c); }

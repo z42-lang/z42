@@ -359,7 +359,7 @@ var x = 2 ** 10;   // 展开为 Math.Pow(2, 10)
 | 批次 | 内容 | 落点 |
 |:----:|------|------|
 | **1** | 第 1 层配置来源 ①：`z42.toml` 解析出 `[syntax]` 节并构造 `LanguageFeatures`；把它一路传进解析器，**让第一个特性门真正生效**（当前所有开关都是死的） | `src/compiler/z42.project/`（manifest 模型 + loader）、`src/compiler/z42c.pipeline/`、`src/compiler/z42c.syntax/` |
-| **2** | 第 1 层配置来源 ②：词法/解析入口识别 `using syntax` 指令，按并集规则叠加到项目配置上 | `src/compiler/z42c.syntax/src/Lexer/Lexer.z42` · `Parser.z42` |
+| **2** | 第 1 层配置来源 ②：词法/解析入口识别 `using syntax` 指令，按并集规则叠加到项目配置上 | `src/compiler/z42c.syntax/src/Lexer.z42` · `Parser.z42` |
 | **3** | 第 2 层：把 `_infixBp()` 与 `StmtParser` 的分发提取成 `ParseTable` / `StmtRules` 数据表，表项挂 `feature`；补一致性守门 | `src/compiler/z42c.syntax/src/Parser/ExprParser.z42` · `StmtParser.z42` |
 | **4** | 第 3 层：词法器支持运行时注册 token pattern，`ParseTable` 支持运行时插入表项，实现 `operator` / `keyword` / `keyword alias` 的解析与展开 | 同上 + 新增脱糖模块 |
 

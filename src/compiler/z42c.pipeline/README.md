@@ -5,7 +5,7 @@
 
 `Session/PackageOutput` 按编译并行度为写包器提供模块调度。单线程或单模块直接使用串行写端。
 
-在 `src/` 下，`Session` 编排请求和单包编译，`Dependency` 扫描依赖并解析可见域，`Incremental` 处理失效和缓存，`Plugins` 负责插件决议与前置处理，`Diagnostics` 汇总检查与报告，`Packaging` 生成产物及旁文件。宿主共享接口保留在 `Contracts`。
+[Z42cCompiler](src/Z42cCompiler.z42) 和 [Z42cReplCompiler](src/Z42cReplCompiler.z42) 分别实现常规编译与交互编译接口。`Session` 编排请求和单包编译，`Dependency` 扫描依赖并解析可见域，`Incremental` 处理失效和缓存，`Plugins` 负责插件决议与前置处理，`Diagnostics` 汇总检查与报告，`Packaging` 生成产物及旁文件。宿主共享接口保留在 `Contracts`。
 
 ## 功能索引
 
@@ -54,8 +54,8 @@ HostTarget、依赖函数体修改和缓存 IR 恢复基准都使用 runner 提�
 | 文件 | 职责 |
 |------|------|
 | `src/Contracts/` | `Z42.Build` 命名空间的编译/REPL 接口与请求结果，和实现同包；不依赖 build 框架 |
-| `src/Session/Z42cCompiler.z42` | `z42c.pipeline` `ICompiler` 实现——对外编译入口。BuildSession 的薄封装（`HostTarget`）；`req.Manifest` 必填 |
-| `src/Session/Z42cReplCompiler.z42` | `IReplCompiler` 实现：REPL 增量编译路径（累积声明 + 惰性符号世界）|
+| `src/Z42cCompiler.z42` | `z42c.pipeline` `ICompiler` 实现——对外编译入口。BuildSession 的薄封装（`HostTarget`）；`req.Manifest` 必填 |
+| `src/Z42cReplCompiler.z42` | `IReplCompiler` 实现：REPL 增量编译路径（累积声明 + 惰性符号世界）|
 | `src/Session/SourceReader.z42` | CLI 与 BuildSession 共用的源读取、插件指纹混合和源哈希；调用方显式传入并行度 |
 | `src/Session/BuildSession.z42` | 清单驱动的**一次包编译**：`BuildOptions`（清单 / 源根 / `BuildRole` / 解析域 / 产物路径）→ 旋钮决议 → 源发现 → `HostPluginPlan.Prepare` → `PackageCompile.Compile` → 写 packed + `.zsym`。**从不打印**，消息经 `IBuildReporter`（`CollectingReporter` 收集型实现）。目前由 z42b（`HostTarget`）使用；driver 共用其中的 `ManifestKnobs` / `ManifestChecks` / `PluginResolution` / `PluginCarry` / `SdkLibs.PlanForProject` 与 `CompilerDomain`，其余步骤仍在 driver 的 `BuildRun.z42`。同文件含 `CompilerDomain`（编译器域解析域）|
 | `src/Plugins/HostPluginPlan.z42` | 宿主按清单条目、直接依赖、依赖携带的顺序收集编译期插件。清单条目由 `PluginResolution` 规划和验头，插件工程用独立的 `AnalyzerChild` 子会话代建。仅带 hook 的依赖从运行时依赖中移除，不传给编译器。仅携带 analyzer 时保留文件级 IR 缓存。|

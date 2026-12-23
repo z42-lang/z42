@@ -91,7 +91,7 @@ public static partial class ZbcReader {
         while (bi < blockCount) {
             int bEnd = curPos + blockLens[bi];
             ZpkgCursor bc = new ZpkgCursor(data, curPos);
-            DecodedBlockZ db = ZbcReaderInstr.DecodeBlockCompact(bc, bEnd, wideRegs, wideBlocks, pool, fnNames, fnCount, clsNames, clsCount);
+            DecodedBlockZ db = ZbcInstructionReader.DecodeBlockCompact(bc, bEnd, wideRegs, wideBlocks, pool, fnNames, fnCount, clsNames, clsCount);
             if (!db.Ok) { return null; }
             blocks[bi] = new IrBlock(ZbcReader._blk(bi), db.Instrs, db.InstrCount, db.Term, db.HasTerm);
             curPos = bEnd;

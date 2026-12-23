@@ -38,7 +38,7 @@ public sealed class ConstF64Instr : IrDefOnlyInstr {
     public override bool IsPure() { return true; }
     public override void Write(ZbcEncoder e) {
         e.Head(Op.ConstF, this.Dst);
-        e.I64(ZbcInstr.DoubleToBits(Convert.ToDouble(NumericLiteral.NormalizeFloat(this.Text))));
+        e.I64(BitConverter.DoubleToBits(Convert.ToDouble(NumericLiteral.NormalizeFloat(this.Text))));
     }
 }
 

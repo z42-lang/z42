@@ -3,7 +3,7 @@ namespace Z42.Package;
 using Z42.IR.BinaryFormat;
 using Z42.IR;
 
-internal static class ZpkgSidecarWriter {
+internal static class ZsymWriter {
     // add-offline-symbolication: build the frame-name key for a function — MUST
     // mirror Rust `metadata::debug::format_frame_name` byte-for-byte so a
     // crash-trace frame (`at <name>(<types>) +0x…`) matches the .zsym key. Format:
@@ -30,8 +30,8 @@ internal static class ZpkgSidecarWriter {
     }
 
     // sidecar zpkg：独立 symPool（namespace + DBUG 串 + per-func frame-name key）+ MDBG + BLID。
-    // flags = Packed|SymOnly（1|4=5）。不可作工程包加载（ZpkgReader.ReadSidecar 专读）。
-    internal static byte[] Build(ZpkgFileZ zpkg, byte[] buildId) {
+    // flags = Packed|SymOnly（1|4=5）。不可作工程包加载（ZsymReader.Read 专读）。
+    internal static byte[] Write(ZpkgFileZ zpkg, byte[] buildId) {
         var symPool = new ZbcStringPool();
         // namespaces（全模块）→ DBUG 串（file 路径 + 局部变量名）+ 每函数 frame-name key
         //（add-offline-symbolication B：.zsym 自足，per-func 嵌 FQN(带签名) → 离线名→行表）。
@@ -43,7 +43,7 @@ internal static class ZpkgSidecarWriter {
             int fi = 0;
             while (fi < irm.FuncCount) {
                 IrFunction f = irm.Functions[fi];
-                symPool.Intern(ZpkgSidecarWriter._frameName(f));   // frame-name key（镜像 Rust format_frame_name）
+                symPool.Intern(ZsymWriter._frameName(f));   // frame-name key（镜像 Rust format_frame_name）
                 int le = 0;
                 while (le < f.LineCount) { if (f.LineTable[le].HasFile) { symPool.Intern(f.LineTable[le].File); } le = le + 1; }
                 int lv = 0;
@@ -64,7 +64,7 @@ internal static class ZpkgSidecarWriter {
             mdbg.WriteU32(irm.FuncCount);
             int fi = 0;
             while (fi < irm.FuncCount) {
-                mdbg.WriteU32(symPool.Idx(ZpkgSidecarWriter._frameName(irm.Functions[fi])));
+                mdbg.WriteU32(symPool.Idx(ZsymWriter._frameName(irm.Functions[fi])));
                 fi = fi + 1;
             }
             ByteWriter d = ZbcWriter.BuildDbug(irm.Functions, irm.FuncCount, symPool);

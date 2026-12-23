@@ -481,14 +481,14 @@ zbc、meta、`package.meta` 的**写盘是普通写**（`File.Write*`）：缓�
 
 | 关注点 | 关键文件 |
 |--------|---------|
-| 工程模型 | `z42.project/src/Manifest/ManifestLoader.z42`、`ProjectManifest.z42`、`SourceDiscovery.z42`；`z42.package/src/Package/Model/PackageTypes.z42` |
+| 工程模型 | `z42.project/src/ManifestLoader.z42`、`ProjectManifest.z42`、`SourceDiscovery.z42`；`z42.package/src/Zpkg/Model/PackageTypes.z42` |
 | 清单键审计 | `z42.project/src/Manifest/ManifestKeys.z42`；呈现：`z42c.pipeline/src/Session/ManifestKnobs.z42`、`z42.project/src/Workspace/WorkspacePlan.z42`、`z42c.driver/src/Workspace/WorkspaceBuild.z42` |
 | 包级缓存身份 | `z42c.pipeline/src/Incremental/BuildCacheIdentity.z42`、`DepIdentity.z42`、`IncrementalCompilation.z42`、`CacheStore.z42` |
 | 依赖扫描 | `z42c.pipeline/src/Dependency/DepScan.z42`；跨成员 memo：`DepScanCache.z42`（F2） |
 | 依赖索引 | `z42.package/src/Exports/DependencyIndex.z42` |
 | 跨包符号导入 | [扫描、重建与符号表装载](imported-symbols.md) |
 | 工作区规划 | `z42.project/src/Workspace/WorkspacePlan.z42`（z42c driver 与 z42b 共用）；z42b 逐成员编排：`src/toolchain/builder/src/builder_workspace.z42`；增量：`IncrementalBuild.z42` |
-| 产物组装 | `z42.package/src/Package/Writing/ZpkgBuilder.z42`、`ZpkgWriter.z42` |
+| 产物组装 | `z42.package/src/Zpkg/Writing/ZpkgBuilder.z42`、`ZpkgWriter.z42` |
 | 插件解析域 / `[plugins]` 解析 | 编译器目录 `z42c.pipeline/src/Session/BuildSession.z42`（`CompilerDomain.Dirs`）；SDK 库可见性 `z42c.pipeline/src/Dependency/SdkLibs.z42`；`[plugins]` 条目规划 / 验头与 `[dependencies]` 分流的判据 `z42c.pipeline/src/Plugins/PluginResolution.z42`、携带的消费侧解析 `z42c.pipeline/src/Plugins/PluginCarry.z42`（z42c 与 z42b 共用）；`z42c.driver/src/Plugins/PluginRefs.z42`（`_resolvePluginZpkgs` 代建 / `_pluginFingerprint`）；`${compiler_libs}` 宏 `ExeDeps.z42`；接线在 `Main.z42` |
 | handler 加载与执行 | `z42c.plugin/src/Analysis/AnalyzerLoader.z42`、`z42c.plugin/src/Generation/GeneratorLoader.z42`、`z42c.pipeline/src/Session/PackageCompile.z42` |
 

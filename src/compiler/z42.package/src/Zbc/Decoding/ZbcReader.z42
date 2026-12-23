@@ -77,7 +77,7 @@ public static partial class ZbcReader {
 
         // 类型回填（REGT 就位后）。
         i = 0;
-        while (i < fnCount) { ZbcReaderInstr.Retype(fns[i]); i = i + 1; }
+        while (i < fnCount) { ZbcInstructionReader.Retype(fns[i]); i = i + 1; }
 
         // 模块池重建（ConstStr 首现序）+ ConstStr.Idx 全局 STRS → 1-based 模块池。
         string[] localPool = new string[8];

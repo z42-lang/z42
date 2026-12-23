@@ -7,7 +7,7 @@ REPL / 脚本场景的**跨平台编译+执行内核**（scripting-charter Form 
 
 ## 功能索引
 
-[会话](src/Session/) 保存脚本状态。[编译](src/Compilation/) 和 [交互服务](src/Interactive/) 分别处理执行准备与补全。
+[Script](src/Script.z42) 和 [异步求值](src/Script.Async.z42) 编排执行，[会话](src/Session/) 保存脚本状态。[编译](src/Compilation/) 和 [交互服务](src/Interactive/) 分别处理执行准备与补全。
 
 命名空间 `Z42.Scripting`（编译器域统一 `Z42.*`；`Std.*` 只属用户 stdlib）。
 

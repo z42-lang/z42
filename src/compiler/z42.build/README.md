@@ -59,7 +59,7 @@ class iOSBuild         class iOSWorkload            class WorkloadBase
 |------|------|
 | `src/Deployment/DeploymentCopies.z42` | 驱动与发布器共用的复制计划、原子记录与失效文件清理 |
 | `src/Model/Blake3Memo.z42` | 文件字节的 BLAKE3-128 记忆（原生 Murmur3-128 为键）；`Open(cacheDir)` 落盘复用，`Ephemeral()` 只在进程内有效 |
-| `src/Pipeline/Pipeline.z42` | 管线驱动 —— **流程**：八相位顺序，head（z42.build 拥有）+ tail（workload 拥有） |
+| `src/Pipeline.z42` | 管线驱动 —— **流程**：八相位顺序，head（z42.build 拥有）+ tail（workload 拥有） |
 | `src/Pipeline/WorkloadBase.z42` | 平台尾相位扩展点（Preflight/Configure/GenerateProject/NativeBuild/Package） |
 | `src/Pipeline/BuildHooks.z42` | 平台无关头相位 hook 扩展点（Before/After × Compile/Trim/Assets）+ `ProvideNative`（专用窄相位：产本包私有 native 库） |
 | `src/Pipeline/IPipelineContext.z42` | **相位上下文契约**：项目模型 + 能力受限 fs + exec + 日志 + 产物登记 + 平台原语 + preflight 原语 |

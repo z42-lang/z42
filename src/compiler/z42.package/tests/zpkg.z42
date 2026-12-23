@@ -263,7 +263,10 @@ void test_release_debug_strings_and_delta_locations() {
     foreach (string value in ZpkgReader.Open(release.Main).Pool) {
         Assert.False(value == "OnlyDebugPath.z42" || value == "SecondDebugPath.z42" || value == "onlyDebugLocal");
     }
-    var lines = SidecarReader.Read(release.Sidecar).Funcs[0].Lines;
+    Assert.True(ZsymReader.Read(release.Main) == null);
+    var symbols = ZsymReader.Read(release.Sidecar);
+    Assert.Equal(16, symbols.BuildId.Length);
+    var lines = symbols.Funcs[0].Lines;
     Assert.Equal(4, lines.Length);
     Assert.Equal("OnlyDebugPath.z42", lines[0].File);
     Assert.Equal("OnlyDebugPath.z42", lines[1].File);
@@ -357,15 +360,15 @@ void test_decode_block_rejects_trailing_bytes() {
     var w = new ByteWriter();
     var pool = new ZbcStringPool();
     var alloc = new TokenAllocator(new string[0], 0, new string[0], 0);
-    ZbcInstr.WriteInstr(w, new ConstI64Instr(new TypedReg(0, IrType.I64), "7"), pool, new int[0], alloc);
+    ZbcInstructionWriter.WriteInstr(w, new ConstI64Instr(new TypedReg(0, IrType.I64), "7"), pool, new int[0], alloc);
     string[] labels = new string[1]; labels[0] = "entry";
-    ZbcInstr.WriteTerm(w, new RetTerm(false, null), labels, 1);
+    ZbcInstructionWriter.WriteTerm(w, new RetTerm(false, null), labels, 1);
     int good = w.Len();
     byte[] ok = w.ToBytes();
-    Assert.True(ZbcReaderInstr.DecodeBlock(new ZpkgCursor(ok, 0), good, new string[0], new string[0], 0, new string[0], 0).Ok);
+    Assert.True(ZbcInstructionReader.DecodeBlock(new ZpkgCursor(ok, 0), good, new string[0], new string[0], 0, new string[0], 0).Ok);
     w.WriteU8(1); w.WriteU8(2); w.WriteU8(3);
     byte[] bad = w.ToBytes();
-    Assert.False(ZbcReaderInstr.DecodeBlock(new ZpkgCursor(bad, 0), w.Len(), new string[0], new string[0], 0, new string[0], 0).Ok);
+    Assert.False(ZbcInstructionReader.DecodeBlock(new ZpkgCursor(bad, 0), w.Len(), new string[0], new string[0], 0, new string[0], 0).Ok);
 }
 
 // 池索引越界 ⇒ 抛（此前字段名静默变成 ""）。
@@ -375,13 +378,13 @@ void test_decode_pool_index_out_of_range_throws() {
     var pool = new ZbcStringPool();
     pool.Intern("Field");
     var alloc = new TokenAllocator(new string[0], 0, new string[0], 0);
-    ZbcInstr.WriteInstr(w, new FieldGetInstr(new TypedReg(1, IrType.I64), new TypedReg(0, IrType.Ref), "Field"), pool, new int[0], alloc);
+    ZbcInstructionWriter.WriteInstr(w, new FieldGetInstr(new TypedReg(1, IrType.I64), new TypedReg(0, IrType.Ref), "Field"), pool, new int[0], alloc);
     string[] labels = new string[1]; labels[0] = "entry";
-    ZbcInstr.WriteTerm(w, new RetTerm(false, null), labels, 1);
+    ZbcInstructionWriter.WriteTerm(w, new RetTerm(false, null), labels, 1);
     byte[] bytes = w.ToBytes();
     bool threw = false;
     try {
-        ZbcReaderInstr.DecodeBlock(new ZpkgCursor(bytes, 0), w.Len(), new string[0], new string[0], 0, new string[0], 0);   // 空池
+        ZbcInstructionReader.DecodeBlock(new ZpkgCursor(bytes, 0), w.Len(), new string[0], new string[0], 0, new string[0], 0);   // 空池
     } catch (Exception e) {
         threw = true;
     }
@@ -394,9 +397,9 @@ void test_method_witness_slot_roundtrips_as_u16() {
     var pool = new ZbcStringPool();
     var tokens = new TokenAllocator(new string[0], 0, new string[0], 0);
     var witness = new LoadMethodWitnessInsn(new TypedReg(3, IrType.Ref), 513);
-    ZbcInstr.WriteInstr(writer, witness, pool, new int[0], tokens);
-    ZbcInstr.WriteTerm(writer, new RetTerm(false, null), new string[]{ "entry" }, 1);
-    var block = ZbcReaderInstr.DecodeBlock(new ZpkgCursor(writer.ToBytes(), 0), writer.Len(),
+    ZbcInstructionWriter.WriteInstr(writer, witness, pool, new int[0], tokens);
+    ZbcInstructionWriter.WriteTerm(writer, new RetTerm(false, null), new string[]{ "entry" }, 1);
+    var block = ZbcInstructionReader.DecodeBlock(new ZpkgCursor(writer.ToBytes(), 0), writer.Len(),
         new string[0], new string[0], 0, new string[0], 0);
     Assert.True(block.Ok);
     Assert.Equal(1, block.InstrCount);
@@ -413,8 +416,8 @@ void test_dynamic_struct_copy_roundtrips_as_two_use_operands() {
     var tokens = new TokenAllocator(new string[0], 0, new string[0], 0);
     var copy = new StructCopyDynamicInstr(new TypedReg(3, IrType.Ref), new TypedReg(513, IrType.Ref));
     copy.Write(new ZbcEncoder(writer, pool, new int[0], tokens, true));
-    ZbcInstr.WriteTermCompact(writer, new RetTerm(false, null), new string[]{ "entry" }, 1, null, true, false);
-    var block = ZbcReaderInstr.DecodeBlockCompact(new ZpkgCursor(writer.ToBytes(), 0), writer.Len(), true, false,
+    ZbcInstructionWriter.WriteTermCompact(writer, new RetTerm(false, null), new string[]{ "entry" }, 1, null, true, false);
+    var block = ZbcInstructionReader.DecodeBlockCompact(new ZpkgCursor(writer.ToBytes(), 0), writer.Len(), true, false,
         new string[0], new string[0], 0, new string[0], 0);
     Assert.True(block.Ok);
     Assert.Equal(1, block.InstrCount);

@@ -10,7 +10,7 @@ schema 以 [z42-toml.md](../../../docs/reference/src/toolchain/z42-toml.md) 为�
 
 ## 功能索引
 
-[清单入口](src/Manifest/ManifestLoader.z42) 按扩展、工作区、配置、依赖、目标和平台解析各段。[工作区](src/Workspace/) 负责成员关系，[源发现](src/Sources/) 负责输入文件。
+[清单入口](src/ManifestLoader.z42) 按扩展、工作区、配置、依赖、目标和平台解析各段。[工作区](src/Workspace/) 负责成员关系，[源发现](src/Sources/) 负责输入文件。
 
 命名空间 `Z42.Project`。
 
@@ -41,7 +41,7 @@ schema 以 [z42-toml.md](../../../docs/reference/src/toolchain/z42-toml.md) 为�
 ### 加载与定位
 | 文件 | 职责 |
 |------|------|
-| `src/Manifest/ManifestLoader.z42` | TOML → 模型 加载器；解析全段含 `[profile.*]`/`[[exe]]`/`[platform.*]`/`[optimize]`/`[plugins]`（旧名 `[analyzers]`）/`[lints]`/`[native.*]`/`[tests]`·`[benches]`·`[examples]`/`[[test]]`·`[[bench]]`·`[[example]]` |
+| `src/ManifestLoader.z42` | TOML → 模型 加载器；解析全段含 `[profile.*]`/`[[exe]]`/`[platform.*]`/`[optimize]`/`[plugins]`（旧名 `[analyzers]`）/`[lints]`/`[native.*]`/`[tests]`·`[benches]`·`[examples]`/`[[test]]`·`[[bench]]`·`[[example]]` |
 | `src/Manifest/ManifestKeys.z42` | 各段合法键表（清单契约的唯一真相源）+ `KeyAudit` 审计；loader 构造后调用，结果挂到 `UnknownKeys` |
 | `src/Manifest/ManifestLocator.z42` | 清单定位：`FindUp`（向上找最近的含清单目录，唯一候选按顶层表分类，多份列出路径）/ `FindIn`（只看一层）/ `ErrorText`；launcher / z42b / z42c 共用 |
 | `src/Sources/SourceDiscovery.z42` | `[sources].include` glob → 绝对路径列表（递归/单层，排除 dist/.cache，去重 + Ordinal 排序；`exclude` 走 `PathGlob`）|

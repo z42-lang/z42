@@ -25,7 +25,7 @@ public static class Symbolicate {
             return 2;
         }
         // 1) Collect + parse all .zsym in the search paths → index.
-        SidecarSyms[] index = Symbolicate._loadSyms(symsPaths, symsCount);
+        ZsymSymbols[] index = Symbolicate._loadSyms(symsPaths, symsCount);
         if (index.Length == 0) {
             ConsoleError.WriteLine("z42d symbolicate: warning: no .zsym symbols found in given --syms paths; "
                 + "frames will pass through unresolved");
@@ -42,9 +42,9 @@ public static class Symbolicate {
     }
 
     // Gather every `.zsym` under the given paths (file → itself; dir → recursive
-    // *.zsym), parse each via SidecarReader. Corrupt / non-sidecar → skip + warn.
-    private static SidecarSyms[] _loadSyms(string[] paths, int count) {
-        SidecarSyms[] acc = new SidecarSyms[0];
+    // *.zsym), parse each via ZsymReader. Corrupt / non-sidecar → skip + warn.
+    private static ZsymSymbols[] _loadSyms(string[] paths, int count) {
+        ZsymSymbols[] acc = new ZsymSymbols[0];
         int accN = 0;
         int p = 0;
         while (p < count) {
@@ -53,11 +53,11 @@ public static class Symbolicate {
             int f = 0;
             while (f < files.Length) {
                 byte[] data = File.ReadAllBytes(files[f]);
-                SidecarSyms s = SidecarReader.Read(data);
+                ZsymSymbols s = ZsymReader.Read(data);
                 if (s == null) {
                     ConsoleError.WriteLine("z42d symbolicate: warning: not a usable .zsym (skipped): " + files[f]);
                 } else {
-                    SidecarSyms[] grown = new SidecarSyms[accN + 1];
+                    ZsymSymbols[] grown = new ZsymSymbols[accN + 1];
                     int g = 0;
                     while (g < accN) { grown[g] = acc[g]; g = g + 1; }
                     grown[accN] = s;
@@ -101,7 +101,7 @@ public static class Symbolicate {
 
     // Rewrite a single trace line. A frame line looks like `  at <name> +0x<hex>`;
     // resolve <name>+offset → `  at <name> (file:line:col)`. Anything else → verbatim.
-    private static string _rewrite(string line, SidecarSyms[] index) {
+    private static string _rewrite(string line, ZsymSymbols[] index) {
         int atPos = line.IndexOf("  at ");
         int offPos = line.IndexOf(" +0x");
         if (atPos < 0 || offPos < 0 || offPos < atPos) { return line; }
@@ -111,7 +111,7 @@ public static class Symbolicate {
         int offset = Symbolicate._parseHex(hex);
         if (offset < 0) { return line; }
 
-        SidecarFuncSym sym = Symbolicate._find(index, fname);
+        ZsymFunction sym = Symbolicate._find(index, fname);
         if (sym == null) {
             ConsoleError.WriteLine("z42d symbolicate: warning: no symbols for `" + fname + "` (kept +0x" + hex + ")");
             return line;
@@ -149,10 +149,10 @@ public static class Symbolicate {
         return "(unknown)";
     }
 
-    private static SidecarFuncSym _find(SidecarSyms[] index, string fqn) {
+    private static ZsymFunction _find(ZsymSymbols[] index, string fqn) {
         int i = 0;
         while (i < index.Length) {
-            SidecarFuncSym s = index[i].Find(fqn);
+            ZsymFunction s = index[i].Find(fqn);
             if (s != null) { return s; }
             i = i + 1;
         }

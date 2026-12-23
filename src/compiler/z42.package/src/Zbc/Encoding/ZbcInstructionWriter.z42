@@ -1,15 +1,10 @@
 // 指令 + 终结符字节编码入口。指令布局在各指令类的 `IrInstr.Write`（经 ZbcEncoder）；本文件留终结符编码、
-// 串池预扫与种子编译器的字面量入口。指令头恒 = op u8 + type_tag u8 + dst u16（0xFFFF=无 dst）。
+// 串池预扫。指令头恒 = op u8 + type_tag u8 + dst u16（0xFFFF=无 dst）。
 namespace Z42.IR.BinaryFormat;
 
-
-public static class ZbcInstr {
+public static class ZbcInstructionWriter {
 
     public static int NoReg = 0xFFFF;
-
-    // f64 → IEEE754 bits。consolidate-core-intrinsics (A1)：extern 唯一声明在 Std.BitConverter；
-    // 保留本公开签名（z42c IrGenFacts 常量折叠在用，改 API 会踩 seed-API 轴），body 委托 core。
-    public static long DoubleToBits(double v) { return BitConverter.DoubleToBits(v); }
 
     // 一条指令 → 字节（各指令类的 `IrInstr.Write` 自己写布局）。ZbcWriter 每个函数建一个 ZbcEncoder 复用；
     // 本入口供单条编码（测试）用。strRemap：z42c 1-based 池 idx → 最终 STRS idx（ConstStr）；
@@ -33,17 +28,13 @@ public static class ZbcInstr {
         return className + "." + shortName;
     }
 
-    // Older bootstrap drivers resolve these names until the seed contains NumericLiteral.
-    public static string _cleanFloat(string text) { return NumericLiteral.NormalizeFloat(text); }
-    public static long _parseIntLit(string text) { return NumericLiteral.ParseInteger(text); }
-
     // 终结符 → 字节（窄 reg/blk 快捷入口，供单条测试用）。
     public static void WriteTerm(ByteWriter w, IrTerminator t, string[] labels, int blockCount) {
-        ZbcInstr.WriteTermCompact(w, t, labels, blockCount, null, false, blockCount > 255);
+        ZbcInstructionWriter.WriteTermCompact(w, t, labels, blockCount, null, false, blockCount > 255);
     }
 
     public static void WriteTermIndexed(ByteWriter w, IrTerminator t, string[] labels, int blockCount, StrIndex labelIdx) {
-        ZbcInstr.WriteTermCompact(w, t, labels, blockCount, labelIdx, false, blockCount > 255);
+        ZbcInstructionWriter.WriteTermCompact(w, t, labels, blockCount, labelIdx, false, blockCount > 255);
     }
 
     // zbc 1.51 紧凑终结符：无冗余 tag/NoReg；reg_id 按 wideRegs 写 u8/u16，blk_id 按 wideBlocks 写 u8/u16。
@@ -62,7 +53,7 @@ public static class ZbcInstr {
         if (t is BrTerm) {
             BrTerm b = t as BrTerm;
             w.WriteU8(Op.Br);
-            int idx = ZbcInstr._idx(b.Label, labels, blockCount, labelIdx);
+            int idx = ZbcInstructionWriter._idx(b.Label, labels, blockCount, labelIdx);
             if (wideBlocks) { w.WriteU16(idx); } else { w.WriteU8(idx); }
             return;
         }
@@ -70,8 +61,8 @@ public static class ZbcInstr {
             BrCondTerm b = t as BrCondTerm;
             w.WriteU8(Op.BrCond);
             if (wideRegs) { w.WriteU16(b.Cond.Id); } else { w.WriteU8(b.Cond.Id); }
-            int ti = ZbcInstr._idx(b.TrueLabel, labels, blockCount, labelIdx);
-            int fi = ZbcInstr._idx(b.FalseLabel, labels, blockCount, labelIdx);
+            int ti = ZbcInstructionWriter._idx(b.TrueLabel, labels, blockCount, labelIdx);
+            int fi = ZbcInstructionWriter._idx(b.FalseLabel, labels, blockCount, labelIdx);
             if (wideBlocks) { w.WriteU16(ti); w.WriteU16(fi); } else { w.WriteU8(ti); w.WriteU8(fi); }
             return;
         }

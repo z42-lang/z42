@@ -77,7 +77,7 @@ public static partial class ZbcReader {
     }
 
     // u32 0xFFFFFFFF 哨兵检测。⚠ 不能与 `0 - 1` 比较：ZpkgCursor.U32 以 `a|(b<<16)`
-    // 组装，z42 int 移位语义下 0xFFFFFFFF 不为 -1（e2e 实证同 ZbcReaderInstr._isImport）。
+    // 组装，z42 int 移位语义下 0xFFFFFFFF 不为 -1（e2e 实证同 ZbcInstructionReader._isImport）。
     private static bool _isNoneU32(int v) {
         return (v & 0x7FFFFFFF) == 0x7FFFFFFF && ((v >> 31) & 1) == 1;
     }

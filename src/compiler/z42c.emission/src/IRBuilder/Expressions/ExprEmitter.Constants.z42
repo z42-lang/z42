@@ -2,7 +2,6 @@ namespace Z42.Emission;
 
 using Z42.Symbols;
 using Z42.IR;
-using Z42.IR.BinaryFormat;
 
 public sealed partial class ExprEmitter {
     // ident：local/param → 寄存器；裸自身字段 → field_get(reg0=this)；静态字段/未解析 → 占位。
@@ -48,7 +47,7 @@ public sealed partial class ExprEmitter {
         }
         if (cv.Kind == ConstValue.KFloat) {
             TypedReg r = this._ctx.Alloc(IrType.F64);
-            this._ctx.Emit(new ConstF64Instr(r, ZbcReaderInstr.BitsToDouble(cv.IntVal).ToString()));
+            this._ctx.Emit(new ConstF64Instr(r, BitConverter.DoubleFromBits(cv.IntVal).ToString()));
             return r;
         }
         if (cv.Kind == ConstValue.KStr) {

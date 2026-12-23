@@ -55,7 +55,7 @@
 
 ## E01xx — 词法（Lexer）
 
-发射点全在 [`src/compiler/z42c.syntax/src/Lexer/Lexer.z42`](https://github.com/z42-lang/z42/blob/main/src/compiler/z42c.syntax/src/Lexer/Lexer.z42)。
+发射点全在 [`src/compiler/z42c.syntax/src/Lexer.z42`](https://github.com/z42-lang/z42/blob/main/src/compiler/z42c.syntax/src/Lexer.z42)。
 
 | 码 | 含义 | 状态 | 触发示例 |
 |---|---|---|---|

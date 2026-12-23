@@ -9,15 +9,15 @@
 //
 // ── 统一操作数接口 ──────────────────────────────────────────────────────────────
 // 每条指令自己回答「定义哪个寄存器 / 读哪些寄存器 / 携带哪些入池字符串 / 如何克隆」，消费者
-// （IrOptInfo 读写计数与改写、IrInline 克隆重映射、ZbcWriter REGT 收集、ZbcInstr 串池预扫、逃逸分析
+// （IrOptInfo 读写计数与改写、IrInline 克隆重映射、ZbcWriter REGT 收集、ZbcInstructionWriter 串池预扫、逃逸分析
 // 兜底规则）统一走接口迭代，不再各自维护逐指令 if-is 链。新增指令 = 加 class + 实现本接口 + WriteInstr/
-// ZbcReaderInstr 编解码，其余消费者自动覆盖。
+// ZbcInstructionReader 编解码，其余消费者自动覆盖。
 //   - DefReg / SetDefReg：该指令**写入**的寄存器；纯副作用指令（field_set / static_set / array_set /
 //     struct_copy / struct_fset_prim）无定义 → null / 忽略。注意 StructCopy 的 `Dst` 字段是被写的**句柄**
 //     （读操作数），不是定义。
 //   - ReadCount / ReadAt / SetReadAt：读操作数按**固定顺序**（= REGT 访问序 = C# VisitInstrRegs 的
 //     "dst 先、操作数序"去掉 dst；REGT 首个非 Unknown 赢，顺序进 byte-identical 前提）。
-//   - StrCount / StrAt：入 STRS 池的字符串操作数，顺序 = 池化序（ZbcInstr.InternStrings 的既有序）。
+//   - StrCount / StrAt：入 STRS 池的字符串操作数，顺序 = 池化序（ZbcInstructionWriter.InternStrings 的既有序）。
 //   - Clone：浅克隆——操作数数组复制（克隆体可独立 SetReadAt），TypedReg 实例共享（只读传递），
 //     字符串数组/标量原样。
 //   - Write：编码成 zbc 字节（布局跟着指令类走；ZbcEncoder 提供头部 / 操作数 / 串池 / token 写法）。

@@ -85,8 +85,8 @@
 | `src/IRBuilder/Types/SpecializationGuard.z42` | **单态化不收敛 → E0503**：值类型实例化工作表的两道判据（类型实参嵌套深度超 `DepthCap` / 工作表总量超 `SpecializationGuard.SpecializationCap`），诊断报在泛型声明处；本包唯一报用户诊断的地方——这个事实只在展开时才存在 |
 | `src/Lowering/RecordSynth.z42` | **`[Record]` 值语义合成**：`RecordSynthEmitter` 为 record 类型直接搭 EmitContext 发 IR（无 SemanticModel body）。class → member-wise `Equals`（**裸名** + type-exact `GetType().FullName` 门 + 逐字段短路，字段直读 other 不经 as_cast）/ `GetHashCode`（h·31+field.hash）/ 记录式 `ToString`；struct → 只 `ToString`（相等/哈希用既有 blob/native）。裸名 + 无-as_cast 是 **jit 派发/编码正确性**硬约束（见 [book record-attribute 实现原理](../../../docs/reference/src/language/record-attribute.md)）。record-class `==`/`!=` 由 `OperatorEmitter` 拦截脱糖 |
 | `src/Compilation/IrDump.z42` | IR 文本、字节码与单文件编译入口，保留一次性包编译接口 |
-| `src/Compilation/PackageCompilation.z42` | 全包收集、约束和字段推导、union 检查、准备共享布局与泛型体，逐文件并行发射并汇总诊断 |
-| `src/Compilation/CuCompile.z42` | 单个编译单元的绑定、发射和 partial 碎片合并。单文件入口也负责检查 union |
+| `src/PackageCompilation.z42` | 全包收集、约束和字段推导、union 检查、准备共享布局与泛型体，逐文件并行发射并汇总诊断 |
+| `src/CuCompile.z42` | 单个编译单元的绑定、发射和 partial 碎片合并。单文件入口也负责检查 union |
 | `src/Compilation/CuPreprocess.z42` | **CU 预处理 + 命名空间遮蔽/作用域解析辅助**：global using 注入（`_injectGlobalUsings`）、file-scoped using 强制（`_enforceFileScope`→E0436）、活跃 ns 集（`_activeNamespaces`，static call using-scoped 消歧）、local-wins 遮蔽剔除（`_filterShadowedFuncs`）、文件 stem（`_stem`） |
 | `src/Exports/CompiledModuleZ.z42` | 带依赖编译的产物束：`Module`/`Exported`/按条保留的诊断（`DiagAt` 取条，`DiagMsgs()` 按需渲染成行）/`Namespace`/`Usings`/`UsedDepNs`/`ErrorCount`。独立数据文件，跨包消费透明 |
 | `src/IRBuilder/Metadata/SigTypeNames.z42` | 已解析类型 → SIGS 签名拼写（类 / 接口 / enum 写 FQN，构造泛型与实例化接口带实参）；方法签名与 extern / abstract 桩共用 |

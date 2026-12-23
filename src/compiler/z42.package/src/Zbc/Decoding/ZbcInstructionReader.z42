@@ -1,4 +1,4 @@
-// zbc 指令/终结符解码（add-file-level-incremental D5）。镜像 ZbcInstr 的编码布局 +
+// zbc 指令/终结符解码（add-file-level-incremental D5）。镜像 ZbcInstructionWriter 的编码布局 +
 // C# ZbcReader.Instructions.cs 的解码骨架，覆盖 z42 ZbcWriter 实际发射的 opcode 子集。
 // 块 label 合成 "entry"/"block_N" 占位（真实 label 是 writer 残留，由 cache meta 回填
 // ——design D5a）。寄存器类型策略（byte-identical 关键）：
@@ -22,7 +22,7 @@ public sealed class DecodedBlockZ {
     }
 }
 
-public static class ZbcReaderInstr {
+public static class ZbcInstructionReader {
 
     // symbolic-struct-field-access P2（zbc 1.51）：读 `depth:u8 + idx:varint × depth`。
     private static int[] _readFieldPath(ZpkgCursor c) {
@@ -34,15 +34,11 @@ public static class ZbcReaderInstr {
         return path;
     }
 
-    // IEEE754 bits → f64（DoubleToBits 的逆）。consolidate-core-intrinsics (A1)：extern 唯一声明在
-    // Std.BitConverter；保留公开签名（z42c IrGenFacts 在用，改 API 会踩 seed-API 轴），body 委托 core。
-    public static double BitsToDouble(long bits) { return BitConverter.DoubleFromBits(bits); }
-
     // 窄模式快捷入口（供单块单元测试调用）。
     public static DecodedBlockZ DecodeBlock(ZpkgCursor c, int end, string[] pool,
                                             string[] fnNames, int fnCount,
                                             string[] clsNames, int clsCount) {
-        return ZbcReaderInstr.DecodeBlockCompact(c, end, false, false, pool, fnNames, fnCount, clsNames, clsCount);
+        return ZbcInstructionReader.DecodeBlockCompact(c, end, false, false, pool, fnNames, fnCount, clsNames, clsCount);
     }
 
     // 一个块的字节区间 → 指令 + 终结符（zbc 1.51 紧凑格式）。
@@ -55,16 +51,16 @@ public static class ZbcReaderInstr {
         while (c.Pos < end) {
             int op = c.U8();
             if (op == Op.Ret)    { r.Term = new RetTerm(false, null); r.HasTerm = true; break; }
-            if (op == Op.RetVal) { r.Term = new RetTerm(true, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, wideRegs))); r.HasTerm = true; break; }
-            if (op == Op.Br)     { r.Term = new BrTerm(ZbcReaderInstr._bl(ZbcReaderInstr._blk(c, wideBlocks))); r.HasTerm = true; break; }
+            if (op == Op.RetVal) { r.Term = new RetTerm(true, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, wideRegs))); r.HasTerm = true; break; }
+            if (op == Op.Br)     { r.Term = new BrTerm(ZbcInstructionReader._bl(ZbcInstructionReader._blk(c, wideBlocks))); r.HasTerm = true; break; }
             if (op == Op.BrCond) {
-                TypedReg cond = ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, wideRegs));
-                string tl = ZbcReaderInstr._bl(ZbcReaderInstr._blk(c, wideBlocks));
-                string fl = ZbcReaderInstr._bl(ZbcReaderInstr._blk(c, wideBlocks));
+                TypedReg cond = ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, wideRegs));
+                string tl = ZbcInstructionReader._bl(ZbcInstructionReader._blk(c, wideBlocks));
+                string fl = ZbcInstructionReader._bl(ZbcInstructionReader._blk(c, wideBlocks));
                 r.Term = new BrCondTerm(cond, tl, fl); r.HasTerm = true; break;
             }
-            if (op == Op.Throw)  { r.Term = new ThrowTerm(ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, wideRegs))); r.HasTerm = true; break; }
-            IrInstr ins = ZbcReaderInstr._decode(op, c, wideRegs, pool, fnNames, fnCount, clsNames, clsCount);
+            if (op == Op.Throw)  { r.Term = new ThrowTerm(ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, wideRegs))); r.HasTerm = true; break; }
+            IrInstr ins = ZbcInstructionReader._decode(op, c, wideRegs, pool, fnNames, fnCount, clsNames, clsCount);
             if (ins == null) { r.Ok = false; break; }
             if (n == instrs.Length) {
                 IrInstr[] b = new IrInstr[instrs.Length * 2];
@@ -85,88 +81,88 @@ public static class ZbcReaderInstr {
     private static IrInstr _decode(int op, ZpkgCursor c, bool w, string[] pool,
                                    string[] fnNames, int fnCount, string[] clsNames, int clsCount) {
         if (op == Op.FieldSet) {
-            TypedReg obj = ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w));
-            string field = ZbcReaderInstr._p(pool, c.Varint());
-            return new FieldSetInstr(obj, field, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w)));
+            TypedReg obj = ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w));
+            string field = ZbcInstructionReader._p(pool, c.Varint());
+            return new FieldSetInstr(obj, field, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w)));
         }
         if (op == Op.StaticSet) {
-            string field = ZbcReaderInstr._p(pool, c.Varint());
-            return new StaticSetInstr(field, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w)));
+            string field = ZbcInstructionReader._p(pool, c.Varint());
+            return new StaticSetInstr(field, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w)));
         }
         if (op == Op.ArraySet) {
-            TypedReg arr = ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w));
-            TypedReg idx = ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w));
-            return new ArraySetInstr(arr, idx, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w)));
+            TypedReg arr = ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w));
+            TypedReg idx = ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w));
+            return new ArraySetInstr(arr, idx, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w)));
         }
         if (op == Op.StructFieldSetPrim) {
-            TypedReg base_ = ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w));
-            string rootType = ZbcReaderInstr._p(pool, c.Varint());
-            int[] path = ZbcReaderInstr._readFieldPath(c);
+            TypedReg base_ = ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w));
+            string rootType = ZbcInstructionReader._p(pool, c.Varint());
+            int[] path = ZbcInstructionReader._readFieldPath(c);
             int kind = c.U8();
-            return new StructFieldSetPrimInstr(base_, rootType, path, kind, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w)));
+            return new StructFieldSetPrimInstr(base_, rootType, path, kind, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w)));
         }
-        TypedReg d = ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w));
-        IrInstr ins = ZbcReaderInstr._decodeAlu(op, d, c, w);
+        TypedReg d = ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w));
+        IrInstr ins = ZbcInstructionReader._decodeAlu(op, d, c, w);
         if (ins != null) { return ins; }
-        ins = ZbcReaderInstr._decodeCalls(op, d, c, w, pool, fnNames, fnCount);
+        ins = ZbcInstructionReader._decodeCalls(op, d, c, w, pool, fnNames, fnCount);
         if (ins != null) { return ins; }
-        ins = ZbcReaderInstr._decodeFields(op, d, c, w, pool);
+        ins = ZbcInstructionReader._decodeFields(op, d, c, w, pool);
         if (ins != null) { return ins; }
-        ins = ZbcReaderInstr._decodeTypes(op, d, c, w, pool, fnNames, fnCount, clsNames, clsCount);
+        ins = ZbcInstructionReader._decodeTypes(op, d, c, w, pool, fnNames, fnCount, clsNames, clsCount);
         if (ins != null) { return ins; }
-        return ZbcReaderInstr._decodeTail(op, d, c, w, pool, fnNames, fnCount);
+        return ZbcInstructionReader._decodeTail(op, d, c, w, pool, fnNames, fnCount);
     }
 
     // 常量 / 一元 / 二元算术·比较·位运算·串接。
     private static IrInstr _decodeAlu(int op, TypedReg d, ZpkgCursor c, bool w) {
         if (op == Op.ConstStr)  { return new ConstStrInstr(d, c.Varint()); }
-        if (op == Op.ConstI)    { return new ConstI32Instr(d, ZbcReaderInstr._i32Text(c.SVarint32())); }
-        if (op == Op.ConstI64)  { return new ConstI64Instr(d, ZbcReaderInstr._i64Text(c.SVarint64())); }
-        if (op == Op.ConstF)    { return new ConstF64Instr(d, ZbcReaderInstr._f64Text(c.I64())); }
+        if (op == Op.ConstI)    { return new ConstI32Instr(d, ZbcInstructionReader._i32Text(c.SVarint32())); }
+        if (op == Op.ConstI64)  { return new ConstI64Instr(d, ZbcInstructionReader._i64Text(c.SVarint64())); }
+        if (op == Op.ConstF)    { return new ConstF64Instr(d, ZbcInstructionReader._f64Text(c.I64())); }
         if (op == Op.ConstBool) { return new ConstBoolInstr(d, c.U8() != 0); }
         if (op == Op.ConstChar) { return new ConstCharInstr(d, (char)c.Varint()); }
         if (op == Op.ConstNull) { return new ConstNullInstr(d); }
         if (op == Op.DefaultOf) { return new DefaultOfInstr(d, c.U8()); }
-        if (op == Op.Copy)      { return new CopyInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
+        if (op == Op.Copy)      { return new CopyInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
         if (op == Op.Convert) {
-            d.Type = ZbcReaderInstr._irTypeFromTag(c.U8());
-            return new ConvertInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w)));
+            d.Type = ZbcInstructionReader._irTypeFromTag(c.U8());
+            return new ConvertInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w)));
         }
-        if (op == Op.ToStr)     { return new ToStrInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
-        if (op == Op.Neg)       { return new NegInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
-        if (op == Op.Not)       { return new NotInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
-        if (op == Op.BitNot)    { return new BitNotInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
-        if (op == Op.Add) { return new AddInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w)), ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
-        if (op == Op.Sub) { return new SubInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w)), ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
-        if (op == Op.Mul) { return new MulInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w)), ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
-        if (op == Op.Div) { return new DivInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w)), ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
-        if (op == Op.Rem) { return new RemInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w)), ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
-        if (op == Op.Eq)  { return new EqInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w)), ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
-        if (op == Op.Ne)  { return new NeInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w)), ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
-        if (op == Op.Lt)  { return new LtInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w)), ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
-        if (op == Op.Le)  { return new LeInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w)), ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
-        if (op == Op.Gt)  { return new GtInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w)), ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
-        if (op == Op.Ge)  { return new GeInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w)), ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
-        if (op == Op.BitAnd) { return new BitAndInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w)), ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
-        if (op == Op.BitOr)  { return new BitOrInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w)), ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
-        if (op == Op.BitXor) { return new BitXorInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w)), ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
-        if (op == Op.Shl) { return new ShlInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w)), ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
-        if (op == Op.Shr) { return new ShrInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w)), ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
-        if (op == Op.StrConcat) { return new StrConcatInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w)), ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
+        if (op == Op.ToStr)     { return new ToStrInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
+        if (op == Op.Neg)       { return new NegInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
+        if (op == Op.Not)       { return new NotInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
+        if (op == Op.BitNot)    { return new BitNotInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
+        if (op == Op.Add) { return new AddInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w)), ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
+        if (op == Op.Sub) { return new SubInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w)), ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
+        if (op == Op.Mul) { return new MulInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w)), ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
+        if (op == Op.Div) { return new DivInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w)), ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
+        if (op == Op.Rem) { return new RemInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w)), ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
+        if (op == Op.Eq)  { return new EqInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w)), ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
+        if (op == Op.Ne)  { return new NeInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w)), ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
+        if (op == Op.Lt)  { return new LtInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w)), ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
+        if (op == Op.Le)  { return new LeInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w)), ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
+        if (op == Op.Gt)  { return new GtInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w)), ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
+        if (op == Op.Ge)  { return new GeInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w)), ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
+        if (op == Op.BitAnd) { return new BitAndInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w)), ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
+        if (op == Op.BitOr)  { return new BitOrInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w)), ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
+        if (op == Op.BitXor) { return new BitXorInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w)), ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
+        if (op == Op.Shl) { return new ShlInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w)), ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
+        if (op == Op.Shr) { return new ShrInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w)), ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
+        if (op == Op.StrConcat) { return new StrConcatInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w)), ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
         return null;
     }
 
     // 调用家族：Call / CallGeneric / Builtin / CallNative / VCall / VCallGeneric。
     private static IrInstr _decodeCalls(int op, TypedReg d, ZpkgCursor c, bool w, string[] pool, string[] fnNames, int fnCount) {
         if (op == Op.Call) {
-            string fname = ZbcReaderInstr._method(c.Varint(), pool, fnNames, fnCount);
-            TypedReg[] args = ZbcReaderInstr._args(c, w);
+            string fname = ZbcInstructionReader._method(c.Varint(), pool, fnNames, fnCount);
+            TypedReg[] args = ZbcInstructionReader._args(c, w);
             return new CallInstr(d, fname, args, args.Length);
         }
         if (op == Op.CallGeneric) {
-            string fname = ZbcReaderInstr._method(c.Varint(), pool, fnNames, fnCount);
-            string[] mta = ZbcReaderInstr._mta(c, pool);
-            TypedReg[] args = ZbcReaderInstr._args(c, w);
+            string fname = ZbcInstructionReader._method(c.Varint(), pool, fnNames, fnCount);
+            string[] mta = ZbcInstructionReader._mta(c, pool);
+            TypedReg[] args = ZbcInstructionReader._args(c, w);
             CallInstr ci = new CallInstr(d, fname, args, args.Length);
             ci.MethodTypeArgs = mta; ci.MethodTypeArgCount = mta.Length;
             return ci;
@@ -176,28 +172,28 @@ public static class ZbcReaderInstr {
         if (op == Op.MethodStructAlloc) { return new MethodStructAllocInsn(d, c.Varint()); }
         if (op == Op.MethodDefault) { return new MethodDefaultInsn(d, c.U8()); }
         if (op == Op.Builtin) {
-            string name = ZbcReaderInstr._p(pool, c.Varint());
-            TypedReg[] args = ZbcReaderInstr._args(c, w);
+            string name = ZbcInstructionReader._p(pool, c.Varint());
+            TypedReg[] args = ZbcInstructionReader._args(c, w);
             return new BuiltinInstr(d, name, args, args.Length);
         }
         if (op == Op.CallNative) {
-            string modu = ZbcReaderInstr._p(pool, c.Varint());
-            string typ = ZbcReaderInstr._p(pool, c.Varint());
-            string sym = ZbcReaderInstr._p(pool, c.Varint());
-            TypedReg[] args = ZbcReaderInstr._args(c, w);
+            string modu = ZbcInstructionReader._p(pool, c.Varint());
+            string typ = ZbcInstructionReader._p(pool, c.Varint());
+            string sym = ZbcInstructionReader._p(pool, c.Varint());
+            TypedReg[] args = ZbcInstructionReader._args(c, w);
             return new CallNativeInstr(d, modu, typ, sym, args, args.Length);
         }
         if (op == Op.VCall) {
-            string method = ZbcReaderInstr._p(pool, c.Varint());
-            TypedReg obj = ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w));
-            TypedReg[] args = ZbcReaderInstr._args(c, w);
+            string method = ZbcInstructionReader._p(pool, c.Varint());
+            TypedReg obj = ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w));
+            TypedReg[] args = ZbcInstructionReader._args(c, w);
             return new VCallInstr(d, obj, method, args, args.Length);
         }
         if (op == Op.VCallGeneric) {
-            string method = ZbcReaderInstr._p(pool, c.Varint());
-            TypedReg obj = ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w));
-            string[] mta = ZbcReaderInstr._mta(c, pool);
-            TypedReg[] args = ZbcReaderInstr._args(c, w);
+            string method = ZbcInstructionReader._p(pool, c.Varint());
+            TypedReg obj = ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w));
+            string[] mta = ZbcInstructionReader._mta(c, pool);
+            TypedReg[] args = ZbcInstructionReader._args(c, w);
             VCallInstr vi = new VCallInstr(d, obj, method, args, args.Length);
             vi.MethodTypeArgs = mta; vi.MethodTypeArgCount = mta.Length;
             return vi;
@@ -208,41 +204,41 @@ public static class ZbcReaderInstr {
     // 字段与静态（带 dst 部分）：FieldGet、StructAlloc/Copy/FieldGetPrim、StaticGet。
     private static IrInstr _decodeFields(int op, TypedReg d, ZpkgCursor c, bool w, string[] pool) {
         if (op == Op.FieldGet) {
-            TypedReg obj = ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w));
-            return new FieldGetInstr(d, obj, ZbcReaderInstr._p(pool, c.Varint()));
+            TypedReg obj = ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w));
+            return new FieldGetInstr(d, obj, ZbcInstructionReader._p(pool, c.Varint()));
         }
         if (op == Op.StructAlloc) {
-            string tn = ZbcReaderInstr._p(pool, c.Varint());
+            string tn = ZbcInstructionReader._p(pool, c.Varint());
             int size = c.Varint();
             return new StructAllocInstr(d, tn, size);
         }
-        if (op == Op.StructCopyDynamic) { return new StructCopyDynamicInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
+        if (op == Op.StructCopyDynamic) { return new StructCopyDynamicInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
         if (op == Op.StructCopy) {
-            TypedReg src = ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w));
+            TypedReg src = ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w));
             int size = c.Varint();
             return new StructCopyInstr(d, src, size);
         }
         if (op == Op.StructFieldGetPrim) {
-            TypedReg base_ = ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w));
-            string rootType = ZbcReaderInstr._p(pool, c.Varint());
-            int[] path = ZbcReaderInstr._readFieldPath(c);
+            TypedReg base_ = ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w));
+            string rootType = ZbcInstructionReader._p(pool, c.Varint());
+            int[] path = ZbcInstructionReader._readFieldPath(c);
             int kind = c.U8();
             return new StructFieldGetPrimInstr(d, base_, rootType, path, kind);
         }
-        if (op == Op.StaticGet) { return new StaticGetInstr(d, ZbcReaderInstr._p(pool, c.Varint())); }
+        if (op == Op.StaticGet) { return new StaticGetInstr(d, ZbcInstructionReader._p(pool, c.Varint())); }
         return null;
     }
 
     // 类型与数组：ObjNew、Typeof、IsInstance、AsCast、ArrayNew、ArrayNewLit。
     private static IrInstr _decodeTypes(int op, TypedReg d, ZpkgCursor c, bool w, string[] pool, string[] fnNames, int fnCount, string[] clsNames, int clsCount) {
         if (op == Op.ObjNew) {
-            string cls = ZbcReaderInstr._type(c.Varint(), pool, clsNames, clsCount);
-            string ctor = ZbcReaderInstr._method(c.Varint(), pool, fnNames, fnCount);
-            TypedReg[] args = ZbcReaderInstr._args(c, w);
+            string cls = ZbcInstructionReader._type(c.Varint(), pool, clsNames, clsCount);
+            string ctor = ZbcInstructionReader._method(c.Varint(), pool, fnNames, fnCount);
+            TypedReg[] args = ZbcInstructionReader._args(c, w);
             int tc = c.U8();
             string[] targs = new string[tc];
             int t = 0;
-            while (t < tc) { targs[t] = ZbcReaderInstr._p(pool, c.Varint()); t = t + 1; }
+            while (t < tc) { targs[t] = ZbcInstructionReader._p(pool, c.Varint()); t = t + 1; }
             int fl = c.U8();
             ObjNewInstr onI = new ObjNewInstr(d, cls, ctor, targs, tc, args, args.Length);
             onI.StackAlloc = (fl & 1) != 0;
@@ -250,37 +246,37 @@ public static class ZbcReaderInstr {
             return onI;
         }
         if (op == Op.Typeof) {
-            string tn = ZbcReaderInstr._p(pool, c.Varint());
+            string tn = ZbcInstructionReader._p(pool, c.Varint());
             int tc = c.U8();
             string[] targs = new string[tc];
             int t = 0;
-            while (t < tc) { targs[t] = ZbcReaderInstr._p(pool, c.Varint()); t = t + 1; }
+            while (t < tc) { targs[t] = ZbcInstructionReader._p(pool, c.Varint()); t = t + 1; }
             return new TypeofInstr(d, tn, targs, tc);
         }
         if (op == Op.IsInstance) {
-            TypedReg obj = ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w));
-            return new IsInstanceInstr(d, obj, ZbcReaderInstr._type(c.Varint(), pool, clsNames, clsCount));
+            TypedReg obj = ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w));
+            return new IsInstanceInstr(d, obj, ZbcInstructionReader._type(c.Varint(), pool, clsNames, clsCount));
         }
         if (op == Op.AsCast) {
-            TypedReg obj = ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w));
-            return new AsCastInstr(d, obj, ZbcReaderInstr._type(c.Varint(), pool, clsNames, clsCount));
+            TypedReg obj = ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w));
+            return new AsCastInstr(d, obj, ZbcInstructionReader._type(c.Varint(), pool, clsNames, clsCount));
         }
         if (op == Op.ArrayNew) {
-            TypedReg size = ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w));
+            TypedReg size = ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w));
             int elemTag = c.U8();
-            string elemName = ZbcReaderInstr._p(pool, c.Varint());
+            string elemName = ZbcInstructionReader._p(pool, c.Varint());
             int fl = c.U8();
             int tpKind = (fl >> 1) & 3;
             int tpIndex = (tpKind != 0) ? c.Varint() : (0 - 1);
-            ArrayNewInstr anI = new ArrayNewInstr(d, size, ZbcReaderInstr._irTypeFromTag(elemTag), elemName);
+            ArrayNewInstr anI = new ArrayNewInstr(d, size, ZbcInstructionReader._irTypeFromTag(elemTag), elemName);
             anI.StackAlloc = (fl & 1) != 0;
             anI.TypeParamKind = tpKind;
             anI.TypeParamIndex = tpIndex;
             return anI;
         }
         if (op == Op.ArrayNewLit) {
-            TypedReg[] elems = ZbcReaderInstr._args(c, w);
-            string elemName = ZbcReaderInstr._p(pool, c.Varint());
+            TypedReg[] elems = ZbcInstructionReader._args(c, w);
+            string elemName = ZbcInstructionReader._p(pool, c.Varint());
             bool saL = c.U8() != 0;
             ArrayNewLitInstr alI = new ArrayNewLitInstr(d, elems, elems.Length, elemName);
             alI.StackAlloc = saL;
@@ -291,29 +287,29 @@ public static class ZbcReaderInstr {
 
     // 尾段：数组读与长度、函数值（LoadFn/MkClos/CallIndirect）、地址材料化。
     private static IrInstr _decodeTail(int op, TypedReg d, ZpkgCursor c, bool w, string[] pool, string[] fnNames, int fnCount) {
-        if (op == Op.ArrayGet) { return new ArrayGetInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w)), ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
-        if (op == Op.ArrayLen) { return new ArrayLenInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
+        if (op == Op.ArrayGet) { return new ArrayGetInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w)), ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
+        if (op == Op.ArrayLen) { return new ArrayLenInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
         if (op == Op.LoadFn) {
-            return new LoadFnInstr(d, ZbcReaderInstr._method(c.Varint(), pool, fnNames, fnCount));
+            return new LoadFnInstr(d, ZbcInstructionReader._method(c.Varint(), pool, fnNames, fnCount));
         }
         if (op == Op.MkClos) {
-            string fname = ZbcReaderInstr._method(c.Varint(), pool, fnNames, fnCount);
-            TypedReg[] caps = ZbcReaderInstr._args(c, w);
+            string fname = ZbcInstructionReader._method(c.Varint(), pool, fnNames, fnCount);
+            TypedReg[] caps = ZbcInstructionReader._args(c, w);
             return new MkClosInstr(d, fname, caps, caps.Length);
         }
         if (op == Op.CallIndirect) {
-            TypedReg callee = ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w));
-            TypedReg[] args = ZbcReaderInstr._args(c, w);
+            TypedReg callee = ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w));
+            TypedReg[] args = ZbcInstructionReader._args(c, w);
             return new CallIndirectInstr(d, callee, args, args.Length);
         }
-        if (op == Op.LoadLocalAddr) { return new LoadLocalAddrInstr(d, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w))); }
+        if (op == Op.LoadLocalAddr) { return new LoadLocalAddrInstr(d, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w))); }
         if (op == Op.LoadElemAddr) {
-            TypedReg lea = ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w));
-            return new LoadElemAddrInstr(d, lea, ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w)));
+            TypedReg lea = ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w));
+            return new LoadElemAddrInstr(d, lea, ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w)));
         }
         if (op == Op.LoadFieldAddr) {
-            TypedReg lfo = ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w));
-            return new LoadFieldAddrInstr(d, lfo, ZbcReaderInstr._p(pool, c.Varint()));
+            TypedReg lfo = ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w));
+            return new LoadFieldAddrInstr(d, lfo, ZbcInstructionReader._p(pool, c.Varint()));
         }
         return null;
     }
@@ -327,7 +323,7 @@ public static class ZbcReaderInstr {
             if (idx >= 0 && idx < count) { return names[idx]; }
             throw new Exception("zbc reader: method token " + idx.ToString() + " out of range (" + count.ToString() + " local functions)");
         }
-        return ZbcReaderInstr._p(pool, (tok >> 1) - 1);
+        return ZbcInstructionReader._p(pool, (tok >> 1) - 1);
     }
     private static string _type(int tok, string[] pool, string[] names, int count) {
         if (tok == 0) { return "<unresolved>"; }
@@ -336,7 +332,7 @@ public static class ZbcReaderInstr {
             if (idx >= 0 && idx < count) { return names[idx]; }
             throw new Exception("zbc reader: type token " + idx.ToString() + " out of range (" + count.ToString() + " local classes)");
         }
-        return ZbcReaderInstr._p(pool, (tok >> 1) - 1);
+        return ZbcInstructionReader._p(pool, (tok >> 1) - 1);
     }
 
     private static string _p(string[] pool, int idx) {
@@ -348,7 +344,7 @@ public static class ZbcReaderInstr {
         int n = c.U8();
         TypedReg[] r = new TypedReg[n];
         int i = 0;
-        while (i < n) { r[i] = ZbcReaderInstr._ru(ZbcReaderInstr._reg(c, w)); i = i + 1; }
+        while (i < n) { r[i] = ZbcInstructionReader._ru(ZbcInstructionReader._reg(c, w)); i = i + 1; }
         return r;
     }
 
@@ -356,7 +352,7 @@ public static class ZbcReaderInstr {
         int n = c.Varint();
         string[] r = new string[n];
         int i = 0;
-        while (i < n) { r[i] = ZbcReaderInstr._p(pool, c.Varint()); i = i + 1; }
+        while (i < n) { r[i] = ZbcInstructionReader._p(pool, c.Varint()); i = i + 1; }
         return r;
     }
 
@@ -389,11 +385,11 @@ public static class ZbcReaderInstr {
     // i32 字面量重表示：非负 → 十进制；负 →u32 位型 hex。
     private static string _i32Text(int v) {
         if (v >= 0) { return v.ToString(); }
-        return "0x" + ZbcReaderInstr._hex(((long)v) & 0xFFFFFFFFL, 8);
+        return "0x" + ZbcInstructionReader._hex(((long)v) & 0xFFFFFFFFL, 8);
     }
     private static string _i64Text(long v) {
         if (v >= 0L) { return v.ToString(); }
-        return "0x" + ZbcReaderInstr._hex(v, 16);
+        return "0x" + ZbcInstructionReader._hex(v, 16);
     }
     private static string _hex(long v, int digits) {
         string ds = "0123456789ABCDEF";
@@ -409,7 +405,7 @@ public static class ZbcReaderInstr {
 
     // f64 bits → 可逆十进制文本（Rust Display 最短可逆；Convert.ToDouble 反解同位）。
     private static string _f64Text(long bits) {
-        double v = ZbcReaderInstr.BitsToDouble(bits);
+        double v = BitConverter.DoubleFromBits(bits);
         return v.ToString();
     }
 
@@ -421,12 +417,12 @@ public static class ZbcReaderInstr {
         while (b < f.BlockCount) {
             IrBlock blk = f.Blocks[b];
             int i = 0;
-            while (i < blk.InstrCount) { ZbcReaderInstr._retypeInstr(rt, n, blk.Instrs[i]); i = i + 1; }
+            while (i < blk.InstrCount) { ZbcInstructionReader._retypeInstr(rt, n, blk.Instrs[i]); i = i + 1; }
             if (blk.HasTerm) {
                 IrTerminator t = blk.Term;
-                if (t is RetTerm) { RetTerm r = t as RetTerm; if (r.HasReg) { ZbcReaderInstr._set(rt, n, r.Reg); } }
-                if (t is BrCondTerm) { ZbcReaderInstr._set(rt, n, (t as BrCondTerm).Cond); }
-                if (t is ThrowTerm) { ZbcReaderInstr._set(rt, n, (t as ThrowTerm).Reg); }
+                if (t is RetTerm) { RetTerm r = t as RetTerm; if (r.HasReg) { ZbcInstructionReader._set(rt, n, r.Reg); } }
+                if (t is BrCondTerm) { ZbcInstructionReader._set(rt, n, (t as BrCondTerm).Cond); }
+                if (t is ThrowTerm) { ZbcInstructionReader._set(rt, n, (t as ThrowTerm).Reg); }
             }
             b = b + 1;
         }
@@ -444,12 +440,12 @@ public static class ZbcReaderInstr {
 
     private static void _retypeInstr(int[] rt, int n, IrInstr ins) {
         if (ins is ConvertInstr) {
-            ZbcReaderInstr._up(rt, n, ins.DefReg());
+            ZbcInstructionReader._up(rt, n, ins.DefReg());
         } else {
-            ZbcReaderInstr._set(rt, n, ins.DefReg());
+            ZbcInstructionReader._set(rt, n, ins.DefReg());
         }
         int rc = ins.ReadCount();
         int ri = 0;
-        while (ri < rc) { ZbcReaderInstr._set(rt, n, ins.ReadAt(ri)); ri = ri + 1; }
+        while (ri < rc) { ZbcInstructionReader._set(rt, n, ins.ReadAt(ri)); ri = ri + 1; }
     }
 }

@@ -45,7 +45,7 @@ public static class ZpkgWriterZ {
     // add-offline-symbolication：`.zsym` SymOnly sidecar 的 MDBG 布局在 minor 33 内变更
     //   （per-module 加 funcCount + per-func frameName_idx，见 _buildSidecar）——**不 bump 共享 minor**：
     //   MDBG 只存在于 .zsym（临时、每次 release 重生、非分发稳定件），且写端(此处)+读端(Rust
-    //   read_mdbg_section / z42d SidecarReader)同 change 同版落地，无跨版本读旧 .zsym 场景；常规 zpkg
+    //   read_mdbg_section / z42d ZsymReader)同 change 同版落地，无跨版本读旧 .zsym 场景；常规 zpkg
     //   字节不变。避免为 sidecar-only 改动触发全树 bump + 两代自举死锁。
                                     // 前史：0.32 stabilize-dispatch-keys（派发键全局重键，耦合 zbc 1.27）；0.31 drop-tsig-expt（删 EXPT + TSIG 段）；
                                     //       0.25 reencode-strs-segment-dict（耦合 zbc 1.21）；0.24 add-indexed-zpkg-min-patch；0.23 add-params-varargs
@@ -85,7 +85,7 @@ public static class ZpkgWriterZ {
         int k = 0;
         while (k < 16) { mainBytes[mainBytes.Length - 16 + k] = buildId[k]; k = k + 1; }
         // ── sidecar（META + STRS(symPool) + MDBG + BLID）──
-        byte[] sidecar = ZpkgSidecarWriter.Build(zpkg, buildId);
+        byte[] sidecar = ZsymWriter.Write(zpkg, buildId);
         return new ZpkgWriteResult(mainBytes, true, sidecar);
     }
 

@@ -1,7 +1,7 @@
 // zbc FUNC / REGT section 写出（自 ZbcWriter 拆分，保持单文件行数在上限内）。
 namespace Z42.IR.BinaryFormat;
 
-public static class ZbcWriterFunc {
+public static class ZbcFunctionWriter {
 
     // ── FUNC：count + 每函数体（zbc 1.51 紧凑格式：flags + varint 头 + 条件 exc + block_lens + instrs）─
     public static ByteWriter BuildFunc(IrFunction[] fns, int fnCount, ZbcStringPool pool, int[] strRemap, TokenAllocator alloc) {
@@ -9,7 +9,7 @@ public static class ZbcWriterFunc {
         w.WriteU32(fnCount);
         int fi = 0;
         while (fi < fnCount) {
-            ZbcWriterFunc._writeFuncBody(w, fns[fi], pool, strRemap, alloc);
+            ZbcFunctionWriter._writeFuncBody(w, fns[fi], pool, strRemap, alloc);
             fi = fi + 1;
         }
         return w;
@@ -25,7 +25,7 @@ public static class ZbcWriterFunc {
             li = 0;
             while (li < f.BlockCount) { if (labelIdx.Get(labels[li]) < 0) { labelIdx.Put(labels[li], li); } li = li + 1; }
         }
-        bool wideRegs = ZbcWriterFunc._maxRegId(f) > 255;
+        bool wideRegs = ZbcFunctionWriter._maxRegId(f) > 255;
         bool wideBlocks = f.BlockCount > 255;
         bool hasExc = f.ExcCount > 0;
 
@@ -38,7 +38,7 @@ public static class ZbcWriterFunc {
             IrBlock blk = f.Blocks[b];
             int ii = 0;
             while (ii < blk.InstrCount) { blk.Instrs[ii].Write(enc); ii = ii + 1; }
-            if (blk.HasTerm) { ZbcInstr.WriteTermCompact(instrs, blk.Term, labels, f.BlockCount, labelIdx, wideRegs, wideBlocks); }
+            if (blk.HasTerm) { ZbcInstructionWriter.WriteTermCompact(instrs, blk.Term, labels, f.BlockCount, labelIdx, wideRegs, wideBlocks); }
             blockLens[b] = instrs.Len() - startPos;
             b = b + 1;
         }
@@ -47,7 +47,7 @@ public static class ZbcWriterFunc {
         w.WriteU8(flags);
         w.WriteVarint(f.BlockCount);
         w.WriteVarint(instrs.Len());
-        if (hasExc) { ZbcWriterFunc._writeFuncExc(w, f, pool, wideRegs, wideBlocks); }
+        if (hasExc) { ZbcFunctionWriter._writeFuncExc(w, f, pool, wideRegs, wideBlocks); }
         int bo = 0;
         while (bo < f.BlockCount) { w.WriteVarint(blockLens[bo]); bo = bo + 1; }
         w.AppendWriter(instrs);
@@ -58,9 +58,9 @@ public static class ZbcWriterFunc {
         int xe = 0;
         while (xe < f.ExcCount) {
             IrExcEntry x = f.ExcTable[xe];
-            int ts = ZbcWriterFunc._blockIdxOf(f, x.TryStart, 0);
-            int te = ZbcWriterFunc._blockIdxOf(f, x.TryEnd, f.BlockCount);
-            int cb = ZbcWriterFunc._blockIdxOf(f, x.CatchLabel, 0);
+            int ts = ZbcFunctionWriter._blockIdxOf(f, x.TryStart, 0);
+            int te = ZbcFunctionWriter._blockIdxOf(f, x.TryEnd, f.BlockCount);
+            int cb = ZbcFunctionWriter._blockIdxOf(f, x.CatchLabel, 0);
             if (wideBlocks) { w.WriteU16(ts); w.WriteU16(te); w.WriteU16(cb); }
             else { w.WriteU8(ts); w.WriteU8(te); w.WriteU8(cb); }
             if (x.HasCatchType) { w.WriteVarint(pool.Idx(x.CatchType) + 1); } else { w.WriteVarint(0); }
@@ -128,8 +128,8 @@ public static class ZbcWriterFunc {
                 while (bi < f.BlockCount) {
                     IrBlock blk = f.Blocks[bi];
                     int ii = 0;
-                    while (ii < blk.InstrCount) { ZbcWriterFunc._regtInstr(rt, blk.Instrs[ii]); ii = ii + 1; }
-                    if (blk.HasTerm) { ZbcWriterFunc._regtTerm(rt, blk.Term); }
+                    while (ii < blk.InstrCount) { ZbcFunctionWriter._regtInstr(rt, blk.Instrs[ii]); ii = ii + 1; }
+                    if (blk.HasTerm) { ZbcFunctionWriter._regtTerm(rt, blk.Term); }
                     bi = bi + 1;
                 }
                 int r = 0;
@@ -153,13 +153,13 @@ public static class ZbcWriterFunc {
 
     // 访问序 1:1 C# VisitInstrRegs（dst 先）。
     private static void _regtInstr(int[] rt, IrInstr ins) {
-        ZbcWriterFunc._regtVis(rt, ins.DefReg());
+        ZbcFunctionWriter._regtVis(rt, ins.DefReg());
         int n = ins.ReadCount();
         int i = 0;
-        while (i < n) { ZbcWriterFunc._regtVis(rt, ins.ReadAt(i)); i = i + 1; }
+        while (i < n) { ZbcFunctionWriter._regtVis(rt, ins.ReadAt(i)); i = i + 1; }
     }
 
     private static void _regtTerm(int[] rt, IrTerminator t) {
-        ZbcWriterFunc._regtVis(rt, t.ReadReg());
+        ZbcFunctionWriter._regtVis(rt, t.ReadReg());
     }
 }

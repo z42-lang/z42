@@ -1,6 +1,6 @@
 # zpkg 包格式
 
-> 代码：`src/compiler/z42.package/src/`（`ZpkgWriter.z42`、`Package/Writing/ZpkgIndexedWriter.z42`、`ZpkgReader.z42`）
+> 代码：`src/compiler/z42.package/src/`（`ZpkgWriter.z42`、`Zpkg/Writing/ZpkgIndexedWriter.z42`、`ZpkgReader.z42`）
 > 读端：`src/runtime/crates/z42-zpkg/src/reader/`（`zpkg.rs`、`zpkg_index.rs`、`sidecar.rs`）
 
 zpkg 把一个包的元数据和编译单元组织成一个容器。**packed** 把模块段体写入主文件，**indexed** 写入模块目录并引用独立的 `.zbc` 文件。剥离调试信息的 packed 包可以配套一个 `.zsym`，它使用同一容器头和独立的段集。

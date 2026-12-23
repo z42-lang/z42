@@ -1,13 +1,13 @@
 namespace Z42.IR.BinaryFormat;
 
 public static partial class ZbcWriter {
-    // ── FUNC / REGT：委托 ZbcWriterFunc（保持单文件行数上限）─────────────────────────────────────
+    // ── FUNC / REGT：委托 ZbcFunctionWriter（保持单文件行数上限）─────────────────────────────────────
     public static ByteWriter BuildFunc(IrFunction[] fns, int fnCount, ZbcStringPool pool, int[] strRemap, TokenAllocator alloc) {
-        return ZbcWriterFunc.BuildFunc(fns, fnCount, pool, strRemap, alloc);
+        return ZbcFunctionWriter.BuildFunc(fns, fnCount, pool, strRemap, alloc);
     }
 
     public static ByteWriter BuildRegt(IrFunction[] fns, int fnCount) {
-        return ZbcWriterFunc.BuildRegt(fns, fnCount);
+        return ZbcFunctionWriter.BuildRegt(fns, fnCount);
     }
 
     // DBUG：每函数的坐标从零开始做 ZigZag 差分，只在源文件切换时写入文件索引。

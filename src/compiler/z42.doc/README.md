@@ -47,7 +47,7 @@ Rust 运行时的索引）一并并入。命令行与打印在 z42d（`src/toolc
 | `src/Indexing/SourceTree.z42` | 索引根定位、源文件遍历、按最近的清单归包 |
 | `src/Indexing/IndexCache.z42` | 增量缓存（核对大小、修改时间和包名，仅复用早于缓存的文件）；条目行读写（外部索引复用） |
 | `src/Indexing/ExternalIndex.z42` | 读 `artifacts/doc/*.idx`（Rust 运行时条目，`xtask build docs index` 产出）并检查过期 |
-| `src/Analysis/DocQuery.z42` | 查询编排 |
+| `src/DocQuery.z42` | 查询编排 |
 
 ## 依赖关系
 `z42c.core`、`z42c.syntax`。被 z42d（`src/toolchain/devtools`）以 path 依赖引用并复制进其程序目录。

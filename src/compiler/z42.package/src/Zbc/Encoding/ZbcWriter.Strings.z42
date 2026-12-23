@@ -68,7 +68,7 @@ public static partial class ZbcWriter {
             while (b < fdef.BlockCount) {
                 IrBlock blk = fdef.Blocks[b];
                 int ii = 0;
-                while (ii < blk.InstrCount) { ZbcInstr.InternStrings(pool, blk.Instrs[ii]); ii = ii + 1; }
+                while (ii < blk.InstrCount) { ZbcInstructionWriter.InternStrings(pool, blk.Instrs[ii]); ii = ii + 1; }
                 b = b + 1;
             }
             // 异常表的跳转目标用块序号编码，只有捕获类型引用字符串池。

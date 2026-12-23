@@ -11,39 +11,10 @@ namespace Z42.Package;
 using Z42.IR;
 using Z42.IR.BinaryFormat;
 
-// 单函数符号：frame-name key（`ns.Name(t0,t1)`）+ 行表。
-public sealed class SidecarFuncSym {
-    public string        Fqn;
-    public IrLineEntry[] Lines;
-    public int           LineCount;
-    public SidecarFuncSym(string fqn, IrLineEntry[] lines, int lineCount) {
-        this.Fqn = fqn; this.Lines = lines; this.LineCount = lineCount;
-    }
-}
-
-// 一个 .zsym 的解析结果：build_id(16B) + 全函数符号（跨模块扁平）。
-public sealed class SidecarSyms {
-    public byte[]            BuildId;
-    public SidecarFuncSym[]  Funcs;
-    public int               FuncCount;
-    public SidecarSyms(byte[] buildId, SidecarFuncSym[] funcs, int funcCount) {
-        this.BuildId = buildId; this.Funcs = funcs; this.FuncCount = funcCount;
-    }
-    // frame-name key → 行表（线性查；单文件函数数有限）。未命中返回 null。
-    public SidecarFuncSym? Find(string fqn) {
-        int i = 0;
-        while (i < this.FuncCount) {
-            if (this.Funcs[i].Fqn == fqn) { return this.Funcs[i]; }
-            i = i + 1;
-        }
-        return null;
-    }
-}
-
-public static class SidecarReader {
+public static class ZsymReader {
 
     // 解析 .zsym 字节。非 SymOnly zpkg / 坏 magic / 版本不符 / 缺 MDBG|BLID → null（调用方跳过+warn）。
-    public static SidecarSyms Read(byte[] data) {
+    public static ZsymSymbols Read(byte[] data) {
         if (data.Length < 16) { return null; }
         if ((int)data[0] != 90 || (int)data[1] != 80 || (int)data[2] != 75 || (int)data[3] != 0) { return null; }  // "ZPK\0"
         var vc = new ZpkgCursor(data, 4);
@@ -82,7 +53,7 @@ public static class SidecarReader {
         int modCount = mc.U32();
         // 先扫总函数数以定分配（每模块 funcCount 累加）。简化：动态扩容用两趟——
         // 第一趟统计，第二趟填充（避免交错数组）。
-        SidecarFuncSym[] funcs = new SidecarFuncSym[0];
+        ZsymFunction[] funcs = new ZsymFunction[0];
         int total = 0;
         int m = 0;
         while (m < modCount) {
@@ -94,10 +65,10 @@ public static class SidecarReader {
             int dbugLen = mc.U32();
             int dbugEnd = mc.Pos + dbugLen;
             // MDBG 复用独立 zbc 的 DBUG 编码。
-            SidecarFuncSym[] modFuncs = SidecarReader._readDbug(mc, pool, fnIdx, funcCount);
+            ZsymFunction[] modFuncs = ZsymReader._readDbug(mc, pool, fnIdx, funcCount);
             mc.Pos = dbugEnd;               // 跳到下一模块（防解析游标漂移）
             // 追加 modFuncs 到 funcs。
-            SidecarFuncSym[] grown = new SidecarFuncSym[total + modFuncs.Length];
+            ZsymFunction[] grown = new ZsymFunction[total + modFuncs.Length];
             int g = 0;
             while (g < total) { grown[g] = funcs[g]; g = g + 1; }
             int h = 0;
@@ -106,15 +77,15 @@ public static class SidecarReader {
             total = total + modFuncs.Length;
             m = m + 1;
         }
-        return new SidecarSyms(buildId, funcs, total);
+        return new ZsymSymbols(buildId, funcs, total);
     }
 
     // dbug 体 → per-func 行表，按 frameName idx 数组配 FQN。dbug 的 func_count 应 == funcCount。
-    private static SidecarFuncSym[] _readDbug(ZpkgCursor c, string[] pool, int[] fnIdx, int funcCount) {
+    private static ZsymFunction[] _readDbug(ZpkgCursor c, string[] pool, int[] fnIdx, int funcCount) {
         int dbFuncCount = c.U32();
         int n = dbFuncCount;
         if (funcCount < n) { n = funcCount; }   // 防越界（正常相等）
-        SidecarFuncSym[] syms = new SidecarFuncSym[n];
+        ZsymFunction[] syms = new ZsymFunction[n];
         int fi = 0;
         while (fi < dbFuncCount) {
             IrLineEntry[] lines = ZbcReader.ReadDebugLines(c, pool);
@@ -122,8 +93,8 @@ public static class SidecarReader {
             int vi = 0;
             while (vi < varCount) { c.Varint(); c.Varint(); vi = vi + 1; }   // 离线符号化只读行表
             if (fi < n) {
-                string fqn = (fi < funcCount) ? SidecarReader._p(pool, fnIdx[fi]) : "";
-                syms[fi] = new SidecarFuncSym(fqn, lines, lines.Length);
+                string fqn = (fi < funcCount) ? ZsymReader._p(pool, fnIdx[fi]) : "";
+                syms[fi] = new ZsymFunction(fqn, lines, lines.Length);
             }
             fi = fi + 1;
         }

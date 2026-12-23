@@ -1,7 +1,6 @@
 namespace Z42.Emission;
 
 using Z42.IR;
-using Z42.IR.BinaryFormat;
 using Z42.Semantics;
 using Z42.Symbols;
 using Z42.Syntax;
@@ -109,7 +108,7 @@ internal static class AttributeDataEmitter {
         if (expr is BoundLitFloat) {
             BoundLitFloat lit = expr as BoundLitFloat;
             double value = Convert.ToDouble(NumericLiteral.NormalizeFloat(lit.Text));
-            return ConstValue.Float(ZbcInstr.DoubleToBits(value));
+            return ConstValue.Float(BitConverter.DoubleToBits(value));
         }
         if (expr is BoundUnary) {
             BoundUnary unary = expr as BoundUnary;
@@ -138,7 +137,7 @@ internal static class AttributeDataEmitter {
                 long bits = inner.IntVal;
                 if (target == "float" || target == "double") {
                     double value = source == "ulong" ? (double)(ulong)bits : (double)bits;
-                    return ConstValue.Float(ZbcInstr.DoubleToBits(value));
+                    return ConstValue.Float(BitConverter.DoubleToBits(value));
                 }
                 if (target == "sbyte") { return ConstValue.Int((long)(sbyte)bits, conversion.Type()); }
                 if (target == "byte") { return ConstValue.Int((long)(byte)bits, conversion.Type()); }
