@@ -165,4 +165,4 @@ graph LR
 
 `z42c.pipeline` 同时拥有编译/REPL 契约与实现。build 与 scripting 静态依赖 pipeline，后者不反向依赖二者。
 编排框架 `z42.build` 消费契约并提供 BuildPipeline/PackageScheduler，driver 与 builder 仍依赖这些实际实现。
-共享 `Z42.Build` 命名空间不等于相同包归属；契约仍依赖 project 的清单与 workspace 域模型。
+编译契约与增量缓存使用 `Z42.Pipeline`，构建框架使用 `Z42.Build`。契约依赖 project 的清单与 workspace 域模型。

@@ -2,10 +2,10 @@
 namespace Z42.Pipeline;
 using Std.IO;
 using Z42.IR;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 using Z42.Package;
 
-public static class DependencySurfaceIdentity {
+internal static class DependencySurfaceIdentity {
     // Empty means the caller must retain its full-byte identity. No projection of executable plugins.
     public static string Of(CachedZpkg ce) {
         if (ce.SurfaceIdentity != null) { return ce.SurfaceIdentity; }

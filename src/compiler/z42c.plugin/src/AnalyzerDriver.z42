@@ -23,7 +23,7 @@ using Std.IO;       // File —— `--fix` 就地重写源
 // PR7-wire：同时实现 FixSink——analyzer 命中问题时经 `diags as FixSink` 下转、调 ReportFix 报诊断 +
 // 附修复。DiagSinkImpl 既是 DiagSink 又是 FixSink → analyzer 的 `if (diags is FixSink)` 分支恒真、走
 // ReportFix；host 无 --fix 能力（Collect=false）时 ReportFix 仍照常报诊断、只是不收编辑（优雅回落）。
-public sealed class DiagSinkImpl : DiagSink, FixSink {
+internal sealed class DiagSinkImpl : DiagSink, FixSink {
     public DiagnosticBag Bag;
     public LintConfig Cfg;
     public SuppressionSet Supp;   // PR3c：局部抑制（`#suppress` 字节区间 + `[Suppress]` 声明活跃栈）

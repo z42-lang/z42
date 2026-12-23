@@ -1,5 +1,5 @@
 // DependencyIndex 单测（port-z42c-import CI-2）：键形态/first-wins/арity/歧义剔除。
-namespace Z42cIrDepIndexTests;
+namespace Z42PackageDepIndexTests;
 
 using Z42.IR;
 using Std.Harness;

@@ -6,7 +6,7 @@ using Std.IO;
 using Z42.IR;
 using Z42.Package;
 
-public static class DepReconcile {
+internal static class DepReconcile {
     // 整包加载与候选类型补全共用本次扫描的惰性视图，不留存到进程缓存。
     internal static ZpkgInfo _open(DepScanResult scan, int idx) {
         ZpkgInfo z = scan.Opened[idx];

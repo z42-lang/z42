@@ -1,6 +1,6 @@
 namespace Z42.Package;
 using Z42.IR;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 
 // SIGS 条目（写端 = ZbcWriter.WriteSigEntries，zbc 1.51 紧凑格式）：
 //   sig_flags:u8 + name:varint + paramCount:varint + retType:varint
@@ -8,7 +8,7 @@ using Z42.IR.BinaryFormat;
 //   + params×{ type:varint, name:varint, [bit4 defaultKind+payload] }
 //   + [bit5 tpCount:u8 + tp×{ name:varint, 约束包 }]
 //   + [bit6 attrCount:varint + attr× + paramCount×{ pn:varint + attr× }]
-public static class SigsCodec {
+internal static class SigsCodec {
     // Keep validation on skipped strings. The variable tails for defaults, generic
     // constraints and attributes stay in the canonical decoder.
     internal static void SkipEntry(ZpkgCursor c, string[] pool) {

@@ -14,7 +14,7 @@
 | `z42c.core` | lib | [Diagnostic](z42c.core/src/Diagnostic.z42)、[Span](z42c.core/src/Span.z42) | `Z42.Core`（Span / Diagnostic / Features / ParallelConfig）|
 | `z42c.syntax` | lib | [Lexer](z42c.syntax/src/Lexer.z42)、[Parser](z42c.syntax/src/Parser.z42) | `Z42.Syntax`（Lexer + Parser + AST + 诊断局部抑制 `SuppressionSet`）|
 | `z42c.plugin` | lib | [AnalyzerDriver](z42c.plugin/src/AnalyzerDriver.z42)、[GeneratorDriver](z42c.plugin/src/GeneratorDriver.z42) | `Z42.Analyzers` + `Z42.Generators`（编译期插件契约包合一：analyzer 契约/加载/驱动/`[lints]` + generator 契约/加载/多轮引擎/内建 `[Forward]`）|
-| `z42.package` | lib | [ZpkgReader](z42.package/src/ZpkgReader.z42)、[ZpkgWriter](z42.package/src/ZpkgWriter.z42) | `Z42.IR` / `Z42.IR.BinaryFormat` / `Z42.Package`（IR 模型 + zbc/zpkg/zsym 读写）|
+| `z42.package` | lib | [ZpkgReader](z42.package/src/ZpkgReader.z42)、[ZpkgWriter](z42.package/src/ZpkgWriter.z42) | `Z42.IR` / `Z42.Zbc` / `Z42.Package`（IR 模型 + zbc/zpkg/zsym 读写）|
 | `z42.project` | lib | [ManifestLoader](z42.project/src/ManifestLoader.z42) | `Z42.Project`（`z42.toml` 清单模型）|
 | `z42.build` | lib | [BuildPipeline](z42.build/src/BuildPipeline.z42) | `Z42.Build`（构建管线框架与进程调度）|
 | `z42c.optimization` | lib | [IrOptPipeline](z42c.optimization/src/IrOptPipeline.z42) | `Z42.Optimization`（IR → IR 优化管线 + `Opt` 开关）|

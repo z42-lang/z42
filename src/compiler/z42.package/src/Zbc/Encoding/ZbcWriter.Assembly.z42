@@ -1,4 +1,6 @@
-namespace Z42.IR.BinaryFormat;
+namespace Z42.Zbc;
+
+using Z42.Package;
 
 public static partial class ZbcWriter {
     // ── 组装：header(16) + directory(secCount×12) + section data；offset 绝对回填 ──────────

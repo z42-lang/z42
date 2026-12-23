@@ -13,7 +13,7 @@ using Z42.Semantics;
 using Z42.Symbols;
 
 using Z42.IR;
-using Z42.IR.BinaryFormat;   // 特性 3：Tag.FromName（struct record 字段 blob 读的 TypeTag）
+using Z42.Zbc;   // 特性 3：Tag.FromName（struct record 字段 blob 读的 TypeTag）
 using Z42.Syntax;   // A2：关系模式 Op = TokenKind（Gt/GtEq/Lt/LtEq）派发
 
 // EmitMatch 的自上而下上下文（visitor 的 D 参数）：被测 subj 寄存器 + 成功/失败标签随 Accept 下传。

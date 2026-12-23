@@ -17,7 +17,7 @@ public sealed class PassthroughUnit {
     public static PassthroughUnit Value = new PassthroughUnit();
 }
 
-public static class PassthroughAsyncInfer {
+internal static class PassthroughAsyncInfer {
 
     public static void Run(SymbolTable table, CompilationUnit[] cus, int cuCount) {
         bool changed = true;

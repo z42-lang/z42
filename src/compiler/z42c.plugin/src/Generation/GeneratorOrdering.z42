@@ -12,7 +12,7 @@
 // （Generator/ModuleGenerator/GenNode，Z42.Semantics）+ 内建数组，零跨包符号。
 namespace Z42.Generators;
 
-public static class GenTopo {
+internal static class GenTopo {
     // 建统一节点表：applied 空 consumes → 默认 [AppliedName()]（只依赖自身触发名）；module 空 → 空。
     // 节点统一索引：`0..genCount-1` = applied（node i → gens[i]）；`genCount..N-1` = module（node genCount+j → mods[j]）。
     public static GenNode[] BuildNodes(Generator[] gens, int genCount, ModuleGenerator[] mods, int modCount) {
@@ -124,7 +124,7 @@ public static class GenTopo {
 }
 
 // 有界多轮（PR4e）拓扑节点：applied/module generator 统一表示（z42 无嵌套数组字段 → 用类持 string[]）。
-public sealed class GenNode {
+internal sealed class GenNode {
     public bool     IsApplied;   // true=applied（gens[Index]）；false=module（mods[Index]）
     public int      Index;       // 进 gens[] 或 mods[] 的下标
     public string   Key;         // 稳定序键：applied=AppliedName；module=""（用注入序）

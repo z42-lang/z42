@@ -3,7 +3,7 @@ namespace Z42.Package;
 // STRS segment-dict（zbc 1.21 / zpkg 0.25）：写端 = ZbcWriter.BuildStrs。
 //   u32 segCount ; segCount × { varint len ; utf8 }      段字典
 //   u32 strCount ; strCount × { varint segN ; segN × varint segIdx }   串 = join(段, ".")
-public static class StrsCodec {
+internal static class StrsCodec {
     // 段索引越界 → null（strict：调用方按「不可读」处理，绝不拿半截池继续）。
     public static string[] Decode(byte[] data, int offset) {
         ZpkgCursor c = new ZpkgCursor(data, offset);

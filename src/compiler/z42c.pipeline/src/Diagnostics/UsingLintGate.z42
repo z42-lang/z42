@@ -19,7 +19,7 @@ using Z42.Emission;
 using Z42.Semantics;
 using Z42.Syntax;
 
-public static class UsingLintGate {
+internal static class UsingLintGate {
     // 规则对象在首次使用时建：Id 取 DiagnosticCodes 的常量（诊断码的登记处是唯一真相）。
     private static DiagRule _unnecessary;
     private static DiagRule _duplicate;

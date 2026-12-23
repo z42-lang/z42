@@ -1,4 +1,7 @@
-namespace Z42.IR.BinaryFormat;
+namespace Z42.Zbc;
+
+using Z42.IR;
+using Z42.Package;
 
 public static partial class ZbcWriter {
     // ── SIGS：count + 每函数签名（zbc 1.11 含 attrCount）─────────────────────────────

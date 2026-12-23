@@ -5,7 +5,7 @@ namespace Z42.Emission;
 using Z42.Syntax;
 using Z42.IR;
 
-public static class IrGenFacts {
+internal static class IrGenFacts {
 
     public static int _irTypeTag(TypeExpr te) {
         if (te is NamedType) {

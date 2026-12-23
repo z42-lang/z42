@@ -4,7 +4,7 @@
 // Z42ClassType 的 Fields/Methods（StrMap 符号）待 1A-2/1A-3（符号就绪后回填）。
 
 namespace Z42.Symbols;
-using Z42.IR;   // StrMap 统一到 z42c.ir（compiler-review §4.1）
+using Z42.IR;
 using Z42.Syntax;   // TypeExpr（Z42InterfaceType.BaseRefs 存父接口的声明形态）
 
 public class Z42Type {
@@ -115,7 +115,7 @@ public sealed class Z42ClassType : Z42Type {
     // **不需要手工初始化**：`new int[n]` 的元素默认就是 0。（哨兵若取 -1，每个新建数组都得
     // 填满，漏一次就静默指向越界 id。）
     // ⚠️ 留 0 是**合法状态**、不是错误：消费方不必看得见它实现的每个接口 —— 实测
-    // `z42c.driver` 看得见 `Z42cCompiler` 却看不见 `Z42.Build.ICompiler`（传递依赖未声明），
+    // `z42c.driver` 看得见 `Z42cCompiler` 却看不见 `Z42.Pipeline.ICompiler`（传递依赖未声明），
     // 那是合法程序。绑定不到就留 0，交给消费点按「查不到」处理，别在这里报错。
     public int[] Interfaces;
     // 带实参的接口形态，供泛型方法推断。来源是本地实现声明或导入类的 TYPE 属性。

@@ -2,10 +2,10 @@
 // ZbcReader.Read → ZbcWriter，两次 hex 逐字节相等。
 // 语料限单块函数（label 恒 "entry" = 解码占位命名）——多块模块的真实 label / 池原序是
 // writer 残留，走 cache meta 回填（design D5a），由集成级暴力对账器验收，不在本单测。
-namespace Z42cIrZbcReaderTests;
+namespace Z42cEmissionZbcReaderTests;
 
 using Z42.IR;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 using Z42.Emission;
 using Std.Harness;
 

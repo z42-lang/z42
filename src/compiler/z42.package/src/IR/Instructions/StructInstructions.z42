@@ -1,5 +1,5 @@
 namespace Z42.IR;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 
 // ── blob 值类型（add-struct-value-semantics Phase A）───────────────────────────────
 // 多字段 struct 内联字节表示：值以字节 blob 存在 per-context 字节 arena，寄存器持 StructRef 句柄。

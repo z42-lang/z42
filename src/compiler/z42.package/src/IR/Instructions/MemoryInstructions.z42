@@ -1,5 +1,5 @@
 namespace Z42.IR;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 
 // ref 参数调用：load_local_addr %slot → addr 寄存器（传 callee；opcode 0xA0；镜像 C# LoadLocalAddrInstr）。
 // Dst.Type = IrType.Unknown（AddressOf.cs：Alloc(IrType.Unknown)）。

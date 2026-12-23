@@ -1,6 +1,9 @@
 // 指令 + 终结符字节编码入口。指令布局在各指令类的 `IrInstr.Write`（经 ZbcEncoder）；本文件留终结符编码、
 // 串池预扫。指令头恒 = op u8 + type_tag u8 + dst u16（0xFFFF=无 dst）。
-namespace Z42.IR.BinaryFormat;
+namespace Z42.Zbc;
+
+using Z42.IR;
+using Z42.Package;
 
 public static class ZbcInstructionWriter {
 

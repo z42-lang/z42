@@ -3,7 +3,7 @@ namespace Z42.Emission;
 using Z42.Semantics;
 using Z42.Symbols;
 using Z42.IR;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 
 public sealed partial class ExprEmitter {
     // zbc tag → IrType（供 _copyRegion 临时寄存器类型；ref 类 Str/Object/Array → Ref）。

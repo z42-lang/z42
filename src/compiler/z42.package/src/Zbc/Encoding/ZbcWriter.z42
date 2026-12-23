@@ -1,5 +1,8 @@
 // Encode an IR module in wire order. String pool insertion order also determines byte identity.
-namespace Z42.IR.BinaryFormat;
+namespace Z42.Zbc;
+
+using Z42.IR;
+using Z42.Package;
 
 
 public static partial class ZbcWriter {

@@ -1,7 +1,7 @@
 namespace Z42.Package;
 
 using Std.Encoding;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 
 public static class ZpkgIndexedWriter {
     // FILE entries are in module order. Each loose .zbc supplies its own NSPC, TYPE and SIGS.

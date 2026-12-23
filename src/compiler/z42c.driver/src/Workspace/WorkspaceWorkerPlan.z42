@@ -3,7 +3,6 @@ namespace Z42.Driver;
 using Std.IO;
 using Std.Collections;
 using Std.Hashing;
-using Z42.IR.BinaryFormat;
 using Z42.Package;
 using Z42.Project;
 

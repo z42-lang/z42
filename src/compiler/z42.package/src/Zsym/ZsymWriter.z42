@@ -1,6 +1,6 @@
 namespace Z42.Package;
 
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 using Z42.IR;
 
 internal static class ZsymWriter {

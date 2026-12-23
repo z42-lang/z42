@@ -11,7 +11,7 @@
 
 [CompileContracts](src/Session/CompileContracts.z42) 定义会话输入和产物。[PackageCompile](src/Session/PackageCompile.z42) 组织依赖解析、缓存恢复、诊断和打包。
 
-命名空间 `Z42.Pipeline`。
+编译契约、实现和增量缓存（`CacheStore`、`CacheMeta`）统一使用 `Z42.Pipeline`。构建框架和 hooks 使用 `z42.build` 的 `Z42.Build`。
 
 | 功能 | 入口 |
 |------|------|
@@ -53,7 +53,7 @@ HostTarget、依赖函数体修改和缓存 IR 恢复基准都使用 runner 提�
 ### 编译入口与会话
 | 文件 | 职责 |
 |------|------|
-| `src/Contracts/` | `Z42.Build` 命名空间的编译/REPL 接口与请求结果，和实现同包；不依赖 build 框架 |
+| `src/Contracts/` | `Z42.Pipeline` 下的编译与 REPL 接口、请求和结果，独立于构建框架 |
 | `src/Z42cCompiler.z42` | `z42c.pipeline` `ICompiler` 实现——对外编译入口。BuildSession 的薄封装（`HostTarget`）；`req.Manifest` 必填 |
 | `src/Z42cReplCompiler.z42` | `IReplCompiler` 实现：REPL 增量编译路径（累积声明 + 惰性符号世界）|
 | `src/Session/SourceReader.z42` | CLI 与 BuildSession 共用的源读取、插件指纹混合和源哈希；调用方显式传入并行度 |

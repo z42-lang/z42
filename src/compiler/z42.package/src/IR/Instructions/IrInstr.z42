@@ -29,7 +29,7 @@
 //     串拼接 / LoadFn（分配）一律 false。新指令默认 false（保留），安全。
 namespace Z42.IR;
 
-using Z42.IR.BinaryFormat;   // ZbcEncoder（Write 编码）
+using Z42.Zbc;   // ZbcEncoder（Write 编码）
 
 public class IrInstr {
     public virtual string Dump() { return "?instr"; }

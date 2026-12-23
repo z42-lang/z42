@@ -19,7 +19,7 @@ using Z42.Syntax;   // CompilationUnit / ClassDecl / AttributedDecl / MethodDecl
 // 自举 VM 支持（method_type_args 随 frame 穿透，#240 M1）。
 
 // GenType 命中累加器（内部；避免手工数组阈值散布在扫描循环里）。
-public sealed class GenTypeList {
+internal sealed class GenTypeList {
     public GenType[] Items; public int Count;
     public GenTypeList() { this.Items = new GenType[4]; this.Count = 0; }
     public void Add(GenType v) {
@@ -36,7 +36,7 @@ public sealed class GenTypeList {
 }
 
 // GenMethod 命中累加器（内部）。
-public sealed class GenMethodList {
+internal sealed class GenMethodList {
     public GenMethod[] Items; public int Count;
     public GenMethodList() { this.Items = new GenMethod[4]; this.Count = 0; }
     public void Add(GenMethod v) {
@@ -54,7 +54,7 @@ public sealed class GenMethodList {
 
 // GenContext 实现（driver 侧）。持编译单元集（含 applied 阶段产出的 union）+ provisional 符号表；泛型查询
 // 扫 AST（TypesWith/MethodsWith 靠 attr 名匹配，稳定序=文件序+声明序），Resolve 经符号表。
-public sealed class GenContextImpl : GenContext {
+internal sealed class GenContextImpl : GenContext {
     private CompilationUnit[] _cus;
     private int _count;
     private SymbolTable _symbols;

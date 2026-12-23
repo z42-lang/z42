@@ -3,7 +3,7 @@ namespace Z42.Package;
 using Std.IO;
 using Std.Crypto;
 using Z42.IR;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 
 public static partial class ZpkgReader {
     // Paths relative to the indexed main file, also used by dependency bundling.

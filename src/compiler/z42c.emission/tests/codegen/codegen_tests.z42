@@ -1055,7 +1055,7 @@ void test_generic_nonsealed_stays_vcall() {
 //
 // `UsedDepNs` 驱动 DEPS 与 `add-file-scoped-usings` 的 E0436，语义是**跨包**。把本包另一个 ns 记进去
 // ⇒ 同一个包里跨 ns 引用被要求写 `using` ⇒ **单包构建多命名空间的库直接编不过**（实测 z42.package：
-// `Z42.IR.BinaryFormat` 引用 `Z42.IR` 的 StrMap/TypedReg → E0436）。依赖集由绑定期 + `DepUseCollector`
+// `Z42.Zbc` 引用 `Z42.IR` 的 StrMap/TypedReg → E0436）。依赖集由绑定期 + `DepUseCollector`
 // 产出（`CuCompile.DepRefsOf`），下面两条在那条路上锁住这个语义。
 
 // 本包另一个 ns 的类，经成员链拿到（接收者类型没写出来）再调实例方法 —— 不是依赖。

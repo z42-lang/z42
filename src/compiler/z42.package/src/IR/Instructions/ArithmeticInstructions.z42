@@ -2,7 +2,7 @@
 // 拆自 IrInstr.z42（unify-ir-operand-access）；接口约定见 IrInstr.z42 文件头。
 namespace Z42.IR;
 
-using Z42.IR.BinaryFormat;   // ZbcEncoder / Op / Tag（Write 编码）
+using Z42.Zbc;   // ZbcEncoder / Op / Tag（Write 编码）
 
 // ── 数据移动 ──────────────────────────────────────────────────────────────────────
 public sealed class CopyInstr : IrUnInstr {

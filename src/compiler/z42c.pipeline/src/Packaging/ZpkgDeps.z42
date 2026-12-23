@@ -19,7 +19,7 @@ using Z42.Package;
 using Z42.IR;   // StrMap
 using Z42.Symbols;
 
-public static class ZpkgDeps {
+internal static class ZpkgDeps {
     public static ZpkgDepList Build(ZbcFile[] modules, int moduleCount,
                                     string[] nsNames, string[] nsFiles, int nsCount,
                                     string selfPkg, string parentPkg, List<string> implPackages) {

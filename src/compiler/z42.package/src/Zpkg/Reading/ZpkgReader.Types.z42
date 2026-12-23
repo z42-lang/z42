@@ -1,7 +1,7 @@
 namespace Z42.Package;
 
 using Z42.IR;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 
 public static partial class ZpkgReader {
     // MODS/FILE → 每模块 TYPE 段体解析（reconcile P2 / drop-tsig-expt P3）。

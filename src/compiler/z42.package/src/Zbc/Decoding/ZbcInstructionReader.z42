@@ -5,12 +5,13 @@
 //   dst/cond/val 等「喂 tag 字节」的寄存器 → 解码自指令 tag；REGT[id] 与 tag 兼容
 //   （FromIrType(REGT[id])==tag）时升级为 REGT[id]（恢复 Void 等 tag 有损坍缩）；
 //   纯操作数（只编 id）→ 直取 REGT[id]。Retype 走 writer _regtInstr 同序 → REGT 复现。
-namespace Z42.IR.BinaryFormat;
+namespace Z42.Zbc;
 
+using Z42.IR;
 using Z42.Package;   // unify-package-codecs：ZpkgCursor
 
 // 单块解码结果（z42 无 tuple）。
-public sealed class DecodedBlock {
+internal sealed class DecodedBlock {
     public IrInstr[]     Instrs;
     public int           InstrCount;
     public IrTerminator  Term;
@@ -22,7 +23,7 @@ public sealed class DecodedBlock {
     }
 }
 
-public static class ZbcInstructionReader {
+internal static class ZbcInstructionReader {
 
     // symbolic-struct-field-access P2（zbc 1.51）：读 `depth:u8 + idx:varint × depth`。
     private static int[] _readFieldPath(ZpkgCursor c) {

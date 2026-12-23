@@ -1,4 +1,7 @@
-namespace Z42.IR.BinaryFormat;
+namespace Z42.Zbc;
+
+using Z42.IR;
+using Z42.Package;
 
 public static partial class ZbcWriter {
     // ── FUNC / REGT：委托 ZbcFunctionWriter（保持单文件行数上限）─────────────────────────────────────
