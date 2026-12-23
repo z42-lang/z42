@@ -1,7 +1,8 @@
 //! On-demand, forward search from GC roots. Only owned text escapes the VM pause.
 use crate::{
     gc::walk::RootKind,
-    loader::contexts::ContextId,
+    loader::contexts::{AssemblyId, ContextId},
+    metadata::PrivateReference,
     object::Value,
     vm::VmContext,
 };
@@ -15,14 +16,46 @@ struct Node {
     origin: usize,
 }
 
+#[derive(Clone)]
+struct PrivateEdge {
+    source: AssemblyId,
+    name: String,
+    target: Option<AssemblyId>,
+}
+
+impl PrivateEdge {
+    // Resolve metadata only for reported paths, after the registry walk
+    // releases its lock. No module or managed handle escapes the pause.
+    fn describe(&self, ctx: &VmContext) -> String {
+        let source = assembly_label(ctx, self.source);
+        match self.target {
+            Some(target) => format!("dependency {} from {source} to {}", self.name, assembly_label(ctx, target)),
+            None => format!("StaticField {} {source}", self.name),
+        }
+    }
+}
+
+fn assembly_label(ctx: &VmContext, id: AssemblyId) -> String {
+    let loader = ctx.loader();
+    let Some(owner) = loader.assembly_context(id) else { return format!("[assembly={}]", id.0) };
+    let name = loader.context_name(owner).unwrap_or_default();
+    let mut label = format!("[context={}, assembly={}] name={name:?}", owner.0, id.0);
+    let module = loader.assembly_module(id);
+    if let Some(private) = module.as_ref().and_then(|m| m.private.as_ref()) {
+        if let Some(package) = &private.imports.package { label.push_str(&format!(" package={package:?}")); }
+        if let Some(version) = &private.imports.version { label.push_str(&format!(" version={version:?}")); }
+    }
+    label
+}
+
 #[derive(Default)]
 struct Search {
     queue: Vec<Node>,
     seen: HashSet<(usize, usize, RootKind)>,
     per_root: bool,
     found: HashSet<(usize, RootKind)>,
-    static_roots: HashMap<usize, Vec<String>>,
-    static_steps: HashMap<usize, String>,
+    static_roots: HashMap<usize, Vec<PrivateEdge>>,
+    static_steps: HashMap<usize, PrivateEdge>,
     truncated: bool,
 }
 
@@ -48,7 +81,7 @@ impl Search {
         self.queue.push(Node { value: *value, parent, root, origin });
     }
 
-    fn follow_statics(&mut self, parent: usize, fields: &[(String, Value)], limit: usize) {
+    fn follow_statics(&mut self, parent: usize, fields: &[(PrivateEdge, Value)], limit: usize) {
         for (label, value) in fields {
             let next = self.queue.len();
             self.push(value, Some(parent), self.queue[parent].root, limit);
@@ -66,7 +99,7 @@ impl Search {
         let mut path = vec![reason, label(node.value, None)];
         while let Some(parent) = node.parent {
             if let Some(step) = self.static_steps.get(&index) {
-                path.push(step.clone());
+                path.push(step.describe(ctx));
             }
             let child = node.value;
             index = parent;
@@ -81,7 +114,7 @@ impl Search {
         } else { Vec::new() };
         if node.root == RootKind::StaticField {
             if let Some(labels) = node.value.gc_block().and_then(|b| self.static_roots.get(&b.addr())) {
-                names.extend(labels.iter().take(limit - names.len()).cloned());
+                names.extend(labels.iter().take(limit - names.len()).map(|edge| edge.describe(ctx)));
             }
         }
         if names.is_empty() { names.push(format!("{:?}", node.root)); }
@@ -138,11 +171,15 @@ fn search_paths(ctx: &VmContext, id: ContextId, limit: usize, paths: Option<usiz
         let mut search = Search { per_root: paths.is_some(), ..Default::default() };
         let mut results = Vec::new();
         pause.inspect_heap().roots(&mut |v, root| search.push(v, None, root, limit));
-        let mut conditional: HashMap<ContextId, Vec<(String, Value)>> = HashMap::new();
+        let mut conditional: HashMap<ContextId, Vec<(PrivateEdge, Value)>> = HashMap::new();
         let mut activated = HashSet::new();
         ctx.loader().visit_private_statics(|owner, assembly, active, field, v| {
             let Some(block) = v.gc_block() else { return };
-            let label = format!("StaticField {field} [context={}, assembly={}]", owner.0, assembly.0);
+            let (name, target) = match field {
+                PrivateReference::Field(name) => (name, None),
+                PrivateReference::Dependency(file, target) => (file, Some(target)),
+            };
+            let label = PrivateEdge { source: assembly, name: name.to_owned(), target };
             if active {
                 search.static_roots.entry(block.addr()).or_default().push(label);
                 search.push(v, None, RootKind::StaticField, limit);

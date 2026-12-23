@@ -31,6 +31,7 @@ mod suspend_liveness;
 pub(crate) use function::{block_position, protected_range, ForwardShape};
 pub use function::{Function, OwnerInitCell};
 pub use module::Module;
+pub(crate) use module::PrivateReference;
 
 pub use crate::zpkg::ir::CmpOp;
 

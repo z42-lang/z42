@@ -56,7 +56,7 @@ impl RuntimeLoader<'_> {
     /// Diagnostic root walk. The caller holds the VM pause and copies only
     /// labels and values to a pause-local traversal.
     pub(crate) fn visit_private_statics(
-        &self, mut visit: impl FnMut(ContextId, AssemblyId, bool, &str, &crate::object::Value),
+        &self, mut visit: impl FnMut(ContextId, AssemblyId, bool, crate::metadata::PrivateReference<'_>, &crate::object::Value),
     ) {
         let registry = self.state.context_registry.lock();
         registry.visit_static_modules(|id, aid, active, module| {

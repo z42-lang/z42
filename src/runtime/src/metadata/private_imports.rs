@@ -59,9 +59,7 @@ impl PrivateImports {
 
     /// The native import and its managed retention edge are published together.
     pub fn bind(&mut self, file: String, target: SharedTarget, handle: Value) {
-        let requester = self.package.as_deref().unwrap_or("<entry>");
-        let label = format!("dependency {file} ({requester} -> assembly {})", target.assembly.0);
-        self.handles.get_mut().push((label, handle));
+        self.handles.get_mut().push((file.clone(), handle));
         self.files.insert(file, self.targets.len());
         self.targets.push(target);
     }
@@ -70,8 +68,10 @@ impl PrivateImports {
         self.handles.lock().iter().any(|(_, value)| !marked(value))
     }
 
-    pub fn visit_references(&self, visit: &mut dyn FnMut(&str, &Value)) {
-        for (key, value) in self.handles.lock().iter() { visit(key, value); }
+    pub fn visit_references(&self, visit: &mut dyn FnMut(super::PrivateReference<'_>, &Value)) {
+        for ((file, value), target) in self.handles.lock().iter().zip(&self.targets) {
+            visit(super::PrivateReference::Dependency(file, target.assembly), value);
+        }
     }
 
     pub fn clear_receivers(&self) {
