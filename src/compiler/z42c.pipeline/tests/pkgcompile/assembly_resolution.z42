@@ -79,6 +79,35 @@ void test_assembly_resolution() {
 }
 
 [Test]
+void test_name_resolution_guards() {
+    var context = AssemblyLoadContext.CreateCollectible("named");
+    try {
+        var token = context.SubscribeResolving((requester, file) => {
+            Assert.Equal("demo.api.zpkg", file);
+            return requester.Load(file);
+        });
+        bool invalid = false;
+        try { context.LoadFromAssemblyName("../demo.api"); }
+        catch (ArgumentException ex) { invalid = true; }
+        Assert.True(invalid);
+        bool cycle = false;
+        try { context.LoadFromAssemblyName("demo.api"); }
+        catch (InvalidOperationException ex) { cycle = ex.Message.Contains("Recursive"); }
+        Assert.True(cycle);
+        token.Dispose();
+        var stop = context.SubscribeResolving((requester, file) => {
+            requester.Unload();
+            return null;
+        });
+        bool stopped = false;
+        try { context.LoadFromAssemblyName("demo.api"); }
+        catch (InvalidOperationException ex) { stopped = ex.Message.Contains("unloading"); }
+        Assert.True(stopped);
+        stop.Dispose();
+    } finally { context.Unload(); }
+}
+
+[Test]
 void test_resolution_cycle() {
     var a = AssemblyLoadContext.CreateCollectible("a");
     var b = AssemblyLoadContext.CreateCollectible("b");

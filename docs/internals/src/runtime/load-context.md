@@ -13,6 +13,7 @@
 | 主程序、标准库、启动及按需依赖 | VM，生命周期随 root | 启动时登记或按需解析，保留各包的执行身份 | 否 |
 | `ModuleLoader.Load(path)` / `LoadBytes(bytes)` | 宿主 VM，生命周期随 root | 通过宿主加载器解析依赖，发布类型和函数 | 否 |
 | `ctx.Load(path)` | 第一个返回程序集的解析器决定结果，全部未命中时归 `ctx` | 直接加载只解码指定包，回调也可复用已有程序集 | 仅请求方的回调 |
+| `ctx.LoadFromAssemblyName(name, minimum)` | 优先复用 `ctx` 内的程序集，其次采用解析器返回的程序集 | 按入口清单名和数字版本匹配，不自动读文件 | 本地没有兼容版本时调用 |
 | `ctx.LoadFromPath(path)` | 调用者指定的 `ctx`，包括 `Default()` | 只解码指定包，不遍历同目录依赖 | 否 |
 | `ctx.Load(path, true)` / `ctx.LoadFromPath(path, true)` | 直接加载时归指定的可卸载 ALC | 将同目录清单依赖链接进入口 | 仅 `Load` 询问入口解析器 |
 | `ctx.Load(path, shared)` | 入口归请求方，契约归原 ALC | 按清单包名复用一个契约，其余依赖按同目录规则处理 | 先询问入口解析器 |
@@ -92,6 +93,7 @@ GC 在暂停期间遍历幸存对象，回收快照中没有被保留的上下�
 | `Std.Runtime.AssemblyLoadContext` | `Name` / `IsCollectible`（实例属性） | 名字 / 是否可回收 |
 | | `Load(zpkgPath) -> Assembly`（实例） | 先询问解析器，全部未命中时直接加载 |
 | | `SubscribeResolving(resolver) -> IDisposable` | 按上下文登记可撤销的解析器 |
+| | `LoadFromAssemblyName(name)` / `LoadFromAssemblyName(name, minimum)` | 按包名解析，省略最低版本时使用 `0.0` |
 | | `LoadFromPath(zpkgPath) -> Assembly` | 跳过回调，直接加载到当前上下文 |
 | | `Load(path, includeLocalDependencies)` | 先解析入口，未命中时按选项加载 |
 | | `Load(path, sharedDependency)` | 共享一个契约程序集，按包内名称匹配 |
@@ -131,6 +133,24 @@ owned `Module`）。root context(0) + root assembly(0) 由 `ContextRegistry::new
 构造泛型的定义和类型实参可能来自不同上下文。例如宿主的 `List<T>` 以插件类型为实参时，
 泛型定义仍归宿主。判断可回收性和跟踪引用时，还需递归检查类型实参和数组元素。
 
+### 按包名复用已加载的契约
+
+如果契约统一放在一个上下文中，宿主只需指定清单包名和最低版本。磁盘文件可以改名。
+
+```z42
+var api = contracts.LoadFromAssemblyName("demo.privateversion", new Version(1, 9));
+var plugin = client.Load(path, api);
+```
+
+1. 在 `contracts.GetAssemblies()` 的快照中按清单包名匹配，选择不低于最低版本的唯一最高数字版本。
+   例如 `1.10.0` 满足 `1.9`。两个独立加载的最高版本产生歧义，直接报错。
+2. 本地没有兼容版本时，按登记顺序向解析器传入 `demo.privateversion.zpkg`。
+   第一个非空结果必须属于活动的可卸载上下文，且清单名和版本符合请求，否则抛出异常。
+3. 全部未命中时抛出 `InvalidOperationException`。不会自动搜索当前目录，也不会把外部结果缓存到请求方。
+   需要读文件时，解析器可以显式调用 `LoadFromPath`。普通 root 程序集没有可匹配的入口清单。
+
+这里沿用 `SelectSharedDependency` 的数字版本规则。需要跨多个上下文挑选候选时，仍可使用该方法。
+
 ### 由宿主选择 zpkg 归属
 
 宿主可以在请求方登记解析器。下面将指定路径交给另一个上下文，其余请求留给请求方。
@@ -163,7 +183,7 @@ try {
 `Dispose()` 可重复调用，只移除本次订阅，不改变已取出的快照。`ClearCaches()` 保留加载策略。
 `Unload()` 自动移除该上下文的订阅。root 永驻，宿主应主动撤销其订阅，以释放委托捕获的插件对象。
 
-这个入口只影响显式的 `AssemblyLoadContext.Load`。启动依赖、`ModuleLoader.Load` 和
+解析订阅用于显式的 `Load` 和 `LoadFromAssemblyName`。启动依赖、`ModuleLoader.Load` 和
 `PluginInstance` 内部链接不经过此回调。逐依赖绑定见[上下文设计](load-context-design.md)。
 
 ### 选择清单依赖路径
