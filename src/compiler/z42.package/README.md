@@ -9,7 +9,7 @@ z42c / z42b / REPL·分析工具经本库**共享**「emit IR → zbc/zpkg 读�
 
 ## 功能索引
 
-[IR 模型](src/IR/Model/) 与 [指令](src/IR/Instructions/) 由 [编码器](src/Zbc/Encoding/) 写入字节码。[ZpkgReader](src/ZpkgReader.z42) 和 [ZpkgWriter](src/ZpkgWriter.z42) 负责包读写，[容器实现](src/Zpkg/Writing/) 负责组装各段。读取端复用 [段解码](src/Wire/Sections/) 和 [签名重建](src/Reconciliation/)。
+[IR 模型](src/IR/Model/) 与 [指令](src/IR/Instructions/) 由 [编码器](src/Zbc/Encoding/) 写入字节码。[ZpkgReader](src/ZpkgReader.z42) 和 [ZpkgWriter](src/ZpkgWriter.z42) 负责包读写，[容器实现](src/Zpkg/Writing/) 负责组装各段。[包读取](src/Zpkg/Reading/) 按索引文件、类型、签名和接口实现分组。读取端复用 [段解码](src/Wire/Sections/) 和 [签名重建](src/Reconciliation/)。
 
 命名空间：`Z42.IR`（IR 模型）/ `Z42.IR.BinaryFormat`（zbc 编解码）/ `Z42.Package`（zpkg 后端）。
 IR 由 `z42c.emission` 的 IrGen 构建；本库只提供模型 + 序列化。
@@ -55,6 +55,7 @@ IR 由 `z42c.emission` 的 IrGen 构建；本库只提供模型 + 序列化。
 
 `benches/strmap_tryadd_bench.z42` 覆盖增长、预留容量、混合重复键与纯重复键四条路径；
 `benches/codec_bench.z42` 覆盖 `ZbcWriter.BuildStrs`、`StrsCodec.Decode` 与 `ByteWriter` UTF-8/varint/i64 热路径；
+同一文件还覆盖跨模块命名空间签名读取、调试符号解码与重复帧查找。
 运行 `./xtask bench stdlib z42.package`。槽号稳定期与扩容约束见
 [自举编译器 · 共享查找表](../../../docs/internals/src/compiler/self-hosting.md#共享查找表)。
 

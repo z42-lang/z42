@@ -1,5 +1,6 @@
 namespace PackageCodecBench;
 using Z42.IR.BinaryFormat;
+using Z42.IR;
 using Z42.Package;
 using Std.Harness;
 
@@ -97,4 +98,36 @@ void Main() {
     var b2 = new Bencher(4, 20); bench_strs_decode(b2); b2.printSummary("bench_strs_decode");
     var b3 = new Bencher(4, 20); bench_byte_writer_utf8_varint(b3); b3.printSummary("bench_byte_writer_utf8_varint");
     var b4 = new Bencher(4, 20); bench_token_allocator_resolve(b4); b4.printSummary("bench_token_allocator_resolve");
+}
+
+ZpkgWriteResult makeModules(int count) {
+    var modules = new ZbcFile[count];
+    for (int i = 0; i < count; i++) {
+        string ns = "Group" + (i % 16).ToString();
+        string name = ns + ".Run" + i.ToString();
+        var f = new IrFunction(name, 0, "void", true, new IrBlock[0], 0, 0, "Interp",
+            new string[0], 0, new int[0], 0, new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
+        var module = new IrModule(ns, new string[] { "" }, 1, new IrClassDesc[0], 0, new IrFunction[] { f }, 1);
+        modules[i] = new ZbcFile(name + ".z42", "", ns, new string[] { name }, 1, module);
+    }
+    var pkg = ZpkgBuilder.BuildPacked("bench", "1.0.0", false, false, "", modules, count);
+    return ZpkgWriter.WritePackedWithSidecar(pkg, true);
+}
+
+[Benchmark]
+void bench_namespace_signatures(Bencher b) {
+    var pkg = ZpkgReader.Open(makeModules(256).Main);
+    b.iter(() => { GC.KeepAlive(ZpkgReader.ReadOneModuleSigs(pkg, "Group15")); });
+}
+
+[Benchmark]
+void bench_symbol_decode(Bencher b) {
+    byte[] data = makeModules(256).Sidecar;
+    b.iter(() => { GC.KeepAlive(ZsymReader.Read(data)); });
+}
+
+[Benchmark]
+void bench_symbol_find(Bencher b) {
+    var symbols = ZsymReader.Read(makeModules(256).Sidecar);
+    b.iter(() => { GC.KeepAlive(symbols.Find("Group15.Run255()")); });
 }

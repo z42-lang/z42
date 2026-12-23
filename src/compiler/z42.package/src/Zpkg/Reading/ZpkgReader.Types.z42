@@ -1,0 +1,76 @@
+namespace Z42.Package;
+
+using Z42.IR;
+using Z42.IR.BinaryFormat;
+
+public static partial class ZpkgReader {
+    // MODS/FILE → 每模块 TYPE 段体解析（reconcile P2 / drop-tsig-expt P3）。
+    // packed：MODS 记录第二个 len+体是 TYPE 字节（与 zbc TYPE 段同构）→ ZbcReader.ReadTypeAt。
+    // indexed：按 FILE 目录读取散装 zbc 的 NSPC/TYPE。pkgDir 为空时无法定位散装文件。
+    public static ZpkgModuleTypes[] ReadModuleTypes(ZpkgInfo z, string pkgDir) {
+        if (!z.Packed) { return ZpkgReader._readIndexedMetadata(z, pkgDir).Types; }
+        ZpkgSection mods = z.Section("MODS");
+        if (mods == null) { return new ZpkgModuleTypes[0]; }
+        var m = new ZpkgCursor(z.Data, mods.Offset);
+        int modCount = m.U32();
+        ZpkgModuleTypes[] r = new ZpkgModuleTypes[modCount];
+        int i = 0;
+        while (i < modCount) {
+            string ns = z.Pool[m.U32()];
+            m.U16();                            // fnCount
+            int funcLen = m.U32();              // ① func 体（跳过）
+            m.Pos = m.Pos + funcLen;
+            int typeLen = m.U32();              // ② TYPE 体
+            IrClassDesc[] classes = new IrClassDesc[0];
+            if (typeLen > 0) {
+                classes = ZbcReader.ReadTypeAt(z.Data, m.Pos, z.Pool);
+                m.Pos = m.Pos + typeLen;
+            }
+            int k = 0;
+            while (k < 2) {                     // ③④ dbug/regt（跳过）
+                int len = m.U32();
+                m.Pos = m.Pos + len;
+                k = k + 1;
+            }
+            r[i] = new ZpkgModuleTypes(ns, classes, classes.Length);
+            i = i + 1;
+        }
+        return r;
+    }
+
+    // repl-per-symbol-reconcile（T2 Phase 1）：只读 `targetNs` 一个命名空间的 TYPE——packed 经 MODS 目录长度
+    // 前缀跳过非目标模块。**关键：一个 ns 可跨多个 MODS 条目（module=源文件，同 ns 的多个源文件）→ 必须
+    // 合并所有匹配 ns 的模块**（按 MODS 顺序累积 classes），否则漏掉同 ns 其他文件的类/方法（DiagnosticBag
+    // bug）。产出 == `ReadModuleTypes(z)` 中所有 ns 模块的 classes 合并（同 ReadTypeAt、同 MODS 序）→ byte-identical。
+    public static ZpkgModuleTypes ReadOneModuleTypes(ZpkgInfo z, string pkgDir, string targetNs) {
+        if (!z.Packed) {
+            return ReconPreset.MergeTypes(ZpkgReader._readIndexedMetadata(z, pkgDir).Types, targetNs);
+        }
+        IrClassDesc[] acc = new IrClassDesc[8]; int accn = 0;
+        ZpkgSection mods = z.Section("MODS");
+        if (mods == null) { return new ZpkgModuleTypes(targetNs, acc, 0); }
+        var m = new ZpkgCursor(z.Data, mods.Offset);
+        int modCount = m.U32();
+        int i = 0;
+        while (i < modCount) {
+            string ns = z.Pool[m.U32()];
+            m.U16();                             // fnCount
+            int funcLen = m.U32();                 // ① func 体
+            m.Pos = m.Pos + funcLen;
+            int typeLen = m.U32();                 // ② TYPE 体
+            if (ns == targetNs && typeLen > 0) {
+                IrClassDesc[] classes = ZbcReader.ReadTypeAt(z.Data, m.Pos, z.Pool);
+                int c = 0;
+                while (c < classes.Length) {
+                    if (accn == acc.Length) { IrClassDesc[] b = new IrClassDesc[acc.Length * 2]; int k = 0; while (k < accn) { b[k] = acc[k]; k = k + 1; } acc = b; }
+                    acc[accn] = classes[c]; accn = accn + 1; c = c + 1;
+                }
+            }
+            m.Pos = m.Pos + typeLen;               // 跳过 TYPE 体（不提前 return，故恒跳）
+            int k = 0;
+            while (k < 2) { int len = m.U32(); m.Pos = m.Pos + len; k = k + 1; }   // ③④ dbug/regt
+            i = i + 1;
+        }
+        return new ZpkgModuleTypes(targetNs, acc, accn);
+    }
+}

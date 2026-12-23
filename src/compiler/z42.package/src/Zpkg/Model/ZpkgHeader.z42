@@ -7,11 +7,13 @@ public sealed class ZpkgHeader {
     public int Major;
     public int Minor;
     public int Flags;
+    internal int SectionCount;
 
     private ZpkgHeader(ZpkgCursor c) {
         this.Major = c.U16();
         this.Minor = c.U16();
         this.Flags = c.U16();
+        this.SectionCount = c.U16();
     }
 
     internal static bool HasMagic(byte[] data) {
