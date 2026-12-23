@@ -43,6 +43,37 @@ fn mk_module(type_names: &[&str]) -> Module {
 }
 
 #[test]
+fn package_index_follows_publication_clear_and_unload() {
+    let mut r = ContextRegistry::new();
+    let a = r.create_collectible("client");
+    let b = r.create_collectible("client");
+    let load = |r: &mut ContextRegistry, owner, name: &str| {
+        let mut imports = crate::metadata::private_imports::PrivateImports::default();
+        imports.package = Some(name.to_owned());
+        r.load_linked(owner, "renamed", mk_module(&[]), imports).unwrap()
+    };
+    let first = load(&mut r, a, "api");
+    let other = load(&mut r, b, "api");
+    assert!(r.contexts[&a.0].packages.is_none());
+    assert!(r.package_assemblies(a, "renamed").is_empty());
+    assert_eq!(r.package_assemblies(a, "api"), [first]);
+    let extra = load(&mut r, a, "extra");
+    let second = load(&mut r, a, "api");
+    assert_eq!(r.package_assemblies(a, "api"), [first, second]);
+    assert_eq!(r.package_assemblies(a, "extra"), [extra]);
+    assert_eq!(r.contexts[&a.0].packages.as_ref().unwrap().by_name.len(), 2);
+    r.clear_package_index(a);
+    assert!(r.contexts[&a.0].packages.is_none());
+    assert_eq!(r.package_assemblies(a, "api"), [first, second]);
+    assert_eq!(r.context_assemblies(a), [first, extra, second]);
+    r.unload(a);
+    assert!(r.package_assemblies(a, "api").is_empty());
+    assert!(r.contexts[&a.0].packages.is_none());
+    assert_eq!(r.reclaim(&r.liveness_snapshot(), &HashSet::new()).0, 1);
+    assert_eq!(r.package_assemblies(b, "api"), [other]);
+}
+
+#[test]
 fn unload_root_is_rejected() {
     let mut r = ContextRegistry::new();
     assert_eq!(r.unload(ContextId::ROOT), UnloadOutcome::RootRejected);
