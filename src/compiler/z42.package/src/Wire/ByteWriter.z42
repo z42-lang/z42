@@ -3,7 +3,7 @@
 // 那早已不成立（`Utf8.GetBytes` 就返回 byte[]），代价是 4 倍内存 + 4 倍 memcpy 量，且 ToBytes
 // 还要逐元素转换。ToHex 出小写 hex 供 golden 断言。
 // LE 拆字节用位运算。ASCII 字符串字节直写（标识符皆 ASCII；非 ASCII UTF-8 延后 ZW-1E）。
-namespace Z42.IR.BinaryFormat;
+namespace Z42.Package;
 
 
 public sealed class ByteWriter {

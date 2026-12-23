@@ -1,10 +1,9 @@
-// 编译服务实现与 Z42.Build 编译契约同包，供宿主静态绑定。
+// 宿主通过 Z42.Pipeline 的编译契约静态绑定实现。
 // BuildSession 的 HostTarget 薄封装：Manifest 必填，编译选项与 CLI 共用决议；
 // 显式工作区域优先，普通请求使用 req.Deps 的包目录。诊断经结构化结果返回。
 namespace Z42.Pipeline;
 
 using Std.IO;
-using Z42.Build;
 using Z42.Project;
 using Z42.Package;   // PluginZpkg / PluginCaps
 

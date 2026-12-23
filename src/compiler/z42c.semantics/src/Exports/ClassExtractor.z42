@@ -11,7 +11,7 @@ internal sealed class ExtractedFields {
 
 // 类/结构/接口的导出提取（从 ExportedTypeExtractor 分出）：base 链字段·方法合并、
 // override 保留祖先位、method→ExportedMethod 转换。hub 经 ExportedTypeExtractor._extractCore 调度。
-public static class ClassExtractor {
+internal static class ClassExtractor {
 
     // 本地接口导出（方法 flags=virtual|abstract，p{i} 参名——内建接口同形态）。
     internal static ExportedInterface _extractInterface(ClassDecl c, SymbolTable symbols) {

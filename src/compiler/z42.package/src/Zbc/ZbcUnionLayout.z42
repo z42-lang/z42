@@ -1,8 +1,9 @@
-namespace Z42.IR.BinaryFormat;
+namespace Z42.Zbc;
 
+using Z42.IR;
 using Z42.Package;
 
-public static class ZbcUnionLayout {
+internal static class ZbcUnionLayout {
     public static void Write(ByteWriter writer, IrUnionLayoutNode[] nodes) {
         writer.WriteU32(nodes.Length);
         foreach (var node in nodes) {

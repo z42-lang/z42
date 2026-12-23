@@ -4,7 +4,6 @@ using Std.IO;
 using Std.Collections;
 using Z42.Project;
 using Z42.Package;
-using Z42.IR;
 
 // Compilation needs every source member. Deployment starts at the executable
 // and follows private edges only; a shared ancestor does not seed its children.

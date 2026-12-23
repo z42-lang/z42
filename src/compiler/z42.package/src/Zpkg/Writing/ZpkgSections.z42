@@ -1,6 +1,6 @@
 namespace Z42.Package;
 
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 
 // The common header, string table order and optional sections are identical
 // for packed and indexed packages. Only the module payload differs.

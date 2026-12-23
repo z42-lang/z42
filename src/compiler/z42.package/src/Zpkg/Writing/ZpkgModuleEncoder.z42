@@ -1,6 +1,6 @@
 namespace Z42.Package;
 
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 using Z42.IR;
 
 // 调用方可调度各模块的编码。返回前须恰好完成每个索引一次，拼装顺序由写端保证。

@@ -5,7 +5,7 @@ namespace Z42.Pipeline;
 
 using Std.IO;
 
-public static class ZpkgPathSort {
+internal static class ZpkgPathSort {
     // 多目录合并 + prelude-first（"0_"+name）+ Ordinal 排序（按 basename）。
     // 不存在的目录跳过（per-member 布局下后续成员 dist 在建本成员时尚空）。
     // `tier`：解析**分档**（见 WsTier.z42）——成员 dist 只答成员包、外部档只答非成员包，外加

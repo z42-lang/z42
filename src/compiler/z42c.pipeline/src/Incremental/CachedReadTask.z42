@@ -1,8 +1,7 @@
 namespace Z42.Pipeline;
 using Std.IO;
-using Z42.Package;
 using Z42.IR;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 
 // The plan stays read-only until Parallel.ForThreads joins. Each worker owns one result
 // slot; residue restoration and degradation remain in the ordered coordinator.

@@ -6,7 +6,7 @@ using Z42.IR;
 //            → [bit7 assoc: count u8 + (name u32, type u32)×n]；bit0/1/4/5 无载荷。
 // **必须按完整布局消费**——少吃一个可选块，后面整段错位。
 // 运行时侧的同一布局：Rust `metadata/reader/type_reader.rs::read_constraint_bundle`（两边须一致）。
-public static class ConstraintCodec {
+internal static class ConstraintCodec {
     public static IrConstraintDesc Read(ZpkgCursor c, string[] pool) {
         IrConstraintDesc bundle = new IrConstraintDesc();
         int cflags = c.U8();

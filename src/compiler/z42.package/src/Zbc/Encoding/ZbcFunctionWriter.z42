@@ -1,7 +1,10 @@
 // zbc FUNC / REGT section 写出（自 ZbcWriter 拆分，保持单文件行数在上限内）。
-namespace Z42.IR.BinaryFormat;
+namespace Z42.Zbc;
 
-public static class ZbcFunctionWriter {
+using Z42.IR;
+using Z42.Package;
+
+internal static class ZbcFunctionWriter {
 
     // ── FUNC：count + 每函数体（zbc 1.51 紧凑格式：flags + varint 头 + 条件 exc + block_lens + instrs）─
     public static ByteWriter BuildFunc(IrFunction[] fns, int fnCount, ZbcStringPool pool, int[] strRemap, TokenAllocator alloc) {

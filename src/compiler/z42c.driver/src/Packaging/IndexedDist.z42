@@ -6,7 +6,7 @@ using Std.IO;
 using Z42.Package;
 using Z42.Build;
 using Z42.IR;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 using Z42.Pipeline;
 using Z42.Project;   // BuildLayout.Display —— 进度行里的路径相对当前目录呈现
 

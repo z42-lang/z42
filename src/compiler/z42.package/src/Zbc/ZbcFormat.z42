@@ -1,6 +1,8 @@
 // .zbc 格式常量 + 类型名→标签映射（port-z42c-zbc-writer ZW-1A-2）。镜像 C# Opcodes.cs。
 // 受限写法：static class + int 常量（替 enum，同 DiagnosticCodes 模式）。
-namespace Z42.IR.BinaryFormat;
+namespace Z42.Zbc;
+
+using Z42.IR;
 
 // 文件版本（须与 Rust reader 的 ZBC_VERSION_* 一致；strict-pin。bump 清单见 docs/internals/src/devinfra/format-bump.md）。
 public static class ZbcVersion {

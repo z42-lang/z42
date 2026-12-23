@@ -1,5 +1,5 @@
 namespace Z42.IR;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 
 // ── 常量 ────────────────────────────────────────────────────────────────────────
 // 数值字面量存原始文本（解析/规范化留 byte-identical ZbcWriter；CG-1A 文本 dump 够用）。

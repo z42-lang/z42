@@ -2,7 +2,9 @@
 // 编码（与 Rust IdMap 一致）：intra-module [0, 0x7FFFFFFE] = module.Functions/Classes 插入序 index；
 // cross-zpkg = IMPORT_BASE(0x80000000) | STRS idx。确定性：插入序 = IrGen 源序，无 hash 迭代。
 // VCall.Method / FieldGet·Set.Field 不 token 化（保持 STRS pool idx，v1.0 约定）。
-namespace Z42.IR.BinaryFormat;
+namespace Z42.Zbc;
+
+using Z42.IR;
 
 public sealed class TokenAllocator {
     public string[] FuncNames;  public int FuncCount;

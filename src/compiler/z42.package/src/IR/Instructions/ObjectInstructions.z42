@@ -1,5 +1,5 @@
 namespace Z42.IR;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 
 // ── 字段访问（CG-1C）──────────────────────────────────────────────────────────────
 public sealed class FieldGetInstr : IrInstr {

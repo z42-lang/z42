@@ -6,7 +6,10 @@
 //   - 无 dst 指令（field_set / static_set / array_set / struct_fset_prim）仅写 `[op]` 头，不写占位 NoReg；
 //   - `reg_id` 按函数 `wide_regs` 写 `u8`（maxRegId <= 255）或 `u16`；
 //   - 串池下标 / token / 小整型尺寸均走 LEB128 varint。
-namespace Z42.IR.BinaryFormat;
+namespace Z42.Zbc;
+
+using Z42.IR;
+using Z42.Package;
 
 public sealed class ZbcEncoder {
     public ByteWriter     W;

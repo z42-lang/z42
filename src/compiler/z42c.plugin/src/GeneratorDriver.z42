@@ -41,7 +41,7 @@ public sealed class GenDiag {
     }
 }
 
-public sealed class GenSinkImpl : GenSink {
+internal sealed class GenSinkImpl : GenSink {
     public GenOp[] Ops;
     public int OpCount;
     public GenDiag[] Diags;

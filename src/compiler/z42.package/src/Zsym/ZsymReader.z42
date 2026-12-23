@@ -10,7 +10,7 @@ namespace Z42.Package;
 
 using Std.Collections;
 using Z42.IR;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 
 public static class ZsymReader {
 

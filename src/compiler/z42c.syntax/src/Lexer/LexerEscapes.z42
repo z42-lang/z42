@@ -4,7 +4,7 @@
 namespace Z42.Syntax;
 
 
-public static class LexerEscapes {
+internal static class LexerEscapes {
     // 把字符串字面量的 raw lexeme（含两端引号）解码为实际值：剥引号 + 转义还原。
     // 支持 C 系单字符转义全集 \a \b \f \n \r \t \v \0 \\ \" \'；数字/Unicode 转义延后（见 deferred）。
     // 未知转义已被词法器拦下报 E0102，故合法程序进不了下面的 else 兜底分支。

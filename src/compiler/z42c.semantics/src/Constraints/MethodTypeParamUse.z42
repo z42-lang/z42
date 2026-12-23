@@ -22,7 +22,7 @@ namespace Z42.Semantics;
 
 using Z42.Syntax;
 
-public static class MethodTypeParamUse {
+internal static class MethodTypeParamUse {
     // md 的方法体是否消费其**方法级**型参。无型参 / 无方法体（abstract、extern、[Native]）→ false。
     public static bool Consumes(MethodDecl md) {
         if (md == null || md.TypeParams == null || md.TypeParams.Count == 0) { return false; }

@@ -1,6 +1,5 @@
 // Cached semantic observations must accompany reused IR in both entry points.
 namespace Z42.Pipeline;
-using Z42.Package;
 
 public static class IncrementalMetadata {
     public static CachedNsMeta[] From(IncrPrep prep, int srcCount) {

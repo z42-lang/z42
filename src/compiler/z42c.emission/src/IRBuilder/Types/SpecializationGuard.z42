@@ -20,7 +20,7 @@ using Z42.Syntax;
 using Z42.IR;
 using Z42.Core;
 
-public static class SpecializationGuard {
+internal static class SpecializationGuard {
 
     public static int DepthCap = 100;
     // Bound the total number of specializations even for shallow type arguments.

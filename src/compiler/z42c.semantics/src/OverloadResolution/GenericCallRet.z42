@@ -2,7 +2,7 @@
 namespace Z42.Semantics;
 using Z42.Symbols;
 
-public static class GenericCallRet {
+internal static class GenericCallRet {
     // 按方法级类型实参（`names[i]` ↔ `targs[i]`）代换 ms 声明的返回类型，再按受者实参代换类级型参，
     // 改写 bc 的静态类型；返回位是裸方法级型参且代换成 struct 时，bc 定型 Unknown、外包拆箱。
     // 返回类型不涉及方法级型参 ⇒ bc 原样（类级那半已由调用点处理）。

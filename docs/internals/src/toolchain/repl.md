@@ -160,7 +160,7 @@ E0401，见 §8）。成功后三件事：`IReplCompiler.ExtendWorld` 把刚编�
 不再手工探测组件路径或反射创建。SDK 装配须包含完整编译器后端；缺失组件按依赖加载错误处理。
 编译世界跨轮缓存、逐轮并入、按类型惰性 reconcile 和 E0401 回退由后端负责。
 
-`Z42.Build.IReplCompiler` 把增量世界封装成 opaque `object` 句柄，脚本层不接触后端内部世界结构。
+`Z42.Pipeline.IReplCompiler` 把增量世界封装成 opaque `object` 句柄，脚本层不接触后端内部世界结构。
 
 | 方法 | 职责 |
 |---|---|

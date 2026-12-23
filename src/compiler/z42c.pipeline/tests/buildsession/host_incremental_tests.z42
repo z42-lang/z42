@@ -1,10 +1,8 @@
 namespace HostIncrementalTests;
 using Std.IO;
 using Std.Harness;
-using Z42.Build;
 using Z42.Project;
 using Z42.Pipeline;
-using Z42.Package;
 
 BuildOptions _options(string name, string text) {
     string dir = File.CreateTempDir("host-incremental-" + name);

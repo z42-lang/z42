@@ -1,5 +1,5 @@
 namespace Z42.IR;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 
 // ── 数组 ────────────────────────────────────────────────────────────────────────
 public sealed class ArrayNewInstr : IrInstr {

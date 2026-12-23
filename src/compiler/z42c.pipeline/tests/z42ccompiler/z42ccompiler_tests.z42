@@ -4,7 +4,6 @@ namespace Z42cPipelineZ42cCompilerTests;
 
 using Std.IO;
 using Z42.Pipeline;
-using Z42.Build;
 using Z42.Project;   // add-build-session：CompileRequest.Manifest
 using Std.Harness;
 

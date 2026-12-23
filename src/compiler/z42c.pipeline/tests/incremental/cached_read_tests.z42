@@ -4,7 +4,7 @@ using Std.Harness;
 using Z42.Core;
 using Z42.Package;
 using Z42.Pipeline;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 using CachedReadFixture;
 
 [Test]

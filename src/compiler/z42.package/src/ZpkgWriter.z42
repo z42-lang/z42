@@ -2,7 +2,6 @@
 // sections and their private strings are written to a paired .zsym.
 namespace Z42.Package;
 
-using Z42.IR.BinaryFormat;
 
 // 写入结果：主 zpkg 字节 + 可选 .zsym sidecar（release strip 模式才有）。
 public sealed class ZpkgWriteResult {

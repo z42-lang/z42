@@ -7,7 +7,7 @@ public static partial class TsigReconcile {
         // 实现的接口表（fix-crosspkg-interface-impl 补齐）：TYPE 接口块存 **FQ 名，原样搬运**。
         //
         // 🔴 enforce-fqn-name-identity B2：**此前这里 `_shortName` 剥成裸名，那是有损的** ——
-        // 生产方元数据里本来就是 `Z42.Build.ICompiler`，剥掉 ns 之后消费侧只能拿短名去
+        // 生产方元数据里本来就是 `Z42.Pipeline.ICompiler`，剥掉 ns 之后消费侧只能拿短名去
         // 包级 first-wins 表里**猜**回来；猜不中就留一个裸名，与已 FQ 化的另一侧静默失配。
         // 实测：`z42c.driver` 不依赖 `z42.build`（传递依赖未声明）⇒ 它看得见 `Z42cCompiler`
         // 却看不见 `ICompiler`，短名根本无从解析 —— 而信息**本来就在元数据里**，是被这一行扔掉的。

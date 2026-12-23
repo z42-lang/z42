@@ -3,7 +3,6 @@ using Std.IO;
 using Std.Harness;
 using Z42.Project;
 using Z42.Pipeline;
-using Z42.Package;
 
 void _reload(BuildOptions o, string text) {
     File.WriteAllText(Path.Join(o.ProjectDir, "z42.toml"), text);

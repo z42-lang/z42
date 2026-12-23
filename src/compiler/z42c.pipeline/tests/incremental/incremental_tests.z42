@@ -11,7 +11,7 @@ using Z42.Core;
 using Z42.Package;
 using Z42.Semantics;
 using Z42.IR;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 using Z42.Emission;
 using Std.Harness;
 

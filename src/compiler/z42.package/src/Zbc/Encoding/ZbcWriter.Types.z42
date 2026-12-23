@@ -1,4 +1,7 @@
-namespace Z42.IR.BinaryFormat;
+namespace Z42.Zbc;
+
+using Z42.IR;
+using Z42.Package;
 
 public static partial class ZbcWriter {
     // 字段 attr-ref 块（add-attribute-reflection）：count u16 +（typeName, factoryFunc）对。

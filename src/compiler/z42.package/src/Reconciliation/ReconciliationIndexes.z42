@@ -8,7 +8,7 @@ using Z42.Package;   // ZpkgModuleSigs / ZpkgModuleTypes —— 同包跨 ns 也
 
 // ① world 级：类 FQ 名 → (包, 模块, 类) 三元下标。重复 FQ（同名类出现在多个包）保留 (包, 模块, 类)
 // 字典序最小者——与 `_locate` 按 p → m → t 升序扫描的 first-wins 语义一致。模块只增不删，索引只增。
-public sealed class ReconClassIndex {
+internal sealed class ReconClassIndex {
     private StrIndex _slot;
     private int[] _pkg; private int[] _mod; private int[] _cls;
     private int _n;
@@ -49,7 +49,7 @@ public sealed class ReconClassIndex {
 
 // ② 模块级：SIGS 函数按「所属类 FQ（最后一个 '.' 之前）」分桶，桶内按函数下标升序（与原扫描序一致）。
 // 懒建、挂在 ZpkgModuleSigs 上（ByClassHead / ByClassNext），跨成员编译随 DepScanCache 一起复用。
-public static class SigsClassIndex {
+internal static class SigsClassIndex {
     public static void Ensure(ZpkgModuleSigs ms) {
         if (ms.ByClassHead != null) { return; }
         StrIndex head = new StrIndex();
@@ -81,7 +81,7 @@ public static class SigsClassIndex {
 // ③ 预解析的整包 TYPE/SIGS（perf-tsig-reconcile-index）：DepScan 已为 DepIndex / Rebuild 各解析过一遍，
 // 交给 LazyReconWorld 后，EnsureNs 按 ns 合并即可，不再对同一包每个 ns 重跑一次整包 SIGS 解析
 // （未预解析时仍需依次扫描变长签名）。合并规则与 ReadOneModuleTypes / ReadOneModuleSigs 逐字相同。
-public sealed class ReconPreset {
+internal sealed class ReconPreset {
     public ZpkgModuleTypes[] Types;
     public ZpkgModuleSigs[]  Sigs;
     public ReconPreset(ZpkgModuleTypes[] types, ZpkgModuleSigs[] sigs) { this.Types = types; this.Sigs = sigs; }

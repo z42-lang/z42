@@ -1,5 +1,5 @@
 namespace PackageCodecBench;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 using Z42.IR;
 using Z42.Package;
 using Std.Harness;
@@ -18,7 +18,7 @@ ZbcStringPool buildPool(int count) {
         } else if (m == 3) {
             pool.Intern("Z42.Compiler.Semantics.Check" + i.ToString());
         } else if (m == 4) {
-            pool.Intern("Z42.IR.BinaryFormat.Writer.Emit" + i.ToString());
+            pool.Intern("Z42.Zbc.Writer.Emit" + i.ToString());
         } else {
             pool.Intern("field_" + i.ToString());
         }

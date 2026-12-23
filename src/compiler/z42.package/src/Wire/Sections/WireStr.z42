@@ -2,7 +2,7 @@ namespace Z42.Package;
 
 // 池索引 → 串。越界 = 线格式损坏（写端 `ZbcStringPool.Idx` 对未入池串当场抛，合法产物不会出现）⇒ 抛，
 // 不返回 "" 继续——静默空串会让下游把「名字丢了」误诊成 undefined 符号。
-public static class WireStr {
+internal static class WireStr {
     public static string At(string[] pool, int idx) {
         if (idx >= 0 && idx < pool.Length) { return pool[idx]; }
         throw new Exception("corrupt package: string-pool index " + idx.ToString() + " out of range (pool size "

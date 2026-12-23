@@ -1,7 +1,6 @@
 namespace CompilerContractBoundaryTests;
 using Std.IO;
 using Std.Harness;
-using Z42.Build;
 using Z42.Project;
 using Z42.Pipeline;
 

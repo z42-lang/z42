@@ -4,14 +4,14 @@
 编译栈**基础库**：IR 内存模型 + zbc 单模块字节码格式 + zpkg 包格式后端 + 类型导出/依赖索引。
 z42c / z42b / REPL·分析工具经本库**共享**「emit IR → zbc/zpkg 读写」实现。无编译器逻辑（IrGen 在 `z42c.emission`）。
 
-包名 `z42.package`、命名空间 `Z42.Package`：它装的是「整个 package 文件的读写」——IR 内存模型是包文件的
+`z42.package` 负责整个包文件的读写。IR 内存模型是包文件的
 **内容模型**，zbc 是它的编码，zpkg 是容器。工程清单模型在 `z42.project`（命名空间 `Z42.Project`）。
 
 ## 功能索引
 
 [IR 模型](src/IR/Model/) 与 [指令](src/IR/Instructions/) 由 [编码器](src/Zbc/Encoding/) 写入字节码。[ZpkgReader](src/ZpkgReader.z42) 和 [ZpkgWriter](src/ZpkgWriter.z42) 负责包读写，[容器实现](src/Zpkg/Writing/) 负责组装各段。[包读取](src/Zpkg/Reading/) 按索引文件、类型、签名和接口实现分组。读取端复用 [段解码](src/Wire/Sections/) 和 [签名重建](src/Reconciliation/)。
 
-命名空间：`Z42.IR`（IR 模型）/ `Z42.IR.BinaryFormat`（zbc 编解码）/ `Z42.Package`（zpkg 后端）。
+`Z42.IR` 提供 IR 模型，`Z42.Zbc` 提供单模块字节码编解码，`Z42.Package` 提供共享的 `ByteWriter`、包读写和调试符号接口。
 IR 由 `z42c.emission` 的 IrGen 构建；本库只提供模型 + 序列化。
 
 ## 如何测试验证
@@ -36,12 +36,12 @@ IR 由 `z42c.emission` 的 IrGen 构建；本库只提供模型 + 序列化。
 
 ## 核心文件
 
-目录按文件格式划分。为兼容现有调用，字节码相关类型仍使用 `Z42.IR.BinaryFormat` 命名空间。
+目录按文件格式划分，跨格式的字节与段读写放在 `Wire/`。
 
 | 分组 | 文件 | 职责 |
 |------|------|------|
 | IR 模型 | `IR/Model`、`IR/Metadata`、`IR/Instructions` | 模块、函数、基本块、元数据及指令的操作数接口 |
-| 字面量 | `Literals/NumericLiteral.z42`、`Literals/NumericCompat.z42` | 语义分析、常量折叠和编码共享整数解析与浮点文本规范化。旧种子调用由 NumericCompat 兼容 |
+| 字面量 | `Literals/NumericLiteral.z42` | 语义分析、常量折叠和编码共享整数解析与浮点文本规范化。 |
 | 共享读写 | [Wire](src/Wire/) | 三种格式共用字节写入器、读取游标和段解码器 |
 | zbc 格式 | `Zbc/ZbcFormat.z42`、`Zbc/Encoding`、`Zbc/Decoding` | 版本、操作码、确定性写入和解码 |
 | zpkg 后端 | `Zpkg/Model`、`Zpkg/Writing` | `ZpkgSections` 生成共享段，`IPackagePayload` 选择 SIGS/MODS 或 FILE |

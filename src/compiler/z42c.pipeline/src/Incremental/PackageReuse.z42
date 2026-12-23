@@ -3,7 +3,6 @@ namespace Z42.Pipeline;
 using Std.Collections;
 using Std.Hashing;
 using Z42.IR;
-using Z42.Package;
 using Z42.Syntax;
 
 // 函数体不属于普通声明指纹，但推导出的挂起和透传标记会影响调用方的类型检查和代码生成。

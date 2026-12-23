@@ -1,15 +1,14 @@
 // zpkg 组装/写入单测（port-z42c-zpkg-build BP-5）。
 // 全文件 byte-identical 对真 C# CLI 由 xtask e2e 承担（TSIG/IMPL follow-up 后升级为全等）。
-namespace Z42cProjectZpkgTests;
+namespace Z42PackageZpkgTests;
 
 using Std.Crypto;
 using Std.Encoding;
 using Std.IO;
 using Z42.Package;
 using Z42.IR;
-using Z42.IR.BinaryFormat;   // 此前漏写（using 不作用于子命名空间）—— 旧的裸 `--emit-zbc`
+using Z42.Zbc;
 using Std.Harness;
-                             // 单文件编译不跑文件级 using 检查，本次按包编译后 E0436 逮到。
 
 ZbcFile _mod(string ns, string fname) {
     string[] exports = new string[1];

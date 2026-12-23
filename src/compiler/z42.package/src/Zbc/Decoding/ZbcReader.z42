@@ -4,12 +4,13 @@
 // FRCS/BLID z42 writer 不发射，目录驱动天然跳过。
 // 占位块 label + C#-style 模块池重建（ConstStr 首现序）——真实 label / 池原序
 // 是 writer 残留，由集成层持 cache meta 回填（design D5a）。
-namespace Z42.IR.BinaryFormat;
+namespace Z42.Zbc;
 
+using Z42.IR;
 using Z42.Package;   // unify-package-codecs：ZpkgCursor / ZpkgSection / SectionDir / StrsCodec / ConstraintCodec / SigsCodec
 
 // SIGS 条目（组装 IrFunction 用的中转）。
-public sealed class SignatureEntry {
+internal sealed class SignatureEntry {
     public string   Name;
     public int      ParamCount;
     public string   RetType;

@@ -1,9 +1,9 @@
 // 读侧线格式编解码单测。Wire/Sections 由 .zbc、.zpkg 和 .zsym 三个读者共享。
-namespace Z42cPackageWireTests;
+namespace Z42PackageWireTests;
 
 using Z42.Package;
 using Z42.IR;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 using Std.Harness;
 
 // 手搓一个最小 .zsym：头（ZPK\0 / 版本 / flags=SymOnly / 3 段）+ 目录 + STRS + MDBG(0 模块) + BLID(16B)。
@@ -208,19 +208,17 @@ void test_zigzag_svarint32_svarint64_and_compact_tok_roundtrip() {
 
 [Test]
 void test_ir_negative_decimal_constants_preserve_sign() {
-    Assert.Equal(-1L, ZbcInstr._parseIntLit("-1"));
-    Assert.Equal(-1000L, ZbcInstr._parseIntLit("-1_000L"));
-    Assert.Equal(0x8000000000000000L, ZbcInstr._parseIntLit("-9223372036854775808"));
-    Assert.Equal(255L, ZbcInstr._parseIntLit("0xff"));
+    Assert.Equal(-1L, NumericLiteral.ParseInteger("-1"));
+    Assert.Equal(-1000L, NumericLiteral.ParseInteger("-1_000L"));
+    Assert.Equal(0x8000000000000000L, NumericLiteral.ParseInteger("-9223372036854775808"));
+    Assert.Equal(255L, NumericLiteral.ParseInteger("0xff"));
 }
 
 [Test]
-void test_numeric_literal_shared_with_seed_entry_points() {
-    Assert.Equal(BitConverter.DoubleToBits(1.25), ZbcInstr.DoubleToBits(1.25));
-    Assert.True(ZbcReaderInstr.BitsToDouble(BitConverter.DoubleToBits(1.25)) == 1.25);
+void test_numeric_literal_normalizes_suffixes_and_separators() {
     Assert.Equal(10L, NumericLiteral.ParseInteger("0b1_010u"));
     Assert.Equal(-1000L, NumericLiteral.ParseInteger("-1_000L"));
-    Assert.Equal(ZbcInstr._parseIntLit("0x7f_FF"), NumericLiteral.ParseInteger("0x7f_FF"));
+    Assert.Equal(32767L, NumericLiteral.ParseInteger("0x7f_FF"));
     Assert.Equal("12.34", NumericLiteral.NormalizeFloat("1_2.3_4f"));
-    Assert.Equal(ZbcInstr._cleanFloat("2.5e-2D"), NumericLiteral.NormalizeFloat("2.5e-2D"));
+    Assert.Equal("2.5e-2", NumericLiteral.NormalizeFloat("2.5e-2D"));
 }
