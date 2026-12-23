@@ -1,0 +1,129 @@
+namespace Z42.Semantics;
+
+using Z42.Syntax;
+using Z42.Core;
+using Z42.Symbols;
+
+public sealed partial class TypeChecker {
+    // enforce-class-access：绑定期类型引用点访问校验（体引用：new/var/cast/is/as/typeof/default/catch/泛型实参）。
+    // binder 解析出类型后调此；委托静态 AccessChecker.CheckTypeRef，emit 到 _diags。
+    internal void _chkTypeRef(Z42Type t, TypeEnv env, Span sp) {
+        TypeRefAccess.CheckTypeRef(t, env.CurrentClass(), this._currentNs, env.Symbols, this._diags, sp);   // access-top-scope：curNs 入参（顶层 protected 判定）
+        if (t is Z42ClassType) { this._access.CheckDeprecatedT(t as Z42ClassType, sp); }   // add-deprecated-directive：类级 use-site（new/类型引用）
+        this._chkTypeRefPkg(env.Symbols, t, sp);   // report-crosspkg-duplicate-type：E0601 / E0606（使用位）
+        this._constraints.Check(env, t, sp);
+        MustDisposeCheck.CheckContained(this._diags, env.Symbols, t, sp);
+    }
+
+    // report-crosspkg-duplicate-type：同 FQN 跨包（E0601）/ 本地遮蔽导入（E0606）的**使用位**判定。
+    //
+    // 挂在 `_chkTypeRef` 里而不是像 E0456 那样另起一条调用链：E0456 必须知道源码写的是裸名还是
+    // 限定名（限定名即已消歧 ⇒ 对它报歧义是假红），只有 TypeExpr 有那个信息；而本条只看**解析结果**
+    // ——两个包的 FQN 完全相同，写不写限定名都一样绑到赢家。resolved `Z42Type` 就够，于是可以直接
+    // 复用这个既有 choke point（new / default(T) / 类型实参 / 模式 / catch / 局部变量声明全覆盖），
+    // 不改签名、不动任何既有诊断的 span。
+    //
+    // 判据与消息在 `SymbolTable.ReportTypeOrigin`（声明位、使用位、enum 常量读共用），此处不重写；
+    // 「哪些类型算数」的口径与声明位共用 `SymbolCollector.PkgCheckFqn`。
+    // using-csharp-rules PR-2：表达式位**写出**的类名（静态成员读 `C.x` / 静态调用 `C.M()` / ns 限定静态调用）也是
+    // 一次类型引用 —— 判跨包同名（同 `_chkTypeRefPkg`）+ 记「本文件用到的 ns」（限定写法也算，规则 4）。
+    internal void _chkStaticOwner(SymbolTable symbols, Z42ClassType ct, Span sp) {
+        TypeRefAccess.CheckTopScopeOwner(ct, this._currentNs, symbols, this._diags, sp);   // access-top-scope：属主类型自身的顶层文件/ns 门
+        this._chkTypeRefPkg(symbols, ct, sp);
+        symbols.NoteUse(ct.Namespace);
+        symbols.NoteDepUse(ct.Namespace, symbols.ImportedPkgOf(ct.Fqn()), ct.Fqn());   // deterministic-zpkg-deps / precise-pkg-refs
+    }
+
+    // 同上，类名在源码里写作 `written`：写成全限定名时不记「用到 ns」（不需要 using），只记依赖。
+    internal void _chkStaticOwnerQualified(SymbolTable symbols, Z42ClassType ct, string written, Span sp) {
+        TypeRefAccess.CheckTopScopeOwner(ct, this._currentNs, symbols, this._diags, sp);   // access-top-scope：同 _chkStaticOwner
+        this._chkTypeRefPkg(symbols, ct, sp);
+        symbols._noteNamedUse(written, ct.Namespace);
+        symbols.NoteDepUse(ct.Namespace, symbols.ImportedPkgOf(ct.Fqn()), ct.Fqn());
+    }
+
+    internal void _chkTypeRefPkg(SymbolTable symbols, Z42Type t, Span sp) {
+        symbols.ReportTypeOrigin(SymbolCollector.PkgCheckFqn(t), this._diags, sp);   // 使用位（E0601 / E0606 / E0497）
+    }
+
+    // add-bare-name-ambiguity-diagnostic：源 TypeExpr 形态的歧义判定入口。
+    //
+    // 判定必须知道源码写的是**裸名**还是限定名 —— `A.Foo` 恰恰是用来消歧的写法，对它报歧义
+    // 就是假红，而 resolved 的 `Z42Type` 里没有这个信息，只有 `TypeExpr` 有。故凡是手上有
+    // TypeExpr 的类型引用点都在既有 `_chkTypeRef` 之外**再调一次**本方法。
+    //
+    // 刻意**不**把它塞进 `_chkTypeRef`：那样得改它的签名与 10 个调用点的 span 实参，
+    // 会连带改动既有 access-control 诊断的 span（golden 会跟着漂）。加一条独立调用零影响。
+    public void ChkAmbiguousBareNameT(SymbolTable symbols, TypeExpr src, Span sp) {
+        string name = symbols.FirstAmbiguousBareName(src);   // 含嵌套位置（泛型实参 / 数组元素…）；限定名跳过
+        if (name != "") { this.ChkAmbiguousBareName(symbols, name, sp); }
+        NullableValueTypes.Check(src, symbols, new string[0], 0, this._diags);   // E0476：值类型写 `?`（struct / enum）
+        SymbolCollector.CheckAsyncTypeExpr(this._diags, symbols.ResolveType(src), src, sp);
+    }
+
+    // add-bare-name-ambiguity-diagnostic（E0456）：**非限定**短名同时匹配多个可见 ns 里的类型 → 报歧义。
+    //
+    // 为什么需要：`SymbolTable.Classes` 按裸名单赢家（本地 last-wins / 导入 first-wins），同短名跨 ns
+    // 时**静默择一**，选谁取决于加载顺序。实测三命名空间 fixture：`A.Helper` / `B.Helper` 各有
+    // `Who()`，裸写 `Helper.Who()` 无声输出 "B"、零诊断。C# 在这里报 CS0104。
+    //
+    // 判定（对齐 C#）：
+    //   ① 候选 ns 取自 `SymbolTable.ClassNsAll`（两个生产点在 first-wins 守卫**之外**累积）；
+    //   ② 只算**本 CU 可见**的 ns（using 集 ∪ 本 ns ∪ 全局 ns）——否则「另一个包里也叫 Foo」
+    //      这种完全合法的情况会被判成歧义，那是假红；
+    //   ③ **当前 ns 里的那一份直接胜出**，不算歧义（C# 的「近者优先」）；
+    //   ④ 剩余可见候选 ≥ 2 → 报 E0456。
+    //
+    // 🔴 全局 ns（`""`）必须当作可见，否则漏掉「一份在全局 ns、一份在 using 进来的 ns」这种真歧义。
+    // ⚠️ 判据本身已上移到 `SymbolTable.IsBareNameAmbiguous`（发射端也要用同一口径，见
+    // unify-type-identity-fqn）。此处只在判定为歧义后挑两个 ns 拼消息 —— **别把判据抄回来**。
+    // report-crosspkg-duplicate-function：自由函数调用点的同名判定（三种形状共一个入口）。
+    //
+    // 判据与消息都在 `SymbolTable`（DuplicateFuncPkgMsg / ShadowedImportFuncMsg / AmbiguousFuncNameMsg），
+    // 此处只决定发哪个码。顺序有意义：**同 FQN 的冲突优先于裸名歧义** —— 前者写限定名也没救
+    // （自由函数只有裸名一种写法），后者至少还能靠调整 using 消歧，两者同现时前者才是根因。
+    // harden-crosspkg-gates：**enum 常量读**（`Color.Green`）的来源冲突。
+    //
+    // 为什么单独一条：它绑成 `BoundLitInt`（enum 成员在运行期就是编译期已知的整数），
+    // 压根不经 `_chkTypeRef` —— 而**同名 enum 的成员顺序在两个包里可以不同**，
+    // 于是 `Color.Green` 静默读到另一个包的那个值。这是本族里唯一「静默错**值**」而非
+    // 「静默错**目标**」的形态，实测：两包 `{Red,Green}` / `{Green,Red}` ⇒ 1 vs 0。
+    // enumKey = `EnumTypes` 的键，即 enum 的 FQN（`SymbolTable.EnumKey`）。
+    // `written` = 源码里 enum 类型的写法：全限定（`Ns.Color.Red`）不记「用到 ns」（不需要 using）。
+    public void ChkEnumOrigins(SymbolTable symbols, string enumKey, string written, Span sp) {
+        string ens = symbols.EnumType(enumKey).Namespace;
+        symbols._noteNamedUse(written, ens);   // using-csharp-rules PR-2：enum 常量读（本函数唯一调用点即该绑定点）
+        symbols.NoteDepUse(ens, symbols.ImportedPkgOf(enumKey), enumKey);   // deterministic-zpkg-deps：enumKey 即 FQN
+        // 表达式里读 enum 常量（`Color.Red`）不经过任何类型引用的 choke point，须在这里补判（enumKey 即 FQN）。
+        symbols.ReportTypeOrigin(enumKey, this._diags, sp);
+    }
+
+    // E0497 的自由函数一半（调用 / 方法组引用共用）：自由函数没有 FQN 视图、不进 `ClassPkgAll`，
+    // 归属包按 `ImportedFuncPkgOf` 取。`ns` 为 null（解析不到）时不判。
+    // 自由函数**取引用**（方法组）的绑定点：记用到的 ns（using-csharp-rules PR-2）+ 归属包（deterministic-zpkg-deps）
+    // + E0497。调用走 `ChkFreeFuncOrigins`，两者各有一个绑定点。
+    public void NoteFuncRef(SymbolTable symbols, string name, string ns, Span sp) {
+        symbols.NoteUse(ns);
+        if (ns != null) { symbols.NoteDepUse(ns, symbols.ImportedFuncPkgOf(name, ns), SymbolTable.QualOf(ns, name)); }
+        this.ChkFuncDep(symbols, name, ns, sp);
+    }
+
+    public void ChkFuncDep(SymbolTable symbols, string name, string ns, Span sp) {
+        if (ns == null) { return; }
+        string umsg = symbols.UndeclaredDepPkgMsg(SymbolTable.QualOf(ns, name), symbols.ImportedFuncPkgOf(name, ns));
+        if (umsg != "") { this._diags.Error(DiagnosticCodes.UndeclaredDependency, umsg, sp); }
+    }
+
+    public void ChkFreeFuncOrigins(SymbolTable symbols, string name, Span sp) {
+        string fns = symbols.ResolveFuncNs(name);
+        symbols.NoteUse(fns);   // using-csharp-rules PR-2：自由函数调用（本函数唯一调用点即该绑定点）
+        if (fns != null) { symbols.NoteDepUse(fns, symbols.ImportedFuncPkgOf(name, fns), SymbolTable.QualOf(fns, name)); }   // deterministic-zpkg-deps / precise-pkg-refs
+        string dmsg = symbols.DuplicateFuncPkgMsg(name);
+        if (dmsg != "") { this._diags.Error(DiagnosticCodes.NamespaceCollision, dmsg, sp); return; }
+        string smsg = symbols.ShadowedImportFuncMsg(name);
+        if (smsg != "") { this._diags.Error(DiagnosticCodes.LocalTypeShadowsImport, smsg, sp); return; }
+        string amsg = symbols.AmbiguousFuncNameMsg(name);
+        if (amsg != "") { this._diags.Error(DiagnosticCodes.AmbiguousBareTypeName, amsg, sp); return; }
+        this.ChkFuncDep(symbols, name, fns, sp);
+    }
+}

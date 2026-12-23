@@ -1,0 +1,114 @@
+namespace Z42.Emission;
+
+using Z42.Symbols;
+using Z42.IR;
+
+public sealed partial class ClassDescBuilder {
+    private string _noteUnionFieldStorage(Z42ClassType owner, FieldSymbol field, Z42Type type = null) {
+        string name = PackedUnion.FieldStorageName(owner, field, type);
+        if (name != "") {
+            Z42Type fieldType = type == null ? field.FieldType : type;
+            if (!field.IsStatic && !(fieldType is Z42ArrayType)) { this._g.NoteInlineUnionField(fieldType); }
+            else { this._g.NoteUnionInstance(PackedUnion._elementOrValue(fieldType)); }
+        }
+        return name;
+    }
+
+    private StrMap _importedLayouts;
+
+    internal void EmitImportedLayouts(IIrGenSink sink) {
+        if (this._importedLayouts == null) { return; }
+        foreach (var key in this._importedLayouts.Keys()) {
+            var desc = this._importedLayouts.Get(key) as IrClassDesc;
+            sink.AddClass(desc);
+        }
+    }
+
+    private string _embeddedFieldStorage(string layoutName, string fallback) {
+        if (layoutName == "" || this._g.Layouts == null || !this._g.Layouts.IsStructType(layoutName)) { return fallback; }
+        var host = this._g.Layouts.PreparedUnionHost(layoutName);
+        if (host != null && PackedUnion.HasDependentFields(host.Def, true)) {
+            this._g.NoteInstName(layoutName);
+            return this._g._qLayout(layoutName);
+        }
+        if (!this._g.Layouts.LayoutOf(layoutName).HasTaggedReferences) { return fallback; }
+        Z42Type union = this._g.Layouts.UnionTypeOf(layoutName);
+        if (union != null) { return PackedUnion.ValueStorageName(union); }
+        var owner = this._g.Layouts.OwnerOf(layoutName);
+        if (owner != null && owner.IsImported && owner.GenericParamCount == 0) {
+            // Ship only the nested byte layout. Methods and static state belong to the defining package.
+            if (this._importedLayouts == null) { this._importedLayouts = new StrMap(); }
+            if (!this._importedLayouts.ContainsKey(layoutName)) {
+                var desc = this._instLayoutDesc(layoutName, true);
+                desc.Name = "$embedded." + layoutName;
+                desc.Visibility = 1;
+                this._importedLayouts.Put(layoutName, desc);
+            }
+            return layoutName;
+        }
+        return this._g._qLayout(layoutName);
+    }
+
+    // generic-struct-erased-slot-value-copy：为一个**实例化**造合成类描述符。
+    //
+    // 它不来自任何 `ClassDecl`（实例化没有声明），而是直接从 `StructLayout.LayoutOf(instName)`
+    // 反填：Flags 置 struct 位（bit2）以触发 writer 的 struct 布局块，size / 引用位图取自该实例化的布局。
+    // 字段表按布局的直接字段填（名 + **代换后**的类型名），使反射看到的 `Pair<P2,int>.First` 是 `P2`
+    // 而不是型参 `A`。
+    //
+    // 为什么不直接复用定义那条描述符：定义 `Pair` 的布局里 `First` 是 8 字节句柄，
+    // 而 `Pair<P2,int>` 的是内联字节——两者 size 与引用位图都不同，必须各是一条。
+    //
+    // 布局算不出来（基名不是 struct / 环）→ 返回 null，调用方跳过（保守：退回今天的行为）。
+    internal IrClassDesc _instLayoutDesc(string instName, bool imported = false) {
+        StructLayout ly = this._g.Layouts;
+        if (ly == null) { return null; }
+        // 形态 ②：泛型 **class** 的实例化 —— 合成带**内联布局块**的描述符（P3b 的 bit7），
+        // 使 `CBox<P2>.Item` 真内联进堆对象字节区，而不是存一个栈帧作用域的 arena 句柄（use-after-free）。
+        if (!ly.IsStructType(instName)) { return this._instClassDesc(instName); }
+        StructLayoutInfo li = ly.LayoutOf(instName);
+        if (li.Size == 0 && !ly.IsZeroPayloadStruct(instName)) {
+            return null;
+        }
+        int n = li.FieldCount;
+        IrFieldDesc[] fs = new IrFieldDesc[n];
+        int i = 0;
+        while (i < n) {
+            string fieldType = li.FieldTypeNames[i];
+            if (imported && ly.UnionTypeOf(fieldType) != null) {
+                this._g.NoteInlineUnionField(ly.UnionTypeOf(fieldType));
+            }
+            fs[i] = new IrFieldDesc(li.FieldNames[i], this._instFieldStorage(fieldType));
+            if (li.FieldKinds[i] == StructLeafKind.Struct) { this._g.NoteInstName(fieldType); }
+            i = i + 1;
+        }
+        // 描述符名必须是 **FQ**（与 `_classDesc` 的 `_q(_classIrShortName(c))` 同口径）——运行期
+        // `build_type_registry` 按描述符 name 建键、`resolve_layout` 拿 `struct_alloc` 的 FQ 名去查。
+        // 用短名会**静默 miss**，回落到「只有 size、空引用位图」的兜底布局：零引用叶子的实例化
+        // （`Pair<P2,int>`）恰好照常工作，有引用叶子的（`Pair<P2,string>`）才在写 string 那一刻崩
+        // （`struct ref leaf at byte offset 8 not in type layout`）。**「能跑」曾经掩盖了它。**
+        // 实例化名的基名已是定义的全名（`LayoutKey`），与 `ExprEmitter._qualifyInstName` 同一约定。
+        string fqInst = this._g._qLayout(instName);
+        IrClassDesc cd = new IrClassDesc(fqInst, false, "", fs, n);
+        cd.Flags = 4;   // bit2 = struct → writer 追加 struct 布局块
+        cd.StructSize = li.Size;
+        cd.StructRefOffsets = li.RefLeafOffsets;
+        cd.StructRefKinds = li.RefLeafKinds;
+        cd.StructRefCount = li.RefLeafCount;
+        // symbolic-struct-field-access P2：**实例化也要带逐字段表**（zbc 1.45 的块，
+        // `class_flags2` bit0 gated）。P0（#915）只给上面那条**声明**路径加了这四行，
+        // 这条实例化路径漏了 —— 在 P0 里表是**休眠元数据**、漏了没人看得见；
+        // 接通 P2 之后立刻现形为「field index 0 out of range for struct
+        // `Demo.Pair<int,long>` (0 field(s))」，8 个泛型 e2e 用例全红。
+        //
+        // ⚠️ 同一个位置已经有过同形态的前科（见上方注释：实例化描述符名用短名会静默 miss，
+        // 而「零引用叶子的实例化恰好照常工作」掩盖了它）。**这条路径每加一样东西，
+        // 都要回来问一遍声明路径加了什么。**
+        cd.StructFieldOffsets = li.FieldOffsets;
+        cd.StructFieldSizes = li.FieldSizes;
+        cd.StructFieldKinds = li.FieldKinds;
+        cd.StructFieldCount = li.FieldCount;
+        if (li.FieldCount > 0) { cd.Flags2 = cd.Flags2 | 1; }
+        return !imported && IrGen.DefHasStaticState(ly.OwnerOf(instName)) ? this._instClassDesc(instName, cd) : cd;
+    }
+}

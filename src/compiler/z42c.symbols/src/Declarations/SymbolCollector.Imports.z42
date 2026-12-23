@@ -1,0 +1,236 @@
+namespace Z42.Symbols;
+
+using Z42.Syntax;
+
+public sealed partial class SymbolCollector {
+    // imported 接口骨架 seed（_passClassStubs 前调用；local 同 FQN 接口已由 _passInterfaces 注册，local-wins）。
+    // G18-import：`_passClassStubs` 按作用域判「基类列表里的名字是不是接口」（`InterfaceKeyOf` → `GetInterface`，
+    // 走 FQN），IBasicCollection 等跨包接口此时必须已在 FQN 表里，否则被误当 class base。
+    private void _mergeImportedInterfaces(SymbolTable table, ImportedSymbols imported) {
+        if (imported == null) { return; }
+        string[] ifq = imported.InterfacesByFqn.Keys();
+        int i = 0;
+        while (i < ifq.Length) {
+            if (!table.InterfacesByFqn.ContainsKey(ifq[i])) { table.InterfacesByFqn.Put(ifq[i], imported.InterfacesByFqn.Get(ifq[i])); }
+            i = i + 1;
+        }
+    }
+
+    // Object stub seed（镜像 C# SymbolCollector.CollectClasses）：表里没有 `Std.Object` 时
+    // （本包没自声明、也没从 z42.core 的 TSIG 导入——即不依赖 core 的构建），
+    // 预注册 Object 骨架 + 四协议方法（ToString/Equals/GetHashCode/GetType），使
+    // `obj.GetType()` / 链式 `obj.GetType().BaseType.Name` 在消费端解析出真实返回类型。
+    // 关键：GetType 返回类型解析为 imported `Type` 类（若已在表中），否则 Unknown——
+    // 否则 GetType 返回 Unknown → 链式 getter 退化为 FieldGet → 运行期 FieldGet on Null。
+    // 必须在 imported 类（含 Type）合并入表后调用。本包自声明或已导入真 Object → 跳过；
+    // 骨架没有 `ReferenceEquals` 等静态成员，依赖 core 的包必须拿到导入的那份。
+    //
+    // 🔴 **身份**（enforce-fqn-name-identity A5b）：这个骨架代表的就是 `Std.Object`，
+    // 所以它必须**带着那个命名空间**并进 FQN 视图。此前两样都没有 —— `Z42ClassType` 的
+    // 构造函数把 `Namespace` 默认成 `""`、由**注册方**负责覆写（导入侧就是
+    // `nct.Namespace = em.Namespace`），而本函数从没写过它。
+    //
+    // 后果是同一次构建里 `Object` 有**两个名义身份**（实测，全量 `build stdlib`）：
+    //
+    //   | 形态 | 次数 | 在 `ClassesByFqn` |
+    //   |---|---|---|
+    //   | `fqn=Object`（本骨架） | 4975 | **否** |
+    //   | `fqn=Std.Object`（真·导入的那个） | 887 | 是 |
+    //
+    // 在「FQN 即身份、句柄按对象 intern」的模型下，这两份拿到**不同的 intern id**
+    // ⇒ `_sameRef` 判它们不是同一个类型。B3/B4/B5 建立的整套句柄判定都踩在这上面。
+    // 它同时是 A5b「删短名回落」的**唯一**阻塞：那 4975 次查找的对象连 FQN 都没有，
+    // 任何按 FQN 的解析都够不着它。
+    private void _seedObjectStub(SymbolTable table) {
+        if (table.ClassesByFqn.ContainsKey(PreludeNs.Root() + ".Object")) { return; }   // 本地自声明（z42.core）或已从 core 导入 → 用真的
+        Z42ClassType obj = new Z42ClassType("Object", false, "");   // ⚠️ 第三个参数是 baseName，不是 ns
+        obj.Namespace = PreludeNs.Root();   // ⇒ Fqn() = "Std.Object"，与真正的那份同一身份
+        Z42Type getTypeRet = new Z42UnknownType();
+        Z42ClassType stdType = table.ClassesByFqn.Get(PreludeNs.Root() + ".Type") as Z42ClassType;
+        if (stdType != null) { getTypeRet = stdType; }
+        Z42Type objParam = Z42ClassType.Builtin("object");
+        Z42Type[] noParams = new Z42Type[0];
+        Z42Type[] eqParams = new Z42Type[1]; eqParams[0] = objParam;
+        obj.Methods.Put("ToString", new MethodSymbol("ToString", "public",
+            new Z42FuncType(noParams, 0, Z42ClassType.Builtin("string")), false, "Object", false, null));
+        obj.Methods.Put("Equals", new MethodSymbol("Equals", "public",
+            new Z42FuncType(eqParams, 1, Z42ClassType.Builtin("bool")), false, "Object", false, null));
+        obj.Methods.Put("GetHashCode", new MethodSymbol("GetHashCode", "public",
+            new Z42FuncType(noParams, 0, Z42ClassType.Builtin("int")), false, "Object", false, null));
+        obj.Methods.Put("GetType", new MethodSymbol("GetType", "public",
+            new Z42FuncType(noParams, 0, getTypeRet), false, "Object", false, null));
+        table.ClassesByFqn.Put(obj.Fqn(), obj);
+    }
+
+    // imported 枚举 seed（imported `EnumType.Member` 常量解析；local 同名枚举 local-wins）。
+    // 必须在 typecheck 前进表，否则跨包枚举常量 `GCHandleType.Weak` 绑成 undefined → emit const.null。
+    private void _mergeImportedEnums(SymbolTable table, ImportedSymbols imported) {
+        if (imported == null) { return; }
+        // 三张表的键都是 **FQN**（见 `SymbolTable.EnumKey`）。此前 EnumTypes / EnumConsts 并的是**短名**键，
+        // 同短名不同 ns 的导入 enum 只活一份。
+        //
+        // harden-crosspkg-gates：**导入 enum 的声明 ns** 也要并进来（`EnumTypeNs`）—— 缺它则导入 enum 的
+        // `Z42ClassType.Enum(name)` 恒 Namespace="" ⇒ `Fqn()` 退化成裸名，与 `ClassPkgAll` 里的 `ns.Name`
+        // 对不上 ⇒ **同 FQN 跨包的 enum 在类型注解位一声不吭**（实测：两个包各声明 `Demo.Ns.Color` 且成员顺序
+        // 不同，`Color c = Color.Red;` 零诊断）。补上这张表，既有的 `_chkTypeRefPkg` 自然就点亮了。
+        //
+        // 键序显式排序（加载顺序确定性规则）：StrMap.Keys() 不保证稳定序，而下面是 first-wins。
+        string[] efq = imported.EnumTypeNamesByFqn.Keys();
+        SymbolCollector._sortStrs(efq);
+        int i = 0;
+        while (i < efq.Length) {
+            if (!table.EnumTypes.ContainsKey(efq[i])) {
+                table.EnumTypes.Put(efq[i], "enum");
+                table.NoteEnumKey(efq[i]);
+                int dot = efq[i].LastIndexOf('.');
+                table.EnumTypeNs.Put(efq[i], new StrBox(dot > 0 ? efq[i].Substring(0, dot) : ""));
+                // access-top-scope：导入 enum 的显式 private/protected 以 "imp:" 前缀并入（EnumType()
+                // 合成时据此置 IsImported——private 文件比对恒不中、protected 跨包一律拒，同名 ns 也不放行）。
+                string ivis = imported.EnumTypeVisByFqn.Get(efq[i]) as string;
+                if (ivis != null && ivis != "") { table.EnumTypeVis.Put(efq[i], "imp:" + ivis); }
+            }
+            i = i + 1;
+        }
+        string[] ecs = imported.EnumConsts.Keys();
+        i = 0;
+        while (i < ecs.Length) {
+            if (!table.EnumConsts.ContainsKey(ecs[i])) { table.EnumConsts.Put(ecs[i], imported.EnumConsts.Get(ecs[i])); }
+            i = i + 1;
+        }
+    }
+
+    // 导入的用户 delegate（`ImportedSymbols.DelegatesByFqn`，FQN 键）并进 `Delegates` / `DelegateNs`，与本包 delegate 同表、
+    // 同一套作用域解析（`DelegateKey`）。此前导入侧从不读 delegate ⇒ 依赖包的 delegate 在源码里写不出来（E0443）。
+    // 本包已有同 FQN 的那份胜出（同 enum 的 local-wins）；键序排序消除 StrMap.Keys() 的非确定序。
+    private void _mergeImportedDelegates(SymbolTable table, ImportedSymbols imported) {
+        if (imported == null) { return; }
+        string[] dks = imported.DelegatesByFqn.Keys();
+        SymbolCollector._sortStrs(dks);
+        int i = 0;
+        while (i < dks.Length) {
+            if (!table.Delegates.ContainsKey(dks[i])) {
+                table.Delegates.Put(dks[i], imported.DelegatesByFqn.Get(dks[i]));
+                int dot = dks[i].LastIndexOf('.');
+                table.DelegateNs.Put(dks[i], new StrBox(dot > 0 ? dks[i].Substring(0, dot) : ""));
+                table.NoteDelegateKey(dks[i]);
+            }
+            i = i + 1;
+        }
+    }
+
+    // 就地升序（键量极小；仅为消除 StrMap.Keys() 的非确定序）。
+    private static void _sortStrs(string[] a) {
+        int i = 1;
+        while (i < a.Length) {
+            string cur = a[i];
+            int j = i - 1;
+            while (j >= 0 && a[j].CompareTo(cur) > 0) { a[j + 1] = a[j]; j = j - 1; }
+            a[j + 1] = cur;
+            i = i + 1;
+        }
+    }
+
+    // imported 符号 seed（local stub 已注册的同名跳过，local-wins；镜像 C# MergeImported + 本地覆盖）。
+    // 必须在 _passMembers 前调用：成员（字段/方法签名）类型解析依赖 imported 类已在表中（G18）。
+    [Suppress("style.fnLinesHard", "72 body lines；拆分见 code-organization.md")]
+    private void _mergeImports(SymbolTable table, ImportedSymbols imported) {
+        if (imported == null) { return; }
+        // fix-crosspkg-ns-reachability：依赖契约三件套。必须在本函数**最前**并入——
+        // `CollectAll` 随后就会跑声明位的 `_chkTypeRefT`，那时 E0497 的判据已经要用上了；
+        // 放在后面等于声明位永远不报（而使用位报），是一半生效的门。
+        table.DeclaredDeps = imported.DeclaredDeps;
+        table.SelfPkg = imported.SelfPkg;
+        table.EnforceDeclaredDeps = imported.EnforceDeclaredDeps;
+        table.HasImportedUnions = imported.HasUnions;
+        // 导入类 / 接口并进 FQN 表（本地同 FQN 已由 StubCollector 登记 ⇒ local-wins）。
+        string[] fqk = imported.ClassesByFqn.Keys();
+        int i = 0;
+        while (i < fqk.Length) {
+            if (!table.ClassesByFqn.ContainsKey(fqk[i])) { table.ClassesByFqn.Put(fqk[i], imported.ClassesByFqn.Get(fqk[i])); }
+            i = i + 1;
+        }
+        string[] ifqk = imported.InterfacesByFqn.Keys();
+        i = 0;
+        while (i < ifqk.Length) {
+            if (!table.InterfacesByFqn.ContainsKey(ifqk[i])) { table.InterfacesByFqn.Put(ifqk[i], imported.InterfacesByFqn.Get(ifqk[i])); }
+            i = i + 1;
+        }
+        // add-bare-name-ambiguity-diagnostic：把跨包累积的「短名 → 全部声明 ns」并进符号表。
+        // 注意是**逐 ns 并**而非整表覆盖：本地也可能声明同一短名，两边都要留下。
+        string[] nsk = imported.ClassNsAll.Keys();
+        i = 0;
+        while (i < nsk.Length) {
+            StrBox nb = imported.ClassNsAll.Get(nsk[i]) as StrBox;
+            string[] nss = nb.Value.Split("|");
+            int j = 0;
+            while (j < nss.Length) { table.NoteClassNs(nsk[i], nss[j]); j = j + 1; }
+            i = i + 1;
+        }
+        // enforce-fqn-name-identity 阶段 2：接口版，逐 ns 并（同上，本地也可能声明同名接口）。
+        string[] ink = imported.IfaceNsAll.Keys();
+        i = 0;
+        while (i < ink.Length) {
+            StrBox ib = imported.IfaceNsAll.Get(ink[i]) as StrBox;
+            if (ib != null) {
+                string[] inss = ib.Value.Split("|");
+                int j2 = 0;
+                while (j2 < inss.Length) { table.NoteIfaceNs(ink[i], inss[j2]); j2 = j2 + 1; }
+            }
+            i = i + 1;
+        }
+        // report-crosspkg-duplicate-type：把「FQN → 全部来源包」并进符号表（逐包并，同 ClassNsAll）。
+        // ⚠️ 上面那条 ClassesByFqn 的 local-wins 守卫旁写着「键天然唯一（FQN 不会撞）」——**那句是错的**：
+        // 两个包各声明 `Demo.Ns.Widget` 时键就是撞的，实测（`src/compiler/z42c.pipeline/tests/fixtures/cross-zpkg/dup_fqn_crosspkg/`）
+        // 编译期零诊断、字母序靠前的包赢。这张表就是为了把那件事变成响的错。
+        string[] pkk = imported.ClassPkgAll.Keys();
+        i = 0;
+        while (i < pkk.Length) {
+            StrBox pb = imported.ClassPkgAll.Get(pkk[i]) as StrBox;
+            string[] pps = pb.Value.Split("|");
+            int j = 0;
+            while (j < pps.Length) { SymbolTable.NoteNsInto(table.ClassPkgAll, pkk[i], pps[j]); j = j + 1; }
+            i = i + 1;
+        }
+        // report-crosspkg-duplicate-function：自由函数来源（"ns#pkg"）逐条并入（同 ClassPkgAll）。
+        string[] fok = imported.FuncOriginAll.Keys();
+        i = 0;
+        while (i < fok.Length) {
+            StrBox fb = imported.FuncOriginAll.Get(fok[i]) as StrBox;
+            string[] fos = fb.Value.Split("|");
+            int j = 0;
+            while (j < fos.Length) { SymbolTable.NoteNsInto(table.FuncOriginAll, fok[i], fos[j]); j = j + 1; }
+            i = i + 1;
+        }
+        // 导入自由函数按 FQN 并入。free-function-overloads：键 = `QualOf(ns, RegKey)`，RegKey 无点 ⇒ 末点切出 ns；
+        // 候选分组用符号的**基名**（fsym.Name，loader 已剥 `$`），RegKey 已由 loader 定好 ⇒ AddFunc 按 RegKey-FQN 入表、
+        // 按基名入候选集。Phase 1 无重载 ⇒ RegKey==基名，与旧行为逐字节一致。
+        string[] fns = imported.FunctionsByFqn.Keys();
+        i = 0;
+        while (i < fns.Length) {
+            MethodSymbol ifsym = imported.FunctionsByFqn.Get(fns[i]) as MethodSymbol;
+            int dot = fns[i].LastIndexOf('.');
+            string fnNs = dot < 0 ? "" : fns[i].Substring(0, dot);
+            table.AddFunc(fnNs, ifsym.Name, ifsym, false);
+            i = i + 1;
+        }
+        // add-associated-types PR-1：导入类的 where 约束 seed（跨包约束校验的落地点）。键是类的 FQN。
+        // **只在该 FQN 上登记的确实是导入类时才 seed**：上面的 FQN 视图合并是 local-wins，本地同 FQN 的类若压根
+        // 没有 where 子句，把导入类的约束挂上去会让本地 `Foo<int>` 被拿去校验**另一个包**的 Foo 的约束 → 凭空报错。
+        // ConstraintChecker.Resolve 在 CollectAll **之后**才跑，本地有 where 的类会覆写同键条目，故「本地有 where」
+        // 的情形天然 local-wins，无需在此特殊处理。
+        string[] cks = imported.Constraints.Keys();
+        i = 0;
+        while (i < cks.Length) {
+            string key = cks[i];
+            Z42ClassType owner = table.ClassesByFqn.Get(key) as Z42ClassType;
+            Z42InterfaceType iface = table.InterfacesByFqn.Get(key) as Z42InterfaceType;
+            var constraints = imported.Constraints.Get(key);
+            if (owner != null && owner.IsImported && !table.ClassConstraints.ContainsKey(key)) {
+                table.ClassConstraints.Put(key, constraints);
+            } else if (iface != null && iface.IsImported && !table.InterfaceConstraints.ContainsKey(key)) {
+                table.InterfaceConstraints.Put(key, constraints);
+            }
+            i = i + 1;
+        }
+    }
+}

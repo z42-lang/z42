@@ -1,0 +1,84 @@
+namespace Z42.Emission;
+
+using Z42.Symbols;
+using Z42.Syntax;
+using Z42.IR;
+
+public sealed partial class ClassDescBuilder {
+    internal void AttachTypeParams(IrClassDesc desc, string name, TypeParamList parameters) {
+        if (parameters.Count > 0) {
+            desc.TypeParams = parameters.Names;
+            desc.TypeParamCount = parameters.Count;
+            SymbolTable st = this._scope();
+            ConstraintSet cs = null;
+            if (st != null) {
+                string ck = st.ClassConstraintKey(this._g.Ns, name, parameters.Count);
+                if (st.HasConstraints(ck)) { cs = st.GetConstraints(ck); }
+            }
+            desc.TypeParamConstraints = this._constraintDescs(cs, parameters.Count);
+        }
+    }
+
+    // ConstraintSet（语义侧，八类承载）→ IrConstraintDesc[]（IR 侧，与 zbc flag 位一一对应）。
+    //
+    // add-associated-types PR-1：此前这里**从 AST 重新推导**一遍分类，导致两处硬缺陷——
+    //   ① `!IsType` 的 special 约束（class / struct / enum / new()）**整条丢弃**（无 else 分支）；
+    //   ② base-class 与 interface **混塞进同一个 Interfaces 数组**（`else { ifaces[ifc] = ... }`），
+    //      因为这里没有符号表、区分不了「这个名字是接口还是类」。
+    // 而 ConstraintChecker._fillBundle 早就用 symbols.HasInterface/HasClass 正确分好了类。改为直接
+    // 复用那份结果：writer 与 checker 从此共用**同一个判定**，不可能再漂移；上面两个缺陷一并消失。
+    private IrConstraintDesc[] _constraintDescs(ConstraintSet cs, int tpCount) {
+        IrConstraintDesc[] descs = new IrConstraintDesc[tpCount];
+        int ti = 0;
+        while (ti < tpCount) { descs[ti] = new IrConstraintDesc(); ti = ti + 1; }
+        if (cs == null) { return descs; }
+        int n = tpCount;
+        if (cs.Count < n) { n = cs.Count; }
+        int i = 0;
+        while (i < n) {
+            ConstraintBundle b = cs.Bundles[i];
+            IrConstraintDesc d = descs[i];
+            d.RequiresClass  = b.RequiresClass;      // bit0
+            d.RequiresStruct = b.RequiresStruct;     // bit1
+            // 加载器按全限定定义名查类型注册表。保留实参，供反射及跨包编译校验。
+            if (b.HasBaseClass) { d.BaseClass = b.BaseClassName; }
+            d.TypeParamRefs = b.TypeParamRefs;
+            d.RequiresCtor = b.RequiresCtor;         // bit4
+            d.RequiresEnum = b.RequiresEnum;         // bit5
+            if (b.HasFuncType) {
+                var sig = b.FuncType as Z42FuncType;
+                d.FuncParamTypes = new string[sig.ParamCount];
+                for (int j = 0; j < sig.ParamCount; j = j + 1) {
+                    d.FuncParamTypes[j] = LayoutKey.Of(sig.ParamTypes[j]);
+                }
+                d.FuncReturnType = LayoutKey.Of(sig.Ret);
+            }
+            if (b.InterfaceCount > 0) {
+                d.Interfaces = new string[b.InterfaceCount];
+                d.InterfaceCount = b.InterfaceCount;
+                for (int j = 0; j < b.InterfaceCount; j = j + 1) {
+                    var template = b.ConstructedInterfaces[j];
+                    d.Interfaces[j] = template == null ? b.InterfaceNames[j] : LayoutKey.Of(template);
+                }
+            }
+            // 关联类型绑定（zbc 1.42，assoc-type-crosspkg）：`where T:IEnum<Item=int>` → bit7 承载。
+            if (b.AssocBindingCount > 0) {
+                d.AssocBindingNames = b.AssocBindingNames; d.AssocBindingTypeNames = b.AssocBindingTypeNames;
+                d.AssocBindingCount = b.AssocBindingCount;
+            }
+            i = i + 1;
+        }
+        return descs;
+    }
+
+    internal void FillMethodConstraints(IrFunction function, MethodDecl decl, SymbolTable symbols) {
+        IrConstraintDesc[] descs = this._methodConstraintDescs(decl, symbols);
+        if (descs.Length > 0) { function.TypeParamConstraints = descs; }
+    }
+
+    private IrConstraintDesc[] _methodConstraintDescs(MethodDecl decl, SymbolTable symbols) {
+        ConstraintSet constraints = symbols.MethodConstraintsOf(decl);
+        if (constraints == null || !constraints.AnyNonEmpty()) { return new IrConstraintDesc[0]; }
+        return this._constraintDescs(constraints, decl.TypeParams.Count);
+    }
+}

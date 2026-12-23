@@ -16,6 +16,10 @@
 
 ## 二、编译器（`src/compiler/`）
 
+- **入口与目录**：将包的主要调用入口放在 `src/` 根目录，按职责组织实现。只有一个文件的目录优先合入相邻模块，独立契约、生成代码等有明确边界时可以保留。移动入口时同步核对 README、脚本、路径选测和跨版本基线读取。
+- **命名与拆分**：名称说明处理对象和行为，成对的读写类型共用格式名，如 `ZsymReader` / `ZsymWriter`。上下文已明确时省去重复前缀。按职责拆分大类，分部文件保留类型名前缀，入口保留编排与共享状态。检查分部类字段初始化和自举结果。
+- **接口与可见性**：按调用方需要定义契约，跨包提供稳定入口，包内协作优先用 `internal` 或 `private`。收窄前检查工具链、插件和种子 SDK 调用。只有一个实现且没有替换需求时，直接使用具体类型。
+
 - **只用种子可编译的语言子集**：沿用[编译器自举 · 受限写法约定](../../internals/src/compiler/self-hosting.md)，不引入临时绕过或未经评估的依赖；确需新语言能力时先按 workflow 取得方案授权，再按 [bootstrap-and-formats.md](bootstrap-and-formats.md) 分阶段引入。
 - **编译器零 `extern` / `[Native]`**：`src/compiler/**` 不直接绑 VM builtin，所需能力调 `z42.core`（或独立非必需库）的公开 API；缺原语先在 core 补齐（见[包划分 · extern 落点](../../internals/src/stdlib/organization.md#extern-落点只有两处)）。
 - **Parser 遇错不抛异常**：记录诊断后继续解析。错误码集中登记（见[错误码体系](../../internals/src/compiler/error-codes.md)），消息面向语言使用者，不暴露内部符号名。

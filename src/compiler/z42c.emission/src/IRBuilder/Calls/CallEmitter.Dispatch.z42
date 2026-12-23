@@ -1,0 +1,144 @@
+namespace Z42.Emission;
+
+using Z42.Semantics;
+using Z42.Symbols;
+using Z42.IR;
+
+public sealed partial class CallEmitter {
+    // struct 接收者是值句柄，无虚表。实参中的结构体需要按值复制。
+    private TypedReg _emitStructCall(BoundCall c) {
+        // A closed, statically identical pair already has the identity check
+        // that boxed equality would perform. A local receiver read cannot
+        // mutate the argument between evaluation and comparison.
+        if (this._isImportedStructEquals(c)) {
+            Z42Type receiverType = c.Receiver.Type();
+            if (c.MethodName == "Equals$1$synth" && c.Args[0] is BoundBox arg
+                && c.Receiver is BoundIdent receiver && this._ctx.Locals.ContainsKey(receiver.Name)
+                && !this._ee._hasTypeParam(receiverType) && this._ee._isBlobStruct(arg.E.Type())
+                && this._ee._rtArgName(receiverType) == this._ee._rtArgName(arg.E.Type())) {
+                TypedReg other = this._ee.Emit(arg.E);
+                TypedReg recv = this._ee.Emit(c.Receiver);
+                TypedReg eq = this._ctx.Alloc(IrType.Bool);
+                this._ctx.Emit(new BuiltinInstr(eq, "__struct_eq_same_type", new TypedReg[] { recv, other }, 2));
+                return eq;
+            }
+            return this._emitBoxedStructObjectCall(c, "Equals");
+        }
+        // fix-value-type-object-methods 阶段2：struct **未自声明**的 Object 方法（ToString /
+        // GetHashCode / Equals）→ `__box_struct` 装箱 receiver + VCall，命中 runtime 装箱-struct
+        // Object 协议（exec_vcall.rs：ToString→短类型名 / GetHashCode→FNV / Equals→Std.Object）。
+        // 否则（record 合成 / 用户覆写，ChainHasMethod=true）走下方静态 Call，保各自语义不被拦。
+        bool objectMethod = this._isBoxedObjectMethod(c.MethodName, c.ArgCount);
+        if (objectMethod && !this._ctx.ChainHasMethod(c.OwnerClass, c.MethodName)) {
+            // add-struct-value-eq-fastpath：Equals/GetHashCode 的**静态类型位点**不再装箱走
+            // vcall——语义与合成 Equals$1（`other is P ? eq : false`）/ FNV 哈希逐位相同，
+            // 但零堆分配（实参为异型值/null 时编译期已可判 false）。ToString 保持装箱协议
+            //（短类型名兜底与 record/用户覆写的候选查找都在 vcall 侧）。含浮点布局的 Equals
+            // 走内联 is+AsCast+逐叶（浮点 Eq 语义 ±0/NaN 与按位比较不等价）。
+            // ⚠️ 须再判 StructDeclaresMethod：ChainHasMethod 对 **imported 类刻意恒 false**
+            //（反劫持守卫）——跨包 struct 自带用户 Equals/GetHashCode（如 Std.Guid）时，
+            // 没有这条就会把用户实现劫持进快路（Equals 语义被替换成 blob 比较）。
+            if (c.MethodName == "Equals" && c.ArgCount == 1
+                && !this._ctx.StructDeclaresMethod(c.Receiver.Type(), "Equals")) {
+                return this._emitStructEqualsFast(c);
+            }
+            if (c.MethodName == "GetHashCode" && c.ArgCount == 0
+                && !this._ctx.StructDeclaresMethod(c.Receiver.Type(), "GetHashCode")) {
+                TypedReg harg = this._ee._emitStructReceiver(c.Receiver, false);
+                TypedReg hdst = this._ctx.Alloc(this._ctx.ToIrType(c.Type()));
+                TypedReg[] ha = new TypedReg[1]; ha[0] = harg;
+                this._ctx.Emit(new BuiltinInstr(hdst, "__struct_hash_code", ha, 1));
+                return hdst;
+            }
+            return this._emitBoxedStructObjectCall(c, c.MethodName);
+        }
+        TypedReg[] sargs = this._emitArgs(c.Args, c.ArgCount, c.Receiver);
+        // Object-protocol overrides operate on the array element's value snapshot.
+        TypedReg srecv = objectMethod ? this._ee.Emit(c.Receiver) : this._ee._emitStructReceiver(c.Receiver);
+        string sname = this._ee._blobStructName(c.Receiver.Type());
+        string fqm = this._ctx.QualifyLayout(sname) + "." + c.MethodName;
+        if (c.MethodTypeArgCount > 0 && c.Receiver.Type() is Z42InstantiatedType inst) {
+            string declaration = inst.Def.Fqn() + "." + c.MethodName;
+            if (this._needsUnionBody(declaration)) { fqm = declaration; }
+        }
+        if (this._needsUnionBody(fqm)) {
+            return this._emitCallSretAwareG(this._specializeGenericBody(fqm, c), srecv, sargs, c.ArgCount,
+                c.Type(), this._methodTypeArgNames(c), c.MethodTypeArgCount);
+        }
+        return this._emitCallSretAware(fqm, srecv, sargs, c.ArgCount, c.Type());
+    }
+
+    // 委托没有虚表，窄基元的运行期表示又无法辨别原始位宽。只在目标明确时直呼。
+    private string _narrowTarget(BoundCall c) {
+        if (this._ee._isDelegateFamilyRecv(c.Receiver.Type())) {
+            string target = this._ctx.NarrowDelegateBaseTarget(c.MethodName);
+            if (target != "") { return target; }
+        }
+        if (this._ee._isBlobStruct(c.Type())) { return ""; }
+        return this._ctx.NarrowPrimTarget(c.Receiver.Type(), c.MethodName);
+    }
+
+    // 空目标保留虚派发。接口槽、虚方法重写和导入包中的 Object 协议方法依赖运行期类型。
+    private string _directTarget(BoundCall c) {
+        Z42Type type = c.Receiver.Type();
+        if (type is Z42InterfaceType) { return ""; }
+        if (c.Receiver is BoundIdent self && self.Name == "this" && c.IfaceSlot == "" && c.OpenIfaceSlot == null) {
+            string direct = this._ctx.PrivateThisTarget(type, c.MethodName, c.ArgCount);
+            if (direct != "") {
+                return this._needsUnionBody(direct) ? this._specializeGenericBody(direct, c) : direct;
+            }
+        }
+        if (this._ctx.DevirtEnabled() && !this._ee._castUnknownChain(c.Receiver)) {
+            Z42ClassType sealedReceiver = this._ctx.DevirtReceiverClass(type);
+            if (sealedReceiver != null) {
+                string target = this._ctx.ResolveSealedTarget(sealedReceiver, c.MethodName, c.ArgCount, sealedReceiver.IsSealed);
+                if (target != "") {
+                    return this._needsUnionBody(target) ? this._specializeGenericBody(target, c) : target;
+                }
+            }
+        }
+        // 依赖包捷径仅适用于确定的外部非虚方法。按接收者及注册键匹配，避免同名方法劫持。
+        if (this._ctx.Deps == null || this._ctx.ChainHasMethod(c.OwnerClass, c.MethodName)
+            || this._ctx.ReceiverMethodIsVirtual(type, c.MethodName) || this._ctx.IsLocalReceiver(type)
+            || this._isObjectVirtualName(c.MethodName)) { return ""; }
+        Z42ClassType owner = this._ctx.DevirtReceiverClass(type);
+        if (owner == null) { owner = this._ctx.ImportedPrimWrapperClass(c.OwnerClass); }
+        return owner == null ? "" : this._ctx.ResolveSealedTarget(owner, c.MethodName, c.ArgCount, true);
+    }
+
+    private TypedReg _dispatchInstance(BoundCall c, TypedReg recv, TypedReg[] args) {
+        string narrow = this._narrowTarget(c);
+        if (narrow != "") {
+            TypedReg[] full = CallPlan.Arguments(recv, args, c.ArgCount, null);
+            TypedReg dst = this._ctx.Alloc(this._ctx.ToIrType(c.Type()));
+            this._ctx.Emit(new CallInstr(dst, narrow, full, full.Length));
+            return dst;
+        }
+        string specSret = this._specSretName(c);
+        bool retStruct = specSret != "" || this._ee._isBlobStruct(c.Type());
+        TypedReg sretH = null;
+        if (retStruct) {
+            Z42Type resultType = specSret != "" ? c.InstRetType : c.Type();
+            sretH = this._allocReturnSlot(resultType, specSret);
+        }
+        // 未解析的强转链由运行时决定返回类型。
+        int itag = this._ctx.ToIrType(c.Type());
+        if (this._ee._castUnknownChain(c.Receiver)) { itag = IrType.Unknown; }
+        string target = this._directTarget(c);
+        if (target == "" && c.MethodTypeArgCount == 0 && !retStruct && c.OpenIfaceSlot == null) {
+            if (c.IfaceSlot != "") {
+                target = this._ctx.FreshTarget(recv, c.IfaceSlot, c.ArgCount, true);
+                if (target == "") { this._ctx.RecordSlotCall(); }
+            } else if (c.ArgCount == 0 && c.MethodName.StartsWith("get_")) {
+                // A computed property binds as a method call, not a field access.
+                target = this._ctx.FreshTarget(recv, c.MethodName, 0, false);
+            }
+        }
+        TypedReg result = this._ctx.Alloc(retStruct ? IrType.Void : itag);
+        string method = target == "" ? this._vcallName(c) : "";
+        string[] types = c.MethodTypeArgCount > 0 ? this._methodTypeArgNames(c) : null;
+        this._ctx.Emit(CallPlan.Instance(result, recv, target, method, args, c.ArgCount,
+            sretH, types, c.MethodTypeArgCount));
+        return retStruct ? sretH : result;
+    }
+}

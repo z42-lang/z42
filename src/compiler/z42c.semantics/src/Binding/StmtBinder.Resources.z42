@@ -1,0 +1,108 @@
+namespace Z42.Semantics;
+
+using Z42.Syntax;
+using Z42.Core;
+using Z42.Symbols;
+
+public sealed partial class StmtBinder {
+    // `using` 语句的降糖（add-using-statement 批 3）。照 `_bindForeachEnumerable` 的路子：
+    // **binder 脱糖成既有 AST 再喂回 `_bindStmt`** ⇒ 零新 Bound 节点、零新 emitter、零新 IR 指令，
+    // 白拿既有 try/finally 栈对五条退出路径（正常落出 / return / break / continue / throw）的覆盖。
+    //
+    //   using (E) { B }        ⇒ { var __u_N = E;  try { B } finally { if (__u_N != null) { __u_N.Dispose(); } } }
+    //   using (T v = E) { B }  ⇒ { T v = E;        try { B } finally { if (v != null) { v.Dispose(); } } }
+    //   using var v = E; 之后  ⇒ { var v = E;      try { <该语句之后的全部兄弟语句> } finally { … } }
+    //
+    // `rest` = 简化形态要收进 try 体的「后续兄弟语句」（由 `_bindBlock` 传入）；块形态传 `us.Body`。
+    //
+    // 🔴 **判定是名义的**（User  裁 D3-1）：目标类型的**接口闭包**里必须有
+    // `Std.IDisposable`。这与 foreach 的判据**刻意不同源** —— foreach 是鸭子类型（形状匹配
+    // `Dispose` 成员），`using` 对齐 C# 取名义。别把这看成漏改：两处注释都写明了。
+    // 闭包判据复用 `symbols.Implements`（沿 `BaseName` 链 + 接口 BFS 上溯父接口），
+    // 不另写一份 —— `class A : B` 而 `B : IDisposable` 时 `A` 也可 dispose。
+    private BoundStmt _bindUsing(UsingStmt us, Stmt rest, TypeEnv env, Z42Type ret) {
+            Span sp = us.Span;
+            bool isScopeBlock = (us.Init is IdentExpr) && (us.Init as IdentExpr).Name == "$scope_init";
+            string scopeName = "";
+            if (isScopeBlock) {
+                Expr taskType = new MemberExpr(new MemberExpr(new IdentExpr("Std", sp), "Threading", sp), "Task", sp);
+                Expr scopeCall = new CallExpr(new MemberExpr(taskType, "Scope", sp), new Expr[0], 0, sp);
+                scopeName = "$scope_" + this._tc._scopeSeq.ToString();
+                this._tc._scopeSeq = this._tc._scopeSeq + 1;
+                us = new UsingStmt(true, us.Type, scopeName, scopeCall, false, us.Body, sp);
+            }
+            TypeEnv uScope = env.PushScope();
+            int diagMark = this._tc._diags.Count();
+            int seqMark = this._tc._awaitSeq;
+            BoundExpr uInit = this._tc._expr._bindExpr(us.Init, uScope);
+            Z42Type rt = uInit.Type();
+            bool isAsyncDisp = AsyncSemantics.HasAsyncDispose(uScope.Symbols, rt);
+            if (isAsyncDisp || AsyncSemantics.HasZeroArgSyncCancel(uScope.Symbols, rt)) {
+                this._tc._diags.TruncateTo(diagMark);
+                this._tc._awaitSeq = seqMark;
+                return AsyncSemantics.BindShieldedUsing(this._tc, us, rest, env, ret, rt, isAsyncDisp);
+            }
+            if (!StmtBinder._isDisposable(uScope.Symbols, rt)) {
+                this._tc._diags.Error(DiagnosticCodes.UsingTargetNotDisposable,
+                    "`using` requires a type that implements `Std.IDisposable`, but `"
+                    + rt.Name() + "` does not — declare `: IDisposable` on it (a `Dispose()` method alone is not enough)",
+                    sp);
+            }
+            // 资源变量：有声明且非丢弃符 `_` 就用用户的名字/类型，否则合成唯一局部名（span 起始偏移唯一化，防嵌套/多个 `using var _ =` 撞槽）。
+            TypeExpr rty = us.HasDecl ? us.Type : new NamedType("var", new TypeExpr[0], 0, sp);
+            string rname = (us.HasDecl && us.Name != "_") ? us.Name : ("__u_" + sp.Start.ToString());
+            VarDeclStmt declR = new VarDeclStmt(rty, rname, us.Init, sp);
+            this._tc._usingResourceDecl = declR;
+            // finally { if (r != null) { r.Dispose(); } }（值类型永不为 null，直接 r.Dispose()，免触发 E0483）
+            //
+            // 引用类型 null 判是**必须**的（C# 口径「null 则跳过 Dispose」）：少了它，`using (MaybeNull())`
+            // 会在 finally 里空引用崩，而那会**盖掉 try 体里的真异常** —— 比泄漏更难查。
+            Expr disposeCall = new CallExpr(new MemberExpr(new IdentExpr(rname, sp), ProtocolNames.Dispose, sp), new Expr[0], 0, sp);
+            Stmt[] dstmts = new Stmt[1];
+            dstmts[0] = new ExprStmt(disposeCall, sp);
+            Stmt disposeBlock = new BlockStmt(dstmts, 1, sp);
+            Stmt fin = disposeBlock;
+            if (!TypeFacts.IsNonNullableValueType(rt)) {
+                Expr notNull = new BinaryExpr("!=", new IdentExpr(rname, sp), new NullLitExpr(sp), sp);
+                fin = new IfStmt(notNull, disposeBlock, false, disposeBlock, sp);
+            }
+            Stmt tryStmt = new TryCatchStmt(rest, new CatchClause[0], 0, true, fin, sp);
+            Stmt[] blockStmts = new Stmt[2];
+            blockStmts[0] = declR;
+            blockStmts[1] = tryStmt;
+            Stmt block = new BlockStmt(blockStmts, 2, sp);
+            return this._bindStmt(block, env, ret);
+    }
+
+    // 名义判定：`t` 的接口闭包里有 `Std.IDisposable` 吗。
+    // 判据不足（型参 / Unknown / 错误类型）时**返回 true**（保守放行）——与 `ForeachProtocol._hasDispose`
+    // 同一口径：宁可漏报一次，也不要对着一个本来就没解析出来的类型再叠一条误报。
+    // 🔴 **两种拼写都要认**：本包类的 `InterfaceNames` 存的是**源码里写的短名**（`IDisposable`），
+    // 而**导入**类的存的是 **FQ 名**（`Std.IDisposable`）——`ExportedTypes.z42:155` 明写「名字形态是
+    // FQ，与 `IrClassDesc.Interfaces` 一致（zbc 1.20 起）」。只比短名的话，跨包用 `using` 会对
+    // 每一个 stdlib 资源类型误报 E0498（实测：`TextReader` 明明声明了 `: IDisposable` 也被拦）。
+    private static bool _implementsDisposable(SymbolTable symbols, string typeName) {
+        if (symbols.Implements(typeName, ProtocolNames.IDisposable)) { return true; }
+        return symbols.Implements(typeName, "Std." + ProtocolNames.IDisposable);
+    }
+
+    private static bool _isDisposable(SymbolTable symbols, Z42Type t) {
+        if (t == null) { return true; }
+        if (t is Z42UnknownType) { return true; }
+        if (t is Z42InterfaceType) {
+            // 🔴 **接口那条线不能用 `Implements`**：它从 `this.Classes.Find(cur)` 起步、只沿**类**的
+            // `BaseName` 链走 ⇒ 第一个参数是接口名时直接落空（`IRes : IDisposable` 上的
+            // `using` 会被误报 E0498）。
+            // interface-assignability：改走与其余消费点同一个出口。这里原本是全仓**唯一**绕过了
+            // 那个洞的地方（手写「先比名字、再 `InterfaceDerivesFrom`、两种拼写都认」），现在
+            // 那三件事都在 `IsInterfaceSubtypeByName` 里，本函数不必再自带一份。
+            if (InterfaceClosure.IsInterfaceSubtypeByName(symbols, t as Z42InterfaceType, ProtocolNames.IDisposable)) { return true; }
+            return InterfaceClosure.IsInterfaceSubtypeByName(symbols, t as Z42InterfaceType, "Std." + ProtocolNames.IDisposable);
+        }
+        if (t is Z42InstantiatedType) {
+            return StmtBinder._implementsDisposable(symbols, (t as Z42InstantiatedType).Def.Name());
+        }
+        if (t is Z42ClassType) { return StmtBinder._implementsDisposable(symbols, t.Name()); }
+        return true;
+    }
+}
