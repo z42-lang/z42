@@ -48,10 +48,29 @@ long _exerciseSharedClients(string entry, string lib) {
     var b = AssemblyLoadContext.CreateCollectible("client-b");
     try {
         long id = _bindSharedPlugins(entry, lib, a, b);
+        GC.ForceCollect();
+        string[] paths = AssemblyLoadContext.GetUnloadPaths(id);
+        // Other host roots may exhaust the node budget after both clients were found.
+        Assert.True(paths.Length == 2 || (paths.Length == 3 && paths[2] == "Truncated"));
+        bool first = false;
+        bool second = false;
+        foreach (string line in paths) {
+            if (line == "Truncated") { continue; }
+            Assert.True(line.StartsWith("dependency demo.privateversion.zpkg from "));
+            Assert.True(line.Contains("package=\"demo.isolated\""));
+            Assert.True(line.Contains("to [context=" + id.ToString() + ", assembly="));
+            Assert.True(line.Contains("name=\"shared\" package=\"demo.privateversion\" version=\"1.10.0\""));
+            if (line.Contains("name=\"client-a\"")) { first = true; }
+            if (line.Contains("name=\"client-b\"")) { second = true; }
+        }
+        Assert.True(first && second);
+        Assert.Equal("Truncated", AssemblyLoadContext.GetUnloadPaths(id, 1)[1]);
         a.Unload();
         GC.ForceCollect();
         string[] path = AssemblyLoadContext.GetUnloadPath(id);
         Assert.True(path[0].Contains("dependency demo.privateversion.zpkg"));
+        Assert.True(path[0].Contains("name=\"client-b\""));
+        Assert.True(path[0].Contains("from [context=" + b.Id.ToString() + ", assembly="));
         _invokeRetainedDependency(b);
         return id;
     } finally {

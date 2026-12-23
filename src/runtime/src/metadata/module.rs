@@ -25,6 +25,11 @@ pub(crate) struct PrivateLinkage {
     pub(crate) checked: parking_lot::Mutex<rustc_hash::FxHashSet<usize>>,
 }
 
+pub(crate) enum PrivateReference<'a> {
+    Field(&'a str),
+    Dependency(&'a str, AssemblyId),
+}
+
 impl PrivateLinkage {
     pub(crate) fn read(&self, name: &str) -> Option<Value> {
         self.fields.lock().get(name).copied()
@@ -57,12 +62,12 @@ impl PrivateLinkage {
             || self.imports.needs_tracing(marked)
     }
 
-    pub(crate) fn visit_references(&self, visit: &mut dyn FnMut(&str, &Value)) {
+    pub(crate) fn visit_references(&self, visit: &mut dyn FnMut(PrivateReference<'_>, &Value)) {
         let fields = self.fields.lock();
         self.imports.visit_references(visit);
         for name in &self.references {
             let value = &fields[name];
-            if !matches!(value, Value::Null) { visit(name, value); }
+            if !matches!(value, Value::Null) { visit(PrivateReference::Field(name), value); }
         }
     }
 

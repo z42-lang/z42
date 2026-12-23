@@ -255,11 +255,15 @@ void test_private_static_references() {
         Assert.Equal("Active", AssemblyLoadContext.GetUnloadDiagnostics(pair.First));
         string[] active = AssemblyLoadContext.GetUnloadPath(pair.Second);
         Assert.True(active[0].Contains("StaticField PrivateDemo.Entry.last"));
+        Assert.True(active[0].Contains("[context=" + pair.First.ToString() + ", assembly="));
+        Assert.True(active[0].Contains("name=\"same\" package=\"private.demo\""));
         _keepRetainedPair(pair);
         GC.ForceCollect();
         string[] paths = AssemblyLoadContext.GetUnloadPaths(pair.Second);
         Assert.True(paths[0].Contains("HostRoot.Saved"));
         Assert.True(paths[0].Contains("StaticField PrivateDemo.Entry.last"));
+        Assert.True(paths[0].Contains("[context=" + pair.First.ToString() + ", assembly="));
+        Assert.True(paths[0].Contains("name=\"same\" package=\"private.demo\""));
         HostRoot.Saved = null;
         GC.ForceCollect();
         Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.First));

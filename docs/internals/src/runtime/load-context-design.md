@@ -191,8 +191,10 @@ context 自己 arena 内的缓存随 arena 整丢，无所谓；跨 context / �
 > **已泛化实现**：本节的「保留根诊断」不绑定 AssemblyLoadContext，做成**通用**
 > `Std.Diagnostics.Heap`（任意对象）——见 [`docs/internals/src/runtime/heap-diagnostics.md`](heap-diagnostics.md)。
 > 已实现**第 2 层堆路径路线的 L1（直接引用者）+ L2（保留根，类别级）**（按需反向图堆扫描 + 触发 GC 保准）；
-> [卸载路径查询](load-context.md#查询阻止卸载的引用链)按上下文 ID 从根正向查找一条最短路径，
-> 可定位静态字段。通用多路径、栈帧名和第 1 层框架边常驻注册仍待实施。
+> [卸载路径查询](load-context.md#查询阻止卸载的引用链)按上下文 ID 从根正向查找最短路径。
+> ALC 多路径查询可区分栈帧、私有静态字段和共享依赖绑定。遍历时只记录引用类别、名称和程序集编号，
+> 注册表遍历结束后才为命中路径补充上下文名及入口清单信息。查询返回的文本不持有程序集对象。
+> 第 1 层框架边常驻注册仍待实施。
 
 ### 为何 z42 能、.NET 不能
 z42 **自有 GC**：可达性扫描时能记录"引用从哪来"；.NET GC 不暴露 root 来源，用户只能外部 profiler 硬挖。z42 做成内建、context-aware。

@@ -40,6 +40,8 @@ public sealed class AssemblyLoadContext {
     private static extern string[] FindUnloadPath(long id, int maxNodes);
 
     /// 每个根返回一条最短引用链。共享对象经不同静态字段到达时分别列出。
+    ///
+    /// 共享依赖绑定显示请求方和提供方，插件静态字段显示所属上下文和程序集。
     /// 结果只含文本。超出路径或节点预算时追加 "Truncated"。
     public static string[] GetUnloadPaths(long id, int maxPaths = 16, int maxNodes = 100000) {
         return AssemblyLoadContext.FindUnloadPaths(id, maxPaths, maxNodes);

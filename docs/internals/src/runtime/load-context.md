@@ -435,7 +435,8 @@ if (formatter != null) {
   可能存活到下一次 major GC。
 
 `GetUnloadPath` 和 `GetUnloadPaths` 会将活动插件的静态字段标为根，例如
-`StaticField Demo.Entry.last [context=1, assembly=2]`。当该插件也请求卸载时，
+`StaticField Demo.Entry.last [context=1, assembly=2] name="client" package="demo" version="1.0.0"`。
+当该插件也请求卸载时，
 只有从其他根到达它的引用链才能继续经过这个字段。
 
 ### 插件发现与执行
@@ -537,6 +538,20 @@ try {
 多路径查询按根类别、根对象和访问对象去重，两个根走到同一个对象时分别计入预算。
 同一根上的多条分支只取一条最短路径。同一对象的静态字段别名和匹配的栈帧分别列出。
 达到节点或路径上限且有未检查项时，末尾附加 `Truncated`。查询暂停 VM，宜按需诊断。
+
+共享契约无法回收时，先用契约所属上下文的编号查询 `GetUnloadPaths(id)`。例如下面这条路径
+表示 `client-b` 加载的 `demo.isolated` 仍然绑定着 `shared` 中的契约。
+
+```text
+dependency demo.privateversion.zpkg from [context=4, assembly=8] name="client-b" package="demo.isolated" version="0.1.0" to [context=5, assembly=6] name="shared" package="demo.privateversion" version="1.10.0" -> Std.Reflection.Assembly -> Assembly
+```
+
+- `dependency` 表示已发布的共享依赖绑定。`from` 指向请求方，`to` 指向契约提供方。两个客户端
+  共享同一程序集对象时仍分别列出。清理缓存不会解除绑定，需要让相应客户端结束使用并卸载。
+- `StaticField` 表示静态字段。插件字段附带所属上下文和程序集信息，宿主字段保留原有名称。
+  同名上下文以编号区分。包名和版本取自入口清单，缺失时省略。
+- `Truncated` 仅表示搜索未完成。此前返回的路径有效，排查其他来源时可调大预算。
+  保留这些诊断字符串不会阻止回收。
 
 ```z42
 var context = plugin.LoadContext;
