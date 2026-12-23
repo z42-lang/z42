@@ -9,7 +9,7 @@ using Z42.Emission;
 public static partial class PackageCompile {
     // 只回填本轮选中的原始 CU，快照则覆盖生成 CU 在内的整个包。
     // using 检查和 analyzer 诊断每轮重发，必须在它们合入前取快照，否则下次命中会重复打印。
-    private static CuDiagSnapshot[] _restoreAndSnapshot(CompileInputs inp, CompiledModuleZ[] cms,
+    private static CuDiagSnapshot[] _restoreAndSnapshot(CompileInputs inp, CompiledModule[] cms,
                                                         IrModule[] selected, int unitCount) {
         PackageCompile._backfillCached(cms, selected, inp);
         CuDiagSnapshot[] snap = new CuDiagSnapshot[unitCount];
@@ -19,7 +19,7 @@ public static partial class PackageCompile {
         return snap;
     }
 
-    private static void _backfillCached(CompiledModuleZ[] cms, IrModule[] cachedMods, CompileInputs inp) {
+    private static void _backfillCached(CompiledModule[] cms, IrModule[] cachedMods, CompileInputs inp) {
         if (cachedMods != null && inp.CachedMetas != null) {
             int ci = 0;
             while (ci < inp.SrcCount) {
@@ -37,7 +37,7 @@ public static partial class PackageCompile {
     }
 
     // ── ⑥ 诊断收口：三源合入 + 零发现判红（E0496）──────────────────────────────────
-    private static void _mergePhaseDiags(CompilationUnit[] cus, CompiledModuleZ[] cms, int srcCount,
+    private static void _mergePhaseDiags(CompilationUnit[] cus, CompiledModule[] cms, int srcCount,
                                          CompileInputs inp, FrontLineResult fl, DiagnosticBag genDiags) {
         // PR4a：generator 引擎的护栏诊断（越界 Replace/Augment，E0448）合入首模块 → Error 增 ErrorCount 拦编译。
         if (genDiags.Count() > 0 && cms.Length > 0) { PackageCompile._mergeDiags(cms[0], genDiags); }
@@ -99,7 +99,7 @@ public static partial class PackageCompile {
     // ⚠️ 外层递增必须是 `ci2 = ci2 + 1`：拆分前这里写作 `ci2 = ci + 1`，而 z42 局部是函数级
     // 槽位——`ci` 是上面 cached 回填循环的残留值（= inp.SrcCount）⇒ 增量路径（cachedMods 非
     // null）下除首个 CU 外整段跳过、E0494 漏检。
-    private static void _checkUsingNamespaces(CompilationUnit[] cus, CompiledModuleZ[] cms, int srcCount,
+    private static void _checkUsingNamespaces(CompilationUnit[] cus, CompiledModule[] cms, int srcCount,
                                               DepScanResult scan, CompileInputs inp) {
         if (scan != null) {
             int knownCap = scan.NsCount + srcCount;

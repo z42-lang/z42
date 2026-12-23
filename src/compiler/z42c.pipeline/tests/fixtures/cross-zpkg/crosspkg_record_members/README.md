@@ -10,7 +10,7 @@
 `ConstructTyper._bindWith` 与 `PatternBinder._bindPositional` 以 `!Z42ClassType.IsRecord` 为拒绝条件
 （`E0402: \`with\` requires a record type` / `positional pattern requires a record type`）。
 本地类的 `IsRecord` 由 `StubCollector._putClassStub` 写入；导入类须经 `CLASS_FLAG_RECORD`（zbc TYPE Flags bit3）
-由 `TsigReconcile` 读回、`ExportedClassZ` 承载，`ImportedSymbolLoader` 才能还原。该链路断开时导入 record 会被误拒。
+由 `TsigReconcile` 读回、`ExportedClass` 承载，`ImportedSymbolLoader` 才能还原。该链路断开时导入 record 会被误拒。
 
 ## 为什么 `Plain` 也在 fixture 里
 

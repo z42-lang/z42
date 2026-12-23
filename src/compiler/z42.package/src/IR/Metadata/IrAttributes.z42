@@ -17,7 +17,7 @@ public static class IrImplementedInterface {
 // 常量放 z42.package（叶子库）供 z42c.semantics（生产）与 z42.package/TsigReconcile（消费）共用；`$` 前缀不撞 D8 `*Attribute`。
 // feat/multicast-base-class（跨包段）：开放泛型基的**声明全拼写**（`Std.MulticastDelegate<Action<TArg, TResult>>`）
 // 经类级 attr-ref 哨兵持久化——TYPE 的 BaseName 刻意剥 <...>（查找键），实参只随这个哨兵走。
-// 生产方 ClassDescBuilder（开放泛型基分支）、消费方 TsigReconcile → ExportedClassZ → ImportedSymbolLoader
+// 生产方 ClassDescBuilder（开放泛型基分支）、消费方 TsigReconcile → ExportedClass → ImportedSymbolLoader
 // （重建 BaseRef 供 #1923 的 `_substBaseHop` 逐跳代换）。`$` 前缀不撞 D8 `*Attribute`。
 public static class IrBaseRef {
     public static string Sentinel = "$BaseRef";

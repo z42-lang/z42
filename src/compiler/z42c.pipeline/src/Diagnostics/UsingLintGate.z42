@@ -7,7 +7,7 @@
 //
 // 决策走与 analyzer 规则、`style.*` 行数规则同一条链（LintConfig：精确码 / `W06*` 通配 / warnings_as_errors）。
 //
-// 住编排层、紧跟 `IrDump.EnforceFileScopeAll`（E0436）之后：三条判的是同一份用法集合（`CompiledModuleZ.UsedNs`），
+// 住编排层、紧跟 `IrDump.EnforceFileScopeAll`（E0436）之后：三条判的是同一份用法集合（`CompiledModule.UsedNs`），
 // 都要等整包编译与 cached meta 回填之后才齐。逐文件那半原先在并行体 `_compileCu` 里直接发 warning——够不着
 // `[lints]`，而且 cached 文件只能靠 meta 重放；挪到这里之后每次构建都照判。有编译错误的文件不判：解析不全，
 // 用法集合不可信，会把用得着的 using 报成多余。
@@ -24,7 +24,7 @@ public static class UsingLintGate {
     private static DiagRule _unnecessary;
     private static DiagRule _duplicate;
 
-    public static void Check(CompilationUnit[] cus, CompiledModuleZ[] cms, int n, LintConfig cfg) {
+    public static void Check(CompilationUnit[] cus, CompiledModule[] cms, int n, LintConfig cfg) {
         if (cfg == null) { cfg = LintConfig.Empty(); }
         int unnecessary = UsingLintGate._diagnosticSev(cfg.Resolve(UsingLintGate._unnecessaryRule()));
         int duplicate = UsingLintGate._diagnosticSev(cfg.Resolve(UsingLintGate._duplicateRule()));

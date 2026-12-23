@@ -115,7 +115,7 @@ void _checkNestedDependency(string dir, string libs, string other) {
     CompileArtifacts art = PackageCompile.Compile(root);
     Assert.Equal(0, art.ErrorCount);
     string path = Path.Join(dir, "demo.outer.zpkg");
-    File.WriteAllBytes(path, ZpkgWriterZ.WritePacked(art.Z, false).ToBytes());
+    File.WriteAllBytes(path, ZpkgWriter.WritePacked(art.Z, false).ToBytes());
     var ctx = AssemblyLoadContext.CreateCollectible("nested");
     var probe = new DependencyProbe();
     try {
@@ -135,13 +135,13 @@ void _checkNestedDependency(string dir, string libs, string other) {
 
 // The outer package and the redirected child both request the same library.
 // Only the child's directory has a matching copy.
-void _checkDependencyDiamond(string dir, string path, string other, ZpkgFileZ outer) {
-    outer.Deps = new ZpkgDepZ[] {
-        new ZpkgDepZ("demo.isolated.zpkg", new string[0], 0),
-        new ZpkgDepZ("demo.privateversion.zpkg", new string[0], 0)
+void _checkDependencyDiamond(string dir, string path, string other, ZpkgFile outer) {
+    outer.Deps = new ZpkgDep[] {
+        new ZpkgDep("demo.isolated.zpkg", new string[0], 0),
+        new ZpkgDep("demo.privateversion.zpkg", new string[0], 0)
     };
     outer.DepCount = 2;
-    var bytes = ZpkgWriterZ.WritePacked(outer, false).ToBytes();
+    var bytes = ZpkgWriter.WritePacked(outer, false).ToBytes();
     File.WriteAllBytes(path, bytes);
     var ctx = AssemblyLoadContext.CreateCollectible("diamond");
     try {

@@ -15,7 +15,7 @@ namespace Z42.Pipeline;
 using Std.Collections;
 using Z42.IR;
 using Std.IO;
-using Z42.Package;   // PluginCarryZ / PluginZpkg / PluginCaps
+using Z42.Package;   // CarriedPlugin / PluginZpkg / PluginCaps
 using Z42.Project;   // ProjectManifest / ManifestLocator / BuildLayout
 
 sealed class CarriedPlugins {
@@ -27,14 +27,14 @@ sealed class CarriedPlugins {
 
 public static class PluginCarry {
     // CLI 形态（没有会话调用方时）：构建级错误写 stderr，带 `z42c build: ` 前缀。
-    public static PluginCarryZ[] Resolve(ProjectManifest pm, string projectDir, bool isRelease) {
+    public static CarriedPlugin[] Resolve(ProjectManifest pm, string projectDir, bool isRelease) {
         return PluginCarry.Resolve(pm, projectDir, isRelease, new ConsoleReporter("z42c build: "));
     }
 
     // projectDir = 携带者工程目录（path 条目的相对基准）；rep 接构建级错误。
-    public static PluginCarryZ[] Resolve(ProjectManifest pm, string projectDir, bool isRelease, IBuildReporter rep) {
-        if (pm.PluginExportCount == 0) { return new PluginCarryZ[0]; }
-        PluginCarryZ[] r = new PluginCarryZ[pm.PluginExportCount];
+    public static CarriedPlugin[] Resolve(ProjectManifest pm, string projectDir, bool isRelease, IBuildReporter rep) {
+        if (pm.PluginExportCount == 0) { return new CarriedPlugin[0]; }
+        CarriedPlugin[] r = new CarriedPlugin[pm.PluginExportCount];
         int i = 0;
         while (i < pm.PluginExportCount) {
             DepEntry e = pm.PluginExports[i];
@@ -73,7 +73,7 @@ public static class PluginCarry {
                 version = PluginCarry._fromProject(e, name, projectDir, isRelease, rep);
                 if (version == null) { return null; }
             }
-            r[i] = new PluginCarryZ(name, version);
+            r[i] = new CarriedPlugin(name, version);
             i = i + 1;
         }
         return r;

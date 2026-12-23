@@ -1,0 +1,63 @@
+namespace Z42.IR.BinaryFormat;
+
+public static partial class ZbcWriter {
+    // ── FUNC / REGT：委托 ZbcFunctionWriter（保持单文件行数上限）─────────────────────────────────────
+    public static ByteWriter BuildFunc(IrFunction[] fns, int fnCount, ZbcStringPool pool, int[] strRemap, TokenAllocator alloc) {
+        return ZbcFunctionWriter.BuildFunc(fns, fnCount, pool, strRemap, alloc);
+    }
+
+    public static ByteWriter BuildRegt(IrFunction[] fns, int fnCount) {
+        return ZbcFunctionWriter.BuildRegt(fns, fnCount);
+    }
+
+    // DBUG：每函数的坐标从零开始做 ZigZag 差分，只在源文件切换时写入文件索引。
+    public static bool HasDebug(IrModule irm) {
+        int fi = 0;
+        while (fi < irm.FuncCount) {
+            if (irm.Functions[fi].LineCount > 0 || irm.Functions[fi].LocalVarCount > 0) { return true; }
+            fi = fi + 1;
+        }
+        return false;
+    }
+
+    public static ByteWriter BuildDbug(IrFunction[] fns, int fnCount, ZbcStringPool pool) {
+        var w = new ByteWriter();
+        w.WriteU32(fnCount);
+        int fi = 0;
+        while (fi < fnCount) {
+            IrFunction f = fns[fi];
+            w.WriteVarint(f.LineCount);
+            int block = 0;
+            int instr = 0;
+            int line = 0;
+            int column = 0;
+            int file = 0;
+            int le = 0;
+            while (le < f.LineCount) {
+                IrLineEntry e = f.LineTable[le];
+                w.WriteSVarint32(e.BlockIdx - block);
+                w.WriteSVarint32(e.InstrIdx - instr);
+                w.WriteSVarint32(e.Line - line);
+                w.WriteSVarint32(e.Column - column);
+                int nextFile = e.HasFile ? pool.Idx(e.File) + 1 : 0;
+                w.WriteU8(nextFile != file ? 1 : 0);
+                if (nextFile != file) { w.WriteVarint(nextFile); }
+                block = e.BlockIdx;
+                instr = e.InstrIdx;
+                line = e.Line;
+                column = e.Column;
+                file = nextFile;
+                le = le + 1;
+            }
+            w.WriteVarint(f.LocalVarCount);
+            int lv = 0;
+            while (lv < f.LocalVarCount) {
+                w.WriteVarint(pool.Idx(f.LocalVars[lv].Name));
+                w.WriteVarint(f.LocalVars[lv].RegId);
+                lv = lv + 1;
+            }
+            fi = fi + 1;
+        }
+        return w;
+    }
+}

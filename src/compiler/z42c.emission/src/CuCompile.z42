@@ -1,0 +1,207 @@
+namespace Z42.Emission;
+
+using Z42.Semantics;
+using Z42.Symbols;
+
+using Z42.Syntax;
+using Z42.Core;
+using Z42.IR;
+
+// 单 CU / partial 编译内核（从 IrDump 分出，irdump-pipeline-split）：per-file typecheck+codegen（_compileCu）
+// + partial 碎片合并（_buildMergedPartial/_mergeFragments）。全私有内核，仅 IrDump 门面同包内调用。
+internal sealed class CuBinding {
+    public SemanticModel Model;
+    public DiagnosticBag Diags;
+    public NsUseRecorder UsedNs;
+
+    public CuBinding(SemanticModel model, DiagnosticBag diags, NsUseRecorder usedNs) {
+        this.Model = model; this.Diags = diags; this.UsedNs = usedNs;
+    }
+}
+
+public static class CuCompile {
+    // add-partial-types：为每个 partial 类型构建一条**合并 ClassDecl**（全碎片成员按 Ordinal(cus 已 Ordinal 排序)
+    // + 声明序拼接；基表并集按 Dump dedup）。仅主碎片（IrGen 判 min-path）用它发 TYPE record → 单条完整 record，
+    // VM/loader/zbc 格式零改动。非 partial 类型不入表（IrGen 回落本地 ClassDecl）。
+    internal static StrMap _buildMergedPartial(CompilationUnit[] cus, int count, SymbolTable symbols) {
+        StrMap merged = new StrMap();
+        StrMap seen = new StrMap();
+        int a = 0;
+        while (a < count) {
+            int di = 0;
+            while (di < cus[a].DeclCount) {
+                Decl d = DeclFacts._unwrap(cus[a].Decls[di]);
+                if (d is ClassDecl) {
+                    ClassDecl cd = d as ClassDecl;
+                    string pkey = CuCompile.PartialKey(cd.Name, cd.TypeParams.Count);
+                    if (!seen.ContainsKey(pkey)) {
+                        bool isPart = false;
+                        string cuNs = cus[a].HasNamespace ? cus[a].Namespace : "";
+                        if (cd.Kind == "class" || cd.Kind == "struct") {
+                            Z42ClassType ct = symbols.WithScopeOf(cus[a]).LocalClassOf(cuNs, cd);
+                            isPart = ct != null && ct.IsPartial;
+                        } else if (cd.Kind == "interface") {
+                            Z42InterfaceType it = symbols.InterfacesByFqn.Get(SymbolTable.QualOf(cuNs, cd.Name)) as Z42InterfaceType;
+                            isPart = it != null && it.IsPartial;
+                        }
+                        if (isPart) {
+                            seen.Put(pkey, "1");
+                            merged.Put(pkey, CuCompile._mergeFragments(cus, count, cd));
+                            merged.Put(CuCompile.PartialScopeKey(pkey), CuCompile._fragmentScope(cus, count, a, cd, symbols));
+                        }
+                    }
+                }
+                di = di + 1;
+            }
+            a = a + 1;
+        }
+        return merged;
+    }
+    public static string PartialKey(string name, int typeParamCount) {
+        return typeParamCount > 0 ? name + "$" + typeParamCount.ToString() : name;
+    }
+    // A5b-2d：合并 ClassDecl 的解析作用域（同表另一个键，名字里不可能有 `:` ⇒ 不撞类名）。见 `_fragmentScope`。
+    public static string PartialScopeKey(string name) { return "scope:" + name; }
+
+    // 主碎片所在 CU 的作用域 + 全部碎片 using 的并集。此前合并 ClassDecl 按**主碎片**的 using 解析全部成员 ⇒
+    // 别的碎片里靠自己 `using` 引入的类型（`FlowAnalyzer.z42` 的 `StrMap` 字段，主碎片是没写 `using Z42.IR;`
+    // 的 `FlowAnalyzer.Reachability.z42`）只能落短名表回落；删回落后 TYPE 段会退成短名拼写。
+    private static SymbolTable _fragmentScope(CompilationUnit[] cus, int count, int headCu, ClassDecl head, SymbolTable symbols) {
+        SymbolTable v = symbols.WithScopeOf(cus[headCu]);
+        int a = 0;
+        while (a < count) {
+            int di = 0;
+            while (di < cus[a].DeclCount) {
+                Decl d = DeclFacts._unwrap(cus[a].Decls[di]);
+                if (d is ClassDecl cd && cd.Name == head.Name && cd.Kind == head.Kind && cd.TypeParams.Count == head.TypeParams.Count) {
+                    v.AddScopeUsingsOf(cus[a]); di = cus[a].DeclCount;
+                }
+                di = di + 1;
+            }
+            a = a + 1;
+        }
+        return v;
+    }
+
+    // 拼接同名 partial 碎片为一条 ClassDecl：成员（Ordinal(cus)+声明序）+ 基表并集（Dump dedup）；
+    // 壳（kind/mods/name/tps/wheres/span）取 head（=首碎片=主碎片，与 PartialMainFile 一致）。
+    private static ClassDecl _mergeFragments(CompilationUnit[] cus, int count, ClassDecl head) {
+        Decl[] mems = new Decl[8]; int mc = 0;
+        TypeExpr[] bases = new TypeExpr[4]; int bc = 0;
+        int a = 0;
+        while (a < count) {
+            int di = 0;
+            while (di < cus[a].DeclCount) {
+                Decl d = DeclFacts._unwrap(cus[a].Decls[di]);
+                if (d is ClassDecl) {
+                    ClassDecl cd = d as ClassDecl;
+                    if (cd.Name == head.Name && cd.Kind == head.Kind && cd.TypeParams.Count == head.TypeParams.Count) {
+                        int mi = 0;
+                        while (mi < cd.MemberCount) {
+                            if (mc == mems.Length) { Decl[] gb = new Decl[mems.Length * 2]; int k = 0; while (k < mc) { gb[k] = mems[k]; k = k + 1; } mems = gb; }
+                            mems[mc] = cd.Members[mi]; mc = mc + 1; mi = mi + 1;
+                        }
+                        int bii = 0;
+                        while (bii < cd.BaseCount) {
+                            string bnm = cd.Bases[bii].Dump();
+                            bool dup = false; int q = 0; while (q < bc) { if (bases[q].Dump() == bnm) { dup = true; } q = q + 1; }
+                            if (!dup) {
+                                if (bc == bases.Length) { TypeExpr[] gb2 = new TypeExpr[bases.Length * 2]; int k = 0; while (k < bc) { gb2[k] = bases[k]; k = k + 1; } bases = gb2; }
+                                bases[bc] = cd.Bases[bii]; bc = bc + 1;
+                            }
+                            bii = bii + 1;
+                        }
+                    }
+                }
+                di = di + 1;
+            }
+            a = a + 1;
+        }
+        return new ClassDecl(head.Kind, head.Mods, head.Name, head.TypeParams, bases, bc, head.Wheres, head.WhereCount, mems, mc, head.Span);
+    }
+    // 本文件的跨包依赖集（DEPS / E0436 / W0607 的判据）：绑定期 `NoteDepUse` 的记录（源码里写出的导入符号）
+    // ∪ `DepUseCollector` 在绑定树上补的（接收者类型没写出的实例调用等）。**不依赖代码生成**——有错误时
+    // 照样完整，代码生成也因此可以跳过。顺序 = 绑定期首现序，再接 walker 新增的。
+    public static string[] DepRefsOf(TypeChecker tc, SemanticModel model) {
+        return CuCompile._depRefsOf(tc.UsedNs, model);
+    }
+
+    private static string[] _depRefsOf(NsUseRecorder used, SemanticModel model) {
+        string[] walk = DepUseCollector.Collect(model);
+        if (used.DepCount == 0) { return walk; }
+        // walk 已去重且有序。原地压紧新增项，只需查询绑定期集合。
+        int added = 0;
+        foreach (string entry in walk) {
+            if (!used.HasDep(entry)) { walk[added++] = entry; }
+        }
+        string[] refs = new string[used.DepCount + added];
+        Array.Copy(used.DepItems, refs, used.DepCount);
+        if (added > 0) { Array.Copy(walk, 0, refs, used.DepCount, added); }
+        return refs;
+    }
+
+    // **有类型错误就不进代码生成**（诊断收敛 D3）：诊断已经报过、产物不会落盘（`ErrorCount > 0`），而绑定器为
+    // 错误恢复留下的节点（查不到的 struct 字段、没绑的体……）只会撞上 emitter 的内部不变式 —— 实测
+    // `s.Nope = 5`（S 是 struct）曾抛 `struct field path: layout lookup failed`，编译器崩栈退出，那条
+    // 「no field `Nope`」反倒一个字都没打出来。代码生成在有错时也没有别的产出要交：依赖集来自绑定期 +
+    // `DepUseCollector`（`DepRefsOf`），using 告警在有错时本就跳过。回空模块。
+    internal static bool CheckUnionEmission(SymbolTable symbols, DiagnosticBag diags, Span span) {
+        return PackedUnion.CheckPackage(symbols, diags, span);
+    }
+
+    public static IrModule GenerateIfClean(IrGen gen, CompilationUnit cu, SemanticModel model, int optSet) {
+        if (!gen.HasTypeErrors) { gen.HasTypeErrors = !CuCompile.CheckUnionEmission(model.Symbols, gen.Diags, cu.Span); }
+        return CuCompile._generate(gen, cu, model, optSet);
+    }
+
+    // 包编译已检查整个符号表。单文件入口在本文件的诊断袋上独立检查一次。
+    private static IrModule _generate(IrGen gen, CompilationUnit cu, SemanticModel model, int optSet) {
+        if (!gen.HasTypeErrors) {
+            return gen.Generate(cu, model, optSet);
+        }
+        string[] pool = new string[1]; pool[0] = "";
+        return new IrModule("main", pool, 1, new IrClassDesc[0], 0, new IrFunction[0], 0);
+    }
+
+    internal static CuBinding Bind(CompilationUnit cu, SymbolTable symbols) {
+        var diags = new DiagnosticBag();
+        cu.MergeParseDiags(diags);
+        var checker = new TypeChecker(diags);
+        var model = checker.Infer(cu, symbols, false);
+        return new CuBinding(model, diags, checker.UsedNs);
+    }
+
+    internal static CompiledModule _compileCu(CompilationUnit cu, string file, PackageCompilation pkg, CuBinding binding) {
+        if (binding == null) { binding = CuCompile.Bind(cu, pkg.Symbols); }
+        var diags = binding.Diags;
+        var model = binding.Model;
+        var gen = new IrGen();
+        gen.Layouts = pkg.Layouts != null ? pkg.Layouts.ForkView() : null;   // 包级基表的本 CU 视图（null → Generate 内自算）
+        // complete-generic-instantiation S1：包级泛型体登记表（null → Generate 内按本 CU 自扫，
+        // 用于单文件 dump / 测试路径；包构建走这里注入，才看得见别的文件里声明的泛型）。
+        gen.GenericBodies = pkg.GenericBodies; gen.GenericTypeDecls = pkg.GenericTypes;
+        gen.PkgRegistryInjected = true;
+        gen.Deps = pkg.Deps;
+        gen.IsRelease = pkg.IsRelease;   // 传入 release 标志（strip debug info）
+        gen.SourceStem = CuPreprocess._stem(cu);
+        gen.SourceFile = file;           // add-partial-types：主碎片判定（对 Z42ClassType.PartialMainFile）
+        gen.DebugSources = pkg.DebugSources;
+        gen.PartialMerged = pkg.PartialMerged;   // add-partial-types：partial 类型 → 合并 ClassDecl（主碎片发 TYPE record）
+        gen.LocalClasses = pkg.LocalClasses; // G18：ChainHasMethod 反劫持守卫仅认本地类
+        string[] actNs = CuPreprocess._activeNamespaces(cu);   // path C：static call using-scoped 消歧
+        gen.ActiveNs = actNs; gen.ActiveNsCount = actNs.Length;
+        // 有错（本文件的 parse / 类型检查错误，或包里的收集期错误）⇒ 不进代码生成（GenerateIfClean）。
+        gen.HasTypeErrors = diags.ErrorCount() > 0 || pkg.HasErrors;
+        gen.Diags = diags;   // diag-recursive-generic：单态化不收敛报 E0503
+        IrModule irm = CuCompile._generate(gen, cu, model, pkg.OptSet);
+        string[] depRefs = CuCompile._depRefsOf(binding.UsedNs, model);
+        string[] usings = IrDump.UsingsOf(cu);
+        string ns = "";
+        if (cu.HasNamespace) { ns = cu.Namespace; }
+        // deterministic-zpkg-deps：DEPS 的输入 = 本文件真正引用到的导入符号（带归属包），见 `DepRefsOf`。
+        var cm2 = new CompiledModule(irm, ns, usings, usings.Length, depRefs, depRefs.Length, 0);
+        cm2.UsedNs = binding.UsedNs.ToArray();   // using-csharp-rules PR-2
+        cm2.AddAll(diags);
+        return cm2;
+    }
+}

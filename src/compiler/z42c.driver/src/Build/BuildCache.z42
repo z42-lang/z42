@@ -8,8 +8,8 @@ using Z42.Pipeline;
 using Z42.Emission;
 
 void _writeBuildCache(ProjectManifest pm, string projectDir, bool isRelease, string cacheDirOverride,
-    string[] srcs, string[] texts, string[] hashes, CompiledModuleZ[] cms, ZbcFileZ[] mods,
-    IncrPrep prep, NameListZ[] idents, NameSurfacesZ[] surfaces, string depsId,
+    string[] srcs, string[] texts, string[] hashes, CompiledModule[] cms, ZbcFile[] mods,
+    IncrPrep prep, NameList[] idents, NameSurfaces[] surfaces, string depsId,
     LanguageFeatures feats, CuDiagSnapshot[] cuDiags) {
     string cacheDir = cacheDirOverride.Length > 0 ? cacheDirOverride : BuildLayout.Resolve(pm, projectDir, isRelease).CacheDir;
     string error = IncrementalCacheWriter.Write(cacheDir, projectDir, srcs, texts, hashes, cms, mods,

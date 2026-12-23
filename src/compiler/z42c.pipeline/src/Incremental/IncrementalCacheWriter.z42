@@ -7,7 +7,7 @@ using Z42.Emission;
 
 public static class IncrementalCacheWriter {
     public static string Write(string cacheDir, string projectDir, string[] srcs, string[] texts, string[] hashes,
-        CompiledModuleZ[] cms, ZbcFileZ[] mods, IncrPrep prep, NameListZ[] idents, NameSurfacesZ[] surfaces,
+        CompiledModule[] cms, ZbcFile[] mods, IncrPrep prep, NameList[] idents, NameSurfaces[] surfaces,
         string depsId, LanguageFeatures feats, CuDiagSnapshot[] cuDiags) {
         try {
             // zbc 必须**先于** meta 写：meta 是「这份 zbc 有效」的证明，反过来写中途崩溃会留下新 meta 配旧 zbc。
@@ -31,10 +31,10 @@ public static class IncrementalCacheWriter {
 
 // 第 i 个源文件的 cache zbc（_writeBuildCache 的并行体）。只写第 i 个槽；失败记下首条消息，由调用方整体放弃。
 sealed class CacheZbcTask {
-    private string _cacheDir; private string _projectDir; private string[] _srcs; private ZbcFileZ[] _mods;
+    private string _cacheDir; private string _projectDir; private string[] _srcs; private ZbcFile[] _mods;
     private IncrPrep _prep; private string[] _hashes;
     public string Error;
-    public CacheZbcTask(string cacheDir, string projectDir, string[] srcs, ZbcFileZ[] mods, IncrPrep prep, string[] hashes) {
+    public CacheZbcTask(string cacheDir, string projectDir, string[] srcs, ZbcFile[] mods, IncrPrep prep, string[] hashes) {
         this._cacheDir = cacheDir; this._projectDir = projectDir; this._srcs = srcs; this._mods = mods;
         this._prep = prep; this._hashes = hashes; this.Error = "";
     }

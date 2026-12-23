@@ -9,7 +9,7 @@
 //   ) } ; 会「接住」本该落到 EOF 的缺失点——例 `1 +` 包成 `return (1 +);`，缺右操作数时下一个
 //   token 是 `)` 而非 EOF，IncompleteAtEof 永不置位。故完整性判定与求值解耦成两条路：探针只 parse。
 //
-// 与求值解耦的收益：EvalResult / CompiledModuleZ / CompileArtifacts 均不改，信号只挂 parser 的
+// 与求值解耦的收益：EvalResult / CompiledModule / CompileArtifacts 均不改，信号只挂 parser 的
 // DiagnosticBag。探针轻量——不做语义分析 / codegen / 加载引用 / 执行，不改 ScriptState。
 namespace Z42.Scripting;
 

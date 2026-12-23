@@ -6,10 +6,10 @@ using Z42.Package;
 
 // 编译调用方选择调度策略。独立的包格式读写无需知道编译器的线程配置。
 public static class PackageOutput {
-    public static ZpkgWriteResult WritePackedWithSidecar(ZpkgFileZ zpkg, bool isRelease) {
+    public static ZpkgWriteResult WritePackedWithSidecar(ZpkgFile zpkg, bool isRelease) {
         int jobs = ParallelConfig.Jobs(zpkg.ModuleCount);
-        if (jobs <= 1) { return ZpkgWriterZ.WritePackedWithSidecar(zpkg, isRelease); }
-        return ZpkgWriterZ.WritePackedWithSidecar(zpkg, isRelease, new ModuleEncodingTask(jobs));
+        if (jobs <= 1) { return ZpkgWriter.WritePackedWithSidecar(zpkg, isRelease); }
+        return ZpkgWriter.WritePackedWithSidecar(zpkg, isRelease, new ModuleEncodingTask(jobs));
     }
 }
 

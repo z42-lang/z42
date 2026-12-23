@@ -38,7 +38,7 @@ public static class IrIfaceMethodGenerics {
         return new IrAttrRef(_funcSentinel, payload);
     }
 
-    public static void Restore(IrAttrRef[] attrs, int count, int slot, ExportedMethodZ method) {
+    public static void Restore(IrAttrRef[] attrs, int count, int slot, ExportedMethod method) {
         string prefix = slot.ToString() + "\n";
         int arity = 0;
         int i = 0;

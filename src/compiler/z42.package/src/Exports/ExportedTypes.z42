@@ -2,7 +2,7 @@
 // TSIG/IMPL 段的内存形态；受限写法 typed array + count。
 namespace Z42.IR;
 
-public sealed class ExportedParamZ {
+public sealed class ExportedParam {
     public string Name;       // 方法/函数 "p{i}"；委托 "arg{i}"（C# 实测）
     public string TypeName;
     public string DefaultBlob;   // PR6：`$Default` ConstBlob 串（无默认值 → ""）
@@ -12,10 +12,10 @@ public sealed class ExportedParamZ {
     public bool   IsNullable;    // define-null-check-marks 3.3：该形参标了 `?`（从 `$Nullable` 哨兵读出）。
                                  // 同 IsRef：**内存 DTO 字段，不入 wire** —— wire 侧走 param attr-ref 通道。
     public bool   IsAsyncDelegate;
-    public ExportedParamZ(string name, string typeName) { this.Name = name; this.TypeName = typeName; this.DefaultBlob = ""; this.CallerKind = ""; this.IsRef = false; this.IsNullable = false; this.IsAsyncDelegate = false; }
+    public ExportedParam(string name, string typeName) { this.Name = name; this.TypeName = typeName; this.DefaultBlob = ""; this.CallerKind = ""; this.IsRef = false; this.IsNullable = false; this.IsAsyncDelegate = false; }
 }
 
-public sealed class ExportedMethodZ {
+public sealed class ExportedMethod {
     public string[] ReturnTupleNames;
     public string[] UnionTypes;
     public string ImplFunctionName;   // Emitted function key for IMPL; null for declaration-only methods.
@@ -27,7 +27,7 @@ public sealed class ExportedMethodZ {
     public bool             IsVirtual;
     public bool             IsAbstract;
     public int              MinArgCount;
-    public ExportedParamZ[] Params;
+    public ExportedParam[] Params;
     public int              ParamCount;
     public int              ParamsFrom;   // add-params-varargs：变长形参索引（0-based，= ParamCount-1）；-1 = 非变长。
     // add-params-varargs：ParamsFrom 保持累加式（构造函数元数不变）——ZpkgReader._method
@@ -41,13 +41,13 @@ public sealed class ExportedMethodZ {
     // （本行原写「METHOD_FLAG_DEPRECATED bit3」，那是设计初稿的方案，实现时改走 attr 通道，位一直没占。）
     public string           DeprecationMsg;  // 同 IsSealed：ctor 元数不变（旧种子 ABI），默认 false/""，TsigReconcile 构造后赋值。
     public int              TypeParamCount;  // add-array-paired-sort：方法级泛型形参个数（SIGS 早已存 tp 块，无格式 bump）。
-    // 同 IsSealed/ParamsFrom：ctor 元数不变（旧种子 ABI），默认 0，构造后由 SigEntryZ 赋值。供泛型 arity 重载过滤。
+    // 同 IsSealed/ParamsFrom：ctor 元数不变（旧种子 ABI），默认 0，构造后由 SignatureEntry 赋值。供泛型 arity 重载过滤。
     public string[]         TypeParams;      // add-argument-type-check R1：方法级泛型形参**名**（与 Count 同在 tp 块）。
-    // 同上：ctor 元数不变（旧种子 ABI），默认空数组，构造后由 SigEntryZ 赋值。
+    // 同上：ctor 元数不变（旧种子 ABI），默认空数组，构造后由 SignatureEntry 赋值。
     // 供 ImportedSymbolLoader._resolve 把跨包签名里的 `T` 还原成 Z42GenericParamType（而非名为 "T" 的普通类）。
-    public ExportedMethodZ(string name, string returnType, string visibility,
+    public ExportedMethod(string name, string returnType, string visibility,
                            bool isStatic, bool isVirtual, bool isAbstract, int minArgCount,
-                           ExportedParamZ[] params_, int paramCount) {
+                           ExportedParam[] params_, int paramCount) {
         this.Name = name; this.ReturnType = returnType; this.Visibility = visibility;
         this.IsStatic = isStatic; this.IsVirtual = isVirtual; this.IsAbstract = isAbstract;
         this.MinArgCount = minArgCount; this.Params = params_; this.ParamCount = paramCount;
@@ -72,7 +72,7 @@ public sealed class ExportedMethodZ {
     public bool IsInferredAsync;
 }
 
-public sealed class ExportedFieldZ {
+public sealed class ExportedField {
     public string Name;
     public string TypeName;
     public string Visibility;
@@ -90,20 +90,20 @@ public sealed class ExportedFieldZ {
     public bool   IsReadonly;
     // 投影的祖先字段和内联联合有独立的绑定类型与存储名。
     public string StorageTypeName;
-    public ExportedFieldZ(string name, string typeName, string visibility, bool isStatic) {
+    public ExportedField(string name, string typeName, string visibility, bool isStatic) {
         this.Name = name; this.TypeName = typeName; this.Visibility = visibility; this.IsStatic = isStatic;
         this.IsDeprecated = false; this.DeprecationMsg = "";
         this.IsNullable = false; this.IsAsyncDelegate = false; this.StorageTypeName = "";
     }
 }
 
-public sealed class ExportedClassZ {
+public sealed class ExportedClass {
     public IrUnionCaseSignature[] UnionCases;
     public string            Name;        // 裸名（非 FQ；C# ct.Name 实测）
     public bool              HasBase;
     public string            BaseName;    // 短名（"Object"——TSIG 用符号表基名，区别于 TYPE 段的 "Std.Object"）
-    public ExportedFieldZ[]  Fields;   public int FieldCount;
-    public ExportedMethodZ[] Methods;  public int MethodCount;
+    public ExportedField[]  Fields;   public int FieldCount;
+    public ExportedMethod[] Methods;  public int MethodCount;
     // 实现的接口名（port-z42c-interface）。
     // 🔴 **形态契约 = FQ**（enforce-fqn-name-identity B2 定）。两个生产者都给 FQ：
     //   · `ClassExtractor` —— 直接搬 `Z42ClassType.InterfaceNames`（B 批起已是 FQ）
@@ -159,9 +159,9 @@ public sealed class ExportedClassZ {
     public bool             IsAbstract;
     public string[]         ConstructedInterfaces;
     public bool             IsMustDispose;
-    public ExportedClassZ(string name, bool hasBase, string baseName,
-                          ExportedFieldZ[] fields, int fieldCount,
-                          ExportedMethodZ[] methods, int methodCount,
+    public ExportedClass(string name, bool hasBase, string baseName,
+                          ExportedField[] fields, int fieldCount,
+                          ExportedMethod[] methods, int methodCount,
                           string[] typeParams, int tpCount) {
         this.Name = name; this.HasBase = hasBase; this.BaseName = baseName;
         this.Fields = fields; this.FieldCount = fieldCount;
@@ -181,10 +181,10 @@ public sealed class ExportedClassZ {
     }
 }
 
-public sealed class ExportedInterfaceZ {
+public sealed class ExportedInterface {
     public IrConstraintDesc[] TypeParamConstraints;
     public string            Name;
-    public ExportedMethodZ[] Methods;     public int MethodCount;
+    public ExportedMethod[] Methods;     public int MethodCount;
     public string[]          TypeParams;  public int TpCount;
     // complete-class-access-control ④：接口声明可见性（"public"/"private"/"protected"/"internal"）。
     // 默认 "public"（未赋值即 public，绝不误拒）；TsigReconcile 从 cd.Visibility（zbc TYPE 可见性字节）
@@ -209,7 +209,7 @@ public sealed class ExportedInterfaceZ {
     //  enforce-fqn-name-identity 起 `BaseNames` 也归一成 FQ，消费侧不再剥。）
     public string[]          BaseNames;      public int BaseCount;
     public string VarianceDirections;
-    public ExportedInterfaceZ(string name, ExportedMethodZ[] methods, int methodCount,
+    public ExportedInterface(string name, ExportedMethod[] methods, int methodCount,
                               string[] typeParams, int tpCount) {
         this.Name = name; this.Methods = methods; this.MethodCount = methodCount;
         this.TypeParams = typeParams; this.TpCount = tpCount;
@@ -220,52 +220,52 @@ public sealed class ExportedInterfaceZ {
     }
 }
 
-public sealed class ExportedEnumMemberZ {
+public sealed class ExportedEnumMember {
     public string Name;
     public long   Value;
-    public ExportedEnumMemberZ(string name, long value) { this.Name = name; this.Value = value; }
+    public ExportedEnumMember(string name, long value) { this.Name = name; this.Value = value; }
 }
 
-public sealed class ExportedEnumZ {
+public sealed class ExportedEnum {
     public string                Name;
-    public ExportedEnumMemberZ[] Members;
+    public ExportedEnumMember[] Members;
     public int                   MemberCount;
     // access-top-scope：声明可见性（"public"/"private"/"protected"/"internal"）。ctor 元数不变
     // （旧种子 ABI），构造后赋值；仅 TsigReconcile 从 zbc TYPE 可见性字节还原，消费端据此
     // 拒跨包引用 private/protected enum。
     public string                Visibility;
-    public ExportedEnumZ(string name, ExportedEnumMemberZ[] members, int memberCount) {
+    public ExportedEnum(string name, ExportedEnumMember[] members, int memberCount) {
         this.Name = name; this.Members = members; this.MemberCount = memberCount;
         this.Visibility = "public";
     }
 }
 
-public sealed class ExportedFuncZ {
+public sealed class ExportedFunc {
     public string[] ReturnTupleNames;
     public string[] UnionTypes;
     public IrConstraintDesc[] TypeParamConstraints;
     public string           Name;        // 短名（sem.Funcs 键；非 FQ——C# 字节实测）
     public string           ReturnType;
     public int              MinArgCount;
-    public ExportedParamZ[] Params;
+    public ExportedParam[] Params;
     public int              ParamCount;
     public int              ParamsFrom;   // add-params-varargs：变长形参索引（0-based，= ParamCount-1）；-1 = 非变长。
-    // add-params-varargs：ParamsFrom 保持累加式，理由同 ExportedMethodZ（见其注释）。
+    // add-params-varargs：ParamsFrom 保持累加式，理由同 ExportedMethod（见其注释）。
     // imported-generic-func-type-param-fidelity：自由函数的泛型形参**名 + 个数**，
-    // 与 ExportedMethodZ.TypeParams/TypeParamCount 同款（承载位同为 SIGS 的 tp 块，无格式 bump）。
+    // 与 ExportedMethod.TypeParams/TypeParamCount 同款（承载位同为 SIGS 的 tp 块，无格式 bump）。
     // 缺了它，跨包 `T IdOf<T>(T a)` 的 `T` 在 ImportedSymbolLoader._resolve 里落到
     // `Z42ClassType.Builtin("T")` 兜底 → 型参身份丢失 → `IdOf(7)` 报 E0402。
     // 同 ParamsFrom：ctor 元数保持不变（旧种子 ABI），默认空/0，TsigReconcile 构造后赋值。
     public string[]         TypeParams;
     public int              TypeParamCount;
-    // fix-free-function-attrs：自由函数的跨包弃用位，与 ExportedMethodZ / ExportedClassZ 同款
+    // fix-free-function-attrs：自由函数的跨包弃用位，与 ExportedMethod / ExportedClass 同款
     // （承载位同为 SIGS 的 `$Deprecated` attr-ref 哨兵，无格式 bump）。缺了这两个字段，
     // `TsigReconcile.Rebuild` 即便读到哨兵也无处安放 ⇒ 跨包 `[Deprecated]` 自由函数零告警。
     // 同 ParamsFrom/TypeParams：ctor 元数保持不变（旧种子 ABI），默认 false/""，构造后赋值。
     public bool             IsDeprecated;
     public string           DeprecationMsg;
-    public ExportedFuncZ(string name, string returnType, int minArgCount,
-                         ExportedParamZ[] params_, int paramCount) {
+    public ExportedFunc(string name, string returnType, int minArgCount,
+                         ExportedParam[] params_, int paramCount) {
         this.Name = name; this.ReturnType = returnType; this.MinArgCount = minArgCount;
         this.Params = params_; this.ParamCount = paramCount; this.ParamsFrom = 0 - 1;
         this.TypeParams = new string[0]; this.TypeParamCount = 0;
@@ -286,20 +286,20 @@ public sealed class ExportedFuncZ {
     public bool IsInferredAsync;
 }
 
-public sealed class ExportedDelegateZ {
+public sealed class ExportedDelegate {
     public string           Name;
     public string           ReturnType;
-    public ExportedParamZ[] Params;      public int ParamCount;
+    public ExportedParam[] Params;      public int ParamCount;
     public string[]         TypeParams;  public int TpCount;
     public bool             HasContainer;
     public string           ContainerClass;
-    // access-top-scope：同 ExportedEnumZ.Visibility——TsigReconcile 从 zbc TYPE 字节还原，
+    // access-top-scope：同 ExportedEnum.Visibility——TsigReconcile 从 zbc TYPE 字节还原，
     // 消费端 ImportedSymbolLoader 写入 Z42FuncType.DeclVis 并拒跨包引用。
     public string           Visibility;
     public bool             IsAsync;
     public bool             RetIsAsyncDelegate;
-    public ExportedDelegateZ(string name, string returnType,
-                             ExportedParamZ[] params_, int paramCount,
+    public ExportedDelegate(string name, string returnType,
+                             ExportedParam[] params_, int paramCount,
                              string[] typeParams, int tpCount,
                              bool hasContainer, string containerClass) {
         this.Name = name; this.ReturnType = returnType;
@@ -315,40 +315,40 @@ public sealed class ExportedDelegateZ {
 // 跨 zpkg `impl Trait for Type { ... }` 声明（L3-Impl2；镜像 C# ExportedImplDef）。
 // target/trait 为 FQ 名（按声明方 CU 作用域解析，`FuncImplExtractor._fqOf`），使消费端跨包合并 trait 进 imported target。
 // 方法体不在此（在 MODS 段 func 名 "<TargetFq>.<m>"），此处仅签名供消费端 TypeChecker。
-public sealed class ExportedImplZ {
+public sealed class ExportedImpl {
     public string            TargetFq;
     public string            TraitFq;
     public string[]          TypeArgs;   public int TypeArgCount;
-    public ExportedMethodZ[] Methods;    public int MethodCount;
-    public ExportedImplZ(string targetFq, string traitFq,
+    public ExportedMethod[] Methods;    public int MethodCount;
+    public ExportedImpl(string targetFq, string traitFq,
                          string[] typeArgs, int typeArgCount,
-                         ExportedMethodZ[] methods, int methodCount) {
+                         ExportedMethod[] methods, int methodCount) {
         this.TargetFq = targetFq; this.TraitFq = traitFq;
         this.TypeArgs = typeArgs; this.TypeArgCount = typeArgCount;
         this.Methods = methods; this.MethodCount = methodCount;
     }
 }
 
-public sealed class ExportedModuleZ {
+public sealed class ExportedModule {
     public string               Namespace;
-    public ExportedClassZ[]     Classes;     public int ClassCount;
-    public ExportedInterfaceZ[] Interfaces;  public int InterfaceCount;
-    public ExportedEnumZ[]      Enums;       public int EnumCount;
-    public ExportedFuncZ[]      Functions;   public int FunctionCount;
-    public ExportedDelegateZ[]  Delegates;   public int DelegateCount;
-    public ExportedImplZ[]      Impls;       public int ImplCount;   // L3-Impl2（IMPL 段；提取后回填）
-    public ExportedModuleZ(string ns,
-                           ExportedClassZ[] classes, int classCount,
-                           ExportedInterfaceZ[] interfaces, int interfaceCount,
-                           ExportedEnumZ[] enums, int enumCount,
-                           ExportedFuncZ[] functions, int functionCount,
-                           ExportedDelegateZ[] delegates, int delegateCount) {
+    public ExportedClass[]     Classes;     public int ClassCount;
+    public ExportedInterface[] Interfaces;  public int InterfaceCount;
+    public ExportedEnum[]      Enums;       public int EnumCount;
+    public ExportedFunc[]      Functions;   public int FunctionCount;
+    public ExportedDelegate[]  Delegates;   public int DelegateCount;
+    public ExportedImpl[]      Impls;       public int ImplCount;   // L3-Impl2（IMPL 段；提取后回填）
+    public ExportedModule(string ns,
+                           ExportedClass[] classes, int classCount,
+                           ExportedInterface[] interfaces, int interfaceCount,
+                           ExportedEnum[] enums, int enumCount,
+                           ExportedFunc[] functions, int functionCount,
+                           ExportedDelegate[] delegates, int delegateCount) {
         this.Namespace = ns;
         this.Classes = classes; this.ClassCount = classCount;
         this.Interfaces = interfaces; this.InterfaceCount = interfaceCount;
         this.Enums = enums; this.EnumCount = enumCount;
         this.Functions = functions; this.FunctionCount = functionCount;
         this.Delegates = delegates; this.DelegateCount = delegateCount;
-        this.Impls = new ExportedImplZ[0]; this.ImplCount = 0;
+        this.Impls = new ExportedImpl[0]; this.ImplCount = 0;
     }
 }

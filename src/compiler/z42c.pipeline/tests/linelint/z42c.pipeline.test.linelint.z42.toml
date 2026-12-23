@@ -8,7 +8,7 @@ kind    = "lib"
 include = ["**/*.z42"]
 
 [dependencies]
-"z42c.emission"  = "0.1.0"   # IrDump / CompiledModuleZ（诊断断言）
+"z42c.emission"  = "0.1.0"   # IrDump / CompiledModule（诊断断言）
 "z42c.pipeline"  = "0.1.0"   # PackageCompile / CompileInputs / LineLint
 "z42c.plugin"    = "0.1.0"   # LintConfig
 "z42c.core"      = "0.1.0"

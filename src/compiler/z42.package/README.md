@@ -9,7 +9,7 @@ z42c / z42b / REPL·分析工具经本库**共享**「emit IR → zbc/zpkg 读�
 
 ## 功能索引
 
-[IR 模型](src/IR/Model/) 与 [指令](src/IR/Instructions/) 由 [编码器](src/BinaryFormat/Encoding/) 写入字节码。[包写入](src/Package/Writing/) 负责组织容器，版本号仍由 `src/ZpkgWriter.z42` 提供。读取端复用 [段解码](src/Package/Sections/) 和 [签名重建](src/Reconciliation/)。
+[IR 模型](src/IR/Model/) 与 [指令](src/IR/Instructions/) 由 [编码器](src/Zbc/Encoding/) 写入字节码。[ZpkgReader](src/ZpkgReader.z42) 和 [ZpkgWriter](src/ZpkgWriter.z42) 负责包读写，[容器实现](src/Zpkg/Writing/) 负责组装各段。读取端复用 [段解码](src/Wire/Sections/) 和 [签名重建](src/Reconciliation/)。
 
 命名空间：`Z42.IR`（IR 模型）/ `Z42.IR.BinaryFormat`（zbc 编解码）/ `Z42.Package`（zpkg 后端）。
 IR 由 `z42c.emission` 的 IrGen 构建；本库只提供模型 + 序列化。
@@ -35,15 +35,18 @@ IR 由 `z42c.emission` 的 IrGen 构建；本库只提供模型 + 序列化。
 - 设计 / 机制：[self-hosting.md](../../../docs/internals/src/compiler/self-hosting.md)
 
 ## 核心文件
+
+目录按文件格式划分。为兼容现有调用，字节码相关类型仍使用 `Z42.IR.BinaryFormat` 命名空间。
+
 | 分组 | 文件 | 职责 |
 |------|------|------|
 | IR 模型 | `IR/Model`、`IR/Metadata`、`IR/Instructions` | 模块、函数、基本块、元数据及指令的操作数接口 |
-| 字面量 | `Literals/NumericLiteral.z42` | 语义分析、常量折叠和编码共享整数解析与浮点文本规范化 |
-| 读侧线格式 | `Package/Sections` | 三类容器共用游标、段目录、串池、约束和签名解码 |
-| zbc 格式 | `BinaryFormat/ZbcFormat.z42`、`BinaryFormat/Encoding`、`BinaryFormat/Decoding` | 版本、操作码、确定性写入和解码 |
-| zpkg 后端 | `Package/Model`、`Package/Reading`、`Package/Writing` | `ZpkgSections` 生成共享段，`IPackagePayload` 选择 SIGS/MODS 或 FILE |
-| sidecar | `Debugging` | 调试符号读写与行表索引 |
-| 插件 | `Plugins/PluginCapabilities.z42` | 插件能力与包类型标志 |
+| 字面量 | `Literals/NumericLiteral.z42`、`Literals/NumericCompat.z42` | 语义分析、常量折叠和编码共享整数解析与浮点文本规范化。旧种子调用由 NumericCompat 兼容 |
+| 共享读写 | [Wire](src/Wire/) | 三种格式共用字节写入器、读取游标和段解码器 |
+| zbc 格式 | `Zbc/ZbcFormat.z42`、`Zbc/Encoding`、`Zbc/Decoding` | 版本、操作码、确定性写入和解码 |
+| zpkg 后端 | `Zpkg/Model`、`Zpkg/Writing` | `ZpkgSections` 生成共享段，`IPackagePayload` 选择 SIGS/MODS 或 FILE |
+| .zsym 调试符号 | [ZsymReader](src/Zsym/ZsymReader.z42)、[ZsymWriter](src/Zsym/ZsymWriter.z42) | 读写帧名和源码行表，以 BLID 关联主包 |
+| 插件 | `Zpkg/Model/PluginCapabilities.z42` | 插件能力与包类型标志 |
 | 签名重建 | `Reconciliation` | `TsigReconcile` 通过 `IClassResolver` 查找基类和声明位置 |
 | 元数据 | `Exports` | 导出类型与跨包依赖调用索引 |
 | 包头探测 | `ZpkgHeader.Parse` / `Read` | 校验基本长度和魔数后读取版本、标志位，允许识别旧版本。完整读取使用 `ZpkgReader.Open` |

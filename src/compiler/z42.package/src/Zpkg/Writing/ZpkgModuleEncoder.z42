@@ -1,0 +1,34 @@
+namespace Z42.Package;
+
+using Z42.IR.BinaryFormat;
+using Z42.IR;
+
+// 调用方可调度各模块的编码。返回前须恰好完成每个索引一次，拼装顺序由写端保证。
+public interface IZpkgModuleScheduler {
+    void EncodeAll(int count, ZpkgModuleEncoder encoder);
+}
+
+public sealed class ZpkgModuleEncoder {
+    ZpkgFile _zpkg; ZbcStringPool _pool; bool _isRelease;
+    internal ByteWriter[] Func; internal ByteWriter[] Type; internal ByteWriter[] Dbug; internal ByteWriter[] Regt;
+    internal ZpkgModuleEncoder(ZpkgFile zpkg, ZbcStringPool pool, bool isRelease) {
+        this._zpkg = zpkg; this._pool = pool; this._isRelease = isRelease;
+        int n = zpkg.ModuleCount;
+        this.Func = new ByteWriter[n]; this.Type = new ByteWriter[n]; this.Dbug = new ByteWriter[n];
+        this.Regt = new ByteWriter[n];
+    }
+    public void Encode(int mi) {
+        IrModule irm = this._zpkg.Modules[mi].Module;
+        ZbcStringPool pool = this._pool;
+        var alloc = TokenAllocator.FromModule(irm);
+        // remap：预扫已全量入池 ⇒ 纯查（`Idx`，并行下不得写池）。
+        int[] remap = new int[irm.StringCount];
+        int si = 1;
+        while (si < irm.StringCount) { remap[si] = pool.Idx(irm.StringPool[si]); si = si + 1; }
+        this.Func[mi] = ZbcWriter.BuildFunc(irm.Functions, irm.FuncCount, pool, remap, alloc);
+        this.Type[mi] = irm.ClassCount > 0 ? ZbcWriter.BuildType(irm.Classes, irm.ClassCount, pool) : new ByteWriter();
+        this.Dbug[mi] = (!this._isRelease && ZbcWriter.HasDebug(irm))
+            ? ZbcWriter.BuildDbug(irm.Functions, irm.FuncCount, pool) : new ByteWriter();
+        this.Regt[mi] = ZbcWriter.BuildRegt(irm.Functions, irm.FuncCount);
+    }
+}

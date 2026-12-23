@@ -117,7 +117,7 @@ CallExpr ─► MemberResolver._bindCall / _bindMemberCall
 
 > **泛型自由函数**：跨包调用泛型自由函数（`T IdOf<T>(T a)` 在包 A，包 B 调 `IdOf(7)`）要求型参 `T` 不退化成普通类
 > （否则连**擦除放行**都不触发，报 `E0402: cannot assign int to T`，显式类型实参也不救）。承载位是 zbc SIGS 的 tp 块与
-> `IrFunction.TypeParams`，经 `ExportedFuncZ` 的槽 + `TsigReconcile` 的搬运 + `ImportedSymbolLoader` 的型参上下文还原
+> `IrFunction.TypeParams`，经 `ExportedFunc` 的槽 + `TsigReconcile` 的搬运 + `ImportedSymbolLoader` 的型参上下文还原
 > ——与「方法级型参 `T`」那一行同款。零格式 bump。
 
 ## 实例派发键稳定化（primary 裸键 / 非-primary 全签名键）

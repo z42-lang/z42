@@ -1,0 +1,32 @@
+namespace Z42.Package;
+
+using Z42.IR;
+
+// 单函数符号：frame-name key（`ns.Name(t0,t1)`）+ 行表。
+public sealed class ZsymFunction {
+    public string        Fqn;
+    public IrLineEntry[] Lines;
+    public int           LineCount;
+    public ZsymFunction(string fqn, IrLineEntry[] lines, int lineCount) {
+        this.Fqn = fqn; this.Lines = lines; this.LineCount = lineCount;
+    }
+}
+
+// 一个 .zsym 的解析结果：build_id(16B) + 全函数符号（跨模块扁平）。
+public sealed class ZsymSymbols {
+    public byte[]            BuildId;
+    public ZsymFunction[]  Funcs;
+    public int               FuncCount;
+    public ZsymSymbols(byte[] buildId, ZsymFunction[] funcs, int funcCount) {
+        this.BuildId = buildId; this.Funcs = funcs; this.FuncCount = funcCount;
+    }
+    // frame-name key → 行表（线性查；单文件函数数有限）。未命中返回 null。
+    public ZsymFunction? Find(string fqn) {
+        int i = 0;
+        while (i < this.FuncCount) {
+            if (this.Funcs[i].Fqn == fqn) { return this.Funcs[i]; }
+            i = i + 1;
+        }
+        return null;
+    }
+}

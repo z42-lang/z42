@@ -474,7 +474,7 @@ void test_cstyle_cast_convert() {
 void test_var_decl_no_init() {
     // `int x;` 不发 IR；`x = 5` 首次赋值**分配专用寄存器 + copy**（镜像 C# WriteBackName：
     // 首赋值 `new TypedReg(_nextReg++, valReg.Type)` + copy，非直接绑 rhs 寄存器——
-    // z42c.semantics `ExportedMethodZ[] m; m = new[3]` dual-build 实证 C# 发 copy）。
+    // z42c.semantics `ExportedMethod[] m; m = new[3]` dual-build 实证 C# 发 copy）。
     string src = "int F() { int x; x = 5; return x; }";
     Assert.Equal("fn @F(0) -> int {\nentry:\n  %0 = const.i64 5\n  ret %0\n}",
                  IrDump.DumpFunc(src, "F"));
@@ -1065,7 +1065,7 @@ void test_local_cross_ns_class_is_not_a_dep() {
     srcs[0] = "namespace P.A; public class Box { public int V() { return 1; } } public class Holder { public Box B = new Box(); }";
     srcs[1] = "namespace P.B; using P.A; int Main() { Holder h = new Holder(); return h.B.V(); }";
     string[] files = new string[2]; files[0] = "a.z42"; files[1] = "b.z42";
-    CompiledModuleZ[] cms = IrDump.BuildPackage(srcs, files, 2, null, null, false);
+    CompiledModule[] cms = IrDump.BuildPackage(srcs, files, 2, null, null, false);
     Assert.Equal(0, cms[1].ErrorCount);
     Assert.Equal(0, cms[1].UsedDepNsCount);
 }
@@ -1151,8 +1151,8 @@ void test_build_module_cu_opt_matches_source_opt() {
     string[] s1 = new string[] { src };
     string[] f1 = new string[] { "sample.z42" };
     CompilationUnit cu = IrDump.ParseAll(s1, f1, 1)[0];
-    CompiledModuleZ fromSrc = IrDump.BuildModuleDOpt(src, "sample.z42", null, null, Opt.All);
-    CompiledModuleZ fromCu = IrDump.BuildModuleCuOpt(cu, "sample.z42", null, null, Opt.All);
+    CompiledModule fromSrc = IrDump.BuildModuleDOpt(src, "sample.z42", null, null, Opt.All);
+    CompiledModule fromCu = IrDump.BuildModuleCuOpt(cu, "sample.z42", null, null, Opt.All);
     Assert.Equal(0, fromCu.ErrorCount);
     Assert.Equal(fromSrc.Module.Dump(), fromCu.Module.Dump());
 }

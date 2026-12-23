@@ -1,0 +1,219 @@
+namespace Z42.IR.BinaryFormat;
+
+public static partial class ZbcWriter {
+    public static void InternPoolStrings(IrModule irm, ZbcStringPool pool, int[] strRemap) {
+        ZbcWriter.InternPoolStrings(irm, pool, strRemap, true);
+    }
+
+    [Suppress("style.fnLinesHard", "字符串池按各段的引用顺序预扫")]
+    public static void InternPoolStrings(IrModule irm, ZbcStringPool pool, int[] strRemap, bool includeDebug) {
+        pool.Intern(irm.Name);
+        // const.str 池（z42c StringPool 1-based，[0]="" 占位 → 从 1 起）→ 记 remap。
+        int s = 1;
+        while (s < irm.StringCount) { strRemap[s] = pool.Intern(irm.StringPool[s]); s = s + 1; }
+        // 类（名/基类/字段/static/接口/typeparam/约束）。镜像 C# InternPoolStrings 类段顺序。
+        int c = 0;
+        while (c < irm.ClassCount) {
+            IrClassDesc cd = irm.Classes[c];
+            pool.Intern(cd.Name);
+            if (cd.HasBase) { pool.Intern(cd.BaseName); }
+            int f = 0;
+            while (f < cd.FieldCount) {
+                pool.Intern(cd.Fields[f].Name); pool.Intern(cd.Fields[f].Type);
+                int fattr = 0;
+                while (fattr < cd.Fields[f].AttrCount) { pool.Intern(cd.Fields[f].Attrs[fattr].TypeName); pool.Intern(cd.Fields[f].Attrs[fattr].FactoryFunc); fattr = fattr + 1; }
+                f = f + 1;
+            }
+            int sf = 0;   // 静态字段名/类型（zbc 1.13；C# InternPoolStrings 实例字段后——字节实证）
+            while (sf < cd.StaticFieldCount) {
+                pool.Intern(cd.StaticFields[sf].Name); pool.Intern(cd.StaticFields[sf].Type);
+                int sfattr = 0;
+                while (sfattr < cd.StaticFields[sf].AttrCount) { pool.Intern(cd.StaticFields[sf].Attrs[sfattr].TypeName); pool.Intern(cd.StaticFields[sf].Attrs[sfattr].FactoryFunc); sfattr = sfattr + 1; }
+                sf = sf + 1;
+            }
+            int ifx = 0;   // 接口名（zbc 1.17；C# 静态字段后 intern）
+            while (ifx < cd.InterfaceCount) { pool.Intern(cd.Interfaces[ifx]); ifx = ifx + 1; }
+            // TypeParams + 约束包接口名（BuildType 用 pool.Idx 写之，须在此 intern；镜像 C# 接口后
+            // typeparams→constraint bundles 顺序）。漏 intern → pool.Idx 返回 -1 → zbc 不可解析（如
+            // `where U: T` 的 T 既非字段类型也非接口、仅作约束出现时）。
+            int tpx = 0;
+            while (tpx < cd.TypeParamCount) { pool.Intern(cd.TypeParams[tpx]); tpx = tpx + 1; }
+            ZbcWriter.InternConstraintBundles(cd.TypeParamConstraints, pool);
+            // attr-ref 串（add-attribute-reflection）：TypeName + FactoryFunc 须先入池供 BuildType pool.Idx。
+            int cax = 0;
+            while (cax < cd.AttrCount) { pool.Intern(cd.Attrs[cax].TypeName); pool.Intern(cd.Attrs[cax].FactoryFunc); cax = cax + 1; }
+            // enum 成员名（add-enum-type-metadata）：须先入池供 BuildType 的 enum 块 pool.Idx。
+            int emi = 0;
+            while (emi < cd.EnumMemberCount) { pool.Intern(cd.EnumMemberNames[emi]); emi = emi + 1; }
+            // 接口方法签名串（zbc 1.28，fix-crosspkg-interface-impl）：名/返回/参数类型入池。
+            int imi = 0;
+            while (imi < cd.IfaceMethodCount) { pool.Intern(cd.IfaceMethodNames[imi]); pool.Intern(cd.IfaceMethodRets[imi]); imi = imi + 1; }
+            int ipt = 0;
+            while (ipt < cd.IfaceMethodParamTotal) { pool.Intern(cd.IfaceMethodParamTypes[ipt]); ipt = ipt + 1; }
+            // TYPE 统一 assoc 块名/类型（zbc 1.42，assoc-type-crosspkg）：接口名单 + 类侧绑定。
+            int aai = 0;
+            while (aai < cd.AssocCount) { pool.Intern(cd.AssocNames[aai]); pool.Intern(cd.AssocTypes[aai]); aai = aai + 1; }
+            // 接口槽表（fix-interface-overload-dispatch）：键 + 实现键入池。
+            int isi = 0;
+            while (isi < cd.IfaceSlotCount) { pool.Intern(cd.IfaceSlotKeys[isi]); pool.Intern(cd.IfaceSlotImpls[isi]); isi = isi + 1; }
+            c = c + 1;
+        }
+        pool.Intern("?");   // SIGS 缺省 param 类型占位
+        int fi = 0;
+        while (fi < irm.FuncCount) {
+            IrFunction fdef = irm.Functions[fi];
+            ZbcWriter.InternSigStrings(fdef, pool);
+            // 各块指令引用串（Call.Func/VCall.Method/Field/ObjNew 类名+ctor 等）；zbc 1.51 不再 intern 死块标签。
+            int b = 0;
+            while (b < fdef.BlockCount) {
+                IrBlock blk = fdef.Blocks[b];
+                int ii = 0;
+                while (ii < blk.InstrCount) { ZbcInstructionWriter.InternStrings(pool, blk.Instrs[ii]); ii = ii + 1; }
+                b = b + 1;
+            }
+            // 异常表的跳转目标用块序号编码，只有捕获类型引用字符串池。
+            int xi = 0;
+            while (xi < fdef.ExcCount) {
+                IrExcEntry x = fdef.ExcTable[xi];
+                if (x.HasCatchType) { pool.Intern(x.CatchType); }
+                xi = xi + 1;
+            }
+            // DBUG 串（镜像 C# InternPoolStrings：块循环后 LineTable.File → LocalVar.Name）。
+            if (includeDebug) {
+                int le = 0;
+                while (le < fdef.LineCount) {
+                    if (fdef.LineTable[le].HasFile) { pool.Intern(fdef.LineTable[le].File); }
+                    le = le + 1;
+                }
+                int lv = 0;
+                while (lv < fdef.LocalVarCount) { pool.Intern(fdef.LocalVars[lv].Name); lv = lv + 1; }
+            }
+            fi = fi + 1;
+        }
+    }
+
+    internal static void InternSigStrings(IrFunction fdef, ZbcStringPool pool) {
+        pool.Intern(fdef.Name);
+        pool.Intern(fdef.RetType);
+        int p = 0;
+        while (p < fdef.ParamTypeCount) { pool.Intern(fdef.ParamTypes[p]); p = p + 1; }
+        // add-param-metadata（zbc 1.25）：参数名 + str 默认值（kind 5）入池。
+        int pn = 0;
+        while (pn < fdef.ParamNames.Length) { pool.Intern(fdef.ParamNames[pn]); pn = pn + 1; }
+        int pdk = 0;
+        while (pdk < fdef.ParamDefaultKinds.Length) { if (fdef.ParamDefaultKinds[pdk] == 5) { pool.Intern(fdef.ParamDefaultStrs[pdk]); } pdk = pdk + 1; }
+        // add-reflective-invoke：方法级泛型类型形参名（写序=params 后、attr 前，与 WriteSigEntries 一致）。
+        // 非泛型方法 TypeParamCount=0 → 不 intern → STRS 池逐字节不变。
+        int ftp = 0;
+        while (ftp < fdef.TypeParamCount) { pool.Intern(fdef.TypeParams[ftp]); ftp = ftp + 1; }
+        ZbcWriter.InternConstraintBundles(fdef.TypeParamConstraints, pool);
+        // SIGS attr-ref 串（add-attribute-reflection）：函数级 + 每参数级。
+        int fax = 0;
+        while (fax < fdef.AttrCount) { pool.Intern(fdef.Attrs[fax].TypeName); pool.Intern(fdef.Attrs[fax].FactoryFunc); fax = fax + 1; }
+        int pax = 0;
+        while (pax < fdef.ParamAttrsLen) {
+            IrAttrRefList pal = fdef.ParamAttrs[pax];
+            int paj = 0;
+            while (paj < pal.Count) { pool.Intern(pal.Items[paj].TypeName); pool.Intern(pal.Items[paj].FactoryFunc); paj = paj + 1; }
+            pax = pax + 1;
+        }
+    }
+
+    // ── NSPC ────────────────────────────────────────────────────────────────────
+    private static ByteWriter _buildNspc(string name) {
+        var w = new ByteWriter();
+        w.WriteStr(name);
+        return w;
+    }
+
+    // ── STRS（segment-dict，zbc 1.21 / zpkg 0.25，reencode-strs-segment-dict）─────────
+    //   u32 segCount
+    //   segCount × { varint segByteLen ; utf8 segBytes }     唯一段,first-seen 序,去重
+    //   u32 strCount
+    //   strCount × { varint segN ; segN × varint segIdx }    每串 = 段索引序列
+    // 串 i = join(segDict[segIdx], "."). strCount 顺序 == 旧池序 → 串索引语义不变
+    //（消费端 pool.Idx 零改动）。段序纯由稳定池序派生 → byte-identical 可复现。
+    public static ByteWriter BuildStrs(ZbcStringPool pool) {
+        var w = new ByteWriter();
+        int n = pool.Count();
+        // pass 1：建段字典（first-seen 去重；遍历序 = 池序 × 串内左→右）。顺手记下每串的段索引，
+        // 写 strTable 时直接用 —— 此前第二遍重新切一次、再逐段查一次字典（编包时这两步占 ~2.5%）。
+        var segDict = new ZbcStringPool();
+        int[] segOff = new int[n + 1];          // 第 i 串的段索引 = segIds[segOff[i] .. segOff[i+1])
+        int[] segIds = new int[n * 2 + 8];
+        int segN = 0;
+        int i = 0;
+        while (i < n) {
+            string sVal = pool.At(i);
+            segOff[i] = segN;
+            if (sVal.IndexOf('.') < 0) {
+                if (segN == segIds.Length) {
+                    int[] bigger = new int[segIds.Length * 2];
+                    Array.Copy(segIds, bigger, segN);
+                    segIds = bigger;
+                }
+                segIds[segN] = segDict.Intern(sVal);
+                segN = segN + 1;
+            } else {
+                string[] segs = ZbcWriter._splitDots(sVal);
+                int j = 0;
+                while (j < segs.Length) {
+                    if (segN == segIds.Length) {
+                        int[] bigger = new int[segIds.Length * 2];
+                        Array.Copy(segIds, bigger, segN);
+                        segIds = bigger;
+                    }
+                    segIds[segN] = segDict.Intern(segs[j]);
+                    segN = segN + 1;
+                    j = j + 1;
+                }
+            }
+            i = i + 1;
+        }
+        segOff[n] = segN;
+        // 段字典
+        int segCount = segDict.Count();
+        w.WriteU32(segCount);
+        int s = 0;
+        while (s < segCount) {
+            string seg = segDict.At(s);
+            w.WriteVarint(seg.ByteLength);
+            w.WriteUtf8Bytes(seg);
+            s = s + 1;
+        }
+        // strTable（每串段索引序列；Idx 命中已 intern 段）
+        w.WriteU32(n);
+        i = 0;
+        while (i < n) {
+            w.WriteVarint(segOff[i + 1] - segOff[i]);
+            int j = segOff[i];
+            while (j < segOff[i + 1]) { w.WriteVarint(segIds[j]); j = j + 1; }
+            i = i + 1;
+        }
+        return w;
+    }
+
+    // 按 ASCII `.`（scalar 46）切分为段（空段保留；无点串→单段；空串→单空段）。
+    // 切/拼在 `.` 上严格互逆 → reader join(".") 双向无损（不依赖「串是 FQ 名」）。
+    private static string[] _splitDots(string str) {
+        if (str.IndexOf('.') < 0) { string[] one = new string[1]; one[0] = str; return one; }   // 无点串（池里多数）：不物化字符数组
+        char[] cs = str.ToCharArray(); int len = cs.Length;   // 两趟逐字符 CharAt（每次一次 builtin 分发）→ 一次 bulk 物化
+        int dots = 0;
+        int i = 0;
+        while (i < len) { if (cs[i] == '.') { dots = dots + 1; } i = i + 1; }
+        string[] segs = new string[dots + 1];
+        int segStart = 0;
+        int si = 0;
+        i = 0;
+        while (i < len) {
+            if (cs[i] == '.') {
+                segs[si] = str.Substring(segStart, i - segStart);
+                si = si + 1;
+                segStart = i + 1;
+            }
+            i = i + 1;
+        }
+        segs[si] = str.Substring(segStart, len - segStart);
+        return segs;
+    }
+}

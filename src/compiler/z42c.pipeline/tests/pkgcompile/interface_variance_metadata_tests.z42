@@ -12,7 +12,7 @@ void test_inferred_interface_variance_survives_packed_package() {
         "namespace VarianceFixture; public interface IMap<K,V,Unused> { V Lookup(K key); } "
         + "public interface IByRef<T> { void Update(ref T item); }", "lib"));
     Assert.Equal(0, art.ErrorCount);
-    var pkg = ZpkgReader.Open(ZpkgWriterZ.WritePacked(art.Z, false).ToBytes());
+    var pkg = ZpkgReader.Open(ZpkgWriter.WritePacked(art.Z, false).ToBytes());
     string[] dirs = new string[]{""};
     var world = new LazyReconWorld(new ZpkgInfo[]{pkg}, dirs, 1);
     var modules = TsigReconcile.Rebuild(pkg, "", world);

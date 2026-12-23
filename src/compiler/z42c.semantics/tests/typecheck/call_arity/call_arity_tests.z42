@@ -37,14 +37,14 @@ int arCount(DiagnosticBag d, string code) {
 
 // 一个依赖包 `demo.api`（ns Demo.Api）的导出面 → 消费方单 CU 编译 → 全部诊断消息。
 string[] arCrossPkg(string depSrc, string mainSrc) {
-    ExportedModuleZ[] ems = new ExportedModuleZ[1];
+    ExportedModule[] ems = new ExportedModule[1];
     ems[0] = FrontEnd.ExtractExports(depSrc, "dep.z42", "Demo.Api");
     string[] pkgs = new string[1]; pkgs[0] = "demo.api";
     string[] us = new string[1]; us[0] = "Demo.Api";
     ImportedSymbols imp = ImportedSymbolLoader.Load(ems, pkgs, 1, us, 1);
     string[] srcs = new string[1];  srcs[0] = mainSrc;
     string[] files = new string[1]; files[0] = "main.z42";
-    CompiledModuleZ[] cms = IrDump.BuildPackage(srcs, files, 1, null, imp, false);
+    CompiledModule[] cms = IrDump.BuildPackage(srcs, files, 1, null, imp, false);
     int total = 0;
     int i = 0;
     while (i < cms.Length) { total = total + cms[i].DiagCount; i = i + 1; }

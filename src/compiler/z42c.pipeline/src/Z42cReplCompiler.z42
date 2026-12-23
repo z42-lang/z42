@@ -1,0 +1,319 @@
+// 编译服务实现与 Z42.Build 编译契约同包，供宿主静态绑定。
+// 增量世界封装为 opaque ReplWorld，脚本层经接口查询与扩展。
+// 私有 helper 无实例态；跨轮状态由显式 world 句柄拥有。
+namespace Z42.Pipeline;
+
+using Std.Collections;
+using Z42.Syntax;           // CompilationUnit
+using Z42.IR;               // Exported* 世界枚举
+using Z42.Package;          // ZpkgBuilder.SourceHashHex
+using Z42.Build;            // IReplCompiler / ReplCompileResult
+using Z42.Emission;
+
+// opaque 世界句柄：依赖世界 + 编译配置（LibsDirs/DeclaredDeps 供 CompileInputs 组装）。
+// scripting 侧作 `object` 持有（`ScriptState.CachedScan`），从不具名本类型。
+public sealed class ReplWorld {
+    public DepScanResult Scan;
+    public string[] LibsDirs;    public int LibsDirsN;
+    public string[] DeclaredDeps; public int DepCount;
+    public ReplWorld() {
+        this.Scan = null;
+        this.LibsDirs = new string[0]; this.LibsDirsN = 0;
+        this.DeclaredDeps = new string[0]; this.DepCount = 0;
+    }
+}
+
+public class Z42cReplCompiler : IReplCompiler {
+
+    // 编译器**隐式**合成的类型引用所落的 ns —— 单一真相清单。加新的隐式合成类型时同步这里：
+    //   typeof(X)            → Std.Type                 （TypeOpTyper._bindTypeofExpr）
+    //   methodof / fieldof / propertyof → Std.Reflection.{MethodInfo,FieldInfo,PropertyInfo}
+    //                                                    （TypeOpTyper._bindMethodOfExpr / _bindFieldOfExpr）
+    //   List / Dict 字面量   → Std.Collections.{List,Dictionary}（CollectionTyper；显式构造的
+    //                          报错路径有 E0401 回退兜底，列上使首轮即与全量一致）
+    // 这些引用不产生 E0401，错误驱动的按需 reconcile 兜不到它们（惰性骨架下模型缺席 →
+    // 成员解析静默松绑）。CompileRound 对清单逐 ns 幂等 EnsurePackageLoaded —— 声明同一 ns 的
+    // **全部**包都会 reconcile（多包共享 ns 非 first-wins，见 EnsurePackageLoaded），与全量
+    // ScanDirs 同口径。
+    public static readonly string[] IntrinsicNs = new string[]{ "Std", "Std.Reflection", "Std.Collections" };
+
+    // ── 世界生命周期 ────────────────────────────────────────────────────────────
+    public object CreateWorld(string[] libsDirs, int libsDirsN, string[] declaredDeps, int depCount) {
+        // 惰性 scan 骨架（路由 nsMap + LazyReconWorld，不预 reconcile）——原 Script.Prewarm。
+        DepScanResult skel = DepScan.ScanDirsLazy(libsDirs, libsDirsN, "", declaredDeps, depCount);
+        ReplWorld w = new ReplWorld();
+        w.Scan = skel;
+        w.LibsDirs = libsDirs; w.LibsDirsN = libsDirsN;
+        w.DeclaredDeps = declaredDeps; w.DepCount = depCount;
+        return w;
+    }
+
+    public void ExtendWorld(object world, byte[] bytes, string pkgName) {
+        ReplWorld w = world as ReplWorld;
+        if (w == null || w.Scan == null) { return; }
+        DepScan.ExtendWithPackage(w.Scan, bytes, pkgName);   // 增量并入本轮 Repl.R{n} 包（in-memory）
+    }
+
+    // ── 编译一轮（含 E0401 惰性 reconcile 重试）——原 Script._compileSrc/_compileSrcOnce ───────
+    public ReplCompileResult CompileRound(object world, string name, string src, string[] usings, int usingsCount) {
+        ReplWorld w = world as ReplWorld;
+        if (w == null || w.Scan == null) {
+            string[] d = new string[1]; d[0] = "error: repl world not initialized";
+            return new ReplCompileResult(new byte[0], 1, d, 1);
+        }
+        // repl-intrinsic-type-models：见 IntrinsicNs 清单 —— 编译器为 typeof / x.GetType() /
+        // methodof 族 / 集合字面量合成的**隐式**类型引用不产生 E0401，下方「错误驱动」的按需
+        // reconcile 兜不到它们 —— 惰性骨架首轮无对应 stdlib 模型，这些链路的成员解析静默松绑
+        // 成 FieldGet（`typeof(X).FullName` 属性无同名字段 → null）。故每轮先按清单幂等
+        // EnsurePackageLoaded（首轮后 no-op），与正常程序同口径。显式引用仍走原 E0401 回退不动。
+        int ni = 0;
+        while (ni < Z42cReplCompiler.IntrinsicNs.Length) {
+            DepScan.EnsurePackageLoaded(w.Scan, Z42cReplCompiler.IntrinsicNs[ni]);
+            ni = ni + 1;
+        }
+        CompileArtifacts art = Z42cReplCompiler._compileOnce(w, name, src);
+        if (art.ErrorCount > 0) {
+            // 全限定写法（`Std.Toml.TomlValue.Parse(…)`）不需要 using：源码里点分链的各级前缀也当候选 ns
+            // （不是 ns 的前缀在下面两步里是 no-op）。
+            string[] nss = Z42cReplCompiler._withDottedPrefixes(src, usings, usingsCount);
+            // repl-per-symbol-reconcile：先只 reconcile 源里引用的**类型**（per-type，比整包快），仍
+            // 失败 → 回退整包 _loadUsingsPackages（保正确性）。见 repl.md T2 节。
+            if (Z42cReplCompiler._loadReferencedTypes(w.Scan, src, nss, nss.Length)) {
+                art = Z42cReplCompiler._compileOnce(w, name, src);
+            }
+            if (art.ErrorCount > 0 && Z42cReplCompiler._loadUsingsPackages(w.Scan, nss, nss.Length)) {
+                art = Z42cReplCompiler._compileOnce(w, name, src);
+            }
+        }
+        // 结果打包：成功 → packed 字节；失败 → 空字节 + 原始诊断（调用方 _remapDiag 回映行号）。
+        byte[] bytes;
+        if (art.ErrorCount == 0) { bytes = ZpkgWriter.WritePacked(art.Z, false).ToBytes(); }
+        else { bytes = new byte[0]; }
+        string[] diags = new string[0];
+        if (art.CmCount > 0) { diags = art.Cms[0].DiagMsgs(); }
+        return new ReplCompileResult(bytes, art.ErrorCount, diags, diags.Length);
+    }
+
+    private static CompileArtifacts _compileOnce(ReplWorld w, string name, string src) {
+        string[] texts = new string[1]; texts[0] = src;
+        string[] files = new string[1]; files[0] = name + ".z42";
+        CompilationUnit[] cus = IrDump.ParseAll(texts, files, 1);
+        CompileInputs inp = new CompileInputs();
+        inp.Texts = texts; inp.Files = files;
+        string[] hashes = new string[1]; hashes[0] = ZpkgBuilder.SourceHashHex(src);
+        inp.SrcHashes = hashes; inp.SrcCount = 1;
+        inp.Cus = cus; inp.CachedMods = null; inp.CachedMetas = null;
+        inp.Name = name; inp.Version = "0.0.0"; inp.Kind = "lib";
+        inp.HasEntry = false; inp.Entry = ""; inp.IsRelease = false;
+        inp.ParentPkg = "";   // z42b-owns-test-targets：无父包
+        inp.LibsDirs = w.LibsDirs; inp.LibsDirsN = w.LibsDirsN;
+        inp.DeclaredDeps = w.DeclaredDeps; inp.DepCount = w.DepCount;
+        inp.CachedScan = w.Scan;   // perf：复用缓存依赖世界，跳过每轮 DepScan
+        return PackageCompile.Compile(inp);
+    }
+
+    // completer：扫源里首字母大写的标识符（类型候选），对每个活跃 ns 调 ReconcileCandidatesInNs。
+    private static bool _loadReferencedTypes(DepScanResult scan, string src, string[] usings, int usingsCount) {
+        if (scan == null) { return false; }
+        int before = scan.ExportedCount;
+        string[] cands = Z42cReplCompiler._typeCandidates(src);
+        int u = 0;
+        while (u < usingsCount) {
+            if (scan.NsMayHaveCandidate(usings[u], cands, cands.Length)) {
+                DepScan.ReconcileCandidatesInNs(scan, usings[u], cands, cands.Length);
+            }
+            u = u + 1;
+        }
+        if (scan.NsMayHaveCandidate("Std", cands, cands.Length)) { DepScan.ReconcileCandidatesInNs(scan, "Std", cands, cands.Length); }
+        if (scan.NsMayHaveCandidate("Std.Runtime", cands, cands.Length)) { DepScan.ReconcileCandidatesInNs(scan, "Std.Runtime", cands, cands.Length); }
+        return scan.ExportedCount > before;
+    }
+
+    // 加载首次引用符号所需的包（幂等）。返回 true = 有新包并入（值得重编）。
+    private static bool _loadUsingsPackages(DepScanResult scan, string[] usings, int usingsCount) {
+        if (scan == null) { return false; }
+        int before = scan.ExportedCount;
+        int i = 0;
+        while (i < usingsCount) { DepScan.EnsurePackageLoaded(scan, usings[i]); i = i + 1; }
+        return scan.ExportedCount > before;
+    }
+
+    // usings ∪ 源里每条点分链（`A.B.C`）的真前缀（`A`、`A.B`），去重。字符扫描，不依赖 Lexer。
+    private static string[] _withDottedPrefixes(string src, string[] usings, int usingsCount) {
+        string[] outp = new string[usingsCount + 8];
+        int n = 0;
+        int u = 0;
+        while (u < usingsCount) { outp[n] = usings[u]; n = n + 1; u = u + 1; }
+        int i = 0;
+        while (i < src.Length) {
+            if (Z42cReplCompiler._identStart(src.CharAt(i)) && (i == 0 || !Z42cReplCompiler._identPart(src.CharAt(i - 1)))) {
+                int j = i;
+                while (j < src.Length && Z42cReplCompiler._identPart(src.CharAt(j))) { j = j + 1; }
+                // 沿 `.ident` 延伸，每到一个 `.` 就记下它左边的前缀。
+                while (j + 1 < src.Length && src.CharAt(j) == '.' && Z42cReplCompiler._identStart(src.CharAt(j + 1))) {
+                    string pre = src.Substring(i, j - i);
+                    bool seen = false;
+                    int k = 0; while (k < n) { if (outp[k] == pre) { seen = true; } k = k + 1; }
+                    if (!seen) {
+                        if (n == outp.Length) {
+                            string[] b = new string[outp.Length * 2];
+                            int m = 0; while (m < n) { b[m] = outp[m]; m = m + 1; }
+                            outp = b;
+                        }
+                        outp[n] = pre; n = n + 1;
+                    }
+                    j = j + 1;
+                    while (j < src.Length && Z42cReplCompiler._identPart(src.CharAt(j))) { j = j + 1; }
+                }
+                i = j;
+            } else {
+                i = i + 1;
+            }
+        }
+        string[] r = new string[n];
+        int q = 0; while (q < n) { r[q] = outp[q]; q = q + 1; }
+        return r;
+    }
+
+    private static bool _identStart(char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'; }
+    private static bool _identPart(char c) { return Z42cReplCompiler._identStart(c) || (c >= '0' && c <= '9'); }
+
+    // 首字母大写的标识符（类型名候选；PascalCase 约定）。去重。字符扫描（不依赖 Lexer，够用且快）。
+    private static string[] _typeCandidates(string src) {
+        string[] outp = new string[16]; int n = 0;
+        int i = 0;
+        while (i < src.Length) {
+            char c = src.CharAt(i);
+            if (c >= 'A' && c <= 'Z') {
+                int j = i;
+                while (j < src.Length) {
+                    char d = src.CharAt(j);
+                    if ((d >= 'A' && d <= 'Z') || (d >= 'a' && d <= 'z') || (d >= '0' && d <= '9') || d == '_') { j = j + 1; }
+                    else { break; }
+                }
+                string wrd = src.Substring(i, j - i);
+                bool seen = false;
+                int k = 0; while (k < n) { if (outp[k] == wrd) { seen = true; } k = k + 1; }
+                if (!seen) {
+                    if (n == outp.Length) { string[] b = new string[outp.Length * 2]; int t = 0; while (t < n) { b[t] = outp[t]; t = t + 1; } outp = b; }
+                    outp[n] = wrd; n = n + 1;
+                }
+                i = j;
+            } else { i = i + 1; }
+        }
+        string[] r = new string[n]; int p = 0; while (p < n) { r[p] = outp[p]; p = p + 1; } return r;
+    }
+
+    // ── 补全查询（原 Completer 世界遍历）────────────────────────────────────────
+    // 前缀过滤 / 去重 / ns 活跃策略（Std/Std.Runtime 免-using）留在 scripting 侧；本侧只做世界遍历。
+    public string[] NamespaceNames(object world) {
+        ReplWorld w = world as ReplWorld;
+        if (w == null || w.Scan == null) { return new string[0]; }
+        DepScanResult sc = w.Scan;
+        string[] r = new string[sc.NsCount];
+        int i = 0;
+        while (i < sc.NsCount) { r[i] = sc.NsNames[i]; i = i + 1; }
+        return r;
+    }
+
+    public string[] ScopeTypeNames(object world, string[] activeNs, int nsCount) {
+        ReplWorld w = world as ReplWorld;
+        if (w == null || w.Scan == null) { return new string[0]; }
+        DepScanResult sc = w.Scan;
+        List<string> outp = new List<string>();
+        // ① 已 reconcile 顶层可命名符号（类/接口/枚举/自由函数）——无 ns 过滤（已 reconcile = 已确认活跃）。
+        int mi = 0;
+        while (mi < sc.ExportedCount) {
+            ExportedModule m = sc.Exported[mi];
+            int c = 0;  while (c < m.ClassCount)     { outp.Add(m.Classes[c].Name);                        c = c + 1; }
+            int f = 0;  while (f < m.InterfaceCount) { outp.Add(m.Interfaces[f].Name);                     f = f + 1; }
+            int e = 0;  while (e < m.EnumCount)      { outp.Add(m.Enums[e].Name);                          e = e + 1; }
+            int gi = 0; while (gi < m.FunctionCount) { outp.Add(Z42cReplCompiler._cleanName(m.Functions[gi].Name)); gi = gi + 1; }
+            mi = mi + 1;
+        }
+        // ② ns 索引已知但未 reconcile 的类型短名——按活跃 ns 过滤（避免列未 import ns 的类型）。
+        int ti = 0;
+        while (ti < sc.TypeMapCount) {
+            if (Z42cReplCompiler._nsActiveIn(sc.TypeNs[ti], activeNs, nsCount)) { outp.Add(sc.TypeShort[ti]); }
+            ti = ti + 1;
+        }
+        return outp.ToArray();
+    }
+
+    public string[] StaticMembersOf(object world, string typeName, string[] activeNs, int nsCount) {
+        ReplWorld w = world as ReplWorld;
+        if (w == null || w.Scan == null) { return new string[0]; }
+        DepScanResult sc = w.Scan;
+        Z42cReplCompiler._ensureReconciled(sc, typeName, activeNs, nsCount);   // 未 reconcile 的类型先按需 reconcile
+        List<string> outp = new List<string>();
+        int mi = 0;
+        while (mi < sc.ExportedCount) {
+            ExportedModule m = sc.Exported[mi];
+            int ci = 0;
+            while (ci < m.ClassCount) {
+                ExportedClass cl = m.Classes[ci];
+                if (cl.Name == typeName) {
+                    int j = 0;
+                    while (j < cl.MethodCount) {
+                        ExportedMethod mm = cl.Methods[j];
+                        if (mm.IsStatic && mm.Visibility == "public") { outp.Add(Z42cReplCompiler._cleanName(mm.Name)); }
+                        j = j + 1;
+                    }
+                    int fj = 0;
+                    while (fj < cl.FieldCount) {
+                        ExportedField fd = cl.Fields[fj];
+                        if (fd.IsStatic && fd.Visibility == "public") { outp.Add(fd.Name); }
+                        fj = fj + 1;
+                    }
+                }
+                ci = ci + 1;
+            }
+            int ei = 0;
+            while (ei < m.EnumCount) {
+                ExportedEnum en = m.Enums[ei];
+                if (en.Name == typeName) {
+                    int k = 0;
+                    while (k < en.MemberCount) { outp.Add(en.Members[k].Name); k = k + 1; }
+                }
+                ei = ei + 1;
+            }
+            mi = mi + 1;
+        }
+        return outp.ToArray();
+    }
+
+    // 类型仅存于 ns 索引、尚未 reconcile 进 Exported（没执行过）→ 对声明它的活跃 ns 按需 reconcile 一次。
+    private static void _ensureReconciled(DepScanResult sc, string typeName, string[] activeNs, int nsCount) {
+        int mi = 0;
+        while (mi < sc.ExportedCount) {
+            ExportedModule m = sc.Exported[mi];
+            int ci = 0;
+            while (ci < m.ClassCount) { if (m.Classes[ci].Name == typeName) { return; } ci = ci + 1; }
+            int ei = 0;
+            while (ei < m.EnumCount)  { if (m.Enums[ei].Name  == typeName) { return; } ei = ei + 1; }
+            mi = mi + 1;
+        }
+        string[] one = new string[1]; one[0] = typeName;
+        int t = 0;
+        while (t < sc.TypeMapCount) {
+            if (sc.TypeShort[t] == typeName && Z42cReplCompiler._nsActiveIn(sc.TypeNs[t], activeNs, nsCount)) {
+                DepScan.ReconcileCandidatesInNs(sc, sc.TypeNs[t], one, 1);
+                return;
+            }
+            t = t + 1;
+        }
+    }
+
+    private static bool _nsActiveIn(string ns, string[] activeNs, int nsCount) {
+        int i = 0;
+        while (i < nsCount) { if (activeNs[i] == ns) { return true; } i = i + 1; }
+        return false;
+    }
+
+    // 去派发 mangle：导出方法/自由函数名带 `$arity$type…` 重载后缀；补全展示源名——截到首个 `$`。
+    private static string _cleanName(string name) {
+        int d = name.IndexOf('$');
+        if (d < 0) { return name; }
+        return name.Substring(0, d);
+    }
+}

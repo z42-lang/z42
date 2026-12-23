@@ -18,14 +18,14 @@ void toolchain_name_matches_complete_segments() {
 }
 
 void _writeCarrier(string dir, string name, string[] files) {
-    var deps = new ZpkgDepZ[files.Length];
-    for (int i = 0; i < files.Length; i++) { deps[i] = new ZpkgDepZ(files[i], new string[0], 0); }
-    var z = ZpkgBuilder.BuildPackedD(name, "0.1.0", false, false, "", new ZbcFileZ[0], 0, deps, deps.Length);
+    var deps = new ZpkgDep[files.Length];
+    for (int i = 0; i < files.Length; i++) { deps[i] = new ZpkgDep(files[i], new string[0], 0); }
+    var z = ZpkgBuilder.BuildPackedD(name, "0.1.0", false, false, "", new ZbcFile[0], 0, deps, deps.Length);
     if (name == "leaf") {
-        z.Carried = new PluginCarryZ[] { new PluginCarryZ("missing.leaf.lint", "1.0.0") };
+        z.Carried = new CarriedPlugin[] { new CarriedPlugin("missing.leaf.lint", "1.0.0") };
         z.CarriedCount = 1;
     }
-    File.WriteAllBytes(Path.Join(dir, name + ".zpkg"), ZpkgWriterZ.WritePacked(z, false).ToBytes());
+    File.WriteAllBytes(Path.Join(dir, name + ".zpkg"), ZpkgWriter.WritePacked(z, false).ToBytes());
 }
 
 [Test]

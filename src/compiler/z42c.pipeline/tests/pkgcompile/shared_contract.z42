@@ -21,7 +21,7 @@ string _implementation(string dir) {
     CompileArtifacts art = PackageCompile.Compile(input);
     Assert.Equal(0, art.ErrorCount);
     string path = Path.Join(dir, "demo.implementation.zpkg");
-    File.WriteAllBytes(path, ZpkgWriterZ.WritePacked(art.Z, false).ToBytes());
+    File.WriteAllBytes(path, ZpkgWriter.WritePacked(art.Z, false).ToBytes());
     return path;
 }
 

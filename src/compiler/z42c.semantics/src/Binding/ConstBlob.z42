@@ -23,7 +23,6 @@ namespace Z42.Semantics;
 
 using Z42.Syntax;
 using Z42.IR;
-using Z42.IR.BinaryFormat;
 using Z42.Symbols;
 
 public static class ConstBlob {
@@ -56,7 +55,7 @@ public static class ConstBlob {
         if (cv.Kind == ConstValue.KBool)  { return cv.IntVal == 1 ? "b1" : "b0"; }
         if (cv.Kind == ConstValue.KInt)   { return "i" + ConstBlob._seg(cv.IntVal.ToString()); }
         if (cv.Kind == ConstValue.KChar)  { return "c" + ConstBlob._seg(cv.IntVal.ToString()); }
-        if (cv.Kind == ConstValue.KFloat) { return "f" + ConstBlob._seg(ZbcReaderInstr.BitsToDouble(cv.IntVal).ToString()); }
+        if (cv.Kind == ConstValue.KFloat) { return "f" + ConstBlob._seg(BitConverter.DoubleFromBits(cv.IntVal).ToString()); }
         if (cv.Kind == ConstValue.KStr)   { return "s" + ConstBlob._seg(cv.StrVal); }
         return null;
     }

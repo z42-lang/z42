@@ -2,7 +2,6 @@
 namespace Z42Xtask;
 
 using Std.IO;
-using Z42.Package;
 
 int _selfcheckSelfHostSections() {
     byte[] first = _selfHostSectionFixture(true, 11);
@@ -55,10 +54,16 @@ int _selfcheckSelfHostSections() {
     return 0;
 }
 
-ZpkgWriteResult _incrFixture(string version, bool release) {
-    var package = new ZpkgFileZ("probe", version, false, "", new string[0], 0,
-        new ZpkgExportZ[0], 0, new ZpkgDepZ[0], 0, new ZbcFileZ[0], 0);
-    return ZpkgWriterZ.WritePackedWithSidecar(package, release);
+// Candidate validation only reads the header and section directory. Reuse the wire
+// fixture so xtask works with either generation of the seed package writer.
+byte[] _incrFixture(byte buildId, bool symbols, bool withBlid) {
+    byte[] data = _selfHostSectionFixture(withBlid, buildId);
+    data[8] = (byte)(symbols ? 5 : 1); // Packed | SymOnly, or Packed
+    if (symbols) {
+        // The first entry is MDBG instead of MODS.
+        data[17] = 68; data[18] = 66; data[19] = 71;
+    }
+    return data;
 }
 
 void _selfcheckIncrCandidates() {
@@ -68,24 +73,23 @@ void _selfcheckIncrCandidates() {
         Directory.Create(dist);
         string actual = Path.Join(dist, "probe.zpkg");
         string expected = Path.Join(dir, "probe.zpkg");
-        string symbols = ZpkgWriterZ.SidecarPath(actual);
-        var current = _incrFixture("2.0.0", true);
-        var old = _incrFixture("1.0.0", true);
-        int minor = ZpkgWriterZ.Minor;
-        File.WriteAllBytes(expected, current.Main);
+        string symbols = Path.Join(dist, "probe.zsym");
+        byte[] current = _incrFixture(11, false, true);
+        int minor = _zpkgU16(current, 6);
+        File.WriteAllBytes(expected, current);
         _gateAssert(_incrCandidateError(actual, expected, minor).Contains("missing candidate"), "no SDK fallback");
-        File.WriteAllBytes(actual, current.Main);
+        File.WriteAllBytes(actual, current);
         _gateAssert(_incrCandidateError(actual, expected, minor) == "", "stripped package without symbols");
-        File.WriteAllBytes(symbols, current.Sidecar);
+        File.WriteAllBytes(symbols, _incrFixture(11, true, true));
         _gateAssert(_incrCandidateError(actual, expected, minor) == "", "matching symbols");
-        File.WriteAllBytes(symbols, old.Sidecar);
+        File.WriteAllBytes(symbols, _incrFixture(22, true, true));
         _gateAssert(_incrCandidateError(actual, expected, minor).Contains("build_id mismatch"), "stale symbols");
-        File.WriteAllBytes(actual, old.Main);
+        File.WriteAllBytes(actual, _incrFixture(22, false, true));
         _gateAssert(_incrCandidateError(actual, expected, minor).Contains("shadowed"), "old matching pair");
         File.WriteAllBytes(symbols, new byte[6]);
         _gateAssert(_incrCandidateError(actual, actual, minor).Contains("invalid symbol"), "truncated symbols");
-        File.WriteAllBytes(actual, _incrFixture("2.0.0", false).Main);
-        File.WriteAllBytes(symbols, old.Sidecar);
+        File.WriteAllBytes(actual, _incrFixture(11, false, false));
+        File.WriteAllBytes(symbols, _incrFixture(22, true, true));
         _gateAssert(_incrCandidateError(actual, actual, minor).Contains("BLID"), "orphan symbols");
         File.Delete(symbols);
         _gateAssert(_incrCandidateError(actual, actual, minor) == "", "inline symbols");

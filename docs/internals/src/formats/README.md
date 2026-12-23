@@ -5,8 +5,8 @@ zbc（字节码）、zpkg（包）、IR —— **编译器与运行时之间的�
 
 | 格式 | 是什么 | 权威实现 |
 |---|---|---|
-| [zbc](zbc.md) | 单个编译单元的字节码 | `src/compiler/z42.package/src/BinaryFormat/` ↔ `src/runtime/crates/z42-zpkg/src/reader/` |
-| [zpkg](zpkg.md) | 包元数据、模块段体或独立 zbc 的目录，以及可选的调试符号容器 | `src/compiler/z42.package/src/ZpkgWriter.z42`、`Package/Writing/ZpkgIndexedWriter.z42` ↔ z42 和 Rust 读端 |
+| [zbc](zbc.md) | 单个编译单元的字节码 | `src/compiler/z42.package/src/Zbc/` ↔ `src/runtime/crates/z42-zpkg/src/reader/` |
+| [zpkg](zpkg.md) | 包元数据、模块段体或独立 zbc 的目录，以及可选的调试符号容器 | `src/compiler/z42.package/src/ZpkgWriter.z42`、`Zpkg/Writing/ZpkgIndexedWriter.z42` ↔ z42 和 Rust 读端 |
 | [IR](ir.md) | 指令集与类型映射 | `z42.package/src/Ir*.z42` |
 
 ## strict-pin：没有跨版本兼容

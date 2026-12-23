@@ -1,4 +1,4 @@
-// 读侧线格式编解码单测。Package/Sections 由 .zbc、.zpkg 和 .zsym 三个读者共享。
+// 读侧线格式编解码单测。Wire/Sections 由 .zbc、.zpkg 和 .zsym 三个读者共享。
 namespace Z42cPackageWireTests;
 
 using Z42.Package;
@@ -11,7 +11,7 @@ using Std.Harness;
 byte[] _sidecar(int segIdx) {
     var w = new ByteWriter();
     w.WriteU8(90); w.WriteU8(80); w.WriteU8(75); w.WriteU8(0);   // "ZPK\0"
-    w.WriteU16(ZpkgWriterZ.Major); w.WriteU16(ZpkgWriterZ.Minor);
+    w.WriteU16(ZpkgWriter.Major); w.WriteU16(ZpkgWriter.Minor);
     w.WriteU16(4);                                               // flags: SymOnly
     w.WriteU16(3);                                               // secCount
     w.WriteU32(0);                                               // 头部填充到 16
@@ -28,14 +28,14 @@ byte[] _sidecar(int segIdx) {
 
 [Test]
 void test_sidecar_reads_well_formed_strs() {
-    Assert.True(SidecarReader.Read(_sidecar(0)) != null);
+    Assert.True(ZsymReader.Read(_sidecar(0)) != null);
 }
 
-// 此前 SidecarReader 自带的 STRS 解码遇越界返回**空池**继续读 ⇒ 帧名 / 文件名全成 ""，符号化「成功」却对不上。
+// 此前 ZsymReader 自带的 STRS 解码遇越界返回**空池**继续读 ⇒ 帧名 / 文件名全成 ""，符号化「成功」却对不上。
 // 现与 ZpkgReader / ZbcReader 同口径：整个 sidecar 不可读。
 [Test]
 void test_sidecar_corrupt_strs_rejected() {
-    Assert.True(SidecarReader.Read(_sidecar(5)) == null);
+    Assert.True(ZsymReader.Read(_sidecar(5)) == null);
 }
 
 [Test]
@@ -216,6 +216,8 @@ void test_ir_negative_decimal_constants_preserve_sign() {
 
 [Test]
 void test_numeric_literal_shared_with_seed_entry_points() {
+    Assert.Equal(BitConverter.DoubleToBits(1.25), ZbcInstr.DoubleToBits(1.25));
+    Assert.True(ZbcReaderInstr.BitsToDouble(BitConverter.DoubleToBits(1.25)) == 1.25);
     Assert.Equal(10L, NumericLiteral.ParseInteger("0b1_010u"));
     Assert.Equal(-1000L, NumericLiteral.ParseInteger("-1_000L"));
     Assert.Equal(ZbcInstr._parseIntLit("0x7f_FF"), NumericLiteral.ParseInteger("0x7f_FF"));

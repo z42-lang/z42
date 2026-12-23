@@ -4,7 +4,7 @@ using Z42.IR;
 
 public static partial class ImportedSymbolLoader {
     // A consumer can import the enclosing struct without the package defining its union.
-    private static bool _needsUnionLayouts(ExportedClassZ cl) {
+    private static bool _needsUnionLayouts(ExportedClass cl) {
         if (cl.UnionCases != null) { return true; }
         if (cl.HasBase) { return false; }
         for (int i = 0; i < cl.FieldCount; i = i + 1) {

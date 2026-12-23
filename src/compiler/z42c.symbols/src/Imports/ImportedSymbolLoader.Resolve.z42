@@ -160,7 +160,7 @@ public static partial class ImportedSymbolLoader {
         return new Z42InstantiatedInterfaceType(iface, args, args.Length);
     }
 
-    private static void _fillConstructedInterfaces(ImportedSymbols r, Z42ClassType ct, ExportedClassZ cl) {
+    private static void _fillConstructedInterfaces(ImportedSymbols r, Z42ClassType ct, ExportedClass cl) {
         if (cl.ConstructedInterfaces == null || cl.ConstructedInterfaces.Length == 0) { return; }
         int count = cl.TpCount;
         var markers = new string[count];

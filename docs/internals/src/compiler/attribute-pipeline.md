@@ -1,7 +1,7 @@
 # attribute 管线（store-meta 一支）
 
 > 相关实现见 `z42c.symbols/src/Declarations/AttributeSynth.z42`、`z42c.symbols/src/Declarations/HandlerRegistry.z42`、
-> `z42c.semantics/src/Binding/MacroRegistry.z42`、`z42c.plugin/src/Analysis/AnalyzerDriver.z42`、`z42c.syntax/src/SyntaxTree/SuppressionSet.z42`。
+> `z42c.semantics/src/Binding/MacroRegistry.z42`、`z42c.plugin/src/AnalyzerDriver.z42`、`z42c.syntax/src/SyntaxTree/SuppressionSet.z42`。
 
 用户面的写法（后缀约定、五个反射载体、`#suppress`、caller 宏）见 reference 的
 [自定义 Attribute 与反射](https://z42-lang.github.io/z42/reference/language/attributes.html)。本页写**编译器怎么把
@@ -103,7 +103,7 @@ attr-ref 块存的是两个字符串引用，所以**任何**「每个成员一�
 | `$IfaceNull` | **类级**（接口的 TYPE 记录）| 接口成员的 `?` 标记 |
 | `$IfaceByRef` / `$IfaceRefSig` | **类级**（接口的 TYPE 记录） | 接口方法的 `ref` 参数和签名完备性 |
 | `$IfaceVariance` | **类级**（接口的 TYPE 记录） | 按类型形参顺序记录方差，`o` 协变、`i` 逆变、`-` 不变 |
-| `$MustDispose` | **类级**（class / struct 的 TYPE 记录） | `[MustDispose]` 强制词法 `using` 消费标记（`TsigReconcile` → `ExportedClassZ.IsMustDispose` → `ImportedSymbolLoader` → `Z42ClassType.IsMustDispose`） |
+| `$MustDispose` | **类级**（class / struct 的 TYPE 记录） | `[MustDispose]` 强制词法 `using` 消费标记（`TsigReconcile` → `ExportedClass.IsMustDispose` → `ImportedSymbolLoader` → `Z42ClassType.IsMustDispose`） |
 | `$Async` / `$PassthroughAsync` | 方法 / 自由函数 / 委托 `Invoke` 级 | `async` 效应位与高阶函数委托透传效应位（`PassthroughAsyncInfer` 推导） |
 | `$AsyncDelegate` | 方法级（返回位）/ 形参级 | 返回值或形参的委托类型携带 `async` 效应（如 `async Func<T, U>` 或 `async delegate`） |
 | `$IfaceAsync` / `$IfacePassthroughAsync` / `$IfaceAsyncDelegate` | **类级**（接口的 TYPE 记录） | 接口方法的 `async` 效应、透传效应与返回/形参委托效应（载荷 `"<方法下标>"` 或 `"<方法下标>:r"` / `"<方法下标>:<形参下标>"`） |
@@ -132,7 +132,7 @@ is_static / ptypes` 五条平行数组）——那个块**没有任何 attr 槽*
 
 **自由函数的弃用要走满四棒**，缺一棒就静默失效（这也是它拖了数月没人发现的原因——
 每一棒单看都「有实现」）：`IrGenAuxEmitter` 填 `irf.Attrs` → `TsigReconcile.Rebuild` 把
-`$Deprecated` 哨兵搬进 `ExportedFuncZ.IsDeprecated` → `ImportedSymbolLoader` 拷进 `MethodSymbol` →
+`$Deprecated` 哨兵搬进 `ExportedFunc.IsDeprecated` → `ImportedSymbolLoader` 拷进 `MethodSymbol` →
 `MemberResolver` 的自由函数调用分支调 `CheckDeprecatedM`。**最后一棒是纯同包的**：
 `MemberCollector` 收顶层函数时也得问 `HandlerRegistry.HasDeprecated`，否则连同包调用都不报。
 

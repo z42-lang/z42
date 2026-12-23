@@ -34,11 +34,11 @@ string[] _resolveExeEntries(ProjectManifest pm, CompileArtifacts art, string[] s
     string[] entries = new string[pm.ExeCount];
     for (int i = 0; i < pm.ExeCount; i++) {
         ExeTarget ex = pm.Exes[i];
-        ZbcFileZ[] mods = art.Mods;
+        ZbcFile[] mods = art.Mods;
         int count = art.ModCount;
         if (ex.SrcCount > 0) {
             string[] paths = SourceDiscovery.DiscoverWithExclude(projectDir, ex.Src, ex.SrcCount, new string[0], 0);
-            mods = new ZbcFileZ[srcs.Length];
+            mods = new ZbcFile[srcs.Length];
             count = 0;
             HashSet<string> selected = new HashSet<string>();
             foreach (var path in paths) { selected.Add(Path.Normalize(path)); }
@@ -62,7 +62,7 @@ string[] _resolveExeEntries(ProjectManifest pm, CompileArtifacts art, string[] s
 
 int _writeExeTarget(ExeTarget ex, string entry, CompileArtifacts art, string distDir, bool isPacked, bool isRelease,
                     string effCacheDir, string projectDir, string[] srcs, IncrPrep prep) {
-    ZpkgFileZ z = art.Z;      // 产物文件名 + 包内标识；循环内逐 exe 重烤
+    ZpkgFile z = art.Z;      // 产物文件名 + 包内标识；循环内逐 exe 重烤
     z.Name = ex.Name;
     z.IsExe = true;
     z.Entry = entry;

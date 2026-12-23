@@ -1,6 +1,6 @@
 # zbc 字节码格式
 
-> **页型**: 参考页｜ **代码**: `src/compiler/z42.package/src/BinaryFormat/`（`ZbcFormat.z42` / `ZbcWriter.z42` / `ZbcInstr.z42` / `ZbcInstructionReader.z42`）
+> **页型**: 参考页｜ **代码**: `src/compiler/z42.package/src/Zbc/`（`ZbcFormat.z42` / `ZbcWriter.z42` / `ZbcInstructionWriter.z42` / `ZbcInstructionReader.z42`）
 > **相关**: [源代码编译流程](../compiler/source-compile.md) · [zpkg 包格式](zpkg.md)
 
 ## 概述

@@ -1,0 +1,35 @@
+namespace Z42.Package;
+
+using Std.IO;
+
+// 轻量探测允许旧版本，供构建缓存和插件诊断使用。完整段解析和版本告警由 ZpkgReader.Open 负责。
+public sealed class ZpkgHeader {
+    public int Major;
+    public int Minor;
+    public int Flags;
+
+    private ZpkgHeader(ZpkgCursor c) {
+        this.Major = c.U16();
+        this.Minor = c.U16();
+        this.Flags = c.U16();
+    }
+
+    internal static bool HasMagic(byte[] data) {
+        return data != null && data.Length >= 16 && (int)data[0] == 90 && (int)data[1] == 80
+            && (int)data[2] == 75 && (int)data[3] == 0;
+    }
+
+    public static ZpkgHeader Parse(byte[] data) {
+        if (!ZpkgHeader.HasMagic(data)) { return null; }
+        return new ZpkgHeader(new ZpkgCursor(data, 4));
+    }
+
+    public static ZpkgHeader Read(string path) {
+        try { return ZpkgHeader.Parse(File.ReadAllBytes(path)); }
+        catch (Exception e) { return null; }
+    }
+
+    public bool IsCurrent() {
+        return this.Major == ZpkgWriter.Major && this.Minor == ZpkgWriter.Minor;
+    }
+}

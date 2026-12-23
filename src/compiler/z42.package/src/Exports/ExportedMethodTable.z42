@@ -3,11 +3,11 @@ namespace Z42.IR;
 // 源码导出与 TYPE/SIGS 重建都按祖先到派生类的顺序登记实例方法，最后追加本类静态方法。
 // Name 已是完整的注册键（含重载后缀）。只使用 Items 的前 Count 项。
 public sealed class ExportedMethodTable {
-    public ExportedMethodZ[] Items;
+    public ExportedMethod[] Items;
     public int Count;
 
     public ExportedMethodTable(bool isStruct) {
-        this.Items = new ExportedMethodZ[16];
+        this.Items = new ExportedMethod[16];
         this.Count = 0;
         if (!isStruct) {
             foreach (var method in ObjectMethods.Four()) { this.Append(method); }
@@ -15,7 +15,7 @@ public sealed class ExportedMethodTable {
     }
 
     // 覆盖保留首次插入的位置。调用方根据返回值处理各自的 virtual 标记。
-    public bool MergeInstance(ExportedMethodZ method) {
+    public bool MergeInstance(ExportedMethod method) {
         for (int i = 0; i < this.Count; i++) {
             if (this.Items[i].Name == method.Name) {
                 this.Items[i] = method;
@@ -27,9 +27,9 @@ public sealed class ExportedMethodTable {
     }
 
     // 静态方法独立于实例方法，同名也不覆盖。静态去重规则由各自的输入决定。
-    public void Append(ExportedMethodZ method) {
+    public void Append(ExportedMethod method) {
         if (this.Count == this.Items.Length) {
-            var larger = new ExportedMethodZ[this.Count * 2];
+            var larger = new ExportedMethod[this.Count * 2];
             Array.Copy(this.Items, larger, this.Count);
             this.Items = larger;
         }

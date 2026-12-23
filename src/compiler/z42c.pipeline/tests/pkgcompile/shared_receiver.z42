@@ -70,7 +70,7 @@ void test_shared_receiver() {
         CompileArtifacts lib = PackageCompile.Compile(dep);
         Assert.Equal(0, lib.ErrorCount);
         string path = Path.Join(dir, "demo.counter.zpkg");
-        File.WriteAllBytes(path, ZpkgWriterZ.WritePacked(lib.Z, false).ToBytes());
+        File.WriteAllBytes(path, ZpkgWriter.WritePacked(lib.Z, false).ToBytes());
         CompileInputs call = _inputs("namespace CounterClient; using CounterLib; public class Caller {"
             + " public int Current(Counter value) { return value.Read(); }"
             + " public Counter Echo(Counter value) { return value; }"
@@ -83,7 +83,7 @@ void test_shared_receiver() {
         CompileArtifacts art = PackageCompile.Compile(call);
         Assert.Equal(0, art.ErrorCount);
         string client = Path.Join(dir, "demo.counter.client.zpkg");
-        File.WriteAllBytes(client, ZpkgWriterZ.WritePacked(art.Z, false).ToBytes());
+        File.WriteAllBytes(client, ZpkgWriter.WritePacked(art.Z, false).ToBytes());
         long id = _exerciseSharedReceiver(path, client);
         GC.ForceCollect();
         Assert.True(AssemblyLoadContext.GetUnloadPath(id)[0].Contains("HostRoot.Saved"));

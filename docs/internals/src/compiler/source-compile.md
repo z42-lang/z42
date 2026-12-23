@@ -49,7 +49,7 @@ flowchart TD
   BIND["⑤ 包级编译 PackageCompilation<br/>收集 → 类型检查 → IR 生成 → IR 优化<br/>（见下「⑤ 展开」）"]
   BIND --> POST["⑥ 回填缓存元数据 → E0436 文件级 using → exe 入口检查<br/>→ 并入 ④ 暂存的 analyzer 诊断"]
   POST --> TAIL["⑦ 未知 using 检查 → 错误门：任一 CU 有错误则不产出"]
-  TAIL --> ASM["⑧ 组装：CtorKnownFixup → ZbcFileZ → ZpkgBuilder → 内存 ZpkgFileZ"]
+  TAIL --> ASM["⑧ 组装：CtorKnownFixup → ZbcFile → ZpkgBuilder → 内存 ZpkgFile"]
 ```
 
 **前置线与主编译线**（③④ 的实现集中在 `z42c.pipeline` 的 `FrontLine`，`PackageCompile.Compile` 只剩顺序骨架）：①–④ 是「源码层」——解析、脱糖、generator 改写源码、analyzer 检查源码，都只操作 AST；⑤ 起才是「编译层」，
@@ -80,7 +80,7 @@ flowchart TD
       G5 --> O["**IrOptPipeline.Run(irm, optSet)**（z42c.optimization）<br/>Inline（模块级）→ 逐函数 ConstFold · DeadBranch · LICM · CSE · CopyProp · DCE<br/>→ 逃逸分析 StackAlloc → LoopAllocReuse"]
     end
     G --> G1
-    O --> C4["CompiledModuleZ + 文件诊断"]
+    O --> C4["CompiledModule + 文件诊断"]
   end
   PAR --> RESTORE["恢复缓存的命名空间用法和诊断 → 文件快照 → using 校验与包诊断"]
 ```
@@ -97,11 +97,11 @@ flowchart TD
 
 | 阶段 | 实现 | 活动 |
 |---|---|---|
-| 词法 | `z42c.syntax/src/Lexer/Lexer.z42` | 字符流转换为 token，项目文档注释作为旁表保存 |
-| 语法 | `z42c.syntax/src/Parser/Parser.z42` 及子解析器 | Pratt 表解析表达式，递归下降解析语句与声明 |
+| 词法 | `z42c.syntax/src/Lexer.z42` | 字符流转换为 token，项目文档注释作为旁表保存 |
+| 语法 | `z42c.syntax/src/Parser.z42` 及子解析器 | Pratt 表解析表达式，递归下降解析语句与声明 |
 | 类型检查 | `SymbolCollector.CollectAll`、`TypeChecker.Infer` | 建包级符号表，再逐文件绑定与检查 |
 | IR 生成 | `z42c.emission/src/IRBuilder/Generation/IrGen.z42` | Bound 树转换为带函数、类型和常量池的 `IrModule`，并执行模块内优化 |
-| 写出 | `z42.package/src/BinaryFormat/Encoding/ZbcWriter.z42`、`z42.package/src/Package/Writing/ZpkgBuilder.z42` | 写出 `.zbc`，由包级路径组装 `.zpkg` |
+| 写出 | `z42.package/src/Zbc/Encoding/ZbcWriter.z42`、`z42.package/src/Zpkg/Writing/ZpkgBuilder.z42` | 写出 `.zbc`，由包级路径组装 `.zpkg` |
 
 用 `z42c --dump-tokens`、`--dump-ast`、`--dump-bound`、`--dump-ir` 观测单文件的中间产物；`--dump-doc` 输出文档注释。包级插件、工作区调度与文件级缓存通过相应的构建入口观察。[命令参考](https://z42-lang.github.io/z42/reference/toolchain/cli-z42c-z42b.html)
 

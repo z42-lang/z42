@@ -6,7 +6,7 @@
 //   z42c-fp <内容哈希>              ← 编译器语义指纹 pin（内容派生，见 CompilerFingerprint.z42）：
 //                                     codegen/优化/typecheck/诊断 变化即令旧条目作废
 //   zbc <ZbcVersion.Minor>          ← writer 版本 pin：任一不符 → 条目作废（Load 返回 null）
-//   zpkg <ZpkgWriterZ.Minor>
+//   zpkg <ZpkgWriter.Minor>
 //   hash <sha256hex(源文本)>
 //   nsurf <name> <hash>            ← 0..n 行（**每个定义名各自的**声明面指纹——失效闭包的判据；
 //                                     v5 起取代 v4 的整文件 `surface` 行）
@@ -57,7 +57,7 @@ public sealed class CacheMeta {
     // SourceHash 重新对上 ⇒ 命中一份由**另一版源码**编出的 zbc。
     public string   ZbcHash;
     internal string ContextKey = "";
-    // using-csharp-rules 2.9：本文件用到的全部 ns（`CompiledModuleZ.UsedNs`；E0436 判据的另一半，见 `CachedNsMeta.UsedNs`）。
+    // using-csharp-rules 2.9：本文件用到的全部 ns（`CompiledModule.UsedNs`；E0436 判据的另一半，见 `CachedNsMeta.UsedNs`）。
     public string[] UsedNs;    public int UsedNsCount;
     public CacheMeta(string rel) {
         this.Rel = rel;
@@ -116,7 +116,7 @@ public static class CacheStore {
         parts[k] = "z42c-meta " + CacheStore.MetaVersion.ToString() + "\n"; k = k + 1;
         parts[k] = "z42c-fp " + CacheStore.Fingerprint() + "\n"; k = k + 1;
         parts[k] = "zbc " + ZbcVersion.Minor.ToString() + "\n"; k = k + 1;
-        parts[k] = "zpkg " + ZpkgWriterZ.Minor.ToString() + "\n"; k = k + 1;
+        parts[k] = "zpkg " + ZpkgWriter.Minor.ToString() + "\n"; k = k + 1;
         parts[k] = "hash " + m.SourceHash + "\n"; k = k + 1;
         parts[k] = "ns " + m.Namespace + "\n"; k = k + 1;
         parts[k] = "zbchash " + m.ZbcHash + "\n"; k = k + 1;
@@ -176,7 +176,7 @@ public static class CacheStore {
             if (key == "z42c-meta")    { verOk = (val == CacheStore.MetaVersion.ToString()); }
             else if (key == "z42c-fp") { fpOk = (val == CacheStore.Fingerprint()); }
             else if (key == "zbc")     { zbcOk = (val == ZbcVersion.Minor.ToString()); }
-            else if (key == "zpkg")    { zpkgOk = (val == ZpkgWriterZ.Minor.ToString()); }
+            else if (key == "zpkg")    { zpkgOk = (val == ZpkgWriter.Minor.ToString()); }
             else if (key == "hash")    { m.SourceHash = val; }
             else if (key == "nsurf") {
                 // `nsurf <name> <hash>`：名字是标识符（无空格），hash 是 hex（无空格）→ 首个空格即分界。
@@ -283,7 +283,7 @@ public static class CacheStore {
         parts[k] = "z42c-meta " + CacheStore.MetaVersion.ToString() + "\n"; k = k + 1;
         parts[k] = "z42c-fp " + CacheStore.Fingerprint() + "\n"; k = k + 1;
         parts[k] = "zbc " + ZbcVersion.Minor.ToString() + "\n"; k = k + 1;
-        parts[k] = "zpkg " + ZpkgWriterZ.Minor.ToString() + "\n"; k = k + 1;
+        parts[k] = "zpkg " + ZpkgWriter.Minor.ToString() + "\n"; k = k + 1;
         parts[k] = "deps " + depsId + "\n"; k = k + 1;
         int i = 0;
         while (i < n) { parts[k] = "src " + rels[i] + "\n"; k = k + 1; i = i + 1; }
@@ -314,7 +314,7 @@ public static class CacheStore {
             if (key == "z42c-meta")  { verOk = (val == CacheStore.MetaVersion.ToString()); }
             else if (key == "z42c-fp") { fpOk = (val == CacheStore.Fingerprint()); }
             else if (key == "zbc")   { zbcOk = (val == ZbcVersion.Minor.ToString()); }
-            else if (key == "zpkg")  { zpkgOk = (val == ZpkgWriterZ.Minor.ToString()); }
+            else if (key == "zpkg")  { zpkgOk = (val == ZpkgWriter.Minor.ToString()); }
             else if (key == "deps")  { depsOk = (val == depsId); }
             else if (key == "src")   { rels = CacheStore._append(rels, n, val); n = n + 1; }
             else { return null; }

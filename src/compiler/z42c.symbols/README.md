@@ -43,7 +43,7 @@
 
 | 文件 | 职责 |
 |------|------|
-| `src/SymbolTable/SymbolTable.z42`（4 碎片） | 类名→Z42ClassType / 顶层函数表 + 作用域解析 / FQN 视图 / 起源表 |
+| `src/SymbolTable.z42`（4 碎片） | 类名→Z42ClassType / 顶层函数表 + 作用域解析 / FQN 视图 / 起源表 |
 | `src/Declarations/SymbolCollector.z42` | 声明收集（类/接口/枚举/函数/属性；各簇 pass） |
 | `src/Imports/ImportedSymbolLoader*.z42` | 消费从 TYPE、SIGS 与 IMPL 重建的模块记录，建立[跨包符号表](../../../docs/internals/src/compiler/imported-symbols.md#符号表装载) |
 | `src/TypeModel/Z42Type.z42` | 语义类型层次（Prim/Class/Interface + Array/Void/Error/Unknown） |

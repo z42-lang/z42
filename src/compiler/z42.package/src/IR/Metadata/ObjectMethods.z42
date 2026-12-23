@@ -3,8 +3,8 @@ namespace Z42.IR;
 // ExportedMethodTable 在导出和读回时共用这些签名。每张表各持一份可修改的元数据。
 public static class ObjectMethods {
     // 非 struct 类的隐式 Object 四方法（顺序 = ToString/Equals/GetHashCode/GetType）。
-    public static ExportedMethodZ[] Four() {
-        ExportedMethodZ[] m = new ExportedMethodZ[4];
+    public static ExportedMethod[] Four() {
+        ExportedMethod[] m = new ExportedMethod[4];
         m[0] = ObjectMethods._m0("ToString", "string", true);
         m[1] = ObjectMethods._m1("Equals", "bool", "p0", "object", true);
         m[2] = ObjectMethods._m0("GetHashCode", "int", true);
@@ -12,12 +12,12 @@ public static class ObjectMethods {
         m[3] = ObjectMethods._m0("GetType", "Std.Type", false);
         return m;
     }
-    private static ExportedMethodZ _m0(string name, string ret, bool virt) {
-        return new ExportedMethodZ(name, ret, "public", false, virt, false, 0, new ExportedParamZ[0], 0);
+    private static ExportedMethod _m0(string name, string ret, bool virt) {
+        return new ExportedMethod(name, ret, "public", false, virt, false, 0, new ExportedParam[0], 0);
     }
-    private static ExportedMethodZ _m1(string name, string ret, string pn, string pt, bool virt) {
-        ExportedParamZ[] ps = new ExportedParamZ[1];
-        ps[0] = new ExportedParamZ(pn, pt);
-        return new ExportedMethodZ(name, ret, "public", false, virt, false, 1, ps, 1);
+    private static ExportedMethod _m1(string name, string ret, string pn, string pt, bool virt) {
+        ExportedParam[] ps = new ExportedParam[1];
+        ps[0] = new ExportedParam(pn, pt);
+        return new ExportedMethod(name, ret, "public", false, virt, false, 1, ps, 1);
     }
 }

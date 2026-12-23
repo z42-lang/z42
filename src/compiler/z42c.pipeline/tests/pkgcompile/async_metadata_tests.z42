@@ -35,7 +35,7 @@ void test_async_sentinels_survive_packed_zpkg_roundtrip() {
         "lib"));
     _reqAsyncMeta(art.ErrorCount == 0, "compile_errors=" + art.ErrorCount.ToString());
 
-    var pkg = ZpkgReader.Open(ZpkgWriterZ.WritePacked(art.Z, false).ToBytes());
+    var pkg = ZpkgReader.Open(ZpkgWriter.WritePacked(art.Z, false).ToBytes());
     string[] dirs = new string[]{""};
     var world = new LazyReconWorld(new ZpkgInfo[]{pkg}, dirs, 1);
     var modules = TsigReconcile.Rebuild(pkg, "", world);
@@ -110,7 +110,7 @@ void test_cross_package_async_enforcement_and_passthrough_narrowing() {
     Directory.Create(tmpDir);
     string zpkgPath = Path.Join(tmpDir, "demo.asyncpkg.zpkg");
     try {
-        File.WriteAllBytes(zpkgPath, ZpkgWriterZ.WritePacked(prodArt.Z, true).ToBytes());
+        File.WriteAllBytes(zpkgPath, ZpkgWriter.WritePacked(prodArt.Z, true).ToBytes());
         string[] allDirs = new string[baseDirs.Length + 1];
         allDirs[0] = tmpDir;
         int i = 0;
@@ -230,7 +230,7 @@ void test_passthrough_async_sync_using_member_foreach_and_transitive_inference()
         string dmsg = "";
         int ci = 0;
         while (ci < art.CmCount) {
-            CompiledModuleZ cm = art.Cms[ci];
+            CompiledModule cm = art.Cms[ci];
             int di = 0;
             while (di < cm.DiagCount) {
                 dmsg = dmsg + " | " + cm.DiagMsgs()[di];
@@ -241,7 +241,7 @@ void test_passthrough_async_sync_using_member_foreach_and_transitive_inference()
         _reqAsyncMeta(false, "compile_errors=" + art.ErrorCount.ToString() + dmsg);
     }
 
-    var pkg = ZpkgReader.Open(ZpkgWriterZ.WritePacked(art.Z, false).ToBytes());
+    var pkg = ZpkgReader.Open(ZpkgWriter.WritePacked(art.Z, false).ToBytes());
     string[] dirs = new string[]{""};
     var world = new LazyReconWorld(new ZpkgInfo[]{pkg}, dirs, 1);
     var modules = TsigReconcile.Rebuild(pkg, "", world);

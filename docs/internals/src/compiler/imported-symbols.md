@@ -8,7 +8,7 @@
 
 - `DependencyIndex` 将调用键映射到候选定义，供跨包绑定与发射查找。
 - 命名空间和包文件名的对应表为归属不明的引用提供候选集合。
-- `ExportedModuleZ` 保存包的类型、函数及跨包 `impl` 签名，并与来源包名并行传递。它是内存中的模型，由 `TsigReconcile` 根据 `TYPE`、`SIGS` 和可选的 `IMPL` 重建。
+- `ExportedModule` 保存包的类型、函数及跨包 `impl` 签名，并与来源包名并行传递。它是内存中的模型，由 `TsigReconcile` 根据 `TYPE`、`SIGS` 和可选的 `IMPL` 重建。
 
 `ClassExtractor` 从源码导出方法，`TsigReconcile` 从包中重建方法，两者共用 `ExportedMethodTable`。类按 `ObjectMethods.Four()` 的顺序登记隐式方法，结构体跳过这一步。随后从最远祖先到当前类型，按含重载后缀的完整注册键合并实例方法。覆盖保留原位置，新方法追加到末尾。最后追加本类的静态方法，同名实例方法仍保留。读包时还要清除覆盖方法、抽象方法和静态方法的 `IsVirtual` 标记。
 

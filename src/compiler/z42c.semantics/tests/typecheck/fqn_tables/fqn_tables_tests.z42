@@ -8,7 +8,7 @@ using Z42.Emission;
 using Z42.IR;
 using Std.Harness;
 
-CompiledModuleZ[] fqnBuild(string[] srcs) {
+CompiledModule[] fqnBuild(string[] srcs) {
     string[] files = new string[srcs.Length];
     int f = 0;
     while (f < srcs.Length) { files[f] = "f" + f.ToString() + ".z42"; f = f + 1; }
@@ -16,7 +16,7 @@ CompiledModuleZ[] fqnBuild(string[] srcs) {
 }
 
 string[] fqnDiags(string[] srcs) {
-    CompiledModuleZ[] cms = fqnBuild(srcs);
+    CompiledModule[] cms = fqnBuild(srcs);
     int n = 0;
     int i = 0;
     while (i < cms.Length) { n = n + cms[i].DiagCount; i = i + 1; }
@@ -39,7 +39,7 @@ int fqnCount(string[] msgs, string needle) {
 }
 
 // 整包编译产物里名为 `fqn` 的类描述（找不到 → null）。
-IrClassDesc fqnClassDesc(CompiledModuleZ[] cms, string fqn) {
+IrClassDesc fqnClassDesc(CompiledModule[] cms, string fqn) {
     int i = 0;
     while (i < cms.Length) {
         IrModule m = cms[i].Module;
@@ -79,7 +79,7 @@ void test_constraint_violation_on_own_box_still_reported() {
 // 发射端按同一个 FQN 键取约束：A.Box 的 TYPE 记录写的是 `IA`，不是 B.Box 的 `IB`。
 [Test]
 void test_emitted_constraints_belong_to_own_class() {
-    CompiledModuleZ[] cms = fqnBuild(fqnTwoBoxes("namespace C;\nclass U { }\n"));
+    CompiledModule[] cms = fqnBuild(fqnTwoBoxes("namespace C;\nclass U { }\n"));
     IrClassDesc a = fqnClassDesc(cms, "A.Box");
     IrClassDesc b = fqnClassDesc(cms, "B.Box");
     Assert.Equal(true, a != null && b != null);

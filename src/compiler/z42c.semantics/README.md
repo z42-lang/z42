@@ -3,7 +3,7 @@
 ## 职责
 接收 [z42c.symbols](../z42c.symbols/README.md) 收集的符号表，在绑定时检查类型、决议重载并生成带类型的 Bound 树，再分析控制流与依赖。单文件前端由 `FrontEnd` 统一调度，也可单独提取导出签名。
 
-**不做**：代码生成与编译编排（Bound → IR、`IrDump` / `CuCompile`、`CompiledModuleZ`）——在 [`z42c.emission`](../z42c.emission/README.md)；IR 优化在 [`z42c.optimization`](../z42c.optimization/README.md)。
+**不做**：代码生成与编译编排（Bound → IR、`IrDump` / `CuCompile`、`CompiledModule`）——在 [`z42c.emission`](../z42c.emission/README.md)；IR 优化在 [`z42c.optimization`](../z42c.optimization/README.md)。
 
 ## 功能索引
 
@@ -17,7 +17,7 @@
 | 绑定 + 类型检查（Pass 1） | `new TypeChecker(diags).Infer(cu, symbols)` → `SemanticModel` |
 | Bound dump | `SemanticDump.DumpBody(src, key)` / `ErrorCount(src)` |
 | 单文件前端 | `FrontEnd.Check(src, file, imported)` / `Collect(src, file)` → `FrontEndResult` |
-| 源 → TSIG 导出面 | `FrontEnd.ExtractExports(src, file, ns)` → `ExportedModuleZ`（只看声明，不经代码生成）|
+| 源 → TSIG 导出面 | `FrontEnd.ExtractExports(src, file, ns)` → `ExportedModule`（只看声明，不经代码生成）|
 
 ## 目录结构
 
@@ -34,7 +34,7 @@
 | `src/FlowAnalysis/` | 可达性、明确赋值、模式穷尽性与联合类型覆盖 |
 | `src/Validation/` | 声明位类型引用、可空值类型校验、跨包依赖收集与多余 using 告警 |
 | `src/Exports/` | 导出签名（TSIG）提取 |
-| `src/Compilation/` | 单文件前端 `FrontEnd`、`SemanticDump` 门面 |
+| `src/` | 单文件前端 `FrontEnd`、`SemanticDump` 门面 |
 
 **分层**：本包**不得引用** `z42c.emission`（`Z42.Emission`）——依赖只能是 `z42c.emission` → 本包单向。代码生成用到的
 声明事实由 `z42c.symbols` 的 `DeclFacts` 提供，常量编码由本包的 `ConstBlob` 提供。
@@ -63,8 +63,8 @@
 | `src/Constraints/AccessChecker.z42` | 访问权限强制：`CheckAccess` 对 private/protected/internal 成员访问 emit E0404；机制见 [book](../../../docs/internals/src/compiler/access-control.md)。类型引用与暴露检查见 `z42c.symbols` 的 `TypeRefAccess`。 |
 | `src/BoundTree/BoundVisitor.z42` | Bound 树 visitor 接口 `IBoundExprVisitor<R, D>` / `IBoundStmtVisitor<R, D>` / `IBoundPatternVisitor<R, D>`（每个节点类一个 Visit 方法，节点经抽象 `Accept<R, D>(v, d)` 分派）+ 占位类型 `Unit` |
 | `src/BoundTree/SemanticModel.z42` | 类型检查产物：符号表 + 各方法/函数体 Bound 树（key="Class.Method"/func 名） |
-| `src/Compilation/FrontEnd.z42` | 单文件前端的唯一口径：parse → `RunAst` → `CollectAll` → 诊断按相位合并 → `Infer`。`--emit-zbc` / `--dump-ir`（`IrDump.BuildModuleDOpt`）、IR dump 单测、`SemanticDump`、`ExtractExports`（源 → TSIG，`Collect` 后调 `ExportedTypeExtractor.Extract`）共用 |
-| `src/Compilation/SemanticDump.z42` | 纯函数工具：源 → bound s-expr / 诊断计数（[Test] + driver `--dump-bound`） |
+| `src/FrontEnd.z42` | 单文件前端的唯一口径：parse → `RunAst` → `CollectAll` → 诊断按相位合并 → `Infer`。`--emit-zbc` / `--dump-ir`（`IrDump.BuildModuleDOpt`）、IR dump 单测、`SemanticDump`、`ExtractExports`（源 → TSIG，`Collect` 后调 `ExportedTypeExtractor.Extract`）共用 |
+| `src/SemanticDump.z42` | 纯函数工具：源 → bound s-expr / 诊断计数（[Test] + driver `--dump-bound`） |
 | `src/Validation/DeclTypeUses.z42` | 声明位类型引用的补录：`Infer` 末尾把本文件全部声明里的 TypeExpr 在挂了记录器的视图上再解析一遍（成员签名 / 基类列表 / 接口 / delegate / 约束 / impl），只记录、不发诊断 |
 | `src/Validation/NullableValueTypes.z42` | E0476 的语义半边：类型写法里 `X?` 的 X 解析成 struct / enum ⇒ 报错（基元关键字由解析器报）；挂在 `ChkAmbiguousBareNameT`（方法体类型位）与 `DeclTypeUses`（声明位） |
 | `src/Validation/DepUseCollector.z42` | 绑定树上的跨包依赖收集（bound visitor，完备性由编译器保证）：补「接收者类型没写出来」的导入实例调用；与绑定期 `NoteDepUse` 合并成文件依赖集（`CuCompile.DepRefsOf`，DEPS / E0436 / W0607 的判据），不经代码生成 |
@@ -90,7 +90,7 @@ TSIG 导出面提取：用户类/函数按 **CU 声明序**（hashed StrMap 不�
 | 文件 | 职责 |
 |------|------|
 | `src/Exports/ExportedTypeExtractor.z42` | **hub**：提取编排入口 Extract*/ExtractFuncs + `_extractCore`（遍历 CU 声明序调各簇）+ 共享叶子 `_unwrap`/`_requiredCount`/`_im`（被 ≥2 簇用 → 留 hub） |
-| `src/Exports/ClassExtractor.z42` | 类/结构/接口提取：`_extractClass`（base 链字段·方法合并、override 保留祖先位）/ `_extractInterface` / `_fromSymbol`·`_fromImportedMethod`（method→ExportedMethodZ）/ `_indexOf` |
+| `src/Exports/ClassExtractor.z42` | 类/结构/接口提取：`_extractClass`（base 链字段·方法合并、override 保留祖先位）/ `_extractInterface` / `_fromSymbol`·`_fromImportedMethod`（method→ExportedMethod）/ `_indexOf` |
 | `src/Exports/FuncImplExtractor.z42` | 自由函数 + trait impl 提取：`_extractFunc` / `_extractImpls` + `_fqOf`/`_typeShortName`/`_visFromMods` |
 
 **设计模型**：静态类变体——spoke 与 hub 均 `static class`，用限定静态调（`ClassExtractor._extractClass` / `ExportedTypeExtractor._unwrap`）单向委回，无实例 `_ref` 字段。唯一 spoke→spoke 边 = ClassExtractor / FuncImplExtractor → `TypeNameResolver`（单向进纯叶子工具，干净分层）；其余全经 hub。跨类方法 `private→internal`。

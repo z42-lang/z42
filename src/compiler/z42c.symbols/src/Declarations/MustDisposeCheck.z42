@@ -1,5 +1,5 @@
 // `[MustDispose]` 类型的语义判据与声明位检查。
-// 本地与跨包（`$MustDispose` 哨兵 → `ExportedClassZ.IsMustDispose`）统一归结到 `Z42ClassType.IsMustDispose`，
+// 本地与跨包（`$MustDispose` 哨兵 → `ExportedClass.IsMustDispose`）统一归结到 `Z42ClassType.IsMustDispose`，
 // 符号收集期与类型检查期共用本类的两个纯谓词，不复制判据。
 namespace Z42.Symbols;
 

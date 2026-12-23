@@ -10,7 +10,7 @@ public sealed class DepScanResult {
     public DependencyIndex   Index;
     public string[]          NsNames;      public int NsCount;       // nsMap 平行数组
     public string[]          NsFiles;
-    public ExportedModuleZ[] Exported;     public int ExportedCount; // 全部 TSIG 模块
+    public ExportedModule[] Exported;     public int ExportedCount; // 全部 TSIG 模块
     public string[]          ExportedPkg;                            // 平行：每模块来源包名
     // 惰性跨包类型世界（lazy-type-world）：取代 eager `ReconWorldPkg[] Wp`。Wp 按包懒填、基类链
     // 遇祖先按 ns 路由解析（world 不再一次性全量解析 → 首次 eval O(引用闭包)）。供 ExtendWithPackage /
@@ -36,7 +36,7 @@ public sealed class DepScanResult {
     public string[]   TypeShort; public string[] TypeNs; public int TypeMapCount;
     public DepScanResult(DependencyIndex index,
                          string[] nsNames, string[] nsFiles, int nsCount,
-                         ExportedModuleZ[] exported, string[] exportedPkg, int exportedCount) {
+                         ExportedModule[] exported, string[] exportedPkg, int exportedCount) {
         this.Index = index;
         this.NsNames = nsNames; this.NsFiles = nsFiles; this.NsCount = nsCount;
         this.Exported = exported; this.ExportedPkg = exportedPkg; this.ExportedCount = exportedCount;

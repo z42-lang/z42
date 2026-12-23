@@ -5,7 +5,7 @@
 // 于是 `interface IDerived : IBase` 上调 `IBase` 的方法，裸查 `it.Methods` 查不到 ⇒ E0401。
 //
 // 本包与跨包走同一份闭包：跨包侧的 `BaseNames` / `BaseRefs` 由 TSIG 承载
-// （`ExportedInterfaceZ.BaseNames`，`ImportedSymbolLoader` 恢复）。`IEnumerator<T> : IDisposable`
+// （`ExportedInterface.BaseNames`，`ImportedSymbolLoader` 恢复）。`IEnumerator<T> : IDisposable`
 // 正撞这条——foreach 脱糖出的 `__e.Dispose()` 走的就是继承来的成员。
 //
 // 查找语义与 `ExprTyper._ifaceMethodClosure`（运算符重载那条路径的同款遍历）统一：

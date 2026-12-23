@@ -3,7 +3,7 @@ using Z42.IR;
 using Std.Collections;
 
 public static partial class TsigReconcile {
-    private static ExportedClassZ _rebuildClass(IrClassDesc cd, string ns,
+    private static ExportedClass _rebuildClass(IrClassDesc cd, string ns,
                                                 LazyReconWorld world) {
         bool isStruct = (cd.Flags & 4) != 0;
         string bare = TsigReconcile._bare(cd.Name, ns);
@@ -18,9 +18,9 @@ public static partial class TsigReconcile {
         if (isStruct) { baseName = ""; }
         // fields / methods（链 topmost-first 语义见各函数头注）
         ReconBaseArgs args = TsigReconcile._reconBaseArgs(chain, chainLen);
-        ExportedFieldZ[] fields = TsigReconcile._reconFields(cd, chain, chainLen, args, isStruct);
-        ExportedMethodZ[] methods = TsigReconcile._reconMethods(cd, chain, chainPkg, chainMod, chainLen, world, isStruct, args);
-        ExportedClassZ ecz = new ExportedClassZ(bare, hasBase, baseName,
+        ExportedField[] fields = TsigReconcile._reconFields(cd, chain, chainLen, args, isStruct);
+        ExportedMethod[] methods = TsigReconcile._reconMethods(cd, chain, chainPkg, chainMod, chainLen, world, isStruct, args);
+        ExportedClass ecz = new ExportedClass(bare, hasBase, baseName,
                                   fields, fields.Length,
                                   methods, methods.Length,
                                   cd.TypeParams == null ? new string[0] : cd.TypeParams, cd.TypeParamCount);

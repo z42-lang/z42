@@ -160,7 +160,7 @@ public sealed class Z42ClassType : Z42Type {
     public bool   IsPartial;       // false = 普通单声明类型
     public string PartialMainFile; // 主碎片文件路径（""=非 partial）
     // 泛型形参名（有序，如 List→["T"]、Dictionary→["K","V"]），SymbolCollector（本地 AST）与
-    // ImportedSymbolLoader（TSIG ExportedClassZ.TypeParams）两处回填。供成员类型替换：instantiated
+    // ImportedSymbolLoader（TSIG ExportedClass.TypeParams）两处回填。供成员类型替换：instantiated
     // receiver（List<string>）调方法/取字段时，把签名里的类形参 T 按名映射到 receiver 的 TypeArgs
     // （T→string），修复 `list.ToArray()` 返回 `T[]` 不替换致 E0402（导入泛型「方法返回轴」缺陷）。
     public string[] GenericParamNames; public int GenericParamCount;
@@ -333,7 +333,7 @@ public sealed class Z42ClassType : Z42Type {
         this.OwnFieldVis[this.OwnFieldCount] = vis;
         this.OwnFieldCount = this.OwnFieldCount + 1;
     }
-    // 追加一个自有实例方法元数据（TSIG 序调用；ImportedSymbolLoader 按 ExportedClassZ.Methods 顺序调用）。G18-import。
+    // 追加一个自有实例方法元数据（TSIG 序调用；ImportedSymbolLoader 按 ExportedClass.Methods 顺序调用）。G18-import。
     public void AddOwnMethod(string key, bool isVirtual, bool isAbstract) {
         if (this.OwnMethodCount == this.OwnMethodNames.Length) {
             int cap = this.OwnMethodNames.Length * 2;
@@ -618,7 +618,7 @@ public class Z42InterfaceType : Z42Type {
     public TypeExpr[] BaseRefs;
     // add-associated-types PR-3：接口自身的型参名（`interface IBox<T>` 的 T）。此前只有
     // `Z42ClassType` 有型参名槽，接口一律无 —— 故跨包导入接口方法时无从建立型参上下文
-    // （PR-2 是从 `ExportedInterfaceZ.TypeParams` 现取的）。绑定关联类型也要以它为基准。
+    // （PR-2 是从 `ExportedInterface.TypeParams` 现取的）。绑定关联类型也要以它为基准。
     public string[] TypeParamNames;
     public int      TypeParamCount;
     // add-associated-types PR-3：本接口声明的关联类型名（`type Item;` 的 Item），声明序。

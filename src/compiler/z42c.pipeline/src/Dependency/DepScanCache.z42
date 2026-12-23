@@ -37,13 +37,13 @@ namespace Z42.Pipeline;
 
 using Std.IO;
 using Z42.IR;
-using Z42.Package;   // ExportedModuleZ（converge：z42.package + z42.project 合库，类型在此 ns）
+using Z42.Package;   // ExportedModule（converge：z42.package + z42.project 合库，类型在此 ns）
 
 // 单个 zpkg 的缓存条目：打开的 ZpkgInfo + （懒填的）该包 TSIG 重建结果。
 public sealed class CachedZpkg {
     public string Path;
     public ZpkgInfo Z;                 // ZpkgReader.Open 结果（非法 zpkg 时为 null，与直接 Open 同语义）
-    public ExportedModuleZ[] Tsig;     // null = 尚未缓存该包 TSIG（首次某成员把它当非-self 扫到时 Rebuild + 存）
+    public ExportedModule[] Tsig;     // null = 尚未缓存该包 TSIG（首次某成员把它当非-self 扫到时 Rebuild + 存）
     public ZpkgModuleSigs[] Mods;      // F2-邻：null = 尚未缓存该包 SIGS（ReadModuleSigs 是 z 字节纯函数、跨成员恒定；
                                        // 首次某成员把它当 allowed-非-self 扫到时 ReadModuleSigs + 存，其余成员命中零重解）。
     public ZpkgModuleTypes[] Types;    // perf-tsig-reconcile-index：整包 TYPE（ReadModuleTypes）memo，与 Mods 同款纯函数。
@@ -113,7 +113,7 @@ public static class DepScanCache {
         world.Preset(index, entry.Types, entry.Mods);
     }
 
-    internal static ExportedModuleZ[] RebuildExports(CachedZpkg entry, LazyReconWorld world) {
+    internal static ExportedModule[] RebuildExports(CachedZpkg entry, LazyReconWorld world) {
         entry.Tsig = TsigReconcile.Rebuild(entry.Z, Path.GetDirectoryName(entry.Path), world, entry.Types, entry.Mods);
         return entry.Tsig;
     }
