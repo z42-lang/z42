@@ -44,7 +44,7 @@
 | 文件 | 职责 |
 |---|---|
 | `src/Analysis/IrOptInfo.z42` | **IR 优化基石**：逐 opcode 的写寄存器 `DstId`/`AddDef` / 读寄存器 `AddReads`+`AddTermReads`（经 z42.package 统一操作数接口 `DefReg`/`ReadAt`/`ReadReg` 枚举）/ **读操作数重写 `ReplaceReads`+`ReplaceTermReads`**（按 remap 改写读操作数，供 use-site copy-prop / CSE 复用）/ **CSE value-number `CseKey`+`DstReg`**（单赋值常量与纯计算 op 的 value-number key + dst 提取）/ 可删性 `IsPure`（白名单，未知 opcode 保留）/ retarget `SetDst`（copy-prop）/ `TryConstFold`（分离恒等转换、整数双常量求值、比较和单常量恒等式，先检查操作数和结果类型） |
-| `src/Pipeline/OptSet.z42` | **可独立开关的具名优化位集**（`Opt` static class）：`ConstFold=1/CopyProp=2/Dce=4/Inline=8/Cse=16/Licm=32/StackAlloc=64/LoopAllocReuse=128/ReadonlyLoad=256/PureCall=512/DeadBranch=1024/Devirt=2048/CompactRegs=4096/LoopRotate=8192/All=16383`、`KnownNames` + `Has`/`ByName`/`ProfileDefault(isRelease)`（debug=None/-O0、release=All）/`Resolve`（CLI>toml>profile）|
+| `src/Passes/OptSet.z42` | **可独立开关的具名优化位集**（`Opt` static class）：`ConstFold=1/CopyProp=2/Dce=4/Inline=8/Cse=16/Licm=32/StackAlloc=64/LoopAllocReuse=128/ReadonlyLoad=256/PureCall=512/DeadBranch=1024/Devirt=2048/CompactRegs=4096/LoopRotate=8192/All=16383`、`KnownNames` + `Has`/`ByName`/`ProfileDefault(isRelease)`（debug=None/-O0、release=All）/`Resolve`（CLI>toml>profile）|
 | `src/Transform/IrLoopRotate.z42` | 在循环不变量与循环分配复用外提后，将具有干净 pre-header 的顶测纯条件自然循环旋转为底测循环，并合并可达单前驱无条件跳转链。 |
 | `src/Analysis/IrIntegerTemps.z42` | 按生存区间规划整数一元及二元运算的临时槽，固定调试局部变量。 |
 | `src/Analysis/IrTempLiveness.z42` | 通过支配关系和前驱遍历计算跨块生存区间。 |
@@ -67,12 +67,12 @@
 | `src/Transform/IrLicm.z42` | **循环不变量外提 pass**（`Opt.Licm`，入 All）：CFG/循环机件复用 `IrLoopUtil` + 不变量（IsPure + 非参数单赋值 dst + 输入在循环外定义或已判定外提）+ 外提。**跳过有异常表的函数**（`ExcCount>0`——CFG 不含异常隐式边）。`Run(f, optSet)` 增 `_isHoistableReadonlyFget` 分支（`Opt.ReadonlyLoad` 门控）——接收者 `this`（reg0 恒非空）的 readonly `field_get` + 循环体内该字段无 `field_set` → 外提。`Run(f, optSet, pureTable)` 增 `_isHoistablePureCall` 分支（`Opt.PureCall` 门控）——纯 `CallInstr`（callee 在纯表、含 no-throw）+ args 全循环不变 → 外提。见 book optimization-pipeline |
 | `src/Verification/LoopReuseSafety.z42` | 对象和数组的循环复用资格检查，读取当前 IR 和分析结果，检查迭代内使用、构造器字段先写后读和数组重新初始化条件 |
 | `src/Transform/IrFieldForward.z42` | 复用不逃逸对象的字段写入结果，消除观察前被覆盖的写入。 |
-| `src/Transform/IrCopyProp.z42`、`IrConstFold.z42`、`IrCse.z42`、`IrTempDce.z42` | 函数内拷贝传播、常量折叠、公共子表达式消除和临时值清理，调用顺序由 Pipeline 维护 |
+| `src/Transform/IrCopyProp.z42`、`IrConstFold.z42`、`IrCse.z42`、`IrTempDce.z42` | 函数内拷贝传播、常量折叠、公共子表达式消除和临时值清理，调用顺序由 IrOptPipeline 维护 |
 | `src/Transform/IrLoopAllocReuse.z42` | **循环内分配 hoist + 对象复用 pass**（`Opt.LoopAllocReuse=128`，入 All；escape 之后）：复用 `IrLoopUtil`，把循环体内**迭代内可复用**的 `ObjNew`/`ArrayNew`（C1 StackAlloc + C2 前向 copy 闭包无多赋值 = 不跨迭代携带 + C3 数组 Size 循环不变 + C4 对象 ctor 单块/数组常量下标读前写全）hoist 到 pre-header 只分配一次 + 循环体重初始化（对象=空 ctor 名裸分配 + `Call ctor(%r,args)`；数组=整条移走）。无格式 bump。主正确性门=`--no-opt loop-alloc-reuse` 开/关对拍 |
 | `src/Analysis/IrReceiverOrigins.z42` | 按定义位置和支配关系追踪引用复制的分配来源，供发射器解析接口调用。 |
 | `src/Analysis/IrRegCounts.z42` | **寄存器读/写计数单一实现**（`Defs` / `DefsCap` / `Reads`，扫全函数累加 `IrOptInfo.AddDef`/`AddReads`/`AddTermReads` 并计入 `LoadLocalAddrInstr` 取址槽位）；IrOptPipeline / IrDeadBranch / IrLicm / IrEscapeAnalysis / IrLoopAllocReuse 共用。 |
-| `src/Pipeline/IrLineTable.z42` | **行表随指令流重排**：DBUG 行表条目按 (block, instr) 定位，优化挪动指令下标后条目失准（release 构建的栈回溯报错行）。管线入口 `Annotate` 让每条指令记下自己所在的条目（`IrInstr.LineRef`），出口 `Rebuild` 按最终指令序回写。搬动、删除既有指令对象的 pass 不用管；新造或替换指令的 pass 须给 `LineRef`——const-fold / 循环内分配复用继承被替换者，`IrInline` 的克隆体与形参 copy 归调用点。无体 / 无行表 / `NoOptimization` 的函数跳过，`Opt.None` 不进这套机制。单测住 emission 的 codegen（`line_table_tests.z42`），e2e 主门 `src/tests/optimization/stack_trace_lines.z42`。 |
-| `src/Pipeline/IrFunctionPasses.z42` | 按模块构造启用的函数级变换序列，按 `IIrFunctionPass` 接口调度并维护分析有效性。 |
+| `src/Passes/IrLineTable.z42` | **行表随指令流重排**：DBUG 行表条目按 (block, instr) 定位，优化挪动指令下标后条目失准（release 构建的栈回溯报错行）。管线入口 `Annotate` 让每条指令记下自己所在的条目（`IrInstr.LineRef`），出口 `Rebuild` 按最终指令序回写。搬动、删除既有指令对象的 pass 不用管；新造或替换指令的 pass 须给 `LineRef`——const-fold / 循环内分配复用继承被替换者，`IrInline` 的克隆体与形参 copy 归调用点。无体 / 无行表 / `NoOptimization` 的函数跳过，`Opt.None` 不进这套机制。单测住 emission 的 codegen（`line_table_tests.z42`），e2e 主门 `src/tests/optimization/stack_trace_lines.z42`。 |
+| `src/Passes/IrFunctionPasses.z42` | 按模块构造启用的函数级变换序列，按 `IIrFunctionPass` 接口调度并维护分析有效性。 |
 | `src/Verification/IrVerifier.z42` | `IrVerifier.Validate` 检查函数结构，`IrOptPipeline.RunChecked` 在优化过程中执行检查。 |
 | `src/Transform/IrBlockCoalesce.z42` | 合并可达单前驱直线块。 |
 | `src/Transform/IrSmallLoop.z42` | 在循环旋转后展开满足条件的定长整数循环。 |

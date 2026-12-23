@@ -14,7 +14,7 @@ using Z42.Pipeline;
 /// export 模式跑到 GenerateProject 后停；publish 一路到 Package。
 ///
 /// 由编排器（z42b）/ publish 时生成的 driver 构造（注入 Compiler / Hooks / Workload）并调 Run。
-public class Pipeline {
+public class BuildPipeline {
     public BuildHooks   Hooks    { get; set; }
     public WorkloadBase Workload { get; set; }
     public ICompiler    Compiler { get; set; }   // Compile 头相位经此调编译器库（in-process）
@@ -27,7 +27,7 @@ public class Pipeline {
     public bool NoIncremental = false;
     public bool Quiet = false;
 
-    public Pipeline() {
+    public BuildPipeline() {
         this.Hooks    = new BuildHooks();      // 默认空 hook
         this.Workload = new WorkloadBase();    // 默认 no-op workload（无平台时兜底）
         this.Compiler = new Z42cCompiler();      // 默认使用静态编译器；宿主仍可显式替换接口实现

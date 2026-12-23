@@ -61,7 +61,7 @@ int _applicationBuild(string[] argv) {
 }
 
 int _runApplicationPipeline(ProjectManifest pm, BuildHooks hooks, PipelineContext ctx, ApplicationCompiler compiler, bool quiet) {
-    var pipeline = new Pipeline();
+    var pipeline = new BuildPipeline();
     pipeline.Compiler = compiler;
     pipeline.Hooks = hooks;
     pipeline.Quiet = quiet;

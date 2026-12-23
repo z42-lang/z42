@@ -1,6 +1,6 @@
 // z42b — 项目 build hook 动态注入。
 //
-// hook 有两个来源，组合成一个挂到 Pipeline：
+// hook 有两个来源，组合成一个挂到 BuildPipeline：
 //   · `[build] hooks = "<dir>"`（projDir 相对）：用注入的同一 ICompiler 把该目录编成 <name>.hooks.zpkg →
 //     ModuleLoader.Load → ModuleLoader.Create("Build.ProjectHooks") → as BuildHooks。约定：hook 源声明
 //     `namespace Build;` + `class ProjectHooks : BuildHooks`。

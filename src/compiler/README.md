@@ -16,7 +16,7 @@
 | `z42c.plugin` | lib | [AnalyzerDriver](z42c.plugin/src/AnalyzerDriver.z42)、[GeneratorDriver](z42c.plugin/src/GeneratorDriver.z42) | `Z42.Analyzers` + `Z42.Generators`（编译期插件契约包合一：analyzer 契约/加载/驱动/`[lints]` + generator 契约/加载/多轮引擎/内建 `[Forward]`）|
 | `z42.package` | lib | [ZpkgReader](z42.package/src/ZpkgReader.z42)、[ZpkgWriter](z42.package/src/ZpkgWriter.z42) | `Z42.IR` / `Z42.IR.BinaryFormat` / `Z42.Package`（IR 模型 + zbc/zpkg/zsym 读写）|
 | `z42.project` | lib | [ManifestLoader](z42.project/src/ManifestLoader.z42) | `Z42.Project`（`z42.toml` 清单模型）|
-| `z42.build` | lib | [Pipeline](z42.build/src/Pipeline.z42) | `Z42.Build`（构建管线框架与进程调度）|
+| `z42.build` | lib | [BuildPipeline](z42.build/src/BuildPipeline.z42) | `Z42.Build`（构建管线框架与进程调度）|
 | `z42c.optimization` | lib | [IrOptPipeline](z42c.optimization/src/IrOptPipeline.z42) | `Z42.Optimization`（IR → IR 优化管线 + `Opt` 开关）|
 | `z42c.symbols` | lib | [SymbolTable](z42c.symbols/src/SymbolTable.z42) | `Z42.Symbols`（符号收集 + 符号表 + 跨包导入装载 + 类型模型 `Z42Type` + struct 布局；不含绑定）|
 | `z42c.semantics` | lib | [FrontEnd](z42c.semantics/src/FrontEnd.z42)、[SemanticDump](z42c.semantics/src/SemanticDump.z42) | `Z42.Semantics`（绑定 + 类型检查 + 校验，不含代码生成）|

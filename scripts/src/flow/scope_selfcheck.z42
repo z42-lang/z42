@@ -338,7 +338,7 @@ void _flowReleasePreparationChecks(FlowConfig cfg, string root) {
         _gateAssert(_flowCiOutput(plan, _flowOutputs(cfg, plan), "host_checks")
             && _flowCiOutput(plan, _flowOutputs(cfg, plan), "test_assets"), "unknown validation still requests all test resources");
     }
-    foreach (var file in new string[]{ "src/runtime/src/lib.rs", "src/compiler/z42c.pipeline/src/Pipeline.z42" }) {
+    foreach (var file in new string[]{ "src/runtime/src/lib.rs", "src/compiler/z42c.pipeline/src/Z42cCompiler.z42" }) {
         FlowPlan plan = _flowSelect(cfg, new string[]{ file }, root); plan.Event = "push"; plan.ReleaseRequired = "true";
         _gateAssert(_flowCiOutput(plan, _flowOutputs(cfg, plan), "host_checks")
             && _flowCiOutput(plan, _flowOutputs(cfg, plan), "test_assets"), "production validation keeps hosts and shared goldens: " + file);

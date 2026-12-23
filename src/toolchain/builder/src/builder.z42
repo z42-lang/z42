@@ -1,4 +1,4 @@
-// z42b 构建编排器：装配 z42.build.Pipeline、编译器、workload 和 hooks。
+// z42b 构建编排器：装配 z42.build.BuildPipeline、编译器、workload 和 hooks。
 // 编译器由静态依赖 z42c.pipeline 提供；编译在当前 VM 进程内执行。
 namespace Z42Builder;
 
@@ -22,7 +22,7 @@ int _orchestrate(ProjectManifest manifest, Target target, string sourceDir,
                  string parentPkg, string[] extraDepDirs, int extraN, ref string sidecar, int preferredN = 0,
                  bool noIncremental = false, bool quiet = false, string output = "") {
     sidecar = "";
-    Pipeline p = new Pipeline();
+    BuildPipeline p = new BuildPipeline();
     p.WorkspaceDomain = BuilderWorkspaceState.Current();
     p.ParentPkg = parentPkg;
     p.HarnessUnit = parentPkg.Length > 0;   // z42b 里 parentPkg 非空 ⟺ 派生 test/bench 目标 ⇒ 类型位 harness
@@ -69,7 +69,7 @@ void _copyBuilderPackage(string source, string dest, bool includeSymbols) {
 
 // ── 注入点 ───────────────────────────────────────────────────────────────────
 
-// 在运行 Pipeline 前独立检查和编译 hook。工程编译沿用 Pipeline 的默认编译器。
+// 在运行 BuildPipeline 前独立检查和编译 hook。工程编译沿用 BuildPipeline 的默认编译器。
 ICompiler _hostCompiler() { return new Z42cCompiler(); }
 
 // 为 hook 和预建依赖定位编译器组件。优先使用 VM 搜索序，再尝试开发树的自包含 bundle。

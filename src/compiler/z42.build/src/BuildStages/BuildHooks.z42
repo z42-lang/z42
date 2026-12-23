@@ -1,7 +1,7 @@
 namespace Z42.Build;
 
 /// 平台无关头相位的 hook 扩展点。项目定义 `class ProjectHooks : BuildHooks`
-/// 并 override 需要的钩子；默认 no-op。SDK（Pipeline）在对应头相位前后调用。
+/// 并 override 需要的钩子；默认 no-op。SDK（BuildPipeline）在对应头相位前后调用。
 ///
 /// 跨平台 hook 放这里（与具体 workload 解耦）；平台专属逻辑放 WorkloadBase 子类。
 public class BuildHooks {
@@ -21,7 +21,7 @@ public class BuildHooks {
 }
 
 /// 多个 hook 按顺序组合成一个：每个相位依次调用各部分（顺序 = 构造时给的顺序）。z42b 把工程的 hook 目录与
-/// `[plugins]` 里带 hook 能力位的插件（插件之间按清单声明序、包内按类全名序）组合后挂到 `Pipeline.Hooks`。
+/// `[plugins]` 里带 hook 能力位的插件（插件之间按清单声明序、包内按类全名序）组合后挂到 `BuildPipeline.Hooks`。
 /// 某一部分抛异常即中止并向上传——与单个 hook 抛异常同样判构建失败。
 public sealed class CompositeBuildHooks : BuildHooks {
     private BuildHooks[] _parts;

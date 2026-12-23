@@ -38,7 +38,7 @@ int _runModule(ParseResult r, string verb) {
     // with per-benchmark bench_stats) — rebuild-bench-structured-output.
     string format = r.GetOption("format");
     if (format.Length == 0) { format = "pretty"; }
-    // `--format json` 的契约：**stdout 只有机器可读的那一份**。构建进度（Pipeline 的
+    // `--format json` 的契约：**stdout 只有机器可读的那一份**。构建进度（BuildPipeline 的
     // `compiled: …`）必须改走 stderr，否则消费方解析不了 —— 实测症状是 xtask 转发 bench 时
     // 基线**静默捕获到 0 条**（不报错）。见 Z42.Build.BuildLog。
     BuildLog.SetToStderr(format == "json");
@@ -480,7 +480,7 @@ string _buildDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kin
     string[] depDirs = _concat(targetClosure.Dists, new string[] { parentDist });
 
     // ② 父包身份：交给进程内编译器 ⇒ 测试可见父包 internal
-    //    （Pipeline.ParentPkg → CompileRequest.ParentPkg → CompileInputs.ParentPkg）。
+    //    （BuildPipeline.ParentPkg → CompileRequest.ParentPkg → CompileInputs.ParentPkg）。
     string parentPkg = pkgKind == "lib" ? m.Project.Name : "";
     string sidecar;
     int orc = _orchestrate(derived, tgt, sourceDir, parentPkg, depDirs, depDirs.Length, ref sidecar, targetClosure.Count);

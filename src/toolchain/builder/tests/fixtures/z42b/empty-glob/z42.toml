@@ -2,7 +2,7 @@
 # 的 expect.toml 驱动）。
 #
 # 守的**不是**「会不会红」——它一直会红。守的是**红的姿势**：此前 z42b 把这类编译失败以
-# `Error: uncaught exception: Std.Exception: compile failed` 收场（`z42.build/src/Pipeline.z42`
+# `Error: uncaught exception: Std.Exception: compile failed` 收场（`z42.build/src/BuildPipeline.z42`
 # 的 Compile 相位抛异常、一路无人接住），而诊断其实已经打印过了。未捕获异常会让人以为
 # 撞上了 z42b 自己的 bug，而不是「你的清单写错了」。
 #

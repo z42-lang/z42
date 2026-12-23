@@ -17,7 +17,7 @@ public sealed class DepEntry {
     ///   `""`       未声明 —— 由默认规则决定（在不在 shipped `libs/`）。
     ///
     /// ⚠️ **构造后赋值、不进 ctor 签名**：ctor 是种子 ABI 的一部分，加参数会让上一版 z42c
-    /// 编不动当前源码。同 `Pipeline.ParentPkg` / `ProjectManifest` 的那几个「构造后填」字段。
+    /// 编不动当前源码。同 `BuildPipeline.ParentPkg` / `ProjectManifest` 的那几个「构造后填」字段。
     ///
     /// 🔴 **support 阶段：本字段今天无人消费**（z42c 不读它）⇒ 产物逐字节不变、可立即合并。
     /// ✅ 阶段 2 已落地（#848）：`ManifestChecks.ValidateDeployDecls` 校验取值、`_bundleExeDeps` 按它决定复制。
