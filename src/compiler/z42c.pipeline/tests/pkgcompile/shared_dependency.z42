@@ -15,8 +15,7 @@ long _bindSharedPlugins(string entry, string lib, AssemblyLoadContext a, Assembl
             GC.ForceCollect();
             return shared;
         });
-        Assembly second = b.LoadWithSharedDependencies(entry,
-            (parent, file) => file == "demo.privateversion.zpkg" ? shared : null);
+        Assembly second = b.Load(entry, shared);
         Assert.Equal(a.Id, first.LoadContext.Id);
         Assert.Equal(b.Id, second.LoadContext.Id);
         Assert.Equal("s417!", new PluginInstance(first, "Isolated.Entry").Invoke("!"));
@@ -105,7 +104,13 @@ void _checkSharedSignature(string dir, string libs, string lib) {
         Assembly older = source.LoadFromPath(Path.Join(Path.Join(dir, "local"), "demo.privateversion.zpkg"));
         Assert.Equal("demo.privateversion", api.PackageName);
         Assert.Equal("1.10.0", api.PackageVersion);
-        Assembly[] choices = new Assembly[] { older, api };
+        GC.ForceCollect();
+        Assembly alias = source.GetAssemblies()[0];
+        Assert.True(Object.ReferenceEquals(source, api.LoadContext));
+        Assert.True(Object.ReferenceEquals(api, alias));
+        Assert.True(Object.ReferenceEquals(api, api.GetTypes()[0].Assembly));
+        Assert.False(Object.ReferenceEquals(api, older));
+        Assembly[] choices = new Assembly[] { older, api, alias };
         string fileName = "demo.privateversion.zpkg";
         Assert.True(AssemblyLoadContext.SelectSharedDependency(fileName, new Version(0, 1), choices) == api);
         Assembly consumer = client.LoadWithSharedDependencies(path,

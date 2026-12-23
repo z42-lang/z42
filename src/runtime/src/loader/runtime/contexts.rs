@@ -15,22 +15,11 @@ impl RuntimeLoader<'_> {
         self.state.context_registry.lock().create_collectible(name)
     }
 
-    /// Load into the context's private arena for reflection.
+    pub(crate) fn projection(&self, handle: &crate::object::NativeData) -> Option<crate::loader::contexts::Projection> {
+        self.state.context_registry.lock().projection(handle)
+    }
+
     pub(crate) fn load_context_program(
-        &self,
-        context: ContextId,
-        path: &str,
-    ) -> Result<AssemblyId, ContextLoadError> {
-        self.load_private(context, path, false)
-    }
-
-    pub(crate) fn load_private(
-        &self, context: ContextId, path: &str, siblings: bool,
-    ) -> Result<AssemblyId, ContextLoadError> {
-        self.load_private_resolving(context, path, siblings, |_, _| Ok(None))
-    }
-
-    pub(crate) fn load_private_resolving(
         &self, context: ContextId, path: &str, siblings: bool,
         resolve: impl FnMut(&str, &str) -> anyhow::Result<Option<crate::loader::package::DependencySource>>,
     ) -> Result<AssemblyId, ContextLoadError> {

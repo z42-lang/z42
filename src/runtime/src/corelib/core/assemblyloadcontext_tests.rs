@@ -161,3 +161,34 @@ fn unload_paths_follow_shared_children_from_independent_roots() {
     assert_eq!(ctx.loader().context_diagnostics(id), "Reclaimed");
     assert!(unload_paths(&ctx, id, 100, 2).is_empty());
 }
+
+#[test]
+fn live_projections_have_identity_but_neither_slot_is_a_gc_root() {
+    use super::{build_assembly, build_loadcontext, STD_ASSEMBLY, STD_LOADCONTEXT};
+    let ctx = crate::vm::VmContext::with_module(mk_module(&[]));
+    ctx.loader().install_lazy_loader(None, 0);
+    ctx.loader().seed_type_lookup(&dummy_type_desc(STD_LOADCONTEXT));
+    ctx.loader().seed_type_lookup(&dummy_type_desc(STD_ASSEMBLY));
+    let aid = ctx.loader().load_reflection_fixture(mk_module(&[]));
+    let cid = ctx.loader().assembly_context(aid).unwrap();
+    let context = build_loadcontext(&ctx, cid).unwrap();
+    let root = ctx.heap().pin_root(context);
+    let assembly = build_assembly(&ctx, aid).unwrap();
+    let weak = ctx.heap().make_weak(&assembly).unwrap();
+    assert_eq!(build_assembly(&ctx, aid).unwrap(), assembly);
+    ctx.heap().collect_full();
+    assert!(ctx.heap().upgrade_weak(&weak).is_none());
+    assert_eq!(build_loadcontext(&ctx, cid).unwrap(), context);
+    assert_eq!(ctx.loader().context_diagnostics(cid), "Active");
+
+    let fresh = build_assembly(&ctx, aid).unwrap();
+    let pin = ctx.heap().pin_root(fresh);
+    ctx.loader().unload_context(cid);
+    ctx.heap().unpin_root(root);
+    ctx.heap().collect_full();
+    assert_eq!(build_assembly(&ctx, aid).unwrap(), fresh);
+    assert!(ctx.loader().context_diagnostics(cid).contains("Assembly=1"));
+    ctx.heap().unpin_root(pin);
+    ctx.heap().collect_full();
+    assert_eq!(ctx.loader().context_diagnostics(cid), "Reclaimed");
+}

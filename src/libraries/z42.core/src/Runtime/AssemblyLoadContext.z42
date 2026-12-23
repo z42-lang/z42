@@ -50,15 +50,13 @@ public sealed class AssemblyLoadContext {
 
     /// 登记一次性缓存清理动作，手动清理或卸载时执行。仅适用于活动的可卸载上下文。
     public void RegisterCacheCleanup(Action cleanup) {
-        UnloadCaches.Register(this, cleanup, null);
+        UnloadCaches.Register(this, cleanup);
     }
 
     /// 登记可撤销的一次性清理动作。释放订阅只移除这一次登记，不执行清理。
     /// 清理已取走的批次仍会执行。订阅本身不保留上下文或回调。
     public IDisposable SubscribeCacheCleanup(Action cleanup) {
-        var subscription = new CacheCleanupSubscription(this.Id);
-        UnloadCaches.Register(this, cleanup, subscription);
-        return subscription;
+        return UnloadCaches.Register(this, cleanup);
     }
 
     /// 取走本上下文已登记的清理动作并在锁外执行，返回尝试执行的数量。
@@ -87,7 +85,7 @@ public sealed class AssemblyLoadContext {
     ///
     /// 按登记顺序解析 zpkg 路径。返回 null 交给下一项，全部未命中时载入本上下文。
     /// 回调可返回已有程序集，或在指定上下文调用 LoadFromPath。释放订阅即可撤销。
-    /// 同一上下文的不同句柄共享订阅。Unload 移除订阅，ClearCaches 保留订阅。
+    /// 订阅按上下文登记。Unload 移除订阅，ClearCaches 保留订阅。
     /// 仅影响显式 Load，不拦截启动依赖、ModuleLoader 和 PluginInstance 内部加载。
     /// @throws ArgumentNullException resolver 为空。
     /// @throws InvalidOperationException 上下文已开始卸载。
@@ -107,6 +105,18 @@ public sealed class AssemblyLoadContext {
     /// includeLocalDependencies 只影响默认加载。回调返回的程序集保持原状。
     public Std.Reflection.Assembly Load(string zpkgPath, bool includeLocalDependencies) {
         return AssemblyResolvers.Resolve(this, zpkgPath, includeLocalDependencies, null);
+    }
+
+    /// 按清单名共享一个已加载的契约程序集，其余依赖在请求包的同目录查找。
+    ///
+    /// 仅引用这个契约的包会绑定它。入口解析器仍可接管加载。
+    public Std.Reflection.Assembly Load(string zpkgPath, Std.Reflection.Assembly sharedDependency) {
+        if (sharedDependency == null) { throw new ArgumentNullException("sharedDependency"); }
+        string name = sharedDependency.PackageName;
+        if (name == "") { throw new InvalidOperationException("Expected a collectible package"); }
+        string file = name + ".zpkg";
+        return this.LoadWithSharedDependencies(zpkgPath,
+            (parent, requested) => requested == file ? sharedDependency : null);
     }
 
     /// 加载入口和清单依赖，允许宿主为每个依赖文件名指定路径。
@@ -167,23 +177,20 @@ public sealed class AssemblyLoadContext {
         return selected;
     }
 
-    [Native("__lctx_load_resolved")]
-    internal extern Std.Reflection.Assembly LoadResolved(string path, object resolver);
+    [Native("__lctx_load_path")]
+    internal extern Std.Reflection.Assembly LoadPath(string path, bool includeLocalDependencies, object resolver);
 
     /// 直接把 zpkg 载入本上下文，跳过解析回调。
-    [Native("__lctx_load")]
-    public extern Std.Reflection.Assembly LoadFromPath(string zpkgPath);
+    public Std.Reflection.Assembly LoadFromPath(string zpkgPath) {
+        return this.LoadPath(zpkgPath, false, null);
+    }
 
     /// 跳过解析回调，直接载入入口包，可选择递归链接同目录的清单依赖。
     ///
     /// 依赖和入口共享一个程序集编号。仅可卸载上下文支持链接同目录依赖。
     public Std.Reflection.Assembly LoadFromPath(string zpkgPath, bool includeLocalDependencies) {
-        if (includeLocalDependencies) { return this.LoadLinked(zpkgPath); }
-        return this.LoadFromPath(zpkgPath);
+        return this.LoadPath(zpkgPath, includeLocalDependencies, null);
     }
-
-    [Native("__lctx_load_linked")]
-    private extern Std.Reflection.Assembly LoadLinked(string path);
 
     /// 本上下文已载入的 assembly 列表。
     [Native("__lctx_assemblies")]

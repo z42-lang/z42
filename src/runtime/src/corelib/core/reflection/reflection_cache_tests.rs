@@ -431,8 +431,8 @@ fn empty_generic_instance_preserves_nested_private_identities_until_last_root_dr
     let closed = close(nested, a);
     let swapped = close(close(b, make_array_type(&ctx, "Plugin.Item", a)), b);
     assert!(!type_is_assignable_from(&ctx, &closed, &swapped));
-    assert!(matches!(alc::type_is_collectible(&ctx, &closed), Ok(Value::Bool(true))));
-    assert!(matches!(alc::type_is_collectible(&ctx, &def), Ok(Value::Bool(false))));
+    assert!(matches!(alc::typed::type_is_collectible(&ctx, &closed), Ok(Value::Bool(true))));
+    assert!(matches!(alc::typed::type_is_collectible(&ctx, &def), Ok(Value::Bool(false))));
     let expected = reflected_type_key(&closed).unwrap();
     let nested_key = reflected_type_key(&nested);
     assert!(!ctx.heap().has_private_instances());

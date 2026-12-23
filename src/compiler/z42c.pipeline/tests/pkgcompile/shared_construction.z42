@@ -36,8 +36,7 @@ string _counterFactory(string dir) {
 }
 
 Type _bindFactory(AssemblyLoadContext client, string path, Assembly shared) {
-    return client.LoadWithSharedDependencies(path,
-        (parent, file) => file == "demo.counter.zpkg" ? shared : null).GetTypes()[0];
+    return client.Load(path, shared).GetTypes()[0];
 }
 
 long _constructShared(string path, string library, string older) {

@@ -15,6 +15,7 @@
 | `ctx.Load(path)` | 第一个返回程序集的解析器决定结果，全部未命中时归 `ctx` | 直接加载只解码指定包，回调也可复用已有程序集 | 仅请求方的回调 |
 | `ctx.LoadFromPath(path)` | 调用者指定的 `ctx`，包括 `Default()` | 只解码指定包，不遍历同目录依赖 | 否 |
 | `ctx.Load(path, true)` / `ctx.LoadFromPath(path, true)` | 直接加载时归指定的可卸载 ALC | 将同目录清单依赖链接进入口 | 仅 `Load` 询问入口解析器 |
+| `ctx.Load(path, shared)` | 入口归请求方，契约归原 ALC | 按清单包名复用一个契约，其余依赖按同目录规则处理 | 先询问入口解析器 |
 | `ctx.LoadWithSharedDependencies(path, resolver)` | 入口归请求方，共享依赖保留原 ALC | 回调返回已加载程序集或回退到同目录 | 先询问入口解析器 |
 | `ctx.Load(path, resolveDependency)` | 入口未被接管时归 `ctx` | 允许为每个依赖文件名指定路径，仍链接为一个程序集 | 先询问入口解析器 |
 | `new PluginInstance(assembly, className)` | 已有程序集的所有者 | 直接使用已加载的程序集 | 否 |
@@ -33,6 +34,7 @@ ctx.Load(...) ──→ 依序执行 ctx 的入口解析器
 直接加载
   Load(path) 或 LoadFromPath(path)             → 只解码入口
   Load(path, true) 或 LoadFromPath(path, true) → 递归查找同目录依赖
+  Load(path, shared)                          → 按清单包名共享指定程序集
   LoadWithSharedDependencies(path, resolver)  → 回调选择已有程序集，null 时查同目录
   Load(path, resolveDependency)                → 回调选择依赖路径，null 时查同目录
                                                 ↓
@@ -44,7 +46,8 @@ new PluginInstance(assembly, className) → 校验程序集和所属 ALC → 激
 
 托管入口在 `src/libraries/z42.core/src/Runtime/AssemblyLoadContext.z42`，回调顺序由同目录的
 `AssemblyResolvers.z42` 决定。VM 侧的 `src/runtime/src/loader/runtime/contexts.rs` 中，
-`load_private` 的第一个参数决定目标上下文，布尔参数控制是否链接同目录依赖。
+所有直接加载都通过 `__lctx_load_path` 调用 `load_context_program`。上下文决定归属，
+链接选项决定是否处理依赖，回调只在处理依赖时选择来源。
 如果回调调用了 `shared.LoadFromPath(path)`，实际登记发生在该次直接加载中，外层 `ctx.Load` 只返回结果。
 
 ### 启动和动态执行
@@ -91,6 +94,7 @@ GC 在暂停期间遍历幸存对象，回收快照中没有被保留的上下�
 | | `SubscribeResolving(resolver) -> IDisposable` | 按上下文登记可撤销的解析器 |
 | | `LoadFromPath(zpkgPath) -> Assembly` | 跳过回调，直接加载到当前上下文 |
 | | `Load(path, includeLocalDependencies)` | 先解析入口，未命中时按选项加载 |
+| | `Load(path, sharedDependency)` | 共享一个契约程序集，按包内名称匹配 |
 | | `LoadWithSharedDependencies(path, resolver)` | 为清单依赖返回已加载的程序集 |
 | | `Load(path, resolveDependency)` | 为本次加载的清单依赖指定文件路径 |
 | | `LoadFromPath(path, includeLocalDependencies)` | 直接加载，可将同目录依赖和入口链接为一个程序集 |
@@ -111,6 +115,11 @@ owned `Module`）。root context(0) + root assembly(0) 由 `ContextRegistry::new
 `AssemblyLoadContext` / `Assembly` z42 对象经 `NativeData::LoadContextHandle` / `AssemblyHandle`
 携句柄（仿 `Std.Type` 的 `TypeHandle`），不可用户构造。Builtin 经 `RuntimeLoader` 创建、卸载和查询
 上下文。Loader 返回 ID 或拥有所有权的查询结果，注册表锁在构造托管对象前释放。
+
+每个表项只弱引用其托管对象。只要调用方持有该对象，`assembly.LoadContext` 会返回原上下文，
+`type.Assembly` 和 `context.GetAssemblies()` 也会返回同一程序集对象。可以用
+`Object.ReferenceEquals` 验证。托管对象被收走后，下次查询可以重新创建它。
+同一路径的两次直接加载拥有不同程序集编号，仍是两个独立声明。
 
 ### 类型如何找回程序集
 
@@ -149,7 +158,8 @@ try {
 同一线程在解析中再次请求相同上下文和相同路径会抛出 `InvalidOperationException`，
 包括经过其他上下文绕回的情况。请求方或返回程序集所属上下文已开始卸载时也会拒绝解析。
 
-同一上下文的不同句柄按 ID 共用订阅。每次解析在锁内取快照，锁外调用用户代码。
+解析器与缓存清理分别使用 `ContextCallbacks<T>`，按上下文编号登记。每次解析在锁内取快照，
+锁外调用用户代码。当前线程的嵌套请求在 `finally` 中恢复，失败后可再次请求同一路径。
 `Dispose()` 可重复调用，只移除本次订阅，不改变已取出的快照。`ClearCaches()` 保留加载策略。
 `Unload()` 自动移除该上下文的订阅。root 永驻，宿主应主动撤销其订阅，以释放委托捕获的插件对象。
 
@@ -196,7 +206,8 @@ try {
 
 ### 共享已加载的清单依赖
 
-宿主先将依赖载入一个可卸载 ALC，再用 `LoadWithSharedDependencies` 把现有程序集交给请求方。
+共享单个契约时，宿主先加载依赖，再把返回的程序集直接传给 `Load`。
+需要按请求包选择多个契约时使用 `LoadWithSharedDependencies`。
 例如，两个插件在各自的上下文中执行，同时使用同一个计数器。
 
 ```z42
@@ -205,10 +216,8 @@ var a = AssemblyLoadContext.CreateCollectible("a");
 var b = AssemblyLoadContext.CreateCollectible("b");
 try {
     var counter = common.LoadFromPath("shared/demo.privateversion.zpkg");
-    var first = a.LoadWithSharedDependencies("a/demo.isolated.zpkg",
-        (parent, file) => file == "demo.privateversion.zpkg" ? counter : null);
-    var second = b.LoadWithSharedDependencies("b/demo.isolated.zpkg",
-        (parent, file) => file == "demo.privateversion.zpkg" ? counter : null);
+    var first = a.Load("a/demo.isolated.zpkg", counter);
+    var second = b.Load("b/demo.isolated.zpkg", counter);
     var left = new PluginInstance(first, "Isolated.Entry");
     var right = new PluginInstance(second, "Isolated.Entry");
     left.Invoke("a");
@@ -515,7 +524,7 @@ plugin.Unload();
 
 参照 [.NET 的 Unloading 通知](https://github.com/dotnet/runtime/blob/main/src/libraries/System.Private.CoreLib/src/System/Runtime/Loader/AssemblyLoadContext.cs)，
 宿主可以为活动的可卸载上下文登记一次性清理动作。z42 只在显式请求后进入卸载，不通过终结器发起卸载。
-同一上下文的多个句柄共用登记表。回调在托管堆上保存，执行前先从表里取走，在锁外按登记顺序执行。
+回调在托管堆上保存，执行前先从表里取走整个批次，在锁外按登记顺序执行。
 一个回调抛出异常会记入错误日志，后续回调继续执行。请避免在回调中捕获无关对象。
 
 `context.ClearCaches()` 清理私有执行计划、直接调用记录的接收者类型编号，并主动执行已登记动作，返回尝试执行的数量；再次使用缓存需要重新登记。
@@ -524,7 +533,7 @@ plugin.Unload();
 也不会重写未登记的宿主字段。观察回收时应先离开持有插件对象和上下文的作用域。
 
 宿主可能提前移除某个缓存。如果清理回调捕获了缓存或插件对象，登记表也会保留这些引用。
-使用 `SubscribeCacheCleanup` 可以撤销单次登记。下面的 `token` 自身仅保存上下文编号，
+使用 `SubscribeCacheCleanup` 可以撤销单次登记。下面的 `token` 通过上下文编号、通道弱引用和槽号定位登记，
 即使宿主继续保存它，也不会因此阻止卸载。
 
 ```z42

@@ -1,0 +1,69 @@
+namespace Std.Runtime;
+
+using Std.Collections;
+using Std.Threading;
+
+// A detached channel can be replaced and its slot numbers reused. The token
+// identifies the original channel weakly so it cannot keep a callback alive.
+internal sealed class ContextSubscription<T> : IDisposable {
+    private readonly ContextCallbacks<T> _registry;
+    private readonly long _id;
+    private readonly WeakHandle _channel;
+    private readonly int _slot;
+
+    internal ContextSubscription(ContextCallbacks<T> registry, long id, WeakHandle channel, int slot) {
+        this._registry = registry;
+        this._id = id;
+        this._channel = channel;
+        this._slot = slot;
+    }
+
+    /// 撤销本次登记。可重复调用，已取得的快照仍然有效。
+    public void Dispose() { this._registry.Remove(this._id, this._channel, this._slot); }
+}
+
+// Use the same ordered, immutable snapshots as multicast delegates. Never
+// execute user code while holding the lock that orders registration and unload.
+internal sealed class ContextCallbacks<T> {
+    private readonly object _gate;
+    private readonly Dictionary<long, SubscriptionChannel<T>> _channels;
+
+    internal ContextCallbacks() {
+        this._gate = Monitor.New();
+        this._channels = new Dictionary<long, SubscriptionChannel<T>>();
+    }
+
+    internal IDisposable Register(AssemblyLoadContext context, T handler) {
+        long id = context.Id;
+        Monitor.Enter(this._gate);
+        try {
+            if (!context.IsActive()) { throw new InvalidOperationException("Context is unloading"); }
+            if (!this._channels.ContainsKey(id)) { this._channels[id] = new SubscriptionChannel<T>(); }
+            SubscriptionChannel<T> channel = this._channels[id];
+            int slot = channel.Reserve();
+            channel.Items[channel.Used - 1] = handler;
+            return new ContextSubscription<T>(this, id, WeakHandle.MakeWeak(channel), slot);
+        } finally { Monitor.Exit(this._gate); }
+    }
+
+    internal void Remove(long id, WeakHandle original, int slot) {
+        Monitor.Enter(this._gate);
+        try {
+            if (!this._channels.ContainsKey(id)) { return; }
+            SubscriptionChannel<T> channel = this._channels[id];
+            if (!Object.ReferenceEquals(channel, WeakHandle.Upgrade(original))) { return; }
+            channel.Remove(slot);
+            if (channel.Live == 0) { this._channels.Remove(id); }
+        } finally { Monitor.Exit(this._gate); }
+    }
+
+    internal T[] Snapshot(long id, bool detach) {
+        Monitor.Enter(this._gate);
+        try {
+            if (!this._channels.ContainsKey(id)) { return null; }
+            SubscriptionChannel<T> channel = this._channels[id];
+            if (detach) { this._channels.Remove(id); }
+            return channel.Snapshot();
+        } finally { Monitor.Exit(this._gate); }
+    }
+}

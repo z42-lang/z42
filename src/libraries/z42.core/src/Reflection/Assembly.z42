@@ -22,7 +22,7 @@ public sealed class Assembly {
     [Native("__asm_is_collectible")]
     public extern bool IsCollectible { get; }
 
-    /// 所属加载上下文。
+    /// 所属加载上下文。只要上下文对象仍然存活，重复查询就返回同一对象。
     [Native("__asm_loadcontext")]
     public extern Std.Runtime.AssemblyLoadContext LoadContext { get; }
 

@@ -77,10 +77,15 @@ pub(super) struct Retention {
     pub(super) continuations: usize,
 }
 
+/// A projection belongs to one registry entry. Its lock is independent so
+/// upgrading a GC weak reference never requires the registry lock.
+pub(crate) type Projection = Arc<parking_lot::Mutex<Option<crate::gc::WeakRef>>>;
+
 /// One load context: a name, whether it is collectible, its lifecycle state,
 /// and the assemblies loaded into it.
 #[derive(Debug)]
 struct ContextEntry {
+    projection: Projection,
     name: String,
     is_collectible: bool,
     state: ContextState,
@@ -92,6 +97,7 @@ struct ContextEntry {
 /// the private module. Only the synthetic root has no module.
 #[derive(Debug)]
 struct AssemblyEntry {
+    projection: Projection,
     name: String,
     context: ContextId,
     module: Option<Arc<Module>>,
@@ -195,6 +201,7 @@ impl ContextRegistry {
             next_context: 1,
             next_assembly: 1,
             contexts: BTreeMap::from([(0, ContextEntry {
+                projection: Default::default(),
                 name: "root".to_string(),
                 is_collectible: false,
                 state: ContextState::Active,
@@ -202,6 +209,7 @@ impl ContextRegistry {
                 assemblies: vec![AssemblyId::ROOT],
             })]),
             assemblies: BTreeMap::from([(0, AssemblyEntry {
+                projection: Default::default(),
                 name: "root".to_string(),
                 context: ContextId::ROOT,
                 module: None,
@@ -225,6 +233,7 @@ impl ContextRegistry {
         let id = ContextId(self.next_context);
         self.next_context = self.next_context.checked_add(1).expect("context ID exhaustion");
         self.contexts.insert(id.0, ContextEntry {
+            projection: Default::default(),
             name: name.to_string(),
             is_collectible: true,
             state: ContextState::Active,
@@ -271,6 +280,7 @@ impl ContextRegistry {
             }
         }
         self.assemblies.insert(aid.0, AssemblyEntry {
+            projection: Default::default(),
             name: name.to_string(),
             context: ctx,
             module: Some(module),
@@ -451,6 +461,14 @@ impl ContextRegistry {
     }
 
     // ── Assembly accessors ──────────────────────────────────────────────────
+
+    pub(super) fn projection(&self, handle: &NativeData) -> Option<Projection> {
+        match handle {
+            NativeData::AssemblyHandle(id) => Some(self.assemblies.get(&id.0)?.projection.clone()),
+            NativeData::LoadContextHandle(id) => Some(self.contexts.get(&id.0)?.projection.clone()),
+            _ => None,
+        }
+    }
 
     pub(crate) fn assembly_name(&self, aid: AssemblyId) -> Option<String> {
         self.assemblies.get(&aid.0).map(|a| a.name.clone())

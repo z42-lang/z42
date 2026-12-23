@@ -68,6 +68,7 @@ StaticPair _routeAssembly(string path) {
 
 [Test]
 void test_assembly_resolution() {
+    Assert.True(Object.ReferenceEquals(AssemblyLoadContext.Default(), AssemblyLoadContext.Default()));
     string dir = File.CreateTempDir("assembly-resolution");
     try {
         StaticPair pair = _routeAssembly(_privatePackage(dir, "routed", "namespace Route; public class Entry {}"));
@@ -152,4 +153,26 @@ void test_resolver_lifetime() {
     GC.ForceCollect();
     Assert.False(_resolverAlive(temporary));
     temporary.Token.Dispose();
+}
+
+[Test]
+void test_resolution_retry_and_stale_subscription() {
+    var context = AssemblyLoadContext.CreateCollectible("retry");
+    try {
+        var stale = context.SubscribeResolving((requester, file) => {
+            if (file == "retry.zpkg") { throw new ArgumentException("resolver failed"); }
+            return null;
+        });
+        bool failed = false;
+        try { context.Load("retry.zpkg"); }
+        catch (ArgumentException ex) { failed = ex.Message.Contains("resolver failed"); }
+        Assert.True(failed);
+        stale.Dispose();
+
+        Assembly expected = typeof(string).Assembly;
+        var current = context.SubscribeResolving((requester, file) => expected);
+        stale.Dispose();
+        Assert.True(Object.ReferenceEquals(expected, context.Load("retry.zpkg")));
+        current.Dispose();
+    } finally { context.Unload(); }
 }
