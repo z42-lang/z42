@@ -64,7 +64,9 @@ public static class Symbolicate {
         if (Directory.Exists(path)) {
             var hits = new List<string>();
             foreach (var file in Directory.EnumerateRecursive(path)) {
-                if (file.EndsWith(".zsym")) { hits.Add(file); }
+                if (!file.EndsWith(".zsym")) { continue; }
+                string full = Path.Join(path, file);
+                if (!Directory.Exists(full)) { hits.Add(full); }
             }
             return hits.ToArray();
         }
