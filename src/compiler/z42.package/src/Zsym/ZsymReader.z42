@@ -8,6 +8,7 @@
 // 复用 ZpkgReader 的 public ZpkgCursor（LE + varint）；IrLineEntry 来自 Z42.IR。
 namespace Z42.Package;
 
+using Std.Collections;
 using Z42.IR;
 using Z42.IR.BinaryFormat;
 
@@ -15,16 +16,9 @@ public static class ZsymReader {
 
     // 解析 .zsym 字节。非 SymOnly zpkg / 坏 magic / 版本不符 / 缺 MDBG|BLID → null（调用方跳过+warn）。
     public static ZsymSymbols Read(byte[] data) {
-        if (data.Length < 16) { return null; }
-        if ((int)data[0] != 90 || (int)data[1] != 80 || (int)data[2] != 75 || (int)data[3] != 0) { return null; }  // "ZPK\0"
-        var vc = new ZpkgCursor(data, 4);
-        int major = vc.U16();
-        int minor = vc.U16();
-        if (major != ZpkgWriter.Major || minor != ZpkgWriter.Minor) { return null; }
-        var c = new ZpkgCursor(data, 8);
-        int flags = c.U16();
-        int secCount = c.U16();
-        if ((flags & 4) == 0) { return null; }   // 必须是 SymOnly sidecar
+        var header = ZpkgHeader.Parse(data);
+        if (header == null || !header.IsCurrent() || (header.Flags & 4) == 0) { return null; }
+        int secCount = header.SectionCount;
 
         // 目录：secCount×{tag(4B), off(u32), size(u32)}，从 offset 16 起。
         ZpkgSection[] dir = SectionDir.Read(data, secCount);
@@ -51,53 +45,49 @@ public static class ZsymReader {
         //        + u32 dbug_len + dbug 体。frameName[i] 对齐 dbug 的 per-func 行表[i]。
         var mc = new ZpkgCursor(data, mdbgOff);
         int modCount = mc.U32();
-        // 先扫总函数数以定分配（每模块 funcCount 累加）。简化：动态扩容用两趟——
-        // 第一趟统计，第二趟填充（避免交错数组）。
-        ZsymFunction[] funcs = new ZsymFunction[0];
+        // Keep each module once, then flatten in directory order. A common
+        // single-module symbol file needs neither a staging array nor a copy.
+        if (modCount == 1) {
+            var one = ZsymReader._readModule(mc, pool);
+            return new ZsymSymbols(buildId, one, one.Length);
+        }
+        var modules = new List<ZsymFunction[]>();
         int total = 0;
-        int m = 0;
-        while (m < modCount) {
-            mc.U32();                       // ns_idx（未用；FQN 已含 ns）
-            int funcCount = mc.U32();
-            int[] fnIdx = new int[funcCount];
-            int f = 0;
-            while (f < funcCount) { fnIdx[f] = mc.U32(); f = f + 1; }
-            int dbugLen = mc.U32();
-            int dbugEnd = mc.Pos + dbugLen;
-            // MDBG 复用独立 zbc 的 DBUG 编码。
-            ZsymFunction[] modFuncs = ZsymReader._readDbug(mc, pool, fnIdx, funcCount);
-            mc.Pos = dbugEnd;               // 跳到下一模块（防解析游标漂移）
-            // 追加 modFuncs 到 funcs。
-            ZsymFunction[] grown = new ZsymFunction[total + modFuncs.Length];
-            int g = 0;
-            while (g < total) { grown[g] = funcs[g]; g = g + 1; }
-            int h = 0;
-            while (h < modFuncs.Length) { grown[total + h] = modFuncs[h]; h = h + 1; }
-            funcs = grown;
-            total = total + modFuncs.Length;
-            m = m + 1;
+        for (int m = 0; m < modCount; m++) {
+            var part = ZsymReader._readModule(mc, pool);
+            modules.Add(part);
+            total = total + part.Length;
+        }
+        var funcs = new ZsymFunction[total];
+        int dest = 0;
+        foreach (var part in modules) {
+            for (int i = 0; i < part.Length; i++) {
+                funcs[dest] = part[i];
+                dest++;
+            }
         }
         return new ZsymSymbols(buildId, funcs, total);
     }
 
-    // dbug 体 → per-func 行表，按 frameName idx 数组配 FQN。dbug 的 func_count 应 == funcCount。
-    private static ZsymFunction[] _readDbug(ZpkgCursor c, string[] pool, int[] fnIdx, int funcCount) {
+    private static ZsymFunction[] _readModule(ZpkgCursor c, string[] pool) {
+        c.U32(); // Namespace already included in each frame name.
+        int funcCount = c.U32();
+        var names = new ZpkgCursor(c.Data, c.Pos);
+        c.Pos = c.Pos + funcCount * 4;
+        int length = c.U32();
+        int end = c.Pos + length;
         int dbFuncCount = c.U32();
-        int n = dbFuncCount;
-        if (funcCount < n) { n = funcCount; }   // 防越界（正常相等）
-        ZsymFunction[] syms = new ZsymFunction[n];
-        int fi = 0;
-        while (fi < dbFuncCount) {
+        int n = dbFuncCount < funcCount ? dbFuncCount : funcCount;
+        var syms = new ZsymFunction[n];
+        for (int i = 0; i < dbFuncCount; i++) {
             IrLineEntry[] lines = ZbcReader.ReadDebugLines(c, pool);
             int varCount = c.Varint();
-            int vi = 0;
-            while (vi < varCount) { c.Varint(); c.Varint(); vi = vi + 1; }   // 离线符号化只读行表
-            if (fi < n) {
-                string fqn = (fi < funcCount) ? ZsymReader._p(pool, fnIdx[fi]) : "";
-                syms[fi] = new ZsymFunction(fqn, lines, lines.Length);
+            for (int v = 0; v < varCount; v++) { c.Varint(); c.Varint(); }
+            if (i < n) {
+                syms[i] = new ZsymFunction(ZsymReader._p(pool, names.U32()), lines, lines.Length);
             }
-            fi = fi + 1;
         }
+        c.Pos = end;
         return syms;
     }
 

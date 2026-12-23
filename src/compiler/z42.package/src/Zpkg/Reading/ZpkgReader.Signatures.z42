@@ -1,0 +1,56 @@
+namespace Z42.Package;
+
+using Z42.IR;
+
+public static partial class ZpkgReader {
+    // Packed signatures follow the module order declared by MODS.
+    public static ZpkgModuleSigs[] ReadModuleSigs(ZpkgInfo z) {
+        return ZpkgReader._readSigs(z, null);
+    }
+
+    // A namespace may span non-adjacent modules. Preserve MODS order and validate all counts.
+    public static ZpkgModuleSigs ReadOneModuleSigs(ZpkgInfo z, string targetNs) {
+        return ReconPreset.MergeSigs(ZpkgReader._readSigs(z, targetNs), targetNs);
+    }
+
+    private static ZpkgModuleSigs[] _readSigs(ZpkgInfo z, string targetNs) {
+        ZpkgSection sig = z.Section("SIGS");
+        ZpkgSection mods = z.Section("MODS");
+        if (sig == null || mods == null) { return new ZpkgModuleSigs[0]; }
+        var m = new ZpkgCursor(z.Data, mods.Offset);
+        var c = new ZpkgCursor(z.Data, sig.Offset);
+        int modCount = m.U32();
+        int remaining = c.U32();
+        ZpkgModuleSigs[] r = new ZpkgModuleSigs[modCount];
+        int selected = 0;
+        int i = 0;
+        while (i < modCount) {
+            string ns = z.Pool[m.U32()];
+            int fnCount = m.U16();
+            if (fnCount > remaining) { throw new Exception("zpkg: MODS function count exceeds SIGS"); }
+            int k = 0;
+            while (k < 4) {
+                int len = m.U32();
+                m.Pos = m.Pos + len;
+                k = k + 1;
+            }
+            if (targetNs == null || ns == targetNs) {
+                IrFunction[] fns = new IrFunction[fnCount];
+                for (int j = 0; j < fnCount; j++) {
+                    fns[j] = SigsCodec.ToFunction(SigsCodec.ReadEntry(c, z.Pool), new IrBlock[0], 0, 0);
+                }
+                r[selected] = new ZpkgModuleSigs(ns, fns, fnCount);
+                selected++;
+            } else {
+                for (int j = 0; j < fnCount; j++) { SigsCodec.SkipEntry(c, z.Pool); }
+            }
+            remaining = remaining - fnCount;
+            i = i + 1;
+        }
+        if (remaining != 0) { throw new Exception("zpkg: SIGS contains functions outside MODS"); }
+        if (selected == modCount) { return r; }
+        var matches = new ZpkgModuleSigs[selected];
+        for (int j = 0; j < selected; j++) { matches[j] = r[j]; }
+        return matches;
+    }
+}

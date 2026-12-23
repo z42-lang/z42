@@ -80,7 +80,7 @@ public static class SigsClassIndex {
 
 // ③ 预解析的整包 TYPE/SIGS（perf-tsig-reconcile-index）：DepScan 已为 DepIndex / Rebuild 各解析过一遍，
 // 交给 LazyReconWorld 后，EnsureNs 按 ns 合并即可，不再对同一包每个 ns 重跑一次整包 SIGS 解析
-// （ReadOneModuleSigs 内部就是「整包解析 + 按 ns 过滤」）。合并规则与 ReadOneModuleTypes / ReadOneModuleSigs 逐字相同。
+// （未预解析时仍需依次扫描变长签名）。合并规则与 ReadOneModuleTypes / ReadOneModuleSigs 逐字相同。
 public sealed class ReconPreset {
     public ZpkgModuleTypes[] Types;
     public ZpkgModuleSigs[]  Sigs;

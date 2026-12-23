@@ -20,8 +20,30 @@ public sealed class ZsymSymbols {
     public ZsymSymbols(byte[] buildId, ZsymFunction[] funcs, int funcCount) {
         this.BuildId = buildId; this.Funcs = funcs; this.FuncCount = funcCount;
     }
-    // frame-name key → 行表（线性查；单文件函数数有限）。未命中返回 null。
+    // Build only for repeated lookups on large files. Keep first-wins order
+    // for duplicate frame names, just like the linear path.
+    private StrIndex _frames;
+    private int _queries;
+
     public ZsymFunction? Find(string fqn) {
+        if (this.FuncCount >= 64 && fqn != null) {
+            if (this._frames == null) {
+                this._queries++;
+                if (this._queries >= 4) {
+                    var frames = new StrIndex();
+                    for (int j = 0; j < this.FuncCount; j++) {
+                        string key = this.Funcs[j].Fqn;
+                        if (frames.Get(key) < 0) { frames.Put(key, j); }
+                    }
+                    this._frames = frames;
+                }
+            }
+            if (this._frames != null) {
+                int idx = this._frames.Get(fqn);
+                if (idx < 0) { return null; }
+                return this.Funcs[idx];
+            }
+        }
         int i = 0;
         while (i < this.FuncCount) {
             if (this.Funcs[i].Fqn == fqn) { return this.Funcs[i]; }

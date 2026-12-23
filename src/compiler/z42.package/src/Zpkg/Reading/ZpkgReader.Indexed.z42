@@ -1,0 +1,58 @@
+namespace Z42.Package;
+
+using Std.IO;
+using Std.Crypto;
+using Z42.IR;
+using Z42.IR.BinaryFormat;
+
+public static partial class ZpkgReader {
+    // Paths relative to the indexed main file, also used by dependency bundling.
+    public static string[] ReadIndexedZbcRels(ZpkgInfo z) {
+        if (z.Packed) { return new string[0]; }
+        ZpkgSection file = z.Section("FILE");
+        if (file == null) { return new string[0]; }
+        var m = new ZpkgCursor(z.Data, file.Offset);
+        int modCount = m.U32();
+        string[] r = new string[modCount];
+        int i = 0;
+        while (i < modCount) {
+            r[i] = z.Pool[m.U32()];
+            m.Pos = m.Pos + 16;
+            i = i + 1;
+        }
+        return r;
+    }
+
+    private static ReconWorldPkg _readIndexedMetadata(ZpkgInfo z, string pkgDir) {
+        var types = new ZpkgModuleTypes[0];
+        var sigs = new ZpkgModuleSigs[0];
+        if (pkgDir == "") { return new ReconWorldPkg(types, sigs); }
+        ZpkgSection file = z.Section("FILE");
+        if (file == null) { throw new Exception("indexed zpkg " + z.Name + " is missing FILE"); }
+        var c = new ZpkgCursor(z.Data, file.Offset);
+        int count = c.U32();
+        if (file.Size < 4 || count != (file.Size - 4) / 20 || (file.Size - 4) % 20 != 0) {
+            throw new Exception("indexed zpkg " + z.Name + " has an invalid FILE directory");
+        }
+        types = new ZpkgModuleTypes[count];
+        sigs = new ZpkgModuleSigs[count];
+        for (int i = 0; i < count; i = i + 1) {
+            string path = Path.Join(pkgDir, z.Pool[c.U32()]);
+            if (!File.Exists(path)) { throw new Exception("indexed zpkg " + z.Name + " is missing " + path); }
+            byte[] data = File.ReadAllBytes(path);
+            byte[] digest = Blake3.HashLen(data, 16);
+            int j = 0;
+            while (j < digest.Length) {
+                if ((int)digest[j] != c.U8()) {
+                    throw new Exception("indexed zpkg " + z.Name + " content hash mismatch for " + path + "; rebuild the package");
+                }
+                j = j + 1;
+            }
+            IrModule irm = ZbcReader.ReadMetadata(data);
+            if (irm == null) { throw new Exception("indexed zpkg " + z.Name + " has invalid metadata in " + path); }
+            types[i] = new ZpkgModuleTypes(irm.Name, irm.Classes, irm.ClassCount);
+            sigs[i] = new ZpkgModuleSigs(irm.Name, irm.Functions, irm.FuncCount);
+        }
+        return new ReconWorldPkg(types, sigs);
+    }
+}

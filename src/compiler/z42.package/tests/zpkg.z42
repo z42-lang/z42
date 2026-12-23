@@ -488,3 +488,65 @@ void test_packed_and_indexed_share_header_and_metadata_order() {
     Assert.Equal("MODS", packed.Sections[5].Tag);
     Assert.Equal("FILE", indexed.Sections[4].Tag);
 }
+
+[Test]
+void test_namespace_signatures_skip_interleaved_modules_in_wire_order() {
+    var plain = _indexedModule("one", "Other", "Other.Plain");
+    plain.Module.Functions[0].ExecMode = "Jit";
+    plain.Module.Functions[0].MethodFlags = 1;
+    var generic = _indexedModule("two", "Other", "Other.Generic");
+    generic.Module.Functions[0].TypeParams = new string[] { "T" };
+    generic.Module.Functions[0].TypeParamCount = 1;
+    var modules = new ZbcFile[] {
+        plain, _indexedModule("a", "Demo", "Demo.A"),
+        generic, _indexedModule("b", "Demo", "Demo.B")
+    };
+    var pkg = ZpkgBuilder.BuildPacked("p", "1.0.0", false, false, "", modules, 4);
+    var written = ZpkgWriter.WritePackedWithSidecar(pkg, true);
+    var info = ZpkgReader.Open(written.Main);
+    var all = ZpkgReader.ReadModuleSigs(info);
+    var selected = ZpkgReader.ReadOneModuleSigs(info, "Demo");
+    Assert.Equal(4, all.Length);
+    Assert.Equal(2, selected.FuncCount);
+    Assert.Equal(all[1].Functions[0].Name, selected.Functions[0].Name);
+    Assert.Equal(all[3].Functions[0].Name, selected.Functions[1].Name);
+    Assert.Equal(0, ZpkgReader.ReadOneModuleSigs(info, "Absent").FuncCount);
+    var syms = ZsymReader.Read(written.Sidecar);
+    Assert.Equal(4, syms.FuncCount);
+    Assert.Equal("Demo.A()", syms.Funcs[1].Fqn);
+    Assert.Equal("Demo.B()", syms.Funcs[3].Fqn);
+}
+
+[Test]
+void test_symbol_lookup_preserves_first_frame_and_misses() {
+    var funcs = new ZsymFunction[80];
+    for (int i = 0; i < funcs.Length; i++) {
+        funcs[i] = new ZsymFunction("Run" + i.ToString(), new IrLineEntry[0], 0);
+    }
+    funcs[79] = new ZsymFunction("Run0", new IrLineEntry[0], 0);
+    var symbols = new ZsymSymbols(new byte[16], funcs, funcs.Length);
+    for (int i = 0; i < 8; i++) {
+        Assert.True(symbols.Find("Run0") == funcs[0]);
+        Assert.True(symbols.Find("Absent") == null);
+        Assert.True(symbols.Find("Run78") == funcs[78]);
+    }
+}
+
+[Test]
+void test_filtered_signatures_still_validate_skipped_entries() {
+    var mod = _indexedModule("a", "Other", "Other.F");
+    var pkg = ZpkgBuilder.BuildPacked("p", "1.0.0", false, false, "", new ZbcFile[] { mod }, 1);
+    var info = ZpkgReader.Open(ZpkgWriter.WritePacked(pkg, false).ToBytes());
+    int start = info.Section("SIGS").Offset;
+    // First name index follows the entry count and flags. The pool is smaller than 127.
+    info.Data[start + 5] = 127;
+    bool rejected = false;
+    try { ZpkgReader.ReadOneModuleSigs(info, "Absent"); }
+    catch (Exception e) { rejected = e.Message.Contains("string-pool index"); }
+    Assert.True(rejected);
+    info.Data[start] = 0;
+    rejected = false;
+    try { ZpkgReader.ReadOneModuleSigs(info, "Absent"); }
+    catch (Exception e) { rejected = e.Message.Contains("function count exceeds SIGS"); }
+    Assert.True(rejected);
+}

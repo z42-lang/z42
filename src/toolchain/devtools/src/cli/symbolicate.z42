@@ -13,6 +13,7 @@
 namespace Z42Devtools;
 
 using Std.IO;
+using Std.Collections;
 using Z42.IR;
 using Z42.Package;
 
@@ -44,57 +45,30 @@ public static class Symbolicate {
     // Gather every `.zsym` under the given paths (file → itself; dir → recursive
     // *.zsym), parse each via ZsymReader. Corrupt / non-sidecar → skip + warn.
     private static ZsymSymbols[] _loadSyms(string[] paths, int count) {
-        ZsymSymbols[] acc = new ZsymSymbols[0];
-        int accN = 0;
-        int p = 0;
-        while (p < count) {
-            string path = paths[p];
-            string[] files = Symbolicate._zsymFilesUnder(path);
-            int f = 0;
-            while (f < files.Length) {
-                byte[] data = File.ReadAllBytes(files[f]);
-                ZsymSymbols s = ZsymReader.Read(data);
-                if (s == null) {
-                    ConsoleError.WriteLine("z42d symbolicate: warning: not a usable .zsym (skipped): " + files[f]);
+        var acc = new List<ZsymSymbols>();
+        for (int i = 0; i < count; i++) {
+            foreach (var file in Symbolicate._zsymFilesUnder(paths[i])) {
+                var symbols = ZsymReader.Read(File.ReadAllBytes(file));
+                if (symbols == null) {
+                    ConsoleError.WriteLine("z42d symbolicate: warning: not a usable .zsym (skipped): " + file);
                 } else {
-                    ZsymSymbols[] grown = new ZsymSymbols[accN + 1];
-                    int g = 0;
-                    while (g < accN) { grown[g] = acc[g]; g = g + 1; }
-                    grown[accN] = s;
-                    acc = grown;
-                    accN = accN + 1;
+                    acc.Add(symbols);
                 }
-                f = f + 1;
             }
-            p = p + 1;
         }
-        return acc;
+        return acc.ToArray();
     }
 
-    // Resolve a path to the list of .zsym files it contributes (file → [itself]
-    // if it ends .zsym; dir → recursive *.zsym; missing → []).
+    // Explicit files are accepted regardless of extension. Directories contribute only .zsym files.
     private static string[] _zsymFilesUnder(string path) {
         if (Directory.Exists(path)) {
-            string[] all = Directory.EnumerateRecursive(path);
-            string[] hits = new string[0];
-            int i = 0;
-            while (i < all.Length) {
-                if (all[i].EndsWith(".zsym")) {
-                    string[] grown = new string[hits.Length + 1];
-                    int g = 0;
-                    while (g < hits.Length) { grown[g] = hits[g]; g = g + 1; }
-                    grown[hits.Length] = all[i];
-                    hits = grown;
-                }
-                i = i + 1;
+            var hits = new List<string>();
+            foreach (var file in Directory.EnumerateRecursive(path)) {
+                if (file.EndsWith(".zsym")) { hits.Add(file); }
             }
-            return hits;
+            return hits.ToArray();
         }
-        if (File.Exists(path)) {
-            string[] one = new string[1];
-            one[0] = path;
-            return one;
-        }
+        if (File.Exists(path)) { return new string[] { path }; }
         ConsoleError.WriteLine("z42d symbolicate: warning: --syms path not found: " + path);
         return new string[0];
     }
