@@ -37,15 +37,13 @@
 |------|------|
 | `src/IRBuilder/` | Bound → IR：`IrGen*`、`EmitContext`、各 `*Emitter`、`ClassDescBuilder`、`SpecializationGuard` |
 | `src/IRBuilder/Calls/` | 实例调用目标、物理参数布局与构造。见 `CallPlan`。 |
-| `src/IRBuilder/Context/` | 每函数状态与派发目标解析。见 `EmitContext.Dispatch.z42`。 |
+| `src/IRBuilder/Context/` | 每函数状态、调试快照与派发目标解析。见 `EmitContext.Dispatch.z42`。 |
 | `src/IRBuilder/Generation/` | 模块、函数和语句生成。各成员生成器通过 `IIrGenSink` 追加函数与类型描述符。 |
 | `src/IRBuilder/Expressions/` | 访问、表达式、运算、模式匹配和类型操作。 |
 | `src/IRBuilder/Metadata/` | 类描述符、签名和特性。 |
 | `src/IRBuilder/Types/` | 泛型特化和联合类型布局。 |
-| `src/DebugInfo/` | 函数完成发射后复制行表有效区间，按寄存器编号生成局部变量快照 |
 | `src/Lowering/` | IR 级合成：record / 模块初始化 / 接口桥合成 |
-| `src/Exports/` | 编译产物束 `CompiledModuleZ` |
-| `src/Compilation/` | 单 CU / 包编译编排：`CuCompile`、`CuPreprocess`、`IrDump` 门面、包级 `global using` 告警 |
+| `src/Compilation/` | 编译预处理、`IrDump`、编译产物与包级 `global using` 告警 |
 
 **分层**：本包单向依赖 `z42c.semantics`；语义层零引用本包。代码生成用到的声明 / 常量判定放在语义层
 和符号层（分别见 `ConstBlob` 与 `DeclFacts`）。
@@ -72,7 +70,7 @@
 | `src/IRBuilder/Expressions/PatternEmitter.z42` | **模式 lowering**：`IBoundPatternVisitor<Unit, PatCtx>` 双分派（D = subj/matchL/failL 三址下传），BoundPattern 递归下降 → 既有 IR（IsInstance/Eq/FieldGet/BrCond），`EmitMatch(subj,pat,matchL,failL)` 短路。**常量模式 byte-identical 旧 Eq 链（自举不动点）；位置/属性字段 field_get 直读禁 as_cast（jit 硬约束）**。switch(_emitSwitch/_emitSwitchExpr) 与 is(_emitIsPattern) 共用 |
 | `src/IRBuilder/Context/LocalClassSet.z42` | **本包自有声明类集**（FQN 键，与 `Z42ClassType.Fqn()` 同形）：G18 反劫持守卫 / local-wins / 去虚化可限定性 / 泛型特化闸门共用的「是不是本包类」判定 |
 | `src/IRBuilder/Context/EmitContext.z42` | **codegen 共享状态 + 低层助手**：寄存器分配 Alloc / Emit / 基本块 StartBlock·EndBlock / Fresh 标签 / 循环标签栈 PushLoop·PopLoop / Z42Type→IrType 映射（`z42.package` 的 IR 层不引用 Z42Type，映射在此）。FunctionEmitter 与 ExprEmitter 共用一个 ctx |
-| `src/DebugInfo/DebugSnapshot.z42` | 普通函数、合成的相等比较与 lambda 共用的行表和局部变量快照。行号去重和路径缓存仍由 `EmitContext.TrackLine` 负责。 |
+| `src/IRBuilder/Context/DebugSnapshot.z42` | 普通函数、合成的相等比较与 lambda 共用的行表和局部变量快照。行号去重和路径缓存仍由 `EmitContext.TrackLine` 负责。 |
 | `src/IRBuilder/Expressions/ExprEmitter.z42` | **表达式 lowering**：`IBoundExprVisitor<TypedReg, Unit>` 双分派（`Emit(BoundExpr)` 记行 + Accept；完备性由接口保证）。字面量 / ident·字段 / 二元（算术·比较·位·拼接）/ 一元（!·-·~）/ 赋值 / 成员 / 调用 / new / 数组索引 / is·as / **块化：短路 &&·‖、三目 ?:、??**（中途分块 + 结果寄存器 copy 汇合）。**sealed 去虚化**（`_emitCall` instance 分支，receiver 静态类型是**本地或 imported** 类（`DevirtReceiverClass`，含泛型——解包 `Z42InstantiatedType.Def`、短名走 `_classShortName` 的 `$N` 条件 arity-mangle）+ `EmitContext.ResolveSealedTarget(…, classSealed)` 在 declClass 处门控 `classSealed ‖ ms.IsSealed`（整类 sealed **或** sealed override 方法）解出目标 → `VCall` 降级直接 `Call`，`Opt.Devirt` 门控 → 解锁 `IrInline`。imported 定义类经 `Deps.Statics` 校验 FQ 真实发射，排除 TSIG 展平的继承方法）|
 | `src/IRBuilder/Generation/FunctionEmitter.z42` | `EmitFunction` 建立上下文，绑定接收者、形参和返回槽，交给 `StmtEmitter` 发射函数体，最后组装签名和调试信息 |
 | `src/IRBuilder/Expressions/AccessEmitter.z42` 和 `.Store`、`.Static`、`.Union` | 通过成员符号区分字段与属性。赋值和自增、递减共用 `_emitStoreTo`，按存储位置处理写入 |
@@ -88,7 +86,7 @@
 | `src/PackageCompilation.z42` | 全包收集、约束和字段推导、union 检查、准备共享布局与泛型体，逐文件并行发射并汇总诊断 |
 | `src/CuCompile.z42` | 单个编译单元的绑定、发射和 partial 碎片合并。单文件入口也负责检查 union |
 | `src/Compilation/CuPreprocess.z42` | **CU 预处理 + 命名空间遮蔽/作用域解析辅助**：global using 注入（`_injectGlobalUsings`）、file-scoped using 强制（`_enforceFileScope`→E0436）、活跃 ns 集（`_activeNamespaces`，static call using-scoped 消歧）、local-wins 遮蔽剔除（`_filterShadowedFuncs`）、文件 stem（`_stem`） |
-| `src/Exports/CompiledModuleZ.z42` | 带依赖编译的产物束：`Module`/`Exported`/按条保留的诊断（`DiagAt` 取条，`DiagMsgs()` 按需渲染成行）/`Namespace`/`Usings`/`UsedDepNs`/`ErrorCount`。独立数据文件，跨包消费透明 |
+| `src/Compilation/CompiledModuleZ.z42` | 带依赖编译的产物束：`Module`/`Exported`/按条保留的诊断（`DiagAt` 取条，`DiagMsgs()` 按需渲染成行）/`Namespace`/`Usings`/`UsedDepNs`/`ErrorCount`。独立数据文件，跨包消费透明 |
 | `src/IRBuilder/Metadata/SigTypeNames.z42` | 已解析类型 → SIGS 签名拼写（类 / 接口 / enum 写 FQN，构造泛型与实例化接口带实参）；方法签名与 extern / abstract 桩共用 |
 | `src/IRBuilder/Calls/CallEmitter.z42`（+ `.New`）/ `StmtEmitter.z42`（+ `.Switch`） / `OperatorEmitter.z42` / `TypeOpEmitter.z42` / `StubEmitter.z42` | 调用 / 语句 / 运算符（含 record `==` 拦截脱糖）/ is·as·cast / 桩函数 的 IR 发射 |
 | `src/IRBuilder/Metadata/ClassDescBuilder.z42`（+ `.GenericInst` / `.AttrRefs`）/ `ExprEmitter.GenericInst.z42` / `GenericBodySrc.z42` / `IrGenFacts.z42` | 类描述构建 / 泛型实例化发射 / 泛型体源 / 发射期 IR 助手（类型标签、方法标志、形参元数据）|

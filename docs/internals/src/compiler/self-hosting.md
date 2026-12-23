@@ -108,7 +108,7 @@ z42c 只用**种子编译器**（上一个 nightly）编得过的语言子集写
 ## .zbc 写入器（`z42.package/src/Zbc/`）
 
 - **架构**：`ByteWriter`（`byte[]` + LE 助手）→ 各指令类的 `IrInstr.Write(ZbcEncoder)`（指令布局跟指令类走；`ZbcEncoder` 打包缓冲 / 串池 / token 分配器，每函数一个）+ `ZbcInstructionWriter`（终结符编码、串池预扫）→ `ZbcWriter`（intern 预扫 + 分段组装）；读端 `ZbcInstructionReader.Retype` 按 `IrInstr.TagReg` 回填 REGT；`TokenAllocator`（插入序 index）；`ZbcStringPool`（插入序 = STRS 字节序）。格式规格见 [zpkg](../formats/zpkg.md)。
-- **自举兼容**：语义分析、常量折叠与编码共享 `NumericLiteral.ParseInteger` 和 `NumericLiteral.NormalizeFloat`。`ZbcInstr._parseIntLit` 与 `ZbcInstr._cleanFloat` 暂时转发到这两个入口。浮点位转换直接调用 `BitConverter`，旧版 `ZbcInstr.DoubleToBits` 和 `ZbcReaderInstr.BitsToDouble` 也保留在 `Compatibility/BootstrapNumericConversions.z42`。等最低支持的种子 SDK 已包含新入口，且旧调用点完成迁移，再移除转发并更新兼容测试。
+- **自举兼容**：语义分析、常量折叠与编码共享 `NumericLiteral.ParseInteger` 和 `NumericLiteral.NormalizeFloat`。`ZbcInstr._parseIntLit` 与 `ZbcInstr._cleanFloat` 暂时转发到这两个入口。浮点位转换直接调用 `BitConverter`，旧版 `ZbcInstr.DoubleToBits` 和 `ZbcReaderInstr.BitsToDouble` 也保留在 `Literals/NumericCompat.z42`。等最低支持的种子 SDK 已包含新入口，且旧调用点完成迁移，再移除转发并更新兼容测试。
 - **公开类型改名**：自举驱动和检查脚本按限定名引用 `ZpkgWriterZ`、`ZbcFileZ` 等类型。去掉尾缀时先让新旧名称共存，发布包含新名称的 nightly，迁移驱动与脚本，通过跨代自举验证后再移除旧名称。
 - **预扫之后池只读**：STRS 字节序 = intern 调用序，故全部串先按固定序预扫 intern，各段构建器（`BuildFunc` / `BuildType` /
   `BuildDbug` / `BuildTidx`、`TokenAllocator.ResolveMethod/Type`）只 `Idx` 查（漏扫直接抛，不静默追加）。zpkg 写出因此能把

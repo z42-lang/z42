@@ -34,7 +34,7 @@
 | `src/FlowAnalysis/` | 可达性、明确赋值、模式穷尽性与联合类型覆盖 |
 | `src/Validation/` | 声明位类型引用、可空值类型校验、跨包依赖收集与多余 using 告警 |
 | `src/Exports/` | 导出签名（TSIG）提取 |
-| `src/Compilation/` | 单文件前端 `FrontEnd`、`SemanticDump` 门面 |
+| `src/` | 单文件前端 `FrontEnd`、`SemanticDump` 门面 |
 
 **分层**：本包**不得引用** `z42c.emission`（`Z42.Emission`）——依赖只能是 `z42c.emission` → 本包单向。代码生成用到的
 声明事实由 `z42c.symbols` 的 `DeclFacts` 提供，常量编码由本包的 `ConstBlob` 提供。
@@ -64,7 +64,7 @@
 | `src/BoundTree/BoundVisitor.z42` | Bound 树 visitor 接口 `IBoundExprVisitor<R, D>` / `IBoundStmtVisitor<R, D>` / `IBoundPatternVisitor<R, D>`（每个节点类一个 Visit 方法，节点经抽象 `Accept<R, D>(v, d)` 分派）+ 占位类型 `Unit` |
 | `src/BoundTree/SemanticModel.z42` | 类型检查产物：符号表 + 各方法/函数体 Bound 树（key="Class.Method"/func 名） |
 | `src/FrontEnd.z42` | 单文件前端的唯一口径：parse → `RunAst` → `CollectAll` → 诊断按相位合并 → `Infer`。`--emit-zbc` / `--dump-ir`（`IrDump.BuildModuleDOpt`）、IR dump 单测、`SemanticDump`、`ExtractExports`（源 → TSIG，`Collect` 后调 `ExportedTypeExtractor.Extract`）共用 |
-| `src/Compilation/SemanticDump.z42` | 纯函数工具：源 → bound s-expr / 诊断计数（[Test] + driver `--dump-bound`） |
+| `src/SemanticDump.z42` | 纯函数工具：源 → bound s-expr / 诊断计数（[Test] + driver `--dump-bound`） |
 | `src/Validation/DeclTypeUses.z42` | 声明位类型引用的补录：`Infer` 末尾把本文件全部声明里的 TypeExpr 在挂了记录器的视图上再解析一遍（成员签名 / 基类列表 / 接口 / delegate / 约束 / impl），只记录、不发诊断 |
 | `src/Validation/NullableValueTypes.z42` | E0476 的语义半边：类型写法里 `X?` 的 X 解析成 struct / enum ⇒ 报错（基元关键字由解析器报）；挂在 `ChkAmbiguousBareNameT`（方法体类型位）与 `DeclTypeUses`（声明位） |
 | `src/Validation/DepUseCollector.z42` | 绑定树上的跨包依赖收集（bound visitor，完备性由编译器保证）：补「接收者类型没写出来」的导入实例调用；与绑定期 `NoteDepUse` 合并成文件依赖集（`CuCompile.DepRefsOf`，DEPS / E0436 / W0607 的判据），不经代码生成 |

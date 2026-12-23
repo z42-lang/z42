@@ -41,12 +41,12 @@ IR 由 `z42c.emission` 的 IrGen 构建；本库只提供模型 + 序列化。
 | 分组 | 文件 | 职责 |
 |------|------|------|
 | IR 模型 | `IR/Model`、`IR/Metadata`、`IR/Instructions` | 模块、函数、基本块、元数据及指令的操作数接口 |
-| 字面量 | `Literals/NumericLiteral.z42` | 语义分析、常量折叠和编码共享整数解析与浮点文本规范化 |
+| 字面量 | `Literals/NumericLiteral.z42`、`Literals/NumericCompat.z42` | 语义分析、常量折叠和编码共享整数解析与浮点文本规范化。旧种子调用由 NumericCompat 兼容 |
 | 共享读写 | [Wire](src/Wire/) | 三种格式共用字节写入器、读取游标和段解码器 |
 | zbc 格式 | `Zbc/ZbcFormat.z42`、`Zbc/Encoding`、`Zbc/Decoding` | 版本、操作码、确定性写入和解码 |
 | zpkg 后端 | `Zpkg/Model`、`Zpkg/Writing` | `ZpkgSections` 生成共享段，`IPackagePayload` 选择 SIGS/MODS 或 FILE |
 | .zsym 调试符号 | [ZsymReader](src/Zsym/ZsymReader.z42)、[ZsymWriter](src/Zsym/ZsymWriter.z42) | 读写帧名和源码行表，以 BLID 关联主包 |
-| 插件 | `Plugins/PluginCapabilities.z42` | 插件能力与包类型标志 |
+| 插件 | `Zpkg/Model/PluginCapabilities.z42` | 插件能力与包类型标志 |
 | 签名重建 | `Reconciliation` | `TsigReconcile` 通过 `IClassResolver` 查找基类和声明位置 |
 | 元数据 | `Exports` | 导出类型与跨包依赖调用索引 |
 | 包头探测 | `ZpkgHeader.Parse` / `Read` | 校验基本长度和魔数后读取版本、标志位，允许识别旧版本。完整读取使用 `ZpkgReader.Open` |

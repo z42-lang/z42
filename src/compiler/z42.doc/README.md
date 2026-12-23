@@ -7,7 +7,7 @@ Rust 运行时的索引）一并并入。命令行与打印在 z42d（`src/toolc
 
 ## 功能索引
 
-[解析](src/Parsing/) 生成 [文档模型](src/Model/)，由 [索引](src/Indexing/)、[查询和校验](src/Analysis/) 及 [渲染](src/Rendering/) 使用。
+[解析](src/Parsing/) 生成 [文档模型](src/Model/)，由 [索引](src/Indexing/)、[查询](src/DocQuery.z42)、[校验](src/DocLint.z42) 及 [渲染](src/Rendering/) 使用。
 
 | 功能 | 入口 |
 |------|------|
