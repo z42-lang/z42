@@ -145,7 +145,7 @@ xtask flow plan --event-file "$GITHUB_EVENT_PATH" \
 | 私有 benchmark | 仅所属性能类别；不自动选择正确性 job |
 | 标准库实现文件 | 按依赖选标准库单元与 micro；保留宿主、编译器和整程序性能验证 |
 | 入库字节基线夹具（`{zbc,zpkg}-format/`） | 编译器、标准库单测，加读取它们的 Rust strict-pin 测试 |
-| Android / iOS / wasm 执行器 | 仅对应平台编译与 smoke；共享设备实现仍保留全部平台契约 |
+| Android / iOS / wasm 执行器 | 仅对应平台编译与 smoke。仅改 iOS 执行器或 `.github/actions/test-ios/` 的 PR 只编模拟器，同时涉及平台打包时仍编真机。共享设备实现保留全部平台契约 |
 | `examples/**/README.md` | 文档链接检查；不当成章节重放 |
 | VM 内部算法（仅 `tasks/task_sched/wait.rs`） | PR 保留四平台宿主、桌面 C ABI、解释器与 JIT、编译器、标准库、工具链消费和性能验证，示例由 Linux 开发 SDK 重放，省去宿主 SDK 打包和设备打包及测试。非 PR 仍执行完整平台验证 |
 | 其他 VM / 编译器 / 标准库生产源 | 正确性消费者与对应性能类别；其他 VM 生产源保留完整运行时和平台契约 |

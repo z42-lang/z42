@@ -26,7 +26,7 @@ flowchart TD
   TB -->|PR| SDK["current-sdk + goldens"]
   TA --> SDK
   TB --> PKG["package-host / package-{ios,android}"]
-  PKG --> T2["test-{ios,android}"]
+  PKG --> T2["test-android / 非 PR 的 test-ios"]
   SDK --> CONS["test-consume"]
   SDK --> JIT["test-vm-jit ×3 OS"]
   TB --> SL["test-stdlib-{both,jit,interp}"]
@@ -46,7 +46,7 @@ flowchart TD
 
 `xtask-bootstrap-artifact` 按消费方选择 VM 准备方式与 Rust 工具链安装。默认 `vm: build` 在本机编 release VM 和原生库。
 所有 Linux x64 下游消费方（包括不调 Cargo 的 `compile-test-assets`、`compiler-checks`、`test stdlib --no-build`、`publish-nightly`，以及只需要交叉编译或静态库的 `package-android`、`package-wasm`、`test-wasm`、`test-android`、`test-desktop`）均使用 `vm: prebuilt`，直接复用 `compile-toolchain` 上传的 `z42vm-linux-x64`（VM 与同目录 cdylib）。
-iOS 模拟器测试通过 `vm: prebuilt-macos-arm64` 复用同一轮 `package-ios` 交叉编译前上传的 macOS ARM64 宿主 VM 和动态库。每片仍需校验宿主、启动 VM、下载独立的模拟器运行时包并运行 Xcode 测试。缺少宿主库或 VM 无法启动会直接报错。其他宿主仍在本机编译。
+PR 在 `package-ios` 的同一台 Mac 上运行模拟器冒烟测试，直接使用本机 VM 和已验证的模拟器运行时目录。仅涉及 iOS 执行器的 PR 只构建模拟器目标，`platform_package` 同时验证真机目标。非 PR 的 `test-ios` 通过 `vm: prebuilt-macos-arm64` 复用同一轮打包任务上传的 VM 和动态库。每片校验宿主、启动 VM、下载模拟器运行时包并运行 Xcode 测试。
 需要后续执行 Cargo 的预编译消费方通过 `rust-targets` 或显式 `setup-rust: "true"` 安装 Rust 与 Swatinem 缓存，不重复编译宿主 release VM。
 `package-host` 在四个平台统一用 Bash 执行 `run` 步骤，确保 Windows 同步等待无扩展名的 `.github/ci/xtask` 并传递退出码。
 该任务使用 `vm: deferred` 只准备 Rust 和缓存；`package sdk` 构建完整 components 运行时图，并用同一图的 VM 编译及发布工具链程序，不再预先构建另一套普通 release VM。组件单测目标、统一 feature 和发行包验证仍保留。
@@ -298,12 +298,12 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 | `test-stdlib-<mode>(<plat>)` | `stdlib-consistency` | `stdlib` | PR 的 Linux x64 分片同时运行 interp 和 JIT，单工程不分片；每日另跑 ARM64 JIT；多平台 interp 由规划器生成 |
 | `compiler-checks(linux-x64)` | `compiler-checks` | `compiler_checks` | — |
 | `package-host(<plat>)` | `host-package` | `host_package` | linux-x64 / linux-arm64 / macos-arm64 / windows-x64 |
-| `package-ios(macos-arm64)` | `package-ios` | `platform_package ‖ ios` | — |
+| `package-ios(macos-arm64)` | `package-ios` | `platform_package ‖ ios`，PR 在本机运行模拟器冒烟测试 | — |
 | `package-android(linux-x64)` | `package-android` | `platform_package ‖ android` | — |
 | `package-wasm(linux-x64)` | `package-wasm` | `platform_package ‖ wasm` | — |
 | `test-desktop-cabi(linux-x64)` | `test-desktop` | `platform ‖ desktop` | — |
 | `test-wasm-browser(linux-x64)` | `test-wasm` | `platform_package ‖ wasm`（PR smoke；schedule / dispatch 3 shard 全量） | smoke / 3 shard |
-| `test-ios-sim(macos-arm64)` | `test-ios` | `platform_package ‖ ios`（PR smoke；schedule / dispatch 3 shard 全量） | 1 / 3 shard |
+| `test-ios-sim(macos-arm64)` | `test-ios` | 非 PR 且 `platform_package ‖ ios`，main 冒烟，schedule / dispatch 全量 | 1 / 3 shard |
 | `test-android-emu(linux-x64)` | `test-android` | `platform_package ‖ android`（PR smoke；schedule / dispatch 3 shard 全量） | 1 / 3 shard |
 | `publish-nightly` | `publish-nightly` | （push to main 且 `sdk` 非 false）‖ dispatch | — |
 | `ci-ok` | `ci-ok` | 除明确空 PR 且规划已跳过外均运行 | `ubuntu-slim`，Bash、jq 和 gh |
@@ -323,9 +323,8 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 - **`test-vm-jit` 门控带 `compiler` 且覆盖三平台**：z42c 改了 codegen / 优化 pass 会重构 IR，JIT 的**输入**
   就变了；`test-host` 的 interp golden 只覆盖新 `.zbc` 的解释执行，不覆盖它的 JIT lowering。
   矩阵同时覆盖 `linux-x64`（SysV x86_64）、`linux-arm64`（AArch64）和 `windows-x64`（Win64）三种调用约定，复用同一份 `goldens.tar`。
-- **Tier-2 测试复用 `package-*` 的 runtime pack**：`package-wasm` / `package-ios` / `package-android` 打包时顺带上传
-  `runtime-pack-*` artifact，下游 `test-wasm` / `test-ios` / `test-android` 通过 `Z42_RUNTIME_DIR` 直接复用预构建产物，
-  不再安装交叉 Rust target、`rust-lld`、`wasm-opt` 或 `cargo-ndk`；PR 上跑快速冒烟，schedule / dispatch 跑 3 shard 全量语料。
+- **Tier-2 测试复用运行时包**。测试通过 `Z42_RUNTIME_DIR` 读取已构建的运行时。iOS 在 PR 上直接读取打包目录，
+  其他跨 job 的测试通过 `runtime-pack-*` artifact 传递产物。PR 跑快速冒烟，schedule / dispatch 跑 3 片全量语料。
 - `platform_package` 在 `platform` 验证、定期 / 手动运行和需要发布的 main push 上选择全部平台包。
   `host_package` 还响应 `sdk_checks`，用打包的桌面 SDK 验证夹具与示例。
   main push 使用 nightly 的累计 SDK 差异。确认 `sdk=false` 时只按验证职责打包，未知结果保留发布所需的归档。

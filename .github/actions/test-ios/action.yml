@@ -1,0 +1,35 @@
+name: Test iOS simulator
+description: Run the embedded corpus and R1–R7 against the staged simulator runtime, then report JUnit.
+inputs:
+  shard:
+    description: Full-suite shard number (one-based)
+    default: '1'
+runs:
+  using: composite
+  steps:
+    - name: Run simulator tests
+      shell: bash
+      env:
+        SHARD: ${{ inputs.shard }}
+      run: |
+        set -euo pipefail
+        test -d "${Z42_RUNTIME_DIR:?}/native"
+        case "${GITHUB_EVENT_NAME:?}" in
+          schedule|workflow_dispatch) xtask test app ios --shard "${SHARD:?}/3" ;;
+          *) xtask test app ios --filter z42.compression ;;
+        esac
+    - name: Publish iOS test report (GitHub Check)
+      if: always()
+      uses: dorny/test-reporter@v3
+      with:
+        name: platform-tests / ios (shard ${{ inputs.shard }})
+        path: artifacts/reports/tests/ios/junit.xml
+        reporter: java-junit
+        fail-on-error: false
+    - name: Upload iOS JUnit
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: junit-ios-${{ inputs.shard }}
+        path: artifacts/reports/tests/ios/**
+        if-no-files-found: warn
