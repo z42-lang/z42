@@ -225,8 +225,10 @@ public static class Path {
         return path.Substring(0, dirEnd);
     }
 
-    /// 在 dir 下匹配直接子项（不递归）。pattern 支持 `*`（任意序列）与 `?`（单字符），
-    /// 大小写敏感，不应含 `/`。返回排好序的全路径数组；在并发任务内自动卸载至阻塞池并响应取消。
+    /// 在 dir 下匹配直接子项（不递归），返回排好序的全路径数组。
+    ///
+    /// pattern 支持 `*`（任意序列）与 `?`（单字符），大小写敏感，不应含 `/`。
+    /// 在并发任务内自动卸载至阻塞池并响应取消。
     public static string[] Glob(string dir, string pattern) {
         Cancellation.CheckRequested();
         if (!Monitor.CanSuspend()) {
