@@ -185,10 +185,8 @@ public static class Signals {
     private static void _enterLock() {
         int spins = 0;
         while (Signals._gate.CompareExchange(0, 1, MemoryOrder.Acquire) != 0) {
+            Thread.SpinBackoff(spins);
             spins = spins + 1;
-            if ((spins & 15) == 0) {
-                Thread.Sleep(0);
-            }
         }
     }
 
