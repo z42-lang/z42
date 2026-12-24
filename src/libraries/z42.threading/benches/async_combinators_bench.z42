@@ -1,6 +1,7 @@
 // requires-caps: threads
 namespace Z42AsyncCombinatorsBench;
 using Std.Threading;
+using Std.Collections;
 using Std.Harness;
 
 int ImmediateInt(int x) { return x; }
@@ -288,6 +289,27 @@ void parallel_foreach_stream_1024(Bencher b) {
     b.iter(() => {
         var acc = new AtomicInt(0);
         Parallel.ForEach<int>(seq, (int v) => { acc.Add(v); }, 4);
+        GC.KeepAlive(acc.Load());
+    });
+}
+
+[Benchmark]
+void parallel_foreach_stream_16384(Bencher b) {
+    var seq = new _BenchStreamSeq(16384);
+    b.iter(() => {
+        var acc = new AtomicInt(0);
+        Parallel.ForEach<int>(seq, (int v) => { acc.Add(v); }, 4);
+        GC.KeepAlive(acc.Load());
+    });
+}
+
+[Benchmark]
+void parallel_foreach_list_16384(Bencher b) {
+    var items = new List<int>();
+    for (int i = 0; i < 16384; i = i + 1) { items.Add(i); }
+    b.iter(() => {
+        var acc = new AtomicInt(0);
+        Parallel.ForEach<int>(items, (int v) => { acc.Add(v); }, 4);
         GC.KeepAlive(acc.Load());
     });
 }

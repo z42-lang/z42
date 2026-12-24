@@ -11,6 +11,15 @@ void bench_scoped_range_256(Bencher b) {
     Assert.Equal(256, slots[255]);
 }
 
+// 平凡循环体让每项的取消检查与 TaskLocal 隔离开销主导测量。
+[Benchmark]
+void bench_scoped_range_64k_trivial(Bencher b) {
+    int[] slots = new int[65536];
+    Action<int> fill = (int i) => { slots[i] = i; };
+    b.iter(() => { Parallel.For(0, 65536, fill, 4); });
+    Assert.Equal(65535, slots[65535]);
+}
+
 [Benchmark]
 void bench_thread_range_256(Bencher b) {
     int[] slots = new int[256];
