@@ -83,16 +83,22 @@ void test_range_honors_cancellation_within_stride() {
 void test_range_cancellation_bounds_every_worker() {
     var source = new CancellationSource();
     var calls = new AtomicInt(0);
+    var seenAtCancel = new AtomicInt(0);
     bool canceled = false;
     try {
         using var binding = Cancellation.Bind(source);
         Parallel.For(0, 100000, (int i) => {
-            if (calls.Increment() == 100) { source.Cancel(); }
+            if (calls.Increment() == 100) {
+                source.Cancel();
+                seenAtCancel.Store(calls.Load());
+            }
         }, 4);
         Cancellation.ThrowIfRequested();
     } catch (OperationCanceledException e) { canceled = true; }
     Assert.True(canceled);
-    Assert.True(calls.Load() <= 100 + 4 * 16);
+    // 上界从取消对所有工作者可见时算起：发起取消的工作者在 Increment 与 Cancel 返回之间可能被抢占，
+    // 其余工作者期间照常推进，这部分不归取消延迟。
+    Assert.True(calls.Load() <= seenAtCancel.Load() + 4 * 16);
 }
 
 [Test]
