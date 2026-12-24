@@ -46,6 +46,19 @@ public struct ScopeGuard : IDisposable {
         return new ScopeGuard(5, 0, 0, 0, TaskLocalSnap.CaptureForScope(), false);
     }
 
+    /// 将 `IsolateLocals` 守卫所在作用域的 `TaskLocal` 上下文恢复为进入时的快照，守卫继续有效。
+    ///
+    /// 循环可在每轮迭代后调用，使上一轮的写入对下一轮不可见，而不必每轮创建新守卫；上下文未被改写时不写回。
+    /// 对其他种类的守卫不起作用。
+    public void RestoreLocals() {
+        if (this._kind != 5) { return; }
+        // 进入时捕获的快照已标记共享，任何写入都会写时复制出新对象，因此引用相同即表示未被改写。
+        object cur = TaskLocalSnap.GetLocals();
+        if (cur != this._obj) {
+            TaskLocalSnap.SetLocals(this._obj);
+        }
+    }
+
     /// 退出作用域时幂等恢复进入前的超时、取消屏蔽、取消节点绑定或 `TaskLocal` 槽位。
     public void Dispose() {
         int k = this._kind;
