@@ -71,6 +71,11 @@
 > 🔴 **`MethodTypeArgSubst.ByName` 必须递归 `Z42FuncType`**，不能只递归数组元素与实例化类型实参：
 > 「func 位少换一次不会出错」是错的——func 位正是 lambda 形参类型的唯一来源，少换一次就是上面那 18 条 E0402。
 
+泛型类实例上的调用同理：`Pair<string, int>` 上 `p.Fold("ab", 2, (k, v) => v + k.Length)` 的 lambda
+目标类型须是 `Func<string, int, int>`，而不是声明里的 `Func<K, V, V>`。`MemberResolver._bindClassTargetedArgs`
+在 `_withDefaults` 之前按收者的类实参（`ClassArgsMap`）代换形参，回填 lambda 与复合赋值操作数这类延迟位；
+其余实参仍按擦除签名做默认值、装箱与调用约定适配。命名实参的槽位由 `_withDefaults` 映射，不在这里预绑。
+
 **重载决议也用代换后的签名**（`OverloadBinder._resolveOverloadCands`）：显式写出 n 个类型实参时，
 候选集先只留**恰好声明 n 个方法级型参**的重载（非泛型重载、型参个数不同的泛型重载出局，C# 成员查找同规则），
 留下的按类型实参代换（`MethodTypeArgSubst.Substitute`，与上面绑实参用的是同一份代换）后再走普通的

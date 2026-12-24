@@ -1,0 +1,35 @@
+// 泛型类实例方法的 lambda 实参：形参类型取收者实参代换后的委托签名，
+// 值类型（基元与结构体）实参经擦除的泛型调用传入 lambda 后按具体类型运算。
+
+struct Point {
+    public int X;
+    public int Y;
+    public Point(int x, int y) { this.X = x; this.Y = y; }
+}
+
+class Pair<K, V> {
+    public V Map(V v, Func<V, V> f) { return f(v); }
+    public V Fold(K k, V v, Func<K, V, V> f) { return f(k, v); }
+    public int Measure(K k, Func<K, int> f) { return f(k); }
+    public void Visit(K k, V v, Action<K, V> f) { f(k, v); }
+}
+
+void Main() {
+    var p = new Pair<string, int>();
+    Assert.Equal(3, p.Map(2, v => v + 1));
+    Assert.Equal(4, p.Fold("ab", 2, (k, v) => v + k.Length));
+    Assert.Equal(3, p.Measure("xyz", k => k.Length));
+
+    var d = new Pair<long, double>();
+    Assert.Equal(2.5, d.Fold(2L, 0.5, (k, v) => v + k));
+
+    var s = new Pair<Point, Point>();
+    Point moved = s.Fold(new Point(1, 2), new Point(10, 20), (a, b) => new Point(a.X + b.X, a.Y + b.Y));
+    Assert.Equal(11, moved.X);
+    Assert.Equal(22, moved.Y);
+    Assert.Equal(3, s.Measure(new Point(1, 2), pt => pt.X + pt.Y));
+
+    int[] seen = new int[1];
+    p.Visit("abcd", 5, (k, v) => { seen[0] = k.Length * v; });
+    Assert.Equal(20, seen[0]);
+}

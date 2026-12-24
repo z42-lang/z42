@@ -253,10 +253,7 @@ public sealed partial class MemberResolver {
         this._tc._access.CheckAccess(ms.Visibility, ms.ContainingTypeName, env, env.Symbols,
             "method", mem.Name, sp, adapted != ms ? ct : null);
         this._tc._access.CheckDeprecatedM(ms, mem.Name, sp);
-        if (compound && argCount == 1 && args[0] == null && !ExprTyper.IsNamedArg(rawArgs[0], env)) {
-            Z42Type operand = MemberResolver._substGeneric(ms.Signature.ParamTypes[0], inst);
-            args[0] = this._tc._expr.BindWithTarget(rawArgs[0], operand, env);
-        }
+        if (inst != null) { this._bindClassTargetedArgs(ms, inst, compound, args, rawArgs, argCount, env); }
         // 除 union 投影外，默认值、params、装箱和隐式转换依赖擦除签名。
         // 类实参代换只补查含型参的位置，避免重复诊断或改变调用约定。
         BoundExpr[] fa = this._tc._overload._withDefaults(adapted, args, rawArgs, argCount, env, sp, false);
@@ -276,6 +273,20 @@ public sealed partial class MemberResolver {
         this._applyMethodTypeArgs(bound, call, ms, env);
         bound.InstRetType = unbox;
         return new BoundConvert(bound, unbox, sp);
+    }
+
+    // 泛型类实例上的延迟位要按收者实参代换后的形参定型：lambda 形参从 `Func<TKey, TValue, R>`
+    // 推断时必须看到 `Func<string, int, R>`，否则体内拿到裸型参。命名实参的槽位由 `_withDefaults` 映射，这里不碰。
+    private void _bindClassTargetedArgs(MethodSymbol ms, Z42InstantiatedType inst, bool compound,
+                                        BoundExpr[] args, Expr[] rawArgs, int argCount, TypeEnv env) {
+        if (rawArgs == null || this._tc._overload._hasNamedArg(rawArgs, argCount, env)) { return; }
+        Z42FuncType sig = ms.Signature;
+        int fixedEnd = sig.ParamsFrom >= 0 && sig.ParamsFrom < sig.ParamCount ? sig.ParamsFrom : sig.ParamCount;
+        for (int i = 0; i < argCount && i < fixedEnd; i++) {
+            if (args[i] != null || !(compound || ExprTyper.IsLambdaArg(rawArgs[i]))) { continue; }
+            Z42Type target = MemberResolver._substGeneric(sig.ParamTypes[i], inst);
+            args[i] = this._tc._expr.BindWithTarget(rawArgs[i], target, env);
+        }
     }
 
     private BoundExpr _bindInterfaceCall(MemberExpr mem, BoundExpr recv, Z42InterfaceType it, BoundExpr[] args,
