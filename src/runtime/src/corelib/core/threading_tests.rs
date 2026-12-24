@@ -176,3 +176,14 @@ fn processor_count_and_current_thread_id_are_valid() {
     let worker_id = std::thread::spawn(typed::thread_current_id).join().unwrap();
     assert_ne!(worker_id, main_id);
 }
+
+#[test]
+fn spin_backoff_accepts_pause_and_yield_attempts() {
+    let ctx = no_module_ctx();
+    for attempt in [-3_i64, 0, 1, SPIN_PAUSE_ATTEMPTS - 1, SPIN_PAUSE_ATTEMPTS, 1_000] {
+        for _ in 0..256 {
+            crate::exec::builtin_dispatch::exec_builtin(&ctx, "__thread_spin_backoff", &[Value::I64(attempt)])
+                .expect("spin backoff accepts any attempt");
+        }
+    }
+}

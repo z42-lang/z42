@@ -168,6 +168,20 @@ pub(crate) fn thread_spawn_with_name(
 
 pub(super) use crate::tasks::task_sched::blocking_pool::SpawnedEnvRoot;
 
+/// Attempts below this use pause hints only (1, 2, 4, … 32 per step); later attempts yield
+/// the OS time slice so a descheduled holder on an oversubscribed machine can run.
+pub(super) const SPIN_PAUSE_ATTEMPTS: i64 = 6;
+
+pub(super) fn spin_backoff(attempt: i64) {
+    if attempt < SPIN_PAUSE_ATTEMPTS {
+        for _ in 0..(1u32 << attempt.max(0)) {
+            std::hint::spin_loop();
+        }
+    } else {
+        std::thread::yield_now();
+    }
+}
+
 /// The blocking thread builtins (builtin ABI v2): their waits run with the context
 /// parked, so a collection another thread starts meanwhile does not wait for them.
 #[z42_rs::builtins]
@@ -182,6 +196,14 @@ pub(crate) mod typed {
     #[builtin(name = "__thread_sleep", blocking)]
     pub(crate) fn thread_sleep(millis: i64) {
         std::thread::sleep(std::time::Duration::from_millis(millis.max(0) as u64));
+    }
+
+    /// `__thread_spin_backoff(attempt)` — one step of a spin-lock retry loop. Short critical
+    /// sections are released by a running holder, so the step never sleeps and never parks the
+    /// context: a timed sleep would add timer slack to every contended acquisition.
+    #[builtin(name = "__thread_spin_backoff")]
+    pub(crate) fn thread_spin_backoff(attempt: i64) {
+        super::spin_backoff(attempt);
     }
 
     /// `__thread_spawn(action)` — OS 线程执行 `action`,返回句柄槽号。线程创建失败 →

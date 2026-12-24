@@ -24,10 +24,8 @@ internal sealed class _BagWorkStealingQueue<T> : IBoxedStorage<T> {
     internal void EnterLock() {
         int spins = 0;
         while (this.Gate.CompareExchange(0, 1, MemoryOrder.Acquire) != 0) {
+            Thread.SpinBackoff(spins);
             spins = spins + 1;
-            if ((spins & 15) == 0) {
-                Thread.Sleep(0);
-            }
         }
     }
 
