@@ -143,7 +143,7 @@ TryTake("hey", out var n);     // out var 内联声明
 Console.WriteLine($"{ok} {v}");  // true 42
 ```
 
-> 元组**元素没有名字**：`(bool ok, int v) TryParse(...)` 这种具名元素语法不被接受。
+> 返回类型可写成 `(bool ok, int v)`，调用者可按名称读取元素。
 > 解构写的是裸 `(ok, v) = expr;`——前面**不加** `var`。
 > 元组的类型、赋值与限制见[元组](tuples.md)。
 

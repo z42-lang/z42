@@ -1,0 +1,16 @@
+namespace Demo;
+
+void Main() {
+    int n = 255;
+    string name = "a";
+    Assert.Equal("FFFFFFFF", $"{-1:X}");
+    Assert.Equal("FF", $"{n:X2}");
+    Assert.Equal("00ff", $"{n:x4}");
+    Assert.Equal("00255", $"{n:D5}");
+    Assert.Equal("-003", $"{-3:D3}");
+    Assert.Equal("  3.14", $"{3.14159,6:F2}");
+    Assert.Equal("a  ", $"{name,-3}");
+    Assert.Equal("19.50", $"{19.5:F2}");
+    Assert.Equal("12.5%", $"{0.125:P1}");
+    Assert.Equal("1.00E+002", $"{100.0:E2}");
+}

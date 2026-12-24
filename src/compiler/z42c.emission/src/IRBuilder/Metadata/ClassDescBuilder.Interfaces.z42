@@ -1,0 +1,171 @@
+namespace Z42.Emission;
+
+using Z42.Symbols;
+using Z42.Syntax;
+using Z42.IR;
+
+public sealed partial class ClassDescBuilder {
+    [Suppress("style.fnLinesHard", "90 body lines；拆分见 code-organization.md")]
+    internal IrClassDesc _interfaceDesc(ClassDecl c) {
+        IrFieldDesc[] empty = new IrFieldDesc[0];
+        IrClassDesc cd = new IrClassDesc(this._g._q(c.Name), false, "", empty, 0);
+        cd.Flags = 17;
+        cd.Visibility = DeclFacts.classVisCode(c.ModFlags, c.Name.IndexOf('+') >= 0);   // complete-class-access-control ④：接口可见性入 TYPE 记录（复用 #184 已在线字节，无 bump；此前恒 0=public）
+        // 传递基接口（add-reflection-transitive-interfaces）：typeof(IB).GetInterfaces() 含 IA。
+        if (c.BaseCount > 0) {
+            string[] directBases = new string[c.BaseCount];
+            int dbi = 0;
+            while (dbi < c.BaseCount) { directBases[dbi] = c.Bases[dbi].Dump(); dbi = dbi + 1; }
+            string[] expanded = this._expandIfaces(directBases, c.BaseCount);
+            string[] ifqs = new string[expanded.Length];
+            int ei = 0;
+            while (ei < expanded.Length) { ifqs[ei] = this._qDecl(expanded[ei]); ei = ei + 1; }
+            cd.Interfaces = ifqs;
+            cd.InterfaceCount = expanded.Length;
+        }
+        if (c.TypeParams.Count > 0) {
+            cd.TypeParams = c.TypeParams.Names;
+            cd.TypeParamCount = c.TypeParams.Count;
+            // add-associated-types PR-1：接口的 where 此前恒建**全空** bundle —— 不是「接口没有约束」，
+            // 而是 ConstraintChecker.Resolve 当时压根不处理接口（条件只认 class/struct），这里无从取值。
+            // Resolve 放宽后接口约束存在 InterfaceConstraints（独立表，键 = 接口 FQN），此处按同一键取回。
+            SymbolTable st = this._scope();
+            ConstraintSet cs = null;
+            string ick = SymbolTable.IfaceConstraintKey(this._g.Ns, c.Name);
+            if (st != null && st.HasIfaceConstraints(ick)) { cs = st.GetIfaceConstraints(ick); }
+            cd.TypeParamConstraints = this._constraintDescs(cs, c.TypeParams.Count);
+        }
+        // 关联类型名单（zbc 1.42，assoc-type-crosspkg）：接口声明的 `type Item;` → TYPE 统一 assoc 块，
+        // 接口写 (Item, "")。从语义 Z42InterfaceType 取（MemberCollector._fillInterface 已填），供跨包
+        // ImportedSymbolLoader 恢复 AssocTypeNames、删 ConstraintChecker/InheritanceResolver 的 IsImported 守卫。
+        SymbolTable stI = this._scope();
+        Z42InterfaceType itSym = stI == null ? null : stI.GetInterface(c.Name);
+        if (itSym != null && itSym.AssocTypeCount > 0) {
+            string[] an = new string[itSym.AssocTypeCount]; string[] at = new string[itSym.AssocTypeCount];
+            int ai = 0;
+            while (ai < itSym.AssocTypeCount) { an[ai] = itSym.AssocTypeNames[ai]; at[ai] = ""; ai = ai + 1; }
+            cd.AssocNames = an; cd.AssocTypes = at; cd.AssocCount = itSym.AssocTypeCount;
+        }
+        // 接口方法签名（zbc 1.28，fix-crosspkg-interface-impl）：从成员抽名/返回/参数类型
+        // （源拼写，同 _typeFieldName 字段策略——TsigReconcile 重建后经 ImportedSymbolLoader._resolve 消费）。
+        // add-crosspkg-interface-accessors：**属性 / 索引器**的访问器（get_X/set_X/get_Item/set_Item）也
+        // 作为普通方法进 TYPE record，与本包 `MemberCollector._fillInterface` 一致 ⇒ 用户接口属性/索引器
+        // 跨包保真（此前只处理 MethodDecl ⇒ 跨包一个 accessor 都过不去，`IEnumerator.get_Current` 能跨包
+        // 纯靠 BuiltinTypeDefs 硬编码注入）。set_X/set_Item value 参 = 属性/索引器类型、void 返回；接口访问器
+        // 恒实例（static=0）。走通用方法数组、无新格式字段，零格式 bump。
+        //
+        // carry-iface-null-marks：成员的 `?` 标记**不能**走上面这串类型名 —— `_typeFieldName`
+        // 对 `NullableType` 显式取 `Inner`（本文件开头第 3 行），与 SIGS 的 `_sigTypeName` 同理：
+        // 这串拼写同时是**查找键**（导入侧 `ImportedSymbolLoader._resolve` 按它找类型），塞 `?`
+        // 进去就改了键。标记改挂**类级** attr-ref 块的 `$IfaceNull` 哨兵（见 `IrIfaceNullable`），
+        // 下标 = 该方法在 `buf` 里的位置，消费方 `TsigReconcile._rebuildInterface` 按同序解码。
+        InterfaceMethodBuffer buf = new InterfaceMethodBuffer();
+        IrAttrRef[] signatureAttrs = new IrAttrRef[0];
+        int mj = 0;
+        while (mj < c.MemberCount) {
+            Decl imem = DeclFacts._unwrap(c.Members[mj]);
+            if (imem is MethodDecl) {
+                MethodDecl imd = imem as MethodDecl;
+                int st = 0; if (Mod.Has(imd.ModFlags, Mod.Static)) { st = 1; }
+                TypeParamList scope = ClassDescBuilder._interfaceMethodTypeParams(c.TypeParams, imd.TypeParams);
+                buf.Add(imd.Name, this._typeFieldName(imd.RetType, scope), imd.ParamCount, st);
+                signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, IrIfaceNullable.RetSlot, imd.RetType);
+                signatureAttrs = ClassDescBuilder._ifaceRefAttrs(signatureAttrs, buf.count - 1, imd);
+                signatureAttrs = this._ifaceAsyncAttrs(signatureAttrs, buf.count - 1, imd);
+                signatureAttrs = this._ifaceGenericAttrs(signatureAttrs, buf.count - 1, imd);
+                if (stI != null && stI.HasUnions() && itSym != null) {
+                    var method = itSym.Methods.Get(imd.Name) as MethodSymbol;
+                    signatureAttrs = PackedUnion.AttachInterfaceSignatureTypes(signatureAttrs, buf.count - 1, method);
+                }
+                int pj = 0;
+                while (pj < imd.ParamCount) {
+                    signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, pj.ToString(), imd.Params[pj].Type);
+                    buf.AddPt(this._typeFieldName(imd.Params[pj].Type, scope)); pj = pj + 1;
+                }
+            } else if (imem is PropertyDecl) {
+                PropertyDecl ipd = imem as PropertyDecl;
+                int pst = 0; if (Mod.Has(ipd.ModFlags, Mod.Static)) { pst = 1; }
+                if (ipd.HasGet) {
+                    buf.Add("get_" + ipd.Name, this._typeFieldName(ipd.Type, c.TypeParams), 0, pst);
+                    signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, IrIfaceNullable.RetSlot, ipd.Type);
+                    signatureAttrs = this._ifaceAsyncTypeSlot(signatureAttrs, buf.count - 1, IrAsync.RetSlot, ipd.Type);
+                    if (stI != null && stI.HasUnions() && itSym != null) {
+                        var getter = itSym.Methods.Get("get_" + ipd.Name) as MethodSymbol;
+                        signatureAttrs = PackedUnion.AttachInterfaceSignatureTypes(signatureAttrs, buf.count - 1, getter);
+                    }
+                }
+                if (ipd.HasSet) {
+                    buf.Add("set_" + ipd.Name, "void", 1, pst); buf.AddPt(this._typeFieldName(ipd.Type, c.TypeParams));
+                    // setter 的 value 参承载属性类型 ⇒ 标记落在**形参 0**（返回位是 void）。
+                    signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, "0", ipd.Type);
+                    signatureAttrs = this._ifaceAsyncTypeSlot(signatureAttrs, buf.count - 1, "0", ipd.Type);
+                    if (stI != null && stI.HasUnions() && itSym != null) {
+                        var setter = itSym.Methods.Get("set_" + ipd.Name) as MethodSymbol;
+                        signatureAttrs = PackedUnion.AttachInterfaceSignatureTypes(signatureAttrs, buf.count - 1, setter);
+                    }
+                }
+            } else if (imem is IndexerDecl) {
+                IndexerDecl iid = imem as IndexerDecl;
+                if (iid.HasGet) {
+                    buf.Add("get_Item", this._typeFieldName(iid.RetType, c.TypeParams), iid.ParamCount, 0);
+                    signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, IrIfaceNullable.RetSlot, iid.RetType);
+                    int qj = 0;
+                    while (qj < iid.ParamCount) {
+                        signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, qj.ToString(), iid.Params[qj].Type);
+                        buf.AddPt(this._typeFieldName(iid.Params[qj].Type, c.TypeParams)); qj = qj + 1;
+                    }
+                }
+                if (iid.HasSet) {
+                    buf.Add("set_Item", "void", iid.ParamCount + 1, 0);
+                    int qk = 0;
+                    while (qk < iid.ParamCount) {
+                        signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, qk.ToString(), iid.Params[qk].Type);
+                        buf.AddPt(this._typeFieldName(iid.Params[qk].Type, c.TypeParams)); qk = qk + 1;
+                    }
+                    buf.AddPt(this._typeFieldName(iid.RetType, c.TypeParams));
+                    // 末位 value 参承载索引器类型（下标 = ParamCount）。
+                    signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, iid.ParamCount.ToString(), iid.RetType);
+                }
+            }
+            mj = mj + 1;
+        }
+        cd.IfaceMethodNames = buf.names; cd.IfaceMethodRets = buf.rets;
+        cd.IfaceMethodParamCounts = buf.pcs; cd.IfaceMethodCount = buf.count;
+        cd.IfaceMethodParamTypes = buf.pts; cd.IfaceMethodParamTotal = buf.ptCount;
+        cd.IfaceMethodStatic = buf.statics;
+        cd.Attrs = ClassDescBuilder._ifaceVarianceAttr(signatureAttrs, itSym);
+        cd.AttrCount = cd.Attrs.Length;
+        return cd;
+    }
+}
+
+
+// add-crosspkg-interface-accessors：接口方法块（含属性/索引器访问器）的可增长收集器——把原先内联在
+// `_interfaceDesc` 的四个平行方法数组 + 一个扁平参数类型数组的增长逻辑收敛到一处。names/rets/pcs/statics
+// 按方法并行增长；pts 是所有方法参数类型按方法序的扁平拼接（消费端按 pcs[k] 顺序取回）。
+internal sealed class InterfaceMethodBuffer {
+    public string[] names; public string[] rets; public int[] pcs; public int[] statics; public int count;
+    public string[] pts; public int ptCount;
+    public InterfaceMethodBuffer() {
+        this.names = new string[4]; this.rets = new string[4]; this.pcs = new int[4]; this.statics = new int[4]; this.count = 0;
+        this.pts = new string[8]; this.ptCount = 0;
+    }
+    public void Add(string name, string ret, int pc, int isStatic) {
+        if (this.count == this.names.Length) {
+            int n = this.names.Length * 2;
+            string[] b1 = new string[n]; string[] b2 = new string[n]; int[] b3 = new int[n]; int[] b4 = new int[n];
+            int k = 0; while (k < this.count) { b1[k] = this.names[k]; b2[k] = this.rets[k]; b3[k] = this.pcs[k]; b4[k] = this.statics[k]; k = k + 1; }
+            this.names = b1; this.rets = b2; this.pcs = b3; this.statics = b4;
+        }
+        this.names[this.count] = name; this.rets[this.count] = ret; this.pcs[this.count] = pc; this.statics[this.count] = isStatic;
+        this.count = this.count + 1;
+    }
+    public void AddPt(string pt) {
+        if (this.ptCount == this.pts.Length) {
+            int n = this.pts.Length * 2; string[] b = new string[n];
+            int k = 0; while (k < this.ptCount) { b[k] = this.pts[k]; k = k + 1; }
+            this.pts = b;
+        }
+        this.pts[this.ptCount] = pt; this.ptCount = this.ptCount + 1;
+    }
+}

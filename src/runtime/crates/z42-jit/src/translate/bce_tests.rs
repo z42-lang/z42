@@ -259,6 +259,12 @@ extern "C" fn stub_array_get(
 
 #[test]
 fn bce_fast_body_executes_without_helper_and_polls_batched_safepoint_and_falls_back() {
+    for diamond in [false, true] {
+        execute_bce_loop(diamond);
+    }
+}
+
+fn execute_bce_loop(diamond: bool) {
     let mut layout: VmLayout = unsafe { core::mem::zeroed() };
     layout.abi_version = VM_LAYOUT_VERSION;
     layout.struct_size = core::mem::size_of::<VmLayout>() as u32;
@@ -291,6 +297,7 @@ fn bce_fast_body_executes_without_helper_and_polls_batched_safepoint_and_falls_b
         IrType::I32,  // r4: step
         IrType::Bool, // r5: cond
         IrType::I32,  // r6: elem
+        IrType::I32,  // r7: midpoint
     ];
     let insns = [
         IrInsn::ConstI32 { dst: 1, val: 0 },
@@ -320,11 +327,46 @@ fn bce_fast_body_executes_without_helper_and_polls_batched_safepoint_and_falls_b
             terminator: IrTerm::RetVal { reg: 1 },
         },
     ];
+    let mut ops = insns.to_vec();
+    let mut graph = blocks.to_vec();
+    if diamond {
+        let branch = |start, len, t, f| IrBlock {
+            insns_start: start, insns_len: len,
+            terminator: IrTerm::BrCond { cond: 5, true_target: t, false_target: f },
+        };
+        // Both arms sum the element. The condition changes halfway through.
+        ops.insert(6, IrInsn::ConstI32 { dst: 7, val: 80 });
+        ops.insert(7, IrInsn::Lt { dst: 5, a: 2, b: 7 });
+        ops.insert(9, insns[6]);
+        graph = vec![
+            branch(0, 5, 1, 5),
+            branch(5, 3, 2, 3),
+            IrBlock { insns_start: 8, insns_len: 1, terminator: IrTerm::Br { target: 4 } },
+            IrBlock { insns_start: 9, insns_len: 1, terminator: IrTerm::Br { target: 4 } },
+            branch(10, 2, 1, 5),
+            IrBlock { insns_start: 12, insns_len: 0, terminator: IrTerm::RetVal { reg: 1 } },
+        ];
+        let matches = |ops: &[IrInsn], graph: &[IrBlock]| {
+            compute_bce_loops(graph, ops, &[], &reg_types, &[0, 3, 2, 1, 1, 3, 1, 1],
+                &[], EntryMode::Normal).1.len()
+        };
+        assert_eq!(matches(&ops, &graph), 4);
+        let mut bad = ops.clone();
+        bad[9] = IrInsn::ConstI32 { dst: 2, val: -1 };
+        assert_eq!(matches(&bad, &graph), 0);
+        bad[9] = IrInsn::ConstI32 { dst: 3, val: 1000 };
+        assert_eq!(matches(&bad, &graph), 0);
+        let mut bypass = graph.clone();
+        bypass[2].terminator = IrTerm::Br { target: 1 };
+        assert_eq!(matches(&ops, &bypass), 0);
+    }
+    let blocks = graph;
+    let insns = ops;
     let func = IrFunction {
         abi_version: IR_VERSION,
         struct_size: core::mem::size_of::<IrFunction>() as u32,
         name: AbiStr { ptr: name.as_ptr(), len: name.len() },
-        max_reg: 6,
+        max_reg: 7,
         param_count: 1,
         reg_types_ptr: reg_types.as_ptr(),
         reg_types_len: reg_types.len(),
@@ -342,7 +384,7 @@ fn bce_fast_body_executes_without_helper_and_polls_batched_safepoint_and_falls_b
     ARR_WIDTH.store(4, Ordering::Relaxed);
     HELPER_GET_CALLS.store(0, Ordering::Relaxed);
     SAFEPOINT_SLOW_CALLS.store(0, Ordering::Relaxed);
-    let mut regs = [AbiValue::NULL; 7];
+    let mut regs = [AbiValue::NULL; 8];
     let mut frame = BceTestFrame {
         regs_ptr: regs.as_mut_ptr(),
         regs_len: regs.len(),
@@ -367,4 +409,43 @@ fn bce_fast_body_executes_without_helper_and_polls_batched_safepoint_and_falls_b
     assert_eq!(f(&mut frame as *mut _ as *mut u8, &ctx as *const _ as *const u8), 0);
     assert_eq!(frame.ret.payload as i64, expected_sum);
     assert_eq!(HELPER_GET_CALLS.load(Ordering::Relaxed), 160);
+}
+
+#[test]
+fn bce_follows_copied_loop_bounds_at_their_definition() {
+    use IrInsn::*;
+    let mut types = [IrType::Ref, IrType::I32, IrType::I32, IrType::I32, IrType::Bool, IrType::I32, IrType::I32];
+    let defs = [0, 2, 1, 1, 2, 1, 3];
+    let branch = || IrTerm::BrCond { cond: 4, true_target: 1, false_target: 2 };
+    let blocks = [
+        IrBlock { insns_start: 0, insns_len: 7, terminator: branch() },
+        IrBlock { insns_start: 7, insns_len: 3, terminator: branch() },
+        IrBlock { insns_start: 10, insns_len: 0, terminator: IrTerm::RetVal { reg: 5 } },
+    ];
+    let mut ops = [
+        ConstI32 { dst: 6, val: 0 },
+        Copy { dst: 1, src: 6 },
+        ArrayLen { dst: 6, arr: 0 },
+        Copy { dst: 2, src: 6 },
+        ConstI32 { dst: 3, val: 1 },
+        Lt { dst: 4, a: 1, b: 2 },
+        ConstI32 { dst: 6, val: -1 },
+        ArrayGet { dst: 5, arr: 0, idx: 1, erased: 0 },
+        Add { dst: 1, a: 1, b: 3 },
+        Lt { dst: 4, a: 1, b: 2 },
+    ];
+    let matches = |ops: &[IrInsn], types: &[IrType]| {
+        compute_bce_loops(&blocks, ops, &[], types, &defs, &[], EntryMode::Normal).0.contains_key(&0)
+    };
+    assert!(matches(&ops, &types));
+    types[6] = IrType::I64;
+    assert!(!matches(&ops, &types));
+    types[6] = IrType::I32;
+    ops[0] = ConstI32 { dst: 6, val: -1 };
+    assert!(!matches(&ops, &types));
+    ops[0] = ConstI32 { dst: 6, val: 0 };
+    ops[6] = ConstI32 { dst: 1, val: 99 };
+    assert!(!matches(&ops, &types));
+    ops[6] = Copy { dst: 0, src: 0 };
+    assert!(!matches(&ops, &types));
 }

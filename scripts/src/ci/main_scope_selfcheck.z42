@@ -51,6 +51,12 @@ void _ciMainScopeChecks() {
     _gateAssert(!_ciNightlyStale(api, "owner/repo", "head"), "a later documentation commit does not block the previous publisher");
     api.Compare.Get("files").At(0).Set("previous_filename", JsonValue.OfString(".github/workflows/old.yml"));
     _gateAssert(_ciNightlyStale(api, "owner/repo", "head"), "moving a workflow out of its directory still invalidates an older writer");
+    api.Compare = _ciTruncatedMainDiff("README.md", "", 0);
+    _gateAssert(_ciNightlyStale(api, "owner/repo", "head"), "a capped comparison defers publication to newer main");
+    api.Compare.Set("status", JsonValue.OfString("diverged"));
+    bool uncertain = false;
+    try { _ciNightlyStale(api, "owner/repo", "head"); } catch (Exception e) { uncertain = true; }
+    _gateAssert(uncertain, "the file limit cannot excuse unverified main ancestry");
     foreach (var record in new string[]{ "{}", "{\"filename\":3}", "{\"filename\":\"\"}",
         "{\"filename\":\"README.md\",\"status\":\"renamed\"}", "{\"filename\":\"README.md\",\"previous_filename\":false}" }) {
         api.Compare = JsonValue.Parse("{\"status\":\"ahead\",\"files\":[" + record + "]}");
@@ -113,4 +119,15 @@ void _ciMainScopeChecks() {
         File.Delete(path);
     }
     Console.WriteLine("  ✓ main scope: cumulative validation, identity, ancestry, API failures and independent publication");
+}
+
+JsonValue _ciTruncatedMainDiff(string path, string previous, int position) {
+    JsonValue diff = JsonValue.OfObject(); JsonValue files = JsonValue.OfArray();
+    for (int i = 0; i < 300; i = i + 1) {
+        JsonValue item = JsonValue.OfObject();
+        item.Set("filename", JsonValue.OfString(i == position ? path : "docs/page" + i.ToString() + ".md"));
+        if (i == position && previous.Length > 0) { item.Set("previous_filename", JsonValue.OfString(previous)); }
+        files.Add(item);
+    }
+    diff.Set("status", JsonValue.OfString("ahead")); diff.Set("files", files); return diff;
 }

@@ -8,13 +8,15 @@ using Std.IO;
 // implementation in z42b (`_pubProduceApphost`, builder_apphost.z42), the same one
 // `z42b publish` uses standalone, so the stub MAGIC has one place to stay in sync.
 
-// Build one z42 package toml with z42c (z42vm + colocated z42c.driver.zpkg).
-// `vm` = host z42vm; `z42cDir` holds the z42c.* seed zpkgs (driver siblings
-// resolve colocated); `libs` = Z42_LIBS (stdlib + prior workload zpkgs). The toml
-// itself carries its dist_dir.
-int _z42cBuildToml(string vm, string z42cDir, string libs, string toml) {
-    if (toml == _z42bToml()) { _syncBuilderPins(_root()); }   // z42b 的构建期常量（见 _syncBuilderPins）
-    return _exec(_z42cProc(vm, libs, Path.Join(z42cDir, "z42c.driver.zpkg")).Arg("build").Arg(toml).Arg("--release"));
+// 开发树和打包目录各自提供 VM、driver 和标准库。workload 与 REPL 由 z42c 按路径依赖构建。
+int _buildToolchainProjects(string root, string vm, string driver, string libs, string[] projects) {
+    string builder = _z42bToml();
+    foreach (var toml in projects) {
+        if (toml == builder) { _syncBuilderPins(root); }
+        int c = _exec(_z42cProc(vm, libs, driver).Arg("build").Arg(toml).Arg("--release").WorkingDirectory(root));
+        if (c != 0) { ConsoleError.WriteLine("  ✗ compile failed: " + toml); return c; }
+    }
+    return 0;
 }
 
 // Publish `toml`'s desktop apphost into `outputDir` via an already-built
@@ -24,7 +26,7 @@ int _z42cBuildToml(string vm, string z42cDir, string libs, string toml) {
 // z42b's publish command patches — mirrors the launcher's Z42_APPHOST_TEMPLATE
 // forwarding for `z42 publish`).
 // `--no-build`：publish 缺省会先过一遍 z42c 增量编译，
-// 这里**必须关掉**——每个调用点都已用 `_z42cBuildToml`（in-tree 自建 z42c + 自建 libs）
+// 这里**必须关掉**——每个调用点都已用 `_buildToolchainProjects`（in-tree 自建 z42c + 自建 libs）
 // 编好了产物，若让 publish 拿 SDK 种子 z42c 再编一遍，自举 gen2 字节不动点当场就破。
 // 「publish 只负责部署已编好的字节」是本函数的契约，靠显式 `--no-build` 声明而不是「zpkg 存在就不编」
 // 这类隐式规则（后者会发出 stale payload）。
@@ -42,10 +44,10 @@ int _z42bPublish(string vm, string z42bZpkg, string libs, string apphostStub, st
 // z42c 编译（xtask 驱动 z42vm 跑 z42c.driver）走 interp 还是 jit 的单一开关。
 // **默认 jit**：四平台 z42c workspace 编译 interp==jit 逐字节一致，自举不动点的信任基线在 JIT。
 // 逃生舱 Z42C_BUILD_MODE=interp|jit（格式-bump 窗口 / 确定性审计 / 调试时回解释器）。
-string _z42cMode() {
+string _z42cMode(string fallback = "jit") {
     string m = Environment.GetEnvironmentVariable("Z42C_BUILD_MODE", "");
     if (m == "interp" || m == "jit") { return m; }
-    return "jit";
+    return fallback;
 }
 
 // z42c `build --workspace --release` 的单一封装：stdlib / compiler gen1 / gen2

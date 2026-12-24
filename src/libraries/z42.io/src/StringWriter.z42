@@ -3,7 +3,7 @@ namespace Std.IO;
 using Std.Text;
 
 /// 累积到内部 Std.Text.StringBuilder 的字符写入器。
-public class StringWriter {
+public class StringWriter : TextWriter {
     private StringBuilder _buf;
     private bool          _closed;
 
@@ -22,7 +22,7 @@ public class StringWriter {
     // ── 写 ───────────────────────────────────────────────────
 
     /// 追加字符串。
-    public void Write(string s) {
+    public override void Write(string s) {
         this.EnsureOpen();
         this._buf.Append(s);
     }
@@ -33,7 +33,7 @@ public class StringWriter {
     /// 追加字符区间 buffer[offset..offset+count]。
     public void Write(char[] buffer, int offset, int count) {
         this.EnsureOpen();
-        if (offset < 0 || count < 0 || offset + count > buffer.Length) {
+        if (offset < 0 || count < 0 || offset > buffer.Length - count) {
             throw new ArgumentException("Write: buffer / offset / count out of range");
         }
         if (count == 0) { return; }
@@ -81,7 +81,7 @@ public class StringWriter {
     /// 标记关闭（幂等）。
     ///
     /// 关闭后 Write / WriteLine / Clear 抛 InvalidOperationException，ToString() 仍可用。
-    public void Close() {
+    public override void Close() {
         if (this._closed) { return; }
         this._closed = true;
     }

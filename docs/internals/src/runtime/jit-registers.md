@@ -49,22 +49,19 @@ z42 的窄整数
 `reg_types[reg] == IrType::I64` 精确匹配时触发，否则会无谓地路由到 Rust helper（native→Rust
 call + tag 分派）。
 
-谓词是 `IrType::is_integer()`（I8..U64）：`is_int_typed` / `is_int_cmp` / `is_int_typed_unary`；`Convert` 的 `src` 判定同样如此。合法性来自
-**同一条不变式**：所有整数都是 `Value::I64` 物理表示，native 的 `iadd`/`band`/`ishl`/`icmp`/`ineg`/
-`bnot` 在 i64 payload 上算完存 `Value::I64`，与 helper 回落路径（`jit_add` 的 I64 fast-path、
-`int_bitop_helper`、`numeric_lt_helper`）**逐位一致**。窄化不在这里——z42 无隐式窄化，中间值恒 i64、
-只在显式 `Convert` 处收窄（`emit_i64_convert` 读整个 i64 payload 做 mask/sextend，对任何窄整数源都
-与 `hr_convert` helper 相同）。
+谓词是 `IrType::is_integer()`（I8..U64）：`is_int_typed` / `is_int_cmp` / `is_int_typed_unary`；`Convert` 的 `src` 判定同样如此。
+整数在帧和块内缓存中统一使用 i64 载荷。`I32` 算术结果先按 32 位绕回，再符号扩展到载荷宽度。
+驻留的 `I32` 用原生 32 位 SSA 变量，连续加减乘和位运算可以直接传递低 32 位。
+`load_int_as` 根据消费者选择宽度，写回帧、拓宽或传给 helper 时再扩展。移位量仍取低 6 位。
 
-### 符号性：沿用有符号，与 VM 现状对齐（关键陷阱）
+字段读取遇到字段类型与寄存器标注不符时，慢路径返回字段的实际载荷。
+因此 `FieldGet` 的 `I32` 目标保留在帧中，避免回填 SSA 时截断 64 位字段值。
+使用该值的后续算术仍可独立驻留，按运算结果类型绕回。
 
-一个反直觉但**必须遵守**的点：native 路径对 `U64` 的比较与右移**刻意用有符号指令**
-（`icmp SignedLessThan`、`sshr`），**不用** `icmp UnsignedLessThan`/`ushr`。原因是当前整个 z42 VM
-——interp（`ops::numeric_lt` 的 `x < y`、`exec_value::shr` 的 `x >> (y & 63)` 算术移位）**与** JIT
-helper 回落（`numeric_lt_helper`、`int_bitop_helper`）——对所有整数类型**一律按有符号 i64** 处理。
-若 native 改用无符号指令，就会与 helper **和** interp **双双背离**，破坏 `vm-jit-consistency` 的逐字节
-门禁。让 `U64` 成为真正的无符号类型是一次独立的 VM 级语义变更（需同时改 interp + helper + JIT），
-不在此范围。
+### 比较和右移的符号性
+
+比较遇到 `U64` 操作数时使用无符号条件码。左操作数为 `U64` 时右移使用 `ushr`，
+有符号右移使用 `sshr`。两个驻留 `I32` 的比较直接使用 32 位条件码。
 
 净效果：窄整数密集代码走 native，无需任何 spill 机制、值仍住内存。验证：`scratch_bench` 全宽度混合 workload（含 U64 高位比较/移位、Convert/Neg/
 BitNot）interp==jit 逐字节一致，JIT ~1.5× 快于 interp。

@@ -16,9 +16,12 @@ public static class Utf16 {
     public static byte[] GetBytesBE(string s) { return _encode(s, false); }
 
     static byte[] _encode(string s, bool le) {
-        if (s.Length == 0) return new byte[0];
+        byte[] result = new byte[ByteCount(s)];
+        EncodeInto(s, result, 0, le);
+        return result;
+    }
 
-        // Pass 1: count bytes (2 for BMP, 4 for supplementary).
+    internal static int ByteCount(string s) {
         int total = 0;
         int i = 0;
         while (i < s.Length) {
@@ -28,15 +31,16 @@ public static class Utf16 {
                     "Utf16.GetBytes: input contains standalone surrogate U+"
                     + Int32.ToString(cp));
             }
-            if (cp < 0x10000) total = total + 2;
-            else              total = total + 4;
+            int width = cp < 0x10000 ? 2 : 4;
+            if (total > int.MaxValue - width) throw new ArgumentException("UTF-16 byte count overflow");
+            total = total + width;
             i = i + 1;
         }
+        return total;
+    }
 
-        // Pass 2: emit.
-        byte[] result = new byte[total];
-        int dst = 0;
-        i = 0;
+    internal static void EncodeInto(string s, byte[] result, int dst, bool le) {
+        int i = 0;
         while (i < s.Length) {
             int cp = (int)s.CharAt(i);
             if (cp < 0x10000) {
@@ -52,7 +56,6 @@ public static class Utf16 {
             }
             i = i + 1;
         }
-        return result;
     }
 
     static void _writeU16(byte[] b, int off, int v, bool le) {
@@ -68,24 +71,25 @@ public static class Utf16 {
     // ── Decode ───────────────────────────────────────────────────────────────
 
     /// 以小端字节序把 UTF-16 字节解码为字符串。
-    public static string GetStringLE(byte[] bytes) { return _decode(bytes, true); }
+    public static string GetStringLE(byte[] bytes) { return Decode(bytes, 0, bytes.Length, true); }
     /// 以大端字节序把 UTF-16 字节解码为字符串。
-    public static string GetStringBE(byte[] bytes) { return _decode(bytes, false); }
+    public static string GetStringBE(byte[] bytes) { return Decode(bytes, 0, bytes.Length, false); }
 
-    static string _decode(byte[] bytes, bool le) {
-        if (bytes.Length == 0) return "";
-        if (bytes.Length % 2 != 0) {
+    internal static string Decode(byte[] bytes, int offset, int count, bool le) {
+        if (count == 0) return "";
+        if (count % 2 != 0) {
             throw new FormatException("Utf16.GetString: byte length not multiple of 2");
         }
-        char[] tmp = new char[bytes.Length / 2];     // upper bound
+        char[] tmp = new char[count / 2];
         int outI = 0;
-        int i = 0;
-        while (i < bytes.Length) {
+        int i = offset;
+        int end = offset + count;
+        while (i < end) {
             int u = _readU16(bytes, i, le);
             i = i + 2;
             if (u >= 0xD800 && u <= 0xDBFF) {
                 // high surrogate — expect low next
-                if (i + 1 >= bytes.Length) {
+                if (i >= end) {
                     throw new FormatException("Utf16.GetString: truncated surrogate pair");
                 }
                 int low = _readU16(bytes, i, le);

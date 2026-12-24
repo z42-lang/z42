@@ -1,0 +1,554 @@
+// 共享 codegen 状态 + 低层助手（port-z42c-codegen，CG-1E 前 refactor）。
+// 发射器按关注点拆成 FunctionEmitter（函数入口/语句/控制流）与 ExprEmitter 及其子簇（表达式 / 调用 / 访问 /
+// 运算 / 模式 / 类型操作），全部共用同一个 ctx 而非把状态散在各发射器上；各文件控制在行数限内。
+// 各发射器共用：public 字段 + 集合 typed array+count。
+namespace Z42.Emission;
+
+
+using Z42.Symbols;
+
+using Z42.Core;
+using Z42.IR;
+
+using Std.Collections;
+
+public sealed partial class EmitContext {
+    public SymbolTable Symbols;
+    public IrGen       Gen;          // 字符串 intern
+    public StrMap      Locals;       // name → TypedReg（object 下行）
+    private List<IrInstr> _entryValueAllocs;
+    public string      OwnerStructName; // add-struct-value-semantics A-use：当前方法所属类若为 **blob 值 struct**，
+                                        // 存其短名（供 `this.x`/裸字段 access 翻转到 StructFieldGet/SetPrim）；否则 ""。
+    public string      OwnerClassName;  // add-struct-heap-inline (P3b)：当前实例方法所属类短名（含非-struct class；
+                                        // 供裸 `pt`/`pt.x` 内联 struct 字段 access 解析对象相对 offset）；静态/无 owner 为 ""。
+    public Z42ClassType OwnerCt;        // fqn-tables 5d：当前方法所属类的**类型对象**（无 owner 为 null）——限定 OwnerStructName /
+                                        // OwnerClassName 用它的声明 ns，不再按短名查图。
+    // add-struct-value-semantics A-use：当前函数返回 blob 值 struct 时走 **sret** 约定——caller 预留返回
+    // blob 作隐藏末尾参数传入，callee `return s` → StructCopy(SretReg, s)+ret void。RetIsStruct 置位时
+    // SretReg=末尾参数寄存器、RetStructSize=blob 字节数。
+    public bool        RetIsStruct;
+    public int         RetStructSize;
+    public TypedReg    SretReg;
+    internal Z42Type   SretErasedType;
+    internal string    SretLayout = "";
+    public StrMap      ConstLocals;    // add-const-keyword：局部 const 名 → ConstValue（裸 ident 引用替换为字面量；存储正常发射，全替换后 DCE 清理）
+    public IrBlock[]   Blocks;   public int BlockCount;
+    public IrInstr[]   Cur;      public int CurCount;     // 当前块指令累积
+    public string      CurLabel; public bool Ended;       // 当前块已终结
+    public int         NextReg;  public int MaxReg;  public int LabelSeq;
+    public string[]    ContLabels; public string[] BreakLabels; public int LoopDepth;  // 循环标签栈
+    // fix-finally-nonlocal-exit：每层「循环/switch」入栈时的 finally 栈深，break/continue 各一个——
+    // break 目标 = 本层结束（floor=本层入栈深）；continue 目标对 switch 是**外层循环**（floor 继承外层），
+    // 故二者可不同。退出该层时只跑 floor..当前深 之间的 finally（跨越本层边界的那些）。
+    public int[]       BreakFinFloor; public int[] ContFinFloor;
+    public int[]       RegTags;   public int RegTagCount;   // reg id → IrType 标签（REGT，byte-identical）
+    public IrLineEntry[] Lines;  public int LineCount;  public int LastLine;   // DBUG 行表（同行去重，镜像 C# TrackLine）
+    private string _tlPath; private string _tlBase;   // TrackLine 的文件名缓存：同一函数的语句几乎都来自同一文件
+    public string Ns;   // 根命名空间（""=无；名字限定 BP-0，镜像 C# QualifyName）
+    public DependencyIndex Deps;       // 跨包调用索引（CI-4；null=无依赖）
+    public string[] ActiveNs; public int ActiveNsCount;  // path C：本 CU 活跃命名空间集（usings + 本 ns，prelude-first）→ 静态调用 using-scoped 消歧
+    public LocalClassSet LocalClasses;        // 本包**自有声明**类（FQN 键，见 `LocalClassSet`；G18 修正：ChainHasMethod 反劫持守卫须仅认本地类，镜像 C# ClassRegistry）
+    public IrExcEntry[] ExcTable; public int ExcCount;       // 异常表（port-z42c-try）
+    public string CurFnName;                                  // lift 命名用（port-z42c-closures）
+    public int LambdaIdx;                                     // 本函数 lambda 计数（镜像 NextLambdaIndex）
+    public bool InLambdaEnv;                                  // lift env 版：BoundCapturedIdent → array_get env(reg0)
+    public StrMap LocalFnNames;     // impl-local-fn-l2：局部函数 local 名 → lifted 名（free call emit 改写）
+    // 当前函数（及其 lifted lambda / 局部函数）所在泛型方法的**方法级**型参名。泛型方法体对型参位走装箱模型：
+    // 静态类型是这些型参的值必须是自有副本 —— 读 struct 数组元素得到的是帧内视图，要经 `__box_struct` 快照。
+    public string[] MethodTpNames; public int MethodTpCount;
+    public string[] ClassTpNames;
+    public int ClassTpCount;
+    // 上面那组型参是不是**本函数自己的**（false = lifted lambda / 局部函数从外层继承来的名字）。
+    // 只有自己的才在本帧 `method_type_args` 里有实参（`ExprEmitter._typeParamMarker`）。
+    public bool MethodTpOwn;
+
+    public EmitContext(SymbolTable symbols, IrGen gen) {
+        this._tlPath = null; this._tlBase = "";
+        this.Symbols = symbols; this.Gen = gen;
+        this.Locals = new StrMap();
+        this.OwnerStructName = "";
+        this.MethodTpNames = new string[0]; this.MethodTpCount = 0; this.MethodTpOwn = false;
+        this.OwnerClassName = "";
+        this.OwnerCt = null;
+        this.RetIsStruct = false; this.RetStructSize = 0; this.SretReg = null;
+        this.ConstLocals = new StrMap();
+        this.Blocks = new IrBlock[4]; this.BlockCount = 0;
+        this.NextReg = 0; this.MaxReg = 0; this.LabelSeq = 0;
+        this.ContLabels = new string[4]; this.BreakLabels = new string[4];
+        this.BreakFinFloor = new int[4]; this.ContFinFloor = new int[4]; this.LoopDepth = 0;
+        this.RegTags = new int[8]; this.RegTagCount = 0;
+        this.Lines = new IrLineEntry[8]; this.LineCount = 0; this.LastLine = 0;
+        this.Ns = "";
+        this.Deps = null;
+        this.ActiveNs = null; this.ActiveNsCount = 0;
+        this.ExcTable = new IrExcEntry[2]; this.ExcCount = 0;
+        this.CurFnName = ""; this.LambdaIdx = 0; this.InLambdaEnv = false;
+        this.LocalFnNames = new StrMap();
+    }
+
+    public void AddExc(IrExcEntry e) {
+        if (this.ExcCount == this.ExcTable.Length) {
+            IrExcEntry[] b = new IrExcEntry[this.ExcTable.Length * 2];
+            int k = 0; while (k < this.ExcCount) { b[k] = this.ExcTable[k]; k = k + 1; }
+            this.ExcTable = b;
+        }
+        this.ExcTable[this.ExcCount] = e;
+        this.ExcCount = this.ExcCount + 1;
+    }
+
+
+    // **没有类型对象**时的兜底：按当前模块 ns 限定（基名已带 ns 原样）。fqn-tables 5d 起发射端限定类名一律
+    // 走类型对象（`QualifyType` / `QualifyLayout` / `QualifySource`），这里不再查「短名 → ns」图（已删）。
+    public string QualifyClass(string name) { return this.Qualify(name); }
+
+    // fqn-tables 5d：按**类型对象**限定 —— `name` 是该类型在 IR 里的名字（短名 / `Name$N` / 实例化布局名，
+    // 由调用方给，原样保留），ns 取类型自己的声明 ns。发射端拿到的短名大多来自已解析类型（导入成员签名里的接收者
+    // 类型等），按短名查「短名 → ns」图会撞同短名的别的类（探针实测：`Z42.Scripting.List` 遮住 `Std.Collections.List`、
+    // `Std.Json` 里 `Object` 被限定成 `Std.Json.Object`）。类型没有 ns（全局 ns 类型、兜底合成类型）时回落 QualifyClass。
+    public string QualifyType(Z42Type t, string name) {
+        if (EmitContext.BaseHasDot(name)) { return name; }   // 调用方给的已是限定名（源码写的 `Std.Exception` 等）
+        if (PrimModel.Wrapper(name) != name) { return this.QualifyClass(name); }   // 关键字拼写（`int`）不是类名，不拼 ns
+        string ns = EmitContext.DeclNsOf(t);
+        return ns != "" ? ns + "." + name : this.QualifyClass(name);
+    }
+
+    // struct / class **布局名**（StructLayout 的键：短名 / `Name$N` / 实例化名）的限定：ns 取算出该布局的那个类
+    // （`StructLayout.OwnerOf`），与布局同源；布局表不认识的名字回落 QualifyClass。
+    // 只限定基名、实参原样（`Pair<P2,int>` → `Demo.Pair<P2,int>`；实参可能本身是带点的 FQN）。
+    public string QualifyLayout(string layoutName) {
+        int lt = layoutName.IndexOf('<');
+        string baseN = lt < 0 ? layoutName : layoutName.Substring(0, lt);
+        string suffix = lt < 0 ? "" : layoutName.Substring(lt, layoutName.Length - lt);
+        Z42ClassType o = this.Gen != null && this.Gen.Layouts != null ? this.Gen.Layouts.OwnerOf(baseN) : null;
+        if (o == null) { return this.QualifyClass(baseN) + suffix; }
+        return this.QualifyType(o, baseN) + suffix;
+    }
+
+    // add-struct-value-eq-fastpath：布局是否含浮点叶子（判定实现在 StructLayout.HasFloatLeaf，
+    // 供 IrGenTypeEmitter 的合成名分流共用）。blob 按位比较与浮点 Eq 语义（+0.0==-0.0 为真、
+    // NaN!=NaN）不等价，故 `==`/`Equals` 的单指令快路只对 float-free 布局启用；含浮点返回
+    // true → 调用方回落既有逐叶路径。叶子类型名是 canonical 拼写（`float`/`double`）。
+    public bool LayoutHasFloatLeaf(string structName) {
+        return this.Gen.Layouts.HasFloatLeaf(structName);
+    }
+
+    // **本 CU 源码里写下的**类型名（`[SymAvailable]` 的 owner、属性名等）的限定：按本 CU 作用域解析（外围 ns → FQN →
+    // using → prelude，同 `SymbolTable.GetClass`），ns 取解析到的类型；解析不到回落 QualifyClass。
+    // ⚠️ 只给源码写的名字用——从已解析类型拿到的短名要用 QualifyType（作用域里同短名的可能是别的类）。
+    public string QualifySource(string name) {
+        if (EmitContext.BaseHasDot(name) || this.Symbols == null) { return this.QualifyClass(name); }
+        Z42ClassType ct = this.Symbols.GetClass(name);
+        if (ct != null) { return this.QualifyType(ct, name); }
+        Z42InterfaceType it = this.Symbols.GetInterface(name);
+        if (it != null) { return this.QualifyType(it, name); }
+        string ek = this.Symbols.EnumKey(name);
+        if (ek != null) { return ek; }
+        return this.QualifyClass(name);
+    }
+
+    // 名字的**基名部分**（`<` 之前）是否已带 ns —— 实参里的点不算。
+    public static bool BaseHasDot(string name) {
+        int lt = name.IndexOf('<');
+        int dot = name.IndexOf('.');
+        return dot >= 0 && (lt < 0 || dot < lt);
+    }
+
+    // 类型的声明 ns（类 / 构造泛型的定义 / 接口 / 实例化接口 / enum / 基元包装类）；其余（型参、数组、未知、兜底合成类型）为 ""。
+    public static string DeclNsOf(Z42Type t) {
+        if (t == null) { return ""; }
+        if (t is Z42InstantiatedType) {
+            Z42ClassType d = (t as Z42InstantiatedType).Def;
+            return d == null ? "" : d.Namespace;
+        }
+        if (t is Z42ClassType) { return (t as Z42ClassType).Namespace; }   // 基元包装类（Std.Int32…）也有 ns；兜底的 Builtin 没有
+        if (t is Z42InterfaceType) { return (t as Z42InterfaceType).Namespace; }
+        return "";
+    }
+
+    // is / as / cast 的目标类型名限定（fix-boxed-primitive-is-as）：基元别名（string/int/…）→
+    // FQ 包装类（Std.String / Std.Int32 …），否则 QualifyClass。基元关键字不该被当前 ns 限定
+    // ——`QualifyClass("string")` 曾无 imported 命中 → 误加当前 ns 前缀（"I.string"），致
+    // `is/as <prim>` 运行时永不匹配。
+    public string QualifyTypeName(string name) {
+        if (name == "object") { return "Std.Object"; }   // 万物基类别名（不走 ns 限定）
+        string w = EmitContext._primWrapper(name);
+        if (w != name) { return "Std." + w; }   // 是基元别名 → FQ 包装类
+        return this.QualifyClass(name);
+    }
+
+    // receiver 类链是否自有该方法（IC-1 反劫持守卫）。**仅本地声明类**——镜像 C#
+    // ReceiverChainHasMethod 走 codegen `ClassRegistry`（只含本包声明/编译的类，不含 imported）。
+    // 非本地类（imported / 外部，不在 LocalClasses）→ 停止返回 false，交由 DepIndex instance 捷径
+    // 走 FQ Call（`Ns.Class.Method`）：①imported receiver（z42c.syntax `_diags.Error` → `Z42.Core.
+    // DiagnosticBag.Error`）。本地类（含本包跨-ns 自有类如 z42c.ir BinaryFormat 段）→ 认 vtable-owned
+    // → VCall，不误劫持到同名外部方法（G18 修正：原误用含自有跨-ns 类的短名 → ns 图 → ByteWriter.
+    // ToHex 被劫持到 Std.Numerics.BigInt.ToHex 等虚假 DEPS）。
+    public bool ChainHasMethod(string clsName, string method0) {
+        // add-iface-return-bridge：调用点传进来的是 `MethodSymbol.CallKey()`，被桥接的方法带
+        // `$struct` 后缀；而 `Methods` 映射键仍是 `RegKey`（裸名）⇒ 必须先剥回来，否则本该
+        // 「自有」的方法查不到、IC-1 反劫持守卫（调用方的 `owns`）静默失效。
+        string method = MethodSymbol.StripCallKey(method0);
+        // 泛型实例化名（List<string>）→ 裸名（List）查 SymbolTable，之后按类型对象判本地。
+        string bare = clsName;
+        int bi = 0;
+        bool foundAngle = false;
+        while (bi < bare.Length && !foundAngle) {
+            if (bare.CharAt(bi) == '<') { bare = bare.Substring(0, bi); foundAngle = true; }
+            bi = bi + 1;
+        }
+        // IC-3 prim→wrapper：prim 别名（"string"）→ 包装类名（"String"）再查类
+        // （镜像 C# ReceiverChainHasMethod 经 QualifyClassName 把 prim 映射到 "Std.String"）。
+        string lookup = EmitContext._primWrapper(bare);
+        if (!this.Symbols.HasClass(lookup)) { return false; }
+        return this.ChainHasMethodOf(this.Symbols.GetClass(lookup), method);
+    }
+
+    // 同上，入口是类型对象（调用方手里已有定义类时用它，不按名字再查一次）。
+    public bool ChainHasMethodOf(Z42ClassType ct0, string method0) {
+        string method = MethodSymbol.StripCallKey(method0);
+        Z42ClassType ct = ct0;
+        // 每跳走句柄（`_nextBase`）。此前每跳都按 `BaseName` 短名重查 ——
+        // 跨 ns 同短名（`A.Foo : B.Foo`）会查回自己，靠 32 跳上限才停下。
+        int hops = 0;
+        while (ct != null) {
+            if (!this.IsLocalClass(ct)) { return false; }   // 非本地声明类 → 不算 vtable-owned
+            if (ct.Methods.ContainsKey(method)) { return true; }
+            if (!ct.HasBase || ct.BaseName == "") { return false; }
+            ct = this._nextBase(ct);
+            hops = SymbolTable.NextBaseHop(hops);
+        }
+        return false;
+    }
+
+    // 基类链上一跳：先走句柄（`BaseOf`）。此前按 `BaseName` 字符串 `GetClass` —— 那是在**调用方** CU 的作用域里
+    // 解析**声明方**写的短名，声明方的 `using` 在这里不可得（z42.net 里 `: Stream` 的类被别的 ns 调用时）⇒ 落裸名回落。
+    // 句柄没绑上（泛型基 `Bag<T>` 的 `_refOfClass` 不剥实参 ⇒ `Base == 0`）时保留原路径：剥尖括号按名字查。
+    private Z42ClassType _nextBase(Z42ClassType ct) {
+        Z42ClassType nx = this.Symbols.BaseOf(ct);
+        if (nx != null) { return nx; }
+        string bare = ct.BaseName;
+        int bi = 0;
+        while (bi < bare.Length) { if (bare.CharAt(bi) == '<') { bare = bare.Substring(0, bi); bi = bare.Length; } else { bi = bi + 1; } }
+        if (!this.Symbols.HasClass(bare)) { return null; }
+        return this.Symbols.GetClass(bare);
+    }
+
+    // add-struct-value-eq-fastpath：receiver struct 是否**自声明**了某方法（bare 名前缀匹配，镜像
+    // ReceiverMethodIsVirtual 的 OwnMethodNames 匹配式）。与 ChainHasMethod 不同，OwnMethodNames 经
+    // TSIG 展开对 **imported 类同样可用**——后者刻意只认本地类（反劫持守卫），拿它当「有无用户
+    // Equals/GetHashCode」的判据会在跨包 struct（如 Std.Guid 自带 Equals(Guid)）上误判「没有」，
+    // 把本该走用户实现的调用劫持进快路。struct 无继承，不walk基类链。
+    public bool StructDeclaresMethod(Z42Type t, string method) {
+        if (t is Z42InstantiatedType inst) { t = inst.Def; }
+        Z42ClassType ct = t as Z42ClassType;
+        if (ct == null) { return false; }
+        int i = 0;
+        while (i < ct.OwnMethodCount) {
+            string nm = ct.OwnMethodNames[i];
+            if (nm == method
+                || (nm.Length > method.Length && nm.StartsWith(method) && nm.CharAt(method.Length) == '$')) {
+                return true;
+            }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    // receiver 静态类型的该方法是否**虚**（virtual / abstract / 经 override 参与 vtable）。
+    // 跨 zpkg 具体基类 override 的根因修复：imported 类走 ChainHasMethod 恒 false → 落 DepIndex
+    // instance 直呼捷径（FQ Call `Ns.Base.M`），把基类实现**编译期钉死** → 子类 override 永不
+    // 生效（`BuildHooks h = new ProjectHooks(); h.BeforeAssets()` 只跑基类 no-op）。虚方法必须
+    // VCall 交由运行时按接收者实际 type_desc.vtable 派发。此处独立于 ChainHasMethod（后者刻意
+    // 只认本地类做反劫持），专判「imported 虚方法」这一必须 VCall 的子集。
+    //
+    // imported 类的 OwnMethod*（TSIG 已展开继承方法到每个类）直接携带 virtual/abstract flag，
+    // 故查接收者自身 Z42ClassType 即可命中「接收者静态类型 = 基类本身」的主场景；再沿 BaseName
+    // 走一次链（经 Symbols）兜住「静态类型是某中间类、方法虚自更上层」。prim 接收者（string/int，
+    // Type() 非 Z42ClassType）→ false → 仍走既有 prim 派发，不受影响。
+    public bool ReceiverMethodIsVirtual(Z42Type recvType, string method0) {
+        // add-iface-return-bridge：同 ChainHasMethod —— 查的是符号表里的方法（键=RegKey），
+        // 而调用点给的是 CallKey()。不剥后缀 ⇒ 被桥接的 imported 虚方法被判成非虚 ⇒ 落 DepIndex
+        // 直呼捷径 ⇒ 子类 override 永不生效（fix-crosspkg-virtual-override 那条 bug 的形状）。
+        string method = MethodSymbol.StripCallKey(method0);
+        if (recvType is Z42InstantiatedType instance) { recvType = instance.Def; }
+        Z42ClassType ct = recvType as Z42ClassType;
+        int hops = 0;
+        while (ct != null) {
+            int i = 0;
+            while (i < ct.OwnMethodCount) {
+                string nm = ct.OwnMethodNames[i];
+                // OwnMethodNames 可能是 arity 后缀键（"M$1"）；bare 前缀匹配。
+                bool hit = nm == method;
+                if (!hit && nm.Length > method.Length && nm.StartsWith(method)
+                    && nm.CharAt(method.Length) == '$') { hit = true; }
+                if (hit && (ct.OwnMethodIsVirtual[i] || ct.OwnMethodIsAbstract[i])) { return true; }
+                i = i + 1;
+            }
+            if (!ct.HasBase || ct.BaseName == "") { return false; }
+            if (this.Symbols == null) { return false; }
+            ct = this._nextBase(ct);
+            if (ct == null) { return false; }
+            hops = SymbolTable.NextBaseHop(hops);
+        }
+        return false;
+    }
+
+
+
+    // 本包自有声明类（按类型对象的 FQN 判，见 `LocalClassSet`）。
+    public bool IsMethodTypeParam(Z42Type t) {
+        if (!(t is Z42GenericParamType)) { return false; }
+        int i = 0;
+        while (i < this.MethodTpCount) { if (this.MethodTpNames[i] == t.Name()) { return true; } i = i + 1; }
+        return false;
+    }
+
+    // 读出的数组元素若静态类型是方法级型参：元素可能是 struct 数组里的帧内视图 ⇒ 装箱成自有副本
+    // （非 struct 值 `__box_struct` 原样透传）。见 MethodTpNames。
+    public TypedReg OwnIfMethodTypeParam(TypedReg v, Z42Type elemType) {
+        if (!this.IsMethodTypeParam(elemType)) { return v; }
+        // 仅在本次特化已确定基元关键字时省去所有权转换；擦除体和用户 struct 仍须保留快照。
+        if (this.Gen.SpecTypeArgs != null) {
+            StrBox concrete = this.Gen.SpecTypeArgs.Get(elemType.Name()) as StrBox;
+            if (concrete != null && PrimModel.Code(concrete.Value) >= 0 && PrimModel.IsScalarValue(concrete.Value)) {
+                return v;
+            }
+        }
+        TypedReg[] ba = new TypedReg[1]; ba[0] = v;
+        TypedReg boxed = this.Alloc(v.Type);
+        this.Emit(new BuiltinInstr(boxed, "__box_struct", ba, 1));
+        return boxed;
+    }
+
+    public bool IsLocalClass(Z42ClassType ct) { return this.LocalClasses != null && this.LocalClasses.Has(ct); }
+
+    // 实例调用的接收者类型是否本包类（`BoundCall.OwnerClass` 就是接收者类型名）：实例化类型看定义，
+    // 基元（`int` / `object`…）看它在 prelude 根 ns 的包装类（编 z42.core 自身时是本包类）。
+    public bool IsLocalReceiver(Z42Type t) {
+        if (this.LocalClasses == null) { return false; }
+        if (t is Z42InstantiatedType) { return this.LocalClasses.Has((t as Z42InstantiatedType).Def); }
+        Z42ClassType ct = t as Z42ClassType;
+        if (ct == null) { return false; }
+        string w = PrimModel.Wrapper(ct.Name());
+        if (w != ct.Name()) { return this.LocalClasses.HasFqn(PreludeNs.Root() + "." + w); }
+        return this.LocalClasses.Has(ct);
+    }
+
+    // 类的归属包（本包 / 归属不明 → ""）：跨包 devirt 门用。
+    private string _pkgOfClass(Z42ClassType ct) {
+        if (this.IsLocalClass(ct)) { return ""; }
+        return this.Symbols.ImportedPkgOf(ct.Fqn());
+    }
+
+    // 名字限定（镜像 C# QualifyName）：已含 '.' 视为已限定；ns 空则原样。
+    public string Qualify(string name) {
+        if (this.Ns == "") { return name; }
+        int i = 0;
+        while (i < name.Length) {
+            if (name.CharAt(i) == '.') { return name; }
+            i = i + 1;
+        }
+        return this.Ns + "." + name;
+    }
+
+    // 每语句记源码行（镜像 C# FunctionEmitter.TrackLine）：行号≤0 或与上条同行 → 跳过；
+    // 工程源码使用可搬移的源码身份，独立编译的片段使用文件名。
+    public void TrackLine(Span sp) {
+        if (sp.Line <= 0 || (sp.Line == this.LastLine && sp.File == this._tlPath)) { return; }
+        this.LastLine = sp.Line;
+        // 每条语句都从完整路径倒扫截文件名，编 z42c.semantics 时占 ~1% —— 路径没变就复用上一次的结果。
+        string file = this._tlBase;
+        if (this._tlPath == null || sp.File != this._tlPath) {
+            StrMap sources = this.Gen.DebugSources;
+            file = sources != null && sources.ContainsKey(sp.File)
+                ? (string)sources.Get(sp.File) : EmitContext.BaseName(sp.File);
+            this._tlPath = sp.File; this._tlBase = file;
+        }
+        bool hasFile = file != "";
+        if (this.LineCount == this.Lines.Length) {
+            IrLineEntry[] bigger = new IrLineEntry[this.Lines.Length * 2];
+            int i = 0; while (i < this.LineCount) { bigger[i] = this.Lines[i]; i = i + 1; }
+            this.Lines = bigger;
+        }
+        this.Lines[this.LineCount] = new IrLineEntry(this.BlockCount, this.CurCount, sp.Line, hasFile, file, sp.Column);
+        this.LineCount = this.LineCount + 1;
+    }
+
+    // 末路径段（同切 `/` 与 `\`，镜像 C# BaseName——结果与产出路径的 OS 无关）。空 → ""。
+    public static string BaseName(string path) {
+        if (path == "") { return ""; }
+        int cut = 0 - 1;
+        int i = path.Length - 1;
+        bool more = i >= 0;
+        while (more) {
+            char c = path.CharAt(i);
+            if (c == '/' || c == '\\') { cut = i; more = false; }
+            else { i = i - 1; more = i >= 0; }
+        }
+        if (cut < 0) { return path; }
+        return path.Substring(cut + 1, path.Length - cut - 1);
+    }
+
+    public IrLocalVarEntry[] SnapshotLocals() {
+        return DebugSnapshot.Locals(this.Locals);
+    }
+
+    // 线性寄存器分配（不复用）。记 reg→tag（REGT）。
+    public TypedReg Alloc(int tag) {
+        TypedReg r = new TypedReg(this.NextReg, tag);
+        this.RecordReg(this.NextReg, tag);
+        this.NextReg = this.NextReg + 1;
+        if (this.NextReg > this.MaxReg) { this.MaxReg = this.NextReg; }
+        return r;
+    }
+
+    // 记 reg id 的类型标签（params/this 直接构造 TypedReg 时也须记，使 RegTags 全覆盖 0..MaxReg）。
+    public void RecordReg(int id, int tag) {
+        while (id >= this.RegTags.Length) {
+            int[] bigger = new int[this.RegTags.Length * 2];
+            int i = 0; while (i < this.RegTagCount) { bigger[i] = this.RegTags[i]; i = i + 1; }
+            this.RegTags = bigger;
+        }
+        this.RegTags[id] = tag;
+        if (id + 1 > this.RegTagCount) { this.RegTagCount = id + 1; }
+    }
+
+    public void Emit(IrInstr ins) {
+        if (ins is StructAllocInstr && IrUnionSignature.IsStorageName((ins as StructAllocInstr).TypeName)) {
+            this.ReserveValueSlot(ins as StructAllocInstr);
+            return;
+        }
+        if (this.CurCount == this.Cur.Length) {
+            IrInstr[] bigger = new IrInstr[this.Cur.Length * 2];
+            int i = 0; while (i < this.CurCount) { bigger[i] = this.Cur[i]; i = i + 1; }
+            this.Cur = bigger;
+        }
+        this.Cur[this.CurCount] = ins;
+        this.CurCount = this.CurCount + 1;
+    }
+
+    internal void ReserveValueSlot(StructAllocInstr allocation) {
+        if (this._entryValueAllocs == null) { this._entryValueAllocs = new List<IrInstr>(); }
+        this._entryValueAllocs.Add(allocation);
+    }
+
+    internal bool IsReservedValueSlot(TypedReg reg) {
+        if (reg == null || this._entryValueAllocs == null) { return false; }
+        for (int i = this._entryValueAllocs.Count - 1; i >= 0; i = i - 1) {
+            var allocation = this._entryValueAllocs[i] as StructAllocInstr;
+            if (allocation.Dst.Id == reg.Id) { return true; }
+        }
+        return false;
+    }
+
+    internal void PrependValueSlots() {
+        if (this._entryValueAllocs == null) { return; }
+        IrBlock entry = this.Blocks[0];
+        int slots = this._entryValueAllocs.Count;
+        IrInstr[] instructions = new IrInstr[entry.InstrCount + slots];
+        for (int i = 0; i < slots; i = i + 1) { instructions[i] = this._entryValueAllocs[i]; }
+        for (int i = 0; i < entry.InstrCount; i = i + 1) { instructions[slots + i] = entry.Instrs[i]; }
+        entry.Instrs = instructions;
+        entry.InstrCount = instructions.Length;
+        for (int i = 0; i < this.LineCount; i = i + 1) {
+            if (this.Lines[i].BlockIdx == 0) { this.Lines[i].InstrIdx = this.Lines[i].InstrIdx + slots; }
+        }
+    }
+
+    public void StartBlock(string label) {
+        this.CurLabel = label; this.Cur = new IrInstr[8]; this.CurCount = 0; this.Ended = false;
+    }
+
+    public void EndBlock(IrTerminator term) {
+        if (this.Ended) { return; }
+        if (this.BlockCount == this.Blocks.Length) {
+            IrBlock[] bigger = new IrBlock[this.Blocks.Length * 2];
+            int i = 0; while (i < this.BlockCount) { bigger[i] = this.Blocks[i]; i = i + 1; }
+            this.Blocks = bigger;
+        }
+        this.Blocks[this.BlockCount] = new IrBlock(this.CurLabel, this.Cur, this.CurCount, term, true);
+        this.BlockCount = this.BlockCount + 1;
+        this.Ended = true;
+    }
+
+    public string Fresh(string hint) {
+        string r = hint + "_" + this.LabelSeq.ToString();
+        this.LabelSeq = this.LabelSeq + 1;
+        return r;
+    }
+
+    // breakFloor/contFloor = 分别在 break/continue 退出本层时应跑到的 finally 底深（FunctionEmitter
+    // 传入）。真循环两者相等（=入栈时 finally 深）；switch 的 continue 转发外层循环，contFloor 继承外层。
+    public void PushLoop(string contL, string breakL, int breakFloor, int contFloor) {
+        if (this.LoopDepth == this.ContLabels.Length) {
+            string[] bc = new string[this.ContLabels.Length * 2];
+            string[] bb = new string[this.BreakLabels.Length * 2];
+            int[]    kf = new int[this.BreakFinFloor.Length * 2];
+            int[]    cf = new int[this.ContFinFloor.Length * 2];
+            int i = 0;
+            while (i < this.LoopDepth) {
+                bc[i] = this.ContLabels[i]; bb[i] = this.BreakLabels[i];
+                kf[i] = this.BreakFinFloor[i]; cf[i] = this.ContFinFloor[i]; i = i + 1;
+            }
+            this.ContLabels = bc; this.BreakLabels = bb; this.BreakFinFloor = kf; this.ContFinFloor = cf;
+        }
+        this.ContLabels[this.LoopDepth] = contL;
+        this.BreakLabels[this.LoopDepth] = breakL;
+        this.BreakFinFloor[this.LoopDepth] = breakFloor;
+        this.ContFinFloor[this.LoopDepth] = contFloor;
+        this.LoopDepth = this.LoopDepth + 1;
+    }
+    public void   PopLoop()     { this.LoopDepth = this.LoopDepth - 1; }
+    public bool   InLoop()      { return this.LoopDepth > 0; }
+    public string CurBreak()    { return this.BreakLabels[this.LoopDepth - 1]; }
+    public string CurContinue() { return this.ContLabels[this.LoopDepth - 1]; }
+    public int    CurBreakFinFloor() { return this.BreakFinFloor[this.LoopDepth - 1]; }
+    public int    CurContFinFloor()  { return this.ContFinFloor[this.LoopDepth - 1]; }
+
+    internal ITypeParamMap UnionTypeArgs;
+    internal Z42Type ConcreteUnionType(Z42Type type) {
+        if (this.UnionTypeArgs == null) { return type; }
+        Z42Type value = PackedUnion._elementOrValue(type);
+        if (!(value is Z42InstantiatedType) || UnionCaseSymbol.UnionOf(value) == null
+            || IfaceSlotKeys.IsClosed(value)) { return type; }
+        return TypeSubst.Apply(type, this.UnionTypeArgs);
+    }
+
+    // 与 TypeFacts.ArithmeticResult 一致，8/16 位整数和 uint 使用 int 运算。
+    internal static int ArithmeticTag(int tag) {
+        if (tag == IrType.I8 || tag == IrType.U8 || tag == IrType.I16 || tag == IrType.U16 || tag == IrType.U32) {
+            return IrType.I32;
+        }
+        return tag;
+    }
+
+    internal TypedReg EmitConvert(TypedReg value, int tag) {
+        TypedReg result = this.Alloc(tag);
+        this.Emit(new ConvertInstr(result, value));
+        return result;
+    }
+
+    // 内建标量也用 Z42ClassType 表示，先查基元标签再回退到引用类型。
+    public int ToIrType(Z42Type t) {
+        if (t is Z42VoidType) { return IrType.Void; }
+        if (t is Z42ClassType) {
+            if ((t as Z42ClassType).UnionCases != null) {
+                return UnionStorageLayout.WideFor(t) == null ? IrType.I64 : IrType.Ref;
+            }
+            int code = t.PrimCode();
+            return code >= 0 ? PrimModel.IrTagOfCode(code) : IrType.Ref;
+        }
+        if (t is Z42ArrayType) { return IrType.Ref; }
+        if (t is Z42InstantiatedType && UnionCaseSymbol.UnionOf(t) != null) {
+            return UnionStorageLayout.WideFor(this.ConcreteUnionType(t)) == null ? IrType.I64 : IrType.Ref;
+        }
+        // Interface / InstantiatedType / GenericParam / Error / func → Unknown(0x00)
+        // 镜像 C# ToIrType: only PrimType/ClassType/ArrayType/OptionType/NullType→Ref；
+        // 其余（含接口、泛型实例化、泛型形参）→ Unknown。
+        return IrType.Unknown;
+    }
+
+    public int PrimTag(string n) { return PrimModel.IrTag(n); }
+}
+
+

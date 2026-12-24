@@ -93,12 +93,6 @@ string _toolchainDistDir(string root, string tomlPath) {
     return Path.Normalize(_tomlLayout(root, tomlPath).DistDir);
 }
 
-// self-contained z42c.driver dist (driver + compiler siblings colocated). Usable directly as the z42c seed
-// dir for _z42cBuildToml.
-string _selfContainedDriverDir(string root) {
-    return _driverDist(root, "release");
-}
-
 // z42b（z42.builder.zpkg）的 toml —— packages.toml `[component.z42b].project`（单一真相源），
 // 避免各站点各写一遍字面路径；挪 z42b 的工程位置只改 packages.toml。
 string _z42bToml() { return _pkgcfgFindComponent(_pkgcfgLoad(_root()), "z42b").project; }

@@ -1,0 +1,89 @@
+// 构建辅助（pack 模式守卫 / 可复现 build_id / 路径归一；自 Main.z42 拆出守 500 行硬限）。插件代建与指纹在 PluginRefs.z42（解析判据在 pipeline 的 PluginResolution / PluginCarry）。
+// dist / cache / generated 目录的解析在 z42.project 的 BuildLayout（launcher / z42b 共用）。
+namespace Z42.Driver;
+
+using Std.IO;
+using Z42.Package;
+using Z42.Pipeline;
+
+// dist 主文件能否被 preserved 早退原样沿用：pack 模式位（header flags bit0）与本次决议一致，**且**
+// zpkg 格式版本（header major@4 / minor@6）等于本编译器写出的版本。读不出（缺文件/太短）按不一致处理 → 重建。
+//
+// 版本那一条（unify-build-layout）：workspace 成员被单独构建 / 被当作 path 依赖代建时与
+// `--workspace` 构建写**同一个** dist 与 cache（BuildLayout.Resolve 的成员布局）—— 于是不同代的 z42c
+// （SDK / 上一版 nightly 种子 vs 树内 gen1）可能先后往同一处写。cache 按「编译器语义指纹」作 key，
+// 格式 bump 未必伴随指纹变化 ⇒ 若只看 pack 位，新编译器会把旧代写下的**旧格式** zpkg 当「未变」留下，
+// 而当前 VM 按 strict-pin 拒载。核对版本即可把这种跨代残留当成「需要重建」。
+bool _distModeMatches(string zpkgPath, bool isPacked, CliDependencyState deps, PackageReplay replay) {
+    try {
+        byte[] d = File.ReadAllBytes(zpkgPath);
+        var header = ZpkgHeader.Parse(d);
+        if (header == null || !header.IsCurrent()) { return false; }
+        bool filePacked = (header.Flags & 1) != 0;
+        if (filePacked != isPacked || !deps.ProductMatches(d) || !replay.Matches(zpkgPath, d, isPacked)) { return false; }
+        if (isPacked) { return true; }
+        // indexed 主文件只存目录。缺失的载荷交由 _writeIndexedDist 从缓存按需恢复。
+        ZpkgInfo info = ZpkgReader.Open(d, zpkgPath);
+        if (info == null || info.Section("FILE") == null) { return false; }
+        string dir = Path.GetDirectoryName(zpkgPath);
+        foreach (string rel in ZpkgReader.ReadIndexedZbcRels(info)) {
+            if (!_bundlePayloadRel(rel) || !rel.EndsWith(".zbc") || !File.Exists(Path.Join(dir, rel))) { return false; }
+        }
+        return true;
+    } catch (Exception e) {
+        return false;
+    }
+}
+
+// Cache persistence is shared through pipeline IncrementalCacheWriter.
+
+// 可复现 build_id（reproducible-build-id）：packed 产物写盘前，把 MODS 头的 SourceFile 改成项目相对路径、
+// SourceHash 置空。二者进 zpkg 主体 → 参与 build_id，但运行期与编译器都不读（增量判定走 .meta）：
+// 绝对路径让「同一份源换个目录编」字节不同，源哈希让「只改注释/空白」字节不同。
+// SourceFile 的契约本就是「项目相对路径」（PackageTypes.z42），此前 PackageCompile 传的是发现到的原样路径。
+void _stabilizeSourceIdentity(ZpkgFile z, string projectDir) {
+    int i = 0;
+    while (i < z.ModuleCount) {
+        ZbcFile m = z.Modules[i];
+        m.SourceFile = IncrementalBuild.Rel(projectDir, m.SourceFile);
+        m.SourceHash = "";
+        i = i + 1;
+    }
+}
+
+// 两个 manifest 路径是否指同一文件（相对 → 绝对 + 折叠 "."/".."；镜像 PathDepPlan._norm，
+// 不跨包调它：driver 引用 pipeline 的**新**符号 = 新跨成员符号，卡一个 nightly）。
+bool _samePath(string a, string b) { return _normPath(a) == _normPath(b); }
+
+string _normPath(string p) {
+    string abs = Path.IsRooted(p) ? p : Path.Join(Environment.GetCurrentDirectory(), p);
+    string[] segs = abs.Replace("\\", "/").Split("/");   // Windows 反斜杠一并归一
+    string[] stack = new string[segs.Length];
+    int sp = 0;
+    int i = 0;
+    while (i < segs.Length) {
+        string s = segs[i];
+        i = i + 1;
+        if (s.Length == 0 || s == ".") { continue; }
+        if (s == "..") { if (sp > 0) { sp = sp - 1; } continue; }
+        stack[sp] = s; sp = sp + 1;
+    }
+    string outp = "";
+    int j = 0;
+    while (j < sp) { outp = outp + "/" + stack[j]; j = j + 1; }
+    return outp;
+}
+
+// 编译期解析的**外部档**（= 框架所在）：`Z42_LIBS`；没设 ⇒ 空。解析面（单工程 / workspace）与 exe 复制判据
+// （`_bundleExeDeps`）共用这一份。
+//
+// `Z42_LIBS` 只回答「编译期依赖面」。z42c 自己运行期加载的库另有来处：VM 按 入口目录 → `Z42_PROBING_PATHS` →
+// `Z42_LIBS` 的顺序找依赖，自举时上一代 driver 要的那一代库挂 probing（xtask `_z42cProcSeed`），同名包运行期
+// 先取 probing 那份，编译期只看这里。
+string[] _extLibDirs() {
+    string env = Environment.GetEnvironmentVariable("Z42_LIBS", "");
+    if (env.Length == 0) { return new string[0]; }
+    string[] one = new string[1];
+    one[0] = env;
+    return one;
+}

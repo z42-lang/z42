@@ -1,0 +1,15 @@
+// tier: full
+// Expected output: 24000000
+namespace Bench.BoundArguments;
+using Std.IO;
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Add(int a, int b) { return a + b; }
+int Twice(int value) { return Add(value, value); }
+int Increment(int value) { return Add(value, 1); }
+
+void Main() {
+    int result = 0;
+    for (int i = 0; i < 1500000; i++) { result += Increment(Twice(i & 15)); }
+    Console.WriteLine(result.ToString());
+}

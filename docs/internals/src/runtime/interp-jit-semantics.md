@@ -267,7 +267,7 @@ sealed 类去虚化后的调用）发的是 `Call`，接收者只是第 0 个实
 
 | 决策 | 规则 | 内联镜像 |
 |------|------|---------|
-| 整数 add/sub/mul 溢出 | wrapping | `emit_i64_binop`：`iadd`/`isub`/`imul` |
+| 整数 add/sub/mul 溢出 | 按结果类型绕回，`I32` 取低 32 位并符号扩展 | `emit_int_binop` 生成 `iadd`/`isub`/`imul` |
 | 整数 div/rem 除零 | 抛 `Std.DivideByZeroException` | `emit_int_divrem`：冷路由 `b∈{0,-1}` |
 | 整数 `MIN/-1`、`MIN%-1` | wrapping：得 `MIN`、`0`（`int_div` / `int_rem`） | `emit_int_divrem`：`b=-1` 冷路由到 helper |
 | float→int | 饱和 + NaN→0；`U64` 按 signed i64 饱和 | `emit_f64_to_int`：`fcvt_to_sint_sat` |
@@ -279,6 +279,8 @@ sealed 类去虚化后的调用）发的是 `Call`，接收者只是第 0 个实
 > 故内联用 `(b as u64).wrapping_add(1) <= 1` 判 `b∈{0,-1}` 冷路由到 helper；helper 与 interp
 > 都调 `scalar::int_div` / `int_rem`（`wrapping_div` / `wrapping_rem`），得 `MIN` 与 `0`。
 > Rust 的裸 `x / y` 在这里会 panic（debug 与 release 都会），所以三路都不能写裸运算符。
+> `operators/int_overflow` 检查比较与拓宽前的符号位。解释器的融合指令和标量叶函数都按运算目标决定宽度。虚调用缓存将算术操作码 2–7 的窄结果形式编码为 10–15，保留 8、9 给恒等和相等操作。
+>
 > 边界 golden `arith_semantics_edge` 钉住 `MIN/-1`、`MIN%-1`，`exceptions/int_divide_by_zero` 钉住 `/0`、`%0`。
 
 ## 配套：JIT 不支持指令单表

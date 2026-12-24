@@ -43,6 +43,37 @@ fn mk_module(type_names: &[&str]) -> Module {
 }
 
 #[test]
+fn package_index_follows_publication_clear_and_unload() {
+    let mut r = ContextRegistry::new();
+    let a = r.create_collectible("client");
+    let b = r.create_collectible("client");
+    let load = |r: &mut ContextRegistry, owner, name: &str| {
+        let mut imports = crate::metadata::private_imports::PrivateImports::default();
+        imports.package = Some(name.to_owned());
+        r.load_linked(owner, "renamed", mk_module(&[]), imports).unwrap()
+    };
+    let first = load(&mut r, a, "api");
+    let other = load(&mut r, b, "api");
+    assert!(r.contexts[&a.0].packages.is_none());
+    assert!(r.package_assemblies(a, "renamed").is_empty());
+    assert_eq!(r.package_assemblies(a, "api"), [first]);
+    let extra = load(&mut r, a, "extra");
+    let second = load(&mut r, a, "api");
+    assert_eq!(r.package_assemblies(a, "api"), [first, second]);
+    assert_eq!(r.package_assemblies(a, "extra"), [extra]);
+    assert_eq!(r.contexts[&a.0].packages.as_ref().unwrap().by_name.len(), 2);
+    r.clear_package_index(a);
+    assert!(r.contexts[&a.0].packages.is_none());
+    assert_eq!(r.package_assemblies(a, "api"), [first, second]);
+    assert_eq!(r.context_assemblies(a), [first, extra, second]);
+    r.unload(a);
+    assert!(r.package_assemblies(a, "api").is_empty());
+    assert!(r.contexts[&a.0].packages.is_none());
+    assert_eq!(r.reclaim(&r.liveness_snapshot(), &HashSet::new()).0, 1);
+    assert_eq!(r.package_assemblies(b, "api"), [other]);
+}
+
+#[test]
 fn unload_root_is_rejected() {
     let mut r = ContextRegistry::new();
     assert_eq!(r.unload(ContextId::ROOT), UnloadOutcome::RootRejected);
@@ -170,6 +201,22 @@ fn snapshot_preserves_empty_context_handles_and_late_unloads_across_sweeps() {
 }
 
 #[test]
+fn publication_rechecks_the_dependency_after_resolver_reentry() {
+    use crate::metadata::private_imports::{PrivateImports, SharedTarget};
+    let mut registry = ContextRegistry::new();
+    let owner = registry.create_collectible("owner");
+    let client = registry.create_collectible("client");
+    let assembly = registry.load_into(owner, "library", mk_module(&["Demo.Lib"])).unwrap();
+    let module = registry.assembly_module(assembly).unwrap();
+    let mut imports = PrivateImports::default();
+    imports.bind("library.zpkg".into(), SharedTarget { assembly, module }, crate::object::Value::Null);
+    registry.unload(owner);
+    assert!(matches!(registry.load_linked(client, "entry", mk_module(&[]), imports),
+        Err(super::ContextLoadError::Inactive)));
+    assert!(registry.context_assemblies(client).is_empty());
+}
+
+#[test]
 fn repeated_unload_releases_private_metadata_but_keeps_the_live_sibling() {
     let mut registry = ContextRegistry::new();
     let sibling = registry.create_collectible("sibling");
@@ -262,7 +309,7 @@ fn reclaim_considers_only_contexts_unloading_when_marking_finished() {
         (pending, active)
     };
     let reclaimer = loader.context_reclaimer(Arc::new(|_, _| {}));
-    let marked = reclaimer.snapshot();
+    let marked = reclaimer.snapshot(&|_| false);
 
     let (new_context, new_assembly) = {
         let mut registry = loader.context_registry.lock();
@@ -282,11 +329,51 @@ fn reclaim_considers_only_contexts_unloading_when_marking_finished() {
         assert_eq!(registry.assembly_types(new_assembly).len(), 1);
     }
 
-    reclaimer.snapshot().reclaim();
+    reclaimer.snapshot(&|_| false).reclaim();
     let registry = loader.context_registry.lock();
     assert_eq!(registry.context_state(active), Some(ContextState::Reclaimed));
     assert_eq!(registry.context_state(new_context), Some(ContextState::Reclaimed));
     assert!(registry.assembly_types(new_assembly).is_empty());
+}
+
+#[test]
+fn losing_the_last_managed_handle_does_not_request_unload() {
+    use crate::gc::{GcConfig, GcMode, Heap};
+
+    for mode in [GcMode::GenerationalMarkSweep, GcMode::StwMarkSweep] {
+        let heap = Heap::new(GcConfig { mode, ..Default::default() });
+        let loader = crate::loader::LoaderState::new(Arc::new(crate::pal::fs::MemoryFs::new()));
+        heap.set_context_reclaimer(loader.context_reclaimer(Arc::new(|_, _| {})));
+        let (ctx, module, ty) = {
+            let mut registry = loader.context_registry.lock();
+            let ctx = registry.create_collectible("plugin");
+            let aid = registry.load_into(ctx, "dep", mk_module(&["Demo.A"])).unwrap();
+            let module = Arc::downgrade(&registry.assembly_module(aid).unwrap());
+            let ty = Arc::downgrade(&registry.assembly_types(aid)[0]);
+            (ctx, module, ty)
+        };
+        let handle = heap.alloc_object(
+            dummy_type_desc("Std.Runtime.AssemblyLoadContext"), vec![], NativeData::LoadContextHandle(ctx),
+        );
+        let weak = heap.make_weak(&handle).unwrap();
+        heap.collect_full();
+        assert!(heap.upgrade_weak(&weak).is_none());
+
+        // Exercise the reclaim path as well as the no-pending-unloads fast path.
+        let sibling = loader.context_registry.lock().create_collectible("sibling");
+        assert_eq!(loader.context_registry.lock().unload(sibling), UnloadOutcome::Marked);
+        heap.collect_full();
+        {
+            let mut registry = loader.context_registry.lock();
+            assert_eq!(registry.context_state(sibling), Some(ContextState::Reclaimed));
+            assert_eq!(registry.context_state(ctx), Some(ContextState::Active));
+            assert!(module.upgrade().is_some() && ty.upgrade().is_some());
+            assert_eq!(registry.unload(ctx), UnloadOutcome::Marked);
+        }
+        heap.collect_full();
+        assert_eq!(loader.context_registry.lock().context_state(ctx), Some(ContextState::Reclaimed));
+        assert!(module.upgrade().is_none() && ty.upgrade().is_none());
+    }
 }
 
 #[test]
@@ -510,4 +597,417 @@ fn unload_releases_snapshot_capacity_with_a_pinned_sibling() {
     let sizes = [next.unloading.capacity(), next.asm_to_ctx.capacity(), next.td_to_ctx.capacity()];
     assert!(sizes.iter().all(|&n| n < 1024), "retained capacities: {sizes:?}");
     assert_eq!(registry.reclaim(&next, &HashSet::new()).0, 1);
+}
+
+#[test]
+fn collectible_instance_descriptor_pin_ends_after_the_last_borrower() {
+    use crate::gc::Heap;
+    for incremental in [false, true] {
+        let heap = Heap::default();
+        let loader = crate::loader::LoaderState::new(Arc::new(crate::pal::fs::MemoryFs::new()));
+        heap.set_context_reclaimer(loader.context_reclaimer(Arc::new(|_, _| {})));
+        let (ctx, module, ty) = {
+            let mut registry = loader.context_registry.lock();
+            let ctx = registry.create_collectible("plugin");
+            let aid = registry.load_into(ctx, "dep", mk_module(&["Demo.A"])).unwrap();
+            let module = Arc::downgrade(&registry.assembly_module(aid).unwrap());
+            let ty = Arc::downgrade(&registry.assembly_types(aid)[0]);
+            (ctx, module, ty)
+        };
+        let collect = || {
+            if incremental {
+                for _ in 0..1024 {
+                    if heap.run_major_slice_for_test(1) { return; }
+                }
+                panic!("major collection did not finish");
+            }
+            heap.collect_full();
+        };
+        let instance = heap.alloc_object(ty.upgrade().unwrap(), vec![], NativeData::None);
+        let pin = heap.pin_root(instance);
+        loader.context_registry.lock().unload(ctx);
+        collect();
+        assert!(module.upgrade().is_some() && ty.upgrade().is_some());
+        heap.unpin_root(pin);
+        collect();
+        assert!(module.upgrade().is_none() && ty.upgrade().is_none());
+    }
+}
+
+#[test]
+fn instance_allocated_between_sweep_slices_protects_its_descriptor() {
+    use crate::gc::{GcMode, Heap};
+    let heap = Heap::default();
+    heap.set_mode(GcMode::GenerationalMarkSweep);
+    heap.set_nursery_bytes_for_test(1 << 40);
+    let loader = crate::loader::LoaderState::new(Arc::new(crate::pal::fs::MemoryFs::new()));
+    heap.set_context_reclaimer(loader.context_reclaimer(Arc::new(|_, _| {})));
+    let garbage = dummy_type_desc("Garbage");
+    let _keep = heap.pin_root(heap.alloc_object(garbage.clone(), vec![], NativeData::None));
+    for _ in 0..12_000 {
+        heap.alloc_object(garbage.clone(), vec![], NativeData::None);
+    }
+    let (ctx, ty) = {
+        let mut registry = loader.context_registry.lock();
+        let ctx = registry.create_collectible("plugin");
+        let aid = registry.load_into(ctx, "dep", mk_module(&["Demo.A"])).unwrap();
+        registry.unload(ctx);
+        (ctx, Arc::downgrade(&registry.assembly_types(aid)[0]))
+    };
+    for _ in 0..1024 {
+        if heap.major_cycle_sweeping_for_test() { break; }
+        assert!(!heap.run_major_slice_for_test(1));
+    }
+    assert!(heap.major_cycle_sweeping_for_test());
+    let instance = heap.alloc_object(ty.upgrade().unwrap(), vec![], NativeData::None);
+    let pin = heap.pin_root(instance);
+    assert!(heap.finish_major_cycle_for_test());
+    assert_eq!(loader.context_registry.lock().context_state(ctx), Some(ContextState::Unloading));
+    assert!(ty.upgrade().is_some());
+    heap.unpin_root(pin);
+    heap.collect_full();
+    assert_eq!(loader.context_registry.lock().context_state(ctx), Some(ContextState::Reclaimed));
+    assert!(ty.upgrade().is_none());
+}
+
+#[test]
+fn repeated_unload_drops_registry_entries_without_reusing_ids() {
+    let mut r = ContextRegistry::new();
+    for i in 1..=4096 {
+        let cid = r.create_collectible("scan");
+        let aid = r.load_into(cid, "plugin", mk_module(&["Plugin.Item"])).unwrap();
+        assert_eq!((cid.0, aid.0), (i, i));
+        assert_eq!(r.unload(cid), UnloadOutcome::Marked);
+        assert_eq!(r.reclaim(&r.liveness_snapshot(), &HashSet::new()).0, 1);
+        assert_eq!(r.context_state(cid), Some(ContextState::Reclaimed));
+        assert_eq!(r.unload(cid), UnloadOutcome::AlreadyUnloading);
+        assert!(r.context_name(cid).is_none() && r.assembly_name(aid).is_none());
+        assert_eq!((r.contexts.len(), r.assemblies.len()), (1, 1));
+    }
+    assert_eq!(r.context_state(ContextId(4097)), None);
+}
+
+#[test]
+fn diagnostics_only_observe_retaining_edges_from_the_last_sweep() {
+    let heap = crate::gc::Heap::default();
+    let loader = crate::loader::LoaderState::new(Arc::new(crate::pal::fs::MemoryFs::new()));
+    heap.set_context_reclaimer(loader.context_reclaimer(Arc::new(|_, _| {})));
+    let id = loader.context_registry.lock().create_collectible("observed");
+    let report = || loader.context_registry.lock().diagnostics(id);
+    assert_eq!(report(), "Active");
+    let handle = heap.alloc_object(dummy_type_desc("Context"), vec![], NativeData::LoadContextHandle(id));
+    let pin = heap.pin_root(handle);
+    loader.context_registry.lock().unload(id);
+    assert_eq!(report(), "Unloading");
+    heap.collect_full();
+    assert!(report().contains("Context=1"));
+    heap.unpin_root(pin);
+    heap.collect_full();
+    assert_eq!(report(), "Reclaimed");
+}
+
+#[cfg(feature = "interp")]
+#[test]
+fn private_execution_plans_release_module_only_after_explicit_unload() {
+    let ctx = crate::vm::VmContext::with_module(mk_module(&[]));
+    ctx.loader().install_lazy_loader(None, 0);
+    let mut module = mk_module(&[]);
+    module.func_index.insert("Ping".into(), 0);
+    module.functions.push(stub_function("Ping"));
+    let assembly = ctx.loader().load_reflection_fixture(module);
+    let context = ctx.loader().assembly_context(assembly).unwrap();
+    let module = ctx.loader().assembly_module(assembly).unwrap();
+    let weak = Arc::downgrade(&module);
+    ctx.core().exec().engines.invoke_private(&ctx, assembly, &module, 0, &[]).unwrap();
+    drop(module);
+    ctx.heap().collect_full();
+    assert!(weak.upgrade().is_some());
+    assert_eq!(ctx.loader().context_diagnostics(context), "Active");
+    ctx.loader().unload_context(context);
+    ctx.heap().collect_full();
+    assert!(weak.upgrade().is_none());
+}
+
+#[cfg(feature = "interp")]
+#[test]
+fn private_initializer_failure_is_local_and_released_with_the_assembly() {
+    let name = "Demo.A.$cctor";
+    let fixture = |include_body| {
+        let mut module = with_private_static();
+        Arc::make_mut(module.type_registry.get_mut("Demo.A").unwrap()).cold_mut().cctor_func = Some(name.into());
+        if include_body {
+            module.func_index.insert(name.into(), 0);
+            module.functions.push(stub_function(name));
+        }
+        module
+    };
+    let ctx = crate::vm::VmContext::with_module(fixture(true));
+    ctx.loader().install_lazy_loader(None, 0);
+    let broken = ctx.loader().load_reflection_fixture(fixture(false));
+    let working = ctx.loader().load_reflection_fixture(fixture(true));
+    let failed = ctx.loader().assembly_module(broken).unwrap();
+    let sibling = ctx.loader().assembly_module(working).unwrap();
+    let weak = Arc::downgrade(&failed);
+    let init = ctx.initialization();
+    assert!(init.ensure_private_init(&failed, "Demo.A").is_err());
+    assert!(init.ensure_private_init(&sibling, "Demo.A").is_ok());
+    assert!(init.ensure_private_init(&failed, "Demo.A").is_err());
+    assert!(!ctx.core().runtime().cctors.is_done("Demo.A"));
+    let context = ctx.loader().assembly_context(broken).unwrap();
+    drop(failed);
+    ctx.heap().collect_full();
+    assert!(weak.upgrade().is_some());
+    ctx.loader().unload_context(context);
+    ctx.heap().collect_full();
+    assert!(weak.upgrade().is_none());
+    assert!(init.ensure_private_init(&sibling, "Demo.A").is_ok());
+}
+
+fn with_private_static() -> Module {
+    let mut module = mk_module(&["Demo.A"]);
+    let ty = Arc::make_mut(module.type_registry.get_mut("Demo.A").unwrap());
+    ty.cold_mut().static_fields = vec![crate::zpkg::ir::FieldDesc {
+        name: "Saved".into(), type_tag: "object".into(), attributes: Box::new([]), visibility: 0,
+    }].into_boxed_slice();
+    module
+}
+
+#[test]
+fn private_generic_statics_require_complete_concrete_arguments() {
+    let mut module = mk_module(&[]);
+    for (name, arity) in [
+        ("Demo.Box", 1),
+        ("Demo.Box<T>", 1),
+        ("Demo.Box<Demo.List<T>>", 1),
+        ("Demo.Pair<int>", 2),
+        ("Demo.Box<Demo.List<int>>", 1),
+    ] {
+        let mut td = with_private_static().type_registry.remove("Demo.A").unwrap();
+        let desc = Arc::make_mut(&mut td);
+        desc.name = name.into();
+        let cold = desc.cold_mut();
+        cold.type_params = ["T".to_string(), "U".to_string()][..arity].into();
+        cold.type_args = crate::object::TypeArgs::intern(&crate::object::type_args_from_name(name));
+        cold.cctor_func = Some(format!("{name}.$cctor").into());
+        module.type_registry.insert(name.into(), td);
+    }
+    module.prepare_private_statics(AssemblyId(1));
+    let private = module.private.as_ref().unwrap();
+    let (_, registry) = private.initializers.as_ref().unwrap();
+    assert_eq!(registry.registered_count(), 1);
+    for name in module.type_registry.keys() {
+        assert_eq!(private.read(&format!("{name}.Saved")).is_some(), name == "Demo.Box<Demo.List<int>>");
+    }
+}
+
+#[test]
+fn private_static_cycle_needs_an_external_owner_in_both_major_collectors() {
+    use crate::object::Value;
+    for incremental in [false, true] {
+        let heap = crate::gc::Heap::default();
+        let loader = crate::loader::LoaderState::new(Arc::new(crate::pal::fs::MemoryFs::new()));
+        heap.set_context_reclaimer(loader.context_reclaimer(Arc::new(|_, _| {})));
+        let make = || {
+            let mut registry = loader.context_registry.lock();
+            let id = registry.create_collectible("same");
+            let aid = registry.load_into(id, "dep", with_private_static()).unwrap();
+            let module = registry.assembly_module(aid).unwrap();
+            let obj = heap.alloc_object(module.type_registry["Demo.A"].clone(), vec![], NativeData::None);
+            (id, module, obj)
+        };
+        let (a, first, x) = make();
+        let (b, second, y) = make();
+        let wx = heap.make_weak(&x).unwrap();
+        let wy = heap.make_weak(&y).unwrap();
+        let fields = first.private.as_ref().unwrap();
+        assert!(matches!(fields.read("Demo.A.Saved"), Some(Value::Null)));
+        assert!(!fields.write("Demo.A.Saved", Value::I64(1)));
+        assert!(fields.write("Demo.A.Saved", heap.alloc_array(vec![y])));
+        assert!(second.private.as_ref().unwrap().write("Demo.A.Saved", x));
+        let collect = || {
+            if incremental {
+                for _ in 0..1024 {
+                    if heap.run_major_slice_for_test(1) { return; }
+                }
+                panic!("major collection did not finish");
+            }
+            heap.collect_full();
+        };
+        loader.context_registry.lock().unload(b);
+        collect();
+        assert!(heap.upgrade_weak(&wx).is_some() && heap.upgrade_weak(&wy).is_some());
+        let pin = heap.pin_root(x);
+        loader.context_registry.lock().unload(a);
+        collect();
+        assert!(heap.upgrade_weak(&wy).is_some());
+        assert!(matches!(fields.read("Demo.A.Saved"), Some(Value::Array(_))));
+        heap.unpin_root(pin);
+        collect();
+        assert!(heap.upgrade_weak(&wx).is_none() && heap.upgrade_weak(&wy).is_none());
+        assert!(matches!(fields.read("Demo.A.Saved"), Some(Value::Null)));
+        let registry = loader.context_registry.lock();
+        for id in [a, b] { assert_eq!(registry.context_state(id), Some(ContextState::Reclaimed)); }
+        assert_eq!(registry.static_owners.load(Ordering::Acquire), 0);
+    }
+}
+
+#[test]
+fn private_static_minor_keeps_young_references_until_overwritten() {
+    use crate::object::Value;
+    let heap = crate::gc::Heap::default();
+    heap.set_mode(crate::gc::GcMode::GenerationalMarkSweep);
+    let loader = crate::loader::LoaderState::new(Arc::new(crate::pal::fs::MemoryFs::new()));
+    heap.set_context_reclaimer(loader.context_reclaimer(Arc::new(|_, _| {})));
+    let (id, module) = {
+        let mut registry = loader.context_registry.lock();
+        let id = registry.create_collectible("young");
+        let aid = registry.load_into(id, "dep", with_private_static()).unwrap();
+        (id, registry.assembly_module(aid).unwrap())
+    };
+    let fields = module.private.as_ref().unwrap();
+    let host = heap.alloc_object(dummy_type_desc("Host"), vec![], NativeData::None);
+    let weak = heap.make_weak(&host).unwrap();
+    assert!(fields.write("Demo.A.Saved", host));
+    heap.collect_cycles();
+    assert!(heap.upgrade_weak(&weak).is_some());
+    assert!(fields.write("Demo.A.Saved", Value::Null));
+    heap.collect_full();
+    assert!(heap.upgrade_weak(&weak).is_none());
+    assert_eq!(loader.context_registry.lock().context_state(id), Some(ContextState::Active));
+    loader.context_registry.lock().unload(id);
+    heap.collect_full();
+    assert_eq!(loader.context_registry.lock().context_state(id), Some(ContextState::Reclaimed));
+}
+
+#[test]
+fn private_static_changes_between_incremental_slices_are_observed_before_sweep() {
+    let heap = crate::gc::Heap::default();
+    let loader = crate::loader::LoaderState::new(Arc::new(crate::pal::fs::MemoryFs::new()));
+    heap.set_context_reclaimer(loader.context_reclaimer(Arc::new(|_, _| {})));
+    let (id, module) = {
+        let mut registry = loader.context_registry.lock();
+        let id = registry.create_collectible("late");
+        let aid = registry.load_into(id, "dep", with_private_static()).unwrap();
+        (id, registry.assembly_module(aid).unwrap())
+    };
+    let ty = dummy_type_desc("Host");
+    let child = heap.alloc_object(ty.clone(), vec![], NativeData::None);
+    let weak = heap.make_weak(&child).unwrap();
+    let array = heap.alloc_array(vec![child]);
+    let pin = heap.pin_root(heap.alloc_object(ty.clone(), vec![], NativeData::None));
+    for _ in 0..4096 { heap.alloc_object(ty.clone(), vec![], NativeData::None); }
+    assert!(!heap.run_major_slice_for_test(1));
+    assert!(heap.major_cycle_marking_for_test());
+    let fields = module.private.as_ref().unwrap();
+    assert!(fields.write("Demo.A.Saved", array));
+    assert!(heap.finish_major_cycle_for_test());
+    assert!(heap.upgrade_weak(&weak).is_some());
+
+    loader.context_registry.lock().unload(id);
+    for _ in 0..4096 { heap.alloc_object(ty.clone(), vec![], NativeData::None); }
+    for _ in 0..1024 {
+        if heap.major_cycle_sweeping_for_test() { break; }
+        assert!(!heap.run_major_slice_for_test(1));
+    }
+    assert!(heap.major_cycle_sweeping_for_test());
+    assert!(matches!(fields.read("Demo.A.Saved"), Some(crate::object::Value::Null)));
+    assert!(heap.finish_major_cycle_for_test());
+    assert!(heap.upgrade_weak(&weak).is_none());
+    assert_eq!(loader.context_registry.lock().context_state(id), Some(ContextState::Reclaimed));
+    heap.unpin_root(pin);
+}
+
+#[test]
+fn private_static_already_marked_targets_skip_conditional_scan() {
+    let heap = crate::gc::Heap::default();
+    let loader = crate::loader::LoaderState::new(Arc::new(crate::pal::fs::MemoryFs::new()));
+    let service = loader.context_reclaimer(Arc::new(|_, _| {}));
+    let (id, module) = {
+        let mut registry = loader.context_registry.lock();
+        let id = registry.create_collectible("fast");
+        let aid = registry.load_into(id, "dep", with_private_static()).unwrap();
+        registry.unload(id);
+        (id, registry.assembly_module(aid).unwrap())
+    };
+    let target = heap.alloc_object(dummy_type_desc("Host"), vec![], NativeData::None);
+    let pin = heap.pin_root(target);
+    let fields = module.private.as_ref().unwrap();
+    assert!(fields.write("Demo.A.Saved", target));
+    assert!(service.snapshot(&|_| false).has_conditional_roots());
+    assert!(!service.snapshot(&|_| true).has_conditional_roots());
+    heap.set_context_reclaimer(service);
+    heap.collect_full();
+    assert_eq!(loader.context_registry.lock().context_state(id), Some(ContextState::Reclaimed));
+    assert!(matches!(fields.read("Demo.A.Saved"), Some(crate::object::Value::Null)));
+    heap.unpin_root(pin);
+}
+
+#[test]
+fn private_type_owner_tracks_descriptor_until_reclaim() {
+    let mut registry = ContextRegistry::new();
+    let mut load = |label| {
+        let context = registry.create_collectible(label);
+        let module = mk_module(&["Demo.Entry"]);
+        let assembly = registry.load_into(context, "dep", module).unwrap();
+        (context, assembly, registry.assembly_types(assembly)[0].clone())
+    };
+    let (a, first, ta) = load("a");
+    let (b, second, tb) = load("b");
+    let module = Arc::downgrade(&registry.assembly_module(first).unwrap());
+    assert!(registry.private_type_owner(&dummy_type_desc("Demo.Entry")).is_none());
+    assert_eq!(registry.private_type_owner(&ta).unwrap().0, first);
+    registry.unload(a);
+    let snapshot = registry.liveness_snapshot();
+    assert_eq!(registry.reclaim(&snapshot, &HashSet::from([a])).0, 0);
+    assert_eq!(registry.private_type_owner(&ta).unwrap().0, first);
+    assert_eq!(registry.reclaim(&snapshot, &HashSet::new()).0, 1);
+    assert!(module.upgrade().is_none());
+    assert!(registry.private_type_owner(&ta).is_none());
+    assert_eq!(registry.private_type_owner(&tb).unwrap().0, second);
+    registry.unload(b);
+    assert_eq!(registry.reclaim(&registry.liveness_snapshot(), &HashSet::new()).0, 1);
+    assert!(registry.private_type_owner(&tb).is_none());
+}
+
+#[cfg(feature = "interp")]
+#[test]
+fn suspended_static_frame_alone_keeps_private_plans_until_return() {
+    use crate::object::Value;
+    use crate::exec::outcome::ExecOutcome;
+    use crate::tasks::async_cont::{ContinuationStep, resume_continuation_step};
+    use crate::zpkg::ir::{Instruction, BuiltinInsn, Terminator};
+    let mut host = mk_module(&[]);
+    host.func_index.insert("Pause".into(), 0);
+    host.functions.push(stub_function("Pause"));
+    let ctx = crate::vm::VmContext::with_module(host);
+    ctx.loader().install_lazy_loader(None, 0);
+    let mut module = mk_module(&[]);
+    let mut function = stub_function("Pause");
+    function.ret_type = "int".into();
+    function.blocks[0].instructions = vec![
+        Instruction::ConstI64 { dst: 0, val: 42 },
+        Instruction::Builtin(Box::new(BuiltinInsn { dst: 1, name: "__async_yield".into(), args: Box::new([]) })),
+    ];
+    function.blocks[0].terminator = Terminator::Ret { reg: Some(0) };
+    function.prepare();
+    module.func_index.insert("Pause".into(), 0);
+    module.functions.push(function);
+    let assembly = ctx.loader().load_reflection_fixture(module);
+    let context = ctx.loader().assembly_context(assembly).unwrap();
+    let module = ctx.loader().assembly_module(assembly).unwrap();
+    let weak = Arc::downgrade(&module);
+    let outcome = ctx.core().exec().engines.invoke_private(&ctx, assembly, &module, 0, &[]).unwrap();
+    assert!(matches!(outcome, ExecOutcome::Suspended));
+    drop(module);
+    let (head, _) = ctx.exec().take_async_cont().unwrap();
+    let root = ctx.heap().pin_root(Value::Object(head));
+    ctx.loader().unload_context(context);
+    ctx.heap().collect_full();
+    assert!(weak.upgrade().is_some());
+    assert!(ctx.loader().context_diagnostics(context).contains("Continuation=1"));
+    let result = resume_continuation_step(&ctx, ctx.module().unwrap(), head).unwrap();
+    assert!(matches!(result, ContinuationStep::Completed(ExecOutcome::Returned(Some(Value::I64(42))))));
+    ctx.heap().unpin_root(root);
+    ctx.heap().collect_full();
+    assert!(weak.upgrade().is_none());
 }

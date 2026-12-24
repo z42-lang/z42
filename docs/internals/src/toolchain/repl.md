@@ -5,7 +5,7 @@
 > `src/toolchain/interactive/src/interactive_main.z42`（宿主主循环）、
 > `src/toolchain/interactive/repl/src/`（tty 行编辑绑定 + 键位策略）、
 > `src/compiler/z42c.pipeline/src/Contracts/IReplCompiler.z42`（编译门面）、
-> `src/compiler/z42c.pipeline/src/Session/Z42cReplCompiler.z42`（门面实现）、
+> `src/compiler/z42c.pipeline/src/Z42cReplCompiler.z42`（门面实现）、
 > `src/runtime/crates/z42-repl/`（行编辑 cdylib）、
 > `src/runtime/crates/z42-repl/src/registration.rs`（脚本描述符、每 VM 会话和通用 C 回调）、
 > `src/toolchain/launcher/src/launcher_cli.z42`（`z42 repl` 转发）。
@@ -160,7 +160,7 @@ E0401，见 §8）。成功后三件事：`IReplCompiler.ExtendWorld` 把刚编�
 不再手工探测组件路径或反射创建。SDK 装配须包含完整编译器后端；缺失组件按依赖加载错误处理。
 编译世界跨轮缓存、逐轮并入、按类型惰性 reconcile 和 E0401 回退由后端负责。
 
-`Z42.Build.IReplCompiler` 把增量世界封装成 opaque `object` 句柄，脚本层不接触后端内部世界结构。
+`Z42.Pipeline.IReplCompiler` 把增量世界封装成 opaque `object` 句柄，脚本层不接触后端内部世界结构。
 
 | 方法 | 职责 |
 |---|---|
@@ -194,7 +194,7 @@ REPL 每读一行都要回答「当前累积的输入写完了没」。早期靠
 | `1 +` | 裸 `1 +` | EOF | ✅ |
 
 所以完整性判定与求值是**两条路**，只共享 `Classifier`。探针不走 `PackageCompile`，信号也就只需要挂在
-parser 的 `DiagnosticBag` 上，不必透传到 `CompiledModuleZ` / `CompileArtifacts` / `EvalResult`。
+parser 的 `DiagnosticBag` 上，不必透传到 `CompiledModule` / `CompileArtifacts` / `EvalResult`。
 
 ### 4.2 两个标志，按入口取舍
 
@@ -471,12 +471,12 @@ park 期间它的 z42 根是冻结的，收集器可以安全扫描。Tab 补全
 | 想改什么 | 落点 |
 |---|---|
 | 加 / 改元指令 | `interactive/src/interactive_main.z42`（`.` 分支 + `_help`）；同时同步 launcher 的 `_printReplHelp` |
-| 输入怎么分类（新的声明形态） | `z42.scripting/src/Classifier.z42`（`Classify` / `_typeRefEnd`） |
-| 续读判定 | `z42.scripting/src/Completeness.z42` + parser 的置位点（`Parser.z42` 的 `_expect` / `_expectSemi` / `_errorOrIncomplete`） |
+| 输入怎么分类（新的声明形态） | `z42.scripting/src/Interactive/Classifier.z42`（`Classify` / `_typeRefEnd`） |
+| 续读判定 | `z42.scripting/src/Interactive/Completeness.z42` + parser 的置位点（`Parser.z42` 的 `_expect` / `_expectSemi` / `_errorOrIncomplete`） |
 | 每轮生成源的形状（prelude / wrapper / carry-forward） | `z42.scripting/src/Script.z42` |
-| 编译器侧的增量世界 / 回退重试 / 补全遍历 | `z42c.pipeline/src/Session/Z42cReplCompiler.z42`（改门面签名要同步 `z42c.pipeline/src/Contracts/IReplCompiler.z42`） |
+| 编译器侧的增量世界 / 回退重试 / 补全遍历 | `z42c.pipeline/src/Z42cReplCompiler.z42`（改门面签名要同步 `z42c.pipeline/src/Contracts/IReplCompiler.z42`） |
 | 键位行为 | `interactive/repl/src/ReplEditing.z42`（策略）+ `crates/z42-repl/src/editing.rs`（`parse_action` 译码）+ `lib.rs`（键绑定） |
-| 补全候选来源 | `z42.scripting/src/Completer.z42`（过滤/上下文）+ 门面三个查询方法（世界遍历） |
+| 补全候选来源 | `z42.scripting/src/Interactive/Completer.z42`（过滤/上下文）+ 门面三个查询方法（世界遍历） |
 | `z42 repl` 的旗标 | `launcher/src/launcher_cli.z42` 的 `_forwardRepl` / `_printReplHelp` |
 
 ## 相关

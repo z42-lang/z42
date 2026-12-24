@@ -1,0 +1,107 @@
+// requires-caps: threads
+namespace Z42DiagnosticsLogTasksTests;
+
+using Std.Diagnostics;
+using Std.Harness;
+using Std.IO;
+using Std.Json;
+using Std.Threading;
+
+[Test]
+void spawned_task_keeps_creation_time_fields_and_sink_after_parent_leaves_scope() {
+    var capture = new StringWriter();
+    var other = new StringWriter();
+    var released = new Semaphore(0);
+    using var tasks = Task.Scope();
+    Task child;
+    {
+        using var sink = Log.WithSink(LogSink.Json(capture));
+        using var request = Log.WithRequestId("original");
+        child = tasks.Spawn(() => {
+            if (!released.Wait(10000L)) throw new IOException("parent did not release");
+            Task.Yield();
+            Log.Error("after yield");
+        });
+    }
+    {
+        using var sink = Log.WithSink(LogSink.Json(other));
+        using var request = Log.WithRequestId("later");
+        released.Release();
+        child.Wait();
+        Log.Error("parent");
+    }
+    Assert.Equal("original", JsonValue.Parse(capture.ToString()).Get("fields").Get("request_id").AsString());
+    Assert.Equal("later", JsonValue.Parse(other.ToString()).Get("fields").Get("request_id").AsString());
+    Assert.Null(Log.RequestId);
+}
+
+void work(string id) {
+    using var request = Log.WithRequestId(id);
+    using var tasks = Task.Scope();
+    var child = tasks.Spawn(() => {
+        Task.Yield();
+        Log.Error(id, new LogFields().Add("stage", "child"));
+    });
+    Task.Yield();
+    Log.Error(id);
+    child.Wait();
+}
+
+[Test]
+void siblings_and_grandchildren_do_not_leak_ids_or_event_fields() {
+    var buffer = new StringWriter();
+    using var sink = Log.WithSink(LogSink.Json(buffer));
+    using var context = Log.WithFields(new LogFields().Add("tenant", "a"));
+    using var tasks = Task.Scope();
+    Task[] pending = new Task[12];
+    for (int i = 0; i < pending.Length; i++) {
+        string id = i.ToString();
+        pending[i] = tasks.Spawn(() => work(id));
+    }
+    Task.WhenAll(pending);
+    Assert.Null(Log.RequestId);
+    string[] lines = buffer.ToString().Split("\n");
+    Assert.Equal(25, lines.Length);
+    int[] seen = new int[12];
+    for (int i = 0; i < 24; i++) {
+        var record = JsonValue.Parse(lines[i]);
+        var fields = record.Get("fields");
+        string id = record.Get("message").AsString();
+        Assert.Equal(id, fields.Get("request_id").AsString());
+        Assert.Equal("a", fields.Get("tenant").AsString());
+        int index = Int32.Parse(id);
+        if (fields.ContainsKey("stage")) {
+            Assert.Equal("child", fields.Get("stage").AsString());
+            seen[index] += 2;
+        } else {
+            seen[index]++;
+        }
+    }
+    for (int i = 0; i < seen.Length; i++) Assert.Equal(3, seen[i]);
+}
+
+void writeOnThread(LogSink sink, string id) {
+    using var output = Log.WithSink(sink);
+    using var request = Log.WithRequestId(id);
+    for (int i = 0; i < 20; i++) Log.Error(id);
+}
+
+[Test]
+void two_threads_explicitly_share_one_serialized_sink() {
+    var writer = new StringWriter();
+    var sink = LogSink.Json(writer);
+    Thread first = Thread.Start(() => writeOnThread(sink, "first"));
+    Thread second = Thread.Start(() => writeOnThread(sink, "second"));
+    first.Join();
+    second.Join();
+    string[] lines = writer.ToString().Split("\n");
+    Assert.Equal(41, lines.Length);
+    int count = 0;
+    for (int i = 0; i < 40; i++) {
+        var record = JsonValue.Parse(lines[i]);
+        string id = record.Get("message").AsString();
+        Assert.Equal(id, record.Get("fields").Get("request_id").AsString());
+        if (id == "first") count++;
+    }
+    Assert.Equal(20, count);
+}

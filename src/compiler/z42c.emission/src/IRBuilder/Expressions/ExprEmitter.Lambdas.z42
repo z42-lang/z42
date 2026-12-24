@@ -1,0 +1,54 @@
+namespace Z42.Emission;
+
+using Z42.Semantics;
+using Z42.Symbols;
+using Z42.IR;
+
+public sealed partial class ExprEmitter {
+    private bool _canCallDirect(BoundLambda lam) {
+        Z42FuncType ft = lam.Type() as Z42FuncType;
+        if (ft == null || ft.IsAsync || lam.CaptureCount + lam.ParamCount > 16) { return false; }
+        for (int i = 0; i < lam.CaptureCount; i++) {
+            if (this._ctx.ToIrType(lam.Captures[i].CapType) == IrType.Ref) { return false; }
+        }
+        return true;
+    }
+
+    private TypedReg _directLambda(BoundLambda lam, TypedReg[] args, Z42Type result) {
+        string name = this._liftLambda(lam, true);
+        TypedReg[] all = args;
+        if (lam.CaptureCount > 0) {
+            all = new TypedReg[lam.CaptureCount + args.Length];
+            this._emitCapturesInto(lam, all, true);
+            Array.Copy(args, 0, all, lam.CaptureCount, args.Length);
+        }
+        TypedReg dst = this._ctx.Alloc(this._ctx.ToIrType(result));
+        this._ctx.Emit(new CallInstr(dst, name, all, all.Length));
+        return dst;
+    }
+
+    private string _liftLambda(BoundLambda lam, bool direct, string liftName = "") {
+        if (liftName == "") {
+            liftName = this._ctx.CurFnName + "__lambda_" + this._ctx.LambdaIdx.ToString();
+            this._ctx.LambdaIdx = this._ctx.LambdaIdx + 1;
+        }
+        var fe = new FunctionEmitter(this._ctx.Symbols, this._ctx.Gen);
+        fe.SeedMethodTp(this._ctx.MethodTpNames, this._ctx.MethodTpCount);
+        IrFunction lifted = fe.EmitLambdaLifted(liftName, lam, direct);
+        this._ctx.Gen.AddLifted(lifted);
+        return liftName;
+    }
+
+    internal TypedReg _emitLambda(BoundLambda lam, string localName = "") {
+        string liftName = this._liftLambda(lam, false, localName);
+        TypedReg dst = this._ctx.Alloc(this._ctx.ToIrType(lam.Type()));
+        if (lam.CaptureCount == 0) {
+            this._ctx.Emit(new LoadFnInstr(dst, liftName));
+            return dst;
+        }
+        TypedReg[] caps = new TypedReg[lam.CaptureCount];
+        this._emitCapturesInto(lam, caps, false);
+        this._ctx.Emit(new MkClosInstr(dst, liftName, caps, lam.CaptureCount));
+        return dst;
+    }
+}

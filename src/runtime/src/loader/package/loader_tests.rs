@@ -276,6 +276,7 @@ fn lazy_registration_rechecks_a_published_child_when_its_base_changes() {
             import_namespaces: Vec::new(),
             impl_pairs: Vec::new(),
             package_name: None,
+            package_version: None,
             content_id: None,
         }).unwrap();
     };

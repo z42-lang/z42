@@ -73,3 +73,5 @@ JIT 通过 `ThreadExecState` 交接异常。原生回调在返回宿主前固定
 `mod.rs` 汇总 call、stack 与 ops；`ops/convert.rs` 与同目录的 `convert_tests.rs` 保存转换桥接与测试；纯标量算术/比较/除余/位运算规则单一归属于 `crates/z42-abi/src/scalar.rs`。
 
 栈分配开关由门面构造时提供的每 VM 策略决定。Rust 辅助函数 `exec::stack_alloc::stack_alloc_enabled` 与 `stats_enabled` 显式接收 `&VmContext`；worker 复用 Core 的策略，执行层不解析配置字符串。
+
+`call/stack_alloc.rs` 的数组槽同时保存元素类型和解析后的存储模式。初始化与 `ops/object/array.rs` 的下标写入共用 `ArrayMode::stored_value`，保持栈数组和堆数组的整数读回结果一致。

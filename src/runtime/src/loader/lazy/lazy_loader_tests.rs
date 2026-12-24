@@ -364,6 +364,7 @@ fn ll_inmem_program(
         import_namespaces: vec![],
         impl_pairs: vec![],
         package_name: pkg.map(str::to_string),
+        package_version: None,
         content_id: None,
     }
 }

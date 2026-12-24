@@ -1,0 +1,112 @@
+namespace Z42.Semantics;
+
+using Z42.Syntax;
+using Z42.Symbols;
+
+public sealed partial class ExprTyper {
+    // fix-generic-operator-constraint-dispatch：型参 `paramName` 的 where 约束里，哪个接口声明了
+    // `opMethod`（`op_Add` / `op_Subtract` / …）。查不到返回 null（调用方回落既有算术表判据）。
+    //
+    // bind-self-param-and-constraint-members Part A：`opMethod` 从来就只是个**方法名**——本函数
+    // 对「运算符」没有任何特殊处理 ⇒ 直接提升为 `internal`，给 `MemberResolver` 的**型参收者**分支
+    // 复用（`T a where T : IEq; a.Same(b)`）。名字改成中性的 `_constraintIfaceMethod`。
+    //
+    // 两个约束来源，都必须查：
+    //   - 方法体内的型参成员查找使用当前声明的 where 子句。
+    //   - **类级** `class Calc<T> where T : INumber<T>` —— 经 SymbolTable.ClassConstraints 取
+    //     ConstraintSet（键须走 ClassConstraintKey：按短名查会让同短名的泛型类互相串味）。
+    internal MethodSymbol _constraintIfaceMethod(TypeEnv env, string paramName, string opMethod) {
+        IfaceMethodHit hit = this._constraintIfaceHit(env, paramName, opMethod);
+        if (hit == null) { return null; }
+        return hit.Sym;
+    }
+
+    // 同上，连**归属接口**一起给（fix-interface-overload-dispatch：调用点按它发接口槽键）。
+    internal IfaceMethodHit _constraintIfaceHit(TypeEnv env, string paramName, string opMethod) {
+        MethodDecl md = this._tc._curMethodDecl;
+        if (md != null) {
+            int w = 0;
+            while (w < md.WhereCount) {
+                WhereClause wc = md.Wheres[w];
+                if (wc.TypeParam == paramName) {
+                    int k = 0;
+                    while (k < wc.Count) {
+                        WhereConstraint con = wc.Constraints[k];
+                        if (con.IsType && (con.Type is NamedType)) {
+                            IfaceMethodHit hit = this._ifaceMethodClosure(env, (con.Type as NamedType).Name, opMethod);
+                            if (hit != null) { return hit; }
+                        }
+                        k = k + 1;
+                    }
+                }
+                w = w + 1;
+            }
+        }
+        string cls = env.CurrentClass();
+        if (cls != "") {
+            // 当前类声明在本 CU 的 ns（`ScopeNs`）。arity 必须是**类级**型参数（TypeParamCount 是类级+方法级合并后的扁平数）。
+            string ckey = env.Symbols.ClassConstraintKey(env.Symbols.ScopeNs, cls, env.ClassTypeParamCount);
+            if (env.Symbols.HasConstraints(ckey)) {
+                ConstraintSet cs = env.Symbols.GetConstraints(ckey);
+                int pi = cs.IndexOf(paramName);
+                if (pi >= 0) {
+                    ConstraintBundle b = cs.Bundles[pi];
+                    int i = 0;
+                    while (i < b.InterfaceCount) {
+                        IfaceMethodHit hit = this._ifaceMethodClosure(env, b.InterfaceNames[i], opMethod);
+                        if (hit != null) { return hit; }
+                        i = i + 1;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    // feat/delegate-constraint-members：型参的**基类约束**解析（`where TD : SomeClass` /
+    // `where TD : Delegate`）。两个来源与 `_constraintIfaceHit` 同构：方法级 WhereClause 现读
+    //（只认可解析为**类**的 NamedType——接口走 `_constraintIfaceHit`、函数类型约束解析不成类）
+    // + 类级 ConstraintSet 的 HasBaseClass。无基类约束返回 null。
+    internal Z42ClassType _constraintBaseClass(TypeEnv env, string paramName) {
+        MethodDecl md = this._tc._curMethodDecl;
+        if (md != null) {
+            int w = 0;
+            while (w < md.WhereCount) {
+                WhereClause wc = md.Wheres[w];
+                if (wc.TypeParam == paramName) {
+                    int k = 0;
+                    while (k < wc.Count) {
+                        WhereConstraint con = wc.Constraints[k];
+                        if (con.IsType && (con.Type is NamedType)) {
+                            Z42ClassType ct = env.Symbols.GetClass((con.Type as NamedType).Name);
+                            if (ct != null) { return ct; }
+                        }
+                        k = k + 1;
+                    }
+                }
+                w = w + 1;
+            }
+        }
+        string cls = env.CurrentClass();
+        if (cls != "") {
+            string ckey = env.Symbols.ClassConstraintKey(env.Symbols.ScopeNs, cls, env.ClassTypeParamCount);
+            if (env.Symbols.HasConstraints(ckey)) {
+                ConstraintSet cs = env.Symbols.GetConstraints(ckey);
+                int pi = cs.IndexOf(paramName);
+                if (pi >= 0 && cs.Bundles[pi].HasBaseClass) {
+                    var bound = cs.Bundles[pi].BaseClassType;
+                    var instance = bound as Z42InstantiatedType;
+                    return instance == null ? bound as Z42ClassType : instance.Def;
+                }
+            }
+        }
+        return null;
+    }
+
+    // 接口（含其父接口闭包）是否声明了 `opMethod`。遍历收敛到 `InterfaceClosure`——
+    // 成员解析那条路径要的是同一份闭包语义，两处各写一份必然漂移。
+    private IfaceMethodHit _ifaceMethodClosure(TypeEnv env, string ifaceName, string opMethod) {
+        if (env.Symbols == null || !env.Symbols.HasInterface(ifaceName)) { return null; }
+        return InterfaceClosure.Find(env.Symbols, env.Symbols.GetInterface(ifaceName), opMethod);
+    }
+}

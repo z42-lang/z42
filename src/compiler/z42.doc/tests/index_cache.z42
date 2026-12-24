@@ -1,0 +1,56 @@
+namespace Z42DocIndexCacheTests;
+
+using Std.Harness;
+using Std.IO;
+using Z42.Doc;
+
+[Test]
+void test_cache_field_escapes() {
+    Assert.Equal("无转义😀", IndexCache.Unesc("无转义😀"));
+    Assert.Equal("甲\t乙\n😀\\尾", IndexCache.Unesc("甲\\t乙\\n😀\\\\尾"));
+    Assert.Equal("\\n\n\t", IndexCache.Unesc("\\\\n\\n\\t"));
+    Assert.Equal("a?b\\", IndexCache.Unesc("a\\?b\\"));
+    Assert.Equal("end\\", IndexCache.Unesc("end\\"));
+}
+
+[Test]
+void test_cache_rewrite_keeps_prefix_suffix_and_package() {
+    string root = Directory.CreateTempDir("z42doc-cache");
+    try {
+        string cache = Path.Join(root, "index.idx");
+        SourceFile[] files = new SourceFile[3];
+        for (int i = 0; i < files.Length; i++) {
+            string id = "C" + i.ToString();
+            string file = id + ".z42";
+            files[i] = new SourceFile(Path.Join(root, file), file, "demo");
+            File.WriteAllText(files[i].Abs, "/// 甲😀\n/// 乙\npublic class " + id + " {}\n");
+        }
+        IndexCache.Build(root, files, cache);
+        string original = File.ReadAllText(cache);
+        var warm = IndexCache.Build(root, files, cache);
+        Assert.Equal(original, File.ReadAllText(cache));
+        Assert.Equal(3, warm.Count());
+        Assert.Equal("甲😀\n乙", warm.At(0).Doc);
+
+        File.WriteAllText(files[1].Abs, "public class Updated {}\n");
+        var mixed = IndexCache.Build(root, files, cache);
+        Assert.Equal(3, mixed.Count());
+        Assert.Equal("C0", mixed.At(0).Name);
+        Assert.Equal("Updated", mixed.At(1).Name);
+        Assert.Equal("C2", mixed.At(2).Name);
+        string rewritten = File.ReadAllText(cache);
+        File.Delete(cache);
+        IndexCache.Build(root, files, cache);
+        Assert.Equal(rewritten, File.ReadAllText(cache));
+
+        files[1].Pkg = "other";
+        var fresh = IndexCache.Build(root, files, "");
+        Assert.Equal("other", fresh.At(1).Pkg);
+        Assert.Equal(rewritten, File.ReadAllText(cache));
+        Assert.Equal("other", IndexCache.Build(root, files, cache).At(1).Pkg);
+        IndexCache.Build(root, new SourceFile[0], cache);
+        Assert.Equal(IndexCache.Header + "\t" + root + "\n", File.ReadAllText(cache));
+    } finally {
+        Directory.Delete(root, true);
+    }
+}

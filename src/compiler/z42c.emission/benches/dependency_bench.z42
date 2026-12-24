@@ -1,0 +1,50 @@
+namespace DependencyBench;
+
+using Std.Harness;
+using Z42.Emission;
+using Z42.Semantics;
+using Z42.Symbols;
+
+FrontEndResult MakeModel(int count) {
+    var front = FrontEnd.Check("", "deps.z42", null);
+    var used = front.Tc.UsedNs;
+    used.Active = true;
+    for (int i = 0; i < count; i++) {
+        string name = "Read" + i.ToString();
+        front.Model.Symbols.NoteFuncOrigin(name, "Tools", "test.tools");
+        if (i % 2 == 0) { used.NoteDep("Tools#test.tools#Tools." + name); }
+        var call = BoundCall.Free(name, new BoundExpr[0], 0, null, null);
+        call.FreeNs = "Tools";
+        call.FreeImported = true;
+        front.Model.AddBody(name, new BoundExprStmt(call, null));
+    }
+    used.Active = false;
+    return front;
+}
+
+void Measure(Bencher b, int count) {
+    var front = MakeModel(count);
+    Assert.Equal(count, CuCompile.DepRefsOf(front.Tc, front.Model).Length);
+    b.iter(() => { GC.KeepAlive(CuCompile.DepRefsOf(front.Tc, front.Model)); });
+}
+
+[Benchmark]
+void bench_merge_four_deps(Bencher b) { Measure(b, 4); }
+
+[Benchmark]
+void bench_merge_512_deps(Bencher b) { Measure(b, 512); }
+
+[Benchmark]
+void bench_record_repeated_deps(Bencher b) {
+    string[] entries = new string[512];
+    for (int i = 0; i < entries.Length; i++) {
+        entries[i] = "Tools#test.tools#Tools.Read" + i.ToString();
+    }
+    b.iter(() => {
+        var used = new NsUseRecorder();
+        for (int pass = 0; pass < 3; pass++) {
+            foreach (string entry in entries) { used.NoteDep(entry); }
+        }
+        GC.KeepAlive(used.DepCount);
+    });
+}

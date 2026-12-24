@@ -2,54 +2,19 @@ namespace Z42Xtask;
 
 using Std.Threading;
 
-// Each worker owns a result slot; only the queue cursor is shared. Reporting and
-// --bless stay on the caller's ordered path, never on a worker's console.
+// Sessions own distinct slots. The caller reports in input order and sets jobs=1 for --bless.
 ExampleRunResult[] _runExampleSessions(string[] consoles, int jobs, Func<string, ExampleRunResult> run) {
     if (jobs < 0) { throw new ArgumentException("negative example jobs"); }
-    if (jobs == 0) { jobs = OperatingSystem.CpuCount(); }
-    if (jobs < 1) { jobs = 1; }
-    if (jobs > consoles.Length) { jobs = consoles.Length; }
     ExampleRunResult[] results = new ExampleRunResult[consoles.Length];
-    if (jobs == 1) {
-        for (int i = 0; i < consoles.Length; i = i + 1) { results[i] = _runExampleSession(consoles[i], run); }
-        return results;
-    }
-    var next = new _ExampleCursor();
-    Thread[] workers = new Thread[jobs];
-    int started = 0;
-    try {
-        for (int i = 0; i < jobs; i = i + 1) {
-            workers[i] = Thread.Start(() => {
-                while (true) {
-                    int index = next.Next();
-                    if (index >= consoles.Length) { break; }
-                    results[index] = _runExampleSession(consoles[index], run);
-                }
-            });
-            started = started + 1;
-        }
-    } finally {
-        string error = "";
-        for (int i = 0; i < started; i = i + 1) {
-            try { workers[i].Join(); } catch (Exception e) { error = error + e.Message + "\n"; }
-        }
-        if (error.Length > 0) { throw new Exception(error); }
-    }
+    Parallel.ForThreads(0, consoles.Length, (int i) => {
+        results[i] = _runExampleSession(consoles[i], run);
+    }, jobs);
     return results;
-}
-
-class _ExampleCursor {
-    private Mutex<int> _value = new Mutex<int>(0);
-    public int Next() {
-        return this._value.Update((int cur) => (cur + 1, cur));
-    }
 }
 
 ExampleRunResult _runExampleSession(string path, Func<string, ExampleRunResult> run) {
     try { return run(path); }
     catch (Exception e) {
-        var failed = new ExampleRunResult(); failed.Failed = true;
-        failed.Diagnostics = "    ✗ " + path + ": " + e.Message + "\n";
-        return failed;
+        return new ExampleRunResult(ExampleOutcome.Failed("    ✗ " + path + ": " + e.Message + "\n"));
     }
 }

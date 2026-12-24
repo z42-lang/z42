@@ -6,6 +6,7 @@
 //!
 //! `JsonValue.ParseStream` 读到 EOF 后整体解析。大型文档可用 [`JsonTokenReader`] 顺序
 //! 读取严格 UTF-8 JSON，逐个处理键和标量，跳过不需要的子树。解析失败时抛第一个错误。
+//! 顶层数组可用 `JsonSerializer.DeserializeArray<T>` 逐项绑定并回调，后续错误不会撤销已交付的结果。
 //! [`JsonTokenWriter`] 逐个写入词元，可在文档完成前输出部分字节。用 `Finish` 验证文档
 //! 完整并刷新流，出错后丢弃写入器。流由调用方关闭。需要先准备完整文档再写出时，
 //! 使用 `JsonValue.WriteTo` 或 `JsonSerializer.SerializeTo`。
@@ -340,6 +341,14 @@ public class JsonValue {
         }
     }
 
+    /// 按插入顺序遍历键值对。创建时固定条目数，覆盖已有键会更新视图中的值。
+    ///
+    /// 可用 `foreach (var (key, value) in node.Entries())` 解构，非对象抛 `JsonException`。
+    public JsonEntries Entries() {
+        if (!this.IsObject()) { throw new JsonException("Entries() on non-object value (" + this.KindName() + ")"); }
+        return new JsonEntries(this, this._objectCount);
+    }
+
     /// 对象的全部键，按插入顺序；非 object kind 抛 `JsonException`。
     public string[] Keys() {
         if (this._kind != 6) {
@@ -397,5 +406,47 @@ public class JsonValue {
         }
         this._arrayItems[this._arrayCount] = v;
         this._arrayCount = this._arrayCount + 1;
+    }
+}
+
+/// JSON 键值对的只读视图。持有原值树，新增键不进入已有视图。
+public struct JsonEntries {
+    private int _index;
+    private JsonValue _owner;
+    private int _count;
+
+    internal JsonEntries(JsonValue owner, int count) {
+        this._owner = owner;
+        this._index = -1;
+        this._count = count;
+    }
+
+    /// 创建视图时的条目数。
+    public int Count { get { return this._count; } }
+
+    /// 按创建视图时的插入顺序读取键值对。
+    public KeyValuePair<string, JsonValue> this[int index] {
+        get {
+            if (index < 0 || index >= this._count) { throw new ArgumentOutOfRangeException("index"); }
+            return new KeyValuePair<string, JsonValue>(this._owner._objectKeys[index], this._owner._objectValues[index]);
+        }
+    }
+
+    /// 从第一项之前开始新的遍历。
+    public JsonEntries GetEnumerator() { return new JsonEntries(this._owner, this._count); }
+
+    /// 前进一项，耗尽后返回 false。
+    public bool MoveNext() {
+        if (this._index < this._count) { this._index++; }
+        return this._index < this._count;
+    }
+
+    /// 当前键值对。定位到首项前或遍历结束后读取会抛出异常。
+    public KeyValuePair<string, JsonValue> Current {
+        get {
+            int index = this._index;
+            if (index < 0 || index >= this._count) { throw new InvalidOperationException("No current entry"); }
+            return new KeyValuePair<string, JsonValue>(this._owner._objectKeys[index], this._owner._objectValues[index]);
+        }
     }
 }

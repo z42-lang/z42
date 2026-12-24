@@ -1,0 +1,207 @@
+namespace Z42cPipelinePkgCompileTests;
+using Std.Harness;
+using Std.IO;
+using Std.Reflection;
+
+class ResolutionProbe {
+    public int Calls;
+    public Assembly Loaded;
+    public IDisposable Token;
+}
+
+StaticPair _routeAssembly(string path) {
+    var source = AssemblyLoadContext.CreateCollectible("requester");
+    var target = AssemblyLoadContext.CreateCollectible("shared");
+    var probe = new ResolutionProbe();
+    try {
+        var first = source.SubscribeResolving((requester, file) => {
+            Assert.Equal(source.Id, requester.Id);
+            Assert.Equal(path, file);
+            probe.Calls = probe.Calls + 1;
+            return null;
+        });
+        probe.Token = source.SubscribeResolving((requester, file) => {
+            Assert.Equal(1, probe.Calls);
+            probe.Token.Dispose();
+            probe.Loaded = target.LoadFromPath(file);
+            return probe.Loaded;
+        });
+        var last = source.SubscribeResolving((requester, file) => {
+            probe.Calls = probe.Calls + 10;
+            return null;
+        });
+        var bypass = target.SubscribeResolving((requester, file) => {
+            probe.Calls = probe.Calls + 100;
+            return null;
+        });
+        source.ClearCaches();
+        Assembly redirected = source.Load(path);
+        Assert.True(Object.ReferenceEquals(probe.Loaded, redirected));
+        Assert.Equal(target.Id, redirected.LoadContext.Id);
+        Assert.Equal(0, source.GetAssemblies().Length);
+        Assert.Equal(1, target.GetAssemblies().Length);
+        Assert.Equal(1, probe.Calls);
+        first.Dispose();
+        first.Dispose();
+        Assembly local = source.Load(path);
+        Assert.Equal(source.Id, local.LoadContext.Id);
+        Assert.Equal(11, probe.Calls);
+        last.Dispose();
+        var reuse = local.LoadContext.SubscribeResolving((requester, file) => probe.Loaded);
+        Assert.True(Object.ReferenceEquals(redirected, source.Load("alias")));
+        Assert.Equal(1, source.GetAssemblies().Length);
+        Assert.Equal(1, target.GetAssemblies().Length);
+        target.Unload();
+        bool rejected = false;
+        try { source.Load("alias"); }
+        catch (InvalidOperationException ex) { rejected = true; }
+        Assert.True(rejected);
+        var pair = new StaticPair();
+        pair.First = source.Id;
+        pair.Second = target.Id;
+        return pair;
+    } finally {
+        source.Unload();
+        target.Unload();
+    }
+}
+
+[Test]
+void test_assembly_resolution() {
+    Assert.True(Object.ReferenceEquals(AssemblyLoadContext.Default(), AssemblyLoadContext.Default()));
+    string dir = File.CreateTempDir("assembly-resolution");
+    try {
+        StaticPair pair = _routeAssembly(_privatePackage(dir, "routed", "namespace Route; public class Entry {}"));
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.First));
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.Second));
+    } finally { Directory.Delete(dir, true); }
+}
+
+[Test]
+void test_name_resolution_guards() {
+    var context = AssemblyLoadContext.CreateCollectible("named");
+    try {
+        var token = context.SubscribeResolving((requester, file) => {
+            Assert.Equal("demo.api.zpkg", file);
+            return requester.Load(file);
+        });
+        bool invalid = false;
+        try { context.LoadFromAssemblyName("../demo.api"); }
+        catch (ArgumentException ex) { invalid = true; }
+        Assert.True(invalid);
+        bool cycle = false;
+        try { context.LoadFromAssemblyName("demo.api"); }
+        catch (InvalidOperationException ex) { cycle = ex.Message.Contains("Recursive"); }
+        Assert.True(cycle);
+        token.Dispose();
+        var stop = context.SubscribeResolving((requester, file) => {
+            requester.Unload();
+            return null;
+        });
+        bool stopped = false;
+        try { context.LoadFromAssemblyName("demo.api"); }
+        catch (InvalidOperationException ex) { stopped = ex.Message.Contains("unloading"); }
+        Assert.True(stopped);
+        stop.Dispose();
+    } finally { context.Unload(); }
+}
+
+[Test]
+void test_resolution_cycle() {
+    var a = AssemblyLoadContext.CreateCollectible("a");
+    var b = AssemblyLoadContext.CreateCollectible("b");
+    try {
+        var forward = a.SubscribeResolving((requester, file) => b.Load(file));
+        var backward = b.SubscribeResolving((requester, file) => a.Load(file));
+        bool rejected = false;
+        try { a.Load("loop"); }
+        catch (InvalidOperationException ex) { rejected = ex.Message.Contains("Recursive"); }
+        Assert.True(rejected);
+        backward.Dispose();
+        var existing = b.SubscribeResolving((requester, file) => typeof(string).Assembly);
+        Assert.Equal(AssemblyLoadContext.Default().Id, a.Load("loop").LoadContext.Id);
+        Assert.Equal(0, a.GetAssemblies().Length);
+        Assert.Equal(0, b.GetAssemblies().Length);
+    } finally {
+        a.Unload();
+        b.Unload();
+    }
+}
+
+[Test]
+void test_resolution_unload_during_callback() {
+    var context = AssemblyLoadContext.CreateCollectible("stopping");
+    try {
+        var token = context.SubscribeResolving((requester, file) => {
+            requester.Unload();
+            return typeof(string).Assembly;
+        });
+        bool rejected = false;
+        try { context.Load("stop"); }
+        catch (InvalidOperationException ex) { rejected = true; }
+        Assert.True(rejected);
+        token.Dispose();
+        bool late = false;
+        try { context.SubscribeResolving((requester, file) => typeof(string).Assembly); }
+        catch (InvalidOperationException ex) { late = true; }
+        Assert.True(late);
+    } finally { context.Unload(); }
+}
+
+class ResolutionLifetime {
+    public IDisposable Token;
+    public WeakHandle Capture;
+}
+
+ResolutionLifetime _observeResolver(AssemblyLoadContext context) {
+    var result = new ResolutionLifetime();
+    var probe = new ResolutionProbe();
+    result.Capture = WeakHandle.MakeWeak(probe);
+    result.Token = context.SubscribeResolving((requester, file) => probe.Loaded);
+    return result;
+}
+
+bool _resolverAlive(ResolutionLifetime observation) {
+    return WeakHandle.Upgrade(observation.Capture) != null;
+}
+
+[Test]
+void test_resolver_lifetime() {
+    var root = AssemblyLoadContext.Default();
+    ResolutionLifetime permanent = _observeResolver(root);
+    try {
+        GC.ForceCollect();
+        Assert.True(_resolverAlive(permanent));
+    } finally { permanent.Token.Dispose(); }
+    GC.ForceCollect();
+    Assert.False(_resolverAlive(permanent));
+    var context = AssemblyLoadContext.CreateCollectible("temporary");
+    ResolutionLifetime temporary = _observeResolver(context);
+    context.Unload();
+    GC.ForceCollect();
+    Assert.False(_resolverAlive(temporary));
+    temporary.Token.Dispose();
+}
+
+[Test]
+void test_resolution_retry_and_stale_subscription() {
+    var context = AssemblyLoadContext.CreateCollectible("retry");
+    try {
+        var stale = context.SubscribeResolving((requester, file) => {
+            if (file == "retry.zpkg") { throw new ArgumentException("resolver failed"); }
+            return null;
+        });
+        bool failed = false;
+        try { context.Load("retry.zpkg"); }
+        catch (ArgumentException ex) { failed = ex.Message.Contains("resolver failed"); }
+        Assert.True(failed);
+        stale.Dispose();
+
+        Assembly expected = typeof(string).Assembly;
+        var current = context.SubscribeResolving((requester, file) => expected);
+        stale.Dispose();
+        Assert.True(Object.ReferenceEquals(expected, context.Load("retry.zpkg")));
+        current.Dispose();
+    } finally { context.Unload(); }
+}

@@ -6,6 +6,7 @@ using Std.IO;
 ///
 /// 帧头布局（网络字节序）：FIN/RSV/opcode、MASK + 7 位长度，必要时扩展长度（16/64 位），
 /// 客户端出站必须带掩码（MASK=1），服务端出站不得带掩码；7 位长度 0-125 内联，126/127 走扩展长度。
+/// @hidden
 public static class _FrameCodec {
 
     // ── Opcodes (RFC 6455 §5.2) ──────────────────────────────────────────
@@ -216,6 +217,7 @@ public static class _FrameCodec {
 }
 
 /// 解码后的入站帧视图（内部），由 _FrameCodec.ReadFrame 返回。
+/// @hidden
 public class _DecodedFrame {
     /// FIN 位：`true` 表示消息末帧。
     public bool   Fin;

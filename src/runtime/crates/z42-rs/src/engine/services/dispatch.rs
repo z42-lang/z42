@@ -104,6 +104,8 @@ pub struct DispatchService {
         out_ir: *mut *const IrFunction,
     ) -> ComponentStatus,
     /// Bind a direct call site by name (checks arity, loads defining package, writes site IC).
+    /// UNAVAILABLE with a non-null function denotes a foreign private plan.
+    /// Pass it to invoke_cold_call with the caller module, never cache its id.
     pub bind_callee: unsafe extern "C" fn(
         thread: ThreadHandle,
         module: ModuleHandle,

@@ -1,0 +1,90 @@
+namespace Z42.Emission;
+
+using Std.Collections;
+using Z42.IR;
+using Z42.Symbols;
+using Z42.Syntax;
+
+public sealed partial class ClassDescBuilder {
+    // 保留声明顺序。实例字段和静态字段独立编号，计算属性的用户标注归入类型。
+    private IrAttrRef[] _classFields(IrClassDesc cd, ClassDecl c, Z42ClassType owner, IrAttrRef[] attrs) {
+        List<IrAttrRef> combined = null;
+        for (int i = 0; i < c.MemberCount; i++) {
+            Decl raw = c.Members[i];
+            Decl member = DeclFacts._unwrap(raw);
+            if (member is FieldDecl field) {
+                this._declaredField(cd, c, owner, field, raw);
+            } else if (member is PropertyDecl property) {
+                string backing = FieldSymbol.BackingNameFor(property);
+                if (backing != "") {
+                    this._autoPropertyField(cd, c, owner, property, raw, backing);
+                    continue;
+                }
+                if (Mod.Has(property.ModFlags, Mod.Extern) || !(raw is AttributedDecl)) { continue; }
+                if (combined == null) {
+                    combined = new List<IrAttrRef>();
+                    if (attrs != null) { combined.AddRange(attrs); }
+                }
+                this._computedPropertyAttrs(combined, property.Name, raw as AttributedDecl);
+            }
+        }
+        return combined == null ? attrs : combined.ToArray();
+    }
+
+    private void _declaredField(IrClassDesc cd, ClassDecl c, Z42ClassType owner, FieldDecl field, Decl raw) {
+        FieldSymbol symbol = owner.Fields.Get(field.Name) as FieldSymbol;
+        if (symbol != null && symbol.IsConst) { return; }
+        // 普通字段保留源拼写。var 需要写入推断类型的限定名，供跨包解析。
+        string typeName = this._typeFieldName(field.Type, c.TypeParams);
+        if (symbol != null && field.Type is NamedType nt && nt.Name == "var"
+                && !(symbol.FieldType is Z42UnknownType)) {
+            typeName = SigTypeNames.OfResolved(symbol.FieldType);
+        }
+        string storage = this._noteUnionFieldStorage(owner, symbol);
+        bool isStatic = symbol != null && symbol.IsStatic;
+        if (storage != "") { typeName = storage; }
+        else if (symbol != null && !isStatic) {
+            typeName = this._embeddedFieldStorage(LayoutKey.Of(symbol.StorageType != null ? symbol.StorageType : symbol.FieldType), typeName);
+        }
+        var attrs = this._withFieldMarks(this._attrRefs(raw), field.Type, symbol, storage);
+        ClassDescBuilder._appendField(cd, isStatic, field.Name, typeName, DeclFacts._visCode(field.ModFlags, 1), attrs);
+    }
+
+    private void _autoPropertyField(IrClassDesc cd, ClassDecl c, Z42ClassType owner,
+                                    PropertyDecl property, Decl raw, string name) {
+        FieldSymbol symbol = owner.Fields.Get(property.Name) as FieldSymbol;
+        var marks = this._withFieldMarks(this._attrRefs(raw), property.Type, symbol);
+        bool isStatic = Mod.Has(property.ModFlags, Mod.Static);
+        string typeName = this._typeFieldName(property.Type, c.TypeParams);
+        string storage = this._noteUnionFieldStorage(owner, symbol);
+        if (storage != "") { typeName = storage; }
+        else if (!isStatic && symbol != null) {
+            typeName = this._embeddedFieldStorage(LayoutKey.Of(symbol.FieldType), typeName);
+        }
+        // 访问器的可见性独立于后备字段。反射通过私有字段读取自动属性的标注。
+        ClassDescBuilder._appendField(cd, isStatic, name, typeName, 1, marks);
+    }
+
+    private static void _appendField(IrClassDesc cd, bool isStatic, string name, string typeName,
+                                     int visibility, IrAttrRef[] attrs) {
+        IrFieldDesc[] fields = isStatic ? cd.StaticFields : cd.Fields;
+        int count = isStatic ? cd.StaticFieldCount : cd.FieldCount;
+        if (count == fields.Length) {
+            var bigger = new IrFieldDesc[fields.Length * 2];
+            Array.Copy(fields, bigger, count);
+            fields = bigger;
+        }
+        var desc = new IrFieldDesc(name, typeName);
+        desc.Attrs = attrs;
+        desc.AttrCount = attrs.Length;
+        desc.Visibility = visibility;
+        fields[count] = desc;
+        if (isStatic) {
+            cd.StaticFields = fields;
+            cd.StaticFieldCount = count + 1;
+        } else {
+            cd.Fields = fields;
+            cd.FieldCount = count + 1;
+        }
+    }
+}

@@ -3,14 +3,14 @@
 //! `Std.IO` 提供统一的异步字节流抽象（Stream / MemoryStream / FileStream / BufferedStream）、字符读写器
 //! （TextReader / TextWriter / StringReader / StringWriter / StreamReader / StreamWriter）、子进程执行
 //! （Process / ProcessHandle / Stdio）与终端 ANSI 着色（Ansi）；`Std.IO.Binary` 提供带显式字节序的
-//! 二进制数值读写（BinaryReader / BinaryWriter）。
+//! 二进制数值读写（BinaryReader / BinaryWriter）。`Std.IO.Csv` 提供 CSV / TSV 记录读写。
 //!
 //! 纯内存实现（`MemoryStream` / `StringReader` / `StringWriter`）在快路径上零挂起直接返回；
 //! 真实 I/O 实现（`FileStream` / `NetworkStream` 等）在并发任务中自动协作式挂起，不阻塞工作线程。
 //!
 //! ## 不支持
 //!
-//! - StreamReader 固定有限缓冲预读，不可与底层裸读交替；只支持严格 UTF-8，不探测 BOM。
+//! - StreamReader 固定有限缓冲预读，不可与底层裸读交替。默认按 UTF-8 解码，BOM 探测需显式开启。
 //! - 没有超时旋钮：ReadTimeout / WriteTimeout 不存在。
 //! - BinaryReader / BinaryWriter 没有无符号读写，也没有 Close() / Dispose()，生命周期归底层 Stream。
 //! - 子进程不经 shell，Timeout 只管 Run()，Stdio.ToFile 不能用于 stdin。
@@ -103,19 +103,34 @@ public class Stream : IDisposable {
 
     /// 读到 EOF 为止，返回精确长度的新 byte[]（内部按 4 KB 分块累积）。
     public byte[] ReadAllBytes() {
+        return this.ReadAllBytes(Int32.MaxValue);
+    }
+
+    /// 读到 EOF 为止，最多返回 `maxBytes` 字节，超限抛 `IOException`。
+    ///
+    /// 上限须非负。为区分恰好读完和超限，最多从当前流多读一个字节，不回退位置。
+    public byte[] ReadAllBytes(int maxBytes) {
         if (!this.CanRead()) {
             throw new NotSupportedException("ReadAllBytes: stream not readable");
         }
-        byte[] buf = new byte[4096];
-        int    total = 0;
-        // 累积到可增长缓冲（2 倍几何增长）。
-        byte[] acc = new byte[4096];
+        if (maxBytes < 0) {
+            throw new ArgumentException("ReadAllBytes: maxBytes must be non-negative");
+        }
+        int capacity = maxBytes < 4096 ? maxBytes : 4096;
+        byte[] buf = new byte[capacity > 0 ? capacity : 1];
+        byte[] acc = new byte[capacity];
+        int total = 0;
         while (true) {
-            int n = this.Read(buf, 0, buf.Length);
+            int remaining = maxBytes - total;
+            int request = remaining < buf.Length ? remaining + 1 : buf.Length;
+            int n = this.Read(buf, 0, request);
             if (n <= 0) { break; }
+            if (n > remaining) {
+                throw new IOException("ReadAllBytes: input exceeds " + maxBytes.ToString() + " bytes");
+            }
             if (total + n > acc.Length) {
-                int newCap = acc.Length * 2;
-                while (newCap < total + n) { newCap = newCap * 2; }
+                // 每次至多增加一块，翻倍已足够。先比较再乘，避免接近 int 上限时溢出。
+                int newCap = acc.Length > maxBytes / 2 ? maxBytes : acc.Length * 2;
                 byte[] grown = new byte[newCap];
                 Array.CopyRange(acc, 0, grown, 0, total);
                 acc = grown;
@@ -146,16 +161,36 @@ public class Stream : IDisposable {
             throw new ArgumentException("ReadExactly count must be non-negative");
         }
         byte[] result = new byte[count];
+        this._readExactly(result, 0, count);
+        return result;
+    }
+
+    /// 从 `offset` 开始填满 `buffer` 的 `count` 个字节，短读时继续读取。
+    ///
+    /// 无效区间抛 `ArgumentException`。提前结束抛 `EndOfStreamException`，已读部分保留。
+    public void ReadExactly(byte[] buffer, int offset, int count) {
+        if (!this.CanRead()) {
+            throw new NotSupportedException("ReadExactly: stream not readable");
+        }
+        if (buffer == null) {
+            throw new ArgumentNullException("ReadExactly: buffer is null");
+        }
+        if (offset < 0 || count < 0 || offset > buffer.Length - count) {
+            throw new ArgumentException("ReadExactly: offset / count out of range");
+        }
+        this._readExactly(buffer, offset, count);
+    }
+
+    private void _readExactly(byte[] buffer, int offset, int count) {
         int total = 0;
         while (total < count) {
-            int n = this.Read(result, total, count - total);
+            int n = this.Read(buffer, offset + total, count - total);
             if (n <= 0) {
                 throw new EndOfStreamException("ReadExactly: unexpected EOF after "
                     + total.ToString() + " of " + count.ToString() + " bytes");
             }
             total = total + n;
         }
-        return result;
     }
 
     /// 把剩余内容全部灌入 dest（默认 4 KB 中转缓冲），两端都不关闭。

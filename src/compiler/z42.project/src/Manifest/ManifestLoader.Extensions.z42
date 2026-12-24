@@ -1,0 +1,144 @@
+namespace Z42.Project;
+
+using Std.Toml;
+using Std.Collections;
+
+public static partial class ManifestLoader {
+    // ── [native.<name>]（add-native-dep-config / add-precompiled-native）───────
+    // 每个子表头 `[native.<name>]` 声明本包携带的一个私有 native 库。取逻辑名 + 可选 `dir`
+    // （add-precompiled-native：预编译库基目录，相对 manifest；无 hooks 时消费方从
+    // <dir>/<rid>/<prefix><name><suffix> 复制）。键按名稳定排序发射（加载顺序确定性规则：禁依赖
+    // TOML/容器碰巧序）。文件名/落点由消费方按平台派生 <prefix><name><suffix>，z42.project 不解析文件。
+    private static void _parseNative(TomlValue root, ProjectManifest pm) {
+        TomlValue n = null;
+        if (!root.TryGet("native", ref n)) { return; }
+        string[] keys = n.Keys();
+        // 选择排序（稳定名序）
+        int a = 0;
+        while (a < keys.Length) {
+            int min = a; int b = a + 1;
+            while (b < keys.Length) { if (keys[b].CompareTo(keys[min]) < 0) { min = b; } b = b + 1; }
+            if (min != a) { string t = keys[a]; keys[a] = keys[min]; keys[min] = t; }
+            a = a + 1;
+        }
+        NativeSpec[] arr = new NativeSpec[keys.Length];
+        int i = 0;
+        while (i < keys.Length) {
+            var sub = n.Get(keys[i]);
+            string dir = "";
+            sub.TryGetValue<string>("dir", ref dir);
+            arr[i] = new NativeSpec(keys[i], dir);
+            i = i + 1;
+        }
+        pm.Natives = arr; pm.NativeCount = keys.Length;
+    }
+
+    // ── [plugins] ─────────────────────────────────────────────────────────────
+    private static void _parsePlugins(TomlValue root, ProjectManifest pm) {
+        TomlValue plugins = null;
+        if (!root.TryGet("plugins", ref plugins)) { return; }
+        var active = new List<DepEntry>();
+        var disabled = new List<string>();
+        TomlValue exports = null;
+        foreach (string key in plugins.Keys()) {
+            var directive = ManifestLoader._pluginDirective(key, plugins.Get(key));
+            if (directive is PluginDirective.Load(entry)) { active.Add(entry); }
+            else if (directive is PluginDirective.Disable(name)) { disabled.Add(name); }
+            else if (directive is PluginDirective.Exports(table)) { exports = table; }
+        }
+        pm.Plugins = active.ToArray();
+        pm.PluginCount = pm.Plugins.Length;
+        pm.PluginDisables = disabled.ToArray();
+        pm.PluginDisableCount = pm.PluginDisables.Length;
+        // 先解析显式引用，保持错误报告的顺序。导出条目只作用于消费方。
+        if (exports != null) {
+            pm.PluginExports = ManifestLoader._dependencyTable(exports, true);
+            pm.PluginExportCount = pm.PluginExports.Length;
+        }
+    }
+
+    private static PluginDirective _pluginDirective(string name, TomlValue value) {
+        if (name == "export") { return PluginDirective.Exports(value); }
+        if (value.IsBool()) {
+            if (value.AsBool()) { return PluginDirective.Ignore; }
+            return PluginDirective.Disable(name);
+        }
+        DepEntry entry = ManifestLoader._dependency(name, value, false);
+        bool grant = false;
+        value.TryGetValue<bool>("internal", ref grant);
+        entry.Internal = grant;
+        TomlValue inc = null;
+        TomlValue exc = null;
+        entry.Include = value.TryGet("include", ref inc) ? ManifestLoader._strArray(inc) : new string[0];
+        entry.Exclude = value.TryGet("exclude", ref exc) ? ManifestLoader._strArray(exc) : new string[0];
+        entry.IncludeCount = entry.Include.Length;
+        entry.ExcludeCount = entry.Exclude.Length;
+        return PluginDirective.Load(entry);
+    }
+
+    // ── [lints]（attribute-handler-registry PR3b）─────────────────────────────
+    // `[lints]` 段：逐规则 severity 覆盖（`Z9002 = "warning"` / `"webgen.*" = "none"`）+ 特殊布尔
+    // `warnings_as_errors = true`。前者搬为中性 name/severity 串对（z42.project 不解释规则/级别语义），
+    // 后者拎成独立 bool。消费方（z42c 的 LintConfig）做 EnabledByDefault + 覆盖 + 通配 + WAE 决策。
+    private static void _parseLints(TomlValue root, ProjectManifest pm) {
+        TomlValue o = null;
+        if (!root.TryGet("lints", ref o)) { return; }
+        string[] keys = o.Keys();
+        string[] names = new string[keys.Length];   // 逐规则键（可含通配 `pkg.*`）
+        string[] sevs  = new string[keys.Length];   // 对应 severity 串（"warning"/"error"/"none"/…）
+        int n = 0;
+        bool wae = false;   // `warnings_as_errors`
+        int i = 0;
+        while (i < keys.Length) {
+            TomlValue v = o.Get(keys[i]);
+            if (keys[i] == "warnings_as_errors") {
+                if (v.IsBool()) { wae = v.AsBool(); }
+            } else if (v.IsString()) {   // 非串值不是 severity：ManifestKeys 审计报错，这里跳过
+                names[n] = keys[i];
+                sevs[n]  = v.AsString();
+                n = n + 1;
+            }
+            i = i + 1;
+        }
+        pm.LintNames = names; pm.LintSeverities = sevs; pm.LintCount = n;
+        pm.LintWarningsAsErrors = wae;
+    }
+
+    // ── [optimize] ───────────────────────────────────────────────────────────
+    // `[optimize]` 段逐项 bool（`inline = true` / `const-fold = false` …）→ 中性 name/value 对。
+    // z42.project 不映射到编译器 Opt 位（避免耦合）；消费方（z42c.driver）按名映射（add-compiler-inlining，
+    // 消费侧受两-nightly 纪律：本解析随 nightly 发布后 driver 才消费）。
+    private static void _parseOptimize(TomlValue root, ProjectManifest pm) {
+        TomlValue o = null;
+        if (!root.TryGet("optimize", ref o)) { return; }
+        string[] keys = o.Keys();
+        string[] names = new string[keys.Length];
+        bool[]   vals  = new bool[keys.Length];
+        int i = 0;
+        while (i < keys.Length) {
+            names[i] = keys[i];
+            vals[i]  = o.Get(keys[i]).AsBool();
+            i = i + 1;
+        }
+        pm.OptimizeNames = names; pm.OptimizeValues = vals; pm.OptimizeCount = keys.Length;
+    }
+
+    // ── [syntax] ─────────────────────────────────────────────────────────────
+    // `[syntax]` 段逐项 bool（`control_flow = false` / `pattern_match = true` …）→ 中性 name/value 对。
+    // z42.project 不认识特性名的语义（避免与 `LanguageFeatures` 的名单耦合）；消费方
+    // （z42c.pipeline 的 `ManifestKnobs.Resolve`）喂给 `LanguageFeatures`，**未知名在那里报错**。
+    private static void _parseSyntax(TomlValue root, ProjectManifest pm) {
+        TomlValue sy = null;
+        if (!root.TryGet("syntax", ref sy)) { return; }
+        string[] keys = sy.Keys();
+        string[] names = new string[keys.Length];
+        bool[]   vals  = new bool[keys.Length];
+        int i = 0;
+        while (i < keys.Length) {
+            names[i] = keys[i];
+            vals[i]  = sy.Get(keys[i]).AsBool();
+            i = i + 1;
+        }
+        pm.SyntaxNames = names; pm.SyntaxValues = vals; pm.SyntaxCount = keys.Length;
+    }
+}

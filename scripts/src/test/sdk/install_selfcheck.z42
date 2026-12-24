@@ -210,13 +210,7 @@ int _testPackagesInstall() {
         _gateAssert(!File.Exists(Path.Join(pkgDir, Path.Join("libs", m + ".zpkg"))), m + " NOT in shipped libs/");
     }
 
-    // 🔴 **workload 包一个都不许出现在 shipped `libs/`**。
-    //
-    // workload 清单的 `dist_dir` 指向 stdlib flat（为了让 launcher 的名字依赖解析得到），flat 里因此有
-    // `z42.workload.*`。`libs/` 是用户面的标准库表面，workload 不属于那里。
-    //
-    // 按**前缀**判而不是列四个名字：下一个 workload 加进来时这门自动管得住它
-    // （列名字的门只在有人想起来改它时才成立 —— 那正是「靠约定」）。
+    // workload 是 launcher 的私有依赖，不进入 SDK 的公共标准库目录。
     foreach (var f in Directory.Enumerate(Path.Join(pkgDir, "libs"))) {
         _gateAssert(!f.StartsWith("z42.workload."), "no workload zpkg in shipped libs/ (" + f + ")");
     }

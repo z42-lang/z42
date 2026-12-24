@@ -5,7 +5,7 @@ namespace Z42cPipelineLineLintTests;
 
 using Z42.Pipeline;     // PackageCompile / CompileInputs / LineLint
 using Z42.Analyzers;    // LintConfig
-using Z42.Emission;     // IrDump / CompiledModuleZ
+using Z42.Emission;     // IrDump / CompiledModule
 using Std.Text;         // StringBuilder（长 fixture 源构造）
 using Std.Harness;
 
@@ -57,7 +57,7 @@ LintConfig _cfg(string key, string sev) {
 bool _cmsHasCode(CompileArtifacts art, string code) {
     int i = 0;
     while (i < art.CmCount) {
-        CompiledModuleZ cm = art.Cms[i];
+        CompiledModule cm = art.Cms[i];
         int di = 0;
         while (di < cm.DiagCount) {
             if (cm.DiagMsgs()[di].Contains(code)) { return true; }

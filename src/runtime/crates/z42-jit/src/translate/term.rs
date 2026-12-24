@@ -19,7 +19,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let flags = MemFlagsData::trusted();
                 let ret_off = self.layout.jit_frame_ret_offset;
                 if self.promoted.get(reg as usize).copied().unwrap_or(false) {
-                    let v = self.builder.use_var(Variable::from_u32(reg));
+                    let v = read_promoted(self.builder, reg);
                     let tag = if self.reg_types.get(reg as usize).copied() == Some(IrType::F64) {
                         TAG_F64
                     } else {
@@ -164,6 +164,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                             self.builder.ins().iconst(types::I64, 0),
                         )
                     };
+                    // The last executed index is at most len - 1. Keep
+                    // signed 32-bit wraparound on the checked path.
+                    if bce.body_idx != bce.latch_idx && self.reg_types[bce.idx_reg as usize] == IrType::I32 {
+                        let safe = self.builder.ins().icmp_imm_s(
+                            IntCC::UnsignedLessThanOrEqual, bound_len, i32::MAX as i64,
+                        );
+                        ok = self.builder.ins().band(ok, safe);
+                    }
                     for &extra_arr in active_extra {
                         if let Some((_, elen, ewidth)) = self.lookup_hoisted_array(extra_arr) {
                             let req_w = bce
@@ -196,12 +204,11 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         .map(|(b, _)| b.idx_reg)
                         .or_else(|| (true_idx == self.block_idx).then_some(self.unit_step_safepoint_reg).flatten());
                     if let Some(idx_reg) = batch_reg {
-                        let idx_val = if self.is_promoted(idx_reg) {
-                            self.builder.use_var(Variable::from_u32(idx_reg))
-                        } else {
-                            let idx_addr = reg_addr(self.builder, self.regs_base, idx_reg);
-                            load_payload_i64(self.builder, idx_addr)
-                        };
+                        // The poll uses only the low six bits of the counter.
+                        let idx_val = load_int_as(
+                            self.builder, self.cache, self.promoted, self.regs_base, idx_reg,
+                            native_i32(self.cache, self.promoted, idx_reg),
+                        );
                         emit_bce_safepoint_check_to(
                             self.builder,
                             self.layout,
@@ -228,12 +235,11 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         .then_some(self.unit_step_safepoint_reg)
                         .flatten();
                     if let Some(idx_reg) = batch_reg {
-                        let idx_val = if self.is_promoted(idx_reg) {
-                            self.builder.use_var(Variable::from_u32(idx_reg))
-                        } else {
-                            let idx_addr = reg_addr(self.builder, self.regs_base, idx_reg);
-                            load_payload_i64(self.builder, idx_addr)
-                        };
+                        // The poll uses only the low six bits of the counter.
+                        let idx_val = load_int_as(
+                            self.builder, self.cache, self.promoted, self.regs_base, idx_reg,
+                            native_i32(self.cache, self.promoted, idx_reg),
+                        );
                         emit_bce_safepoint_check_to(
                             self.builder,
                             self.layout,
@@ -327,7 +333,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
         let orig: Vec<cranelift_codegen::ir::Value> = live_written
             .iter()
-            .map(|&r| self.builder.use_var(Variable::from_u32(r)))
+            .map(|&r| read_promoted(self.builder, r))
             .collect();
         let mut t_env: Vec<(u32, cranelift_codegen::ir::Value)> =
             Vec::with_capacity(then_slice.len());
@@ -345,7 +351,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             let vf = lookup_env(&f_env, r).unwrap_or(orig[i]);
             if vt != vf {
                 let selected = self.builder.ins().select(cond_val, vt, vf);
-                self.builder.def_var(Variable::from_u32(r), selected);
+                write_promoted(self.builder, self.reg_types, r, selected);
             }
         }
 
@@ -591,7 +597,7 @@ fn read_env(
     env: &[(u32, cranelift_codegen::ir::Value)],
     r: u32,
 ) -> cranelift_codegen::ir::Value {
-    lookup_env(env, r).unwrap_or_else(|| builder.use_var(Variable::from_u32(r)))
+    lookup_env(env, r).unwrap_or_else(|| read_promoted(builder, r))
 }
 
 fn write_env(
@@ -614,6 +620,10 @@ fn eval_select_insn(
     env: &mut Vec<(u32, cranelift_codegen::ir::Value)>,
     ins: &IrInsn,
 ) {
+    let write_result = |builder: &mut FunctionBuilder, env: &mut Vec<_>, dst, value| {
+        let v = if is_typed(rt, dst, IrType::I32) { sign_extend_int32(builder, value) } else { value };
+        write_env(env, dst, v);
+    };
     match *ins {
         IrInsn::ConstI32 { dst, val } => {
             let v = builder.ins().iconst(types::I64, val as i64);
@@ -638,12 +648,12 @@ fn eval_select_insn(
             } else {
                 builder.ins().ineg(s)
             };
-            write_env(env, dst, v);
+            write_result(builder, env, dst, v);
         }
         IrInsn::BitNot { dst, src } => {
             let s = read_env(builder, env, src);
             let v = builder.ins().bnot(s);
-            write_env(env, dst, v);
+            write_result(builder, env, dst, v);
         }
         IrInsn::Add { dst, a, b } => {
             let va = read_env(builder, env, a);
@@ -653,7 +663,7 @@ fn eval_select_insn(
             } else {
                 builder.ins().iadd(va, vb)
             };
-            write_env(env, dst, v);
+            write_result(builder, env, dst, v);
         }
         IrInsn::Sub { dst, a, b } => {
             let va = read_env(builder, env, a);
@@ -663,7 +673,7 @@ fn eval_select_insn(
             } else {
                 builder.ins().isub(va, vb)
             };
-            write_env(env, dst, v);
+            write_result(builder, env, dst, v);
         }
         IrInsn::Mul { dst, a, b } => {
             let va = read_env(builder, env, a);
@@ -673,25 +683,25 @@ fn eval_select_insn(
             } else {
                 builder.ins().imul(va, vb)
             };
-            write_env(env, dst, v);
+            write_result(builder, env, dst, v);
         }
         IrInsn::BitAnd { dst, a, b } => {
             let va = read_env(builder, env, a);
             let vb = read_env(builder, env, b);
             let v = builder.ins().band(va, vb);
-            write_env(env, dst, v);
+            write_result(builder, env, dst, v);
         }
         IrInsn::BitOr { dst, a, b } => {
             let va = read_env(builder, env, a);
             let vb = read_env(builder, env, b);
             let v = builder.ins().bor(va, vb);
-            write_env(env, dst, v);
+            write_result(builder, env, dst, v);
         }
         IrInsn::BitXor { dst, a, b } => {
             let va = read_env(builder, env, a);
             let vb = read_env(builder, env, b);
             let v = builder.ins().bxor(va, vb);
-            write_env(env, dst, v);
+            write_result(builder, env, dst, v);
         }
         _ => {}
     }

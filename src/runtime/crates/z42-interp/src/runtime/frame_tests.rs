@@ -359,3 +359,35 @@ fn enter_nested_pushes_inline_and_falls_back_at_bounds() {
     }
 }
 
+#[test]
+fn forwarded_prefix_and_heap_fallback_leave_a_null_tail() {
+    let args = [
+        AbiValue::from_i64(1),
+        AbiValue::from_i64(2),
+        AbiValue::from_i64(3),
+    ];
+    for need in [5, INLINE_REG_CAP + 1] {
+        for count in [2, 3] {
+            InterpFrame::with_regs(
+                || None,
+                Some(AbiValue::from_i64(9)),
+                &args,
+                &[0, 1, 2][..count],
+                need as u32,
+                AbiOpaqueSpan::EMPTY,
+                |frame| {
+                    frame.sync_native_regs();
+                    let regs = frame.regs();
+                    assert_eq!(regs[0].payload, 9);
+                    for i in 0..count {
+                        assert_eq!(regs[i + 1].payload, args[i].payload);
+                    }
+                    assert!(regs[count + 1..]
+                        .iter()
+                        .all(|r| r.tag == AbiValue::NULL.tag));
+                },
+            )
+            .unwrap();
+        }
+    }
+}

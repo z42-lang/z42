@@ -12,8 +12,8 @@ public sealed class IncrPrep {
     public IncrFilePlan       Plan;
     public CompilationUnit[]  Cus;
     public IrModule[]         Cached;
-    public NameListZ[]        Idents;
-    public NameSurfacesZ[]    Surfaces;   // fresh 行的名字级声明面（WriteMetas 消费）；其余 null
+    public NameList[]        Idents;
+    public NameSurfaces[]    Surfaces;   // fresh 行的名字级声明面（WriteMetas 消费）；其余 null
     public IncrPrep(IncrFilePlan plan, CompilationUnit[] cus, IrModule[] cached) {
         this.Plan = plan; this.Cus = cus; this.Cached = cached;
         this.Idents = null;
@@ -24,16 +24,16 @@ public sealed class IncrPrep {
 // parse-all 产物束：CU + 按需捕获的标识符集与声明面指纹（want[i] 为真才提取）。
 public sealed class ParsedPkg {
     public CompilationUnit[] Cus;
-    public NameListZ[]       Idents;
-    public NameSurfacesZ[]   Surfaces;
-    public ParsedPkg(CompilationUnit[] cus, NameListZ[] idents, NameSurfacesZ[] surfaces) {
+    public NameList[]       Idents;
+    public NameSurfaces[]   Surfaces;
+    public ParsedPkg(CompilationUnit[] cus, NameList[] idents, NameSurfaces[] surfaces) {
         this.Cus = cus; this.Idents = idents; this.Surfaces = surfaces;
     }
 }
 
 // int 装箱（StrMap value 用；z42 object 槽放原生 int 不便）。
-public sealed class IntBoxZ {
+public sealed class IntBox {
     public int Value;
-    public IntBoxZ(int v) { this.Value = v; }
+    public IntBox(int v) { this.Value = v; }
 }
 

@@ -77,6 +77,8 @@ struct ObjExtras {
     native: NativeData,
     /// Per-instance generic type-arguments (interned; empty for non-generic).
     type_args: TypeArgs,
+    /// Exact identity for an erased instance with collectible arguments. No GC pointers.
+    instance: Option<Box<ReflectedTypeKey>>,
 }
 
 impl Default for NativeData {
@@ -148,7 +150,7 @@ impl ObjMeta {
                     // SAFETY: an untagged non-null word came from `TypeArgs::as_raw`.
                     unsafe { TypeArgs::from_raw(self.0 as *const TypeArgsInfo) }
                 };
-                let p = Box::into_raw(Box::new(ObjExtras { native: NativeData::None, type_args }));
+                let p = Box::into_raw(Box::new(ObjExtras { native: NativeData::None, type_args, instance: None }));
                 self.0 = (p as *const ()).map_addr(|a| a | Self::EXTRAS_TAG);
                 p
             }
@@ -243,12 +245,11 @@ const _: () = assert!(std::mem::offset_of!(ScriptObject, type_desc) == crate::ob
 
 /// A pointer to a type descriptor stored in an object header's kind word.
 ///
-/// Heap-allocated objects borrow a descriptor pinned for at least the heap's lifetime
+/// Heap-allocated objects borrow a descriptor pinned for at least the object's lifetime
 /// (either by `VmCore`'s `TypeTable` or `Heap::retained_type_descs`), avoiding per-object
 /// `Arc` atomic increments on `ObjNew` and decrements on GC sweep. Detached `OwnedObject`s
 /// and stack-allocated objects own one strong reference released via [`TypeDescRef::drop_owned`].
 #[repr(transparent)]
-#[derive(Clone, Copy)]
 pub struct TypeDescRef(*const TypeDesc);
 
 impl TypeDescRef {
@@ -328,7 +329,7 @@ impl ObjHeader {
     ///
     /// # Safety
     /// `header` heads a fresh unpublished GC block; `type_desc` must point to a live `Arc<TypeDesc>`
-    /// that outlives the owning `Heap` (e.g. `VmCore::TypeTable` or `Heap::retained_type_descs`).
+    /// that outlives the heap object (e.g. `VmCore::TypeTable` or `Heap::retained_type_descs`).
     #[inline]
     pub(crate) unsafe fn install_borrowed(header: NonNull<u8>, type_desc: &TypeDesc) {
         let p = header.as_ptr().cast::<ObjHeader>();
@@ -707,3 +708,16 @@ impl crate::object::ObjRef {
 #[cfg(test)]
 #[path = "storage_tests.rs"]
 mod storage_tests;
+
+impl ScriptObject {
+    pub(crate) fn instance_identity(&self) -> Option<&ReflectedTypeKey> {
+        let extras = self.meta().extras_ptr()?;
+        // SAFETY: the instance owns this extras box and publishes its identity only once.
+        unsafe { (*extras).instance.as_deref() }
+    }
+
+    pub(crate) fn install_instance_identity(&mut self, key: ReflectedTypeKey) {
+        // SAFETY: exclusive construction, after installing the generic arguments.
+        unsafe { self.update_meta(|m| (*m.extras_or_alloc()).instance = Some(Box::new(key))) };
+    }
+}

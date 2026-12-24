@@ -77,47 +77,86 @@ throw-on-switch-expr-no-match 之前的答案是「没人写」—— 循环走�
 > `() => { foreach (int x in xs) { s = s + x; } }` 运行期 `type mismatch in arithmetic: I64(0) vs Null`。
 > 新增声明形式只要走 `env.Define`，就不会漏。
 
+### 闭包内的可写绑定
+
+`ExprTyper.CaptureSlot` 对同一个名字只登记一次。`BoundCapture.IsWritten` 记录当前函数对绑定本身的赋值和自增自减。修改引用对象的字段不需要重新绑定引用。内层闭包需要的外部名字经 `StmtBinder._forwardCaptures` 逐层传递，每层独立记录写入。
+
+普通闭包的环境数组在 `MkClos` 后保持只读。`ExprEmitter.Captures.z42` 在创建闭包时决定各槽的表示。
+
+| 捕获 | 存储和访问 |
+|---|---|
+| 只读标量、对象引用 | 直接存在环境槽中。只读宽联合类型沿用装箱快照 |
+| 可写绑定 | 每次创建时分配一个单元素数组，环境保存该数组的引用。读取和写回都使用同一个数组元素，异常退出前的写入也保留 |
+| 帧内值结构体 | 即使只读也要将值拷贝到独立的数组元素，创建函数返回后原帧里的句柄会失效。每次调用在入口取一次该元素的句柄，循环内可以复用。整值写入原地更新元素，普通局部变量接收它时仍按值复制 |
+| 立即调用的标量 lambda | 提升函数的参数已经是该次调用私有的槽，可以直接写入 |
+
+复制函数值保留原来的环境。创建嵌套闭包时读取当前值，给新的可写绑定分配独立存储。实现不向冻结的环境数组写入，也无需在函数退出时集中写回。回归覆盖见 `src/tests/closures/private_state.z42` 和 `capture_values.z42`。
+
 ### 属性的「源名 ↔ 后备字段名」落差（binder ↔ emitter 对称）
 
-属性在符号表里以**源名** `X` 登记一个 `FieldSymbol`（`MemberCollector` 处理 `PropertyDecl` 时
-`ct.Fields.Put(pd.Name, …)`）——这样类型检查可以像字段一样查它的类型。但**存储不叫 `X`**：
-`MemberCollector` 另外合成一个后备字段 `__prop_X`（`ct.AddOwnField("__prop_" + pd.Name, …)`），
-`get_X` / `set_X` 访问器读写的都是它。计算属性（`X { get {..} }`，`HasGetBody`）**没有存储**，
-getter 是真实函数体。
+属性在符号表中以**源名** `X` 登记一个 `FieldSymbol`，供类型检查查询。`MemberCollector` 与
+`ClassDescBuilder` 共用 `FieldSymbol.BackingNameFor` 确定存储。实例和静态自动属性的私有后备字段
+都叫 `__prop_X`，分别进入实例字段表和静态字段表。`extern` 属性、带 getter 体或 setter 体的属性
+没有后备字段。计算属性的用户标注保存在声明类型上，自动属性的标注保存在后备字段上。
 
-于是有一条**不变量**：凡是属性，发射端要么走访问器（`vcall get_X` / `vcall set_X`），要么落到
-`__prop_X`——**永远不能按源名 `X` 发 `field_get` / `field_set`**，那是一个不存在的字段。
+构建类型描述符时先判断是否有后备字段。计算属性只收集带反射工厂的标注，按属性和标注的声明顺序
+追加在类型自身的标注之后，键为 `$Property:属性名:标注类型名`。只在遇到带标注的计算属性时创建
+临时列表，扫描完成后一次转为数组。`extern` 属性不参与收集，字段可空标记也不会进入类型的标注表。
 
-这条不变量有四个潜在漏口，全部表现为**编译干净、运行期读回 `null` 或写入丢失**：
+对普通赋值，`AssignTyper._bindSimple` 在查找 setter 和绑定普通写入目标时复用同一个接收者。
+`ExprTyper.BindIndexer` 共用下标参数的装箱与转换，写入时在末尾追加 `value`。接口属性和索引器
+通过 `InterfaceClosure.Find` 查找声明接口，按它的类型实参代换返回值并绑定派发槽。
+见 `src/tests/interfaces/inherited_accessors.z42`。
 
-| 路径 | 违反时的行为 | 根因 |
-|------|--------|------|
-| `this.X = v`，`X` 无 setter | 按源名 `field_set` | setter 派发只在 `ct.Methods` 有 `set_X` 时触发 |
-| 类内裸写 `X = v` | 当成「首次赋值一个新局部」，属性根本没被写 | 裸 ident 路径只认 `_ctx.Fields`，未命中就落局部分配 |
-| 类内裸读 `X` | `field_get %0.X` → 恒 `Null` | 同上，`_ctx.Fields` 由 `owner.Fields.Keys()`（**源名**）填 |
-| 经子类引用读/写基类属性 | `field_get obj.X` → 恒 `Null` | `ct.Methods` **不含继承来的**访问器（只有 `_passInheritFields` 把基类 `FieldSymbol` 并进子类 `Fields`） |
+绑定写入时，`AssignTyper.CheckWrite` 对原始目标统一检查存储位置、常量、只读限制和 setter 权限。
+普通赋值跳过 getter 检查。需要读取旧值时，`AccessChecker.CheckGetter` 检查显式声明的 getter 权限。
+前缀与后缀自增自减共用数值规则，`BoundUnary` 保留前后缀区别供发射器选择返回值。
 
-做法是把这条落差**显式带给下游**，而不是在每个发射点各自猜：
+普通复合赋值和自增自减由 `UpdateTarget` 固定读写位置。绑定时沿内联结构体字段向外找到
+对象引用，或找到数组与下标。需要保存的表达式按求值顺序放进 `BoundSeqExpr` 的前置局部声明，
+读取、二元重载调用和写回共用定位后的目标。即使右侧重新绑定数组或下标，也不会写到另一个元素。
+已知不会被后续求值改写的局部直接复用。实例复合运算符和视图元素沿用各自的绑定入口。
+见 `src/tests/operators/update_target.z42`。
 
-- `FieldSymbol` 带三个标志：`IsProp`（这其实是属性）/ `IsPropNoSetter`（没有 setter）/
-  `PropBackingName`（`__prop_X`；计算属性为 `""`）。**继承自动带过来**——`_passInheritFields`
-  把基类的 `FieldSymbol` **对象本身**放进子类 `Fields`，所以子类那份带着同样的标志。
-- 成员路径（`obj.X`）的 getter / setter 判据，从「`ct.Methods` 有 `get_X`/`set_X`」放宽为
-  「有 `get_X`/`set_X` **或** 该成员是属性」——继承来的访问器编译期不在 `ct.Methods`，但运行期经
-  vtable 找得到。无 setter 的属性落 `field_set obj.__prop_X`。
-- 裸 ident 路径（`X`）：`EmitContext` 带 `InstProps` / `InstPropHasSet`（`FunctionEmitter` 从
-  `owner.Fields` 填），判定**先于** `_ctx.Fields`，让裸 `X` 与 `this.X` 同义。局部遮蔽不受影响——
-  `Locals` 的查找本来就在更前面。**struct 属主（`OwnerStructName != ""`）保守不启用**，其 blob
-  布局另有一套 `StructFieldGet/SetPrim` 翻转路径。
+`ExprTyper.BindBinaryBound` 为普通二元表达式和复合赋值检查操作数、选择重载并确定结果类型。
+内建复合移位保留左侧类型。整数提升到 `int` 时，右值能隐式写入才保留左侧类型。
+`AssignTyper` 将绑定结果直接交给 `CheckAndConvert` 检查写回，操作数已出错时跳过级联诊断。
+见 `src/compiler/z42c.semantics/tests/typecheck/compound_conversion_tests.z42`。
 
-配套的**合法性**判据在 binder 侧（`AssignTyper`，新码 **E0452**）：get-only auto-property 只能在
-构造函数内经 `this` 写（对标 C# CS0200 的只读自动属性），计算属性任何位置都不可赋值。没有它，
-上面「无 setter 就落 `__prop_X`」会把 `{ get; }` 变成一个**处处可写**的字段。
-两者必须同时成立。
+整数寄存器使用 64 位载荷，算术指令的结果标签本身不能保证截位。`EmitContext.ArithmeticTag`
+为 8 位、16 位整数和 `uint` 选择 `I32` 中间结果。`OperatorEmitter._finishArithmetic`
+在运算类型和目标类型不同时复用显式转换的 `ConvertInstr`。复合赋值和前缀更新返回写入的值，
+后缀更新先保存旧值。普通 `byte + int` 保留提升结果。见 `src/tests/operators/promoted_integer_updates.z42`。
 
-回归守卫：`src/tests/classes/auto_property_access.z42`（e2e，四条路径 + 继承）+
-`src/compiler/z42c.semantics/tests/typecheck/property_access_tests.z42`（E0452 边界 9 例，含
-「普通字段 / `readonly` 字段不受影响」的不回归断言）。
+写入时，`AccessEmitter._emitStoreTo` 把闭包捕获还原成存储位置，再按局部名、静态成员、实例成员或
+数组元素分派。赋值、自增和递减共用这个入口。接收者、形参和隐藏返回槽由 `FunctionEmitter`
+分别绑定。实例方法保留声明类型 `OwnerCt` 供成员查找，用闭合实例的布局名计算字节偏移。
+
+裸名先查局部常量和局部变量，再由 `_ownerField` 查询实例成员。没有实例接收者或命中静态字段时
+不走隐式 `this`。每个方法直接读取绑定阶段已经填好的 `OwnerCt.Fields`，保留继承来的属性信息。
+
+| 成员 | 读写规则 |
+|---|---|
+| 普通字段 | 使用字段名，读取时沿用 `IsReadonly`。同名的 `get_X`、`set_X` 普通方法不改变字段访问 |
+| 类的实例属性 | 根据 `FieldSymbol.IsProp` 和 `IsPropNoSetter` 派发访问器。裸写 `X = v` 和 `this.X = v` 经过同一条 `_storeClassField` 路径 |
+| 只读自动属性 | `AssignTyper` 用 E0452 限制非法写入。合法的构造器写入使用 `PropBackingName` |
+| 结构体 | 自动属性按布局访问后备字段。计算属性直接调用闭合类型的 getter 或 setter，接收者是结构体句柄 |
+| 只有访问器的外部成员 | 没有字段符号时可以按方法表解析访问器。接口继续通过接口槽派发 |
+
+基类的字段符号由 `_passInheritFields` 并入子类，子类方法表可能缺少继承的访问器。因此不能只靠
+当前类是否声明了 `set_X` 判断写入是否会调用 setter。参见 `src/tests/classes/field_resolution.z42`、
+`auto_property_access.z42` 和 `z42c.emission/tests/codegen/field_resolution_tests.z42`。
+
+结构体的计算属性没有字段偏移。访问 `Current.Last.X` 时，`AccessEmitter._structPath` 在
+`Current` 处调用 getter，以返回值为根解析 `Last.X`。结构体用直接调用，类的裸名、显式成员和
+接口属性共用 `_emitGetter`。两种调用都为按值返回的结构体传入隐藏返回槽。
+普通标量 getter 交由 `CallPlan.Accessor` 选择直接或虚调用。
+同名参数优先于隐式接收者。相关用例见 `src/tests/structs/property_paths.z42`。
+
+setter 对数组元素和类内可写字段复用实例方法的接收者。若接收者是嵌套在值区内的
+可写结构体字段，`_storeComputedStructProperty` 保存根句柄和字段路径，复制出接收者，
+调用正常返回后沿原路径写回。根表达式中的下标只求一次。结构体类型的 `value` 参数有独立副本。
+见 `src/tests/structs/computed_property.z42`。
 
 ## 嵌套类型的展平（NestedFlatten）
 
@@ -190,6 +229,47 @@ Bound 树 + `SemanticModel` → `IrModule`。逐个类方法与顶层函数交�
 发射端仍需根据已选键限定命名空间、查依赖索引、选择特化体或做去虚化。这些步骤解决物理目标和布局问题，不能用寄存器类型重新选择源语言重载。普通调用的入口位于 `z42c.emission/src/IRBuilder`，同包的 `Lowering` 目录负责接口桥、模块初始化和记录类型等合成。
 
 源码定位沿用绑定节点的 `Span`，`StmtEmitter` 按语句调用 `TrackLine`，同一语句中的多个调用可以共享行表条目。局部函数提升时仍要读取 `BoundLocalFunction.Decl` 的形参和修饰符，函数体则取自已绑定的 `Body`。这些信息无需通过重新遍历原始调用表达式获得。
+
+### 引用转换的非空判断
+
+当 `x` 的静态类型为 `object`、`T` 为普通引用类或接口时，`(x as T) != null` 和 `null != (x as T)` 直接发射 `is_instance`。只求值一次 `x`，沿用 `as` 的类型名解析，保留闭合泛型实参。需要转换结果、结构体拆箱或记录类型相等比较时仍走原路径。
+
+### 操作数的值与局部槽
+
+`Pair(x, x = 2)`、`x + (x = 2)` 和 `[x, x = 2]` 都要保留第一次读到的 `x`。发射器若只记录寄存器编号，等到指令使用它时，局部槽可能已经被覆盖。
+
+`BoundExpr.PreservesLocals` 表示求值期间可证明不会改写局部槽。绑定节点在构造时汇总子表达式的标记，发射时无需重复遍历右子树。新节点默认按可能写入处理。该标记只用于判断能否复用操作数，不能据此删除或移动表达式。
+
+- 二元运算、下标和赋值用 `ExprEmitter._emitBefore` 检查下一步求值。数组访问要保留求下标前的数组引用，赋值还要保留定位写入位置前的右值。短路运算仍由控制流决定是否求右侧。
+- 数组字面量和 `CallEmitter._emitArgs` 从末尾跳过连续的只读表达式。普通调用、函数值调用和立即调用的 lambda 都按绑定后的形参位置发射实参，随后求接收者，因此接收者也可能覆盖最后一个实参读过的槽。
+
+`ExprEmitter._emitOperand` 在求值前记下 `NextReg`。标量和对象引用的结果寄存器若小于这个界限，就可能借用了已有槽。后续求值可能写入时先用 `CopyInstr` 保存，独立临时寄存器可直接使用。`ref` 保留地址。回归用例见 `src/tests/basic/argument_snapshots.z42` 和 `operand_snapshots.z42`。
+
+结构体实参即使排在最后，方法体也可能修改它。调用和属性 setter 共用 `ExprEmitter._copyArgument`。结构体按布局复制到独立值区，联合类型由 `_snapshotUnion` 处理紧凑值与宽值槽。直接传入 `new` 的结果时已有独立值区。setter 单独接收 `value`，对它的修改不会改变赋值表达式的结果。
+
+构造器初始化子句 `this(...)` 和 `base(...)` 在 `BoundCall.Receiver` 中保存当前实例。`Args` 只含显式或补齐的实参。发射直接调用时才把接收者放到首位，因此委托构造器能初始化原实例，同时按值复制结构体参数。回归用例见 `src/tests/structs/by_value_arguments.z42`。
+
+### 结构体的直接返回
+
+调用方为按值返回的结构体分配已清零的隐藏返回槽（sret）。当函数直接执行
+`return new P(args);`，且构造类型和返回类型使用相同的已知结构体布局时，
+发射器按原顺序求出实参，再把返回槽作为构造器的 `this`。这样可以省去被调函数内的
+`struct_alloc` 和 `struct_copy`，调用方仍持有独立的值。
+
+直接返回普通函数或静态方法的结果时（如 `return Make(n);`），发射器在解析调用目标和
+实际返回布局后，可把同一返回槽传给被调用函数。只有最外层调用可以复用它。
+例如 `return Make(Make(n).x);` 中，内层调用保留独立的临时槽。
+实例方法、委托间接调用、异步结果转换和宽联合不走这条转发路径。
+
+返回已有变量时仍复制值。动态类型参数构造、需要擦除转换的返回值以及
+`try`、`catch`、`finally` 内的返回沿用原有路径。构造器可能在写入部分字段后抛出异常，
+这时捕获异常的分支必须能返回一个干净的值。
+
+### 宽联合的返回与解构
+
+对带引用的宽联合，直接返回分支构造表达式时，`StmtEmitter` 先求出所有实参，再将完整值写入调用方的隐藏返回槽。需要执行 `finally` 或做擦除转换时仍走常规返回路径。声明局部变量时，只有调用产生了本次求值新分配的独立值槽，才将该槽绑定到局部。借用其他局部或参数时仍按值复制。
+
+`PatternEmitter` 在单个分支模式内复用连续绑定所读的同一载荷字。切换存储单元或经过可能执行用户代码的子模式后，下一次读取重新取值。布尔字段按字节偏移直接生成真值位，读取时在原位置比较整个字节。执行用例见 `src/tests/types/reference_union.z42`。
 
 ### 闭合联合集合的数组快照
 
@@ -293,10 +373,15 @@ z42 无独立的 finally 执行机制——`StmtEmitter._emitTry`（语句 & 控
 
 ### foreach 三-path 下沉（数组 / 索引 / IEnumerable）
 
-`foreach (T x in coll)` 按目标静态类型走**三-path 决策树**（`StmtBinder._bindForeach`，优先级从上到下、首个命中即用）：
+直接遍历整数范围字面量时，`StmtBinder._bindRangeLoop` 将已绑定的两个端点依次保存。
+右开区间发射计数 `for`，闭区间在执行用户代码前推进或终止游标，避免最大值加一。
+用变量保存的范围仍走枚举器。`ref foreach` 用隐藏数组和下标构造循环，
+`RefLocalBinder` 把局部引用读写还原为数组元素访问，不持有裸地址。
+
+其余 `foreach (T x in coll)` 按目标静态类型走**三-path 决策树**（`StmtBinder._bindForeach`，优先级从上到下、首个命中即用）：
 
 1. **数组**（`coll` 是 `Z42ArrayType`）→ `ArrayLen` 求长 + `ConstI32` 计数器 + `ArrayGet` 取元素（`_emitForeach` 计数器循环）。
-2. **索引鸭子**（类有 `get_Item` **且** `Count` 字段、方法或属性）→ 循环前读取 `Count`，再以 `get_Item(i)` 访问元素（`List` 等；比 C# 更快，省 enumerator 构造 + 每步两次 VCall）。
+2. **整数索引器**：按优先级选择 `Count` 或 `Length`（字段、属性或方法），循环前求值一次。接收者或元素是非标量结构体时，`_bindStructIndexLoop` 保存接收者，再把计数、下标读取和循环体绑定为普通 `for`。这样结构体方法使用直接调用，具体结构体返回值使用隐藏返回槽，擦除类型参数的索引器沿用普通下标的拆箱规则。其余索引器走 `_emitForeach` 的计数循环。
 3. **IEnumerable 协议**（既非数组、也无 `get_Item`+`Count`，但有 `GetEnumerator()`）→ **binder 脱糖**（`_bindForeachEnumerable`）成既有 AST：
    ```
    { var __e = <coll>.GetEnumerator();
@@ -316,3 +401,12 @@ z42 无独立的 finally 执行机制——`StmtEmitter._emitTry`（语句 & 控
 `EmitContext.DevirtReceiverClass` 对泛型实例取定义类。`ResolveSealedTarget` 沿接收者基链查找相应注册键的最近声明。接收者类型为 sealed 或命中声明为 sealed override 时，且目标有可确定的函数名，才生成直接调用。复用声明类的命名空间和条件 arity 后缀，保证函数名与发射端一致。
 
 跨包导入的成员表可能在派生类下列出继承的方法。`_depHasFunction` 按目标函数的真实全限定名在依赖索引中校验，别名命中不能当作声明。继承行的派生类名查不到已发射函数时继续沿基链寻找实际声明。找不到确切目标时保留 `VCall`。
+
+## 热路径的发射选择
+
+- 同步且立即调用的 lambda 可以将标量捕获放到函数参数前部，直接发射 `Call`。异步调用、需要结构体返回槽、捕获引用或总参数超过 16 个时保留通用调用路径。
+- `new` 构造的结构体实参已拥有独立槽，直接交给被调方。局部实参默认复制。内联后若副本仅用于紧随其后的基元字段读取，复制传播会让这些读取直接访问源槽。中间存在写入、调用或其他用途时保留副本。
+- 泛型方法特化时，已确定为内建标量的数组元素跳过 `__box_struct`，擦除体和用户结构体保留快照。
+- 插值按源序求值并完成格式化。8 至 255 段调用 `__str_concat_parts` 一次拼接，其他长度用二元拼接。数组字面量计数字段为一个字节。
+- 以 32 位整数为目标的长 `switch` 语句，若标签为严格递增的整数常量且无守卫、默认分支缺省或位于末尾，则二分缩小范围后在叶子顺序比较。其余模式仍逐臂匹配。
+- 在上述有序分支中，若标签是等距非负 `int`，步长为 2 的幂（包括 1），且每个分支只返回从某个非负值开始逐一递增的 `int` 字面量，则先检查上下界和间隙，再由标签序号加上起始返回值。越界和间隙仍进入原来的未命中路径。有待执行的 `finally`、结构体返回槽或擦除转换时保留二分路径。

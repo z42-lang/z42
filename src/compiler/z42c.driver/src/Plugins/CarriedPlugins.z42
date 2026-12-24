@@ -1,0 +1,33 @@
+namespace Z42.Driver;
+
+using Z42.Project;
+using Z42.Pipeline;
+
+// 显式 ∪ 携带：依赖闭包里 lib 携带的编译器侧插件并进显式集（解析与两阶段的规则在 `PluginCarry.CollectCarried`）。
+// workspace 成员构建不做携带解析：受众是测试单元与用户工程；自举进程的解析域混着种子 / 成员两代编译器包，
+// 插件加载链会触发双代注册。失败即构建失败（携带是发布承诺）。
+bool _attachCarriedPaths(ProjectManifest pm, string[] libsDirs, int libsDirsN, bool wsMember,
+                         string[] plPaths, ref string[] azPaths) {
+    string[] carryPaths = null;
+    if (!wsMember) {
+        string[] names = null; string[] paths = null; int[] caps = null;
+        if (!PluginCarry.CollectCarried(pm, libsDirs, libsDirsN, new ConsoleReporter("z42c build: "),
+                                        ref names, ref paths, ref caps)) { return false; }
+        carryPaths = PluginResolution.CompilerSide(paths, caps);
+    }
+    azPaths = _mergeCarriedPaths(plPaths, carryPaths);
+    return true;
+}
+
+// 显式插件路径 ∪ 携带插件路径（显式在前、携带在后——顺序即生效顺序）。无插件 → null。
+string[] _mergeCarriedPaths(string[] plPaths, string[] carryPaths) {
+    int a = (plPaths == null ? 0 : plPaths.Length);
+    int b = (carryPaths == null ? 0 : carryPaths.Length);
+    if (a + b == 0) { return null; }
+    string[] r = new string[a + b];
+    int i = 0;
+    while (i < a) { r[i] = plPaths[i]; i = i + 1; }
+    int j = 0;
+    while (j < b) { r[a + j] = carryPaths[j]; j = j + 1; }
+    return r;
+}

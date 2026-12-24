@@ -1,0 +1,116 @@
+namespace Z42cClassDescriptorTests;
+
+using Std.Harness;
+using Z42.Emission;
+using Z42.IR;
+
+[Test]
+void test_instance_and_static_fields_grow_in_independent_declaration_order() {
+    string source = "class Sample { public const int Limit = 3; public int A; public static int SA;"
+        + " public string? Label { get; set; } public static int Total { get; set; }"
+        + " public int Read { get { return A; } } public int Write { set { A = value; } }"
+        + " public static int Peek { get { return SA; } }"
+        + " public int B; public static int SB; public int C; public static int SC;"
+        + " public int Last { get; } public static int LastStatic { get; } }";
+    var result = IrDump.BuildModuleD(source, "members.z42", null, null);
+    Assert.Equal(0, result.ErrorCount);
+    IrClassDesc owner = result.Module.Classes[0];
+    Assert.Equal(5, owner.FieldCount);
+    Assert.Equal(5, owner.StaticFieldCount);
+    string[] instance = new string[] { "A", "__prop_Label", "B", "C", "__prop_Last" };
+    string[] shared = new string[] { "SA", "__prop_Total", "SB", "SC", "__prop_LastStatic" };
+    for (int i = 0; i < instance.Length; i++) {
+        Assert.Equal(instance[i], owner.Fields[i].Name);
+        Assert.Equal(shared[i], owner.StaticFields[i].Name);
+    }
+    Assert.Equal(0, owner.Fields[0].Visibility);
+    Assert.Equal(1, owner.Fields[1].Visibility);
+    Assert.Equal(1, owner.StaticFields[4].Visibility);
+    Assert.Equal(1, owner.Fields[1].AttrCount);
+    Assert.Equal(IrParamDefault.NullableSentinel, owner.Fields[1].Attrs[0].TypeName);
+}
+
+[Test]
+void test_struct_layout_excludes_computed_and_static_properties() {
+    string source = "struct Point { public int X; public int Y { get; set; }"
+        + " public static int Scale { get; set; } public int Sum { get { return X + Y; } } }";
+    var result = IrDump.BuildModuleD(source, "point.z42", null, null);
+    Assert.Equal(0, result.ErrorCount);
+    IrClassDesc point = result.Module.Classes[0];
+    Assert.False(point.HasBase);
+    Assert.Equal(2, point.FieldCount);
+    Assert.Equal(2, point.StructFieldCount);
+    Assert.Equal(8, point.StructSize);
+    Assert.Equal(4, point.StructFieldOffsets[1]);
+    Assert.Equal(1, point.StaticFieldCount);
+    Assert.Equal("__prop_Scale", point.StaticFields[0].Name);
+}
+
+[Test]
+void test_interface_before_generic_base_keeps_closed_and_open_names() {
+    string source = "namespace Demo; interface I {} class Parent<T> {}"
+        + " class Open<T> : Demo.I, Parent<T> {} class Closed : Demo.I, Parent<int> {}";
+    var result = IrDump.BuildModuleD(source, "parent.z42", null, null);
+    Assert.Equal(0, result.ErrorCount);
+    int checkedTypes = 0;
+    for (int i = 0; i < result.Module.ClassCount; i++) {
+        IrClassDesc desc = result.Module.Classes[i];
+        if (desc.Name != "Demo.Open" && desc.Name != "Demo.Closed") { continue; }
+        Assert.Equal(1, desc.InterfaceCount);
+        Assert.Equal("Demo.I", desc.Interfaces[0]);
+        string baseRef = IrBaseRef.Spelling(desc.Attrs, desc.AttrCount);
+        if (desc.Name == "Demo.Open") {
+            Assert.Equal("Demo.Parent", desc.BaseName);
+            Assert.Equal("Demo.Parent<T>", baseRef);
+        } else {
+            Assert.Equal("Demo.Parent<int>", desc.BaseName);
+            Assert.Equal(desc.BaseName, baseRef);
+        }
+        checkedTypes = checkedTypes + 1;
+    }
+    Assert.Equal(2, checkedTypes);
+}
+
+[Test]
+void test_computed_property_metadata_keeps_class_and_factory_order() {
+    string source = "namespace Std; [Tag] class Sample {"
+        + " [Note] [Tag] public string? Name { get { return null; } }"
+        + " [Tag] public string? Stored { get; set; }"
+        + " [Note] public static int Value { get { return 1; } }"
+        + " [Tag] public int Write { set { } } }"
+        + " class Attribute {} class TagAttribute : Attribute {} class NoteAttribute : Attribute {}";
+    var result = IrDump.BuildModuleD(source, "tags.z42", null, null);
+    Assert.Equal(0, result.ErrorCount);
+    IrClassDesc desc = result.Module.Classes[0];
+    Assert.Equal(5, desc.AttrCount);
+    Assert.Equal(desc.AttrCount, desc.Attrs.Length);
+    string[] types = new string[] { "Std.TagAttribute", "$Property:Name:Std.NoteAttribute",
+        "$Property:Name:Std.TagAttribute", "$Property:Value:Std.NoteAttribute", "$Property:Write:Std.TagAttribute" };
+    string[] keys = new string[] { "cls$Sample$0", "prop$Sample$Name$0", "prop$Sample$Name$1",
+        "prop$Sample$Value$0", "prop$Sample$Write$0" };
+    for (int i = 0; i < desc.AttrCount; i++) {
+        Assert.Equal(types[i], desc.Attrs[i].TypeName);
+        Assert.Equal("Std.__attr$" + keys[i], desc.Attrs[i].FactoryFunc);
+    }
+    Assert.Equal(1, desc.FieldCount);
+    Assert.Equal("__prop_Stored", desc.Fields[0].Name);
+    Assert.Equal(2, desc.Fields[0].AttrCount);
+    Assert.Equal("Std.TagAttribute", desc.Fields[0].Attrs[0].TypeName);
+    Assert.Equal(IrParamDefault.NullableSentinel, desc.Fields[0].Attrs[1].TypeName);
+}
+
+[Test]
+void test_computed_property_omits_directive_and_field_marks() {
+    string source = "namespace Std; class Sample {"
+        + " [Deprecated] public string? Old { get { return null; } }"
+        + " public string? Empty { get { return null; } }"
+        + " [Deprecated] [Tag] public int Number { get { return 1; } } }"
+        + " class Attribute {} class TagAttribute : Attribute {}";
+    var result = IrDump.BuildModuleD(source, "directives.z42", null, null);
+    Assert.Equal(0, result.ErrorCount);
+    IrClassDesc desc = result.Module.Classes[0];
+    Assert.Equal(0, desc.FieldCount);
+    Assert.Equal(1, desc.AttrCount);
+    Assert.Equal("$Property:Number:Std.TagAttribute", desc.Attrs[0].TypeName);
+    Assert.Equal("Std.__attr$prop$Sample$Number$1", desc.Attrs[0].FactoryFunc);
+}

@@ -76,6 +76,7 @@ CheckSpec[] _xtaskContracts() {
         new CheckSpec("junit-report", "JUnit report escapes attribute values", () => _selfcheckJUnitReport()),
         new CheckSpec("ios-xcframework-slices", "the iOS xcframework keeps the host slices and only the rid's own slice", () => _selfcheckIosSlices()),
         new CheckSpec("named-fixture-requests", "named fixture requests reject option conflicts and missing prerequisites", () => _selfcheckNamedFixtureRequests(_root())),
+        new CheckSpec("fixture-suite", "serial and parallel fixture selection, step order and failure counts", () => _selfcheckFixtureSuite()),
         new CheckSpec("fixture-manifest", "fixture project selection prefers the named manifest and rejects ambiguity", () => _selfcheckFixtureManifest(_root())),
         new CheckSpec("book-validation", "mdBook build errors, unresolved includes, empty code and broken site links", () => _selfcheckBookValidation()),
         new CheckSpec("runtime-deps-scanner", "cranelift and z42-jit dependency tree scanner rejects forbidden crates", () => _selfcheckRuntimeDeps()),

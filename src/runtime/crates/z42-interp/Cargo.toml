@@ -13,6 +13,7 @@ z42-rs  = { path = "../z42-rs", default-features = false, features = ["engine"] 
 
 [features]
 default = []
+opcode-profile = []
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }

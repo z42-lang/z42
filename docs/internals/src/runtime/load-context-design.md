@@ -1,10 +1,12 @@
 # 加载上下文（Load Context）：zpkg 重载 / 卸载 / 内存回收
 
-> **页型**: 决策页 ｜ **代码**: —
-> **相关**: [load-context.md](load-context.md)
-> 待办：**强制清理**（tombstone/trap）、`whyRetained` 完整诊断（L3 引用链 / 具体根名 / 框架边常驻注册）、跨 context 执行、hot-reload 未实施。已实现部分（`AssemblyLoadContext` 运行时模型 + zpkg 身份 `Std.Reflection.Assembly` + `Std.Type.IsCollectible`/`.Assembly`；惰性卸载）见 [load-context.md](load-context.md)。
+> 当前行为与代码入口见[程序集加载流程与 ALC 归属](load-context.md#加载入口与归属)。
+> 本页区分已实现的显式加载、共享静态和实例方法绑定和后续的完整类型绑定。
+> 待办：`whyRetained` 完整诊断（同一根的全部分支 / 框架边常驻注册）、完整的跨 context 调用和原地更新尚未实施。共享堆上的同步反射调用支持整实例替换。已实现部分（`AssemblyLoadContext` 运行时模型 + zpkg 身份 `Std.Reflection.Assembly` + `Std.Type.IsCollectible`/`.Assembly`；惰性卸载）见 [load-context.md](load-context.md)。
 >
-> **决策**：目标含**强制内存清理**轴（tombstone/trap 模型：STW → 间接槽改陷阱 + 活对象类型降 tombstone → 确定性 free 码/元数据大头，类型身份 tombstone 随活实例惰性收尾）；§3 "整体卸载"**粒度可调**（context 单元大小由用户决定，可细至单 zpkg / 单类型的 micro-context）。
+> **生命周期约束**：仅显式 `Unload()` 后才允许回收。有活引用时保留可观察的类型、代码和状态。
+> `ClearCaches()` 仅清理可重建的缓存及已登记的清理动作。强制使活对象失效的 tombstone 方案不进入本设计。
+> 跨程序集的实现边界及迁移顺序见[程序集绑定与调用设计](load-context-binding.md)。
 
 > 本文设计 z42 的 **AssemblyLoadContext（ALC）式机制**：把 zpkg 加载进可卸载的上下文，实现代码重载更新，并对不再使用的已加载 zpkg **卸载、回收内存**（含运行时内部 metadata / 缓存池）。
 >
@@ -37,10 +39,123 @@
 ---
 
 ## 3. 上下文模型
-- **context = 加载/卸载单元**，粒度 = per-zpkg-version（或一组）；**整体卸载**（不追求单 zpkg 子卸载）。
-- **父链 + root 共享契约**：core/stdlib 等不变契约放 **root context（永驻）**；可重载代码放各自 **collectible context**。
-- **类型身份 = (context, type)**：新旧版本 context 的同名类型是**不同类型**（刻意，支撑版本并存）；跨 context 仅经 root 共享契约交互；重载时新版 context supersede 旧版（Erlang current/old 模型）。
-- **per-context 全局态分区**（落实 vm-architecture 延后项）：GC heap 视图 / JIT code cache / type registry 按 context 分区，使"某 context 单独回收"可行。
+
+- **卸载单元**是 ALC。一个上下文可拥有多个程序集，宿主按生命周期分组。需要分别卸载的版本应放入不同的 ALC。
+- **声明身份**取决于实际定义。同名类型可以来自不同程序集，同一 ALC 也可以多次直接加载同一个路径。
+  因此不能仅靠上下文名、路径或类型全名判断类型相同。
+- **托管对象**在同一 VM 的共享堆上分配，GC 从同一组根追踪引用。上下文负责程序集、私有静态状态和执行计划的生命周期。
+  例如宿主静态字段保存的插件对象会阻止该插件回收。
+- **共享契约**可以由宿主提供。插件引用宿主的接口声明时，双方可通过[共享接口](load-context.md#直接加载时的登记与调用)
+  使用同一个托管对象。插件重新声明的同名私有接口具有自己的身份。
+
+### 加载请求和程序集归属
+
+.NET 的 `AssemblyLoadContext.Load(AssemblyName)` 和 `Resolving` 允许解析器返回其他上下文的程序集。
+z42 沿用返回程序集决定归属的规则，显式加载以 zpkg 路径为输入。当前
+[`SubscribeResolving`](load-context.md#由宿主选择-zpkg-归属) 在默认读盘前调用，时机接近 .NET 的 `Load` 重写。
+.NET 的 `Resolving` 事件则在常规按名解析失败后触发。
+直接指定归属时调用 `LoadFromPath`。同一个程序集始终只有一个所有者，跨上下文复用不会转移所有权。
+
+对照 [.NET AssemblyLoadContext 源码](https://github.com/dotnet/runtime/blob/main/src/libraries/System.Private.CoreLib/src/System/Runtime/Loader/AssemblyLoadContext.cs)，
+z42 将入口解析、清单依赖选择、登记拆成三个步骤。入口解析器可以直接返回已有程序集。
+入口未被接管时，所有路径加载都进入同一个 VM 入口，在登记前校验所属上下文和共享依赖。
+常见的单契约用法是 `client.Load(path, contracts)`。它按清单名选择依赖，不需要宿主重复写文件名。
+
+按名请求参照 [.NET 的 LoadFromAssemblyName 和 Resolving](https://github.com/dotnet/runtime/blob/main/src/libraries/System.Private.CoreLib/src/System/Runtime/Loader/AssemblyLoadContext.cs)，
+先查当前上下文，未命中才调用解析器。z42 允许同一上下文内显式加载多个同名程序集，
+因此每次从同名候选中选出唯一的最高兼容版本。外部结果由调用方持有，不引入跨上下文的强引用缓存。
+路径请求仍先调用解析器，允许宿主重定向真实存在的文件。两种请求共用订阅和递归检查。
+
+程序集按登记顺序追加，随上下文整体回收。加载器利用这一约束，在注册表锁内按需将新增的
+入口清单包名映射到程序集编号列表。查询只复制同名编号，释放锁后才构造托管对象和选择版本。
+索引不记录未命中的请求，也不持有模块、托管对象或外部上下文。`ClearCaches()` 和进入卸载时
+丢弃索引。若将来允许单独移除程序集，需要同步更新这一追加约束。
+
+程序集和上下文的托管身份按注册表编号复用。构造托管对象可能触发 GC，因此先释放注册表锁，
+在锁外分配，再在该编号的弱引用槽中复查并发布。并发查询可以看到同一个存活对象，
+弱引用槽自身不会阻止回收。两次直接加载同一文件仍会得到不同编号，版本选择器可区分
+同一程序集的重复引用与同版本的独立副本。
+
+#### 显式复用同一程序集
+
+假设 A、B 都要读取公共契约的元数据。宿主可以先在 S 中直接加载一次，再让两个解析器返回同一个结果。
+
+```z42
+var a = AssemblyLoadContext.CreateCollectible("A");
+var b = AssemblyLoadContext.CreateCollectible("B");
+var shared = AssemblyLoadContext.CreateCollectible("S");
+try {
+    var contracts = shared.LoadFromPath("contracts.zpkg");
+    var subA = a.SubscribeResolving((requester, path) => {
+        if (path == "contracts.zpkg") { return contracts; }
+        return null;
+    });
+    var subB = b.SubscribeResolving((requester, path) => {
+        if (path == "contracts.zpkg") { return contracts; }
+        return null;
+    });
+    var first = a.Load("contracts.zpkg");
+    var second = b.Load("contracts.zpkg");
+    Assert.True(Object.ReferenceEquals(first, second));
+    Assert.Equal(shared.Id, second.LoadContext.Id);
+} finally {
+    a.Unload();
+    b.Unload();
+    shared.Unload();
+}
+```
+
+两个解析器都捕获了 `contracts`。卸载 A 会移除 A 的订阅，B 仍可向活动的 S 请求该程序集。
+若先请求卸载 S，新的解析会拒绝返回 S 的程序集。B 的回调仍可能通过闭包阻止 S 回收，
+可以调用 `subB.Dispose()` 或卸载 B 来断开这条引用。其他强引用也必须释放。
+这个例子只处理显式的 `a.Load` 和 `b.Load`，没有为插件字节码建立依赖绑定。
+
+#### 插件清单依赖的绑定
+
+宿主可以[选择依赖路径](load-context.md#选择清单依赖路径)，也可以[共享已加载的清单依赖](load-context.md#共享已加载的清单依赖)。
+选择文件时，`decode_private` 将文件链接进入口模块。选择程序集时，`PrivateImports` 记录清单符号对应的目标程序集，
+只允许绑定已登记的目标，因此原生模块引用按登记顺序指向更早的程序集，不形成环。
+解析回调在锁外执行，`ContextRegistry::load_linked` 在发布前复查双方状态。
+
+反射签名通过 `SignatureScope` 从绑定中取得原始类型描述符和程序集编号。直接调用经 `invoke_cold_call`，
+虚调用经接收对象的虚表查找，两者都在 `shared_call` 中进入目标程序集的私有计划。实例调用核对接收对象的
+类型描述符，静态调用由目标执行类型初始化。`PrivateImports::link` 把直接调用绑定到目标模块及其行号，行号不进入宿主函数表。
+托管程序集句柄和私有静态引用采用相同的条件标记规则，诊断路径标明依赖文件名。
+即使原生模块仍有执行计划缓存，请求方也只在活动或仍可达时保留该句柄。
+
+[共享实例构造](load-context.md#在插件中构造共享程序集的实例)使用调用方模块的清单绑定。
+解释器将模块句柄传给 Core，后者复用反射分配逻辑，在共享堆上记录目标声明的类型编号。
+构造器按所属程序集的私有计划运行，调用方的分配站点不缓存外部类型描述符或函数编号。
+
+私有基类可来自显式共享的依赖。`link_private_bases` 在发布前用原始基类描述符合并字段布局和虚表，
+导入的基类不登记为当前程序集的声明。构造前沿链校验布局并从基类到派生类执行类型初始化。
+`private_binding::lineage` 每跨过一个程序集，按当前声明的绑定继续解析。每个模块内以本地声明数限制遍历，
+跨模块按发布顺序严格递减。宿主调用 `GetType()` 直接使用 `Std.Object` 的实现。
+
+`ContextRegistry` 按描述符地址维护非拥有的程序集索引，回收时同步移除。
+`SharedTarget::bind_virtual` 沿实际对象的祖先链匹配调用方可见的契约。选择实现后，在实施该方法的程序集内执行，
+避免遍历不相关依赖。运行时遇到的派生程序集只在本次调用中借用，不加入请求方的导入表。
+详见[程序集绑定与调用设计](load-context-binding.md)。
+
+宿主可在共享依赖回调中指定数字版本下限。泛型方法和更完整的宿主契约仍待支持。
+若将来允许发布后再绑定，还要处理原生模块之间的环，保证各方请求卸载且没有外部根时能一起回收。
+
+以下是目标绑定图。箭头表示对另一个程序集的依赖，括号内是它的所有者。
+
+```text
+PluginA (A) ──┬──→ Json v1 (A)
+              └──→ Contracts (S) ←──┐
+PluginB (B) ──┬──→ Json v2 (B)      │
+              └─────────────────────┘
+```
+
+| 验收场景 | 预期行为 |
+|---|---|
+| A、B 引用同一个契约版本 | 两方绑定到 S 中同一声明，契约类型身份相同 |
+| A、B 引用不同版本的 Json | 各自解析到本地版本，静态字段和调用目标独立 |
+| A 已卸载并失去最后一个引用 | A 和其私有 Json 可回收，B 仍可使用活动的 S |
+| S 请求卸载，B 仍依赖 S | 拒绝新绑定，保留既有绑定所需的元数据，诊断能从 B 指向 S |
+| 解析器返回不兼容版本或加载期间目标开始卸载 | 拒绝发布该绑定，请求方不留下指向失效目标的缓存 |
 
 ---
 
@@ -76,8 +191,10 @@ context 自己 arena 内的缓存随 arena 整丢，无所谓；跨 context / �
 > **已泛化实现**：本节的「保留根诊断」不绑定 AssemblyLoadContext，做成**通用**
 > `Std.Diagnostics.Heap`（任意对象）——见 [`docs/internals/src/runtime/heap-diagnostics.md`](heap-diagnostics.md)。
 > 已实现**第 2 层堆路径路线的 L1（直接引用者）+ L2（保留根，类别级）**（按需反向图堆扫描 + 触发 GC 保准）；
-> **L3 完整引用链 + 具体根名 + 第 1 层框架边常驻注册**未实施。context 卸载不回收的诊断 = 对其保留者对象
-> 调用本通用工具。下文为完整设计（含未实施部分）。
+> [卸载路径查询](load-context.md#查询阻止卸载的引用链)按上下文 ID 从根正向查找最短路径。
+> ALC 多路径查询可区分栈帧、私有静态字段和共享依赖绑定。遍历时只记录引用类别、名称和程序集编号，
+> 注册表遍历结束后才为命中路径补充上下文名及入口清单信息。查询返回的文本不持有程序集对象。
+> 第 1 层框架边常驻注册仍待实施。
 
 ### 为何 z42 能、.NET 不能
 z42 **自有 GC**：可达性扫描时能记录"引用从哪来"；.NET GC 不暴露 root 来源，用户只能外部 profiler 硬挖。z42 做成内建、context-aware。
@@ -106,20 +223,24 @@ context 持有的 native 扩展库句柄（ext.rs dlopen 的 `libz42_*`）teardo
 
 ---
 
-## 8. 卸载流程（惰性 GC + 诊断兜底）
-1. `unload(ctx)`：标 collectible；新查找走新 ctx；清掉**本 ctx 主动持有的**结构边（自己的缓存/注册）。
-2. GC 判定 context 可回收（无外部引用其 用户对象 ∪ 外露 Type/MemberInfo）→ **teardown**：① GC 回收用户堆对象；② **确定性 free context arena**（全部内部 metadata + 缓存池）；③ 释放 native 句柄；④ 清本 ctx 残留注册边。
-3. **迟迟没回收？** → `whyRetained(ctx)` 列保留根（堆路径 + 结构边 + 内部缓存边）→ 定位清理。**不静默、不靠猜。**
+## 8. 卸载流程
 
-铁律（§4）保证内部缓存不自钉 → 正常情况内部态随 context 干净回收；异常情况诊断兜底。
+1. 宿主显式调用 `Unload()`。上下文从 `Active` 进入 `Unloading`，拒绝新增程序集，移除解析订阅并清理缓存。
+   切换版本时，宿主负责发布新版本的引用。旧版本的现有引用仍指向原程序集。
+2. 共享堆的 major GC 检查待卸载上下文的保留引用。没有外部保留时，Loader 移除程序集和上下文记录，
+   释放相应的私有状态。未调用 `Unload()` 的上下文保持活动。
+3. 如果仍未回收，使用 `GetUnloadDiagnostics(id)` 观察状态，再用 `GetUnloadPaths(id)` 定位引用。
+   释放引用后由后续 GC 重新判断。具体机制见[卸载与回收](load-context.md#卸载与回收)。
+
+第 4 至 7 节的元数据集中释放、完整框架边诊断、原生资源清理及状态迁移属于目标设计。
 
 ---
 
 ## 9. 决策记录
 | # | 决策 |
 |---|---|
-| a | 接受 all-or-nothing 整体卸载；`type identity = (context,type)` 新旧分离是**特性**，不规避 |
-| b | GC 惰性卸载为基线，另设强制内存清理轴（见页头）；**必须有保留根诊断**（§5） |
+| a | 按 ALC 整体卸载，按程序集中的声明区分同名类型及其版本 |
+| b | 显式请求卸载，GC 确认可回收后释放；**必须有保留根诊断**（§5） |
 | c | **内部态/缓存池同等回收**（§4）：context arena 确定性 free + 缓存不自钉铁律 |
 
 ---

@@ -218,6 +218,32 @@ int _count(string haystack, string needle) {
 }
 
 [Test]
+void test_package_page_includes_public_types_in_other_namespaces() {
+    var ix = new DocIndex();
+    ix.AddAll(SyntaxIndexer.IndexSource(
+        "namespace Std.Net.Http;\n"
+        + "public partial class Reader { public int Count() { return 1; } }\n"
+        + "internal class PrivateHelper { public class Nested { } }\n"
+        + "/// @hidden\npublic class Hidden { }\n", "Http.z42"));
+    ix.AddAll(SyntaxIndexer.IndexSource(
+        "//! 网络。\nnamespace Std.Net.Sockets;\npublic class Reader { }\n", "Sockets.z42"));
+    ix.AddAll(SyntaxIndexer.IndexSource(
+        "namespace Std.Net.Http;\n/// 读取事件。\n"
+        + "public partial class Reader {\n    /// 下一条。\n"
+        + "    public int Read() { return 1; } }\n", "Reader.z42"));
+    string page = DocMd.PackagePage("z42.net", "src", ix);
+    Assert.Contains("## Reader\n", page);
+    Assert.True(page.IndexOf("## Reader\n") < page.IndexOf("## Std.Net.Http.Reader\n"));
+    Assert.Equal(1, _count(page, "## Std.Net.Http.Reader\n"));
+    Assert.Contains("读取事件。", page);
+    Assert.Contains("int Count()", page);
+    Assert.Contains("Std.Net.Http.Reader.Read()", page);
+    Assert.False(page.Contains("PrivateHelper"));
+    Assert.False(page.Contains("Nested"));
+    Assert.False(page.Contains("Hidden"));
+}
+
+[Test]
 void test_type_split_multi_namespace() {
     // 多命名空间包：Namespaces 列全、TypeIndex 链接清单覆盖所有命名空间的类型（跨文件，每文件一个 namespace）。
     DocIndex ix = new DocIndex();

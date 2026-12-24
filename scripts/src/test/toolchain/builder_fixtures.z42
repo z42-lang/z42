@@ -16,7 +16,7 @@ int _testBuilderCliFixtures(string root, TargetTooling tt) {
         s.DefaultLibs = tt.Libs;
         s.Vars = new FixturePair[]{ new FixturePair("vm", tt.Vm), new FixturePair("rid", _detectHostRid()), new FixturePair("root", root) };
         s.Tools = new FixtureTool[]{ builder, run, compiler };
-        int[] results = _runFixtureSuite(root, s);
+        int[] results = _runFixtureSuite(root, s, 4);
         failed = failed + results[1];
     }
     return failed;

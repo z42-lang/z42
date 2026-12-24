@@ -7,14 +7,14 @@ use crate::object::named_struct_layout;
 /// Reflectively invokes the property's getter. A write-only property raises a
 /// catchable exception.
 pub(crate) fn property_get_value(ctx: &VmContext, pi: &Value, target: &Value) -> Result<Value, BuiltinError> {
-    with_accessor(ctx, pi, true, |getter| invoke_function(ctx, getter, &[*target], &[]))
+    with_accessor(ctx, pi, true, &[*target], false)
 }
 
 /// `__property_set_value(prop: PropertyInfo, target: object, value: object)`.
 /// Reflectively invokes the property's setter. A read-only property raises a
 /// catchable exception.
 pub(crate) fn property_set_value(ctx: &VmContext, pi: &Value, target: &Value, value: &Value) -> Result<(), BuiltinError> {
-    with_accessor(ctx, pi, false, |setter| invoke_property_setter(ctx, setter, *target, *value))
+    with_accessor(ctx, pi, false, &[*target, *value], true).map(|_| ())
 }
 
 /// `__property_get_value_indexed(prop, target, index: object[]) -> object` — the
@@ -27,7 +27,7 @@ pub(crate) fn property_get_value_indexed(ctx: &VmContext, pi: &Value, target: &V
             args.push(unbox_reflective_arg(e));
         }
     }
-    with_accessor(ctx, pi, true, |getter| invoke_function(ctx, getter, &args, &[]))
+    with_accessor(ctx, pi, true, &args, false)
 }
 
 /// `__property_set_value_indexed(prop, target, index: object[], value: object)` —
@@ -42,12 +42,12 @@ pub(crate) fn property_set_value_indexed(ctx: &VmContext, pi: &Value, target: &V
         }
     }
     args.push(unbox_reflective_arg(value.clone()));
-    with_accessor(ctx, pi, false, |setter| invoke_function(ctx, setter, &args, &[]).map(|_| ()))
+    with_accessor(ctx, pi, false, &args, false).map(|_| ())
 }
 
-fn with_accessor<T>(
-    ctx: &VmContext, property: &Value, getter: bool, call: impl FnOnce(&Function) -> Result<T, BuiltinError>,
-) -> Result<T, BuiltinError> {
+fn with_accessor(
+    ctx: &VmContext, property: &Value, getter: bool, args: &[Value], plain_setter: bool,
+) -> Result<Value, BuiltinError> {
     let (assembly, declaration) = property_accessor(ctx, property, getter).ok_or_else(|| {
         BuiltinError::from_exception(anyhow::anyhow!(if getter {
             "PropertyInfo.GetValue: property has no getter (write-only)"
@@ -55,12 +55,22 @@ fn with_accessor<T>(
             "PropertyInfo.SetValue: property has no setter (read-only)"
         }))
     })?;
+    if ctx.loader().assembly_is_collectible(assembly) {
+        if plain_setter {
+            return collectible::call(ctx, property, assembly, &declaration, &[args[0], unbox_reflective_arg(args[1])], false);
+        }
+        return collectible::call(ctx, property, assembly, &declaration, args, false);
+    }
+    let call = |function: &Function| {
+        if plain_setter {
+            invoke_property_setter(ctx, function, args[0], args[1]).map(|_| Value::Null)
+        } else {
+            invoke_function(ctx, function, args, &[])
+        }
+    };
     if let MethodDeclarationKey::Function(id) = declaration {
         let function = ctx.funcs().get(id).ok_or_else(|| BuiltinError::from_exception(anyhow::anyhow!("invalid property accessor handle")))?;
         return call(function);
-    }
-    if ctx.loader().assembly_is_collectible(assembly) {
-        return Err(BuiltinError::from_exception(anyhow::anyhow!("PropertyInfo: collectible assembly is reflection-only")));
     }
     let name = declaration_name(ctx, &declaration, assembly)
         .ok_or_else(|| BuiltinError::from_exception(anyhow::anyhow!("missing property accessor declaration")))?;
@@ -69,11 +79,23 @@ fn with_accessor<T>(
     call(function.as_ref())
 }
 
+fn check_field_receiver(ctx: &VmContext, fi: &Value, target: &Value) -> anyhow::Result<()> {
+    if !ctx.loader().assembly_is_collectible(member_assembly_of(fi)) { return Ok(()); }
+    let members = &ctx.core().runtime().reflection_members;
+    let Some(key) = members.get(member_handle_of(fi)) else { bail!("missing private field") };
+    let (MemberKey::Field { owner, is_static: false, .. }, Value::Object(obj)) = (key.as_ref(), target)
+        else { bail!("expected private instance field and receiver") };
+    ensure!(reflected_owner_desc(ctx, fi, owner).is_some_and(|td| std::ptr::eq(&*td, obj.type_desc())),
+        "field and receiver belong to different declarations");
+    Ok(())
+}
+
 /// `__field_get_value(field: FieldInfo, target: object) -> object` — read an
 /// instance field's value straight off the target object's slot (by the field's
 /// `Name` → the object's own `field_index`). Unlike `PropertyInfo.GetValue`
 /// there is no accessor: a field IS a slot. Powers reflective (de)serialization.
 pub(crate) fn field_get_value(ctx: &VmContext, fi: &Value, target: &Value) -> anyhow::Result<Value> {
+    check_field_receiver(ctx, fi, target)?;
     let fi = fi.clone();
     let target = target.clone();
     let name = match read_obj_slot(&fi, "Name") {
@@ -159,6 +181,7 @@ pub(super) fn object_inline_struct_field_get(
 /// an instance field's slot directly (by `Name` → `field_index`). Powers
 /// reflective deserialization (binding JSON members onto plain public fields).
 pub(crate) fn field_set_value(ctx: &VmContext, fi: &Value, target: &Value, value: &Value) -> anyhow::Result<()> {
+    check_field_receiver(ctx, fi, target)?;
     let fi = fi.clone();
     let target = target.clone();
     let value = value.clone();

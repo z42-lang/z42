@@ -1,0 +1,69 @@
+struct Point { public int X; }
+struct Row { public Point First; public Point Last; }
+
+struct Frame {
+    public Row Stored;
+    public int Reads;
+    public Row Current {
+        get { this.Reads++; return Stored; }
+    }
+    public Row Saved { get; set; }
+    public int ReadBare() { return Current.Last.X; }
+    public int ReadNamed() { return this.Current.Last.X; }
+    public int ReadSaved() { return Saved.Last.X; }
+    public int ReadShadow(Row Stored) { return Stored.Last.X; }
+}
+
+interface IView { Row Current { get; } }
+
+class View : IView {
+    public int Reads;
+    public Row Stored;
+    public static Row Shared;
+    public Row Current {
+        get { this.Reads++; return Stored; }
+    }
+    public int ReadBare() { return Current.Last.X; }
+    public int ReadNamed() { return this.Current.Last.X; }
+    public int ReadStored() { return Stored.Last.X; }
+}
+
+int Next(ref int calls) { return calls++; }
+
+void Main() {
+    var f = new Frame();
+    f.Stored.First.X = 5;
+    f.Stored.Last.X = 11;
+    Assert.Equal(11, f.ReadBare());
+    Assert.Equal(1, f.Reads);
+    Assert.Equal(11, f.ReadNamed());
+    Assert.Equal(2, f.Reads);
+    var copy = f.Current;
+    copy.Last.X = 17;
+    Assert.Equal(11, f.Stored.Last.X);
+    f.Saved = copy;
+    Assert.Equal(17, f.ReadSaved());
+    Assert.Equal(17, f.ReadShadow(copy));
+    Assert.Equal(3, f.Reads);
+
+    var v = new View();
+    v.Stored = f.Stored;
+    Assert.Equal(11, v.ReadStored());
+    Assert.Equal(11, v.ReadBare());
+    Assert.Equal(1, v.Reads);
+    Assert.Equal(11, v.ReadNamed());
+    IView view = v;
+    Assert.Equal(11, view.Current.Last.X);
+    Assert.Equal(3, v.Reads);
+
+    Row[] rows = [v.Stored];
+    int calls = 0;
+    rows[Next(ref calls)].Last.X = 23;
+    Assert.Equal(1, calls);
+    calls = 0;
+    View.Shared.Last = rows[Next(ref calls)].Last;
+    Assert.Equal(1, calls);
+    Assert.Equal(23, View.Shared.Last.X);
+    Assert.Equal(5, rows[0].First.X);
+    Assert.Equal(11, v.Stored.Last.X);
+}

@@ -11,6 +11,11 @@
 只有第一档时，两次泛型元数查询共用一张只读表。
 
 ## 功能索引
+
+[SymbolCollector](src/Declarations/SymbolCollector.z42) 保留收集顺序，分部文件处理导入、基类、方法和类型检查。[InheritanceResolver](src/Declarations/InheritanceResolver.z42) 组织继承解析，分别检查实现、字段、密封限制与成员契约。[MaySuspendInfer](src/Declarations/MaySuspendInfer.z42) 负责调用关系传播，[函数体访问器](src/Declarations/MaySuspendInfer.Body.z42) 发现挂起点，[契约检查](src/Declarations/MaySuspendInfer.Contracts.z42) 校验声明。
+
+[SymbolTable](src/SymbolTable/) 将作用域和类型解析分开。[ConstraintChecker](src/TypeModel/ConstraintChecker.z42) 按声明、实参和约束满足性组织。
+
 | 功能 | 入口 |
 |------|------|
 | 符号收集 | `SymbolCollector.CollectAll`（各簇 pass 见 `src/Declarations/StubCollector.z42` 等） |
@@ -40,7 +45,7 @@
 
 | 文件 | 职责 |
 |------|------|
-| `src/SymbolTable/SymbolTable.z42`（4 碎片） | 类名→Z42ClassType / 顶层函数表 + 作用域解析 / FQN 视图 / 起源表 |
+| `src/SymbolTable.z42`（4 碎片） | 类名→Z42ClassType / 顶层函数表 + 作用域解析 / FQN 视图 / 起源表 |
 | `src/Declarations/SymbolCollector.z42` | 声明收集（类/接口/枚举/函数/属性；各簇 pass） |
 | `src/Imports/ImportedSymbolLoader*.z42` | 消费从 TYPE、SIGS 与 IMPL 重建的模块记录，建立[跨包符号表](../../../docs/internals/src/compiler/imported-symbols.md#符号表装载) |
 | `src/TypeModel/Z42Type.z42` | 语义类型层次（Prim/Class/Interface + Array/Void/Error/Unknown） |

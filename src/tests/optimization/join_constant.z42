@@ -1,0 +1,16 @@
+int Select(bool first, bool change) {
+    int mode;
+    if (first) { mode = 7; } else { mode = 7; }
+    int sum = 0;
+    for (int i = 0; i < 3; i++) {
+        if (mode == 7) { sum += 2; } else { sum += 5; }
+        if (change) { mode = 9; }
+    }
+    return sum;
+}
+
+void Main() {
+    Assert.Equal(6, Select(true, false));
+    Assert.Equal(6, Select(false, false));
+    Assert.Equal(12, Select(false, true));
+}

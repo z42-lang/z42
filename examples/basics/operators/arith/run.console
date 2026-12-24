@@ -23,4 +23,13 @@ $ z42 run incr.z42
 14
 14
 15
+256
+255
+0
 # ANCHOR_END: incr
+# ANCHOR: compound
+$ z42 run compound.z42
+z42c build: 1 error(s) in compound.z42
+  compound.z42(5,10): E0439: cannot implicitly convert 'double' to 'Int32'; an explicit conversion exists (are you missing a cast?)
+[exit: 1]
+# ANCHOR_END: compound

@@ -1,0 +1,70 @@
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+// One function and one analysis epoch. Moving instructions preserves counts
+// and edges. Discard the snapshot after a CFG rewrite or register renumbering.
+internal sealed class IrAnalysisManager {
+    public IrFunction Function;
+    private LoopCfg _graph;
+    private bool _built;
+    private int[] _order;
+    private int[] _defs;
+    private int[] _reads;
+
+    public IrAnalysisManager(IrFunction f) { this.Function = f; }
+
+    public LoopCfg Graph() {
+        if (!this._built) {
+            this._graph = IrLoopUtil.BuildCfg(this.Function);
+            this._built = true;
+        }
+        return this._graph;
+    }
+
+    // Keep layout order when all non-back edges are forward. Otherwise
+    // reverse postorder places reachable dominators before their uses.
+    public int[] DominatorOrder() {
+        if (this._order != null) { return this._order; }
+        LoopCfg cfg = this.Graph();
+        int n = cfg.N;
+        this._order = new int[n];
+        for (int b = 0; b < n; b++) {
+            this._order[b] = b;
+            if ((cfg.S0[b] >= 0 && cfg.S0[b] < b && !IrLoopUtil.DomHas(cfg, b, cfg.S0[b]))
+                || (cfg.S1[b] >= 0 && cfg.S1[b] < b && !IrLoopUtil.DomHas(cfg, b, cfg.S1[b]))) {
+                int[] rank = new int[n];
+                int start = IrLoopUtil.ReversePostorder(cfg, new int[n], this._order, rank);
+                for (int i = 0; i < n; i++) {
+                    if (rank[i] == 0) { start--; this._order[start] = i; }
+                }
+                break;
+            }
+        }
+        return this._order;
+    }
+
+    public int[] Defs() {
+        if (this._defs == null) { this._defs = IrRegCounts.Defs(this.Function); }
+        return this._defs;
+    }
+
+    public int[] Reads() {
+        if (this._reads == null) { this._reads = IrRegCounts.Reads(this.Function); }
+        return this._reads;
+    }
+
+    public IrTempLiveness Liveness() { return new IrTempLiveness(this); }
+
+    public void GraphChanged() {
+        this._built = false;
+        this._graph = null;
+        this._order = null;
+        this.InstructionsChanged();
+    }
+
+    public void InstructionsChanged() {
+        this._defs = null;
+        this._reads = null;
+    }
+}

@@ -1,0 +1,289 @@
+namespace Z42.Syntax;
+
+using Z42.Core;
+
+public sealed partial class ExprParser {
+    // add-user-conversions：`(Ident)X` 中 X 若能无歧义地起一个 cast 操作数（标识符/字面量/new），则整体是 cast。
+    // 排除 `-`/`+`/`!`/`~`/`(` 等能延续为二元或调用的起始，避免误判 `(a)-b`、`(f)(x)`。
+    private static bool _castOperandStart(int k) {
+        if (k == TokenKind.Identifier) { return true; }
+        if (k == TokenKind.IntLiteral || k == TokenKind.FloatLiteral) { return true; }
+        if (k == TokenKind.StringLiteral || k == TokenKind.CharLiteral) { return true; }
+        if (k == TokenKind.InterpolatedStringLiteral || k == TokenKind.RawStringLiteral) { return true; }
+        if (k == TokenKind.True || k == TokenKind.False) { return true; }
+        if (k == TokenKind.New) { return true; }
+        return false;
+    }
+
+    // 能否开始一个表达式 —— 与下面 `_parsePrefix` 的分发**同一张名单**（改一处必须改另一处）。
+    // 供类型位消歧用：`x is T ? …` 的 `?` 后随若能开始表达式，就是三目而非可空后缀。
+    internal bool _canStartExpr(int k) {
+        if (k == TokenKind.Dot) { return true; }
+        if (k == TokenKind.LBracket || k == TokenKind.LBrace || k == TokenKind.LParen) { return true; }
+        if (k == TokenKind.Minus || k == TokenKind.Bang || k == TokenKind.Tilde || k == TokenKind.Plus) { return true; }
+        if (k == TokenKind.PlusPlus || k == TokenKind.MinusMinus) { return true; }
+        if (k == TokenKind.Typeof || k == TokenKind.Methodof || k == TokenKind.New || k == TokenKind.Default) { return true; }
+        if (k == TokenKind.Fieldof || k == TokenKind.Propertyof) { return true; }   // add-field-property-reference
+        if (k == TokenKind.Await || k == TokenKind.Async) { return true; }
+        if (k == TokenKind.IntLiteral || k == TokenKind.CharLiteral || k == TokenKind.FloatLiteral) { return true; }
+        if (k == TokenKind.StringLiteral || k == TokenKind.RawStringLiteral || k == TokenKind.InterpolatedStringLiteral) { return true; }
+        if (k == TokenKind.True || k == TokenKind.False || k == TokenKind.Null) { return true; }
+        if (k == TokenKind.Identifier) { return true; }
+        return this._p._isTypeKeyword(k);
+    }
+
+    private Expr _parseImplicitCase(Token dot) {
+        this._p._advance();
+        Token branch = this._p._peek();
+        this._p._expect(TokenKind.Identifier, "union case name");
+        var member = new MemberExpr(new IdentExpr("", dot.Span), branch.Text, dot.Span);
+        member.NameSpan = branch.Span;
+        return member;
+    }
+
+    private Expr _parsePrefix() {
+        Token t = this._p._peek();
+        int k = t.Kind;
+        if (k == TokenKind.Dot) { return this._parseImplicitCase(t); }
+        // 集合字面量：前缀 `[`（数组/重复/spread）与表达式位 `{`（List/Dict/空）。
+        // 位置消歧（D1）：语句位 `{` 在 Parser.ParseStatement 已路由到 block，只有表达式位到此。
+        if (k == TokenKind.LBracket) { return this._parseArrayLit(t); }
+        if (k == TokenKind.LBrace)   { return this._parseBraceLit(t); }
+        if (k == TokenKind.Async) { return this._parseAsyncPrefix(t); }
+        if (k == TokenKind.Await || k == TokenKind.Minus || k == TokenKind.Bang || k == TokenKind.Tilde || k == TokenKind.Plus) {
+            this._p._advance();
+            Expr operand = this._parseExpr(ParseTable.UnaryBp());
+            return new UnaryExpr(t.Text, operand, t.Span);
+        }
+        // 前置 ++/--（此前 prefix 解析未处理 → ++i 无法解析）。用 "pre++"/"pre--" 区别于
+        // 后置 "++"/"--"（emitter 据此返回新值 vs 旧值）。
+        if (k == TokenKind.PlusPlus || k == TokenKind.MinusMinus) {
+            this._p._advance();
+            Expr operand = this._parseExpr(ParseTable.UnaryBp());
+            return new UnaryExpr("pre" + t.Text, operand, t.Span);
+        }
+        // cast 家族（`(Type)` / `(T[])` / `(T)operand` / 闭合泛型回溯）——见 Prefix 分片 `_parseCastPrefix`；
+        // 返回 null（含回溯失败落回分组）时继续下面的分发。
+        Expr cast = this._parseCastPrefix(t, k);
+        if (cast != null) { return cast; }
+        if (k == TokenKind.LParen) { return this._parseParenPrefix(t); }   // 分组 / 元组（Prefix 分片）
+        if (k == TokenKind.Typeof) {
+            this._p._advance();
+            this._p._expect(TokenKind.LParen, "(");
+            TypeExpr tty = this._p._typeP._parseType();
+            this._p._expect(TokenKind.RParen, ")");
+            return new TypeofExpr(tty, t.Span);
+        }
+        if (k == TokenKind.Methodof) {
+            this._p._advance();
+            this._p._expect(TokenKind.LParen, "(");
+            return this._p._methodOfP._parseTarget(t.Span);
+        }
+        // fieldof(Type.Field) / propertyof(Type.Prop)（add-field-property-reference）——
+        // 与 methodof 同族但无签名列表，括号内只有 Qualified '.' Member。
+        if (k == TokenKind.Fieldof || k == TokenKind.Propertyof) {
+            this._p._advance();
+            this._p._expect(TokenKind.LParen, "(");
+            return this._p._methodOfP._parseDataMember(t.Text, k == TokenKind.Propertyof, t.Span);
+        }
+        // new 家族（target-typed / 数组字面量初始化 / 带 size 数组 / ctor 实参 + 对象初始化器）
+        // ——见 Prefix 分片 `_parseNewPrefix`。
+        if (k == TokenKind.New) { return this._parseNewPrefix(t); }
+        if (k == TokenKind.IntLiteral)    { this._p._advance(); return new IntLitExpr(t.Text, t.Span); }
+        if (k == TokenKind.CharLiteral)   { this._p._advance(); return new CharLitExpr(ExprParser._unescapeChar(t.Text), t.Span); }
+        if (k == TokenKind.FloatLiteral)  { this._p._advance(); return new FloatLitExpr(t.Text, t.Span); }
+        if (k == TokenKind.StringLiteral) { this._p._advance(); return new StringLitExpr(t.Text, t.Span); }
+        if (k == TokenKind.RawStringLiteral) { this._p._advance(); return new StringLitExpr(t.Text, t.Span); }
+        if (k == TokenKind.InterpolatedStringLiteral) { this._p._advance(); return this._parseInterpolated(t); }
+        if (k == TokenKind.True)          { this._p._advance(); return new BoolLitExpr(true, t.Span); }
+        if (k == TokenKind.False)         { this._p._advance(); return new BoolLitExpr(false, t.Span); }
+        if (k == TokenKind.Null)          { this._p._advance(); return new NullLitExpr(t.Span); }
+        if (k == TokenKind.Default) {
+            this._p._advance();
+            this._p._expect(TokenKind.LParen, "(");
+            TypeExpr ty = this._p._typeP._parseType();
+            this._p._expect(TokenKind.RParen, ")");
+            return new DefaultExpr(ty, t.Span);
+        }
+        if (k == TokenKind.Identifier)    { return this._parseIdentPrefix(t); }   // identifier + 宏哨兵（Prefix 分片）
+        // GS6: 类型关键字在 primary 表达式位置（int.Parse / string.FromChars 等）→ IdentExpr(keyword)
+        if (this._p._isTypeKeyword(k)) { this._p._advance(); return new IdentExpr(t.Text, t.Span); }
+        // EOF 处缺操作数（如 `1 +`）→ 可恢复不完整，供 REPL 续读；否则真正的表达式语法错。
+        this._p._errorOrIncomplete(DiagnosticCodes.UnexpectedToken, "unexpected token in expression");
+        this._p._advance();
+        return new IdentExpr("<error>", t.Span);
+    }
+
+    // 对象初始化器体 `{ F1 = v1, x, .. }`（已消费到 `{` 前）。条目：`Ident = expr` 或裸 `Ident`（简写）。
+    // with 表达式体 `{ F = v, x }`（模式匹配 D）。复用对象初始化器的字段体文法（`F = v` / 简写 `x` / 尾逗号）；
+    // `..base` 结构更新 defer。产出 WithExpr（target 已解析，wsp = `with` 关键字 span）。
+    private Expr _parseWithBody(Expr target, Span wsp) {
+        this._p._expect(TokenKind.LBrace, "{");
+        string[] names = new string[8];
+        Expr[] values = new Expr[8];
+        int fc = 0;
+        if (this._p._peek().Kind != TokenKind.RBrace) {
+            while (true) {
+                if (this._p._peek().Kind == TokenKind.DotDot) {
+                    this._p._diags.Error(DiagnosticCodes.UnexpectedToken,
+                        "spread `..base` in `with` expression is not yet supported", this._p._peek().Span);
+                    this._p._advance();
+                    this._parseExpr(0);
+                } else {
+                    if (fc == names.Length) {
+                        string[] nb = new string[names.Length * 2];
+                        Expr[] vb = new Expr[values.Length * 2];
+                        Array.Copy(names, nb, fc); Array.Copy(values, vb, fc);
+                        names = nb; values = vb;
+                    }
+                    Token fn = this._p._peek();
+                    this._p._expect(TokenKind.Identifier, "field name in `with` expression");
+                    names[fc] = fn.Text;
+                    if (this._p._peek().Kind == TokenKind.Eq) {
+                        this._p._advance();   // =
+                        values[fc] = this._parseExpr(0);
+                    } else {
+                        values[fc] = new IdentExpr(fn.Text, fn.Span);   // 字段简写：x ≡ x = x
+                    }
+                    fc = fc + 1;
+                }
+                if (this._p._peek().Kind == TokenKind.Comma) {
+                    this._p._advance();
+                    if (this._p._peek().Kind == TokenKind.RBrace) { break; }   // 尾逗号
+                } else { break; }
+            }
+        }
+        this._p._expect(TokenKind.RBrace, "}");
+        return new WithExpr(target, names, values, fc, wsp);
+    }
+
+    private Expr _parseObjInit(TypeExpr ty, Expr[] args, int argCount, Token t) {
+        this._p._advance();   // {
+        string[] names = new string[8];
+        Expr[] values = new Expr[8];
+        int fc = 0;
+        if (this._p._peek().Kind != TokenKind.RBrace) {
+            while (true) {
+                if (this._p._peek().Kind == TokenKind.DotDot) {
+                    // 结构更新 ..base 延后（依赖 struct 值语义）——明确报错而非静默误解析。
+                    this._p._diags.Error(DiagnosticCodes.UnexpectedToken,
+                        "struct update `..base` in object initializer is not yet supported", this._p._peek().Span);
+                    this._p._advance();
+                    this._parseExpr(0);
+                } else {
+                    if (fc == names.Length) {
+                        string[] nb = new string[names.Length * 2];
+                        Expr[] vb = new Expr[values.Length * 2];
+                        Array.Copy(names, nb, fc); Array.Copy(values, vb, fc);
+                        names = nb; values = vb;
+                    }
+                    Token fn = this._p._peek();
+                    this._p._expect(TokenKind.Identifier, "field name in object initializer");
+                    names[fc] = fn.Text;
+                    if (this._p._peek().Kind == TokenKind.Eq) {
+                        this._p._advance();   // =
+                        values[fc] = this._parseExpr(0);
+                    } else {
+                        values[fc] = new IdentExpr(fn.Text, fn.Span);   // 字段简写：x ≡ x = x
+                    }
+                    fc = fc + 1;
+                }
+                if (this._p._peek().Kind == TokenKind.Comma) {
+                    this._p._advance();
+                    if (this._p._peek().Kind == TokenKind.RBrace) { break; }   // 尾逗号
+                } else { break; }
+            }
+        }
+        this._p._expect(TokenKind.RBrace, "}");
+        return new ObjInitExpr(ty, args, argCount, names, values, fc, t.Span);
+    }
+
+    // 前缀 `[` → 数组字面量 `[e0, e1, ..]` / 重复 `[value; count]` / spread `[..a, x, ..b]`。
+    private Expr _parseArrayLit(Token t) {
+        this._p._advance();   // [
+        if (this._p._peek().Kind == TokenKind.RBracket) {   // 空数组 []
+            this._p._advance();
+            return new ArrayLitExpr(new Expr[0], new bool[0], 0, t.Span);
+        }
+        bool firstSpread = false;
+        if (this._p._peek().Kind == TokenKind.DotDot) { firstSpread = true; this._p._advance(); }
+        Expr first = this._parseExpr(0);
+        // 重复填充 `[value; count]`（非 spread 且下一个是 `;`）
+        if (!firstSpread && this._p._peek().Kind == TokenKind.Semicolon) {
+            this._p._advance();   // ;
+            Expr count = this._parseExpr(0);
+            this._p._expect(TokenKind.RBracket, "]");
+            return new ArrayRepeatExpr(first, count, t.Span);
+        }
+        Expr[] elems = new Expr[8];
+        bool[] spreads = new bool[8];
+        int en = 0;
+        elems[0] = first; spreads[0] = firstSpread; en = 1;
+        while (this._p._peek().Kind == TokenKind.Comma) {
+            this._p._advance();   // ,
+            if (this._p._peek().Kind == TokenKind.RBracket) { break; }   // 尾逗号容忍
+            if (en == elems.Length) {
+                Expr[] b = new Expr[elems.Length * 2];
+                bool[] bs = new bool[spreads.Length * 2];
+                Array.Copy(elems, b, en); Array.Copy(spreads, bs, en);
+                elems = b; spreads = bs;
+            }
+            bool sp = false;
+            if (this._p._peek().Kind == TokenKind.DotDot) { sp = true; this._p._advance(); }
+            elems[en] = this._parseExpr(0); spreads[en] = sp; en = en + 1;
+        }
+        this._p._expect(TokenKind.RBracket, "]");
+        return new ArrayLitExpr(elems, spreads, en, t.Span);
+    }
+
+    // 表达式位 `{` → List 字面量 `{e0, ..}`（裸元素）/ Dict `{k0: v0, ..}`（冒号对）/ 空 `{}`。
+    // 内容消歧（D1）：首元素后见 `:` → Dict；否则 List。空 `{}` → 目标类型定（EmptyBraceLitExpr）。
+    private Expr _parseBraceLit(Token t) {
+        this._p._advance();   // {
+        if (this._p._peek().Kind == TokenKind.RBrace) {   // 空 {}
+            this._p._advance();
+            return new EmptyBraceLitExpr(t.Span);
+        }
+        Expr first = this._parseExpr(0);
+        if (this._p._peek().Kind == TokenKind.Colon) {   // Dict：k: v
+            this._p._advance();   // :
+            Expr firstVal = this._parseExpr(0);
+            Expr[] keys = new Expr[8];
+            Expr[] vals = new Expr[8];
+            int dn = 0;
+            keys[0] = first; vals[0] = firstVal; dn = 1;
+            while (this._p._peek().Kind == TokenKind.Comma) {
+                this._p._advance();   // ,
+                if (this._p._peek().Kind == TokenKind.RBrace) { break; }   // 尾逗号容忍
+                if (dn == keys.Length) {
+                    Expr[] bk = new Expr[keys.Length * 2];
+                    Expr[] bv = new Expr[vals.Length * 2];
+                    Array.Copy(keys, bk, dn); Array.Copy(vals, bv, dn);
+                    keys = bk; vals = bv;
+                }
+                keys[dn] = this._parseExpr(0);
+                this._p._expect(TokenKind.Colon, ":");
+                vals[dn] = this._parseExpr(0);
+                dn = dn + 1;
+            }
+            this._p._expect(TokenKind.RBrace, "}");
+            return new DictLitExpr(keys, vals, dn, t.Span);
+        }
+        // List：裸元素
+        Expr[] elems = new Expr[8];
+        int en = 0;
+        elems[0] = first; en = 1;
+        while (this._p._peek().Kind == TokenKind.Comma) {
+            this._p._advance();   // ,
+            if (this._p._peek().Kind == TokenKind.RBrace) { break; }   // 尾逗号容忍
+            if (en == elems.Length) {
+                Expr[] b = new Expr[elems.Length * 2];
+                Array.Copy(elems, b, en);
+                elems = b;
+            }
+            elems[en] = this._parseExpr(0); en = en + 1;
+        }
+        this._p._expect(TokenKind.RBrace, "}");
+        return new ListLitExpr(elems, en, t.Span);
+    }
+}

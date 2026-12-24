@@ -1,0 +1,61 @@
+namespace Z42.IR;
+
+public static class NumericLiteral {
+    // 浮点字面量文本 → Convert.ToDouble 可解析形（剥后缀 f/F/d/D/m/M + 去 `_` 分隔符）。
+    public static string NormalizeFloat(string text) {
+        string s = "";
+        int i = 0;
+        while (i < text.Length) {
+            char c = text.CharAt(i);
+            if (c != '_') {
+                bool isSuffix = (i == text.Length - 1)
+                    && (c == 'f' || c == 'F' || c == 'd' || c == 'D' || c == 'm' || c == 'M');
+                if (!isSuffix) { s = s + text.Substring(i, 1); }
+            }
+            i = i + 1;
+        }
+        return s;
+    }
+
+    // 整型字面量文本 → long 值（G4；镜像 C# ParseIntLit）：`0x`→16 / `0b`→2 / 否则 10；
+    // 逐位累加，遇非该进制字符即停（天然剥尾后缀 L/l/u/U），`_` 分隔跳过。
+    public static long ParseInteger(string text) {
+        // Enum constants and folded IR can carry a signed decimal, without a separate negation.
+        if (text.Length > 0 && text.CharAt(0) == '-') { return NumericLiteral._parseRadix(text, 1, 10, true); }
+        if (NumericLiteral._isRadix(text, 'x')) { return NumericLiteral._parseRadix(text, 2, 16); }
+        if (NumericLiteral._isRadix(text, 'b')) { return NumericLiteral._parseRadix(text, 2, 2); }
+        return NumericLiteral._parseRadix(text, 0, 10);
+    }
+    private static bool _isRadix(string t, char lo) {
+        if (t.Length < 2) { return false; }
+        if (t.CharAt(0) != '0') { return false; }
+        char c1 = t.CharAt(1);
+        char up = lo;
+        if (lo == 'x') { up = 'X'; }
+        if (lo == 'b') { up = 'B'; }
+        return c1 == lo || c1 == up;
+    }
+    private static long _parseRadix(string s, int start, int baseN, bool negative = false) {
+        long v = 0;
+        int i = start;
+        bool more = i < s.Length;
+        while (more) {
+            char c = s.CharAt(i);
+            if (c == '_') { i = i + 1; more = i < s.Length; }
+            else {
+                int d = NumericLiteral._digitVal(c, baseN);
+                if (d < 0) { more = false; }
+                else { v = v * (long)baseN + (long)(negative ? -d : d); i = i + 1; more = i < s.Length; }
+            }
+        }
+        return v;
+    }
+    private static int _digitVal(char c, int baseN) {
+        int d = 0 - 1;
+        if (c >= '0' && c <= '9') { d = (int)c - 48; }
+        else if (c >= 'a' && c <= 'f') { d = (int)c - 87; }
+        else if (c >= 'A' && c <= 'F') { d = (int)c - 55; }
+        if (d >= baseN) { d = 0 - 1; }
+        return d;
+    }
+}

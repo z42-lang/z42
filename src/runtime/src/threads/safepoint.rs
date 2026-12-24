@@ -323,6 +323,16 @@ pub struct GcPauseGuard<'a> {
 }
 
 impl GcPauseGuard<'_> {
+    /// Snapshot labels while all register files are stable.
+    pub(crate) fn retaining_frames(&self, addr: usize, limit: usize) -> Vec<String> {
+        let mut result = Vec::new();
+        self.ctx.core().threads().visit_contexts(|ctx| {
+            // SAFETY: this pause owns the calling thread and parks all other mutators.
+            unsafe { ctx.exec().describe_parked_roots(addr, limit, &mut result); }
+        });
+        result
+    }
+
     pub(crate) fn inspect_heap(&self) -> crate::gc::walk::PausedHeap<'_> {
         // Collection observers may have allocated in the collector's TLAB.
         self.ctx.heap().retire_thread_tlab();

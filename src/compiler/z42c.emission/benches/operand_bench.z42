@@ -1,0 +1,37 @@
+namespace OperandBench;
+
+using Std.Harness;
+using Z42.Semantics;
+using Z42.Emission;
+using Z42.Optimization;
+
+// 复用同一棵已绑定的树。左右结合用相同数量的运算检查重复遍历，数组读包含嵌套下标。
+void Measure(Bencher b, string expression) {
+    string source = "int Work(int x, int y, int[] a) { return " + expression + "; }";
+    var front = FrontEnd.Check(source, "op.z42", null);
+    if (front.Diags.HasErrors()) { throw new Exception(front.Diags.Get(0).Message); }
+    var sample = new IrGen().Generate(front.Cu, front.Model, Opt.None);
+    Assert.Equal(1, sample.FuncCount);
+    b.iter(() => { GC.KeepAlive(new IrGen().Generate(front.Cu, front.Model, Opt.None)); });
+}
+
+[Benchmark]
+void bench_operand_left(Bencher b) {
+    string expr = "x";
+    for (int i = 0; i < 96; i++) { expr = expr + " + y"; }
+    Measure(b, expr);
+}
+
+[Benchmark]
+void bench_operand_right(Bencher b) {
+    string expr = "x";
+    for (int i = 0; i < 96; i++) { expr = "y + (" + expr + ")"; }
+    Measure(b, expr);
+}
+
+[Benchmark]
+void bench_operand_indexed(Bencher b) {
+    string expr = "x";
+    for (int i = 0; i < 96; i++) { expr = expr + " + a[x & 7]"; }
+    Measure(b, expr);
+}

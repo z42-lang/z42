@@ -1,7 +1,7 @@
 # 标准库的实现分层与 native 预算
 
 > 代码：`src/libraries/`（z42 源）、`src/runtime/src/corelib/`（builtin 实现）、
-> `src/compiler/z42c.emission/src/IRBuilder/StubEmitter.z42`（`[Native]` 分流）
+> `src/compiler/z42c.emission/src/IRBuilder/Generation/StubEmitter.z42`（`[Native]` 分流）
 >
 > 包怎么划分、新包怎么开 → [包划分与依赖层级](organization.md)。
 > builtin 表结构 / `BuiltinId` 不变式 / typed native 通路 → [native ABI](../runtime/native-abi.md)。
@@ -103,11 +103,22 @@ finally 在正常返回、未匹配和异常路径都解除这两个引用；捕
 脚本层处理区间检查、EOF 与游标提交，实际搬移调用 `Array.CopyRange`。不把字符偏移解释成 UTF-8 字节偏移，
 也不绕过数组存储原语的原子元素访问契约。
 
+### 惰性查询与枚举器生命周期
+
+`Std.Collections.Sequence<T>` 保存创建枚举器的委托。每次遍历分别创建筛选、转换和限量操作的状态。
+`Take` 在请求上游元素之前检查剩余数量，数量为零时连源枚举器也不获取。对文件来说这能避免打开文件，
+对通道来说则避免多消费一个值或等待下一次发送。
+
+每层操作持有一个上游枚举器。耗尽或推进抛错时，该层释放上游。提前退出由终结操作或 `foreach` 的清理路径触发释放。
+释放前先断开上游引用并清空当前值，避免重复释放。查询本身不保存遍历进度，是否能从头再读取决于数据源。
+
 ### 文本流的有限缓冲
 
 `StreamReader` 继承 `TextReader` 的单字符核心和生命周期接口，自有批量与按行读取路径。
-固定 4096 字节缓冲中的完整 UTF-8 前缀经 `Encoding.GetString` 严格解码；最多三个合法但不完整的尾字节
-移到缓冲开头等待后续数据。当前块的不可变字符串用于按块输出，按行读取从 Unicode 标量游标直接搜索 CR/LF。
+固定 4096 字节缓冲中的完整标量序列经 `Encoding.GetString` 严格解码，最多三个尾字节留给下一块。
+UTF-8 检查多字节前缀，UTF-16 保留奇数字节和末尾高代理，UTF-32 保留不足四字节的尾部。
+显式开启 BOM 探测时，只有起始字节仍可能匹配标记才继续等待。UTF-32LE 和 UTF-16LE
+共享前两个字节，四字节标记优先。当前块的不可变字符串用于按块输出，按行读取从 Unicode 标量游标直接搜索 CR/LF。
 逐字符和字符数组入口使用同一游标，按需补齐本块的字符数组。Peek/Read/ReadLine 已取得完整字符便返回，
 不等待缓冲填满或源 EOF。ReadToEnd 在同一固定缓冲内合并短读再解码，直接消费解码字符串。
 源异常时保留本块已经成功取得的字节，正常解码后最多保留三个尾字节。
@@ -118,6 +129,12 @@ EOF 永久化并解除源和工作缓冲引用，Close/Dispose 同样解除引�
 内部工作缓冲固定有界，ReadToEnd 和跨块长行的输出空间仍与结果长度成比例。
 
 包装流的持有周期与底层流的打开状态分开管理。`StreamWriter` 默认从 `ArrayPools.Bytes` 租用内部字节缓冲，在其中直接通过 `String.CopyUtf8To` 批量组装 UTF-8 文本与 `WriteLine` 尾随 LF（默认构造下遇到大块写入可按需在 64 KB 上限内升级池化缓冲，超出时使用一次性池化租约写出；`AutoFlush = true` 时每次写入后立即刷出缓冲并调用底层 `Flush()`）。`StreamWriter.Close` 成功刷新后按 `leaveOpen`（默认 `true`）决定是否关闭底层流，随后归还池化缓冲、清空切片暂存并解除目标流与编码引用；刷新失败时保持 writer 打开并保留目标与未写出缓冲，允许修复源错误后重试；重复 Close 或关闭后的 Flush 不再访问目标。
+
+写入 UTF-16 或 UTF-32 时，每块最多编码 1024 个 Unicode 标量，换行与正文使用相同字节序。
+`StringReader` 和 `StringWriter` 也实现字符流基类的单字符读、字符串写及关闭操作。
+`Std.IO.Csv` 在字符流上按逻辑记录处理引号与换行，不预先读取下一行，也不负责关闭输入输出。
+`CsvReader.ReadRows()` 和 `foreach` 枚举器复用同一个读取器的 `ReadRow()`。记录号、跨记录的 CRLF 状态和
+格式错误状态归读取器所有。释放枚举器后，调用方仍能从同一读取器继续处理未读记录。
 
 JSON 流输出在遍历完成后通过 `String.ConcatPartsUtf8` 拼接 UTF-8。运行时逐槽读取选定的字符串片段，
 以同一组句柄计算长度并填充尚未发布的 packed byte[]。流入口一次写入完整文档，成功后刷新，由调用方管理底层流。

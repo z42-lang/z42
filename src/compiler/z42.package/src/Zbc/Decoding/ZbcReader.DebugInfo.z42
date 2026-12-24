@@ -1,0 +1,85 @@
+namespace Z42.Zbc;
+using Z42.IR;
+using Z42.Package;
+
+public static partial class ZbcReader {
+    // ── REGT / DBUG ──────────────────────────────────────────────────────
+
+    private static bool _applyRegt(byte[] data, ZpkgSection[] dir, IrFunction[] fns, int fnCount) {
+        ZpkgSection s = SectionDir.Find(dir, "REGT");
+        if (s == null || s.Size < 4) { return false; }   // z42 writer 恒发射 REGT
+        ZpkgCursor c = new ZpkgCursor(data, s.Offset);
+        int n = c.U32();
+        if (n != fnCount) { return false; }
+        int fi = 0;
+        while (fi < n) {
+            int rc = c.Varint();
+            int[] rt = new int[rc];
+            int i = 0;
+            while (i < rc) {
+                int b = c.U8();
+                rt[i] = b & 0x0F;
+                if (i + 1 < rc) { rt[i + 1] = (b >> 4) & 0x0F; }
+                i = i + 2;
+            }
+            fns[fi].MaxReg = rc;
+            fns[fi].RegTypes = rt; fns[fi].RegTypeCount = rc;
+            fi = fi + 1;
+        }
+        return true;
+    }
+
+    private static void _applyDbug(byte[] data, ZpkgSection[] dir, string[] pool, IrFunction[] fns, int fnCount) {
+        ZpkgSection s = SectionDir.Find(dir, "DBUG");
+        if (s == null || s.Size < 4) { return; }
+        ZpkgCursor c = new ZpkgCursor(data, s.Offset);
+        int n = c.U32();
+        if (n != fnCount) { return; }
+        int fi = 0;
+        while (fi < n) {
+            IrLineEntry[] lines = ZbcReader.ReadDebugLines(c, pool);
+            int vc = c.Varint();
+            IrLocalVarEntry[] vars = new IrLocalVarEntry[vc];
+            int i = 0;
+            while (i < vc) {
+                string name = ZbcReader._p(pool, c.Varint());
+                vars[i] = new IrLocalVarEntry(name, c.Varint());
+                i = i + 1;
+            }
+            fns[fi].LineTable = lines; fns[fi].LineCount = lines.Length;
+            fns[fi].LocalVars = vars; fns[fi].LocalVarCount = vc;
+            fi = fi + 1;
+        }
+    }
+
+    internal static IrLineEntry[] ReadDebugLines(ZpkgCursor c, string[] pool) {
+        IrLineEntry[] lines = new IrLineEntry[c.Varint()];
+        int block = 0;
+        int instr = 0;
+        int line = 0;
+        int column = 0;
+        int file = 0;
+        int i = 0;
+        while (i < lines.Length) {
+            block = block + c.SVarint32();
+            instr = instr + c.SVarint32();
+            line = line + c.SVarint32();
+            column = column + c.SVarint32();
+            if (c.U8() != 0) { file = c.Varint(); }
+            lines[i] = new IrLineEntry(block, instr, line, file != 0, ZbcReader._p(pool, file - 1), column);
+            i = i + 1;
+        }
+        return lines;
+    }
+
+    private static string _p(string[] pool, int idx) {
+        if (idx >= 0 && idx < pool.Length) { return pool[idx]; }
+        return "";
+    }
+
+    // u32 0xFFFFFFFF 哨兵检测。⚠ 不能与 `0 - 1` 比较：ZpkgCursor.U32 以 `a|(b<<16)`
+    // 组装，z42 int 移位语义下 0xFFFFFFFF 不为 -1（e2e 实证同 ZbcInstructionReader._isImport）。
+    private static bool _isNoneU32(int v) {
+        return (v & 0x7FFFFFFF) == 0x7FFFFFFF && ((v >> 31) & 1) == 1;
+    }
+}

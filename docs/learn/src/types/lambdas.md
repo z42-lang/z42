@@ -91,9 +91,25 @@ lambda 里可以直接用外层的局部变量，这样的 lambda 叫**闭包**�
 > 上面第二个 `foreach` 的循环变量写的是 `() -> int f` 而不是 `var`：函数值必须先落到一个
 > **写明函数类型**的变量上才能调用。
 
-### 想在闭包里改外部状态，就用引用类型
+### 同一个闭包记得上次的修改
 
-因为值类型是快照，「在闭包里给捕获来的变量赋值」只改到闭包自己那份副本：
+可以用闭包写一个计数器。`start` 在创建闭包时复制一次。把 `next` 赋给 `alias`，两个名字指向同一个计数器。再创建一个闭包 `other`，它有自己的一份起始值。
+
+```z42
+// examples/types/lambdas/capture/capture.z42
+{{#include ../../../../examples/types/lambdas/capture/capture.z42:private-state}}
+```
+
+```console
+{{#include ../../../../examples/types/lambdas/capture/run.console:private-state}}
+```
+
+`next` 和 `alias` 依次返回 2、3，`other` 的第一次调用返回 2，外层的 `start` 仍然是 1。需要每次都从 1 开始时，把计数用的局部变量声明在 lambda 体内。
+
+### 把修改传给外层
+
+如果只需要更新外层的整数，让函数返回新值，再由调用方赋回，例如 `x = plusOne(x)`。
+如果多个回调要共享状态，可以让它们操作同一个对象的字段。
 
 ```z42
 // examples/types/lambdas/capture/capture.z42
@@ -104,9 +120,8 @@ lambda 里可以直接用外层的局部变量，这样的 lambda 叫**闭包**�
 {{#include ../../../../examples/types/lambdas/capture/run.console:write}}
 ```
 
-`seen` 还是 `false`——写的是副本。而改一个**引用类型对象的字段**就真的改到了，因为闭包
-握着的是那个对象本身。这条在回调、线程体、事件处理器里最容易踩到：**要把结果从闭包里
-传出来，就装进一个类的字段**（单元素数组也行，数组是引用类型）。
+`mark` 更新了自己的副本，外层的 `seen` 仍然是 `false`。`publish` 改的是同一个对象的字段，所以外层读取 `cell.n` 时看到了 42。
+也可以用单元素数组共享一个值。
 
 > 编译器目前**不会**对「在闭包里给捕获来的值类型变量赋值」给任何提示，得自己留意。
 

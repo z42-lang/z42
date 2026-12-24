@@ -1,0 +1,61 @@
+using Std.Collections;
+
+struct Receipt {
+    public int Code;
+    public string Text;
+
+    public Receipt(int code, string text) {
+        this.Code = code;
+        if (code < 0) { throw new InvalidOperationException("negative code"); }
+        this.Text = text;
+    }
+
+    public Receipt(string text) { this.Text = text; }
+}
+
+Receipt Make(int code, string text) { return new Receipt(code, text); }
+
+class Factory {
+    public static Receipt Create(int code) { return Make(code, "created"); }
+}
+
+Receipt Forward(int code) { return Factory.Create(code); }
+
+Receipt RecoverCall(int code) {
+    try { return Forward(code); }
+    catch (InvalidOperationException ex) { }
+    return new Receipt("recovered");
+}
+
+Receipt Recover(int code) {
+    try { return new Receipt(code, "ok"); }
+    catch (InvalidOperationException ex) { return new Receipt("fallback"); }
+}
+
+KeyValuePair<int, string> Entry(int key, string text) {
+    return new KeyValuePair<int, string>(key, text);
+}
+
+void Main() {
+    var failed = RecoverCall(-1);
+    Assert.Equal(0, failed.Code);
+    Assert.Equal("recovered", failed.Text);
+    var ok = RecoverCall(9);
+    Assert.Equal(9, ok.Code);
+    Assert.Equal("created", ok.Text);
+    var first = Make(1, "first");
+    for (int i = 2; i < 20; i++) {
+        var next = Make(i, "next");
+        Assert.Equal(i, next.Code);
+        Assert.Equal("next", next.Text);
+    }
+    Assert.Equal(1, first.Code);
+    Assert.Equal("first", first.Text);
+    var entry = Entry(7, first.Text);
+    Assert.Equal(7, entry.Key);
+    Assert.Equal("first", entry.Value);
+    var recovered = Recover(-1);
+    Assert.Equal(0, recovered.Code);
+    Assert.Equal("fallback", recovered.Text);
+    Assert.Equal(3, Recover(3).Code);
+}

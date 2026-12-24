@@ -1,0 +1,186 @@
+namespace Z42JsonDeserializeArrayTests;
+
+using Std.Json;
+using Std.IO;
+using Std.Collections;
+using Std.Harness;
+using Std.Encoding;
+
+class Line {
+    [JsonProperty("qty")] public int Quantity;
+}
+
+class Order {
+    public string Name;
+    public Line[] Items;
+}
+
+class ByteSource : Stream {
+    private byte[] _data;
+    public int Reads;
+    public bool Closed;
+    public int Limit;
+
+    public ByteSource(string text) {
+        this._data = Encoding.GetUtf8().GetBytes(text);
+        this.Limit = this._data.Length;
+    }
+    public override bool CanRead() { return true; }
+    public override void Close() { this.Closed = true; }
+    public override int Read(byte[] bytes, int offset, int count) {
+        if (this.Reads == this._data.Length || count == 0) return 0;
+        if (this.Reads == this.Limit) throw new IOException("read beyond first item");
+        bytes[offset] = this._data[this.Reads];
+        this.Reads++;
+        return 1;
+    }
+}
+
+[Test]
+void array_binds_nested_values_across_one_byte_reads() {
+    var input = new ByteSource("[{\"Name\":\"中😀\",\"Items\":[{\"qty\":3}]},{\"Items\":[]}]");
+    var orders = new List<Order>();
+    JsonSerializer.DeserializeArray<Order>(input, row => orders.Add(row));
+    Assert.Equal(2, orders.Count);
+    Assert.Equal("中😀", orders[0].Name);
+    Assert.Equal(3, orders[0].Items[0].Quantity);
+    Assert.Equal(0, orders[1].Items.Length);
+    Assert.False(input.Closed);
+}
+
+[Test]
+void first_callback_runs_before_later_bytes_are_requested() {
+    var input = new ByteSource("[{},{}]");
+    input.Limit = 3;
+    var orders = new List<Order>();
+    JsonSerializer.DeserializeArray<Order>(input, row => {
+        orders.Add(row);
+        if (orders.Count == 1) {
+            Assert.Equal(3, input.Reads);
+            input.Limit = 7;
+        }
+    });
+    Assert.Equal(2, orders.Count);
+    Assert.False(input.Closed);
+}
+
+[Test]
+void late_binding_error_includes_array_index_and_nested_field() {
+    var input = new ByteSource("[{}, {\"Items\":[{\"qty\":1},{\"qty\":2147483648}]}]");
+    var orders = new List<Order>();
+    bool caught = false;
+    try {
+        JsonSerializer.DeserializeArray<Order>(input, row => orders.Add(row));
+    } catch (JsonException e) {
+        caught = true;
+        Assert.Contains("$[1].Items[1].qty", e.Message);
+    }
+    Assert.True(caught);
+    Assert.Equal(1, orders.Count);
+    Assert.False(input.Closed);
+}
+
+[Test]
+void syntax_error_keeps_line_and_column_and_prior_callback() {
+    var input = new ByteSource("[7,\n  ]");
+    var values = new List<int>();
+    bool caught = false;
+    try {
+        JsonSerializer.DeserializeArray<int>(input, n => values.Add(n));
+    } catch (JsonException e) {
+        caught = true;
+        Assert.Contains("$[1]", e.Message);
+        Assert.Equal(2, e.Line);
+        Assert.Equal(3, e.Column);
+    }
+    Assert.True(caught);
+    Assert.Equal(1, values.Count);
+    Assert.Equal(7, values[0]);
+}
+
+[Test]
+void scalar_values_reach_callback_without_conversion_loss() {
+    var numbers = new List<int>();
+    JsonSerializer.DeserializeArray<int>(new ByteSource("[3,-7]"), n => numbers.Add(n));
+    Assert.Equal(2, numbers.Count);
+    Assert.Equal(3, numbers[0]);
+    Assert.Equal(-7, numbers[1]);
+    var flags = new List<bool>();
+    JsonSerializer.DeserializeArray<bool>(new ByteSource("[true,false]"), b => flags.Add(b));
+    Assert.True(flags[0]);
+    Assert.False(flags[1]);
+    JsonSerializer.DeserializeArray<long>(new ByteSource("[3000000000]"), n => Assert.Equal(3000000001L, n + 1L));
+    JsonSerializer.DeserializeArray<double>(new ByteSource("[2.5]"), d => Assert.Equal(5.0, d * 2.0));
+}
+
+[Test]
+void array_reference_nulls_and_value_type_nulls() {
+    var items = new List<string>();
+    JsonSerializer.DeserializeArray<string>(new ByteSource("[null,\"x\"]"), s => items.Add(s));
+    Assert.Null(items[0]);
+    Assert.Equal("x", items[1]);
+    var values = new List<int>();
+    Assert.Throws("JsonException", () => JsonSerializer.DeserializeArray<int>(new ByteSource("[null]"), n => values.Add(n)));
+    Assert.Equal(0, values.Count);
+}
+
+[Test]
+void arrays_of_arrays_and_lists() {
+    var rows = new List<int[]>();
+    JsonSerializer.DeserializeArray<int[]>(new ByteSource("[[1,2],[]]"), row => rows.Add(row));
+    Assert.Equal(2, rows[0][1]);
+    Assert.Equal(0, rows[1].Length);
+    var lists = new List<List<int>>();
+    JsonSerializer.DeserializeArray<List<int>>(new ByteSource("[[3],[4]]"), row => lists.Add(row));
+    Assert.Equal(4, lists[1][0]);
+}
+
+[Test]
+void consumer_json_exception_is_not_wrapped_or_retried() {
+    var input = new ByteSource("[{},{}]");
+    input.Limit = 3;
+    bool caught = false;
+    try {
+        JsonSerializer.DeserializeArray<Order>(input, row => { throw new JsonException("from callback"); });
+    } catch (JsonException e) {
+        caught = true;
+        Assert.Equal("from callback", e.Message);
+    }
+    Assert.True(caught);
+    Assert.Equal(3, input.Reads);
+    Assert.False(input.Closed);
+}
+
+[Test]
+void ignored_fields_still_count_towards_the_document_depth() {
+    string deep = "0";
+    for (int i = 0; i < 254; i++) deep = "[" + deep + "]";
+    var input = new ByteSource("[{}, {\"ignored\":" + deep + "}]");
+    var rows = new List<Order>();
+    bool caught = false;
+    try {
+        JsonSerializer.DeserializeArray<Order>(input, row => rows.Add(row));
+    } catch (JsonException e) {
+        caught = true;
+        Assert.Contains("$[1]", e.Message);
+        Assert.Contains("nesting too deep", e.Message);
+    }
+    Assert.True(caught);
+    Assert.Equal(1, rows.Count);
+}
+
+[Test]
+void validate_arguments_limits_and_document_end() {
+    var input = new ByteSource("[1]");
+    var items = new List<int>();
+    Action<int> add = n => items.Add(n);
+    Assert.Throws("ArgumentNullException", () => JsonSerializer.DeserializeArray<int>(input, null));
+    Assert.Throws("ArgumentNullException", () => JsonSerializer.DeserializeArray<int>(null, add));
+    Assert.Throws("ArgumentException", () => JsonSerializer.DeserializeArray<int>(input, add, 0));
+    Assert.Equal(0, input.Reads);
+    Assert.Throws("JsonException", () => JsonSerializer.DeserializeArray<int>(new ByteSource("[123]"), add, 2));
+    Assert.Throws("JsonException", () => JsonSerializer.DeserializeArray<int>(new ByteSource("null"), add));
+    Assert.Throws("JsonException", () => JsonSerializer.DeserializeArray<int>(new ByteSource(""), add));
+    Assert.Throws("JsonException", () => JsonSerializer.DeserializeArray<int>(new ByteSource("[1] false"), add));
+    Assert.Equal(1, items.Count);
+}

@@ -1,7 +1,7 @@
 // Bound 树——表达式节点（运算/调用/转换/构造族）：switch-expr / seq / assign / binary·unary /
-// conditional / call·method-group·indirect-call / new / ref-arg / cast·convert·box·is·typeof /
+// conditional / method-group·indirect-call / new / ref-arg / cast·convert·box·is·typeof /
 // array-new·lit / lambda。从 Bound.z42 拆出（refactor-bound-node-split）：纯节点定义无逻辑。
-// 主/取值表达式见 BoundExpr.z42；语句见 BoundStmt.z42。
+// 主表达式见 BoundExpr.z42，成员和自由函数调用见 BoundCall.z42，语句见 BoundStmt.z42。
 namespace Z42.Semantics;
 
 using Z42.Core;
@@ -84,119 +84,6 @@ public sealed class BoundMethodGroup : BoundExpr {
     public override string Dump() { return "(method-group " + this.ClassName + "." + this.MethodName + ")"; }
 }
 
-// 顶层自由函数调用（1A stub：仅 callee 名 + 实参 + 返回类型；成员/虚分派见 1C）。
-// 调用：Kind = "free"（顶层函数）/ "instance"（obj.m）/ "static"（Class.m）。
-public sealed class BoundCall : BoundExpr {
-    public UnionCaseSymbol UnionCase;
-    public int[] UnionArgumentOrder;
-    public string      Kind;
-    public bool        HasReceiver;
-    public BoundExpr   Receiver;     // 仅 instance
-    public string      OwnerClass;   // instance/static 的类名（free 为 ""）
-    public string      MethodName;
-    public BoundExpr[] Args;
-    public int         ArgCount;
-    // add-generic-methods：泛型方法调用 `Foo<T>(a)` 的**解析后具体类型实参**（Z42Type[]，非泛型调用为空）。
-    // ExprEmitter 转 FQ 名编进 IR Call.MethodTypeArgs，运行期拷入 callee frame.method_type_args。
-    // 默认空数组（post-construction 由 MemberResolver 在泛型调用点写入 → 不改既有构造点）。
-    public Z42Type[]   MethodTypeArgs;
-    public int         MethodTypeArgCount;
-    // add-generic-activator：与 MethodTypeArgs 平行——若第 i 个类型实参是**外层方法**的方法级
-    // 泛型形参（`Foo<T>() { Bar<T>() }` 里的 T），存其方法级下标（≥0）；否则 -1。emit 期据此
-    // 发 `$mta:<idx>` 转发标记（运行期按调用方 frame.method_type_args[idx] 解析），而非字面 "T"。
-    public int[]       MethodTypeArgFwd;
-    public string[]    WitnessArguments;
-    public int         WitnessSlot;
-    // resolve-free-functions-by-namespace：`free` 调用在绑定期**已解析**到的 ns（null = 未经符号表解析，
-    // 如错误路径 / 局部函数 → 发射端按当前 ns 限定）与是否来自导入包（发射端据此记依赖 ns）。
-    public string      FreeNs;
-    public bool        FreeImported;
-    // define-null-check-marks：被调方的返回类型标了 `?` ⇒ 调用结果「可能为 null」，
-    // 调用方解引用前必须检查。默认 false（post-construction 由**手里有已解析签名**的
-    // 调用点经 `BoundCall.Marked` 写入 → 不改其余构造点，同 `MethodTypeArgs` 的先例）。
-    //
-    // 为什么不让 FlowAnalyzer 自己去符号表按 (OwnerClass, RegKey) 反查、省掉这些接线：
-    // 那等于再实现一遍重载解析，**查错就是误报**，而误报在本特性里是零容忍的（design D3）。
-    // 显式接线漏掉一个点只会漏报（D4 允许），方向安全得多。
-    public bool        RetIsNullable;
-    // complete-generic-class-identity P4：receiver 是泛型实例化、且方法返回**类级型参**时，
-    // 这里记下**按 receiver 实参代换后**的返回类型（否则 null）。
-    //
-    // 为什么发射端不自己算：它得重做一遍重载决议才能拿到被调方的声明返回类型，而「查错就是错发」
-    // ——同 `RetIsNullable` 的理由（:102 的长注释）。typer 手里已经有解析好的签名，代换一次记下来
-    // 即可。发射端只做它自己知道的那一半判断：该实例化的成员**是否已特化**（布局知识只在发射端）。
-    //
-    // ⚠️ 与 `_retType` 的分工：`_retType` 仍是**今天的**类型（装箱模型下是 Unknown，外层包
-    // `BoundConvert` 拆箱）。`InstRetType` 只在「成员已特化 ⇒ callee 走 sret」时才被发射端采信；
-    // 未特化（跨包擦除体）时装箱模型仍然成立，两条路各自自洽。
-    public Z42Type     InstRetType;
-    // fqn-tables 5d：static / base_ctor 调用的**目标类类型对象**（`OwnerClass` 是它的 IR 短名）。发射端按它的声明 ns
-    // 限定目标名，不再按短名查「短名 → ns」图（同短名跨 ns 会撞别的类）。默认 null（post-construction 由**手里有
-    // 类型对象**的绑定点经 `WithOwner` 写入，同 `RetIsNullable` 的先例）；null ⇒ 发射端回落按短名限定。
-    public Z42ClassType OwnerCt;
-    public Z42InstantiatedType StaticOwnerInstance;
-    // fix-interface-overload-dispatch：接口方法调用（接口静态类型收者 / where 约束接口提供的方法）的
-    // **接口槽键**（`IfaceSlotKeys.CallSite`，如 `Demo.IFoo<string>#Get`）。非空时发射端以它作 VCall 的
-    // 方法名 —— 运行期经类描述符登记的接口槽别名按签名落到实现，而不是按裸名撞上首个同名重载。
-    // 默认 ""（post-construction，由手里有归属接口的绑定点写入，同 `OwnerCt` 的先例）。
-    public string      IfaceSlot;
-    public Z42InstantiatedInterfaceType OpenIfaceSlot;
-    public Z42FuncType CalleeSig;
-    public int         AsyncConsume;   // 0=同步/未消费，1=await，2=sync
-
-    public void BindIfaceSlot(Z42InterfaceType owner, string method) {
-        this.IfaceSlot = IfaceSlotKeys.CallSite(owner, method);
-        this.OpenIfaceSlot = owner is Z42InstantiatedInterfaceType && !IfaceSlotKeys.IsClosed(owner)
-            ? owner as Z42InstantiatedInterfaceType : null;
-    }
-    private Z42Type _retType;
-    // Populated for source navigation while the binder has the selected class overload.
-    internal Span InstanceDeclaration;
-    public BoundCall(string kind, bool hasReceiver, BoundExpr receiver, string ownerClass,
-                     string methodName, BoundExpr[] args, int argCount, Z42Type retType, Span span) { this.Span = span;
-        this.Kind = kind; this.HasReceiver = hasReceiver; this.Receiver = receiver;
-        this.OwnerClass = ownerClass; this.MethodName = methodName;
-        this.Args = args; this.ArgCount = argCount; this._retType = retType;
-        this.MethodTypeArgs = new Z42Type[0]; this.MethodTypeArgCount = 0;
-        this.MethodTypeArgFwd = new int[0];
-        this.WitnessArguments = new string[0];
-        this.FreeNs = null; this.FreeImported = false;
-        this.RetIsNullable = false;
-        this.InstRetType = null;
-        this.OwnerCt = null;
-        this.IfaceSlot = "";
-        this.OpenIfaceSlot = null;
-        this.CalleeSig = null;
-        this.AsyncConsume = 0;
-    }
-
-    // 泛型方法调用点的返回类型代换（GenericCallRet）在类型实参解析 / 推断之后才定下来，晚于构造。
-    public void Retype(Z42Type t) { this._retType = t; }
-
-    // 记下目标类类型对象并原样交回 bc（便于 `return` 位直接包一层）。
-    public static BoundCall WithOwner(BoundCall bc, Z42ClassType owner) {
-        if (bc != null) { bc.OwnerCt = owner; }
-        return bc;
-    }
-
-    // 在已解析签名的调用点给结果打上返回值可空标记，并原样交回 bc（便于 `return` 位直接包一层）。
-    public static BoundCall Marked(BoundCall bc, Z42FuncType sig) {
-        if (bc != null && sig != null) { bc.RetIsNullable = sig.RetIsNullable; bc.CalleeSig = sig; }
-        return bc;
-    }
-    public override Z42Type Type() { return this._retType; }
-    public override R Accept<R, D>(IBoundExprVisitor<R, D> v, D d) { return v.VisitCall(this, d); }
-    public override string  Dump() {
-        string head = "(call " + this.MethodName;
-        if (this.Kind == "instance") { head = "(call-inst " + this.Receiver.Dump() + " " + this.MethodName; }
-        else if (this.Kind == "static") { head = "(call-static " + this.OwnerClass + " " + this.MethodName; }
-        string s = head;
-        int i = 0;
-        while (i < this.ArgCount) { s = s + " " + this.Args[i].Dump(); i = i + 1; }
-        return s + " :" + this._retType.Name() + ")";
-    }
-}
-
 // 二元运算（1B）。Op 留原始运算符文本（codegen 自行映射 opcode）。
 public sealed class BoundBinary : BoundExpr {
     public string    Op;
@@ -205,6 +92,7 @@ public sealed class BoundBinary : BoundExpr {
     private Z42Type _type;
     public BoundBinary(string op, BoundExpr left, BoundExpr right, Z42Type type, Span span) { this.Span = span;
         this.Op = op; this.Left = left; this.Right = right; this._type = type;
+        this.PreservesLocals = left.PreservesLocals && right.PreservesLocals;
     }
     public override Z42Type Type() { return this._type; }
     public override R Accept<R, D>(IBoundExprVisitor<R, D> v, D d) { return v.VisitBinary(this, d); }
@@ -391,6 +279,7 @@ public sealed class BoundConvert : BoundExpr {
     private Z42Type _type;
     public bool InterfaceProjection;
     public BoundConvert(BoundExpr e, Z42Type type, Span span) {
+        this.PreservesLocals = e.PreservesLocals;
         this.Span = span; this.E = e; this._type = type;
         this.CheckedRefCast = false; this.InterfaceProjection = false;
     }
@@ -504,6 +393,8 @@ public sealed class BoundLambda : BoundExpr {
     public BoundLambda(string[] paramNames, Z42Type[] paramTypes, int paramCount,
                        bool hasBlock, BoundExpr exprBody, BoundStmt blockBody,
                        BoundCapture[] captures, int captureCount, Z42Type t, Span span) {
+        // 创建闭包只捕获当前值，函数体在调用时执行。
+        this.PreservesLocals = true;
         this.Span = span; this.ParamNames = paramNames; this.ParamTypes = paramTypes; this.ParamCount = paramCount;
         this.HasBlock = hasBlock; this.ExprBody = exprBody; this.BlockBody = blockBody;
         this.Captures = captures; this.CaptureCount = captureCount; this._t = t;

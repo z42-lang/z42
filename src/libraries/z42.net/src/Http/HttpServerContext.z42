@@ -62,6 +62,23 @@ public class HttpServerContext {
         return new MemoryStream(bytes);
     }
 
+    /// 打开 multipart/form-data 表单。大文件上传请先在服务端启用 SetStreamRequestBodies(true)。
+    ///
+    /// 各上限同 MultipartReader，仍受服务器请求体总上限约束。流式请求只打开一次，逐段读到 null。
+    /// 响应开始前，未捕获的表单格式错误返回 400，超限返回 413。文件名仅供参考。
+    public MultipartReader OpenMultipartForm(int maxHeaderBytes = 16384, int maxParts = 1024,
+                                             long maxPartBytes = -1L) {
+        var headers = this.Request.Headers;
+        string contentType = headers.Get("Content-Type");
+        if (contentType == null) throw _MultipartHeaders.Bad("missing Content-Type");
+        int seen = 0;
+        for (int i = 0; i < headers.Count(); i++) {
+            if (headers.GetNameAt(i).ToLower() == "content-type") seen++;
+        }
+        if (seen > 1) throw _MultipartHeaders.Bad("duplicate Content-Type");
+        return new MultipartReader(this.OpenRequestBodyStream(), contentType, maxHeaderBytes, maxParts, maxPartBytes);
+    }
+
     /// 当前请求是否为合法的 WebSocket 升级握手（`GET` + `Upgrade: websocket`）。
     public bool IsWebSocketUpgrade() {
         if (this.Request.Method != "GET") return false;
@@ -163,11 +180,43 @@ public class HttpServerContext {
             if (contentLength >= 0L) {
                 HttpServerContext._streamFixed(bodyStream, this._stream, contentLength);
             } else {
-                HttpServerContext._streamChunked(bodyStream, this._stream);
+                _HttpChunkWriter.CopyBody(bodyStream, this._stream);
             }
         }
         this._stream.Flush();
         this.ResponseSent = true;
+    }
+
+    /// 发送 text/event-stream 响应。回调每写一条事件、注释或重试间隔都会刷新连接。
+    ///
+    /// 仅在回调内使用写入器。正常返回时结束分块响应，抛错时中断连接并传播异常。
+    /// HEAD 请求只发送响应头，不调用回调。
+    public void SendEventStream(Action<SseWriter> send) {
+        if (send == null) throw new ArgumentNullException("send");
+        if (this.ResponseSent) throw new InvalidOperationException("HttpServerContext: response already sent");
+        var headers = new HttpHeaders();
+        headers.Set("Content-Type", "text/event-stream; charset=utf-8");
+        headers.Set("Cache-Control", "no-cache");
+        headers.Set("Transfer-Encoding", "chunked");
+        this._applyConnectionHeader(headers);
+        byte[] head = HttpServerContext._encodeResponseHead(200, "OK", headers);
+        var chunks = new _HttpChunkWriter(this._stream);
+        // 一旦开始发送就不能在流中追加 500。只有完整结束的响应才能复用连接。
+        bool close = this.ShouldCloseConnection;
+        this.ResponseSent = true;
+        this.ShouldCloseConnection = true;
+        try {
+            this._stream.Write(head, 0, head.Length);
+            this._stream.Flush();
+            if (this.Request.Method != HttpMethod.Head) {
+                send(new SseWriter(chunks));
+                chunks.Finish();
+                this._stream.Flush();
+            }
+            this.ShouldCloseConnection = close;
+        } finally {
+            chunks.Close();
+        }
     }
 
     /// 异步用基础字段构造并发送响应（指定 `Content-Type`）。
@@ -235,41 +284,6 @@ public class HttpServerContext {
             dst.Write(buf, 0, got);
             rem = rem - (long)got;
         }
-    }
-
-    private static void _streamChunked(Stream src, Stream dst) {
-        byte[] buf = new byte[16384];
-        byte[] crlf = Utf8.GetBytes("\r\n");
-        while (true) {
-            int got = src.Read(buf, 0, buf.Length);
-            if (got <= 0) { break; }
-            byte[] hdr = Utf8.GetBytes(HttpServerContext._toHex(got) + "\r\n");
-            dst.Write(hdr, 0, hdr.Length);
-            dst.Write(buf, 0, got);
-            dst.Write(crlf, 0, crlf.Length);
-        }
-        byte[] tail = Utf8.GetBytes("0\r\n\r\n");
-        dst.Write(tail, 0, tail.Length);
-    }
-
-    private static string _toHex(int value) {
-        if (value == 0) return "0";
-        string digits = "0123456789abcdef";
-        char[] rev = new char[8];
-        int len = 0;
-        int n = value;
-        while (n > 0) {
-            rev[len] = digits.CharAt(n & 15);
-            len = len + 1;
-            n = n >> 4;
-        }
-        char[] outChars = new char[len];
-        int i = 0;
-        while (i < len) {
-            outChars[i] = rev[len - 1 - i];
-            i = i + 1;
-        }
-        return String.FromChars(outChars);
     }
 
     static string _reasonFor(int code) {

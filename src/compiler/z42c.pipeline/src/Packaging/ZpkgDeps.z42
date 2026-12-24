@@ -19,8 +19,8 @@ using Z42.Package;
 using Z42.IR;   // StrMap
 using Z42.Symbols;
 
-public static class ZpkgDeps {
-    public static ZpkgDepList Build(ZbcFileZ[] modules, int moduleCount,
+internal static class ZpkgDeps {
+    public static ZpkgDepList Build(ZbcFile[] modules, int moduleCount,
                                     string[] nsNames, string[] nsFiles, int nsCount,
                                     string selfPkg, string parentPkg, List<string> implPackages) {
         string selfFile = selfPkg + ".zpkg";
@@ -33,7 +33,7 @@ public static class ZpkgDeps {
         int symCount = 0;
         int mi = 0;
         while (mi < moduleCount) {
-            ZbcFileZ m = modules[mi];
+            ZbcFile m = modules[mi];
             int u = 0;
             while (u < m.UsedDepNsCount) {
                 string e = m.UsedDepNs[u];
@@ -78,10 +78,10 @@ public static class ZpkgDeps {
         string parentFile = parentPkg + ".zpkg";
         if (parentPkg != "" && parentPkg != selfPkg && !files.Contains(parentFile)) { files.Add(parentFile); }
         string[] names = files.ToArray();
-        ZpkgDepZ[] deps = new ZpkgDepZ[names.Length];
+        ZpkgDep[] deps = new ZpkgDep[names.Length];
         string[] noNamespaces = new string[0];
         int di = 0;
-        while (di < names.Length) { deps[di] = new ZpkgDepZ(names[di], noNamespaces, 0); di = di + 1; }
+        while (di < names.Length) { deps[di] = new ZpkgDep(names[di], noNamespaces, 0); di = di + 1; }
         var list = new ZpkgDepList(deps, deps.Length);
         ZpkgDeps._attachSymbols(list, symFiles, symNames, symCount);
         return list;
@@ -91,7 +91,7 @@ public static class ZpkgDeps {
     private static void _attachSymbols(ZpkgDepList list, string[] symFiles, string[] symNames, int symCount) {
         int d = 0;
         while (d < list.Count) {
-            ZpkgDepZ dep = list.Items[d];
+            ZpkgDep dep = list.Items[d];
             int n = 0;
             int i = 0;
             while (i < symCount) { if (symFiles[i] == dep.File) { n = n + 1; } i = i + 1; }

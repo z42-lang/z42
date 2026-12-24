@@ -1,0 +1,306 @@
+namespace Z42.Syntax;
+
+using Z42.Core;
+
+public sealed partial class Parser {
+    // ── PR3c 局部抑制指令 ────────────────────────────────────────────────────
+    // `#suppress <Id> ["reason"]` / `#restore <Id>`。仅在语句列表 / 顶层声明列表边界调用（见 Hash token）。
+    // 返回 true=消费了一条指令（调用方 continue）；false=`#` 后非 suppress/restore → 不动游标，
+    // 留给正常错误路径（`#` 现无其它语义，孤立 Hash 仍报错，与既有行为一致）。
+    public bool _tryParseSuppressDirective() {
+        if (this._peek().Kind != TokenKind.Hash) { return false; }
+        Token nx = this._peekAt(1);
+        if (nx.Kind != TokenKind.Identifier) { return false; }
+        if (nx.Text == "suppress") { this._parseSuppressOpen(); return true; }
+        if (nx.Text == "restore")  { this._parseSuppressClose(); return true; }
+        return false;
+    }
+
+    private void _parseSuppressOpen() {
+        int start = this._peek().Span.Start;   // `#` 起点
+        this._advance();   // #
+        this._advance();   // suppress
+        string id = this._parseSuppressRuleId();
+        if (this._peek().Kind == TokenKind.StringLiteral) { this._advance(); }   // 可选 reason，接受即弃
+        if (this._supOpenCount == this._supOpenIds.Length) {
+            int cap = this._supOpenIds.Length * 2; if (cap == 0) { cap = 4; }
+            string[] ni = new string[cap]; int[] nst = new int[cap];
+            Array.Copy(this._supOpenIds, ni, this._supOpenCount); Array.Copy(this._supOpenStarts, nst, this._supOpenCount);
+            this._supOpenIds = ni; this._supOpenStarts = nst;
+        }
+        this._supOpenIds[this._supOpenCount] = id;
+        this._supOpenStarts[this._supOpenCount] = start;
+        this._supOpenCount = this._supOpenCount + 1;
+    }
+
+    private void _parseSuppressClose() {
+        int end = this._peek().Span.Start;   // `#restore` 起点 = 抑制区排他上界
+        this._advance();   // #
+        this._advance();   // restore
+        string id = this._parseSuppressRuleId();
+        // 弹出同 Id 最近开区间（LIFO），定型 [openStart, end)。无匹配 → 宽松忽略（无诊断，同 C# pragma restore）。
+        int j = this._supOpenCount - 1;
+        while (j >= 0) {
+            if (this._supOpenIds[j] == id) {
+                this._addSuppressRegion(id, this._supOpenStarts[j], end);
+                int k = j;
+                while (k < this._supOpenCount - 1) {
+                    this._supOpenIds[k] = this._supOpenIds[k + 1];
+                    this._supOpenStarts[k] = this._supOpenStarts[k + 1];
+                    k = k + 1;
+                }
+                this._supOpenCount = this._supOpenCount - 1;
+                return;
+            }
+            j = j - 1;
+        }
+    }
+
+    // RuleId = 单个标识符（如 Z9002）；缺失 → 诊断 + 返回空串（抑制退化为无效，安全）。
+    private string _parseSuppressRuleId() {
+        // 限定 Id（`style.fileLinesHard`）：规则 Id 常带 `域.` 前缀成族（[lints] 的 `域.*` 通配
+        // 正以此为准）。此前只收单个标识符 ⇒ 带 `.` 的 Id 在点号处断成普通语法错误。
+        if (this._peek().Kind == TokenKind.Identifier) {
+            string id = this._peek().Text; this._advance();
+            while (this._peek().Kind == TokenKind.Dot && this._peekAt(1).Kind == TokenKind.Identifier) {
+                id = id + "." + this._peekAt(1).Text;
+                this._advance(); this._advance();
+            }
+            return id;
+        }
+        this._diags.Error(DiagnosticCodes.ExpectedToken, "expected rule id after #suppress/#restore", this._peek().Span);
+        return "";
+    }
+
+    private void _addSuppressRegion(string id, int start, int end) {
+        if (this._supCount == this._supRegions.Length) {
+            int cap = this._supRegions.Length * 2; if (cap == 0) { cap = 4; }
+            SuppressRegion[] nr = new SuppressRegion[cap];
+            Array.Copy(this._supRegions, nr, this._supCount);
+            this._supRegions = nr;
+        }
+        this._supRegions[this._supCount] = new SuppressRegion(id, start, end);
+        this._supCount = this._supCount + 1;
+    }
+
+    // 收尾：未闭合的开区间延伸到 cuEnd（EOF）；把收集区间挂到 CU。ParseCompilationUnit 末尾调用。
+    public void _finalizeSuppress(CompilationUnit cu, int cuEnd) {
+        int j = 0;
+        while (j < this._supOpenCount) {
+            this._addSuppressRegion(this._supOpenIds[j], this._supOpenStarts[j], cuEnd);
+            j = j + 1;
+        }
+        this._supOpenCount = 0;
+        cu.SuppressRegions = this._supRegions;
+        cu.SuppressRegionCount = this._supCount;
+    }
+
+    // ── doc 注释认领（见 DocBlock）──────────────────────────────────────────
+    // 声明入口调用：tok = 声明首个 token（前置 attribute 之前）的下标，afterAttrs = attribute 之后、修饰符
+    // 之前的下标（无 attribute 时与 tok 相同）。先认 tok 处的块（约定写法：doc 在 attribute 之前），
+    // 再认 afterAttrs 处的块。同一位置前若有多块（中间隔空行），只认最近的一块，其余留作孤立块。
+    // 回溯重解析同一位置会再次认到同一块，幂等。
+    // param-docs：认领「当前位置之前最近一块」///（无块返回 null）。供参数级文档等游标处认领。
+    internal DocBlock _claimDocHere() {
+        if (this._lx.DocBlockCount() == 0) { return null; }
+        int t = this._mark();
+        return this._claimDoc(t, t);
+    }
+
+    internal DocBlock _claimDoc(int tok, int afterAttrs) {
+        DocBlock b = this._claimDocAt(tok);
+        if (b == null && afterAttrs != tok) { b = this._claimDocAt(afterAttrs); }
+        return b;
+    }
+
+    // AttributedDecl 的 doc 挂到 Inner 上：下游一律拆包后读 Decl.Doc。
+    internal void _attachDoc(Decl d, int tok, int afterAttrs) {
+        if (this._lx.DocBlockCount() == 0) { return; }
+        DocBlock b = this._claimDoc(tok, afterAttrs);
+        if (b == null) { return; }
+        if (d is AttributedDecl) { AttributedDecl ad = d as AttributedDecl; ad.Inner.Doc = b; return; }
+        d.Doc = b;
+    }
+
+    private DocBlock _claimDocAt(int tok) {
+        // NextTok 单调不减：二分找最后一个 NextTok <= tok 的块，再确认相等且为外部块。
+        int lo = 0;
+        int hi = this._lx.DocBlockCount() - 1;
+        int hit = -1;
+        while (lo <= hi) {
+            int mid = (lo + hi) / 2;
+            if (this._lx.DocBlockAt(mid).NextTok <= tok) { hit = mid; lo = mid + 1; } else { hi = mid - 1; }
+        }
+        if (hit < 0) { return null; }
+        DocBlock b = this._lx.DocBlockAt(hit);
+        if (b.NextTok != tok || b.Kind != DocBlock.Outer) { return null; }
+        b.Claimed = true;
+        return b;
+    }
+
+    // 收尾：文件开头（NextTok == 0）的 `//!` 块合成 CU 的命名空间文档；全部块挂到 CU 供孤立检查。
+    private void _finalizeDocs(CompilationUnit cu) {
+        int n = this._lx.DocBlockCount();
+        if (n == 0) { return; }
+        DocBlock[] all = new DocBlock[n];
+        int i = 0;
+        while (i < n) {
+            DocBlock b = this._lx.DocBlockAt(i);
+            all[i] = b;
+            if (b.Kind == DocBlock.Inner && b.NextTok == 0) {
+                b.Claimed = true;
+                if (cu.Doc == null) {
+                    cu.Doc = new DocBlock(DocBlock.Inner, b.Text, new Span(b.Span.Start, b.Span.End, b.Span.Line, b.Span.Column, b.Span.File), 0);
+                    cu.Doc.LineCount = b.LineCount;
+                    cu.Doc.Claimed = true;
+                } else {
+                    cu.Doc.Text = cu.Doc.Text + "\n\n" + b.Text;
+                    cu.Doc.Span.End = b.Span.End;
+                }
+            }
+            i = i + 1;
+        }
+        cu.DocBlocks = all;
+        cu.DocBlockCount = n;
+    }
+
+    // 已 lex 的 token 流（add-file-level-incremental D8 性能修正，User 追认）：
+    // parse 时顺手捕获标识符集（增量失效边输入），消编排层的第二遍 lex。只读访问。
+    public Lexer Tokens() { return this._lx; }
+
+    public DiagnosticBag Diagnostics() { this._ensureLexDiagsMerged(); return this._diags; }
+
+    // 把 Lexer 诊断（E0101/E0102/E0103）并入 _diags，一次性（fix-lexer-diags-dropped）。
+    // 时机：parse 收尾 / 首次外部读诊断——晚于 parse 期的 incomplete 判定（那用 _diags 字段直读，
+    // 不经本访问器），故不影响 REPL 续行；只把 lexer 错补进最终 bag 供下游上浮。
+    private void _ensureLexDiagsMerged() {
+        if (this._lexMerged) { return; }
+        this._lexMerged = true;
+        this._diags.MergeFrom(this._lx.Diagnostics());
+        this._dropCascadeErrors();
+    }
+
+    // 收尾去级联（fix-parser-error-cascade），两条：
+    //   ① 同一位置只留第一条错误——一个坏 token 常被两层恢复各报一次（`int a = (1 + ;` 的下一行
+    //      同时收到「缺 )」「缺 ;」；`F(int a,)` 的 `)` 同时收到「缺类型名」「缺参数名」）；
+    //   ② 有未闭合字符串时丢掉「意外的输入结束」——那串把后文整个吞了，EOF 处缺什么都是它的余波。
+    // 警告 / 信息原样保留。只在首次读诊断时跑一次（与 lexer 诊断合并同一时机）。
+    private void _dropCascadeErrors() {
+        int n = this._diags.Count();
+        if (n < 2) { return; }
+        bool unterminated = false;
+        int i = 0;
+        while (i < n) {
+            Diagnostic d = this._diags.Get(i);
+            if (d.Code == DiagnosticCodes.UnterminatedString) { unterminated = true; }
+            i = i + 1;
+        }
+        Diagnostic[] keep = new Diagnostic[n];
+        int kn = 0;
+        int[] errStarts = new int[n];
+        int en = 0;
+        i = 0;
+        while (i < n) {
+            Diagnostic d = this._diags.Get(i);
+            bool drop = false;
+            if (d.Severity == DiagnosticSeverity.Error) {
+                if (unterminated && d.Code == DiagnosticCodes.UnexpectedEof) { drop = true; }
+                int j = 0;
+                while (!drop && j < en) { if (errStarts[j] == d.Span.Start) { drop = true; } j = j + 1; }
+                if (!drop) { errStarts[en] = d.Span.Start; en = en + 1; }
+            }
+            if (!drop) { keep[kn] = d; kn = kn + 1; }
+            i = i + 1;
+        }
+        if (kn == n) { return; }
+        this._diags.TruncateTo(0);
+        i = 0;
+        while (i < kn) { this._diags.Add(keep[i]); i = i + 1; }
+    }
+
+    // 本语句已报过错？（见 _stmtErrBase）
+    internal bool _inStmtPanic() {
+        return this._stmtErrBase >= 0 && this._diags.ErrorCount() > this._stmtErrBase;
+    }
+
+    // ── token 游标 ──────────────────────────────────────────────────────────
+    // 热路径（profile：_peekAt self 4.22% + _peek 1.14%）——原来每次 peek 都要
+    // `_lx.TokenCount()` + `_lx.TokenAt(i)` 两次 z42 方法调用（各一个帧），现在直接走缓存数组。
+    public Token _peek()       { int i = this._pos; if (i >= this._tokN) { i = this._tokN - 1; } return this._toks[i]; }
+    public Token _peekAt(int o) {
+        int i = this._pos + o;
+        if (i >= this._tokN) { i = this._tokN - 1; }   // clamp 到 Eof
+        return this._toks[i];
+    }
+    // 调用方已确认起始左括号。参数、类型和解构模式均不能跨越分号或块起点。
+    internal int _afterParens(int start) {
+        int depth = 1;
+        int o = start + 1;
+        while (depth > 0) {
+            int k = this._peekAt(o).Kind;
+            if (k == TokenKind.LParen) { depth = depth + 1; }
+            else if (k == TokenKind.RParen) { depth = depth - 1; }
+            else if (k == TokenKind.Eof || k == TokenKind.Semicolon || k == TokenKind.LBrace) { return 0 - 1; }
+            o = o + 1;
+        }
+        return o;
+    }
+
+    public void _advance() { this._pos = this._pos + 1; }
+
+    // 游标快照 / 回滚——speculative 解析（泛型调用 `名<T>(` 歧义消解）失败时回退。
+    public int  _mark()          { return this._pos; }
+    public void _reset(int m)    { this._pos = m; }
+
+    internal void _expect(int kind, string what) {
+        if (this._peek().Kind == kind) { this._advance(); return; }
+        if (this._inStmtPanic()) { return; }   // 同一语句的余波，见 _stmtErrBase
+        // 当前 token 已是 EOF → 不是写错了，是没写完（缺闭合符 / 正文 / 分号）。标记可恢复不完整，
+        // 供 REPL 完整性探针续读（add-repl-parser-completeness）。判据是「当前 == Eof」而非具体
+        // 缺什么——void foo() 缺的是 ';'、class B 缺的是 '{'，统一在此归一。
+        if (this._peek().Kind == TokenKind.Eof) {
+            // 仅当此前没有真语法错时，EOF 缺 token 才算「没写完」（首错就在 EOF）。若前面已有错误
+            // （真语法错、解析恢复后才走到 EOF），不置 incomplete——那是真错，交求值正常报错，
+            // 不能误判为「续读」（否则 `class 1` 这类真错会被 REPL 当没写完而挂起等续行）。
+            if (!this._diags.HasErrors()) { this._diags.MarkIncompleteAtEof(); }
+            this._diags.Error(DiagnosticCodes.UnexpectedEof, "unexpected end of input, expected '" + what + "'", this._peek().Span);
+        } else {
+            this._diags.Error(DiagnosticCodes.ExpectedToken, "expected '" + what + "'", this._peek().Span);
+        }
+    }
+    // 分号单独处理（不走 _expect）：缺 `;` 于 EOF 置 _incompleteSemiAtEof（而非 _incompleteAtEof），
+    // 因为「缺 ;」的续读语义按入口不同——声明入口 `void foo()` 要续读，表达式入口 REPL 的 `42` 不要。
+    // 由 Completeness 按入口取舍（见 Completeness.z42）。
+    public void _expectSemi() {
+        if (this._peek().Kind == TokenKind.Semicolon) { this._advance(); return; }
+        if (this._inStmtPanic()) { return; }   // 同一语句的余波，见 _stmtErrBase
+        if (this._peek().Kind == TokenKind.Eof) {
+            if (!this._diags.HasErrors()) { this._diags.MarkIncompleteSemiAtEof(); }
+            this._diags.Error(DiagnosticCodes.UnexpectedEof, "unexpected end of input, expected ';'", this._peek().Span);
+        } else {
+            this._diags.Error(DiagnosticCodes.ExpectedToken, "expected ';'", this._peek().Span);
+            // 同一行上还跟着东西（`foo bar baz;` / `int x = 1 2;`）⇒ 那是这条语句的残渣，跳到 `;` 一并吃掉，
+            // 否则残渣被当成下一条语句再报一轮（`undefined: baz`）。缺 `;` 的 token 在**新的一行**上 ⇒ 多半只是
+            // 行尾忘了分号，下一行是一条好语句，不能跳（跳了会把它吞掉）。
+            if (this._pos > 0 && this._peek().Kind != TokenKind.RBrace
+                && this._peek().Span.Line == this._toks[this._pos - 1].Span.Line) {
+                this._skipToSemicolon();
+            }
+        }
+    }
+
+    // 名字 / 操作数位置的报错：当前 token 是 EOF → 记可恢复不完整（没写完），否则报给定诊断。
+    // 与 _expect 对称，覆盖非「期待固定 token」的缺失点（如 class 缺名、表达式缺操作数）。
+    public void _errorOrIncomplete(string code, string message) {
+        if (this._peek().Kind == TokenKind.Eof) {
+            // 同 _expect：仅首错在 EOF 才算「没写完」（前面已有真错则不置，见 _expect 注释）。
+            if (!this._diags.HasErrors()) { this._diags.MarkIncompleteAtEof(); }
+            this._diags.Error(DiagnosticCodes.UnexpectedEof, "unexpected end of input (" + message + ")", this._peek().Span);
+        } else {
+            this._diags.Error(code, message, this._peek().Span);
+        }
+    }
+
+    // ════ 表达式 ════════════════════════════════════════════════════════════
+    public Expr ParseExpression() { return this._exprP._parseExpr(0); }
+}

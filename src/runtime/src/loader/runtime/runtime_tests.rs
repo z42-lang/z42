@@ -55,11 +55,11 @@ fn context_load_registers_a_private_assembly_and_rejects_inactive_contexts() {
     let context = loader.create_collectible_context("plugins");
 
     assert!(matches!(
-        loader.load_context_program(context, "/missing.zbc"),
+        loader.load_context_program(context, "/missing.zbc", false, |_, _| Ok(None)),
         Err(ContextLoadError::Decode(_))
     ));
     let assembly = loader
-        .load_context_program(context, "/fixtures/plugin.zbc")
+        .load_context_program(context, "/fixtures/plugin.zbc", false, |_, _| Ok(None))
         .unwrap();
     assert_eq!(loader.assembly_name(assembly).as_deref(), Some("plugin"));
     assert_eq!(loader.context_assemblies(context), [assembly]);
@@ -67,12 +67,21 @@ fn context_load_registers_a_private_assembly_and_rejects_inactive_contexts() {
     assert!(!functions.is_empty());
     assert!(functions.iter().all(|name| loader.try_lookup_function(name).is_none()));
 
+    let second = loader.load_context_program(context, "/fixtures/plugin.zbc", true, |_, _| Ok(None)).unwrap();
+    let first_module = loader.active_plugin_module(assembly).unwrap();
+    let second_module = loader.active_plugin_module(second).unwrap();
+    assert!(!Arc::ptr_eq(&first_module, &second_module));
+    assert!(Arc::ptr_eq(&second_module, &loader.assembly_module(second).unwrap()));
+    let root = loader.load_context_program(crate::loader::contexts::ContextId::ROOT, "/fixtures/plugin.zbc", false, |_, _| Ok(None)).unwrap();
+    assert!(loader.active_plugin_module(root).is_none());
     assert_eq!(loader.unload_context(context), UnloadOutcome::Marked);
+    assert!(loader.active_plugin_module(assembly).is_none());
+    assert!(loader.active_plugin_module(second).is_none());
     assert!(matches!(
-        loader.load_context_program(context, "/missing.zbc"),
+        loader.load_context_program(context, "/missing.zbc", false, |_, _| Ok(None)),
         Err(ContextLoadError::Inactive)
     ));
-    assert_eq!(loader.context_assemblies(context), [assembly]);
+    assert_eq!(loader.context_assemblies(context), [assembly, second]);
 }
 
 fn function(name: &str) -> Function {

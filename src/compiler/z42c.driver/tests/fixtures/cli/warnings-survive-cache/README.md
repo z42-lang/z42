@@ -5,7 +5,7 @@
 
 先确认冷构建报告 `W0700`，再分别检查两条警告回放路径。
 
-- **整包命中**时，`z42c.driver/src/BuildRun.z42` 在打印 `no changes; preserved` 并提前返回前，
+- **整包命中**时，`z42c.driver/src/Build/BuildRun.z42` 在打印 `no changes; preserved` 并提前返回前，
   逐文件把缓存中的警告写到 stderr。
 - **部分命中**时，`z42c.pipeline/src/Incremental/IncrementalMetadata.z42` 从缓存元数据中提取诊断，
   `z42c.pipeline/src/Session/PackageCompile.z42` 将其回填到复用的编译单元。

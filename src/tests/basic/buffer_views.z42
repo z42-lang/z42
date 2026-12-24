@@ -1,0 +1,44 @@
+namespace Demo;
+using Std.Buffers;
+struct Item { public int Id; }
+void Main() {
+    int[] a = [10, 20, 30, 40];
+    var view = Array.AsSpan(a);
+    var part = view.Slice(1, 2);
+    var read = part.AsReadOnly();
+    Assert.Equal(2, part.Length);
+    Assert.Equal(20, read[0]);
+    part[1] = 31;
+    Assert.Equal(31, a[2]);
+    Assert.Equal(31, read[1]);
+    var copy = read.ToArray();
+    a[1] = 22;
+    Assert.Equal(20, copy[0]);
+    Assert.Equal(22, read[0]);
+    Assert.Equal(0, part.Slice(2, 0).Length);
+    bool threw = false;
+    try { part[2] = 0; } catch (IndexOutOfRangeException e) { threw = true; }
+    Assert.True(threw);
+    var sub = view[1..^1];
+    sub[1] = 42;
+    Assert.Equal(42, read[^1]);
+    var subRead = read[0..=1];
+    Assert.Equal(42, subRead[1]);
+    int total = 0;
+    foreach (var n in subRead) { total += n; }
+    Assert.Equal(64, total);
+    string[] names = ["zero", "one"];
+    var text = new Span<string>(names, 1, 1);
+    text[0] = "two";
+    Assert.Equal("two", names[1]);
+    var item = new Item();
+    item.Id = 42;
+    Item[] items = [item];
+    var records = Array.AsReadOnlySpan(items);
+    Assert.Equal(42, records[0].Id);
+    threw = false;
+    try { var bad = part.Slice(1, 2147483647); } catch (ArgumentOutOfRangeException e) { threw = true; }
+    Assert.True(threw);
+    var empty = default(Span<int>);
+    Assert.Equal(0, empty.AsReadOnly().Slice(0, 0).ToArray().Length);
+}

@@ -1,0 +1,68 @@
+// 拓宽和比较会暴露高位，直接把 int 装箱再断言会掩盖问题。
+[MethodImpl(MethodImplOptions.NoInlining)]
+long AddOne(int x) { return x + 1; }
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+long Product(int x, int y) { return x * y; }
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+void Check(int max, int min, int one) {
+    int sum = max + one;
+    Assert.True(sum < 0);
+    Assert.True((long)sum == -2147483648L);
+    Assert.True((long)(min - one) == 2147483647L);
+    Assert.True((long)(max * max) == 1L);
+    Assert.True((long)(-min) == -2147483648L);
+    Assert.True((long)(min / -one) == -2147483648L);
+    Assert.True((long)(one << 31) == -2147483648L);
+    Assert.True((long)(one << 32) == 0L);
+    Assert.True((long)(one << 64) == 1L);
+    Assert.True((max + one) / 2 == -1073741824);
+    Assert.True((long)(max + one) + one == -2147483647L);
+    Assert.True((long)max + one == 2147483648L);
+    Assert.True((long)max * max == 4611686014132420609L);
+
+    int i = max;
+    int old = i++;
+    Assert.True(old == max && (long)i == -2147483648L);
+    Assert.True((long)(--i) == 2147483647L);
+    i += one;
+    Assert.True((long)i == -2147483648L);
+    int total = max;
+    int[] steps = [1, 2, 3];
+    for (int j = 0; j < steps.Length; j++) { total += steps[j]; }
+    Assert.True((long)total == -2147483643L);
+}
+
+// 最多两轮。递增与条件跳转融合时也要先绕回再比较。
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Count(int start) {
+    int n = 0;
+    for (int i = start; i >= 0; i++) {
+        n++;
+        if (n == 2) { break; }
+    }
+    return n;
+}
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+long Select(int x, bool add) {
+    int n = x;
+    if (add) { n += 1; } else { n -= 1; }
+    return n;
+}
+
+void Main() {
+    Assert.True((long)(2147483647 + 1) == -2147483648L);
+    Assert.True((long)(65536 * 65536) == 0L);
+    Assert.True((2147483647 + 1) < 0);
+    Assert.True((long)(1 << 31) == -2147483648L);
+    for (int i = 0; i < 8; i++) {
+        Check(2147483647, -2147483648, 1);
+        Assert.True(Count(2147483647) == 1);
+        Assert.True(Select(2147483647, true) == -2147483648L);
+        Assert.True(Select(-2147483648, false) == 2147483647L);
+        Assert.True(AddOne(2147483647) == -2147483648L);
+        Assert.True(Product(2147483647, 2) == -2L);
+    }
+}

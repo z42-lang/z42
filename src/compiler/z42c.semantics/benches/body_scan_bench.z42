@@ -1,0 +1,25 @@
+namespace BodyScanBench;
+
+using Std.Harness;
+using Z42.Semantics;
+using Z42.Symbols;
+
+[Benchmark]
+void bench_collect_method_dependencies(Bencher b) {
+    var model = new SemanticModel(new SymbolTable());
+    for (int i = 0; i < 512; i++) {
+        model.AddBody("Read" + i.ToString(), new BoundBlock(new BoundStmt[0], 0, null));
+    }
+    Assert.Equal(0, DepUseCollector.Collect(model).Length);
+    b.iter(() => { GC.KeepAlive(DepUseCollector.Collect(model)); });
+}
+
+[Benchmark]
+void bench_dump_bound_methods(Bencher b) {
+    string source = "";
+    for (int i = 0; i < 512; i++) {
+        source += "int Read" + i.ToString() + "() { return 1; }\n";
+    }
+    Assert.Contains("Read511: ", SemanticDump.DumpAll(source));
+    b.iter(() => { GC.KeepAlive(SemanticDump.DumpAll(source)); });
+}

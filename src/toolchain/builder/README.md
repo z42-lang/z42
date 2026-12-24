@@ -20,7 +20,7 @@ src/toolchain/builder/src/*.z42  →  z42b.zpkg  →  apphost z42b
   与独立 `z42c.driver` CLI **引用同一份实现，不 fork z42c 子进程**；本模块只编排 + 注入。
 - **平台专属实现** —— 住各 workload 的 `*.workload.zpkg`（`: WorkloadBase` 子类）。
 - **管线接口/相位流程定义** —— 住 [`src/compiler/z42.build/`](../../compiler/z42.build)
-  （`Pipeline` / `IPipelineContext` / `ICompiler` / `WorkloadBase` / `BuildHooks`）。本模块是**驱动方**。
+  （`BuildPipeline` / `IPipelineContext` / `ICompiler` / `WorkloadBase` / `BuildHooks`）。本模块是**驱动方**。
 
 ## 功能索引
 
@@ -69,7 +69,7 @@ xtask test stdlib       # z42b 作为 [Test] 运行器跑全部 stdlib 单元
 | 文件 | 职责 |
 |------|------|
 | `src/builder_cli.z42` | **CLI 路由**（对照 `launcher_cli.z42`）：`Std.Cli` 嵌套 router + dispatch。verbs：new / test / bench / clean / publish（用户经 `z42` 到达，帮助名写 `z42 <verb>`）+ build / export（编排方直接调用）|
-| `src/builder.z42` | `_orchestrate` 构造 `Pipeline` 和 `PipelineContext`，沿用默认编译器并注入 workload 与 hooks。`_hostCompiler` 为 hook 检查和编译单独构造 `Z42cCompiler`。部署须包含编译器闭包。 |
+| `src/builder.z42` | `_orchestrate` 构造 `BuildPipeline` 和 `PipelineContext`，沿用默认编译器并注入 workload 与 hooks。`_hostCompiler` 为 hook 检查和编译单独构造 `Z42cCompiler`。部署须包含编译器闭包。 |
 | `src/builder_commands.z42` | **命令处理**：build / export 共用 `_runVerb`（ManifestLoader → Target → `_orchestrate`）|
 | `src/builder_hooks.z42` | 项目 build hook 注入：`[plugins]` 里带 hook 位的插件（工程条目经 ICompiler 代建）反射全部 `BuildHooks` 具体类，多者经 `CompositeBuildHooks` 按声明序调用；`[dependencies]` 的预构建包先按包类型分流，普通库进入编译解析域，exe 按 deploy 策略装配其产物与 DEPS 闭包。哪些包是插件、依赖库里携带了哪些插件，判据与 z42c 是同一份（`z42c.pipeline` 的 `PluginResolution.TryRouteDeps` 与 `PluginCarry.CollectCarried`），这里只取 hook 位加载；旧 `[build] hooks` 目录写法已删除（1b） |
 | `src/builder_prebuilt_deps.z42` | 普通预构建依赖按声明所在工程解析。构建独立 exe 时，根工程和源码 path 闭包成员的预构建运行依赖共同装配，使用各自的 deploy 策略与同一份目标路径冲突检查。 |

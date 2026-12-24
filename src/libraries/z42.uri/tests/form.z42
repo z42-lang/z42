@@ -1,0 +1,76 @@
+namespace Z42UriFormTests;
+
+using Std.Uri;
+using Std.Harness;
+using Std.Collections;
+
+[Test]
+void file_path_keeps_literal_and_escaped_plus() {
+    var file = Uri.Parse("file:///src/a+b%2Bc%20d.z42");
+    Assert.Equal("/src/a+b+c d.z42", Uri.DecodeComponent(file.GetPath()));
+}
+
+[Test]
+void component_alphabets_and_utf8() {
+    string text = "AZ09-._~* +中😀";
+    string query = "AZ09-._~%2A%20%2B%E4%B8%AD%F0%9F%98%80";
+    string form = "AZ09-._%7E*+%2B%E4%B8%AD%F0%9F%98%80";
+    Assert.Equal(query, Uri.EncodeComponent(text));
+    Assert.Equal(form, Uri.EncodeFormComponent(text));
+    Assert.Equal(text, Uri.DecodeComponent(query));
+    Assert.Equal(text, Uri.DecodeFormComponent(form));
+    Assert.Equal(" +%2B", Uri.DecodeFormComponent("+%2B%252B"));
+}
+
+[Test]
+void query_splits_raw_text_and_preserves_order() {
+    var url = Uri.Parse("https://host/path?a+b=x+y&a+b=%26%3D&x%26y=z=1#ignored");
+    var fields = Uri.ParseQuery(url.GetQuery());
+    Assert.Equal(3, fields.Length);
+    Assert.Equal("a+b", fields[0].Key);
+    Assert.Equal("x+y", fields[0].Value);
+    Assert.Equal("a+b", fields[1].Key);
+    Assert.Equal("&=", fields[1].Value);
+    Assert.Equal("x&y", fields[2].Key);
+    Assert.Equal("z=1", fields[2].Value);
+    Assert.Equal("a%2Bb=x%2By&a%2Bb=%26%3D&x%26y=z%3D1", Uri.EncodeQuery(fields));
+}
+
+[Test]
+void form_fields_round_trip_to_both_formats() {
+    var fields = new KeyValuePair<string, string>[] {
+        new KeyValuePair<string, string>("k k", "a+b c"),
+        new KeyValuePair<string, string>("k k", "中文&=")
+    };
+    string form = Uri.EncodeForm(fields);
+    Assert.Equal("k+k=a%2Bb+c&k+k=%E4%B8%AD%E6%96%87%26%3D", form);
+    var parsed = Uri.ParseForm(form);
+    Assert.Equal("k k", parsed[0].Key);
+    Assert.Equal("a+b c", parsed[0].Value);
+    Assert.Equal("中文&=", parsed[1].Value);
+    Assert.Equal(form, Uri.EncodeForm(Uri.ParseQuery(Uri.EncodeQuery(parsed))));
+}
+
+[Test]
+void empty_fields_and_missing_equals() {
+    var fields = Uri.ParseForm("&&a&=v&b=&&=&");
+    Assert.Equal(4, fields.Length);
+    Assert.Equal("", fields[0].Value);
+    Assert.Equal("", fields[1].Key);
+    Assert.Equal("a=&=v&b=&=", Uri.EncodeForm(fields));
+    Assert.Equal("", Uri.EncodeForm(Uri.ParseForm("")));
+    Assert.Equal("", Uri.EncodeQuery(Uri.ParseQuery("&&")));
+}
+
+[Test]
+void invalid_inputs_fail_in_both_formats() {
+    foreach (string bad in new string[] { "%", "%0", "%xy", "中", "%80", "%C0%80", "%E2%82",
+            "%E2%28%A1", "%ED%A0%80", "%F4%90%80%80" }) {
+        Assert.Throws("UriException", () => Uri.DecodeComponent(bad));
+        Assert.Throws("UriException", () => Uri.DecodeFormComponent(bad));
+    }
+    Assert.Throws("UriException", () => Uri.ParseQuery("a=1&%=2"));
+    Assert.Throws("UriException", () => Uri.ParseForm("x=%FF"));
+    Assert.Throws("ArgumentNullException", () => Uri.EncodeForm(null));
+    Assert.Throws("ArgumentNullException", () => Uri.ParseQuery(null));
+}

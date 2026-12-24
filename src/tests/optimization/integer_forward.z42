@@ -1,0 +1,39 @@
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Mix(int a, int b) {
+    return (((a + 3) ^ 17) + (b - 5)) ^ 29;
+}
+
+int Forward(int a, int b) { return Mix(a, b); }
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Subtract(int a, int b) { return a - b; }
+
+int Reverse(int a, int b) { return Subtract(b, a); }
+
+int Next(ref int n) {
+    n++;
+    return n;
+}
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Add(int a, int b) { return a + b; }
+int Twice(int n) { return Add(n, n); }
+int Inc(int n) { return Add(n, 1); }
+
+void Main() {
+    int counter = 3;
+    Assert.Equal(9, Inc(Twice(Next(ref counter))));
+    Assert.Equal(4, counter);
+    int n = 4;
+    Assert.Equal(1, Reverse(Next(ref n), Next(ref n)));
+    Assert.Equal(6, n);
+    Assert.Equal(1, Reverse(n, Next(ref n)));
+    Assert.Equal(7, n);
+    Assert.Equal(0, Reverse(n, n));
+    for (int i = 0; i < 100; i++) {
+        int a = i + 3;
+        int b = 2 * i - 5;
+        int expected = ((a ^ 17) + b) ^ 29;
+        Assert.Equal(expected, Forward(i, 2 * i));
+    }
+}

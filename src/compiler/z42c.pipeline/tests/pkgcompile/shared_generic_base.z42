@@ -1,0 +1,73 @@
+namespace Z42cPipelinePkgCompileTests;
+using Std.Harness;
+using Std.IO;
+using Std.Reflection;
+using Z42.Pipeline;
+using Z42.Package;
+
+string _genericPackage(string dir, string name, string source, bool client) {
+    CompileInputs input = _inputs(source, "lib");
+    input.Name = name;
+    input.LibsDirs = new string[] { dir, Environment.GetEnvironmentVariable("Z42_LIBS", "") };
+    input.LibsDirsN = 2;
+    if (client) {
+        input.DeclaredDeps = new string[] { "demo.generic" };
+        input.DepCount = 1;
+    }
+    CompileArtifacts art = PackageCompile.Compile(input);
+    Assert.Equal(0, art.ErrorCount);
+    string path = Path.Join(dir, name + ".zpkg");
+    File.WriteAllBytes(path, ZpkgWriter.WritePacked(art.Z, false).ToBytes());
+    return path;
+}
+
+[Test]
+void test_shared_generic_base() {
+    string dir = File.CreateTempDir("shared-generic");
+    var owner = AssemblyLoadContext.CreateCollectible("generic");
+    var client = AssemblyLoadContext.CreateCollectible("derived");
+    try {
+        string path = _genericPackage(dir, "demo.generic", "namespace Model; using Std.Threading;"
+            + " public static class Steps { public static int Pause(int n) { Task.Yield(); return n + 1; } }"
+            + " public class Box<T> { public T Item; public Box(T value) { this.Item = value; }"
+            + " public virtual T Read() { return this.Item; } public virtual void Set(T item) { this.Item = item; } }", false);
+        string plugin = _genericPackage(dir, "demo.derived", "namespace Derived; using Model; using Std.Threading;"
+            + " public class Leaf : Box<int> { public Leaf() : base(42) { }"
+            + " public int Pause() { int x = this.Item; Task.Yield(); return Steps.Pause(x); } }"
+            + " public class Special : Box<int> { public Special() : base(3) { } public override int Read() { return 99; } }"
+            + " public class Text : Box<string> { public Text() : base(\"abc\") { } }", true);
+        Assembly shared = owner.LoadFromPath(path);
+        Assembly bound = client.Load(plugin, shared);
+        Type leaf = _initType(bound, "Leaf");
+        object instance = Activator.CreateInstance(leaf);
+        MethodInfo read = _privateMethod(leaf, "Read");
+        Assert.True(read.ReturnType == typeof(int));
+        Assert.Equal("demo.generic", leaf.BaseType.Assembly.PackageName);
+        Assert.True(Object.ReferenceEquals(shared, leaf.BaseType.Assembly));
+        Assert.True(leaf.BaseType == shared.GetTypes()[0].MakeGenericType(new Type[] { typeof(int) }));
+        Assert.Equal(42, (int)read.Invoke(instance, new object[0]));
+        Type text = _initType(bound, "Text");
+        object other = Activator.CreateInstance(text);
+        Assert.False(leaf.BaseType.IsAssignableFrom(text));
+        Assert.Equal("abc", (string)_privateMethod(text, "Read").Invoke(other, new object[0]));
+        bool rejected = false;
+        try { read.Invoke(other, new object[0]); }
+        catch (InvalidOperationException ex) { rejected = true; }
+        Assert.True(rejected);
+        Assert.True(leaf.BaseType.IsAssignableFrom(leaf));
+        Assert.Equal(43, (int)_privateMethod(leaf, "Pause").Invoke(instance, new object[0]));
+        object special = Activator.CreateInstance(_initType(bound, "Special"));
+        Assert.Equal(99, (int)read.Invoke(special, new object[0]));
+        MethodInfo set = _privateMethod(leaf, "Set");
+        rejected = false;
+        try { set.Invoke(instance, new object[] { "abc" }); }
+        catch (InvalidOperationException ex) { rejected = true; }
+        Assert.True(rejected);
+        set.Invoke(instance, new object[] { 7 });
+        Assert.Equal(7, (int)read.Invoke(instance, new object[0]));
+    } finally {
+        client.Unload();
+        owner.Unload();
+        Directory.Delete(dir, true);
+    }
+}

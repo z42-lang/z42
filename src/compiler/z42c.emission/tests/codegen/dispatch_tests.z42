@@ -1,0 +1,101 @@
+namespace DispatchTests;
+
+using Z42.Optimization;
+using Z42.Emission;
+using Std.Harness;
+
+[Test]
+void test_exact_interface_slot_and_unknown_receiver() {
+    string src = "interface I { int Read(); } class A : I { public int Read() { return 42; } }"
+        + " int Fresh() { I v = new A(); return v.Read(); }"
+        + " int Unknown(I v) { return v.Read(); }"
+        + " int Join(I other, bool b) { I v = new A(); if (b) { v = other; } return v.Read(); }";
+    Assert.Contains("call @A.Read", IrDump.DumpFuncOpt(src, "Fresh", Opt.Devirt));
+    Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Fresh", Opt.None));
+    Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Unknown", Opt.Devirt));
+    Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Join", Opt.Devirt));
+}
+
+[Test]
+void test_exact_accessors() {
+    string src = "class A { public int Count { get; set; } public int Twice { get { return this.Count * 2; } } }"
+        + " int Computed(int x) { A a = new A(); return x + a.Twice; }"
+        + " int Read() { A a = new A(); return a.Count; }"
+        + " void Write() { A a = new A(); a.Count = 4; }"
+        + " int Unknown(A a) { return a.Count; }";
+    Assert.Contains("call @A.get_Twice", IrDump.DumpFuncOpt(src, "Computed", Opt.Devirt));
+    Assert.Contains("call @A.get_Count", IrDump.DumpFuncOpt(src, "Read", Opt.Devirt));
+    Assert.Contains("call @A.set_Count", IrDump.DumpFuncOpt(src, "Write", Opt.Devirt));
+    Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Read", Opt.None));
+    Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Unknown", Opt.Devirt));
+}
+
+[Test]
+void test_private_this_is_bound_to_declaring_class() {
+    string src = "class A { private int F(int x) { return x; } public int Read() { return this.F(1); } }"
+        + " class B : A { private int F(int x) { return x + 1; } }";
+    Assert.Contains("call @A.F", IrDump.DumpFuncOpt(src, "A.Read", Opt.None));
+    Assert.Contains("call @A.F", IrDump.DumpFuncOpt(src, "A.Read", Opt.Devirt));
+}
+
+[Test]
+void test_operand_snapshot_before_multiblock_inline() {
+    string src = "int Sum(int[] a) { int s = 0; for (int i = 0; i < a.Length; i++) s += a[i]; return s; }"
+        + " long Run(int[] a, int n) { long x = 0; for (int i = 0; i < n; i++) x += Sum(a); return x; }";
+    string ir = IrDump.DumpFuncOpt(src, "Run", Opt.All);
+    Assert.Contains("add", ir);
+    Assert.False(ir.Contains("call @Sum"));
+    Assert.False(ir.Contains(" = copy "));
+}
+
+[Test]
+void test_loop_receiver_requires_single_unaliased_entry_definition() {
+    string src = "interface I { int Read(); } class A : I { public int Read() { return 42; } }"
+        + " void Replace(ref I v, I other) { v = other; }"
+        + " int Sum(int n) { I v = new A(); int s = 0; while (n > 0) { s += v.Read(); n--; } return s; }"
+        + " int Change(int n, I other) { I v = new A(); int s = 0;"
+        + " while (n > 0) { s += v.Read(); v = other; n--; } return s; }"
+        + " int Alias(I other) { I v = new A(); if (true) { Replace(ref v, other); } return v.Read(); }";
+    Assert.Contains("call @A.Read", IrDump.DumpFuncOpt(src, "Sum", Opt.Devirt));
+    Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Sum", Opt.None));
+    Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Change", Opt.Devirt));
+    Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Alias", Opt.Devirt));
+}
+
+[Test]
+void test_interface_alias_in_loop_after_conditional_allocation() {
+    string src = "interface I { int Read(); } class A : I { public int Read() { return 42; } }"
+        + " int Sum(bool enabled, int n) { if (!enabled) { return 0; } A a = new A(); int s = 0;"
+        + " while (n > 0) { I alias = a; s += alias.Read(); n--; } return s; }"
+        + " int Change(I other, int n) { I source = new A(); int s = 0;"
+        + " while (n > 0) { I alias = source; s += alias.Read(); source = other; n--; } return s; }";
+    Assert.Contains("call @A.Read", IrDump.DumpFuncOpt(src, "Sum", Opt.Devirt));
+    Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Sum", Opt.None));
+    Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Change", Opt.Devirt));
+}
+
+[Test]
+void test_join_requires_the_same_concrete_class_on_both_paths() {
+    string src = "interface I { int Read(); } class A : I { public int Read() { return 1; } }"
+        + " class B : I { public int Read() { return 2; } }"
+        + " int Same(bool b) { I x; if (b) { x = new A(); } else { x = new A(); } return x.Read(); }"
+        + " int Mixed(bool b) { I x; if (b) { x = new A(); } else { x = new B(); } return x.Read(); }"
+        + " int Unknown(bool b, I y) { I x; if (b) { x = y; } else { x = new A(); } return x.Read(); }";
+    Assert.Contains("call @A.Read", IrDump.DumpFuncOpt(src, "Same", Opt.Devirt));
+    Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Same", Opt.None));
+    Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Mixed", Opt.Devirt));
+    Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Unknown", Opt.Devirt));
+}
+
+[Test]
+void test_nested_join_tracks_exact_derived_class_and_rejects_mixed_arms() {
+    string src = "interface I { int Read(); } class Base { public int Value; }"
+        + " class A : Base, I { public int Read() { return this.Value; } }"
+        + " class B : Base, I { public int Read() { return 2; } }"
+        + " int Same(int n) { I v; if (n == 1) { v = new A(); } else if (n == 2) { v = new A(); }"
+        + " else { v = new A(); } return v.Read(); }"
+        + " int Other(int n) { I v; if (n == 1) { v = new A(); } else if (n == 2) { v = new B(); }"
+        + " else { v = new A(); } return v.Read(); }";
+    Assert.Contains("call @A.Read", IrDump.DumpFuncOpt(src, "Same", Opt.Devirt));
+    Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "Other", Opt.Devirt));
+}

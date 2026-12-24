@@ -502,6 +502,10 @@ pub(crate) fn str_from_chars(ctx: &VmContext, chars: &Value) -> Result<Str, Buil
         return Ok(ctx.heap().alloc_str_known_ascii("", true));
     }
     let mut out = String::with_capacity(b.len());
+    if let Some(chars) = b.packed_chars() {
+        out.extend(chars);
+        return Ok(ctx.heap().alloc_str(&out));
+    }
     for v in b.iter_boxed() {
         match v {
             Value::Char(c) => out.push(c),

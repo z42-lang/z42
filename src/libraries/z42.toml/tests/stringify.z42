@@ -96,3 +96,101 @@ void test_double_preserves_decimal() {
     var t2 = TomlValue.Parse(s);
     Assert.True(t2.Get("pi").IsDouble());
 }
+
+[Test]
+void test_writer_orders_sections_after_values_and_preserves_overwrites() {
+    var t = TomlValue.OfTable();
+    var sub = TomlValue.OfTable();
+    sub.Set("x.y", TomlValue.OfLong(1L));
+    t.Set("a.b", sub);
+    t.Set("last", TomlValue.OfString("old"));
+    var rows = TomlValue.OfArray();
+    rows.Add(sub);
+    rows.Add(sub);
+    t.Set("rows", rows);
+    t.Set("other", TomlValue.OfArray());
+    t.Set("last", TomlValue.OfString("new"));
+    string expected = "last = \"new\"\nother = []\n\n[\"a.b\"]\n\"x.y\" = 1\n"
+        + "\n[[rows]]\n\"x.y\" = 1\n\n[[rows]]\n\"x.y\" = 1\n";
+    Assert.Equal(expected, TomlValue.Stringify(t));
+    Assert.Equal(2, TomlValue.Parse(expected).Get("rows").Length());
+}
+
+[Test]
+void test_writer_mixed_arrays_and_escaped_unicode() {
+    var t = TomlValue.OfTable();
+    var inner = TomlValue.OfTable();
+    inner.Set("键\"名", TomlValue.OfString("汉😀\t\n\\\"\r尾"));
+    var mixed = TomlValue.OfArray();
+    mixed.Add(inner);
+    mixed.Add(TomlValue.OfBool(false));
+    mixed.Add(TomlValue.OfArray());
+    t.Set("", mixed);
+    t.Set("end", TomlValue.OfString("😀\\"));
+    string expected = "\"\" = [{ \"键\\\"名\" = \"汉😀\\t\\n\\\\\\\"\\r尾\" }, false, []]\n"
+        + "end = \"😀\\\\\"\n";
+    Assert.Equal(expected, TomlValue.Stringify(t));
+}
+
+[Test]
+void test_writer_wide_table_keeps_each_value_with_its_key() {
+    var t = TomlValue.OfTable();
+    for (int i = 0; i < 128; i++) { t.Set("k" + i.ToString(), TomlValue.OfLong((long)i)); }
+    t.Set("k64", TomlValue.OfLong(-1L));
+    var parsed = TomlValue.Parse(TomlValue.Stringify(t));
+    string[] keys = parsed.Keys();
+    Assert.Equal(128, keys.Length);
+    for (int i = 0; i < keys.Length; i++) {
+        Assert.Equal("k" + i.ToString(), keys[i]);
+        Assert.Equal(i == 64 ? -1L : (long)i, parsed.Get(keys[i]).AsLong());
+    }
+}
+
+[Test]
+void test_writer_escape_batches_preserve_partial_and_full_tails() {
+    var t = TomlValue.OfTable();
+    string value = "前😀";
+    string expected = "前😀";
+    for (int i = 1; i <= 129; i++) {
+        value = value + "\n";
+        expected = expected + "\\n";
+        if (i == 63 || i == 64 || i == 65 || i == 128 || i == 129) {
+            t.Set("k", TomlValue.OfString(value));
+            Assert.Equal("k = \"" + expected + "\"\n", TomlValue.Stringify(t));
+            t.Set("k", TomlValue.OfString(value + "尾"));
+            Assert.Equal("k = \"" + expected + "尾\"\n", TomlValue.Stringify(t));
+        }
+    }
+}
+
+[Test]
+void entries_keep_order_and_original_count_across_growth() {
+    var node = TomlValue.OfTable();
+    var empty = node.Entries();
+    node.Set("z", TomlValue.OfLong(1));
+    node.Set("中", TomlValue.OfLong(2));
+    var entries = node.Entries();
+    for (int i = 0; i < 32; i++) { node.Set(i.ToString(), TomlValue.OfLong(i)); }
+    node.Set("z", TomlValue.OfLong(3));
+    Assert.Equal(0, empty.Count);
+    Assert.False(empty.MoveNext());
+    Assert.Equal(2, entries.Count);
+    Assert.Equal("z", entries[0].Key);
+    Assert.Equal(3L, entries[0].Value.AsLong());
+    Assert.Equal("中", entries[1].Key);
+    Assert.Throws("ArgumentOutOfRangeException", () => { var pair = entries[-1]; });
+    Assert.Throws("ArgumentOutOfRangeException", () => { var pair = entries[2]; });
+    var cursor = entries.GetEnumerator();
+    Assert.True(cursor.MoveNext());
+    Assert.Equal(entries[0].Key, cursor.Current.Key);
+    Assert.True(cursor.MoveNext());
+    Assert.Equal(entries[1].Value.AsLong(), cursor.Current.Value.AsLong());
+    Assert.False(cursor.MoveNext());
+    Assert.Equal(34, node.Entries().Count);
+    for (int pass = 0; pass < 2; pass++) {
+        string seen = "";
+        foreach (var (key, value) in entries) { seen += key + value.AsLong().ToString(); }
+        Assert.Equal("z3中2", seen);
+    }
+    Assert.Throws("TomlException", () => TomlValue.OfArray().Entries());
+}

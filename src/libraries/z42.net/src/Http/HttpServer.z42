@@ -322,8 +322,11 @@ public class HttpServer : IDisposable {
                 ctx.ShouldCloseConnection = true;
             }
             return ctx;
-        } catch (_HttpLimitException le) {
-            this._tryEmitErrorResponse(stream, le.StatusCode, le.ReasonPhrase, le.Message);
+        } catch (_HttpRequestException le) {
+            // 读取流式请求时响应可能已开始，此时只能中断连接。
+            if (ctx == null || !ctx.ResponseSent) {
+                this._tryEmitErrorResponse(stream, le.StatusCode, le.ReasonPhrase, le.Message);
+            }
             return null;
         } catch (Exception e) {
             if (!parsed) {

@@ -96,7 +96,7 @@ string _incrCandidateError(string actual, string expected, int minor) {
         return "shadowed candidate (different package contents)";
     }
     // indexed 的符号跟随散装模块；packed 也允许不分发旁文件。
-    string path = ZpkgWriterZ.SidecarPath(actual);
+    string path = Path.Join(Path.GetDirectoryName(actual), Path.GetFileNameWithoutExtension(actual) + ".zsym");
     if ((_zpkgU16(main, 8) & 1) == 0 || !File.Exists(path)) { return ""; }
     byte[] side = File.ReadAllBytes(path);
     if (!_selfHostDirectoryValid(side) || (_zpkgU16(side, 8) & 4) == 0

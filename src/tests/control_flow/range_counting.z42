@@ -1,0 +1,37 @@
+namespace Demo;
+
+int Next(ref int state) {
+    state += 1;
+    return state;
+}
+
+void Main() {
+    int state = 0;
+    int total = 0;
+    foreach (int i in Next(ref state)..=Next(ref state)) {
+        total += i;
+        i = 99;
+        continue;
+    }
+    Assert.Equal(2, state);
+    Assert.Equal(3, total);
+    int end = 5;
+    foreach (var i in 0..end) {
+        end = 0;
+        if (i == 1) { continue; }
+        if (i == 4) { break; }
+        foreach (var j in 1..=2) { total += i * j; }
+    }
+    Assert.Equal(18, total);
+    foreach (var i in 2..=1) { Assert.True(false); }
+    foreach (var i in 2147483646..=2147483647) {
+        total++;
+        Assert.True(total <= 20);
+    }
+    Assert.Equal(20, total);
+    () -> int capture = () => -1;
+    foreach (var i in 0..3) {
+        if (i == 1) capture = () => i;
+    }
+    Assert.Equal(1, capture());
+}

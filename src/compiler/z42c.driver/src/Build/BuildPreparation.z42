@@ -1,0 +1,151 @@
+namespace Z42.Driver;
+
+using Z42.Core;      // LanguageFeatures —— [syntax] 解出的语法特性开关
+using Std.IO;
+using Z42.Project;
+using Z42.Pipeline;
+
+// ── ④ 源文本读入 + 源 hash（probe / ZbcFile / meta 三处复用）。
+//    per-file 读+哈希并行（各写独立槽，确定性）。
+SourceInputs _readAndHashSources(string[] srcs, string handlerFp) {
+    return SourceReader.Read(srcs, handlerFp, ParallelConfig.Jobs(srcs.Length));
+}
+
+// ── ⑤ exe / pack 决议 ────────────────────────────────────────────────────────────
+PackDecision _decidePacked(ProjectManifest pm, string tomlPath, WsTier tier, string outputDirOverride, bool isRelease, int libsDirsCount) {
+    // pack 决议（add-indexed-zpkg-min-patch）：[project].pack 显式 > 内置默认
+    //（debug→false=indexed / release→true=packed）。[profile] 层随 profiles 延后线
+    //（z42c 尚未解析 profile 段）；`[[exe]]` 多目标已由产物写相位的多产物分支消费。
+    // indexed 为开发态：与 release strip 冲突即拦。
+    bool packed = pm.Project.HasPack ? pm.Project.Pack : isRelease;
+    // fix-flat-workspace-packed：flat workspace（`--workspace --output-dir`，全部成员共用一个 dist；
+    // 判据同 WsTier 的定义 `MemberDirs == 0`）一律 packed。indexed 的散装 zbc 按**工程内相对路径**落在
+    // dist 下 ⇒ 两个成员都有 `x.z42` 时后者覆盖前者（前一个包加载到别人的代码），`_cleanOrphanZbc`
+    // 还会把「不属于本包」的 zbc——也就是别的成员的——当孤儿删掉。显式 `pack = false` 在这里无解，报错。
+    bool sharedFlatDist = tier != null && tier.MemberDirs == 0 && outputDirOverride.Length > 0;
+    if (sharedFlatDist) {
+        if (pm.Project.HasPack && !pm.Project.Pack) {
+            ConsoleError.WriteLine("z42c build: " + tomlPath + ": pack=false (indexed) is incompatible with a flat workspace"
+                + " build (--workspace --output-dir): members share one dist and their loose .zbc files would collide;"
+                + " drop `pack = false`, or build without --output-dir (per-member layout)");
+            return PackDecision.Rejected(ExitCode.UsageError);
+        }
+        packed = true;
+    }
+    // fix-path-dep-closure-scope：path 依赖的**闭包代建**（调用约定：tier == null 且带 libsDirs）默认 packed。
+    // 它的产物是给消费方用的依赖，要被 exe 装配进 dist；indexed 主文件的散装 zbc 装配不过去（落在 dist
+    // 根下会与消费方自己的 zbc 撞名）⇒ 此前 debug 构建的 exe 只要有 path 依赖，运行期就
+    // `undefined function`。indexed 的最小 patch 好处只属于正在开发的那个包，依赖用不上。显式 `pack` 照旧优先。
+    if (tier == null && libsDirsCount > 0 && !pm.Project.HasPack) { packed = true; }
+    if (!packed && isRelease) {
+        ConsoleError.WriteLine("z42c build: pack=false (indexed) is dev-mode only and incompatible with --release strip; build without --release or set pack=true");
+        return PackDecision.Rejected(ExitCode.UsageError);
+    }
+    return packed ? PackDecision.Packed : PackDecision.Indexed;
+}
+
+// ── ⑥ 输出目录与 cache 布局 ──────────────────────────────────────────────────────
+BuildDirsOut _resolveBuildDirs(ProjectManifest pm, string projectDir, bool isRelease, string outputDirOverride, string cacheDirOverride) {
+    BuildDirsOut o = new BuildDirsOut();
+    o.DistDir = outputDirOverride.Length > 0 ? outputDirOverride : BuildLayout.Resolve(pm, projectDir, isRelease).DistDir;
+    // workspace-read-cache：workspace 成员（cacheDirOverride 非空）也 probe。单工程 `--output-dir`（自举预建 build-libs 等）
+    // 仍不 probe——那条路径没有 workspace 布局给出的 cache 目录，dist 是临时拼的平铺目录。
+    // 实际生效的 cache 目录：workspace 成员由 WorkspaceLayoutPlan 给出，否则按本工程 manifest 解析。probe / indexed dist 读回 /
+    // 写 cache 三处必须是同一个目录（此前 indexed dist 固定按 manifest 解析，workspace 一读 cache 就读错位置）。
+    o.EffCacheDir = cacheDirOverride.Length > 0 ? cacheDirOverride : BuildLayout.Resolve(pm, projectDir, isRelease).CacheDir;
+    // fix-output-dir-aux-outputs：单工程 `--output-dir`（非 workspace）**不写 cache**。这条路径本就不 probe
+    // （见上），cache 写了也永远不读；而按 manifest 解析的 cache 目录落在**工程目录旁**（成员 toml 无 [build]
+    // ⇒ `<proj>/artifacts/<profile>/.cache`）—— xtask 自举预建 6 个自依赖库、测试夹具每跑一轮都在源码树里
+    // 留一份。不改写到 `<dir>/.cache`：自举预建的 `<dir>` 是 stdlib flat（= Z42_LIBS = 进 SDK 的 libs/），
+    // 往里放 cache 目录有被整目录拷进包的风险。indexed dist 的「cached 字节原样复制」只在增量开启时消费，
+    // 本路径不开，故不受影响。
+    o.WriteCache = !(outputDirOverride.Length > 0 && cacheDirOverride.Length == 0);
+    return o;
+}
+
+// ── ⑦ 旋钮决议 ───────────────────────────────────────────────────────────────────
+// `[optimize]` / `[syntax]` / `[lints]` 决议 —— 与 z42b（BuildSession）共用 `ManifestKnobs.Resolve`
+// （unify-driver-knobs：此前两份逐项相同的实现并存，改一份须同步另一份）。每个 workspace 成员各走一遍
+// ⇒ 每个成员用自己的 manifest。优化集：CLI > toml > profile 默认；未知优化名 / 语法特性名报错、不静默忽略。
+// pack 用 driver 自己的判断（有 flat workspace / 闭包子建两种角色，且已先行拦截）⇒ 这里 forcePacked=false，
+// Resolve 的 pack 报错不会再触发。null = 错误已打印。
+// ⚠️ 必须解在 `depsId` **之前** —— 优化集要并进包级缓存身份，见 `_buildDepsIdentity`。
+KnobResult _resolveKnobs(ProjectManifest pm, string tomlPath, bool isRelease, int cliAdd, int cliRemove) {
+    KnobResult kn = ManifestKnobs.Resolve(pm, tomlPath, isRelease, cliAdd, cliRemove, false);
+    if (kn.ErrorCount > 0) {
+        int ke = 0;
+        while (ke < kn.ErrorCount) { ConsoleError.WriteLine("z42c: " + kn.Errors[ke]); ke = ke + 1; }
+        return null;
+    }
+    return kn;
+}
+
+// ── ⑧a 依赖身份（包级缓存键扩展）─────────────────────────────────────────────────
+// 输入维度：依赖目录内容哈希 + 优化集 + [syntax] 显式项 + 清单自身（name/version/kind/entry/profile）
+// + 声明依赖名单。全部都是「只改 toml、源码一字未动」时也必须令缓存失效的输入——漏一个就是
+// 「probe 全命中 ⇒ 早退 preserved ⇒ 改动没进产物，而构建报成功」。
+
+// ── ⑧b 文件级增量 probe；全命中 → preserved 早退 ─────────────────────────────────
+// 文件级增量（add-file-level-incremental）：种子 + token 保守边闭包 + cached 读回。
+// 全命中 → 完全跳过重编/重写（沿用 preserved 路径）；部分命中 → 失效子集重编、
+// 其余 IrModule 从 cache 读回（meta 残留已回填）。单工程 --output-dir 平铺不走（workspace 成员走）。
+BuildProbe _prepareIncremental(ProjectManifest pm, string[] srcs, string[] dispSrcs, string[] texts, string[] srcHashes, WsTier tier,
+                               string projectDir, string effCacheDir, LanguageFeatures feats,
+                               string distDir, bool isPacked, bool isExe,
+                               PathClosureOut closure, string[] libsDirs, int libsDirsN, bool isRelease,
+                               string outputDirOverride, string cacheDirOverride, bool noIncremental,
+                               PackageReplay replay, string[] routedDeps, int routedN, CliDependencyState deps) {
+    // `[build] incremental = false` 关增量（wire-build-incremental）。此前这个键**被解析进
+    // BuildConfig.Incremental 就再没人读过**——`docs/reference/src/toolchain/z42-toml.md:223/242` 明文
+    // 承诺「基于 source hash 跳过未改动文件，默认 true」，当时的 workspace 示例
+    // 也真的在 preset 里写它，但写 false 不会有任何效果。**一个看起来正经、实则从不生效的旋钮**，
+    // 比没有这个旋钮更坏：用户以为自己关掉了。
+    //
+    // 优先级：CLI `--no-incremental` 是显式一次性覆盖，**永远压过 manifest**；manifest 里的
+    // false 则是该工程的常设选择。两者任一为「关」即关。
+    bool incrOff = noIncremental || !pm.Build.Incremental;
+    if ((outputDirOverride.Length == 0 || cacheDirOverride.Length > 0) && !incrOff) {
+        string probeCache = effCacheDir;
+        string lastZpkg = Path.Join(distDir, pm.Project.Name + ".zpkg");
+        // preserved 跳过要求 dist 主文件的 pack 模式与本次决议一致（packed↔indexed 切换
+        // 时布局必须重投影，不能拿旧模式的 dist 当"未变"——add-indexed-zpkg-min-patch）。
+        // 多目标（ExeCount>0）不走 preserved：其产物是 dist/<exe>.zpkg（非 <Name>.zpkg），
+        // 增量 preserved 尚未建模多产物（unify-run-modes P3）。
+        // fix-incr-allcached-cache-drop：这三个条件必须**在 probe 之前**就算好并交给 Prepare——
+        // 它据此决定「全命中」时是走廉价早退（调用方马上要 preserved，不需要 IrModule），还是照常
+        // 把 64 份 cached zbc 读回来。此前 Prepare 无条件早退、返回 Cus=null + 全 null 的 cached[]，
+        // 于是「全命中但不能 preserved」（dist 被清 / pack 模式切换 / 多 exe）会落进 Main 的全量
+        // parse 分支、cachedMods 全 null → **缓存整份作废、全部重编**（实测 xtask 3.7s vs 应有 2.25s；
+        // 多 exe 工程更是永远全量）。
+        // 全命中也要核对最终诊断是否能从文件快照完整回放。
+        bool canPreserve = replay != null
+            && File.Exists(lastZpkg) && _distModeMatches(lastZpkg, isPacked, deps, replay);
+        IncrPrep prep = IncrementalCompilation.Prepare(srcs, dispSrcs, texts, srcHashes, srcs.Length, projectDir, probeCache, deps.Files, canPreserve, feats);
+        if (canPreserve && prep.Plan.AllCached) {
+            _reportCacheHits(prep.Plan);
+            if (isExe) {
+                int sbc = _finishExeDeployment(pm, closure, distDir, libsDirs, libsDirsN, tier, routedDeps, routedN, isRelease, effCacheDir);
+                if (sbc != 0) { return BuildProbe.Finished(sbc); }
+            }
+            // 🔴 警告必须在 preserved 路径上也打印（warnings-survive-cache），理由与上面侧车
+            // 那条**一模一样**：早退跳过了用户仍然需要看见的东西。实测：带 W0700 的工程连续
+            // 构建三次，只有第 ① 次打印，第 ②③ 次 `cached: N/N` 起彻底消失——而源码一字未改、
+            // 缺陷还在。「连着构建两次」恰恰是最常见的工作方式，所以这一格比部分增量那格更常被撞到。
+            // 诊断此刻已经在手（`prep.Plan.Metas[*].Diags`，v7 meta 起随条目回放），不需要编译。
+            int pwi = 0;
+            while (pwi < srcs.Length) {
+                CacheMeta pm2 = prep.Plan.Metas[pwi];
+                if (pm2 != null && pm2.DiagCount > 0) {
+                    ConsoleError.WriteLine("z42c build: " + pm2.DiagCount.ToString() + " warning(s) in " + dispSrcs[pwi]);
+                    int pwd = 0;
+                    while (pwd < pm2.DiagCount) { ConsoleError.WriteLine("  " + pm2.Diags[pwd]); pwd = pwd + 1; }
+                }
+                pwi = pwi + 1;
+            }
+            BuildLog.Progress("no changes; preserved -> " + BuildLayout.Display(lastZpkg));
+            return BuildProbe.Finished(ExitCode.Ok);
+        }
+        return BuildProbe.Incremental(prep);
+    }
+    return BuildProbe.Full;
+}

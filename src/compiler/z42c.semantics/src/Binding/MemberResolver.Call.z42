@@ -8,6 +8,24 @@ using Z42.Core;
 using Z42.Symbols;
 
 public sealed partial class MemberResolver {
+    // 与静态调用共用重载选择和泛型推断，避免再次绑定有副作用的收者。
+    internal BoundExpr BindViewHelper(string owner, string method, MemberExpr mem, BoundExpr recv,
+            BoundExpr[] args, int count, Expr[] rawArgs, TypeEnv env, Span sp) {
+        Expr[] raw = new Expr[count + 1];
+        BoundExpr[] bound = new BoundExpr[count + 1];
+        raw[0] = mem.Target;
+        bound[0] = recv;
+        if (owner == "SequenceSlice" && !method.StartsWith("Trim")) { bound[0] = ViewBinding.ReadOnly(recv, env); }
+        for (int i = 0; i < count; i++) {
+            raw[i + 1] = rawArgs[i];
+            bound[i + 1] = args[i];
+        }
+        Expr cls = new MemberExpr(new IdentExpr("Std", sp), owner, sp);
+        MemberExpr callee = new MemberExpr(cls, method, sp);
+        CallExpr call = new CallExpr(callee, raw, count + 1, sp);
+        return this._bindMemberCall(callee, bound, count + 1, raw, env, sp, call);
+    }
+
     internal BoundExpr _bindCallArg(Expr arg, TypeEnv env) {
         // These arguments need the selected signature before binding.
         if (ExprTyper.NeedsConstructionTarget(arg) || ExprTyper.IsLambdaArg(arg)
@@ -78,7 +96,7 @@ public sealed partial class MemberResolver {
             if (lfsig != null) {
                 args = this._tc._overload.BindArgsToSignature(args, call.Args, call.ArgCount, lfsig, env);
                 this._tc._overload._checkLocalFnArity(id.Name, lfsig, call.ArgCount, call.Span);   // add-call-arity-diagnostics
-                return BoundCall.Marked(new BoundCall("free", false, null, "", id.Name, args, call.ArgCount, lfsig.Ret, call.Span), lfsig);
+                return BoundCall.Free(id.Name, args, call.ArgCount, lfsig, call.Span);
             }
             string fnNs = env.Symbols.ResolveFuncNs(id.Name);   // resolve-free-functions-by-namespace：按引用方 ns + usings 解析
             // 只在没 using 的 ns 里有同名自由函数 ⇒ 先认类体内的同名方法（成员先于外部名字）；都不是才落到下面
@@ -99,7 +117,7 @@ public sealed partial class MemberResolver {
                             "no overload of free function `" + id.Name + "` matches the given arguments", call.Span);
                     }
                     args = this._tc._overload.BindArgsToSignature(args, call.Args, call.ArgCount, null, env);
-                    return new BoundCall("free", false, null, "", id.Name, args, call.ArgCount, new Z42ErrorType(), call.Span);
+                    return BoundCall.Free(id.Name, args, call.ArgCount, null, call.Span);
                 }
                 // fix-free-function-attrs：自由函数调用的 use-site 弃用告警。放在重载决议**之后** ——
                 // 选中的那个重载才是被调用的那个，逐候选报会对没被选中的重载误报。
@@ -107,7 +125,7 @@ public sealed partial class MemberResolver {
                 string emitKey = ms.RegKey;   // 发射键 = 选中重载 RegKey（primary 裸 / 非-primary 带签名），先取再代换
                 ms = MethodTypeArgSubst.ForDirectCall(ms, call, args, call.ArgCount, env);
                 BoundExpr[] fa = this._tc._overload._withDefaults(ms, args, call.Args, call.ArgCount, env, call.Span, false);
-                BoundCall bc = BoundCall.Marked(new BoundCall("free", false, null, "", emitKey, fa, fa.Length, ms.Signature.Ret, call.Span), ms.Signature);
+                BoundCall bc = BoundCall.Free(emitKey, fa, fa.Length, ms.Signature, call.Span);
                 bc.FreeNs = fnNs; bc.FreeImported = !ms.HasDecl;
                 return this._applyMethodTypeArgs(bc, call, ms, env);
             }
@@ -117,7 +135,7 @@ public sealed partial class MemberResolver {
             if (bare != null) { return bare; }
             this._tc._diags.Error(DiagnosticCodes.UndefinedSymbol, "undefined function: " + id.Name, call.Span);
             args = this._tc._overload.BindArgsToSignature(args, call.Args, call.ArgCount, null, env);   // add-target-typed-new：错误路径清 null 占位
-            return new BoundCall("free", false, null, "", id.Name, args, call.ArgCount, new Z42ErrorType(), call.Span);
+            return BoundCall.Free(id.Name, args, call.ArgCount, null, call.Span);
         }
         // 成员调用：obj.m(args) / Class.m(args)
         if (call.Callee is MemberExpr) {
@@ -168,7 +186,7 @@ public sealed partial class MemberResolver {
                             "no overload of free function `" + mem.Name + "` matches the given arguments", sp);
                     }
                     args = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, null, env);
-                    return new BoundCall("free", false, null, "", mem.Name, args, argCount, new Z42ErrorType(), sp);
+                    return BoundCall.Free(mem.Name, args, argCount, null, sp);
                 }
                 // fix-free-function-attrs：**ns 限定**写法（`Demo.freeF()`）是自由函数调用的第二条
                 // 入口，与裸名那条（`_bindCall`）各走各的 ⇒ 弃用检查必须两处都放。同样放在重载
@@ -177,7 +195,7 @@ public sealed partial class MemberResolver {
                 string nKey = nfs.RegKey;   // 发射键先取再代换（同裸名自由函数）
                 nfs = MethodTypeArgSubst.ForDirectCall(nfs, call, args, argCount, env);
                 BoundExpr[] nfa = this._tc._overload._withDefaults(nfs, args, rawArgs, argCount, env, sp, false);   // add-call-arity-diagnostics：同自由函数汇聚点
-                BoundCall nbc = BoundCall.Marked(new BoundCall("free", false, null, "", nKey, nfa, nfa.Length, nfs.Signature.Ret, sp), nfs.Signature);
+                BoundCall nbc = BoundCall.Free(nKey, nfa, nfa.Length, nfs.Signature, sp);
                 nbc.FreeNs = fnsPath; nbc.FreeImported = !nfs.HasDecl;
                 env.Symbols.NoteDepUse(fnsPath, env.Symbols.ImportedFuncPkgOf(mem.Name, fnsPath), SymbolTable.QualOf(fnsPath, mem.Name));   // DEPS（全限定写法不记 using）
                 return this._applyMethodTypeArgs(nbc, call, nfs, env);
@@ -206,6 +224,7 @@ public sealed partial class MemberResolver {
                 string pwrap2 = TypeFactsTc._primWrapper(tid2.Name);
                 if (env.Symbols.HasClass(pwrap2)) {
                     Z42ClassType wct2 = env.Symbols.GetClass(pwrap2);
+                    mem = ViewBinding.ParseMember(wct2, mem, args, argCount, env);
                     // stabilize-dispatch-keys（方案A，静态-only）：prim 关键字静态调用（int.Parse / string.FromChars）
                     // 是【静态】方法 → 静态-only 下恒全签名 mangle。旧 _overloadKey/_findMethod（裸名/Name$arity）
                     // 查不到已 mangle 的静态方法 → 必须走 _resolveOverload 拿 RegKey。（prim 实例方法不 mangle，走上方裸键路径。）
@@ -217,14 +236,14 @@ public sealed partial class MemberResolver {
                         // 精确重载后，`string.Join("-","x","y","z")` 的 expanded form 需在此打包成 string[]，
                         // 否则以 4 裸实参调 `Join$2$string$string[]`（2 形参）→ arity 不符。
                         BoundExpr[] fa2 = this._tc._overload._withDefaults(wms2, args, rawArgs, argCount, env, sp, true);
-                        return BoundCall.WithOwner(BoundCall.Marked(new BoundCall("static", false, null, pwrap2, wms2.CallKey(), fa2, fa2.Length, wms2.Signature.Ret, sp), wms2.Signature), wct2);
+                        return BoundCall.Static(wct2, pwrap2, wms2.CallKey(), fa2, fa2.Length, wms2.Signature, sp);
                     }
                     if (!this._tc._overload.LastReported) {
                         this._tc._diags.Error(DiagnosticCodes.UndefinedSymbol,
                             "no static method `" + mem.Name + "` on `" + pwrap2 + "`", sp);
                     }
                     args = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, null, env);
-                    return new BoundCall("static", false, null, pwrap2, mem.Name, args, argCount, new Z42ErrorType(), sp);
+                    return BoundCall.Static(null, pwrap2, mem.Name, args, argCount, null, sp);
                 }
             }
         }
@@ -255,7 +274,7 @@ public sealed partial class MemberResolver {
                         this._tc._access.CheckAccess(qms.Visibility, qms.ContainingTypeName, env, env.Symbols, "method", mem.Name, sp);
                         this._tc._access.CheckDeprecatedM(qms, mem.Name, sp);
                         BoundExpr[] qfa = this._tc._overload._withDefaults(qms, args, rawArgs, argCount, env, sp, true);
-                        BoundCall qbc = BoundCall.WithOwner(BoundCall.Marked(new BoundCall("static", false, null, qct.Name(), qms.CallKey(), qfa, qfa.Length, qms.Signature.Ret, sp), qms.Signature), qct);
+                        BoundCall qbc = BoundCall.Static(qct, qct.Name(), qms.CallKey(), qfa, qfa.Length, qms.Signature, sp);
                         return this._applyMethodTypeArgs(qbc, call, qms, env);
                     }
                     return this.NoStaticMethod(qct, qcls, mem.Name, args, argCount, rawArgs, env, sp);

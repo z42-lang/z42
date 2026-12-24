@@ -1,0 +1,38 @@
+namespace Z42CoreTests.RefSuspend;
+
+using Std.Harness;
+using Std.Threading;
+
+class Holder {
+    public int Port;
+}
+
+void Fill(ref string host, ref int port) {
+    host = "loopback";
+    Task.Yield();
+    Task.Yield();
+    port = 42;
+}
+
+void Forward(ref string host, ref int port) {
+    Fill(ref host, ref port);
+}
+
+[Test]
+void test_writeback_after_nested_suspension() {
+    string host = "";
+    int port = 0;
+    Forward(ref host, ref port);
+    Assert.Equal("loopback", host);
+    Assert.Equal(42, port);
+}
+
+[Test]
+void test_writeback_to_array_and_field_after_suspension() {
+    string[] names = new string[2];
+    names[1] = "";
+    var endpoint = new Holder();
+    Fill(ref names[1], ref endpoint.Port);
+    Assert.Equal("loopback", names[1]);
+    Assert.Equal(42, endpoint.Port);
+}

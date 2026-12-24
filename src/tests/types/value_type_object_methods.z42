@@ -1,5 +1,5 @@
 // fix-value-type-object-methods: 值类型（struct/enum）与 Type 对象的 Object 继承方法
-// 对齐 C#。GetType 折叠 typeof(静态类型)（值类型 sealed，编译期已知）；struct 未自声明的
+// 继承的 GetType 折叠 typeof(静态类型)（值类型 sealed，编译期已知）；struct 未自声明的
 // ToString/Equals/GetHashCode 装箱 + VCall 命中 runtime 装箱-struct 协议；Type 对象 GetType
 // 经 static/instance vtable 撞车根治后返 typeof(Std.Type)。Assert/Type 均 z42.core（prelude）。
 namespace Test;
@@ -11,6 +11,22 @@ struct Point { public int X; public int Y; }
 struct Custom {
     public int V;
     public string ToString() { return "custom-" + this.V.ToString(); }
+}
+
+struct OwnType {
+    public int V;
+    public int GetType() { return this.V; }
+    public int Read() { return GetType(); }
+}
+
+struct OwnTypeGeneric<T> {
+    public int V;
+    public Type GetType() { return typeof(int); }
+}
+
+struct OverloadOnly {
+    public int V;
+    public int GetType(int n) { return n; }
 }
 
 enum Color { Red = 0, Green = 1, Blue = 2 }
@@ -43,8 +59,18 @@ void Main() {
     // 用户自声明 ToString 的 struct：走自身实现，不被装箱短名拦截
     Custom c = new Custom(); c.V = 7;
     Assert.Equal("custom-7", c.ToString());
-    // 自声明 struct 的 GetType 仍折叠 typeof
+    // 只覆盖 ToString 时仍继承 GetType。
     Assert.Equal("Test.Custom", c.GetType().FullName);
+
+    OwnType own = new OwnType();
+    own.V = 42;
+    Assert.Equal(42, own.GetType());
+    Assert.Equal(42, own.Read());
+    OwnTypeGeneric<string> generic = new OwnTypeGeneric<string>();
+    Assert.Equal(typeof(int), generic.GetType());
+    OverloadOnly other = new OverloadOnly();
+    Assert.Equal(7, other.GetType(7));
+    Assert.Equal(typeof(OverloadOnly), other.GetType());
 
     // ── ② enum 实例 GetType ─────────────────────────────────────
     // 字面量 `Color.Red`（静态类型 long，靠 origin 标记还原）

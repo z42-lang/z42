@@ -177,6 +177,29 @@ void test_deflate_pipeline_round_trip() {
 }
 
 [Test]
+void wrapped_ranges_are_rejected_before_stream_access() {
+    var dest = new MemoryStream();
+    byte[] b = new byte[1];
+    Stream enc = Gzip.WrapWrite(dest);
+    try {
+        Assert.Throws("ArgumentException", () => enc.Write(b, int.MaxValue, 1));
+        Assert.Equal(0L, dest.Length());
+        enc.Write(b, 0, 1);
+    } finally {
+        enc.Close();
+    }
+    var source = new MemoryStream(dest.ToArray());
+    Stream dec = Gzip.WrapRead(source);
+    try {
+        Assert.Throws("ArgumentException", () => dec.Read(b, int.MaxValue, 1));
+        Assert.Equal(0L, source.Position());
+        Assert.Equal(1, dec.Read(b, 0, 1));
+    } finally {
+        dec.Close();
+    }
+}
+
+[Test]
 void test_zlib_pipeline_round_trip() {
     byte[] plain = _MakeText();
     MemoryStream dest = new MemoryStream();

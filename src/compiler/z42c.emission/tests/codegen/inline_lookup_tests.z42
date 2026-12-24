@@ -1,3 +1,4 @@
+using Z42.Emission;
 using Z42.IR;
 using Z42.Optimization;
 using InlineLookupBench;
@@ -107,3 +108,125 @@ void test_inline_async_narrowed_site_only_not_suspend_site() {
     Assert.True(caller1.Blocks[0].Instrs[0] is CallInstr);
 }
 
+
+[Test]
+void test_inline_string_helpers_preserve_dispatch_and_remap_arguments() {
+    IrModule m = InlineLookupFixture.Make(1);
+    var source = new TypedReg(0, IrType.Str);
+    var dest = new TypedReg(1, IrType.I32);
+    var getter = new VCallInstr(dest, source, "get_Length", new TypedReg[0], 0);
+    var leaf = InlineLookupFixture.Function("leaf0", new IrInstr[] {
+        getter, new CallInstr(dest, "Std.String.get_ByteLength", new TypedReg[] { source }, 1)
+    }, new RetTerm(true, dest));
+    leaf.ParamCount = 1;
+    leaf.MaxReg = 2;
+    m.Functions[0] = leaf;
+    var arg = new TypedReg(3, IrType.Str);
+    var caller = m.Functions[1];
+    caller.MaxReg = 4;
+    var call = caller.Blocks[0].Instrs[0] as CallInstr;
+    call.Args = new TypedReg[] { arg };
+    call.ArgCount = 1;
+    IrInline.Run(m);
+    var body = caller.Blocks[0].Instrs;
+    Assert.Equal(3, (body[0] as VCallInstr).Obj.Id);
+    Assert.Equal(3, (body[1] as CallInstr).Args[0].Id);
+    Assert.Equal(0, getter.Obj.Id);
+}
+
+[Test]
+void test_inline_rejects_unrelated_virtual_getters_and_local_namesakes() {
+    IrModule m = InlineLookupFixture.Make(2);
+    var reg = new TypedReg(0, IrType.I64);
+    m.Functions[0].Blocks[0].Instrs[0] = new VCallInstr(reg, new TypedReg(0, IrType.Ref), "get_Length", new TypedReg[0], 0);
+    m.Functions[1].Name = "Std.String.get_ByteLength";
+    m.Functions[1].Blocks[0].Instrs[0] = new CallInstr(reg, m.Functions[1].Name, new TypedReg[] { new TypedReg(0, IrType.Str) }, 1);
+    (m.Functions[3].Blocks[0].Instrs[0] as CallInstr).Func = m.Functions[1].Name;
+    IrInline.Run(m);
+    Assert.True(m.Functions[2].Blocks[0].Instrs[0] is CallInstr);
+    Assert.Equal(1, m.Functions[3].Blocks[0].InstrCount);
+}
+
+[Test]
+void test_inline_large_site_counts() {
+    IrModule single = InlineLookupFixture.Large(65, false);
+    IrInline.Run(single);
+    Assert.Equal(26, single.Functions[129].Blocks[0].InstrCount);
+    IrModule shared = InlineLookupFixture.Large(65, true);
+    IrInline.Run(shared);
+    Assert.True(shared.Functions[65].Blocks[0].Instrs[0] is CallInstr);
+    Assert.True(shared.Functions[129].Blocks[0].Instrs[0] is CallInstr);
+}
+
+[Test]
+void test_inline_size_limit_is_inclusive() {
+    IrModule m = InlineLookupFixture.Large(2, true);
+    m.Functions[0].Blocks[0].InstrCount = 24;
+    IrInline.Run(m);
+    Assert.Equal(25, m.Functions[2].Blocks[0].InstrCount);
+    Assert.Equal(25, m.Functions[3].Blocks[0].InstrCount);
+}
+
+[Test]
+void test_inline_integer_forwarding_permutations() {
+    string src = "[MethodImpl(MethodImplOptions.NoInlining)] int Diff(int x, int y) { return x - y; }"
+        + " int Step(int x, int y) { return Diff(x, y); }"
+        + " int Swap(int x, int y) { return Diff(y, x); }"
+        + " [MethodImpl(MethodImplOptions.NoInlining)] int Keep(int x, int y) { return Diff(x, y); }"
+        + " int Run(int x, int y) { return Step(x, y); }"
+        + " int Repeat(int x, int y) { return Diff(y, y); }"
+        + " int Repeated(int x, int y) { return Repeat(x, y); }"
+        + " int Swapped(int x, int y) { return Swap(x, y); }"
+        + " int Kept(int x, int y) { return Keep(x, y); }";
+    Assert.Contains("call @Diff", IrDump.DumpFuncOpt(src, "Run", Opt.Inline));
+    Assert.Contains("call @Step", IrDump.DumpFuncOpt(src, "Run", Opt.None));
+    Assert.Contains("call @Diff(%1, %0)", IrDump.DumpFuncOpt(src, "Swapped", Opt.Inline));
+    Assert.Contains("call @Swap", IrDump.DumpFuncOpt(src, "Swapped", Opt.None));
+    Assert.Contains("call @Repeat", IrDump.DumpFuncOpt(src, "Repeated", Opt.Inline));
+    Assert.Contains("call @Keep", IrDump.DumpFuncOpt(src, "Kept", Opt.Inline));
+}
+
+[Test]
+void test_forwarding_updates_cached_call_counts() {
+    IrModule m = InlineLookupFixture.Make(2);
+    InlineCallees lookup = new InlineCallees(m);
+    Assert.True(lookup.IsSingleSite("leaf0"));
+    lookup.RemovedSites(new IrFunction[] { m.Functions[2] }, 0, 1);
+    Assert.False(lookup.IsSingleSite("leaf0"));
+}
+
+[Test]
+void test_inline_forwarder_matches_each_source_type_after_rotation() {
+    string src = "[MethodImpl(MethodImplOptions.NoInlining)] long Sub(long a, int b, long c) { return a - b - c; }"
+        + " long Rotate(int b, long c, long a) { return Sub(a, b, c); }"
+        + " long Run(int b, long c, long a) { return Rotate(b, c, a); }";
+    Assert.Contains("call @Sub(%2, %0, %1)", IrDump.DumpFuncOpt(src, "Run", Opt.Inline));
+}
+
+[Test]
+void test_forward_one_literal_or_repeat_an_evaluated_argument() {
+    string src = "[MethodImpl(MethodImplOptions.NoInlining)] int Add(int a, int b) { return a + b; }"
+        + " int Twice(int x) { return Add(x, x); } int Inc(int x) { return Add(x, 1); }"
+        + " int A(int n) { return Twice(n); } int B(int n) { return Inc(n); }"
+        + " int Compute(int n) { return Add(n, n + 1); } int C(int n) { return Compute(n); }";
+    Assert.Contains("call @Add(%0, %0)", IrDump.DumpFuncOpt(src, "A", Opt.Inline));
+    Assert.Contains("call @Add", IrDump.DumpFuncOpt(src, "B", Opt.Inline));
+    Assert.Contains("call @Inc", IrDump.DumpFuncOpt(src, "B", Opt.None));
+    Assert.Contains("call @Compute", IrDump.DumpFuncOpt(src, "C", Opt.Inline));
+}
+
+[Test]
+void test_inline_forward_chain_composes_maps_and_respects_barriers() {
+    string src = "int Run(int a, int b) { return First(a, b); }"
+        + " int First(int a, int b) { return Second(b, a); }"
+        + " int Second(int a, int b) { return Third(b, a); }"
+        + " int Third(int a, int b) { return Diff(b, a); }"
+        + " [MethodImpl(MethodImplOptions.NoInlining)] int Diff(int a, int b) { return a - b; }"
+        + " int Keep(int a, int b) { return Stop(a, b); }"
+        + " [MethodImpl(MethodImplOptions.NoInlining)] int Stop(int a, int b) { return First(a, b); }"
+        + " int Cycle(int a) { return Back(a); } int Back(int a) { return Cycle(a); }";
+    Assert.Contains("call @Diff(%1, %0)", IrDump.DumpFuncOpt(src, "Run", Opt.Inline));
+    Assert.Contains("call @First", IrDump.DumpFuncOpt(src, "Run", Opt.None));
+    Assert.Contains("call @Stop", IrDump.DumpFuncOpt(src, "Keep", Opt.Inline));
+    Assert.Contains("call @Back", IrDump.DumpFuncOpt(src, "Cycle", Opt.Inline));
+}

@@ -1,0 +1,52 @@
+namespace Std.Diagnostics;
+
+using Std.Collections;
+using Std.IO;
+using Std.Json;
+using Std.Threading;
+using Std.Time;
+
+/// 将一条日志编码为一行，借用调用方的 TextWriter。通过 Log.WithSink 绑定到当前任务。
+///
+/// 同一个写入器请共用同一个 LogSink 实例。每条记录只调用一次 Write，包含行尾 LF。
+/// 同一实例串行写入，写入异常直接传播，重入抛 LockRecursionException。由调用方刷新和关闭。
+public sealed class LogSink {
+    private Mutex<TextWriter> _writer;
+    private bool _json;
+
+    private LogSink(TextWriter writer, bool json) {
+        if (writer == null) throw new ArgumentNullException("writer");
+        this._writer = new Mutex<TextWriter>(writer);
+        this._json = json;
+    }
+
+    /// 创建无终端颜色的文本输出，消息中的 CR 和 LF 转义，字段沿用 logfmt 格式。
+    public static LogSink Text(TextWriter writer) { return new LogSink(writer, false); }
+
+    /// 创建逐行 JSON 输出，包含 UTC timestamp、level、message 和字符串键值对象 fields。
+    public static LogSink Json(TextWriter writer) { return new LogSink(writer, true); }
+
+    internal void Write(int level, DateTime now, string message, Dictionary<string, string> fields) {
+        string text = this._json
+            ? LogSink.JsonLine(level, now, message, fields)
+            : "[" + LogLevel.Name(level) + " " + now.ToIso8601() + "] " + LogFields.TextBody(message, fields);
+        string line = text + "\n";
+        this._writer.Lock((TextWriter writer) => {
+            writer.Write(line);
+            return writer;
+        });
+    }
+
+    private static string JsonLine(int level, DateTime now, string message, Dictionary<string, string> fields) {
+        var record = JsonValue.OfObject();
+        record.Set("timestamp", JsonValue.OfString(now.ToIso8601()));
+        record.Set("level", JsonValue.OfString(LogLevel.Name(level)));
+        record.Set("message", JsonValue.OfString(message));
+        var data = JsonValue.OfObject();
+        if (fields != null) {
+            foreach (var key in fields.Keys()) data.Set(key, JsonValue.OfString(fields[key]));
+        }
+        record.Set("fields", data);
+        return JsonValue.Stringify(record);
+    }
+}

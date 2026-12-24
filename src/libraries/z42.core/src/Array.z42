@@ -1,6 +1,7 @@
 namespace Std;
 
 using Std.Collections;
+using Std.Buffers;
 
 // 所有 `T[]` 在运行时是 `Std.Array` 的实例：编译器把数组类型视作 `Std.Array` 的子类型，
 // VM 端 `Value::Array` 不携带 TypeDesc 引用，VCall 按 `Std.Array.<method>` 直查 func_index
@@ -18,6 +19,36 @@ using Std.Collections;
 /// 元素读写、克隆与静态算法（Sort / IndexOf / Find / ...）都经此类；用户不能
 /// `new Array()`，也不能继承。
 public sealed class Array {
+    /// 创建共享源数组的可写视图，不复制元素。
+    public static Span<T> AsSpan<T>(T[] source) { return new Span<T>(source); }
+
+    /// 从索引 `start` 开始直到末尾，返回共享原数组的可写视图。
+    public static Span<T> AsSpan<T>(T[] source, int start) {
+        if (source == null) throw new ArgumentNullException("source");
+        if (start < 0 || start > source.Length) throw new ArgumentOutOfRangeException("start");
+        return new Span<T>(source, start, source.Length - start);
+    }
+
+    /// 从索引 `start` 开始取 `length` 个元素，返回共享原数组的可写视图。
+    public static Span<T> AsSpan<T>(T[] source, int start, int length) {
+        return new Span<T>(source, start, length);
+    }
+
+    /// 创建共享源数组的只读视图，不复制元素。
+    public static ReadOnlySpan<T> AsReadOnlySpan<T>(T[] source) { return new ReadOnlySpan<T>(source); }
+
+    /// 从索引 `start` 开始直到末尾，返回共享原数组的只读视图。
+    public static ReadOnlySpan<T> AsReadOnlySpan<T>(T[] source, int start) {
+        if (source == null) throw new ArgumentNullException("source");
+        if (start < 0 || start > source.Length) throw new ArgumentOutOfRangeException("start");
+        return new ReadOnlySpan<T>(source, start, source.Length - start);
+    }
+
+    /// 从索引 `start` 开始取 `length` 个元素，返回共享原数组的只读视图。
+    public static ReadOnlySpan<T> AsReadOnlySpan<T>(T[] source, int start, int length) {
+        return new ReadOnlySpan<T>(source, start, length);
+    }
+
     /// 元素个数。实际值由 IR `array_len` 直读，此字段仅为类型检查占位。
     public int Length;
 
@@ -334,7 +365,7 @@ public sealed class Array {
     public static void Clear<T>(T[] array, int index, int length) {
         int n = array.Length;
         if (index < 0 || length < 0 || index > n || length > n - index) {
-            throw new Exception($"Array.Clear: range [{index}, {index + length}) out of bounds (len={n})");
+            throw new Exception($"Array.Clear: range [{index}, {(long)index + length}) out of bounds (len={n})");
         }
         if (length == 0 || Array.TryClearRange(array, index, length)) return;
         for (int i = 0; i < length; i++) { array[index + i] = default(T); }
@@ -364,7 +395,7 @@ public sealed class Array {
 
     // 区间重载共用的边界检查：`[index, index+length)` 越界即抛。
     static void _checkRange<T>(T[] array, int index, int length) {
-        if (index < 0 || length < 0 || index + length > array.Length) {
+        if (index < 0 || length < 0 || index > array.Length - length) {
             throw new Exception($"Array: range [{index}, {index + length}) out of bounds (length={array.Length})");
         }
     }
@@ -404,8 +435,8 @@ public sealed class Array {
     /// 重叠区间按 memmove 语义（向高索引移动时反向拷贝）。
     public static void Copy<T>(T[] source, int sourceIndex, T[] destination, int destinationIndex, int length) {
         if (length < 0 || sourceIndex < 0 || destinationIndex < 0
-            || sourceIndex + length > source.Length
-            || destinationIndex + length > destination.Length) {
+            || sourceIndex > source.Length - length
+            || destinationIndex > destination.Length - length) {
             throw new Exception($"Array.Copy: range out of bounds (srcIdx={sourceIndex}, dstIdx={destinationIndex}, len={length}, src={source.Length}, dst={destination.Length})");
         }
         Array.CopyRange(source, sourceIndex, destination, destinationIndex, length);

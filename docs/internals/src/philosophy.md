@@ -48,8 +48,8 @@ z42 面向**系统方向的应用开发者**——同一门语言从嵌入式固
 |---|---|
 | **语法底盘** | C#（命名、声明、OOP 结构）|
 | **类型拼写** | 标量类型以 C# 风格关键字为规范拼写，包装类型名归一到同一关键字 |
-| **可变性** | 局部变量一律可变；不可变性用 `readonly` 字段和 `const` 表达，不在局部变量上做文章 |
-| **错误处理** | 异常。`Result<T, E>` 不在语言里 |
+| **可变性** | `readonly` 限制字段写入，`const` 声明常量 |
+| **错误处理** | 支持异常和用户声明的联合。没有内建 `Result<T, E>` 或 `?` 传播 |
 | **抽象** | `interface` + vtable 派发；跨包扩展用 Rust 式 `impl Trait for Type` 块，静态解析 |
 | **模块** | 命名空间最多两三段（`Std.IO`、`Std.Net.Sockets`），文件级 `using`，无深层次结构 |
 | **所有权** | 无。永远 GC |
@@ -256,10 +256,9 @@ z42 的演进分三段，每段有自己的**收特性标准**。
 | 泛型是单态化的 | **代码共享 + 运行期具化**——一份字节码服务所有实例化，type_args 在 TypeDesc 里。源码注释说的「类型擦除」只指方法体内看不到具体 class name |
 | 有 hot reload | 设计页在，`src/` 里**零命中**。`[HotReload]` 不是编译器认识的 attribute |
 | `[ExecMode]` 是 attribute | 编译器的内建 attribute 集里**没有它**。ExecMode 是 zbc 的每函数元数据字节加 CLI 旗标，IrGen 目前一律发 `Interp` |
-| 有 `match` 表达式 | 结构化模式使用 `switch`。具名 union 必须穷尽，部分其他封闭域的非穷尽表达式报告 W0700。 |
+| 有 `match` 表达式 | 结构化模式使用 `switch`。具名 union 必须穷尽，其他受检封闭域的非穷尽语句和表达式报告 W0700。 |
 | 有 `trait` | 关键字是 `impl`；被 `impl` 的那个东西是 `interface` |
 | 有 AOT | `aot.rs` 是自述的 stub。规划的后端是 cranelift-object，**不是 LLVM** |
 | 有项目级语法开关 | 工程清单的 `[syntax]` 向解析器提供特性开关。用户自定义语法见[语法定制](compiler/syntax-customization.md)。 |
 
-另有几项是明确的**未来工作**，不是缺陷：`Result<T, E>` 与 `?` 传播、原生 ADT 与穷尽 `match`、
-迭代器链、`Send` / `Sync` 类型层并发安全、局部变量不可变性（`let` / `mut`）。
+现有联合、穷尽性检查和解构的边界见[语言特性](features.md)。

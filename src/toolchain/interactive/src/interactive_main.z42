@@ -10,8 +10,8 @@ using Std.IO;
 using Z42.Scripting;
 using Std.Repl;
 using Std.Threading;   // Thread（add-repl-prewarm：启动即 spawn 预热 worker）
-using Z42.Package;           // ZpkgWriterZ.Major/Minor（.version 元指令）——add-package-roles 批 0
-using Z42.IR.BinaryFormat;   // ZbcVersion（.version 元指令）——add-package-roles 批 0
+using Z42.Package;           // ZpkgWriter.Major/Minor（.version 元指令）——add-package-roles 批 0
+using Z42.Zbc;   // ZbcVersion（.version 元指令）——add-package-roles 批 0
 
 void Main() {
     string[] argv = Environment.GetCommandLineArgs();
@@ -115,7 +115,7 @@ int _indexOf(string[] a, string x) {
 // 见 变更 add-package-roles/design.md 批 0 注。
 string _formatVersion() {
     return "zbc " + ZbcVersion.Major.ToString() + "." + ZbcVersion.Minor.ToString()
-         + ", zpkg " + ZpkgWriterZ.Major.ToString() + "." + ZpkgWriterZ.Minor.ToString();
+         + ", zpkg " + ZpkgWriter.Major.ToString() + "." + ZpkgWriter.Minor.ToString();
 }
 
 void _help() {

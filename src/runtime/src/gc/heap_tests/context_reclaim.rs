@@ -16,7 +16,7 @@ impl ContextReclaim for Reclaimer {
     fn is_unloading(&self) -> bool {
         true
     }
-    fn snapshot(&self) -> Box<dyn ContextReclaimSnapshot> {
+    fn snapshot(&self, _marked: &dyn Fn(&crate::object::Value) -> bool) -> Box<dyn ContextReclaimSnapshot> {
         self.events.lock().unwrap().push("snapshot");
         Box::new(Snapshot {
             heap: self.heap.clone(),
@@ -84,7 +84,7 @@ fn run(incremental: bool) {
 }
 
 #[test]
-fn full_collection_observes_marked_objects_before_sweep_and_reclaims_after() {
+fn full_collection_observes_only_survivors_before_reclaim() {
     run(false);
 }
 

@@ -32,7 +32,7 @@ compiled: [..]
 ── test target: wip_tests ──
 compiled: [..]
   SKIP MathKit.WipTests.test_average_overflow (平均值的溢出行为还没定)
-  FAIL MathKit.WipTests.test_fails_on_purpose: Std.TestFailure: values not equal
+  FAIL MathKit.WipTests.test_fails_on_purpose: Std.TestFailure: values not equal (expected 42, actual 3)
   PASS MathKit.WipTests.test_passes
 
   Result: 1 passed, 1 failed, 1 skipped

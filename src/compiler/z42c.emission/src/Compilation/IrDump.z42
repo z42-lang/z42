@@ -5,11 +5,11 @@ using Z42.Symbols;
 using Z42.Syntax;
 using Z42.Core;
 using Z42.IR;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 using Z42.Optimization;
 
 // IR dump/emit + 包编译门面（port-z42c-codegen CG-1A）：源 → typecheck → codegen → .zasm-like IR 文本 / .zbc
-// 字节 / CompiledModuleZ 束。供 [Test] 断言 + driver `--dump-ir`/`--emit-zbc` + pipeline 包编译。
+// 字节 / CompiledModule 束。供 [Test] 断言 + driver `--dump-ir`/`--emit-zbc` + pipeline 包编译。
 // 包级声明收集与并行调度由 PackageCompilation 负责。
 
 public static class IrDump {
@@ -47,14 +47,14 @@ public static class IrDump {
     public static string DumpZbcHex(string src) {
         return ZbcWriter.WriteHex(IrDump._build(src));
     }
-    // 纯序列化：已编译束 → .zbc 字节。driver `--emit-zbc` 先取 `BuildModuleD` 的 `CompiledModuleZ`
+    // 纯序列化：已编译束 → .zbc 字节。driver `--emit-zbc` 先取 `BuildModuleD` 的 `CompiledModule`
     // 判诊断，**无错才**调本入口写盘。
     //
     // restore-emit-zbc-diagnostics：此处**只留这一个** emit 入口是刻意的。旧的 `ZbcBytes` /
     // `ZbcBytesD` 把「编译」和「序列化」焊死在一个调用里、只返回字节 ⇒ 调用方**拿不到**
     // `ErrorCount`/`DiagMsgs`，诊断在类型层面就无处可去（driver 于是 exit 0 照写产物）。
     // 拆成 `BuildModuleD`（出束，含诊断）+ `ZbcBytesOf`（出字节）后，「丢诊断」不再是能默默做到的事。
-    public static byte[] ZbcBytesOf(CompiledModuleZ cm) {
+    public static byte[] ZbcBytesOf(CompiledModule cm) {
         return ZbcWriter.Write(cm.Module).ToBytes();
     }
     // golden-hex 断言用：指定文件名（DBUG file 串须与 C# 同源 capture 一致）。
@@ -81,7 +81,7 @@ public static class IrDump {
         return cus;
     }
     // 包级编译（PS-1）：全文件 parse → 全包合并收集 → 逐文件 typecheck/codegen（per-file IrModule）。
-    public static CompiledModuleZ[] BuildPackage(string[] srcs, string[] files, int count,
+    public static CompiledModule[] BuildPackage(string[] srcs, string[] files, int count,
                                                  DependencyIndex deps, ImportedSymbols imported,
                                                  bool isRelease) {
         return IrDump.BuildPackageCus(srcs, files, count, IrDump.ParseAll(srcs, files, count),
@@ -91,7 +91,7 @@ public static class IrDump {
     // typecheck/codegen，IrModule 用 cache 读回件；符号收集 / allFuncs / classMap /
     // TSIG（Exported）恒全包重算（每文件 TSIG 全包耦合——自由函数兄弟泄漏 + 全包 AST）。
     // cached 的 UsedDepNs 是 typecheck 产物 → 由调用方从 cache meta 回填。
-    public static CompiledModuleZ[] BuildPackageCus(string[] srcs, string[] files, int count,
+    public static CompiledModule[] BuildPackageCus(string[] srcs, string[] files, int count,
                                                     CompilationUnit[] cus,
                                                     DependencyIndex deps, ImportedSymbols imported,
                                                     bool isRelease, IrModule[] cachedModules, int optSet) {
@@ -99,7 +99,7 @@ public static class IrDump {
     }
 
     // 保留外部调用方的入口。已有 AST 时编译过程无需重新读取源码。
-    public static CompiledModuleZ[] BuildPackageCusGated(string[] srcs, string[] files, int count,
+    public static CompiledModule[] BuildPackageCusGated(string[] srcs, string[] files, int count,
                                                          CompilationUnit[] cus, DependencyIndex deps, ImportedSymbols imported,
                                                          bool isRelease, IrModule[] cachedModules, int optSet,
                                                          bool upstreamErrors, StrMap debugSources) {
@@ -111,17 +111,17 @@ public static class IrDump {
     public static int EmitZbcDefaultOpt() {
         return Opt.All - Opt.Inline - Opt.StackAlloc - Opt.LoopAllocReuse - Opt.PureCall - Opt.DeadBranch - Opt.Devirt;
     }
-    public static CompiledModuleZ BuildModuleD(string src, string file, DependencyIndex deps, ImportedSymbols imported) {
+    public static CompiledModule BuildModuleD(string src, string file, DependencyIndex deps, ImportedSymbols imported) {
         return IrDump.BuildModuleDOpt(src, file, deps, imported, IrDump.EmitZbcDefaultOpt());
     }
-    public static CompiledModuleZ BuildModuleDOpt(string src, string file, DependencyIndex deps, ImportedSymbols imported, int optSet) {
+    public static CompiledModule BuildModuleDOpt(string src, string file, DependencyIndex deps, ImportedSymbols imported, int optSet) {
         return IrDump._buildModuleFromFrontEnd(FrontEnd.Check(src, file, imported), file, deps, optSet);
     }
     // 复用已解析并经 AST handler 的 CU，避免单文件编译路径二次 Lex/Parse。
-    public static CompiledModuleZ BuildModuleCuOpt(CompilationUnit cu, string file, DependencyIndex deps, ImportedSymbols imported, int optSet) {
+    public static CompiledModule BuildModuleCuOpt(CompilationUnit cu, string file, DependencyIndex deps, ImportedSymbols imported, int optSet) {
         return IrDump._buildModuleFromFrontEnd(FrontEnd.CheckCu(cu, file, imported), file, deps, optSet);
     }
-    private static CompiledModuleZ _buildModuleFromFrontEnd(FrontEndResult fe, string file, DependencyIndex deps, int optSet) {
+    private static CompiledModule _buildModuleFromFrontEnd(FrontEndResult fe, string file, DependencyIndex deps, int optSet) {
         CompilationUnit cu = fe.Cu;
         SymbolTable symbols = fe.Symbols;
         DiagnosticBag diags = fe.Diags;
@@ -143,21 +143,21 @@ public static class IrDump {
         string ns = "";
         if (cu.HasNamespace) { ns = cu.Namespace; }
         string[] depRefs = CuCompile.DepRefsOf(fe.Tc, model);
-        var cm2 = new CompiledModuleZ(irm, ns, usings, usings.Length, depRefs, depRefs.Length, 0);
+        var cm2 = new CompiledModule(irm, ns, usings, usings.Length, depRefs, depRefs.Length, 0);
         cm2.AddAll(diags);
         return cm2;
     }
     // 公开：文件级 using 强制（E0436）。**必须在 `UsedDepNs` 回填之后调**——
     // 这正是本入口存在的理由（fix-incremental-file-scope-diagnostics）：
     // 它原先挂在 per-file 并行体（`CompileCuTask.Run`）里 typecheck/codegen 之后，
-    // 而 **cached 分支构造 `CompiledModuleZ` 时 `usedDepNs` 传的是空数组**
+    // 而 **cached 分支构造 `CompiledModule` 时 `usedDepNs` 传的是空数组**
     // （cached 不做 typecheck，拿不到这个产物），于是 `while (u < cm.UsedDepNsCount)`
     // 一次都不进 ⇒ **任何 cached 文件永远不可能报 E0436**。真正的回填在 pipeline 层
     // （`PackageCompile` 从 cache meta 补），比原来的调用点晚。
     // ⇒ 检查必须跟着回填走，不能留在并行体里。
     // 同一层的另两条——多余 / 重复 using（W0607 / W0608）——由 z42c.pipeline 的 `UsingLintGate` 紧接着判：
     // 它们要读清单 `[lints]`，emission 层够不着。
-    public static void EnforceFileScopeAll(CompilationUnit[] cus, string[] files, CompiledModuleZ[] cms, int n) {
+    public static void EnforceFileScopeAll(CompilationUnit[] cus, string[] files, CompiledModule[] cms, int n) {
         int i = 0;
         while (i < n) {
             if (cus[i] != null && cms[i] != null) { CuPreprocess._enforceFileScope(cus[i], files[i], cms[i]); }
@@ -191,7 +191,7 @@ public static class IrDump {
     // using-csharp-rules：**包激活**用的 ns 集 = 本文件 using ∪ 本 ns 的外围链。
     // 依赖包按「有没有模块 ns 被引用方看得见」激活（`ImportedSymbolLoader._pkgProvidesUsing`）；外围 ns 按 C#
     // 隐式可见，不并进来的话 `namespace Std.IO.Ext` 里用 `Console` 时 z42.io 压根不加载（E0401）。
-    // ⚠️ 与 `UsingsOf` 分开：那份结果写进 `CompiledModuleZ`（模块元数据），不能掺外围链。
+    // ⚠️ 与 `UsingsOf` 分开：那份结果写进 `CompiledModule`（模块元数据），不能掺外围链。
     public static string[] ActivationNsOf(CompilationUnit cu) {
         string[] us = IrDump.UsingsOf(cu);
         string[] chain = NsScope.Chain(cu.HasNamespace ? cu.Namespace : "");

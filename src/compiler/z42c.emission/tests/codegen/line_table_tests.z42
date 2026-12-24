@@ -4,7 +4,7 @@
 namespace LineTableTests;
 
 using Z42.IR;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 using Z42.Optimization;
 using Z42.Emission;
 using Std.Harness;

@@ -165,3 +165,15 @@ void test_single_line_literal_unchanged() {
     TomlValue v = TomlValue.Parse("msg = 'hello'\n");
     Assert.Equal("hello", v.Get("msg").AsString());
 }
+
+[Test]
+void test_multiline_trailing_quotes_after_plain_and_escaped_text() {
+    string q = "\"\"\"";
+    string doc = "a = " + q + "汉😀" + q + "\"\nb = " + q + "\\t" + q + "\"\"\n"
+        + "c = '''abc''''\nd = '''\\n'''''";
+    var t = TomlValue.Parse(doc);
+    Assert.Equal("汉😀\"", t.Get("a").AsString());
+    Assert.Equal("\t\"\"", t.Get("b").AsString());
+    Assert.Equal("abc'", t.Get("c").AsString());
+    Assert.Equal("\\n''", t.Get("d").AsString());
+}

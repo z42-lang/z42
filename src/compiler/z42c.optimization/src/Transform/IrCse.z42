@@ -7,8 +7,9 @@ internal sealed class IrCse {
     // 块内 value-number：`op|操作数ids` 首现记 dst；同 key 复现 → 记 dupDst→firstDst 映射，
     // 之后用 ReplaceReads 全函数把 dupDst 使用点改写为 firstDst、删重复计算指令。
     // 块内检测（同块 firstDst 在前 → 支配 dupDst 及其所有使用点，值恒等）；跨块不做（避支配分析）。
-    public static void Run(IrFunction f, int optSet, PureTable pureTable) {
-        int[] defs = IrRegCounts.Defs(f);
+    public static void Run(IrAnalysisManager analysis, int optSet, PureTable pureTable) {
+        IrFunction f = analysis.Function;
+        int[] defs = analysis.Defs();
         int pc = f.ParamCount;
         // add-readonly-fields-opt：readonly-fget 失效——凡函数内被 field_set 写过的字段，跳过其 readonly CSE
         // （保守正确：readonly 字段只在 ctor 经 this 写 → 仅 ctor 自身不消重、非热点；普通方法无 readonly 写 → 全消重）。
@@ -49,20 +50,27 @@ internal sealed class IrCse {
             bi = bi + 1;
         }
         if (hasRemap) {
-            // 改写所有 dupDst 使用点 → firstDst
-            bi = 0;
-            while (bi < f.BlockCount) {
-                IrBlock blk = f.Blocks[bi];
-                int ii = 0;
-                while (ii < blk.InstrCount) { IrOptInfo.ReplaceReads(blk.Instrs[ii], remap); ii = ii + 1; }
-                if (blk.HasTerm) { IrOptInfo.ReplaceTermReads(blk.Term, remap); }
-                bi = bi + 1;
-            }
+            IrCse._rewriteUses(f, remap);
             // 删重复计算指令（dst 在 remap = dup）
             IrCse._dropRemappedInstrs(f, remap);
         }
         if (Opt.Has(optSet, Opt.Cse) && f.ExcCount == 0 && f.BlockCount > 0) {
-            IrCse._runEbbCse(f);
+            // Layer 1 eliminated every mapped definition and its reads. No new
+            // registers are allocated, so its scratch map can be reused.
+            TypedReg[] replacements = Opt.Has(optSet, Opt.CopyProp) ? remap : null;
+            IrCse._runEbbCse(f, replacements);
+        }
+    }
+
+    private static void _rewriteUses(IrFunction f, TypedReg[] remap) {
+        // 改写所有 dupDst 使用点 → firstDst
+        int bi = 0;
+        while (bi < f.BlockCount) {
+            IrBlock blk = f.Blocks[bi];
+            int ii = 0;
+            while (ii < blk.InstrCount) { IrOptInfo.ReplaceReads(blk.Instrs[ii], remap); ii = ii + 1; }
+            if (blk.HasTerm) { IrOptInfo.ReplaceTermReads(blk.Term, remap); }
+            bi = bi + 1;
         }
     }
 
@@ -115,7 +123,8 @@ internal sealed class IrCse {
     // 仅在 ExcCount==0 运行：沿唯一前驱边 P→B 继承值表，遇寄存器覆写即 kill 相关项，
     // 遇非只读指令即 kill 所有 ArrayGet 项；仅当重复定义完全块内局部使用才删指令，
     // 多赋值目标改写为 CopyInstr（保留写副作用，省去重复计算）。
-    private static void _runEbbCse(IrFunction f) {
+    private static void _runEbbCse(IrFunction f, TypedReg[] replacements) {
+        var rewrites = new EbbRewrites(replacements, f.ParamCount);
         int nb = f.BlockCount;
         int nr = f.MaxReg + 2;
         int[] defs = IrRegCounts.Defs(f);
@@ -131,17 +140,18 @@ internal sealed class IrCse {
         int bi = 0;
         while (bi < nb) {
             if (!visited[bi] && (bi == 0 || predCount[bi] != 1 || uniquePred[bi] == bi)) {
-                IrCse._visitEbb(f, bi, new EbbEnv(), defs, reads, addrTaken, cint, cval, predCount, uniquePred, visited);
+                IrCse._visitEbb(f, bi, new EbbEnv(), rewrites, defs, reads, addrTaken, cint, cval, predCount, uniquePred, visited);
             }
             bi = bi + 1;
         }
         bi = 0;
         while (bi < nb) {
             if (!visited[bi]) {
-                IrCse._visitEbb(f, bi, new EbbEnv(), defs, reads, addrTaken, cint, cval, predCount, uniquePred, visited);
+                IrCse._visitEbb(f, bi, new EbbEnv(), rewrites, defs, reads, addrTaken, cint, cval, predCount, uniquePred, visited);
             }
             bi = bi + 1;
         }
+        if (rewrites.Changed) { IrCse._rewriteUses(f, replacements); }
     }
 
     private static bool[] _collectAddrTaken(IrFunction f, int nr) {
@@ -207,7 +217,7 @@ internal sealed class IrCse {
     }
 
     private static void _visitEbb(
-        IrFunction f, int bi, EbbEnv env,
+        IrFunction f, int bi, EbbEnv env, EbbRewrites rewrites,
         int[] defs, int[] reads, bool[] addrTaken, bool[] cint, long[] cval,
         int[] predCount, int[] uniquePred, bool[] visited
     ) {
@@ -218,7 +228,7 @@ internal sealed class IrCse {
         bool anyDrop = false;
         int ii = 0;
         while (ii < blk.InstrCount) {
-            if (IrCse._stepEbbInstr(blk, ii, env, defs, reads, addrTaken, cint, cval)) {
+            if (IrCse._stepEbbInstr(blk, ii, env, rewrites, defs, reads, addrTaken, cint, cval)) {
                 drop[ii] = true;
                 anyDrop = true;
             }
@@ -229,14 +239,14 @@ internal sealed class IrCse {
         int c = 0;
         while (c < nb) {
             if (!visited[c] && predCount[c] == 1 && uniquePred[c] == bi && c != bi) {
-                IrCse._visitEbb(f, c, env.Clone(), defs, reads, addrTaken, cint, cval, predCount, uniquePred, visited);
+                IrCse._visitEbb(f, c, env.Clone(), rewrites, defs, reads, addrTaken, cint, cval, predCount, uniquePred, visited);
             }
             c = c + 1;
         }
     }
 
     private static bool _stepEbbInstr(
-        IrBlock blk, int ii, EbbEnv env,
+        IrBlock blk, int ii, EbbEnv env, EbbRewrites rewrites,
         int[] defs, int[] reads, bool[] addrTaken, bool[] cint, long[] cval
     ) {
         IrInstr ins = blk.Instrs[ii];
@@ -260,6 +270,15 @@ internal sealed class IrCse {
                     return true;
                 }
                 if (!cand.IsMem) {
+                    // The matching value dominates the current instruction. Both
+                    // are same-type, non-address-taken temporaries. Drop the
+                    // duplicate now and rewrite its non-local reads once at exit.
+                    if (rewrites.Map != null && cand.Dst.Id >= rewrites.Params && hit.Id >= rewrites.Params
+                        && defs[cand.Dst.Id] == 1 && defs[hit.Id] == 1) {
+                        rewrites.Map[cand.Dst.Id] = hit;
+                        rewrites.Changed = true;
+                        return true;
+                    }
                     CopyInstr cp = new CopyInstr(cand.Dst, hit);
                     cp.LineRef = ins.LineRef;
                     blk.Instrs[ii] = cp;
@@ -416,6 +435,14 @@ internal sealed class EbbCand {
         this.Dep1 = dep1;
         this.IsMem = isMem;
     }
+}
+
+// All EBB roots share the deferred rewrites, but never their value tables.
+internal sealed class EbbRewrites {
+    public TypedReg[] Map;
+    public int Params;
+    public bool Changed;
+    public EbbRewrites(TypedReg[] map, int count) { this.Map = map; this.Params = count; }
 }
 
 internal sealed class EbbEnv {

@@ -1,0 +1,50 @@
+namespace Demo;
+
+int Classify(int x) {
+    switch (x) {
+        case 1: return 10;
+        case 3: return 30;
+        case 5: return 50;
+        case 7: return 70;
+        case 9: return 90;
+        case 11: return 110;
+        case 13: return 130;
+        case 15: return 150;
+        case 17: return 170;
+        case 19: return 190;
+        case 21: return 210;
+        case 23: return 230;
+        default: return -1;
+    }
+}
+// 步长 4，首标签非零，未命中时继续执行 switch 后的语句。
+int Ordinal(int x) {
+    switch (x) {
+        case 3: return 20;
+        case 7: return 21;
+        case 11: return 22;
+        case 15: return 23;
+        case 19: return 24;
+        case 23: return 25;
+        case 27: return 26;
+        case 31: return 27;
+        case 35: return 28;
+        case 39: return 29;
+        case 43: return 30;
+        case 47: return 31;
+    }
+    return -1;
+}
+
+void Main() {
+    Assert.Equal(-1, Ordinal(-2147483647 - 1));
+    Assert.Equal(-1, Ordinal(2147483647));
+    for (int x = -2; x <= 52; x++) {
+        int expected = x >= 3 && x <= 47 && x % 4 == 3 ? 20 + (x - 3) / 4 : -1;
+        Assert.Equal(expected, Ordinal(x));
+    }
+    for (int i = -2; i < 30; i++) {
+        int expected = i > 0 && i <= 23 && i % 2 == 1 ? i * 10 : -1;
+        Assert.Equal(expected, Classify(i));
+    }
+}

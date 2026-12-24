@@ -70,8 +70,7 @@ void test_grow_beyond_initial_capacity() {
 
 [Test]
 void test_log_info_with_fields_does_not_crash() {
-    // Output goes to stderr — we can't assert content from a [Test], but
-    // exercising the path catches obvious dispatch / null-arg bugs.
+    // 默认 stderr 路径的冒烟测试，实际输出格式由 log_context.z42 校验。
     Log.Info("startup", new LogFields().Add("port", "8080"));
 }
 

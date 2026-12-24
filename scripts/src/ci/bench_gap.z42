@@ -45,8 +45,14 @@ string _benchGapFormatFromTexts(string zbcText, string zpkgText, string label) {
     return a.ToString() + "." + b.ToString() + "/" + c.ToString() + "." + d.ToString();
 }
 
+// 基线可以早于 Zbc 目录迁移。只在新路径缺失时读取旧位置，常量解析失败仍报错。
+string _benchGapZbcPath(bool legacy) {
+    return legacy ? "src/compiler/z42.package/src/BinaryFormat/ZbcFormat.z42" : "src/compiler/z42.package/src/Zbc/ZbcFormat.z42";
+}
+
 string _benchGapFormatFromDir(string treeRoot) {
-    string zf = Path.Join(treeRoot, "src/compiler/z42.package/src/BinaryFormat/ZbcFormat.z42");
+    string zf = Path.Join(treeRoot, _benchGapZbcPath(false));
+    if (!File.Exists(zf)) { zf = Path.Join(treeRoot, _benchGapZbcPath(true)); }
     string pf = Path.Join(treeRoot, "src/compiler/z42.package/src/ZpkgWriter.z42");
     if (!File.Exists(zf) || !File.Exists(pf)) {
         throw new Exception("cannot read zbc/zpkg format constants under " + treeRoot + " (moved? renamed?) — refusing to guess");
@@ -55,9 +61,12 @@ string _benchGapFormatFromDir(string treeRoot) {
 }
 
 string _benchGapFormatFromRef(string repoRoot, string gitRef) {
-    string zbcPath = gitRef + ":src/compiler/z42.package/src/BinaryFormat/ZbcFormat.z42";
+    string zbcPath = gitRef + ":" + _benchGapZbcPath(false);
     string zpkgPath = gitRef + ":src/compiler/z42.package/src/ZpkgWriter.z42";
     ProcessResult rz = new Process("git").Arg("-C").Arg(repoRoot).Arg("show").Arg(zbcPath).Run();
+    if (rz.ExitCode != 0) {
+        rz = new Process("git").Arg("-C").Arg(repoRoot).Arg("show").Arg(gitRef + ":" + _benchGapZbcPath(true)).Run();
+    }
     ProcessResult rp = new Process("git").Arg("-C").Arg(repoRoot).Arg("show").Arg(zpkgPath).Run();
     if (rz.ExitCode != 0 || rp.ExitCode != 0) {
         throw new Exception("cannot read zbc/zpkg format constants under ref " + gitRef + " (moved? renamed?) — refusing to guess");
@@ -188,7 +197,7 @@ void _ciBenchGapChecks() {
         _scGit(dir, new string[]{ "init", "-q" });
         _scGit(dir, new string[]{ "config", "user.email", "test@z42.local" });
         _scGit(dir, new string[]{ "config", "user.name", "z42" });
-        _scWrite(dir, "src/compiler/z42.package/src/BinaryFormat/ZbcFormat.z42", "public static int Major = 1;\npublic static int Minor = 20;\n");
+        _scWrite(dir, _benchGapZbcPath(true), "public static int Major = 1;\npublic static int Minor = 20;\n");
         _scWrite(dir, "src/compiler/z42.package/src/ZpkgWriter.z42", "public static int Major = 0;\npublic static int Minor = 50;\n");
         _scWrite(dir, "src/libraries/z42.core/src/A.z42", "namespace Std.Core;\n");
         _scWrite(dir, "src/libraries/z42.old/src/B.z42", "namespace Std.Legacy;\n");
@@ -197,6 +206,16 @@ void _ciBenchGapChecks() {
         string baseSha = _gitOutput(new string[]{ "-C", dir, "rev-parse", "HEAD" }).Trim();
 
         _gateAssert(_benchGapFormatFromRef(dir, baseSha) == "1.20/0.50", "reads format constants from git ref");
+        _gateAssert(_benchGapFormatFromDir(dir) == "1.20/0.50", "reads legacy checkout");
+        _scWrite(dir, _benchGapZbcPath(false), "public static int Major = 1;\npublic static int Minor = 21;\n");
+        _scGit(dir, new string[]{ "add", "." });
+        _scGit(dir, new string[]{ "commit", "-q", "-m", "new format path" });
+        _gateAssert(_benchGapFormatFromRef(dir, "HEAD") == "1.21/0.50" &&
+            _benchGapFormatFromDir(dir) == "1.21/0.50", "current path takes precedence over legacy path");
+        File.Delete(Path.Join(dir, _benchGapZbcPath(true)));
+        _scWrite(dir, _benchGapZbcPath(false), "public static int Major = 1;\npublic static int Minor = 20;\n");
+        _gateAssert(_benchGapFormatFromDir(dir) == _benchGapFormatFromRef(dir, baseSha),
+            "moving ZbcFormat alone does not create a format gap");
         string[] refNs = _benchGapNamespacesFromRef(dir, baseSha);
         _gateAssert(refNs.Length == 2 && refNs[0] == "Std.Core" && refNs[1] == "Std.Legacy", "reads stdlib namespaces from git ref");
 

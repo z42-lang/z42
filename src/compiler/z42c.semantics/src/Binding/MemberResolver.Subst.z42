@@ -84,14 +84,15 @@ public sealed partial class MemberResolver {
     // `var` 拿到 Unknown，后续成员调用失去重载信息、按裸名派发到别的重载，运行期才炸。
     public static Z42Type SubstForRecv(Z42Type t, Z42Type recv) {
         if (recv is Z42InstantiatedType) { return MemberResolver._substGeneric(t, recv as Z42InstantiatedType); }
-        if (recv is Z42InterfaceType) {
-            Z42Type r = MemberResolver._substSelf(t, recv);
-            if (recv is Z42InstantiatedInterfaceType) {
-                r = MemberResolver._substIfaceArgs(r, recv as Z42InstantiatedInterfaceType);
-            }
-            return r;
-        }
+        if (recv is Z42InterfaceType it) { return MemberResolver.InterfaceResult(t, it, it); }
         return t;
+    }
+
+    // Self 取接收者的静态类型，声明里的型参按继承链上实际命中的接口代换。
+    internal static Z42Type InterfaceResult(Z42Type type, Z42Type receiver, Z42InterfaceType owner) {
+        Z42Type result = MemberResolver._substSelf(type, receiver);
+        if (owner is Z42InstantiatedInterfaceType inst) { return MemberResolver._substIfaceArgs(result, inst); }
+        return result;
     }
 
     public static Z42Type _substIfaceArgs(Z42Type t, Z42InstantiatedInterfaceType inst) {

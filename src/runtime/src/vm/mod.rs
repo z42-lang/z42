@@ -56,6 +56,7 @@ mod wiring {
             .bind_vm(weak.clone(), config.async_workers, config.blocking_max_threads);
         core.heap().set_context_reclaimer(core.loader().context_reclaimer(Arc::new(move |assemblies, types| {
             if let Some(core) = weak.upgrade() {
+                core.exec().engines.reclaim_assembly_plans(assemblies);
                 core.runtime().reflection_members.reclaim(assemblies, types);
                 core.runtime().reflection_types.reclaim(types);
             }

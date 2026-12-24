@@ -15,90 +15,41 @@ int _fixtureSummary(int pass, List<string> failures) {
     return 1;
 }
 
-// 一次 fixture build 的 spawn 句柄 + 待清理的临时 libs 目录。
-class FixtureBuildZ {
-    public ProcessHandle H { get; set; }
-    public string Libs { get; set; }   // Wait 后要删的临时 Z42_LIBS
-    public string Dir { get; set; }    // 本次 build 的工程目录（失败时随输出一起打印）
-    // 非空 = 本次 build **期望失败**，且 stderr 须含此子串。
-    // 空串 = 常规（期望成功）。只有 main 波会置它。
-    public string ExpectErr { get; set; }
-    // 非空 = 本次 build **期望成功**、且输出须含此子串（告警文本）——跨包告警行为的门
-    // （否则只能断言「编不过」或 stdout）。置它的 fixture 照常进 run 波。
-    public string ExpectWarn { get; set; }
-}
-
-// 带「期望编译失败」/「期望带告警编过」的 spawn。任一非空时**不丢弃 stdout/stderr**（要拿它比对子串）。
-FixtureBuildZ _spawnBuildPkgE(string vmBin, string driverZpkg, string stdlibDist, string pkgDir, string toml,
-                         string expectErr, string expectWarn) {
-    FixtureBuildZ j = new FixtureBuildZ();
-    j.ExpectErr = expectErr;
-    j.ExpectWarn = expectWarn;
-    j.Dir = pkgDir;
+// 每个夹具独占临时 libs，编译成功、失败或抛异常都要断开标准库硬链接。
+bool _invokeBuildCompiler(string vmBin, string driverZpkg, string stdlibDist, string pkgDir, string toml,
+                          string expectErr = "", string expectWarn = "") {
     string outDir = _fixtureDist(pkgDir);
-    // 清掉旧 colocated 依赖；VM 会优先于 Z42_LIBS 加载它们。
-    // skew 替换在构建之后发生，不受本次清理影响。
     _resetDir(outDir);
     string libs = File.CreateTempDir("z42-xpkg-libs-");
-    _copyStdlibZpkgs(stdlibDist, libs);
-    _copyZpkgs(Path.Join(pkgDir, "libs"), libs);
-    j.Libs = libs;
     try {
-        j.H = _z42cProc(vmBin, libs, driverZpkg).Arg("build").Arg(toml)
+        _copyStdlibZpkgs(stdlibDist, libs);
+        _copyZpkgs(Path.Join(pkgDir, "libs"), libs);
+        ProcessResult r = _z42cProcMode(vmBin, libs, driverZpkg, _z42cMode("interp")).Arg("build").Arg(toml)
             .Arg("--output-dir").Arg(outDir).Arg("--release")
-            .WorkingDirectory(pkgDir)
-            // 一律接管输出：期望失败 / 告警的要拿它比对；常规 build 失败时把尾部打印出来。
-            .Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe())
-            .Spawn();
-    } catch (Exception e) {
-        Directory.Delete(libs, true);
-    }
-    return j;
+            .WorkingDirectory(pkgDir).Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe()).Run();
+        string output = r.Stdout + r.Stderr;
+        if (_fixtureBuildMatches(r.ExitCode, output, expectErr, expectWarn)) { return true; }
+        _crossPrintFailure(pkgDir, r.ExitCode, output);
+        return false;
+    } finally { Directory.Delete(libs, true); }
 }
 
-// Wait 一个 spawn 的 build 并清理其临时 libs。true = 成功。
-bool _awaitBuildPkg(FixtureBuildZ j) {
-    if (j.H == null) { return false; }
-    bool ok = false;
-    string outp = "";
-    int code = 0;
-    try {
-        ProcessResult r = j.H.Wait();
-        code = r.ExitCode;
-        ok = (code == 0);
-        outp = r.Stdout + r.Stderr;
-    } catch (Exception e) { ok = false; outp = "(wait failed: " + e.Message + ")"; }
-    bool expectsSomething = (j.ExpectErr != null && j.ExpectErr.Length > 0)
-        || (j.ExpectWarn != null && j.ExpectWarn.Length > 0);
-    if (!ok && !expectsSomething) { _crossPrintFailure(j.Dir, code, outp); }
-    Directory.Delete(j.Libs, true);
-    // 负例要求编译失败且命中诊断；告警用例要求编译成功且命中告警。
-    if (j.ExpectErr != null && j.ExpectErr.Length > 0) {
-        if (ok) { return false; }
-        return outp.Contains(j.ExpectErr);
-    }
-    if (j.ExpectWarn != null && j.ExpectWarn.Length > 0) {
-        if (!ok) { return false; }
-        return outp.Contains(j.ExpectWarn);
-    }
-    return ok;
+bool _fixtureBuildMatches(int code, string output, string expectErr, string expectWarn) {
+    if (expectErr.Length > 0) { return code != 0 && output.Contains(expectErr); }
+    return code == 0 && (expectWarn.Length == 0 || output.Contains(expectWarn));
 }
 
 // 常规 build 失败：打印工程目录、退出码与输出末尾若干行（stdout + stderr）。
 void _crossPrintFailure(string dir, int code, string outp) {
-    ConsoleError.WriteLine("    ✗ build failed (exit " + code.ToString() + "): " + dir);
+    string message = "    ✗ unexpected build result (exit " + code.ToString() + "): " + dir;
     string[] lines = outp.Split("\n");
     int from = lines.Length > 20 ? lines.Length - 20 : 0;
     int i = from;
     while (i < lines.Length) {
-        if (lines[i].Length > 0) { ConsoleError.WriteLine("      | " + lines[i]); }
+        if (lines[i].Length > 0) { message = message + "\n      | " + lines[i]; }
         i = i + 1;
     }
-}
-
-// 阻塞版（multi-exe harness 在用）：spawn + 立刻 wait，不另起一份实现。
-bool _invokeBuildCompiler(string vmBin, string driverZpkg, string stdlibDist, string pkgDir, string toml) {
-    return _awaitBuildPkg(_spawnBuildPkgE(vmBin, driverZpkg, stdlibDist, pkgDir, toml, "", ""));
+    ConsoleError.WriteLine(message);
 }
 
 void _copyZpkgs(string srcDir, string dstDir) {

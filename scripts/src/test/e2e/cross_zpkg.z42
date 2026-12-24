@@ -13,6 +13,7 @@
 namespace Z42Xtask;
 
 using Std.IO;
+using Std.Threading;
 using Std.Collections;
 using Z42.Project;
 
@@ -72,11 +73,6 @@ int _testCrossZpkgImpl(string mode, string suite, string[] act) {
     //                          (compiling on debug adds NO coverage — assertions fire at run).
     ToolsetZ ts = _resolveToolset(root);
     if (!ts.Ok) { return 1; }
-    string stdlibDist = ts.StdlibDist;
-    string compileVm  = ts.CompileVm;
-    string runVm      = ts.RunVm;
-    string driverZpkg = ts.DriverZpkg;
-
     if (act.Length == 0) {
         ConsoleError.WriteLine("error: no cross-zpkg fixture directories in " + testsDir);
         return 1;
@@ -85,37 +81,21 @@ int _testCrossZpkgImpl(string mode, string suite, string[] act) {
     int pass = 0;
     var failures = new List<string>();
 
-    // ── 分波并发 ─────────────────────────────────────────────
-    //
-    // 每个 fixture 内部 target→ext→main **有真实依赖、必须串行**；但 **fixture 之间
-    // 完全独立**。所以按「波次」并发：全部 target 一起编 → 等 → 全部 ext → 等 →
-    // 全部 main → 等 → 全部 run。波内并发度见 _crossJobs()。
-    //
-    // ⚠️ 成本由每进程 z42c 启动主导：**瓶颈是进程数，不是 I/O**（stdlib 拷贝换成硬链接实测
-    // 只是噪声）。别往 I/O 方向猜。
-    int nAct = act.Length;
+    // 每例独占目录和结果槽。例内按依赖顺序编跑，不等同批其他工程。
+    string[] label = new string[act.Length];
+    Parallel.ForThreads(0, act.Length, (int i) => {
+        try { label[i] = _crossCase(Path.Join(testsDir, act[i]), ts, mode); }
+        catch (Exception e) { label[i] = "exception: " + e.Message; }
+    }, _crossJobs());
 
-    string[] label = new string[nAct];   // "" = 仍存活；非空 = 失败标签（后续波次跳过它）
-    for (int i = 0; i < nAct; i++) {
-        string issue = _crossFixtureIssue(Path.Join(testsDir, act[i]));
-        label[i] = issue.Length == 0 ? "" : act[i] + " (" + issue + ")";
-    }
-
-    _crossBuildWave(act, label, testsDir, "target", compileVm, driverZpkg, stdlibDist);
-    // 可选 `oldtarget/` —— 与 target **同工程名**、但成员更少的
-    // 旧版依赖，只在运行前顶替 target 的产物（见 _applySkewReplace）。不参与 main 的编译。
-    _crossBuildWave(act, label, testsDir, "oldtarget", compileVm, driverZpkg, stdlibDist);
-    _crossBuildWave(act, label, testsDir, "ext",    compileVm, driverZpkg, stdlibDist);
-    _crossBuildWave(act, label, testsDir, "main",   compileVm, driverZpkg, stdlibDist);
-    _crossRunWave(act, label, testsDir, stdlibDist, runVm, mode);
-
-    for (int i = 0; i < nAct; i++) {
+    for (int i = 0; i < act.Length; i++) {
         if (label[i].Length == 0) {
             Console.WriteLine("  PASS " + act[i]);
             pass = pass + 1;
         } else {
-            Console.WriteLine("  FAIL " + label[i]);
-            failures.Add(label[i]);
+            string failure = act[i] + " (" + label[i] + ")";
+            Console.WriteLine("  FAIL " + failure);
+            failures.Add(failure);
         }
     }
 
@@ -141,11 +121,7 @@ string _crossFixtureIssue(string dir) {
     } catch (Exception e) { return e.Message; }
 }
 
-// ── 波次 build / run ─────────────────────────────────────────────────────
-
-// 波内并发度。同 golden regen 的理由：成本由每进程 z42c 启动主导，超核数仍获益，
-// 但少核机器（GitHub 4 核 runner）不冒进 → max(8, CpuCount())；`Z42_XPKG_JOBS` 逃生舱
-// 便于在 CI 上实测更高值而不改代码。
+// 并发上限沿用 Z42_XPKG_JOBS；每个工作线程同一时间只等一个子进程。
 int _crossJobs() {
     string ov = Environment.GetEnvironmentVariable("Z42_XPKG_JOBS", "");
     if (ov.Length > 0) {
@@ -155,76 +131,31 @@ int _crossJobs() {
     return cpu > 8 ? cpu : 8;
 }
 
-// 一波 build：对所有仍存活的 fixture 并发编同一个 stage（target/ext/main）。
-// stage 的依赖 libs 就地准备好后再 spawn；失败者写 label，后续波次自动跳过。
-void _crossBuildWave(string[] act, string[] label, string testsDir, string stage,
-                     string vmBin, string driverZpkg, string stdlibDist) {
-    int jobs = _crossJobs();
-    int k = 0;
-    while (k < act.Length) {
-        int bsz = jobs; if (k + bsz > act.Length) { bsz = act.Length - k; }
-        FixtureBuildZ[] hs = new FixtureBuildZ[bsz];
-        for (int b = 0; b < bsz; b++) {
-            int idx = k + b;
-            if (label[idx].Length > 0) { continue; }
-            string dir = Path.Join(testsDir, act[idx]);
-            string pkgDir = Path.Join(dir, stage);
-            // 在建 libs 前判断可选目录；_prepPkgLibs 会创建 pkgDir。
-            if ((stage == "ext" || stage == "oldtarget") && !Directory.Exists(pkgDir)) { continue; }
-            string deps = stage == "ext" || stage == "main" ? _fixtureDist(Path.Join(dir, "target")) : "";
-            string toml = _prepPkgLibs(pkgDir, deps);
-            if (stage == "main") {
-                _copyZpkgs(_fixtureDist(Path.Join(dir, "ext")), Path.Join(pkgDir, "libs"));
-            }
-            if (toml.Length == 0) {
-                label[idx] = act[idx] + " (" + stage + ": no toml)";
-                continue;
-            }
-            string expErr = stage == "main" ? _crossExpectedBuildError(dir) : "";
-            string expWarn = stage == "main" ? _crossExpectedBuildWarning(dir) : "";
-            hs[b] = _spawnBuildPkgE(vmBin, driverZpkg, stdlibDist, pkgDir, toml, expErr, expWarn);
+string _crossCase(string dir, ToolsetZ ts, string mode) {
+    string issue = _crossFixtureIssue(dir);
+    if (issue.Length > 0) { return issue; }
+    foreach (var stage in new string[]{ "target", "oldtarget", "ext", "main" }) {
+        string pkgDir = Path.Join(dir, stage);
+        if ((stage == "ext" || stage == "oldtarget") && !Directory.Exists(pkgDir)) { continue; }
+        string deps = stage == "ext" || stage == "main" ? _fixtureDist(Path.Join(dir, "target")) : "";
+        string toml = _prepPkgLibs(pkgDir, deps);
+        if (toml.Length == 0) { return stage + ": no toml"; }
+        string err = "";
+        string warn = "";
+        if (stage == "main") {
+            _copyZpkgs(_fixtureDist(Path.Join(dir, "ext")), Path.Join(pkgDir, "libs"));
+            err = _crossExpectedBuildError(dir);
+            warn = _crossExpectedBuildWarning(dir);
         }
-        for (int b = 0; b < bsz; b++) {
-            if (hs[b] != null && !_awaitBuildPkg(hs[b])) {
-                label[k + b] = act[k + b] + " (" + stage + " build)";
-            }
+        if (!_invokeBuildCompiler(ts.CompileVm, ts.DriverZpkg, ts.StdlibDist, pkgDir, toml, err, warn)) {
+            return stage + " build";
         }
-        k = k + bsz;
+        if (err.Length > 0) { return ""; }
     }
+    return _crossRun(dir, ts.StdlibDist, ts.RunVm, mode);
 }
 
-// 波内并发执行、按夹具顺序回收；每个 job 独占一份临时 libs。
-void _crossRunWave(string[] act, string[] label, string testsDir,
-                   string stdlibDist, string runVm, string mode) {
-    int jobs = _crossJobs();
-    for (int k = 0; k < act.Length; k = k + jobs) {
-        int bsz = jobs; if (k + bsz > act.Length) { bsz = act.Length - k; }
-        CrossRunZ[] runs = new CrossRunZ[bsz];
-        for (int b = 0; b < bsz; b++) {
-            int idx = k + b;
-            string dir = Path.Join(testsDir, act[idx]);
-            // 编译负例在 build 波已经验证，不产生可运行的 main。
-            if (label[idx].Length > 0 || File.Exists(Path.Join(dir, "expected_build_error.txt"))) { continue; }
-            try {
-                runs[b] = _spawnCrossRun(dir, stdlibDist, runVm, mode);
-            } catch (Exception e) {
-                label[idx] = act[idx] + " (run setup: " + e.Message + ")";
-            }
-        }
-        for (int b = 0; b < bsz; b++) {
-            if (runs[b] != null && !_awaitCrossRun(runs[b], Path.Join(testsDir, act[k + b]))) {
-                label[k + b] = act[k + b];
-            }
-        }
-    }
-}
-
-class CrossRunZ {
-    public ProcessHandle H;
-    public string Libs;
-}
-
-CrossRunZ _spawnCrossRun(string dir, string stdlibDist, string runVm, string mode) {
+string _crossRun(string dir, string stdlibDist, string runVm, string mode) {
     string mainDir = Path.Join(dir, "main");
     string mainDist = _fixtureDist(mainDir);
     string toml = _findManifest(mainDir).ManifestPath;
@@ -233,41 +164,22 @@ CrossRunZ _spawnCrossRun(string dir, string stdlibDist, string runVm, string mod
     string zpkg = name.Length > 0 ? Path.Join(mainDist, name + ".zpkg") : "";
     if (!File.Exists(zpkg)) { zpkg = _firstZpkg(mainDist); }
     if (zpkg.Length == 0) { throw new Exception("no zpkg"); }
-    CrossRunZ run = new CrossRunZ();
-    run.Libs = File.CreateTempDir("z42-xpkg-");
+    string libs = File.CreateTempDir("z42-xpkg-");
     try {
-        _copyStdlibZpkgs(stdlibDist, run.Libs);
-        _copyZpkgs(_fixtureDist(Path.Join(dir, "target")), run.Libs);
-        _copyZpkgs(_fixtureDist(Path.Join(dir, "ext")), run.Libs);
-        _applySkewAbsent(dir, run.Libs, mainDist);
-        _applySkewReplace(dir, run.Libs, mainDist);
-        run.H = _z42Proc(runVm, run.Libs).Arg(zpkg).Arg("--mode").Arg(mode).Spawn();
-    } catch (Exception e) {
-        Directory.Delete(run.Libs, true);
-        throw e;
-    }
-    return run;
-}
-
-bool _awaitCrossRun(CrossRunZ run, string dir) {
-    string actual = "";
-    string error = "";
-    bool ok = false;
-    try {
-        ProcessResult r = run.H.Wait();
-        actual = r.Stdout + r.Stderr;
-        r.EnsureSuccess();
-        ok = true;
-    } catch (Exception e) { error = e.Message; }
-    Directory.Delete(run.Libs, true);
-    string output = Path.Join(dir, "expected_output.txt");
-    string expected = File.Exists(output) ? File.ReadAllText(output) : "";
-    if (ok && actual == expected) { return true; }
-    Console.WriteLine("  ── " + Path.GetFileName(dir) + " ──");
-    if (error.Length > 0) { Console.WriteLine("    run: " + error); }
-    Console.WriteLine("    expected: " + _firstLines(expected, 3));
-    Console.WriteLine("    actual:   " + _firstLines(actual, 3));
-    return false;
+        _copyStdlibZpkgs(stdlibDist, libs);
+        _copyZpkgs(_fixtureDist(Path.Join(dir, "target")), libs);
+        _copyZpkgs(_fixtureDist(Path.Join(dir, "ext")), libs);
+        _applySkewAbsent(dir, libs, mainDist);
+        _applySkewReplace(dir, libs, mainDist);
+        ProcessResult r = _z42Proc(runVm, libs).Arg(zpkg).Arg("--mode").Arg(mode)
+            .Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe()).Run();
+        string actual = r.Stdout + r.Stderr;
+        string output = Path.Join(dir, "expected_output.txt");
+        string expected = File.Exists(output) ? File.ReadAllText(output) : "";
+        if (r.ExitCode == 0 && actual == expected) { return ""; }
+        return "run exit " + r.ExitCode.ToString() + ", expected: " + _firstLines(expected, 3)
+            + ", actual: " + _firstLines(actual, 3);
+    } finally { Directory.Delete(libs, true); }
 }
 
 // ── 版本 skew 模拟 ───────────────────────────────────────────

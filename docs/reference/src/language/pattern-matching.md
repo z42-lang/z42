@@ -15,18 +15,20 @@ Pattern :=
   | <Qualified.Name>               // 常量：枚举/限定常量（Color.Red）
   | <ident>                        // 裸绑定（命中类型名则=类型模式，见「裸名歧义」）
   | <Type> <ident>                 // 类型测试 + 绑定：Point p
+  | ( <Pattern>, <Pattern>, ... )  // 元组模式：(x, _)
+  | .<Branch> ( <Pattern>, ... )   // 联合分支简写：.Bytes(n)
   | <Type> ( <Pattern>, ... )      // 位置模式（record 解构）：Point(x, y) / Point(0, y)
   | <Type>? { <field>: <Pat>, ...} // 属性模式：Point { X: 0, Y: y } / { X: 0 }
                                    // 嵌套：Line(Point(x, _), _)
   // ── 组合子 ──
-  | <Pat> | <Pat> | ...            // or-模式（仅 switch 臂）：1 | 2 | 3 / Circle | Square
+  | <Pat> | <Pat> | ...            // or-模式：1 | 2 | 3 / Circle | Square
   | <ident> @ <Pat>                // @ 绑定：p @ Point(0, y)（绑整体 + 解构）
   | <const> ..= <const>            // 闭区间范围：1 ..= 5 / 'a' ..= 'z'（含端点）
   | > <const> | >= <const>         // 关系模式：> 0 / <= 100
   | < <const> | <= <const>
 ```
 
-三个应用位点共用同一套文法：
+下面用 `switch` 和 `is` 展示模式匹配。模式也可用于解构声明和循环头。
 
 ```z42
 // ① switch 语句
@@ -47,7 +49,8 @@ string s = p switch {
 if (obj is Point(a, b)) { use(a, b); }
 ```
 
-绑定用 **Rust 裸标识符**（z42 无 `var`）；守卫用 **`if`**（`pattern if guard`）。
+模式内直接写绑定名，例如 `Point(a, b)`。`foreach (var (a, b) in pairs)` 中的 `var` 写在整个元组模式之前。
+`switch` 分支可用 `if` 添加守卫，形式为 `pattern if guard`。
 
 ## 裸名歧义：解析期形状 + 绑定期类型表
 
@@ -94,7 +97,7 @@ if (obj is Point(a, b)) { use(a, b); }
 无格式 bump、无新关键字（只加 `@` / `..=` 两个词法记号）。
 
 ```z42
-// or-模式：任一 alt 匹配即匹配（仅 switch 臂；is 内 `|` 仍是位或）
+// or-模式：任一 alt 匹配即匹配
 switch (n) {
     case 1 | 2 | 3:        r = "low";  break;
     case >= 90:            r = "A";    break;   // 关系模式
@@ -110,17 +113,17 @@ switch (pt) {
     case whole @ Point(0, y):  use(whole, y);  break;   // whole=整点, y=Y
 }
 
-// is 支持关系 / 范围（不支持 or / @）
+// is 可以直接测试关系和闭区间
 if (v is > 0) { ... }
 if (v is 1 ..= 100) { ... }
 ```
 
 | 组合子 | 语法 | 语义 | 位点 |
 |--------|------|------|------|
-| or | `P1 \| P2 \| ...` | 任一子模式匹配即匹配 | 仅 switch 臂 |
-| `@` 绑定 | `name @ P` | 绑 `name` 到整个 subject **且** 匹配子模式 `P` | 仅 switch 臂 |
-| `..=` 范围 | `lo ..= hi` | `subj >= lo && subj <= hi`（含端点）；仅可全序基元 | switch 臂 + `is` |
-| 关系 | `> v` / `>= v` / `< v` / `<= v` | `subj <op> v`；仅可全序基元 | switch 臂 + `is` |
+| or | `P1 \| P2 \| ...` | 任一子模式匹配即匹配 | `switch`、`is` |
+| `@` 绑定 | `name @ P` | 绑 `name` 到整个 subject **且** 匹配子模式 `P` | `switch`、`is` |
+| `..=` 范围 | `lo ..= hi` | `subj >= lo && subj <= hi`（含端点）；仅可全序基元 | `switch`、`is` |
+| 关系 | `> v` / `>= v` / `< v` / `<= v` | `subj <op> v`；仅可全序基元 | `switch`、`is` |
 
 ### 边界（`..=` / 关系）
 
@@ -202,8 +205,8 @@ flowchart LR
 | `..=` | `Ge(subj, lo)` 短路 → `Le(subj, hi)` | — |
 | 关系 | `Gt/Ge/Lt/Le(subj, v)` | — |
 
-三位点的**外壳**编排 match→guard→body/result：`switch` 是 case 链（失败落下一 case），`is` 收口成
-布尔结果寄存器（绑定在 match 路径写入，true 分支支配其使用）。
+`switch` 逐臂尝试模式和守卫，`is` 将匹配结果合并为布尔值。
+`foreach` 解构在循环体开头执行普通解构声明。
 
 ### 两条实现铁律
 
@@ -223,9 +226,7 @@ flowchart LR
 
 ## 解构声明 `Point(x, y) = p`
 
-模式匹配的**第四个应用位点**：把一个 record 直接按位置解构到**新声明的局部变量**，无需 `switch`/`is`
-外壳。是 Rust `let Point{x,y} = p;` / C# `var (x,y) = p;` 的对应物——积类型数据消费的最简形态。绑定在
-后续语句可见（同普通局部声明的作用域）。
+可以直接把 record 按位置解构到**新声明的局部变量**。绑定在同一块的后续语句中可见。
 
 ```z42
 [Record] class Point(int X, int Y);
@@ -246,7 +247,7 @@ Line(Point(ax, ay), Point(bx, by)) = seg;    // 嵌套解构
 2. **类型精确匹配**：每个位置模式的类型须与被解构值的静态类型**精确一致**（顶层=`= e` 右侧静态类型，
    嵌套=父 record 的字段类型）——保证 `IsInstance` 恒真、无需运行期类型测试。
 
-对齐 Rust `let`（只收 irrefutable 模式；可失败要 `let-else`）。lowering **无 IsInstance、无失败分支**：
+需要处理匹配失败时，使用 `is` 或 `switch`。解构声明的 lowering **无 IsInstance、无失败分支**：
 只逐字段 `field_get` 直读 + 绑定，递归下降嵌套位置（`PatternEmitter.EmitIrrefutable`）。解析用一条 lookahead
 判别 `T ( ... ) =`（`StmtParser._isDeconstructDeclStart`）与函数调用语句（后随 `;`）区分。
 
@@ -293,9 +294,8 @@ binder 解开 `.Def` 走 `IsRecord` / arity 校验，字段类型（声明为 `T
 
 ## switch 穷尽性诊断（bool / enum / 封闭类层次）
 
-`switch`（语句 + 表达式）对**封闭域**（值集有限的类型）未覆盖全部情形且无兜底臂时报 **warning
-`W0700`**（默认开启，不阻断编译）。对齐 Rust `match` 的穷尽性检查——把「漏一个 enum 成员 / 漏一个子类」
-从运行期隐患提前到编译期提示。
+对 `bool`、枚举和符合下表条件的类层次，`switch` 语句和表达式覆盖不全且没有兜底时会触发
+`W0700`，默认不阻断编译。具名联合使用更严格的[分支覆盖规则](#union-分支的穷尽检查)。
 
 ```z42
 enum Color { Red, Green, Blue }
@@ -331,8 +331,7 @@ union 的 `switch` 表达式和语句需要覆盖所有分支及其载荷值，�
 
 ### 运行期：switch **表达式**落空抛 `SwitchExpressionException`
 
-`W0700` 只覆盖**封闭域**——subject 是 `int` / `string` / `char` 这类**开放域**时编译期不可能
-穷尽，一条诊断都没有。所以语义的兜底在运行期：
+`int`、`string` 和 `char` 等开放域上的 `switch` 没有 `W0700` 穷尽性警告。
 
 **`switch` 表达式求值时若无任何臂被采纳**（没有模式匹配，或匹配了但守卫为假），抛
 `Std.SwitchExpressionException`。消息含 subject 的字符串化值（enum 打成员名）；抛出位置在

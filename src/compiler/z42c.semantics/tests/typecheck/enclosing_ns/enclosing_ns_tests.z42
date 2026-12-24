@@ -17,7 +17,7 @@ string[] enclDiags(string[] srcs, ImportedSymbols imp) {
     string[] files = new string[srcs.Length];
     int f = 0;
     while (f < srcs.Length) { files[f] = "f" + f.ToString() + ".z42"; f = f + 1; }
-    CompiledModuleZ[] cms = IrDump.BuildPackage(srcs, files, srcs.Length, null, imp, false);
+    CompiledModule[] cms = IrDump.BuildPackage(srcs, files, srcs.Length, null, imp, false);
     string[] all = new string[16];
     int n = 0;
     int i = 0;

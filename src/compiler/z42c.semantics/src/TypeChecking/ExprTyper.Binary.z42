@@ -1,0 +1,112 @@
+namespace Z42.Semantics;
+
+using Z42.Syntax;
+using Z42.Core;
+using Z42.Symbols;
+
+public sealed partial class ExprTyper {
+    private BoundExpr _bindBinary(BinaryExpr bin, TypeEnv env) {
+        BoundExpr left  = this._bindExpr(bin.Left, env);
+        BoundExpr right = this._bindExpr(bin.Right, env);
+        if (bin.Op == "==" || bin.Op == "!=") {
+            BoundExpr fused = ViewBinding.SliceComparison(bin, left, right);
+            if (fused != null) { return fused; }
+        }
+        if ((bin.Op == "==" || bin.Op == "!=") && (ViewBinding.IsChars(left.Type()) || ViewBinding.IsChars(right.Type()))) {
+            var cmp = this._tc._member.BindViewHelper("SequenceSlice", "TextEquals", new MemberExpr(bin.Left, "TextEquals", bin.Span),
+                left, new BoundExpr[]{ ViewBinding.ReadOnly(right, env) }, 1, new Expr[]{ bin.Right }, env, bin.Span);
+            if (bin.Op == "!=") { return new BoundUnary("!", cmp, cmp.Type(), bin.Span); }
+            return cmp;
+        }
+        return this.BindBinaryBound(bin.Op, left, right, bin.Span, env);
+    }
+
+    // 普通二元表达式与复合赋值共用操作数检查和重载派发。写回时保留实际结果类型。
+    internal BoundExpr BindBinaryBound(string op, BoundExpr left, BoundExpr right, Span sp, TypeEnv env, bool compound = false) {
+        Z42Type lt = left.Type();
+        Z42Type rt = right.Type();
+        if ((lt is Z42ErrorType) || (rt is Z42ErrorType)) {
+            return new BoundBinary(op, left, right, new Z42ErrorType(), sp);
+        }
+        this._checkMustDisposeBinary(env, op, left, right, lt, rt);
+        // 字符串拼接特例（任一侧 string）：先于查表，镜像 C# CheckBinary 前置。
+        if (op == "+" && (lt.CanonName() == "string" || rt.CanonName() == "string")) {
+            return new BoundBinary(op, left, right, Z42ClassType.Builtin("string"), sp);
+        }
+        string opMethod = TypeFactsTc._operatorMethodNameTc(op);
+        if (opMethod != "" && (lt is Z42GenericParamType)) {
+            MethodSymbol gopMs = this._constraintIfaceMethod(env, lt.Name(), opMethod);
+            if (gopMs != null) {
+                BoundExpr[] gopArgs = new BoundExpr[1];
+                gopArgs[0] = right;
+                return BoundCall.InstanceWithoutSignature(left, lt.Name(), opMethod, gopArgs, 1, lt, sp);
+            }
+        }
+        if (opMethod != "" && (lt is Z42ClassType) && !lt.IsScalarType()) {
+            Z42ClassType lct = lt as Z42ClassType;
+            BoundExpr[] opArgs = new BoundExpr[2];
+            opArgs[0] = left; opArgs[1] = right;
+            MethodSymbol opMs = this._tc._overload._resolveOverload(env.Symbols, lct, opMethod, opArgs, 2, null, sp, null, env);
+            if (opMs != null) {
+                Z42ClassType declaration = MemberResolver._declClassOf(env.Symbols, lct, opMs);
+                if (declaration == null) { declaration = lct; }
+                return BoundCall.Static(declaration, declaration.Name(), opMs.CallKey(), opArgs, 2, opMs.Signature, sp);
+            }
+        }
+        if ((op == "&" || op == "|" || op == "^")
+            && TypeFacts.IsEnum(lt) && TypeFacts.IsEnum(rt) && lt.Name() == rt.Name()) {
+            return new BoundBinary(op, left, right, lt, sp);
+        }
+        BinaryRule rule = BinaryTypeTable.Lookup(op);
+        if (!rule.Known) {
+            return new BoundBinary(op, left, right, new Z42UnknownType(), sp);
+        }
+        if ((op == "+" || op == "-") && ((lt is Z42FuncType) || (rt is Z42FuncType))) {
+            return this._reportFuncCombineError(op, left, right, lt, rt, sp);
+        }
+        bool leftOk = this._tc._checkOperand(rule.Left,  rule.Requirement, lt, op, left.Span);
+        bool rightOk = this._tc._checkOperand(rule.Right, rule.Requirement, rt, op, right.Span);
+        this._tc._checkEnumOperands(lt, rt, op, sp);
+        this._tc._checkValueTypeNullCompare(left, right, op, sp);
+        Z42Type result = BinaryTypeTable.ResultType(rule.Out, lt, rt);
+        if (compound) {
+            // 操作数已报错，避免再对推测的结果类型报写回错误。
+            if (!leftOk || !rightOk) { result = new Z42ErrorType(); }
+            else if (this._keepsIntegerTarget(op, lt, right, result, env)) { result = lt; }
+        }
+        return new BoundBinary(op, left, right, result, sp);
+    }
+
+    private bool _keepsIntegerTarget(string op, Z42Type target, BoundExpr right, Z42Type result, TypeEnv env) {
+        if (!TypeFacts.IsIntegral(target) || !TypeFacts.IsIntegral(right.Type())) { return false; }
+        // 移位量只决定移动的位数，不参与写回。
+        if (BinaryTypeTable.IsShift(op)) { return true; }
+        // byte += 1 等运算会提升为 int。仅当右值本身能隐式写入时才保留目标类型。
+        if (result.CanonName() != "int" || target.CanonName() == "int") { return false; }
+        int kind = Conversion.ClassifyKind(right.Type(), target, env.Symbols);
+        return this._tc.AllowsImplicitKind(right, target, kind);
+    }
+
+    private void _checkMustDisposeBinary(TypeEnv env, string op, BoundExpr left, BoundExpr right, Z42Type lt, Z42Type rt) {
+        bool allowNullCmp = op == "==" || op == "!=";
+        if (MustDisposeCheck.IsMustDispose(env.Symbols, lt) && (!(left is BoundIdent) || !allowNullCmp || !(right is BoundLitNull))) {
+            this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                "cannot use `[MustDispose]` value of type `" + Z42Type.DiagName(lt) + "` in binary operator `" + op + "`", left.Span);
+        }
+        if (MustDisposeCheck.IsMustDispose(env.Symbols, rt) && (!(right is BoundIdent) || !allowNullCmp || !(left is BoundLitNull))) {
+            this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                "cannot use `[MustDispose]` value of type `" + Z42Type.DiagName(rt) + "` in binary operator `" + op + "`", right.Span);
+        }
+    }
+
+    private BoundExpr _reportFuncCombineError(string op, BoundExpr left, BoundExpr right, Z42Type lt, Z42Type rt, Span sp) {
+        if (((lt is Z42FuncType) && (lt as Z42FuncType).IsAsync) || ((rt is Z42FuncType) && (rt as Z42FuncType).IsAsync)) {
+            this._tc._diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                "`async` delegates do not support multicast operator `" + op + "` (`+` / `+=`)", sp);
+        } else {
+            this._tc._diags.Error(DiagnosticCodes.TypeMismatch,
+                "operator `" + op + "` does not combine function values; one function value binds at most one target — use `MulticastAction<T>` / `MulticastFunc<..>` and `Subscribe` for multiple handlers", sp);
+        }
+        return new BoundBinary(op, left, right, new Z42ErrorType(), sp);
+    }
+}

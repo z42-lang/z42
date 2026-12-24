@@ -1,0 +1,90 @@
+namespace Z42.Symbols;
+
+using Z42.Core;
+using Z42.Syntax;
+
+public static partial class MaySuspendInfer {
+    private static void _checkContractsCu(SymbolCollector sc, SymbolTable table, CompilationUnit cu) {
+        SymbolTable sv = table.WithScopeOf(cu);
+        int i = 0;
+        while (i < cu.DeclCount) {
+            Decl d = MaySuspendInfer._unwrap(cu.Decls[i]);
+            if (d is ClassDecl) {
+                ClassDecl cd = d as ClassDecl;
+                if (cd.Kind == "class" || cd.Kind == "struct") {
+                    Z42ClassType ct = sv.LocalClassOf(sv.ScopeNs, cd);
+                    if (ct != null) {
+                        MaySuspendInfer._checkClassContracts(sc, table, sv, ct, cd);
+                    }
+                }
+            }
+            i = i + 1;
+        }
+    }
+
+    private static void _checkClassContracts(SymbolCollector sc, SymbolTable table, SymbolTable sv, Z42ClassType ct, ClassDecl cd) {
+        int j = 0;
+        while (j < cd.MemberCount) {
+            Decl m = MaySuspendInfer._unwrap(cd.Members[j]);
+            if (m is MethodDecl) {
+                MethodDecl md = m as MethodDecl;
+                if (!md.IsCtor && md.RegKey != "") {
+                    MethodSymbol localSym = ct.Methods.Get(md.RegKey) as MethodSymbol;
+                    if (localSym != null && localSym.Signature != null && localSym.Signature.IsAsync) {
+                        if (Mod.Has(md.ModFlags, Mod.Override) || Mod.Has(md.ModFlags, Mod.Sealed)) {
+                            MethodSymbol baseSym = MaySuspendInfer._findBaseMethod(table, ct, localSym);
+                            if (baseSym != null && baseSym.Signature != null && baseSym.Signature.IsNoSuspend) {
+                                sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                                    "`" + ct.Name() + "." + localSym.Name + "` may suspend, violating `[NoSuspend]` contract on base method `" + baseSym.Name + "`",
+                                    md.Span);
+                            }
+                        }
+                    }
+                }
+            }
+            j = j + 1;
+        }
+        int ii = 0;
+        while (ii < ct.InterfaceCount) {
+            Z42InterfaceType it = sv.GetInterface(ct.InterfaceNames[ii]);
+            if (it != null) {
+                string[] iks = it.Methods.Keys();
+                int k = 0;
+                while (k < iks.Length) {
+                    MethodSymbol ims = it.Methods.Get(iks[k]) as MethodSymbol;
+                    if (ims != null && ims.Signature != null && ims.Signature.IsNoSuspend) {
+                        MethodSymbol cm = PassthroughAsyncInfer._findClassMethod(sv, ct, ims.Name, ims.Signature.ParamCount);
+                        if (cm != null && cm.Signature != null && cm.Signature.IsAsync) {
+                            Span sp = (cm.HasDecl && cm.Decl != null) ? cm.Decl.Span : cd.Span;
+                            sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                                "`" + ct.Name() + "." + cm.Name + "` may suspend, violating `[NoSuspend]` contract on interface `" + it.Name() + "`",
+                                sp);
+                        }
+                    }
+                    k = k + 1;
+                }
+            }
+            ii = ii + 1;
+        }
+    }
+
+    private static MethodSymbol _findBaseMethod(SymbolTable table, Z42ClassType ct, MethodSymbol localSym) {
+        string wantCanon = DispatchKeys.MethodKey(localSym.Name, localSym.Signature);
+        Z42ClassType cur = ct;
+        while (cur != null && table.BaseOf(cur) != null) {
+            Z42ClassType baseCt = table.BaseOf(cur);
+            if (baseCt == null) { return null; }
+            string[] keys = baseCt.Methods.Keys();
+            int k = 0;
+            while (k < keys.Length) {
+                MethodSymbol sym = baseCt.Methods.Get(keys[k]) as MethodSymbol;
+                if (sym != null && sym.Name == localSym.Name && sym.Signature != null) {
+                    if (DispatchKeys.MethodKey(sym.Name, sym.Signature) == wantCanon) { return sym; }
+                }
+                k = k + 1;
+            }
+            cur = baseCt;
+        }
+        return null;
+    }
+}

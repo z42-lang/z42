@@ -665,12 +665,8 @@ public sealed class DeclBinder {
                         instance = curCls.BoundBaseInstance;
                     }
                     BoundCtorArgs ca = this._tc._expr.BindCtorArgs(targetCls, rawArgs, argc, env, md.Span, instance);
-                    BoundExpr[] callArgs = new BoundExpr[ca.Args.Length + 1];
-                    callArgs[0] = new BoundIdent("this", thisType, md.Span);
-                    int ba = 0;
-                    while (ba < ca.Args.Length) { callArgs[ba + 1] = ca.Args[ba]; ba = ba + 1; }
-                    BoundCall baseCall = BoundCall.WithOwner(new BoundCall("base_ctor", false, null, targetName, ca.Key,
-                                                        callArgs, ca.Args.Length + 1, new Z42VoidType(), md.Span), targetCls);
+                    var self = new BoundIdent("this", thisType, md.Span);
+                    BoundCall baseCall = BoundCall.BaseCtor(self, targetCls, targetName, ca.Key, ca.Args, md.Span);
                     BoundExprStmt baseStmt = new BoundExprStmt(baseCall, md.Span);
                     BoundStmt[] stmts = null;
                     int sc = 0;

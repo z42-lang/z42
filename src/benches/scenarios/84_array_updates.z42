@@ -1,0 +1,17 @@
+// tier: full
+// Expected output: 1600000
+namespace Bench.ArrayUpdates;
+using Std.IO;
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Update(int x) {
+    int[] values = [x, 0];
+    values[1] = x + 1;
+    return values[0] + values[1];
+}
+
+void Main() {
+    int sum = 0;
+    for (int i = 0; i < 100000; i++) { sum += Update(i & 15); }
+    Console.WriteLine(sum.ToString());
+}

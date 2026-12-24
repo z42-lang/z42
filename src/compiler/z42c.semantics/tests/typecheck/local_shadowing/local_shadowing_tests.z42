@@ -14,7 +14,7 @@ using Std.Harness;
 string[] lsDiags(string src) {
     string[] srcs = new string[1]; srcs[0] = src;
     string[] files = new string[1]; files[0] = "f0.z42";
-    CompiledModuleZ[] cms = IrDump.BuildPackage(srcs, files, 1, null, null, false);
+    CompiledModule[] cms = IrDump.BuildPackage(srcs, files, 1, null, null, false);
     string[] r = new string[cms[0].DiagCount];
     int j = 0;
     while (j < cms[0].DiagCount) { r[j] = cms[0].DiagMsgs()[j]; j = j + 1; }

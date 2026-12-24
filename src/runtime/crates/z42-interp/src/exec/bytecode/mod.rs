@@ -25,7 +25,7 @@ use z42_rs::engine::ir::{
     IR_METHOD_FLAG_VCALL_FORWARD,
 };
 use z42_rs::engine::scalar::{
-    add_numeric, eval_cmp_i64, eval_cmp_primitive, int_div, int_rem, pair_u64, reg_is_u64,
+    add_numeric, eval_cmp_i64, eval_cmp_primitive, int_div, int_rem, int_result, numeric_result, pair_u64, reg_is_u64,
     shift_left, shift_right, sub_numeric, uint_div, uint_rem, CmpOp, IntLeafOp, ScalarError,
     ScalarIntLeaf, PIC_OP_ADD, PIC_OP_BIT_AND, PIC_OP_BIT_OR, PIC_OP_BIT_XOR, PIC_OP_CONST,
     PIC_OP_EQ_I64, PIC_OP_IDENTITY, PIC_OP_MUL, PIC_OP_REVERSE_SUB, VCALL_LEAF_PIC_EMPTY,
@@ -44,10 +44,14 @@ use super::{
     run_ref_writebacks_slow, take_exception_or_fatal, throw_here, try_osr_cold, Unwind,
 };
 
+mod analysis;
+mod lower;
 mod call_ic;
 mod cold;
 mod dispatch;
 mod op;
+#[cfg(feature = "opcode-profile")]
+mod profile;
 mod prepare;
 
 use dispatch::{load_safepoint_batch, pack_sp, unpack_sp};

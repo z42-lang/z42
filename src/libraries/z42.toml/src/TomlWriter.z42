@@ -14,52 +14,42 @@ public sealed class TomlWriter {
 
     /// 把值树序列化为 TOML 文本。
     public string Write(TomlValue root) {
-        // root table key/value 先输出（非 table 值）
+        if (!root.IsTable()) {
+            throw new TomlException("Keys() on non-table value (" + root.KindName() + ")");
+        }
         this.WriteTableBody(root, "");
         return this._sb.ToString();
     }
 
-    // 输出值为非 table / 非 AoT 的键（table / AoT 走 section 头）。`path` = FQ section 路径前缀（root 为空）。
+    // 普通键先写，子表与表数组再按插入顺序写。没有子表时无需第二轮遍历。
     private void WriteTableBody(TomlValue table, string path) {
-        string[] keys = this.OrderedKeys(table);
-
-        // 1) Non-table / non-aot leaves at this level.
-        int i = 0;
-        while (i < keys.Length) {
-            string k = keys[i];
-            TomlValue v = table.Get(k);
-            if (!v.IsTable() && !this.IsAotArray(v)) {
-                this._sb.Append(this.FormatKey(k));
-                this._sb.Append(" = ");
-                this._sb.Append(this.FormatValue(v));
-                this._sb.Append("\n");
+        int count = table.Count();
+        int firstSection = count;
+        for (int i = 0; i < count; i++) {
+            TomlValue v = table.TableValueAt(i);
+            if (v.IsTable() || this.IsAotArray(v)) {
+                if (firstSection == count) { firstSection = i; }
+                continue;
             }
-            i = i + 1;
+            this._sb.Append(this.FormatKey(table.TableKeyAt(i))).Append(" = ");
+            this.WriteValue(v);
+            this._sb.Append("\n");
         }
-
-        // 2) Sub-tables and AoT arrays.
-        int j = 0;
-        while (j < keys.Length) {
-            string k = keys[j];
-            TomlValue v = table.Get(k);
-            string sub = (path.Length == 0) ? this.FormatKey(k) : (path + "." + this.FormatKey(k));
+        for (int i = firstSection; i < count; i++) {
+            TomlValue v = table.TableValueAt(i);
+            if (!v.IsTable() && !this.IsAotArray(v)) continue;
+            string key = this.FormatKey(table.TableKeyAt(i));
+            string sub = path.Length == 0 ? key : path + "." + key;
             if (v.IsTable()) {
-                this._sb.Append("\n[");
-                this._sb.Append(sub);
-                this._sb.Append("]\n");
+                this._sb.Append("\n[").Append(sub).Append("]\n");
                 this.WriteTableBody(v, sub);
-            } else if (this.IsAotArray(v)) {
+            } else {
                 int n = v.Length();
-                int e = 0;
-                while (e < n) {
-                    this._sb.Append("\n[[");
-                    this._sb.Append(sub);
-                    this._sb.Append("]]\n");
-                    this.WriteTableBody(v.At(e), sub);
-                    e = e + 1;
+                for (int j = 0; j < n; j++) {
+                    this._sb.Append("\n[[").Append(sub).Append("]]\n");
+                    this.WriteTableBody(v.At(j), sub);
                 }
             }
-            j = j + 1;
         }
     }
 
@@ -75,99 +65,93 @@ public sealed class TomlWriter {
         return true;
     }
 
-    // 保持插入顺序（解析出来的树即文件顺序）输出，round-trip 不重排、diff 友好，而不是按字母重排。
-    // `TomlValue.Keys()` 已按插入顺序返回（parallel-array 实现：`Set` 新键追加到尾部、已有键原地更新）。
-    private string[] OrderedKeys(TomlValue table) {
-        return table.Keys();
-    }
-
     private string FormatKey(string k) {
-        // Bare key if all chars are [A-Za-z0-9_-]; else quote.
-        bool bare = (k.Length > 0);
-        int i = 0;
-        while (i < k.Length) {
-            char c = k.CharAt(i);
-            int cc = (int)c;
-            bool ok = (cc >= 65 && cc <= 90)        // A-Z
-                || (cc >= 97 && cc <= 122)           // a-z
-                || (cc >= 48 && cc <= 57)            // 0-9
-                || c == '_' || c == '-';
-            if (!ok) { bare = false; }
-            i = i + 1;
+        int n = k.Length;
+        for (int i = 0; i < n; i++) {
+            char c = k[i];
+            if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+                || (c >= '0' && c <= '9') || c == '_' || c == '-') continue;
+            var quoted = new StringBuilder();
+            this.WriteQuoted(quoted, k);
+            return quoted.ToString();
         }
-        if (bare) { return k; }
-        return this.QuoteBasic(k);
+        return n == 0 ? "\"\"" : k;
     }
 
-    private string FormatValue(TomlValue v) {
-        if (v.IsString()) { return this.QuoteBasic(v.AsString()); }
-        if (v.IsLong())   { return v.AsLong().ToString(); }
+    private void WriteValue(TomlValue v) {
+        if (v.IsString()) { this.WriteQuoted(this._sb, v.AsString()); return; }
+        if (v.IsLong()) { this._sb.Append(v.AsLong().ToString()); return; }
         if (v.IsDouble()) {
             double d = v.AsDouble();
             string s = d.ToString();
             // ToString may emit integer-looking form (e.g. "42") for whole values —
             // ensure a decimal point survives so re-parse stays float.
-            if (!s.Contains(".") && !s.Contains("e") && !s.Contains("E") && !s.Contains("n") && !s.Contains("i")) {
+            if (s.IndexOfAnyAscii(".eEni") < 0) {
                 s = s + ".0";
             }
-            return s;
+            this._sb.Append(s);
+            return;
         }
-        if (v.IsBool())   { return v.AsBool() ? "true" : "false"; }
-        if (v.IsArray())  { return this.FormatArray(v); }
-        if (v.IsTable())  { return this.FormatInlineTable(v); }
+        if (v.IsBool()) { this._sb.Append(v.AsBool() ? "true" : "false"); return; }
+        if (v.IsArray()) {
+            this._sb.Append("[");
+            int n = v.Length();
+            for (int i = 0; i < n; i++) {
+                if (i > 0) { this._sb.Append(", "); }
+                this.WriteValue(v.At(i));
+            }
+            this._sb.Append("]");
+            return;
+        }
+        if (v.IsTable()) {
+            this._sb.Append("{ ");
+            int n = v.Count();
+            for (int i = 0; i < n; i++) {
+                if (i > 0) { this._sb.Append(", "); }
+                this._sb.Append(this.FormatKey(v.TableKeyAt(i))).Append(" = ");
+                this.WriteValue(v.TableValueAt(i));
+            }
+            this._sb.Append(" }");
+            return;
+        }
         throw new TomlException("unknown TomlValue kind in stringify");
     }
 
-    private string FormatArray(TomlValue arr) {
-        StringBuilder sb = new StringBuilder();
-        sb.Append("[");
-        int i = 0;
-        while (i < arr.Length()) {
-            if (i > 0) { sb.Append(", "); }
-            sb.Append(this.FormatValue(arr.At(i)));
-            i = i + 1;
-        }
-        sb.Append("]");
-        return sb.ToString();
-    }
-
-    private string FormatInlineTable(TomlValue tbl) {
-        StringBuilder sb = new StringBuilder();
-        sb.Append("{ ");
-        string[] keys = this.OrderedKeys(tbl);
-        int i = 0;
-        while (i < keys.Length) {
-            if (i > 0) { sb.Append(", "); }
-            sb.Append(this.FormatKey(keys[i]));
-            sb.Append(" = ");
-            sb.Append(this.FormatValue(tbl.Get(keys[i])));
-            i = i + 1;
-        }
-        sb.Append(" }");
-        return sb.ToString();
-    }
-
-    private string QuoteBasic(string s) {
-        StringBuilder sb = new StringBuilder();
+    // 保留原有的五种转义，普通文本按段追加。游标和 Substring 均按 Unicode 标量计数。
+    private void WriteQuoted(StringBuilder sb, string s) {
         sb.Append("\"");
-        int i = 0;
-        while (i < s.Length) {
-            char c = s.CharAt(i);
-            if (c == '"')       { sb.Append("\\\""); }
-            else if (c == '\\') { sb.Append("\\\\"); }
-            else if (c == '\n') { sb.Append("\\n"); }
-            else if (c == '\t') { sb.Append("\\t"); }
-            else if (c == '\r') { sb.Append("\\r"); }
-            else { sb.Append(this.CharString(c)); }
-            i = i + 1;
+        string escapes = "\"\\\n\t\r";
+        int i = s.IndexOfAnyAscii(escapes);
+        if (i < 0) {
+            sb.Append(s).Append("\"");
+            return;
         }
+        if (i > 0) { sb.Append(s.Substring(0, i)); }
+        int n = s.Length;
+        // 每个转义或普通文本段占一个槽。分批拼接，长字符串也只需要固定数量的槽。
+        string[] parts = new string[n - i < 64 ? n - i : 64];
+        int used = 0;
+        while (i < n) {
+            char c = s[i];
+            i++;
+            if (c == '"') { parts[used] = "\\\""; }
+            else if (c == '\\') { parts[used] = "\\\\"; }
+            else if (c == '\n') { parts[used] = "\\n"; }
+            else if (c == '\t') { parts[used] = "\\t"; }
+            else if (c == '\r') { parts[used] = "\\r"; }
+            else {
+                int end = s.IndexOfAnyAscii(escapes, i);
+                if (end < 0) { end = n; }
+                parts[used] = s.Substring(i - 1, end - i + 1);
+                i = end;
+            }
+            used++;
+            if (used == parts.Length) {
+                sb.Append(String.ConcatParts(parts, used));
+                used = 0;
+            }
+        }
+        if (used > 0) { sb.Append(String.ConcatParts(parts, used)); }
         sb.Append("\"");
-        return sb.ToString();
-    }
-
-    private string CharString(char c) {
-        char[] arr = new char[1];
-        arr[0] = c;
-        return String.FromChars(arr);
     }
 }

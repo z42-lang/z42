@@ -71,6 +71,8 @@ pub(super) unsafe fn handle_call_suspended(
             frame.regs().as_ptr(),
             frame.regs().len(),
             frame.native.method_type_args,
+            frame.ref_writebacks.as_ptr(),
+            frame.ref_writebacks.len(),
         )
     };
     if st == ComponentStatus::SUSPENDED {
@@ -162,19 +164,17 @@ pub(super) unsafe fn exec_call<const DEBUG: bool>(
     };
     let args_slice = unsafe { args.as_slice() };
 
-    let (target_plan, callee_id) = if token != unresolved {
-        if let Some(p) = unsafe { engine.plan_by_fn_id(thread, module, token) } {
-            (p, Some(token as usize))
-        } else {
-            unsafe { (engine.services.frame.set_top_frame_pc)(thread, linear_offset) };
-            match unsafe { bind_call_slow(engine, thread, module, fname, args_slice.len(), token_ptr) } {
-                Ok(pair) => pair,
-                Err(res) => return res,
-            }
-        }
+    let cached = if token == unresolved { None } else {
+        unsafe { engine.plan_by_fn_id(thread, module, token) }
+    };
+    let (target_plan, callee_id) = if let Some(plan) = cached {
+        (plan, Some(token as usize))
     } else {
         unsafe { (engine.services.frame.set_top_frame_pc)(thread, linear_offset) };
-        match unsafe { bind_call_slow(engine, thread, module, fname, args_slice.len(), token_ptr) } {
+        match unsafe {
+            bind_call_slow(engine, thread, module, fname, args, token_ptr, frame, dst,
+                caller_func, ir, block_idx, instr_idx)
+        } {
             Ok(pair) => pair,
             Err(res) => return res,
         }
@@ -364,16 +364,33 @@ unsafe fn bind_call_slow<'a>(
     thread: ThreadHandle,
     module: ModuleHandle,
     fname: AbiStr,
-    argc: usize,
+    args: AbiU32Span,
     token_ptr: *const c_void,
+    frame: &mut InterpFrame,
+    dst: u32,
+    caller_func: FuncHandle,
+    ir: &IrFunction,
+    block_idx: usize,
+    instr_idx: usize,
 ) -> Result<(&'a PreparedPlan, Option<usize>), StepResult> {
     let mut func: FuncHandle = core::ptr::null();
     let mut fn_id: u32 = engine.services.layout.unresolved_token;
     let st = unsafe {
         (engine.services.dispatch.bind_callee)(
-            thread, module, fname, argc, token_ptr, &mut func, &mut fn_id,
+            thread, module, fname, args.len, token_ptr, &mut func, &mut fn_id,
         )
     };
+    if st == ComponentStatus::UNAVAILABLE && !func.is_null() {
+        let call = AbiCallArgs::registers(frame.regs().as_ptr(), frame.regs().len(), args.ptr, args.len);
+        let mut out = AbiExecOutcome::VOID;
+        let status = unsafe {
+            (engine.services.dispatch.invoke_cold_call)(
+                thread, module, func, &call, AbiOpaqueSpan::EMPTY, 0, 1, &mut out,
+            )
+        };
+        if status != ComponentStatus::OK { return Err(StepResult::InternalError); }
+        return Err(apply_call_outcome(engine, thread, caller_func, ir, frame, block_idx, instr_idx, dst, out));
+    }
     if st != ComponentStatus::OK || func.is_null() {
         return Err(unsafe { take_exception_or_fatal(engine, thread, core::ptr::null(), 0, 0, st) });
     }
@@ -430,6 +447,8 @@ pub(super) unsafe fn exec_builtin(
                     frame.regs().as_ptr(),
                     frame.regs().len(),
                     frame.native.method_type_args,
+                    frame.ref_writebacks.as_ptr(),
+                    frame.ref_writebacks.len(),
                 )
             };
             return if st == ComponentStatus::SUSPENDED {
@@ -468,6 +487,8 @@ pub(super) unsafe fn exec_builtin(
                     frame.regs().as_ptr(),
                     frame.regs().len(),
                     frame.native.method_type_args,
+                    frame.ref_writebacks.as_ptr(),
+                    frame.ref_writebacks.len(),
                 )
             };
             return if st == ComponentStatus::SUSPENDED {
@@ -724,6 +745,7 @@ pub(super) unsafe fn exec_obj_new<const DEBUG: bool>(
         (engine.services.object.obj_new_interp)(
             &mut frame.native,
             thread,
+            module,
             dst,
             class_name.ptr,
             class_name.len,

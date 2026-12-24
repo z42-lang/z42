@@ -1,0 +1,116 @@
+namespace Std.Runtime;
+
+using Std.Reflection;
+using Std.Threading;
+
+// Resolution is synchronous. Only nested loads on this thread can form a cycle.
+internal sealed class AssemblyResolvers {
+    private static readonly ContextCallbacks<Func<AssemblyLoadContext, string, Assembly>> _handlers =
+        new ContextCallbacks<Func<AssemblyLoadContext, string, Assembly>>();
+    private static readonly ThreadLocal<AssemblyResolvers> _active = new ThreadLocal<AssemblyResolvers>();
+
+    private readonly long _id;
+    private readonly string _path;
+    private readonly AssemblyResolvers _parent;
+
+    private AssemblyResolvers(long id, string path, AssemblyResolvers parent) {
+        this._id = id;
+        this._path = path;
+        this._parent = parent;
+    }
+
+    private static void CheckActive(AssemblyLoadContext context) {
+        if (!context.IsActive()) { throw new InvalidOperationException("Context is unloading"); }
+    }
+
+    internal static IDisposable Register(AssemblyLoadContext context, Func<AssemblyLoadContext, string, Assembly> handler) {
+        if (handler == null) { throw new ArgumentNullException("resolver"); }
+        return AssemblyResolvers._handlers.Register(context, handler);
+    }
+
+    internal static void Detach(long id) { AssemblyResolvers._handlers.Snapshot(id, true); }
+
+    internal static Assembly Resolve(AssemblyLoadContext context, string path, bool includeLocalDependencies,
+                                     object resolveDependency) {
+        Assembly? result = AssemblyResolvers.TryResolve(context, path, resolveDependency);
+        if (result != null) { return result; }
+        return context.LoadPath(path, includeLocalDependencies, null);
+    }
+
+    internal static Assembly ResolveName(AssemblyLoadContext context, string name, Version minimum) {
+        if (name == null) { throw new ArgumentNullException("name"); }
+        if (minimum == null) { throw new ArgumentNullException("minimum"); }
+        if (name.Trim() == "" || name.Contains("/") || name.Contains("\\") || name.Contains(":")) {
+            throw new ArgumentException("Expected a package name");
+        }
+        AssemblyResolvers.CheckActive(context);
+        string file = name + ".zpkg";
+        Assembly? local = AssemblyResolvers.FindCompatible(file, minimum, context.PackageAssemblies(name));
+        AssemblyResolvers.CheckActive(context);
+        if (local != null) { return local; }
+        Assembly? result = AssemblyResolvers.TryResolve(context, file, null);
+        Version? version = AssemblyResolvers.MatchingVersion(file, result);
+        if (result == null || version == null || version.CompareTo(minimum) < 0) {
+            throw new InvalidOperationException("No compatible assembly " + file);
+        }
+        return result;
+    }
+
+    private static Version? MatchingVersion(string file, Assembly? candidate) {
+        if (candidate == null || !candidate.IsCollectible || candidate.PackageName + ".zpkg" != file
+                || !candidate.LoadContext.IsActive()) { return null; }
+        return Version.TryParse(candidate.PackageVersion);
+    }
+
+    internal static Assembly? FindCompatible(string file, Version minimum, Assembly[] candidates) {
+        Assembly? selected = null;
+        Version highest = minimum;
+        bool ambiguous = false;
+        foreach (var candidate in candidates) {
+            Version? version = AssemblyResolvers.MatchingVersion(file, candidate);
+            if (version != null) {
+                int order = version.CompareTo(highest);
+                if (order > 0 || (order == 0 && selected == null)) {
+                    selected = candidate;
+                    highest = version;
+                    ambiguous = false;
+                } else if (order == 0 && selected != candidate) {
+                    ambiguous = true;
+                }
+            }
+        }
+        if (ambiguous) { throw new InvalidOperationException("Ambiguous shared dependency " + file); }
+        return selected;
+    }
+
+    // Only calls into user code need a recursion guard. A dependency callback
+    // can re-enter Load from inside the native linker, so keep it in scope too.
+    private static Assembly? TryResolve(AssemblyLoadContext context, string path, object resolveDependency) {
+        long id = context.Id;
+        var parent = AssemblyResolvers._active.Value;
+        for (var active = parent; active != null; active = active._parent) {
+            if (active._id == id && active._path == path) {
+                throw new InvalidOperationException("Recursive assembly resolution: " + path);
+            }
+        }
+        var handlers = AssemblyResolvers._handlers.Snapshot(id, false);
+        if (handlers == null && resolveDependency == null) { return null; }
+
+        AssemblyResolvers.CheckActive(context);
+        AssemblyResolvers._active.Value = new AssemblyResolvers(id, path, parent);
+        try {
+            if (handlers != null) {
+                foreach (var handler in handlers) {
+                    Assembly result = handler(context, path);
+                    AssemblyResolvers.CheckActive(context);
+                    if (result != null) {
+                        AssemblyResolvers.CheckActive(result.LoadContext);
+                        return result;
+                    }
+                }
+            }
+            if (resolveDependency == null) { return null; }
+            return context.LoadPath(path, true, resolveDependency);
+        } finally { AssemblyResolvers._active.Value = parent; }
+    }
+}

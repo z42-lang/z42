@@ -1,0 +1,27 @@
+namespace LexerBench;
+
+using Std.Harness;
+using Z42.Syntax;
+
+[Benchmark]
+void bench_decode_string(Bencher b) {
+    string plain = "\"普通文本 abcdef0123456789 普通文本 abcdef0123456789 😀\"";
+    string raw = "\"";
+    for (int j = 0; j < 32; j++) { raw = raw + "xyz\\n😀\\t"; }
+    raw = raw + "\"";
+    b.iter(() => {
+        GC.KeepAlive(Lexer.DecodeString(plain));
+        GC.KeepAlive(Lexer.DecodeString(raw));
+    });
+}
+
+[Benchmark]
+void bench_parse_interpolated_text(Bencher b) {
+    string raw = "$\"";
+    for (int i = 0; i < 96; i++) { raw = raw + "abc\\n{{😀}}"; }
+    raw = raw + "{x}tail\"";
+    b.iter(() => {
+        var p = new Parser(raw, "t.z42");
+        GC.KeepAlive(p.ParseExpression());
+    });
+}

@@ -1,0 +1,16 @@
+namespace Z42.IR;
+
+// 异常表条目（port-z42c-try；镜像 C# IrExceptionEntry：标签存名，写出时映射块号）。
+public sealed class IrExcEntry {
+    public string   TryStart;
+    public string   TryEnd;
+    public string   CatchLabel;
+    public bool     HasCatchType;
+    public string   CatchType;    // FQ 类名 / "*"（catch-all）；HasCatchType=false → 无类型（wire 0xFFFFFFFF）
+    public TypedReg CatchReg;
+    public IrExcEntry(string tryStart, string tryEnd, string catchLabel,
+                      bool hasCatchType, string catchType, TypedReg catchReg) {
+        this.TryStart = tryStart; this.TryEnd = tryEnd; this.CatchLabel = catchLabel;
+        this.HasCatchType = hasCatchType; this.CatchType = catchType; this.CatchReg = catchReg;
+    }
+}

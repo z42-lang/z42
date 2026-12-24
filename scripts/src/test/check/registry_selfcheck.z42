@@ -22,8 +22,8 @@ void _checkHelpOptions(XtaskCommand cli, string args, string options) {
 void _checkXtaskRoutes() {
     var cli = _xtaskCli();
     _checkHelpOptions(cli, "--help", "--toolchain --verbosity");
-    _checkHelpOptions(cli, "test -h", "--changed --merge-base --plan");
-    _checkHelpOptions(cli, "test changed -h", "--dry-run --head");
+    _checkHelpOptions(cli, "test -h", "--no-build --skip --plan");
+    _checkHelpOptions(cli, "test changed -h", "--dry-run --head --gate --merge-base --no-build --skip");
     _checkHelpOptions(cli, "flow plan -h", "--format --out");
     _checkHelpOptions(cli, "flow run -h", "--plan --dry-run");
     _checkHelpOptions(cli, "check -h", "docs flows");
@@ -37,15 +37,15 @@ void _checkXtaskRoutes() {
         "a saved plan can be inspected without executing flows");
     var narrow = cli.Bind(cli.Resolve(_splitWords("test changed HEAD --dry-run"))) as TestChangedCommand;
     _gateAssert(narrow.Base == "HEAD" && narrow.DryRun, "test changed selects local commands");
-    var gate = cli.Bind(cli.Resolve(_splitWords("test --changed origin/main --merge-base"))) as TestCommand;
-    _gateAssert(gate.Changed == "origin/main" && gate.MergeBase, "test --changed selects GREEN stages");
+    var gate = cli.Bind(cli.Resolve(_splitWords("test changed origin/main --merge-base --gate --no-build --skip bench"))) as TestChangedCommand;
+    _gateAssert(gate.Base == "origin/main" && gate.MergeBase && gate.Gate && gate.NoBuild && gate.Skip == "bench", "changed gate binds scope and stage options");
     var fresh = _xtaskCli();
     var full = fresh.Bind(fresh.Resolve(new string[]{ "test" })) as TestCommand;
-    _gateAssert(full.Changed.Length == 0 && !full.MergeBase && full.Plan.Length == 0, "bare test runs full GREEN");
+    _gateAssert(full.Plan.Length == 0, "bare test runs full GREEN");
 
     Console.WriteLine("  xtask CLI checks (expected usage errors below)");
     foreach (var args in new string[]{ "flow plan --unknown-option", "flow plan --verbosity invalid",
-        "test --plan local.json --changed HEAD", "test --merge-base" }) {
+        "test --changed HEAD", "test --merge-base", "test changed --skip bench", "test changed --no-build" }) {
         _gateAssert(_xtaskCli().Invoke(_splitWords(args)) == 2, "expected usage error for xtask " + args);
     }
 }

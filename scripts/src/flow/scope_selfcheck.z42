@@ -118,6 +118,16 @@ void _flowScopeChecks(FlowConfig cfg) {
         _gateAssert(_strIn(flags, platform) && _strIn(flags, "toolchain_build") && !_strIn(flags, "platform")
             && !_strIn(flags, "host_checks") && !_strIn(flags, "bench_integration"), "device executor selects its own platform: " + platform);
     }
+    string iosAction = ".github/actions/test-ios/action.yml";
+    FlowPlan ios = _flowSelect(cfg, new string[]{ iosAction }, root);
+    ios.Event = "pull_request";
+    string[] iosFlags = _flowOutputs(cfg, ios);
+    _gateAssert(!ios.Publish && _strIn(iosFlags, "ios") && _strIn(iosFlags, "toolchain_build")
+        && !_flowPackageRequired(ios, iosFlags, false) && !_flowPackageRequired(ios, iosFlags, true),
+        "iOS action alone needs the simulator without device or desktop packages");
+    FlowPlan mixedIos = _flowSelect(cfg, new string[]{ iosAction, "scripts/src/package/ios.z42" }, root);
+    mixedIos.Event = "pull_request";
+    _gateAssert(_flowPackageRequired(mixedIos, _flowOutputs(cfg, mixedIos), false), "mixed platform PR still packages the device");
     FlowPlan androidSetup = _flowSelect(cfg, new string[]{ ".github/actions/setup-android-gradle/action.yml" }, root);
     string[] androidSetupFlags = _flowOutputs(cfg, androidSetup);
     _gateAssert(!androidSetup.Full && !androidSetup.Publish && _strIn(androidSetupFlags, "android")
@@ -338,7 +348,7 @@ void _flowReleasePreparationChecks(FlowConfig cfg, string root) {
         _gateAssert(_flowCiOutput(plan, _flowOutputs(cfg, plan), "host_checks")
             && _flowCiOutput(plan, _flowOutputs(cfg, plan), "test_assets"), "unknown validation still requests all test resources");
     }
-    foreach (var file in new string[]{ "src/runtime/src/lib.rs", "src/compiler/z42c.pipeline/src/Pipeline.z42" }) {
+    foreach (var file in new string[]{ "src/runtime/src/lib.rs", "src/compiler/z42c.pipeline/src/Z42cCompiler.z42" }) {
         FlowPlan plan = _flowSelect(cfg, new string[]{ file }, root); plan.Event = "push"; plan.ReleaseRequired = "true";
         _gateAssert(_flowCiOutput(plan, _flowOutputs(cfg, plan), "host_checks")
             && _flowCiOutput(plan, _flowOutputs(cfg, plan), "test_assets"), "production validation keeps hosts and shared goldens: " + file);
@@ -391,8 +401,7 @@ string[] _flowDeliberatelyUnowned() {
         "scripts/src/build/golden_assets.z42", "scripts/src/build/seed.z42", "scripts/src/build/toolchain.z42",
         "scripts/src/common/components.z42", "scripts/src/common/fs.z42", "scripts/src/common/logging.z42",
         "scripts/src/common/repository.z42", "scripts/src/common/toolchain.z42", "scripts/src/common/toolset.z42",
-        "scripts/src/common/harness/execution_profile.z42", "scripts/src/common/harness/fixture_build.z42",
-        "scripts/src/common/harness/fixture_tools.z42"
+        "scripts/src/common/harness/execution_profile.z42"
     };
 }
 

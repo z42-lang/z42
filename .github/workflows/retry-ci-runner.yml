@@ -14,6 +14,7 @@ on:
 permissions:
   contents: read
   actions: write
+  statuses: write  # Report accepted runner retries and their outcomes.
   checks: read
   pull-requests: read
 
@@ -22,10 +23,49 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # A push waiting for workflow concurrency has no planner runner yet.
+  queue-status:
+    if: >-
+      github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.action == 'requested' || github.event.workflow_run.conclusion == 'cancelled')
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      statuses: write
+    steps:
+      - name: Report nightly queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          ACTION: ${{ github.event.action }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          url="${GITHUB_SERVER_URL:?}/$GITHUB_REPOSITORY/actions/runs/${RUN_ID:?}"
+          current=$(gh api "$repo/commits/${HEAD_SHA:?}/status?per_page=100" --jq '.statuses[] | select(.context == "Nightly SDK") | .state + " " + .target_url')
+          live=$(gh api "$repo/actions/runs/${RUN_ID:?}" --jq '.conclusion // .status')
+          if [[ "${ACTION:?}" == requested && -z "$current" && "$live" =~ ^(requested|queued|pending|waiting)$ ]]; then
+            state=pending
+            message="Queued for main CI"
+          elif [[ "${ACTION:?}" == completed && "$live" == cancelled && "$current" == "pending $url" ]]; then
+            state=error
+            message="Cancelled or replaced in queue; publication not confirmed"
+          else
+            exit 0
+          fi
+          gh api --silent "$repo/statuses/${HEAD_SHA:?}" -f context="Nightly SDK" \
+            -f state="$state" -f description="$message" -f target_url="$url"
+
   retry:
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.action == 'requested' && github.event.workflow_run.event == 'pull_request') ||
+      (github.event.action == 'requested' && github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.display_title != format('Empty PR @ {0}', github.event.workflow_run.head_sha)) ||
+      (github.event.action == 'completed' && github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.run_attempt > 1) ||
       (github.event.action == 'completed' && github.event.workflow_run.conclusion == 'failure' &&
         (github.event.workflow_run.event == 'pull_request' ||
           (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')))
@@ -50,7 +90,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: xtask ci supersede
 
-      - name: Retry only unacquired hosted runner jobs
+      - name: Recover unacquired runners and report retry results
         if: github.event_name == 'workflow_dispatch' || github.event.action == 'completed'
         env:
           GH_TOKEN: ${{ github.token }}

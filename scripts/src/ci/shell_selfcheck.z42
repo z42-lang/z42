@@ -68,7 +68,8 @@ void _ciBootstrapChecks() {
 
 void _ciGoldenChecks() {
     string workflow = File.ReadAllText(Path.Join(_root(), ".github/workflows/ci.yml"));
-    string producer = _ciShellBody(workflow, "- name: Assemble .z42 toolchain (package dev-sdk) + bundle goldens");
+    string action = File.ReadAllText(Path.Join(_root(), ".github/actions/assemble-current-sdk/action.yml"));
+    string producer = _ciShellBody(action, "- name: Assemble .z42 toolchain (package dev-sdk) + bundle goldens");
     string dir = _xtaskWork(_root(), "ci golden transfer");
     try {
         foreach (var includeLibrary in new bool[]{ false, true }) {
@@ -101,6 +102,11 @@ void _ciGoldenChecks() {
 
 void _ciBenchCacheChecks(string root) {
     string workflow = File.ReadAllText(Path.Join(root, ".github/workflows/bench-pr.yml"));
+    string ci = File.ReadAllText(Path.Join(root, ".github/workflows/ci.yml"));
+    foreach (var planner in new string[]{ _ciJobSection(ci, "changes"), _ciJobSection(workflow, "bench-scope") }) {
+        _gateAssert(planner.Contains("runs-on: ubuntu-24.04-arm") && planner.Contains("xtask-only: \"true\"")
+            && !planner.Contains("rid: linux-x64"), "ARM planners bootstrap only xtask with the host SDK");
+    }
     string warm = _ciJobSection(workflow, "bench-cache-warm");
     _gateAssert(warm.Contains("save-if: ${{ github.event_name != 'pull_request' }}")
         && warm.Contains("if: steps.rust-cache.outputs.cache-hit != 'true'"), "read-only PRs and no rebuild on exact cache hits");
@@ -108,7 +114,7 @@ void _ciBenchCacheChecks(string root) {
         string section = _ciJobSection(workflow, job);
         int cache = section.IndexOf("- *bench-cache");
         int seed = section.IndexOf(job == "bench-vm-criterion" ? "- &seed-base" : "- *seed-base");
-        _gateAssert(cache >= 0 && cache < seed && seed < section.IndexOf("uses: ./.github/actions/ci-bootstrap"),
+        _gateAssert(section.Contains("runs-on: ubuntu-latest") && cache >= 0 && cache < seed && seed < section.IndexOf("uses: ./.github/actions/ci-bootstrap"),
             "both measurements start with independent dependency copies: " + job);
     }
     string body = _ciShellBody(workflow, "- &seed-base");
@@ -125,14 +131,72 @@ void _ciBenchCacheChecks(string root) {
     } finally { Directory.Delete(dir, true); }
 }
 
+// Run the real status steps against a local gh stub, including cancelled and skipped publishers.
+void _ciNightlyStatusChecks(string workflow) {
+    _gateAssert(workflow.Contains("update: ${{ steps.update.outcome }}")
+        && workflow.Contains("stale: ${{ steps.stale.outputs.stale }}")
+        && workflow.Contains("if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'")
+        && workflow.Contains("UPDATE: ${{ needs.publish-nightly.outputs.update }}")
+        && workflow.Contains("STALE: ${{ needs.publish-nightly.outputs.stale }}"), "nightly reports the actual update outcome on main pushes");
+    string stub = "gh() { echo \"$@\"; }\n";
+    foreach (var row in new string[]{
+        "waiting|success|true|skipped|||pending|Waiting for CI",
+        "publishing|success|true|success|||pending|Publishing and verifying",
+        "result|success|true|success|success|false|success|Published and verified",
+        "result|success|false|skipped|||success|No SDK changes",
+        "result|success|true|success|skipped|true|success|Skipped: superseded",
+        "result|success|true|success|||failure|Publication failed",
+        "result|success|true|failure|failure|false|failure|Publication failed",
+        "result|success|true|skipped|||failure|Publication failed",
+        "result|cancelled||skipped|||error|Cancelled",
+        "result|success|true|cancelled|||error|Cancelled"
+    }) {
+        string[] v = row.Split("|");
+        string marker = v[0] == "result" ? "Report nightly result" : "Signal nightly " + v[0];
+        ProcessResult r = new Process("bash").Arg("-c").Arg(stub + _ciShellBody(workflow, marker))
+            .Env("GITHUB_REPOSITORY", "owner/repo").Env("GITHUB_SHA", "head").Env("GITHUB_RUN_ID", "42")
+            .Env("GITHUB_SERVER_URL", "https://github.com").Env("PLAN", v[1]).Env("SDK", v[2])
+            .Env("PUBLISH", v[3]).Env("UPDATE", v[4]).Env("STALE", v[5]).Run();
+        _gateAssert(r.ExitCode == 0 && r.Stdout.Contains("repos/owner/repo/statuses/head")
+            && r.Stdout.Contains("context=Nightly SDK") && r.Stdout.Contains("state=" + v[6] + " ")
+            && r.Stdout.Contains("description=" + v[7]) && r.Stdout.Contains("target_url=https://github.com/owner/repo/actions/runs/42"),
+            "nightly status: " + row + " " + r.Stdout + r.Stderr);
+    }
+}
+
+void _ciQueueStatusChecks(string retry) {
+    string body = _ciShellBody(retry, "Report nightly queue");
+    string stub = "gh() { case $2 in */status*) echo \"$CURRENT\" ;; */runs/*) echo \"$LIVE\" ;; --silent) echo \"$@\" ;; *) return 1 ;; esac; }\n";
+    string url = "https://github.com/owner/repo/actions/runs/42";
+    foreach (var row in new string[]{
+        "requested|pending||pending", "requested|queued||pending", "requested|success||",
+        "requested|in_progress||", "requested|pending|success @|", "requested|cancelled||",
+        "completed|cancelled|pending @|error", "completed|cancelled|pending @0|",
+        "completed|cancelled|success @|", "completed|queued|pending @|"
+    }) {
+        string[] v = row.Split("|");
+        ProcessResult r = new Process("bash").Arg("-c").Arg(stub + body)
+            .Env("GITHUB_REPOSITORY", "owner/repo").Env("HEAD_SHA", "head").Env("RUN_ID", "42")
+            .Env("GITHUB_SERVER_URL", "https://github.com").Env("ACTION", v[0]).Env("LIVE", v[1])
+            .Env("CURRENT", v[2].Replace("@", url)).Run();
+        _gateAssert(r.ExitCode == 0 && (v[3].Length == 0 ? r.Stdout.Length == 0 :
+            r.Stdout.Contains("repos/owner/repo/statuses/head") && r.Stdout.Contains("context=Nightly SDK")
+            && r.Stdout.Contains("state=" + v[3] + " ") && r.Stdout.Contains("target_url=" + url)),
+            "main queue status " + row + r.Stderr);
+    }
+}
+
 void _ciSchedulingChecks() {
     string workflow = File.ReadAllText(Path.Join(_root(), ".github/workflows/ci.yml"));
     string workflowHeader = workflow.Substring(0, workflow.IndexOf("\njobs:"));
-    _gateAssert(workflowHeader.Contains("\nconcurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}\n")
-        && workflowHeader.Contains("\n  cancel-in-progress: ${{ github.event_name != 'push' }}\n"),
-        "main pushes share one pending slot without interrupting active builds; other events replace their own runs");
-    _gateAssert(workflow.Contains("run: xtask ci main-scope") && workflow.Contains("run: xtask ci supersede"),
-        "main includes replaced pushes in cumulative scope and cleans up older concurrency groups");
+    string planner = _ciJobSection(workflow, "changes");
+    _gateAssert(workflowHeader.Contains("group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}\n")
+        && workflowHeader.Contains("cancel-in-progress: ${{ github.event_name != 'push' }}")
+        && !planner.Contains("concurrency:") && planner.Contains("actions: read"),
+        "one running push and one pending successor; other events still replace obsolete runs");
+    _ciNightlyStatusChecks(workflow);
+    _gateAssert(workflow.Contains("run: xtask ci main-scope") && !workflow.Contains("run: xtask ci supersede"),
+        "cumulative planning covers replaced pushes without cancelling a running build");
     int publish = workflow.IndexOf("\n  publish-nightly:");
     string release = workflow.Substring(publish);
     int inputs = release.IndexOf("run: xtask ci check-publication --verify-inputs");
@@ -144,12 +208,18 @@ void _ciSchedulingChecks() {
         && release.Contains("run: xtask ci check-publication") && release.Contains("run: xtask ci publish-nightly")
         && !release.Contains("gh release edit nightly") && !release.Contains("gh release create nightly"),
         "normal cancellation retains only a prepared release update; failed prerequisites and older nightly writes are rejected");
-    foreach (var name in new string[]{ "archive-checks", "build-and-test", "host-package", "vm-jit-consistency", "stdlib-consistency", "test-wasm", "test-ios", "test-android" }) {
+    foreach (var name in new string[]{ "archive-checks", "build-and-test", "host-package", "vm-jit-consistency", "stdlib-consistency", "test-wasm", "test-android" }) {
         string section = _ciJobSection(workflow, name);
         section = section.Substring(0, section.IndexOf("matrix:"));
         _gateAssert(section.Contains("fail-fast: ${{ github.event_name == 'pull_request' }}"), "PR matrix failure releases sibling jobs: " + name);
     }
-    _gateAssert(workflow.Substring(workflow.IndexOf("\n  ci-ok:")).Contains("if: always()"), "cancelled current-head validation still reaches the required aggregate gate");
+    string aggregate = _ciJobSection(workflow, "ci-ok");
+    string validate = "github.event_name != 'pull_request' || toJSON(github.event.pull_request.changed_files) != '0'";
+    _gateAssert(planner.Contains("if: " + validate)
+        && aggregate.Contains("if: always() && (needs.changes.result != 'skipped' || " + validate + ")"),
+        "only an explicit empty PR skips both runners; failed or cancelled planners still reach ci-ok");
+    _gateAssert(aggregate.Contains("if: always()") && aggregate.Contains("runs-on: ubuntu-slim")
+        && !aggregate.Contains(" uses:") && aggregate.Contains("statuses: write"), "aggregate runs even after cancellation without checkout or build dependencies");
     _gateAssert(!workflow.Contains("ci-macos-arm64-") && !workflow.Contains("macos_queue")
         && !workflow.Contains("queue: max"), "product jobs have no repository-defined macOS slot or queue limit");
     _gateAssert(release.Contains("group: publish-nightly-${{ github.ref }}"), "only nightly writes retain their correctness mutex");
@@ -174,10 +244,18 @@ void _ciBootstrapAvailabilityChecks() {
         && packageJob.IndexOf("actions/xtask-bootstrap-artifact") < packageJob.IndexOf("actions/setup-wasm-opt"),
         "release prepares Binaryen only on the WASM runner after bootstrap");
     string retry = File.ReadAllText(Path.Join(_root(), ".github/workflows/retry-ci-runner.yml"));
+    _ciQueueStatusChecks(retry);
     _gateAssert(retry.Contains("github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'")
         && retry.Contains("github.event.action == 'completed' && github.event.workflow_run.conclusion == 'failure'"),
         "bounded recovery includes failed main pushes");
+    _gateAssert(retry.Contains("github.event.action == 'completed' && github.event.workflow_run.event == 'pull_request' &&")
+        && retry.Contains("github.event.workflow_run.run_attempt > 1") && retry.Contains("statuses: write"),
+        "PR rerun completion settles the retry status even on success or cancellation");
     _gateAssert(retry.Contains("ref: ${{ github.workflow_sha }}") && retry.Contains("persist-credentials: false") && !retry.Contains("sparse-checkout:"), "privileged retry executes a complete trusted checkout");
+    _gateAssert(workflow.Contains("github.event_name == 'pull_request' && toJSON(github.event.pull_request.changed_files) == '0'")
+        && workflow.Contains("format('Empty PR @ {0}', github.event.pull_request.head.sha)")
+        && retry.Contains("github.event.workflow_run.display_title != format('Empty PR @ {0}', github.event.workflow_run.head_sha)"),
+        "skip requested cleanup only for an empty PR marker matching the run head");
     _gateAssert(retry.Contains("types: [requested, completed]") && retry.Contains("run: xtask ci supersede")
         && retry.Contains("github.event.action == 'requested'"), "stale cleanup starts from a requested event before the old run can finish");
 }
@@ -191,11 +269,36 @@ bool _ciSimulatorHostAccepts(string dir, string body, string os = "macOS", strin
         .Env("EXPECTED_VM_VERSION", _vRead(_root(), "project.version")).Run().ExitCode == 0;
 }
 
+void _ciIosSmokeChecks(string producer, string consumer) {
+    string action = File.ReadAllText(Path.Join(_root(), ".github/actions/test-ios/action.yml"));
+    _gateAssert(producer.Contains("github.event_name == 'pull_request'\n        uses: ./.github/actions/test-ios")
+        && producer.Contains("Z42_RUNTIME_DIR: ${{ runner.temp }}/runtime-pack-iossim-arm64")
+        && producer.Contains("BUILD_IOS_DEVICE: ${{ github.event_name != 'pull_request' || needs.changes.outputs.platform_package == 'true' }}")
+        && producer.Split("xtask package runtime --rid iossim-arm64").Length == 2
+        && producer.Split("github.event_name != 'pull_request'\n        uses: actions/upload-artifact").Length == 3
+        && consumer.Contains("if: github.event_name != 'pull_request' && (needs.changes.outputs.platform_package")
+        && consumer.Contains("fail-fast: false") && consumer.Contains("uses: ./.github/actions/test-ios")
+        && consumer.Contains("shard: ${{ matrix.shard }}"), "PR runs one local simulator smoke; non-PR shards consume artifacts");
+    string dir = _xtaskWork(_root(), "ios staged pack"); _resetDir(dir);
+    string script = "xtask() { echo \"$*\"; return 7; }\n" + _ciShellBody(action, "Run simulator tests");
+    try {
+        Directory.Create(Path.Join(dir, "native"));
+        foreach (string kind in new string[]{ "push", "pull_request", "schedule", "workflow_dispatch" }) {
+            string args = kind == "push" || kind == "pull_request" ? "--filter z42.compression" : "--shard 2/3";
+            ProcessResult r = new Process("bash").Arg("-c").Arg(script).Env("Z42_RUNTIME_DIR", dir)
+                .Env("GITHUB_EVENT_NAME", kind).Env("SHARD", "2").Run();
+            _gateAssert(r.ExitCode == 7 && r.Stdout.Trim() == "test app ios " + args,
+                "iOS command and failure propagation: " + kind + r.Stderr);
+        }
+    } finally { Directory.Delete(dir, true); }
+}
+
 void _ciSimulatorHostChecks() {
     string workflow = File.ReadAllText(Path.Join(_root(), ".github/workflows/ci.yml"));
     string action = File.ReadAllText(Path.Join(_root(), ".github/actions/xtask-bootstrap-artifact/action.yml"));
     string producer = _ciJobSection(workflow, "package-ios");
     string consumer = _ciJobSection(workflow, "test-ios");
+    _ciIosSmokeChecks(producer, consumer);
     _gateAssert(producer.Contains("runs-on: macos-26") && consumer.Contains("runs-on: macos-26")
         && producer.Contains("name: z42vm-macos-arm64") && producer.Contains("release-dynamic/*.dylib")
         && consumer.Contains("needs: [changes, toolchain-bootstrap, package-ios]")

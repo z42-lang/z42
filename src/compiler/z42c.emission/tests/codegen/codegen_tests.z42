@@ -6,6 +6,31 @@ using Z42.Optimization;
 using Z42.Emission;
 using Std.Harness;
 
+string OrderedReturns(int step, int last) {
+    string src = "switch (x) {";
+    for (int i = 0; i < 12; i++) {
+        int value = i == 11 ? last : i;
+        src += "case " + (i * step).ToString() + ": return " + value.ToString() + ";";
+    }
+    return src + "default: return -1; }";
+}
+
+[Test]
+void test_ordered_switch_computes_ordinal_only_for_regular_returns() {
+    string fn = "int F(int x) { ";
+    string sparse = IrDump.DumpFuncOpt(fn + OrderedReturns(4, 11) + "}", "F", Opt.All);
+    Assert.Contains("bit_and i32", sparse);
+    Assert.Contains("shr i32", sparse);
+    Assert.False(sparse.Contains("sw_left"));
+    string dense = IrDump.DumpFuncOpt(fn + OrderedReturns(1, 11) + "}", "F", Opt.All);
+    Assert.False(dense.Contains("bit_and"));
+    Assert.False(dense.Contains("sw_left"));
+    Assert.Contains("sw_left", IrDump.DumpFuncOpt(fn + OrderedReturns(3, 11) + "}", "F", Opt.All));
+    Assert.Contains("sw_left", IrDump.DumpFuncOpt(fn + OrderedReturns(2, 99) + "}", "F", Opt.All));
+    string cleanup = fn + "try {" + OrderedReturns(2, 11) + "} finally { x++; } }";
+    Assert.Contains("sw_left", IrDump.DumpFuncOpt(cleanup, "F", Opt.None));
+}
+
 [Test]
 void test_return_int_literal() {
     string src = "int F() { return 5; }";
@@ -160,9 +185,9 @@ void test_free_call_args() {
 
 [Test]
 void test_instance_call() {
-    // this.Compute() → vcall（虚分派）
+    // 默认 private 实例方法绑定本类，接收者作为第一个实参
     string src = "class C { int Compute() { return 1; } int Get() { return this.Compute(); } }";
-    Assert.Equal("fn @C.Get(1) -> int {\nentry:\n  %1 = vcall %0.Compute()\n  ret %1\n}",
+    Assert.Equal("fn @C.Get(1) -> int {\nentry:\n  %1 = call @C.Compute(%0)\n  ret %1\n}",
                  IrDump.DumpFunc(src, "C.Get"));
 }
 
@@ -261,6 +286,28 @@ void test_is_instance() {
     string src = "class A { } class C { bool Check(A a) { return a is A; } }";
     Assert.Equal("fn @C.Check(2) -> bool {\nentry:\n  %2 = is_instance %1, A\n  ret %2\n}",
                  IrDump.DumpFunc(src, "C.Check"));
+}
+
+[Test]
+void test_as_non_null_emits_type_test_for_reference_targets() {
+    string src = "class Item {} interface IBox<T> { T Get(); }"
+        + " bool Check(object o) { return (o as Item) != null; }"
+        + " bool Reversed(object o) { return null != (o as IBox<Item>); }"
+        + " Item Keep(object o) { return o as Item; }";
+    string check = IrDump.DumpFuncOpt(src, "Check", Opt.All);
+    Assert.Contains("is_instance %0, Item", check);
+    Assert.False(check.Contains("as_cast"));
+    Assert.False(check.Contains("const.null"));
+    string reversed = IrDump.DumpFuncOpt(src, "Reversed", Opt.All);
+    Assert.Contains("is_instance %0, IBox<Item>", reversed);
+    Assert.False(reversed.Contains("as_cast"));
+    Assert.Contains("as_cast", IrDump.DumpFuncOpt(src, "Keep", Opt.All));
+}
+
+[Test]
+void test_as_non_null_keeps_record_equality() {
+    string src = "[Record] class Pair(int A, int B); bool Check(object o) { return (o as Pair) != null; }";
+    Assert.Contains("as_cast", IrDump.DumpFuncOpt(src, "Check", Opt.All));
 }
 
 [Test]
@@ -427,7 +474,7 @@ void test_cstyle_cast_convert() {
 void test_var_decl_no_init() {
     // `int x;` 不发 IR；`x = 5` 首次赋值**分配专用寄存器 + copy**（镜像 C# WriteBackName：
     // 首赋值 `new TypedReg(_nextReg++, valReg.Type)` + copy，非直接绑 rhs 寄存器——
-    // z42c.semantics `ExportedMethodZ[] m; m = new[3]` dual-build 实证 C# 发 copy）。
+    // z42c.semantics `ExportedMethod[] m; m = new[3]` dual-build 实证 C# 发 copy）。
     string src = "int F() { int x; x = 5; return x; }";
     Assert.Equal("fn @F(0) -> int {\nentry:\n  %0 = const.i64 5\n  ret %0\n}",
                  IrDump.DumpFunc(src, "F"));
@@ -586,6 +633,29 @@ void test_identity_mul_one() {
     string src = "int F(int a) { return a * 1; }";
     Assert.Equal("fn @F(1) -> int {\nentry:\n  %1 = const.i64 1\n  ret %0\n}",
                  IrDump.DumpFunc(src, "F"));
+}
+
+[Test]
+void test_integer_identities_keep_string_and_float_operations() {
+    string src = "string L(string x) { return 0 + x; } string R(string x) { return x + 0; }"
+        + " double M(double x) { return x * 0; } double F(double x) { return x % 1; }";
+    foreach (var opt in new int[] { Opt.ConstFold, Opt.All }) {
+        Assert.Contains("add str", IrDump.DumpFuncOpt(src, "L", opt));
+        Assert.Contains("add str", IrDump.DumpFuncOpt(src, "R", opt));
+        Assert.Contains("mul f64", IrDump.DumpFuncOpt(src, "M", opt));
+        Assert.Contains("rem f64", IrDump.DumpFuncOpt(src, "F", opt));
+    }
+}
+
+[Test]
+void test_integer_identities_respect_operand_order() {
+    string src = "int L(int x) { return 0 + x; } int R(int x) { return x - 0; }"
+        + " int S(int x) { return 0 - x; } int D(int x) { return 1 / x; } int F(int x) { return 1 % x; }";
+    Assert.Contains("copy", IrDump.DumpFuncOpt(src, "L", Opt.ConstFold));
+    Assert.Contains("copy", IrDump.DumpFuncOpt(src, "R", Opt.ConstFold));
+    Assert.Contains("sub i32", IrDump.DumpFuncOpt(src, "S", Opt.ConstFold));
+    Assert.Contains("div i32", IrDump.DumpFuncOpt(src, "D", Opt.ConstFold));
+    Assert.Contains("rem i32", IrDump.DumpFuncOpt(src, "F", Opt.ConstFold));
 }
 
 // ── use-site copy 级联传播（improve-copy-prop-cascade）─────────────────────
@@ -762,8 +832,8 @@ void test_inline_multiblock_callee() {
 
 [Test]
 void test_inline_skips_vcall() {
-    // 实例方法经 vcall 分派 → 不入内联 pass（仅直接 CallInstr 才内联）。
-    string src = "class C { int Compute() { return 1; } int Get() { return this.Compute(); } }";
+    // 可重写方法经 vcall 分派 → 不入内联 pass（仅直接 CallInstr 才内联）。
+    string src = "class C { public virtual int Compute() { return 1; } int Get() { return this.Compute(); } }";
     Assert.Contains("vcall", IrDump.DumpFuncOpt(src, "C.Get", Opt.All));
 }
 
@@ -843,6 +913,33 @@ void test_const_local_substituted() {
     // 局部 const n=6 替换为字面量 → n*7 折叠成 42（若 n 未替换、作变量则不会折出 42）。
     string src = "int F() { const int n = 6; return n * 7; }";
     Assert.Contains("const.i64 42", IrDump.DumpFunc(src, "F"));
+}
+
+[Test]
+void test_dead_branch_returns_boolean_condition_or_inverse() {
+    string src = "bool Accept(int x) { if (x < 32) { return true; } return false; }"
+        + " bool Reject(int x) { if (x < 32) { return false; } return true; }"
+        + " bool Select(bool b) { return b ? true : false; }";
+    Assert.Contains("br.cond", IrDump.DumpFuncOpt(src, "Accept", Opt.None));
+    string direct = IrDump.DumpFuncOpt(src, "Accept", Opt.DeadBranch);
+    Assert.Contains("lt i32", direct);
+    Assert.False(direct.Contains("br.cond"));
+    Assert.False(direct.Contains("const.bool"));
+    string inverse = IrDump.DumpFuncOpt(src, "Reject", Opt.All);
+    Assert.Contains("not ", inverse);
+    Assert.False(inverse.Contains("br.cond"));
+    string select = IrDump.DumpFuncOpt(src, "Select", Opt.All);
+    Assert.Contains("ret %0", select);
+    Assert.False(select.Contains("br.cond"));
+}
+
+[Test]
+void test_dead_branch_preserves_boolean_arm_effects_and_different_slots() {
+    string src = "class State { public static int hits; }"
+        + " bool Track(bool b) { if (b) { State.hits++; return true; } return false; }"
+        + " bool Choose(bool b, bool x, bool y) { if (b) { x = true; } else { y = false; } return x == y; }";
+    Assert.Contains("br.cond", IrDump.DumpFuncOpt(src, "Track", Opt.All));
+    Assert.Contains("br.cond", IrDump.DumpFuncOpt(src, "Choose", Opt.All));
 }
 
 // dead-branch：br.cond(常量 bool)→br 折叠（Opt.DeadBranch 单独门控；默认 dump 路径不含它）。
@@ -958,7 +1055,7 @@ void test_generic_nonsealed_stays_vcall() {
 //
 // `UsedDepNs` 驱动 DEPS 与 `add-file-scoped-usings` 的 E0436，语义是**跨包**。把本包另一个 ns 记进去
 // ⇒ 同一个包里跨 ns 引用被要求写 `using` ⇒ **单包构建多命名空间的库直接编不过**（实测 z42.package：
-// `Z42.IR.BinaryFormat` 引用 `Z42.IR` 的 StrMap/TypedReg → E0436）。依赖集由绑定期 + `DepUseCollector`
+// `Z42.Zbc` 引用 `Z42.IR` 的 StrMap/TypedReg → E0436）。依赖集由绑定期 + `DepUseCollector`
 // 产出（`CuCompile.DepRefsOf`），下面两条在那条路上锁住这个语义。
 
 // 本包另一个 ns 的类，经成员链拿到（接收者类型没写出来）再调实例方法 —— 不是依赖。
@@ -968,7 +1065,7 @@ void test_local_cross_ns_class_is_not_a_dep() {
     srcs[0] = "namespace P.A; public class Box { public int V() { return 1; } } public class Holder { public Box B = new Box(); }";
     srcs[1] = "namespace P.B; using P.A; int Main() { Holder h = new Holder(); return h.B.V(); }";
     string[] files = new string[2]; files[0] = "a.z42"; files[1] = "b.z42";
-    CompiledModuleZ[] cms = IrDump.BuildPackage(srcs, files, 2, null, null, false);
+    CompiledModule[] cms = IrDump.BuildPackage(srcs, files, 2, null, null, false);
     Assert.Equal(0, cms[1].ErrorCount);
     Assert.Equal(0, cms[1].UsedDepNsCount);
 }
@@ -1054,8 +1151,8 @@ void test_build_module_cu_opt_matches_source_opt() {
     string[] s1 = new string[] { src };
     string[] f1 = new string[] { "sample.z42" };
     CompilationUnit cu = IrDump.ParseAll(s1, f1, 1)[0];
-    CompiledModuleZ fromSrc = IrDump.BuildModuleDOpt(src, "sample.z42", null, null, Opt.All);
-    CompiledModuleZ fromCu = IrDump.BuildModuleCuOpt(cu, "sample.z42", null, null, Opt.All);
+    CompiledModule fromSrc = IrDump.BuildModuleDOpt(src, "sample.z42", null, null, Opt.All);
+    CompiledModule fromCu = IrDump.BuildModuleCuOpt(cu, "sample.z42", null, null, Opt.All);
     Assert.Equal(0, fromCu.ErrorCount);
     Assert.Equal(fromSrc.Module.Dump(), fromCu.Module.Dump());
 }

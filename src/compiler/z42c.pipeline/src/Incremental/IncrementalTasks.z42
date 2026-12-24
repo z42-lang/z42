@@ -9,12 +9,12 @@ using Z42.Emission;
 // 失败记下首条消息，由调用方整体放弃本次 cache。
 sealed class WriteMetaTask {
     private string _cacheDir; private string[] _srcs; private string[] _texts; private string[] _hashes;
-    private CompiledModuleZ[] _cms; private ZbcFileZ[] _mods; private IncrFilePlan _plan; private NameListZ[] _idents;
-    private NameSurfacesZ[] _surfaces; private LanguageFeatures _feats; private CuDiagSnapshot[] _cuDiags;
+    private CompiledModule[] _cms; private ZbcFile[] _mods; private IncrFilePlan _plan; private NameList[] _idents;
+    private NameSurfaces[] _surfaces; private LanguageFeatures _feats; private CuDiagSnapshot[] _cuDiags;
     private string[] _zbcHashes; private string[] _rels;
     public string Error;
-    public WriteMetaTask(string cacheDir, string[] srcs, string[] texts, string[] hashes, CompiledModuleZ[] cms,
-                         ZbcFileZ[] mods, IncrFilePlan plan, NameListZ[] idents, NameSurfacesZ[] surfaces,
+    public WriteMetaTask(string cacheDir, string[] srcs, string[] texts, string[] hashes, CompiledModule[] cms,
+                         ZbcFile[] mods, IncrFilePlan plan, NameList[] idents, NameSurfaces[] surfaces,
                          LanguageFeatures feats, CuDiagSnapshot[] cuDiags, string[] zbcHashes, string[] rels) {
         this._cacheDir = cacheDir; this._srcs = srcs; this._texts = texts; this._hashes = hashes; this._cms = cms;
         this._mods = mods; this._plan = plan; this._idents = idents; this._surfaces = surfaces; this._feats = feats;
@@ -34,12 +34,12 @@ sealed class WriteMetaTask {
         // using-csharp-rules 2.9b：本文件用到的全部 ns 也入 meta（E0436 / global using 告警的判据另一半；见 CachedNsMeta.UsedNs）。
         if (this._cms[i].UsedNs != null) { m.UsedNs = this._cms[i].UsedNs; m.UsedNsCount = this._cms[i].UsedNs.Length; }
         // parse 时已捕获（D8 修正）；无捕获（异常路径）才兜底 lex 一次。
-        NameListZ tk = (this._idents != null && this._idents[i] != null)
+        NameList tk = (this._idents != null && this._idents[i] != null)
             ? this._idents[i] : IncrementalCompilation._tokensOf(this._texts[i], this._srcs[i]);
         m.Tokens = tk.Items; m.TokenCount = tk.Count;
         // 名字级声明面：parse 时已算（或从上次 meta 沿用）；无捕获（异常路径 / 全量
         // 且未落 want）才兜底重 parse 一次。
-        NameSurfacesZ ns = (this._surfaces != null && this._surfaces[i] != null)
+        NameSurfaces ns = (this._surfaces != null && this._surfaces[i] != null)
             ? this._surfaces[i] : IncrementalCompilation._surfaceOfText(this._texts[i], this._srcs[i], this._feats);
         m.NsNames = ns.Names; m.NsHashes = ns.Hashes; m.NsCount = ns.Count;
         m.SurfIdents = ns.SurfIdents; m.SurfIdentCount = ns.SurfIdentCount;

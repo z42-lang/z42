@@ -3,7 +3,7 @@
 ## 职责
 
 YAML 1.2 子集 reader / writer，纯脚本实现，形态对齐 `z42.toml` 与 `z42.json`。
-不做：复杂 key（`? sequence-as-key`）、序列项下的多行嵌套映射等（见 `docs/reference/src/stdlib/yaml.md`「不支持」节）。
+支持序列项中的多字段映射。复杂键和指令等限制见 `docs/reference/src/stdlib/yaml.md`「不支持」节。
 
 ## 功能索引
 公开 API 的完整签名见 [reference 包页](../../../docs/reference/src/stdlib/yaml.md)（由源码 doc 注释生成）。
@@ -43,6 +43,13 @@ string yaml = "x-common: &common\n"
 YamlValue cfg = YamlValue.Parse(yaml);   // services.web 含 restart + image
 ```
 
+序列中后续字段与首键对齐，字段的值可以继续嵌套。
+
+```z42
+var jobs = YamlValue.Parse("- name: build\n  args: [release]\n- name: test\n  args: []");
+string mode = jobs.At(0).Get("args").At(0).AsString();  // "release"
+```
+
 ## 如何测试验证
 
 ```bash
@@ -68,4 +75,3 @@ xtask test stdlib z42.yaml    # 本库全部 [Test]
 
 ## 待办
 - 复杂 key（`? sequence-as-key`）
-- 序列项下多行嵌套映射（目前每个 `- ` 只支持同行一对 `k: v`）

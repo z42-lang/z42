@@ -92,7 +92,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     let si = load_payload_i64(self.builder, src_addr);
                     let result = emit_i64_narrow_bits(self.builder, si, to_tag);
                     if self.is_promoted(dst) {
-                        self.builder.def_var(Variable::from_u32(dst), result);
+                        write_promoted(self.builder, self.reg_types, dst, result);
                     } else {
                         let dst_addr = reg_addr(self.builder, self.regs_base, dst);
                         store_const_tag(self.builder, dst_addr, TAG_I64, result);
@@ -136,7 +136,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.builder.switch_to_block(fast_blk);
                     if self.is_promoted(dst) {
                         let f = load_payload(self.builder, src_addr, types::F64);
-                        self.builder.def_var(Variable::from_u32(dst), f);
+                        write_promoted(self.builder, self.reg_types, dst, f);
                     } else {
                         let fbits = load_payload_i64(self.builder, src_addr);
                         let dst_addr = reg_addr(self.builder, self.regs_base, dst);

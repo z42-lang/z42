@@ -649,6 +649,8 @@ pub(crate) unsafe extern "C" fn jit_capture_direct_suspend(
             regs.as_ptr(),
             regs.len(),
             mta,
+            core::ptr::null(),
+            0,
         )
     };
     if st == ComponentStatus::SUSPENDED {

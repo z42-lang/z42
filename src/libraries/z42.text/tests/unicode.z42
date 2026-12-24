@@ -1,0 +1,99 @@
+namespace Z42TextUnicodeTests;
+
+using Std.Text;
+using Std.Harness;
+
+[Test]
+void existing_ascii_contract_is_unchanged() {
+    Assert.False(Char.IsLetter('中'));
+    Assert.False(Char.IsDigit('٣'));
+    Assert.Equal("CAFé", "café".ToUpper());
+    Assert.Equal("Σa", "ΣA".ToLower());
+    for (int i = 0; i < 128; i++) {
+        char c = (char)i;
+        Assert.Equal(c.IsLetter(), Unicode.IsLetter(c));
+        Assert.Equal(c.IsDigit(), Unicode.IsDigit(c));
+        Assert.Equal(c.IsLetterOrDigit(), Unicode.IsLetterOrDigit(c));
+    }
+}
+
+[Test]
+void letter_includes_all_five_general_categories() {
+    Assert.True(Unicode.GetCategory('É') == UnicodeCategory.UppercaseLetter);
+    Assert.True(Unicode.GetCategory('ß') == UnicodeCategory.LowercaseLetter);
+    Assert.True(Unicode.GetCategory('ǅ') == UnicodeCategory.TitlecaseLetter);
+    Assert.True(Unicode.GetCategory('ʰ') == UnicodeCategory.ModifierLetter);
+    Assert.True(Unicode.GetCategory('中') == UnicodeCategory.OtherLetter);
+    foreach (char c in "Éßǅʰ中あअ𐐀") {
+        Assert.True(Unicode.IsLetter(c));
+        Assert.True(Unicode.IsLetterOrDigit(c));
+    }
+    Assert.False(Unicode.IsLetter((char)0x0301));
+    Assert.False(Unicode.IsLetter('🦊'));
+}
+
+[Test]
+void only_decimal_numbers_count_as_digits() {
+    foreach (char c in "0٣９२𝟘") {
+        Assert.True(Unicode.IsDigit(c));
+        Assert.True(Unicode.IsLetterOrDigit(c));
+        Assert.False(Unicode.IsLetter(c));
+    }
+    Assert.True(Unicode.GetCategory('Ⅷ') == UnicodeCategory.LetterNumber);
+    Assert.True(Unicode.GetCategory('½') == UnicodeCategory.OtherNumber);
+    foreach (char c in "Ⅷ½²_") Assert.False(Unicode.IsLetterOrDigit(c));
+}
+
+[Test]
+void category_range_boundaries_and_supplementary_planes() {
+    Assert.True(Unicode.GetCategory('\0') == UnicodeCategory.Control);
+    Assert.True(Unicode.GetCategory((char)0x0301) == UnicodeCategory.NonSpacingMark);
+    Assert.True(Unicode.GetCategory('。') == UnicodeCategory.OtherPunctuation);
+    Assert.True(Unicode.GetCategory('😀') == UnicodeCategory.OtherSymbol);
+    Assert.True(Unicode.GetCategory((char)0x0378) == UnicodeCategory.OtherNotAssigned);
+    Assert.True(Unicode.GetCategory((char)0xE000) == UnicodeCategory.PrivateUse);
+    Assert.True(Unicode.GetCategory((char)0x10FFFD) == UnicodeCategory.PrivateUse);
+    Assert.True(Unicode.GetCategory(Char.MaxValue) == UnicodeCategory.OtherNotAssigned);
+    Assert.True(Unicode.IsLetter((char)0x20000));
+    Assert.True(Unicode.IsLetter((char)0x323B0));
+}
+
+[Test]
+void full_mappings_allow_one_to_many_and_preserve_other_scalars() {
+    Assert.Equal("CAFÉ STRASSE FFI 中😀\0", Unicode.ToUpper("café Straße ﬃ 中😀\0"));
+    Assert.Equal("i" + ((char)0x0307).ToString(), Unicode.ToLower("İ"));
+    Assert.Equal("𐐨", Unicode.ToLower("𐐀"));
+    Assert.Equal("𐐀", Unicode.ToUpper("𐐨"));
+    Assert.Equal("Iıiİ", Unicode.ToUpper("i") + Unicode.ToLower("ıi") + Unicode.ToUpper("İ"));
+}
+
+[Test]
+void final_sigma_uses_original_context_and_skips_case_ignorable_characters() {
+    Assert.Equal("σ σσς ας ασα", Unicode.ToLower("Σ ΣΣΣ ΑΣ ΑΣΑ"));
+    Assert.Equal("a'ς' a'σ'b", Unicode.ToLower("A'Σ' A'Σ'B"));
+    string mark = ((char)0x0345).ToString();
+    Assert.Equal(mark + "σ", Unicode.ToLower(mark + "Σ"));
+    Assert.Equal("aς" + mark, Unicode.ToLower("AΣ" + mark));
+    Assert.Equal("aσ" + mark + "b", Unicode.ToLower("AΣ" + mark + "B"));
+}
+
+[Test]
+void default_case_fold_uses_full_non_turkic_mappings_without_normalization() {
+    Assert.Equal("strasse", Unicode.CaseFold("Straße"));
+    Assert.Equal(Unicode.CaseFold("STRASSE"), Unicode.CaseFold("Straße"));
+    Assert.Equal("σσσ ffi", Unicode.CaseFold("Σςσ ﬃ"));
+    Assert.Equal("ii" + ((char)0x0307).ToString() + "ı", Unicode.CaseFold("Iİı"));
+    Assert.False(Unicode.CaseFold("é") == Unicode.CaseFold("e" + ((char)0x0301).ToString()));
+    string folded = Unicode.CaseFold("ǅẞΣςİᎠꭰ𐐀");
+    Assert.Equal(folded, Unicode.CaseFold(folded));
+}
+
+[Test]
+void empty_and_null_strings() {
+    Assert.Equal("", Unicode.ToLower(""));
+    Assert.Equal("", Unicode.ToUpper(""));
+    Assert.Equal("", Unicode.CaseFold(""));
+    Assert.Throws("ArgumentNullException", () => Unicode.ToLower(null));
+    Assert.Throws("ArgumentNullException", () => Unicode.ToUpper(null));
+    Assert.Throws("ArgumentNullException", () => Unicode.CaseFold(null));
+}

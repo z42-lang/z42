@@ -6,6 +6,9 @@
 本包是 **host-platform-independent 可移植前端**，供 z42c 编译器与 scripting / playground / runtime 共享；不属于 `Std.*` 标准库 API 面，只是恰好与 stdlib 同处 build + ship。冷启动破环预建见 [self-hosting.md](../../../docs/internals/src/compiler/self-hosting.md) 轴 ④。
 
 ## 功能索引
+
+[Parser](src/Parser.z42) 维护令牌和恢复状态，分片负责指令、语句和编译单元。[ExprParser](src/Parser/ExprParser.z42) 分离模式、参数、基本表达式与 lambda。
+
 | 功能 | 入口 |
 |------|------|
 | 词法化 | `Z42.Syntax.Lexer`：`Tokenize()` → `TokenCount()` / `TokenAt(i)` |
@@ -34,7 +37,7 @@
 |------|------|
 | `src/Lexer/TokenKind.z42` | token 类型常量（int）|
 | `src/Lexer/Token.z42` | 词法 token（Kind / Text / Span）|
-| `src/Lexer/Lexer.z42` | 手写词法器：trivia 跳过 + 标识符/关键字 + 数字（十进制/hex/bin + `_` 分隔 + 小数/指数 + 后缀）+ 字符串/字符/raw `"""`/插值 `$"` + 全符号最长匹配 + EOF |
+| `src/Lexer.z42` | 手写词法器：trivia 跳过 + 标识符/关键字 + 数字（十进制/hex/bin + `_` 分隔 + 小数/指数 + 后缀）+ 字符串/字符/raw `"""`/插值 `$"` + 全符号最长匹配 + EOF |
 | `src/Lexer/DocBlock.z42` | doc 注释块（`///` 外部 / `//!` 内部）：词法器收进旁挂表，解析器在声明入口按 token 下标认领 |
 | `src/Lexer/LexerEscapes.z42` | 字符串转义解码与校验（C 系单字符全集 `\a\b\f\n\r\t\v\0\\\"\'`；未知转义报 E0102）；`Lexer.DecodeString` 转发到此 |
 
@@ -54,7 +57,7 @@
 ### 解析器
 | 文件 | 职责 |
 |------|------|
-| `src/Parser/Parser.z42` | 解析器主体：游标原语 + 共享状态；顶层 `ParseCompilationUnit` / `ParseStatement` / `ParseExpression`；`#suppress <Id> ["reason"]` / `#restore <Id>` 局部抑制指令在语句 / 顶层声明列表边界拦截，收集成 `CompilationUnit.SuppressRegions` |
+| `src/Parser.z42` | 解析器主体：游标原语 + 共享状态；顶层 `ParseCompilationUnit` / `ParseStatement` / `ParseExpression`；`#suppress <Id> ["reason"]` / `#restore <Id>` 局部抑制指令在语句 / 顶层声明列表边界拦截，收集成 `CompilationUnit.SuppressRegions` |
 | `src/Parser/ExprParser.z42` | Pratt 表达式（后缀/赋值/三目/is·as/new）+ `(UserType)operand` cast 消歧 |
 | `src/Parser/ExprParser.Prefix.z42` | 前缀表达式解析，处理强制转换、分组和元组、构造及标识符 |
 | `src/Parser/ExprParserInterp.z42` | 插值串 `$"…"` 解析（`partial`，与 ExprParser 同一个类）|

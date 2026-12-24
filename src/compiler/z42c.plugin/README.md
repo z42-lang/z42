@@ -6,13 +6,16 @@
 
 ## 功能索引
 
+[插件契约](src/Contracts/) 由调用者和宿主共享。[AnalyzerDriver](src/AnalyzerDriver.z42) 和 [GeneratorDriver](src/GeneratorDriver.z42) 负责执行，[分析器](src/Analysis/) 和 [生成器](src/Generation/) 子目录分别维护加载与上下文。
+
+
 | 功能 | 入口 / 文件 |
 |---|---|
-| Analyzer 契约与驱动 | `Z42.Analyzers.Analyzer` / `AnalyzerDriver`（`src/Analysis.z42`、`src/AnalyzerDriver.z42`） |
-| Analyzer 加载与 `[lints]` 配置 | `AnalyzerLoader` / `LintConfig`（`src/AnalyzerLoader.z42`、`src/LintConfig.z42`） |
-| Generator 契约与多轮引擎 | `Z42.Generators.Generator` / `GeneratorDriver`（`src/Generation.z42`、`src/GeneratorDriver.z42`） |
-| Generator 加载与拓扑排序 | `GeneratorLoader` / `GenContext` / `GenTopo`（`src/GeneratorLoader.z42`、`src/GenContext.z42`、`src/GenTopo.z42`） |
-| 内建 `[Forward]` 成员转发生成器 | `ForwardGenerator`（`src/ForwardGenerator.z42`） |
+| Analyzer 契约与驱动 | `Z42.Analyzers.Analyzer` / `AnalyzerDriver`（`src/Contracts/AnalyzerContracts.z42`、`src/AnalyzerDriver.z42`） |
+| Analyzer 加载与 `[lints]` 配置 | `AnalyzerLoader` / `LintConfig`（`src/Analysis/AnalyzerLoader.z42`、`src/Analysis/LintConfig.z42`） |
+| Generator 契约与多轮引擎 | `Z42.Generators.Generator` / `GeneratorDriver`（`src/Contracts/GeneratorContracts.z42`、`src/GeneratorDriver.z42`） |
+| Generator 加载与拓扑排序 | `GeneratorLoader` / `GenContext` / `GenTopo`（`src/Generation/GeneratorLoader.z42`、`src/Generation/GenContextImpl.z42`、`src/Generation/GeneratorOrdering.z42`） |
+| 内建 `[Forward]` 成员转发生成器 | `ForwardGenerator`（`src/Generation/ForwardGenerator.z42`） |
 
 ## 如何测试验证
 
@@ -31,11 +34,11 @@
 
 | 文件 | 职责 |
 |---|---|
-| `src/Analysis.z42` / `src/AnalyzerDriver.z42` / `src/AnalyzerLoader.z42` | Analyzer 公开契约、运行驱动与插件加载 |
-| `src/LintConfig.z42` | `[lints]` 诊断级别配置解析与匹配 |
-| `src/Generation.z42` / `src/GeneratorDriver.z42` / `src/GeneratorLoader.z42` | Generator / ModuleGenerator 契约、多轮生成驱动与加载 |
-| `src/GenContext.z42` / `src/GenTopo.z42` | 生成上下文与多生成器拓扑顺序 |
-| `src/ForwardGenerator.z42` | 内建 `[Forward]` 成员转发代码生成 |
+| `src/Contracts/AnalyzerContracts.z42` / `src/AnalyzerDriver.z42` / `src/Analysis/AnalyzerLoader.z42` | Analyzer 公开契约、运行驱动与插件加载 |
+| `src/Analysis/LintConfig.z42` | `[lints]` 诊断级别配置解析与匹配 |
+| `src/Contracts/GeneratorContracts.z42` / `src/GeneratorDriver.z42` / `src/Generation/GeneratorLoader.z42` | Generator / ModuleGenerator 契约、多轮生成驱动与加载 |
+| `src/Generation/GenContextImpl.z42` / `src/Generation/GeneratorOrdering.z42` | 生成上下文与多生成器拓扑顺序 |
+| `src/Generation/ForwardGenerator.z42` | 内建 `[Forward]` 成员转发代码生成 |
 
 ## 依赖关系
 

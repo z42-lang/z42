@@ -1,0 +1,84 @@
+namespace Z42.Package;
+using Z42.IR;
+using Std.Collections;
+
+public static partial class TsigReconcile {
+    private static ExportedClass _rebuildClass(IrClassDesc cd, string ns,
+                                                LazyReconWorld world) {
+        bool isStruct = (cd.Flags & 4) != 0;
+        string bare = TsigReconcile._bare(cd.Name, ns);
+        // base 链（`_classChain`：惰性 world 逐祖先 EnsureFq 路由填充，记录 (pkg, mod) 供祖先 SIGS 精确定位）
+        IrClassDesc[] chain = new IrClassDesc[8];
+        int[] chainPkg = new int[8]; int[] chainMod = new int[8];
+        int chainLen = TsigReconcile._classChain(cd, world, ref chain, ref chainPkg, ref chainMod);
+        // base 名（oracle：非 struct 恒 HasBase=true 短名默认 "Object"；struct HasBase=false base ""）
+        string baseName = "Object";
+        if (cd.HasBase && cd.BaseName != "") { baseName = TsigReconcile._shortName(cd.BaseName); }
+        bool hasBase = !isStruct;
+        if (isStruct) { baseName = ""; }
+        // fields / methods（链 topmost-first 语义见各函数头注）
+        ReconBaseArgs args = TsigReconcile._reconBaseArgs(chain, chainLen);
+        ExportedField[] fields = TsigReconcile._reconFields(cd, chain, chainLen, args, isStruct);
+        ExportedMethod[] methods = TsigReconcile._reconMethods(cd, chain, chainPkg, chainMod, chainLen, world, isStruct, args);
+        ExportedClass ecz = new ExportedClass(bare, hasBase, baseName,
+                                  fields, fields.Length,
+                                  methods, methods.Length,
+                                  cd.TypeParams == null ? new string[0] : cd.TypeParams, cd.TypeParamCount);
+        TsigReconcile._reconClassTail(cd, ecz, isStruct);   // Interfaces / BaseFqn / flags / 约束搬运
+        ecz.ConstructedInterfaces = TsigReconcile._constructedInterfaces(cd);
+        if (isStruct && cd.AttrCount > 0) {
+            ecz.UnionCases = IrUnionSignature.Decode(cd.Attrs, cd.AttrCount);
+        }
+        return ecz;
+    }
+
+    private static string[] _constructedInterfaces(IrClassDesc cd) {
+        if (cd.Attrs == null || cd.AttrCount == 0) { return new string[0]; }
+        string tag = cd.TypeParamCount == 0 ? IrImplementedInterface.Closed : IrImplementedInterface.Template;
+        var names = new List<string>();
+        int i = 0;
+        while (i < cd.AttrCount && i < cd.Attrs.Length) {
+            IrAttrRef attr = cd.Attrs[i];
+            if (attr != null && attr.TypeName == tag) { names.Add(attr.FactoryFunc); }
+            i = i + 1;
+        }
+        return names.ToArray();
+    }
+
+    // ── base 链构建（惰性 world：遇祖先 FQ 先 EnsureFq 路由填充其包，再按 FQ 名在已填包中定位）──
+    // lazy-type-world：跳过未填充（null）条目。链长不设上限（数组按需翻倍）；此前写死 32 层、超出
+    // 静默截断。环（只可能来自损坏的包——源码里的继承环编译期就报错）按 FQ 名判出后抛错。
+    private static int _classChain(IrClassDesc cd, IClassResolver world,
+                                   ref IrClassDesc[] chain, ref int[] chainPkg, ref int[] chainMod) {
+        int chainLen = 0;
+        IrClassDesc walk = cd;
+        int walkPkg = 0 - 1; int walkMod = 0 - 1;
+        TsigReconcile._locate(cd.Name, world, chainPkg, chainMod, 0);   // 定位自身（内含 EnsureFq）
+        walkPkg = chainPkg[0]; walkMod = chainMod[0];
+        while (walk != null) {
+            if (chainLen == chain.Length) {
+                IrClassDesc[] nc = new IrClassDesc[chainLen * 2]; int[] np = new int[chainLen * 2]; int[] nm = new int[chainLen * 2];
+                int k = 0;
+                while (k < chainLen) { nc[k] = chain[k]; np[k] = chainPkg[k]; nm[k] = chainMod[k]; k = k + 1; }
+                chain = nc; chainPkg = np; chainMod = nm;
+            }
+            chain[chainLen] = walk; chainPkg[chainLen] = walkPkg; chainMod[chainLen] = walkMod;
+            chainLen = chainLen + 1;
+            string bn = walk.HasBase ? walk.BaseName : "";
+            walk = null;
+            if (bn != "" && bn != "Std.Object" && bn != "Object") {
+                int seen = 0;
+                while (seen < chainLen) {
+                    if (chain[seen].Name == bn) {
+                        throw new Exception("corrupt package: base-class cycle through `" + bn + "` while importing `" + cd.Name + "`");
+                    }
+                    seen = seen + 1;
+                }
+                world.EnsureFq(bn);   // 路由填充声明 bn 命名空间的所有包
+                int bs = world.FindClass(bn);   // perf-tsig-reconcile-index：O(1) 定位（原 world 全扫）
+                if (bs >= 0) { walk = world.FoundDesc(bs); walkPkg = world.FoundPkg(bs); walkMod = world.FoundMod(bs); }
+            }
+        }
+        return chainLen;
+    }
+}

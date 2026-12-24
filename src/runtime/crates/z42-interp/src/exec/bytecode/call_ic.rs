@@ -1,5 +1,5 @@
 use super::*;
-use super::dispatch::{flush_safepoint_batch, refill_or_poll_safepoint, ExecEnv};
+use super::dispatch::{flush_safepoint_batch, refill_or_poll_safepoint, ExecEnv, COLD_RETURN};
 
 impl Program {
     #[allow(clippy::too_many_arguments)]
@@ -103,6 +103,7 @@ impl Program {
             if unsafe { fast_mem::both_i64(regs, add_acc, val_reg) } {
                 let sum = (unsafe { fast_mem::reg_payload(regs, add_acc) } as i64)
                     .wrapping_add(unsafe { fast_mem::reg_payload(regs, val_reg) } as i64);
+                let sum = int_result(unsafe { env.ir.reg_types() }, u32::from(cf.tail_dst), sum);
                 unsafe { fast_mem::write_reg_i64(regs, cf.tail_dst, sum) };
                 return (next_idx, next_sp);
             }
@@ -400,6 +401,13 @@ impl Program {
                         };
                         match outcome.kind {
                             AbiOutcomeKind::ReturnedValue => {
+                                if matches!(self.code[pc_idx], BcOp::CallRet { .. })
+                                    && frame.ref_writebacks.is_empty()
+                                {
+                                    flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
+                                    env.outcome.set(outcome);
+                                    return (COLD_RETURN, pack_sp(sp_rem, sp_init));
+                                }
                                 unsafe {
                                     fast_mem::write_reg_raw(
                                         frame.native.regs.ptr,
@@ -499,25 +507,8 @@ impl Program {
             let ov = unsafe { *regs.add(usize::from(obj)) };
             if ov.tag == value_tag::I64 {
                 let tid = layout.vcall_prim_i64_id;
-                let w0 = pic.slots[0].load(Ordering::Relaxed);
-                if tid != 0 && tid != layout.unresolved_token && w0 != VCALL_LEAF_PIC_EMPTY {
-                    let matched = if (w0 as u32) == tid {
-                        w0
-                    } else {
-                        let mut hit = 0u64;
-                        for slot in &pic.slots[1..] {
-                            let w = slot.load(Ordering::Relaxed);
-                            if (w as u32) == tid {
-                                hit = w;
-                                break;
-                            }
-                            if w == VCALL_LEAF_PIC_EMPTY {
-                                break;
-                            }
-                        }
-                        hit
-                    };
-                    if matched != 0 {
+                if tid != 0 && tid != layout.unresolved_token {
+                    if let Some(matched) = pic.lookup(tid) {
                         let (_, op, _) = ScalarIntLeaf::decode_pic_word(matched);
                         let arg = pic.arg;
                         let hit = if arg == VCALL_ARG_NONE && op == PIC_OP_IDENTITY {
@@ -589,7 +580,8 @@ impl Program {
                         }
                     }
                 }
-                if vs.args.len == 0
+                if self.vcall_leaf_pics[usize::from(site)].arg != VCALL_ARG_NONE
+                    && vs.args.len == 0
                     && ov.tag == value_tag::OBJECT
                     && !vs.field_reader_entry_ptr.is_null()
                 {
@@ -609,22 +601,24 @@ impl Program {
                 }
                 if (ov.tag == value_tag::OBJECT || ov.tag == value_tag::I64) && !vs.ic_ptr.is_null()
                 {
-                    if vs.args.len <= 1 && (vs.args.len == 0 || !vs.args.ptr.is_null()) {
-                        if let Some(next_sp) = unsafe {
-                            self.try_exec_vcall_leaf_bc(
-                                env, vs, site, frame, ov, dst, sp_rem, sp_init,
-                            )
-                        } {
-                            return (pc_idx + 1, next_sp);
-                        }
-                    }
-                    if ov.tag == value_tag::OBJECT && !env.has_opt_engine {
-                        if let Some(fn_id) =
-                            unsafe { z42_rs::engine::layout::try_inline_vcall_ic(layout, ov, vs.ic_ptr) }
-                        {
-                            if let Some(target_plan) =
-                                unsafe { env.engine.plan_by_fn_id(env.thread, env.module, fn_id) }
-                            {
+                    let try_leaf = vs.args.len <= 1 && (vs.args.len == 0 || !vs.args.ptr.is_null());
+                    let try_nested = ov.tag == value_tag::OBJECT && !env.has_opt_engine;
+                    if try_leaf || try_nested {
+                        let target = unsafe {
+                            z42_rs::engine::layout::try_inline_vcall_ic(layout, ov, vs.ic_ptr)
+                                .and_then(|id| env.engine.plan_by_fn_id(env.thread, env.module, id))
+                        };
+                        if let Some(target_plan) = target {
+                            if try_leaf {
+                                if let Some(next_sp) = unsafe {
+                                    self.try_exec_vcall_leaf_bc(
+                                        env, target_plan, vs, site, frame, ov, dst, sp_rem, sp_init,
+                                    )
+                                } {
+                                    return (pc_idx + 1, next_sp);
+                                }
+                            }
+                            if try_nested {
                                 let unresolved = layout.unresolved_token;
                                 if target_plan.has_direct_field_reader == 0
                                     && (target_plan.method_flags & IR_METHOD_FLAG_VCALL_FORWARD)
@@ -746,6 +740,7 @@ impl Program {
     pub(super) unsafe fn try_exec_vcall_leaf_bc(
         &self,
         env: &ExecEnv<'_>,
+        target_plan: &PreparedPlan,
         vs: &z42_rs::engine::ir::IrVCallSite,
         site: u16,
         frame: &mut InterpFrame,
@@ -755,8 +750,6 @@ impl Program {
         sp_init: u32,
     ) -> Option<u64> {
         let layout = &env.engine.services.layout;
-        let fn_id = unsafe { z42_rs::engine::layout::try_inline_vcall_ic(layout, ov, vs.ic_ptr) }?;
-        let target_plan = unsafe { env.engine.plan_by_fn_id(env.thread, env.module, fn_id) }?;
         let leaf = target_plan.scalar_return.as_deref()?.vcall_leaf()?;
         let (out_tag, out_payload, tid_opt) = if leaf.uses_i64_receiver() {
             if ov.tag != value_tag::I64 {
@@ -800,24 +793,7 @@ impl Program {
             if pic.arg != VCALL_ARG_INELIGIBLE {
                 if let Some(tid) = tid_opt {
                     if let Some(word) = leaf.pack_pic_word(tid) {
-                        for slot in &pic.slots {
-                            let cur = slot.load(Ordering::Relaxed);
-                            if (cur as u32) == tid {
-                                break;
-                            }
-                            if cur == VCALL_LEAF_PIC_EMPTY
-                                && slot
-                                    .compare_exchange(
-                                        VCALL_LEAF_PIC_EMPTY,
-                                        word,
-                                        Ordering::Relaxed,
-                                        Ordering::Relaxed,
-                                    )
-                                    .is_ok()
-                            {
-                                break;
-                            }
-                        }
+                        pic.insert(word);
                     }
                 }
             }

@@ -4,10 +4,21 @@ using Std.Json;
 
 string _ciAcquisitionError() { return "The job was not acquired by Runner of type hosted even after multiple attempts"; }
 
+bool _ciMainPush(JsonValue run, string repo) {
+    return _ciString(run, "path") == ".github/workflows/ci.yml"
+        && _ciString(run, "event") == "push" && _ciString(run, "head_branch") == "main"
+        && _ciString(run.Get("head_repository"), "full_name") == repo
+        && _ciString(run, "head_sha").Length > 0;
+}
+
+long _ciRetryLimit(JsonValue run) {
+    return _ciString(run, "event") == "push" ? 6L : 3L;
+}
+
 bool _ciEligibleRun(JsonValue run, long attempt) {
     return _ciString(run, "path") == ".github/workflows/ci.yml"
         && _ciString(run, "status") == "completed"
-        && _ciString(run, "conclusion") == "failure" && run.Get("run_attempt").AsLong() < 3L
+        && _ciString(run, "conclusion") == "failure" && run.Get("run_attempt").AsLong() < _ciRetryLimit(run)
         && (attempt == 0L || run.Get("run_attempt").AsLong() == attempt);
 }
 
@@ -73,10 +84,54 @@ bool _ciFailedInputCheck(JsonValue job) {
     return blocked;
 }
 
+// A retry status only describes recovery. The required ci-ok check remains authoritative.
+void _ciReportRetry(CiGitHub api, string prefix, JsonValue run, string next) {
+    string url = _ciString(run, "html_url");
+    if (url.Length == 0) { return; }
+    string head = _ciString(run, "head_sha");
+    string path = prefix + "/statuses/" + head;
+    bool pr = _ciString(run, "event") == "pull_request";
+    string context = pr ? "CI runner retry" : "Nightly SDK";
+    string waiting = "Retrying CI after runner acquisition failure (attempt " + next + "/" + _ciRetryLimit(run).ToString() + ")";
+    if (pr && next.Length > 0) {
+        api.ReportStatus(path, url, context, "pending", waiting);
+        return;
+    }
+    // Only update a signal owned by this run. A verified SDK must stay green.
+    JsonValue statuses = api.Get(prefix + "/commits/" + head + "/status?per_page=100").Get("statuses");
+    for (int i = 0; i < statuses.Count(); i = i + 1) {
+        JsonValue item = statuses.At(i);
+        if (_ciString(item, "context") != context) { continue; }
+        if (_ciString(item, "target_url") != url) { return; }
+        if (pr) {
+            string result = _ciString(run, "conclusion");
+            string state = result == "success" ? "success" : (result == "failure" ? "failure" : "error");
+            api.ReportStatus(path, url, context, state, "CI attempt " + run.Get("run_attempt").AsLong().ToString() + ": " + result);
+        } else if (_ciString(item, "state") == "failure") {
+            api.ReportStatus(path, url, context, "pending", waiting);
+        }
+        return;
+    }
+}
+
 string _ciRetry(CiGitHub api, string repo, string id, long attempt, bool dryRun) {
     string prefix = "repos/" + repo;
     string path = prefix + "/actions/runs/" + id;
     JsonValue run = api.Get(path);
+    string next = "";
+    string message = _ciQueueRetry(api, prefix, path, run, attempt, dryRun, ref next);
+    if (dryRun) { return message; }
+    // Completed reruns include real failures, cancellations and exhausted budgets.
+    // Ignore delayed events and unrelated manual runs. Never flash red between retries.
+    if (next.Length == 0 && !(attempt > 1L && attempt == run.Get("run_attempt").AsLong()
+        && _ciString(run, "event") == "pull_request" && _ciString(run, "path") == ".github/workflows/ci.yml"
+        && _ciString(run, "status") == "completed")) { return message; }
+    try { _ciReportRetry(api, prefix, run, next); }
+    catch (Exception e) { return message + " Warning: could not report CI retry status: " + e.Message; }
+    return message;
+}
+
+string _ciQueueRetry(CiGitHub api, string prefix, string path, JsonValue run, long attempt, bool dryRun, ref string accepted) {
     if (!_ciEligibleRun(run, attempt) || !_ciCurrentHead(api, prefix, run)) { return "Skipped: not a failed current PR or main CI attempt within the retry budget."; }
     JsonValue jobs = api.Pages(path + "/jobs?filter=latest&per_page=100", "jobs");
     if (jobs.Count() == 0) { return "Skipped: no jobs."; }
@@ -92,17 +147,24 @@ string _ciRetry(CiGitHub api, string repo, string id, long attempt, bool dryRun)
             if (conclusion != "failure") { return "Skipped: ci-ok was cancelled."; }
             continue;
         }
-        if (_ciMainPush(run, repo) && _ciFailedInputCheck(job)) { blocked = true; continue; }
+        if (_ciMainPush(run, prefix.Substring(6)) && _ciFailedInputCheck(job)) { blocked = true; continue; }
         if (!_ciUnacquired(api, prefix, job)) { return "Skipped: a job failed for a reason other than hosted runner acquisition."; }
         if (_ciNightlyProducer(_ciString(job, "name"))) { missingProducer = true; }
         names = names.Length == 0 ? _ciString(job, "name") : names + ", " + _ciString(job, "name");
     }
     if (names.Length == 0) { return "Skipped: no acquisition failures."; }
     if (blocked && !missingProducer) { return "Skipped: nightly input check failed independently."; }
+    // Main only reaches attempts 4–6. Recheck the branch after backing off.
+    long tried = run.Get("run_attempt").AsLong();
+    if (!dryRun && attempt > 0L && tried >= 3L) {
+        api.Delay(tried == 3L ? 60 : (tried == 4L ? 120 : 240));
+    }
     JsonValue fresh = api.Get(path);
     if (!_ciEligibleRun(fresh, run.Get("run_attempt").AsLong()) || !_ciCurrentHead(api, prefix, fresh)) { return "Skipped: the head or run changed during inspection."; }
-    string message = "Retry attempt " + (run.Get("run_attempt").AsLong() + 1L).ToString() + "/3: " + names + "; rerun ci-ok too.";
+    string next = (run.Get("run_attempt").AsLong() + 1L).ToString();
+    string message = "Retry attempt " + next + "/" + _ciRetryLimit(run).ToString() + ": " + names + "; rerun ci-ok too.";
     if (dryRun) { return "Dry run: " + message; }
     api.Post(path + "/rerun-failed-jobs");
+    accepted = next;
     return message;
 }

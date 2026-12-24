@@ -1,306 +1,7 @@
 use super::*;
 
-struct IrAnalysis {
-    defs: Vec<u32>,
-    uses: Vec<u32>,
-    pinned: Vec<bool>,
-}
-
-impl IrAnalysis {
-    fn build(
-        ir: &IrFunction,
-        blocks: &[IrBlock],
-        insns: &[IrInsn],
-    ) -> Option<Self> {
-        if blocks.is_empty()
-            || blocks.len() > usize::from(u16::MAX)
-            || ir.max_reg > u32::from(u16::MAX)
-        {
-            return None;
-        }
-        let max_reg = ir.max_reg as usize;
-        let mut defs = vec![0u32; max_reg];
-        let mut uses = vec![0u32; max_reg];
-        let mut pinned = vec![false; max_reg];
-
-        if max_reg > 0 {
-            pinned[0] = true;
-        }
-        let sret_extra = u32::from((ir.method_flags & IR_METHOD_FLAG_SRET) != 0);
-        let pinned_params = ir.param_count.saturating_add(sret_extra) as usize;
-        if pinned_params > max_reg && (ir.param_count > 0 || sret_extra > 0) {
-            return None;
-        }
-        for slot in pinned.iter_mut().take(pinned_params.min(max_reg)) {
-            *slot = true;
-        }
-
-        let exceptions = unsafe { ir.exceptions() };
-        for row in exceptions {
-            if row.catch_block != u32::MAX && (row.catch_block as usize) >= blocks.len() {
-                return None;
-            }
-            let r = row.catch_reg as usize;
-            if r >= max_reg {
-                return None;
-            }
-            pinned[r] = true;
-        }
-
-        let call_sites = unsafe { ir.call_sites() };
-        let vcall_sites = unsafe { ir.vcall_sites() };
-        let aux_sites = unsafe { ir.aux_sites() };
-        let strs = unsafe { ir.strs() };
-
-        let mut mark_use = |r: u32| -> Option<()> {
-            let idx = r as usize;
-            if idx >= max_reg {
-                return None;
-            }
-            uses[idx] = uses[idx].saturating_add(1);
-            Some(())
-        };
-
-        for blk in blocks {
-            if blk.insns_len > u32::from(u16::MAX) {
-                return None;
-            }
-            let start = blk.insns_start as usize;
-            let len = blk.insns_len as usize;
-            let end = start.checked_add(len)?;
-            let slice = insns.get(start..end)?;
-
-            for insn in slice {
-                if let Some(dst) = insn.written_reg() {
-                    let d = dst as usize;
-                    if d >= max_reg {
-                        return None;
-                    }
-                    defs[d] = defs[d].saturating_add(1);
-                }
-                use IrInsn::*;
-                match *insn {
-                    ConstStr { .. }
-                    | ConstI32 { .. }
-                    | ConstI64 { .. }
-                    | ConstF64 { .. }
-                    | ConstBool { .. }
-                    | ConstChar { .. }
-                    | ConstNull { .. }
-                    | DefaultOf { .. }
-                    | MethodTypeArg { .. }
-                    | LoadMethodWitness { .. }
-                    | MethodStructAlloc { .. }
-                    | MethodDefault { .. } => {}
-                    LoadFn { site, .. }
-                    | Typeof { site, .. }
-                    | StaticGet { site, .. }
-                    | StructAlloc { site, .. } => {
-                        if (site as usize) >= aux_sites.len() {
-                            return None;
-                        }
-                    }
-                    Copy { src, .. }
-                    | ToStr { src, .. }
-                    | Not { src, .. }
-                    | Neg { src, .. }
-                    | BitNot { src, .. }
-                    | Convert { src, .. }
-                    | PinPtr { src, .. } => mark_use(src)?,
-                    UnpinPtr { view } => mark_use(view)?,
-                    ArrayNew { size, site, .. } => {
-                        if (site as usize) >= aux_sites.len() {
-                            return None;
-                        }
-                        mark_use(size)?;
-                    }
-                    ArrayLen { arr, .. } => mark_use(arr)?,
-                    FieldGet { obj, name_idx, .. } | LoadFieldAddr { obj, name_idx, .. } => {
-                        if (name_idx as usize) >= strs.len() {
-                            return None;
-                        }
-                        mark_use(obj)?;
-                    }
-                    IsInstance { obj, site, .. } | AsCast { obj, site, .. } => {
-                        if (site as usize) >= aux_sites.len() {
-                            return None;
-                        }
-                        mark_use(obj)?;
-                    }
-                    StaticSet { val, site, .. } => {
-                        if (site as usize) >= aux_sites.len() {
-                            return None;
-                        }
-                        mark_use(val)?;
-                    }
-                    StructFieldGetPrim { base, site, .. } => {
-                        if (site as usize) >= aux_sites.len() {
-                            return None;
-                        }
-                        mark_use(base)?;
-                    }
-                    LoadLocalAddr { slot, .. } => {
-                        mark_use(slot)?;
-                        pinned[slot as usize] = true;
-                    }
-                    StrConcat { a, b, .. }
-                    | Add { a, b, .. }
-                    | Sub { a, b, .. }
-                    | Mul { a, b, .. }
-                    | Div { a, b, .. }
-                    | Rem { a, b, .. }
-                    | And { a, b, .. }
-                    | Or { a, b, .. }
-                    | BitAnd { a, b, .. }
-                    | BitOr { a, b, .. }
-                    | BitXor { a, b, .. }
-                    | Shl { a, b, .. }
-                    | Shr { a, b, .. }
-                    | Eq { a, b, .. }
-                    | Ne { a, b, .. }
-                    | Lt { a, b, .. }
-                    | Le { a, b, .. }
-                    | Gt { a, b, .. }
-                    | Ge { a, b, .. } => {
-                        mark_use(a)?;
-                        mark_use(b)?;
-                    }
-                    ArrayGet { arr, idx, .. } | LoadElemAddr { arr, idx, .. } => {
-                        mark_use(arr)?;
-                        mark_use(idx)?;
-                    }
-                    FieldSet { obj, val, name_idx, .. } => {
-                        if (name_idx as usize) >= strs.len() {
-                            return None;
-                        }
-                        mark_use(obj)?;
-                        mark_use(val)?;
-                    }
-                    StructCopy { dst, src, .. } | StructCopyDynamic { dst, src } => {
-                        mark_use(dst)?;
-                        mark_use(src)?;
-                        pinned[dst as usize] = true;
-                    }
-                    StructFieldSetPrim { base, val, site } => {
-                        if (site as usize) >= aux_sites.len() {
-                            return None;
-                        }
-                        mark_use(base)?;
-                        mark_use(val)?;
-                    }
-                    ArraySet { arr, idx, val } => {
-                        mark_use(arr)?;
-                        mark_use(idx)?;
-                        mark_use(val)?;
-                    }
-                    Call { site, .. } => {
-                        let cs = call_sites.get(site as usize)?;
-                        for &r in unsafe { cs.args.as_slice() } {
-                            mark_use(r)?;
-                        }
-                    }
-                    VCall { obj, site, .. } => {
-                        mark_use(obj)?;
-                        let vs = vcall_sites.get(site as usize)?;
-                        for &r in unsafe { vs.args.as_slice() } {
-                            mark_use(r)?;
-                        }
-                    }
-                    Builtin { site, .. } => {
-                        let IrAuxSite::Builtin { args, .. } = *aux_sites.get(site as usize)? else {
-                            return None;
-                        };
-                        for &r in unsafe { args.as_slice() } {
-                            mark_use(r)?;
-                        }
-                    }
-                    CallNative { site, .. } => {
-                        let IrAuxSite::CallNative { args, .. } = *aux_sites.get(site as usize)?
-                        else {
-                            return None;
-                        };
-                        for &r in unsafe { args.as_slice() } {
-                            mark_use(r)?;
-                        }
-                    }
-                    MkClos { site, .. } => {
-                        let IrAuxSite::MkClos { captures, .. } = *aux_sites.get(site as usize)?
-                        else {
-                            return None;
-                        };
-                        for &r in unsafe { captures.as_slice() } {
-                            mark_use(r)?;
-                        }
-                    }
-                    CallIndirect { callee, site, .. } => {
-                        mark_use(callee)?;
-                        let IrAuxSite::CallIndirect { args, .. } = *aux_sites.get(site as usize)?
-                        else {
-                            return None;
-                        };
-                        for &r in unsafe { args.as_slice() } {
-                            mark_use(r)?;
-                        }
-                    }
-                    ArrayNewLit { site, .. } => {
-                        let IrAuxSite::ArrayNewLit { elems, .. } = *aux_sites.get(site as usize)?
-                        else {
-                            return None;
-                        };
-                        for &r in unsafe { elems.as_slice() } {
-                            mark_use(r)?;
-                        }
-                    }
-                    ObjNew { site, .. } => {
-                        let IrAuxSite::ObjNew { args, .. } = *aux_sites.get(site as usize)? else {
-                            return None;
-                        };
-                        for &r in unsafe { args.as_slice() } {
-                            mark_use(r)?;
-                        }
-                    }
-                    CallNativeVtable { obj, site, .. } => {
-                        mark_use(obj)?;
-                        let IrAuxSite::CallNativeVtable { args, .. } =
-                            *aux_sites.get(site as usize)?
-                        else {
-                            return None;
-                        };
-                        for &r in unsafe { args.as_slice() } {
-                            mark_use(r)?;
-                        }
-                    }
-                }
-            }
-
-            match blk.terminator {
-                IrTerm::RetVoid => {}
-                IrTerm::RetVal { reg } | IrTerm::Throw { reg, .. } => mark_use(reg)?,
-                IrTerm::Br { target } => {
-                    if target == u32::MAX || (target as usize) >= blocks.len() {
-                        return None;
-                    }
-                }
-                IrTerm::BrCond {
-                    cond,
-                    true_target,
-                    false_target,
-                } => {
-                    mark_use(cond)?;
-                    if true_target == u32::MAX
-                        || false_target == u32::MAX
-                        || (true_target as usize) >= blocks.len()
-                        || (false_target as usize) >= blocks.len()
-                    {
-                        return None;
-                    }
-                }
-            }
-        }
-
-        Some(Self { defs, uses, pinned })
-    }
-}
+use super::analysis::IrAnalysis;
+use super::lower::lower_body_insn;
 
 #[inline]
 fn as_int_const(insn: &IrInsn) -> Option<(u32, i64)> {
@@ -326,7 +27,7 @@ fn may_suspend_or_call(insn: &IrInsn) -> bool {
 }
 
 #[inline]
-fn pow2_shift(val: i64) -> Option<u8> {
+pub(super) fn pow2_shift(val: i64) -> Option<u8> {
     if val >= 2 && (val & (val - 1)) == 0 {
         let shift = val.trailing_zeros() as u8;
         (shift >= 1 && shift < 63).then_some(shift)
@@ -336,12 +37,12 @@ fn pow2_shift(val: i64) -> Option<u8> {
 }
 
 #[inline(always)]
-fn is_int_reg(types: &[IrType], r: u32) -> bool {
+pub(super) fn is_int_reg(types: &[IrType], r: u32) -> bool {
     types.get(r as usize).copied().is_some_and(IrType::is_integer)
 }
 
 #[inline(always)]
-fn encode_add_flags(types: &[IrType], a: u32, b: u32, imm_is_lhs: bool) -> u8 {
+pub(super) fn encode_add_flags(types: &[IrType], a: u32, b: u32, imm_is_lhs: bool) -> u8 {
     u8::from(reg_is_u64(types, a))
         | (u8::from(reg_is_u64(types, b)) << 1)
         | if imm_is_lhs { ADD_FLAG_IMM_LHS } else { 0 }
@@ -1072,8 +773,16 @@ impl Program {
                     continue;
                 }
 
-                // Fuse adjacent `t = i32_arr[idx]; dst = acc + t` when `t` has a single dead use.
                 if ii + 1 < body_end {
+                    if let Some((op, temp, dst)) = load_add(insn, &body[ii + 1], types, &analysis) {
+                        for r in [temp, dst] {
+                            block_consts[r] = None;
+                            elidable_slot[r] = None;
+                        }
+                        push_op!(op, (b_u16, ii as u16));
+                        ii += 2;
+                        continue;
+                    }
                     if let IrInsn::ArrayGet {
                         dst: t,
                         arr,
@@ -1081,45 +790,6 @@ impl Program {
                         erased: 0,
                     } = *insn
                     {
-                        if types.get(t as usize).copied() == Some(IrType::I32)
-                            && !analysis.pinned[t as usize]
-                            && analysis.defs[t as usize] == 1
-                            && analysis.uses[t as usize] == 1
-                        {
-                            if let IrInsn::Add { dst: d, a, b } = body[ii + 1] {
-                                if is_int_reg(types, d)
-                                    && is_int_reg(types, a)
-                                    && is_int_reg(types, b)
-                                    && !reg_is_u64(types, a)
-                                    && !reg_is_u64(types, b)
-                                {
-                                    let acc = if a == t && b != t {
-                                        Some(b)
-                                    } else if b == t && a != t {
-                                        Some(a)
-                                    } else {
-                                        None
-                                    };
-                                    if let Some(acc) = acc {
-                                        block_consts[t as usize] = None;
-                                        elidable_slot[t as usize] = None;
-                                        block_consts[d as usize] = None;
-                                        elidable_slot[d as usize] = None;
-                                        push_op!(
-                                            BcOp::ArrayGetI32AddI64 {
-                                                dst: d as u16,
-                                                acc: acc as u16,
-                                                arr: arr as u16,
-                                                idx: idx as u16,
-                                            },
-                                            (b_u16, ii as u16)
-                                        );
-                                        ii += 2;
-                                        continue;
-                                    }
-                                }
-                            }
-                        }
                         if t < ir.max_reg
                             && arr < ir.max_reg
                             && idx < ir.max_reg
@@ -2050,7 +1720,42 @@ impl Program {
                         push_op!(BcOp::RetVoid, (b_u16, b_len as u16));
                     }
                     IrTerm::RetVal { reg } => {
-                        push_op!(BcOp::RetVal { reg: reg as u16 }, (b_u16, b_len as u16));
+                        // Only fuse a plain final call. An array-argument or
+                        // conversion fold already owns a span of source instructions.
+                        let tail = if ir.exceptions_len == 0 && code.len() > block_code_start {
+                            match code.last().copied() {
+                                Some(BcOp::Call {
+                                    dst,
+                                    site,
+                                    block,
+                                    ii,
+                                }) if block == b_u16
+                                    && u32::from(dst) == reg
+                                    && !analysis.pinned[usize::from(dst)]
+                                    && usize::from(ii) + 1 == b_len
+                                    && !fused_array_arg_calls
+                                        .last()
+                                        .is_some_and(|a| a.0 == usize::from(site))
+                                    && locs.last() == Some(&(block, ii))
+                                    && matches!(body.last(), Some(IrInsn::Call { dst, .. }) if *dst == reg) =>
+                                {
+                                    Some(BcOp::CallRet {
+                                        dst,
+                                        site,
+                                        block,
+                                        ii,
+                                    })
+                                }
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        };
+                        if let Some(op) = tail {
+                            *code.last_mut()? = op;
+                        } else {
+                            push_op!(BcOp::RetVal { reg: reg as u16 }, (b_u16, b_len as u16));
+                        }
                     }
                     IrTerm::Br { target } => {
                         let tgt = target as usize;
@@ -2264,481 +1969,56 @@ impl Program {
     }
 }
 
-/// Lower one body instruction, returning `(BcOp, absorbed_const_reg)`.
-/// `absorbed_const_reg` is `Some(r)` iff `r` was embedded directly as an immediate
-/// and is never read from `regs[r]` on either fast or cold paths.
-fn lower_body_insn(
-    insn: &IrInsn,
+fn load_add(
+    load: &IrInsn,
+    add: &IrInsn,
     types: &[IrType],
-    strs: &[z42_abi::types::AbiStr],
-    known_consts: &[Option<i64>],
-    block: u16,
-    ii: u16,
-    abs_insn: u32,
-) -> (BcOp, Option<u32>) {
-    use IrInsn::*;
-    let is_f64_pair = |a: u32, b: u32| {
-        matches!(types.get(a as usize), Some(IrType::F64 | IrType::F32))
-            && matches!(types.get(b as usize), Some(IrType::F64 | IrType::F32))
+    analysis: &IrAnalysis,
+) -> Option<(BcOp, usize, usize)> {
+    let IrInsn::Add { dst, a, b } = *add else {
+        return None;
     };
-    let is_int_pair = |a: u32, b: u32| is_int_reg(types, a) && is_int_reg(types, b);
-
-    let op = match *insn {
-        ConstI32 { dst, val } => BcOp::ConstI64 {
-            dst: dst as u16,
-            val: i64::from(val),
-        },
-        ConstI64 { dst, val } => BcOp::ConstI64 {
-            dst: dst as u16,
-            val,
-        },
-        ConstF64 { dst, val } => BcOp::ConstF64 {
-            dst: dst as u16,
-            bits: val.to_bits(),
-        },
-        ConstBool { dst, val } => BcOp::ConstTag {
-            tag: value_tag::BOOL,
-            dst: dst as u16,
-            payload: u64::from(val != 0),
-        },
-        ConstChar { dst, val } => {
-            let ch = char::from_u32(val).unwrap_or('\0');
-            BcOp::ConstTag {
-                tag: value_tag::CHAR,
-                dst: dst as u16,
-                payload: ch as u32 as u64,
-            }
-        }
-        ConstNull { dst } => BcOp::ConstTag {
-            tag: value_tag::NULL,
-            dst: dst as u16,
-            payload: 0,
-        },
-        Copy { dst, src } => BcOp::Copy {
-            dst: dst as u16,
-            src: src as u16,
-        },
-
-        Add { dst, a, b } => {
-            if is_f64_pair(a, b) {
-                return (
-                    BcOp::BinF64 {
-                        kind: FloatBinKind::Add,
-                        dst: dst as u16,
-                        a: a as u16,
-                        b: b as u16,
-                    },
-                    None,
-                );
-            }
-            if matches!(types.get(dst as usize), Some(IrType::Str))
-                || matches!(types.get(a as usize), Some(IrType::Str))
-                || matches!(types.get(b as usize), Some(IrType::Str))
-            {
-                return (
-                    BcOp::ExecIr {
-                        block,
-                        ii,
-                        abs_insn,
-                    },
-                    None,
-                );
-            }
-            if a != b && is_int_pair(a, b) {
-                if let Some(imm) = known_consts[b as usize].and_then(|v| i32::try_from(v).ok()) {
-                    return (
-                        BcOp::AddImm {
-                            add_flags: encode_add_flags(types, a, b, false),
-                            dst: dst as u16,
-                            src: a as u16,
-                            imm,
-                        },
-                        Some(b),
-                    );
-                }
-                if let Some(imm) = known_consts[a as usize].and_then(|v| i32::try_from(v).ok()) {
-                    return (
-                        BcOp::AddImm {
-                            add_flags: encode_add_flags(types, a, b, true),
-                            dst: dst as u16,
-                            src: b as u16,
-                            imm,
-                        },
-                        Some(a),
-                    );
-                }
-            }
-            BcOp::AddI64 {
-                dst: dst as u16,
-                a: a as u16,
-                b: b as u16,
-            }
-        }
-        Sub { dst, a, b } => {
-            if is_f64_pair(a, b) {
-                return (
-                    BcOp::BinF64 {
-                        kind: FloatBinKind::Sub,
-                        dst: dst as u16,
-                        a: a as u16,
-                        b: b as u16,
-                    },
-                    None,
-                );
-            }
-            if a != b && is_int_pair(a, b) {
-                if let Some(imm) = known_consts[b as usize].and_then(|v| i32::try_from(v).ok()) {
-                    return (
-                        BcOp::SubImm {
-                            any_u64: u8::from(pair_u64(types, a, b)),
-                            dst: dst as u16,
-                            src: a as u16,
-                            imm,
-                        },
-                        Some(b),
-                    );
-                }
-            }
-            BcOp::SubI64 {
-                dst: dst as u16,
-                a: a as u16,
-                b: b as u16,
-            }
-        }
-        Mul { dst, a, b } => {
-            if is_f64_pair(a, b) {
-                return (
-                    BcOp::BinF64 {
-                        kind: FloatBinKind::Mul,
-                        dst: dst as u16,
-                        a: a as u16,
-                        b: b as u16,
-                    },
-                    None,
-                );
-            }
-            BcOp::MulI64 {
-                dst: dst as u16,
-                a: a as u16,
-                b: b as u16,
-            }
-        }
-        Div { dst, a, b } => {
-            if is_f64_pair(a, b) {
-                return (
-                    BcOp::BinF64 {
-                        kind: FloatBinKind::Div,
-                        dst: dst as u16,
-                        a: a as u16,
-                        b: b as u16,
-                    },
-                    None,
-                );
-            }
-            let unsigned = pair_u64(types, a, b);
-            if !unsigned && a != b && is_int_pair(a, b) {
-                if let Some(shift) = known_consts[b as usize].and_then(pow2_shift) {
-                    return (
-                        BcOp::DivPow2I64 {
-                            shift,
-                            dst: dst as u16,
-                            src: a as u16,
-                        },
-                        Some(b),
-                    );
-                }
-            }
-            BcOp::BinI64 {
-                kind: if unsigned { BinKind::DivU } else { BinKind::Div },
-                dst: dst as u16,
-                a: a as u16,
-                b: b as u16,
-            }
-        }
-        Rem { dst, a, b } => {
-            if is_f64_pair(a, b) {
-                return (
-                    BcOp::BinF64 {
-                        kind: FloatBinKind::Rem,
-                        dst: dst as u16,
-                        a: a as u16,
-                        b: b as u16,
-                    },
-                    None,
-                );
-            }
-            BcOp::BinI64 {
-                kind: if pair_u64(types, a, b) {
-                    BinKind::RemU
-                } else {
-                    BinKind::Rem
-                },
-                dst: dst as u16,
-                a: a as u16,
-                b: b as u16,
-            }
-        }
-        BitAnd { dst, a, b } => {
-            if a != b && is_int_pair(a, b) {
-                if let Some(imm) = known_consts[b as usize].and_then(|v| i32::try_from(v).ok()) {
-                    return (
-                        BcOp::BitAndImm {
-                            dst: dst as u16,
-                            src: a as u16,
-                            imm,
-                        },
-                        Some(b),
-                    );
-                }
-                if let Some(imm) = known_consts[a as usize].and_then(|v| i32::try_from(v).ok()) {
-                    return (
-                        BcOp::BitAndImm {
-                            dst: dst as u16,
-                            src: b as u16,
-                            imm,
-                        },
-                        Some(a),
-                    );
-                }
-            }
-            BcOp::BinI64 {
-                kind: BinKind::BitAnd,
-                dst: dst as u16,
-                a: a as u16,
-                b: b as u16,
-            }
-        }
-        BitOr { dst, a, b } => BcOp::BinI64 {
-            kind: BinKind::BitOr,
-            dst: dst as u16,
-            a: a as u16,
-            b: b as u16,
-        },
-        BitXor { dst, a, b } => BcOp::BinI64 {
-            kind: BinKind::BitXor,
-            dst: dst as u16,
-            a: a as u16,
-            b: b as u16,
-        },
-        Shl { dst, a, b } => BcOp::BinI64 {
-            kind: BinKind::Shl,
-            dst: dst as u16,
-            a: a as u16,
-            b: b as u16,
-        },
-        Shr { dst, a, b } => BcOp::BinI64 {
-            kind: if reg_is_u64(types, a) {
-                BinKind::ShrU
-            } else {
-                BinKind::Shr
-            },
-            dst: dst as u16,
-            a: a as u16,
-            b: b as u16,
-        },
-        Neg { dst, src } => BcOp::Unary {
-            kind: UnaryKind::Neg,
-            dst: dst as u16,
-            src: src as u16,
-        },
-        Not { dst, src } => BcOp::Unary {
-            kind: UnaryKind::Not,
-            dst: dst as u16,
-            src: src as u16,
-        },
-        BitNot { dst, src } => BcOp::Unary {
-            kind: UnaryKind::BitNot,
-            dst: dst as u16,
-            src: src as u16,
-        },
-
-        Eq { dst, a, b }
-        | Ne { dst, a, b }
-        | Lt { dst, a, b }
-        | Le { dst, a, b }
-        | Gt { dst, a, b }
-        | Ge { dst, a, b } => {
-            let op = match *insn {
-                Eq { .. } => CmpOp::Eq,
-                Ne { .. } => CmpOp::Ne,
-                Lt { .. } => CmpOp::Lt,
-                Le { .. } => CmpOp::Le,
-                Gt { .. } => CmpOp::Gt,
-                Ge { .. } => CmpOp::Ge,
-                _ => unreachable!(),
-            };
-            let unsigned = pair_u64(types, a, b);
-            if is_int_pair(a, b) {
-                BcOp::BinI64 {
-                    kind: BinKind::from_cmp(op, unsigned),
-                    dst: dst as u16,
-                    a: a as u16,
-                    b: b as u16,
-                }
-            } else {
-                BcOp::CmpAny {
-                    op_flags: encode_cmp_op(op) | if unsigned { CMP_UNSIGNED } else { 0 },
-                    dst: dst as u16,
-                    a: a as u16,
-                    b: b as u16,
-                }
-            }
-        }
-        Convert { dst, src, to_tag }
-            if matches!(
-                to_tag,
-                type_tag::I8
-                    | type_tag::I16
-                    | type_tag::I32
-                    | type_tag::I64
-                    | type_tag::U8
-                    | type_tag::U16
-                    | type_tag::U32
-                    | type_tag::U64
-                    | type_tag::F32
-                    | type_tag::F64
-            ) =>
-        {
-            BcOp::ConvertPrim {
-                to_tag,
-                dst: dst as u16,
-                src: src as u16,
-            }
-        }
-
-        ArrayGet {
+    let t = match *load {
+        IrInsn::ArrayGet { dst, erased: 0, .. } | IrInsn::FieldGet { dst, .. } => dst,
+        _ => return None,
+    };
+    if a == b
+        || (a != t && b != t)
+        || analysis.pinned[t as usize]
+        || analysis.defs[t as usize] != 1
+        || analysis.uses[t as usize] != 1
+        || !is_int_reg(types, dst)
+        || !is_int_reg(types, a)
+        || !is_int_reg(types, b)
+        || reg_is_u64(types, a)
+        || reg_is_u64(types, b)
+    {
+        return None;
+    }
+    let acc = if a == t { b as u16 } else { a as u16 };
+    let dst = dst as u16;
+    let op = match (*load, types.get(t as usize)?) {
+        (IrInsn::ArrayGet { arr, idx, .. }, IrType::I32) => BcOp::ArrayGetI32AddI64 {
             dst,
-            arr,
-            idx,
-            erased,
-        } => {
-            if erased == 0 {
-                match types.get(dst as usize).copied().unwrap_or(IrType::Unknown) {
-                    IrType::I32 => BcOp::ArrayGetI32 {
-                        dst: dst as u16,
-                        arr: arr as u16,
-                        idx: idx as u16,
-                    },
-                    IrType::I64 | IrType::U64 => BcOp::ArrayGetI64 {
-                        dst: dst as u16,
-                        arr: arr as u16,
-                        idx: idx as u16,
-                    },
-                    IrType::F64 => BcOp::ArrayGetF64 {
-                        dst: dst as u16,
-                        arr: arr as u16,
-                        idx: idx as u16,
-                    },
-                    IrType::Ref | IrType::Str => BcOp::ArrayGetRef {
-                        dst: dst as u16,
-                        arr: arr as u16,
-                        idx: idx as u16,
-                    },
-                    _ => BcOp::ArrayGetGeneric {
-                        dst: dst as u16,
-                        arr: arr as u16,
-                        idx: idx as u16,
-                    },
-                }
-            } else {
-                BcOp::ArrayGetGeneric {
-                    dst: dst as u16,
-                    arr: arr as u16,
-                    idx: idx as u16,
-                }
-            }
-        }
-        ArraySet { arr, idx, val } => {
-            if matches!(types.get(val as usize), Some(IrType::I32)) {
-                BcOp::ArraySetI32 {
-                    arr: arr as u16,
-                    idx: idx as u16,
-                    val: val as u16,
-                }
-            } else {
-                BcOp::ArraySetGeneric {
-                    arr: arr as u16,
-                    idx: idx as u16,
-                    val: val as u16,
-                }
-            }
-        }
-        ArrayLen { dst, arr } => BcOp::ArrayLen {
-            dst: dst as u16,
+            acc,
             arr: arr as u16,
+            idx: idx as u16,
         },
-        FieldGet {
+        (IrInsn::ArrayGet { arr, idx, .. }, IrType::I64) => BcOp::ArrayGetI64Add {
             dst,
-            obj,
-            ic_ptr,
-            name_idx,
-        } => {
-            let fname = unsafe { strs[name_idx as usize].as_str() };
-            let is_len = u8::from(matches!(fname, "Length" | "Count"));
-            BcOp::FieldGet {
-                is_len_name: is_len,
-                dst: dst as u16,
+            acc,
+            arr: arr as u16,
+            idx: idx as u16,
+        },
+        (IrInsn::FieldGet { obj, ic_ptr, .. }, IrType::I32 | IrType::I64) if !ic_ptr.is_null() => {
+            BcOp::FieldGetAdd {
+                dst,
+                acc,
                 obj: obj as u16,
                 ic_ptr,
             }
         }
-        FieldSet {
-            obj, val, ic_ptr, ..
-        } => BcOp::FieldSet {
-            obj: obj as u16,
-            val: val as u16,
-            ic_ptr,
-        },
-        StaticGet { dst, .. } => BcOp::StaticGet {
-            dst: dst as u16,
-            abs_insn,
-        },
-        StaticSet { val, .. } => BcOp::StaticSet {
-            val: val as u16,
-            abs_insn,
-        },
-        ConstStr { dst, idx } => BcOp::ConstStr {
-            dst: dst as u16,
-            idx,
-        },
-        Call { dst, site } => {
-            if let Ok(site_u16) = u16::try_from(site) {
-                BcOp::Call {
-                    dst: dst as u16,
-                    site: site_u16,
-                    block,
-                    ii,
-                }
-            } else {
-                BcOp::ExecIr {
-                    block,
-                    ii,
-                    abs_insn,
-                }
-            }
-        }
-        VCall { dst, obj, site } => {
-            if let Ok(site_u16) = u16::try_from(site) {
-                BcOp::VCall {
-                    dst: dst as u16,
-                    obj: obj as u16,
-                    site: site_u16,
-                    block,
-                    ii,
-                }
-            } else {
-                BcOp::ExecIr {
-                    block,
-                    ii,
-                    abs_insn,
-                }
-            }
-        }
-        _ => BcOp::ExecIr {
-            block,
-            ii,
-            abs_insn,
-        },
+        _ => return None,
     };
-    (op, None)
+    Some((op, t as usize, usize::from(dst)))
 }

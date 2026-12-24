@@ -4,8 +4,9 @@
 // 指令级编码 = spec-derived hex（DBUG 阻塞使 C# 全文件 golden 限于 empty；端到端正确性由 xtask e2e 验证）。
 namespace Z42cSemanticsZbcTests;
 
+using Z42.Package;
 using Z42.IR;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 using Z42.Emission;
 using Std.Harness;
 
@@ -51,12 +52,12 @@ void test_zbc_instr_compare_and_binary() {
     var pool = new ZbcStringPool();
     // eq %2(bool), %0, %1 → op 0x30 + dst 02 + a 00 + b 01
     var w1 = new ByteWriter();
-    ZbcInstr.WriteInstr(w1, new EqInstr(new TypedReg(2, IrType.Bool), new TypedReg(0, IrType.I32), new TypedReg(1, IrType.I32)),
+    ZbcInstructionWriter.WriteInstr(w1, new EqInstr(new TypedReg(2, IrType.Bool), new TypedReg(0, IrType.I32), new TypedReg(1, IrType.I32)),
                         pool, new int[1], _emptyAlloc());
     Assert.Equal("30020001", w1.ToHex());
     // bit_and %2(i32), %0, %1 → op 0x19 + dst 02 + a 00 + b 01
     var w2 = new ByteWriter();
-    ZbcInstr.WriteInstr(w2, new BitAndInstr(new TypedReg(2, IrType.I32), new TypedReg(0, IrType.I32), new TypedReg(1, IrType.I32)),
+    ZbcInstructionWriter.WriteInstr(w2, new BitAndInstr(new TypedReg(2, IrType.I32), new TypedReg(0, IrType.I32), new TypedReg(1, IrType.I32)),
                         pool, new int[1], _emptyAlloc());
     Assert.Equal("19020001", w2.ToHex());
 }
@@ -77,12 +78,12 @@ void test_zbc_instr_unary_and_throw() {
     var pool = new ZbcStringPool();
     // neg %1(i32), %0 → op 0x15 + dst 01 + src 00
     var w1 = new ByteWriter();
-    ZbcInstr.WriteInstr(w1, new NegInstr(new TypedReg(1, IrType.I32), new TypedReg(0, IrType.I32)),
+    ZbcInstructionWriter.WriteInstr(w1, new NegInstr(new TypedReg(1, IrType.I32), new TypedReg(0, IrType.I32)),
                         pool, new int[1], _emptyAlloc());
     Assert.Equal("150100", w1.ToHex());
     // throw %3(ref) → op 0x44 + reg 03
     var w2 = new ByteWriter();
-    ZbcInstr.WriteTerm(w2, new ThrowTerm(new TypedReg(3, IrType.Ref)), new string[0], 0);
+    ZbcInstructionWriter.WriteTerm(w2, new ThrowTerm(new TypedReg(3, IrType.Ref)), new string[0], 0);
     Assert.Equal("4403", w2.ToHex());
 }
 
@@ -96,7 +97,7 @@ void test_zbc_call_token_encoding() {
     fns[0] = "Main"; fns[1] = "Helper";
     var alloc = new TokenAllocator(fns, 2, new string[0], 0);
     var w = new ByteWriter();
-    ZbcInstr.WriteInstr(w, new CallInstr(new TypedReg(0, IrType.I32), "Helper", new TypedReg[0], 0),
+    ZbcInstructionWriter.WriteInstr(w, new CallInstr(new TypedReg(0, IrType.I32), "Helper", new TypedReg[0], 0),
                         pool, new int[1], alloc);
     Assert.Equal("50000300", w.ToHex());
 }
@@ -107,7 +108,7 @@ void test_zbc_field_get_encoding() {
     var pool = new ZbcStringPool();
     pool.Intern("v");
     var w = new ByteWriter();
-    ZbcInstr.WriteInstr(w, new FieldGetInstr(new TypedReg(1, IrType.I32), new TypedReg(0, IrType.Ref), "v"),
+    ZbcInstructionWriter.WriteInstr(w, new FieldGetInstr(new TypedReg(1, IrType.I32), new TypedReg(0, IrType.Ref), "v"),
                         pool, new int[1], _emptyAlloc());
     Assert.Equal("60010000", w.ToHex());
 }
@@ -124,7 +125,7 @@ void test_zbc_objnew_ctorless_import_token() {
     cls[0] = "Counter";
     var alloc = new TokenAllocator(new string[0], 0, cls, 1);
     var w = new ByteWriter();
-    ZbcInstr.WriteInstr(w, new ObjNewInstr(new TypedReg(0, IrType.Ref), "Counter", "Counter.Counter",
+    ZbcInstructionWriter.WriteInstr(w, new ObjNewInstr(new TypedReg(0, IrType.Ref), "Counter", "Counter.Counter",
                         new string[0], 0, new TypedReg[0], 0), pool, new int[1], alloc);
     Assert.Equal("70000104000000", w.ToHex());
 }
@@ -134,12 +135,12 @@ void test_zbc_const_f64_encoding() {
     // const.f64 1.5 → op 0x01 + dst 00 + IEEE754 bits LE（1.5 = 0x3FF8000000000000）
     var pool = new ZbcStringPool();
     var w = new ByteWriter();
-    ZbcInstr.WriteInstr(w, new ConstF64Instr(new TypedReg(0, IrType.F64), "1.5"),
+    ZbcInstructionWriter.WriteInstr(w, new ConstF64Instr(new TypedReg(0, IrType.F64), "1.5"),
                         pool, new int[1], _emptyAlloc());
     Assert.Equal("0100000000000000f83f", w.ToHex());
     // 后缀剥离：1.5f → dst 01 + 同一 8 字节 bits（类型存于 REGT）
     var w2 = new ByteWriter();
-    ZbcInstr.WriteInstr(w2, new ConstF64Instr(new TypedReg(1, IrType.F32), "1.5f"),
+    ZbcInstructionWriter.WriteInstr(w2, new ConstF64Instr(new TypedReg(1, IrType.F32), "1.5f"),
                         pool, new int[1], _emptyAlloc());
     Assert.Equal("0101000000000000f83f", w2.ToHex());
 }

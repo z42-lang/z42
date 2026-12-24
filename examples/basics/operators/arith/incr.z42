@@ -12,5 +12,11 @@ void Main() {
 
     Console.WriteLine(n++);  // 后缀：先给出旧值，再加
     Console.WriteLine(n);
+
+    byte b = 255;
+    Console.WriteLine(b + 1);
+    int old = b++;
+    Console.WriteLine(old);
+    Console.WriteLine((int)b);
     // ANCHOR_END: code
 }

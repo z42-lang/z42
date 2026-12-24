@@ -19,10 +19,10 @@ public static class ExportedTypeExtractor {
 
     // 全包自由函数版（PS-1 镜像 C#：sem.Funcs 含兄弟合并 → 每模块 TSIG functions 全包泄漏；
     // classes 有 imported/intra 过滤故不重复——字节实证 13B/条）。
-    public static ExportedModuleZ ExtractP(CompilationUnit cu, SymbolTable symbols, string ns,
-                                           ExportedFuncZ[] allFuncs, int allFuncCount) {
-        ExportedModuleZ em = ExportedTypeExtractor.Extract(cu, symbols, ns, null);
-        return new ExportedModuleZ(em.Namespace,
+    public static ExportedModule ExtractP(CompilationUnit cu, SymbolTable symbols, string ns,
+                                           ExportedFunc[] allFuncs, int allFuncCount) {
+        ExportedModule em = ExportedTypeExtractor.Extract(cu, symbols, ns, null);
+        return new ExportedModule(em.Namespace,
             em.Classes, em.ClassCount,
             em.Interfaces, em.InterfaceCount,
             em.Enums, em.EnumCount,
@@ -31,11 +31,11 @@ public static class ExportedTypeExtractor {
     }
 
     // 带全包 classMap 的版本（G18 部分修复：同包跨文件 base 类构造器继承）。
-    public static ExportedModuleZ ExtractP(CompilationUnit cu, SymbolTable symbols, string ns,
-                                           ExportedFuncZ[] allFuncs, int allFuncCount, StrMap pkgClassMap) {
+    public static ExportedModule ExtractP(CompilationUnit cu, SymbolTable symbols, string ns,
+                                           ExportedFunc[] allFuncs, int allFuncCount, StrMap pkgClassMap) {
         // F3：skipFuncs=true —— 本文件函数会被 allFuncs 覆盖，跳过每文件函数抽取。
-        ExportedModuleZ em = ExportedTypeExtractor._extractCore(cu, symbols, ns, pkgClassMap, true);
-        ExportedModuleZ r = new ExportedModuleZ(em.Namespace,
+        ExportedModule em = ExportedTypeExtractor._extractCore(cu, symbols, ns, pkgClassMap, true);
+        ExportedModule r = new ExportedModule(em.Namespace,
             em.Classes, em.ClassCount,
             em.Interfaces, em.InterfaceCount,
             em.Enums, em.EnumCount,
@@ -45,19 +45,19 @@ public static class ExportedTypeExtractor {
         return r;
     }
 
-    public static ExportedModuleZ Extract(CompilationUnit cu, SymbolTable symbols, string ns) {
+    public static ExportedModule Extract(CompilationUnit cu, SymbolTable symbols, string ns) {
         return ExportedTypeExtractor.Extract(cu, symbols, ns, null);
     }
 
-    public static ExportedModuleZ Extract(CompilationUnit cu, SymbolTable symbols, string ns, StrMap pkgClassMap) {
+    public static ExportedModule Extract(CompilationUnit cu, SymbolTable symbols, string ns, StrMap pkgClassMap) {
         return ExportedTypeExtractor._extractCore(cu, symbols, ns, pkgClassMap, false);
     }
 
     // F3（pipeline 优化）：仅提取自由函数（不 materialize class/interface/enum/delegate/impl）。
     // BuildPackageCus pass-1 只为聚合全包 allFuncs 而遍历，此前误用全量 Extract 再丢弃 class/etc。
     // 与全量 Extract 的 MethodDecl 分支逐字节等价（_extractFunc 不依赖 ns/pkgClassMap/classNs）。
-    public static ExportedFuncZ[] ExtractFuncs(CompilationUnit cu, SymbolTable symbols) {
-        ExportedFuncZ[] funcs = new ExportedFuncZ[4];
+    public static ExportedFunc[] ExtractFuncs(CompilationUnit cu, SymbolTable symbols) {
+        ExportedFunc[] funcs = new ExportedFunc[4];
         int fc = 0;
         int i = 0;
         while (i < cu.DeclCount) {
@@ -66,7 +66,7 @@ public static class ExportedTypeExtractor {
                 MethodDecl md = d as MethodDecl;
                 if (md.HasBody) {
                     if (fc == funcs.Length) {
-                        ExportedFuncZ[] b = new ExportedFuncZ[funcs.Length * 2];
+                        ExportedFunc[] b = new ExportedFunc[funcs.Length * 2];
                         int k = 0; while (k < fc) { b[k] = funcs[k]; k = k + 1; }
                         funcs = b;
                     }
@@ -76,14 +76,14 @@ public static class ExportedTypeExtractor {
             }
             i = i + 1;
         }
-        ExportedFuncZ[] r = new ExportedFuncZ[fc];
+        ExportedFunc[] r = new ExportedFunc[fc];
         int t = 0; while (t < fc) { r[t] = funcs[t]; t = t + 1; }
         return r;
     }
 
     // skipFuncs：ExtractP 路径下自由函数会被全包 allFuncs 覆盖，故跳过每文件函数抽取（F3）。
     [Suppress("style.fnLinesHard", "80 body lines；拆分见 code-organization.md")]
-    private static ExportedModuleZ _extractCore(CompilationUnit cu, SymbolTable symbols, string ns, StrMap pkgClassMap, bool skipFuncs) {
+    private static ExportedModule _extractCore(CompilationUnit cu, SymbolTable symbols, string ns, StrMap pkgClassMap, bool skipFuncs) {
         // 类 FQN → ClassDecl（本 CU 内；TSIG 继承方法合并走 base 链需祖先 ClassDecl 取自有方法 AST 序+签名）。
         // z42c.syntax/ir 继承均同文件（Expr+子类 / IrInstr+子类）→ per-CU 图足够；跨文件继承待扩展为包级图。G18。
         // arity-mangle 检测（同 SymbolCollector._passClassStubs）：泛型类以 ns.Name$N 键存入 classMap（= `Fqn()`）。
@@ -110,9 +110,9 @@ public static class ExportedTypeExtractor {
         // ── 用户类（CU 声明序）──
         // A5b-2b-3：按本 CU 作用域查类（`_extractClass` 按声明键 GetClass —— 无作用域时撞裸名表赢家）
         SymbolTable scoped = symbols == null ? null : symbols.WithScopeOf(cu);
-        ExportedClassZ[] classes = new ExportedClassZ[4];
+        ExportedClass[] classes = new ExportedClass[4];
         int cc = 0;
-        ExportedFuncZ[] funcs = new ExportedFuncZ[4];
+        ExportedFunc[] funcs = new ExportedFunc[4];
         int fc = 0;
         int i = 0;
         while (i < cu.DeclCount) {
@@ -125,7 +125,7 @@ public static class ExportedTypeExtractor {
                 if ((c.Kind == "class" || c.Kind == "struct")
                     && !(c.Name.IndexOf('+') < 0 && Mod.Has(c.ModFlags, Mod.Private))) {
                     if (cc == classes.Length) {
-                        ExportedClassZ[] b = new ExportedClassZ[classes.Length * 2];
+                        ExportedClass[] b = new ExportedClass[classes.Length * 2];
                         int k = 0; while (k < cc) { b[k] = classes[k]; k = k + 1; }
                         classes = b;
                     }
@@ -136,7 +136,7 @@ public static class ExportedTypeExtractor {
                 MethodDecl md = d as MethodDecl;
                 if (md.HasBody) {
                     if (fc == funcs.Length) {
-                        ExportedFuncZ[] b = new ExportedFuncZ[funcs.Length * 2];
+                        ExportedFunc[] b = new ExportedFunc[funcs.Length * 2];
                         int k = 0; while (k < fc) { b[k] = funcs[k]; k = k + 1; }
                         funcs = b;
                     }
@@ -147,7 +147,7 @@ public static class ExportedTypeExtractor {
             i = i + 1;
         }
         // 本地接口（声明序）+ 内建接口（C# sem.Interfaces 插入序：内建先注入、本地后注册——校准制）
-        ExportedInterfaceZ[] localIfs = new ExportedInterfaceZ[4];
+        ExportedInterface[] localIfs = new ExportedInterface[4];
         int lic = 0;
         i = 0;
         while (i < cu.DeclCount) {
@@ -156,7 +156,7 @@ public static class ExportedTypeExtractor {
                 ClassDecl c2 = d2 as ClassDecl;
                 if (c2.Kind == "interface" && !(c2.Name.IndexOf('+') < 0 && Mod.Has(c2.ModFlags, Mod.Private))) {   // access-top-scope：顶层 private 接口不导出（同类）
                     if (lic == localIfs.Length) {
-                        ExportedInterfaceZ[] b2 = new ExportedInterfaceZ[localIfs.Length * 2];
+                        ExportedInterface[] b2 = new ExportedInterface[localIfs.Length * 2];
                         int k2 = 0; while (k2 < lic) { b2[k2] = localIfs[k2]; k2 = k2 + 1; }
                         localIfs = b2;
                     }
@@ -169,7 +169,7 @@ public static class ExportedTypeExtractor {
         // enforce-fqn-name-identity 阶段 1：**只导出本地真实声明的接口**。
         //
         // 🔴 此前这里把 `BuiltinTypeDefs._builtinInterfaces()` 的 11 个接口**无条件**塞进
-        // 每一个 `ExportedModuleZ`，而模块的 `Namespace` 就是该 CU 的 ns ⇒ 同一个 `IEquatable`
+        // 每一个 `ExportedModule`，而模块的 `Namespace` 就是该 CU 的 ns ⇒ 同一个 `IEquatable`
         // 以 `Std.IEquatable`（真）+ `Std.Collections.IEquatable` / `Std.IO.IEquatable` / …
         // （幻影）多份存在；导入侧裸名键无守卫 last-wins ⇒ 短名 → FQN 的归一**不是稳定函数**。
         // 那正是「歧义就报错」落不了地的直接障碍（11 个协议名天生"多 ns 声明"）。
@@ -178,16 +178,16 @@ public static class ExportedTypeExtractor {
         // 一份**全局**列表，移植时按**每模块**复制了一份，没人注意到「模块是带 ns 的」。
         // 10/11 个在 `z42.core/src/Protocols/` 有真声明（`ISubscription` 在 `Delegates/`），
         // 本地声明本来就会经 `localIfs` 导出 ⇒ 内建那份是纯重复。
-        ExportedInterfaceZ[] allIfs = localIfs;
+        ExportedInterface[] allIfs = localIfs;
         int allIfCount = lic;
-        ExportedModuleZ emr = new ExportedModuleZ(ns,
+        ExportedModule emr = new ExportedModule(ns,
             classes, cc,
             allIfs, allIfCount,
             BuiltinTypeDefs._builtinEnums(), 1,
             funcs, fc,
             BuiltinTypeDefs._builtinDelegates(), 11);
         // ── impl 块（L3-Impl2 跨 zpkg `impl Trait for Type`；CU 声明序）──
-        ExportedImplZ[] impls = FuncImplExtractor._extractImpls(cu, ns, symbols);
+        ExportedImpl[] impls = FuncImplExtractor._extractImpls(cu, ns, symbols);
         emr.Impls = impls; emr.ImplCount = impls.Length;
         return emr;
     }

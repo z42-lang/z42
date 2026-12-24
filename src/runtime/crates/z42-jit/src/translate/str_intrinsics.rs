@@ -96,7 +96,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             IrStrIntrinsic::CharAt => {
                 let idx_reg = operands[1];
                 let idx = if self.is_promoted(idx_reg) {
-                    self.builder.use_var(Variable::from_u32(idx_reg))
+                    read_promoted(self.builder, idx_reg)
                 } else {
                     let idx_addr = reg_addr(self.builder, self.regs_base, idx_reg);
                     load_payload_i64(self.builder, idx_addr)

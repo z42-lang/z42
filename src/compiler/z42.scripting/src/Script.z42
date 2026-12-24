@@ -15,11 +15,11 @@
 // 改写成 `Vars{N}.v`。依赖已合并的 infer-var-field-types（跨轮 carry 的 var 字段类型正确）。
 namespace Z42.Scripting;
 
+using Z42.Pipeline;
 using Std.IO;
 using Std.Collections;       // List（fix-repl-multi-statement：多段收集）
 using Std.Threading;   // Thread（add-repl-prewarm：Join 后台预热 worker）
 using Z42.Syntax;            // Lexer / TokenKind（_isStatement token 判——前端已是 stdlib）
-using Z42.Build;             // IReplCompiler / ReplCompileResult（编译经门面——sink-repl-compile-facade）
 
 // 分类结果 `ParsedInput` + 分类器 `Classifier` 见 Classifier.z42。
 

@@ -1,0 +1,22 @@
+namespace Z42.IR;
+
+// 基本块：label + 直线指令 + 终结符（显式，无 fall-through）。
+// Instrs/Term 是其他文件的基类（IrInstr/IrTerminator，含 virtual Dump）→ 跨文件引用基类 OK。
+public sealed class IrBlock {
+    public string        Label;
+    public IrInstr[]     Instrs;
+    public int           InstrCount;
+    public IrTerminator  Term;
+    public bool          HasTerm;
+    public IrBlock(string label, IrInstr[] instrs, int instrCount, IrTerminator term, bool hasTerm) {
+        this.Label = label; this.Instrs = instrs; this.InstrCount = instrCount;
+        this.Term = term; this.HasTerm = hasTerm;
+    }
+    public string Dump() {
+        string s = this.Label + ":";
+        int i = 0;
+        while (i < this.InstrCount) { s = s + "\n  " + this.Instrs[i].Dump(); i = i + 1; }
+        if (this.HasTerm) { s = s + "\n  " + this.Term.Dump(); }
+        return s;
+    }
+}

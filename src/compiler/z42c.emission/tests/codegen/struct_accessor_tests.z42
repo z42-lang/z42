@@ -1,0 +1,59 @@
+namespace StructAccessorTests;
+
+using Std.Harness;
+using Z42.Emission;
+using Z42.Optimization;
+
+[Test]
+void computed_accessors_are_direct_calls_on_a_struct_receiver() {
+    string src = "struct Point { public int Raw; "
+        + "public int X { get { return Raw; } set { Raw = value; } } "
+        + "public int Bare(int n) { X = n; return X; } } "
+        + "int F(Point p, int n) { p.X = n; return p.X; }";
+    foreach (string name in new string[] { "F", "Point.Bare" }) {
+        string ir = IrDump.DumpFuncOpt(src, name, Opt.None);
+        Assert.Contains("call @Point.set_X(%0, %1)", ir);
+        Assert.Contains("call @Point.get_X(%0)", ir);
+        Assert.False(ir.Contains("vcall"));
+    }
+}
+
+[Test]
+void auto_properties_still_use_struct_storage() {
+    string src = "struct Point { public int X { get; set; } } "
+        + "int F(Point p, int n) { p.X = n; return p.X; }";
+    string ir = IrDump.DumpFuncOpt(src, "F", Opt.None);
+    Assert.Contains("struct_fset", ir);
+    Assert.Contains("struct_fget", ir);
+    Assert.False(ir.Contains("call @"));
+}
+
+[Test]
+void struct_getter_starts_a_new_path_at_its_return_slot() {
+    string src = "struct Point { public int X; } struct Row { public Point First; public Point Last; } "
+        + "struct Frame { public Row Stored; public Row Current { get { return Stored; } } "
+        + "public int F() { return Current.Last.X; } public int G() { return this.Current.Last.X; } }";
+    foreach (string name in new string[] { "Frame.F", "Frame.G" }) {
+        string ir = IrDump.DumpFuncOpt(src, name, Opt.None);
+        Assert.Contains("%1 = struct_alloc Row", ir);
+        Assert.Contains("call @Frame.get_Current(%0, %1)", ir);
+        Assert.Contains("struct_fget_prim %1 Row.1.0", ir);
+    }
+}
+
+[Test]
+void class_getter_uses_a_return_slot_while_inline_storage_keeps_the_object_root() {
+    string src = "struct Point { public int X; } "
+        + "class View { public int Tag; public Point Stored; public Point Current { get { return Stored; } } "
+        + "public int F() { return Current.X; } public int G() { return this.Current.X; } "
+        + "public int H() { return Stored.X; } }";
+    foreach (string name in new string[] { "View.F", "View.G" }) {
+        string ir = IrDump.DumpFuncOpt(src, name, Opt.None);
+        Assert.Contains("%1 = struct_alloc Point", ir);
+        Assert.Contains("vcall %0.get_Current(%1)", ir);
+        Assert.Contains("struct_fget_prim %1 Point.0", ir);
+    }
+    string direct = IrDump.DumpFuncOpt(src, "View.H", Opt.None);
+    Assert.Contains("struct_fget_prim %0 View.1.0", direct);
+    Assert.False(direct.Contains("struct_alloc"));
+}

@@ -35,8 +35,8 @@ pub(crate) const OSR_THRESHOLD_UNSET: u32 = u32::MAX;
 /// pool traffic and `Vec` allocations even for wide frames.
 pub(crate) struct InterpFrame {
     pub(crate) native: NativeFrame,
-    /// `(param_reg, ref_idx, ref_frame_id)` pairs for `ref`/`out` parameter exit copy-out.
-    pub(crate) ref_writebacks: Vec<(u32, u32, u32)>,
+    /// Bindings for `ref`/`out` parameter exit copy-out.
+    pub(crate) ref_writebacks: Vec<z42_abi::types::AbiRefWriteback>,
     pub(crate) back_edge_count: u32,
     /// Cached per-frame OSR back-edge threshold (`u32::MAX` = unset, `0` = disabled/exhausted).
     pub(crate) osr_threshold: u32,
@@ -257,31 +257,7 @@ impl InterpFrame {
         max_reg: u32,
         mta: AbiOpaqueSpan,
     ) -> Self {
-        let need = args.len().max(max_reg as usize);
-        if INLINE_REG_CAP > 0 && need <= INLINE_REG_CAP {
-            let mut frame = Self::new_inline_uninit(need, 0, mta);
-            for (slot, &val) in frame.inline_regs[..args.len()].iter_mut().zip(args) {
-                slot.write(val);
-            }
-            for slot in &mut frame.inline_regs[args.len()..need] {
-                slot.write(AbiValue::NULL);
-            }
-            return frame;
-        }
-        let mut frame = Self::alloc_slab_or_heap(slab_fn(), need, 0, mta);
-        if need > 0 {
-            let dst = frame.native.regs.ptr;
-            unsafe {
-                if !args.is_empty() {
-                    core::ptr::copy_nonoverlapping(args.as_ptr(), dst, args.len());
-                }
-                for i in args.len()..need {
-                    dst.add(i).write(AbiValue::NULL);
-                }
-            }
-        }
-        frame.sync_native_regs();
-        frame
+        Self::from_restored(slab_fn, args, max_reg, 0, mta)
     }
 
     #[inline(always)]
@@ -310,8 +286,10 @@ impl InterpFrame {
                 if !restored.is_empty() {
                     core::ptr::copy_nonoverlapping(restored.as_ptr(), dst, restored.len());
                 }
-                for i in restored.len()..need {
-                    dst.add(i).write(AbiValue::NULL);
+                if frame.heap_regs.is_empty() {
+                    for i in restored.len()..need {
+                        dst.add(i).write(AbiValue::NULL);
+                    }
                 }
             }
         }
@@ -339,11 +317,26 @@ impl InterpFrame {
             if let Some(value) = receiver {
                 frame.inline_regs[0].write(value);
             }
-            for (i, &idx) in indices.iter().enumerate() {
-                let Some(&val) = caller_regs.get(idx as usize) else {
-                    return Err(undefined_reg(idx));
-                };
-                frame.inline_regs[i + offset].write(val);
+            // Common forwarding signatures use a consecutive register prefix.
+            // Keep a single inline frame, including for mixed receiver calls.
+            match indices {
+                [0, 1] if caller_regs.len() >= 2 => {
+                    frame.inline_regs[offset].write(caller_regs[0]);
+                    frame.inline_regs[offset + 1].write(caller_regs[1]);
+                }
+                [0, 1, 2] if caller_regs.len() >= 3 => {
+                    frame.inline_regs[offset].write(caller_regs[0]);
+                    frame.inline_regs[offset + 1].write(caller_regs[1]);
+                    frame.inline_regs[offset + 2].write(caller_regs[2]);
+                }
+                _ => {
+                    for (i, &idx) in indices.iter().enumerate() {
+                        let Some(&val) = caller_regs.get(idx as usize) else {
+                            return Err(undefined_reg(idx));
+                        };
+                        frame.inline_regs[i + offset].write(val);
+                    }
+                }
             }
             for slot in &mut frame.inline_regs[arg_count..need] {
                 slot.write(AbiValue::NULL);
@@ -363,8 +356,10 @@ impl InterpFrame {
                 };
                 unsafe { dst.add(i + offset).write(val) };
             }
-            for i in arg_count..need {
-                unsafe { dst.add(i).write(AbiValue::NULL) };
+            if frame.heap_regs.is_empty() {
+                for i in arg_count..need {
+                    unsafe { dst.add(i).write(AbiValue::NULL) };
+                }
             }
         }
         frame.sync_native_regs();

@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 /// 类级 attr-ref 哨兵名。**必须与编译器侧 `IrStaticCtor.Sentinel` 逐字一致**
-/// （`src/compiler/z42.package/src/IrModule.z42`）——两处手写同一个字符串是漂移源，
+/// （`src/compiler/z42.package/src/IR/Metadata/IrMethodImpl.z42`）——两处手写同一个字符串是漂移源，
 /// 故各自只写一次、并在此标明对应关系。
 pub(crate) const CCTOR_SENTINEL: &str = "$Cctor";
 
@@ -107,6 +107,7 @@ struct ModuleInitEntry {
 /// Registration follows loader-write-lock -> map-lock order; no data operation
 /// accesses the loader while holding the map. The execution layer shares map and
 /// Condvar within this crate so it can claim and wait under that same lock.
+#[derive(Debug)]
 pub struct CctorRegistry {
     /// 类 FQ → 登记项。
     pub map: Mutex<FxHashMap<String, CctorEntry>>,

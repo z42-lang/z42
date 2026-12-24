@@ -1,0 +1,225 @@
+// 类/接口/属性描述符子构建器（compiler-review P1-3 step2）。类元数据 + attr 引用。
+// 持 IrGen 反向引用 _g：_g._symbols/IfaceDecls + 助手 _q/_qClass/_visCode/_unwrap/_classIrShortName。
+
+namespace Z42.Emission;
+
+using Z42.Symbols;
+
+using Z42.Syntax;
+using Z42.IR;
+
+public sealed partial class ClassDescBuilder {
+    private IrGen _g;
+    // 正在描述的声明**所属 CU** 的作用域视图：null = 本 CU（`_g._symbols`）；描述别的 CU 里的泛型定义的
+    // 实例化时（`_instClassDesc`）是那个 CU 的 model.Symbols —— 声明里写的名字要按声明方的作用域解析。
+    private SymbolTable _declSyms;
+    public ClassDescBuilder(IrGen g) { this._g = g; this._declSyms = null; }
+
+    private SymbolTable _scope() { return this._declSyms != null ? this._declSyms : this._g._symbols; }
+
+    private string[] _expandIfaces(string[] direct, int count) {
+        string[] result = new string[count + 4]; int rc = 0;
+        StrMap seen = new StrMap();
+        string[] queue = new string[count + 4]; int qh = 0; int qt = 0;
+        int i = 0;
+        while (i < count) { queue[qt] = direct[i]; qt = qt + 1; i = i + 1; }
+        while (qh < qt) {
+            string name = queue[qh]; qh = qh + 1;
+            // 去泛型实参后按声明方作用域解析出接口，以其 **FQN** 去重、查本 CU 的 `IfaceDecls`（FQN 键）。
+            // fqn-tables 5d：此前按短名去重 / 查表 ⇒ 同短名不同 ns 的两个接口塌成一个，导入的同短名接口
+            // 被当成本 CU 那个展开。解析不到的名字按短名兜底去重（不展开）。
+            string bare = name;
+            int lt = name.IndexOf('<');
+            if (lt >= 0) { bare = name.Substring(0, lt); }
+            Z42InterfaceType xit = this._scope().GetInterface(bare);
+            bare = xit != null ? xit.Fqn() : SymbolTable.ShortNameOf(bare);
+            if (seen.ContainsKey(bare)) { continue; }
+            seen.Put(bare, "1");
+            if (rc == result.Length) {
+                string[] b2 = new string[result.Length * 2];
+                int z = 0; while (z < rc) { b2[z] = result[z]; z = z + 1; }
+                result = b2;
+            }
+            result[rc] = name; rc = rc + 1;
+            if (this._g.IfaceDecls != null && this._g.IfaceDecls.ContainsKey(bare)) {
+                ClassDecl idecl = this._g.IfaceDecls.Get(bare) as ClassDecl;
+                int bi = 0;
+                while (bi < idecl.BaseCount) {
+                    if (qt == queue.Length) {
+                        string[] q2 = new string[queue.Length * 2];
+                        int z = 0; while (z < qt) { q2[z] = queue[z]; z = z + 1; }
+                        queue = q2;
+                    }
+                    queue[qt] = idecl.Bases[bi].Dump(); qt = qt + 1;
+                    bi = bi + 1;
+                }
+            }
+        }
+        string[] trimmed = new string[rc];
+        int t = 0; while (t < rc) { trimmed[t] = result[t]; t = t + 1; }
+        return trimmed;
+    }
+
+    internal IrClassDesc _classDesc(ClassDecl c, bool hasRecord, IrAttrRef[] declarationAttrs) {
+        string baseRef = "";
+        string reflectionBase = "";
+        var cd = this._classHeader(c, declarationAttrs != null, ref baseRef, ref reflectionBase);
+        var owner = this._declaredClass(c);
+        declarationAttrs = this._classFields(cd, c, owner, declarationAttrs);
+        ClassDescBuilder._classAttributes(cd, owner, declarationAttrs, baseRef, reflectionBase);
+        this._classInterfaces(cd, c, owner);
+        ClassDescBuilder._classFlags(cd, c, hasRecord);
+        this._classLayout(cd, c.Kind == "struct");
+        this.AttachTypeParams(cd, c.Name, c.TypeParams);
+        if (owner != null && owner.AssocBindingCount > 0) {
+            cd.AssocNames = owner.AssocBindingNames;
+            cd.AssocTypes = owner.AssocBindingTypeNames;
+            cd.AssocCount = owner.AssocBindingCount;
+        }
+        return cd;
+    }
+
+    private Z42ClassType _declaredClass(ClassDecl c) {
+        string key = c.Name;
+        if (c.TypeParams.Count > 0) {
+            string arityKey = c.Name + "$" + c.TypeParams.Count.ToString();
+            if (this._scope().HasClass(arityKey)) { key = arityKey; }
+        }
+        return this._scope().GetClass(key) as Z42ClassType;
+    }
+
+    private IrClassDesc _classHeader(ClassDecl c, bool includeReflection, ref string baseRef, ref string reflectionBase) {
+        bool hasBase = c.Kind != "struct" && c.Name != "Object";
+        string name = hasBase ? "Std.Object" : "";
+        for (int i = 0; i < c.BaseCount; i++) {
+            TypeExpr baseType = c.Bases[i];
+            string spelling = baseType.Dump();
+            int lt = spelling.IndexOf('<');
+            string bare = lt < 0 ? spelling : spelling.Substring(0, lt);
+            // 和符号收集共用限定名判据，接口可以排在真正的基类前面。
+            if (SymbolTable.InterfaceKeyOf(this._scope(), bare) != "") { continue; }
+            hasBase = true;
+            if (lt >= 0 && ClassDescBuilder._isClosedTypeExpr(baseType, c)) {
+                // 闭合基类有自己的运行时描述符；方法调度和跨包导入必须指向同一实例。
+                string canonical = this._substTypeName(baseType, new StrMap());
+                name = this._qInst(canonical);
+                this._g.NoteInstName(canonical);
+                baseRef = name;
+            } else {
+                // 开放泛型在运行时以定义名建表，另存带实参的拼写供跨包代换和反射。
+                name = this._qDecl(bare);
+                if (lt >= 0 && c.TypeParams.Count > 0) {
+                    baseRef = LayoutKey.Of(this._scope().ResolveTypeP(baseType, c.TypeParams.Names, c.TypeParams.Count));
+                    if (baseRef == "") { baseRef = name + spelling.Substring(lt); }
+                    if (includeReflection) { reflectionBase = this._qInst(this._reflectionTypeName(baseType, c)); }
+                }
+            }
+            break;
+        }
+        var cd = new IrClassDesc(this._g._q(this._g._classIrShortName(c)), hasBase, name, new IrFieldDesc[4], 0);
+        cd.StaticFields = new IrFieldDesc[4];
+        return cd;
+    }
+
+    private static void _classAttributes(IrClassDesc cd, Z42ClassType owner, IrAttrRef[] attrs,
+                                         string baseRef, string reflectionBase) {
+        if (attrs != null) { cd.Attrs = attrs; }
+        if (reflectionBase != "") {
+            cd.Attrs = ClassDescBuilder._appendAttrRef(cd.Attrs, "$ReflectionBase", reflectionBase);
+        }
+        if (baseRef != "") {
+            cd.Attrs = ClassDescBuilder._appendAttrRef(cd.Attrs, IrBaseRef.Sentinel, baseRef);
+        }
+        if (owner != null && owner.IsMustDispose && !IrMustDispose.Has(cd.Attrs, cd.Attrs.Length)) {
+            cd.Attrs = ClassDescBuilder._appendAttrRef(cd.Attrs, IrMustDispose.Sentinel, "");
+        }
+        cd.AttrCount = cd.Attrs.Length;
+    }
+
+    private void _classInterfaces(IrClassDesc cd, ClassDecl c, Z42ClassType owner) {
+        if (owner != null && owner.InterfaceCount > 0) {
+            string[] expanded = this._expandIfaces(owner.InterfaceNames, owner.InterfaceCount);
+            cd.Interfaces = new string[expanded.Length];
+            for (int i = 0; i < expanded.Length; i++) { cd.Interfaces[i] = this._qDecl(expanded[i]); }
+            cd.InterfaceCount = expanded.Length;
+        }
+        this._addClosedInterfaceIdentities(cd, c, owner);
+        this._fillIfaceSlots(cd, owner);
+    }
+
+    private static void _classFlags(IrClassDesc cd, ClassDecl c, bool hasRecord) {
+        int flags = 0;
+        if (Mod.Has(c.ModFlags, Mod.Abstract)) { flags = flags | 1; }
+        if (Mod.Has(c.ModFlags, Mod.Sealed)) { flags = flags | 2; }
+        if (c.Kind == "struct") { flags = flags | 4; }
+        if (hasRecord) { flags = flags | 8; }
+        cd.Flags = flags;
+        cd.Visibility = DeclFacts.classVisCode(c.ModFlags, c.Name.IndexOf('+') >= 0);
+    }
+
+    private void _classLayout(IrClassDesc cd, bool isStruct) {
+        if (this._g.Layouts == null) { return; }
+        if (isStruct) {
+            if (!this._g.Layouts.IsStructType(cd.Name)) { return; }
+            StructLayoutInfo li = this._g.Layouts.LayoutOf(cd.Name);
+            cd.StructSize = li.Size;
+            cd.StructRefOffsets = li.RefLeafOffsets;
+            cd.StructRefKinds = li.RefLeafKinds;
+            cd.StructRefCount = li.RefLeafCount;
+            cd.StructFieldOffsets = li.FieldOffsets;
+            cd.StructFieldSizes = li.FieldSizes;
+            cd.StructFieldKinds = li.FieldKinds;
+            cd.StructFieldCount = li.FieldCount;
+            if (li.FieldCount > 0) { cd.Flags2 = cd.Flags2 | 1; }
+            return;
+        }
+        // 内联值类型的引用叶子与对象全字段布局各有一张表，运行时按标志位读取。
+        if (this._g.Layouts.HasInlineFields(cd.Name)) {
+            StructLayoutInfo il = this._g.Layouts.InlineLayoutOf(cd.Name);
+            cd.Flags = cd.Flags | 128;
+            cd.InlineSize = il.Size;
+            cd.InlineRefOffsets = il.RefLeafOffsets;
+            cd.InlineRefKinds = il.RefLeafKinds;
+            cd.InlineRefCount = il.RefLeafCount;
+        }
+        StructLayoutInfo ol = this._g.Layouts.ObjectLayoutOf(cd.Name);
+        cd.ObjectSize = ol.Size;
+        cd.ObjFieldOffsets = ol.FieldOffsets;
+        cd.ObjFieldSizes = ol.FieldSizes;
+        cd.ObjFieldKinds = ol.FieldKinds;
+        cd.ObjFieldCount = ol.FieldCount;
+        cd.ObjRefOffsets = ol.RefLeafOffsets;
+        cd.ObjRefKinds = ol.RefLeafKinds;
+        cd.ObjRefCount = ol.RefLeafCount;
+    }
+
+    // 接口槽表（fix-interface-overload-dispatch，Flags2 bit1）：接口满足性校验按签名登记的
+    // 「接口槽键 → 实现方法」，实现键此刻才读 RegKey（override 对齐 / 重载重键 pass 都可能改过它）。
+    // 实例化描述符经 `_classDesc(定义)` 复制，同样带上（实参含型参的接口只有擦除键）。
+    private void _fillIfaceSlots(IrClassDesc cd, Z42ClassType ctd) {
+        if (ctd == null || ctd.IfaceSlotCount == 0) { return; }
+        int n = ctd.IfaceSlotCount;
+        string[] keys = new string[n];
+        string[] impls = new string[n];
+        int i = 0;
+        while (i < n) {
+            keys[i] = ctd.IfaceSlotKeys[i];
+            impls[i] = ctd.IfaceSlotImpls[i].RegKey;
+            i = i + 1;
+        }
+        cd.IfaceSlotKeys = keys; cd.IfaceSlotImpls = impls; cd.IfaceSlotCount = n;
+        cd.Flags2 = cd.Flags2 | 2;
+    }
+
+    private static TypeParamList _interfaceMethodTypeParams(TypeParamList owner, TypeParamList method) {
+        if (method.Count == 0) { return owner; }
+        int count = method.Count + owner.Count;
+        string[] names = new string[count];
+        int i = 0;
+        while (i < method.Count) { names[i] = method.Names[i]; i = i + 1; }
+        int j = 0;
+        while (j < owner.Count) { names[i + j] = owner.Names[j]; j = j + 1; }
+        return new TypeParamList(names, count, method.Span);
+    }
+
+}

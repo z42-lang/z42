@@ -26,4 +26,59 @@ public sealed class InlineCallees {
         }
         return null;
     }
+
+    // Only oversized candidates need counts. Forwarding wrappers also add
+    // a call to their implementation when their replacement is committed.
+    private StrIndex _counts;
+
+    public bool IsSingleSite(string name) {
+        if (this._counts == null) {
+            this._counts = new StrIndex();
+            for (int i = 0; i < this._module.FuncCount; i++) {
+                IrFunction f = this._module.Functions[i];
+                for (int b = 0; b < f.BlockCount; b++) {
+                    IrBlock block = f.Blocks[b];
+                    for (int j = 0; j < block.InstrCount; j++) {
+                        if (block.Instrs[j] is CallInstr call) {
+                            int n = this._counts.Get(call.Func);
+                            this._counts.Put(call.Func, n < 0 ? 1 : n + 1);
+                        }
+                    }
+                }
+            }
+        }
+        return this._counts.Get(name) == 1;
+    }
+
+    // Recognition and call-count maintenance must agree on the nested site.
+    internal static CallInstr ForwardedCall(IrFunction f) {
+        if (f.BlockCount != 1) { return null; }
+        IrBlock b = f.Blocks[0];
+        if (b.InstrCount == 1 || (b.InstrCount == 2 && b.Instrs[0] is ConstI64Instr)) {
+            return b.Instrs[b.InstrCount - 1] as CallInstr;
+        }
+        return null;
+    }
+
+    internal void Redirect(string fromName, string toName) {
+        if (this._counts == null) { return; }
+        this._counts.Put(fromName, this._counts.Get(fromName) - 1);
+        int count = this._counts.Get(toName);
+        this._counts.Put(toName, count < 0 ? 1 : count + 1);
+    }
+
+    // Commit removals together with the rewritten block. The first request
+    // for counts can occur midway through building its replacement.
+    public void RemovedSites(IrFunction[] functions, int start, int end) {
+        if (this._counts == null) { return; }
+        for (int i = start; i < end; i++) {
+            string name = functions[i].Name;
+            this._counts.Put(name, this._counts.Get(name) - 1);
+            CallInstr inner = InlineCallees.ForwardedCall(functions[i]);
+            if (inner != null) {
+                int n = this._counts.Get(inner.Func);
+                this._counts.Put(inner.Func, n < 0 ? 1 : n + 1);
+            }
+        }
+    }
 }

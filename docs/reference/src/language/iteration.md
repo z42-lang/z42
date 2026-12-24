@@ -12,7 +12,44 @@ foreach (string s in names)      { /* ... */ }   // 也可以写显式类型
 - 写 `var` 时元素类型由编译器推断，与写出显式类型等价：数组取元素类型，索引路径取 `this[int]` 的返回类型、
   泛型容器按类型实参代换（`List<Entry>` → `Entry`），枚举器路径取 `Current` 的类型。写显式类型时按该类型绑定。
 - `in` 后面的表达式**只求值一次**，不是每轮一次。
+- 直接遍历整数[范围](control-flow.md#foreach)时，`foreach (var i in 0..n)` 和显式 `int` 循环会编译为计数循环。先把范围保存到变量再遍历时，使用枚举器。`0..n` 不包含 `n`，`0..=n` 包含 `n`。
 - 循环体里可以用 `break` / `continue`。
+
+## 原地更新数组
+
+```z42
+int[] numbers = [1, 2, 3];
+foreach (ref int n in numbers) { n *= 2; }
+Assert.Equal(4, numbers[1]);
+```
+
+`foreach (ref var x in array)` 可推断元素类型。数组表达式只求值一次。
+每轮 `x` 都指向当前数组元素，赋值会写回。支持同步函数中的一维数组和可写 `Span<T>`，
+不接受字符串、只读视图、普通索引器或枚举器，不能捕获循环引用。详见[局部引用](parameter-modifiers.md#数组元素的局部引用)。
+
+## 循环变量解构
+
+```z42
+foreach (var (key, value) in dict) { /* 使用 key 和 value */ }
+foreach (var (x, _) in pairs) { /* 忽略第二项 */ }
+foreach (Point(x, y) in points) { /* Point 是位置 record */ }
+```
+
+解构在每次迭代开始时执行，绑定仅在循环体内可见。元组模式也可用于
+`Std.Collections.KeyValuePair`，按 `Key`、`Value` 的顺序读取。模式必须不可失败。
+要跳过不匹配的元素，在循环体内用 [`is` 模式](pattern-matching.md)筛选。
+
+```z42
+union Message { Text(string), End }
+
+int TotalLength(Message[] messages) {
+    int total = 0;
+    foreach (var msg in messages) {
+        if (msg is Message.Text(s)) { total += s.Length; }
+    }
+    return total;
+}
+```
 
 ## 三条路径与判定顺序
 
@@ -43,6 +80,8 @@ foreach (string s in names)      { /* ... */ }   // 也可以写显式类型
 
 > `Count` 写成**属性**也认：auto 属性的存储叫 `__prop_Count`、计算属性根本没有存储，所以不能按源名发 `field_get`。
 
+
+当集合或元素是结构体时，也可以使用整数索引器。集合表达式和计数成员在循环开始前各求值一次，进入每一轮时读取相应下标。JSON 对象和 TOML 表的 `Entries()` 视图支持这种遍历，也支持 `foreach (var (key, value) in node.Entries())` 解构。
 
 ### 路径 3：枚举器协议
 
@@ -113,7 +152,7 @@ foreach (var kv in dict) { /* kv.Key / kv.Value */ }
 > ### 迭代变量的只读性未强制
 >
 > C# 禁止给 `foreach` 的迭代变量赋值。**z42 当前没有这项检查**，写了也不报错，
-> 但赋值只影响副本、不会写回集合。别依赖这个行为。
+> 但普通循环变量的赋值只影响副本、不会写回集合。别依赖这个行为。
 
 ## 为什么这样设计
 

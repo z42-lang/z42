@@ -9,6 +9,7 @@ include = ["**/*.z42"]
 
 [dependencies]
 "z42.build" = "0.1.0"
+"z42c.pipeline" = "0.1.0"
 
 [build]
 # Build output → artifacts mirror (mirror-build-output-per-component):

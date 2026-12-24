@@ -15,8 +15,18 @@ public static class Utf32 {
     public static byte[] GetBytesBE(string s) { return _encode(s, false); }
 
     static byte[] _encode(string s, bool le) {
+        byte[] result = new byte[ByteCount(s)];
+        EncodeInto(s, result, 0, le);
+        return result;
+    }
+
+    internal static int ByteCount(string s) {
+        if (s.Length > int.MaxValue / 4) throw new ArgumentException("UTF-32 byte count overflow");
+        return s.Length * 4;
+    }
+
+    internal static void EncodeInto(string s, byte[] result, int offset, bool le) {
         int n = s.Length;
-        byte[] result = new byte[n * 4];
         int i = 0;
         while (i < n) {
             int cp = (int)s.CharAt(i);
@@ -29,10 +39,9 @@ public static class Utf32 {
                 throw new FormatException(
                     "Utf32.GetBytes: codepoint out of Unicode range: " + Int32.ToString(cp));
             }
-            _writeU32(result, i * 4, cp, le);
+            _writeU32(result, offset + i * 4, cp, le);
             i = i + 1;
         }
-        return result;
     }
 
     static void _writeU32(byte[] b, int off, int v, bool le) {
@@ -52,20 +61,20 @@ public static class Utf32 {
     // ── Decode ───────────────────────────────────────────────────────────────
 
     /// 以小端字节序把 UTF-32 字节解码为字符串。
-    public static string GetStringLE(byte[] bytes) { return _decode(bytes, true); }
+    public static string GetStringLE(byte[] bytes) { return Decode(bytes, 0, bytes.Length, true); }
     /// 以大端字节序把 UTF-32 字节解码为字符串。
-    public static string GetStringBE(byte[] bytes) { return _decode(bytes, false); }
+    public static string GetStringBE(byte[] bytes) { return Decode(bytes, 0, bytes.Length, false); }
 
-    static string _decode(byte[] bytes, bool le) {
-        if (bytes.Length == 0) return "";
-        if (bytes.Length % 4 != 0) {
+    internal static string Decode(byte[] bytes, int offset, int count, bool le) {
+        if (count == 0) return "";
+        if (count % 4 != 0) {
             throw new FormatException("Utf32.GetString: byte length not multiple of 4");
         }
-        int n = bytes.Length / 4;
+        int n = count / 4;
         char[] result = new char[n];
         int i = 0;
         while (i < n) {
-            int cp = _readU32(bytes, i * 4, le);
+            int cp = _readU32(bytes, offset + i * 4, le);
             if (cp >= 0xD800 && cp <= 0xDFFF) {
                 throw new FormatException(
                     "Utf32.GetString: encoded surrogate U+" + Int32.ToString(cp));

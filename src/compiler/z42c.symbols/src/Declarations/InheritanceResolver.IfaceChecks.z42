@@ -132,7 +132,7 @@ public sealed partial class InheritanceResolver {
                     // 补两项校验，否则 static 接口成员被实现成 instance、或返回类型不符，都静默通过（真洞）。
                     //
                     // fix-imported-iface-static-fidelity（zbc 1.41）：接口方法 static 位现由 wire 承载
-                    // （接口方法块 is_static:u8），`TsigReconcile` 用真值构造 ExportedMethodZ、导入侧
+                    // （接口方法块 is_static:u8），`TsigReconcile` 用真值构造 ExportedMethod、导入侧
                     // `ImportedSymbolLoader` 的 `mz.IsStatic` 已恢复真值 ⇒ 删去原 `if (it.IsImported) return;`
                     // 临时守卫（#636 为绕开导入侧 IsStatic 恒 false 而加）。导入接口自此与本包接口一样接受完整
                     // static/可见性/返回校验：`struct Money : INumber` 的 `public static override`（cm.IsStatic=true）

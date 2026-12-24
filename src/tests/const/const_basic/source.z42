@@ -2,6 +2,11 @@
 // add-const-keyword e2e：const 字段（含引用已定义 const 的常量表达式）+ 局部 const 的语义。
 // 引用一律替换为字面量（喂 ConstFold）；输出必须正确。
 class Config {
+    public const int Limit = 2147483647;
+    public const long Wide = Limit;
+    public const long Wrap = Limit + 1;
+    public const long Keep = Wide + 1;
+    public const bool Negative = (Limit + 1) < 0;
     public const int Max = 100;
     public const int Doubled = Max * 2;        // 引用同类已定义 const
     public const string Tag = "cfg-" + "v1";   // 编译期字符串拼接
@@ -10,6 +15,20 @@ class Config {
 }
 
 void Main() {
+    const int top = 2147483647;
+    const long wide = top;
+    const int low = top + 1;
+    const bool negative = (top + 1) < 0;
+    const long full = top + 1L;
+    const long high = wide + 1;
+    const long product = 65536 * 65536;
+    const long neg = -low;
+    Assert.True(Config.Wrap == -2147483648L && Config.Keep == 2147483648L);
+    Assert.True(Config.Negative && negative);
+    Assert.True((long)low == -2147483648L && neg == -2147483648L);
+    Assert.True(full == 2147483648L && high == 2147483648L);
+    Assert.True(product == 0L);
+
     const int n = 8;
     const int m = n * 4;                 // 局部 const 引用已定义局部 const
     int y = m + Config.Max;             // 32 + 100 = 132

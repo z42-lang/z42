@@ -1,0 +1,65 @@
+struct Cell { public short Value; }
+
+class Counter {
+    public byte Value { get; set; }
+}
+
+void CheckResults() {
+    byte b = 255;
+    Assert.Equal(256, b + 1);
+    int expected = (byte)(b + 1);
+    int old = b++;
+    Assert.Equal(255, old);
+    Assert.Equal(0, expected);
+    Assert.Equal(expected, (int)b);
+    int before = --b;
+    Assert.Equal(255, before);
+    Assert.Equal(before, (int)b);
+    int sum = (b += 1);
+    Assert.Equal(expected, sum);
+    Assert.Equal(sum, (int)b);
+
+    sbyte s = -128;
+    s -= 1;
+    Assert.Equal(127, (int)s);
+    Assert.Equal(-128, (int)++s);
+    ushort u = 32768;
+    u <<= 1;
+    Assert.Equal(0, (int)u);
+    u--;
+    Assert.Equal(65535, (int)u);
+    uint bits = 4294967295u;
+    bits += 1;
+    Assert.True((long)bits == 0L);
+    --bits;
+    Assert.True((long)bits == 4294967295L);
+}
+
+void CheckStorage() {
+    var c = new Counter();
+    c.Value = 255;
+    Assert.Equal(0, (int)++c.Value);
+    Assert.Equal(0, (int)c.Value);
+
+    byte[] a = [200, 5];
+    int i = 0;
+    int product = (a[i++] *= 2);
+    Assert.Equal(1, i);
+    Assert.Equal(144, product);
+    Assert.Equal(144, (int)a[0]);
+    Assert.Equal(5, (int)a[1]);
+
+    Cell cell = new Cell();
+    cell.Value = 32767;
+    int next = ++cell.Value;
+    Assert.Equal(-32768, next);
+    Assert.Equal(next, (int)cell.Value);
+    int prior = cell.Value--;
+    Assert.Equal(-32768, prior);
+    Assert.Equal(32767, (int)cell.Value);
+}
+
+void Main() {
+    CheckResults();
+    CheckStorage();
+}

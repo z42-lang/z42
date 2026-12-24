@@ -105,14 +105,16 @@ z42c 只用**种子编译器**（上一个 nightly）编得过的语言子集写
 
 `z42c.driver` 提供 `--dump-keywords` / `--dump-tokens` / `--dump-ast` / `--dump-bound` / `--dump-ir` / `--emit-zbc <src> <out>` / `build [<manifest>]`（含 `--workspace`、`--output-dir`）。完整列表见 `z42c --help`。
 
-## .zbc 写入器（`z42.package/src/BinaryFormat/`）
+## .zbc 写入器（`z42.package/src/Zbc/`）
 
-- **架构**：`ByteWriter`（`byte[]` + LE 助手）→ 各指令类的 `IrInstr.Write(ZbcEncoder)`（指令布局跟指令类走；`ZbcEncoder` 打包缓冲 / 串池 / token 分配器，每函数一个）+ `ZbcInstr`（终结符编码、串池预扫、字面量解析）→ `ZbcWriter`（intern 预扫 + 分段组装）；读端 `ZbcReaderInstr.Retype` 按 `IrInstr.TagReg` 回填 REGT；`TokenAllocator`（插入序 index）；`ZbcStringPool`（插入序 = STRS 字节序）。格式规格见 [zpkg](../formats/zpkg.md)。
+- **架构**：`ByteWriter`（`byte[]` + LE 助手）→ 各指令类的 `IrInstr.Write(ZbcEncoder)`（指令布局跟指令类走；`ZbcEncoder` 打包缓冲 / 串池 / token 分配器，每函数一个）+ `ZbcInstructionWriter`（终结符编码、串池预扫）→ `ZbcWriter`（intern 预扫 + 分段组装）；读端 `ZbcInstructionReader.Retype` 按 `IrInstr.TagReg` 回填 REGT；`TokenAllocator`（插入序 index）；`ZbcStringPool`（插入序 = STRS 字节序）。格式规格见 [zpkg](../formats/zpkg.md)。
+- 语义分析、常量折叠和编码共享 `NumericLiteral.ParseInteger` 与 `NumericLiteral.NormalizeFloat`。浮点位转换使用 `BitConverter`。
+- **包类型命名**：公开模型用 `ZbcFile`、`ZpkgFile`、`ExportedModule` 等名称。增量候选检查只依赖包头和段目录，使用与自举检查共用的字节样例，不依赖种子 SDK 的写入器类型名。
 - **预扫之后池只读**：STRS 字节序 = intern 调用序，故全部串先按固定序预扫 intern，各段构建器（`BuildFunc` / `BuildType` /
   `BuildDbug` / `BuildTidx`、`TokenAllocator.ResolveMethod/Type`）只 `Idx` 查（漏扫直接抛，不静默追加）。zpkg 写出因此能把
   逐模块段体并行算。`z42c.pipeline` 的 `PackageOutput` 按 `Z42.Core.ParallelConfig` 选择串行或经
   `IZpkgModuleScheduler` 调用 `Std.Threading.Parallel.ForThreads`。各模块只写自己的槽，写端按模块序拼装。
-  独立调用 `ZpkgWriterZ` 默认串行，主包和符号侧车应与并行编译逐字节一致。
+  独立调用 `ZpkgWriter` 默认串行，主包和符号侧车应与并行编译逐字节一致。
   新加的构建器若在构建期 `Intern`，会在并行下写共享池 —— 改到预扫里。
 - **确定性铁律**：字符串池 intern 序须固定（模块名 → const.str 池 → 类 → "?" → 每函数[名/ret/param → 每块 label→指令串]）。
 - runtime builtin 在 z42 侧直接 `[Native("__double_to_bits")]` 自声明。

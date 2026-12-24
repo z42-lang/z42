@@ -80,6 +80,27 @@ public sealed class JsonTokenReader {
         while (this._depth >= depth) { this.Read(); }
     }
 
+    // 调用时已读到值的首词元，返回时停在标量或对应的结束词元。
+    // Read 负责校验容器结构和深度，重复键的覆盖规则由 JsonValue.Set 统一处理。
+    internal JsonValue ReadCurrentValue() {
+        if (this._kind == JsonTokenKind.Scalar) return this._value;
+        if (this._kind == JsonTokenKind.StartArray) {
+            var array = JsonValue.OfArray();
+            while (this.Read() && this._kind != JsonTokenKind.EndArray) {
+                array.Add(this.ReadCurrentValue());
+            }
+            return array;
+        }
+        if (this._kind != JsonTokenKind.StartObject) throw this.Error("expected a JSON value");
+        var obj = JsonValue.OfObject();
+        while (this.Read() && this._kind != JsonTokenKind.EndObject) {
+            string key = this._value.AsString();
+            this.Read();
+            obj.Set(key, this.ReadCurrentValue());
+        }
+        return obj;
+    }
+
     private JsonException Error(string message) {
         return new JsonException(message, this._line, this._column);
     }

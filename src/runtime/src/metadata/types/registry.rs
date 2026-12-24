@@ -85,11 +85,27 @@ pub(crate) fn build_type_registry(module: &mut Module) {
 
 pub(crate) fn build_package_type_registry(module: &mut Module) -> anyhow::Result<()> {
     let regions = super::embedded_unions::build(&module.classes)?;
-    build_registry(module, &regions);
+    build_registry(module, &regions, None);
     Ok(())
 }
 
-fn build_registry(module: &mut Module, regions: &super::embedded_unions::Regions) {
+/// Compose the same field layout and virtual slots as a local base, but
+/// never publish imported descriptors as declarations of the derived module.
+pub(crate) fn link_private_bases(
+    module: &mut Module, imports: &crate::metadata::private_imports::PrivateImports,
+) -> anyhow::Result<()> {
+    if module.classes.iter().any(|c| c.base_class.as_deref().is_some_and(|b| imports.type_target(TypeDesc::erased_definition_name(b).unwrap_or(b)).is_some())) {
+        let regions = super::embedded_unions::build(&module.classes)?;
+        build_registry(module, &regions, Some(imports));
+        super::verify_constraints(module)?;
+    }
+    Ok(())
+}
+
+fn build_registry(
+    module: &mut Module, regions: &super::embedded_unions::Regions,
+    imports: Option<&crate::metadata::private_imports::PrivateImports>,
+) {
     let order = topo_sort_classes(module);
     let mut registry: FxHashMap<String, Arc<TypeDesc>> = FxHashMap::default();
     // introduce-method-token: assign TypeId in topo order so that
@@ -196,12 +212,20 @@ fn build_registry(module: &mut Module, regions: &super::embedded_unions::Regions
             .map(|(k, v)| (k.as_str().into(), v.as_str().into()))
             .collect();
 
-        // ── Initial merged view: inherit from local-registry base if present.
-        // Cross-zpkg base classes contribute nothing here — that's fixed up
-        // later by `try_fixup_inheritance` once the dep is loaded.
+        let base = desc.base_class.as_deref().and_then(|name| {
+            registry.get(name).or_else(|| {
+                let imports = imports?;
+                let key = TypeDesc::erased_definition_name(name).unwrap_or(name);
+                let td = imports.type_target(key)?.module.type_registry.get(key)?;
+                crate::metadata::private_binding::base_arguments(name, td)?;
+                Some(td)
+            })
+        });
+        // Private imports are fixed before publication. Host lazy packages
+        // can still need try_fixup_inheritance when a dependency arrives.
         let (fields, field_index, vtable, vtable_index) =
             merge_with_base(&own_fields, &own_methods, &own_static, &own_iface_slots, class_name,
-                desc.base_class.as_deref().and_then(|name| registry.get(name).map(Arc::as_ref)));
+                base.map(Arc::as_ref));
 
         let type_id = crate::object::tokens::TypeId(next_type_id);
         next_type_id += 1;
@@ -219,7 +243,9 @@ fn build_registry(module: &mut Module, regions: &super::embedded_unions::Regions
             init_gen:               Default::default(),
             shared_name:            std::sync::OnceLock::new(),
             own_fields:             own_fields.into(),
-            inherited_generic_zeros: None,
+            inherited_generic_zeros: imports.and_then(|_| {
+                inherited_generic_zeros(desc.base_class.as_deref(), base?, &registry, &Default::default())
+            }),
             own_methods:            own_methods.into(),
             own_constructors:       own_constructors.into(),
             own_static_flags:       own_static.into(),
@@ -240,8 +266,7 @@ fn build_registry(module: &mut Module, regions: &super::embedded_unions::Regions
             // 旗子**沿基链传递**：本地基类自己残缺（它的基类跨包）时，这里从它拷来的继承切片
             // 同样残缺——`C : B(本地) : CrossPkgBase` 的 C 不置位，ObjNew 就拿这份缺了
             // 祖先字段的描述符，祖先构造器的 FieldSet 全被丢弃。
-            base_unmerged: desc.base_class.as_deref()
-                .is_some_and(|b| registry.get(b).is_none_or(|bt| bt.base_unmerged())),
+            base_unmerged: desc.base_class.is_some() && base.is_none_or(|bt| bt.base_unmerged()),
             // add-static-constructors：从类级 `$Cctor` 哨兵取静态构造器的发射函数名。
             // build_type_registry 是**所有**模块（急切 + 跨包惰性）的统一漏斗，
             // 在这里读一次，就不必在每个 type-registry 插入点各挂一遍钩子。
@@ -325,8 +350,7 @@ fn build_registry(module: &mut Module, regions: &super::embedded_unions::Regions
             // `try_fixup_inheritance` once it resolves, mirroring `fields`. Dormant.
             composed_object_layout: match desc.object_layout.as_ref() {
                 Some(own) => {
-                    let base_composed = desc.base_class.as_deref()
-                        .and_then(|b| registry.get(b))
+                    let base_composed = base
                         .and_then(|b| b.composed_object_layout());
                     let mut composed = crate::object::compose_object_layout(
                         base_composed.as_deref(), own, &fields, &desc.type_params,
@@ -353,6 +377,7 @@ fn build_registry(module: &mut Module, regions: &super::embedded_unions::Regions
             },
         };
         let cold = if cold_inner.own_fields.is_empty()
+            && cold_inner.inherited_generic_zeros.is_none()
             && cold_inner.own_methods.is_empty()
             && cold_inner.own_constructors.is_empty()
             && cold_inner.own_iface_slots.is_empty()
@@ -673,7 +698,7 @@ fn try_fixup_inheritance_inner(
             }
             None => None,
         };
-        let defaults = inherited_generic_zeros(td, base, registry, erased_bases);
+        let defaults = inherited_generic_zeros(td.base_name.as_deref(), base, registry, erased_bases);
         planned.push((name.clone(), layout, composed, defaults));
     }
 
@@ -747,7 +772,7 @@ fn storage_base<'a>(
 /// Bind zero values to the inherited slots without changing the erased layout's
 /// type-parameter cells. Their offsets and GC representation stay as declared.
 fn inherited_generic_zeros(
-    td: &TypeDesc,
+    name: Option<&str>,
     base: &TypeDesc,
     registry: &FxHashMap<String, Arc<TypeDesc>>,
     erased_bases: &rustc_hash::FxHashSet<String>,
@@ -755,13 +780,13 @@ fn inherited_generic_zeros(
     use crate::object::{is_prim_tag, tag_from_type_name, type_args_from_name};
 
     let inherited = base.inherited_generic_zeros();
-    let Some(base_name) = td.base_name.as_deref().filter(|name| *name != base.name) else {
+    let Some(base_name) = name.filter(|name| *name != base.name) else {
         return inherited.map(Box::from);
     };
     let mut zeros = inherited.unwrap_or_default().to_vec();
     let mut args = type_args_from_name(base_name);
     let mut current = base;
-    for _ in 0..registry.len() {
+    for _ in 0..registry.len().max(1) {
         for field in current.own_fields() {
             let field_type = field.type_tag.strip_suffix('?').unwrap_or(&field.type_tag);
             let Some(index) = current.type_params().iter().position(|p| p == field_type) else {

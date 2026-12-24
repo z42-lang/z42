@@ -11,6 +11,7 @@ namespace Z42Xtask;
 
 using Std.Collections;
 using Std.IO;
+using Std.Threading;
 using Std.Toml;
 
 // 工具表的一项：`tool = "<Name>"` 的一步怎么起进程。
@@ -41,6 +42,7 @@ public sealed class FixtureSuite {
     public string TmpTag;        // `outside_repo` 用例的 /tmp 目录名中段（`_e2eTmpRoot`）
     public string DefaultTool;   // 步骤不写 `tool` 时用哪个
     public string DefaultLibs;   // `libs` 缺省时的 Z42_LIBS（只对 Libs = true 的工具有意义）
+    public string OnlyName = "";  // Exact directory name, never a path or glob.
     public string OnlyTag;       // 非空：只跑 `tags` 含它的用例
     public FixtureTool[] Tools;
     public FixturePair[] Vars;   // 套件占位符：A = 名（不带花括号），B = 值
@@ -89,9 +91,9 @@ string _e2eTmpRoot(string root, string name) {
     return Path.Join("/tmp", "z42c-e2e-" + tag + "-" + name);
 }
 
-// 跑一个套件：暂存整棵夹具目录（源码树零写入、每轮从零开始），逐个用例执行、打印 ✓ / ✗。返回 [通过, 失败]；
+// 跑一个套件：暂存整棵夹具目录（源码树零写入、每轮从零开始），独立用例可并行，按目录名汇报。返回 [通过, 失败]；
 // 一个用例都没找到算一次失败（扫描面没了不能报绿）。
-int[] _runFixtureSuite(string root, FixtureSuite suite) {
+int[] _runFixtureSuite(string root, FixtureSuite suite, int jobs = 1) {
     Console.WriteLine("");
     Console.WriteLine("── " + suite.Title + "（" + suite.Src + "）──");
     string staged = suite.StageDir;
@@ -101,42 +103,24 @@ int[] _runFixtureSuite(string root, FixtureSuite suite) {
         _resetDir(staged);
         _copySourceTree(Path.Join(root, suite.Src), staged);
     }
+    string[] names = _sortedStrings(Directory.Enumerate(staged));
+    string[] results = new string[names.Length];
+    if (jobs > 1) {
+        Parallel.ForThreads(0, names.Length, (int i) => {
+            results[i] = _fxRunDirectory(root, suite, staged, names[i]);
+        }, jobs);
+    }
     int ran = 0;
     int failed = 0;
-    foreach (var name in _sortedStrings(Directory.Enumerate(staged))) {
-        string dir = Path.Join(staged, name);
-        string expectPath = Path.Join(dir, "expect.toml");
-        if (!Directory.Exists(dir) || !File.Exists(expectPath)) { continue; }
-        TomlValue exp;
-        try {
-            exp = TomlValue.Parse(File.ReadAllText(expectPath));
-        } catch (Exception e) {
-            Console.WriteLine("  ✗ " + name + ": expect.toml 解析失败：" + e.Message);
-            ran = ran + 1;
-            failed = failed + 1;
-            continue;
-        }
-        if (suite.OnlyTag.Length > 0 && !_fxHasTag(exp, suite.OnlyTag)) { continue; }
-        ran = ran + 1;
-        // outside_repo = true：用例守的是「repo 外的消费方」那条路（`_srcRoot` 上溯找不到仓库根），
-        // 放在仓库里就测不到 ⇒ 拷到 /tmp 下按树区分的目录再跑（_e2eTmpRoot）。
-        if (exp.ContainsKey("outside_repo") && exp.Get("outside_repo").AsBool()) {
-            string outside = _e2eTmpRoot(root, suite.TmpTag + "-" + name);
-            _resetDir(outside);
-            _copySourceTree(dir, outside);
-            dir = outside;
-        }
-        string why = "";
-        try {
-            why = _runFixtureCase(new FixtureCtx(suite, dir), exp);
-        } catch (Exception e) {
-            why = "异常：" + e.Message;
-        }
+    for (int i = 0; i < names.Length; i++) {
+        string why = jobs > 1 ? results[i] : _fxRunDirectory(root, suite, staged, names[i]);
+        if (why == null) { continue; }
+        ran++;
         if (why.Length > 0) {
-            Console.WriteLine("  ✗ " + name + ": " + why);
-            failed = failed + 1;
+            Console.WriteLine("  ✗ " + names[i] + ": " + why);
+            failed++;
         } else {
-            Console.WriteLine("  ✓ " + name);
+            Console.WriteLine("  ✓ " + names[i]);
         }
     }
     if (ran == 0) {
@@ -144,6 +128,27 @@ int[] _runFixtureSuite(string root, FixtureSuite suite) {
         return new int[]{ 0, 1 };
     }
     return new int[]{ ran - failed, failed };
+}
+
+// null 表示未选中，空字符串表示通过。单个用例的步骤始终按声明顺序执行。
+string _fxRunDirectory(string root, FixtureSuite suite, string staged, string name) {
+    if (suite.OnlyName.Length > 0 && suite.OnlyName != name) { return null; }
+    string dir = Path.Join(staged, name);
+    string path = Path.Join(dir, "expect.toml");
+    if (!Directory.Exists(dir) || !File.Exists(path)) { return null; }
+    TomlValue exp;
+    try { exp = TomlValue.Parse(File.ReadAllText(path)); }
+    catch (Exception e) { return "expect.toml 解析失败：" + e.Message; }
+    try {
+        if (suite.OnlyTag.Length > 0 && !_fxHasTag(exp, suite.OnlyTag)) { return null; }
+        if (exp.ContainsKey("outside_repo") && exp.Get("outside_repo").AsBool()) {
+            string outside = _e2eTmpRoot(root, suite.TmpTag + "-" + name);
+            _resetDir(outside);
+            _copySourceTree(dir, outside);
+            dir = outside;
+        }
+        return _runFixtureCase(new FixtureCtx(suite, dir), exp);
+    } catch (Exception e) { return "异常：" + e.Message; }
 }
 
 bool _fxHasTag(TomlValue exp, string tag) {

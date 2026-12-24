@@ -1,0 +1,40 @@
+namespace Std.IO.Csv;
+
+using Std.Text;
+
+/// 将 CSV 或 TSV 记录写入字符目标，目标的刷新和关闭由调用方负责。
+public class CsvWriter {
+    private TextWriter _destination;
+    private char _delimiter;
+
+    /// 默认以逗号分隔，传入制表符可写 TSV。分隔符不能是双引号、回车、换行或 NUL。
+    public CsvWriter(TextWriter destination, char delimiter = ',') {
+        if (destination == null) throw new ArgumentNullException("destination");
+        CsvReader.CheckDelimiter(delimiter);
+        this._destination = destination;
+        this._delimiter = delimiter;
+    }
+
+    /// 写出一条以 CRLF 结束的记录。含分隔符、双引号或换行的字段自动加引号。
+    ///
+    /// 每条记录应有至少一个字段。字段不能为 null，可用空字符串表示空字段。
+    public void WriteRow(string[] fields) {
+        if (fields == null) throw new ArgumentNullException("fields");
+        if (fields.Length == 0) throw new ArgumentException("CSV: a row requires at least one field");
+        var row = new StringBuilder();
+        for (int i = 0; i < fields.Length; i++) {
+            string field = fields[i];
+            if (field == null) throw new ArgumentNullException("field");
+            if (i > 0) row.Append(this._delimiter);
+            if (field.IndexOf(this._delimiter) >= 0 || field.IndexOfAnyAscii("\"\r\n", 0) >= 0) {
+                row.Append("\"");
+                row.Append(field.Replace("\"", "\"\""));
+                row.Append("\"");
+            } else {
+                row.Append(field);
+            }
+        }
+        row.Append("\r\n");
+        this._destination.Write(row.ToString());
+    }
+}

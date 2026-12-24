@@ -67,5 +67,4 @@ xtask test e2e --file std_assert                # 本库的 Main-based golden �
 ## 待办
 - `List<T>.ConvertAll<TOut>`：`List<>` 的类型约束要求 `TOut` 也满足 `IEquatable + IComparable`，需在方法级泛型上传播约束
 - `List<T>.AsReadOnly()`：需决定快照 vs 活视图语义（`Array.AsReadOnly<T>` 已提供）
-- `Dictionary<K,V>.TryGetValue(key, out value)`：待 out→tuple 惯用法落地；现用 `TryAdd` / `GetValueOrDefault` 覆盖
 - `Dictionary<K,V>.ContainsValue(value)`：`TValue` 无约束，值相等需走 Object 协议，语义/性能待评估

@@ -2,11 +2,69 @@ namespace IntegerLocalTests;
 
 using Std.Harness;
 using Z42.Emission;
+using Z42.IR;
 using Z42.Optimization;
+
+[Test]
+void primitive_tags_use_canonical_names() {
+    var ctx = new EmitContext(null, new IrGen());
+    Assert.Equal(IrType.U8, ctx.PrimTag("byte"));
+    Assert.Equal(IrType.U8, ctx.PrimTag("Byte"));
+    Assert.Equal(IrType.U8, ctx.PrimTag("Std.Byte"));
+    Assert.Equal(IrType.I16, ctx.PrimTag("Std.Int16"));
+    Assert.Equal(IrType.Ref, ctx.PrimTag("MyApp.Byte"));
+}
 
 [Test]
 void test_copy_propagation_keeps_declared_integer_width() {
     string source = "long F(int n) { long total = 0; while (n > 0) { total = total + n; n--; } return total; }";
     Assert.Contains("add i64", IrDump.DumpFuncOpt(source, "F", Opt.CopyProp));
     Assert.Contains("add i64", IrDump.DumpFuncOpt(source, "F", Opt.All));
+}
+
+[Test]
+void promoted_updates_convert_once_before_writeback() {
+    string src = "byte Pre(byte b) { return ++b; } byte Post(byte b) { b++; return b; }"
+        + " byte Compound(byte b) { return b += 1; }";
+    foreach (var name in new string[] { "Pre", "Post", "Compound" }) {
+        string ir = IrDump.DumpFuncOpt(src, name, Opt.None);
+        Assert.Contains("add i32", ir);
+        Assert.Equal(2, ir.Split("convert u8").Length);
+        Assert.True(ir.IndexOf("add i32") < ir.IndexOf("convert u8"));
+    }
+}
+
+[Test]
+void arithmetic_cse_distinguishes_result_widths_after_copy_propagation() {
+    int[] defs = [0, 0, 1, 1];
+    var a = new TypedReg(0, IrType.I32);
+    var b = new TypedReg(1, IrType.I32);
+    var n = new TypedReg(2, IrType.I32);
+    var w = new TypedReg(3, IrType.I64);
+    string add = IrOptInfo.CseKey(new AddInstr(n, a, b), defs, 2, Opt.All, null);
+    string neg = IrOptInfo.CseKey(new NegInstr(n, a), defs, 2, Opt.All, null);
+    Assert.True(add != null && neg != null);
+    Assert.True(add != IrOptInfo.CseKey(new AddInstr(w, a, b), defs, 2, Opt.All, null));
+    Assert.True(neg != IrOptInfo.CseKey(new NegInstr(w, a), defs, 2, Opt.All, null));
+}
+
+[Test]
+void promoted_sum_and_normal_counter_keep_their_width() {
+    string src = "int F(byte b, int i) { i++; i += b; return i + b; }";
+    string ir = IrDump.DumpFuncOpt(src, "F", Opt.None);
+    Assert.False(ir.Contains("convert "));
+}
+
+[Test]
+void constant_results_wrap_at_the_operation_width() {
+    string src = "int F() { return 2147483647 + 1; } int Z() { return 65536 * 65536; }"
+        + " long W() { return 2147483647L + 1; }";
+    foreach (var opt in new int[] { Opt.ConstFold, Opt.All }) {
+        // 负数不能直接编码为 const.i64 字面量，保留有位宽的算术指令。
+        string narrow = IrDump.DumpFuncOpt(src, "F", opt);
+        Assert.Contains("add i32", narrow);
+        Assert.False(narrow.Contains("convert "));
+        Assert.Contains("const.i64 0", IrDump.DumpFuncOpt(src, "Z", opt));
+        Assert.Contains("const.i64 2147483648", IrDump.DumpFuncOpt(src, "W", opt));
+    }
 }

@@ -1,0 +1,20 @@
+namespace Z42cSemanticsCollectTests;
+
+using Std.Harness;
+using Z42.Symbols;
+
+[Test]
+void test_property_storage_names_and_instance_layout() {
+    var table = collect("class Box { public int Value { get; set; } public static int Total { get; set; }"
+        + " public extern int Length { get; } public int Read { get { return Value; } }"
+        + " public int Write { set { Value = value; } } }");
+    var box = table.GetClass("Box");
+    Assert.Equal("__prop_Value", (box.Fields.Get("Value") as FieldSymbol).PropBackingName);
+    Assert.Equal("__prop_Total", (box.Fields.Get("Total") as FieldSymbol).PropBackingName);
+    Assert.Equal("", (box.Fields.Get("Length") as FieldSymbol).PropBackingName);
+    Assert.Equal("", (box.Fields.Get("Read") as FieldSymbol).PropBackingName);
+    Assert.Equal("", (box.Fields.Get("Write") as FieldSymbol).PropBackingName);
+    Assert.Equal(1, box.OwnFieldCount);
+    Assert.Equal("__prop_Value", box.OwnFieldNames[0]);
+    Assert.Equal("private", box.OwnFieldVis[0]);
+}

@@ -22,29 +22,31 @@ flowchart TD
   WP --> PUB
   C --> TH["test-host ×4 OS"]
   C --> ARC["check-archives ×4 OS<br/>（仅归档契约）"]
-  TB --> TA["compile-test-assets<br/>（golden .zbc → current-sdk）"]
+  TB -->|非 PR| TA["compile-test-assets"]
+  TB -->|PR| SDK["current-sdk + goldens"]
+  TA --> SDK
   TB --> PKG["package-host / package-{ios,android}"]
-  PKG --> T2["test-{ios,android}"]
-  TA --> CONS["test-consume"]
-  TA --> JIT["test-vm-jit ×3 OS"]
-  TB --> SL["test-stdlib-{jit,interp}"]
+  PKG --> T2["test-android / 非 PR 的 test-ios"]
+  SDK --> CONS["test-consume"]
+  SDK --> JIT["test-vm-jit ×3 OS"]
+  TB --> SL["test-stdlib-{both,jit,interp}"]
   TB --> CHK["compiler-checks"]
   TH --> PUB["publish-nightly<br/>（push to main）"]
   PKG --> PUB
 ```
 
 核心思想：**平台无关的东西编一次、下游消费**。`compile-toolchain` 把当前源编成一套
-`{z42c, stdlib, xtask}` zpkg 上传成 `toolchain-ubuntu-latest` artifact；`compile-test-assets` 再消费它
-regen 一次 golden `.zbc`、连同 `.z42` 布局打成 `current-sdk-ubuntu-latest`。下游测试 job 下载这些产物
+`{z42c, stdlib, xtask}` zpkg 上传成 `toolchain-ubuntu-latest` artifact。选中 `test_assets` 时，`assemble-current-sdk` action
+编译一次 golden `.zbc`、连同 `.z42` 布局打成 `current-sdk-ubuntu-latest`。下游测试 job 下载这些产物
 直接运行。`goldens.tar` 同时保存 `artifacts/build/tests/` 下的语言 golden 和各库 `release/tests/` 下的 golden，
 路径相对 `artifacts/build/`。Interp 消费验证和 JIT 分片解包回同一镜像，使用 `--no-rebuild` 运行。
 
-这两个 job **只有 linux 一条腿**：产物全是 zpkg，与宿主无关，macOS / Windows 的消费方
+工具链和测试资产**只在 Linux x64 构建**：产物全是 zpkg，与宿主无关，macOS / Windows 的消费方
 取的是同一份（只有 z42vm 按宿主 cargo 现编）。
 
 `xtask-bootstrap-artifact` 按消费方选择 VM 准备方式与 Rust 工具链安装。默认 `vm: build` 在本机编 release VM 和原生库。
 所有 Linux x64 下游消费方（包括不调 Cargo 的 `compile-test-assets`、`compiler-checks`、`test stdlib --no-build`、`publish-nightly`，以及只需要交叉编译或静态库的 `package-android`、`package-wasm`、`test-wasm`、`test-android`、`test-desktop`）均使用 `vm: prebuilt`，直接复用 `compile-toolchain` 上传的 `z42vm-linux-x64`（VM 与同目录 cdylib）。
-iOS 模拟器测试通过 `vm: prebuilt-macos-arm64` 复用同一轮 `package-ios` 交叉编译前上传的 macOS ARM64 宿主 VM 和动态库。每片仍需校验宿主、启动 VM、下载独立的模拟器运行时包并运行 Xcode 测试。缺少宿主库或 VM 无法启动会直接报错。其他宿主仍在本机编译。
+PR 在 `package-ios` 的同一台 Mac 上运行模拟器冒烟测试，直接使用本机 VM 和已验证的模拟器运行时目录。仅涉及 iOS 执行器的 PR 只构建模拟器目标，`platform_package` 同时验证真机目标。非 PR 的 `test-ios` 通过 `vm: prebuilt-macos-arm64` 复用同一轮打包任务上传的 VM 和动态库。每片校验宿主、启动 VM、下载模拟器运行时包并运行 Xcode 测试。
 需要后续执行 Cargo 的预编译消费方通过 `rust-targets` 或显式 `setup-rust: "true"` 安装 Rust 与 Swatinem 缓存，不重复编译宿主 release VM。
 `package-host` 在四个平台统一用 Bash 执行 `run` 步骤，确保 Windows 同步等待无扩展名的 `.github/ci/xtask` 并传递退出码。
 该任务使用 `vm: deferred` 只准备 Rust 和缓存；`package sdk` 构建完整 components 运行时图，并用同一图的 VM 编译及发布工具链程序，不再预先构建另一套普通 release VM。组件单测目标、统一 feature 和发行包验证仍保留。
@@ -52,8 +54,9 @@ iOS 模拟器测试通过 `vm: prebuilt-macos-arm64` 复用同一轮 `package-io
 `test-vm-jit` 使用 `vm: deferred` 准备 Rust 和 debug 依赖缓存，由 `xtask test e2e` 构建 debug VM 和压缩库，
 保留 debug 断言及溢出检查，并跳过 release 链接。全量 JIT golden 单 job 即可在 ~2 分钟内完成。
 
-`compile-test-assets` **故意从 `compile-toolchain` 里拆出来**：golden regen 很慢，留在里面会卡住
-`package-*` → `publish-nightly` 这条关键路径，而打包根本不消费测试资产。
+`test_assets` 只选择一个生产方。PR 在 `compile-toolchain` 内复用构建树生成 SDK 和 golden，
+省去一次排队及工具链下载。打包等下游会多等这段组装时间。非 PR 保留独立的 `compile-test-assets`，
+让 nightly 打包和发布不依赖测试资产。两条路径的消费方都要求实际生产方成功，并继续跨 job 下载验证。
 
 WASM 打包是唯一需要 Binaryen 的步骤。CI 和发版共用 `setup-wasm-opt`，在打包机上恢复缓存，
 由 `xtask setup wasm-opt` 校验版本与修订、必要时从固定修订构建并注册 PATH。
@@ -138,9 +141,12 @@ PR 的 xtask，而 xtask 的 `_root()` 取 cwd 的仓库根 = base-src（base �
 | `schedule`（每日 16:00 UTC） | 无条件全跑，外加只在这里跑的 Tier-2 平台测试 |
 | `workflow_dispatch` | 无条件全跑；格式 bump 后手动重发 nightly 的逃生口 |
 
-**空 PR 快速通道**：Git 差异为空且没有全量回退时，xtask 不选择 `host_checks`、`toolchain_build` 或 `test_assets`。只运行轻量 `detect-changes` 和必需汇总 `ci-ok`；四平台宿主、工具链及依赖链跳过。Draft 状态不作为跳过依据，有真实改动的 draft PR 正常验证。非 PR 的累计 SDK 发布与显式完整策略保留构建前提。
+**空 PR 快速通道**：只有 PR 事件明确报告整个 PR 的 `changed_files` 为数字 0 时，`detect-changes` 和 `ci-ok` 才在分配 runner 前跳过。
+保留工作流触发和必需检查名，GitHub 可将作业级 skipped 视为满足保护规则。文件数缺失、非零或类型异常时继续规划。
+Draft 状态和最后一次提交是否为空均不影响判断。首次推送文件改动时，`synchronize` 自动恢复检查。
+`workflow_run` 不提供文件数，维护流程只用带对应 head SHA 的空 PR 运行标题跳过旧运行清理。标题不参与验证或重试授权。
 
-**文档快速通道**：普通文档由 `flows.toml` 选择 `docs_checks`，在 `detect-changes` 内复用已经安装的种子 SDK，执行 `xtask check docs`，聚合链接、诊断码与测试布局检查。链接失败会在下游 job 创建之前停止；学习手册与示例仍保留重放义务。
+**文档快速通道**：普通文档由 `flows.toml` 选择 `docs_checks`，在 `detect-changes` 内复用已经安装的种子 SDK，执行 `xtask check docs`，聚合链接、诊断码与测试布局检查。链接失败会在下游 job 创建之前停止；学习手册页面额外执行 `xtask test docs examples --book-only`，检查书稿与示例之间的引用。
 
 需要宿主验证时，文档检查由宿主门禁使用自建解析器覆盖，避免用种子解析器处理刚引入的新语法。stdlib 的源码文档 lint 仍随对应产品源验证执行。符号引用可用 `z42 doc --page` 按需检查。
 
@@ -152,24 +158,20 @@ PR 与 main 的不可变基线、未知输入回退及重命名边界见[流程�
 
 ### main 的累计验证与资产替换
 
-main 的 push 共用一个工作流并发组。GitHub Actions 保留正在执行的运行，新 push 替换组内等待的运行，无需先分配 runner。
-例如 A 执行期间依次收到 B、C，A 继续构建和发布，C 接替 B 等待。C 按累计范围覆盖 B 的改动，即使 C 只改了文档也不会漏发 B 的 SDK。
-新 push 需要等当前整轮 CI 结束才能启动。PR、每日全量和手动运行按 ref 和事件独立分组，组内允许取消正在执行的运行。
+main push 按 workflow、ref 和事件共用一个并发组，保留一轮正在执行的 CI 和一个等待位置。
+A 构建时连续收到 B、C，GitHub 让 A 继续执行，用 C 替换尚未启动的 B。C 获得执行位置后再按累计范围规划，覆盖 B 的改动。
+同一轮内的独立 job 仍并行。PR、每日全量和手动运行按 ref 和事件独立分组，组内允许取消正在执行的运行。
 
-旧并发组仍可能有尚未结束的运行。
-`xtask ci supersede` 只检查最近 100 次 main push CI，先按 `scripts/flows.toml` 的 `publish` 属性检查本次 push 的 `before..head`：
+等待工作流执行位置时，`retry-ci-runner.yml` 的 `queue-status` 在收到 `workflow_run: requested` 后检查当前运行和提交状态。
+仍在排队且没有已有信号时，轻量任务给该提交写入 `Nightly SDK` pending 并链接到对应 CI，无需自举。
+取消或替换排队运行后，只结束链接仍指向本次运行的 pending，报告取消，保留已验证的发布结果。
+规划作业启动时也会写入等待状态。等待验证和上传期间为 pending。汇总作业 `ci-ok` 根据实际发布步骤的结果更新状态：
 
-- 本次 push 存在资产改动，且确认当前 head 是旧 head 的后代：取消较早的运行，释放旧构建和测试。
-- 只有文档、私有测试或其他不发布改动：保留旧运行，不打断前一提交的 nightly。
-- 身份、祖先关系或差异不可确认：不取消旧运行，显式记录错误，当前 CI 继续正常验证。
+- `Published and verified` 表示本轮完成了标签、发布元数据和资产摘要校验。
+- `No SDK changes` 或 `Skipped` 表示无需发包、已有等效版本或已被更新版本取代。这些情况也可显示绿色，未上传新 SDK。
+- 取消、失败或缺少预期的发布结果时不会报告发布成功。运行被强制终止或状态接口不可用时，状态可能缺失或停在 pending。
 
-GitHub compare 最多返回 300 个文件。截断列表里只要出现已登记的发布输入（含重命名前路径），
-就足以证明本次 push 影响资产，仍可替换验证过身份和祖先关系的旧运行；若只看到文档、测试或未知路径，
-则不能据此断言没有遗漏资产，保留旧运行并报告差异不完整。完整列表的未知路径仍按保守发布规则处理。
-
-资产提交的规划器只取消同仓库、同 workflow、较小 run number 的运行；写请求前再读取身份与 main head。
-若 main 已前进，仅在完整比较确认后续提交都不影响发布输入、也未改动 workflow 时允许继续，避免连续合入私有测试导致资产替换漏执行。非资产 push 自身仍不取消旧运行。
-main 只发送普通取消，不 force-cancel，以允许已开始的资产写入完成。
+检查显示取决于 GitHub 调度。确认当前可下载的版本时仍应核对 nightly 标签和发布索引。
 
 `detect-changes` 用 `xtask ci main-scope` 分别规划两条累计范围：
 
@@ -189,7 +191,8 @@ gh api repos/z42-lang/z42/compare/<阶段1 的 main 提交>...$(gh api repos/z42
 `publish-nightly` 自身仍是全局串行（job 级 `cancel-in-progress: false`）。获得发布锁后，`xtask ci check-publication` 确认标签祖先关系：
 nightly 已指向本 commit 的后代，或当前 main 已更新 `.github/workflows/`，则在上传前跳过旧发布；API 失败、分叉或身份缺失时拒绝写入，不拿旧资产覆盖新 nightly。
 核对 main 差异时同时检查当前路径和重命名前的路径。文件名缺失、类型错误或重命名缺少原路径时停止发布。查询 nightly 标签时，只有明确的 HTTP 404 允许按首次发布处理。
-过时 workflow 不能使用 `GITHUB_TOKEN` 移动发布到该版本（[GitHub 权限规则](https://docs.github.com/en/rest/releases/releases#update-a-release)）；当前 main 继续承担累计发布，仅后续文档改动不阻止旧发布。
+过时 workflow 不能使用 `GITHUB_TOKEN` 移动发布到该版本（[GitHub 权限规则](https://docs.github.com/en/rest/releases/releases#update-a-release)）；当前 main 继续承担累计发布，完整比较确认仅有后续文档改动时不阻止旧发布。
+若已确认 main 领先旧运行，但两者间的比较达到 GitHub 的 300 文件上限，旧运行无法排除工作流变动，按过时处理并跳过写入，由新 main 承担累计发布。无法确认祖先关系时仍报错。
 发布 job 的 `always()` 同时排除结果为 `failure`、`cancelled` 或 `abandoned` 的前置 job；只有归档汇总成功且防回退检查通过，资产更新步骤才用 `always()` 抵御普通取消。
 矩阵汇总可能遗漏取消的子任务。下载前，`xtask ci check-publication --verify-inputs` 逐项检查宿主测试与打包结果，并检查本次运行的各桌面 RID、Android、iOS 和 Wasm 发布归档是否存在、非空且未过期。下载后仍需通过归档汇总及校验。
 取消可终止构建和准备工作，不中断已开始的上传、移动标签和完整性校验。
@@ -220,8 +223,8 @@ API 的完成竞态按已完成处理，其它错误显式失败；`--dry-run` �
 ### macOS 并行与 runner 获取失败恢复
 
 主 CI 不设置 macOS 数量上限或仓库槽位，宿主、打包、标准库与 iOS job 可直接并行申请 runner。
-实际开始时间仍取决于 GitHub 的可用资源。整个 workflow 保留 PR 旧 head 替换和 main 资产差异取消；
-只有 nightly 写入使用 job 级互斥，避免并发修改同一个 Release。
+实际开始时间仍取决于 GitHub 的可用资源。main push 的串行范围覆盖整轮工作流。
+nightly 写入另有 job 级互斥，避免手动运行与 main push 并发修改同一个 Release。
 
 macOS main push 的任务拿到 runner 后，先用种子 SDK 执行 `xtask ci refresh-plan --role <职责>`。
 它以最近成功的 main 祖先重新计算尚未验证的改动，核对完整 Git 差异后替换本 job 的本地计划；
@@ -241,10 +244,16 @@ GitHub 放弃获取 runner 时，job API 可能报告 `cancelled`，`needs` 矩�
 - 运行已结束且结论为 failure；不恢复手动取消、被新提交取消的运行，也不处理过期的完成事件。
 - 除汇总门 `ci-ok` 和下述发布前置检查外，每个失败 / 取消的 job 都必须没有 runner、没有执行步骤，且所有 failure
   annotation 均明确说明 hosted runner 获取失败。出现任意实际编译 / 测试错误或无法识别的故障就不重试。
-- 一次 API 请求重跑失败 job 及其下游（含 `ci-ok`），复用成功 job 的产物。最多两次自动重试，总 attempt
-  上限为 3；用户手动重试也计入这个上限。请求前再次检查运行状态与分支 head，避免恢复已过期的运行。
+- 一次 API 请求重跑失败 job 及其下游（含 `ci-ok`），复用成功 job 的产物。总轮次含首轮和手动重跑，PR 上限为 3，main push 上限为 6。
+  前两次自动重试直接请求，第 4、5、6 轮自动请求前分别等待 60、120、240 秒。等待由恢复任务承担，不占用 macOS runner。
+  请求前再次检查运行状态与分支 head，避免恢复已过期的运行。手动触发恢复和 `--dry-run` 不等待。
 - 仅当宿主测试或打包任务确认未获得 runner 时，main 上的 `publish-nightly` 才允许随之恢复，且其唯一失败步骤必须是 `Verify nightly inputs`。归档汇总或上传失败仍需人工排查。
-- 恢复 workflow 只执行自身可信 revision 的脚本，不检出 PR、不消费 PR artifacts；写权限只用于请求重跑。
+- 恢复 workflow 只执行自身可信 revision 的脚本，不检出 PR、不消费 PR artifacts。写权限用于请求重跑、报告 PR 重试进度和更新 main 的发布状态。
+- 仅重跑失败作业时，已成功的规划作业不会重新写入等待状态。GitHub 接受 main 重试请求后，恢复程序将同一运行的 `Nightly SDK` 失败状态改回 pending，标明重试轮次。已发布的 SDK 和其他运行的发布状态保持不变。首轮失败仍保留在 Actions 记录中，最终结果由重跑的 `ci-ok` 写入。
+- GitHub 接受 PR 自动重试后，在受测提交上写入独立的 `CI runner retry` 状态，显示 pending、轮次和原运行链接。
+  继续重试时直接更新轮次。PR 重跑结束后，维护流程核对运行 URL 和轮次，再按 CI 结果报告成功、失败或取消等异常。
+  首轮正常通过的 PR 不增加维护作业。手动重跑没有对应状态时不新建状态。
+  GitHub 会保留上一轮的红叉，失败到重试获准之间也可能短暂显示红色。该提示不覆盖原生检查，不应列为必需检查。
 
 auto-merge 等待实际测试与 `ci-ok` 重跑通过后继续；恢复 workflow 自己成功不代表 PR 已通过。
 重试耗尽仍失败时保持阻挡，需排查 runner 容量或改用有保障的 runner。
@@ -260,7 +269,8 @@ gh workflow run retry-ci-runner.yml --ref main -f run_id=<失败运行ID>
 覆盖基线、选路、计划过期、恢复竞态、上传收据、自举与产物传递。只读诊断：
 `GITHUB_REPOSITORY=z42-lang/z42 xtask ci retry-runner --run-id <ID> --dry-run`。
 
-`detect-changes` 用种子 SDK 构建当前 xtask 后生成 `ci-plan` artifact，并输出下游 job 开关。
+`detect-changes` 和基准规划 `bench-scope` 在 Linux ARM64 上运行，避免和 x64 构建共用队列。
+`detect-changes` 用宿主种子 SDK 构建当前 xtask 后生成 `ci-plan` artifact，并输出下游 job 开关。
 所有目录分类、stage 选择与发布输入规则集中在 `scripts/flows.toml`，不在 YAML 中复制路径清单。
 配置、两种依赖边与本地复现方式见[按改动规划流程](flows.md)。
 
@@ -268,7 +278,7 @@ gh workflow run retry-ci-runner.yml --ref main -f run_id=<失败运行ID>
 `CI job results` 汇总各 job 的结果。定位失败时，打开对应 job 首个失败步骤，查找 `▶ flow` 命令行。使用保存计划的 flow 任务还会给出 `--dry-run` 预览命令，需在对应提交的干净工作树中准备同一份计划。
 
 Runtime 私有集成测试仅保留完整 Rust harness；build.rs 使用的 C 源码、未知数据及生产改动继续选择消费者。
-SDK 私有验证与学习手册示例选择桌面 SDK，不因此选择移动 / 浏览器消费者；生产打包输入选择对应平台。
+SDK 私有验证选择桌面 SDK，不因此选择移动 / 浏览器消费者；生产打包输入选择对应平台。
 编译器私有测试保留目录工程及扁平单元两种发现方式，生产输入还选择 IR 的消费者。
 未知输入与无法读取的基线保守全量；定期与手动事件显式使用完整策略。
 
@@ -279,25 +289,25 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 
 | display 名 | job key | 门控 | 矩阵 |
 |---|---|---|---|
-| `detect-changes` | `changes` | 总跑（含纯文档 `xtask check docs` 快速通道） | — |
+| `detect-changes` | `changes` | 除明确空 PR 外均运行（含纯文档检查） | — |
 | `check-archives(<plat>)` | `archive-checks` | `archive_checks && !host_package` | linux-x64 / linux-arm64 / macos-arm64 / windows-x64 |
 | `test-host(<plat>)` | `build-and-test` | `host_checks` | linux-x64 / linux-arm64 / macos-arm64 / windows-x64 |
 | `compile-toolchain(linux-x64)` | `toolchain-bootstrap` | `toolchain_build` | — |
-| `compile-test-assets(linux-x64)` | `assemble-current-sdk` | `test_assets` | — |
-| `test-consume(linux-x64)` | `consume-current-sdk` | 随 `compile-test-assets` | — |
+| `compile-test-assets(linux-x64)` | `assemble-current-sdk` | 非 PR 且 `test_assets` | — |
+| `test-consume(linux-x64)` | `consume-current-sdk` | `test_assets` 且 SDK 生产成功 | — |
 | `test-vm-jit(<plat>)` | `vm-jit-consistency` | `vm ‖ compiler` | linux-x64 / linux-arm64 / windows-x64 |
-| `test-stdlib-<mode>(<plat>)` | `stdlib-consistency` | `stdlib` | Linux JIT 默认两片，PR 仅选中一个测试工程时不分片；每日另跑 ARM64 JIT；多平台 interp 由规划器生成 |
+| `test-stdlib-<mode>(<plat>)` | `stdlib-consistency` | `stdlib` | PR 的 Linux x64 分片同时运行 interp 和 JIT，单工程不分片；每日另跑 ARM64 JIT；多平台 interp 由规划器生成 |
 | `compiler-checks(linux-x64)` | `compiler-checks` | `compiler_checks` | — |
 | `package-host(<plat>)` | `host-package` | `host_package` | linux-x64 / linux-arm64 / macos-arm64 / windows-x64 |
-| `package-ios(macos-arm64)` | `package-ios` | `platform_package ‖ ios` | — |
+| `package-ios(macos-arm64)` | `package-ios` | `platform_package ‖ ios`，PR 在本机运行模拟器冒烟测试 | — |
 | `package-android(linux-x64)` | `package-android` | `platform_package ‖ android` | — |
 | `package-wasm(linux-x64)` | `package-wasm` | `platform_package ‖ wasm` | — |
 | `test-desktop-cabi(linux-x64)` | `test-desktop` | `platform ‖ desktop` | — |
 | `test-wasm-browser(linux-x64)` | `test-wasm` | `platform_package ‖ wasm`（PR smoke；schedule / dispatch 3 shard 全量） | smoke / 3 shard |
-| `test-ios-sim(macos-arm64)` | `test-ios` | `platform_package ‖ ios`（PR smoke；schedule / dispatch 3 shard 全量） | 1 / 3 shard |
+| `test-ios-sim(macos-arm64)` | `test-ios` | 非 PR 且 `platform_package ‖ ios`，main 冒烟，schedule / dispatch 全量 | 1 / 3 shard |
 | `test-android-emu(linux-x64)` | `test-android` | `platform_package ‖ android`（PR smoke；schedule / dispatch 3 shard 全量） | 1 / 3 shard |
 | `publish-nightly` | `publish-nightly` | （push to main 且 `sdk` 非 false）‖ dispatch | — |
-| `ci-ok` | `ci-ok` | 总跑（`if: always()`） | — |
+| `ci-ok` | `ci-ok` | 除明确空 PR 且规划已跳过外均运行 | `ubuntu-slim`，Bash、jq 和 gh |
 
 **`ci-ok` 是本 workflow 的单一结论，也是 main 分支保护唯一的必需检查**（钉在 GitHub Actions app 上，别的应用
 冒充不了同名检查）：`needs` 全部其它 job，任一 failure / cancelled 即红，success / skipped 即绿。所以**凡在它
@@ -307,16 +317,15 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 在 job 级被 `if:` 整体跳过的**矩阵** job 只上报一个未展开的名字（如 `test-host(${{ matrix.platform }})`），按平台名
 列的必需检查（`test-host(linux-x64)`……）永远不会出现——纯文档 PR 走快速通道时就是这样卡住的。
 
-`if: always()` 是关键：没有它，上游一红它就被 skip，而被 skip 的必需检查视同通过。新增 job 时记得加进它的 `needs`。
+汇总条件中的 `always()` 是关键：没有它，上游一红它就被 skip，而被 skip 的必需检查视同通过。新增 job 时记得加进它的 `needs`。
 
 几条不显然的编排理由：
 
 - **`test-vm-jit` 门控带 `compiler` 且覆盖三平台**：z42c 改了 codegen / 优化 pass 会重构 IR，JIT 的**输入**
   就变了；`test-host` 的 interp golden 只覆盖新 `.zbc` 的解释执行，不覆盖它的 JIT lowering。
   矩阵同时覆盖 `linux-x64`（SysV x86_64）、`linux-arm64`（AArch64）和 `windows-x64`（Win64）三种调用约定，复用同一份 `goldens.tar`。
-- **Tier-2 测试复用 `package-*` 的 runtime pack**：`package-wasm` / `package-ios` / `package-android` 打包时顺带上传
-  `runtime-pack-*` artifact，下游 `test-wasm` / `test-ios` / `test-android` 通过 `Z42_RUNTIME_DIR` 直接复用预构建产物，
-  不再安装交叉 Rust target、`rust-lld`、`wasm-opt` 或 `cargo-ndk`；PR 上跑快速冒烟，schedule / dispatch 跑 3 shard 全量语料。
+- **Tier-2 测试复用运行时包**。测试通过 `Z42_RUNTIME_DIR` 读取已构建的运行时。iOS 在 PR 上直接读取打包目录，
+  其他跨 job 的测试通过 `runtime-pack-*` artifact 传递产物。PR 跑快速冒烟，schedule / dispatch 跑 3 片全量语料。
 - `platform_package` 在 `platform` 验证、定期 / 手动运行和需要发布的 main push 上选择全部平台包。
   `host_package` 还响应 `sdk_checks`，用打包的桌面 SDK 验证夹具与示例。
   main push 使用 nightly 的累计 SDK 差异。确认 `sdk=false` 时只按验证职责打包，未知结果保留发布所需的归档。
@@ -338,19 +347,20 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
   android 四个组合没有必要：后三者 `package-*` 本就在真实目标平台上完整构建；「interp-only 不含
   cranelift」断言在 `package-wasm` 里。`.cargo/**` 并入 `platform` 过滤器（配置只有 `src/runtime/.cargo` 一份，由 `src/runtime/**` 覆盖）。
 
-学习手册的页面或 `examples/` 变动会选择 `examples` 和 `toolchain_build`。
+仅修改 `docs/learn/` 时无需组装 SDK。修改 `examples/` 下的示例源码或会话脚本时，即使同时改了书稿，也会选择 `examples` 和 `toolchain_build`。
 只需要重放示例时，在 `compile-toolchain(linux-x64)` 上组装当前源码的开发 SDK，执行
-`xtask test docs examples`。这套会话用于检查教材与示例是否一致，复用 Linux 工具链作业即可验证，
-也避免为了教材修改占用 macOS 等宿主打包 runner。
+`xtask test docs examples`。PR 只改一个示例章节时，规划器传入该章目录（可同时修改书稿），
+只改语言参考时传入 `reference`。两者都先检查整本书的引用。跨章、混合代码改动、无法确定范围或非 PR 运行时保留全量重放。
 
-如果同时需要 SDK、平台或发布验证，由 `package-host` 在各平台上用实际发行布局重放同一套示例。
-有明确重放任务时，`test-host` 跳过 examples 阶段，避免重复组装 SDK；其他宿主检查及本地完整
+如果同时需要 SDK、平台或发布验证，仅由 `package-host(linux-x64)` 用打包 SDK 重放示例。各平台仍执行 SDK 验证和安装测试。
+未分配给工具链或打包作业的 examples 阶段仅由 `test-host(linux-x64)` 执行。其他宿主检查及本地完整
 `xtask test` 按各自的计划执行。任一路径的失败都由 `ci-ok` 汇总。
 
 `xtask ci test-host` 把 stage 卸给并行 job：linux-x64 跳 `stdlib,compiler,vscode-syntax`，
 其余 OS（`linux-arm64`、`macos-arm64`、`windows-x64`）再多跳 `cross-zpkg,bench` 以及 OS 无关的静态检查
 （`doc-links,diagcodes,flows,ci-shell,proc-env,layout,versions,doc-lints,readme-tree`），只保留各自平台真正依赖 OS/架构的验证。
 各腿下载 `ci-plan` artifact，用 `xtask ci test-host --plan artifacts/ci-plan.json` 消费统一 stage 选择，执行前核对提交、配置与工作区。
+PR 的 Linux x64 标准库测试默认分成两片。每片用 `--mode both` 在同一份工具链上依次执行解释器和 JIT 测试，任一模式失败都会判红。非 PR 仍保留独立解释器作业。
 PR 同时选择宿主和标准库验证时，规划器从独立矩阵移出 Linux ARM64、macOS 与 Windows 解释器项，由对应宿主在已有工具链上执行同一计划选出的标准库用例。
 仅标准库验证的 PR、main push 和定期或手动运行保留独立 Linux ARM64 / macOS / Windows 解释器项；定期与手动运行还追加 `linux-arm64` JIT 标准库腿。
 Linux x64 宿主的 micro 可运行检查与 A/B 使用同一计划的包范围。
@@ -362,7 +372,13 @@ Linux x64 宿主的 micro 可运行检查与 A/B 使用同一计划的包范围�
 完整 harness 使用同一 workspace、feature 与串行参数，覆盖窄版的库单测和所有 target 编译，并执行集成与文档测试。
 其余情况下，窄版 `rust-units` 是否执行由改动映射决定：例如仅标准库改动不选 Rust 阶段，
 未知输入或无法读取基线则保留保守的全量路径。本地不带改动分流的 `xtask test` 仍运行 `rust-units`。
-四个桌面宿主（含 Windows）统一执行上述 `test` 阶段与 **zbc-format 字节基线门**
+仅修改 cross-zpkg 夹具的 PR 只启动实际执行该套件的 Linux x64 宿主，保留 debug VM 和静态检查。
+仅修改 cross-zpkg 或仅修改 multi-exe 夹具的 PR 复用自举产物，跳过无关的语言 golden 再生成和回放。
+若全部路径属于同一个现存用例，只编跑这个用例及其依赖。仅修改一个编译器 CLI 夹具的 PR 由
+`compiler-checks` 复用同轮工具链并运行 `test compiler --no-build cli --file <name>`，不触发标准库矩阵。
+夹具与生产源码混合修改时仍按生产代码的消费者范围验证。宿主打包和归档验证的矩阵不变。
+
+常规四个桌面宿主（含 Windows）统一执行上述 `test` 阶段与 **zbc-format 字节基线门**
 （`git diff --quiet -- src/compiler/z42.package/tests/fixtures/zbc-format`；regen 就地重写了基线，
 有 diff = 提交的基线过期），失败经 `ci-ok` 挡合并。
 
@@ -388,7 +404,7 @@ Linux x64 宿主的 micro 可运行检查与 A/B 使用同一计划的包范围�
 对这条 CI 太贵。
 
 替代是 `test-host(linux-x64)` 末尾的 **抢号预检** 步骤：GREEN 已经跑完、树可以随便动，
-于是 `git merge` 进**最新** main，重跑一次纯文本扫描的 `xtask check diagcodes`（秒级）。
+若当前 HEAD 已包含最新 main，沿用门禁的诊断码扫描结果。否则尝试合入最新 main，成功后再跑一次 `xtask check diagcodes`。
 窗口从「PR 的整个生命周期」缩到「最后一次 CI 到合并之间」；**按下 merge 前重跑一次这个 job
 就能把窗口压到近零**。挖不到共同祖先（浅克隆）或与 main 有文本冲突时它**放行**——
 前者是环境限制，后者 GitHub 本身已经挡住合并，不重复报警。
@@ -528,7 +544,7 @@ minor 不一致就会把所有 job 推进两代自举那条已知会挂的路。
 | `release.yml` | `verify-version` / `package-<rid>` ×9 / `publish-release` | tag 触发的正式发布，见[打包与发版](release.md) |
 | `deploy-book.yml` | `build` / `deploy` | 三本书 + 安装脚本发到 GitHub Pages；构建前 xtask-only bootstrap 后 `xtask build docs` 现生成 reference 的 stdlib 包页（不入库），所以 stdlib 源码 / `z42.doc` / `scripts/src/build/docs/generate.z42` 的改动也触发 |
 | `jit-fixpoint-check.yml` | `jit-fixpoint(<rid>)` | JIT 不动点实验腿 |
-| `retry-ci-runner.yml` | `retry` | PR 和 main 推送的 CI 在 hosted runner 获取失败时有限重试，见上文资源队列与恢复规则 |
+| `retry-ci-runner.yml` | `queue-status` / `retry` | main 排队状态，PR 和 main 推送的 CI 在 hosted runner 获取失败时有限重试，见上文资源队列与恢复规则 |
 
 ## 5. 本地镜像 CI
 
@@ -548,5 +564,5 @@ CI 的分解只为并行；本地默认按改动选范围（[怎么跑测试 §4
 ./xtask test --no-build      # 消费上面两者，不重编
 ```
 
-`xtask test changed` / `test --changed` 与 CI 消费同一份规划，是提交前的默认验证。
+`xtask test changed origin/main --merge-base --gate` 与 CI 消费同一份规划，是提交前的默认验证。
 任何测试失败（含 pre-existing）都不得 commit / push。

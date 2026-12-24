@@ -148,3 +148,14 @@ void test_index_search_preserves_float_equality() {
     Assert.Equal(1, Array.IndexOf<double>(values, 0.0));
     Assert.Equal(3, Array.LastIndexOf<double>(values, -0.0));
 }
+
+[Test]
+void wrapped_ranges_fail_before_modifying_the_array() {
+    int[] xs = new int[]{ 1, 2 };
+    Assert.Throws("Exception", () => Array.Fill<int>(xs, 3, 1, int.MaxValue));
+    Assert.Throws("Exception", () => Array.Copy<int>(xs, int.MaxValue, xs, 0, 1));
+    Assert.Throws("Exception", () => Array.Copy<int>(xs, 0, xs, int.MaxValue, 1));
+    Array.Fill<int>(xs, 3, xs.Length, 0);
+    Assert.Equal(1, xs[0]);
+    Assert.Equal(2, xs[1]);
+}

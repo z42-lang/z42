@@ -1,0 +1,48 @@
+namespace Z42.Package;
+
+using Std.Encoding;
+using Z42.Zbc;
+
+public static class ZpkgIndexedWriter {
+    // FILE entries are in module order. Each loose .zbc supplies its own NSPC, TYPE and SIGS.
+    public static ByteWriter WriteIndexedMain(ZpkgFile zpkg, string[] zbcHashes, string[] zbcRels) {
+        var sections = ZpkgSections.Build(zpkg, new IndexedPayload(zbcHashes, zbcRels));
+        return ZpkgSections.Assemble(sections.Tags, sections.Datas, sections.SecCount, sections.Flags);
+    }
+}
+
+internal sealed class IndexedPayload : IPackagePayload {
+    private string[] _hashes;
+    private string[] _paths;
+
+    public IndexedPayload(string[] hashes, string[] paths) {
+        this._hashes = hashes;
+        this._paths = paths;
+    }
+
+    public bool IsPacked() { return false; }
+
+    public void Intern(ZpkgFile zpkg, ZbcStringPool pool) {
+        for (int i = 0; i < zpkg.ModuleCount; i++) { pool.Intern(this._paths[i]); }
+    }
+
+    public void Write(ZpkgFile zpkg, ZbcStringPool pool, string[] tags, ByteWriter[] data) {
+        tags[4] = "FILE";
+        data[4] = IndexedPayload._buildFile(zpkg, pool, this._hashes, this._paths);
+    }
+
+    private static ByteWriter _buildFile(ZpkgFile zpkg, ZbcStringPool pool, string[] hashes, string[] rels) {
+        var w = new ByteWriter();
+        w.WriteU32(zpkg.ModuleCount);
+        int mi = 0;
+        while (mi < zpkg.ModuleCount) {
+            w.WriteU32(pool.Idx(rels[mi]));
+            byte[] digest = Hex.Decode(hashes[mi]);
+            if (digest.Length != 16) { throw new Exception("indexed zpkg: expected a BLAKE3-128 digest for " + rels[mi]); }
+            int j = 0;
+            while (j < digest.Length) { w.WriteU8((int)digest[j]); j = j + 1; }
+            mi = mi + 1;
+        }
+        return w;
+    }
+}

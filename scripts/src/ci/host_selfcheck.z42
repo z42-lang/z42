@@ -20,7 +20,10 @@ void _ciHostChecks(FlowConfig cfg) {
     _gateAssert(!_skipHas(linux, "doc-links") && !_skipHas(linux, "diagcodes") && !_skipHas(linux, "doc-lints"), "linux-x64 retains OS-independent static checks");
     _ciHostStdlibChecks(cfg, root);
     FlowPlan compiler = _flowSelect(cfg, new string[]{ "src/compiler/z42c.optimization/src/IrOpt.z42" }, root); compiler.Event = "pull_request";
-    _gateAssert(!_skipHas(_ciHostSkips(cfg, compiler, "linux-x64"), "examples"), "host keeps examples when no package job accepts them");
+    _gateAssert(!_skipHas(_ciHostSkips(cfg, compiler, "linux-x64"), "examples"), "Linux x64 keeps unassigned examples");
+    foreach (var rid in new string[]{ "linux-arm64", "macos-arm64", "windows-x64" }) {
+        _gateAssert(_skipHas(_ciHostSkips(cfg, compiler, rid), "examples"), "only Linux x64 replays host examples: " + rid);
+    }
     string dir = _xtaskWork(root, "ci-host-checks"); _resetDir(dir);
     Console.WriteLine("  CI host fixture checks (expected stale/conflict failures below)");
     try {
@@ -37,6 +40,8 @@ void _ciHostChecks(FlowConfig cfg) {
         _gateAssert(_ciMergeLatestMain(client) && _flowCommit(client, "HEAD") == _flowCommit(origin, "HEAD"), "latest-main preflight merges a reachable update");
         _scWrite(client, "README.md", "branch\n"); _scGit(client, new string[]{ "commit", "-qam", "branch" });
         string head = _flowCommit(client, "HEAD");
+        _gateAssert(!_ciMergeLatestMain(client) && _flowCommit(client, "HEAD") == head,
+            "main already included: skip duplicate diagnostic scan");
         _scWrite(origin, "README.md", "conflict\n"); _scGit(origin, new string[]{ "commit", "-qam", "conflict" });
         _gateAssert(!_ciMergeLatestMain(client) && _flowCommit(client, "HEAD") == head && _scGit(client, new string[]{ "status", "--porcelain" }).Length == 0, "conflicted preflight aborts without changing the tested head");
         _scGit(client, new string[]{ "remote", "remove", "origin" });
@@ -52,10 +57,17 @@ void _ciHostStdlibChecks(FlowConfig cfg, string root) {
         string[] outputs = _flowOutputs(cfg, plan);
         bool delegated = event_ == "pull_request";
         bool nightly = event_ == "schedule" || event_ == "workflow_dispatch";
-        int expected = delegated ? 3 : (nightly ? 7 : 6);
+        int expected = delegated ? 2 : (nightly ? 7 : 6);
         var matrix = JsonValue.Parse(_ciStdlibMatrix(cfg, plan, outputs)).Get("include");
         _gateAssert(matrix.Count() == expected, "stdlib matrix size: " + event_);
         foreach (var rid in new string[]{ "linux-x64", "linux-arm64", "macos-arm64", "windows-x64" }) {
+            if (delegated && rid == "linux-x64") {
+                for (int i = 0; i < matrix.Count(); i++) {
+                    _gateAssert(matrix.At(i).Get("platform").AsString() == rid && matrix.At(i).Get("mode").AsString() == "both",
+                        "each Linux PR shard covers interp and jit");
+                }
+                continue;
+            }
             bool inHost = _ciHostStdlibInHost(plan, outputs, rid);
             int runs = inHost ? 1 : 0;
             for (int i = 0; i < matrix.Count(); i++) {
@@ -82,12 +94,12 @@ void _ciHostStdlibChecks(FlowConfig cfg, string root) {
     units.Event = "pull_request";
     string[] unitOutputs = _flowOutputs(cfg, units);
     var single = JsonValue.Parse(_ciStdlibMatrix(cfg, units, unitOutputs)).Get("include");
-    _gateAssert(!_ciHostStdlibInHost(units, unitOutputs, "linux-arm64") && single.Count() == 5
-        && single.At(0).Get("mode").AsString() == "jit" && !single.At(0).ContainsKey("shard")
-        && single.At(2).Get("platform").AsString() == "linux-arm64"
-        && single.At(3).Get("platform").AsString() == "macos-arm64"
-        && single.At(4).Get("platform").AsString() == "windows-x64",
-        "one test project uses one unsharded JIT runner and keeps all interpreter platforms");
+    _gateAssert(!_ciHostStdlibInHost(units, unitOutputs, "linux-arm64") && single.Count() == 4
+        && single.At(0).Get("mode").AsString() == "both" && !single.At(0).ContainsKey("shard")
+        && single.At(1).Get("platform").AsString() == "linux-arm64"
+        && single.At(2).Get("platform").AsString() == "macos-arm64"
+        && single.At(3).Get("platform").AsString() == "windows-x64",
+        "one test project uses one unsharded dual-mode runner and keeps all interpreter platforms");
     string[] selected = _flowUnitProjects(cfg, units, "test", "");
     string[] first = _flowUnitProjects(cfg, units, "test", "1/2");
     string[] second = _flowUnitProjects(cfg, units, "test", "2/2");
@@ -99,6 +111,6 @@ void _ciHostStdlibChecks(FlowConfig cfg, string root) {
     FlowPlan pair = _flowSelect(cfg, new string[]{
         "src/libraries/z42.crypto/tests/aes_vectors.z42", "src/libraries/z42.json/tests/object_stream.z42" }, root);
     pair.Event = "pull_request";
-    _gateAssert(JsonValue.Parse(_ciStdlibMatrix(cfg, pair, _flowOutputs(cfg, pair))).Get("include").Count() == 6,
-        "multi-project PRs keep both JIT shards");
+    _gateAssert(JsonValue.Parse(_ciStdlibMatrix(cfg, pair, _flowOutputs(cfg, pair))).Get("include").Count() == 5,
+        "multi-project PRs keep both dual-mode shards");
 }

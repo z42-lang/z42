@@ -5,6 +5,9 @@
 //! RFC 3986 的一个子集：必须有 scheme，authority 内的 IPv6 字面量按 `[::1]` 括号形式
 //! 识别，其余按分隔符切分，不做 WHATWG URL 的宽松归一化。
 //!
+//! 通用组件和查询参数保留裸 `+`，只有表单 API 将它解码为空格。
+//! 查询和表单都以有序键值对表示，允许同一个键出现多次。
+//!
 //! ## 不支持
 //!
 //! - 相对引用不能单独 `Parse`：`Uri.Parse` 要求输入自带 scheme，`../w` / `/y` / `//host/x`
@@ -20,9 +23,9 @@
 //! - IPv6 不拆分量：host 原样保留括号形态，不拆成 16-bit 组件；需要数值形态请把
 //!   `GetHostName()` 交给 `Std.Net.IPAddress.Parse`。
 //! - `Resolve` 的 `..` 越界被静默夹紧：`/x/../../y` 归约成 `/y`，不报错。
-//! - `Decode` 不区分 query 与 path 语境：任何位置的裸 `+` 都变成空格。
 namespace Std.Uri;
 using Std.Text;
+using Std.Collections;
 
 /// 解析后的 URI 组件容器与操作（percent 编解码、相对引用解析）；规则与限制见包级文档。
 public class Uri {
@@ -169,11 +172,45 @@ public class Uri {
         return UriCodec.Encode(s);
     }
 
-    /// percent 解码组件：`%XX` → 字节 → UTF-8 字符串；裸 `+` 解码成空格。
+    /// 按 UTF-8 解码百分号转义，保留裸 `+`。表单字段请用 DecodeFormComponent。
     ///
-    /// @throws UriException `%` 后不足两位或非十六进制数字等非法输入时
+    /// @throws UriException 转义不完整、含非法十六进制数字、裸非 ASCII 字符或无效 UTF-8
     public static string DecodeComponent(string s) {
         return UriCodec.Decode(s);
+    }
+
+    /// 以 application/x-www-form-urlencoded 规则编码一个字段。
+    ///
+    /// 空格写为 `+`，字母、数字和 `*-._` 原样保留，其余按 UTF-8 字节转义。
+    public static string EncodeFormComponent(string s) {
+        return UriCodec.EncodePart(s, true);
+    }
+
+    /// 解码一个表单字段，裸 `+` 还原为空格，`%2B` 还原为加号。非法输入与 DecodeComponent 一样抛 UriException。
+    public static string DecodeFormComponent(string s) {
+        return UriCodec.DecodePart(s, true);
+    }
+
+    /// 解析不带前导问号的查询串（如 GetQuery 的返回值），按 DecodeComponent 解码并保留裸加号。
+    ///
+    /// 先按 `&` 和首个 `=` 切分，跳过空段。保留顺序、重复键、空键和空值，缺少等号视为空值。
+    public static KeyValuePair<string, string>[] ParseQuery(string text) {
+        return UriCodec.ParsePairs(text, false);
+    }
+
+    /// 依次用 EncodeComponent 编码键和值，连接为不带问号的查询串。空值也写等号。
+    public static string EncodeQuery(KeyValuePair<string, string>[] fields) {
+        return UriCodec.EncodePairs(fields, false);
+    }
+
+    /// 按 ParseQuery 的规则切分表单正文，逐字段用 DecodeFormComponent 解码，裸加号还原为空格。
+    public static KeyValuePair<string, string>[] ParseForm(string text) {
+        return UriCodec.ParsePairs(text, true);
+    }
+
+    /// 依次用 EncodeFormComponent 编码键和值，连接为表单正文。空值也写等号。
+    public static string EncodeForm(KeyValuePair<string, string>[] fields) {
+        return UriCodec.EncodePairs(fields, true);
     }
 
     /// 按 RFC 3986 §5.3 把相对引用 reference 相对 base_ 解析成绝对 URI。

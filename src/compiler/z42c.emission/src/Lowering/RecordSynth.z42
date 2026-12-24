@@ -20,7 +20,7 @@ namespace Z42.Emission;
 using Z42.Symbols;
 
 using Z42.IR;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 
 // 字段枚举结果（并行数组 + 计数）。names[i]=字段名、types[i]=字段类型（Z42Type）。
 public sealed class RecordFieldSet {

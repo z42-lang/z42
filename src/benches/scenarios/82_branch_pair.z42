@@ -1,0 +1,23 @@
+// tier: full
+// Expected output: 12000000
+namespace Bench.BranchPair;
+using Std.IO;
+
+class Pair {
+    public int X;
+    public int Y;
+    public Pair(int x, int y) { this.X = x; this.Y = y; }
+}
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Select(int n) {
+    Pair p = new Pair(n, n + 1);
+    if ((n & 1) == 0) { return p.X; }
+    return p.Y;
+}
+
+void Main() {
+    int sum = 0;
+    for (int i = 0; i < 1500000; i++) { sum += Select(i & 15); }
+    Console.WriteLine(sum.ToString());
+}

@@ -134,6 +134,18 @@ void bench_dict_set_get() {
 }
 
 [Benchmark]
+void bench_dict_signed_int_lookup(Bencher b) {
+    // Keys k and -k-1 coexist: exercises hash normalization of negative int keys.
+    var d = new Dictionary<int, int>();
+    for (int k = -128; k < 128; k++) { d[k] = k * k; }
+    b.iter(() => {
+        long total = 0;
+        for (int k = -128; k < 128; k++) { total += d[k]; }
+        GC.KeepAlive(total);
+    });
+}
+
+[Benchmark]
 void bench_int_tostring_parse() {
     long acc = 0;
     int i = 0;

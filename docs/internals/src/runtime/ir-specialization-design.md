@@ -26,7 +26,7 @@
 - **公共子表达式 / 简单 GVN**
 - **特化 opcode 降级**：把可静态识别的泛型操作降成专用 opcode（`s.Length`→`StrLen`），interp 直接走快路径
 - **简单内联**：小的纯 intrinsic 内联
-- **bounds-check 静态消除**（可证明的下标）
+- **bounds-check 静态消除**（可证明的下标）。JIT 对旋转后的单块数组循环反向追踪入口下标和长度的同类型整数复制，按复制时的值查找定义。入口比较后改变下标、长度或替换底层数组时保留原检查。
 
 > 边界：需要**运行时类型反馈/投机**的优化（多态 inline cache 命中后特化、投机内联 + deopt）留给运行时分层（[tiered-execution.md](tiered-execution.md)），不在编译期硬做。
 

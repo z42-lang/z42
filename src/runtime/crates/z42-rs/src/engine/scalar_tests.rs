@@ -2,6 +2,19 @@ use super::*;
 use crate::engine::ir::IrBlock;
 
 #[test]
+fn signed_int_results_wrap_before_widening_only_for_i32() {
+    let types = [IrType::I32, IrType::I64, IrType::U32, IrType::U64];
+    let n = i64::from(i32::MAX) + 1;
+    assert_eq!(int_result(&types, 0, n), -n);
+    for dst in 1..=4 {
+        assert_eq!(int_result(&types, dst, n), n);
+    }
+    assert_eq!(numeric_result(&types, 0, AbiValue::from_i64(n)), AbiValue::from_i64(-n));
+    let other = AbiValue::from_f64(n as f64);
+    assert_eq!(numeric_result(&types, 0, other), other);
+}
+
+#[test]
 fn wrapping_int_arithmetic_and_div_edge_cases() {
     assert_eq!(
         add_numeric(AbiValue::from_i64(i64::MAX), AbiValue::from_i64(1), false),
@@ -170,6 +183,19 @@ fn scalar_int_leaf_matches_vcall_and_unary_static_shapes() {
     let add_leaf = ScalarIntLeaf::from_vcall_ir(&make_vcall(&add_insns, IR_METHOD_FLAG_VCALL_FORWARD)).unwrap();
     assert_eq!(add_leaf.eval(i64::MAX), i64::MIN);
 
+    let max = i64::from(i32::MAX);
+    let narrow_types = [IrType::Ref, IrType::I32, IrType::I32, IrType::I32];
+    let narrow = IrFunction {
+        reg_types_ptr: narrow_types.as_ptr(),
+        ..make_vcall(&add_insns, IR_METHOD_FLAG_VCALL_FORWARD)
+    };
+    let narrow_leaf = ScalarIntLeaf::from_vcall_ir(&narrow).unwrap();
+    assert_eq!(narrow_leaf.eval(max), i64::from(i32::MIN));
+    assert_eq!(add_leaf.eval(max), max + 1);
+    for (leaf, op) in [(add_leaf, PIC_OP_ADD), (narrow_leaf, PIC_OP_ADD | PIC_ARITH_I32)] {
+        assert_eq!(ScalarIntLeaf::decode_pic_word(leaf.pack_pic_word(17).unwrap()), (17, op, 1));
+    }
+
     let div_insns = [IrInsn::ConstI64 { dst: 2, val: 2 }, IrInsn::Div { dst: 3, a: 1, b: 2 }];
     assert!(ScalarIntLeaf::from_vcall_ir(&make_vcall(&div_insns, IR_METHOD_FLAG_VCALL_FORWARD)).is_none());
 
@@ -232,6 +258,7 @@ fn scalar_int_leaf_nullary_const_and_pic_word_roundtrip() {
 
     // Sub(3) normalizes to Add(-3) so JIT uses a single Add fast path.
     let sub_leaf = ScalarIntLeaf {
+        i32_result: false,
         literal: 3,
         op: IntLeafOp::Sub,
     };
@@ -240,10 +267,12 @@ fn scalar_int_leaf_nullary_const_and_pic_word_roundtrip() {
 
     // Boundary i28 values pack and decode losslessly; out-of-range and UNRESOLVED reject.
     let min_leaf = ScalarIntLeaf {
+        i32_result: false,
         literal: -(1i64 << 27),
         op: IntLeafOp::Add,
     };
     let max_leaf = ScalarIntLeaf {
+        i32_result: false,
         literal: (1i64 << 27) - 1,
         op: IntLeafOp::BitXor,
     };
@@ -257,12 +286,14 @@ fn scalar_int_leaf_nullary_const_and_pic_word_roundtrip() {
     );
     assert!(min_leaf.pack_pic_word(u32::MAX).is_none());
     assert!(ScalarIntLeaf {
+        i32_result: false,
         literal: 1i64 << 27,
         op: IntLeafOp::Add,
     }
     .pack_pic_word(1)
     .is_none());
     assert!(ScalarIntLeaf {
+        i32_result: false,
         literal: i64::MIN,
         op: IntLeafOp::Sub,
     }

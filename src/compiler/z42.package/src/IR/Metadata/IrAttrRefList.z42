@@ -1,0 +1,7 @@
+namespace Z42.IR;
+
+// 单参数的 attr-ref 列表（IrFunction.ParamAttrs 按 SIGS 参数序对齐，含实例方法的 this 槽=空）。
+public sealed class IrAttrRefList {
+    public IrAttrRef[] Items; public int Count;
+    public IrAttrRefList(IrAttrRef[] items, int count) { this.Items = items; this.Count = count; }
+}

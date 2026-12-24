@@ -86,6 +86,20 @@ impl Heap {
         self.alloc_owned_in_region(obj)
     }
 
+    /// Publish the flag before the first private instance can reach another thread.
+    pub(crate) fn alloc_private_instance(
+        &self, mut obj: OwnedObject, identity: crate::object::ReflectedTypeKey,
+    ) -> Value {
+        obj.install_instance_identity(identity);
+        self.has_private_instances.store(true, std::sync::atomic::Ordering::Release);
+        self.alloc_script_object(obj)
+    }
+
+    #[inline]
+    pub(crate) fn has_private_instances(&self) -> bool {
+        self.has_private_instances.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     pub fn alloc_script_object(&self, obj: OwnedObject) -> Value {
         self.alloc_owned_in_region(obj)
     }

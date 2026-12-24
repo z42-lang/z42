@@ -1,0 +1,354 @@
+// 导出类型签名模型（port-z42c-tsig TS-1）。镜像 C# z42.IR/ExportedTypes.cs。
+// TSIG/IMPL 段的内存形态；受限写法 typed array + count。
+namespace Z42.IR;
+
+public sealed class ExportedParam {
+    public string Name;       // 方法/函数 "p{i}"；委托 "arg{i}"（C# 实测）
+    public string TypeName;
+    public string DefaultBlob;   // PR6：`$Default` ConstBlob 串（无默认值 → ""）
+    public string CallerKind;    // PR6：caller 宏种类 "member"/"line"/"file"/"module"（非 caller → ""）
+    public bool   IsRef;         // record-ref-in-signature：该形参带 `ref`（从 `$ByRef` 哨兵读出）。
+                                 // **内存 DTO 字段，不入 wire** —— wire 侧走 param attr-ref 通道。
+    public bool   IsNullable;    // define-null-check-marks 3.3：该形参标了 `?`（从 `$Nullable` 哨兵读出）。
+                                 // 同 IsRef：**内存 DTO 字段，不入 wire** —— wire 侧走 param attr-ref 通道。
+    public bool   IsAsyncDelegate;
+    public ExportedParam(string name, string typeName) { this.Name = name; this.TypeName = typeName; this.DefaultBlob = ""; this.CallerKind = ""; this.IsRef = false; this.IsNullable = false; this.IsAsyncDelegate = false; }
+}
+
+public sealed class ExportedMethod {
+    public string[] ReturnTupleNames;
+    public string[] UnionTypes;
+    public string ImplFunctionName;   // Emitted function key for IMPL; null for declaration-only methods.
+    public IrConstraintDesc[] TypeParamConstraints;
+    public string           Name;
+    public string           ReturnType;
+    public string           Visibility;   // "public"/"private"/"protected"/"internal"
+    public bool             IsStatic;
+    public bool             IsVirtual;
+    public bool             IsAbstract;
+    public int              MinArgCount;
+    public ExportedParam[] Params;
+    public int              ParamCount;
+    public int              ParamsFrom;   // add-params-varargs：变长形参索引（0-based，= ParamCount-1）；-1 = 非变长。
+    // add-params-varargs：ParamsFrom 保持累加式（构造函数元数不变）——ZpkgReader._method
+    // 是自举编译器自身 TSIG 读取机制的调用点，旧种子（未含 ParamsFrom）冻结编译的调用约定
+    // 不能被新增必填形参打破，否则自举链上旧种子读新格式 zpkg 时动态解析会 ABI 不匹配崩溃
+    // （undefined register）。默认 -1（非变长），需要非默认值时构造后单独赋值。
+    public bool             IsSealed;      // impl-sealed-semantics-devirt：方法级 sealed（METHOD_FLAG_SEALED）。
+    // 同 ParamsFrom：构造函数元数保持不变（旧种子 ABI），默认 false，TsigReconcile 从 (MethodFlags & 4) 构造后赋值。
+    public bool             IsDeprecated;    // add-deprecated-directive：方法级 `[Deprecated]`。⚠️ **不占 method_flags 位**——
+    // 走 attr-ref 哨兵（`IrDeprecation.Sentinel` = "$Deprecated"，见 TsigReconcile 的 `IrDeprecation.Has(f.Attrs, …)`）。
+    // （本行原写「METHOD_FLAG_DEPRECATED bit3」，那是设计初稿的方案，实现时改走 attr 通道，位一直没占。）
+    public string           DeprecationMsg;  // 同 IsSealed：ctor 元数不变（旧种子 ABI），默认 false/""，TsigReconcile 构造后赋值。
+    public int              TypeParamCount;  // add-array-paired-sort：方法级泛型形参个数（SIGS 早已存 tp 块，无格式 bump）。
+    // 同 IsSealed/ParamsFrom：ctor 元数不变（旧种子 ABI），默认 0，构造后由 SignatureEntry 赋值。供泛型 arity 重载过滤。
+    public string[]         TypeParams;      // add-argument-type-check R1：方法级泛型形参**名**（与 Count 同在 tp 块）。
+    // 同上：ctor 元数不变（旧种子 ABI），默认空数组，构造后由 SignatureEntry 赋值。
+    // 供 ImportedSymbolLoader._resolve 把跨包签名里的 `T` 还原成 Z42GenericParamType（而非名为 "T" 的普通类）。
+    public ExportedMethod(string name, string returnType, string visibility,
+                           bool isStatic, bool isVirtual, bool isAbstract, int minArgCount,
+                           ExportedParam[] params_, int paramCount) {
+        this.Name = name; this.ReturnType = returnType; this.Visibility = visibility;
+        this.IsStatic = isStatic; this.IsVirtual = isVirtual; this.IsAbstract = isAbstract;
+        this.MinArgCount = minArgCount; this.Params = params_; this.ParamCount = paramCount;
+        this.ParamsFrom = 0 - 1;
+        this.IsSealed = false;
+        this.IsDeprecated = false; this.DeprecationMsg = "";
+        this.TypeParamCount = 0; this.TypeParams = new string[0];
+        this.RefInfoKnown = false; this.RetIsNullable = false;
+        this.IsAsync = false; this.IsPassthroughAsync = false; this.RetIsAsyncDelegate = false;
+        this.IsNoSuspend = false; this.IsInferredAsync = false;
+    }
+    public bool RefInfoKnown;   // record-ref-in-signature：本方法的 ref 信息是否写全了
+                                // （`$RefSig` 完备性标记）。假 = 旧包，**不知道**，非「全非 ref」。
+    public bool IsSharedFloatStructEquals;
+    public bool RetIsNullable;  // define-null-check-marks 3.3：返回类型标了 `?`（从方法级 `$RetNullable`
+                                // 哨兵读出）。同 ParamsFrom：ctor 元数不变（旧种子 ABI），默认 false，构造后赋值。
+                                // **不需要**「已知」位——缺席 = 不强制，旧包落成 false 恰好正确。
+    public bool IsAsync;
+    public bool IsPassthroughAsync;
+    public bool RetIsAsyncDelegate;
+    public bool IsNoSuspend;
+    public bool IsInferredAsync;
+}
+
+public sealed class ExportedField {
+    public string Name;
+    public string TypeName;
+    public string Visibility;
+    public bool   IsStatic;
+    public bool   IsDeprecated;    // add-deprecated-directive：字段级 `[Deprecated]`。⚠️ **不占 field-flags 位**——同方法级，走 attr-ref 哨兵。
+    public string DeprecationMsg;  // ctor 元数不变（旧种子 ABI），默认 false/""，TsigReconcile 构造后赋值。
+    // carry-field-null-marks：该字段（或属性，标记挂在背后字段上）的类型标了 `?`。
+    // 同 `IsDeprecated`：**不占 field-flags 位**，走 attr-ref 哨兵（`$Nullable`），
+    // ctor 元数不变（旧种子 ABI），默认 false，TsigReconcile 构造后赋值。
+    // **缺席 = 不强制**（不是「保证非空」）⇒ 旧包落成 false 恰好正确，无需完备性标记。
+    public bool   IsNullable;
+    public bool   IsAsyncDelegate;
+    // 推断可挂起的委托允许直接调用，显式 async 委托要求调用点消费。
+    public bool   IsInferredAsyncDelegate;
+    public bool   IsReadonly;
+    // 投影的祖先字段和内联联合有独立的绑定类型与存储名。
+    public string StorageTypeName;
+    public ExportedField(string name, string typeName, string visibility, bool isStatic) {
+        this.Name = name; this.TypeName = typeName; this.Visibility = visibility; this.IsStatic = isStatic;
+        this.IsDeprecated = false; this.DeprecationMsg = "";
+        this.IsNullable = false; this.IsAsyncDelegate = false; this.StorageTypeName = "";
+    }
+}
+
+public sealed class ExportedClass {
+    public IrUnionCaseSignature[] UnionCases;
+    public string            Name;        // 裸名（非 FQ；C# ct.Name 实测）
+    public bool              HasBase;
+    public string            BaseName;    // 短名（"Object"——TSIG 用符号表基名，区别于 TYPE 段的 "Std.Object"）
+    public ExportedField[]  Fields;   public int FieldCount;
+    public ExportedMethod[] Methods;  public int MethodCount;
+    // 实现的接口名（port-z42c-interface）。
+    // 🔴 **形态契约 = FQ**（enforce-fqn-name-identity B2 定）。两个生产者都给 FQ：
+    //   · `ClassExtractor` —— 直接搬 `Z42ClassType.InterfaceNames`（B 批起已是 FQ）
+    //   · `TsigReconcile._rebuildClass` —— TYPE 段本就存 FQ，**原样搬运、不再 `_shortName` 剥**
+    // 此前后者剥成裸名，是**有损**的：把 ns 扔掉再让消费侧去包级 first-wins 表里猜回来，
+    // 猜不中就静默失配（实测 `z42c.driver` 看得见 `Z42cCompiler` 却看不见 `ICompiler`）。
+    public string[] Interfaces; public int InterfaceCount;
+    public string[] TypeParams; public int TpCount;          // 泛型类型参数名（如 "T"/"K"/"V"）
+    public bool     IsSealed;   // impl-sealed-semantics-devirt：sealed class（CLASS_FLAG_SEALED，TYPE Flags bit1）。
+    // 构造函数元数保持不变（旧种子 ABI），默认 false，TsigReconcile 从 (cd.Flags & 2) 构造后赋值。
+    public string   Visibility;   // enforce-class-access：类声明可见性（"public"/"private"/"protected"/"internal"）。
+    // 默认 "public"，TsigReconcile 从 cd.Visibility（zbc TYPE 可见性字节）构造后赋值；ImportedSymbolLoader 据此填 Z42ClassType.Visibility（跨包 internal 类引用强制）。
+    public bool     IsDeprecated;    // add-deprecated-directive：类级 `[Deprecated]`。🔴 **不占 TYPE Flags 位**——走 attr-ref
+    // 哨兵（`IrDeprecation.Has(cd.Attrs, …)`）。本行原写「CLASS_FLAG_DEPRECATED，TYPE Flags bit6」+「从 (cd.Flags & 64)
+    // 构造」，**两句都是假的**：bit6 的真主人是 **delegate**（zbc.md 类形状 flags 表 + IrGenAuxEmitter 的 `|64`），
+    // 一个自称占了别人位的注释，比没有注释更坏——下一个分配位的人无从判断 bit6 到底有没有主。
+    public string   DeprecationMsg;  // ctor 元数不变（旧种子 ABI），默认 false/""，TsigReconcile 构造后赋值。
+    // add-associated-types PR-1：泛型 where 约束（与 TypeParams 按下标对齐；null = 无约束）。
+    // 修前跨包泛型实例化的 where 约束 **100% 不校验** —— 不只接口，连 base-class / class / struct /
+    // 型参引用也不查：SymbolTable.ClassConstraints 的唯一写入点只遍历本包 CU 的 ClassDecl，导入类型
+    // 全程不碰，Check 第一行 HasConstraints 即返回。约束数据本就在 zbc TYPE 段（bit0-6 早已规约），
+    // 只是 TsigReconcile 从不读、这里也无处承载。
+    // 直接复用 IrConstraintDesc（同库同 namespace），不另造一套平行编码 —— 少一层转换就少一处漂移点。
+    // 种子 ABI：**不进构造函数签名**，ctor 内给默认值，由 TsigReconcile 构造后赋值（同 IsSealed/Visibility/IsDeprecated）。
+    public IrConstraintDesc[] TypeParamConstraints; public int TpConstraintCount;
+    // 类侧关联类型绑定（zbc 1.42，assoc-type-crosspkg）：`class IntBag : IEnum { type Item = int; }` 的
+    // `Item=int`。TsigReconcile 从 TYPE 统一 assoc 块（cd.AssocNames/AssocTypes，类记录）构造后赋值；
+    // ImportedSymbolLoader 据此 AddAssocBinding 恢复 Z42ClassType.AssocBinding*（供跨包使用点匹配，删守卫）。
+    // ctor 元数不变（旧种子 ABI），默认空。
+    public string[] AssocBindingNames; public string[] AssocBindingTypeNames; public int AssocBindingCount;
+    // complete-generic-instantiation：`[Record]` 类/struct（CLASS_FLAG_RECORD，TYPE Flags bit3）。
+    // 此前从不设置（唯一写入点 `StubCollector._putClassStub` 只管本地类）⇒ 导入 record 的 `with` 与
+    // 位置解构被误拒。
+    //
+    // 🔴 **必须追加在类的最末尾**（种子 ABI）：上一 nightly 的 z42c 是**已编译的二进制**，按编译当时
+    // 烘焙的**槽位下标**访问本类字段，而它运行时加载的是用**当前源码**建出来的 z42.package。插在中间会让
+    // 其后每个字段的槽位右移 ⇒ 旧二进制读 `Visibility` 读到的是本字段 ⇒
+    // `ArrayGet: expected array, got Null @ ImportedSymbolLoader.Load`（实测，`xtask test compiler bootstrap`
+    // 判 BOUNDARY VIOLATION）。「不进 ctor 签名」只是种子 ABI 的**一半**，另一半是**追加在末尾**。
+    public bool     IsRecord;
+    // enforce-fqn-name-identity：**FQ** 基类名（TYPE 段原样，如 `Std.Reflection.MemberInfo`）；"" = 无显式基类 / 生产者没给。
+    // `BaseName` 是剥过的短名，消费侧只能拿它去裸名表里猜 —— 跨 ns 基类（`Type : MemberInfo`）在声明 ns 下
+    // 查不到、声明方的 `using` 又不随元数据走，是 `_resolveClass` 裸名回落的最后一批调用方。
+    // 为什么另开字段而不是直接把 `BaseName` 改成 FQ：上一 nightly 的 z42c 运行时加载**当前源码**的 z42.package，
+    // 而它的 semantics 仍按短名比（`_chkCatchType` 的 `cur == "Exception"`）⇒ 直接改会让种子误报 E0420（实测）。
+    // 种子 ABI：追加在末尾、不进 ctor 签名（见 `IsRecord` 抬头）。
+    public string   BaseFqn;
+    // feat/multicast-base-class（跨包段）：开放泛型基的声明全拼写（$BaseRef 哨兵负载）。
+    // 导入侧据此重建 Z42ClassType.BaseRef（TypeExpr 形态），供 _substBaseHop 按派生类
+    // 基类实参代换基类成员签名。空串 = 闭合基/无基/非泛型基（无需重建）。
+    public string           BaseRefSpelling;
+    // Append fields to preserve the bootstrap seed's existing field offsets.
+    public bool             IsAbstract;
+    public string[]         ConstructedInterfaces;
+    public bool             IsMustDispose;
+    public ExportedClass(string name, bool hasBase, string baseName,
+                          ExportedField[] fields, int fieldCount,
+                          ExportedMethod[] methods, int methodCount,
+                          string[] typeParams, int tpCount) {
+        this.Name = name; this.HasBase = hasBase; this.BaseName = baseName;
+        this.Fields = fields; this.FieldCount = fieldCount;
+        this.Methods = methods; this.MethodCount = methodCount;
+        this.Interfaces = new string[0]; this.InterfaceCount = 0;
+        this.ConstructedInterfaces = new string[0];
+        this.TypeParams = typeParams; this.TpCount = tpCount;
+        this.IsSealed = false;
+        this.IsAbstract = false;
+        this.IsRecord = false;   // complete-generic-instantiation：TsigReconcile 从 (cd.Flags & 8) 构造后赋值
+        this.BaseFqn = "";   // enforce-fqn-name-identity：TsigReconcile 构造后赋值
+        this.Visibility = "public";   // enforce-class-access：默认 public（reconcile 后赋值；未赋值即 public，绝不误拒）
+        this.IsDeprecated = false; this.DeprecationMsg = "";
+        this.TypeParamConstraints = null; this.TpConstraintCount = 0;   // add-associated-types PR-1（reconcile 后赋值）
+        this.AssocBindingNames = new string[0]; this.AssocBindingTypeNames = new string[0]; this.AssocBindingCount = 0;
+        this.IsMustDispose = false;
+    }
+}
+
+public sealed class ExportedInterface {
+    public IrConstraintDesc[] TypeParamConstraints;
+    public string            Name;
+    public ExportedMethod[] Methods;     public int MethodCount;
+    public string[]          TypeParams;  public int TpCount;
+    // complete-class-access-control ④：接口声明可见性（"public"/"private"/"protected"/"internal"）。
+    // 默认 "public"（未赋值即 public，绝不误拒）；TsigReconcile 从 cd.Visibility（zbc TYPE 可见性字节）
+    // 构造后赋值；ImportedSymbolLoader 据此填 Z42InterfaceType.Visibility（跨包 internal 接口引用强制）。
+    public string            Visibility;
+    // 关联类型名单（zbc 1.42，assoc-type-crosspkg）：接口声明的 `type Item;` 名列表。TsigReconcile 从
+    // TYPE 统一 assoc 块（cd.AssocNames）构造后赋值；ImportedSymbolLoader 据此 AddAssocType 恢复
+    // Z42InterfaceType.AssocTypeNames（供跨包关联类型满足性校验，删 IsImported 守卫）。默认空。
+    public string[]          AssocTypeNames; public int AssocTypeCount;
+    // **父接口名单**（fix-crosspkg-iface-basenames）：`interface IEnumerator<T> : IDisposable` 的
+    // `IDisposable`。此前 TSIG **完全不携带这一项** ⇒ 导入侧恢复不出接口继承关系，跨包接口上调
+    // 继承来的成员一律 E0401（本地接口的继承已由 fix-interface-inherited-members 修好，跨包这条
+    // 是独立的一洞）。直接后果：实现 `Std.IEnumerable<T>` 的类型**不能 foreach** —— 脱糖出的
+    // `__e.Dispose()` 走的正是 `IEnumerator<T> : IDisposable` 继承来的成员。
+    //
+    // 数据本就在 zbc 里（TYPE 记录的 Interfaces 块，zbc 1.17 起；接口由 `ClassDescBuilder._interfaceDesc`
+    // 写入、且**已展开成传递闭包**）⇒ 只是没人搬运，**无格式 bump**。同 AssocTypeNames 的套路：
+    // 构造器给空默认、`TsigReconcile._rebuildInterface` 构造后赋值。
+    //
+    // ⚠️ 名字形态是 **FQ**（`Std.IDisposable`），与 `IrClassDesc.Interfaces` 一致（zbc 1.20 起）。
+    // （原注释后半句「而 `Z42InterfaceType.BaseNames` 存裸名 ⇒ 消费侧须剥短名」**已过期**：
+    //  enforce-fqn-name-identity 起 `BaseNames` 也归一成 FQ，消费侧不再剥。）
+    public string[]          BaseNames;      public int BaseCount;
+    public string VarianceDirections;
+    public ExportedInterface(string name, ExportedMethod[] methods, int methodCount,
+                              string[] typeParams, int tpCount) {
+        this.Name = name; this.Methods = methods; this.MethodCount = methodCount;
+        this.TypeParams = typeParams; this.TpCount = tpCount;
+        this.Visibility = "public";
+        this.AssocTypeNames = new string[0]; this.AssocTypeCount = 0;
+        this.BaseNames = new string[0]; this.BaseCount = 0;
+        this.VarianceDirections = "";
+    }
+}
+
+public sealed class ExportedEnumMember {
+    public string Name;
+    public long   Value;
+    public ExportedEnumMember(string name, long value) { this.Name = name; this.Value = value; }
+}
+
+public sealed class ExportedEnum {
+    public string                Name;
+    public ExportedEnumMember[] Members;
+    public int                   MemberCount;
+    // access-top-scope：声明可见性（"public"/"private"/"protected"/"internal"）。ctor 元数不变
+    // （旧种子 ABI），构造后赋值；仅 TsigReconcile 从 zbc TYPE 可见性字节还原，消费端据此
+    // 拒跨包引用 private/protected enum。
+    public string                Visibility;
+    public ExportedEnum(string name, ExportedEnumMember[] members, int memberCount) {
+        this.Name = name; this.Members = members; this.MemberCount = memberCount;
+        this.Visibility = "public";
+    }
+}
+
+public sealed class ExportedFunc {
+    public string[] ReturnTupleNames;
+    public string[] UnionTypes;
+    public IrConstraintDesc[] TypeParamConstraints;
+    public string           Name;        // 短名（sem.Funcs 键；非 FQ——C# 字节实测）
+    public string           ReturnType;
+    public int              MinArgCount;
+    public ExportedParam[] Params;
+    public int              ParamCount;
+    public int              ParamsFrom;   // add-params-varargs：变长形参索引（0-based，= ParamCount-1）；-1 = 非变长。
+    // add-params-varargs：ParamsFrom 保持累加式，理由同 ExportedMethod（见其注释）。
+    // imported-generic-func-type-param-fidelity：自由函数的泛型形参**名 + 个数**，
+    // 与 ExportedMethod.TypeParams/TypeParamCount 同款（承载位同为 SIGS 的 tp 块，无格式 bump）。
+    // 缺了它，跨包 `T IdOf<T>(T a)` 的 `T` 在 ImportedSymbolLoader._resolve 里落到
+    // `Z42ClassType.Builtin("T")` 兜底 → 型参身份丢失 → `IdOf(7)` 报 E0402。
+    // 同 ParamsFrom：ctor 元数保持不变（旧种子 ABI），默认空/0，TsigReconcile 构造后赋值。
+    public string[]         TypeParams;
+    public int              TypeParamCount;
+    // fix-free-function-attrs：自由函数的跨包弃用位，与 ExportedMethod / ExportedClass 同款
+    // （承载位同为 SIGS 的 `$Deprecated` attr-ref 哨兵，无格式 bump）。缺了这两个字段，
+    // `TsigReconcile.Rebuild` 即便读到哨兵也无处安放 ⇒ 跨包 `[Deprecated]` 自由函数零告警。
+    // 同 ParamsFrom/TypeParams：ctor 元数保持不变（旧种子 ABI），默认 false/""，构造后赋值。
+    public bool             IsDeprecated;
+    public string           DeprecationMsg;
+    public ExportedFunc(string name, string returnType, int minArgCount,
+                         ExportedParam[] params_, int paramCount) {
+        this.Name = name; this.ReturnType = returnType; this.MinArgCount = minArgCount;
+        this.Params = params_; this.ParamCount = paramCount; this.ParamsFrom = 0 - 1;
+        this.TypeParams = new string[0]; this.TypeParamCount = 0;
+        this.RefInfoKnown = false; this.RetIsNullable = false;
+        this.IsDeprecated = false; this.DeprecationMsg = "";
+        this.IsAsync = false; this.IsPassthroughAsync = false; this.RetIsAsyncDelegate = false;
+        this.IsNoSuspend = false; this.IsInferredAsync = false;
+    }
+    public bool RefInfoKnown;   // record-ref-in-signature：本方法的 ref 信息是否写全了
+                                // （`$RefSig` 完备性标记）。假 = 旧包，**不知道**，非「全非 ref」。
+    public bool RetIsNullable;  // define-null-check-marks 3.3：返回类型标了 `?`（从方法级 `$RetNullable`
+                                // 哨兵读出）。同 ParamsFrom：ctor 元数不变（旧种子 ABI），默认 false，构造后赋值。
+                                // **不需要**「已知」位——缺席 = 不强制，旧包落成 false 恰好正确。
+    public bool IsAsync;
+    public bool IsPassthroughAsync;
+    public bool RetIsAsyncDelegate;
+    public bool IsNoSuspend;
+    public bool IsInferredAsync;
+}
+
+public sealed class ExportedDelegate {
+    public string           Name;
+    public string           ReturnType;
+    public ExportedParam[] Params;      public int ParamCount;
+    public string[]         TypeParams;  public int TpCount;
+    public bool             HasContainer;
+    public string           ContainerClass;
+    // access-top-scope：同 ExportedEnum.Visibility——TsigReconcile 从 zbc TYPE 字节还原，
+    // 消费端 ImportedSymbolLoader 写入 Z42FuncType.DeclVis 并拒跨包引用。
+    public string           Visibility;
+    public bool             IsAsync;
+    public bool             RetIsAsyncDelegate;
+    public ExportedDelegate(string name, string returnType,
+                             ExportedParam[] params_, int paramCount,
+                             string[] typeParams, int tpCount,
+                             bool hasContainer, string containerClass) {
+        this.Name = name; this.ReturnType = returnType;
+        this.Params = params_; this.ParamCount = paramCount;
+        this.TypeParams = typeParams; this.TpCount = tpCount;
+        this.HasContainer = hasContainer; this.ContainerClass = containerClass;
+        this.Visibility = "public";
+        this.IsAsync = false;
+        this.RetIsAsyncDelegate = false;
+    }
+}
+
+// 跨 zpkg `impl Trait for Type { ... }` 声明（L3-Impl2；镜像 C# ExportedImplDef）。
+// target/trait 为 FQ 名（按声明方 CU 作用域解析，`FuncImplExtractor._fqOf`），使消费端跨包合并 trait 进 imported target。
+// 方法体不在此（在 MODS 段 func 名 "<TargetFq>.<m>"），此处仅签名供消费端 TypeChecker。
+public sealed class ExportedImpl {
+    public string            TargetFq;
+    public string            TraitFq;
+    public string[]          TypeArgs;   public int TypeArgCount;
+    public ExportedMethod[] Methods;    public int MethodCount;
+    public ExportedImpl(string targetFq, string traitFq,
+                         string[] typeArgs, int typeArgCount,
+                         ExportedMethod[] methods, int methodCount) {
+        this.TargetFq = targetFq; this.TraitFq = traitFq;
+        this.TypeArgs = typeArgs; this.TypeArgCount = typeArgCount;
+        this.Methods = methods; this.MethodCount = methodCount;
+    }
+}
+
+public sealed class ExportedModule {
+    public string               Namespace;
+    public ExportedClass[]     Classes;     public int ClassCount;
+    public ExportedInterface[] Interfaces;  public int InterfaceCount;
+    public ExportedEnum[]      Enums;       public int EnumCount;
+    public ExportedFunc[]      Functions;   public int FunctionCount;
+    public ExportedDelegate[]  Delegates;   public int DelegateCount;
+    public ExportedImpl[]      Impls;       public int ImplCount;   // L3-Impl2（IMPL 段；提取后回填）
+    public ExportedModule(string ns,
+                           ExportedClass[] classes, int classCount,
+                           ExportedInterface[] interfaces, int interfaceCount,
+                           ExportedEnum[] enums, int enumCount,
+                           ExportedFunc[] functions, int functionCount,
+                           ExportedDelegate[] delegates, int delegateCount) {
+        this.Namespace = ns;
+        this.Classes = classes; this.ClassCount = classCount;
+        this.Interfaces = interfaces; this.InterfaceCount = interfaceCount;
+        this.Enums = enums; this.EnumCount = enumCount;
+        this.Functions = functions; this.FunctionCount = functionCount;
+        this.Delegates = delegates; this.DelegateCount = delegateCount;
+        this.Impls = new ExportedImpl[0]; this.ImplCount = 0;
+    }
+}

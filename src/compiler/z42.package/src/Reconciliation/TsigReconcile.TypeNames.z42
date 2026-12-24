@@ -1,0 +1,104 @@
+namespace Z42.Package;
+using Z42.IR;
+
+public static partial class TsigReconcile {
+    // feat/multicast-base-class（跨包段）：取拼写最外层 `<...>` 的顶层逗号分割实参表。
+    private static string[] _topLevelArgs(string spell) {
+        int lt = spell.IndexOf('<');
+        if (lt < 0 || !spell.EndsWith(">")) { return new string[0]; }
+        string inner = spell.Substring(lt + 1, spell.Length - lt - 2);
+        string[] buf = new string[8];
+        int n = 0; int depth = 0; int start = 0; int k = 0;
+        while (k <= inner.Length) {
+            bool end = k == inner.Length;
+            char ch = end ? ',' : inner[k];
+            if (ch == '<') { depth = depth + 1; }
+            else if (ch == '>') { depth = depth - 1; }
+            else if (ch == ',' && depth == 0) {
+                if (n == buf.Length) { string[] b = new string[buf.Length * 2]; int q = 0; while (q < n) { b[q] = buf[q]; q = q + 1; } buf = b; }
+                buf[n] = inner.Substring(start, k - start).Trim(); n = n + 1;
+                start = k + 1;
+            }
+            k = k + 1;
+        }
+        if (n == 0) { return new string[0]; }
+        string[] outA = new string[n];
+        int q2 = 0; while (q2 < n) { outA[q2] = buf[q2]; q2 = q2 + 1; }
+        return outA;
+    }
+
+    // 词级改名：把拼写里**裸标识符**命中表的词换掉（边界 = 前后都不是标识符字符，防 THandler 误中 XHandler）。
+    private static string _renameSpell(string s, string[] names, string[] args) {
+        if (s == null || s == "" || names == null || names.Length == 0) { return s; }
+        return TsigReconcile._renameSpellRange(s, names, args, 0, names.Length);
+    }
+
+    // 词级 prim 归一（内联表 = PrimModel.Canon 的基元子集；z42.package 不能依赖 z42c.symbols）。
+    private static string _canonPrim(string w) {
+        if (w == "Boolean") { return "bool"; }
+        if (w == "Int32") { return "int"; }
+        if (w == "Int64") { return "long"; }
+        if (w == "String") { return "string"; }
+        if (w == "Double") { return "double"; }
+        if (w == "Single") { return "float"; }
+        if (w == "Char") { return "char"; }
+        if (w == "Byte") { return "byte"; }
+        if (w == "SByte") { return "sbyte"; }
+        if (w == "Int16") { return "short"; }
+        if (w == "UInt16") { return "ushort"; }
+        if (w == "UInt32") { return "uint"; }
+        if (w == "UInt64") { return "ulong"; }
+        return w;
+    }
+
+    // _renameSpell 的区间版（平面表按 [start, start+count) 取本跳的映射对）。
+    private static string _renameSpellRange(string s, string[] names, string[] args, int start, int count) {
+        if (s == null || s == "" || count == 0) { return s; }
+        string outS = "";
+        int i = 0;
+        while (i < s.Length) {
+            char c = s[i];
+            bool isId = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$';
+            if (isId) {
+                int j = i;
+                while (j < s.Length) {
+                    char d = s[j];
+                    bool id2 = (d >= 'a' && d <= 'z') || (d >= 'A' && d <= 'Z') || (d >= '0' && d <= '9') || d == '_' || d == '$';
+                    if (!id2) { break; }
+                    j = j + 1;
+                }
+                string word = s.Substring(i, j - i);
+                int wi = start;
+                string rep = null;
+                // 只改裸名；FQN 中的命名空间或叶名恰好与型参同名时仍保留其身份。
+                bool qualified = (i > 0 && s[i - 1] == '.') || (j < s.Length && s[j] == '.');
+                while (!qualified && wi < start + count) { if (names[wi] == word) { rep = args[wi]; break; } wi = wi + 1; }
+                outS = outS + (rep != null ? rep : (qualified ? word : TsigReconcile._canonPrim(word)));
+                i = j;
+            } else {
+                outS = outS + c.ToString();
+                i = i + 1;
+            }
+        }
+        return outS;
+    }
+
+    // 对展平来的祖先方法做形参/返回类型拼写的词级改名（区间版）。
+    private static void _renameMethodSpell(ExportedMethod em, string[] names, string[] args, int start, int count) {
+        int pi = 0;
+        while (pi < em.ParamCount) { em.Params[pi].TypeName = TsigReconcile._renameSpellRange(em.Params[pi].TypeName, names, args, start, count); pi = pi + 1; }
+        em.ReturnType = TsigReconcile._renameSpellRange(em.ReturnType, names, args, start, count);
+    }
+
+    private static void _appendStaticSigs(ExportedMethodTable methods, IrClassDesc cd, ZpkgModuleSigs sigs) {
+        for (int si = SigsClassIndex.First(sigs, cd.Name); si >= 0; si = sigs.ByClassNext[si]) {
+            IrFunction f = sigs.Functions[si];
+            if (!f.IsStatic) { continue; }
+            string key = f.Name.Substring(cd.Name.Length + 1);
+            if (!TsigReconcile._isExportedMethodKey(key)) { continue; }
+            ExportedMethod em = TsigReconcile._methodFromSig(f, key);
+            em.IsVirtual = false;
+            methods.Append(em);
+        }
+    }
+}

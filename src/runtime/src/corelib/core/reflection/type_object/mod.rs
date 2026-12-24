@@ -3,7 +3,8 @@ use crate::object::{ReflectedTypeHandle, ReflectedTypeKey, ReflectedTypeShape};
 mod allocation;
 use allocation::{build_type, build_type_ex, finish_type_initialization, TypeProjection};
 mod identity_projection;
-pub(super) use identity_projection::{declaration_owner_name, member_assemblies, projected_declaring_type};
+pub(in crate::corelib::core) use identity_projection::{has_collectible_component, type_from_identity};
+pub(super) use identity_projection::{member_assemblies, projected_declaring_type};
 use identity_projection::descriptor_from_key;
 
 // ── Type-object construction ────────────────────────────────────────────────
@@ -349,8 +350,11 @@ pub(super) fn instantiation_desc(ctx: &VmContext, ty: &Value) -> Option<Arc<Type
         return None;
     }
     let name = type_value_name(ty)?;
-    // A missing private specialization falls back to its own definition.
+    // A root specialization with this spelling cannot stand in for private arguments.
     let assembly = crate::corelib::core::assemblyloadcontext::type_asm_id(std::slice::from_ref(ty));
+    if assembly == AssemblyId::ROOT && has_collectible_component(ctx, ty) {
+        return None;
+    }
     ctx.loader().reflection_scope(assembly).resolve_type(&name)
 }
 

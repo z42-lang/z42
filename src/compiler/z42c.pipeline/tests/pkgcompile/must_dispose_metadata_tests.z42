@@ -34,7 +34,7 @@ void test_must_dispose_sentinel_survives_packed_zpkg_including_partial_and_struc
         + "[MustDispose] public partial class ScopeGuard { public void Ping() { } }",
         "lib"));
     Assert.Equal(0, art.ErrorCount);
-    var pkg = ZpkgReader.Open(ZpkgWriterZ.WritePacked(art.Z, false).ToBytes());
+    var pkg = ZpkgReader.Open(ZpkgWriter.WritePacked(art.Z, false).ToBytes());
     string[] dirs = new string[]{""};
     var world = new LazyReconWorld(new ZpkgInfo[]{pkg}, dirs, 1);
     var modules = TsigReconcile.Rebuild(pkg, "", world);
@@ -82,7 +82,7 @@ void test_cross_package_must_dispose_enforces_e0513_and_allows_using() {
     Directory.Create(tmpDir);
     string zpkgPath = Path.Join(tmpDir, "demo.guard.zpkg");
     try {
-        File.WriteAllBytes(zpkgPath, ZpkgWriterZ.WritePacked(prodArt.Z, true).ToBytes());
+        File.WriteAllBytes(zpkgPath, ZpkgWriter.WritePacked(prodArt.Z, true).ToBytes());
 
         string[] allDirs = new string[baseDirs.Length + 1];
         allDirs[0] = tmpDir;

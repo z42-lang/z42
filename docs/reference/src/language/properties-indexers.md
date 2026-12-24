@@ -32,9 +32,8 @@ class Person {
   （如 `private set`），覆盖属性级可见性；不写则继承属性级。上例的 `Age` 是「读公开、写私有」——
   类内经 `this.Age = v` 可写，**外部写报 E0404**（access-denied），外部读正常。反射也报告访问器的真实
   可见性。用于「外部只读、内部可写」的封装（对标 C# `{ get; private set; }`）。
-  > 实现：访问器可见性进 `get_X`/`set_X` 符号 + IR（`MemberCollector` / `IrGenMemberEmitter`）；本地类属性
-  > 以源名 FieldSymbol 登记、写走 FieldSymbol 路径，故写属性时 `AssignTyper` 对 `SetterVis` 额外做一道
-  > `CheckAccess`（属性级 `Visibility` ≈ getter，setter 可更严）。
+  普通赋值 `c.P = 1` 只需要能写。对数值属性执行 `c.P += 1`、`++c.P` 或 `c.P--` 时先读再写，
+  因此 `private get` 和 `private set` 都会阻止类外更新。静态数值属性也遵守这条规则。
 - **只读属性**：只写 `{ get; }`。**只能在本类构造函数内经 `this` 赋值**（对标 C# CS0200 的只读
   自动属性），其它位置赋值报 **E0452**；计算属性（`get { ... }`）无存储，**任何位置**都不可赋值。
 - **初始化器**：`T Name { get; set; } = expr;` 给后备字段一个初值。语义对标 C#：
@@ -55,6 +54,10 @@ public int Count { get; set; } = 0;
 访问器可写**块体**——getter `get { <stmts>; return <expr>; }` 计算派生值，setter
 `set { <stmts>; }` 自定义写入逻辑（体内隐式变量 `value` = 被赋的值，类型 = 属性类型）。语义与
 C# 一致。带体访问器**不合成后备字段**——由用户自备字段管理存储。
+
+如果 `Current` 的 getter 返回结构体，在实例方法里读 `Current.Last.X` 和 `this.Current.Last.X`
+都会先调用一次 getter，再从返回值读取字段。若参数或局部变量也叫 `Current`，裸名指向该变量，
+仍可用 `this.Current` 访问属性。
 
 ```z42
 public class Box {
@@ -164,14 +167,12 @@ interface IShape {
 - 私有后备字段 `__prop_Name`（源名 `Name` 不是真实字段，只在类型检查时视作字段）；
 - `T get_Name()`（有 `get` 时）、`void set_Name(T value)`（有 `set` 时）。
 
-使用点 `obj.Name` / `obj.Name = v` **会被编译为 `get_Name()` / `set_Name(v)` 实例虚调用**——
-包括**类内裸名 `Name`**，它与 `this.Name` 完全同义。只读属性在 ctor 内的写入（无 `set_Name`）
-落到后备字段。**任何情况下都不会按源名 `Name` 读写字段**（那是不存在的字段）。
+读写类的实例属性会调用相应访问器。没有同名局部变量或形参时，`Name` 和 `this.Name` 访问同一个属性。
+这也适用于继承的属性。比如基类的 `Value` 有自定义 setter，子类里的 `Value++` 会先调用 getter，
+再把加一后的值交给 setter。构造器对只读自动属性的合法写入直接初始化后备字段。
 
-计算属性、表达式体属性同样派发 `get_Name()`；只是没有 `__prop_Name` 后备字段，读取每次都跑
-getter 体。
-
-> 「源名 ↔ 后备字段名」的落差属编译器实现细节，本手册不展开。
+计算属性和表达式体属性没有后备字段，每次读取都会执行 getter。如果 `Name` 声明为普通字段，
+即使类里有名为 `get_Name` 或 `set_Name` 的普通方法，读写这个字段也不会调用它们。
 
 ---
 
@@ -241,7 +242,9 @@ IBox b = new ArrBox(...);
 int v = b[0];                         // → b.get_Item(0)，虚派发到实现类
 ```
 
-返回位的 `Self` 换成接口自身（与接口方法返回 `Self` 同口径）；类型参数在运行期经依赖索引派发。
+子接口可以读写父接口声明的属性与索引器，仍须遵守访问器的读写限制。
+例如 `INames : ITable<string>` 继承 `ITable<T>` 的 `T this[int i]` 后，
+通过 `INames` 读取元素得到 `string`。返回类型中的 `Self` 取接收者的静态接口类型。
 
 ### 约束与边界
 

@@ -1,0 +1,119 @@
+// 解析器（Pratt 表达式 + 递归下降语句）。z42c.syntax 自举 increment #2–#6a。
+// 表达式：字面量/标识符/括号/一元 + 二元（优先级爬升，含位运算·??·is·as·复合赋值·三目·new）+ 后缀(. () [])。
+// 语句：block / if / while / for / foreach / do-while / switch / try-catch-finally
+//       / return / break / continue / throw / var-decl / expr-stmt。
+// 声明：namespace / using / class·struct·interface（修饰符 + 基类/接口列表 + field/method/ctor/property）/ enum（成员 + 可选值）
+//       / record（位置式 + 块体）/ delegate / 顶层自由 func（命名空间级，MethodDecl.IsFree）。
+// 成员 property：auto `{ get; set; }`（含访问器修饰 + 初值）；自定义 body / 表达式体 / init-only 延后。
+// 泛型：类型声明 + 方法 + delegate + record 的形参 `<T>`（文本捕获）+ `where T : ...` 约束（new()/class/struct/类型）。
+// attribute：前置 `[X]`/`[X(args)]`/`[A][B]`（顶层 + 成员）→ AttributedDecl 包裹；args 为表达式。
+// 类型：全部走 `_parseType()` 产 TypeExpr（incr 6d；含 >>/>>> 嵌套泛型拆分）；形参 `<T>`→TypeParamList、
+//       where→WhereClause[]、catch 类型→TypeExpr（6d-3）。`_parseTypeText`/`_consumeAngles` 已移除。
+// 延后：lambda；真实 Visitor（并入后端）；byte-identical。
+namespace Z42.Syntax;
+
+using Z42.Core;
+
+public sealed partial class Parser {
+    internal Lexer _lx;   // internal：MemberParser 的关键字判定要查词法器的关键字表
+    private Token[] _toks;                 // = _lx.Tokens()，词法结束后固定不变（见 Lexer.Tokens 注释）
+    private int   _tokN;                   // = _lx.TokenCount()，peek 的 Eof clamp 上界
+    private int   _pos;
+    public DiagnosticBag _diags;
+    private bool  _lexMerged;              // lexer 诊断是否已并入 _diags（merge-once 守卫）
+    public int   _pendingGt;
+    public TypeParser _typeP;             // review P1-2：类型子解析器（mediator backref）
+    public MethodOfParser _methodOfP;     // add-method-reference：methodof 括号内的签名语法子解析器
+    public ExprParser _exprP;             // review P1-2：表达式子解析器
+    public StmtParser _stmtP;             // review P1-2：语句子解析器
+    public DeclParser _declP;             // review P1-2：声明子解析器
+    public MemberParser _memberP;         // review P1-2：成员子解析器   // 嵌套泛型 `>>`/`>>>` 拆分：close 时若吃了 GtGt，余下的 `>` 记此
+    public PatternParser _patP;           // 模式子解析器（Rust 风格模式匹配核心 A1）
+
+    // add-l0-protocol-table 批 1：`z42.toml [syntax]` 解出的语法特性开关。
+    // **可空 = 全开** —— 单测、REPL 与其它直接 `new Parser(src, file)` 的调用方不必改签名，
+    // 也不该因为没喂开关就被裁掉语法（门只在 driver 喂了表时才生效）。
+    public LanguageFeatures _features;
+
+    // add-l2-parse-table 批 2：语句位的**步骤顺序**（`StmtStep` tag 的有序表）。
+    // 此前这个顺序是 `ParseStatement` 里一串 if 的**行文位置**，测试因此注入不了一个错误的
+    // 顺序 —— 没有可注入性就没有会红的顺序门。起底自 `StmtRules.StepAt`；`internal` 是为了
+    // 让 `tests/stmt_order.z42` 能拿一张写反的表跑同一批夹具（那道门的判别力全在这里）。
+    internal int[] _steps;
+
+    // 语句级错误恢复（fix-parser-error-cascade）：当前语句开始时的错误数；-1 = 不在语句里（成员 / 声明层）。
+    // 本语句已报过错 ⇒ 之后的「缺 `)` / `;` / `}`」多半是同一处错误的余波（恢复路径吞了或没吞到终止符），
+    // 静默返回、不吞 token——报出来只会把第一条真错淹掉（`y = y +* 3;` 此前在 `*` 报完又在 `3` 报「缺 ;」）。
+    internal int _stmtErrBase;
+
+    // attribute-handler-registry PR3c：`#suppress`/`#restore` 局部抑制收集。子解析器经 `this._p`
+    // 引用共享同一累加器。_supRegions=已闭合区间；_supOpen*=开区间栈（LIFO 按 RuleId 配对）。收尾
+    // `_finalizeSuppress` 把未闭合的延伸到 EOF 并挂到 CU。见 SuppressRegion / design PR3c 落地。
+    public SuppressRegion[] _supRegions; public int _supCount;
+    private string[] _supOpenIds; private int[] _supOpenStarts; private int _supOpenCount;
+
+    public Parser(string src, string file) {
+        this._lx = new Lexer(src, file);
+        this._lx.Tokenize();
+        this._toks = this._lx.Tokens();
+        this._tokN = this._lx.TokenCount();
+        this._pos = 0;
+        this._pendingGt = 0;
+        this._diags = new DiagnosticBag();
+        this._lexMerged = false;
+        this._typeP = new TypeParser(this);
+        this._methodOfP = new MethodOfParser(this);
+        this._exprP = new ExprParser(this);
+        this._stmtP = new StmtParser(this);
+        this._declP = new DeclParser(this);
+        this._memberP = new MemberParser(this);
+        this._patP = new PatternParser(this);
+        this._supRegions = new SuppressRegion[0]; this._supCount = 0;
+        this._supOpenIds = new string[0]; this._supOpenStarts = new int[0]; this._supOpenCount = 0;
+        this._features = null;   // 可空 = 全开，见字段抬头
+        this._stmtErrBase = 0 - 1;
+        this._holeP = null;
+        this._steps = new int[StmtRules.StepCount()];
+        int si = 0;
+        while (si < StmtRules.StepCount()) { this._steps[si] = StmtRules.StepAt(si); si = si + 1; }
+    }
+
+    // 插值洞的子解析器：每个 Parser 一个，按洞 `Reset` 复用——否则每个洞都新建一整套词法表
+    // （关键字桶 + 符号快表 + 全部关键字注册）与七个子解析器。嵌套插值由子解析器自己的 `_holeP`
+    // 承接，同一实例不会在使用中被重入。洞解析器不继承 `_features`（与每洞新建的行为一致）。
+    private Parser _holeP;
+    internal Parser HoleParser(string text) {
+        if (this._holeP == null) { this._holeP = new Parser(text, "<interp>"); return this._holeP; }
+        this._holeP.Reset(text, "<interp>");
+        return this._holeP;
+    }
+
+    // 换源复用：重置词法器、游标、诊断与抑制区间；子解析器 / 特性开关 / 步骤表不动。
+    internal void Reset(string src, string file) {
+        this._lx.Reset(src, file);
+        this._lx.Tokenize();
+        this._toks = this._lx.Tokens();
+        this._tokN = this._lx.TokenCount();
+        this._pos = 0;
+        this._pendingGt = 0;
+        this._diags = new DiagnosticBag();
+        this._lexMerged = false;
+        this._supRegions = new SuppressRegion[0]; this._supCount = 0;
+        this._supOpenIds = new string[0]; this._supOpenStarts = new int[0]; this._supOpenCount = 0;
+        this._stmtErrBase = 0 - 1;
+    }
+
+    // 语法特性门：该特性被 `[syntax]` 关掉时发 E0301 并返回 false（调用方据此跳过该构造）。
+    // 未喂表（`_features == null`）⇒ 一律放行，见字段抬头。
+    //
+    // ⚠️ **未知特性名不在这里报** —— 那是消费方（driver）在建表时就该拦掉的事；到了这里
+    // 名字一定在表里，`IsEnabled` 的 false 只可能是「故意关掉」。
+    internal bool _requireFeature(string feat, Span sp) {
+        if (this._features == null) { return true; }
+        if (this._features.IsEnabled(feat)) { return true; }
+        this._diags.Error(DiagnosticCodes.FeatureDisabled,
+            "syntax feature `" + feat + "` is disabled by `[syntax]` in z42.toml — remove the"
+            + " `" + feat + " = false` line to use this construct", sp);
+        return false;
+    }
+}

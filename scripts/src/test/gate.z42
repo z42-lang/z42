@@ -183,6 +183,12 @@ class GateStage {
     public string Name;
     public string Changes;
     public Func<int> Body;
+    public string[] Args = new string[0];
+    public GateStage(FlowInvocation call) {
+        this.Key = ""; this.Changes = ""; this.Args = call.Args;
+        this.Name = call.Display();
+        this.Body = () => call.Invoke();
+    }
     public GateStage(string key, string name, Func<int> body) {
         this.Key = key; this.Name = name; this.Changes = ""; this.Body = body;
     }
@@ -191,14 +197,29 @@ class GateStage {
     }
 }
 
-GateStage[] _gateStages(bool noBuild, string[] benchProjects = null, string[] testProjects = null) {
+GateStage[] _gateStages(bool noBuild, string[] benchProjects = null, string[] testProjects = null, bool fullE2e = false, FlowPlan plan = null) {
+    string cross = _flowFixtureName(plan, "cross-package-fixtures");
+    string cli = _flowFixtureName(plan, "compiler-cli-fixtures");
+    var stages = new List<GateStage>();
+    // Fixture-only plans consume no language goldens. CLI cases use the release VM;
+    // package fixtures still execute their products with debug assertions enabled.
+    bool cliOnly = cli.Length > 0;
+    bool packagesOnly = _flowOnlyInput(plan, "cross-package-fixtures") || _flowOnlyInput(plan, "multi-exe-fixtures");
+    if (cliOnly) {
+        if (!noBuild) { stages.Add(new GateStage("", "build compiler for CLI fixtures", () => _buildCompiler())); }
+    } else if (packagesOnly) {
+        stages.Add(new GateStage("", "prepare package fixtures",
+            () => noBuild ? _buildDebugVmAndCompression() : _ensureFixtureToolchain(false)));
+    } else {
+        stages.Add(new GateStage("", "build wave (debug vm + regen)", () => _gateBuildWave(noBuild)));
+    }
+    stages.Add(new GateStage("rust-units", "rust units (lib tests + test-target build)", "rust", () => _testRuntimeUnits()));
+    if (!cliOnly && !packagesOnly) {
+        stages.Add(new GateStage("", fullE2e ? "e2e goldens (interp jit)" : "e2e goldens (interp; jit → vm-jit-consistency)",
+            () => _testE2eCore(fullE2e ? "interp jit" : "interp", false, true, "4", new int[2], "", "")));
+    }
     GateStage[] product = new GateStage[]{
-        new GateStage("", "build wave (debug vm + regen)", () => _gateBuildWave(noBuild)),
-        new GateStage("rust-units", "rust units (lib tests + test-target build)", "rust", () => _testRuntimeUnits()),
-        // interp 本地必跑；JIT 由独立 CI job 覆盖。build wave 已构建 debug VM，这里 noBuild=true 不重复调 cargo。
-        new GateStage("", "e2e goldens (interp; jit → vm-jit-consistency)",
-            () => _testE2eCore("interp", false, true, "4", new int[2], "", "")),
-        new GateStage("cross-zpkg", "e2e cross-zpkg", "z42", () => _testCrossZpkgCore("interp", true)),
+        new GateStage("cross-zpkg", "e2e cross-zpkg" + (cross.Length > 0 ? " " + cross : ""), "z42", () => _testCrossZpkgCore("interp", true, cross)),
         new GateStage("multi-exe", "e2e multi-exe", "z42", () => _testMultiExeCore("interp", true)),
         new GateStage("stdlib", "stdlib [Test]", "z42",
             () => _testLibCore("test", testProjects == null ? _allUnitProjects(_root(), "test") : testProjects,
@@ -210,13 +231,24 @@ GateStage[] _gateStages(bool noBuild, string[] benchProjects = null, string[] te
                 true, "", "4", "interp", null, "", "", "", true)),
         new GateStage("targets", "manifest targets + z42b contract smokes", "z42", () => _gateTargets()),
         new GateStage("examples", "examples (learn book transcripts)", "z42", () => _gateExamples()),
-        new GateStage("compiler", "compiler", "z42", () => _testCompiler(true)),
+        _compilerGateStage(noBuild, cli),
         new GateStage("gcgen", "gc modes (z42c.semantics build)", "z42", () => _testGcModes())
     };
-    var stages = new List<GateStage>();
     foreach (var stage in product) { stages.Add(stage); }
     foreach (var stage in _checkStages()) { stages.Add(stage); }
     return stages.ToArray();
+}
+
+// 指定 SDK 时构建波只重生 golden，编译器单测却从工作树 dist 加载成员包。
+// 补建放在 compiler 阶段内，跳过该阶段时不触发。单个 CLI 夹具已有独立构建步骤。
+GateStage _compilerGateStage(bool noBuild, string cli) {
+    if (cli.Length > 0) {
+        return new GateStage("compiler", "compiler cli " + cli, "z42", () => _testCompiler(true, true, cli));
+    }
+    if (!noBuild && _toolchainDir(_root()).Length > 0) {
+        return new GateStage("compiler", "compiler (build from source + test)", "z42", () => _testCompiler(false));
+    }
+    return new GateStage("compiler", "compiler", "z42", () => _testCompiler(true));
 }
 
 // GREEN 的静态部分从检查登记表组合：进 GREEN 的叶子各占一个 stage（skip 键就是 `xtask check` 的名字），
@@ -274,7 +306,7 @@ int _runGateStages(GateStage[] stages, string skip, List<StageTiming> log, bool 
     if (run != null) {
         foreach (var stage in stages) {
             if (stage.Key.Length == 0 || !_skipHas(skip, stage.Key)) {
-                run.Select(stage.Name, new string[0]);
+                run.Select(stage.Name, stage.Args);
             }
         }
         run.Begin("stages", skip, noBuild);
@@ -293,10 +325,14 @@ int _runGateStages(GateStage[] stages, string skip, List<StageTiming> log, bool 
 }
 
 // 顺序、首败短路、skip 与只读列表均消费同一张 stage 表；静态部分见 _checkStages。
-int _testAll(bool noBuild, string skip, string[] benchProjects = null, string[] testProjects = null, ChangedRun run = null) {
+int _testAll(bool noBuild, string skip, string[] benchProjects = null, string[] testProjects = null, FlowPlan plan = null) {
+    return _testStages(_gateStages(noBuild, benchProjects, testProjects, false, plan), noBuild, skip, null);
+}
+
+int _testStages(GateStage[] stages, bool noBuild, string skip, ChangedRun run) {
     Stopwatch sw = _procStart("test");
     List<StageTiming> log = new List<StageTiming>();
-    int rc = _runGateStages(_gateStages(noBuild, benchProjects, testProjects), skip, log, true, run, noBuild);
+    int rc = _runGateStages(stages, skip, log, true, run, noBuild);
     if (run != null) { rc = run.Finish(rc); }
     if (rc != 0) { return rc; }
     Console.WriteLine("\n✅ GREEN — all stages passed");
@@ -307,15 +343,17 @@ int _testAll(bool noBuild, string skip, string[] benchProjects = null, string[] 
 
 // SDK 只在 stage 实际执行时准备；显式工具链直接消费，不改写它。
 // --no-build 跳过 z42c / stdlib 构建波，apphost 与开发 SDK 仍由本 stage 准备。
-int _gateExamples() {
+int _gateExamples(string target = "") {
+    var options = new TestDocsCommand();
+    if (target == "--book-only") { options.BookOnly = true; return _testExamples(options); }
+    options.Under = target;
     string sdk = _toolchainDir(_root());
     if (sdk.Length == 0) {
         int c = _buildToolchain(); if (c != 0) { return c; }
         c = _packageDevSdk(""); if (c != 0) { return c; }
     }
-    ExamplesOptions eo = new ExamplesOptions();
-    eo.Filter = ""; eo.Sdk = sdk; eo.BookOnly = false; eo.Bless = false; eo.Keep = false; eo.TimeoutS = 120;
-    return _testExamples(eo);
+    options.Sdk = sdk;
+    return _testExamples(options);
 }
 
 // ── shard parsing (shared: _testE2eCore + the test-lib harness) ──────────────

@@ -11,6 +11,9 @@ z42 隐式 prelude 的源码。VM 启动时无条件加载；用户项目**不�
 | 路径 | 内容 |
 |------|------|
 | `Object.z42` / `ValueType.z42` / `Type.z42` / `TypeVisibility.z42` | 对象协议根类型；值类型的装箱基类；运行时类型对象（`typeof` 结果）；反射可见性枚举 |
+| `BufferViews.z42` | `Std.Buffers.Span<T>` 和 `ReadOnlySpan<T>` 共享数组或字符串区间，支持 `AsSpan` 和 `AsReadOnlySpan` |
+| `SequenceSlice.Text.z42` | 字符视图的比较、查找、裁剪及整数解析 |
+| `IntRange.z42` / `Interpolation.z42` | 整数范围遍历、数组和字符串的切片与倒数索引、插值数字格式 |
 | `Array.z42` | 所有 `T[]` 的基类（`sealed`）：`Length` / `Clone` / 反射式 `CreateInstance` / `GetValue` / `SetValue` + 静态算法（排序 / 查找 / 谓词 / 变换 / `AsReadOnly`），供反射式 serde |
 | `String.z42` / `String.Split.z42` / `String.Edit.z42` | `string` 的 partial 三片：最小 intrinsic 核 + 纯脚本方法；`Split` / `Join` / `Concat` / `Format`；`Insert` / `Remove` / `Pad*` |
 | `SplitOptions.z42` | `String.Split` 的 bitwise 选项常量 |
@@ -20,7 +23,7 @@ z42 隐式 prelude 的源码。VM 启动时无条件加载；用户项目**不�
 | `Exceptions/` | `Exception` 基类 + 标准子类（`ArgumentException` / `InvalidOperationException` / `AggregateException` / `MulticastException` 等） |
 | `Delegates/` | callable + multicast + 订阅策略（详见 `docs/reference/src/language/delegates-events.md`）：`Delegates.z42`（Action / Func / Predicate）+ `Delegate.z42`（委托族基类：`==` / `Target` / `FnName`）、`Multicast*.z42`、`ISubscription.z42` + `SubscriptionRefs.z42` |
 | `Reflection/` | 反射成员对象：`MemberInfo` / `FieldInfo` / `MethodInfo` / `PropertyInfo` / `ConstructorInfo` / `MethodBase` / `ParameterInfo` / `Activator` / `Assembly`（详见 `docs/reference/src/stdlib/core.Type.md` 等类型页）；`Attribute.z42` / `ForwardAttribute.z42` / `Enum.z42` 在顶层 |
-| `Runtime/` | `AppProperties` / `RuntimeConfig`（只读配置面）/ `AssemblyLoadContext`（反射投影）/ `ModuleLoader`（把 zpkg 并入当前 VM 可执行 + 按 FQN 调用 / 实例化；组件注入的唯一入口）/ `ModuleSearch`；顶层 `Runtime.z42` 为 `Std.Runtime` 动态加载入口（`LoadZpkg` / `CallStatic`） |
+| `Runtime/` | `AppProperties` / `RuntimeConfig`（只读配置面）/ `AssemblyLoadContext`（程序集加载、共享契约、引用链诊断和缓存清理）/ `ContextCallbacks`（解析和清理订阅）/ `PluginInstance`（宿主堆上的插件实例和版本替换）/ `ModuleLoader`（把 zpkg 并入当前 VM 可执行 + 按 FQN 调用 / 实例化；组件注入的唯一入口）/ `ModuleSearch`；顶层 `Runtime.z42` 为 `Std.Runtime` 动态加载入口（`LoadZpkg` / `CallStatic`） |
 | `Time/` | `DateTime` / `DateTimeOffset` / `TimeSpan` / `Stopwatch` / `TimeZone` |
 | `IO/` | 控制台 / 文件 / 目录 / 路径 / 环境 / 进程的 native 语义层（`Console` / `File` / `Directory` / `Path` / `Environment` / `FileStreamNative` / `ProcessNative`）；文件整读写、文件与目录的修改和列举（拷贝 / 移动 / 删除 / 建目录 / 列目录 / glob / 临时文件 / 链接）及 stdin 读取在任务内自动卸载至阻塞池，`Exists` / `GetSize` / `GetLastWriteTime` 等只读 stat 探测内联执行 |
 | `Threading/` | 核心并发与同步原语（namespace `Std.Threading`）：`Task` / `Task<T>`（二级 `TaskState` + 七态 `TaskStatus`） / `TaskScope` / `TaskPromise` / `TaskPromise<T>` / `TaskLocal<T>` / `[NoSuspend]` / `Cancellation*` / `Channel<T>`（含 `IChannelReader<T>` / `IChannelWriter<T>`） / `Mutex<T>` / `RwLock<T>` / `Semaphore` / `Atomic*`（含 `AtomicReference<T>` 与 `MemoryOrder`） / `Interlocked` / `Selector`（含 `SelectTask` / `SelectTask<T>`） / `Thread` / `ThreadLocal<T>`。原生方法直接声明在所属类型中，共享监视器由内部 `Monitor` 实现 |

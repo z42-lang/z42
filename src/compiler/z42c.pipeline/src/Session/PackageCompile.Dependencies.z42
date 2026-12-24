@@ -1,0 +1,80 @@
+namespace Z42.Pipeline;
+
+using Std.IO;
+using Z42.Symbols;
+using Z42.Project;
+using Z42.Emission;
+
+public static partial class PackageCompile {
+    // ── ② 跨包依赖解析（libsDirs 扫描 → DepIndex + nsMap + usings 聚合 → ImportedSymbols）──
+    private static DepResolution _resolveDeps(CompileInputs inp) {
+        DepResolution o = new DepResolution();
+        // retire-member-dep-decls：本工程若是某 workspace 的成员，成员名并入 E0497 依赖契约放行集
+        // （SDK 可见性由计划级承担——driver/BuildSession 均走 SdkLibs.PlanForProject）。成员声明为空 ⇒
+        // DepIndex 过滤本来就关。
+        string[] wsMembers = new string[0];
+        if (inp.EnforceDeclaredDeps && inp.Tier != null && inp.Tier.OwnedMembers != null) {
+            wsMembers = inp.Tier.VisibleMembers();
+        } else if (inp.EnforceDeclaredDeps && inp.SrcCount > 0 && inp.Files != null && inp.Files.Length > 0) {
+            string firstDir = Path.GetDirectoryName(inp.Files[0]);
+            if (firstDir.Length == 0) { firstDir = "."; }
+            wsMembers = WorkspaceMemberDeps.EnclosingMemberNames(firstDir);
+        }
+        CompileStageReport report = inp.Report;
+        if (report != null) { report.WorkspaceMembersNs = report.Lap(); }
+        if (inp.CachedScan != null) {
+            o.Scan = inp.CachedScan;                                    // 复用（scan-provider）
+        } else if (inp.LibsDirsN > 0) {
+            o.Scan = DepScan.ScanDirs(inp.LibsDirs, inp.LibsDirsN, inp.Name, inp.DeclaredDeps, inp.DepCount, inp.Tier);   // 排除 self-zpkg
+        }
+        if (report != null) { report.DependencyScanNs = report.Lap(); }
+        if (o.Scan != null) {
+            o.DepIndex = o.Scan.Index;
+            // 全工程 usings 聚合（首现序去重；镜像 C# LoadExternalImported 跨文件聚合）
+            string[] allUsings = new string[8];
+            int auc = 0;
+            int ui = 0;
+            while (ui < inp.SrcCount) {
+                string[] us = IrDump.ActivationNsOf(inp.Cus[ui]);   // F1：已 parse 的 CU 在手；using-csharp-rules：含外围链
+                int j = 0;
+                while (j < us.Length) {
+                    bool seen = false;
+                    int k = 0;
+                    while (k < auc) { if (allUsings[k] == us[j]) { seen = true; } k = k + 1; }
+                    if (!seen) {
+                        if (auc == allUsings.Length) {
+                            string[] b = new string[allUsings.Length * 2];
+                            int m2 = 0; while (m2 < auc) { b[m2] = allUsings[m2]; m2 = m2 + 1; }
+                            allUsings = b;
+                        }
+                        allUsings[auc] = us[j]; auc = auc + 1;
+                    }
+                    j = j + 1;
+                }
+                ui = ui + 1;
+            }
+            // z42b-owns-test-targets：inp.ParentPkg 非空 → 本次是该包的测试/bench 目标，
+            // 加载父包时按同包待遇（其 internal 可见）。普通包为 "" → 行为与此前逐字节一致。
+            //
+            // retire-member-dep-decls：成员清单不再声明同 workspace 依赖（WS032）——`z42c.*` 不带
+            // `z42.` 前缀、吃不到 stdlib 豁免 ⇒ **E0497 的放行集**并入所属 workspace 的成员名。
+            // workspace 成员的放行范围只用于符号导入和 E0497，DepIndex 仍使用清单依赖过滤。
+            string[] contractDeps = inp.DeclaredDeps;
+            int contractN = inp.DepCount;
+            if (wsMembers.Length > 0) {
+                contractDeps = SdkLibs.WithMembers(inp.DeclaredDeps, inp.DepCount, wsMembers, wsMembers.Length);
+                contractN = contractDeps.Length;
+            }
+            if (report != null) { report.ImportPlanNs = report.Lap(); }
+            o.Imported = ImportedSymbolLoader.Load(o.Scan.Exported, o.Scan.ExportedPkg, o.Scan.ExportedCount,
+                                                   allUsings, auc, inp.ParentPkg, contractDeps, contractN);
+            // fix-crosspkg-ns-reachability：依赖契约搭车进符号表（由 `SymbolCollector._mergeImports` 并入）。
+            o.Imported.SelfPkg = inp.Name;
+            o.Imported.EnforceDeclaredDeps = inp.EnforceDeclaredDeps;
+            int dd = 0;
+            while (dd < contractN) { o.Imported.DeclaredDeps.Put(contractDeps[dd], "1"); dd = dd + 1; }
+            if (report != null) { report.SymbolImportNs = report.Lap(); }
+        }
+        return o;
+    }
+}

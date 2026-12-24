@@ -1,0 +1,48 @@
+namespace Demo;
+
+using Std;
+using Std.Reflection;
+
+class LabelAttribute : Attribute {
+    public string Text;
+    public LabelAttribute(string text) { this.Text = text; }
+}
+
+class VisibleAttribute : Attribute {}
+
+[Label("type")]
+class Sample {
+    [Label("first")] [Visible]
+    public int First { get { return 1; } }
+    [Label("stored")]
+    public int Stored { get; set; }
+    public int Plain { get { return 2; } }
+    [Label("last")]
+    public int Last { get { return 3; } }
+}
+
+void Main() {
+    Type owner = typeof(Sample);
+    LabelAttribute typeLabel = (LabelAttribute) owner.GetAttribute(typeof(LabelAttribute));
+    Assert.Equal("type", typeLabel.Text);
+    PropertyInfo[] properties = owner.GetProperties();
+    Assert.Equal(4, properties.Length);
+    foreach (var property in properties) {
+        Attribute[] attrs = property.GetAttributes();
+        if (property.Name == "Plain") {
+            Assert.Equal(0, attrs.Length);
+            continue;
+        }
+        Assert.Equal(property.Name == "First" ? 2 : 1, attrs.Length);
+        LabelAttribute label = (LabelAttribute) attrs[0];
+        if (property.Name == "First") {
+            Assert.Equal("first", label.Text);
+            Assert.True(attrs[1] is VisibleAttribute);
+        } else if (property.Name == "Stored") {
+            Assert.Equal("stored", label.Text);
+        } else {
+            Assert.Equal("Last", property.Name);
+            Assert.Equal("last", label.Text);
+        }
+    }
+}

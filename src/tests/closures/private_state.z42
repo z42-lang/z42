@@ -1,0 +1,96 @@
+() -> int Counter(int seed) {
+    return () => { seed = seed + 1; return seed; };
+}
+
+() -> int RefCounter(ref int seed) {
+    return () => { seed += 1; return seed; };
+}
+
+void CheckIdentity() {
+    int x = 1;
+    () -> int next = () => { x = x + 1; return x; };
+    () -> int alias = next;
+    Assert.Equal(2, next());
+    Assert.Equal(3, alias());
+    Assert.Equal(1, x);
+    x = 90;
+    Assert.Equal(4, next());
+    Assert.Equal(90, x);
+
+    var first = Counter(1);
+    var second = Counter(1);
+    GC.Collect();
+    Assert.Equal(2, first());
+    Assert.Equal(3, first());
+    Assert.Equal(2, second());
+    var fromRef = RefCounter(ref x);
+    x = 100;
+    Assert.Equal(91, fromRef());
+    Assert.Equal(92, fromRef());
+    Assert.Equal(100, x);
+}
+
+void CheckExceptionalExit() {
+    int n = 2;
+    (bool) -> int step = (bool fail) => {
+        n++;
+        if (fail) { throw new InvalidOperationException("stop"); }
+        return n;
+    };
+    bool caught = false;
+    try { step(true); }
+    catch (InvalidOperationException e) { caught = true; }
+    Assert.True(caught);
+    Assert.Equal(4, step(false));
+    Assert.Equal(2, n);
+}
+
+void CheckUpdates() {
+    int n = 10;
+    (bool) -> int step = (bool up) => {
+        if (up) { n += 2; return n++; }
+        return --n;
+    };
+    Assert.Equal(12, step(true));
+    Assert.Equal(12, step(false));
+    Assert.Equal(11, step(false));
+    Assert.Equal(10, n);
+    Assert.Equal(11, (() => ++n)());
+    Assert.Equal(10, n);
+    int Next() { return ++n; }
+    Assert.Equal(11, Next());
+    Assert.Equal(12, Next());
+    Assert.Equal(10, n);
+}
+
+void CheckNested() {
+    int seed = 1;
+    () -> () -> int make = () => {
+        seed++;
+        () -> int inner = () => { seed += 10; return seed; };
+        seed++;
+        return inner;
+    };
+    var a = make();
+    var b = make();
+    GC.Collect();
+    Assert.Equal(12, a());
+    Assert.Equal(22, a());
+    Assert.Equal(14, b());
+    Assert.Equal(1, seed);
+
+    () -> int outer = () => {
+        int Tick() { return ++seed; }
+        Tick();
+        return Tick();
+    };
+    Assert.Equal(3, outer());
+    Assert.Equal(3, outer());
+}
+
+void Main() {
+    CheckIdentity();
+    CheckExceptionalExit();
+    CheckUpdates();
+    CheckNested();
+}

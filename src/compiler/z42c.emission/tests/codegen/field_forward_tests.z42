@@ -1,0 +1,69 @@
+namespace FieldForwardTests;
+using Z42.Emission;
+using Z42.Optimization;
+using Std.Harness;
+
+[Test]
+void test_private_integer_store_forwarding_respects_barriers() {
+    string src = "class Cell { public int X; public int Y; public Cell() { this.X = 0; } }"
+        + " int Local(int n) { Cell c = new Cell(); c.X = n; return c.X; }"
+        + " int Shared(Cell c, int n) { c.X = n; return c.X; }"
+        + " int Other(int n) { Cell c = new Cell(); c.X = n; return c.Y; }"
+        + " [MethodImpl(MethodImplOptions.NoInlining)] void Write(Cell c) { c.X = 9; }"
+        + " int Barrier(int n) { Cell c = new Cell(); c.X = n; Write(c); return c.X; }";
+    string local = IrDump.DumpFuncOpt(src, "Local", Opt.All);
+    Assert.Contains("field_set", local);
+    Assert.False(local.Contains("field_get"));
+    Assert.Contains("field_get", IrDump.DumpFuncOpt(src, "Local", Opt.CopyProp));
+    Assert.Contains("field_get", IrDump.DumpFuncOpt(src, "Shared", Opt.All));
+    Assert.Contains("field_get", IrDump.DumpFuncOpt(src, "Other", Opt.All));
+    Assert.Contains("field_get", IrDump.DumpFuncOpt(src, "Barrier", Opt.All));
+}
+
+[Test]
+void test_scalar_replacement_requires_a_pure_constructor_and_only_field_reads() {
+    string src = "class Pair { public int X; public int Y; public Pair(int x, int y) { this.X = x; this.Y = y; } }"
+        + " class Counted { public static int Count; public int X; public Counted(int x) { Count++; this.X = x; } }"
+        + " int Sum(int n) { Pair p = new Pair(n, n + 1); return p.X + p.Y; }"
+        + " int Count(int n) { Counted p = new Counted(n); return p.X; }"
+        + " Pair Escape(int n) { return new Pair(n, n); }"
+        + " int Write(int n) { Pair p = new Pair(n, n); p.X = 7; return p.Y; }";
+    string sum = IrDump.DumpFuncOpt(src, "Sum", Opt.All);
+    Assert.Contains("add", sum);
+    Assert.False(sum.Contains("obj_new"));
+    Assert.False(sum.Contains("field_get"));
+    Assert.Contains("obj_new", IrDump.DumpFuncOpt(src, "Sum", Opt.None));
+    Assert.Contains("obj_new", IrDump.DumpFuncOpt(src, "Count", Opt.All));
+    Assert.Contains("obj_new", IrDump.DumpFuncOpt(src, "Escape", Opt.All));
+    Assert.Contains("obj_new", IrDump.DumpFuncOpt(src, "Write", Opt.All));
+}
+
+[Test]
+void test_entry_object_can_supply_different_branches_without_an_allocation() {
+    string src = "class Pair { public int X; public int Y; public Pair(int x, int y) { this.X = x; this.Y = y; } }"
+        + " int Select(int n) { Pair p = new Pair(n, n + 1); if (n > 0) { return p.X; } return p.Y; }"
+        + " int Mutable(int n) { Pair p = new Pair(n, n); if (n > 0) { p.Y = 5; } return p.Y; }"
+        + " int Capture(int n) { Pair p = new Pair(n, n); n += 1; if (n > 0) { return p.X; } return p.Y; }";
+    string select = IrDump.DumpFuncOpt(src, "Select", Opt.All);
+    Assert.Contains("br.cond", select);
+    Assert.False(select.Contains("obj_new"));
+    Assert.False(select.Contains("field_get"));
+    Assert.Contains("obj_new", IrDump.DumpFuncOpt(src, "Mutable", Opt.All));
+    Assert.Contains("obj_new", IrDump.DumpFuncOpt(src, "Capture", Opt.All));
+}
+
+[Test]
+void test_private_store_elimination_stops_at_observation_and_source_changes() {
+    string src = "class Cell { public int X; public Cell() { this.X = 0; } }"
+        + " int Update(int n) { Cell c = new Cell(); c.X = n; int x = n + 2; c.X = x; int y = x + 1; return c.X + y; }"
+        + " int Original(int n) { Cell c = new Cell(); c.X = n; n += 2; return c.X + n; }"
+        + " [MethodImpl(MethodImplOptions.NoInlining)] int Read(Cell c) { return c.X; }"
+        + " int Observe(int n) { Cell c = new Cell(); c.X = n; int x = Read(c); c.X = n + 1; return x + c.X; }";
+    string update = IrDump.DumpFuncOpt(src, "Update", Opt.All);
+    Assert.Contains("field_set", update);
+    Assert.Equal(update.IndexOf("field_set"), update.LastIndexOf("field_set"));
+    Assert.False(update.Contains("field_get"));
+    Assert.Contains("field_get", IrDump.DumpFuncOpt(src, "Original", Opt.All));
+    string observe = IrDump.DumpFuncOpt(src, "Observe", Opt.All);
+    Assert.True(observe.IndexOf("field_set") != observe.LastIndexOf("field_set"));
+}

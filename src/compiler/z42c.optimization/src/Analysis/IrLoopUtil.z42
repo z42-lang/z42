@@ -25,10 +25,8 @@ public sealed class LoopCfg {
     // DW=0 时 Dom 是支配树的先序区间 [Dom[2*b],Dom[2*b+1])。调用方统一经过 DomHas 查询。
     // DW>0 时为支配集位图。
     // 原来是 bool[N*N]，改成每 **16** 个块一个 int —— 交集/写回的内层循环宽度 /16，分配量同理。
-    // ⚠ 为什么是 16 而不是 32：z42 的整数运算在运行时走 i64（`1 << 31` = 2147483648），
-    // 但 `int[]` 是 packed **i32** 存储 —— 存进去再读回来是 -2147483648。32 位/字会让第 31 位
-    // 存读不一致，迭代不动点永不收敛（实测挂死）。16 位/字让所有字值恒在 [0, 65535]，
-    // 不碰符号位，存读逐位相等。点查询只有 4 处（Headers ×2、LoopBody ×1、IrLicm ×1）。
+    // 旧版自举 VM 的标量运算保留 i64 高位，而 int[] 读回时按 i32 符号扩展。
+    // 每字只用低 16 位，保证所有自举阶段的位图写入、读回与不动点比较一致。
     public int[]  Dom;
     public int    DW;
 }
@@ -193,7 +191,7 @@ public sealed class IrLoopUtil {
 
     // 从入口迭代 DFS，返回逆后序在 order 中的起点。rank 暂存栈帧的后继游标，
     // 正数为出栈后的一基逆后序编号，0 为未访问。缺失标签沿用无边语义。
-    private static int _reversePostorder(LoopCfg cfg, int[] stack, int[] order, int[] rank) {
+    internal static int ReversePostorder(LoopCfg cfg, int[] stack, int[] order, int[] rank) {
         int start = cfg.N;
         int top = 0;
         stack[0] = 0;
@@ -249,7 +247,7 @@ public sealed class IrLoopUtil {
         int[] stack = new int[n];
         int[] order = new int[n];
         int[] rank = new int[n];
-        int start = IrLoopUtil._reversePostorder(cfg, stack, order, rank);
+        int start = IrLoopUtil.ReversePostorder(cfg, stack, order, rank);
         int[] parent = IrLoopUtil._immediateDominators(cfg, order, rank, start);
         // 复用逆后序工作区存子链，入口不会成为子节点，故 0 可作链尾。
         int[] first = order;

@@ -4,40 +4,39 @@
 
 use super::*;
 
-/// Emit Cranelift native code for `frame.regs[dst] = Value::I64(op(a, b))`,
-/// loading both operands' i64 payloads via raw pointer arithmetic against
-/// the cached `regs_base` and storing back with the I64 discriminant byte.
-///
-/// Layout assumption (pinned by `value_size_observed` +
-/// `value_*_payload_at_offset_8` tests):
-///   * Value stride 16 B, alignment 8
-///   * u8 discriminant at offset 0 (TAG_I64 = 0)
-///   * i64 payload at offset 8
-///
-/// Safety: caller must have verified `reg_types[dst] == I64` so the
-/// pre-existing slot value is either `Null` (initial) or `I64`, both of
-/// which have no Drop work — raw bit-copy is sound.
-///
-/// SEMANTICS: `scalar::int_binop` (I64 arm) — inline Cranelift mirror.
-/// `iadd`/`isub`/`imul` are wrapping (INT_OVERFLOW_WRAPS); Shl/Shr `band 63`
-/// mirrors `scalar::SHIFT_MASK`. Byte-identity pinned by
-/// `translate/semantics_jit_diff_tests.rs`.
-pub(super) fn emit_i64_binop(
-    builder: &mut FunctionBuilder,
-    regs_base: cranelift_codegen::ir::Value,
-    cache: &mut RegCache,
-    promoted: &[bool],
-    dst: u32, a: u32, b: u32,
-    op: BinopKind,
-) {
-    // Load payload i64s — resident Variable (2C) / cached SSA value (2B) /
-    // memory load, resolved by `load_int`.
-    let ai = load_int(builder, cache, promoted, regs_base, a);
-    let bi = load_int(builder, cache, promoted, regs_base, b);
+impl<'a, 'b> super::ctx::TxCtx<'a, 'b> {
+    /// Wrapping arithmetic only needs the low halves for native I32 results.
+    /// Shifts still use the VM's six-bit count mask and full-width operands.
+    pub(super) fn emit_int_binop(&mut self, dst: u32, a: u32, b: u32, op: BinopKind) {
+        let narrow = native_i32(self.cache, self.promoted, dst)
+            && !matches!(op, BinopKind::Shl | BinopKind::Shr | BinopKind::UShr);
+        let ai = self.int_operand(a, narrow);
+        let bi = self.int_operand(b, narrow);
+        let result = emit_binop(self.builder, ai, bi, op);
+        store_int(self.builder, self.cache, self.promoted, dst, result);
+    }
 
+    fn int_operand(&mut self, reg: u32, narrow: bool) -> cranelift_codegen::ir::Value {
+        // A loop-invariant literal can occupy a register across every safepoint.
+        // Rematerialize its low bits at the use site so it can be an immediate.
+        if narrow && self.is_promoted(reg) {
+            if let Some(c) = self.known_int_const(reg) {
+                return self.builder.ins().iconst(types::I32, c as i32 as i64);
+            }
+        }
+        load_int_as(self.builder, self.cache, self.promoted, self.regs_base, reg, narrow)
+    }
+}
+
+fn emit_binop(
+    builder: &mut FunctionBuilder,
+    ai: cranelift_codegen::ir::Value,
+    bi: cranelift_codegen::ir::Value,
+    op: BinopKind,
+) -> cranelift_codegen::ir::Value {
     // Compute (Cranelift `iadd`/`isub`/`imul` are wrapping by default —
     // matches z42's `vm-wrapping-int-arith` semantics).
-    let result = match op {
+    match op {
         BinopKind::Add    => builder.ins().iadd(ai, bi),
         BinopKind::Sub    => builder.ins().isub(ai, bi),
         BinopKind::Mul    => builder.ins().imul(ai, bi),
@@ -63,10 +62,7 @@ pub(super) fn emit_i64_binop(
             let masked_bi = builder.ins().band(bi, mask);
             builder.ins().ushr(ai, masked_bi)
         }
-    };
-
-    // Store to the resident Variable (2C) or the cache (2B), via `store_int`.
-    store_int(builder, cache, promoted, dst, result);
+    }
 }
 
 /// Emit native `frame.regs[dst] = Value::I64(-src)` — integer negate
@@ -80,7 +76,8 @@ pub(super) fn emit_i64_neg(
     promoted: &[bool],
     dst: u32, src: u32,
 ) {
-    let si     = load_int(builder, cache, promoted, regs_base, src);
+    let narrow = native_i32(cache, promoted, dst);
+    let si = load_int_as(builder, cache, promoted, regs_base, src, narrow);
     let result = builder.ins().ineg(si);
     store_int(builder, cache, promoted, dst, result);
 }
@@ -95,7 +92,8 @@ pub(super) fn emit_i64_bit_not(
     promoted: &[bool],
     dst: u32, src: u32,
 ) {
-    let si     = load_int(builder, cache, promoted, regs_base, src);
+    let narrow = native_i32(cache, promoted, dst);
+    let si = load_int_as(builder, cache, promoted, regs_base, src, narrow);
     let result = builder.ins().bnot(si);
     store_int(builder, cache, promoted, dst, result);
 }
@@ -196,8 +194,9 @@ pub(super) fn emit_i64_cmp(
     unsigned: bool,
     store_mem: bool,
 ) -> cranelift_codegen::ir::Value {
-    let ai = load_int(builder, cache, promoted, regs_base, a);
-    let bi = load_int(builder, cache, promoted, regs_base, b);
+    let narrow = native_i32(cache, promoted, a) && native_i32(cache, promoted, b);
+    let ai = load_int_as(builder, cache, promoted, regs_base, a, narrow);
+    let bi = load_int_as(builder, cache, promoted, regs_base, b, narrow);
 
     let result_i8 = builder.ins().icmp(int_cc_for_cmp(kind, unsigned), ai, bi);
 

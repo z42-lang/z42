@@ -66,7 +66,7 @@
 实例化 / 裸类名静态 / prim wrapper 静态 / ns 限定静态）各接一次，产出一个换了签名的
 `MethodSymbol` 浅拷贝（`MethodSymbol.WithSignature`，`RegKey` 原样保留 ⇒ 发射目标不变）。
 按名代换需要方法级型参**名**，故 `MethodSymbol` 带 `TypeParamNames`（本地取
-`Decl.TypeParams.Names`，跨包取 `ExportedMethodZ.TypeParams`）。
+`Decl.TypeParams.Names`，跨包取 `ExportedMethod.TypeParams`）。
 
 > 🔴 **`MethodTypeArgSubst.ByName` 必须递归 `Z42FuncType`**，不能只递归数组元素与实例化类型实参：
 > 「func 位少换一次不会出错」是错的——func 位正是 lambda 形参类型的唯一来源，少换一次就是上面那 18 条 E0402。

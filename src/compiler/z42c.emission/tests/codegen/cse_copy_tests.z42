@@ -1,0 +1,15 @@
+namespace CseCopyTests;
+using Z42.IR;
+using Z42.Optimization;
+using Std.Harness;
+
+using OptPipelineBench;
+
+[Test]
+void test_cse_exposes_cross_block_copy() {
+    IrFunction alone = OptPipelineFixture.CrossBlock(Opt.Cse);
+    Assert.True(alone.Blocks[1].Instrs[0] is CopyInstr);
+    IrFunction both = OptPipelineFixture.CrossBlock(Opt.Cse | Opt.CopyProp);
+    Assert.Equal(0, both.Blocks[1].InstrCount);
+    Assert.Equal(1, both.Blocks[2].Term.ReadReg().Id);
+}

@@ -1,4 +1,4 @@
-//! Sound bounds-check elimination (BCE) for single-block rotated array loops.
+//! Sound bounds-check elimination (BCE) for rotated array loops with a straight body or closed diamond.
 //!
 //! Matches the `do-while` loop form emitted by `z42c --opt-all`:
 //! ```text
@@ -23,7 +23,7 @@
 //! accesses strictly before `step_pos`. If the guard fails, execution enters the original
 //! `body` block with full checks intact.
 //!
-//! Overflow soundness: `bound_len` fits in `u32`, `0 <= idx < bound_len`, and `1 <= step <= i32::MAX`,
+//! Diamonds require a unit step and guard i32 length before entry. For i64, `bound_len` fits in `u32`, `0 <= idx < bound_len`, and `1 <= step <= i32::MAX`,
 //! so `idx + step <= u32::MAX + i32::MAX < i64::MAX` can never wrap around.
 
 use std::collections::HashMap;
@@ -35,6 +35,7 @@ use super::EntryMode;
 #[derive(Clone, Debug)]
 pub(super) struct BceLoop {
     pub(super) body_idx: usize,
+    pub(super) latch_idx: usize,
     pub(super) exit_idx: usize,
     pub(super) bound_arr: u32,
     pub(super) idx_reg: u32,
@@ -145,7 +146,44 @@ fn find_pos_step_const(
     None
 }
 
+/// Walk backwards to the value sampled at each copy, not the source's final
+/// value. Only identical integer representations can be followed without a cast.
+fn integer_origin<'a>(
+    pre: &'a [IrInsn], rt: &[IrType], mut reg: u32,
+) -> Option<(usize, &'a IrInsn)> {
+    let ty = *rt.get(reg as usize)?;
+    for (pos, ins) in pre.iter().enumerate().rev() {
+        if ins.written_reg() != Some(reg) {
+            continue;
+        }
+        match *ins {
+            IrInsn::Copy { src, .. } if *rt.get(src as usize)? == ty => reg = src,
+            _ => return Some((pos, ins)),
+        }
+    }
+    None
+}
+
 /// Analyze `blocks` and return candidate [`BceLoop`]s keyed by `pre_idx` and `body_idx`.
+// Requiring consecutive blocks keeps all internal edges forward and
+// prevents jumps from other regions from bypassing the entry guard.
+fn closed_diamond(
+    blocks: &[IrBlock], preds: &[Vec<usize>], head: usize, latch: usize, exit: usize,
+) -> bool {
+    if latch != head + 3 || exit <= latch || preds[latch] != [head + 1, head + 2] {
+        return false;
+    }
+    let IrTerm::BrCond { true_target, false_target, .. } = blocks[head].terminator else {
+        return false;
+    };
+    let mut arms = [true_target as usize, false_target as usize];
+    arms.sort_unstable();
+    arms == [head + 1, head + 2] && arms.iter().all(|&arm| {
+        preds[arm] == [head]
+            && matches!(blocks[arm].terminator, IrTerm::Br { target } if target as usize == latch)
+    })
+}
+
 pub(super) fn compute_bce_loops(
     blocks: &[IrBlock],
     insns: &[IrInsn],
@@ -183,24 +221,28 @@ pub(super) fn compute_bce_loops(
         }
     }
 
-    for body_idx in 1..nb {
+    for latch_idx in 1..nb {
         let IrTerm::BrCond {
             cond: back_cond,
             true_target,
             false_target,
-        } = blocks[body_idx].terminator
+        } = blocks[latch_idx].terminator
         else {
             continue;
         };
-        if true_target as usize != body_idx {
+        let body_idx = true_target as usize;
+        let exit_idx = false_target as usize;
+        if body_idx == 0 || body_idx > latch_idx {
             continue;
         }
-        let exit_idx = false_target as usize;
+        if body_idx != latch_idx && !closed_diamond(blocks, &preds, body_idx, latch_idx, exit_idx) {
+            continue;
+        }
         if exit_idx >= nb || exit_idx == body_idx {
             continue;
         }
         // Require exactly one outside predecessor `pre` (plus self backedge `body_idx`).
-        let mut outside = preds[body_idx].iter().copied().filter(|&p| p != body_idx);
+        let mut outside = preds[body_idx].iter().copied().filter(|&p| p != latch_idx);
         let Some(pre_idx) = outside.next() else {
             continue;
         };
@@ -225,8 +267,27 @@ pub(super) fn compute_bce_loops(
         let Some(pre_slice) = block_slice(blocks, insns, pre_idx) else {
             continue;
         };
-        let Some(body_slice) = block_slice(blocks, insns, body_idx) else {
+        let Some(latch) = block_slice(blocks, insns, latch_idx) else {
             continue;
+        };
+        // Flatten only for checking writes and access widths. All paths must
+        // execute the increment and comparison in the common latch.
+        let mut combined = Vec::new();
+        let body_slice = if latch_idx == body_idx {
+            latch
+        } else {
+            for bi in body_idx..=latch_idx {
+                let Some(slice) = block_slice(blocks, insns, bi) else {
+                    combined.clear();
+                    break;
+                };
+                if combined.len() + slice.len() > 24 {
+                    combined.clear();
+                    break;
+                }
+                combined.extend_from_slice(slice);
+            }
+            combined.as_slice()
         };
         if body_slice.is_empty() || body_slice.len() > 24 {
             continue;
@@ -236,15 +297,19 @@ pub(super) fn compute_bce_loops(
         }
 
         // Match `pre`'s entry comparison `entry_cond = lt idx, len`.
-        let Some(IrInsn::Lt {
-            a: idx_reg,
-            b: len_reg,
-            ..
-        }) = pre_slice.iter().rev().find(|i| i.written_reg() == Some(entry_cond))
+        let Some((cmp_pos, IrInsn::Lt { a, b, .. })) = pre_slice.iter().enumerate()
+            .rev().find(|(_, i)| i.written_reg() == Some(entry_cond))
         else {
             continue;
         };
-        let (idx_reg, len_reg) = (*idx_reg, *len_reg);
+        let (idx_reg, len_reg) = (*a, *b);
+        // A comparison before a reassignment does not guard the value at entry.
+        if pre_slice[cmp_pos..].iter().any(|ins| {
+            matches!(ins.written_reg(), Some(r) if r == idx_reg || r == len_reg)
+        }) {
+            continue;
+        }
+        let before_cmp = &pre_slice[..cmp_pos];
         if !idx_int_ok(rt, idx_reg)
             || !rt.get(len_reg as usize).copied().is_some_and(IrType::is_integer)
         {
@@ -252,11 +317,7 @@ pub(super) fn compute_bce_loops(
         }
 
         // Verify `idx_reg` is initialized to a non-negative integer constant in `pre`.
-        let idx_init_ok = match pre_slice
-            .iter()
-            .rev()
-            .find(|i| i.written_reg() == Some(idx_reg))
-        {
+        let idx_init_ok = match integer_origin(before_cmp, rt, idx_reg).map(|(_, ins)| ins) {
             Some(IrInsn::ConstI32 { val, .. }) => *val >= 0,
             Some(IrInsn::ConstI64 { val, .. }) => *val >= 0 && *val <= i32::MAX as i64,
             _ => false,
@@ -267,11 +328,7 @@ pub(super) fn compute_bce_loops(
 
         // Verify `len_reg` is produced by `ArrayLen(bound_arr)` or `FieldGet(bound_arr, "Length")`
         // in `pre`, and `bound_arr` is not overwritten afterwards in `pre`.
-        let Some((len_pos, len_insn)) = pre_slice
-            .iter()
-            .enumerate()
-            .rev()
-            .find(|(_, i)| i.written_reg() == Some(len_reg))
+        let Some((len_pos, len_insn)) = integer_origin(before_cmp, rt, len_reg)
         else {
             continue;
         };
@@ -286,7 +343,7 @@ pub(super) fn compute_bce_loops(
             }
             _ => continue,
         };
-        if pre_slice[len_pos + 1..]
+        if pre_slice[len_pos..]
             .iter()
             .any(|i| i.written_reg() == Some(bound_arr))
         {
@@ -326,12 +383,21 @@ pub(super) fn compute_bce_loops(
         let Some((step_pos, step_reg)) = step_info else {
             continue;
         };
-        if body_slice.iter().any(|i| i.written_reg() == Some(step_reg)) {
+        let prefix_len = body_slice.len() - latch.len();
+        if step_pos < prefix_len || body_slice.iter().any(|i| i.written_reg() == Some(step_reg)) {
             continue;
         }
         let Some(step_val) = find_pos_step_const(blocks, insns, pre_idx, step_reg, reg_defs) else {
             continue;
         };
+
+        if body_idx != latch_idx && (step_val != 1
+            || !matches!(integer_origin(before_cmp, rt, step_reg),
+                Some((_, IrInsn::ConstI32 { val: 1, .. } | IrInsn::ConstI64 { val: 1, .. })))
+            || pre_slice[cmp_pos..].iter().any(|i| i.written_reg() == Some(step_reg)))
+        {
+            continue;
+        }
 
         // `back_cond` must be `Lt { a: idx_reg, b: len_reg }` emitted strictly after `step_pos`.
         let back_ok = match body_slice
@@ -409,6 +475,7 @@ pub(super) fn compute_bce_loops(
 
         let info = BceLoop {
             body_idx,
+            latch_idx,
             exit_idx,
             bound_arr,
             idx_reg,
@@ -419,7 +486,11 @@ pub(super) fn compute_bce_loops(
             step_is_one: step_val == 1,
         };
         by_pre.insert(pre_idx, info.clone());
-        by_body.insert(body_idx, info);
+        for bi in body_idx..=latch_idx {
+            let mut local = info.clone();
+            local.step_pos = if bi == latch_idx { step_pos - prefix_len } else { usize::MAX };
+            by_body.insert(bi, local);
+        }
     }
 
     (by_pre, by_body)

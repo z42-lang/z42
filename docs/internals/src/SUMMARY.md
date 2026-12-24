@@ -101,7 +101,7 @@
 
 - [LazyLoader：zpkg 依赖懒加载与命名空间解析](runtime/lazy-loader.md)
 - [包装配与程序集身份](runtime/merge-retirement.md)
-- [加载上下文（LoadContext）](runtime/load-context.md)
+- [程序集加载流程与 AssemblyLoadContext](runtime/load-context.md)
 - [运行时设置的实现](runtime/runtime-settings.md)
 
 # 运行时 · 并发
@@ -135,7 +135,8 @@
 - [safepoint 泛化](runtime/safepoint-design.md)
 - [IR intrinsic 特化](runtime/ir-specialization-design.md)
 - [诊断事件模型](runtime/diagnostics-design.md)
-- [加载上下文：强制清理](runtime/load-context-design.md)
+- [加载上下文设计、依赖绑定与卸载](runtime/load-context-design.md)
+- [程序集绑定与调用设计](runtime/load-context-binding.md)
 
 # 产物格式
 

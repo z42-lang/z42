@@ -1,0 +1,65 @@
+namespace Std.Text;
+
+/// Unicode 17.0.0 通用类别（General_Category）。枚举顺序与生成器的类别表对应。
+public enum UnicodeCategory {
+    /// Lu 大写字母。
+    UppercaseLetter,
+    /// Ll 小写字母。
+    LowercaseLetter,
+    /// Lt 标题字母。
+    TitlecaseLetter,
+    /// Lm 修饰字母。
+    ModifierLetter,
+    /// Lo 其他字母，包括汉字。
+    OtherLetter,
+    /// Mn 非间距标记。
+    NonSpacingMark,
+    /// Mc 占位组合标记。
+    SpacingCombiningMark,
+    /// Me 包围标记。
+    EnclosingMark,
+    /// Nd 十进制数字。
+    DecimalDigitNumber,
+    /// Nl 字母数字，如罗马数字。
+    LetterNumber,
+    /// No 其他数字，如分数。
+    OtherNumber,
+    /// Zs 空格分隔符。
+    SpaceSeparator,
+    /// Zl 行分隔符。
+    LineSeparator,
+    /// Zp 段落分隔符。
+    ParagraphSeparator,
+    /// Cc 控制字符。
+    Control,
+    /// Cf 格式字符。
+    Format,
+    /// Cs 代理码位，合法 Unicode 标量不会落入此类。
+    Surrogate,
+    /// Co 私用字符。
+    PrivateUse,
+    /// Pc 连接标点。
+    ConnectorPunctuation,
+    /// Pd 横线标点。
+    DashPunctuation,
+    /// Ps 起始标点。
+    OpenPunctuation,
+    /// Pe 结束标点。
+    ClosePunctuation,
+    /// Pi 起引号。
+    InitialQuotePunctuation,
+    /// Pf 止引号。
+    FinalQuotePunctuation,
+    /// Po 其他标点。
+    OtherPunctuation,
+    /// Sm 数学符号。
+    MathSymbol,
+    /// Sc 货币符号。
+    CurrencySymbol,
+    /// Sk 修饰符号。
+    ModifierSymbol,
+    /// So 其他符号。
+    OtherSymbol,
+    /// Cn 未分配或非字符码位。
+    OtherNotAssigned,
+}

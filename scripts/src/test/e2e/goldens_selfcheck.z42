@@ -17,6 +17,11 @@ void _selfcheckVmGoldens() {
     _gateAssert(failure.Contains("stderr: expected") && failure.Contains("stdout line 1"), "stderr cannot satisfy the stdout contract");
 
     string dir = _xtaskWork(_root(), "vm-golden-selfcheck");
+    string build = _buildDir(dir);
+    _gateAssert(_goldenArtifactDir(dir, "libraries/pkg/tests/sub/case") == Path.Join(build, "libraries/pkg/release/tests/sub/case"), "library golden path");
+    _gateAssert(_goldenArtifactDir(dir, "compiler\\pkg\\tests") == Path.Join(build, "compiler/pkg/release/tests"), "compiler golden path");
+    _gateAssert(_goldenArtifactDir(dir, "tests/basic") == Path.Join(build, "tests/basic"), "unowned golden path");
+    _gateAssert(_goldenArtifactDir(dir, "compiler/pkg") == Path.Join(build, "compiler/pkg"), "package without a test directory");
     _resetDir(dir);
     try {
         string category = Path.Join(dir, "src/tests/basic");

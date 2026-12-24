@@ -1,4 +1,5 @@
 namespace Std;
+using Std.Buffers;
 
 /// 内置 `float` 类型（32 位 IEEE-754 浮点）的包装结构体，实现 IComparable / IEquatable / INumber。
 public struct Single : IComparable, IEquatable, INumber {
@@ -75,4 +76,14 @@ public struct Single : IComparable, IEquatable, INumber {
     public static float op_Divide(float a, float b)   { return a / b; }
     /// 取模。
     public static float op_Modulo(float a, float b)   { return a % b; }
+
+    /// 将只读字符视图解析为 Single，解析失败时抛出异常。
+    public static float ParseSpan(ReadOnlySpan<char> s) {
+        return Single.Parse(SequenceSlice.ToString(s));
+    }
+
+    /// 尝试将只读字符视图解析为 Single，成功时写入 value 并返回 true，失败时返回 false。
+    public static bool TryParseSpan(ReadOnlySpan<char> s, ref float value) {
+        return Single.TryParse(SequenceSlice.ToString(s), ref value);
+    }
 }

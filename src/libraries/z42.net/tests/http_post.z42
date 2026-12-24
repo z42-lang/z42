@@ -73,3 +73,23 @@ void test_post_string_body_with_json_content_type() {
     srv.Join();
     server.Stop();
 }
+
+[Test]
+void buffered_body_replaces_stale_transfer_encoding() {
+    using var server = new HttpServer();
+    server.Bind("127.0.0.1", 0);
+    string url = "http://127.0.0.1:" + server.LocalPort().ToString() + "/";
+    Thread worker = Thread.Start(() => {
+        server.HandleNext(ctx => {
+            Assert.False(ctx.Request.Headers.Contains("Transfer-Encoding"));
+            Assert.Equal("3", ctx.Request.Headers.Get("Content-Length"));
+            ctx.SendText(200, Utf8.GetString(ctx.Request.Body));
+        });
+    });
+    using var client = new HttpClient();
+    client.SetTimeout(10000);
+    var request = new HttpRequest(HttpMethod.Post, url);
+    request.SetHeader("Transfer-Encoding", "identity").SetBody(Utf8.GetBytes("中"));
+    Assert.Equal("中", client.Send(request).BodyAsString());
+    worker.Join();
+}

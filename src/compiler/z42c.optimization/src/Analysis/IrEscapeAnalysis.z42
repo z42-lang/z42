@@ -44,9 +44,11 @@ public sealed class IrEscapeAnalysis {
     private static void _markFunc(IrModule m, IrFunction f, ParamEscapeTable table, NoSuspendTable noSuspend) {
         bool[] esc  = IrEscapeAnalysis.ComputeEscapedRegs(m, f, table, true, noSuspend);
         int[]  defs = IrRegCounts.Defs(f);
+        int[] reads = null;
         int bi = 0;
         while (bi < f.BlockCount) {
             IrBlock b = f.Blocks[bi];
+            bool removed = false;
             int ii = 0;
             while (ii < b.InstrCount) {
                 IrInstr ins = b.Instrs[ii];
@@ -56,7 +58,12 @@ public sealed class IrEscapeAnalysis {
                 }
                 if (ins is ArrayNewLitInstr) {
                     ArrayNewLitInstr a = ins as ArrayNewLitInstr;
-                    if (IrEscapeAnalysis._ok(esc, defs, a.Dst.Id)) { a.StackAlloc = true; }
+                    if (IrEscapeAnalysis._ok(esc, defs, a.Dst.Id)) {
+                        a.StackAlloc = true;
+                        if (reads == null) { reads = IrRegCounts.Reads(f); }
+                        IrArrayScalars.Fold(f, b, ii, a, defs, reads);
+                        if (b.Instrs[ii] == null) { removed = true; }
+                    }
                 }
                 if (ins is ObjNewInstr) {
                     ObjNewInstr o = ins as ObjNewInstr;
@@ -66,6 +73,13 @@ public sealed class IrEscapeAnalysis {
                     }
                 }
                 ii = ii + 1;
+            }
+            if (removed) {
+                int keep = 0;
+                for (int i = 0; i < b.InstrCount; i++) {
+                    if (b.Instrs[i] != null) { b.Instrs[keep++] = b.Instrs[i]; }
+                }
+                b.InstrCount = keep;
             }
             bi = bi + 1;
         }

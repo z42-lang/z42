@@ -3,6 +3,10 @@ namespace Z42Xtask;
 using Std.IO;
 
 void _selfcheckCrossFixtureDiscovery() {
+    _gateAssert(_fixtureBuildMatches(1, "error E1", "E1", "") && !_fixtureBuildMatches(0, "E1", "E1", "")
+        && !_fixtureBuildMatches(1, "E2", "E1", ""), "negative fixture requires both failure and expected diagnostic");
+    _gateAssert(_fixtureBuildMatches(0, "warning W1", "", "W1") && !_fixtureBuildMatches(1, "W1", "", "W1")
+        && !_fixtureBuildMatches(0, "", "", "W1"), "warning fixture requires success and expected diagnostic");
     string dir = _xtaskWork(_root(), "cross-fixture-discovery");
     _resetDir(dir);
     try {

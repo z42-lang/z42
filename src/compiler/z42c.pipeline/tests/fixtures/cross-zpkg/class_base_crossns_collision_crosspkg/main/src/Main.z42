@@ -5,7 +5,7 @@
 // 🔴 修前（enforce-fqn-name-identity，导入元数据把基类名剥成短名）：导入类的基类句柄按
 // 「声明 ns + 短名」= `Demo.ClsBase.Impl.Base` 查不中，回落到裸名表 —— 赢家是本地这个 `Base`
 // ⇒ `Derived` 被绑成本地 `Base` 的子类 ⇒ 下面这行编译期零诊断。修后元数据带 FQ 基类名
-// （`ExportedClassZ.BaseFqn`），句柄按 FQN 直接命中真基类。
+// （`ExportedClass.BaseFqn`），句柄按 FQN 直接命中真基类。
 // 类的直接接口 / 父接口两条路的同形用例：`iface_shortname_collision_crosspkg` /
 // `iface_base_shortname_collision_crosspkg`。
 namespace Demo.ClsBaseApp;

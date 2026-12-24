@@ -4,19 +4,19 @@ using Std.Harness;
 using Z42.IR;
 using Z42.Symbols;
 
-ExportedModuleZ _module(string ns, string name, int arity) {
+ExportedModule _module(string ns, string name, int arity) {
     string[] parameters = new string[arity];
     for (int i = 0; i < arity; i++) { parameters[i] = "T" + i.ToString(); }
-    var cl = new ExportedClassZ(name, false, "", new ExportedFieldZ[0], 0,
-        new ExportedMethodZ[0], 0, parameters, arity);
-    return new ExportedModuleZ(ns, new ExportedClassZ[] { cl }, 1, new ExportedInterfaceZ[0], 0,
-        new ExportedEnumZ[0], 0, new ExportedFuncZ[0], 0, new ExportedDelegateZ[0], 0);
+    var cl = new ExportedClass(name, false, "", new ExportedField[0], 0,
+        new ExportedMethod[0], 0, parameters, arity);
+    return new ExportedModule(ns, new ExportedClass[] { cl }, 1, new ExportedInterface[0], 0,
+        new ExportedEnum[0], 0, new ExportedFunc[0], 0, new ExportedDelegate[0], 0);
 }
 
 [Test]
 void test_using_selects_the_entire_package_and_respects_input_counts() {
     // 命中项在包的末尾，同包模块不连续。另一个包也提供相同命名空间。
-    var modules = new ExportedModuleZ[] {
+    var modules = new ExportedModule[] {
         _module("Demo.Hidden", "Sibling", 0), _module("Unused", "Other", 0),
         _module("Demo", "First", 0), _module("Demo", "Second", 0), _module("Ignored", "Tail", 0)
     };
@@ -34,7 +34,7 @@ void test_using_selects_the_entire_package_and_respects_input_counts() {
 
 [Test]
 void test_activation_tiers_preserve_arity_and_candidate_order() {
-    var modules = new ExportedModuleZ[] {
+    var modules = new ExportedModule[] {
         _module("Shared", "Dupe", 0), _module("Other", "Box", 2), _module("Shared", "Dupe", 0),
         _module("Active", "Box", 1), _module("Core", "Prelude", 0), _module("Std.IO", "File", 0)
     };
@@ -57,7 +57,7 @@ void test_activation_tiers_preserve_arity_and_candidate_order() {
 
 [Test]
 void test_repeated_imports_keep_activation_and_class_state_local() {
-    var modules = new ExportedModuleZ[] {
+    var modules = new ExportedModule[] {
         _module("Chosen", "Box", 1), _module("Extra", "Box", 2), _module("Std", "Root", 0)
     };
     string[] packages = new string[] { "chosen", "extra", "z42.core" };
@@ -81,7 +81,7 @@ void test_union_signature_uses_declaring_package_arity() {
         new IrUnionCaseSignature("Empty", new string[0], new string[0]),
         new IrUnionCaseSignature("Value", new string[] { "item" }, new string[] { "T0" })
     };
-    var modules = new ExportedModuleZ[] { generic, _module("Other", "Choice", 0) };
+    var modules = new ExportedModule[] { generic, _module("Other", "Choice", 0) };
     string[] uses = new string[] { "Models", "Other" };
     var separate = ImportedSymbolLoader.Load(modules, new string[] { "models", "other" }, 2, uses, 2);
     Assert.True(separate.ClassesByFqn.ContainsKey("Models.Choice"));
@@ -93,7 +93,7 @@ void test_union_signature_uses_declaring_package_arity() {
 
 [Test]
 void test_parent_package_keeps_metadata_origin_with_local_access() {
-    var modules = new ExportedModuleZ[] { _module("Demo", "Box", 0), _module("Demo", "Other", 0) };
+    var modules = new ExportedModule[] { _module("Demo", "Box", 0), _module("Demo", "Other", 0) };
     var loaded = ImportedSymbolLoader.Load(modules, new string[]{ "parent", "dep" }, 2,
         new string[]{ "Demo" }, 1, "parent");
     var parent = loaded.ClassesByFqn.Get("Demo.Box") as Z42ClassType;

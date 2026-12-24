@@ -41,7 +41,7 @@ static void readExact(Stream s, byte[] buf, int count) {
 }
 
 [Test]
-void test_tcp_endpoints_networkstream_bounds_and_udp_ref_receive() {
+void test_tcp_endpoints() {
     using var listener = TcpListener.Create("127.0.0.1", 0);
     int port = listener.LocalPort();
 
@@ -63,17 +63,25 @@ void test_tcp_endpoints_networkstream_bounds_and_udp_ref_receive() {
         if (cLocal != null) {
             Assert.Equal(cLocal.Port(), acceptTask.Result());
         }
-
-        NetworkStream ns = client.GetStream();
-        bool caughtNull = false;
-        try { ns.Read(null, 0, 0); } catch (ArgumentNullException) { caughtNull = true; }
-        Assert.True(caughtNull);
-
-        bool caughtOob = false;
-        try { ns.Write(new byte[4], 5, 0); } catch (ArgumentOutOfRangeException) { caughtOob = true; }
-        Assert.True(caughtOob);
     }
+}
 
+[Test]
+void test_networkstream_bounds() {
+    using var listener = TcpListener.Create("127.0.0.1", 0);
+    using var client = TcpClient.ConnectTo("127.0.0.1", listener.LocalPort());
+    using var peer = listener.AcceptTcpClient();
+    NetworkStream ns = client.GetStream();
+    bool caughtNull = false;
+    try { ns.Read(null, 0, 0); } catch (ArgumentNullException) { caughtNull = true; }
+    Assert.True(caughtNull);
+    bool caughtOob = false;
+    try { ns.Write(new byte[4], 5, 0); } catch (ArgumentOutOfRangeException) { caughtOob = true; }
+    Assert.True(caughtOob);
+}
+
+[Test]
+void test_udp_ref_receive() {
     using var rx = new UdpClient();
     rx.Bind("127.0.0.1", 0);
     using var tx = new UdpClient();

@@ -1,0 +1,187 @@
+namespace Z42.Semantics;
+
+using Z42.Core;
+using Z42.Symbols;
+
+public sealed partial class FlowAnalyzer {
+    // ── 空值义务点（define-null-check-marks）────────────────────────────────
+
+    // 解引用一个「可能为 null」的名字 → E0478。
+    //
+    // 报一次就清掉事实 —— 同一个变量在后面每处再报一遍只是噪声（同 E0407 的处置）。
+    private void _checkDeref(BoundExpr e) {
+        if (e == null) { return; }
+        // define-null-check-marks D5：`Expect("理由")` 的结果恒 NotNull —— 义务在这里解除。
+        // **不下钻 `Target`**：那正是 `Expect` 要放行的那个可空值，下钻就等于逃生口不存在。
+        if (e is BoundExpect) { return; }
+        // 三类义务来源：调用结果（返回值标记）/ 裸名（形参标记）/ 字段与属性（字段标记）。
+        if (e is BoundCall) {
+            BoundCall c = e as BoundCall;
+            if (!c.RetIsNullable) { return; }
+            this._diags.Error(DiagnosticCodes.DereferenceOfNullMarked,
+                "`" + FlowAnalyzer._displayName(c.MethodName) + "` returns a `?`-marked type and may be null here — "
+                + "assign it to a local and check that (e.g. `var v = …; if (v != null) { … }`)", e.Span);
+            return;
+        }
+        if (e is BoundMember) { this._checkFieldDeref(e as BoundMember); return; }
+        if (!(e is BoundIdent)) { return; }
+        BoundIdent id = e as BoundIdent;
+        if (!this._isMaybeNull(id.Name)) { return; }
+        this._diags.Error(DiagnosticCodes.DereferenceOfNullMarked,
+            "`" + id.Name + "` is marked `?` and may be null here — check it before dereferencing "
+            + "(e.g. `if (" + id.Name + " != null) { … }`)", e.Span);
+        this._maybeNull.Put(id.Name, "0");
+    }
+
+    // 把右侧表达式的空值性传给名字 `name`。
+    //
+    // ⭐ **义务集只能由 `?` 标记产生，赋值只能更新、不能新增。**
+    // 起初我让「赋 null 字面量」也建立事实，结果在 `z42.net/HttpClient` 上误报：
+    // `TcpClient client = null;` —— 一个**没标 `?`** 的普通局部，随后在循环里被赋上真值。
+    // 那等于偷偷开了**悲观档**（所有引用类型都受检），而那正是设计里明确不做、
+    // User 也否掉过的一档。`null` 字面量本身不是标记。
+    private void _propagate(string name, BoundExpr v) {
+        if (FlowAnalyzer._isNullableCall(v)) { this._maybeNull.Put(name, "1"); return; }
+        // 快照：`var v = this.F;` —— 义务从字段转移到这个局部。这条是字段那半的**逃生口本身**，
+        // 不是可选优化：没有它，标了 `?` 的字段就只剩「无处可用」。
+        if (FlowAnalyzer._isMarkedFieldExpr(this, v)) { this._maybeNull.Put(name, "1"); return; }
+        // 只更新**已在义务集内**的名字：赋 null ⇒ 重新受检；赋别的 ⇒ 义务解除。
+        if (!this._maybeNull.ContainsKey(name)) { return; }
+        if (v is BoundLitNull) { this._maybeNull.Put(name, "1"); }
+        else { this._maybeNull.Put(name, "0"); }
+    }
+
+    // 诊断里显示的方法名：剥掉 RegKey 的 mangle 后缀（`Find$1$string` → `Find`）。
+    // `BoundCall.MethodName` 存的是**注册键**——无重载时它就是裸名，有重载（以及**跨包导入的
+    // 符号**）时带 `$arity$types` 后缀。那串是内部派发键，用户源码里根本没写过它。
+    // 这条在跨包路径打通之前一直照不出来：本包非重载方法的键恰好就是裸名，蒙对了。
+    private static string _displayName(string regKey) {
+        if (regKey == null) { return ""; }
+        int d = regKey.IndexOf('$');
+        if (d <= 0) { return regKey; }
+        return regKey.Substring(0, d);
+    }
+
+    private static bool _isNullableCall(BoundExpr e) {
+        if (e == null) { return false; }
+        if (!(e is BoundCall)) { return false; }
+        return (e as BoundCall).RetIsNullable;
+    }
+
+    // ── 字段：义务点（永不窄化，见类首注释）───────────────────────────────
+
+    // 这个成员访问是不是「标了 `?` 的字段/属性」。
+    //
+    // 标记从**接收者的类型**上查，而不是从「当前类」查 —— 这样 `this.F` 与 `other.F`
+    // 走同一条路，不用把 enclosing 类当参数串下来。查不到（接收者不是类类型 /
+    // 成员不是字段）一律返 false：**漏报方向**，符合 D4。
+    private bool _isMarkedField(BoundMember m) {
+        if (m == null) { return false; }
+        if (m.Target == null) { return false; }
+        Z42Type t = m.Target.Type();
+        if (!(t is Z42ClassType)) { return false; }
+        FieldSymbol f = (t as Z42ClassType).Fields.Get(m.MemberName) as FieldSymbol;
+        if (f == null) { return false; }
+        return f.IsNullable;
+    }
+
+    private static bool _isMarkedFieldExpr(FlowAnalyzer fa, BoundExpr e) {
+        if (!(e is BoundMember)) { return false; }
+        return fa._isMarkedField(e as BoundMember);
+    }
+
+    // 字段路径键，只用于「同一路径在本方法里只报一次」的去重。
+    // 只认**接收者是裸名**的一层（`this.F` / `x.F`）；更深的链（`a.b.F`）返 ""，不去重也不漏报。
+    private static string _fieldKey(BoundMember m) {
+        if (m.Target is BoundIdent) { return (m.Target as BoundIdent).Name + "." + m.MemberName; }
+        return "";
+    }
+
+    // 解引用一个标了 `?` 的字段 → E0484。
+    //
+    // 规则 (a)（design §D4）：**永不窄化**。`if (this.F != null) { this.F.M(); }` 照样报，
+    // 因为那是**两次独立的读**：别的线程能在中间写；`F` 若是属性还是两次真调用，返回值可以不同。
+    // 修法是快照到局部再检查那个局部 —— 局部是个值，检查一次就永远成立。
+    private void _checkFieldDeref(BoundMember m) {
+        if (!this._isMarkedField(m)) { return; }
+        // 同一个字段路径在一个方法里只报一次 —— 一次快照就把这个方法里的全部站点一并修掉，
+        // 每处再报一遍只是噪声（同 E0407 / E0478 的处置）。
+        string key = FlowAnalyzer._fieldKey(m);
+        if (key != "" && this._fieldReported.ContainsKey(key)) { return; }
+        if (key != "") { this._fieldReported.Put(key, "1"); }
+        string recv = "";
+        if (m.Target is BoundIdent) { recv = (m.Target as BoundIdent).Name + "."; }
+        string msg = "`" + m.MemberName + "` is marked `?` and may be null here — a field is re-read "
+            + "on every access (and a property is re-invoked), so checking it in place does not make "
+            + "the next read non-null; snapshot it into a local and check that "
+            + "(e.g. `var v = " + recv + m.MemberName + "; if (v != null) { … }`)";
+        this._diags.Error(DiagnosticCodes.NullableFieldNotSnapshotted, msg, m.Span);
+    }
+
+    // 把可空值 `return` 给**未标 `?`** 的返回类型 → E0479。
+    // 未标的返回类型意味着「调用方不必检查」，所以这里放行就等于凭空造了一个洞。
+    // 修法有两条，诊断里都给出来：给返回类型加 `?`（把义务传给调用方），或在这里先检查。
+    //
+    // ⚠️ 只认**确定性**来源（标 `?` 的名字 / 标 `?` 的调用结果）。
+    // `return null;` 字面量本身**不报** —— 那是 design D8 的反向推导，是「建议加 `?`」
+    // 而非「这里有错」，留给后续 PR，免得和本码混成一团。
+    private void _checkReturn(BoundExpr v) {
+        if (this._retIsNullable) { return; }
+        bool bad = false;
+        if (v is BoundIdent) { bad = this._isMaybeNull((v as BoundIdent).Name); }
+        else if (FlowAnalyzer._isNullableCall(v)) { bad = true; }
+        else if (FlowAnalyzer._isMarkedFieldExpr(this, v)) { bad = true; }
+        if (!bad) { return; }
+        this._diags.Error(DiagnosticCodes.PossibleNullReturn,
+            "returning a value that may be null from a return type not marked `?` — "
+            + "callers of this method have no obligation to check it; "
+            + "either mark the return type `?` or check before returning", v.Span);
+    }
+
+    private bool _isMaybeNull(string name) {
+        if (!this._maybeNull.ContainsKey(name)) { return false; }
+        object v = this._maybeNull.Get(name);
+        return (v as string) == "1";
+    }
+
+    // `cond` 里能确定「x 非 null」的名字 → 置为已检查。
+    //
+    // 只认最直接的形态（`x != null` / `null != x`，加 `&&` / `||` / `!` 的组合）。
+    // **认不出的形态不做窄化 ⇒ 多报**，所以这里宁可多认；而分支间的隔离与合并交给
+    // `_if`（见那里的 join），窄化不会越过它该管的范围。
+    //
+    // ⚠️ 已知的漏报：`&&` / `||` / 三元里的窄化在**同一条语句内**不回滚，
+    // 例如 `bool b = s == null || s.Length == 0; return s.Length;` 的第二处不会报。
+    // 按 D4（漏报可接受、误报不可以）留着——把表达式级也做成 join 要另起一套状态机。
+    // 字段/属性走另一条路（E0484 强制快照，**不在这里窄化**）。
+    private void _narrowNotNull(BoundExpr cond, bool whenTrue) {
+        if (cond == null) { return; }
+        if (cond is BoundBinary) {
+            BoundBinary b = cond as BoundBinary;
+            if (b.Op == "&&" && whenTrue) { this._narrowNotNull(b.Left, true); this._narrowNotNull(b.Right, true); return; }
+            if (b.Op == "||" && !whenTrue) { this._narrowNotNull(b.Left, false); this._narrowNotNull(b.Right, false); return; }
+            bool ne = (b.Op == "!=");
+            bool eq = (b.Op == "==");
+            if (!ne && !eq) { return; }
+            // 想要的是「这一支里 x 非 null」：`x != null` 的 true 支，或 `x == null` 的 false 支。
+            if (ne != whenTrue) { return; }
+            string n = FlowAnalyzer._nullCompareName(b);
+            if (n != "") { this._maybeNull.Put(n, "0"); }
+            // ⚠️ 字段**故意不在这里窄化**（`this.F != null` 不产生任何事实）——那正是
+            // 「强制快照」的全部内容，Q1 实测定的（见类首注释）。
+            return;
+        }
+        if (cond is BoundUnary) {
+            BoundUnary u = cond as BoundUnary;
+            if (u.Op == "!") { this._narrowNotNull(u.Operand, !whenTrue); }
+            return;
+        }
+    }
+
+    // `x != null` / `null != x` → "x"；否则 ""。
+    private static string _nullCompareName(BoundBinary b) {
+        if ((b.Right is BoundLitNull) && (b.Left is BoundIdent))  { return (b.Left  as BoundIdent).Name; }
+        if ((b.Left  is BoundLitNull) && (b.Right is BoundIdent)) { return (b.Right as BoundIdent).Name; }
+        return "";
+    }
+}

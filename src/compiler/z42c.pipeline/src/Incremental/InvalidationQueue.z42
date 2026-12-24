@@ -16,7 +16,7 @@ internal sealed class InvalidationQueue {
     private IncrFilePlan _plan;
     private string[] _srcs;
     private string _projectDir;
-    private NameListZ[] _names;
+    private NameList[] _names;
     private StrMap _uses;
     private StrMap _changed;
     private string[] _queue;
@@ -25,7 +25,7 @@ internal sealed class InvalidationQueue {
     private bool[] _spread;
     private bool _debug;
 
-    public InvalidationQueue(IncrFilePlan plan, string[] srcs, string projectDir, NameListZ[] names) {
+    public InvalidationQueue(IncrFilePlan plan, string[] srcs, string projectDir, NameList[] names) {
         this._plan = plan; this._srcs = srcs; this._projectDir = projectDir; this._names = names;
         this._uses = new StrMap(); this._changed = new StrMap();
         this._queue = new string[16]; this._count = 0;
@@ -33,13 +33,13 @@ internal sealed class InvalidationQueue {
         this._debug = Environment.GetEnvironmentVariable("Z42_INCR_DEBUG", "") == "1";
     }
 
-    public void Index(int file, NameListZ tokens, NameListZ surface) {
+    public void Index(int file, NameList tokens, NameList surface) {
         int i = 0;
         while (tokens != null && i < tokens.Count) {
             this._indexUse(tokens.Items[i], file, false); i = i + 1;
         }
         StrMap own = new StrMap();
-        NameListZ names = this._names[file];
+        NameList names = this._names[file];
         i = 0;
         while (names != null && i < names.Count) { own.Put(names.Items[i], names); i = i + 1; }
         i = 0;
@@ -94,7 +94,7 @@ internal sealed class InvalidationQueue {
         // 声明面命中可先于 token 命中；两项条件齐备后才能传播，每文件仅传播一次。
         if (!this._plan.Fresh[file] || !this._surfaceHit[file] || this._spread[file]) { return; }
         this._spread[file] = true;
-        NameListZ names = this._names[file];
+        NameList names = this._names[file];
         int i = 0;
         while (names != null && i < names.Count) { this.Add(names.Items[i]); i = i + 1; }
         if (this._debug) {

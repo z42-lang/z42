@@ -33,7 +33,9 @@ public static class TypeSubst {
             Z42Type[] na = new Z42Type[it.ArgCount];
             int i = 0;
             while (i < it.ArgCount) { na[i] = TypeSubst.Apply(it.TypeArgs[i], m); i = i + 1; }
-            return new Z42InstantiatedType(it.Def, na, it.ArgCount);
+            var result = new Z42InstantiatedType(it.Def, na, it.ArgCount);
+            result.TupleNames = it.TupleNames;
+            return result;
         }
         // 成员类型本身是泛型接口（`IGet<T>` / `IEnumerator<T>`）——不下钻则里面的型参原样漏出去。
         if (t is Z42InstantiatedInterfaceType) {

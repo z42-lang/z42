@@ -158,14 +158,15 @@ struct CacheEntry {
 
 /// Block-local integer-scalar register cache. See module note above.
 #[derive(Default)]
-pub struct RegCache {
+pub struct RegCache<'rt> {
+    pub(super) reg_types: &'rt [super::IrType],
     entries: BTreeMap<u32, CacheEntry>,
 }
 
-impl RegCache {
+impl<'rt> RegCache<'rt> {
     #[inline]
-    pub fn new() -> Self {
-        RegCache { entries: BTreeMap::new() }
+    pub fn new(reg_types: &'rt [super::IrType]) -> Self {
+        RegCache { reg_types, entries: BTreeMap::new() }
     }
 
     /// Read `frame.regs[reg]`'s i64 payload, using the cached SSA value if the

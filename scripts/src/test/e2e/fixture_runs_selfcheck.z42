@@ -42,14 +42,10 @@ int _selfcheckFixtureRuns(string root, ToolsetZ ts, string mode) {
     if (why.Length > 0) { throw new Exception("fixture run: successful exes rejected"); }
 
     // 缺少 project 同名产物时，cross 会取排序后的第一个（a_bad）。
-    string[] labels = new string[]{ "" };
-    _crossRunWave(new string[]{ "case" }, labels, dir, ts.StdlibDist, ts.RunVm, mode);
-    if (labels[0] != "case") { throw new Exception("fixture run: cross accepted nonzero exit"); }
-    // 有 project 同名产物时必须优先选它，不能误取 [[exe]].name。
+    string fixture = Path.Join(dir, "case");
+    _gateAssert(_crossRun(fixture, ts.StdlibDist, ts.RunVm, mode).Contains("exit 7"), "cross rejects nonzero exit");
     File.Copy(good, Path.Join(dist, "fixture-exit.zpkg"));
-    labels[0] = "";
-    _crossRunWave(new string[]{ "case" }, labels, dir, ts.StdlibDist, ts.RunVm, mode);
-    if (labels[0].Length > 0) { throw new Exception("fixture run: cross project name or successful exit rejected"); }
+    _gateAssert(_crossRun(fixture, ts.StdlibDist, ts.RunVm, mode) == "", "cross selects project name and accepts exit zero");
     Directory.Delete(dir, true);
     Console.WriteLine("  ✅ fixture run: exit 0/7, first/last exe, cross project name");
     return 0;

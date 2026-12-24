@@ -1,0 +1,40 @@
+namespace StructReturnBench;
+
+using Std.Collections;
+using Std.Harness;
+
+KeyValuePair<int, int> MakeEntry(int key) {
+    return new KeyValuePair<int, int>(key, key + 1);
+}
+
+[Benchmark]
+void bench_struct_return_entry(Bencher b) {
+    var sample = MakeEntry(7);
+    Assert.Equal(7, sample.Key);
+    Assert.Equal(8, sample.Value);
+    b.iter(() => {
+        int sum = 0;
+        for (int i = 0; i < 256; i++) {
+            var entry = MakeEntry(i);
+            sum += entry.Value - entry.Key;
+        }
+        GC.KeepAlive(sum);
+    });
+}
+
+KeyValuePair<int, int> ForwardEntry(int key) { return MakeEntry(key); }
+
+[Benchmark]
+void bench_struct_forward_entry(Bencher b) {
+    var sample = ForwardEntry(7);
+    Assert.Equal(7, sample.Key);
+    Assert.Equal(8, sample.Value);
+    b.iter(() => {
+        int sum = 0;
+        for (int i = 0; i < 256; i++) {
+            var entry = ForwardEntry(i);
+            sum += entry.Value - entry.Key;
+        }
+        GC.KeepAlive(sum);
+    });
+}

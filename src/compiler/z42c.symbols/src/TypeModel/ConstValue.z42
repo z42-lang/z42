@@ -13,6 +13,7 @@ public sealed class ConstValue {
     public static int KNull  = 6;   // null
 
     public int    Kind;
+    public Z42Type IntType; // KInt 参与下一步提升时使用的静态类型
     public long   IntVal;   // Int 值 / Bool(0|1) / Char 码点 / Float bits
     public string StrVal;   // Str 时的已解码字符串（否则 ""）
 
@@ -20,7 +21,19 @@ public sealed class ConstValue {
         this.Kind = kind; this.IntVal = intVal; this.StrVal = strVal;
     }
 
-    public static ConstValue Int(long v)   { return new ConstValue(ConstValue.KInt, v, ""); }
+    public static ConstValue Int(long v, Z42Type type) {
+        if (TypeFacts._asPrimName(type) == "int") { v = (long)(int)v; }
+        var result = new ConstValue(ConstValue.KInt, v, "");
+        result.IntType = type;
+        return result;
+    }
+
+    // 引用已有常量作为初始化器时，保留被引用常量的类型供其他表达式使用。
+    public ConstValue DeclaredAs(Z42Type type) {
+        if (this.Kind != ConstValue.KInt || type == this.IntType) { return this; }
+        return ConstValue.Int(this.IntVal, type);
+    }
+
     public static ConstValue Bool(bool b)  { long v = 0; if (b) { v = 1; } return new ConstValue(ConstValue.KBool, v, ""); }
     public static ConstValue Char(long c)  { return new ConstValue(ConstValue.KChar, c, ""); }
     public static ConstValue Float(long bits) { return new ConstValue(ConstValue.KFloat, bits, ""); }

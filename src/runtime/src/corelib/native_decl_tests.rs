@@ -78,6 +78,7 @@ const UNDECLARED_ALLOWLIST: &[(&str, &str)] = &[
     ("__union_array_read", "compiler-emitted: copy an inline union into a frame slot"),
     ("__union_static_read", "compiler-emitted: copy a static union into a frame slot"),
     ("__union_static_write", "compiler-emitted: replace a static union value"),
+    ("__union_field_tag", "compiler-emitted: read an inline union discriminant"),
     ("__union_field_read", "compiler-emitted: read an inline union instance field"),
     ("__union_struct_read_word", "compiler-emitted: read a packed union field of a struct"),
     ("__union_struct_read", "compiler-emitted: copy a union field of a struct into a frame slot"),

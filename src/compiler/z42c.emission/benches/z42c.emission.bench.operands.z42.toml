@@ -1,0 +1,16 @@
+[project]
+name = "z42c.emission.bench.operands"
+version = "0.1.0"
+kind = "exe"
+[sources]
+include = ["operand_bench.z42"]
+[dependencies]
+"z42c.emission" = "0.1.0"
+"z42c.semantics" = "0.1.0"
+"z42c.core" = "0.1.0"
+"z42c.syntax" = "0.1.0"
+"z42c.symbols" = "0.1.0"
+"z42c.optimization" = "0.1.0"
+"z42.package" = "0.1.0"
+[build]
+output_dir = "../../../../artifacts/build/compiler/z42c.emission/${profile}/benches/operands"

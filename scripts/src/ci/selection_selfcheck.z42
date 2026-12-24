@@ -50,15 +50,42 @@ void _ciSelectionChecks(FlowConfig cfg) {
         header = header.Substring(0, header.IndexOf("    steps:"));
         _gateAssert(header.Contains("needs.changes.outputs." + flag + " == 'true'"), "product job consumes explicit resource selection: " + job);
     }
+    string action = ".github/actions/assemble-current-sdk";
+    string selected = "needs.changes.outputs.test_assets == 'true'";
+    string bootstrap = _ciJobSection(workflow, "toolchain-bootstrap");
+    string separate = _ciJobSection(workflow, "assemble-current-sdk");
+    _gateAssert(bootstrap.Contains("uses: ./" + action + "\n        if: github.event_name == 'pull_request' && " + selected)
+        && separate.Contains("if: github.event_name != 'pull_request' && " + selected)
+        && separate.Contains("uses: ./" + action), "exactly one SDK producer per selected event");
+    string[] assetFlags = _flowOutputs(cfg, _flowSelect(cfg, new string[]{ action + "/action.yml" }, root));
+    _gateAssert(_strIn(assetFlags, "test_assets") && _strIn(assetFlags, "toolchain_build"), "SDK action changes exercise the producer");
+    foreach (var consumer in new string[]{ "consume-current-sdk", "vm-jit-consistency" }) {
+        string job = _ciJobSection(workflow, consumer);
+        _gateAssert(job.Contains("needs: [changes, toolchain-bootstrap, assemble-current-sdk]")
+            && job.Contains("!cancelled() && needs.toolchain-bootstrap.result == 'success'") && job.Contains(selected)
+            && job.Contains("github.event_name == 'pull_request' || needs.assemble-current-sdk.result == 'success'"),
+            "SDK consumer accepts a skipped producer only on PRs: " + consumer);
+    }
     string hostPackage = _ciJobSection(workflow, "host-package");
     _gateAssert(hostPackage.Contains("\n    defaults:\n      run:\n        shell: bash\n")
         && hostPackage.Split("shell:").Length == 2, "all host package steps run the Bash xtask shim, including Windows");
     _gateAssert(hostPackage.Contains("cache-key: package-host-v4\n          vm: deferred")
         && hostPackage.Contains("xtask package sdk --no-build"), "SDK packaging owns its runtime build without a bootstrap VM");
+    _gateAssert(hostPackage.Contains("if: steps.refresh.outputs.needed != 'false' && matrix.platform == 'linux-x64'\n        run: xtask test docs examples --sdk packaged")
+        && hostPackage.Split("xtask test docs examples").Length == 2, "packaged examples run once on Linux x64");
     _gateAssert(hostPackage.Contains("matrix: &host-matrix")
         && _ciJobSection(workflow, "archive-checks").Contains("matrix: *host-matrix")
-        && _ciJobSection(workflow, "build-and-test").Contains("matrix: *host-matrix"),
-        "packaging, archive and host checks share the validated desktop platforms");
+        && workflow.Contains("host_matrix: ${{ steps.filter.outputs.host_matrix }}")
+        && _ciJobSection(workflow, "build-and-test").Contains("matrix: ${{ fromJSON(needs.changes.outputs.host_matrix) }}"),
+        "host checks use the plan while packaging and archives retain every desktop platform");
+    var hosts = JsonValue.Parse(_ciHostMatrix(new FlowPlan())).Get("include");
+    string[] rids = _wfJobMatrixValues(workflow, "host-package", "platform");
+    string[] systems = _wfJobMatrixValues(workflow, "host-package", "os");
+    _gateAssert(hosts.Count() == rids.Length && systems.Length == rids.Length, "complete host matrix");
+    for (int i = 0; i < hosts.Count(); i++) {
+        _gateAssert(hosts.At(i).Get("platform").AsString() == rids[i] && hosts.At(i).Get("os").AsString() == systems[i],
+            "validation runner matches packaging: " + rids[i]);
+    }
     _ciAggregateChecks(workflow);
     _ciExecutionChecks(cfg, root, workflow);
     _ciLearnExamplesChecks(cfg, root, workflow);
@@ -67,7 +94,6 @@ void _ciSelectionChecks(FlowConfig cfg) {
     _ciTriggerChecks(cfg, root);
     _ciMainScopeChecks();
     _ciQueuedChecks(cfg);
-    _ciMainSupersedeChecks();
     _ciBootstrapAvailabilityChecks();
     string output = _xtaskWork(_root(), "flow-package-output");
     try {
@@ -91,10 +117,10 @@ void _ciSelectionChecks(FlowConfig cfg) {
                 p.Event = kind; p.ReleaseRequired = "false";
                 File.WriteAllText(output, ""); _flowWriteOutputs(cfg, p, output);
                 string text = File.ReadAllText(output);
-                _gateAssert(text.Contains("toolchain_build=true") == (role != "docs"), "only shared-toolchain consumers request artifact build " + kind + "/" + role);
+                _gateAssert(text.Contains("toolchain_build=true") == (role != "docs" && role != "learn"), "only shared-toolchain consumers request artifact build " + kind + "/" + role);
                 _gateAssert(text.Contains("platform_package=true") == (role == "platform"), "platform package selection " + kind + "/" + role);
                 _gateAssert(text.Contains("host_package=true") == (role == "sdk" || role == "platform"), "host SDK selection " + kind + "/" + role);
-                _gateAssert(text.Contains("examples=true") == (role == "examples" || role == "learn"), "example selection " + kind + "/" + role);
+                _gateAssert(text.Contains("examples=true") == (role == "examples"), "example selection " + kind + "/" + role);
                 p.ReleaseRequired = "";
                 File.WriteAllText(output, ""); _flowWriteOutputs(cfg, p, output); text = File.ReadAllText(output);
                 _gateAssert(text.Contains("platform_package=true") == (kind != "pull_request" || role == "platform"), "unknown cumulative release retains packages");
@@ -108,7 +134,8 @@ void _ciLearnExamplesChecks(FlowConfig cfg, string root, string workflow) {
     string toolchain = _ciJobSection(workflow, "toolchain-bootstrap");
     _gateAssert(toolchain.Contains("runs-on: ubuntu-latest")
         && toolchain.Contains("needs.changes.outputs.examples == 'true' && needs.changes.outputs.host_package != 'true'")
-        && toolchain.Contains("xtask test docs examples"), "standalone replay stays on Linux and yields to SDK packaging");
+        && toolchain.Contains("EXAMPLE_FILTER: ${{ needs.changes.outputs.example_filter }}")
+        && toolchain.Contains("xtask test docs examples \"${EXAMPLE_FILTER:-}\""), "standalone replay stays on Linux and yields to SDK packaging");
 
     string example = "examples/types/lambdas/basic/basic.z42";
     FlowPlan standalone = _flowSelect(cfg, new string[]{ example, "docs/learn/src/types/lambdas.md" }, root);
@@ -118,10 +145,13 @@ void _ciLearnExamplesChecks(FlowConfig cfg, string root, string workflow) {
         && !_strIn(outputs, "host_checks") && !_strIn(outputs, "test_assets")
         && !_flowPackageRequired(standalone, outputs, true), "Learn-only edits only prepare tools and replay examples");
 
+    _gateAssert(_flowExampleFilter(standalone) == "examples/types/lambdas/", "one chapter with prose keeps a directory boundary");
+    standalone.Event = "push";
+    _gateAssert(_flowExampleFilter(standalone) == "", "push replays the full suite");
     FlowPlan mixed = _flowSelect(cfg, new string[]{ example, "src/compiler/z42c.optimization/src/IrOpt.z42" }, root);
     mixed.Event = "pull_request";
     outputs = _flowOutputs(cfg, mixed);
-    _gateAssert(_strIn(outputs, "host_checks") && !_flowPackageRequired(mixed, outputs, true)
+    _gateAssert(_flowExampleFilter(mixed) == "" && _strIn(outputs, "host_checks") && !_flowPackageRequired(mixed, outputs, true)
         && _skipHas(_ciHostSkips(cfg, mixed, "linux-x64"), "examples")
         && _skipHas(_ciHostSkips(cfg, mixed, "macos-arm64"), "examples"),
         "explicit Linux replay avoids duplicating examples in mixed host validation");
@@ -190,7 +220,7 @@ void _ciTriggerChecks(FlowConfig cfg, string root) {
         foreach (var file in new string[]{ "docs/book/src/README.md", "docs/learn/src/SUMMARY.md",
             "docs/reference/src/toolchain/runtime-settings.md", "docs/internals/src/devinfra/flows.md",
             "examples/basics/hello/source.z42", "scripts/install-z42.sh", "scripts/install-z42.ps1",
-            "src/libraries/z42.crypto/src/Sha3.z42", "src/compiler/z42.doc/src/DocMd.z42",
+            "src/libraries/z42.crypto/src/Sha3.z42", "src/compiler/z42.doc/src/Rendering/DocMd.z42",
             "scripts/src/build/docs/generate.z42", "scripts/versions.toml", ".github/workflows/deploy-book.yml",
             "scripts/src/setup/book_tools.z42", "scripts/src/setup/ci_tools.z42",
             "scripts/src/setup/ci_installers_selfcheck.z42", "scripts/src/setup/command.z42" }) {
@@ -212,7 +242,7 @@ void _ciTriggerChecks(FlowConfig cfg, string root) {
     _gateAssert(!_ciPathsMatch(pr, new string[]{ readme, "src/runtime/README.md", "src/tests/basic/test.z42" }),
         "benchmark PR excludes Markdown after matching source directories and skips golden tests");
     foreach (var file in new string[]{ "src/runtime/src/lib.rs", "src/libraries/z42.crypto/src/Sha3.z42",
-        "src/compiler/z42.doc/src/DocMd.z42", "src/benches/scenarios/03_startup.z42", "scripts/src/bench/prepare.z42" }) {
+        "src/compiler/z42.doc/src/Rendering/DocMd.z42", "src/benches/scenarios/03_startup.z42", "scripts/src/bench/prepare.z42" }) {
         string[] mixed = new string[]{ readme, file };
         _gateAssert(_ciPathsMatch(pr, mixed) && !_ciBenchOnly(cfg, mixed, root),
             "benchmark PR must admit and measure mixed changes: " + file);

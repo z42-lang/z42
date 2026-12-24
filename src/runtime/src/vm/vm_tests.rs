@@ -10,12 +10,12 @@ fn context_reclaimer_and_snapshot_do_not_retain_core() {
     let reclaimer = ctx.core().loader().context_reclaimer(Arc::new(|_, _| {}));
 
     assert!(reclaimer.is_unloading());
-    let snapshot = reclaimer.snapshot();
+    let snapshot = reclaimer.snapshot(&|_| false);
     assert!(!snapshot.is_empty());
     drop(ctx);
 
     assert!(weak.upgrade().is_none());
-    assert!(reclaimer.snapshot().is_empty());
+    assert!(reclaimer.snapshot(&|_| false).is_empty());
     assert!(!snapshot.is_empty());
     snapshot.reclaim();
 }

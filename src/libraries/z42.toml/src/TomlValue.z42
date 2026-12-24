@@ -19,15 +19,15 @@
 namespace Std.Toml;
 
 using Std.IO;
+using Std.Collections;
 
 /// 值树的唯一节点类型，同时是包的入口点。
 ///
 /// 6 种 kind：String / Long / Double / Bool / Array / Table；用 `Is*()` / `As*()` 访问。
 public class TomlValue {
-    // z42 暂无 ADT，用 discriminated-union 模式：单 int kind + 多个 typed 槽位，不暴露 KIND_* int 常量。
+    // 标量和集合独立存储，避免在每次访问时复制联合载荷。
     // 整数与浮点分两个槽位（不统一为 f64）——TOML 整数是 i64、浮点是 f64，分开存避免 2^53+ 整数精度丢失。
-    // 内部存储用 raw `TomlValue[]` 与并行 `string[]` / `TomlValue[]`（parallel arrays）代替
-    // `List<T>` / `Dictionary<K,V>`——z42 暂不支持类字段带泛型参数。
+    // 键和值按插入顺序保存在并行数组中。大表只额外存下标，覆盖值不改变下标。
     // Kind 编码（私有，通过 Is*() 谓词暴露）。0=String 1=Long 2=Double 3=Bool 4=Array 5=Table
     private int _kind;
     private string _str;
@@ -35,14 +35,13 @@ public class TomlValue {
     private double _double;
     private bool _bool;
 
-    // 数组存储（kind == 4）。
-    private TomlValue[] _arrayItems;
-    private int _arrayCount;
-
-    // 表存储：并行 key/value 数组（kind == 5）。
+    // 数组和映射共用子节点存储，只有映射分配键数组。
+    private TomlValue[] _items;
+    private int _count;
     private string[] _tableKeys;
-    private TomlValue[] _tableValues;
-    private int _tableCount;
+    // 0 表示空槽，正数是键下标加一。表只追加或覆盖，没有删除，探测遇空即可停止。
+    private int[] _tableIndex;
+    private const int LinearLimit = 16;
 
     // ── 入口点（parse / stringify）──────────────────────────────────────
 
@@ -120,8 +119,8 @@ public class TomlValue {
     public static TomlValue OfArray() {
         TomlValue v = new TomlValue();
         v._kind = 4;
-        v._arrayItems = new TomlValue[4];
-        v._arrayCount = 0;
+        v._items = new TomlValue[4];
+        v._count = 0;
         return v;
     }
 
@@ -130,8 +129,8 @@ public class TomlValue {
         TomlValue v = new TomlValue();
         v._kind = 5;
         v._tableKeys = new string[4];
-        v._tableValues = new TomlValue[4];
-        v._tableCount = 0;
+        v._items = new TomlValue[4];
+        v._count = 0;
         return v;
     }
 
@@ -200,53 +199,63 @@ public class TomlValue {
 
     // ── 表操作（仅 IsTable() 时有效）────────────────────────────────────
 
-    /// 表是否含该键；非表值返回 false，不抛。
-    public bool ContainsKey(string key) {
-        if (this._kind != 5) { return false; }
-        int i = 0;
-        while (i < this._tableCount) {
-            if (this._tableKeys[i] == key) { return true; }
-            i = i + 1;
+    private int _indexOf(string key) {
+        if (this._kind != 5) { return -1; }
+        var keys = this._tableKeys;
+        int n = this._count;
+        if (n <= LinearLimit) {
+            for (int i = 0; i < n; i++) {
+                if (keys[i] == key) { return i; }
+            }
+            return -1;
         }
-        return false;
+        var index = this._tableIndex;
+        int mask = index.Length - 1;
+        int slot = key == null ? 0 : key.GetHashCode() & mask;
+        while (index[slot] != 0) {
+            int pos = index[slot] - 1;
+            if (keys[pos] == key) { return pos; }
+            slot = (slot + 1) & mask;
+        }
+        return -1;
     }
 
-    /// 取表值；键不存在抛 `TomlException("key not found: k")`。
+    private void _indexKey(int pos) {
+        var index = this._tableIndex;
+        int mask = index.Length - 1;
+        string key = this._tableKeys[pos];
+        int slot = key == null ? 0 : key.GetHashCode() & mask;
+        while (index[slot] != 0) { slot = (slot + 1) & mask; }
+        index[slot] = pos + 1;
+    }
+
+    // 解析器不会写入 null，因此可用 null 表示缺失。
+    internal TomlValue FindChild(string key) {
+        int i = this._indexOf(key);
+        return i < 0 ? null : this._items[i];
+    }
+
+    /// 表是否含该键；非表值返回 false，不抛。
+    public bool ContainsKey(string key) {
+        return this._indexOf(key) >= 0;
+    }
+
+    /// 取表值；键不存在抛 TomlException。
     public TomlValue Get(string key) {
         if (this._kind != 5) {
             throw new TomlException("Get on non-table value (" + this.KindName() + ")");
         }
-        int i = 0;
-        while (i < this._tableCount) {
-            if (this._tableKeys[i] == key) { return this._tableValues[i]; }
-            i = i + 1;
-        }
+        int i = this._indexOf(key);
+        if (i >= 0) { return this._items[i]; }
         throw new TomlException("key not found: " + key);
     }
 
-    // ── 取即检查（取值与存在性测试合成一次）────────────────────────────
-    //
-    // 为什么要这一对：`ContainsKey(k)` + `Get(k)` 是**两次独立调用**，
-    // 「ContainsKey 为真 ⇒ Get 不抛」是调用方手里的不变式，**编译器原理上看不见**
-    // （同「`Assert.True(a != null)` 不是控制流窄化」那条）。代价三样：键字面量写两遍
-    // （改一处漏一处 ⇒ 编译零诊断、运行期才抛）、同一个表线性扫两遍、
-    // 以及「在不在」这件事没有任何编译期表示。
-    //
-    // 签名取 `bool TryX(ref T)` —— 与 `Int32.TryParse` 那套全仓统一（值类型永不可空，
-    // 可空返回这条路对 `long` / `bool` 走不通，见 E0476）。
-
-    /// 取即检查：命中则写入 `value` 并返回 true；未命中返回 false 且**不动** `value`。
-    ///
-    /// 本值不是 table 时返回 false 而**不抛** —— 与 `ContainsKey` 一致（它对非 table 也返回
-    /// false），于是 `if (t.ContainsKey(k)) { … t.Get(k) … }` 换成 `TryGet` 是逐字等价的重写。
+    /// 非表或键不存在时返回 false，并保留 value 原值。
     public bool TryGet(string key, ref TomlValue value) {
-        if (this._kind != 5) { return false; }
-        int i = 0;
-        while (i < this._tableCount) {
-            if (this._tableKeys[i] == key) { value = this._tableValues[i]; return true; }
-            i = i + 1;
-        }
-        return false;
+        int i = this._indexOf(key);
+        if (i < 0) { return false; }
+        value = this._items[i];
+        return true;
     }
 
     /// 取即检查 + 取标量：命中则按 `T` 取出值写入 `value` 并返回 true。
@@ -282,35 +291,48 @@ public class TomlValue {
 
     /// 写入键值；覆盖已有键时保持原位置（round-trip 不重排）。
     public void Set(string key, TomlValue v) {
+        this.Put(key, v, true);
+    }
+
+    // 解析时拒绝同名键，公开 Set 则允许覆盖。两条路径只需一次查找。
+    internal bool Put(string key, TomlValue v, bool overwrite) {
         if (this._kind != 5) {
             throw new TomlException("Set on non-table value (" + this.KindName() + ")");
         }
-        int i = 0;
-        while (i < this._tableCount) {
-            if (this._tableKeys[i] == key) {
-                this._tableValues[i] = v;
-                return;
-            }
-            i = i + 1;
+        int i = this._indexOf(key);
+        if (i >= 0) {
+            if (!overwrite) { return false; }
+            this._items[i] = v;
+            return true;
         }
-        // 追加；容量不足时扩容。
-        if (this._tableCount == this._tableKeys.Length) {
-            int newCap = this._tableKeys.Length * 2;
-            if (newCap < 4) { newCap = 4; }
-            string[] nk = new string[newCap];
-            TomlValue[] nv = new TomlValue[newCap];
-            int j = 0;
-            while (j < this._tableCount) {
-                nk[j] = this._tableKeys[j];
-                nv[j] = this._tableValues[j];
-                j = j + 1;
+        int n = this._count;
+        if (n == this._tableKeys.Length) {
+            int newCap = n * 2;
+            this._tableKeys = Array.Resize(this._tableKeys, newCap);
+            this._items = Array.Resize(this._items, newCap);
+            // 与键数组一起翻倍，容量始终为二次幂，负载不超过一半。
+            if (n >= LinearLimit) {
+                this._tableIndex = new int[newCap * 2];
+                for (int j = 0; j < n; j++) { this._indexKey(j); }
             }
-            this._tableKeys = nk;
-            this._tableValues = nv;
         }
-        this._tableKeys[this._tableCount] = key;
-        this._tableValues[this._tableCount] = v;
-        this._tableCount = this._tableCount + 1;
+        this._tableKeys[n] = key;
+        this._items[n] = v;
+        if (n >= LinearLimit) { this._indexKey(n); }
+        this._count = n + 1;
+        return true;
+    }
+
+    // 写出时按插入顺序遍历已知的表，避免复制键快照后再按键线性查找。
+    internal string TableKeyAt(int index) { return this._tableKeys[index]; }
+    internal TomlValue TableValueAt(int index) { return this._items[index]; }
+
+    /// 按插入顺序遍历键值对。创建时固定条目数，覆盖已有键会更新视图中的值。
+    ///
+    /// 可用 `foreach (var (key, value) in node.Entries())` 解构，非表抛 `TomlException`。
+    public TomlEntries Entries() {
+        if (!this.IsTable()) { throw new TomlException("Entries() on non-table value (" + this.KindName() + ")"); }
+        return new TomlEntries(this, this._count);
     }
 
     /// 当前表键的插入顺序快照。
@@ -318,19 +340,12 @@ public class TomlValue {
         if (this._kind != 5) {
             throw new TomlException("Keys() on non-table value (" + this.KindName() + ")");
         }
-        string[] result = new string[this._tableCount];
-        int i = 0;
-        while (i < this._tableCount) {
-            result[i] = this._tableKeys[i];
-            i = i + 1;
-        }
-        return result;
+        return (string[])Array.Snapshot(this._tableKeys, 0, this._count);
     }
 
     /// 表键数（数组则为元素数）；其余 kind 抛 `TomlException`。
     public int Count() {
-        if (this._kind == 4) { return this._arrayCount; }
-        if (this._kind == 5) { return this._tableCount; }
+        if (this._kind == 4 || this._kind == 5) { return this._count; }
         throw new TomlException("Count() on non-collection value (" + this.KindName() + ")");
     }
 
@@ -341,7 +356,7 @@ public class TomlValue {
         if (this._kind != 4) {
             throw new TomlException("Length() on non-array value (" + this.KindName() + ")");
         }
-        return this._arrayCount;
+        return this._count;
     }
 
     /// 取数组元素；越界抛 `TomlException`（不是 VM abort）。
@@ -349,10 +364,10 @@ public class TomlValue {
         if (this._kind != 4) {
             throw new TomlException("At() on non-array value (" + this.KindName() + ")");
         }
-        if (i < 0 || i >= this._arrayCount) {
+        if (i < 0 || i >= this._count) {
             throw new TomlException("array index out of range");
         }
-        return this._arrayItems[i];
+        return this._items[i];
     }
 
     /// 追加元素到数组末尾。
@@ -360,15 +375,52 @@ public class TomlValue {
         if (this._kind != 4) {
             throw new TomlException("Add() on non-array value (" + this.KindName() + ")");
         }
-        if (this._arrayCount == this._arrayItems.Length) {
-            int newCap = this._arrayItems.Length * 2;
-            if (newCap < 4) { newCap = 4; }
-            TomlValue[] na = new TomlValue[newCap];
-            int j = 0;
-            while (j < this._arrayCount) { na[j] = this._arrayItems[j]; j = j + 1; }
-            this._arrayItems = na;
+        if (this._count == this._items.Length) {
+            this._items = Array.Resize(this._items, this._count * 2);
         }
-        this._arrayItems[this._arrayCount] = v;
-        this._arrayCount = this._arrayCount + 1;
+        this._items[this._count] = v;
+        this._count = this._count + 1;
+    }
+}
+
+/// TOML 键值对的只读视图。持有原值树，新增键不进入已有视图。
+public struct TomlEntries {
+    private int _index;
+    private TomlValue _owner;
+    private int _count;
+
+    internal TomlEntries(TomlValue owner, int count) {
+        this._owner = owner;
+        this._index = -1;
+        this._count = count;
+    }
+
+    /// 创建视图时的条目数。
+    public int Count { get { return this._count; } }
+
+    /// 按创建视图时的插入顺序读取键值对。
+    public KeyValuePair<string, TomlValue> this[int index] {
+        get {
+            if (index < 0 || index >= this._count) { throw new ArgumentOutOfRangeException("index"); }
+            return new KeyValuePair<string, TomlValue>(this._owner.TableKeyAt(index), this._owner.TableValueAt(index));
+        }
+    }
+
+    /// 从第一项之前开始新的遍历。
+    public TomlEntries GetEnumerator() { return new TomlEntries(this._owner, this._count); }
+
+    /// 前进一项，耗尽后返回 false。
+    public bool MoveNext() {
+        if (this._index < this._count) { this._index++; }
+        return this._index < this._count;
+    }
+
+    /// 当前键值对。定位到首项前或遍历结束后读取会抛出异常。
+    public KeyValuePair<string, TomlValue> Current {
+        get {
+            int index = this._index;
+            if (index < 0 || index >= this._count) { throw new InvalidOperationException("No current entry"); }
+            return new KeyValuePair<string, TomlValue>(this._owner.TableKeyAt(index), this._owner.TableValueAt(index));
+        }
     }
 }

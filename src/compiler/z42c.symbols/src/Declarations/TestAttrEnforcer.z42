@@ -5,9 +5,9 @@
 // 编译侧只做这层校验——测试由 runner 在运行期反射发现（docs/internals/src/testing/framework.md）。
 //名字表（哪些 attribute 属测试家族）只在 HandlerRegistry。
 namespace Z42.Symbols;
+using Z42.IR;
 using Z42.Syntax;
 using Z42.Core;
-using Z42.IR.BinaryFormat;   // ZbcInstr._parseIntLit（[Timeout] 的整数字面量）
 
 internal sealed class TestAttrEnforcer {
     private SymbolCollector _sc;   // hub 反向引用：Diags / 共享辅助
@@ -218,7 +218,7 @@ internal sealed class TestAttrEnforcer {
                 AssignExpr ae = at.Args[i] as AssignExpr;
                 if (ae.Target is IdentExpr && (ae.Target as IdentExpr).Name == key
                     && ae.Value is IntLitExpr) {
-                    return ZbcInstr._parseIntLit((ae.Value as IntLitExpr).Value);
+                    return NumericLiteral.ParseInteger((ae.Value as IntLitExpr).Value);
                 }
             }
             i = i + 1;

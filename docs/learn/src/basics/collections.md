@@ -76,6 +76,34 @@
 > 熟悉 C# 的读者请注意：**z42 没有 `T[,]` 多维数组**，只有这种交错形式；
 > `a[i, j]` 会报错并提示你改写成 `a[i][j]`。
 
+### 取一段数据
+
+用 `values[1..^1]` 去掉首尾两个元素。起点 1 算在内，终点 `^1` 指向最后一个元素，算在外。
+要包含终点可以写 `values[1..=2]`。
+
+```z42
+// examples/basics/collections/slices/slice.z42
+{{#include ../../../../examples/basics/collections/slices/slice.z42:code}}
+```
+
+```console
+{{#include ../../../../examples/basics/collections/slices/run.console:slice}}
+```
+
+改动 `middle` 后，原数组里的 20 仍然保留。数组切片复制元素，若元素是对象引用，两个数组仍指向同一对象。
+
+若要修改原数组，先用 `values.AsSpan()` 创建共享视图，再切分它。下面的 `first` 是原数组第一个元素的引用。
+
+```z42
+// examples/basics/collections/slices/view.z42
+{{#include ../../../../examples/basics/collections/slices/view.z42:code}}
+```
+
+```console
+{{#include ../../../../examples/basics/collections/slices/run.console:view}}
+```
+字符串按 Unicode 标量计数，所以这个例子里的 🙂 占一个位置。省略起点会从头取，省略终点会取到末尾。
+
 ## `List<T>`：能增删的序列
 
 数组定长，要随时加东西就用 `List<T>`。**花括号 `{}` 是它的字面量**：
@@ -108,7 +136,10 @@
 ```
 
 - `d[key]` 既能读也能写；键不存在时写入就是新增。
-- 取之前拿不准就先 `ContainsKey`。
+- 只想知道键在不在，用 `d.ContainsKey(key)`。还要取值时，先声明一个值类型与字典匹配的变量
+  `value`，再调用 `d.TryGetValue(key, ref value)`，只需查找一次。
+  即使存的是 `0`、`false` 或 `null`，命中也会返回 `true`。缺键时返回 `false`，并把
+  `value` 重置为该类型的默认值。
 
 空的 `{}` 到底是 `List` 还是 `Dictionary`，由左边的类型决定——所以空字面量必须写明类型。
 
@@ -125,8 +156,8 @@
 {{#include ../../../../examples/basics/collections/iterate/run.console:run}}
 ```
 
-遍历 `Dictionary` 时每一轮拿到一个**键值对**，用 `kv.Key` 和 `kv.Value` 取，
-顺序就是**键放进去的先后**。给已有的键重新赋值不会挪动它的位置；删掉再放回去的键排到最后。
+遍历 `Dictionary` 时，`var (name, age)` 将键和值分别绑定给两个局部变量。也可以用 `var kv` 接住整个键值对，再读 `kv.Key` 和 `kv.Value`。
+字典按键的插入顺序遍历。给已有的键重新赋值不会挪动它的位置；删掉再放回去的键排到最后。
 
 只要键或只要值时，还有 `d.Keys()` / `d.Entries()`，但它们每次调用都会**新建一个数组**；
 逐项遍历直接 `foreach` 更省。
@@ -137,6 +168,6 @@
 - `[1,2,3]` 列元素、`[0; n]` 重复填充（**`v` 只求值一次**）、`[..a, x, ..b]` 展开拼接。
 - **方括号是数组，花括号是 `List` / `Dictionary`**；空字面量必须让编译器知道类型。
 - `List<T>` 能增删，数量叫 **`Count`**；`Dictionary<K,V>` 用 `d[key]` 读写。
-- 三者都能直接 `foreach`；字典每轮给一个 `kv`，**按键放进去的先后**。
+- 三者都能直接 `foreach`；字典每轮给一个可解构的键值对，**按键放进去的先后**。
 
 下一章讲**元组**——一次返回或打包好几个值。

@@ -58,6 +58,9 @@ a.Equals(c);                          // false
 a.GetHashCode() == b.GetHashCode();   // true
 ```
 
+通过具体 struct 调用继承的 `GetType()`，得到该类型的 `typeof` 结果。
+如果 struct 自己声明了零参数的 `GetType()`，则执行该方法。只声明带参数的重载时，零参数调用仍使用继承的方法。
+
 默认 `ToString()` 返回短类型名（`"Pair"`）。可以通过下列方式显示字段内容：
 
 - 自己写 `public override string ToString() => ...`；
@@ -135,6 +138,38 @@ r.Area;      // 20
 
 自动属性的后备存储占 struct 布局里的一格，与普通字段并列，因此
 「自动属性 + 普通字段」混用时各自的偏移互不影响。计算属性不占存储。
+
+计算属性也可以提供 setter。结构体方法里的 `Level = n` 和 `this.Level = n` 调用同一个访问器。
+写入数组元素的计算属性时，setter 对元素字段的修改保留在数组里。
+
+<!-- z42-check -->
+
+```z42
+using Std.IO;
+
+struct Meter {
+    public int Raw;
+    public int Level {
+        get { return Raw; }
+        set { Raw = value * 2; }
+    }
+    public void Update(int n) { Level = n; }
+}
+
+void Main() {
+    var m = new Meter();
+    m.Update(3);
+    Meter[] readings = [m];
+    readings[0].Level = 4;
+    Console.WriteLine(m.Level);
+    Console.WriteLine(readings[0].Raw);
+}
+```
+
+```text
+6
+8
+```
 
 > 自动属性不改变值语义：`var b = a;` 仍是整份 blob 复制，改 `b.W` 不影响 `a.W`。
 

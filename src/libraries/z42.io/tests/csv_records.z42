@@ -1,0 +1,211 @@
+namespace Z42IoCsvTests;
+
+using Std.IO;
+using Std.IO.Csv;
+using Std.Encoding;
+using Std.Collections;
+using Std.Harness;
+
+void checkRow(CsvReader reader, string[] expected) {
+    string[]? row = reader.ReadRow();
+    if (row == null) throw new TestFailure("missing record");
+    Assert.Equal(expected.Length, row.Length);
+    for (int i = 0; i < row.Length; i++) Assert.Equal(expected[i], row[i]);
+}
+
+[Test]
+void test_csv_empty_fields_and_record_terminators() {
+    var r = new CsvReader(new StringReader("\r\nx,,\ry\n,"));
+    checkRow(r, new string[] { "" });
+    checkRow(r, new string[] { "x", "", "" });
+    checkRow(r, new string[] { "y" });
+    checkRow(r, new string[] { "", "" });
+    Assert.Null(r.ReadRow());
+    Assert.Null(r.ReadRow());
+    Assert.Null(new CsvReader(new StringReader("")).ReadRow());
+}
+
+[Test]
+void test_csv_writer_and_reader_preserve_quoted_fields() {
+    var sink = new StringWriter();
+    var writer = new CsvWriter(sink);
+    string[] fields = new string[] { "", " x ", "a,b", "a\"b", "c\r\nd\n", "🎉", "" };
+    writer.WriteRow(fields);
+    writer.WriteRow(new string[] { "" });
+    Assert.Equal(", x ,\"a,b\",\"a\"\"b\",\"c\r\nd\n\",🎉,\r\n\r\n", sink.ToString());
+    var r = new CsvReader(new StringReader(sink.ToString()));
+    checkRow(r, fields);
+    checkRow(r, new string[] { "" });
+    Assert.Null(r.ReadRow());
+    sink.Write("open");
+}
+
+[Test]
+void test_tsv_escapes_only_active_delimiter() {
+    var sink = new StringWriter();
+    var writer = new CsvWriter(sink, '\t');
+    string[] fields = new string[] { "a,b", "a\tb", "\"", "x\ry" };
+    writer.WriteRow(fields);
+    Assert.Equal("a,b\t\"a\tb\"\t\"\"\"\"\t\"x\ry\"\r\n", sink.ToString());
+    checkRow(new CsvReader(new StringReader(sink.ToString()), '\t'), fields);
+}
+
+[Test]
+void test_csv_malformed_fields_have_logical_positions() {
+    foreach (var invalid in new string[] { "un\"quoted", "\"open", "\"quoted\"extra" }) {
+        var r = new CsvReader(new StringReader("\"multi\nline\"\nx," + invalid));
+        checkRow(r, new string[] { "multi\nline" });
+        bool caught = false;
+        try {
+            r.ReadRow();
+        } catch (FormatException e) {
+            caught = true;
+            Assert.Contains("record 2, field 2", e.Message);
+        }
+        Assert.True(caught);
+        Assert.Throws("InvalidOperationException", () => r.ReadRow());
+    }
+}
+
+[Test]
+void test_csv_limits_count_input_scalars_without_terminators() {
+    var r = new CsvReader(new StringReader("😀,a\r\n\"b\"\n\"ab\""), ',', 3);
+    checkRow(r, new string[] { "😀", "a" });
+    checkRow(r, new string[] { "b" });
+    Assert.Throws("FormatException", () => r.ReadRow());
+}
+
+[Test]
+void test_csv_limit_stops_unterminated_record_before_eof() {
+    var s = new StringReader("\"abcdefgh");
+    var r = new CsvReader(s, ',', 4);
+    Assert.Throws("FormatException", () => r.ReadRow());
+    Assert.Equal((int)'e', s.Peek());
+}
+
+[Test]
+void test_csv_invalid_arguments_do_not_write_partial_rows() {
+    var sink = new StringWriter();
+    var w = new CsvWriter(sink);
+    Assert.Throws("ArgumentNullException", () => w.WriteRow(null));
+    Assert.Throws("ArgumentNullException", () => w.WriteRow(new string[] { "x", null }));
+    Assert.Throws("ArgumentException", () => w.WriteRow(new string[0]));
+    Assert.Equal("", sink.ToString());
+    Assert.Throws("ArgumentException", () => new CsvWriter(sink, '"'));
+    Assert.Throws("ArgumentException", () => new CsvReader(new StringReader(""), '\n'));
+    Assert.Throws("ArgumentOutOfRangeException", () => new CsvReader(new StringReader(""), ',', 0));
+}
+
+class SingleRecord : TextReader {
+    private int _index;
+    public override int Read() {
+        this._index++;
+        if (this._index == 1) return (int)'x';
+        if (this._index == 2) return 13;
+        throw new InvalidOperationException("read past record");
+    }
+}
+
+[Test]
+void test_csv_does_not_read_ahead_after_cr() {
+    checkRow(new CsvReader(new SingleRecord()), new string[] { "x" });
+}
+
+[Test]
+void test_csv_take_does_not_probe_the_next_record() {
+    var reader = new CsvReader(new SingleRecord());
+    var records = reader.ReadRows();
+    Assert.False(records.Take(0).Any());
+    var first = records.Take(1).ToArray();
+    Assert.Equal(1, first.Length);
+    Assert.Equal("x", first[0][0]);
+}
+
+[Test]
+void test_tsv_query_and_read_row_share_the_cursor() {
+    var source = new StringReader("drop\t0\nkeep\t\"x\ny\"\r\nkeep\t2\r\nlast\t3");
+    var reader = new CsvReader(source, '\t');
+    var records = reader.ReadRows();
+    var values = records.Where((string[] row) => row[0] == "keep")
+        .Select<string>((string[] row) => row[1]).Take(1);
+    Assert.Equal((int)'d', source.Peek());
+    Assert.Equal("x\ny", values.ToArray()[0]);
+    checkRow(reader, new string[] { "keep", "2" });
+    Assert.Equal("last", records.ToArray()[0][0]);
+    Assert.False(records.Any());
+    Assert.Equal(-1, source.Peek());
+}
+
+[Test]
+void test_csv_foreach_preserves_blank_rows_and_allows_break() {
+    var reader = new CsvReader(new StringReader("\r\nsecond\nthird"));
+    int seen = 0;
+    foreach (string[] row in reader) {
+        Assert.Equal(1, row.Length);
+        Assert.Equal("", row[0]);
+        seen++;
+        break;
+    }
+    Assert.Equal(1, seen);
+    checkRow(reader, new string[] { "second" });
+    var it = reader.GetEnumerator();
+    it.Dispose();
+    Assert.False(it.MoveNext());
+    checkRow(reader, new string[] { "third" });
+}
+
+[Test]
+void test_csv_query_reports_original_position_only_when_consumed() {
+    var reader = new CsvReader(new StringReader("first\nx,\"bad"));
+    var records = reader.ReadRows();
+    Assert.True(records.Any());
+    bool caught = false;
+    try {
+        records.ToArray();
+    } catch (FormatException e) {
+        caught = true;
+        Assert.Contains("record 2, field 2", e.Message);
+    }
+    Assert.True(caught);
+    Assert.Throws("InvalidOperationException", () => reader.ReadRow());
+}
+
+[Test]
+void test_csv_callback_error_does_not_poison_reader() {
+    var reader = new CsvReader(new StringReader("first\nsecond"));
+    var query = reader.ReadRows().Where((string[] row) => { throw new FormatException("callback"); });
+    Assert.Throws("FormatException", () => query.Any());
+    checkRow(reader, new string[] { "second" });
+}
+
+[Test]
+void test_encoded_csv_to_filtered_tsv() {
+    Encoding input = Encoding.GetUtf16BE();
+    var source = new MemoryStream();
+    source.WriteAllBytes(input.GetPreamble());
+    source.WriteAllBytes(input.GetBytes("skip,1\r\nkeep,\"中文\n😀\"\r\nkeep,2"));
+    source.Seek(0L, SeekOrigin.Begin);
+    var csv = new CsvReader(new StreamReader(source, Encoding.GetUtf8(), true));
+    var pending = new Queue<string[]>();
+    var output = new MemoryStream();
+    Encoding target = Encoding.GetUtf32LE();
+    var text = new StreamWriter(output, target);
+    var tsv = new CsvWriter(text, '\t');
+    while (true) {
+        string[]? row = csv.ReadRow();
+        if (row != null) {
+            if (row[0] == "keep") pending.Enqueue(row);
+        } else {
+            break;
+        }
+        string[] next = null;
+        if (pending.TryDequeue(ref next)) tsv.WriteRow(next);
+    }
+    text.Close();
+    Assert.Equal("keep\t\"中文\n😀\"\r\nkeep\t2\r\n", target.GetString(output.ToArray()));
+    output.Seek(0L, SeekOrigin.Begin);
+    var reader = new CsvReader(new StreamReader(output, target), '\t');
+    checkRow(reader, new string[] { "keep", "中文\n😀" });
+    checkRow(reader, new string[] { "keep", "2" });
+    Assert.Null(reader.ReadRow());
+}

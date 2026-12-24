@@ -1,0 +1,42 @@
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+// Traverse only paths that have not defined id yet. A target of -1
+// checks actual reads alone. A probe also checks a prospective use site.
+internal static class IrDefinitionCoverage {
+    public static bool Covers(IrFunction f, LoopCfg cfg, int id, int target, int index) {
+        bool[] seen = new bool[f.BlockCount];
+        int[] work = new int[f.BlockCount];
+        int count = 1;
+        work[0] = 0;
+        seen[0] = true;
+        while (count > 0) {
+            count--;
+            int bi = work[count];
+            IrBlock b = f.Blocks[bi];
+            bool defined = false;
+            for (int i = 0; i < b.InstrCount; i++) {
+                if (bi == target && i == index) { return false; }
+                IrInstr ins = b.Instrs[i];
+                for (int j = 0; j < ins.ReadCount(); j++) {
+                    TypedReg r = ins.ReadAt(j);
+                    if (r != null && r.Id == id) { return false; }
+                }
+                if (IrOptInfo.DstId(ins) == id) { defined = true; break; }
+            }
+            if (defined) { continue; }
+            if (bi == target || !b.HasTerm) { return false; }
+            TypedReg term = b.Term.ReadReg();
+            if (term != null && term.Id == id) { return false; }
+            for (int edge = 0; edge < 2; edge++) {
+                int next = edge == 0 ? cfg.S0[bi] : cfg.S1[bi];
+                if (next < 0 || seen[next]) { continue; }
+                seen[next] = true;
+                work[count] = next;
+                count++;
+            }
+        }
+        return true;
+    }
+}

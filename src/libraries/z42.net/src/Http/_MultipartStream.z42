@@ -1,0 +1,149 @@
+namespace Std.Net.Http;
+
+using Std.IO;
+
+// 段头和文本直接保留编码后的字节。文件只借用流，可定位时记录添加时的区间。
+internal union _MultipartSegment {
+    Bytes(byte[] data),
+    Range(Stream source, long start, long size),
+    Forward(Stream source)
+}
+
+// 把段头、文本、文件和结束行看成同一个只读流。每次 Read 最多读一个非空段，
+// 已有数据时不等待下一段的文件 I/O，也不会为定位或重放复制文件。
+internal sealed class _MultipartStream : Stream {
+    private _MultipartSegment[] _segments;
+    private int _count;
+    private long _length;
+    private long _position;
+    private int _index;
+    private long _offset;
+    private byte[] _data;
+    private Stream _source;
+    private long _remaining;
+    private bool _closed;
+
+    internal _MultipartStream(_MultipartSegment[] segments, int count) {
+        this._segments = segments;
+        this._count = count;
+        for (int i = 0; i < count; i++) {
+            long size = _MultipartStream.SegmentLength(segments[i]);
+            if (size < 0L) {
+                this._length = -1L;
+                return;
+            }
+            if (size > Int64.MaxValue - this._length) throw new IOException("multipart: body too large");
+            this._length += size;
+        }
+    }
+
+    /// 关闭前可读。
+    public override bool CanRead() { return !this._closed; }
+
+    /// 所有段可定位且尚未关闭时可定位。
+    public override bool CanSeek() { return !this._closed && this._length >= 0L; }
+
+    /// 释放表单对各段的引用，文件仍由调用方管理。
+    public override void Close() {
+        this._closed = true;
+        this._segments = null;
+        this._data = null;
+        this._source = null;
+    }
+
+    /// 返回已知的总字节数。含非定位流时不可用。
+    public override long Length() {
+        this.RequireSeek();
+        return this._length;
+    }
+
+    /// 返回表单内的字节偏移。含非定位流时不可用。
+    public override long Position() {
+        this.RequireSeek();
+        return this._position;
+    }
+
+    private void RequireSeek() {
+        if (this._closed) throw new InvalidOperationException("multipart: closed");
+        if (this._length < 0L) throw new NotSupportedException("multipart: forward-only body");
+    }
+
+    /// 定位到表单范围内，允许定位到 EOF。
+    public override long Seek(long offset, int origin) {
+        this.RequireSeek();
+        long start = 0L;
+        if (origin == SeekOrigin.Current) start = this._position;
+        else if (origin == SeekOrigin.End) start = this._length;
+        else if (origin != SeekOrigin.Begin) throw new ArgumentException("origin");
+        if (offset < -start || offset > this._length - start) throw new ArgumentOutOfRangeException("offset");
+
+        this._position = start + offset;
+        this._offset = this._position;
+        this._index = 0;
+        this._remaining = 0L;
+        while (this._index < this._count) {
+            long size = _MultipartStream.SegmentLength(this._segments[this._index]);
+            if (this._offset < size) break;
+            this._offset -= size;
+            this._index++;
+        }
+        return this._position;
+    }
+
+    /// 短读直接返回。定长段提前耗尽时中止，避免把下一段的字节误计入文件。
+    public override int Read(byte[] buffer, int offset, int count) {
+        if (this._closed) throw new InvalidOperationException("multipart: closed");
+        if (buffer == null) throw new ArgumentNullException("buffer");
+        if (offset < 0 || count < 0 || offset > buffer.Length - count) throw new ArgumentException("Read range");
+        if (count == 0) return 0;
+        while (true) {
+            while (this._remaining == 0L) {
+                if (this._index == this._count) return 0;
+                this.Enter();
+            }
+            long left = this._remaining;
+            if (left > 0L && left < (long)count) count = (int)left;
+            int n = count;
+            if (this._data != null) {
+                Array.CopyRange(this._data, this._data.Length - (int)left, buffer, offset, count);
+            } else {
+                n = this._source.Read(buffer, offset, count);
+                if (n < 0 || n > count) throw new IOException("multipart: invalid read count");
+                if (n == 0) {
+                    if (left > 0L) throw new EndOfStreamException("multipart: truncated file");
+                    this._remaining = 0L;
+                    continue;
+                }
+            }
+            if (left > 0L) this._remaining = left - (long)n;
+            this._position += (long)n;
+            return n;
+        }
+    }
+
+    // 只在切换段时解构。定位只改变待进入的段，下一次非空读取再移动文件。
+    private void Enter() {
+        var part = this._segments[this._index];
+        if (part is _MultipartSegment.Bytes(data)) {
+            this._data = data;
+            this._remaining = (long)data.Length - this._offset;
+        } else if (part is _MultipartSegment.Range(source, start, size)) {
+            if (size > this._offset) source.Seek(start + this._offset, SeekOrigin.Begin);
+            this._data = null;
+            this._source = source;
+            this._remaining = size - this._offset;
+        } else if (part is _MultipartSegment.Forward(stream)) {
+            this._data = null;
+            this._source = stream;
+            this._remaining = -1L;
+        }
+        this._offset = 0L;
+        this._index++;
+    }
+
+    private static long SegmentLength(_MultipartSegment part) {
+        if (part is _MultipartSegment.Bytes(data)) return (long)data.Length;
+        if (part is _MultipartSegment.Range(_, _, size)) return size;
+        return -1L;
+    }
+}

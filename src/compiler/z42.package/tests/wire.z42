@@ -1,9 +1,9 @@
-// 读侧线格式编解码单测（unify-package-codecs）：ZpkgWire.z42 是 .zbc / .zpkg / .zsym 三个读者共用的唯一实现。
-namespace Z42cPackageWireTests;
+// 读侧线格式编解码单测。Wire/Sections 由 .zbc、.zpkg 和 .zsym 三个读者共享。
+namespace Z42PackageWireTests;
 
 using Z42.Package;
 using Z42.IR;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 using Std.Harness;
 
 // 手搓一个最小 .zsym：头（ZPK\0 / 版本 / flags=SymOnly / 3 段）+ 目录 + STRS + MDBG(0 模块) + BLID(16B)。
@@ -11,7 +11,7 @@ using Std.Harness;
 byte[] _sidecar(int segIdx) {
     var w = new ByteWriter();
     w.WriteU8(90); w.WriteU8(80); w.WriteU8(75); w.WriteU8(0);   // "ZPK\0"
-    w.WriteU16(ZpkgWriterZ.Major); w.WriteU16(ZpkgWriterZ.Minor);
+    w.WriteU16(ZpkgWriter.Major); w.WriteU16(ZpkgWriter.Minor);
     w.WriteU16(4);                                               // flags: SymOnly
     w.WriteU16(3);                                               // secCount
     w.WriteU32(0);                                               // 头部填充到 16
@@ -28,14 +28,14 @@ byte[] _sidecar(int segIdx) {
 
 [Test]
 void test_sidecar_reads_well_formed_strs() {
-    Assert.True(SidecarReader.Read(_sidecar(0)) != null);
+    Assert.True(ZsymReader.Read(_sidecar(0)) != null);
 }
 
-// 此前 SidecarReader 自带的 STRS 解码遇越界返回**空池**继续读 ⇒ 帧名 / 文件名全成 ""，符号化「成功」却对不上。
+// 此前 ZsymReader 自带的 STRS 解码遇越界返回**空池**继续读 ⇒ 帧名 / 文件名全成 ""，符号化「成功」却对不上。
 // 现与 ZpkgReader / ZbcReader 同口径：整个 sidecar 不可读。
 [Test]
 void test_sidecar_corrupt_strs_rejected() {
-    Assert.True(SidecarReader.Read(_sidecar(5)) == null);
+    Assert.True(ZsymReader.Read(_sidecar(5)) == null);
 }
 
 [Test]
@@ -208,8 +208,17 @@ void test_zigzag_svarint32_svarint64_and_compact_tok_roundtrip() {
 
 [Test]
 void test_ir_negative_decimal_constants_preserve_sign() {
-    Assert.Equal(-1L, ZbcInstr._parseIntLit("-1"));
-    Assert.Equal(-1000L, ZbcInstr._parseIntLit("-1_000L"));
-    Assert.Equal(0x8000000000000000L, ZbcInstr._parseIntLit("-9223372036854775808"));
-    Assert.Equal(255L, ZbcInstr._parseIntLit("0xff"));
+    Assert.Equal(-1L, NumericLiteral.ParseInteger("-1"));
+    Assert.Equal(-1000L, NumericLiteral.ParseInteger("-1_000L"));
+    Assert.Equal(0x8000000000000000L, NumericLiteral.ParseInteger("-9223372036854775808"));
+    Assert.Equal(255L, NumericLiteral.ParseInteger("0xff"));
+}
+
+[Test]
+void test_numeric_literal_normalizes_suffixes_and_separators() {
+    Assert.Equal(10L, NumericLiteral.ParseInteger("0b1_010u"));
+    Assert.Equal(-1000L, NumericLiteral.ParseInteger("-1_000L"));
+    Assert.Equal(32767L, NumericLiteral.ParseInteger("0x7f_FF"));
+    Assert.Equal("12.34", NumericLiteral.NormalizeFloat("1_2.3_4f"));
+    Assert.Equal("2.5e-2", NumericLiteral.NormalizeFloat("2.5e-2D"));
 }

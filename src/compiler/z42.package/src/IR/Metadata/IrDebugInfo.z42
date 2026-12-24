@@ -1,0 +1,23 @@
+namespace Z42.IR;
+
+// 源码行表条目（DBUG section；镜像 C# IrLineEntry(BlockIdx,InstrIdx,Line,File,Column)）。
+// HasFile=false 对应 DBUG 的空文件引用。File 记录源码身份。
+public sealed class IrLineEntry {
+    public int    BlockIdx;
+    public int    InstrIdx;
+    public int    Line;
+    public bool   HasFile;
+    public string File;
+    public int    Column;
+    public IrLineEntry(int blockIdx, int instrIdx, int line, bool hasFile, string file, int column) {
+        this.BlockIdx = blockIdx; this.InstrIdx = instrIdx; this.Line = line;
+        this.HasFile = hasFile; this.File = file; this.Column = column;
+    }
+}
+
+// 局部变量表条目（DBUG；镜像 C# IrLocalVarEntry(Name, RegId)）。
+public sealed class IrLocalVarEntry {
+    public string Name;
+    public int    RegId;
+    public IrLocalVarEntry(string name, int regId) { this.Name = name; this.RegId = regId; }
+}

@@ -1,6 +1,6 @@
-namespace Z42.Package;
+namespace Z42.Pipeline;
 
-public static class CompilerFingerprint {
+internal static class CompilerFingerprint {
     private static string _value = CompilerFingerprint._identify();
 
     public static string Value() {

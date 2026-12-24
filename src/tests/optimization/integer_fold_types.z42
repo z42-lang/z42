@@ -1,0 +1,13 @@
+string Suffix(string s) { return s + 0; }
+string Prefix(string s) { return 0 + s; }
+double Fraction(double x) { return x % 1; }
+
+void Main() {
+    Assert.Equal("a0", Suffix("a"));
+    Assert.Equal("0b", Prefix("b"));
+    Assert.True(Fraction(3.5) == 0.5);
+    Assert.True(Fraction(-3.5) == -0.5);
+    double nan = 0.0 / 0.0;
+    double product = nan * 0;
+    Assert.True(product != product);
+}

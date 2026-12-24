@@ -2,7 +2,7 @@
 // BuildTarget.ScanLibsForNamespaces。z42c 运行期 Z42_LIBS 是单目录（flat），扫描该目录全部
 // lib-kind zpkg：**prelude-first + Ordinal 排序**（加载顺序确定性规则 + fix-depindex 同款），
 // 一次扫描产出三件：DependencyIndex（签名键表）/ nsMap（ns→zpkg basename，DEPS 用）/
-// TSIG ExportedModuleZ 池（ImportedSymbolLoader 输入）。
+// TSIG ExportedModule 池（ImportedSymbolLoader 输入）。
 namespace Z42.Pipeline;
 
 using Std.IO;
@@ -35,7 +35,7 @@ public static class DepScan {
                                          WsTier tier) {
         DepScanResult res = DepScan._emptyScan();
         DependencyIndex index = res.Index;
-        ExportedModuleZ[] exported = res.Exported;
+        ExportedModule[] exported = res.Exported;
         string[] exportedPkg = res.ExportedPkg;
         int exportedCount = 0;
         // 包不导入自己：构建某包时把它自己的 .zpkg 排除出扫描（flat libs 含 self 时——
@@ -109,7 +109,7 @@ public static class DepScan {
                     }
                     // drop-tsig-expt（unify P3）：从 TYPE/SIGS/IMPL 重建（替代已删 TSIG 段）。
                     // F2：该包 TSIG 只依赖自身 + 祖先（拓扑序保证在场），跨成员恒定 → 进程级 memo，命中零重建。
-                    ExportedModuleZ[] tsig;
+                    ExportedModule[] tsig;
                     if (cached[pi].Tsig != null) {
                         tsig = cached[pi].Tsig;
                     } else {
@@ -119,7 +119,7 @@ public static class DepScan {
                     }
                     for (int i = 0; i < tsig.Length; i++) {
                         if (exportedCount == exported.Length) {
-                            ExportedModuleZ[] b1 = new ExportedModuleZ[exported.Length * 2];
+                            ExportedModule[] b1 = new ExportedModule[exported.Length * 2];
                             string[] b2 = new string[exported.Length * 2];
                             int k = 0;
                             while (k < exportedCount) { b1[k] = exported[k]; b2[k] = exportedPkg[k]; k = k + 1; }
@@ -169,11 +169,11 @@ public static class DepScan {
         // 命名空间到路由表，本包及后续增量包的类型元数据（含实例方法、enum、跨声明 base 链）都能完整重建。
         scan.World.AppendPackage(z, "");
         // ④ Exported（TSIG 重建）：world 现含本包 → 类型/方法/enum 完整重建（EnsureFq 按需解析祖先）。
-        ExportedModuleZ[] tsig = TsigReconcile.Rebuild(z, "", scan.World);
+        ExportedModule[] tsig = TsigReconcile.Rebuild(z, "", scan.World);
         i = 0;
         while (i < tsig.Length) {
             if (scan.ExportedCount == scan.Exported.Length) {
-                ExportedModuleZ[] b1 = new ExportedModuleZ[scan.Exported.Length * 2];
+                ExportedModule[] b1 = new ExportedModule[scan.Exported.Length * 2];
                 string[] b2 = new string[scan.Exported.Length * 2];
                 int k = 0;
                 while (k < scan.ExportedCount) { b1[k] = scan.Exported[k]; b2[k] = scan.ExportedPkg[k]; k = k + 1; }
@@ -326,7 +326,7 @@ public static class DepScan {
             string fq = mt.Classes[t].Name;
             string shortName = DepScan._shortOf(fq);
             if (DepReconcile._inCands(shortName, cands, candCount) && !DepReconcile._typeInExported(scan, ns, shortName, fq)) {
-                ExportedClassZ cls = TsigReconcile.ReconcileOneFromDesc(mt.Classes[t], ns, scan.World);
+                ExportedClass cls = TsigReconcile.ReconcileOneFromDesc(mt.Classes[t], ns, scan.World);
                 if (cls != null) { DepReconcile._appendExportedClass(scan, ns, pkgName, cls); added = true; }
             }
             t = t + 1;
@@ -357,7 +357,7 @@ public static class DepScan {
 
     internal static DepScanResult _emptyScan() {
         return new DepScanResult(new DependencyIndex(), new string[8], new string[8], 0,
-                                 new ExportedModuleZ[8], new string[8], 0);
+                                 new ExportedModule[8], new string[8], 0);
     }
 
     // 全量、惰性、索引命中与 REPL 增量路径都保留枚举顺序。FileOf 取首项，DEPS 需要全部提供包。

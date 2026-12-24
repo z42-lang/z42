@@ -27,7 +27,7 @@ int _treeZpkgMinor(string root) {
 }
 
 // 一个 .zpkg 文件头里的格式 minor；文件不在 / 太短 / 坏 magic → -1。
-// 头布局见 `z42.package` 的 `ZpkgWriterZ._assemble`：'Z''P''K' 0 | major:u16le | minor:u16le | …
+// 头布局见 `z42.package` 的 `ZpkgSections.Assemble`：'Z''P''K' 0 | major:u16le | minor:u16le | …
 int _zpkgFileMinor(string file) {
     if (!File.Exists(file)) { return -1; }
     byte[] b = File.ReadAllBytes(file);

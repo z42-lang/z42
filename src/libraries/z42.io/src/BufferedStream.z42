@@ -126,7 +126,7 @@ public class BufferedStream : Stream {
         }
 
         // 剩余缓冲放不下时先 flush。
-        if (this._writeLen + count > this._buf.Length) {
+        if (count > this._buf.Length - this._writeLen) {
             this.FlushWriteBuffer();
         }
         Array.CopyRange(buffer, offset, this._buf, this._writeLen, count);

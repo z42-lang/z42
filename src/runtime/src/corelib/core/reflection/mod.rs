@@ -45,14 +45,17 @@ mod enums;
 mod fields;
 mod generics;
 mod invoke;
+mod collectible;
 mod member_types;
 mod methodof;
 mod methods;
 mod module_load;
+pub(super) mod plugin;
 mod properties;
 mod static_value;
 mod type_object;
 mod type_query;
+pub(super) use type_object::{has_collectible_component, type_from_identity};
 
 pub(crate) use methods::type_get_method;
 pub(crate) use type_object::{make_constructed_type, make_type_from_name, make_type_object, type_full_name};
@@ -87,9 +90,10 @@ use member_types::{
 };
 use methods::{build_method_info_ex, declaration_name, reflected_method_name, reown_params, MethodOwner};
 use properties::property_accessor;
+use crate::metadata::declaration_owner_name;
 use type_object::{
     alloc_member, alloc_member_with_native, alloc_named, build_constructed_type, canonical_type_name,
-    declaration_key, declaration_owner_name, instantiation_desc, intern_member, make_array_type,
+    declaration_key, instantiation_desc, intern_member, make_array_type,
     member_assembly_of, member_handle_of,
     primitive_fqn, projected_declaring_type, read_obj_slot, reflected_owner_desc, reflected_type_key,
     resolve_named_type, simple_method_name, split_generic_args, type_handle, type_handle_of,

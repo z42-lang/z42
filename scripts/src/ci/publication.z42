@@ -47,8 +47,13 @@ bool _ciNightlyStale(CiGitHub api, string repo, string head) {
     if (latest != head) {
         var delta = api.Get(prefix + "/compare/" + head + "..." + latest);
         var files = delta.Get("files");
-        if (_ciString(delta, "status") != "ahead" || !files.IsArray() || files.Count() >= 300) {
+        if (_ciString(delta, "status") != "ahead" || !files.IsArray()) {
             throw new Exception("main publication relationship is unverified");
+        }
+        // An incomplete path list cannot rule out workflow changes. Only the newer main may publish.
+        if (files.Count() >= 300) {
+            Console.WriteLine("publication deferred to newer main " + latest + " (GitHub Compare file limit)");
+            return true;
         }
         for (int i = 0; i < files.Count(); i = i + 1) {
             var item = files.At(i);

@@ -3,10 +3,13 @@ namespace Std.IO;
 using Std.Collections;
 using Std.Encoding;
 
-/// 带池化字节缓冲的字符输出流（默认 UTF-8 编码与 4 KB 池化缓冲区，支持 `AutoFlush` 与 `using`）。
+/// 带池化字节缓冲的字符输出流，默认使用 UTF-8 和 4 KB 缓冲区。
+///
+/// 支持 UTF-16 和 UTF-32 两种字节序。不会自动写入 BOM，如需标记请在正文前写入编码的 `GetPreamble()`。
 public class StreamWriter : TextWriter {
     private Stream _dest;
     private Encoding _encoding;
+    private readonly bool _wide;
     private byte[] _buf;
     private char[] _charScratch;
     private int _pos;
@@ -37,6 +40,7 @@ public class StreamWriter : TextWriter {
         }
         this._dest = dest;
         this._encoding = encoding;
+        this._wide = encoding.CodeUnitSize != 1;
         this._buf = bufferSize > 0 ? ArrayPools.Bytes.Rent(bufferSize) : null;
         this._charScratch = null;
         this._pos = 0;
@@ -58,12 +62,16 @@ public class StreamWriter : TextWriter {
         }
     }
 
-    /// 编码并写入字符串（优先在内部池化缓冲区原地复制 UTF-8 字节，零临时数组分配）。
+    /// 按选定编码写入字符串，优先复用池化缓冲区。
     public override void Write(string s) {
         if (this._closed) {
             throw new InvalidOperationException("StreamWriter: writer is closed");
         }
         if (s == null) {
+            return;
+        }
+        if (this._wide) {
+            if (s.Length > 0) this._writeWide(s, false);
             return;
         }
         int byteLen = s.ByteLength;
@@ -113,6 +121,10 @@ public class StreamWriter : TextWriter {
             Array.CopyRange(buffer, offset, slice, 0, count);
         }
         string s = String.FromChars(slice);
+        if (this._wide) {
+            this._writeWide(s, false);
+            return;
+        }
         int byteLen = s.ByteLength;
         byte[] buf = this._buf;
         int pos = this._pos;
@@ -130,6 +142,10 @@ public class StreamWriter : TextWriter {
     /// 写入单个换行符 `"\n"`。
     public void WriteLine() {
         this.EnsureOpen();
+        if (this._wide) {
+            this._writeWide("", true);
+            return;
+        }
         this._writeLf();
         if (this._autoFlush) {
             this.Flush();
@@ -142,6 +158,10 @@ public class StreamWriter : TextWriter {
             throw new InvalidOperationException("StreamWriter: writer is closed");
         }
         string text = s == null ? "null" : s;
+        if (this._wide) {
+            this._writeWide(text, true);
+            return;
+        }
         int byteLen = text.ByteLength;
         int totalNeeded = byteLen + 1;
         byte[] buf = this._buf;
@@ -187,6 +207,32 @@ public class StreamWriter : TextWriter {
         this._encoding = null;
         if (buf != null) {
             ArrayPools.Bytes.Return(buf, false);
+        }
+    }
+
+    // 按标量分块，每块编码后最多 4096 字节，代理对不会跨块拆分。
+    private void _writeWide(string text, bool appendLf) {
+        int start = 0;
+        int length = text.Length;
+        while (start < length) {
+            int n = length - start;
+            if (n > 1024) n = 1024;
+            this._writeWideBlock(n == length ? text : text.Substring(start, n));
+            start = start + n;
+        }
+        if (appendLf) this._writeWideBlock("\n");
+        if (this._autoFlush) this.Flush();
+    }
+
+    private void _writeWideBlock(string text) {
+        int count = this._encoding.GetByteCount(text);
+        byte[] buf = this._buf;
+        if (buf != null && count > buf.Length - this._pos) this._flushBuffer();
+        if (buf != null && count <= buf.Length) {
+            this._encoding.GetBytes(text, buf, this._pos);
+            this._pos = this._pos + count;
+        } else {
+            this._dest.Write(this._encoding.GetBytes(text), 0, count);
         }
     }
 

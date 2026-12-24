@@ -104,11 +104,13 @@ void test_table_columns_stay_in_sync() {
         if (pf  != PostfixKind.None) { pfCount = pfCount + 1; }
         k = k + 1;
     }
-    // 钉住规模：led 37 个 = 12 赋值族（fix-ushr 加 `<<=` `>>=` `>>>=`）+ `?:` + `??` + `is` + `as`
+    // 钉住规模：led 39 个 = 2 范围 + 12 赋值族（fix-ushr 加 `<<=` `>>=` `>>>=`）+ `?:` + `??` + `is` + `as`
     // + `switch` + `with` + 19 二元（fix-ushr 加 `>>>`）；
     // 后缀 7 个（`.` `?.` `(` `[` `++` `--` `<`）。数目变了要么是真加了运算符（改这里），
     // 要么是某一列漏了同步（上面的断言会先红）。
-    Assert.Equal(37, ledCount);
+    Assert.Equal(39, ledCount);
+    Assert.Equal(LedKind.Range, ParseTable.Led(TokenKind.DotDot));
+    Assert.Equal(ParseTable.LeftBp(TokenKind.DotDot), ParseTable.LeftBp(TokenKind.DotDotEq));
     Assert.Equal(7, pfCount);
 }
 

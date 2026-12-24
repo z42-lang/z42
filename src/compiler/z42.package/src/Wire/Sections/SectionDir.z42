@@ -1,0 +1,36 @@
+namespace Z42.Package;
+
+// 段目录条目。
+public sealed class ZpkgSection {
+    public string Tag;
+    public int    Offset;
+    public int    Size;
+    public ZpkgSection(string tag, int offset, int size) { this.Tag = tag; this.Offset = offset; this.Size = size; }
+}
+
+
+// 段目录：头部之后（offset 16 起）secCount × { tag 4B ; offset u32 ; size u32 }。
+public static class SectionDir {
+    public static ZpkgSection[] Read(byte[] data, int secCount) {
+        ZpkgSection[] dir = new ZpkgSection[secCount];
+        ZpkgCursor c = new ZpkgCursor(data, 16);
+        int i = 0;
+        while (i < secCount) {
+            string tag = c.Str(4);
+            int off = c.U32();
+            int size = c.U32();
+            dir[i] = new ZpkgSection(tag, off, size);
+            i = i + 1;
+        }
+        return dir;
+    }
+
+    public static ZpkgSection Find(ZpkgSection[] dir, string tag) {
+        int i = 0;
+        while (i < dir.Length) {
+            if (dir[i].Tag == tag) { return dir[i]; }
+            i = i + 1;
+        }
+        return null;
+    }
+}

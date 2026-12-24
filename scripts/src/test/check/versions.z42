@@ -231,7 +231,7 @@ string[] _wfReleaseMatrix(string text) {
 // ci.yml 里某个 job（`  <job>:` 起、到下一个同级 job 止）矩阵行 `- { …, <key>: V }` 的 V。
 string[] _wfJobMatrixValues(string text, string job, string key) {
     var xs = new List<string>();
-    Regex r = Regex.Compile("^\\s*- \\{.*\\b" + key + ":\\s*([A-Za-z0-9_-]+)");
+    Regex r = Regex.Compile("^\\s*- \\{.*\\b" + key + ":\\s*([A-Za-z0-9_.-]+)");
     Regex jobStart = Regex.Compile("^  [A-Za-z][A-Za-z0-9_-]*:\\s*$");
     bool inJob = false;
     foreach (var line in text.Split("\n")) {

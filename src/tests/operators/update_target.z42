@@ -1,0 +1,134 @@
+struct Point {
+    public int X;
+    public int Twice {
+        get { return this.X * 2; }
+        set { this.X = value / 2; }
+    }
+    public static Point op_Add(Point p, int n) { p.X += n; return p; }
+}
+
+struct Entry { public Point P; }
+
+int Next(ref int calls) { return calls++; }
+
+void CheckArray() {
+    int[] a = [10, 20];
+    int i = 0;
+    a[Next(ref i)] += 5;
+    Assert.Equal(1, i);
+    Assert.Equal(15, a[0]);
+    Assert.Equal(20, a[1]);
+    i = 0;
+    Assert.Equal(15, a[i++]++);
+    Assert.Equal(1, i);
+    Assert.Equal(16, a[0]);
+    i = 0;
+    Assert.Equal(15, --a[Next(ref i)]);
+    Assert.Equal(1, i);
+    Assert.Equal(20, a[1]);
+
+    // 右侧可以重新绑定下标。普通赋值仍先计算右侧。
+    i = 0;
+    a[i] += (i = 1);
+    Assert.Equal(16, a[0]);
+    Assert.Equal(20, a[1]);
+    i = 0;
+    a[i] = (i = 1);
+    Assert.Equal(16, a[0]);
+    Assert.Equal(1, a[1]);
+
+    i = 0;
+    a[Next(ref i)] += a[Next(ref i)]++;
+    Assert.Equal(2, i);
+    Assert.Equal(17, a[0]);
+    Assert.Equal(2, a[1]);
+}
+
+int Replace(ref int[] a) { a = [90]; return 0; }
+
+void CheckReceiver() {
+    int[] a = [10];
+    int[] original = a;
+    ++a[Replace(ref a)];
+    Assert.Equal(11, original[0]);
+    Assert.Equal(90, a[0]);
+}
+
+void CheckStruct() {
+    Entry[] items = [new Entry(), new Entry()];
+    items[0].P.X = 10;
+    items[1].P.X = 20;
+    int calls = 0;
+    items[Next(ref calls)].P.X += 5;
+    Assert.Equal(1, calls);
+    Assert.Equal(15, items[0].P.X);
+    calls = 0;
+    Assert.Equal(15, items[Next(ref calls)].P.X--);
+    Assert.Equal(1, calls);
+    Assert.Equal(14, items[0].P.X);
+    calls = 0;
+    items[Next(ref calls)].P.Twice += 8;
+    Assert.Equal(1, calls);
+    Assert.Equal(18, items[0].P.X);
+    calls = 0;
+    items[Next(ref calls)].P += 3;
+    Assert.Equal(1, calls);
+    Assert.Equal(21, items[0].P.X);
+    Assert.Equal(20, items[1].P.X);
+}
+
+class Box {
+    public int Raw;
+    public string Log = "";
+    public Box Pick() { this.Log += "P"; return this; }
+    public int Amount() { this.Log += "A"; return 3; }
+    public int Value {
+        get { this.Log += "G"; return this.Raw; }
+        set { this.Log += "S"; this.Raw = value; }
+    }
+}
+
+void CheckObject() {
+    var box = new Box();
+    box.Raw = 4;
+    box.Pick().Value *= box.Amount();
+    Assert.Equal("PGAS", box.Log);
+    Assert.Equal(12, box.Raw);
+    Assert.Equal(13, ++box.Pick().Value);
+    Assert.Equal("PGASPGS", box.Log);
+    var original = box;
+    var other = new Box();
+    other.Raw = 7;
+    box.Raw += (box = other).Raw;
+    Assert.Equal(20, original.Raw);
+    Assert.Equal(7, box.Raw);
+
+    // 数组里存的是引用。右侧替换元素，仍要写回原对象。
+    Box[] boxes = [original];
+    boxes[0].Raw -= (boxes[0] = other).Raw;
+    Assert.Equal(13, original.Raw);
+    Assert.Equal(7, boxes[0].Raw);
+}
+
+class Cell<T> { public T Value { get; set; } }
+
+Cell<int> Get(Cell<int> cell, ref int calls) { calls++; return cell; }
+
+void CheckGenericProperty() {
+    var cell = new Cell<int>();
+    cell.Value = 11;
+    int calls = 0;
+    Get(cell, ref calls).Value += 2;
+    Assert.Equal(1, calls);
+    Assert.Equal(13, Get(cell, ref calls).Value++);
+    Assert.Equal(2, calls);
+    Assert.Equal(14, cell.Value);
+}
+
+void Main() {
+    CheckArray();
+    CheckReceiver();
+    CheckStruct();
+    CheckObject();
+    CheckGenericProperty();
+}

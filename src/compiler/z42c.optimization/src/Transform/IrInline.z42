@@ -6,18 +6,18 @@
 //
 // ── curated 集（策略白名单）─────────────────────────────────────────────────────────
 // `_cloneRemap` 经统一操作数接口（`Clone`/`DefReg`/`SetDefReg`/`ReadAt`/`SetReadAt`）克隆并重命名寄存器，
-// `_isInlinable` 只表达允许内联的指令白名单：
+// `IsInlinable` 只表达允许内联的指令白名单：
 //   const（i32/i64/f64/bool/char/str/null）/ copy / 算术（add/sub/mul/div/rem）/
 //   比较（eq/ne/lt/le/gt/ge）/ 位与一元（bit_and/or/xor/shl/shr/not/neg/bit_not/convert）/
 //   字段与数组读写（field_get/field_set/array_get/array_set/array_len）/
-//   字符串（str_concat/to_str）/ 目标不含 `$mta:` 或 `$cta:` 型参标记的 is_instance 与 as_cast。
-// callee 体含任何**非** curated 指令（call/vcall/obj_new/array_new*/static_*/取址/...）→
-// **跳过该 callee**（不内联，保守正确），天然排除嵌套调用（无递归展开）、对象/数组分配与 ref/out 取址。
+//   字符串（str_concat/to_str、长度与 ASCII 查找）/ 目标不含 `$mta:` 或 `$cta:` 型参标记的 is_instance 与 as_cast。
+// 唯一的本地调用例外为 _forwardsToLeaf 验证的整数参数和常量转发。其余 callee 体含任何**非** curated 指令（普通 call/vcall/obj_new/array_new*/static_*/取址/...）→
+// **跳过该 callee**（不内联，保守正确），排除嵌套的模块内调用（无递归展开）、对象/数组分配与 ref/out 取址。
 //
 // ── 资格（D4，逐条见 _eligibleCallee）─────────────────────────────────────────────────
 //   ① 直接 CallInstr（非 VCall——VCall 不入本 pass）；② callee 同模块可解析（IrModule = 单 CU，
 //   函数共享 StringPool → ConstStr idx 内联后仍有效）；③ 非递归（callee.Name ≠ caller.Name；curated 体
-//   无嵌套调用 → 不存在间接递归）；④ **每块**终结子 ∈ {Ret,Br,BrCond}（Throw 不可内联）+ 全 curated 指令
+//   不展开模块内调用 → 不存在间接递归）；④ **每块**终结子 ∈ {Ret,Br,BrCond}（Throw 不可内联）+ 全 curated 指令
 //   （单块 Phase A 就地 splice；多块 Phase B 拆 caller 块 + relabel + Ret→续延块，inline-multiblock）；
 //   ⑤ 无异常表 / 无 varargs / 实参数 == 形参数（精确 arity，避开默认值/params 打包）；
 //   ⑥ **总** instrCount ≤ INLINE_MAX_SIZE **或** 全模块单调用点（恒内联）；
@@ -87,17 +87,17 @@ public sealed class IrInline {
     // 在其自身处理时把内部调用内联成了 curated 直线体，随后处理的 caller 会看到这份「已内联的」body 并可
     // 再内联它——即沿声明序向后自然传导。结果对声明序确定（同源同序 → 同输出，自举不动点成立，D7）；
     // 每函数只处理一次 + per-caller 预算 → 终止且有界。
-    public static void Run(IrModule m) {
+    public static void Run(IrModule m, bool copyProp = false) {
         InlineCallees callees = new InlineCallees(m);
         int fi = 0;
         while (fi < m.FuncCount) {
-            IrInline._inlineInto(m, m.Functions[fi], callees);
+            IrInline._inlineInto(m.Functions[fi], callees, copyProp);
             fi = fi + 1;
         }
     }
 
     // 把 caller 内所有合格调用点内联：Phase A 单块 callee 就地 splice；Phase B 多块 callee split+insert。
-    private static void _inlineInto(IrModule m, IrFunction caller, InlineCallees callees) {
+    private static void _inlineInto(IrFunction caller, InlineCallees callees, bool copyProp) {
         if (caller.BlockCount == 0) { return; }   // 抽象/extern 桩：无体
         if (IrMethodImpl.Has(caller, IrMethodImpl.NoOptimization)) { return; }   // ⑨ 体原样保留
         InlineState st = new InlineState(caller.MaxReg);
@@ -105,26 +105,36 @@ public sealed class IrInline {
         // 在两个 Phase **之前**算：Phase B 会拆块，但 `LoadLocalAddrInstr` 只在 caller 原有块里，
         // 且内联进来的 curated 体不含取址指令（白名单里没有）⇒ 集合不会因内联而变。
         bool[] addrRegs = IrInline._addrRegsOf(caller);
-        IrInline._inlineSingleBlock(m, caller, st, addrRegs, callees);   // Phase A
-        IrInline._inlineMultiBlock(m, caller, st, addrRegs, callees);    // Phase B
+        // Cloning an eligible body cannot introduce a local call. Only revisit
+        // the caller if the first walk found a multi-block candidate.
+        if (IrInline._inlineSingleBlock(caller, st, addrRegs, callees)) {
+            // 多块展开会把左操作数快照和唯一读拆到不同块。趁二者仍在同一块时
+            // 做局部传播。单块展开已分配新寄存器，计数数组必须覆盖这些寄存器。
+            if (copyProp) {
+                caller.MaxReg = st.RunningMax;
+                IrCopyProp.BeforeSplit(caller);
+            }
+            IrInline._inlineMultiBlock(caller, st, addrRegs, callees);
+        }
         if (!st.Changed) { return; }
         caller.MaxReg = st.RunningMax;
         IrInline._extendRegTypes(caller, st.RunningMax, st.RecOff, st.RecFn, st.RecCount);
     }
 
     // Phase A：单块 callee 就地 splice（每块重建指令列表）。多块 callee 留给 Phase B。
-    private static void _inlineSingleBlock(IrModule m, IrFunction caller, InlineState st, bool[] addrRegs, InlineCallees callees) {
+    private static bool _inlineSingleBlock(IrFunction caller, InlineState st, bool[] addrRegs, InlineCallees callees) {
+        bool multi = false;
         int bi = 0;
         while (bi < caller.BlockCount) {
             IrBlock blk = caller.Blocks[bi];
             IrInstr[] outI = new IrInstr[blk.InstrCount + 4];
             int oc = 0;
-            bool blkChanged = false;
+            int first = st.RecCount;
             int ii = 0;
             while (ii < blk.InstrCount) {
                 IrInstr ins = blk.Instrs[ii];
                 IrFunction callee = IrInline._eligibleCallee(
-                    m, caller, ins, st.Budget, addrRegs, callees, IrInline._hasFollowingSuspendBarrier(blk, ii));
+                    caller, ins, st.Budget, addrRegs, callees, IrInline._hasFollowingSuspendBarrier(blk, ii));
                 if (callee != null && callee.BlockCount == 1) {
                     CallInstr call = ins as CallInstr;
                     IrBlock cb = callee.Blocks[0];
@@ -152,23 +162,35 @@ public sealed class IrInline {
                         outI = IrInline._push(outI, oc, IrInline._atCall(new CopyInstr(call.Dst, IrInline._rr(rt.Reg, ctx)), ctx)); oc = oc + 1;
                     }
                     IrInline._record(st, offset, callee, cb.InstrCount);
-                    blkChanged = true;
                 } else {
+                    if (callee != null) { multi = true; }
+                    else if (ins is CallInstr direct && !IrInline._passesAddress(direct, addrRegs)
+                        && !IrInline._hasFollowingSuspendBarrier(blk, ii)) {
+                        var shorter = IrInlineForward.Chain(caller, direct, st, callees);
+                        if (shorter != null) {
+                            // Keep the body visible to lazy call counting in sync with this edit.
+                            blk.Instrs[ii] = shorter;
+                            callees.Redirect(direct.Func, shorter.Func);
+                            ins = shorter;
+                        }
+                    }
                     outI = IrInline._push(outI, oc, ins); oc = oc + 1;
                 }
                 ii = ii + 1;
             }
-            if (blkChanged) {
+            if (st.RecCount != first) {
+                callees.RemovedSites(st.RecFn, first, st.RecCount);
                 blk.Instrs = IrInline._trim(outI, oc);
                 blk.InstrCount = oc;
             }
             bi = bi + 1;
         }
+        return multi;
     }
 
     // Phase B：多块 callee split+insert。迭代找第一个多块合格调用点 → 拆 caller 块并插入 callee 块，
     // 直到没有多块调用点或预算耗尽。callee 体 curated（无 call）→ 插入块不含新调用点 → 终止。
-    private static void _inlineMultiBlock(IrModule m, IrFunction caller, InlineState st, bool[] addrRegs, InlineCallees callees) {
+    private static void _inlineMultiBlock(IrFunction caller, InlineState st, bool[] addrRegs, InlineCallees callees) {
         bool progress = true;
         while (progress) {
             progress = false;
@@ -178,9 +200,10 @@ public sealed class IrInline {
                 int ii = 0;
                 while (ii < blk.InstrCount && !progress) {
                     IrFunction callee = IrInline._eligibleCallee(
-                        m, caller, blk.Instrs[ii], st.Budget, addrRegs, callees, IrInline._hasFollowingSuspendBarrier(blk, ii));
+                        caller, blk.Instrs[ii], st.Budget, addrRegs, callees, IrInline._hasFollowingSuspendBarrier(blk, ii));
                     if (callee != null && callee.BlockCount > 1) {
                         IrInline._spliceMultiBlock(caller, bi, ii, blk.Instrs[ii] as CallInstr, callee, st);
+                        callees.RemovedSites(st.RecFn, st.RecCount - 1, st.RecCount);
                         progress = true;
                     }
                     ii = ii + 1;
@@ -357,20 +380,23 @@ public sealed class IrInline {
         return nm == "__async_suspend" || nm == "__sync_await";
     }
 
-    private static IrFunction _eligibleCallee(IrModule m, IrFunction caller, IrInstr ins, int budget, bool[] addrRegs, InlineCallees callees, bool hasAsyncBarrier) {
+    private static IrFunction _eligibleCallee(IrFunction caller, IrInstr ins, int budget, bool[] addrRegs, InlineCallees callees, bool hasAsyncBarrier) {
         if (budget >= IrInline.INLINE_CALLER_BUDGET) { return null; }   // ⑦ 预算耗尽
         if (!(ins is CallInstr)) { return null; }                        // ① 仅直接调用
         CallInstr call = ins as CallInstr;
         if (IrInline._passesAddress(call, addrRegs)) { return null; }    // ⑧ ref 实参 → 不可内联
         IrFunction callee = callees.Find(call.Func);
         if (callee == null) { return null; }                             // ② 同模块可解析
-        if (callee.Name == caller.Name) { return null; }                 // ③ 非递归（curated 体无嵌套调用 → 无间接递归）
+        if (callee.Name == caller.Name) { return null; }                 // ③ 非递归（curated 体无模块内调用 → 无间接递归）
         if (callee.BlockCount < 1) { return null; }
         if (IrMethodImpl.Has(callee, IrMethodImpl.NoInlining)) { return null; }   // ⑨ 调用方当黑盒
         if (IrAsync.MaySuspend(callee) && hasAsyncBarrier) { return null; }   // 紧邻 __async_suspend/__sync_await 须保持调用指令
         if (callee.ExcCount != 0) { return null; }                       // ⑤ 无异常表
         if (callee.ParamsFrom != 255) { return null; }                   // ⑤ 无 varargs
         if (call.ArgCount != callee.ParamCount) { return null; }         // ⑤ 精确 arity
+        CallInstr inner = InlineCallees.ForwardedCall(callee);
+        if (!hasAsyncBarrier && inner != null
+            && IrInlineForward.ToLeaf(caller, call, callee, inner, callees)) { return callee; }
         // ④ 每块：终结子 ∈ {Ret,Br,BrCond}（Throw 不可内联）+ 全 curated 指令。多块由 Phase B 拆块内联。
         int total = 0;
         int bi = 0;
@@ -380,7 +406,7 @@ public sealed class IrInline {
             if (!IrInline._termInlinable(cbk.Term)) { return null; }
             int ci = 0;
             while (ci < cbk.InstrCount) {
-                if (!IrInline._isInlinable(cbk.Instrs[ci])) { return null; }
+                if (!IrInline.IsInlinable(cbk.Instrs[ci], callees)) { return null; }
                 ci = ci + 1;
             }
             total = total + cbk.InstrCount;
@@ -388,7 +414,7 @@ public sealed class IrInline {
         }
         // ⑥ 尺寸门（总指令数）：超阈值仅当全模块单调用点才恒内联
         if (total > IrInline.INLINE_MAX_SIZE) {
-            if (IrInline._countCallSites(m, call.Func) != 1) { return null; }
+            if (!callees.IsSingleSite(call.Func)) { return null; }
         }
         return callee;
     }
@@ -398,30 +424,8 @@ public sealed class IrInline {
         return (t is RetTerm) || (t is BrTerm) || (t is BrCondTerm);
     }
 
-    // 全模块 CallInstr 中 Func==name 的调用点数（单调用点恒内联判定）。
-    private static int _countCallSites(IrModule m, string name) {
-        int n = 0;
-        int fi = 0;
-        while (fi < m.FuncCount) {
-            IrFunction f = m.Functions[fi];
-            int bi = 0;
-            while (bi < f.BlockCount) {
-                IrBlock blk = f.Blocks[bi];
-                int ii = 0;
-                while (ii < blk.InstrCount) {
-                    IrInstr ins = blk.Instrs[ii];
-                    if (ins is CallInstr) { if ((ins as CallInstr).Func == name) { n = n + 1; } }
-                    ii = ii + 1;
-                }
-                bi = bi + 1;
-            }
-            fi = fi + 1;
-        }
-        return n;
-    }
-
     // ── curated 白名单（必须与 _cloneRemap 覆盖集完全一致）──────────────────────────────
-    private static bool _isInlinable(IrInstr ins) {
+    internal static bool IsInlinable(IrInstr ins, InlineCallees callees) {
         if (ins is ConstI32Instr)  { return true; }
         if (ins is ConstI64Instr)  { return true; }
         if (ins is ConstF64Instr)  { return true; }
@@ -450,13 +454,25 @@ public sealed class IrInline {
         if (ins is LeInstr)        { return true; }
         if (ins is GtInstr)        { return true; }
         if (ins is GeInstr)        { return true; }
-        if (ins is FieldGetInstr)  { return true; }
+        if (ins is FieldGetInstr || ins is StructFieldGetPrimInstr) { return true; }
         if (ins is FieldSetInstr)  { return true; }
         if (ins is ArrayGetInstr)  { return true; }
         if (ins is ArraySetInstr)  { return true; }
         if (ins is ArrayLenInstr)  { return true; }
         if (ins is StrConcatInstr) { return true; }
         if (ins is ToStrInstr)     { return true; }
+        // 只移动字符串只读操作，保留原始分派、空引用和范围检查。
+        // 外部调用必须排除同模块同名函数，防止递归展开。
+        if (ins is VCallInstr getter) {
+            return getter.Method == "get_Length" && getter.Obj.Type == IrType.Str
+                && getter.ArgCount == 0 && getter.MethodTypeArgCount == 0;
+        }
+        if (ins is CallInstr op) {
+            if (op.MethodTypeArgCount != 0) { return false; }
+            bool length = op.ArgCount == 1 && (op.Func == "Std.String.get_Length" || op.Func == "Std.String.get_ByteLength");
+            bool search = (op.ArgCount == 2 || op.ArgCount == 3) && op.Func == "Std.String.IndexOfAnyAscii";
+            return (length || search) && op.Args[0].Type == IrType.Str && callees.Find(op.Func) == null;
+        }
         if (ins is IsInstanceInstr) {
             // A shared generic body reads its own activation or receiver.
             string target = (ins as IsInstanceInstr).ClassName;
@@ -487,7 +503,7 @@ public sealed class IrInline {
     }
 
     // 逐指令克隆 + 按 ctx 重映射寄存器（统一操作数接口：Clone → 重映射定义寄存器与全部读操作数）。
-    // 仅 curated 集（_isInlinable 已保证）；接口对所有指令通用，白名单只表达「哪些指令内联安全」的策略。
+    // 仅 curated 集（IsInlinable 已保证）；接口对所有指令通用，白名单只表达「哪些指令内联安全」的策略。
     private static IrInstr _cloneRemap(IrInstr ins, InlineCtx ctx) {
         IrInstr c = ins.Clone();
         TypedReg d = c.DefReg();

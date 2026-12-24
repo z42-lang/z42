@@ -1,0 +1,148 @@
+namespace Z42.Package;
+
+using Z42.Zbc;
+
+// The common header, string table order and optional sections are identical
+// for packed and indexed packages. Only the module payload differs.
+internal interface IPackagePayload {
+    bool IsPacked();
+    void Intern(ZpkgFile zpkg, ZbcStringPool pool);
+    void Write(ZpkgFile zpkg, ZbcStringPool pool, string[] tags, ByteWriter[] data);
+}
+
+internal static class ZpkgSections {
+    internal static ZpkgSectionList Build(ZpkgFile zpkg, IPackagePayload payload) {
+        var pool = new ZbcStringPool();
+        ZpkgSections._internMetadata(zpkg, pool);
+        payload.Intern(zpkg, pool);
+        int count = payload.IsPacked() ? 6 : 5;
+        int implCount = ZpkgSections._implModuleCount(zpkg);
+        int total = count;
+        if (implCount > 0) { total++; }
+        if (zpkg.CarriedCount > 0) { total++; }
+        string[] tags = new string[total];
+        ByteWriter[] data = new ByteWriter[total];
+        tags[0] = "META"; data[0] = ZpkgSections.BuildMeta(zpkg);
+        tags[1] = "STRS"; data[1] = ZbcWriter.BuildStrs(pool);
+        tags[2] = "NSPC"; data[2] = ZpkgSections._buildNspc(zpkg, pool);
+        tags[3] = "DEPS"; data[3] = ZpkgSections._buildDeps(zpkg, pool);
+        payload.Write(zpkg, pool, tags, data);
+        if (implCount > 0) {
+            tags[count] = "IMPL";
+            data[count] = ZpkgImplWriter.Build(zpkg, pool, implCount);
+            count++;
+        }
+        if (zpkg.CarriedCount > 0) {
+            tags[count] = "PLGS";
+            data[count] = ZpkgSections._buildPlgs(zpkg, pool);
+        }
+        int flags = payload.IsPacked() ? 1 : 0;
+        if (zpkg.IsExe) { flags = flags | 2; }
+        flags = PkgKind.Put(flags | PluginCaps.Mask(zpkg.PluginCaps), zpkg.PkgKind);
+        return new ZpkgSectionList(tags, data, total, flags);
+    }
+
+    private static void _internMetadata(ZpkgFile zpkg, ZbcStringPool pool) {
+        int i = 0;
+        while (i < zpkg.NsCount) { pool.Intern(zpkg.Namespaces[i]); i = i + 1; }
+        i = 0;
+        while (i < zpkg.DepCount) {
+            pool.Intern(zpkg.Deps[i].File);
+            int j = 0;
+            while (j < zpkg.Deps[i].SymCount) { pool.Intern(zpkg.Deps[i].Symbols[j]); j = j + 1; }
+            i = i + 1;
+        }
+        // PLGS 串（1c 携带表：名 + 版本；无携带零新增）
+        i = 0;
+        while (i < zpkg.CarriedCount) {
+            pool.Intern(zpkg.Carried[i].Name);
+            pool.Intern(zpkg.Carried[i].Version);
+            i = i + 1;
+        }
+        // ── intern：IMPL 串（drop-tsig-expt P3：TSIG 段已删；仅保 IMPL 需要的 target/trait/method 串）──
+        i = 0;
+        while (i < zpkg.ExportedCount) { ZpkgImplWriter.InternStrings(pool, zpkg.Exported[i]); i = i + 1; }
+    }
+
+    private static int _implModuleCount(ZpkgFile zpkg) {
+        int count = 0;
+        int i = 0;
+        while (i < zpkg.ExportedCount) {
+            if (zpkg.Exported[i].ImplCount > 0) { count = count + 1; }
+            i = i + 1;
+        }
+        return count;
+    }
+
+    // META：name + version + entry（各 u16 长 + UTF-8；lib entry 空串）。
+    internal static ByteWriter BuildMeta(ZpkgFile zpkg) {
+        var w = new ByteWriter();
+        w.WriteStr(zpkg.Name);
+        w.WriteStr(zpkg.Version);
+        w.WriteStr(zpkg.Entry);
+        return w;
+    }
+
+    private static ByteWriter _buildNspc(ZpkgFile zpkg, ZbcStringPool pool) {
+        var w = new ByteWriter();
+        w.WriteU32(zpkg.NsCount);
+        int i = 0;
+        while (i < zpkg.NsCount) { w.WriteU32(pool.Idx(zpkg.Namespaces[i])); i = i + 1; }
+        return w;
+    }
+
+    private static ByteWriter _buildDeps(ZpkgFile zpkg, ZbcStringPool pool) {
+        var w = new ByteWriter();
+        w.WriteU32(zpkg.DepCount);
+        int i = 0;
+        while (i < zpkg.DepCount) {
+            ZpkgDep d = zpkg.Deps[i];
+            w.WriteU32(pool.Idx(d.File));
+            int j = 0;
+            // precise-pkg-refs（0.52）：本包引用到的、由该依赖定义的类型 / 自由函数全名。
+            w.WriteU32(d.SymCount);
+            while (j < d.SymCount) { w.WriteU32(pool.Idx(d.Symbols[j])); j = j + 1; }
+            i = i + 1;
+        }
+        return w;
+    }
+
+    // SIGS：全模块函数总数 + 平铺条目（条目层复用 zbc WriteSigEntries——单源防漂移）。
+    // PLGS：u32 count + 每条 { u32 name_idx; u32 ver_idx }（走 STRS 池）。旧 reader 按段目录寻址、
+    // 未见过的 tag 查不到即跳过——新段对旧代透明，未 bump 版本（同能力位的不 bump 理由）。
+    private static ByteWriter _buildPlgs(ZpkgFile zpkg, ZbcStringPool pool) {
+        var w = new ByteWriter();
+        w.WriteU32(zpkg.CarriedCount);
+        int i = 0;
+        while (i < zpkg.CarriedCount) {
+            w.WriteU32(pool.Idx(zpkg.Carried[i].Name));
+            w.WriteU32(pool.Idx(zpkg.Carried[i].Version));
+            i = i + 1;
+        }
+        return w;
+    }
+
+    // 装配：header("ZPK\0" + major + minor + flags + secCount + reserved) + directory + data。
+    internal static ByteWriter Assemble(string[] tags, ByteWriter[] datas, int secCount, int flags) {
+        var w = new ByteWriter();
+        w.WriteUtf8Bytes("ZPK");
+        w.WriteU8(0);
+        w.WriteU16(ZpkgWriter.Major);
+        w.WriteU16(ZpkgWriter.Minor);
+        w.WriteU16(flags);
+        w.WriteU16(secCount);
+        w.WriteU32(0);
+        int offset = 16 + secCount * 12;
+        int i = 0;
+        while (i < secCount) {
+            w.WriteUtf8Bytes(tags[i]);
+            w.WriteU32(offset);
+            w.WriteU32(datas[i].Len());
+            offset = offset + datas[i].Len();
+            i = i + 1;
+        }
+        i = 0;
+        while (i < secCount) { w.AppendWriter(datas[i]); i = i + 1; }
+        return w;
+    }
+}

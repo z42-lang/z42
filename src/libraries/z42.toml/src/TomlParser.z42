@@ -1,5 +1,13 @@
 namespace Std.Toml;
 using Std.Text;
+using Std.Collections;
+
+// 已有路径节点的三种合法操作。仅 Define 将隐式父表登记为显式表头。
+internal union HeaderAction {
+    Enter(TomlValue table),
+    Define(TomlValue table),
+    Append(TomlValue items)
+}
 
 /// TOML 1.0 子集解析器（tokenizer + 递归下降）；日常用 `TomlValue.Parse` 即可，通常不直接构造。
 public sealed partial class TomlParser {
@@ -19,14 +27,8 @@ public sealed partial class TomlParser {
     private int _col;
     private TomlValue _root;
     private TomlValue _active;
-    // 定义过的 [section] / [[aot]] 头集合（FQ "a.b.c"）。
-    // 用平铺 string[] + 线性扫描 —— z42 类字段不支持泛型类型参数（Dictionary<...>
-    // 会被解析为裸 Dictionary），manifest 文件 section 数通常 <50，线性可接受。
-    private string[] _definedSections;
-    private int _definedSectionsCount;
-    // 通过 [[aot]] 创建的 key（不可再用 [section]）。
-    private string[] _aotKeys;
-    private int _aotKeysCount;
+    // 只登记显式表头对应的节点。隐式父表仍可补定义，每个数组元素有自己的子表。
+    private List<TomlValue> _declared;
     // Recursion-depth guard: deeply-nested arrays / inline tables would blow the
     // VM stack. Capped in ParseValue.
     private int _depth;
@@ -40,51 +42,8 @@ public sealed partial class TomlParser {
         this._col = 1;
         this._root = TomlValue.OfTable();
         this._active = this._root;
-        this._definedSections = new string[8];
-        this._definedSectionsCount = 0;
-        this._aotKeys = new string[8];
-        this._aotKeysCount = 0;
+        this._declared = new List<TomlValue>();
         this._depth = 0;
-    }
-
-    private bool HasDefinedSection(string fq) {
-        int i = 0;
-        while (i < this._definedSectionsCount) {
-            if (this._definedSections[i] == fq) { return true; }
-            i = i + 1;
-        }
-        return false;
-    }
-
-    private void MarkDefinedSection(string fq) {
-        if (this._definedSectionsCount == this._definedSections.Length) {
-            string[] g = new string[this._definedSections.Length * 2];
-            int j = 0;
-            while (j < this._definedSectionsCount) { g[j] = this._definedSections[j]; j = j + 1; }
-            this._definedSections = g;
-        }
-        this._definedSections[this._definedSectionsCount] = fq;
-        this._definedSectionsCount = this._definedSectionsCount + 1;
-    }
-
-    private bool IsAotKey(string fq) {
-        int i = 0;
-        while (i < this._aotKeysCount) {
-            if (this._aotKeys[i] == fq) { return true; }
-            i = i + 1;
-        }
-        return false;
-    }
-
-    private void MarkAotKey(string fq) {
-        if (this._aotKeysCount == this._aotKeys.Length) {
-            string[] g = new string[this._aotKeys.Length * 2];
-            int j = 0;
-            while (j < this._aotKeysCount) { g[j] = this._aotKeys[j]; j = j + 1; }
-            this._aotKeys = g;
-        }
-        this._aotKeys[this._aotKeysCount] = fq;
-        this._aotKeysCount = this._aotKeysCount + 1;
     }
 
     // ── Public entry ─────────────────────────────────────────────────────
@@ -96,11 +55,7 @@ public sealed partial class TomlParser {
             if (this._pos >= this._src.Length) { break; }
             char c = this.Peek();
             if (c == '[') {
-                if (this.PeekAt(1) == '[') {
-                    this.ParseArrayOfTablesHeader();
-                } else {
-                    this.ParseTableHeader();
-                }
+                this.ParseTableHeader();
             } else {
                 this.ParseKeyValue(this._active);
             }
@@ -209,94 +164,82 @@ public sealed partial class TomlParser {
 
     private void ParseTableHeader() {
         this.Expect('[', "'['");
+        bool repeated = this.Peek() == '[';
+        if (repeated) { this.Advance(); }
         this.SkipInlineWhitespace();
         string[] path = this.ParseKeyPath();
         this.SkipInlineWhitespace();
         this.Expect(']', "']'");
+        if (repeated) { this.Expect(']', "']' (second of ]] )"); }
 
-        string fq = this.JoinPath(path);
-        if (this.HasDefinedSection(fq)) {
-            throw this.Err("duplicate table definition: [" + fq + "]");
+        TomlValue parent = this._root;
+        for (int i = 0; i < path.Length; i++) {
+            string key = path[i];
+            bool last = i == path.Length - 1;
+            TomlValue value = parent.FindChild(key);
+            if (value != null) {
+                parent = this.ResolveHeader(value, path, i, repeated) switch {
+                    HeaderAction.Enter(child) => child,
+                    HeaderAction.Define(table) => this.Declare(table),
+                    HeaderAction.Append(items) => this.AppendTable(items),
+                };
+            } else {
+                TomlValue created = last && repeated ? TomlValue.OfArray() : TomlValue.OfTable();
+                parent.Set(key, created);
+                if (last) { this.Declare(created); }
+                parent = last && repeated ? this.AppendTable(created) : created;
+            }
         }
-        // Disallow targeting an AoT root with plain [section].
-        if (this.IsAotKey(fq)) {
-            throw this.Err("cannot redefine array-of-tables `" + fq + "` as plain table");
-        }
-        this.MarkDefinedSection(fq);
-        this._active = this.EnsureTablePath(this._root, path);
+        this._active = parent;
     }
 
-    private void ParseArrayOfTablesHeader() {
-        this.Expect('[', "'['");
-        this.Expect('[', "'[' (second of [[ )");
-        this.SkipInlineWhitespace();
-        string[] path = this.ParseKeyPath();
-        this.SkipInlineWhitespace();
-        this.Expect(']', "']'");
-        this.Expect(']', "']' (second of ]] )");
-
-        string fq = this.JoinPath(path);
-        // Conflict with plain [section]?
-        if (this.HasDefinedSection(fq)) {
-            throw this.Err("cannot redefine table `" + fq + "` as array-of-tables");
-        }
-        this.MarkAotKey(fq);
-
-        // Walk path: create intermediate tables; last segment must be (or become) an array.
-        if (path.Length == 0) {
-            throw this.Err("empty array-of-tables header");
-        }
-        TomlValue parent = this.EnsurePathParent(this._root, path);
-        string lastKey = path[path.Length - 1];
-        TomlValue arr;
-        if (parent.ContainsKey(lastKey)) {
-            arr = parent.Get(lastKey);
-            if (!arr.IsArray()) {
-                throw this.Err("key `" + fq + "` already exists as " + arr.KindName());
+    private HeaderAction ResolveHeader(TomlValue value, string[] path, int i, bool repeated) {
+        bool last = i == path.Length - 1;
+        if (value.IsTable()) {
+            if (!last) { return HeaderAction.Enter(value); }
+            if (repeated) {
+                throw this.Err("cannot redefine table `" + this.JoinPath(path) + "` as array-of-tables");
             }
-        } else {
-            arr = TomlValue.OfArray();
-            parent.Set(lastKey, arr);
+            if (this._declared.Contains(value)) {
+                throw this.Err("duplicate table definition: [" + this.JoinPath(path) + "]");
+            }
+            return HeaderAction.Define(value);
         }
-        TomlValue elem = TomlValue.OfTable();
-        arr.Add(elem);
-        this._active = elem;
+        if (value.IsArray() && this._declared.Contains(value)) {
+            if (!last) { return HeaderAction.Enter(value.At(value.Length() - 1)); }
+            if (!repeated) {
+                throw this.Err("cannot redefine array-of-tables `" + this.JoinPath(path) + "` as plain table");
+            }
+            return HeaderAction.Append(value);
+        }
+        throw this.Err("path segment `" + path[i] + "` is a " + value.KindName() + ", not a table");
+    }
+
+    private TomlValue Declare(TomlValue node) {
+        this._declared.Add(node);
+        return node;
+    }
+
+    private TomlValue AppendTable(TomlValue items) {
+        TomlValue item = TomlValue.OfTable();
+        items.Add(item);
+        return item;
     }
 
     // 解析点分键路径：`a.b.c` → ["a", "b", "c"]。每段可为裸键或引号 "string" / 'literal' 键。
     private string[] ParseKeyPath() {
-        string[] segs = new string[4];
-        int count = 0;
-        segs = this.AppendStr(segs, count, this.ParseKeySegment());
-        count = count + 1;
+        string first = this.ParseKeySegment();
         this.SkipInlineWhitespace();
-        while (!this.Eof() && this.Peek() == '.') {
+        if (this.Peek() != '.') { return new string[]{ first }; }
+        var segments = new List<string>();
+        segments.Add(first);
+        while (this.Peek() == '.') {
             this.Advance();
             this.SkipInlineWhitespace();
-            segs = this.AppendStr(segs, count, this.ParseKeySegment());
-            count = count + 1;
+            segments.Add(this.ParseKeySegment());
             this.SkipInlineWhitespace();
         }
-        // Trim to exact size for downstream `.Length` usage.
-        string[] tight = new string[count];
-        int k = 0;
-        while (k < count) { tight[k] = segs[k]; k = k + 1; }
-        return tight;
-    }
-
-    // 满则翻倍扩容地追加；返回原数组或翻倍副本。
-    private string[] AppendStr(string[] arr, int count, string v) {
-        if (count < arr.Length) {
-            arr[count] = v;
-            return arr;
-        }
-        int newCap = arr.Length * 2;
-        if (newCap < 4) { newCap = 4; }
-        string[] g = new string[newCap];
-        int i = 0;
-        while (i < count) { g[i] = arr[i]; i = i + 1; }
-        g[count] = v;
-        return g;
+        return segments.ToArray();
     }
 
     private string ParseKeySegment() {
@@ -336,48 +279,6 @@ public sealed partial class TomlParser {
         return s;
     }
 
-    // 沿路径创建中间表，返回最终 table。
-    private TomlValue EnsureTablePath(TomlValue root, string[] path) {
-        TomlValue cur = root;
-        int i = 0;
-        while (i < path.Length) {
-            string seg = path[i];
-            if (cur.ContainsKey(seg)) {
-                TomlValue child = cur.Get(seg);
-                if (child.IsTable()) {
-                    cur = child;
-                } else if (child.IsArray()) {
-                    // Walk into the last AoT element.
-                    int last = child.Length() - 1;
-                    if (last < 0 || !child.At(last).IsTable()) {
-                        throw this.Err("cannot descend into non-table element of `" + this.JoinPath(path) + "`");
-                    }
-                    cur = child.At(last);
-                } else {
-                    throw this.Err("path segment `" + seg + "` is a " + child.KindName() + ", not a table");
-                }
-            } else {
-                TomlValue tbl = TomlValue.OfTable();
-                cur.Set(seg, tbl);
-                cur = tbl;
-            }
-            i = i + 1;
-        }
-        return cur;
-    }
-
-    // 沿除末段外的路径返回父 table（末段键将在此创建 / 查找），供 AoT 表头使用。
-    private TomlValue EnsurePathParent(TomlValue root, string[] path) {
-        if (path.Length <= 1) { return root; }
-        string[] parentPath = new string[path.Length - 1];
-        int i = 0;
-        while (i < path.Length - 1) {
-            parentPath[i] = path[i];
-            i = i + 1;
-        }
-        return this.EnsureTablePath(root, parentPath);
-    }
-
     // ── key = value ──────────────────────────────────────────────────────
 
     private void ParseKeyValue(TomlValue dst) {
@@ -392,8 +293,8 @@ public sealed partial class TomlParser {
         int i = 0;
         while (i < keyPath.Length - 1) {
             string seg = keyPath[i];
-            if (target.ContainsKey(seg)) {
-                TomlValue next = target.Get(seg);
+            TomlValue next = target.FindChild(seg);
+            if (next != null) {
                 if (!next.IsTable()) {
                     throw this.Err("dotted key conflicts with existing " + next.KindName());
                 }
@@ -406,10 +307,9 @@ public sealed partial class TomlParser {
             i = i + 1;
         }
         string finalKey = keyPath[keyPath.Length - 1];
-        if (target.ContainsKey(finalKey)) {
+        if (!target.Put(finalKey, val, false)) {
             throw this.Err("duplicate key: " + finalKey);
         }
-        target.Set(finalKey, val);
     }
 
     // ── Value parsing ────────────────────────────────────────────────────
@@ -493,103 +393,99 @@ public sealed partial class TomlParser {
 
     // ── String parsing ───────────────────────────────────────────────────
 
+    // 只在首次转义时创建缓冲区。结束引号已消费，最后一段可直接取自原文。
+    private string FinishString(StringBuilder sb, int start, int quotes) {
+        int length = this._pos - start - quotes;
+        if (sb == null) return this._src.Substring(start, length);
+        if (length > 0) { sb.Append(this._src.Substring(start, length)); }
+        return sb.ToString();
+    }
+
+    // 连续四或五个引号中，最后三个是结束符，前面的引号属于正文。
+    private void CloseTriple(char quote) {
+        this.Advance(); this.Advance(); this.Advance();
+        for (int i = 0; i < 2 && !this.Eof() && this.Peek() == quote; i++) { this.Advance(); }
+    }
+
+    // 单行字符串的普通字符不跨行，按 Unicode 标量批量推进列号。
+    private void ScanStringRun(char quote, bool escapes) {
+        int i = this._pos;
+        char[] chars = this._chars;
+        while (i < chars.Length) {
+            char c = chars[i];
+            if (c == quote || c == '\n' || (escapes && c == '\\')) break;
+            i++;
+        }
+        this._col += i - this._pos;
+        this._pos = i;
+    }
+
+    private void AppendEscape(StringBuilder sb, char esc) {
+        if (esc == '"')  { sb.Append("\""); }
+        else if (esc == '\\') { sb.Append("\\"); }
+        else if (esc == 'n') { sb.Append("\n"); }
+        else if (esc == 't') { sb.Append("\t"); }
+        else if (esc == 'r') { sb.Append("\r"); }
+        else if (esc == '0') { sb.Append('\0'); }
+        else if (esc == 'b') { sb.Append('\b'); }
+        else if (esc == 'f') { sb.Append('\f'); }
+        else if (esc == 'u') {
+            sb.Append(this.ParseUnicodeEscape(4));
+        } else if (esc == 'U') {
+            sb.Append(this.ParseUnicodeEscape(8));
+        } else {
+            throw this.Err("unknown escape: \\" + this.CharToString(esc));
+        }
+    }
+
     private string ParseBasicString() {
         this.Expect('"', "'\"'");
-        StringBuilder sb = new StringBuilder();
-        // Run-flush: flush spans of ordinary chars as one Substring (O(escapes)
-        // allocations instead of O(chars)). `runStart` = source index of run start.
-        int runStart = this._pos;
-        while (!this.Eof()) {
+        StringBuilder sb = null;
+        while (true) {
+            int start = this._pos;
+            this.ScanStringRun('"', true);
+            if (this.Eof()) throw this.Err("unterminated basic string");
             char c = this.Peek();
             if (c == '"') {
-                if (this._pos > runStart) { sb.Append(this._src.Substring(runStart, this._pos - runStart)); }
                 this.Advance();
-                return sb.ToString();
+                return this.FinishString(sb, start, 1);
             }
-            if (c == '\n') {
-                throw this.Err("newline in basic string (use multi-line \"\"\" — unsupported in v0)");
-            }
-            if (c == '\\') {
-                if (this._pos > runStart) { sb.Append(this._src.Substring(runStart, this._pos - runStart)); }
-                this.Advance();
-                char esc = this.Peek();
-                if (this.Eof()) { throw this.Err("unterminated string escape"); }
-                this.Advance();
-                if (esc == '"')  { sb.Append("\""); }
-                else if (esc == '\\') { sb.Append("\\"); }
-                else if (esc == 'n') { sb.Append("\n"); }
-                else if (esc == 't') { sb.Append("\t"); }
-                else if (esc == 'r') { sb.Append("\r"); }
-                else if (esc == '0') { sb.Append('\0'); }
-                else if (esc == 'b') { sb.Append('\b'); }
-                else if (esc == 'f') { sb.Append('\f'); }
-                else if (esc == 'u') {
-                    sb.Append(this.ParseUnicodeEscape(4));
-                } else if (esc == 'U') {
-                    sb.Append(this.ParseUnicodeEscape(8));
-                } else {
-                    throw this.Err("unknown escape: \\" + this.CharToString(esc));
-                }
-                runStart = this._pos;
-            } else {
-                this.Advance();
-            }
+            if (c == '\n') throw this.Err("newline in basic string (use multi-line \"\"\" — unsupported in v0)");
+            if (sb == null) { sb = new StringBuilder(); }
+            if (this._pos > start) { sb.Append(this._src.Substring(start, this._pos - start)); }
+            this.Advance();
+            if (this.Eof()) throw this.Err("unterminated string escape");
+            this.AppendEscape(sb, this.Advance());
         }
-        throw this.Err("unterminated basic string");
     }
 
     private string ParseLiteralString() {
         this.Expect('\'', "'\\''");
-        StringBuilder sb = new StringBuilder();
-        // Run-flush: literal strings have no escapes, so the whole body is one
-        // run flushed as a single Substring at the closing quote.
-        int runStart = this._pos;
-        while (!this.Eof()) {
-            char c = this.Peek();
-            if (c == '\'') {
-                if (this._pos > runStart) { sb.Append(this._src.Substring(runStart, this._pos - runStart)); }
-                this.Advance();
-                return sb.ToString();
-            }
-            if (c == '\n') {
-                throw this.Err("newline in literal string (multi-line ''' unsupported in v0)");
-            }
-            this.Advance();
-        }
-        throw this.Err("unterminated literal string");
+        int start = this._pos;
+        this.ScanStringRun('\'', false);
+        if (this.Eof()) throw this.Err("unterminated literal string");
+        if (this.Peek() == '\n') throw this.Err("newline in literal string (multi-line ''' unsupported in v0)");
+        this.Advance();
+        return this._src.Substring(start, this._pos - start - 1);
     }
 
     // TOML 1.0 多行基本字符串 `"""…"""`：转义同单行，另支持 `\<newline>` 行尾续行折叠；紧跟开引号的换行被裁掉。
-    [Suppress("style.fnLinesHard", "66 body lines；拆分见 code-organization.md")]
     private string ParseMultiLineBasicString() {
         // Consume opening triple.
         this.Advance(); this.Advance(); this.Advance();
         // Optional immediate newline is trimmed per spec.
         if (!this.Eof() && this.Peek() == '\r') { this.Advance(); }
         if (!this.Eof() && this.Peek() == '\n') { this.Advance(); }
-        StringBuilder sb = new StringBuilder();
-        // Run-flush: ordinary chars (incl. verbatim newlines) accumulate into a
-        // run flushed as one Substring; only escapes / line-continuation folds /
-        // the closing triple break the run.
+        StringBuilder sb = null;
         int runStart = this._pos;
         while (!this.Eof()) {
-            // Closing triple: but TOML allows up to 2 `"` chars before
-            // `"""` (so a value of `foo"""` ends with `"foo"""""`).
             if (this.PeekTriple('"')) {
-                if (this._pos > runStart) { sb.Append(this._src.Substring(runStart, this._pos - runStart)); }
-                this.Advance(); this.Advance(); this.Advance();
-                // After consuming closing triple, allow at most 2 more `"`s
-                // to be appended (e.g. `"""""` = `""` content + closing).
-                int extra = 0;
-                while (extra < 2 && !this.Eof() && this.Peek() == '"') {
-                    sb.Append("\"");
-                    this.Advance();
-                    extra = extra + 1;
-                }
-                return sb.ToString();
+                this.CloseTriple('"');
+                return this.FinishString(sb, runStart, 3);
             }
             char c = this.Peek();
             if (c == '\\') {
+                if (sb == null) { sb = new StringBuilder(); }
                 if (this._pos > runStart) { sb.Append(this._src.Substring(runStart, this._pos - runStart)); }
                 this.Advance();
                 if (this.Eof()) { throw this.Err("unterminated multi-line basic string"); }
@@ -625,19 +521,7 @@ public sealed partial class TomlParser {
                     this._pos = save;
                 }
                 this.Advance();   // consume the escape char
-                if      (esc == '"')  { sb.Append("\"");                          }
-                else if (esc == '\\') { sb.Append("\\");                          }
-                else if (esc == 'n')  { sb.Append("\n");                          }
-                else if (esc == 't')  { sb.Append("\t");                          }
-                else if (esc == 'r')  { sb.Append("\r");                          }
-                else if (esc == '0')  { sb.Append('\0'); }
-                else if (esc == 'b')  { sb.Append('\b'); }
-                else if (esc == 'f')  { sb.Append('\f'); }
-                else if (esc == 'u')  { sb.Append(this.ParseUnicodeEscape(4)); }
-                else if (esc == 'U')  { sb.Append(this.ParseUnicodeEscape(8)); }
-                else {
-                    throw this.Err("unknown escape: \\" + this.CharToString(esc));
-                }
+                this.AppendEscape(sb, esc);
                 runStart = this._pos;   // escape produced output — next run starts after it
                 continue;
             }
@@ -652,20 +536,11 @@ public sealed partial class TomlParser {
         this.Advance(); this.Advance(); this.Advance();
         if (!this.Eof() && this.Peek() == '\r') { this.Advance(); }
         if (!this.Eof() && this.Peek() == '\n') { this.Advance(); }
-        StringBuilder sb = new StringBuilder();
-        // Run-flush: literal multi-line has no escapes — verbatim body is one run.
         int runStart = this._pos;
         while (!this.Eof()) {
             if (this.PeekTriple('\'')) {
-                if (this._pos > runStart) { sb.Append(this._src.Substring(runStart, this._pos - runStart)); }
-                this.Advance(); this.Advance(); this.Advance();
-                int extra = 0;
-                while (extra < 2 && !this.Eof() && this.Peek() == '\'') {
-                    sb.Append("'");
-                    this.Advance();
-                    extra = extra + 1;
-                }
-                return sb.ToString();
+                this.CloseTriple('\'');
+                return this._src.Substring(runStart, this._pos - runStart - 3);
             }
             this.Advance();
         }
