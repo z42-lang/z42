@@ -57,6 +57,12 @@ public class Thread {
     [Native("__thread_sleep")]
     public static extern void Sleep(long millis);
 
+    /// 自旋锁重试循环的一步退避：前几次只发出 CPU 暂停提示，之后让出操作系统时间片。
+    ///
+    /// 不睡眠、不挂起任务，适合持有者很快释放的短临界区；`attempt` 为本轮已失败的重试次数。
+    [Native("__thread_spin_backoff")]
+    public static extern void SpinBackoff(long attempt);
+
     /// 返回当前机器可用逻辑处理器核心数（至少为 1）。
     [Native("__thread_processor_count")]
     public static extern int ProcessorCount();

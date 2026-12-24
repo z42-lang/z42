@@ -90,10 +90,8 @@ internal sealed class _ArrayPoolBucket {
     private void _enterLock() {
         int spins = 0;
         while (this._gate.CompareExchange(0, 1, MemoryOrder.Acquire) != 0) {
+            Thread.SpinBackoff(spins);
             spins = spins + 1;
-            if ((spins & 15) == 0) {
-                Thread.Sleep(0);
-            }
         }
     }
 

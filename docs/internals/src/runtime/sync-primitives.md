@@ -194,6 +194,11 @@ O(1) 的 z42 片段，持有者通常转眼就释放，而 park 一次要拿全�
 快路径与自旋都不 park 是安全的：内部锁只被 O(1) 临界区持有；在 park 区里持有它的线程不会在持有期间去等 GC
 （它只在释放内部锁之后才退出 park），所以短暂等它的线程很快就能走到下一个 safepoint。
 
+标准库里不走 Monitor 的 CAS 闸门（`ConcurrentDictionary` 分段锁、`ConcurrentQueue` 槽位发布等待、`ConcurrentBag`、
+`ArrayPool`、`Pipe`、`Signals`）重试时调用 `Thread.SpinBackoff(attempt)`（`__thread_spin_backoff`）：前 6 次发出
+`2^attempt` 个 `spin_loop` 提示，之后每次 `yield_now`。它是非阻塞 builtin——不 park、不进 `nanosleep`，
+也不会让调用方被推断为可挂起；`Thread.Sleep(0)` 是阻塞 builtin，每次都要 park/unpark 并受定时器松弛影响。
+
 `profile-contention` feature 下，慢路径计入 `lock_contentions` 并计时 `lock_wait_us`，默认构建零开销。
 
 ## 三个原语的 z42 实现

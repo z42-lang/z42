@@ -71,10 +71,8 @@ internal sealed class _QueueSegment<T> : IBoxedStorage<T> {
                 _QueueSlot<T> slot = this.Slots[(int)h];
                 int spins = 0;
                 while (slot.State.Load(MemoryOrder.Acquire) == 0) {
+                    Thread.SpinBackoff(spins);
                     spins = spins + 1;
-                    if ((spins & 15) == 0) {
-                        Thread.Sleep(0);
-                    }
                 }
                 result = slot.Item;
                 slot.Item = default(T);
@@ -100,10 +98,8 @@ internal sealed class _QueueSegment<T> : IBoxedStorage<T> {
             int spins = 0;
             int st = slot.State.Load(MemoryOrder.Acquire);
             while (st == 0) {
+                Thread.SpinBackoff(spins);
                 spins = spins + 1;
-                if ((spins & 15) == 0) {
-                    Thread.Sleep(0);
-                }
                 st = slot.State.Load(MemoryOrder.Acquire);
             }
             if (st == 2) {

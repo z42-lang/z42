@@ -3,6 +3,7 @@ namespace Z42ConcurrentCollectionsBench;
 using Std.Collections;
 using Std.Collections.Concurrent;
 using Std.Harness;
+using Std.Threading;
 
 [Benchmark]
 void array_pool_rent_lease_4k_256(Bencher b) {
@@ -60,5 +61,60 @@ void concurrent_bag_local_add_take_1024(Bencher b) {
             bag.TryTake(ref outVal);
         }
         GC.KeepAlive(outVal);
+    });
+}
+
+// Four OS threads hammer one stripe so writers actually collide on the stripe spin lock.
+[Benchmark]
+void concurrent_dict_contended_update_4x2048(Bencher b) {
+    var dict = new ConcurrentDictionary<int, int>(1, 32);
+    b.iter(() => {
+        Thread[] ts = new Thread[4];
+        for (int t = 0; t < 4; t = t + 1) {
+            ts[t] = Thread.Start(() => {
+                for (int i = 0; i < 2048; i = i + 1) {
+                    dict.AddOrUpdate(i & 3, 1, (int k, int v) => v + 1);
+                }
+            });
+        }
+        for (int t = 0; t < 4; t = t + 1) { ts[t].Join(); }
+    });
+}
+
+[Benchmark]
+void concurrent_queue_contended_mpmc_4x2048(Bencher b) {
+    var q = new ConcurrentQueue<int>();
+    b.iter(() => {
+        Thread[] ts = new Thread[4];
+        for (int t = 0; t < 4; t = t + 1) {
+            ts[t] = Thread.Start(() => {
+                int outVal = 0;
+                for (int i = 0; i < 2048; i = i + 1) {
+                    q.Enqueue(i);
+                    q.TryDequeue(ref outVal);
+                }
+                GC.KeepAlive(outVal);
+            });
+        }
+        for (int t = 0; t < 4; t = t + 1) { ts[t].Join(); }
+    });
+}
+
+[Benchmark]
+void concurrent_bag_contended_add_take_4x2048(Bencher b) {
+    var bag = new ConcurrentBag<int>();
+    b.iter(() => {
+        Thread[] ts = new Thread[4];
+        for (int t = 0; t < 4; t = t + 1) {
+            ts[t] = Thread.Start(() => {
+                int outVal = 0;
+                for (int i = 0; i < 2048; i = i + 1) {
+                    bag.Add(i);
+                    bag.TryTake(ref outVal);
+                }
+                GC.KeepAlive(outVal);
+            });
+        }
+        for (int t = 0; t < 4; t = t + 1) { ts[t].Join(); }
     });
 }
