@@ -1,0 +1,119 @@
+namespace Z42TextUnicodeSequenceTests;
+
+using Std.Text;
+using Std.Harness;
+
+[Test]
+void canonical_equivalence_and_compatibility_distinctions() {
+    string accent = ((char)0x0301).ToString();
+    Assert.Equal("Café", Unicode.NormalizeNfc("Cafe" + accent));
+    Assert.Equal("Cafe" + accent, Unicode.NormalizeNfd("Café"));
+    Assert.Equal("Å", Unicode.NormalizeNfc("Å"));
+    Assert.Equal("A" + ((char)0x030A).ToString() + accent, Unicode.NormalizeNfd("Ǻ"));
+    Assert.Equal("Ǻ", Unicode.NormalizeNfc("Å" + accent));
+    Assert.Equal("ﬃ①Ａ\0😀", Unicode.NormalizeNfc("ﬃ①Ａ\0😀"));
+    Assert.Equal("ﬃ①Ａ\0😀", Unicode.NormalizeNfd("ﬃ①Ａ\0😀"));
+}
+
+[Test]
+void combining_classes_are_stable_and_block_only_unconsumed_marks() {
+    string acute = ((char)0x0301).ToString();
+    string overline = ((char)0x0305).ToString();
+    string cedilla = ((char)0x0327).ToString();
+    Assert.Equal(cedilla + acute + overline + "Z" + cedilla + acute,
+                 Unicode.NormalizeNfd(acute + overline + cedilla + "Z" + acute + cedilla));
+    Assert.Equal("A" + overline + acute, Unicode.NormalizeNfc("A" + overline + acute));
+    Assert.Equal("Á" + cedilla, Unicode.NormalizeNfc("A" + cedilla + acute));
+    string excluded = ((char)0x0958).ToString();
+    string parts = ((char)0x0915).ToString() + ((char)0x093C).ToString();
+    Assert.Equal(parts, Unicode.NormalizeNfd(excluded));
+    Assert.Equal(parts, Unicode.NormalizeNfc(excluded));
+}
+
+[Test]
+void normalize_hangul_syllables_and_supplementary_characters() {
+    string jamo = "가각힣";
+    Assert.Equal(jamo, Unicode.NormalizeNfd("가각힣"));
+    Assert.Equal("가각힣", Unicode.NormalizeNfc(jamo));
+    Assert.Equal("각", Unicode.NormalizeNfc("각"));
+    string music = ((char)0x1D157).ToString() + ((char)0x1D165).ToString();
+    Assert.Equal(music, Unicode.NormalizeNfd(((char)0x1D15E).ToString()));
+    Assert.Equal(music, Unicode.NormalizeNfc(music));
+}
+
+[Test]
+void long_nonstarter_runs_and_repeated_expansion() {
+    var input = new StringBuilder();
+    var expected = new StringBuilder();
+    for (int i = 0; i < 1024; i++) input.Append((char)0x0301);
+    for (int i = 0; i < 1024; i++) input.Append((char)0x0327);
+    for (int i = 0; i < 1024; i++) expected.Append((char)0x0327);
+    for (int i = 0; i < 1024; i++) expected.Append((char)0x0301);
+    Assert.Equal(expected.ToString(), Unicode.NormalizeNfd(input.ToString()));
+    string original = "각Ǻ각Ǻ";
+    string nfd = Unicode.NormalizeNfd(original);
+    Assert.Equal(12, nfd.Length);
+    Assert.Equal(nfd, Unicode.NormalizeNfd(nfd));
+    Assert.Equal(original, Unicode.NormalizeNfc(nfd));
+    Assert.Equal(original, Unicode.NormalizeNfc(original));
+}
+
+void CheckClusters(string source, string[] expected) {
+    int i = 0;
+    foreach (string part in Unicode.Graphemes(source)) {
+        Assert.True(i < expected.Length);
+        Assert.Equal(expected[i], part);
+        i++;
+    }
+    Assert.Equal(expected.Length, i);
+}
+
+[Test]
+void graphemes_keep_exact_input_and_prioritize_control_boundaries() {
+    string mark = ((char)0x0301).ToString();
+    string prepend = ((char)0x0600).ToString();
+    CheckClusters(mark + "e" + mark + "é\r\n\0" + mark + prepend + "X",
+                  [mark, "e" + mark, "é", "\r\n", "\0", mark, prepend + "X"]);
+    CheckClusters(prepend + "\r" + mark, [prepend, "\r", mark]);
+    CheckClusters("각각क्षकि", ["각", "각", "क्ष", "कि"]);
+}
+
+[Test]
+void graphemes_pair_regional_indicators_and_follow_pictographic_context() {
+    CheckClusters("🇨🇳🇯🇵🇦x🇧", ["🇨🇳", "🇯🇵", "🇦", "x", "🇧"]);
+    CheckClusters("1️⃣👩🏽‍💻👨‍👩‍👧‍👦👍🏼", ["1️⃣", "👩🏽‍💻", "👨‍👩‍👧‍👦", "👍🏼"]);
+    string zwj = ((char)0x200D).ToString();
+    CheckClusters("a" + zwj + "💻👩" + zwj + "b", ["a" + zwj, "💻", "👩" + zwj, "b"]);
+}
+
+[Test]
+void grapheme_iterators_are_independent_and_support_early_exit() {
+    var items = Unicode.Graphemes("👩🏽‍💻好");
+    foreach (var first in items) {
+        Assert.Equal("👩🏽‍💻", first);
+        break;
+    }
+    var a = items.GetEnumerator();
+    var b = items.GetEnumerator();
+    Assert.True(a.MoveNext());
+    Assert.True(a.MoveNext());
+    Assert.True(b.MoveNext());
+    Assert.Equal("好", a.Current);
+    Assert.Equal("👩🏽‍💻", b.Current);
+    Assert.False(a.MoveNext());
+    Assert.False(a.MoveNext());
+    b.Dispose();
+    b.Dispose();
+    Assert.False(b.MoveNext());
+    a.Dispose();
+}
+
+[Test]
+void sequence_apis_accept_empty_and_reject_null_immediately() {
+    Assert.Equal("", Unicode.NormalizeNfc(""));
+    Assert.Equal("", Unicode.NormalizeNfd(""));
+    CheckClusters("", new string[0]);
+    Assert.Throws("ArgumentNullException", () => Unicode.NormalizeNfc(null));
+    Assert.Throws("ArgumentNullException", () => Unicode.NormalizeNfd(null));
+    Assert.Throws("ArgumentNullException", () => Unicode.Graphemes(null));
+}

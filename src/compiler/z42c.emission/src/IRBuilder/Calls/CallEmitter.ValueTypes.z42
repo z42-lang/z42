@@ -1,0 +1,144 @@
+namespace Z42.Emission;
+
+using Z42.Semantics;
+using Z42.Symbols;
+using Z42.IR;
+
+public sealed partial class CallEmitter {
+    // make-enum-distinct-type 1.5：静态类型就是 enum 本身？只认 `IsEnum` 标志（唯一置位点
+    // `Z42ClassType.Enum`），不查 `EnumTypes` 表——ToString 拦截必须与本变更建立的类型身份同源，
+    // 用名字查表会把「名字碰巧撞上某 enum 的非 enum 类型」也拦下来。
+    private bool _isEnumStatic(Z42Type t) {
+        return (t is Z42ClassType) && (t as Z42ClassType).IsEnum;
+    }
+
+    private TypedReg _tryFoldGetType(BoundCall c) {
+        Z42Type rt = c.Receiver.Type();
+        Z42ClassType ct = this._ee._receiverClassType(rt);
+        if (ct != null && ct.IsStruct && !ct.IsScalarType()) {
+            // 只折叠继承的 GetType。自定义零参方法即使也返回 Type，仍需执行方法体。
+            if (c.InstanceMethod != null && c.InstanceMethod.ContainingTypeName == ct.Name()) { return null; }
+            return this._emitValueTypeGetType(c, "");
+        }
+        // 枚举字面量已降为整数，按原始枚举名发射。非 int 的整数在运行期也会丢失位宽。
+        if (c.Receiver is BoundLitInt literal && literal.EnumTypeName != "") {
+            return this._emitValueTypeGetType(c, literal.EnumTypeName);
+        }
+        if (this._isEnumStatic(rt) || (rt.IsIntegerType() && rt.PrimCode() != 2)
+            || this._ee._isDelegateFamilyRecv(rt)) {
+            return this._emitValueTypeGetType(c, "");
+        }
+        return null;
+    }
+
+    // fix-value-type-object-methods：Object 继承的、struct 上装箱派发的方法（0 参 ToString/GetHashCode、
+    // 1 参 Equals）。GetType 不在此（已由值类型折叠拦截）。
+    private bool _isBoxedObjectMethod(string method, int argCount) {
+        if (argCount == 0 && (method == "ToString" || method == "GetHashCode")) { return true; }
+        if (argCount == 1 && method == "Equals") { return true; }
+        return false;
+    }
+
+    private bool _isImportedStructEquals(BoundCall c) {
+        if (c.MethodName != "Equals$1$synth" && c.MethodName != "Equals$1") { return false; }
+        if (c.Receiver.Type() is Z42InstantiatedType inst && !this._ctx.IsLocalReceiver(inst)) {
+            if (c.MethodName == "Equals$1$synth") { return true; }
+            Z42ClassType def = inst.Def as Z42ClassType;
+            if (def == null) { return false; }
+            MethodSymbol method = def.Methods.Get(c.MethodName) as MethodSymbol;
+            return method != null && method.IsSharedFloatStructEquals;
+        }
+        return false;
+    }
+
+    private TypedReg _emitUnionObjectCall(BoundCall c) {
+        TypedReg slot = this._ee._unionValueSlot(c.Receiver, c.ArgCount != 0);
+        if (c.ArgCount == 1) {
+            BoundExpr arg = c.Args[0];
+            if (arg is BoundBox box && PackedUnion.HasInlineStorage(box.E.Type())) { arg = box.E; }
+            TypedReg other = PackedUnion.HasInlineStorage(arg.Type())
+                ? this._ee._unionValueSlot(arg, false) : this._ee.Emit(arg);
+            return this._ee._emitStructEqBuiltin(slot, other);
+        }
+        TypedReg hash = this._ctx.Alloc(this._ctx.ToIrType(c.Type()));
+        this._ctx.Emit(new BuiltinInstr(hash, "__struct_hash_code", new TypedReg[] { slot }, 1));
+        return hash;
+    }
+
+    // add-struct-value-eq-fastpath：`a.Equals(x)`（receiver 为 blob struct、未自声明 Equals）的直呼路由。
+    // 实参先于 receiver 发射（match _emitBoxedStructObjectCall 的发射序，保副作用顺序不变）：
+    //   · x 静态即同型 struct（binder 包了 BoundBox）→ 剥壳拿裸 StructRef——float-free 走 `__struct_eq`
+    //     单指令；含浮点走逐叶（语义与 `a == x` 脱糖一致）
+    //   · x 静态为其他值类型（struct/enum/基元）→ 求值两侧后发射 ConstBool(false)
+    //   · x 为 object/接口/型参 → 运行期同名判定：float-free 走 `__struct_eq`（非 struct 侧答 false）；
+    //     含浮点内联 `is`+AsCast+逐叶
+    private TypedReg _emitStructEqualsFast(BoundCall c) {
+        string sn = this._ee._blobStructName(c.Receiver.Type());
+        bool hasFloat = this._ctx.LayoutHasFloatLeaf(sn);
+        bool sameStatic = false;
+        BoundExpr inner = null;
+        if (c.Args[0] is BoundBox bb) {
+            inner = bb.E;
+            if (this._ee._isBlobStruct(inner.Type())
+                && this._ee._blobStructName(inner.Type()) == sn) {
+                sameStatic = true;
+            }
+        }
+        TypedReg arg = null;
+        if (sameStatic) {
+            arg = this._ee.Emit(inner);          // 裸 StructRef（剥壳：不装箱、不 copy-in——比较只读）
+        } else if (inner != null && Z42.Symbols.TypeFacts.IsNonNullableValueType(inner.Type())) {
+            this._ee.Emit(inner);
+            this._ee.Emit(c.Receiver);
+            TypedReg f = this._ctx.Alloc(IrType.Bool);
+            this._ctx.Emit(new ConstBoolInstr(f, false));
+            return f;
+        } else {
+            arg = this._ee.Emit(c.Args[0]);      // object/接口/型参：装箱值或本就 object
+        }
+        TypedReg recv = this._ee.Emit(c.Receiver);
+        if (!hasFloat) {
+            return this._ee._emitStructEqBuiltin(recv, arg);
+        }
+        if (sameStatic) {
+            return this._ee._emitStructLeafEq(recv, arg, sn);
+        }
+        return this._ee._emitEqualsRawThis(sn, recv, arg);
+    }
+
+    // fix-value-type-object-methods：struct receiver 未自声明的 Object 方法 → 装箱 + VCall。
+    // 实参先于 receiver（match struct 发射序），receiver 经 __box_struct 得 BoxedStruct 句柄 → VCall
+    // 命中 runtime 装箱-struct Object 协议。GetHashCode/ToString 0 参、Equals 1 参。
+    private TypedReg _emitBoxedStructObjectCall(BoundCall c, string method) {
+        TypedReg[] oargs = this._emitArgs(c.Args, c.ArgCount, c.Receiver);
+        TypedReg boxed = this._ee._emitStructBox(c.Receiver);
+        TypedReg odst = this._ctx.Alloc(this._ctx.ToIrType(c.Type()));
+        this._ctx.Emit(new VCallInstr(odst, boxed, method, oargs, c.ArgCount));
+        return odst;
+    }
+
+    // fix-value-type-object-methods：值类型 receiver 的 GetType() → typeof(静态类型) 折叠发射。
+    // enumFqn 非空时用之（`E.Red` 字面量已丢 enum 静态类型，靠 origin 标记提供 FQN）；否则据 receiver
+    // 静态类型经 _typeofName 产 FQN（泛型 struct 携实参，镜像 TypeOpEmitter._emitTypeof）。receiver 先
+    // 求值保副作用（`getStruct().GetType()`），结果弃用。
+    private TypedReg _emitValueTypeGetType(BoundCall c, string enumFqn) {
+        this._ee.Emit(c.Receiver);   // 求值 receiver 保副作用；句柄/值弃用（GetType 编译期已知）
+        string name;
+        string[] targs = new string[0];
+        int targc = 0;
+        if (enumFqn != "") {
+            name = enumFqn;
+        } else {
+            Z42Type rt = c.Receiver.Type();
+            name = this._ee._typeofName(rt);
+            if (rt is Z42InstantiatedType) {
+                Z42InstantiatedType it = rt as Z42InstantiatedType;
+                targs = new string[it.ArgCount];
+                while (targc < it.ArgCount) { targs[targc] = this._ee._typeofArgName(it.TypeArgs[targc]); targc = targc + 1; }
+            }
+        }
+        TypedReg dst = this._ctx.Alloc(IrType.Ref);
+        this._ctx.Emit(new TypeofInstr(dst, name, targs, targc));
+        return dst;
+    }
+}

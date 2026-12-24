@@ -1,4 +1,4 @@
-// 产物束里的诊断按条保留（CompiledModuleZ.Add / AddAll / AddRendered）：顺序、级别计数、渲染行，
+// 产物束里的诊断按条保留（CompiledModule.Add / AddAll / AddRendered）：顺序、级别计数、渲染行，
 // 以及「交出去的行数组不随后续追加变化」——cache meta 的快照靠这一条。
 namespace CompiledModuleDiagTests;
 
@@ -10,13 +10,13 @@ Diagnostic _diag(int severity, string message) {
     return new Diagnostic(severity, "E0000", message, new Span(0, 0, 1, 1, "a.z42"));
 }
 
-CompiledModuleZ _empty() {
-    return new CompiledModuleZ(null, "", new string[0], 0, new string[0], 0, 0);
+CompiledModule _empty() {
+    return new CompiledModule(null, "", new string[0], 0, new string[0], 0, 0);
 }
 
 [Test]
 void test_items_keep_order_severity_and_text() {
-    CompiledModuleZ cm = _empty();
+    CompiledModule cm = _empty();
     Diagnostic e1 = _diag(DiagnosticSeverity.Error, "one");
     Diagnostic w1 = _diag(DiagnosticSeverity.Warning, "two");
     Diagnostic e2 = _diag(DiagnosticSeverity.Error, "three");
@@ -37,7 +37,7 @@ void test_items_keep_order_severity_and_text() {
 
 [Test]
 void test_appends_grow_without_losing_items() {
-    CompiledModuleZ cm = _empty();
+    CompiledModule cm = _empty();
     int i = 0;
     while (i < 1000) {
         cm.Add(_diag(i % 2 == 0 ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning, i.ToString()));
@@ -63,7 +63,7 @@ void test_appends_grow_without_losing_items() {
 
 [Test]
 void test_handed_out_lines_do_not_follow_later_appends() {
-    CompiledModuleZ cm = _empty();
+    CompiledModule cm = _empty();
     cm.Add(_diag(DiagnosticSeverity.Error, "first"));
     string[] before = cm.DiagMsgs();
     cm.Add(_diag(DiagnosticSeverity.Warning, "second"));
@@ -75,7 +75,7 @@ void test_handed_out_lines_do_not_follow_later_appends() {
 
 [Test]
 void test_rendered_backfill_keeps_text_and_counts_as_warning() {
-    CompiledModuleZ cm = _empty();
+    CompiledModule cm = _empty();
     string[] lines = new string[2];
     lines[0] = "src/b.z42(3,5): W0700: switch is not exhaustive";
     lines[1] = "src/b.z42(9,1): style.fnLinesHard: method body is over the hard line limit";
@@ -89,7 +89,7 @@ void test_rendered_backfill_keeps_text_and_counts_as_warning() {
 
 [Test]
 void test_rendered_and_fresh_items_interleave_in_call_order() {
-    CompiledModuleZ cm = _empty();
+    CompiledModule cm = _empty();
     cm.AddRendered(new string[0], 0);
     Assert.Equal(0, cm.DiagCount);
     Assert.Equal(0, cm.DiagMsgs().Length);

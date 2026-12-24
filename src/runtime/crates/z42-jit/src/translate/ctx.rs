@@ -10,7 +10,7 @@ use z42_rs::engine::ir::{
 
 pub(super) struct TxCtx<'a, 'b> {
     pub(super) builder: &'a mut FunctionBuilder<'b>,
-    pub(super) cache: &'a mut RegCache,
+    pub(super) cache: &'a mut RegCache<'b>,
     pub(super) func_name: &'a str,
     pub(super) reg_types: &'a [IrType],
     pub(super) blocks: &'a [z42_rs::engine::ir::IrBlock],
@@ -237,7 +237,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     #[inline]
     pub(super) fn spill_promoted_reg(&mut self, reg: u32) {
         if self.is_promoted(reg) && !self.is_readonly_param(reg) {
-            let val = self.builder.use_var(Variable::from_u32(reg));
+            let val = read_promoted(self.builder, reg);
             let addr = reg_addr(self.builder, self.regs_base, reg);
             let tag = self.promoted_tag(reg);
             store_const_tag(self.builder, addr, tag, val);
@@ -266,7 +266,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             } else {
                 load_payload_i64(self.builder, addr)
             };
-            self.builder.def_var(Variable::from_u32(dst), val);
+            write_promoted(self.builder, self.reg_types, dst, val);
         }
     }
 
@@ -278,7 +278,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             if !is_promoted || self.is_readonly_param(r) {
                 continue;
             }
-            let val = self.builder.use_var(Variable::from_u32(r));
+            let val = read_promoted(self.builder, r);
             let addr = reg_addr(self.builder, self.regs_base, r);
             let tag = self.promoted_tag(r);
             store_const_tag(self.builder, addr, tag, val);
@@ -500,7 +500,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         if d_prom {
             let d_addr = reg_addr(self.builder, self.regs_base, dst);
             let q_cold = load_payload_i64(self.builder, d_addr);
-            self.builder.def_var(Variable::from_u32(dst), q_cold);
+            write_promoted(self.builder, self.reg_types, dst, q_cold);
         }
         self.builder.ins().jump(done_blk, &[]);
 
@@ -525,7 +525,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         };
         let q_fast = self.builder.ins().uextend(types::I64, q32);
         if d_prom {
-            self.builder.def_var(Variable::from_u32(dst), q_fast);
+            write_promoted(self.builder, self.reg_types, dst, q_fast);
         } else {
             let d_addr = reg_addr(self.builder, self.regs_base, dst);
             store_const_tag(self.builder, d_addr, TAG_I64, q_fast);
@@ -540,7 +540,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             (false, true) => self.builder.ins().urem(ai, bi),
         };
         if d_prom {
-            self.builder.def_var(Variable::from_u32(dst), q);
+            write_promoted(self.builder, self.reg_types, dst, q);
         } else {
             let d_addr = reg_addr(self.builder, self.regs_base, dst);
             store_const_tag(self.builder, d_addr, TAG_I64, q);

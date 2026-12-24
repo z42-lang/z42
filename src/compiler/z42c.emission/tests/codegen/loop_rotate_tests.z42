@@ -119,3 +119,17 @@ void test_loop_rotate_preserves_line_table_monotonicity() {
         k = k + 1;
     }
 }
+
+[Test]
+void test_small_loop_expands_only_proven_short_pure_trips() {
+    string src = "int F(int x) { for (int i = 0; i < 4; i++) { x += i; } return x; }";
+    string expanded = IrDump.DumpFuncOpt(src, "F", Opt.All);
+    Assert.Equal(0, _countOccurrences(expanded, "br.cond "));
+    Assert.Equal(8, _countOccurrences(expanded, "add i32"));
+    string larger = "int F(int x) { for (int i = 0; i < 5; i++) { x += i; } return x; }";
+    Assert.Contains("br.cond ", IrDump.DumpFuncOpt(larger, "F", Opt.All));
+    string stride = "int F(int x) { for (int i = 0; i < 4; i += 2) { x += i; } return x; }";
+    Assert.Contains("br.cond ", IrDump.DumpFuncOpt(stride, "F", Opt.All));
+    string trap = "int F(int x) { for (int i = 0; i < 4; i++) { x /= i; } return x; }";
+    Assert.Contains("br.cond ", IrDump.DumpFuncOpt(trap, "F", Opt.All));
+}

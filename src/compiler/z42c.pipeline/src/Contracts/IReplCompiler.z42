@@ -1,4 +1,4 @@
-namespace Z42.Build;
+namespace Z42.Pipeline;
 /// REPL 编译轮结果；Bytes 为 packed 包，Diagnostics 不做宿主行号回映。
 public class ReplCompileResult {
     public byte[]   Bytes;

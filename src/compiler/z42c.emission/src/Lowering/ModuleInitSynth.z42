@@ -20,7 +20,7 @@ using Z42.Symbols;
 using Z42.Syntax;
 using Z42.IR;
 
-public static class ModuleInitSynth {
+internal static class ModuleInitSynth {
     // 本 CU 若有合法 `[ModuleInit]` 站点 ⇒ 发射伪类型 + 其类型初始化器；否则一个字节都不产。
     public static void Emit(IrGen g, SemanticModel model, CompilationUnit cu, IrGenSink sink) {
         ModuleInitSite site = ModuleInitScan.FindInCu(cu);

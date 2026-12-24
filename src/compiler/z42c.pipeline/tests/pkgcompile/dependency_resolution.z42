@@ -1,0 +1,174 @@
+namespace Z42cPipelinePkgCompileTests;
+using Std.Harness;
+using Std.IO;
+using Std.Reflection;
+using Z42.Pipeline;
+using Z42.Package;
+
+class DependencyProbe {
+    public int Count;
+}
+
+long _resolveOtherVersion(string entry, string alternate) {
+    var ctx = AssemblyLoadContext.CreateCollectible("redirect");
+    var probe = new DependencyProbe();
+    try {
+        Assembly assembly = ctx.Load(entry, (requester, name) => {
+            if (name != "demo.privateversion.zpkg") { return null; }
+            Assert.Equal(entry, requester);
+            Assert.Equal(0, ctx.GetAssemblies().Length);
+            GC.ForceCollect();
+            probe.Count = probe.Count + 1;
+            return alternate;
+        });
+        Assert.Equal(1, probe.Count);
+        Assert.Equal(1, ctx.GetAssemblies().Length);
+        Assert.Equal(ctx.Id, assembly.LoadContext.Id);
+        var plugin = new PluginInstance(assembly, "Isolated.Entry");
+        Assert.Equal("b17+", plugin.Invoke("+"));
+        return ctx.Id;
+    } finally { ctx.Unload(); }
+}
+
+[Test]
+void test_dependency_path_resolution() {
+    string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
+    string dir = File.CreateTempDir("dependency-resolution");
+    try {
+        string entry = _pluginVersion(Path.Join(dir, "a"), "a", libs);
+        string other = _pluginVersion(Path.Join(dir, "b"), "b", libs);
+        string alternate = Path.Join(Path.Join(dir, "b"), "demo.privateversion.zpkg");
+        _rejectFailedResolution(entry, other);
+        _rejectUnloadWhileResolving(entry);
+        _checkNestedDependency(dir, libs, other);
+        long id = _resolveOtherVersion(entry, alternate);
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(id));
+    } finally { Directory.Delete(dir, true); }
+}
+
+void _rejectFailedResolution(string entry, string wrong) {
+    var ctx = AssemblyLoadContext.CreateCollectible("errors");
+    try {
+        bool mismatch = false;
+        try {
+            ctx.Load(entry, (parent, name) => name == "demo.privateversion.zpkg" ? wrong : null);
+        } catch (InvalidOperationException ex) { mismatch = ex.Message.Contains("expected dependency"); }
+        Assert.True(mismatch);
+        bool missing = false;
+        try { ctx.Load(entry, (parent, name) => wrong + ".missing.zpkg"); }
+        catch (InvalidOperationException ex) { missing = true; }
+        Assert.True(missing);
+        bool propagated = false;
+        try {
+            ctx.Load(entry, (parent, name) => {
+                if (name == "demo.privateversion.zpkg") { throw new ArgumentException("resolver stopped"); }
+                return null;
+            });
+        } catch (ArgumentException ex) { propagated = ex.Message.Contains("resolver stopped"); }
+        Assert.True(propagated);
+        bool cycle = false;
+        try {
+            ctx.Load(entry, (parent, name) => {
+                ctx.Load(entry);
+                return null;
+            });
+        } catch (InvalidOperationException ex) { cycle = ex.Message.Contains("Recursive"); }
+        Assert.True(cycle);
+        Assert.Equal(0, ctx.GetAssemblies().Length);
+        Assembly local = ctx.Load(entry, (parent, name) => null);
+        Assert.Equal("a17!", new PluginInstance(local, "Isolated.Entry").Invoke("!"));
+        var token = ctx.SubscribeResolving((requester, file) => local);
+        var probe = new DependencyProbe();
+        Assembly cached = ctx.Load(entry, (parent, name) => {
+            probe.Count = probe.Count + 1;
+            return null;
+        });
+        Assert.True(Object.ReferenceEquals(local, cached));
+        Assert.Equal(0, probe.Count);
+        Assert.Equal(1, ctx.GetAssemblies().Length);
+    } finally { ctx.Unload(); }
+}
+
+void _rejectUnloadWhileResolving(string entry) {
+    var ctx = AssemblyLoadContext.CreateCollectible("stopping");
+    try {
+        bool rejected = false;
+        try {
+            ctx.Load(entry, (parent, name) => {
+                ctx.Unload();
+                return null;
+            });
+        } catch (InvalidOperationException ex) { rejected = true; }
+        Assert.True(rejected);
+        Assert.Equal(0, ctx.GetAssemblies().Length);
+    } finally { ctx.Unload(); }
+}
+
+void _checkNestedDependency(string dir, string libs, string other) {
+    CompileInputs root = _inputs("namespace Outer; using Isolated; public class Wrapper { public Entry Item; }", "lib");
+    root.Name = "demo.outer";
+    root.LibsDirs = new string[] { Path.Join(dir, "b"), libs };
+    root.LibsDirsN = 2;
+    root.DeclaredDeps = new string[] { "demo.isolated" };
+    root.DepCount = 1;
+    CompileArtifacts art = PackageCompile.Compile(root);
+    Assert.Equal(0, art.ErrorCount);
+    string path = Path.Join(dir, "demo.outer.zpkg");
+    File.WriteAllBytes(path, ZpkgWriter.WritePacked(art.Z, false).ToBytes());
+    var ctx = AssemblyLoadContext.CreateCollectible("nested");
+    var probe = new DependencyProbe();
+    try {
+        Assembly assembly = ctx.Load(path, (requester, name) => {
+            if (name == "demo.isolated.zpkg") { return other; }
+            if (name == "demo.privateversion.zpkg") {
+                Assert.Equal(other, requester);
+                probe.Count = probe.Count + 1;
+            }
+            return null;
+        });
+        Assert.Equal(1, probe.Count);
+        Assert.Equal("b17!", new PluginInstance(assembly, "Isolated.Entry").Invoke("!"));
+    } finally { ctx.Unload(); }
+    _checkDependencyDiamond(dir, path, other, art.Z);
+}
+
+// The outer package and the redirected child both request the same library.
+// Only the child's directory has a matching copy.
+void _checkDependencyDiamond(string dir, string path, string other, ZpkgFile outer) {
+    outer.Deps = new ZpkgDep[] {
+        new ZpkgDep("demo.isolated.zpkg", new string[0], 0),
+        new ZpkgDep("demo.privateversion.zpkg", new string[0], 0)
+    };
+    outer.DepCount = 2;
+    var bytes = ZpkgWriter.WritePacked(outer, false).ToBytes();
+    File.WriteAllBytes(path, bytes);
+    var ctx = AssemblyLoadContext.CreateCollectible("diamond");
+    try {
+        Assembly assembly = ctx.Load(path, (requester, name) => name == "demo.isolated.zpkg" ? other : null);
+        Assert.Equal("b17!", new PluginInstance(assembly, "Isolated.Entry").Invoke("!"));
+        string renamed = Path.Join(dir, "demo.privateversion.zpkg");
+        File.WriteAllBytes(renamed, bytes);
+        bool mismatch = false;
+        try { ctx.LoadFromPath(path, true); }
+        catch (InvalidOperationException ex) {
+            mismatch = ex.Message.Contains("expected dependency demo.privateversion")
+                && ex.Message.Contains("demo.outer");
+        }
+        Assert.True(mismatch);
+        Assert.Equal(1, ctx.GetAssemblies().Length);
+
+        // An entry alias must not claim the dependency's manifest identity.
+        var probe = new DependencyProbe();
+        Assembly alias = ctx.Load(renamed, (requester, name) => {
+            if (name == "demo.isolated.zpkg") { return other; }
+            if (name == "demo.privateversion.zpkg") {
+                probe.Count = probe.Count + 1;
+                return Path.Join(Path.Join(dir, "b"), name);
+            }
+            return null;
+        });
+        Assert.Equal(1, probe.Count);
+        Assert.Equal("b17!", new PluginInstance(alias, "Isolated.Entry").Invoke("!"));
+    } finally { ctx.Unload(); }
+}

@@ -18,7 +18,7 @@
 // ## 为什么是「常量 + 查询函数」而不是 `ParseRule` 对象
 //
 // `_parseExpr` 的主循环是全编译器最热的解析路径，每个 token 每轮都要查一次 ⇒ 返回对象就是
-// **每轮一次分配**。仓内先例是 `z42.package/src/IrModule.z42` 的「哨兵常量 + 查询函数」；
+// **每轮一次分配**。仓内先例是 `z42.package/src/IR/Metadata/IrMethodImpl.z42` 的「哨兵常量 + 查询函数」；
 // `BinaryTypeTable.Lookup` 那种 `new BinaryRule(...)` 形态只适合「每个表达式一次」的语义层。
 // 代价 = 四条平行 if 链可能不同步（往 `LeftBp` 加了一行却忘了 `Led`）⇒ 由
 // `tests/parse_table.z42` 的同步门守（对全部 token kind 逐个核 `LeftBp != 0 ⇔ Led != None`）。
@@ -78,14 +78,16 @@ public static class LedKind {
     public static int NullCoalesce  = 5;   // `??`（bp 25）—— 已移除，仍完整吃掉右侧（防级联）
     public static int Ternary       = 6;   // `?:`（bp 20，右结合）
     public static int Assign        = 7;   // `=` 与 8 个复合赋值（bp 10，右结合）
+    public static int Range         = 9;   // .. 与 ..=
     public static int Binary        = 8;   // 11 个二元运算符（bp 30…80，左结合）
 }
 
-public static class ParseTable {
+internal static class ParseTable {
     // ── 绑定力 ─────────────────────────────────────────────────────────────
     // 层级之间留 10 的间隔（便于插入）；44/46/48 与 65 是既有的密集档，**数值不得改动**
     // （本 change 是收敛不是改语义，字节必须不变）。
     public static int LeftBp(int k) {
+        if (k == TokenKind.DotDot || k == TokenKind.DotDotEq) { return 29; }
         if (k == TokenKind.Eq || k == TokenKind.PlusEq || k == TokenKind.MinusEq
             || k == TokenKind.StarEq || k == TokenKind.SlashEq || k == TokenKind.PercentEq
             || k == TokenKind.AmpEq || k == TokenKind.PipeEq || k == TokenKind.CaretEq
@@ -109,6 +111,7 @@ public static class ParseTable {
 
     // ── led 角色 ───────────────────────────────────────────────────────────
     public static int Led(int k) {
+        if (k == TokenKind.DotDot || k == TokenKind.DotDotEq) { return LedKind.Range; }
         if (k == TokenKind.Eq || k == TokenKind.PlusEq || k == TokenKind.MinusEq
             || k == TokenKind.StarEq || k == TokenKind.SlashEq || k == TokenKind.PercentEq
             || k == TokenKind.AmpEq || k == TokenKind.PipeEq || k == TokenKind.CaretEq

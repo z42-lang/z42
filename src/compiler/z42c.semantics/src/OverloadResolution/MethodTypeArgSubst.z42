@@ -14,7 +14,7 @@ namespace Z42.Semantics;
 using Z42.Syntax;
 using Z42.Symbols;
 
-public static class MethodTypeArgSubst {
+internal static class MethodTypeArgSubst {
     // fix-explicit-type-arg-not-substituted：**显式**写出类型实参时，先把签名代换掉再去绑实参。
     //
     // 为什么必须在绑实参**之前**：`Array.Sort<int>(xs, (a, b) => b - a)` 的 lambda 形参类型来自

@@ -20,11 +20,12 @@
 
 | 类别 | 命令 | 测什么 |
 |---|---|---|
-| 门禁 | `xtask test [--no-build] [--skip <csv>] [--changed <base> [--merge-base \| --head <ref>]]` / `--list` | 完整 GREEN gate；`--changed <base>` 按改动跳过用不到的重 stage（范围写法见 §4）；`--list` 只读列出执行顺序与 skip 键 |
-| | `xtask test changed [<base>] [--merge-base] [--head <ref>] [--dry-run]` | 按改动推导本地命令（§4） |
+| 门禁 | `xtask test [--no-build] [--skip <csv>] [--plan <path>]` / `--list` | 完整 GREEN 或读取已保存的计划。`--list` 列出执行顺序与 skip 键 |
+| | `xtask test changed [<base>] [--merge-base] [--head <ref>] [--gate] [--dry-run]` | 默认跑本地命令，加 `--gate` 合并按改动选择的 GREEN（§4） |
 | 语言 / VM | `xtask test e2e` | `src/tests/**` 的 golden，interp + JIT 双模；`--dir cross-zpkg` / `multi-exe` 是多包夹具 |
 | 库 | `xtask test stdlib [<lib>]` | `src/libraries/<lib>/tests/` 与编译器域库的 `[Test]`，由 `z42b` 调度 |
 | 编译器 | `xtask test compiler` | 自举不动点（gen1 == gen2 逐字节）+ 编译器 `[Test]` 单元 + 编译器 e2e |
+| | `xtask test compiler cli [--file <name>] [--no-build]` | 只跑命令行与构建夹具，按目录名精确选择 |
 | | `xtask test compiler incremental` | 清理夹具前核对 driver 目录中的编译器包、同名标准库副本及可选调试旁文件的构建 ID。逐文件 touch，增量结果与全量**逐字节**相同 |
 | | `xtask test compiler bootstrap [--rid <rid>]` | 自举边界：上一 nightly 的 z42c 能不能编当前 z42c 源 |
 | 工具链 | `xtask test toolchain [<comp>] [--target <name>]` | 各工程约定的 `tests/`、清单显式声明的 `[[test]]` 或 `[tests].include` 匹配的源。builder 的清单和命令行夹具单独执行 |
@@ -132,8 +133,8 @@ interface dispatch、`using` 的跨包 namespace 解析、同名 namespace 冲�
 对这两个类别，`--file <name>` 精确匹配夹具目录名；找不到时在构建前返回 2。
 这两套夹具都要求每个运行进程退出码为 0，提供 `expected_output.txt` 时 stdout + stderr 必须完全一致；
 输出相同也不能掩盖非零退出码。期望编译失败的 cross-zpkg 用例只检查构建失败与诊断，不进入运行阶段。
-构建与临时 libs 的共用助手位于 `scripts/src/common/harness/fixture_build.z42`；cross 波次保持包间依赖顺序，
-波内并发独立夹具。完整 multi-exe 套件在开跑前用真实退出 0 / 7 的程序自检两个 runner，并检查 project.name 的产物选择。
+构建与临时 libs 的共用助手位于 `scripts/src/common/harness/fixture_build.z42`；cross 按夹具并发，
+每个夹具内部按依赖顺序执行。完整 multi-exe 套件在开跑前用真实退出 0 / 7 的程序自检两个 runner，并检查 project.name 的产物选择。
 
 ### stdlib `[Test]`
 
@@ -143,6 +144,7 @@ interface dispatch、`using` 的跨包 namespace 解析、同名 namespace 冲�
 ./xtask test stdlib z42.io -k process_env_cwd # 按测试目标名过滤
 ./xtask test stdlib --jobs 4           # unit 级并行批宽
 ./xtask test stdlib --mode jit         # JIT 下跑
+./xtask test stdlib --mode both        # 同一组工程依次跑 interp 和 JIT
 ./xtask test stdlib --no-build         # 消费已有工具链
 ./xtask test stdlib --vm <p> --driver <p> --libs <p>   # 完全用外部预建产物
 ```
@@ -172,7 +174,7 @@ interface dispatch、`using` 的跨包 namespace 解析、同名 namespace 冲�
 
 **`--mode jit` 有个副作用**：in-process runner 硬编码走解释器，所以 `--mode jit` 会强制退化成
 **subprocess fork**（每个 test 一次 `z42vm --mode jit`），而 fork 形态下 `[Setup]` / `[Teardown]`
-**不执行**。CI 的 `test-stdlib-jit` 腿跑的就是这条路，用途是抓 stdlib 的 interp / JIT 分歧。
+**不执行**。CI 中 `--mode both` 的第二轮和独立的 JIT 作业都会走这条路，用途是抓 stdlib 的 interp / JIT 分歧。
 两种执行形态的机制见[测试流水线](test-pipeline.md)。
 
 xtask 的 `--jobs N` 是**上层 unit 级**批宽（每批 N 个 unit 同时 compile + run，重叠掉每个 unit 的
@@ -185,13 +187,17 @@ xtask 的 `--jobs N` 是**上层 unit 级**批宽（每批 N 个 unit 同时 com
 ### 编译器 / Rust VM
 
 ```bash
-./xtask test compiler                                      # 不动点 + [Test] unit
+./xtask test compiler                                      # 单元、CLI 夹具和自举不动点
+./xtask test compiler cli --file build-run-app             # 一个 CLI 夹具的所有步骤
+./xtask test e2e --dir cross-zpkg --file available_skew    # 一组跨包依赖和运行结果
 ./xtask test runtime                                       # cargo test（串行化）
 (cd src/runtime && cargo test <substr>)  # 按名过滤
 ```
 
 已构建当前源码的 release VM、编译器和标准库时，可用 `xtask test compiler --no-build` 复用它们。
-测试仍编译并运行单元与 CLI 夹具，并强制重建 gen2，与已有 gen1 对账。此选项用于默认编译器测试套件。
+测试仍编译并运行单元与 CLI 夹具，并强制重建 gen2，与已有 gen1 对账。单独运行 `test compiler cli --no-build` 也可复用这些产物，仅准备 builder 和运行 CLI 夹具。
+编译器单元工程按空闲线程领取任务，无需等待同批最慢的工程。CLI 独立目录最多并行 4 个，可用 `Z42_REGEN_JOBS=1` 串行排查。每个目录内的增量构建、产物比较和运行按声明顺序执行，
+最终按目录名汇总。指定 `--file` 时只匹配完整目录名，找不到用例会失败。
 
 CI 只在 Windows 腿跑 `cargo test`，容易静默腐烂——改 ClassDesc / 反射 / 版本相关代码后
 **本地必跑**；版本 bump 还要更新 `reader/reader_tests.rs` 里的 version-pin 测试。
@@ -267,14 +273,14 @@ golden 用例的文件约定：
 
 ## 4. 缩窄迭代范围
 
-本地与 CI 共用同一个规划器（[流程规划](flows.md)）。两条命令互补，合起来是本次改动的完整本地验证：
+本地与 CI 共用同一个规划器（[流程规划](flows.md)）。同一条命令按需选择验证范围：
 
 | 命令 | 跑什么 | 用于 |
 |---|---|---|
 | `xtask test changed [<base>] [--merge-base] [--head <ref>] [--dry-run]` | 计划里的本地命令，首败即停；含 GREEN 之外的义务（`test runtime` 完整 harness、`package sdk --verify`、`bench --quick`） | 开发中反复跑 |
-| `xtask test --changed <base> [--merge-base] [--head <ref>]` | 完整 gate 减去本次改动用不到的重 stage；构建波、goldens 与全部静态检查恒跑，`stdlib` / `bench` 只跑计划点名的包及其反向依赖 | 提交 / 合并前 |
+| `xtask test changed origin/main --merge-base --gate` | 在同一份计划中合并本地命令与受影响的 GREEN 阶段，重叠检查只跑一次，首败即停 | 提交 / 合并前 |
 
-两条命令的改动检测与 `flow plan` 是同一份实现，三种范围的写法一致：
+两种模式与 `flow plan` 共用改动检测，范围写法一致：
 
 | 范围 | 写法 | 比的是什么 |
 |---|---|---|
@@ -282,21 +288,21 @@ golden 用例的文件约定：
 | 分叉点 | `--merge-base` | 先取 `<base>` 与 `HEAD` 的 merge-base，再比到工作区；main 前进后不用先并入，别人的提交不算进来 |
 | 提交区间 | `--head <ref>` | 只比 `<base>..<head>` 两个提交，不含工作区；执行时要求 `HEAD` 就是 `<head>` 且工作区干净 |
 
-`<base>` 默认 `HEAD`（工作区对最近提交），也可以给 ref 或用 `Z42_TEST_CHANGED_BASE`。`--dry-run` 一次打印两条命令的结果：
-本地命令表，以及 `--changed` 需要与跳过的重 stage。读不到改动时 `test changed` 返回 2，`test --changed` 一个 stage 都不跳。
+`<base>` 默认 `HEAD`（工作区对最近提交），也可以给 ref 或用 `Z42_TEST_CHANGED_BASE`。`--dry-run` 只预览当前模式，加 `--gate` 可看合并后的执行顺序和跳过项。
+Git 范围读取失败时，快速模式返回 2，门禁模式回退到完整 GREEN。只有门禁模式接受 `--no-build` 和 `--skip <csv>`，后者只影响具名阶段。
 
-谁都有看不到的一半，不单独代替对方：
+改动标准库包的 `src/**/*.z42` 或 `plugins/**/*.z42` 时，`test changed` 在局部测试前先运行
+`xtask check doc-lints`，检查整个标准库的公开接口文档。跨包改动只检查一次，缺少 `///` 等问题会直接报错并停止。
+仅修改包测试或基准不会触发这项检查。若计划已选择完整 GREEN，沿用其中的文档检查。
 
-- **`test changed` 只执行带本地命令的节点**。编译器 / 标准库 / 运行时生产源改动经 `@z42` 聚合节点登记的消费者
-  stage（stdlib、toolchain、gcgen 等）没有本地命令，由 `test --changed` 跑。
-- **`test --changed` 不执行 GREEN 之外的义务**。Rust 集成测试（`src/runtime/tests/*.rs`）只在 `test runtime` 里运行，
-  `rust-units` stage 只编译它们；改这些文件必须跑 `test changed`。
-- 规划按目录归属，不理解跨文件的语义依赖（改 stdlib 内部 helper 不会触发依赖它的 cross-zpkg 用例）；
-  未识别路径回退全量策略（完整 gate 加 SDK、Rust harness 与 bench 义务）。发现消费者没被选中时补跑对应命令，
-  并在 `scripts/flows.toml` 补上归属。
+提交前跑一次 `--gate` 即可。构建波、goldens 和静态检查默认保留，`@z42` 等聚合节点补齐消费者阶段。
+仅改一个现存 CLI 夹具，或仅改 cross-zpkg、仅改 multi-exe 时，`test changed --gate` 和 `test --plan` 只准备相应工具链并保留静态检查，跳过语言 golden 的生成和回放。
+`test changed --dry-run` 查看命令，追加 `--gate` 查看相同范围内的实际阶段；单个 CLI 或跨包用例的阶段名包含目录名。
+完整 E2E 选中时，goldens 跑 interp 和 JIT，两个多包夹具各跑一次。选中 `test runtime` 时保留 Cargo 契约校验，
+由完整 Rust harness 统一跑单元和集成测试。SDK 验证、正式基准等额外命令排在门禁阶段之后，写入同一份执行记录。
+标准库测试与冒烟基准按包及反向依赖收窄。未识别路径保守选择全量，发现缺失的消费者时补跑并更新 `scripts/flows.toml`。
 
-计划只选中静态检查（`xtask check …`）或为空时——纯文档、纯元数据改动——`test --changed` 多跑的构建波与 goldens
-和改动无关，可以省略；CI 对这类改动同样只跑文档快速通道。
+纯文档等只选中静态检查的改动可省略 `--gate`。空差异下快速模式直接返回，门禁模式仍跑必需阶段。
 
 更小的内循环：单跑一个用例 / 类别 / 库（`xtask test e2e --file <name>`、`--dir <cat>`、`xtask test stdlib <lib> -k <name>`），
 或跳过重建波（`--no-build`，golden 那边是 `--no-rebuild`）。标准姿势是先完整跑一次 `xtask test`（或 `build`）备好工具链，
@@ -314,13 +320,13 @@ xtask test
 
 ## 5. 我改了 X，该验什么
 
-通用前提：提交前按 §4 跑完本次改动的计划——`test changed` 加 `test --changed`。下表给每类改动的窄命令、
+通用前提：提交前按 §4 跑完本次改动的计划——`test changed origin/main --merge-base --gate`。下表给每类改动的窄命令、
 规划器选不到的额外必跑项，以及 CI 另有的覆盖。
 
 | 改动 | 快速迭代 | commit 前额外必跑 | CI 替你验的 |
 |---|---|---|---|
 | **编译器 `src/compiler/`** | `test changed` | 触及 lexer / parser / codegen / 格式 writer，或源里用了新写法 → `test compiler bootstrap` | `compiler-checks`、`test-host`（含种子自举边界）、`test-vm-jit` |
-| **stdlib（加 API / 改实现）** | `test stdlib <lib> -k <kw>` 或 `test changed` | — | `test-stdlib-interp` ×3 OS、`test-stdlib-jit` ×2 shard、`test-host` |
+| **stdlib（加 API / 改实现）** | `test stdlib <lib> -k <kw>` 或 `test changed` | — | PR 的 Linux x64 分片各跑两种模式，其他平台由 `test-host` 或独立作业跑 interp |
 | **stdlib（删 / 改 xtask 或 z42c 在用的 API）** | 同上 + 迁调用点 | ⚠️ 两步舞，见 §6 | 每腿 `ci-bootstrap`（用**种子** stdlib 编 xtask / z42c 源） |
 | **VM `src/runtime/`** | `xtask test runtime` + `test e2e` | — | `test-host`、`test-vm-jit`、`test-stdlib-*`、`package-*`（feature 组合）|
 | **只改用例 `src/tests/`** | `test e2e` | — | `test-host`、`test-vm-jit`（`stdlib-*` 不跑） |
@@ -333,7 +339,7 @@ xtask test
 | **打包 `scripts/src/package/` / `packages.toml`** | `xtask package sdk --verify` | 同左 | `package-host` + `package-{ios,android,wasm}` |
 | **codegen / 优化 / typecheck / IR writer（会改产物字节）** | `test compiler` | 运行自举与受影响的回归用例 | 编译器与宿主门禁 |
 | **增量编译（IncrementalBuild / CacheStore / ZbcReader）** | `test compiler` | `test compiler incremental`（逐文件 touch 对账，增量 == 全量逐字节） | `compiler-checks` |
-| **学习手册 / `examples/`** | `test docs examples <part>/<chapter>`（只改页面加 `--book-only`）；输出确实该变则 `--bless` 后审 diff | `xtask package dev-sdk` + `test docs examples` | 书稿由规划作业检查引用，示例改动在 Linux 重放，选中 `package-host` 时改用各平台打包 SDK；另有 `deploy-book` |
+| **学习手册 / `examples/`** | `test docs examples <part>/<chapter>`（只改页面加 `--book-only`）；输出确实该变则 `--bless` 后审 diff | `xtask package dev-sdk` + `test docs examples` | 书稿由规划作业检查引用，示例仅在 Linux x64 重放，选中 `package-host` 时使用打包 SDK；另有 `deploy-book` |
 | **launcher / z42b 的命令行输出** | `test docs examples`（手册会话脚本记录了这些输出） | 同上 | 同上 |
 | **纯文档** | `test changed`（只选中 `check docs`） | 无 | 文档快速通道 `check docs` |
 | **`examples/**/README.md`** | `test changed`（只选中 `check docs`） | 无 | 文档快速通道 `check docs` |

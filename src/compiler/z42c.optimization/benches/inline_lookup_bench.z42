@@ -25,11 +25,30 @@ void bench_inline_no_calls_512(Bencher b) {
 void bench_inline_lookup_512(Bencher b) {
     b.iter(() => { GC.KeepAlive(exercise(512)); });
 }
+int exercise_large(int n, bool shared) {
+    IrModule m = InlineLookupFixture.Large(n, shared);
+    IrInline.Run(m);
+    Assert.Equal(shared ? 1 : 26, m.Functions[n * 2 - 1].Blocks[0].InstrCount);
+    return m.FuncCount;
+}
+[Benchmark]
+void bench_inline_large_single(Bencher b) {
+    b.iter(() => { GC.KeepAlive(exercise_large(128, false)); });
+}
+[Benchmark]
+void bench_inline_large_shared(Bencher b) {
+    b.iter(() => { GC.KeepAlive(exercise_large(128, true)); });
+}
 void Main() {
     string[] args = Environment.GetCommandLineArgs();
     int n = args.Length > 0 ? int.Parse(args[0]) : 512;
     var b = new Bencher(4, 12);
-    b.iter(() => { GC.KeepAlive(args.Length > 1 ? exercise_no_calls(n) : exercise(n)); });
+    if (args.Length > 1 && (args[1] == "single" || args[1] == "shared")) {
+        bool shared = args[1] == "shared";
+        b.iter(() => { GC.KeepAlive(exercise_large(n, shared)); });
+    } else {
+        b.iter(() => { GC.KeepAlive(args.Length > 1 ? exercise_no_calls(n) : exercise(n)); });
+    }
     b.printSummary("inline_lookup_" + n.ToString());
 }
 
@@ -38,6 +57,19 @@ public static class InlineLookupFixture {
         var block = new IrBlock("entry", ins, ins.Length, term, true);
         return new IrFunction(name, 0, "long", true, new IrBlock[] { block }, 1, 1, "Interp",
             new string[0], 0, new int[0], 0, new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
+    }
+    public static IrModule Large(int n, bool shared) {
+        IrModule m = InlineLookupFixture.Make(n);
+        for (int i = 0; i < n; i++) {
+            IrBlock block = m.Functions[i].Blocks[0];
+            block.Instrs = new IrInstr[25];
+            for (int j = 0; j < 25; j++) {
+                block.Instrs[j] = new ConstI64Instr(new TypedReg(0, IrType.I64), j.ToString());
+            }
+            block.InstrCount = 25;
+            if (shared) { (m.Functions[n + i].Blocks[0].Instrs[0] as CallInstr).Func = "leaf0"; }
+        }
+        return m;
     }
     public static IrModule Make(int n) {
         IrFunction[] functions = new IrFunction[n * 2];
@@ -53,4 +85,17 @@ public static class InlineLookupFixture {
         }
         return new IrModule("inline_lookup", new string[] { "" }, 1, new IrClassDesc[0], 0, functions, functions.Length);
     }
+}
+
+int stringSize(string text) { return text.Length + text.ByteLength; }
+int firstMarker(string text) { return text.IndexOfAnyAscii("az"); }
+
+[Benchmark]
+void bench_inline_string_wrappers(Bencher b) {
+    string text = "中😀az";
+    b.iter(() => {
+        int sum = 0;
+        for (int i = 0; i < 1000; i++) { sum += stringSize(text) + firstMarker(text); }
+        GC.KeepAlive(sum);
+    });
 }

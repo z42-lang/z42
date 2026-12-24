@@ -34,6 +34,10 @@ impl StaticFields<'_> {
         self.table.register_union(field, ty)
     }
 
+    pub(crate) fn root_names(&self, target: Value, limit: usize) -> Vec<String> {
+        self.table.root_names(target, limit)
+    }
+
     /// Read a user-class static field by name. Unset fields read as `Value::Null`.
     pub fn get_named(&self, field: &str) -> Value {
         self.table.id_of(field).map_or(Value::Null, |id| self.table.get(id))

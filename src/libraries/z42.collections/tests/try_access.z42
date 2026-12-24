@@ -1,0 +1,71 @@
+namespace Z42CollectionsTryAccessTests;
+
+using Std.Collections;
+using Std.Harness;
+
+[Test]
+void test_queue_wrap_and_growth_preserve_order() {
+    var q = new Queue<int>();
+    int value = 17;
+    Assert.False(q.TryPeek(ref value));
+    Assert.Equal(0, value);
+    for (int i = 0; i < 4; i++) q.Enqueue(i);
+    Assert.True(q.TryDequeue(ref value));
+    Assert.Equal(0, value);
+    q.Enqueue(4);
+    q.Enqueue(5);
+    for (int i = 1; i <= 5; i++) {
+        Assert.True(q.TryPeek(ref value));
+        Assert.Equal(i, value);
+        Assert.Equal(6 - i, q.Count());
+        Assert.True(q.TryDequeue(ref value));
+        Assert.Equal(i, value);
+    }
+    Assert.False(q.TryDequeue(ref value));
+    Assert.Equal(0, value);
+    Assert.True(q.IsEmpty());
+}
+
+[Test]
+void test_stack_null_is_an_element_and_empty_resets_output() {
+    var s = new Stack<string>();
+    s.Push("first");
+    s.Push(null);
+    string value = "old";
+    Assert.True(s.TryPeek(ref value));
+    Assert.Null(value);
+    Assert.Equal(2, s.Count());
+    Assert.True(s.TryPop(ref value));
+    Assert.Null(value);
+    Assert.True(s.TryPop(ref value));
+    Assert.Equal("first", value);
+    Assert.False(s.TryPop(ref value));
+    Assert.Null(value);
+    value = "old";
+    Assert.False(s.TryPeek(ref value));
+    Assert.Null(value);
+}
+
+[Test]
+void test_priority_queue_duplicates_and_clear() {
+    var q = new PriorityQueue<int>();
+    q.Enqueue(5);
+    q.Enqueue(0);
+    q.Enqueue(-1);
+    q.Enqueue(-1);
+    int value = 99;
+    foreach (int expected in new int[] { -1, -1, 0, 5 }) {
+        Assert.True(q.TryPeek(ref value));
+        Assert.Equal(expected, value);
+        Assert.True(q.TryDequeue(ref value));
+        Assert.Equal(expected, value);
+    }
+    Assert.False(q.TryDequeue(ref value));
+    Assert.Equal(0, value);
+    q.Enqueue(7);
+    q.Clear();
+    value = 12;
+    Assert.False(q.TryPeek(ref value));
+    Assert.Equal(0, value);
+    Assert.Equal(0, q.Count());
+}

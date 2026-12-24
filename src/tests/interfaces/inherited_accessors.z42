@@ -1,0 +1,34 @@
+interface ITable<T> {
+    T Current { get; set; }
+    T this[int row, int column] { get; set; }
+}
+
+interface IView<U> : ITable<U> {}
+interface INames : IView<string> {}
+
+class Names : INames {
+    public string Current { get; set; }
+    public string this[int row, int column] {
+        get { return this.Current + row.ToString() + column.ToString(); }
+        set { this.Current = row.ToString() + column.ToString() + value; }
+    }
+}
+
+int Next(ref int calls) { return ++calls; }
+
+void Main() {
+    var names = new Names();
+    INames view = names;
+    view.Current = "start";
+    Assert.Equal("start", names.Current);
+    int calls = 0;
+    view[Next(ref calls), Next(ref calls)] = Next(ref calls).ToString();
+    Assert.Equal(3, calls);
+    Assert.Equal("123", names.Current);
+    string result = view[4, 5];
+    Assert.Equal("12345", result);
+
+    names[6, 7] = "end";
+    Assert.Equal("67end", view.Current);
+    Assert.Equal("67end89", names[8, 9]);
+}

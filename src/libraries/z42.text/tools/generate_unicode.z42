@@ -1,0 +1,254 @@
+// 从 Unicode 17.0.0 的 UCD 生成 Std.Text 的查找表。命令和输入文件见包 README。
+using Std.Collections;
+using Std.IO;
+using Std.Text;
+
+int ParseCode(string s) {
+    int result = 0;
+    foreach (char c in s) {
+        int digit = "0123456789ABCDEF".IndexOf(c);
+        if (digit < 0) throw new FormatException(s);
+        result = result * 16 + digit;
+    }
+    if (s.Length == 0 || result > 0x10FFFF) throw new FormatException(s);
+    return result;
+}
+
+string Hex(int value, int width) {
+    char[] digits = new char[width];
+    for (int i = width - 1; i >= 0; i--) {
+        digits[i] = "0123456789ABCDEF".CharAt(value & 15);
+        value = value >> 4;
+    }
+    if (value != 0) throw new FormatException("field overflow");
+    return string.FromChars(digits);
+}
+
+// 顺序与 UnicodeCategory 对应。无记录的码位按 Cn 处理。
+int Category(string name) {
+    string tags = "LuLlLtLmLoMnMcMeNdNlNoZsZlZpCcCfCsCoPcPdPsPePiPfPoSmScSkSoCn";
+    int pos = tags.IndexOf(name);
+    if (pos < 0 || pos % 2 != 0 || name.Length != 2) throw new FormatException(name);
+    return pos / 2;
+}
+
+string[] Fields(string line) {
+    int comment = line.IndexOf('#');
+    string data = (comment < 0 ? line : line.Substring(0, comment)).Trim();
+    if (data == "") return null;
+    var parts = data.Split(";");
+    for (int i = 0; i < parts.Length; i++) parts[i] = parts[i].Trim();
+    return parts;
+}
+
+string[] Lines(string dir, string file) {
+    var lines = File.ReadAllLines(Path.Join(dir, file + ".txt"));
+    if (file == "emoji/emoji-data") {
+        if (lines[7] != "# Version: 17.0") throw new FormatException("version: " + file);
+    } else if (!lines[0].Contains(Path.GetFileName(file) + "-17.0.0.txt")) {
+        throw new FormatException("version: " + file);
+    }
+    return lines;
+}
+
+void ReadCharacters(string dir, int[] props, string[] upper, string[] lower) {
+    var rows = File.ReadLines(Path.Join(dir, "UnicodeData.txt"));
+    int first = -1;
+    foreach (var line in rows) {
+        var f = line.Split(";");
+        int cp = ParseCode(f[0]);
+        if (f[1].EndsWith(", First>")) {
+            first = cp;
+            continue;
+        }
+        if (f[1].EndsWith(", Last>") != (first >= 0)) throw new FormatException(line);
+        int kind = Category(f[2]);
+        for (int i = first < 0 ? cp : first; i <= cp; i++) props[i] = kind;
+        first = -1;
+        if (f[12] != "") upper[cp] = f[12];
+        if (f[13] != "") lower[cp] = f[13];
+    }
+    if (first >= 0) throw new FormatException("unclosed range");
+}
+
+void ReadProperties(string dir, int[] props) {
+    foreach (var line in Lines(dir, "DerivedCoreProperties")) {
+        var f = Fields(line);
+        if (f == null || (f[1] != "Cased" && f[1] != "Case_Ignorable")) continue;
+        int flag = f[1] == "Cased" ? 32 : 64;
+        Mark(props, f[0], flag);
+    }
+}
+
+void ReadMappings(string dir, string[] upper, string[] lower, string[] fold) {
+    foreach (var line in Lines(dir, "SpecialCasing")) {
+        var f = Fields(line);
+        if (f == null) continue;
+        // 词尾 Σ 由 Unicode.ToLower 根据原始上下文处理。带语言条件的映射不属于默认规则。
+        if (f[4] != "") {
+            if (f[4] != "Final_Sigma" && !f[4].StartsWith("lt") && !f[4].StartsWith("tr")
+                && !f[4].StartsWith("az")) throw new FormatException(line);
+            continue;
+        }
+        int cp = ParseCode(f[0]);
+        lower[cp] = f[1];
+        upper[cp] = f[3];
+    }
+    foreach (var line in Lines(dir, "CaseFolding")) {
+        var f = Fields(line);
+        if (f != null && (f[1] == "C" || f[1] == "F")) fold[ParseCode(f[0])] = f[2];
+    }
+}
+
+// 每行存放 16 条定宽十六进制记录，避免在运行时解析整个数据库。
+class Table {
+    private StringBuilder _lines = new StringBuilder();
+    private int _count = 0;
+
+    /// 追加一条定宽记录。
+    public void Add(string record) {
+        if (this._count % 16 == 0) this._lines.Append("        \"");
+        this._lines.Append(record);
+        this._count++;
+        if (this._count % 16 == 0) this._lines.Append("\",\n");
+    }
+
+    /// 结束当前表并将字段定义写入源文件缓冲区。
+    public void Emit(StringBuilder output, string name) {
+        if (this._count % 16 != 0) this._lines.Append("\",\n");
+        output.Append("    internal static string[] " + name + " = new string[] {\n");
+        output.Append(this._lines.ToString());
+        output.Append("    };\n");
+    }
+
+    /// 返回已追加的记录数，用作扩展表的下一条索引。
+    public int Count() { return this._count; }
+}
+
+void EmitProperties(StringBuilder output, string name, int[] props) {
+    var data = new Table();
+    for (int cp = 0; cp < props.Length; cp++) {
+        if (cp == 0 || props[cp] != props[cp - 1]) data.Add(Hex(cp, 6) + Hex(props[cp], 2));
+    }
+    data.Emit(output, name);
+}
+
+void EmitMapping(StringBuilder output, string name, string[] mappings, Table extra) {
+    var data = new Table();
+    for (int cp = 0; cp < mappings.Length; cp++) {
+        if (mappings[cp] == null) continue;
+        var values = mappings[cp].Split(" ");
+        int result = ParseCode(values[0]);
+        if (values.Length > 1) {
+            if (values.Length > 3) throw new FormatException(mappings[cp]);
+            result = 0x110000 + extra.Count();
+            string last = values.Length == 3 ? Hex(ParseCode(values[2]), 6) : "000000";
+            extra.Add(Hex(ParseCode(values[0]), 6) + Hex(ParseCode(values[1]), 6) + last);
+        }
+        if (result != cp) data.Add(Hex(cp, 6) + Hex(result, 6));
+    }
+    data.Emit(output, name);
+}
+
+void Mark(int[] flags, string range, int bits) {
+    var ends = range.Split("..");
+    int last = ParseCode(ends[ends.Length - 1]);
+    for (int cp = ParseCode(ends[0]); cp <= last; cp++) flags[cp] = flags[cp] | bits;
+}
+
+void EmitNormalization(string dir, StringBuilder output) {
+    int[] excluded = new int[0x110000];
+    foreach (var line in Lines(dir, "DerivedNormalizationProps")) {
+        var f = Fields(line);
+        if (f != null && f[1] == "Full_Composition_Exclusion") Mark(excluded, f[0], 1);
+    }
+    int[] classes = new int[0x110000];
+    var decomp = new Table();
+    var pairs = new List<string>();
+    foreach (var line in File.ReadLines(Path.Join(dir, "UnicodeData.txt"))) {
+        var f = line.Split(";");
+        int cp = ParseCode(f[0]);
+        classes[cp] = int.Parse(f[3]);
+        // 带标签的是兼容分解。韩文音节的规则分解由运行时计算。
+        if (f[5] == "" || f[5].StartsWith("<")) continue;
+        var seq = f[5].Split(" ");
+        if (seq.Length > 2) throw new FormatException(line);
+        string first = Hex(ParseCode(seq[0]), 6);
+        string second = seq.Length == 2 ? Hex(ParseCode(seq[1]), 6) : "000000";
+        if (seq.Length == 2 && second == "000000") throw new FormatException(line);
+        decomp.Add(Hex(cp, 6) + first + second);
+        if (seq.Length == 2 && excluded[cp] == 0) pairs.Add(first + second + Hex(cp, 6));
+    }
+    // 定宽十六进制串的字典序就是 (starter, second) 的数值序。
+    pairs.Sort();
+    var compose = new Table();
+    foreach (var pair in pairs) compose.Add(pair);
+    EmitProperties(output, "CombiningClass", classes);
+    decomp.Emit(output, "Decomposition");
+    compose.Emit(output, "Composition");
+}
+
+int GraphemeClass(string name) {
+    string[] tags = ["Other", "CR", "LF", "Control", "Extend", "ZWJ", "Regional_Indicator",
+                     "Prepend", "SpacingMark", "L", "V", "T", "LV", "LVT"];
+    for (int i = 0; i < tags.Length; i++) {
+        if (tags[i] == name) return i;
+    }
+    throw new FormatException(name);
+}
+
+void EmitGraphemes(string dir, StringBuilder output) {
+    int[] flags = new int[0x110000];
+    foreach (var line in Lines(dir, "auxiliary/GraphemeBreakProperty")) {
+        var f = Fields(line);
+        if (f != null) Mark(flags, f[0], GraphemeClass(f[1]));
+    }
+    foreach (var line in Lines(dir, "emoji/emoji-data")) {
+        var f = Fields(line);
+        if (f != null && f[1] == "Extended_Pictographic") Mark(flags, f[0], 16);
+    }
+    foreach (var line in Lines(dir, "DerivedCoreProperties")) {
+        var f = Fields(line);
+        if (f == null || f[1] != "InCB") continue;
+        if (f[2] == "Consonant") Mark(flags, f[0], 32);
+        else if (f[2] == "Extend") Mark(flags, f[0], 64);
+        else if (f[2] == "Linker") Mark(flags, f[0], 96);
+        else throw new FormatException(line);
+    }
+    EmitProperties(output, "Grapheme", flags);
+}
+
+void Main() {
+    string[] args = Environment.GetCommandLineArgs();
+    if (args.Length != 2) throw new ArgumentException("expected UCD directory and output directory");
+    string dir = args[0];
+    if (!File.ReadAllText(Path.Join(dir, "ReadMe.txt")).Contains("Version 17.0.0")) {
+        throw new FormatException("expected Unicode 17.0.0");
+    }
+    int[] props = new int[0x110000];
+    for (int i = 0; i < props.Length; i++) props[i] = 29;
+    string[] upper = new string[props.Length];
+    string[] lower = new string[props.Length];
+    string[] fold = new string[props.Length];
+    ReadCharacters(dir, props, upper, lower);
+    ReadProperties(dir, props);
+    ReadMappings(dir, upper, lower, fold);
+    var output = new StringBuilder();
+    output.Append("// Generated by tools/generate_unicode.z42 from Unicode 17.0.0. See LICENSE-UNICODE.txt.\n");
+    output.Append("namespace Std.Text;\n\ninternal static class UnicodeData {\n");
+    var extra = new Table();
+    EmitProperties(output, "Properties", props);
+    EmitMapping(output, "Upper", upper, extra);
+    EmitMapping(output, "Lower", lower, extra);
+    EmitMapping(output, "Fold", fold, extra);
+    extra.Emit(output, "Expansions");
+    output.Append("}\n");
+    var sequences = new StringBuilder();
+    sequences.Append("// Generated by tools/generate_unicode.z42 from Unicode 17.0.0. See LICENSE-UNICODE.txt.\n");
+    sequences.Append("namespace Std.Text;\n\ninternal static class UnicodeSequenceData {\n");
+    EmitNormalization(dir, sequences);
+    EmitGraphemes(dir, sequences);
+    sequences.Append("}\n");
+    File.WriteAllText(Path.Join(args[1], "UnicodeData.z42"), output.ToString());
+    File.WriteAllText(Path.Join(args[1], "UnicodeSequenceData.z42"), sequences.ToString());
+}

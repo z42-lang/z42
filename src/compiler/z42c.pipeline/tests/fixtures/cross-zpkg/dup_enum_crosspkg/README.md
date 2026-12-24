@@ -9,7 +9,7 @@
   1、一边是 0，编译期若无诊断则零提示。
 - **单测覆盖不到真实那条路**：`ExportedTypeExtractor.Extract` 从不抽取源码里的 enum
   （硬编码 `BuiltinTypeDefs._builtinEnums()`），真实跨包 enum 由 `TsigReconcile` 从 zbc TYPE 段
-  重建。单测里只能手工构造 `ExportedEnumZ`（见 `crosspkg_duplicate_tests.z42`），
+  重建。单测里只能手工构造 `ExportedEnum`（见 `crosspkg_duplicate_tests.z42`），
   **TSIG 这条路只有本 fixture 守着**。
 
 ## 实现要点

@@ -1,0 +1,145 @@
+namespace Z42.Package;
+using Z42.IR;
+
+public static partial class TsigReconcile {
+    private static ExportedModule _rebuildModule(ZpkgModuleTypes mt, ZpkgModuleSigs ms,
+                                                  LazyReconWorld world,
+                                                  ExportedFunc[] pkgFuncs, int pkgFuncCount) {
+        string ns = mt.Namespace;
+        // classes / interfaces / enums / delegates 拆分
+        ExportedClass[] classes = new ExportedClass[8]; int cc = 0;
+        // 接口重建（fix-crosspkg-interface-impl，zbc 1.28）：TYPE 接口条目携方法签名块 →
+        // 恢复 ExportedInterface（名+方法）。此前跳过（em.Interfaces 恒空）致跨包
+        // `class X : IFace@其他包` 被当基类、is/as/接口派发全失配。
+        ExportedInterface[] ifaces = new ExportedInterface[4]; int ific = 0;
+        // 本地 enum：从 TYPE 段的 enum 成员（add-enum-type-metadata，zbc 1.22）重建 ExportedEnum，
+        // 使跨包 `using` 能 resolve 用户 enum 类型（add-repl-decls-multiline：REPL 声明累积；亦修
+        // 一般跨包 enum 导入——此前恒被排除、只留内建 GCHandleType）。无格式 bump（数据已在 zbc）。
+        ExportedEnum[] enums = new ExportedEnum[4]; int ec = 0;
+        ExportedDelegate[] dels = new ExportedDelegate[2]; int dc = 0;
+        int i = 0;
+        while (i < mt.ClassCount) {
+            IrClassDesc cd = mt.Classes[i];
+            // delegate（bit6）：签名在合成的 `<FQ>.Invoke` 桩上（槽 0 是 this）。此前整条跳过（「消费面无」）⇒
+            // 依赖包导出的 delegate 在消费方源码里写不出来（`IntOp f = …` 报 E0443）。无格式变化：数据本就在 zbc。
+            if ((cd.Flags & 64) != 0) {
+                IrFunction inv = TsigReconcile._findFunc(ms, cd.Name + ".Invoke");
+                if (inv != null) {
+                    ExportedParam[] dps = TsigReconcile._params(inv, true);
+                    string dbare = TsigReconcile._bare(cd.Name, ns);
+                    int plus = dbare.LastIndexOf('+');
+                    string[] dtp = cd.TypeParams != null ? cd.TypeParams : new string[0];
+                    if (dc == dels.Length) { ExportedDelegate[] b = new ExportedDelegate[dels.Length * 2]; int k = 0; while (k < dc) { b[k] = dels[k]; k = k + 1; } dels = b; }
+                    dels[dc] = new ExportedDelegate(dbare, inv.RetType, dps, dps.Length, dtp, cd.TypeParamCount,
+                                                     plus > 0, plus > 0 ? dbare.Substring(0, plus) : "");
+                    dels[dc].Visibility = TsigReconcile._visStr(cd.Visibility);   // access-top-scope：跨包可见性还原
+                    dels[dc].IsAsync = IrAsync.Has(inv.Attrs, inv.AttrCount, IrAsync.Sentinel) || IrAsync.Has(cd.Attrs, cd.AttrCount, IrAsync.Sentinel);
+                    dels[dc].RetIsAsyncDelegate = IrAsync.Has(inv.Attrs, inv.AttrCount, IrAsync.DelegateSentinel);
+                    dc = dc + 1;
+                }
+                i = i + 1;
+                continue;
+            }
+            if ((cd.Flags & 32) != 0) {                          // enum：TYPE 成员块 → ExportedEnum
+                ExportedEnumMember[] mems = new ExportedEnumMember[cd.EnumMemberCount];
+                int em = 0;
+                while (em < cd.EnumMemberCount) { mems[em] = new ExportedEnumMember(cd.EnumMemberNames[em], cd.EnumMemberValues[em]); em = em + 1; }
+                if (ec == enums.Length) { ExportedEnum[] b = new ExportedEnum[enums.Length * 2]; int k = 0; while (k < ec) { b[k] = enums[k]; k = k + 1; } enums = b; }
+                enums[ec] = new ExportedEnum(TsigReconcile._bare(cd.Name, ns), mems, cd.EnumMemberCount);
+                enums[ec].Visibility = TsigReconcile._visStr(cd.Visibility);   // access-top-scope：跨包可见性还原
+                ec = ec + 1;
+                i = i + 1;
+                continue;
+            }
+            if ((cd.Flags & 16) != 0) {                          // 接口：TYPE 方法块 → ExportedInterface
+                if (ific == ifaces.Length) { ExportedInterface[] b = new ExportedInterface[ifaces.Length * 2]; int k = 0; while (k < ific) { b[k] = ifaces[k]; k = k + 1; } ifaces = b; }
+                ifaces[ific] = TsigReconcile._rebuildInterface(cd, ns);
+                ific = ific + 1;
+                i = i + 1;
+                continue;
+            }
+            if (cc == classes.Length) { ExportedClass[] b = new ExportedClass[classes.Length * 2]; int k = 0; while (k < cc) { b[k] = classes[k]; k = k + 1; } classes = b; }
+            classes[cc] = TsigReconcile._rebuildClass(cd, ns, world);
+            cc = cc + 1;
+            i = i + 1;
+        }
+        // enums：本地 enum（上面重建）→ 导出，使跨包 `using` resolve 用户 enum 类型。
+        return new ExportedModule(ns, classes, cc,
+                                   ifaces, ific,
+                                   enums, ec,
+                                   pkgFuncs, pkgFuncCount,
+                                   dels, dc);
+    }
+
+    // 本模块 SIGS 里名为 name 的函数；没有返回 null（只给 delegate 的 Invoke 桩用，量极少，线性找即可）。
+    private static IrFunction _findFunc(ZpkgModuleSigs ms, string name) {
+        if (ms == null) { return null; }
+        int i = 0;
+        while (i < ms.FuncCount) { if (ms.Functions[i].Name == name) { return ms.Functions[i]; } i = i + 1; }
+        return null;
+    }
+
+    // 接口重建（fix-crosspkg-interface-impl）：TYPE 接口条目的方法签名块（zbc 1.28）→
+    // ExportedInterface（bare 名 + ExportedMethod[]）。参数名合成 p0/p1…（TSIG 消费只按位）。
+    private static ExportedInterface _rebuildInterface(IrClassDesc cd, string ns) {
+        string bare = TsigReconcile._bare(cd.Name, ns);
+        ExportedMethod[] methods = new ExportedMethod[cd.IfaceMethodCount];
+        int ipbase = 0;
+        int mi = 0;
+        while (mi < cd.IfaceMethodCount) {
+            int ipc = cd.IfaceMethodParamCounts[mi];
+            ExportedParam[] ps = new ExportedParam[ipc];
+            int pi = 0;
+            while (pi < ipc) {
+                ps[pi] = new ExportedParam("p" + pi.ToString(), cd.IfaceMethodParamTypes[ipbase + pi]);
+                // carry-iface-null-marks：形参的 `?`。接口方法块本身没有 attr 槽 ⇒ 标记住在
+                // **类级** attr-ref 块里，按 (方法下标, 形参下标) 寻址（见 `IrIfaceNullable`）。
+                ps[pi].IsNullable = IrIfaceNullable.Has(cd.Attrs, cd.AttrCount, mi, pi.ToString());
+                ps[pi].IsRef = IrIfaceRef.Has(cd.Attrs, cd.AttrCount, IrIfaceRef.ParamSentinel, IrIfaceRef.ParamSlot(mi, pi));
+                ps[pi].IsAsyncDelegate = IrAsync.HasPayload(cd.Attrs, cd.AttrCount, IrAsync.IfaceDelegateSentinel, IrAsync.EncodeSlot(mi, pi.ToString()));
+                pi = pi + 1;
+            }
+            // fix-imported-iface-static-fidelity（zbc 1.41）：static 位取自 wire（此前硬编码 false）。
+            // virtual 派生：static 接口成员经类型参数见证派发、非 vtable 虚方法 → !isStat；abstract 恒 true（接口方法无 body）。
+            bool isStat = cd.IfaceMethodStatic[mi] != 0;
+            methods[mi] = new ExportedMethod(cd.IfaceMethodNames[mi], cd.IfaceMethodRets[mi], "public",
+                                              isStat, !isStat, true, ipc, ps, ipc);
+            // carry-iface-null-marks：返回位的 `?`（同 `ExportedMethod.RetIsNullable` 在类那半
+            // 由 `$RetNullable` 填的位——消费侧 `ImportedSymbolLoader._fillParamMeta` 是同一个漏斗）。
+            methods[mi].RetIsNullable = IrIfaceNullable.Has(cd.Attrs, cd.AttrCount, mi, IrIfaceNullable.RetSlot);
+            methods[mi].RefInfoKnown = IrIfaceRef.Has(cd.Attrs, cd.AttrCount, IrIfaceRef.SignatureSentinel, mi.ToString());
+            methods[mi].IsAsync = IrAsync.HasPayload(cd.Attrs, cd.AttrCount, IrAsync.IfaceSentinel, mi.ToString());
+            methods[mi].IsPassthroughAsync = IrAsync.HasPayload(cd.Attrs, cd.AttrCount, IrAsync.IfacePassthroughSentinel, mi.ToString());
+            methods[mi].RetIsAsyncDelegate = IrAsync.HasPayload(cd.Attrs, cd.AttrCount, IrAsync.IfaceDelegateSentinel, IrAsync.EncodeSlot(mi, IrAsync.RetSlot));
+            methods[mi].IsNoSuspend = IrAsync.HasPayload(cd.Attrs, cd.AttrCount, IrAsync.IfaceNoSuspendSentinel, mi.ToString());
+            methods[mi].UnionTypes = IrUnionSignature.InterfaceTypes(cd.Attrs, cd.AttrCount, mi);
+            IrIfaceMethodGenerics.Restore(cd.Attrs, cd.AttrCount, mi, methods[mi]);
+            ipbase = ipbase + ipc;
+            mi = mi + 1;
+        }
+        ExportedInterface eiz = new ExportedInterface(bare, methods, cd.IfaceMethodCount,
+                                      cd.TypeParams, cd.TypeParamCount);
+        eiz.TypeParamConstraints = cd.TypeParamConstraints;
+        eiz.VarianceDirections = IrIfaceVariance.Read(cd.Attrs, cd.AttrCount, cd.TypeParamCount);
+        eiz.Visibility = TsigReconcile._visStr(cd.Visibility);   // complete-class-access-control ④：接口可见性字节 → 字符串（跨包 internal 接口引用强制）
+        // 关联类型名单（zbc 1.42，assoc-type-crosspkg）：接口记录的 TYPE assoc 块 = 声明的 `type Item;` 名列表
+        // （type 恒 ""）→ ExportedInterface.AssocTypeNames，供 ImportedSymbolLoader.AddAssocType 恢复。
+        if (cd.AssocCount > 0) {
+            string[] atn = new string[cd.AssocCount];
+            int an = 0;
+            while (an < cd.AssocCount) { atn[an] = cd.AssocNames[an]; an = an + 1; }
+            eiz.AssocTypeNames = atn; eiz.AssocTypeCount = cd.AssocCount;
+        }
+        // 父接口名单（fix-crosspkg-iface-basenames）：TYPE 记录的 Interfaces 块对**接口**装的就是它的
+        // 父接口（`ClassDescBuilder._interfaceDesc` 写入，已展开成传递闭包）。此前没人搬，导入侧因此
+        // 恢复不出接口继承关系 ⇒ 跨包接口上调继承来的成员一律 E0401。数据早在 zbc 里 ⇒ 无格式 bump。
+        // FQ 名原样搬运（消费侧自己剥短名，见 ExportedInterface.BaseNames 抬头）。
+        if (cd.InterfaceCount > 0) {
+            string[] bns = new string[cd.InterfaceCount];
+            int bn = 0;
+            while (bn < cd.InterfaceCount) { bns[bn] = cd.Interfaces[bn]; bn = bn + 1; }
+            eiz.BaseNames = bns; eiz.BaseCount = cd.InterfaceCount;
+        }
+        return eiz;
+    }
+}

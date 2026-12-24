@@ -165,6 +165,27 @@ fn local(target: &VCallTarget<'_>) -> (*const Function, Option<usize>) {
     }
 }
 
+#[test]
+fn private_vcall_uses_only_the_receivers_assembly_and_leaves_host_pic_empty() {
+    let ctx = VmContext::with_module(module("Host", vec![method("Demo.Entry.Run$0", 1)]));
+    let mut private = module("Plugin", vec![method("Demo.Entry.Run$0", 7)]);
+    let receiver = object(&ctx, "Demo.Entry", "Run", "Demo.Entry.Run$0");
+    let Value::Object(obj) = receiver else { unreachable!() };
+    private.type_registry.insert("Demo.Entry".into(), obj.clone_type_desc());
+    private.prepare_private_statics(crate::object::identity::AssemblyId(1));
+    let ic = VCallIc::default();
+    let r = resolve_frame_vcall(&ctx, &private, &receiver, "Run", 0, Some(&ic), &[], None).unwrap();
+    assert_eq!(local(&r.target), (&private.functions[0] as *const Function, Some(0)));
+    assert_eq!(vcall_ic_hit(Some(&ic), &receiver), None);
+
+    use crate::metadata::private_dispatch::instance_target;
+    assert!(instance_target(&private, obj.type_desc(), "Run", 1).is_err());
+    assert!(instance_target(&private, obj.type_desc(), "Missing", 0).is_err());
+    let foreign = object(&ctx, "Demo.Entry", "Run", "Demo.Entry.Run$0");
+    let Value::Object(other) = foreign else { unreachable!() };
+    assert!(instance_target(&private, other.type_desc(), "Run", 0).is_err());
+}
+
 /// Resolution hands back the lazily loaded callee with its `FnId` and installs that id
 /// in the PIC; the hit reads the same function back through the `FuncTable`.
 #[test]
@@ -354,6 +375,58 @@ fn iface_slot_key_dispatches_through_the_alias() {
     assert_eq!(target_name(&r), "Demo.W.Get$1$string");
     let r = resolve_vcall(&ctx, &entry, &obj, "Demo.IFoo<string>#Get", 1, None).unwrap();
     assert_eq!(target_name(&r), "Demo.W.Get$1$string", "falls back to the erased slot key");
+}
+
+#[test]
+fn private_interface_requires_an_exact_slot_and_never_populates_the_host_pic() {
+    let ctx = VmContext::with_module(w_module());
+    let mut private = w_module();
+    let key = "Demo.IFoo<string>#Get";
+    let receiver = w_object(&ctx, &[("Demo.IFoo#Get", 0), (key, 1)]);
+    let Value::Object(obj) = receiver else { unreachable!() };
+    private.type_registry.insert("Demo.W".into(), obj.clone_type_desc());
+    private.prepare_private_statics(crate::object::identity::AssemblyId(1));
+    let ic = VCallIc::default();
+    let resolved = resolve_frame_vcall(&ctx, &private, &receiver, key, 1, Some(&ic), &[], None).unwrap();
+    assert_eq!(local(&resolved.target), (&private.functions[1] as *const Function, Some(1)));
+    assert_eq!(vcall_ic_hit(Some(&ic), &receiver), None);
+    for missing in ["Demo.IFoo<int>#Get", "Demo.IPlain#Get"] {
+        assert!(crate::metadata::private_dispatch::instance_target(&private, obj.type_desc(), missing, 1).is_err());
+    }
+}
+
+#[test]
+fn private_interface_body_checks_the_local_contract_before_execution() {
+    use crate::zpkg::ir::{CLASS_FLAG_INTERFACE, IfaceMethodSig, VCallInsn};
+    let ctx = VmContext::with_module(w_module());
+    let Value::Object(obj) = w_object(&ctx, &[]) else { unreachable!() };
+    let mut contract = obj.clone_type_desc();
+    let td = Arc::make_mut(&mut contract);
+    td.name = "Demo.IFoo".into();
+    td.class_flags = CLASS_FLAG_INTERFACE;
+    let cold = td.cold_mut();
+    cold.type_params = vec!["T".into()].into();
+    cold.iface_methods = vec![IfaceMethodSig {
+        name: "Get".into(), ret_type: "int".into(), param_types: vec!["T".into()].into(), is_static: false,
+    }].into();
+    for (key, argc, valid) in [
+        ("Demo.IFoo<string>#Get", 1, true),
+        ("Demo.IFoo<Worker>#Get", 1, true),
+        ("Demo.IFoo#Get", 1, false),
+        ("Demo.IFoo<@$mta:0>#Get", 1, false),
+        ("Demo.IFoo<string>#Get", 0, false),
+        ("Demo.IFoo<string>#Unknown", 1, false),
+        ("External.IFoo<string>#Get", 1, false),
+    ] {
+        let mut body = method("Demo.W.Call", 0);
+        body.blocks[0].instructions.push(Instruction::VCall(Box::new(VCallInsn {
+            dst: 1, obj: 0, method: key.into(), args: vec![2; argc].into(), method_type_args: Box::new([]),
+        })));
+        let mut private = module("Plugin", vec![body]);
+        private.type_registry.insert(contract.name.clone(), contract.clone());
+        private.prepare_private_statics(crate::object::identity::AssemblyId(1));
+        assert_eq!(crate::metadata::private_dispatch::check_body(&private, 0).is_ok(), valid, "{key}");
+    }
 }
 
 /// A receiver type without a slot table (compiled before slots existed) still dispatches by
@@ -640,4 +713,104 @@ fn erased_interface_slots_follow_the_published_definition() {
     assert_eq!(resolve_iface_slot(&ctx, &caller, &closed, "Demo.I#Get", true).as_deref(), Some("Current"));
     let own = object(&ctx, "Demo.Box<int>", "Demo.I#Get", "Demo.Box.Local");
     assert_eq!(resolve_iface_slot(&ctx, &caller, &own, "Demo.I#Get", true).as_deref(), Some("Demo.I#Get"));
+}
+
+#[cfg(feature = "interp")]
+#[test]
+fn imported_receiver_uses_the_bound_virtual_slot_without_caching_a_host_id() {
+    use crate::metadata::private_imports::SharedTarget;
+    let ctx = VmContext::with_module(module("Host", vec![method("Demo.Entry.Run$0", 1)]));
+    ctx.loader().install_lazy_loader(None, 0);
+    let receiver = object(&ctx, "Demo.Entry", "Run", "Demo.Entry.Run$0");
+    let Value::Object(obj) = receiver else { unreachable!() };
+    let mut run = method("Demo.Entry.Run$0", 7);
+    run.param_types = Box::new(["Demo.Entry".into()]);
+    let mut dep = module("Library", vec![run]);
+    dep.type_registry.insert("Demo.Entry".into(), obj.clone_type_desc());
+    let assembly = ctx.loader().load_reflection_fixture(dep);
+    let target = SharedTarget { assembly, module: ctx.loader().assembly_module(assembly).unwrap() };
+    let mut caller = module("Caller", vec![]);
+    caller.prepare_private_statics(crate::object::identity::AssemblyId(23));
+    let imports = &mut caller.private.as_mut().unwrap().imports;
+    imports.bind("lib.zpkg".into(), target, Value::Null);
+    imports.fixture_symbol("lib.zpkg", "Demo.Entry");
+    let ic = VCallIc::default();
+    let mut regs = [receiver, Value::Null];
+    for _ in 0..2 {
+        assert!(test_vcall(&ctx, &caller, &mut regs, &[], 1, 0, "Run", &[], Some(&ic), &[]).unwrap().is_none());
+        assert!(matches!(regs[1], Value::I64(7)));
+        assert_eq!(vcall_ic_hit(Some(&ic), &receiver), None);
+    }
+}
+
+#[test]
+fn private_inheritance_rejects_missing_cyclic_and_unrelated_declarations() {
+    use crate::metadata::private_dispatch::{constructible, instance_target};
+    let ctx = VmContext::new();
+    let Value::Object(obj) = object(&ctx, "Demo.Leaf", "Run", "Demo.Other.Run") else { unreachable!() };
+    let mut leaf = obj.type_desc().clone();
+    leaf.base_name = Some("Demo.Base".into());
+    let mut dep = module("Library", vec![method("Demo.Other.Run", 7)]);
+    let leaf = Arc::new(leaf);
+    dep.type_registry.insert(leaf.name.clone(), leaf.clone());
+    assert!(!constructible(&dep, &leaf));
+    let mut base = (*leaf).clone();
+    base.name = "Demo.Base".into();
+    base.base_name = Some(leaf.name.clone());
+    dep.type_registry.insert(base.name.clone(), Arc::new(base.clone()));
+    assert!(!constructible(&dep, &leaf));
+    base.base_name = Some("Std.Object".into());
+    dep.type_registry.insert(base.name.clone(), Arc::new(base.clone()));
+    assert!(constructible(&dep, &leaf));
+    assert!(!constructible(&dep, &(*leaf).clone()));
+    base.name = "Demo.Other".into();
+    dep.type_registry.insert(base.name.clone(), Arc::new(base));
+    dep.prepare_private_statics(crate::object::identity::AssemblyId(23));
+    assert!(instance_target(&dep, &leaf, "Run", 0).unwrap_err().contains("Invalid private method owner"));
+}
+
+#[test]
+fn shared_slots_require_a_declared_member_and_compatible_override() {
+    use crate::metadata::private_imports::SharedTarget;
+    use crate::object::identity::AssemblyId;
+    use crate::zpkg::ir::{METHOD_FLAG_SEALED, METHOD_FLAG_VIRTUAL};
+    let ctx = VmContext::new();
+    let Value::Object(base) = object(&ctx, "Base", "Run", "Base.Run") else { unreachable!() };
+    let Value::Object(child) = object(&ctx, "Child", "Run", "Child.Run") else { unreachable!() };
+    let mut td = child.type_desc().clone();
+    td.base_name = Some("Base".into());
+    td.vtable_index.insert("Extra".into(), 1);
+    td.vtable.push(("Extra".into(), "Child.Extra".into()));
+    let td = Arc::new(td);
+    for (flags, child_flags, ret, expected) in [
+        (0, 0, "int", Some("Base.Run")),
+        (METHOD_FLAG_VIRTUAL, 0, "int", Some("Base.Run")),
+        (METHOD_FLAG_VIRTUAL, METHOD_FLAG_VIRTUAL, "int", Some("Child.Run")),
+        (METHOD_FLAG_VIRTUAL, METHOD_FLAG_VIRTUAL, "string", None),
+        (METHOD_FLAG_VIRTUAL | METHOD_FLAG_SEALED, METHOD_FLAG_VIRTUAL, "int", None),
+    ] {
+        let mut declared = method("Base.Run", 1);
+        declared.param_types = Box::new(["Base".into()]);
+        declared.method_flags = flags;
+        let mut implementation = method("Child.Run", 2);
+        implementation.param_types = Box::new(["Child".into()]);
+        implementation.ret_type = ret.into();
+        implementation.method_flags = child_flags;
+        let mut library = module("Shared", vec![declared, implementation, method("Child.Extra", 3)]);
+        library.type_registry.insert("Base".into(), base.clone_type_desc());
+        library.type_registry.insert("Child".into(), td.clone());
+        let target = SharedTarget { assembly: AssemblyId(1), module: Arc::new(library) };
+        let mut caller = module("Caller", vec![]);
+        caller.prepare_private_statics(AssemblyId(2));
+        let imports = &mut caller.private.as_mut().unwrap().imports;
+        imports.bind("lib.zpkg".into(), target.clone(), Value::Null);
+        imports.fixture_symbol("lib.zpkg", "Base");
+        let bound = target.bind_virtual(&caller, &td, "Run");
+        assert_eq!(bound.as_ref().ok().map(|c| c.function().name.as_str()), expected);
+        assert!(target.bind_virtual(&caller, &td, "Extra").is_err());
+        caller.private.as_mut().unwrap().imports.fixture_symbol("lib.zpkg", "Child");
+        if child_flags == 0 {
+            assert!(target.bind_virtual(&caller, &td, "Run").unwrap_err().contains("Ambiguous"));
+        }
+    }
 }

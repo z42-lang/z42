@@ -131,3 +131,89 @@ void test_trygetvalue_wrong_kind_message_names_the_key() {
     Assert.True(msg.StartsWith("`version`: "));
     Assert.True(msg.Contains("expected string"));
 }
+
+[Test]
+void test_grown_collections_keep_distinct_access_rules() {
+    var items = TomlValue.OfArray();
+    var map = TomlValue.OfTable();
+    for (int i = 0; i < 16; i++) {
+        var v = TomlValue.OfLong((long)i);
+        items.Add(v);
+        map.Set(i.ToString(), v);
+    }
+    Assert.Equal(16, items.Count());
+    Assert.Equal(15L, items.At(15).AsLong());
+    var sentinel = items.At(3);
+    Assert.False(items.ContainsKey("3"));
+    Assert.False(items.TryGet("3", ref sentinel));
+    Assert.Equal(3L, sentinel.AsLong());
+
+    var keys = map.Keys();
+    keys[0] = "changed";
+    map.Set("0", items.At(15));
+    Assert.Equal(16, map.Count());
+    Assert.Equal("0", map.Keys()[0]);
+    Assert.Equal("15", keys[15]);
+    Assert.Equal(15L, map.Get("0").AsLong());
+}
+
+[Test]
+void test_table_growth_preserves_keys_overwrites_and_misses() {
+    var table = TomlValue.OfTable();
+    for (int i = 0; i < 257; i++) {
+        string key = "field_" + i.ToString();
+        table.Set(key, TomlValue.OfLong(i));
+        Assert.True(table.ContainsKey(key));
+        Assert.Equal(0L, table.Get("field_0").AsLong());
+    }
+    table.Set("field_0", TomlValue.OfLong(999));
+    table.Set("field_16", TomlValue.OfLong(999));
+    Assert.Equal(257, table.Count());
+    string[] keys = table.Keys();
+    int pos = 0;
+    foreach (var (key, value) in table.Entries()) {
+        Assert.Equal("field_" + pos.ToString(), key);
+        Assert.Equal(keys[pos], key);
+        long expected = pos == 0 || pos == 16 ? 999L : (long)pos;
+        Assert.Equal(expected, value.AsLong());
+        Assert.Equal(expected, table.Get(key).AsLong());
+        pos++;
+    }
+    Assert.Equal(257, pos);
+    var saved = TomlValue.OfLong(7);
+    Assert.False(table.TryGet("missing", ref saved));
+    Assert.Equal(7L, saved.AsLong());
+}
+
+[Test]
+void test_indexed_table_resolves_collisions() {
+    // 65 个不同键必有两个在 64 个槽上冲突。
+    string[] seen = new string[64];
+    var table = TomlValue.OfTable();
+    for (int i = 0; i < 65; i++) {
+        string key = "collision_" + i.ToString();
+        int slot = key.GetHashCode() & 63;
+        if (seen[slot] != null) {
+            table.Set(seen[slot], TomlValue.OfLong(1));
+            table.Set(key, TomlValue.OfLong(2));
+            for (int j = 0; j < 16; j++) { table.Set(j.ToString(), TomlValue.OfLong(0)); }
+            table.Set(key, TomlValue.OfLong(3));
+            Assert.Equal(1L, table.Get(seen[slot]).AsLong());
+            Assert.Equal(3L, table.Get(key).AsLong());
+            return;
+        }
+        seen[slot] = key;
+    }
+    Assert.True(false);
+}
+
+[Test]
+void test_duplicate_after_index_growth_is_rejected() {
+    string text = "";
+    for (int i = 0; i < 65; i++) { text += "k" + i.ToString() + " = 1\n"; }
+    Assert.Equal(65, TomlValue.Parse(text).Count());
+    bool caught = false;
+    try { TomlValue.Parse(text + "k0 = 2\n"); }
+    catch (TomlException e) { caught = true; }
+    Assert.True(caught);
+}

@@ -106,7 +106,7 @@
 4. 否则（根本无转换）→ 报 E0402 TypeMismatch
 ```
 
-> **常量例外**只覆盖**整数/char 目标**（`_constIntInRange`，复用编译器权威 `ZbcInstr._parseIntLit`）：
+> **常量例外**只覆盖**整数/char 目标**（`_constIntInRange`，复用编译器权威 `NumericLiteral.ParseInteger`）：
 > 在范围内的常量窄化**逐值可证无损**，与「隐式只允许绝对无损」一致，且令 binary-format writer
 > 里 `bytes[i] = 48;` 这类免于满屏 `(byte)`。**有损浮点无此例外**（`float f = 5;` 仍要 `(float)`）。
 > 常量**表达式**折叠（`byte b = 40 + 8;`）不在覆盖面内（当前仅字面量 / 一元负号字面量）。

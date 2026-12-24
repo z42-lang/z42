@@ -1,0 +1,8 @@
+namespace Demo.CpApp;
+
+using Demo.CpTarget;
+
+void Main() {
+    var size = Window.Size();
+    Assert.Equal(12, size.Width * size.Height);
+}

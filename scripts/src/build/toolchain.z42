@@ -22,29 +22,18 @@ int _ensureToolchainDeps(string root) {
     if (!File.Exists(Path.Join(_libsDir(root), "z42.core.zpkg"))) {
         int r = _buildStdlib(); if (r != 0) { return r; }
     }
-    if (!File.Exists(Path.Join(_selfContainedDriverDir(root), "z42c.driver.zpkg"))) {
+    if (!File.Exists(_driverZpkg(root, "release"))) {
         int r = _buildCompiler(); if (r != 0) { return r; }
     }
-    // z42.repl 不单独建：它是 z42.interactive 的私有 path 依赖，z42c build z42.interactive 时自动建闭包并
-    // colocate 进 z42i payload（programs/z42i/），不进共享 libs。
     return 0;
 }
 
-// 用**调用方给定**的 (vm, driver, libs) 编 z42b 并校验产物。
-//
-// 为什么参数化而不是让本函数自己解析：各调用点的 vm/driver/libs 来源**各不相同**——
-//   test stdlib：支持 `--toolchain` override（ovVm/ovDriver/ovLibs）
-//   test compiler：按 profile 取（_driverZpkg(root, profile)）
-//   test toolchain builder（manifest 目标夹具）：固定 release
-//   package ci：release + `_toolchainCompileLibs`
-// **能统一的只有「怎么编 + 怎么校验」，输入不能统一** —— 强行统一就会把 override / profile 语义弄丢。
-
+// 测试可指定 SDK 或 profile，构建与打包使用 release。用调用方提供的工具链编译并检查 z42b。
 int _buildZ42bWith(string root, string vm, string driverZpkg, string libs) {
-    _syncBuilderPins(root);
-    int rc = _exec(_z42cProc(vm, libs, driverZpkg).Arg("build").Arg(_z42bToml()).Arg("--release")
-        .WorkingDirectory(root));
-    if (rc != 0) { ConsoleError.WriteLine("  ✗ z42b (z42.builder.zpkg) build failed"); return rc; }
-    string zpkg = _toolchainZpkg(root, _z42bToml());
+    string builder = _z42bToml();
+    int rc = _buildToolchainProjects(root, vm, driverZpkg, libs, new string[]{ builder });
+    if (rc != 0) { return rc; }
+    string zpkg = _toolchainZpkg(root, builder);
     if (!File.Exists(zpkg)) {
         ConsoleError.WriteLine("error: z42.builder.zpkg not found at " + zpkg);
         return 1;
@@ -72,14 +61,9 @@ int _buildWorkload() {
     string root = _root();
     Stopwatch sw = _procStart("build workload (toolchain workload libs)");
     int pc = _ensureToolchainDeps(root); if (pc != 0) { return pc; }
-    string vm = _builtVm(root, "release");
-    string z42cDir = _selfContainedDriverDir(root);
-    string libs = _toolchainCompileLibs(root);
-    foreach (var toml in _workloadTomls()) {
-        _vNormal("  workload: " + toml);
-        int c = _z42cBuildToml(vm, z42cDir, libs, toml);
-        if (c != 0) { ConsoleError.WriteLine("  ✗ workload build failed: " + toml); return c; }
-    }
+    int c = _buildToolchainProjects(root, _builtVm(root, "release"), _driverZpkg(root, "release"),
+        _toolchainCompileLibs(root), _workloadTomls());
+    if (c != 0) { return c; }
     _procEnd("build workload (toolchain workload libs)", sw);
     return 0;
 }
@@ -96,16 +80,12 @@ string _ensureTestAgent(string root) {
 }
 
 // ── build toolchain ──────────────────────────────────────────────────────────
-// Publish the toolchain apphosts (launcher / z42b / z42d / z42i + z42c) → each toml's publish_dir. Auto-builds
-// workloads first (launcher depends on them). z42b compiled first since it publishes the others. Every
-// output/publish location is read from the component toml. Payload closure completeness is verified natively
-// inside `z42b publish` (`_pubVerifyPayload`). 这是 SDK 的全部编译步骤 —— `package dev-sdk` 只把这些产物组装起来。
+// 先编齐工具链程序，再用本轮的 z42b 发布各自的 apphost。z42c 已在编译器构建阶段生成。
 int _buildToolchain() {
     string root = _root();
     Stopwatch sw = _procStart("build toolchain (apphosts via publish)");
-    int wc = _buildWorkload(); if (wc != 0) { return wc; }   // + z42c/stdlib/z42vm prereq
+    int pc = _ensureToolchainDeps(root); if (pc != 0) { return pc; }
     string vm = _builtVm(root, "release");
-    string z42cDir = _selfContainedDriverDir(root);
     string libs = _toolchainCompileLibs(root);
     string rid = _detectHostRid();
     // native apphost stub (shared by every apphost; z42b publish patches a copy).
@@ -114,18 +94,14 @@ int _buildToolchain() {
     if (sc != 0) { ConsoleError.WriteLine("  ✗ apphost stub cargo build failed"); return sc; }
     string cargoOut = _cargoOutFor(root, rid, "release");
     string apphostStub = Path.Join(cargoOut, Platform.IsWindows() ? "apphost.exe" : "apphost");
-    // z42b must exist before it can publish the others.
-    string builderToml = _z42bToml();
-    int bc = _z42cBuildToml(vm, z42cDir, libs, builderToml);
-    if (bc != 0) { ConsoleError.WriteLine("  ✗ z42b build failed"); return bc; }
-    string z42bZpkg = _toolchainZpkg(root, builderToml);
-    // compile + publish each apphost → its own publish_dir (from toml).
-    foreach (var toml in _toolchainApphostTomls()) {
-        int c = _z42cBuildToml(vm, z42cDir, libs, toml);
-        if (c != 0) { ConsoleError.WriteLine("  ✗ compile failed: " + toml); return c; }
+    string[] projects = _toolchainApphostTomls();
+    int bc = _buildToolchainProjects(root, vm, _driverZpkg(root, "release"), libs, projects);
+    if (bc != 0) { return bc; }
+    string z42bZpkg = _toolchainZpkg(root, _z42bToml());
+    foreach (var toml in projects) {
         string pubDir = _desktopPublishDir(root, toml);
         _vNormal("  publish: " + toml + " → " + pubDir);
-        c = _z42bPublish(vm, z42bZpkg, libs, apphostStub, toml, rid, pubDir);
+        int c = _z42bPublish(vm, z42bZpkg, libs, apphostStub, toml, rid, pubDir);
         if (c != 0) { ConsoleError.WriteLine("  ✗ publish failed: " + toml); return c; }
     }
     string z42cToml = _z42cDriverToml();

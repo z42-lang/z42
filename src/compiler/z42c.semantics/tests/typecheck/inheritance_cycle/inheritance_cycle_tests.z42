@@ -11,7 +11,7 @@ string[] icDiags(string[] srcs) {
     string[] files = new string[srcs.Length];
     int f = 0;
     while (f < srcs.Length) { files[f] = "f" + f.ToString() + ".z42"; f = f + 1; }
-    CompiledModuleZ[] cms = IrDump.BuildPackage(srcs, files, srcs.Length, null, null, false);
+    CompiledModule[] cms = IrDump.BuildPackage(srcs, files, srcs.Length, null, null, false);
     int total = 0;
     int m = 0;
     while (m < cms.Length) { total = total + cms[m].DiagCount; m = m + 1; }

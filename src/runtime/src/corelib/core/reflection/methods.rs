@@ -60,9 +60,22 @@ impl MethodCandidate<'_> {
         simple.split('$').next().unwrap_or(simple)
     }
 
+    fn declaring_owner(&self, owner: MethodOwner, scopes: &MemberScopes<'_>) -> MethodOwner {
+        if owner.assembly() != AssemblyId::ROOT {
+            if let Self::Function { qualified, .. } = self {
+                if let Some(scope) = scopes.for_method(qualified) {
+                    return MethodOwner::of_assembly(super::super::assemblyloadcontext::type_asm_id(
+                        std::slice::from_ref(&scope.reflected_type)));
+                }
+            }
+        }
+        owner
+    }
+
     fn has_signature(
         &self, ctx: &VmContext, owner: MethodOwner, scopes: &MemberScopes<'_>, wanted: &[ReflectedTypeKey],
     ) -> bool {
+        let owner = self.declaring_owner(owner, scopes);
         let matches = |tags: &[String], subst: Option<&MemberSubst>, shadowed: &[String]| {
             let signature = SignatureScope::new(ctx, owner.assembly(), subst, shadowed);
             tags.len() == wanted.len()
@@ -89,6 +102,7 @@ impl MethodCandidate<'_> {
     fn materialize(
         self, ctx: &VmContext, owner: MethodOwner, scopes: &MemberScopes<'_>,
     ) -> Result<Value, BuiltinError> {
+        let owner = self.declaring_owner(owner, scopes);
         match self {
             Self::Function { simple, qualified, is_virtual } => {
                 let subst = scopes.for_method(qualified).or_else(|| scopes.leaf());
@@ -172,15 +186,19 @@ fn visit_method_candidates<'a>(
 /// `__type_constructors(typeObj) -> ConstructorInfo[]` enumerates the declaration's
 /// constructor keys from its runtime descriptor, including lazily loaded root packages.
 pub(crate) fn type_constructors(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
-    // Only types registered in the executing VM may use its qualified function lookup.
-    // A Type from a collectible assembly can share a name with an unrelated root type.
-    let td = type_handle_of(ty).and_then(|td| ctx.types().get(td.id));
-    let Some(td) = td else { return Ok(ctx.heap().alloc_array(Vec::new())); };
-
+    let Some(td) = type_handle_of(ty) else { return Ok(ctx.heap().alloc_array(Vec::new())); };
+    let assembly = super::super::assemblyloadcontext::type_asm_id(std::slice::from_ref(ty));
+    let (assembly, td) = if ctx.loader().assembly_is_collectible(assembly) {
+        (assembly, td.as_ref())
+    } else {
+        let Some(registered) = ctx.types().get(td.id) else { return Ok(ctx.heap().alloc_array(Vec::new())); };
+        (AssemblyId::ROOT, registered)
+    };
+    let scope = ctx.loader().reflection_scope(assembly);
     let subst = member_subst(ty);
     let mut out = Vec::with_capacity(td.own_constructors().len());
     for key in td.own_constructors() {
-        out.push(build_ctor_info(ctx, key, subst.as_ref()).map_err(BuiltinError::from_exception)?);
+        out.push(build_ctor_info(ctx, key, subst.as_ref(), &scope, ty).map_err(BuiltinError::from_exception)?);
     }
     Ok(ctx.heap().alloc_array(out))
 }
@@ -190,19 +208,21 @@ pub(crate) fn type_constructors(ctx: &VmContext, ty: &Value) -> Result<Value, Bu
 /// static, has no return type, and its user-facing `Name` is the class simple name.
 pub(super) fn build_ctor_info(
     ctx: &VmContext, qualified: &str, subst: Option<&MemberSubst>,
+    scope: &crate::loader::ReflectionScope<'_>, ty: &Value,
 ) -> Result<Value> {
     let simple_full = simple_method_name(qualified);
     let simple = simple_full.split('$').next().unwrap_or(simple_full);
-    let resolved = ctx.loader().resolve_function(qualified);
+    let assembly = scope.assembly();
+    let resolved = scope.resolve_function(qualified);
     let function = resolved.as_ref().map(AsRef::as_ref);
-    let declaring_type = subst.map_or(Value::Null, |scope| scope.reflected_type);
+    let declaring_type = if assembly == AssemblyId::ROOT { subst.map_or(Value::Null, |s| s.reflected_type) } else { *ty };
     let handle = intern_member(ctx, MemberKey::Constructor(MethodProjectionKey {
-        declaration: MethodOwner::Root.declaration(ctx, qualified, function),
+        declaration: MethodOwner::of_assembly(assembly).declaration(ctx, qualified, function),
         declaring_type: reflected_type_key(&declaring_type),
         arguments: None,
-        assembly: AssemblyId::ROOT,
+        assembly,
     }));
-    let signature = SignatureScope::new(ctx, AssemblyId::ROOT, subst, &[]);
+    let signature = SignatureScope::new(ctx, assembly, subst, &[]);
     let (params, _is_static, _ret, _vis, _mf, _sig_found) =
         build_param_infos_ex(ctx, function, false, &signature)?;
     let params_arr = ctx.heap().alloc_array(params);
@@ -215,7 +235,7 @@ pub(super) fn build_ctor_info(
             ("__parameters", params_arr),
         ],
         handle,
-        AssemblyId::ROOT,
+        assembly,
         &declaring_type,
     )?;
     stamp_param_methods(ctx, &params_arr, &ctor);

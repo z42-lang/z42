@@ -172,3 +172,23 @@ void test_karatsuba_div_round_trip() {
     BigInt quot = prod.Divide(b);
     Assert.True(quot.Equals(a));
 }
+
+[Test]
+void test_split_zero_low_and_empty_high() {
+    // 129 与 33 个 limb。短操作数没有高段，长操作数低段全零。
+    var a = BigInt.One.ShiftLeft(3968);
+    var b = BigInt.One.ShiftLeft(1023).Subtract(BigInt.One);
+    var expected = BigInt.One.ShiftLeft(4991).Subtract(a);
+    Assert.True(expected.Equals(a.Multiply(b)));
+    Assert.True(expected.Equals(b.Multiply(a)));
+}
+
+[Test]
+void test_recursive_split_and_carry_across_limbs() {
+    // (2^n - 1)^2 = 2^(2n) - 2^(n+1) + 1，在分段边界前后检查进位。
+    foreach (int bits in new int[]{ 961, 992, 993, 2015, 4096 }) {
+        var a = BigInt.One.ShiftLeft(bits).Subtract(BigInt.One);
+        var expected = BigInt.One.ShiftLeft(bits * 2).Subtract(BigInt.One.ShiftLeft(bits + 1)).Add(BigInt.One);
+        Assert.True(expected.Equals(a.Multiply(a)));
+    }
+}

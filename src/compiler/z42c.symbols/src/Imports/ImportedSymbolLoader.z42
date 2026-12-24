@@ -1,5 +1,5 @@
 // 跨包符号加载（port-z42c-import CI-3）。镜像 C# ImportedSymbolLoader 的 Phase1/2 子集：
-// TSIG ExportedModuleZ → 短名 Z42ClassType 骨架（Phase1）→ 成员填充（Phase2：实例+静态方法、
+// TSIG ExportedModule → 短名 Z42ClassType 骨架（Phase1）→ 成员填充（Phase2：实例+静态方法、
 // 字段、自由函数）→ impl 合并（Phase3）。激活 = 全部候选包（prelude ∪ stdlib ∪ 声明依赖 ∪ 提供 using 的包），
 // 与命名空间解耦：名字查找落到哪个包就用哪个包，可见性由命名空间规则另判（decouple-pkg-activation，见 Load）。
 // 延后：Phase3 impl 合并 / 接口·委托·枚举 / 泛型实例化串解析 / E0601 冲突诊断。
@@ -43,7 +43,7 @@ public sealed class ImportedSymbols {
     public StrMap ClassPkgAll;
     // report-crosspkg-duplicate-function：自由函数名 → 全部来源（"ns#pkg"，"|" 连接）。
     // 与 ClassPkgAll 同一手法——在 first-wins 守卫**之外**累积。自由函数比类更糊：`Functions`
-    // 的键是**裸名**（`ExportedFuncZ.Name` 就是 `md.Name`，没有 ns），连 FQN 视图都没有。
+    // 的键是**裸名**（`ExportedFunc.Name` 就是 `md.Name`，没有 ns），连 FQN 视图都没有。
     public StrMap FuncOriginAll;
     public StrMap InterfacesByFqn;
     public StrMap EnumTypeNamesByFqn;   // FQN → "enum"
@@ -108,7 +108,7 @@ internal sealed class ImportActivation {
 
 public static partial class ImportedSymbolLoader {
 
-    private static ConstraintSet _constraintSetOf(ImportedSymbols r, ExportedClassZ cl) {
+    private static ConstraintSet _constraintSetOf(ImportedSymbols r, ExportedClass cl) {
         return ImportedSymbolLoader._decodeConstraints(r, cl.TypeParams, cl.TpCount,
                                                        cl.TypeParamConstraints, cl.TpConstraintCount, cl.TypeParams);
     }
@@ -176,13 +176,13 @@ public static partial class ImportedSymbolLoader {
         }
     }
 
-    private static void _importClassConstraints(ImportedSymbols r, string fqn, ExportedClassZ cl) {
+    private static void _importClassConstraints(ImportedSymbols r, string fqn, ExportedClass cl) {
         if (r.Constraints.ContainsKey(fqn)) { return; }
         ConstraintSet constraints = ImportedSymbolLoader._constraintSetOf(r, cl);
         if (constraints != null) { r.Constraints.Put(fqn, constraints); }
     }
 
-    private static void _importInterfaceConstraints(ImportedSymbols r, string fqn, ExportedInterfaceZ iface) {
+    private static void _importInterfaceConstraints(ImportedSymbols r, string fqn, ExportedInterface iface) {
         if (iface.TypeParamConstraints == null || r.Constraints.ContainsKey(fqn)) { return; }
         var constraints = ImportedSymbolLoader._decodeConstraints(r, iface.TypeParams, iface.TpCount,
             iface.TypeParamConstraints, iface.TypeParamConstraints.Length, iface.TypeParams);
@@ -194,18 +194,18 @@ public static partial class ImportedSymbolLoader {
     // 按**同包**待遇 —— 不设 IsImported ⇒ 其 internal 成员可见。其余依赖照旧跨包。`""` = 现状。
     // 为什么这样就够：导出端不按可见性过滤、导入端也不过滤 ⇒ internal 成员**本来就完整在 zpkg 里**，
     // 跨包拦截只靠 IsImported 这一个布尔（AccessChecker:40）。故零格式改动、AccessChecker 一行不改。
-    public static ImportedSymbols Load(ExportedModuleZ[] exported, string[] pkgNames, int exportedCount,
+    public static ImportedSymbols Load(ExportedModule[] exported, string[] pkgNames, int exportedCount,
                                        string[] usings, int usingCount) {
         return ImportedSymbolLoader.Load(exported, pkgNames, exportedCount, usings, usingCount, "");
     }
 
-    public static ImportedSymbols Load(ExportedModuleZ[] exported, string[] pkgNames, int exportedCount,
+    public static ImportedSymbols Load(ExportedModule[] exported, string[] pkgNames, int exportedCount,
                                        string[] usings, int usingCount, string parentPkg) {
         return ImportedSymbolLoader.Load(exported, pkgNames, exportedCount, usings, usingCount, parentPkg, new string[0], 0);
     }
 
     // allowedDeps：本包声明的依赖名。stdlib（`z42.` 前缀）恒为候选，不必列。
-    public static ImportedSymbols Load(ExportedModuleZ[] exported, string[] pkgNames, int exportedCount,
+    public static ImportedSymbols Load(ExportedModule[] exported, string[] pkgNames, int exportedCount,
                                        string[] usings, int usingCount, string parentPkg,
                                        string[] allowedDeps, int allowedCount) {
         ImportActivation plan = ImportedSymbolLoader._prepare(exported, pkgNames, exportedCount,
@@ -217,7 +217,7 @@ public static partial class ImportedSymbolLoader {
         return r;
     }
 
-    private static ImportActivation _prepare(ExportedModuleZ[] exported, string[] pkgNames, int exportedCount,
+    private static ImportActivation _prepare(ExportedModule[] exported, string[] pkgNames, int exportedCount,
                                              string[] usings, int usingCount, string[] allowedDeps, int allowedCount) {
         // ── 激活集与建表序（`_activationOrder`，LoadPhases 分片）：第 0 档 = 旧口径 prelude ∪ 提供 using 的包，
         // 第 1 档 = 其余候选（先 0 档后 1 档建表 ⇒ 短名 first-wins 与 arity-mangle 对第 0 档逐字节不变）。
@@ -241,18 +241,18 @@ public static partial class ImportedSymbolLoader {
     }
 
     // 短名首次登记优先。所有模块的骨架齐备后，成员和约束才能解析跨模块引用。
-    private static void _registerSkeletons(ImportedSymbols r, ExportedModuleZ[] exported, string[] pkgNames,
+    private static void _registerSkeletons(ImportedSymbols r, ExportedModule[] exported, string[] pkgNames,
                                            string parentPkg, ImportActivation plan) {
         for (int oi = 0; oi < plan.Count; oi++) {
             int i = plan.Order[oi];
-            ExportedModuleZ em = exported[i];
+            ExportedModule em = exported[i];
             ImportedSymbolLoader._skeletonClasses(r, em, pkgNames[i], plan.Tier0[i], plan.PrimaryArity, plan.AllArity, parentPkg);
             ImportedSymbolLoader._skeletonInterfaces(r, em, pkgNames[i], parentPkg);
             ImportedSymbolLoader._skeletonEnums(r, em, pkgNames[i], parentPkg);
         }
     }
 
-    private static void _fillMembers(ImportedSymbols r, ExportedModuleZ[] exported, string[] pkgNames,
+    private static void _fillMembers(ImportedSymbols r, ExportedModule[] exported, string[] pkgNames,
                                       string parentPkg, ImportActivation plan) {
         // ── Phase2：成员填充（骨架齐备后解析类型可互指）──
         // 类成员先填（perf-parallel-import-fill）：`_fillClass` 只读 Phase1 建好的表、只写它自己那个类对象，
@@ -263,20 +263,20 @@ public static partial class ImportedSymbolLoader {
         if (r.HasUnions) { ImportedSymbolLoader._buildUnionLayouts(r); }
         for (int oi = 0; oi < plan.Count; oi++) {
             int i = plan.Order[oi];
-            ExportedModuleZ em = exported[i];
+            ExportedModule em = exported[i];
             ImportedSymbolLoader._fillDelegatesAndFunctions(r, em, pkgNames[i], parentPkg);   // delegate + 自由函数（LoadPhases 分片）
             ImportedSymbolLoader._fillInterfaceMethods(r, em);   // imported 接口方法 + 父接口实参（LoadPhases 分片）
         }
     }
 
     // impl 必须按原始输入顺序登记以保持重复诊断顺序，仅第 0 档可合并到目标类。
-    private static void _applyImpls(ImportedSymbols r, ExportedModuleZ[] exported, string[] pkgNames, ImportActivation plan) {
+    private static void _applyImpls(ImportedSymbols r, ExportedModule[] exported, string[] pkgNames, ImportActivation plan) {
         for (int i = 0; i < plan.Active.Length; i++) {
             if (plan.Active[i]) {
-                ExportedModuleZ em = exported[i];
+                ExportedModule em = exported[i];
                 int c = 0;
                 while (c < em.ImplCount) {
-                    ExportedImplZ entry = em.Impls[c];
+                    ExportedImpl entry = em.Impls[c];
                     ImportedSymbolLoader._noteImpl(r, entry, pkgNames[i]);
                     if (plan.Tier0[i] && ImportedSymbolLoader._mergeImpl(r, entry) && !r.AppliedImplPackages.Contains(pkgNames[i])) {
                         r.AppliedImplPackages.Add(pkgNames[i]);
@@ -287,16 +287,16 @@ public static partial class ImportedSymbolLoader {
         }
     }
 
-    private static void _fillClasses(ImportedSymbols r, ExportedModuleZ[] exported, string[] pkgNames, ImportActivation plan) {
+    private static void _fillClasses(ImportedSymbols r, ExportedModule[] exported, string[] pkgNames, ImportActivation plan) {
         ClassFillTask fill = new ClassFillTask(r);
         int oi = 0;
         while (oi < plan.Count) {
             int i = plan.Order[oi];
-            ExportedModuleZ fem = exported[i];
+            ExportedModule fem = exported[i];
             StrMap arity = plan.Tier0[i] ? plan.PrimaryArity : plan.AllArity;
             int c = 0;
             while (c < fem.ClassCount) {
-                ExportedClassZ cl = fem.Classes[c];
+                ExportedClass cl = fem.Classes[c];
                 bool needsMangle = ImportedSymbolLoader._needsMangle(cl, pkgNames[i], arity);
                 string clKey = needsMangle ? (cl.Name + "$" + cl.TpCount.ToString()) : cl.Name;
                 string fqnKey = fem.Namespace == "" ? clKey : fem.Namespace + "." + clKey;
@@ -318,7 +318,7 @@ public static partial class ImportedSymbolLoader {
         return "impl " + trait + " for " + target;
     }
 
-    private static void _noteImpl(ImportedSymbols r, ExportedImplZ entry, string packageName) {
+    private static void _noteImpl(ImportedSymbols r, ExportedImpl entry, string packageName) {
         if (entry.TargetFq.IndexOf("<") >= 0 || entry.TraitFq.IndexOf("<") >= 0) { return; }
         Z42ClassType target = r.ClassesByFqn.Get(entry.TargetFq) as Z42ClassType;
         Z42InterfaceType trait = r.InterfacesByFqn.Get(entry.TraitFq) as Z42InterfaceType;
@@ -336,7 +336,7 @@ public static partial class ImportedSymbolLoader {
     }
 
     // 单条 impl 合并到 imported target class（镜像 C# MergeImpls 内层）。
-    private static bool _mergeImpl(ImportedSymbols r, ExportedImplZ im) {
+    private static bool _mergeImpl(ImportedSymbols r, ExportedImpl im) {
         string targetShort = ImportedSymbolLoader._shortName(im.TargetFq);
         if (targetShort == "") { return false; }
         // A5b-2c：target / trait 都按 IMPL 段里的 **FQ** 走 —— 剥成短名后，trait 进了 `InterfaceNames` 也只能靠
@@ -357,7 +357,7 @@ public static partial class ImportedSymbolLoader {
         bool addedMethod = false;
         int m = 0;
         while (m < im.MethodCount) {
-            ExportedMethodZ me = im.Methods[m];
+            ExportedMethod me = im.Methods[m];
             if (!ct.Methods.ContainsKey(me.Name)) {
                 // R1：trait-impl 方法的方法级型参（此前不喂 → 同款降级）。
                 string[] etps = ImportedSymbolLoader._tpsWith(classParams, classParams.Length, me.TypeParams);
@@ -367,7 +367,7 @@ public static partial class ImportedSymbolLoader {
                 while (j < me.ParamCount) { ps[j] = ImportedSymbolLoader._resolve(r, me.Params[j].TypeName, etps, etpc); j = j + 1; }
                 var sig = new Z42FuncType(ps, me.ParamCount, ImportedSymbolLoader._resolve(r, me.ReturnType, etps, etpc));
                 sig.ParamsFrom = me.ParamsFrom;
-                ImportedSymbolLoader._fillParamMeta(sig, me.Params, me.ParamCount, me.RefInfoKnown, me.RetIsNullable);   // PR6：跨包默认值/ caller
+                ImportedSymbolLoader._fillParamMeta(sig, me.Params, me.ParamCount, me.RefInfoKnown, me.RetIsNullable, me.ReturnTupleNames);   // PR6：跨包默认值/ caller
                 ImportedSymbolLoader._fillAsyncMeta(sig, me.Params, me.ParamCount, me.IsAsync, me.IsPassthroughAsync, me.RetIsAsyncDelegate);
                 sig.IsInferredAsync = me.IsInferredAsync;
                 sig.IsNoSuspend = me.IsNoSuspend;
@@ -510,7 +510,7 @@ private static string _fqTrimTypeArgs(string fq) {
         return merged;
     }
 
-    internal static void _fillClass(ImportedSymbols r, Z42ClassType ct, ExportedClassZ cl) {
+    internal static void _fillClass(ImportedSymbols r, Z42ClassType ct, ExportedClass cl) {
         if (cl.UnionCases != null) {
             ImportedSymbolLoader._fillUnion(r, ct, cl.UnionCases);
             return;
@@ -522,7 +522,7 @@ private static string _fqTrimTypeArgs(string fq) {
         ct.Methods.EnsureCapacity(cl.MethodCount);   // perf-strmap：导入方法数已知，一次到位
         int i = 0;
         while (i < cl.MethodCount) {
-            ExportedMethodZ m = cl.Methods[i];
+            ExportedMethod m = cl.Methods[i];
             if (!ct.Methods.ContainsKey(m.Name)) {              // bare+arity 键并存，bare first-wins
                 // R1：类级 tps ∪ 方法级 m.TypeParams（`Array.Copy<T>` 是「类无型参 + 方法级型参」）。
                 string[] mtps = ImportedSymbolLoader._tpsWith(tps, tpc, m.TypeParams);
@@ -532,7 +532,7 @@ private static string _fqTrimTypeArgs(string fq) {
                 while (j < m.ParamCount) { ps[j] = ImportedSymbolLoader._resolve(r, m.Params[j].TypeName, mtps, mtpc); j = j + 1; }
                 var sig = new Z42FuncType(ps, m.ParamCount, ImportedSymbolLoader._resolve(r, m.ReturnType, mtps, mtpc));
                 sig.ParamsFrom = m.ParamsFrom;
-                ImportedSymbolLoader._fillParamMeta(sig, m.Params, m.ParamCount, m.RefInfoKnown, m.RetIsNullable);   // PR6：跨包默认值/ caller（静态+实例主路径）
+                ImportedSymbolLoader._fillParamMeta(sig, m.Params, m.ParamCount, m.RefInfoKnown, m.RetIsNullable, m.ReturnTupleNames);   // PR6：跨包默认值/ caller（静态+实例主路径）
                 ImportedSymbolLoader._fillAsyncMeta(sig, m.Params, m.ParamCount, m.IsAsync, m.IsPassthroughAsync, m.RetIsAsyncDelegate);
                 sig.IsInferredAsync = m.IsInferredAsync;
                 sig.IsNoSuspend = m.IsNoSuspend;
@@ -560,10 +560,10 @@ private static string _fqTrimTypeArgs(string fq) {
         }
     }
 
-    private static void _fillClassFields(ImportedSymbols r, Z42ClassType ct, ExportedClassZ cl, string[] tps, int tpc) {
+    private static void _fillClassFields(ImportedSymbols r, Z42ClassType ct, ExportedClass cl, string[] tps, int tpc) {
         int i = 0;
         while (i < cl.FieldCount) {
-            ExportedFieldZ fd = cl.Fields[i];
+            ExportedField fd = cl.Fields[i];
             if (!ct.Fields.ContainsKey(fd.Name)) {
                 Z42Type ft = ImportedSymbolLoader._resolve(r, fd.TypeName, tps, tpc);
                 if (fd.IsAsyncDelegate && (ft is Z42FuncType)) {
@@ -606,14 +606,20 @@ private static string _fqTrimTypeArgs(string fq) {
     // 手写的循环每字符要 `s.Length` + `s.CharAt(i)` 两次 builtin 分发。
     private static int _dollarAt(string s) { return s.IndexOf('$'); }
 
-    // PR6：把 ExportedParamZ 的 DefaultBlob / CallerKind 填进 Z42FuncType（跨包默认值/ caller 宏传播）。
+    // PR6：把 ExportedParam 的 DefaultBlob / CallerKind 填进 Z42FuncType（跨包默认值/ caller 宏传播）。
     // fix-crosspkg-named-args：同批填形参**源名**（命名实参跨包归位用；来源是 SIGS 的 name_str_idx）。
     // pz 已是逻辑参数序（TsigReconcile._params 跳 this 槽）→ 与 sig.ParamTypes 对齐。
     // record-ref-in-signature：`known` = 该方法的 ref 信息是否写全了（`$RefSig` 完备性标记）。
     // **旧包传 false** ⇒ `HasRefInfo()` 为假 ⇒ 对称性检查整条跳过。不能省略这个参数按
     // 「ParamIsRef 全 false」推断——那会把旧包判成「已知全非 ref」，让引用未重编旧包、
     // 且写了 `F(ref v)` 的调用点被成批误报 E0473。见 record-ref-in-signature 的 design §D2。
-    private static void _fillParamMeta(Z42FuncType sig, ExportedParamZ[] pz, int count, bool known, bool retMarked) {
+    private static void _fillParamMeta(Z42FuncType sig, ExportedParam[] pz, int count, bool known, bool retMarked, string[] tupleNames) {
+        if (tupleNames != null && sig.Ret is Z42InstantiatedType) {
+            var tuple = sig.Ret as Z42InstantiatedType;
+            if (tuple.ArgCount == tupleNames.Length && TypeFactsTc.IsTupleTypeName(tuple.Def.Name())) {
+                tuple.TupleNames = tupleNames;
+            }
+        }
         string[] defs = new string[count];
         string[] cls = new string[count];
         string[] names = new string[count];
@@ -635,7 +641,7 @@ private static string _fqTrimTypeArgs(string fq) {
         sig.RetIsNullable = ImportedSymbolLoader._nullableMark(retMarked, sig.Ret);
     }
 
-    internal static void _fillAsyncMeta(Z42FuncType sig, ExportedParamZ[] pz, int count,
+    internal static void _fillAsyncMeta(Z42FuncType sig, ExportedParam[] pz, int count,
                                         bool isAsync, bool isPassthrough, bool retIsAsyncDel) {
         sig.IsAsync = isAsync;
         sig.IsPassthroughAsync = isPassthrough;
@@ -677,7 +683,7 @@ private static string _fqTrimTypeArgs(string fq) {
     private static bool _isPrelude(string pkg) { return pkg == "z42.core"; }
 
     // 普通类沿用激活层的短名规则。联合的布局键写入跨包签名，必须与声明包一致。
-    private static bool _needsMangle(ExportedClassZ cl, string pkg, StrMap multi) {
+    private static bool _needsMangle(ExportedClass cl, string pkg, StrMap multi) {
         if (cl.TpCount == 0 || !multi.ContainsKey(cl.Name)) { return false; }
         return cl.UnionCases == null || multi.ContainsKey(pkg + ":" + cl.Name);
     }
@@ -691,16 +697,16 @@ private static string _fqTrimTypeArgs(string fq) {
     // 同短名不同 arity 的导入类名集（泛型版需 arity-mangle，镜像本地 SymbolCollector pre-scan + C# NeedsMangle）。
     // 否则 arity-0 base 与 arity-N 泛型（如 MulticastException / MulticastException<TResult>）撞键 → first-wins
     // 丢泛型 → new/throw/catch `C<int>` 误取 base → 运行期类型失配。只统计 `on[i]` 的模块。
-    private static StrMap _multiArity(ExportedModuleZ[] exported, string[] pkgNames, int count, bool[] on) {
+    private static StrMap _multiArity(ExportedModule[] exported, string[] pkgNames, int count, bool[] on) {
         StrMap first = new StrMap();
         StrMap multi = new StrMap();
         int i = 0;
         while (i < count) {
             if (on[i]) {
-                ExportedModuleZ pem = exported[i];
+                ExportedModule pem = exported[i];
                 int pc = 0;
                 while (pc < pem.ClassCount) {
-                    ExportedClassZ pcl = pem.Classes[pc];
+                    ExportedClass pcl = pem.Classes[pc];
                     string arity = pcl.TpCount.ToString();
                     ImportedSymbolLoader._noteArity(first, multi, pcl.Name, arity);
                     pc = pc + 1;

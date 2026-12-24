@@ -1,6 +1,6 @@
 # 语言特性的决策台账
 
-> 代码：`src/compiler/z42c.syntax/src/Lexer/Lexer.z42`（关键字表）、
+> 代码：`src/compiler/z42c.syntax/src/Lexer.z42`（关键字表）、
 > `src/compiler/z42c.symbols/src/Declarations/HandlerRegistry.z42`（内建 attribute 集）
 >
 > 规则面（怎么写、报什么错、有哪些形态）**一律在**[语言参考](https://z42-lang.github.io/z42/reference/language/index.html)，
@@ -32,8 +32,9 @@
 
 **为什么不是 UTF-16**：VM 里一个字符串对象就是「长度 + 内联 UTF-8 字节」的单次分配，
 C ABI、文件与网络 I/O 也全按 UTF-8 走——选 UTF-16 等于每次跨边界都转一次码。
-代价是按索引取字符不再是 O(1)，由 `CharAt` 走 builtin 承担；长度则两种口径都给
-（`Length` 按 Unicode 标量、`ByteLength` 按字节且 O(1)）。
+`Length` 按 Unicode 标量计数，`ByteLength` 按字节计数。字符下标和字符串切片使用前一种口径。
+插值洞先解析表达式，再解析可选的对齐宽度和格式。数值格式交给核心库的 `Std.Interpolation`，
+最后按宽度填充。普通插值无需经过数值格式化。
 
 `char` 选 32 位（而不是 C# 的 16 位 UTF-16 code unit），是为了让「一个 `char` = 一个字符」
 这条直觉成立，代理对问题在语言层直接消失。
@@ -57,6 +58,9 @@ C ABI、文件与网络 I/O 也全按 UTF-8 走——选 UTF-16 等于每次跨�
 
 `(a, b)` 在语义层 desugar 成 `new Std.ValueTupleN<...>`，背后是 stdlib 里真实的 `[Record] struct`。
 
+类型中的元素名称和字面量中的标签由编译器映射到 `Item1` 至 `Item8`。名称不参与类型身份。
+跨包函数和类方法的直接元组返回值用 `$TupleNames` 属性引用保存顶层名称，不改变字段布局。
+
 **为什么有上界**：8 之后应该定义一个具名类型。不设上界要么递归嵌套（`ValueTuple8<...,TRest>`
 那套 C# 把戏），要么无限生成——两者都是为极少数用例付永久复杂度。
 
@@ -66,30 +70,19 @@ C ABI、文件与网络 I/O 也全按 UTF-8 走——选 UTF-16 等于每次跨�
 
 ### `T?` 是注解，不是类型
 
-`?` 在类型解析时被擦除：`T?` 和 `T` 解析成同一个类型。没有 `Nullable<T>`，没有可空性流分析。
-`??` 与 `?.` 已从语言移除（parser 遇到报 **E0480**），判空与兜底须显式写出。
+`string?` 与 `string` 具有相同的运行时表示。编译器在带标记的形参、返回值、字段和属性等位置检查空值，
+并跟踪部分局部变量的判空状态。未标记的引用仍可能为 `null`。值类型没有 `Nullable<T>` 包装。
+`??` 与 `?.` 已移除，解析器报告 `E0480`。
 
-**为什么不做 `Option<T>`**：`Option<T>` 要完整发挥价值，需要原生 ADT + 穷尽 `match` + 模式绑定
-同时到位；只做一半会得到一个又啰嗦又没有安全保证的类型。宁可先把 `?` 留作**意图标注**，
-等三件套齐了再一次性做对。
-
-⚠️ 这条的副作用要写在脸上：**z42 当前没有空安全。** `string s = null;` 编得过，
-空引用在运行期解引用时才暴露。
-
-→ [基本类型与字面量 · 可空标记](https://z42-lang.github.io/z42/reference/language/types.html)
+→ [可空标记与空值检查](https://z42-lang.github.io/z42/reference/language/null-checks.html)
 
 ## 三、错误处理
 
-### 只有异常
+### 异常与显式分支
 
-`try` / `catch` / `finally` / `throw`，自定义异常靠继承。没有 `Result<T, E>`，没有 `?` 传播。
-
-**为什么**：异常对 L1/L2 的语义足够，且与 C# 心智一致。`Result` 的价值在于
-「错误路径显式且零开销」，但它要好用就必须有 `?` 传播 + ADT + 穷尽 match；
-在那套东西到位前引入 `Result`，只会得到一个手写 `switch` 的噩梦。两者将来**共存**，不互相取代。
-
-`catch { }` 能捕获非对象抛出物，`StackTrace` 只在 interp 路径自动填充（JIT 路径留空）——
-这两条是实现现状，不是设计意图。
+抛出和捕获异常使用 `throw`、`try`、`catch` 和 `finally`。需要在类型上区分几种返回结果时，
+程序可以声明自己的 `union`，用 `switch` 完整处理，或用 `is` 匹配指定分支。
+语言没有为特定联合约定成功分支，也不提供后缀 `?` 错误传播。
 
 → [异常](https://z42-lang.github.io/z42/reference/language/exceptions.html)
 
@@ -126,7 +119,7 @@ C ABI、文件与网络 I/O 也全按 UTF-8 走——选 UTF-16 等于每次跨�
 
 ### 闭包按值快照捕获值类型
 
-创建闭包时**拷贝**被捕获值类型变量的当前值；引用类型捕获的是对象身份，内外共享同一个对象。
+创建闭包时拷贝被捕获变量的当前值。写入保存在该闭包中，复制函数值共享它的状态，独立创建的闭包各自更新。引用类型捕获的是对象身份，内外可以修改同一个对象。
 
 **为什么与 C# 反着来**：C# 把捕获变量提升进 display class 按引用共享，代价是两类经典陷阱
 ——循环变量晚绑定、值类型幻读。z42 选快照，一次性消掉两者。代价是「闭包里改外层变量」写不了，
@@ -178,9 +171,20 @@ C ABI、文件与网络 I/O 也全按 UTF-8 走——选 UTF-16 等于每次跨�
 → [集合字面量](https://z42-lang.github.io/z42/reference/language/collection-literals.html)、
 [Std.Collections](https://z42-lang.github.io/z42/reference/stdlib/collections.html)
 
+### 范围和切片
+
+直接遍历整数范围会降为计数循环。保存为 `Std.IntRange` 后再遍历，每次调用 `GetEnumerator()` 取得独立游标。
+游标在处理闭区间终点后标记结束，避免对最大整数再加一。
+下标内的范围由解析器单独处理，切片和倒数读取分别调用 `Std.SequenceSlice.Copy` 和 `At`。
+数组切片通过 `Array.CopyRange` 复制元素，字符串切片使用 `Substring`。字符串切片与字面量比较时可直接校验区间并比较。
+视图切片共享底层存储。同步引用遍历保留数组和物理下标。部分基本类型的数组视图遍历在循环外读取起点和长度，循环内直接读取数组。只读字符视图也可能引用字符串，不能假定其来源是数组。
+
+→ [控制流](https://z42-lang.github.io/z42/reference/language/control-flow.html)、
+[数组](https://z42-lang.github.io/z42/reference/language/arrays.html)
+
 ## 七、模式匹配
 
-### 结构化模式长在 `switch` 上，没有第二个关键字
+### 模式匹配与解构共用模式文法
 
 `switch`（语句 + 表达式）与 `is` 共用一套 Rust 风格结构化模式：通配、常量、类型、
 record 位置解构、属性模式、嵌套、裸绑定、`if` 守卫，外加 or-模式 `|`、`@` 绑定、
@@ -190,7 +194,9 @@ record 位置解构、属性模式、嵌套、裸绑定、`if` 守卫，外加 o
 = 多一份文法、多一份教学负担，换不来任何表达力。record 的位置解构也不需要
 `Deconstruct` 方法或 `out` 参数——主构造器的声明序就是解构序。
 
-具名联合是一组封闭分支，其 `switch` 语句和表达式漏掉分支或载荷取值时报告 E0510。`bool`、枚举和符合封闭条件的类层次使用 W0700 检查表达式。
+具名联合是一组封闭分支，其 `switch` 语句和表达式漏掉分支或载荷取值时报告 E0510。对 `bool`、枚举和符合封闭条件的类层次，`switch` 语句和表达式覆盖不全时报告 W0700。
+
+普通解构和 `foreach` 循环头都要求模式不可失败。循环头先取出元素，再在循环体开头解构。
 
 → [模式匹配](https://z42-lang.github.io/z42/reference/language/pattern-matching.html)
 
@@ -199,11 +205,7 @@ record 位置解构、属性模式、嵌套、裸绑定、`if` 守卫，外加 o
 ### 不可变性做在字段上，不做在局部变量上
 
 `readonly` 字段：只能在声明类的实例构造器里（经 `this.<field>`）或字段初始化器赋值，
-其它位置赋值报 **E0415**。`const` 是编译期常量。局部变量一律可变。
-
-**为什么先做 `readonly` 而不是 `let`**：`readonly` 是对优化器 ROI 最高的不可变性原语——
-它把 `FieldGet` 从 `IsPure` 排除项里放出来，循环里读自己的 readonly 字段可以提升出去。
-局部变量的 `let` / `mut` 是纯人体工学收益，且要与将来的 Trait / ADT 设计一起定型。
+其它位置赋值报 **E0415**。`const` 是编译期常量。
 
 它是**字段槽位**不可变，不深冻被引用的对象——与 C# `readonly` 同义。
 
@@ -377,10 +379,8 @@ List / Dictionary 字面量。
 ## 十四、可裁剪性
 
 三条正交的裁剪轴——VM 组件化、stdlib 树摇、语言特性开关——见[设计哲学 · 语言级可裁剪](philosophy.md)。
-三条都尚未实施，各有独立设计页。
-
-需要知道的现状：`LanguageFeatures` 类存在且有 21 个开关位，但**零调用方**，
-工程清单也不解析任何 `[language]` / `[syntax]` 节。它是设计留痕，不是可用功能。
+工程清单的 `[syntax]` 可以设置已有的语法特性开关。解析器通过特性检查报告禁用的语法。
+具体配置和可用范围见下方语法定制说明。
 
 → [组件化运行时](runtime/componentized-runtime.md)、[语法定制：三层配置机制](compiler/syntax-customization.md)
 
@@ -390,19 +390,15 @@ List / Dictionary 字面量。
 
 按尚未实施的原因分组。
 
-**等一整套设计齐了再一次性做**（半套不如没有）：
+**当前未提供的语言契约**
 
-| 特性 | 依赖谁 |
-|---|---|
-| `Result<T, E>` + `?` 传播 | ADT + 穷尽 match |
-| 原生 ADT / 穷尽 `match` | 类型系统的 sum type 支持 |
-| `Option<T>` | 同上（与 `Result` 同一批） |
-| `Send` / `Sync` 类型层并发安全 | 共享可变状态隔离模型（与始终 GC 地基协调） |
-| 空安全流分析 | `Option<T>` 或等价的可空性类型 |
+- 内建 `Option<T>`、`Result<T, E>` 和自动错误传播。用户可以定义同名联合，语言按普通联合处理。
+- `Send` / `Sync` 类型层并发安全。
+- 覆盖所有引用的非空保证。现有判空检查只作用于受检位置。
 
 **纯人体工学，ROI 还不够**：
 
-- 局部变量不可变性（`let` / `mut`）
+- 运行时局部变量的只读绑定
 - 迭代器链 / LINQ 风格组合子
 - 将已有的接口方差推断扩展到嵌套类型、随方差转换改变槽的父接口、关联类型和带约束的泛型方法等仍保守处理的形状。当前范围见[泛型与方差](compiler/generics.md)。
 
@@ -411,6 +407,6 @@ List / Dictionary 字面量。
 - 命名空间级执行模式声明（`[ExecMode]` 之类的语法）
 - hot reload 的 VM 实现（设计页在，`src/` 里零命中）
 - AOT 后端（cranelift-object）
-- VM 组件化 / stdlib 树摇 / 语言特性开关
+- VM 组件化 / stdlib 树摇
 - 跨 zpkg 导入的 `readonly`（要格式 bump）、`readonly struct`
 - init-only 属性（`[Record]` 解构声明 `Point(x, y) = p` 与 `with` 非破坏性更新已落地，见语言参考）

@@ -1,0 +1,213 @@
+namespace Z42.Symbols;
+
+using Z42.Core;
+
+public sealed partial class ConstraintChecker {
+    // ════ Check（call-site 校验）═══════════════════════════════════════════════
+    // `sp` = 实例化点（`new Box<D>()` 的类型位）。此前全程 `_noSpan()` → 诊断指向 `<sem> 0:0`，
+    // 使用者拿到一条不知道该看哪一行的错误（complete-where-constraints PR-4）。
+    public void Check(TypeEnv scope, Z42Type type, Span sp) {
+        if (type is Z42InstantiatedType) {
+            var inst = type as Z42InstantiatedType;
+            this._checkTypeArgs(scope, inst.TypeArgs, inst.ArgCount, sp);
+            // 查约束用定义的全名，诊断用声明名。
+            SymbolTable symbols = scope.Symbols;
+            this._checkSet(symbols, symbols.GetConstraints(inst.Def.Fqn()),
+                           inst.TypeArgs, inst.ArgCount, inst.Def.Name(), sp, scope, true);
+        } else if (type is Z42InstantiatedInterfaceType) {
+            var inst = type as Z42InstantiatedInterfaceType;
+            this._checkTypeArgs(scope, inst.TypeArgs, inst.ArgCount, sp);
+            this._checkSet(scope.Symbols, scope.Symbols.GetIfaceConstraints(inst.Def.Fqn()),
+                           inst.TypeArgs, inst.ArgCount, inst.Def.Name(), sp, scope, true);
+        } else if (type is Z42ArrayType) {
+            this.Check(scope, (type as Z42ArrayType).Elem, sp);
+        } else if (type is Z42FuncType) {
+            var sig = type as Z42FuncType;
+            this._checkTypeArgs(scope, sig.ParamTypes, sig.ParamCount, sp);
+            this.Check(scope, sig.Ret, sp);
+        }
+    }
+
+    private void _checkTypeArgs(TypeEnv scope, Z42Type[] types, int count, Span sp) {
+        for (int i = 0; i < count; i = i + 1) {
+            this.Check(scope, types[i], sp);
+        }
+    }
+
+    private void _checkBundle(SymbolTable symbols, string[] pnames, int pc, Z42Type[] args, int argCount,
+                              ConstraintBundle b, Z42Type arg, string ownerName, int idx, Span sp,
+                              TypeEnv caller) {
+        string pn = pnames[idx];
+        if (b.HasBaseClass) {
+            var target = TypeSubst.Apply(b.BaseClassType, new NameListMap(pnames, pc, args));
+            if (!this._satisfiesBase(symbols, arg, target, caller)) {
+                this._err(arg, pn, LayoutKey.Of(target), ownerName, sp);
+            }
+        }
+        if (b.RequiresClass && !this._isClassArg(symbols, arg)) {
+            this._err(arg, pn, "class", ownerName, sp);
+        }
+        if (b.RequiresStruct && !this._isStructArg(symbols, arg)) {
+            this._err(arg, pn, "struct", ownerName, sp);
+        }
+        foreach (var upper in b.TypeParamRefs) {
+            int j = this._indexOfName(pnames, pc, upper);
+            if (j >= 0 && j < argCount && !this._satisfiesParamRef(symbols, arg, args[j], caller)) {
+                this._err(arg, pn, upper, ownerName, sp);
+            }
+        }
+        this._checkInterfaces(symbols, pnames, pc, args, b, arg, pn, ownerName, sp, caller);
+        if (b.RequiresEnum && !this._isEnumArg(symbols, arg)) {
+            this._err(arg, pn, "enum", ownerName, sp);
+        }
+        if (b.RequiresCtor && !this._hasNoArgCtor(symbols, arg)) {
+            this._err(arg, pn, "new()", ownerName, sp);
+        }
+        // validate-func-type-constraint：函数类型约束。放在最后一组之前，与其余七项并列。
+        if (b.HasFuncType) {
+            this._checkFuncConstraint(symbols, pnames, pc, args, b.FuncType, arg, pn, ownerName, sp);
+        }
+        // add-associated-types PR-3：关联类型绑定要求 `where T : IEnum<Item = int>`。
+        int ai = 0;
+        while (ai < b.AssocBindingCount) {
+            this._checkAssocBinding(symbols, arg, pn, b.AssocBindingNames[ai], b.AssocBindingTypeNames[ai], ownerName, sp);
+            ai = ai + 1;
+        }
+    }
+
+    private void _checkInterfaces(SymbolTable symbols, string[] pnames, int pc, Z42Type[] args,
+                                  ConstraintBundle bundle, Z42Type arg, string param, string owner, Span sp, TypeEnv caller) {
+        for (int i = 0; i < bundle.InterfaceCount; i = i + 1) {
+            var template = bundle.ConstructedInterfaces[i];
+            if (caller != null && arg is Z42GenericParamType) {
+                var required = template == null ? symbols.GetInterface(bundle.InterfaceNames[i])
+                    : TypeSubst.Apply(template, new NameListMap(pnames, pc, args)) as Z42InterfaceType;
+                string requiredName = LayoutKey.Of(required);
+                if (requiredName != "" && !ConstraintChecker._satisfiesForwardedBound(caller, arg.Name(), required)) {
+                    this._err(arg, param, requiredName, owner, sp);
+                }
+            } else if (template == null) {
+                string name = bundle.InterfaceNames[i];
+                if (!this._satisfiesInterface(symbols, arg, name)) { this._err(arg, param, name, owner, sp); }
+            } else {
+                var required = TypeSubst.Apply(template, new NameListMap(pnames, pc, args)) as Z42InstantiatedInterfaceType;
+                if (IfaceSlotKeys.IsClosed(arg) && IfaceSlotKeys.IsClosed(required)
+                    && !symbols.ImplementsInterfaceType(arg, required)) {
+                    this._err(arg, param, LayoutKey.Of(required), owner, sp);
+                }
+            }
+        }
+    }
+
+    // ════ 函数类型约束（validate-func-type-constraint）════════════════════════
+    // `where T : Func<int,R>` / `Action<int>` / `Predicate<U>` / `(int) -> R` / 用户 delegate。
+    //
+    // 判定分三步：
+    //   ① 约束里的型参按**本次调用已解析的类型实参**代换（`Predicate<U>` + U=int → `Predicate<int>`）。
+    //      复用 `MethodTypeArgSubst.ByName`（它已有 Z42FuncType 分支）；代换不掉的位（类级型参等）
+    //      留作**通配**，见 `_funcPosOk`。
+    //   ② 实参必须是函数类型且 arity 相同。
+    //   ③ 逐位比：形参位**逆变**（约束形参可传给实参形参 ⇒ 实参形参更宽）、返回位**协变**
+    //      （实参返回可当约束返回用）。方向照  spec 的四条 Scenario。
+    //
+    // 本地与导入约束使用相同的签名匹配规则。
+    private void _checkFuncConstraint(SymbolTable symbols, string[] pnames, int pc, Z42Type[] args,
+                                      Z42Type want, Z42Type arg, string pn, string ownerName, Span sp) {
+        // 信息不足一律放行（同 _satisfiesInterface / _isEnumArg）。
+        if ((arg is Z42GenericParamType) || (arg is Z42ErrorType) || (arg is Z42UnknownType)) { return; }
+        Z42Type w = TypeSubst.Apply(want, new NameListMap(pnames, pc, args));
+        if (!(w is Z42FuncType)) { return; }        // 代换后不再是函数类型：不该发生，保守放行
+        Z42FuncType wf = w as Z42FuncType;
+        if (!(arg is Z42FuncType)) {
+            this._errFunc(arg, pn, wf, ownerName, sp, "it is not a function type");
+            return;
+        }
+        Z42FuncType af = arg as Z42FuncType;
+        if (af.ParamCount != wf.ParamCount) {
+            this._errFunc(arg, pn, wf, ownerName, sp,
+                "it takes " + af.ParamCount.ToString() + " parameter(s), the constraint requires "
+                + wf.ParamCount.ToString());
+            return;
+        }
+        int i = 0;
+        while (i < wf.ParamCount) {
+            // 逆变：调用方按**约束**的形参类型传值，实参那份必须接得住 ⇒ 约束形参 <: 实参形参。
+            if (!ConstraintChecker._funcPosOk(symbols, wf.ParamTypes[i], af.ParamTypes[i])) {
+                this._errFunc(arg, pn, wf, ownerName, sp,
+                    "parameter " + (i + 1).ToString() + " is `" + af.ParamTypes[i].Name()
+                    + "`, the constraint requires it to accept `" + wf.ParamTypes[i].Name() + "`");
+                return;
+            }
+            i = i + 1;
+        }
+        // 协变：实参返回的东西必须当得了约束声明的返回类型。
+        if (!ConstraintChecker._funcPosOk(symbols, af.Ret, wf.Ret)) {
+            this._errFunc(arg, pn, wf, ownerName, sp,
+                "it returns `" + af.Ret.Name() + "`, the constraint requires `" + wf.Ret.Name() + "`");
+        }
+    }
+
+    // 「sub 可当 sup 用」——用于函数位的单向判定（形参位传 (约束, 实参)，返回位传 (实参, 约束)）。
+    // **信息不足一律放行**：任一侧仍是型参（代换不掉的类级型参 / `Self`）、或 error/unknown。
+    // 数值拓宽**刻意不放行**：间接调用按槽位传值，`Func<int,long>` 与 `Func<int,int>` 不是一回事。
+    private static bool _funcPosOk(SymbolTable symbols, Z42Type sub, Z42Type sup) {
+        if (sub == null || sup == null) { return true; }
+        if ((sub is Z42GenericParamType) || (sup is Z42GenericParamType)) { return true; }
+        if ((sub is Z42ErrorType) || (sup is Z42ErrorType)) { return true; }
+        if ((sub is Z42UnknownType) || (sup is Z42UnknownType)) { return true; }
+        if (sub.CanonName() == sup.CanonName()) { return true; }
+        string subName = ConstraintChecker._defName(sub);
+        if (subName == "") { return false; }        // 数组 / func / void：只认同名
+        if (sup is Z42InterfaceType) { return symbols.Implements(subName, sup.Name()); }
+        if ((sup is Z42ClassType) || (sup is Z42InstantiatedType)) {
+            return symbols.IsSubclassOf(subName, ConstraintChecker._defName(sup));
+        }
+        return false;
+    }
+
+    // 类 / 实例化类型 → 其类定义的裸名；其余（数组 / func / void / 型参）→ ""。
+    private static string _defName(Z42Type t) {
+        if (t is Z42ClassType) { return t.Name(); }
+        if (t is Z42InstantiatedType) { return (t as Z42InstantiatedType).Def.Name(); }
+        return "";
+    }
+
+    private void _errFunc(Z42Type arg, string pn, Z42FuncType want, string ownerName, Span sp, string why) {
+        this._diags.Error(DiagnosticCodes.GenericFuncConstraintViolation,
+            "type argument `" + arg.Name() + "` for `" + pn + "` does not satisfy function-type constraint `"
+            + want.Name() + "` on `" + ownerName + "` — " + why, sp);
+    }
+
+    // bundle 里除 func 约束外一个都没有？（E0423 的判据）
+    private static bool _onlyFuncType(ConstraintBundle b) {
+        return !b.HasBaseClass && !b.RequiresClass && !b.RequiresStruct && b.TypeParamRefs.Length == 0
+            && b.InterfaceCount == 0 && !b.RequiresEnum && !b.RequiresCtor && b.AssocBindingCount == 0;
+    }
+
+    // `where T : IEnum<Item = int>` —— 实参 T 的类必须给出 `type Item = int;` 且绑定类型一致。
+    // 未解析型参 / error / unknown 一律放行（同 _satisfiesInterface：信息不足不误报）。
+    private void _checkAssocBinding(SymbolTable symbols, Z42Type arg, string pn,
+                                    string bindName, string wantType, string ownerName, Span sp) {
+        if ((arg is Z42GenericParamType) || (arg is Z42ErrorType) || (arg is Z42UnknownType)) { return; }
+        Z42ClassType cls = null;
+        if (arg is Z42ClassType) { cls = arg as Z42ClassType; }
+        else if (arg is Z42InstantiatedType) { cls = (arg as Z42InstantiatedType).Def; }
+        if (cls == null) { return; }                       // 数组 / func / void：无处安放绑定，不误报
+        // assoc-type-crosspkg（zbc 1.42）：类的关联类型绑定现由 TYPE 统一 assoc 块跨包承载、导入侧
+        // ImportedSymbolLoader.AddAssocBinding 恢复 ⇒ 删原 `if (cls.IsImported) return;` 守卫（此前导入类
+        // AssocBindingOf 恒空、合法跨包代码被判「未绑定」假红）。跨包实参的绑定现与本包一样匹配：
+        // 未绑定 → E0453；绑定类型与约束要求不符 → E0453。
+        string got = cls.AssocBindingOf(bindName);
+        if (got == "") {
+            this._diags.Error(DiagnosticCodes.AssocTypeBinding,
+                "type argument `" + arg.Name() + "` for `" + pn + "` on `" + ownerName
+                + "` does not bind associated type `" + bindName + "`", sp);
+            return;
+        }
+        if (PrimModel.Canon(got) != PrimModel.Canon(wantType)) {
+            this._diags.Error(DiagnosticCodes.AssocTypeBinding,
+                "type argument `" + arg.Name() + "` for `" + pn + "` on `" + ownerName
+                + "` binds `" + bindName + "` to `" + got + "`, but `" + wantType + "` is required", sp);
+        }
+    }
+}

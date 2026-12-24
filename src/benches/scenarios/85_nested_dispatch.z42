@@ -1,0 +1,31 @@
+// tier: full
+// Expected output: 6000000
+namespace Bench.NestedDispatch;
+using Std.IO;
+
+interface IReader { int Read(); }
+class Reader : IReader {
+    public int Value;
+    public int Read() { return this.Value; }
+}
+
+int Sum(int choice) {
+    IReader reader;
+    if (choice == 1) {
+        Reader a = new Reader();
+        a.Value = 1;
+        reader = a;
+    } else if (choice == 2) {
+        Reader b = new Reader();
+        b.Value = 2;
+        reader = b;
+    } else {
+        Reader c = new Reader();
+        c.Value = 3;
+        reader = c;
+    }
+    int result = 0;
+    for (int i = 0; i < 1000000; i++) { result += reader.Read(); }
+    return result;
+}
+void Main() { Console.WriteLine((Sum(1) + Sum(2) + Sum(3)).ToString()); }

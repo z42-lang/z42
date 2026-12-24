@@ -1,0 +1,102 @@
+namespace Z42.Semantics;
+
+using Z42.Core;
+using Z42.Symbols;
+
+public sealed partial class TypeChecker {
+    // add-primitive-value-boxing: 整数值 → object/接口 的隐式装箱插入点。仅**整数**需装箱
+    // （int/long/short/byte 运行时同为 I64，装箱才能辨宽度做强类型 is/as/GetType）；
+    // bool/char/double/string 已是独立运行时表示，无需装箱。返回原 expr 或包 BoundBox。
+    // 各强转兼容处（var-decl / return / call-arg / assign / array-store）统一调用本方法保一致。
+    // （make-enum-distinct-type 1.5：assign 与 array-store 两处此前是**空头支票**——`AssignTyper`
+    //  只调 CheckImplicitConvert/ConvertIfNeeded，从不装箱，于是 `object[] a; a[0] = 5L;` 存裸
+    //  i64。已补上，五处现在名副其实。）
+    public BoundExpr BoxIfNeeded(BoundExpr value, Z42Type target) {
+        if (value == null || target == null) { return value; }
+        Z42Type vt = value.Type();
+        bool boxesToValueBase = TypeFacts.CanBoxToValueBase(vt, target);
+        // unify-value-types Phase 1：整数基元装箱路径先行——覆盖 Z42PrimType("int") 与翻转后
+        // Z42ClassType(Int32,Scalar)。_intPrimFQ 经 PrimModel 兼容 wrapper 名，返 "" 表非整数（不装箱）。
+        string fq = TypeChecker._intPrimFQ(vt.Name());
+        if (fq != "") {
+            bool erases = boxesToValueBase || (target is Z42InterfaceType) || TypeChecker._isObjectName(target.Name());
+            if (!erases) { return value; }
+            return new BoundBox(value, fq, target, value.Span);
+        }
+        // make-enum-distinct-type 1.5：enum 值擦除到 object/接口 → 装箱，盒的类型描述用 **enum 自身**
+        // （而非 Std.Int32）。不装的话裸 i64 落进 object 槽，`GetType()` 退化成 `Int32`——与同一变更下
+        // `typeof(Color)` / `Color.Red.GetType()` 都得 `Color` 自相矛盾（该退化在本变更前就存在，
+        // 见 tasks 1.5：改前 enum 成员按 int 静态类型装成 Std.Int32，同样错）。
+        // 擦除面**与整数基元逐字一致**（object/接口，**不含**泛型形参）——泛型形参位今天对 `List<int>`
+        // 就不装箱（存裸 i64），enum 跟着走同一条路，容器里外表示不变、无需拆箱对偶。
+        // PrimFQ 存 enum **短名**，FQ 化留给 codegen（`TypeOpEmitter._emitBox` 按 enum 类型对象的声明 ns 限定）。
+        if ((vt is Z42ClassType) && (vt as Z42ClassType).IsEnum) {
+            bool erasesE = boxesToValueBase || (target is Z42InterfaceType) || TypeChecker._isObjectName(target.Name());
+            if (!erasesE) { return value; }
+            return new BoundBox(value, vt.Name(), target, value.Span);
+        }
+        // 非整数 Scalar（bool/char/double/float，Z42PrimType 或翻转后 Z42ClassType(Scalar)）→ 不装箱
+        // （独立 Value 变体自带身份，特例保留）。string（引用）同不装箱。
+        if ((vt is Z42ClassType) && vt.IsScalarType()) {
+            if (boxesToValueBase && vt.CanonName() == "float") {
+                return new BoundBox(value, "Std.Single", target, value.Span);
+            }
+            return value;
+        }
+        // add-struct-object-boxing (PR2a)：值 struct（Blob）擦除到 object/接口/泛型形参 → 装箱（否则裸拷帧
+        // 作用域 StructRef 句柄逃逸创建帧 → use-after-free）。真装箱（blob struct）由 codegen `_emitBox`
+        // 按 `IsBlobStruct` 决定——非 blob（单字段等）struct 的 BoundBox 在 codegen 退化为透传。
+        //
+        // fix-generic-struct-erasure-boxing：值类型可能是**泛型实例化 struct**（`GRec<int,int>` /
+        // `ValueTuple2<int,int>`），其静态类型是 `Z42InstantiatedType` 而非 `Z42ClassType` → 须 unwrap
+        // 到 `.Def` 再判 IsStruct，否则漏装箱：裸 StructRef 传给擦除形参（如合成 `Equals(object)`）→ runtime
+        // is_instance 无 StructRef 臂 → 值相等直接返 false。装箱名用擦除基名 `.Def.Name()`（与 synth
+        // `<FQ>.Equals$1` 注册名 + runtime type_desc 一致，erased 无实参）。
+        Z42ClassType sct = null;
+        if (vt is Z42ClassType) { sct = vt as Z42ClassType; }
+        else if ((vt is Z42InstantiatedType) && ((vt as Z42InstantiatedType).Def is Z42ClassType)) {
+            sct = (vt as Z42InstantiatedType).Def as Z42ClassType;
+        }
+        if (sct != null && sct.IsStruct) {
+            // add-struct-generic-boxing (P3a)：泛型 type-param 目标（K/V/T）也是擦除边界。
+            bool erasesS = boxesToValueBase || (target is Z42InterfaceType) || TypeChecker._isObjectName(target.Name())
+                           || (target is Z42GenericParamType);
+            if (erasesS) { return new BoundBox(value, sct.Name(), target, value.Span); }
+        }
+        return value;
+    }
+
+    // add-struct-generic-boxing (P3a)：泛型方法/索引器返回 type-param（K/V/T），若按实例化 receiver 替换后
+    // 是 **blob 值 struct** → 该返回值是**装箱后的 struct**（存入容器时装箱，见 BoxIfNeeded 的 type-param 分支）
+    // → 调用方需**拆箱**回值 struct。返回目标 struct 类型（供调用点包 `BoundConvert` 触发 `_emitConvert` 的
+    // AsCast 拆箱：内层 call 应以 Unknown 类型构造，使 target=blob struct ∧ src≠blob 命中拆箱臂）；否则返 null。
+    public Z42Type StructUnboxTarget(Z42Type rawRet, Z42Type instRecvOrNull) {
+        if (!(rawRet is Z42GenericParamType)) { return null; }
+        if (!(instRecvOrNull is Z42InstantiatedType)) { return null; }
+        Z42Type s = MemberResolver._substGeneric(rawRet, instRecvOrNull as Z42InstantiatedType);
+        if (GenericCallRet.IsStruct(s)) { return s; }
+        return null;
+    }
+
+    // add-primitive-value-boxing: 对已决议方法的实参逐位装箱（整数实参 → object/接口 形参）。
+    // 就地改写 args（BoxIfNeeded 对非整数实参 / 非 object·接口形参是 no-op），返回同数组便于链式。
+    // 仅覆盖声明形参位（i < ParamTypes.Length）；params 尾包的元素装箱另论（罕见，暂不处理）。
+    //
+    // 装箱看**方法级擦除**的形参类型（`MethodErasedSig`）：泛型方法体对型参位走装箱模型，`Id<Vec2>(v)` 的形参
+    // 静态类型是 `Vec2`，物理上仍是 `T` 的句柄位 —— 按代换后的类型判就不装箱，裸 StructRef 逃出创建帧。
+    // 表示转换（ConvertIfNeeded）仍按代换后的类型：那是语义上的目标类型。
+    public BoundExpr[] BoxArgs(BoundExpr[] args, int count, MethodSymbol ms, SymbolTable syms) {
+        if (args == null || ms == null || ms.Signature == null) { return args; }
+        Z42Type[] pts = ms.Signature.ParamTypes;
+        if (pts == null) { return args; }
+        Z42Type[] bts = MethodTypeArgSubst.ErasedSig(ms).ParamTypes;
+        if (bts == null || bts.Length != pts.Length) { bts = pts; }
+        int i = 0;
+        while (i < count && i < pts.Length && i < args.Length) {
+            args[i] = this.BoxIfNeeded(args[i], bts[i]);
+            args[i] = this.ConvertIfNeeded(args[i], pts[i], syms);   // tighten-implicit-conversions: 实参拓宽表示转换；add-user-conversions: 用户 implicit
+            i = i + 1;
+        }
+        return args;
+    }
+}

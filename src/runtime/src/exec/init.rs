@@ -461,3 +461,68 @@ impl Initialization<'_> {
     }
 
 }
+
+impl Initialization<'_> {
+    /// Initialize base declarations before the derived constructor, even
+    /// when the base has no explicit instance constructor.
+    pub(crate) fn ensure_private_construction(
+        &self, module: &crate::metadata::Module, td: &crate::object::TypeDesc,
+    ) -> Result<(), crate::object::Value> {
+        let pending: Vec<_> = crate::metadata::private_binding::lineage(module, td)
+            .filter(|decl| decl.td.cctor_func().is_some()).collect();
+        for decl in pending.into_iter().rev() {
+            self.ensure_private_init(decl.module, &decl.td.name)?;
+        }
+        Ok(())
+    }
+
+    /// Use the assembly's own registry even when a host type has the same
+    /// name. Only the claimant executes code, without holding the map lock.
+    pub(crate) fn ensure_private_init(
+        &self, module: &crate::metadata::Module, owner: &str,
+    ) -> Result<(), crate::object::Value> {
+        let Some((assembly, registry)) = module.private.as_ref().and_then(|p| p.initializers.as_ref())
+            else { return Ok(()) };
+        // Failed types remain pending, so this gate cannot hide a cached failure.
+        if !registry.any_pending() || !module.type_registry.get(owner).is_some_and(|td| td.cctor_func().is_some()) {
+            return Ok(());
+        }
+        let failure = |reason: String| make_type_init_exception(
+            self.ctx, self.ctx.module().map_or(module, |m| m.as_ref()),
+            &format!("the type initializer for `{owner}` threw an exception: {reason}"),
+        );
+        let Some(name) = claim_with(registry, owner, || NativeParkGuard::enter(self.ctx))
+            .map_err(failure)? else { return Ok(()) };
+        let result = self.run_private_initializer(*assembly, module, owner, &name);
+        registry.finish(owner, result.as_ref().err().cloned());
+        result.map_err(failure)
+    }
+
+    fn run_private_initializer(
+        &self, assembly: crate::object::identity::AssemblyId, module: &crate::metadata::Module,
+        owner: &str, name: &str,
+    ) -> Result<(), String> {
+        use crate::exec::outcome::{reject_suspension, ExecOutcome};
+        crate::exec::stack_guard::ensure_running(self.ctx)?;
+        let linked = self.ctx.loader().assembly_module(assembly)
+            .filter(|linked| std::ptr::eq(&**linked, module))
+            .ok_or_else(|| "Missing private assembly".to_string())?;
+        let (row, func) = module.function_row(name)
+            .ok_or_else(|| format!("Missing private initializer {name}"))?;
+        if func.name != name || func.param_count != 0 || crate::metadata::declaration_owner_name(name) != Some(owner) {
+            return Err(format!("Invalid private initializer {name}"));
+        }
+        crate::metadata::private_dispatch::check_body(module, row)?;
+        let _sync = self.ctx.exec().enter_no_suspend();
+        match self.ctx.core().exec().engines.invoke_private(self.ctx, assembly, &linked, row, &[]) {
+            Ok(ExecOutcome::Returned(_)) => Ok(()),
+            Ok(ExecOutcome::Thrown(v)) => {
+                let _root = self.ctx.heap().pin_all([v]);
+                Err(crate::exec::exception::read_message(&v, self.ctx, module)
+                    .unwrap_or_else(|| crate::object::value::value_to_str(&v)))
+            }
+            Ok(ExecOutcome::Suspended) => Err(reject_suspension(self.ctx, "type initializer").to_string()),
+            Err(e) => Err(format!("{e:#}")),
+        }
+    }
+}

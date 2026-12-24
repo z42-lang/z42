@@ -2,16 +2,16 @@
 // ZbcReader.Read → ZbcWriter，两次 hex 逐字节相等。
 // 语料限单块函数（label 恒 "entry" = 解码占位命名）——多块模块的真实 label / 池原序是
 // writer 残留，走 cache meta 回填（design D5a），由集成级暴力对账器验收，不在本单测。
-namespace Z42cIrZbcReaderTests;
+namespace Z42cEmissionZbcReaderTests;
 
 using Z42.IR;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 using Z42.Emission;
 using Std.Harness;
 
 // 往返断言：hex(Write(m)) == hex(Write(Read(Write(m))))。
 void _assertRoundtrip(string src, string file) {
-    CompiledModuleZ cm = IrDump.BuildModuleD(src, file, null, null);
+    CompiledModule cm = IrDump.BuildModuleD(src, file, null, null);
     Assert.Equal(0, cm.ErrorCount);
     IrModule m1 = cm.Module;
     string hex1 = ZbcWriter.WriteHex(m1);
@@ -62,7 +62,7 @@ void test_roundtrip_class_and_fields() {
 // 语料**照样往返通过**——尾字节全是 00，读少一个也对得上。故必须专门把位置成 1 再往返。
 [Test]
 void test_roundtrip_objnew_ctor_known_bit() {
-    CompiledModuleZ cm = IrDump.BuildModuleD("namespace T;\n"
+    CompiledModule cm = IrDump.BuildModuleD("namespace T;\n"
         + "public class Q {\n"
         + "    public int X;\n"
         + "    public Q(int x) { this.X = x; }\n"
@@ -143,7 +143,7 @@ void test_roundtrip_negative_consts() {
 // strict-pin / 坏输入：坏 magic → null；minor 篡改 → null。
 [Test]
 void test_read_rejects_bad_input() {
-    CompiledModuleZ cm = IrDump.BuildModuleD("namespace T;\nint F() { return 1; }\n", "rt6.z42", null, null);
+    CompiledModule cm = IrDump.BuildModuleD("namespace T;\nint F() { return 1; }\n", "rt6.z42", null, null);
     byte[] good = ZbcWriter.Write(cm.Module).ToBytes();
     byte[] badMagic = new byte[good.Length];
     int i = 0;

@@ -171,6 +171,7 @@ public class HttpClient : IDisposable {
     /// 异步发送任意 `HttpRequest`，返回解析后的 `HttpResponse`（支持 Digest 401 重试与 3xx 跟随）。
     ///
     /// 跟随 307/308 时从本次上传的起点重读可定位流。若流不可定位，直接返回原重定向响应。
+    /// 发送正文时按实际传输方式设置 Content-Length 或 Transfer-Encoding，移除冲突的头。
     public HttpResponse Send(HttpRequest request) {
         HttpRequest cur = request;
         int hops = 0;
@@ -279,14 +280,13 @@ public class HttpClient : IDisposable {
         if (advertiseCompress && !request.Headers.Contains("Accept-Encoding")) {
             request.Headers.Set("Accept-Encoding", "gzip, br");
         }
-        if (request.BodyStream != null) {
-            if (request.BodyStreamLength >= 0L) {
-                request.Headers.Set("Content-Length", request.BodyStreamLength.ToString());
-            } else {
-                request.Headers.Set("Transfer-Encoding", "chunked");
-            }
-        } else if (request.Body != null) {
-            request.Headers.Set("Content-Length", Int32.ToString(request.Body.Length));
+        if (request.BodyStream != null && request.BodyStreamLength < 0L) {
+            request.Headers.Remove("Content-Length");
+            request.Headers.Set("Transfer-Encoding", "chunked");
+        } else if (request.BodyStream != null || request.Body != null) {
+            long length = request.BodyStream != null ? request.BodyStreamLength : (long)request.Body.Length;
+            request.Headers.Remove("Transfer-Encoding");
+            request.Headers.Set("Content-Length", length.ToString());
         }
         if (this._cookieJar != null && !request.Headers.Contains("Cookie")) {
             long now = HttpClient._unixNow();
@@ -348,7 +348,7 @@ public class HttpClient : IDisposable {
         if (request.BodyStreamLength >= 0L) {
             HttpClient._copyFixedBodyStream(request.BodyStream, transport, request.BodyStreamLength);
         } else {
-            HttpClient._copyChunkedBodyStream(request.BodyStream, transport);
+            _HttpChunkWriter.CopyBody(request.BodyStream, transport);
         }
     }
 
@@ -364,43 +364,6 @@ public class HttpClient : IDisposable {
             dst.Write(buf, 0, got);
             remaining = remaining - (long)got;
         }
-    }
-
-    private static void _copyChunkedBodyStream(Stream src, Stream dst) {
-        byte[] buf = new byte[16384];
-        byte[] crlf = Utf8.GetBytes("\r\n");
-        while (true) {
-            int got = src.Read(buf, 0, buf.Length);
-            if (got <= 0) {
-                break;
-            }
-            byte[] sizeHdr = Utf8.GetBytes(HttpClient._toHex(got) + "\r\n");
-            dst.Write(sizeHdr, 0, sizeHdr.Length);
-            dst.Write(buf, 0, got);
-            dst.Write(crlf, 0, crlf.Length);
-        }
-        byte[] tail = Utf8.GetBytes("0\r\n\r\n");
-        dst.Write(tail, 0, tail.Length);
-    }
-
-    private static string _toHex(int value) {
-        if (value == 0) return "0";
-        string digits = "0123456789abcdef";
-        char[] rev = new char[8];
-        int len = 0;
-        int n = value;
-        while (n > 0) {
-            rev[len] = digits.CharAt(n & 15);
-            len = len + 1;
-            n = n >> 4;
-        }
-        char[] outChars = new char[len];
-        int i = 0;
-        while (i < len) {
-            outChars[i] = rev[len - 1 - i];
-            i = i + 1;
-        }
-        return String.FromChars(outChars);
     }
 
     private void _closeAllPooled() {

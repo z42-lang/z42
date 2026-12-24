@@ -21,7 +21,106 @@
 namespace Z42cSemanticsAssignLvalueTests;
 
 using Z42.Semantics;
+using Z42.Symbols;
 using Std.Harness;
+
+void expect_write_error(string code, string src) {
+    Assert.Equal(code, SemanticDump.FirstErrorCode(src));
+    Assert.Equal(1, SemanticDump.ErrorCount(src));
+}
+
+[Test]
+void inc_dec_require_numeric_operands_for_both_forms() {
+    foreach (var expr in new string[] { "++b", "b++", "--b", "b--" }) {
+        expect_write_error("E0402", "void F(bool b) { " + expr + "; }");
+    }
+    expect_write_error("E0401", "void F() { ++missing; }");
+}
+
+[Test]
+void inc_dec_reject_values_without_storage() {
+    expect_write_error("E0482", "void F() { 42++; }");
+    expect_write_error("E0482", "int N() { return 7; } void F() { --N(); }");
+    expect_write_error("E0482", "void F(int n) { (n + 2)--; }");
+    expect_write_error("E0482", "void F(int[] a) { ++a.Length; }");
+}
+
+[Test]
+void updates_obey_const_readonly_and_constructor_rules() {
+    expect_write_error("E0418", "void F() { const int n = 1; ++n; }");
+    expect_write_error("E0418", "class C { const int N = 1; void F() { C.N--; } }");
+    expect_write_error("E0418", "void F() { const int n = 0; var f = () => n++; }");
+    expect_write_error("E0418", "void F() { const int n = 0; var f = () => { n = 5; }; }");
+    expect_write_error("E0415", "class C { readonly int n; void F() { n++; } }");
+    expect_write_error("E0415", "class C { readonly int n; C(C other) { --other.n; } }");
+    expect_write_error("E0415", "class C { static readonly int N; void F() { ++C.N; } }");
+    string valid = "class C { readonly int n; int P { get; } static readonly int S; "
+        + "C() { this.n = 1; ++this.n; P = 4; P--; } static C() { C.S = 2; C.S++; } "
+        + "void F(int n) { ++n; } }";
+    Assert.Equal(0, SemanticDump.ErrorCount(valid));
+}
+
+[Test]
+void updates_check_getter_and_setter_visibility() {
+    expect_write_error("E0452", "class C { int P { get; } void F() { P++; } }");
+    expect_write_error("E0452", "class C { int P { get { return 1; } } C() { ++this.P; } }");
+    expect_write_error("E0452", "class C { static int P { get; } void F() { --C.P; } }");
+    string decl = "class C { public int P { get; private set; } public static int S { get; private set; } } ";
+    expect_write_error("E0404", decl + "void F(C c) { c.P++; }");
+    expect_write_error("E0404", decl + "class D : C {} void F(D d) { ++d.P; }");
+    expect_write_error("E0404", decl + "void F() { ++C.S; }");
+    string limited = "class C { public int P { private get; set; } public static int S { private get; set; } } ";
+    expect_write_error("E0404", limited + "void F(C c) { ++c.P; }");
+    expect_write_error("E0404", limited + "void F() { C.S -= 1; }");
+    expect_write_error("E0404", "class G<T> { public int P { private get; set; } } void F(G<int> g) { g.P--; }");
+    Assert.Equal(0, SemanticDump.ErrorCount(limited + "void F(C c) { c.P = 1; C.S = 2; }"));
+}
+
+// 导入属性只带访问器符号，没有本地的属性字段。
+ImportedSymbols static_property(string getVis, string setVis) {
+    var imports = new ImportedSymbols();
+    var owner = new Z42ClassType("C", false, "");
+    owner.IsImported = true;
+    var integer = Z42ClassType.Builtin("int");
+    var read = new Z42FuncType(new Z42Type[0], 0, integer);
+    var write = new Z42FuncType(new Z42Type[] { integer }, 1, new Z42VoidType());
+    owner.Methods.Put("get_P", new MethodSymbol("get_P", getVis, read, true, "C", false, null));
+    owner.Methods.Put("set_P", new MethodSymbol("set_P", setVis, write, true, "C", false, null));
+    imports.ClassesByFqn.Put("C", owner);
+    return imports;
+}
+
+[Test]
+void static_accessor_methods_check_only_the_required_accessors() {
+    var writeOnly = static_property("private", "public");
+    Assert.Equal(0, FrontEnd.Check("void F() { C.P = 2; }", "<input>", writeOnly).Diags.ErrorCount());
+    Assert.True(SemanticDump.HasErrorCodeImp("void F() { ++C.P; }", writeOnly, "E0404"));
+    var readOnly = static_property("public", "private");
+    Assert.True(SemanticDump.HasErrorCodeImp("void F() { C.P--; }", readOnly, "E0404"));
+}
+
+[Test]
+void assignment_reports_each_unbound_receiver_once() {
+    string src = "void F() { missingArray[0] = 1; missingObject.X = 2; }";
+    Assert.Equal("E0401", SemanticDump.FirstErrorCode(src));
+    Assert.Equal(2, SemanticDump.ErrorCount(src));
+}
+
+[Test]
+void inherited_accessors_use_the_declaring_interfaces_type_arguments() {
+    string decl = "interface I<T> { T Value { get; set; } T this[int i] { get; set; } } "
+        + "interface Child : I<string> {} ";
+    Assert.Equal("", SemanticDump.FirstErrorCode(decl
+        + "string F(Child c) { c[1] = c.Value; c.Value = c[0]; return c[2]; }"));
+    Assert.True(SemanticDump.ErrorCount(decl + "int F(Child c) { return c[0]; }") > 0);
+}
+
+[Test]
+void inherited_read_only_indexer_still_rejects_writes() {
+    string src = "interface Base { int this[int i] { get; } } interface Child : Base {} "
+        + "void F(Child c) { c[0] = 1; }";
+    Assert.Equal("E0482", SemanticDump.FirstErrorCode(src));
+}
 
 // ── 合法赋值形态：不应报错 ────────────────────────────────────────
 

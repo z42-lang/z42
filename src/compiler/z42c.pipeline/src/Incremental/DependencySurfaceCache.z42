@@ -12,7 +12,7 @@ public static class DependencySurfaceCache {
         string fingerprint = CompilerFingerprint.Value();
         if (fingerprint == "") { return DepIdentity.SurfaceOf(dirs, count, self, tier); }
         string pin = "dependency-surface-2:" + fingerprint
-            + ":" + ZpkgWriterZ.Major.ToString() + "." + ZpkgWriterZ.Minor.ToString();
+            + ":" + ZpkgWriter.Major.ToString() + "." + ZpkgWriter.Minor.ToString();
         if (full == null) { full = DepIdentity.Of(dirs, count, self, tier); }
         string path = Path.Join(cacheDir, "dependency-surface.key");
         string saved = DependencySurfaceCache._read(path, pin, full);

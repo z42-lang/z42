@@ -19,6 +19,15 @@ public class Store {
 
     public bool IsEmpty() => this._value is Packet.Empty;
 
+    private int _visits;
+    private Store Visit() { this._visits++; return this; }
+
+    public void VerifyTag() {
+        Assert.True(this.Visit()._value is Packet.Nested(_, _));
+        Assert.Equal(1, this._visits);
+        Assert.False(this.IsEmpty());
+    }
+
     public int ReadCompact() => this._compact switch {
         Demo.OtherUnionFieldTypes.Packet.Number(n) => n,
         _ => 0,

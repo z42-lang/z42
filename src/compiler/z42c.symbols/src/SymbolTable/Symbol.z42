@@ -26,10 +26,10 @@ public sealed class MethodSymbol {
     public string      DeprecationMsg;        // 本地由 SymbolCollector 从 attr 设置，导入由 ImportedSymbolLoader 还原。
     public int         TypeParamCount;        // add-array-paired-sort：方法级泛型形参个数（`Sort<T>`=1 / `Sort<TKey,TValue>`=2）。
                                               // 本地由 SymbolCollector 从 Decl.TypeParams.Count 设；导入由 ImportedSymbolLoader
-                                              // 从 ExportedMethodZ.TypeParamCount 还原。供泛型 arity 重载过滤（默认 0）。
+                                              // 从 ExportedMethod.TypeParamCount 还原。供泛型 arity 重载过滤（默认 0）。
     public string[]    TypeParamNames;        // fix-explicit-type-arg-not-substituted：方法级泛型形参**名**（声明序）。
                                               // 与 TypeParamCount 同源同步设置，长度恰为 TypeParamCount（本地从
-                                              // Decl.TypeParams.Names 裁出；导入 ExportedMethodZ.TypeParams）。`TypeParamCount` 只够做 arity 过滤，
+                                              // Decl.TypeParams.Names 裁出；导入 ExportedMethod.TypeParams）。`TypeParamCount` 只够做 arity 过滤，
                                               // 而**按名代换**签名（`Sort<int>` 的 `Comparison<T>` → `Comparison<int>`）
                                               // 必须有名字——导入侧此前把这些名字读出来只当解析上下文用，没留在符号上。
     public ConstraintSet TypeParamConstraints;
@@ -135,6 +135,13 @@ public sealed class MethodSymbol {
 }
 
 public sealed class FieldSymbol {
+    // 静态和实例自动属性都有存储。任一访问器有实现时由用户代码管理存储；
+    // 混合自动和自定义访问器的声明已由解析器拒绝。
+    public static string BackingNameFor(PropertyDecl property) {
+        if (Mod.Has(property.ModFlags, Mod.Extern) || property.HasGetBody || property.HasSetBody) { return ""; }
+        return "__prop_" + property.Name;
+    }
+
     public string  Name;
     public string  Visibility;
     public Z42Type FieldType;

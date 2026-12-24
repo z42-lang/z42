@@ -1,0 +1,55 @@
+namespace Z42.Semantics;
+using Z42.Core;
+using Z42.IR;
+using Z42.Symbols;
+using Z42.Syntax;
+
+// 保留可由 GC 追踪的数组引用和已求值的下标，不向帧外传递地址。
+internal static class RefLocalBinder {
+    internal static BoundStmt Bind(TypeChecker tc, VarDeclStmt decl, TypeEnv env) {
+        Span sp = decl.Span;
+        bool reverse = ViewBinding.Reverse(decl.Init);
+        Expr source = null;
+        Expr subscript = null;
+        if (reverse) {
+            var call = decl.Init as CallExpr;
+            source = call.Args[0];
+            subscript = call.Args[1];
+        } else if (decl.Init is IndexExpr ix && ix.IndexCount == 1) {
+            source = ix.Target;
+            subscript = ix.Indices[0];
+        }
+        if (source == null || (tc._inAsyncFn && decl.IsRefLocal)) { return ViewBinding.Reject(tc, sp); }
+        var target = tc._expr._bindExpr(source, env);
+        var index = tc._expr._bindExpr(subscript, env);
+        Z42Type element = ViewBinding.Element(target.Type());
+        if (element == null || index.Type().CanonName() != "int") { return ViewBinding.Reject(tc, sp); }
+        if (!(decl.Type is NamedType && (decl.Type as NamedType).Name == "var")
+            && !RefArgCheck.MatchesStorage(element, env.ResolveType(decl.Type), true)) {
+            tc._diags.Error(DiagnosticCodes.TypeMismatch, "ref local type must match the array element type", sp);
+        }
+        tc.DefineLocal(env, decl.Name, element, sp);
+        if (env.RefLocals == null) { env.RefLocals = new StrMap(); }
+        env.HasRefLocals = true;
+        return ViewBinding.Store(tc, decl, target, index, element, reverse, env);
+    }
+
+    internal static BoundExpr Lookup(TypeChecker tc, IdentExpr id, TypeEnv env) {
+        TypeEnv scope = env;
+        bool crossed = false;
+        while (scope != null && scope.HasRefLocals) {
+            if (scope.RefLocals != null && scope.RefLocals.ContainsKey(id.Name)) {
+                if (crossed) {
+                    tc._diags.Error(DiagnosticCodes.RefArgNotAddressable, "cannot capture a ref local", id.Span);
+                    return new BoundError("captured ref local", new Z42ErrorType(), id.Span);
+                }
+                BoundIndex slot = scope.RefLocals.Get(id.Name) as BoundIndex;
+                return new BoundIndex(slot.Target, slot.Index, slot.Type(), id.Span);
+            }
+            if (scope.Vars.ContainsKey(id.Name)) { break; }
+            if (scope.IsFnBoundary) { crossed = true; }
+            scope = scope.Parent;
+        }
+        return null;
+    }
+}

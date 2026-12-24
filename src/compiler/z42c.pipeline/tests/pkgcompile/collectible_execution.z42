@@ -1,0 +1,621 @@
+namespace Z42cPipelinePkgCompileTests;
+using Std.Harness;
+using Std.IO;
+using Std.Reflection;
+using Z42.Pipeline;
+using Z42.Package;
+
+public class HostMessage {
+    public int Number;
+}
+
+class HostRoot {
+    public static object Saved;
+    public static object Alias;
+    public static object Cache;
+    public static int Cleared;
+}
+
+string _sharedPackage(string dir, string version) {
+    string source = "namespace PrivateDemo; public class Entry {"
+        + " public object Saved; public int Count;"
+        + " private static object last;"
+        + " public object Exchange(object value) { object old = last; last = value; return old; }"
+        + " public object Read() { return last; }"
+        + " public Entry() { this.Count = 41; }"
+        + " public object Store(object value) { this.Saved = value; return this.Saved; }"
+        + " public object Current { get { return this.Saved; } set { this.Saved = value; } }"
+        + " public string Invoke(string input) { return input; }"
+        + " public int Next() { this.Count = this.Count + 1; return this.Count; }"
+        + " public int Advance(int amount) { this.Count = this.Count + amount; return this.Count; }"
+        + " public int Forward(Entry target, int amount) { return target.Advance(amount); }"
+        + " public int Unsupported() { this.Count = 0; Entry next = new Entry(); return next.Count; }"
+        + " public int Indirect() { return this.Unsupported(); }"
+        + " public int Twice(int amount) { this.Advance(amount); return this.Advance(amount); }"
+        + " public string Version() { return \"" + version + "\"; } }";
+    return _privatePackage(dir, version, source);
+}
+
+string _privatePackage(string dir, string version, string source) {
+    CompileInputs inputs = _inputs(source, "lib");
+    inputs.Name = "private.demo";
+    inputs.LibsDirs = Environment.GetEnvironmentVariable("Z42_LIBS", "").Split(":");
+    inputs.LibsDirsN = inputs.LibsDirs.Length;
+    CompileArtifacts art = PackageCompile.Compile(inputs);
+    Assert.Equal(0, art.ErrorCount);
+    string path = Path.Join(dir, version + ".zpkg");
+    File.WriteAllBytes(path, ZpkgWriter.WritePacked(art.Z, false).ToBytes());
+    return path;
+}
+
+MethodInfo _privateMethod(Type type, string name) {
+    foreach (MethodInfo method in type.GetMethods()) {
+        if (method.Name == name) { return method; }
+    }
+    throw new InvalidOperationException(name);
+}
+
+long _keepPrivateInstance(string first, string second) {
+    var a = AssemblyLoadContext.CreateCollectible("a");
+    var b = AssemblyLoadContext.CreateCollectible("b");
+    try {
+        Type t = a.Load(first).GetTypes()[0];
+        Type u = b.Load(second).GetTypes()[0];
+        object instance = Activator.CreateInstance(t);
+        object other = u.GetConstructors()[0].Invoke(new object[0]);
+        Assert.True(instance.GetType() == t);
+        Assert.True(other.GetType() == u);
+        Assert.True(t != u);
+        Assert.True(instance.GetType().IsCollectible);
+        Assert.Null(Type.GetType("PrivateDemo.Entry"));
+        var message = new HostMessage();
+        message.Number = 17;
+        object result = _privateMethod(t, "Store").Invoke(instance, new object[] { message });
+        Assert.True(Object.ReferenceEquals(message, result));
+        GC.ForceCollect();
+        PropertyInfo current = t.GetProperties()[0];
+        Assert.True(Object.ReferenceEquals(message, current.GetValue(instance)));
+        current.SetValue(instance, instance);
+        Assert.True(Object.ReferenceEquals(instance, current.GetValue(instance)));
+        Assert.Equal(42, (int)_privateMethod(t, "Next").Invoke(instance, new object[0]));
+        Assert.Equal("first", (string)_privateMethod(t, "Version").Invoke(instance, new object[0]));
+        Assert.Equal("second", (string)_privateMethod(u, "Version").Invoke(other, new object[0]));
+        Assert.Equal(48, (int)_privateMethod(t, "Twice").Invoke(instance, new object[] { 3 }));
+        MethodInfo forward = _privateMethod(t, "Forward");
+        Assert.Equal(50, (int)forward.Invoke(instance, new object[] { instance, 2 }));
+        bool foreign = false;
+        try { forward.Invoke(instance, new object[] { other, 7 }); }
+        catch (InvalidOperationException ex) { foreign = true; }
+        Assert.True(foreign);
+        bool missing = false;
+        try { forward.Invoke(instance, new object[] { null, 7 }); }
+        catch (NullReferenceException ex) { missing = true; }
+        Assert.True(missing);
+        bool unsupported = false;
+        try { _privateMethod(t, "Indirect").Invoke(instance, new object[0]); }
+        catch (InvalidOperationException ex) { unsupported = true; }
+        Assert.True(unsupported);
+        Assert.Equal(42, (int)_privateMethod(u, "Next").Invoke(other, new object[0]));
+        Assert.Equal(51, (int)forward.Invoke(instance, new object[] { instance, 1 }));
+        bool rejected = false;
+        try { _privateMethod(t, "Next").Invoke(other, new object[0]); }
+        catch (InvalidOperationException ex) { rejected = true; }
+        Assert.True(rejected);
+        HostRoot.Saved = instance;
+        return a.Id;
+    } finally {
+        a.Unload();
+        b.Unload();
+    }
+}
+
+long _retainPluginReceiver(string path) {
+    var plugin = new PluginInstance(path, "PrivateDemo.Entry");
+    try {
+        object receiver = plugin.Instance;
+        var message = new HostMessage();
+        object value = _privateMethod(receiver.GetType(), "Store").Invoke(receiver, new object[] { message });
+        Assert.True(Object.ReferenceEquals(message, value));
+        HostRoot.Saved = receiver;
+        HostRoot.Alias = receiver;
+        HostRoot.Cache = receiver;
+        AssemblyLoadContext alias = receiver.GetType().Assembly.LoadContext;
+        alias.RegisterCacheCleanup(() => { HostRoot.Cleared = HostRoot.Cleared + 1; });
+        Assert.Equal(1, plugin.LoadContext.ClearCaches());
+        Assert.Equal(0, alias.ClearCaches());
+        Assert.Equal("active", plugin.Invoke("active"));
+        alias.RegisterCacheCleanup(() => { HostRoot.Cache = null; });
+        alias.RegisterCacheCleanup(() => { HostRoot.Cleared = HostRoot.Cleared + 1; });
+        return plugin.ContextId;
+    } finally {
+        plugin.Unload();
+    }
+}
+
+[Test]
+void test_collectible_shared_heap() {
+    string dir = File.CreateTempDir("shared-heap");
+    try {
+        string first = _sharedPackage(dir, "first");
+        long id = _keepPrivateInstance(first, _sharedPackage(dir, "second"));
+        GC.ForceCollect();
+        Assert.True(AssemblyLoadContext.GetUnloadDiagnostics(id).Contains("Instance=1"));
+        HostRoot.Saved = null;
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(id));
+        HostRoot.Cleared = 0;
+        long pluginId = _retainPluginReceiver(first);
+        Assert.Equal(2, HostRoot.Cleared);
+        Assert.Null(HostRoot.Cache);
+        string[] paths = AssemblyLoadContext.GetUnloadPaths(pluginId);
+        bool saved = false;
+        bool alias = false;
+        foreach (string path in paths) {
+            if (path.Contains("HostRoot.Saved") && path.Contains("Instance")) { saved = true; }
+            if (path.Contains("HostRoot.Alias") && path.Contains("Instance")) { alias = true; }
+        }
+        Assert.True(saved);
+        Assert.True(alias);
+        Assert.Equal("Truncated", AssemblyLoadContext.GetUnloadPaths(pluginId, 1)[1]);
+        HostRoot.Alias = null;
+        GC.ForceCollect();
+        Assert.True(AssemblyLoadContext.GetUnloadDiagnostics(pluginId).Contains("Instance=1"));
+        HostRoot.Saved = null;
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pluginId));
+    } finally {
+        HostRoot.Saved = null;
+        HostRoot.Alias = null;
+        HostRoot.Cache = null;
+        Directory.Delete(dir, true);
+    }
+}
+
+[Test]
+void test_unload_cache_cleanup_is_once_and_per_context() {
+    var a = AssemblyLoadContext.CreateCollectible("first");
+    var b = AssemblyLoadContext.CreateCollectible("second");
+    var counter = new HostMessage();
+    try {
+        a.RegisterCacheCleanup(() => { counter.Number = counter.Number + 1; });
+        b.RegisterCacheCleanup(() => { counter.Number = counter.Number + 10; });
+        a.Unload();
+        a.Unload();
+        Assert.Equal(1, counter.Number);
+        bool stackFound = false;
+        foreach (string path in AssemblyLoadContext.GetUnloadPaths(a.Id)) {
+            if (path.Contains("StackFrame") && path.Contains("test_unload_cache_cleanup_is_once_and_per_context")) { stackFound = true; }
+        }
+        Assert.True(stackFound);
+        bool rejected = false;
+        try { a.RegisterCacheCleanup(() => { counter.Number = 0; }); }
+        catch (InvalidOperationException ex) { rejected = true; }
+        Assert.True(rejected);
+        Assert.Equal(1, b.ClearCaches());
+        Assert.Equal(11, counter.Number);
+        Assert.Equal("Active", AssemblyLoadContext.GetUnloadDiagnostics(b.Id));
+        Assert.Equal(0, b.ClearCaches());
+        bool invalid = false;
+        try { AssemblyLoadContext.GetUnloadPaths(a.Id, 0); }
+        catch (ArgumentOutOfRangeException ex) { invalid = true; }
+        Assert.True(invalid);
+    } finally {
+        a.Unload();
+        b.Unload();
+    }
+}
+
+class StaticPair {
+    public AssemblyLoadContext Owner;
+    public long First;
+    public long Second;
+}
+
+StaticPair _makeStaticPair(string path) {
+    var pair = new StaticPair();
+    var a = AssemblyLoadContext.CreateCollectible("same");
+    var b = AssemblyLoadContext.CreateCollectible("same");
+    bool ready = false;
+    try {
+        Type t = a.Load(path).GetTypes()[0];
+        Type u = b.Load(path).GetTypes()[0];
+        object x = Activator.CreateInstance(t);
+        object y = Activator.CreateInstance(u);
+        Assert.Null(_privateMethod(t, "Exchange").Invoke(x, new object[] { y }));
+        Assert.Null(_privateMethod(u, "Exchange").Invoke(y, new object[] { x }));
+        pair.Owner = a;
+        pair.First = a.Id;
+        pair.Second = b.Id;
+        ready = true;
+        return pair;
+    } finally {
+        b.Unload();
+        if (!ready) { a.Unload(); }
+    }
+}
+
+void _keepRetainedPair(StaticPair pair) {
+    Type t = pair.Owner.GetAssemblies()[0].GetTypes()[0];
+    object x = Activator.CreateInstance(t);
+    object y = _privateMethod(t, "Read").Invoke(x, new object[0]);
+    Assert.True(y.GetType() != t);
+    object original = _privateMethod(y.GetType(), "Read").Invoke(y, new object[0]);
+    Assert.True(original.GetType() == t);
+    HostRoot.Saved = original;
+    pair.Owner.Unload();
+    pair.Owner = null;
+}
+
+[Test]
+void test_private_static_references() {
+    string dir = File.CreateTempDir("shared-statics");
+    try {
+        StaticPair pair = _makeStaticPair(_sharedPackage(dir, "same"));
+        GC.ForceCollect();
+        Assert.Equal("Active", AssemblyLoadContext.GetUnloadDiagnostics(pair.First));
+        string[] active = AssemblyLoadContext.GetUnloadPath(pair.Second);
+        Assert.True(active[0].Contains("StaticField PrivateDemo.Entry.last"));
+        Assert.True(active[0].Contains("[context=" + pair.First.ToString() + ", assembly="));
+        Assert.True(active[0].Contains("name=\"same\" package=\"private.demo\""));
+        _keepRetainedPair(pair);
+        GC.ForceCollect();
+        string[] paths = AssemblyLoadContext.GetUnloadPaths(pair.Second);
+        Assert.True(paths[0].Contains("HostRoot.Saved"));
+        Assert.True(paths[0].Contains("StaticField PrivateDemo.Entry.last"));
+        Assert.True(paths[0].Contains("[context=" + pair.First.ToString() + ", assembly="));
+        Assert.True(paths[0].Contains("name=\"same\" package=\"private.demo\""));
+        HostRoot.Saved = null;
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.First));
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.Second));
+    } finally {
+        HostRoot.Saved = null;
+        Directory.Delete(dir, true);
+    }
+}
+
+Type _initType(Assembly assembly, string name) {
+    foreach (Type t in assembly.GetTypes()) {
+        if (t.Name == name) { return t; }
+    }
+    throw new InvalidOperationException(name);
+}
+
+int _initRead(Type type, string name) {
+    return (int)_privateMethod(type, name).Invoke(null, new object[0]);
+}
+
+void _exerciseInit(Assembly assembly) {
+    Type probe = _initType(assembly, "Probe");
+    Type entry = _initType(assembly, "Entry");
+    Assert.Equal(0, _initRead(probe, "Count"));
+    object first = Activator.CreateInstance(entry);
+    Assert.Equal(1, _initRead(probe, "Count"));
+    object second = Activator.CreateInstance(entry);
+    Assert.Equal(42, (int)_privateMethod(entry, "Read").Invoke(second, new object[0]));
+    Assert.Equal(1, _initRead(probe, "Count"));
+    Assert.Equal(7, _initRead(probe, "Call"));
+    Assert.Equal(2, _initRead(probe, "Count"));
+    Assert.Equal(19, _initRead(probe, "Field"));
+    Assert.Equal(3, _initRead(probe, "Count"));
+    Assert.Equal(26, _initRead(probe, "Write"));
+    Assert.Equal(23, _initRead(probe, "Synthetic"));
+    GC.ForceCollect();
+    Assert.Equal("ready", (string)_privateMethod(entry, "Label").Invoke(first, new object[0]));
+    int caught = 0;
+    for (int i = 0; i < 2; i++) {
+        try { _initRead(probe, "Broken"); }
+        catch (TypeInitializationException ex) { caught++; }
+    }
+    Assert.Equal(2, caught);
+    Assert.Equal(5, _initRead(probe, "Count"));
+    Type direct = _initType(assembly, "Direct");
+    Assert.Equal(31, _initRead(direct, "Get"));
+    Assert.Equal(6, _initRead(probe, "Count"));
+    Assert.Equal(0, assembly.LoadContext.ClearCaches());
+    Assert.Equal(31, _initRead(direct, "Get"));
+    Assert.Equal(6, _initRead(probe, "Count"));
+}
+
+StaticPair _initPair(string path) {
+    var pair = new StaticPair();
+    var a = AssemblyLoadContext.CreateCollectible("init");
+    var b = AssemblyLoadContext.CreateCollectible("init");
+    try {
+        Assembly first = a.Load(path);
+        Assembly second = b.Load(path);
+        _exerciseInit(first);
+        _exerciseInit(second);
+        Assert.Equal(6, _initRead(_initType(first, "Probe"), "Count"));
+        pair.First = a.Id;
+        pair.Second = b.Id;
+        return pair;
+    } finally {
+        a.Unload();
+        b.Unload();
+    }
+}
+
+[Test]
+void test_private_type_initialization() {
+    string dir = File.CreateTempDir("private-init");
+    try {
+        string source = "namespace PrivateInit; public class Probe {"
+            + " public static int Runs; public static int Zero;"
+            + " public static int Count() { return Runs; }"
+            + " public static int Call() { return Later.Get(); }"
+            + " public static int Field() { return Fields.Value; }"
+            + " public static int Write() { Written.Value = 26; return Written.Value; }"
+            + " public static int Synthetic() { return Defaults.Value; }"
+            + " public static int Broken() { return Bad.Value; } }"
+            + " public class Entry { private static int value = 41; private static string label = \"ready\";"
+            + " static Entry() { Probe.Runs++; value++; }"
+            + " public int Read() { return value; } public string Label() { return label; } }"
+            + " public class Direct { static Direct() { Probe.Runs++; } public static int Get() { return 31; } }"
+            + " public class Later { static Later() { Probe.Runs++; } public static int Get() { return 7; } }"
+            + " public class Fields { public static int Value = 19; static Fields() { Probe.Runs++; } }"
+            + " public class Written { public static int Value; static Written() { Probe.Runs++; Value = 5; } }"
+            + " public class Defaults { public static int Value = 23; }"
+            + " public class Bad { public static int Value; static Bad() { Probe.Runs++; Value = 1 / Probe.Zero; } }";
+        string path = _privatePackage(dir, "init", source);
+        StaticPair pair = _initPair(path);
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.First));
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.Second));
+    } finally {
+        Directory.Delete(dir, true);
+    }
+}
+
+StaticPair _closedStaticPair(string path) {
+    var pair = new StaticPair();
+    var a = AssemblyLoadContext.CreateCollectible("closed");
+    var b = AssemblyLoadContext.CreateCollectible("closed");
+    bool ready = false;
+    try {
+        Type first = _initType(a.Load(path), "Entry");
+        Type second = _initType(b.Load(path), "Entry");
+        Assert.Equal(92, _initRead(first, "Put"));
+        Assert.Equal("ok", (string)_privateMethod(first, "Text").Invoke(null, new object[0]));
+        Assert.Equal(8, _initRead(first, "First"));
+        Assert.Equal(9, _initRead(first, "First"));
+        Assert.Equal(7, _initRead(first, "Second"));
+        Assert.Equal(8, _initRead(second, "First"));
+        object receiver = Activator.CreateInstance(second);
+        Assert.Null(_privateMethod(first, "Exchange").Invoke(null, new object[] { receiver }));
+        Assert.Null(_privateMethod(first, "Other").Invoke(null, new object[0]));
+        Assert.Null(_privateMethod(second, "Exchange").Invoke(null, new object[] { null }));
+        pair.Owner = a;
+        pair.First = a.Id;
+        pair.Second = b.Id;
+        ready = true;
+        return pair;
+    } finally {
+        b.Unload();
+        if (!ready) { a.Unload(); }
+    }
+}
+
+void _clearClosedStatic(AssemblyLoadContext owner) {
+    Type entry = _initType(owner.GetAssemblies()[0], "Entry");
+    object previous = _privateMethod(entry, "Exchange").Invoke(null, new object[] { null });
+    Assert.True(previous.GetType() != entry);
+}
+
+void _releaseClosedStatics(StaticPair pair) {
+    try {
+        GC.ForceCollect();
+        string[] path = AssemblyLoadContext.GetUnloadPath(pair.Second);
+        Assert.True(path[0].Contains("StaticField PrivateClosed.Box<int>.Saved"));
+        _clearClosedStatic(pair.Owner);
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.Second));
+        Assert.Equal("Active", AssemblyLoadContext.GetUnloadDiagnostics(pair.First));
+    } finally {
+        pair.Owner.Unload();
+        pair.Owner = null;
+    }
+}
+
+[Test]
+void test_private_closed_statics() {
+    string dir = File.CreateTempDir("generic-static");
+    try {
+        string source = "namespace PrivateClosed; public class Box<T> { public static int Count = 7; public static object Saved; public static T Slot; }"
+            + " public class Entry {"
+            + " public static int Put() { Box<int>.Slot = 92; Box<string>.Slot = \"ok\"; return Box<int>.Slot; }"
+            + " public static string Text() { return Box<string>.Slot; }"
+            + " public static int First() { Box<int>.Count++; return Box<int>.Count; }"
+            + " public static int Second() { return Box<string>.Count; }"
+            + " public static object Exchange(object x) { object old = Box<int>.Saved; Box<int>.Saved = x; return old; }"
+            + " public static object Other() { return Box<string>.Saved; } }";
+        StaticPair pair = _closedStaticPair(_privatePackage(dir, "closed", source));
+        _releaseClosedStatics(pair);
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.First));
+    } finally {
+        Directory.Delete(dir, true);
+    }
+}
+
+string _callInterface(MethodInfo method, object receiver) {
+    return (string)method.Invoke(null, new object[] { receiver });
+}
+
+void _rejectInterface(MethodInfo method, object receiver) {
+    bool rejected = false;
+    try { _callInterface(method, receiver); }
+    catch (InvalidOperationException ex) { rejected = true; }
+    Assert.True(rejected);
+}
+
+StaticPair _exerciseInterfaces(string path) {
+    var a = AssemblyLoadContext.CreateCollectible("interfaces");
+    var b = AssemblyLoadContext.CreateCollectible("interfaces");
+    var pair = new StaticPair();
+    try {
+        Assembly first = a.Load(path);
+        Assembly second = b.Load(path);
+        Type entry = _initType(first, "Entry");
+        MethodInfo plain = _privateMethod(entry, "Plain");
+        MethodInfo closed = _privateMethod(entry, "Closed");
+        MethodInfo nominal = _privateMethod(entry, "Nominal");
+        object worker = Activator.CreateInstance(_initType(first, "Worker"));
+        object other = Activator.CreateInstance(_initType(second, "Worker"));
+        object unrelated = Activator.CreateInstance(_initType(first, "Unrelated"));
+        Assert.Equal("plain:x", _callInterface(plain, worker));
+        Assert.Equal("closed:y", _callInterface(closed, worker));
+        Assert.Equal("nominal", _callInterface(nominal, worker));
+        _rejectInterface(nominal, other);
+        _rejectInterface(plain, other);
+        _rejectInterface(plain, unrelated);
+        _rejectInterface(closed, other);
+        _rejectInterface(closed, unrelated);
+        _rejectInterface(closed, Activator.CreateInstance(_initType(first, "OnlyInt")));
+        _rejectInterface(plain, new HostMessage());
+        bool missing = false;
+        try { _callInterface(plain, null); }
+        catch (NullReferenceException ex) { missing = true; }
+        Assert.True(missing);
+        GC.ForceCollect();
+        Assert.Equal("plain:x", _callInterface(plain, worker));
+        pair.First = a.Id;
+        pair.Second = b.Id;
+        return pair;
+    } finally {
+        a.Unload();
+        b.Unload();
+    }
+}
+
+long _invokeInterfacePlugin(string path) {
+    var plugin = new PluginInstance(path, "PrivateDispatch.Worker");
+    try {
+        Assert.Equal("plain:input", plugin.Invoke("input"));
+        Assert.Equal("plain:again", plugin.Invoke("again"));
+        return plugin.ContextId;
+    } finally {
+        plugin.Unload();
+    }
+}
+
+[Test]
+void test_private_interface_dispatch() {
+    string dir = File.CreateTempDir("private-interfaces");
+    try {
+        string source = "namespace PrivateDispatch; public interface IPlain { string Get(string x); }"
+            + " public interface IClosed<T> { string Pick(T x); }"
+            + " public class OnlyInt : IClosed<int> { public string Pick(int x) { return \"other\"; } }"
+            + " public class Worker : IPlain, IClosed<string>, IClosed<Worker> {"
+            + " public string Invoke(string input) { IPlain local = this; return local.Get(input); }"
+            + " public string Get(int x) { return \"wrong\"; }"
+            + " public string Get(string x) { return \"plain:\" + x; }"
+            + " public string Pick(Worker x) { return \"nominal\"; }"
+            + " public string Pick(int x) { return \"wrong\"; }"
+            + " public string Pick(string x) { return \"closed:\" + x; } }"
+            + " public class Unrelated { public string Get(string x) { return x; } public string Pick(string x) { return x; } }"
+            + " public class Entry {"
+            + " public static string Plain(IPlain obj) { return obj.Get(\"x\"); }"
+            + " public static string Nominal(IClosed<Worker> obj) { return obj.Pick(null); }"
+            + " public static string Closed(IClosed<string> obj) { return obj.Pick(\"y\"); } }";
+        string path = _privatePackage(dir, "iface", source);
+        StaticPair pair = _exerciseInterfaces(path);
+        long pluginId = _invokeInterfacePlugin(path);
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pluginId));
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.First));
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.Second));
+    } finally {
+        Directory.Delete(dir, true);
+    }
+}
+
+public interface ILocalContract {
+    string Format(string value);
+}
+
+class SharedHost {
+    public static IFormattable Saved;
+}
+
+string _formatShared(IFormattable target, string value) {
+    return target.ToString(value);
+}
+
+string _sharedContractPackage(string dir, string version) {
+    string source = "namespace SharedDemo; using Std; public class Entry : IFormattable, IDisposable {"
+        + " private string prefix = \"" + version + ":\";"
+        + " public string Invoke(string input) { return input; }"
+        + " public string ToString(int format) { return \"wrong\"; }"
+        + " public string ToString(string format) { return prefix + format; }"
+        + " public void Dispose() { prefix = \"done:\"; } }";
+    return _privatePackage(dir, version, source);
+}
+
+StaticPair _publishShared(string first, string second) {
+    var a = new PluginInstance(first, "SharedDemo.Entry");
+    var b = new PluginInstance(second, "SharedDemo.Entry");
+    var pair = new StaticPair();
+    try {
+        object instance = a.Instance;
+        Assert.True(instance is IFormattable);
+        IFormattable contract = instance as IFormattable;
+        Assert.True(Object.ReferenceEquals(instance, contract));
+        IFormattable other = (IFormattable)b.Instance;
+        for (int i = 0; i < 12; i++) {
+            Assert.Equal("a:first", _formatShared(contract, "first"));
+            Assert.Equal("b:other", _formatShared(other, "other"));
+        }
+        IDisposable disposable = b.Instance as IDisposable;
+        disposable.Dispose();
+        Assert.Equal("done:other", _formatShared(other, "other"));
+        SharedHost.Saved = contract;
+        pair.First = a.ContextId;
+        pair.Second = b.ContextId;
+        return pair;
+    } finally {
+        a.Unload();
+        b.Unload();
+    }
+}
+
+void _useShared(StaticPair pair) {
+    GC.ForceCollect();
+    Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.Second));
+    Assert.True(AssemblyLoadContext.GetUnloadDiagnostics(pair.First).Contains("Instance=1"));
+    Assert.True(AssemblyLoadContext.GetUnloadPath(pair.First)[0].Contains("SharedHost.Saved"));
+    Assert.Equal("a:second", _formatShared(SharedHost.Saved, "second"));
+    SharedHost.Saved = null;
+}
+
+long _shadowContract(string dir) {
+    string source = "namespace Z42cPipelinePkgCompileTests;"
+        + " public interface ILocalContract { string Format(string value); }"
+        + " public class Entry : ILocalContract { public string Format(string value) { return value; } }";
+    var owner = AssemblyLoadContext.CreateCollectible("local");
+    try {
+        Assembly assembly = owner.Load(_privatePackage(dir, "shadow", source));
+        object local = Activator.CreateInstance(_initType(assembly, "Entry"));
+        Assert.False(local is ILocalContract);
+        Assert.Null(local as ILocalContract);
+        return owner.Id;
+    } finally {
+        owner.Unload();
+    }
+}
+
+[Test]
+void test_shared_interface_dispatch() {
+    string dir = File.CreateTempDir("shared-contract");
+    try {
+        long shadow = _shadowContract(dir);
+        StaticPair pair = _publishShared(_sharedContractPackage(dir, "a"), _sharedContractPackage(dir, "b"));
+        _useShared(pair);
+        GC.ForceCollect();
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.First));
+        Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(shadow));
+    } finally {
+        SharedHost.Saved = null;
+        Directory.Delete(dir, true);
+    }
+}

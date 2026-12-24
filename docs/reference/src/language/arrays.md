@@ -1,7 +1,11 @@
 # 数组
 
-`T[]` 是**一维动态数组**，**引用类型**（堆分配，赋值传引用）。方括号 `[]` 是数组的专属字面量
-语法；花括号 `{}` 归 List / Dictionary，见 [集合字面量](collection-literals.md)。
+`T[]` 是**长度在创建时确定的一维数组**，属于**引用类型**。赋值传递引用。
+方括号 `[]` 是数组的专属字面量语法。花括号 `{}` 归 List / Dictionary，见 [集合字面量](collection-literals.md)。
+
+编译器可以把不逃逸的局部数组放在栈上。分配位置不影响元素的值。
+例如 `int[]` 写入时保留低 32 位，读回时按有符号整数解释。
+把值为 2147483647 的元素加 1 后，无论是否开启优化，读回的值都是 −2147483648。
 
 ## 语法
 
@@ -15,6 +19,48 @@ int x = arr[0];                      // 读
 arr[1] = 42;                         // 写
 int len = arr.Length;                // 长度（int）
 ```
+
+### 切片与倒数下标
+
+`a[1..4]` 复制下标 1 到 3 的元素，`a[1..=4]` 包含下标 4。`a[..n]` 从头开始，
+`a[n..]` 取到末尾，`a[..]` 复制整个数组。`a[^1]` 读取最后一个元素，`a[^2..]` 复制最后两个元素。
+接收者和端点依次各求值一次。数组切片创建新数组，引用元素仍指向原对象。
+字符串支持同样的读取语法，按 Unicode 标量计数。
+
+这里的 `..` 是下标内的语法。即使 `var r = 1..4;` 可以用来遍历，`a[r]` 也不能替代 `a[1..4]`。当前编译器可能放行前一种写法，运行时会因数组下标不是整数而失败。
+`..=` 必须写出终点。`a[..^0]` 复制全部元素，`a[^0..]` 是空切片。`^0` 不能读取单个元素或作为包含在内的终点。
+切片本身不能作为赋值目标。数组和可写视图支持 `a[^1] = value`、复合赋值和自增自减。对长度为 `n` 的序列，`^k` 换算为 `n - k`。
+闭区间的终点要先加 1 再按右开区间检查。起点和换算后的右开终点相等时得到空切片。
+负数、越界或换算后的右开终点小于起点时抛出 `IndexOutOfRangeException`。
+
+### 共享数组视图
+
+字符串和数组遵循相同的区间规则。直接切片得到独立的序列值。在视图上切片得到共享原始存储的子视图，复制视图也共享元素。小视图会保留整个源对象。
+
+| 写法 | 数组 `T[]` | 字符串 `string` |
+|---|---|---|
+| `source[1..^1]` | `T[]` | `string` |
+| `source.AsSpan()` | `Span<T>` | `ReadOnlySpan<char>` |
+| `source.AsReadOnlySpan()` | `ReadOnlySpan<T>` | `ReadOnlySpan<char>` |
+| `source.AsSpan()[1..^1]` | 可写子视图 | 只读子视图 |
+
+两种入口都接受零个参数、`start` 或 `start, length`。字符串不可变，字符下标和长度按 Unicode 标量计算。
+显式类型位于 `Std.Buffers`。数组仍支持 `Array.AsSpan(a)` 和 `Array.AsReadOnlySpan(a)`。
+
+```z42
+int[] a = [10, 20, 30, 40];
+var middle = a.AsSpan(1, 2);
+var read = middle.AsReadOnly();
+middle[^1] = 99;
+Assert.Equal(99, a[2]);
+Assert.Equal(99, read[1]);
+var copy = read.ToArray();
+```
+
+- 两种视图都支持 `Length`、`IsEmpty`、整数下标、`^`、`..`、`..=`、`Slice(start)`、`Slice(start, length)` 和 `foreach`。
+- `AsReadOnly()` 保留同一窗口。只读视图可观察源数组的后续修改。可写视图还支持 [ref 局部变量](parameter-modifiers.md#数组元素的局部引用)和 [ref 遍历](iteration.md#原地更新数组)。
+- `Slice` 按当前窗口检查起点和长度，越界抛 `ArgumentOutOfRangeException`。下标越界抛 `IndexOutOfRangeException`。
+- `ToArray()` 返回独立的浅复制。字符视图的文本操作见[字符串](strings.md)。
 
 ### 方括号字面量
 

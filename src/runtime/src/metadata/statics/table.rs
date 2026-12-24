@@ -279,6 +279,35 @@ impl StaticTable {
         }
     }
 
+    /// Identify static aliases during a paused diagnostic walk. Keep names
+    /// off the ordinary GC scan, including for inline union payloads.
+    pub(super) fn root_names(&self, target: Value, limit: usize) -> Vec<String> {
+        let mut names = Vec::new();
+        let Some(addr) = target.gc_block().map(|b| b.addr()) else { return names };
+        let check = |v: &Value| v.gc_block().is_some_and(|b| b.addr() == addr);
+        for (name, &id) in self.index.lock().iter() {
+            if let Some(cell) = self.cells.get(id as usize) {
+                let mut found = false;
+                tparam_cell::visit(&cell.cells(), W0, &mut |v| found |= check(v));
+                if found {
+                    names.push(name.clone());
+                    if names.len() == limit { return names; }
+                }
+            }
+        }
+        if let Some(unions) = self.unions.get() {
+            for (name, slot) in unions.read().iter() {
+                let mut found = false;
+                slot.scan_roots(&mut |v| found |= check(v));
+                if found {
+                    names.push(name.clone());
+                    if names.len() == limit { return names; }
+                }
+            }
+        }
+        names
+    }
+
     /// Number of allocated ids (tests).
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {

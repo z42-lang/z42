@@ -8,7 +8,7 @@
 //   ② SurfIdents  —— 该文件**声明面里**出现过的标识符去重集（方法体已剥掉）。
 //      传播用：文件被波及后，只有「声明面提到了某个已变名字」才继续把失效传下去。
 //
-// 「声明面」= token 流去掉方法 / 构造 / 计算属性 getter / 索引器**体内**的 token
+// 「声明面」= token 流去掉非泛型方法、构造、计算属性和索引器的块体内部 token
 // （每个体压成一个 `{}` 记号）。注释与空白本就不是 token，天然不参与。于是：
 //   - 改注释、改空白、只改函数体 → 没有任何名字的指纹变 → 零传播
 //   - 新增类型 / 新增函数 / 新增成员函数 → 只有**新名字**与**它所属类型名**的指纹变
@@ -55,10 +55,10 @@ using Z42.IR;       // StrMap（名字 → 桶下标 / 指纹）
 using Z42.Package;  // ZpkgBuilder.SourceHashHex（MurmurHash3；只作相等性比较）
 
 // 一个 CU 的名字级声明面。
-public sealed class NameSurfacesZ {
+public sealed class NameSurfaces {
     public string[] Names;      public string[] Hashes;   public int Count;
     public string[] SurfIdents; public int SurfIdentCount;
-    public NameSurfacesZ(string[] names, string[] hashes, int count, string[] idents, int identCount) {
+    public NameSurfaces(string[] names, string[] hashes, int count, string[] idents, int identCount) {
         this.Names = names; this.Hashes = hashes; this.Count = count;
         this.SurfIdents = idents; this.SurfIdentCount = identCount;
     }
@@ -66,11 +66,11 @@ public sealed class NameSurfacesZ {
 
 // 分段字符串累加器：段内 `+`、段满入列、末尾二级合并。
 // （单串 `+` 累加是 O(总长²) 拷贝——一个 CU 几千个 token，直接拼会成为增量的新大头。）
-sealed class SurfaceBufZ {
+sealed class SurfaceBuffer {
     private string[] _chunks;
     private int      _n;
     private string   _cur;
-    public SurfaceBufZ() { this._chunks = new string[8]; this._n = 0; this._cur = ""; }
+    public SurfaceBuffer() { this._chunks = new string[8]; this._n = 0; this._cur = ""; }
     public void Put(string s) {
         this._cur = this._cur + s;
         if (this._cur.Length >= 4096) { this._flush(); }
@@ -95,12 +95,12 @@ sealed class SurfaceBufZ {
 }
 
 // 「名字 + 起点」表（源序；起点 = 该声明的 `Span.Start`，尚未回退到修饰符/attribute 之前）。
-sealed class DeclSitesZ {
+sealed class DeclSites {
     public string[] Names;
     public int[]    Starts;
     public int      Count;
     public bool     ContainsUnion;
-    public DeclSitesZ() { this.Names = new string[16]; this.Starts = new int[16]; this.Count = 0; }
+    public DeclSites() { this.Names = new string[16]; this.Starts = new int[16]; this.Count = 0; }
     public void Add(string name, Span sp) {
         if (name == null || name.Length == 0 || sp == null || sp.Start < 0) { return; }
         if (this.Count == this.Names.Length) {
@@ -115,12 +115,14 @@ sealed class DeclSitesZ {
 }
 
 // 体起始偏移表（升序；`{` 的字节偏移，与 Token.Span.Start 同坐标）。
-sealed class BodyStartsZ {
+sealed class BodyStarts {
     public int[] Items;
     public int   Count;
-    public BodyStartsZ() { this.Items = new int[16]; this.Count = 0; }
+    public BodyStarts() { this.Items = new int[16]; this.Count = 0; }
     // 有序插入（源序天然升序，插入排序只是防御——嵌套类型 / 未来的乱序遍历）。
-    public void Add(int off) {
+    public void Add(Stmt body) {
+        if (body == null || body.Span == null) { return; }
+        int off = body.Span.Start;
         if (off < 0) { return; }
         if (this.Count == this.Items.Length) {
             int[] b = new int[this.Items.Length * 2];
@@ -133,17 +135,23 @@ sealed class BodyStartsZ {
         this.Items[j] = off;
         this.Count = this.Count + 1;
     }
+
+    // 索引器缺少访问器时也可能带有占位块。只登记语法树标明存在的访问器。
+    public void AddAccessors(bool hasGet, Stmt getter, bool hasSet, Stmt setter) {
+        if (hasGet) { this.Add(getter); }
+        if (hasSet) { this.Add(setter); }
+    }
 }
 
 // 剥掉体之后活下来的 token 流（并行数组；z42 无嵌套结构数组字段）。
-// Kind == SurviveZ.BodyMark 表示「这里原本是一个被折叠掉的体」。
-sealed class SurviveZ {
+// Kind == Survive.BodyMark 表示「这里原本是一个被折叠掉的体」。
+sealed class Survive {
     public static int BodyMark = -1;
     public int[]    Kinds;
     public string[] Texts;
     public int[]    Offs;
     public int      Count;
-    public SurviveZ() { this.Kinds = new int[64]; this.Texts = new string[64]; this.Offs = new int[64]; this.Count = 0; }
+    public Survive() { this.Kinds = new int[64]; this.Texts = new string[64]; this.Offs = new int[64]; this.Count = 0; }
     public void Add(int kind, string text, int off) {
         if (this.Count == this.Kinds.Length) {
             int[] bk = new int[this.Count * 2]; string[] bt = new string[this.Count * 2]; int[] bo = new int[this.Count * 2];
@@ -156,17 +164,17 @@ sealed class SurviveZ {
     }
 }
 
-public static class SurfaceHash {
+internal static class SurfaceHash {
     internal static string GlobalImports = "$global-imports";
 
     // CU 的名字级声明面。lx = 该 CU 的词法器（token 流，parse 后固定不变）。
     [Suppress("style.fnLinesHard", "95 body lines；拆分见 code-organization.md")]
-    public static NameSurfacesZ Of(CompilationUnit raw, Lexer lx) {
+    public static NameSurfaces Of(CompilationUnit raw, Lexer lx) {
         // ① 体起点 + 声明起点（顶层一层、成员一层；两层都按源序）。
-        BodyStartsZ bodies = new BodyStartsZ();
-        DeclSitesZ  tops   = new DeclSitesZ();
-        DeclSitesZ  mems   = new DeclSitesZ();
-        DeclSitesZ  heads  = new DeclSitesZ();   // using / using alias：不属于任何名字，进「文件头」
+        BodyStarts bodies = new BodyStarts();
+        DeclSites  tops   = new DeclSites();
+        DeclSites  mems   = new DeclSites();
+        DeclSites  heads  = new DeclSites();   // using / using alias：不属于任何名字，进「文件头」
         int d = 0;
         while (d < raw.DeclCount) {
             SurfaceHash._collect(raw.Decls[d], bodies, tops, mems, heads);
@@ -174,7 +182,7 @@ public static class SurfaceHash {
         }
 
         // ② 剥体 → 活下来的 token 流（+ 声明面标识符去重集）。
-        SurviveZ sv = new SurviveZ();
+        Survive sv = new Survive();
         StrMap seen = new StrMap();
         string[] idents = new string[16];
         int identN = 0;
@@ -185,7 +193,7 @@ public static class SurfaceHash {
             Token t = lx.TokenAt(ti);
             while (bi < bodies.Count && bodies.Items[bi] < t.Span.Start) { bi = bi + 1; }
             if (bi < bodies.Count && bodies.Items[bi] == t.Span.Start && t.Kind == TokenKind.LBrace) {
-                sv.Add(SurviveZ.BodyMark, "{}", t.Span.Start);   // 体在 / 不在（抽象声明）本身属于声明面
+                sv.Add(Survive.BodyMark, "{}", t.Span.Start);   // 体在 / 不在（抽象声明）本身属于声明面
                 ti = SurfaceHash._skipBody(lx, ti, n);
                 bi = bi + 1;
                 continue;
@@ -226,7 +234,7 @@ public static class SurfaceHash {
         int headLimit = sv.Count;
         if (tops.Count > 0 && topAt[0] < headLimit) { headLimit = topAt[0]; }
         if (mems.Count > 0 && memAt[0] < headLimit) { headLimit = memAt[0]; }
-        SurfaceBufZ head = new SurfaceBufZ();
+        SurfaceBuffer head = new SurfaceBuffer();
         head.Put(raw.HasNamespace ? ("ns:" + raw.Namespace + "\n") : "ns:\n");
         int hi = 0;
         while (hi < heads.Count) {
@@ -257,7 +265,7 @@ public static class SurfaceHash {
             memEnd[me] = lim;
             me = me + 1;
         }
-        SurfaceSlotsZ slots = new SurfaceSlotsZ();
+        SurfaceSlots slots = new SurfaceSlots();
         string globals = SurfaceHash._globalUsings(raw);
         int globalSlot = -1;
         if (globals != "") {
@@ -291,12 +299,12 @@ public static class SurfaceHash {
             hashes[q] = ZpkgBuilder.SourceHashHex(header + slots.Bufs[q].Take());
             q = q + 1;
         }
-        return new NameSurfacesZ(names, hashes, slots.N, idents, identN);
+        return new NameSurfaces(names, hashes, slots.N, idents, identN);
     }
 
     // 同文件的载荷类型可能改变联合布局。经函数或成员推断出联合的调用方未必写出联合名。
-    private static string _unionLayoutContext(SurviveZ tokens) {
-        var surface = new SurfaceBufZ();
+    private static string _unionLayoutContext(Survive tokens) {
+        var surface = new SurfaceBuffer();
         for (int i = 0; i < tokens.Count; i = i + 1) {
             surface.Put(SurfaceHash._enc(tokens, i));
         }
@@ -318,13 +326,13 @@ public static class SurfaceHash {
 
     // 单条活 token 的编码：`kind:len:text` —— 带长度前缀，任何 token 文本（含 raw string /
     // 插值串里的换行）都无法伪造出分隔边界 → 不同 token 流不会撞出同一条串。
-    private static string _enc(SurviveZ sv, int i) {
+    private static string _enc(Survive sv, int i) {
         return sv.Kinds[i].ToString() + ":" + sv.Texts[i].Length.ToString() + ":" + sv.Texts[i] + "\n";
     }
 
     // 把「声明起点（byte offset）」对齐成「活 token 流下标」，并向前回退到修饰符 / attribute 之前。
     // 上一个声明的内容必以 `;` / `}` / 折叠体记号收尾，故从起点往前扫到最近的收尾符、取其后一条。
-    private static int[] _alignStarts(SurviveZ sv, DeclSitesZ sites) {
+    private static int[] _alignStarts(Survive sv, DeclSites sites) {
         int[] at = new int[sites.Count];
         int cur = 0;
         int i = 0;
@@ -337,7 +345,7 @@ public static class SurfaceHash {
                 // 会一路回退穿过类头、和类型自己的切片重叠（实测：类型与其首成员算出同一个指纹，
                 // 且在文件尾追加声明时整批成员的指纹一起漂移）。
                 if (pk == TokenKind.Semicolon || pk == TokenKind.RBrace
-                    || pk == TokenKind.LBrace || pk == SurviveZ.BodyMark) { break; }
+                    || pk == TokenKind.LBrace || pk == Survive.BodyMark) { break; }
                 p = p - 1;
             }
             at[i] = p;
@@ -373,7 +381,7 @@ public static class SurfaceHash {
     private static bool _isGeneric(TypeParamList tp) { return tp != null && tp.Count > 0; }
 
     // 登记体起点 + 名字起点。漏登记 = 保守（见文件头）。
-    private static void _collect(Decl d, BodyStartsZ bodies, DeclSitesZ tops, DeclSitesZ mems, DeclSitesZ heads) {
+    private static void _collect(Decl d, BodyStarts bodies, DeclSites tops, DeclSites mems, DeclSites heads) {
         if (d == null) { return; }
         Decl inner = d;
         if (inner is AttributedDecl) { inner = (inner as AttributedDecl).Inner; }
@@ -413,8 +421,7 @@ public static class SurfaceHash {
             MethodDecl md = inner as MethodDecl;
             tops.Add(md.Name, d.Span);
             // 泛型自由函数的体会被 `_emitSpecializedFreeFn` 抄进消费方 CU ⇒ 不折叠（见文件头 ①）。
-            if (md.HasBody && md.Body != null && md.Body.Span != null
-                && !SurfaceHash._isGeneric(md.TypeParams)) { bodies.Add(md.Body.Span.Start); }
+            if (md.HasBody && !SurfaceHash._isGeneric(md.TypeParams)) { bodies.Add(md.Body); }
             return;
         }
         if (inner is DelegateDecl) { tops.Add((inner as DelegateDecl).Name, d.Span); return; }
@@ -422,7 +429,7 @@ public static class SurfaceHash {
 
     // 类型成员：登记名字起点 + 体起点。嵌套类型作为「一个成员名」登记（其内成员不再单独切——
     // 粒度更粗，方向仍保守）。
-    private static void _collectMember(Decl d, BodyStartsZ bodies, DeclSitesZ mems, bool ownerGeneric) {
+    private static void _collectMember(Decl d, BodyStarts bodies, DeclSites mems, bool ownerGeneric) {
         if (d == null) { return; }
         Decl inner = d;
         if (inner is AttributedDecl) { inner = (inner as AttributedDecl).Inner; }
@@ -432,22 +439,20 @@ public static class SurfaceHash {
             mems.Add(md.IsCtor ? "$ctor" : md.Name, d.Span);
             // 不折叠的两种：所属类型泛型（`EmitInstantiation` 会抄）或方法自带型参
             //（`_emitSpecializedFreeFn` 会抄）。见文件头。
-            if (md.HasBody && md.Body != null && md.Body.Span != null
-                && !ownerGeneric && !SurfaceHash._isGeneric(md.TypeParams)) { bodies.Add(md.Body.Span.Start); }
+            if (md.HasBody && !ownerGeneric && !SurfaceHash._isGeneric(md.TypeParams)) { bodies.Add(md.Body); }
             return;
         }
         if (inner is FieldDecl) { mems.Add((inner as FieldDecl).Name, d.Span); return; }
         if (inner is PropertyDecl) {
             PropertyDecl pd = inner as PropertyDecl;
             mems.Add(pd.Name, d.Span);
-            if (pd.HasGetBody && pd.GetBody != null && pd.GetBody.Span != null && !ownerGeneric) { bodies.Add(pd.GetBody.Span.Start); }
+            if (!ownerGeneric) { bodies.AddAccessors(pd.HasGetBody, pd.GetBody, pd.HasSetBody, pd.SetBody); }
             return;
         }
         if (inner is IndexerDecl) {
             IndexerDecl ix = inner as IndexerDecl;
             mems.Add("$indexer", d.Span);
-            if (ix.HasGet && ix.GetBody != null && ix.GetBody.Span != null && !ownerGeneric) { bodies.Add(ix.GetBody.Span.Start); }
-            if (ix.HasSet && ix.SetBody != null && ix.SetBody.Span != null && !ownerGeneric) { bodies.Add(ix.SetBody.Span.Start); }
+            if (!ownerGeneric) { bodies.AddAccessors(ix.HasGet, ix.GetBody, ix.HasSet, ix.SetBody); }
             return;
         }
         if (inner is ClassDecl) { mems.Add((inner as ClassDecl).Name, d.Span); return; }   // 嵌套类型
@@ -457,26 +462,26 @@ public static class SurfaceHash {
 
 // 名字 → 桶（每次 `SurfaceHash.Of` 一份，局部持有）。此前桶数组扩容后经两个**静态字段**交回调用方 ——
 // 解析阶段并行（parallel-parse-and-cache）后多个线程同时算表面哈希，静态字段会互相覆盖。
-sealed class SurfaceSlotsZ {
+sealed class SurfaceSlots {
     public StrMap        Slot;
     public string[]      Names;
-    public SurfaceBufZ[] Bufs;
+    public SurfaceBuffer[] Bufs;
     public int           N;
-    public SurfaceSlotsZ() {
-        this.Slot = new StrMap(); this.Names = new string[16]; this.Bufs = new SurfaceBufZ[16]; this.N = 0;
+    public SurfaceSlots() {
+        this.Slot = new StrMap(); this.Names = new string[16]; this.Bufs = new SurfaceBuffer[16]; this.N = 0;
     }
     // 名字 → 桶下标；新名字时追加（按需扩容）。
     public int SlotOf(string name) {
-        int hit = this.Slot.Find(name); if (hit >= 0) { return (this.Slot.ValAt(hit) as IntBoxZ).Value; }   // IntBoxZ 复用 IncrementalModels.z42 里那一个
+        int hit = this.Slot.Find(name); if (hit >= 0) { return (this.Slot.ValAt(hit) as IntBox).Value; }   // IntBox 复用 IncrementalModels.z42 里那一个
         if (this.N == this.Names.Length) {
             string[] bn = new string[this.N * 2];
-            SurfaceBufZ[] bb = new SurfaceBufZ[this.N * 2];
+            SurfaceBuffer[] bb = new SurfaceBuffer[this.N * 2];
             int k = 0;
             while (k < this.N) { bn[k] = this.Names[k]; bb[k] = this.Bufs[k]; k = k + 1; }
             this.Names = bn; this.Bufs = bb;
         }
-        this.Names[this.N] = name; this.Bufs[this.N] = new SurfaceBufZ();
-        this.Slot.Put(name, new IntBoxZ(this.N));
+        this.Names[this.N] = name; this.Bufs[this.N] = new SurfaceBuffer();
+        this.Slot.Put(name, new IntBox(this.N));
         this.N = this.N + 1;
         return this.N - 1;
     }

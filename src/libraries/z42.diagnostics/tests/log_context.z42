@@ -1,0 +1,166 @@
+namespace Z42DiagnosticsLogContextTests;
+
+using Std.Diagnostics;
+using Std.Harness;
+using Std.IO;
+using Std.Json;
+using Std.Threading;
+
+class WriterProbe : TextWriter {
+    public int Calls;
+    public bool Fail;
+    public bool Reenter;
+    public bool Closed;
+    public bool Flushed;
+    public string Text = "";
+
+    public override void Write(string text) {
+        this.Calls++;
+        if (this.Fail) throw new IOException("no space");
+        if (this.Reenter) Log.Error("recursive");
+        this.Text += text;
+    }
+
+    public override void Flush() { this.Flushed = true; }
+    public override void Close() { this.Closed = true; }
+}
+
+[Test]
+void one_json_record_round_trips_control_characters_and_metadata() {
+    var buffer = new StringWriter();
+    using ScopeGuard output = Log.WithSink(LogSink.Json(buffer));
+    using ScopeGuard request = Log.WithRequestId("req-中");
+    string unusual = "\0\r\n\t\"\\😀";
+    Log.Error(unusual, new LogFields().Add("message", unusual).Add("level", "lower").Add("字段", ""));
+    string text = buffer.ToString();
+    Assert.Equal(2, text.Split("\n").Length);
+    Assert.True(text.EndsWith("\n"));
+    Assert.False(text.Contains("\r"));
+    var record = JsonValue.Parse(text);
+    Assert.Equal(4, record.Count());
+    Assert.Equal("ERROR", record.Get("level").AsString());
+    Assert.True(record.Get("timestamp").AsString().EndsWith("Z"));
+    Assert.Equal(unusual, record.Get("message").AsString());
+    var data = record.Get("fields");
+    Assert.Equal(4, data.Count());
+    Assert.Equal("req-中", data.Get("request_id").AsString());
+    Assert.Equal(unusual, data.Get("message").AsString());
+    Assert.Equal("lower", data.Get("level").AsString());
+    Assert.Equal("", data.Get("字段").AsString());
+}
+
+[Test]
+void no_fields_still_produces_an_empty_json_object() {
+    var buffer = new StringWriter();
+    using var output = Log.WithSink(LogSink.Json(buffer));
+    Log.Error("empty", null);
+    var data = JsonValue.Parse(buffer.ToString()).Get("fields");
+    Assert.True(data.IsObject());
+    Assert.Equal(0, data.Count());
+}
+
+[Test]
+void text_fields_have_stable_order_and_nested_scopes_take_snapshots() {
+    var buffer = new StringWriter();
+    using var output = Log.WithSink(LogSink.Text(buffer));
+    var original = new LogFields().Add("key", "a").Add("key", "b").Add("Key", "c");
+    Assert.Equal(3, original.Count());
+    Assert.Equal(" key=\"a\" key=\"b\" Key=\"c\"", original.Format());
+    using var fields = Log.WithFields(original);
+    original.Add("key", "changed");
+    Assert.Null(Log.RequestId);
+    {
+        using var more = Log.WithFields(new LogFields().Add("key", "inner").Add("empty", ""));
+        Log.Error("hello\r\nz", new LogFields().Add("key", "event").Add("value", "\"\\\n"));
+        Log.Error("again");
+    }
+    Log.Error("last");
+    string[] lines = buffer.ToString().Split("\n");
+    Assert.True(lines[0].StartsWith("[ERROR "));
+    Assert.True(lines[0].EndsWith("] hello\\r\\nz key=\"event\" Key=\"c\" empty=\"\" value=\"\\\"\\\\\\n\""));
+    Assert.True(lines[1].EndsWith("] again key=\"inner\" Key=\"c\" empty=\"\""));
+    Assert.True(lines[2].EndsWith("] last key=\"b\" Key=\"c\""));
+    Assert.Equal(4, lines.Length);
+}
+
+[Test]
+void exception_restores_both_scopes_and_event_does_not_mutate_request_id() {
+    var outer = new StringWriter();
+    var inner = new StringWriter();
+    using var output = Log.WithSink(LogSink.Json(outer));
+    using var request = Log.WithRequestId("outer");
+    try {
+        using var nested = Log.WithSink(LogSink.Text(inner));
+        using var second = Log.WithRequestId("inner");
+        Log.Error("event", new LogFields().Add("request_id", "local"));
+        Assert.Equal("inner", Log.RequestId);
+        throw new IOException("stop");
+    } catch (IOException e) {
+        Assert.Equal("stop", e.Message);
+    }
+    Assert.Equal("outer", Log.RequestId);
+    Log.Error("after");
+    Assert.True(inner.ToString().EndsWith("] event request_id=\"local\"\n"));
+    var data = JsonValue.Parse(outer.ToString()).Get("fields");
+    Assert.Equal("outer", data.Get("request_id").AsString());
+}
+
+[Test]
+void threshold_precedes_sink_and_each_enabled_level_writes_once() {
+    int old = Log.GetMinLevel();
+    var probe = new WriterProbe();
+    try {
+        using var output = Log.WithSink(LogSink.Json(probe));
+        Log.SetMinLevel(LogLevel.Error + 1);
+        probe.Fail = true;
+        Log.Error("ignored");
+        Log.Info("ignored", new LogFields().Add("k", "v"));
+        Assert.Equal(0, probe.Calls);
+        probe.Fail = false;
+        Log.SetMinLevel(LogLevel.Trace);
+        Log.Trace("a");
+        Log.Debug("b");
+        Log.Info("c");
+        Log.Warn("d");
+        Log.Error("e");
+        Assert.Equal(5, probe.Calls);
+        string[] lines = probe.Text.Split("\n");
+        for (int i = 0; i < 5; i++) {
+            Assert.Equal(LogLevel.Name(i), JsonValue.Parse(lines[i]).Get("level").AsString());
+        }
+    } finally {
+        Log.SetMinLevel(old);
+    }
+    Assert.False(probe.Flushed);
+    Assert.False(probe.Closed);
+}
+
+[Test]
+void throwing_and_recursive_writers_release_the_lock() {
+    var probe = new WriterProbe();
+    using var output = Log.WithSink(LogSink.Text(probe));
+    probe.Fail = true;
+    Assert.Throws("IOException", () => Log.Error("bad"));
+    probe.Fail = false;
+    probe.Reenter = true;
+    Assert.Throws("LockRecursionException", () => Log.Error("bad again"));
+    probe.Reenter = false;
+    Log.Error("recovered");
+    Assert.Equal(3, probe.Calls);
+    Assert.True(probe.Text.EndsWith("] recovered\n"));
+}
+
+[Test]
+void invalid_bindings_and_unquoted_structural_keys_are_rejected() {
+    foreach (string key in new string[] { "", "a b", "a\tb", "a=b", "\"", "\\", "\0", "a\r\nb" }) {
+        Assert.Throws("ArgumentException", () => new LogFields().Add(key, "value"));
+    }
+    Assert.Throws("ArgumentNullException", () => new LogFields().Add(null, ""));
+    Assert.Throws("ArgumentNullException", () => new LogFields().Add("k", null));
+    Assert.Throws("ArgumentNullException", () => LogSink.Text(null));
+    Assert.Throws("ArgumentNullException", () => LogSink.Json(null));
+    Assert.Throws("ArgumentNullException", () => { using var scope = Log.WithSink(null); });
+    Assert.Throws("ArgumentNullException", () => { using var scope = Log.WithFields(null); });
+    Assert.Throws("ArgumentException", () => { using var scope = Log.WithRequestId(""); });
+    Assert.Null(Log.RequestId);
+}

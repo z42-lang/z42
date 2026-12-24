@@ -3,7 +3,7 @@ namespace Z42Xtask;
 
 using Std.IO;
 using Std.Time;
-using Std.Cli;
+using Std.Collections;
 
 // 改动检测只有 flow 的 `_flowCreate` 这一处：不带 head 是 base 到工作区（含未跟踪文件），
 // `--merge-base` 从分叉点算，`--head` 是两个提交之间。本地命令与 gate 的取舍读的是同一份计划。
@@ -20,91 +20,109 @@ string _changedRange(string base_, string head, bool mergeBase) {
     return text;
 }
 
-int _testChangedRun(string base_, string head, bool mergeBase, bool dryRun) {
+class ChangedScope {
+    public string Root = "";
+    public string Error = "";
+    public FlowPlan Plan;
+    public FlowConfig Config;
+    public string Skip = "";
+    public FlowInvocation[] Calls = new FlowInvocation[0];
+    public bool FullE2e;
+}
+
+ChangedScope _changedScope(string base_, string head, bool mergeBase) {
+    var scope = new ChangedScope();
+    try {
+        scope.Root = _changedGitRoot();
+        scope.Config = _flowConfigFor(scope.Root);
+        scope.Plan = _changedPlan(scope.Config, base_, head, mergeBase, scope.Root);
+        if (scope.Plan.Full) { throw new Exception(scope.Plan.Fallback); }
+    } catch (Exception e) {
+        scope.Error = e.Message;
+        scope.Plan = null;
+        return scope;
+    }
+    scope.Calls = _flowInvocations(scope.Config, scope.Plan);
+    foreach (var call in scope.Calls) { if (call.Id == "e2e") { scope.FullE2e = true; } }
+    scope.Skip = _flowSkipStages(scope.Config, scope.Plan, scope.FullE2e);
+    return scope;
+}
+
+// GREEN already covers focused tests and static checks. Keep commands with different
+// coverage (notably full benchmarks vs smoke) and default new flows to running.
+GateStage[] _changedStages(ChangedScope scope, bool noBuild) {
+    var stages = new List<GateStage>();
+    var extra = new List<GateStage>();
+    bool runtime = false;
+    foreach (var call in scope.Calls) {
+        FlowNode node = scope.Config.Find(call.Id);
+        // Stages cover their local command unless it has outside work or measures real benchmarks.
+        if (node.Stages.Length > 0 && !node.Outside && call.Id != "library-bench") { continue; }
+        // E2E is folded into goldens + fixtures, library implementation into @z42.
+        if (_strIn(new string[]{ "e2e", "library-implementation", "docs", "xtask", "layout", "doc-lints" }, call.Id)) { continue; }
+        if (call.Id == "build-stdlib" && !noBuild && _toolchainDir(scope.Root).Length == 0) { continue; }
+        if (call.Id == "runtime") { runtime = true; }
+        extra.Add(new GateStage(call));
+    }
+    string[] benches = _scopedUnitProjects(scope.Config, scope.Plan, "bench");
+    string[] tests = _scopedUnitProjects(scope.Config, scope.Plan, "test");
+    string target = _flowExampleTarget(scope.Plan);
+    foreach (var stage in _gateStages(noBuild, benches, tests, scope.FullE2e, scope.Plan)) {
+        // The full Rust harness runs the unit tests too, but not the Cargo contract.
+        if (runtime && stage.Key == "rust-units") {
+            stages.Add(new GateStage("rust-units", "runtime Cargo contract", () => _selfcheckRuntimeCargo()));
+        } else if (stage.Key == "examples" && target.Length > 0) {
+            stages.Add(new GateStage("examples", "example replay: " + target, () => _gateExamples(target)));
+        } else { stages.Add(stage); }
+    }
+    stages.AddRange(extra.ToArray());
+    return stages.ToArray();
+}
+
+int _testChangedRun(string base_, string head, bool mergeBase, bool dryRun, bool gate = false, bool noBuild = false, string skip = "") {
     Stopwatch sw = _procStart("test changed");
     Console.WriteLine("[test-changed] " + _changedRange(base_, head, mergeBase));
-    string root;
-    FlowConfig cfg;
-    FlowPlan plan;
-    ChangedRun run = null;
-    try {
-        root = _changedGitRoot();
-        cfg = _flowConfigFor(root);
-        plan = _changedPlan(cfg, base_, head, mergeBase, root);
-        // flow 读不了 diff 时回退完整策略；这里要执行的是重命令，基线不可信就不执行。
-        if (plan.Full) { throw new Exception(plan.Fallback); }
-        if (!dryRun) { run = ChangedRun.Create(plan, root, cfg.Digest); }
-    } catch (Exception e) {
-        ConsoleError.WriteLine("[test-changed] error: " + e.Message);
-        return 2;
+    ChangedScope scope = _changedScope(base_, head, mergeBase);
+    FlowPlan plan = scope.Plan;
+    if (plan == null) {
+        ConsoleError.WriteLine("[test-changed] " + scope.Error);
+        if (!gate) { return 2; }
+        Console.WriteLine("[test-changed] fallback: full GREEN");
+        if (!dryRun) { return _testAll(noBuild, skip); }
+    } else {
+        Console.WriteLine("[test-changed] changed files (" + plan.Files.Length.ToString() + "):");
+        for (int i = 0; i < plan.Files.Length; i++) {
+            string note = dryRun ? "  [" + plan.InputMatches[i].Describe() + "]" : "";
+            Console.WriteLine("  " + plan.Files[i] + note);
+        }
     }
-    if (plan.Files.Length == 0) {
-        Console.WriteLine("[test-changed] no changed files; nothing to run");
-        return 0;
+    GateStage[] stages = null;
+    if (gate) {
+        stages = plan == null ? _gateStages(noBuild) : _changedStages(scope, noBuild);
+        if (scope.Skip.Length > 0) { skip = skip.Length == 0 ? scope.Skip : skip + "," + scope.Skip; }
+        string bad = _unknownGateSkip(stages, skip);
+        if (bad.Length > 0) { ConsoleError.WriteLine("unknown gate stage: " + bad); return 2; }
+        Console.WriteLine("[test-changed] skip: " + skip);
+        foreach (var stage in stages) {
+            if (stage.Key.Length == 0 || !_skipHas(skip, stage.Key)) { Console.WriteLine("  → " + stage.Name); }
+        }
+    } else {
+        foreach (var call in scope.Calls) { Console.WriteLine("  → " + call.Display()); }
     }
-    Console.WriteLine("[test-changed] changed files (" + plan.Files.Length.ToString() + "):");
-    for (int i = 0; i < plan.Files.Length; i++) {
-        string note = dryRun ? "  [" + plan.InputMatches[i].Describe() + "]" : "";
-        Console.WriteLine("  " + plan.Files[i] + note);
-    }
-    Console.WriteLine("[test-changed] plan:");
-    foreach (var command in _flowLocalCommands(cfg, plan)) { Console.WriteLine("  → " + command); }
-    if (dryRun) {
-        _changedStageSkips(cfg, plan);
-        Console.WriteLine("[test-changed] --dry-run: not executing");
-        return 0;
-    }
-    int rc = run.Finish(_flowExecute(cfg, _flowLocalSteps(cfg, plan), false, plan, run));
+    if (dryRun) { Console.WriteLine("[test-changed] --dry-run: not executing"); return 0; }
+    ChangedRun run;
+    try { run = ChangedRun.Create(plan, scope.Root, scope.Config.Digest); }
+    catch (Exception e) { ConsoleError.WriteLine("[test-changed] error: " + e.Message); return 2; }
+    if (gate) { return _testStages(stages, noBuild, skip, run); }
+    if (plan.Files.Length == 0) { Console.WriteLine("[test-changed] no changed files; nothing to run"); return 0; }
+    int rc = run.Finish(_invokeFlows(scope.Calls, run));
     if (rc == 0) { _procEnd("test changed", sw); }
     return rc;
 }
 
-// `test --changed <base>` 的推导结果：要跳过的 stage 与计划点名的包。
-// Git 读不了时打印原因，Skip 为空、Plan 为 null，调用方保留全部 stage。
-class ChangedGateScope {
-    public string Skip = "";
-    public FlowPlan Plan;
-    public FlowConfig Config;
-}
-
-ChangedGateScope _changedGateScope(string base_, string head, bool mergeBase) {
-    var scope = new ChangedGateScope();
-    Console.WriteLine("[test --changed] " + _changedRange(base_, head, mergeBase));
-    string root;
-    try {
-        root = _changedGitRoot();
-        scope.Config = _flowConfigFor(root);
-        scope.Plan = _changedPlan(scope.Config, base_, head, mergeBase, root);
-        if (scope.Plan.Full) {
-            Console.WriteLine("[test --changed] 无法读取改动 —— 全跑: " + scope.Plan.Fallback);
-            scope.Plan = null;
-            return scope;
-        }
-        scope.Skip = _changedStageSkips(scope.Config, scope.Plan);
-    } catch (Exception e) {
-        Console.WriteLine("[test --changed] 无法读取改动 —— 全跑: " + e.Message);
-        scope.Plan = null;
-        return scope;
-    }
-    return scope;
-}
-
-// 调用方的 --skip 与推导出的跳过合并；stdlib / bench 的包范围取自同一份计划。
-int _testChangedGate(string base_, string head, bool mergeBase, bool noBuild, string skip) {
-    ChangedGateScope scope = _changedGateScope(base_, head, mergeBase);
-    if (scope.Skip.Length > 0) { skip = skip.Length == 0 ? scope.Skip : skip + "," + scope.Skip; }
-    if (scope.Plan == null) { return _testAll(noBuild, skip); }
-    string root = _changedGitRoot();
-    // 按提交区间选出的 stage 只对应那个提交；工作区另有改动时，被跳过的可能正是它们。
-    ChangedRun run;
-    try { run = ChangedRun.Create(scope.Plan, root, scope.Config.Digest); }
-    catch (Exception e) { throw new CliException(e.Message); }
-    return _testScopedGate(scope.Config, scope.Plan, noBuild, skip, run);
-}
-
 // 计划点名的包只在这里收窄；没点名或解析不了时 stage 跑全集。
-int _testScopedGate(FlowConfig cfg, FlowPlan plan, bool noBuild, string skip, ChangedRun run = null) {
-    return _testAll(noBuild, skip, _scopedUnitProjects(cfg, plan, "bench"), _scopedUnitProjects(cfg, plan, "test"), run);
+int _testScopedGate(FlowConfig cfg, FlowPlan plan, bool noBuild, string skip) {
+    return _testAll(noBuild, skip, _scopedUnitProjects(cfg, plan, "bench"), _scopedUnitProjects(cfg, plan, "test"), plan);
 }
 
 string[] _scopedUnitProjects(FlowConfig cfg, FlowPlan plan, string kind) {
@@ -119,17 +137,4 @@ string[] _scopedUnitProjects(FlowConfig cfg, FlowPlan plan, string kind) {
         Console.WriteLine("[test scope] " + label + " 的包范围解析不了，跑全集: " + e.Message);
         return null;
     }
-}
-
-string _changedStageSkips(FlowConfig cfg, FlowPlan plan) {
-    string need = String.Join(",", _flowStages(cfg, plan));
-    string skip = _flowSkipStages(cfg, plan);
-    Console.WriteLine("[test --changed] " + plan.Files.Length.ToString() + " 个改动文件；需要的重 stage: "
-        + (need.Length == 0 ? "（无）" : need) + "；跳过: " + (skip.Length == 0 ? "（无）" : skip));
-    return skip;
-}
-
-int _testChanged(string baseArg, string head, bool mergeBase, bool dryRun) {
-    string base_ = baseArg.Length > 0 ? baseArg : Environment.GetEnvironmentVariable("Z42_TEST_CHANGED_BASE", "HEAD");
-    return _testChangedRun(base_.Length == 0 ? "HEAD" : base_, head, mergeBase, dryRun);
 }

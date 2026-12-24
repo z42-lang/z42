@@ -81,7 +81,7 @@ void test_deprecated_class_new_warns() {
 // ── fix-free-function-attrs：**自由函数**（顶层 func）上的 `[Deprecated]` ─────────────────
 // 此前 MemberCollector 收顶层函数时从不问 HasDeprecated（只有类方法 / 字段 / 类三处问），
 // 且 MemberResolver 的自由函数调用分支没有 use-site 检查 ⇒ 同包调用点零告警。
-// 跨包那半（ExportedFuncZ 搬运）由 cross-zpkg/deprecated_free_function 把门。
+// 跨包那半（ExportedFunc 搬运）由 cross-zpkg/deprecated_free_function 把门。
 
 [Test]
 void test_deprecated_free_function_use_warns() {

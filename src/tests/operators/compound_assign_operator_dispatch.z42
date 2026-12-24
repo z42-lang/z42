@@ -56,11 +56,25 @@ void Main() {
     n &= 6;   Assert.Equal(0, n);
     n |= 1;   Assert.Equal(1, n);
     n ^= 3;   Assert.Equal(2, n);
-    // ⚠️ `<<=` / `>>=` 不在词法里（写了报 E0201），故此处没有它们 —— 不是漏测。
+    n += (int)2.5;
+    Assert.Equal(4, n);
+
+    byte small = 3;
+    byte step = 2;
+    small += 1;
+    small += step;
+    int count = 2;
+    small <<= count;
+    Assert.Equal(24, (int)small);
+    small >>= count;
+    small >>>= 1;
+    Assert.Equal(3, (int)small);
 
     double d = 1.5;
     d += 0.5;
     Assert.Equal(2, d);
+    d += 3;
+    Assert.Equal(5, d);
 
     // 字符串拼接的 `+=`（走 `+` 的 string 特例，不是算术）
     string s = "ab";

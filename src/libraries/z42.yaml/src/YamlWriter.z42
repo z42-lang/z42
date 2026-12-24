@@ -92,19 +92,19 @@ public sealed class YamlWriter {
             return;
         }
         if (v.IsMapping()) {
-            if (v.Count() == 0) {
+            int count = v.Count();
+            if (count == 0) {
                 if (inline) { sb.Append("{}\n"); }
                 else { this._WriteIndent(sb, indent); sb.Append("{}\n"); }
                 return;
             }
             if (inline) { sb.Append("\n"); }
-            string[] keys = v.Keys();
             int i = 0;
-            while (i < keys.Length) {
+            while (i < count) {
                 this._WriteIndent(sb, indent);
-                sb.Append(this._KeyLiteral(keys[i]));
+                sb.Append(this._KeyLiteral(v.MapKeyAt(i)));
                 sb.Append(":");
-                YamlValue child = v.Get(keys[i]);
+                YamlValue child = v.MapValueAt(i);
                 if (child.IsMapping() && child.Count() > 0) {
                     sb.Append("\n");
                     this._WriteValue(sb, child, indent + 2, false);
@@ -158,7 +158,7 @@ public sealed class YamlWriter {
     }
 
     private string _KeyLiteral(string key) {
-        if (this._NeedsQuoting(key)) {
+        if (key == "<<" || this._NeedsQuoting(key)) {
             return this._DoubleQuote(key);
         }
         return key;

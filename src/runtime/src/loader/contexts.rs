@@ -21,7 +21,7 @@
 //! Context↔type association lives HERE (pending unload reverse map),
 //! never mutating `TypeDesc` (Phase 1 D5).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -65,22 +65,48 @@ pub(crate) enum UnloadOutcome {
     NotFound,
 }
 
+/// Counts of retaining edges in the last completed major sweep, never handles.
+#[derive(Debug, Default)]
+pub(super) struct Retention {
+    pub(super) contexts: usize,
+    pub(super) assemblies: usize,
+    pub(super) types: usize,
+    pub(super) members: usize,
+    pub(super) instances: usize,
+    pub(super) generic_arguments: usize,
+    pub(super) continuations: usize,
+}
+
+/// A projection belongs to one registry entry. Its lock is independent so
+/// upgrading a GC weak reference never requires the registry lock.
+pub(crate) type Projection = Arc<parking_lot::Mutex<Option<crate::gc::WeakRef>>>;
+
 /// One load context: a name, whether it is collectible, its lifecycle state,
 /// and the assemblies loaded into it.
 #[derive(Debug)]
 struct ContextEntry {
+    projection: Projection,
     name: String,
     is_collectible: bool,
     state: ContextState,
+    retained: Option<Retention>,
     assemblies: Vec<AssemblyId>,
+    packages: Option<Box<PackageIndex>>,
+}
+
+/// Assemblies are append-only until their whole context is reclaimed.
+/// Only named requests pay for indexing, and only published IDs are kept.
+#[derive(Debug, Default)]
+struct PackageIndex {
+    indexed: usize,
+    by_name: HashMap<String, Vec<AssemblyId>>,
 }
 
 /// One loaded assembly: a name, its owning context, and (for collectible loads)
-/// the private `Module` arena holding its parsed code + metadata. The root
-/// assembly has `module = None`. A reclaimed collectible assembly also has
-/// `module = None` (arena freed) — the id slot is kept so `AssemblyId`s stay stable.
+/// the private module. Only the synthetic root has no module.
 #[derive(Debug)]
 struct AssemblyEntry {
+    projection: Projection,
     name: String,
     context: ContextId,
     module: Option<Arc<Module>>,
@@ -91,15 +117,23 @@ struct AssemblyEntry {
 /// pre-populated by [`ContextRegistry::new`].
 #[derive(Debug)]
 pub(crate) struct ContextRegistry {
-    contexts: Vec<ContextEntry>,
-    assemblies: Vec<AssemblyEntry>,
+    // Monotonic IDs preserve weak observations without keeping historical entries.
+    next_context: u32,
+    next_assembly: u32,
+    contexts: BTreeMap<u32, ContextEntry>,
+    assemblies: BTreeMap<u32, AssemblyEntry>,
     /// Assembly membership is frozen by unload, so subsequent collections
     /// need not scan active plugins or the history of reclaimed contexts.
     pending: ContextLiveness,
+    // Non-owning descriptor addresses, valid until the assembly is detached.
+    type_owners: HashMap<usize, AssemblyId>,
     /// Number of contexts in `Unloading` state. GC gates its per-object liveness
     /// hook on this being > 0 (zero-cost when no unload is in flight). `Arc` so
     /// the GC can read it cheaply without locking the registry.
     unloading_count: Arc<AtomicUsize>,
+    /// Only modules declaring traced static slots participate in root scans.
+    static_modules: HashMap<ContextId, Vec<AssemblyId>>,
+    pub(super) static_owners: Arc<AtomicUsize>,
 }
 
 /// Snapshot of the context↔object association, taken once per GC collect (only
@@ -107,9 +141,16 @@ pub(crate) struct ContextRegistry {
 /// without locking the registry per object.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ContextLiveness {
-    td_to_ctx: HashMap<usize, ContextId>,
+    pub(super) td_to_ctx: HashMap<usize, ContextId>,
+    pub(super) definitions: HashMap<TypeId, ContextId>,
     asm_to_ctx: HashMap<u32, ContextId>,
     unloading: HashSet<ContextId>,
+}
+
+/// One edge from a live object to an unloading context.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum RetentionKind {
+    Context, Assembly, Type, Member, Instance, GenericArgument, Continuation,
 }
 
 impl ContextLiveness {
@@ -131,6 +172,7 @@ impl ContextLiveness {
             NativeData::MemberAssembly(aid) | NativeData::MemberProjection { assembly: aid, .. } => {
                 self.asm_to_ctx.get(&aid.0).copied()
             }
+            NativeData::Continuation(frame) => self.asm_to_ctx.get(&frame.assembly.0).copied(),
             NativeData::AssemblyHandle(aid) => self.asm_to_ctx.get(&aid.0).copied(),
             NativeData::LoadContextHandle(cid) => {
                 self.unloading.contains(cid).then_some(*cid)
@@ -165,18 +207,27 @@ impl ContextRegistry {
     /// Fresh registry with the root context + root assembly pre-populated.
     pub(crate) fn new() -> Self {
         Self {
-            contexts: vec![ContextEntry {
+            next_context: 1,
+            next_assembly: 1,
+            contexts: BTreeMap::from([(0, ContextEntry {
+                projection: Default::default(),
                 name: "root".to_string(),
                 is_collectible: false,
                 state: ContextState::Active,
+                retained: None,
                 assemblies: vec![AssemblyId::ROOT],
-            }],
-            assemblies: vec![AssemblyEntry {
+                packages: None,
+            })]),
+            assemblies: BTreeMap::from([(0, AssemblyEntry {
+                projection: Default::default(),
                 name: "root".to_string(),
                 context: ContextId::ROOT,
                 module: None,
-            }],
+            })]),
             pending: ContextLiveness::default(),
+            type_owners: HashMap::new(),
+            static_modules: HashMap::new(),
+            static_owners: Arc::new(AtomicUsize::new(0)),
             unloading_count: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -189,38 +240,81 @@ impl ContextRegistry {
 
     /// Create a new collectible context, returning its id.
     pub(crate) fn create_collectible(&mut self, name: &str) -> ContextId {
-        let id = ContextId(self.contexts.len() as u32);
-        self.contexts.push(ContextEntry {
+        let id = ContextId(self.next_context);
+        self.next_context = self.next_context.checked_add(1).expect("context ID exhaustion");
+        self.contexts.insert(id.0, ContextEntry {
+            projection: Default::default(),
             name: name.to_string(),
             is_collectible: true,
             state: ContextState::Active,
+            retained: None,
             assemblies: Vec::new(),
+            packages: None,
         });
         id
     }
 
-    /// Register a loaded module as an assembly in `ctx`, returning its id.
-    /// Decoding runs outside the registry lock. Check again before publishing
-    /// the assembly, under the same lock as unload.
+    #[cfg(test)]
     pub(crate) fn load_into(
         &mut self, ctx: ContextId, name: &str, module: Module,
     ) -> Result<AssemblyId, ContextLoadError> {
-        let owner = self.contexts.get_mut(ctx.0 as usize)
+        self.load_linked(ctx, name, module, Default::default())
+    }
+
+    /// Decoding and user callbacks run outside the registry lock. Recheck
+    /// both sides under the unload lock before publishing any identity.
+    pub(crate) fn load_linked(
+        &mut self, ctx: ContextId, name: &str, mut module: Module,
+        imports: crate::metadata::private_imports::PrivateImports,
+    ) -> Result<AssemblyId, ContextLoadError> {
+        for target in imports.targets() {
+            let state = self.assembly_context(target.assembly).and_then(|id| self.context_state(id));
+            if state != Some(ContextState::Active) { return Err(ContextLoadError::Inactive); }
+        }
+        let owner = self.contexts.get_mut(&ctx.0)
             .filter(|entry| entry.state == ContextState::Active)
             .ok_or(ContextLoadError::Inactive)?;
-        let aid = AssemblyId(self.assemblies.len() as u32);
-        self.assemblies.push(AssemblyEntry {
+        let aid = AssemblyId(self.next_assembly);
+        if owner.is_collectible {
+            module.prepare_private_statics(aid);
+            module.private.as_mut().unwrap().imports = imports;
+        }
+        self.next_assembly = self.next_assembly.checked_add(1).expect("assembly ID exhaustion");
+        let module = Arc::new(module);
+        if module.private.as_ref().is_some_and(|p| p.has_references()) {
+            self.static_modules.entry(ctx).or_default().push(aid);
+            self.static_owners.store(self.static_modules.len(), Ordering::Release);
+        }
+        if owner.is_collectible {
+            for td in module.type_registry.values() {
+                self.type_owners.insert(Arc::as_ptr(td) as usize, aid);
+            }
+        }
+        self.assemblies.insert(aid.0, AssemblyEntry {
+            projection: Default::default(),
             name: name.to_string(),
             context: ctx,
-            module: Some(Arc::new(module)),
+            module: Some(module),
         });
         owner.assemblies.push(aid);
         Ok(aid)
     }
 
+    pub(super) fn visit_static_modules(
+        &self, mut visit: impl FnMut(ContextId, AssemblyId, bool, &Arc<Module>),
+    ) {
+        for (&id, assemblies) in &self.static_modules {
+            let active = self.contexts[&id.0].state == ContextState::Active;
+            for &aid in assemblies {
+                let module = self.assemblies[&aid.0].module.as_ref().expect("private module");
+                visit(id, aid, active, module);
+            }
+        }
+    }
+
     /// The lifecycle state of `ctx`, or `None` if unknown.
     pub(crate) fn context_state(&self, ctx: ContextId) -> Option<ContextState> {
-        self.contexts.get(ctx.0 as usize).map(|c| c.state)
+        (ctx.0 < self.next_context).then(|| self.contexts.get(&ctx.0).map_or(ContextState::Reclaimed, |c| c.state))
     }
 
     /// Mark a collectible context for unloading (idempotent). Root is refused.
@@ -228,17 +322,21 @@ impl ContextRegistry {
         if ctx == ContextId::ROOT {
             return UnloadOutcome::RootRejected;
         }
-        let Some(entry) = self.contexts.get_mut(ctx.0 as usize) else {
-            return UnloadOutcome::NotFound;
+        let Some(entry) = self.contexts.get_mut(&ctx.0) else {
+            return if ctx.0 < self.next_context { UnloadOutcome::AlreadyUnloading } else { UnloadOutcome::NotFound };
         };
         match entry.state {
             ContextState::Active => {
                 entry.state = ContextState::Unloading;
+                entry.packages = None;
                 self.pending.unloading.insert(ctx);
                 for &aid in &entry.assemblies {
                     self.pending.asm_to_ctx.insert(aid.0, ctx);
-                    if let Some(module) = &self.assemblies[aid.0 as usize].module {
+                    if let Some(module) = &self.assemblies[&aid.0].module {
                         for td in module.type_registry.values() {
+                            if td.id != TypeId::UNRESOLVED {
+                                self.pending.definitions.insert(td.id, ctx);
+                            }
                             self.pending.td_to_ctx.insert(Arc::as_ptr(td) as usize, ctx);
                         }
                     }
@@ -247,6 +345,29 @@ impl ContextRegistry {
                 UnloadOutcome::Marked
             }
             ContextState::Unloading | ContextState::Reclaimed => UnloadOutcome::AlreadyUnloading,
+        }
+    }
+
+    pub(super) fn publish_retention(&mut self, observed: HashMap<ContextId, Retention>) {
+        for (id, counts) in observed {
+            if let Some(entry) = self.contexts.get_mut(&id.0) {
+                entry.retained = Some(counts);
+            }
+        }
+    }
+
+    pub(crate) fn diagnostics(&self, id: ContextId) -> String {
+        match self.context_state(id) {
+            None => "Unknown".into(),
+            Some(ContextState::Active) => "Active".into(),
+            Some(ContextState::Reclaimed) => "Reclaimed".into(),
+            Some(ContextState::Unloading) => match &self.contexts[&id.0].retained {
+                None => "Unloading".into(),
+                Some(r) => format!(
+                    "Unloading Context={} Assembly={} Type={} Member={} Instance={} GenericArgument={} Continuation={}",
+                    r.contexts, r.assemblies, r.types, r.members, r.instances, r.generic_arguments, r.continuations,
+                ),
+            },
         }
     }
 
@@ -271,23 +392,42 @@ impl ContextRegistry {
         let mut assemblies = HashSet::new();
         let mut types = HashSet::new();
         for cid in &to_reclaim {
-            let context = &mut self.contexts[cid.0 as usize];
+            self.static_modules.remove(cid);
+            let context = self.contexts.remove(&cid.0).expect("verified unloading context");
             for &aid in &context.assemblies {
                 self.pending.asm_to_ctx.remove(&aid.0);
-                if let Some(entry) = self.assemblies.get_mut(aid.0 as usize) {
-                    if let Some(module) = entry.module.take() {
+                if let Some(entry) = self.assemblies.remove(&aid.0) {
+                    if let Some(module) = entry.module {
+                        // A reflective query can hold an Arc past registry removal.
+                        // Do not leave any GC pointers in that detached module.
+                        if let Some(private) = &module.private { private.clear_references(); }
                         assemblies.insert(aid);
                         for td in module.type_registry.values() {
-                            self.pending.td_to_ctx.remove(&(Arc::as_ptr(td) as usize));
+                            let address = Arc::as_ptr(td) as usize;
+                            self.type_owners.remove(&address);
+                            self.pending.td_to_ctx.remove(&address);
+                            self.pending.definitions.remove(&td.id);
                             types.insert(td.id);
                         }
                         // `module` drops here → Arc<TypeDesc>/functions/strings freed.
                     }
                 }
             }
-            context.state = ContextState::Reclaimed;
             self.pending.unloading.remove(cid);
             self.unloading_count.fetch_sub(1, Ordering::Relaxed);
+        }
+        if !to_reclaim.is_empty() {
+            self.static_owners.store(self.static_modules.len(), Ordering::Release);
+            if let Some(target) = crate::metadata::reflection::unload_index_target(
+                self.type_owners.len(), self.type_owners.capacity(),
+            ) {
+                self.type_owners.shrink_to(target);
+            }
+            if let Some(target) = crate::metadata::reflection::unload_index_target(
+                self.static_modules.len(), self.static_modules.capacity(),
+            ) {
+                self.static_modules.shrink_to(target);
+            }
         }
         if self.pending.is_empty() {
             self.pending = ContextLiveness::default();
@@ -300,6 +440,9 @@ impl ContextRegistry {
             if let Some(target) = unload_index_target(pending.td_to_ctx.len(), pending.td_to_ctx.capacity()) {
                 pending.td_to_ctx.shrink_to(target);
             }
+            if let Some(target) = unload_index_target(pending.definitions.len(), pending.definitions.capacity()) {
+                pending.definitions.shrink_to(target);
+            }
             if let Some(target) = unload_index_target(pending.unloading.len(), pending.unloading.capacity()) {
                 pending.unloading.shrink_to(target);
             }
@@ -311,48 +454,74 @@ impl ContextRegistry {
 
     #[cfg(test)]
     pub(crate) fn context_exists(&self, ctx: ContextId) -> bool {
-        (ctx.0 as usize) < self.contexts.len()
+        self.contexts.contains_key(&ctx.0)
     }
 
     pub(crate) fn context_name(&self, ctx: ContextId) -> Option<String> {
-        self.contexts.get(ctx.0 as usize).map(|c| c.name.clone())
+        self.contexts.get(&ctx.0).map(|c| c.name.clone())
     }
 
     pub(crate) fn context_is_collectible(&self, ctx: ContextId) -> Option<bool> {
-        self.contexts.get(ctx.0 as usize).map(|c| c.is_collectible)
+        self.contexts.get(&ctx.0).map(|c| c.is_collectible)
+    }
+
+    pub(crate) fn package_assemblies(&mut self, ctx: ContextId, name: &str) -> Vec<AssemblyId> {
+        let Some(owner) = self.contexts.get_mut(&ctx.0) else { return Vec::new(); };
+        if !owner.is_collectible || owner.state != ContextState::Active { return Vec::new(); }
+        let index = owner.packages.get_or_insert_with(Default::default);
+        for &id in &owner.assemblies[index.indexed..] {
+            let module = self.assemblies[&id.0].module.as_ref().expect("private module");
+            if let Some(package) = module.private.as_ref().and_then(|p| p.imports.package.as_ref()) {
+                index.by_name.entry(package.clone()).or_default().push(id);
+            }
+        }
+        index.indexed = owner.assemblies.len();
+        index.by_name.get(name).cloned().unwrap_or_default()
+    }
+
+    pub(crate) fn clear_package_index(&mut self, ctx: ContextId) {
+        if let Some(owner) = self.contexts.get_mut(&ctx.0) { owner.packages = None; }
     }
 
     pub(crate) fn context_assemblies(&self, ctx: ContextId) -> Vec<AssemblyId> {
         self.contexts
-            .get(ctx.0 as usize)
+            .get(&ctx.0)
             .map(|c| c.assemblies.clone())
             .unwrap_or_default()
     }
 
     // ── Assembly accessors ──────────────────────────────────────────────────
 
+    pub(super) fn projection(&self, handle: &NativeData) -> Option<Projection> {
+        match handle {
+            NativeData::AssemblyHandle(id) => Some(self.assemblies.get(&id.0)?.projection.clone()),
+            NativeData::LoadContextHandle(id) => Some(self.contexts.get(&id.0)?.projection.clone()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn assembly_name(&self, aid: AssemblyId) -> Option<String> {
-        self.assemblies.get(aid.0 as usize).map(|a| a.name.clone())
+        self.assemblies.get(&aid.0).map(|a| a.name.clone())
     }
 
     pub(crate) fn assembly_context(&self, aid: AssemblyId) -> Option<ContextId> {
-        self.assemblies.get(aid.0 as usize).map(|a| a.context)
+        self.assemblies.get(&aid.0).map(|a| a.context)
     }
 
     /// Whether the assembly's owning context is collectible. `false` for the
     /// root assembly and any unknown id (degrade to not-collectible).
     pub(crate) fn assembly_is_collectible(&self, aid: AssemblyId) -> bool {
         self.assemblies
-            .get(aid.0 as usize)
+            .get(&aid.0)
             .and_then(|a| self.context_is_collectible(a.context))
             .unwrap_or(false)
     }
 
     /// The `Arc<TypeDesc>`s defined by this assembly, sorted by FQ name for a
     /// stable, deterministic `GetTypes()` order (load-order determinism rule). Empty for
-    /// the root assembly and reclaimed assemblies (module = `None`).
+    /// the root assembly and reclaimed assemblies.
     pub(crate) fn assembly_types(&self, aid: AssemblyId) -> Vec<Arc<TypeDesc>> {
-        let Some(entry) = self.assemblies.get(aid.0 as usize) else {
+        let Some(entry) = self.assemblies.get(&aid.0) else {
             return Vec::new();
         };
         let Some(module) = entry.module.as_ref() else {
@@ -368,7 +537,7 @@ impl ContextRegistry {
     /// not a type of this assembly. Compiler-synthesized functions are left out (see
     /// [`is_synthesized_fn`]); signature-overload keys (`f$1$int`) are real functions and stay.
     pub(crate) fn assembly_function_names(&self, aid: AssemblyId) -> Vec<String> {
-        let Some(entry) = self.assemblies.get(aid.0 as usize) else {
+        let Some(entry) = self.assemblies.get(&aid.0) else {
             return Vec::new();
         };
         let Some(module) = entry.module.as_ref() else {
@@ -391,7 +560,7 @@ impl ContextRegistry {
 
     /// A function's index in this assembly's own module.
     pub(crate) fn assembly_function_index(&self, aid: AssemblyId, name: &str) -> Option<usize> {
-        let module = self.assemblies.get(aid.0 as usize)?.module.as_ref()?;
+        let module = self.assemblies.get(&aid.0)?.module.as_ref()?;
         module.function_row(name).map(|(idx, _)| idx)
     }
 
@@ -399,16 +568,21 @@ impl ContextRegistry {
         let find = |entry: &AssemblyEntry| {
             entry.module.as_ref()?.type_registry.values().find(|td| td.id == id).cloned()
         };
-        if let Some(td) = self.assemblies.get(assembly.0 as usize).and_then(find) {
+        if let Some(td) = self.assemblies.get(&assembly.0).and_then(find) {
             return Some((td, assembly));
         }
-        self.assemblies.iter().enumerate().find_map(|(index, entry)| {
-            find(entry).map(|td| (td, AssemblyId(index as u32)))
+        self.assemblies.iter().find_map(|(&index, entry)| {
+            find(entry).map(|td| (td, AssemblyId(index)))
         })
     }
 
+    pub(crate) fn private_type_owner(&self, td: &TypeDesc) -> Option<(AssemblyId, Arc<Module>)> {
+        let id = *self.type_owners.get(&(std::ptr::from_ref(td) as usize))?;
+        Some((id, self.assembly_module(id)?))
+    }
+
     pub(crate) fn assembly_module(&self, aid: AssemblyId) -> Option<Arc<Module>> {
-        self.assemblies.get(aid.0 as usize)?.module.clone()
+        self.assemblies.get(&aid.0)?.module.clone()
     }
 }
 

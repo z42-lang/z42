@@ -1,0 +1,8 @@
+namespace Demo;
+int Next(ref int x) { x++; return x; }
+void Main() {
+    int n = 0;
+    string s = $"甲{Next(ref n)}乙{Next(ref n):D2}丙{Next(ref n)}丁{Next(ref n):X2}🙂";
+    Assert.Equal(4, n);
+    Assert.Equal("甲1乙02丙3丁04🙂", s);
+}

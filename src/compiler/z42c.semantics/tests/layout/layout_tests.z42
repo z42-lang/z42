@@ -26,6 +26,21 @@ int _fieldOff(StructLayoutInfo info, string name) {
 }
 
 [Test]
+void test_layout_field_index_distinguishes_storage_kinds() {
+    var defs = new StrMap();
+    defs.Put("Point", _mkDef(new string[]{"X"}, new string[]{"int"}, 1));
+    defs.Put("Row", _mkDef(new string[]{"Tag", "Last", "Name"}, new string[]{"int", "Point", "string"}, 3));
+    var layout = new StructLayout(defs).LayoutOf("Row");
+    Assert.Equal(0, layout.FieldIndexOf("Tag"));
+    Assert.Equal(1, layout.InlineStructIndexOf("Last"));
+    Assert.Equal(2, layout.FieldIndexOf("Name"));
+    Assert.Equal(-1, layout.InlineStructIndexOf("Tag"));
+    Assert.Equal(-1, layout.InlineStructIndexOf("Name"));
+    Assert.Equal(-1, layout.FieldIndexOf("Missing"));
+    Assert.Equal(-1, layout.InlineStructIndexOf("Missing"));
+}
+
+[Test]
 void test_layout_simple_prims() {
     // struct P { x:int; y:int; } → size 8, align 4, offsets 0/4, 无引用叶子。
     var defs = new StrMap();

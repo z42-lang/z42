@@ -1,0 +1,77 @@
+namespace Z42PackageExportedMethodTests;
+
+using Std.Harness;
+using Z42.IR;
+using Z42.Package;
+
+ExportedMethod _method(string key, string ret, bool isStatic) {
+    return new ExportedMethod(key, ret, "public", isStatic, false, false, 0, new ExportedParam[0], 0);
+}
+
+[Test]
+void test_override_retains_slot_after_growth_and_static_does_not_replace_instance() {
+    var table = new ExportedMethodTable(false);
+    Assert.Equal(4, table.Count);
+    Assert.Equal("ToString", table.Items[0].Name);
+    Assert.Equal("Equals", table.Items[1].Name);
+    Assert.Equal("GetHashCode", table.Items[2].Name);
+    Assert.Equal("GetType", table.Items[3].Name);
+    for (int i = 0; i < 36; i++) {
+        Assert.False(table.MergeInstance(_method("M" + i.ToString(), "int", false)));
+    }
+    Assert.True(table.MergeInstance(_method("M0", "string", false)));
+    Assert.False(table.MergeInstance(_method("M0$1", "bool", false)));
+    table.Append(_method("M0", "void", true));
+    Assert.Equal(42, table.Count);
+    Assert.Equal("string", table.Items[4].ReturnType);
+    Assert.Equal("M35", table.Items[39].Name);
+    Assert.Equal("M0$1", table.Items[40].Name);
+    Assert.True(table.Items[41].IsStatic);
+}
+
+IrFunction _sig(string name, bool isStatic, int flags) {
+    int n = isStatic ? 0 : 1;
+    var f = new IrFunction(name, n, "void", isStatic, new IrBlock[0], 0, n, "Interp",
+                           new string[] { "object" }, n, new int[0], 0, new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
+    f.MethodFlags = flags;
+    return f;
+}
+
+[Test]
+void test_packed_signatures_merge_ancestors_and_filter_generated_methods() {
+    var parent = new IrClassDesc("Demo.Parent", false, "", new IrFieldDesc[0], 0);
+    var child = new IrClassDesc("Demo.Child", true, "Demo.Parent", new IrFieldDesc[0], 0);
+    var value = new IrClassDesc("Demo.Value", false, "", new IrFieldDesc[0], 0);
+    value.Flags = 4;
+    IrFunction[] functions = new IrFunction[] {
+        _sig("Demo.Parent.Open", false, 1), _sig("Demo.Parent.Keep", false, 1),
+        _sig("Demo.Parent.Factory", true, 0), _sig("Demo.Child.Create", true, 1),
+        _sig("Demo.Child.Extra", false, 3), _sig("Demo.Child.Open", false, 1),
+        _sig("Demo.Child.Open$1", false, 0), _sig("Demo.Child.__static_init__", true, 0),
+        _sig("Demo.Child.Open__lambda_0", false, 0), _sig("Demo.Child.Open__local_F", true, 0),
+        _sig("Demo.Value.Read", false, 0)
+    };
+    var mod = new IrModule("Demo", new string[] { "" }, 1, new IrClassDesc[] { parent, child, value },
+                           3, functions, functions.Length);
+    var file = new ZbcFile("methods.z42", "", "Demo", new string[0], 0, mod);
+    var pkg = ZpkgBuilder.BuildPacked("methods", "0.1.0", false, false, "", new ZbcFile[] { file }, 1);
+    ZpkgInfo info = ZpkgReader.Open(ZpkgWriter.WritePacked(pkg, false).ToBytes());
+    var world = new LazyReconWorld(new ZpkgInfo[] { info }, new string[] { "" }, 1);
+    var classes = TsigReconcile.Rebuild(info, "", world)[0].Classes;
+    Assert.True(classes[0].Methods[4].IsVirtual);
+    Assert.Equal(9, classes[1].MethodCount);
+    var methods = classes[1].Methods;
+    Assert.Equal("Open", methods[4].Name);
+    Assert.False(methods[4].IsVirtual);
+    Assert.Equal("Keep", methods[5].Name);
+    Assert.True(methods[5].IsVirtual);
+    Assert.Equal("Extra", methods[6].Name);
+    Assert.True(methods[6].IsAbstract);
+    Assert.False(methods[6].IsVirtual);
+    Assert.Equal("Open$1", methods[7].Name);
+    Assert.Equal("Create", methods[8].Name);
+    Assert.True(methods[8].IsStatic);
+    Assert.False(methods[8].IsVirtual);
+    Assert.Equal(1, classes[2].MethodCount);
+    Assert.Equal("Read", classes[2].Methods[0].Name);
+}

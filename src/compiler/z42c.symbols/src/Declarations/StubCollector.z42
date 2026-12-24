@@ -180,7 +180,7 @@ public sealed partial class StubCollector {
     }
 
     // add-associated-types PR-3：接口自身的型参名进符号表（`interface IBox<T>` → ["T"]）。
-    // 此前接口没有型参名槽 —— PR-2 跨包补型参上下文时只能临时从 `ExportedInterfaceZ.TypeParams`
+    // 此前接口没有型参名槽 —— PR-2 跨包补型参上下文时只能临时从 `ExportedInterface.TypeParams`
     // 现取，本包侧则压根拿不到。partial 碎片：以首碎片为准（各碎片型参列表须一致，另有 partial 校验管）。
     private static void _setIfaceTypeParams(Z42InterfaceType target, ClassDecl c) {
         if (target.TypeParamCount > 0) { return; }   // 已由首碎片填过
@@ -289,7 +289,7 @@ public sealed partial class StubCollector {
                 int n = it.BaseCount;   // 双重边界，同上
                 if (it.BaseNames == null) { n = 0; }
                 else if (it.BaseNames.Length < n) { n = it.BaseNames.Length; }
-                // 同上，不就地改写（`ExportedInterfaceZ.BaseNames` 同样按引用搬运）。
+                // 同上，不就地改写（`ExportedInterface.BaseNames` 同样按引用搬运）。
                 // ⚠️ 这里**尤其**不能动长度或 `BaseCount`：`BaseNames` 与 `BaseRefs` 共用同一个
                 // `BaseCount`、永远等长扩容（见 `Z42Type.AddBaseRef` 抬头），改一边就错位，
                 // 而错位是静默的（型参照旧不代换）。

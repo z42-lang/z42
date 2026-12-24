@@ -5,10 +5,13 @@
 
 `Session/PackageOutput` 按编译并行度为写包器提供模块调度。单线程或单模块直接使用串行写端。
 
-在 `src/` 下，`Session` 编排请求和单包编译，`Dependency` 扫描依赖并解析可见域，`Incremental` 处理失效和缓存，`Plugins` 负责插件决议与前置处理，`Diagnostics` 汇总检查与报告，`Packaging` 生成产物及旁文件。宿主共享接口保留在 `Contracts`。
+[Z42cCompiler](src/Z42cCompiler.z42) 和 [Z42cReplCompiler](src/Z42cReplCompiler.z42) 分别实现常规编译与交互编译接口。`Session` 编排请求和单包编译，`Dependency` 扫描依赖并解析可见域，`Incremental` 处理失效和缓存，`Plugins` 负责插件决议与前置处理，`Diagnostics` 汇总检查与报告，`Packaging` 生成产物及旁文件。宿主共享接口保留在 `Contracts`。
 
 ## 功能索引
-命名空间 `Z42.Pipeline`。
+
+[CompileContracts](src/Session/CompileContracts.z42) 定义会话输入和产物。[PackageCompile](src/Session/PackageCompile.z42) 组织依赖解析、缓存恢复、诊断和打包。
+
+编译契约、实现和增量缓存（`CacheStore`、`CacheMeta`）统一使用 `Z42.Pipeline`。构建框架和 hooks 使用 `z42.build` 的 `Z42.Build`。
 
 | 功能 | 入口 |
 |------|------|
@@ -50,9 +53,9 @@ HostTarget、依赖函数体修改和缓存 IR 恢复基准都使用 runner 提�
 ### 编译入口与会话
 | 文件 | 职责 |
 |------|------|
-| `src/Contracts/` | `Z42.Build` 命名空间的编译/REPL 接口与请求结果，和实现同包；不依赖 build 框架 |
-| `src/Session/Z42cCompiler.z42` | `z42c.pipeline` `ICompiler` 实现——对外编译入口。BuildSession 的薄封装（`HostTarget`）；`req.Manifest` 必填 |
-| `src/Session/Z42cReplCompiler.z42` | `IReplCompiler` 实现：REPL 增量编译路径（累积声明 + 惰性符号世界）|
+| `src/Contracts/` | `Z42.Pipeline` 下的编译与 REPL 接口、请求和结果，独立于构建框架 |
+| `src/Z42cCompiler.z42` | `z42c.pipeline` `ICompiler` 实现——对外编译入口。BuildSession 的薄封装（`HostTarget`）；`req.Manifest` 必填 |
+| `src/Z42cReplCompiler.z42` | `IReplCompiler` 实现：REPL 增量编译路径（累积声明 + 惰性符号世界）|
 | `src/Session/SourceReader.z42` | CLI 与 BuildSession 共用的源读取、插件指纹混合和源哈希；调用方显式传入并行度 |
 | `src/Session/BuildSession.z42` | 清单驱动的**一次包编译**：`BuildOptions`（清单 / 源根 / `BuildRole` / 解析域 / 产物路径）→ 旋钮决议 → 源发现 → `HostPluginPlan.Prepare` → `PackageCompile.Compile` → 写 packed + `.zsym`。**从不打印**，消息经 `IBuildReporter`（`CollectingReporter` 收集型实现）。目前由 z42b（`HostTarget`）使用；driver 共用其中的 `ManifestKnobs` / `ManifestChecks` / `PluginResolution` / `PluginCarry` / `SdkLibs.PlanForProject` 与 `CompilerDomain`，其余步骤仍在 driver 的 `BuildRun.z42`。同文件含 `CompilerDomain`（编译器域解析域）|
 | `src/Plugins/HostPluginPlan.z42` | 宿主按清单条目、直接依赖、依赖携带的顺序收集编译期插件。清单条目由 `PluginResolution` 规划和验头，插件工程用独立的 `AnalyzerChild` 子会话代建。仅带 hook 的依赖从运行时依赖中移除，不传给编译器。仅携带 analyzer 时保留文件级 IR 缓存。|
@@ -60,7 +63,7 @@ HostTarget、依赖函数体修改和缓存 IR 恢复基准都使用 runner 提�
 | `src/Session/PackageCompile.z42` | 单包编译核心的**顺序骨架**：② 依赖解析 → ③④ 前置线 → ⑤ 包级编译 → ⑥⑦ 诊断收口 + 错误门 → ⑧ 组装（编号同 source-compile.md）|
 | `src/Plugins/FrontLine.z42` | **前置线**：③ generator（`z42c.plugin`（generator 面），含内建 `[Forward]`）→ ④ analyzer（`z42c.plugin`（analyzer 面））；产出生成内容指纹、union CU + 暂存诊断（`FrontLineResult`，`HasErrors()` ⇒ 主编译线跳过代码生成）|
 | `src/Packaging/CtorKnownFixup.z42` | 整包装配后的 `ObjNew.CtorKnown` 置位（区分「零构造器类」与「构造器名解析不到」）|
-| `src/Diagnostics/UsingLintGate.z42` | **多余 / 重复 `using`（W0607 / W0608）的 `[lints]` 决策与报告点**：紧跟 `EnforceFileScopeAll`（E0436）之后，对整包编译与 cached 回填后的 `CompiledModuleZ.UsedNs` 判；逐文件那半调 `z42c.semantics` 的 `UsingLint`、全包 `global using` 那半调 `z42c.emission` 的 `GlobalUsingLint`，级别由 `LintConfig` 按诊断码定（默认 warning）|
+| `src/Diagnostics/UsingLintGate.z42` | **多余 / 重复 `using`（W0607 / W0608）的 `[lints]` 决策与报告点**：紧跟 `EnforceFileScopeAll`（E0436）之后，对整包编译与 cached 回填后的 `CompiledModule.UsedNs` 判；逐文件那半调 `z42c.semantics` 的 `UsingLint`、全包 `global using` 那半调 `z42c.emission` 的 `GlobalUsingLint`，级别由 `LintConfig` 按诊断码定（默认 warning）|
 | `src/Session/ManifestKnobs.z42` | `[optimize]` / `[syntax]` / `[lints]` / pack / strip 决议为 `KnobResult`（错误行收集、不打印）。**唯一实现**：driver 与 BuildSession 共用 |
 | `src/Diagnostics/ManifestChecks.z42` | 清单级校验，编译之前跑：旧形状的 `[profile.<n>]`（致命）/ 未知的运行时旋钮名（警告 + 最近邻建议）、非法的 `deploy` 声明（致命）、声明了标准库包（W0610）。诊断经 `IBuildReporter`。**唯一实现**：driver 与 BuildSession 共用 |
 | `src/Plugins/PluginResolution.z42` | 插件解析的判据：`[plugins]` 条目的规划（`PlanEntries`：定位清单、拒自指、须是 kind = plugin 且名字一致）与收尾（`CollectEntries`：验头、只收编译器侧能力位），中间的代建留在各宿主（driver 走整条 `z42c build`，BuildSession 走 `AnalyzerChild` 子会话）；`[dependencies]` 插件分流（`TryRouteDeps`：依赖目录命中插件包即污染报错、插件目录按名、`.zpkg` path 直连，候选包读不出来即报错）。诊断经 `IBuildReporter`。**唯一实现**：driver、BuildSession 与 z42b 的 hook 加载共用 |
@@ -101,7 +104,7 @@ HostTarget、依赖函数体修改和缓存 IR 恢复基准都使用 runner 提�
 | `src/Incremental/CompilerFingerprint.z42` | 增量缓存使用的编译器内容身份。详见 [compiler-fingerprint.md](../../../docs/internals/src/compiler/compiler-fingerprint.md) |
 
 ## 依赖关系
-`z42c.core`、`z42c.syntax`、`z42c.semantics`、`z42c.emission`（`IrDump` / `CompiledModuleZ`）、`z42c.optimization`（`Opt` 开关解析）、`z42.package`、`z42.project`、`z42.io` + `z42.encoding`（CacheStore）。stdlib 自动可用。
+`z42c.core`、`z42c.syntax`、`z42c.semantics`、`z42c.emission`（`IrDump` / `CompiledModule`）、`z42c.optimization`（`Opt` 开关解析）、`z42.package`、`z42.project`、`z42.io` + `z42.encoding`（CacheStore）。stdlib 自动可用。
 
 ## 缓存恢复与基准
 

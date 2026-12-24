@@ -151,6 +151,11 @@ pub(crate) mod typed {
         Ok(())
     }
 
+    #[builtin(name = "__union_field_tag")]
+    pub(crate) fn field_tag(ctx: &VmContext, owner: &Value, name: &str, width: i64) -> Result<i64, abi::BuiltinError> {
+        Ok(crate::exec::ops::object::union_field::tag(ctx, owner, name, width)?)
+    }
+
     #[builtin(name = "__union_field_read")]
     pub(crate) fn field_read(ctx: &VmContext, owner: &Value, name: &str, target: &Value) -> Result<Value, abi::BuiltinError> {
         Ok(crate::exec::ops::object::union_field::read(ctx, owner, name, target)?)

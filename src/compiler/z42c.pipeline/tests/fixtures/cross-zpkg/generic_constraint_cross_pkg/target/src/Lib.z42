@@ -1,6 +1,6 @@
 // 跨包 where 约束校验的正例侧：本包声明带各类约束的泛型类，供 main 包实例化。
 // add-associated-types PR-1 之前，main 包对这些约束的实例化 100% 不校验（约束数据
-// 根本到不了消费方）；现在 zbc TYPE 段 → TsigReconcile → ExportedClassZ →
+// 根本到不了消费方）；现在 zbc TYPE 段 → TsigReconcile → ExportedClass →
 // ImportedSymbolLoader → SymbolTable.ClassConstraints 这条链已接通。
 namespace DemoCTarget;
 

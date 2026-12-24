@@ -1,0 +1,87 @@
+namespace Z42.Package;
+
+using Z42.Zbc;
+using Z42.IR;
+
+internal static class ZsymWriter {
+    // add-offline-symbolication: build the frame-name key for a function — MUST
+    // mirror Rust `metadata::debug::format_frame_name` byte-for-byte so a
+    // crash-trace frame (`at <name>(<types>) +0x…`) matches the .zsym key. Format:
+    // `Name(t0,t1,…)`; when ParamTypes is absent but ParamCount>0, fall back to
+    // `?` placeholders. Pinned by the symbolicate round-trip e2e test.
+    private static string _frameName(IrFunction f) {
+        string s = f.Name + "(";
+        if (f.ParamTypeCount > 0) {
+            int i = 0;
+            while (i < f.ParamTypeCount) {
+                if (i > 0) { s = s + ","; }
+                s = s + f.ParamTypes[i];
+                i = i + 1;
+            }
+        } else if (f.ParamCount > 0) {
+            int i = 0;
+            while (i < f.ParamCount) {
+                if (i > 0) { s = s + ","; }
+                s = s + "?";
+                i = i + 1;
+            }
+        }
+        return s + ")";
+    }
+
+    // sidecar zpkg：独立 symPool（namespace + DBUG 串 + per-func frame-name key）+ MDBG + BLID。
+    // flags = Packed|SymOnly（1|4=5）。不可作工程包加载（ZsymReader.Read 专读）。
+    internal static byte[] Write(ZpkgFile zpkg, byte[] buildId) {
+        var symPool = new ZbcStringPool();
+        // namespaces（全模块）→ DBUG 串（file 路径 + 局部变量名）+ 每函数 frame-name key
+        //（add-offline-symbolication B：.zsym 自足，per-func 嵌 FQN(带签名) → 离线名→行表）。
+        int mi = 0;
+        while (mi < zpkg.ModuleCount) { symPool.Intern(zpkg.Modules[mi].Namespace); mi = mi + 1; }
+        mi = 0;
+        while (mi < zpkg.ModuleCount) {
+            IrModule irm = zpkg.Modules[mi].Module;
+            int fi = 0;
+            while (fi < irm.FuncCount) {
+                IrFunction f = irm.Functions[fi];
+                symPool.Intern(ZsymWriter._frameName(f));   // frame-name key（镜像 Rust format_frame_name）
+                int le = 0;
+                while (le < f.LineCount) { if (f.LineTable[le].HasFile) { symPool.Intern(f.LineTable[le].File); } le = le + 1; }
+                int lv = 0;
+                while (lv < f.LocalVarCount) { symPool.Intern(f.LocalVars[lv].Name); lv = lv + 1; }
+                fi = fi + 1;
+            }
+            mi = mi + 1;
+        }
+        // MDBG（zpkg 0.34，add-offline-symbolication B）：u32 module_count；每模块
+        //   u32 ns_idx + u32 funcCount + (u32 frameName_idx)×funcCount + u32 dbug_len + dbug 体。
+        // frameName 数组与 dbug 的 per-func 行表按 index 对齐；离线 symbolicate 靠它建 名→行表。
+        var mdbg = new ByteWriter();
+        mdbg.WriteU32(zpkg.ModuleCount);
+        mi = 0;
+        while (mi < zpkg.ModuleCount) {
+            IrModule irm = zpkg.Modules[mi].Module;
+            mdbg.WriteU32(symPool.Idx(zpkg.Modules[mi].Namespace));
+            mdbg.WriteU32(irm.FuncCount);
+            int fi = 0;
+            while (fi < irm.FuncCount) {
+                mdbg.WriteU32(symPool.Idx(ZsymWriter._frameName(irm.Functions[fi])));
+                fi = fi + 1;
+            }
+            ByteWriter d = ZbcWriter.BuildDbug(irm.Functions, irm.FuncCount, symPool);
+            mdbg.WriteU32(d.Len());
+            if (d.Len() > 0) { mdbg.AppendWriter(d); }
+            mi = mi + 1;
+        }
+        var blid = new ByteWriter();
+        int b = 0;
+        while (b < 16) { blid.WriteU8((int)buildId[b]); b = b + 1; }
+        string[]     stags  = new string[4];
+        ByteWriter[] sdatas = new ByteWriter[4];
+        stags[0] = "META"; sdatas[0] = ZpkgSections.BuildMeta(zpkg);
+        stags[1] = "STRS"; sdatas[1] = ZbcWriter.BuildStrs(symPool);
+        stags[2] = "MDBG"; sdatas[2] = mdbg;
+        stags[3] = "BLID"; sdatas[3] = blid;
+        int sidecarFlags = 1 | 4;   // Packed | SymOnly
+        return ZpkgSections.Assemble(stags, sdatas, 4, sidecarFlags).ToBytes();
+    }
+}

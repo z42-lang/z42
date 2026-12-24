@@ -1,0 +1,177 @@
+// 语法级索引的增量缓存：每个源文件记 (大小, 修改时间, 包名) 和它的条目。
+// 整棵仓库冷建一次要解析上千个文件，热查询只需逐个 stat。
+//
+// 缓存是本工具私有的行格式（不是 `.zdoc`）：
+//   z42doc-index 1 <根的绝对路径>
+//   F <相对路径> <大小> <修改时间 ms> <包名>
+//   I <id> <kind> <name> <parent> <sig> <line> <vis> <doc>
+// 字段以制表符分隔；字段内的 `\`、制表符、换行写成 `\\` `\t` `\n`。格式或根不符就整份作废重建；
+// 有文件增删改就整份重写（未变的文件原样抄回）。
+namespace Z42.Doc;
+
+using Std.IO;
+using Std.Text;
+using Std.Collections;
+
+public static class IndexCache {
+    public static string Header = "z42doc-index 1";
+
+    // 建 root 下全部源文件的索引；cachePath 为 "" 时不读写缓存。
+    public static DocIndex Build(string root, SourceFile[] files, string cachePath) {
+        DocIndex ix = new DocIndex();
+        if (cachePath.Length == 0) {
+            foreach (var file in files) { IndexCache._addSource(ix, file, null); }
+            return ix;
+        }
+        long cachedAt = 0;
+        string[] lines = IndexCache._readLines(root, cachePath, ref cachedAt);
+        var at = new Dictionary<string, int>();
+        int cachedFiles = 0;
+        for (int i = 1; i < lines.Length; i++) {
+            if (!IndexCache._isFileRec(lines[i])) continue;
+            at.Set(IndexCache._field(lines[i], 1), i);
+            cachedFiles++;
+        }
+
+        // 全部命中时只读。首次失效时才回填此前命中的记录，保持当前文件顺序。
+        StringBuilder output = null;
+        if (lines.Length == 0 || cachedFiles != files.Length) {
+            output = IndexCache._header(root);
+        }
+        for (int i = 0; i < files.Length; i++) {
+            SourceFile f = files[i];
+            long size = File.GetSize(f.Abs);
+            long mtime = File.GetLastWriteTime(f.Abs).UnixMs();
+            int start = 0;
+            // 同一时间刻度内可能发生等长覆写，只复用严格早于缓存的源文件。
+            if (mtime < cachedAt && at.ContainsKey(f.Rel)) { start = at.Get(f.Rel); }
+            if (start > 0 && IndexCache._matches(lines[start], size, mtime, f.Pkg)) {
+                IndexCache._reuse(lines, start, f, ix, output);
+                continue;
+            }
+            if (output == null) {
+                output = IndexCache._header(root);
+                for (int j = 0; j < i; j++) {
+                    IndexCache._reuse(lines, at.Get(files[j].Rel), files[j], null, output);
+                }
+            }
+            output.Append("F\t").Append(IndexCache._esc(f.Rel)).Append("\t").Append(size.ToString()).Append("\t")
+                .Append(mtime.ToString()).Append("\t").Append(IndexCache._esc(f.Pkg)).Append("\n");
+            IndexCache._addSource(ix, f, output);
+        }
+        if (output != null) {
+            try {
+                Directory.Create(Path.GetDirectoryName(cachePath));
+                File.WriteAllTextAtomic(cachePath, output.ToString());
+            } catch (Exception e) { }   // 缓存写不进去只损失速度，查询照常
+        }
+        return ix;
+    }
+
+    private static StringBuilder _header(string root) {
+        return new StringBuilder().Append(IndexCache.Header).Append("\t").Append(root).Append("\n");
+    }
+
+    private static void _addSource(DocIndex ix, SourceFile f, StringBuilder output) {
+        foreach (var item in SyntaxIndexer.IndexSource(File.ReadAllText(f.Abs), f.Rel)) {
+            item.Pkg = f.Pkg;
+            ix.Add(item);
+            if (output != null) { IndexCache._writeItem(output, item); }
+        }
+    }
+
+    private static bool _matches(string line, long size, long mtime, string pkg) {
+        string[] fields = line.Split("\t");
+        return fields.Length >= 5 && fields[2] == size.ToString() && fields[3] == mtime.ToString()
+            && IndexCache._unesc(fields[4]) == pkg;
+    }
+
+    // ix 为空时只回填缓存，output 为空时只加载索引。
+    private static void _reuse(string[] lines, int start, SourceFile file, DocIndex ix, StringBuilder output) {
+        if (output != null) { output.Append(lines[start]).Append("\n"); }
+        for (int i = start + 1; i < lines.Length && !IndexCache._isFileRec(lines[i]); i++) {
+            if (ix != null) { ix.Add(IndexCache.ReadItem(lines[i], file.Rel, file.Pkg)); }
+            if (output != null) { output.Append(lines[i]).Append("\n"); }
+        }
+    }
+
+    // 根路径 → 缓存文件名（两路多项式哈希拼 hex；碰撞只会让两个根互相作废缓存，表头的根路径兜底）。
+    public static string KeyOf(string root) {
+        long h1 = 7;
+        long h2 = 11;
+        int i = 0;
+        while (i < root.Length) {
+            int c = root.CharAt(i);
+            h1 = (h1 * 131 + c) % 1000000007;
+            h2 = (h2 * 137 + c) % 998244353;
+            i = i + 1;
+        }
+        return h1.ToString() + "-" + h2.ToString();
+    }
+
+    private static string[] _readLines(string root, string cachePath, ref long cachedAt) {
+        if (cachePath.Length == 0 || !File.Exists(cachePath)) { return new string[0]; }
+        string text = "";
+        try {
+            cachedAt = File.GetLastWriteTime(cachePath).UnixMs();
+            text = File.ReadAllText(cachePath);
+        } catch (Exception e) { return new string[0]; }
+        string[] lines = text.Split("\n");
+        if (lines.Length == 0 || lines[0] != IndexCache.Header + "\t" + root) { return new string[0]; }
+        if (lines[lines.Length - 1].Length == 0) {
+            string[] t = new string[lines.Length - 1];
+            Array.Copy(lines, t, t.Length);
+            return t;
+        }
+        return lines;
+    }
+
+    private static bool _isFileRec(string line) { return line.StartsWith("F\t"); }
+
+    private static string _field(string line, int n) {
+        string[] fs = line.Split("\t");
+        if (n >= fs.Length) { return ""; }
+        return IndexCache._unesc(fs[n]);
+    }
+
+    private static void _writeItem(StringBuilder sb, DocItem it) {
+        sb.Append("I\t").Append(IndexCache._esc(it.Id)).Append("\t").Append(it.Kind).Append("\t")
+            .Append(IndexCache._esc(it.Name)).Append("\t").Append(IndexCache._esc(it.Parent)).Append("\t")
+            .Append(IndexCache._esc(it.Sig)).Append("\t").Append(it.Line.ToString()).Append("\t")
+            .Append(it.Vis).Append("\t").Append(IndexCache._esc(it.Doc)).Append("\n");
+    }
+
+    // 一行 `I …` → 条目（外部索引与本缓存同一种条目行）。
+    public static DocItem ReadItem(string line, string file, string pkg) {
+        string[] fs = line.Split("\t");
+        DocItem it = new DocItem(IndexCache._unesc(fs[1]), fs[2], IndexCache._unesc(fs[3]), IndexCache._unesc(fs[4]),
+            IndexCache._unesc(fs[5]), Convert.ToInt32(fs[6]), fs[7], IndexCache._unesc(fs[8]));
+        it.File = file;
+        it.Pkg = pkg;
+        return it;
+    }
+
+    private static string _esc(string s) {
+        return s.Replace("\\", "\\\\").Replace("\t", "\\t").Replace("\n", "\\n");
+    }
+
+    public static string Unesc(string s) { return IndexCache._unesc(s); }
+
+    private static string _unesc(string s) {
+        int slash = s.IndexOf('\\');
+        if (slash < 0 || slash + 1 == s.Length) return s;
+        var sb = new StringBuilder();
+        int start = 0;
+        while (slash >= 0 && slash + 1 < s.Length) {
+            if (slash > start) { sb.Append(s.Substring(start, slash - start)); }
+            char c = s[slash + 1];
+            if (c == 't') { sb.Append("\t"); }
+            else if (c == 'n') { sb.Append("\n"); }
+            else { sb.Append(c.ToString()); }
+            start = slash + 2;
+            slash = s.IndexOfAnyAscii("\\", start);
+        }
+        if (start < s.Length) { sb.Append(s.Substring(start)); }
+        return sb.ToString();
+    }
+}

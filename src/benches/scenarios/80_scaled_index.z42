@@ -1,0 +1,12 @@
+// tier: full
+// Expected output: 1999998000000
+namespace Bench.ScaledIndex;
+using Std.IO;
+
+long Sum(int n) {
+    long total = 0L;
+    for (int i = 0; i < n; i++) { total += (long)(i * 4); }
+    return total;
+}
+
+void Main() { Console.WriteLine(Sum(1000000).ToString()); }

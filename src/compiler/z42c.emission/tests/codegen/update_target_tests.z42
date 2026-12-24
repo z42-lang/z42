@@ -1,0 +1,25 @@
+namespace UpdateTargetTests;
+
+using Std.Harness;
+using Z42.Emission;
+using Z42.Optimization;
+
+[Test]
+void updates_emit_each_location_call_once_before_optimization() {
+    string src = "struct P { public int X; } P[] Pick(P[] a) { return a; } int Next() { return 0; }"
+        + " void Compound(P[] a) { Pick(a)[Next()].X += 5; }"
+        + " int Post(P[] a) { return Pick(a)[Next()].X++; }";
+    foreach (var name in new string[] { "Compound", "Post" }) {
+        string ir = IrDump.DumpFuncOpt(src, name, Opt.None);
+        Assert.Equal(2, ir.Split("call @Pick(").Length);
+        Assert.Equal(2, ir.Split("call @Next(").Length);
+        Assert.True(ir.IndexOf("call @Pick(") < ir.IndexOf("call @Next("));
+    }
+}
+
+[Test]
+void stable_array_and_index_locals_do_not_need_snapshots() {
+    string ir = IrDump.DumpFuncOpt("void F(int[] a, int i) { a[i] += 1; }", "F", Opt.None);
+    Assert.Contains("array_get %0[%1]", ir);
+    Assert.Contains("array_set %0[%1]", ir);
+}

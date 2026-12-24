@@ -54,3 +54,12 @@ void test_string_with_section_chars() {
     var t = TomlValue.Parse("s = \"[not a section]\"");
     Assert.Equal("[not a section]", t.Get("s").AsString());
 }
+
+[Test]
+void test_empty_and_escaped_string_boundaries() {
+    var t = TomlValue.Parse("a = \"\"\nb = ''\nc = \"\\t汉😀\\n\"\nd = '汉😀'");
+    Assert.Equal("", t.Get("a").AsString());
+    Assert.Equal("", t.Get("b").AsString());
+    Assert.Equal("\t汉😀\n", t.Get("c").AsString());
+    Assert.Equal("汉😀", t.Get("d").AsString());
+}

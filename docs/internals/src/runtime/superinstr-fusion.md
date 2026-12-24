@@ -1,6 +1,6 @@
 # 超级指令融合（super-instruction fusion）
 
-> 代码：`src/runtime/crates/z42-interp/src/`（`fusion.rs`、`runtime/mod.rs`、`exec/bytecode.rs`、`exec/fast_mem.rs`、`exec/mod.rs`）
+> 代码：`src/runtime/crates/z42-interp/src/`（`fusion.rs`、`runtime/mod.rs`、`exec/bytecode/`、`exec/fast_mem.rs`、`exec/mod.rs`）
 
 ## 问题与目标
 
@@ -12,7 +12,7 @@
 - 优化规则只依赖单条或相邻指令语义与静态 `IrType`，不绑定特定函数名或完整循环模板，对直线代码、分支和任意循环一致生效。
 - 调试器激活、从块中途异步恢复、`Z42_NO_FUSION=1` 或 `Z42_NO_TYPED_FUSION=1` 时无缝走 `execute_blocks` 通用路径。
 
-## 全函数扁平预解码字节码（`exec/bytecode.rs`）
+## 全函数扁平预解码字节码（`exec/bytecode/`）
 
 启用类型化融合（默认）时，`PreparedPlan::prepare` 将整张 `IrFunction` 一次性预解码为定宽 16 字节的
 `BcOp` 扁平序列（`Program`），执行期由 `Program::execute` 通过单层 `*pc` 指针循环分发：
@@ -25,6 +25,16 @@
 - **直落跳转消除、数组访存融合与回边融合**：非空基本块无条件前向跳转到紧邻下一块时省略跳转槽，顺序 `pc.add(1)` 直接落入下一块；当非擦除 `i32[]` 读取的临时结果仅单次使用且无副作用时，将其与紧邻的有符号整型 `Add` 融合为 `ArrayGetI32AddI64`，或与块尾死布尔 `Cmp + BrCond` 融合为 `ArrayGetI32CmpJump` / `ArrayGetI32CmpImmJump`（冷回退先执行原 `ArrayGet` 再续行次条指令，完整保留空引用、越界与异常行号语义）；块尾整型加减与回边无条件跳转融合为 `AddImmBackedge` / `SubImmBackedge` / `AddBackedge`；底测旋转循环尾部的「原地常量步进 + 死布尔整型比较 + 条件跳转」融合为单条 16 字节 `AddImmCmpJumpI64`（支持块内与任意支配块常量）。
 - **内联内存与零建帧调用快路径**：按静态 `IrType` 生成特化的 `ArrayGet{I32,I64,F64,Ref}`、`ArraySetI32`、`ArrayLen`、`FieldGet`（预判 `"Length"` / `"Count"`）、`FieldSet`、`StaticGet` 与基础数值转换 `ConvertPrim`（内联处理 `I64` 整型截断/符号扩展与 `F64` 直通，其余标签精确回退 `exec_ir_cold`）；`Call` / `VCall` 外提为非内联辅助函数以隔离主循环寄存器压力，并在无建帧快路径（`ScalarReturn`、`GuardedAppend`、`GuardedIndexGet`、字符串内建、单态字段读取器）命中时免除原子安全点冲刷。`Program` 同时按 `IrVCallSite` 持有单缓存行 4 槽 64 位无锁 `VCallLeafPic`（复用 `ScalarIntLeaf::pack_pic_word` / `decode_pic_word` 并预校验实参槽），稳态 0/1 参纯整型虚调用叶直接在 `BcOp::VCall` 内命中并本地扣减安全点，跳过 `exec_vcall_bc`、`VCallIc` 扫描与 `plan_by_fn_id`。
 - **寄存器批量安全点与精确回退**：主循环在寄存器中按最多 64 次回边/无建帧调用批量扣减安全点计数（当 `Z42_SAFEPOINT_THROTTLE=1` 时批大小自动降为 1，保持逐次轮询），向外冲刷时绝不覆盖 Core 写入的 `<= 1` 外部抢占戳记。任何类型失配、IC 未命中、写屏障触发、除零或复杂指令均通过与 `code` 平行的冷表 `locs` 定位原始 `(block_idx, instr_idx)` 回退到权威 `IrFunction` 执行，已完成写入绝不重放。
+
+### 读取、调用和返回
+
+`analysis.rs` 校验操作数，统计定义、读取和必须保留的寄存器。`prepare.rs` 识别跨指令组合，`lower.rs` 负责单条指令。非擦除 64 位整数数组读取、32 或 64 位整数字段读取与紧邻的有符号加法可合为 `ArrayGetI64Add` 或 `FieldGetAdd`。只消去定义和读取各一次、无需保留的临时槽。缓存、类型或边界检查失败时，按源位置先执行读取，成功才执行加法。
+
+没有异常表的普通调用若直接返回未固定的调用结果，可合为 `CallRet`。嵌套调用正常返回且没有引用回写时直接传递结果。其他路径仍执行安全点同步和必要的引用回写。连续的前两个或三个参数可直接从调用者前缀填入小帧。堆帧沿用分配时填好的空值，借用的寄存器区仍显式初始化全部尾槽。
+
+虚调用先查标量叶子缓存的首槽，再查其余三个主槽和三个扩展槽。每个不可变原子字同时保存类型和结果信息，满表后保留原条目。常量叶子命中后可继续处理紧邻的整数加法，先保留返回值并按原顺序轮询安全点。零参数字段读取器使用独立的单态字段缓存检查。
+
+`opcode-profile` 编译特性统计实际派发的相邻操作码。每个执行帧单独记录前一条指令，线程退出时按频次输出前 20 对到标准错误。默认构建不插入统计代码。
 
 ## 通用路径的块尾融合（`fusion.rs` / `exec/mod.rs`）
 

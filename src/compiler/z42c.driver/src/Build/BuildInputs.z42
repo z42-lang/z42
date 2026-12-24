@@ -1,0 +1,42 @@
+namespace Z42.Driver;
+
+using Z42.Syntax;
+using Z42.Project;
+using Z42.Pipeline;
+
+// ── `_build` 相位级拆分的结果载体（z42 函数只能返回一个值；PathClosureOut 同款惯例）──
+// 约定：Rc != 0 = 失败（诊断已打印，调用方透传返回）；Rc == 0 = 成功。
+public sealed class BuildSourcesOut {
+    public int Rc;
+    public ProjectManifest Pm;
+    public string[] Srcs; public string[] DispSrcs;
+    public string ProjectDir;
+}
+public sealed class DirsOut {
+    public string[] Dirs; public int N;
+}
+public sealed class LibsDomainOut {
+    public int Rc;
+    public string[] LibsDirs; public int LibsDirsN;
+    public PathClosureOut Closure;
+    public WsTier ScanTier; public SdkLibPlan SdkPlan;
+}
+public sealed class PluginSetupOut {
+    public int Rc;
+    public string[] AzPaths;   // 显式 [plugins] ∪ 携带链 ∪ 插件位 [dependencies] 分流 的编译器侧插件 zpkg；null = 一个都没有
+    public string HandlerFp;   // 插件身份指纹；"" = 无插件（自举 byte-identical 路径）
+    public string[] DepNames;  // [dependencies] 里分流成插件的条目名（**全位**，含 hook-only）；null/空 = 无。
+                               // `RuntimeDependencies.Resolve` 跳过它们（插件从插件目录解析，不在 libsDirs 里），
+                               // `_bundleSeed` 不播种它们（插件不链入产物）。
+    public int DepNamesN;
+}
+internal union PackDecision { Indexed, Packed, Rejected(int code) }
+public sealed class BuildDirsOut {
+    public string DistDir; public string EffCacheDir; public bool WriteCache;
+}
+// 只有增量编译需要传递探测结果。缓存命中和已报告的错误都直接返回退出码。
+internal union BuildProbe { Full, Incremental(IncrPrep prep), Finished(int code) }
+public sealed class ParseAllOut {
+    public CompilationUnit[] Cus;
+    public NameList[] Idents; public NameSurfaces[] Surfaces;
+}

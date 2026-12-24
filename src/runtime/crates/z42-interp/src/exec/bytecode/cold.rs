@@ -255,7 +255,8 @@ impl Program {
         let any_u64 = (add_flags & (ADD_FLAG_A_U64 | ADD_FLAG_B_U64)) != 0;
         let step = match add_numeric(va, vb, any_u64) {
             Ok(res) => {
-                frame.set(u32::from(dst), res);
+                let dst = u32::from(dst);
+                frame.set(dst, numeric_result(unsafe { env.ir.reg_types() }, dst, res));
                 StepResult::Continue
             }
             Err(ScalarError::FallbackToRuntime) => {
@@ -326,7 +327,8 @@ impl Program {
         let vb = AbiValue::from_i64(imm);
         let step = match sub_numeric(va, vb, a_u64) {
             Ok(res) => {
-                frame.set(u32::from(dst), res);
+                let dst = u32::from(dst);
+                frame.set(dst, numeric_result(unsafe { env.ir.reg_types() }, dst, res));
                 StepResult::Continue
             }
             Err(e) => unsafe {
@@ -370,7 +372,8 @@ impl Program {
         let vb = AbiValue::from_i64(1_i64 << shift);
         let step = match z42_rs::engine::scalar::div_numeric(va, vb, false) {
             Ok(res) => {
-                frame.set(u32::from(dst), res);
+                let dst = u32::from(dst);
+                frame.set(dst, numeric_result(unsafe { env.ir.reg_types() }, dst, res));
                 StepResult::Continue
             }
             Err(e) => unsafe {
@@ -585,7 +588,8 @@ impl Program {
         let vb = unsafe { *frame.native.regs.ptr.add(usize::from(b)) };
         let step = match add_numeric(va, vb, false) {
             Ok(res) => {
-                frame.set(u32::from(dst), res);
+                let dst = u32::from(dst);
+                frame.set(dst, numeric_result(unsafe { env.ir.reg_types() }, dst, res));
                 StepResult::Continue
             }
             Err(ScalarError::FallbackToRuntime) => {
@@ -668,6 +672,7 @@ impl Program {
                 return unsafe { self.finish_non_continue(env, block_idx, pc_idx, sr) };
             }
         };
+        let res = numeric_result(unsafe { env.ir.reg_types() }, u32::from(idx), res);
         frame.set(u32::from(idx), res);
         let vbound = unsafe { *frame.native.regs.ptr.add(usize::from(bound)) };
         unsafe {
@@ -686,7 +691,7 @@ impl Program {
 
     #[cold]
     #[inline(never)]
-    pub(super) unsafe fn exec_array_get_pair_cold(&self, env: &ExecEnv<'_>, pc_idx: usize) -> usize {
+    pub(super) unsafe fn exec_load_pair_cold(&self, env: &ExecEnv<'_>, pc_idx: usize) -> usize {
         let (block_u16, ii_u16) = self.locs[pc_idx];
         let block_idx = usize::from(block_u16);
         let ii = usize::from(ii_u16);

@@ -1,4 +1,4 @@
-namespace Z42.Build;
+namespace Z42.Pipeline;
 /// 编译请求；构造参数与既有调用 ABI 保持一致。Manifest 必须由宿主提供。
 [Record] public class CompileRequest(
     string   SourceDir,

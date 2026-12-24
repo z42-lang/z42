@@ -1,10 +1,10 @@
 $ z42 run --example service
 [stderr]
-[INFO [..]] completed request="42"
+[INFO [..]] completed request_id="42"
 $ z42 run --example service -- service.toml
 $ z42 run --example service -- service.toml info
 [stderr]
-[INFO [..]] completed request="42"
+[INFO [..]] completed request_id="42"
 $ z42 run --example service -- service.toml error
 $ z42 run --example service -- service.toml bad
 [stderr]

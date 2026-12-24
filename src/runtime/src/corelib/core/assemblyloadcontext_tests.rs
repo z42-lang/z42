@@ -110,3 +110,85 @@ fn unknown_ids_degrade_safely() {
     assert!(!r.assembly_is_collectible(AssemblyId(999)));
     assert!(r.assembly_types(AssemblyId(999)).is_empty());
 }
+
+#[test]
+fn unload_path_is_shortest_bounded_and_does_not_pin_the_target() {
+    use crate::{diagnostics::unload_path, object::{NativeData, Value}, vm::VmContext};
+    let ctx = VmContext::with_module(mk_module(&[]));
+    let id = ctx.loader().create_collectible_context("plugin");
+    let handle = ctx.heap().alloc_object(dummy_type_desc("Handle"), vec![], NativeData::LoadContextHandle(id));
+    let inner = ctx.heap().alloc_array(vec![Value::Null, handle]);
+    let outer = ctx.heap().alloc_array(vec![inner, handle]);
+    let pin = ctx.heap().pin_root(outer);
+    assert!(unload_path(&ctx, id, 10).is_empty());
+    assert_eq!(ctx.loader().context_diagnostics(id), "Active");
+    ctx.loader().unload_context(id);
+    assert_eq!(unload_path(&ctx, id, 1), ["Truncated"]);
+    assert_eq!(unload_path(&ctx, id, 3), ["Pinned", "Array[1]", "Handle", "Context"]);
+    ctx.heap().unpin_root(pin);
+    assert!(unload_path(&ctx, id, 10).is_empty());
+    assert!(ctx.loader().context_diagnostics(id).starts_with("Unloading"));
+    ctx.heap().collect_full();
+    assert_eq!(ctx.loader().context_diagnostics(id), "Reclaimed");
+    assert!(unload_path(&ctx, id, 10).is_empty());
+}
+
+#[test]
+fn unload_paths_follow_shared_children_from_independent_roots() {
+    use crate::{diagnostics::unload_paths, object::{NativeData, Value}, vm::VmContext};
+    let ctx = VmContext::with_module(mk_module(&[]));
+    let id = ctx.loader().create_collectible_context("shared");
+    let handle = ctx.heap().alloc_object(dummy_type_desc("Handle"), vec![], NativeData::LoadContextHandle(id));
+    let shared = ctx.heap().alloc_array(vec![handle]);
+    let left = ctx.heap().alloc_array(vec![shared]);
+    let right = ctx.heap().alloc_array(vec![Value::Null, shared]);
+    let a = ctx.heap().pin_root(left);
+    let b = ctx.heap().pin_root(right);
+    assert!(unload_paths(&ctx, id, 100, 2).is_empty());
+    ctx.loader().unload_context(id);
+    let mut paths = unload_paths(&ctx, id, 100, 2);
+    paths.sort();
+    assert_eq!(paths, [
+        "Pinned -> Array[0] -> Array[0] -> Handle -> Context",
+        "Pinned -> Array[1] -> Array[0] -> Handle -> Context",
+    ]);
+    assert_eq!(unload_paths(&ctx, id, 1, 2), ["Truncated"]);
+    assert_eq!(unload_paths(&ctx, id, 100, 1)[1], "Truncated");
+    ctx.heap().unpin_root(a);
+    assert_eq!(unload_paths(&ctx, id, 100, 2), [paths[1].clone()]);
+    ctx.heap().unpin_root(b);
+    ctx.heap().collect_full();
+    assert_eq!(ctx.loader().context_diagnostics(id), "Reclaimed");
+    assert!(unload_paths(&ctx, id, 100, 2).is_empty());
+}
+
+#[test]
+fn live_projections_have_identity_but_neither_slot_is_a_gc_root() {
+    use super::{build_assembly, build_loadcontext, STD_ASSEMBLY, STD_LOADCONTEXT};
+    let ctx = crate::vm::VmContext::with_module(mk_module(&[]));
+    ctx.loader().install_lazy_loader(None, 0);
+    ctx.loader().seed_type_lookup(&dummy_type_desc(STD_LOADCONTEXT));
+    ctx.loader().seed_type_lookup(&dummy_type_desc(STD_ASSEMBLY));
+    let aid = ctx.loader().load_reflection_fixture(mk_module(&[]));
+    let cid = ctx.loader().assembly_context(aid).unwrap();
+    let context = build_loadcontext(&ctx, cid).unwrap();
+    let root = ctx.heap().pin_root(context);
+    let assembly = build_assembly(&ctx, aid).unwrap();
+    let weak = ctx.heap().make_weak(&assembly).unwrap();
+    assert_eq!(build_assembly(&ctx, aid).unwrap(), assembly);
+    ctx.heap().collect_full();
+    assert!(ctx.heap().upgrade_weak(&weak).is_none());
+    assert_eq!(build_loadcontext(&ctx, cid).unwrap(), context);
+    assert_eq!(ctx.loader().context_diagnostics(cid), "Active");
+
+    let fresh = build_assembly(&ctx, aid).unwrap();
+    let pin = ctx.heap().pin_root(fresh);
+    ctx.loader().unload_context(cid);
+    ctx.heap().unpin_root(root);
+    ctx.heap().collect_full();
+    assert_eq!(build_assembly(&ctx, aid).unwrap(), fresh);
+    assert!(ctx.loader().context_diagnostics(cid).contains("Assembly=1"));
+    ctx.heap().unpin_root(pin);
+    ctx.heap().collect_full();
+    assert_eq!(ctx.loader().context_diagnostics(cid), "Reclaimed");
+}

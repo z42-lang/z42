@@ -40,7 +40,7 @@ namespace Z42.Pipeline;
 
 using Z42.IR;
 
-public static class CtorKnownFixup {
+internal static class CtorKnownFixup {
     // 对整包的全部 IrModule 就地置位。deps 允许为 null（单文件 / 无依赖编译）。
     public static void Apply(IrModule[] mods, int count, DependencyIndex deps) {
         if (mods == null || count <= 0) { return; }

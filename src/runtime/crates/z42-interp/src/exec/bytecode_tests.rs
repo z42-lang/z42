@@ -425,6 +425,17 @@ fn call_plans_slot_table_matches_call_sites() {
     let prog = Program::prepare(&ir, &tails).expect("valid flat program");
 
     assert_eq!(prog.call_plans.len(), 2);
+    assert!(matches!(
+        prog.code.as_ref(),
+        [
+            BcOp::Call { site: 0, .. },
+            BcOp::CallRet {
+                dst: 2,
+                site: 1,
+                ..
+            }
+        ]
+    ));
     for slot in prog.call_plans.iter() {
         assert!(slot.load(Ordering::Relaxed).is_null());
     }
@@ -1808,4 +1819,59 @@ fn erased_array_get_emits_generic_fast_op() {
     ));
 }
 
+#[test]
+fn load_add_requires_a_single_private_signed_temporary() {
+    let entry = 0u64;
+    let field = IrInsn::FieldGet {
+        dst: 3,
+        obj: 0,
+        ic_ptr: core::ptr::addr_of!(entry).cast(),
+        name_idx: 0,
+    };
+    let array = IrInsn::ArrayGet {
+        dst: 3,
+        arr: 0,
+        idx: 1,
+        erased: 0,
+    };
+    for (load, is_field) in [(array, false), (field, true)] {
+        for (ret, params, fuse) in [(2, 3, true), (3, 3, false), (2, 4, false)] {
+            let insns = [load, IrInsn::Add { dst: 2, a: 3, b: 2 }];
+            let blocks = [IrBlock {
+                insns_start: 0,
+                insns_len: 2,
+                terminator: IrTerm::RetVal { reg: ret },
+            }];
+            let types = [IrType::Ref, IrType::I32, IrType::I64, IrType::I64];
+            let names = [z42_abi::types::AbiStr::from_str("field")];
+            let mut ir = make_ir(&blocks, &insns, &types, 4, params);
+            ir.strs_ptr = names.as_ptr();
+            ir.strs_len = names.len();
+            let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
+            let program = Program::prepare(&ir, &tails).unwrap();
+            assert_eq!(
+                matches!(program.code[0], BcOp::FieldGetAdd { .. }),
+                fuse && is_field
+            );
+            assert_eq!(
+                matches!(program.code[0], BcOp::ArrayGetI64Add { .. }),
+                fuse && !is_field
+            );
+        }
+    }
+}
 
+#[test]
+fn scalar_pic_preserves_primary_hits_and_saturates_without_duplicates() {
+    let pic = VCallLeafPic::new(VCALL_ARG_NONE);
+    assert_eq!(pic.lookup(0), None);
+    for tid in 0..8u32 {
+        let word = (1u64 << 40) | u64::from(tid);
+        pic.insert(word);
+        pic.insert(word);
+    }
+    for tid in 0..7u32 {
+        assert_eq!(pic.lookup(tid), Some((1u64 << 40) | u64::from(tid)));
+    }
+    assert_eq!(pic.lookup(7), None);
+}

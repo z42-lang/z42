@@ -2,7 +2,7 @@
 //
 // 为什么：z42b 随 SDK 发布，运行环境没有 scripts/versions.toml，所以不能运行期读它；改成构建期
 // 烘进代码。放 hook 而不是 xtask，是为了「不用 xtask 也能编 z42b」——`z42 build <本 toml>`（经已装的 z42b）
-// 走 BeforeCompile 先生成再编译；Compile 相位在 BeforeCompile 之后才扫源码（Pipeline.Run），生成文件能被收进来。
+// 走 BeforeCompile 先生成再编译；Compile 相位在 BeforeCompile 之后才扫源码（BuildPipeline.Run），生成文件能被收进来。
 //
 // 无条件重生成 ⇒ 常量结构上不会与 versions.toml 漂移，无需 drift 检查；内容不变不写盘（免触发增量重编）。
 // 生成物 gitignore。新增常量 = 在 _render 里加一行。

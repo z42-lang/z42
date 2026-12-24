@@ -1,4 +1,5 @@
 namespace Std;
+using Std.Buffers;
 
 /// 内置 `int` 类型（32 位有符号整数）的包装结构体，实现 IComparable / IEquatable / INumber。
 public struct Int32 : IComparable, IEquatable, INumber {
@@ -41,4 +42,19 @@ public struct Int32 : IComparable, IEquatable, INumber {
     public static int op_Divide(int a, int b)   { return a / b; }
     /// 取模。
     public static int op_Modulo(int a, int b)   { return a % b; }
+
+    /// 将只读字符视图解析为 Int32，解析失败时抛出异常。
+    public static int ParseSpan(ReadOnlySpan<char> s) {
+        long v = 0L;
+        SequenceSlice.ParseSigned(s, Int32.MinValue, Int32.MaxValue, true, ref v);
+        return (int)v;
+    }
+
+    /// 尝试将只读字符视图解析为 Int32，成功时写入 value 并返回 true，失败时返回 false。
+    public static bool TryParseSpan(ReadOnlySpan<char> s, ref int value) {
+        long v = 0L;
+        bool ok = SequenceSlice.ParseSigned(s, Int32.MinValue, Int32.MaxValue, false, ref v);
+        value = (int)v;
+        return ok;
+    }
 }

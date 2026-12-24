@@ -178,7 +178,7 @@ public class RegexParser {
         if (this._pos == start) {
             throw new RegexException("expected digit at pos " + this._pos.ToString());
         }
-        return int.Parse(this._src.Substring(start, this._pos - start));
+        return int.Parse(this._src.AsSpan(start, this._pos - start));
     }
 
     [Suppress("style.fnLinesHard", "74 body lines；拆分见 code-organization.md")]

@@ -34,4 +34,21 @@ public class HttpResponse {
     public string BodyAsString() {
         return Utf8.GetString(this.Body);
     }
+
+    /// 从 SendStreaming 返回的 200 响应读取 text/event-stream 事件。
+    ///
+    /// 要求流式正文，非流式响应抛 InvalidOperationException。状态或媒体类型不符抛 HttpProtocolException。
+    /// 上限含义见 SseReader。调用方应在 finally 中关闭 BodyStream，包括打开读取器失败的情况。
+    public SseReader OpenEventStream(int maxLineChars = 65536, int maxEventChars = 1048576) {
+        if (this.BodyStream == null) throw new InvalidOperationException("SSE: streaming response required");
+        if (this.StatusCode != 200) throw new HttpProtocolException("SSE: expected status 200");
+        string type = this.Headers.Get("Content-Type");
+        if (type == null) throw new HttpProtocolException("SSE: missing Content-Type");
+        int semicolon = type.IndexOf(';');
+        if (semicolon >= 0) type = type.Substring(0, semicolon);
+        if (type.Trim().ToLower() != "text/event-stream") {
+            throw new HttpProtocolException("SSE: expected text/event-stream");
+        }
+        return new SseReader(this.BodyStream, maxLineChars, maxEventChars);
+    }
 }

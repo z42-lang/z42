@@ -267,3 +267,121 @@ void test_licm_hoists_pure_and_array_length_across_calls_while_gating_readonly_l
     Assert.True(body.Instrs[1] is CallInstr);
 }
 
+
+[Test]
+void test_receiver_copy_must_dominate_use_even_when_allocation_dominates() {
+    var cond = new TypedReg(0, IrType.Bool);
+    var obj = new TypedReg(1, IrType.Ref);
+    var alias = new TypedReg(2, IrType.Ref);
+    var alloc = new ObjNewInstr(obj, "Cell", "Cell.Cell", new string[0], 0, new TypedReg[0], 0);
+    var blocks = new IrBlock[] {
+        new IrBlock("entry", new IrInstr[] { alloc }, 1, new BrCondTerm(cond, "copy", "join"), true),
+        new IrBlock("copy", new IrInstr[] { new CopyInstr(alias, obj) }, 1, new BrTerm("use"), true),
+        new IrBlock("use", new IrInstr[0], 0, new BrTerm("join"), true),
+        new IrBlock("join", new IrInstr[0], 0, new RetTerm(false, null), true)
+    };
+    var f = new IrFunction("test", 1, "void", false, blocks, 4, 3, "Interp",
+        new string[] { "bool" }, 1, new int[] { IrType.Bool, IrType.Ref, IrType.Ref }, 3,
+        new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
+    var origins = new IrReceiverOrigins(f);
+    Assert.True(origins.At(2, 1, 0) == null);
+    Assert.True(origins.At(2, 1, 1) == alloc);
+    Assert.True(origins.At(2, 2, 0) == alloc);
+    Assert.True(origins.At(2, 3, 0) == null);
+    Assert.True(origins.At(1, 3, 0) == alloc);
+}
+
+[Test]
+void test_two_equal_allocations_do_not_cover_a_third_join_edge() {
+    var cond = new TypedReg(0, IrType.Bool);
+    var obj = new TypedReg(1, IrType.Ref);
+    var a = new ObjNewInstr(obj, "Cell", "Cell.Cell", new string[0], 0, new TypedReg[0], 0);
+    var b = new ObjNewInstr(obj, "Cell", "Cell.Cell", new string[0], 0, new TypedReg[0], 0);
+    var blocks = new IrBlock[] {
+        new IrBlock("entry", new IrInstr[0], 0, new BrCondTerm(cond, "choose", "join"), true),
+        new IrBlock("choose", new IrInstr[0], 0, new BrCondTerm(cond, "a", "b"), true),
+        new IrBlock("a", new IrInstr[] { a }, 1, new BrTerm("join"), true),
+        new IrBlock("b", new IrInstr[] { b }, 1, new BrTerm("join"), true),
+        new IrBlock("join", new IrInstr[0], 0, new RetTerm(false, null), true)
+    };
+    var f = new IrFunction("test", 1, "void", false, blocks, 5, 2, "Interp",
+        new string[] { "bool" }, 1, new int[] { IrType.Bool, IrType.Ref }, 2,
+        new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
+    var bypass = new IrReceiverOrigins(f);
+    Assert.True(bypass.At(1, 4, 0) == null);
+    blocks[0].Term = new BrTerm("choose");
+    var complete = new IrReceiverOrigins(f);
+    Assert.True(complete.At(1, 4, 0) != null);
+    Assert.True(complete.At(1, 1, 0) == null);
+}
+
+[Test]
+void test_licm_visits_dominating_definition_before_earlier_layout_use() {
+    var f = LoopCfgFixture.Make(5, 0);
+    f.ParamCount = 1;
+    f.MaxReg = 3;
+    var a = new TypedReg(1, IrType.I64);
+    var b = new TypedReg(2, IrType.I64);
+    f.Blocks[0].Term = new BrTerm("b1");
+    f.Blocks[1].Term = new BrCondTerm(new TypedReg(0, IrType.Bool), "b3", "b4");
+    f.Blocks[3] = new IrBlock("b3", new IrInstr[] { new ConstI64Instr(a, "5") }, 1, new BrTerm("b2"), true);
+    f.Blocks[2] = new IrBlock("b2", new IrInstr[] { new AddInstr(b, a, a) }, 1, new BrTerm("b1"), true);
+    IrLicm.Run(f, Opt.Licm, null);
+    Assert.Equal(2, f.Blocks[0].InstrCount);
+    Assert.True(f.Blocks[0].Instrs[0] is ConstI64Instr);
+    Assert.True(f.Blocks[0].Instrs[1] is AddInstr);
+    Assert.Equal(0, f.Blocks[2].InstrCount);
+}
+
+IrFunction _scaledLoop(string limit, bool observe) {
+    var f = LoopCfgFixture.Make(4, 0);
+    f.ParamCount = 1;
+    f.MaxReg = 8;
+    var sum = new TypedReg(0, IrType.I32);
+    var index = new TypedReg(1, IrType.I32);
+    var end = new TypedReg(2, IrType.I32);
+    var scale = new TypedReg(3, IrType.I32);
+    var step = new TypedReg(4, IrType.I32);
+    var cond = new TypedReg(5, IrType.Bool);
+    var tmp = new TypedReg(6, IrType.I32);
+    f.Blocks[0] = new IrBlock("b0", new IrInstr[] {
+        new ConstI64Instr(index, "0"), new ConstI64Instr(end, limit),
+        new ConstI64Instr(scale, "4"), new ConstI64Instr(step, "1")
+    }, 4, new BrTerm("b1"), true);
+    f.Blocks[1] = new IrBlock("b1", new IrInstr[] { new LtInstr(cond, index, end) },
+        1, new BrCondTerm(cond, "b2", "b3"), true);
+    f.Blocks[2] = new IrBlock("b2", new IrInstr[] {
+        new MulInstr(tmp, index, scale), new AddInstr(sum, sum, tmp), new AddInstr(index, index, step)
+    }, 3, new BrTerm("b1"), true);
+    f.Blocks[3].Term = new RetTerm(true, observe ? index : sum);
+    IrLicm.Run(f, Opt.Licm, null);
+    return f;
+}
+
+[Test]
+void test_scaled_counter_includes_final_update_and_preserves_observable_index() {
+    var f = _scaledLoop("536870911", false);
+    Assert.Equal(2, f.Blocks[2].InstrCount);
+    Assert.Equal("2147483644", (f.Blocks[0].Instrs[1] as ConstI64Instr).Text);
+    Assert.Equal("4", (f.Blocks[0].Instrs[3] as ConstI64Instr).Text);
+    Assert.Equal(1, (f.Blocks[2].Instrs[0] as AddInstr).B.Id);
+    Assert.True(_scaledLoop("536870912", false).Blocks[2].Instrs[0] is MulInstr);
+    Assert.True(_scaledLoop("8", true).Blocks[2].Instrs[0] is MulInstr);
+}
+
+[Test]
+void test_checked_pipeline_accepts_non_ssa_and_rejects_malformed_blocks() {
+    var f = _scaledLoop("4", true);
+    var m = new IrModule("checked", new string[0], 0, new IrClassDesc[0], 0, new IrFunction[] { f }, 1);
+    Assert.True(IrVerifier.Validate(f));
+    IrOptPipeline.RunChecked(m, Opt.All);
+    Assert.True(IrVerifier.Validate(f));
+    var entry = f.Blocks[0];
+    entry.Term = new BrTerm("missing");
+    Assert.False(IrVerifier.Validate(f));
+    entry.Term = new RetTerm(true, new TypedReg(f.MaxReg + 1, IrType.I32));
+    Assert.False(IrVerifier.Validate(f));
+    entry.Term = new RetTerm(false, null);
+    entry.InstrCount = entry.Instrs.Length + 1;
+    Assert.False(IrVerifier.Validate(f));
+}

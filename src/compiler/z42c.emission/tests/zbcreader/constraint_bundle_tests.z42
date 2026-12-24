@@ -10,10 +10,11 @@
 //
 // 判据设计：把**约束 bundle 之后**的字段（类级 Interfaces）也填上并断言。少吃/多吃任何
 // 一个字节都会让后续字段读歪 → 用例变红。只断言 bundle 自身是抓不到错位的。
-namespace Z42cIrConstraintBundleTests;
+namespace Z42cEmissionConstraintBundleTests;
 
+using Z42.Package;
 using Z42.IR;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 using Z42.Emission;
 using Std.Harness;
 

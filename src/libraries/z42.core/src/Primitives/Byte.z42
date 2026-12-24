@@ -1,4 +1,5 @@
 namespace Std;
+using Std.Buffers;
 
 /// 内置 `byte` 类型（8 位无符号整数）的包装结构体，实现 IComparable / IEquatable / INumber。
 public struct Byte : IComparable, IEquatable, INumber {
@@ -40,4 +41,19 @@ public struct Byte : IComparable, IEquatable, INumber {
     public static byte op_Divide(byte a, byte b)   { return (byte)(a / b); }
     /// 取模。
     public static byte op_Modulo(byte a, byte b)   { return (byte)(a % b); }
+
+    /// 将只读字符视图解析为 Byte，解析失败时抛出异常。
+    public static byte ParseSpan(ReadOnlySpan<char> s) {
+        long v = 0L;
+        SequenceSlice.ParseSigned(s, Byte.MinValue, Byte.MaxValue, true, ref v);
+        return (byte)v;
+    }
+
+    /// 尝试将只读字符视图解析为 Byte，成功时写入 value 并返回 true，失败时返回 false。
+    public static bool TryParseSpan(ReadOnlySpan<char> s, ref byte value) {
+        long v = 0L;
+        bool ok = SequenceSlice.ParseSigned(s, Byte.MinValue, Byte.MaxValue, false, ref v);
+        value = (byte)v;
+        return ok;
+    }
 }

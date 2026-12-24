@@ -26,18 +26,10 @@ public static class DepRef {
         return ns + "#" + pkg + "#" + DepRef.SymKey(sym);
     }
 
-    // 运行期与编译期共用的符号键：去掉泛型实参（`<…>`）与重载 / arity 后缀（`$…`）。
-    // 运行期 `LazyLoader` 对查找名做同样的归一（见 runtime `symbol_key`）。
-    // 每次依赖记录都走这里（热路径）：一次 `ToCharArray` 单遍扫，不用两次 `IndexOf(string)`（各自物化一遍）。
+    // 取最早的泛型或重载标记。返回的是 Unicode 标量下标，可直接交给 Substring。
     public static string SymKey(string name) {
-        char[] cs = name.ToCharArray();
-        int i = 0;
-        while (i < cs.Length) {
-            char c = cs[i];
-            if (c == '<' || c == '$') { return name.Substring(0, i); }
-            i = i + 1;
-        }
-        return name;
+        int cut = name.IndexOfAnyAscii("<$");
+        return cut < 0 ? name : name.Substring(0, cut);
     }
 
     public static string NsOf(string entry) {

@@ -20,7 +20,21 @@ int Compute(int a, bool fail) {
     }
 }
 
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Branch(int n, bool left) {
+    if (left) {
+        return ((((((n + 1) * 2 + 3) * 4 + 5) * 6 + 7) * 8 + 9) * 10 + 11) * 12;
+    }
+    return ((((((n - 1) * 2 - 3) * 4 - 5) * 6 - 7) * 8 - 9) * 10 - 11) * 12;
+}
+
 void Main() {
+    for (int n = -8; n <= 8; n++) {
+        int expected = n;
+        for (int i = 1; i <= 11; i += 2) { expected = (expected + i) * (i + 1); }
+        Assert.Equal(expected, Branch(n, true));
+        Assert.Equal(-expected, Branch(-n, false));
+    }
     Assert.Equal(19, Compute(3, false));
     Assert.Equal(25, Compute(3, true));
 }

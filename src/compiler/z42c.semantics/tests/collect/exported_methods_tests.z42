@@ -1,0 +1,31 @@
+namespace Z42cSemanticsCollectTests;
+
+using Std.Harness;
+using Z42.Semantics;
+
+[Test]
+void test_source_exports_replace_ancestor_slots_before_appending_static_methods() {
+    string src = "class Parent { public virtual void Open() {} public virtual void Keep() {}"
+               + " public static void Factory() {} }"
+               + " class Child : Parent { public static void Create() {} public void Extra() {}"
+               + " public override void Open() {} public override string ToString() { return \"child\"; } }"
+               + " struct Value { public void Read() {} }";
+    var exports = FrontEnd.ExtractExports(src, "methods.z42", "");
+    Assert.Equal(3, exports.ClassCount);
+    var parent = exports.Classes[0];
+    var child = exports.Classes[1];
+    Assert.True(parent.Methods[0].IsVirtual);
+    Assert.True(parent.Methods[4].IsVirtual);
+    Assert.Equal(8, child.MethodCount);
+    Assert.Equal("ToString", child.Methods[0].Name);
+    Assert.False(child.Methods[0].IsVirtual);
+    Assert.Equal("Open", child.Methods[4].Name);
+    Assert.False(child.Methods[4].IsVirtual);
+    Assert.Equal("Keep", child.Methods[5].Name);
+    Assert.True(child.Methods[5].IsVirtual);
+    Assert.Equal("Extra", child.Methods[6].Name);
+    Assert.Equal("Create$0", child.Methods[7].Name);
+    Assert.True(child.Methods[7].IsStatic);
+    Assert.Equal(1, exports.Classes[2].MethodCount);
+    Assert.Equal("Read", exports.Classes[2].Methods[0].Name);
+}

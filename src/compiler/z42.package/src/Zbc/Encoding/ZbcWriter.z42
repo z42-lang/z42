@@ -1,0 +1,44 @@
+// Encode an IR module in wire order. String pool insertion order also determines byte identity.
+namespace Z42.Zbc;
+
+using Z42.IR;
+using Z42.Package;
+
+
+public static partial class ZbcWriter {
+    // 顶层：IrModule → 完整 .zbc 字节缓冲。
+    public static ByteWriter Write(IrModule irm) {
+        var pool = new ZbcStringPool();
+        int[] strRemap = new int[irm.StringCount];   // z42c 1-based 池 idx → 最终 STRS idx
+        ZbcWriter.InternPoolStrings(irm, pool, strRemap);
+        var alloc = TokenAllocator.FromModule(irm);
+
+        var nspc = ZbcWriter._buildNspc(irm.Name);
+        var strs = ZbcWriter.BuildStrs(pool);
+        var type = ZbcWriter.BuildType(irm.Classes, irm.ClassCount, pool);
+        var sigs = ZbcWriter.BuildSigs(irm.Functions, irm.FuncCount, pool);
+        var func = ZbcWriter.BuildFunc(irm.Functions, irm.FuncCount, pool, strRemap, alloc);
+        var regt = ZbcWriter.BuildRegt(irm.Functions, irm.FuncCount);
+
+        // DBUG（add-z42c-source-spans）：任一函数有行表/局部表 → flags.HasDebug + 追加 DBUG 段。
+        bool hasDebug = ZbcWriter.HasDebug(irm);
+        int secCount = 6;
+        if (hasDebug) { secCount = secCount + 1; }
+        string[]     tags   = new string[secCount];
+        ByteWriter[] datas  = new ByteWriter[secCount];
+        tags[0] = "NSPC"; datas[0] = nspc;
+        tags[1] = "STRS"; datas[1] = strs;
+        tags[2] = "TYPE"; datas[2] = type;
+        tags[3] = "SIGS"; datas[3] = sigs;
+        tags[4] = "FUNC"; datas[4] = func;
+        tags[5] = "REGT"; datas[5] = regt;
+        int next = 6;
+        if (hasDebug) { tags[next] = "DBUG"; datas[next] = ZbcWriter.BuildDbug(irm.Functions, irm.FuncCount, pool); next = next + 1; }
+        int flags = 0;
+        if (hasDebug) { flags = 2; }   // ZbcFlags.HasDebug
+        return ZbcWriter._assemble(tags, datas, secCount, flags);
+    }
+
+    // golden-hex 断言便捷封装。
+    public static string WriteHex(IrModule irm) { return ZbcWriter.Write(irm).ToHex(); }
+}

@@ -6,6 +6,25 @@ union Other { Empty, Item(int) }
 union Choice<T> { Empty, Item(T) }
 union Wide { Empty, Pair(long, long), Text(string) }
 
+class SegmentStore {
+    private List<Wide> _parts = new List<Wide>();
+    internal Dictionary<int, Flag> Flags = new Dictionary<int, Flag>();
+    private static List<List<Wide>> _saved = new List<List<Wide>>();
+
+    public void Check() {
+        this._parts.Add(Wide.Text("part" + this._parts.Count.ToString()));
+        this.Flags[2] = Flag.Item(23);
+        SegmentStore._saved.Add(this._parts);
+        var snapshot = this._parts.ToArray();
+        this._parts[0] = Wide.Pair(7L, 9L);
+        GC.Collect();
+        Assert.True(snapshot[0] is Wide.Text("part0"));
+        Assert.True(SegmentStore._saved[0][0] is Wide.Pair(7L, 9L));
+        Assert.True(this.Flags[2] is Flag.Item(23));
+        SegmentStore._saved.Clear();
+    }
+}
+
 void Boxes() {
     object tiny = Small.Item((byte)7);
     Assert.True((Small)tiny is Small.Item(7));
@@ -146,6 +165,7 @@ void DictionarySnapshots() {
 }
 
 void Main() {
+    new SegmentStore().Check();
     DictionarySnapshots();
     DirectSnapshots();
     Snapshots();

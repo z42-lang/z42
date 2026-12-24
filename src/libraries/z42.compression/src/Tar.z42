@@ -350,7 +350,7 @@ public static class Tar {
             string rest = text.Substring(pos);
             int sp = rest.IndexOf(" ");
             if (sp <= 0) { break; }
-            int len = int.Parse(rest.Substring(0, sp));
+            int len = int.Parse(rest.AsSpan(0, sp));
             if (len <= sp + 1 || len > rest.Length) { break; }
             string rec = rest.Substring(sp + 1, len - sp - 2);   // 去掉 "LEN " 与末尾 "\n"
             int eq = rec.IndexOf("=");

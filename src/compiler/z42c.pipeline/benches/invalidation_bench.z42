@@ -3,16 +3,16 @@ using Z42.Pipeline;
 using Std.IO;
 using Std.Harness;
 
-NameListZ one(string value) {
-    string[] a = new string[1]; a[0] = value; return new NameListZ(a, 1);
+NameList one(string value) {
+    string[] a = new string[1]; a[0] = value; return new NameList(a, 1);
 }
 
 // topology: reverse-chain forces propagation against file order; sparse stops after one file.
 int exercise(int n, bool chain, int repeats) {
     string[] paths = new string[n];
-    NameListZ[] tokens = new NameListZ[n];
-    NameListZ[] surface = new NameListZ[n];
-    NameListZ[] names = new NameListZ[n];
+    NameList[] tokens = new NameList[n];
+    NameList[] surface = new NameList[n];
+    NameList[] names = new NameList[n];
     int i = 0;
     while (i < n) {
         paths[i] = "file" + i.ToString();

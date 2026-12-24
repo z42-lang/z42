@@ -1,6 +1,6 @@
 # 跨包符号导入
 
-> 代码：`src/compiler/z42c.pipeline/src/Dependency/DepScan.z42`、`src/compiler/z42.package/src/TsigReconcile.z42`、`src/compiler/z42c.symbols/src/Imports/ImportedSymbolLoader.z42`
+> 代码：`src/compiler/z42c.pipeline/src/Dependency/DepScan.z42`、`src/compiler/z42.package/src/Reconciliation/TsigReconcile.z42`、`src/compiler/z42c.symbols/src/Imports/ImportedSymbolLoader.z42`
 
 ## 依赖扫描和元数据重建
 
@@ -8,7 +8,9 @@
 
 - `DependencyIndex` 将调用键映射到候选定义，供跨包绑定与发射查找。
 - 命名空间和包文件名的对应表为归属不明的引用提供候选集合。
-- `ExportedModuleZ` 保存包的类型、函数及跨包 `impl` 签名，并与来源包名并行传递。它是内存中的模型，由 `TsigReconcile` 根据 `TYPE`、`SIGS` 和可选的 `IMPL` 重建。
+- `ExportedModule` 保存包的类型、函数及跨包 `impl` 签名，并与来源包名并行传递。它是内存中的模型，由 `TsigReconcile` 根据 `TYPE`、`SIGS` 和可选的 `IMPL` 重建。
+
+`ClassExtractor` 从源码导出方法，`TsigReconcile` 从包中重建方法，两者共用 `ExportedMethodTable`。类按 `ObjectMethods.Four()` 的顺序登记隐式方法，结构体跳过这一步。随后从最远祖先到当前类型，按含重载后缀的完整注册键合并实例方法。覆盖保留原位置，新方法追加到末尾。最后追加本类的静态方法，同名实例方法仍保留。读包时还要清除覆盖方法、抽象方法和静态方法的 `IsVirtual` 标记。
 
 packed 主包的 `TYPE` 在 `MODS` 内，indexed 主包的 `TYPE` 来自 `FILE` 指向的独立 zbc。跨包父类型查找通过重建世界进行，读取和重建的缓存边界见[工程模型](project-model.md#跨成员依赖扫描-memo)。
 
@@ -41,3 +43,10 @@ packed 主包的 `TYPE` 在 `MODS` 内，indexed 主包的 `TYPE` 来自 `FILE` 
 `ZpkgDeps.Build` 从各编译单元的依赖引用收集包名、命名空间与被引用的符号键。类型检查记录源码中的外部符号，绑定树的 `DepUseCollector` 补齐通过推断得到接收者类型的调用。已知归属时只登记定义包，未知时记录扫描中该命名空间的全部提供包。`Z42C_TRACE_DEPS=1` 会报告归属不明的条目。
 
 跨包 `impl` 成功加入方法或接口关系时，导入阶段记录提供包，确保运行时可找到方法体。普通 `using` 和未使用的清单依赖都不会生成条目。测试和基准目标还记录父包。字段编码见 [zpkg DEPS](../formats/zpkg.md#deps--依赖表)，运行时如何使用这些数据见[依赖懒加载](../runtime/lazy-loader.md)。
+
+绑定完成后，`DepUseCollector` 按 `SemanticModel.Bodies` 的占用槽读取方法体，再处理静态字段初始化器。
+遍历期间方法表保持只读，因此可以直接读值数组，省去键快照和逐键查找。`--dump-bound` 也按原有的槽顺序读取方法体，逐行生成文本后一次拼接。
+
+每个编译单元的依赖按两个来源合并。绑定期的 `NsUseRecorder` 保留首次引用顺序，依赖较多时建立查重索引。
+`DepUseCollector` 对补充依赖去重并按编码字符串排序。合并时跳过绑定期已记录的条目，只把新增项附在末尾。
+这样既保留绑定期顺序，也避免哈希表的遍历顺序影响产物。合并过程不会改写绑定期记录。

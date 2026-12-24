@@ -1,0 +1,45 @@
+// requires-caps: entropy
+namespace Z42MultipartBench;
+
+using Std.Harness;
+using Std.IO;
+using Std.Net.Http;
+
+Stream openBody(MultipartFormData form) {
+    var req = new HttpRequest(HttpMethod.Post, "http://localhost/upload").SetMultipartForm(form);
+    var body = req.BodyStream;
+    if (body == null) throw new InvalidOperationException("missing multipart body");
+    return body;
+}
+
+long drain(Stream body, byte[] buffer) {
+    long total = 0L;
+    while (true) {
+        int n = body.Read(buffer, 0, buffer.Length);
+        if (n == 0) return total;
+        total += (long)n;
+    }
+}
+
+[Benchmark]
+void multipart_fields_32(Bencher b) {
+    byte[] buffer = new byte[4096];
+    b.iter(() => {
+        var form = new MultipartFormData();
+        for (int i = 0; i < 32; i++) form.AddField("name", "你好 multipart value");
+        var body = openBody(form);
+        Assert.Equal(body.Length(), drain(body, buffer));
+    });
+}
+
+[Benchmark]
+void multipart_replay_64k_in_128_byte_reads(Bencher b) {
+    var form = new MultipartFormData();
+    form.AddFile("file", "payload.bin", new MemoryStream(new byte[65536]));
+    var body = openBody(form);
+    byte[] buffer = new byte[128];
+    b.iter(() => {
+        body.Seek(0L, SeekOrigin.Begin);
+        Assert.Equal(body.Length(), drain(body, buffer));
+    });
+}

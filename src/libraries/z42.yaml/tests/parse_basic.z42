@@ -117,3 +117,21 @@ void test_document_start_marker_ignored() {
     YamlValue v = YamlValue.Parse(yaml);
     Assert.Equal("charlie", v.Get("name").AsString());
 }
+
+[Test]
+void test_plain_scalar_boundaries_and_prefixes() {
+    var doc = YamlValue.Parse("name: 雪😀#山  # comment\r\n"
+        + "values: [雪😀 , -42, 1.5, True, null, FALSEhood, 0x10, 0o10]\r\n"
+        + "tail: 123abc\t # still text\r\n");
+    Assert.Equal("雪😀#山", doc.Get("name").AsString());
+    var values = doc.Get("values");
+    Assert.Equal("雪😀", values.At(0).AsString());
+    Assert.Equal(-42L, values.At(1).AsInt());
+    Assert.True(values.At(2).AsFloat() == 1.5);
+    Assert.True(values.At(3).AsBool());
+    Assert.True(values.At(4).IsNull());
+    Assert.Equal("FALSEhood", values.At(5).AsString());
+    Assert.Equal(16L, values.At(6).AsInt());
+    Assert.Equal(8L, values.At(7).AsInt());
+    Assert.Equal("123abc", doc.Get("tail").AsString());
+}

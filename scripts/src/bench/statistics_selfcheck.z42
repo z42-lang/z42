@@ -42,6 +42,7 @@ int _abSelfTest() {
     fails = fails + _abExpect("resample-too-few-rounds", h, "no-data", false);
     if (h.HasCi) { Console.WriteLine("  FAIL resample-too-few-rounds: expected HasCi=false"); fails = fails + 1; }
 
+    fails = fails + _abOutcomeSelfTest(a, g);
     fails = fails + _abPauseSelfTest();   // pause gate
     fails = fails + _abOrderSelfTest();
 
@@ -77,5 +78,21 @@ int _abExpect(string label, AbVerdict v, string wantVerdict, bool wantRegr) {
     Console.WriteLine("  FAIL " + label + ": got verdict=" + v.Verdict
         + " regr=" + (v.IsRegression ? "true" : "false")
         + " want verdict=" + wantVerdict + " regr=" + (wantRegr ? "true" : "false"));
+    return 1;
+}
+
+int _abOutcomeSelfTest(AbVerdict single, AbVerdict rescued) {
+    AbRound first = new AbRound();
+    first.BaseMean = 1.0; first.PrMean = 1.6;
+    var a = _abMeasured("demo", "jit", first, single, "1.6");
+    var b = _abMeasured("demo", "jit", first, rescued, "1.6,1.05,1.1");
+    if (a is AbOutcome.Measured(red, retry, json) && red && !retry
+        && b is AbOutcome.Measured(stillRed, retried, after) && !stillRed && retried
+        && JsonValue.Parse(json).Get("rounds").AsDouble() == 1.0
+        && JsonValue.Parse(after).Get("rounds").AsDouble() == 3.0) {
+        Console.WriteLine("  ok A/B single regression and resampled overlap");
+        return 0;
+    }
+    Console.WriteLine("  FAIL A/B result flags or round count");
     return 1;
 }

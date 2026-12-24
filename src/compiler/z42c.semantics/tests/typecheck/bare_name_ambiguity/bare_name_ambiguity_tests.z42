@@ -20,12 +20,12 @@ using Std.Harness;
 
 // 包级（多 CU）编译 → 汇总全部文件的诊断消息。deps/imported 传 null = 无跨包依赖。
 string[] ambPkgDiags(string[] srcs, string[] files) {
-    CompiledModuleZ[] cms = IrDump.BuildPackage(srcs, files, srcs.Length, null, null, false);
+    CompiledModule[] cms = IrDump.BuildPackage(srcs, files, srcs.Length, null, null, false);
     string[] all = new string[16];
     int n = 0;
     int i = 0;
     while (i < cms.Length) {
-        CompiledModuleZ cm = cms[i];
+        CompiledModule cm = cms[i];
         int j = 0;
         while (j < cm.DiagCount) {
             if (n == all.Length) {

@@ -1,0 +1,18 @@
+using Std.IO;
+using Std.Text;
+
+void Main() {
+    string accent = ((char)0x0301).ToString();
+    string title = "Cafe" + accent + "👩🏽‍💻照片";
+    string normalized = Unicode.NormalizeNfc(title);
+    if (normalized.StartsWith("Café")) Console.WriteLine("匹配 Café");
+    var preview = new StringBuilder();
+    int count = 0;
+    foreach (string part in Unicode.Graphemes(normalized)) {
+        preview.Append(part);
+        count++;
+        if (count == 5) break;
+    }
+    Console.WriteLine(preview.ToString());
+    Console.WriteLine(Unicode.NormalizeNfd("é").Length);
+}

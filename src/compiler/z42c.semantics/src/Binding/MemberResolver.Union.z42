@@ -122,10 +122,7 @@ public sealed partial class MemberResolver {
             }
             args = this._tc.BoxArgs(args, count, parameters, env.Symbols);
         }
-        var value = new BoundCall("union", false, null, ownerType.Name(), branch.Name, args, count, ownerType, span);
-        value.UnionCase = branch;
-        value.UnionArgumentOrder = order;
-        return value;
+        return BoundCall.UnionValue(ownerType, branch, args, count, order, span);
     }
 
     private void _unionArgumentOrder(CallExpr call, MethodSymbol parameters, TypeEnv env, int[] order) {

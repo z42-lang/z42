@@ -1,0 +1,71 @@
+interface IReader { int Read(); }
+class Base { public int Value; }
+class Reader : Base, IReader {
+    public Reader(int x) { this.Value = x; }
+    public int Read() { return this.Value; }
+}
+class Pair {
+    public int X;
+    public int Y;
+    public Pair(int x, int y) { this.X = x; this.Y = y; }
+}
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Choose(int n) {
+    IReader r;
+    if (n == 0) { r = new Reader(8); }
+    else if (n == 1) { r = new Reader(12); }
+    else { r = new Reader(21); }
+    return r.Read();
+}
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Branch(int n) {
+    Pair p = new Pair(n, n + 1);
+    if (n < 0) { return p.X; }
+    return p.Y;
+}
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Update(int n) {
+    Pair p = new Pair(n, n);
+    p.X = n;
+    int y = n + 1;
+    p.X = y;
+    int z = y + 3;
+    return p.X + z;
+}
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int ArrayUpdate(int n) {
+    int[] data = [n, 0];
+    data[1] = n + 1;
+    int first = data[1];
+    data[1] = n + 2;
+    return data[0] + first + data[1];
+}
+
+void Main() {
+    Assert.Equal(8, Choose(0));
+    Assert.Equal(12, Choose(1));
+    Assert.Equal(21, Choose(2));
+    Assert.Equal(-4, Branch(-4));
+    Assert.Equal(5, Branch(4));
+    Assert.Equal(13, Update(4));
+    Assert.Equal(15, ArrayUpdate(4));
+    int i = 0;
+    Assert.Equal(1, First(i++, i++));
+    Assert.Equal(2, i);
+    bool caught = false;
+    try {
+        int[] values = [1, 2];
+        values[2] = 4;
+    } catch (IndexOutOfRangeException e) { caught = true; }
+    Assert.True(caught);
+}
+
+int First(int a, int b) { return Second(b, a); }
+int Second(int a, int b) { return Third(b, a); }
+int Third(int a, int b) { return Diff(b, a); }
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Diff(int a, int b) { return a - b; }

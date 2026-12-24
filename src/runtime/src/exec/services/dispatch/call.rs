@@ -39,6 +39,14 @@ pub(super) unsafe extern "C" fn bind_callee(
         return ComponentStatus::INVALID_ARGUMENT;
     };
     let name_str = unsafe { abi_str(name) }.unwrap_or("<invalid>");
+    // The caller cannot prepare a local plan or cache a foreign row number.
+    let Ok(imported) = module.private_call(name_str) else { return ComponentStatus::INVALID_ARGUMENT };
+    if let Some((call, _)) = imported {
+        let callee = call.function();
+        *out_func = (callee as *const Function).cast();
+        *out_fn_id = UNRESOLVED;
+        return ComponentStatus::UNAVAILABLE;
+    }
     let site = unsafe { ic_ptr.cast::<AtomicU32>().as_ref() };
     let mut holder: Option<std::sync::Arc<Function>> = None;
     match crate::exec::ops::call::bind_callee(ctx, module, name_str, argc, site, &mut holder) {
@@ -55,6 +63,10 @@ pub(super) unsafe extern "C" fn bind_callee(
 }
 
 pub(super) fn check_barriers_impl(ctx: &VmContext, module: &Module, callee: &Function) -> Option<Value> {
+    if module.private.is_some() {
+        let owner = crate::metadata::declaration_owner_name(&callee.name)?;
+        return ctx.initialization().ensure_private_init(module, owner).err();
+    }
     if let Err(msg) = ctx.initialization().ensure_module_inits(Some(&callee.name)) {
         return Some(crate::exec::make_type_init_exception(ctx, module, &msg));
     }
@@ -82,6 +94,15 @@ pub(super) unsafe extern "C" fn run_call_barriers(
     let Some(callee) = (unsafe { func.cast::<Function>().as_ref() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
+    // Private barriers must not depend on the host registry's pending count,
+    // or publish host readiness while a private initializer is re-entering.
+    if module.private.is_some() {
+        if let Some(exc) = check_barriers_impl(ctx, module, callee) {
+            ctx.exec().set_exception(exc);
+            return ComponentStatus::THROWN;
+        }
+        return ComponentStatus::OK;
+    }
     if check_ambiguity != 0 {
         if let Some(exc) =
             crate::exec::symbol_resolution::ambiguous_function_exception(ctx, module, &callee.name)

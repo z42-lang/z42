@@ -1,0 +1,226 @@
+namespace Z42.Pipeline;
+
+using Z42.Core;       // DiagnosticBag / Diagnostic / DiagnosticSeverity（analyzer 诊断合入）
+using Z42.Syntax;
+using Z42.Symbols;
+using Z42.Generators;   // CompileInputs 的测试注入面（Generator / ModuleGenerator）
+using Z42.Analyzers;   // CompileInputs.Lints（LintConfig）
+using Z42.IR;
+using Z42.Package;
+using Z42.Emission;
+
+// Request-local wall times. The package stage includes parallel CU work, never a sum of worker times.
+// Assignment to CompileInputs.Report opts in without making observations part of the product or cache.
+public sealed class CompileStageReport {
+    // Host-only preparation. Direct PackageCompile callers supply pre-parsed units.
+    public long PreparationNs;
+    public bool Incremental;
+    public int ProbeMisses;
+    public int Invalidated;
+    public int RestoreMisses;
+    // Dependency subphases partition DependenciesNs; do not add them to the total.
+    public long DependenciesNs;
+    public long WorkspaceMembersNs;
+    public long DependencyScanNs;
+    public long ImportPlanNs;
+    public long SymbolImportNs;
+    // Only BuildSession publishes files after package assembly.
+    public long PackNs;
+    public long ProductWriteNs;
+    public long CacheSaveNs;
+    public bool ProductWritten;
+    public bool CacheSaveStarted;
+    public long FrontLineNs;
+    public long PackageNs;
+    public long DiagnosticsNs;
+    public long AssemblyNs;
+    public bool AssemblyStarted;
+    public int SourceCount;
+    public int UnitCount;
+    public int CachedInputs;
+    public int ReusedIr;
+    public bool Regenerated;
+    private long _last;
+
+    internal void Begin() {
+        this.ImportPlanNs = 0L;
+        this.SymbolImportNs = 0L;
+        this.PackNs = 0L;
+        this.ProductWriteNs = 0L;
+        this.CacheSaveNs = 0L;
+        this.ProductWritten = false;
+        this.CacheSaveStarted = false;
+        this.AssemblyStarted = false;
+        this.AssemblyNs = 0L;
+        this._last = Clock.MonoNanos();
+    }
+
+    internal long Lap() {
+        long now = Clock.MonoNanos();
+        long delta = now - this._last;
+        this._last = now;
+        return delta;
+    }
+
+    internal void Units(CompileInputs inp, FrontLineResult fl, IrModule[] selected) {
+        this.SourceCount = inp.SrcCount;
+        this.UnitCount = fl.Count;
+        this.Regenerated = fl.Regenerated;
+        this.CachedInputs = 0;
+        if (inp.CachedMods != null) {
+            for (int i = 0; i < inp.SrcCount; i = i + 1) {
+                if (inp.CachedMods[i] != null) { this.CachedInputs = this.CachedInputs + 1; }
+            }
+        }
+        this.ReusedIr = selected == null ? 0 : this.CachedInputs;
+    }
+}
+
+// cached 文件的 UsedDepNs 回填元数据（driver 增量 meta → 本核心；typecheck 本轮跳过时从 meta 补）。
+// 由共享 IncrementalMetadata 投影缓存观测，不把缓存落盘类型耦合进编译核心。
+public sealed class CachedNsMeta {
+    public string[] UsedDepNs; public int UsedDepNsCount;
+    // warnings-survive-cache：同理由的第二格——cached CU 的 per-CU typecheck 诊断也是本轮跳过的
+    // 产物，必须从 meta 回填，否则**警告只在冷构建那一次可见**。
+    public string[] Diags;     public int DiagCount;
+    // using-csharp-rules 2.9：第三格 —— 本文件用到的**全部** ns（含同包跨 ns；`UsedDepNs` 只有依赖包那一半）。
+    // E0436（`_enforceFileScope`）判据是两者之并；此前 cached 文件只剩 `UsedDepNs` ⇒ 另一个文件删掉
+    // `global using` 时，cached 文件的同包跨 ns 引用不报 E0436。driver 侧写入 / 读出晚一个 nightly 接（分阶段引入）。
+    public string[] UsedNs;
+    public CachedNsMeta(string[] usedDepNs, int count) {
+        this.UsedDepNs = usedDepNs; this.UsedDepNsCount = count;
+        this.Diags = new string[0]; this.DiagCount = 0;
+        this.UsedNs = new string[0];
+    }
+}
+
+// 一个 CU 的 per-CU typecheck 诊断快照（warnings-survive-cache）。
+// 用包装类而非 `string[][]` —— **z42 不原生支持锯齿数组**（`z42.cli/ArgParser.z42` 里
+// `_MutexGroup` 是同一个办法、同一个理由）。
+public sealed class CuDiagSnapshot {
+    internal string ContextKey = "";
+    public string[] Msgs; public int Count;
+    public CuDiagSnapshot(string[] msgs, int count) {
+        this.Msgs = msgs; this.Count = count;
+    }
+}
+
+// 编译核心输入（纯数据；调用方备齐内存源 + 已 parse 的 CU + 依赖目录 + manifest 派生标量）。
+public sealed class CompileInputs {
+    public CompileStageReport Report;
+    public string[] Texts; public string[] Files; public string[] SrcHashes; public int SrcCount;
+    public string SourceRoot;
+    public CompilationUnit[] Cus;          // 已 parse 的当前源码 AST（缓存复用只跳过 typecheck/codegen）
+    public IrModule[] CachedMods;          // 增量 cached IrModule（null = 全量）
+    public IncrFilePlan FilePlan;
+    public CachedNsMeta[] CachedMetas;     // 平行 cached UsedDepNs 回填（null / 逐项 null 允许）
+    // manifest 派生标量（composed ProjectManifest → 这些；核心不认 toml，解耦 manifest 模型）
+    public string Name; public string Version; public string Kind;   // "exe" / "lib"
+    public bool HasEntry; public string Entry;
+    // z42b-owns-test-targets：ParentPkg 非空 ⇒ 本次编译是 <ParentPkg> 的**测试/bench 目标**：加载 <ParentPkg> 时
+    // 按同包待遇（internal 可见）；"" = 普通编译。由 z42b 从真 manifest 解析目标后填。
+    // （add-build-session 删掉了只写不读的 HasPkgContext 三态布尔。）
+    public string ParentPkg;
+    /// deps-plugin-routing 第③刀：本次编译是 [[test]] / [[bench]] 派生目标 ⇒ 产物头类型位写
+    /// harness（PkgKind.Harness）。由 z42b 从目标上下文填；false = 普通编译。
+    public bool HarnessUnit;
+    public bool IsRelease;
+    // add-compiler-inlining：可独立开关的优化集（OptSet 位）。-1 = 未显式设置 → 取 profile 默认
+    // （release=All / debug=None）。Z42cCompiler 解析 toml/CLI 后显式设置以覆盖。
+    public int OptSet;
+    // add-l0-protocol-table 批 1：`[syntax]` 解出的语法特性开关（driver 建好后塞进来）。
+    // **可空 = 全开** —— 未接线的调用方（单测 / REPL / 自举预建）不受影响。
+    public LanguageFeatures Features;
+    // 依赖解析（磁盘目录——design D3；DeclaredDeps 是依赖名白名单，DepIndex 过滤用）
+    public string[] LibsDirs; public int LibsDirsN;
+    // 解析分档 + 不可见包名（见 WsTier.z42）：成员 dist 只答成员包、外部档只答非成员包，
+    // 外加「拓扑序在后的成员整个不可见」。null = 非 workspace 路径（单包 / REPL / 单测），全可见。
+    public WsTier Tier;
+    public string[] DeclaredDeps; public int DepCount;
+    // fix-crosspkg-ns-reachability：是否对本次编译执行「用到的包必须声明」（E0497）。
+    // 默认 false：**没有 manifest 可依据**的路径（REPL / 单测 / 裸 emit / dump）不该报——
+    // 它们压根没有「声明」这回事。工程路径由 driver 显式打开。
+    // ⚠️ 单文件**不靠这个开关豁免**：launcher 把 SDK libs 里的包真的写进合成清单的
+    // `[dependencies]`（版本 `"*"`）——清单说的是真话，检查自然放行，不必再造一个「单文件」概念。
+    public bool EnforceDeclaredDeps;
+    // scan-provider（perf-optimize-repl-eval ②，realize extract 延后的 scan-provider）：
+    // 非 null → **跳过整个 DepScan.ScanDirs**，直接用传入的已建 DepScanResult。REPL 每轮复用缓存
+    // 静态 scan（+ ExtendWithPackage 增量并入前轮 Vars）→ 消除 ~98% 的每轮开销。null = 现状（磁盘扫描）。
+    public DepScanResult CachedScan;
+    // attribute-handler-registry PR3a-load：外部 analyzer zpkg 路径（[plugins] 段解析后由调用方
+    // 按名在 LibsDirs 解析到 `<name>.zpkg`）。非空 → 编译期加载并驱动，诊断合入 per-file Cms；
+    // 空（z42c 自建）→ 分支不进 → 逐字节不动。D9：加载进编译器、不链入目标程序。
+    public string[] AnalyzerZpkgs; public int AnalyzerZpkgCount;
+    // 携带的插件表（1c）：[plugins.export] 解析结果（名 + 精确版本，PluginCarry.Resolve），组装时写进
+    /// zpkg PLGS 段。空 → 不写段（非携带包逐字节不动）。解析失败在调用方（driver / BuildSession）判失败。
+    public CarriedPlugin[] CarriedPlugins; public int CarriedCount;
+    // attribute-handler-registry PR3b：[lints] 决策器（由 driver 从 manifest 中性字段构造）。null →
+    // AnalyzerDriver 用 LintConfig.Empty()（仅 EnabledByDefault + DefaultSeverity，无覆盖/无 WAE）。
+    // 仅在 AnalyzerZpkgCount>0 时相关；z42c 自建无 analyzer → 不参与 → 逐字节不动。
+    public LintConfig Lints;
+    // attribute-handler-registry PR4a：已实例化的 applied generator（测试注入路径；外部 zpkg 加载经
+    // AnalyzerZpkgs 由 Compile 载入后并入本数组，见下）。非空 → provisional bind 后跑
+    // GeneratorDriver（splice/merge → union 重编）；空（z42c 自建）→ 分支不进 → 逐字节不动。
+    public Generator[] Generators; public int GeneratorCount;
+    // attribute-handler-registry PR4c：已实例化的 module generator（同上，测试注入 + 外部加载并入）。
+    // 非空 → provisional bind 后（applied 之后）跑 GeneratorDriver.RunModules（扫全编译 + 强类型查询 →
+    // AddSource union 重编）；空（z42c 自建）→ 分支不进 → 逐字节不动。
+    public ModuleGenerator[] ModuleGenerators; public int ModuleGeneratorCount;
+    // attribute-handler-registry PR4d：外部 generator zpkg **复用 `AnalyzerZpkgs`**（D9 单段 `[plugins]`
+    // 覆盖 analyzer + generator 两类，User 裁决——同一批路径）。Compile 经 GeneratorLoader 从
+    // `AnalyzerZpkgs` 发现 `: Generator`/`: ModuleGenerator`、并入 Generators/ModuleGenerators 走同一 gated
+    // 块（analyzer 各按接口过滤，互不干扰）。**不新增独立字段**——避免 z42c.driver 引用 CompileInputs 新
+    // 字段成「新跨成员符号」，撞 F2 DepScanCache 冷启动 stale-cache（driver 冷建解析到种子旧 pipeline →
+    // E0401；见 GeneratorLoader.z42 头注 + design §Generator 外部加载）。空（z42c 自建）→ 不加载 → 逐字节不动。
+    // `z42c build --fix` 模式开关：true 时 analyzer 携修复的报告就地写回源文件（`FrontLine._runAnalyzers`
+    // 调 `AnalyzerDriver.Run` 的 --fix 重载）。z42c 自建恒 false → 逐字节不动。
+    public bool Fix;
+    public CompileInputs() {
+        this.CachedScan = null; this.OptSet = -1;
+        this.Features = null;
+        this.AnalyzerZpkgs = new string[0]; this.AnalyzerZpkgCount = 0;
+        this.Lints = null;
+        this.Generators = new Generator[0]; this.GeneratorCount = 0;
+        this.ModuleGenerators = new ModuleGenerator[0]; this.ModuleGeneratorCount = 0;
+        this.Fix = false;
+    }
+}
+
+// 组装好的 in-memory 包 + 结果状态。ErrorCount>0 时 Z/Mods 为 null，调用方按 Cms 逐文件呈现诊断。
+public sealed class CompileArtifacts {
+    public ZpkgFile Z;                                  // 组装好的包（未写盘）；ErrorCount>0 时 null
+    public ZbcFile[] Mods; public int ModCount;        // ErrorCount>0 时 null
+    public CompiledModule[] Cms; public int CmCount;   // 恒有（driver 逐文件错误呈现）
+    public int ErrorCount;
+    public string EntryStatus;   // "ok" | "ambiguous" | "missing"（isExe 专属；调用方定报错措辞）
+    // 本次编译用到的依赖 scan（perf ②）：CachedScan 为 null 时是本核心新建的、非 null 时回显传入的。
+    // REPL 首轮据此缓存静态 scan；后续轮把它作 CachedScan 传回 + ExtendWithPackage 增量并入本轮包。
+    public DepScanResult Scan;
+    // wire-generated-dir：generator 产出的 CU 的**文件名 + 源码文本**（仅生成的那部分）。
+    // 落盘与否由调用方（driver）按 `[build] generated_dir` 决定 —— 落盘位置要读 manifest，
+    // 而 manifest 只有 driver 有；pipeline 只负责把文本带出来。无 generator → 长度 0。
+    public string[] GenFiles;
+    public string[] GenTexts;
+    public int      GenCount;
+    // warnings-survive-cache：**per-CU typecheck 诊断的快照**，逐 CU 一项（长度 = CmCount）。
+    // 快照点在 `EnforceFileScopeAll`（E0436）与 `_runAnalyzers` **之前** —— 那两层每次构建都会
+    // 重新发，存进 cache 就会重复打印。driver 拿它写 meta，不要改用 `Cms[i].DiagMsgs()`。
+    public CuDiagSnapshot[] CuDiags;
+    public CompileArtifacts(ZpkgFile z, ZbcFile[] mods, int modCount,
+                            CompiledModule[] cms, int cmCount, int errorCount, string entryStatus) {
+        this.Z = z; this.Mods = mods; this.ModCount = modCount;
+        this.Cms = cms; this.CmCount = cmCount; this.ErrorCount = errorCount; this.EntryStatus = entryStatus;
+        this.Scan = null;
+        this.GenFiles = new string[0]; this.GenTexts = new string[0]; this.GenCount = 0;
+        this.CuDiags = new CuDiagSnapshot[0];
+    }
+}
+
+// ② 依赖解析的产物（z42 函数只能返回一个值；Compile 相位级拆分的载体）。
+// Scan == null = 无依赖目录（单文件 / 裸 emit 路径）——此时 Imported/DepIndex 同为 null，
+// 下游 ⑦ 的已知 ns 校验据此整条跳过。
+public sealed class DepResolution {
+    public DepScanResult Scan;
+    public ImportedSymbols Imported;
+    public DependencyIndex DepIndex;
+}

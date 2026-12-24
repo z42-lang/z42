@@ -152,11 +152,11 @@ User 授权一组 PR / 计划时，记录目标、清单、依赖与授权依据
 ## 阶段 5：验证（Verify）
 
 **GREEN 按改动范围取得，不默认全量。** 验证范围由本次改动推导，本地与 CI 共用同一个规划器；
-两条命令合起来是本次改动的完整本地验证（命令细节、取舍与「改了 X 该验什么」见
+开发时可快速选测，提交前一次执行即可覆盖本次改动（命令细节、取舍与「改了 X 该验什么」见
 [怎么跑测试](../../internals/src/devinfra/testing.md)）：
 
 - **开发中**：`./xtask test changed` 跑计划选中的窄命令及 GREEN 之外的义务（`test runtime`、`package sdk --verify`、`bench` 等）；最后一次相关改动后跑过即可，不因提交重跑。
-- **提交 / 合并前**：`./xtask test --changed origin/main --merge-base` 跑按改动范围的 GREEN（仅选中静态检查时跑 `test changed` 即可；参数细节见[怎么跑测试](../../internals/src/devinfra/testing.md)）。
+- **提交 / 合并前**：`./xtask test changed origin/main --merge-base --gate` 合并执行本地命令与按改动范围的 GREEN（仅选中静态检查时跑 `test changed` 即可；参数细节见[怎么跑测试](../../internals/src/devinfra/testing.md)）。
 
 任一必跑项失败都不得标 ready 或合并；「验证与结果」写明验证命令与跳过的 stage。
 发行版 / 跨平台 / 嵌入接口变更追加 `xtask package sdk --verify`。
@@ -166,16 +166,24 @@ User 授权一组 PR / 计划时，记录目标、清单、依赖与授权依据
 - 改动影响编译产物（编译器 / 清单解析 / 发现规则）：合并前清掉热产物冷跑一轮，做法见
   [怎么跑测试](../../internals/src/devinfra/testing.md)。
 - 改了门禁与选测自身：`scripts/src/test/gate*.z42`、`scripts/src/test/changed*.z42`、`scripts/flows.toml`、`scripts/src/flow/`。
-- 规划器回退全量（未识别路径、读不到 base）：此时 `--changed` 本身就是全量，不手工缩窄。
+- 规划器回退全量（未识别路径、读不到 base）：此时 `test changed --gate` 本身就是全量，不手工缩窄。
 - 格式 bump 与自举链变更：另按 [bootstrap-and-formats.md](bootstrap-and-formats.md) 的清单。
 
 本地与 CI 共用规划器，规划漏选两边都看不到：发现某类改动的消费者没被选中，当轮补跑，并在同一 PR 修规划配置。
 草稿 PR 可推送明确标为未完成的过程提交，用于 CI 定位和协作。
 
+### 验证结果与预期不符
+
+**逐项对照正确性契约和性能目标。** 即使门禁通过，只要输出、诊断或行为不符合约定，或目标路径没有预期收益、出现回退、不同执行模式的结果相互矛盾，就要继续分析。不得仅以未超过判红阈值、减少了分配或一次重跑通过为由结束。
+
+1. **核实差异。** 确认测到了目标路径，对照基线与改动版本，尽量缩小复现。性能结果波动或相互矛盾时，按场景和执行模式做可比复测，保留不利结果，区分测量噪声与实现开销。
+2. **定位并修复。** 沿执行路径查明原因。属于本轮目标的实现缺陷或可消除的开销，按[根因修复](philosophy.md#修复必须从根因出发)在本轮修正，补回归用例或基准，并用原场景复验。仍不符合预期时继续排查，不得只记录问题、撤回尝试或留待下轮。
+3. **按证据收尾。** 在 PR 中记录预期、实测、原因、处理和复验结论。若证据表明预期有误或存在必要代价，说明依据与影响，按已有契约判断是否达标。证据不足时明确不确定性，仍有可行验证就继续。遇到真实阻塞或需要未授权取舍时，按下表和[越界防护](#越界防护)处理，不得把未达成的目标标为完成。
+
 | 失败类型 | 处置 |
 |---|---|
 | 本次引入或暴露的相关缺陷 | 本轮修复；无法修复时报告证据，不把失败当成通过 |
-| 变更前已存在或与本轮目标无关 | 记录复现与范围，按授权另开 PR / issue，不混入当前 PR |
+| 与本轮目标无关的独立问题 | 记录复现与范围，按授权另开 PR / issue，不混入当前 PR |
 | 环境、权限或外部服务导致 | 排除环境问题后重跑受影响检查；不能验证时如实报告阻塞 |
 
 另开跟踪项不等于豁免门禁；最终 GREEN 未通过仍不得合并。
@@ -192,7 +200,7 @@ User 授权一组 PR / 计划时，记录目标、清单、依赖与授权依据
    ```bash
    git fetch origin
    git merge --no-edit origin/main
-   ./xtask test --changed origin/main --merge-base   # 纯文档等只选中静态检查的改动用 ./xtask test changed
+   ./xtask test changed origin/main --merge-base --gate   # 纯文档等只选中静态检查的改动用 ./xtask test changed
    git push origin <branch>
    gh pr ready                             # 仅 draft 需要
    gh pr merge --squash --delete-branch --match-head-commit <验证head>
@@ -264,6 +272,10 @@ force-push、删他人分支等未授权动作需确认；本轮合并与清理�
 | refactor | 确保已有测试仍覆盖（不必新增，但不得删除测试） |
 
 涉及性能优化时，在「验证与结果」记录同 runner 的 A/B 对比。按 scenario × mode 列基线和改动后均值及单位、变化百分比与结论。
+编译器改动以[生成程序的运行时性能](philosophy.md#编译器优化优先改善生成程序的运行时性能)为主要目标时，
+分别报告编译耗时与生成程序的执行耗时。用相同输入对照验证输出，按适用的解释器、JIT 等模式分别测量。
+若编译变慢，说明新增分析消除了哪些运行时工作、实测收益和保留该取舍的理由。
+保留不利结果和复测结论，不用跨场景平均值掩盖单项回退。
 
 新增用例必须先按[测试用例组织规范 §1](../../internals/src/devinfra/test-layout.md#1-用例放哪)确定被测对象、归属和执行器，
 复用已有工程源集与夹具 harness；不为单条用例新增 CI 名单、逐用例 tier 配置或独立 gate 登记表。

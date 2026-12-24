@@ -21,12 +21,17 @@ pub mod dispatch;
 mod function;
 pub(crate) mod lowered_ir;
 mod module;
+pub(crate) mod private_imports;
+pub(crate) mod private_dispatch;
+pub(crate) mod private_binding;
+pub(crate) use private_dispatch::declaration_owner_name;
 mod sites;
 #[cfg_attr(not(feature = "interp"), allow(dead_code))]
 mod suspend_liveness;
 pub(crate) use function::{block_position, protected_range, ForwardShape};
 pub use function::{Function, OwnerInitCell};
 pub use module::Module;
+pub(crate) use module::PrivateReference;
 
 pub use crate::zpkg::ir::CmpOp;
 

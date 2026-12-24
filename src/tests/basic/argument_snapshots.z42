@@ -1,0 +1,69 @@
+union Choice { Value(int), End, }
+
+int Pair(int a, int b) { return a * 10 + b; }
+int Bump(ref int x) { x++; return x; }
+int WithRef(ref int a, int b) { a++; return Pair(a, b); }
+
+class Target {
+    public int Value;
+    public static int Count { get; set; }
+    public Target(int a, int b) { this.Value = Pair(a, b); }
+    public int Read(int a) { return a; }
+}
+
+Target Get(int x) { return new Target(x, x); }
+
+void CheckValues(bool write) {
+    int x = 1;
+    Assert.Equal(12, Pair(x, x = 2));
+    x = 1;
+    Assert.Equal(12, Pair(b: x = 2, a: x));
+    x = 1;
+    Assert.Equal(write ? 12 : 10, Pair(x, write ? x = 2 : 0));
+    Assert.Equal(write ? 2 : 1, x);
+    x = 1;
+    Assert.Equal(23, Pair(x = 2, x = 3));
+    x = 1;
+    Assert.Equal(12, new Target(x, x = 2).Value);
+    x = 1;
+    // The receiver runs after the arguments, including the last one.
+    Assert.Equal(1, Get(x = 2).Read(x));
+    Assert.Equal(2, x);
+}
+
+void CheckWrites() {
+    int x = 1;
+    Assert.Equal(12, Pair(x, Bump(ref x)));
+    Assert.Equal(2, x);
+    x = 1;
+    Assert.Equal(32, WithRef(ref x, x = 2));
+    Assert.Equal(3, x);
+    Assert.Equal(21, Pair(--x, --x));
+    Assert.Equal(23, Pair(++x, ++x));
+    Assert.Equal(32, Pair(x--, x++));
+    Assert.Equal(3, x);
+    Target.Count = 1;
+    Assert.Equal(22, Pair(++Target.Count, Target.Count--));
+    Assert.Equal(1, Target.Count);
+}
+
+void CheckFunctions() {
+    (int, int) -> int f = (int a, int b) => Pair(a, b);
+    int x = 1;
+    Assert.Equal(12, f(x, x = 2));
+    int offset = 100;
+    x = 1;
+    Assert.Equal(112, ((int a, int b) => offset + Pair(a, b))(x, x = 2));
+    (Choice, Choice) -> bool match = (Choice a, Choice b) => a is Choice.Value(7) && b is Choice.End;
+    var choice = Choice.Value(7);
+    Assert.True(match(choice, choice = Choice.End));
+    choice = Choice.Value(7);
+    Assert.True(((Choice a, Choice b) => a is Choice.Value(7) && b is Choice.End)(choice, choice = Choice.End));
+}
+
+void Main() {
+    CheckValues(true);
+    CheckValues(false);
+    CheckWrites();
+    CheckFunctions();
+}

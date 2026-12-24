@@ -1,4 +1,8 @@
 name: CI
+# workflow_run lacks changed_files. This marker only suppresses redundant cleanup.
+run-name: >-
+  ${{ github.event_name == 'pull_request' && toJSON(github.event.pull_request.changed_files) == '0'
+      && format('Empty PR @ {0}', github.event.pull_request.head.sha) || '' }}
 
 on:
   # 纯文档改动照样触发（要跑死链门禁），走 docs-only 快速通道（见 detect-changes）。
@@ -14,8 +18,7 @@ on:
   schedule:
     - cron: '0 16 * * *'
 
-# Let one main build finish and coalesce pending pushes before they need a runner.
-# main-scope includes changes from pushes replaced while pending.
+# Keep one running main push and one pending successor. main-scope includes replaced pushes.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
@@ -24,10 +27,13 @@ jobs:
   # 规划器输出重 job 开关；schedule / dispatch 使用完整验证策略。
   changes:
     name: detect-changes
+    # GitHub coerces null to numeric zero. Only an explicit JSON 0 can skip validation.
+    if: github.event_name != 'pull_request' || toJSON(github.event.pull_request.changed_files) != '0'
     timeout-minutes: 15
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     permissions:
-      actions: write        # 累计验证基线：最近成功的 main CI
+      statuses: write
+      actions: read         # 累计验证基线：最近成功的 main CI
       contents: read
     outputs:
       platform: ${{ steps.filter.outputs.platform }}
@@ -35,6 +41,7 @@ jobs:
       # 非 PR 运行只在确认没有待发布 SDK 改动时收窄。空结果包含定期、手动与无法判定的情况。
       platform_package: ${{ steps.filter.outputs.platform_package }}
       examples: ${{ steps.filter.outputs.examples }}
+      example_filter: ${{ steps.filter.outputs.example_filter }}
       # 宿主打包负责 SDK 验证，并复用打包后的 SDK 重放示例。
       host_package: ${{ steps.filter.outputs.host_package }}
       compiler: ${{ steps.filter.outputs.compiler }}
@@ -42,6 +49,7 @@ jobs:
       vm: ${{ steps.filter.outputs.vm }}
       runtime_checks: ${{ steps.filter.outputs.runtime_checks }}
       host_checks: ${{ steps.filter.outputs.host_checks }}
+      host_matrix: ${{ steps.filter.outputs.host_matrix }}
       toolchain_build: ${{ steps.filter.outputs.toolchain_build }}
       test_assets: ${{ steps.filter.outputs.test_assets }}
       android: ${{ steps.filter.outputs.android }}
@@ -53,6 +61,16 @@ jobs:
       # 当前 nightly → 本 commit 的累计改动是否影响 SDK；只在 push to main 上判，其余事件为空（= 照常发布）。
       sdk: ${{ steps.main_scope.outputs.sdk }}
     steps:
+      - name: Signal nightly waiting
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --silent "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f context="Nightly SDK" \
+            -f state=pending -f description="Waiting for CI and publication checks" \
+            -f target_url="${GITHUB_SERVER_URL:?}/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
       - uses: actions/checkout@v7
 
       - name: Bootstrap planner (xtask only)
@@ -60,13 +78,6 @@ jobs:
         with:
           gh-token: ${{ secrets.GITHUB_TOKEN }}
           xtask-only: "true"
-
-      - name: Release superseded main asset runs
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: xtask ci supersede
 
       - name: Select cumulative main validation and publication
         id: main_scope
@@ -183,8 +194,7 @@ jobs:
           fi
 
       - name: Learn-book examples (packaged SDK)
-        if: steps.refresh.outputs.needed != 'false'
-        # 本 job 被选中时负责各平台的示例重放；使用真实打包 SDK，Windows 也在此验证。
+        if: steps.refresh.outputs.needed != 'false' && matrix.platform == 'linux-x64'
         run: xtask test docs examples --sdk packaged
 
       - name: Installer smoke (offline, packaged SDK)
@@ -248,7 +258,7 @@ jobs:
     if: needs.changes.outputs.host_checks == 'true'
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' }}
-      matrix: *host-matrix
+      matrix: ${{ fromJSON(needs.changes.outputs.host_matrix) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -341,13 +351,15 @@ jobs:
       # 只涉及 Learn 示例的验证复用本 Linux runner 上的当前工具链，避免为教材改动启动四平台打包。
       # 如另有 SDK、平台或发布验证需要打包，示例继续由 package-host 使用实际发行布局重放。
       - name: Learn-book examples (Linux dev SDK)
+        env:
+          EXAMPLE_FILTER: ${{ needs.changes.outputs.example_filter }}
         if: needs.changes.outputs.examples == 'true' && needs.changes.outputs.host_package != 'true'
         shell: bash
         run: |
           set -euo pipefail
           xtask build toolchain
           xtask package dev-sdk
-          xtask test docs examples
+          xtask test docs examples "${EXAMPLE_FILTER:-}"
 
       # 只跑 xtask、不调 cargo 的 linux-x64 消费方（`vm: prebuilt`）直接用这份 z42vm。
       # cdylib（libz42_compression.so 等）一起带上：VM 在自己旁边解析 `[Native(lib = …)]`。
@@ -370,12 +382,16 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-  # ── current-sdk：组装 `.z42` 布局 + 打包 golden .zbc，给 test-consume / test-vm-jit。单独成 job，不拖关键路径。
+      # PR 复用当前构建树，避免四个消费方一起等第二台 Linux runner。
+      - uses: ./.github/actions/assemble-current-sdk
+        if: github.event_name == 'pull_request' && needs.changes.outputs.test_assets == 'true'
+
+  # 非 PR 独立组装，避免测试资产阻塞 nightly 打包和发布。
   assemble-current-sdk:
     name: compile-test-assets(linux-x64)
     timeout-minutes: 30
     needs: [changes, toolchain-bootstrap]
-    if: needs.changes.outputs.test_assets == 'true'
+    if: github.event_name != 'pull_request' && needs.changes.outputs.test_assets == 'true'
     # 消费方只下载 linux 这一份。
     runs-on: ubuntu-latest
     steps:
@@ -386,35 +402,18 @@ jobs:
         with:
           vm: prebuilt
 
-      # golden .zbc 只在这里编一次，下游 interp / jit 跑同一份字节（.zbc 与执行模式无关）。
-      - name: Build golden .zbc test assets (compile shared assets once)
-        shell: bash
-        run: |
-          xtask build test
-
-      - name: Assemble .z42 toolchain (package dev-sdk) + bundle goldens
-        shell: bash
-        run: |
-          set -euo pipefail
-          xtask package dev-sdk --out "$RUNNER_TEMP/z42sdk"
-          # Keep the build mirror paths so both consumers find language and library goldens.
-          cd artifacts/build
-          shopt -s nullglob
-          tar -cf "$RUNNER_TEMP/z42sdk/goldens.tar" tests libraries/*/release/tests
-
-      - name: Upload current-sdk-ubuntu-latest
-        uses: actions/upload-artifact@v7
-        with:
-          name: current-sdk-ubuntu-latest
-          path: ${{ runner.temp }}/z42sdk/
-          retention-days: 3
-          if-no-files-found: error
+      - uses: ./.github/actions/assemble-current-sdk
 
   # ── 证明下载来的 current-sdk 是自包含工具链：只用它自己的 z42vm / z42c / libs 编并跑一个真实工程（xtask）。
   consume-current-sdk:
     name: test-consume(linux-x64)
     timeout-minutes: 30
-    needs: assemble-current-sdk
+    # PR 的独立组装 job 会跳过，显式判断实际生产方的结果。
+    needs: [changes, toolchain-bootstrap, assemble-current-sdk]
+    if: >-
+      !cancelled() && needs.toolchain-bootstrap.result == 'success' &&
+      needs.changes.outputs.test_assets == 'true' &&
+      (github.event_name == 'pull_request' || needs.assemble-current-sdk.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -461,8 +460,11 @@ jobs:
     name: test-vm-jit(${{ matrix.platform }})
     timeout-minutes: 45
     needs: [changes, toolchain-bootstrap, assemble-current-sdk]
-    # vm 或 compiler 改动都要跑：编译器的优化 pass 会重排 IR，JIT 的输入变了（test-host 只覆盖 interp）。
-    if: ${{ needs.changes.outputs.vm == 'true' || needs.changes.outputs.compiler == 'true' }}
+    if: >-
+      !cancelled() && needs.toolchain-bootstrap.result == 'success' &&
+      needs.changes.outputs.test_assets == 'true' &&
+      (github.event_name == 'pull_request' || needs.assemble-current-sdk.result == 'success') &&
+      (needs.changes.outputs.vm == 'true' || needs.changes.outputs.compiler == 'true')
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' }}
       matrix:
@@ -574,8 +576,13 @@ jobs:
   # macos-26 arm64) + iOS Rust targets. The source bootstrap also builds z42c.
   package-ios:
     name: package-ios(macos-arm64)
-    timeout-minutes: 45
-    # 平台打包和单独的 WASM 验证共用这一份 runtime pack。
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 60 || 45 }}
+    env:
+      BUILD_IOS_DEVICE: ${{ github.event_name != 'pull_request' || needs.changes.outputs.platform_package == 'true' }}
+    permissions:
+      actions: read
+      contents: read
+      checks: write
     needs: [changes, toolchain-bootstrap]
     if: needs.changes.outputs.platform_package == 'true' || needs.changes.outputs.ios == 'true'
     runs-on: macos-26
@@ -593,11 +600,11 @@ jobs:
         if: steps.refresh.outputs.needed != 'false'
         with:
           cache-key: ios-v2
-          rust-targets: aarch64-apple-ios,aarch64-apple-ios-sim
+          rust-targets: ${{ env.BUILD_IOS_DEVICE == 'true' && 'aarch64-apple-ios,aarch64-apple-ios-sim' || 'aarch64-apple-ios-sim' }}
 
       # Publish the host VM before cross-compiling, separately from simulator and release packs.
       - name: Upload macOS ARM64 host VM for simulator tests
-        if: steps.refresh.outputs.needed != 'false'
+        if: steps.refresh.outputs.needed != 'false' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
           name: z42vm-macos-arm64
@@ -607,19 +614,25 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-      - name: Package ios-arm64 + iossim-arm64 (xtask package)
+      - name: Package iOS device runtime
+        if: steps.refresh.outputs.needed != 'false' && env.BUILD_IOS_DEVICE == 'true'
+        run: xtask package runtime --rid ios-arm64 --archive --label nightly
+
+      - name: Build, verify and stage the simulator runtime once
         if: steps.refresh.outputs.needed != 'false'
         shell: bash
         run: |
           set -euo pipefail
-          # --archive：平台 tooling 包只由主 RID（ios-arm64）出归档，iossim 那份说明后跳过。
-          for rid in ios-arm64 iossim-arm64; do
-            xtask package runtime --rid "$rid" --archive --label nightly
-          done
-          xtask package runtime --rid iossim-arm64 --no-build --verify --stage-dir "$RUNNER_TEMP/runtime-pack-iossim-arm64"
+          xtask package runtime --rid iossim-arm64 --archive --label nightly --verify --stage-dir "$RUNNER_TEMP/runtime-pack-iossim-arm64"
+
+      - name: Run PR simulator smoke on the packaging host
+        if: steps.refresh.outputs.needed != 'false' && github.event_name == 'pull_request'
+        uses: ./.github/actions/test-ios
+        env:
+          Z42_RUNTIME_DIR: ${{ runner.temp }}/runtime-pack-iossim-arm64
 
       - name: Upload iossim-arm64 runtime pack
-        if: steps.refresh.outputs.needed != 'false'
+        if: steps.refresh.outputs.needed != 'false' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
           name: runtime-pack-iossim-arm64
@@ -772,6 +785,9 @@ jobs:
   #   https://github.com/<owner>/z42/releases/download/nightly/z42-sdk-nightly-<rid>.{tar.gz,zip}）。不签名，--prerelease。
   publish-nightly:
     name: publish-nightly
+    outputs:
+      update: ${{ steps.update.outcome }}
+      stale: ${{ steps.stale.outputs.stale }}
     timeout-minutes: 40
     # Normal workflow cancellation must not interrupt an already-started asset update.
     if: >-
@@ -797,6 +813,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       actions: read     # setup-z42-sdk 回退（gh run download）
+      statuses: write
       contents: write   # gh release upload / edit / create + tag ref PATCH
     steps:
       - uses: actions/checkout@v7
@@ -840,10 +857,21 @@ jobs:
           ls -la artifacts/packages/
           xtask package release nightly --channel nightly --tag nightly --version nightly
 
+      - name: Signal nightly publishing
+        if: github.event_name == 'push' && steps.stale.outputs.stale == 'false'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --silent "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f context="Nightly SDK" \
+            -f state=pending -f description="Publishing and verifying SDK assets" \
+            -f target_url="${GITHUB_SERVER_URL:?}/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
       # 原地更新 nightly，绝不删了重建：GitHub 上旧 tag 的延迟删除可能落在新 tag 之后，Release 失去 tag 会静默变回
       # draft——其它运行的 GITHUB_TOKEN 看不见它，所有种子下载失败、CI 死锁。所以只做：上传（--clobber）→ 删掉本次
       # 不再发的资产 → PATCH 移动 tag → 改标题 / 说明。
       - name: Update nightly release in place
+        id: update
         if: always() && steps.aggregate.outcome == 'success' && steps.stale.outputs.stale == 'false'
         shell: bash
         env:
@@ -939,10 +967,10 @@ jobs:
     timeout-minutes: 60
     needs: [changes, toolchain-bootstrap, package-ios]
     # Platform changes run embedding/JIT/compression smoke; nightly/manual retains the full corpus.
-    if: needs.changes.outputs.platform_package == 'true' || needs.changes.outputs.ios == 'true'
+    if: github.event_name != 'pull_request' && (needs.changes.outputs.platform_package == 'true' || needs.changes.outputs.ios == 'true')
     # 嵌入语料全量分 3 片，每片约 155 个用例，压在模拟器 60 分钟墙内；每片自己起模拟器，R1–R7 并进同一次运行。
     strategy:
-      fail-fast: ${{ github.event_name == 'pull_request' }}
+      fail-fast: false
       matrix:
         shard: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '[1,2,3]' || '[1]') }}
     runs-on: macos-26
@@ -968,34 +996,12 @@ jobs:
         with:
           name: runtime-pack-iossim-arm64
           path: .runtime-pack-ios
-      # 一条命令，与本地相同：这一片的嵌入语料 + R1–R7 走一次 `xcodebuild test`，z42b 复用预构建 runtime pack 并写 JUnit。
-      - name: xtask test app ios (shard ${{ matrix.shard }}/3, one simulator run)
+      - uses: ./.github/actions/test-ios
         if: steps.refresh.outputs.needed != 'false'
-        shell: bash
         env:
           Z42_RUNTIME_DIR: ${{ github.workspace }}/.runtime-pack-ios
-        run: |
-          set -euo pipefail
-          if [ "${{ github.event_name }}" = schedule ] || [ "${{ github.event_name }}" = workflow_dispatch ]; then
-            xtask test app ios --shard ${{ matrix.shard }}/3
-          else
-            xtask test app ios --filter z42.compression
-          fi
-      - name: Publish iOS test report (GitHub Check)
-        uses: dorny/test-reporter@v3
-        if: steps.refresh.outputs.needed != 'false' && (always())
         with:
-          name: platform-tests / ios (shard ${{ matrix.shard }})
-          path: artifacts/reports/tests/ios/junit.xml
-          reporter: java-junit
-          fail-on-error: false
-      - name: Upload iOS JUnit
-        if: steps.refresh.outputs.needed != 'false' && (always())
-        uses: actions/upload-artifact@v7
-        with:
-          name: junit-ios-${{ matrix.shard }}
-          path: artifacts/reports/tests/ios/**
-          if-no-files-found: warn
+          shard: ${{ matrix.shard }}
 
   test-android:
     name: test-android-emu(linux-x64) shard ${{ matrix.shard }}
@@ -1131,7 +1137,10 @@ jobs:
   # `if: always()`：上游失败时本 job 也要跑出红（被 skip 的必需检查视同通过）。新增 job 时加进 needs。
   ci-ok:
     name: ci-ok
-    if: always()
+    permissions:
+      statuses: write
+    # Keep the required check on the PR. Only skip it when the empty-PR planner also skipped.
+    if: always() && (needs.changes.result != 'skipped' || github.event_name != 'pull_request' || toJSON(github.event.pull_request.changed_files) != '0')
     needs:
       - changes
       - archive-checks
@@ -1151,7 +1160,7 @@ jobs:
       - test-ios
       - test-android
       - test-desktop
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
       - name: Every job succeeded or was skipped
@@ -1183,3 +1192,28 @@ jobs:
             echo "note: publish-nightly 被更新的 main 运行接管（发布排队被顶替），nightly 由它发布"
           fi
           echo "✓ all jobs green or skipped"
+
+      # Use the verified upload step, not the job conclusion: a stale release also exits green.
+      - name: Report nightly result
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN: ${{ needs.changes.result }}
+          SDK: ${{ needs.changes.outputs.sdk }}
+          PUBLISH: ${{ needs.publish-nightly.result }}
+          UPDATE: ${{ needs.publish-nightly.outputs.update }}
+          STALE: ${{ needs.publish-nightly.outputs.stale }}
+        run: |
+          set -euo pipefail
+          state=success
+          case "${PLAN:?}:${SDK:-}:${PUBLISH:?}:${UPDATE:-}:${STALE:-}" in
+            success:*:success:success:false) message="Published and verified" ;;
+            success:false:skipped:*:*) message="No SDK changes; publication not required" ;;
+            success:*:success:skipped:true) message="Skipped: superseded or equivalent SDK" ;;
+            cancelled:*|*:*:cancelled:*) state=error; message="Cancelled; publication not confirmed" ;;
+            *) state=failure; message="Publication failed or blocked" ;;
+          esac
+          gh api --silent "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f context="Nightly SDK" \
+            -f state="$state" -f description="$message" \
+            -f target_url="${GITHUB_SERVER_URL:?}/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

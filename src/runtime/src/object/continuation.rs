@@ -1,8 +1,8 @@
 //! Managed `Continuation` heap representation on TLAB / `VarRegion`.
 //!
 //! A suspended activation frame is stored as a `BlockType::Object` (`ScriptObject`)
-//! carrying two GC-traced reference slots (`slot 0 = next`, `slot 1 = values` frozen
-//! `ArrayValue`) plus cold non-GC resume metadata in [`NativeData::Continuation`].
+//! carrying two GC-traced reference slots (`slot 0 = next`, `slot 1 = values`
+//! `ArrayValue`, mutable for pending local copy-out) plus cold non-GC resume metadata in [`NativeData::Continuation`].
 //! Linking caller frames (`set_continuation_next`) goes through [`store_field_slot`],
 //! preserving generational `REMEMBERED_BIT` and incremental Major SATB barriers.
 
@@ -31,6 +31,15 @@ pub enum ResumedStructView {
     Inline { offset: u32, descriptor: Arc<TypeDesc> },
 }
 
+/// Suspended copy-out destinations. Array/field owners are rooted in the traced
+/// values array, never in native metadata. Local slots belong to the direct caller.
+#[derive(Debug)]
+pub(crate) enum RefTarget {
+    Local(u32),
+    Element(usize),
+    Field(String),
+}
+
 /// Non-GC metadata attached to a managed `Continuation` object.
 ///
 /// Holds no [`Value`]s; all GC-managed references live in the object's traced
@@ -42,6 +51,9 @@ pub struct ContinuationInfo {
     pub is_yield_sentinel: bool,
     /// Non-zero when this leaf sentinel parks the unwinding task on `WaitSlot` #`wait_slot_id`.
     pub wait_slot_id: u64,
+    /// A live frame retains the defining collectible context even when its
+    /// last receiver and all its arguments are dead.
+    pub(crate) assembly: crate::object::identity::AssemblyId,
     pub func_id: Option<FnId>,
     pub func_name: Arc<str>,
     pub display_name: Arc<str>,
@@ -60,6 +72,8 @@ pub struct ContinuationInfo {
     /// `StructRef` must be boxed and handed to the waiting caller on `Ret void`.
     return_sret_reg: AtomicU32,
     pub live_regs: Arc<[u16]>,
+    pub(crate) writebacks: Box<[(u32, RefTarget)]>,
+    pub(crate) writable_locals: bool,
     struct_bits: u64,
     struct_flags_overflow: Option<Box<[bool]>>,
     pub struct_views: Option<Box<[Option<ResumedStructView>]>>,
@@ -119,6 +133,7 @@ impl ContinuationInfo {
         let display_name = Arc::clone(&func_name);
         Self {
             is_yield_sentinel: false,
+            assembly: crate::object::identity::AssemblyId::ROOT,
             wait_slot_id: 0,
             func_id,
             func_name,
@@ -136,6 +151,8 @@ impl ContinuationInfo {
             struct_bits,
             struct_flags_overflow,
             struct_views: None,
+            writebacks: Box::default(),
+            writable_locals: false,
             method_type_args: shared_method_args(method_type_args),
         }
     }
@@ -191,6 +208,7 @@ impl ContinuationInfo {
         let name = static_yield_name();
         Self {
             is_yield_sentinel: true,
+            assembly: crate::object::identity::AssemblyId::ROOT,
             wait_slot_id,
             func_id: None,
             func_name: Arc::clone(&name),
@@ -208,6 +226,8 @@ impl ContinuationInfo {
             struct_bits: 0,
             struct_flags_overflow: None,
             struct_views: None,
+            writebacks: Box::default(),
+            writable_locals: false,
             method_type_args: None,
         }
     }
@@ -280,7 +300,12 @@ pub fn alloc_continuation(heap: &Heap, meta: Arc<ContinuationInfo>, live_values:
             NativeData::Continuation(meta),
         );
     }
-    let values_arr = ArrayObject::alloc_frozen(heap, live_values);
+    // A child writing a ref local needs a barriered, mutable backing slot.
+    let values_arr = if meta.writable_locals {
+        ArrayObject::alloc_untyped(heap, live_values.to_vec())
+    } else {
+        ArrayObject::alloc_frozen(heap, live_values)
+    };
     let pinned_arr = values_arr.is_heap_ref().then(|| heap.pin_root(values_arr));
     let cont = heap.alloc_native_object_with_slots(
         continuation_type_desc(),
@@ -297,6 +322,14 @@ pub fn alloc_continuation(heap: &Heap, meta: Arc<ContinuationInfo>, live_values:
 pub fn continuation_meta(obj: &ObjRef) -> Option<Arc<ContinuationInfo>> {
     match obj.borrow().native() {
         NativeData::Continuation(meta) => Some(Arc::clone(meta)),
+        _ => None,
+    }
+}
+
+#[inline]
+pub(crate) fn continuation_values(obj: &ObjRef) -> Option<crate::object::ArrRef> {
+    match obj.borrow().field_value(CONTINUATION_SLOT_VALUES) {
+        Value::Array(arr) => Some(arr),
         _ => None,
     }
 }

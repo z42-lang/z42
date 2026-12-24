@@ -1,0 +1,231 @@
+// requires-caps: entropy, socket-listen
+namespace Z42NetHttpMultipartReaderTests;
+
+using Std.IO;
+using Std.Threading;
+using Std.Net.Http;
+using Std.Net.Sockets;
+using Std.Encoding;
+using Std.Harness;
+
+MultipartSection part(MultipartReader reader) {
+    var value = reader.ReadNext();
+    if (value == null) throw new IOException("missing part");
+    return value;
+}
+
+class ForwardFile : Stream {
+    public MemoryStream Input;
+    public ForwardFile(byte[] data) { this.Input = new MemoryStream(data); }
+    public override bool CanRead() { return true; }
+    public override int Read(byte[] buffer, int offset, int count) {
+        return this.Input.Read(buffer, offset, count);
+    }
+}
+
+string address(HttpServer server) {
+    return "http://127.0.0.1:" + server.LocalPort().ToString() + "/upload";
+}
+
+void roundTrip(bool streaming, bool chunked) {
+    using var server = new HttpServer();
+    server.Bind("127.0.0.1", 0);
+    server.SetStreamRequestBodies(streaming);
+    Thread worker = Thread.Start(() => {
+        server.HandleNext(ctx => {
+            Assert.Equal(streaming, ctx.Request.BodyStream != null);
+            Assert.Equal(chunked, ctx.Request.Headers.Contains("Transfer-Encoding"));
+            var reader = ctx.OpenMultipartForm();
+            var tag = part(reader);
+            Assert.Equal("tag", tag.Name);
+            Assert.Null(tag.FileName);
+            Assert.Equal("第一", Utf8.GetString(tag.Body.ReadAllBytes(16)));
+            Assert.Equal("tag", part(reader).Name);
+            var file = part(reader);
+            Assert.Equal("file", file.Name);
+            Assert.Equal("图;\".bin", file.FileName);
+            Assert.Equal("application/octet-stream", file.Headers.Get("Content-Type"));
+            var output = new MemoryStream();
+            file.Body.CopyTo(output);
+            Assert.Null(reader.ReadNext());
+            ctx.Send(new HttpResponse(200, "OK", new HttpHeaders(), output.ToArray()));
+        });
+    });
+    byte[] bytes = new byte[32771];
+    for (int i = 0; i < bytes.Length; i++) bytes[i] = (byte)(i & 255);
+    Stream file = new MemoryStream(bytes);
+    if (chunked) file = new ForwardFile(bytes);
+    var form = new MultipartFormData();
+    form.AddField("tag", "第一").AddField("tag", "skip").AddFile("file", "图;\".bin", file);
+    using var client = new HttpClient();
+    client.SetTimeout(10000);
+    var response = client.Send(new HttpRequest(HttpMethod.Post, address(server)).SetMultipartForm(form));
+    worker.Join();
+    Assert.Equal(200, response.StatusCode);
+    Assert.Equal(Hex.Encode(bytes), Hex.Encode(response.Body));
+}
+
+[Test]
+void buffered_form_uses_the_same_section_api() { roundTrip(false, false); }
+
+[Test]
+void fixed_form_round_trips_binary() { roundTrip(true, false); }
+
+[Test]
+void chunked_form_round_trips_binary() { roundTrip(true, true); }
+
+string requestHead() {
+    return "POST /upload HTTP/1.1\r\nHost: localhost\r\nContent-Type: multipart/form-data; boundary=B\r\n";
+}
+
+string opening() {
+    return "--B\r\nContent-Disposition: form-data; name=x\r\n\r\n";
+}
+
+[Test]
+void first_field_is_available_while_the_sender_waits_to_upload_the_file() {
+    using var server = new HttpServer();
+    server.Bind("127.0.0.1", 0);
+    server.SetStreamRequestBodies(true);
+    var ready = new Semaphore(0);
+    Thread worker = Thread.Start(() => {
+        server.HandleNext(ctx => {
+            var reader = ctx.OpenMultipartForm();
+            string field = Utf8.GetString(part(reader).Body.ReadAllBytes());
+            if (field == "start") ready.Release();
+            var file = part(reader);
+            Assert.Equal("a", file.FileName);
+            string data = Utf8.GetString(file.Body.ReadAllBytes());
+            Assert.Null(reader.ReadNext());
+            ctx.SendText(200, data);
+        });
+    });
+    using var client = TcpClient.ConnectTo("127.0.0.1", server.LocalPort());
+    client.SetReadTimeout(10000);
+    var stream = client.GetStream();
+    string first = opening() + "start\r\n--B\r\n";
+    string last = "Content-Disposition: form-data; name=f; filename=a\r\n\r\npayload\r\n--B--\r\n";
+    int length = first.Length + last.Length;
+    stream.WriteAllBytes(Utf8.GetBytes(requestHead() + "Content-Length: " + length.ToString() + "\r\n\r\n" + first));
+    bool early = ready.Wait(5000L);
+    stream.WriteAllBytes(Utf8.GetBytes(last));
+    string response = Utf8.GetString(stream.ReadAllBytes());
+    worker.Join();
+    Assert.True(early);
+    Assert.True(response.EndsWith("payload"));
+}
+
+[Test]
+void final_read_consumes_epilogue_and_chunk_trailers_but_not_next_request() {
+    using var server = new HttpServer();
+    server.Bind("127.0.0.1", 0);
+    server.SetStreamRequestBodies(true);
+    using var scope = Task.Scope();
+    var worker = scope.Spawn(() => {
+        server.Serve(ctx => {
+            if (ctx.Request.Url == "/upload") {
+                var reader = ctx.OpenMultipartForm();
+                string value = Utf8.GetString(part(reader).Body.ReadAllBytes());
+                Assert.Null(reader.ReadNext());
+                ctx.SendText(200, "field=" + value);
+            } else {
+                ctx.SendText(200, "next=" + ctx.Request.Url);
+            }
+        }, 2);
+    });
+    try {
+        using var client = TcpClient.ConnectTo("127.0.0.1", server.LocalPort());
+        client.SetReadTimeout(10000);
+        var stream = client.GetStream();
+        string body = opening() + "xyz\r\n--B--\r\nafter";
+        string wire = requestHead() + "Transfer-Encoding: chunked\r\n\r\n";
+        for (int i = 0; i < body.Length; i++) wire += "1\r\n" + body.Substring(i, 1) + "\r\n";
+        wire += "0\r\nX-End: ok\r\n\r\nGET /again HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+        stream.WriteAllBytes(Utf8.GetBytes(wire));
+        string response = Utf8.GetString(stream.ReadAllBytes());
+        Assert.Contains("field=xyz", response);
+        Assert.True(response.EndsWith("next=/again"));
+    } finally {
+        server.Stop();
+        worker.Wait();
+    }
+}
+
+int status(string type, string body, long partLimit, int maxParts, int headerLimit, int totalLimit) {
+    using var server = new HttpServer();
+    server.Bind("127.0.0.1", 0);
+    server.SetStreamRequestBodies(true);
+    server.SetMaxBodyBytes(totalLimit);
+    Thread worker = Thread.Start(() => {
+        server.HandleNext(ctx => {
+            var reader = ctx.OpenMultipartForm(headerLimit, maxParts, partLimit);
+            while (reader.ReadNext() != null) { }
+            ctx.SendText(200, "ok");
+        });
+    });
+    using var client = new HttpClient();
+    client.SetTimeout(10000);
+    var request = new HttpRequest(HttpMethod.Post, address(server));
+    request.SetHeader("Content-Type", type).SetBody(Utf8.GetBytes(body));
+    int code = client.Send(request).StatusCode;
+    worker.Join();
+    return code;
+}
+
+[Test]
+void invalid_requests_are_bad_requests_not_handler_failures() {
+    string type = "multipart/form-data; boundary=B";
+    Assert.Equal(400, status("multipart/form-data", "--B--", 100L, 2, 100, 1024));
+    Assert.Equal(400, status(type, opening() + "cut off", 100L, 2, 100, 1024));
+    Assert.Equal(400, status(type, "--B\r\nContent-Type: text/plain\r\n\r\nx\r\n--B--", 100L, 2, 100, 1024));
+}
+
+[Test]
+void per_part_and_server_limits_reject_instead_of_accepting_skipped_data() {
+    string type = "multipart/form-data; boundary=B";
+    string body = opening() + "abc\r\n" + opening() + "\r\n--B--";
+    Assert.Equal(200, status(type, body, 3L, 2, 100, body.Length));
+    Assert.Equal(413, status(type, body, 2L, 2, 100, 1024));
+    Assert.Equal(413, status(type, body, 3L, 1, 100, 1024));
+    Assert.Equal(413, status(type, body, 3L, 2, 10, 1024));
+    Assert.Equal(413, status(type, body, 3L, 2, 100, body.Length - 1));
+}
+
+string sendWire(string request, int maxBody) {
+    using var server = new HttpServer();
+    server.Bind("127.0.0.1", 0);
+    server.SetStreamRequestBodies(true);
+    server.SetMaxBodyBytes(maxBody);
+    Thread worker = Thread.Start(() => {
+        server.HandleNext(ctx => {
+            var reader = ctx.OpenMultipartForm();
+            while (reader.ReadNext() != null) { }
+            ctx.SendText(200, "ok");
+        });
+    });
+    using var client = TcpClient.ConnectTo("127.0.0.1", server.LocalPort());
+    client.SetReadTimeout(10000);
+    var stream = client.GetStream();
+    stream.WriteAllBytes(Utf8.GetBytes(request));
+    string response = Utf8.GetString(stream.ReadAllBytes());
+    worker.Join();
+    return response;
+}
+
+[Test]
+void malformed_chunk_size_is_a_client_error_while_streaming() {
+    string bad = requestHead() + "Transfer-Encoding: chunked\r\n\r\nbad-size\r\n";
+    Assert.True(sendWire(bad, 1024).StartsWith("HTTP/1.1 400"));
+}
+
+[Test]
+void conflicting_content_types_are_rejected_before_reading_a_section() {
+    string bad = requestHead() + "content-type: multipart/form-data; boundary=C\r\nContent-Length: 5\r\n\r\n--B--";
+    Assert.True(sendWire(bad, 1024).StartsWith("HTTP/1.1 400"));
+}
+
+[Test]
+void final_read_still_enforces_total_server_limit_on_chunked_epilogue() {
+    string head = requestHead() + "Transfer-Encoding: chunked\r\n\r\n7\r\n--B--\r\n\r\n";
+    Assert.True(sendWire(head + "1\r\n", 7).StartsWith("HTTP/1.1 413"));
+}

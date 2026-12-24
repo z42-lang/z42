@@ -29,7 +29,7 @@ include = ["benches/package-graph/*.z42"]
 [dependencies]
 # 编译器域库不复制进 builder，运行时通过 ../z42c 共享完整后端闭包。
 "z42c.pipeline" = { version = "0.1.0", deploy = "shared" }
-"z42.build"   = { version = "0.1.0", deploy = "shared" }   # Pipeline 八相位及编译后端静态依赖
+"z42.build"   = { version = "0.1.0", deploy = "shared" }   # BuildPipeline 八相位及编译后端静态依赖
 "z42.package" = { version = "0.1.0", deploy = "shared" }   # ZpkgReader（1c 携带解析沿依赖闭包读 PLGS / DEPS；SDK 库同款按名声明）
 "z42.project" = { version = "0.1.0", deploy = "shared" }   # ProjectManifest / ManifestLoader（build/new/export 动词读清单）
 "z42.workload.ios" = { path = "../workload/ios/appbuilder", version = "0.1.0" }   # 组装 SwiftPM 的 Runtime XCFramework

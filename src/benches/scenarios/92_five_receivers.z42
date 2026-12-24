@@ -1,0 +1,51 @@
+// tier: full — five scalar receivers, expected 10500000
+namespace Bench.FiveReceivers;
+
+using Std.IO;
+
+class Animal {
+    public virtual int Speak() { return 0; }
+}
+
+class Cat : Animal {
+    public override int Speak() { return 1; }
+}
+
+class Dog : Animal {
+    public override int Speak() { return 2; }
+}
+
+class Cow : Animal {
+    public override int Speak() { return 3; }
+}
+
+class Pig : Animal {
+    public override int Speak() { return 4; }
+}
+
+class Owl : Animal { public override int Speak() { return 5; } }
+long Drive(Animal[] arr, long n) {
+    long total = 0L;
+    long i = 0L;
+    while (i < n) {
+        Animal a = arr[(int)(i % 8L)];
+        total = total + (long)a.Speak();
+        i = i + 1L;
+    }
+    return total;
+}
+
+void Main() {
+    Animal[] arr = new Animal[8];
+    arr[0] = new Cat();
+    arr[1] = new Dog();
+    arr[2] = new Cow();
+    arr[3] = new Pig();
+    arr[4] = new Owl();
+    arr[5] = arr[0];
+    arr[6] = arr[1];
+    arr[7] = arr[2];
+
+    long result = Drive(arr, 4000000L);
+    Console.WriteLine(result.ToString());
+}

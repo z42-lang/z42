@@ -1,0 +1,48 @@
+namespace Z42.Project;
+
+using Std.Toml;
+using Std.IO;
+
+public static partial class ManifestLoader {
+    /// 从文件路径加载 workspace 清单。
+    /// 写错同 `Load`：抛 `TomlException`，消息前缀 `<路径>[:行:列]: `。
+    public static WorkspaceManifest LoadWorkspace(string tomlPath) {
+        string text = File.ReadAllText(tomlPath);
+        try { return ManifestLoader.ParseWorkspaceText(text); }
+        catch (TomlException e) { throw ManifestLoader._atPath(tomlPath, e); }
+    }
+
+    /// 从 TOML 文本解析 workspace 清单（`[workspace]`）。
+    public static WorkspaceManifest ParseWorkspaceText(string text) {
+        var root = TomlValue.Parse(text);
+        string[] members = new string[0];
+        string[] exclude = new string[0];
+        string[] defMembers = new string[0];
+        bool hasOut = false; string outDir = "";
+        bool hasCache = false; string cacheDir = "";
+        DepEntry[] wdeps = new DepEntry[0];
+        WorkspaceGraph graph = null;
+        TomlValue w = null;
+        TomlValue tv = null;   // 取子树用的共用出参（下同：一个函数一个，避免每行一个临时量）
+        if (root.TryGet("workspace", ref w)) {
+            if (w.TryGet("members", ref tv))         { members = ManifestLoader._strArray(tv); }
+            if (w.TryGet("exclude", ref tv))         { exclude = ManifestLoader._strArray(tv); }
+            if (w.TryGet("default_members", ref tv)) { defMembers = ManifestLoader._strArray(tv); }
+            TomlValue wb = null;
+            if (w.TryGet("build", ref wb)) {
+                hasOut   = wb.TryGetValue<string>("output_dir", ref outDir);
+                hasCache = wb.TryGetValue<string>("cache_dir",  ref cacheDir);
+                TomlValue graphTable = null;
+                if (wb.TryGet("graph", ref graphTable)) { graph = WorkspaceGraph.Parse(graphTable); }
+            }
+            wdeps = ManifestLoader._parseDeps(w, "dependencies");
+        }
+        WorkspaceManifest wm = new WorkspaceManifest(members, members.Length, exclude, exclude.Length,
+                                     defMembers, defMembers.Length,
+                                     hasOut, outDir, hasCache, cacheDir,
+                                     wdeps, wdeps.Length);
+        wm.UnknownKeys = ManifestKeys.AuditWorkspace(root).Unknown();
+        wm.Graph = graph;
+        return wm;
+    }
+}

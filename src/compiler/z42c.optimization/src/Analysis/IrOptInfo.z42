@@ -13,43 +13,108 @@
 namespace Z42.Optimization;
 
 using Z42.IR;
-using Z42.IR.BinaryFormat;   // ZbcInstr._parseIntLit（const-fold 复用编译器权威字面量解析）
 
 public sealed class IrOptInfo {
 
     // ── const-fold 支持 ─────────────────────────────────────────────────────────────
     // 整数常量值：ConstI64Instr → _parseIntLit(Text)（canonical，与 ZbcWriter 编码同一解析）。
     public static bool IsConstI64(IrInstr ins) { return ins is ConstI64Instr; }
-    public static long ConstI64Val(IrInstr ins) { return ZbcInstr._parseIntLit((ins as ConstI64Instr).Text); }
+    public static long ConstI64Val(IrInstr ins) { return NumericLiteral.ParseInteger((ins as ConstI64Instr).Text); }
 
-    // 尝试常量折叠：ins 是二元 int 运算/比较、两操作数都是已知 int 常量(cint/cval) → 返回折叠后的
-    // Const 指令（保 Dst）；否则 null。整数算术**仅非负结果才折**；
-    // div/rem 防除零与 i64::MIN/-1 溢出、shift 防越界；U64 操作数按无符号语义分派（镜像 VM scalar.rs）。
-    // 比较恒安全 → ConstBool。
+    // 同一条 Add 可表示整数加法、浮点加法或字符串拼接。常量表只说明某个操作数的值，
+    // 不能决定整个表达式的语义。先验证类型，再让双常量和单常量规则共享这个前提。
     public static IrInstr TryConstFold(IrInstr ins, bool[] cint, long[] cval) {
-        // 每条：先试双常量折叠（→ Const）；不成再试单操作数代数恒等式（→ Copy 或 Const 0）。
-        // 恒等式安全性：→Copy 保留另一操作数的读（不新增死值）；→Const 0 让操作数可能变死，
-        // 但 temp-DCE 只删 IsPure 指令，故有副作用的 producer 仍保留。皆 int 语义、无溢出/抛出顾虑。
-        if (ins is AddInstr) { AddInstr i = ins as AddInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { long r = cval[i.A.Id] + cval[i.B.Id]; if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); } } if (IrOptInfo._cvIs(cint, cval, i.A, 0L)) { return new CopyInstr(i.Dst, i.B); } if (IrOptInfo._cvIs(cint, cval, i.B, 0L)) { return new CopyInstr(i.Dst, i.A); } return null; }
-        if (ins is SubInstr) { SubInstr i = ins as SubInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { long r = cval[i.A.Id] - cval[i.B.Id]; if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); } } if (IrOptInfo._cvIs(cint, cval, i.B, 0L)) { return new CopyInstr(i.Dst, i.A); } return null; }
-        if (ins is MulInstr) { MulInstr i = ins as MulInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { long r = cval[i.A.Id] * cval[i.B.Id]; if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); } } if (IrOptInfo._cvIs(cint, cval, i.A, 0L) || IrOptInfo._cvIs(cint, cval, i.B, 0L)) { return new ConstI64Instr(i.Dst, "0"); } if (IrOptInfo._cvIs(cint, cval, i.A, 1L)) { return new CopyInstr(i.Dst, i.B); } if (IrOptInfo._cvIs(cint, cval, i.B, 1L)) { return new CopyInstr(i.Dst, i.A); } return null; }
-        if (ins is DivInstr) { return IrOptInfo._foldDivRem(ins as DivInstr, true, cint, cval); }
-        if (ins is RemInstr) { return IrOptInfo._foldDivRem(ins as RemInstr, false, cint, cval); }
-        if (ins is BitAndInstr) { BitAndInstr i = ins as BitAndInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { long r = cval[i.A.Id] & cval[i.B.Id]; if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); } } if (IrOptInfo._cvIs(cint, cval, i.A, 0L) || IrOptInfo._cvIs(cint, cval, i.B, 0L)) { return new ConstI64Instr(i.Dst, "0"); } return null; }
-        if (ins is BitOrInstr)  { BitOrInstr i = ins as BitOrInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { long r = cval[i.A.Id] | cval[i.B.Id]; if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); } } if (IrOptInfo._cvIs(cint, cval, i.A, 0L)) { return new CopyInstr(i.Dst, i.B); } if (IrOptInfo._cvIs(cint, cval, i.B, 0L)) { return new CopyInstr(i.Dst, i.A); } return null; }
-        if (ins is BitXorInstr) { BitXorInstr i = ins as BitXorInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { long r = cval[i.A.Id] ^ cval[i.B.Id]; if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); } } if (IrOptInfo._cvIs(cint, cval, i.A, 0L)) { return new CopyInstr(i.Dst, i.B); } if (IrOptInfo._cvIs(cint, cval, i.B, 0L)) { return new CopyInstr(i.Dst, i.A); } return null; }
-        if (ins is ShlInstr) { ShlInstr i = ins as ShlInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { long c = cval[i.B.Id]; if (c >= 0 && c <= 63) { long r = cval[i.A.Id] << (int)c; if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); } } } if (IrOptInfo._cvIs(cint, cval, i.B, 0L)) { return new CopyInstr(i.Dst, i.A); } return null; }
-        if (ins is ShrInstr) { return IrOptInfo._foldShr(ins as ShrInstr, cint, cval); }
-        if (ins is EqInstr) { EqInstr i = ins as EqInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { return new ConstBoolInstr(i.Dst, cval[i.A.Id] == cval[i.B.Id]); } return null; }
-        if (ins is NeInstr) { NeInstr i = ins as NeInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { return new ConstBoolInstr(i.Dst, cval[i.A.Id] != cval[i.B.Id]); } return null; }
-        if (ins is LtInstr) { LtInstr i = ins as LtInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { bool b = IrOptInfo._pairU64(i.A, i.B) ? ((ulong)cval[i.A.Id] < (ulong)cval[i.B.Id]) : (cval[i.A.Id] < cval[i.B.Id]); return new ConstBoolInstr(i.Dst, b); } return null; }
-        if (ins is LeInstr) { LeInstr i = ins as LeInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { bool b = IrOptInfo._pairU64(i.A, i.B) ? ((ulong)cval[i.A.Id] <= (ulong)cval[i.B.Id]) : (cval[i.A.Id] <= cval[i.B.Id]); return new ConstBoolInstr(i.Dst, b); } return null; }
-        if (ins is GtInstr) { GtInstr i = ins as GtInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { bool b = IrOptInfo._pairU64(i.A, i.B) ? ((ulong)cval[i.A.Id] > (ulong)cval[i.B.Id]) : (cval[i.A.Id] > cval[i.B.Id]); return new ConstBoolInstr(i.Dst, b); } return null; }
-        if (ins is GeInstr) { GeInstr i = ins as GeInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { bool b = IrOptInfo._pairU64(i.A, i.B) ? ((ulong)cval[i.A.Id] >= (ulong)cval[i.B.Id]) : (cval[i.A.Id] >= cval[i.B.Id]); return new ConstBoolInstr(i.Dst, b); } return null; }
         if (ins is ConvertInstr) {
             ConvertInstr cv = ins as ConvertInstr;
             if (IrOptInfo._isNoopConvert(cv.Src.Type, cv.Dst.Type)) { return new CopyInstr(cv.Dst, cv.Src); }
             return null;
+        }
+        if (!(ins is IrBinInstr)) { return null; }
+        IrBinInstr i = ins as IrBinInstr;
+        if (!IrOptInfo._integer(i.A.Type) || !IrOptInfo._integer(i.B.Type)) { return null; }
+
+        bool left = IrOptInfo._known(cint, i.A);
+        bool right = IrOptInfo._known(cint, i.B);
+        if (!left && !right) { return null; }
+        if (i.Dst.Type == IrType.Bool) {
+            if (!left || !right) { return null; }
+            return IrOptInfo._foldCompare(i, cval[i.A.Id], cval[i.B.Id]);
+        }
+        if (!IrOptInfo._integer(i.Dst.Type)) { return null; }
+        if (left && right) {
+            IrInstr folded = IrOptInfo._foldArithmetic(i, cval[i.A.Id], cval[i.B.Id]);
+            if (folded != null) { return folded; }
+        }
+        if (right) {
+            IrInstr folded = IrOptInfo._identity(i, cval[i.B.Id], i.A, true);
+            if (folded != null) { return folded; }
+        }
+        if (left) { return IrOptInfo._identity(i, cval[i.A.Id], i.B, false); }
+        return null;
+    }
+
+    private static bool _integer(int tag) { return tag >= IrType.I8 && tag <= IrType.U64; }
+
+    private static bool _known(bool[] cint, TypedReg r) {
+        return r.Id >= 0 && r.Id < cint.Length && cint[r.Id];
+    }
+
+    private static IrInstr _foldCompare(IrBinInstr i, long a, long b) {
+        if (i is EqInstr) { return new ConstBoolInstr(i.Dst, a == b); }
+        if (i is NeInstr) { return new ConstBoolInstr(i.Dst, a != b); }
+        bool u = IrOptInfo.PairU64(i.A, i.B);
+        if (i is LtInstr) { return new ConstBoolInstr(i.Dst, u ? (ulong)a < (ulong)b : a < b); }
+        if (i is LeInstr) { return new ConstBoolInstr(i.Dst, u ? (ulong)a <= (ulong)b : a <= b); }
+        if (i is GtInstr) { return new ConstBoolInstr(i.Dst, u ? (ulong)a > (ulong)b : a > b); }
+        if (i is GeInstr) { return new ConstBoolInstr(i.Dst, u ? (ulong)a >= (ulong)b : a >= b); }
+        return null;
+    }
+
+    private static IrInstr _foldArithmetic(IrBinInstr i, long a, long b) {
+        long r;
+        if (i is AddInstr) { r = a + b; }
+        else if (i is SubInstr) { r = a - b; }
+        else if (i is MulInstr) { r = a * b; }
+        else if (i is BitAndInstr) { r = a & b; }
+        else if (i is BitOrInstr) { r = a | b; }
+        else if (i is BitXorInstr) { r = a ^ b; }
+        else if (i is DivInstr || i is RemInstr) {
+            if (b == 0) { return null; }
+            if (IrOptInfo.PairU64(i.A, i.B)) {
+                r = i is DivInstr ? (long)((ulong)a / (ulong)b) : (long)((ulong)a % (ulong)b);
+            } else {
+                if (a == (-9223372036854775807L - 1L) && b == -1L) { return null; }
+                r = i is DivInstr ? a / b : a % b;
+            }
+        }
+        else if (i is ShlInstr || i is ShrInstr) {
+            if (b < 0 || b > 63) { return null; }
+            if (i is ShlInstr) { r = a << (int)b; }
+            else if (i.A.Type == IrType.U64) { r = (long)((ulong)a >> (int)b); }
+            else { r = a >> (int)b; }
+        }
+        else { return null; }
+        // 先按运算结果的宽度绕回，再决定是否可以编码为非负字面量。
+        if (i.Dst.Type == IrType.I32) { r = (long)(int)r; }
+        if (r < 0) { return null; }
+        return new ConstI64Instr(i.Dst, r.ToString());
+    }
+
+    // right 表示常量在右侧。非交换运算只能对这个方向应用恒等式。
+    private static IrInstr _identity(IrBinInstr i, long value, TypedReg other, bool right) {
+        if ((value == 0 && (i is MulInstr || i is BitAndInstr)) || (value == 1 && right && i is RemInstr)) {
+            return new ConstI64Instr(i.Dst, "0");
+        }
+        // 被复制的值也必须已经按 int 符号扩展。uint 的最高位可能置位。
+        if (i.Dst.Type == IrType.I32 && (other.Type == IrType.U32 || other.Type == IrType.I64 || other.Type == IrType.U64)) {
+            return null;
+        }
+        if (value == 0) {
+            if (i is AddInstr || i is BitOrInstr || i is BitXorInstr) { return new CopyInstr(i.Dst, other); }
+            if (right && (i is SubInstr || i is ShlInstr || i is ShrInstr)) { return new CopyInstr(i.Dst, other); }
+        }
+        if (value == 1) {
+            if (i is MulInstr || (right && i is DivInstr)) { return new CopyInstr(i.Dst, other); }
         }
         return null;
     }
@@ -63,54 +128,6 @@ public sealed class IrOptInfo {
         if (dstType == IrType.F64 || dstType == IrType.F32) { return srcType == IrType.F64 || srcType == IrType.F32; }
         if (dstType == IrType.Bool) { return srcType == IrType.Bool; }
         return false;
-    }
-
-    private static IrInstr _foldDivRem(IrBinInstr i, bool isDiv, bool[] cint, long[] cval) {
-        if (IrOptInfo._cc(cint, i.A, i.B)) {
-            long a = cval[i.A.Id];
-            long c = cval[i.B.Id];
-            if (c != 0) {
-                if (IrOptInfo._pairU64(i.A, i.B)) {
-                    long r = isDiv ? (long)((ulong)a / (ulong)c) : (long)((ulong)a % (ulong)c);
-                    if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); }
-                } else if (!(a == (-9223372036854775807L - 1L) && c == -1L)) {
-                    long r = isDiv ? (a / c) : (a % c);
-                    if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); }
-                }
-            }
-        }
-        if (IrOptInfo._cvIs(cint, cval, i.B, 1L)) {
-            if (isDiv) { return new CopyInstr(i.Dst, i.A); }
-            return new ConstI64Instr(i.Dst, "0");
-        }
-        return null;
-    }
-
-    private static IrInstr _foldShr(ShrInstr i, bool[] cint, long[] cval) {
-        if (IrOptInfo._cc(cint, i.A, i.B)) {
-            long c = cval[i.B.Id];
-            if (c >= 0 && c <= 63) {
-                long r = IrOptInfo._isU64(i.A)
-                    ? (long)((ulong)cval[i.A.Id] >> (int)c)
-                    : (cval[i.A.Id] >> (int)c);
-                if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); }
-            }
-        }
-        if (IrOptInfo._cvIs(cint, cval, i.B, 0L)) { return new CopyInstr(i.Dst, i.A); }
-        return null;
-    }
-
-    private static bool _isU64(TypedReg r) { return r.Type == IrType.U64; }
-    private static bool _pairU64(TypedReg a, TypedReg b) { return a.Type == IrType.U64 || b.Type == IrType.U64; }
-
-    private static bool _cc(bool[] cint, TypedReg a, TypedReg b) {
-        return a.Id >= 0 && a.Id < cint.Length && b.Id >= 0 && b.Id < cint.Length && cint[a.Id] && cint[b.Id];
-    }
-
-    // 代数恒等式助手：reg 是否为已知 int 常量且值 == v（越界安全）。
-    // 用于单操作数恒等折叠（x+0→x、x*1→x、x*0→0 等），操作数皆 int（Add/Mul/… 只对 int 发射）。
-    private static bool _cvIs(bool[] cint, long[] cval, TypedReg r, long v) {
-        return r.Id >= 0 && r.Id < cint.Length && cint[r.Id] && cval[r.Id] == v;
     }
 
     // ── 读 / 写寄存器（统一操作数接口）──────────────────────────────────────────────
@@ -197,14 +214,13 @@ public sealed class IrOptInfo {
         string op = IrOptInfo._cseOpName(ins);
         if (op == null) { return null; }
         if (ins is IrBinInstr) { IrBinInstr b = ins as IrBinInstr; return IrOptInfo._binKey(op, b.Dst, b.A, b.B, defs, paramCount); }
-        if (ins is ConvertInstr) { ConvertInstr cv = ins as ConvertInstr; return IrOptInfo._unKeyT(op, cv.Dst, cv.Src, defs, paramCount); }
         IrUnInstr u = ins as IrUnInstr;
         return IrOptInfo._unKey(op, u.Dst, u.Src, defs, paramCount);
     }
 
     // CSE-able 纯计算 op 的 value-number 名；非 CSE-able（StrConcat 分配、ToStr 调用户码、Copy 由 copy-prop 处理等）→ null。
     public static string CseOpName(IrInstr ins) { return IrOptInfo._cseOpName(ins); }
-    public static bool PairU64(TypedReg a, TypedReg b) { return IrOptInfo._pairU64(a, b); }
+    public static bool PairU64(TypedReg a, TypedReg b) { return a.Type == IrType.U64 || b.Type == IrType.U64; }
 
     private static string _cseOpName(IrInstr ins) {
         if (ins is AddInstr)    { return "add"; }
@@ -244,18 +260,12 @@ public sealed class IrOptInfo {
     private static string _binKey(string op, TypedReg dst, TypedReg a, TypedReg b, int[] defs, int pc) {
         if (!IrOptInfo._dstOk(dst, defs)) { return null; }
         if (!IrOptInfo._stableR(a, defs, pc) || !IrOptInfo._stableR(b, defs, pc)) { return null; }
-        return op + "|" + a.Id.ToString() + "|" + b.Id.ToString();
+        return op + "|t" + dst.Type.ToString() + "|" + a.Id.ToString() + "|" + b.Id.ToString();
     }
     private static string _unKey(string op, TypedReg dst, TypedReg s, int[] defs, int pc) {
         if (!IrOptInfo._dstOk(dst, defs)) { return null; }
         if (!IrOptInfo._stableR(s, defs, pc)) { return null; }
-        return op + "|" + s.Id.ToString();
-    }
-    // convert 结果类型随 Dst.Type → key 含目标类型标签（同 src 不同目标类型不可复用）。
-    private static string _unKeyT(string op, TypedReg dst, TypedReg s, int[] defs, int pc) {
-        if (!IrOptInfo._dstOk(dst, defs)) { return null; }
-        if (!IrOptInfo._stableR(s, defs, pc)) { return null; }
-        return op + "|" + s.Id.ToString() + "|t" + dst.Type.ToString();
+        return op + "|t" + dst.Type.ToString() + "|" + s.Id.ToString();
     }
     private static bool _dstOk(TypedReg d, int[] defs) { return d.Id >= 0 && d.Id < defs.Length && defs[d.Id] == 1; }
     private static bool _stableR(TypedReg r, int[] defs, int pc) {

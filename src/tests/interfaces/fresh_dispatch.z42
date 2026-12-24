@@ -1,0 +1,77 @@
+// The interface slot selects the second overload, including after reassignment.
+interface IReader { int Read(int x); }
+
+class First : IReader {
+    public int Read(string text) { return 99; }
+    public int Read(int x) { return x + 1; }
+}
+
+class Second : IReader {
+    public int Read(int x) { return x + 2; }
+}
+
+int Select(bool replace) {
+    IReader value = new First();
+    if (replace) { value = new Second(); }
+    return value.Read(7);
+}
+
+int Loop(bool replace) {
+    IReader reader = new First();
+    int sum = 0;
+    for (int i = 0; i < 3; i++) {
+        sum += reader.Read(7);
+        if (replace) { reader = new Second(); }
+    }
+    return sum;
+}
+
+int Scoped(bool enabled, bool replace) {
+    if (!enabled) { return 0; }
+    First first = new First();
+    IReader source = first;
+    int sum = 0;
+    for (int i = 0; i < 3; i++) {
+        IReader stable = first;
+        IReader changing = source;
+        sum += stable.Read(7);
+        sum += changing.Read(7);
+        if (replace) { source = new Second(); }
+    }
+    return sum;
+}
+
+class OffsetReader : IReader {
+    public int Offset;
+    public int Read(int x) { return x + this.Offset; }
+}
+
+int Joined(bool left) {
+    IReader reader;
+    if (left) {
+        OffsetReader a = new OffsetReader();
+        a.Offset = 5;
+        reader = a;
+    } else {
+        OffsetReader b = new OffsetReader();
+        b.Offset = 9;
+        reader = b;
+    }
+    return reader.Read(1);
+}
+
+void Main() {
+    Assert.Equal(6, Joined(true));
+    Assert.Equal(10, Joined(false));
+    Assert.Equal(0, Scoped(false, true));
+    Assert.Equal(48, Scoped(true, false));
+    Assert.Equal(50, Scoped(true, true));
+    Assert.Equal(24, Loop(false));
+    Assert.Equal(26, Loop(true));
+    IReader reader = new First();
+    Assert.Equal(8, reader.Read(7));
+    reader = new Second();
+    Assert.Equal(9, reader.Read(7));
+    Assert.Equal(8, Select(false));
+    Assert.Equal(9, Select(true));
+}

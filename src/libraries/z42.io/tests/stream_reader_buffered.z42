@@ -38,6 +38,139 @@ class ChunkSource : Stream {
 }
 ChunkSource source(string text, int chunk) { return new ChunkSource(Encoding.GetUtf8().GetBytes(text), chunk); }
 
+Encoding[] unicodeEncodings() {
+    return new Encoding[] { Encoding.GetUtf8(), Encoding.GetUtf16LE(), Encoding.GetUtf16BE(),
+        Encoding.GetUtf32LE(), Encoding.GetUtf32BE() };
+}
+
+[Test]
+void test_unicode_reader_all_chunk_boundaries() {
+    foreach (var encoding in unicodeEncodings()) {
+        string text = "A😀é中\r\n\0x";
+        byte[] data = encoding.GetBytes(text);
+        for (int n = 1; n <= 7; n++) {
+            var reader = new StreamReader(new ChunkSource(data, n), encoding);
+            Assert.Equal((int)'A', reader.Peek());
+            Assert.Equal("A😀é中", reader.ReadLine());
+            Assert.Equal(0, reader.Read());
+            Assert.Equal("x", reader.ReadToEnd());
+            Assert.Equal(-1, reader.Read());
+        }
+    }
+}
+
+[Test]
+void test_bom_detection_opt_in_and_short_reads() {
+    foreach (var encoding in unicodeEncodings()) {
+        var bytes = new MemoryStream();
+        bytes.WriteAllBytes(encoding.GetPreamble());
+        bytes.WriteAllBytes(encoding.GetBytes("A😀\nB"));
+        byte[] data = bytes.ToArray();
+        var kept = new StreamReader(new ChunkSource(data, 1), encoding);
+        Assert.Equal(0xFEFF, kept.Read());
+        for (int n = 1; n <= 5; n++) {
+            var s = new ChunkSource(data, n);
+            var reader = new StreamReader(s, Encoding.GetUtf8(), true);
+            Assert.Equal(0, s.Calls);
+            Assert.Equal("A😀", reader.ReadLine());
+            Assert.Equal("B", reader.ReadToEnd());
+        }
+        var only = new StreamReader(new ChunkSource(encoding.GetPreamble(), 1), Encoding.GetUtf8(), true);
+        Assert.Equal(-1, only.Read());
+        Assert.Equal(-1, only.Peek());
+    }
+}
+
+[Test]
+void test_bom_fallback_and_ordinary_prefix_delivery() {
+    var s = source("Abc", 1);
+    s.StopAfter = 1;
+    var immediate = new StreamReader(s, Encoding.GetUtf8(), true);
+    Assert.Equal((int)'A', immediate.Read());
+    Encoding e = Encoding.GetUtf16BE();
+    var fallback = new StreamReader(new ChunkSource(e.GetBytes("abc"), 1), e, true);
+    Assert.Equal("abc", fallback.ReadToEnd());
+    var prefix = new StreamReader(source("\0\0X", 1), Encoding.GetUtf8(), true);
+    Assert.Equal("\0\0X", prefix.ReadToEnd());
+}
+
+[Test]
+void test_truncated_wide_input_fails_closed() {
+    foreach (var encoding in unicodeEncodings()) {
+        byte[] full = encoding.GetBytes("😀");
+        for (int length = 1; length < full.Length; length++) {
+            byte[] truncated = new byte[length];
+            Array.CopyRange(full, 0, truncated, 0, length);
+            var r = new StreamReader(new ChunkSource(truncated, 1), encoding);
+            Assert.Throws("FormatException", () => r.Read());
+            Assert.Throws("InvalidOperationException", () => r.Read());
+        }
+    }
+}
+
+[Test]
+void test_reader_surrogate_split_at_buffer_boundary() {
+    char[] chars = new char[2048];
+    for (int i = 0; i < 2047; i++) chars[i] = 'A';
+    chars[2047] = (char)0x1F600;
+    string text = String.FromChars(chars);
+    var e = Encoding.GetUtf16LE();
+    var r = new StreamReader(new MemoryStream(e.GetBytes(text)), e);
+    Assert.Equal(text, r.ReadToEnd());
+}
+
+[Test]
+void test_wide_writer_encodes_slices_and_newlines() {
+    foreach (var e in unicodeEncodings()) {
+        foreach (int size in new int[] { 0, 5, 4096 }) {
+            var stream = new MemoryStream();
+            var writer = new StreamWriter(stream, e, size);
+            writer.Write("中");
+            writer.Write("a😀xb".ToCharArray(), 1, 2);
+            writer.WriteLine();
+            writer.WriteLine("y");
+            writer.AutoFlush = true;
+            writer.Write("z");
+            Assert.Equal("中😀x\ny\nz", e.GetString(stream.ToArray()));
+            writer.Close();
+            Assert.True(stream.CanRead());
+        }
+    }
+}
+
+[Test]
+void test_wide_writer_large_buffer_and_direct_writes() {
+    char[] chars = new char[2051];
+    for (int i = 0; i < chars.Length; i++) chars[i] = (char)0x1F642;
+    chars[1024] = '中';
+    string text = String.FromChars(chars);
+    foreach (var encoding in new Encoding[] { Encoding.GetUtf16BE(), Encoding.GetUtf32LE() }) {
+        foreach (int size in new int[] { 0, 8, 4096 }) {
+            var stream = new MemoryStream();
+            var w = new StreamWriter(stream, encoding, size);
+            w.Write("prefix");
+            w.WriteLine(text);
+            w.Close();
+            Assert.Equal("prefix" + text + "\n", encoding.GetString(stream.ToArray()));
+        }
+    }
+}
+
+[Test]
+void test_retry_preserves_partial_bom_and_surrogate() {
+    Encoding e = Encoding.GetUtf16LE();
+    var data = new MemoryStream();
+    data.WriteAllBytes(e.GetPreamble());
+    data.WriteAllBytes(e.GetBytes("😀z"));
+    for (int i = 2; i <= 6; i++) {
+        var s = new ChunkSource(data.ToArray(), 1);
+        s.FailOn = i;
+        var reader = new StreamReader(s, Encoding.GetUtf8(), true);
+        Assert.Throws("InvalidOperationException", () => reader.Read());
+        Assert.Equal("😀z", reader.ReadToEnd());
+    }
+}
+
 [Test]
 void first_line_does_not_wait_for_eof() {
     ChunkSource s = source("first\n", 4096); s.StopAfter = 1;

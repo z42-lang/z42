@@ -141,8 +141,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         let dst_prom = self.is_promoted(dst);
                         let src_prom = self.is_promoted(src);
                         if dst_prom && src_prom {
-                            let v = self.builder.use_var(Variable::from_u32(src));
-                            self.builder.def_var(Variable::from_u32(dst), v);
+                            let v = read_promoted(self.builder, src);
+                            write_promoted(self.builder, self.reg_types, dst, v);
                         } else if dst_prom {
                             let src_addr = reg_addr(self.builder, self.regs_base, src);
                             let v = if self.promoted_tag(dst) == TAG_F64 {
@@ -150,9 +150,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                             } else {
                                 load_payload_i64(self.builder, src_addr)
                             };
-                            self.builder.def_var(Variable::from_u32(dst), v);
+                            write_promoted(self.builder, self.reg_types, dst, v);
                         } else if src_prom && dst <= self.max_reg {
-                            let v = self.builder.use_var(Variable::from_u32(src));
+                            let v = read_promoted(self.builder, src);
                             let dst_addr = reg_addr(self.builder, self.regs_base, dst);
                             let tag = self.promoted_tag(src);
                             store_const_tag(self.builder, dst_addr, tag, v);
@@ -611,7 +611,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     .builder
                     .ins()
                     .iconst(types::I64, if is_f64 { TAG_F64 } else { TAG_I64 } as i64);
-                let v = self.builder.use_var(Variable::from_u32(arg_reg));
+                let v = read_promoted(self.builder, arg_reg);
                 self.builder.ins().store(flags, tag, callee_regs, dst_off);
                 self.builder.ins().store(flags, v, callee_regs, dst_off + 8);
             } else {

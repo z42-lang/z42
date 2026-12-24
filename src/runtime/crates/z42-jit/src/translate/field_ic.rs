@@ -450,7 +450,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         self.builder.switch_to_block(dead);
                         self.builder.ins().iconst(types::I64, 0)
                     } else {
-                        self.builder.use_var(Variable::from_u32(item))
+                        read_promoted(self.builder, item)
                     }
                 } else {
                     let item_addr = reg_addr(self.builder, self.regs_base, item);
@@ -470,7 +470,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         self.builder.switch_to_block(dead);
                         self.builder.ins().iconst(types::I64, 0)
                     } else {
-                        let raw = self.builder.use_var(Variable::from_u32(item));
+                        let raw = read_promoted(self.builder, item);
                         self.builder
                             .ins()
                             .bitcast(types::I64, MemFlagsData::new(), raw)
@@ -717,7 +717,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         match item_ty {
             Some(t) if t.is_integer() => {
                 let item_payload = if item_prom {
-                    self.builder.use_var(Variable::from_u32(item))
+                    read_promoted(self.builder, item)
                 } else {
                     let item_addr = reg_addr(self.builder, self.regs_base, item);
                     let item_tag = load_tag(self.builder, item_addr);
@@ -740,7 +740,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             }
             Some(IrType::F64) => {
                 let item_payload = if item_prom {
-                    let raw = self.builder.use_var(Variable::from_u32(item));
+                    let raw = read_promoted(self.builder, item);
                     self.builder.ins().bitcast(types::I64, MemFlagsData::new(), raw)
                 } else {
                     let item_addr = reg_addr(self.builder, self.regs_base, item);
@@ -1058,7 +1058,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.builder.switch_to_block(dead);
                     self.builder.ins().iconst(types::I64, 0)
                 } else {
-                    self.builder.use_var(Variable::from_u32(idx))
+                    read_promoted(self.builder, idx)
                 }
             } else {
                 let idx_addr = reg_addr(self.builder, self.regs_base, idx);
@@ -1090,7 +1090,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let raw = self.builder.ins().load(types::I32, flags, addr, 0);
                 let val = self.builder.ins().sextend(types::I64, raw);
                 if out_int_prom {
-                    self.builder.def_var(Variable::from_u32(out_reg), val);
+                    write_promoted(self.builder, self.reg_types, out_reg, val);
                 } else {
                     let dst_addr = reg_addr(self.builder, self.regs_base, out_reg);
                     store_const_tag(self.builder, dst_addr, TAG_I64, val);
@@ -1100,7 +1100,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let addr = self.builder.ins().iadd(h.data, off);
                 let val = self.builder.ins().load(types::I64, flags, addr, 0);
                 if out_int_prom {
-                    self.builder.def_var(Variable::from_u32(out_reg), val);
+                    write_promoted(self.builder, self.reg_types, out_reg, val);
                 } else {
                     let dst_addr = reg_addr(self.builder, self.regs_base, out_reg);
                     store_const_tag(self.builder, dst_addr, TAG_I64, val);
@@ -1110,7 +1110,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let addr = self.builder.ins().iadd(h.data, off);
                 if self.is_promoted(out_reg) && is_typed(self.reg_types, out_reg, IrType::F64) {
                     let valf = self.builder.ins().load(types::F64, flags, addr, 0);
-                    self.builder.def_var(Variable::from_u32(out_reg), valf);
+                    write_promoted(self.builder, self.reg_types, out_reg, valf);
                 } else {
                     let valf = self.builder.ins().load(types::I64, flags, addr, 0);
                     let dst_addr = reg_addr(self.builder, self.regs_base, out_reg);
@@ -1253,7 +1253,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let count32 = self.builder.ins().load(types::I32, flags, count_addr, 0);
         let count_s64 = self.builder.ins().sextend(types::I64, count32);
         let idx_s64 = if idx_prom {
-            self.builder.use_var(Variable::from_u32(idx))
+            read_promoted(self.builder, idx)
         } else {
             let idx_addr = reg_addr(self.builder, self.regs_base, idx);
             load_payload_i64(self.builder, idx_addr)
@@ -1573,7 +1573,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 .copied()
                 .is_some_and(IrType::is_integer)
         {
-            self.builder.def_var(Variable::from_u32(out_reg), val32);
+            write_promoted(self.builder, self.reg_types, out_reg, val32);
         } else {
             let dst_addr = reg_addr(self.builder, self.regs_base, out_reg);
             store_const_tag(self.builder, dst_addr, TAG_I64, val32);
@@ -1608,7 +1608,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 .copied()
                 .is_some_and(IrType::is_integer)
         {
-            self.builder.def_var(Variable::from_u32(out_reg), val64);
+            write_promoted(self.builder, self.reg_types, out_reg, val64);
         } else {
             let dst_addr = reg_addr(self.builder, self.regs_base, out_reg);
             store_const_tag(self.builder, dst_addr, TAG_I64, val64);
@@ -1639,7 +1639,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             && is_typed(self.reg_types, out_reg, IrType::F64)
         {
             let valf = self.builder.ins().load(types::F64, flags, addrf, 0);
-            self.builder.def_var(Variable::from_u32(out_reg), valf);
+            write_promoted(self.builder, self.reg_types, out_reg, valf);
         } else {
             let valf = self.builder.ins().load(types::I64, flags, addrf, 0);
             let dst_addr = reg_addr(self.builder, self.regs_base, out_reg);
@@ -1779,7 +1779,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
     fn emit_store_i64_dst(&mut self, dst_reg: u32, payload: CValue) {
         if self.promoted.get(dst_reg as usize).copied().unwrap_or(false) {
-            self.builder.def_var(Variable::from_u32(dst_reg), payload);
+            write_promoted(self.builder, self.reg_types, dst_reg, payload);
         } else {
             let dst_addr = reg_addr(self.builder, self.regs_base, dst_reg);
             store_const_tag(self.builder, dst_addr, TAG_I64, payload);
@@ -1916,7 +1916,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 .is_some_and(IrType::is_integer);
         if obj_prom_int {
             if let Some(pic_ptr) = pic_ptr.filter(|_| has_prim_i64_pic) {
-                let recv_pay = self.builder.use_var(Variable::from_u32(obj));
+                let recv_pay = read_promoted(self.builder, obj);
                 let hit_blk = self.builder.create_block();
                 self.emit_vcall_leaf_pic_exact_word(prim_id_word, pic_ptr, hit_blk, slow);
 
@@ -2112,7 +2112,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 .is_some_and(IrType::is_integer);
 
         let (obj_tag_opt, obj_pay) = if obj_prom_int {
-            (None, self.builder.use_var(Variable::from_u32(obj)))
+            (None, read_promoted(self.builder, obj))
         } else if let Some((_, fwd_tag, fwd_pay)) = self.prev_tagged_reg.filter(|&(r, _, _)| r == obj)
         {
             (Some(fwd_tag), fwd_pay)
@@ -2122,7 +2122,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         };
 
         let (arg_tag_opt, arg_pay) = if arg_prom_int {
-            (None, self.builder.use_var(Variable::from_u32(arg0)))
+            (None, read_promoted(self.builder, arg0))
         } else {
             let addr = reg_addr(self.builder, self.regs_base, arg0);
             (Some(load_tag(self.builder, addr)), load_payload_i64(self.builder, addr))
@@ -2235,7 +2235,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 .ins()
                 .icmp_imm_s(IntCC::Equal, obj_tag, TAG_OBJECT as i64);
             self.continue_if(ok, slow);
-            (ok, self.builder.use_var(Variable::from_u32(arg0)))
+            (ok, read_promoted(self.builder, arg0))
         } else {
             let arg_addr = reg_addr(self.builder, self.regs_base, arg0);
             let arg_tag = load_tag(self.builder, arg_addr);
@@ -2275,7 +2275,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let w = self.builder.block_params(hit_blk)[0];
         let lit = self.builder.ins().sshr_imm_s(w, 36);
         let op_shifted = self.builder.ins().ushr_imm_u(w, 32);
-        let op = self.builder.ins().band_imm_u(op_shifted, 0xF);
+        let width = z42_rs::engine::scalar::PIC_ARITH_I32 as i64;
+        let op = self.builder.ins().band_imm_u(op_shifted, width - 1);
         let is_add = self
             .builder
             .ins()
@@ -2385,6 +2386,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
         self.builder.switch_to_block(store_blk);
         let res = self.builder.block_params(store_blk)[0];
+        let narrow = self.builder.ins().band_imm_u(op_shifted, width);
+        let lo = sign_extend_int32(self.builder, res);
+        let res = self.builder.ins().select(narrow, lo, res);
         self.emit_store_i64_dst(dst, res);
         self.builder.ins().jump(done, &[]);
 
@@ -2405,7 +2409,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             FieldExt::Keep | FieldExt::Float => raw,
         };
         if self.promoted.get(dst_reg as usize).copied().unwrap_or(false) {
-            self.builder.def_var(Variable::from_u32(dst_reg), payload);
+            write_promoted(self.builder, self.reg_types, dst_reg, payload);
         } else {
             let dst = reg_addr(self.builder, self.regs_base, dst_reg);
             let tag = self.builder.ins().iconst(types::I8, cell.reg_tag);
@@ -2471,7 +2475,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.builder.ins().store(flags, v, cell_addr, fields_off);
                 } else {
                     let v64 = if self.is_promoted(val) {
-                        self.builder.use_var(Variable::from_u32(val))
+                        read_promoted(self.builder, val)
                     } else {
                         let val_addr = reg_addr(self.builder, self.regs_base, val);
                         load_payload_i64(self.builder, val_addr)

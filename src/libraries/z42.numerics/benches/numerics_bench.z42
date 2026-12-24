@@ -50,3 +50,10 @@ void bench_bigint_tostring(Bencher b) {
         GC.KeepAlive(n.ToString());
     });
 }
+
+[Benchmark]
+void bench_bigint_recursive_mul(Bencher b) {
+    var a = BigInt.One.ShiftLeft(4096).Subtract(BigInt.One);
+    var c = BigInt.One.ShiftLeft(3800).Add(new BigInt(37L));
+    b.iter(() => { GC.KeepAlive(a.Multiply(c)); });
+}

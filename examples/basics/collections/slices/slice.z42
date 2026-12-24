@@ -1,0 +1,15 @@
+using Std.IO;
+
+void Main() {
+    // ANCHOR: code
+    var values = [10, 20, 30, 40];
+    var middle = values[1..^1];
+    middle[0] = 99;
+    Console.WriteLine($"{middle[0]} {middle[^1]}");
+    Console.WriteLine(values[1]);
+
+    string text = "你好🙂z42";
+    Console.WriteLine(text[..3]);
+    Console.WriteLine(text[^3..]);
+    // ANCHOR_END: code
+}

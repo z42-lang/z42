@@ -1,24 +1,23 @@
 // zpkg 组装/写入单测（port-z42c-zpkg-build BP-5）。
 // 全文件 byte-identical 对真 C# CLI 由 xtask e2e 承担（TSIG/IMPL follow-up 后升级为全等）。
-namespace Z42cProjectZpkgTests;
+namespace Z42PackageZpkgTests;
 
 using Std.Crypto;
 using Std.Encoding;
 using Std.IO;
 using Z42.Package;
 using Z42.IR;
-using Z42.IR.BinaryFormat;   // 此前漏写（using 不作用于子命名空间）—— 旧的裸 `--emit-zbc`
+using Z42.Zbc;
 using Std.Harness;
-                             // 单文件编译不跑文件级 using 检查，本次按包编译后 E0436 逮到。
 
-ZbcFileZ _mod(string ns, string fname) {
+ZbcFile _mod(string ns, string fname) {
     string[] exports = new string[1];
     exports[0] = fname;
     string[] pool = new string[1];
     IrClassDesc[] classes = new IrClassDesc[0];
     IrFunction[] fns = new IrFunction[0];
     var irm = new IrModule(ns, pool, 1, classes, 0, fns, 0);
-    return new ZbcFileZ("a.z42", "HASH", ns, exports, 1, irm);
+    return new ZbcFile("a.z42", "HASH", ns, exports, 1, irm);
 }
 
 // A u16 rendered little-endian as 4 lowercase hex chars — the shape ToHex()
@@ -41,43 +40,43 @@ void test_sha256_hex_form() {
 [Test]
 void test_entry_autodetect_priority() {
     // FQ .Main 优先于裸 main
-    var e1 = new ZpkgExportZ[2];
-    e1[0] = new ZpkgExportZ("main", "func");
-    e1[1] = new ZpkgExportZ("Demo.Main", "func");
+    var e1 = new ZpkgExport[2];
+    e1[0] = new ZpkgExport("main", "func");
+    e1[1] = new ZpkgExport("Demo.Main", "func");
     Assert.Equal("Demo.Main", ZpkgBuilder.AutoDetectEntry(e1, 2));
     // 仅裸 main
-    var e2 = new ZpkgExportZ[1];
-    e2[0] = new ZpkgExportZ("main", "func");
+    var e2 = new ZpkgExport[1];
+    e2[0] = new ZpkgExport("main", "func");
     Assert.Equal("main", ZpkgBuilder.AutoDetectEntry(e2, 1));
     // 同级歧义
-    var e3 = new ZpkgExportZ[2];
-    e3[0] = new ZpkgExportZ("A.Main", "func");
-    e3[1] = new ZpkgExportZ("B.Main", "func");
+    var e3 = new ZpkgExport[2];
+    e3[0] = new ZpkgExport("A.Main", "func");
+    e3[1] = new ZpkgExport("B.Main", "func");
     Assert.Equal("<ambiguous>", ZpkgBuilder.AutoDetectEntry(e3, 2));
     // 无候选
-    Assert.Equal("", ZpkgBuilder.AutoDetectEntry(new ZpkgExportZ[0], 0));
+    Assert.Equal("", ZpkgBuilder.AutoDetectEntry(new ZpkgExport[0], 0));
     // 类里的静态 `Main()`：IR 名带零参重载后缀 `$0`，烤入的就是这个真实名字（VM 按函数名精确匹配）
-    var e4 = new ZpkgExportZ[2];
-    e4[0] = new ZpkgExportZ("Demo.Program.Helper$1", "func");
-    e4[1] = new ZpkgExportZ("Demo.Program.Main$0", "func");
+    var e4 = new ZpkgExport[2];
+    e4[0] = new ZpkgExport("Demo.Program.Helper$1", "func");
+    e4[1] = new ZpkgExport("Demo.Program.Main$0", "func");
     Assert.Equal("Demo.Program.Main$0", ZpkgBuilder.AutoDetectEntry(e4, 2));
     // 自由函数 Main 与类静态 Main 并存 ⇒ 同级歧义
-    var e5 = new ZpkgExportZ[2];
-    e5[0] = new ZpkgExportZ("Demo.Main", "func");
-    e5[1] = new ZpkgExportZ("Demo.Program.Main$0", "func");
+    var e5 = new ZpkgExport[2];
+    e5[0] = new ZpkgExport("Demo.Main", "func");
+    e5[1] = new ZpkgExport("Demo.Program.Main$0", "func");
     Assert.Equal("<ambiguous>", ZpkgBuilder.AutoDetectEntry(e5, 2));
     // 带参数的 Main（`$1`）不是入口候选
-    var e6 = new ZpkgExportZ[1];
-    e6[0] = new ZpkgExportZ("Demo.Program.Main$1", "func");
+    var e6 = new ZpkgExport[1];
+    e6[0] = new ZpkgExport("Demo.Program.Main$1", "func");
     Assert.Equal("", ZpkgBuilder.AutoDetectEntry(e6, 1));
 }
 
 [Test]
 void test_build_packed_namespaces_and_exports() {
-    var mods = new ZbcFileZ[2];
+    var mods = new ZbcFile[2];
     mods[0] = _mod("Demo", "Demo.F");    // 已 FQ → 幂等不再加前缀
     mods[1] = _mod("Demo", "G");         // 短名 → 限定为 Demo.G
-    ZpkgFileZ z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", mods, 2);
+    ZpkgFile z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", mods, 2);
     Assert.Equal(1, z.NsCount);                       // 同 ns 去重
     Assert.Equal("Demo", z.Namespaces[0]);
     Assert.Equal("Demo.F", z.Exports[0].Symbol);
@@ -87,23 +86,23 @@ void test_build_packed_namespaces_and_exports() {
 
 [Test]
 void test_write_packed_header() {
-    var mods = new ZbcFileZ[1];
+    var mods = new ZbcFile[1];
     mods[0] = _mod("Demo", "Demo.Main");
-    ZpkgFileZ z = ZpkgBuilder.BuildPacked("p", "0.1.0", true, false, "", mods, 1);
+    ZpkgFile z = ZpkgBuilder.BuildPacked("p", "0.1.0", true, false, "", mods, 1);
     Assert.Equal("Demo.Main", z.Entry);               // exe 自动检测
-    string hex = ZpkgWriterZ.WritePacked(z, false).ToHex();
+    string hex = ZpkgWriter.WritePacked(z, false).ToHex();
     // Header layout: "ZPK\0" magic | major u16 LE | minor u16 LE | flags u16 LE
     // | secCount u32 LE. secCount 6 since drop-tsig-expt removed the EXPT section.
     //
-    // The version fields are DERIVED from ZpkgWriterZ.Major/.Minor, never spelled
+    // The version fields are DERIVED from ZpkgWriter.Major/.Minor, never spelled
     // out: this assertion carried the literal minor 0x21 (33) while the format had
     // bumped to 43, and never went red because the whole unit was undiscovered
     // until 2026-09-06 (see _discoverTestUnits). Deriving them keeps the test
     // asserting the header *shape*, which is what it is for, and takes it off
     // the format-bump checklist's manual-sync list.
     Assert.Equal("5a504b00", hex.Substring(0, 8));                     // magic
-    Assert.Equal(_hexU16le(ZpkgWriterZ.Major), hex.Substring(8, 4));   // major
-    Assert.Equal(_hexU16le(ZpkgWriterZ.Minor), hex.Substring(12, 4));  // minor
+    Assert.Equal(_hexU16le(ZpkgWriter.Major), hex.Substring(8, 4));   // major
+    Assert.Equal(_hexU16le(ZpkgWriter.Minor), hex.Substring(12, 4));  // minor
     Assert.Equal("0300", hex.Substring(16, 4));                        // flags Packed|Exe
     Assert.Equal("06000000", hex.Substring(20, 8));                    // secCount
 }
@@ -124,7 +123,7 @@ byte[] _skewHeader(int minor) {
 [Test]
 void version_skew_is_reported_once_per_version() {
     int before = ZpkgReader.SkewWarningCount();
-    int stale = ZpkgWriterZ.Minor + 1;
+    int stale = ZpkgWriter.Minor + 1;
 
     Assert.Null(ZpkgReader.Open(_skewHeader(stale), "stale-a.zpkg"));
     Assert.Equal(before + 1, ZpkgReader.SkewWarningCount());
@@ -142,7 +141,7 @@ void version_skew_is_reported_once_per_version() {
 void matching_version_does_not_warn() {
     int before = ZpkgReader.SkewWarningCount();
     // 版本对得上但段数为 0 → 不是版本失配那条路径，不该产生告警。
-    byte[] ok = _skewHeader(ZpkgWriterZ.Minor);
+    byte[] ok = _skewHeader(ZpkgWriter.Minor);
     ok[8] = (byte)1;    // flags: packed
     Assert.NotNull(ZpkgReader.Open(ok, "fresh.zpkg"));
     Assert.Equal(before, ZpkgReader.SkewWarningCount());
@@ -152,17 +151,17 @@ void matching_version_does_not_warn() {
 // the second dependency checks that the reader advances to the next record.
 [Test]
 void test_deps_roundtrip_reads_file_names() {
-    var mods = new ZbcFileZ[1];
+    var mods = new ZbcFile[1];
     mods[0] = _mod("Demo", "Demo.Main");
-    var deps = new ZpkgDepZ[2];
+    var deps = new ZpkgDep[2];
     string[] ns = new string[] { "UnusedDependencyNamespace" };
-    deps[0] = new ZpkgDepZ("z42.io.zpkg", ns, 1);
+    deps[0] = new ZpkgDep("z42.io.zpkg", ns, 1);
     deps[0].Symbols = new string[] { "Std.IO.File", "Std.IO.Directory" };
     deps[0].SymCount = 2;
-    deps[1] = new ZpkgDepZ("z42.core.zpkg", new string[0], 0);
-    ZpkgFileZ z = ZpkgBuilder.BuildPackedD("p", "0.1.0", false, false, "", mods, 1, deps, 2);
+    deps[1] = new ZpkgDep("z42.core.zpkg", new string[0], 0);
+    ZpkgFile z = ZpkgBuilder.BuildPackedD("p", "0.1.0", false, false, "", mods, 1, deps, 2);
 
-    ZpkgInfo info = ZpkgReader.Open(ZpkgWriterZ.WritePacked(z, false).ToBytes(), "p.zpkg");
+    ZpkgInfo info = ZpkgReader.Open(ZpkgWriter.WritePacked(z, false).ToBytes(), "p.zpkg");
     Assert.NotNull(info);
     string[] got = ZpkgReader.ReadDependencies(info);
     Assert.Equal(2, got.Length);
@@ -174,21 +173,15 @@ void test_deps_roundtrip_reads_file_names() {
 [Test]
 void test_deps_roundtrip_empty_when_no_deps() {
     // **对照**：没有依赖的包读出空数组，而不是崩或读出垃圾。
-    var mods = new ZbcFileZ[1];
+    var mods = new ZbcFile[1];
     mods[0] = _mod("Demo", "Demo.Main");
-    ZpkgFileZ z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", mods, 1);
-    ZpkgInfo info = ZpkgReader.Open(ZpkgWriterZ.WritePacked(z, false).ToBytes(), "p.zpkg");
+    ZpkgFile z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", mods, 1);
+    ZpkgInfo info = ZpkgReader.Open(ZpkgWriter.WritePacked(z, false).ToBytes(), "p.zpkg");
     Assert.NotNull(info);
     Assert.Equal(0, ZpkgReader.ReadDependencies(info).Length);
 }
 
-// ── indexed SIGS 预扫：写端读到的每个池串都必须先 intern（fix-zbc-writer-silent-truncation）──────
-//
-// indexed 包没有 MODS 体，SIGS 用到的串全靠 `ZpkgWriterIndexed._internSigStrings` 手抄一份
-// 「WriteSigEntries 会读哪些串」。它漏了两项：参数名缺省占位 `"?"`（合成函数无参数名）与
-// 方法级型参名。漏的后果此前是写成 0xFFFFFFFF、消费方读包时越界；`ZbcStringPool.Idx` 改为
-// 未命中即抛之后，是写包当场失败。夹具故意让两个串**只**出现在这两个位置：
-// 型参名不出现在参数/返回类型里，参数没有名字。
+// Indexed 包从散装 .zbc 恢复签名。夹具让型参名只出现在方法类型参数中，缺省参数名使用占位串。
 [Test]
 void test_loose_signatures_preserve_placeholder_and_method_constraints() {
     IrBlock[] blocks = new IrBlock[0];
@@ -208,9 +201,9 @@ void test_loose_signatures_preserve_placeholder_and_method_constraints() {
     string[] exports = new string[1]; exports[0] = "Demo.Probe";
     string[] pool = new string[1];
     var irm = new IrModule("Demo", pool, 1, new IrClassDesc[0], 0, fns, 1);
-    var mods = new ZbcFileZ[1];
-    mods[0] = new ZbcFileZ("a.z42", "HASH", "Demo", exports, 1, irm);
-    ZpkgFileZ z = ZpkgBuilder.BuildPackedD("p", "0.1.0", false, false, "", mods, 1, new ZpkgDepZ[0], 0);
+    var mods = new ZbcFile[1];
+    mods[0] = new ZbcFile("a.z42", "HASH", "Demo", exports, 1, irm);
+    ZpkgFile z = ZpkgBuilder.BuildPackedD("p", "0.1.0", false, false, "", mods, 1, new ZpkgDep[0], 0);
     byte[] zbc = ZbcWriter.Write(irm).ToBytes();
     string[] hashes = new string[] { Hex.Encode(Blake3.HashLen(zbc, 16)) };
     string[] rels = new string[] { "a.zbc" };
@@ -235,11 +228,11 @@ void test_loose_signatures_preserve_placeholder_and_method_constraints() {
     Assert.True(got.TypeParamConstraints[0].RequiresCtor);
 }
 
-ZbcFileZ _indexedModule(string stem, string ns, string functionName) {
+ZbcFile _indexedModule(string stem, string ns, string functionName) {
     IrFunction f = new IrFunction(functionName, 0, "void", true, new IrBlock[0], 0, 0, "Interp",
                                     new string[0], 0, new int[0], 0, new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
     var irm = new IrModule(ns, new string[] { "" }, 1, new IrClassDesc[0], 0, new IrFunction[] { f }, 1);
-    return new ZbcFileZ(stem + ".z42", "", ns, new string[] { functionName }, 1, irm);
+    return new ZbcFile(stem + ".z42", "", ns, new string[] { functionName }, 1, irm);
 }
 
 [Test]
@@ -264,12 +257,15 @@ void test_release_debug_strings_and_delta_locations() {
     Assert.Equal(118, roundtrip.LineTable[1].Line);
     Assert.Equal(0, roundtrip.LineTable[2].InstrIdx);
 
-    var z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", new ZbcFileZ[] { mod }, 1);
-    ZpkgWriteResult release = ZpkgWriterZ.WritePackedWithSidecar(z, true);
+    var z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", new ZbcFile[] { mod }, 1);
+    ZpkgWriteResult release = ZpkgWriter.WritePackedWithSidecar(z, true);
     foreach (string value in ZpkgReader.Open(release.Main).Pool) {
         Assert.False(value == "OnlyDebugPath.z42" || value == "SecondDebugPath.z42" || value == "onlyDebugLocal");
     }
-    var lines = SidecarReader.Read(release.Sidecar).Funcs[0].Lines;
+    Assert.True(ZsymReader.Read(release.Main) == null);
+    var symbols = ZsymReader.Read(release.Sidecar);
+    Assert.Equal(16, symbols.BuildId.Length);
+    var lines = symbols.Funcs[0].Lines;
     Assert.Equal(4, lines.Length);
     Assert.Equal("OnlyDebugPath.z42", lines[0].File);
     Assert.Equal("OnlyDebugPath.z42", lines[1].File);
@@ -284,25 +280,25 @@ void test_sparse_impl_methods_reuse_function_signatures_and_keep_declarations() 
     IrFunction f = mod.Module.Functions[0];
     f.Attrs = new IrAttrRef[] { new IrAttrRef(IrAsync.Sentinel, "") };
     f.AttrCount = 1;
-    var method = new ExportedMethodZ("Read", "void", "public", true, false, false, 0, new ExportedParamZ[0], 0);
+    var method = new ExportedMethod("Read", "void", "public", true, false, false, 0, new ExportedParam[0], 0);
     method.ImplFunctionName = f.Name;
-    var declaration = new ExportedMethodZ("Query", "int", "public", false, false, false, 1,
-        new ExportedParamZ[] { new ExportedParamZ("key", "string") }, 1);
+    var declaration = new ExportedMethod("Query", "int", "public", false, false, false, 1,
+        new ExportedParam[] { new ExportedParam("key", "string") }, 1);
     declaration.RetIsAsyncDelegate = true;
-    var entry = new ExportedImplZ("Demo.Target", "Demo.ITarget", new string[0], 0,
-        new ExportedMethodZ[] { method, declaration }, 2);
-    var empty = new ExportedModuleZ("Demo", new ExportedClassZ[0], 0, new ExportedInterfaceZ[0], 0,
-        new ExportedEnumZ[0], 0, new ExportedFuncZ[0], 0, new ExportedDelegateZ[0], 0);
-    var active = new ExportedModuleZ("Demo", new ExportedClassZ[0], 0, new ExportedInterfaceZ[0], 0,
-        new ExportedEnumZ[0], 0, new ExportedFuncZ[0], 0, new ExportedDelegateZ[0], 0);
-    active.Impls = new ExportedImplZ[] { entry };
+    var entry = new ExportedImpl("Demo.Target", "Demo.ITarget", new string[0], 0,
+        new ExportedMethod[] { method, declaration }, 2);
+    var empty = new ExportedModule("Demo", new ExportedClass[0], 0, new ExportedInterface[0], 0,
+        new ExportedEnum[0], 0, new ExportedFunc[0], 0, new ExportedDelegate[0], 0);
+    var active = new ExportedModule("Demo", new ExportedClass[0], 0, new ExportedInterface[0], 0,
+        new ExportedEnum[0], 0, new ExportedFunc[0], 0, new ExportedDelegate[0], 0);
+    active.Impls = new ExportedImpl[] { entry };
     active.ImplCount = 1;
-    var z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", new ZbcFileZ[] { _mod("Demo", ""), mod }, 2);
-    z.Exported = new ExportedModuleZ[] { empty, active };
+    var z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", new ZbcFile[] { _mod("Demo", ""), mod }, 2);
+    z.Exported = new ExportedModule[] { empty, active };
     z.ExportedCount = 2;
-    ZpkgInfo info = ZpkgReader.Open(ZpkgWriterZ.WritePacked(z, false).ToBytes());
+    ZpkgInfo info = ZpkgReader.Open(ZpkgWriter.WritePacked(z, false).ToBytes());
     var world = new LazyReconWorld(new ZpkgInfo[] { info }, new string[] { "" }, 1);
-    ExportedModuleZ[] modules = TsigReconcile.Rebuild(info, "", world);
+    ExportedModule[] modules = TsigReconcile.Rebuild(info, "", world);
     Assert.Equal(0, modules[0].ImplCount);
     Assert.Equal(1, modules[1].ImplCount);
     var methods = modules[1].Impls[0].Methods;
@@ -317,7 +313,7 @@ void test_sparse_impl_methods_reuse_function_signatures_and_keep_declarations() 
 void test_indexed_signatures_keep_their_loose_module_namespace() {
     var outer = _indexedModule("outer", "Demo", "Demo.Inner.Target.Extend");
     var inner = _indexedModule("inner", "Demo.Inner", "Demo.Inner.F");
-    var modules = new ZbcFileZ[] { outer, inner };
+    var modules = new ZbcFile[] { outer, inner };
     var z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", modules, modules.Length);
     byte[] outerZbc = ZbcWriter.Write(outer.Module).ToBytes();
     byte[] innerZbc = ZbcWriter.Write(inner.Module).ToBytes();
@@ -363,15 +359,15 @@ void test_decode_block_rejects_trailing_bytes() {
     var w = new ByteWriter();
     var pool = new ZbcStringPool();
     var alloc = new TokenAllocator(new string[0], 0, new string[0], 0);
-    ZbcInstr.WriteInstr(w, new ConstI64Instr(new TypedReg(0, IrType.I64), "7"), pool, new int[0], alloc);
+    ZbcInstructionWriter.WriteInstr(w, new ConstI64Instr(new TypedReg(0, IrType.I64), "7"), pool, new int[0], alloc);
     string[] labels = new string[1]; labels[0] = "entry";
-    ZbcInstr.WriteTerm(w, new RetTerm(false, null), labels, 1);
+    ZbcInstructionWriter.WriteTerm(w, new RetTerm(false, null), labels, 1);
     int good = w.Len();
     byte[] ok = w.ToBytes();
-    Assert.True(ZbcReaderInstr.DecodeBlock(new ZpkgCursor(ok, 0), good, new string[0], new string[0], 0, new string[0], 0).Ok);
+    Assert.True(ZbcInstructionReader.DecodeBlock(new ZpkgCursor(ok, 0), good, new string[0], new string[0], 0, new string[0], 0).Ok);
     w.WriteU8(1); w.WriteU8(2); w.WriteU8(3);
     byte[] bad = w.ToBytes();
-    Assert.False(ZbcReaderInstr.DecodeBlock(new ZpkgCursor(bad, 0), w.Len(), new string[0], new string[0], 0, new string[0], 0).Ok);
+    Assert.False(ZbcInstructionReader.DecodeBlock(new ZpkgCursor(bad, 0), w.Len(), new string[0], new string[0], 0, new string[0], 0).Ok);
 }
 
 // 池索引越界 ⇒ 抛（此前字段名静默变成 ""）。
@@ -381,13 +377,13 @@ void test_decode_pool_index_out_of_range_throws() {
     var pool = new ZbcStringPool();
     pool.Intern("Field");
     var alloc = new TokenAllocator(new string[0], 0, new string[0], 0);
-    ZbcInstr.WriteInstr(w, new FieldGetInstr(new TypedReg(1, IrType.I64), new TypedReg(0, IrType.Ref), "Field"), pool, new int[0], alloc);
+    ZbcInstructionWriter.WriteInstr(w, new FieldGetInstr(new TypedReg(1, IrType.I64), new TypedReg(0, IrType.Ref), "Field"), pool, new int[0], alloc);
     string[] labels = new string[1]; labels[0] = "entry";
-    ZbcInstr.WriteTerm(w, new RetTerm(false, null), labels, 1);
+    ZbcInstructionWriter.WriteTerm(w, new RetTerm(false, null), labels, 1);
     byte[] bytes = w.ToBytes();
     bool threw = false;
     try {
-        ZbcReaderInstr.DecodeBlock(new ZpkgCursor(bytes, 0), w.Len(), new string[0], new string[0], 0, new string[0], 0);   // 空池
+        ZbcInstructionReader.DecodeBlock(new ZpkgCursor(bytes, 0), w.Len(), new string[0], new string[0], 0, new string[0], 0);   // 空池
     } catch (Exception e) {
         threw = true;
     }
@@ -400,9 +396,9 @@ void test_method_witness_slot_roundtrips_as_u16() {
     var pool = new ZbcStringPool();
     var tokens = new TokenAllocator(new string[0], 0, new string[0], 0);
     var witness = new LoadMethodWitnessInsn(new TypedReg(3, IrType.Ref), 513);
-    ZbcInstr.WriteInstr(writer, witness, pool, new int[0], tokens);
-    ZbcInstr.WriteTerm(writer, new RetTerm(false, null), new string[]{ "entry" }, 1);
-    var block = ZbcReaderInstr.DecodeBlock(new ZpkgCursor(writer.ToBytes(), 0), writer.Len(),
+    ZbcInstructionWriter.WriteInstr(writer, witness, pool, new int[0], tokens);
+    ZbcInstructionWriter.WriteTerm(writer, new RetTerm(false, null), new string[]{ "entry" }, 1);
+    var block = ZbcInstructionReader.DecodeBlock(new ZpkgCursor(writer.ToBytes(), 0), writer.Len(),
         new string[0], new string[0], 0, new string[0], 0);
     Assert.True(block.Ok);
     Assert.Equal(1, block.InstrCount);
@@ -419,8 +415,8 @@ void test_dynamic_struct_copy_roundtrips_as_two_use_operands() {
     var tokens = new TokenAllocator(new string[0], 0, new string[0], 0);
     var copy = new StructCopyDynamicInstr(new TypedReg(3, IrType.Ref), new TypedReg(513, IrType.Ref));
     copy.Write(new ZbcEncoder(writer, pool, new int[0], tokens, true));
-    ZbcInstr.WriteTermCompact(writer, new RetTerm(false, null), new string[]{ "entry" }, 1, null, true, false);
-    var block = ZbcReaderInstr.DecodeBlockCompact(new ZpkgCursor(writer.ToBytes(), 0), writer.Len(), true, false,
+    ZbcInstructionWriter.WriteTermCompact(writer, new RetTerm(false, null), new string[]{ "entry" }, 1, null, true, false);
+    var block = ZbcInstructionReader.DecodeBlockCompact(new ZpkgCursor(writer.ToBytes(), 0), writer.Len(), true, false,
         new string[0], new string[0], 0, new string[0], 0);
     Assert.True(block.Ok);
     Assert.Equal(1, block.InstrCount);
@@ -434,14 +430,14 @@ void test_dynamic_struct_copy_roundtrips_as_two_use_operands() {
 
 [Test]
 void test_header_checks_magic_before_reporting_version_or_flags() {
-    var data = _skewHeader(ZpkgWriterZ.Minor + 1);
+    var data = _skewHeader(ZpkgWriter.Minor + 1);
     data[8] = (byte)9;
     data[9] = (byte)1;
     var header = ZpkgHeader.Parse(data);
     Assert.False(header.IsCurrent());
-    Assert.Equal(ZpkgWriterZ.Minor + 1, header.Minor);
+    Assert.Equal(ZpkgWriter.Minor + 1, header.Minor);
     Assert.Equal(265, header.Flags);
-    Assert.True(ZpkgHeader.Parse(_skewHeader(ZpkgWriterZ.Minor)).IsCurrent());
+    Assert.True(ZpkgHeader.Parse(_skewHeader(ZpkgWriter.Minor)).IsCurrent());
     data[0] = (byte)0;
     Assert.True(ZpkgHeader.Parse(data) == null);
     Assert.True(ZpkgHeader.Parse(new byte[9]) == null);
@@ -459,12 +455,97 @@ sealed class ReverseModules : IZpkgModuleScheduler {
 
 [Test]
 void test_module_schedule_does_not_change_wire_order() {
-    var mods = new ZbcFileZ[] { _mod("First", "F"), _mod("Second", "G") };
+    var mods = new ZbcFile[] { _mod("First", "F"), _mod("Second", "G") };
     var pkg = ZpkgBuilder.BuildPacked("pair", "0.1.0", false, false, "", mods, 2);
     var reverse = new ReverseModules();
-    byte[] expected = ZpkgWriterZ.WritePackedWithSidecar(pkg, false).Main;
-    byte[] actual = ZpkgWriterZ.WritePackedWithSidecar(pkg, false, reverse).Main;
+    byte[] expected = ZpkgWriter.WritePackedWithSidecar(pkg, false).Main;
+    byte[] actual = ZpkgWriter.WritePackedWithSidecar(pkg, false, reverse).Main;
     Assert.Equal(2, reverse.Count);
     Assert.Equal(expected.Length, actual.Length);
     for (int i = 0; i < expected.Length; i++) { Assert.Equal((int)expected[i], (int)actual[i]); }
+}
+
+[Test]
+void test_packed_and_indexed_share_header_and_metadata_order() {
+    var mod = _mod("Demo", "Demo.Main");
+    var z = ZpkgBuilder.BuildPacked("sample", "1.2.3", true, true, "Demo.Main", new ZbcFile[] { mod }, 1);
+    var packed = ZpkgReader.Open(ZpkgWriter.WritePacked(z, false).ToBytes());
+    string[] hashes = new string[] { "00000000000000000000000000000000" };
+    var indexed = ZpkgReader.Open(ZpkgIndexedWriter.WriteIndexedMain(z, hashes, new string[] { "a.zbc" }).ToBytes());
+    Assert.True(packed.Packed);
+    Assert.False(indexed.Packed);
+    Assert.True(packed.IsExe && indexed.IsExe);
+    Assert.Equal(packed.Name, indexed.Name);
+    Assert.Equal(packed.Entry, indexed.Entry);
+    Assert.Equal(packed.Version, indexed.Version);
+    string[] tags = new string[] { "META", "STRS", "NSPC", "DEPS" };
+    for (int i = 0; i < tags.Length; i++) {
+        Assert.Equal(tags[i], packed.Sections[i].Tag);
+        Assert.Equal(tags[i], indexed.Sections[i].Tag);
+    }
+    Assert.Equal("SIGS", packed.Sections[4].Tag);
+    Assert.Equal("MODS", packed.Sections[5].Tag);
+    Assert.Equal("FILE", indexed.Sections[4].Tag);
+}
+
+[Test]
+void test_namespace_signatures_skip_interleaved_modules_in_wire_order() {
+    var plain = _indexedModule("one", "Other", "Other.Plain");
+    plain.Module.Functions[0].ExecMode = "Jit";
+    plain.Module.Functions[0].MethodFlags = 1;
+    var generic = _indexedModule("two", "Other", "Other.Generic");
+    generic.Module.Functions[0].TypeParams = new string[] { "T" };
+    generic.Module.Functions[0].TypeParamCount = 1;
+    var modules = new ZbcFile[] {
+        plain, _indexedModule("a", "Demo", "Demo.A"),
+        generic, _indexedModule("b", "Demo", "Demo.B")
+    };
+    var pkg = ZpkgBuilder.BuildPacked("p", "1.0.0", false, false, "", modules, 4);
+    var written = ZpkgWriter.WritePackedWithSidecar(pkg, true);
+    var info = ZpkgReader.Open(written.Main);
+    var all = ZpkgReader.ReadModuleSigs(info);
+    var selected = ZpkgReader.ReadOneModuleSigs(info, "Demo");
+    Assert.Equal(4, all.Length);
+    Assert.Equal(2, selected.FuncCount);
+    Assert.Equal(all[1].Functions[0].Name, selected.Functions[0].Name);
+    Assert.Equal(all[3].Functions[0].Name, selected.Functions[1].Name);
+    Assert.Equal(0, ZpkgReader.ReadOneModuleSigs(info, "Absent").FuncCount);
+    var syms = ZsymReader.Read(written.Sidecar);
+    Assert.Equal(4, syms.FuncCount);
+    Assert.Equal("Demo.A()", syms.Funcs[1].Fqn);
+    Assert.Equal("Demo.B()", syms.Funcs[3].Fqn);
+}
+
+[Test]
+void test_symbol_lookup_preserves_first_frame_and_misses() {
+    var funcs = new ZsymFunction[80];
+    for (int i = 0; i < funcs.Length; i++) {
+        funcs[i] = new ZsymFunction("Run" + i.ToString(), new IrLineEntry[0], 0);
+    }
+    funcs[79] = new ZsymFunction("Run0", new IrLineEntry[0], 0);
+    var symbols = new ZsymSymbols(new byte[16], funcs, funcs.Length);
+    for (int i = 0; i < 8; i++) {
+        Assert.True(symbols.Find("Run0") == funcs[0]);
+        Assert.True(symbols.Find("Absent") == null);
+        Assert.True(symbols.Find("Run78") == funcs[78]);
+    }
+}
+
+[Test]
+void test_filtered_signatures_still_validate_skipped_entries() {
+    var mod = _indexedModule("a", "Other", "Other.F");
+    var pkg = ZpkgBuilder.BuildPacked("p", "1.0.0", false, false, "", new ZbcFile[] { mod }, 1);
+    var info = ZpkgReader.Open(ZpkgWriter.WritePacked(pkg, false).ToBytes());
+    int start = info.Section("SIGS").Offset;
+    // First name index follows the entry count and flags. The pool is smaller than 127.
+    info.Data[start + 5] = 127;
+    bool rejected = false;
+    try { ZpkgReader.ReadOneModuleSigs(info, "Absent"); }
+    catch (Exception e) { rejected = e.Message.Contains("string-pool index"); }
+    Assert.True(rejected);
+    info.Data[start] = 0;
+    rejected = false;
+    try { ZpkgReader.ReadOneModuleSigs(info, "Absent"); }
+    catch (Exception e) { rejected = e.Message.Contains("function count exceeds SIGS"); }
+    Assert.True(rejected);
 }

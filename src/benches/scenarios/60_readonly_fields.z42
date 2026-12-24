@@ -1,0 +1,18 @@
+// tier: full
+namespace Bench.ReadOnlyFields;
+using Std.IO;
+struct Packet {
+    public long A; public long B; public long C; public long D;
+    public long E; public long F; public long G; public long H;
+    public Packet(int n) { this.A = n; }
+}
+long Read(Packet p) { return p.A + p.B; }
+void Main() {
+    long sum = 0L;
+    Packet p = new Packet(4);
+    for (int i = 0; i < 250000; i++) {
+        p.B = i;
+        sum += Read(p);
+    }
+    Console.WriteLine(sum);
+}

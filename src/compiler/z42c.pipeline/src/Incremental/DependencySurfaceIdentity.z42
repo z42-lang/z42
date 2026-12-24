@@ -2,7 +2,7 @@
 namespace Z42.Pipeline;
 using Std.IO;
 using Z42.IR;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 using Z42.Package;
 
 public static class DependencySurfaceIdentity {

@@ -15,57 +15,49 @@ public sealed partial class ExprParser {
         // fix-parser-silent-misparse：片段数组按需扩容（此前定长 64，片段多了越界崩）。
         InterpPart[] parts = new InterpPart[8];
         int pc = 0;
-        // 普通字符按段累积：`segStart` 记当前段起点，只在遇到 `\` `{` `}` 时 Substring 一段并入
-        // textBuf——逐字符 `textBuf + c.ToString()` 对一条串是 O(len²) 的重拷。
-        string textBuf = "";
+        // 先划分文本和表达式。每对转义或双花括号只占一个输出字符。
         int segStart = i;
+        int pairs = 0;
         while (i < bodyEnd) {
-            char c = raw.CharAt(i);
-            if (c == '\\' && i + 1 < bodyEnd) {
-                // 与普通串共用唯一映射（LexerEscapes.DecodeOne）；此前手抄一份、缺 \' \a \b \f \v。
-                textBuf = textBuf + raw.Substring(segStart, i - segStart) + LexerEscapes.DecodeOne(raw.CharAt(i + 1));
-                i = i + 2; segStart = i;
-            } else if (c == '{') {
-                textBuf = textBuf + raw.Substring(segStart, i - segStart);
-                if (i + 1 < bodyEnd && raw.CharAt(i + 1) == '{') {
-                    textBuf = textBuf + "{"; i = i + 2; segStart = i;
-                } else {
-                    // flush text
-                    if (textBuf.Length > 0) {
-                        parts = ExprParser._pushPart(parts, pc, new InterpText(textBuf, t.Span)); pc = pc + 1; textBuf = "";
-                    }
-                    i = i + 1;   // skip {
-                    int holeStart = i;
-                    int depth = 1;
-                    while (i < bodyEnd && depth > 0) {
-                        char hc = raw.CharAt(i);
-                        // 洞内嵌套字符串整段跳过（与 Lexer._skipNestedString 同口径）——否则
-                        // `{d["}"]}` 里串中的 `}` 会被当成洞的结尾。
-                        if (hc == '"') { i = ExprParser._skipQuoted(raw, i, bodyEnd); }
-                        else if (hc == '{') { depth = depth + 1; i = i + 1; }
-                        else if (hc == '}') {
-                            depth = depth - 1;
-                            if (depth > 0) { i = i + 1; }
-                        }
-                        else { i = i + 1; }
-                    }
-                    string holeText = raw.Substring(holeStart, i - holeStart);
-                    i = i + 1;   // skip }
-                    segStart = i;
-                    Parser sub = this._p.HoleParser(holeText);   // 按洞复用，见 Parser.HoleParser
-                    Expr holeExpr = sub.ParseExpression();
-                    this._forwardHoleDiags(sub, holeText, t.Span);
-                    parts = ExprParser._pushPart(parts, pc, new InterpHole(holeExpr, t.Span)); pc = pc + 1;
-                }
-            } else if (c == '}' && i + 1 < bodyEnd && raw.CharAt(i + 1) == '}') {
-                textBuf = textBuf + raw.Substring(segStart, i - segStart) + "}";
-                i = i + 2; segStart = i;
-            } else {
-                i = i + 1;
+            char c = raw[i];
+            if (i + 1 < bodyEnd && (c == '\\' || ((c == '{' || c == '}') && raw[i + 1] == c))) {
+                pairs++;
+                i += 2;
+                continue;
             }
+            if (c != '{') { i++; continue; }
+            if (i > segStart) {
+                string text = LexerEscapes.DecodeSegment(raw, segStart, i, i - segStart - pairs, true);
+                parts = ExprParser._pushPart(parts, pc, new InterpText(text, t.Span)); pc++;
+            }
+            pairs = 0;
+            i = i + 1;   // skip {
+            int holeStart = i;
+            int depth = 1;
+            while (i < bodyEnd && depth > 0) {
+                char hc = raw.CharAt(i);
+                // 洞内嵌套字符串整段跳过（与 Lexer._skipNestedString 同口径）——否则
+                // `{d["}"]}` 里串中的 `}` 会被当成洞的结尾。
+                if (hc == '"') { i = ExprParser._skipQuoted(raw, i, bodyEnd); }
+                else if (hc == '{') { depth = depth + 1; i = i + 1; }
+                else if (hc == '}') {
+                    depth = depth - 1;
+                    if (depth > 0) { i = i + 1; }
+                }
+                else { i = i + 1; }
+            }
+            string holeText = raw.Substring(holeStart, i - holeStart);
+            i = i + 1;   // skip }
+            segStart = i;
+            Parser sub = this._p.HoleParser(holeText);   // 按洞复用，见 Parser.HoleParser
+            Expr holeExpr = this._formatHole(sub, sub.ParseExpression(), t.Span);
+            this._forwardHoleDiags(sub, holeText, t.Span);
+            parts = ExprParser._pushPart(parts, pc, new InterpHole(holeExpr, t.Span)); pc = pc + 1;
         }
-        if (segStart < bodyEnd) { textBuf = textBuf + raw.Substring(segStart, bodyEnd - segStart); }
-        if (textBuf.Length > 0) { parts = ExprParser._pushPart(parts, pc, new InterpText(textBuf, t.Span)); pc = pc + 1; }
+        if (segStart < bodyEnd) {
+            string tail = LexerEscapes.DecodeSegment(raw, segStart, bodyEnd, bodyEnd - segStart - pairs, true);
+            parts = ExprParser._pushPart(parts, pc, new InterpText(tail, t.Span)); pc++;
+        }
         return new InterpolatedStringExpr(parts, pc, t.Span);
     }
 
@@ -80,14 +72,64 @@ public sealed partial class ExprParser {
                 "in interpolation hole `{" + holeText + "}`: " + sd.Message, sp));
             sdi = sdi + 1;
         }
-        // 洞里表达式之后还剩 token → 报错（E0492，详见 error-codes.md）。此前只取
-        // `ParseExpression()` 的结果、**从不问它读完没有** ⇒ `$"{d:F2}"` 的 `:F2` 没人看，
-        // 格式说明符静默失效。
         if (sub._peek().Kind != TokenKind.Eof) {
-            this._p._diags.Error(DiagnosticCodes.InterpHoleTrailing, "unexpected `" + sub._peek().Text
-                + "` after the expression in this interpolation hole — z42 has no format specifiers"
-                + " (`{x:F2}`); format the value yourself (e.g. `Math.Round(x, 2).ToString()`) first", sp);
+            this._p._diags.Error(DiagnosticCodes.InterpHoleTrailing, "unexpected token in interpolation: " + sub._peek().Text, sp);
         }
+    }
+
+    private Expr _formatHole(Parser sub, Expr value, Span sp) {
+        int width = 0;
+        bool left = false;
+        if (sub._peek().Kind == TokenKind.Comma) {
+            sub._advance();
+            left = sub._peek().Kind == TokenKind.Minus;
+            if (left) { sub._advance(); }
+            if (sub._peek().Kind != TokenKind.IntLiteral || !Int32.TryParse(sub._peek().Text, ref width) || width > 10000) {
+                this._p._diags.Error(DiagnosticCodes.InterpHoleTrailing, "expected alignment width up to 10000", sp);
+                return value;
+            }
+            sub._advance();
+        }
+        if (sub._peek().Kind == TokenKind.Colon) {
+            sub._advance();
+            string spec = sub._peek().Text;
+            if (sub._peek().Kind != TokenKind.Identifier) {
+                this._p._diags.Error(DiagnosticCodes.InterpHoleTrailing, "expected interpolation format", sp);
+                return value;
+            }
+            sub._advance();
+            value = this._numericFormat(value, spec, sp);
+        }
+        if (width == 0) { return value; }
+        InterpPart[] parts = new InterpPart[1];
+        parts[0] = new InterpHole(value, sp);
+        Expr text = new InterpolatedStringExpr(parts, 1, sp);
+        Expr[] args = new Expr[1];
+        args[0] = new IntLitExpr(width.ToString(), sp);
+        return new CallExpr(new MemberExpr(text, left ? "PadRight" : "PadLeft", sp), args, 1, sp);
+    }
+
+    private Expr _numericFormat(Expr value, string spec, Span sp) {
+        string code = spec.Substring(0, 1).ToUpper();
+        string method = "";
+        if (code == "X") { method = "Hex"; }
+        if (code == "D") { method = "Decimal"; }
+        if (code == "F") { method = "Fixed"; }
+        if (code == "P") { method = "Percent"; }
+        if (code == "E") { method = "Scientific"; }
+        int digits = code == "E" ? 6 : 2;
+        if (code == "X" || code == "D") { digits = 1; }
+        if (method == "" || spec.Length > 1 && !Int32.TryParse(spec.Substring(1), ref digits) || digits > 99) {
+            this._p._diags.Error(DiagnosticCodes.InterpHoleTrailing, "invalid interpolation format: " + spec, sp);
+            return value;
+        }
+        int count = code == "X" || code == "E" ? 3 : 2;
+        Expr[] args = new Expr[count];
+        args[0] = value;
+        args[1] = new IntLitExpr(digits.ToString(), sp);
+        if (count == 3) { args[2] = new BoolLitExpr(spec.Substring(0, 1) != code, sp); }
+        Expr owner = new MemberExpr(new IdentExpr("Std", sp), "Interpolation", sp);
+        return new CallExpr(new MemberExpr(owner, method, sp), args, count, sp);
     }
 
     private static InterpPart[] _pushPart(InterpPart[] parts, int count, InterpPart p) {

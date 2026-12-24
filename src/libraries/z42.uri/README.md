@@ -45,7 +45,27 @@ Console.WriteLine(f.GetHost());      // ""
 Console.WriteLine(Uri.EncodeComponent("hello world / 中文"));
 // "hello%20world%20%2F%20%E4%B8%AD%E6%96%87"
 Console.WriteLine(Uri.DecodeComponent("hello%20world"));  // "hello world"
+Console.WriteLine(Uri.DecodeComponent("a+b%2Bc"));       // "a+b+c"
+Console.WriteLine(Uri.DecodeFormComponent("a+b%2Bc"));   // "a b+c"
+
+var tags = Uri.ParseQuery("tag=a+b&tag=x%26y");
+Console.WriteLine(tags[1].Value);       // "x&y"
+Console.WriteLine(Uri.EncodeForm(tags)); // "tag=a%2Bb&tag=x%26y"
 ```
+
+## 查询串与表单
+
+| 场景 | 单个字段 | 有序键值对 | 空格 / 加号 / 星号 / 波浪号 |
+|------|----------|------------|-----------------------------|
+| 通用 URI 组件与查询串 | `EncodeComponent` / `DecodeComponent` | `EncodeQuery` / `ParseQuery` | `%20` / `%2B` / `%2A` / `~` |
+| `application/x-www-form-urlencoded` | `EncodeFormComponent` / `DecodeFormComponent` | `EncodeForm` / `ParseForm` | `+` / `%2B` / `*` / `%7E` |
+
+**迁移提示**　`Uri.DecodeComponent` 和 `UriCodec.Decode` 现保留裸 `+`。
+依赖旧行为的表单调用方请改用 `Uri.DecodeFormComponent`。如果服务端把 URL 查询串当表单解码，也可对 `GetQuery()` 使用 `ParseForm`。
+
+两套读写接口都接受或返回 `Std.Collections.KeyValuePair<string, string>[]`。
+输入不含前导 `?`，先按 `&` 和首个 `=` 拆分，再解码。空段跳过，重复键、空键、空值与顺序保留。
+例如 `a&&=v&b=` 写回为 `a=&=v&b=`。传入 null 抛 `ArgumentNullException`。
 
 ## 依赖关系
 依赖 `z42.core`（基础类型 + Exception）+ `z42.text`（StringBuilder 用于 ToString 重组）。
@@ -56,7 +76,7 @@ Console.WriteLine(Uri.DecodeComponent("hello%20world"));  // "hello world"
 - **`_hasAuthority` 显式存**：`file:///` 和 `mailto:foo@bar` 都有空 host 但语义不同；
   `//` 是否存在不能仅由 host 是否空推断，必须独立记录以保证 round-trip
 - **`_port = -1` 表示未指定**：同 C# `System.Uri.Port == -1`，`GetPort()` 不做 default-port 推断（需要时用 `EffectivePort()`）
-- **UTF-8 percent encoding**：codepoint 逐个 encode；surrogate pair 合并成单个 codepoint 再 UTF-8 编码
+- **UTF-8 百分号编码**逐字节转义。非法转义、裸非 ASCII 输入或无效 UTF-8 在解码时抛 `UriException`。
 - **opaque URI（无 `//`）**：scheme 之后直接是 path，如 `mailto:user@host`、`urn:isbn:...`
 
 ## 不支持（见 `docs/reference/src/stdlib/uri.md`「不支持」节）

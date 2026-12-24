@@ -90,6 +90,27 @@ pub fn resolve_frame_vcall<'a>(
     ctx: &'a VmContext, module: &'a Module, obj_val: &Value, method: &str, arity: usize,
     ic: Option<&VCallIc>, caller_type_args: &[String], caller_this: Option<&Value>,
 ) -> Result<ResolvedVCall<'a>> {
+    if module.private.is_some() && !(method == "ToString" && arity == 0 && matches!(obj_val,
+        Value::I64(_) | Value::F64(_) | Value::Char(_) | Value::Bool(_) | Value::Str(_)))
+    {
+        // Private rows belong to this assembly's interpreter plans. Never
+        // publish one as a host FnId or fall back to host lookup on a miss.
+        let host = ctx.module().map_or(module, |m| m.as_ref());
+        let resolved = match obj_val {
+            Value::Null => return null_receiver(ctx, host, method),
+            Value::Object(obj) => crate::metadata::private_dispatch::instance_target(
+                module, obj.type_desc(), method, arity,
+            ),
+            _ => Err(format!("Invalid collectible receiver for {method}")),
+        };
+        let target = match resolved {
+            Ok((id, func)) => VCallTarget::Local { func, id: Some(id) },
+            Err(message) => VCallTarget::Thrown(crate::exec::exception::make_stdlib_exception(
+                ctx, host, "Std.InvalidOperationException", message,
+            )?),
+        };
+        return Ok(ResolvedVCall { target, this: *obj_val });
+    }
     if let Some((interface, arguments, member)) = iface_slot_method_template(method) {
         let env = crate::exec::type_param_env::TypeParamEnv::new(caller_type_args, caller_this);
         let bound = env.substituted(ctx, arguments);
@@ -390,6 +411,16 @@ fn resolve_vcall_unchecked<'a>(
         other => bail!("VCall: expected object, got {:?} (method `{}`)", other, method),
     };
     let recv_type = type_desc.id.0;
+
+    // GetType belongs to the host Object protocol. A private base chain
+    // cannot be walked through the host's nominal registry.
+    if method == "GetType" && arity == 0 && module.private.is_none()
+        && matches!(obj_val, Value::Object(obj) if super::shared_interface::is_plugin(ctx, obj))
+    {
+        let target = target_by_name(ctx, module, "Std.Object.GetType")
+            .ok_or_else(|| anyhow::anyhow!("Missing Std.Object.GetType"))?;
+        return Ok(ResolvedVCall { target, this: *obj_val });
+    }
 
     // 4a. vtable_index (fastest; pre-built descriptor). fix-jit-vcall-overload-dispatch: this
     //     is consulted FIRST because it maps a (possibly overloaded) method name to the exact

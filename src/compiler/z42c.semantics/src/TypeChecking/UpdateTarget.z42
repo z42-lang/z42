@@ -1,0 +1,67 @@
+namespace Z42.Semantics;
+
+using Z42.Symbols;
+
+// 读改写共用一个位置。沿内联结构体向外找，直到遇到对象引用或数组和下标。
+// 只保存这一级的值，不能把中间的结构体字段复制到局部后再写。
+internal sealed class UpdateTarget {
+    internal BoundExpr Target;
+    private BoundStmt[] _prelude;
+    private int _count;
+
+    internal UpdateTarget(ExprTyper et, TypeEnv env, BoundExpr target, bool preservesLocals) {
+        this.Target = this._location(et, env, target, preservesLocals);
+    }
+
+    internal BoundExpr Wrap(BoundExpr result) {
+        if (this._count == 0) { return result; }
+        return new BoundSeqExpr(this._prelude, this._count, result, result.Type(), result.Span);
+    }
+
+    private BoundExpr _location(ExprTyper et, TypeEnv env, BoundExpr target, bool stable) {
+        if (target is BoundIndex slot) {
+            // 下标本身也可能重新绑定数组，所以先固定数组，再固定下标。
+            var array = this._save(et, env, slot.Target, stable && slot.Index.PreservesLocals);
+            var index = this._save(et, env, slot.Index, stable);
+            if (this._count == 0) { return slot; }
+            return new BoundIndex(array, index, slot.Type(), slot.Span);
+        }
+        if (target is BoundMember member) {
+            var receiver = member.Target;
+            if (UpdateTarget._hasStructStorage(receiver, env)) {
+                receiver = this._location(et, env, receiver, stable);
+            } else {
+                receiver = this._save(et, env, receiver, stable);
+            }
+            if (receiver != member.Target) { member.SetReceiver(receiver); }
+        }
+        return target;
+    }
+
+    private static bool _hasStructStorage(BoundExpr expr, TypeEnv env) {
+        if (!GenericCallRet.IsStruct(expr.Type())) { return false; }
+        if (expr is BoundIndex || expr is BoundCapturedIdent) { return true; }
+        if (expr is BoundStaticGet field) { return !field.IsProp; }
+        FieldSymbol symbol = null;
+        if (expr is BoundIdent id) {
+            symbol = env.LookupVarBinding(id.Name) as FieldSymbol;
+        } else if (expr is BoundMember member) {
+            var owner = ExprTyper.ReceiverClass(member.Target.Type());
+            if (owner != null) { symbol = owner.Fields.Get(member.MemberName) as FieldSymbol; }
+        } else { return false; }
+        return symbol == null || !symbol.IsProp || symbol.PropBackingName != "";
+    }
+
+    private BoundExpr _save(ExprTyper et, TypeEnv env, BoundExpr expr, bool stable) {
+        if (expr is BoundLitInt) { return expr; }
+        // 裸名也可能是隐式 this 的字段或计算属性，不能当作稳定局部。
+        if (expr is BoundIdent id) {
+            if (id.Name == "this") { return expr; }
+            if (stable && !(env.LookupVarBinding(id.Name) is FieldSymbol)) { return expr; }
+        }
+        if (this._prelude == null) { this._prelude = new BoundStmt[2]; }
+        string name = et._freshColl();
+        this._prelude[this._count++] = new BoundVarDeclStmt(name, expr.Type(), expr, expr.Span);
+        return new BoundIdent(name, expr.Type(), expr.Span);
+    }
+}

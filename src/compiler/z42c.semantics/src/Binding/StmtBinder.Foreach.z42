@@ -1,0 +1,201 @@
+namespace Z42.Semantics;
+
+using Z42.Syntax;
+using Z42.Core;
+using Z42.Symbols;
+
+public sealed partial class StmtBinder {
+    // 复用已绑定的端点，按源码顺序各求值一次。计数器与可写的迭代变量分开。
+    private BoundStmt _bindRangeLoop(ForeachStmt fe, BoundNew range, TypeEnv scope, Z42Type ret) {
+        Span sp = fe.Span;
+        string suffix = sp.Start.ToString();
+        BoundLitBool closed = range.Args[2] as BoundLitBool;
+        Z42Type integer = scope.ResolveType(NamedType.Synth("int", new TypeExpr[0], 0, sp));
+        Z42Type boolean = closed.Type();
+        BoundIdent index = new BoundIdent("$rangeIndex" + suffix, integer, sp);
+        BoundIdent limit = new BoundIdent("$rangeLimit" + suffix, integer, sp);
+        BoundStmt[] outer = new BoundStmt[4];
+        outer[0] = new BoundVarDeclStmt(index.Name, integer, range.Args[0], sp);
+        outer[1] = new BoundVarDeclStmt(limit.Name, integer, range.Args[1], sp);
+        TypeEnv inner = scope.PushScope();
+        this._tc.DefineLocal(inner, fe.Name, integer, sp);
+        this._tc._loopDepth++;
+        BoundStmt body = this._bindStmt(fe.Body, inner, ret);
+        this._tc._loopDepth--;
+        BoundStmt[] steps = new BoundStmt[3];
+        steps[0] = new BoundVarDeclStmt(fe.Name, integer, index, sp);
+        BoundExpr add = new BoundBinary("+", index, new BoundLitInt("1", integer, sp), integer, sp);
+        BoundExpr advance = new BoundAssign(index, add, integer, sp);
+        if (!closed.Value) {
+            steps[1] = body;
+            BoundExpr test = new BoundBinary("<", index, limit, boolean, sp);
+            outer[2] = new BoundFor(false, null, true, test, true, advance, new BoundBlock(steps, 2, sp), sp);
+            return new BoundBlock(outer, 3, sp);
+        }
+        // 闭区间先保存本轮值，再推进或标记结束。continue 不跳过推进，最大值不做 +1。
+        BoundIdent more = new BoundIdent("$rangeMore" + suffix, boolean, sp);
+        outer[2] = new BoundVarDeclStmt(more.Name, boolean, new BoundBinary("<=", index, limit, boolean, sp), sp);
+        BoundExpr stop = new BoundAssign(more, new BoundLitBool(false, boolean, sp), boolean, sp);
+        steps[1] = new BoundIf(new BoundBinary("==", index, limit, boolean, sp),
+            new BoundExprStmt(stop, sp), true, new BoundExprStmt(advance, sp), sp);
+        steps[2] = body;
+        outer[3] = new BoundWhile(more, new BoundBlock(steps, 3, sp), sp);
+        return new BoundBlock(outer, 4, sp);
+    }
+
+    // 结构体接收者需要直接派发，具体结构体返回值则需要隐藏返回槽。
+    // 复用普通成员和索引绑定，让两种调用与手写 for 的 ABI 保持一致。
+    private BoundStmt _bindStructIndexLoop(ForeachStmt fe, BoundExpr receiver, ForeachPlan plan, TypeEnv scope, Z42Type ret) {
+        Span sp = fe.Span;
+        string suffix = sp.Start.ToString();
+        string collection = "$items" + suffix;
+        string count = "$count" + suffix;
+        string index = "$index" + suffix;
+        this._tc.DefineLocal(scope, collection, receiver.Type(), sp);
+        var items = new IdentExpr(collection, sp);
+        string member = plan.CountMember;
+        bool property = !plan.CountIsField && member.StartsWith(ProtocolNames.GetterPrefix);
+        if (property) { member = member.Substring(ProtocolNames.GetterPrefix.Length); }
+        Expr length = new MemberExpr(items, member, sp);
+        if (!property && !plan.CountIsField) { length = new CallExpr(length, new Expr[0], 0, sp); }
+        var intType = NamedType.Synth("int", new TypeExpr[0], 0, sp);
+        var i = new IdentExpr(index, sp);
+        Stmt init = new VarDeclStmt(intType, index, new IntLitExpr("0", sp), sp);
+        Expr test = new BinaryExpr("<", i, new IdentExpr(count, sp), sp);
+        Expr step = new AssignExpr("=", i, new BinaryExpr("+", i, new IntLitExpr("1", sp), sp), sp);
+        Expr read = new IndexExpr(items, new Expr[] { i }, 1, sp);
+        Stmt bind = new VarDeclStmt(fe.Type, fe.Name, read, sp);
+        Stmt body = new BlockStmt(new Stmt[] { bind, fe.Body }, 2, sp);
+        var loop = new ForStmt(true, init, true, test, true, step, body, sp);
+        BoundStmt[] result = new BoundStmt[3];
+        result[0] = new BoundVarDeclStmt(collection, receiver.Type(), receiver, sp);
+        result[1] = this._bindStmt(new VarDeclStmt(NamedType.Synth("var", new TypeExpr[0], 0, sp), count, length, sp), scope, ret);
+        result[2] = this._bindFor(loop, scope, ret);
+        return new BoundBlock(result, 3, sp);
+    }
+
+    private static bool _structIndexType(Z42Type type) {
+        return GenericCallRet.IsStruct(type) && !type.IsScalarType() && UnionCaseSymbol.UnionOf(type) == null;
+    }
+
+    private BoundStmt _bindForeach(ForeachStmt fe, TypeEnv env, Z42Type ret) {
+            TypeEnv feScope = env.PushScope();
+            BoundExpr feIter = this._tc._expr._bindExpr(fe.Iter, feScope);
+            Z42Type ct0 = feIter.Type();
+            // 可迭代协议判定一律走成员面（ForeachProtocol）——类与接口是两条独立继承线，
+            // 判定此前只认类，静态类型写成接口时整条短路、静默落数组臂对对象发 array_len。
+            // **策略链问一次就够** —— 顺序（数组 → 索引面 → 枚举器）与每一步的判据都在
+            // `ForeachProtocol.Resolve` 里，本函数只按 plan 合成 AST / 填 BoundForeach。
+            // 此前路径选择散在下面的 if 嵌套里、判据在 ForeachProtocol，「两处各写一份」正是
+            // `Count`/`Length` 曾分叉的形状。
+            ForeachPlan fePlan = ForeachProtocol.Resolve(feScope.Symbols, ct0);
+            // add-foreach-ienumerable：三-path 决策树的**第三 path（兜底）**——目标既非数组、也无
+            // 整数索引面，但暴露 `GetEnumerator()` → 走 IEnumerable 协议 path。
+            // 实现（User 裁决改 Decision 7）：**binder 脱糖**成既有 AST
+            //   { var __e = <Iter>.GetEnumerator();
+            //     try { while (__e.MoveNext()) { <T> x = __e.Current; <Body> } }
+            //     finally { __e.Dispose(); } }
+            // 再走 _bindStmt → 复用 struct 值返回(sret)/try-finally 栈/break-continue/方法派发全部既有
+            // lowering，零新 Bound 节点、零新 emitter。
+            if (fePlan.Path == ForeachPlan.Enumerator) {
+                if (fe.Iter is ObjNewExpr && (fe.Iter as ObjNewExpr).IsRangeLiteral
+                    && ct0 is Z42ClassType && (ct0 as Z42ClassType).Fqn() == "Std.IntRange"
+                    && feIter is BoundNew && fe.Type is NamedType) {
+                    string name = (fe.Type as NamedType).Name;
+                    BoundNew range = feIter as BoundNew;
+                    if ((name == "var" || name == "int") && range.ArgCount == 3 && range.Args[2] is BoundLitBool) {
+                        return this._bindRangeLoop(fe, range, feScope, ret);
+                    }
+                }
+                return this._bindForeachEnumerable(fe, env, ret, fePlan);
+            }
+            if (fePlan.Path == ForeachPlan.Index && (StmtBinder._structIndexType(ct0)
+                || StmtBinder._structIndexType(fePlan.Elem))) {
+                return this._bindStructIndexLoop(fe, feIter, fePlan, feScope, ret);
+            }
+            // `var` 的元素类型随路径一起由 `ForeachProtocol.Resolve` 定（按收者代换型参，见 `ForeachPlan.Elem`）。
+            bool feIsVar = (fe.Type is NamedType) && ((fe.Type as NamedType).Name == "var");
+            Z42Type feElem = feIsVar ? fePlan.Elem : feScope.ResolveType(fe.Type);
+            TypeEnv elemScope = feScope.PushScope();
+            this._tc.DefineLocal(elemScope, fe.Name, feElem, fe.Span);
+            this._tc._loopDepth = this._tc._loopDepth + 1;
+            BoundStmt febody = this._bindStmt(fe.Body, elemScope, ret);
+            this._tc._loopDepth = this._tc._loopDepth - 1;
+            // ClassIterTarget：整数索引面 + 一个计数成员（镜像 C# ClassIterTarget）。
+            // 判定与计数成员的取法（含 string 字面量那条兜底、`Count`→`Length` 两档）全在
+            // `ForeachProtocol.Resolve`，这里只取结果。
+            bool feIsClassIter = fePlan.Path == ForeachPlan.Index;
+            // 三条路径全落空 ⇒ 发射端会走数组臂，对一个**不是数组**的东西发 array_len：
+            // 编译期零诊断、运行期抛 `ArrayLen: expected array`，错误信息与用户写的 `foreach`
+            // 毫无关系。这里在唯一的判定点收口，说清楚缺的是哪一样。
+            // 只在**成员面可得**（类 / 接口）时报——型参、Unknown、Error 类型的成员面是 null，
+            // 那些场合判据本就不足以断言「不可迭代」，保守放过（诊断宁可漏，不可误）。
+            // 方法组与委托没有成员面，但同样可以断言不可迭代：最常见的是漏了调用括号
+            // （`foreach (var x in obj.Names)`），不报的话运行期 `ArrayLen` 拿到的是闭包，VM 直接 fatal。
+            bool feIsMethodGroup = feIter is BoundMethodGroup;
+            if (fePlan.Path == ForeachPlan.None && (fePlan.HasMemberFace || feIsMethodGroup || ct0 is Z42FuncType)) {
+                if (feIsMethodGroup) {
+                    string mn = (feIter as BoundMethodGroup).MethodName;
+                    this._tc._diags.Error(DiagnosticCodes.NotIterable,
+                        "`" + mn + "` is a method group, not a collection — call it: `" + mn + "()`", fe.Span);
+                } else if (ct0 is Z42FuncType) {
+                    this._tc._diags.Error(DiagnosticCodes.NotIterable,
+                        "`" + ct0.Name() + "` is a delegate, not a collection — call it before iterating", fe.Span);
+                } else {
+                    this._tc._diags.Error(DiagnosticCodes.NotIterable,
+                        "`" + ct0.Name() + "` is not iterable — `foreach` needs an array, an integer"
+                        + " indexer plus a `Count`/`Length`, or a `GetEnumerator()`", fe.Span);
+                }
+            }
+            if (feIsClassIter && ViewBinding.CanIterateArray(ct0, feElem)) {
+                return ViewBinding.ArrayLoop(this._tc, feIter, feElem, fe, febody);
+            }
+            return new BoundForeach(fe.Name, feElem, feIter, febody, feIsClassIter,
+                fePlan.CountIsField, fePlan.CountMember, fe.Span);
+    }
+
+    // 判定辅助（成员面 / 整数索引面 / 计数成员）搬到 `ForeachProtocol.z42` —— 见该文件抬头。
+
+    // add-foreach-ienumerable：foreach-over-IEnumerable 脱糖（Decision 7 = binder 脱糖，User 裁定）。
+    // 合成等价 AST 后交 _bindStmt——__e 是 GetEnumerator() 返回的具体 struct（pattern-based 无装箱，
+    // Decision 8），MoveNext/Current/Dispose 直接在其上派发；try/finally 保证所有离开路径调 Dispose
+    // （Decision 2）。__e 名以 span.Start 唯一化，避免函数级平表寄存器冲突（嵌套 foreach）。
+    private BoundStmt _bindForeachEnumerable(ForeachStmt fe, TypeEnv env, Z42Type ret, ForeachPlan fePlan) {
+            Span sp = fe.Span;
+            string eName = "__fe_e_" + sp.Start.ToString();
+            TypeExpr varTy = new NamedType("var", new TypeExpr[0], 0, sp);
+            // var __e = <Iter>.GetEnumerator();
+            Expr getEnum = new CallExpr(new MemberExpr(fe.Iter, ProtocolNames.GetEnumerator, sp), new Expr[0], 0, sp);
+            Stmt declE = new VarDeclStmt(varTy, eName, getEnum, sp);
+            // while ([await] __e.MoveNext()) { <fe.Type> <fe.Name> = __e.Current; <fe.Body> }
+            Expr moveNext = new CallExpr(new MemberExpr(new IdentExpr(eName, sp), ProtocolNames.MoveNext, sp), new Expr[0], 0, sp);
+            if (fePlan.AsyncMoveNext) { moveNext = new UnaryExpr("await", moveNext, sp); }
+            Expr curGet = new MemberExpr(new IdentExpr(eName, sp), ProtocolNames.Current, sp);   // 属性 getter → get_Current 虚调用
+            Stmt declX = new VarDeclStmt(fe.Type, fe.Name, curGet, sp);
+            Stmt[] whileBodyStmts = new Stmt[2];
+            whileBodyStmts[0] = declX;
+            whileBodyStmts[1] = fe.Body;
+            Stmt whileBody = new BlockStmt(whileBodyStmts, 2, sp);
+            Stmt whileStmt = new WhileStmt(moveNext, whileBody, sp);
+            Stmt body = whileStmt;
+            if (fePlan.Disposable) {
+                Expr disposeCall = new CallExpr(new MemberExpr(new IdentExpr(eName, sp), ProtocolNames.Dispose, sp), new Expr[0], 0, sp);
+                if (fePlan.AsyncDispose) { disposeCall = new UnaryExpr("await", disposeCall, sp); }
+                Stmt disposeStmt = new ExprStmt(disposeCall, sp);
+                body = new TryCatchStmt(whileStmt, new CatchClause[0], 0, true, disposeStmt, sp);
+            }
+            Stmt[] blockStmts = new Stmt[2];
+            blockStmts[0] = declE;
+            blockStmts[1] = body;
+            Stmt block = new BlockStmt(blockStmts, 2, sp);
+            BoundStmt bound = this._bindStmt(block, env, ret);
+            if (fePlan.AsyncDispose && (bound is BoundBlock)) {
+                BoundBlock bb = bound as BoundBlock;
+                if (bb.Count == 2 && (bb.Stmts[1] is BoundTry)) {
+                    BoundTry bt = bb.Stmts[1] as BoundTry;
+                    bt.Finally = AsyncSemantics.WrapShieldedStmt(this._tc, bt.Finally, sp);
+                }
+            }
+            return bound;
+    }
+}

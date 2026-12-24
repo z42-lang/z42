@@ -1,13 +1,13 @@
 // 实现笔记：加载按模块名幂等（first-wins）；被加载 zpkg 自身所在目录并入 VM 搜索目录，
-// 依赖闭包自然解析；加载后立即补跑新模块的静态初始化。
+// 依赖闭包自然解析；静态字段按类型在首次使用时初始化。
 namespace Std.Runtime;
 
 using Std.Reflection;   // Activator
 
 /// 把已编译的 zpkg / zbc 并入**当前 VM**，以及按全限定名调用 / 实例化其中的成员。
 ///
-/// 函数与类型变得可调用、可反射。与 `AssemblyLoadContext.Load`（反射投影、只读
-/// 枚举）的区别：本类加载的代码并入 root 上下文，**可执行**。
+/// 本类把函数与类型发布到宿主执行注册表，供宿主按名称查找。
+/// 要保留程序集身份并管理卸载生命周期，请使用 `AssemblyLoadContext.Load`。
 public static class ModuleLoader {
     /// 按路径加载 .zpkg / .zbc（含依赖闭包）。加载失败（文件缺失 / 格式代差 / indexed zpkg
     /// 缺散装 zbc）抛异常。

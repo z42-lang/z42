@@ -1,0 +1,108 @@
+namespace UnloadCacheTests;
+
+using Std.Harness;
+
+class Target {
+    public int Count;
+}
+
+class Observation {
+    public IDisposable Token;
+    public WeakHandle Reference;
+    public long ContextId;
+}
+
+Observation Subscribe(AssemblyLoadContext context) {
+    var target = new Target();
+    var observation = new Observation();
+    observation.Reference = WeakHandle.MakeWeak(target);
+    observation.Token = context.SubscribeCacheCleanup(() => { target.Count = target.Count + 1; });
+    observation.ContextId = context.Id;
+    return observation;
+}
+
+bool IsAlive(WeakHandle reference) {
+    return WeakHandle.Upgrade(reference) != null;
+}
+
+[Test]
+void test_dispose_releases_capture() {
+    var context = AssemblyLoadContext.CreateCollectible("cache");
+    try {
+        Observation observation = Subscribe(context);
+        GC.ForceCollect();
+        Assert.True(IsAlive(observation.Reference));
+        observation.Token.Dispose();
+        GC.ForceCollect();
+        Assert.False(IsAlive(observation.Reference));
+        Assert.Equal(0, context.ClearCaches());
+        Assert.Equal("Active", AssemblyLoadContext.GetUnloadDiagnostics(observation.ContextId));
+        observation.Token.Dispose();
+    } finally { context.Unload(); }
+}
+
+[Test]
+void test_dispose_removes_only_one_entry() {
+    var context = AssemblyLoadContext.CreateCollectible("duplicates");
+    var target = new Target();
+    Action callback = () => { target.Count = target.Count + 1; };
+    try {
+        var first = context.SubscribeCacheCleanup(callback);
+        var second = context.SubscribeCacheCleanup(callback);
+        context.RegisterCacheCleanup(callback);
+        first.Dispose();
+        first.Dispose();
+        Assert.Equal(2, context.ClearCaches());
+        Assert.Equal(2, target.Count);
+        context.RegisterCacheCleanup(callback);
+        second.Dispose();
+        context.Unload();
+        Assert.Equal(3, target.Count);
+    } finally { context.Unload(); }
+}
+
+Observation SubscribeThenUnload() {
+    var context = AssemblyLoadContext.CreateCollectible("dropped");
+    try { return Subscribe(context); }
+    finally { context.Unload(); }
+}
+
+[Test]
+void test_token_does_not_pin_unloaded_context() {
+    Observation observation = SubscribeThenUnload();
+    GC.ForceCollect();
+    Assert.False(IsAlive(observation.Reference));
+    Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(observation.ContextId));
+    observation.Token.Dispose();
+}
+
+[Test]
+void test_cleanup_reentry_uses_a_new_batch() {
+    var context = AssemblyLoadContext.CreateCollectible("reentry");
+    var target = new Target();
+    var observation = new Observation();
+    Action next = () => { target.Count = target.Count + 10; };
+    try {
+        context.RegisterCacheCleanup(() => {
+            observation.Token.Dispose();
+            context.RegisterCacheCleanup(next);
+        });
+        observation.Token = context.SubscribeCacheCleanup(() => { target.Count = target.Count + 1; });
+        Assert.Equal(2, context.ClearCaches());
+        Assert.Equal(1, target.Count);
+        Assert.Equal(1, context.ClearCaches());
+        Assert.Equal(11, target.Count);
+    } finally { context.Unload(); }
+}
+
+[Test]
+void test_late_subscription_is_rejected() {
+    var context = AssemblyLoadContext.CreateCollectible("late");
+    context.Unload();
+    bool rejected = false;
+    try {
+        IDisposable token = context.SubscribeCacheCleanup(() => {});
+        token.Dispose();
+    } catch (InvalidOperationException ex) { rejected = true; }
+    Assert.True(rejected);
+}

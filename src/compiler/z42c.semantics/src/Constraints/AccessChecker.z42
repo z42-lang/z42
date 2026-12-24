@@ -20,6 +20,13 @@ public sealed class AccessChecker {
     private TypeChecker _tc;
     public AccessChecker(TypeChecker tc) { this._tc = tc; }
 
+    // 只有直接赋值跳过读取。复合赋值和自增自减先读属性，再检查 setter。
+    internal void CheckGetter(FieldSymbol field, bool writing, TypeEnv env, Span sp) {
+        if (!writing && field.GetterVis != "") {
+            this.CheckAccess(field.GetterVis, field.ContainingTypeName, env, env.Symbols, "property getter", field.Name, sp);
+        }
+    }
+
     // 校验从 env 当前上下文访问「declClass 的 vis 成员」是否允许；违规 emit E0404。
     // vis: 成员 Visibility；declClass: 声明该成员的类短名；kind: "field"/"method"/"property"（消息用）。
     public void CheckAccess(string vis, string declClass, TypeEnv env, SymbolTable symbols,

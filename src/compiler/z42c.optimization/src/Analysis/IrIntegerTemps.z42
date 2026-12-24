@@ -1,0 +1,82 @@
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+// Reuse only integer results with disjoint live intervals.
+internal static class IrIntegerTemps {
+    public static int[] Plan(IrFunction f, int fixedCount) {
+        if (f.ExcCount != 0 || fixedCount != f.ParamCount || IrAsync.MaySuspend(f)) { return null; }
+        // Smaller frames already fit the interpreter's inline buffer.
+        int count = fixedCount;
+        for (int i = 0; i < f.BlockCount; i++) { count += f.Blocks[i].InstrCount; }
+        if (count <= 24) { return null; }
+        int[] last = IrIntegerTemps._lastReads(f);
+        if (last == null) { return null; }
+        // Keep debugger-visible locals distinct without excluding their whole function.
+        for (int i = 0; i < f.LocalVarCount; i++) {
+            int id = f.LocalVars[i].RegId;
+            if (id < 0 || id >= last.Length) { return null; }
+            last[id] = -1;
+        }
+        return IrIntegerTemps._assign(f, last);
+    }
+
+    private static int[] _lastReads(IrFunction f) {
+        var analysis = new IrAnalysisManager(f);
+        var ranges = analysis.Liveness();
+        int pos = 1;
+        for (int bi = 0; bi < f.BlockCount; bi++) {
+            IrBlock b = f.Blocks[bi];
+            if (!b.HasTerm || (!(b.Term is RetTerm) && !(b.Term is BrTerm) && !(b.Term is BrCondTerm))) { return null; }
+            for (int i = 0; i < b.InstrCount; i++) {
+                IrInstr ins = b.Instrs[i];
+                if (!(ins is ConstI64Instr) && !(ins is IrBinInstr)
+                    && !(ins is NegInstr) && !(ins is BitNotInstr)) { return null; }
+                TypedReg dst = ins.DefReg();
+                if (dst.Id < f.ParamCount || dst.Id >= f.RegTypeCount || ranges.Last[dst.Id] != 0 || f.RegTypes[dst.Id] != dst.Type
+                    || (dst.Type != IrType.I32 && dst.Type != IrType.I64 && dst.Type != IrType.Bool)) { return null; }
+                for (int j = 0; j < ins.ReadCount(); j++) {
+                    TypedReg r = ins.ReadAt(j);
+                    if (dst.Type != IrType.Bool && r.Type != dst.Type) { return null; }
+                    if (!ranges.Read(r.Id, bi, pos)) { return null; }
+                }
+                ranges.Define(dst.Id, bi, pos);
+                pos++;
+            }
+            TypedReg term = b.Term.ReadReg();
+            if (term != null && !ranges.Read(term.Id, bi, pos)) { return null; }
+            pos++;
+        }
+        return ranges.Last;
+    }
+
+    // Keep a bounded pool for two operands and a distinct result. Each alias
+    // refers directly to a pool owner, even when its register id is higher.
+    private static int[] _assign(IrFunction f, int[] last) {
+        int[] slots = new int[3];
+        int used = 0;
+        int[] reuse = new int[f.MaxReg + 1];
+        int pos = 0;
+        for (int bi = 0; bi < f.BlockCount; bi++) {
+            IrBlock b = f.Blocks[bi];
+            for (int i = 0; i < b.InstrCount; i++) {
+                pos++;
+                // The interpreter folds single-definition literals into immediates.
+                if (b.Instrs[i] is ConstI64Instr) { continue; }
+                int id = b.Instrs[i].DefReg().Id;
+                if (last[id] < 0 || f.RegTypes[id] == IrType.Bool) { continue; }
+                int k = 0;
+                while (k < used && (last[slots[k]] >= pos || f.RegTypes[slots[k]] != f.RegTypes[id])) { k++; }
+                if (k < used) {
+                    reuse[id] = slots[k] + 1;
+                    last[slots[k]] = last[id];
+                } else if (used < slots.Length) {
+                    slots[used] = id;
+                    used++;
+                }
+            }
+            pos++;
+        }
+        return reuse;
+    }
+}

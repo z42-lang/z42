@@ -1,0 +1,24 @@
+namespace Std.Runtime;
+
+internal static class UnloadCaches {
+    private static readonly ContextCallbacks<Action> _pending = new ContextCallbacks<Action>();
+
+    internal static IDisposable Register(AssemblyLoadContext context, Action cleanup) {
+        if (cleanup == null) { throw new ArgumentNullException("cleanup"); }
+        if (!context.IsCollectible) { throw new InvalidOperationException("Root context"); }
+        return UnloadCaches._pending.Register(context, cleanup);
+    }
+
+    internal static int Drain(long id) {
+        var pending = UnloadCaches._pending.Snapshot(id, true);
+        if (pending == null) { return 0; }
+        foreach (var cleanup in pending) {
+            try { cleanup(); }
+            catch (Exception ex) {
+                try { RuntimeErrorLog.Write("AssemblyLoadContext cleanup failed: " + ex.Message); }
+                catch (Exception ignored) {}
+            }
+        }
+        return pending.Length;
+    }
+}

@@ -228,7 +228,7 @@ struct CoordRow {
 fn coord_kind(consts: &str) -> Option<&'static str> {
     if consts.contains("ZbcVersion") {
         Some("zbc writer")
-    } else if consts.contains("ZpkgWriterZ") {
+    } else if consts.contains("ZpkgWriter") {
         Some("zpkg writer")
     } else if consts.contains("ZBC_VERSION") {
         Some("zbc reader")
@@ -278,7 +278,7 @@ fn version_bumping_coordinate_table_matches_the_real_constants() {
         4,
         "{md_rel}: expected the 4-row 「版本常量坐标（唯一真相表）」 table, found {} row(s).\n\
          Rows are recognised as 3-cell table rows whose constant cell names one of \
-         ZbcVersion / ZpkgWriterZ / ZBC_VERSION / ZPKG_VERSION. If you restructured \
+         ZbcVersion / ZpkgWriter / ZBC_VERSION / ZPKG_VERSION. If you restructured \
          the table, update this gate in the same commit — silently dropping a row is \
          exactly the rot it exists to catch.",
         rows.len()
@@ -306,8 +306,8 @@ fn version_bumping_coordinate_table_matches_the_real_constants() {
                 z42_static_int(&src, "ZbcVersion", "Minor");
             }
             "zpkg writer" => {
-                z42_static_int(&src, "ZpkgWriterZ", "Major");
-                z42_static_int(&src, "ZpkgWriterZ", "Minor");
+                z42_static_int(&src, "ZpkgWriter", "Major");
+                z42_static_int(&src, "ZpkgWriter", "Minor");
             }
             "zbc reader" => {
                 rust_u16_const(&src, "ZBC_VERSION_MAJOR");
@@ -337,7 +337,7 @@ fn version_bumping_coordinate_table_matches_the_real_constants() {
 fn writer_and_reader_pin_the_same_format_versions() {
     let root = repo_root();
     let zbc_w = std::fs::read_to_string(
-        root.join("src/compiler/z42.package/src/BinaryFormat/ZbcFormat.z42"),
+        root.join("src/compiler/z42.package/src/Zbc/ZbcFormat.z42"),
     )
     .expect("read ZbcFormat.z42");
     let zpkg_w =
@@ -355,8 +355,8 @@ fn writer_and_reader_pin_the_same_format_versions() {
     );
     assert_eq!(
         (
-            z42_static_int(&zpkg_w, "ZpkgWriterZ", "Major"),
-            z42_static_int(&zpkg_w, "ZpkgWriterZ", "Minor")
+            z42_static_int(&zpkg_w, "ZpkgWriter", "Major"),
+            z42_static_int(&zpkg_w, "ZpkgWriter", "Minor")
         ),
         (ZPKG_VERSION_MAJOR, ZPKG_VERSION_MINOR),
         "zpkg writer (ZpkgWriter.z42) and reader (versions.rs) disagree — under \

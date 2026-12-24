@@ -1,0 +1,27 @@
+namespace AssignmentBench;
+
+using Std.Harness;
+using Z42.Semantics;
+
+// 固定赋值次数，改变接收者中需要绑定的调用数。只运行前端。
+void Measure(Bencher b, int depth) {
+    string source = "class Box { public int Value; public int[] Items; } "
+        + "Box Get(Box b) { return b; } void Write(Box b, int i) {";
+    string receiver = "b";
+    for (int i = 0; i < depth; i++) { receiver = "Get(" + receiver + ")"; }
+    for (int i = 0; i < 12; i++) {
+        source += receiver + ".Value = i; " + receiver + ".Items[i] = i;";
+    }
+    source += "}";
+    Assert.Equal(0, SemanticDump.ErrorCount(source));
+    b.iter(() => { GC.KeepAlive(SemanticDump.ErrorCount(source)); });
+}
+
+[Benchmark]
+void bench_assign_direct(Bencher b) { Measure(b, 0); }
+
+[Benchmark]
+void bench_assign_call(Bencher b) { Measure(b, 1); }
+
+[Benchmark]
+void bench_assign_nested_calls(Bencher b) { Measure(b, 3); }

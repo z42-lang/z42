@@ -1,0 +1,40 @@
+namespace Z42.Emission;
+using Z42.IR;
+
+// Build the physical instruction directly, without a per-call plan allocation.
+internal static class CallPlan {
+    // 直呼把接收者放到首位，虚调用单独传接收者。两者都把结构体返回槽放在末尾。
+    internal static TypedReg[] Arguments(TypedReg recv, TypedReg[] args, int count, TypedReg slot) {
+        if (recv == null && slot == null) { return args; }
+        int offset = recv != null ? 1 : 0;
+        TypedReg[] full = new TypedReg[count + offset + (slot != null ? 1 : 0)];
+        if (recv != null) { full[0] = recv; }
+        for (int i = 0; i < count; i = i + 1) { full[i + offset] = args[i]; }
+        if (slot != null) { full[count + offset] = slot; }
+        return full;
+    }
+
+    internal static IrInstr Instance(TypedReg dst, TypedReg recv, string target, string method,
+        TypedReg[] args, int count, TypedReg slot, string[] types, int typeCount) {
+        TypedReg[] actual = CallPlan.Arguments(target == "" ? null : recv, args, count, slot);
+        if (target != "") {
+            var direct = new CallInstr(dst, target, actual, actual.Length);
+            if (typeCount > 0) {
+                direct.MethodTypeArgs = types;
+                direct.MethodTypeArgCount = typeCount;
+            }
+            return direct;
+        }
+        var dispatch = new VCallInstr(dst, recv, method, actual, count + (slot == null ? 0 : 1));
+        if (typeCount > 0) {
+            dispatch.MethodTypeArgs = types;
+            dispatch.MethodTypeArgCount = typeCount;
+        }
+        return dispatch;
+    }
+
+    internal static IrInstr Accessor(EmitContext ctx, TypedReg dst, TypedReg recv, string method, TypedReg[] args) {
+        string target = ctx.FreshTarget(recv, method, args.Length, false);
+        return CallPlan.Instance(dst, recv, target, method, args, args.Length, null, null, 0);
+    }
+}

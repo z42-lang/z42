@@ -169,15 +169,21 @@ pub(crate) fn resolve_package_search(
 }
 
 fn run_isolated(path: &str, entry: Option<&str>, libs: Option<PathBuf>, vfs: &Arc<dyn Vfs>) -> anyhow::Result<()> {
+    let program = load_isolated(path, libs, vfs)?;
+    program.run_with_exit_report(|| program.run_entry(entry))
+}
+
+fn load_isolated(
+    path: &str, libs: Option<PathBuf>, vfs: &Arc<dyn Vfs>,
+) -> anyhow::Result<super::program::LoadedProgram> {
     use super::program::{LoadOptions, LoadedProgram};
     let search = resolve_package_search(path, libs.as_deref(), &**vfs, crate::config::runtime_config());
-    let program = LoadedProgram::load_file_with_package_search(
+    LoadedProgram::load_file_with_package_search(
         path,
         search,
         None,
         LoadOptions { mode: crate::zpkg::ExecMode::Interp, vfs: Arc::clone(vfs), ..Default::default() },
-    )?;
-    program.run_with_exit_report(|| program.run_entry(entry))
+    )
 }
 
 /// Resolve the entry program's settings for the VM being assembled.

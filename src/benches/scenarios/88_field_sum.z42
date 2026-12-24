@@ -1,0 +1,17 @@
+// tier: full
+// Expected output: 12000000
+namespace Bench.FieldSum;
+using Std.IO;
+
+class Box { public int Value; }
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Sum(Box b) {
+    int total = 0;
+    for (int i = 0; i < 4000000; i++) { total += b.Value; }
+    return total;
+}
+void Main() {
+    Box b = new Box();
+    b.Value = 3;
+    Console.WriteLine(Sum(b).ToString());
+}

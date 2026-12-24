@@ -40,14 +40,19 @@ tracked diff 与未跟踪文件的内容。配置在解析时将 CRLF 规范为 
 工作区摘要仍保留原始内容校验；配置实质变更仍会使计划失效。执行时重新规划并核对整个计划；提交、配置或输入发生变化时拒绝旧计划。
 提交模式还要求工作区干净。计划不携带可直接信任的任意 Shell，命令从当前配置重新推导。
 
-`test changed [base]` 与 `test --changed <base>` 与 `flow plan` 走同一份改动检测与规划（`_flowCreate`，上表三种范围的写法相同），
-再分别取得本地命令或 gate stage 的补集；执行前的前提（`HEAD` 与计划一致、提交区间要求工作区干净）也与 `flow run` 共用。
-若本地计划已运行完整的 `test e2e`，它会负责 cross-zpkg 和 multi-exe，两套夹具各跑一次。仅修改夹具时仍运行对应的单套命令。
+`test changed [base] [--gate]` 与 `flow plan` 共用改动检测和规划（`_flowCreate`）。执行前检查 HEAD 与计划一致，提交区间要求工作区干净。
+若本地计划已运行完整的 `test e2e`，它会负责 cross-zpkg 和 multi-exe，两套夹具各跑一次。只改 cross-zpkg 或 multi-exe 夹具时不再连带选择编译器单元和标准库测试。
+只改一个现存的 cross-zpkg 或编译器 CLI 用例时，本地选测和 PR 根据目录名生成 `--file`，同一目录的多个文件只选一次。
+文件已删除、目录改名、套件根文件、多目录或混合改动都保留对应套件的完整执行。main、定时和手动 CI 不按用例缩小范围。
+夹具构建助手只选择 cross-zpkg 与 multi-exe，CLI 工具工厂选择 compiler 与 toolchain，两者都保留 xtask 自检。
+保存的计划仍以 Git 差异重建并校验，执行命令从校验后的输入生成。
+本地 `check docs` 已包含 `layout`。示例重放包含手册引用检查，完整重放也覆盖单章与语言参考，选测时省去重复命令。
+`test changed --gate` 对纯手册改动只校验引用，不为示例组装 SDK。单章或仅语言参考沿用 PR 的筛选规则，多章或混合代码改动仍完整重放。
 同理，完整的 `test stdlib` 已覆盖各单包测试，本地不再重复执行这些命令。单包基准与 CI 的包归属信息仍保留。
 改动整程序 benchmark 时，本地流程用一条 `bench --quick` 命令点名所有当前存在的改动场景。仅删除场景时抽样剩余语料。
 配置按每次操作读取；workspace 归属缓存仅存活于本次规划中。Git 读取由 `common/git.z42` 共用，成员归属在 `flow/owners.z42`，stage 键从 GREEN 执行注册表取得。
-两者互补：本地命令只含带 `command` 的节点，仅以 `stages` 登记的聚合节点（`@z42` 消费者）由 `test --changed` 执行；
-`outside` 义务只出现在本地命令里。`test --changed` / `test --plan` 另把 gate 的 `stdlib`、`bench` 两个 stage 收窄到
+默认执行带 `command` 的本地节点。加 `--gate` 时合并 `stages` 登记的消费者，去掉已覆盖的命令并保留 `outside` 义务。
+`test changed --gate` 和 `test --plan` 都把 gate 的 `stdlib`、`bench` 两个阶段收窄到
 计划点名的包（改动包及其反向依赖，与 CI 的 `test stdlib --plan` 同一份归属）；没点名、全量回退或解析不了时跑全集。
 
 ## 配置与两种边
@@ -74,6 +79,10 @@ outside = true
 `workspace` 指向现有 workspace 清单，`relative` 匹配成员内路径。成员及其排除规则复用项目发现器，
 命令中的 `{owner}` 使用 `[project].name`，不从目录名猜测。`{chapter}` 用于 examples 的章节参数。
 删除、排除或无法发现的成员不提供 owner 上下文，继续匹配后续规则；没有显式目录归属时仍全量回退。
+
+`z42.text` 的 Unicode 数据生成和核验工具选中本包测试和文档注释检查，许可文件选中文档检查。
+工具使用外部 UCD 数据，更新数据时还需按[包说明](https://github.com/z42-lang/z42/blob/main/src/libraries/z42.text/README.md)执行逐标量核验。
+生成的 `src/UnicodeData.z42` 和 `src/UnicodeSequenceData.z42` 随库发布，按标准库实现选择消费者和基准。
 全量回退只留给有意保留的文件：每个入库文件都要被某条规则认领，或登记在 `flow/scope_selfcheck.z42`
 的 `_flowDeliberatelyUnowned` 里；两样都不占的新文件会让 `xtask check flows` 报红，登记项一旦有了归属同样报红。
 编译器私有测试与基准按当前成员细分，整个编译器目录另有生产归属：成员移除后仍验证编译器及其消费者，
@@ -118,7 +127,7 @@ xtask flow plan --event-file "$GITHUB_EVENT_PATH" \
   --out artifacts/ci-plan.json --github-output "$GITHUB_OUTPUT"
 ```
 
-规划器分别输出 `host_checks`、`toolchain_build`、`test_assets`、`docs_checks` 和 `archive_checks`。每个 job 只消费对应信号：有改动不等于要构建产品，有宿主验证也不等于要组装第二份 SDK。空 PR 不选择这些资源，只保留轻量规划与 `ci-ok`。无法读取验证基线及完整策略保留全部测试前提。
+规划器分别输出 `host_checks`、`toolchain_build`、`test_assets`、`docs_checks` 和 `archive_checks`。每个 job 只消费对应信号：有改动不等于要构建产品，有宿主验证也不等于要组装第二份 SDK。PR 事件明确报告零文件时，GitHub 在分配 runner 前跳过规划和汇总。文件数未知时照常规划，若 Git 差异确认为空则不选择产品资源。无法读取验证基线及完整策略保留全部测试前提。
 非 PR 的累计发布义务保留共享工具链编译和完整打包，不单独选择宿主测试或共享 golden 消费者；
 `host_checks` 与 `test_assets` 由实际验证改动及其依赖选择，发布状态未知也不会扩大已知的验证范围。
 
@@ -136,7 +145,7 @@ xtask flow plan --event-file "$GITHUB_EVENT_PATH" \
 | 私有 benchmark | 仅所属性能类别；不自动选择正确性 job |
 | 标准库实现文件 | 按依赖选标准库单元与 micro；保留宿主、编译器和整程序性能验证 |
 | 入库字节基线夹具（`{zbc,zpkg}-format/`） | 编译器、标准库单测，加读取它们的 Rust strict-pin 测试 |
-| Android / iOS / wasm 执行器 | 仅对应平台编译与 smoke；共享设备实现仍保留全部平台契约 |
+| Android / iOS / wasm 执行器 | 仅对应平台编译与 smoke。仅改 iOS 执行器或 `.github/actions/test-ios/` 的 PR 只编模拟器，同时涉及平台打包时仍编真机。共享设备实现保留全部平台契约 |
 | `examples/**/README.md` | 文档链接检查；不当成章节重放 |
 | VM 内部算法（仅 `tasks/task_sched/wait.rs`） | PR 保留四平台宿主、桌面 C ABI、解释器与 JIT、编译器、标准库、工具链消费和性能验证，示例由 Linux 开发 SDK 重放，省去宿主 SDK 打包和设备打包及测试。非 PR 仍执行完整平台验证 |
 | 其他 VM / 编译器 / 标准库生产源 | 正确性消费者与对应性能类别；其他 VM 生产源保留完整运行时和平台契约 |
@@ -184,6 +193,6 @@ Binaryen 安装器、共用命令实现和 `setup-wasm-opt` action 改动还选 
 目录图描述显式契约关系，不代替编译器的语义依赖分析。未知路径保守全量；流程执行串行，CI 的并行由 jobs 和矩阵实现。
 已有测试命令内部仍负责各自产物准备，配置可为新的组合流程声明额外 `requires`，无需复制其内部构建实现。
 
-`docs/learn/**` 选择 `learn` 和 `docs`，由规划作业校验书稿引用和文档。示例源码与会话脚本另有 `product-tools` 前提，在 Linux 开发 SDK 上重放；若已选择宿主打包，则由各平台打包 SDK 重放。
+`docs/learn/**` 选择 `learn` 和 `docs`，由规划作业校验书稿引用和文档。示例源码与会话脚本另有 `product-tools` 前提，仅在 Linux x64 重放，选中宿主打包时使用打包 SDK，否则使用开发 SDK。
 
 共享进程包装器归属构建与打包基础设施，选择宿主、SDK 和平台验证；性能资源由生产源与 benchmark 执行器的对应规则选择。

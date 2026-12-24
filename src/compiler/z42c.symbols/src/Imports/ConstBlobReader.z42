@@ -1,11 +1,11 @@
 // ConstBlob 的**读端**（自 Binding/ConstBlob.z42 拆出，semantics-split：CtorInheritance 等
 // 符号层要按 `$Default` blob 重建默认值 AST；写端 ConstBlob 留在 z42c.semantics——发射/绑定用）。
-// 自包含：串 → AST 字面量（只依赖 z42c.syntax + ZbcInstr._parseIntLit）。
+// 自包含：串 → AST 字面量（只依赖 z42c.syntax + NumericLiteral.ParseInteger）。
 namespace Z42.Symbols;
+using Z42.IR;
 
 using Z42.Core;   // Span
 using Z42.Syntax;
-using Z42.IR.BinaryFormat;   // ZbcInstr._parseIntLit
 public sealed class ConstBlobReader {
     private string _s;
     private int    _pos;
@@ -22,7 +22,7 @@ public sealed class ConstBlobReader {
             return new BoolLitExpr(b == '1', this._sp);
         }
         if (tag == 'i') { return this._numLit(this._readSeg(), true); }
-        if (tag == 'c') { return new CharLitExpr((char)(int)ZbcInstr._parseIntLit(this._readSeg()), this._sp); }
+        if (tag == 'c') { return new CharLitExpr((char)(int)NumericLiteral.ParseInteger(this._readSeg()), this._sp); }
         if (tag == 'f') { return this._numLit(this._readSeg(), false); }
         if (tag == 's') { return new StringLitExpr(ConstBlobReader._escapeRaw(this._readSeg()), this._sp); }
         if (tag == 'e') {
@@ -33,7 +33,7 @@ public sealed class ConstBlobReader {
         }
         if (tag == 'a') {
             this._readSeg();                       // elem 类型（留空；重绑用目标元素类型）
-            int n = (int)ZbcInstr._parseIntLit(this._readSeg());
+            int n = (int)NumericLiteral.ParseInteger(this._readSeg());
             Expr[] elems = new Expr[n];
             bool[] spread = new bool[n];
             int i = 0;
@@ -42,7 +42,7 @@ public sealed class ConstBlobReader {
         }
         if (tag == 't') {
             string tn = this._readSeg();
-            int arity = (int)ZbcInstr._parseIntLit(this._readSeg());
+            int arity = (int)NumericLiteral.ParseInteger(this._readSeg());
             Expr[] args = new Expr[arity];
             int i = 0;
             while (i < arity) { args[i] = this.Read(); i = i + 1; }
@@ -66,7 +66,7 @@ public sealed class ConstBlobReader {
         int colon = this._pos;
         while (colon < this._s.Length && this._s.CharAt(colon) != ':') { colon = colon + 1; }
         if (colon >= this._s.Length) { this._pos = this._s.Length; return ""; }
-        int len = (int)ZbcInstr._parseIntLit(this._s.Substring(this._pos, colon - this._pos));
+        int len = (int)NumericLiteral.ParseInteger(this._s.Substring(this._pos, colon - this._pos));
         this._pos = colon + 1;
         string content = this._s.Substring(this._pos, len);
         this._pos = this._pos + len;

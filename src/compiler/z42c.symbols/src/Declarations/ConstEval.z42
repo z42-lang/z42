@@ -3,21 +3,39 @@
 //
 // 覆盖：字面量（int/bool/char/float/string/null）+ 一元 `- + ! ~` + 二元 算术/比较/逻辑/位/串接，
 // + **已定义 const 引用**（IdentExpr 裸名 / MemberExpr `Class.FIELD`，经 env 查找）。折叠语义镜像
-// IrGenFacts._foldBinary（除零 / 越界移位 → null 保守拒绝，交由诊断）。env：name → ConstValue。
+// 表达式绑定的整数提升规则。除零 / 越界移位返回 null，交由诊断。
 namespace Z42.Symbols;
 
 using Z42.Syntax;
 using Z42.IR;
-using Z42.IR.BinaryFormat;
 
 public static class ConstEval {
+    // 与普通表达式绑定共享字面量类型。显式后缀优先，无后缀才按值域定宽。
+    public static Z42Type IntLiteralType(string text, long value) {
+        bool hasL = false;
+        bool hasU = false;
+        for (int i = text.Length - 1; i >= 0; i--) {
+            char c = text.CharAt(i);
+            if (c == 'L' || c == 'l') { hasL = true; }
+            else if (c == 'U' || c == 'u') { hasU = true; }
+            else { break; }
+        }
+        if (hasU) { return Z42ClassType.Builtin(hasL ? "ulong" : "uint"); }
+        if (hasL || value > 2147483647L || value < -2147483648L) { return Z42ClassType.Builtin("long"); }
+        return Z42ClassType.Builtin("int");
+    }
+
     // 求值 e；env = 当前作用域已定义 const（裸名，及 `Class.FIELD` 限定名）→ ConstValue。
     // 返回 ConstValue 或 null（非常量）。
     public static ConstValue Eval(Expr e, StrMap env) {
-        if (e is IntLitExpr)   { return ConstValue.Int(ZbcInstr._parseIntLit((e as IntLitExpr).Value)); }
+        if (e is IntLitExpr) {
+            string text = (e as IntLitExpr).Value;
+            long value = NumericLiteral.ParseInteger(text);
+            return ConstValue.Int(value, ConstEval.IntLiteralType(text, value));
+        }
         if (e is BoolLitExpr)  { return ConstValue.Bool((e as BoolLitExpr).Value); }
         if (e is CharLitExpr)  { return ConstValue.Char((long)(int)(e as CharLitExpr).Value); }
-        if (e is FloatLitExpr) { return ConstValue.Float(ZbcInstr.DoubleToBits(Convert.ToDouble(DeclFacts._stripFloatSuffix((e as FloatLitExpr).Value)))); }
+        if (e is FloatLitExpr) { return ConstValue.Float(BitConverter.DoubleToBits(Convert.ToDouble(DeclFacts._stripFloatSuffix((e as FloatLitExpr).Value)))); }
         if (e is StringLitExpr){ return ConstValue.Str(Lexer.DecodeString((e as StringLitExpr).Raw)); }
         if (e is NullLitExpr)  { return ConstValue.Null(); }
         if (e is IdentExpr)    { return ConstEval._lookup(env, (e as IdentExpr).Name); }
@@ -48,14 +66,14 @@ public static class ConstEval {
     public static ConstValue ApplyUnary(string op, ConstValue o) {
         if (o == null) { return null; }
         if (op == "-") {
-            if (o.Kind == ConstValue.KInt)   { return ConstValue.Int(0 - o.IntVal); }
-            if (o.Kind == ConstValue.KFloat) { return ConstValue.Float(ZbcInstr.DoubleToBits(0.0 - ZbcReaderInstr.BitsToDouble(o.IntVal))); }
+            if (o.Kind == ConstValue.KInt)   { return ConstValue.Int(0 - o.IntVal, o.IntType); }
+            if (o.Kind == ConstValue.KFloat) { return ConstValue.Float(BitConverter.DoubleToBits(0.0 - BitConverter.DoubleFromBits(o.IntVal))); }
         } else if (op == "+") {
             if (o.Kind == ConstValue.KInt || o.Kind == ConstValue.KFloat) { return o; }
         } else if (op == "!") {
             if (o.Kind == ConstValue.KBool) { return ConstValue.Bool(o.IntVal == 0); }
         } else if (op == "~") {
-            if (o.Kind == ConstValue.KInt) { return ConstValue.Int(~o.IntVal); }
+            if (o.Kind == ConstValue.KInt) { return ConstValue.Int(~o.IntVal, o.IntType); }
         }
         return null;
     }
@@ -69,24 +87,24 @@ public static class ConstEval {
 
     public static ConstValue ApplyBinary(string op, ConstValue l, ConstValue r) {
         if (l == null || r == null) { return null; }
-        if (l.Kind == ConstValue.KInt   && r.Kind == ConstValue.KInt)   { return ConstEval._binInt(op, l.IntVal, r.IntVal); }
+        if (l.Kind == ConstValue.KInt   && r.Kind == ConstValue.KInt)   { return ConstEval._binInt(op, l.IntVal, r.IntVal, TypeFacts.ArithmeticResult(l.IntType, r.IntType)); }
         if (l.Kind == ConstValue.KFloat && r.Kind == ConstValue.KFloat) { return ConstEval._binFloat(op, l.IntVal, r.IntVal); }
         if (l.Kind == ConstValue.KBool  && r.Kind == ConstValue.KBool)  { return ConstEval._binBool(op, l.IntVal != 0, r.IntVal != 0); }
         if (l.Kind == ConstValue.KStr   && r.Kind == ConstValue.KStr)   { return ConstEval._binStr(op, l.StrVal, r.StrVal); }
         return null;
     }
 
-    private static ConstValue _binInt(string op, long a, long c) {
-        if (op == "+") { return ConstValue.Int(a + c); }
-        if (op == "-") { return ConstValue.Int(a - c); }
-        if (op == "*") { return ConstValue.Int(a * c); }
-        if (op == "/") { if (c == 0) { return null; } return ConstValue.Int(a / c); }
-        if (op == "%") { if (c == 0) { return null; } return ConstValue.Int(a % c); }
-        if (op == "&") { return ConstValue.Int(a & c); }
-        if (op == "|") { return ConstValue.Int(a | c); }
-        if (op == "^") { return ConstValue.Int(a ^ c); }
-        if (op == "<<") { if (c < 0 || c > 63) { return null; } return ConstValue.Int(a << (int)c); }
-        if (op == ">>") { if (c < 0 || c > 63) { return null; } return ConstValue.Int(a >> (int)c); }
+    private static ConstValue _binInt(string op, long a, long c, Z42Type type) {
+        if (op == "+") { return ConstValue.Int(a + c, type); }
+        if (op == "-") { return ConstValue.Int(a - c, type); }
+        if (op == "*") { return ConstValue.Int(a * c, type); }
+        if (op == "/") { if (c == 0) { return null; } return ConstValue.Int(a / c, type); }
+        if (op == "%") { if (c == 0) { return null; } return ConstValue.Int(a % c, type); }
+        if (op == "&") { return ConstValue.Int(a & c, type); }
+        if (op == "|") { return ConstValue.Int(a | c, type); }
+        if (op == "^") { return ConstValue.Int(a ^ c, type); }
+        if (op == "<<") { if (c < 0 || c > 63) { return null; } return ConstValue.Int(a << (int)c, type); }
+        if (op == ">>") { if (c < 0 || c > 63) { return null; } return ConstValue.Int(a >> (int)c, type); }
         if (op == "==") { return ConstValue.Bool(a == c); }
         if (op == "!=") { return ConstValue.Bool(a != c); }
         if (op == "<")  { return ConstValue.Bool(a < c); }
@@ -97,12 +115,12 @@ public static class ConstEval {
     }
 
     private static ConstValue _binFloat(string op, long ab, long cb) {
-        double a = ZbcReaderInstr.BitsToDouble(ab);
-        double c = ZbcReaderInstr.BitsToDouble(cb);
-        if (op == "+") { return ConstValue.Float(ZbcInstr.DoubleToBits(a + c)); }
-        if (op == "-") { return ConstValue.Float(ZbcInstr.DoubleToBits(a - c)); }
-        if (op == "*") { return ConstValue.Float(ZbcInstr.DoubleToBits(a * c)); }
-        if (op == "/") { return ConstValue.Float(ZbcInstr.DoubleToBits(a / c)); }
+        double a = BitConverter.DoubleFromBits(ab);
+        double c = BitConverter.DoubleFromBits(cb);
+        if (op == "+") { return ConstValue.Float(BitConverter.DoubleToBits(a + c)); }
+        if (op == "-") { return ConstValue.Float(BitConverter.DoubleToBits(a - c)); }
+        if (op == "*") { return ConstValue.Float(BitConverter.DoubleToBits(a * c)); }
+        if (op == "/") { return ConstValue.Float(BitConverter.DoubleToBits(a / c)); }
         if (op == "==") { return ConstValue.Bool(a == c); }
         if (op == "!=") { return ConstValue.Bool(a != c); }
         if (op == "<")  { return ConstValue.Bool(a < c); }

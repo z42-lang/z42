@@ -1,0 +1,89 @@
+namespace Z42.Syntax;
+
+using Z42.Core;
+
+public sealed partial class ExprParser {
+    // restore-named-arguments：解析**一个**调用实参，识别命名形态 `name: value`。
+    //
+    // 这一半是自举迁移时丢的：原 spec（add-named-arguments）在 **C#** 编译器里
+    // 实现了 `IDENT :` 前瞻（`ExprParser.Atoms.cs`），C# 编译器移除后没人移植过来
+    // ⇒ 语义层（`OverloadBinder._adaptArgs`，注释里写的正是 `f(x: new())`）一直在等一个
+    // 永远不会到来的形态，而当时仓库根的演示文件整个用的都是这个语法、
+    // **从来没有被编译过**（顶层 examples 无人编，见 gate-toplevel-examples）。
+    //
+    // 载体沿用语义层已经认的 `AssignExpr("=", Ident, value)` —— 不新增 AST 节点，
+    // `_adaptArgs` / `_hasNamedArg` 一行不用改就认得它。
+    //
+    // 🔴 不与三元 `a ? b : c` 相撞：那里的 `:` 出现在内层表达式**之后**，而本前瞻要求
+    // `:` 紧跟在实参**开头**的标识符后（`IDENT` 必须是该实参的第 0 个 token）。
+    // 已实测：三元实参 / Dict 字面量 `{ "a": 1 }` / `switch case 1:` 全部不受影响。
+    private Expr _parseCallArg() {
+        if (this._p._peek().Kind == TokenKind.Identifier
+            && this._p._peekAt(1).Kind == TokenKind.Colon) {
+            Token nmTok = this._p._peek();
+            this._p._advance();   // IDENT
+            this._p._advance();   // ':'
+            Expr nv = this._parseExpr(0);
+            return new AssignExpr("=", new IdentExpr(nmTok.Text, nmTok.Span), nv, nmTok.Span);
+        }
+        return this._parseExpr(0);
+    }
+
+    private Expr _parseCall(Expr callee) {
+        Expr[] args = new Expr[8];
+        int n = 0;
+        if (this._p._peek().Kind != TokenKind.RParen) {
+            while (true) {
+                if (n == args.Length) {
+                    Expr[] bigger = new Expr[args.Length * 2];
+                    Array.Copy(args, bigger, n);
+                    args = bigger;
+                }
+                Expr arg = null;
+                // simplify-ref-parameters：调用点只认 `ref`。`out` / `in` 报 E0471 + 迁移提示，
+                // 但仍按 ref 实参继续解析（消费 token 保持同步，避免级联错）。
+                bool isRefArg = false;
+                if (this._p._peek().Kind == TokenKind.Ref) { isRefArg = true; }
+                else if (this._p._peek().Kind == TokenKind.Out) {
+                    this._p._diags.Error(DiagnosticCodes.ObsoleteParamModifier,
+                        "`out` is no longer an argument modifier — use `ref` (`out v` -> `ref v`, " +
+                        "`out var v` -> `ref var v`)", this._p._peek().Span);
+                    isRefArg = true;
+                }
+                else if (this._p._peek().Kind == TokenKind.In) {
+                    this._p._diags.Error(DiagnosticCodes.ObsoleteParamModifier,
+                        "`in` is no longer an argument modifier — pass the value directly", this._p._peek().Span);
+                    isRefArg = true;
+                }
+                if (isRefArg) {
+                    Token refTok = this._p._peek(); this._p._advance();
+                    if (this._p._peek().Kind == TokenKind.Var) {   // `ref var n` 内联声明
+                        this._p._advance();   // var
+                        string vn = this._p._peek().Text;
+                        if (this._p._peek().Kind == TokenKind.Identifier) { this._p._advance(); }
+                        RefArgExpr ova = new RefArgExpr(new IdentExpr(vn, refTok.Span), refTok.Span);
+                        ova.IsVarDecl = true; ova.VarName = vn;
+                        arg = ova;
+                    } else if (this._p._peek().Kind == TokenKind.Underscore) {
+                        // `ref _` 丢弃符：编译器分配隐藏零值槽，`_` 不进作用域。
+                        Span dsp = this._p._peek().Span; this._p._advance();
+                        // 丢弃符的隐藏名在此定死：`_$d<源偏移>`。带 `$` ⇒ 用户在源码里**写不出**
+                        // 这个标识符 ⇒ 天然引用不到；带偏移 ⇒ 同一调用里多个 `ref _` 互不冲突。
+                        // 语义层 `_bindRefArg` 直接沿用这个名字（不再另行生成，避免两处算法漂移）。
+                        string dn = "_$d" + dsp.Start.ToString();
+                        RefArgExpr dsc = new RefArgExpr(new IdentExpr(dn, dsp), refTok.Span);
+                        dsc.IsDiscard = true; dsc.VarName = dn;
+                        arg = dsc;
+                    } else {
+                        arg = new RefArgExpr(this._parseExpr(0), refTok.Span);
+                    }
+                } else { arg = this._parseCallArg(); }
+                args[n] = arg; n = n + 1;
+                if (this._p._peek().Kind == TokenKind.Comma) { this._p._advance(); }
+                else { break; }
+            }
+        }
+        this._p._expect(TokenKind.RParen, ")");
+        return new CallExpr(callee, args, n, callee.Span);
+    }
+}

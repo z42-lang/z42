@@ -1,0 +1,139 @@
+// 从 TYPE/SIGS/IMPL 重建 ExportedModule（unify-type-metadata P2 建、P3 转正）。
+// P3 删 TSIG 后，这是 z42c 跨包类型签名的**唯一来源**（DepScan 消费）——取代已删的 TSIG 段。
+// 重建口径镜像 ExportedTypeExtractor（TSIG 的原生产端）：类 FQ→裸名（剥 arity-mangle）、
+// Object 四方法注入（非 struct）、base 链 topmost-first 合并（override 保留祖先位）、参数名
+// "p{i}"、可见性 u8→串、enum 恒=内建 GCHandleType、自由函数=全包 SIGS、IMPL 段→Impls。
+// （P2 期另有对账器 Compare 与 TSIG oracle 逐字段验证 29 包 0-DIFF，P3 删 TSIG 后随之移除。）
+
+namespace Z42.Package;
+
+using Z42.IR;
+
+// 各祖先的型参到当前导出类作用域的投影。字段和方法共用同一张表。
+internal sealed class ReconBaseArgs {
+    public string[] Names;
+    public string[] Args;
+    public int[] Start;
+    public int[] Count;
+    public ReconBaseArgs(int names, int hops) {
+        this.Names = new string[names]; this.Args = new string[names];
+        this.Start = new int[hops]; this.Count = new int[hops];
+    }
+}
+
+public static partial class TsigReconcile {
+
+    // ── 重建 ────────────────────────────────────────────────────────────────
+    // world 类型/签名表**一次性**解析（drop-tsig-expt P3：跨包 base 链复用——每次 Rebuild 重解析
+    // 全 world 会 O(deps×world) 次包解析、海量分配拖垮 GC）。调用方（DepScan）建一次，跨全部
+    // Rebuild 复用。worldDirs[wi] 供 indexed 散装 zbc 定位。
+    public static ReconWorldPkg[] BuildWorld(ZpkgInfo[] world, string[] worldDirs, int wc) {
+        ReconWorldPkg[] wp = new ReconWorldPkg[wc];
+        int wi = 0;
+        while (wi < wc) {
+            wp[wi] = ZpkgReader.ReadModuleMetadata(world[wi], worldDirs[wi]);
+            wi = wi + 1;
+        }
+        return wp;
+    }
+
+    // 兼容重载（4-arg + BuildWorld）：种子 z42c 运行期的旧 DepScan 仍调此路径——包装为 eager
+    // LazyReconWorld（Wp 全填）。本 change 的新 DepScan 走下面 3-arg 的惰性 Rebuild；跨一版种子后
+    // 此 4-arg + BuildWorld 可删（self-hosting 轴④：改 z42c 运行期自依赖函数签名，保旧一版给种子）。
+    public static ExportedModule[] Rebuild(ZpkgInfo z, string zDir, ReconWorldPkg[] wp, int wc) {
+        return TsigReconcile.Rebuild(z, zDir, LazyReconWorld.FromEager(wp, wc));
+    }
+
+    // 从 TYPE/SIGS/IMPL 重建 z 的 ExportedModule[]（world = 惰性跨包类型世界，见 LazyReconWorld）。
+    public static ExportedModule[] Rebuild(ZpkgInfo z, string zDir, LazyReconWorld world) {
+        var metadata = ZpkgReader.ReadModuleMetadata(z, zDir);
+        return TsigReconcile.Rebuild(z, zDir, world, metadata.Types, metadata.Sigs);
+    }
+    // perf-tsig-reconcile-index：调用方已解析整包 TYPE/SIGS（DepScan 与 DepIndex / world 预设共用一份）。
+    public static ExportedModule[] Rebuild(ZpkgInfo z, string zDir, LazyReconWorld world,
+                                            ZpkgModuleTypes[] types, ZpkgModuleSigs[] sigs) {
+        int n = types.Length;
+        if (sigs.Length < n) { n = sigs.Length; }
+        // 全包 free functions（oracle：allFuncs 对每个模块重复同一列表——IrDump._compile 口径）。
+        ExportedFunc[] allFuncs = new ExportedFunc[8]; int afc = 0;
+        int fmi = 0;
+        while (fmi < n) {
+            ZpkgModuleSigs fms = sigs[fmi];
+            int fi = 0;
+            while (fi < fms.FuncCount) {
+                IrFunction f = fms.Functions[fi];
+                string rest = TsigReconcile._stripNs(f.Name, fms.Namespace);
+                if (rest.IndexOf('.') < 0 && !TsigReconcile._hasNativeAttr(f) && rest.IndexOf("__lambda") < 0 && rest.IndexOf("__local_") < 0) {
+                    ExportedParam[] ps = TsigReconcile._params(f, false);
+                    ExportedFunc ef = new ExportedFunc(rest, f.RetType, f.MinArg, ps, ps.Length);
+                    ef.UnionTypes = IrUnionSignature.FunctionTypes(f.Attrs, f.AttrCount);
+                    ef.RefInfoKnown = TsigReconcile.RefInfoKnown(f);   // record-ref-in-signature
+                    ef.ParamsFrom = TsigReconcile._pfInt(f.ParamsFrom);
+                    // imported-generic-func-type-param-fidelity：自由函数的型参名/个数（镜像
+                    // _methodFromSig 对 ExportedMethod 的同款搬运）。漏了这两行 → 跨包泛型自由
+                    // 函数的 `T` 在导入侧退化成普通类 ⇒ 调用点 E0402。
+                    ef.TypeParamCount = f.TypeParamCount;
+                    ef.TypeParams = f.TypeParams;
+                    ef.TypeParamConstraints = f.TypeParamConstraints;
+                    ef.ReturnTupleNames = IrTupleNames.Read(f.Attrs, f.AttrCount);
+                    ef.RetIsNullable = IrNullableRet.Has(f.Attrs, f.AttrCount);   // define-null-check-marks 3.3（镜像 _methodFromSig）
+                    // fix-free-function-attrs：`$Deprecated` 哨兵 → 导出位（镜像 _methodFromSig 对
+                    // ExportedMethod 的同款搬运）。发射端此前不填 `f.Attrs`，故这里读出来恒为空；
+                    // 两处必须同批修，单改一处等于没修。
+                    ef.IsDeprecated = IrDeprecation.Has(f.Attrs, f.AttrCount); ef.DeprecationMsg = IrDeprecation.Msg(f.Attrs, f.AttrCount);
+                    ef.IsInferredAsync = IrAsync.Has(f.Attrs, f.AttrCount, IrAsync.InferredSentinel);
+                    ef.IsAsync = IrAsync.Has(f.Attrs, f.AttrCount, IrAsync.Sentinel) || ef.IsInferredAsync;
+                    ef.IsPassthroughAsync = IrAsync.Has(f.Attrs, f.AttrCount, IrAsync.PassthroughSentinel);
+                    ef.RetIsAsyncDelegate = IrAsync.Has(f.Attrs, f.AttrCount, IrAsync.DelegateSentinel);
+                    ef.IsNoSuspend = IrAsync.Has(f.Attrs, f.AttrCount, IrAsync.NoSuspendSentinel);
+                    if (afc == allFuncs.Length) { ExportedFunc[] b = new ExportedFunc[allFuncs.Length * 2]; int k = 0; while (k < afc) { b[k] = allFuncs[k]; k = k + 1; } allFuncs = b; }
+                    allFuncs[afc] = ef; afc = afc + 1;
+                }
+                fi = fi + 1;
+            }
+            fmi = fmi + 1;
+        }
+        ExportedFunc[] pkgFuncs = new ExportedFunc[afc];
+        int pfi = 0;
+        while (pfi < afc) { pkgFuncs[pfi] = allFuncs[pfi]; pfi = pfi + 1; }
+        ExportedModule[] r = new ExportedModule[n];
+        int mi = 0;
+        while (mi < n) {
+            r[mi] = TsigReconcile._rebuildModule(types[mi], sigs[mi], world, pkgFuncs, afc);
+            mi = mi + 1;
+        }
+        // drop-tsig-expt（P3）：IMPL 段（跨包 impl Trait for Type）仍写——读进 Impls
+        // （取代 ReadTsig 的 _readImpl；DepScan 消费侧靠它做跨包 impl 传播）。
+        ZpkgReader.ReadImplInto(z, r, sigs);
+        return r;
+    }
+
+    // repl-per-symbol-reconcile（T2 Phase 1）：**只 reconcile 一个 fq 类型**（不整包 Rebuild）。
+    // 读其命名空间模块的 TYPE（ReadOneModuleTypes，只读该 ns）→ 找到 IrClassDesc → 复用已按单类型的
+    // `_rebuildClass`（基类链经 `world.EnsureFq` 按需）。产出 == 整包 Rebuild 里该类那条（同 `_rebuildClass`
+    // 同 IrClassDesc 同 world → byte-identical）。供 T2 Phase 2 的 SymbolTable completer 按引用类型调用。
+    // 未找到（该包不声明 fq / ns 无此类）→ null。
+    public static ExportedClass ReconcileOne(ZpkgInfo z, string zDir, string fq, LazyReconWorld world) {
+        string ns = TsigReconcile._nsOfFq(fq);
+        ZpkgModuleTypes mt = ZpkgReader.ReadOneModuleTypes(z, zDir, ns);
+        int t = 0;
+        while (t < mt.ClassCount) {
+            if (mt.Classes[t].Name == fq) { return TsigReconcile._rebuildClass(mt.Classes[t], ns, world); }
+            t = t + 1;
+        }
+        return null;
+    }
+
+    // repl-per-symbol-reconcile（completer 批量）：从**已读的 IrClassDesc** 直接 reconcile 一个类型
+    // （不重读模块）。供 DepScan.ReconcileCandidatesInNs：读一次 ns 模块、对多个匹配候选各 reconcile。
+    public static ExportedClass ReconcileOneFromDesc(IrClassDesc cd, string ns, LazyReconWorld world) {
+        return TsigReconcile._rebuildClass(cd, ns, world);
+    }
+
+    // fq 的命名空间（最后一个 '.' 之前；镜像 LazyReconWorld._nsOf）。嵌套 '+' / 泛型 '$' 不含 '.'。
+    private static string _nsOfFq(string fq) {
+        int i = fq.Length - 1;
+        while (i >= 0) { if ((int)fq.CharAt(i) == 46) { return fq.Substring(0, i); } i = i - 1; }
+        return "";
+    }
+}

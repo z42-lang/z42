@@ -8,10 +8,58 @@ public sealed class StmtParser {
     private Parser _p;
     public StmtParser(Parser p) { this._p = p; }
 
+    internal Stmt _parseRefLocal() {
+        Span sp = this._p._peek().Span;
+        this._p._advance();
+        TypeExpr type = this._p._typeP._parseType();
+        string name = this._p._peek().Text;
+        this._p._expect(TokenKind.Identifier, "local name");
+        this._p._expect(TokenKind.Eq, "=");
+        this._p._expect(TokenKind.Ref, "ref");
+        Expr target = this._p._exprP._parseExpr(0);
+        this._p._expectSemi();
+        VarDeclStmt decl = new VarDeclStmt(type, name, target, sp);
+        decl.IsRefLocal = true;
+        return decl;
+    }
+
+    // 引用遍历处理数组和可写 Span，每轮通过同一个局部引用绑定规则访问当前槽。
+    private Stmt _refLoop(TypeExpr type, string name, Expr iter, Stmt body, Span sp) {
+        string suffix = sp.Start.ToString();
+        IdentExpr owner = new IdentExpr("$refArray" + suffix, sp);
+        IdentExpr index = new IdentExpr("$refIndex" + suffix, sp);
+        VarDeclStmt decl = new VarDeclStmt(type, name, new IndexExpr(owner, new Expr[] { index }, 1, sp), sp);
+        decl.IsRefLocal = true;
+        decl.IsIterationRef = true;
+        Stmt init = new VarDeclStmt(NamedType.Synth("int", new TypeExpr[0], 0, sp), index.Name, new IntLitExpr("0", sp), sp);
+        Expr test = new BinaryExpr("<", index, new MemberExpr(owner, "Length", sp), sp);
+        Expr advance = new AssignExpr("+=", index, new IntLitExpr("1", sp), sp);
+        Stmt loop = new ForStmt(true, init, true, test, true, advance,
+            new BlockStmt(new Stmt[] { decl, body }, 2, sp), sp);
+        Stmt source = new VarDeclStmt(NamedType.Synth("var", new TypeExpr[0], 0, sp), owner.Name, iter, sp);
+        return new BlockStmt(new Stmt[] { source, loop }, 2, sp);
+    }
+
     internal Stmt _parseForeach() {
         Span sp = this._p._peek().Span;
         this._p._advance();   // foreach
         this._p._expect(TokenKind.LParen, "(");
+        if (this._p._peek().Kind == TokenKind.Var && this._p._peekAt(1).Kind == TokenKind.LParen
+            || this._p._peek().Kind == TokenKind.Identifier && this._p._peekAt(1).Kind == TokenKind.LParen) {
+            this._p._requireFeature(FeatureNames.PatternMatch, sp);
+            if (this._p._peek().Kind == TokenKind.Var) { this._p._advance(); }
+            Pattern pat = this._p._patP._parsePrimaryPattern();
+            this._p._expect(TokenKind.In, "in");
+            Expr source = this._p._exprP._parseExpr(0);
+            this._p._expect(TokenKind.RParen, ")");
+            string tmp = "$element" + sp.Start.ToString();
+            Stmt[] steps = new Stmt[2];
+            steps[0] = new DeconstructDeclStmt(pat, new IdentExpr(tmp, sp), sp);
+            steps[1] = this._p.ParseStatement();
+            return new ForeachStmt(new NamedType("var", new TypeExpr[0], 0, sp), tmp, source, new BlockStmt(steps, 2, sp), sp);
+        }
+        bool byRef = this._p._peek().Kind == TokenKind.Ref;
+        if (byRef) { this._p._advance(); }
         TypeExpr t = this._p._typeP._parseType();
         string n = this._p._peek().Text;
         if (this._p._peek().Kind == TokenKind.Identifier) { this._p._advance(); }
@@ -20,6 +68,7 @@ public sealed class StmtParser {
         Expr iter = this._p._exprP._parseExpr(0);
         this._p._expect(TokenKind.RParen, ")");
         Stmt body = this._p.ParseStatement();
+        if (byRef) { return this._refLoop(t, n, iter, body, sp); }
         return new ForeachStmt(t, n, iter, body, sp);
     }
 

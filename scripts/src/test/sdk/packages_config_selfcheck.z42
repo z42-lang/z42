@@ -83,6 +83,16 @@ int _testPackagesConfig() {
     _pkgAssertEq("sdk.include[9].kind", "zpkg", sdkComps[9].kind);
     _pkgAssertEq("sdk.include[9].dest", "programs/distribution/", sdkComps[9].dest);
 
+    // SDK 的工具链 apphost 各编译一次，已自举的 z42c 只发布。
+    string[] projects = _toolchainApphostTomls();
+    int expected = 0;
+    foreach (var component in sdkComps) {
+        if (component.kind != "apphost" || component.name == "z42c") { continue; }
+        _gateAssert(_strIn(projects, component.project), "missing toolchain project: " + component.name);
+        expected++;
+    }
+    _pkgAssertLen("toolchain apphosts", expected, projects.Length);
+
     // z42d/z42i: apphost kind, same producer path as launcher/z42c/z42b.
     _PkgComponent z42d = _pkgcfgFindComponent(cfg, "z42d");
     _pkgAssertEq("z42d.kind", "apphost", z42d.kind);

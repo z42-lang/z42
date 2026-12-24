@@ -1,0 +1,94 @@
+namespace Z42.Emission;
+
+using Z42.Semantics;
+using Z42.Symbols;
+using Z42.IR;
+
+public sealed partial class ExprEmitter {
+    public TypedReg VisitArrayNew(BoundArrayNew an, Unit d) {
+        TypedReg size = this.Emit(an.Size);
+        TypedReg dst = this._ctx.Alloc(IrType.Ref);
+        // 元素类型名须与 C# Z42TypeName 一致：prim / 泛型形参保留短名；类·实例化用 FQ
+        // （镜像 add-reflection-array-element-type：数组运行期非擦除，elem 名须可解析）。
+        string elemName = an.ElemName;
+        Z42ArrayType at = this._ctx.ConcreteUnionType(an.Type()) as Z42ArrayType;
+        if (at != null && !(at.Elem is Z42GenericParamType)) {
+            // 元素名出自 `_arrayElemName`（数组类型测试目标同一函数）。不能用 `an.ElemName`：它来自
+            // `Z42Type.Name()`，渲染成 `Pair<P2, Int32>`——wrapper 名 + 空格；实例化 struct 元素名对不上
+            // ⇒ 运行期 `try_struct_backed` 全名 miss、按**定义**布局建数组 ⇒ stride 与偏移错位。
+            elemName = this._arrayElemName(at.Elem);
+        }
+        // ElemTag：直接用实际元素 Z42Type 走 ToIrType（泛型形参→Unknown 0x00，非 Ref）。
+        int elemTag = at != null ? this._ctx.ToIrType(at.Elem) : IrType.Ref;
+        if (at != null && at.Elem is Z42GenericParamType) {
+            string concrete = this._arrayElementBlobName(at.Elem);
+            if (concrete != "") {
+                this._ctx.Emit(new ArrayNewInstr(dst, size, IrType.Ref, this._ctx.QualifyLayout(concrete)));
+                return dst;
+            }
+        }
+        ArrayNewInstr ani = new ArrayNewInstr(dst, size, elemTag, elemName);
+        // fix-generic-array-value-zero-init（方案 C）：泛型形参元素携带 (kind, index)，VM 运行期
+        // 查 type_args 得具体类型产值类型零值。非泛型元素 kind=0/index=-1（编码不变→自举字节安全）。
+        if (an.TypeParamIndex >= 0) {
+            ani.TypeParamKind = an.IsMethodLevel ? 1 : 2;
+            ani.TypeParamIndex = an.TypeParamIndex;
+        }
+        this._ctx.Emit(ani);
+        return dst;
+    }
+    public TypedReg VisitArrayLit(BoundArrayLit al, Unit d) {
+        Z42ArrayType at = this._ctx.ConcreteUnionType(al.Type()) as Z42ArrayType;
+        bool inlineUnion = at != null && PackedUnion.HasInlineStorage(at.Elem);
+        TypedReg[] elemRegs = new TypedReg[al.ElemCount];
+        int lastWrite = ExprEmitter.LastPossibleWrite(al.Elems, al.ElemCount);
+        for (int i = 0; i < al.ElemCount; i++) {
+            BoundExpr element = al.Elems[i];
+            if (inlineUnion && i + 1 < al.ElemCount) {
+                elemRegs[i] = this._snapshotUnion(this.Emit(element), at.Elem);
+            } else {
+                elemRegs[i] = i < lastWrite ? this._emitOperand(element, true) : this.Emit(element);
+            }
+        }
+        TypedReg dst = this._ctx.Alloc(IrType.Ref);
+        string elemName = al.ElemName;
+        if (at != null && !(at.Elem is Z42GenericParamType)) { elemName = this._arrayElemName(at.Elem); }
+        string concrete = at != null && at.Elem is Z42GenericParamType
+            ? this._arrayElementBlobName(at.Elem) : "";
+        if (concrete != "") { elemName = this._ctx.QualifyLayout(concrete); }
+        // fix-zbc-writer-silent-truncation：`arr.new.lit` 的元素个数在 zbc 里是 u8。超过 255 个元素时
+        // 改下沉为 `array_new` + 逐元素 `array_set`（元素已按源序求值完毕，语义等价）。此前写端把个数
+        // 静默截成 `n & 0xFF`，产出不可解析的 zbc —— 查表常量一写长就中。
+        // blob 值 struct 元素的整元素写要走句柄拷贝（见 AccessEmitter 的 BoundIndex 分支），这条下沉
+        // 不覆盖它：仍发 arr.new.lit，由写端宽度检查响亮报错（>255 元素的 struct 字面量罕见）。
+        if (al.ElemCount > 255 && at != null && concrete == "" && (inlineUnion || !this._isBlobStruct(at.Elem))) {
+            TypedReg size = this._ctx.Alloc(IrType.I32);
+            this._ctx.Emit(new ConstI32Instr(size, al.ElemCount.ToString()));
+            this._ctx.Emit(new ArrayNewInstr(dst, size, this._ctx.ToIrType(at.Elem), elemName));
+            int si = 0;
+            while (si < al.ElemCount) {
+                TypedReg idx = this._ctx.Alloc(IrType.I32);
+                this._ctx.Emit(new ConstI32Instr(idx, si.ToString()));
+                this._ctx.Emit(new ArraySetInstr(dst, idx, elemRegs[si]));
+                si = si + 1;
+            }
+            return dst;
+        }
+        this._ctx.Emit(new ArrayNewLitInstr(dst, elemRegs, al.ElemCount, elemName));
+        return dst;
+    }
+    public TypedReg VisitLambda(BoundLambda n, Unit d) { return this._emitLambda(n); }
+    public TypedReg VisitIndirectCall(BoundIndirectCall ic, Unit d) {
+        TypedReg[] args = this._call._emitArgs(ic.Args, ic.ArgCount, ic.Callee);
+        if (ic.Callee is BoundLambda && ic.AsyncConsume == 0 && !this._isBlobStruct(ic.Type())) {
+            BoundLambda lam = ic.Callee as BoundLambda;
+            if (this._canCallDirect(lam)) { return this._directLambda(lam, args, ic.Type()); }
+        }
+        TypedReg callee = this.Emit(ic.Callee);
+        TypedReg raw = this._call._emitIndirectCall(callee, args, ic.ArgCount, ic.Type());
+        if (ic.AsyncConsume == 0) { return raw; }
+        return this._op._emitAsyncConsume(raw, ic.AsyncConsume);
+    }
+    // add-symbol-availability-macro：`available!(X)` → Builtin("__sym_available", ConstStr(key))
+    public TypedReg VisitSymAvailable(BoundSymAvailable n, Unit d) { return this._top._emitSymAvailable(n); }
+}

@@ -32,7 +32,8 @@
 ./xtask setup check                               # 检查本机依赖
 ./xtask build all                                 # 从源码编译 runtime + compiler + stdlib
 ./xtask test changed                              # 按改动运行受影响的窄检查
-./xtask test --changed origin/main --merge-base   # 提交前按改动范围的 GREEN
+./xtask test changed origin/main --merge-base --gate  # 本地命令与 GREEN 合并去重
+./xtask test changed origin/main --merge-base --gate --dry-run  # 只看执行顺序和跳过项
 ```
 
 ## 如何测试验证
@@ -40,7 +41,7 @@
 ```bash
 ./xtask check xtask                               # 仅需种子 SDK 的 xtask 规划与契约回归（含 readme-tree）
 ./xtask check docs                                # 文档链接、诊断码、布局与 scripts 源码树对账
-./xtask test --changed origin/main --merge-base   # 合并前按改动范围的 GREEN
+./xtask test changed origin/main --merge-base --gate  # 合并前验证
 ```
 
 > 改了 `scripts/src/` 后须先重建 `xtask`（`z42 publish scripts/xtask.z42.toml` 或 `z42c build scripts/xtask.z42.toml --release`），再跑上述检查；新语法/新 API 须遵守自举种子边界（`xtask test compiler bootstrap`）。
@@ -121,7 +122,7 @@ scripts/
     │   ├── tooling.z42           stdlib / 目标 / example 共用的工具链准备与显式工具链覆盖
     │   ├── gate.z42              GREEN / e2e 编排 + stage 单源登记 / 只读列表 / 计时
     │   ├── gate_selfcheck.z42    stage 编排回归（skip / 必跑 / 首败 / 退出码），随 `check xtask` 与 GREEN 的 `xtask contracts` stage 跑
-    │   ├── changed.z42           `test changed` / `test --changed`：直接消费 flow 计划的命令与 stage
+    │   ├── changed.z42           `test changed [--gate]`：直接消费 flow 计划的命令与 stage
     │   ├── changed_run.z42       选测输入复核与每次执行的独立 JSONL 记录
     │   ├── changed_selfcheck.z42 真实 Git 的工作区归属、重命名、SDK 职责与读取失败回归，由必跑 flows stage 执行
     │   ├── catalog.z42           `test list`：只读语料目录（pretty / json）
@@ -246,8 +247,7 @@ scripts/
     │   ├── retry.z42             `ci retry-runner`：hosted runner 未分配时的有界重试判定
     │   ├── retry_selfcheck.z42   retry-runner 回归
     │   ├── pr_supersede.z42      `ci supersede` 入口 + PR 上被新提交取代的旧运行取消
-    │   ├── main_supersede.z42    main 上资产已被取代的旧运行取消
-    │   ├── {pr,main}_supersede_selfcheck.z42  supersede 回归
+    │   ├── pr_supersede_selfcheck.z42  PR 旧运行清理回归
     │   ├── bench.z42             `ci bench-scope`：bench-pr.yml 的基准检查范围
     │   ├── bench_gap.z42         `ci bench-gap`：base 与 PR 的 zbc/zpkg 格式与 stdlib 命名空间代差检测
     │   ├── selection_selfcheck.z42  改动选择与工作流文本的回归

@@ -12,12 +12,12 @@ using Z42.Symbols;
 using Z42.Emission;
 using Std.Harness;
 
-ZpkgFileZ zdCompile(string src) {
+ZpkgFile zdCompile(string src) {
     string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
     return zdCompileIn(src, new string[] { libs }, "demo.zd", new string[0]);
 }
 
-ZpkgFileZ zdCompileIn(string src, string[] dirs, string name, string[] deps) {
+ZpkgFile zdCompileIn(string src, string[] dirs, string name, string[] deps) {
     CompileArtifacts art = PackageCompile.Compile(zdInputs(src, dirs, name, deps));
     Assert.Equal(0, art.ErrorCount);
     return art.Z;
@@ -41,14 +41,14 @@ CompileInputs zdInputs(string src, string[] dirs, string name, string[] deps) {
 
 bool zdHasLibs() { return Environment.GetEnvironmentVariable("Z42_LIBS", "") != ""; }
 
-bool zdHas(ZpkgFileZ z, string file) {
+bool zdHas(ZpkgFile z, string file) {
     int i = 0;
     while (i < z.DepCount) { if (z.Deps[i].File == file) { return true; } i = i + 1; }
     return false;
 }
 
 // precise-pkg-refs：DEPS 里 `file` 那一项的符号表含 `sym`。
-bool zdHasSym(ZpkgFileZ z, string file, string sym) {
+bool zdHasSym(ZpkgFile z, string file, string sym) {
     int i = 0;
     while (i < z.DepCount) {
         if (z.Deps[i].File == file) {
@@ -64,7 +64,7 @@ bool zdHasSym(ZpkgFileZ z, string file, string sym) {
 [Test]
 void test_using_std_records_only_the_package_actually_used() {
     if (!zdHasLibs()) { return; }
-    ZpkgFileZ z = zdCompile("namespace Demo;\nusing Std;\npublic static class A {\n    public static int F() { return Math.MaxInt(1, 2); }\n}\n");
+    ZpkgFile z = zdCompile("namespace Demo;\nusing Std;\npublic static class A {\n    public static int F() { return Math.MaxInt(1, 2); }\n}\n");
     Assert.Equal(true, zdHas(z, "z42.core.zpkg"));
     Assert.Equal(false, zdHas(z, "z42.regex.zpkg"));
     Assert.Equal(false, zdHas(z, "z42.uri.zpkg"));
@@ -76,7 +76,7 @@ void test_using_std_records_only_the_package_actually_used() {
 [Test]
 void test_unused_using_is_not_a_dependency() {
     if (!zdHasLibs()) { return; }
-    ZpkgFileZ z = zdCompile("namespace Demo;\nusing Std.Text;\npublic static class A {\n    public static int F() { return 1; }\n}\n");
+    ZpkgFile z = zdCompile("namespace Demo;\nusing Std.Text;\npublic static class A {\n    public static int F() { return 1; }\n}\n");
     Assert.Equal(false, zdHas(z, "z42.text.zpkg"));
 }
 
@@ -100,10 +100,10 @@ void test_only_applied_cross_package_impl_becomes_a_dependency() {
         string[] dirs = new string[] { libs, dir };
         var target = zdCompileIn("namespace Demo.Target; public class C {} public interface I { int Value(); }",
                                  dirs, "demo.target", new string[0]);
-        File.WriteAllBytes(Path.Join(dir, "demo.target.zpkg"), ZpkgWriterZ.WritePacked(target, false).ToBytes());
+        File.WriteAllBytes(Path.Join(dir, "demo.target.zpkg"), ZpkgWriter.WritePacked(target, false).ToBytes());
         var ext = zdCompileIn("namespace Demo.Extension; using Demo.Target; impl I for C { public int Value() { return 1; } }",
                               dirs, "demo.extension", new string[] { "demo.target" });
-        File.WriteAllBytes(Path.Join(dir, "demo.extension.zpkg"), ZpkgWriterZ.WritePacked(ext, false).ToBytes());
+        File.WriteAllBytes(Path.Join(dir, "demo.extension.zpkg"), ZpkgWriter.WritePacked(ext, false).ToBytes());
         string[] declared = new string[] { "demo.target", "demo.extension" };
         var inactive = zdCompileIn("namespace Demo.App; using Demo.Target; public C Make() { return new C(); }",
                                    dirs, "demo.app", declared);
@@ -120,7 +120,7 @@ void test_only_applied_cross_package_impl_becomes_a_dependency() {
 [Test]
 void test_type_from_other_package_is_recorded() {
     if (!zdHasLibs()) { return; }
-    ZpkgFileZ z = zdCompile("namespace Demo;\nusing Std.Regex;\npublic static class A {\n    public static bool F(string s) { Regex r = Regex.Compile(\"a+\"); return r.IsMatch(s); }\n}\n");
+    ZpkgFile z = zdCompile("namespace Demo;\nusing Std.Regex;\npublic static class A {\n    public static bool F(string s) { Regex r = Regex.Compile(\"a+\"); return r.IsMatch(s); }\n}\n");
     Assert.Equal(true, zdHas(z, "z42.regex.zpkg"));
     Assert.Equal(false, zdHas(z, "z42.uri.zpkg"));
 }
@@ -149,7 +149,7 @@ void test_unwritten_receiver_type_is_recorded() {
     cin.DeclaredDeps = new string[0]; cin.DepCount = 0;
     CompileArtifacts art = PackageCompile.Compile(cin);
     Assert.Equal(0, art.ErrorCount);
-    CompiledModuleZ cm = art.Cms[0];
+    CompiledModule cm = art.Cms[0];
     bool hit = false;
     int i = 0;
     // 条目形如 `Std.Time#z42.core#Std.Time.<类型>`（precise-pkg-refs：带被引用符号，运行期据此精确路由）。
@@ -166,7 +166,7 @@ void test_unwritten_receiver_type_is_recorded() {
 
 void zdWriteProvider(string dir, string name, string typeName) {
     var z = zdCompileIn("namespace Shared; public class " + typeName + " {}", new string[0], name, new string[0]);
-    File.WriteAllBytes(Path.Join(dir, name + ".zpkg"), ZpkgWriterZ.WritePacked(z, false).ToBytes());
+    File.WriteAllBytes(Path.Join(dir, name + ".zpkg"), ZpkgWriter.WritePacked(z, false).ToBytes());
 }
 
 CompileArtifacts zdConsumer(DepScanResult scan, string typeName) {

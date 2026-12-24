@@ -99,7 +99,16 @@ fn reference_or_primitive_matches(
     ctx: &VmContext, module: &Module, value: &Value, target: &str, key: &TypeKeyCell,
 ) -> bool {
     match value {
-        Value::Object(rc) => isa_object(ctx, &module.type_registry, rc.type_desc(), rc.type_args_handle(), target, key),
+        Value::Object(rc) => {
+            if module.private.is_some() {
+                return is_object_root(target) || crate::metadata::private_binding::class(module, target)
+                    .is_some_and(|td| ctx.loader().private_assignable(td, rc.type_desc()));
+            }
+            if super::shared_interface::is_plugin(ctx, rc) {
+                return is_object_root(target) || super::shared_interface::implements(ctx, module, rc.type_desc(), target);
+            }
+            isa_object(ctx, &module.type_registry, rc.type_desc(), rc.type_args_handle(), target, key)
+        }
         Value::StackObject { idx, frame_id } => ctx.exec()
             .with_stack_object(*idx, *frame_id, |o| {
                 isa_object(ctx, &module.type_registry, &o.type_desc, o.type_args_handle(), target, key)

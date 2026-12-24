@@ -290,13 +290,13 @@ arena 同）→ blob 内引用叶子恒被重标记。因此**写引用进 arena
 `Size>0`——后者兜住自引用 struct 的空布局，见下）。
 
 **叶子读写（3a 原地）**：`line.a.x` / `line.a.x = 3` 沿成员链**累积字段序号路径**，对根 blob 句柄发射
-**单条**现有 `StructFieldGetPrim` / `StructFieldSetPrim`——无新指令、无格式 bump。链根解析两遍互补、
-不重复发射：`_structChainRoot` 只 Emit 根一次（局部 / `this` reg0 / 拥有者裸 struct 字段），
-`_structChainRootType` / `_structChainPath` 纯查布局表得根类型名与序号路径。扁平单层 `a.x` 是其退化情形（depth 1）。
+**单条**现有 `StructFieldGetPrim` / `StructFieldSetPrim`。`AccessEmitter._structPath` 一次解析根句柄、
+根布局名和序号路径。递归到根时只求值一次，按深度分配序号数组，返回时从根到叶填入序号。
+`_emitBlobField` 从同一布局条目取叶子的序号、存储种类和类型，裸名和显式成员共用读写规则。
 
 **链节必须真内联**：沿路径内联解析的前提是「这一节的字节就在
-容器 blob 里」。判据是 `AccessEmitter._isInlineChainLink`：容器是 blob struct **且** 该字段在容器布局里
-`FieldIsStruct`。**只看容器是 blob struct 不够**——泛型 struct 的布局按**定义**算，字段声明类型是 `T`，
+容器 blob 里」。`AccessEmitter._inlineStructIndex` 要求容器是 blob struct，且
+`StructLayoutInfo.InlineStructIndexOf` 能找到存储种类为 `Struct` 的条目。泛型 struct 的布局按**定义**算，字段声明类型是 `T`，
 擦除成一个**引用叶子**（存另一块 blob 的句柄）；实例化后这一节的静态类型虽是 struct
 （`ValueTuple2<int,string>`），存储却不在容器里：
 
@@ -314,8 +314,8 @@ t.Item1.Item2  错：路径 [Item1, Item2] 按内联解成 off(VT2,Item1)+off(VT
 若不断链，症状是：`t.Item1.Item2` 读出外层 `Item2`、`t.Item1.Item1` 读出整块内层句柄后装箱崩、
 `pp.First.Y = 5` 写进外层别的字段。**先读进局部**（`var x = t.Item1; x.Item2`）总是对的——
 单节读正好走「非内联字段 = 取句柄」路径。属性 getter 出现在链中间（无布局存储）也按同一判据断链。
-读写共用 `_structChainRoot` / `_structChainPath`，故读、写、复合赋值一致。golden
-`src/tests/types/generic_struct_chain.z42`（interp + jit）。
+裸名计算属性也要先调用 getter，从其返回槽开始新的路径。见
+`src/tests/types/generic_struct_chain.z42` 和 `src/tests/structs/property_paths.z42`（interp + jit）。
 
 > 命中闸门的实例化拿到自己的布局，
 > 型参字段是**真内联字节**而非句柄，故 `pp.First.Y = 5` 写的就是 `pp` 独占的那段字节。
@@ -596,9 +596,9 @@ writer 侧 `ClassDescBuilder` 用 `StructLayout.InlineLayoutOf`（`BuildFromSymb
 
 ### codegen（对象字段）
 
-`AccessEmitter` 谓词 `_isInlineStructFieldRoot`（字段类型 `IsBlobStruct` ∧ 容器是 class）+ `_isOwnerInlineField`
-（class 方法内裸 `pt`=this.pt，靠 `EmitContext.OwnerClassName`）。`_structChainRoot`/`_structChainRootType`/`_structChainPath` 扩两
-根（内联字段根 = 对象句柄 / reg0）→ 叶子 `c.pt.x`/`pt.x` 复用嵌套链发 `StructFieldGetPrim/SetPrim`；整字段读
+`AccessEmitter._inlineObjectIndex` 与 `_ownerObjectIndex` 分别处理显式成员和类方法内的裸名。
+`ObjectFieldIndexOf` 确认字段内联后返回它在对象**全部字段**中的序号。
+`_structPath` 以对象句柄或 reg0 为根，叶子 `c.pt.x`/`pt.x` 复用嵌套链发 `StructFieldGetPrim/SetPrim`。整字段读
 （`Point p = c.pt`）→ `StructAlloc` + `_copyRegion` 拷出（值副本）；整字段写（`c.pt = q`）→ `_copyRegion` 拷入。
 
 ### `struct[]`：STRUCT 数组
@@ -624,11 +624,12 @@ blob 紧凑排列，每个元素就是独立 blob 的布局，引用叶子是元
   每个 union 在自己的分片锁内记录旧分支的活动引用，并将标签和载荷清零。
   泛型默认值以擦除后的空值写回结构体数组时，复用 `Array.Clear` 的结构体清零路径。
 - **codegen（AccessEmitter）**：`_emitArrayElemHandle`（ArrayGet 直发句柄不拷贝）；`_emitIndex` 对 struct[] 出
-  `StructAlloc`+`_copyRegion` 拷出（standalone `arr[i]` 值副本）；`_structChainRoot` 对 BoundIndex struct[] 根=句柄
+  `StructAlloc`+`_copyRegion` 拷出（standalone `arr[i]` 值副本）。`_structPath` 对 BoundIndex struct[] 根取句柄
   （`arr[i].x` 原地叶子读写复用嵌套链发 `StructFieldGetPrim/SetPrim`）；`arr[i] = p` 走句柄+`_copyRegion` 拷入。**无新 opcode、格式中立。**
 
 ### 覆盖范围
 
+- **直接构造结构体返回值**：普通函数在异常处理区域外直接返回同布局的 `new P(...)` 时，可在调用方已清零的返回槽中执行构造器。直接返回同布局的普通函数或静态方法调用结果时，也可将该槽继续传给被调函数。返回已有变量仍须复制，详见 [IR 降低](../compiler/ir-lowering.md#结构体的直接返回)。
 - **lambda 与间接调用返回 struct**：调用方为已知 blob 返回类型分配返回槽，并作为末尾隐藏实参传入。
   lifted lambda 的表达式体和块内 return 均将值复制进该槽，使用与普通函数相同的 SRET 标志。
   返回值存储由调用方帧拥有，回调退出不会使结果悬垂；方法组复用其原有函数返回协议。
@@ -818,11 +819,11 @@ struct」传过跨包这一跳**——`ImportedSymbolLoader` 造 imported `Z42Cl
 false）→ imported struct 会被当引用类型。
 
 **做法（单行）**：`nct.IsStruct = !cl.HasBase`。生产方 `ExportedTypeExtractor` 与消费方重建
-`TsigReconcile._rebuildClass` 均把 struct-ness 编码进 `ExportedClassZ.HasBase`（`hasBase = !isStruct`——
+`TsigReconcile._rebuildClass` 均把 struct-ness 编码进 `ExportedClass.HasBase`（`hasBase = !isStruct`——
 非-struct class 恒 `HasBase=true`、struct 恒 `false`），故 `!cl.HasBase` **精确等价** isStruct（读同一份已
 编码的权威 struct-ness，非启发式）。
 
-**为何不加显式 `IsStruct` 字段**（bootstrap 约束）：`ExportedClassZ` 在 z42.package（stdlib 库），
+**为何不加显式 `IsStruct` 字段**（bootstrap 约束）：`ExportedClass` 在 z42.package（stdlib 库），
 z42c.semantics 依赖它作跨包 API。给它加新 `IsStruct` 字段并在 z42c 源立即用 → 上一 nightly 种子的 z42.package 无
 此字段 → `xtask test compiler bootstrap` 编当前 z42c 源报 `E0401: no field IsStruct`（stdlib API 面越界）。
 复用既有 `HasBase` 零越界；若未来去 `HasBase` 重载，需两-nightly 迁移到显式 `IsStruct`。

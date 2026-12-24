@@ -22,7 +22,6 @@ public static class Path {
         return false;
     }
 
-    [Suppress("style.fnLinesHard", "207 body lines；拆分见 code-organization.md")]
     /// 词法规范化路径，不碰文件系统。
     ///
     /// 折叠重复分隔符、去掉 `.` 段、抵消 `..` 段、去掉尾随 `/`，并把 `\` 统一换成
@@ -41,20 +40,27 @@ public static class Path {
         } else if (rooted) {
             s = s.Substring(1, s.Length - 1);
         }
-        string[] segs = s.Split("/");
-        string[] keep = new string[segs.Length];
+        string body = Path._normalizeBody(s.Split("/"), 0, rooted);
+        if (rooted) { return prefix + "/" + body; }
+        if (body.Length == 0) { return prefix.Length > 0 ? prefix : "."; }
+        return prefix + body;
+    }
+
+    // 仅处理根之后的段，避免 UNC 的服务器名和共享名被 .. 抵消。
+    private static string _normalizeBody(string[] segs, int start, bool rooted) {
+        string[] keep = new string[segs.Length - start];
         int n = 0;
-        int i = 0;
+        int i = start;
         while (i < segs.Length) {
             string seg = segs[i];
-            if (seg.Length == 0 || seg == ".") { /* 折叠 `//` 与 `.` */ }
-            else if (seg == "..") {
+            i++;
+            if (seg.Length == 0 || seg == ".") continue;
+            if (seg == "..") {
                 if (n > 0 && keep[n - 1] != "..") { n = n - 1; }        // 抵消上一段
                 else if (!rooted) { keep[n] = seg; n = n + 1; }          // 相对路径保留前导 `..`
                 // rooted 且无可抵消 → 在根处停住，丢弃
             }
             else { keep[n] = seg; n = n + 1; }
-            i = i + 1;
         }
         string body = "";
         int j = 0;
@@ -63,9 +69,63 @@ public static class Path {
             body = body + keep[j];
             j = j + 1;
         }
-        if (rooted) { return prefix + "/" + body; }
-        if (body.Length == 0) { return prefix.Length > 0 ? prefix : "."; }
-        return prefix + body;
+        return body;
+    }
+
+    /// 计算从目录 `relativeTo` 到 `path` 的词法相对路径，相同位置返回 `.`。
+    ///
+    /// 两种斜杠均可作分隔符，结果使用 `/`。盘符和 UNC 共享根忽略 ASCII 大小写，其余段区分大小写。
+    /// 根不同、绝对和相对混用或起点含无法匹配的前导 `..` 时，返回规范化的目标路径。
+    public static string GetRelativePath(string relativeTo, string path) {
+        string fromRoot = "";
+        string toRoot = "";
+        string from = Path._normalizeRelative(relativeTo, ref fromRoot);
+        string to = Path._normalizeRelative(path, ref toRoot);
+        if (fromRoot.ToLower() != toRoot.ToLower()) return to;
+
+        string[] a = Path._relativeSegments(from, fromRoot);
+        string[] b = Path._relativeSegments(to, toRoot);
+        int common = 0;
+        while (common < a.Length && common < b.Length && a[common] == b[common]) {
+            common++;
+        }
+        // 纯词法计算无法从父目录推断原工作目录名。
+        if (common < a.Length && a[common] == "..") return to;
+        int up = a.Length - common;
+        int down = b.Length - common;
+        if (up + down == 0) return ".";
+        string[] parts = new string[up + down];
+        for (int i = 0; i < up; i++) parts[i] = "..";
+        for (int j = 0; j < down; j++) parts[up + j] = b[common + j];
+        return String.Join("/", parts);
+    }
+
+    private static string[] _relativeSegments(string path, string root) {
+        if (path == root || path == ".") return new string[0];
+        string tail = path.Substring(root.Length, path.Length - root.Length);
+        return tail.Split("/", SplitOptions.RemoveEmptyEntries);
+    }
+
+    private static string _normalizeRelative(string path, ref string root) {
+        string s = path.Replace("\\", "/");
+        // Normalize 会折叠开头的双斜杠。先分离 UNC 共享根，只规范化共享内的绝对路径。
+        if (s.StartsWith("//") && !s.StartsWith("///")) {
+            string[] parts = s.Split("/", SplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2 && parts[0] != "." && parts[0] != ".."
+                && parts[1] != "." && parts[1] != "..") {
+                root = "//" + parts[0] + "/" + parts[1];
+                string body = Path._normalizeBody(parts, 2, true);
+                return body.Length == 0 ? root : root + "/" + body;
+            }
+        }
+        string normalized = Path.Normalize(s);
+        if (normalized.StartsWith("/")) {
+            root = "/";
+        } else if (Path.IsRooted(normalized)) {
+            int n = normalized.Length > 2 && normalized.CharAt(2) == '/' ? 3 : 2;
+            root = normalized.Substring(0, n);
+        }
+        return normalized;
     }
 
     /// 拼接两段路径：b 是绝对路径则替换 a；否则用 `/` 分隔（a 已有尾随分隔符时不重复）。

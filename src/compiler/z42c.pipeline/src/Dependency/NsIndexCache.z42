@@ -7,7 +7,7 @@ using Std.IO;
 using Z42.Package;
 using Z42.Project;   // UserCache
 
-public static class NsIndexCache {
+internal static class NsIndexCache {
     // ── repl-scan-nsindex-cache: ns 索引持久化 ──────────────────────────────
     // 惰性 scan 的 open-all（读+解全部 ~26 个 zpkg 只为建 ns 路由）是 REPL 首次 eval 的一次性大头
     // （macOS 暖 ~0.375s；Windows 每次文件打开被 Defender 逐个扫，更甚）。把「每包→命名空间」落盘缓存，

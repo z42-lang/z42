@@ -1,0 +1,15 @@
+using Std.IO;
+
+void Main() {
+    // ANCHOR: code
+    int[] values = [10, 20, 30, 40];
+    var middle = values.AsSpan()[1..^1];
+    var read = middle.AsReadOnly();
+    middle[0] = 99;
+    Console.WriteLine(read[0]);
+    ref int first = ref values[0];
+    first++;
+    foreach (ref var n in values) { n *= 2; }
+    Console.WriteLine($"{values[0]} {read[0]} {values[2]} {values[3]}");
+    // ANCHOR_END: code
+}

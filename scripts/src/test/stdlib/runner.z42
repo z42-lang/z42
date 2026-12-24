@@ -78,28 +78,26 @@ int _testPkgsCore(string kind, string suite, string[] dirs, bool noBuild, string
     TargetTooling tooling = _prepFixtureTooling(root, noBuild, ovVm, ovDriver, ovLibs);
     if (!tooling.Ok) { return tooling.ExitCode; }
     tooling.BenchSmoke = benchSmoke;
-    int totalFailed = 0;
-    int totalFiles = 0;
-    int libsTested = 0;
     // `jobs` = unit-level batch width (how many units compile+run concurrently).
     // Default 1 = serial.
     int jobsN = 1;
     try { jobsN = int.Parse(jobs); } catch (Exception e) { jobsN = 1; }
     if (jobsN < 1) { jobsN = 1; }
-    // mode forwarded to z42b: "" / "interp" → in-process interp;
-    // "jit" → runner forces subprocess fork of z42vm --mode jit.
-    if (mode.Length == 0) { mode = "interp"; }
-    // Per lib: _runLibKind (common/harness/manifest_targets.z42) lints the manifest's explicit targets, then
-    // forwards to z42b (discovery: [tests]/[benches] section + explicit [[test]]/[[bench]]).
-    int pi = 0;
-    while (pi < dirs.Length) {
-        int f = _runLibKind(root, dirs[pi], kind, filter, jobsN, mode, tooling, agg,
-                            ref totalFiles, ref libsTested);
-        if (f < 0) { return 2; }
-        totalFailed = totalFailed + f;
-        pi = pi + 1;
+    int rc = 0;
+    foreach (var backend in _epModesToSweep(mode.Length == 0 ? "interp" : mode)) {
+        int totalFailed = 0;
+        int totalFiles = 0;
+        int libsTested = 0;
+        if (mode == "both") { Console.WriteLine("── stdlib " + backend + " ──"); }
+        foreach (var dir in dirs) {
+            int f = _runLibKind(root, dir, kind, filter, jobsN, backend, tooling, agg, ref totalFiles, ref libsTested);
+            if (f < 0) { return 2; }
+            totalFailed += f;
+        }
+        int result = _unitSummary(suite, label, totalFailed, totalFiles, libsTested, filter, requireMatch);
+        if (result > rc) { rc = result; }
     }
-    return _unitSummary(suite, label, totalFailed, totalFiles, libsTested, filter, requireMatch);
+    return rc;
 }
 
 int _unitSummary(string suite, string label, int totalFailed, int totalFiles, int libsTested,

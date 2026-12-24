@@ -1,0 +1,92 @@
+namespace Z42.IR;
+using Z42.Zbc;
+
+// ── 常量 ────────────────────────────────────────────────────────────────────────
+// 数值字面量存原始文本（解析/规范化留 byte-identical ZbcWriter；CG-1A 文本 dump 够用）。
+// 整数分 i32/i64 两条（镜像 C# ConstI32Instr/ConstI64Instr，值宽不同）：int 及更小 → i32，long/u64 → i64。
+public sealed class ConstI32Instr : IrDefOnlyInstr {
+    public string   Text;
+    public ConstI32Instr(TypedReg dst, string text) { this.Dst = dst; this.Text = text; }
+    public override string Dump() { return this.Dst.Dump() + " = const.i32 " + this.Text; }
+    public override IrInstr Clone() { return new ConstI32Instr(this.Dst, this.Text); }
+    public override TypedReg TagReg() { return null; }
+    public override bool IsPure() { return true; }
+    public override void Write(ZbcEncoder e) {
+        e.Head(Op.ConstI, this.Dst);
+        e.SVarint32((int)NumericLiteral.ParseInteger(this.Text));
+    }
+}
+
+public sealed class ConstI64Instr : IrDefOnlyInstr {
+    public string   Text;
+    public ConstI64Instr(TypedReg dst, string text) { this.Dst = dst; this.Text = text; }
+    public override string Dump() { return this.Dst.Dump() + " = const.i64 " + this.Text; }
+    public override IrInstr Clone() { return new ConstI64Instr(this.Dst, this.Text); }
+    public override TypedReg TagReg() { return null; }
+    public override bool IsPure() { return true; }
+    public override void Write(ZbcEncoder e) {
+        e.Head(Op.ConstI64, this.Dst);
+        e.SVarint64(NumericLiteral.ParseInteger(this.Text));
+    }
+}
+
+public sealed class ConstF64Instr : IrDefOnlyInstr {
+    public string   Text;
+    public ConstF64Instr(TypedReg dst, string text) { this.Dst = dst; this.Text = text; }
+    public override string Dump() { return this.Dst.Dump() + " = const.f64 " + this.Text; }
+    public override IrInstr Clone() { return new ConstF64Instr(this.Dst, this.Text); }
+    public override bool IsPure() { return true; }
+    public override void Write(ZbcEncoder e) {
+        e.Head(Op.ConstF, this.Dst);
+        e.I64(BitConverter.DoubleToBits(Convert.ToDouble(NumericLiteral.NormalizeFloat(this.Text))));
+    }
+}
+
+public sealed class ConstCharInstr : IrDefOnlyInstr {
+    public char Val;
+    public ConstCharInstr(TypedReg dst, char val) { this.Dst = dst; this.Val = val; }
+    public override string Dump() { return "%" + this.Dst.Id.ToString() + " = const.char " + this.Val.ToString(); }
+    public override IrInstr Clone() { return new ConstCharInstr(this.Dst, this.Val); }
+    public override bool IsPure() { return true; }
+    public override void Write(ZbcEncoder e) {
+        e.Head(Op.ConstChar, this.Dst);
+        e.Varint((int)this.Val);
+    }
+}
+
+public sealed class ConstBoolInstr : IrDefOnlyInstr {
+    public bool     Value;
+    public ConstBoolInstr(TypedReg dst, bool value) { this.Dst = dst; this.Value = value; }
+    public override string Dump() {
+        string v = "false"; if (this.Value) { v = "true"; }
+        return this.Dst.Dump() + " = const.bool " + v;
+    }
+    public override IrInstr Clone() { return new ConstBoolInstr(this.Dst, this.Value); }
+    public override bool IsPure() { return true; }
+    public override void Write(ZbcEncoder e) {
+        e.Head(Op.ConstBool, this.Dst);
+        e.Flag(this.Value);
+    }
+}
+
+public sealed class ConstStrInstr : IrDefOnlyInstr {
+    public int      Idx;     // StringPool 索引（1-based）
+    public ConstStrInstr(TypedReg dst, int idx) { this.Dst = dst; this.Idx = idx; }
+    public override string Dump() { return this.Dst.Dump() + " = const.str #" + this.Idx.ToString(); }
+    public override IrInstr Clone() { return new ConstStrInstr(this.Dst, this.Idx); }
+    public override bool IsPure() { return true; }
+    public override void Write(ZbcEncoder e) {
+        e.Head(Op.ConstStr, this.Dst);
+        e.ConstStrIdx(this.Idx);
+    }
+}
+
+public sealed class ConstNullInstr : IrDefOnlyInstr {
+    public ConstNullInstr(TypedReg dst) { this.Dst = dst; }
+    public override string Dump() { return this.Dst.Dump() + " = const.null"; }
+    public override IrInstr Clone() { return new ConstNullInstr(this.Dst); }
+    public override bool IsPure() { return true; }
+    public override void Write(ZbcEncoder e) {
+        e.Head(Op.ConstNull, this.Dst);
+    }
+}

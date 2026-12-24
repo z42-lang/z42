@@ -10,6 +10,7 @@
 //! Platform.OS），其余是纯 z42 脚本（如 String.Contains / Math.Abs / Array.Sort）。
 //! 本命名空间没有统一的不支持列表；各类型的边界见其成员注释与 stdlib 文档页。
 namespace Std;
+using Std.Buffers;
 
 // String 类分为三个 partial 碎片（本文件 + String.Split.z42 + String.Edit.z42），
 // 以守住单文件行数上限。
@@ -44,6 +45,27 @@ public sealed partial class String : IComparable, IEquatable {
 
     /// 第 `index` 个字符（`s[index]` 同）。越界（含负数）抛 IndexOutOfRangeException。
     [Native("__str_char_at")]   public extern char CharAt(int index);
+
+    /// 共享原始字符串的只读视图，窗口按 Unicode 标量计数。
+    public ReadOnlySpan<char> AsSpan() { return new ReadOnlySpan<char>(this, 0, this.Length); }
+
+    /// 从索引 `start` 开始直到末尾，返回共享原字符串的只读视图。
+    public ReadOnlySpan<char> AsSpan(int start) {
+        if (start < 0 || start > this.Length) throw new ArgumentOutOfRangeException("start");
+        return new ReadOnlySpan<char>(this, start, this.Length - start);
+    }
+
+    /// 从索引 `start` 开始取 `length` 个 Unicode 标量，返回共享原字符串的只读视图。
+    public ReadOnlySpan<char> AsSpan(int start, int length) {
+        return new ReadOnlySpan<char>(this, start, length);
+    }
+
+    /// 与数组使用同一只读入口，字符串的两种写法都共享原始字符。
+    public ReadOnlySpan<char> AsReadOnlySpan() { return this.AsSpan(); }
+    /// 从索引 `start` 开始直到末尾，返回共享原字符串的只读视图。
+    public ReadOnlySpan<char> AsReadOnlySpan(int start) { return this.AsSpan(start); }
+    /// 从索引 `start` 开始取 `length` 个 Unicode 标量，返回共享原字符串的只读视图。
+    public ReadOnlySpan<char> AsReadOnlySpan(int start, int length) { return this.AsSpan(start, length); }
 
     /// 索引器：等价于 `CharAt(index)`。`foreach (char c in s)` 也经此迭代。
     public char this[int index] { get { return this.CharAt(index); } }

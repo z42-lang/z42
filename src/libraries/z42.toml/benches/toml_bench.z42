@@ -40,3 +40,103 @@ void test_toml_bench_bodies_run() {
     Assert.Equal(3, b.Samples);
     Assert.True(b.TotalNs > 0L);
 }
+
+[Benchmark]
+void bench_toml_parse_numbers(Bencher b) {
+    string doc = "x = [12345, -7_777, 0xDE_AD, 0b1010_1100, 0o75_2, 1.25e2]\n";
+    b.iter(() => {
+        GC.KeepAlive(TomlValue.Parse(doc));
+    });
+}
+
+[Benchmark]
+void bench_toml_parse_strings(Bencher b) {
+    string doc = "x = [";
+    for (int i = 0; i < 24; i++) {
+        doc = doc + "\"abc\", 'xyz', \"汉😀\", '12345', \"\"\"abc\"\"\", '''xyz''', \"a\\nb\", ";
+    }
+    doc = doc + "]\n";
+    b.iter(() => {
+        GC.KeepAlive(TomlValue.Parse(doc));
+    });
+}
+
+[Benchmark]
+void bench_toml_write_wide(Bencher b) {
+    var t = TomlValue.OfTable();
+    for (int i = 0; i < 256; i++) { t.Set("key" + i.ToString(), TomlValue.OfLong((long)i)); }
+    b.iter(() => { GC.KeepAlive(TomlValue.Stringify(t)); });
+}
+
+[Benchmark]
+void bench_toml_write_text(Bencher b) {
+    var t = TomlValue.OfTable();
+    string s = "";
+    for (int i = 0; i < 64; i++) { s = s + "文😀abcdefghijklmnopqrstuvwxyz\\\n"; }
+    t.Set("long title", TomlValue.OfString(s));
+    b.iter(() => { GC.KeepAlive(TomlValue.Stringify(t)); });
+}
+
+[Benchmark]
+void bench_toml_write_dense_escapes(Bencher b) {
+    var t = TomlValue.OfTable();
+    string s = "";
+    for (int i = 0; i < 100; i++) { s = s + "\\\n\t\r\""; }
+    t.Set("esc", TomlValue.OfString(s));
+    b.iter(() => { GC.KeepAlive(TomlValue.Stringify(t)); });
+}
+
+[Benchmark]
+void bench_toml_write_small(Bencher b) {
+    var t = TomlValue.OfTable();
+    t.Set("count", TomlValue.OfLong(3L));
+    t.Set("mode", TomlValue.OfString("debug"));
+    t.Set("on", TomlValue.OfBool(true));
+    b.iter(() => { GC.KeepAlive(TomlValue.Stringify(t)); });
+}
+
+[Benchmark]
+void toml_entries_256(Bencher b) {
+    var node = TomlValue.OfTable();
+    for (int i = 0; i < 256; i++) { node.Set(i.ToString(), TomlValue.OfLong(i)); }
+    b.iter(() => {
+        long sum = 0L;
+        foreach (var (key, value) in node.Entries()) { sum += value.AsLong(); }
+        GC.KeepAlive(sum);
+    });
+}
+
+[Benchmark]
+void bench_toml_read_nested(Bencher b) {
+    var doc = TomlValue.Parse(_doc());
+    b.iter(() => {
+        GC.KeepAlive(doc.Get("server").Get("limits").Get("timeouts").At(4));
+    });
+}
+
+[Benchmark]
+void bench_toml_write_nested(Bencher b) {
+    var doc = TomlValue.Parse(_doc());
+    b.iter(() => { GC.KeepAlive(TomlValue.Stringify(doc)); });
+}
+
+void _lookup(Bencher b, int count) {
+    var table = TomlValue.OfTable();
+    string[] keys = new string[count];
+    for (int i = 0; i < count; i++) {
+        keys[i] = "field_" + i.ToString();
+        table.Set(keys[i], TomlValue.OfLong(1));
+    }
+    Assert.Equal(count, table.Count());
+    b.iter(() => {
+        long sum = 0L;
+        for (int i = 0; i < count; i++) { sum += table.Get(keys[i]).AsLong(); }
+        GC.KeepAlive(sum);
+    });
+}
+
+[Benchmark]
+void bench_toml_lookup_small(Bencher b) { _lookup(b, 8); }
+
+[Benchmark]
+void bench_toml_lookup_large(Bencher b) { _lookup(b, 256); }

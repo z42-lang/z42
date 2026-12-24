@@ -41,7 +41,7 @@ int cdwCount(DiagnosticBag d, string code) {
 // 走单文件 `--emit-zbc` 那条真实管线（`IrDump.BuildModuleD`）——**症状 ① 只有这条路能验**：
 // `cdwDiags` 用的 harness 自己只调一次 Infer，重复的那次 Resolve 在 BuildModuleD 里。
 int cdwPipelineCount(string src, string needle) {
-    CompiledModuleZ cm = IrDump.BuildModuleD(src, "t.z42", null, null);
+    CompiledModule cm = IrDump.BuildModuleD(src, "t.z42", null, null);
     int n = 0;
     int i = 0;
     while (i < cm.DiagCount) {

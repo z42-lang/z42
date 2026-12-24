@@ -1,0 +1,19 @@
+// tier: full
+// Expected output: 6000000
+namespace Bench.LoopDispatch;
+using Std.IO;
+
+interface IStep { int Advance(int n); }
+class Counter : IStep {
+    public int Delta;
+    public int Advance(int n) { return n + this.Delta; }
+}
+
+void Main() {
+    Counter counter = new Counter();
+    counter.Delta = 2;
+    IStep step = counter;
+    int result = 0;
+    for (int i = 0; i < 3000000; i++) { result = step.Advance(result); }
+    Console.WriteLine(result.ToString());
+}

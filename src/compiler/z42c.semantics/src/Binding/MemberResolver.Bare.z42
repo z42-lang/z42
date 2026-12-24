@@ -37,7 +37,7 @@ public sealed partial class MemberResolver {
                     sms = MethodTypeArgSubst.ForDirectCall(sms, call, args, call.ArgCount, env);
                     BoundExpr[] fa = this._tc._overload._withDefaults(sms, args, call.Args, call.ArgCount, env, call.Span, false);
                     this._tc._access.CheckDeprecatedM(sms, id.Name, call.Span);
-                    BoundCall bc = BoundCall.Marked(new BoundCall("instance", true, recv, cls, sms.CallKey(), fa, fa.Length, sms.Signature.Ret, call.Span), sms.Signature);
+                    BoundCall bc = BoundCall.Instance(recv, cls, sms.CallKey(), fa, fa.Length, sms.Signature, call.Span);
                     return this._applyMethodTypeArgs(bc, call, sms, env);
                 }
                 // 本类及其基类链都没有叫这个名字的方法 ⇒ 外层类型的**静态**方法（嵌套类型体内裸调外层的 `F()`，同 C#）。
@@ -68,7 +68,7 @@ public sealed partial class MemberResolver {
     private BoundExpr _bareStaticCall(string owner, Z42ClassType ownerCt, MethodSymbol sms, CallExpr call, BoundExpr[] args, TypeEnv env) {
         sms = MethodTypeArgSubst.ForDirectCall(sms, call, args, call.ArgCount, env);
         BoundExpr[] fa = this._tc._overload._withDefaults(sms, args, call.Args, call.ArgCount, env, call.Span, false);
-        BoundCall bc = BoundCall.WithOwner(BoundCall.Marked(new BoundCall("static", false, null, owner, sms.CallKey(), fa, fa.Length, sms.Signature.Ret, call.Span), sms.Signature), ownerCt);
+        BoundCall bc = BoundCall.Static(ownerCt, owner, sms.CallKey(), fa, fa.Length, sms.Signature, call.Span);
         return this._applyMethodTypeArgs(bc, call, sms, env);
     }
 

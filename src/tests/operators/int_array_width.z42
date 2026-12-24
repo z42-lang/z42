@@ -1,0 +1,29 @@
+class Box {
+    public int[] Values;
+}
+
+// 局部数组允许栈分配，字段数组逃逸。转成 long 后再比较，避免 int 装箱掩盖高位。
+void Check(int max, int min) {
+    int[] local = [max, min];
+    var box = new Box();
+    box.Values = [max, min];
+    local[0] += 1;
+    box.Values[0] += 1;
+    local[1]--;
+    box.Values[1]--;
+    Assert.True((long)local[0] == -2147483648L);
+    Assert.True((long)local[1] == 2147483647L);
+    Assert.True((long)local[0] == (long)box.Values[0]);
+    Assert.True((long)local[1] == (long)box.Values[1]);
+
+    int[] filled = new int[1];
+    filled[0] = max + 1;
+    Assert.True((long)filled[0] == -2147483648L);
+    int[] literal = [max + 1, min - 1];
+    Assert.True((long)literal[0] == -2147483648L);
+    Assert.True((long)literal[1] == 2147483647L);
+}
+
+void Main() {
+    Check(2147483647, -2147483648);
+}

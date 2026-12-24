@@ -1,0 +1,53 @@
+namespace Z42.Package;
+
+using Z42.IR;
+
+// META 元信息 + 解析后的池/目录（一次解析多次取段）。
+public sealed class ZpkgInfo {
+    public string        Name;
+    public string        Version;
+    public string        Entry;       // "" = lib
+    public bool          IsExe;
+    public bool          Packed;      // false = indexed 主文件（FILE 目录，add-indexed-zpkg-min-patch）
+    public string[]      Pool;        public int PoolCount;
+    public ZpkgSection[] Sections;    public int SectionCount;
+    public byte[]        Data;
+    public int           PluginCaps;  // 头 flags 的插件能力位（见 PluginCaps）；非插件包 0
+    public int           PkgKind;     // 头 flags 的包类型位（见 PkgKind；旧文件 0=lib）
+    /// PLGS 段读出的携带插件表（1c）；无段 = 空数组（不是 null）。构造后赋值。
+    public CarriedPlugin[] Carried;     public int CarriedCount;
+    public ZpkgInfo(string name, string version, string entry, bool isExe, bool packed,
+                    string[] pool, int poolCount, ZpkgSection[] sections, int sectionCount, byte[] data) {
+        this.Name = name; this.Version = version; this.Entry = entry; this.IsExe = isExe;
+        this.Packed = packed;
+        this.Pool = pool; this.PoolCount = poolCount;
+        this.Sections = sections; this.SectionCount = sectionCount; this.Data = data;
+        this.PluginCaps = 0;
+        this.Carried = new CarriedPlugin[0]; this.CarriedCount = 0;
+    }
+    public bool HasSection(string tag) { return SectionDir.Find(this.Sections, tag) != null; }
+    public ZpkgSection Section(string tag) { return SectionDir.Find(this.Sections, tag); }
+}
+
+// 模块签名组（ns + SIGS stub 列表）。
+public sealed class ZpkgModuleSigs {
+    public string       Namespace;
+    public IrFunction[] Functions;
+    public int          FuncCount;
+    // perf-tsig-reconcile-index：按类分桶的函数索引（懒建，见 SigsClassIndex.Ensure；null = 未建）。
+    public StrIndex     ByClassHead;
+    public int[]        ByClassNext;
+    public ZpkgModuleSigs(string ns, IrFunction[] functions, int funcCount) {
+        this.Namespace = ns; this.Functions = functions; this.FuncCount = funcCount;
+    }
+}
+
+// 每模块 TYPE 段解析结果（reconcile-tsig-from-runtime-sections）。
+public sealed class ZpkgModuleTypes {
+    public string        Namespace;
+    public IrClassDesc[] Classes;
+    public int           ClassCount;
+    public ZpkgModuleTypes(string ns, IrClassDesc[] classes, int classCount) {
+        this.Namespace = ns; this.Classes = classes; this.ClassCount = classCount;
+    }
+}

@@ -3,7 +3,7 @@ use std::cell::UnsafeCell;
 use std::collections::VecDeque;
 use std::sync::{Arc, atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering}};
 use parking_lot::Mutex;
-use crate::object::{ObjRef, PinnedViewData, RefKind, StructArrayElem, Value};
+use crate::object::{ArrayMode, ElemKind, ObjRef, PinnedViewData, RefKind, StructArrayElem, Value};
 use super::call::struct_arena::{StructArena, StructSlotMut, StructSlotRef};
 use super::call::transient_arena::{StructView, TransientArena, TransientPayload};
 
@@ -104,6 +104,7 @@ pub struct ThreadExecState {
     scheduler_driver_depth: AtomicUsize,
     /// Nesting depth of synchronous callback boundaries that forbid task suspension.
     no_suspend_depth: AtomicU32,
+    private_assembly: AtomicU32,
     /// True while parked inside the scheduler's own idle wait (not user blocking native code).
     scheduler_idle_park: AtomicBool,
     /// Lock-free single-element LIFO handoff slot (`0` = empty) for zero-contention local scheduling.
@@ -188,6 +189,7 @@ impl ThreadExecState {
             scheduler_worker_id: AtomicUsize::new(usize::MAX),
             scheduler_driver_depth: AtomicUsize::new(0),
             no_suspend_depth: AtomicU32::new(0),
+            private_assembly: AtomicU32::new(0),
             scheduler_idle_park: AtomicBool::new(false),
             local_runnext: AtomicU64::new(0),
             ready_turn: AtomicUsize::new(0),
@@ -279,6 +281,23 @@ impl ThreadExecState {
     #[inline]
     pub(crate) fn is_driving_scheduler(&self) -> bool {
         self.scheduler_driver_depth.load(Ordering::Relaxed) > 0
+    }
+
+    #[inline]
+    pub(crate) fn private_assembly(&self) -> crate::object::identity::AssemblyId {
+        crate::object::identity::AssemblyId(self.private_assembly.load(Ordering::Relaxed))
+    }
+
+    #[inline]
+    pub(crate) fn with_private_plans<R>(&self, assembly: crate::object::identity::AssemblyId, call: impl FnOnce() -> R) -> R {
+        struct Restore<'a>(&'a AtomicU32, u32);
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) { self.0.store(self.1, Ordering::Relaxed); }
+        }
+        let previous = self.private_assembly.load(Ordering::Relaxed);
+        let _restore = Restore(&self.private_assembly, previous);
+        self.private_assembly.store(assembly.0, Ordering::Relaxed);
+        call()
     }
 
     #[inline]
@@ -826,11 +845,12 @@ impl ThreadExecState {
         &self,
         frame_id: u32,
         elem_type: crate::object::ElemType,
+        kind: ElemKind,
         len: usize,
         fill: Value,
     ) -> Value {
         let (idx, obj_base, arr_base) = self.stack_arena.with_mut(|a| {
-            let idx = a.alloc_typed_arr_filled(frame_id, elem_type, len, fill);
+            let idx = a.alloc_typed_arr_filled(frame_id, elem_type, kind, len, fill);
             let (o, ar) = a.bases();
             (idx, o, ar)
         });
@@ -845,10 +865,11 @@ impl ThreadExecState {
         &self,
         frame_id: u32,
         elem_type: crate::object::ElemType,
+        kind: ElemKind,
         elems: impl ExactSizeIterator<Item = Value>,
     ) -> Value {
         let (idx, obj_base, arr_base) = self.stack_arena.with_mut(|a| {
-            let idx = a.alloc_typed_arr_iter(frame_id, elem_type, elems);
+            let idx = a.alloc_typed_arr_iter(frame_id, elem_type, kind, elems);
             let (o, ar) = a.bases();
             (idx, o, ar)
         });
@@ -884,7 +905,7 @@ impl ThreadExecState {
 
     #[inline]
     pub(super) fn with_stack_array_mut<R>(
-        &self, idx: u32, frame_id: u32, f: impl FnOnce(&mut [Value]) -> R,
+        &self, idx: u32, frame_id: u32, f: impl FnOnce(&mut [Value], ArrayMode) -> R,
     ) -> anyhow::Result<R> {
         self.stack_arena.with_mut(|a| a.with_arr_mut(idx, frame_id, f))
     }
@@ -1083,6 +1104,16 @@ impl ThreadExecState {
     }
 
     #[inline]
+    pub(crate) fn with_transient_scratch<T>(&self, f: impl FnOnce() -> T) -> T {
+        let mark = self.transient_arena.with(|a| a.base());
+        let result = f();
+        let cleanups = self.transient_arena.with_mut(|a| a.truncate(mark));
+        self.call_stack.record_transient_arena_base(arena_base(mark));
+        for cleanup in cleanups { cleanup(); }
+        result
+    }
+
+    #[inline]
     fn transient_alloc(&self, frame_id: u32, payload: TransientPayload) -> u32 {
         let (idx, base) = self.transient_arena.with_mut(|a| {
             let idx = a.alloc(frame_id, payload);
@@ -1237,6 +1268,31 @@ impl ThreadExecState {
         unsafe { self.call_stack.scan_parked(f) }
     }
 
+    /// # Safety
+    /// The GC pause must cover the frame and register scan. Only text escapes.
+    pub(crate) unsafe fn describe_parked_roots(&self, addr: usize, limit: usize, result: &mut Vec<String>) {
+        // SAFETY: the caller holds the pause for the whole scan.
+        unsafe {
+            self.scan_frames_parked(true, |frames| {
+                for frame in frames.iter().rev() {
+                    if result.len() == limit { break; }
+                    let mut found = false;
+                    super::stack::visit_roots(std::slice::from_ref(frame), |value| {
+                        found |= value.gc_block().is_some_and(|b| b.addr() == addr);
+                    });
+                    if found {
+                        let frame = frame.snapshot();
+                        result.push(if frame.line == 0 {
+                            format!("StackFrame {}", frame.func_name)
+                        } else {
+                            format!("StackFrame {} ({}:{}:{})", frame.func_name, frame.file, frame.line, frame.column)
+                        });
+                    }
+                }
+            });
+        }
+    }
+
     /// Visit every register of this context's frames as a GC root. Same contract as
     /// [`Self::scan_frames_parked`].
     ///
@@ -1296,6 +1352,7 @@ pub fn push_frame(ctx: &crate::vm::VmContext, frame: crate::exec::frames::VmFram
 pub fn current_tier(ctx: &crate::vm::VmContext) -> Option<&super::engine::ActiveTier> {
     #[cfg(feature = "jit")]
     {
+        if ctx.exec().private_assembly.load(Ordering::Relaxed) != 0 { return None; }
         let pointer = ctx.exec().jit_head.jit.load(std::sync::atomic::Ordering::Acquire);
         // SAFETY: construction and refresh only cache tiers from the core the
         // context owns. The registry retains the installed tier for its lifetime.

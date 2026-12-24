@@ -313,3 +313,15 @@ void test_long_lambda_and_type_lookahead() {
     bad.ParseExpression();
     Assert.Equal(true, bad.Diagnostics().Count() > 0);
 }
+
+[Test]
+void test_interpolation_adjacent_holes_and_escape_pairs() {
+    var p = new Parser("$\"汉\\n{{😀}}{x}{y}\\\\{{\\t}}\"", "t.z42");
+    var e = p.ParseExpression() as InterpolatedStringExpr;
+    Assert.Equal(4, e.PartCount);
+    Assert.Equal("汉\n{😀}", (e.Parts[0] as InterpText).Text);
+    Assert.Equal("x", (e.Parts[1] as InterpHole).Inner.Dump());
+    Assert.Equal("y", (e.Parts[2] as InterpHole).Inner.Dump());
+    Assert.Equal("\\{\t}", (e.Parts[3] as InterpText).Text);
+    Assert.Equal(0, p.Diagnostics().Count());
+}

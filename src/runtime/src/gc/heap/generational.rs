@@ -155,6 +155,10 @@ grey {grey_n} (skipped old {grey_old})"));
         {
             let t = self.phase_timer("minor/external roots");
             let before = queue.len();
+            // Only a major collection can decide that an owner is dead.
+            if let Some(service) = self.context_reclaimer.lock().as_ref() {
+                service.visit_static_roots(true, &mut |v| queue.push(*v));
+            }
             let scanner = self.external_root_scanner.lock();
             if let Some(scan) = scanner.as_ref() {
                 // SAFETY: mutators are paused, or this is a standalone heap.

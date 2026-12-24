@@ -5,8 +5,8 @@ using Z42.IR;
 using Std.IO;
 internal static class ClosureReference {
     public static void Close(IncrFilePlan plan, string[] srcs, string projectDir,
-                             NameListZ[] tokens, NameListZ[] surfIdents, NameListZ[] names,
-                             NameListZ seedChanged) {
+                             NameList[] tokens, NameList[] surfIdents, NameList[] names,
+                             NameList seedChanged) {
         bool debug = (Environment.GetEnvironmentVariable("Z42_INCR_DEBUG", "")) == "1";
         int n = plan.Total;
         StrMap changed = new StrMap();
@@ -58,7 +58,7 @@ internal static class ClosureReference {
     }
 
     // 命中「别人的」已变名字：跳过本文件自己定义的名字（见 spread 处的说明）。
-    private static bool _hitsExternal(NameListZ list, NameListZ own, StrMap changed) {
+    private static bool _hitsExternal(NameList list, NameList own, StrMap changed) {
         if (list == null) { return false; }
         StrMap mine = new StrMap();
         int k = 0;
@@ -71,7 +71,7 @@ internal static class ClosureReference {
         return false;
     }
 
-    private static bool _hits(NameListZ list, StrMap changed) {
+    private static bool _hits(NameList list, StrMap changed) {
         if (list == null) { return false; }
         int i = 0;
         while (i < list.Count) {
@@ -81,7 +81,7 @@ internal static class ClosureReference {
         return false;
     }
 
-    private static string _firstHit(NameListZ list, StrMap changed) {
+    private static string _firstHit(NameList list, StrMap changed) {
         if (list == null) { return "?"; }
         int i = 0;
         while (i < list.Count) {

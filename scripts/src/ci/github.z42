@@ -3,8 +3,10 @@ namespace Z42Xtask;
 
 using Std.Json;
 using Std.IO;
+using Std.Threading;
 
 class CiGitHub {
+    public virtual void Delay(int seconds) { Thread.Sleep(seconds * 1000); }
     public virtual JsonValue Get(string path) {
         ProcessResult r = new Process("gh").Arg("api").Arg(path).Run();
         if (r.ExitCode != 0) { throw new Exception("gh api: " + r.Stderr); }
@@ -19,6 +21,12 @@ class CiGitHub {
             for (int j = 0; j < items.Count(); j = j + 1) { all.Add(items.At(j)); }
         }
         return all;
+    }
+    public virtual void ReportStatus(string path, string url, string context, string state, string description) {
+        new Process("gh").Arg("api").Arg("--silent").Arg(path)
+            .Arg("-f").Arg("context=" + context).Arg("-f").Arg("state=" + state)
+            .Arg("-f").Arg("description=" + description)
+            .Arg("-f").Arg("target_url=" + url).Run().EnsureSuccess();
     }
     public virtual void Post(string path) {
         ProcessResult r = new Process("gh").Arg("api").Arg("--method").Arg("POST").Arg(path).Run();

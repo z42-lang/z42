@@ -1,0 +1,183 @@
+namespace Z42NetSseTests;
+
+using Std.IO;
+using Std.Encoding;
+using Std.Net.Http;
+using Std.Harness;
+
+SseEvent requireEvent(SseReader input) {
+    var item = input.ReadEvent();
+    if (item == null) throw new InvalidOperationException("expected an SSE event");
+    return item;
+}
+
+SseReader reader(string wire) {
+    return new SseReader(new MemoryStream(Utf8.GetBytes(wire)));
+}
+
+class SingleByteSource : Stream {
+    public byte[] Data;
+    public int Limit;
+    public int PositionRead;
+    public bool Closed;
+
+    public SingleByteSource(string wire) {
+        this.Data = Utf8.GetBytes(wire);
+        this.Limit = this.Data.Length;
+    }
+    public override bool CanRead() { return true; }
+    public override void Close() { this.Closed = true; }
+    public override int Read(byte[] buffer, int offset, int count) {
+        if (count == 0 || this.PositionRead == this.Data.Length) return 0;
+        if (this.PositionRead == this.Limit) throw new IOException("waited for the next event");
+        buffer[offset] = this.Data[this.PositionRead];
+        this.PositionRead++;
+        return 1;
+    }
+}
+
+class Capture : Stream {
+    public MemoryStream Buffer = new MemoryStream();
+    public int Flushes;
+    public bool Closed;
+    public bool FailFlush;
+    public override bool CanWrite() { return true; }
+    public override void Write(byte[] bytes, int offset, int count) { this.Buffer.Write(bytes, offset, count); }
+    public override void Flush() {
+        this.Flushes++;
+        if (this.FailFlush) throw new IOException("flush failed");
+    }
+    public override void Close() { this.Closed = true; }
+}
+
+[Test]
+void one_byte_reads_strip_one_bom_and_never_wait_after_cr() {
+    string bom = String.FromChars(new char[] { (char)0xFEFF });
+    string first = bom + "data: 你好😀\r\r";
+    var source = new SingleByteSource(first + "\ndata:" + bom + "ok\r\n\r\n");
+    source.Limit = Utf8.GetBytes(first).Length;
+    var input = new SseReader(source);
+    Assert.Equal(0, source.PositionRead);
+    Assert.Equal("你好😀", requireEvent(input).Data);
+    Assert.Equal(source.Limit, source.PositionRead);
+    source.Limit = source.Data.Length;
+    Assert.Equal(bom + "ok", requireEvent(input).Data);
+    Assert.Null(input.ReadEvent());
+    Assert.Null(input.ReadEvent());
+    Assert.False(source.Closed);
+}
+
+[Test]
+void field_grammar_id_inheritance_and_reset() {
+    var input = reader(": ping\r\nID: ignored\nid: 7\nevent: unused\n\n"
+        + "Data: ignored\ndata:  a:b\ndata:\ndata:\tx\r\r"
+        + "event: a\nevent:b\nid: bad\0value\ndata\n\n"
+        + "id\nevent:\ndata: end\n\n");
+    var a = requireEvent(input);
+    Assert.Equal("message", a.EventType);
+    Assert.Equal(" a:b\n\n\tx", a.Data);
+    Assert.Equal("7", a.LastEventId);
+    var b = requireEvent(input);
+    Assert.Equal("b", b.EventType);
+    Assert.Equal("", b.Data);
+    Assert.Equal("7", b.LastEventId);
+    var c = requireEvent(input);
+    Assert.Equal("", c.LastEventId);
+    Assert.Equal("message", c.EventType);
+    Assert.Equal("7", a.LastEventId);
+    Assert.Null(input.ReadEvent());
+}
+
+[Test]
+void retry_accepts_only_ascii_digits_that_fit_and_id_commits_at_blank_line() {
+    var input = reader("retry: 00042\nid: saved\n\nretry: +9\nretry:  5\nretry: ７\n"
+        + "retry: 9223372036854775808\nretry:\ndata: ok\n\n"
+        + "retry: 0\nid: unfinished\ndata: no blank line\n");
+    Assert.Equal(-1L, input.RetryMilliseconds);
+    Assert.Equal("ok", requireEvent(input).Data);
+    Assert.Equal(42L, input.RetryMilliseconds);
+    Assert.Null(input.ReadEvent());
+    Assert.Equal(0L, input.RetryMilliseconds);
+    Assert.Equal("saved", input.LastEventId);
+    Assert.Null(reader("data: incomplete").ReadEvent());
+}
+
+[Test]
+void writer_round_trip_keeps_empty_lines_and_prevents_field_injection() {
+    var output = new Capture();
+    var writer = new SseWriter(output);
+    writer.WriteComment("keep alive\r\ndata: hidden");
+    writer.WriteRetry(3000L);
+    writer.WriteEvent(" start\r\n\rid: not an ID\n", "progress", "中");
+    writer.WriteEvent("");
+    writer.WriteEvent("end", "", "");
+    Assert.Equal(5, output.Flushes);
+    Assert.False(output.Closed);
+    string wire = Utf8.GetString(output.Buffer.ToArray());
+    Assert.Equal(": keep alive\n: data: hidden\n\nretry: 3000\n\n"
+        + "event: progress\nid: 中\ndata:  start\ndata: \ndata: id: not an ID\ndata: \n\n"
+        + "data: \n\nid: \ndata: end\n\n", wire);
+    var input = reader(wire);
+    var first = requireEvent(input);
+    Assert.Equal(3000L, input.RetryMilliseconds);
+    Assert.Equal("progress", first.EventType);
+    Assert.Equal(" start\n\nid: not an ID\n", first.Data);
+    Assert.Equal("中", first.LastEventId);
+    var second = requireEvent(input);
+    Assert.Equal("", second.Data);
+    Assert.Equal("中", second.LastEventId);
+    Assert.Equal("", requireEvent(input).LastEventId);
+    Assert.Null(input.ReadEvent());
+}
+
+[Test]
+void line_and_data_limits_include_comments_and_inserted_lf() {
+    var source = new MemoryStream(Utf8.GetBytes("data: 😀\ndata: 中\n\n"));
+    Assert.Equal("😀\n中", requireEvent(new SseReader(source, 7, 3)).Data);
+    var overflow = new SseReader(new SingleByteSource("data:x\ndata:y\n\n"), 6, 2);
+    Assert.Throws("FormatException", () => overflow.ReadEvent());
+    Assert.Throws("InvalidOperationException", () => overflow.ReadEvent());
+    var tooLong = new SseReader(new SingleByteSource(":1234"), 4, 32);
+    Assert.Throws("FormatException", () => tooLong.ReadEvent());
+    var emptyLines = new SseReader(new SingleByteSource("data\ndata\ndata\n\n"), 4, 1);
+    Assert.Throws("FormatException", () => emptyLines.ReadEvent());
+}
+
+[Test]
+void invalid_utf8_and_invalid_arguments_fail() {
+    var bad = new SseReader(new MemoryStream(new byte[] { (byte)0xC0, (byte)0x80 }));
+    Assert.Throws("FormatException", () => bad.ReadEvent());
+    Assert.Throws("InvalidOperationException", () => bad.ReadEvent());
+    Assert.Throws("ArgumentNullException", () => new SseReader(null));
+    Assert.Throws("ArgumentOutOfRangeException", () => new SseReader(new MemoryStream(), 0));
+    Assert.Throws("ArgumentOutOfRangeException", () => new SseReader(new MemoryStream(), 20, -1));
+    Assert.Throws("ArgumentNullException", () => new SseWriter(null));
+    Assert.Throws("NotSupportedException", () => new SseWriter(new MemoryStream(new byte[0])));
+}
+
+[Test]
+void failed_flush_does_not_repeat_an_event_or_close_the_destination() {
+    var output = new Capture();
+    var writer = new SseWriter(output);
+    output.FailFlush = true;
+    Assert.Throws("IOException", () => writer.WriteEvent("once"));
+    output.FailFlush = false;
+    Assert.Throws("InvalidOperationException", () => writer.WriteComment("silent"));
+    Assert.Equal("data: once\n\n", Utf8.GetString(output.Buffer.ToArray()));
+    Assert.Equal(1, output.Flushes);
+    Assert.False(output.Closed);
+}
+
+[Test]
+void invalid_fields_leave_writer_usable_and_destination_untouched() {
+    var output = new Capture();
+    var writer = new SseWriter(output);
+    Assert.Throws("ArgumentException", () => writer.WriteEvent("x", "bad\ntype"));
+    Assert.Throws("ArgumentException", () => writer.WriteEvent("x", "", "bad\rid"));
+    Assert.Throws("ArgumentException", () => writer.WriteEvent("x", "", "bad\0id"));
+    Assert.Throws("ArgumentOutOfRangeException", () => writer.WriteRetry(-1L));
+    Assert.Throws("ArgumentNullException", () => writer.WriteEvent(null));
+    Assert.Equal(0, output.Flushes);
+    writer.WriteEvent("ok");
+    Assert.Equal("data: ok\n\n", Utf8.GetString(output.Buffer.ToArray()));
+}

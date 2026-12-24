@@ -7,6 +7,14 @@
 
 ### ObjNew dispatch（与 VCall 对称）
 
+解释器的 `ObjectService::obj_new_interp` 从接口版本 5 起显式接收调用方模块句柄。
+可卸载模块中的[共享实例构造](load-context.md#在插件中构造共享程序集的实例)单独处理。
+Core 按清单绑定定位依赖，复制实参并固定引用，在依赖中执行类型初始化和构造器。
+即使调用点带有栈分配提示，跨程序集对象也在共享堆上分配。成功时写入 `dst` 并返回 `0`，
+异常时返回 `1`，不会把外部构造器交给调用方的解释器计划。
+
+以下为宿主模块的分配流程。
+
 `Instruction::ObjNew { dst, class_name, ctor_name, args }`。类与构造器的解析是 interp 与 JIT 共用的一份
 （[obj_new.rs](https://github.com/z42-lang/z42/blob/main/src/runtime/src/exec/ops/obj_new.rs)），
 两侧只决定怎么跑 ctor：

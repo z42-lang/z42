@@ -1,0 +1,662 @@
+namespace Z42.Emission;
+
+using Std.Collections;
+using Z42.Core;
+using Z42.IR;
+using Z42.Semantics;
+using Z42.Symbols;
+using Z42.Syntax;
+
+// An import may introduce unions even when no exported type needs layout inspection.
+internal sealed class UnionExportLayouts {
+    private SymbolTable _symbols;
+    private StructLayout _layouts;
+
+    public UnionExportLayouts(SymbolTable symbols) { this._symbols = symbols; }
+
+    public StructLayout Get() {
+        if (this._layouts == null) { this._layouts = StructLayout.BuildFromSymbols(this._symbols); }
+        return this._layouts;
+    }
+}
+
+internal static class PackedUnion {
+    internal static bool HasInlineStorage(Z42Type type) {
+        UnionStorageLayout layout = UnionStorageLayout.For(type);
+        return layout != null && layout.SupportsInlineStorage();
+    }
+
+    internal static bool IsInlineField(Z42ClassType owner, FieldSymbol field) {
+        return owner != null && field != null && !field.IsProp && !owner.IsStruct && !field.IsStatic;
+    }
+
+    private static bool _canStoreField(Z42ClassType owner, FieldSymbol field) {
+        if (owner == null || field == null || (field.IsProp && field.PropBackingName == "")) { return false; }
+        if (!PackedUnion._exported(field.Visibility)) { return true; }
+        return owner.GenericParamCount == 0;
+    }
+
+    internal static bool IsDependentField(Z42ClassType owner, FieldSymbol field) {
+        if (!PackedUnion._canStoreField(owner, field) || owner.GenericParamCount == 0
+            || PackedUnion._exported(owner.Visibility)) { return false; }
+        Z42Type type = PackedUnion._elementOrValue(field.FieldType);
+        return type is Z42InstantiatedType && UnionCaseSymbol.UnionOf(type) != null
+            && !IfaceSlotKeys.IsClosed(type);
+    }
+
+    internal static bool HasDependentFields(Z42ClassType owner, bool instanceOnly = false) {
+        if (owner == null || owner.GenericParamCount == 0) { return false; }
+        foreach (var slot in owner.Fields.ValArr()) {
+            if (slot == null) { continue; }
+            var field = slot as FieldSymbol;
+            if (PackedUnion.IsDependentField(owner, field) && (!instanceOnly || !field.IsStatic)) { return true; }
+        }
+        return false;
+    }
+
+    internal static bool CheckDependentHost(Z42ClassType owner, Z42InstantiatedType instance, DiagnosticBag diags, Span span) {
+        foreach (var slot in owner.Fields.ValArr()) {
+            if (slot == null) { continue; }
+            var field = slot as FieldSymbol;
+            if (!PackedUnion.IsDependentField(owner, field)) { continue; }
+            if (instance == null) {
+                diags.Error(DiagnosticCodes.UnsupportedSyntax, "union member storage requires a concrete generic host", span);
+                return false;
+            }
+            Z42Type type = TypeSubst.Apply(field.FieldType, new ClassArgsMap(instance));
+            if (!PackedUnion.CheckInstance(type, diags, span)) { return false; }
+        }
+        return true;
+    }
+
+    private static bool _needsConcreteHost(Z42Type type) {
+        if (IfaceSlotKeys.IsClosed(type) && type is Z42InstantiatedType) { return false; }
+        var inst = type as Z42InstantiatedType;
+        Z42ClassType owner = inst == null ? type as Z42ClassType : inst.Def;
+        return (owner != null && owner.NeedsConcreteUnionBody()) || PackedUnion.HasDependentFields(owner, true);
+    }
+
+    private static bool _hasArrayStorage(Z42Type type) {
+        return type is Z42ArrayType && PackedUnion.HasInlineStorage((type as Z42ArrayType).Elem);
+    }
+
+    internal static string FieldStorageName(Z42ClassType owner, FieldSymbol field, Z42Type type = null) {
+        if (!PackedUnion._canStoreField(owner, field)) { return ""; }
+        if (type == null) { type = field.FieldType; }
+        Z42Type value = PackedUnion._elementOrValue(type);
+        if (!PackedUnion.HasInlineStorage(value)) { return ""; }
+        var union = UnionCaseSymbol.UnionOf(value);
+        if (PackedUnion._exported(field.Visibility) && (union.Visibility != "public" || union.GenericParamCount != 0)) {
+            return "";
+        }
+        string name = PackedUnion.ValueStorageName(value);
+        return type is Z42ArrayType ? name + "[]" : name;
+    }
+
+    internal static string ValueStorageName(Z42Type type) {
+        return IrUnionSignature.StorageName(LayoutKey.Of(type));
+    }
+
+    internal static Z42Type _elementOrValue(Z42Type type) {
+        return type is Z42ArrayType ? (type as Z42ArrayType).Elem : type;
+    }
+
+    // Copying the enclosing value needs the layout even when the caller
+    // never reads the union field. An unresolved payload must not become a pointer slot.
+    private static FieldSymbol _missingInlineLayout(Z42ClassType owner, StrMap seen = null) {
+        if (owner == null || !owner.IsStruct || !owner.IsImported || owner.UnionCases != null || owner.IsScalarType()) { return null; }
+        if (seen != null && seen.ContainsKey(owner.Fqn())) { return null; }
+        for (int i = 0; i < owner.OwnFieldCount; i = i + 1) {
+            var field = owner.Fields.Get(owner.OwnFieldNames[i]) as FieldSymbol;
+            if (field == null || field.FieldType is Z42ArrayType) { continue; }
+            if (field.RequiredUnionType != null && !PackedUnion.HasInlineStorage(field.FieldType)) { return field; }
+            var nested = field.FieldType as Z42ClassType;
+            if (nested == null || !nested.IsStruct || nested.UnionCases != null || nested.IsScalarType()) { continue; }
+            if (seen == null) { seen = new StrMap(); }
+            seen.Put(owner.Fqn(), "1");
+            var missing = PackedUnion._missingInlineLayout(nested, seen);
+            if (missing != null) { return missing; }
+        }
+        return null;
+    }
+
+    internal static bool CheckInstance(Z42Type type, DiagnosticBag diags, Span span) {
+        Z42Type value = PackedUnion._elementOrValue(type);
+        if (value is Z42InstantiatedType && PackedUnion._needsConcreteHost(value)) {
+            diags.Error(DiagnosticCodes.UnsupportedSyntax, "union member storage requires a concrete generic host", span);
+            return false;
+        }
+        var missing = PackedUnion._missingInlineLayout(value as Z42ClassType);
+        if (missing != null) {
+            string name = missing.Name.StartsWith("__prop_") ? missing.Name.Substring(7) : missing.Name;
+            diags.Error(DiagnosticCodes.InvalidUnionLayout, "field `" + name + "` requires the layout of union `"
+                + missing.RequiredUnionType + "`; add its defining package and payload type packages to the project dependencies", span);
+            return false;
+        }
+        Z42ClassType owner = UnionCaseSymbol.UnionOf(value);
+        if (owner == null || (owner.GenericParamCount == 0 && !owner.IsImported)) { return true; }
+        if (owner.GenericParamCount > 0 && (!(value is Z42InstantiatedType) || !IfaceSlotKeys.IsClosed(value))) {
+            diags.Error(DiagnosticCodes.UnsupportedSyntax, "union values need concrete type arguments", span);
+            return false;
+        }
+        if (!PackedUnion.HasInlineStorage(value)) {
+            diags.Error(DiagnosticCodes.InvalidUnionLayout,
+                "union `" + LayoutKey.Of(value) + "` requires a finite supported payload layout", span);
+            return false;
+        }
+        return true;
+    }
+
+    internal static bool CheckPackage(SymbolTable symbols, DiagnosticBag diags, Span span) {
+        if (!symbols.HasUnions()) { return true; }
+        string reason = PackedUnion._packageError(symbols);
+        if (reason == "") { return true; }
+        if (symbols.FirstUnionDeclaration != null) { span = symbols.FirstUnionDeclaration; }
+        diags.Error(DiagnosticCodes.UnsupportedSyntax, reason, span);
+        return false;
+    }
+
+    private static string _packageError(SymbolTable symbols) {
+        if (PackedUnion._exportsUnsupportedLayout(symbols)) {
+            return "exported structs with embedded union fields require cross-package layout support";
+        }
+        foreach (var owner in symbols.SortedClasses()) {
+            if (owner.IsImported) { continue; }
+            if (owner.UnionCases != null && owner.GenericParamCount == 0 && (owner.UnionStorage == null || !owner.UnionStorage.SupportsInlineStorage())) {
+                return "union `" + owner.Fqn() + "` requires a supported concrete payload layout";
+            }
+            if (owner.UnionCases != null && owner.GenericParamCount == 0 && owner.Visibility == "public"
+                && PackedUnion._hasUnsupportedPublicPayload(owner)) {
+                return "payloads of a public union require supported cross-package type metadata";
+            }
+            foreach (var slot in owner.Fields.ValArr()) {
+                if (slot == null) { continue; }
+                var field = slot as FieldSymbol;
+                if (field == null || (field.IsProp && field.PropBackingName == "")) { continue; }
+                if (!PackedUnion.Contains(field.FieldType)) { continue; }
+                // A closed boxed container occupies one ordinary reference slot. Only its elements need union storage.
+                if (!field.IsProp && !PackedUnion._exported(field.Visibility)
+                    && PackedUnion._isBoxedStorage(field.FieldType)) { continue; }
+                if (PackedUnion.FieldStorageName(owner, field) == "" && !PackedUnion.IsDependentField(owner, field)) {
+                    return "union field storage requires runtime layout support";
+                }
+            }
+            if (PackedUnion._unsupportedSignatures(owner.Methods, owner)) {
+                return "union values in exported, generic or indirect signatures require runtime type metadata";
+            }
+        }
+        foreach (var slot in symbols.InterfacesByFqn.ValArr()) {
+            if (slot == null) { continue; }
+            var owner = slot as Z42InterfaceType;
+            if (owner != null && !owner.IsImported && PackedUnion._unsupportedInterfaceSignatures(owner)) {
+                return "union values in interface signatures require runtime type metadata";
+            }
+        }
+        if (PackedUnion._unsupportedSignatures(symbols.FunctionsByFqn)) {
+            return "union values in exported, generic or indirect signatures require runtime type metadata";
+        }
+        return "";
+    }
+
+    private static bool _exportsUnsupportedLayout(SymbolTable symbols) {
+        var layouts = new UnionExportLayouts(symbols);
+        var checked = new StrMap();
+        foreach (var owner in symbols.SortedClasses()) {
+            if (owner.IsImported) { continue; }
+            if (owner.IsStruct && owner.UnionCases == null && owner.Visibility == "public"
+                && PackedUnion._hasUnsupportedLayout(owner, layouts, checked)) { return true; }
+            if (owner.UnionCases != null && owner.Visibility == "public") {
+                foreach (var branch in owner.UnionCases) {
+                    if (PackedUnion._hasUnsupportedLayout(branch.Signature, layouts, checked)) { return true; }
+                }
+            }
+            foreach (var slot in owner.Fields.ValArr()) {
+                if (slot == null) { continue; }
+                var field = slot as FieldSymbol;
+                if (field == null) { continue; }
+                // A layout copy is only valid when every imported payload is resolved.
+                if (!field.IsStatic && (!field.IsProp || field.PropBackingName != "")
+                    && field.FieldType is Z42ClassType child && child.IsStruct && child.IsImported
+                    && child.UnionCases == null && !PackedUnion._isScalar(child)
+                    && layouts.Get().IsStructType(LayoutKey.OfClass(child))
+                    && PackedUnion._missingInlineLayout(child) != null) { return true; }
+                if (PackedUnion._exported(field.Visibility)
+                    && PackedUnion._hasUnsupportedLayout(field.FieldType, layouts, checked)) { return true; }
+            }
+            if (PackedUnion._exposesUnsupportedSignature(owner.Methods, layouts, checked)) { return true; }
+        }
+        foreach (var slot in symbols.InterfacesByFqn.ValArr()) {
+            if (slot == null) { continue; }
+            var owner = slot as Z42InterfaceType;
+            if (owner != null && !owner.IsImported
+                && PackedUnion._exposesUnsupportedSignature(owner.Methods, layouts, checked)) {
+                return true;
+            }
+        }
+        return PackedUnion._exposesUnsupportedSignature(symbols.FunctionsByFqn, layouts, checked);
+    }
+
+    private static bool _exported(string visibility) {
+        return visibility == "public" || visibility == "protected";
+    }
+
+    private static bool _exposesUnsupportedSignature(StrMap methods, UnionExportLayouts layouts, StrMap checked) {
+        foreach (var slot in methods.ValArr()) {
+            if (slot == null) { continue; }
+            var method = slot as MethodSymbol;
+            if (method != null && PackedUnion._exported(method.Visibility)
+                && PackedUnion._hasUnsupportedLayout(method.Signature, layouts, checked)) { return true; }
+        }
+        return false;
+    }
+
+    private static bool _hasUnsupportedLayout(Z42Type type, UnionExportLayouts layouts, StrMap checked) {
+        if (type is Z42ClassType direct) {
+            if (!direct.IsStruct || direct.UnionCases != null || PackedUnion._isScalar(direct)) { return false; }
+        } else if (type is Z42ArrayType) {
+            return PackedUnion._hasUnsupportedLayout((type as Z42ArrayType).Elem, layouts, checked);
+        } else if (type is Z42FuncType) {
+            var signature = type as Z42FuncType;
+            return PackedUnion._hasUnsupportedLayout(signature.Ret, layouts, checked)
+                || PackedUnion._anyUnsupportedLayout(signature.ParamTypes, signature.ParamCount, layouts, checked);
+        } else if (type is Z42InstantiatedInterfaceType) {
+            var instance = type as Z42InstantiatedInterfaceType;
+            return PackedUnion._anyUnsupportedLayout(instance.TypeArgs, instance.ArgCount, layouts, checked);
+        } else if (type is Z42InstantiatedType) {
+            var instance = type as Z42InstantiatedType;
+            if (PackedUnion._anyUnsupportedLayout(instance.TypeArgs, instance.ArgCount, layouts, checked)) { return true; }
+            if (!instance.Def.IsStruct) { return false; }
+        } else { return false; }
+        string key = LayoutKey.Of(type);
+        return layouts.Get().IsStructType(key)
+            && PackedUnion._unsupportedStructLayout(key, layouts.Get(), checked);
+    }
+
+    private static bool _isScalar(Z42ClassType type) {
+        // Both keyword types and Std wrappers are scalars. A user struct with
+        // the same short name as a wrapper still needs its own layout checked.
+        return type.IsScalarType() && (type.Namespace == "Std"
+            || (type.Namespace == "" && type.Name() == type.CanonName()));
+    }
+
+    private static bool _unsupportedStructLayout(string key, StructLayout layouts, StrMap checked) {
+        object prior = checked.Get(key);
+        if (prior != null) { return (prior as string) == "1"; }
+        checked.Put(key, "0");
+        StructLayoutInfo layout = layouts.LayoutOf(key);
+        bool unsupported = false;
+        for (int i = 0; !unsupported && i < layout.FieldCount; i = i + 1) {
+            if (layout.FieldKinds[i] != StructLeafKind.Struct) { continue; }
+            string field = layout.FieldTypeNames[i];
+            var union = UnionCaseSymbol.UnionOf(layouts.UnionTypeOf(field));
+            if (union == null) {
+                unsupported = PackedUnion._unsupportedStructLayout(field, layouts, checked);
+            } else {
+                var owner = layouts.OwnerOf(key);
+                string name = layout.FieldNames[i];
+                var member = owner == null ? null : owner.Fields.Get(name) as FieldSymbol;
+                if (owner != null && member == null && name.StartsWith("__prop_")) {
+                    var property = owner.Fields.Get(name.Substring(7)) as FieldSymbol;
+                    if (property != null && property.PropBackingName == name) { member = property; }
+                }
+                bool exported = member != null && (PackedUnion._exported(member.Visibility)
+                    || (owner.IsImported && member.RequiredUnionType != null && member.RequiredUnionType != ""));
+                unsupported = !exported && ((union.IsImported && (owner == null || !owner.IsImported))
+                    || layouts.LayoutOf(field).HasTaggedReferences);
+            }
+        }
+        if (unsupported) { checked.Put(key, "1"); }
+        return unsupported;
+    }
+
+    private static bool _anyUnsupportedLayout(Z42Type[] types, int count, UnionExportLayouts layouts, StrMap checked) {
+        for (int i = 0; i < count; i = i + 1) {
+            if (PackedUnion._hasUnsupportedLayout(types[i], layouts, checked)) { return true; }
+        }
+        return false;
+    }
+
+    private static FieldSymbol _autoAccessorField(Z42ClassType owner, MethodSymbol method) {
+        if (owner == null || method.Property == null) { return null; }
+        var field = owner.Fields.Get(method.Property.Name) as FieldSymbol;
+        return field != null && field.IsProp && field.PropBackingName != "" ? field : null;
+    }
+
+    private static bool _unsupportedSignatures(StrMap methods, Z42ClassType owner = null) {
+        foreach (var slot in methods.ValArr()) {
+            if (slot == null) { continue; }
+            var method = slot as MethodSymbol;
+            if (method == null || !PackedUnion.Contains(method.Signature)) { continue; }
+            // A closed union has one ABI across every instantiation of the host.
+            bool open = UnionCaseSymbol.HasOpenSignature(method.Signature);
+            bool specialize = owner == null ? method.CanSpecializeUnionFunction()
+                : open && (method.CanSpecializeUnionHostSignature(owner) || method.CanSpecializeUnionMember(owner));
+            if ((PackedUnion._exported(method.Visibility) && (!PackedUnion._canExportMethod(owner, method)
+                    || !PackedUnion._canExportSignature(method.Signature)))
+                || (method.TypeParamCount > 0 && !specialize && (open || !PackedUnion._isDirectMethod(method)))
+                || (method.Decl != null && Mod.Has(method.Decl.ModFlags, Mod.Extern))
+                || (method.Property != null && Mod.Has(method.Property.ModFlags, Mod.Extern))) { return true; }
+            if (owner != null && owner.GenericParamCount > 0 && method.Property != null && !specialize) {
+                FieldSymbol field = PackedUnion._autoAccessorField(owner, method);
+                if (PackedUnion.IsDependentField(owner, field)) { continue; }
+                if (PackedUnion.FieldStorageName(owner, field) == "") { return true; }
+            }
+            Z42FuncType signature = method.Signature;
+            if (PackedUnion._unsupportedValueSignature(signature.Ret, specialize)) { return true; }
+            for (int i = 0; i < signature.ParamCount; i = i + 1) {
+                Z42Type type = signature.ParamTypes[i];
+                if (PackedUnion._unsupportedValueSignature(type, specialize)) { return true; }
+                if (signature.IsRefParam(i) && PackedUnion.Contains(type)
+                    && !PackedUnion._canPassUnionRef(method, type, specialize)) { return true; }
+            }
+        }
+        return false;
+    }
+
+    private static bool _isDirectMethod(MethodSymbol method) {
+        if (!method.HasDecl && method.Decl == null) { return method.ContainingTypeName == ""; }
+        return method.Decl != null && method.Decl.HasBody && !method.Decl.IsCtor
+            && !Mod.Has(method.Decl.ModFlags, Mod.Virtual | Mod.Override | Mod.Abstract);
+    }
+
+    private static bool _canPassUnionRef(MethodSymbol method, Z42Type type, bool specialize) {
+        // Imported free functions carry ref slots in the package signature, without a local declaration.
+        if (method.Decl != null && method.Decl.IsCtor) { return false; }
+        if (method.Decl == null) { return method.Signature.HasRefInfo() && PackedUnion.HasInlineStorage(type); }
+        return PackedUnion.HasInlineStorage(type) || (specialize && UnionCaseSymbol.UnionOf(type) != null);
+    }
+
+    private static bool _canExportSignature(Z42FuncType signature) {
+        return PackedUnion._canExportValue(signature.Ret) && PackedUnion._canExportParameters(signature);
+    }
+
+    private static bool _unsupportedInterfaceSignatures(Z42InterfaceType owner) {
+        foreach (var slot in owner.Methods.ValArr()) {
+            if (slot == null) { continue; }
+            var method = slot as MethodSymbol;
+            if (method == null || !PackedUnion.Contains(method.Signature)) { continue; }
+            if (owner.Visibility != "public" || (method.Decl == null && method.Property == null)
+                || method.IsStatic || (method.Property != null && Mod.Has(method.Property.ModFlags, Mod.Static))
+                || method.TypeParamCount != 0 || !PackedUnion._canExportInterfaceSignature(owner, method.Signature)) {
+                return true;
+            }
+            for (int i = 0; i < method.Signature.ParamCount; i = i + 1) {
+                Z42Type type = method.Signature.ParamTypes[i];
+                if (method.Signature.IsRefParam(i) && PackedUnion.Contains(type)
+                    && UnionCaseSymbol.UnionOf(type) == null) { return true; }
+            }
+        }
+        return false;
+    }
+
+    private static bool _canExportInterfaceSignature(Z42InterfaceType owner, Z42FuncType signature) {
+        if (owner.TypeParamCount == 0) { return PackedUnion._canExportSignature(signature); }
+        for (int i = 0; i <= signature.ParamCount; i = i + 1) {
+            Z42Type type = i == signature.ParamCount ? signature.Ret : signature.ParamTypes[i];
+            if (PackedUnion._canExportValue(type)) { continue; }
+            var union = UnionCaseSymbol.UnionOf(PackedUnion._elementOrValue(type));
+            if (union == null || union.Visibility != "public" || !UnionCaseSymbol.IsOpenValue(type)) { return false; }
+        }
+        return true;
+    }
+
+    private static bool _canExportMethod(Z42ClassType owner, MethodSymbol method) {
+        if (owner == null) { return true; }
+        // A test/bench imports its parent as local for visibility. The parent
+        // method already carries exported union metadata and has no source AST.
+        if (!method.HasDecl && method.RequiredUnionTypes != null && method.RequiredUnionTypes.Length > 0) {
+            return true;
+        }
+        if (method.Property != null) { return !Mod.Has(method.Property.ModFlags, Mod.Abstract); }
+        return method.Decl != null && (method.Visibility == "public"
+            || (method.Decl.IsCtor && method.Visibility == "protected"));
+    }
+
+    internal static IrAttrRef[] AttachSignatureTypes(IrAttrRef[] attrs, MethodSymbol method) {
+        if (method == null || !PackedUnion.Contains(method.Signature)) { return attrs; }
+        return IrUnionSignature.AttachFunctionTypes(attrs, PackedUnion._signatureTypeNames(method.Signature));
+    }
+
+    internal static IrAttrRef[] AttachInterfaceSignatureTypes(IrAttrRef[] attrs, int slot, MethodSymbol method) {
+        if (method == null || !PackedUnion.Contains(method.Signature)) { return attrs; }
+        return IrUnionSignature.AttachInterfaceTypes(attrs, slot, PackedUnion._signatureTypeNames(method.Signature));
+    }
+
+    private static string[] _signatureTypeNames(Z42FuncType signature) {
+        var names = new List<string>();
+        PackedUnion._addSignatureType(names, signature.Ret);
+        for (int i = 0; i < signature.ParamCount; i = i + 1) {
+            PackedUnion._addSignatureType(names, signature.ParamTypes[i]);
+        }
+        return names.ToArray();
+    }
+
+    private static void _addSignatureType(List<string> names, Z42Type type) {
+        var owner = UnionCaseSymbol.UnionOf(PackedUnion._elementOrValue(type));
+        if (owner != null && !names.Contains(owner.Fqn())) { names.Add(owner.Fqn()); }
+    }
+
+    private static bool _canExportParameters(Z42FuncType signature) {
+        for (int i = 0; i < signature.ParamCount; i = i + 1) {
+            if (!PackedUnion._canExportValue(signature.ParamTypes[i])) { return false; }
+        }
+        return true;
+    }
+
+    private static bool _hasUnsupportedPublicPayload(Z42ClassType owner) {
+        foreach (var branch in owner.UnionCases) {
+            if (!PackedUnion._canExportParameters(branch.Signature)) { return true; }
+            foreach (var field in owner.UnionStorage.Cases[branch.Tag].Fields) {
+                if (field.Kind == StructLeafKind.Struct && PackedUnion._hasUnresolvedUnionField(field.Nested)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static bool _hasUnresolvedUnionField(UnionStorageLayout layout) {
+        foreach (var field in layout.StructFields.Fields) {
+            if (field.Kind == StructLeafKind.Struct && PackedUnion._hasUnresolvedUnionField(field.Nested)) {
+                return true;
+            }
+            // An imported struct can describe its private fields by their storage names.
+            string type = field.Type.CanonName();
+            if (IrUnionSignature.IsStorageName(type) && !type.EndsWith("[]")) { return true; }
+        }
+        return false;
+    }
+
+    private static bool _canExportValue(Z42Type type) {
+        if (!PackedUnion.Contains(type)) { return true; }
+        var owner = UnionCaseSymbol.UnionOf(PackedUnion._elementOrValue(type));
+        return owner != null && owner.Visibility == "public"
+            && PackedUnion.HasInlineStorage(PackedUnion._elementOrValue(type));
+    }
+
+    private static bool _unsupportedValueSignature(Z42Type type, bool specialize) {
+        Z42Type value = PackedUnion._elementOrValue(type);
+        Z42ClassType owner = UnionCaseSymbol.UnionOf(value);
+        if (owner != null && owner.GenericParamCount > 0) {
+            return !(specialize && value is Z42InstantiatedType && !IfaceSlotKeys.IsClosed(value))
+                && !PackedUnion.HasInlineStorage(value);
+        }
+        return PackedUnion._nested(type);
+    }
+
+    private static bool _nested(Z42Type type) {
+        if (PackedUnion._hasArrayStorage(type)) { return false; }
+        return UnionCaseSymbol.UnionOf(type) == null && PackedUnion.Contains(type);
+    }
+
+    internal static bool Contains(Z42Type type) {
+        if (type is Z42ClassType direct) { return direct.UnionCases != null; }
+        if (type is Z42ArrayType) { return PackedUnion.Contains((type as Z42ArrayType).Elem); }
+        if (type is Z42InstantiatedType) {
+            var instance = type as Z42InstantiatedType;
+            return (instance.Def != null && instance.Def.UnionCases != null)
+                || PackedUnion._any(instance.TypeArgs, instance.ArgCount);
+        }
+        if (type is Z42InstantiatedInterfaceType) {
+            var instance = type as Z42InstantiatedInterfaceType;
+            return PackedUnion._any(instance.TypeArgs, instance.ArgCount);
+        }
+        if (type is Z42FuncType) {
+            var signature = type as Z42FuncType;
+            return PackedUnion.Contains(signature.Ret) || PackedUnion._any(signature.ParamTypes, signature.ParamCount);
+        }
+        return false;
+    }
+
+    private static bool _any(Z42Type[] args, int count) {
+        for (int i = 0; i < count; i = i + 1) {
+            if (PackedUnion.Contains(args[i])) { return true; }
+        }
+        return false;
+    }
+
+    private static bool _closedDelegate(Z42Type type) {
+        if (!(type is Z42FuncType)) { return false; }
+        var sig = type as Z42FuncType;
+        if (PackedUnion._unsupportedValueSignature(sig.Ret, false)) { return false; }
+        for (int i = 0; i < sig.ParamCount; i = i + 1) {
+            if (sig.IsRefParam(i) || PackedUnion._unsupportedValueSignature(sig.ParamTypes[i], false)) { return false; }
+        }
+        return true;
+    }
+
+    // Check the declared parameter, not the substituted type. Equal type arguments
+    // must not grant storage support to an unmarked parameter.
+    private static bool _storesBoxed(Z42ClassType owner, string parameter) {
+        for (int i = 0; i < owner.IfaceInstCount; i = i + 1) {
+            var iface = owner.IfaceInsts[i] as Z42InstantiatedInterfaceType;
+            if (iface != null && iface.ArgCount == 1 && iface.Def.Fqn() == "Std.IBoxedStorage"
+                && iface.TypeArgs[0] is Z42GenericParamType slot && slot.Name() == parameter) { return true; }
+        }
+        return false;
+    }
+
+    private static bool _isBoxedStorage(Z42Type type) {
+        if (!(type is Z42InstantiatedType)) { return false; }
+        var it = type as Z42InstantiatedType;
+        if (it.Def == null || it.Def.IsStruct || it.ArgCount != it.Def.GenericParamCount
+            || !IfaceSlotKeys.IsClosed(it)) { return false; }
+        bool found = false;
+        for (int i = 0; i < it.ArgCount; i = i + 1) {
+            Z42Type arg = it.TypeArgs[i];
+            if (!PackedUnion.Contains(arg)) { continue; }
+            if (!PackedUnion._storesBoxed(it.Def, it.Def.GenericParamNames[i])) { return false; }
+            if (!PackedUnion.HasInlineStorage(arg) && !PackedUnion._isBoxedStorage(arg)) { return false; }
+            found = true;
+        }
+        return found;
+    }
+
+    // A static array factory passes only references across the erased boundary.
+    private static bool _arrayStorageFactory(BoundCall call) {
+        if (call.Receiver != null || call.MethodTypeArgCount != 1 || call.ArgCount != 1
+            || !PackedUnion._isBoxedStorage(call.Type())) { return false; }
+        var array = call.Args[0].Type() as Z42ArrayType;
+        var storage = call.Type() as Z42InstantiatedType;
+        Z42Type element = call.MethodTypeArgs[0];
+        return array != null && storage.ArgCount == 1 && PackedUnion.HasInlineStorage(element)
+            && LayoutKey.Of(element) == LayoutKey.Of(array.Elem)
+            && LayoutKey.Of(element) == LayoutKey.Of(storage.TypeArgs[0]);
+    }
+
+    private static bool _callNeedsMetadata(BoundCall call) {
+        if (PackedUnion._any(call.MethodTypeArgs, call.MethodTypeArgCount)) {
+            return !PackedUnion._arrayStorageFactory(call);
+        }
+
+        if (call.Receiver == null || !PackedUnion.Contains(call.Receiver.Type())) { return false; }
+        if (PackedUnion.HasInlineStorage(call.Receiver.Type())
+            && ((call.MethodName == "Equals" && call.ArgCount == 1)
+                || (call.MethodName == "GetHashCode" && call.ArgCount == 0))) { return false; }
+        if (call.MethodName == "GetType" && call.ArgCount == 0
+            && (PackedUnion.HasInlineStorage(call.Receiver.Type()) || PackedUnion._hasArrayStorage(call.Receiver.Type()))) {
+            return false;
+        }
+        if (PackedUnion._isBoxedStorage(call.Receiver.Type())) { return false; }
+        return !PackedUnion._isUnionArray(call.Receiver.Type())
+            || (call.MethodName != "GetValue" && call.MethodName != "SetValue");
+    }
+
+    internal static bool NeedsRuntimeMetadata(BoundExpr expr, Z42Type type) {
+        if ((expr is BoundNew || expr is BoundArrayNew || expr is BoundArrayLit)
+            && PackedUnion._needsConcreteHost(PackedUnion._elementOrValue(expr.Type()))) { return true; }
+        if (PackedUnion._nested(type) && !PackedUnion._closedDelegate(type) && !PackedUnion._isBoxedStorage(type)) { return true; }
+        if (expr is BoundMethodOf methodRef) { return PackedUnion.Contains(methodRef.Method.Signature); }
+        if (expr is BoundCall call) { return PackedUnion._callNeedsMetadata(call); }
+        if (expr is BoundTypeof) {
+            Z42Type target = (expr as BoundTypeof).Target;
+            if (PackedUnion.HasInlineStorage(target) || PackedUnion._hasArrayStorage(target)) { return false; }
+            return PackedUnion.Contains(target) || PackedUnion._needsConcreteHost(PackedUnion._elementOrValue(target));
+        }
+        if (expr is BoundIsExpr) {
+            var test = expr as BoundIsExpr;
+            return PackedUnion._nested(test.TargetType) || PackedUnion._nested(test.E.Type());
+        }
+        if (expr is BoundCast) {
+            var cast = expr as BoundCast;
+            return PackedUnion.Contains(cast.E.Type()) || PackedUnion.Contains(cast.Type());
+        }
+        if (expr is BoundBox box) { return PackedUnion.Contains(box.E.Type()) && !PackedUnion.HasInlineStorage(box.E.Type()); }
+        if (expr is BoundRefArg reference) {
+            return PackedUnion.Contains(type) && (!(reference.Inner is BoundIdent) || !PackedUnion.HasInlineStorage(type));
+        }
+        if (expr is BoundLambda) {
+            var lambda = expr as BoundLambda;
+            for (int i = 0; i < lambda.CaptureCount; i = i + 1) {
+                Z42Type captured = lambda.Captures[i].CapType;
+                // Closed boxed collections are captured by reference, just like other class instances.
+                if (PackedUnion._isBoxedStorage(captured)) { continue; }
+                if (PackedUnion.Contains(captured) && !PackedUnion.HasInlineStorage(PackedUnion._elementOrValue(captured))) {
+                    return true;
+                }
+            }
+        }
+        if (expr is BoundInterpolatedStr) {
+            var text = expr as BoundInterpolatedStr;
+            for (int i = 0; i < text.PartCount; i = i + 1) {
+                var hole = text.Parts[i] as BoundInterpHole;
+                if (hole != null && PackedUnion.Contains(hole.Inner.Type())) { return true; }
+            }
+        }
+        if (expr is BoundBinary) {
+            var binary = expr as BoundBinary;
+            Z42Type left = binary.Left.Type();
+            Z42Type right = binary.Right.Type();
+            if (binary.Op == "==" || binary.Op == "!=") {
+                if (PackedUnion.HasInlineStorage(left) && PackedUnion.HasInlineStorage(right)
+                    && LayoutKey.Of(left) == LayoutKey.Of(right)) { return false; }
+                // Array comparisons use the identity of the array reference.
+                return (PackedUnion.Contains(left) && !PackedUnion._isUnionArray(left))
+                    || (PackedUnion.Contains(right) && !PackedUnion._isUnionArray(right));
+            }
+            return PackedUnion.Contains(left) || PackedUnion.Contains(right);
+        }
+        return false;
+    }
+
+    private static bool _isUnionArray(Z42Type type) {
+        return type is Z42ArrayType array && UnionCaseSymbol.UnionOf(array.Elem) != null;
+    }
+}
+
+internal sealed class UnionMethodMap : ITypeParamMap {
+    private ITypeParamMap _method;
+    private ClassArgsMap _host;
+    internal Z42InstantiatedType Receiver;
+
+    public UnionMethodMap(ITypeParamMap method, Z42InstantiatedType host) {
+        this._method = method;
+        this.Receiver = host;
+        this._host = new ClassArgsMap(host);
+    }
+
+    public Z42Type Map(Z42GenericParamType param) {
+        Z42Type value = this._method.Map(param);
+        return value != null ? value : this._host.Map(param);
+    }
+}

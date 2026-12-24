@@ -27,7 +27,7 @@ pub(in super::super) fn descriptor_from_key(
 
 /// Materialize the same type identity even if a formerly unresolved name can now
 /// be bound. Every component is resolved by its recorded identity.
-pub(in super::super) fn type_from_identity(
+pub(in crate::corelib::core) fn type_from_identity(
     ctx: &VmContext, key: &ReflectedTypeKey, assembly: AssemblyId,
 ) -> Option<Value> {
     let stamped = |ty, assembly| {
@@ -81,6 +81,12 @@ pub(in super::super) fn member_assemblies(ctx: &VmContext, declaring_type: &Valu
     }
 }
 
+pub(in crate::corelib::core) fn has_collectible_component(ctx: &VmContext, ty: &Value) -> bool {
+    let mut dependencies = Vec::new();
+    collect_assemblies(ty, AssemblyId::ROOT, &mut dependencies);
+    dependencies.into_iter().any(|id| ctx.loader().assembly_is_collectible(id))
+}
+
 fn collect_assemblies(ty: &Value, owner: AssemblyId, dependencies: &mut Vec<AssemblyId>) {
     let assembly = super::super::super::assemblyloadcontext::type_asm_id(std::slice::from_ref(ty));
     if assembly != AssemblyId::ROOT && assembly != owner && !dependencies.contains(&assembly) {
@@ -109,25 +115,4 @@ pub(in super::super) fn projected_declaring_type(ctx: &VmContext, member: &Value
         return None;
     }
     type_from_identity(ctx, owner, member_assembly_of(member))
-}
-
-/// Find the owner portion of a function name. The owner's arity suffix and
-/// dots in its type arguments are part of the owner.
-pub(in super::super) fn declaration_owner_name(qualified: &str) -> Option<&str> {
-    let mut depth = 0;
-    let mut separator = None;
-    for (offset, ch) in qualified.char_indices() {
-        match ch {
-            '<' => depth += 1,
-            '>' => depth -= 1,
-            '.' if depth == 0 => separator = Some(offset),
-            '$' if depth == 0 => {
-                let suffix = &qualified[offset + 1..];
-                let arity = suffix.trim_start_matches(|ch: char| ch.is_ascii_digit());
-                if arity.is_empty() || arity.starts_with('$') { break; }
-            }
-            _ => {}
-        }
-    }
-    separator.map(|offset| &qualified[..offset])
 }

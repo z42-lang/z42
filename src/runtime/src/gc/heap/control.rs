@@ -74,25 +74,14 @@ impl crate::gc::Heap {
         // **add-gc-softref **: revive soft-ref targets that
         // are unmarked but below the pressure threshold.
         self.revive_soft_refs();
-        // **add-lazy-context-unload **: after mark (marks set),
-        // before sweep (which clears them), scan marked objects for retained
-        // collectible contexts. Gated on `is_unloading` → zero cost normally.
-        let mut ctx_snapshot = {
-            let g = self.context_reclaimer.lock();
-            match g.as_ref() {
-                Some(r) if r.is_unloading() => Some(r.snapshot()),
-                _ => None,
-            }
-        };
-        if let Some(snapshot) = ctx_snapshot.as_mut() {
-            self.observe_marked_objects(snapshot.as_mut());
-        }
+        // Freeze unload eligibility now. Only survivors will be inspected after sweep.
+        let ctx_snapshot = self.finish_context_marking();
         let freed = {
             let _t = self.phase_timer("sweep");
             self.sweep_phase()
         };
         // Reclaim Unloading contexts with no live references (post-sweep, STW).
-        if let Some(snapshot) = ctx_snapshot { snapshot.reclaim(); }
+        if let Some(snapshot) = ctx_snapshot { self.reclaim_contexts(snapshot); }
         // Prune dead soft-ref entries after sweep.
         if self.has_soft_refs.load(std::sync::atomic::Ordering::Acquire) {
             self.inner.lock().soft_registry.prune_dead();
@@ -488,6 +477,7 @@ mod construct {
                 persistent_roots: crate::gc::heap::PersistentRootTable::new(),
                 obj_finalizers: crate::gc::heap::FinalizerTable::new(),
                 has_soft_refs: std::sync::atomic::AtomicBool::new(false),
+                has_private_instances: std::sync::atomic::AtomicBool::new(false),
                 frame_pin_depth: std::sync::atomic::AtomicU32::new(0),
                 external_root_scanner: Mutex::new(None),
                 context_reclaimer: Mutex::new(None),

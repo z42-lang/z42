@@ -4,7 +4,7 @@
 >
 > 怎么写 `[Test]`、`z42 test` 怎么用 → 语言参考；本页写 gate 的编排机制、各类检查的职责与 CI 分工。
 
-裸 `xtask test` 串联全部 stage，任一失败即停；`--changed <base> [--merge-base | --head <ref>]` 按改动跳过用不到的
+裸 `xtask test` 串联全部 stage，任一失败即停；`test changed [base] [--merge-base] [--head <ref>] --gate` 按改动跳过用不到的
 重 stage，是日常提交前跑的那一次（[怎么跑测试 §4](testing.md#4-缩窄迭代范围)）。
 
 ## 1. 查看完整 gate 的 stage 流水
@@ -19,7 +19,7 @@ xtask test --list
 
 ## 2. 登记与执行共用一张表
 
-`scripts/src/test/gate.z42` 的 `_gateStages` 是唯一执行清单：完整测试、`--list` 与 `--changed` 都消费这张表，
+`scripts/src/test/gate.z42` 的 `_gateStages` 登记基础阶段：完整测试、`--list` 与 `test changed --gate` 都消费这张表，
 文档只描述机制，不维护另一份完整名单。它由两段拼成：
 
 - **需要构建产物的 stage** 直接登记在 `_gateStages`：每条 `GateStage` 携带名称、skip 键、改动分流类别与执行函数。
@@ -31,7 +31,7 @@ xtask test --list
 加、删、改名或调整顺序只改对应的那张表；若改变了某类检查的职责，同步本页对应说明。
 自检需要构建产物时随构建它的 stage 跑（manifest targets 的 z42b 冒烟），否则进契约回归——每个自检只有一个挂载点。
 
-改动分流类别决定 `--changed` 能否跳过该 stage：不标 = 恒跑（构建波、goldens、全部静态检查）；
+改动分流类别决定 `test changed --gate` 能否跳过该 stage：不标 = 恒跑（构建波、goldens、全部静态检查）；
 `rust` = 只随 Rust 运行时改动；`z42` = 执行 z42 代码，编译器 / stdlib / 运行时的改动都会选中它。
 
 `_runGateStages` 在任何构建或测试开始前校验 `--skip`，未知键直接报错；随后按表顺序执行，
@@ -44,10 +44,10 @@ xtask test --list
 panic「unknown builtin」→ 全体 golden 假失败，且 regen 返回 1 早退，使 debug vm 那一步永远跑不到。
 故 `_gateBuildWave` / `_testE2eCore` 把 `_buildDebugVmAndCompression()` 排在 `_regenForTest()` 之前。
 
-**cross-zpkg 的 fixture 编译走 release z42vm、运行走 debug z42vm。** 包间有依赖，按
-`target` → 可选 `oldtarget` → 可选 `ext` → `main` 分波；各波并发独立夹具。
-`_crossBuildWave` 使用共用的 fixture 构建助手，`_crossRunWave` 为每例保存进程句柄与隔离 libs，
-按夹具顺序回收结果。debug VM 的 overflow-checks 与 debug assertion 覆盖保留在实际执行阶段。
+**cross-zpkg 的 fixture 编译走 release z42vm、运行走 debug z42vm。** 每个夹具独立按
+`target` → 可选 `oldtarget` → 可选 `ext` → `main` 编译，随后立即执行。工作线程完成一个夹具后可领取下一个，
+并发上限由 `Z42_XPKG_JOBS` 指定，默认取 8 和 CPU 数的较大值。临时 libs 按进程隔离，按夹具名汇总结果。
+debug VM 的 overflow-checks 与 debug assertion 覆盖保留在实际执行阶段。
 `--toolchain` 消费路径只带 release VM，编译与运行同为它。
 
 ## 4. 检查职责
@@ -82,19 +82,23 @@ CI 的 `vm` 过滤也包含此执行器文件，执行器改动由完整 Runtime
 skip 键与 `xtask check` 的子命令名是同一个；完整键表用 `xtask test --list` 查询。
 逗号或空格均可分隔，未知键在构建前报错。skip 只影响在哪跑，不改变完整 stage 表。
 
-`--changed <base> [--merge-base | --head <ref>]` 是 `--skip` 的自动版：按 §7 映射表的「gate stage」列，把所选范围内的改动**用不到**的
+`test changed [base] [--merge-base] [--head <ref>] --gate` 按流程的阶段映射，把所选范围内的改动**用不到**的
 重 stage（§2 里标了改动分流类别的那些）追加进 skip；范围的三种写法见[怎么跑测试 §4](testing.md#4-缩窄迭代范围)。build wave、`e2e goldens` 与全部静态检查恒跑（后者守全仓不变量，秒级）；
-任一文件判成 full、base 不可解析或 Git 读取失败 ⇒ 一个都不跳。判定打印在开头（`[test --changed] …`）。
-`--changed` / `--plan` 还把 `stdlib`、`bench` 两个 stage 收窄到计划点名的包及其反向依赖（`[test scope] …`），
+任一文件判成 full、base 不可解析或 Git 读取失败 ⇒ 一个都不跳。判定打印在开头（`[test-changed] …`）。
+`test changed --gate` / `--plan` 还把 `stdlib`、`bench` 两个 stage 收窄到计划点名的包及其反向依赖（`[test scope] …`），
 没点名时跑全集。CI 的
 `test-host` 消费共享计划中的已验证基线与 stage 选择；PR 与 main 的基线来源见[流程规划](flows.md)。无法取得基线时全跑，
 schedule / dispatch 保留全量。测试差异基线不替代 nightly 发布的累计 SDK 差异判定。
 
 `--no-build` 复用已有 z42c / stdlib；完整 `test` 仍确保本地 debug VM 并重生 golden。
+指定 `Z42_HOME` 或 `--toolchain` 时，构建波用指定工具链重生 golden。编译器单测读取工作树的
+成员包，因此完整门禁和 `test changed --gate` 选中 `compiler` 时会先从当前源码构建编译器。
+跳过该阶段或显式传入 `--no-build` 时不补建。单个 CLI 夹具沿用独立的编译器构建步骤。
+
 专项 e2e 在指定 `--toolchain <sdk>` 时直接使用该工具链的 VM。examples stage 实际执行时仍负责构建 apphost、
 组装当前开发 SDK（已有 z42c / stdlib 不重建）；`--toolchain <sdk>` 则直接在指定 SDK 上重放，不准备开发 SDK。
 显式 skip、改动分流跳过 examples 或只列 stage 时，均不准备 SDK。
-GREEN 的口径是「这一次执行到的 stage 全部通过」：被 `--skip` / `--changed` 跳过的 stage 不在其中，
+GREEN 的口径是「这一次执行到的 stage 全部通过」：被 `--skip` / `test changed --gate` 跳过的 stage 不在其中，
 完整 stage 表的覆盖来自不带 skip 的 `xtask test`（冷验证、改门禁自身）与 CI 的定期全量。
 
 ## 6. stage 耗时归因（无条件输出）
@@ -121,15 +125,16 @@ verbosity ≥ 4 才输出，而 CI 跑的是默认 verbosity——于是 `xtask 
 
 ## 7. 按改动挑测试
 
-两条命令的改动检测与规划都走 `flow plan` 的同一份实现（`_flowCreate`）：默认比 `<base>` 到工作区（含未跟踪文件），
-`--merge-base` 从分叉点算，`--head <ref>` 只比两个提交。`test changed [BASE]` 据此生成窄命令；`test --changed <base>`
-消费同一配置中的 stage 元数据，保留必跑的构建波、golden 与静态检查。前者只执行带本地命令的节点，后者只执行 gate stage：
-`@z42` 聚合节点登记的消费者 stage 与 GREEN 之外的义务分属两边。目录归属、影响传播和执行前提的唯一配置是
+`test changed [base]` 与 `flow plan` 共用改动检测，默认比到工作区（含未跟踪文件）。
+`--merge-base` 从分叉点算，`--head <ref>` 只比两个提交。默认生成窄命令，加 `--gate` 时由 `_changedStages` 合并门禁和本地命令。
+完整 E2E 复用门禁的 goldens 和夹具并补跑 JIT。完整 Rust harness 覆盖单元与集成测试，门禁单独保留 Cargo 契约。
+额外命令接在门禁后，共用首败退出和执行记录。`--dry-run` 按当前模式预览。
+目录归属、影响传播和执行前提的唯一配置是
 `scripts/flows.toml`，完整用法见[按改动规划流程](flows.md)。
 
 重命名计算旧、新路径。workspace 成员通过实际清单发现，使用声明的工程名；被删除、排除或未知的归属回退全量。
-`test changed` 读取 Git 失败时返回 2；`test --changed` 保留全部 stage 并打印回退原因。按提交区间（`--head`）选出的
-范围只对应那个提交：`HEAD` 不是 `<head>` 或工作区不干净时两条命令都拒绝执行，与 `flow run` 是同一条前提。
+`test changed` 读取 Git 失败时返回 2；`test changed --gate` 保留全部 stage 并打印回退原因。按提交区间（`--head`）选出的
+范围只对应那个提交：`HEAD` 不是 `<head>` 或工作区不干净时两种模式都拒绝执行，与 `flow run` 是同一条前提。
 完整 `test` 未覆盖的 SDK 验证、完整 Rust harness 和整程序 benchmark 义务仍保留，不能被 GREEN 吞掉。
 本地命令以参数数组重入 CLI，首败短路。普通文档选择真实的文档校验，学习手册与示例保留会话重放。
 
@@ -139,7 +144,7 @@ CI 的宿主 job 经 `xtask ci test-host --plan artifacts/ci-plan.json` 消费 d
 
 **选测执行记录**
 
-`test changed` 和 `test --changed` 开始执行有效计划时会打印本次记录路径
+`test changed` 的两种模式开始执行有效计划时会打印本次记录路径
 `artifacts/reports/tests/changed/<id>.jsonl`。首行保存解析后的 base、HEAD、工作区摘要或干净提交区间标记、
 配置摘要、SDK 路径及可定位的 VM、driver、xtask 入口文件散列。命令记录参数数组，gate 记录本次执行的阶段和跳过设置。
 `--dry-run`、没有改动而直接返回、无法规划而回退的全量 gate 不生成选测执行记录。
@@ -199,7 +204,7 @@ pretty 模式不捕获、逐字节不变。
 
 ## 9. 边界与限制
 
-- 单 stage / `--no-build` / `test changed` 都不跑完整 stage 表；`--changed` 跳过的 stage 不计入 GREEN，
+- 单 stage / `--no-build` / `test changed` 都不跑完整 stage 表；`test changed --gate` 跳过的 stage 不计入 GREEN，
   完整覆盖靠不带 skip 的 `xtask test` 与 CI 定期全量。
 - `test changed` 使用显式目录与契约图，不代替编译器语义依赖分析；未知输入保守全量。
 - JIT 一致性不在本地默认路径内，由 CI 专腿覆盖（本地可 `test e2e --mode jit` 手动跑）。

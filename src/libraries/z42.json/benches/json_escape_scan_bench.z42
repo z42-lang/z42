@@ -69,3 +69,30 @@ void json_escape_scan_late_ascii() {
     chars[chars.Length - 1] = '\\';
     MeasureJsonEscapeScan("json_escape_scan_late_ascii", JsonValue.OfString(String.FromChars(chars)), false, 4);
 }
+
+[Benchmark]
+void json_escape_scan_sparse() {
+    char[] chars = new char[16384];
+    for (int i = 0; i < chars.Length; i++) {
+        chars[i] = i == 3 || i == 16380 ? '\n' : '中';
+    }
+    MeasureJsonEscapeScan("json_escape_scan_sparse", JsonValue.OfString(String.FromChars(chars)), false, 4);
+}
+
+[Benchmark]
+void json_escape_scan_controls() {
+    char[] chars = new char[1024];
+    for (int i = 0; i < chars.Length; i++) { chars[i] = (char)(i % 32); }
+    MeasureJsonEscapeScan("json_escape_scan_controls", JsonValue.OfString(String.FromChars(chars)), false, 4);
+}
+
+[Benchmark]
+void json_entries_256(Bencher b) {
+    var node = JsonValue.OfObject();
+    for (int i = 0; i < 256; i++) { node.Set(i.ToString(), JsonValue.OfLong(i)); }
+    b.iter(() => {
+        long sum = 0L;
+        foreach (var (key, value) in node.Entries()) { sum += value.AsLong(); }
+        GC.KeepAlive(sum);
+    });
+}

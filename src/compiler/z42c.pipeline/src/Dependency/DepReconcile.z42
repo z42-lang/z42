@@ -6,7 +6,7 @@ using Std.IO;
 using Z42.IR;
 using Z42.Package;
 
-public static class DepReconcile {
+internal static class DepReconcile {
     // 整包加载与候选类型补全共用本次扫描的惰性视图，不留存到进程缓存。
     internal static ZpkgInfo _open(DepScanResult scan, int idx) {
         ZpkgInfo z = scan.Opened[idx];
@@ -28,11 +28,11 @@ public static class DepReconcile {
             i = i + 1;
         }
         scan.Index.Seal();
-        ExportedModuleZ[] tsig = TsigReconcile.Rebuild(z, dir, scan.World, metadata.Types, mods);
+        ExportedModule[] tsig = TsigReconcile.Rebuild(z, dir, scan.World, metadata.Types, mods);
         i = 0;
         while (i < tsig.Length) {
             if (scan.ExportedCount == scan.Exported.Length) {
-                ExportedModuleZ[] g1 = new ExportedModuleZ[scan.Exported.Length * 2 + 1];
+                ExportedModule[] g1 = new ExportedModule[scan.Exported.Length * 2 + 1];
                 string[] g2 = new string[scan.Exported.Length * 2 + 1];
                 int k = 0;
                 while (k < scan.ExportedCount) { g1[k] = scan.Exported[k]; g2[k] = scan.ExportedPkg[k]; k = k + 1; }
@@ -53,7 +53,7 @@ public static class DepReconcile {
     internal static bool _typeInExported(DepScanResult scan, string ns, string shortName, string fq) {
         int e = 0;
         while (e < scan.ExportedCount) {
-            ExportedModuleZ em = scan.Exported[e];
+            ExportedModule em = scan.Exported[e];
             if (em.Namespace == ns) {
                 int c = 0;
                 while (c < em.ClassCount) { if (em.Classes[c].Name == shortName || em.Classes[c].Name == fq) { return true; } c = c + 1; }
@@ -63,13 +63,13 @@ public static class DepReconcile {
         return false;
     }
 
-    internal static void _appendExportedClass(DepScanResult scan, string ns, string pkgName, ExportedClassZ cls) {
-        ExportedClassZ[] one = new ExportedClassZ[1]; one[0] = cls;
-        ExportedModuleZ mod = new ExportedModuleZ(ns, one, 1,
-            new ExportedInterfaceZ[0], 0, new ExportedEnumZ[0], 0,
-            new ExportedFuncZ[0], 0, new ExportedDelegateZ[0], 0);
+    internal static void _appendExportedClass(DepScanResult scan, string ns, string pkgName, ExportedClass cls) {
+        ExportedClass[] one = new ExportedClass[1]; one[0] = cls;
+        ExportedModule mod = new ExportedModule(ns, one, 1,
+            new ExportedInterface[0], 0, new ExportedEnum[0], 0,
+            new ExportedFunc[0], 0, new ExportedDelegate[0], 0);
         if (scan.ExportedCount == scan.Exported.Length) {
-            ExportedModuleZ[] g1 = new ExportedModuleZ[scan.Exported.Length * 2 + 1];
+            ExportedModule[] g1 = new ExportedModule[scan.Exported.Length * 2 + 1];
             string[] g2 = new string[scan.Exported.Length * 2 + 1];
             int k = 0;
             while (k < scan.ExportedCount) { g1[k] = scan.Exported[k]; g2[k] = scan.ExportedPkg[k]; k = k + 1; }

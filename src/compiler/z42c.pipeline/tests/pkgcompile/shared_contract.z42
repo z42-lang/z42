@@ -1,0 +1,130 @@
+namespace Z42cPipelinePkgCompileTests;
+using Std.Harness;
+using Std.IO;
+using Std.Reflection;
+using Z42.Pipeline;
+using Z42.Package;
+
+string _implementation(string dir) {
+    CompileInputs input = _inputs("namespace Impl; using SharedModel;"
+        + " public class Leaf : Counter { public int Extra; public string Label;"
+        + " public Leaf() : base(10) { this.Extra = 5; this.Label = \"live\"; }"
+        + " public override int Next() { this.Number = this.Number + this.Extra; return this.Number; }"
+        + " public int LocalRead() { return this.Read(); }"
+        + " public string Name() { return this.Label; } }"
+        + " public class Broken : Counter { public Broken() : base(0) { } }", "lib");
+    input.Name = "demo.implementation";
+    input.LibsDirs = new string[] { dir, Environment.GetEnvironmentVariable("Z42_LIBS", "") };
+    input.LibsDirsN = 2;
+    input.DeclaredDeps = new string[] { "demo.hierarchy" };
+    input.DepCount = 1;
+    CompileArtifacts art = PackageCompile.Compile(input);
+    Assert.Equal(0, art.ErrorCount);
+    string path = Path.Join(dir, "demo.implementation.zpkg");
+    File.WriteAllBytes(path, ZpkgWriter.WritePacked(art.Z, false).ToBytes());
+    return path;
+}
+
+long _useImplementation(string path, Assembly contract, Assembly copy, object caller, MethodInfo step, MethodInfo read) {
+    var implementation = AssemblyLoadContext.CreateCollectible("A");
+    try {
+        Assembly library = implementation.Load(path, contract);
+        Type leaf = _initType(library, "Leaf");
+        bool failed = false;
+        try { Activator.CreateInstance(_initType(library, "Broken")); }
+        catch (DivideByZeroException ex) { failed = true; }
+        Assert.True(failed);
+        object value = Activator.CreateInstance(leaf);
+        Type counter = _initType(contract, "Counter");
+        Assert.True(leaf.BaseType == counter);
+        Assert.True(counter.IsAssignableFrom(leaf));
+        Assert.False(_initType(copy, "Counter").IsAssignableFrom(leaf));
+        object foreign = Activator.CreateInstance(_initType(copy, "Leaf"));
+        MethodInfo accept = _privateMethod(caller.GetType(), "Accept");
+        MethodInfo cast = _privateMethod(caller.GetType(), "Cast");
+        Assert.True((bool)accept.Invoke(caller, new object[] { value }));
+        Assert.False((bool)accept.Invoke(caller, new object[] { foreign }));
+        Assert.True(cast.Invoke(caller, new object[] { value }) == value);
+        Assert.True(cast.Invoke(caller, new object[] { foreign }) == null);
+        Assert.Equal(10, (int)_privateMethod(leaf, "LocalRead").Invoke(value, new object[0]));
+        Assert.Equal(10, (int)read.Invoke(caller, new object[] { value }));
+        Assert.Equal(15, (int)step.Invoke(caller, new object[] { value }));
+        Assert.Equal(20, (int)_privateMethod(counter, "Next").Invoke(value, new object[0]));
+        bool rejected = false;
+        try { _privateMethod(_initType(copy, "Counter"), "Next").Invoke(value, new object[0]); }
+        catch (InvalidOperationException ex) { rejected = true; }
+        Assert.True(rejected);
+        _privateMethod(counter, "Save").Invoke(value, new object[] { foreign });
+        implementation.ClearCaches();
+        GC.ForceCollect();
+        Assert.True(_privateMethod(counter, "Recall").Invoke(value, new object[0]) == foreign);
+        Assert.Equal("live", (string)_privateMethod(leaf, "Name").Invoke(value, new object[0]));
+        implementation.Unload();
+        GC.ForceCollect();
+        Assert.Equal(25, (int)step.Invoke(caller, new object[] { value }));
+        HostRoot.Saved = value;
+        return implementation.Id;
+    } finally { implementation.Unload(); }
+}
+
+[Test]
+void test_shared_contract() {
+    string dir = File.CreateTempDir("shared-contract");
+    var owner = AssemblyLoadContext.CreateCollectible("S");
+    var other = AssemblyLoadContext.CreateCollectible("S2");
+    var client = AssemblyLoadContext.CreateCollectible("B");
+    try {
+        string path = _hierarchyLibrary(dir);
+        string consumer = _hierarchyClient(dir, false);
+        string plugin = _implementation(dir);
+        Assembly shared = owner.LoadFromPath(path);
+        Assembly copy = other.LoadFromPath(path);
+        Assembly bound = client.Load(consumer, shared);
+        Type entry = bound.GetTypes()[0];
+        object caller = Activator.CreateInstance(entry);
+        MethodInfo step = _privateMethod(entry, "Step");
+        MethodInfo read = _privateMethod(entry, "Read");
+        for (int i = 0; i < 3; i++) {
+            if (i == 2) { client.ClearCaches(); }
+            long id = _useImplementation(plugin, shared, copy, caller, step, read);
+            GC.ForceCollect();
+            Assert.True(AssemblyLoadContext.GetUnloadPath(id)[0].Contains("HostRoot.Saved"));
+            HostRoot.Saved = null;
+            GC.ForceCollect();
+            Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(id));
+        }
+        GC.KeepAlive(caller);
+    } finally {
+        HostRoot.Saved = null;
+        owner.Unload();
+        other.Unload();
+        client.Unload();
+        Directory.Delete(dir, true);
+    }
+}
+
+// Manual timing entry. Keep package compilation, loading, and member lookup
+// outside the samples. Each invocation performs 512 calls in private code.
+void measure_shared_calls() {
+    string dir = File.CreateTempDir("shared-calls");
+    var owner = AssemblyLoadContext.CreateCollectible("contract");
+    var client = AssemblyLoadContext.CreateCollectible("client");
+    var plugin = AssemblyLoadContext.CreateCollectible("plugin");
+    try {
+        Assembly shared = owner.LoadFromPath(_hierarchyLibrary(dir));
+        Assembly bound = client.Load(_hierarchyClient(dir, false), shared);
+        Assembly library = plugin.Load(_implementation(dir), shared);
+        Type entry = bound.GetTypes()[0];
+        object caller = Activator.CreateInstance(entry);
+        MethodInfo batch = _privateMethod(entry, "Batch");
+        var args = new object[] { Activator.CreateInstance(_initType(library, "Leaf")) };
+        var b = Bencher.fixed(20, 120);
+        b.iter(() => { Assert.Equal(5120, (int)batch.Invoke(caller, args)); });
+        b.printSummary("shared_inherited_read_512");
+    } finally {
+        plugin.Unload();
+        client.Unload();
+        owner.Unload();
+        Directory.Delete(dir, true);
+    }
+}

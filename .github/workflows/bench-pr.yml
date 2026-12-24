@@ -84,10 +84,10 @@ jobs:
 
   # ── 轻量规划 + 判定自检（~20s）：纯 verdict 改动时下游两个重 job 均跳过 ──
   bench-scope:
-    name: bench-scope(linux-x64)
+    name: bench-scope(linux-arm64)
     if: github.event_name == 'pull_request'
     timeout-minutes: 15
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     outputs:
       base_sha: ${{ steps.scope.outputs.base_sha }}
       bench_toolchain: ${{ steps.scope.outputs.bench_toolchain }}
@@ -106,7 +106,6 @@ jobs:
       - name: Bootstrap planner (seed SDK only)
         uses: ./.github/actions/ci-bootstrap
         with:
-          rid: linux-x64
           gh-token: ${{ secrets.GITHUB_TOKEN }}
           xtask-only: "true"
 

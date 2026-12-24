@@ -1,0 +1,41 @@
+namespace Demo;
+using Std.Buffers;
+void Main() {
+    string s = "  前😀后  ";
+    char[] a = s.ToCharArray();
+    for (int i = 0; i <= s.Length; i++) {
+        for (int j = i; j <= s.Length; j++) {
+            var x = s.AsSpan(i, j - i);
+            var y = a.AsSpan(i, j - i);
+            Assert.True(x == y);
+            Assert.True(x == s[i..j]);
+            Assert.True(y == String.FromChars(a[i..j]));
+            Assert.True(x.Trim() == y.Trim());
+            Assert.True(x.TrimStart() == y.TrimStart());
+            Assert.True(x.TrimEnd() == y.TrimEnd());
+            Assert.Equal(x.LastIndexOf("😀"), y.LastIndexOf("😀"));
+            Assert.Equal(x.IndexOf('前'), y.IndexOf('前'));
+            Assert.Equal(x.Length, y.Length);
+            Assert.True(s.AsReadOnlySpan()[i..j] == a.AsReadOnlySpan()[i..j]);
+            int seen = 0;
+            foreach (var c in x) { Assert.Equal(y[seen], c); seen++; }
+            Assert.Equal(j - i, seen);
+            if (j > i) { Assert.Equal(x[^1], y[^1]); }
+        }
+    }
+    bool failed = false;
+    try { a[^0] = 'x'; } catch (IndexOutOfRangeException ex) { failed = true; }
+    Assert.True(failed);
+    int[] vals = [1, 2, 3];
+    var span = vals.AsSpan();
+    int k = 0;
+    span[k++] += 1;
+    Assert.Equal(1, k);
+    Assert.Equal(2, vals[0]);
+    int old = vals[^1]++;
+    Assert.Equal(3, old);
+    Assert.Equal(4, vals[2]);
+    var ns = " 879 ".ToCharArray().AsSpan();
+    Assert.True(int.TryParse(ns, ref var number));
+    Assert.Equal(879, number);
+}

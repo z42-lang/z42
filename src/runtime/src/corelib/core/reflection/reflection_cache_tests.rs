@@ -400,3 +400,82 @@ fn private_interface_projection_preserves_the_supplied_argument_identity() {
     assert!(type_is_assignable_from(&ctx, &target, &source));
     assert!(!type_is_assignable_from(&ctx, &wrong, &source));
 }
+
+#[test]
+fn empty_generic_instance_preserves_nested_private_identities_until_last_root_drops() {
+    use crate::corelib::core::{assemblyloadcontext as alc, object::obj_get_type};
+    let ctx = VmContext::with_module(Module::new(crate::zpkg::image::ModuleData {
+        name: "host".into(), string_pool: vec![], classes: vec![], func_index: Default::default(),
+    }, vec![], Default::default()));
+    ctx.loader().install_lazy_loader(None, 0);
+    publish(&ctx, &fields(bare_td("Std.Type"), &[
+        "Name", "__fullName", "IsArray", "__elementType", "__typeArgs", "__asmId",
+    ]));
+    let mut pair = declaration("Host.Pair");
+    Arc::make_mut(&mut pair).cold_mut().type_params = vec!["T".into(), "U".into()].into_boxed_slice();
+    publish(&ctx, &pair);
+    let def = make_type_object(&ctx, pair.clone());
+    let plugin = || {
+        let td = declaration("Plugin.Item");
+        let aid = private_assembly(&ctx, &[&td]);
+        let module = Arc::downgrade(&ctx.loader().assembly_module(aid).unwrap());
+        let ty = make_type_object(&ctx, td);
+        alc::set_type_asm_id(&ty, aid);
+        (ty, ctx.loader().assembly_context(aid).unwrap(), module)
+    };
+    let (a, first, first_module) = plugin();
+    let (b, second, second_module) = plugin();
+    let (_, other, other_module) = plugin();
+    let close = |a, b| type_make_generic(&ctx, &def, &ctx.heap().alloc_array(vec![a, b])).unwrap();
+    let nested = close(a, make_array_type(&ctx, "Plugin.Item", b));
+    let closed = close(nested, a);
+    let swapped = close(close(b, make_array_type(&ctx, "Plugin.Item", a)), b);
+    assert!(!type_is_assignable_from(&ctx, &closed, &swapped));
+    assert!(matches!(alc::typed::type_is_collectible(&ctx, &closed), Ok(Value::Bool(true))));
+    assert!(matches!(alc::typed::type_is_collectible(&ctx, &def), Ok(Value::Bool(false))));
+    let expected = reflected_type_key(&closed).unwrap();
+    let nested_key = reflected_type_key(&nested);
+    assert!(!ctx.heap().has_private_instances());
+    let instance = invoke::activator_create(&ctx, &closed).unwrap();
+    assert!(ctx.heap().has_private_instances());
+    let mut roots = ctx.heap().pinned_roots();
+    roots.pin(instance);
+    for cid in [first, second, other] { ctx.loader().unload_context(cid); }
+    for cid in [first, second] {
+        let path = crate::diagnostics::unload_path(&ctx, cid, 100);
+        assert_eq!(path.last().map(String::as_str), Some("GenericArgument"));
+    }
+    assert!(crate::diagnostics::unload_path(&ctx, other, 100).is_empty());
+    ctx.heap().collect_full();
+    assert!(other_module.upgrade().is_none());
+    assert!(first_module.upgrade().is_some() && second_module.upgrade().is_some());
+    let actual = obj_get_type(&ctx, &instance).unwrap();
+    assert_eq!(reflected_type_key(&actual), Some(expected));
+    let arg = generics::class_type_arg(&ctx, &instance, 0, &"Host.Pair".into());
+    assert_eq!(reflected_type_key(&arg), nested_key);
+    // A shared method constructs Pair<U, T> and returns it after the original receiver dies.
+    let site = crate::object::TypeArgs::intern(&["$cta:1@Host.Pair".into(), "$cta:0@Host.Pair".into()]);
+    let env = crate::exec::type_param_env::TypeParamEnv::new(&[], Some(&instance));
+    let spelling = type_value_name(&actual).unwrap();
+    assert_eq!(env.exact_generic_match(&ctx, &instance, &spelling, None), Some(false));
+    let target = "Host.Pair<$cta:0@Host.Pair,$cta:1@Host.Pair>";
+    assert_eq!(env.exact_generic_match(&ctx, &instance, target, Some(&spelling)), Some(true));
+    // The same spelling without a private identity can use the ordinary ISA cache
+    // for a literal target, but must not match a private receiver's bound target.
+    let args = crate::object::TypeArgs::intern(&crate::object::type_args_from_name(&spelling));
+    let plain = ctx.heap().alloc_script_object(crate::object::OwnedObject::new_instance(pair.clone(), args));
+    assert_eq!(env.exact_generic_match(&ctx, &plain, &spelling, None), None);
+    assert_eq!(env.exact_generic_match(&ctx, &plain, target, Some(&spelling)), Some(false));
+    let identity = env.instance_identity(&ctx, site, &pair).unwrap();
+    let child = crate::object::OwnedObject::new_instance(pair, env.instantiate(&ctx, site));
+    let child = ctx.heap().alloc_private_instance(child, identity);
+    let child_root = ctx.heap().pin_root(child);
+    drop(roots);
+    ctx.heap().collect_full();
+    assert!(first_module.upgrade().is_some() && second_module.upgrade().is_some());
+    let arg = generics::class_type_arg(&ctx, &child, 1, &"Host.Pair".into());
+    assert_eq!(reflected_type_key(&arg), nested_key);
+    ctx.heap().unpin_root(child_root);
+    ctx.heap().collect_full();
+    assert!(first_module.upgrade().is_none() && second_module.upgrade().is_none());
+}

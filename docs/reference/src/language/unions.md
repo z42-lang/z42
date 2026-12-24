@@ -245,6 +245,8 @@ class Buffer<V, K> : IBoxedStorage<V> {
 }
 ```
 
+符合存储契约的闭合容器可以作为 `private` 或 `internal` 字段（含静态字段），例如 `private List<Entry> _items = new List<Entry>();`。字段保存容器引用，元素由容器装箱存储。此规则不扩展到公开签名或属性。
+
 容器类型须闭合，含联合的每个型参都须单独声明契约。可嵌套使用，例如 `List<Buffer<Entry, int>>`。标记只声明存储能力，编译器不验证方法体是否遵守契约。实现者应通过泛型值槽读写元素，不能假设元素的内联布局或地址。需要按值查找时应使用 `Equals` 和 `GetHashCode`。向调用者返回数组快照时使用 `Array.Snapshot`，直接返回泛型方法体中新建的 `T[]` 可能与调用者要求的内联数组布局不匹配。
 
 ## 委托

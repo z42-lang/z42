@@ -244,9 +244,21 @@ unsafe fn obj_new_alloc<'a>(
     let mta_slice = unsafe { opaque_mta((*frame).method_type_args) };
     let recv_ref = unsafe { native_regs(frame) }.first();
     let env = TypeParamEnv::new(mta_slice, recv_ref);
+    let identity = env.instance_identity(ctx, site_args, type_desc);
     let site_args = env.instantiate(ctx, site_args);
     let inst_args = instance_type_args(site_args, type_desc);
-    let obj_val = if stack_alloc && crate::exec::stack_alloc::stack_alloc_enabled(ctx) {
+    // Scoped arguments need a GC-visible owner even when the site allows stack allocation.
+    let obj_val = if let Some(identity) = identity {
+        let object = crate::object::OwnedObject::new_instance(resolved_class.into_arc(), inst_args);
+        let value = ctx.heap().alloc_private_instance(object, identity);
+        if matches!(value, Value::Null) {
+            ctx.exec().set_exception(crate::exec::exception::make_oom_exception(
+                ctx, module, format!("cannot allocate `{cls}`: heap limit exceeded"),
+            ));
+            return Err(1);
+        }
+        value
+    } else if stack_alloc && crate::exec::stack_alloc::stack_alloc_enabled(ctx) {
         let fid = unsafe { lazy_frame_id(ctx, &mut (*frame).frame_id) };
         ctx.exec().alloc_stack_instance(fid, resolved_class.into_arc(), inst_args)
     } else {
@@ -408,10 +420,27 @@ unsafe extern "C" fn obj_new_ctorless_fast(
     0
 }
 
+#[cold]
+#[allow(clippy::too_many_arguments)]
+unsafe fn shared_obj_new(
+    ctx: &VmContext, caller: &Module, frame: *mut NativeFrame, dst: u32,
+    class: &str, ctor: &str, known: bool, indices: &[u32],
+) -> u8 {
+    // Copy before reentry. The destination may alias an argument register.
+    let regs = unsafe { native_regs(frame) };
+    let Some(args) = indices.iter().map(|&i| regs.get(i as usize).copied()).collect::<Option<Vec<_>>>()
+        else { return 4 };
+    match crate::exec::ops::shared_call::construct(ctx, caller, class, ctor, known, &args) {
+        Ok(ExecOutcome::Returned(Some(obj))) => unsafe { obj_new_store(ctx, frame, dst, obj) },
+        other => ctor_outcome_rc(ctx, caller, other),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 unsafe extern "C" fn obj_new_interp(
     frame: *mut NativeFrame,
     thread: ThreadHandle,
+    module: ModuleHandle,
     dst: u32,
     cls_ptr: *const u8,
     cls_len: usize,
@@ -428,12 +457,17 @@ unsafe extern "C" fn obj_new_interp(
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
         return 4;
     };
-    let Some(module) = active_module(ctx) else {
+    let Some(module) = (unsafe { module_ref(module) }).or_else(|| active_module(ctx)) else {
         let _ = record_internal_error(ctx, anyhow::anyhow!("ObjNew: missing active module"));
         return 4;
     };
     let cls = unsafe { baked_str(cls_ptr, cls_len) };
     let ctor_str = unsafe { baked_str(ctor_ptr, ctor_len) };
+    if module.private.is_some() {
+        if args_ptr.is_null() && argc != 0 { return 4; }
+        let indices = if argc == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(args_ptr, argc) } };
+        return unsafe { shared_obj_new(ctx, module, frame, dst, cls, ctor_str, ctor_known & 1 != 0, indices) };
+    }
     let mut lazy_holder = None;
     let (obj_val, ctor) = match unsafe {
         obj_new_alloc(
@@ -632,7 +666,9 @@ unsafe extern "C" fn type_op(
             let key = unsafe { site_ptr.cast::<TypeKeyCell>().as_ref() }.unwrap_or(&fallback_key);
             let dynamic = cast::bind_target(ctx, class_name, key, mta_slice, || recv_ref);
             let v = abi_to_val(val);
-            let ok = cast::is_instance(ctx, m, &v, class_name, key, dynamic.as_deref());
+            let ok = TypeParamEnv::new(mta_slice, recv_ref)
+                .exact_generic_match(ctx, &v, class_name, dynamic.as_deref())
+                .unwrap_or_else(|| cast::is_instance(ctx, m, &v, class_name, key, dynamic.as_deref()));
             *out_val = AbiValue::from_bool(ok);
             ComponentStatus::OK
         }
@@ -645,6 +681,12 @@ unsafe extern "C" fn type_op(
             let key = unsafe { site_ptr.cast::<TypeKeyCell>().as_ref() }.unwrap_or(&fallback_key);
             let dynamic = cast::bind_target(ctx, class_name, key, mta_slice, || recv_ref);
             let v = abi_to_val(val);
+            if let Some(matches) = TypeParamEnv::new(mta_slice, recv_ref)
+                .exact_generic_match(ctx, &v, class_name, dynamic.as_deref())
+            {
+                *out_val = val_to_abi(if matches { v } else { Value::Null });
+                return ComponentStatus::OK;
+            }
             match cast::as_cast(ctx, m, v, class_name, key, dynamic.as_deref(), || unsafe {
                 lazy_frame_id(ctx, frame_id_ptr)
             }) {

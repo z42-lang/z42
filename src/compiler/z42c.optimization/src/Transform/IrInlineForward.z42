@@ -1,0 +1,92 @@
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+internal static class IrInlineForward {
+    // Compose argument maps instead of cloning intermediate calls. Charge
+    // one instruction plus the argument count per link. Only commit a
+    // complete path to a known leaf; cycles exhaust the bounded budget.
+    public static CallInstr Chain(IrFunction caller, CallInstr site, InlineState st, InlineCallees callees) {
+        int cost = 0;
+        CallInstr call = site;
+        for (int depth = 0; depth < 4; depth++) {
+            IrFunction wrapper = callees.Find(call.Func);
+            if (wrapper == null || wrapper.Name == caller.Name || wrapper.ExcCount != 0
+                || wrapper.ParamsFrom != 255 || wrapper.ParamCount != call.ArgCount
+                || IrMethodImpl.Has(wrapper, IrMethodImpl.NoInlining)
+                || IrMethodImpl.Has(wrapper, IrMethodImpl.NoOptimization)) { return null; }
+            CallInstr inner = InlineCallees.ForwardedCall(wrapper);
+            if (inner == null || wrapper.Blocks[0].InstrCount != 1) { return null; }
+            cost += 1 + inner.ArgCount;
+            if (cost > IrInline.INLINE_MAX_SIZE || cost + st.Budget > IrInline.INLINE_CALLER_BUDGET) { return null; }
+            if (!IrInlineForward._validLink(caller, call, wrapper, inner, callees)) { return null; }
+            TypedReg[] args = new TypedReg[inner.ArgCount];
+            for (int i = 0; i < inner.ArgCount; i++) { args[i] = call.Args[inner.Args[i].Id]; }
+            var next = new CallInstr(site.Dst, inner.Func, args, inner.ArgCount);
+            next.LineRef = site.LineRef;
+            if (depth > 0 && IrInlineForward.ToLeaf(caller, call, wrapper, inner, callees)) {
+                st.Budget += cost;
+                return next;
+            }
+            call = next;
+        }
+        return null;
+    }
+
+    // Forward each integer parameter at least once. _rr substitutes already evaluated
+    // argument registers, so a permutation cannot reorder caller side effects.
+    private static bool _validLink(IrFunction caller, CallInstr call, IrFunction wrapper,
+                                        CallInstr inner, InlineCallees callees) {
+        IrBlock b = wrapper.Blocks[0];
+        if (!b.HasTerm || !(b.Term is RetTerm) || call.MethodTypeArgCount != 0 || inner.MethodTypeArgCount != 0
+            || wrapper.IsStatic || wrapper.TypeParamCount != 0 || wrapper.MethodFlags != 0 || IrAsync.MaySuspend(wrapper)
+            || inner.ArgCount < wrapper.ParamCount || inner.Func == caller.Name || inner.Func == wrapper.Name
+            || (wrapper.RetType != "int" && wrapper.RetType != "long")) { return false; }
+        RetTerm ret = b.Term as RetTerm;
+        if (!ret.HasReg || ret.Reg.Id != inner.Dst.Id || inner.Dst.Id < wrapper.ParamCount
+            || inner.Dst.Type != call.Dst.Type) { return false; }
+        IrFunction leaf = callees.Find(inner.Func);
+        if (leaf == null || leaf.IsStatic || leaf.BlockCount != 1 || leaf.ExcCount != 0 || leaf.TypeParamCount != 0
+            || leaf.ParamsFrom != 255 || (leaf.MethodFlags & 8) != 0 || IrAsync.MaySuspend(leaf)
+            || leaf.RetType != wrapper.RetType || leaf.ParamCount != inner.ArgCount
+            || leaf.ParamTypeCount != inner.ArgCount || wrapper.ParamTypeCount != wrapper.ParamCount) { return false; }
+        if (!IrInlineForward._forwardedArgs(call, wrapper, inner, leaf)) { return false; }
+        return true;
+    }
+
+    public static bool ToLeaf(IrFunction caller, CallInstr call, IrFunction wrapper,
+                              CallInstr inner, InlineCallees callees) {
+        if (!IrInlineForward._validLink(caller, call, wrapper, inner, callees)) { return false; }
+        IrFunction leaf = callees.Find(inner.Func);
+        IrBlock body = leaf.Blocks[0];
+        if (!body.HasTerm || !(body.Term is RetTerm)) { return false; }
+        for (int i = 0; i < body.InstrCount; i++) {
+            if (!IrInline.IsInlinable(body.Instrs[i], callees)) { return false; }
+        }
+        return true;
+    }
+
+    private static bool _forwardedArgs(CallInstr call, IrFunction wrapper, CallInstr inner, IrFunction leaf) {
+        IrBlock block = wrapper.Blocks[0];
+        TypedReg literal = block.InstrCount == 2 ? block.Instrs[0].DefReg() : null;
+        if (literal != null && (literal.Id < wrapper.ParamCount || literal.Id == inner.Dst.Id)) { return false; }
+        bool usedLiteral = false;
+        bool[] seen = new bool[wrapper.ParamCount];
+        for (int i = 0; i < inner.ArgCount; i++) {
+            TypedReg arg = inner.Args[i];
+            string t = leaf.ParamTypes[i];
+            if (t != "int" && t != "long") { return false; }
+            if (literal != null && arg.Id == literal.Id) {
+                if (arg.Type != literal.Type || arg.Type != (t == "int" ? IrType.I32 : IrType.I64)) { return false; }
+                usedLiteral = true;
+            } else {
+                int source = arg.Id;
+                if (source < 0 || source >= wrapper.ParamCount || wrapper.ParamTypes[source] != t
+                    || arg.Type != call.Args[source].Type) { return false; }
+                seen[source] = true;
+            }
+        }
+        for (int i = 0; i < seen.Length; i++) { if (!seen[i]) { return false; } }
+        return literal == null || usedLiteral;
+    }
+}

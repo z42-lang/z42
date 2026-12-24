@@ -9,16 +9,16 @@ z42 标准库的 `.z42` 源码 workspace（清单 `z42.workspace.toml`）。每�
 | 目录 | 职责与核心内容 |
 |---|---|
 | [`z42.core/`](z42.core/README.md) | 核心类型 + 隐式 prelude（Object / String / primitive / 集合三件套 / 核心并发原语 `Std.Threading` / 异常 / 委托 / 反射 / 时间 / GC / `Assert` 及 io·net·threading native 语义层） |
-| [`z42.collections/`](z42.collections/README.md) | 次级集合、并发容器与对象池：`Queue` / `Stack` / `LinkedList` / `SortedSet` / `PriorityQueue` / `ArrayPool` / `Std.Collections.Concurrent` |
-| [`z42.io/`](z42.io/README.md) | IO 应用层：`Stream` 家族 / `Pipe` / `TextReader`·`TextWriter` / `Process` / `Signals` / `Ansi` / `Std.IO.Binary` |
-| [`z42.text/`](z42.text/README.md) | `StringBuilder` / `Levenshtein` / `Strings` |
+| [`z42.collections/`](z42.collections/README.md) | 惰性序列 `Sequence<T>`、次级集合、并发容器与对象池，含 `Queue` / `Stack` / `LinkedList` / `SortedSet` / `PriorityQueue` / `ArrayPool` / `Std.Collections.Concurrent` |
+| [`z42.io/`](z42.io/README.md) | IO 应用层：`Stream` 家族 / `Pipe` / `TextReader`·`TextWriter` / `Std.IO.Csv` / `Process` / `Signals` / `Ansi` / `Std.IO.Binary` |
+| [`z42.text/`](z42.text/README.md) | `StringBuilder` / `Levenshtein` / `Strings` / `Unicode` 分类、大小写映射与折叠、规范化和字素簇遍历 |
 | [`z42.encoding/`](z42.encoding/README.md) | `Hex` / `Base64` / `Base64Url` / `Base32*` / `Utf8` / `Utf16` / `Utf32` |
 | [`z42.harness/`](z42.harness/README.md) | 测试与基准运行时：`TestIO` / `Bencher` / `TestRunner` / `Runner` / `TestReport` |
 | [`z42.toml/`](z42.toml/README.md) · [`z42.json/`](z42.json/README.md) · [`z42.yaml/`](z42.yaml/README.md) | TOML / JSON（含对象 serde）/ YAML 子集 reader·writer |
 | [`z42.uri/`](z42.uri/README.md) · [`z42.regex/`](z42.regex/README.md) | URI 解析与编解码 / 回溯式正则 |
 | [`z42.cli/`](z42.cli/README.md) · [`z42.random/`](z42.random/README.md) · [`z42.numerics/`](z42.numerics/README.md) | 声明式 CLI 与 argv 解析 / PCG PRNG / `BigInt`·`Complex`·`Decimal` |
 | [`z42.crypto/`](z42.crypto/README.md) · [`z42.compression/`](z42.compression/README.md) | 密码学算法与 `SecureRandom` / 压缩（Gzip·Zlib·Zstd·Brotli·LZ4）与 Tar·Zip 归档 |
-| [`z42.net/`](z42.net/README.md) · [`z42.threading/`](z42.threading/README.md) · [`z42.diagnostics/`](z42.diagnostics/README.md) | TCP·UDP·DNS·TLS·HTTP·WebSocket / 定时器与高阶并发工具（`Timer`·`PeriodicTimer`·`StateMachine`·`Once`·`CountdownEvent`·`Barrier`·`Parallel`） / 日志与堆诊断 |
+| [`z42.net/`](z42.net/README.md) · [`z42.threading/`](z42.threading/README.md) · [`z42.diagnostics/`](z42.diagnostics/README.md) | TCP·UDP·DNS·TLS·HTTP·multipart 流式收发·SSE·WebSocket / 定时器与高阶并发工具（`Timer`·`PeriodicTimer`·`StateMachine`·`Once`·`CountdownEvent`·`Barrier`·`Parallel`） / 结构化日志、请求上下文与堆诊断 |
 
 ## 基础用法
 

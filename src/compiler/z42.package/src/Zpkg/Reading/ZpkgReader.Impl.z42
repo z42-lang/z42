@@ -1,0 +1,58 @@
+namespace Z42.Package;
+
+using Z42.IR;
+
+public static partial class ZpkgReader {
+    // The module and function ordinals are shared with MODS or FILE and SIGS.
+    internal static void ReadImplInto(ZpkgInfo z, ExportedModule[] exports, ZpkgModuleSigs[] sigs) {
+        ZpkgSection section = z.Section("IMPL");
+        if (section == null) { return; }
+        var c = new ZpkgCursor(z.Data, section.Offset);
+        int count = c.U32();
+        int previous = 0 - 1;
+        int i = 0;
+        while (i < count) {
+            int mi = c.Varint();
+            int n = c.Varint();
+            if (mi <= previous || mi >= exports.Length || n <= 0) { throw new Exception("zpkg: invalid IMPL group"); }
+            var impls = new ExportedImpl[n];
+            int j = 0;
+            while (j < n) {
+                impls[j] = ZpkgReader._readImpl(c, z.Pool, sigs[mi]);
+                j = j + 1;
+            }
+            exports[mi].Impls = impls;
+            exports[mi].ImplCount = n;
+            previous = mi;
+            i = i + 1;
+        }
+    }
+
+    private static ExportedImpl _readImpl(ZpkgCursor c, string[] pool, ZpkgModuleSigs sigs) {
+        string target = pool[c.U32()];
+        string trait = pool[c.U32()];
+        string[] args = new string[c.Varint()];
+        int a = 0;
+        while (a < args.Length) { args[a] = pool[c.U32()]; a = a + 1; }
+        var methods = new ExportedMethod[c.Varint()];
+        int m = 0;
+        while (m < methods.Length) {
+            string name = pool[c.Varint()];
+            IrFunction f = ZpkgReader._readImplSignature(c, pool, sigs);
+            methods[m] = TsigReconcile._methodFromSig(f, name);
+            m = m + 1;
+        }
+        return new ExportedImpl(target, trait, args, args.Length, methods, methods.Length);
+    }
+
+    private static IrFunction _readImplSignature(ZpkgCursor c, string[] pool, ZpkgModuleSigs sigs) {
+        int refIndex = c.Varint();
+        if (refIndex > 0 && refIndex <= sigs.FuncCount) { return sigs.Functions[refIndex - 1]; }
+        if (refIndex != 0) { throw new Exception("zpkg: invalid impl method ordinal"); }
+        int length = c.Varint();
+        int end = c.Pos + length;
+        IrFunction f = SigsCodec.ToFunction(SigsCodec.ReadEntry(c, pool), new IrBlock[0], 0, 0);
+        if (c.Pos != end) { throw new Exception("zpkg: invalid inline impl signature length"); }
+        return f;
+    }
+}

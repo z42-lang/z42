@@ -2,12 +2,12 @@ namespace Std.Net.Http;
 
 using Std.IO;
 
-/// 请求头或请求体超出 `HttpServer` 配置上限时抛出的内部协议异常（携带 HTTP 状态码 431 / 413）。
-internal class _HttpLimitException : HttpProtocolException {
+/// 服务端请求解析错误，带可返回给客户端的状态码和原因。
+internal class _HttpRequestException : HttpProtocolException {
     internal int StatusCode;
     internal string ReasonPhrase;
 
-    internal _HttpLimitException(int statusCode, string reasonPhrase, string message)
+    internal _HttpRequestException(int statusCode, string reasonPhrase, string message)
         : base(message) {
         this.StatusCode = statusCode;
         this.ReasonPhrase = reasonPhrase;
@@ -15,6 +15,7 @@ internal class _HttpLimitException : HttpProtocolException {
 }
 
 /// 服务端 HTTP/1.1 请求解析器（内部）。
+/// @hidden
 public static class _HttpRequestParser {
     /// 异步从流解析完整请求（默认上限：请求头 64 KB、请求体 64 MB、缓冲 body）。
     public static HttpRequest ReadRequest(Stream stream) {
@@ -84,7 +85,7 @@ public static class _HttpRequestParser {
         while (true) {
             int rem = maxHeaderBytes > 0 ? maxHeaderBytes - totalBytes : 0;
             if (maxHeaderBytes > 0 && rem <= 0) {
-                throw new _HttpLimitException(431, "Request Header Fields Too Large", "request headers exceed limit");
+                throw new _HttpRequestException(431, "Request Header Fields Too Large", "request headers exceed limit");
             }
             string? line = lr.ReadLineBounded(maxHeaderBytes);
             if (line == null) {
@@ -93,7 +94,7 @@ public static class _HttpRequestParser {
             if (line.Length == 0) break;
             totalBytes = totalBytes + line.ByteLength + 2;
             if (maxHeaderBytes > 0 && totalBytes > maxHeaderBytes) {
-                throw new _HttpLimitException(431, "Request Header Fields Too Large", "request headers exceed limit");
+                throw new _HttpRequestException(431, "Request Header Fields Too Large", "request headers exceed limit");
             }
             int colon = _HttpRequestParser._indexOfChar(line, ':', 0);
             if (colon < 0) {
@@ -134,7 +135,7 @@ public static class _HttpRequestParser {
             throw new HttpProtocolException("negative Content-Length: '" + cl + "'");
         }
         if (maxBodyBytes > 0 && len > maxBodyBytes) {
-            throw new _HttpLimitException(413, "Payload Too Large", "Content-Length exceeds server limit");
+            throw new _HttpRequestException(413, "Payload Too Large", "Content-Length exceeds server limit");
         }
         if (streamBody) {
             req.BodyStream = _HttpServerBodyStream.OfLength(stream, lr, len);
@@ -182,7 +183,7 @@ public static class _HttpRequestParser {
                 break;
             }
             if (maxBodyBytes > 0 && size > maxBodyBytes - used) {
-                throw new _HttpLimitException(413, "Payload Too Large", "chunked body exceeds server limit");
+                throw new _HttpRequestException(413, "Payload Too Large", "chunked body exceeds server limit");
             }
             while (used + size > body.Length) {
                 int newCap = body.Length * 2;
@@ -298,7 +299,7 @@ internal class _HttpServerBodyStream : Stream {
         if (!this._chunked) {
             int want = (long)count > this._remaining ? (int)this._remaining : count;
             int got = this._readRaw(buffer, offset, want);
-            if (got <= 0) { throw new HttpProtocolException("unexpected EOF in request body"); }
+            if (got <= 0) { throw new _HttpRequestException(400, "Bad Request", "unexpected EOF in request body"); }
             this._remaining = this._remaining - (long)got;
             if (this._remaining == 0L) { this._atEof = true; }
             return got;
@@ -311,13 +312,13 @@ internal class _HttpServerBodyStream : Stream {
             if (this._remaining > 0L) {
                 int want = (long)count > this._remaining ? (int)this._remaining : count;
                 int got = this._readRaw(buffer, offset, want);
-                if (got <= 0) { throw new HttpProtocolException("unexpected EOF in chunked request body"); }
+                if (got <= 0) { throw new _HttpRequestException(400, "Bad Request", "unexpected EOF in chunked request body"); }
                 this._remaining = this._remaining - (long)got;
                 if (this._remaining == 0L) { this._lr.ReadLine(); }
                 return got;
             }
             string? sizeLine = this._lr.ReadLine();
-            if (sizeLine == null) { throw new HttpProtocolException("EOF in chunked request body"); }
+            if (sizeLine == null) { throw new _HttpRequestException(400, "Bad Request", "EOF in chunked request body"); }
             int semi = -1;
             int i = 0;
             while (i < sizeLine.Length) {
@@ -326,7 +327,7 @@ internal class _HttpServerBodyStream : Stream {
             }
             string sizeStr = semi < 0 ? sizeLine : sizeLine.Substring(0, semi);
             int size = _HttpRequestParser.ParseHex(sizeStr);
-            if (size < 0) { throw new HttpProtocolException("invalid chunk size"); }
+            if (size < 0) { throw new _HttpRequestException(400, "Bad Request", "invalid chunk size"); }
             if (size == 0) {
                 while (true) {
                     string? t = this._lr.ReadLine();
@@ -337,7 +338,7 @@ internal class _HttpServerBodyStream : Stream {
             }
             this._totalRead = this._totalRead + (long)size;
             if (this._maxBodyBytes > 0 && this._totalRead > (long)this._maxBodyBytes) {
-                throw new _HttpLimitException(413, "Payload Too Large", "chunked body exceeds server limit");
+                throw new _HttpRequestException(413, "Payload Too Large", "chunked body exceeds server limit");
             }
             this._remaining = (long)size;
         }
@@ -346,9 +347,9 @@ internal class _HttpServerBodyStream : Stream {
 
     private int _readRaw(byte[] buffer, int offset, int want) {
         int filled = this._lr.DrainBuffered(buffer, offset, want);
-        if (filled >= want) return filled;
-        int more = this._stream.Read(buffer, offset + filled, want - filled);
-        return filled + more;
+        // 上传方可能正在等待服务端处理这批数据，不能为填满缓冲区而等待下一批。
+        if (filled > 0) return filled;
+        return this._stream.Read(buffer, offset, want);
     }
 }
 
@@ -386,6 +387,7 @@ internal class _PrefixedReadStream : Stream {
 }
 
 /// 内部 CRLF/LF 容忍行读取器；可在同一条 HTTP/1.1 keep-alive 连接上跨多个请求复用。
+/// @hidden
 public class _ReqLineReader {
     private Stream _stream;
     private byte[] _buf;
@@ -429,7 +431,7 @@ public class _ReqLineReader {
         return this.ReadLineBounded(0);
     }
 
-    /// 异步读一行，单行超过 `maxLineBytes`（`> 0` 时）立即抛 431 `_HttpLimitException`。
+    /// 异步读一行，单行超过 `maxLineBytes`（`> 0` 时）立即抛 431 `_HttpRequestException`。
     internal string? ReadLineBounded(int maxLineBytes) {
         this._lineLen = 0;
         bool any = false;
@@ -456,7 +458,7 @@ public class _ReqLineReader {
                 return this._finish();
             }
             if (maxLineBytes > 0 && this._lineLen >= maxLineBytes) {
-                throw new _HttpLimitException(431, "Request Header Fields Too Large", "header line too long");
+                throw new _HttpRequestException(431, "Request Header Fields Too Large", "header line too long");
             }
             if (this._lineLen == this._line.Length) {
                 char[] grown = new char[this._line.Length * 2];

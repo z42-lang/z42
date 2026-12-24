@@ -196,3 +196,16 @@ void test_negative_number_unaffected() {
     Assert.Equal(0L - 7L, TomlValue.Parse("n = -7\n").Get("n").AsLong());
     Assert.EqualApprox(0.0 - 1.5, TomlValue.Parse("f = -1.5\n").Get("f").AsDouble(), 1e-9);
 }
+
+[Test]
+void test_unicode_string_error_column_after_escape() {
+    bool caught = false;
+    try {
+        TomlValue.Parse("ok = 1\nx = \"汉😀\\t尾\n");
+    } catch (TomlException e) {
+        Assert.Equal(2, e.Line);
+        Assert.Equal(11, e.Column);
+        caught = true;
+    }
+    Assert.True(caught);
+}

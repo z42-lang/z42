@@ -8,6 +8,7 @@ JSON RFC 8259 reader / writer + **对象 ↔ JSON serde**（`JsonSerializer`）�
 |------|-----------|
 | DOM Parse / Stringify | `JsonValue.z42` 的 `Parse` / `Stringify` / `StringifyPretty` |
 | 严格 UTF-8 流式读 | `JsonTokenReader.z42` 的 `Read` / `SkipValue` |
+| 顶层数组逐项绑定 | `JsonSerializer.DeserializeArray<T>(source, consume, maxTokenChars)` |
 | 紧凑 UTF-8 流式写 | `JsonTokenWriter.z42` 的 `WriteStartArray` / `WriteString` / `WriteEndArray` / `Finish` |
 | DOM 构造 / 谓词 / 访问 | `JsonValue.z42` 的 `Of*` / `Is*` / `As*` / `Get`/`Set`/`At`/`Add` |
 | JSONPath 选择 | `JsonPath.z42` 的 `Select(root, "$.a.b[0]")` |
@@ -73,6 +74,12 @@ User back = JsonSerializer.Deserialize<User>(json);  // 反射构造 + 按名回
 + `Dictionary<string,V>`（↔ JSON object，字符串键）**（反射-only）。构造：有无参
 ctor → `Activator` + 按名 `SetValue`；否则按参数名映射 JSON 键 `ConstructorInfo.Invoke`（record / 只读
 auto-prop）。不支持：Dict 非字符串键 / Set / enum / nullable。
+
+用 `JsonSerializer.DeserializeArray<User>(source, user => Console.WriteLine(user.Name))`
+从 UTF-8 流读取顶层数组。每次只为一个元素构建值树，单个词元默认上限为 1,048,576 个字符。
+引用类型可接收 null，值类型遇到 null 会报错。绑定失败带数组下标和成员路径，如 `$[1].Age`。
+回调抛出的异常原样传播。数组结束后还会检查尾部，失败前交付的结果保留。流可能预读，由调用方关闭。
+需要整批成功才生效时，请在调用成功后再提交处理结果。
 
 `JsonValue.WriteTo` 和 `WriteToPretty` 完成文档遍历后，将片段拼接为独立的 UTF-8 字节数组。
 `JsonSerializer.SerializeTo` 和 `SerializeToPretty` 以同样方式写出对象的 UTF-8 JSON。

@@ -1,0 +1,236 @@
+namespace Z42.Syntax;
+
+using Z42.Core;
+
+public sealed partial class Parser {
+    // ════ 语句 ══════════════════════════════════════════════════════════════
+    // 特性门拒绝一条语句后的错误恢复：**吃掉整条语句**再返回占位节点。
+    //
+    // 不能复用 `_skipToSemicolon` —— 它在 `}` 前停下，而被禁掉的构造多半自带块
+    // （`if (c) { ... }`）⇒ 停在块内会让后面每一个 token 都变成新的 parse 错误，把那条
+    // E0301 淹到看不见。判据是「一条禁用语法 ⇒ **恰好一条**诊断」。
+    //
+    // 括号/花括号配平后停；无块形态（`if (c) x = 1;`）按 depth 0 的 `;` 停；
+    // 尾随 `else` 连同它那一支一起吃掉（否则 `else` 会孤立成第二条错误）。
+    private Stmt _skipStmtPlaceholder(Span sp) {
+        bool more = true;
+        while (more) {
+            more = false;
+            int depth = 0;
+            bool sawBlock = false;
+            while (this._peek().Kind != TokenKind.Eof) {
+                int k2 = this._peek().Kind;   // TokenKind 是 static class + int 常量
+                if (k2 == TokenKind.LParen) { depth = depth + 1; this._advance(); continue; }
+                if (k2 == TokenKind.LBrace) { depth = depth + 1; sawBlock = true; this._advance(); continue; }
+                if (k2 == TokenKind.RParen || k2 == TokenKind.RBrace) {
+                    if (depth == 0) { break; }          // 外层块的收尾，不属于本语句
+                    depth = depth - 1;
+                    this._advance();
+                    if (depth == 0 && sawBlock) { break; }   // 本语句的块闭合了
+                    continue;
+                }
+                if (k2 == TokenKind.Semicolon && depth == 0) { this._advance(); break; }
+                this._advance();
+            }
+            if (this._peek().Kind == TokenKind.Else) { this._advance(); more = true; }
+        }
+        return new ExprStmt(new NullLitExpr(sp), sp);
+    }
+
+    // 错误恢复：跳过到（含）下一个 `;`，或在 `}` / EOF 前停下。让一条错误只报一次，
+    // 后续语句仍能正常解析。
+    void _skipToSemicolon() {
+        while (this._peek().Kind != TokenKind.Semicolon
+            && this._peek().Kind != TokenKind.RBrace
+            && this._peek().Kind != TokenKind.Eof) {
+            this._advance();
+        }
+        if (this._peek().Kind == TokenKind.Semicolon) { this._advance(); }
+    }
+
+    public Stmt ParseStatement() {
+        int savedBase = this._stmtErrBase;
+        this._stmtErrBase = this._diags.ErrorCount();
+        Stmt r = this._parseStatementInner();
+        this._stmtErrBase = savedBase;
+        return r;
+    }
+
+    private Stmt _parseStatementInner() {
+        Token st = this._peek();
+        int k = st.Kind;
+        // `using` / `global using` / `namespace` 只能出现在文件顶部。语言本来就不接受它们
+        // 出现在语句位置，但此前是一路级联出 4 条互不相关的错误（"unexpected token in
+        // expression" → "expected ';'" → 两条 "undefined"），没有一条说得出真正原因，
+        // 写错的人得自己猜。这里在唯一的语句分发点截住，给一条说清楚的诊断并跳到
+        // 分号恢复（后续语句照常解析，不再连锁误报）。
+        // add-using-statement 批 3：`using` 现在**也是一种语句**（四形态见 `UsingStmt`）⇒ 这段拦截
+        // 必须先放行它，否则语句形态永远先撞下面这条 E0209。判据集中在
+        // `StmtParser._isUsingStmtStart()`（拦截与 `_parseUsing` 共用同一个函数，避免两处走散）。
+        // 🔴 这段拦截在 `_steps` 循环**之外**、优先于语句表命中，所以开口只能开在这里。
+        bool usingIsStmt = (k == TokenKind.Using) && this._stmtP._isUsingStmtStart();
+        if ((k == TokenKind.Using && !usingIsStmt) || k == TokenKind.Namespace
+            || (k == TokenKind.Identifier && st.Text == "global"
+                && this._peekAt(1).Kind == TokenKind.Using)) {
+            string what = (k == TokenKind.Namespace) ? "namespace" : "using";
+            this._diags.Error(DiagnosticCodes.DeclarationInStatement,
+                "`" + what + "` may only appear at the top of a file, before any type or function"
+                + " — move it above the enclosing declaration",
+                st.Span);
+            this._skipToSemicolon();
+            return new ExprStmt(new NullLitExpr(st.Span), st.Span);
+        }
+        if (k == TokenKind.Ref) { return this._stmtP._parseRefLocal(); }
+        Stmt concStmt = this._tryParseConcurrencyStmt(st);
+        if (concStmt != null) { return concStmt; }
+        // ── 按 `_steps` 逐步试（顺序即数据，见 StmtStep 抬头）───────────────────────
+        // 每步命中就返回；全不命中落到函数尾的表达式语句兜底（**没有 else** —— 语句位的
+        // 未知 token 由表达式层报错，`:295-305` 那条拦截注释吐槽的级联就来自这里）。
+        int stepI = 0;
+        while (stepI < this._steps.Length) {
+            int step = this._steps[stepI];
+            if (step == StmtStep.DeconstructBrace) {
+                // 属性形态解构声明 `{ X: x } = e;`（省类型）须先于块语句判别——配平 `}` 后见 `=`
+                // 才是解构声明，否则是普通块（块不作 lvalue、后不跟 `=`，无歧义）。
+                // complete-pattern-engine 特性 1。
+                if (k == TokenKind.LBrace && this._stmtP._isDeconstructDeclStart()) {
+                    return this._stmtP._parseDeconstructDecl();
+                }
+            }
+            if (step == StmtStep.Block) {
+                if (k == TokenKind.LBrace) { return this._stmtP._parseBlock(); }
+            }
+            if (step == StmtStep.KeywordRules) {
+                Stmt kw = this._parseKeywordStmt(k, st);
+                if (kw != null) { return kw; }
+            }
+            if (step == StmtStep.LocalFn) {
+                if (this._stmtP._isLocalFnStart()) { return this._stmtP._parseLocalFn(); }
+            }
+            if (step == StmtStep.VarDecl) {
+                if (this._stmtP._isVarDeclStart()) { return this._stmtP._parseVarDecl(); }
+            }
+            if (step == StmtStep.DeconstructParen) {
+                // 模式匹配 B：`T(x,y) = e;` / `(a,b) = e;`。**在 var-decl 之后**：与元组 var-decl
+                // `(T1,T2) name` 靠「`)` 后是 `=` 还是标识符」互斥（`StmtParser.z42:217-219,347-348`），
+                // 理论上两序都对，但这条依赖此前无人写下，也无人守 —— 现在由顺序门守。
+                if (this._stmtP._isDeconstructDeclStart()) { return this._stmtP._parseDeconstructDecl(); }
+            }
+            stepI = stepI + 1;
+        }
+        Expr e = this._exprP._parseExpr(0);
+        this._expectSemi();
+        return new ExprStmt(e, st.Span);
+    }
+
+    // 上下文并发语句：`scope { ... }`、`spawn { ... }` 与 `spawn expr;`。
+    // 在 `_steps` 之前识别，避免 `spawn Foo(x);` 被局部函数前瞻误判为 `<Type> <Name>(...)`。
+    private Stmt _tryParseConcurrencyStmt(Token st) {
+        if (st.Kind == TokenKind.Async && this._peekAt(1).Kind == TokenKind.LBrace) {
+            this._advance();
+            Stmt asyncBlk = this._stmtP._parseBlock();
+            if (this._peek().Kind == TokenKind.Semicolon) { this._advance(); }
+            Expr asyncLam = new LambdaExpr(new LambdaParam[0], 0, true, null, asyncBlk, st.Span);
+            return new ExprStmt(new UnaryExpr("async", asyncLam, st.Span), st.Span);
+        }
+        if (st.Kind != TokenKind.Identifier) { return null; }
+        if (st.Text == "scope" && this._peekAt(1).Kind == TokenKind.LBrace) {
+            this._advance();
+            Stmt scopeBody = this._stmtP._parseBlock();
+            return new UsingStmt(true, new NamedType("var", new TypeExpr[0], 0, st.Span),
+                "$scope", new IdentExpr("$scope_init", st.Span), false, scopeBody, st.Span);
+        }
+        if (st.Text == "spawn" && this._peekAt(1).Kind == TokenKind.LBrace) {
+            this._advance();
+            Stmt spawnBlk = this._stmtP._parseBlock();
+            if (this._peek().Kind == TokenKind.Semicolon) { this._advance(); }
+            Expr lam = new LambdaExpr(new LambdaParam[0], 0, true, null, spawnBlk, st.Span);
+            return new ExprStmt(new UnaryExpr("spawn", lam, st.Span), st.Span);
+        }
+        if (st.Text == "spawn" && ExprParser._isSpawnOperandStart(this, 1)) {
+            Expr spawnExpr = this._exprP._parseExpr(0);
+            this._expectSemi();
+            return new ExprStmt(spawnExpr, st.Span);
+        }
+        return null;
+    }
+
+    // 关键字引导的语句：规则在 `StmtRules`（是不是规则 + 挂哪个特性名），派发在这里。
+    // 未命中返回 null（调用方继续下一个步骤）。
+    //
+    // add-l0-protocol-table 批 1 把特性门挂在了语句派发上（E0301 的第一个发射点），但只盖了
+    // if/while/for/foreach/do/switch 与 try；批 2 把门改成**遍历表取 `Feature`** ⇒
+    // ① 加一条语句时漏挂门这件事不再可能（表项必须填 feature 或显式留空）；
+    // ② 顺带补上 `break`/`continue`/`throw` 那三个洞（见 StmtRules.Feature 抬头）。
+    // 门不通过时仍要**消费掉该语句**再返回占位节点，否则一条禁用语法会引发连环 parse 错误。
+    private Stmt _parseKeywordStmt(int k, Token st) {
+        if (!StmtRules.IsKeywordStmt(k)) { return null; }
+        string feat = StmtRules.Feature(k);
+        if (feat != "") {
+            if (!this._requireFeature(feat, st.Span)) { return this._skipStmtPlaceholder(st.Span); }
+        }
+        if (k == TokenKind.Return)  { return this._stmtP._parseReturn(); }
+        if (k == TokenKind.If)      { return this._stmtP._parseIf(); }
+        if (k == TokenKind.While)   { return this._stmtP._parseWhile(); }
+        if (k == TokenKind.For)     { return this._stmtP._parseFor(); }
+        if (k == TokenKind.Foreach) { return this._stmtP._parseForeach(); }
+        if (k == TokenKind.Do)      { return this._stmtP._parseDoWhile(); }
+        if (k == TokenKind.Switch)  { return this._stmtP._parseSwitch(); }
+        if (k == TokenKind.Try)     { return this._stmtP._parseTry(); }
+        if (k == TokenKind.Using)   { return this._stmtP._parseUsing(); }
+        if (k == TokenKind.Break)   { this._advance(); this._expectSemi(); return new BreakStmt(st.Span); }
+        if (k == TokenKind.Continue){ this._advance(); this._expectSemi(); return new ContinueStmt(st.Span); }
+        this._advance(); Expr te = this._exprP._parseExpr(0); this._expectSemi(); return new ThrowStmt(te, st.Span);
+    }
+
+
+    // for (init; cond; incr) body —— 三段任意可省。init 走 ParseStatement（消费自身 ';'）。
+
+    // do body while (cond);
+
+    // switch (subj) { case p: stmts...  default: stmts... }
+
+    // try {} catch (Type v) {} catch {} finally {} —— 类型/变量名均可省。
+
+
+
+
+
+    // var x = e;  /  int x = e;  /  Foo x = e;
+
+    // 局部函数起始判别（impl-local-fn-l2）：跳过返回类型表达式后紧跟 `Identifier (`。
+    // 区别于 var-decl（`type ident =/;`）与调用（`ident(` / `obj.m(`）。
+
+    // 从 offset start 跳过一个类型表达式，返回其后的 offset（-1 = 非类型）。
+    // 处理：类型关键字 / 标识符类型 + 可选泛型 `<...>` + 点路径 `.Ident` + 数组 `[]`。
+
+    // 解析局部函数语句（已确认 _isLocalFnStart）：type + name + 方法尾（params + body）→ LocalFunctionStmt。
+
+
+    // 名字位（类型名 / 限定名的每一段）的合法 token：标识符、`_`、或任一词形关键字（`var` / `void` /
+    // `string` … 都会以类型名身份走到这里）。标点 / 字面量 / EOF 不是名字（fix-parser-silent-misparse）。
+    internal bool _isNameToken(int k) {
+        return k == TokenKind.Identifier || k == TokenKind.Underscore || this._lx.IsKeywordKind(k);
+    }
+
+    // 名字位遇到非名字 token：报错；**结构闭合符不消费**（`}` 是类体边界、`)` `]` `;` `,` 是外层列表的
+    // 终止符，吃掉它们会让外层整段错位——`public }` 此前把类的 `}` 当类型名吞了），其余照旧消费以保证前进。
+    // 返回占位名 "?"（下游当未知类型处理，诊断已在此报过）。
+    internal string _badName(string what) {
+        Token bt = this._peek();
+        this._diags.Error(DiagnosticCodes.ExpectedToken, "expected " + what + ", found `" + bt.Text + "`", bt.Span);
+        int k = bt.Kind;
+        bool closer = k == TokenKind.RBrace || k == TokenKind.RParen || k == TokenKind.RBracket
+            || k == TokenKind.Semicolon || k == TokenKind.Comma || k == TokenKind.Eof;
+        if (!closer) { this._advance(); }
+        return "?";
+    }
+
+    public bool _isTypeKeyword(int k) {
+        if (k == TokenKind.String || k == TokenKind.Int || k == TokenKind.Long || k == TokenKind.Short) { return true; }
+        if (k == TokenKind.Double || k == TokenKind.Float || k == TokenKind.Byte || k == TokenKind.Bool) { return true; }
+        if (k == TokenKind.Char || k == TokenKind.Void || k == TokenKind.Object) { return true; }
+        if (k == TokenKind.Uint || k == TokenKind.Ulong || k == TokenKind.Ushort || k == TokenKind.Sbyte) { return true; }
+        return false;
+    }
+}

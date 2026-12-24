@@ -1,5 +1,5 @@
 // Bound 树——表达式节点（主/取值族）：字面量 / 插值 / ident / func-ref / 成员·索引访问 /
-// static-get / 捕获 / default / error。从 Bound.z42 拆出（refactor-bound-node-split）：纯节点定义无逻辑。
+// static-get / 捕获 / default / error。构造时记录求值对局部变量的影响。
 // 运算/调用/转换/构造等复合表达式见 BoundExprOp.z42；语句见 BoundStmt.z42。
 namespace Z42.Semantics;
 
@@ -8,6 +8,9 @@ using Z42.Symbols;
 
 public abstract class BoundExpr {
     public Span Span;
+    // 只在能证明求值期间不会改写局部变量时置位。未知节点默认保守处理。
+    // 复合节点在构造时汇总子节点，避免每次取操作数都重新遍历后续表达式。
+    public bool PreservesLocals;
     // 每个 Bound 表达式节点都必须给出 Type()：没有默认值——Unknown 在 Conversion 里是「吸收」（防级联），
     // 漏写的节点若默认返回它，涉及它的**所有**类型错误都会被静默放行。
     public abstract Z42Type Type();
@@ -24,7 +27,7 @@ public sealed class BoundLitInt : BoundExpr {
     // typeof(E)（值类型 sealed，编译期已知）。仅 GetType 折叠读取；codegen（发射整数字面量）不受影响，
     // 故不扰自举字节。
     public string EnumTypeName;
-    public BoundLitInt(string text, Z42Type type, Span span) { this.Span = span; this.Text = text; this._type = type; this.EnumTypeName = ""; }
+    public BoundLitInt(string text, Z42Type type, Span span) { this.Span = span; this.PreservesLocals = true; this.Text = text; this._type = type; this.EnumTypeName = ""; }
     public override Z42Type Type() { return this._type; }
     public override R Accept<R, D>(IBoundExprVisitor<R, D> v, D d) { return v.VisitLitInt(this, d); }
     public override string  Dump() { return "(lit-int " + this.Text + " :" + this._type.Name() + ")"; }
@@ -33,7 +36,7 @@ public sealed class BoundLitInt : BoundExpr {
 public sealed class BoundLitChar : BoundExpr {
     public char Value;
     private Z42Type _t;
-    public BoundLitChar(char value, Z42Type t, Span span) { this.Span = span; this.Value = value; this._t = t; }
+    public BoundLitChar(char value, Z42Type t, Span span) { this.Span = span; this.PreservesLocals = true; this.Value = value; this._t = t; }
     public override Z42Type Type() { return this._t; }
     public override R Accept<R, D>(IBoundExprVisitor<R, D> v, D d) { return v.VisitLitChar(this, d); }
     public override string Dump() { return "(lit-char " + this.Value.ToString() + " :" + this._t.Name() + ")"; }
@@ -42,7 +45,7 @@ public sealed class BoundLitChar : BoundExpr {
 public sealed class BoundLitFloat : BoundExpr {
     public string Text;       // 原始字面量文本（含可能的 f/d 后缀；数值解析留 codegen）
     private Z42Type _type;
-    public BoundLitFloat(string text, Z42Type type, Span span) { this.Span = span; this.Text = text; this._type = type; }
+    public BoundLitFloat(string text, Z42Type type, Span span) { this.Span = span; this.PreservesLocals = true; this.Text = text; this._type = type; }
     public override Z42Type Type() { return this._type; }
     public override R Accept<R, D>(IBoundExprVisitor<R, D> v, D d) { return v.VisitLitFloat(this, d); }
     public override string  Dump() { return "(lit-float " + this.Text + " :" + this._type.Name() + ")"; }
@@ -51,7 +54,7 @@ public sealed class BoundLitFloat : BoundExpr {
 public sealed class BoundLitStr : BoundExpr {
     public string Raw;        // 原始词素（含引号）
     private Z42Type _type;
-    public BoundLitStr(string raw, Z42Type type, Span span) { this.Span = span; this.Raw = raw; this._type = type; }
+    public BoundLitStr(string raw, Z42Type type, Span span) { this.Span = span; this.PreservesLocals = true; this.Raw = raw; this._type = type; }
     public override Z42Type Type() { return this._type; }
     public override R Accept<R, D>(IBoundExprVisitor<R, D> v, D d) { return v.VisitLitStr(this, d); }
     public override string  Dump() { return "(lit-str " + this.Raw + " :" + this._type.Name() + ")"; }
@@ -60,7 +63,7 @@ public sealed class BoundLitStr : BoundExpr {
 public sealed class BoundLitBool : BoundExpr {
     public bool Value;
     private Z42Type _type;
-    public BoundLitBool(bool value, Z42Type type, Span span) { this.Span = span; this.Value = value; this._type = type; }
+    public BoundLitBool(bool value, Z42Type type, Span span) { this.Span = span; this.PreservesLocals = true; this.Value = value; this._type = type; }
     public override Z42Type Type() { return this._type; }
     public override R Accept<R, D>(IBoundExprVisitor<R, D> v, D d) { return v.VisitLitBool(this, d); }
     public override string  Dump() {
@@ -93,7 +96,7 @@ public sealed class BoundInterpolatedStr : BoundExpr {
 
 public sealed class BoundLitNull : BoundExpr {
     private Z42Type _type;
-    public BoundLitNull(Z42Type type, Span span) { this.Span = span; this._type = type; }
+    public BoundLitNull(Z42Type type, Span span) { this.Span = span; this.PreservesLocals = true; this._type = type; }
     public override Z42Type Type() { return this._type; }
     public override R Accept<R, D>(IBoundExprVisitor<R, D> v, D d) { return v.VisitLitNull(this, d); }
     public override string  Dump() { return "(lit-null :" + this._type.Name() + ")"; }
@@ -102,7 +105,7 @@ public sealed class BoundLitNull : BoundExpr {
 public sealed class BoundIdent : BoundExpr {
     public string Name;
     private Z42Type _type;
-    public BoundIdent(string name, Z42Type type, Span span) { this.Span = span; this.Name = name; this._type = type; }
+    public BoundIdent(string name, Z42Type type, Span span) { this.Span = span; this.PreservesLocals = true; this.Name = name; this._type = type; }
     public override Z42Type Type() { return this._type; }
     public override R Accept<R, D>(IBoundExprVisitor<R, D> v, D d) { return v.VisitIdent(this, d); }
     public override string  Dump() { return "(ident " + this.Name + " :" + this._type.Name() + ")"; }
@@ -138,6 +141,13 @@ public sealed class BoundMember : BoundExpr {
     public BoundMember(BoundExpr target, string memberName, Z42Type type, Span span) { this.Span = span;
         this.Target = target; this.MemberName = memberName; this._type = type; this.InstGetter = null;
     }
+    // 绑定期间固定写入接收者时，泛型属性的读取也要走同一临时局部。
+    internal void SetReceiver(BoundExpr receiver) {
+        this.Target = receiver;
+        if (this.InstGetter is BoundConvert conversion && conversion.E is BoundCall getter) {
+            getter.Receiver = receiver;
+        }
+    }
     public override Z42Type Type() { return this._type; }
     public override R Accept<R, D>(IBoundExprVisitor<R, D> v, D d) { return v.VisitMember(this, d); }
     public override string  Dump() {
@@ -152,6 +162,7 @@ public sealed class BoundIndex : BoundExpr {
     private Z42Type _type;
     public BoundIndex(BoundExpr target, BoundExpr index, Z42Type type, Span span) { this.Span = span;
         this.Target = target; this.Index = index; this._type = type;
+        this.PreservesLocals = target.PreservesLocals && index.PreservesLocals;
     }
     public override Z42Type Type() { return this._type; }
     public override R Accept<R, D>(IBoundExprVisitor<R, D> v, D d) { return v.VisitIndex(this, d); }
@@ -182,6 +193,7 @@ public sealed class BoundStaticGet : BoundExpr {
     public Z42ClassType OwnerCt;
     private Z42Type _t;
     public BoundStaticGet(string className, string fieldName, Z42Type t, Span span) {
+        this.PreservesLocals = true;
         this.Span = span; this.ClassName = className; this.FieldName = fieldName; this._t = t;
         this.IsProp = false; this.PropSetter = ""; this.PropBacking = ""; this.OwnerType = null; this.OwnerCt = null;
     }
@@ -195,16 +207,19 @@ public sealed class BoundStaticGet : BoundExpr {
 }
 
 public sealed class BoundCapture {
+    public bool IsWritten;  // 仅记录本闭包对绑定本身的写入
     public string  Name;
     public Z42Type CapType;
     public BoundCapture(string name, Z42Type capType) { this.Name = name; this.CapType = capType; }
 }
 
 public sealed class BoundCapturedIdent : BoundExpr {
+    public bool IsCellReference;  // 合成的数组下标表达式需要读取环境中的数组引用
     public string Name;
     public int    CaptureIdx;    // env 槽位（lift 发射 array_get env[idx]）
     private Z42Type _t;
     public BoundCapturedIdent(string name, int captureIdx, Z42Type t, Span span) {
+        this.PreservesLocals = true;
         this.Span = span; this.Name = name; this.CaptureIdx = captureIdx; this._t = t;
     }
     public override Z42Type Type() { return this._t; }

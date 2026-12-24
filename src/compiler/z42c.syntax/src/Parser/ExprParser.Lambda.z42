@@ -1,0 +1,80 @@
+namespace Z42.Syntax;
+
+using Z42.Core;
+
+public sealed partial class ExprParser {
+    private bool _isLambdaStart() {
+        int baseOff = 0;
+        if (this._p._peek().Kind == TokenKind.Async) { baseOff = 1; }
+        if (this._p._peekAt(baseOff).Kind == TokenKind.Identifier && this._p._peekAt(baseOff + 1).Kind == TokenKind.FatArrow) {
+            return this._p._mark() + baseOff + 1 != this._switchGuardArrow;
+        }
+        if (this._p._peekAt(baseOff).Kind == TokenKind.LParen) {
+            int after = this._p._afterParens(baseOff);
+            return after > 0 && this._p._peekAt(after).Kind == TokenKind.FatArrow
+                && this._p._mark() + after != this._switchGuardArrow;
+        }
+        return false;
+    }
+
+    private Expr _parseLambda() {
+        Span sp = this._p._peek().Span;
+        bool isAsync = false;
+        if (this._p._peek().Kind == TokenKind.Async) { isAsync = true; this._p._advance(); }
+        LambdaParam[] ps = new LambdaParam[4];
+        int pc = 0;
+        if (this._p._peek().Kind == TokenKind.Identifier) {           // 单参无括号
+            Token t = this._p._peek();
+            this._p._advance();
+            ps[0] = new LambdaParam(false, null, t.Text, t.Span);
+            pc = 1;
+        } else {                                                    // ( [Type] name, ... )
+            this._p._advance();                                        // (
+            bool more = this._p._peek().Kind != TokenKind.RParen;
+            while (more) {
+                if (pc == ps.Length) {
+                    LambdaParam[] b = new LambdaParam[ps.Length * 2];
+                    Array.Copy(ps, b, pc);
+                    ps = b;
+                }
+                bool untyped = this._p._peek().Kind == TokenKind.Identifier
+                    && (this._p._peekAt(1).Kind == TokenKind.Comma || this._p._peekAt(1).Kind == TokenKind.RParen);
+                if (!untyped) {
+                    TypeExpr te = this._p._typeP._parseType();
+                    Token pn = this._p._peek();
+                    this._p._expect(TokenKind.Identifier, "lambda param name");
+                    ps[pc] = new LambdaParam(true, te, pn.Text, pn.Span);
+                } else {
+                    Token pn = this._p._peek();
+                    this._p._expect(TokenKind.Identifier, "lambda param name");
+                    ps[pc] = new LambdaParam(false, null, pn.Text, pn.Span);
+                }
+                pc = pc + 1;
+                if (this._p._peek().Kind == TokenKind.Comma) { this._p._advance(); }
+                else { more = false; }
+            }
+            this._p._expect(TokenKind.RParen, ")");
+        }
+        this._p._expect(TokenKind.FatArrow, "=>");
+        if (this._p._peek().Kind == TokenKind.LBrace) {
+            Stmt blk = this._p.ParseStatement();
+            LambdaExpr blam = new LambdaExpr(ps, pc, true, null, blk, sp);
+            blam.IsAsync = isAsync;
+            return blam;
+        }
+        Expr body = this._parseExpr(ParseTable.AtAssign());         // 含赋值层（`=> x = y` = `=> (x=y)`，镜像 C#；逗号仍停）
+        LambdaExpr elam = new LambdaExpr(ps, pc, false, body, null, sp);
+        elam.IsAsync = isAsync;
+        return elam;
+    }
+
+    private static char _unescapeChar(string tokenText) {
+        if (tokenText.Length < 3) { return '?'; }
+        string decoded = Lexer.DecodeString(tokenText);
+        if (decoded.Length > 0) { return decoded.CharAt(0); }
+        return '?';
+    }
+
+
+
+}

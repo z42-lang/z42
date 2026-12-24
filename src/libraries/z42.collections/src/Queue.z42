@@ -57,6 +57,26 @@ public class Queue<T> : IBasicCollection<T>, IBoxedStorage<T> {
         return this.items[this.head];
     }
 
+    /// 尝试移除并取出队首元素。集合为空时写入 `default(T)` 并返回 `false`。
+    public bool TryDequeue(ref T item) {
+        if (this.IsEmpty()) {
+            item = default(T);
+            return false;
+        }
+        item = this.Dequeue();
+        return true;
+    }
+
+    /// 尝试读取队首元素，不移除。集合为空时写入 `default(T)` 并返回 `false`。
+    public bool TryPeek(ref T item) {
+        if (this.IsEmpty()) {
+            item = default(T);
+            return false;
+        }
+        item = this.Peek();
+        return true;
+    }
+
     /// 清空并释放元素引用，保留容量；幂等，O(n)。
     public void Clear() {
         if (this.clearSlots) {

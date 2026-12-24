@@ -120,6 +120,12 @@ impl OwnedObject {
         (**self).install_type_args(type_args);
     }
 
+    /// A non-generic collectible instance has no type arguments to reserve its meta word.
+    pub(crate) fn install_instance_identity(&mut self, key: crate::object::ReflectedTypeKey) {
+        self.ensure_meta();
+        (**self).install_instance_identity(key);
+    }
+
     /// Give the object a (null) meta word if it has none: move the type word and the fields into
     /// a block one word longer. Only an object built without one and then given type-arguments or
     /// a native backing pays this (reflection's `Activator.CreateInstance`, tests).

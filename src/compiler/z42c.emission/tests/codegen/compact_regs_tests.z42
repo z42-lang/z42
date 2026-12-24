@@ -75,3 +75,145 @@ void test_layout_disabled_preserves_registers() {
     Assert.Equal(12, f.Blocks[0].Term.ReadReg().Id);
     Assert.Equal(13, f.MaxReg);
 }
+
+[Test]
+void test_integer_temps_keep_live_operands_separate() {
+    var regs = new TypedReg[27];
+    int[] types = new int[27];
+    for (int i = 0; i < 27; i++) {
+        types[i] = IrType.I32;
+        regs[i] = new TypedReg(i, IrType.I32);
+    }
+    var ins = new IrInstr[26];
+    for (int i = 0; i < 26; i += 2) {
+        ins[i] = new ConstI64Instr(regs[i + 1], "1");
+        ins[i + 1] = new AddInstr(regs[i + 2], regs[i], regs[i + 1]);
+    }
+    var b = new IrBlock("entry", ins, 22, new RetTerm(true, regs[22]), true);
+    var f = new IrFunction("mix", 1, "int", true, new IrBlock[] { b }, 1, 23, "Interp",
+        new string[] { "int" }, 1, types, 23, new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
+    var m = new IrModule("fixture", new string[] { "" }, 1, new IrClassDesc[0], 0, new IrFunction[] { f }, 1);
+    IrOptPipeline.Run(m, Opt.CompactRegs);
+    Assert.Equal(23, f.MaxReg);
+    b.InstrCount = 26;
+    b.Term = new RetTerm(true, regs[26]);
+    f.MaxReg = 27;
+    f.RegTypeCount = 27;
+    IrOptPipeline.Run(m, Opt.CompactRegs);
+    Assert.Equal(16, f.MaxReg);
+    Assert.Equal(16, f.RegTypeCount);
+    Assert.Equal(0, ins[1].ReadAt(0).Id);
+    Assert.Equal(3, ins[2].DefReg().Id);
+    Assert.Equal(2, ins[3].ReadAt(0).Id);
+    Assert.Equal(4, ins[3].DefReg().Id);
+    Assert.Equal(4, ins[5].ReadAt(0).Id);
+    Assert.Equal(2, b.Term.ReadReg().Id);
+    Assert.Equal(6, regs[6].Id);
+}
+
+[Test]
+void test_branches_share_temps_but_keep_the_live_entry_value() {
+    var x = new TypedReg(0, IrType.I32);
+    var cond = new TypedReg(1, IrType.Bool);
+    var live = new TypedReg(2, IrType.I32);
+    int[] types = new int[27];
+    for (int i = 0; i < types.Length; i++) { types[i] = IrType.I32; }
+    types[1] = IrType.Bool;
+    var blocks = new IrBlock[3];
+    blocks[0] = new IrBlock("entry", new IrInstr[] { new AddInstr(live, x, x) }, 1,
+        new BrCondTerm(cond, "left", "right"), true);
+    for (int arm = 0; arm < 2; arm++) {
+        var ins = new IrInstr[12];
+        TypedReg prev = x;
+        for (int i = 0; i < 12; i++) {
+            var dst = new TypedReg(3 + arm * 12 + i, IrType.I32);
+            ins[i] = new AddInstr(dst, prev, i == 11 ? live : x);
+            prev = dst;
+        }
+        blocks[arm + 1] = new IrBlock(arm == 0 ? "left" : "right", ins, 12, new RetTerm(true, prev), true);
+    }
+    var f = new IrFunction("branch", 2, "int", true, blocks, 3, 27, "Interp",
+        new string[] { "int", "bool" }, 2, types, 27, new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
+    var m = new IrModule("fixture", new string[] { "" }, 1, new IrClassDesc[0], 0, new IrFunction[] { f }, 1);
+    IrOptPipeline.Run(m, Opt.CompactRegs);
+    Assert.Equal(5, f.MaxReg);
+    Assert.Equal(5, f.RegTypeCount);
+    Assert.Equal(1, blocks[0].Term.ReadReg().Id);
+    for (int b = 1; b <= 2; b++) {
+        Assert.Equal(3, blocks[b].Instrs[0].DefReg().Id);
+        Assert.Equal(2, blocks[b].Instrs[11].ReadAt(1).Id);
+        Assert.Equal(4, blocks[b].Term.ReadReg().Id);
+    }
+    string before = f.Dump();
+    IrOptPipeline.Run(m, Opt.CompactRegs);
+    Assert.Equal(before, f.Dump());
+}
+
+IrFunction _rangeFixture(bool backedge, bool named) {
+    var x = new TypedReg(0, IrType.I32);
+    var cond = new TypedReg(1, IrType.Bool);
+    var seed = new TypedReg(2, IrType.I32);
+    int[] types = new int[27];
+    for (int i = 0; i < types.Length; i++) { types[i] = IrType.I32; }
+    types[1] = IrType.Bool;
+    var ins = new IrInstr[24];
+    TypedReg prev = seed;
+    for (int i = 0; i < ins.Length; i++) {
+        var dst = new TypedReg(i + 3, IrType.I32);
+        ins[i] = new AddInstr(dst, prev, x);
+        prev = dst;
+    }
+    var blocks = new IrBlock[] {
+        new IrBlock("entry", new IrInstr[] { new AddInstr(seed, x, x) }, 1, new BrTerm("body"), true),
+        new IrBlock("body", ins, 24, new BrCondTerm(cond, backedge ? "body" : "exit", "exit"), true),
+        new IrBlock("exit", new IrInstr[0], 0, new RetTerm(true, prev), true)
+    };
+    var f = new IrFunction("range", 2, "int", true, blocks, 3, 27, "Interp",
+        new string[] { "int", "bool" }, 2, types, 27, new IrLineEntry[0], 0,
+        new IrLocalVarEntry[] { new IrLocalVarEntry("seed", 2) }, named ? 1 : 0);
+    var m = new IrModule("fixture", new string[] { "" }, 1, new IrClassDesc[0], 0, new IrFunction[] { f }, 1);
+    IrOptPipeline.Run(m, Opt.CompactRegs);
+    return f;
+}
+
+[Test]
+void test_cross_block_reuse_stops_at_backedges_and_debug_locals() {
+    var straight = _rangeFixture(false, false);
+    Assert.Equal(4, straight.MaxReg);
+    Assert.Equal(2, straight.Blocks[1].Instrs[1].DefReg().Id);
+    var loop = _rangeFixture(true, false);
+    Assert.Equal(5, loop.MaxReg);
+    var named = _rangeFixture(false, true);
+    Assert.Equal(5, named.MaxReg);
+    Assert.Equal(2, named.LocalVars[0].RegId);
+    for (int i = 0; i < 24; i++) {
+        Assert.False(loop.Blocks[1].Instrs[i].DefReg().Id == 2);
+        Assert.False(named.Blocks[1].Instrs[i].DefReg().Id == 2);
+    }
+}
+
+[Test]
+void test_unary_temporaries_reuse_higher_numbered_owners_after_last_read() {
+    var value = new TypedReg(0, IrType.I32);
+    var types = new int[26];
+    types[0] = IrType.I32;
+    var ops = new IrInstr[25];
+    for (int i = 0; i < 25; i++) {
+        types[25 - i] = IrType.I32;
+        var next = new TypedReg(25 - i, IrType.I32);
+        ops[i] = new BitNotInstr(next, value);
+        value = next;
+    }
+    var b = new IrBlock("entry", ops, 25, new RetTerm(true, value), true);
+    var f = new IrFunction("reverse", 1, "int", true, new IrBlock[] { b }, 1, 26, "Interp",
+        new string[] { "int" }, 1, types, 26, new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
+    var m = new IrModule("fixture", new string[] { "" }, 1, new IrClassDesc[0], 0, new IrFunction[] { f }, 1);
+    IrOptPipeline.Run(m, Opt.CompactRegs);
+    Assert.Equal(3, f.MaxReg);
+    Assert.Equal(ops[0].DefReg().Id, ops[2].DefReg().Id);
+    Assert.Equal(ops[24].DefReg().Id, b.Term.ReadReg().Id);
+    for (int i = 1; i < 25; i++) {
+        Assert.Equal(ops[i - 1].DefReg().Id, ops[i].ReadAt(0).Id);
+        Assert.False(ops[i].DefReg().Id == ops[i].ReadAt(0).Id);
+    }
+}

@@ -142,3 +142,24 @@ void test_plugin_version_defaults() {
     ProjectManifest lm = ManifestLoader.ParseText(lib);
     Assert.Equal("1.2.3", lm.Project.Version);
 }
+
+[Test]
+void test_mixed_plugin_directives_preserve_order_and_section_options() {
+    var m = ManifestLoader.ParseText("[project]\nname='demo'\nversion='0.1.0'\n"
+        + "[dependencies]\nlib={ version='1', deploy='shared' }\n"
+        + "[plugins]\nfirst='2'\noff=false\nkeep=true\n"
+        + "local={ include=['a.z42'], exclude=['b.z42'], deploy='copy' }\n"
+        + "last={ path='../last' }\n[plugins.export]\ncarry={ path='../carry', internal=true }\n");
+    Assert.Equal("shared", m.Deps[0].Deploy);
+    Assert.Equal(3, m.PluginCount);
+    Assert.Equal("first", m.Plugins[0].Name);
+    Assert.Equal("a.z42", m.Plugins[1].Include[0]);
+    Assert.Equal("b.z42", m.Plugins[1].Exclude[0]);
+    Assert.Equal("copy", m.Plugins[1].Deploy);
+    Assert.Equal("../last", m.Plugins[2].Path);
+    Assert.Equal(1, m.PluginDisableCount);
+    Assert.Equal("off", m.PluginDisables[0]);
+    Assert.Equal(1, m.PluginExportCount);
+    Assert.Equal("carry", m.PluginExports[0].Name);
+    Assert.True(m.PluginExports[0].Internal);
+}

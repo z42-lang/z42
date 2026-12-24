@@ -23,6 +23,7 @@ pub struct DecodedProgram {
     /// meta `repl_rN.zpkg`" WARN for REPL rounds compiled to bytes in memory and
     /// never written to disk. (fix-repl-inmemory-dep-warn)
     pub package_name: Option<String>,
+    pub package_version: Option<String>,
     pub content_id: Option<String>,
 }
 
@@ -145,6 +146,7 @@ fn load_zbc_bytes(raw: &[u8]) -> Result<DecodedProgram> {
         import_namespaces,
         impl_pairs: vec![],
         package_name: None, // bare .zbc carries no zpkg package name
+        package_version: None,
         content_id: None,
     })
 }
@@ -218,6 +220,7 @@ fn load_zpkg_indexed(fs: &dyn Vfs, path: &str, raw: &[u8]) -> Result<DecodedProg
     assemble_zpkg_program(meta.entry, meta.dependencies, module_pairs,
         impl_pairs,
         Some(meta.name)).map(|mut decoded| {
+        decoded.package_version = Some(meta.version);
         decoded.content_id = Some(crate::loader::content_id(raw));
         decoded
     })
@@ -256,6 +259,7 @@ fn load_zpkg_bytes_with_sidecar(
     assemble_zpkg_program(meta.entry, meta.dependencies, module_pairs,
         impl_pairs,
         Some(meta.name)).map(|mut decoded| {
+        decoded.package_version = Some(meta.version);
         decoded.content_id = Some(crate::loader::content_id(raw));
         decoded
     })
@@ -284,6 +288,7 @@ fn assemble_zpkg_program(
         import_namespaces: vec![],
         impl_pairs,
         package_name,
+        package_version: None,
         content_id: None,
     })
 }

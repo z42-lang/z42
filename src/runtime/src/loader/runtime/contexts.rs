@@ -1,6 +1,6 @@
 //! Reflection context operations keep registry guards inside Loader.
 use super::{Arc, Module, NamedFunction, RuntimeLoader};
-use crate::loader::contexts::{AssemblyId, ContextId, ContextLoadError, ContextState, UnloadOutcome};
+use crate::loader::contexts::{AssemblyId, ContextId, ContextLiveness, ContextLoadError, ContextState, UnloadOutcome};
 use crate::object::TypeDesc;
 use crate::object::tokens::TypeId;
 
@@ -15,29 +15,62 @@ impl RuntimeLoader<'_> {
         self.state.context_registry.lock().create_collectible(name)
     }
 
-    /// Load into the context's private arena for reflection.
+    pub(crate) fn projection(&self, handle: &crate::object::NativeData) -> Option<crate::loader::contexts::Projection> {
+        self.state.context_registry.lock().projection(handle)
+    }
+
     pub(crate) fn load_context_program(
-        &self,
-        context: ContextId,
-        path: &str,
+        &self, context: ContextId, path: &str, siblings: bool,
+        resolve: impl FnMut(&str, &str) -> anyhow::Result<Option<crate::loader::package::DependencySource>>,
     ) -> Result<AssemblyId, ContextLoadError> {
-        if self.state.context_registry.lock().context_state(context) != Some(ContextState::Active) {
+        if !self.context_active(context) {
             return Err(ContextLoadError::Inactive);
         }
-        let decoded = crate::loader::package::decode_program_file(
-            self.state.vfs.as_ref(),
-            path,
-        )
-        .map_err(ContextLoadError::Decode)?;
+        let (module, imports) = crate::loader::package::decode_private(self.state.vfs.as_ref(), path, siblings, resolve)
+            .map_err(ContextLoadError::Decode)?;
         let name = std::path::Path::new(path)
             .file_stem()
             .and_then(|name| name.to_str())
             .unwrap_or(path);
-        self.state.context_registry.lock().load_into(context, name, decoded.module)
+        self.state.context_registry.lock().load_linked(context, name, module, imports)
     }
 
     pub(crate) fn unload_context(&self, context: ContextId) -> UnloadOutcome {
         self.state.context_registry.lock().unload(context)
+    }
+
+    pub(crate) fn context_active(&self, id: ContextId) -> bool {
+        self.state.context_registry.lock().context_state(id) == Some(ContextState::Active)
+    }
+
+    /// Admit a call and acquire the exact assembly under the same lock as unload.
+    pub(crate) fn active_plugin_module(&self, assembly: AssemblyId) -> Option<Arc<Module>> {
+        let registry = self.state.context_registry.lock();
+        let owner = registry.assembly_context(assembly)?;
+        if owner == ContextId::ROOT || registry.context_state(owner) != Some(ContextState::Active) {
+            return None;
+        }
+        registry.assembly_module(assembly)
+    }
+
+    /// Diagnostic root walk. The caller holds the VM pause and copies only
+    /// labels and values to a pause-local traversal.
+    pub(crate) fn visit_private_statics(
+        &self, mut visit: impl FnMut(ContextId, AssemblyId, bool, crate::metadata::PrivateReference<'_>, &crate::object::Value),
+    ) {
+        let registry = self.state.context_registry.lock();
+        registry.visit_static_modules(|id, aid, active, module| {
+            module.private.as_ref().unwrap().visit_references(&mut |name, v| visit(id, aid, active, name, v));
+        });
+    }
+
+    pub(crate) fn unloading_snapshot(&self, id: ContextId) -> Option<ContextLiveness> {
+        let registry = self.state.context_registry.lock();
+        (registry.context_state(id) == Some(ContextState::Unloading)).then(|| registry.liveness_snapshot())
+    }
+
+    pub(crate) fn context_diagnostics(&self, id: ContextId) -> String {
+        self.state.context_registry.lock().diagnostics(id)
     }
 
     pub(crate) fn context_name(&self, context: ContextId) -> Option<String> {
@@ -50,6 +83,14 @@ impl RuntimeLoader<'_> {
 
     pub(crate) fn context_assemblies(&self, context: ContextId) -> Vec<AssemblyId> {
         self.state.context_registry.lock().context_assemblies(context)
+    }
+
+    pub(crate) fn package_assemblies(&self, context: ContextId, name: &str) -> Vec<AssemblyId> {
+        self.state.context_registry.lock().package_assemblies(context, name)
+    }
+
+    pub(crate) fn clear_package_index(&self, context: ContextId) {
+        self.state.context_registry.lock().clear_package_index(context);
     }
 
     pub(crate) fn assembly_name(&self, assembly: AssemblyId) -> Option<String> {
@@ -78,6 +119,27 @@ impl RuntimeLoader<'_> {
 
     pub(crate) fn reflection_type_by_id(&self, id: TypeId, assembly: AssemblyId) -> Option<(Arc<TypeDesc>, AssemblyId)> {
         self.state.context_registry.lock().reflection_type_by_id(id, assembly)
+    }
+
+    pub(crate) fn private_type_owner(&self, td: &TypeDesc) -> Option<(AssemblyId, Arc<Module>)> {
+        self.state.context_registry.lock().private_type_owner(td)
+    }
+
+    pub(crate) fn private_receiver(&self, td: &TypeDesc) -> Option<crate::metadata::private_imports::SharedTarget> {
+        let (assembly, module) = self.private_type_owner(td)?;
+        Some(crate::metadata::private_imports::SharedTarget { assembly, module })
+    }
+
+    pub(crate) fn private_assignable(&self, expected: &TypeDesc, td: &TypeDesc) -> bool {
+        std::ptr::eq(expected, td) || self.private_derived(expected, td).is_some()
+    }
+
+    pub(crate) fn private_derived(
+        &self, expected: &TypeDesc, td: &TypeDesc,
+    ) -> Option<crate::metadata::private_imports::SharedTarget> {
+        self.private_receiver(td).filter(|actual| {
+            crate::metadata::private_binding::assignable(&actual.module, td, expected)
+        })
     }
 
     pub(crate) fn assembly_module(&self, assembly: AssemblyId) -> Option<Arc<Module>> {

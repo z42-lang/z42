@@ -55,7 +55,7 @@
 
 ## E01xx — 词法（Lexer）
 
-发射点全在 [`src/compiler/z42c.syntax/src/Lexer/Lexer.z42`](https://github.com/z42-lang/z42/blob/main/src/compiler/z42c.syntax/src/Lexer/Lexer.z42)。
+发射点全在 [`src/compiler/z42c.syntax/src/Lexer.z42`](https://github.com/z42-lang/z42/blob/main/src/compiler/z42c.syntax/src/Lexer.z42)。
 
 | 码 | 含义 | 状态 | 触发示例 |
 |---|---|---|---|
@@ -134,12 +134,12 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 
 | 码 | 含义 | 状态 | 触发示例 |
 |---|---|---|---|
-| E0415 | `readonly` 字段在构造函数外（静态字段则在初始化器外）被赋值 | ✅ AssignTyper.z42（`_checkConstAssign`） | 普通方法里写 `this.RoField = 1;` |
+| E0415 | 在允许初始化的位置以外写入 `readonly` 字段 | ✅ `AssignTyper.CheckWrite` | 普通方法里写 `this.RoField = 1;` 或 `this.RoField++;` |
 | E0416 | `const` 声明缺初始化器 | ✅ StmtBinder.z42（`BoundDeconstructDeclStmt`）、MemberCollector.z42（`Z42FuncType`） | `const int K;` |
 | E0417 | `const` 初始化器不是编译期常量 | ✅ StmtBinder.z42（`BoundDeconstructDeclStmt`）、MemberCollector.z42（`Z42FuncType`） | `const int K = f();` |
-| E0418 | 给 `const` 赋值 | ✅ AssignTyper.z42（`BoundAssign` / `_finishValue`） | `K = 2;` |
+| E0418 | 给 `const` 赋值或对它自增自减 | ✅ `AssignTyper.CheckWrite` | `K = 2;`、`++K;` |
 | E0419 | 常量表达式引用了尚未定义的 `const` | ✅ StmtBinder.z42（`BoundDeconstructDeclStmt`）、MemberCollector.z42（`Z42FuncType`） | `const int A = B; const int B = 1;` |
-| E0452 | 给没有 setter 的属性赋值：`X { get; }` 只读自动属性仅可在构造函数内经 `this` 写；`X { get {..} }` 计算属性任何位置都不可赋值（对标 C# CS0200）。静态属性同理，仅本类静态 ctor 内可写 | ✅ AssignTyper.z42（`_isStaticRecv` / `_checkConstAssign`）、DeclBinder.z42（`_bindClass`） | `obj.GetOnly = 1;` |
+| E0452 | 给没有 setter 的属性写入。只读自动属性仅可在构造器内通过 `this` 初始化，静态自动属性在本类静态构造器中初始化。只有 getter 的计算属性始终只读 | ✅ `AssignTyper.CheckWrite`、`DeclBinder._bindClass` | `obj.GetOnly = 1;`、`obj.GetOnly--;` |
 
 ### 转换与重载
 
@@ -176,7 +176,7 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 | E0477 | 取一个**重载自由函数**的引用时，目标委托类型在场，但**没有任何重载**的签名（形参逐位 + 返回）与该委托**精确相等**。诊断列出该名字下全部候选签名。见 [delegates §2.5](../language/delegates-events.md#25-重载自由函数取引用按目标委托消解) | ✅ `ExprTyper.Funcref.z42`（`_bindFuncRefTargeted`，发 `DiagnosticCodes.FuncRefNoMatchingOverload`） | `Func<string,bool> b = Parse;`，`Parse` 无 `(string)->bool` 重载 |
 | E0478 | 直接解引用受检的形参、调用结果或接收该值的局部变量。先判空，调用结果先存入局部变量。见[空值检查](../language/null-checks.md)。 | ✅ `FlowAnalyzer.z42` | `int M(string? s) { return s.Length; }` |
 | E0479 | [空值检查](../language/null-checks.md) · 把「可能为 null」的值 `return` 给**未标 `?`** 的返回类型。未标的返回类型意味着「调用方不必检查」，放行就等于凭空造一个洞。两条修法诊断里都给：给返回类型加 `?`（把义务传给调用方），或在这里先检查。⚠️ 只认**确定性**来源（标 `?` 的名字 / 标 `?` 的调用结果）；裸 `return null;` **不报**——那是「建议加 `?`」的反向推导，另有其码 | ✅ `FlowAnalyzer.z42` | `string M(string? s) { return s; }` |
-| E0482 | 赋值目标不是左值（没有可写的存储）：`42 = a` / `f() = x` / `(A, B) = (a, b)` 在**表达式位置**。三种写法若放行都是什么也不发生。最伤人的是表达式体成员 `Pair(int a, int b) => (A, B) = (a, b);`：读起来完全像给两个字段赋值，实际字段全 0。⚠️ 与 **E0470**（`ref` 实参左值）不是一回事：那条要「可取址」，严得多；赋值只要「有存储」。| ✅ `AssignTyper.z42`（`_checkAssignable`，发 `DiagnosticCodes.AssignTargetNotLvalue`） | `42 = a;` |
+| E0482 | 赋值或自增自减的目标没有可写存储。表达式位置的 `(A, B)` 会构造新元组，不能用来解构赋值。`ref` 实参还要求能取址，见 E0470 | ✅ `AssignTyper.CheckWrite` | `42 = a;`、`42++;`、`f() = x;` |
 | E0483 | 值类型表达式与 `null` 比较（`==` / `!=`）。值类型永不含 null ⇒ 该比较是**静默恒假/恒真**。 | ✅ `TypeChecker.z42`（`_checkValueTypeNullCompare`，发 `DiagnosticCodes.ValueTypeNullComparison`） | `int x = 1; if (x == null) { }` |
 | E0480 | 使用了已移除的空值运算符 —— `?.`（空条件成员访问）或 `??`（空合并）。**两者同码**：它们是同一个口子的两种写法，都把「可能为 null」静默收尾掉。诊断给迁移写法，并把表达式按等价合法形态解析完（`?.` 按 `.`、`??` 只取左侧）以免级联错（同 E0471 对 `out`/`in` 的手法）。「读设置取默认值」优先换成接受默认值的 API（全仓 70 处 `GetEnvironmentVariable("X") ?? ""` 即如此迁移）。⚠️ 顺带修掉一个真 bug：`?.` 旧脱糖把接收者**绑定两次** ⇒ `F()?.X` **调用 `F` 两次** | ✅ `ExprParser.z42` | `var v = n?.value;` / `string s = a ?? b;` |
 | E0481 | 接口声明了**非法成员**——字段（静态/实例）或嵌套类型。接口只能声明方法、属性、索引器、事件、关联类型。若静默跳过（`interface I { static int X; }`）则 X 无处可用 | ✅ `MemberCollector.z42`（`_fillInterface`） | `interface I { static int X; }` |
@@ -189,7 +189,7 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 | E0490 | [空值检查](../language/null-checks.md) · `Expect(…)` 的理由参数缺失、不是字符串字面量、或是空串。`Expect("理由")` 是空检查义务的**唯一显式逃生口**，它与 C# 的 `!` 的全部区别就在这个参数：`!` 是纯编译期擦除——不检查、不留痕、不解释，出事时在离现场很远的地方崩；`Expect` 运行期**真检查**（为 null 就抛 `NullReferenceException`，消息 = 作者写下的理由），把「**为什么**你认为它非空」留在代码里，可 grep、可在 review 里数。⇒ 理由必须是**字面量**（运行期拼出来的字符串 review 时读不到）且**非空**（`Expect("")` 等于把它还原成 `!`）。⚠️ `Expect` **不是保留字**：收者类型上若有用户自己声明的 `Expect` 成员，**真成员优先**、intrinsic 不介入（全仓已有一个真的：`TomlParser.Expect(char, string)`，12 个调用点）——反向会让升级编译器**静默改变**已有调用的行为；值类型收者同样不介入（值类型永不为 null，那是个恒真检查）。⚠️ 只解除**空检查**义务，不影响确定赋值（E0407） | ✅ `MemberResolver.z42`（`_bindExpectIntrinsic`；常量 `ExpectRequiresLiteralReason`）；发射在 `OperatorEmitter._emitExpect`（`BrCondTerm` + `ThrowTerm`，全用现有指令、VM 一行不改） | `static int M(string? s) { return s.Expect("").Length; }` |
 | E0467 | [变量作用域](../language/scope.md) · 同一作用域里**重复声明**同名局部变量（局部 / foreach / catch / 模式变量 / `ref var`）。对齐 C# CS0128。消息指出第一处的位置。字段、`this`、编译器合成名不参与（局部遮蔽字段合法） | ✅ `TypeChecker.DefineLocal`（常量 `DuplicateLocal`） | `int x = 1; int x = 2;` |
 | E0491 | [变量作用域](../language/scope.md) · 内层作用域声明的名字与**外层**（同一函数体内）的局部变量或形参重名。对齐 C# CS0136。🔴 否则发射端按名字复用寄存器槽 ⇒ **内层那份覆盖外层的值**：`string pm = "o"; while (…) { int pm = 42; }` 之后 `pm` 读到 42；形参 `a` 被块内 `string a` 覆盖。只查到**函数边界**为止：lambda / 局部函数的形参与体内局部可以遮蔽外层名字（C# 8 起允许）；并列作用域各自声明同名、局部遮蔽字段都合法。消息指出外层那处的位置 | ✅ `TypeChecker.DefineLocal`（常量 `LocalShadowsOuter`） | `void F(int a) { if (a > 0) { string a = "s"; } }` |
-| E0492 | 插值洞里表达式之后还有**剩余 token**：`$"{d:F2}"`（格式说明符）/ `$"{a b}"`（手误）。z42 没有格式说明符，若放行，`:F2` 会被静默忽略、`{d:F2}` 原样打出 `3.14159`。⚠️ 位置用整个 `$"…"` token 的 Span，不用子 parser 产的（那些 Span 的 File 是合成的 `"<interp>"`、列号是洞内坐标）。⚠️ 只管「读完了但有剩余」；洞内**解析失败**时诊断仍带假位置 `<interp>(1,4)`，是独立缺口 | ✅ `ExprParser.z42`（`_parseInterpolated`；常量 `InterpHoleTrailing`） | `Console.WriteLine($"{x:F2}");` |
+| E0492 | 插值格式、对齐宽度无效或表达式后有多余 token，例如 `$"{n:Q2}"`。见[字符串](../language/strings.md)。 |
 | E0493 | analyzer 或 generator 插件包加载失败。格式失配时用当前工具链重建；indexed 产物要携带其独立 zbc 文件。插件引用方式见[插件](../toolchain/compile-time-extensions.md)。 | ✅ `FrontLine.z42`（`HandlerZpkgLoadFailed`） | 在 `[dependencies]` 中引用一个缺少配套 zbc 的 indexed 插件包。 |
 | E0494 | `using X;` 里的 `X` **不存在** —— 依赖的包里没有它，本包也没有声明它。不报本码的话，拼错命名空间拿到的不是「没有这个命名空间」，而是后面一堆**位置在别处**的 `E0401` / `E0443`。与 E0436（「用了却没 using」）互为反向：那条查漏，这条查错。⚠️ **父命名空间算已知**——`using Std;` 合法，即便注册的只有 `Std.IO` / `Std.Text`；无依赖目录的单文件路径整条跳过（已知集为空，否则全量误报） | ✅ `PackageCompile.z42`（常量 `UnknownNamespace`） | `using Z42.Totally.Bogus;` |
 | E0495 | [运算符重载](../language/operator-overloading.md)的符号、参数个数或复合赋值声明不合法，或直接声明了复合赋值保留方法名 | ✅ `MemberParser.z42`（`OperatorNotOverloadable`） | `class C { public static void operator +=(int n) {} }` 应去掉 `static` |
@@ -255,7 +255,7 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 `DiagnosticCodes.z42` 里 `ForwardTargetNotFound = E0464` / `ForwardNotRenderable = E0465` /
 `ForwardAmbiguous = E0466` 这组**常量名与实际发射不一致**（`ForwardSkipped` 的值是 I0466）。
 实际发出来的是下面四个，含义取自
-[`ForwardGenerator.z42`](https://github.com/z42-lang/z42/blob/main/src/compiler/z42c.plugin/src/ForwardGenerator.z42)
+[`ForwardGenerator.z42`](https://github.com/z42-lang/z42/blob/main/src/compiler/z42c.plugin/src/Generation/ForwardGenerator.z42)
 的诊断文本：
 
 | 码 | 实际含义（按发射点消息） | 状态 |

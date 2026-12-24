@@ -1,0 +1,11 @@
+// tier: full
+namespace Bench.GenericScalar;
+using Std.IO;
+[MethodImpl(MethodImplOptions.NoInlining)]
+T At<T>(T[] values, int index) { return values[index]; }
+void Main() {
+    int[] items = [1, 2, 3, 4];
+    int total = 0;
+    for (int i = 0; i < 500000; i++) { total += At<int>(items, i & 3); }
+    Console.WriteLine(total);
+}

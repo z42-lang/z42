@@ -1,0 +1,132 @@
+namespace Z42.Semantics;
+
+using Z42.Core;
+using Z42.Symbols;
+
+// 绑定点选择调用形式，节点统一保存签名和返回类型。实参数组可能含备用空间，
+// 只有前 ArgCount 项属于这次调用。
+public sealed class BoundCall : BoundExpr {
+    public string Kind;
+    public BoundExpr Receiver;
+    public string OwnerClass;
+    public string MethodName;
+    public BoundExpr[] Args;
+    public int ArgCount;
+    private Z42Type _retType;
+
+    // 可空标记来自重载决议选中的签名。泛型代换或拆箱可以改变表达式类型，
+    // 不能据此反查声明签名。
+    public Z42FuncType CalleeSig;
+    public bool RetIsNullable;
+    public int AsyncConsume;   // 0=同步/未消费，1=await，2=sync
+    public MethodSymbol InstanceMethod;
+
+    // 类级型参代换后的返回类型。仅已特化的值类型用它选择隐藏返回槽，
+    // 擦除调用仍以 _retType 和外层 BoundConvert 描述装箱与拆箱。
+    public Z42Type InstRetType;
+    public Z42Type[] MethodTypeArgs;
+    public int MethodTypeArgCount;
+    // 外层方法级型参的下标，供发射端转发为 $mta:<idx>。具体类型填 -1。
+    public int[] MethodTypeArgFwd;
+    public string[] WitnessArguments;
+    public int WitnessSlot;
+    public UnionCaseSymbol UnionCase;
+    public int[] UnionArgumentOrder;
+
+    // 局部函数和未解析的自由函数没有 FreeNs，按调用方命名空间限定。
+    public string FreeNs;
+    public bool FreeImported;
+    // 静态方法和基类构造器按声明类的命名空间限定，IR 短名不足以区分跨命名空间的同名类。
+    public Z42ClassType OwnerCt;
+    public Z42InstantiatedType StaticOwnerInstance;
+    public string IfaceSlot;
+    public Z42InstantiatedInterfaceType OpenIfaceSlot;
+
+    private BoundCall(string kind, string owner, string name, BoundExpr[] args, int count,
+                      Z42FuncType sig, Z42Type result, Span span) {
+        this.Span = span;
+        this.Kind = kind;
+        this.OwnerClass = owner;
+        this.MethodName = name;
+        this.Args = args;
+        this.ArgCount = count;
+        this.CalleeSig = sig;
+        this.RetIsNullable = sig != null && sig.RetIsNullable;
+        // 代换后的结果优先。解析失败且没有显式恢复类型时，用错误类型阻断级联诊断。
+        if (result != null) { this._retType = result; }
+        else if (sig != null) { this._retType = sig.Ret; }
+        else { this._retType = new Z42ErrorType(); }
+        this.MethodTypeArgs = new Z42Type[0];
+        this.MethodTypeArgFwd = new int[0];
+        this.WitnessArguments = new string[0];
+        this.FreeNs = null;
+        this.IfaceSlot = "";
+    }
+
+    public static BoundCall Instance(BoundExpr receiver, string owner, string name, BoundExpr[] args,
+                                     int count, Z42FuncType sig, Span span, Z42Type result = null) {
+        var call = new BoundCall("instance", owner, name, args, count, sig, result, span);
+        call.Receiver = receiver;
+        return call;
+    }
+
+    // 诊断恢复、松绑定和合成调用没有可供流分析使用的签名，显式保留其类型。
+    public static BoundCall InstanceWithoutSignature(BoundExpr receiver, string owner, string name,
+                                                     BoundExpr[] args, int count, Z42Type result, Span span) {
+        return BoundCall.Instance(receiver, owner, name, args, count, null, span, result);
+    }
+
+    public static BoundCall Static(Z42ClassType owner, string ownerKey, string name, BoundExpr[] args,
+                                   int count, Z42FuncType sig, Span span, Z42Type result = null) {
+        var call = new BoundCall("static", ownerKey, name, args, count, sig, result, span);
+        call.OwnerCt = owner;
+        return call;
+    }
+
+    public static BoundCall Free(string name, BoundExpr[] args, int count, Z42FuncType sig, Span span) {
+        return new BoundCall("free", "", name, args, count, sig, null, span);
+    }
+
+    // this(...) 与 base(...) 都在原接收者上初始化，不能把它当作按值实参复制。
+    public static BoundCall BaseCtor(BoundExpr receiver, Z42ClassType owner, string ownerKey, string key,
+                                     BoundExpr[] args, Span span) {
+        var call = new BoundCall("base_ctor", ownerKey, key, args, args.Length, null, new Z42VoidType(), span);
+        call.Receiver = receiver;
+        call.OwnerCt = owner;
+        return call;
+    }
+
+    public static BoundCall UnionValue(Z42Type owner, UnionCaseSymbol branch, BoundExpr[] args,
+                                       int count, int[] order, Span span) {
+        var call = new BoundCall("union", owner.Name(), branch.Name, args, count, null, owner, span);
+        call.UnionCase = branch;
+        call.UnionArgumentOrder = order;
+        return call;
+    }
+
+    public static BoundCall Witness(string name, BoundExpr[] args, Z42FuncType sig, int slot, Span span) {
+        var call = new BoundCall("witness", "", name, args, args.Length, sig, null, span);
+        call.WitnessSlot = slot;
+        return call;
+    }
+
+    // 继承的接口成员以声明接口及其类型实参选槽，避免裸名命中错误重载。
+    public void BindIfaceSlot(Z42InterfaceType owner, string method) {
+        this.IfaceSlot = IfaceSlotKeys.CallSite(owner, method);
+        this.OpenIfaceSlot = owner is Z42InstantiatedInterfaceType && !IfaceSlotKeys.IsClosed(owner)
+            ? owner as Z42InstantiatedInterfaceType : null;
+    }
+
+    public void Retype(Z42Type t) { this._retType = t; }
+    public override Z42Type Type() { return this._retType; }
+    public override R Accept<R, D>(IBoundExprVisitor<R, D> v, D d) { return v.VisitCall(this, d); }
+    public override string Dump() {
+        string head = "(call " + this.MethodName;
+        if (this.Kind == "instance") { head = "(call-inst " + this.Receiver.Dump() + " " + this.MethodName; }
+        else if (this.Kind == "static") { head = "(call-static " + this.OwnerClass + " " + this.MethodName; }
+        string s = head;
+        int i = 0;
+        while (i < this.ArgCount) { s = s + " " + this.Args[i].Dump(); i = i + 1; }
+        return s + " :" + this._retType.Name() + ")";
+    }
+}

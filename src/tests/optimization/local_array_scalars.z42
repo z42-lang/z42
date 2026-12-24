@@ -1,0 +1,30 @@
+namespace Demo;
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Extract(int x, int y) {
+    int[] p = [x, y, x + y];
+    return p[0] + p[2] + p.Length;
+}
+
+T At<T>(T[] a, int i) { return a[i]; }
+struct Value { public int Id; }
+
+void Main() {
+    Assert.Equal(20, Extract(6, 5));
+    int x = 42;
+    int[] a = [x, 2];
+    x = 9;
+    Assert.Equal(42, a[0]);
+    a[1] = 8;
+    Assert.Equal(8, a[1]);
+    Assert.Equal(42, At<int>(a, 0));
+    var v = new Value();
+    v.Id = 17;
+    Value[] items = [v];
+    var saved = At<Value>(items, 0);
+    items[0].Id = 99;
+    Assert.Equal(17, saved.Id);
+    bool caught = false;
+    try { int[] shortArray = [1, 2]; var bad = shortArray[2]; }
+    catch (IndexOutOfRangeException e) { caught = true; }
+    Assert.True(caught);
+}

@@ -845,13 +845,11 @@ void test_readonly_bare_method_assign_error() {
     string src = "class C { readonly int x; C(int a){ this.x=a; } void set(int a) { x = a; } }";
     Assert.True(SemanticDump.ErrorCount(src) > 0);
 }
-// ── fix-static-readonly-not-enforced：**静态** readonly 此前完全不被强制 ──────────────
-// _checkReadonlyAssign 只覆盖 BoundMember / BoundIdent 两种实例写法，静态字段赋值走
-// BoundStaticGet → 落不进检查 → `C.S = 99` 静默放行，readonly 加在静态字段上说了不算。
+// 静态 readonly 字段只能在初始化器或本类静态构造器中写入。
 
 [Test]
 void test_static_readonly_assign_error() {
-    // 类外写 static readonly → E0415（静态无 ctor-this 豁免，唯一合法写点是初始化器）。
+    // 类外写 static readonly → E0415。
     string src = "class C { public static readonly int S = 8; } class U { void f() { C.S = 99; } }";
     Assert.Equal("E0415", SemanticDump.FirstErrorCode(src));
 }

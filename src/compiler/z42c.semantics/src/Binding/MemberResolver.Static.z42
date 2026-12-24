@@ -28,10 +28,8 @@ public sealed partial class MemberResolver {
                 sg.IsProp = true;
                 sg.PropBacking = sfs.PropBackingName;
                 if (!sfs.IsPropNoSetter) { sg.PropSetter = "set_" + name; }
-                if (MemberResolver.IsUnionPropertyType(sfs.FieldType)) {
-                    if (!writing && sfs.GetterVis != "") {
-                        this._tc._access.CheckAccess(sfs.GetterVis, sfs.ContainingTypeName, env, env.Symbols, "property getter", name, sp);
-                    }
+                this._tc._access.CheckGetter(sfs, writing, env, sp);
+                if (sfs.SetterVis != "" || MemberResolver.IsUnionPropertyType(sfs.FieldType)) {
                     sg.PropSetterSymbol = sct.Methods.Get(sg.PropSetter) as MethodSymbol;
                 }
             }
@@ -49,21 +47,20 @@ public sealed partial class MemberResolver {
                                                  MethodSymbol getter, Span sp, TypeEnv env, bool writing) {
         MethodSymbol setter = owner.Methods.Get("set_" + name) as MethodSymbol;
         if (setter != null && !setter.IsStatic) { setter = null; }
-        bool union = getter.RequiredUnionTypes != null || (setter != null && setter.RequiredUnionTypes != null);
-        MethodSymbol accessor = union && writing && setter != null ? setter : getter;
-        if (accessor == getter) {
+        // 直接写入只需要 setter。它的权限和签名在 CheckWrite 中统一检查。
+        if (!writing || setter == null) {
             this._tc._access.CheckAccess(getter.Visibility, getter.ContainingTypeName, env, env.Symbols, "property", name, sp);
             this._tc._access.CheckDeprecatedM(getter, name, sp);
-        }
-        if (!this._tc._overload.CheckUnionSignature(accessor, env.Symbols, sp)) {
-            return new BoundError("unavailable property layout", new Z42ErrorType(), sp);
+            if (!this._tc._overload.CheckUnionSignature(getter, env.Symbols, sp)) {
+                return new BoundError("unavailable property layout", new Z42ErrorType(), sp);
+            }
         }
         var access = new BoundStaticGet(clsName, name, getter.Signature.Ret, sp);
         access.OwnerCt = owner;
         access.IsProp = true;
         if (setter != null) {
             access.PropSetter = "set_" + name;
-            if (union) { access.PropSetterSymbol = setter; }
+            access.PropSetterSymbol = setter;
         }
         return access;
     }
@@ -99,7 +96,7 @@ public sealed partial class MemberResolver {
             "static method `" + name + "` is declared on base class `" + ms.ContainingTypeName + "`, not on `" + recvName
             + "`; call it through the declaring class: `" + ms.ContainingTypeName + "." + name + "(...)`", sp);
         args = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, null, env);
-        return new BoundCall("static", false, null, recvName, name, args, argCount, new Z42ErrorType(), sp);
+        return BoundCall.Static(null, recvName, name, args, argCount, null, sp);
     }
 
     // 类名接收者上找不到静态方法：两处限定静态调用（裸类名 / ns 限定）共用的报错出口。
@@ -108,7 +105,7 @@ public sealed partial class MemberResolver {
             this._tc._diags.Error(DiagnosticCodes.UndefinedSymbol, "no static method `" + name + "` on `" + ct.Name() + "`", sp);
         }
         args = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, null, env);
-        return new BoundCall("static", false, null, recvName, name, args, argCount, new Z42ErrorType(), sp);
+        return BoundCall.Static(null, recvName, name, args, argCount, null, sp);
     }
 
     // `C.x` 在 C 上不是静态成员时的诊断（类名接收者的成员读）。返回 null = 不归这里管，调用方照旧回落：

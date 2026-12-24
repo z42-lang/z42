@@ -1,5 +1,4 @@
 namespace Std.Json;
-using Std.Text;
 
 /// 递归下降的 RFC 8259 JSON 解析器。
 public sealed class JsonParser {
@@ -65,13 +64,14 @@ public sealed class JsonParser {
     // Error at the current position. Line / column (1-based) are derived from
     // `_pos`: line = 1 + newlines before it, column = chars since the last one.
     private JsonException Err(string msg) {
-        char[] cs = this._chars;
+        // 已消费的字符串可能在 _chars 中原地解码过，诊断必须按原文换行计数。
+        string source = this._src;
         int end = this._pos;
         if (end > this._len) { end = this._len; }
         int line = 1;
         int lastNl = -1;
         for (int i = 0; i < end; i++) {
-            if (cs[i] == '\n') { line = line + 1; lastNl = i; }
+            if (source[i] == '\n') { line = line + 1; lastNl = i; }
         }
         return new JsonException(msg, line, this._pos - lastNl);
     }
@@ -128,12 +128,6 @@ public sealed class JsonParser {
             this._pos = n;
             throw this.Err("unterminated block comment");
         }
-    }
-
-    private string CharToString(char c) {
-        char[] arr = new char[1];
-        arr[0] = c;
-        return String.FromChars(arr);
     }
 
     // ── Value dispatch ───────────────────────────────────────────────────
@@ -228,48 +222,48 @@ public sealed class JsonParser {
             if (c == '\\' || (int)c < 32) { break; }
             p = p + 1;
         }
-        // Slow path (escape / control char / unterminated): run-flush the ordinary
-        // spans as Substrings into a builder, decode escapes in between.
-        StringBuilder sb = new StringBuilder();
-        int runStart = start;
-        this._pos = p;
-        while (this._pos < n) {
-            char c = cs[this._pos];
+        // 每个转义最多产生一个标量。写入位置永远不超过读取位置，普通前缀无需搬移。
+        int write = p;
+        while (p < n) {
+            char c = cs[p];
             if (c == '"') {
-                if (this._pos > runStart) { sb.Append(this._src.Substring(runStart, this._pos - runStart)); }
-                this._pos = this._pos + 1;
-                return sb.ToString();
+                this._pos = p + 1;
+                char[] value = new char[write - start];
+                Array.Copy(cs, start, value, 0, value.Length);
+                return String.FromChars(value);
             }
             if ((int)c < 32) {
+                this._pos = p;
                 throw this.Err("unescaped control character in string");
             }
+            p++;
             if (c == '\\') {
-                if (this._pos > runStart) { sb.Append(this._src.Substring(runStart, this._pos - runStart)); }
-                this._pos = this._pos + 1;
-                if (this._pos >= n) { throw this.Err("unterminated escape"); }
-                char esc = cs[this._pos];
-                this._pos = this._pos + 1;
-                if (esc == '"')       { sb.Append("\""); }
-                else if (esc == '\\') { sb.Append("\\"); }
-                else if (esc == '/')  { sb.Append("/"); }
-                else if (esc == 'n')  { sb.Append("\n"); }
-                else if (esc == 't')  { sb.Append("\t"); }
-                else if (esc == 'r')  { sb.Append("\r"); }
-                else if (esc == 'b')  { sb.Append('\b'); }
-                else if (esc == 'f')  { sb.Append('\f'); }
-                else if (esc == 'u')  { sb.Append(this.ParseUnicodeEscape()); }
-                else { throw this.Err("unknown escape: \\" + this.CharToString(esc)); }
-                runStart = this._pos;
-            } else {
-                this._pos = this._pos + 1;
+                this._pos = p;
+                c = this.ReadEscape();
+                p = this._pos;
             }
+            cs[write++] = c;
         }
+        this._pos = p;
         throw this.Err("unterminated string");
     }
 
-    // Parse 4-digit hex, return a 1-char string. Handles surrogate pairs
-    // (😀 → single supplementary codepoint).
-    private string ParseUnicodeEscape() {
+    private char ReadEscape() {
+        if (this._pos >= this._len) { throw this.Err("unterminated escape"); }
+        char esc = this._chars[this._pos];
+        this._pos++;
+        if (esc == '"' || esc == '\\' || esc == '/') return esc;
+        if (esc == 'n') return '\n';
+        if (esc == 't') return '\t';
+        if (esc == 'r') return '\r';
+        if (esc == 'b') return '\b';
+        if (esc == 'f') return '\f';
+        if (esc == 'u') return this.ParseUnicodeEscape();
+        throw this.Err("unknown escape: \\" + esc.ToString());
+    }
+
+    // 一对 UTF-16 代理项合并为一个 Unicode 标量。
+    private char ParseUnicodeEscape() {
         int v = this.ReadHex4();
         // High surrogate? Look for low surrogate \uDxxx pair.
         if (v >= 0xD800 && v <= 0xDBFF) {
@@ -280,9 +274,7 @@ public sealed class JsonParser {
                 int low = this.ReadHex4();
                 if (low >= 0xDC00 && low <= 0xDFFF) {
                     int codepoint = 0x10000 + (v - 0xD800) * 0x400 + (low - 0xDC00);
-                    char[] arr = new char[1];
-                    arr[0] = (char)codepoint;
-                    return String.FromChars(arr);
+                    return (char)codepoint;
                 }
                 throw this.Err("invalid low surrogate after high surrogate");
             }
@@ -291,9 +283,7 @@ public sealed class JsonParser {
         if (v >= 0xDC00 && v <= 0xDFFF) {
             throw this.Err("lone low surrogate (no preceding high surrogate)");
         }
-        char[] arr = new char[1];
-        arr[0] = (char)v;
-        return String.FromChars(arr);
+        return (char)v;
     }
 
     private int ReadHex4() {

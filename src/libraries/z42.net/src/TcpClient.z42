@@ -12,6 +12,86 @@
 //!
 //! wasm32 目标上所有 socket 操作抛 `NetUnsupportedException`。
 //!
+//! ## 流式上传表单和文件
+//!
+//! 在 `Std.Net.Http` 中，用 `MultipartFormData` 按顺序添加字段和文件。下面的例子借用
+//! `Std.IO.FileStream`，从当前位置上传到文件末尾，发送完成后由调用方关闭文件。
+//!
+//! ```z42
+//! using var file = new FileStream("report.csv");
+//! var form = new MultipartFormData();
+//! form.AddField("tag", "月报").AddField("tag", "销售");
+//! form.AddFile("attachment", "report.csv", file, "text/csv");
+//! var request = new HttpRequest(HttpMethod.Post, url);
+//! var response = client.Send(request.SetMultipartForm(form));
+//! ```
+//!
+//! 绑定后表单冻结，自动生成带边界的 `Content-Type`。文件都可定位时使用 `Content-Length`，
+//! 启用重定向后 `Send` 可重放 307 和 308。若含只能向前读的流，则分块上传并保留原 307 或 308 响应。
+//!
+//! ## 流式接收上传
+//!
+//! 在处理请求前调用 `server.SetStreamRequestBodies(true)`，避免预先缓冲整个请求。服务端仍会执行
+//! `SetMaxBodyBytes` 设置的请求体总上限。下面的处理函数把第一个文件复制到应用选定的 `output` 流。
+//!
+//! ```z42
+//! server.HandleNext(ctx => {
+//!     var reader = ctx.OpenMultipartForm(16384, 32, 8388608L);
+//!     bool copied = false;
+//!     while (true) {
+//!         var part = reader.ReadNext();
+//!         if (part != null) {
+//!             if (!copied && part.FileName != null) {
+//!                 part.Body.CopyTo(output);
+//!                 copied = true;
+//!             }
+//!         } else {
+//!             break;
+//!         }
+//!     }
+//!     if (copied) ctx.SendText(200, "已接收");
+//!     else ctx.SendText(400, "缺少文件");
+//! });
+//! ```
+//!
+//! `ReadNext()` 会跳过当前段的剩余内容并使其流失效。读取短文本字段时可用
+//! `Utf8.GetString(part.Body.ReadAllBytes(4096))` 限制字节数。文件名来自客户端，不要直接用于构造路径。
+//! 读取到 null 才表示整个表单已经验证完成。若后续段出错，应用需处理此前已写入的部分数据。
+//!
+//! ## 服务器发送事件（SSE）
+//!
+//! 在 `Std.Net.Http` 中，服务端可以在请求处理函数中调用 `ctx.SendEventStream`，逐条发送进度并立即刷新。
+//!
+//! ```z42
+//! ctx.SendEventStream(events => {
+//!     events.WriteRetry(3000L);
+//!     events.WriteEvent("50%", "progress", "1");
+//!     events.WriteEvent("100%", "progress", "2");
+//! });
+//! ```
+//!
+//! 客户端使用 `SendStreaming`。读取器每次返回一条完整的事件，流结束时返回 null。
+//!
+//! ```z42
+//! var response = client.SendStreaming(new HttpRequest(HttpMethod.Get, url));
+//! try {
+//!     var input = response.OpenEventStream();
+//!     while (true) {
+//!         var item = input.ReadEvent();
+//!         if (item != null) {
+//!             Console.WriteLine(item.EventType + " " + item.Data);
+//!         } else {
+//!             break;
+//!         }
+//!     }
+//! } finally {
+//!     response.BodyStream.Close();
+//! }
+//! ```
+//!
+//! `SseReader` 和 `SseWriter` 也能直接接收字节流。使用严格 UTF-8，连接中断时由调用方决定是否重连。
+//! 可以读取 `RetryMilliseconds` 和 `LastEventId`，在下一次请求中设置 `Last-Event-ID`。
+//!
 //! ## 不支持
 //!
 //! - HTTP/2、HTTP/3：只有 HTTP/1.1

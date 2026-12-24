@@ -1,0 +1,15 @@
+namespace Demo;
+
+(int Width, int Height) Size() { return (4, 3); }
+
+void Main() {
+    var size = Size();
+    var p = (X: 10, Y: 20);
+    (int A, int B) other = (7, 8);
+    Assert.Equal(12, size.Width * size.Height);
+    Assert.Equal(30, p.X + p.Y);
+    Assert.Equal(15, other.A + other.B);
+    Assert.Equal(10, p.Item1);
+    p.X = 42;
+    Assert.Equal(42, p.Item1);
+}

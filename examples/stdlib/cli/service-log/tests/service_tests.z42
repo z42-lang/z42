@@ -46,7 +46,7 @@ void test_filter_before_access_and_allowlist() {
         service.Completed(new Request(42, "secret\nforged"));
         Assert.Equal(1, writer.Calls);
         Assert.True(writer.Text.StartsWith("["));
-        Assert.True(writer.Text.EndsWith("] completed request=\"42\"\n"));
+        Assert.True(writer.Text.EndsWith("] completed request_id=\"42\"\n"));
         Assert.False(writer.Text.Contains("secret"));
     } finally { Log.SetMinLevel(old); }
 }
@@ -67,7 +67,7 @@ void test_failure_and_recursion_release_writer() {
         writer.Reenter = null;
         service.Completed(request);
         Assert.Equal(3, writer.Calls);
-        Assert.True(writer.Text.EndsWith("] completed request=\"1\"\n"));
+        Assert.True(writer.Text.EndsWith("] completed request_id=\"1\"\n"));
     } finally { Log.SetMinLevel(old); }
 }
 
@@ -92,8 +92,8 @@ void test_two_workers_share_whole_lines() {
         foreach (var line in writer.Text.Split("\n")) {
             if (line == "") { continue; }
             Assert.True(line.StartsWith("["));
-            if (line.EndsWith("] completed request=\"1\"")) { first++; }
-            if (line.EndsWith("] completed request=\"2\"")) { second++; }
+            if (line.EndsWith("] completed request_id=\"1\"")) { first++; }
+            if (line.EndsWith("] completed request_id=\"2\"")) { second++; }
         }
         Assert.Equal(25, first);
         Assert.Equal(25, second);

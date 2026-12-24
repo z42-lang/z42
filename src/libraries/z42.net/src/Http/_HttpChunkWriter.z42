@@ -1,0 +1,80 @@
+namespace Std.Net.Http;
+
+using Std.Encoding;
+using Std.IO;
+
+// 一次非空写入对应一个 HTTP 分块。只有生产者正常返回才能写终止块。
+// 传输流仍归发起这次请求或响应的调用方管理。
+internal sealed class _HttpChunkWriter : Stream {
+    private Stream _dest;
+    private byte[] _crlf = Utf8.GetBytes("\r\n");
+    private bool _closed;
+
+    internal _HttpChunkWriter(Stream dest) {
+        this._dest = dest;
+    }
+
+    internal static void CopyBody(Stream source, Stream destination) {
+        var chunks = new _HttpChunkWriter(destination);
+        byte[] buffer = new byte[16384];
+        while (true) {
+            int count = source.Read(buffer, 0, buffer.Length);
+            if (count <= 0) break;
+            chunks.Write(buffer, 0, count);
+        }
+        chunks.Finish();
+    }
+
+    /// 正常结束、关闭或底层写入失败后返回 false。
+    public override bool CanWrite() { return !this._closed; }
+
+    /// 写入一个带长度前缀和 CRLF 的分块。零长度写入不结束正文。
+    public override void Write(byte[] bytes, int offset, int count) {
+        if (this._closed) throw new InvalidOperationException("HTTP: chunk writer closed");
+        if (count == 0) return;
+        byte[] header = Utf8.GetBytes(_HttpChunkWriter._toHex(count) + "\r\n");
+        this._closed = true;
+        this._dest.Write(header, 0, header.Length);
+        this._dest.Write(bytes, offset, count);
+        this._dest.Write(this._crlf, 0, this._crlf.Length);
+        this._closed = false;
+    }
+
+    /// 刷新底层传输流，分块响应仍可继续写入。
+    public override void Flush() {
+        if (this._closed) throw new InvalidOperationException("HTTP: chunk writer closed");
+        this._closed = true;
+        this._dest.Flush();
+        this._closed = false;
+    }
+
+    internal void Finish() {
+        if (this._closed) throw new InvalidOperationException("HTTP: chunk writer closed");
+        this._closed = true;
+        byte[] tail = Utf8.GetBytes("0\r\n\r\n");
+        this._dest.Write(tail, 0, tail.Length);
+    }
+
+    /// 禁止继续写入，不补终止块，不关闭底层传输流。
+    public override void Close() { this._closed = true; }
+
+    private static string _toHex(int value) {
+        if (value == 0) return "0";
+        string digits = "0123456789abcdef";
+        char[] rev = new char[8];
+        int len = 0;
+        int n = value;
+        while (n > 0) {
+            rev[len] = digits.CharAt(n & 15);
+            len = len + 1;
+            n = n >> 4;
+        }
+        char[] outChars = new char[len];
+        int i = 0;
+        while (i < len) {
+            outChars[i] = rev[len - 1 - i];
+            i = i + 1;
+        }
+        return String.FromChars(outChars);
+    }
+}

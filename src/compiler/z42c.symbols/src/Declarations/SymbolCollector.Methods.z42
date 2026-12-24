@@ -1,0 +1,115 @@
+namespace Z42.Symbols;
+
+using Z42.Syntax;
+using Z42.Core;
+
+public sealed partial class SymbolCollector {
+    // add-type-based-overloads D7：实例方法协议豁免名单——这些名字被 Rust VM / TypeChecker 自身按
+    // 裸字符串字面量硬编码查找（见 design.md D7 逐名核实表），mangle 会断查找，永不参与实例 mangle。
+    // ToString=VM dispatch.rs/jit value.rs 硬编码；Equals/GetHashCode/GetType=DependencyIndex._isProtocol
+    // 因 Object 全员继承排除跨包裸名索引；get_Item/set_Item=TypeChecker 自身字面量查找。
+    // 不含 op_*：操作符是静态方法，走既有静态 mangle 规则，不受此名单约束（见 D7  订正）。
+    // public：TypeChecker._checkDuplicateStaticOverloads 泛化后同样需要跳过这批名字（单一豁免名单来源）。
+    public static bool IsProtocolExempt(string name) {
+        return name == "ToString" || name == "Equals" || name == "GetHashCode" || name == "GetType"
+            || name == "get_Item" || name == "set_Item";
+    }
+
+    // add-user-conversions：转换运算符方法名（op_Implicit / op_Explicit）。
+    public static bool _isConvOp(string name) { return name == "op_Implicit" || name == "op_Explicit"; }
+
+    // ── 方法注册（唯一入口）─────────────────────────────────────────────────
+    // unify-regkey-source-of-truth：**把「算键」与「写键」绑成一个不可分割的动作。**
+    //
+    // 此前注册散在两处、各写各的，于是 `InheritanceResolver._passImpls` 只做了
+    // `target.Methods.Put(md.Name, sym)` 而**忘了写 md.RegKey** —— impl-block 方法的
+    // RegKey 因此恒为空串，逼得全部消费点都得挂「退回裸名」的兜底。走本入口后，
+    // 「注册了却没填 RegKey」在结构上不可能发生。
+    //
+    // 读侧的对应物是 `OverloadResolver.MethodKeyOf`（解析键的唯一实现）。unify-regkey-phase2 起
+    // 它**不再回落**、空 RegKey 直接抛 —— 即：任何新的方法注册路径都必须走本入口，否则编译期炸。
+    //
+    // 注：调用方各自决定 `key` —— `MemberCollector._fillClass` 用 primary/非-primary 规则算，
+    // `InheritanceResolver._passImpls` 恒用裸名（**impl 方法不参与 primary/非-primary**，
+    // 把它并入会 rekey 既有键 + 需格式 bump，是独立的语义扩展，本变更明确不做）。
+    public static void RegisterMethod(Z42ClassType ct, MethodDecl md, MethodSymbol sym, string key) {
+        sym.RegKey = key;
+        md.RegKey  = key;
+        ct.Methods.Put(key, sym);
+    }
+
+    // tp/tpc = 类的活跃类型形参；与方法自身型参（md.TypeParams，2A-2）合并后解析签名。
+    internal MethodSymbol _methodSymbol(SymbolTable table, MethodDecl md, string containing, string[] tp, int tpc) {
+        int mtpc = md.TypeParams.Count;
+        string[] all = this._mergeParams(tp, tpc, md.TypeParams.Names, mtpc);
+        int allc = tpc + mtpc;
+        Z42Type[] ps = new Z42Type[md.ParamCount];
+        int k = 0;
+        while (k < md.ParamCount) {
+            ps[k] = table.ResolveTypeP(md.Params[k].Type, all, allc);
+            this._chkTypeRefT(ps[k], md.Params[k].Type, containing, table, md.Params[k].Type.Span);
+            MustDisposeCheck.CheckDisallowedSlot(this.Diags, table, ps[k], "parameter", md.Params[k].Name, md.Params[k].Type.Span);
+            k = k + 1;
+        }   // enforce-class-access：方法参数类型引用 + E0456 声明位
+        Z42Type ret = table.ResolveTypeP(md.RetType, all, allc);
+        if (!md.IsCtor) {
+            this._chkTypeRefT(ret, md.RetType, containing, table, md.RetType.Span);
+            MustDisposeCheck.CheckContained(this.Diags, table, ret, md.RetType.Span);
+        }   // enforce-class-access：方法返回类型引用 + E0456（ctor RetType 是占位空名，跳过）
+        if (md.IsCtor) { ret = new Z42VoidType(); }   // 构造器返回 void（RetType 是占位空名）
+        var sig = new Z42FuncType(ps, md.ParamCount, ret);
+        bool isAsync = Mod.Has(md.ModFlags, Mod.Async);
+        if (isAsync) {
+            if (md.IsCtor) {
+                this.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid, "constructors cannot be declared `async`", md.Span);
+                isAsync = false;
+            } else if (md.Name.StartsWith("op_")) {
+                this.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid, "operators cannot be declared `async`", md.Span);
+                isAsync = false;
+            }
+        }
+        sig.IsAsync = isAsync;
+        // simplify-ref-parameters：把 AST 的 `ref` 标记搬进签名。此前 `Param.IsRef` 只到 caller 侧
+        // 的 load_local_addr 就断了，语义层拿不到 ⇒ 调用点漏写 `ref` 无从判定（写入静默丢失）。
+        bool[] refs = new bool[md.ParamCount];
+        int rk = 0;
+        while (rk < md.ParamCount) {
+            refs[rk] = md.Params[rk].IsRef;
+            if (isAsync && refs[rk]) {
+                this.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                    "`async` function `" + md.Name + "` cannot declare `ref` parameter `" + md.Params[rk].Name + "`",
+                    md.Params[rk].Span);
+            }
+            rk = rk + 1;
+        }
+        sig.ParamIsRef = refs; sig.RefInfoKnown = true;   // 本地签名从 AST 填，恒可信
+        // define-null-check-marks：`?` 标记。AST 里 `NullableType` 还在（ResolveTypeP 对引用类型
+        // 把它擦成 inner），故从 **AST** 取而不是从解析后的类型取。
+        bool[] nulls = new bool[md.ParamCount];
+        int nk = 0;
+        while (nk < md.ParamCount) { nulls[nk] = (md.Params[nk].Type is NullableType); nk = nk + 1; }
+        sig.ParamIsNullable = nulls;
+        sig.RetIsNullable = (md.RetType is NullableType);
+        // add-params-varargs：末参标记 params → 记录变长起点（parser 已保证仅末参合法）。
+        if (md.ParamCount > 0 && md.Params[md.ParamCount - 1].IsParams) { sig.ParamsFrom = md.ParamCount - 1; }
+        var ms = new MethodSymbol(md.Name, this._vis(md.ModFlags, (containing == "" ? "internal" : "private")), sig, Mod.Has(md.ModFlags, Mod.Static), containing, true, md);
+        ms.IsSealed = Mod.Has(md.ModFlags, Mod.Sealed);   // impl-sealed-semantics-devirt：本地方法级 sealed
+        ms.TypeParamCount = mtpc;   // add-array-paired-sort：方法级泛型形参个数，供泛型 arity 重载过滤
+        // 按名代换签名要名字。parser 的 `TypeParams.Names` 是带余量的容量数组（Count 另记），这里裁成恰好
+        // `TypeParamCount` 长 —— 消费方按 `.Length` 取型参个数，与导入侧（精确长度）同口径。
+        string[] tpn = new string[mtpc];
+        int ti = 0;
+        while (ti < mtpc) { tpn[ti] = md.TypeParams.Names[ti]; ti = ti + 1; }
+        ms.TypeParamNames = tpn;
+        return ms;
+    }
+
+    private string[] _mergeParams(string[] a, int ac, string[] b, int bc) {
+        string[] r = new string[ac + bc];
+        int i = 0;
+        while (i < ac) { r[i] = a[i]; i = i + 1; }
+        int j = 0;
+        while (j < bc) { r[ac + j] = b[j]; j = j + 1; }
+        return r;
+    }
+}

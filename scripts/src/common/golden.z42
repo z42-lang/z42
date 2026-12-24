@@ -160,12 +160,14 @@ string[] _z42FilesSorted(string dir) {
 // `relUnderSrc` is the case dir relative to `src/` (e.g. `"tests/basic/hello"`
 // or `"libraries/z42.math/tests/math"`); returns the absolute mirror dir.
 string _goldenArtifactDir(string root, string relUnderSrc) {
-    string[] segs = relUnderSrc.Replace("\\", "/").Split("/");
-    if (segs.Length > 2 && (segs[0] == "libraries" || segs[0] == "compiler")) {
-        string[] rest = new string[segs.Length - 2];
-        Array.Copy(segs, 2, rest, 0, rest.Length);
-        return Path.Join(Path.Join(Path.Join(Path.Join(_buildDir(root), segs[0]), segs[1]), "release"),
-            String.Join("/", rest));
+    string path = relUnderSrc.Replace("\\", "/");
+    if (path.StartsWith("libraries/") || path.StartsWith("compiler/")) {
+        int split = path.IndexOf("/") + 1;
+        while (split < path.Length && path.CharAt(split) != '/') { split++; }
+        if (split < path.Length) {
+            string pkg = Path.Join(_buildDir(root), path.Substring(0, split));
+            return Path.Join(Path.Join(pkg, "release"), path.Substring(split + 1));
+        }
     }
     return Path.Join(_buildDir(root), relUnderSrc);
 }

@@ -1,6 +1,6 @@
 // `ZpkgBuilder.SourceHashHex` —— zpkg MODS 里源变更检测字段的最终形态：`"mmh3:"` + 32 hex。
 // 算法本身的向量对拍在 z42.core 的 `tests/murmur3.z42`（`Std.Hashing.Murmur3`）。
-namespace Z42IrSourceHashTests;
+namespace Z42PackageSourceHashTests;
 
 using Z42.Package;   // ZpkgBuilder.SourceHashHex
 using Std.Harness;

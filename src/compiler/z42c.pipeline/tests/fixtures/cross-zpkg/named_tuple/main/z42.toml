@@ -1,0 +1,8 @@
+[project]
+name    = "demo.cpapp"
+version = "0.1.0"
+kind    = "exe"
+pack    = true
+
+[dependencies]
+"demo.cptarget" = "0.2.0"

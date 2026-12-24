@@ -25,6 +25,13 @@ fn barrier(ctx: &VmContext, module: &Module, field: &str, field_id: Option<u32>)
         .map_err(|msg| OpError::Thrown(make_type_init_exception(ctx, module, &msg)))
 }
 
+fn private_barrier(ctx: &VmContext, module: &Module, field: &str) -> OpResult<()> {
+    if let Some(owner) = crate::metadata::statics::owner_class_of_static_field(field) {
+        ctx.initialization().ensure_private_init(module, owner).map_err(OpError::Thrown)?;
+    }
+    Ok(())
+}
+
 fn union_slot(ctx: &VmContext, field: &str) -> OpResult<std::sync::Arc<StaticUnionSlot>> {
     let module = ctx.module().ok_or_else(|| OpError::internal("static union requires a loaded module".into()))?;
     let statics = ctx.statics();
@@ -62,6 +69,10 @@ pub(crate) fn write_union(ctx: &VmContext, field: &str, value: &Value) -> OpResu
 
 /// `StaticGet`。`field_id` = 解析好的槽号（`None` → 按名找，惰性分配槽号）。
 pub fn static_get(ctx: &VmContext, module: &Module, field: &str, field_id: Option<u32>) -> OpResult<Value> {
+    if let Some(fields) = &module.private {
+        private_barrier(ctx, module, field)?;
+        return fields.read(field).ok_or_else(|| OpError::internal(format!("unsupported private static {field}")));
+    }
     barrier(ctx, module, field, field_id)?;
     let v = match field_id {
         Some(id) => ctx.statics().get(StaticFieldId(id)),
@@ -83,6 +94,13 @@ pub fn static_get(ctx: &VmContext, module: &Module, field: &str, field_id: Optio
 
 /// `StaticSet`。
 pub fn static_set(ctx: &VmContext, module: &Module, field: &str, field_id: Option<u32>, v: Value) -> OpResult<()> {
+    if let Some(fields) = &module.private {
+        private_barrier(ctx, module, field)?;
+        if !fields.write(field, v) {
+            return Err(OpError::internal(format!("invalid private static assignment {field}")));
+        }
+        return Ok(());
+    }
     barrier(ctx, module, field, field_id)?;
     store(ctx, field, field_id, v)
 }

@@ -11,7 +11,7 @@ using Z42.Core;
 using Z42.Package;
 using Z42.Semantics;
 using Z42.IR;
-using Z42.IR.BinaryFormat;
+using Z42.Zbc;
 using Z42.Emission;
 using Std.Harness;
 
@@ -40,7 +40,7 @@ void _fillNames(CacheMeta m, string rel, string n1, string n2) {
 
 // 造一个 cache 条目：编译 text → zbc + meta。
 void _writeEntry(string cacheDir, string rel, string text) {
-    CompiledModuleZ cm = IrDump.BuildModuleD(text, rel, null, null);
+    CompiledModule cm = IrDump.BuildModuleD(text, rel, null, null);
     string zbcPath = CacheStore.ZbcPath(cacheDir, rel);
     string parent = Path.GetDirectoryName(zbcPath);
     if (parent.Length > 0) { Directory.Create(parent); }
@@ -139,12 +139,12 @@ void test_probe_srclist_mismatch_full() {
 
 // ── Close 传递闭包（合成 token/定义名；不依赖真实解析）──────────────────────
 
-NameListZ _names(string a, string b) {
+NameList _names(string a, string b) {
     string[] it = new string[2];
     it[0] = a; it[1] = b;
     int n = 2;
     if (b == "") { n = 1; }
-    return new NameListZ(it, n);
+    return new NameList(it, n);
 }
 
 [Test]
@@ -156,9 +156,9 @@ void test_close_chain_propagation() {
     srcs[0] = Path.Join(proj, "a.z42"); srcs[1] = Path.Join(proj, "b.z42"); srcs[2] = Path.Join(proj, "c.z42");
     IncrFilePlan p = new IncrFilePlan(3);
     p.Fresh[1] = true; p.FreshCount = 1;   // 种子 = B
-    NameListZ[] tokens = new NameListZ[3];
-    NameListZ[] surf = new NameListZ[3];
-    NameListZ[] names = new NameListZ[3];
+    NameList[] tokens = new NameList[3];
+    NameList[] surf = new NameList[3];
+    NameList[] names = new NameList[3];
     tokens[0] = _names("FromB", "");   surf[0] = _names("FromB", "");   names[0] = _names("FromA", "");
     tokens[1] = _names("own", "");     surf[1] = _names("own", "");     names[1] = _names("FromB", "");
     tokens[2] = _names("FromA", "");   surf[2] = _names("FromA", "");   names[2] = _names("FromC", "");
@@ -177,9 +177,9 @@ void test_close_body_only_reference_stops_the_wave() {
     srcs[0] = Path.Join(proj, "a.z42"); srcs[1] = Path.Join(proj, "b.z42"); srcs[2] = Path.Join(proj, "c.z42");
     IncrFilePlan p = new IncrFilePlan(3);
     p.Fresh[1] = true; p.FreshCount = 1;
-    NameListZ[] tokens = new NameListZ[3];
-    NameListZ[] surf = new NameListZ[3];
-    NameListZ[] names = new NameListZ[3];
+    NameList[] tokens = new NameList[3];
+    NameList[] surf = new NameList[3];
+    NameList[] names = new NameList[3];
     tokens[0] = _names("FromB", "");   surf[0] = _names("only", "");    names[0] = _names("FromA", "");
     tokens[1] = _names("own", "");     surf[1] = _names("own", "");     names[1] = _names("FromB", "");
     tokens[2] = _names("FromA", "");   surf[2] = _names("FromA", "");   names[2] = _names("FromC", "");
@@ -198,9 +198,9 @@ void test_close_unchanged_name_keeps_cached() {
     srcs[0] = Path.Join(proj, "a.z42"); srcs[1] = Path.Join(proj, "b.z42");
     IncrFilePlan p = new IncrFilePlan(2);
     p.Fresh[1] = true; p.FreshCount = 1;
-    NameListZ[] tokens = new NameListZ[2];
-    NameListZ[] surf = new NameListZ[2];
-    NameListZ[] names = new NameListZ[2];
+    NameList[] tokens = new NameList[2];
+    NameList[] surf = new NameList[2];
+    NameList[] names = new NameList[2];
     tokens[0] = _names("Name", "");    surf[0] = _names("Name", "");    names[0] = _names("A1", "");
     tokens[1] = _names("own", "");     surf[1] = _names("own", "");     names[1] = _names("FromB", "Name");
     IncrementalBuild.Close(p, srcs, proj, tokens, surf, names, _names("FromB", ""));
@@ -215,9 +215,9 @@ void test_close_no_edge_keeps_cached() {
     srcs[0] = Path.Join(proj, "a.z42"); srcs[1] = Path.Join(proj, "b.z42");
     IncrFilePlan p = new IncrFilePlan(2);
     p.Fresh[1] = true; p.FreshCount = 1;
-    NameListZ[] tokens = new NameListZ[2];
-    NameListZ[] surf = new NameListZ[2];
-    NameListZ[] names = new NameListZ[2];
+    NameList[] tokens = new NameList[2];
+    NameList[] surf = new NameList[2];
+    NameList[] names = new NameList[2];
     tokens[0] = _names("x", "y");   surf[0] = _names("x", "y");   names[0] = _names("A1", "");
     tokens[1] = _names("z", "");    surf[1] = _names("z", "");    names[1] = _names("B1", "");
     IncrementalBuild.Close(p, srcs, proj, tokens, surf, names, _names("B1", ""));
@@ -357,17 +357,17 @@ void test_src_list_roundtrip_and_pin() {
 
 [Test]
 void test_indexed_main_roundtrip() {
-    CompiledModuleZ cm = IrDump.BuildModuleD(_src(), "t.z42", null, null);
+    CompiledModule cm = IrDump.BuildModuleD(_src(), "t.z42", null, null);
     string[] exports = new string[cm.Module.FuncCount];
     int e = 0;
     while (e < cm.Module.FuncCount) { exports[e] = cm.Module.Functions[e].Name; e = e + 1; }
-    ZbcFileZ f = new ZbcFileZ("t.z42", ZpkgBuilder.SourceHashHex(_src()), "T",
+    ZbcFile f = new ZbcFile("t.z42", ZpkgBuilder.SourceHashHex(_src()), "T",
                               exports, cm.Module.FuncCount, cm.Module);
-    ZbcFileZ[] mods = new ZbcFileZ[1];
+    ZbcFile[] mods = new ZbcFile[1];
     mods[0] = f;
-    ZpkgFileZ z = ZpkgBuilder.BuildPackedD("idxpkg", "0.1.0", false, false, "",
-                                           mods, 1, new ZpkgDepZ[0], 0);
-    ExportedModuleZ[] ex = new ExportedModuleZ[1];
+    ZpkgFile z = ZpkgBuilder.BuildPackedD("idxpkg", "0.1.0", false, false, "",
+                                           mods, 1, new ZpkgDep[0], 0);
+    ExportedModule[] ex = new ExportedModule[1];
     ex[0] = FrontEnd.ExtractExports(_src(), "t.z42", "T");
     z.Exported = ex;
     z.ExportedCount = 1;
@@ -404,13 +404,13 @@ void test_indexed_main_roundtrip() {
 // 本例直接建「2 模块包 + 2 条 hash/名」的 union 形状：修复前的形状（1 条）在写侧就会越界。
 [Test]
 void test_indexed_main_covers_generated_cu() {
-    CompiledModuleZ cm1 = IrDump.BuildModuleD(_src(),  "t.z42", null, null);
-    CompiledModuleZ cm2 = IrDump.BuildModuleD(_src2(), "__gen$T$add.z42", null, null);
-    ZbcFileZ[] mods = new ZbcFileZ[2];
+    CompiledModule cm1 = IrDump.BuildModuleD(_src(),  "t.z42", null, null);
+    CompiledModule cm2 = IrDump.BuildModuleD(_src2(), "__gen$T$add.z42", null, null);
+    ZbcFile[] mods = new ZbcFile[2];
     mods[0] = _mkZbcFile("t.z42", _src(), cm1);
     mods[1] = _mkZbcFile("__gen$T$add.z42", _src2(), cm2);   // 生成 CU：合成名，无真实源文件
-    ZpkgFileZ z = ZpkgBuilder.BuildPackedD("genpkg", "0.1.0", false, false, "",
-                                           mods, 2, new ZpkgDepZ[0], 0);
+    ZpkgFile z = ZpkgBuilder.BuildPackedD("genpkg", "0.1.0", false, false, "",
+                                           mods, 2, new ZpkgDep[0], 0);
     string[] hashes = new string[2];
     hashes[0] = "deadbeefdeadbeefdeadbeefdeadbeef";
     hashes[1] = "feedfacefeedfacefeedfacefeedface";
@@ -428,12 +428,12 @@ void test_indexed_main_covers_generated_cu() {
     Assert.Equal("__gen$T$add.zbc", files[1]);
 }
 
-// 三处 fixture 共用：从编译结果拼 ZbcFileZ（exports 取模块全部函数名）。
-ZbcFileZ _mkZbcFile(string rel, string src, CompiledModuleZ cm) {
+// 三处 fixture 共用：从编译结果拼 ZbcFile（exports 取模块全部函数名）。
+ZbcFile _mkZbcFile(string rel, string src, CompiledModule cm) {
     string[] exports = new string[cm.Module.FuncCount];
     int e = 0;
     while (e < cm.Module.FuncCount) { exports[e] = cm.Module.Functions[e].Name; e = e + 1; }
-    return new ZbcFileZ(rel, ZpkgBuilder.SourceHashHex(src), "T", exports, cm.Module.FuncCount, cm.Module);
+    return new ZbcFile(rel, ZpkgBuilder.SourceHashHex(src), "T", exports, cm.Module.FuncCount, cm.Module);
 }
 
 [Test]
@@ -444,9 +444,9 @@ void test_close_queue_matches_scan_graphs() {
         IncrFilePlan actual = new IncrFilePlan(n);
         IncrFilePlan expected = new IncrFilePlan(n);
         string[] paths = new string[n];
-        NameListZ[] tokens = new NameListZ[n];
-        NameListZ[] surface = new NameListZ[n];
-        NameListZ[] names = new NameListZ[n];
+        NameList[] tokens = new NameList[n];
+        NameList[] surface = new NameList[n];
+        NameList[] names = new NameList[n];
         int i = 0;
         while (i < n) {
             paths[i] = "f" + i.ToString();
@@ -458,7 +458,7 @@ void test_close_queue_matches_scan_graphs() {
             if (fresh) { actual.FreshCount = actual.FreshCount + 1; expected.FreshCount = expected.FreshCount + 1; }
             i = i + 1;
         }
-        NameListZ changed = _names("N" + (n - 1).ToString(), trial % 2 == 0 ? "Shared" : "");
+        NameList changed = _names("N" + (n - 1).ToString(), trial % 2 == 0 ? "Shared" : "");
         ClosureReference.Close(expected, paths, "", tokens, surface, names, changed);
         IncrementalBuild.Close(actual, paths, "", tokens, surface, names, changed);
         Assert.Equal(expected.FreshCount, actual.FreshCount);
@@ -474,9 +474,9 @@ void test_close_reverse_chain_and_repeat() {
     int n = 256;
     IncrFilePlan p = new IncrFilePlan(n);
     string[] paths = new string[n];
-    NameListZ[] tokens = new NameListZ[n];
-    NameListZ[] surface = new NameListZ[n];
-    NameListZ[] names = new NameListZ[n];
+    NameList[] tokens = new NameList[n];
+    NameList[] surface = new NameList[n];
+    NameList[] names = new NameList[n];
     int i = 0;
     while (i < n) {
         paths[i] = "f" + i.ToString();
@@ -499,7 +499,7 @@ void test_close_reverse_chain_and_repeat() {
 void test_close_empty_changes_and_null_lists() {
     IncrFilePlan p = new IncrFilePlan(2);
     string[] paths = new string[2];
-    NameListZ[] empty = new NameListZ[2];
+    NameList[] empty = new NameList[2];
     IncrementalBuild.Close(p, paths, "", empty, empty, empty, _names("", ""));
     Assert.True(p.AllCached);
     IncrementalBuild.Close(p, paths, "", empty, empty, empty, _names("Absent", ""));
@@ -514,14 +514,14 @@ void _sameBytes(byte[] expected, byte[] actual) {
 
 [Test]
 void test_scheduled_package_output_matches_standalone_writer() {
-    var mods = new ZbcFileZ[2];
+    var mods = new ZbcFile[2];
     mods[0] = _mkZbcFile("a.z42", _src(), IrDump.BuildModuleD(_src(), "a.z42", null, null));
     mods[1] = _mkZbcFile("b.z42", _src2(), IrDump.BuildModuleD(_src2(), "b.z42", null, null));
-    var pkg = ZpkgBuilder.BuildPackedD("pair", "0.1.0", false, false, "", mods, 2, new ZpkgDepZ[0], 0);
+    var pkg = ZpkgBuilder.BuildPackedD("pair", "0.1.0", false, false, "", mods, 2, new ZpkgDep[0], 0);
     try {
         ParallelConfig.SetJobs(4);
         for (int i = 0; i < 2; i++) {
-            var serial = ZpkgWriterZ.WritePackedWithSidecar(pkg, i == 1);
+            var serial = ZpkgWriter.WritePackedWithSidecar(pkg, i == 1);
             var scheduled = PackageOutput.WritePackedWithSidecar(pkg, i == 1);
             _sameBytes(serial.Main, scheduled.Main);
             Assert.Equal(serial.HasSidecar, scheduled.HasSidecar);

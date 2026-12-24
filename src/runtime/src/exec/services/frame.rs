@@ -382,6 +382,8 @@ unsafe extern "C" fn capture_suspend(
     regs_ptr: *const AbiValue,
     regs_len: usize,
     mta: AbiOpaqueSpan,
+    refs: *const z42_abi::types::AbiRefWriteback,
+    refs_len: usize,
 ) -> ComponentStatus {
     #[cfg(feature = "interp")]
     {
@@ -408,6 +410,13 @@ unsafe extern "C" fn capture_suspend(
         } else {
             unsafe { core::slice::from_raw_parts(regs_ptr.cast::<Value>(), regs_len) }
         };
+        let writebacks = if refs_len == 0 {
+            &[]
+        } else if refs.is_null() {
+            return ComponentStatus::INVALID_ARGUMENT;
+        } else {
+            unsafe { core::slice::from_raw_parts(refs, refs_len) }
+        };
         let mta_slice = unsafe { opaque_mta(mta) };
         let (suspension, stamp) = match is_await_task {
             1 => (crate::tasks::async_cont::Suspension::AwaitTask, u32::MAX),
@@ -427,6 +436,7 @@ unsafe extern "C" fn capture_suspend(
             suspension,
             regs,
             mta_slice,
+            writebacks,
         ) {
             Ok(()) => ComponentStatus::SUSPENDED,
             Err(err) => {
@@ -437,7 +447,7 @@ unsafe extern "C" fn capture_suspend(
     }
     #[cfg(not(feature = "interp"))]
     {
-        let _ = (thread, func, block, instr, dst, is_await_task, args_ptr, args_len, regs_ptr, regs_len, mta);
+        let _ = (thread, func, block, instr, dst, is_await_task, args_ptr, args_len, regs_ptr, regs_len, mta, refs, refs_len);
         ComponentStatus::UNAVAILABLE
     }
 }

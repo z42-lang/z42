@@ -1,0 +1,71 @@
+namespace Z42.Driver;
+
+using Std.Hashing;
+using Std.IO;
+using Z42.Package;
+using Z42.Pipeline;
+using Z42.Project;
+
+// 只有包级检查没有追加诊断时，逐文件快照才足以回放本次构建。
+sealed class PackageReplay {
+    private string _path;
+    private string _key;
+
+    private PackageReplay(string path, string key) {
+        this._path = path;
+        this._key = key;
+    }
+
+    public static PackageReplay Create(ProjectManifest pm, BuildDirsOut dirs, KnobResult knobs,
+                                       string depsId, string[] files, string[] hashes, bool eligible) {
+        if (!eligible || !dirs.WriteCache || !pm.Build.Incremental || pm.ExeCount != 0) { return null; }
+        string compiler = CacheStore.Fingerprint();
+        if (compiler == "") { return null; }
+        int lintCount = knobs.Lints == null ? 0 : knobs.Lints.Count;
+        string[] parts = new string[5 + lintCount * 2 + files.Length * 2];
+        int n = 0;
+        parts[n] = "package-replay-v1"; n = n + 1;
+        parts[n] = PackageReplay._field(compiler); n = n + 1;
+        parts[n] = PackageReplay._field(depsId); n = n + 1;
+        parts[n] = knobs.Lints != null && knobs.Lints.WarningsAsErrors ? "WAE1" : "WAE0"; n = n + 1;
+        parts[n] = PackageReplay._field(lintCount.ToString()); n = n + 1;
+        for (int i = 0; i < lintCount; i = i + 1) {
+            parts[n] = PackageReplay._field(knobs.Lints.Keys[i]); n = n + 1;
+            parts[n] = PackageReplay._field(knobs.Lints.Sevs[i]); n = n + 1;
+        }
+        for (int i = 0; i < files.Length; i = i + 1) {
+            parts[n] = PackageReplay._field(files[i]); n = n + 1;
+            parts[n] = PackageReplay._field(hashes[i]); n = n + 1;
+        }
+        return new PackageReplay(Path.Join(dirs.EffCacheDir, "package-replay.key"),
+            Murmur3.Hash128Hex(String.ConcatParts(parts, n)));
+    }
+
+    public bool Matches(string productPath, byte[] product, bool packed) {
+        if (!File.Exists(this._path)) { return false; }
+        string[] saved = File.ReadAllText(this._path).Split("\n");
+        if (saved.Length != 3 || saved[0] != this._key || saved[1] != Murmur3.Hash128Hex(product)) { return false; }
+        if (!packed) { return true; }
+        string sidecar = ZpkgWriter.SidecarPath(productPath);
+        if (!File.Exists(sidecar)) { return saved[2] == "-"; }
+        return saved[2] == Murmur3.Hash128Hex(File.ReadAllBytes(sidecar));
+    }
+
+    public void Save(CompileArtifacts art, byte[] main, byte[] symbols) {
+        // The existing snapshot precedes lint and package-level diagnostics.
+        // Any later diagnostic keeps the build on the normal reporting path.
+        if (art.GenCount != 0 || art.CmCount != art.CuDiags.Length) { return; }
+        for (int i = 0; i < art.CmCount; i = i + 1) {
+            if (art.Cms[i].DiagCount != art.CuDiags[i].Count) { return; }
+        }
+        string sidecar = symbols != null ? Murmur3.Hash128Hex(symbols) : "-";
+        try {
+            Directory.Create(Path.GetDirectoryName(this._path));
+            File.WriteAllTextAtomic(this._path, this._key + "\n" + Murmur3.Hash128Hex(main) + "\n" + sidecar);
+        } catch (Exception e) {
+            // Failure to record the check leaves the ordinary build path available.
+        }
+    }
+
+    private static string _field(string value) { return value.Length.ToString() + ":" + value; }
+}

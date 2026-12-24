@@ -108,7 +108,7 @@ void test_package_union_rejects_emission_before_compiling_consumers() {
         "public union U { End, Bytes(string) } public void Exported(ref U[] values) {}",
     };
     string[] files = new string[]{ "consumer.z42", "union.z42" };
-    CompiledModuleZ[] result = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    CompiledModule[] result = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
     Assert.Equal(0, result[0].ErrorCount);
     IrModule consumer = result[0].Module;
     Assert.Equal(0, consumer.FuncCount);
@@ -123,7 +123,7 @@ void test_wide_union_can_be_constructed_and_matched_across_files() {
         "namespace Demo; union U { End, Pair(int, int) }",
     };
     string[] files = new string[]{ "consumer.z42", "union.z42" };
-    CompiledModuleZ[] result = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    CompiledModule[] result = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
     Assert.Equal(0, result[0].ErrorCount);
     Assert.Equal(0, result[1].ErrorCount);
     Assert.Equal(2, result[0].Module.FuncCount);
@@ -311,7 +311,7 @@ void test_closed_union_layouts_agree_across_files() {
         "namespace Demo; string Read() => Make() switch { U.Empty => \"\", U.Value(s) => s };"
     };
     string[] files = new string[]{ "make.z42", "read.z42" };
-    CompiledModuleZ[] result = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    CompiledModule[] result = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
     for (int i = 0; i < result.Length; i = i + 1) {
         Assert.Equal(0, result[i].ErrorCount);
         var storage = result[i].Module.Classes[0];
@@ -343,7 +343,7 @@ void test_closed_union_member_layout_is_known_before_emitting_its_use() {
         "namespace Demo; class Cache { internal Payload Item; internal static U<long> Last { get; } }"
     };
     string[] files = new string[]{ "union.z42", "payload.z42", "cache.z42" };
-    CompiledModuleZ[] result = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    CompiledModule[] result = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
     foreach (var compiled in result) { Assert.Equal(0, compiled.ErrorCount); }
     var payload = result[1].Module.Classes[0];
     Assert.Equal(32, payload.StructSize);
@@ -381,7 +381,7 @@ void test_instantiated_host_retains_union_storage_across_files() {
         "namespace App; using Storage; void Run() { var slot = new Slot<int>(); }"
     };
     string[] files = new string[]{ "union.z42", "slot.z42", "use.z42" };
-    CompiledModuleZ[] compiled = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    CompiledModule[] compiled = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
     foreach (var unit in compiled) { Assert.Equal(0, unit.ErrorCount); }
     IrModule module = compiled[2].Module;
     Assert.Equal(4, module.ClassCount);
@@ -413,7 +413,7 @@ void test_generic_static_union_metadata_follows_closed_owner_across_files() {
         "namespace App; using Storage; void Run() { Slot<int>.Current = Slot<string>.Current; }"
     };
     string[] files = new string[]{ "union.z42", "slot.z42", "run.z42" };
-    CompiledModuleZ[] compiled = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    CompiledModule[] compiled = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
     foreach (var unit in compiled) { Assert.Equal(0, unit.ErrorCount); }
     IrModule module = compiled[2].Module;
     int slots = 0;
@@ -453,7 +453,7 @@ void test_dependent_union_members_use_each_closed_layout_across_files() {
         "namespace App; using Storage; void Run() { var small = new Slot<int>(); var wide = new Slot<string>(); }"
     };
     string[] files = new string[]{ "union.z42", "slot.z42", "run.z42" };
-    CompiledModuleZ[] compiled = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    CompiledModule[] compiled = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
     foreach (var unit in compiled) { Assert.Equal(0, unit.ErrorCount); }
     IrModule module = compiled[2].Module;
     int slots = 0;
@@ -496,7 +496,7 @@ void test_dependent_static_union_metadata_follows_closed_owners_across_files() {
             + "Slot<string>.History = Slot<string>.Values; }"
     };
     string[] files = new string[]{ "union.z42", "slot.z42", "run.z42" };
-    CompiledModuleZ[] compiled = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    CompiledModule[] compiled = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
     foreach (var unit in compiled) { Assert.Equal(0, unit.ErrorCount); }
     IrModule module = compiled[2].Module;
     int slots = 0;
@@ -527,7 +527,7 @@ void test_dependent_union_array_fields_keep_reference_slots_and_element_identity
         "namespace App; using Storage; void Run() { var small = new Slot<int>(); var wide = new Slot<string>(); }"
     };
     string[] files = new string[]{ "union.z42", "slot.z42", "run.z42" };
-    CompiledModuleZ[] compiled = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    CompiledModule[] compiled = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
     foreach (var unit in compiled) { Assert.Equal(0, unit.ErrorCount); }
     IrModule module = compiled[2].Module;
     int slots = 0;
@@ -567,7 +567,7 @@ void test_union_free_function_bodies_specialize_across_source_files() {
         "namespace App; using Data; bool Run() { return Has<int>(9) && Has<string>(\"value\"); }"
     };
     string[] files = new string[]{ "data.z42", "app.z42" };
-    CompiledModuleZ[] compiled = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    CompiledModule[] compiled = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
     foreach (var unit in compiled) { Assert.Equal(0, unit.ErrorCount); }
     Assert.True(!compiled[0].Module.Dump().Contains("fn @Data.Has("));
     IrModule module = compiled[1].Module;
@@ -590,7 +590,7 @@ void test_union_free_function_signatures_specialize_with_declaration_types() {
             + "bool Run() => Has(Echo(Make(7))) && Has(Echo(Make(\"test\")));"
     };
     string[] files = new string[]{ "data.z42", "app.z42" };
-    CompiledModuleZ[] compiled = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    CompiledModule[] compiled = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
     foreach (var unit in compiled) { Assert.Equal(0, unit.ErrorCount); }
     Assert.True(!compiled[0].Module.Dump().Contains("fn @Data.Echo("));
     IrModule module = compiled[1].Module;
@@ -667,7 +667,7 @@ void test_static_generic_methods_specialize_union_bodies_across_sources() {
         "namespace Use; using Data; bool Run() => Tool.Read<int>() && Tool.Read<string>();"
     };
     string[] files = new string[]{ "data.z42", "use.z42" };
-    CompiledModuleZ[] units = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    CompiledModule[] units = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
     foreach (var unit in units) { Assert.Equal(0, unit.ErrorCount); }
     Assert.True(!units[0].Module.Dump().Contains("fn @Data.Tool.Read$0("));
     string ir = units[1].Module.Dump();
@@ -697,7 +697,7 @@ void test_union_host_bodies_and_static_initializers_specialize_across_sources() 
             + "return new Slot<int>().Match() && new Slot<string>().Match() && Slot<string>.Ready(); }"
     };
     string[] files = new string[]{ "data.z42", "use.z42" };
-    CompiledModuleZ[] units = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    CompiledModule[] units = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
     foreach (var unit in units) { Assert.Equal(0, unit.ErrorCount); }
     Assert.True(!units[0].Module.Dump().Contains("fn @Data.Slot.Match("));
     string ir = units[1].Module.Dump();
@@ -932,6 +932,76 @@ void test_unmarked_and_unrelated_storage_interfaces_do_not_enable_union_argument
     string call = " union U { End, Text(string) } void Main() { var x = new Box<U>(); }";
     string plain = "class Box<T> {}" + call;
     string unrelated = "namespace Demo; interface IBoxedStorage<T> {} class Box<T> : IBoxedStorage<T> {}" + call;
+    string field = "union U { End, Text(string) } class Box<T> {} class Host { private Box<U> data; } void Main() {}";
+    Assert.True(IrDump.BuildModuleD(field, "field.z42", null, null).DiagMsgs()[0].Contains("E0501"));
     Assert.True(IrDump.BuildModuleD(plain, "plain.z42", null, null).DiagMsgs()[0].Contains("E0501"));
     Assert.True(IrDump.BuildModuleD(unrelated, "unrelated.z42", null, null).DiagMsgs()[0].Contains("E0501"));
+}
+
+[Test]
+void test_wide_union_field_tag_only_reads() {
+    string prefix = "union Choice { None, Pair(string, string) } class Holder { private Choice _item; ";
+    string tags = IrDump.DumpModule(prefix + "bool Has() => this._item is Choice.Pair(_, _); "
+        + "bool Empty() => this._item is Choice.None; }");
+    Assert.True(tags.Contains("__union_field_tag"));
+    Assert.False(tags.Contains("struct_alloc"));
+    Assert.False(tags.Contains("__union_field_read"));
+
+    string payload = IrDump.DumpModule(prefix + "string First() { "
+        + "if (this._item is Choice.Pair(x, _)) { return x; } return \"\"; } }");
+    Assert.True(payload.Contains("__union_field_read"));
+    Assert.False(payload.Contains("__union_field_tag"));
+}
+
+[Test]
+void test_switch_reads_wide_field_once() {
+    string prefix = "union Choice { None, Pair(string, string) } class Holder { private Choice _item; ";
+    string tags = IrDump.DumpModule(prefix + "int Kind() => this._item switch { "
+        + "Choice.None => 0, Choice.Pair(_, _) => 1 }; }");
+    Assert.Equal(2, tags.Split("__union_field_tag").Length);
+    Assert.False(tags.Contains("__union_field_read"));
+    Assert.False(tags.Contains("struct_alloc"));
+
+    string payload = IrDump.DumpModule(prefix + "string Read() { switch (this._item) { "
+        + "case Choice.None: return \"\"; case Choice.Pair(_, x): return x; default: return \"\"; } } }");
+    Assert.Equal(2, payload.Split("__union_field_read").Length);
+    Assert.False(payload.Contains("__union_field_tag"));
+    Assert.False(payload.Contains("struct_copy"));
+}
+
+[Test]
+void test_union_validation_visits_sparse_fields_and_methods_after_rehash() {
+    string source = "public union Choice { End, Bytes(string) } public class Wide { ";
+    for (int i = 0; i < 65; i++) {
+        source += "public int F" + i.ToString() + "; public int M" + i.ToString() + "() => 1; ";
+    }
+    var ok = IrDump.BuildModuleD(source + "public Choice Last; }", "wide.z42", null, null);
+    Assert.Equal(0, ok.ErrorCount);
+    var invalid = IrDump.BuildModuleD(source + "public void Send(ref Choice[] values) {} }", "wide.z42", null, null);
+    Assert.Equal(1, invalid.ErrorCount);
+    Assert.True(invalid.DiagMsgs()[0].Contains("E0501"));
+}
+
+[Test]
+void test_reference_union_direct_return_and_shared_payload_word() {
+    string source = "union U { End, Pair(bool, bool, string) } "
+        + "U Make(bool x, bool y, string s) { return U.Pair(x, y, s); } "
+        + "bool Use(string s) { var v = Make(true, false, s); "
+        + "if (v is U.Pair(a, b, text)) { return a && !b && text == s; } return false; }";
+    string ir = IrDump.DumpModule(source);
+    Assert.True(ir.Contains("__union_store"));
+    Assert.Equal(2, ir.Split("struct_alloc").Length);
+    Assert.False(ir.Contains("struct_copy"));
+    // One read for the tag, one for both booleans, and a separate GC reference.
+    Assert.Equal(3, ir.Split("__union_cell").Length);
+    Assert.Equal(2, ir.Split("__union_ref").Length);
+    Assert.False(ir.Contains("shl i64"));
+    Assert.False(ir.Contains("shr i64"));
+}
+
+[Test]
+void test_reference_union_borrowed_local_still_copies() {
+    string ir = IrDump.DumpModule("union U { End, Text(string) } "
+        + "bool Read(U input) { var copy = input; copy = U.End; return input is U.Text(_); }");
+    Assert.True(ir.Contains("struct_copy"));
 }

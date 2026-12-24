@@ -1,0 +1,62 @@
+namespace DepRefTests;
+
+using Std.Harness;
+using Z42.Emission;
+using Z42.Semantics;
+using Z42.Symbols;
+
+[Test]
+void merge_preserves_first_use_then_sorted_new_dependencies() {
+    var front = FrontEnd.Check("", "refs.z42", null);
+    var used = front.Tc.UsedNs;
+    used.Active = true;
+    for (int i = 63; i >= 0; i--) {
+        string entry = "Tools#test.tools#Tools.Read" + i.ToString();
+        used.NoteDep(entry);
+        used.NoteDep(entry);
+    }
+    used.Active = false;
+    used.NoteDep("ignored");
+    foreach (string name in new string[] { "Zed", "Read0", "Alpha", "Read63", "Read13" }) {
+        front.Model.Symbols.NoteFuncOrigin(name, "Tools", "test.tools");
+        var call = BoundCall.Free(name, new BoundExpr[0], 0, null, null);
+        call.FreeNs = "Tools";
+        call.FreeImported = true;
+        front.Model.AddBody(name, new BoundExprStmt(call, null));
+    }
+    for (int pass = 0; pass < 2; pass++) {
+        string[] refs = CuCompile.DepRefsOf(front.Tc, front.Model);
+        Assert.Equal(66, refs.Length);
+        for (int i = 0; i < 64; i++) {
+            Assert.Equal("Tools#test.tools#Tools.Read" + (63 - i).ToString(), refs[i]);
+        }
+        Assert.Equal("Tools#test.tools#Tools.Alpha", refs[64]);
+        Assert.Equal("Tools#test.tools#Tools.Zed", refs[65]);
+        refs[0] = "changed";
+    }
+}
+
+[Test]
+void binding_only_dependencies_are_an_independent_snapshot() {
+    var front = FrontEnd.Check("", "refs.z42", null);
+    Assert.Equal(0, CuCompile.DepRefsOf(front.Tc, front.Model).Length);
+    var used = front.Tc.UsedNs;
+    used.Active = true;
+    used.NoteDep("Shared#second");
+    used.NoteDep("Shared#first");
+    used.NoteDep("Shared#second");
+    string[] refs = CuCompile.DepRefsOf(front.Tc, front.Model);
+    Assert.Equal(2, refs.Length);
+    Assert.Equal("Shared#second", refs[0]);
+    Assert.Equal("Shared#first", refs[1]);
+    refs[0] = "changed";
+    Assert.Equal("Shared#second", used.DepItems[0]);
+}
+
+[Test]
+void dependency_keys_stop_at_the_first_suffix_after_unicode_names() {
+    Assert.Equal("工具.读取", DepRef.SymKey("工具.读取$2<int>"));
+    Assert.Equal("工具.读取", DepRef.SymKey("工具.读取<int>$2"));
+    Assert.Equal("工具.读取", DepRef.SymKey("工具.读取"));
+    Assert.Equal("", DepRef.SymKey("$1"));
+}

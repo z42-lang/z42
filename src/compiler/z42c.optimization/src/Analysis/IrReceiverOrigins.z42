@@ -1,0 +1,76 @@
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+// Track exact receiver classes, not object identity. A copy has its own
+// definition site: the allocation alone need not imply the copy ran.
+public sealed class IrReceiverOrigins {
+    private IrFunction _function;
+    private IrAnalysisManager _analysis;
+    private ObjNewInstr[] _origin;
+    private int[] _block;
+    private int[] _index;
+    // A pending arm is not proof. Check path coverage at each joined use.
+    private static int Pending = -2;
+    private static int Joined = -1;
+
+    public IrReceiverOrigins(IrFunction f) {
+        this._function = f;
+        this._analysis = new IrAnalysisManager(f);
+        int[] defs = this._analysis.Defs();
+        this._origin = new ObjNewInstr[defs.Length];
+        this._block = new int[defs.Length];
+        this._index = new int[defs.Length];
+        // Only propagate from previously visited definitions. Unresolved
+        // forward references and cycles conservatively keep virtual dispatch.
+        for (int b = 0; b < f.BlockCount; b++) {
+            IrBlock block = f.Blocks[b];
+            for (int i = 0; i < block.InstrCount; i++) {
+                IrInstr ins = block.Instrs[i];
+                TypedReg dst = ins.DefReg();
+                if (dst == null || dst.Id < f.ParamCount || dst.Type != IrType.Ref) { continue; }
+                ObjNewInstr obj = ins as ObjNewInstr;
+                if (ins is CopyInstr cp && cp.Src.Type == IrType.Ref) {
+                    obj = this.At(cp.Src.Id, b, i);
+                }
+                if (obj == null) { continue; }
+                if (defs[dst.Id] > 1) {
+                    this._recordArm(dst.Id, defs[dst.Id], obj);
+                    continue;
+                }
+                this._origin[dst.Id] = obj;
+                this._block[dst.Id] = b;
+                this._index[dst.Id] = i;
+            }
+        }
+    }
+
+    // Address takes and unknown definitions count in the total but never
+    // contribute an exact class. The count can reach total only once.
+    private void _recordArm(int id, int total, ObjNewInstr obj) {
+        if (obj.TypeArgCount != 0 || this._function.ExcCount != 0) { return; }
+        if (this._origin[id] == null) {
+            this._origin[id] = obj;
+            this._index[id] = IrReceiverOrigins.Pending;
+        }
+        if (this._origin[id].ClassName != obj.ClassName) { return; }
+        this._block[id]++;
+        if (this._block[id] == total) { this._index[id] = IrReceiverOrigins.Joined; }
+    }
+
+    public ObjNewInstr At(int id, int block, int index) {
+        ObjNewInstr obj = this._origin[id];
+        if (obj == null || this._index[id] == IrReceiverOrigins.Pending || this._function.ExcCount != 0) { return null; }
+        if (this._index[id] == IrReceiverOrigins.Joined) {
+            LoopCfg graph = this._analysis.Graph();
+            if (graph == null || !IrDefinitionCoverage.Covers(this._function, graph, id, block, index)) { return null; }
+            return obj;
+        }
+        int def = this._block[id];
+        if (def == block) { return this._index[id] < index ? obj : null; }
+        if (def == 0) { return obj; }
+        LoopCfg cfg = this._analysis.Graph();
+        if (cfg == null || !IrLoopUtil.DomHas(cfg, block, def)) { return null; }
+        return obj;
+    }
+}

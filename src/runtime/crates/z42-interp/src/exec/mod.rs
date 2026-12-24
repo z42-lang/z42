@@ -63,6 +63,7 @@ pub(crate) unsafe fn resume_entry(
     module: ModuleHandle,
     func: FuncHandle,
     restored_regs: &[AbiValue],
+    refs: &[z42_abi::types::AbiRefWriteback],
     frame_id: u32,
     mta: AbiOpaqueSpan,
     start_block: usize,
@@ -82,6 +83,7 @@ pub(crate) unsafe fn resume_entry(
         frame_id,
         mta,
     );
+    frame.ref_writebacks.extend_from_slice(refs);
     // Keep thrown_val rooted in thread exception slot while pushing frame if needed.
     if is_throw {
         unsafe { (engine.services.frame.set_exception)(thread, thrown_val) };
@@ -475,7 +477,7 @@ unsafe fn copy_in_ref_param_cold(
         return false;
     }
     frame.set(reg as u32, deref_val);
-    frame.ref_writebacks.push((reg as u32, idx, ref_fid));
+    frame.ref_writebacks.push(z42_abi::types::AbiRefWriteback { reg: reg as u32, idx, frame_id: ref_fid });
     true
 }
 
@@ -500,7 +502,7 @@ unsafe fn run_ref_writebacks_slow(
     module: ModuleHandle,
     frame: &InterpFrame,
 ) -> bool {
-    for &(reg, idx, mut ref_fid) in &frame.ref_writebacks {
+    for &z42_abi::types::AbiRefWriteback { reg, idx, frame_id: mut ref_fid } in &frame.ref_writebacks {
         let final_val = frame.regs().get(reg as usize).copied().unwrap_or(AbiValue::NULL);
         let st = unsafe {
             (engine.services.structs.ref_op)(

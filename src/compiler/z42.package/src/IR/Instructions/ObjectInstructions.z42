@@ -1,0 +1,180 @@
+namespace Z42.IR;
+using Z42.Zbc;
+
+// ── 字段访问（CG-1C）──────────────────────────────────────────────────────────────
+public sealed class FieldGetInstr : IrInstr {
+    public TypedReg Dst;
+    public TypedReg Obj;
+    public string   Field;
+    // add-readonly-fields-opt：字段声明为 readonly（构造后不变）——**仅内存优化提示**，不序列化到 zbc；
+    // 优化器（CSE/LICM）在 ZbcWriter 之前消费。默认 false；emit 时由 ExprEmitter 从 FieldSymbol 设置。
+    public bool     Readonly;
+    // 仅标记静态数组的 Length，随 IR 克隆保留，不写入字节码。
+    public bool     IsArrayLength;
+    public FieldGetInstr(TypedReg dst, TypedReg obj, string field) {
+        this.Dst = dst; this.Obj = obj; this.Field = field; this.Readonly = false;
+    }
+    public override string Dump() { return this.Dst.Dump() + " = field_get " + this.Obj.Dump() + "." + this.Field; }
+    public override TypedReg DefReg() { return this.Dst; }
+    public override void SetDefReg(TypedReg r) { this.Dst = r; }
+    public override int ReadCount() { return 1; }
+    public override TypedReg ReadAt(int i) { if (i == 0) { return this.Obj; } return null; }
+    public override void SetReadAt(int i, TypedReg r) { if (i == 0) { this.Obj = r; } }
+    public override int StrCount() { return 1; }
+    public override string StrAt(int i) { if (i == 0) { return this.Field; } return null; }
+    public override IrInstr Clone() {
+        FieldGetInstr c = new FieldGetInstr(this.Dst, this.Obj, this.Field);
+        c.Readonly = this.Readonly;
+        c.IsArrayLength = this.IsArrayLength;
+        return c;
+    }
+    public override void Write(ZbcEncoder e) {
+        e.Head(Op.FieldGet, this.Dst); e.Reg(this.Obj); e.Str(this.Field);
+    }
+}
+
+// 字段写：无定义寄存器，读 Obj, Val。
+public sealed class FieldSetInstr : IrInstr {
+    public TypedReg Obj;
+    public string   Field;
+    public TypedReg Val;
+    public FieldSetInstr(TypedReg obj, string field, TypedReg val) {
+        this.Obj = obj; this.Field = field; this.Val = val;
+    }
+    public override string Dump() { return "field_set " + this.Obj.Dump() + "." + this.Field + ", " + this.Val.Dump(); }
+    public override int ReadCount() { return 2; }
+    public override TypedReg ReadAt(int i) { if (i == 0) { return this.Obj; } if (i == 1) { return this.Val; } return null; }
+    public override void SetReadAt(int i, TypedReg r) { if (i == 0) { this.Obj = r; } else if (i == 1) { this.Val = r; } }
+    public override int StrCount() { return 1; }
+    public override string StrAt(int i) { if (i == 0) { return this.Field; } return null; }
+    public override IrInstr Clone() { return new FieldSetInstr(this.Obj, this.Field, this.Val); }
+    public override TypedReg TagReg() { return this.Val; }
+    public override void Write(ZbcEncoder e) {
+        e.HeadNoDst(Op.FieldSet, this.Val);
+        e.Reg(this.Obj); e.Str(this.Field); e.Reg(this.Val);
+    }
+}
+
+// ── 对象 / 数组 / 类型测试（CG-1D；CG-2 加泛型 type-args）─────────────────────────
+// new ClassName<TypeArgs>(args)。CtorName = FQ ctor 方法名（如 "Std.Exception.Exception$1"）；
+// TypeArgs = resolved 类型实参名（new Box<int>() → ["int"]，VM 写入 ScriptObject.type_args）；非泛型空。
+public sealed class ObjNewInstr : IrInstr {
+    public TypedReg   Dst;
+    public string     ClassName;
+    public string     CtorName;   // FQ ctor 方法名（"{qualCls}.{methodKey}"，如 "Std.Exception.Exception$1"）
+    public string[]   TypeArgs;
+    public int        TypeArgCount;
+    public TypedReg[] Args;
+    public int        ArgCount;
+    public bool       StackAlloc;   // zbc 1.29 add-escape-analysis：不逃逸 + ctor 不泄漏 this → 栈分配（默认 false=堆）
+    // zbc 1.39 encode-ctorless-objnew：**正向**位——整包装配后 `CtorKnownFixup` 确认 CtorName 在
+    // 「本包全部已发射函数 ∪ DependencyIndex」里看得见时才置 true。运行期据此把「构造器本该在却
+    // 解析不到」（= 依赖包版本 skew）与「这个类本来就没有构造器」分开：前者抛 MissingSymbolException、
+    // 后者照常零初始化。**缺席即保守态**——编译期证不出来就不置位，运行期行为与 bump 前一致。
+    public bool       CtorKnown;
+    public ObjNewInstr(TypedReg dst, string className, string ctorName, string[] typeArgs, int typeArgCount,
+                       TypedReg[] args, int argCount) {
+        this.Dst = dst; this.ClassName = className; this.CtorName = ctorName;
+        this.TypeArgs = typeArgs; this.TypeArgCount = typeArgCount;
+        this.Args = args; this.ArgCount = argCount;
+        this.StackAlloc = false;
+        this.CtorKnown = false;
+    }
+    public override string Dump() {
+        // fix-ctor-arity-skew：ctor 键此前**根本不打印** —— 于是「这条 obj_new 到底会去调哪个
+        // 构造器、还是压根不调」在所有 IR dump / 单测断言里都看不见。它是运行期真正解析的那个键，
+        // 空名（裸分配）与带名（要调 ctor）是语义不同的两件事，dump 必须让它现形。
+        string s = this.Dst.Dump() + " = obj_new " + this.ClassName;
+        if (this.TypeArgCount > 0) {
+            s = s + "<";
+            int t = 0;
+            while (t < this.TypeArgCount) { if (t > 0) { s = s + ", "; } s = s + this.TypeArgs[t]; t = t + 1; }
+            s = s + ">";
+        }
+        if (this.CtorName == "") { s = s + " <no-ctor>"; }
+        else { s = s + " " + this.CtorName; }
+        // CtorKnown 只在置位时打印：不置位是绝大多数历史 dump 的形态，静默保持既有 golden 文本。
+        if (this.CtorKnown) { s = s + " [ctor-known]"; }
+        s = s + "(";
+        int i = 0;
+        while (i < this.ArgCount) { if (i > 0) { s = s + ", "; } s = s + this.Args[i].Dump(); i = i + 1; }
+        return s + ")";
+    }
+    public override TypedReg DefReg() { return this.Dst; }
+    public override void SetDefReg(TypedReg r) { this.Dst = r; }
+    public override int ReadCount() { return this.ArgCount; }
+    public override TypedReg ReadAt(int i) { if (i >= 0 && i < this.ArgCount) { return this.Args[i]; } return null; }
+    public override void SetReadAt(int i, TypedReg r) { if (i >= 0 && i < this.ArgCount) { this.Args[i] = r; } }
+    // 池化序：ClassName, CtorName，再 TypeArgs。
+    public override int StrCount() { return 2 + this.TypeArgCount; }
+    public override string StrAt(int i) {
+        if (i == 0) { return this.ClassName; }
+        if (i == 1) { return this.CtorName; }
+        if (i >= 2 && i < 2 + this.TypeArgCount) { return this.TypeArgs[i - 2]; }
+        return null;
+    }
+    public override IrInstr Clone() {
+        ObjNewInstr c = new ObjNewInstr(this.Dst, this.ClassName, this.CtorName, this.TypeArgs, this.TypeArgCount,
+                                        IrInstr.CloneRegs(this.Args), this.ArgCount);
+        c.StackAlloc = this.StackAlloc;
+        c.CtorKnown = this.CtorKnown;
+        return c;
+    }
+    public override void Write(ZbcEncoder e) {
+        e.Head(Op.ObjNew, this.Dst);
+        e.TypeTok(this.ClassName);
+        e.MethodTok(this.CtorName);
+        e.Args(this.Args, this.ArgCount);
+        e.TypeArgs(this.TypeArgs, this.TypeArgCount);
+        int flags = 0;
+        if (this.StackAlloc) { flags = flags | 1; }
+        if (this.CtorKnown)  { flags = flags | 2; }
+        e.U8(flags);
+    }
+}
+
+// x is T → bool。
+public sealed class IsInstanceInstr : IrInstr {
+    public TypedReg Dst;
+    public TypedReg Obj;
+    public string   ClassName;
+    public IsInstanceInstr(TypedReg dst, TypedReg obj, string className) {
+        this.Dst = dst; this.Obj = obj; this.ClassName = className;
+    }
+    public override string Dump() { return this.Dst.Dump() + " = is_instance " + this.Obj.Dump() + ", " + this.ClassName; }
+    public override TypedReg DefReg() { return this.Dst; }
+    public override void SetDefReg(TypedReg r) { this.Dst = r; }
+    public override int ReadCount() { return 1; }
+    public override TypedReg ReadAt(int i) { if (i == 0) { return this.Obj; } return null; }
+    public override void SetReadAt(int i, TypedReg r) { if (i == 0) { this.Obj = r; } }
+    public override int StrCount() { return 1; }
+    public override string StrAt(int i) { if (i == 0) { return this.ClassName; } return null; }
+    public override IrInstr Clone() { return new IsInstanceInstr(this.Dst, this.Obj, this.ClassName); }
+    public override bool IsPure() { return true; }
+    public override void Write(ZbcEncoder e) {
+        e.Head(Op.IsInstance, this.Dst); e.Reg(this.Obj); e.TypeTok(this.ClassName);
+    }
+}
+
+// x as T → T（不匹配返回 null）。
+public sealed class AsCastInstr : IrInstr {
+    public TypedReg Dst;
+    public TypedReg Obj;
+    public string   ClassName;
+    public AsCastInstr(TypedReg dst, TypedReg obj, string className) {
+        this.Dst = dst; this.Obj = obj; this.ClassName = className;
+    }
+    public override string Dump() { return this.Dst.Dump() + " = as_cast " + this.Obj.Dump() + ", " + this.ClassName; }
+    public override TypedReg DefReg() { return this.Dst; }
+    public override void SetDefReg(TypedReg r) { this.Dst = r; }
+    public override int ReadCount() { return 1; }
+    public override TypedReg ReadAt(int i) { if (i == 0) { return this.Obj; } return null; }
+    public override void SetReadAt(int i, TypedReg r) { if (i == 0) { this.Obj = r; } }
+    public override int StrCount() { return 1; }
+    public override string StrAt(int i) { if (i == 0) { return this.ClassName; } return null; }
+    public override IrInstr Clone() { return new AsCastInstr(this.Dst, this.Obj, this.ClassName); }
+    public override bool IsPure() { return true; }
+    public override void Write(ZbcEncoder e) {
+        e.Head(Op.AsCast, this.Dst); e.Reg(this.Obj); e.TypeTok(this.ClassName);
+    }
+}

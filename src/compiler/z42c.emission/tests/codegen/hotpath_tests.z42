@@ -1,0 +1,102 @@
+namespace HotPathLoweringTests;
+using Z42.Emission;
+using Z42.Optimization;
+using Std.Harness;
+
+[Test]
+void temporary_array_reads_become_scalars() {
+    string src = "int F(int x, int y) { int[] a = [x,y,x+y]; return a[0]+a[2]+a.Length; }";
+    string ir = IrDump.DumpFuncOpt(src, "F", Opt.All);
+    Assert.Contains("ret ", ir);
+    Assert.False(ir.Contains("arr.new.lit"));
+    Assert.False(ir.Contains("array_get"));
+}
+
+[Test]
+void dynamic_index_and_mutation_preserve_storage() {
+    string dynamicRead = "int F(int i) { int[] a=[1,2]; return a[i]; }";
+    Assert.Contains("array_get", IrDump.DumpFuncOpt(dynamicRead, "F", Opt.All));
+    string write = "int F(int i) { int[] a=[1,2]; a[i]=3; return a[0]; }";
+    Assert.Contains("array_set", IrDump.DumpFuncOpt(write, "F", Opt.All));
+}
+
+[Test]
+void immediate_lambda_receives_capture_as_argument() {
+    string src = "int F(int a) { return ((int x) => x + a)(3); }";
+    string ir = IrDump.DumpFuncOpt(src, "F", Opt.None);
+    Assert.Contains("call @F__lambda_", ir);
+}
+
+[Test]
+void only_fresh_struct_arguments_can_reuse_their_slot() {
+    string src = "struct P { public int x; } int Get(P p) { return p.x; }"
+        + " int Fresh() { return Get(new P()); } int Existing(P p) { return Get(p); }";
+    string fresh = IrDump.DumpFuncOpt(src, "Fresh", Opt.None);
+    Assert.Contains("call @Get", fresh);
+    Assert.False(fresh.Contains("struct_copy"));
+    Assert.Contains("struct_copy", IrDump.DumpFuncOpt(src, "Existing", Opt.None));
+}
+
+[Test]
+void long_interpolation_uses_bulk_concat() {
+    string src = "string F(int i) { return $\"a{i}b{i}c{i}d{i}\"; }";
+    Assert.Contains("__str_concat_parts", IrDump.DumpFuncOpt(src, "F", Opt.None));
+}
+
+[Test]
+void inlined_field_only_consumer_reads_original_struct() {
+    string src = "struct P { public int x; public int y; } int Read(P p) { return p.x + p.y; }"
+        + " int F(P p) { return Read(p); }";
+    string ir = IrDump.DumpFuncOpt(src, "F", Opt.All);
+    Assert.Contains("struct_fget_prim", ir);
+    Assert.False(ir.Contains("struct_copy"));
+}
+
+[Test]
+void fresh_struct_return_constructs_in_the_callers_slot() {
+    string src = "struct P { public int x; public P(int n) { this.x = n; } } "
+        + "P Fresh(int n) { return new P(n); } P Existing(P p) { return p; } "
+        + "P Guarded(int n) { try { return new P(n); } finally { n++; } }";
+    string fresh = IrDump.DumpFuncOpt(src, "Fresh", Opt.None);
+    Assert.Contains("call @P.P", fresh);
+    Assert.False(fresh.Contains("struct_alloc"));
+    Assert.False(fresh.Contains("struct_copy"));
+    Assert.Contains("struct_copy", IrDump.DumpFuncOpt(src, "Existing", Opt.None));
+    string guarded = IrDump.DumpFuncOpt(src, "Guarded", Opt.None);
+    Assert.Contains("struct_alloc", guarded);
+    Assert.Contains("struct_copy", guarded);
+}
+
+[Test]
+void direct_calls_forward_only_the_outer_struct_return_slot() {
+    string src = "struct P { public int x; public P(int n) { this.x = n; } } "
+        + "P Make(int n) { return new P(n); } "
+        + "P Forward(int n) { return Make(n); } "
+        + "P Nested(int n) { return Make(Make(n).x); } "
+        + "P Guarded(int n) { try { return Make(n); } finally { n++; } }";
+    string ir = IrDump.DumpFuncOpt(src, "Forward", Opt.None);
+    Assert.Contains("call @Make(%0, %1)", ir);
+    Assert.False(ir.Contains("struct_alloc"));
+    Assert.False(ir.Contains("struct_copy"));
+    string nested = IrDump.DumpFuncOpt(src, "Nested", Opt.None);
+    Assert.Contains("struct_alloc", nested);
+    Assert.False(nested.Contains("struct_copy"));
+    string guarded = IrDump.DumpFuncOpt(src, "Guarded", Opt.None);
+    Assert.Contains("struct_alloc", guarded);
+    Assert.Contains("struct_copy", guarded);
+}
+
+[Test]
+void test_literal_array_store_plan_commits_only_after_validating_all_uses() {
+    string src = "int Update(int x) { int[] a = [x,0]; a[1] = x + 1; return a[0] + a[1]; }"
+        + " int Dynamic(int x) { int[] a = [x,0]; a[1] = 9; return a[x]; }"
+        + " int Bad(int x) { int[] a = [x,0]; a[2] = 9; return a[1]; }"
+        + " int Snapshot(int x) { int[] a = [1,0]; a[0] = x; x += 1; return x + a[0]; }";
+    string update = IrDump.DumpFuncOpt(src, "Update", Opt.All);
+    Assert.False(update.Contains("arr.new.lit"));
+    Assert.False(update.Contains("array_get"));
+    Assert.False(update.Contains("array_set"));
+    Assert.Contains("array_set", IrDump.DumpFuncOpt(src, "Dynamic", Opt.All));
+    Assert.Contains("array_set", IrDump.DumpFuncOpt(src, "Bad", Opt.All));
+    Assert.Contains("array_set", IrDump.DumpFuncOpt(src, "Snapshot", Opt.All));
+}

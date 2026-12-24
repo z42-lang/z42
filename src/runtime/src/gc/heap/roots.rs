@@ -1,4 +1,4 @@
-//! 根快照、marked-context 扫描与锁内基础遍历。
+//! 根快照、清扫后的上下文存活扫描与锁内基础遍历。
 
 use crate::object::header::BlockType;
 use super::RcHeapInner;
@@ -74,6 +74,15 @@ impl crate::gc::Heap {
             }
         }
         self.recycle_roots(roots);
+        // Seed active roots so large graphs can use the normal slice budget.
+        if let Some(service) = self.context_reclaimer.lock().as_ref() {
+            service.visit_static_roots(false, &mut |v| {
+                if Self::mark_if_unmarked(v, kind) {
+                    queue.push(*v);
+                    count += 1;
+                }
+            });
+        }
         // External root scanner (e.g. VmContext static_fields).
         let scanner_borrow = self.external_root_scanner.lock();
         if let Some(scan) = scanner_borrow.as_ref() {
@@ -88,19 +97,65 @@ impl crate::gc::Heap {
         count
     }
 
-    /// Observe the same marked objects before sweep; association and identities belong to VM.
-    pub(super) fn observe_marked_objects(&self, snapshot: &mut dyn crate::gc::to_vm::ContextReclaimSnapshot) {
-        if snapshot.is_empty() { return; }
-        let major = self.major_mark();
-        let region = self.region_var.lock();
-        region.iterate_alive_of(BlockType::Object, |h, header| {
-            if header.is_marked(major) {
-                let obj = crate::object::ObjRef::from_var(h);
-                snapshot.observe_live_object(&obj.borrow());
+    /// Freeze unloading ownership after ordinary marking, including soft
+    /// revival. Active statics are unconditional roots. Unloading statics
+    /// are ephemeron-like: only reachable objects can activate their owner.
+    pub(super) fn finish_context_marking(&self) -> Option<Box<dyn crate::gc::to_vm::ContextReclaimSnapshot>> {
+        let mut queue = Vec::new();
+        let kind = self.major_mark();
+        let mut snapshot = {
+            let guard = self.context_reclaimer.lock();
+            let service = guard.as_ref()?;
+            service.visit_static_roots(false, &mut |v| queue.push(*v));
+            service.is_unloading().then(|| service.snapshot(&|v| Self::is_marked_value(v, kind)))
+        };
+        let mut conditional = snapshot.as_mut().filter(|s| s.has_conditional_roots());
+        if let Some(roots) = conditional.as_mut() {
+            self.region_var.lock().iterate_alive_of(BlockType::Object, |h, header| {
+                if header.is_marked(kind) && roots.has_conditional_roots() {
+                    let obj = crate::object::ObjRef::from_var(h);
+                    roots.activate_roots(&obj.borrow(), &mut queue);
+                }
+            });
+        }
+        // Newly marked objects can activate another owner. Follow that chain
+        // to a fixed point without rescanning the heap for each context.
+        while let Some(v) = queue.pop() {
+            if !Self::mark_if_unmarked(&v, kind) { continue; }
+            if let (Some(roots), Value::Object(obj) | Value::BoxedStruct(obj)) = (&mut conditional, v) {
+                roots.activate_roots(&obj.borrow(), &mut queue);
             }
-        });
+            v.trace_children(kind, &mut |child| queue.push(*child));
+        }
+        if let Some(roots) = conditional { roots.discard_inactive_roots(); }
+        snapshot
     }
 
+    /// Membership is frozen at mark completion. Walk survivors under the final pause
+    /// so allocations between incremental sweep slices also protect their descriptors.
+    pub(super) fn reclaim_contexts(&self, mut snapshot: Box<dyn crate::gc::to_vm::ContextReclaimSnapshot>) {
+        if snapshot.is_empty() { return; }
+        let mut unused = rustc_hash::FxHashSet::default();
+        {
+            let pins = self.retained_type_descs.read();
+            snapshot.visit_descriptors(&mut |ptr| {
+                if pins.contains_key(&ptr) { unused.insert(ptr); }
+            });
+        }
+        self.region_var.lock().iterate_alive_of(BlockType::Object, |h, _| {
+            let obj = crate::object::ObjRef::from_var(h);
+            let object = obj.borrow();
+            unused.remove(&(std::ptr::from_ref(&*object.type_desc) as usize));
+            snapshot.observe_live_object(&object);
+        });
+        // No surviving header borrows these descriptors. Active modules and external
+        // users own independent Arcs. A subsequent allocation pins its descriptor anew.
+        if !unused.is_empty() {
+            let mut pins = self.retained_type_descs.write();
+            for ptr in unused { pins.remove(&ptr); }
+        }
+        snapshot.reclaim();
+    }
 }
 
 impl crate::gc::Heap {

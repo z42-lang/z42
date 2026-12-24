@@ -1,4 +1,5 @@
 use super::*;
+use crate::exec::ops::obj_new::alloc_default;
 
 // ── Reflective invocation (add-method-invoke-non-generic, 0.3.12) ────────────
 
@@ -100,7 +101,7 @@ fn method_invoke_mode(
         }
         MethodDeclarationKey::Interface(..) => Err(BuiltinError::from_exception(anyhow::anyhow!("MethodInfo.Invoke: interface method has no executable body"))),
         _ if ctx.loader().assembly_is_collectible(key.assembly) => {
-            Err(BuiltinError::from_exception(anyhow::anyhow!("MethodInfo.Invoke: collectible assembly is reflection-only")))
+            collectible::call(ctx, &mi, key.assembly, &key.declaration, &call_args, allow_suspend)
         }
         declaration => {
             let name = declaration_name(ctx, &declaration, key.assembly)
@@ -438,16 +439,24 @@ pub(super) fn construction_target(
     Some((td, crate::object::TypeArgs::intern(&args)))
 }
 
-/// A default-initialised instance of `td` with generic arguments `type_args` — fields zeroed as
-/// `ObjNew` zeroes them (type-parameter fields included), arguments installed before the object
-/// is published (object model R4). `Null` under strict-OOM refusal.
-fn alloc_default(ctx: &VmContext, td: &Arc<TypeDesc>, type_args: crate::object::TypeArgs) -> Value {
-    let mut inst = crate::object::OwnedObject::of_type(td.clone());
-    for (i, f) in td.fields.iter().enumerate() {
-        inst.set_field_value(i, &crate::object::default_value_for(&f.type_tag));
+// A root specialization with the same display name may bind a different plugin.
+fn collectible_construction(ctx: &VmContext, ty: &Value) -> Result<Option<ReflectedTypeKey>, BuiltinError> {
+    let owner = super::super::assemblyloadcontext::type_asm_id(std::slice::from_ref(ty));
+    if ctx.loader().assembly_is_collectible(owner) {
+        return Err(BuiltinError::InvalidOperation("private type cannot use the root constructor".into()));
     }
-    inst.install_type_args(type_args);
-    ctx.heap().alloc_script_object(inst)
+    if !has_collectible_component(ctx, ty) {
+        return Ok(None);
+    }
+    match reflected_type_key(ty) {
+        Some(key @ ReflectedTypeKey::Constructed { .. }) => Ok(Some(key)),
+        _ => Err(BuiltinError::InvalidOperation("missing constructed type identity".into())),
+    }
+}
+
+fn instance_args(ty: &Value) -> crate::object::TypeArgs {
+    let names = type_value_name(ty).map(|n| crate::object::type_args_from_name(&n)).unwrap_or_default();
+    crate::object::TypeArgs::intern(&names)
 }
 
 /// `__activator_create(type: Type) -> object` — no-arg reflective construction.
@@ -457,6 +466,12 @@ fn alloc_default(ctx: &VmContext, td: &Arc<TypeDesc>, type_args: crate::object::
 /// Only no-arg construction (test-class instantiation for the reflective test runner);
 /// parameterised CreateInstance is deferred.
 pub(crate) fn activator_create(ctx: &VmContext, t: &Value) -> Result<Value, BuiltinError> {
+    let assembly = super::super::assemblyloadcontext::type_asm_id(std::slice::from_ref(t));
+    if ctx.loader().assembly_is_collectible(assembly) {
+        let td = type_handle_of(t).ok_or_else(|| BuiltinError::InvalidOperation("Missing private type".into()))?;
+        return collectible::construct(ctx, t, assembly, td, None, &[]);
+    }
+    let identity = collectible_construction(ctx, t)?;
     let args = [*t];
     let args: &[Value] = &args;
     let td = match type_handle(args) {
@@ -491,9 +506,11 @@ pub(crate) fn activator_create(ctx: &VmContext, t: &Value) -> Result<Value, Buil
     // plan-generic-reflection G1: a constructed generic Type (typeof(Box<int>) or
     // MakeGenericType(...)) builds an instance of *that* instantiation, the same one `new`
     // builds (`construction_target`) — so it passes `is Box<int>` and reports its own Type.
-    let (td, type_args) = match type_value_name(t).and_then(|n| construction_target(ctx, &n)) {
-        Some(target) => target,
-        None => (td, crate::object::TypeArgs::empty()),
+    let (td, type_args) = if identity.is_some() {
+        (td, instance_args(t))
+    } else {
+        type_value_name(t).and_then(|n| construction_target(ctx, &n))
+            .unwrap_or_else(|| (td, crate::object::TypeArgs::empty()))
     };
     let class_name = td.name.clone();
     let module_arc = ctx
@@ -505,7 +522,7 @@ pub(crate) fn activator_create(ctx: &VmContext, t: &Value) -> Result<Value, Buil
     let module = module_arc.as_ref();
     ensure_type_inits(ctx, module, &td)?;
 
-    let obj = alloc_default(ctx, &td, type_args);
+    let obj = alloc_default(ctx, &td, type_args, identity);
     if matches!(obj, Value::Null) {
         return Err(BuiltinError::from_exception(anyhow::anyhow!("Activator.CreateInstance: allocation failed for `{class_name}`")));
     }
@@ -584,6 +601,15 @@ pub(crate) fn ctor_invoke(ctx: &VmContext, ci: &Value, args_arr: &Value) -> Resu
     let args_arr = args_arr.clone();
     let key = ctx.core().runtime().reflection_members.method(member_handle_of(&ci))
         .ok_or_else(|| BuiltinError::from_exception(anyhow::anyhow!("ConstructorInfo.Invoke: missing constructor declaration")))?;
+    if ctx.loader().assembly_is_collectible(key.assembly) {
+        let td = key.declaring_type.as_ref().and_then(|k| reflected_owner_desc(ctx, &ci, k))
+            .ok_or_else(|| BuiltinError::InvalidOperation("Missing private constructor type".into()))?;
+        let args: Vec<_> = match args_arr {
+            Value::Array(a) => a.borrow().iter_boxed().map(unbox_reflective_arg).collect(),
+            _ => Vec::new(),
+        };
+        return collectible::construct(ctx, &ci, key.assembly, td, Some(&key.declaration), &args);
+    }
     let linked = match key.declaration {
         MethodDeclarationKey::Function(id) => ctx.funcs().get(id),
         _ => None,
@@ -596,10 +622,19 @@ pub(crate) fn ctor_invoke(ctx: &VmContext, ci: &Value, args_arr: &Value) -> Resu
     let class_name = declaration_owner_name(&qualified)
         .ok_or_else(|| BuiltinError::from_exception(anyhow::anyhow!("ConstructorInfo.Invoke: malformed constructor name {qualified}")))?;
     // A constructor projected from a constructed Type builds that instantiation.
-    let owner = projected_declaring_type(ctx, &ci).and_then(|ty| type_value_name(&ty))
-        .unwrap_or_else(|| class_name.to_string());
-    let (td, type_args) = construction_target(ctx, &owner)
-        .ok_or_else(|| BuiltinError::from_exception(anyhow::anyhow!("ConstructorInfo.Invoke: type `{owner}` not found")))?;
+    let projected = projected_declaring_type(ctx, &ci);
+    let identity = match &projected {
+        Some(ty) => collectible_construction(ctx, ty)?,
+        None => None,
+    };
+    let (td, type_args) = if let (Some(ty), Some(_)) = (&projected, &identity) {
+        let td = type_handle_of(ty).ok_or_else(|| BuiltinError::InvalidOperation("missing generic definition".into()))?;
+        (td, instance_args(ty))
+    } else {
+        let owner = projected.as_ref().and_then(type_value_name).unwrap_or_else(|| class_name.to_string());
+        construction_target(ctx, &owner)
+            .ok_or_else(|| BuiltinError::from_exception(anyhow::anyhow!("ConstructorInfo.Invoke: type `{owner}` not found")))?
+    };
     // An instantiation with its own (layout-specialised) constructor runs that one.
     let specialized = if td.name != class_name {
         let name = format!("{}{}", td.name, &qualified[class_name.len()..]);
@@ -624,7 +659,7 @@ pub(crate) fn ctor_invoke(ctx: &VmContext, ci: &Value, args_arr: &Value) -> Resu
         _ => 0,
     }).map_err(BuiltinError::from_exception)?;
     ensure_callee_inits(ctx, module, function)?;
-    let obj = alloc_default(ctx, &td, type_args);
+    let obj = alloc_default(ctx, &td, type_args, identity);
     if matches!(obj, Value::Null) {
         return Err(BuiltinError::from_exception(anyhow::anyhow!("ConstructorInfo.Invoke: allocation failed for `{class_name}`")));
     }

@@ -1,0 +1,208 @@
+// 可增长字节缓冲（port-z42c-zbc-writer ZW-1A-1）。镜像 C# BinaryWriter 的 LE 定宽写入。
+// 缓冲是 `byte[]`（GC 堆里 packed 1 B/槽）。移植期曾用 `int[]`「规避 z42 byte 型不确定性」——
+// 那早已不成立（`Utf8.GetBytes` 就返回 byte[]），代价是 4 倍内存 + 4 倍 memcpy 量，且 ToBytes
+// 还要逐元素转换。ToHex 出小写 hex 供 golden 断言。
+// LE 拆字节用位运算。ASCII 字符串字节直写（标识符皆 ASCII；非 ASCII UTF-8 延后 ZW-1E）。
+namespace Z42.Package;
+
+
+public sealed class ByteWriter {
+    private byte[] _buf;
+    private int    _len;
+    public ByteWriter() { this._buf = new byte[64]; this._len = 0; }
+
+    public int Len() { return this._len; }
+
+    // 容量守卫在**每次写入**上都要过一遍，而真正扩容只有 O(log n) 次 —— 所以守卫本身内联在
+    // 各 Write* 里（`_len + k > _buf.Length` 一个比较），只有真要扩容才调 `_grow`。
+    // 原来 `_ensure(k)` 是一次 z42 方法调用/字节，profile 上 self 2.96%，几乎全是这层转调。
+    private void _grow(int need) {
+        int cap = this._buf.Length;
+        while (cap < need) { cap = cap * 2; }
+        byte[] bigger = new byte[cap];
+        Array.Copy(this._buf, bigger, this._len);   // bulk 原语；原来逐元素解释执行
+        this._buf = bigger;
+    }
+
+    private static void _overflow(string width, int v) {
+        throw new Exception("zbc writer: value " + v.ToString() + " does not fit a " + width
+            + " field (writer-side bug: the encoder must widen or reject this before writing)");
+    }
+
+    // 定宽字段**超宽即抛**（fix-zbc-writer-silent-truncation）：此前 `v & 0xFF` 静默截断——300 元素的
+    // 数组字面量把 elem 个数写成 44，读端随即把后续字节当下一条指令解码（`string pool index 2949164
+    // out of range`）。宽度不够是写端调用方的 bug，必须在产出坏字节流之前响亮失败。
+    public void WriteU8(int v) {
+        if ((v & ~0xFF) != 0) { ByteWriter._overflow("u8", v); }
+        if (this._len + 1 > this._buf.Length) { this._grow(this._len + 1); }
+        this._buf[this._len] = (byte)(v & 0xFF);
+        this._len = this._len + 1;
+    }
+
+    // ensure-once + 直写（去 2 次 WriteU8 方法调用 + 2 次 _ensure）。字节序等价。
+    public void WriteU16(int v) {
+        if ((v & ~0xFFFF) != 0) { ByteWriter._overflow("u16", v); }
+        if (this._len + 2 > this._buf.Length) { this._grow(this._len + 2); }
+        int p = this._len;
+        this._buf[p]     = (byte)(v & 0xFF);
+        this._buf[p + 1] = (byte)((v >> 8) & 0xFF);
+        this._len = p + 2;
+    }
+
+    public void WriteU32(int v) {
+        if (this._len + 4 > this._buf.Length) { this._grow(this._len + 4); }
+        int p = this._len;
+        this._buf[p]     = (byte)(v & 0xFF);
+        this._buf[p + 1] = (byte)((v >> 8) & 0xFF);
+        this._buf[p + 2] = (byte)((v >> 16) & 0xFF);
+        this._buf[p + 3] = (byte)((v >> 24) & 0xFF);
+        this._len = p + 4;
+    }
+
+    public void WriteI64(long v) {
+        if (this._len + 8 > this._buf.Length) { this._grow(this._len + 8); }
+        int p = this._len;
+        this._buf[p]     = (byte)(v & 0xFFL);
+        this._buf[p + 1] = (byte)((v >> 8) & 0xFFL);
+        this._buf[p + 2] = (byte)((v >> 16) & 0xFFL);
+        this._buf[p + 3] = (byte)((v >> 24) & 0xFFL);
+        this._buf[p + 4] = (byte)((v >> 32) & 0xFFL);
+        this._buf[p + 5] = (byte)((v >> 40) & 0xFFL);
+        this._buf[p + 6] = (byte)((v >> 48) & 0xFFL);
+        this._buf[p + 7] = (byte)((v >> 56) & 0xFFL);
+        this._len = p + 8;
+    }
+
+    // 无符号 LEB128 变长整数（STRS segment-dict：段长 / 段数 / 段索引，恒非负）。
+    // 每字节低 7 位数据、最高位为「后续续」标志。负值 = 调用方查表未命中（-1），抛而非钳到 0。
+    public void WriteVarint(int v) {
+        if (v < 0) { ByteWriter._overflow("varint", v); }
+        int p = this._len;
+        if (v < 128) {
+            if (p + 1 > this._buf.Length) { this._grow(p + 1); }
+            this._buf[p] = (byte)v;
+            this._len = p + 1;
+            return;
+        }
+        if (p + 5 > this._buf.Length) { this._grow(p + 5); }
+        int u = v;
+        while (u >= 128) {
+            this._buf[p] = (byte)((u & 0x7F) | 0x80);
+            p = p + 1;
+            u = u >> 7;
+        }
+        this._buf[p] = (byte)u;
+        this._len = p + 1;
+    }
+
+    // ZigZag + 无符号 LEB128（32 位有符号整数，ConstI32 用）。
+    public void WriteSVarint32(int v) {
+        long lv = (long)v;
+        long zz = ((lv << 1) ^ (lv >> 63)) & 0xFFFFFFFFL;
+        int p = this._len;
+        if (zz < 128L) {
+            if (p + 1 > this._buf.Length) { this._grow(p + 1); }
+            this._buf[p] = (byte)zz;
+            this._len = p + 1;
+            return;
+        }
+        if (p + 5 > this._buf.Length) { this._grow(p + 5); }
+        long u = zz;
+        while (u >= 128L) {
+            this._buf[p] = (byte)((u & 0x7FL) | 0x80L);
+            p = p + 1;
+            u = u >> 7;
+        }
+        this._buf[p] = (byte)u;
+        this._len = p + 1;
+    }
+
+    // ZigZag + 无符号 LEB128（64 位有符号整数，ConstI64 用；覆盖全部 2^64 值含 i64::MIN）。
+    public void WriteSVarint64(long v) {
+        long zz = (v << 1) ^ (v >> 63);
+        int p = this._len;
+        if ((zz & ~0x7FL) == 0L) {
+            if (p + 1 > this._buf.Length) { this._grow(p + 1); }
+            this._buf[p] = (byte)zz;
+            this._len = p + 1;
+            return;
+        }
+        if (p + 10 > this._buf.Length) { this._grow(p + 10); }
+        this._buf[p] = (byte)((zz & 0x7FL) | 0x80L);
+        p = p + 1;
+        long u = (zz >> 7) & 0x01FFFFFFFFFFFFFFL;
+        while (u >= 128L) {
+            this._buf[p] = (byte)((u & 0x7FL) | 0x80L);
+            p = p + 1;
+            u = u >> 7;
+        }
+        this._buf[p] = (byte)u;
+        this._len = p + 1;
+    }
+
+    // 紧凑 token（zbc 1.51）：0 = UNRESOLVED，(local << 1) | 1 = 本模块索引，(import << 1) + 2 = 池索引。
+    public void WriteTok(int rawTok) {
+        bool isHigh = ((rawTok >> 31) & 1) == 1;
+        if (isHigh) {
+            int low = rawTok & 0x7FFFFFFF;
+            if (low == 0x7FFFFFFF) { this.WriteVarint(0); return; }
+            this.WriteVarint((low << 1) + 2);
+            return;
+        }
+        this.WriteVarint((rawTok << 1) | 1);
+    }
+
+    // 串原始 UTF-8 字节（无长度前缀；用于 STRS data / section tag）。
+    // z42 string 底层即 UTF-8，`CopyUtf8To` 一次批量 memcpy 写入缓冲，避免逐字符 CharAt 编码循环。
+    public void WriteUtf8Bytes(string s) {
+        int n = s.ByteLength;
+        if (n == 0) { return; }
+        if (this._len + n > this._buf.Length) { this._grow(this._len + n); }
+        s.CopyUtf8To(0, this._buf, this._len, n);
+        this._len = this._len + n;
+    }
+
+    // 内联串（NSPC）：u16 字节长 + UTF-8 字节。ASCII → ByteLength == Length。
+    public void WriteStr(string s) {
+        this.WriteU16(s.ByteLength);
+        this.WriteUtf8Bytes(s);
+    }
+
+    // 回填 4 字节 LE（directory offset patch）。
+    public void Patch32(int pos, int v) {
+        this._buf[pos]     = (byte)(v & 0xFF);
+        this._buf[pos + 1] = (byte)((v >> 8) & 0xFF);
+        this._buf[pos + 2] = (byte)((v >> 16) & 0xFF);
+        this._buf[pos + 3] = (byte)((v >> 24) & 0xFF);
+    }
+
+    // 追加另一缓冲全部字节。**批量**：一次 ensure + 紧凑内联拷贝 + 一次性 bump（原实现逐字节
+    // WriteU8：每字节 2 次解释执行方法调用 WriteU8+_ensure，packed zpkg 多级嵌套 AppendWriter 使
+    // 每字节重复复制 3-4 层 → 序列化占单包编译 ~51%）。other 字节已 & 0xFF，直拷等价。
+    public void AppendWriter(ByteWriter other) {
+        int m = other._len;
+        if (this._len + m > this._buf.Length) { this._grow(this._len + m); }
+        Array.Copy(other._buf, 0, this._buf, this._len, m);   // bulk 原语；packed zpkg 多级嵌套下每字节要复制 3-4 层
+        this._len = this._len + m;
+    }
+
+    // byte[]（File.WriteAllBytes 写盘；driver --emit-zbc）。
+    public byte[] ToBytes() {
+        byte[] r = new byte[this._len];
+        Array.Copy(this._buf, r, this._len);   // 同元素类型 ⇒ 原语直接 memcpy（原来逐元素转换）
+        return r;
+    }
+
+    // 小写 hex（golden-hex 断言；规避 byte[] 比较）。
+    public string ToHex() {
+        string digits = "0123456789abcdef";
+        string s = "";
+        int i = 0;
+        while (i < this._len) {
+            int b = (int)this._buf[i];
+            s = s + digits.Substring((b >> 4) & 0xF, 1) + digits.Substring(b & 0xF, 1);
+            i = i + 1;
+        }
+        return s;
+    }
+}

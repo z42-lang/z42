@@ -1,0 +1,98 @@
+// `.zsym` SymOnly sidecar reader (add-offline-symbolication).
+//
+// ZpkgReader.Open 拒收 SymOnly（flags&4）——那是"工程包消费面"。本 reader 专读
+// `.zsym`：META + STRS + MDBG(每函数嵌 frame-name key，minor 33 within) + BLID，
+// 建 `frame-name(带签名) → 行表` 索引，供 z42d symbolicate 离线把崩溃栈的
+// `at <name>(<types>) +0x<offset>` 还原成 file:line:col。
+//
+// 复用 ZpkgReader 的 public ZpkgCursor（LE + varint）；IrLineEntry 来自 Z42.IR。
+namespace Z42.Package;
+
+using Std.Collections;
+using Z42.IR;
+using Z42.Zbc;
+
+public static class ZsymReader {
+
+    // 解析 .zsym 字节。非 SymOnly zpkg / 坏 magic / 版本不符 / 缺 MDBG|BLID → null（调用方跳过+warn）。
+    public static ZsymSymbols Read(byte[] data) {
+        var header = ZpkgHeader.Parse(data);
+        if (header == null || !header.IsCurrent() || (header.Flags & 4) == 0) { return null; }
+        int secCount = header.SectionCount;
+
+        // 目录：secCount×{tag(4B), off(u32), size(u32)}，从 offset 16 起。
+        ZpkgSection[] dir = SectionDir.Read(data, secCount);
+        ZpkgSection strsSec = SectionDir.Find(dir, "STRS");
+        ZpkgSection mdbgSec = SectionDir.Find(dir, "MDBG");
+        ZpkgSection blidSec = SectionDir.Find(dir, "BLID");
+        if (mdbgSec == null || blidSec == null || blidSec.Size < 16) { return null; }
+        int mdbgOff = mdbgSec.Offset;
+        int blidOff = blidSec.Offset;
+
+        // 无 STRS → 空池；STRS 损坏 → 整个 sidecar 不可读（此前静默返回空池 ⇒ 帧名 / 文件名全成 ""，
+        // 符号化「成功」却什么都对不上）。
+        string[] pool = new string[0];
+        if (strsSec != null) {
+            pool = StrsCodec.Decode(data, strsSec.Offset);
+            if (pool == null) { return null; }
+        }
+
+        byte[] buildId = new byte[16];
+        int b = 0;
+        while (b < 16) { buildId[b] = data[blidOff + b]; b = b + 1; }
+
+        // MDBG：u32 mod_count；每模块 u32 ns_idx + u32 funcCount + funcCount×u32 frameName_idx
+        //        + u32 dbug_len + dbug 体。frameName[i] 对齐 dbug 的 per-func 行表[i]。
+        var mc = new ZpkgCursor(data, mdbgOff);
+        int modCount = mc.U32();
+        // Keep each module once, then flatten in directory order. A common
+        // single-module symbol file needs neither a staging array nor a copy.
+        if (modCount == 1) {
+            var one = ZsymReader._readModule(mc, pool);
+            return new ZsymSymbols(buildId, one, one.Length);
+        }
+        var modules = new List<ZsymFunction[]>();
+        int total = 0;
+        for (int m = 0; m < modCount; m++) {
+            var part = ZsymReader._readModule(mc, pool);
+            modules.Add(part);
+            total = total + part.Length;
+        }
+        var funcs = new ZsymFunction[total];
+        int dest = 0;
+        foreach (var part in modules) {
+            for (int i = 0; i < part.Length; i++) {
+                funcs[dest] = part[i];
+                dest++;
+            }
+        }
+        return new ZsymSymbols(buildId, funcs, total);
+    }
+
+    private static ZsymFunction[] _readModule(ZpkgCursor c, string[] pool) {
+        c.U32(); // Namespace already included in each frame name.
+        int funcCount = c.U32();
+        var names = new ZpkgCursor(c.Data, c.Pos);
+        c.Pos = c.Pos + funcCount * 4;
+        int length = c.U32();
+        int end = c.Pos + length;
+        int dbFuncCount = c.U32();
+        int n = dbFuncCount < funcCount ? dbFuncCount : funcCount;
+        var syms = new ZsymFunction[n];
+        for (int i = 0; i < dbFuncCount; i++) {
+            IrLineEntry[] lines = ZbcReader.ReadDebugLines(c, pool);
+            int varCount = c.Varint();
+            for (int v = 0; v < varCount; v++) { c.Varint(); c.Varint(); }
+            if (i < n) {
+                syms[i] = new ZsymFunction(ZsymReader._p(pool, names.U32()), lines, lines.Length);
+            }
+        }
+        c.Pos = end;
+        return syms;
+    }
+
+    private static string _p(string[] pool, int idx) {
+        if (idx < 0 || idx >= pool.Length) { return ""; }
+        return pool[idx];
+    }
+}
