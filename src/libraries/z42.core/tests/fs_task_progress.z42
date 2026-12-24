@@ -1,0 +1,96 @@
+// requires-caps: fs, threads
+// 耗时的文件系统原生调用在停放状态下执行：调度器为阻塞的载体补偿工作线程，
+// 同一作用域内的其他任务在操作期间继续推进。
+namespace Z42CoreFsTaskProgressTests;
+
+using Std.IO;
+using Std.Threading;
+using Std.Harness;
+
+string _tmp() { return File.CreateTempDir("z42-fs-offload"); }
+
+// 先通知 `started` 再执行 `op`，结束后置位 `done`。
+void _signalThenRun(TaskPromise started, AtomicBool done, Action op) {
+    started.TrySetResult();
+    op();
+    done.Store(true);
+}
+
+// 等 `started` 后反复让出，直到 `done` 置位；返回让出次数。
+// 拍数取决于操作耗时与调度时机（写时复制的文件系统上复制近乎瞬时），只用于确认两任务都能走完。
+int _ticksWhile(Task started, AtomicBool done) {
+    started.Wait();
+    int ticks = 0;
+    while (!done.Load()) {
+        ticks = ticks + 1;
+        Task.Yield();
+    }
+    return ticks;
+}
+
+int _progressDuring(Action op) {
+    var started = new TaskPromise();
+    var done = new AtomicBool(false);
+    using var scope = Task.Scope();
+    Task<int> ticker = scope.Spawn(() => _ticksWhile(started.Task, done));
+    Task worker = scope.Spawn(() => { _signalThenRun(started, done, op); });
+    worker.Wait();
+    return ticker.Result();
+}
+
+// 文件系统入口是普通原生调用，构造器（禁挂起边界）内可直接使用，编译期不报 E0515。
+sealed class FsCtorFixture {
+    public string Root;
+    public int Entries;
+    public FsCtorFixture() {
+        this.Root = File.CreateTempDir("z42-fs-offload-ctor");
+        string sub = Path.Join(this.Root, "sub");
+        Directory.Create(sub);
+        string a = Path.Join(this.Root, "a.txt");
+        File.WriteAllText(a, "a");
+        File.Copy(a, Path.Join(sub, "b.txt"));
+        File.Move(Path.Join(sub, "b.txt"), Path.Join(sub, "c.txt"));
+        File.Delete(a);
+        this.Entries = Directory.EnumerateRecursive(this.Root).Length
+            + Directory.Enumerate(sub).Length + Path.Glob(sub, "*.txt").Length;
+    }
+}
+
+[Test]
+void test_constructor_calls_fs_apis_synchronously_inside_task() {
+    using var scope = Task.Scope();
+    Task<FsCtorFixture> t = scope.Spawn(() => new FsCtorFixture());
+    FsCtorFixture f = t.Result();
+    Assert.Equal(2 + 1 + 1, f.Entries);
+    Directory.Delete(f.Root, true);
+}
+
+[Test]
+void test_copy_in_task_completes_alongside_yielding_task() {
+    string dir = _tmp();
+    string src = Path.Join(dir, "big.bin");
+    string dst = Path.Join(dir, "copy.bin");
+    byte[] data = new byte[8 * 1024 * 1024];
+    data[0] = (byte)7;
+    data[data.Length - 1] = (byte)9;
+    File.WriteAllBytes(src, data);
+    _progressDuring(() => { File.Copy(src, dst); });
+    Assert.Equal((long)data.Length, File.GetSize(dst));
+    Directory.Delete(dir, true);
+}
+
+[Test]
+void test_enumerate_recursive_in_task_completes_alongside_yielding_task() {
+    string dir = _tmp();
+    for (int d = 0; d < 8; d = d + 1) {
+        string sub = Path.Join(dir, "d" + d.ToString());
+        Directory.Create(sub);
+        for (int f = 0; f < 16; f = f + 1) {
+            File.WriteAllText(Path.Join(sub, "f" + f.ToString()), "x");
+        }
+    }
+    int[] found = new int[1];
+    _progressDuring(() => { found[0] = Directory.EnumerateRecursive(dir).Length; });
+    Assert.Equal(8 + 8 * 16, found[0]);
+    Directory.Delete(dir, true);
+}
