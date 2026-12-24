@@ -432,3 +432,34 @@ void test_rejected_inference_does_not_leak_between_overloads() {
     Assert.Equal(0, bodyDiags("class C {" + conflict + valid + use + "}").Count());
     Assert.Equal(0, bodyDiags("class C {" + valid + conflict + use + "}").Count());
 }
+
+// ── 泛型类实例方法的 lambda 实参：形参类型取收者实参代换后的委托签名 ──────────
+
+string lambdaPre() {
+    return "class Pair<K, V> { "
+         + "public V Map(V v, Func<V, V> f) { return f(v); } "
+         + "public V Fold(K k, V v, Func<K, V, V> f) { return f(k, v); } "
+         + "public int Measure(K k, Func<K, int> f) { return f(k); } } ";
+}
+
+[Test]
+void test_lambda_on_generic_instance_sees_substituted_param_types() {
+    // 退回对照：去掉 `_bindClassTargetedArgs` 后 lambda 形参是裸 `V`，`v + 1` 报 E0402。
+    string src = lambdaPre() + "class Use { int f() { var p = new Pair<string, int>(); return p.Map(2, v => v + 1); } }";
+    Assert.Equal(0, bodyDiags(src).Count());
+}
+
+[Test]
+void test_multi_param_lambda_on_generic_instance_uses_each_class_arg() {
+    string src = lambdaPre()
+        + "class Use { int f() { var p = new Pair<string, int>(); "
+        + "return p.Fold(\"ab\", 2, (k, v) => v + k.Length) + p.Measure(\"xyz\", k => k.Length); } }";
+    Assert.Equal(0, bodyDiags(src).Count());
+}
+
+[Test]
+void test_lambda_on_generic_instance_still_checks_body_against_concrete_types() {
+    // 形参定型为 string 后，`k - 1` 必须照常报错，而不是被裸型参放行或误报别的码。
+    string src = lambdaPre() + "class Use { int f() { var p = new Pair<string, int>(); return p.Measure(\"a\", k => k - 1); } }";
+    Assert.Equal(1, countCode(bodyDiags(src), "E0402"));
+}

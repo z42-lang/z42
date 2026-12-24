@@ -209,17 +209,7 @@ public static partial class MaySuspendInfer {
         if (fqn == "Std.IO.File") {
             return md.Name == "ReadAllText" || md.Name == "WriteAllText" || md.Name == "AppendAllText"
                 || md.Name == "ReadAllBytes" || md.Name == "WriteAllBytes"
-                || md.Name == "WriteAllTextAtomic" || md.Name == "WriteAllBytesAtomic"
-                || md.Name == "Delete" || md.Name == "Copy" || md.Name == "Move"
-                || md.Name == "CreateTempDir" || md.Name == "CreateTempFile"
-                || md.Name == "MakeExecutable" || md.Name == "Link" || md.Name == "SymLink";
-        }
-        if (fqn == "Std.IO.Directory") {
-            return md.Name == "Create" || md.Name == "Delete" || md.Name == "Enumerate"
-                || md.Name == "EnumerateRecursive" || md.Name == "Copy";
-        }
-        if (fqn == "Std.IO.Path") {
-            return md.Name == "Glob";
+                || md.Name == "WriteAllTextAtomic" || md.Name == "WriteAllBytesAtomic";
         }
         if (fqn == "Std.IO.Console") {
             return md.Name == "ReadLine" || md.Name == "ReadBytes";
