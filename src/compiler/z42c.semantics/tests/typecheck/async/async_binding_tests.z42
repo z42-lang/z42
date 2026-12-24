@@ -397,3 +397,25 @@ void test_sync_bare_call_statement_not_misparsed_as_local_fn() {
     string dump = SemanticDump.DumpAll(src);
     Assert.True(dump.IndexOf("localfn") < 0);
 }
+
+[Test]
+void test_adaptive_fs_barriers_do_not_propagate_suspension_to_callers() {
+    string prelude = "namespace Std.IO;\n"
+        + "class Rt { [Native(\"__async_yield\")] public static extern void Yield(); }\n"
+        + "public static class File {\n"
+        + "    public static void Copy(string a, string b) { Rt.Yield(); }\n"
+        + "    public static string CreateTempDir(string p) { Rt.Yield(); return p; }\n"
+        + "    public static void Touch(string a) { Rt.Yield(); }\n"
+        + "}\n"
+        + "public static class Directory { public static string[] EnumerateRecursive(string d) { Rt.Yield(); return new string[0]; } }\n"
+        + "public static class Path { public static string[] Glob(string d, string p) { Rt.Yield(); return new string[0]; } }\n";
+    string barrierCtor = prelude
+        + "void Setup(string d) { File.Copy(d, d); string t = File.CreateTempDir(d); Directory.EnumerateRecursive(t); Path.Glob(d, \"*\"); }\n"
+        + "class C { public C(string d) { Setup(d); } }\n";
+    Assert.Equal("", SemanticDump.FirstErrorCode(barrierCtor));
+
+    string unlistedCtor = prelude
+        + "void Setup(string d) { File.Touch(d); }\n"
+        + "class C { public C(string d) { Setup(d); } }\n";
+    Assert.Equal("E0515", SemanticDump.FirstErrorCode(unlistedCtor));
+}
