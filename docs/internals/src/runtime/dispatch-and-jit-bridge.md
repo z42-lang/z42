@@ -25,7 +25,7 @@ Core 按清单绑定定位依赖，复制实参并固定引用，在依赖中执
             | 判定缺失（MissingSymbolException） | make_fallback_type_desc(...)
        → base_unmerged 时换惰性加载器修好的那份 → 歧义判定 → 基类缺失判定
        → 完整描述符写入站点缓存（回落描述符、基类未合并的不写）
-2. 包初始化屏障 → 类型初始化（cctor）屏障            # 每次分配都做，命中缓存也做
+2. 包初始化屏障 → 类型初始化（cctor）屏障            # 站点 init_ready 记着当前屏障纪元时跳过
 3. ctor：站点缓存 ctor（FnId）命中 → fn_by_id 无锁取函数
          ctorless 标记仍有效 → 无 ctor
          否则 module.func_index[ctor_name] | ctx.try_lookup_function(ctor_name)
@@ -61,6 +61,7 @@ ctor 挂起与 Core 路径一样按「构造器中不可挂起」报错。
 | `class: OnceLock<Arc<TypeDesc>>` | 类描述符 | 解析期从 `module.type_registry` 预填（基类未合并的除外）；否则首次分配成功后 |
 | `ctor: AtomicU32` | ctor 的 `FnId`（与 `method_tokens` 同一套：入口函数 = 下标，惰性函数其后） | 解析期 `FuncTable::id_of` + 签名判定预填；否则首次绑定成功后 |
 | `ctorless: AtomicUsize` | 「该类无 ctor」已证明时的函数登记计数 | 解析不到且不是定案缺失时；登记计数一变即失效 |
+| `init_ready: AtomicU32` | 初始化屏障已放行时的屏障纪元 | 慢路跑完屏障后，若无待跑的包初始化器、且该类没有 cctor 或 cctor 已在当前代际跑完；纪元一变即失效 |
 
 - **只对入口模块用**：`module` 是 FuncTable 的入口模块（`FuncTable::is_entry`，生产路径恒成立）时才读写缓存；
   单测里裸 `VmContext::new()` 配的模块每次按名解析、什么都不缓存（惰性 ctor 的 `FnId` 可能与模块下标同号）。

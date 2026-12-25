@@ -259,7 +259,8 @@ impl Initialization<'_> {
         if cc.any_module_init_pending() {
             return false;
         }
-        !cc.any_pending() || td.init_done_in(cc.generation())
+        // A type without a static constructor is exempt for good, as in the callee-owner barrier.
+        !cc.any_pending() || td.cctor_func().is_none() || td.init_done_in(cc.generation())
     }
 
     ///
