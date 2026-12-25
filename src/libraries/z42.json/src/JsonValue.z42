@@ -37,10 +37,17 @@ public class JsonValue {
     // `internal` (not `private`) so the same-package JsonWriter reads the
     // representation directly instead of through a method call per value.
     internal int _kind;
-    private bool _bool;
-    private long _long;
-    private double _double;
+    internal bool _bool;
+    internal long _long;
+    internal double _double;
     internal string _str;
+
+    internal static readonly JsonValue _nullSingleton = JsonValue.MakeNull();
+    internal static readonly JsonValue _trueSingleton = JsonValue.MakeBool(true);
+    internal static readonly JsonValue _falseSingleton = JsonValue.MakeBool(false);
+
+    private static JsonValue MakeNull() { JsonValue v = new JsonValue(); v._kind = 0; return v; }
+    private static JsonValue MakeBool(bool b) { JsonValue v = new JsonValue(); v._kind = 1; v._bool = b; return v; }
 
     // Array storage (kind == 5)
     internal JsonValue[] _arrayItems;
@@ -132,9 +139,9 @@ public class JsonValue {
     // ── Factories ────────────────────────────────────────────────────────
 
     /// 构造一个 Null 值。
-    public static JsonValue OfNull()         { JsonValue v = new JsonValue(); v._kind = 0; return v; }
+    public static JsonValue OfNull()         { return JsonValue._nullSingleton; }
     /// 构造一个值为 `b` 的 Bool 值。
-    public static JsonValue OfBool(bool b)   { JsonValue v = new JsonValue(); v._kind = 1; v._bool = b; return v; }
+    public static JsonValue OfBool(bool b)   { return b ? JsonValue._trueSingleton : JsonValue._falseSingleton; }
     /// 构造一个值为 `n` 的 Long 值。
     public static JsonValue OfLong(long n)   { JsonValue v = new JsonValue(); v._kind = 2; v._long = n; return v; }
     /// 构造一个值为 `d` 的 Double 值。
@@ -227,11 +234,18 @@ public class JsonValue {
         if (this._kind != 6) {
             throw new JsonException("JsonGet on non-object value (" + this.KindName() + ")");
         }
-        int slot = this._slotOf(key);
-        if (slot < 0) {
-            throw new JsonException("key not found: " + key);
+        Dictionary<string, int> idx = this._objectIndex;
+        if (idx != null) {
+            int slot = idx.GetValueOrDefault(key, -1);
+            if (slot < 0) { throw new JsonException("key not found: " + key); }
+            return this._objectValues[slot];
         }
-        return this._objectValues[slot];
+        string[] keys = this._objectKeys;
+        int n = this._objectCount;
+        for (int i = 0; i < n; i++) {
+            if (keys[i] == key) { return this._objectValues[i]; }
+        }
+        throw new JsonException("key not found: " + key);
     }
 
     /// 供绑定器一次查找后按槽读取，非 object 或缺键返回 -1。
@@ -311,32 +325,44 @@ public class JsonValue {
         if (this._kind != 6) {
             throw new JsonException("JsonSet on non-object value (" + this.KindName() + ")");
         }
-        int slot = this._slotOf(key);
-        if (slot >= 0) {
-            this._objectValues[slot] = v;   // overwrite in place, order preserved
-            return;
-        }
+        this.SetObjectEntry(key, v);
+    }
+
+    // 解析器已知本节点为 object，省去 kind 校验与一次 _slotOf 嵌套帧。
+    internal void SetObjectEntry(string key, JsonValue v) {
+        Dictionary<string, int> idx = this._objectIndex;
+        string[] keys = this._objectKeys;
+        JsonValue[] vals = this._objectValues;
         int n = this._objectCount;
-        if (n == this._objectKeys.Length) {
+        if (idx != null) {
+            int slot = idx.GetValueOrDefault(key, -1);
+            if (slot >= 0) { vals[slot] = v; return; }
+        } else {
+            for (int i = 0; i < n; i++) {
+                if (keys[i] == key) { vals[i] = v; return; }
+            }
+        }
+        if (n == keys.Length) {
             int newCap = n * 2;
             if (newCap < 4) { newCap = 4; }
             string[] nk = new string[newCap];
             JsonValue[] nv = new JsonValue[newCap];
-            for (int j = 0; j < n; j++) {
-                nk[j] = this._objectKeys[j];
-                nv[j] = this._objectValues[j];
-            }
+            Array.Copy(keys, nk, n);
+            Array.Copy(vals, nv, n);
+            keys = nk;
+            vals = nv;
             this._objectKeys = nk;
             this._objectValues = nv;
         }
-        this._objectKeys[n] = key;
-        this._objectValues[n] = v;
-        this._objectCount = n + 1;
-        if (this._objectIndex != null) {
-            this._objectIndex.Set(key, n);
-        } else if (n + 1 > 8) {
+        keys[n] = key;
+        vals[n] = v;
+        int next = n + 1;
+        this._objectCount = next;
+        if (idx != null) {
+            idx.Set(key, n);
+        } else if (next > 8) {
             Dictionary<string, int> index = new Dictionary<string, int>();
-            for (int j = 0; j <= n; j++) { index.Set(this._objectKeys[j], j); }
+            for (int j = 0; j < next; j++) { index.Set(keys[j], j); }
             this._objectIndex = index;
         }
     }
@@ -354,12 +380,9 @@ public class JsonValue {
         if (this._kind != 6) {
             throw new JsonException("ObjectKeys() on non-object value (" + this.KindName() + ")");
         }
-        string[] result = new string[this._objectCount];
-        int i = 0;
-        while (i < this._objectCount) {
-            result[i] = this._objectKeys[i];
-            i = i + 1;
-        }
+        int n = this._objectCount;
+        string[] result = new string[n];
+        Array.Copy(this._objectKeys, result, n);
         return result;
     }
 
@@ -396,16 +419,22 @@ public class JsonValue {
         if (this._kind != 5) {
             throw new JsonException("JsonAdd() on non-array value (" + this.KindName() + ")");
         }
-        if (this._arrayCount == this._arrayItems.Length) {
-            int newCap = this._arrayItems.Length * 2;
+        this.AddArrayItem(v);
+    }
+
+    internal void AddArrayItem(JsonValue v) {
+        JsonValue[] items = this._arrayItems;
+        int n = this._arrayCount;
+        if (n == items.Length) {
+            int newCap = n * 2;
             if (newCap < 4) { newCap = 4; }
             JsonValue[] na = new JsonValue[newCap];
-            int j = 0;
-            while (j < this._arrayCount) { na[j] = this._arrayItems[j]; j = j + 1; }
+            Array.Copy(items, na, n);
+            items = na;
             this._arrayItems = na;
         }
-        this._arrayItems[this._arrayCount] = v;
-        this._arrayCount = this._arrayCount + 1;
+        items[n] = v;
+        this._arrayCount = n + 1;
     }
 }
 

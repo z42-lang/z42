@@ -2,33 +2,36 @@ namespace Std.Json;
 
 /// 递归下降的 RFC 8259 JSON 解析器。
 public sealed class JsonParser {
-    // Hot-path shape: the cursor scans the bulk-materialised `_chars` with **local**
-    // loops (`char[] cs = this._chars; int p = this._pos; … this._pos = p;`) instead of a
-    // `Peek()` / `Advance()` / `Eof()` call per character — each of those was a method
-    // call plus a `_src.Length` call, i.e. several calls per input character. Line /
-    // column are not tracked while scanning; `Err` derives them from `_pos` (count the
-    // `\n` before it) only when an error is actually raised.
-    private string _src;
-    // Bulk-materialised source chars (one `ToCharArray()`): per-char reads are array
-    // indexing. `_src` is kept for `Substring`.
-    private char[] _chars;
+    // 直接按 UTF-8 字节扫描（CopyUtf8To 一次拷贝，避免 ToCharArray 4× 展开与标量解码）；
+    // JSON 所有结构字符均为 < 0x80 的单字节 ASCII，不会出现在多字节 UTF-8 续字节中。
+    // 含转义字符串写入独立可复用 _strBuf，不改写 _bytes，保证 Err 行列与对象键缓存始终有效。
+    private byte[] _bytes;
     private int _len;
     private int _pos;
-    // When true, also accept JSON5 niceties (`//` + `/* */` comments, trailing commas
-    // in arrays/objects, NaN / Infinity). Strict mode is RFC 8259.
     private bool _relaxed;
-    // Recursion-depth guard: malicious deeply-nested input (e.g. thousands of `[`)
-    // would otherwise blow the VM stack. Capped in ParseValue.
     private int _depth;
+    private byte[] _strBuf;
+    // 单次解析内的 64 槽对象键缓存（直接按字节比对 _bytes 切片），避免数组记录间重复分配同名键串。
+    private string[] _keyStr;
+    private int[] _keyHash;
+    private int[] _keyStart;
+    private int[] _keyLen;
 
     /// 以 `src` 为输入构建严格模式（RFC 8259）解析器；宽松语法见 Relaxed。
     public JsonParser(string src) {
-        this._src = src;
-        this._chars = src.ToCharArray();
-        this._len = this._chars.Length;
+        int n = src.ByteLength;
+        byte[] bytes = new byte[n];
+        if (n > 0) { src.CopyUtf8To(0, bytes, 0, n); }
+        this._bytes = bytes;
+        this._len = n;
         this._pos = 0;
         this._relaxed = false;
         this._depth = 0;
+        this._strBuf = null;
+        this._keyStr = null;
+        this._keyHash = null;
+        this._keyStart = null;
+        this._keyLen = null;
     }
 
     /// 构建宽松模式解析器：接受 JSON5 风格的 `//` / `/* */` 注释与数组 / 对象尾逗号。
@@ -42,239 +45,323 @@ public sealed class JsonParser {
     ///
     /// @throws JsonException 空输入、根值后有多余字符或任何语法错误（带行 / 列）。
     public JsonValue ParseDocument() {
-        this.SkipWhitespace();
+        this._pos = this.SkipWs(this._pos);
         if (this._pos >= this._len) {
             throw this.Err("empty input (RFC 8259 requires at least one JSON value)");
         }
         JsonValue v = this.ParseValue();
-        this.SkipWhitespace();
+        this._pos = this.SkipWs(this._pos);
         if (this._pos < this._len) {
             throw this.Err("unexpected trailing characters after root value");
         }
         return v;
     }
 
-    // ── Cursor helpers (cold paths; hot loops index `_chars` directly) ────
+    // ── Cursor helpers ───────────────────────────────────────────────────
 
-    private char Peek() {
-        if (this._pos >= this._len) { return '\0'; }
-        return this._chars[this._pos];
-    }
-
-    // Error at the current position. Line / column (1-based) are derived from
-    // `_pos`: line = 1 + newlines before it, column = chars since the last one.
+    // Error at the current position. Line / column (1-based, Unicode scalar columns)
+    // are derived from immutable `_bytes` only when an error is actually raised.
     private JsonException Err(string msg) {
-        // 已消费的字符串可能在 _chars 中原地解码过，诊断必须按原文换行计数。
-        string source = this._src;
+        byte[] bs = this._bytes;
         int end = this._pos;
         if (end > this._len) { end = this._len; }
         int line = 1;
-        int lastNl = -1;
+        int col = 1;
         for (int i = 0; i < end; i++) {
-            if (source[i] == '\n') { line = line + 1; lastNl = i; }
+            byte b = bs[i];
+            if (b == 10) {
+                line = line + 1;
+                col = 1;
+            } else if ((b & 0xC0) != 0x80) {
+                col = col + 1;
+            }
         }
-        return new JsonException(msg, line, this._pos - lastNl);
+        return new JsonException(msg, line, col);
     }
 
-    private void SkipWhitespace() {
-        char[] cs = this._chars;
+    private int SkipWs(int p) {
+        byte[] bs = this._bytes;
         int n = this._len;
-        int p = this._pos;
+        bool relaxed = this._relaxed;
         while (p < n) {
-            char c = cs[p];
-            if (c == ' ' || c == '\n' || c == '\r' || c == '\t') {
-                p = p + 1;
+            byte b = bs[p];
+            if (b == 32 || b == 10 || b == 13 || b == 9) {
+                p++;
                 continue;
             }
-            // Relaxed mode: consume `//` line and `/* */` block comments. A `/` that
-            // starts no comment is left for the caller to reject.
-            if (this._relaxed && c == '/') {
-                this._pos = p;
-                this.SkipCommentOrBail();
-                if (this._pos == p) { break; }
-                p = this._pos;
+            if (relaxed && b == 47) {
+                int next = this.SkipCommentOrBail(p);
+                if (next == p) { break; }
+                p = next;
                 continue;
             }
             break;
         }
-        this._pos = p;
+        return p;
     }
 
-    // Skip a `//` or `/* */` comment if one starts at `_pos` (the caller has
-    // peeked the leading `/`); otherwise leave `_pos` unchanged. Throws on an
-    // unterminated block comment.
-    private void SkipCommentOrBail() {
-        char[] cs = this._chars;
+    private int SkipCommentOrBail(int start) {
+        byte[] bs = this._bytes;
         int n = this._len;
-        int p = this._pos + 1;
-        if (p >= n) { return; }
-        if (cs[p] == '/') {
-            // Line comment — consume until EOL or EOF.
-            p = p + 1;
-            while (p < n && cs[p] != '\n' && cs[p] != '\r') { p = p + 1; }
-            this._pos = p;
-            return;
+        int p = start + 1;
+        if (p >= n) { return start; }
+        byte b = bs[p];
+        if (b == 47) {
+            p++;
+            while (p < n && bs[p] != 10 && bs[p] != 13) { p++; }
+            return p;
         }
-        if (cs[p] == '*') {
-            // Block comment — consume until `*/`.
-            p = p + 1;
+        if (b == 42) {
+            p++;
             while (p < n) {
-                if (cs[p] == '*' && p + 1 < n && cs[p + 1] == '/') {
-                    this._pos = p + 2;
-                    return;
-                }
-                p = p + 1;
+                if (bs[p] == 42 && p + 1 < n && bs[p + 1] == 47) { return p + 2; }
+                p++;
             }
             this._pos = n;
             throw this.Err("unterminated block comment");
         }
+        return start;
     }
 
     // ── Value dispatch ───────────────────────────────────────────────────
 
     private JsonValue ParseValue() {
-        // Depth guard: every nested container recurses through ParseValue, so
-        // bounding it here caps total nesting (256). A throw abandons the whole
-        // parse, so only the normal return path needs to restore the depth.
-        this._depth = this._depth + 1;
-        if (this._depth > 256) {
+        int depth = this._depth + 1;
+        if (depth > 256) {
             throw this.Err("nesting too deep (max 256)");
         }
-        this.SkipWhitespace();
-        if (this._pos >= this._len) { throw this.Err("unexpected end of input"); }
-        char c = this._chars[this._pos];
+        this._depth = depth;
+        byte[] bs = this._bytes;
+        int n = this._len;
+        int p = this._pos;
+        if (p < n && (bs[p] <= 32 || (this._relaxed && bs[p] == 47))) { p = this.SkipWs(p); }
+        this._pos = p;
+        if (p >= n) { throw this.Err("unexpected end of input"); }
+        byte b = bs[p];
         JsonValue v = null;
-        if (c == '"') { v = JsonValue.OfString(this.ParseString()); }
-        else if (c == '{') { v = this.ParseObject(); }
-        else if (c == '[') { v = this.ParseArray(); }
-        else if (c == 't' || c == 'f') { v = this.ParseBool(); }
-        else if (c == 'n') { v = this.ParseNull(); }
+        if (b == 34) { v = JsonValue.OfString(this.ParseString()); }
+        else if (b == 123) { v = this.ParseObject(); }
+        else if (b == 91) { v = this.ParseArray(); }
+        else if (b == 116) { v = this.ParseTrue(p); }
+        else if (b == 102) { v = this.ParseFalse(p); }
+        else if (b == 110) { v = this.ParseNull(p); }
         else {
-            // Relaxed-only: NaN / Infinity / -Infinity / -NaN / +Infinity.
             if (this._relaxed) { v = this.TryParseSpecialFloat(); }
             if (v == null) { v = this.ParseNumber(); }
         }
-        this._depth = this._depth - 1;
+        this._depth = depth - 1;
         return v;
     }
 
-    // JSON5-style special float literals (`NaN`, `Infinity`, signed forms).
-    // Returns null when the current position is not one of those tokens — the
-    // caller falls through to standard `ParseNumber`.
-    private JsonValue TryParseSpecialFloat() {
-        bool neg = false;
-        int savedPos = this._pos;
-        if (this.Peek() == '-') { neg = true; this._pos = this._pos + 1; }
-        else if (this.Peek() == '+') { this._pos = this._pos + 1; }
-        if (this.TryLiteral("Infinity")) {
-            double d = double.Parse("inf");
-            if (neg) { d = 0.0 - d; }
-            return JsonValue.OfDouble(d);
+    private JsonValue ParseTrue(int p) {
+        byte[] bs = this._bytes;
+        if (p + 4 <= this._len && bs[p + 1] == 114 && bs[p + 2] == 117 && bs[p + 3] == 101) {
+            this._pos = p + 4;
+            return JsonValue._trueSingleton;
         }
-        if (this.TryLiteral("NaN")) {
+        throw this.Err("unrecognised value");
+    }
+
+    private JsonValue ParseFalse(int p) {
+        byte[] bs = this._bytes;
+        if (p + 5 <= this._len && bs[p + 1] == 97 && bs[p + 2] == 108 && bs[p + 3] == 115 && bs[p + 4] == 101) {
+            this._pos = p + 5;
+            return JsonValue._falseSingleton;
+        }
+        throw this.Err("unrecognised value");
+    }
+
+    private JsonValue ParseNull(int p) {
+        byte[] bs = this._bytes;
+        if (p + 4 <= this._len && bs[p + 1] == 117 && bs[p + 2] == 108 && bs[p + 3] == 108) {
+            this._pos = p + 4;
+            return JsonValue._nullSingleton;
+        }
+        throw this.Err("unrecognised value");
+    }
+
+    private JsonValue TryParseSpecialFloat() {
+        byte[] bs = this._bytes;
+        int n = this._len;
+        int savedPos = this._pos;
+        int p = savedPos;
+        bool neg = false;
+        if (p < n && bs[p] == 45) { neg = true; p++; }
+        else if (p < n && bs[p] == 43) { p++; }
+        if (p + 8 <= n && bs[p] == 73 && bs[p + 1] == 110 && bs[p + 2] == 102 && bs[p + 3] == 105
+            && bs[p + 4] == 110 && bs[p + 5] == 105 && bs[p + 6] == 116 && bs[p + 7] == 121) {
+            this._pos = p + 8;
+            double d = double.Parse("inf");
+            return JsonValue.OfDouble(neg ? 0.0 - d : d);
+        }
+        if (p + 3 <= n && bs[p] == 78 && bs[p + 1] == 97 && bs[p + 2] == 78) {
+            this._pos = p + 3;
             return JsonValue.OfDouble(double.Parse("nan"));
         }
-        // Not a special float — rewind so `ParseNumber` sees the original sign.
         this._pos = savedPos;
         return null;
     }
 
-    private JsonValue ParseBool() {
-        if (this.TryLiteral("true"))  { return JsonValue.OfBool(true); }
-        if (this.TryLiteral("false")) { return JsonValue.OfBool(false); }
-        throw this.Err("unrecognised value");
-    }
-
-    private JsonValue ParseNull() {
-        if (this.TryLiteral("null")) { return JsonValue.OfNull(); }
-        throw this.Err("unrecognised value");
-    }
-
-    private bool TryLiteral(string lit) {
-        int len = lit.Length;
-        int p = this._pos;
-        if (p + len > this._len) { return false; }
-        char[] cs = this._chars;
-        for (int i = 0; i < len; i++) {
-            if (cs[p + i] != lit.CharAt(i)) { return false; }
-        }
-        this._pos = p + len;
-        return true;
-    }
-
     // ── String ───────────────────────────────────────────────────────────
 
-    private string ParseString() {
-        if (this.Peek() != '"') {
-            throw this.Err("expected '\"'");
-        }
-        // Fast path: no escapes before the closing quote → one Substring.
-        char[] cs = this._chars;
+    private string[] InitKeyCache() {
+        string[] ks = new string[64];
+        this._keyStr = ks;
+        this._keyHash = new int[64];
+        this._keyStart = new int[64];
+        this._keyLen = new int[64];
+        return ks;
+    }
+
+    private string ParseKey() {
+        byte[] bs = this._bytes;
         int n = this._len;
         int start = this._pos + 1;
         int p = start;
+        int h = 0;
         while (p < n) {
-            char c = cs[p];
-            if (c == '"') {
+            byte b = bs[p];
+            if (b == 34) {
                 this._pos = p + 1;
-                return this._src.Substring(start, p - start);
+                int len = p - start;
+                if (len == 0) { return ""; }
+                string[] ks = this._keyStr;
+                if (ks == null) { ks = this.InitKeyCache(); }
+                int slot = (h ^ len) & 63;
+                string cached = ks[slot];
+                if (cached != null && this._keyHash[slot] == h && this._keyLen[slot] == len) {
+                    int cs = this._keyStart[slot];
+                    bool same = true;
+                    for (int i = 0; i < len; i++) {
+                        if (bs[start + i] != bs[cs + i]) { same = false; break; }
+                    }
+                    if (same) { return cached; }
+                }
+                string fresh = String.FromUtf8(bs, start, len);
+                ks[slot] = fresh;
+                this._keyHash[slot] = h;
+                this._keyStart[slot] = start;
+                this._keyLen[slot] = len;
+                return fresh;
             }
-            if (c == '\\' || (int)c < 32) { break; }
-            p = p + 1;
+            if (b == 92 || b < 32) { break; }
+            h = h * 31 + b;
+            p++;
         }
-        // 每个转义最多产生一个标量。写入位置永远不超过读取位置，普通前缀无需搬移。
-        int write = p;
+        return this.ParseEscapedString(start, p);
+    }
+
+    private string ParseString() {
+        byte[] bs = this._bytes;
+        int n = this._len;
+        int p = this._pos;
+        if (p >= n || bs[p] != 34) { throw this.Err("expected '\"'"); }
+        int start = p + 1;
+        p = start;
         while (p < n) {
-            char c = cs[p];
-            if (c == '"') {
+            byte b = bs[p];
+            if (b == 34) {
                 this._pos = p + 1;
-                char[] value = new char[write - start];
-                Array.Copy(cs, start, value, 0, value.Length);
-                return String.FromChars(value);
+                return String.FromUtf8(bs, start, p - start);
             }
-            if ((int)c < 32) {
+            if (b == 92 || b < 32) { break; }
+            p++;
+        }
+        return this.ParseEscapedString(start, p);
+    }
+
+    private byte[] EnsureStrBuf(int need) {
+        byte[] buf = this._strBuf;
+        if (buf != null && buf.Length >= need) { return buf; }
+        int cap = buf == null ? 128 : buf.Length * 2;
+        while (cap < need) { cap = cap * 2; }
+        byte[] next = new byte[cap];
+        if (buf != null && buf.Length > 0) { Array.Copy(buf, next, buf.Length); }
+        this._strBuf = next;
+        return next;
+    }
+
+    private string ParseEscapedString(int start, int p) {
+        byte[] bs = this._bytes;
+        int n = this._len;
+        int prefix = p - start;
+        byte[] buf = this.EnsureStrBuf(prefix + 32);
+        if (prefix > 0) { Array.Copy(bs, start, buf, 0, prefix); }
+        int write = prefix;
+        while (p < n) {
+            byte b = bs[p];
+            if (b == 34) {
+                this._pos = p + 1;
+                return String.FromUtf8(buf, 0, write);
+            }
+            if (b < 32) {
                 this._pos = p;
                 throw this.Err("unescaped control character in string");
             }
             p++;
-            if (c == '\\') {
-                this._pos = p;
-                c = this.ReadEscape();
-                p = this._pos;
+            if (write + 4 > buf.Length) { buf = this.EnsureStrBuf(write + 4); }
+            if (b != 92) {
+                buf[write] = b;
+                write++;
+                continue;
             }
-            cs[write++] = c;
+            if (p >= n) { this._pos = p; throw this.Err("unterminated escape"); }
+            byte esc = bs[p];
+            p++;
+            if (esc == 34 || esc == 92 || esc == 47) { buf[write] = esc; write++; }
+            else if (esc == 110) { buf[write] = 10; write++; }
+            else if (esc == 116) { buf[write] = 9; write++; }
+            else if (esc == 114) { buf[write] = 13; write++; }
+            else if (esc == 98) { buf[write] = 8; write++; }
+            else if (esc == 102) { buf[write] = 12; write++; }
+            else if (esc == 117) {
+                this._pos = p;
+                int cp = this.ParseUnicodeScalar();
+                p = this._pos;
+                write = JsonParser.EncodeUtf8(buf, write, cp);
+            } else {
+                this._pos = p;
+                throw this.Err("unknown escape: \\" + ((char)esc).ToString());
+            }
         }
         this._pos = p;
         throw this.Err("unterminated string");
     }
 
-    private char ReadEscape() {
-        if (this._pos >= this._len) { throw this.Err("unterminated escape"); }
-        char esc = this._chars[this._pos];
-        this._pos++;
-        if (esc == '"' || esc == '\\' || esc == '/') return esc;
-        if (esc == 'n') return '\n';
-        if (esc == 't') return '\t';
-        if (esc == 'r') return '\r';
-        if (esc == 'b') return '\b';
-        if (esc == 'f') return '\f';
-        if (esc == 'u') return this.ParseUnicodeEscape();
-        throw this.Err("unknown escape: \\" + esc.ToString());
+    private static int EncodeUtf8(byte[] buf, int w, int cp) {
+        if (cp <= 0x7F) {
+            buf[w] = (byte)cp;
+            return w + 1;
+        }
+        if (cp <= 0x7FF) {
+            buf[w] = (byte)(0xC0 | (cp >> 6));
+            buf[w + 1] = (byte)(0x80 | (cp & 0x3F));
+            return w + 2;
+        }
+        if (cp <= 0xFFFF) {
+            buf[w] = (byte)(0xE0 | (cp >> 12));
+            buf[w + 1] = (byte)(0x80 | ((cp >> 6) & 0x3F));
+            buf[w + 2] = (byte)(0x80 | (cp & 0x3F));
+            return w + 3;
+        }
+        buf[w] = (byte)(0xF0 | (cp >> 18));
+        buf[w + 1] = (byte)(0x80 | ((cp >> 12) & 0x3F));
+        buf[w + 2] = (byte)(0x80 | ((cp >> 6) & 0x3F));
+        buf[w + 3] = (byte)(0x80 | (cp & 0x3F));
+        return w + 4;
     }
 
     // 一对 UTF-16 代理项合并为一个 Unicode 标量。
-    private char ParseUnicodeEscape() {
+    private int ParseUnicodeScalar() {
         int v = this.ReadHex4();
-        // High surrogate? Look for low surrogate \uDxxx pair.
         if (v >= 0xD800 && v <= 0xDBFF) {
-            if (this._pos + 1 < this._len
-                && this._chars[this._pos] == '\\'
-                && this._chars[this._pos + 1] == 'u') {
-                this._pos = this._pos + 2;
+            byte[] bs = this._bytes;
+            int p = this._pos;
+            if (p + 1 < this._len && bs[p] == 92 && bs[p + 1] == 117) {
+                this._pos = p + 2;
                 int low = this.ReadHex4();
                 if (low >= 0xDC00 && low <= 0xDFFF) {
-                    int codepoint = 0x10000 + (v - 0xD800) * 0x400 + (low - 0xDC00);
-                    return (char)codepoint;
+                    return 0x10000 + (v - 0xD800) * 0x400 + (low - 0xDC00);
                 }
                 throw this.Err("invalid low surrogate after high surrogate");
             }
@@ -283,103 +370,86 @@ public sealed class JsonParser {
         if (v >= 0xDC00 && v <= 0xDFFF) {
             throw this.Err("lone low surrogate (no preceding high surrogate)");
         }
-        return (char)v;
-    }
-
-    private int ReadHex4() {
-        int v = 0;
-        int i = 0;
-        while (i < 4) {
-            int d = this.HexDigit(this.Peek());
-            if (d < 0) { throw this.Err("invalid hex digit in \\u escape"); }
-            v = v * 16 + d;
-            this._pos = this._pos + 1;
-            i = i + 1;
-        }
         return v;
     }
 
-    private int HexDigit(char c) {
-        int code = (int)c;
-        if (code >= 48 && code <= 57)  { return code - 48; }       // '0'..'9'
-        if (code >= 97 && code <= 102) { return 10 + code - 97; }  // 'a'..'f'
-        if (code >= 65 && code <= 70)  { return 10 + code - 65; }  // 'A'..'F'
-        return -1;
+    private int ReadHex4() {
+        byte[] bs = this._bytes;
+        int n = this._len;
+        int p = this._pos;
+        int v = 0;
+        for (int i = 0; i < 4; i++) {
+            if (p >= n) { this._pos = p; throw this.Err("invalid hex digit in \\u escape"); }
+            int code = bs[p];
+            int d = -1;
+            if (code >= 48 && code <= 57) { d = code - 48; }
+            else if (code >= 97 && code <= 102) { d = 10 + code - 97; }
+            else if (code >= 65 && code <= 70) { d = 10 + code - 65; }
+            if (d < 0) { this._pos = p; throw this.Err("invalid hex digit in \\u escape"); }
+            v = v * 16 + d;
+            p++;
+        }
+        this._pos = p;
+        return v;
     }
 
     // ── Number ───────────────────────────────────────────────────────────
 
-    [Suppress("style.fnLinesHard", "61 body lines；拆分见 code-organization.md")]
     private JsonValue ParseNumber() {
-        char[] cs = this._chars;
+        byte[] bs = this._bytes;
         int n = this._len;
         int start = this._pos;
         int p = start;
         bool neg = false;
-        if (p < n && cs[p] == '-') { neg = true; p = p + 1; }
-
-        // Integer part: 0 or [1-9][0-9]*. Accumulate it as we go — an integer of
-        // ≤ 18 digits with no fraction / exponent is the common case and needs no
-        // Substring + long.Parse.
-        if (p >= n) {
-            this._pos = p;
-            throw this.Err("invalid number (expected digit)");
-        }
-        int fc = (int)cs[p];
+        if (p < n && bs[p] == 45) { neg = true; p++; }
+        if (p >= n) { this._pos = p; throw this.Err("invalid number (expected digit)"); }
+        int fc = bs[p];
         long acc = 0L;
         int digits = 0;
         if (fc == 48) {
-            p = p + 1;
+            p++;
             digits = 1;
         } else {
-            if (fc < 49 || fc > 57) {   // not 1..9
-                this._pos = p;
-                throw this.Err("invalid number (expected digit)");
-            }
+            if (fc < 49 || fc > 57) { this._pos = p; throw this.Err("invalid number (expected digit)"); }
             while (p < n) {
-                int cc = (int)cs[p];
+                int cc = bs[p];
                 if (cc < 48 || cc > 57) { break; }
                 acc = acc * 10L + (long)(cc - 48);
-                digits = digits + 1;
-                p = p + 1;
+                digits++;
+                p++;
             }
         }
-        bool isFloat = p < n && (cs[p] == '.' || cs[p] == 'e' || cs[p] == 'E');
+        bool isFloat = p < n && (bs[p] == 46 || bs[p] == 101 || bs[p] == 69);
         if (!isFloat && digits <= 18) {
             this._pos = p;
             return JsonValue.OfLong(neg ? 0L - acc : acc);
         }
+        return this.ParseSlowNumber(start, p, isFloat);
+    }
 
-        // Fraction
-        if (p < n && cs[p] == '.') {
-            p = p + 1;
-            // Need at least one digit
-            if (p >= n || (int)cs[p] < 48 || (int)cs[p] > 57) {
+    private JsonValue ParseSlowNumber(int start, int p, bool isFloat) {
+        byte[] bs = this._bytes;
+        int n = this._len;
+        if (p < n && bs[p] == 46) {
+            p++;
+            if (p >= n || bs[p] < 48 || bs[p] > 57) {
                 this._pos = p;
                 throw this.Err("invalid number (expected digit after '.')");
             }
-            while (p < n && (int)cs[p] >= 48 && (int)cs[p] <= 57) { p = p + 1; }
+            while (p < n && bs[p] >= 48 && bs[p] <= 57) { p++; }
         }
-
-        // Exponent
-        if (p < n && (cs[p] == 'e' || cs[p] == 'E')) {
-            p = p + 1;
-            if (p < n && (cs[p] == '+' || cs[p] == '-')) { p = p + 1; }
-            if (p >= n || (int)cs[p] < 48 || (int)cs[p] > 57) {
+        if (p < n && (bs[p] == 101 || bs[p] == 69)) {
+            p++;
+            if (p < n && (bs[p] == 43 || bs[p] == 45)) { p++; }
+            if (p >= n || bs[p] < 48 || bs[p] > 57) {
                 this._pos = p;
                 throw this.Err("invalid number (expected digit in exponent)");
             }
-            while (p < n && (int)cs[p] >= 48 && (int)cs[p] <= 57) { p = p + 1; }
+            while (p < n && bs[p] >= 48 && bs[p] <= 57) { p++; }
         }
-
         this._pos = p;
-        string raw = this._src.Substring(start, p - start);
-        if (isFloat) {
-            return JsonValue.OfDouble(double.Parse(raw));
-        }
-        // ≥ 19 digits: try i64; on overflow fall back to f64 (lossy — matches
-        // serde_json). `raw` is already validated as an integer, so the only way
-        // long.Parse fails is overflow → double.Parse always succeeds.
+        string raw = String.FromUtf8(bs, start, p - start);
+        if (isFloat) { return JsonValue.OfDouble(double.Parse(raw)); }
         try {
             return JsonValue.OfLong(long.Parse(raw));
         } catch (Exception e) {
@@ -390,42 +460,38 @@ public sealed class JsonParser {
     // ── Object ───────────────────────────────────────────────────────────
 
     private JsonValue ParseObject() {
-        if (this.Peek() != '{') { throw this.Err("expected '{'"); }
-        this._pos = this._pos + 1;
+        byte[] bs = this._bytes;
+        int n = this._len;
+        int p = this._pos;
+        if (p >= n || bs[p] != 123) { throw this.Err("expected '{'"); }
+        p++;
         JsonValue obj = JsonValue.OfObject();
-        this.SkipWhitespace();
-        if (this.Peek() == '}') {
-            this._pos = this._pos + 1;
-            return obj;
-        }
+        bool relaxed = this._relaxed;
+        if (p < n && (bs[p] <= 32 || (relaxed && bs[p] == 47))) { p = this.SkipWs(p); }
+        if (p < n && bs[p] == 125) { this._pos = p + 1; return obj; }
         while (true) {
-            this.SkipWhitespace();
-            // Relaxed mode: trailing `,` before `}` is allowed.
-            if (this._relaxed && this.Peek() == '}') {
-                this._pos = this._pos + 1;
-                return obj;
-            }
-            if (this.Peek() != '"') {
+            if (p < n && (bs[p] <= 32 || (relaxed && bs[p] == 47))) { p = this.SkipWs(p); }
+            if (relaxed && p < n && bs[p] == 125) { this._pos = p + 1; return obj; }
+            if (p >= n || bs[p] != 34) {
+                this._pos = p;
                 throw this.Err("expected '\"' (object key must be string)");
             }
-            string key = this.ParseString();
-            this.SkipWhitespace();
-            if (this.Peek() != ':') {
+            this._pos = p;
+            string key = this.ParseKey();
+            p = this._pos;
+            if (p < n && (bs[p] <= 32 || (relaxed && bs[p] == 47))) { p = this.SkipWs(p); }
+            if (p >= n || bs[p] != 58) {
+                this._pos = p;
                 throw this.Err("expected ':' after object key");
             }
-            this._pos = this._pos + 1;
+            this._pos = p + 1;
             JsonValue val = this.ParseValue();
-            obj.Set(key, val);
-            this.SkipWhitespace();
-            char c = this.Peek();
-            if (c == ',') {
-                this._pos = this._pos + 1;
-                continue;
-            }
-            if (c == '}') {
-                this._pos = this._pos + 1;
-                return obj;
-            }
+            obj.SetObjectEntry(key, val);
+            p = this._pos;
+            if (p < n && (bs[p] <= 32 || (relaxed && bs[p] == 47))) { p = this.SkipWs(p); }
+            if (p < n && bs[p] == 44) { p++; continue; }
+            if (p < n && bs[p] == 125) { this._pos = p + 1; return obj; }
+            this._pos = p;
             throw this.Err("expected ',' or '}' in object");
         }
         return obj;
@@ -434,35 +500,28 @@ public sealed class JsonParser {
     // ── Array ────────────────────────────────────────────────────────────
 
     private JsonValue ParseArray() {
-        if (this.Peek() != '[') { throw this.Err("expected '['"); }
-        this._pos = this._pos + 1;
+        byte[] bs = this._bytes;
+        int n = this._len;
+        int p = this._pos;
+        if (p >= n || bs[p] != 91) { throw this.Err("expected '['"); }
+        p++;
         JsonValue arr = JsonValue.OfArray();
-        this.SkipWhitespace();
-        if (this.Peek() == ']') {
-            this._pos = this._pos + 1;
-            return arr;
-        }
+        bool relaxed = this._relaxed;
+        if (p < n && (bs[p] <= 32 || (relaxed && bs[p] == 47))) { p = this.SkipWs(p); }
+        if (p < n && bs[p] == 93) { this._pos = p + 1; return arr; }
         while (true) {
-            // Relaxed mode: trailing `,` before `]` is allowed.
-            if (this._relaxed) {
-                this.SkipWhitespace();
-                if (this.Peek() == ']') {
-                    this._pos = this._pos + 1;
-                    return arr;
-                }
+            if (relaxed) {
+                if (p < n && (bs[p] <= 32 || bs[p] == 47)) { p = this.SkipWs(p); }
+                if (p < n && bs[p] == 93) { this._pos = p + 1; return arr; }
             }
+            this._pos = p;
             JsonValue v = this.ParseValue();
-            arr.Add(v);
-            this.SkipWhitespace();
-            char c = this.Peek();
-            if (c == ',') {
-                this._pos = this._pos + 1;
-                continue;
-            }
-            if (c == ']') {
-                this._pos = this._pos + 1;
-                return arr;
-            }
+            arr.AddArrayItem(v);
+            p = this._pos;
+            if (p < n && (bs[p] <= 32 || (relaxed && bs[p] == 47))) { p = this.SkipWs(p); }
+            if (p < n && bs[p] == 44) { p++; continue; }
+            if (p < n && bs[p] == 93) { this._pos = p + 1; return arr; }
+            this._pos = p;
             throw this.Err("expected ',' or ']' in array");
         }
         return arr;

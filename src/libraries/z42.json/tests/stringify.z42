@@ -72,3 +72,35 @@ void test_empty_array_compact() {
 void test_empty_object_compact() {
     Assert.Equal("{}", JsonValue.Stringify(JsonValue.OfObject()));
 }
+
+[Test]
+void test_stringify_long_edge_values() {
+    var arr = JsonValue.OfArray();
+    arr.Add(JsonValue.OfLong(0L));
+    arr.Add(JsonValue.OfLong(-1L));
+    arr.Add(JsonValue.OfLong(42L));
+    arr.Add(JsonValue.OfLong(-9223372036854775807L - 1L));
+    arr.Add(JsonValue.OfLong(9223372036854775807L));
+    string s = JsonValue.Stringify(arr);
+    Assert.Equal("[0,-1,42,-9223372036854775808,9223372036854775807]", s);
+    var parsed = JsonValue.Parse(s);
+    Assert.Equal(0L, parsed.At(0).AsLong());
+    Assert.Equal(-1L, parsed.At(1).AsLong());
+    Assert.Equal(-9223372036854775807L - 1L, parsed.At(3).AsLong());
+    Assert.Equal(9223372036854775807L, parsed.At(4).AsLong());
+}
+
+[Test]
+void test_stringify_escaped_keys_compact_and_pretty() {
+    var obj = JsonValue.OfObject();
+    obj.Set("a\"b\\c\nd", JsonValue.OfBool(true));
+    obj.Set("e\tf", JsonValue.OfNull());
+    string compact = JsonValue.Stringify(obj);
+    Assert.Equal("{\"a\\\"b\\\\c\\nd\":true,\"e\\tf\":null}", compact);
+    string pretty = JsonValue.StringifyPretty(obj);
+    Assert.Contains("\"a\\\"b\\\\c\\nd\": true", pretty);
+    var rt = JsonValue.Parse(pretty);
+    Assert.True(rt.Get("a\"b\\c\nd").AsBool());
+    Assert.True(rt.Get("e\tf").IsNull());
+}
+
