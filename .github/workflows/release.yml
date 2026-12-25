@@ -101,15 +101,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { rid: linux-x64,      runs-on: ubuntu-latest,      rust-target: x86_64-unknown-linux-gnu }
-          - { rid: linux-arm64,    runs-on: ubuntu-24.04-arm,   rust-target: aarch64-unknown-linux-gnu }
-          - { rid: macos-arm64,    runs-on: macos-26,           rust-target: aarch64-apple-darwin }
-          - { rid: windows-x64,    runs-on: windows-latest,     rust-target: x86_64-pc-windows-msvc }
-          - { rid: ios-arm64,      runs-on: macos-26,           rust-target: aarch64-apple-ios }
-          - { rid: iossim-arm64,  runs-on: macos-26,           rust-target: aarch64-apple-ios-sim }
-          - { rid: android-arm64,  runs-on: ubuntu-latest,      rust-target: aarch64-linux-android }
-          - { rid: android-x64,    runs-on: ubuntu-latest,      rust-target: x86_64-linux-android }
-          - { rid: browser-wasm,   runs-on: ubuntu-latest,      rust-target: wasm32-unknown-unknown }
+          - { rid: linux-x64,      runs-on: ubuntu-latest,      rust-target: x86_64-unknown-linux-gnu,   vm: deferred }
+          - { rid: linux-arm64,    runs-on: ubuntu-24.04-arm,   rust-target: aarch64-unknown-linux-gnu,  vm: deferred }
+          - { rid: macos-arm64,    runs-on: macos-26,           rust-target: aarch64-apple-darwin,       vm: deferred }
+          - { rid: windows-x64,    runs-on: windows-latest,     rust-target: x86_64-pc-windows-msvc,     vm: deferred }
+          - { rid: ios-arm64,      runs-on: macos-26,           rust-target: aarch64-apple-ios,          vm: deferred }
+          - { rid: iossim-arm64,   runs-on: macos-26,           rust-target: aarch64-apple-ios-sim,      vm: deferred }
+          - { rid: android-arm64,  runs-on: ubuntu-latest,      rust-target: aarch64-linux-android,      vm: prebuilt }
+          - { rid: android-x64,    runs-on: ubuntu-latest,      rust-target: x86_64-linux-android,       vm: prebuilt }
+          - { rid: browser-wasm,   runs-on: ubuntu-latest,      rust-target: wasm32-unknown-unknown,     vm: prebuilt }
     runs-on: ${{ matrix.runs-on }}
     steps:
       - uses: actions/checkout@v7
@@ -144,13 +144,14 @@ jobs:
         with:
           cache-key: release-${{ matrix.rid }}
           rust-targets: ${{ matrix.rust-target }}
+          vm: ${{ matrix.vm }}
 
       - if: matrix.rid == 'browser-wasm'
         uses: ./.github/actions/setup-wasm-opt
       - if: matrix.rid == 'browser-wasm'
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: '24'
 
       # `xtask` 是 xtask-bootstrap-artifact 加进 PATH 的垫片（.github/ci/xtask）：与本地 `./xtask` 一样，
       # 用 `.z42` SDK 的 z42vm + libs 跑 xtask.zpkg（cargo 重链构建树 z42vm.exe 时碰不到它）。
@@ -174,17 +175,15 @@ jobs:
   publish:
     name: publish-release(linux-x64)
     timeout-minutes: 45
-    needs: [verify, package]
+    needs: [verify, toolchain-bootstrap, package]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
-      - name: Bootstrap xtask (seed SDK only)
-        uses: ./.github/actions/ci-bootstrap
+      - name: Bootstrap xtask (reuse toolchain-bootstrap artifact)
+        uses: ./.github/actions/xtask-bootstrap-artifact
         with:
-          rid: linux-x64
-          gh-token: ${{ secrets.GITHUB_TOKEN }}
-          xtask-only: "true"
+          vm: prebuilt
 
       - name: Download all archives
         uses: actions/download-artifact@v8

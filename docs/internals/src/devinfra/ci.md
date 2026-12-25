@@ -423,7 +423,7 @@ Swatinem `rust-cache` 用 `shared-key` 跨 job 共享；**一个 key 命中后�
 
 | key | 用它的 job | 构建集合 |
 |---|---|---|
-| `test-host-v1` | `test-host` | release + debug + test profile |
+| `test-host-v2` | `test-host` | release + debug + 嵌套 `components/tests/runtime` test profile |
 | `host-v2` | `compile-toolchain` | release（ci-bootstrap） |
 | `artifact-host-v1` | `xtask-bootstrap-artifact` 默认 | release workspace |
 | `vm-jit-debug-v1` | `test-vm-jit` | debug VM + 压缩库 |

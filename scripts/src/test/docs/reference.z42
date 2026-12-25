@@ -2,6 +2,7 @@ namespace Z42Xtask;
 
 using Std.IO;
 using Std.Collections;
+using Std.Threading;
 using Z42.Syntax;
 
 // Read the checkout, not the bootstrap SDK's older registration tables.
@@ -146,7 +147,9 @@ string[] _refBlocks(string text) {
 bool _runReferenceExamples(string root, string sdk, int timeoutMs) {
     string dir = Path.Join(root, "docs/reference/src/language");
     if (!Directory.Exists(dir)) { return true; }
-    int checkedCount = 0;
+    var labels = new List<string>();
+    var sources = new List<string>();
+    var expectedList = new List<string>();
     foreach (var page in _refPages(root)) {
         string text = File.ReadAllText(Path.Join(dir, page)).Replace("\r\n", "\n");
         string[] examples = text.Split("<!-- z42-check -->");
@@ -156,24 +159,39 @@ bool _runReferenceExamples(string root, string sdk, int timeoutMs) {
                 ConsoleError.WriteLine(page + ": expected z42 and text fences after z42-check");
                 return false;
             }
-            string tmp = File.CreateTempDir("z42-reference-");
-            try {
-                string home = Path.Join(tmp, ".home");
-                Directory.Create(home);
-                File.WriteAllText(Path.Join(tmp, "main.z42"), blocks[1].Substring(4));
-                var process = _runSdkZ42(sdk, home, tmp, new string[]{ "z42", "run", "main.z42" }, timeoutMs);
-                string expected = blocks[3].Substring(5);
-                if (process == null || process.ExitCode != 0 || process.Stderr.Length > 0
-                    || process.Stdout.Replace("\r\n", "\n") != expected) {
-                    ConsoleError.WriteLine(page + " #" + i.ToString() + ": expected\n" + expected
-                        + "actual\n" + (process == null ? "timeout" : process.Stdout + process.Stderr));
-                    return false;
-                }
-                Console.WriteLine("  ✓ reference/" + page + " #" + i.ToString());
-                checkedCount++;
-            } finally { Directory.Delete(tmp, true); }
+            labels.Add(page + " #" + i.ToString());
+            sources.Add(blocks[1].Substring(4));
+            expectedList.Add(blocks[3].Substring(5));
         }
     }
-    if (checkedCount == 0) { ConsoleError.WriteLine("no z42-check examples"); return false; }
+    int total = labels.Count;
+    if (total == 0) { ConsoleError.WriteLine("no z42-check examples"); return false; }
+    string[] labelArr = labels.ToArray();
+    string[] srcArr = sources.ToArray();
+    string[] expArr = expectedList.ToArray();
+    string[] errors = new string[total];
+    int jobs = OperatingSystem.CpuCount();
+    if (jobs < 1) { jobs = 1; } else if (jobs > 4) { jobs = 4; }
+    Parallel.ForThreads(0, total, (int idx) => {
+        string tmp = File.CreateTempDir("z42-reference-");
+        try {
+            string home = Path.Join(tmp, ".home");
+            Directory.Create(home);
+            File.WriteAllText(Path.Join(tmp, "main.z42"), srcArr[idx]);
+            var process = _runSdkZ42(sdk, home, tmp, new string[]{ "z42", "run", "main.z42" }, timeoutMs);
+            if (process == null || process.ExitCode != 0 || process.Stderr.Length > 0
+                || process.Stdout.Replace("\r\n", "\n") != expArr[idx]) {
+                errors[idx] = labelArr[idx] + ": expected\n" + expArr[idx]
+                    + "actual\n" + (process == null ? "timeout" : process.Stdout + process.Stderr);
+            }
+        } finally { Directory.Delete(tmp, true); }
+    }, jobs);
+    for (int i = 0; i < total; i = i + 1) {
+        if (errors[i] != null && errors[i].Length > 0) {
+            ConsoleError.WriteLine(errors[i]);
+            return false;
+        }
+        Console.WriteLine("  ✓ reference/" + labelArr[i]);
+    }
     return true;
 }

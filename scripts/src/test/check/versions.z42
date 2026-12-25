@@ -227,7 +227,7 @@ int _wfFail(string msg) { ConsoleError.WriteLine("✗ " + msg); return 1; }
 // release.yml 的 package 矩阵行 `- { rid: X, runs-on: Y, rust-target: Z }` → "X=Z"（按出现顺序）。
 string[] _wfReleaseMatrix(string text) {
     var rows = new List<string>();
-    Regex r = Regex.Compile("^\\s*- \\{\\s*rid:\\s*([A-Za-z0-9_-]+),.*rust-target:\\s*([A-Za-z0-9_-]+)\\s*\\}");
+    Regex r = Regex.Compile("^\\s*- \\{\\s*rid:\\s*([A-Za-z0-9_-]+),.*rust-target:\\s*([A-Za-z0-9_-]+)\\s*(?:,|\\})");
     foreach (var line in text.Split("\n")) {
         Match m = r.Find(line);
         if (m != null) { rows.Add(m.Group(1) + "=" + m.Group(2)); }

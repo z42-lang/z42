@@ -112,7 +112,7 @@ int _verifyDist(string distDir) {
     // ── ① 发行包夹具 ─────────────────────────────────────────────────────
     FixtureSuite suite = _distFixtureSuite(root, distDir, apphostTmpl, Path.Join(work, "fixtures"));
     suite.OnlyTag = onlyTag;
-    int[] fx = _runFixtureSuite(root, suite);
+    int[] fx = _runFixtureSuite(root, suite, _distRunJobs());
     overallPass = overallPass + fx[0];
     overallFail = overallFail + fx[1];
     Console.WriteLine("");
