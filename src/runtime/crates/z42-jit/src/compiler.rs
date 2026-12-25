@@ -2,13 +2,23 @@
 
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64};
-#[cfg(target_os = "linux")]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "windows"
+))]
 use std::collections::HashMap;
 use cranelift_codegen::ir::{types, AbiParam, Signature};
 use cranelift_codegen::Context;
 use cranelift_frontend::FunctionBuilderContext;
 use cranelift_jit::{JITBuilder, JITModule};
-#[cfg(target_os = "linux")]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "windows"
+))]
 use cranelift_module::{FuncOrDataId, ModuleReloc};
 use cranelift_module::{Linkage, Module as CraneliftModule};
 use z42_rs::engine::append::MONO_EMPTY;
@@ -309,11 +319,21 @@ pub(crate) struct IcArena {
 /// Mutable Cranelift compilation state: compiles `IrFunction` to native code on demand.
 pub(crate) struct LazyCompiler {
     jit: std::mem::ManuallyDrop<JITModule>,
-    /// Compact dual-mapped RX/RW code slabs on Linux; declared before `ics` so
-    /// executable mappings are unmapped before tables referenced by generated code drop.
-    #[cfg(target_os = "linux")]
+    /// Compact W^X code slabs; declared before `ics` so executable mappings
+    /// are unmapped before tables referenced by generated code drop.
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "windows"
+    ))]
     code_slab: crate::code_slab::CodeSlabAllocator,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "windows"
+    ))]
     helper_addrs: HashMap<u32, usize>,
     helper_ids: HelperIds,
     layout: VmLayout,
@@ -362,7 +382,15 @@ impl LazyCompiler {
                 if config.profile != 0 { "true" } else { "false" },
             )
             .map_err(|e| format!("cranelift setting preserve_frame_pointers: {e}"))?;
-        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        #[cfg(all(
+            target_arch = "x86_64",
+            any(
+                target_os = "linux",
+                target_os = "android",
+                target_os = "macos",
+                target_os = "windows"
+            )
+        ))]
         flags
             .set("machine_code_cfg_info", "true")
             .map_err(|e| format!("cranelift setting machine_code_cfg_info: {e}"))?;
@@ -370,7 +398,12 @@ impl LazyCompiler {
             .map_err(|e| format!("native ISA unavailable: {e}"))?
             .finish(cranelift_codegen::settings::Flags::new(flags))
             .map_err(|e| format!("finish native ISA: {e}"))?;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "android",
+            target_os = "macos",
+            target_os = "windows"
+        ))]
         let use_bti = isa
             .isa_flags()
             .iter()
@@ -382,7 +415,12 @@ impl LazyCompiler {
         register_symbol_span(&mut jit_builder, symbols);
         let mut jit = JITModule::new(jit_builder);
         let helper_ids = declare_imports(&mut jit)?;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "android",
+            target_os = "macos",
+            target_os = "windows"
+        ))]
         let helper_addrs = {
             let mut addrs = HashMap::with_capacity(symbols.len());
             for sym in symbols {
@@ -396,9 +434,19 @@ impl LazyCompiler {
         };
         Ok(Self {
             jit: std::mem::ManuallyDrop::new(jit),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(
+                target_os = "linux",
+                target_os = "android",
+                target_os = "macos",
+                target_os = "windows"
+            ))]
             code_slab: crate::code_slab::CodeSlabAllocator::new(use_bti),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(
+                target_os = "linux",
+                target_os = "android",
+                target_os = "macos",
+                target_os = "windows"
+            ))]
             helper_addrs,
             helper_ids,
             layout,
@@ -417,7 +465,12 @@ impl LazyCompiler {
         sym_name: &str,
         sig: &Signature,
     ) -> Result<(*const u8, usize), String> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "android",
+            target_os = "macos",
+            target_os = "windows"
+        ))]
         {
             let mut ctrl_plane = cranelift_codegen::control::ControlPlane::default();
             let isa = self.jit.isa();
@@ -469,7 +522,12 @@ impl LazyCompiler {
             Ok((ptr, body_len))
         }
 
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(
+            target_os = "linux",
+            target_os = "android",
+            target_os = "macos",
+            target_os = "windows"
+        )))]
         {
             let func_id = self
                 .jit

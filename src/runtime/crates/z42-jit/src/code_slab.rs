@@ -1,14 +1,20 @@
-//! Compact dual-mapped (`memfd_create`) JIT code slab allocator for Linux.
+//! Compact W^X JIT code slab allocator for Linux, Android, macOS, and Windows.
 //!
 //! `cranelift-jit`'s built-in memory providers seal an entire OS page on every
 //! `finalize_definitions()` call, so lazy per-function compilation wastes one
-//! 4 KiB/16 KiB RX page and one `mmap`+`mprotect` TLB shootdown per function.
+//! 4 KiB/16 KiB RX page and one `mmap`/`VirtualProtect` TLB shootdown per function.
 //!
-//! On Linux, this allocator backs each 64 KiB slab with an anonymous `memfd`
-//! mapped twice: a strictly `rw-s` view for emitting and relocating machine code
-//! and a strictly `r-xs` view for execution. New functions bump-allocate into
-//! unused tail bytes without ever calling `mprotect` on live RX pages already
-//! executing on other VM threads, preserving W^X and multi-thread safety.
+//! - **Linux / Android**: backs each 64 KiB slab with an anonymous `memfd` mapped
+//!   twice (`rw-s` for emitting/relocating, `r-xs` for execution).
+//! - **macOS**: allocates each 64 KiB slab with `MAP_JIT` and toggles per-thread
+//!   write protection via `pthread_jit_write_protect_np` on Apple Silicon while
+//!   other executing threads retain RX permissions.
+//! - **Windows**: backs each 64 KiB slab with an anonymous `CreateFileMappingW`
+//!   section mapped twice (`FILE_MAP_WRITE` RW view and `FILE_MAP_READ | FILE_MAP_EXECUTE`
+//!   RX view).
+//!
+//! New functions bump-allocate into unused tail bytes without ever changing page
+//! protections on live RX pages already executing on other VM threads.
 
 use std::collections::HashMap;
 use std::ffi::{c_void, CString};
@@ -29,6 +35,89 @@ const VENEER_SIZE: usize = 16;
 /// Size of one inline GOT entry holding an absolute 64-bit target address.
 const GOT_ENTRY_SIZE: usize = 8;
 
+#[cfg(target_os = "windows")]
+mod win32 {
+    use std::ffi::{c_char, c_void};
+
+    pub(super) const INVALID_HANDLE_VALUE: *mut c_void = (-1isize) as *mut c_void;
+    pub(super) const PAGE_EXECUTE_READWRITE: u32 = 0x40;
+    pub(super) const FILE_MAP_WRITE: u32 = 0x0002;
+    pub(super) const FILE_MAP_READ: u32 = 0x0004;
+    pub(super) const FILE_MAP_EXECUTE: u32 = 0x0020;
+
+    #[repr(C)]
+    pub(super) struct SystemInfo {
+        pub _oem_id: u32,
+        pub _page_size: u32,
+        pub _min_app_addr: *mut c_void,
+        pub _max_app_addr: *mut c_void,
+        pub _active_processor_mask: usize,
+        pub _number_of_processors: u32,
+        pub _processor_type: u32,
+        pub allocation_granularity: u32,
+        pub _processor_level: u16,
+        pub _processor_revision: u16,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        pub(super) fn CreateFileMappingW(
+            file: *mut c_void,
+            attrs: *const c_void,
+            protect: u32,
+            max_size_high: u32,
+            max_size_low: u32,
+            name: *const u16,
+        ) -> *mut c_void;
+        pub(super) fn MapViewOfFile(
+            mapping: *mut c_void,
+            desired_access: u32,
+            file_offset_high: u32,
+            file_offset_low: u32,
+            bytes_to_map: usize,
+        ) -> *mut c_void;
+        pub(super) fn UnmapViewOfFile(base_addr: *const c_void) -> i32;
+        pub(super) fn CloseHandle(handle: *mut c_void) -> i32;
+        pub(super) fn GetSystemInfo(info: *mut SystemInfo);
+        pub(super) fn GetCurrentProcess() -> *mut c_void;
+        pub(super) fn FlushInstructionCache(
+            process: *mut c_void,
+            base_addr: *const c_void,
+            size: usize,
+        ) -> i32;
+        pub(super) fn GetModuleHandleW(module_name: *const u16) -> *mut c_void;
+        pub(super) fn GetProcAddress(
+            module: *mut c_void,
+            proc_name: *const c_char,
+        ) -> *const c_void;
+    }
+}
+
+/// RAII guard toggling per-thread W^X write protection on macOS Apple Silicon (`MAP_JIT`).
+/// No-op on all other platforms where the slab exposes a separate writable alias.
+struct JitWriteGuard;
+
+impl JitWriteGuard {
+    #[inline]
+    fn enter() -> Self {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        unsafe {
+            libc::pthread_jit_write_protect_np(0);
+        }
+        Self
+    }
+}
+
+impl Drop for JitWriteGuard {
+    #[inline]
+    fn drop(&mut self) {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        unsafe {
+            libc::pthread_jit_write_protect_np(1);
+        }
+    }
+}
+
 struct DualSlab {
     rw_ptr: *mut u8,
     rx_ptr: *mut u8,
@@ -43,14 +132,26 @@ unsafe impl Send for DualSlab {}
 
 impl Drop for DualSlab {
     fn drop(&mut self) {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         unsafe {
             libc::munmap(self.rx_ptr.cast::<c_void>(), self.len);
             libc::munmap(self.rw_ptr.cast::<c_void>(), self.len);
+        }
+        #[cfg(target_os = "macos")]
+        unsafe {
+            // `MAP_JIT` uses a single virtual mapping (`rw_ptr == rx_ptr`).
+            libc::munmap(self.rx_ptr.cast::<c_void>(), self.len);
+        }
+        #[cfg(target_os = "windows")]
+        unsafe {
+            win32::UnmapViewOfFile(self.rx_ptr.cast::<c_void>());
+            win32::UnmapViewOfFile(self.rw_ptr.cast::<c_void>());
         }
     }
 }
 
 impl DualSlab {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     fn alloc(min_bytes: usize, use_bti: bool) -> Option<Self> {
         let page_size = host_page_size();
         let slab_len = min_bytes
@@ -59,7 +160,17 @@ impl DualSlab {
         let off_len = libc::off_t::try_from(slab_len).ok()?;
 
         // SAFETY: `c"z42-jit-slab"` is a valid NUL-terminated static string.
+        // Android uses raw `SYS_memfd_create` so binaries link against NDK API < 30.
+        #[cfg(target_os = "linux")]
         let fd = unsafe { libc::memfd_create(c"z42-jit-slab".as_ptr(), libc::MFD_CLOEXEC) };
+        #[cfg(target_os = "android")]
+        let fd = unsafe {
+            libc::syscall(
+                libc::SYS_memfd_create,
+                c"z42-jit-slab".as_ptr(),
+                libc::MFD_CLOEXEC as libc::c_ulong,
+            ) as libc::c_int
+        };
         if fd < 0 {
             return None;
         }
@@ -122,6 +233,90 @@ impl DualSlab {
         })
     }
 
+    #[cfg(target_os = "macos")]
+    fn alloc(min_bytes: usize, use_bti: bool) -> Option<Self> {
+        let _ = use_bti;
+        let page_size = host_page_size();
+        let slab_len = min_bytes
+            .max(DEFAULT_SLAB_BYTES)
+            .checked_next_multiple_of(page_size)?;
+
+        let map = unsafe {
+            libc::mmap(
+                ptr::null_mut(),
+                slab_len,
+                libc::PROT_READ | libc::PROT_WRITE | libc::PROT_EXEC,
+                libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_JIT,
+                -1,
+                0,
+            )
+        };
+        if map == libc::MAP_FAILED {
+            return None;
+        }
+        let ptr = map.cast::<u8>();
+        Some(Self {
+            rw_ptr: ptr,
+            rx_ptr: ptr,
+            len: slab_len,
+            pos: 0,
+        })
+    }
+
+    #[cfg(target_os = "windows")]
+    fn alloc(min_bytes: usize, use_bti: bool) -> Option<Self> {
+        let _ = use_bti;
+        let page_size = host_page_size();
+        let slab_len = min_bytes
+            .max(DEFAULT_SLAB_BYTES)
+            .checked_next_multiple_of(page_size)?;
+        let len_u64 = u64::try_from(slab_len).ok()?;
+        let max_size_high = (len_u64 >> 32) as u32;
+        let max_size_low = len_u64 as u32;
+
+        let mapping = unsafe {
+            win32::CreateFileMappingW(
+                win32::INVALID_HANDLE_VALUE,
+                ptr::null(),
+                win32::PAGE_EXECUTE_READWRITE,
+                max_size_high,
+                max_size_low,
+                ptr::null(),
+            )
+        };
+        if mapping.is_null() {
+            return None;
+        }
+
+        let rw = unsafe { win32::MapViewOfFile(mapping, win32::FILE_MAP_WRITE, 0, 0, slab_len) };
+        if rw.is_null() {
+            unsafe { win32::CloseHandle(mapping) };
+            return None;
+        }
+
+        let rx = unsafe {
+            win32::MapViewOfFile(
+                mapping,
+                win32::FILE_MAP_READ | win32::FILE_MAP_EXECUTE,
+                0,
+                0,
+                slab_len,
+            )
+        };
+        unsafe { win32::CloseHandle(mapping) };
+        if rx.is_null() {
+            unsafe { win32::UnmapViewOfFile(rw) };
+            return None;
+        }
+
+        Some(Self {
+            rw_ptr: rw.cast::<u8>(),
+            rx_ptr: rx.cast::<u8>(),
+            len: slab_len,
+            pos: 0,
+        })
+    }
+
     fn try_reserve(&mut self, size: usize, align: usize) -> Option<(*mut u8, *mut u8)> {
         let aligned = self.pos.checked_next_multiple_of(align)?;
         let end = aligned.checked_add(size)?;
@@ -135,9 +330,18 @@ impl DualSlab {
     }
 }
 
+#[cfg(not(target_os = "windows"))]
 fn host_page_size() -> usize {
     let raw = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
     usize::try_from(raw).ok().filter(|&n| n > 0).unwrap_or(4096)
+}
+
+#[cfg(target_os = "windows")]
+fn host_page_size() -> usize {
+    let mut info: win32::SystemInfo = unsafe { core::mem::zeroed() };
+    unsafe { win32::GetSystemInfo(&mut info) };
+    let gran = info.allocation_granularity as usize;
+    if gran > 0 { gran } else { DEFAULT_SLAB_BYTES }
 }
 
 #[derive(Clone, Copy)]
@@ -265,36 +469,40 @@ impl CodeSlabAllocator {
         let total_size = got_base.checked_add(got_count.checked_mul(GOT_ENTRY_SIZE)?)?;
 
         let (rw_raw, rx_raw) = self.reserve(total_size.checked_add(shift)?, align)?;
-        if shift > 0 {
-            // Fill leading alignment padding with INT3 so unexecuted slab bytes trap cleanly.
-            unsafe { ptr::write_bytes(rw_raw, 0xcc, shift) };
-        }
-        let (rw_base, rx_base) = unsafe { (rw_raw.add(shift), rx_raw.add(shift)) };
-
-        unsafe {
-            if bytes.is_empty() {
-                *rw_base = 0;
-            } else {
-                ptr::copy_nonoverlapping(bytes.as_ptr(), rw_base, bytes.len());
+        {
+            let _write_guard = JitWriteGuard::enter();
+            if shift > 0 {
+                // Fill leading alignment padding with INT3 so unexecuted slab bytes trap cleanly.
+                unsafe { ptr::write_bytes(rw_raw, 0xcc, shift) };
             }
-        }
+            let (rw_base, rx_base) = unsafe { (rw_raw.add(shift), rx_raw.add(shift)) };
 
-        if !apply_relocations(
-            rw_base,
-            rx_base,
-            veneer_base,
-            got_base,
-            veneer_count,
-            got_count,
-            &resolved,
-        ) {
-            return None;
+            unsafe {
+                if bytes.is_empty() {
+                    *rw_base = 0;
+                } else {
+                    ptr::copy_nonoverlapping(bytes.as_ptr(), rw_base, bytes.len());
+                }
+            }
+
+            if !apply_relocations(
+                rw_base,
+                rx_base,
+                veneer_base,
+                got_base,
+                veneer_count,
+                got_count,
+                &resolved,
+            ) {
+                return None;
+            }
         }
 
         if !sync_code_range(rw_raw, rx_raw, total_size + shift) {
             return None;
         }
 
+        let rx_base = unsafe { rx_raw.add(shift) };
         Some(rx_base.cast_const())
     }
 
@@ -322,7 +530,17 @@ impl CodeSlabAllocator {
         }
         let name = (self.libcall_names)(lc);
         let c_name = CString::new(name).ok()?;
+        #[cfg(not(target_os = "windows"))]
         let sym = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c_name.as_ptr()) };
+        #[cfg(target_os = "windows")]
+        let sym = unsafe {
+            let module = win32::GetModuleHandleW(ptr::null());
+            if module.is_null() {
+                ptr::null()
+            } else {
+                win32::GetProcAddress(module, c_name.as_ptr())
+            }
+        };
         if sym.is_null() {
             return None;
         }
@@ -498,13 +716,32 @@ fn apply_relocations(
     true
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(target_os = "macos")]
+fn sync_code_range(_rw_base: *mut u8, rx_base: *mut u8, len: usize) -> bool {
+    extern "C" {
+        fn sys_icache_invalidate(start: *mut c_void, len: usize);
+    }
+    unsafe { sys_icache_invalidate(rx_base.cast::<c_void>(), len) };
+    core::sync::atomic::fence(Ordering::Release);
+    true
+}
+
+#[cfg(target_os = "windows")]
+fn sync_code_range(_rw_base: *mut u8, rx_base: *mut u8, len: usize) -> bool {
+    let ok = unsafe {
+        win32::FlushInstructionCache(win32::GetCurrentProcess(), rx_base.cast::<c_void>(), len)
+    } != 0;
+    core::sync::atomic::fence(Ordering::Release);
+    ok
+}
+
+#[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "x86_64"))]
 fn sync_code_range(_rw_base: *mut u8, _rx_base: *mut u8, _len: usize) -> bool {
     core::sync::atomic::fence(Ordering::Release);
     true
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "aarch64"))]
 fn sync_code_range(rw_base: *mut u8, rx_base: *mut u8, len: usize) -> bool {
     use core::arch::asm;
     use core::sync::atomic::AtomicU64;
@@ -555,7 +792,7 @@ fn sync_code_range(rw_base: *mut u8, rx_base: *mut u8, len: usize) -> bool {
     aarch64_pipeline_flush_mt()
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "aarch64"))]
 fn aarch64_pipeline_flush_mt() -> bool {
     const MEMBARRIER_CMD_GLOBAL: libc::c_int = 1;
     const MEMBARRIER_CMD_PRIVATE_EXPEDITED_SYNC_CORE: libc::c_int = 32;
