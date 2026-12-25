@@ -205,6 +205,41 @@ internal sealed class JsonWriteBuffer {
     }
 
     internal void PutDouble(double value) {
+        if (value >= -100000000.0 && value <= 100000000.0) {
+            if (value == 0.0) {
+                if (1.0 / value > 0.0) {
+                    this.PutByte((byte)48);
+                } else {
+                    int p0 = this._pos;
+                    if (p0 + 2 > this._buf.Length) { this.GrowFor(2); }
+                    byte[] b0 = this._buf;
+                    b0[p0] = (byte)45;
+                    b0[p0 + 1] = (byte)48;
+                    this._pos = p0 + 2;
+                }
+                return;
+            }
+            double scaled = value * 10.0;
+            long iv = (long)scaled;
+            if ((double)iv == scaled && ((double)iv) / 10.0 == value) {
+                if (iv < 0L) {
+                    this.PutByte((byte)45);
+                    iv = 0L - iv;
+                }
+                long q = iv / 10L;
+                int r = (int)(iv - q * 10L);
+                this.PutLong(q);
+                if (r != 0) {
+                    int pd = this._pos;
+                    if (pd + 2 > this._buf.Length) { this.GrowFor(2); }
+                    byte[] bd = this._buf;
+                    bd[pd] = (byte)46;
+                    bd[pd + 1] = (byte)(48 + r);
+                    this._pos = pd + 2;
+                }
+                return;
+            }
+        }
         if (!Double.IsFinite(value)) { throw new JsonException("non-finite number is not valid JSON"); }
         this.Put(value.ToString());
     }
@@ -444,14 +479,43 @@ internal sealed class JsonWriteBuffer {
             this._sawNullQuoted = true;
             return;
         }
-        int firstEscape = s.IndexOfAnyAscii(JsonWriteBuffer._escapeChars);
-        if (firstEscape < 0) {
-            int blen = s.ByteLength;
+        int blen = s.ByteLength;
+        if (blen == 0) {
+            int p0 = this._pos;
+            if (p0 + 2 > this._buf.Length) { this.GrowFor(2); }
+            byte[] b0 = this._buf;
+            b0[p0] = (byte)34;
+            b0[p0 + 1] = (byte)34;
+            this._pos = p0 + 2;
+            return;
+        }
+        if (blen <= 32) {
             int pos = this._pos;
             if (pos + blen + 2 > this._buf.Length) { this.GrowFor(blen + 2); }
             byte[] buf = this._buf;
             buf[pos] = (byte)34;
-            if (blen > 0) { s.CopyUtf8To(0, buf, pos + 1, blen); }
+            s.CopyUtf8To(0, buf, pos + 1, blen);
+            int end = pos + 1 + blen;
+            bool clean = true;
+            for (int i = pos + 1; i < end; i++) {
+                byte b = buf[i];
+                if (b < 32 || b == 34 || b == 92) { clean = false; break; }
+            }
+            if (clean) {
+                buf[end] = (byte)34;
+                this._pos = end + 1;
+                return;
+            }
+            this.PutQuotedEscaped(s);
+            return;
+        }
+        int firstEscape = s.IndexOfAnyAscii(JsonWriteBuffer._escapeChars);
+        if (firstEscape < 0) {
+            int pos = this._pos;
+            if (pos + blen + 2 > this._buf.Length) { this.GrowFor(blen + 2); }
+            byte[] buf = this._buf;
+            buf[pos] = (byte)34;
+            s.CopyUtf8To(0, buf, pos + 1, blen);
             buf[pos + 1 + blen] = (byte)34;
             this._pos = pos + blen + 2;
             return;
