@@ -106,6 +106,8 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) hr_array_len: FuncRef,
     pub(super) hr_obj_new: FuncRef,
     pub(super) hr_obj_new_ctorless_fast: FuncRef,
+    pub(super) hr_obj_new_plain_alloc_fast: FuncRef,
+    pub(super) hr_obj_new_direct: FuncRef,
     pub(super) hr_typeof: FuncRef,
     pub(super) hr_field_get: FuncRef,
     pub(super) hr_field_set: FuncRef,

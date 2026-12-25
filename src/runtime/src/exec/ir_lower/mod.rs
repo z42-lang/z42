@@ -729,11 +729,17 @@ fn lower_insn(
 
         Instruction::ObjNew(insn) => {
             let args = srcs!(&insn.args);
+            let obj_args = func.object_args(bi, ii);
+            let object_args_raw = if obj_args.as_slice().is_empty() {
+                core::ptr::null()
+            } else {
+                obj_args.as_raw().cast::<c_void>()
+            };
             let site = tables.push_aux(IrAuxSite::ObjNew {
                 class_name: AbiStr::from_str(&insn.class_name),
                 ctor_name: AbiStr::from_str(&insn.ctor_name),
                 args,
-                object_args_raw: func.object_args(bi, ii).as_raw().cast::<c_void>(),
+                object_args_raw,
                 site_ptr: obj_new_site_ptr_at(func, bi, ii),
                 ctor_known: u8::from(insn.ctor_known),
                 stack_alloc: u8::from(insn.stack_alloc),

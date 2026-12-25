@@ -394,7 +394,7 @@ pub(crate) fn translate_function(
     let in_loop = hoist::loop_blocks(blocks);
     let mut direct_call_candidates = 0usize;
     let mut has_hot_direct_call = false;
-    if (need & (F_CALL | F_VCALL)) != 0 && cfg!(target_pointer_width = "64") {
+    if (need & (F_CALL | F_VCALL | F_OBJ_NEW)) != 0 && cfg!(target_pointer_width = "64") {
         for (bi, blk) in blocks.iter().enumerate() {
             let start = blk.insns_start as usize;
             let end = start + blk.insns_len as usize;
@@ -428,6 +428,32 @@ pub(crate) fn translate_function(
                             direct_call_candidates += 1;
                             if in_loop[bi] {
                                 has_hot_direct_call = true;
+                            }
+                        }
+                    }
+                    IrInsn::ObjNew { dst, site } => {
+                        if let IrAuxSite::ObjNew {
+                            args,
+                            object_args_raw,
+                            site_ptr,
+                            ctor_known,
+                            stack_alloc,
+                            ..
+                        } = aux_sites[site as usize]
+                        {
+                            let args_slice = unsafe { args.as_slice() };
+                            if object_args_raw.is_null()
+                                && !site_ptr.is_null()
+                                && stack_alloc == 0
+                                && (ctor_known & 2) == 0
+                                && args_slice.len() <= 7
+                                && dst <= func.max_reg
+                                && args_slice.iter().all(|&r| r <= func.max_reg)
+                            {
+                                direct_call_candidates += 1;
+                                if in_loop[bi] {
+                                    has_hot_direct_call = true;
+                                }
                             }
                         }
                     }
@@ -497,6 +523,16 @@ pub(crate) fn translate_function(
     let hr_array_len = imp_if!(F_ARRAY_LEN, helper_ids.array_len);
     let hr_obj_new = imp_if!(F_OBJ_NEW, helper_ids.obj_new);
     let hr_obj_new_ctorless_fast = imp_if!(F_OBJ_NEW, helper_ids.obj_new_ctorless_fast);
+    let hr_obj_new_plain_alloc_fast = if enable_direct_call_ic && (need & F_OBJ_NEW) != 0 {
+        jit.declare_func_in_func(helper_ids.obj_new_plain_alloc_fast, builder.func)
+    } else {
+        hr_stack_overflow
+    };
+    let hr_obj_new_direct = if enable_direct_call_ic && (need & F_OBJ_NEW) != 0 {
+        jit.declare_func_in_func(helper_ids.obj_new_direct, builder.func)
+    } else {
+        hr_stack_overflow
+    };
     let hr_typeof = imp_if!(F_TYPEOF, helper_ids.typeof_op);
     let hr_field_get = imp_if!(F_FIELD_GET, helper_ids.field_get);
     let hr_field_set = imp_if!(F_FIELD_SET, helper_ids.field_set);
@@ -939,6 +975,8 @@ pub(crate) fn translate_function(
                 hr_array_len,
                 hr_obj_new,
                 hr_obj_new_ctorless_fast,
+                hr_obj_new_plain_alloc_fast,
+                hr_obj_new_direct,
                 hr_typeof,
                 hr_field_get,
                 hr_field_set,
