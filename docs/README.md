@@ -39,7 +39,6 @@ AGENTS.md           AI 协作入口   跨工具薄指针 → docs/agent/
 | 位置 | 是什么 |
 |---|---|
 | [`agent/`](agent/README.md) | AI 协作规范：大模型（及与之协作的人）干活的流程、判据与约束。系统知识不在这里 |
-| [官网标志资源](https://github.com/z42-lang/z42-lang.github.io/tree/main/docs/logo) | 标志的 SVG / PNG 图片、使用说明与网站图标包 |
 | [`internals/src/features.md`](internals/src/features.md) | 语言特性决策台账（决策 + 状态） |
 | 各 `src/**/README.md` | 目录说明：这个目录有什么、怎么用、怎么测，深入去 internals 哪一页 |
 | 根 [`README.md`](../README.md) | 仓库门面与分流 |
