@@ -385,3 +385,105 @@ fn vcall_leaf_recognizes_identity_and_eq_for_integer_receivers() {
     };
     assert!(ScalarIntLeaf::from_vcall_ir(&ir_bad_eq).is_none());
 }
+
+#[test]
+fn vcall_field_expr_matches_nullary_and_unary_shapes() {
+    use core::ffi::c_void;
+    use crate::engine::ir::IR_METHOD_FLAG_FIELD_EXPR_ELIGIBLE;
+
+    let dummy0 = 0x1000usize as *const c_void;
+    let dummy1 = 0x2000usize as *const c_void;
+
+    // 0-arg: `return this.capacity - this.top;` with Unknown FieldGet result types.
+    let n_insns = [
+        IrInsn::FieldGet { dst: 1, obj: 0, ic_ptr: dummy0, name_idx: 0 },
+        IrInsn::FieldGet { dst: 2, obj: 0, ic_ptr: dummy1, name_idx: 1 },
+        IrInsn::Sub { dst: 3, a: 1, b: 2 },
+    ];
+    let n_blk = [IrBlock { insns_start: 0, insns_len: 3, terminator: IrTerm::RetVal { reg: 3 } }];
+    let n_ty = [IrType::Ref, IrType::Unknown, IrType::Unknown, IrType::I32];
+    let ir_n = IrFunction {
+        param_count: 1,
+        method_flags: IR_METHOD_FLAG_FIELD_EXPR_ELIGIBLE,
+        reg_types_ptr: n_ty.as_ptr(),
+        reg_types_len: n_ty.len(),
+        blocks_ptr: n_blk.as_ptr(),
+        blocks_len: n_blk.len(),
+        insns_ptr: n_insns.as_ptr(),
+        insns_len: n_insns.len(),
+        ..IrFunction::EMPTY
+    };
+    assert_eq!(
+        VCallFieldExpr::from_vcall_ir(&ir_n),
+        Some(VCallFieldExpr::NullaryFieldBinOp {
+            op: FieldExprOp::Sub,
+            ic0: dummy0,
+            ic1: dummy1,
+            i32_result: true,
+        })
+    );
+
+    // 0-arg reversed operand order: `b - a` swaps (ic0, ic1).
+    let n_rev = [
+        IrInsn::FieldGet { dst: 1, obj: 0, ic_ptr: dummy0, name_idx: 0 },
+        IrInsn::FieldGet { dst: 2, obj: 0, ic_ptr: dummy1, name_idx: 1 },
+        IrInsn::Sub { dst: 3, a: 2, b: 1 },
+    ];
+    let ir_n_rev = IrFunction { insns_ptr: n_rev.as_ptr(), ..ir_n };
+    assert_eq!(
+        VCallFieldExpr::from_vcall_ir(&ir_n_rev),
+        Some(VCallFieldExpr::NullaryFieldBinOp {
+            op: FieldExprOp::Sub,
+            ic0: dummy1,
+            ic1: dummy0,
+            i32_result: true,
+        })
+    );
+
+    // 1-arg: `return arg0 + this.Step;`
+    let u_insns = [
+        IrInsn::FieldGet { dst: 2, obj: 0, ic_ptr: dummy0, name_idx: 0 },
+        IrInsn::Add { dst: 3, a: 1, b: 2 },
+    ];
+    let u_blk = [IrBlock { insns_start: 0, insns_len: 2, terminator: IrTerm::RetVal { reg: 3 } }];
+    let u_ty = [IrType::Ref, IrType::I32, IrType::Unknown, IrType::I32];
+    let ir_u = IrFunction {
+        param_count: 2,
+        method_flags: IR_METHOD_FLAG_FIELD_EXPR_ELIGIBLE,
+        reg_types_ptr: u_ty.as_ptr(),
+        reg_types_len: u_ty.len(),
+        blocks_ptr: u_blk.as_ptr(),
+        blocks_len: u_blk.len(),
+        insns_ptr: u_insns.as_ptr(),
+        insns_len: u_insns.len(),
+        ..IrFunction::EMPTY
+    };
+    assert_eq!(
+        VCallFieldExpr::from_vcall_ir(&ir_u),
+        Some(VCallFieldExpr::UnaryFieldBinOp {
+            op: FieldExprOp::Add,
+            ic0: dummy0,
+            i32_result: true,
+        })
+    );
+
+    // 1-arg reversed subtraction: `return this.Limit - arg0;`
+    let u_rsub = [
+        IrInsn::FieldGet { dst: 2, obj: 0, ic_ptr: dummy0, name_idx: 0 },
+        IrInsn::Sub { dst: 3, a: 2, b: 1 },
+    ];
+    let ir_u_rsub = IrFunction { insns_ptr: u_rsub.as_ptr(), ..ir_u };
+    assert_eq!(
+        VCallFieldExpr::from_vcall_ir(&ir_u_rsub),
+        Some(VCallFieldExpr::UnaryFieldBinOp {
+            op: FieldExprOp::ReverseSub,
+            ic0: dummy0,
+            i32_result: true,
+        })
+    );
+
+    // Reject without eligibility flag or with exceptions.
+    assert!(VCallFieldExpr::from_vcall_ir(&IrFunction { method_flags: 0, ..ir_u }).is_none());
+    assert!(VCallFieldExpr::from_vcall_ir(&IrFunction { exceptions_len: 1, ..ir_u }).is_none());
+    assert!(VCallFieldExpr::from_vcall_ir(&IrFunction { method_flags: 0, ..ir_n }).is_none());
+}

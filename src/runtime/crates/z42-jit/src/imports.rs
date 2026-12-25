@@ -181,7 +181,7 @@ pub(crate) fn declare_imports(jit: &mut JITModule) -> Result<HelperIds, String> 
         field_set: decl!("jit_field_set", [ptr, ptr, i32t, ptr, i64t, i32t, ptr], [i8t]),
         vcall: decl!("jit_vcall", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t, ptr, i32t], [i8t]),
         vcall_leaf: decl!("jit_vcall_leaf", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t, ptr, i32t, ptr], [i8t]),
-        vcall_direct: decl!("jit_vcall_direct", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t, ptr, i32t, ptr, ptr], [i8t]),
+        vcall_direct: decl!("jit_vcall_direct", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t, ptr, i32t, ptr, ptr, ptr], [i8t]),
         vcall_mta: decl!("jit_vcall_mta", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t, ptr, i32t, ptr, i64t], [i8t]),
         is_instance: decl!("jit_is_instance", [ptr, ptr, i32t, i32t, ptr, i64t, ptr], []),
         is_instance_ic: decl!("jit_is_instance_ic", [ptr, ptr, i32t, ptr, i64t, ptr, ptr], [i8t]),

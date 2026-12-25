@@ -396,6 +396,20 @@ fn lower_function_inner(
     if crate::exec::forward::integer_leaf(func).is_some() {
         method_flags |= z42_rs::engine::ir::IR_METHOD_FLAG_VCALL_FORWARD;
     }
+    if !func.is_static
+        && func.params_from == 0xff
+        && func.blocks.len() == 1
+        && (1..=2).contains(&func.param_count)
+        && func.method_flags
+            & (crate::zpkg::ir::METHOD_FLAG_NO_INLINING
+                | crate::zpkg::ir::METHOD_FLAG_NO_OPTIMIZATION
+                | crate::zpkg::ir::METHOD_FLAG_SRET)
+            == 0
+        && func.type_params().is_empty()
+        && func.exception_table().is_empty()
+    {
+        method_flags |= z42_rs::engine::ir::IR_METHOD_FLAG_FIELD_EXPR_ELIGIBLE;
+    }
     Ok(LoweredFunction {
         name: AbiStr::from_str(&func.name),
         owner_type,
