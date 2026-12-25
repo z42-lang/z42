@@ -1,7 +1,7 @@
 // xtask — `setup vscode` 组件 + `check vscode-syntax` 检查。VSCode 编辑器资产的生成 + 安装：
 //
 //   Lexer.z42 _initKeywords()（关键字唯一 SoT）
-//     → z42c --dump-keywords（每行一个，注册序）
+//     → z42c dump keywords（每行一个，注册序）
 //     → 本生成器：分类表（表现层概念，住这里）+ 穷尽校验（漏/幽灵/重复 → 报错指名）
 //     → 模板 z42.tmLanguage.tpl.json 的 __KW_<GROUP>__ 注入
 //     → syntaxes/z42.tmLanguage.json（生成产物，入库）
@@ -122,15 +122,15 @@ string _vscodeDumpKeywords(string root) {
     string stdlibFlat = _libsFlatDist(root, profile);
     try {
         ProcessResult pr = _z42cProc(vm, stdlibFlat, driver)
-            .Arg("--dump-keywords")
+            .Arg("dump").Arg("keywords")
             .Stderr(Stdio.Inherit()).Run();
         if (pr.ExitCode != 0) {
-            ConsoleError.WriteLine("error: z42c --dump-keywords failed (exit " + pr.ExitCode.ToString() + ")");
+            ConsoleError.WriteLine("error: z42c dump keywords failed (exit " + pr.ExitCode.ToString() + ")");
             return "";
         }
         return pr.Stdout;
     } catch (Exception e) {
-        ConsoleError.WriteLine("error: cannot spawn z42c --dump-keywords: " + e.Message);
+        ConsoleError.WriteLine("error: cannot spawn z42c dump keywords: " + e.Message);
         return "";
     }
 }

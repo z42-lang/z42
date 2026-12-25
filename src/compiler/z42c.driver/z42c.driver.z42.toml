@@ -1,6 +1,5 @@
-# z42c.driver — 镜像 C# z42.Driver（CLI 入口；命令路由）。唯一 exe 子包。
-# 用户入口 z42c = z42c.driver.zpkg。绝不 fallback 到 dotnet z42c.dll。
-# 命令逐子版本解锁：lex/parse（--dump-tokens/--dump-ast，incr 6e-1）已实现；build 待后端。
+# z42c.driver — 自举编译器 CLI 入口（唯一 exe 子包，对应用户命令 `z42c`）。
+# 命令树基于 `Std.Cli.Command` 声明：`build` / `emit-zbc` / `emit-zbc-batch` / `dump`。
 [project]
 name    = "z42c.driver"
 version = "0.1.0"

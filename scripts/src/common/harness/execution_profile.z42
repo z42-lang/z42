@@ -193,7 +193,7 @@ string _epEnsureProbe(string root, string vm, string driver, string libs) {
     Directory.Create(outDir);
     string zbc = Path.Join(outDir, "capabilities.zbc");
     int cc = _z42cProc(vm, libs, driver)
-        .Arg("--emit-zbc").Arg(src).Arg(zbc)
+        .Arg("emit-zbc").Arg(src).Arg(zbc)
         .Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;
     if (cc != 0) {
         ConsoleError.WriteLine("warning: exec-profile probe failed to compile (exit "

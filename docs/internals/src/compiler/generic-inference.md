@@ -60,7 +60,7 @@
 （`BindArgsToSignature` → `BindWithTarget(rawArg, 形参类型)`）。签名不代换，形参就是裸 `T`，
 体内 `b - a` 报 `E0402: operator - requires numeric operand, got T`。全仓 18 条 E0402
 全是这一个形状，且全在 golden 语料里——运行期照常通过（型参已擦除），只有编译期在报，
-而 `--emit-zbc` 把它吞了。
+而 `emit-zbc` 把它吞了。
 
 实现：`MethodTypeArgSubst.ForExplicitTypeArgs` 在 7 个调用形态（自由函数 / 实例 / 接口 /
 实例化 / 裸类名静态 / prim wrapper 静态 / ns 限定静态）各接一次，产出一个换了签名的

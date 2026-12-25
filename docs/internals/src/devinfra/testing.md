@@ -233,7 +233,7 @@ golden 用例的文件约定：
 | `source.zbc` | 由 `xtask build test` 生成，**镜像到 `artifacts/`**（gitignored）；唯一例外是 `{zbc,zpkg}-format/*` 的入库基线，就地重写 |
 | `expected_output.txt` | stdout 期望；**空或缺失 = 靠内置 `Assert.*` 自验**（跑通无输出即过）。强制 LF，见[开发环境](dev-setup.md#windows) |
 | `interp_only` | 空文件 marker：JIT 模式跳过该用例 |
-| `opt_all` | 空文件 marker：用 `--emit-zbc --opt-all` 编。默认 emit 优化集关掉了 StackAlloc / Inline / PureCall / DeadBranch / Devirt（开了会改 golden 字节），**不挂这个 sidecar 的用例一条优化 pass 都走不到** |
+| `opt_all` | 空文件 marker：用 `emit-zbc ... --opt-all` 编。默认 emit 优化集关掉了 StackAlloc / Inline / PureCall / DeadBranch / Devirt（开了会改 golden 字节），**不挂这个 sidecar 的用例一条优化 pass 都走不到** |
 
 > 🔴 **`opt_all` 要挂在「语言特性」类目上，不只是 `optimization/`**：
 > `optimization/` 里的用例测的是 **pass 本身**，形状是为触发 pass 挑的；

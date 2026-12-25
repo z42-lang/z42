@@ -41,7 +41,7 @@ same_bytes = [["raw.z42", "VS Code/z42.code-workspace"]]
 
 [[step]]
 tool = "z42c"
-args = ["--emit-zbc", "raw.z42", "raw.zbc"]
+args = ["emit-zbc", "raw.z42", "raw.zbc"]
 exit = 0
 exists = ["raw.zbc"]
 absent = ["raw.zbc.deps"]

@@ -1,83 +1,75 @@
-// z42c driver — 自举编译器 CLI 入口（= z42c）。增量解锁命令；绝不 fallback 到 C# z42c.dll。
-// 已实现：
-//   z42c --dump-tokens <file.z42>          词法 token 流（z42c 自有格式）
-//   z42c --dump-ast    <file.z42>          AST s-expression
-//   z42c --dump-bound  <file.z42>          类型检查后的 Bound 树（含类型注解 + 诊断数）
-//   z42c --emit-zbc       <file.z42> <out> [--opt-all]   编译到 .zbc（ZW-1A/1B opcode 子集；无 DBUG）
-//                                          --opt-all = 按 release 全优化编（golden 的 opt_all sidecar 用）
-//   z42c --emit-zbc-batch <manifest>       批量编译 manifest（每行 <src>\t<out>[\t1]），共享一次 Z42_LIBS 扫描
-//   z42c build         <project.z42.toml>  编译整包 → dist/<name>.zpkg
-// 注：z42c 只编译，不跑测试。`test` / `bench` 是构建编排（build+run+report），宿主 = z42b
-//     （编排器），runner 逻辑住 z42.harness 库。见 docs/design/toolchain/build-orchestrator.md
-//     Decision #9 + retire-test-runner spec。
+// z42c driver — 自举编译器 CLI 入口（= z42c）。
+// 命令面由 `DriverCommand`（基于 `Std.Cli.Command`）声明式定义：
+//   z42c build          [<target>] [options]       编译工程或工作区到 .zpkg
+//   z42c emit-zbc       <file.z42> <out> [--opt-all] 单文件编译到裸 .zbc
+//   z42c emit-zbc-batch <manifest>                 共享一次依赖扫描的批量单文件 .zbc 编译
+//   z42c dump           <keywords|tokens|ast|doc|bound|ir> [...] 编译阶段中间表示转储
+// 注：z42c 只负责编译与编译器阶段转储；`new` / `test` / `bench` / `clean` / `publish` 归 `z42b`。
 namespace Z42.Driver;
 
+using Std.Cli;
 using Std.IO;
+using Std.Toml;
 using Z42.Core;
-using Z42.Syntax;
-using Z42.Semantics;
 
 void Main() {
     string[] argv = Environment.GetCommandLineArgs();
+    // 内部工作区并发 worker 协议（不进入公开命令树与 --help）。
     if (argv.Length > 0 && argv[0] == "--package-worker") {
         Environment.Exit(_workspaceWorkerMain(argv));
         return;
     }
-    // 无 file 参数的动词在 argv≥2 守卫之前分发。
-    if (argv.Length >= 1 && argv[0] == "--dump-keywords") {
-        Console.Write(DumpTool.DumpKeywords());
+    if (argv.Length == 1 && (argv[0] == "-V" || argv[0] == "--version")) {
+        _printDriverVersion();
         return;
     }
-    if (argv.Length >= 1 && argv[0] == "build") {
-        Environment.Exit(_cmdBuildGuarded(argv));   // 参数解析 + 清单定位见 BuildCommand.z42
-        return;
-    }
-    if (argv.Length < 2) {
-        _usage();
-        return;
-    }
-    string cmd  = argv[0];
-    string file = argv[1];
-    if (cmd == "--emit-zbc-batch") {
-        Environment.Exit(_cmdEmitZbcBatch(argv));
-        return;
-    }
-    if (cmd == "--emit-zbc" || cmd == "--dump-ir") {
-        Environment.Exit(_cmdSingleFile(argv, cmd == "--emit-zbc"));
-        return;
-    }
-    if (cmd != "--dump-tokens" && cmd != "--dump-ast" && cmd != "--dump-doc" && cmd != "--dump-bound") {
-        ConsoleError.WriteLine("z42c: unknown command '" + cmd + "'");
-        _usage();
-        Environment.Exit(ExitCode.UsageError);
-        return;
-    }
-    string src = File.ReadAllText(file);
-    if (cmd == "--dump-tokens")     { Console.WriteLine(DumpTool.DumpTokens(src)); }
-    else if (cmd == "--dump-ast")   { Console.WriteLine(DumpTool.DumpAst(src)); }
-    else if (cmd == "--dump-doc")   { Console.Write(DumpTool.DumpDoc(src)); }
-    else                            { Console.WriteLine(SemanticDump.DumpAll(src)); }
+    Command root = new DriverCommand();
+    Environment.Exit(root.Invoke(argv));
 }
 
-// 诊断/警告里呈现的源文件名——与**读取**用的路径分离（CompileInputs 本就是 Files / Texts 两个字段），
-// 规则统一由 `Z42.Core.SourcePath.DisplayPaths` 实现。
+void _printDriverVersion() {
+    string sdkRoot = _sdkRootFromEnv();
+    if (sdkRoot.Length > 0) {
+        string mf = Path.Join(sdkRoot, "manifest.toml");
+        if (File.Exists(mf)) {
+            TomlValue doc = TomlValue.Parse(File.ReadAllText(mf));
+            string ver = _manifestField(doc, "version");
+            string rid = _manifestField(doc, "rid");
+            string date = _manifestField(doc, "build-date");
+            if (date.Length > 10) { date = date.Substring(0, 10); }
+            if (ver.Length > 0) {
+                string meta = rid.Length > 0 && date.Length > 0 ? " (" + rid + ", " + date + ")" : "";
+                Console.WriteLine("z42c " + ver + meta);
+                return;
+            }
+        }
+    }
+    Console.WriteLine("z42c (dev build)");
+}
+
+string _sdkRootFromEnv() {
+    string home = Environment.GetEnvironmentVariable("Z42_HOME", "");
+    if (home.Length > 0) { return home; }
+    string vm = Environment.GetEnvironmentVariable("Z42_PORTABLE_VM", "");
+    if (vm.Length > 0) {
+        string binDir = Path.GetDirectoryName(vm);
+        if (binDir.Length > 0) {
+            string root = Path.GetDirectoryName(binDir);
+            return root.Length > 0 ? root : binDir;
+        }
+    }
+    return "";
+}
+
+string _manifestField(TomlValue doc, string key) {
+    if (!doc.IsTable() || !doc.ContainsKey("package")) { return ""; }
+    TomlValue pkg = doc.Get("package");
+    if (!pkg.IsTable() || !pkg.ContainsKey(key)) { return ""; }
+    TomlValue val = pkg.Get(key);
+    return val.IsString() ? val.AsString() : "";
+}
+
+// 诊断与警告中呈现的源文件名（与读取路径分离，委托 `Z42.Core.SourcePath`）。
 string[] _displaySrcs(string[] srcs) {
     return SourcePath.DisplayPaths(srcs);
 }
-
-// 自包含 exe 依赖复制（镜像 z42b publish `_pubBundleProjectDeps`）。把 exe 直接声明的
-void _usage() {
-    Console.WriteLine("z42c (self-host) 0.1.0 — bootstrap (lex/parse/typecheck front-end)");
-    Console.WriteLine("usage:");
-    Console.WriteLine("  z42c --dump-keywords                   keyword table (one per line)");
-    Console.WriteLine("  z42c --dump-tokens <file.z42>          token stream");
-    Console.WriteLine("  z42c --dump-ast    <file.z42>          AST s-expression");
-    Console.WriteLine("  z42c --dump-doc    <file.z42>          doc comments attached to each declaration");
-    Console.WriteLine("  z42c --dump-bound  <file.z42>          type-checked Bound tree");
-    Console.WriteLine("  z42c --dump-ir     <file.z42> [--opt-all]         .zasm-like IR text (what --emit-zbc writes)");
-    Console.WriteLine("  z42c --emit-zbc       <file.z42> <out> [--opt-all]   compile to .zbc (subset)");
-    Console.WriteLine("  z42c --emit-zbc-batch <manifest>                     batch compile <src>\\t<out>[\\t1] entries");
-    Console.WriteLine("  z42c build         [<manifest>]        build a project (see `z42c build --help`)");
-    Console.WriteLine("  (clean / test / bench are run by z42b, not z42c — the compiler only compiles)");
-}
-

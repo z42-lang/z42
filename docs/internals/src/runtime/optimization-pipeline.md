@@ -158,7 +158,7 @@ Dce=4/Inline=8/Cse=16/Licm=32/StackAlloc=64/LoopAllocReuse=128/ReadonlyLoad=256/
 reads/defs + 单测逐 pass 单独开跑 golden。**顺序**只影响效果不影响正确性：inline 靠前（产更多下游
 机会）、清理类（const-fold/copy-prop/dce）靠后。
 
-> **dump / golden 路径特例**：`IrDump.BuildModuleD`（`--dump-ir` / `--emit-zbc`、golden .zbc regen 与单文件基准）用 `IrDump.EmitZbcDefaultOpt()`（`Opt.All` 去掉内联、逃逸分析等跨函数 pass；`--opt-all` 开全集）；`IrDump._buildF`（`DumpFunc`/`DumpZbcHex` 单测）另减去 `Opt.LoopRotate` 以保持单函数文本断言的原始块标签稳定。内联行为由真实 release 自建（D7）+ `DumpFuncOpt(src,key,optSet)` 专项单测覆盖。
+> **dump / golden 路径特例**：`IrDump.BuildModuleD`（`dump ir` / `emit-zbc`、golden .zbc regen 与单文件基准）用 `IrDump.EmitZbcDefaultOpt()`（`Opt.All` 去掉内联、逃逸分析等跨函数 pass；`--opt-all` 开全集）；`IrDump._buildF`（`DumpFunc`/`DumpZbcHex` 单测）另减去 `Opt.LoopRotate` 以保持单函数文本断言的原始块标签稳定。内联行为由真实 release 自建（D7）+ `DumpFuncOpt(src,key,optSet)` 专项单测覆盖。
 
 **读/写计数**（`IrRegCounts.Reads` / `Defs`，各 pass 唯一实现）：一趟扫全函数，`reads[reg]`（每指令读操作数 + 每块终结子读）、`defs[reg]`（每指令定义寄存器）。**枚举来源 = z42.package 的统一操作数接口**
 （`IrInstr.DefReg / ReadCount / ReadAt`、`IrTerminator.ReadReg`）——每条指令自己回答操作数，

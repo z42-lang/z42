@@ -1,0 +1,76 @@
+desc = "z42c 基于 Std.Cli.Command 的声明式命令树、dump 子命令族、帮助/版本及用法错误契约"
+
+[[step]]
+args = ["--help"]
+exit = 0
+stdout_contains = ["COMMANDS:", "build", "emit-zbc", "emit-zbc-batch", "dump"]
+stdout_not_contains = ["package-worker", "0.1.0"]
+
+[[step]]
+args = ["--version"]
+exit = 0
+stdout_contains = ["z42c"]
+
+[[step]]
+args = ["-V"]
+exit = 0
+stdout_contains = ["z42c"]
+
+[[step]]
+args = ["dump", "--help"]
+exit = 0
+stdout_contains = ["keywords", "tokens", "ast", "doc", "bound", "ir"]
+
+[[step]]
+args = ["dump", "keywords"]
+exit = 0
+stdout_contains = ["namespace", "return"]
+
+[[step]]
+args = ["dump", "tokens", "sample.z42"]
+exit = 0
+stdout_contains = ["Add"]
+
+[[step]]
+args = ["dump", "ast", "sample.z42"]
+exit = 0
+stdout_contains = ["Add"]
+
+[[step]]
+args = ["dump", "doc", "sample.z42"]
+exit = 0
+stdout_contains = ["Sample greeting function."]
+
+[[step]]
+args = ["dump", "bound", "sample.z42"]
+exit = 0
+stdout_contains = ["Add"]
+
+[[step]]
+args = ["bogus"]
+exit = 2
+stderr_contains = ["unknown command 'bogus'"]
+
+[[step]]
+args = ["--dump-tokens", "sample.z42"]
+exit = 2
+
+[[step]]
+args = ["build", "--output"]
+exit = 2
+stderr_contains = ["'--output'"]
+
+[[step]]
+args = ["build", "--jobs", "not-an-int"]
+exit = 2
+stderr_contains = ["'--jobs'"]
+
+[[step]]
+args = ["build", "--jobs", "-1"]
+exit = 2
+stderr_contains = ["--jobs"]
+
+[[step]]
+args = ["build", "--package-jobs", "0"]
+exit = 2
+stderr_contains = ["--package-jobs needs a positive integer"]

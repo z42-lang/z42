@@ -21,7 +21,7 @@
 | stdlib 由谁编 | 自建的 z42c，drop-in 替换种子产物 | 每次构建都是一轮自举验证；产物永远出自当前源码的编译器 |
 | 扁平视图 | hard-link 汇聚到单目录，**无 namespace index** | VM 与嵌入宿主都直读 zpkg 的 `NSPC` section，索引是冗余状态 |
 | golden 输出 | 重定向到 `artifacts/` 镜像；另把 z42.package 的 zbc 字节基线原地覆盖 | 仓库不积构建产物；字节基线是签入的，`git diff` 即格式漂移探针 |
-| golden 编译并发 | 按 worker 分片调 `z42c --emit-zbc-batch`，`max(8, CpuCount())` 路 | 单 worker 复用一次 driver 启动与 stdlib 加载，批量编译分片内全部 case，大幅摊薄进程启动开销 |
+| golden 编译并发 | 按 worker 分片调 `z42c emit-zbc-batch`，`max(8, CpuCount())` 路 | 单 worker 复用一次 driver 启动与 stdlib 加载，批量编译分片内全部 case，大幅摊薄进程启动开销 |
 
 ## 2. 成员清单没有第二份副本
 
@@ -292,7 +292,7 @@ golden 语料被 4 条命令消费。遍历只有一次——`_walkGoldenCorpus(
 ### `build test`：golden 基线重生
 
 拿上面的清单按 worker 分片（并发度 `max(8, CpuCount())`，`Z42_REGEN_JOBS` 可覆盖；
-对少核机器——GitHub 标准 runner 4 核——保持 8，不冒进），每个 worker 调用一次 `z42c --emit-zbc-batch`
+对少核机器——GitHub 标准 runner 4 核——保持 8，不冒进），每个 worker 调用一次 `z42c emit-zbc-batch`
 批量编译分片内全部 case（单次加载 driver 与 stdlib），输出一律写 artifacts 镜像。
 全量 regen（不带 `--dir` / `--file`）另外把 `src/compiler/z42.package/tests/fixtures/zbc-format/*/source.zbc`
 这组签入的字节基线**原地覆盖**（`_formatZbcFixtureCases`），好让 `git diff` 直接暴露格式漂移。工具链选择尊重 `Z42_HOME`，未设或布局不符时用 build-tree 的 z42c + stdlib + z42vm。

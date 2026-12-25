@@ -48,7 +48,7 @@
 
 ```bash
 mkdir -p artifacts
-.z42/bin/z42c --emit-zbc src/benches/scenarios/31_jit_call_threshold.z42 artifacts/threshold.zbc
+.z42/bin/z42c emit-zbc src/benches/scenarios/31_jit_call_threshold.z42 artifacts/threshold.zbc
 for n in 1 2 4 8; do
   .z42/bin/z42vm --mode jit --set jit-threshold="$n" --set osr-threshold=10000 \
     artifacts/threshold.zbc Bench.JitCallThreshold.Main -- profile

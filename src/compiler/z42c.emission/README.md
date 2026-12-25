@@ -20,7 +20,7 @@
 | 功能 | 入口 |
 |------|------|
 | 源 → IR 文本 dump | `IrDump.DumpFunc` / `DumpModule` / `DumpFuncOpt` / `DumpModuleOpt` |
-| 源 → zbc | `IrDump.ZbcBytes*` / `DumpZbcHex*` / `BuildModuleD*`（driver `--emit-zbc` / `--dump-ir`）|
+| 源 → zbc | `IrDump.ZbcBytes*` / `DumpZbcHex*` / `BuildModuleD*`（driver `emit-zbc` / `dump ir`）|
 | 包编译 | `PackageCompilation` 收集声明，`Emit` 返回 `CompiledModule[]`。一次性入口为 `IrDump.BuildPackage` 和 `BuildPackageCus` |
 | 有错不生成 | `CuCompile.GenerateIfClean(gen, cu, model, optSet)` |
 | Bound → IR 模块 | `new IrGen().Generate(cu, model, optSet)`（末尾调 `IrOptPipeline.Run`）|
@@ -100,4 +100,4 @@
 `z42c.optimization`（`IrGen.Generate` 末尾调 `IrOptPipeline.Run`；`Opt` 开关供 devirt 门控与 dump 路径）、
 `z42c.symbols`（符号表与类型模型）、`z42c.semantics`（`Bound` 树 / `FrontEnd` / TSIG 导出面提取）。stdlib 自动可用。
 层次（自下而上）：`z42.package` → `z42c.optimization` → `z42c.semantics` → **`z42c.emission`** → `z42c.pipeline` → `z42c.driver`；`z42c.semantics` 不依赖 `z42c.optimization`，二者都被本包依赖。
-被依赖：`z42c.pipeline`（`PackageCompile` 调 `PackageCompilation`）、`z42c.driver`（`--emit-zbc` / `--dump-ir`）。
+被依赖：`z42c.pipeline`（`PackageCompile` 调 `PackageCompilation`）、`z42c.driver`（`emit-zbc` / `dump ir`）。
