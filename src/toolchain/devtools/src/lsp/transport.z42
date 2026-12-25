@@ -1,7 +1,5 @@
 namespace Z42Devtools;
 
-using Std.IO;
-
 // stdin 的短读可能切在 UTF-8 标量中间，也可能一次跨过多条消息。
 internal sealed class LspTransport {
     private byte[] _chunk = new byte[0];

@@ -44,3 +44,27 @@ int _benchVmTree(string root, string[] targets, string results, string compariso
     }
     return 0;
 }
+
+int _benchWarm(string root) {
+    int rc = _buildRuntimeProfile("release");
+    if (rc != 0) { return rc; }
+    string rtDir = Path.Join(root, "src/runtime");
+    return _execIn(new Process("cargo").Arg("bench").Arg("--locked").Arg("--no-run").WorkingDirectory(rtDir), rtDir);
+}
+
+int _benchSeedBase(string root, string baseOpt) {
+    string src = Path.Join(root, "artifacts/build/runtime");
+    if (!Directory.Exists(src)) { return 0; }
+    string baseRoot = Path.IsRooted(baseOpt) ? baseOpt : Path.Join(root, baseOpt);
+    string dst = Path.Join(baseRoot, "artifacts/build/runtime");
+    if (File.Exists(dst) || Directory.Exists(dst)) {
+        throw new Exception("base runtime build directory already exists: " + dst);
+    }
+    Directory.Create(Path.GetDirectoryName(dst));
+    Process cp = Platform.IsWindows()
+        ? new Process("robocopy").Arg(src).Arg(dst).Arg("/E").Arg("/COPY:DAT").Arg("/DCOPY:DAT")
+        : new Process("cp").Arg("-a").Arg(src).Arg(dst);
+    int rc = _exec(cp);
+    if (Platform.IsWindows()) { return rc < 8 ? 0 : 1; }
+    return rc;
+}

@@ -23,6 +23,7 @@ class FlowPlanCommand : Command {
     [Option("save JSON plan")] public string Out = "";
     [Option("load a saved plan instead of selecting a new diff range")] public string Plan = "";
     [Option("select the full flow policy")] public bool Full;
+    [Option("apply cumulative main push scope from XTASK_VALIDATION_FULL / XTASK_VALIDATION_BASE")] public bool MainScope;
     [Option("only print commands")] public bool DryRun;
     [Option("append CI selectors to this GitHub output file")] public string GithubOutput = "";
     [Option("execute only flows assigned to this CI job")] public string Job = "";

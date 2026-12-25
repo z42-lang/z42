@@ -274,22 +274,6 @@ int _pkgArchiveDir(string dir, string ver, string label, string outDir) {
     return 1;
 }
 
-// 目录内容（不含目录本身）→ tar.gz。macOS 的 bsdtar 默认把本机扩展属性（com.apple.provenance 等）写成 pax 扩展头、
-// 再加 AppleDouble `._*` 伴生文件——发布归档不该带这些：关掉它们。
-Process _relTarTool() {
-    string tool = "tar";
-    if (Platform.IsWindows()) {
-        // Resolve Git's GNU tar directly: a bare bash.exe may be the WSL launcher.
-        string gitExec = new Process("git").Arg("--exec-path").Run().EnsureSuccess().Stdout.Trim();
-        tool = Path.Normalize(Path.Join(gitExec, "../../../usr/bin/tar.exe"));
-        if (!File.Exists(tool)) { throw new Exception("Git Bash GNU tar not found: " + tool); }
-    }
-    // Use the same UTF-8 tool for reading and writing. Windows' system libarchive
-    // may reject PAX names outside its ANSI code page even when correctly encoded.
-    Process p = new Process(tool);
-    return Platform.IsMacOS() ? p : p.Env("LC_ALL", "C.UTF-8").Arg("--force-local");
-}
-
 // Windows system tar supports ZIP. Git's GNU tar handles tar.gz archives.
 Process _relWindowsZipTar() {
     string systemRoot = Environment.GetEnvironmentVariable("SystemRoot", "C:/Windows");
@@ -298,7 +282,7 @@ Process _relWindowsZipTar() {
 
 Process _relExtractArchive(string archive, string destination) {
     if (!archive.EndsWith(".zip")) {
-        return _relTarTool().Arg("-xzf").Arg(archive).Arg("-C").Arg(destination);
+        return _tarTool().Arg("-xzf").Arg(archive).Arg("-C").Arg(destination);
     }
     if (Platform.IsWindows()) {
         return _relWindowsZipTar().Arg("-xf").Arg(archive).Arg("-C").Arg(destination);
@@ -306,8 +290,9 @@ Process _relExtractArchive(string archive, string destination) {
     return new Process("unzip").Arg("-q").Arg(archive).Arg("-d").Arg(destination);
 }
 
+// 目录内容（不含目录本身）→ tar.gz。macOS 的 bsdtar 默认把本机扩展属性写成 pax 扩展头并附带 `._*` 伴生文件，打包时关闭。
 Process _relTar(string dir, string ar) {
-    Process p = _relTarTool().Arg("-C").Arg(dir);
+    Process p = _tarTool().Arg("-C").Arg(dir);
     if (Platform.IsMacOS()) { p = p.Env("COPYFILE_DISABLE", "1").Arg("--no-xattrs").Arg("--no-mac-metadata"); }
     string[] entries = _sortedStrings(Directory.Enumerate(dir));
     if (Platform.IsMacOS()) {
@@ -345,6 +330,13 @@ int _packageRelease(string label, string dist, string channel, string tag, strin
     string root = _root();
     if (dist.Length == 0) { dist = _packagesDir(root); }
     string distDir = Path.IsRooted(dist) ? dist : Path.Join(root, dist);
+    if (Directory.Exists(distDir)) {
+        Console.WriteLine("── release inputs (" + distDir + ") ──");
+        foreach (var entry in _sortedStrings(Directory.Enumerate(distDir))) {
+            string p = Path.Join(distDir, entry);
+            if (File.Exists(p) && !Directory.Exists(p)) { Console.WriteLine("  " + entry + " (" + File.GetSize(p).ToString() + " B)"); }
+        }
+    }
     int rc = _releaseAssembleDesktop(label, distDir);
     if (rc != 0) { return rc; }
     rc = _releasePackageEditors(root, label, distDir);

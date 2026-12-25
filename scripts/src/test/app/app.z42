@@ -39,8 +39,8 @@ int _testApp(TestAppCommand c) {
         ConsoleError.WriteLine("error: --packaged-runtime applies to desktop only (xtask test app desktop --packaged-runtime)");
         return 2;
     }
-    if (step == "smoke" && which != "wasm") {
-        ConsoleError.WriteLine("error: step 'smoke' is supported on wasm only (xtask test app wasm smoke)");
+    if ((step == "smoke" || step == "prime") && which != "wasm") {
+        ConsoleError.WriteLine("error: step '" + step + "' is supported on wasm only (xtask test app wasm " + step + ")");
         return 2;
     }
     string root = _root();
@@ -48,7 +48,7 @@ int _testApp(TestAppCommand c) {
     try {
         // z42b 每次增量重编（源未变时近 no-op）：只查「在不在」会让本地改过 z42b 源后继续跑旧的 z42b。
         bool packagedDesktop = which == "desktop" && zbc.Length == 0 && step != "bundle" && _desktopRuntimeDir().Length > 0;
-        if (!packagedDesktop && step != "smoke") { int dep = _ensureZ42b(root); if (dep != 0) { return dep; } }
+        if (!packagedDesktop && step != "smoke" && step != "prime") { int dep = _ensureZ42b(root); if (dep != 0) { return dep; } }
         if (zbc.Length > 0) { return _runDesktopEmbedded(root, "", zbc, format, 0, 0); }
 
         string[] outcome = new string[plats.Length];
@@ -151,6 +151,7 @@ bool _desktopPackagedSkipsCorpus() {
 // 只做一步（调试 / CI 分步）。stage / build / assets 是平台三段式里的同名阶段；bundle / run 是嵌入语料段；smoke 是 wasm Node 冒烟。
 int _testAppStep(string root, string platform, string step, string filter, string format, int shardK, int shardN) {
     if (step == "smoke") { return _wasmNodeSmokeStep(root); }
+    if (step == "prime") { return _wasmPrimeStep(root); }
     if (step == "stage" || step == "build" || step == "assets") { return _platformDispatch(platform, step, root); }
     string iosRid = "iossim-arm64";
     if (step == "bundle") {

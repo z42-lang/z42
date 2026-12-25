@@ -1,7 +1,5 @@
 namespace Std.Compression;
 
-using Std.IO;
-
 /// RFC 1952 gzip 容器：一次性 `byte[]` 压缩/解压，以及 `Std.IO.Stream` 流式封装。
 public static class Gzip {
     // mode = 2 → gzip（RFC 1952）；与 Zlib（mode=1）、Deflate（mode=0）共用同一套

@@ -150,3 +150,15 @@ string _sha256Hex(string path) {
 Process _releaseZ42c(string root) {
     return _z42cProc(_hostToolVm(root, "release"), _libsDir(root), _driverZpkg(root, "release"));
 }
+
+// 跨平台 tar 进程：Windows 直接定位 Git Bash 自带的 GNU tar（避开 WSL bash.exe 与盘符远端解释）。
+Process _tarTool() {
+    string tool = "tar";
+    if (Platform.IsWindows()) {
+        string gitExec = new Process("git").Arg("--exec-path").Run().EnsureSuccess().Stdout.Trim();
+        tool = Path.Normalize(Path.Join(gitExec, "../../../usr/bin/tar.exe"));
+        if (!File.Exists(tool)) { throw new Exception("Git Bash GNU tar not found: " + tool); }
+    }
+    Process p = new Process(tool);
+    return Platform.IsMacOS() ? p : p.Env("LC_ALL", "C.UTF-8").Arg("--force-local");
+}

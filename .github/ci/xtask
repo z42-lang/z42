@@ -19,8 +19,24 @@ vm="$sdk/bin/z42vm"
 [ -f "$vm.exe" ] && vm="$vm.exe"
 zpkg="$root/artifacts/xtask/xtask.zpkg"
 
-[ -f "$vm" ]   || { echo "::error::xtask shim: SDK not installed ($vm) — run the setup-z42-sdk / ci-bootstrap action first" >&2; exit 2; }
-[ -f "$zpkg" ] || { echo "::error::xtask shim: xtask.zpkg missing ($zpkg) — run a bootstrap action first" >&2; exit 2; }
+[ -f "$vm" ] || { echo "::error::xtask shim: SDK not installed ($vm) — run the setup-z42-sdk / ci-bootstrap action first" >&2; exit 2; }
+case "$vm" in *.exe) ;; *) [ -x "$vm" ] || chmod +x "$vm" 2>/dev/null || true ;; esac
+
+if [ ! -f "$zpkg" ]; then
+  z42c="$sdk/bin/z42c"
+  [ -f "$z42c.exe" ] && z42c="$z42c.exe"
+  driver="$sdk/programs/z42c/z42c.driver.zpkg"
+  if [ -f "$z42c" ]; then
+    case "$z42c" in *.exe) ;; *) [ -x "$z42c" ] || chmod +x "$z42c" 2>/dev/null || true ;; esac
+    ( cd "$root" && env -u Z42_LIBS -u Z42_HOME -u Z42_PORTABLE_VM "$z42c" build scripts/xtask.z42.toml --release --no-incremental )
+  elif [ -f "$driver" ]; then
+    ( cd "$root" && Z42_HOME="$sdk" Z42_LIBS="$sdk/libs" "$vm" "$driver" --mode interp -- build scripts/xtask.z42.toml --release --no-incremental )
+  else
+    echo "::error::xtask shim: xtask.zpkg missing ($zpkg) and no z42c compiler in $sdk" >&2
+    exit 2
+  fi
+  [ -f "$zpkg" ] || { echo "::error::xtask shim: failed to compile $zpkg" >&2; exit 2; }
+fi
 
 export Z42_LIBS="${Z42_LIBS:-$sdk/libs}"
 exec "$vm" "$zpkg" -- "$@"

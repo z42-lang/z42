@@ -35,16 +35,16 @@ flowchart TD
 
 核心思想：**平台无关的东西编一次、下游消费**。`compile-toolchain` 把当前源编成一套
 `{z42c, stdlib, xtask}` zpkg 上传成 `toolchain-ubuntu-latest` artifact。选中 `test_assets` 时，`assemble-current-sdk` action
-编译一次 golden `.zbc`、连同 `.z42` 布局打成 `current-sdk-ubuntu-latest`。下游测试 job 下载这些产物
+调用 `xtask build test` 编译一次 golden `.zbc`，再通过 `xtask package dev-sdk --bundle-goldens` 连同 `.z42` 布局打成 `current-sdk-ubuntu-latest`。下游测试 job 下载这些产物
 直接运行。`goldens.tar` 同时保存 `artifacts/build/tests/` 下的语言 golden 和各库 `release/tests/` 下的 golden，
-路径相对 `artifacts/build/`。Interp 消费验证和 JIT 分片解包回同一镜像，使用 `--no-rebuild` 运行。
+路径相对 `artifacts/build/`。Interp 消费验证和 JIT 分片都经 `xtask test e2e --goldens-archive <tar> --no-rebuild` 解包回同一镜像并运行。
 
 工具链和测试资产**只在 Linux x64 构建**：产物全是 zpkg，与宿主无关，macOS / Windows 的消费方
 取的是同一份（只有 z42vm 按宿主 cargo 现编）。
 
 `xtask-bootstrap-artifact` 按消费方选择 VM 准备方式与 Rust 工具链安装。默认 `vm: build` 在本机编 release VM 和原生库。
-所有 Linux x64 下游消费方（包括不调 Cargo 的 `compiler-checks`、`test stdlib --no-build`、`publish-nightly`，以及只需要交叉编译或静态库的 `package-android`、`package-wasm`、`test-wasm`、`test-android`、`test-desktop`）均使用 `vm: prebuilt`，直接复用 `compile-toolchain` 上传的 `z42vm-linux-x64`（VM 与同目录 cdylib）。
-PR 和 main push 在 `package-ios` 的同一台 Mac 上运行模拟器冒烟测试，直接使用本机 VM 和已验证的模拟器运行时目录。仅涉及 iOS 执行器的 PR 只构建模拟器目标，`platform_package` 同时验证真机目标。定期与手动运行的 `test-ios` 分三片并行，通过 `vm: prebuilt-macos-arm64` 复用同一轮打包任务上传的 VM 和动态库；每片校验宿主、启动 VM、下载模拟器运行时包并运行 Xcode 测试。
+所有 Linux x64 下游消费方（包括不调 Cargo 的 `compiler-checks`、`test stdlib --no-build`、`publish-nightly`，以及只需要交叉编译或静态库的 `package-android`、`package-wasm`、`test-wasm`、`test-android`、`test-desktop`）均使用 `vm: prebuilt`，直接复用 `compile-toolchain` 上传的 `z42vm-linux-x64`（VM 与同目录 cdylib，由 `xtask ci verify-prebuilt-vm --rid linux-x64` 恢复可执行位并校验动态库与版本号）。
+PR 和 main push 在 `package-ios` 的同一台 Mac 上运行模拟器冒烟测试，直接使用本机 VM 和已验证的模拟器运行时目录。仅涉及 iOS 执行器的 PR 只构建模拟器目标，`platform_package` 同时验证真机目标。定期与手动运行的 `test-ios` 分三片并行，通过 `vm: prebuilt-macos-arm64` 复用同一轮打包任务上传的 VM 和动态库（由 `xtask ci verify-prebuilt-vm --rid macos-arm64` 校验）；模拟器入口统一调用 `xtask ci test-ios`。
 需要后续执行 Cargo 的预编译消费方通过 `rust-targets` 或显式 `setup-rust: "true"` 安装 Rust 与 Swatinem 缓存，不重复编译宿主 release VM。
 `package-host` 在四个平台统一用 Bash 执行 `run` 步骤，确保 Windows 同步等待无扩展名的 `.github/ci/xtask` 并传递退出码。
 该任务使用 `vm: deferred` 只准备 Rust 和缓存；`package sdk` 构建完整 components 运行时图，并用同一图的 VM 编译及发布工具链程序，不再预先构建另一套普通 release VM。组件单测目标、统一 feature 和发行包验证仍保留。
@@ -57,18 +57,17 @@ PR 和 main push 在 `package-ios` 的同一台 Mac 上运行模拟器冒烟测�
 
 WASM 打包是唯一需要 Binaryen 的步骤。CI 和发版共用 `setup-wasm-opt`，在打包机上恢复缓存，
 由 `xtask setup wasm-opt` 校验版本与修订、必要时从固定修订构建并注册 PATH。
-冷构建时间计入 WASM 打包的超时预算。浏览器测试分片直接下载 `runtime-pack-browser-wasm`。
+冷构建时间计入 WASM 打包的超时预算。浏览器测试分片直接下载 `runtime-pack-browser-wasm`，先经 `xtask test app wasm prime` 预热 npm 依赖与 Chromium，再运行 `xtask test app wasm`。Android 模拟器作业同样经 `xtask ci enable-kvm` 与 `xtask ci test-android` 执行等待就绪、持续抓取 logcat、运行测试、校验 JUnit 并回收 tombstones。
 `ci-ok` 和 nightly 发布直接依赖 `package-wasm`，安装或校验失败会阻止发布。
 
-`test-consume` 用下载的 SDK 编译并运行 xtask，再调用一次无筛选的 `test e2e --mode interp --no-rebuild --jobs 4`：
-golden 消费共享 `.zbc`，随后 cross-zpkg 与 multi-exe 各编跑一次，整条路径都只使用下载的工具链。
+`test-consume` 把 `current-sdk-ubuntu-latest` 下载到 `.z42/`，直接调用 `./.github/ci/xtask --toolchain .z42 test e2e --mode interp --no-rebuild --goldens-archive .z42/goldens.tar --jobs 4`：垫片在无预编译 `xtask.zpkg` 时先用 `.z42/` 内的 `z42vm` + `z42c.driver.zpkg` 编译并启动 `xtask`，随后解包共享 `.zbc` 并把 cross-zpkg 与 multi-exe 各编跑一次，整条路径都只使用下载的工具链。
 
 `test-host` 是例外——它每条腿自己从上一版 nightly 种子完整自举一遍（`ci-bootstrap` action），
 这既是 gate 也是「种子能编当前源」这条边界的实测。
 
 ### 步骤里怎么调 xtask
 
-CI 步骤遵循[三层委派原则（CI → xtask → SDK 工具）](xtask.md)：构建、测试、校验与打包逻辑统一通过 `xtask` 执行，以便本地开发直接复现。
+CI 步骤遵循[三层委派原则（CI → xtask → SDK 工具）](xtask.md)：构建、测试、校验与打包逻辑统一通过 `xtask` 执行（除冷启动种子调用 `scripts/install-z42.{sh,ps1}` 与无检出状态汇总步骤外，由 `xtask check flows` 机械扫描守卫），以便本地开发直接复现。
 两个 bootstrap action（`ci-bootstrap` / `xtask-bootstrap-artifact`）结束时都把
 [`.github/ci/xtask`](https://github.com/z42-lang/z42/blob/main/.github/ci/xtask) 所在目录加进 `$GITHUB_PATH`，之后的步骤一律写
 
@@ -77,8 +76,8 @@ xtask ci test-host --plan artifacts/ci-plan.json
 ```
 
 **xtask 跑在 `.z42` SDK 上，与本地 `./xtask` 完全一致**。两个 bootstrap action 都先经
-[`setup-z42-sdk`](https://github.com/z42-lang/z42/blob/main/.github/actions/setup-z42-sdk/action.yml) 把上一版 nightly 装进仓库根 `.z42/`——
-与本地 `scripts/install-z42.sh` 同位置同形态；xtask.zpkg 也是用这份 SDK 的 z42c 编的。垫片于是只做本地
+[`setup-z42-sdk`](https://github.com/z42-lang/z42/blob/main/.github/actions/setup-z42-sdk/action.yml) 调用 `scripts/install-z42.{sh,ps1} --archive` 把上一版 nightly 装进仓库根 `.z42/`（同一台 runner 上已存在有效 `.z42/` 时直接复用）——
+与本地安装同位置同形态；xtask.zpkg 也是用这份 SDK 的 z42c 编的。垫片于是只做本地
 apphost 做的事：`.z42/bin/z42vm`（Windows 带 `.exe`）+ `Z42_LIBS=.z42/libs`（调用方设了则尊重）跑
 `artifacts/xtask/xtask.zpkg`，**不设** `Z42_PORTABLE_VM` / `Z42_HOME`。
 
@@ -98,8 +97,7 @@ apphost 做的事：`.z42/bin/z42vm`（Windows 带 `.exe`）+ `Z42_LIBS=.z42/lib
 会这样），本 job 装到的就是新的一版，而跨格式 bump 时旧 xtask.zpkg 在新 VM 上加载不了。所以 action 会比对
 `artifacts/xtask/seed-id.txt` 与 `.z42/seed-id.txt`，不一致就用本机 SDK 的 z42c 原地重编 xtask（约 1 分钟）。
 
-⇒ xtask 的启动方式只在这一个文件里，**CI 侧只改这一个文件**。`ci.yml` / `release.yml` / `bench-pr.yml` 全部走它。
-例外：`test-consume` 故意用下载来的 current-sdk 里的 z42vm 跑，不走垫片。`bench-pr.yml` 里
+⇒ xtask 的启动方式只在这一个文件里，**CI 侧只改这一个文件**。`ci.yml` / `release.yml` / `bench-pr.yml` / `deploy-book.yml` 全部走它（`test-consume` 同样调用该垫片，让其在 `.z42` 下的 `current-sdk` 上现场自编译并运行）。`bench-pr.yml` 里
 `cd base-src && xtask …` 也成立：垫片按**自己所在位置**定位 PR 树的三样东西、不看 cwd，于是跑的仍是
 PR 的 xtask，而 xtask 的 `_root()` 取 cwd 的仓库根 = base-src（base 工具链另经 `--base-vm` 等显式传入）。
 
@@ -434,8 +432,7 @@ Swatinem `rust-cache` 用 `shared-key` 跨 job 共享；**一个 key 命中后�
 
 ⚠️ target 目录由 `src/runtime/.cargo/config.toml` 重定向到 `artifacts/build/runtime`（toolchain 平台 crate
 经 xtask 显式传 `--config` 共用同一个 target-dir）。cargo 只从
-**cwd** 向上找配置（不看 `--manifest-path`），所以 CI 不直接调 cargo，一律走 `xtask`（它显式传 `--config`）；
-唯一例外是 `bench-pr.yml`：预热 job 不装 SDK、base 侧编的是另一棵树，它们在 `src/runtime` 下跑 cargo。**所有** job 的
+**cwd** 向上找配置（不看 `--manifest-path`），所以 CI（含 `bench-pr.yml` 的 `bench warm` / `bench seed-base` / `bench vm`）不直接调 cargo，一律走 `xtask`。**所有** job 的
 `workspaces` 都要写 `src/runtime -> ../../artifacts/build/runtime`——写裸 `src/runtime` 缓存的是
 一个空目录。
 

@@ -40,6 +40,10 @@ void _stageSummary(List<StageTiming> log, long totalMs) {
 // stay separate harnesses; this only routes between them.
 int _testE2e(TestE2eCommand c) {
     Stopwatch sw = _procStart("test e2e");
+    if (c.GoldensArchive.Length > 0) {
+        int ec = _extractGoldensArchive(_root(), c.GoldensArchive);
+        if (ec != 0) { return ec; }
+    }
     string dir = c.Dir;
     string file = c.File;
     string modes = c.Mode.Length > 0 ? c.Mode : "interp jit";

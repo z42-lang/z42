@@ -1,6 +1,5 @@
 namespace Z42Builder;
 
-using Std.IO;
 using Std.Hashing;
 using Z42.Project;
 using Z42.Build;

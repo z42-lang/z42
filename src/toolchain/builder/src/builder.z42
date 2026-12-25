@@ -2,7 +2,6 @@
 // 编译器由静态依赖 z42c.pipeline 提供；编译在当前 VM 进程内执行。
 namespace Z42Builder;
 
-using Std.IO;
 using Z42.Build;
 using Z42.Package;
 using Z42.Pipeline;

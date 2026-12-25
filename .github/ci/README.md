@@ -2,7 +2,7 @@
 
 ## 职责
 
-`xtask` 垫片用仓库 SDK 的 VM 与 libs 执行当前源码编译的 xtask。流程选择、GitHub 控制逻辑及其回归均由
+`xtask` 垫片用仓库 `.z42/` SDK 的 VM 与 libs 执行当前源码的 `artifacts/xtask/xtask.zpkg`；当 `xtask.zpkg` 尚未构建（例如仅下载了 `current-sdk` 的消费环境）时，自动调用 `.z42/` 内的编译器先编译再运行。流程选择、平台宿主校验、GitHub 控制逻辑及其回归均由
 `scripts/src/flow/` 与 `scripts/src/ci/` 实现；本目录不维护另一套路径分类或测试执行器。
 
 ## 基础用法

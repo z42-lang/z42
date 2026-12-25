@@ -134,12 +134,13 @@ void _flowScopeChecks(FlowConfig cfg) {
         && _strIn(androidSetupFlags, "toolchain_build") && !_strIn(androidSetupFlags, "platform")
         && !_strIn(androidSetupFlags, "ios") && !_strIn(androidSetupFlags, "wasm"),
         "Android Gradle setup selects Android validation without a release");
-    FlowPlan androidScript = _flowSelect(cfg, new string[]{ ".github/scripts/android-emulator-test.sh" }, root);
-    string[] androidScriptFlags = _flowOutputs(cfg, androidScript);
-    _gateAssert(!androidScript.Full && !androidScript.Publish && _strIn(androidScriptFlags, "android")
-        && !_strIn(androidScriptFlags, "platform") && !_strIn(androidScriptFlags, "ios")
-        && _strIn(_flowLocalCommands(cfg, androidScript), "xtask test app android"),
-        "Android emulator script selects Android validation without a release");
+    FlowPlan deviceCi = _flowSelect(cfg, new string[]{ "scripts/src/ci/device.z42" }, root);
+    string[] deviceCiFlags = _flowOutputs(cfg, deviceCi);
+    _gateAssert(!deviceCi.Full && !deviceCi.Publish && _strIn(deviceCiFlags, "android") && _strIn(deviceCiFlags, "ios")
+        && !_strIn(deviceCiFlags, "platform") && !_strIn(deviceCiFlags, "wasm")
+        && _strIn(_flowLocalCommands(cfg, deviceCi), "xtask test app android")
+        && _strIn(_flowLocalCommands(cfg, deviceCi), "xtask test app ios"),
+        "CI device executor selects Android and iOS validation without a release");
     FlowPlan links = _flowSelect(cfg, new string[]{ "scripts/src/test/docs/links.z42" }, root);
     string[] linksFlags = _flowOutputs(cfg, links);
     string[] linksCommands = _flowLocalCommands(cfg, links);
@@ -254,15 +255,11 @@ void _flowScopeChecks(FlowConfig cfg) {
         && benchWorkflow.Contains("xtask bench vm --base base-src")
         && benchWorkflow.Contains("needs.bench-scope.outputs.ab_mode"),
         "Rust-only benchmarks run in parallel without bootstrapping z42 toolchains and e2e consumes planned ab_mode");
-    _gateAssert(benchWorkflow.Contains("cargo z42-dynamic --profile release-dynamic")
-        && benchWorkflow.Contains("cargo bench --locked --no-run"),
-        "bench-cache-warm pre-compiles current runtime dynamic graph and criterion benches");
-    foreach (var lib in _rtLibsForRid(root, "linux-x64")) {
-        string alias = lib.DynamicAlias;
-        if (alias.Length > 0 && _rtHasForm(lib, "dynamic")) {
-            _gateAssert(benchWorkflow.Contains("cargo " + alias + " "), "bench-cache-warm includes " + lib.Name);
-        }
-    }
+    string benchVmSource = File.ReadAllText(Path.Join(root, "scripts/src/bench/vm.z42"));
+    _gateAssert(benchWorkflow.Contains("run: xtask bench warm")
+        && benchVmSource.Contains("_buildRuntimeProfile(\"release\")")
+        && benchVmSource.Contains(".Arg(\"bench\").Arg(\"--locked\").Arg(\"--no-run\")"),
+        "bench-cache-warm delegates to xtask bench warm to pre-compile dynamic runtime graph and criterion benches");
     FlowConfig tiny = _flowParse("version = 1\nfull = [\"verify\"]\n[flows.verify]\nrequires = [\"prepare\"]\n[flows.prepare]\noutputs = [\"toolchain_build\"]\naffects = [\"consumer\"]\n[flows.consumer]\noutputs = [\"vm\"]\n[[inputs]]\nid = \"test\"\ninclude = [\"tests/**\"]\nselect = [\"verify\"]\n");
     _gateAssert(String.Join(",", _flowOutputs(tiny, _flowSelect(tiny, new string[]{ "tests/a" }, root))) == "toolchain_build",
         "prerequisite prepares resources without affecting consumers");

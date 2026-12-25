@@ -62,6 +62,8 @@ class BenchCommand : Command {
         this.AddCommand(new BenchVerdictCheckCommand());
         this.AddCommand(new BenchCriterionCommand());
         this.AddCommand(new BenchVmCommand());
+        this.AddCommand(new BenchWarmCommand());
+        this.AddCommand(new BenchSeedBaseCommand());
     }
 
     public override int Run() {
@@ -113,5 +115,19 @@ class BenchVmCommand : Command {
     public override int Run() {
         try { return _benchVmAt(_root(), this.Base.Length > 0 ? (Path.IsRooted(this.Base) ? this.Base : Path.Join(_root(), this.Base)) : "", this.Quick); }
         catch (Exception e) { ConsoleError.WriteLine("bench vm: " + e.Message); return 2; }
+    }
+}
+
+class BenchWarmCommand : Command {
+    public BenchWarmCommand() : base("warm", "precompile Rust dynamic runtime and Criterion bench dependencies for CI cache warming") {}
+    public override int Run() { return _benchWarm(_root()); }
+}
+
+class BenchSeedBaseCommand : Command {
+    [Option("checked-out base repository tree", shortName: "b")] public string Base = "base-src";
+    public BenchSeedBaseCommand() : base("seed-base", "copy cached artifacts/build/runtime into <base>/artifacts/build/runtime before A/B builds") {}
+    public override int Run() {
+        try { return _benchSeedBase(_root(), this.Base); }
+        catch (Exception e) { ConsoleError.WriteLine("bench seed-base: " + e.Message); return 1; }
     }
 }
