@@ -169,8 +169,7 @@ int _wasmBuildHosts(string root, string host, string profile) {
     }
     foreach (var target in new string[]{ "web", "nodejs" }) {
         string dir = Path.Join(host, "pkg-" + target);
-        if (Directory.Exists(dir)) { Directory.Delete(dir, true); }
-        Directory.Create(dir);
+        _resetDir(dir);
         string js = File.ReadAllText(Path.Join(src, "js/z42.js"));
         if (target == "nodejs") {
             js = js + "\nimport {readFileSync} from 'node:fs';\nawait init(readFileSync(new URL('./z42.wasm', import.meta.url)));\n";
