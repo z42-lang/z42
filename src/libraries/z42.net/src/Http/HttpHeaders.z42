@@ -5,17 +5,15 @@ namespace Std.Net.Http;
 public class HttpHeaders {
     private string[] _keys;        // 原始大小写，用于输出
     private string[] _values;
-    private string[] _lowerKeys;   // 小写，用于查找
     private int _count;
     private int _cap;
 
     /// 构造空集合（内部容量 8，按需倍增）。
     public HttpHeaders() {
-        this._cap       = 8;
-        this._keys      = new string[8];
-        this._values    = new string[8];
-        this._lowerKeys = new string[8];
-        this._count     = 0;
+        this._cap    = 8;
+        this._keys   = new string[8];
+        this._values = new string[8];
+        this._count  = 0;
     }
 
     /// 追加一个头（允许同名多条）。
@@ -23,27 +21,45 @@ public class HttpHeaders {
         if (this._count == this._cap) {
             this._grow();
         }
-        this._keys[this._count]      = name;
-        this._values[this._count]    = value;
-        this._lowerKeys[this._count] = name.ToLower();
+        this._keys[this._count]   = name;
+        this._values[this._count] = value;
         this._count = this._count + 1;
     }
 
-    /// 覆盖同名头（先删同名再追加一条）。
+    /// 覆盖同名头（原地更新首条并删除其余重复条目，不存在时追加）。
     public void Set(string name, string value) {
-        this.Remove(name);
-        this.Add(name, value);
+        int found = -1;
+        for (int i = 0; i < this._count; i = i + 1) {
+            if (HttpHeaders.EqualsIgnoreCase(this._keys[i], name)) {
+                found = i;
+                break;
+            }
+        }
+        if (found < 0) {
+            this.Add(name, value);
+            return;
+        }
+        this._keys[found] = name;
+        this._values[found] = value;
+        int write = found + 1;
+        for (int read = found + 1; read < this._count; read = read + 1) {
+            if (!HttpHeaders.EqualsIgnoreCase(this._keys[read], name)) {
+                if (read != write) {
+                    this._keys[write]   = this._keys[read];
+                    this._values[write] = this._values[read];
+                }
+                write = write + 1;
+            }
+        }
+        this._count = write;
     }
 
     /// 返回 `name` 的首个值（大小写不敏感）；没有则返回 null。
     public string? Get(string name) {
-        string lower = name.ToLower();
-        int i = 0;
-        while (i < this._count) {
-            if (this._lowerKeys[i] == lower) {
+        for (int i = 0; i < this._count; i = i + 1) {
+            if (HttpHeaders.EqualsIgnoreCase(this._keys[i], name)) {
                 return this._values[i];
             }
-            i = i + 1;
         }
         return null;
     }
@@ -55,22 +71,18 @@ public class HttpHeaders {
 
     /// 删除所有同名头，返回删除条数。
     public int Remove(string name) {
-        string lower = name.ToLower();
         int removed = 0;
-        int read = 0;
         int write = 0;
-        while (read < this._count) {
-            if (this._lowerKeys[read] == lower) {
+        for (int read = 0; read < this._count; read = read + 1) {
+            if (HttpHeaders.EqualsIgnoreCase(this._keys[read], name)) {
                 removed = removed + 1;
             } else {
                 if (read != write) {
-                    this._keys[write]      = this._keys[read];
-                    this._values[write]    = this._values[read];
-                    this._lowerKeys[write] = this._lowerKeys[read];
+                    this._keys[write]   = this._keys[read];
+                    this._values[write] = this._values[read];
                 }
                 write = write + 1;
             }
-            read = read + 1;
         }
         this._count = write;
         return removed;
@@ -95,13 +107,52 @@ public class HttpHeaders {
         int newCap = this._cap * 2;
         string[] nk = new string[newCap];
         string[] nv = new string[newCap];
-        string[] nl = new string[newCap];
         Array.Copy(this._keys, nk, this._count);
         Array.Copy(this._values, nv, this._count);
-        Array.Copy(this._lowerKeys, nl, this._count);
-        this._keys      = nk;
-        this._values    = nv;
-        this._lowerKeys = nl;
-        this._cap       = newCap;
+        this._keys   = nk;
+        this._values = nv;
+        this._cap    = newCap;
+    }
+
+    internal static bool EqualsIgnoreCase(string a, string b) {
+        if (Object.ReferenceEquals(a, b)) { return true; }
+        if (a == null || b == null) { return false; }
+        int len = a.Length;
+        if (len != b.Length) { return false; }
+        for (int i = 0; i < len; i = i + 1) {
+            int ca = (int)a[i];
+            int cb = (int)b[i];
+            if (ca == cb) { continue; }
+            if (ca >= 65 && ca <= 90) { ca = ca + 32; }
+            if (cb >= 65 && cb <= 90) { cb = cb + 32; }
+            if (ca != cb) {
+                if (ca >= 128 || cb >= 128) { return a.ToLower() == b.ToLower(); }
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // `asciiLowerNeedle` 必须为纯小写 ASCII 字面量（如 "close"、"upgrade"）。
+    internal static bool ContainsIgnoreCase(string? haystack, string asciiLowerNeedle) {
+        if (haystack == null) { return false; }
+        int hLen = haystack.Length;
+        int nLen = asciiLowerNeedle.Length;
+        if (nLen == 0) { return true; }
+        if (hLen < nLen) { return false; }
+        int limit = hLen - nLen;
+        for (int i = 0; i <= limit; i = i + 1) {
+            bool match = true;
+            for (int j = 0; j < nLen; j = j + 1) {
+                int ch = (int)haystack[i + j];
+                if (ch >= 65 && ch <= 90) { ch = ch + 32; }
+                if (ch != (int)asciiLowerNeedle[j]) {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) { return true; }
+        }
+        return false;
     }
 }

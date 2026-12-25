@@ -4,6 +4,7 @@ using Std.Compression;
 using Std.Encoding;
 using Std.IO;
 using Std.Net.Sockets;
+using Std.Text;
 using Std.Threading;
 
 /// 池化的 HTTP/HTTPS 底层连接包装（内部）。
@@ -327,7 +328,7 @@ public class HttpClient : IDisposable {
     private void _finishPooledOrClose(string poolKey, _PooledHttpConn conn, HttpResponse resp) {
         bool serverWantsClose = false;
         string respConn = resp.Headers.Get("Connection");
-        if (respConn != null && respConn.ToLower() == "close") {
+        if (respConn != null && HttpHeaders.EqualsIgnoreCase(respConn, "close")) {
             serverWantsClose = true;
         }
         if (this._keepAlive && !serverWantsClose) {
@@ -497,15 +498,20 @@ public class HttpClient : IDisposable {
     }
 
     static byte[] _serialiseHeadOnly(HttpRequest request, HttpUrl url) {
-        string head = request.Method + " " + url.PathAndQuery() + " HTTP/1.1\r\n";
-        int i = 0;
+        var sb = new StringBuilder();
+        sb.Append(request.Method);
+        sb.Append(" ");
+        sb.Append(url.PathAndQuery());
+        sb.Append(" HTTP/1.1\r\n");
         int n = request.Headers.Count();
-        while (i < n) {
-            head = head + request.Headers.GetNameAt(i) + ": " + request.Headers.GetValueAt(i) + "\r\n";
-            i = i + 1;
+        for (int i = 0; i < n; i = i + 1) {
+            sb.Append(request.Headers.GetNameAt(i));
+            sb.Append(": ");
+            sb.Append(request.Headers.GetValueAt(i));
+            sb.Append("\r\n");
         }
-        head = head + "\r\n";
-        return Utf8.GetBytes(head);
+        sb.Append("\r\n");
+        return Utf8.GetBytes(sb.ToString());
     }
 
     static byte[] _serialiseBufferedRequest(HttpRequest request, HttpUrl url) {
