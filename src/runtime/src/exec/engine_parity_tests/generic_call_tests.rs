@@ -1591,12 +1591,14 @@ fn vcall_direct_ic_handles_type_id_zero_and_polymorphic_fallback() {
 
     let base_td = make_td(0, "Base", None, "Base.Advance");
     let sub_td = make_td(1, "Sub", Some("Base"), "Sub.Advance");
+    let sub2_td = make_td(2, "Sub2", Some("Base"), "Sub2.Advance");
     let module = module_of(vec![
         make_advance("Base.Advance", false),
         make_advance("Sub.Advance", true),
+        make_advance("Sub2.Advance", false),
         drive,
     ]);
-    let drive_fn = &module.functions[2];
+    let drive_fn = &module.functions[3];
 
     let vm = VmContext::new();
     let mut cfg = default_config();
@@ -1605,36 +1607,61 @@ fn vcall_direct_ic_handles_type_id_zero_and_polymorphic_fallback() {
     assert!(resolve_id(&vm, 0));
     assert!(resolve_id(&vm, 1));
     assert!(resolve_id(&vm, 2));
+    assert!(resolve_id(&vm, 3));
 
     let base_obj = vm.heap().alloc_object(base_td, vec![Value::I64(3)], NativeData::None);
     let sub_obj = vm.heap().alloc_object(sub_td, vec![Value::I64(3)], NativeData::None);
+    let sub2_obj = vm.heap().alloc_object(sub2_td, vec![Value::I64(5)], NativeData::None);
 
-    // Warm monomorphic TypeId(0) site through barrier settle + direct-call IC publish.
+    // Warm bimorphic slots: TypeId(0) -> slot 0, TypeId(1) -> slot 1.
     assert!(matches!(
         call_fn(&vm, &module, drive_fn, &[base_obj, Value::I64(8)]),
         Ok(ExecOutcome::Returned(Some(Value::I64(24))))
+    ));
+    assert!(matches!(
+        call_fn(&vm, &module, drive_fn, &[sub_obj, Value::I64(10)]),
+        Ok(ExecOutcome::Returned(Some(Value::I64(60))))
     ));
     let warm_slow = dispatch_vcall_slow_hits();
     assert!(matches!(
         call_fn(&vm, &module, drive_fn, &[base_obj, Value::I64(100)]),
         Ok(ExecOutcome::Returned(Some(Value::I64(300))))
     ));
+    assert!(matches!(
+        call_fn(&vm, &module, drive_fn, &[sub_obj, Value::I64(50)]),
+        Ok(ExecOutcome::Returned(Some(Value::I64(300))))
+    ));
     assert_eq!(
         dispatch_vcall_slow_hits(),
         warm_slow,
-        "warm monomorphic TypeId(0) non-leaf VCall must stay on inline direct-call IC"
+        "warm bimorphic TypeId(0)/TypeId(1) non-leaf VCalls must stay on inline direct-call IC"
     );
 
-    // Subclass (TypeId(1)) at the same call site must fall back cleanly.
-    let sub_jit = call_fn(&vm, &module, drive_fn, &[sub_obj, Value::I64(10)]);
-    let sub_interp = invoke_baseline(&vm, &module, drive_fn, &[sub_obj, Value::I64(10)]);
+    // Third subclass (TypeId(2)) at the same call site must fall back cleanly (megamorphic)
+    // without evicting the first two cached slots.
+    let sub2_jit = call_fn(&vm, &module, drive_fn, &[sub2_obj, Value::I64(10)]);
+    let sub2_interp = invoke_baseline(&vm, &module, drive_fn, &[sub2_obj, Value::I64(10)]);
     assert!(matches!(
-        (sub_jit, sub_interp),
+        (sub2_jit, sub2_interp),
         (
-            Ok(ExecOutcome::Returned(Some(Value::I64(60)))),
-            Ok(ExecOutcome::Returned(Some(Value::I64(60)))),
+            Ok(ExecOutcome::Returned(Some(Value::I64(50)))),
+            Ok(ExecOutcome::Returned(Some(Value::I64(50)))),
         )
     ));
+    let after_mega = dispatch_vcall_slow_hits();
+    assert!(matches!(
+        call_fn(&vm, &module, drive_fn, &[base_obj, Value::I64(20)]),
+        Ok(ExecOutcome::Returned(Some(Value::I64(60))))
+    ));
+    assert!(matches!(
+        call_fn(&vm, &module, drive_fn, &[sub_obj, Value::I64(20)]),
+        Ok(ExecOutcome::Returned(Some(Value::I64(120))))
+    ));
+    assert_eq!(
+        dispatch_vcall_slow_hits(),
+        after_mega,
+        "megamorphic receiver must not evict pinned bimorphic direct-call IC slots"
+    );
 
     // Null receiver must throw identically in both engines.
     assert!(matches!(

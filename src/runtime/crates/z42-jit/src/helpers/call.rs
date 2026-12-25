@@ -10,7 +10,7 @@ use z42_abi::types::{
     AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ThreadHandle,
 };
 
-use crate::compiler::{JitAppendIc, JitDirectCallIc};
+use crate::compiler::{JitAppendIc, JitDirectCallIc, JitVCallDirectIc};
 use crate::runtime::frame::{frame_regs, frame_regs_mut, inline_set_top_pc, FnEntry};
 use crate::runtime::services::jit_rt;
 use crate::runtime::state::JitRuntime;
@@ -517,7 +517,7 @@ unsafe fn call_compiled(
         && mta.len == 0
         && argc == entry.param_count
     {
-        unsafe { publish_direct_call_ic(rt, ctx, entry, direct_ic_ptr, 0) };
+        unsafe { publish_direct_call_ic(rt, ctx, entry, direct_ic_ptr) };
     }
 
     let regs = unsafe { frame_regs(frame) };
@@ -674,7 +674,6 @@ unsafe fn publish_direct_call_ic(
     ctx: ThreadHandle,
     entry: &FnEntry,
     direct_ic_ptr: *const JitDirectCallIc,
-    expected_tid: u32,
 ) {
     if direct_ic_ptr.is_null()
         || entry.ptr.is_null()
@@ -697,9 +696,67 @@ unsafe fn publish_direct_call_ic(
                 Ordering::Relaxed,
             );
             ic.frame_len.store(frame_len, Ordering::Relaxed);
-            ic.expected_tid.store(expected_tid, Ordering::Relaxed);
             ic.code_ptr.store(entry.ptr.cast_mut(), Ordering::Release);
         }
+    }
+    if let Some(slab) = unsafe { rt.services.reg_slab(ctx) } {
+        let hdr = unsafe { &*slab.slab_ptr };
+        if hdr.cap == 0 {
+            let _ = unsafe { (slab.push_chunk)(ctx, req_len) };
+        }
+    }
+}
+
+pub(crate) unsafe fn claim_vcall_direct_ic_slot(
+    ic: &JitVCallDirectIc,
+    expected_tid: u32,
+) -> Option<&JitDirectCallIc> {
+    for slot in &ic.slots {
+        match slot.expected_tid.compare_exchange(
+            u32::MAX,
+            expected_tid,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => return Some(slot),
+            Err(existing) if existing == expected_tid => return None,
+            Err(_) => continue,
+        }
+    }
+    None
+}
+
+unsafe fn publish_vcall_direct_ic(
+    rt: &JitRuntime,
+    ctx: ThreadHandle,
+    entry: &FnEntry,
+    direct_ic_ptr: *const JitVCallDirectIc,
+    expected_tid: u32,
+) {
+    if direct_ic_ptr.is_null()
+        || entry.ptr.is_null()
+        || entry.call_init_ready_ptr.is_null()
+        || entry.barrier_epoch_ptr.is_null()
+    {
+        return;
+    }
+    let req_len = (entry.max_reg + 1).max(entry.param_count).max(1);
+    let Ok(frame_len) = u32::try_from(req_len) else {
+        return;
+    };
+    let ic = unsafe { &*direct_ic_ptr };
+    if let Some(slot) = unsafe { claim_vcall_direct_ic_slot(ic, expected_tid) } {
+        slot.func.store(entry.func.cast_mut(), Ordering::Relaxed);
+        slot.ready_ptr.store(
+            entry.call_init_ready_ptr.cast::<c_void>().cast_mut(),
+            Ordering::Relaxed,
+        );
+        slot.epoch_ptr.store(
+            entry.barrier_epoch_ptr.cast::<c_void>().cast_mut(),
+            Ordering::Relaxed,
+        );
+        slot.frame_len.store(frame_len, Ordering::Relaxed);
+        slot.code_ptr.store(entry.ptr.cast_mut(), Ordering::Release);
     }
     if let Some(slab) = unsafe { rt.services.reg_slab(ctx) } {
         let hdr = unsafe { &*slab.slab_ptr };
@@ -722,7 +779,7 @@ unsafe fn vcall_impl(
     ic_ptr: *const c_void,
     caller_offset: u32,
     leaf_pic_ptr: *const core::sync::atomic::AtomicU64,
-    direct_ic_ptr: *const JitDirectCallIc,
+    direct_ic_ptr: *const JitVCallDirectIc,
 ) -> u8 {
     let rt = unsafe { jit_rt(ctx) };
     let regs = unsafe { frame_regs(frame) };
@@ -843,7 +900,7 @@ unsafe fn vcall_impl(
                                         }
                                     }
                                     unsafe {
-                                        publish_direct_call_ic(rt, ctx, entry, direct_ic_ptr, tid);
+                                        publish_vcall_direct_ic(rt, ctx, entry, direct_ic_ptr, tid);
                                     }
                                 }
                             }
@@ -933,9 +990,9 @@ pub(crate) unsafe extern "C" fn jit_vcall_leaf(
     }
 }
 
-/// Slow path for inline monomorphic `VCall` direct JIT-to-JIT dispatch sites: installs
-/// integer leaves into `leaf_pic_ptr` (if non-null) and non-leaf compiled targets with
-/// matching receiver `TypeId` into `direct_ic_ptr`.
+/// Slow path for inline bimorphic `VCall` direct JIT-to-JIT dispatch sites: installs
+/// integer leaves into `leaf_pic_ptr` (if non-null) and up to two non-leaf compiled targets
+/// keyed by receiver `TypeId` into `direct_ic_ptr`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) unsafe extern "C" fn jit_vcall_direct(
     frame: *mut NativeFrame,
@@ -949,7 +1006,7 @@ pub(crate) unsafe extern "C" fn jit_vcall_direct(
     ic_ptr: *const c_void,
     caller_offset: u32,
     leaf_pic_ptr: *const core::sync::atomic::AtomicU64,
-    direct_ic_ptr: *const JitDirectCallIc,
+    direct_ic_ptr: *const JitVCallDirectIc,
 ) -> u8 {
     unsafe {
         vcall_impl(
