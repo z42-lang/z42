@@ -1,4 +1,4 @@
-# <img src="docs/logo/z42-icon.svg" width="32" align="absmiddle" alt="z42 logo"> z42
+# <img src="https://z42-lang.github.io/logo/z42-icon.svg" width="32" align="absmiddle" alt="z42 logo"> z42
 
 A **full-stack programming language** designed for simplicity, productivity, and performance.
 
