@@ -74,7 +74,7 @@ pub(crate) const MAX_NURSERY: u64 = 64 * 1024 * 1024;
 /// oversize-buffer streaming (`bpe > 1 KiB`).
 const LOW_SURVIVAL_NURSERY_CAP: u64 = 16 * 1024 * 1024;
 const LOW_SURVIVAL_MAX_BPE: u64 = 1024;
-const LOW_SURVIVAL_MAX_LIVE_BYTES: u64 = 8 * 1024 * 1024;
+const LOW_SURVIVAL_MAX_LIVE_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Where the nursery may move: `[MIN_NURSERY, MAX_NURSERY]`, entry-capped by the heap
 /// (`entry_unit.rs`) so a program of small objects gets bounds equal in objects, not in bytes.
@@ -181,7 +181,7 @@ impl PauseBudget {
         let headroom = budget_entries.saturating_sub(s.survivors);
         let mut want = headroom.saturating_mul(bpe);
         if s.mutators <= 1
-            && s.survivors.saturating_mul(20) <= s.scanned
+            && s.survivors.saturating_mul(50) <= s.scanned
             && bpe <= LOW_SURVIVAL_MAX_BPE
             && s.used_after <= LOW_SURVIVAL_MAX_LIVE_BYTES
         {
