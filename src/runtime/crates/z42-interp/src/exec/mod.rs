@@ -1009,7 +1009,8 @@ unsafe fn eval_eq_fallback_cold(
     b: AbiValue,
 ) -> Result<bool, String> {
     if a.tag == value_tag::STR && b.tag == value_tag::STR {
-        let eq = unsafe { (engine.services.object.str_eq)(a, b) } != 0;
+        let eq = unsafe { fast_mem::try_str_eq(&engine.services.layout, a, b) }
+            .unwrap_or_else(|| unsafe { (engine.services.object.str_eq)(a, b) } != 0);
         return Ok(if matches!(op, CmpOp::Ne) { !eq } else { eq });
     }
     let mut out = AbiValue::NULL;

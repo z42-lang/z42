@@ -14,6 +14,8 @@ pub(crate) enum StrIntrinsic {
     Length,
     /// `__str_char_at` — `string.CharAt(i)` and the indexer `s[i]` (receiver + index).
     CharAt,
+    /// `__str_byte_length` — `string.ByteLength` (receiver only, valid for all UTF-8).
+    ByteLength,
 }
 
 impl StrIntrinsic {
@@ -26,6 +28,8 @@ impl StrIntrinsic {
             Some(Self::Length)
         } else if is("__str_char_at") {
             Some(Self::CharAt)
+        } else if is("__str_byte_length") {
+            Some(Self::ByteLength)
         } else {
             None
         }
@@ -33,7 +37,7 @@ impl StrIntrinsic {
 
     pub(crate) fn argc(self) -> usize {
         match self {
-            Self::Length => 1,
+            Self::Length | Self::ByteLength => 1,
             Self::CharAt => 2,
         }
     }

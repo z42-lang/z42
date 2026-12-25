@@ -17,24 +17,23 @@ public sealed class JsonWriter {
 }
 
 // Each buffer belongs to one traversal, including its partial output on failure.
-internal class JsonWriteBuffer {
-    // Output pieces are collected in a private `string[]` and joined once with
-    // `String.ConcatParts` — the same scheme as `StringBuilder`, minus a method call
-    // and a length update per piece. Values are read straight from JsonValue's
-    // (package-internal) representation instead of through `Is*` / `As*` / `Keys()` /
-    // `Get(key)` calls per value.
-    private string[] _parts;
-    private int _n;
+internal sealed class JsonWriteBuffer {
+    // 直接写入单一 UTF-8 byte[] 缓冲，避免大量短片段 string[] 写屏障与整数 ToString 分配；
+    // 结束后一次性 String.FromUtf8 或切片拷贝交付。
+    private byte[] _buf;
+    private int _pos;
+    private byte[] _tmp;
     private bool _pretty;
     private int _depth;
     private bool _deferNullQuoted;
     private bool _sawNullQuoted;
 
-    // One newline prefix for each remainder of an eight-level indentation block.
-    private static string[] _indentPrefixes = new string[] {
-        "\n", "\n  ", "\n    ", "\n      ", "\n        ", "\n          ", "\n            ", "\n              "
+    private static readonly byte[] _hexDigits = new byte[] {
+        48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 65, 66, 67, 68, 69, 70
     };
     internal static readonly string _escapeChars = JsonWriteBuffer.MakeEscapeChars();
+    // C0 控制字符按码点查表。整文档与流式写出共用相同的短转义和大写十六进制。
+    internal static readonly string[] _escapes = JsonWriteBuffer.MakeEscapes();
 
     private static string MakeEscapeChars() {
         char[] chars = new char[34];
@@ -44,10 +43,11 @@ internal class JsonWriteBuffer {
         return String.FromChars(chars);
     }
 
-    /// 为单次遍历初始化片段数组和排版配置。
+    /// 为单次遍历初始化字节缓冲和排版配置。
     public JsonWriteBuffer(bool pretty) {
-        this._parts = new string[64];
-        this._n = 0;
+        this._buf = new byte[256];
+        this._pos = 0;
+        this._tmp = null;
         this._pretty = pretty;
         this._depth = 0;
     }
@@ -55,13 +55,13 @@ internal class JsonWriteBuffer {
     /// 遍历一个值并拼接完整文档。每个缓冲实例调用一次。
     public string Write(JsonValue v) {
         this.WriteValue(v);
-        return String.ConcatParts(this._parts, this._n);
+        return String.FromUtf8(this._buf, 0, this._pos);
     }
 
     /// 遍历一个值并拼接 UTF-8 字节。每个缓冲实例调用一次。
     internal byte[] WriteUtf8(JsonValue v) {
         this.WriteValue(v);
-        return String.ConcatPartsUtf8(this._parts, this._n);
+        return this.SnapshotBytes();
     }
 
     internal void DeferNullQuotedValues() {
@@ -70,12 +70,19 @@ internal class JsonWriteBuffer {
 
     internal string FinishText() {
         this.CheckQuotedValues();
-        return String.ConcatParts(this._parts, this._n);
+        return String.FromUtf8(this._buf, 0, this._pos);
     }
 
     internal byte[] FinishUtf8() {
         this.CheckQuotedValues();
-        return String.ConcatPartsUtf8(this._parts, this._n);
+        return this.SnapshotBytes();
+    }
+
+    private byte[] SnapshotBytes() {
+        int n = this._pos;
+        byte[] result = new byte[n];
+        if (n > 0) { Array.Copy(this._buf, result, n); }
+        return result;
     }
 
     private void CheckQuotedValues() {
@@ -85,13 +92,24 @@ internal class JsonWriteBuffer {
         }
     }
 
+    private void GrowFor(int extra) {
+        byte[] old = this._buf;
+        int pos = this._pos;
+        int need = pos + extra;
+        int cap = old.Length * 2;
+        while (cap < need) { cap = cap * 2; }
+        byte[] next = new byte[cap];
+        if (pos > 0) { Array.Copy(old, next, pos); }
+        this._buf = next;
+    }
+
     internal void StartContainer(string open) {
         this.Put(open);
         this._depth = this._depth + 1;
     }
 
     internal void StartEntry(bool first) {
-        if (!first) { this.Put(","); }
+        if (!first) { this.PutByte(44); }
         if (this._pretty) { this.PutNewlineIndent(); }
     }
 
@@ -102,23 +120,62 @@ internal class JsonWriteBuffer {
     }
 
     internal void WriteKey(string key) {
-        this.PutQuoted(key);
-        this.Put(this._pretty ? ": " : ":");
+        this.PutQuotedKey(key, this._pretty);
     }
 
-    private static string[] Grow(string[] parts, int used) {
-        string[] bigger = new string[parts.Length * 2];
-        Array.Copy(parts, bigger, used);
-        return bigger;
+    private void PutByte(byte b) {
+        int pos = this._pos;
+        if (pos == this._buf.Length) { this.GrowFor(1); }
+        this._buf[pos] = b;
+        this._pos = pos + 1;
     }
 
     internal void Put(string s) {
-        int n = this._n;
-        if (n == this._parts.Length) {
-            this._parts = JsonWriteBuffer.Grow(this._parts, n);
+        int blen = s.ByteLength;
+        if (blen == 0) { return; }
+        int pos = this._pos;
+        if (pos + blen > this._buf.Length) { this.GrowFor(blen); }
+        s.CopyUtf8To(0, this._buf, pos, blen);
+        this._pos = pos + blen;
+    }
+
+    internal void PutLong(long value) {
+        if (value == 0L) {
+            int p0 = this._pos;
+            if (p0 == this._buf.Length) { this.GrowFor(1); }
+            this._buf[p0] = (byte)48;
+            this._pos = p0 + 1;
+            return;
         }
-        this._parts[n] = s;
-        this._n = n + 1;
+        if (value == -9223372036854775807L - 1L) {
+            this.Put("-9223372036854775808");
+            return;
+        }
+        int pos = this._pos;
+        if (pos + 20 > this._buf.Length) { this.GrowFor(20); }
+        byte[] buf = this._buf;
+        if (value < 0L) {
+            buf[pos] = (byte)45;
+            pos++;
+            value = 0L - value;
+        }
+        int start = pos;
+        while (value > 0L) {
+            long q = value / 10L;
+            buf[pos] = (byte)(48 + (int)(value - q * 10L));
+            pos++;
+            value = q;
+        }
+        int lo = start;
+        int hi = pos - 1;
+        while (lo < hi) {
+            byte t = buf[lo];
+            buf[lo] = buf[hi];
+            buf[hi] = t;
+            lo++;
+            hi--;
+        }
+        this._pos = pos;
     }
 
     internal void PutDouble(double value) {
@@ -129,107 +186,230 @@ internal class JsonWriteBuffer {
     internal void WriteValue(JsonValue v) {
         int k = v._kind;
         if (k == 4) { this.PutQuoted(v._str); return; }
-        if (k == 2) { this.Put(v.AsLong().ToString()); return; }
+        if (k == 2) { this.PutLong(v._long); return; }
         if (k == 6) { this.WriteObject(v); return; }
         if (k == 5) { this.WriteArray(v); return; }
-        if (k == 1) { this.Put(v.AsBool() ? "true" : "false"); return; }
-        if (k == 0) { this.Put("null"); return; }
-        if (k == 3) { this.PutDouble(v.AsDouble()); return; }
+        if (k == 1) {
+            int pos = this._pos;
+            if (v._bool) {
+                if (pos + 4 > this._buf.Length) { this.GrowFor(4); }
+                byte[] buf = this._buf;
+                buf[pos] = (byte)116; buf[pos + 1] = (byte)114;
+                buf[pos + 2] = (byte)117; buf[pos + 3] = (byte)101;
+                this._pos = pos + 4;
+            } else {
+                if (pos + 5 > this._buf.Length) { this.GrowFor(5); }
+                byte[] buf = this._buf;
+                buf[pos] = (byte)102; buf[pos + 1] = (byte)97;
+                buf[pos + 2] = (byte)108; buf[pos + 3] = (byte)115; buf[pos + 4] = (byte)101;
+                this._pos = pos + 5;
+            }
+            return;
+        }
+        if (k == 0) {
+            int pos = this._pos;
+            if (pos + 4 > this._buf.Length) { this.GrowFor(4); }
+            byte[] buf = this._buf;
+            buf[pos] = (byte)110; buf[pos + 1] = (byte)117;
+            buf[pos + 2] = (byte)108; buf[pos + 3] = (byte)108;
+            this._pos = pos + 4;
+            return;
+        }
+        if (k == 3) { this.PutDouble(v._double); return; }
         throw new JsonException("unknown JsonValue kind in stringify");
     }
 
     private void WriteArray(JsonValue arr) {
         int n = arr._arrayCount;
+        int pos = this._pos;
         if (n == 0) {
-            this.Put("[]");
+            if (pos + 2 > this._buf.Length) { this.GrowFor(2); }
+            byte[] b0 = this._buf;
+            b0[pos] = (byte)91; b0[pos + 1] = (byte)93;
+            this._pos = pos + 2;
             return;
         }
         JsonValue[] items = arr._arrayItems;
-        this.Put("[");
+        bool pretty = this._pretty;
+        if (pos == this._buf.Length) { this.GrowFor(1); }
+        this._buf[pos] = (byte)91;
+        this._pos = pos + 1;
         this._depth = this._depth + 1;
         for (int i = 0; i < n; i++) {
-            if (i > 0) { this.Put(","); }
-            if (this._pretty) { this.PutNewlineIndent(); }
+            if (i > 0) {
+                int pc = this._pos;
+                if (pc == this._buf.Length) { this.GrowFor(1); }
+                this._buf[pc] = (byte)44;
+                this._pos = pc + 1;
+            }
+            if (pretty) { this.PutNewlineIndent(); }
             this.WriteValue(items[i]);
         }
         this._depth = this._depth - 1;
-        if (this._pretty) { this.PutNewlineIndent(); }
-        this.Put("]");
+        if (pretty) { this.PutNewlineIndent(); }
+        int pe = this._pos;
+        if (pe == this._buf.Length) { this.GrowFor(1); }
+        this._buf[pe] = (byte)93;
+        this._pos = pe + 1;
     }
 
     private void WriteObject(JsonValue obj) {
         int n = obj._objectCount;
+        int pos = this._pos;
         if (n == 0) {
-            this.Put("{}");
+            if (pos + 2 > this._buf.Length) { this.GrowFor(2); }
+            byte[] b0 = this._buf;
+            b0[pos] = (byte)123; b0[pos + 1] = (byte)125;
+            this._pos = pos + 2;
             return;
         }
         string[] keys = obj._objectKeys;
         JsonValue[] values = obj._objectValues;
-        string colon = this._pretty ? ": " : ":";
-        this.Put("{");
+        bool pretty = this._pretty;
+        if (pos == this._buf.Length) { this.GrowFor(1); }
+        this._buf[pos] = (byte)123;
+        this._pos = pos + 1;
         this._depth = this._depth + 1;
         for (int i = 0; i < n; i++) {
-            if (i > 0) { this.Put(","); }
-            if (this._pretty) { this.PutNewlineIndent(); }
-            this.PutQuoted(keys[i]);
-            this.Put(colon);
+            if (i > 0) {
+                int pc = this._pos;
+                if (pc == this._buf.Length) { this.GrowFor(1); }
+                this._buf[pc] = (byte)44;
+                this._pos = pc + 1;
+            }
+            if (pretty) { this.PutNewlineIndent(); }
+            this.PutQuotedKey(keys[i], pretty);
             this.WriteValue(values[i]);
         }
         this._depth = this._depth - 1;
-        if (this._pretty) { this.PutNewlineIndent(); }
-        this.Put("}");
+        if (pretty) { this.PutNewlineIndent(); }
+        int pe = this._pos;
+        if (pe == this._buf.Length) { this.GrowFor(1); }
+        this._buf[pe] = (byte)125;
+        this._pos = pe + 1;
     }
 
     private void PutNewlineIndent() {
-        int depth = this._depth;
-        this.Put(JsonWriteBuffer._indentPrefixes[depth & 7]);
-        for (int blocks = depth >> 3; blocks > 0; blocks = blocks - 1) { this.Put("                "); }
+        int spaces = this._depth * 2;
+        int pos = this._pos;
+        if (pos + 1 + spaces > this._buf.Length) { this.GrowFor(1 + spaces); }
+        byte[] buf = this._buf;
+        buf[pos] = (byte)10;
+        pos++;
+        int end = pos + spaces;
+        while (pos < end) { buf[pos] = (byte)32; pos++; }
+        this._pos = pos;
+    }
+
+    private void PutQuotedKey(string s, bool pretty) {
+        if (s == null && this._deferNullQuoted) {
+            this._sawNullQuoted = true;
+            return;
+        }
+        int firstEscape = s.IndexOfAnyAscii(JsonWriteBuffer._escapeChars);
+        if (firstEscape < 0) {
+            int blen = s.ByteLength;
+            int tail = pretty ? 4 : 3;
+            int pos = this._pos;
+            if (pos + blen + tail > this._buf.Length) { this.GrowFor(blen + tail); }
+            byte[] buf = this._buf;
+            buf[pos] = (byte)34;
+            if (blen > 0) { s.CopyUtf8To(0, buf, pos + 1, blen); }
+            int end = pos + 1 + blen;
+            buf[end] = (byte)34;
+            buf[end + 1] = (byte)58;
+            if (pretty) {
+                buf[end + 2] = (byte)32;
+                this._pos = end + 3;
+            } else {
+                this._pos = end + 2;
+            }
+            return;
+        }
+        this.PutQuotedEscaped(s);
+        int p = this._pos;
+        if (pretty) {
+            if (p + 2 > this._buf.Length) { this.GrowFor(2); }
+            byte[] buf = this._buf;
+            buf[p] = (byte)58; buf[p + 1] = (byte)32;
+            this._pos = p + 2;
+        } else {
+            if (p == this._buf.Length) { this.GrowFor(1); }
+            this._buf[p] = (byte)58;
+            this._pos = p + 1;
+        }
     }
 
     // `"s"` with JSON string escapes: control chars and `"` / `\`. Non-ASCII
-    // passes through as raw UTF-8 (RFC 8259 §7 allows this). A string with
-    // nothing to escape (the usual case) is emitted as-is between the quotes;
-    // otherwise ordinary runs are flushed as bulk Substrings between escapes.
+    // passes through as raw UTF-8 (RFC 8259 §7 allows this).
     internal void PutQuoted(string s) {
         // Object serialization finishes reflection before reporting a formatting error.
         if (s == null && this._deferNullQuoted) {
             this._sawNullQuoted = true;
             return;
         }
-        this.Put("\"");
         int firstEscape = s.IndexOfAnyAscii(JsonWriteBuffer._escapeChars);
         if (firstEscape < 0) {
-            this.Put(s);
-            this.Put("\"");
+            int blen = s.ByteLength;
+            int pos = this._pos;
+            if (pos + blen + 2 > this._buf.Length) { this.GrowFor(blen + 2); }
+            byte[] buf = this._buf;
+            buf[pos] = (byte)34;
+            if (blen > 0) { s.CopyUtf8To(0, buf, pos + 1, blen); }
+            buf[pos + 1 + blen] = (byte)34;
+            this._pos = pos + blen + 2;
             return;
         }
-        int n = s.Length;
-        int start = 0;
-        int escape = firstEscape;
-        string[] parts = this._parts;
-        int used = this._n;
-        string[] escapes = JsonWriteBuffer._escapes;
-        // 每轮最多追加一段普通文本和一个转义。循环内只更新局部游标，结束后再写回。
-        while (escape >= 0) {
-            if (used + 2 > parts.Length) { parts = JsonWriteBuffer.Grow(parts, used); }
-            if (escape > start) {
-                parts[used] = s.Substring(start, escape - start);
-                used++;
-            }
-            parts[used] = escapes[(int)s[escape]];
-            used++;
-            start = escape + 1;
-            if (start == n) { break; }
-            escape = s.IndexOfAnyAscii(JsonWriteBuffer._escapeChars, start);
-        }
-        this._parts = parts;
-        this._n = used;
-        if (start < n) { this.Put(s.Substring(start, n - start)); }
-        this.Put("\"");
+        this.PutQuotedEscaped(s);
     }
 
-    // C0 控制字符按码点查表。整文档与流式写出共用相同的短转义和大写十六进制。
-    internal static readonly string[] _escapes = JsonWriteBuffer.MakeEscapes();
+    private void PutQuotedEscaped(string s) {
+        int blen = s.ByteLength;
+        byte[] tmp = this._tmp;
+        if (tmp == null || tmp.Length < blen) {
+            int cap = 128;
+            while (cap < blen) { cap = cap * 2; }
+            tmp = new byte[cap];
+            this._tmp = tmp;
+        }
+        s.CopyUtf8To(0, tmp, 0, blen);
+        // 含转义的最坏膨胀为每字节 6 字节（\u00XX），一次性预留免循环内扩容检查。
+        int worst = blen * 6 + 2;
+        if (this._pos + worst > this._buf.Length) { this.GrowFor(worst); }
+        byte[] buf = this._buf;
+        byte[] hex = JsonWriteBuffer._hexDigits;
+        int pos = this._pos;
+        buf[pos] = 34;
+        pos++;
+        for (int i = 0; i < blen; i++) {
+            byte b = tmp[i];
+            if (b >= 32 && b != 34 && b != 92) {
+                buf[pos] = b;
+                pos++;
+            } else if (b == 34) {
+                buf[pos] = 92; buf[pos + 1] = 34; pos = pos + 2;
+            } else if (b == 92) {
+                buf[pos] = 92; buf[pos + 1] = 92; pos = pos + 2;
+            } else if (b == 10) {
+                buf[pos] = 92; buf[pos + 1] = 110; pos = pos + 2;
+            } else if (b == 13) {
+                buf[pos] = 92; buf[pos + 1] = 114; pos = pos + 2;
+            } else if (b == 9) {
+                buf[pos] = 92; buf[pos + 1] = 116; pos = pos + 2;
+            } else if (b == 8) {
+                buf[pos] = 92; buf[pos + 1] = 98; pos = pos + 2;
+            } else if (b == 12) {
+                buf[pos] = 92; buf[pos + 1] = 102; pos = pos + 2;
+            } else {
+                buf[pos] = 92; buf[pos + 1] = 117; buf[pos + 2] = 48; buf[pos + 3] = 48;
+                buf[pos + 4] = hex[b >> 4];
+                buf[pos + 5] = hex[b & 15];
+                pos = pos + 6;
+            }
+        }
+        buf[pos] = 34;
+        this._pos = pos + 1;
+    }
 
     private static string[] MakeEscapes() {
         string[] controls = new string[] {

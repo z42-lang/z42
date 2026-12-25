@@ -182,6 +182,16 @@ pub fn prepare_ctor<'a>(
             .and_then(|()| ctx.initialization().ensure_type_init(type_desc))
             .map_err(|message| crate::exec::make_type_init_exception(ctx, module, &message))?;
         if let Some(s) = site {
+            if s.plain_alloc_meta.load(Ordering::Relaxed) == 0 {
+                if let Some((payload, footprint, size_class)) =
+                    ctx.heap().plain_object_alloc_meta(type_desc)
+                {
+                    let packed = ObjNewSite::pack_plain_alloc_meta(payload, footprint, size_class);
+                    if packed != 0 {
+                        s.plain_alloc_meta.store(packed, Ordering::Release);
+                    }
+                }
+            }
             if epoch != 0 && ctx.initialization().type_barrier_settled(type_desc) {
                 s.init_ready.store(epoch, Ordering::Release);
             }

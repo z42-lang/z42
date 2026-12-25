@@ -88,6 +88,25 @@ pub struct ObjectService {
         site_ptr: *const c_void,
         out_val: *mut AbiValue,
     ) -> u8,
+    /// Compact 3-argument fast path for warmed non-generic heap `ObjNew` with an inline
+    /// JIT-to-JIT constructor IC: caller already validated `site.init_ready == barrier_epoch`,
+    /// so this only checks symbol ambiguity + `plain_alloc_meta` and performs single-TLS TLAB
+    /// allocation, writing `AbiValue::Object` into `*out_val` (`0` = hit, `1` = fallback).
+    pub obj_new_plain_alloc_fast: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        site_ptr: *const c_void,
+        out_val: *mut AbiValue,
+    ) -> u8,
+    /// Cold probe invoked after `obj_new_frame` succeeds on a direct-ctor `ObjNew` site:
+    /// returns `0` and writes `(ctor_fn_id, &site.init_ready, barrier_epoch_ptr)` when the
+    /// site is settled, unambiguous, plain-allocatable, and has a cached constructor `FnId`.
+    pub obj_new_direct_probe: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        site_ptr: *const c_void,
+        out_ctor_id: *mut u32,
+        out_ready_ptr: *mut *const c_void,
+        out_epoch_ptr: *mut *const c_void,
+    ) -> u8,
     /// Baseline-interpreter `ObjNew`: the caller module selects the private bindings.
     /// Only a local constructor can be handed back to the caller's interpreter.
     /// `0` = done (`frame.regs[dst]` written, including after a shared constructor);
@@ -192,6 +211,6 @@ pub struct ObjectService {
 }
 unsafe impl ComponentInterface for ObjectService {
     const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.obj.v1");
-    const VERSION: u32 = 5;
+    const VERSION: u32 = 6;
 }
 

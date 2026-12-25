@@ -84,6 +84,14 @@ public class Task {
         Task.AwaitTask(this);
     }
 
+    /// 限时等待当前任务进入终态；超时仅抛 `TimeoutException` 且不取消原任务。
+    ///
+    /// 直接挂接当前任务等待槽与定时器，不派生包装任务；`timeoutMs == -1` 等价于无超时等待。
+    /// @throws ArgumentOutOfRangeException `timeoutMs < -1` 时。
+    public void Wait(long timeoutMs) {
+        Task.WaitTimeout(this, timeoutMs);
+    }
+
     /// 返回带限时等待的包装任务；超时仅令等待方以 `TimeoutException` 失败，不取消原任务。
     /// @throws ArgumentOutOfRangeException `timeoutMs < -1` 时。
     public Task WaitAsync(long timeoutMs) {
@@ -425,6 +433,14 @@ public sealed class Task<T> : Task {
     /// 等待本任务完成并返回其结果值；若任务失败或被取消则重抛原始异常。
     public T Result() {
         return (T)Task.AwaitTask(this);
+    }
+
+    /// 限时等待本任务完成并返回结果；超时仅抛 `TimeoutException` 且不取消原任务。
+    ///
+    /// 直接挂接当前任务等待槽与定时器，不派生包装任务；`timeoutMs == -1` 等价于无超时等待。
+    /// @throws ArgumentOutOfRangeException `timeoutMs < -1` 时。
+    public T Result(long timeoutMs) {
+        return (T)Task.WaitTimeout(this, timeoutMs);
     }
 
     /// 等待本任务完成，成功时返回结果，失败或被单独取消时返回 `fallback`。

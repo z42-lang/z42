@@ -714,9 +714,20 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             return;
         };
 
-        let ic_box = Box::new(crate::compiler::JitDirectCallIc::new());
-        let ic_ptr: *const crate::compiler::JitDirectCallIc = &*ic_box;
-        self.direct_call_ics.push(ic_box);
+        let (ic_ptr_addr, check_slot1) = match &slow_kind {
+            DirectIcSlow::DirectCall { .. } => {
+                let ic_box = Box::new(crate::compiler::JitDirectCallIc::new());
+                let ic_ptr: *const crate::compiler::JitDirectCallIc = &*ic_box;
+                self.direct_call_ics.push(ic_box);
+                (ic_ptr as usize, false)
+            }
+            DirectIcSlow::VCallDirect { .. } => {
+                let ic_box = Box::new(crate::compiler::JitVCallDirectIc::new());
+                let ic_ptr: *const crate::compiler::JitVCallDirectIc = &*ic_box;
+                self.vcall_direct_ics.push(ic_box);
+                (ic_ptr as usize, !self.in_cold_path)
+            }
+        };
 
         let flags = MemFlagsData::trusted();
         let slow = self.builder.create_block();
@@ -728,22 +739,72 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.append_block_param(err_merge, types::I8);
 
         // 1. Acquire load of compiled callee entry pointer (`code_ptr != null`).
-        let ic_addr = self.builder.ins().iconst(self.ptr, ic_ptr as i64);
-        let code_ptr = self.builder.ins().atomic_load(self.ptr, flags, ic_addr);
-        let is_cold = self.builder.ins().icmp_imm_u(IntCC::Equal, code_ptr, 0);
-        self.continue_unless(is_cold, slow);
+        let ic_addr = self.builder.ins().iconst(self.ptr, ic_ptr_addr as i64);
+        let code0 = self.builder.ins().atomic_load(self.ptr, flags, ic_addr);
+        let is_cold0 = self.builder.ins().icmp_imm_u(IntCC::Equal, code0, 0);
+        self.continue_unless(is_cold0, slow);
 
-        // Optional monomorphic receiver `TypeId` check for `VCall` sites.
-        if let Some(tid32) = expected_tid {
-            let cached_tid = self.builder.ins().load(
+        // Optional monomorphic / bimorphic receiver `TypeId` check for `VCall` sites.
+        let (sel_ic, sel_code) = if let Some(tid32) = expected_tid {
+            let cached_tid0 = self.builder.ins().load(
                 types::I32,
                 flags,
                 ic_addr,
                 crate::compiler::JitDirectCallIc::EXPECTED_TID_OFFSET,
             );
-            let tid_match = self.builder.ins().icmp(IntCC::Equal, tid32, cached_tid);
-            self.continue_if(tid_match, slow);
-        }
+            let tid_match0 = self.builder.ins().icmp(IntCC::Equal, tid32, cached_tid0);
+            if check_slot1 {
+                let check_s1 = self.builder.create_block();
+                let dispatch = self.builder.create_block();
+                self.builder.append_block_param(dispatch, self.ptr);
+                self.builder.append_block_param(dispatch, self.ptr);
+                self.builder.ins().brif(
+                    tid_match0,
+                    dispatch,
+                    &[
+                        cranelift_codegen::ir::BlockArg::Value(ic_addr),
+                        cranelift_codegen::ir::BlockArg::Value(code0),
+                    ],
+                    check_s1,
+                    &[],
+                );
+
+                self.builder.switch_to_block(check_s1);
+                let ic1_addr = self.builder.ins().iadd_imm_s(
+                    ic_addr,
+                    crate::compiler::JitVCallDirectIc::SLOT1_OFFSET as i64,
+                );
+                let code1 = self.builder.ins().atomic_load(self.ptr, flags, ic1_addr);
+                let is_cold1 = self.builder.ins().icmp_imm_u(IntCC::Equal, code1, 0);
+                self.continue_unless(is_cold1, slow);
+                let cached_tid1 = self.builder.ins().load(
+                    types::I32,
+                    flags,
+                    ic1_addr,
+                    crate::compiler::JitDirectCallIc::EXPECTED_TID_OFFSET,
+                );
+                let tid_match1 = self.builder.ins().icmp(IntCC::Equal, tid32, cached_tid1);
+                self.builder.ins().brif(
+                    tid_match1,
+                    dispatch,
+                    &[
+                        cranelift_codegen::ir::BlockArg::Value(ic1_addr),
+                        cranelift_codegen::ir::BlockArg::Value(code1),
+                    ],
+                    slow,
+                    &[],
+                );
+
+                self.builder.switch_to_block(dispatch);
+                let params = self.builder.block_params(dispatch);
+                (params[0], params[1])
+            } else {
+                self.continue_if(tid_match0, slow);
+                (ic_addr, code0)
+            }
+        } else {
+            (ic_addr, code0)
+        };
 
         let fs_addr = self
             .builder
@@ -761,13 +822,13 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let ready_ptr = self.builder.ins().load(
             self.ptr,
             flags,
-            ic_addr,
+            sel_ic,
             crate::compiler::JitDirectCallIc::READY_PTR_OFFSET,
         );
         let epoch_ptr = self.builder.ins().load(
             self.ptr,
             flags,
-            ic_addr,
+            sel_ic,
             crate::compiler::JitDirectCallIc::EPOCH_PTR_OFFSET,
         );
         let ready = self.builder.ins().atomic_load(types::I32, flags, ready_ptr);
@@ -788,7 +849,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let slab_cap = self.builder.ins().load(types::I64, flags, slab_addr, 16);
         let frame_len = self.builder.ins().uload32(
             flags,
-            ic_addr,
+            sel_ic,
             crate::compiler::JitDirectCallIc::FRAME_LEN_OFFSET,
         );
         let slab_new = self.builder.ins().iadd(slab_len, frame_len);
@@ -881,7 +942,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let callee_func = self.builder.ins().load(
             self.ptr,
             flags,
-            ic_addr,
+            sel_ic,
             crate::compiler::JitDirectCallIc::FUNC_OFFSET,
         );
         let tagged_regs = self
@@ -933,7 +994,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let call_inst = self
             .builder
             .ins()
-            .call_indirect(sig_jit_fn, code_ptr, &[nf_addr, self.ctx_val]);
+            .call_indirect(sig_jit_fn, sel_code, &[nf_addr, self.ctx_val]);
         let rc = self.builder.inst_results(call_inst)[0];
         self.builder.ins().store(flags, slab_len, slab_addr, 8);
 
@@ -1044,7 +1105,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         token_ptr,
                         linear_offset,
                         append_ic_ptr,
-                        ic_ptr,
+                        ic_ptr_addr as *const crate::compiler::JitDirectCallIc,
                     )
                 } else {
                     self.emit_call_direct_helper_raw(
@@ -1054,7 +1115,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         method_id,
                         token_ptr,
                         linear_offset,
-                        ic_ptr,
+                        ic_ptr_addr as *const crate::compiler::JitDirectCallIc,
                     )
                 }
             }
@@ -1071,7 +1132,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 vcall_ic_ptr,
                 linear_offset,
                 leaf_pic_ptr,
-                ic_ptr,
+                ic_ptr_addr as *const crate::compiler::JitVCallDirectIc,
             ),
         };
         if inline_prom_write {
@@ -1113,7 +1174,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         ic_ptr: *const c_void,
         linear_offset: u32,
         leaf_pic_ptr: *const core::sync::atomic::AtomicU64,
-        direct_ic_ptr: *const crate::compiler::JitDirectCallIc,
+        direct_ic_ptr: *const crate::compiler::JitVCallDirectIc,
     ) -> cranelift_codegen::ir::Value {
         self.spill_promoted_reg(obj);
         self.spill_promoted_regs_slice(unsafe { args.as_slice() });

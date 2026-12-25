@@ -77,3 +77,29 @@ void test_adjacent_escapes_in_keys_and_values() {
     Assert.Equal("汉\n\0😀\\\"尾", values.At(0).AsString());
     Assert.Equal("后续", values.At(1).AsString());
 }
+
+[Test]
+void test_object_key_cache_repeated_and_colliding_keys() {
+    string src = "[";
+    for (int r = 0; r < 3; r++) {
+        if (r > 0) { src = src + ","; }
+        src = src + "{";
+        for (int k = 0; k < 80; k++) {
+            if (k > 0) { src = src + ","; }
+            src = src + "\"k" + k.ToString() + "_键\":" + (r * 100 + k).ToString();
+        }
+        src = src + "}";
+    }
+    src = src + "]";
+    var arr = JsonValue.Parse(src);
+    Assert.Equal(3, arr.Length());
+    for (int r = 0; r < 3; r++) {
+        var obj = arr.At(r);
+        Assert.Equal(80, obj.Keys().Length);
+        for (int k = 0; k < 80; k++) {
+            string key = "k" + k.ToString() + "_键";
+            Assert.Equal((long)(r * 100 + k), obj.Get(key).AsLong());
+        }
+    }
+}
+

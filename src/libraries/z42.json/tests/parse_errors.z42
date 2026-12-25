@@ -148,3 +148,17 @@ void test_error_position_uses_source_after_decoding_newlines() {
     }
     Assert.True(caught);
 }
+
+[Test]
+void test_error_column_counts_unicode_scalars_not_utf8_bytes() {
+    // Line 2 is `"汉":!}`: 1-based Unicode scalar column of `!` is 5 (not byte offset 7).
+    try {
+        JsonValue.Parse("{\"键\":\"é\",\n\"汉\":!}");
+    } catch (JsonException e) {
+        Assert.Equal(2, e.Line);
+        Assert.Equal(5, e.Column);
+        return;
+    }
+    Assert.True(false);
+}
+

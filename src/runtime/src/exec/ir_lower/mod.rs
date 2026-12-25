@@ -57,6 +57,7 @@ fn to_jit_str_intrinsic(k: StrIntrinsic) -> IrStrIntrinsic {
     match k {
         StrIntrinsic::Length => IrStrIntrinsic::Length,
         StrIntrinsic::CharAt => IrStrIntrinsic::CharAt,
+        StrIntrinsic::ByteLength => IrStrIntrinsic::ByteLength,
     }
 }
 
@@ -147,20 +148,23 @@ fn str_intrinsic_of_call(
     mid: u32,
     insn: &crate::zpkg::CallInsn,
 ) -> IrStrIntrinsic {
-    if !cfg!(target_pointer_width = "64")
-        || !insn.method_type_args.is_empty()
-        || mid == UNRESOLVED
-    {
+    if !cfg!(target_pointer_width = "64") || !insn.method_type_args.is_empty() {
         return IrStrIntrinsic::None;
     }
-    let Some(fwd) = callees.forward_of_id(mid) else {
+    let fwd = if mid != UNRESOLVED {
+        callees.forward_of_id(mid)
+    } else {
+        callees.forward_of_name(&insn.func)
+    };
+    let Some(fwd) = fwd else {
         return IrStrIntrinsic::None;
     };
     let Some(k) = StrIntrinsic::of_builtin(fwd, callees.builtins()) else {
         return IrStrIntrinsic::None;
     };
     let operands_ok = insn.args.len() == k.argc()
-        && (k == StrIntrinsic::Length || idx_int_ok(func, insn.args[1]));
+        && (matches!(k, StrIntrinsic::Length | StrIntrinsic::ByteLength)
+            || idx_int_ok(func, insn.args[1]));
     if operands_ok {
         to_jit_str_intrinsic(k)
     } else {
@@ -729,11 +733,17 @@ fn lower_insn(
 
         Instruction::ObjNew(insn) => {
             let args = srcs!(&insn.args);
+            let obj_args = func.object_args(bi, ii);
+            let object_args_raw = if obj_args.as_slice().is_empty() {
+                core::ptr::null()
+            } else {
+                obj_args.as_raw().cast::<c_void>()
+            };
             let site = tables.push_aux(IrAuxSite::ObjNew {
                 class_name: AbiStr::from_str(&insn.class_name),
                 ctor_name: AbiStr::from_str(&insn.ctor_name),
                 args,
-                object_args_raw: func.object_args(bi, ii).as_raw().cast::<c_void>(),
+                object_args_raw,
                 site_ptr: obj_new_site_ptr_at(func, bi, ii),
                 ctor_known: u8::from(insn.ctor_known),
                 stack_alloc: u8::from(insn.stack_alloc),

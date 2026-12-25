@@ -2780,5 +2780,164 @@ fn null_and_string_eq_ne_use_inline_fast_paths() {
     assert_eq!(EQ_STR_CALLS.load(Ordering::Relaxed), 2);
 }
 
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn non_loop_direct_call_ic_cap_enables_medium_dispatchers() {
+    use core::ffi::c_void;
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    use z42_rs::engine::ir::{
+        AbiOpaqueSpan, AbiU32Span, IrCallSite, IrDirectFieldReader, IrStrIntrinsic,
+    };
 
+    static DIRECT_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static GENERIC_CALLS: AtomicUsize = AtomicUsize::new(0);
 
+    unsafe extern "C" fn stub_void() {}
+    #[allow(clippy::too_many_arguments)]
+    unsafe extern "C" fn stub_call_direct(
+        _: *mut u8,
+        _: *mut u8,
+        _: u32,
+        _: u32,
+        _: *const u8,
+        _: usize,
+        _: *const u32,
+        _: usize,
+        _: *const u8,
+        _: u32,
+        _: *const u8,
+    ) -> u8 {
+        DIRECT_CALLS.fetch_add(1, Ordering::Relaxed);
+        0
+    }
+    #[allow(clippy::too_many_arguments)]
+    unsafe extern "C" fn stub_call_generic(
+        _: *mut u8,
+        _: *mut u8,
+        _: u32,
+        _: u32,
+        _: *const u8,
+        _: usize,
+        _: *const u32,
+        _: usize,
+        _: *const u8,
+        _: u32,
+    ) -> u8 {
+        GENERIC_CALLS.fetch_add(1, Ordering::Relaxed);
+        0
+    }
+
+    let mut layout: VmLayout = unsafe { core::mem::zeroed() };
+    layout.abi_version = VM_LAYOUT_VERSION;
+    layout.struct_size = core::mem::size_of::<VmLayout>() as u32;
+    layout.value_stride = core::mem::size_of::<AbiValue>() as i64;
+    layout.jit_frame_regs_ptr_offset = core::mem::offset_of!(TestFrame, regs_ptr) as i32;
+    layout.jit_frame_ret_offset = core::mem::offset_of!(TestFrame, ret) as i32;
+    layout.jit_frame_has_ret_offset = core::mem::offset_of!(TestFrame, has_ret) as i32;
+    layout.vm_stack_limit_offset = core::mem::offset_of!(TestCtx, stack_limit) as i32;
+    layout.vm_safepoint_skip_offset = core::mem::offset_of!(TestCtx, safepoint_skip) as i32;
+    let symbols = [
+        HelperSymbol::new("jit_stack_overflow", stub_void as *const c_void),
+        HelperSymbol::new("jit_check_safepoint_slow", stub_void as *const c_void),
+        HelperSymbol::new(
+            "jit_null_locals",
+            crate::helpers::call::jit_null_locals as *const c_void,
+        ),
+        HelperSymbol::new("jit_call", stub_call_generic as *const c_void),
+        HelperSymbol::new("jit_call_direct", stub_call_direct as *const c_void),
+        HelperSymbol::new(
+            "jit_direct_call_post_cold",
+            crate::helpers::call::jit_direct_call_post_cold as *const c_void,
+        ),
+        HelperSymbol::new("jit_capture_direct_suspend", stub_void as *const c_void),
+    ];
+    let mut compiler =
+        LazyCompiler::setup(layout, &symbols, IrCompilerConfig::default()).unwrap();
+
+    let build_and_run = |compiler: &mut LazyCompiler, count: usize, one_per_block: bool, name: &str| {
+        let mut sites = Vec::with_capacity(count);
+        let mut insns = Vec::with_capacity(count);
+        let mut blocks = Vec::new();
+        for i in 0..count {
+            sites.push(IrCallSite {
+                func: AbiStr::from_str("Target.Step"),
+                args: AbiU32Span::EMPTY,
+                mta: AbiOpaqueSpan::EMPTY,
+                token_ptr: core::ptr::null(),
+                direct_reader: IrDirectFieldReader::NONE,
+                method_id: 1,
+                linear_offset: i as u32,
+                has_forwarded_mta: 0,
+                str_intrinsic: IrStrIntrinsic::None,
+                _pad: [0; 6],
+            });
+            insns.push(IrInsn::Call {
+                dst: 0,
+                site: i as u32,
+            });
+        }
+        if one_per_block {
+            for i in 0..count {
+                blocks.push(IrBlock {
+                    insns_start: i as u32,
+                    insns_len: 1,
+                    terminator: if i + 1 < count {
+                        IrTerm::Br {
+                            target: (i + 1) as u32,
+                        }
+                    } else {
+                        IrTerm::RetVal { reg: 0 }
+                    },
+                });
+            }
+        } else {
+            blocks.push(IrBlock {
+                insns_start: 0,
+                insns_len: insns.len() as u32,
+                terminator: IrTerm::RetVal { reg: 0 },
+            });
+        }
+        let rt = [IrType::I64];
+        let func = IrFunction {
+            abi_version: IR_VERSION,
+            struct_size: core::mem::size_of::<IrFunction>() as u32,
+            name: AbiStr::from_str(name),
+            max_reg: 0,
+            param_count: 0,
+            reg_types_ptr: rt.as_ptr(),
+            reg_types_len: rt.len(),
+            blocks_ptr: blocks.as_ptr(),
+            blocks_len: blocks.len(),
+            insns_ptr: insns.as_ptr(),
+            insns_len: insns.len(),
+            call_sites_ptr: sites.as_ptr(),
+            call_sites_len: sites.len(),
+            ..IrFunction::EMPTY
+        };
+        let code = compiler.compile_fn(&func, None).unwrap();
+        let mut regs = [AbiValue::from_i64(0)];
+        let (rc, _) = unsafe { invoke(code, &mut regs) };
+        assert_eq!(rc, 0);
+    };
+
+    // Medium dispatcher (6 calls spread <= 2 per block) -> enables direct call ICs.
+    DIRECT_CALLS.store(0, Ordering::Relaxed);
+    GENERIC_CALLS.store(0, Ordering::Relaxed);
+    build_and_run(&mut compiler, 6, true, "non_loop_6_spread");
+    assert_eq!(DIRECT_CALLS.load(Ordering::Relaxed), 6);
+    assert_eq!(GENERIC_CALLS.load(Ordering::Relaxed), 0);
+
+    // Linear 6-call block (> 2 calls in one block) -> stays on jit_call to keep compile time lean.
+    DIRECT_CALLS.store(0, Ordering::Relaxed);
+    GENERIC_CALLS.store(0, Ordering::Relaxed);
+    build_and_run(&mut compiler, 6, false, "non_loop_6_linear");
+    assert_eq!(DIRECT_CALLS.load(Ordering::Relaxed), 0);
+    assert_eq!(GENERIC_CALLS.load(Ordering::Relaxed), 6);
+
+    // > 12 calls even spread across blocks -> stays on jit_call.
+    DIRECT_CALLS.store(0, Ordering::Relaxed);
+    GENERIC_CALLS.store(0, Ordering::Relaxed);
+    build_and_run(&mut compiler, 13, true, "non_loop_13_spread");
+    assert_eq!(DIRECT_CALLS.load(Ordering::Relaxed), 0);
+    assert_eq!(GENERIC_CALLS.load(Ordering::Relaxed), 13);
+}

@@ -59,6 +59,17 @@ ctor 挂起与 Core 路径一样按「构造器中不可挂起」报错。
 根栈只由本线程读写，GC 暂停时随异常交接一起扫描（`visit_exception_roots`），不经堆的分片持久根表，
 每次构造省去一次哈希插入与删除。守卫按 LIFO 嵌套，释放时截断到自身深度。
 
+**JIT 的内联直接 ctor 派发**：对于非泛型、非栈分配、显式实参不超过 7 个的热点 `ObjNew` 站点，
+JIT 生成代码复用 `JitDirectCallIc`（`translate/object.rs` `emit_obj_new_direct_ic`）。
+冷路径 `jit_obj_new_direct` 调完 `obj_new_frame` 后经 `ObjectService::obj_new_direct_probe`
+取出已缓存的 ctor `FnId` 与站点屏障指针（`&site.init_ready`、`barrier_epoch_ptr`），若 ctor
+已编译且实参数匹配，则把原生入口装入 IC，并把 `frame_len` 多留 1 个尾部槽。热路径在校验
+`init_ready == barrier_epoch`、栈帧与 `RegSlab` 余量后，调 3 参的 `ObjectService::obj_new_plain_alloc_fast`
+直接把新对象分配进 `callee_regs[0]`，同时复制到尾部槽 `callee_regs[frame_len - 1]` 保活，
+不经 `obj_new_frame` / `invoke_from_jit` / `try_invoke_tiered` 直接 `call_indirect` 调入已编译 ctor；
+正常返回且 arena 干净时直接弹出帧并把新对象写进 `dst`，否则进 `jit_direct_call_post_cold`。
+0 参站点在 IC 未装入 ctor 时仍先试 `obj_new_ctorless_fast`，无 ctor 类不受影响。
+
 **站点缓存**（`ResolvedTokens.obj_new[site]: ObjNewSite`，[resolver/ic.rs](https://github.com/z42-lang/z42/blob/main/src/runtime/src/metadata/dispatch/ic.rs)）：
 
 | 字段 | 内容 | 何时写 |

@@ -66,6 +66,34 @@ fn direct_call_ic_uses_max_sentinel_for_type_id_zero() {
 }
 
 #[test]
+fn vcall_direct_ic_claims_two_distinct_tids_and_pins_megamorphic() {
+    use core::sync::atomic::Ordering;
+
+    let ic = JitVCallDirectIc::new();
+    let s0_ptr = &ic.slots[0] as *const JitDirectCallIc;
+    let s1_ptr = &ic.slots[1] as *const JitDirectCallIc;
+
+    // First distinct TypeId (including 0) claims slot 0.
+    let claimed0 = unsafe { crate::helpers::call::claim_vcall_direct_ic_slot(&ic, 0) };
+    assert_eq!(claimed0.map(|s| s as *const _), Some(s0_ptr));
+    assert_eq!(ic.slots[0].expected_tid.load(Ordering::Relaxed), 0);
+    // Duplicate TypeId(0) does not consume slot 1.
+    assert!(unsafe { crate::helpers::call::claim_vcall_direct_ic_slot(&ic, 0) }.is_none());
+    assert_eq!(ic.slots[1].expected_tid.load(Ordering::Relaxed), u32::MAX);
+
+    // Second distinct TypeId claims slot 1.
+    let claimed1 = unsafe { crate::helpers::call::claim_vcall_direct_ic_slot(&ic, 1) };
+    assert_eq!(claimed1.map(|s| s as *const _), Some(s1_ptr));
+    assert_eq!(ic.slots[1].expected_tid.load(Ordering::Relaxed), 1);
+    assert!(unsafe { crate::helpers::call::claim_vcall_direct_ic_slot(&ic, 1) }.is_none());
+
+    // Third distinct TypeId leaves both slots pinned (megamorphic fallback).
+    assert!(unsafe { crate::helpers::call::claim_vcall_direct_ic_slot(&ic, 2) }.is_none());
+    assert_eq!(ic.slots[0].expected_tid.load(Ordering::Relaxed), 0);
+    assert_eq!(ic.slots[1].expected_tid.load(Ordering::Relaxed), 1);
+}
+
+#[test]
 fn generic_type_check_ic_linear_probes_across_64b_stride_and_collisions() {
     use core::sync::atomic::Ordering;
 

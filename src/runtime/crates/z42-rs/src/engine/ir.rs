@@ -12,7 +12,7 @@ use core::ffi::c_void;
 pub use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiU16Span, AbiU32Span};
 
 /// Current wire version of [`IrFunction`].
-pub const IR_VERSION: u32 = 4;
+pub const IR_VERSION: u32 = 5;
 
 /// Exact mirror of `z42_zpkg::ir::METHOD_FLAG_SRET`: function returns a value struct
 /// via hidden sret slot at register `param_count`.
@@ -70,6 +70,7 @@ pub enum IrStrIntrinsic {
     None = 0,
     Length = 1,
     CharAt = 2,
+    ByteLength = 3,
 }
 
 /// Pre-resolved direct scalar field getter metadata baked into a `Call` site.
