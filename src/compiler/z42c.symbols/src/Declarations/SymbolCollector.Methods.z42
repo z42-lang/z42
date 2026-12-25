@@ -11,12 +11,12 @@ public sealed partial class SymbolCollector {
     // 不含 op_*：操作符是静态方法，走既有静态 mangle 规则，不受此名单约束（见 D7  订正）。
     // public：TypeChecker._checkDuplicateStaticOverloads 泛化后同样需要跳过这批名字（单一豁免名单来源）。
     public static bool IsProtocolExempt(string name) {
-        return name == "ToString" || name == "Equals" || name == "GetHashCode" || name == "GetType"
-            || name == "get_Item" || name == "set_Item";
+        return SyntheticNames.IsProtocolExemptMethod(name);
     }
 
-    // add-user-conversions：转换运算符方法名（op_Implicit / op_Explicit）。
-    public static bool _isConvOp(string name) { return name == "op_Implicit" || name == "op_Explicit"; }
+    public static bool _isConvOp(string name) {
+        return OperatorNames.IsConversion(name);
+    }
 
     // ── 方法注册（唯一入口）─────────────────────────────────────────────────
     // unify-regkey-source-of-truth：**把「算键」与「写键」绑成一个不可分割的动作。**

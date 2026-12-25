@@ -9,7 +9,7 @@ string[] _refVocabulary(string root, bool keywords) {
     var names = new List<string>();
     string syntax = "src/compiler/z42c.syntax/src/";
     string[] files = keywords ? new string[]{ syntax + "Lexer.z42" }
-        : new string[]{ syntax + "Parser/MemberParser.z42", "src/compiler/z42c.core/src/ProtocolNames.z42" };
+        : new string[]{ "src/compiler/z42c.core/src/Names/OperatorNames.z42" };
     foreach (var rel in files) {
         var lex = new Lexer(File.ReadAllText(Path.Join(root, rel)), rel);
         lex.Tokenize();

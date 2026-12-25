@@ -1,0 +1,8 @@
+// 编译器与构建工具链共用的进程退出码契约。
+namespace Z42.Core;
+
+public static class ExitCode {
+    public static int Ok         = 0;  // 成功
+    public static int BuildError = 1;  // 编译或构建失败（诊断已输出）
+    public static int UsageError = 2;  // 命令行或工程清单用法错误
+}

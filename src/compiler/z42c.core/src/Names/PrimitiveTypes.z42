@@ -1,0 +1,175 @@
+// 14 个内建基元与引用类型（sbyte..ulong、float、double、bool、char、string、object）的唯一名称模型。
+// 零 IR / AST 依赖，按长度与首字符分桶，供语法、符号、语义、发射与文档工具共用。
+namespace Z42.Core;
+
+public static class PrimitiveTypes {
+    // 码序（0..13）：sbyte short int long byte ushort uint ulong float double bool char string object。
+    private static string[] _fq = new string[]{
+        "Std.SByte", "Std.Int16", "Std.Int32", "Std.Int64",
+        "Std.Byte", "Std.UInt16", "Std.UInt32", "Std.UInt64",
+        "Std.Single", "Std.Double", "Std.Boolean", "Std.Char",
+        "Std.String", "Std.Object"
+    };
+
+    private static string[] _wrap = new string[]{
+        "SByte", "Int16", "Int32", "Int64",
+        "Byte", "UInt16", "UInt32", "UInt64",
+        "Single", "Double", "Boolean", "Char",
+        "String", "Object"
+    };
+
+    private static string[] _kw = new string[]{
+        "sbyte", "short", "int", "long",
+        "byte", "ushort", "uint", "ulong",
+        "float", "double", "bool", "char",
+        "string", "object"
+    };
+
+    // 任意拼写（关键字 / BCL 包装名 / Std.* 全限定名，可带尾部 `?`）→ canonical 关键字名。
+    public static string Canon(string name) {
+        if (name == null) { return ""; }
+        string s = name;
+        int len = s.Length;
+        if (len > 0 && s.CharAt(len - 1) == '?') { s = s.Substring(0, len - 1); len = len - 1; }
+        if (len == 0) { return s; }
+        char c0 = s.CharAt(0);
+        if (len >= 4 && c0 == 'S' && s.CharAt(1) == 't' && s.CharAt(2) == 'd' && s.CharAt(3) == '.') {
+            s = s.Substring(4, len - 4);
+            len = len - 4;
+            if (len == 0) { return s; }
+            c0 = s.CharAt(0);
+        }
+        if (!(c0 < 'a')) { return s; }
+        return PrimitiveTypes._wrapperToKeyword(s, len, c0);
+    }
+
+    private static string _wrapperToKeyword(string s, int len, char c0) {
+        if (len == 4) {
+            if (c0 == 'B' && s == "Byte") { return "byte"; }
+            if (c0 == 'C' && s == "Char") { return "char"; }
+            return s;
+        }
+        if (len == 5) {
+            if (c0 == 'I') {
+                if (s == "Int32") { return "int"; }
+                if (s == "Int16") { return "short"; }
+                if (s == "Int64") { return "long"; }
+                return s;
+            }
+            if (c0 == 'S' && s == "SByte") { return "sbyte"; }
+            return s;
+        }
+        if (len == 6) {
+            if (c0 == 'U') {
+                if (s == "UInt32") { return "uint"; }
+                if (s == "UInt16") { return "ushort"; }
+                if (s == "UInt64") { return "ulong"; }
+                return s;
+            }
+            if (c0 == 'S') {
+                if (s == "String") { return "string"; }
+                if (s == "Single") { return "float"; }
+                return s;
+            }
+            if (c0 == 'D' && s == "Double") { return "double"; }
+            if (c0 == 'O' && s == "Object") { return "object"; }
+            return s;
+        }
+        if (len == 7 && c0 == 'B' && s == "Boolean") { return "bool"; }
+        return s;
+    }
+
+    // canonical 关键字名 → 内建码（0..13；非内建返回 -1）。
+    public static int Code(string canon) {
+        if (canon == null) { return -1; }
+        int len = canon.Length;
+        if (len == 3) {
+            return (canon.CharAt(0) == 'i' && canon == "int") ? 2 : -1;
+        }
+        if (len == 4) {
+            char c0 = canon.CharAt(0);
+            if (c0 == 'b') { if (canon == "byte") { return 4; } if (canon == "bool") { return 10; } return -1; }
+            if (c0 == 'l' && canon == "long") { return 3; }
+            if (c0 == 'u' && canon == "uint") { return 6; }
+            if (c0 == 'c' && canon == "char") { return 11; }
+            return -1;
+        }
+        if (len == 5) {
+            char c0 = canon.CharAt(0);
+            if (c0 == 's') { if (canon == "short") { return 1; } if (canon == "sbyte") { return 0; } return -1; }
+            if (c0 == 'u' && canon == "ulong") { return 7; }
+            if (c0 == 'f' && canon == "float") { return 8; }
+            return -1;
+        }
+        if (len == 6) {
+            char c0 = canon.CharAt(0);
+            if (c0 == 'u' && canon == "ushort") { return 5; }
+            if (c0 == 'd' && canon == "double") { return 9; }
+            if (c0 == 's' && canon == "string") { return 12; }
+            if (c0 == 'o' && canon == "object") { return 13; }
+            return -1;
+        }
+        return -1;
+    }
+
+    public static bool IsBuiltin(string name) {
+        return PrimitiveTypes.Code(PrimitiveTypes.Canon(name)) >= 0;
+    }
+
+    public static bool IsBuiltinKeyword(string name) {
+        return PrimitiveTypes.Code(name) >= 0;
+    }
+
+    // 除 object 以外的 13 个基元/string 关键字（严格匹配源码小写关键字）。
+    public static bool IsPrimitiveKeyword(string name) {
+        int c = PrimitiveTypes.Code(name);
+        return c >= 0 && c <= 12;
+    }
+
+    // 严格匹配数值或 char 关键字（sbyte..double + char）。
+    public static bool IsNumericKeyword(string name) {
+        int c = PrimitiveTypes.Code(name);
+        return (c >= 0 && c <= 9) || c == 11;
+    }
+
+    public static bool IsScalarValue(string name) {
+        int c = PrimitiveTypes.Code(PrimitiveTypes.Canon(name));
+        return c >= 0 && c <= 11;
+    }
+
+    public static bool IsInteger(string name) {
+        int c = PrimitiveTypes.Code(PrimitiveTypes.Canon(name));
+        return c >= 0 && c <= 7;
+    }
+
+    public static bool IsNumeric(string name) {
+        int c = PrimitiveTypes.Code(PrimitiveTypes.Canon(name));
+        return (c >= 0 && c <= 9) || c == 11;
+    }
+
+    public static string Fq(string name) {
+        int c = PrimitiveTypes.Code(PrimitiveTypes.Canon(name));
+        return c < 0 ? "" : PrimitiveTypes._fq[c];
+    }
+
+    public static string Wrapper(string name) {
+        int c = PrimitiveTypes.Code(PrimitiveTypes.Canon(name));
+        return c < 0 ? name : PrimitiveTypes._wrap[c];
+    }
+
+    public static string SurfaceName(string name) {
+        int c = PrimitiveTypes.Code(PrimitiveTypes.Canon(name));
+        return c < 0 ? name : PrimitiveTypes._kw[c];
+    }
+
+    public static bool CanWiden(string fromCanon, string toCanon) {
+        if (fromCanon == "int")   { return toCanon == "long" || toCanon == "float" || toCanon == "double"; }
+        if (fromCanon == "long")  { return toCanon == "float" || toCanon == "double"; }
+        if (fromCanon == "float") { return toCanon == "double"; }
+        return false;
+    }
+
+    public static string KeywordOfCode(int code) { return PrimitiveTypes._kw[code]; }
+    public static string WrapperOfCode(int code) { return PrimitiveTypes._wrap[code]; }
+    public static string FqOfCode(int code)      { return PrimitiveTypes._fq[code]; }
+}

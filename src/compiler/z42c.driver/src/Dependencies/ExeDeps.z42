@@ -7,6 +7,7 @@ namespace Z42.Driver;
 
 using Std.IO;
 using Std.Collections;
+using Z42.Core;
 using Z42.Build;
 using Z42.Package;
 using Z42.Project;

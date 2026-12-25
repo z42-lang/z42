@@ -1,0 +1,51 @@
+// 元组（ValueTuple2..ValueTuple8）元数边界、合成字段名与类型名判据的唯一定义。
+namespace Z42.Core;
+
+public static class TupleFacts {
+    public static int MinArity = 2;
+    public static int MaxArity = 8;
+
+    public static bool InRange(int arity) {
+        return arity >= 2 && arity <= 8;
+    }
+
+    public static string ArityErrorMessage(int arity) {
+        return "tuples support between 2 and 8 elements, got " + arity.ToString();
+    }
+
+    public static string TypeName(int arity) {
+        return "ValueTuple" + arity.ToString();
+    }
+
+    public static string ElementFieldName(int zeroBasedIndex) {
+        return "Item" + (zeroBasedIndex + 1).ToString();
+    }
+
+    public static bool IsReservedElementName(string name) {
+        if (name == null || name.Length != 5 || !name.StartsWith("Item")) { return false; }
+        char d = name.CharAt(4);
+        return d >= '1' && d <= '8';
+    }
+
+    // 精确识别 ValueTuple2..ValueTuple8（支持带命名空间前缀及泛型实参后缀，排除名称仅包含子串的用户类型）。
+    public static bool IsTupleTypeName(string name) {
+        return TupleFacts.ArityOfTypeName(name) > 0;
+    }
+
+    // 解析元组类型名对应的元数（2..8）；非标准元组类型返回 -1。
+    public static int ArityOfTypeName(string name) {
+        if (name == null || name.Length == 0) { return -1; }
+        string bare = name;
+        int lt = bare.IndexOf('<');
+        if (lt >= 0) { bare = bare.Substring(0, lt); }
+        int dot = -1;
+        for (int i = 0; i < bare.Length; i++) {
+            if (bare.CharAt(i) == '.') { dot = i; }
+        }
+        if (dot >= 0) { bare = bare.Substring(dot + 1, bare.Length - dot - 1); }
+        if (bare.Length != 11 || !bare.StartsWith("ValueTuple")) { return -1; }
+        char n = bare.CharAt(10);
+        if (n < '2' || n > '8') { return -1; }
+        return (int)n - 48;
+    }
+}

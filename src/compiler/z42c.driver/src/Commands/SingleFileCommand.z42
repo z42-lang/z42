@@ -5,6 +5,7 @@
 namespace Z42.Driver;
 
 using Std.IO;
+using Z42.Core;
 using Z42.Syntax;
 using Z42.Symbols;
 using Z42.IR;
@@ -37,16 +38,16 @@ int _emitOneFile(string file, string outPath, bool emit, int ezOpt, DepScanResul
     }
     CompiledModule ezCm = IrDump.BuildModuleCuOpt(ezCu, file, ezIndex, ezImported, ezOpt);
     if (ezCm.ErrorCount > 0) {
-        ConsoleError.WriteLine("z42c: " + ezCm.ErrorCount.ToString() + " error(s) in " + file);
+        ConsoleError.WriteLine(DiagnosticRenderer.FormatGroupHeader("z42c", ezCm.ErrorCount, true, file));
         string[] ezMsgs = ezCm.DiagMsgs();
         int ezDi = 0;
-        while (ezDi < ezCm.DiagCount) { ConsoleError.WriteLine("  " + ezMsgs[ezDi]); ezDi = ezDi + 1; }
+        while (ezDi < ezCm.DiagCount) { ConsoleError.WriteLine(DiagnosticRenderer.FormatIndented(ezMsgs[ezDi])); ezDi = ezDi + 1; }
         return ExitCode.BuildError;
     }
     // 同上：无错但有 warning 时也要说话（此前同样被 ErrorCount 罩住）。
     string[] ezWarns = ezCm.DiagMsgs();
     int ezWi = 0;
-    while (ezWi < ezCm.DiagCount) { ConsoleError.WriteLine("  " + ezWarns[ezWi]); ezWi = ezWi + 1; }
+    while (ezWi < ezCm.DiagCount) { ConsoleError.WriteLine(DiagnosticRenderer.FormatIndented(ezWarns[ezWi])); ezWi = ezWi + 1; }
     if (emit) {
         File.WriteAllBytes(outPath, IrDump.ZbcBytesOf(ezCm));
     }

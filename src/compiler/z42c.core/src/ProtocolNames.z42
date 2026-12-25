@@ -58,12 +58,10 @@ public static class ProtocolNames {
     public static string IDisposable = "IDisposable";
 
     public static string CompoundAssign(string op) {
-        if (op == "+=") { return "op_AddAssign"; }
-        if (op == "-=") { return "op_SubtractAssign"; }
-        return "";
+        return OperatorNames.CompoundAssignMethod(op);
     }
 
     public static bool IsCompoundAssignName(string name) {
-        return name == "op_AddAssign" || name == "op_SubtractAssign";
+        return OperatorNames.IsCompoundAssign(name);
     }
 }

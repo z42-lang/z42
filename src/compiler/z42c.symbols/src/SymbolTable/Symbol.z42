@@ -3,6 +3,7 @@
 // 存入 StrMap（object 值），调用方 `as` 下行到 MethodSymbol / FieldSymbol。
 namespace Z42.Symbols;
 
+using Z42.Core;
 using Z42.Syntax;
 
 public sealed class MethodSymbol {
@@ -139,7 +140,7 @@ public sealed class FieldSymbol {
     // 混合自动和自定义访问器的声明已由解析器拒绝。
     public static string BackingNameFor(PropertyDecl property) {
         if (Mod.Has(property.ModFlags, Mod.Extern) || property.HasGetBody || property.HasSetBody) { return ""; }
-        return "__prop_" + property.Name;
+        return SyntheticNames.BackingField(property.Name);
     }
 
     public string  Name;

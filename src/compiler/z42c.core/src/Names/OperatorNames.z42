@@ -1,0 +1,102 @@
+// 运算符重载与用户定义转换的方法名唯一表（语法解析声明侧与语义派发侧共用）。
+namespace Z42.Core;
+
+public static class OperatorNames {
+    public static string ImplicitConversion = "op_Implicit";
+    public static string ExplicitConversion = "op_Explicit";
+
+    public static string ConversionMethod(bool isExplicit) {
+        return isExplicit ? "op_Explicit" : "op_Implicit";
+    }
+
+    public static bool IsConversion(string methodName) {
+        return methodName == "op_Implicit" || methodName == "op_Explicit";
+    }
+
+    // 二元可重载运算符 → op_* 方法名；不可重载返回 ""。
+    public static string BinaryMethod(string op) {
+        if (op == "+")   { return "op_Add"; }
+        if (op == "-")   { return "op_Subtract"; }
+        if (op == "*")   { return "op_Multiply"; }
+        if (op == "/")   { return "op_Divide"; }
+        if (op == "%")   { return "op_Modulo"; }
+        if (op == "==")  { return "op_Equality"; }
+        if (op == "!=")  { return "op_Inequality"; }
+        if (op == "<")   { return "op_LessThan"; }
+        if (op == ">")   { return "op_GreaterThan"; }
+        if (op == "<=")  { return "op_LessThanOrEqual"; }
+        if (op == ">=")  { return "op_GreaterThanOrEqual"; }
+        if (op == "&")   { return "op_BitwiseAnd"; }
+        if (op == "|")   { return "op_BitwiseOr"; }
+        if (op == "^")   { return "op_ExclusiveOr"; }
+        if (op == "<<")  { return "op_LeftShift"; }
+        if (op == ">>")  { return "op_RightShift"; }
+        if (op == ">>>") { return "op_UnsignedRightShift"; }
+        return "";
+    }
+
+    // 一元可重载运算符 → op_* 方法名；不可重载返回 ""。
+    public static string UnaryMethod(string op) {
+        if (op == "-") { return "op_UnaryNegation"; }
+        if (op == "+") { return "op_UnaryPlus"; }
+        if (op == "!") { return "op_LogicalNot"; }
+        if (op == "~") { return "op_OnesComplement"; }
+        return "";
+    }
+
+    // 复合赋值运算符 → op_* 方法名；不支持返回 ""。
+    public static string CompoundAssignMethod(string op) {
+        if (op == "+=") { return "op_AddAssign"; }
+        if (op == "-=") { return "op_SubtractAssign"; }
+        return "";
+    }
+
+    public static bool IsCompoundAssign(string methodName) {
+        return methodName == "op_AddAssign" || methodName == "op_SubtractAssign";
+    }
+
+    public static bool IsOperatorMethod(string methodName) {
+        return OperatorNames.SymbolOf(methodName).Length > 0;
+    }
+
+    // op_* 方法名 → 源码运算符符号（转换返回 "implicit"/"explicit"，未知返回 ""）。
+    public static string SymbolOf(string methodName) {
+        if (methodName == null || !methodName.StartsWith("op_")) { return ""; }
+        string arith = OperatorNames._arithOrBitSymbol(methodName);
+        if (arith.Length > 0) { return arith; }
+        return OperatorNames._cmpOrSpecialSymbol(methodName);
+    }
+
+    private static string _arithOrBitSymbol(string m) {
+        if (m == "op_Add")                { return "+"; }
+        if (m == "op_Subtract")           { return "-"; }
+        if (m == "op_Multiply")           { return "*"; }
+        if (m == "op_Divide")             { return "/"; }
+        if (m == "op_Modulo")             { return "%"; }
+        if (m == "op_BitwiseAnd")         { return "&"; }
+        if (m == "op_BitwiseOr")          { return "|"; }
+        if (m == "op_ExclusiveOr")        { return "^"; }
+        if (m == "op_LeftShift")          { return "<<"; }
+        if (m == "op_RightShift")         { return ">>"; }
+        if (m == "op_UnsignedRightShift") { return ">>>"; }
+        return "";
+    }
+
+    private static string _cmpOrSpecialSymbol(string m) {
+        if (m == "op_Equality")           { return "=="; }
+        if (m == "op_Inequality")         { return "!="; }
+        if (m == "op_LessThan")           { return "<"; }
+        if (m == "op_GreaterThan")        { return ">"; }
+        if (m == "op_LessThanOrEqual")    { return "<="; }
+        if (m == "op_GreaterThanOrEqual") { return ">="; }
+        if (m == "op_UnaryNegation")      { return "-"; }
+        if (m == "op_UnaryPlus")          { return "+"; }
+        if (m == "op_LogicalNot")         { return "!"; }
+        if (m == "op_OnesComplement")     { return "~"; }
+        if (m == "op_AddAssign")          { return "+="; }
+        if (m == "op_SubtractAssign")     { return "-="; }
+        if (m == "op_Implicit")           { return "implicit"; }
+        if (m == "op_Explicit")           { return "explicit"; }
+        return "";
+    }
+}

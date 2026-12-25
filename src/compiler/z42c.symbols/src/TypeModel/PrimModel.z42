@@ -17,167 +17,53 @@
 // bool、char 为 **Scalar 值类型**（裸 Value 承载、算术热路径）；string/object 为**有专属 IR 标签的内建
 // 引用类型**（非 Scalar，但 IrTag 保留 Str/Ref）。
 namespace Z42.Symbols;
+using Z42.Core;
 using Z42.IR;   // IrType
 
 public static class PrimModel {
-    // 任意拼写（关键字 / 包装名 / FQ）→ canonical 关键字名。非内建 → 原样返回（剥尾部 `?`、剥 `Std.` 前缀）。
-    //
-    // perf：关键字拼写**自身就是 canonical**，故只有 BCL 包装名（PascalCase）需要翻译 —— 小写开头的名字
-    // （关键字、以及绝大多数非内建的泛型形参名）一次字符串比较都不做。`EndsWith("?")`/`StartsWith("Std.")`
-    // 各是一次 z42 方法调用 + 4 次 builtin 分发，而这里只需看首尾各一个字符 —— 直接 CharAt 判。
-    public static string Canon(string n) {
-        string s = n;
-        int L = s.Length;
-        if (L > 0 && s.CharAt(L - 1) == '?') { s = s.Substring(0, L - 1); L = L - 1; }
-        if (L == 0) { return s; }
-        char c0 = s.CharAt(0);
-        if (L >= 4 && c0 == 'S' && s.CharAt(1) == 't' && s.CharAt(2) == 'd' && s.CharAt(3) == '.') {
-            s = s.Substring(4); L = L - 4;                       // FQ → 包装名
-            if (L == 0) { return s; }
-            c0 = s.CharAt(0);
-        }
-        // 小写开头 → 已是关键字（canonical）或非内建，直接原样。（`<= 'a'` 写法见 Char.IsDigit：
-        // z42 char 只支持 `<` / `>`，故用 `!(c0 < 'a')` 表达 `c0 >= 'a'`。）
-        if (!(c0 < 'a')) { return s; }
-        if (L == 4) {
-            if (c0 == 'B' && s == "Byte") { return "byte"; }
-            if (c0 == 'C' && s == "Char") { return "char"; }
-            return s;
-        }
-        if (L == 5) {
-            if (c0 == 'I') { if (s == "Int32") { return "int"; } if (s == "Int16") { return "short"; } if (s == "Int64") { return "long"; } return s; }
-            if (c0 == 'S' && s == "SByte") { return "sbyte"; }
-            return s;
-        }
-        if (L == 6) {
-            if (c0 == 'U') { if (s == "UInt32") { return "uint"; } if (s == "UInt16") { return "ushort"; } if (s == "UInt64") { return "ulong"; } return s; }
-            if (c0 == 'S') { if (s == "String") { return "string"; } if (s == "Single") { return "float"; } return s; }
-            if (c0 == 'D' && s == "Double") { return "double"; }
-            if (c0 == 'O' && s == "Object") { return "object"; }
-            return s;
-        }
-        if (L == 7 && c0 == 'B' && s == "Boolean") { return "bool"; }
-        return s;
-    }
+    // 任意拼写（关键字 / 包装名 / FQ）→ canonical 关键字名。名称模型唯一真相住 `Z42.Core.PrimitiveTypes`。
+    public static string Canon(string n) { return PrimitiveTypes.Canon(n); }
 
-    // canonical 关键字名 → **内建码**（0..13；-1 = 非内建）。入参须是 `Canon` 的结果。
-    // 码序 = sbyte short int long byte ushort uint ulong float double bool char string object；
-    // 下面各投影表按此序对齐（**码值本身不变**，仍是历史的 i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 … 次序）。
-    //
-    // perf：历史上每个投影（IsBuiltin/IsScalarValue/Fq/Wrapper/IrTag…）都在 Canon 之后再跑一条**最多 14 次
-    // 字符串 ==** 的链（每次 == 都是一次 native 分发），而用户类名要走完整条链才落空。这里先按长度分桶
-    // （关键字只落在 3/4/5/6），再按首字符预筛，命中才落一次完整比较（防用户名 "book"/"strict" 被误判）。
-    public static int Code(string canon) {
-        int L = canon.Length;
-        if (L == 4) {
-            char c0 = canon.CharAt(0);
-            if (c0 == 'b') { if (canon == "byte") { return 4; } if (canon == "bool") { return 10; } return -1; }
-            if (c0 == 'l' && canon == "long") { return 3; }
-            if (c0 == 'u' && canon == "uint") { return 6; }
-            if (c0 == 'c' && canon == "char") { return 11; }
-            return -1;
-        }
-        if (L == 5) {
-            char c0 = canon.CharAt(0);
-            if (c0 == 's') { if (canon == "short") { return 1; } if (canon == "sbyte") { return 0; } return -1; }
-            if (c0 == 'u' && canon == "ulong") { return 7; }
-            if (c0 == 'f' && canon == "float") { return 8; }
-            return -1;
-        }
-        if (L == 6) {
-            char c0 = canon.CharAt(0);
-            if (c0 == 'u' && canon == "ushort") { return 5; }
-            if (c0 == 'd' && canon == "double") { return 9; }
-            if (c0 == 's' && canon == "string") { return 12; }
-            if (c0 == 'o' && canon == "object") { return 13; }
-            return -1;
-        }
-        if (L == 3) {
-            if (canon.CharAt(0) == 'i' && canon == "int") { return 2; }
-            return -1;
-        }
-        return -1;
-    }
+    // canonical 关键字名 → **内建码**（0..13；-1 = 非内建）。
+    public static int Code(string canon) { return PrimitiveTypes.Code(canon); }
 
     // 是内建基元/内建引用类型（int/long/.../bool/char/string/object 及其包装名/FQ）。
-    // = 历史 SymbolTable._isPrim 超集（含 string/object）。
-    public static bool IsBuiltin(string n) { return PrimModel.Code(PrimModel.Canon(n)) >= 0; }
+    public static bool IsBuiltin(string n) { return PrimitiveTypes.IsBuiltin(n); }
 
     // 是 **Scalar 值类型**（整数族 + float/double + bool + char）。string/object 不算（引用类型）。
-    // Repr==Scalar 的运行时载体是裸 Value 变体（不进字节 arena）。码 0..11。
-    public static bool IsScalarValue(string n) { int c = PrimModel.Code(PrimModel.Canon(n)); return c >= 0 && c <= 11; }
+    public static bool IsScalarValue(string n) { return PrimitiveTypes.IsScalarValue(n); }
 
-    // 是整数族（sbyte..ulong）。= 历史 _intPrimFQ 返回非空的集合（装箱判别）。码 0..7。
-    public static bool IsInteger(string n) { int c = PrimModel.Code(PrimModel.Canon(n)); return c >= 0 && c <= 7; }
+    // 是整数族（sbyte..ulong）。码 0..7。
+    public static bool IsInteger(string n) { return PrimitiveTypes.IsInteger(n); }
 
-    // 是数值基元（整数 + float/double + char）。= 历史 TypeFactsTc._isNumericPrim（含 char，排除 bool/string）。
-    // 码 0..9（整数族 + float/double）或 11（char）。
-    public static bool IsNumeric(string n) { int c = PrimModel.Code(PrimModel.Canon(n)); return (c >= 0 && c <= 9) || c == 11; }
+    // 是数值基元（整数 + float/double + char）。码 0..9 或 11。
+    public static bool IsNumeric(string n) { return PrimitiveTypes.IsNumeric(n); }
 
-    // canonical 名 → FQ（Std.Int32…）。= 历史 _intPrimFQ 扩到全部内建（bool/char/float/double/string/object）。
-    public static string Fq(string n) {
-        int c = PrimModel.Code(PrimModel.Canon(n));
-        if (c < 0) { return ""; }
-        return PrimModel._fq[c];
-    }
+    // canonical 名 → FQ（Std.Int32…）。
+    public static string Fq(string n) { return PrimitiveTypes.Fq(n); }
 
-    // canonical 名 → 包装类短名（Int32…）。= 历史 _primWrapper（含 string→String；object→Object）。
-    public static string Wrapper(string n) {
-        int c = PrimModel.Code(PrimModel.Canon(n));
-        if (c < 0) { return n; }   // 非内建 → 原样（调用方历史行为：已是类名）
-        return PrimModel._wrap[c];
-    }
+    // canonical 名 → 包装类短名（Int32…）；非内建原样返回。
+    public static string Wrapper(string n) { return PrimitiveTypes.Wrapper(n); }
 
-    // 类型的「表面名」（反射 / typeof / 数组元素名）：内建 → canonical 关键字拼写（Int32→"int"、
-    // String→"string"）；**非内建原样返回入参**（注意与 Canon 的差别：Canon 会剥 `?` / `Std.`）。
-    public static string SurfaceName(string name) {
-        int c = PrimModel.Code(PrimModel.Canon(name));
-        if (c < 0) { return name; }
-        return PrimModel._kw[c];
-    }
+    // 类型的「表面名」（反射 / typeof / 数组元素名）：内建 → canonical 关键字拼写；非内建原样返回。
+    public static string SurfaceName(string name) { return PrimitiveTypes.SurfaceName(name); }
 
-    // 数值拓宽（无收窄），迁自旧 Z42Type.Z42PrimType._canWiden（D7）。**入参须是 canonical 关键字名**
-    // （用 PrimModel.Canon / KeywordOfCode 得到）。
-    //
-    // drop-short-primitive-aliases：旧实现首行有 `from == "byte" || from == "short"` 分支，但历史上
-    // canonical 名是 `u8` / `i16`，该分支**从不命中**（旧注释已记明）——byte/short 的拓宽一直走
-    // Conversion 数值矩阵。canonical 改成关键字后它会**突然开始命中**、静默改变重载决议的数值门，
-    // 故**连同其死分支一并删除**以保持语义逐条不变。「byte/short 是否也该参与 CanWiden 拓宽」是独立
-    // 议题，不在本次格式收敛的射程内。
-    public static bool CanWiden(string from, string to) {
-        if (from == "int")   { return to == "long" || to == "float" || to == "double"; }
-        if (from == "long")  { return to == "float" || to == "double"; }
-        if (from == "float") { return to == "double"; }
-        return false;
-    }
+    // 数值拓宽（无收窄）。**入参须是 canonical 关键字名**。
+    public static bool CanWiden(string from, string to) { return PrimitiveTypes.CanWiden(from, to); }
 
     // 任意拼写 → IrType 标签。= 历史 EmitContext.PrimTag（int→I32…；string→Str；object/非内建→Ref）。
     public static int IrTag(string n) {
-        int c = PrimModel.Code(PrimModel.Canon(n));
+        int c = PrimitiveTypes.Code(PrimitiveTypes.Canon(n));
         if (c < 0) { return IrType.Ref; }
         return PrimModel._tag[c];
     }
 
     // 码 → canonical 关键字拼写（已知码时省掉 Canon+Code 两遍扫描；入参须是 Code 的合法返回 0..13）。
-    public static string KeywordOfCode(int c) { return PrimModel._kw[c]; }
+    public static string KeywordOfCode(int c) { return PrimitiveTypes.KeywordOfCode(c); }
 
     // 码 → IrType 标签（同上，已知码时省掉重复扫描）。
     public static int IrTagOfCode(int c) { return PrimModel._tag[c]; }
 
-    // 四张投影表，索引 = Code 的码；顺序 = sbyte short int long byte ushort uint ulong float double
-    // bool char string object。⚠️ `_kw` / `_wrap` 的拼写在 `Z42ClassType._mkPrimFly` 内联了一份字面量
-    // （flyweight 名单；跨类静态初始化顺序无保证，不能在那里读本表）——改这两张表须同步改那里。
-    //`_kw` 即 canonical 名表（drop-short-primitive-aliases 后全是关键字拼写，
-    // 亦即写进 zbc/zpkg 的线格式名）。`_tag` 的 object → Ref（与非内建同格），复刻历史 PrimTag。
-    private static string[] _fq = new string[]{
-        "Std.SByte", "Std.Int16", "Std.Int32", "Std.Int64", "Std.Byte", "Std.UInt16", "Std.UInt32", "Std.UInt64",
-        "Std.Single", "Std.Double", "Std.Boolean", "Std.Char", "Std.String", "Std.Object" };
-    private static string[] _wrap = new string[]{
-        "SByte", "Int16", "Int32", "Int64", "Byte", "UInt16", "UInt32", "UInt64",
-        "Single", "Double", "Boolean", "Char", "String", "Object" };
-    private static string[] _kw = new string[]{
-        "sbyte", "short", "int", "long", "byte", "ushort", "uint", "ulong",
-        "float", "double", "bool", "char", "string", "object" };
     // fix-primtype-static-init-order：这里**必须写字面量，不能写 `IrType.X`**。
     //
     // `IrType`（包 z42.package）的标签是 `public static int X = N`（有存储、靠静态初始化器赋值），

@@ -1,0 +1,67 @@
+// 编译器合成成员与特殊运行时入口名的唯一约定（属性访问器、自动属性后备字段、索引器、构造器、协议豁免方法）。
+namespace Z42.Core;
+
+public static class SyntheticNames {
+    public static string GetterPrefix       = "get_";
+    public static string SetterPrefix       = "set_";
+    public static string BackingFieldPrefix = "__prop_";
+    public static string IndexerGetter      = "get_Item";
+    public static string IndexerSetter      = "set_Item";
+    public static string InstanceCtor       = "$ctor";
+    public static string StaticInit         = "__static_init__";
+    public static string EntryMain          = "Main";
+
+    public static string Getter(string propertyName) {
+        return "get_" + propertyName;
+    }
+
+    public static string Setter(string propertyName) {
+        return "set_" + propertyName;
+    }
+
+    public static string BackingField(string propertyName) {
+        return "__prop_" + propertyName;
+    }
+
+    public static string IndexerAccessor(bool isSetter) {
+        return isSetter ? "set_Item" : "get_Item";
+    }
+
+    public static bool IsGetter(string methodName) {
+        return methodName != null && methodName.Length > 4 && methodName.StartsWith("get_");
+    }
+
+    public static bool IsSetter(string methodName) {
+        return methodName != null && methodName.Length > 4 && methodName.StartsWith("set_");
+    }
+
+    public static bool IsBackingField(string fieldName) {
+        return fieldName != null && fieldName.Length > 7 && fieldName.StartsWith("__prop_");
+    }
+
+    public static bool IsIndexerAccessor(string methodName) {
+        return methodName == "get_Item" || methodName == "set_Item";
+    }
+
+    // 从零参 getter 或单参 setter 方法名提取属性名；非属性访问器返回 ""。
+    public static string PropertyOfAccessor(string methodName, int paramCount) {
+        if (methodName == null || methodName.Length <= 4) { return ""; }
+        if (paramCount == 0 && methodName.StartsWith("get_")) {
+            return methodName.Substring(4, methodName.Length - 4);
+        }
+        if (paramCount == 1 && methodName.StartsWith("set_")) {
+            return methodName.Substring(4, methodName.Length - 4);
+        }
+        return "";
+    }
+
+    // 实例方法重载 mangle 的协议豁免名单（由 VM 与编译器按固定短名分派）。
+    public static bool IsProtocolExemptMethod(string methodName) {
+        return methodName == "ToString"
+            || methodName == "Equals"
+            || methodName == "GetHashCode"
+            || methodName == "GetType"
+            || methodName == "get_Item"
+            || methodName == "set_Item";
+    }
+}

@@ -1,6 +1,4 @@
-// 单条编译诊断（error / warning / info）。镜像 C# `sealed record Diagnostic`。
-// Severity 用 int（见 DiagnosticSeverity）。Properties（结构化键值）暂不移植
-// （Lexer/Parser 不需要；driver 渲染期再补，见 self-hosting.md increment 计划）。
+// 单条编译诊断（error / warning / info）。
 namespace Z42.Core;
 
 public sealed class Diagnostic {
@@ -13,20 +11,26 @@ public sealed class Diagnostic {
         this.Severity = severity;
         this.Code = code;
         this.Message = message;
-        this.Span = span;
+        this.Span = span == null ? Span.Empty() : span;
     }
 
-    public bool IsError() { return this.Severity == DiagnosticSeverity.Error; }
+    public bool IsError()   { return this.Severity == DiagnosticSeverity.Error; }
     public bool IsWarning() { return this.Severity == DiagnosticSeverity.Warning; }
+    public bool IsInfo()    { return this.Severity == DiagnosticSeverity.Info; }
 
-    // 诊断行的**唯一**格式："file(line,col): CODE: message"（z42c / z42b / REPL 打印的就是它；
-    // 严重级别由码的前缀 E / W 表达，不另写）。`CompiledModule.Add` 经它渲染 —— 别处不要再手拼。
-    public string Format() {
-        return this.Span.File + "(" + this.Span.Line.ToString() + ","
-            + this.Span.Column.ToString() + "): " + this.Code + ": " + this.Message;
+    public int Category() {
+        return DiagnosticCatalog.CategoryOf(this.Code);
     }
 
-    // ── 工厂 ────────────────────────────────────────────────────────────────
+    public Diagnostic WithFile(string file) {
+        return new Diagnostic(this.Severity, this.Code, this.Message, this.Span.WithFile(file));
+    }
+
+    // 诊断行的标准单行格式："file(line,col): CODE: message"。
+    public string Format() {
+        return this.Span.FormatLocation() + ": " + this.Code + ": " + this.Message;
+    }
+
     public static Diagnostic Error(string code, string message, Span span) {
         return new Diagnostic(DiagnosticSeverity.Error, code, message, span);
     }
