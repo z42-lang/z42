@@ -1325,13 +1325,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         // Type-directed mode dispatch: when fused with a primitive `Convert`, use `to_tag`
         // directly; otherwise use `dst`'s static IR type, falling back to `slow` on mismatch.
         if let Some((_, to_tag)) = fused_convert {
-            const T_I32: u8 = 0x04;
-            const T_I64: u8 = 0x05;
-            const T_F32: u8 = 0x0A;
-            const T_F64: u8 = 0x0B;
-            const T_CHAR: u8 = 0x0C;
+            use z42_abi::types::type_tag;
             match to_tag {
-                T_I32 => {
+                type_tag::I32 => {
                     let is_m32 = self
                         .builder
                         .ins()
@@ -1339,7 +1335,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.continue_if(is_m32, slow);
                     self.emit_index_get_i32(size, data, idx_s64, out_reg, done, slow);
                 }
-                T_I64 => {
+                type_tag::I64 => {
                     let blk_i64 = self.builder.create_block();
                     let chk_i32 = self.builder.create_block();
                     let blk_i32 = self.builder.create_block();
@@ -1361,7 +1357,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.builder.switch_to_block(blk_i32);
                     self.emit_index_get_i32(size, data, idx_s64, out_reg, done, slow);
                 }
-                T_F64 | T_F32 => {
+                type_tag::F64 | type_tag::F32 => {
                     let is_mf64 = self
                         .builder
                         .ins()
@@ -1369,7 +1365,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.continue_if(is_mf64, slow);
                     self.emit_index_get_f64(size, data, idx_s64, out_reg, done, slow);
                 }
-                T_CHAR => {
+                type_tag::CHAR => {
                     let is_mchar = self
                         .builder
                         .ins()

@@ -16,7 +16,7 @@ use crate::compiler::LazyCompiler;
 use crate::helpers;
 
 use super::frame::{call_entry, enter_compiled, enter_compiled_resume, FnEntry, JitFrame, ResumeEntry};
-use super::seg_table::SparseSegTable;
+use z42_rs::engine::seg_table::SparseSegTable;
 use super::services::ServiceBundle;
 
 const SLOT_UNTRIED: u8 = 0;

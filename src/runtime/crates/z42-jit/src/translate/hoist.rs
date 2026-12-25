@@ -1100,11 +1100,12 @@ pub(super) fn emit_pure_loop_index_get_hoist(
             && reg_defs.get(dst as usize).copied() == Some(1)
             && reg_uses.get(dst as usize).copied() == Some(1)
         {
+            use z42_abi::types::type_tag;
             match to_tag {
-                0x04 => Some((layout.arr_mode_i32, 2)),
-                0x05 => Some((layout.arr_mode_i64, 3)),
-                0x0A | 0x0B => Some((layout.arr_mode_f64, 3)),
-                0x0C => Some((layout.arr_mode_chars, 2)),
+                type_tag::I32 => Some((layout.arr_mode_i32, 2)),
+                type_tag::I64 => Some((layout.arr_mode_i64, 3)),
+                type_tag::F32 | type_tag::F64 => Some((layout.arr_mode_f64, 3)),
+                type_tag::CHAR => Some((layout.arr_mode_chars, 2)),
                 _ => None,
             }
         } else {
