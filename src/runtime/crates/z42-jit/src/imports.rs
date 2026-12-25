@@ -53,6 +53,8 @@ pub(crate) struct HelperIds {
     // object
     pub obj_new: FuncId,
     pub obj_new_ctorless_fast: FuncId,
+    pub obj_new_plain_alloc_fast: FuncId,
+    pub obj_new_direct: FuncId,
     pub typeof_op: FuncId,
     pub field_get: FuncId,
     pub field_set: FuncId,
@@ -172,6 +174,8 @@ pub(crate) fn declare_imports(jit: &mut JITModule) -> Result<HelperIds, String> 
         array_len: decl!("jit_array_len", [ptr, ptr, i32t, i32t], [i8t]),
         obj_new: decl!("jit_obj_new", [ptr, ptr, i32t, ptr, i64t, ptr, i64t, ptr, i64t, ptr, ptr, i8t], [i8t]),
         obj_new_ctorless_fast: decl!("jit_obj_new_ctorless_fast", [ptr, ptr, ptr], [i8t]),
+        obj_new_plain_alloc_fast: decl!("jit_obj_new_plain_alloc_fast", [ptr, ptr, ptr], [i8t]),
+        obj_new_direct: decl!("jit_obj_new_direct", [ptr, ptr, i32t, ptr, i64t, ptr, i64t, ptr, i64t, ptr, ptr, i8t, ptr], [i8t]),
         typeof_op: decl!("jit_typeof", [ptr, ptr, i32t, ptr, i64t, ptr, i64t], []),
         field_get: decl!("jit_field_get", [ptr, ptr, i32t, i32t, ptr, i64t, ptr], [i8t]),
         field_set: decl!("jit_field_set", [ptr, ptr, i32t, ptr, i64t, i32t, ptr], [i8t]),

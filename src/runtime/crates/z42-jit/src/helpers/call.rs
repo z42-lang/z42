@@ -1026,6 +1026,80 @@ pub(crate) unsafe extern "C" fn jit_vcall_direct(
     }
 }
 
+/// Slow path for inline direct-ctor `ObjNew` sites: delegates to `obj_new_frame`, then
+/// installs the compiled constructor + site barrier pointers into `direct_ic_ptr` (with
+/// one trailing register slot reserved to root the new instance across the constructor call).
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe extern "C" fn jit_obj_new_direct(
+    frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+    dst: u32,
+    cls_ptr: *const u8,
+    cls_len: usize,
+    ctor_ptr: *const u8,
+    ctor_len: usize,
+    args_ptr: *const u32,
+    argc: usize,
+    type_args: *const c_void,
+    site_ptr: *const c_void,
+    ctor_known: u8,
+    direct_ic_ptr: *const JitDirectCallIc,
+) -> u8 {
+    let rt = unsafe { jit_rt(ctx) };
+    let rc = unsafe {
+        (rt.services.object.obj_new_frame)(
+            frame, ctx, dst, cls_ptr, cls_len, ctor_ptr, ctor_len, args_ptr, argc, type_args,
+            site_ptr, ctor_known,
+        )
+    };
+    if rc != 0 || direct_ic_ptr.is_null() {
+        return rc;
+    }
+    let ic = unsafe { &*direct_ic_ptr };
+    let mut req_len = ic.frame_len.load(Ordering::Relaxed) as usize;
+    if ic.code_ptr.load(Ordering::Relaxed).is_null() {
+        let mut ctor_id = u32::MAX;
+        let mut ready_ptr: *const c_void = core::ptr::null();
+        let mut epoch_ptr: *const c_void = core::ptr::null();
+        let ok = unsafe {
+            (rt.services.object.obj_new_direct_probe)(
+                ctx,
+                site_ptr,
+                &mut ctor_id,
+                &mut ready_ptr,
+                &mut epoch_ptr,
+            )
+        };
+        if ok == 0 && !ready_ptr.is_null() && !epoch_ptr.is_null() {
+            if let Some(entry) = rt.peek_fn_by_id(ctor_id as usize) {
+                if !entry.ptr.is_null() && argc + 1 == entry.param_count {
+                    // +1 trailing slot keeps the newly allocated instance rooted even if the
+                    // constructor body overwrites register 0 or stops using `this` before GC.
+                    let needed = (entry.max_reg + 1).max(entry.param_count).max(1) + 1;
+                    if let Ok(frame_len) = u32::try_from(needed) {
+                        ic.func.store(entry.func.cast_mut(), Ordering::Relaxed);
+                        ic.ready_ptr.store(ready_ptr.cast_mut(), Ordering::Relaxed);
+                        ic.epoch_ptr.store(epoch_ptr.cast_mut(), Ordering::Relaxed);
+                        ic.frame_len.store(frame_len, Ordering::Relaxed);
+                        ic.expected_tid.store(0, Ordering::Relaxed);
+                        ic.code_ptr.store(entry.ptr.cast_mut(), Ordering::Release);
+                        req_len = needed;
+                    }
+                }
+            }
+        }
+    }
+    if req_len > 0 {
+        if let Some(slab) = unsafe { rt.services.reg_slab(ctx) } {
+            let hdr = unsafe { &*slab.slab_ptr };
+            if hdr.cap == 0 {
+                let _ = unsafe { (slab.push_chunk)(ctx, req_len) };
+            }
+        }
+    }
+    0
+}
+
 #[cfg(test)]
 #[path = "call_tests.rs"]
 mod tests;
