@@ -1157,6 +1157,14 @@ pub(super) fn emit_pure_loop_index_get_hoist(
         .ins()
         .icmp_imm_s(IntCC::NotEqual, mono, z42_rs::engine::append::MONO_EMPTY as i64);
     br_ok(builder, warm);
+    let tag_word = builder.ins().load(
+        types::I64,
+        flags,
+        ic_addr,
+        crate::compiler::JitAppendIc::TAG_GUARD_OFFSET,
+    );
+    let no_tag = builder.ins().icmp_imm_u(IntCC::Equal, tag_word, 0);
+    br_ok(builder, no_tag);
 
     let recv_addr = reg_addr(builder, regs_base, recv);
     let recv_tag = load_tag(builder, recv_addr);
