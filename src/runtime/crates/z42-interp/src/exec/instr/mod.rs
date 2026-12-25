@@ -55,7 +55,7 @@ pub(in crate::exec) unsafe fn exec_call_site<const DEBUG: bool>(
         let args_slice = unsafe { cs.args.as_slice() };
         let recv_ok = args_slice.first().and_then(|&r| frame.get(r).ok());
         let idx_ok = match cs.str_intrinsic {
-            IrStrIntrinsic::Length => Some(AbiValue::NULL),
+            IrStrIntrinsic::Length | IrStrIntrinsic::ByteLength => Some(AbiValue::NULL),
             IrStrIntrinsic::CharAt => args_slice.get(1).and_then(|&r| frame.get(r).ok()),
             IrStrIntrinsic::None => None,
         };
@@ -151,7 +151,7 @@ pub(in crate::exec) unsafe fn exec_vcall_site(
             if vs.str_intrinsic != IrStrIntrinsic::None {
                 let args_slice = unsafe { vs.args.as_slice() };
                 let idx_ok = match vs.str_intrinsic {
-                    IrStrIntrinsic::Length => Some(AbiValue::NULL),
+                    IrStrIntrinsic::Length | IrStrIntrinsic::ByteLength => Some(AbiValue::NULL),
                     IrStrIntrinsic::CharAt => args_slice.first().and_then(|&r| frame.get(r).ok()),
                     IrStrIntrinsic::None => None,
                 };

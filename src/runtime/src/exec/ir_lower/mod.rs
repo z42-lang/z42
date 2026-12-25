@@ -57,6 +57,7 @@ fn to_jit_str_intrinsic(k: StrIntrinsic) -> IrStrIntrinsic {
     match k {
         StrIntrinsic::Length => IrStrIntrinsic::Length,
         StrIntrinsic::CharAt => IrStrIntrinsic::CharAt,
+        StrIntrinsic::ByteLength => IrStrIntrinsic::ByteLength,
     }
 }
 
@@ -147,20 +148,23 @@ fn str_intrinsic_of_call(
     mid: u32,
     insn: &crate::zpkg::CallInsn,
 ) -> IrStrIntrinsic {
-    if !cfg!(target_pointer_width = "64")
-        || !insn.method_type_args.is_empty()
-        || mid == UNRESOLVED
-    {
+    if !cfg!(target_pointer_width = "64") || !insn.method_type_args.is_empty() {
         return IrStrIntrinsic::None;
     }
-    let Some(fwd) = callees.forward_of_id(mid) else {
+    let fwd = if mid != UNRESOLVED {
+        callees.forward_of_id(mid)
+    } else {
+        callees.forward_of_name(&insn.func)
+    };
+    let Some(fwd) = fwd else {
         return IrStrIntrinsic::None;
     };
     let Some(k) = StrIntrinsic::of_builtin(fwd, callees.builtins()) else {
         return IrStrIntrinsic::None;
     };
     let operands_ok = insn.args.len() == k.argc()
-        && (k == StrIntrinsic::Length || idx_int_ok(func, insn.args[1]));
+        && (matches!(k, StrIntrinsic::Length | StrIntrinsic::ByteLength)
+            || idx_int_ok(func, insn.args[1]));
     if operands_ok {
         to_jit_str_intrinsic(k)
     } else {
