@@ -1,0 +1,86 @@
+// CLI 诊断文本渲染：统一单行格式、按文件错误/警告分组头，以及带源码行与指示符的多行片段渲染。
+namespace Z42.Core;
+
+public static class DiagnosticRenderer {
+    public static string Format(Diagnostic d) {
+        return d.Format();
+    }
+
+    // 构建与单文件编译共用的分组标题，例如 "z42c build: 2 error(s) in src/Main.z42"。
+    public static string FormatGroupHeader(string toolPrefix, int count, bool errors, string origin) {
+        string kind = errors ? " error(s) in " : " warning(s) in ";
+        return toolPrefix + ": " + count.ToString() + kind + origin;
+    }
+
+    // 缩进两格的分组明细行（供 CLI 按文件成段打印）。
+    public static string FormatIndented(string formattedLine) {
+        return "  " + formattedLine;
+    }
+
+    // 过滤并渲染收集器中指定级别的全部诊断行。
+    public static string[] FormatBySeverity(DiagnosticBag bag, int severity) {
+        if (bag == null) { return new string[0]; }
+        int total = bag.Count();
+        int match = 0;
+        for (int i = 0; i < total; i++) {
+            if (bag.Get(i).Severity == severity) { match = match + 1; }
+        }
+        string[] lines = new string[match];
+        int k = 0;
+        for (int i = 0; i < total; i++) {
+            Diagnostic d = bag.Get(i);
+            if (d.Severity == severity) {
+                lines[k] = d.Format();
+                k = k + 1;
+            }
+        }
+        return lines;
+    }
+
+    // 带源码上下文行与 `^~~~` 下划线的多行渲染；位置越界或无源文本时退回单行格式。
+    public static string FormatWithSnippet(Diagnostic d, SourceText source) {
+        string header = d.Format();
+        if (source == null || d.Span.Line < 1) { return header; }
+        LineMap map = source.Lines();
+        int zeroLine = d.Span.Line - 1;
+        if (zeroLine < 0 || zeroLine >= map.LineCount()) { return header; }
+        string lineText = source.LineSlice(zeroLine);
+        string lineNo = d.Span.Line.ToString();
+        string pad = DiagnosticRenderer._repeat(' ', lineNo.Length);
+        int colIdx = d.Span.Column > 1 ? d.Span.Column - 1 : 0;
+        if (colIdx > lineText.Length) { colIdx = lineText.Length; }
+        int width = DiagnosticRenderer._underlineWidth(d.Span, map, zeroLine, lineText.Length, colIdx);
+        string marker = DiagnosticRenderer._caretIndent(lineText, colIdx)
+            + "^" + DiagnosticRenderer._repeat('~', width - 1);
+        return header + "\n  " + lineNo + " | " + lineText + "\n  " + pad + " | " + marker;
+    }
+
+    private static int _underlineWidth(Span sp, LineMap map, int zeroLine, int lineLen, int colIdx) {
+        int raw = sp.Length();
+        if (raw <= 1) { return 1; }
+        int maxOnLine = lineLen - colIdx;
+        if (maxOnLine <= 1) { return 1; }
+        int lineEnd = map.LineEnd(zeroLine);
+        if (sp.Start >= map.LineStart(zeroLine) && sp.End > lineEnd) {
+            raw = lineEnd - sp.Start;
+        }
+        if (raw < 1) { return 1; }
+        return raw > maxOnLine ? maxOnLine : raw;
+    }
+
+    // 保留源码行中制表符的对齐宽度，其余字符统一按单列空格填充。
+    private static string _caretIndent(string lineText, int colIdx) {
+        char[] buf = new char[colIdx];
+        for (int i = 0; i < colIdx; i++) {
+            buf[i] = (i < lineText.Length && lineText.CharAt(i) == '\t') ? '\t' : ' ';
+        }
+        return String.FromChars(buf);
+    }
+
+    private static string _repeat(char ch, int count) {
+        if (count <= 0) { return ""; }
+        char[] buf = new char[count];
+        for (int i = 0; i < count; i++) { buf[i] = ch; }
+        return String.FromChars(buf);
+    }
+}

@@ -1,0 +1,97 @@
+// 诊断码分段与类别目录：按码前缀和号段反查所属编译阶段、默认严重度与格式合法性。
+namespace Z42.Core;
+
+public static class DiagnosticCategory {
+    public static int Unknown      = 0;
+    public static int Lexer        = 1;   // E01xx
+    public static int Parser       = 2;   // E02xx
+    public static int FeatureGate  = 3;   // E03xx
+    public static int TypeCheck    = 4;   // E04xx, E05xx(类型检查顺延段), W07xx, I04xx
+    public static int IrGen        = 5;   // E0501, E0510..E0517 等代码生成/降级段
+    public static int Package      = 6;   // E06xx, W06xx, WSxxx
+    public static int Doc          = 7;   // W08xx
+    public static int Interop      = 8;   // E09xx（Native / InternalCall / Test 契约）
+    public static int CallBinding  = 9;   // E10xx
+    public static int Availability = 10;  // E11xx
+    public static int Style        = 11;  // style.* 内建规则
+    public static int Plugin       = 12;  // 第三方 analyzer 规则（<domain>.<rule>）
+
+    public static string Name(int category) {
+        if (category == DiagnosticCategory.Lexer)        { return "Lexer"; }
+        if (category == DiagnosticCategory.Parser)       { return "Parser"; }
+        if (category == DiagnosticCategory.FeatureGate)  { return "FeatureGate"; }
+        if (category == DiagnosticCategory.TypeCheck)    { return "TypeCheck"; }
+        if (category == DiagnosticCategory.IrGen)        { return "IrGen"; }
+        if (category == DiagnosticCategory.Package)      { return "Package"; }
+        if (category == DiagnosticCategory.Doc)          { return "Doc"; }
+        if (category == DiagnosticCategory.Interop)      { return "Interop"; }
+        if (category == DiagnosticCategory.CallBinding)  { return "CallBinding"; }
+        if (category == DiagnosticCategory.Availability) { return "Availability"; }
+        if (category == DiagnosticCategory.Style)        { return "Style"; }
+        if (category == DiagnosticCategory.Plugin)       { return "Plugin"; }
+        return "Unknown";
+    }
+}
+
+public static class DiagnosticCatalog {
+    public static int DefaultSeverity(string code) {
+        if (code == null || code.Length == 0) { return DiagnosticSeverity.Error; }
+        if (code.StartsWith("style.")) {
+            return code.EndsWith("Hard") ? DiagnosticSeverity.Warning : DiagnosticSeverity.Info;
+        }
+        char p = code.CharAt(0);
+        if (p == 'W') { return DiagnosticSeverity.Warning; }
+        if (p == 'I') { return DiagnosticSeverity.Info; }
+        return DiagnosticSeverity.Error;
+    }
+
+    public static int CategoryOf(string code) {
+        if (code == null || code.Length == 0) { return DiagnosticCategory.Unknown; }
+        if (code.StartsWith("style.")) { return DiagnosticCategory.Style; }
+        if (code.IndexOf('.') > 0) { return DiagnosticCategory.Plugin; }
+        if (code.StartsWith("WS") && code.Length == 5) { return DiagnosticCategory.Package; }
+        int num = DiagnosticCatalog.CodeNumber(code);
+        if (num < 0) { return DiagnosticCategory.Unknown; }
+        return DiagnosticCatalog._categoryByNumber(num);
+    }
+
+    private static int _categoryByNumber(int num) {
+        int band = num / 100;
+        if (band == 1)  { return DiagnosticCategory.Lexer; }
+        if (band == 2)  { return DiagnosticCategory.Parser; }
+        if (band == 3)  { return DiagnosticCategory.FeatureGate; }
+        if (band == 4 || band == 7) { return DiagnosticCategory.TypeCheck; }
+        if (band == 5) {
+            if (num == 501 || num == 503 || (num >= 510 && num <= 517)) { return DiagnosticCategory.IrGen; }
+            return DiagnosticCategory.TypeCheck;
+        }
+        if (band == 6)  { return DiagnosticCategory.Package; }
+        if (band == 8)  { return DiagnosticCategory.Doc; }
+        if (band == 9)  { return DiagnosticCategory.Interop; }
+        if (band == 10) { return DiagnosticCategory.CallBinding; }
+        if (band == 11) { return DiagnosticCategory.Availability; }
+        return DiagnosticCategory.Unknown;
+    }
+
+    // 解析标准诊断码 [EWI]dddd[a-z]? 中的 4 位数字；不匹配返回 -1。
+    public static int CodeNumber(string code) {
+        if (code == null || (code.Length != 5 && code.Length != 6)) { return -1; }
+        char p = code.CharAt(0);
+        if (p != 'E' && p != 'W' && p != 'I') { return -1; }
+        if (code.Length == 6) {
+            char suffix = code.CharAt(5);
+            if (suffix < 'a' || suffix > 'z') { return -1; }
+        }
+        int val = 0;
+        for (int i = 1; i <= 4; i++) {
+            char d = code.CharAt(i);
+            if (d < '0' || d > '9') { return -1; }
+            val = val * 10 + ((int)d - 48);
+        }
+        return val;
+    }
+
+    public static bool IsCompilerCode(string code) {
+        return DiagnosticCatalog.CodeNumber(code) >= 0;
+    }
+}

@@ -2,40 +2,17 @@
 // 「ConversionChecker」片——无状态叶子助手集中到 static class，供各子绑定器 + Facade 共用。
 namespace Z42.Symbols;
 
+using Z42.Core;
+
 public static class TypeFactsTc {
 
-    // fix-unary-op-overload：一元可重载表（与声明侧 MemberParser._unaryOperatorMethodName
-// 同一约定；`""` 表不可重载/不走派发）。消费点：ExprTyper._bindUnary 的 op_ 先行派发。
-public static string _unaryOperatorMethodNameTc(string op) {
-    if (op == "-") { return "op_UnaryNegation"; }
-    if (op == "+") { return "op_UnaryPlus"; }
-    if (op == "!") { return "op_LogicalNot"; }
-    if (op == "~") { return "op_OnesComplement"; }
-    return "";
-}
+    // 一元与二元可重载运算符表统一由 `Z42.Core.OperatorNames` 维护（声明侧与派发侧共享）。
+    public static string _unaryOperatorMethodNameTc(string op) {
+        return OperatorNames.UnaryMethod(op);
+    }
 
-public static string _operatorMethodNameTc(string op) {
-        if (op == "+") { return "op_Add"; }
-        if (op == "-") { return "op_Subtract"; }
-        if (op == "*") { return "op_Multiply"; }
-        if (op == "/") { return "op_Divide"; }
-        if (op == "%") { return "op_Modulo"; }
-        // add-comparison-operators：比较/相等/位运算符重载派发名（对齐 C#，与 MemberParser._operatorMethodName
-        // 声明侧一致）。无 op_X 方法的类型（裸数值、无重载类）由 _bindBinary 的 _resolveOverload 返回 null
-        // 回落 BinaryTypeTable（引用相等 / 原生比较），故非重载类型零行为变化。
-        if (op == "==") { return "op_Equality"; }
-        if (op == "!=") { return "op_Inequality"; }
-        if (op == "<")  { return "op_LessThan"; }
-        if (op == ">")  { return "op_GreaterThan"; }
-        if (op == "<=") { return "op_LessThanOrEqual"; }
-        if (op == ">=") { return "op_GreaterThanOrEqual"; }
-        if (op == "&")  { return "op_BitwiseAnd"; }
-        if (op == "|")  { return "op_BitwiseOr"; }
-        if (op == "^")  { return "op_ExclusiveOr"; }
-        if (op == "<<") { return "op_LeftShift"; }
-        if (op == ">>") { return "op_RightShift"; }
-        if (op == ">>>") { return "op_UnsignedRightShift"; }   // fix-ushr（与声明侧 MemberParser 一致）
-        return "";
+    public static string _operatorMethodNameTc(string op) {
+        return OperatorNames.BinaryMethod(op);
     }
 
     public static Z42Type _floatLitType(string text) {
@@ -54,56 +31,18 @@ public static string _operatorMethodNameTc(string op) {
         return Conversion.IsImplicit(from, to, symbols);   // tighten-implicit-conversions T4：收紧门（剔除 ExplicitNumeric）
     }
 
-    // canonical 名 / 别名 → 包装类短名。**转发到 `PrimModel.Wrapper`（唯一真相）**
-    // （converge-prim-wrapper）。
-    //
-    // 🔴 此前这里是一份**独立的 13 条 if 链 + `_capFirst(n)` 回退**，与 `PrimModel.Wrapper`
-    // 和 `EmitContext._primWrapper` 三份并列，且**已经不一致**：
-    //   · 非内建名：本份 `_capFirst` 会把 `point` 猜成 `Point` —— 那**不是归一化，是有损猜测**：
-    //     类名 `point` 与 `Point` 是两个不同的类，猜中了就是一次**假命中**
-    //     （`LocalClasses.ContainsKey` / `Symbols.HasClass` 两处都按这个名字查）；
-    //   · `object`：本份没有分支，靠 `_capFirst("object") == "Object"` **恰好**答对；
-    //     `EmitContext` 那份既没分支也没 `_capFirst` ⇒ 返回 `object`，**真的答错**。
-    // `PrimModel.Wrapper` 还多一层 `Canon`（剥 `?` 与 `Std.` 前缀）⇒ `int?` / `Std.Int32`
-    // 也归一到 `Int32`，而三份旧实现对这两种拼写各给不同答案。
+    // canonical 名 / 别名 → 包装类短名。**转发到 `PrimModel.Wrapper`（唯一真相）**。
     public static string _primWrapper(string n) {
         return PrimModel.Wrapper(n);
     }
 
     public static bool _isPrimKeyword(string n) {
-        if (n == "int")  { return true; }
-        if (n == "long")  { return true; }
-        if (n == "short")  { return true; }
-        if (n == "sbyte")   { return true; }
-        if (n == "byte")   { return true; }
-        if (n == "ushort")  { return true; }
-        if (n == "uint")  { return true; }
-        if (n == "ulong")  { return true; }
-        if (n == "float")  { return true; }
-        if (n == "double")  { return true; }
-        if (n == "bool"   || n == "char") { return true; }
-        if (n == "string") { return true; }
-        return false;
+        return PrimitiveTypes.IsPrimitiveKeyword(n);
     }
 
     public static bool _isNumericPrim(string n) {
-        if (n == "int")  { return true; }
-        if (n == "long")  { return true; }
-        if (n == "short")  { return true; }
-        if (n == "sbyte")   { return true; }
-        if (n == "byte")   { return true; }
-        if (n == "ushort")  { return true; }
-        if (n == "uint")  { return true; }
-        if (n == "ulong")  { return true; }
-        if (n == "float")  { return true; }
-        if (n == "double")  { return true; }
-        if (n == "char") { return true; }
-        return false;
+        return PrimitiveTypes.IsNumericKeyword(n);
     }
-
-    // `_capFirst` 已删（converge-prim-wrapper）：它唯一的调用方是旧 `_primWrapper` 的回退分支，
-    // 而那个回退是**有损猜测**而非归一化（类名 `point` 与 `Point` 是两个不同的类）。
-    // 留着一个没人用的「首字母大写」helper 只会招下一个人再拿它当归一化用。
 
     public static Z42Type _commonType(Z42Type a, Z42Type b, SymbolTable symbols) {
         if (TypeFactsTc._isAssignable(a, b, symbols)) { return b; }
@@ -111,35 +50,8 @@ public static string _operatorMethodNameTc(string op) {
         return a;
     }
 
-    // 元组类型判定（fix-tuple-name-substring-judgment）：**整名精确匹配**脱糖目标
-    // `ValueTupleN`，N ∈ 2..8 —— 与 `z42.core/src/ValueTuple.z42` 里真实声明的那 7 个
-    // `[Record] struct` 一一对应（stdlib 只定义到 `ValueTuple8`）。
-    //
-    // 此前两个消费端各写一份、判据形态还不一样：`PatternBinder._isTupleType` 用
-    // `IndexOf("ValueTuple") >= 0`，`AssignTyper._isTupleCtor` 用 `StartsWith("ValueTuple")`。
-    // 前者让**名字里含** ValueTuple 的用户类型也被当成元组：实测 `struct MyValueTupleBox`
-    // 与逐字段同形的 `struct PlainBox` 只差一个名字，前者写 `case (a, b)` **编译零诊断**、
-    // 后者报 E0402 —— 能力按名字子串分叉（漏报，比误报更坏）。
-    //
-    // ⚠️ 顺序：**先截 `<`、再剥短名**。反过来（先找最后一个点）会落进类型实参里，
-    // `ValueTuple2<int, Std.String>` 会剥出 `String>`（#789 踩过同一颗雷）。
-    // 短名与 FQ 都要认：语法层合成的是**短名**（`TypeParser.z42` 注释写明 FQ `Std.ValueTupleN`
-    // 不经 using 解析，故用短名），跨包解析回来的则可能带 `Std.` 前缀。
+    // 元组类型整名精确匹配 `ValueTuple2`..`ValueTuple8`（委托 `Z42.Core.TupleFacts`）。
     public static bool IsTupleTypeName(string name) {
-        if (name == "") { return false; }
-        string bare = name;
-        int lt = bare.IndexOf('<');
-        if (lt >= 0) { bare = bare.Substring(0, lt); }
-        int dot = 0 - 1;
-        int i = 0;
-        while (i < bare.Length) { if (bare.CharAt(i) == '.') { dot = i; } i = i + 1; }
-        if (dot >= 0) { bare = bare.Substring(dot + 1, bare.Length - dot - 1); }
-        // `ValueTuple`（10 字符）+ 恰好一位 2..8，且**到此为止**：`MyValueTupleBox` 与
-        // `ValueTuple2Box` 被长度挡掉，`ValueTuple9`（stdlib 没有）被范围挡掉。
-        if (bare.Length != 11) { return false; }
-        if (!bare.StartsWith("ValueTuple")) { return false; }
-        char n = bare.CharAt(10);
-        return n >= '2' && n <= '8';
+        return TupleFacts.IsTupleTypeName(name);
     }
-
 }

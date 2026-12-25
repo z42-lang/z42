@@ -1,0 +1,143 @@
+// z42c.core 语言与编译器共享命名规则单测（Prelude / OperatorNames / SyntheticNames / PrimitiveTypes / TupleFacts）。
+namespace Z42cCoreNameTests;
+
+using Z42.Core;
+using Std.Harness;
+
+[Test]
+void test_prelude_definitions() {
+    Assert.Equal("z42.core", Prelude.PackageName());
+    Assert.True(Prelude.IsPreludePackage("z42.core"));
+    Assert.False(Prelude.IsPreludePackage("z42c.core"));
+    Assert.Equal("Std", Prelude.RootNamespace());
+    Assert.True(Prelude.ContainsNamespace("Std"));
+    Assert.True(Prelude.ContainsNamespace("Std.Runtime"));
+    Assert.False(Prelude.ContainsNamespace("Std.IO"));
+    Assert.Equal(2, Prelude.Namespaces().Length);
+}
+
+[Test]
+void test_operator_names_forward_and_reverse() {
+    Assert.Equal("op_Implicit", OperatorNames.ConversionMethod(false));
+    Assert.Equal("op_Explicit", OperatorNames.ConversionMethod(true));
+    Assert.True(OperatorNames.IsConversion("op_Implicit"));
+    Assert.True(OperatorNames.IsConversion("op_Explicit"));
+    Assert.False(OperatorNames.IsConversion("op_Add"));
+
+    string[] binOps = new string[]{
+        "+", "-", "*", "/", "%", "==", "!=", "<", ">", "<=", ">=", "&", "|", "^", "<<", ">>", ">>>"
+    };
+    for (int i = 0; i < binOps.Length; i++) {
+        string m = OperatorNames.BinaryMethod(binOps[i]);
+        Assert.True(m.StartsWith("op_"));
+        Assert.True(OperatorNames.IsOperatorMethod(m));
+        Assert.Equal(binOps[i], OperatorNames.SymbolOf(m));
+    }
+    Assert.Equal("", OperatorNames.BinaryMethod("&&"));
+
+    Assert.Equal("op_UnaryNegation", OperatorNames.UnaryMethod("-"));
+    Assert.Equal("op_UnaryPlus", OperatorNames.UnaryMethod("+"));
+    Assert.Equal("op_LogicalNot", OperatorNames.UnaryMethod("!"));
+    Assert.Equal("op_OnesComplement", OperatorNames.UnaryMethod("~"));
+    Assert.Equal("", OperatorNames.UnaryMethod("++"));
+
+    Assert.Equal("op_AddAssign", OperatorNames.CompoundAssignMethod("+="));
+    Assert.Equal("op_SubtractAssign", OperatorNames.CompoundAssignMethod("-="));
+    Assert.Equal("", OperatorNames.CompoundAssignMethod("*="));
+    Assert.True(OperatorNames.IsCompoundAssign("op_AddAssign"));
+    Assert.Equal("+=", OperatorNames.SymbolOf("op_AddAssign"));
+    Assert.Equal("implicit", OperatorNames.SymbolOf("op_Implicit"));
+    Assert.Equal("", OperatorNames.SymbolOf("ToString"));
+}
+
+[Test]
+void test_synthetic_names() {
+    Assert.Equal("get_Count", SyntheticNames.Getter("Count"));
+    Assert.Equal("set_Count", SyntheticNames.Setter("Count"));
+    Assert.Equal("__prop_Count", SyntheticNames.BackingField("Count"));
+    Assert.Equal("get_Item", SyntheticNames.IndexerAccessor(false));
+    Assert.Equal("set_Item", SyntheticNames.IndexerAccessor(true));
+
+    Assert.True(SyntheticNames.IsGetter("get_Count"));
+    Assert.False(SyntheticNames.IsGetter("get_"));
+    Assert.True(SyntheticNames.IsSetter("set_Count"));
+    Assert.True(SyntheticNames.IsBackingField("__prop_Count"));
+    Assert.False(SyntheticNames.IsBackingField("__prop_"));
+    Assert.True(SyntheticNames.IsIndexerAccessor("get_Item"));
+
+    Assert.Equal("Count", SyntheticNames.PropertyOfAccessor("get_Count", 0));
+    Assert.Equal("", SyntheticNames.PropertyOfAccessor("get_Count", 1));
+    Assert.Equal("Count", SyntheticNames.PropertyOfAccessor("set_Count", 1));
+    Assert.Equal("", SyntheticNames.PropertyOfAccessor("set_Count", 0));
+    Assert.Equal("", SyntheticNames.PropertyOfAccessor("get_", 0));
+
+    Assert.True(SyntheticNames.IsProtocolExemptMethod("ToString"));
+    Assert.True(SyntheticNames.IsProtocolExemptMethod("Equals"));
+    Assert.True(SyntheticNames.IsProtocolExemptMethod("get_Item"));
+    Assert.False(SyntheticNames.IsProtocolExemptMethod("CompareTo"));
+}
+
+[Test]
+void test_primitive_types_roundtrip_and_predicates() {
+    for (int code = 0; code < 14; code++) {
+        string kw = PrimitiveTypes.KeywordOfCode(code);
+        string wrap = PrimitiveTypes.WrapperOfCode(code);
+        string fq = PrimitiveTypes.FqOfCode(code);
+        Assert.Equal(kw, PrimitiveTypes.Canon(kw));
+        Assert.Equal(kw, PrimitiveTypes.Canon(wrap));
+        Assert.Equal(kw, PrimitiveTypes.Canon(fq));
+        Assert.Equal(kw, PrimitiveTypes.Canon(fq + "?"));
+        Assert.Equal(code, PrimitiveTypes.Code(kw));
+        Assert.True(PrimitiveTypes.IsBuiltin(fq));
+        Assert.True(PrimitiveTypes.IsBuiltinKeyword(kw));
+        Assert.Equal(fq, PrimitiveTypes.Fq(wrap));
+        Assert.Equal(wrap, PrimitiveTypes.Wrapper(kw));
+        Assert.Equal(kw, PrimitiveTypes.SurfaceName(fq));
+    }
+
+    Assert.True(PrimitiveTypes.IsPrimitiveKeyword("string"));
+    Assert.False(PrimitiveTypes.IsPrimitiveKeyword("object"));
+    Assert.False(PrimitiveTypes.IsPrimitiveKeyword("Int32"));
+    Assert.True(PrimitiveTypes.IsNumericKeyword("char"));
+    Assert.False(PrimitiveTypes.IsNumericKeyword("bool"));
+    Assert.True(PrimitiveTypes.IsScalarValue("Std.Boolean"));
+    Assert.False(PrimitiveTypes.IsScalarValue("string"));
+    Assert.True(PrimitiveTypes.IsInteger("ulong"));
+    Assert.False(PrimitiveTypes.IsInteger("float"));
+    Assert.True(PrimitiveTypes.IsNumeric("Std.Char"));
+    Assert.False(PrimitiveTypes.IsNumeric("bool"));
+
+    Assert.Equal("Widget?", PrimitiveTypes.SurfaceName("Widget?"));
+    Assert.Equal("Widget", PrimitiveTypes.Wrapper("Widget"));
+    Assert.Equal("", PrimitiveTypes.Fq("Widget"));
+
+    Assert.True(PrimitiveTypes.CanWiden("int", "long"));
+    Assert.True(PrimitiveTypes.CanWiden("int", "double"));
+    Assert.True(PrimitiveTypes.CanWiden("float", "double"));
+    Assert.False(PrimitiveTypes.CanWiden("long", "int"));
+    Assert.False(PrimitiveTypes.CanWiden("byte", "int"));
+}
+
+[Test]
+void test_tuple_facts() {
+    Assert.False(TupleFacts.InRange(1));
+    Assert.True(TupleFacts.InRange(2));
+    Assert.True(TupleFacts.InRange(8));
+    Assert.False(TupleFacts.InRange(9));
+    Assert.Equal("tuples support between 2 and 8 elements, got 9", TupleFacts.ArityErrorMessage(9));
+    Assert.Equal("ValueTuple3", TupleFacts.TypeName(3));
+    Assert.Equal("Item1", TupleFacts.ElementFieldName(0));
+    Assert.True(TupleFacts.IsReservedElementName("Item1"));
+    Assert.True(TupleFacts.IsReservedElementName("Item8"));
+    Assert.False(TupleFacts.IsReservedElementName("Item0"));
+    Assert.False(TupleFacts.IsReservedElementName("Item9"));
+    Assert.False(TupleFacts.IsReservedElementName("Items"));
+
+    Assert.True(TupleFacts.IsTupleTypeName("ValueTuple2"));
+    Assert.True(TupleFacts.IsTupleTypeName("Std.ValueTuple8<int, Std.String>"));
+    Assert.Equal(4, TupleFacts.ArityOfTypeName("Std.ValueTuple4<int, int, int, int>"));
+    Assert.False(TupleFacts.IsTupleTypeName("ValueTuple1"));
+    Assert.False(TupleFacts.IsTupleTypeName("ValueTuple9"));
+    Assert.False(TupleFacts.IsTupleTypeName("MyValueTuple2"));
+    Assert.False(TupleFacts.IsTupleTypeName("ValueTuple2Box"));
+}

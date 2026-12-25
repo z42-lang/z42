@@ -1,6 +1,7 @@
 namespace Z42.Driver;
 
 using Std.IO;
+using Z42.Core;
 using Z42.Project;
 using Z42.Pipeline;
 using Z42.Emission;
@@ -53,11 +54,12 @@ void _reportDiagGroup(CompiledModule cm, string origin, bool errors) {
     int n = cm.ErrorCount;
     if (!errors) { n = cm.DiagCount - cm.ErrorCount; }
     if (n <= 0) { return; }
-    string kind = errors ? " error(s) in " : " warning(s) in ";
-    ConsoleError.WriteLine("z42c build: " + n.ToString() + kind + origin);
+    ConsoleError.WriteLine(DiagnosticRenderer.FormatGroupHeader("z42c build", n, errors, origin));
     int di = 0;
     while (di < cm.DiagCount) {
-        if (cm.DiagAt(di).IsError() == errors) { ConsoleError.WriteLine("  " + cm.DiagText(di)); }
+        if (cm.DiagAt(di).IsError() == errors) {
+            ConsoleError.WriteLine(DiagnosticRenderer.FormatIndented(cm.DiagText(di)));
+        }
         di = di + 1;
     }
 }

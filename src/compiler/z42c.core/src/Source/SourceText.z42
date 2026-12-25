@@ -1,0 +1,47 @@
+// 带延迟行表索引的源文本容器，供诊断代码片段渲染、LSP 与语法工具共享。
+namespace Z42.Core;
+
+public sealed class SourceText {
+    public string Text;
+    public string FilePath;
+    private LineMap _lines;
+
+    public SourceText(string text, string filePath = "") {
+        this.Text = text == null ? "" : text;
+        this.FilePath = filePath == null ? "" : filePath;
+        this._lines = null;
+    }
+
+    public int Length() {
+        return this.Text.Length;
+    }
+
+    public LineMap Lines() {
+        if (this._lines == null) {
+            this._lines = new LineMap(this.Text);
+        }
+        return this._lines;
+    }
+
+    public int LogicalLineCount() {
+        return this.Lines().LogicalLineCount();
+    }
+
+    // 取 0 基行的内容切片（不含行尾 \r / \n）；行号越界返回空串。
+    public string LineSlice(int zeroBasedLine) {
+        LineMap map = this.Lines();
+        if (zeroBasedLine < 0 || zeroBasedLine >= map.LineCount()) { return ""; }
+        int start = map.LineStart(zeroBasedLine);
+        int end = map.LineEnd(zeroBasedLine);
+        return end > start ? this.Text.Substring(start, end - start) : "";
+    }
+
+    // 取 1 基行的内容切片（对齐 Span.Line）。
+    public string GetLineText(int oneBasedLine) {
+        return this.LineSlice(oneBasedLine - 1);
+    }
+
+    public Span SpanOf(int start, int end) {
+        return this.Lines().SpanOf(start, end, this.FilePath);
+    }
+}

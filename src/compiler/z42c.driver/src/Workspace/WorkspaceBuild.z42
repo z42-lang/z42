@@ -6,6 +6,7 @@
 namespace Z42.Driver;
 
 using Std.IO;
+using Z42.Core;
 using Z42.Project;
 using Z42.Pipeline;
 

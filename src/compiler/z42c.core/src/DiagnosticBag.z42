@@ -1,19 +1,12 @@
-// 编译期诊断收集器：累积多条 error/warning 再统一报告。镜像 C# `DiagnosticBag`。
-//
-// 内部存储沿用 stdlib 既有模式（TomlValue._arrayItems / Process._args）：`T[] + int count`
-// 并行数组（typed array 的元素访问会正确单态化为 Diagnostic）。详见 self-hosting.md 受限写法。
-//
-// 渲染（PrintAll / Pretty / 颜色 / 文件读取）暂不移植——driver 子系统需要时补。
+// 编译期诊断收集器：累积多条 error / warning / info 再统一报告。
 namespace Z42.Core;
 
 public sealed class DiagnosticBag {
     private Diagnostic[] _items;
     private int _count;
-    // 「读到 EOF 还缺 token」= 可恢复的不完整（不是写错、是没写完）。REPL 完整性探针据此续读。
-    // 分两个标志，因为「缺 ;」的续读语义按入口不同：
-    //   _incompleteAtEof     —— 缺闭合符 / 操作数 / 名字（{ } ) ] / 表达式）。任何入口都算没写完。
-    //   _incompleteSemiAtEof —— 仅缺语句结尾 `;`。声明入口（void foo()）算没写完要续读；
-    //                           表达式/语句入口（REPL 的 `42` 无分号）不算——由 Completeness 按入口取舍。
+    // 「读到 EOF 还缺 token」= 可恢复的不完整，供 REPL 完整性探针续读：
+    //   _incompleteAtEof     —— 缺闭合符 / 操作数 / 名字（任何入口都算未写完）。
+    //   _incompleteSemiAtEof —— 仅缺语句结尾 `;`（声明入口算未写完，表达式入口不算）。
     private bool _incompleteAtEof;
     private bool _incompleteSemiAtEof;
 
@@ -24,10 +17,8 @@ public sealed class DiagnosticBag {
         this._incompleteSemiAtEof = false;
     }
 
-    // parser 在「期待 token 但当前已是 EOF」的报错点调用，标记本次 parse 因输入未写完而失败。
     public void MarkIncompleteAtEof() { this._incompleteAtEof = true; }
     public bool IsIncompleteAtEof() { return this._incompleteAtEof; }
-    // 专指「仅缺语句结尾 `;`」，与上面分开（REPL 表达式无分号 → 表达式入口不当续读）。
     public void MarkIncompleteSemiAtEof() { this._incompleteSemiAtEof = true; }
     public bool IsIncompleteSemiAtEof() { return this._incompleteSemiAtEof; }
 
@@ -47,10 +38,9 @@ public sealed class DiagnosticBag {
         this.Add(Diagnostic.Info(code, message, span));
     }
 
-    // 把另一个 bag 的诊断条目追加进来（仅 items，不复制 incomplete 标志——那些是本 bag 语义）。
-    // 用途：Parser 收尾把 Lexer 的诊断（E0101/E0102/E0103）并入自身 bag，让 lexer 错端到端上浮。
+    // 追加另一个收集器的条目（仅复制诊断项，不改变本收集器的 EOF 状态）。
     public void MergeFrom(DiagnosticBag other) {
-        // 先固定来源范围。即使两个引用指向同一收集器，也只追加调用前的条目。
+        if (other == null) { return; }
         int added = other._count;
         if (added == 0) { return; }
         this._ensureCapacity(this._count + added);
@@ -59,43 +49,58 @@ public sealed class DiagnosticBag {
     }
 
     public int Count() { return this._count; }
+    public bool IsEmpty() { return this._count == 0; }
 
-    /// 回滚到之前 Count() 的快照——speculative 解析失败时丢弃期间产生的诊断
-    /// （如泛型调用歧义消解 `名<T>(` 试解析失败后回退为 `<` 比较）。n >= 当前 count 无副作用。
+    // 回滚到之前 Count() 的快照，供试探解析失败时丢弃期间产生的诊断并释放引用。
     public void TruncateTo(int n) {
         if (n < 0 || n >= this._count) { return; }
-        // 丢弃的诊断不能继续持有 Span 和消息。Parser 去级联时也会清空重填，保留本次解析的 EOF 信号。
         Array.Clear(this._items, n, this._count - n);
         this._count = n;
     }
 
-    /// 返回第 i 条诊断（调用方按 0 <= i < Count() 迭代）。
+    public void Clear() {
+        if (this._count > 0) {
+            Array.Clear(this._items, 0, this._count);
+            this._count = 0;
+        }
+        this._incompleteAtEof = false;
+        this._incompleteSemiAtEof = false;
+    }
+
     public Diagnostic Get(int i) { return this._items[i]; }
 
-    public int ErrorCount() {
+    public Diagnostic[] ToArray() {
+        Diagnostic[] copy = new Diagnostic[this._count];
+        if (this._count > 0) { Array.Copy(this._items, 0, copy, 0, this._count); }
+        return copy;
+    }
+
+    public string[] FormatAll() {
+        string[] lines = new string[this._count];
+        for (int i = 0; i < this._count; i++) {
+            lines[i] = this._items[i].Format();
+        }
+        return lines;
+    }
+
+    public int ErrorCount()   { return this._countSeverity(DiagnosticSeverity.Error); }
+    public int WarningCount() { return this._countSeverity(DiagnosticSeverity.Warning); }
+    public int InfoCount()    { return this._countSeverity(DiagnosticSeverity.Info); }
+
+    public bool HasErrors()   { return this._hasSeverity(DiagnosticSeverity.Error); }
+    public bool HasWarnings() { return this._hasSeverity(DiagnosticSeverity.Warning); }
+
+    private int _countSeverity(int sev) {
         int n = 0;
-        int i = 0;
-        while (i < this._count) {
-            if (this._items[i].IsError()) { n = n + 1; }
-            i = i + 1;
+        for (int i = 0; i < this._count; i++) {
+            if (this._items[i].Severity == sev) { n = n + 1; }
         }
         return n;
     }
 
-    public bool HasErrors() {
-        int i = 0;
-        while (i < this._count) {
-            if (this._items[i].IsError()) { return true; }
-            i = i + 1;
-        }
-        return false;
-    }
-
-    public bool HasWarnings() {
-        int i = 0;
-        while (i < this._count) {
-            if (this._items[i].IsWarning()) { return true; }
-            i = i + 1;
+    private bool _hasSeverity(int sev) {
+        for (int i = 0; i < this._count; i++) {
+            if (this._items[i].Severity == sev) { return true; }
         }
         return false;
     }

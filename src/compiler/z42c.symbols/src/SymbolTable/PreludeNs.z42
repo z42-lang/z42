@@ -16,26 +16,18 @@
 // ⚠️ `z42.core`（标准库包）≠ `z42c.core`（编译器包），别混。
 namespace Z42.Symbols;
 
+using Z42.Core;
+
 public static class PreludeNs {
 
-    // 免 `using` 恒可见的命名空间。**唯一的字面量出处。**
-    // 镜像 `ImportedSymbolLoader._isPrelude("z42.core")` 所提供的那些 ns。
+    // 免 `using` 恒可见的命名空间，委托 `Z42.Core.Prelude` 唯一定义。
     public static string[] All() {
-        string[] r = new string[2];
-        r[0] = "Std";
-        r[1] = "Std.Runtime";
-        return r;
+        return Prelude.Namespaces();
     }
 
     // 这个 ns 是不是 prelude（⇒ 不写 `using` 也能引用它的类型）。
     public static bool Contains(string ns) {
-        string[] a = PreludeNs.All();
-        int i = 0;
-        while (i < a.Length) {
-            if (a[i] == ns) { return true; }
-            i = i + 1;
-        }
-        return false;
+        return Prelude.ContainsNamespace(ns);
     }
 
     // prelude 的**根** ns —— `Object` / `String` 这些核心类型声明所在处。
@@ -43,5 +35,5 @@ public static class PreludeNs {
     // 不给命名空间的话 `Fqn()` 退化成裸名，那个合成类型就与真正的 `Std.Object`
     // **成了两个不同的名义身份**（实测：同一次构建里 `fqn=Object` 4975 次、
     // `fqn=Std.Object` 887 次，各自拿到不同的 intern id）。
-    public static string Root() { return PreludeNs.All()[0]; }
+    public static string Root() { return Prelude.RootNamespace(); }
 }

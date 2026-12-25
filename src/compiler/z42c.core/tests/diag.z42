@@ -140,3 +140,97 @@ void test_merge_grows_past_double_capacity_and_reuses_truncated_storage() {
     Assert.Equal("next", bag.Get(2).Message);
     Assert.False(bag.HasWarnings());
 }
+
+[Test]
+void test_span_helpers_and_cover() {
+    var empty = Span.Empty();
+    Assert.True(empty.IsEmpty());
+    Assert.Equal(0, empty.Length());
+    Assert.Equal("(1,1)", empty.FormatLocation());
+
+    var a = new Span(4, 9, 2, 5, "src/a.z42");
+    var b = new Span(12, 16, 2, 13, "src/a.z42");
+    Assert.Equal(5, a.Length());
+    Assert.True(a.ContainsOffset(4));
+    Assert.True(a.ContainsOffset(8));
+    Assert.False(a.ContainsOffset(9));
+    Assert.Equal("src/b.z42(2,5)", a.WithFile("src/b.z42").FormatLocation());
+
+    var covered = Span.Cover(a, b);
+    Assert.Equal(4, covered.Start);
+    Assert.Equal(16, covered.End);
+    Assert.Equal(2, covered.Line);
+    Assert.Equal(5, covered.Column);
+
+    var reversed = Span.Cover(b, a);
+    Assert.Equal(4, reversed.Start);
+    Assert.Equal(16, reversed.End);
+    Assert.Equal(5, reversed.Column);
+
+    var atLine = Span.AtLine("m.z42", 0, -2);
+    Assert.Equal("m.z42(1,1)", atLine.FormatLocation());
+}
+
+[Test]
+void test_exit_codes_and_catalog() {
+    Assert.Equal(0, ExitCode.Ok);
+    Assert.Equal(1, ExitCode.BuildError);
+    Assert.Equal(2, ExitCode.UsageError);
+
+    Assert.Equal(DiagnosticCategory.Lexer, DiagnosticCatalog.CategoryOf(DiagnosticCodes.UnterminatedString));
+    Assert.Equal(DiagnosticCategory.Parser, DiagnosticCatalog.CategoryOf(DiagnosticCodes.UnexpectedToken));
+    Assert.Equal(DiagnosticCategory.TypeCheck, DiagnosticCatalog.CategoryOf(DiagnosticCodes.TypeMismatch));
+    Assert.Equal(DiagnosticCategory.IrGen, DiagnosticCatalog.CategoryOf(DiagnosticCodes.UnsupportedSyntax));
+    Assert.Equal(DiagnosticCategory.Package, DiagnosticCatalog.CategoryOf(DiagnosticCodes.UnresolvedUsing));
+    Assert.Equal(DiagnosticCategory.Package, DiagnosticCatalog.CategoryOf("WS007"));
+    Assert.Equal(DiagnosticCategory.Interop, DiagnosticCatalog.CategoryOf(DiagnosticCodes.InternalCompilerError));
+    Assert.Equal(DiagnosticCategory.CallBinding, DiagnosticCatalog.CategoryOf(DiagnosticCodes.TooManyArguments));
+    Assert.Equal(DiagnosticCategory.Style, DiagnosticCatalog.CategoryOf("style.fnLinesHard"));
+    Assert.Equal(DiagnosticCategory.Plugin, DiagnosticCatalog.CategoryOf("webgen.route"));
+    Assert.Equal(DiagnosticCategory.Unknown, DiagnosticCatalog.CategoryOf("nope"));
+
+    Assert.Equal("TypeCheck", DiagnosticCategory.Name(DiagnosticCategory.TypeCheck));
+    Assert.Equal(DiagnosticSeverity.Warning, DiagnosticCatalog.DefaultSeverity(DiagnosticCodes.UnnecessaryUsing));
+    Assert.Equal(DiagnosticSeverity.Warning, DiagnosticCatalog.DefaultSeverity("style.fnLinesHard"));
+    Assert.Equal(DiagnosticSeverity.Info, DiagnosticCatalog.DefaultSeverity("style.fnLines"));
+    Assert.True(DiagnosticCatalog.IsCompilerCode(DiagnosticCodes.TypeMismatch));
+    Assert.False(DiagnosticCatalog.IsCompilerCode("style.fnLines"));
+}
+
+[Test]
+void test_bag_utilities_and_renderer() {
+    var src = new SourceText("int x = 1;\n\tstring y = nope;\n", "demo.z42");
+    var nopeSpan = src.SpanOf(23, 27);
+    var d = Diagnostic.Error(DiagnosticCodes.UndefinedSymbol, "undefined 'nope'", nopeSpan);
+    Assert.Equal(DiagnosticCategory.TypeCheck, d.Category());
+    Assert.Equal("other.z42(2,13): E0401: undefined 'nope'", d.WithFile("other.z42").Format());
+
+    string snippet = DiagnosticRenderer.FormatWithSnippet(d, src);
+    string expected = "demo.z42(2,13): E0401: undefined 'nope'\n"
+        + "  2 | \tstring y = nope;\n"
+        + "    | \t           ^~~~";
+    Assert.Equal(expected, snippet);
+
+    Assert.Equal("z42c build: 2 error(s) in demo.z42",
+        DiagnosticRenderer.FormatGroupHeader("z42c build", 2, true, "demo.z42"));
+    Assert.Equal("z42c build: 1 warning(s) in demo.z42",
+        DiagnosticRenderer.FormatGroupHeader("z42c build", 1, false, "demo.z42"));
+    Assert.Equal("  line", DiagnosticRenderer.FormatIndented("line"));
+
+    var bag = new DiagnosticBag();
+    Assert.True(bag.IsEmpty());
+    bag.Add(d);
+    bag.Warning(DiagnosticCodes.UnnecessaryUsing, "unused", Span.AtFile("demo.z42"));
+    bag.Info("style.fnLines", "long fn", Span.AtFile("demo.z42"));
+    Assert.False(bag.IsEmpty());
+    Assert.Equal(1, bag.ErrorCount());
+    Assert.Equal(1, bag.WarningCount());
+    Assert.Equal(1, bag.InfoCount());
+    Assert.Equal(3, bag.ToArray().Length);
+    Assert.Equal(3, bag.FormatAll().Length);
+    Assert.Equal(1, DiagnosticRenderer.FormatBySeverity(bag, DiagnosticSeverity.Warning).Length);
+    bag.Clear();
+    Assert.True(bag.IsEmpty());
+    Assert.Equal(0, bag.Count());
+}
+

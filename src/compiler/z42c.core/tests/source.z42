@@ -1,0 +1,99 @@
+// z42c.core 源文本与路径模型单测（LineMap / SourceText / SourcePath）。
+namespace Z42cCoreSourceTests;
+
+using Z42.Core;
+using Std.Harness;
+
+[Test]
+void test_linemap_empty_and_single_line() {
+    var empty = new LineMap("");
+    Assert.Equal(0, empty.TextLength());
+    Assert.Equal(1, empty.LineCount());
+    Assert.Equal(0, empty.LogicalLineCount());
+    Assert.Equal(1, empty.LineNumberAt(0));
+    Assert.Equal(1, empty.ColumnNumberAt(0));
+    Assert.Equal(0, empty.OffsetAt(0, 0));
+    Assert.Equal(-1, empty.OffsetAt(0, 1));
+
+    var single = new LineMap("abc");
+    Assert.Equal(1, single.LineCount());
+    Assert.Equal(1, single.LogicalLineCount());
+    Assert.Equal(0, single.LineStart(0));
+    Assert.Equal(3, single.LineEnd(0));
+    Assert.Equal(3, single.OffsetAt(0, 3));
+    Assert.Equal(-1, single.OffsetAt(0, 4));
+}
+
+[Test]
+void test_linemap_lf_crlf_cr_and_logical_lines() {
+    var map = new LineMap("ab\ncd\r\nef\rg\n");
+    // 物理行槽：0="ab", 1="cd", 2="ef", 3="g", 4=""(EOF)
+    Assert.Equal(5, map.LineCount());
+    Assert.Equal(4, map.LogicalLineCount());
+
+    Assert.Equal(0, map.LineStart(0));
+    Assert.Equal(2, map.LineEnd(0));
+    Assert.Equal(3, map.LineStart(1));
+    Assert.Equal(5, map.LineEnd(1));
+    Assert.Equal(7, map.LineStart(2));
+    Assert.Equal(9, map.LineEnd(2));
+    Assert.Equal(10, map.LineStart(3));
+    Assert.Equal(11, map.LineEnd(3));
+
+    // CRLF 中间落在 '\n'（offset 6）时归回第 1 行末尾列。
+    Assert.Equal(1, map.LineIndexAt(6));
+    Assert.Equal(3, map.ColumnNumberAt(6));
+
+    Assert.Equal(4, map.LineNumberAt(10));
+    Assert.Equal(1, map.ColumnNumberAt(10));
+}
+
+[Test]
+void test_linemap_utf16_astral_columns() {
+    // 第 0 行: "a中😀b\n" -> 标量下标: a=0, 中=1, 😀=2, b=3, \n=4
+    // UTF-16 列: a=0, 中=1, 😀=2..3(占 2 单元), b=4
+    var map = new LineMap("a中😀b\nx");
+    Assert.Equal(0, map.Utf16ColumnAt(0));
+    Assert.Equal(1, map.Utf16ColumnAt(1));
+    Assert.Equal(2, map.Utf16ColumnAt(2));
+    Assert.Equal(4, map.Utf16ColumnAt(3));
+
+    Assert.Equal(0, map.OffsetAtUtf16(0, 0));
+    Assert.Equal(1, map.OffsetAtUtf16(0, 1));
+    Assert.Equal(2, map.OffsetAtUtf16(0, 2));
+    Assert.Equal(-1, map.OffsetAtUtf16(0, 3)); // 落在代理对中间
+    Assert.Equal(3, map.OffsetAtUtf16(0, 4));
+    Assert.Equal(4, map.OffsetAtUtf16(0, 5)); // 行尾（\n 位置）
+    Assert.Equal(-1, map.OffsetAtUtf16(0, 6)); // 越过行尾
+}
+
+[Test]
+void test_sourcetext_slices_and_spans() {
+    var st = new SourceText("first\r\nsecond\nthird", "pkg/main.z42");
+    Assert.Equal(3, st.LogicalLineCount());
+    Assert.Equal("first", st.GetLineText(1));
+    Assert.Equal("second", st.GetLineText(2));
+    Assert.Equal("third", st.GetLineText(3));
+    Assert.Equal("", st.GetLineText(0));
+    Assert.Equal("", st.GetLineText(9));
+
+    var sp = st.SpanOf(7, 13);
+    Assert.Equal("pkg/main.z42(2,1)", sp.FormatLocation());
+    Assert.Equal(6, sp.Length());
+}
+
+[Test]
+void test_sourcepath_display_relativization() {
+    Assert.Equal("src/Main.z42", SourcePath.DisplayPathFrom("src/Main.z42", "/work/app"));
+    Assert.Equal("src/Main.z42", SourcePath.DisplayPathFrom("/work/app/src/Main.z42", "/work/app"));
+    Assert.Equal("src/Main.z42", SourcePath.DisplayPathFrom("/work/app/src/Main.z42", "/work/app/"));
+    Assert.Equal("/other/dir/Main.z42", SourcePath.DisplayPathFrom("/other/dir/Main.z42", "/work/app"));
+    Assert.Equal("/work/app2/Main.z42", SourcePath.DisplayPathFrom("/work/app2/Main.z42", "/work/app"));
+
+    string[] batch = new string[]{ "./a.z42", "/work/app/sub/b.z42", "/tmp/c.z42" };
+    string[] shown = SourcePath.DisplayPathsFrom(batch, "/work/app");
+    Assert.Equal(3, shown.Length);
+    Assert.Equal("./a.z42", shown[0]);
+    Assert.Equal("sub/b.z42", shown[1]);
+    Assert.Equal("/tmp/c.z42", shown[2]);
+}

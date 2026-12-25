@@ -680,7 +680,7 @@ private static string _fqTrimTypeArgs(string fq) {
         return true;
     }
 
-    private static bool _isPrelude(string pkg) { return pkg == "z42.core"; }
+    private static bool _isPrelude(string pkg) { return Prelude.IsPreludePackage(pkg); }
 
     // 普通类沿用激活层的短名规则。联合的布局键写入跨包签名，必须与声明包一致。
     private static bool _needsMangle(ExportedClass cl, string pkg, StrMap multi) {
