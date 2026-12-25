@@ -1,0 +1,53 @@
+//! Unit tests for lazy per-function ZBC body decoding (`LazyMemberBodies`).
+
+use super::*;
+
+const PACKED_TWO_MODULES: &[u8] = include_bytes!(
+    "../../../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-multi-module/source.zpkg"
+);
+
+#[test]
+fn modules_lazy_defers_blocks_and_matches_eager_decode() {
+    let eager = ZpkgReader::new(PACKED_TWO_MODULES).unwrap().modules().unwrap();
+    let (lazy, shared_pool) = ZpkgReader::new(PACKED_TWO_MODULES)
+        .unwrap()
+        .modules_lazy()
+        .unwrap();
+
+    assert_eq!(eager.len(), lazy.len());
+    for ((e_mod, e_ns), (l_mod, l_ns, bodies)) in eager.iter().zip(lazy.iter()) {
+        assert_eq!(e_ns, l_ns);
+        assert_eq!(e_mod.functions.len(), l_mod.functions.len());
+        assert_eq!(bodies.len(), l_mod.functions.len());
+        for (slot, (ef, lf)) in e_mod.functions.iter().zip(l_mod.functions.iter()).enumerate() {
+            assert!(lf.blocks.is_empty(), "lazy stub must not decode blocks eagerly");
+            assert_eq!(ef.name, lf.name);
+            assert_eq!(ef.param_count, lf.param_count);
+            assert_eq!(ef.ret_type, lf.ret_type);
+
+            let decoded = bodies.decode_function(slot, lf).unwrap();
+            assert_eq!(decoded.blocks.len(), ef.blocks.len());
+            assert_eq!(decoded.branch_targets.len(), ef.branch_targets.len());
+            assert_eq!(decoded.max_reg, ef.max_reg);
+            assert_eq!(decoded.exception_table().len(), ef.exception_table().len());
+            for (db, eb) in decoded.blocks.iter().zip(ef.blocks.iter()) {
+                assert_eq!(db.label, eb.label);
+                assert_eq!(db.instructions.len(), eb.instructions.len());
+                for (di, ei) in db.instructions.iter().zip(eb.instructions.iter()) {
+                    if let (
+                        Instruction::ConstStr { idx: d_idx, dst: d_dst },
+                        Instruction::ConstStr { idx: e_idx, dst: e_dst },
+                    ) = (di, ei)
+                    {
+                        assert_eq!(d_dst, e_dst);
+                        assert_eq!(
+                            shared_pool[*d_idx as usize],
+                            e_mod.string_pool[*e_idx as usize]
+                        );
+                    }
+                }
+            }
+        }
+        assert!(bodies.decode_function(bodies.len(), &l_mod.functions[0]).is_err());
+    }
+}

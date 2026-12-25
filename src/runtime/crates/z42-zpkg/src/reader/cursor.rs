@@ -13,6 +13,9 @@ impl<'a> Cursor<'a> {
     pub(super) fn new(data: &'a [u8]) -> Self { Cursor { data, pos: 0 } }
 
     #[inline(always)]
+    pub(super) fn pos(&self) -> usize { self.pos }
+
+    #[inline(always)]
     pub(super) fn remaining(&self) -> usize { self.data.len() - self.pos }
 
     #[inline(always)]

@@ -20,7 +20,7 @@ use crate::zpkg::Instruction;
 /// must degrade per-function to interp (the slot is cached as Rejected and the
 /// calling helper runs the bytecode on the interpreter), not fail the program.
 pub(crate) fn jit_unsupported_reason(func: &Function) -> Option<&'static str> {
-    for block in &func.blocks {
+    for block in &func.body().blocks {
         for instr in &block.instructions {
             if let Some(reason) = unsupported_reason(instr) {
                 return Some(reason);

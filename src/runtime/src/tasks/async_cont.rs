@@ -106,7 +106,7 @@ impl Suspension<'_> {
 }
 
 fn direct_call_sret_reg(func: &Function, block_idx: usize, instr_idx: usize) -> Option<u32> {
-    let ins = func.blocks.get(block_idx)?.instructions.get(instr_idx)?;
+    let ins = func.body().blocks.get(block_idx)?.instructions.get(instr_idx)?;
     match ins {
         crate::zpkg::ir::Instruction::Call(c) => c.args.last().copied(),
         crate::zpkg::ir::Instruction::VCall(v) => v.args.last().copied(),

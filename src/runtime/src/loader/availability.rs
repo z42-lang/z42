@@ -93,7 +93,7 @@ pub(crate) fn fold_availability(
         // 有异常表的函数只折不剪：z42 IR 的 CFG 只从终结子构建、**不含异常隐式边**，
         // 贸然移块会删掉 handler 可达的块 → miscompile。这条铁律与编译器侧
         // `IrDeadBranch`（ExcCount>0 时只折不移）逐字一致。
-        if !module.functions[fi].exception_table().is_empty() {
+        if !module.functions[fi].body().exception_table().is_empty() {
             stats.funcs_kept_for_exceptions += 1;
             continue;
         }
@@ -106,8 +106,13 @@ pub(crate) fn fold_availability(
 
 /// 模块里是否出现过探测 builtin。
 fn module_has_probe(module: &Module) -> bool {
+    if module.functions.iter().any(|f| f.is_body_lazy())
+        && !module.string_pool.iter().any(|s| s == SYM_AVAILABLE)
+    {
+        return false;
+    }
     module.functions.iter().any(|f| {
-        f.blocks.iter().any(|b| {
+        f.body().blocks.iter().any(|b| {
             b.instructions.iter().any(|i| matches!(
                 i, Instruction::Builtin(bi) if &*bi.name == SYM_AVAILABLE
             ))

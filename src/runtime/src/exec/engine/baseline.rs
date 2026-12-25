@@ -182,7 +182,7 @@ impl BaselineTier {
 
         let mut lazy_holder = None;
         let func = resolve_continuation_fn(ctx, module, meta, &mut lazy_holder)?;
-        let mut restored_len = func.max_reg as usize;
+        let mut restored_len = func.body().max_reg as usize;
         if let Some(&max_live) = meta.live_regs.iter().max() {
             restored_len = restored_len.max(max_live as usize + 1);
         }

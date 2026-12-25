@@ -90,6 +90,40 @@ impl<'a> ZpkgReader<'a> {
         let mods = mods.ok_or_else(|| anyhow::anyhow!("packed zpkg missing MODS section"))?;
         read_mods_section(mods, pool, sigs)
     }
+
+    /// Decode inner module metadata from a packed package while deferring
+    /// per-function bytecode body decoding to [`LazyMemberBodies`].
+    /// Returns `(members, shared_string_pool)` where every lazily decoded
+    /// `ConstStr` indexes directly into `shared_string_pool`.
+    pub fn modules_lazy(
+        &mut self,
+    ) -> Result<(Vec<(Module, String, std::sync::Arc<LazyMemberBodies>)>, Vec<String>)> {
+        if (self.flags & 0x04) != 0 {
+            bail!(
+                "zpkg has SymOnly flag set: it is a debug-symbol sidecar (.zsym), \
+                 not a loadable package"
+            );
+        }
+        let is_packed = self.flags & 0x01 != 0;
+        if !is_packed {
+            bail!(
+                "indexed zpkg cannot be loaded from bytes alone (scattered .zbc need \
+                 the package directory); load it by path"
+            );
+        }
+        let sigs = self.section(b"SIGS");
+        let mods = self.section(b"MODS")
+            .ok_or_else(|| anyhow::anyhow!("packed zpkg missing MODS section"))?;
+        let pool = self.pool()?;
+        let shared_strings: Vec<String> = pool.iter().map(|s| s.as_ref().to_owned()).collect();
+        let pool_arc: std::sync::Arc<[Box<str>]> = pool
+            .iter()
+            .map(|s| Box::<str>::from(s.as_ref()))
+            .collect::<Vec<_>>()
+            .into();
+        let members = read_mods_section_lazy(mods, pool, pool_arc, sigs)?;
+        Ok((members, shared_strings))
+    }
 }
 
 pub fn read_zpkg_meta(data: &[u8]) -> Result<ZpkgInfo> {
@@ -238,6 +272,65 @@ pub(super) fn read_mods_section(
             functions,
             func_index: rustc_hash::FxHashMap::default(),
         }, namespace));
+    }
+    sigs.finish()?;
+    Ok(result)
+}
+
+pub(super) fn read_mods_section_lazy(
+    sec: &[u8],
+    pool: &[impl AsRef<str>],
+    pool_arc: std::sync::Arc<[Box<str>]>,
+    signature_section: Option<&[u8]>,
+) -> Result<Vec<(Module, String, std::sync::Arc<LazyMemberBodies>)>> {
+    let mut cursor = Cursor::new(sec);
+    let module_count = cursor.read_u32()? as usize;
+    let mut result = Vec::with_capacity(module_count);
+    let mut sigs = PackedSignatures::new(signature_section)?;
+    let mut signatures = Vec::new();
+    let mut shared_pool = SharedStrPool::new(pool.len());
+
+    for _ in 0..module_count {
+        let member = PackedMember::read(&mut cursor)?;
+        let namespace = pool_str_owned(pool, member.namespace_index)?;
+        sigs.read_member(pool, &mut shared_pool, member.function_count, &mut signatures)?;
+
+        let classes = if member.types.is_empty() { Vec::new() } else { read_type(member.types, pool)? };
+        let lazy_bodies = std::sync::Arc::new(LazyMemberBodies::from_member(
+            std::sync::Arc::clone(&pool_arc),
+            member.functions,
+            &signatures,
+            &classes,
+        )?);
+        let debug = if member.debug.is_empty() { Vec::new() } else { read_dbug(member.debug, pool, &mut shared_pool)? };
+        let registers = if member.registers.is_empty() { Vec::new() } else { read_regt(member.registers)? };
+        let mut debug = debug.into_iter();
+        let mut registers = registers.into_iter();
+        let mut member_signatures = signatures.drain(..);
+        let func_count = lazy_bodies.len();
+        let functions = (0..func_count).map(|index| {
+            assemble_function(
+                index,
+                FuncBody {
+                    blocks: Vec::new(),
+                    branch_targets: Vec::new(),
+                    exception_table: Vec::new(),
+                    max_written_reg: 0,
+                },
+                member_signatures.next(),
+                debug.next().unwrap_or_default(),
+                registers.next().unwrap_or_default(),
+            )
+        }).collect::<Vec<_>>();
+
+        let name = if namespace.is_empty() { "unknown".to_owned() } else { namespace.clone() };
+        result.push((Module {
+            name,
+            string_pool: Vec::new(),
+            classes,
+            functions,
+            func_index: rustc_hash::FxHashMap::default(),
+        }, namespace, lazy_bodies));
     }
     sigs.finish()?;
     Ok(result)

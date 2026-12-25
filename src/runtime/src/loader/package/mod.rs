@@ -21,7 +21,7 @@ use crate::zpkg::reader::{
     parse_zbc_sidecar, parse_zpkg_sidecar, read_build_id, read_zbc, ZpkgReader,
 };
 
-use crate::loader::package::merge::merge_modules;
+use crate::loader::package::merge::{merge_modules, merge_modules_with_pool};
 pub mod decode;
 /// Intra-zpkg assembly: a package's internal compilation units merge into
 /// its single module at decode (zpkg-format semantics; the eager cross-package
