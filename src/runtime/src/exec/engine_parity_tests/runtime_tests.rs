@@ -806,3 +806,61 @@ fn async_function_keeps_baseline_plan_after_jit_compile() {
     assert_eq!(vm.core().exec().pending_plan_reclaim_len(), 0);
 }
 
+#[test]
+fn dispatch_vcall_resets_top_frame_pc_on_exit() {
+    use crate::exec::frames::{VmFrame, PC_UNSET};
+    use crate::exec::services;
+    use z42_abi::component::ComponentInterface;
+    use z42_abi::types::{AbiOpaqueSpan, AbiValue};
+    use z42_rs::engine::layout::NativeFrame;
+    use z42_rs::engine::services::{AbiRegBuffer, DispatchService};
+
+    let module = module_of(vec![func("T.Caller", vec![], Terminator::Ret { reg: None })]);
+    let vm = VmContext::new();
+    let caller = &module.functions[0];
+    let _module_guard = vm.exec().swap_active_module_override(&module);
+    crate::exec::push_frame(vm.as_ref().get_ref(), VmFrame::new_abi(caller, core::ptr::null()));
+    vm.exec().set_top_frame_pc(0x42);
+
+    let dispatch_ptr = services::lookup(DispatchService::ID, DispatchService::VERSION)
+        .expect("dispatch service")
+        .cast::<DispatchService>();
+    let mut regs = [AbiValue::NULL];
+    let mut frame = NativeFrame {
+        regs: AbiRegBuffer {
+            ptr: regs.as_mut_ptr(),
+            len: regs.len(),
+            cap: regs.len(),
+        },
+        ret: AbiValue::NULL,
+        has_ret: 0,
+        _pad: [0; 3],
+        frame_id: 0,
+        method_type_args: AbiOpaqueSpan::EMPTY,
+    };
+    let rc = unsafe {
+        ((*dispatch_ptr).vcall_frame)(
+            &mut frame,
+            (vm.as_ref().get_ref() as *const VmContext).cast(),
+            0,
+            0,
+            b"Missing".as_ptr(),
+            7,
+            core::ptr::null(),
+            0,
+            core::ptr::null(),
+            0x99,
+        )
+    };
+    assert_eq!(rc, 1, "null receiver vcall throws");
+    let site = vm.exec().top_vm_frame_site();
+    vm.exec().pop_frame();
+    let _ = vm.exec().swap_active_module_override(_module_guard);
+    assert_eq!(
+        site.map(|(_, pc)| pc),
+        Some(PC_UNSET),
+        "caller frame pc must be reset to PC_UNSET after vcall_frame returns"
+    );
+}
+
+
