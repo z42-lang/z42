@@ -98,13 +98,8 @@ pub(super) fn emit_guard_with_cached(
             load_payload_i64(b, addr)
         }
     };
-    let hdr = b
-        .ins()
-        .band_imm_s(bits, layout.obj_handle_addr_mask as i64);
-    let td = b
-        .ins()
-        .load(types::I64, flags, hdr, layout.obj_type_desc_offset);
-    let tid = b.ins().uload32(flags, td, layout.obj_type_id_offset);
+    let hdr = super::object_layout::mask_object_header(b, layout, bits);
+    let tid = super::object_layout::load_object_type_id_u64(b, layout, hdr);
     let icp = b.ins().iconst(ptr, entry as i64);
     let tid_hi = b.ins().ishl_imm_u(tid, 32);
     let want = b.ins().bor_imm_u(tid_hi, kind as i64);
@@ -604,18 +599,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.continue_if(is_obj, slow);
 
         let recv_bits = load_payload_i64(self.builder, recv_addr);
-        let hdr = self
-            .builder
-            .ins()
-            .band_imm_s(recv_bits, self.layout.obj_handle_addr_mask as i64);
-        let td = self
-            .builder
-            .ins()
-            .load(types::I64, flags, hdr, self.layout.obj_type_desc_offset);
-        let tid = self
-            .builder
-            .ins()
-            .uload32(flags, td, self.layout.obj_type_id_offset);
+        let hdr = super::object_layout::mask_object_header(self.builder, &self.layout, recv_bits);
+        let tid = super::object_layout::load_object_type_id_u64(self.builder, &self.layout, hdr);
         let cached_tid = self.builder.ins().ushr_imm_u(mono, 32);
         let tid_ok = self.builder.ins().icmp(IntCC::Equal, cached_tid, tid);
         self.continue_if(tid_ok, slow);
@@ -1208,18 +1193,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.continue_if(tags_ok, slow);
 
         let recv_bits = load_payload_i64(self.builder, recv_addr);
-        let hdr = self
-            .builder
-            .ins()
-            .band_imm_s(recv_bits, self.layout.obj_handle_addr_mask as i64);
-        let td = self
-            .builder
-            .ins()
-            .load(types::I64, flags, hdr, self.layout.obj_type_desc_offset);
-        let tid = self
-            .builder
-            .ins()
-            .uload32(flags, td, self.layout.obj_type_id_offset);
+        let hdr = super::object_layout::mask_object_header(self.builder, &self.layout, recv_bits);
+        let tid = super::object_layout::load_object_type_id_u64(self.builder, &self.layout, hdr);
         let cached_tid = self.builder.ins().ushr_imm_u(mono, 32);
         let tid_ok = self.builder.ins().icmp(IntCC::Equal, cached_tid, tid);
         self.continue_if(tid_ok, slow);
@@ -1967,18 +1942,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 load_payload_i64(self.builder, obj_addr)
             }
         };
-        let hdr = self
-            .builder
-            .ins()
-            .band_imm_s(bits, self.layout.obj_handle_addr_mask as i64);
-        let td = self
-            .builder
-            .ins()
-            .load(types::I64, flags, hdr, self.layout.obj_type_desc_offset);
-        let tid64 = self
-            .builder
-            .ins()
-            .uload32(flags, td, self.layout.obj_type_id_offset);
+        let hdr = super::object_layout::mask_object_header(self.builder, &self.layout, bits);
+        let tid64 = super::object_layout::load_object_type_id_u64(self.builder, &self.layout, hdr);
 
         if let (true, Some(cell)) = (has_field_ic, cell) {
             let icp = self
@@ -2305,7 +2270,6 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let pic_ptr = self.alloc_vcall_leaf_pic();
         let slow = self.builder.create_block();
         let done = self.builder.create_block();
-        let flags = MemFlagsData::trusted();
 
         const _: () = assert!(TAG_I64 == 0);
         let arg_prom = self.is_promoted(arg0);
@@ -2341,18 +2305,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 obj_addr_opt.expect("obj_addr loaded when not forwarded"),
             ),
         };
-        let hdr = self
-            .builder
-            .ins()
-            .band_imm_s(bits, self.layout.obj_handle_addr_mask as i64);
-        let td = self
-            .builder
-            .ins()
-            .load(types::I64, flags, hdr, self.layout.obj_type_desc_offset);
-        let tid32 = self
-            .builder
-            .ins()
-            .load(types::I32, flags, td, self.layout.obj_type_id_offset);
+        let hdr = super::object_layout::mask_object_header(self.builder, &self.layout, bits);
+        let tid32 = super::object_layout::load_object_type_id_i32(self.builder, &self.layout, hdr);
 
         let hit_blk = self.builder.create_block();
         self.builder.append_block_param(hit_blk, types::I64);
@@ -2606,7 +2560,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             InlineCell::Ref => {
                 if let Some((mode, promo)) = barrier {
                     let val_addr = reg_addr(self.builder, self.regs_base, val);
-                    self.emit_ref_store(hdr, cell_addr, val_addr, mode, promo, slow);
+                    self.emit_object_field_ref_store(hdr, cell_addr, val_addr, mode, promo, slow);
                 } else {
                     self.builder.ins().jump(slow, &[]);
                     self.builder.switch_to_block(slow);
@@ -2665,120 +2619,6 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             fast,
             slow,
         );
-    }
-
-    fn emit_ref_store(
-        &mut self,
-        hdr: CValue,
-        cell_addr: CValue,
-        val_addr: CValue,
-        mode: *const c_void,
-        promo: *const c_void,
-        slow: Block,
-    ) {
-        let flags = MemFlagsData::trusted();
-        let vtag = load_tag(self.builder, val_addr);
-        let vtag_w = self.builder.ins().uextend(types::I64, vtag);
-        let table = self
-            .builder
-            .ins()
-            .iconst(self.ptr, self.layout.value_tag_to_kind_ptr as i64);
-        let kaddr = self.builder.ins().iadd(table, vtag_w);
-        let kind = self.builder.ins().uload8(types::I64, flags, kaddr, 0);
-        let bad = self.builder.ins().icmp_imm_u(
-            IntCC::Equal,
-            kind,
-            self.layout.ref_word_slow_path_kind as i64,
-        );
-        self.continue_unless(bad, slow);
-        let payload = load_payload_i64(self.builder, val_addr);
-        let tagged = self.builder.ins().bor(payload, kind);
-        let zero = self.builder.ins().iconst(types::I64, 0);
-        let word = self.builder.ins().select(kind, tagged, zero);
-        let marking_addr = self
-            .builder
-            .ins()
-            .iconst(self.ptr, self.layout.satb_marking_heaps_addr as i64);
-        let marking = self.builder.ins().load(self.ptr, flags, marking_addr, 0);
-        self.continue_unless(marking, slow);
-
-        let store = self.builder.create_block();
-        let check = self.builder.create_block();
-        self.builder.ins().brif(kind, check, &[], store, &[]);
-        self.builder.switch_to_block(check);
-        let mode_addr = self.builder.ins().iconst(self.ptr, mode as i64);
-        let mode_v = self.builder.ins().uload8(types::I32, flags, mode_addr, 0);
-        let generational = self.builder.ins().icmp_imm_u(
-            IntCC::Equal,
-            mode_v,
-            self.layout.gc_mode_generational as i64,
-        );
-        let owner_chk = self.builder.create_block();
-        self.builder
-            .ins()
-            .brif(generational, owner_chk, &[], store, &[]);
-        self.builder.switch_to_block(owner_chk);
-        let promo_addr = self.builder.ins().iconst(self.ptr, promo as i64);
-        let promo_v = self.builder.ins().uload8(types::I32, flags, promo_addr, 0);
-        let tt = self
-            .builder
-            .ins()
-            .uload8(types::I32, flags, hdr, self.layout.obj_type_tag_offset);
-        let age = self.age_of(tt);
-        let old = self
-            .builder
-            .ins()
-            .icmp(IntCC::UnsignedGreaterThanOrEqual, age, promo_v);
-        let remembered = self
-            .builder
-            .ins()
-            .band_imm_u(tt, self.layout.obj_remembered_bit);
-        let not_remembered = self.builder.ins().icmp_imm_u(IntCC::Equal, remembered, 0);
-        let needs_value = self.builder.ins().band(old, not_remembered);
-        let value_chk = self.builder.create_block();
-        self.builder
-            .ins()
-            .brif(needs_value, value_chk, &[], store, &[]);
-
-        self.builder.switch_to_block(value_chk);
-        let is_array = self.builder.ins().icmp_imm_u(
-            IntCC::Equal,
-            kind,
-            self.layout.ref_word_rk_array as i64,
-        );
-        self.continue_unless(is_array, slow);
-        let vhdr = self
-            .builder
-            .ins()
-            .band_imm_s(payload, self.layout.obj_handle_addr_mask as i64);
-        let vtt = self
-            .builder
-            .ins()
-            .uload8(types::I32, flags, vhdr, self.layout.obj_type_tag_offset);
-        let vage = self.age_of(vtt);
-        let young = self
-            .builder
-            .ins()
-            .icmp(IntCC::UnsignedLessThan, vage, promo_v);
-        self.builder.ins().brif(young, slow, &[], store, &[]);
-
-        self.builder.switch_to_block(store);
-        let addr = self
-            .builder
-            .ins()
-            .iadd_imm_s(cell_addr, self.layout.obj_fields_offset as i64);
-        if cfg!(target_arch = "x86_64") {
-            self.builder.ins().store(flags, word, addr, 0);
-        } else {
-            self.builder.ins().atomic_store(flags, word, addr);
-        }
-    }
-
-    pub(super) fn age_of(&mut self, tt: CValue) -> CValue {
-        let shifted = self.builder.ins().ushr_imm_u(tt, self.layout.obj_age_shift);
-        self.builder
-            .ins()
-            .band_imm_u(shifted, self.layout.obj_age_mask)
     }
 
     pub(super) fn continue_unless(&mut self, cond: CValue, otherwise: Block) {

@@ -413,18 +413,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
         self.builder.switch_to_block(obj_blk);
         let obj_bits = load_payload_i64(self.builder, obj_addr);
-        let hdr = self
-            .builder
-            .ins()
-            .band_imm_s(obj_bits, self.layout.obj_handle_addr_mask as i64);
-        let td = self
-            .builder
-            .ins()
-            .load(types::I64, flags, hdr, self.layout.obj_type_desc_offset);
-        let tid = self
-            .builder
-            .ins()
-            .uload32(flags, td, self.layout.obj_type_id_offset);
+        let hdr = super::object_layout::mask_object_header(self.builder, &self.layout, obj_bits);
+        let tid = super::object_layout::load_object_type_id_u64(self.builder, &self.layout, hdr);
         let type_tag = self
             .builder
             .ins()

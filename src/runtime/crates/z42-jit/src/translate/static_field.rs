@@ -265,57 +265,6 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .store(flags, bits, cell, self.layout.static_payload_offset);
     }
 
-    fn emit_static_ref_store(&mut self, cell: CValue, val_addr: CValue, slow: Block) {
-        let flags = MemFlagsData::trusted();
-        let vtag = load_tag(self.builder, val_addr);
-        let vtag_w = self.builder.ins().uextend(types::I64, vtag);
-        let table = self
-            .builder
-            .ins()
-            .iconst(self.ptr, self.layout.value_tag_to_kind_ptr as i64);
-        let kaddr = self.builder.ins().iadd(table, vtag_w);
-        let kind = self.builder.ins().uload8(types::I64, flags, kaddr, 0);
-        let bad = self.builder.ins().icmp_imm_u(
-            IntCC::Equal,
-            kind,
-            self.layout.ref_word_slow_path_kind as i64,
-        );
-        self.continue_unless(bad, slow);
-        let payload = load_payload_i64(self.builder, val_addr);
-        let tagged = self.builder.ins().bor(payload, kind);
-        let zero = self.builder.ins().iconst(types::I64, 0);
-        let word = self.builder.ins().select(kind, tagged, zero);
-        let marking_addr = self
-            .builder
-            .ins()
-            .iconst(self.ptr, self.layout.satb_marking_heaps_addr as i64);
-        let marking = self.builder.ins().load(self.ptr, flags, marking_addr, 0);
-        self.continue_unless(marking, slow);
-        let tag_addr = self
-            .builder
-            .ins()
-            .iadd_imm_s(cell, self.layout.static_tag_offset as i64);
-        let w0 = self.builder.ins().load(types::I64, flags, tag_addr, 0);
-        let old_kind = self
-            .builder
-            .ins()
-            .band_imm_u(w0, self.layout.ref_word_kind_mask as i64);
-        let is_unset = self.builder.ins().icmp_imm_u(IntCC::Equal, w0, 0);
-        let is_direct = self.builder.ins().icmp_imm_u(IntCC::NotEqual, old_kind, 0);
-        let not_boxed = self.builder.ins().icmp_imm_u(
-            IntCC::NotEqual,
-            old_kind,
-            self.layout.ref_word_rk_boxed_value as i64,
-        );
-        let direct = self.builder.ins().band(is_direct, not_boxed);
-        let ok = self.builder.ins().bor(is_unset, direct);
-        let not_ok = self.builder.ins().icmp_imm_u(IntCC::Equal, ok, 0);
-        self.continue_unless(not_ok, slow);
-        let seen = self.builder.ins().atomic_cas(flags, tag_addr, w0, word);
-        let raced = self.builder.ins().icmp(IntCC::NotEqual, seen, w0);
-        self.continue_unless(raced, slow);
-    }
-
     fn static_get_helper(&mut self, dst: u32, field: AbiStr, field_id: u32) {
         let d = self.ri(dst);
         let (fp, fl) = self.span_val(field);
