@@ -300,7 +300,7 @@ fn element_names_with_class_markers_are_memoised_per_receiver() {
     assert_eq!(array_elem_for_activation(&ctx, element, &[], || Some(&entry)), crate::object::ElemType::intern("App.Entry[]"));
     assert_eq!(memo(&ctx), 2, "one entry per receiver arguments");
     let method = crate::object::ElemType::intern("$mta:0[]");
-    let mta = args(&["string"]).to_vec();
+    let mta = [std::sync::Arc::from("string")];
     assert_eq!(array_elem_for_activation(&ctx, method, &mta, || Some(&int)), crate::object::ElemType::intern("string[]"));
     assert_eq!(memo(&ctx), 2, "a method-level marker is never memoised");
     let _ = ctx.loader().load_module_bytes_into_vm(&[]); // fails to parse, still clears first
@@ -445,7 +445,7 @@ fn target_binding_skips_static_receivers_and_rebinds_generic_sites() {
     assert!(bind_target(&ctx, "Pkg.Leaf", &concrete, &[], || panic!("static receiver read")).is_none());
     let generic = TypeKeyCell::new();
     for (argument, expected) in [("int", "Std.Int32"), ("string", "Std.String")] {
-        let args = [argument.to_owned()];
+        let args = [std::sync::Arc::from(argument)];
         let target = bind_target(&ctx, "$mta:0", &generic, &args, || None);
         assert_eq!(target.as_deref(), Some(expected));
         assert_eq!(generic.get(), None);

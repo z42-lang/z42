@@ -43,8 +43,8 @@ fn func(
     })
 }
 
-fn mta(names: &[&str]) -> Box<[String]> {
-    names.iter().map(|s| s.to_string()).collect()
+fn mta(names: &[&str]) -> Box<[std::sync::Arc<str>]> {
+    names.iter().map(|s| std::sync::Arc::from(*s)).collect()
 }
 
 fn call(dst: u32, callee: &str, args: &[u32], type_args: &[&str]) -> Instruction {

@@ -594,7 +594,7 @@ fn generic_constructor_throws_the_current_instantiation_in_both_tiers() {
             else {
                 panic!("constructor did not throw")
             };
-            let args = [ty.to_owned()];
+            let args = [std::sync::Arc::from(ty)];
             let ExecOutcome::Thrown(actual) = call_compiled_with_mta(&vm, 1, &[], &args).unwrap()
             else {
                 panic!("native constructor did not throw")
@@ -603,7 +603,7 @@ fn generic_constructor_throws_the_current_instantiation_in_both_tiers() {
                 let Value::Object(obj) = exception else {
                     panic!("wrong exception: {exception:?}")
                 };
-                assert_eq!(obj.borrow().type_args_handle().as_slice(), &args);
+                assert_eq!(obj.borrow().type_args_handle().as_slice(), &[ty]);
             }
             assert!(!crate::exec::stack_guard::is_fatal(&vm));
         }

@@ -170,7 +170,7 @@ impl AbiU16Span {
     }
 }
 
-/// Opaque borrowed slice (e.g. Core's `&[String]` for `method_type_args` / `Typeof.type_args`)
+/// Opaque borrowed slice (e.g. Core's `&[Arc<str>]` for `method_type_args` / `Typeof.type_args`)
 /// passed straight through to Core services as `(ptr, len)` without copying.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]

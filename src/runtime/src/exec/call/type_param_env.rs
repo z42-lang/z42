@@ -17,10 +17,11 @@ use crate::object::{ReflectedTypeKey, TypeArgs, TypeDesc};
 use crate::object::Value;
 use crate::vm::VmContext;
 use std::borrow::Cow;
+use std::sync::Arc;
 
 /// Read a method parameter as a reflection Type. Missing arguments retain the
 /// synthetic T used by older bytecode.
-pub fn method_type_value(ctx: &VmContext, args: &[String], index: usize) -> Value {
+pub fn method_type_value(ctx: &VmContext, args: &[Arc<str>], index: usize) -> Value {
     match args.get(index) {
         Some(name) => (ctx.core().object_protocol().make_type_from_name)(ctx, name),
         None => (ctx.core().object_protocol().make_constructed_type)(ctx, "T", &[]),
@@ -28,7 +29,7 @@ pub fn method_type_value(ctx: &VmContext, args: &[String], index: usize) -> Valu
 }
 
 /// Read a method parameter's default value, or Null if the argument is missing.
-pub fn method_default_value(ctx: &VmContext, args: &[String], index: usize) -> Value {
+pub fn method_default_value(ctx: &VmContext, args: &[Arc<str>], index: usize) -> Value {
     args.get(index).map_or(Value::Null, |tag| zero_value_for_type(ctx, tag))
 }
 
@@ -40,12 +41,12 @@ pub fn class_default_value(ctx: &VmContext, recv: &Value, index: usize, owner: O
 
 #[derive(Clone, Copy)]
 pub struct TypeParamEnv<'m, 't> {
-    method_args: &'m [String],
+    method_args: &'m [Arc<str>],
     this: Option<&'t Value>,
 }
 
 impl<'m, 't> TypeParamEnv<'m, 't> {
-    pub fn new(method_args: &'m [String], this: Option<&'t Value>) -> Self {
+    pub fn new(method_args: &'m [Arc<str>], this: Option<&'t Value>) -> Self {
         Self { method_args, this }
     }
 
@@ -58,7 +59,7 @@ impl<'m, 't> TypeParamEnv<'m, 't> {
         'm: 's,
     {
         match m {
-            Marker::Method(i) => self.method_args.get(i).map(|arg| Cow::Borrowed(arg.as_str())),
+            Marker::Method(i) => self.method_args.get(i).map(|arg| Cow::Borrowed(arg.as_ref())),
             Marker::Class { index, owner } => class_type_arg(ctx, self.this?, index, Some(owner)),
         }
     }
@@ -80,9 +81,14 @@ impl<'m, 't> TypeParamEnv<'m, 't> {
     }
 
     /// Materialize a type with any activation-local markers in its name resolved.
-    pub fn reflect_type(&self, ctx: &VmContext, name: &str, args: &[String]) -> Value {
+    pub fn reflect_type(&self, ctx: &VmContext, name: &str, args: &[Arc<str>]) -> Value {
         let name = self.substituted(ctx, name);
-        (ctx.core().object_protocol().make_constructed_type)(ctx, &name, args)
+        if args.is_empty() {
+            (ctx.core().object_protocol().make_constructed_type)(ctx, &name, &[])
+        } else {
+            let owned: Vec<String> = args.iter().map(|s| s.as_ref().to_owned()).collect();
+            (ctx.core().object_protocol().make_constructed_type)(ctx, &name, &owned)
+        }
     }
 
     /// A type-test target (`is` / `as` / cast / `catch`) with its markers substituted. A target
@@ -236,7 +242,7 @@ fn declaration_key(td: &TypeDesc) -> ReflectedTypeKey {
 
 fn forwarded_key(
     ctx: &VmContext, name: &str, owner: &str, args: &[ReflectedTypeKey],
-    method_args: &[String], used: &mut bool,
+    method_args: &[Arc<str>], used: &mut bool,
 ) -> ReflectedTypeKey {
     use crate::zpkg::index::type_names::{canonical, erased};
     if let Some(element) = name.strip_suffix("[]") {

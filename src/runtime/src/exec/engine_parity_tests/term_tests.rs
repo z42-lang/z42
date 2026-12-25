@@ -397,7 +397,7 @@ fn check_typed_catch(indexed: bool) {
         vm.heap().alloc_object(td.clone(), vec![message], NativeData::None)
     };
     for (target, expected) in [("Std.Exception", 1), ("Demo.Other", 0), ("Std.Exception", 1)] {
-        let types = [target.to_owned()];
+        let types = [std::sync::Arc::from(target)];
         let arg = exception(&baseline);
         let result = crate::exec::engine::invoke_args(
             &baseline,

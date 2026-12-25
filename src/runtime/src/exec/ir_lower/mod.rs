@@ -207,7 +207,7 @@ fn str_intrinsic_of_vcall(
 }
 
 #[inline]
-fn has_forwarded_mta_flag(mta: &[String]) -> u8 {
+fn has_forwarded_mta_flag(mta: &[std::sync::Arc<str>]) -> u8 {
     u8::from(
         mta.iter()
             .any(|s| crate::zpkg::index::type_param_markers::has_markers(s)),
