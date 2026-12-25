@@ -121,13 +121,28 @@ public class Dictionary<TKey, TValue> : IBoxedStorage<TKey>, IBoxedStorage<TValu
     ///
     /// 缺键时将 `value` 重置为 `default(TValue)` 并返回 `false`，不插入新键。
     public bool TryGetValue(TKey key, ref TValue value) {
-        int e = this._index[this.FindSlot(key)];
-        if (e > 0) {
-            value = this._values[e - 1];
-            return true;
+        int hc = key.GetHashCode();
+        int h = (hc + (hc >> 31)) & 0x7FFFFFFF;
+        int[] index = this._index;
+        int[] hs = this._hashes;
+        int mask = index.Length - 1;
+        int s = h & mask;
+        int perturb = h;
+        while (true) {
+            int e = index[s];
+            if (e > 0) {
+                int i = e - 1;
+                if (hs[i] == h && this._keys[i].Equals(key)) {
+                    value = this._values[i];
+                    return true;
+                }
+            } else if (e == 0) {
+                value = default(TValue);
+                return false;
+            }
+            perturb = perturb >> 5;
+            s = (s * 5 + perturb + 1) & mask;
         }
-        value = default(TValue);
-        return false;
     }
 
     /// 仅当 key 不存在时插入（追加到末尾），返回是否成功插入（已存在则不覆盖、返回 false）。
@@ -144,9 +159,24 @@ public class Dictionary<TKey, TValue> : IBoxedStorage<TKey>, IBoxedStorage<TValu
 
     /// 返回 key 对应的值，不存在则返回调用方给定的 `defaultValue`。
     public TValue GetValueOrDefault(TKey key, TValue defaultValue) {
-        int e = this._index[this.FindSlot(key)];
-        if (e > 0) return this._values[e - 1];
-        return defaultValue;
+        int hc = key.GetHashCode();
+        int h = (hc + (hc >> 31)) & 0x7FFFFFFF;
+        int[] index = this._index;
+        int[] hs = this._hashes;
+        int mask = index.Length - 1;
+        int s = h & mask;
+        int perturb = h;
+        while (true) {
+            int e = index[s];
+            if (e > 0) {
+                int i = e - 1;
+                if (hs[i] == h && this._keys[i].Equals(key)) return this._values[i];
+            } else if (e == 0) {
+                return defaultValue;
+            }
+            perturb = perturb >> 5;
+            s = (s * 5 + perturb + 1) & mask;
+        }
     }
 
     /// 是否含 key。
