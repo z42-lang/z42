@@ -56,15 +56,18 @@ void _selfcheckBootstrapInput(string root) {
             throw new Exception("bootstrap input: original source root and effective excludes");
         }
         TomlValue dep = parsed.Get("dependencies").Get("input.dep");
+        TomlValue pluginInc = parsed.Get("plugins").Get("input.hook").Get("include");
         if (dep.ContainsKey("path") || dep.Get("version").AsString() != "*" || dep.Get("deploy").AsString() != "sdk"
-            || !parsed.Get("project").Get("pack").AsBool() || parsed.Get("build").Get("incremental").AsBool()) {
-            throw new Exception("bootstrap input: preserve options and name-only prerequisite");
+            || !parsed.Get("project").Get("pack").AsBool() || parsed.Get("build").Get("incremental").AsBool()
+            || parsed.Get("build").Get("output_dir").AsString() != staged
+            || pluginInc.Count() != 1 || pluginInc.At(0).AsString() != Path.Join(source, "hook.z42")) {
+            throw new Exception("bootstrap input: preserve options, isolated output_dir, plugin rebase and name-only prerequisite");
         }
         File.Delete(prerequisite);
         _selfcheckBootstrapRejected(toml, staged, libs, "prerequisite was not prebuilt");
         _selfcheckBootstrapRejected(toml, Path.Join(root, "src/compiler/z42c.core"), libs, "outside a source workspace");
     } finally { Directory.Delete(dir, true); }
-    Console.WriteLine("  ✅ bootstrap input: effective sources, options, prerequisites and isolated staging");
+    Console.WriteLine("  ✅ bootstrap input: effective sources, plugin rebase, isolated output_dir, options and prerequisites");
 }
 
 void _selfcheckBootstrapRejected(string toml, string staging, string libs, string expected) {

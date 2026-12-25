@@ -23,10 +23,43 @@ string _bootstrapInputManifest(string toml, string staging, string compileLibs) 
     sourceTable.Set("include", exact);
     sourceTable.Set("exclude", TomlValue.OfArray());
     root.Set("sources", sourceTable);
+    _bootstrapRebasePlugins(root, sourceDir);
+    _bootstrapIsolateBuildDir(root, staging);
     _bootstrapNameOnlyDeps(root, compileLibs);
     string input = Path.Join(staging, manifest.Project.Name + ".z42.toml");
     File.WriteAllText(input, TomlValue.Stringify(root));
     return input;
+}
+
+void _bootstrapRebasePlugins(TomlValue root, string sourceDir) {
+    if (!root.ContainsKey("plugins") || !root.Get("plugins").IsTable()) { return; }
+    TomlValue plugins = root.Get("plugins");
+    foreach (var name in plugins.Keys()) {
+        TomlValue entry = plugins.Get(name);
+        if (!entry.IsTable()) { continue; }
+        if (entry.ContainsKey("path") && entry.Get("path").IsString()) {
+            string p = entry.Get("path").AsString();
+            if (!Path.IsRooted(p)) { entry.Set("path", TomlValue.OfString(Path.Normalize(Path.Join(sourceDir, p)))); }
+        }
+        foreach (var key in new string[] { "include", "exclude" }) {
+            if (!entry.ContainsKey(key) || !entry.Get(key).IsArray()) { continue; }
+            TomlValue arr = entry.Get(key);
+            TomlValue rebased = TomlValue.OfArray();
+            for (int i = 0; i < arr.Count(); i = i + 1) {
+                string pat = arr.At(i).AsString();
+                rebased.Add(TomlValue.OfString(Path.IsRooted(pat) ? pat : Path.Join(sourceDir, pat)));
+            }
+            entry.Set(key, rebased);
+        }
+    }
+}
+
+void _bootstrapIsolateBuildDir(TomlValue root, string staging) {
+    TomlValue build = root.ContainsKey("build") && root.Get("build").IsTable()
+        ? root.Get("build") : TomlValue.OfTable();
+    build.Set("output_dir", TomlValue.OfString(staging));
+    build.Set("dist_dir", TomlValue.OfString("${output_dir}"));
+    root.Set("build", build);
 }
 
 // All path prerequisites have already been prebuilt into compile-libs in dependency order.
