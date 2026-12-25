@@ -76,6 +76,11 @@ public sealed class ProjectManifest {
     /// 条目形态同 [plugins]；只记进产物 PLGS 段（名 + 精确版本），不作用于本工程自己的构建。
     /// 仅 lib 有意义（exe 无人依赖）；plugin 工程禁写（携带链终止）——消费方报。
     public DepEntry[] PluginExports; public int PluginExportCount;
+    // ── [syntax] 原始值、工作区继承层与 CLI --syntax 覆盖（三层分离决议）──────────────
+    // 编码："true" / "false" / "str:<text>" / "bad"。追加在末尾守种子构造器 ABI。
+    public string[] SyntaxRawValues;
+    public string[] WsSyntaxNames;  public string[] WsSyntaxRawValues;  public int WsSyntaxCount;
+    public string[] CliSyntaxNames; public string[] CliSyntaxRawValues; public int CliSyntaxCount;
     public ProjectManifest(ProjectInfo project, Sources sources, BuildConfig build,
                            Profile[] profiles, int profileCount,
                            DepEntry[] deps, int depCount,
@@ -106,6 +111,26 @@ public sealed class ProjectManifest {
         this.Plugins = new DepEntry[0]; this.PluginCount = 0;
         this.PluginDisables = new string[0]; this.PluginDisableCount = 0;
         this.PluginExports = new DepEntry[0]; this.PluginExportCount = 0;
+        this.SyntaxRawValues = new string[0];
+        this.WsSyntaxNames = new string[0]; this.WsSyntaxRawValues = new string[0]; this.WsSyntaxCount = 0;
+        this.CliSyntaxNames = new string[0]; this.CliSyntaxRawValues = new string[0]; this.CliSyntaxCount = 0;
+    }
+
+    /// 取第 i 项 `[syntax]` 的编码值；兼容只填了 SyntaxValues 的旧构造方。
+    public string RawSyntaxAt(int i) {
+        if (this.SyntaxRawValues != null && i < this.SyntaxRawValues.Length) { return this.SyntaxRawValues[i]; }
+        return this.SyntaxValues[i] ? "true" : "false";
+    }
+
+    /// 追加一条命令行 `--syntax <key>=<val>` 覆盖（按命令行顺序保留，后于清单 [syntax] 决议）。
+    public void AddCliSyntax(string name, string raw) {
+        int n = this.CliSyntaxCount;
+        string[] nk = new string[n + 1];
+        string[] nv = new string[n + 1];
+        int i = 0;
+        while (i < n) { nk[i] = this.CliSyntaxNames[i]; nv[i] = this.CliSyntaxRawValues[i]; i = i + 1; }
+        nk[n] = name; nv[n] = raw;
+        this.CliSyntaxNames = nk; this.CliSyntaxRawValues = nv; this.CliSyntaxCount = n + 1;
     }
 
     /// 本工程源发现的有效 exclude：`[sources].exclude`，再加上住在工程目录里的插件源——

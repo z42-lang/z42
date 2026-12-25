@@ -253,10 +253,11 @@ public class Logger {
 > （公开 `PascalCase` / 私有 `_camelCase`），不加 `t_` 前缀——差异通过 attribute /
 > modifier / 类型表达。
 
-## 11. 文件名：PascalCase，匹配主类型名
+## 11. 文件名：PascalCase，匹配主类型名（`Global.z42` 为编译期硬契约）
 
 ```
 src/
+├── Global.z42             # 包级全局声明唯一入口（global using + [ModuleInit]，编译期强制）
 ├── Calculator.z42         # public class Calculator
 ├── IDisposable.z42        # public interface IDisposable
 ├── Exceptions/
@@ -267,6 +268,8 @@ src/
 
 **一文件一主类型**（如 C# / Java / Swift）。例外：紧密耦合的辅助类型（如 `record CacheEntry`
 只服务于 `Cache`）可与主类型同文件。
+
+**`Global.z42` 双向编译期契约**：包级全局机制（`global using` 命名空间与类型别名、顶层 `[ModuleInit]` 初始化函数）**只允许**写在包源码根唯一的 `Global.z42`（`src/Global.z42` 或扁平根 `Global.z42`，大小写精确匹配，违反报 **E0211**）；反过来 `Global.z42` **不得**混放普通类型或普通函数（违反报 **E0212**），见[命名空间与 `using`](../language/namespaces.md#global-using-与-globalz42-专属契约)。
 
 > 不用 `snake_case.z42`（Rust 风格）——与命名空间 / 类型名形成视觉断层；
 > 不用 `kebab-case.z42`（Web 风格）—— `-` 在标识符里非法。

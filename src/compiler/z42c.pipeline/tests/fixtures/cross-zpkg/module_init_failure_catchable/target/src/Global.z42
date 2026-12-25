@@ -1,0 +1,4 @@
+namespace Demo.MiFail;
+
+[ModuleInit]
+void Init() { throw new Exception("boom"); }

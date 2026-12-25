@@ -24,6 +24,11 @@ internal static class WorkspaceWorkerPlan {
                 writer.WriteStr(graph.DepFlat[graph.DepOff[i] + d]);
             }
         }
+        writer.WriteU32(CliSyntax.Count);
+        for (int s = 0; s < CliSyntax.Count; s = s + 1) {
+            writer.WriteStr(CliSyntax.Keys[s]);
+            writer.WriteStr(CliSyntax.Raws[s]);
+        }
         File.WriteAllBytes(file, writer.ToBytes());
     }
 
@@ -52,6 +57,14 @@ internal static class WorkspaceWorkerPlan {
             lengths[i] = reader.U32();
             if (lengths[i] < 0 || lengths[i] > count) { throw new Exception("invalid package worker dependencies"); }
             for (int d = 0; d < lengths[i]; d = d + 1) { deps.Add(reader.Str(reader.U16())); }
+        }
+        int synCount = reader.U32();
+        if (synCount < 0 || synCount > 256) { throw new Exception("invalid package worker syntax count"); }
+        CliSyntax.Reset();
+        for (int s = 0; s < synCount; s = s + 1) {
+            string sk = reader.Str(reader.U16());
+            string sv = reader.Str(reader.U16());
+            CliSyntax.AddRaw(sk, sv);
         }
         if (reader.Pos != reader.Data.Length) { throw new Exception("invalid package worker plan size"); }
         if (Murmur3.Hash128Hex(File.ReadAllBytes(manifests[node])) != pin) {

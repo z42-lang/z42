@@ -1,0 +1,5 @@
+namespace Demo;
+
+public class ImpureInGlobal {
+    public static int Value() { return 1; }
+}

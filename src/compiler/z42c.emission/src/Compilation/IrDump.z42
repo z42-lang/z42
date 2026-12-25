@@ -195,13 +195,64 @@ public static class IrDump {
     public static string[] ActivationNsOf(CompilationUnit cu) {
         string[] us = IrDump.UsingsOf(cu);
         string[] chain = NsScope.Chain(cu.HasNamespace ? cu.Namespace : "");
-        string[] r = new string[us.Length + chain.Length];
+        string[] aliasNs = IrDump._aliasActivationNs(cu);
+        string[] r = new string[us.Length + chain.Length + aliasNs.Length];
         int k = 0;
         int i = 0;
         while (i < us.Length) { r[k] = us[i]; k = k + 1; i = i + 1; }
         i = 0;
         while (i < chain.Length) { r[k] = chain[i]; k = k + 1; i = i + 1; }
+        i = 0;
+        while (i < aliasNs.Length) { r[k] = aliasNs[i]; k = k + 1; i = i + 1; }
         return r;
+    }
+
+    private static string[] _aliasActivationNs(CompilationUnit cu) {
+        string[] acc = new string[4];
+        int n = 0;
+        int i = 0;
+        while (i < cu.DeclCount) {
+            if (cu.Decls[i] is UsingAliasDecl) {
+                IrDump._collectTypeNs((cu.Decls[i] as UsingAliasDecl).Target, ref acc, ref n);
+            }
+            i = i + 1;
+        }
+        if (n == 0) { return new string[0]; }
+        string[] res = new string[n];
+        int j = 0;
+        while (j < n) { res[j] = acc[j]; j = j + 1; }
+        return res;
+    }
+
+    private static void _collectTypeNs(TypeExpr te, ref string[] acc, ref int n) {
+        if (te == null) { return; }
+        if (te is NamedType) {
+            NamedType nt = te as NamedType;
+            int dot = nt.Name.LastIndexOf('.');
+            if (dot > 0) {
+                string[] ch = NsScope.Chain(nt.Name.Substring(0, dot));
+                int c = 0;
+                while (c < ch.Length) {
+                    if (n == acc.Length) {
+                        string[] b = new string[acc.Length * 2];
+                        int m = 0; while (m < n) { b[m] = acc[m]; m = m + 1; }
+                        acc = b;
+                    }
+                    acc[n] = ch[c]; n = n + 1; c = c + 1;
+                }
+            }
+            int a = 0;
+            while (a < nt.ArgCount) { IrDump._collectTypeNs(nt.Args[a], ref acc, ref n); a = a + 1; }
+        } else if (te is ArrayType) {
+            IrDump._collectTypeNs((te as ArrayType).Elem, ref acc, ref n);
+        } else if (te is NullableType) {
+            IrDump._collectTypeNs((te as NullableType).Inner, ref acc, ref n);
+        } else if (te is FuncTypeExpr) {
+            FuncTypeExpr ft = te as FuncTypeExpr;
+            int p = 0;
+            while (p < ft.ParamCount) { IrDump._collectTypeNs(ft.Params[p], ref acc, ref n); p = p + 1; }
+            IrDump._collectTypeNs(ft.Ret, ref acc, ref n);
+        }
     }
     public static string[] ExtractUsings(string src, string file) {
         return UsingsOf(new Parser(src, file).ParseCompilationUnit());

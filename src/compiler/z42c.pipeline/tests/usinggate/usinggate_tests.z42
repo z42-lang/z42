@@ -261,10 +261,38 @@ void test_duplicate_using_warns_W0608() {
     Assert.Equal(0, ugCount(art, "W0607"));
 }
 
+string[] ug3(string g, string a, string b) { string[] s = new string[3]; s[0] = g; s[1] = a; s[2] = b; return s; }
+
+CompileArtifacts ugCompileGLints(string[] srcs, IrModule[] cachedMods, CachedNsMeta[] cachedMetas,
+                                 string[] keys, string[] sevs, bool wae) {
+    string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
+    string[] dirs = libs.Split(":");
+    int n = srcs.Length;
+    string[] files = new string[n];
+    string[] hashes = new string[n];
+    int i = 0;
+    while (i < n) { files[i] = i == 0 ? "Global.z42" : ("f" + i.ToString() + ".z42"); hashes[i] = "H" + i.ToString(); i = i + 1; }
+    CompileInputs cin = new CompileInputs();
+    cin.Texts = srcs; cin.Files = files; cin.SrcHashes = hashes; cin.SrcCount = n;
+    cin.Cus = IrDump.ParseAll(srcs, files, n);
+    cin.CachedMods = cachedMods; cin.CachedMetas = cachedMetas;
+    cin.Name = "demo.ug"; cin.Version = "0.1.0"; cin.Kind = "lib";
+    cin.HasEntry = false; cin.Entry = "";
+    cin.IsRelease = false;
+    if (keys != null) { cin.Lints = new LintConfig(keys, sevs, keys.Length, wae); }
+    cin.LibsDirs = dirs; cin.LibsDirsN = dirs.Length;
+    cin.DeclaredDeps = new string[0]; cin.DepCount = 0;
+    return PackageCompile.Compile(cin);
+}
+
+CompileArtifacts ugCompileG(string[] srcs) {
+    return ugCompileGLints(srcs, null, null, null, null, false);
+}
+
 [Test]
 void test_using_covered_by_global_using_warns_W0608() {
     if (!ugHasLibs()) { return; }
-    CompileArtifacts art = ugCompile(ug2("global using A;\n" + ugLibA(),
+    CompileArtifacts art = ugCompileG(ug3("global using A;\n", ugLibA(),
         "namespace B;\nusing A;\nint F() { return Helper.Who(); }\n"));
     Assert.Equal(1, ugCount(art, "global using A;` already imports it"));
 }
@@ -321,17 +349,17 @@ CompileArtifacts ugCompileCached(string[] srcs, IrModule[] cachedMods, CachedNsM
 
 [Test]
 void test_cached_file_still_reports_E0436_after_global_using_removed() {
-    // 第一次：f0 的 `global using A;` 让 f1 不写 using 也能用 `W`。第二次：f0 删掉 global using、f1 源码没变走 cached ——
-    // f1 的同包跨 ns 引用必须报 E0436。修前 cached 文件只回填 `UsedDepNs`（依赖包那一半），`A` 是本包 ns ⇒ 不报。
+    // 第一次：Global.z42 的 `global using A;` 让 f2 不写 using 也能用 `W`。第二次：Global.z42 删掉 global using、f2 源码没变走 cached ——
+    // f2 的同包跨 ns 引用必须报 E0436。修前 cached 文件只回填 `UsedDepNs`（依赖包那一半），`A` 是本包 ns ⇒ 不报。
     if (!ugHasLibs()) { return; }
-    string f1 = "namespace B;\nint F() { W w = new W(); return w.V; }\n";
-    CompileArtifacts a1 = ugCompile(ug2("global using A;\n" + ugLibA(), f1));
+    string f2 = "namespace B;\nint F() { W w = new W(); return w.V; }\n";
+    CompileArtifacts a1 = ugCompileG(ug3("global using A;\n", ugLibA(), f2));
     Assert.Equal(0, a1.ErrorCount);
-    IrModule[] cm = new IrModule[2]; cm[1] = a1.Cms[1].Module;
-    CachedNsMeta[] meta = new CachedNsMeta[2];
-    meta[1] = new CachedNsMeta(a1.Cms[1].UsedDepNs, a1.Cms[1].UsedDepNsCount);
-    meta[1].UsedNs = a1.Cms[1].UsedNs;
-    CompileArtifacts a2 = ugCompileCached(ug2(ugLibA(), f1), cm, meta);
+    IrModule[] cm = new IrModule[3]; cm[2] = a1.Cms[2].Module;
+    CachedNsMeta[] meta = new CachedNsMeta[3];
+    meta[2] = new CachedNsMeta(a1.Cms[2].UsedDepNs, a1.Cms[2].UsedDepNsCount);
+    meta[2].UsedNs = a1.Cms[2].UsedNs;
+    CompileArtifacts a2 = ugCompileGLints(ug3("", ugLibA(), f2), cm, meta, null, null, false);
     Assert.Equal(1, ugCount(a2, "namespace `A` is used but not imported"));
 }
 
@@ -349,16 +377,16 @@ void test_delegate_signature_resolves_types_through_using() {
 void test_global_using_unused_package_wide_warns_W0607() {
     // using-csharp-rules 3.6：`global using A;` 全包没有文件用到 A ⇒ W0607（报在声明处）。
     if (!ugHasLibs()) { return; }
-    CompileArtifacts art = ugCompile(ug2(ugLibA(), "namespace B;\nglobal using A;\nint F() { return 1; }\n"));
+    CompileArtifacts art = ugCompileG(ug3("namespace B;\nglobal using A;\n", ugLibA(), "namespace B;\nint F() { return 1; }\n"));
     Assert.Equal(1, ugCount(art, "global using A;` — no file in the package uses it"));
 }
 
 [Test]
 void test_global_using_used_by_another_file_does_not_warn() {
-    // 声明在 f0、用在 f1：全包有人用 ⇒ 不报。也守 3.6 之前的误报：`namespace A;` 的文件里写 `global using A;`
+    // 声明在 Global.z42、用在 f2：全包有人用 ⇒ 不报。也守 3.6 之前的误报：`namespace A;` 的文件里写 `global using A;`
     // 曾被当成「本文件 ns，本来就可见」报 W0607 —— global using 是给全包别的文件用的。
     if (!ugHasLibs()) { return; }
-    CompileArtifacts art = ugCompile(ug2("global using A;\n" + ugLibA(), "namespace B;\nint F() { return Helper.Who(); }\n"));
+    CompileArtifacts art = ugCompileG(ug3("namespace A;\nglobal using A;\n", ugLibA(), "namespace B;\nint F() { return Helper.Who(); }\n"));
     Assert.Equal(0, art.ErrorCount);
     Assert.Equal(0, ugCount(art, "W0607"));
 }
@@ -427,7 +455,7 @@ void test_lints_wildcard_and_warnings_as_errors_cover_using_rules() {
 void test_lints_raise_global_using_W0607_to_error() {
     // 全包那一半（没人用的 `global using`）报的也是 W0607，同样听 [lints]。
     if (!ugHasLibs()) { return; }
-    CompileArtifacts art = ugCompileLints(ug2(ugLibA(), "namespace B;\nglobal using A;\nint F() { return 1; }\n"),
+    CompileArtifacts art = ugCompileGLints(ug3("namespace B;\nglobal using A;\n", ugLibA(), "namespace B;\nint F() { return 1; }\n"),
         null, null, ugOne("W0607"), ugOne("error"), false);
     Assert.Equal(1, ugCount(art, "no file in the package uses it"));
     Assert.Equal(1, art.ErrorCount);
@@ -437,7 +465,7 @@ void test_lints_raise_global_using_W0607_to_error() {
 void test_lints_report_both_halves_in_one_build() {
     // 升成 error 之后，逐文件与全包两半的发现一次报全：后跑的那半不能被先落盘的 error 挡掉。
     if (!ugHasLibs()) { return; }
-    CompileArtifacts art = ugCompileLints(ug2("global using A;\n" + ugLibA(),
+    CompileArtifacts art = ugCompileGLints(ug3("global using A;\n", ugLibA(),
         "namespace B;\nusing Std;\nint F() { return 1; }\n"),
         null, null, ugOne("W0607"), ugOne("error"), false);
     Assert.Equal(1, ugCount(art, "no file in the package uses it"));   // 全包那一半

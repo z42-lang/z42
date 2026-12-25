@@ -24,10 +24,16 @@ public static class UsingLint {
         string fileNs = cu.HasNamespace ? cu.Namespace : "";
         string[] seen = new string[cu.DeclCount];
         int sn = 0;
+        string[] seenAliases = new string[cu.DeclCount];
+        int san = 0;
         int i = 0;
         while (i < cu.DeclCount) {
             Decl d = cu.Decls[i];
             i = i + 1;
+            if (d is UsingAliasDecl) {
+                UsingLint._checkAlias(cu, d as UsingAliasDecl, seenAliases, ref san, diags, duplicateSev);
+                continue;
+            }
             if (!(d is UsingDecl)) { continue; }
             UsingDecl u = d as UsingDecl;
             if (u.Injected) { continue; }
@@ -51,6 +57,20 @@ public static class UsingLint {
             } else if (!u.IsGlobal && !UsingLint._has(used, used.Length, u.Name)) {
                 UsingLint._report(cu, diags, unnecessarySev, DiagnosticCodes.UnnecessaryUsing, "unnecessary `using " + u.Name + ";` — nothing in this file uses it", u.Span);
             }
+        }
+    }
+
+    private static void _checkAlias(CompilationUnit cu, UsingAliasDecl ua, string[] seenAliases, ref int san, DiagnosticBag diags, int duplicateSev) {
+        if (ua.Injected) { return; }
+        if (UsingLint._has(seenAliases, san, ua.Name)) {
+            UsingLint._report(cu, diags, duplicateSev, DiagnosticCodes.DuplicateUsing,
+                "duplicate `using " + ua.Name + " = ...;` — alias `" + ua.Name + "` is already declared above in this file", ua.Span);
+            return;
+        }
+        seenAliases[san] = ua.Name; san = san + 1;
+        if (ua.CoveredByGlobal) {
+            UsingLint._report(cu, diags, duplicateSev, DiagnosticCodes.DuplicateUsing,
+                "`using " + ua.Name + " = ...;` is redundant — `global using " + ua.Name + " = ...;` already defines the same alias across the package", ua.Span);
         }
     }
 

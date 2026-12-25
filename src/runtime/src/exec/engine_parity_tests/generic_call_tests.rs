@@ -1882,5 +1882,339 @@ fn vcall_field_expr_pic_handles_nullary_unary_and_polymorphic_fallback() {
     assert!(matches!(call_fn(&vm, &module, da_fn, &[Value::Null, Value::I64(1)]), Ok(ExecOutcome::Thrown(_))));
 }
 
+#[test]
+fn vcall_expr_specialized_pic_handles_f64_arg_field_str_len_and_fallbacks() {
+    use crate::exec::services::dispatch_vcall_slow_hits;
+    use crate::object::tokens::TypeId;
+    use crate::object::{FieldSlot, NativeData, TypeDesc};
+    use crate::zpkg::ir::{BuiltinInsn, FieldGetInsn};
+    use crate::zpkg::IrType;
+
+    let make_td = |id: u32, name: &str, base_name: Option<&str>, adj: &str, read: &str, size: &str| {
+        std::sync::Arc::new(TypeDesc {
+            id: TypeId(id),
+            name: name.into(),
+            class_flags: 0,
+            visibility: 0,
+            base_name: base_name.map(Into::into),
+            fields: Vec::new(),
+            field_index: Default::default(),
+            vtable: vec![
+                ("Adjust".into(), adj.into()),
+                ("Read".into(), read.into()),
+                ("Size".into(), size.into()),
+            ],
+            vtable_index: [("Adjust".into(), 0), ("Read".into(), 1), ("Size".into(), 2)]
+                .into_iter()
+                .collect(),
+            cold: None,
+        })
+    };
+
+    let make_item_td = |id: u32, name: &str, leading_pad: bool| {
+        let mut fields = Vec::new();
+        let mut field_index = Vec::new();
+        if leading_pad {
+            fields.push(FieldSlot { name: "Pad".into(), type_tag: "int".into(), visibility: 0 });
+            field_index.push(("Pad".into(), 0usize));
+        }
+        let amount_idx = fields.len();
+        fields.push(FieldSlot { name: "Amount".into(), type_tag: "int".into(), visibility: 0 });
+        field_index.push(("Amount".into(), amount_idx));
+        std::sync::Arc::new(TypeDesc {
+            id: TypeId(id),
+            name: name.into(),
+            class_flags: 0,
+            visibility: 0,
+            base_name: None,
+            fields,
+            field_index: field_index.into_iter().collect(),
+            vtable: Vec::new(),
+            vtable_index: Default::default(),
+            cold: None,
+        })
+    };
+
+    let make_adjust = |name: &str, imm: f64, is_add: bool| {
+        let op = if is_add {
+            Instruction::Add { dst: 3, a: 1, b: 2 }
+        } else {
+            Instruction::Sub { dst: 3, a: 1, b: 2 }
+        };
+        let mut f = func(
+            name,
+            2,
+            false,
+            vec![Instruction::ConstF64 { dst: 2, val: imm }, op],
+            Some(3),
+        );
+        f.reg_types = Box::from([IrType::Ref, IrType::F64, IrType::F64, IrType::F64]);
+        f.max_reg = 3;
+        f.prepare();
+        f
+    };
+    let make_read = |name: &str, imm: i64, is_add: bool| {
+        let op = if is_add {
+            Instruction::Add { dst: 4, a: 2, b: 3 }
+        } else {
+            Instruction::Sub { dst: 4, a: 2, b: 3 }
+        };
+        let mut f = func(
+            name,
+            2,
+            false,
+            vec![
+                Instruction::FieldGet(Box::new(FieldGetInsn {
+                    dst: 2,
+                    obj: 1,
+                    field_name: "Amount".into(),
+                })),
+                Instruction::ConstI64 { dst: 3, val: imm },
+                op,
+            ],
+            Some(4),
+        );
+        f.reg_types = Box::from([IrType::Ref, IrType::Ref, IrType::Unknown, IrType::I64, IrType::I32]);
+        f.max_reg = 4;
+        f.prepare();
+        f
+    };
+    let make_size = |name: &str, imm: i64, is_add: bool| {
+        let op = if is_add {
+            Instruction::Add { dst: 4, a: 2, b: 3 }
+        } else {
+            Instruction::Sub { dst: 4, a: 2, b: 3 }
+        };
+        let mut f = func(
+            name,
+            2,
+            false,
+            vec![
+                Instruction::VCall(Box::new(VCallInsn {
+                    dst: 2,
+                    obj: 1,
+                    method: "get_Length".into(),
+                    args: Box::new([]),
+                    method_type_args: Box::default(),
+                })),
+                Instruction::ConstI64 { dst: 3, val: imm },
+                op,
+            ],
+            Some(4),
+        );
+        f.reg_types = Box::from([IrType::Ref, IrType::Str, IrType::Unknown, IrType::I64, IrType::I32]);
+        f.max_reg = 4;
+        f.prepare();
+        f
+    };
+
+    let mut str_len_fn = func(
+        "Std.String.get_Length",
+        1,
+        false,
+        vec![Instruction::Builtin(Box::new(BuiltinInsn {
+            dst: 1,
+            name: "__str_length".into(),
+            args: Box::new([0]),
+        }))],
+        Some(1),
+    );
+    str_len_fn.reg_types = Box::from([IrType::Str, IrType::I64]);
+    str_len_fn.max_reg = 1;
+    str_len_fn.prepare();
+
+    // `value = target.Adjust(value)` exercises dst == arg0 in-place overwrite.
+    let mut call_adj = func(
+        "CallAdjust",
+        2,
+        true,
+        vec![Instruction::VCall(Box::new(VCallInsn {
+            dst: 1,
+            obj: 0,
+            method: "Adjust".into(),
+            args: Box::new([1]),
+            method_type_args: Box::default(),
+        }))],
+        Some(1),
+    );
+    call_adj.reg_types = Box::from([IrType::Ref, IrType::F64]);
+    call_adj.max_reg = 1;
+    call_adj.prepare();
+
+    let mut call_read = func(
+        "CallRead",
+        2,
+        true,
+        vec![Instruction::VCall(Box::new(VCallInsn {
+            dst: 2,
+            obj: 0,
+            method: "Read".into(),
+            args: Box::new([1]),
+            method_type_args: Box::default(),
+        }))],
+        Some(2),
+    );
+    call_read.reg_types = Box::from([IrType::Ref, IrType::Ref, IrType::I32]);
+    call_read.max_reg = 2;
+    call_read.prepare();
+
+    let mut call_size = func(
+        "CallSize",
+        2,
+        true,
+        vec![Instruction::VCall(Box::new(VCallInsn {
+            dst: 2,
+            obj: 0,
+            method: "Size".into(),
+            args: Box::new([1]),
+            method_type_args: Box::default(),
+        }))],
+        Some(2),
+    );
+    call_size.reg_types = Box::from([IrType::Ref, IrType::Str, IrType::I32]);
+    call_size.max_reg = 2;
+    call_size.prepare();
+
+    let mut module = module_of(vec![
+        str_len_fn,
+        make_adjust("T0.Adjust", 5.0, true),
+        make_adjust("T1.Adjust", 3.0, false),
+        make_adjust("T2.Adjust", 2.0, true),
+        make_read("T0.Read", 1, true),
+        make_read("T1.Read", 1, false),
+        make_read("T2.Read", 2, true),
+        make_size("T0.Size", 1, true),
+        make_size("T1.Size", 1, false),
+        make_size("T2.Size", 2, true),
+        call_adj,
+        call_read,
+        call_size,
+    ]);
+    let std_str = std::sync::Arc::new(TypeDesc {
+        id: TypeId::UNRESOLVED,
+        name: "Std.String".into(),
+        class_flags: 0,
+        visibility: 0,
+        base_name: None,
+        fields: Vec::new(),
+        field_index: Default::default(),
+        vtable: Vec::new(),
+        vtable_index: Default::default(),
+        cold: None,
+    });
+    module.type_registry.insert("Std.String".into(), std_str.clone());
+
+    let vm = VmContext::new();
+    // Register `Std.String` (no cctor) so `CompileLookup` recognizes `get_Length` as barrier-free.
+    vm.loader().install_lazy_loader(None, 0);
+    vm.core()
+        .loader()
+        .lazy_loader
+        .write()
+        .as_mut()
+        .unwrap()
+        .insert_type("Std.String".into(), std_str);
+    let mut cfg = default_config();
+    cfg.threshold = 1;
+    install(&vm, &module, cfg).unwrap();
+    for i in 0..module.functions.len() {
+        assert!(resolve_id(&vm, i), "fn {i} ({}) must compile", module.functions[i].name);
+    }
+
+    let t0 = make_td(100, "P0", None, "T0.Adjust", "T0.Read", "T0.Size");
+    let t1 = make_td(101, "P1", Some("P0"), "T1.Adjust", "T1.Read", "T1.Size");
+    let t2 = make_td(102, "P2", Some("P0"), "T2.Adjust", "T2.Read", "T2.Size");
+    let o0 = vm.heap().alloc_object(t0, Vec::new(), NativeData::None);
+    let o1 = vm.heap().alloc_object(t1, Vec::new(), NativeData::None);
+    let o2 = vm.heap().alloc_object(t2, Vec::new(), NativeData::None);
+    let item_a = vm.heap().alloc_object(
+        make_item_td(200, "ItemA", false),
+        vec![Value::I64(10)],
+        NativeData::None,
+    );
+    let item_b = vm.heap().alloc_object(
+        make_item_td(201, "ItemB", true),
+        vec![Value::I64(99), Value::I64(25)],
+        NativeData::None,
+    );
+    let ascii_s = Value::Str(vm.heap().alloc_str("hello"));
+    let utf8_s = Value::Str(vm.heap().alloc_str("αβγ"));
+
+    let adj_fn = &module.functions[idx(&module, "CallAdjust")];
+    let read_fn = &module.functions[idx(&module, "CallRead")];
+    let size_fn = &module.functions[idx(&module, "CallSize")];
+
+    // F64: bimorphic warm + megamorphic o2 + zero slow hits on warm o0/o1.
+    for (obj, x, expected) in [(o0, 2.5, 7.5), (o1, 10.0, 7.0), (o0, 1.0, 6.0), (o1, 4.0, 1.0), (o2, 3.0, 5.0)] {
+        let j = call_fn(&vm, &module, adj_fn, &[obj, Value::F64(x)]);
+        let i = invoke_baseline(&vm, &module, adj_fn, &[obj, Value::F64(x)]);
+        assert!(
+            matches!((j, i), (Ok(ExecOutcome::Returned(Some(Value::F64(a)))), Ok(ExecOutcome::Returned(Some(Value::F64(b))))) if a == expected && b == expected),
+            "Adjust mismatch for expected={expected}"
+        );
+    }
+    let slow_before = dispatch_vcall_slow_hits();
+    assert!(matches!(call_fn(&vm, &module, adj_fn, &[o0, Value::F64(3.0)]), Ok(ExecOutcome::Returned(Some(Value::F64(v)))) if v == 8.0));
+    assert!(matches!(call_fn(&vm, &module, adj_fn, &[o1, Value::F64(8.0)]), Ok(ExecOutcome::Returned(Some(Value::F64(v)))) if v == 5.0));
+    assert_eq!(dispatch_vcall_slow_hits(), slow_before);
+
+    // ArgFieldConst: bimorphic warm on item_a, arg_tid mismatch fallback on item_b, megamorphic o2.
+    for (obj, item, expected) in [
+        (o0, item_a, 11),
+        (o1, item_a, 9),
+        (o0, item_a, 11),
+        (o1, item_a, 9),
+        (o0, item_b, 26),
+        (o1, item_b, 24),
+        (o2, item_a, 12),
+    ] {
+        let j = call_fn(&vm, &module, read_fn, &[obj, item]);
+        let i = invoke_baseline(&vm, &module, read_fn, &[obj, item]);
+        assert!(
+            matches!((j, i), (Ok(ExecOutcome::Returned(Some(Value::I64(a)))), Ok(ExecOutcome::Returned(Some(Value::I64(b))))) if a == expected && b == expected),
+            "Read mismatch for expected={expected}"
+        );
+    }
+    let slow_before = dispatch_vcall_slow_hits();
+    assert!(matches!(call_fn(&vm, &module, read_fn, &[o0, item_a]), Ok(ExecOutcome::Returned(Some(Value::I64(11))))));
+    assert!(matches!(call_fn(&vm, &module, read_fn, &[o1, item_a]), Ok(ExecOutcome::Returned(Some(Value::I64(9))))));
+    assert_eq!(dispatch_vcall_slow_hits(), slow_before);
+
+    // StrLenConst: bimorphic ASCII fast path, non-ASCII fallback, megamorphic o2.
+    for (obj, s, expected) in [
+        (o0, ascii_s, 6),
+        (o1, ascii_s, 4),
+        (o0, ascii_s, 6),
+        (o1, ascii_s, 4),
+        (o0, utf8_s, 4),
+        (o1, utf8_s, 2),
+        (o2, ascii_s, 7),
+    ] {
+        let j = call_fn(&vm, &module, size_fn, &[obj, s]);
+        let i = invoke_baseline(&vm, &module, size_fn, &[obj, s]);
+        assert!(
+            matches!((j, i), (Ok(ExecOutcome::Returned(Some(Value::I64(a)))), Ok(ExecOutcome::Returned(Some(Value::I64(b))))) if a == expected && b == expected),
+            "Size mismatch for expected={expected}"
+        );
+    }
+    let slow_before = dispatch_vcall_slow_hits();
+    assert!(matches!(call_fn(&vm, &module, size_fn, &[o0, ascii_s]), Ok(ExecOutcome::Returned(Some(Value::I64(6))))));
+    assert!(matches!(call_fn(&vm, &module, size_fn, &[o1, ascii_s]), Ok(ExecOutcome::Returned(Some(Value::I64(4))))));
+    assert_eq!(dispatch_vcall_slow_hits(), slow_before);
+
+    // Null receiver and null arg0 throw identically in both engines.
+    for (f, args) in [
+        (adj_fn, [Value::Null, Value::F64(1.0)]),
+        (read_fn, [Value::Null, item_a]),
+        (read_fn, [o0, Value::Null]),
+        (size_fn, [Value::Null, ascii_s]),
+        (size_fn, [o0, Value::Null]),
+    ] {
+        assert!(matches!(call_fn(&vm, &module, f, &args), Ok(ExecOutcome::Thrown(_))));
+        assert!(matches!(invoke_baseline(&vm, &module, f, &args), Ok(ExecOutcome::Thrown(_))));
+    }
+}
+
+
 
 

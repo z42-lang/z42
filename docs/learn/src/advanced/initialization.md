@@ -10,6 +10,15 @@
 {{#include ../../../../examples/advanced/initialization/lib/z42.toml}}
 ```
 
+## 创建 `lib/src/Global.z42`
+
+包级初始化函数 `[ModuleInit]` 放在包源码根的 `Global.z42` 中：
+
+```z42
+// examples/advanced/initialization/lib/src/Global.z42
+{{#include ../../../../examples/advanced/initialization/lib/src/Global.z42}}
+```
+
 ## 创建 `lib/src/Ticket.z42`
 
 ```z42

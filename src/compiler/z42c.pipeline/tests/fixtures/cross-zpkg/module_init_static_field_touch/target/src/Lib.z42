@@ -5,13 +5,6 @@
 // 判时，这次触达不会运行本包的初始化器——用户读到的是初始化器还没跑时的值。
 namespace Demo.ModInit;
 
-using Std.IO;
-
-static class Boot {
-    [ModuleInit]
-    static void Init() { Console.WriteLine("module-init"); }
-}
-
 public static class Counter {
     public static int Value = 7;
 }

@@ -1,0 +1,518 @@
+// 包级全局声明双向契约（`Global.z42`）与 `global using`（命名空间 + 类型别名）前端注入。
+//
+// 双向锁定（规则 `global_file_scope`，默认 strict=Deny；`[syntax] compat = "migrate"` 降级为 W0302）：
+//   · 正向位置锁（E0211）：`global using`（含包级类型别名）与 `[ModuleInit]` 仅允许出现在包源码根唯一的 `Global.z42`
+//     （`src/Global.z42` 或扁平根 `Global.z42`）；子目录 `Sub/Global.z42`、错误大小写 `global.z42` 或多份 `Global.z42` 均拒绝。
+//   · 反向纯净锁（E0212）：`Global.z42` 仅允许承载 `global using`、顶层 `[ModuleInit]` 函数以及文件自身的 `namespace` / `using`。
+//
+// 注入分两步挂在 `SymbolCollector.CollectAll`（使单轮编译、增量编译、FrontEnd 与 z42d MethodNavigation 同口径）：
+//   1. 入口处校验双向契约并把 `global using Ns;` 注入各 CU；
+//   2. 全部本地与导入类型 stub / delegate 入表后，在 `Global.z42` 自身作用域内校验 `global using Id = Type;` 目标并改写为
+//      全限定 TypeExpr 后注入其余 CU（消费文件无需重复 `using` 目标所在的命名空间，同时仍正常记录跨包 DEPS）。
+namespace Z42.Symbols;
+
+using Z42.Core;
+using Z42.Syntax;
+
+public static class GlobalPrelude {
+
+    public static void ValidateAndInjectNamespaces(CompilationUnit[] cus, string[] files, int cuCount, DiagnosticBag diags) {
+        if (cus == null || cuCount <= 0) { return; }
+        int mode = GlobalPrelude._migrationMode(cus, cuCount);
+        if (!GlobalPrelude._isSingleSynthetic(cus, files, cuCount) && diags != null) {
+            GlobalPrelude._validateFiles(cus, files, cuCount, mode, diags);
+        }
+        GlobalPrelude.InjectNamespacesOnly(cus, cuCount);
+    }
+
+    public static void InjectNamespacesOnly(CompilationUnit[] cus, int count) {
+        string[] globals = new string[8];
+        int gc = 0;
+        int ci = 0;
+        while (ci < count) {
+            CompilationUnit cu = cus[ci];
+            int di = 0;
+            while (cu != null && di < cu.DeclCount) {
+                if (cu.Decls[di] is UsingDecl) {
+                    UsingDecl u = cu.Decls[di] as UsingDecl;
+                    if (u.IsGlobal && !GlobalPrelude._containsStr(globals, gc, u.Name)) {
+                        if (gc == globals.Length) { globals = GlobalPrelude._growStrs(globals, gc); }
+                        globals[gc] = u.Name;
+                        gc = gc + 1;
+                    }
+                }
+                di = di + 1;
+            }
+            ci = ci + 1;
+        }
+        if (gc == 0) { return; }
+        ci = 0;
+        while (ci < count) {
+            if (cus[ci] != null) { GlobalPrelude._injectNsIntoCu(cus[ci], globals, gc); }
+            ci = ci + 1;
+        }
+    }
+
+    public static void InjectGlobalAliases(SymbolTable table, CompilationUnit[] cus, int cuCount, SymbolCollector sc) {
+        if (cus == null || cuCount <= 0) { return; }
+        int si = 0;
+        while (si < cuCount) {
+            CompilationUnit srcCu = cus[si];
+            if (srcCu != null && GlobalPrelude._hasGlobalAlias(srcCu)) {
+                SymbolTable view = table.WithCu(srcCu);
+                GlobalPrelude._processCuGlobalAliases(table, cus, cuCount, si, srcCu, view, sc);
+            }
+            si = si + 1;
+        }
+    }
+
+    private static bool _hasGlobalAlias(CompilationUnit cu) {
+        int i = 0;
+        while (i < cu.DeclCount) {
+            if (cu.Decls[i] is UsingAliasDecl && (cu.Decls[i] as UsingAliasDecl).IsGlobal) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    private static void _processCuGlobalAliases(SymbolTable table, CompilationUnit[] cus, int cuCount,
+                                                int srcIdx, CompilationUnit srcCu, SymbolTable view, SymbolCollector sc) {
+        int di = 0;
+        while (di < srcCu.DeclCount) {
+            if (srcCu.Decls[di] is UsingAliasDecl) {
+                UsingAliasDecl ua = srcCu.Decls[di] as UsingAliasDecl;
+                if (ua.IsGlobal && !ua.Injected) {
+                    Z42Type resolved = view.ResolveType(ua.Target);
+                    if (sc != null) { sc._chkTypeRefT(resolved, ua.Target, "", view, ua.Target.Span); }
+                    TypeExpr qualTarget = GlobalPrelude._qualifyType(view, ua.Target, 0);
+                    string qualDump = qualTarget.Dump();
+                    int ti = 0;
+                    while (ti < cuCount) {
+                        if (ti != srcIdx && cus[ti] != null) {
+                            GlobalPrelude._injectAliasIntoCu(table, cus[ti], ua.Name, qualTarget, qualDump);
+                        }
+                        ti = ti + 1;
+                    }
+                }
+            }
+            di = di + 1;
+        }
+    }
+
+    private static void _injectAliasIntoCu(SymbolTable table, CompilationUnit cu, string name, TypeExpr qualTarget, string qualDump) {
+        int di = 0;
+        while (di < cu.DeclCount) {
+            if (cu.Decls[di] is UsingAliasDecl) {
+                UsingAliasDecl own = cu.Decls[di] as UsingAliasDecl;
+                if (own.Name == name) {
+                    if (!own.IsGlobal && !own.Injected) {
+                        TypeExpr ownQual = GlobalPrelude._qualifyType(table.WithCu(cu), own.Target, 0);
+                        if (ownQual.Dump() == qualDump) { own.CoveredByGlobal = true; }
+                    }
+                    return;
+                }
+            }
+            di = di + 1;
+        }
+        GlobalPrelude._appendDecl(cu, GlobalPrelude._mkInjectedAlias(name, qualTarget, cu.Span));
+    }
+
+    private static UsingAliasDecl _mkInjectedAlias(string name, TypeExpr target, Span sp) {
+        UsingAliasDecl inj = new UsingAliasDecl(name, target, sp);
+        inj.Injected = true;
+        return inj;
+    }
+
+    private static void _injectNsIntoCu(CompilationUnit cu, string[] globals, int gc) {
+        int g = 0;
+        while (g < gc) {
+            bool has = false;
+            int di = 0;
+            while (di < cu.DeclCount) {
+                if (cu.Decls[di] is UsingDecl && (cu.Decls[di] as UsingDecl).Name == globals[g]) {
+                    has = true;
+                    UsingDecl own = cu.Decls[di] as UsingDecl;
+                    if (!own.IsGlobal && !own.Injected) { own.CoveredByGlobal = true; }
+                }
+                di = di + 1;
+            }
+            if (!has) {
+                UsingDecl inj = new UsingDecl(globals[g], cu.Span);
+                inj.Injected = true;
+                GlobalPrelude._appendDecl(cu, inj);
+            }
+            g = g + 1;
+        }
+    }
+
+    private static void _appendDecl(CompilationUnit cu, Decl d) {
+        if (cu.DeclCount == cu.Decls.Length) {
+            Decl[] nb = new Decl[cu.Decls.Length * 2 + 1];
+            int m = 0;
+            while (m < cu.DeclCount) { nb[m] = cu.Decls[m]; m = m + 1; }
+            cu.Decls = nb;
+        }
+        cu.Decls[cu.DeclCount] = d;
+        cu.DeclCount = cu.DeclCount + 1;
+    }
+
+    // ── TypeExpr 全限定化（`Global.z42` 作用域 → 独立于消费文件 `using` 的自足 TypeExpr）──────────
+
+    private static TypeExpr _qualifyType(SymbolTable view, TypeExpr te, int depth) {
+        if (te == null || depth > 16) { return te; }
+        if (te is ArrayType) {
+            ArrayType at = te as ArrayType;
+            return new ArrayType(GlobalPrelude._qualifyType(view, at.Elem, depth + 1), at.Span);
+        }
+        if (te is NullableType) {
+            NullableType nt0 = te as NullableType;
+            return new NullableType(GlobalPrelude._qualifyType(view, nt0.Inner, depth + 1), nt0.Span);
+        }
+        if (te is AssocBindingType) {
+            AssocBindingType ab = te as AssocBindingType;
+            return new AssocBindingType(ab.Name, GlobalPrelude._qualifyType(view, ab.Bound, depth + 1), ab.Span);
+        }
+        if (te is FuncTypeExpr) {
+            FuncTypeExpr ft = te as FuncTypeExpr;
+            TypeExpr[] ps = new TypeExpr[ft.ParamCount];
+            int p = 0;
+            while (p < ft.ParamCount) { ps[p] = GlobalPrelude._qualifyType(view, ft.Params[p], depth + 1); p = p + 1; }
+            FuncTypeExpr qft = new FuncTypeExpr(ps, ft.ParamCount, GlobalPrelude._qualifyType(view, ft.Ret, depth + 1), ft.Span);
+            qft.IsAsync = ft.IsAsync;
+            return qft;
+        }
+        if (te is NamedType) {
+            return GlobalPrelude._qualifyNamed(view, te as NamedType, depth);
+        }
+        return te;
+    }
+
+    private static TypeExpr _qualifyNamed(SymbolTable view, NamedType nt, int depth) {
+        if (nt.ArgCount == 0 && view.CurrentAliases != null) {
+            int aliasAt = view.CurrentAliases.Find(nt.Name);
+            if (aliasAt >= 0) {
+                TypeExpr aliasTarget = view.CurrentAliases.ValAt(aliasAt) as TypeExpr;
+                if (aliasTarget != null && !(aliasTarget is NamedType && (aliasTarget as NamedType).Name == nt.Name && (aliasTarget as NamedType).ArgCount == 0)) {
+                    return GlobalPrelude._qualifyType(view, aliasTarget, depth + 1);
+                }
+            }
+        }
+        TypeExpr[] qargs = new TypeExpr[nt.ArgCount];
+        int i = 0;
+        while (i < nt.ArgCount) {
+            qargs[i] = GlobalPrelude._qualifyType(view, nt.Args[i], depth + 1);
+            i = i + 1;
+        }
+        string qname = GlobalPrelude._qualifyHeadName(view, nt, qargs);
+        NamedType qnt = new NamedType(qname, qargs, nt.ArgCount, nt.Span);
+        qnt.TupleNames = nt.TupleNames;
+        qnt.IsAsync = nt.IsAsync;
+        qnt.Synthetic = nt.Synthetic;
+        return qnt;
+    }
+
+    private static string _qualifyHeadName(SymbolTable view, NamedType nt, TypeExpr[] qargs) {
+        string n = nt.Name;
+        if (n == "void" || n == "var" || PrimModel.IsBuiltin(n)
+            || n == "Func" || n == "Std.Func" || n == "Action" || n == "Std.Action"
+            || n == "Predicate" || n == "Std.Predicate") {
+            return n;
+        }
+        string ek = view.EnumKey(n);
+        if (ek == null && n.IndexOf('.') >= 0) { ek = view.EnumKey(n.Replace(".", "+")); }
+        if (ek != null) { return ek; }
+        string dk = view.DelegateKey(n);
+        if (dk == null && n.IndexOf('.') >= 0) { dk = view.DelegateKey(n.Replace(".", "+")); }
+        if (dk != null) { return dk; }
+        SymbolTable noAliasView = view.WithAliases(null);
+        Z42Type r = noAliasView.ResolveType(new NamedType(n, qargs, nt.ArgCount, nt.Span));
+        if (r is Z42InstantiatedType) {
+            Z42ClassType def = (r as Z42InstantiatedType).Def;
+            if (def != null) { return SymbolTable.QualOf(def.Namespace, def.Name()); }
+        }
+        if (r is Z42ClassType) {
+            Z42ClassType ct = r as Z42ClassType;
+            return SymbolTable.QualOf(ct.Namespace, ct.Name());
+        }
+        if (r is Z42InterfaceType) {
+            return (r as Z42InterfaceType).Fqn();
+        }
+        return n;
+    }
+
+    // ── `Global.z42` 双向契约校验 ──────────────────────────────────────────────────────────────
+
+    private static void _validateFiles(CompilationUnit[] cus, string[] files, int cuCount, int mode, DiagnosticBag diags) {
+        if (mode == SyntaxMigrationMode.Allow) { return; }
+        string commonDir = GlobalPrelude._commonRealDir(cus, files, cuCount);
+        int realCount = GlobalPrelude._countRealFiles(cus, files, cuCount);
+        string firstGlobalFile = "";
+        int i = 0;
+        while (i < cuCount) {
+            CompilationUnit cu = cus[i];
+            string rawFile = GlobalPrelude._rawFileOf(cu, files, i);
+            if (cu != null && !GlobalPrelude._isGeneratedOrSyntheticFile(rawFile)) {
+                string checkPath = cu.RelPath != null && cu.RelPath != "" ? GlobalPrelude._normPath(cu.RelPath) : GlobalPrelude._normPath(rawFile);
+                string baseName = GlobalPrelude._baseNameOf(checkPath);
+                if (baseName == "Global.z42") {
+                    firstGlobalFile = GlobalPrelude._validateGlobalCandidate(cu, rawFile, checkPath, cu.RelPath != "", commonDir, realCount, firstGlobalFile, mode, diags);
+                } else {
+                    GlobalPrelude._validateRegularFile(cu, rawFile, baseName, mode, diags);
+                }
+            }
+            i = i + 1;
+        }
+    }
+
+    private static string _validateGlobalCandidate(CompilationUnit cu, string rawFile, string checkPath, bool hasRelPath,
+                                                   string commonDir, int realCount, string firstGlobalFile, int mode, DiagnosticBag diags) {
+        if (!GlobalPrelude._isRootGlobalPath(checkPath, hasRelPath, commonDir, realCount)) {
+            Span fsp = new Span(0, 0, 1, 1, GlobalPrelude._diagFile(cu, rawFile));
+            GlobalPrelude._emit(cu, diags, mode, DiagnosticCodes.GlobalDeclOutsideGlobalFile,
+                "`Global.z42` must reside at the package source root (`src/Global.z42` or root `Global.z42`), not in subdirectory `"
+                + checkPath + "`", fsp);
+            return firstGlobalFile;
+        }
+        if (firstGlobalFile != "") {
+            Span dsp = new Span(0, 0, 1, 1, GlobalPrelude._diagFile(cu, rawFile));
+            GlobalPrelude._emit(cu, diags, mode, DiagnosticCodes.GlobalDeclOutsideGlobalFile,
+                "a package may contain at most one `Global.z42` (already declared at `" + firstGlobalFile
+                + "`); merge package-wide declarations into a single `Global.z42`", dsp);
+            return firstGlobalFile;
+        }
+        GlobalPrelude._validateGlobalPurity(cu, rawFile, mode, diags);
+        return GlobalPrelude._diagFile(cu, rawFile);
+    }
+
+    private static void _validateGlobalPurity(CompilationUnit cu, string rawFile, int mode, DiagnosticBag diags) {
+        int i = 0;
+        while (i < cu.DeclCount) {
+            Decl raw = cu.Decls[i];
+            i = i + 1;
+            if (raw is UsingDecl || raw is UsingAliasDecl) { continue; }
+            if (raw is AttributedDecl && HandlerRegistry.HasModuleInit(raw as AttributedDecl)) { continue; }
+            Decl inner = raw is AttributedDecl ? (raw as AttributedDecl).Inner : raw;
+            if (inner is MethodDecl && (inner as MethodDecl).Name.StartsWith("__attr$")) { continue; }
+            string what = GlobalPrelude._describeImpureDecl(inner);
+            Span sp = raw.Span != null ? raw.Span : new Span(0, 0, 1, 1, GlobalPrelude._diagFile(cu, rawFile));
+            GlobalPrelude._emit(cu, diags, mode, DiagnosticCodes.GlobalFileImpureDecl,
+                "`Global.z42` is reserved for package-wide `global using` directives and a top-level `[ModuleInit]` function; move "
+                + what + " into a regular source file", sp);
+        }
+    }
+
+    private static string _describeImpureDecl(Decl d) {
+        if (d is ClassDecl) {
+            ClassDecl c = d as ClassDecl;
+            if (GlobalPrelude._classHasModuleInit(c)) {
+                return c.Kind + " `" + c.Name + "` (or lift `[ModuleInit]` to a top-level function in `Global.z42`)";
+            }
+            return c.Kind + " `" + c.Name + "`";
+        }
+        if (d is EnumDecl) { return "enum `" + (d as EnumDecl).Name + "`"; }
+        if (d is UnionDecl) { return "union `" + (d as UnionDecl).Name + "`"; }
+        if (d is DelegateDecl) { return "delegate `" + (d as DelegateDecl).Name + "`"; }
+        if (d is ImplDecl) { return "`impl` block"; }
+        if (d is MethodDecl) { return "function `" + (d as MethodDecl).Name + "`"; }
+        return "this declaration";
+    }
+
+    private static void _validateRegularFile(CompilationUnit cu, string rawFile, string baseName, int mode, DiagnosticBag diags) {
+        string hint = baseName.ToLower() == "global.z42"
+            ? " (note: filename is case-sensitive and must be `Global.z42`, not `" + baseName + "`)"
+            : "";
+        int i = 0;
+        while (i < cu.DeclCount) {
+            Decl raw = cu.Decls[i];
+            i = i + 1;
+            if (raw is UsingDecl) {
+                UsingDecl u = raw as UsingDecl;
+                if (u.IsGlobal && !u.Injected) {
+                    GlobalPrelude._emit(cu, diags, mode, DiagnosticCodes.GlobalDeclOutsideGlobalFile,
+                        "`global using " + u.Name + ";` is only allowed in the package root `Global.z42`" + hint, u.Span);
+                }
+            } else if (raw is UsingAliasDecl) {
+                UsingAliasDecl ua = raw as UsingAliasDecl;
+                if (ua.IsGlobal && !ua.Injected) {
+                    GlobalPrelude._emit(cu, diags, mode, DiagnosticCodes.GlobalDeclOutsideGlobalFile,
+                        "`global using " + ua.Name + " = ...;` is only allowed in the package root `Global.z42`" + hint, ua.Span);
+                }
+            } else if (raw is AttributedDecl) {
+                AttributedDecl ad = raw as AttributedDecl;
+                if (HandlerRegistry.HasModuleInit(ad)) {
+                    GlobalPrelude._emit(cu, diags, mode, DiagnosticCodes.GlobalDeclOutsideGlobalFile,
+                        "`[ModuleInit]` is only allowed on a top-level function in the package root `Global.z42`" + hint, ad.Span);
+                }
+                if (ad.Inner is ClassDecl) {
+                    GlobalPrelude._checkClassModuleInitInRegularFile(cu, ad.Inner as ClassDecl, hint, mode, diags);
+                }
+            } else if (raw is ClassDecl) {
+                GlobalPrelude._checkClassModuleInitInRegularFile(cu, raw as ClassDecl, hint, mode, diags);
+            }
+        }
+    }
+
+    private static void _checkClassModuleInitInRegularFile(CompilationUnit cu, ClassDecl c, string hint, int mode, DiagnosticBag diags) {
+        int j = 0;
+        while (j < c.MemberCount) {
+            if (c.Members[j] is AttributedDecl) {
+                AttributedDecl mad = c.Members[j] as AttributedDecl;
+                if (HandlerRegistry.HasModuleInit(mad)) {
+                    GlobalPrelude._emit(cu, diags, mode, DiagnosticCodes.GlobalDeclOutsideGlobalFile,
+                        "`[ModuleInit]` is only allowed on a top-level function in the package root `Global.z42`" + hint, mad.Span);
+                }
+            }
+            j = j + 1;
+        }
+    }
+
+    private static bool _classHasModuleInit(ClassDecl c) {
+        int j = 0;
+        while (j < c.MemberCount) {
+            if (c.Members[j] is AttributedDecl && HandlerRegistry.HasModuleInit(c.Members[j] as AttributedDecl)) { return true; }
+            j = j + 1;
+        }
+        return false;
+    }
+
+    // ── 路径与迁移模式辅助 ────────────────────────────────────────────────────────────────────
+
+    private static bool _isRootGlobalPath(string checkPath, bool hasRelPath, string commonDir, int realCount) {
+        if (checkPath == "Global.z42" || checkPath == "src/Global.z42") { return true; }
+        string dir = GlobalPrelude._dirOf(checkPath);
+        if (dir.StartsWith("src/") || dir.Contains("/src/")) { return false; }
+        if (hasRelPath) {
+            return realCount > 1 && dir == commonDir;
+        }
+        if (dir.EndsWith("/src")) { return true; }
+        if (realCount > 1) { return dir == commonDir; }
+        return dir == "" || checkPath.StartsWith("/");
+    }
+
+    private static string _commonRealDir(CompilationUnit[] cus, string[] files, int cuCount) {
+        bool have = false;
+        string common = "";
+        int i = 0;
+        while (i < cuCount) {
+            CompilationUnit cu = cus[i];
+            string raw = GlobalPrelude._rawFileOf(cu, files, i);
+            if (cu != null && !GlobalPrelude._isGeneratedOrSyntheticFile(raw)) {
+                string p = cu.RelPath != null && cu.RelPath != "" ? GlobalPrelude._normPath(cu.RelPath) : GlobalPrelude._normPath(raw);
+                string d = GlobalPrelude._dirOf(p);
+                if (!have) { common = d; have = true; }
+                else { common = GlobalPrelude._sharedDirPrefix(common, d); }
+            }
+            i = i + 1;
+        }
+        return common;
+    }
+
+    private static string _sharedDirPrefix(string a, string b) {
+        if (a == b) { return a; }
+        if (a == "" || b == "") { return ""; }
+        string cur = a;
+        while (cur != "") {
+            if (b == cur || b.StartsWith(cur + "/")) { return cur; }
+            cur = GlobalPrelude._dirOf(cur);
+        }
+        return "";
+    }
+
+    private static int _countRealFiles(CompilationUnit[] cus, string[] files, int cuCount) {
+        int n = 0;
+        int i = 0;
+        while (i < cuCount) {
+            string raw = GlobalPrelude._rawFileOf(cus[i], files, i);
+            if (cus[i] != null && !GlobalPrelude._isGeneratedOrSyntheticFile(raw)) { n = n + 1; }
+            i = i + 1;
+        }
+        return n;
+    }
+
+    private static bool _isSingleSynthetic(CompilationUnit[] cus, string[] files, int cuCount) {
+        if (cuCount != 1) { return false; }
+        string raw = GlobalPrelude._rawFileOf(cus[0], files, 0);
+        return raw == "" || raw.StartsWith("<") || raw.StartsWith("__gen$");
+    }
+
+    private static bool _isGeneratedOrSyntheticFile(string raw) {
+        if (raw == "" || raw.StartsWith("<") || raw.StartsWith("__gen$")) { return true; }
+        string b = GlobalPrelude._baseNameOf(GlobalPrelude._normPath(raw));
+        return b.StartsWith("__gen$");
+    }
+
+    private static string _rawFileOf(CompilationUnit cu, string[] files, int idx) {
+        if (files != null && idx < files.Length && files[idx] != null && files[idx] != "") { return files[idx]; }
+        if (cu != null && cu.Span != null && cu.Span.File != null) { return cu.Span.File; }
+        return "";
+    }
+
+    private static string _diagFile(CompilationUnit cu, string fallback) {
+        if (cu != null && cu.Span != null && cu.Span.File != null && cu.Span.File != "") { return cu.Span.File; }
+        return fallback;
+    }
+
+    private static string _normPath(string p) {
+        if (p == null || p == "") { return ""; }
+        string s = p.Replace("\\", "/");
+        while (s.StartsWith("./")) { s = s.Substring(2, s.Length - 2); }
+        return s;
+    }
+
+    private static string _dirOf(string norm) {
+        int slash = norm.LastIndexOf('/');
+        return slash < 0 ? "" : norm.Substring(0, slash);
+    }
+
+    private static string _baseNameOf(string norm) {
+        int slash = norm.LastIndexOf('/');
+        return slash < 0 ? norm : norm.Substring(slash + 1, norm.Length - slash - 1);
+    }
+
+    private static int _migrationMode(CompilationUnit[] cus, int cuCount) {
+        int i = 0;
+        while (i < cuCount) {
+            if (cus[i] != null && cus[i].Features != null) {
+                return cus[i].Features.MigrationMode("global_file_scope");
+            }
+            i = i + 1;
+        }
+        return SyntaxMigrationMode.Deny;
+    }
+
+    private static void _emit(CompilationUnit cu, DiagnosticBag diags, int mode, string errCode, string msg, Span sp) {
+        if (diags == null || mode == SyntaxMigrationMode.Allow) { return; }
+        if (mode == SyntaxMigrationMode.Warn) {
+            if (GlobalPrelude._suppressed(cu, DiagnosticCodes.SyntaxMigrationWarning, sp)
+                || GlobalPrelude._suppressed(cu, errCode, sp)) { return; }
+            diags.Warning(DiagnosticCodes.SyntaxMigrationWarning,
+                "[" + errCode + " -> compat=migrate] " + msg, sp);
+            return;
+        }
+        diags.Error(errCode, msg, sp);
+    }
+
+    private static bool _suppressed(CompilationUnit cu, string ruleId, Span at) {
+        if (cu == null || at == null) { return false; }
+        int i = 0;
+        while (i < cu.SuppressRegionCount) {
+            SuppressRegion rg = cu.SuppressRegions[i];
+            if (rg.RuleId == ruleId && at.Start >= rg.Start && at.Start < rg.End) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    private static bool _containsStr(string[] arr, int n, string s) {
+        int i = 0;
+        while (i < n) { if (arr[i] == s) { return true; } i = i + 1; }
+        return false;
+    }
+
+    private static string[] _growStrs(string[] arr, int n) {
+        string[] b = new string[arr.Length * 2];
+        int i = 0;
+        while (i < n) { b[i] = arr[i]; i = i + 1; }
+        return b;
+    }
+}

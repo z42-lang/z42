@@ -1,0 +1,6 @@
+namespace Demo.FreeInit;
+
+using Std.IO;
+
+[ModuleInit]
+void Init() { Console.WriteLine("free-init"); }

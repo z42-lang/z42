@@ -1,0 +1,6 @@
+namespace Demo.ModInit;
+
+using Std.IO;
+
+[ModuleInit]
+void Init() { Console.WriteLine("module-init"); }

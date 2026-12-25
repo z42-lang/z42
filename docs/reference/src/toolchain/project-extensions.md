@@ -131,12 +131,17 @@ const-fold = false
 | 优先级 | **CLI (`--opt` / `--no-opt`) > `[optimize]` > profile 默认**（release=全开、debug=全关）|
 | 未知名 | **报错退出**，不静默忽略（与 CLI 侧 `--opt 乱写` 同一口径）|
 
-## `[syntax]` —— 语法特性开关
+## `[syntax]` —— 语法特性与升级兼容开关
 
-关掉某个特性后，用到该语法的代码报 **E0301**。
+`[syntax]` 同时管理两类开关：**语言特性裁剪开关**（布尔值，关掉后用到该语法报 **E0301**）与**语法升级兼容策略**（档位 `compat` 与逐规则模式，用于大工程平滑升级排查）。
 
 ```toml
 [syntax]
+# 1. 语法升级兼容档位（默认 "strict"）与单规则覆盖
+compat            = "migrate"   # "strict"（默认报错）| "migrate"（降级为 W0302 警告）| "legacy"（静默放行旧写法）
+global_file_scope = "warn"      # "deny" | "warn" | "allow"（亦支持 true="deny" / false="allow"）
+
+# 2. 语言特性裁剪开关
 control_flow  = false     # 关掉 if / while / for / foreach / do / switch + break / continue
 exceptions    = false     # 关掉 try + throw
 bitwise       = false     # 关掉 | ^ & << >>
@@ -145,11 +150,20 @@ pattern_match = false     # 关掉模式（`x is 1` / `case 1:` / switch 表达�
 using_stmt    = false     # 关掉 `using` **语句**（import / 别名**指令**不受影响）
 ```
 
+### 升级兼容档位与迁移规则
+
+| 键 | 可选值 | 说明 |
+|---|---|---|
+| `compat` | `"strict"`（默认）/ `"migrate"` / `"legacy"` | 预设全部语法升级迁移规则的基准行为：`"strict"` 按新规范报错；`"migrate"` 将迁移规则违例降级为 **`W0302`** 警告并照常产出（消息前缀指明原错误码）；`"legacy"` 静默放行旧写法 |
+| `global_file_scope` | `"deny"` / `"warn"` / `"allow"`（或 `true` / `false`） | 控制 `Global.z42` 双向契约（`E0211` 位置锁 / `E0212` 纯净锁）。同一层内**先结算 `compat` 档位、再应用显式单规则键**，与 TOML 键书写顺序无关 |
+
+### 三层优先级与缓存一致性
+
 | 事项 | 说明 |
 |---|---|
-| 未知名 | **报错退出**并列出已知名单，不静默忽略 |
-| 默认 | 不写本段 = `Phase1Profile`（C# 12 子集全开）|
-| 粒度 | 一般是**整个语法构造**；`pattern_match` 例外，它只关「进模式引擎」的那几条路 —— **`x is T` / `x is T v` 是类型测试，仍然可用** |
-| 缓存 | 特性集折进包级缓存身份（`depsId`）⇒ 只改 toml 不碰源码也会重编，不会「全量生效、增量被忽略」|
+| 优先级 | **CLI (`z42c build --syntax <key>=<val>`) > 工程 `[syntax]` > 工作区 `[workspace.syntax]` > 默认（`Phase1Profile` + `compat = "strict"`）**。例如排障时无需改清单即可临时执行 `z42c build --syntax compat=migrate` |
+| 未知名 / 非法值 | **报错退出**并列出已知特性名、迁移规则或合法档位，绝不静默忽略 |
+| 粒度 | 特性裁剪一般是**整个语法构造**；`pattern_match` 例外，只关「进模式引擎」的那几条路 —— **`x is T` / `x is T v` 是类型测试，仍然可用** |
+| 缓存 | `[workspace.syntax]`、`[syntax]` 与 CLI `--syntax` 全部折进包级缓存身份（`depsId`）⇒ 只改清单或命令行开关、不碰源码也会自动重编 |
 
-以上六项可禁用相应语法。`pattern_match = false` 时，`switch` 语句的 `case` 分支会报告 E0301，`default` 分支仍可使用。
+以上六项布尔开关可禁用相应语法。`pattern_match = false` 时，`switch` 语句的 `case` 分支会报告 E0301，`default` 分支仍可使用。

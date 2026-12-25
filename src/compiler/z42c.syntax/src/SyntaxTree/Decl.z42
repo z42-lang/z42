@@ -110,12 +110,21 @@ public sealed class UsingDecl : Decl {
     }
 }
 
-// 类型别名 `using Id = int;`（add-type-alias）。文件级：Name → Target 类型替换。
+// 类型别名 `using Id = int;` / `global using Id = int;`（add-type-alias）。Name → Target 类型替换。
 public sealed class UsingAliasDecl : Decl {
     public string   Name;
     public TypeExpr Target;
-    public UsingAliasDecl(string name, TypeExpr target, Span span) { this.Span = span; this.Name = name; this.Target = target; }
-    public override string Dump() { return "(using-alias " + this.Name + " = " + this.Target.Dump() + ")"; }
+    public bool     IsGlobal;
+    public bool     Injected;
+    public bool     CoveredByGlobal;
+    public UsingAliasDecl(string name, TypeExpr target, Span span) {
+        this.Span = span; this.Name = name; this.Target = target;
+        this.IsGlobal = false; this.Injected = false; this.CoveredByGlobal = false;
+    }
+    public override string Dump() {
+        if (this.IsGlobal) { return "(global-using-alias " + this.Name + " = " + this.Target.Dump() + ")"; }
+        return "(using-alias " + this.Name + " = " + this.Target.Dump() + ")";
+    }
 }
 
 // 关联类型成员（add-associated-types PR-3）：
@@ -487,6 +496,8 @@ public sealed class CompilationUnit {
     // 本文件全部 doc 块（含未认领的孤立块，供文档检查报告）。
     public DocBlock[] DocBlocks;
     public int        DocBlockCount;
+    public LanguageFeatures Features;
+    public string           RelPath;
     public CompilationUnit(bool hasNs, string ns, Decl[] decls, int dc, Span span) { this.Span = span;
         this.HasNamespace = hasNs; this.Namespace = ns; this.Decls = decls; this.DeclCount = dc;
         this.ParseDiags = null;
@@ -496,6 +507,8 @@ public sealed class CompilationUnit {
         this.Doc = null;
         this.DocBlocks = new DocBlock[0];
         this.DocBlockCount = 0;
+        this.Features = null;
+        this.RelPath = "";
     }
     // 把 parse 阶段诊断并入 `into`（typecheck bag），使其计入编译错误数。CU 未携带时 no-op。
     public void MergeParseDiags(DiagnosticBag into) {

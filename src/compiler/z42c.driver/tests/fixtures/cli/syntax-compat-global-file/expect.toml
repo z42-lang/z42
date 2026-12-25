@@ -1,0 +1,37 @@
+desc = "Global.z42 双向契约与 [syntax] / --syntax 升级兼容：默认 strict 下 E0211/E0212 阻断构建；--syntax compat=migrate 降级为 W0302 并成功构建；--syntax compat=legacy 静默通过且触发缓存失效；清单 [syntax] compat = 'migrate' 与 CLI 单规则覆盖 --syntax global_file_scope=deny 协同生效；非法档位报错退出"
+
+[[step]]
+args = ["build", "z42.toml", "--no-incremental"]
+exit = "nonzero"
+stderr_contains = ["E0211", "E0212"]
+
+[[step]]
+args = ["build", "z42.toml", "--syntax", "compat=migrate"]
+exit = 0
+stderr_contains = ["W0302", "[E0211 -> compat=migrate]", "[E0212 -> compat=migrate]"]
+
+[[step]]
+args = ["build", "z42.toml", "--syntax", "compat=legacy"]
+exit = 0
+output_contains = ["cached: 0/2"]
+output_not_contains = ["W0302"]
+
+[[step]]
+tool = "copy"
+from = "variants/migrate.toml"
+to = "z42.toml"
+
+[[step]]
+args = ["build", "z42.toml"]
+exit = 0
+stderr_contains = ["W0302"]
+
+[[step]]
+args = ["build", "z42.toml", "--syntax", "global_file_scope=deny"]
+exit = "nonzero"
+stderr_contains = ["E0211", "E0212"]
+
+[[step]]
+args = ["build", "z42.toml", "--syntax", "compat=bogus"]
+exit = "nonzero"
+stderr_contains = ["unknown compat preset \"bogus\""]

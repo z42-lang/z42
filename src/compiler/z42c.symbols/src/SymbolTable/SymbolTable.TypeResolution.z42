@@ -21,11 +21,14 @@ public sealed partial class SymbolTable {
     // 递归进泛型实参 / 数组元素 / 可空内层 / 函数类型的参数与返回 / 关联类型绑定 —— 此前两个消费端只看最外层，
     // `List<Widget>`、`Widget[]` 里的歧义 `Widget` 零诊断、静默绑到先注册的那份（发射端只能诚实降级成短名）。
     // 限定名（含 `.`）已消歧、编译器合成的引用（Synthetic）不是用户写的，都跳过。
+    private int _aliasDepth;
+
     public string FirstAmbiguousBareName(TypeExpr te) {
         if (te == null) { return ""; }
         if (te is NamedType) {
             NamedType nt = te as NamedType;
-            if (!nt.Synthetic && nt.Name.IndexOf('.') < 0 && this.IsBareNameAmbiguous(nt.Name)) { return nt.Name; }
+            bool isAlias = nt.ArgCount == 0 && this.IsTypeAlias(nt.Name);
+            if (!nt.Synthetic && !isAlias && nt.Name.IndexOf('.') < 0 && this.IsBareNameAmbiguous(nt.Name)) { return nt.Name; }
             int i = 0;
             while (i < nt.ArgCount) {
                 string a = this.FirstAmbiguousBareName(nt.Args[i]);
@@ -57,7 +60,8 @@ public sealed partial class SymbolTable {
 
     // 源码里写的名字 `written` 解析到 ns 里的符号：写成 `ns.X…` 的全限定形态不算「用到 ns」（不需要 using）。
     public void _noteNamedUse(string written, string ns) {
-        if (SymbolTable.IsQualifiedBy(written, ns)) { return; }
+        string eff = this._expandAliasName(written);
+        if (SymbolTable.IsQualifiedBy(eff, ns)) { return; }
         this.NoteUse(ns);
     }
 
@@ -137,7 +141,7 @@ public sealed partial class SymbolTable {
             string dk = this.DelegateKey(nt.Name);
             if (dk == null) { dk = this.DelegateKey(nt.Name.Replace(".", "+")); }   // 嵌套 delegate 的 `+` 键
             int at = dk == null ? -1 : this.DelegateNs.Find(dk);
-            if (at >= 0) { this.NoteUse((this.DelegateNs.ValAt(at) as StrBox).Value); }
+            if (at >= 0) { this._noteNamedUse(nt.Name, (this.DelegateNs.ValAt(at) as StrBox).Value); }
         }
     }
 
@@ -153,16 +157,16 @@ public sealed partial class SymbolTable {
                 i = i + 1;
             }
             // add-type-alias：文件级别名替换（裸名、0 类型实参）。类型形参优先（上），别名次之。
-            // 解析目标（可含泛型实参 / 再引别名 → 递归）。
-            if (this.CurrentAliases != null && nt.ArgCount == 0) {
+            // 解析目标（可含泛型实参 / 再引别名 → 递归，带环深度保护）。
+            if (this.CurrentAliases != null && nt.ArgCount == 0 && this._aliasDepth < 16) {
                 int _as = this.CurrentAliases.Find(n);
                 if (_as >= 0) {
                     TypeExpr target = this.CurrentAliases.ValAt(_as) as TypeExpr;
                     if (target != null) {
-                        // 别名目标照常记用量：写成全限定名的目标由 `_noteNamedUse` 自然跳过（不需要 using）；
-                        // 写成短名的（`using Scores = Dictionary<string, int>;`）确实靠本文件的 using 解析，必须计入，
-                        // 否则那条 using 会被 W0607 误报成多余。
-                        return this.ResolveTypeP(target, paramNames, paramCount);
+                        this._aliasDepth = this._aliasDepth + 1;
+                        Z42Type aliased = this.ResolveTypeP(target, paramNames, paramCount);
+                        this._aliasDepth = this._aliasDepth - 1;
+                        return aliased;
                     }
                 }
             }
