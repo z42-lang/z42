@@ -495,6 +495,7 @@ pub(crate) struct VCallLeafPic {
 impl VCallLeafPic {
     // Each immutable word contains the entire guard and result. No associated
     // data needs publishing. Contiguous insertion permits an early empty exit.
+    #[cfg(test)]
     #[inline(always)]
     pub(super) fn lookup(&self, tid: u32) -> Option<u64> {
         self.lookup_from(self.slots[0].load(Ordering::Relaxed), tid)

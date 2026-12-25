@@ -40,6 +40,9 @@ pub(crate) struct InterpFrame {
     pub(crate) back_edge_count: u32,
     /// Cached per-frame OSR back-edge threshold (`u32::MAX` = unset, `0` = disabled/exhausted).
     pub(crate) osr_threshold: u32,
+    /// Optional caller-inherited packed safepoint countdown (`(rem as u64) | ((init as u64) << 32)`).
+    /// Non-zero skips per-call atomic `load_safepoint_batch` / `flush_safepoint_batch` on nested calls.
+    pub(crate) inherited_sp: u64,
     inline_len: usize,
     inline_regs: [MaybeUninit<AbiValue>; INLINE_REG_CAP],
     slab_ptr: *mut AbiRegBuffer,
@@ -88,6 +91,7 @@ impl InterpFrame {
             ref_writebacks: Vec::new(),
             back_edge_count: 0,
             osr_threshold: OSR_THRESHOLD_UNSET,
+            inherited_sp: 0,
             inline_len: len,
             inline_regs: [const { MaybeUninit::uninit() }; INLINE_REG_CAP],
             slab_ptr: core::ptr::null_mut(),
@@ -107,12 +111,7 @@ impl InterpFrame {
     }
 
     #[inline(always)]
-    fn alloc_slab_or_heap(
-        slab: Option<RegSlabAccess>,
-        need: usize,
-        frame_id: u32,
-        mta: AbiOpaqueSpan,
-    ) -> Self {
+    fn init_slab_or_heap(&mut self, slab: Option<RegSlabAccess>, need: usize) {
         if let Some(s) = slab {
             let hdr = unsafe { &mut *s.slab_ptr };
             let start = hdr.len;
@@ -124,84 +123,50 @@ impl InterpFrame {
                 } else {
                     unsafe { hdr.ptr.add(start) }
                 };
-                return Self {
-                    native: NativeFrame {
-                        regs: AbiRegBuffer {
-                            ptr,
-                            len: need,
-                            cap: need,
-                        },
-                        ret: AbiValue::NULL,
-                        has_ret: 0,
-                        _pad: [0; 3],
-                        frame_id,
-                        method_type_args: mta,
-                    },
-                    ref_writebacks: Vec::new(),
-                    back_edge_count: 0,
-                    osr_threshold: OSR_THRESHOLD_UNSET,
-                    inline_len: 0,
-                    inline_regs: [const { MaybeUninit::uninit() }; INLINE_REG_CAP],
-                    slab_ptr: s.slab_ptr,
-                    slab_start: start,
-                    slab_thread: s.thread,
-                    pop_chunk: None,
-                    heap_regs: Vec::new(),
+                self.native.regs = AbiRegBuffer {
+                    ptr,
+                    len: need,
+                    cap: need,
                 };
+                self.slab_ptr = s.slab_ptr;
+                self.slab_start = start;
+                self.slab_thread = s.thread;
+                return;
             }
-            if let Some(frame) = Self::alloc_slab_cold(s, need, frame_id, mta) {
-                return frame;
+            if self.init_slab_cold(s, need) {
+                return;
             }
         }
-        Self::alloc_heap_fallback(need, frame_id, mta)
+        self.init_heap_fallback(need);
     }
 
     #[cold]
     #[inline(never)]
-    fn alloc_slab_cold(
-        s: RegSlabAccess,
-        need: usize,
-        frame_id: u32,
-        mta: AbiOpaqueSpan,
-    ) -> Option<Self> {
+    fn init_slab_cold(&mut self, s: RegSlabAccess, need: usize) -> bool {
         let rc = unsafe { (s.push_chunk)(s.thread, need) };
         if rc > 1 {
-            return None;
+            return false;
         }
         let hdr = unsafe { &mut *s.slab_ptr };
         debug_assert!(hdr.cap >= need && !hdr.ptr.is_null());
         hdr.len = need;
-        Some(Self {
-            native: NativeFrame {
-                regs: AbiRegBuffer {
-                    ptr: hdr.ptr,
-                    len: need,
-                    cap: need,
-                },
-                ret: AbiValue::NULL,
-                has_ret: 0,
-                _pad: [0; 3],
-                frame_id,
-                method_type_args: mta,
-            },
-            ref_writebacks: Vec::new(),
-            back_edge_count: 0,
-            osr_threshold: OSR_THRESHOLD_UNSET,
-            inline_len: 0,
-            inline_regs: [const { MaybeUninit::uninit() }; INLINE_REG_CAP],
-            slab_ptr: s.slab_ptr,
-            slab_start: 0,
-            slab_thread: s.thread,
-            pop_chunk: if rc == 1 { Some(s.pop_chunk) } else { None },
-            heap_regs: Vec::new(),
-        })
+        self.native.regs = AbiRegBuffer {
+            ptr: hdr.ptr,
+            len: need,
+            cap: need,
+        };
+        self.slab_ptr = s.slab_ptr;
+        self.slab_start = 0;
+        self.slab_thread = s.thread;
+        self.pop_chunk = if rc == 1 { Some(s.pop_chunk) } else { None };
+        true
     }
 
     #[cold]
     #[inline(never)]
-    fn alloc_heap_fallback(need: usize, frame_id: u32, mta: AbiOpaqueSpan) -> Self {
+    fn init_heap_fallback(&mut self, need: usize) {
         let mut regs = vec![AbiValue::NULL; need];
-        let buf = AbiRegBuffer {
+        self.native.regs = AbiRegBuffer {
             ptr: if need == 0 {
                 core::ptr::null_mut()
             } else {
@@ -210,26 +175,7 @@ impl InterpFrame {
             len: regs.len(),
             cap: regs.capacity(),
         };
-        Self {
-            native: NativeFrame {
-                regs: buf,
-                ret: AbiValue::NULL,
-                has_ret: 0,
-                _pad: [0; 3],
-                frame_id,
-                method_type_args: mta,
-            },
-            ref_writebacks: Vec::new(),
-            back_edge_count: 0,
-            osr_threshold: OSR_THRESHOLD_UNSET,
-            inline_len: 0,
-            inline_regs: [const { MaybeUninit::uninit() }; INLINE_REG_CAP],
-            slab_ptr: core::ptr::null_mut(),
-            slab_start: 0,
-            slab_thread: core::ptr::null(),
-            pop_chunk: None,
-            heap_regs: regs,
-        }
+        self.heap_regs = regs;
     }
 
     /// Pin `native.regs` to this frame's live register storage.
@@ -269,31 +215,31 @@ impl InterpFrame {
         mta: AbiOpaqueSpan,
     ) -> Self {
         let need = restored.len().max(max_reg as usize);
-        if INLINE_REG_CAP > 0 && need <= INLINE_REG_CAP {
-            let mut frame = Self::new_inline_uninit(need, frame_id, mta);
-            for (slot, &val) in frame.inline_regs[..restored.len()].iter_mut().zip(restored) {
-                slot.write(val);
-            }
-            for slot in &mut frame.inline_regs[restored.len()..need] {
-                slot.write(AbiValue::NULL);
-            }
-            return frame;
+        let is_inline = INLINE_REG_CAP > 0 && need <= INLINE_REG_CAP;
+        let mut frame = Self::new_inline_uninit(if is_inline { need } else { 0 }, frame_id, mta);
+        if !is_inline {
+            frame.init_slab_or_heap(slab_fn(), need);
         }
-        let mut frame = Self::alloc_slab_or_heap(slab_fn(), need, frame_id, mta);
         if need > 0 {
-            let dst = frame.native.regs.ptr;
+            let dst = if is_inline {
+                frame.inline_regs.as_mut_ptr().cast::<AbiValue>()
+            } else {
+                frame.native.regs.ptr
+            };
             unsafe {
                 if !restored.is_empty() {
                     core::ptr::copy_nonoverlapping(restored.as_ptr(), dst, restored.len());
                 }
-                if frame.heap_regs.is_empty() {
+                if is_inline || frame.heap_regs.is_empty() {
                     for i in restored.len()..need {
                         dst.add(i).write(AbiValue::NULL);
                     }
                 }
             }
         }
-        frame.sync_native_regs();
+        if !is_inline {
+            frame.sync_native_regs();
+        }
         frame
     }
 
@@ -329,10 +275,18 @@ impl InterpFrame {
         let offset = usize::from(receiver.is_some());
         let arg_count = indices.len() + offset;
         let need = arg_count.max(max_reg as usize);
+        let is_inline = INLINE_REG_CAP > 0 && need <= INLINE_REG_CAP;
+        let mut frame = Self::new_inline_uninit(0, 0, mta);
+        if !is_inline {
+            frame.init_slab_or_heap(slab_fn(), need);
+        }
         let mut has_ref = false;
-        if INLINE_REG_CAP > 0 && need <= INLINE_REG_CAP {
-            let mut frame = Self::new_inline_uninit(0, 0, mta);
-            let dst = frame.inline_regs.as_mut_ptr().cast::<AbiValue>();
+        if need > 0 {
+            let dst = if is_inline {
+                frame.inline_regs.as_mut_ptr().cast::<AbiValue>()
+            } else {
+                frame.native.regs.ptr
+            };
             if let Some(value) = receiver {
                 has_ref |= value.tag == z42_abi::types::value_tag::REF;
                 unsafe { dst.write(value) };
@@ -380,33 +334,15 @@ impl InterpFrame {
                     }
                 }
             }
-            for i in arg_count..need {
-                unsafe { dst.add(i).write(AbiValue::NULL) };
-            }
-            frame.inline_len = need;
-            return Ok(run(&mut frame, has_ref));
-        }
-        let mut frame = Self::alloc_slab_or_heap(slab_fn(), need, 0, mta);
-        if need > 0 {
-            let dst = frame.native.regs.ptr;
-            if let Some(value) = receiver {
-                has_ref |= value.tag == z42_abi::types::value_tag::REF;
-                unsafe { dst.write(value) };
-            }
-            for (i, &idx) in indices.iter().enumerate() {
-                let Some(&val) = caller_regs.get(idx as usize) else {
-                    return Err(undefined_reg(idx));
-                };
-                has_ref |= val.tag == z42_abi::types::value_tag::REF;
-                unsafe { dst.add(i + offset).write(val) };
-            }
-            if frame.heap_regs.is_empty() {
+            if is_inline || frame.heap_regs.is_empty() {
                 for i in arg_count..need {
                     unsafe { dst.add(i).write(AbiValue::NULL) };
                 }
             }
         }
-        frame.sync_native_regs();
+        if is_inline {
+            frame.inline_len = need;
+        }
         Ok(run(&mut frame, has_ref))
     }
 
