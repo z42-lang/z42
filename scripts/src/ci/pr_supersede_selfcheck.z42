@@ -8,6 +8,10 @@ class CiStaleFake : CiGitHub {
     public JsonValue Current;
     public JsonValue Old;
     public JsonValue Pr;
+    public JsonValue MainRun;
+    public JsonValue MainJobs;
+    public string MainHead = "latest-main";
+    public string CompareStatus = "ahead";
     public List<string> Posts = new List<string>();
     public int OldReads;
     public string Race = "";
@@ -17,40 +21,111 @@ class CiStaleFake : CiGitHub {
         this.Current.Set("workflow_id", JsonValue.OfLong(7L));
         this.Current.Set("run_number", JsonValue.OfLong(9L));
         this.Current.Set("status", JsonValue.OfString("queued"));
+        this.Current.Set("head_branch", JsonValue.OfString("fix/slash+name"));
+        this.Pr.Get("head").Set("ref", JsonValue.OfString("fix/slash+name"));
         this.Old = JsonValue.Parse(JsonValue.StringifyPretty(this.Current));
         this.Old.Set("id", JsonValue.OfLong(41L));
         this.Old.Set("run_number", JsonValue.OfLong(8L));
         this.Old.Set("head_sha", JsonValue.OfString("old"));
+        this.MainRun = JsonValue.Parse("{\"id\":91,\"path\":\".github/workflows/ci.yml\",\"event\":\"push\",\"status\":\"completed\",\"head_sha\":\"old-main\",\"head_branch\":\"main\",\"head_repository\":{\"full_name\":\"owner/repo\"}}");
+        this.MainJobs = JsonValue.Parse("[{\"name\":\"test-host(macos-arm64)\",\"status\":\"completed\",\"conclusion\":\"cancelled\"},{\"name\":\"package-ios(macos-arm64)\",\"status\":\"queued\",\"conclusion\":\"\"}]");
     }
     public override JsonValue Get(string path) {
         JsonValue value;
+        string expectedBranch = _ciEncodeQueryValue(_ciString(this.Current, "head_branch"));
         if (path.EndsWith("/pulls/3")) { value = this.Pr; }
         else if (path.EndsWith("/actions/runs/42")) { value = this.Current; }
         else if (path.EndsWith("/actions/runs/41")) {
             this.OldReads = this.OldReads + 1;
             if (this.OldReads == 1 && this.Race == "before") { this.Pr.Get("head").Set("sha", JsonValue.OfString("next")); }
             value = this.Old;
-        } else if (path.EndsWith("/ci.yml/runs?event=pull_request&per_page=100")) {
+        } else if (path.EndsWith("/actions/runs/91")) {
+            this.OldReads = this.OldReads + 1;
+            if (this.OldReads == 1 && this.Race == "main-advance") { this.MainHead = "old-main"; }
+            value = this.MainRun;
+        } else if (path.EndsWith("/ci.yml/runs?event=pull_request&branch=" + expectedBranch + "&per_page=100")) {
             value = JsonValue.OfObject(); JsonValue runs = JsonValue.OfArray();
             runs.Add(this.Current); runs.Add(this.Old); value.Set("workflow_runs", runs);
+        } else if (path.EndsWith("/ci.yml/runs?branch=main&event=push&per_page=20")) {
+            value = JsonValue.OfObject(); JsonValue runs = JsonValue.OfArray();
+            runs.Add(this.MainRun); value.Set("workflow_runs", runs);
+        } else if (path.EndsWith("/git/ref/heads/main")) {
+            value = JsonValue.Parse("{\"object\":{\"sha\":\"" + this.MainHead + "\"}}");
+        } else if (path.Contains("/compare/")) {
+            value = JsonValue.Parse("{\"status\":\"" + this.CompareStatus + "\"}");
         } else { throw new Exception("unexpected stale-run API GET " + path); }
         return JsonValue.Parse(JsonValue.StringifyPretty(value));
     }
+    public override JsonValue Pages(string path, string key = "") {
+        if (path.EndsWith("/actions/runs/91/jobs?filter=latest&per_page=100") && key == "jobs") {
+            return JsonValue.Parse(JsonValue.StringifyPretty(this.MainJobs));
+        }
+        throw new Exception("unexpected stale-run API pages " + path);
+    }
     public override void Post(string path) {
         _gateAssert(path == "repos/owner/repo/actions/runs/41/cancel"
-            || path == "repos/owner/repo/actions/runs/41/force-cancel", "only the verified obsolete run is mutated");
+            || path == "repos/owner/repo/actions/runs/41/force-cancel"
+            || path == "repos/owner/repo/actions/runs/91/cancel"
+            || path == "repos/owner/repo/actions/runs/91/force-cancel", "only the verified obsolete run is mutated: " + path);
         this.Posts.Add(path);
         if (path.EndsWith("/cancel")) {
             if (this.Race == "push") { this.Pr.Get("head").Set("sha", JsonValue.OfString("next")); }
             if (this.Race == "restore") { this.Pr.Get("head").Set("sha", JsonValue.OfString("old")); }
             if (this.Race == "close") { this.Pr.Set("state", JsonValue.OfString("closed")); }
-            if (this.Race == "complete" || this.Race == "complete-error") { this.Old.Set("status", JsonValue.OfString("completed")); }
+            if (this.Race == "complete" || this.Race == "complete-error") {
+                this.Old.Set("status", JsonValue.OfString("completed"));
+                this.MainRun.Set("status", JsonValue.OfString("completed"));
+            }
+            if (this.Race == "publish-starts") {
+                this.MainJobs.Add(JsonValue.Parse("{\"name\":\"publish-nightly\",\"status\":\"in_progress\",\"conclusion\":\"\"}"));
+            }
         }
         if (this.Race == "complete-error" || this.Race == "denied") { throw new Exception("fake API request failed"); }
     }
 }
 
+void _ciDoomedMainChecks() {
+    var api = new CiStaleFake();
+    api.MainRun.Set("status", JsonValue.OfString("queued"));
+    _ciSupersedeMain(api, "owner/repo", false, 0);
+    _gateAssert(api.Posts.Count == 2 && api.Posts[0].EndsWith("/91/cancel") && api.Posts[1].EndsWith("/91/force-cancel"),
+        "doomed superseded main run is cancelled and force-cancelled");
+    api = new CiStaleFake(); api.MainRun.Set("status", JsonValue.OfString("queued"));
+    _ciSupersedeMain(api, "owner/repo", true, 0);
+    _gateAssert(api.Posts.Count == 0, "main dry-run never mutates");
+    foreach (var guard in new string[]{ "current-head", "diverged", "healthy", "nightly-cancelled-only", "nightly-active", "nightly-queued", "completed", "wrong-workflow", "wrong-event", "foreign-repo", "empty-sha" }) {
+        api = new CiStaleFake();
+        api.MainRun.Set("status", JsonValue.OfString("in_progress"));
+        if (guard == "current-head") { api.MainHead = "old-main"; }
+        if (guard == "diverged") { api.CompareStatus = "diverged"; }
+        if (guard == "healthy") { api.MainJobs.At(0).Set("conclusion", JsonValue.OfString("success")); }
+        if (guard == "nightly-cancelled-only") {
+            api.MainJobs.At(0).Set("name", JsonValue.OfString("publish-nightly"));
+        }
+        if (guard == "nightly-active") {
+            api.MainJobs.Add(JsonValue.Parse("{\"name\":\"publish-nightly\",\"status\":\"in_progress\",\"conclusion\":\"\"}"));
+        }
+        if (guard == "nightly-queued") {
+            api.MainJobs.Add(JsonValue.Parse("{\"name\":\"publish-nightly\",\"status\":\"queued\",\"conclusion\":\"\"}"));
+        }
+        if (guard == "completed") { api.MainRun.Set("status", JsonValue.OfString("completed")); }
+        if (guard == "wrong-workflow") { api.MainRun.Set("path", JsonValue.OfString(".github/workflows/deploy-book.yml")); }
+        if (guard == "wrong-event") { api.MainRun.Set("event", JsonValue.OfString("schedule")); }
+        if (guard == "foreign-repo") { api.MainRun.Get("head_repository").Set("full_name", JsonValue.OfString("fork/repo")); }
+        if (guard == "empty-sha") { api.MainRun.Set("head_sha", JsonValue.OfString("")); }
+        _ciSupersedeMain(api, "owner/repo", false, 0);
+        _gateAssert(api.Posts.Count == 0, "doomed main reaper preserves " + guard);
+    }
+    foreach (var race in new string[]{ "main-advance", "complete", "complete-error", "publish-starts" }) {
+        api = new CiStaleFake(); api.MainRun.Set("status", JsonValue.OfString("queued")); api.Race = race;
+        _ciSupersedeMain(api, "owner/repo", false, 0);
+        _gateAssert(api.Posts.Count == (race == "main-advance" ? 0 : 1), "doomed main reaper revalidates race: " + race);
+    }
+}
+
 void _ciPrSupersedeChecks() {
+    _gateAssert(_ciEncodeQueryValue("fix/slash+name_1.0~a") == "fix%2Fslash%2Bname_1.0~a", "query encoding escapes branch delimiters");
+    _ciDoomedMainChecks();
     var api = new CiStaleFake();
     _ciSupersedePr(api, "owner/repo", "42", false, 0);
     _gateAssert(api.Posts.Count == 2 && api.Posts[1].EndsWith("/force-cancel"), "unresponsive stale always job is released");
@@ -98,17 +173,20 @@ void _ciPrSupersedeChecks() {
     string repo = Environment.GetEnvironmentVariable("GITHUB_REPOSITORY", "");
     string path = _xtaskWork(_root(), "ci-supersede-event.json");
     try {
-        File.WriteAllText(path, "{\"workflow_run\":{\"id\":42}}");
         Environment.SetEnvironmentVariable("GITHUB_EVENT_NAME", "workflow_run");
         Environment.SetEnvironmentVariable("GITHUB_EVENT_PATH", path);
         Environment.SetEnvironmentVariable("GITHUB_REPOSITORY", "owner/repo");
+        File.WriteAllText(path, "{\"workflow_run\":{\"id\":42,\"event\":\"pull_request\"}}");
         api = new CiStaleFake();
-        _gateAssert(_ciSupersede(api, true) == 0 && api.Posts.Count == 0, "workflow event delegates to PR cleanup without main publication APIs");
+        _gateAssert(_ciSupersede(api, true) == 0 && api.Posts.Count == 0, "PR workflow event dry-run inspects PR and main queues cleanly");
+        File.WriteAllText(path, "{\"workflow_run\":{\"id\":92,\"event\":\"push\"}}");
+        api = new CiStaleFake(); api.MainRun.Set("status", JsonValue.OfString("queued"));
+        _gateAssert(_ciSupersede(api, true) == 0 && api.Posts.Count == 0, "main push workflow event delegates to doomed-main dry-run");
     } finally {
         Environment.SetEnvironmentVariable("GITHUB_EVENT_NAME", eventName);
         Environment.SetEnvironmentVariable("GITHUB_EVENT_PATH", eventPath);
         Environment.SetEnvironmentVariable("GITHUB_REPOSITORY", repo);
         File.Delete(path);
     }
-    Console.WriteLine("  ✓ CI stale runs: head / workflow / repository isolation, forks, cancellation races and dry run");
+    Console.WriteLine("  ✓ CI stale runs: branch-scoped PR cleanup, doomed main reaping, forks, races and dry run");
 }

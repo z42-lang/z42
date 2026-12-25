@@ -62,8 +62,11 @@ jobs:
   retry:
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.action == 'requested' && github.event.workflow_run.event == 'pull_request' &&
-        github.event.workflow_run.display_title != format('Empty PR @ {0}', github.event.workflow_run.head_sha)) ||
+      (github.event.action == 'requested' &&
+        ((github.event.workflow_run.event == 'pull_request' &&
+          github.event.workflow_run.display_title != format('Empty PR @ {0}', github.event.workflow_run.head_sha)) ||
+         (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' &&
+          github.event.workflow_run.head_repository.full_name == github.repository))) ||
       (github.event.action == 'completed' && github.event.workflow_run.event == 'pull_request' &&
         github.event.workflow_run.run_attempt > 1) ||
       (github.event.action == 'completed' && github.event.workflow_run.conclusion == 'failure' &&
@@ -84,7 +87,7 @@ jobs:
         with:
           gh-token: ${{ github.token }}
           xtask-only: "true"
-      - name: Release superseded PR runs
+      - name: Release superseded PR and doomed main runs
         if: github.event_name == 'workflow_run' && github.event.action == 'requested'
         env:
           GH_TOKEN: ${{ github.token }}

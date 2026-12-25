@@ -35,6 +35,20 @@ bool _ciRoleRequired(FlowConfig cfg, FlowPlan plan, string role) {
     throw new CliException("unknown queued job role: " + role);
 }
 
+bool _ciQueuedRoleRequired(FlowConfig cfg, FlowPlan original, FlowPlan current, string role) {
+    if (_ciRoleRequired(cfg, current, role)) { return true; }
+    return role == "host"
+        && _ciHostStdlibInHost(original, _flowOutputs(cfg, original), "macos-arm64")
+        && _strIn(_flowOutputs(cfg, current), "stdlib");
+}
+
+bool _ciRefreshDoomedMain(CiGitHub api, string repo, string head) {
+    string runId = Environment.GetEnvironmentVariable("GITHUB_RUN_ID", "");
+    if (runId.Length == 0 || head.Length == 0) { return false; }
+    try { return _ciMainRunDoomed(api, "repos/" + repo, runId, head); }
+    catch (Exception e) { ConsoleError.WriteLine("superseded run check unavailable; retain work: " + e.Message); return false; }
+}
+
 int _ciRefresh(string path, string role, CiGitHub api) {
     if (!_strIn(new string[]{ "host", "host-package", "stdlib", "ios" }, role)) { throw new CliException("unknown queued job role: " + role); }
     string root = _root(); FlowConfig cfg = _flowConfigFor(root);
@@ -43,20 +57,27 @@ int _ciRefresh(string path, string role, CiGitHub api) {
     if (Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME", "") == "push"
         && Environment.GetEnvironmentVariable("GITHUB_REF", "") == "refs/heads/main"
         && Environment.GetEnvironmentVariable("GITHUB_SHA", "") == original.Head) {
-        FlowPlan fresh = _ciRefreshPlan(api, cfg, original, _ciRepo(), root);
-        string staging = _xtaskWork(root, "refreshed-main-plan.json");
-        try {
-            Directory.Create(Path.GetDirectoryName(staging));
-            File.WriteAllText(staging, JsonValue.StringifyPretty(_flowJson(cfg, fresh)));
-            // Verify the API projection against real Git before replacing this job's local plan.
-            fresh = _flowReadPlan(cfg, staging, root);
-        } catch (Exception e) { ConsoleError.WriteLine("queued refresh unverified; retain original work: " + e.Message); fresh = original; }
-        finally { if (File.Exists(staging)) { File.Delete(staging); } }
-        File.WriteAllText(path, JsonValue.StringifyPretty(_flowJson(cfg, fresh)));
-        needed = _ciRoleRequired(cfg, original, role) && _ciRoleRequired(cfg, fresh, role);
-        string reason = fresh.Base == original.Base && fresh.Full == original.Full ? "base retained" : "validated ancestor";
-        _flowReportPlan(fresh, "Queued " + role + " · " + reason + (needed ? " · run" : " · skip"));
-        Console.WriteLine("queued main " + role + ": base " + original.Base + " -> " + fresh.Base + ", needed=" + needed.ToString());
+        string repo = _ciRepo();
+        if (_ciRefreshDoomedMain(api, repo, original.Head)) {
+            needed = false;
+            _flowReportPlan(original, "Queued " + role + " · superseded failed run · skip");
+            Console.WriteLine("queued main " + role + ": superseded failed run, needed=false");
+        } else {
+            FlowPlan fresh = _ciRefreshPlan(api, cfg, original, repo, root);
+            string staging = _xtaskWork(root, "refreshed-main-plan.json");
+            try {
+                Directory.Create(Path.GetDirectoryName(staging));
+                File.WriteAllText(staging, JsonValue.StringifyPretty(_flowJson(cfg, fresh)));
+                // Verify the API projection against real Git before replacing this job's local plan.
+                fresh = _flowReadPlan(cfg, staging, root);
+            } catch (Exception e) { ConsoleError.WriteLine("queued refresh unverified; retain original work: " + e.Message); fresh = original; }
+            finally { if (File.Exists(staging)) { File.Delete(staging); } }
+            File.WriteAllText(path, JsonValue.StringifyPretty(_flowJson(cfg, fresh)));
+            needed = _ciRoleRequired(cfg, original, role) && _ciQueuedRoleRequired(cfg, original, fresh, role);
+            string reason = fresh.Base == original.Base && fresh.Full == original.Full ? "base retained" : "validated ancestor";
+            _flowReportPlan(fresh, "Queued " + role + " · " + reason + (needed ? " · run" : " · skip"));
+            Console.WriteLine("queued main " + role + ": base " + original.Base + " -> " + fresh.Base + ", needed=" + needed.ToString());
+        }
     }
     string text = "needed=" + (needed ? "true" : "false") + "\n";
     string output = Environment.GetEnvironmentVariable("GITHUB_OUTPUT", "");

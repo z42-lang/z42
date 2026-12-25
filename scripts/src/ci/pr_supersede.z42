@@ -1,9 +1,24 @@
-// An obsolete PR's always() jobs can retain its workflow concurrency group after cancellation.
+// Obsolete PR runs and doomed superseded main runs can retain workflow concurrency groups.
 namespace Z42Xtask;
 
+using Std.Encoding;
 using Std.IO;
 using Std.Json;
 using Std.Threading;
+
+string _ciEncodeQueryValue(string value) {
+    string hex = "0123456789ABCDEF";
+    byte[] raw = Utf8.GetBytes(value);
+    string out_ = "";
+    for (int i = 0; i < raw.Length; i = i + 1) {
+        int b = raw[i];
+        bool unreserved = (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
+            || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.' || b == '~';
+        if (unreserved) { out_ = out_ + ((char)b).ToString(); }
+        else { out_ = out_ + "%" + hex.CharAt((b >> 4) & 15).ToString() + hex.CharAt(b & 15).ToString(); }
+    }
+    return out_;
+}
 
 string _ciLinkedPr(JsonValue run) {
     if (!run.ContainsKey("pull_requests")) { return ""; }
@@ -44,11 +59,13 @@ int _ciSupersedePr(CiGitHub api, string repo, string id, bool dryRun, int graceM
     string prefix = "repos/" + repo;
     string path = prefix + "/actions/runs/" + id;
     JsonValue current = api.Get(path);
+    string branch = _ciString(current, "head_branch");
     if (_ciString(current, "path") != ".github/workflows/ci.yml"
         || _ciString(current, "event") != "pull_request" || _ciLinkedPr(current).Length == 0
-        || !_ciCurrentPr(api, prefix, current)) { return 0; }
-    // A bounded recent page covers superseded heads without walking repository history.
-    JsonValue runs = api.Get(prefix + "/actions/workflows/ci.yml/runs?event=pull_request&per_page=100").Get("workflow_runs");
+        || branch.Length == 0 || !_ciCurrentPr(api, prefix, current)) { return 0; }
+    string query = prefix + "/actions/workflows/ci.yml/runs?event=pull_request&branch="
+        + _ciEncodeQueryValue(branch) + "&per_page=100";
+    JsonValue runs = api.Get(query).Get("workflow_runs");
     for (int i = 0; i < runs.Count(); i = i + 1) {
         JsonValue old = runs.At(i);
         if (!_ciSamePrWorkflow(old, current)) { continue; }
@@ -64,10 +81,62 @@ int _ciSupersedePr(CiGitHub api, string repo, string id, bool dryRun, int graceM
     return 0;
 }
 
+bool _ciMainRunDoomed(CiGitHub api, string prefix, string runId, string head) {
+    if (runId.Length == 0 || head.Length == 0) { return false; }
+    string latest = _ciString(api.Get(prefix + "/git/ref/heads/main").Get("object"), "sha");
+    if (latest.Length == 0 || latest == head) { return false; }
+    if (_ciString(api.Get(prefix + "/compare/" + head + "..." + latest), "status") != "ahead") { return false; }
+    JsonValue jobs = api.Pages(prefix + "/actions/runs/" + runId + "/jobs?filter=latest&per_page=100", "jobs");
+    bool failed = false;
+    for (int i = 0; i < jobs.Count(); i = i + 1) {
+        JsonValue job = jobs.At(i);
+        string name = _ciString(job, "name");
+        string status = _ciString(job, "status");
+        string conclusion = _ciString(job, "conclusion");
+        if (name == "publish-nightly" && status != "completed") { return false; }
+        if (status != "completed") { continue; }
+        if (conclusion == "success" || conclusion == "skipped") { continue; }
+        if (name == "publish-nightly" && conclusion == "cancelled") { continue; }
+        failed = true;
+    }
+    return failed;
+}
+
+bool _ciStaleDoomedMainRun(CiGitHub api, string prefix, string repo, string runId) {
+    JsonValue fresh = api.Get(prefix + "/actions/runs/" + runId);
+    return _ciMainPush(fresh, repo) && _ciString(fresh, "status") != "completed"
+        && _ciMainRunDoomed(api, prefix, runId, _ciString(fresh, "head_sha"));
+}
+
+int _ciSupersedeMain(CiGitHub api, string repo, bool dryRun, int graceMs = 2000) {
+    string prefix = "repos/" + repo;
+    JsonValue runs = api.Get(prefix + "/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=20").Get("workflow_runs");
+    for (int i = 0; i < runs.Count(); i = i + 1) {
+        JsonValue old = runs.At(i);
+        if (!_ciMainPush(old, repo) || _ciString(old, "status") == "completed") { continue; }
+        string oldId = old.Get("id").AsLong().ToString();
+        string oldPath = prefix + "/actions/runs/" + oldId;
+        if (!_ciStaleDoomedMainRun(api, prefix, repo, oldId)) { continue; }
+        Console.WriteLine((dryRun ? "would cancel doomed superseded main run " : "cancel doomed superseded main run ") + oldId);
+        if (dryRun) { continue; }
+        _ciCancelPrRun(api, oldPath, "cancel");
+        if (graceMs > 0) { Thread.Sleep(graceMs); }
+        if (_ciStaleDoomedMainRun(api, prefix, repo, oldId)) { _ciCancelPrRun(api, oldPath, "force-cancel"); }
+    }
+    return 0;
+}
+
 int _ciSupersede(CiGitHub api, bool dryRun) {
     if (Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME", "") != "workflow_run") {
-        throw new Exception("cleanup requires a PR workflow_run event");
+        throw new Exception("cleanup requires a workflow_run event");
     }
     JsonValue ev = JsonValue.Parse(File.ReadAllText(Environment.GetEnvironmentVariable("GITHUB_EVENT_PATH", "")));
-    return _ciSupersedePr(api, _ciRepo(), ev.Get("workflow_run").Get("id").AsLong().ToString(), dryRun);
+    JsonValue run = ev.Get("workflow_run");
+    string repo = _ciRepo();
+    string eventName = _ciString(run, "event");
+    if (eventName == "push") {
+        return _ciSupersedeMain(api, repo, dryRun);
+    }
+    int rc = _ciSupersedePr(api, repo, run.Get("id").AsLong().ToString(), dryRun);
+    return rc != 0 ? rc : _ciSupersedeMain(api, repo, dryRun);
 }

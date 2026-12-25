@@ -62,7 +62,7 @@ class CiUploadCommand : Command {
 
 class CiSupersedeCommand : Command {
     [Option("inspect without cancelling older runs")] public bool DryRun;
-    public CiSupersedeCommand() : base("supersede", "release superseded PR runs") {}
+    public CiSupersedeCommand() : base("supersede", "release superseded PR runs and doomed older main runs") {}
     public override int Run() {
         try { return _ciSupersede(new CiGitHub(), this.DryRun); }
         catch (Exception e) { ConsoleError.WriteLine("ci supersede: " + e.Message); return 1; }

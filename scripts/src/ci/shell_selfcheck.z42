@@ -257,7 +257,9 @@ void _ciBootstrapAvailabilityChecks() {
         && retry.Contains("github.event.workflow_run.display_title != format('Empty PR @ {0}', github.event.workflow_run.head_sha)"),
         "skip requested cleanup only for an empty PR marker matching the run head");
     _gateAssert(retry.Contains("types: [requested, completed]") && retry.Contains("run: xtask ci supersede")
-        && retry.Contains("github.event.action == 'requested'"), "stale cleanup starts from a requested event before the old run can finish");
+        && retry.Contains("github.event.action == 'requested'")
+        && retry.Contains("github.event.workflow_run.head_repository.full_name == github.repository"),
+        "stale PR and doomed main cleanup starts from a requested event before the old run can finish");
 }
 
 // Exercise the actual action body without Xcode. The real verifier is tested in release.z42.
@@ -271,14 +273,17 @@ bool _ciSimulatorHostAccepts(string dir, string body, string os = "macOS", strin
 
 void _ciIosSmokeChecks(string producer, string consumer) {
     string action = File.ReadAllText(Path.Join(_root(), ".github/actions/test-ios/action.yml"));
-    _gateAssert(producer.Contains("github.event_name == 'pull_request'\n        uses: ./.github/actions/test-ios")
+    _gateAssert(producer.Contains("(github.event_name == 'pull_request' || github.event_name == 'push')\n        uses: ./.github/actions/test-ios")
         && producer.Contains("Z42_RUNTIME_DIR: ${{ runner.temp }}/runtime-pack-iossim-arm64")
         && producer.Contains("BUILD_IOS_DEVICE: ${{ github.event_name != 'pull_request' || needs.changes.outputs.platform_package == 'true' }}")
         && producer.Split("xtask package runtime --rid iossim-arm64").Length == 2
-        && producer.Split("github.event_name != 'pull_request'\n        uses: actions/upload-artifact").Length == 3
-        && consumer.Contains("if: github.event_name != 'pull_request' && (needs.changes.outputs.platform_package")
+        && producer.Split("(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')\n        uses: actions/upload-artifact").Length == 3
+        && producer.Contains("name: release-ios")
+        && producer.Contains("github.event_name != 'pull_request')\n        uses: actions/upload-artifact")
+        && consumer.Contains("if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (needs.changes.outputs.platform_package")
+        && consumer.Contains("shard: [1, 2, 3]")
         && consumer.Contains("fail-fast: false") && consumer.Contains("uses: ./.github/actions/test-ios")
-        && consumer.Contains("shard: ${{ matrix.shard }}"), "PR runs one local simulator smoke; non-PR shards consume artifacts");
+        && consumer.Contains("shard: ${{ matrix.shard }}"), "PR and main push run local simulator smoke on package-ios; scheduled/manual shards consume artifacts");
     string dir = _xtaskWork(_root(), "ios staged pack"); _resetDir(dir);
     string script = "xtask() { echo \"$*\"; return 7; }\n" + _ciShellBody(action, "Run simulator tests");
     try {
