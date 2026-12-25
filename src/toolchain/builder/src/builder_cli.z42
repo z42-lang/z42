@@ -216,6 +216,7 @@ sealed class DevTargetRequest {
     public string Avd = "";
     public string NodeBin = "";
     public bool Examples = false;
+    public string Mode = "";
 }
 
 sealed class TestCommand : Command {
@@ -232,6 +233,7 @@ sealed class TestCommand : Command {
     [Option(description: "reuse parent package dist if already built")] public bool ReuseParent = false;
     [Option(description: "artifact root for derived targets and parent build")] public string OutRoot = "";
     [Option(shortName: "j", description: "parallel target workers (default: 1)")] public string Jobs = "1";
+    [Option(description: "execution mode for running tests: interp|jit|both (default: inherit VM mode)")] public string Mode = "";
     [Option(name: "out", description: "device RID: output dir for the assembled {app,libs,bundle} deployable")] public string Out = "";
     [Option(name: "run", description: "device RID: run on the device/emulator and collect the report")] public bool RunFlag = false;
     [Option(description: "device RID: only assemble the {app,libs,bundle} deployable (no run)")] public bool StageOnly = false;
@@ -248,7 +250,7 @@ sealed class TestCommand : Command {
         r.Target = this.Target; r.Workspace = this.Workspace; r.Format = this.Format;
         r.Name = this.Name; r.Filter = this.Filter; r.Rid = this.Rid; r.Release = this.Release;
         r.List = this.List; r.BuildOnly = this.BuildOnly; r.ReuseParent = this.ReuseParent;
-        r.OutRoot = this.OutRoot; r.JobsRaw = this.Jobs; r.Out = this.Out; r.RunFlag = this.RunFlag;
+        r.OutRoot = this.OutRoot; r.JobsRaw = this.Jobs; r.Mode = this.Mode; r.Out = this.Out; r.RunFlag = this.RunFlag;
         r.StageOnly = this.StageOnly; r.Project = this.Project; r.ReportDir = this.ReportDir;
         r.Avd = this.Avd; r.NodeBin = this.NodeBin; r.Examples = this.Examples;
         return _cmdTest(r);
@@ -269,6 +271,7 @@ sealed class BenchCommand : Command {
     [Option(description: "reuse parent package dist if already built")] public bool ReuseParent = false;
     [Option(description: "artifact root for derived targets and parent build")] public string OutRoot = "";
     [Option(shortName: "j", description: "parallel target workers (default: 1)")] public string Jobs = "1";
+    [Option(description: "execution mode for running benchmarks: interp|jit (default: inherit VM mode)")] public string Mode = "";
 
     public BenchCommand() : base("bench", "run [Benchmark] in a compiled module or project") {}
 
@@ -277,7 +280,7 @@ sealed class BenchCommand : Command {
         r.Target = this.Target; r.Workspace = this.Workspace; r.Format = this.Format;
         r.Name = this.Name; r.Filter = this.Filter; r.Rid = this.Rid; r.Release = this.Release;
         r.List = this.List; r.BuildOnly = this.BuildOnly; r.ReuseParent = this.ReuseParent;
-        r.OutRoot = this.OutRoot; r.JobsRaw = this.Jobs;
+        r.OutRoot = this.OutRoot; r.JobsRaw = this.Jobs; r.Mode = this.Mode;
         return _cmdBench(r);
     }
 }

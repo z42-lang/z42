@@ -30,12 +30,33 @@ int _cmdBench(DevTargetRequest r) { return _runModule(r, "bench"); }
 //                                 injected in-process compiler (_buildProject,
 //                                 wire-z42b-host-build), then run its dist zpkg.
 //                                 Empty target → nearest z42.toml upward (_locateManifest).
+string[] _resolveExecModes(DevTargetRequest r, string verb, string format) {
+    string raw = r.Mode;
+    if (raw.Length == 0) {
+        string? inherited = RuntimeConfig.Get("mode");
+        return new string[] { inherited != null && inherited.Length > 0 ? inherited : "" };
+    }
+    if (raw == "interp" || raw == "jit") { return new string[] { raw }; }
+    if (raw == "both" && verb == "test") {
+        if (format == "json") {
+            ConsoleError.WriteLine("z42b " + verb + ": --mode both cannot be combined with --format json");
+            return null;
+        }
+        return new string[] { "interp", "jit" };
+    }
+    ConsoleError.WriteLine("z42b " + verb + ": invalid --mode '" + raw + "' (expected "
+        + (verb == "test" ? "interp|jit|both" : "interp|jit") + ")");
+    return null;
+}
+
 int _runModule(DevTargetRequest r, string verb) {
     string target = r.Target;
     // Output format: pretty (default, human-readable) | json (structured report
     // with per-benchmark bench_stats) — rebuild-bench-structured-output.
     string format = r.Format;
     if (format.Length == 0) { format = "pretty"; }
+    string[] modes = _resolveExecModes(r, verb, format);
+    if (modes == null) { return 2; }
     // `--format json` 的契约：**stdout 只有机器可读的那一份**。构建进度（BuildPipeline 的
     // `compiled: …`）必须改走 stderr，否则消费方解析不了 —— 实测症状是 xtask 转发 bench 时
     // 基线**静默捕获到 0 条**（不报错）。见 Z42.Build.BuildLog。
@@ -62,7 +83,7 @@ int _runModule(DevTargetRequest r, string verb) {
     // Already-compiled artifact → run as-is (dep closure resolved from VM search dirs).
     if ((target.EndsWith(".zbc") || target.EndsWith(".zpkg")) && !Directory.Exists(target)) {
         string name = Path.GetFileNameWithoutExtension(target);
-        return _runTestArtifact(target, format, name, false, null, _junitFileFor(reportDir, name, false));
+        return _runTestArtifactModes(target, format, name, modes, false, null, _junitFileFor(reportDir, name, false));
     }
     // workspace 根 → 逐成员（default_members / --workspace），见 builder_workspace.z42。
     int wrc = _wsDispatchDev(r, verb);
@@ -238,7 +259,9 @@ int _finishSelfDevTarget(BuildOutcome b0, string pkgName, string verb, string fo
         ConsoleError.WriteLine("z42b " + verb + ": build produced no runnable artifact");
         return 1;
     }
-    return _runReflectiveArtifact(b0.Dist, format, isolate, null, _junitFileFor(r.ReportDir, pkgName, false), pkgName);
+    string[] modes = _resolveExecModes(r, verb, format);
+    if (modes == null) { return 2; }
+    return _runReflectiveArtifactModes(b0.Dist, format, modes, isolate, null, _junitFileFor(r.ReportDir, pkgName, false), pkgName);
 }
 
 int _runDevTargetBatch(DevTargetRequest r, ProjectManifest m, DevTarget[] targets, string kind,
@@ -303,13 +326,14 @@ int _prepareParallelParent(DevTargetRequest r, ProjectManifest m, string tomlPat
 
 ProcessHandle _spawnDevTargetWorker(string vm, string program, string kind, string tomlPath,
                                     string targetName, string format, bool release, string rid,
-                                    string outRootOpt, string reportDir, int jobIdx, ref string tmpReport) {
+                                    string outRootOpt, string reportDir, string mode, int jobIdx, ref string tmpReport) {
     Process p = _builderWorkerProcess(vm, program)
         .Arg(kind).Arg(tomlPath)
         .Arg("--name").Arg(targetName)
         .Arg("--format").Arg(format)
         .Arg("--reuse-parent")
         .Arg("--jobs").Arg("1");
+    if (mode.Length > 0) { p = p.Arg("--mode").Arg(mode); }
     if (release) { p = p.Arg("--release"); }
     if (rid.Length > 0) { p = p.Arg("--rid").Arg(rid); }
     if (outRootOpt.Length > 0) { p = p.Arg("--out-root").Arg(outRootOpt); }
@@ -331,6 +355,12 @@ int _collectDevTargetWorker(ProcessHandle handle, string targetName, string repo
     if (tmpReport.Length > 0) {
         string produced = Path.Join(tmpReport, "junit.xml");
         if (File.Exists(produced)) { File.Copy(produced, Path.Join(reportDir, targetName + ".xml")); }
+        foreach (var modeSuffix in new string[]{ "interp", "jit" }) {
+            string modeProduced = Path.Join(tmpReport, "junit." + modeSuffix + ".xml");
+            if (File.Exists(modeProduced)) {
+                File.Copy(modeProduced, Path.Join(reportDir, targetName + "." + modeSuffix + ".xml"));
+            }
+        }
         try { Directory.Delete(tmpReport, true); } catch (Exception e) { }
     }
     if (!json) {
@@ -382,6 +412,7 @@ int _runDevTargetParallel(DevTargetRequest r, ProjectManifest m, DevTarget[] tar
     if (reportDir.Length > 0) { Directory.Create(reportDir); }
     string rid = r.Rid;
     bool release = r.Release;
+    string mode = r.Mode;
     bool json = format == "json";
     JsonValue batch = json ? JsonValue.OfArray() : null;
     int worst = 0;
@@ -395,7 +426,7 @@ int _runDevTargetParallel(DevTargetRequest r, ProjectManifest m, DevTarget[] tar
         for (int b = 0; b < bsz; b = b + 1) {
             string tmp = "";
             handles[b] = _spawnDevTargetWorker(vm, program, kind, tomlPath, targets[k + b].Name,
-                format, release, rid, outRootOpt, reportDir, k + b, ref tmp);
+                format, release, rid, outRootOpt, reportDir, mode, k + b, ref tmp);
             tmpReports[b] = tmp;
         }
         for (int b = 0; b < bsz; b = b + 1) {
@@ -421,6 +452,14 @@ string _junitFileFor(string reportDir, string name, bool many) {
     return Path.Join(reportDir, many ? name + ".xml" : "junit.xml");
 }
 
+string _junitFileForMode(string junitFile, string mode, bool multi) {
+    if (!multi || junitFile.Length == 0 || mode.Length == 0) { return junitFile; }
+    if (junitFile.EndsWith(".xml")) {
+        return junitFile.Substring(0, junitFile.Length - 4) + "." + mode + ".xml";
+    }
+    return junitFile + "." + mode;
+}
+
 // 建一个目标并跑它。派生 manifest 只活在内存里 —— 不写任何临时 toml（这正是本变更要消除的
 // 那条「伪造文件 → 落盘 → 读回来」往返；身份就是在那一步丢的）。
 int _runOneDevTarget(DevTargetRequest r, ProjectManifest m, DevTarget t, string kind,
@@ -429,7 +468,9 @@ int _runOneDevTarget(DevTargetRequest r, ProjectManifest m, DevTarget t, string 
     int rc = 0;
     string dist = _buildDevTarget(r, m, t, kind, tomlPath, outRoot, reuseParent, "lib", ref rc);
     if (dist.Length == 0) { return rc; }
-    return _runTestArtifact(dist, format, t.Name, isolate, targetReport, junitFile);
+    string[] modes = _resolveExecModes(r, kind, format);
+    if (modes == null) { return 2; }
+    return _runTestArtifactModes(dist, format, t.Name, modes, isolate, targetReport, junitFile);
 }
 
 // 建一个 dev 目标（test / bench / example），返回它 dist 里的 zpkg；失败返回 ""，退出码经 `rc` 带回
@@ -491,8 +532,20 @@ string _buildDevTarget(DevTargetRequest r, ProjectManifest m, DevTarget t, strin
     return dist;
 }
 
-int _runTestArtifact(string path, string format, string name, bool isolate = false, JsonValue targetReport = null,
-                     string junitFile = "") {
+int _runTestArtifactModes(string path, string format, string name, string[] modes, bool isolate = false,
+                          JsonValue targetReport = null, string junitFile = "") {
+    bool multi = modes.Length > 1;
+    int worst = 0;
+    foreach (var mode in modes) {
+        if (multi) { Console.WriteLine("  [mode: " + mode + "]"); }
+        int rc = _runTestArtifact(path, format, name, mode, isolate, targetReport, _junitFileForMode(junitFile, mode, multi));
+        if (rc != 0 && worst == 0) { worst = rc; }
+    }
+    return worst;
+}
+
+int _runTestArtifact(string path, string format, string name, string execMode = "", bool isolate = false,
+                     JsonValue targetReport = null, string junitFile = "") {
     if (path.EndsWith(".zpkg") && File.Exists(path)) {
         ZpkgInfo info;
         try { info = ZpkgReader.Open(File.ReadAllBytes(path), path); }
@@ -504,7 +557,9 @@ int _runTestArtifact(string path, string format, string name, bool isolate = fal
             if (junitFile.Length > 0) {
                 ConsoleError.WriteLine("z42b: --report-dir has no effect on a Main package — it reports only an exit code");
             }
-            Process command = new Process(vm).Arg(path).Stderr(Stdio.Inherit());
+            Process command = new Process(vm);
+            if (execMode.Length > 0) { command = command.Arg("--mode").Arg(execMode); }
+            command = command.Arg(path).Stderr(Stdio.Inherit());
             if (targetReport != null || format == "json") {
                 ProcessResult result = command.Stdout(Stdio.Pipe()).Run();
                 ConsoleError.Write(result.Stdout);
@@ -516,18 +571,33 @@ int _runTestArtifact(string path, string format, string name, bool isolate = fal
             return rc;
         }
     }
-    return _runReflectiveArtifact(path, format, isolate, targetReport, junitFile, name);
+    return _runReflectiveArtifact(path, format, execMode, isolate, targetReport, junitFile, name);
+}
+
+int _runReflectiveArtifactModes(string path, string format, string[] modes, bool isolate,
+                                JsonValue targetReport = null, string junitFile = "", string suite = "") {
+    bool multi = modes.Length > 1;
+    int worst = 0;
+    foreach (var mode in modes) {
+        if (multi) { Console.WriteLine("  [mode: " + mode + "]"); }
+        int rc = _runReflectiveArtifact(path, format, mode, isolate, targetReport, _junitFileForMode(junitFile, mode, multi), suite);
+        if (rc != 0 && worst == 0) { worst = rc; }
+    }
+    return worst;
 }
 
 // `junitFile` 非空时把这次运行的结果写成 JUnit：套件名是 `suite`。隔离模式由 worker 自己写
 // （结果只在它那边）；`--format json` 的 stdout 只能有报告，所以写没写的说明走 stderr。
-int _runReflectiveArtifact(string path, string format, bool isolate, JsonValue targetReport = null,
+int _runReflectiveArtifact(string path, string format, string execMode, bool isolate, JsonValue targetReport = null,
                            string junitFile = "", string suite = "") {
-    if (!isolate) { return _runReflectiveHere(path, format, junitFile, suite); }
+    string? currentMode = RuntimeConfig.Get("mode");
+    bool sameMode = execMode.Length == 0 || (currentMode != null && currentMode == execMode);
+    if (!isolate && sameMode) { return _runReflectiveHere(path, format, junitFile, suite); }
     // ModuleLoader binds executable packages by name for the lifetime of a VM.
     // Independently built targets may resolve that name to different packages.
     try {
-        Process command = _builderWorkerProcess(_builderWorkerVm(), _builderWorkerProgram())
+        string? workerMode = execMode.Length > 0 ? execMode : currentMode;
+        Process command = _builderWorkerProcessWithMode(_builderWorkerVm(), _builderWorkerProgram(), workerMode)
             .Arg("--reflective-worker").Arg(path).Arg(format);
         if (junitFile.Length > 0) { command = command.Arg(junitFile).Arg(suite); }
         command = command.Stdin(Stdio.Inherit()).Stderr(Stdio.Inherit());
