@@ -24,7 +24,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                             cs.linear_offset,
                         );
                     });
-                } else if args_slice.len() == 2
+                } else if !self.is_throw_block[self.block_idx]
+                    && args_slice.len() == 2
                     && cs.mta.len == 0
                     && cs.direct_reader.entry.is_null()
                     && self
@@ -59,7 +60,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                             None,
                         );
                     }
-                } else if cs.mta.len == 0
+                } else if !self.is_throw_block[self.block_idx]
+                    && cs.mta.len == 0
                     && cs.direct_reader.entry.is_null()
                     && args_slice.len() <= 8
                     && dst <= self.max_reg
@@ -473,6 +475,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             && dst <= self.max_reg
             && args_slice.iter().all(|&r| r <= self.max_reg)
             && self.direct_call_ctx.is_some()
+            && !self.is_throw_block[self.block_idx]
             && (self.in_loop[self.block_idx]
                 || self.allow_non_loop_direct_calls
                 || unsafe { func.as_str() } == self.func_name)
@@ -490,6 +493,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             && obj <= self.max_reg
             && args_slice.iter().all(|&r| r <= self.max_reg)
             && self.direct_call_ctx.is_some()
+            && !self.is_throw_block[self.block_idx]
             && (self.in_loop[self.block_idx] || self.allow_non_loop_direct_calls)
     }
 
@@ -1522,8 +1526,10 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         }
 
         // 4. Populate reusable `NativeFrame` (`method_type_args` was zeroed once in prologue).
+        let dst_read = self.reg_reads.get(dst as usize).copied().unwrap_or(true);
+        let dst_prom = self.is_promoted(dst);
+        let dst_needed = dst_read || dst_prom;
         let zero64 = self.builder.ins().iconst(types::I64, 0);
-        let null_tag64 = self.builder.ins().iconst(types::I64, TAG_NULL as i64);
         self.builder
             .ins()
             .store(flags, callee_regs, nf_addr, NATIVE_FRAME_REGS_PTR_OFFSET as i32);
@@ -1533,12 +1539,15 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder
             .ins()
             .store(flags, frame_len, nf_addr, NATIVE_FRAME_REGS_PTR_OFFSET as i32 + 16);
-        self.builder
-            .ins()
-            .store(flags, null_tag64, nf_addr, NATIVE_FRAME_RET_OFFSET as i32);
-        self.builder
-            .ins()
-            .store(flags, zero64, nf_addr, NATIVE_FRAME_RET_OFFSET as i32 + 8);
+        if dst_needed {
+            let null_tag64 = self.builder.ins().iconst(types::I64, TAG_NULL as i64);
+            self.builder
+                .ins()
+                .store(flags, null_tag64, nf_addr, NATIVE_FRAME_RET_OFFSET as i32);
+            self.builder
+                .ins()
+                .store(flags, zero64, nf_addr, NATIVE_FRAME_RET_OFFSET as i32 + 8);
+        }
         // Zero `has_ret` (1 B) + `_pad` (3 B) + `frame_id` (4 B) in one 8-byte store.
         self.builder
             .ins()
@@ -1636,29 +1645,34 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder
             .ins()
             .store(flags, fs_len, fs_addr, AbiFrameStack::DEPTH_OFFSET);
-        let dst_read = self.reg_reads.get(dst as usize).copied().unwrap_or(true);
-        let dst_prom = self.is_promoted(dst);
-        let dst_needed = dst_read || dst_prom;
         let inline_prom_write = dst_prom && !self.in_cold_path;
         if dst_needed {
-            let ret_lo = self
-                .builder
-                .ins()
-                .load(types::I64, flags, nf_addr, NATIVE_FRAME_RET_OFFSET as i32);
-            let ret_hi = self
-                .builder
-                .ins()
-                .load(types::I64, flags, nf_addr, NATIVE_FRAME_RET_OFFSET as i32 + 8);
             if inline_prom_write {
                 let v = if is_typed(self.reg_types, dst, z42_rs::engine::ir::IrType::F64) {
-                    self.builder
-                        .ins()
-                        .bitcast(types::F64, MemFlagsData::new(), ret_hi)
+                    self.builder.ins().load(
+                        types::F64,
+                        flags,
+                        nf_addr,
+                        NATIVE_FRAME_RET_OFFSET as i32 + 8,
+                    )
                 } else {
-                    ret_hi
+                    self.builder.ins().load(
+                        types::I64,
+                        flags,
+                        nf_addr,
+                        NATIVE_FRAME_RET_OFFSET as i32 + 8,
+                    )
                 };
                 write_promoted(self.builder, self.reg_types, dst, v);
             } else {
+                let ret_lo = self
+                    .builder
+                    .ins()
+                    .load(types::I64, flags, nf_addr, NATIVE_FRAME_RET_OFFSET as i32);
+                let ret_hi = self
+                    .builder
+                    .ins()
+                    .load(types::I64, flags, nf_addr, NATIVE_FRAME_RET_OFFSET as i32 + 8);
                 let dst_addr = reg_addr(self.builder, self.regs_base, dst);
                 self.builder.ins().store(flags, ret_lo, dst_addr, 0);
                 self.builder.ins().store(flags, ret_hi, dst_addr, 8);
@@ -1895,3 +1909,8 @@ enum DirectIcSlow {
         field_expr_pic_ptr: *const crate::compiler::JitVCallFieldExprPic,
     },
 }
+
+#[cfg(test)]
+#[path = "call_tests.rs"]
+mod call_tests;
+

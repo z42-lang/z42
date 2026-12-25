@@ -404,11 +404,18 @@ pub(crate) fn translate_function(
     let hr_str_concat = imp_if!(F_STR_CONCAT, helper_ids.str_concat);
     let hr_to_str = imp_if!(F_TO_STR, helper_ids.to_str);
     let in_loop = hoist::loop_blocks(blocks);
+    let is_throw_block: Vec<bool> = blocks
+        .iter()
+        .map(|b| matches!(b.terminator, z42_rs::engine::ir::IrTerm::Throw { .. }))
+        .collect();
     let mut direct_call_candidates = 0usize;
     let mut max_calls_in_block = 0usize;
     let mut has_hot_direct_call = false;
     if (need & (F_CALL | F_VCALL | F_OBJ_NEW)) != 0 && cfg!(target_pointer_width = "64") {
         for (bi, blk) in blocks.iter().enumerate() {
+            if is_throw_block[bi] {
+                continue;
+            }
             let start = blk.insns_start as usize;
             let end = start + blk.insns_len as usize;
             let mut blk_calls = 0usize;
@@ -1029,6 +1036,7 @@ pub(crate) fn translate_function(
                 direct_call_ctx,
                 in_cold_path: false,
                 in_loop: &in_loop,
+                is_throw_block: &is_throw_block,
                 allow_non_loop_direct_calls,
                 hr_builtin,
                 hr_capture_direct_suspend,
