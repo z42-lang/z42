@@ -659,9 +659,16 @@ pub(crate) unsafe fn enter_compiled(
     code: *const u8,
     func: FuncHandle,
     frame: &mut NativeFrame,
+    masked: bool,
 ) -> NativeOutcome {
     let jit_fn: JitFn = unsafe { core::mem::transmute(code) };
-    unsafe { inline_push_frame(rt, ctx, func, &frame.regs) };
+    let regs_ptr = if masked {
+        (&frame.regs as *const AbiRegBuffer)
+            .map_addr(|a| a | z42_rs::engine::services::ABI_FRAME_NATIVE_TAG)
+    } else {
+        &frame.regs as *const AbiRegBuffer
+    };
+    unsafe { inline_push_frame(rt, ctx, func, regs_ptr) };
     let r = unsafe { jit_fn(frame, ctx) };
     unsafe { inline_pop_frame(rt, ctx) };
     if r == 0 {
@@ -728,7 +735,7 @@ pub(crate) unsafe fn call_entry(
     entry: &FnEntry,
     frame: &mut NativeFrame,
 ) -> NativeOutcome {
-    unsafe { enter_compiled(rt, ctx, entry.ptr, entry.func, frame) }
+    unsafe { enter_compiled(rt, ctx, entry.ptr, entry.func, frame, true) }
 }
 
 #[cfg(test)]

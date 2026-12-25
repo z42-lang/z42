@@ -365,6 +365,10 @@ impl LazyCompiler {
                 if config.profile != 0 { "true" } else { "false" },
             )
             .map_err(|e| format!("cranelift setting preserve_frame_pointers: {e}"))?;
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        flags
+            .set("machine_code_cfg_info", "true")
+            .map_err(|e| format!("cranelift setting machine_code_cfg_info: {e}"))?;
         let isa = cranelift_native::builder()
             .map_err(|e| format!("native ISA unavailable: {e}"))?
             .finish(cranelift_codegen::settings::Flags::new(flags))
@@ -446,6 +450,8 @@ impl LazyCompiler {
                 bytes,
                 align,
                 relocs,
+                &compiled.bb_starts,
+                &compiled.bb_edges,
                 &self.helper_addrs,
             ) {
                 return Ok((rx_ptr, body_len));
@@ -493,11 +499,20 @@ impl LazyCompiler {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn compile_fn(
         &mut self,
         func: &IrFunction,
         osr_entry: Option<usize>,
     ) -> Result<*const u8, String> {
+        self.compile_fn_with_mask(func, osr_entry).map(|(ptr, _)| ptr)
+    }
+
+    pub(crate) fn compile_fn_with_mask(
+        &mut self,
+        func: &IrFunction,
+        osr_entry: Option<usize>,
+    ) -> Result<(*const u8, [u64; 2]), String> {
         let name = unsafe { func.name.as_str() };
         let ptr = self.jit.target_config().pointer_type();
         let mut sig = self.jit.make_signature();
@@ -541,9 +556,12 @@ impl LazyCompiler {
             entry_mode,
             self.debug_promote,
         );
-        let emit_res = res.and_then(|_| self.emit_compiled_fn(sym_name, &sig));
+        let emit_res = res.and_then(|(_, mask)| {
+            self.emit_compiled_fn(sym_name, &sig)
+                .map(|(code_ptr, body_len)| (code_ptr, body_len, mask))
+        });
         self.jit.clear_context(&mut self.codegen_ctx);
-        let (code_ptr, body_len) = emit_res?;
+        let (code_ptr, body_len, gc_root_mask) = emit_res?;
 
         #[cfg(test)]
         self.finalized.push(tests::Body {
@@ -553,7 +571,7 @@ impl LazyCompiler {
         });
         #[cfg(not(test))]
         let _ = body_len;
-        Ok(code_ptr)
+        Ok((code_ptr, gc_root_mask))
     }
 
     pub(crate) fn compile_resume_fn(
@@ -590,7 +608,7 @@ impl LazyCompiler {
             translate::EntryMode::AsyncResume,
             self.debug_promote,
         );
-        let emit_res = res.and_then(|sites| {
+        let emit_res = res.and_then(|(sites, _)| {
             self.emit_compiled_fn(&sym_name, &sig)
                 .map(|(code_ptr, body_len)| (code_ptr, body_len, sites))
         });

@@ -433,21 +433,31 @@ pub(crate) fn elem_mode(ctx: &VmContext, element_type: ElemType, type_param: boo
     if kind != ElemKind::Mixed || type_param {
         return ElemMode::Kind(kind);
     }
-    let name: &str = &element_type;
-    let Some(td) = element_descriptor(ctx, name) else { return ElemMode::Kind(ElemKind::Mixed) };
-    if td.is_struct() {
-        if let Some(layout) = td.struct_layout() {
-            // Zero-width structs still need typed slots and a logical array length.
-            if layout.size != 0 || td.is_zero_payload_struct() {
-                return ElemMode::Struct(layout);
+    let raw = element_type.as_raw() as usize;
+    let queries = ctx.type_queries();
+    if let Some(cached) = queries.elem_kind_get(raw) {
+        return ElemMode::Kind(cached);
+    }
+    match queries.cached_elem_mode(raw, || {
+        let td = element_descriptor(ctx, &element_type)?;
+        if td.is_struct() {
+            if let Some(layout) = td.struct_layout() {
+                // Zero-width structs still need typed slots and a logical array length.
+                if layout.size != 0 || td.is_zero_payload_struct() {
+                    return Some(crate::metadata::CachedElemMode::Struct(layout));
+                }
             }
+            return Some(crate::metadata::CachedElemMode::Kind(ElemKind::Mixed));
         }
-        return ElemMode::Kind(ElemKind::Mixed);
+        if td.is_enum() {
+            return Some(crate::metadata::CachedElemMode::Kind(ElemKind::Mixed));
+        }
+        Some(crate::metadata::CachedElemMode::Kind(ElemKind::Ref))
+    }) {
+        Some(crate::metadata::CachedElemMode::Struct(layout)) => ElemMode::Struct(layout),
+        Some(crate::metadata::CachedElemMode::Kind(k)) => ElemMode::Kind(k),
+        None => ElemMode::Kind(ElemKind::Mixed),
     }
-    if td.is_enum() {
-        return ElemMode::Kind(ElemKind::Mixed);
-    }
-    ElemMode::Kind(ElemKind::Ref)
 }
 
 /// 把一个 struct 值打包进刚分配的 `struct[]` 的第 `i` 个元素（`new P[]{ p1, p2 }`）。

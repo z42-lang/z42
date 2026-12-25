@@ -14,7 +14,7 @@ CLI 入口（声明式命令路由）。唯一 **exe** 子包，对外别名 = �
 | `z42c dump <keywords\|tokens\|ast\|doc\|bound\|ir> [<file>]` | 前端与 IR 编译阶段转储（`dump ir` 支持 `--opt-all`） |
 | `z42c emit-zbc <file.z42> <out.zbc> [--opt-all]` | 单文件编译为裸 `.zbc` |
 | `z42c emit-zbc-batch <manifest>` | 共享一次 `Z42_LIBS` 扫描的批量单文件 `.zbc` 编译 |
-| `z42c build [<目标>] [--release] [--packed] [--no-incremental] [-o\|--output\|--output-dir <d>] [--libs-dir <d>] [--jobs <n>] [--opt <name>] [--no-opt <name>] [--fix] [-q]` | 编工程；目标可以是目录或清单文件，省略时从当前目录向上定位；`[project].pack` 决议 packed/indexed（debug 默认 indexed——散装 zbc + FILE 主文件；`pack=false ∧ --release` 报错） |
+| `z42c build [<目标>] [--release] [--packed] [--no-incremental] [-o\|--output\|--output-dir <d>] [--libs-dir <d>] [--syntax <k>=<v>] [--jobs <n>] [--opt <name>] [--no-opt <name>] [--fix] [-q]` | 编工程；目标可以是目录或清单文件，省略时从当前目录向上定位；`[project].pack` 决议 packed/indexed（debug 默认 indexed——散装 zbc + FILE 主文件；`pack=false ∧ --release` 报错） |
 | `z42c build --workspace [--output-dir <d>]` | 按拓扑序构建全部 workspace 成员；显式图没有编译器插件且未给 `--package-jobs` 时在本进程内逐包构建，否则起隔离 worker（`--package-jobs <n>`） |
 
 完整选项见 `z42c --help`、`z42c build --help` 与 [cli-z42c-z42b.md](../../../docs/reference/src/toolchain/cli-z42c-z42b.md)。
