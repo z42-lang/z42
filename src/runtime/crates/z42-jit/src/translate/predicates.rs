@@ -144,6 +144,7 @@ pub(super) fn field_prim_kind(
 
 pub(super) fn arr_prim_elem(rt: &[IrType], reg: u32) -> Option<(u8, PackedArrayMode)> {
     match rt.get(reg as usize).copied() {
+        Some(IrType::U8) => Some((TAG_I64, PackedArrayMode::Bytes)),
         Some(IrType::I64) => Some((TAG_I64, PackedArrayMode::I64)),
         Some(IrType::F64) => Some((TAG_F64, PackedArrayMode::F64)),
         Some(IrType::I32) => Some((TAG_I64, PackedArrayMode::I32)),

@@ -121,6 +121,7 @@ pub(crate) fn vm_layout() -> &'static VmLayout {
         arr_mode_mask_bits: arr_layout::MODE_MASK_BITS,
         arr_struct_mode: arr_layout::STRUCT_MODE,
         arr_packed_shifts: arr_layout::PACKED_SHIFTS,
+        arr_mode_bytes: ArrayMode::Bytes as u8,
         arr_mode_i32: ArrayMode::I32 as u8,
         arr_mode_i64: ArrayMode::I64 as u8,
         arr_mode_chars: ArrayMode::Chars as u8,

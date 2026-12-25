@@ -158,17 +158,30 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     };
                     if self.is_bce_checked(arr, idx) {
                         if let Some((data_ptr, _len, _width)) = self.lookup_hoisted_array(arr) {
-                            let off = self.builder.ins().ishl_imm_u(idx_v, mode.shift() as i64);
-                            let addr = self.builder.ins().iadd(data_ptr, off);
-                            if mode.shift() == 2 {
-                                let v32 = self.builder.ins().ireduce(types::I32, val_v);
-                                self.builder
-                                    .ins()
-                                    .store(MemFlagsData::trusted(), v32, addr, 0);
+                            let off = if mode.shift() == 0 {
+                                idx_v
                             } else {
-                                self.builder
-                                    .ins()
-                                    .store(MemFlagsData::trusted(), val_v, addr, 0);
+                                self.builder.ins().ishl_imm_u(idx_v, mode.shift() as i64)
+                            };
+                            let addr = self.builder.ins().iadd(data_ptr, off);
+                            match mode.shift() {
+                                0 => {
+                                    let v8 = self.builder.ins().ireduce(types::I8, val_v);
+                                    self.builder
+                                        .ins()
+                                        .store(MemFlagsData::trusted(), v8, addr, 0);
+                                }
+                                2 => {
+                                    let v32 = self.builder.ins().ireduce(types::I32, val_v);
+                                    self.builder
+                                        .ins()
+                                        .store(MemFlagsData::trusted(), v32, addr, 0);
+                                }
+                                _ => {
+                                    self.builder
+                                        .ins()
+                                        .store(MemFlagsData::trusted(), val_v, addr, 0);
+                                }
                             }
                             return Ok(());
                         }
@@ -190,55 +203,162 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                             .brif(oob, helper_blk, &[], store_blk, &[]);
 
                         self.builder.switch_to_block(store_blk);
-                        let is_w4 = self.builder.ins().icmp_imm_s(IntCC::Equal, width, 4);
-                        let store4_blk = self.builder.create_block();
-                        let store8_blk = self.builder.create_block();
-                        if mode.shift() == 2 {
-                            self.builder.set_cold_block(store8_blk);
+                        if mode.shift() == 0 {
+                            let is_w1 = self.builder.ins().icmp_imm_s(IntCC::Equal, width, 1);
+                            let store1_blk = self.builder.create_block();
+                            self.builder
+                                .ins()
+                                .brif(is_w1, store1_blk, &[], helper_blk, &[]);
+                            self.builder.switch_to_block(store1_blk);
+                            let addr1 = self.builder.ins().iadd(data_ptr, idx_v);
+                            let v8 = self.builder.ins().ireduce(types::I8, val_v);
+                            self.builder
+                                .ins()
+                                .store(MemFlagsData::trusted(), v8, addr1, 0);
+                            self.builder.ins().jump(done_blk, &[]);
                         } else {
-                            self.builder.set_cold_block(store4_blk);
+                            let is_w4 = self.builder.ins().icmp_imm_s(IntCC::Equal, width, 4);
+                            let store4_blk = self.builder.create_block();
+                            let not_w4_blk = self.builder.create_block();
+                            let store8_blk = self.builder.create_block();
+                            if mode.shift() == 2 {
+                                self.builder.set_cold_block(not_w4_blk);
+                                self.builder.set_cold_block(store8_blk);
+                            } else {
+                                self.builder.set_cold_block(store4_blk);
+                            }
+                            self.builder
+                                .ins()
+                                .brif(is_w4, store4_blk, &[], not_w4_blk, &[]);
+                            self.builder.switch_to_block(store4_blk);
+                            let off4 = self.builder.ins().ishl_imm_u(idx_v, 2);
+                            let addr4 = self.builder.ins().iadd(data_ptr, off4);
+                            let v32 = self.builder.ins().ireduce(types::I32, val_v);
+                            self.builder
+                                .ins()
+                                .store(MemFlagsData::trusted(), v32, addr4, 0);
+                            self.builder.ins().jump(done_blk, &[]);
+
+                            self.builder.switch_to_block(not_w4_blk);
+                            let is_w8 = self.builder.ins().icmp_imm_s(IntCC::Equal, width, 8);
+                            if matches!(mode, PackedArrayMode::Bytes | PackedArrayMode::I32 | PackedArrayMode::I64) {
+                                let store1_blk = self.builder.create_block();
+                                self.builder.set_cold_block(store1_blk);
+                                self.builder
+                                    .ins()
+                                    .brif(is_w8, store8_blk, &[], store1_blk, &[]);
+                                self.builder.switch_to_block(store1_blk);
+                                let is_w1 = self.builder.ins().icmp_imm_s(IntCC::Equal, width, 1);
+                                let do_w1_blk = self.builder.create_block();
+                                self.builder
+                                    .ins()
+                                    .brif(is_w1, do_w1_blk, &[], helper_blk, &[]);
+                                self.builder.switch_to_block(do_w1_blk);
+                                let addr1 = self.builder.ins().iadd(data_ptr, idx_v);
+                                let v8 = self.builder.ins().ireduce(types::I8, val_v);
+                                self.builder
+                                    .ins()
+                                    .store(MemFlagsData::trusted(), v8, addr1, 0);
+                                self.builder.ins().jump(done_blk, &[]);
+                            } else {
+                                self.builder
+                                    .ins()
+                                    .brif(is_w8, store8_blk, &[], helper_blk, &[]);
+                            }
+
+                            self.builder.switch_to_block(store8_blk);
+                            let off8 = self.builder.ins().ishl_imm_u(idx_v, 3);
+                            let addr8 = self.builder.ins().iadd(data_ptr, off8);
+                            self.builder
+                                .ins()
+                                .store(MemFlagsData::trusted(), val_v, addr8, 0);
+                            self.builder.ins().jump(done_blk, &[]);
                         }
-                        self.builder
-                            .ins()
-                            .brif(is_w4, store4_blk, &[], store8_blk, &[]);
-                        self.builder.switch_to_block(store4_blk);
-                        let off4 = self.builder.ins().ishl_imm_u(idx_v, 2);
-                        let addr4 = self.builder.ins().iadd(data_ptr, off4);
-                        let v32 = self.builder.ins().ireduce(types::I32, val_v);
-                        self.builder
-                            .ins()
-                            .store(MemFlagsData::trusted(), v32, addr4, 0);
-                        self.builder.ins().jump(done_blk, &[]);
-                        self.builder.switch_to_block(store8_blk);
-                        let off8 = self.builder.ins().ishl_imm_u(idx_v, 3);
-                        let addr8 = self.builder.ins().iadd(data_ptr, off8);
-                        self.builder
-                            .ins()
-                            .store(MemFlagsData::trusted(), val_v, addr8, 0);
-                        self.builder.ins().jump(done_blk, &[]);
                     } else {
                         #[cfg(target_pointer_width = "64")]
                         {
-                            let (data_ptr, len) = self.packed_read_data(arr, mode, helper_blk);
+                            let header = self.guard_array_header(arr, helper_blk);
+                            let actual_mode = self.array_mode(header);
+                            let matches = self.builder.ins().icmp_imm_u(
+                                IntCC::Equal,
+                                actual_mode,
+                                self.layout.array_mode_value(mode) as i64,
+                            );
+                            if mode == PackedArrayMode::I32 {
+                                let bytes_chk = self.builder.create_block();
+                                self.builder.set_cold_block(bytes_chk);
+                                let main_blk = self.builder.create_block();
+                                self.builder
+                                    .ins()
+                                    .brif(matches, main_blk, &[], bytes_chk, &[]);
+                                self.builder.switch_to_block(bytes_chk);
+                                let is_bytes = self.builder.ins().icmp_imm_u(
+                                    IntCC::Equal,
+                                    actual_mode,
+                                    self.layout.arr_mode_bytes as i64,
+                                );
+                                self.continue_if(is_bytes, helper_blk);
+                                let bsize = self.array_payload_size(header);
+                                let bin_bounds = self
+                                    .builder
+                                    .ins()
+                                    .icmp(IntCC::UnsignedLessThan, idx_v, bsize);
+                                self.continue_if(bin_bounds, helper_blk);
+                                let bdata = self
+                                    .builder
+                                    .ins()
+                                    .iadd_imm_s(header, self.layout.arr_data_offset);
+                                let baddr = self.builder.ins().iadd(bdata, idx_v);
+                                let v8 = self.builder.ins().ireduce(types::I8, val_v);
+                                self.builder
+                                    .ins()
+                                    .store(MemFlagsData::trusted(), v8, baddr, 0);
+                                self.builder.ins().jump(done_blk, &[]);
+                                self.builder.switch_to_block(main_blk);
+                            } else {
+                                self.continue_if(matches, helper_blk);
+                            }
+                            let size = self.array_payload_size(header);
+                            let len = if mode.shift() == 0 {
+                                size
+                            } else {
+                                self.builder.ins().ushr_imm_u(size, mode.shift() as i64)
+                            };
+                            let data_ptr = self
+                                .builder
+                                .ins()
+                                .iadd_imm_s(header, self.layout.arr_data_offset);
                             let in_bounds = self
                                 .builder
                                 .ins()
                                 .icmp(IntCC::UnsignedLessThan, idx_v, len);
                             self.continue_if(in_bounds, helper_blk);
-                            let elem_off = self
-                                .builder
-                                .ins()
-                                .ishl_imm_u(idx_v, mode.shift() as i64);
-                            let elem_addr = self.builder.ins().iadd(data_ptr, elem_off);
-                            if mode.shift() == 2 {
-                                let v32 = self.builder.ins().ireduce(types::I32, val_v);
-                                self.builder
-                                    .ins()
-                                    .store(MemFlagsData::trusted(), v32, elem_addr, 0);
+                            let elem_off = if mode.shift() == 0 {
+                                idx_v
                             } else {
                                 self.builder
                                     .ins()
-                                    .store(MemFlagsData::trusted(), val_v, elem_addr, 0);
+                                    .ishl_imm_u(idx_v, mode.shift() as i64)
+                            };
+                            let elem_addr = self.builder.ins().iadd(data_ptr, elem_off);
+                            match mode.shift() {
+                                0 => {
+                                    let v8 = self.builder.ins().ireduce(types::I8, val_v);
+                                    self.builder
+                                        .ins()
+                                        .store(MemFlagsData::trusted(), v8, elem_addr, 0);
+                                }
+                                2 => {
+                                    let v32 = self.builder.ins().ireduce(types::I32, val_v);
+                                    self.builder
+                                        .ins()
+                                        .store(MemFlagsData::trusted(), v32, elem_addr, 0);
+                                }
+                                _ => {
+                                    self.builder
+                                        .ins()
+                                        .store(MemFlagsData::trusted(), val_v, elem_addr, 0);
+                                }
                             }
                             self.builder.ins().jump(done_blk, &[]);
                         }
@@ -258,16 +378,44 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                             let elem_addr = self.builder.ins().iadd(data_ptr, elem_off);
                             let is_w4 = self.builder.ins().icmp_imm_s(IntCC::Equal, width, 4);
                             let store4_blk = self.builder.create_block();
+                            let not_w4_blk = self.builder.create_block();
                             let store8_blk = self.builder.create_block();
                             self.builder
                                 .ins()
-                                .brif(is_w4, store4_blk, &[], store8_blk, &[]);
+                                .brif(is_w4, store4_blk, &[], not_w4_blk, &[]);
                             self.builder.switch_to_block(store4_blk);
                             let v32 = self.builder.ins().ireduce(types::I32, val_v);
                             self.builder
                                 .ins()
                                 .store(MemFlagsData::trusted(), v32, elem_addr, 0);
                             self.builder.ins().jump(done_blk, &[]);
+                            self.builder.switch_to_block(not_w4_blk);
+                            let is_w8 = self.builder.ins().icmp_imm_s(IntCC::Equal, width, 8);
+                            if matches!(
+                                mode,
+                                PackedArrayMode::Bytes | PackedArrayMode::I32 | PackedArrayMode::I64
+                            ) {
+                                let store1_blk = self.builder.create_block();
+                                self.builder
+                                    .ins()
+                                    .brif(is_w8, store8_blk, &[], store1_blk, &[]);
+                                self.builder.switch_to_block(store1_blk);
+                                let is_w1 = self.builder.ins().icmp_imm_s(IntCC::Equal, width, 1);
+                                let do_w1_blk = self.builder.create_block();
+                                self.builder
+                                    .ins()
+                                    .brif(is_w1, do_w1_blk, &[], helper_blk, &[]);
+                                self.builder.switch_to_block(do_w1_blk);
+                                let v8 = self.builder.ins().ireduce(types::I8, val_v);
+                                self.builder
+                                    .ins()
+                                    .store(MemFlagsData::trusted(), v8, elem_addr, 0);
+                                self.builder.ins().jump(done_blk, &[]);
+                            } else {
+                                self.builder
+                                    .ins()
+                                    .brif(is_w8, store8_blk, &[], helper_blk, &[]);
+                            }
                             self.builder.switch_to_block(store8_blk);
                             self.builder
                                 .ins()
@@ -334,14 +482,20 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         };
         if self.is_bce_checked(arr, idx) {
             if let Some((data, _len, _width)) = self.lookup_hoisted_array(arr) {
-                let offset = self.builder.ins().ishl_imm_u(index, mode.shift() as i64);
+                let offset = if mode.shift() == 0 {
+                    index
+                } else {
+                    self.builder.ins().ishl_imm_u(index, mode.shift() as i64)
+                };
                 let address = self.builder.ins().iadd(data, offset);
                 let flags = MemFlagsData::trusted();
-                let element = if mode.shift() == 2 {
-                    let raw = self.builder.ins().load(types::I32, flags, address, 0);
-                    self.builder.ins().sextend(types::I64, raw)
-                } else {
-                    self.builder.ins().load(types::I64, flags, address, 0)
+                let element = match mode.shift() {
+                    0 => self.builder.ins().uload8(types::I64, flags, address, 0),
+                    2 => {
+                        let raw = self.builder.ins().load(types::I32, flags, address, 0);
+                        self.builder.ins().sextend(types::I64, raw)
+                    }
+                    _ => self.builder.ins().load(types::I64, flags, address, 0),
                 };
                 if self.promoted.get(dst as usize).copied().unwrap_or(false) {
                     let val = if is_typed(self.reg_types, dst, IrType::F64) {
@@ -362,8 +516,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let slow = self.builder.create_block();
         let done = self.builder.create_block();
         let (data, len) = if let Some((data, len, _width)) = self.lookup_hoisted_array(arr) {
-            // `jit_packed` returns `len == 0` when `width == 0`, so the unsigned
-            // bounds check below catches both non-packed and out-of-bounds accesses.
+            // Preheader clamping ensures `len == 0` on non-packed or mismatched width, so the
+            // unsigned bounds check below catches both without per-iteration width branches.
             (data, len)
         } else {
             #[cfg(target_pointer_width = "64")]
@@ -380,14 +534,20 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let in_bounds = self.builder.ins().icmp(IntCC::UnsignedLessThan, index, len);
         self.continue_if(in_bounds, slow);
 
-        let offset = self.builder.ins().ishl_imm_u(index, mode.shift() as i64);
+        let offset = if mode.shift() == 0 {
+            index
+        } else {
+            self.builder.ins().ishl_imm_u(index, mode.shift() as i64)
+        };
         let address = self.builder.ins().iadd(data, offset);
         let flags = MemFlagsData::trusted();
-        let element = if mode.shift() == 2 {
-            let raw = self.builder.ins().load(types::I32, flags, address, 0);
-            self.builder.ins().sextend(types::I64, raw)
-        } else {
-            self.builder.ins().load(types::I64, flags, address, 0)
+        let element = match mode.shift() {
+            0 => self.builder.ins().uload8(types::I64, flags, address, 0),
+            2 => {
+                let raw = self.builder.ins().load(types::I32, flags, address, 0);
+                self.builder.ins().sextend(types::I64, raw)
+            }
+            _ => self.builder.ins().load(types::I64, flags, address, 0),
         };
         if self.promoted.get(dst as usize).copied().unwrap_or(false) {
             let val = if is_typed(self.reg_types, dst, IrType::F64) {

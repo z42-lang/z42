@@ -216,7 +216,13 @@ fn an_array_is_one_block_header_then_elements() {
     let (p, len, w) = g.jit_packed();
     assert_eq!((p as usize, len, w), (ArrRef::as_ptr(&a) as usize + 16, 8, 8));
     assert!(std::ptr::eq(g.desc(), ElemType::intern("long").array_desc(ArrayMode::I64, 0)), "descriptors are interned");
-    for (et, fill) in [("int", Value::I64(0)), ("object", Value::Null)] {
+    let b = arr(&h, ArrayObject::alloc_typed_filled(&h, ElemType::intern("byte"), 12, Value::I64(0xFF)));
+    let bg = b.borrow();
+    assert_eq!((bg.len(), bg.mode(), &*bg.element_type()), (12, ArrayMode::Bytes, "byte"));
+    let (bp, blen, bw) = bg.jit_packed();
+    assert_eq!((bp as usize, blen, bw), (ArrRef::as_ptr(&b) as usize + 16, 12, 1));
+    assert_eq!(bg.get_boxed(11), Value::I64(255));
+    for (et, fill) in [("int", Value::I64(0)), ("byte", Value::I64(0)), ("object", Value::Null)] {
         let e = arr(&h, ArrayObject::alloc_typed_filled(&h, ElemType::intern(et), 0, fill));
         assert_eq!((e.borrow().len(), e.var_ref().payload_size()), (0, 0), "`{et}[0]` is a bare header");
     }

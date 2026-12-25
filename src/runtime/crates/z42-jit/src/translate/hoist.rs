@@ -39,11 +39,14 @@ pub(super) fn emit_hoists_into(
     if let Some(hr_opt) = hr_array_data_opt {
         let mut candidates: Vec<u32> = Vec::new();
         let mut mode_map: HashMap<u32, Option<PackedArrayMode>> = HashMap::new();
+        let mut get_mode_map: HashMap<u32, Option<PackedArrayMode>> = HashMap::new();
         let consider = |arr: u32,
                         mode_opt: Option<PackedArrayMode>,
                         idx_ok: bool,
+                        is_get: bool,
                         candidates: &mut Vec<u32>,
-                        mode_map: &mut HashMap<u32, Option<PackedArrayMode>>| {
+                        mode_map: &mut HashMap<u32, Option<PackedArrayMode>>,
+                        get_mode_map: &mut HashMap<u32, Option<PackedArrayMode>>| {
             let Some(mode) = mode_opt else { return };
             if !idx_ok || written.contains(&arr) || hoisted_arrays.contains_key(&arr) {
                 return;
@@ -56,6 +59,18 @@ pub(super) fn emit_hoists_into(
                 Some(existing) => {
                     if *existing != Some(mode) {
                         *existing = None;
+                    }
+                }
+            }
+            if is_get {
+                match get_mode_map.get_mut(&arr) {
+                    None => {
+                        get_mode_map.insert(arr, Some(mode));
+                    }
+                    Some(existing) => {
+                        if *existing != Some(mode) {
+                            *existing = None;
+                        }
                     }
                 }
             }
@@ -72,15 +87,19 @@ pub(super) fn emit_hoists_into(
                         arr,
                         arr_prim_elem(rt, dst).map(|(_, m)| m),
                         idx_int_ok(rt, idx),
+                        true,
                         &mut candidates,
                         &mut mode_map,
+                        &mut get_mode_map,
                     ),
                     IrInsn::ArraySet { arr, idx, val } => consider(
                         arr,
                         arr_prim_elem(rt, val).map(|(_, m)| m),
                         idx_int_ok(rt, idx),
+                        false,
                         &mut candidates,
                         &mut mode_map,
+                        &mut get_mode_map,
                     ),
                     _ => {}
                 }
@@ -99,6 +118,10 @@ pub(super) fn emit_hoists_into(
             });
         candidates.sort_unstable();
         for arr in candidates {
+            // Skip hoisting if two ArrayGets on the same array expect different element widths.
+            if matches!(get_mode_map.get(&arr), Some(None)) {
+                continue;
+            }
             #[cfg(target_pointer_width = "64")]
             if loop_has_vcall {
                 if let Some(Some(mode)) = mode_map.get(&arr).copied() {
@@ -126,8 +149,15 @@ pub(super) fn emit_hoists_into(
                 &[frame_val, ctx_val, a_c, ptr_addr, len_addr, width_addr],
             );
             let dptr = builder.ins().stack_load(ptr, ptr, ss_ptr, 0);
-            let dlen = builder.ins().stack_load(ptr, types::I64, ss_len, 0);
-            let dwidth = builder.ins().stack_load(ptr, types::I64, ss_width, 0);
+            let mut dlen = builder.ins().stack_load(ptr, types::I64, ss_len, 0);
+            let mut dwidth = builder.ins().stack_load(ptr, types::I64, ss_width, 0);
+            if let Some(Some(gmode)) = get_mode_map.get(&arr).copied() {
+                let expected_w = 1i64 << gmode.shift();
+                let w_ok = builder.ins().icmp_imm_s(IntCC::Equal, dwidth, expected_w);
+                let zero = builder.ins().iconst(types::I64, 0);
+                dlen = builder.ins().select(w_ok, dlen, zero);
+                dwidth = builder.ins().select(w_ok, dwidth, zero);
+            }
             hoisted_arrays.insert(arr, (dptr, dlen, dwidth));
         }
     }

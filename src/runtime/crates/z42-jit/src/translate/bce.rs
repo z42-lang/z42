@@ -439,7 +439,7 @@ pub(super) fn compute_bce_loops(
                 }
                 IrInsn::ArraySet { arr, idx, val } if idx == idx_reg => {
                     if let Some((_, mode)) = arr_prim_elem(rt, val) {
-                        let w = if mode.shift() == 2 { 4 } else { 8 };
+                        let w = 1u8 << mode.shift();
                         if arr == bound_arr {
                             bound_is_packed = true;
                             if bound_write_width != 0 && bound_write_width != w {

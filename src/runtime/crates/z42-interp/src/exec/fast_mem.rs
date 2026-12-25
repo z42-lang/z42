@@ -819,6 +819,16 @@ unsafe fn array_get_into(
         unsafe { write_reg_raw(regs, dst, value_tag::CHAR, c) };
         return true;
     }
+    if mode_u8 == layout.arr_mode_bytes {
+        if idx_u64 >= size as u64 {
+            return false;
+        }
+        let b = unsafe {
+            (&*data.add(idx_u64 as usize).cast::<AtomicU8>()).load(Ordering::Relaxed)
+        } as i64;
+        unsafe { write_reg_i64(regs, dst, b) };
+        return true;
+    }
     false
 }
 
@@ -960,6 +970,14 @@ unsafe fn try_array_set_prim_raw(
             unsafe {
                 (&*data.add((idx_u64 as usize) << 2).cast::<AtomicU32>())
                     .store(val_payload as u32, Ordering::Relaxed);
+            }
+            return true;
+        }
+    } else if mode_u8 == layout.arr_mode_bytes && val_tag == value_tag::I64 {
+        if idx_u64 < size as u64 {
+            unsafe {
+                (&*data.add(idx_u64 as usize).cast::<AtomicU8>())
+                    .store(val_payload as u8, Ordering::Relaxed);
             }
             return true;
         }
