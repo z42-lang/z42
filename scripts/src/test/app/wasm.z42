@@ -164,7 +164,7 @@ int _wasmBuildHosts(string root, string host, string profile) {
     if (c != 0) { return c; }
     // CI restores the pinned Binaryen tool. Local relinks need only rust-lld.
     if (profile == "release" && Process.Which("wasm-opt") != null) {
-        c = _exec(new Process("wasm-opt").Arg("--all-features").Arg("-Oz").Arg(wasm).Arg("-o").Arg(wasm));
+        c = _exec(new Process("wasm-opt").Arg("--all-features").Arg("-O3").Arg(wasm).Arg("-o").Arg(wasm));
         if (c != 0) { return c; }
     }
     foreach (var target in new string[]{ "web", "nodejs" }) {

@@ -7,7 +7,7 @@
 //! semantics on capacity growth, polymorphic receivers, or non-primitive arrays.
 
 use core::ffi::c_void;
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, AtomicU8, Ordering};
 
 use crate::engine::ir::{IrBlock, IrFunction, IrInsn, IrTerm};
@@ -29,7 +29,7 @@ pub struct GuardedAppend {
     pub limit: *const c_void,
     pub array: *const c_void,
     pub write: *const c_void,
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     fast_mono: AtomicU64,
 }
 
@@ -53,7 +53,7 @@ impl GuardedAppend {
             limit,
             array,
             write,
-            #[cfg(target_pointer_width = "64")]
+            #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
             fast_mono: AtomicU64::new(MONO_EMPTY),
         }
     }
@@ -62,11 +62,11 @@ impl GuardedAppend {
     /// or [`MONO_EMPTY`] when unpopulated or on 32-bit hosts.
     #[inline]
     pub fn fast_mono_word(&self) -> u64 {
-        #[cfg(target_pointer_width = "64")]
+        #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
         {
             self.fast_mono.load(Ordering::Relaxed)
         }
-        #[cfg(not(target_pointer_width = "64"))]
+        #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
         {
             MONO_EMPTY
         }
@@ -206,12 +206,12 @@ impl GuardedAppend {
         obj: AbiValue,
         item: AbiValue,
     ) -> bool {
-        #[cfg(not(target_pointer_width = "64"))]
+        #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
         {
             let _ = (layout, mono, obj, item);
             false
         }
-        #[cfg(target_pointer_width = "64")]
+        #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
         {
             let item_tag = item.tag;
             if item_tag == value_tag::REF
@@ -264,12 +264,12 @@ impl GuardedAppend {
         obj: AbiValue,
         item: AbiValue,
     ) -> bool {
-        #[cfg(not(target_pointer_width = "64"))]
+        #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
         {
             let _ = (layout, obj, item);
             false
         }
-        #[cfg(target_pointer_width = "64")]
+        #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
         {
             let item_tag = item.tag;
             // REF needs copy-in and possibly writeback in a real frame.
@@ -307,7 +307,7 @@ impl GuardedAppend {
         }
     }
 
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     #[cold]
     unsafe fn try_append_slow(
         &self,
@@ -390,7 +390,7 @@ impl GuardedAppend {
     }
 }
 
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 #[inline(always)]
 unsafe fn append_at_offsets(
     layout: &VmLayout,
@@ -421,7 +421,7 @@ unsafe fn append_at_offsets(
     true
 }
 
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 #[inline(always)]
 pub(crate) unsafe fn object_header_and_tid_payload(
     layout: &VmLayout,
@@ -436,7 +436,7 @@ pub(crate) unsafe fn object_header_and_tid_payload(
     Some((hdr, tid))
 }
 
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 #[inline(always)]
 pub(crate) unsafe fn match_field_ic_tid(
     layout: &VmLayout,
@@ -474,7 +474,7 @@ pub(crate) unsafe fn match_field_ic_tid(
     None
 }
 
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 #[inline]
 unsafe fn read_int_field_u64(
     layout: &VmLayout,
@@ -502,7 +502,7 @@ unsafe fn read_int_field_u64(
     }
 }
 
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 #[inline(always)]
 unsafe fn try_array_set_prim_raw(
     layout: &VmLayout,
@@ -517,7 +517,7 @@ unsafe fn try_array_set_prim_raw(
     if actual_gen != expected_gen {
         return false;
     }
-    let kind_word = unsafe { *(hdr.offset(layout.arr_kind_offset as isize).cast::<u64>()) };
+    let kind_word = unsafe { *(hdr.offset(layout.arr_kind_offset as isize).cast::<usize>()) } as u64;
     let mode_u8 = (kind_word & (layout.arr_mode_mask_bits as u64)) as u8;
     let size = unsafe { *(hdr.offset(layout.arr_size_offset as isize).cast::<u32>()) };
     let data = unsafe { hdr.offset(layout.arr_data_offset as isize) };

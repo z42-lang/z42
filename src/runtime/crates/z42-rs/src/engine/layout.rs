@@ -259,12 +259,12 @@ impl VmLayout {
 /// `obj` must be a live VM value whose handle points into the VM heap matching `layout`.
 #[inline(always)]
 pub unsafe fn object_type_id(layout: &VmLayout, obj: z42_abi::types::AbiValue) -> Option<u32> {
-    #[cfg(not(target_pointer_width = "64"))]
+    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
     {
         let _ = (layout, obj);
         None
     }
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     {
         if obj.tag != z42_abi::types::value_tag::OBJECT {
             return None;
@@ -290,12 +290,12 @@ pub unsafe fn try_inline_vcall_ic(
     obj: z42_abi::types::AbiValue,
     ic_ptr: *const c_void,
 ) -> Option<u32> {
-    #[cfg(not(target_pointer_width = "64"))]
+    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
     {
         let _ = (layout, obj, ic_ptr);
         return None;
     }
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     {
         use core::sync::atomic::{AtomicU64, Ordering};
         use z42_abi::types::value_tag;

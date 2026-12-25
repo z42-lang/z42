@@ -93,12 +93,12 @@ pub(crate) unsafe fn copy_reg_raw(regs: *mut AbiValue, dst: u16, src: u16) {
 /// returning `None` on 32-bit targets or when the type carries `unresolved_token`.
 #[inline(always)]
 pub(crate) unsafe fn object_type_id(layout: &VmLayout, payload: u64) -> Option<u32> {
-    #[cfg(not(target_pointer_width = "64"))]
+    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
     {
         let _ = (layout, payload);
         None
     }
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     {
         let hdr = (payload & layout.obj_handle_addr_mask) as *const u8;
         let td = unsafe { *(hdr.offset(layout.obj_type_desc_offset as isize).cast::<*const u8>()) };
@@ -115,12 +115,12 @@ unsafe fn guard_field_ic_mono(
     obj: AbiValue,
     entry_ptr: *const c_void,
 ) -> Option<(*const u8, u8, usize)> {
-    #[cfg(not(target_pointer_width = "64"))]
+    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
     {
         let _ = (layout, obj, entry_ptr);
         return None;
     }
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     {
         if obj.tag != value_tag::OBJECT || entry_ptr.is_null() {
             return None;
@@ -139,7 +139,7 @@ unsafe fn guard_field_ic_mono(
 }
 
 /// Extract `(header_ptr, type_id)` from a verified `OBJECT` handle payload.
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 #[inline(always)]
 unsafe fn object_header_and_tid_payload(layout: &VmLayout, payload: u64) -> Option<(*const u8, u32)> {
     let hdr = (payload & layout.obj_handle_addr_mask) as *const u8;
@@ -152,7 +152,7 @@ unsafe fn object_header_and_tid_payload(layout: &VmLayout, payload: u64) -> Opti
 }
 
 /// Extract `(header_ptr, type_id)` from a heap `Object` receiver once.
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 #[inline(always)]
 unsafe fn object_header_and_tid(layout: &VmLayout, obj: AbiValue) -> Option<(*const u8, u32)> {
     if obj.tag != value_tag::OBJECT {
@@ -163,7 +163,7 @@ unsafe fn object_header_and_tid(layout: &VmLayout, obj: AbiValue) -> Option<(*co
 
 /// Match a pre-extracted receiver `tid` against all `IC_SLOTS` entries of `ic_ptr`
 /// (peeling slot 0 for the common monomorphic case).
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 #[inline(always)]
 unsafe fn match_field_ic_tid(
     layout: &VmLayout,
@@ -209,12 +209,12 @@ unsafe fn guard_field_ic_poly(
     obj: AbiValue,
     ic_ptr: *const c_void,
 ) -> Option<(*const u8, u8, usize)> {
-    #[cfg(not(target_pointer_width = "64"))]
+    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
     {
         let _ = (layout, obj, ic_ptr);
         return None;
     }
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     {
         let (hdr, tid) = unsafe { object_header_and_tid(layout, obj) }?;
         let (kind, off) = unsafe { match_field_ic_tid(layout, tid, ic_ptr) }?;
@@ -472,7 +472,7 @@ pub(crate) unsafe fn try_field_set_reg(
 }
 
 /// Validate a verified `ARRAY` handle payload (live generation) and return `(header_ptr, mode, payload_size)`.
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 #[inline(always)]
 unsafe fn guard_array_payload(layout: &VmLayout, handle: u64) -> Option<(*const u8, u64, u32)> {
     let hdr = (handle & layout.arr_handle_addr_mask) as *const u8;
@@ -481,13 +481,13 @@ unsafe fn guard_array_payload(layout: &VmLayout, handle: u64) -> Option<(*const 
     if actual_gen != expected_gen {
         return None;
     }
-    let kind_word = unsafe { *(hdr.offset(layout.arr_kind_offset as isize).cast::<u64>()) };
+    let kind_word = unsafe { *(hdr.offset(layout.arr_kind_offset as isize).cast::<usize>()) } as u64;
     let mode = kind_word & (layout.arr_mode_mask_bits as u64);
     let size = unsafe { *(hdr.offset(layout.arr_size_offset as isize).cast::<u32>()) };
     Some((hdr, mode, size))
 }
 
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 #[inline(always)]
 unsafe fn try_array_len_payload(layout: &VmLayout, handle: u64) -> Option<i64> {
     let (_, mode, size) = unsafe { guard_array_payload(layout, handle) }?;
@@ -501,12 +501,12 @@ unsafe fn try_array_len_payload(layout: &VmLayout, handle: u64) -> Option<i64> {
 /// Inline heap array length read (for `ArrayLen` and `FieldGet` `"Length"` / `"Count"`).
 #[inline(always)]
 pub(crate) unsafe fn try_inline_array_len(layout: &VmLayout, arr: AbiValue) -> Option<i64> {
-    #[cfg(not(target_pointer_width = "64"))]
+    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
     {
         let _ = (layout, arr);
         None
     }
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     {
         if arr.tag != value_tag::ARRAY {
             return None;
@@ -522,12 +522,12 @@ pub(crate) unsafe fn try_array_len_reg(
     dst: u16,
     arr: u16,
 ) -> bool {
-    #[cfg(not(target_pointer_width = "64"))]
+    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
     {
         let _ = (layout, regs, dst, arr);
         false
     }
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     {
         if unsafe { reg_tag(regs, arr) } != value_tag::ARRAY {
             return false;
@@ -550,12 +550,12 @@ pub(crate) unsafe fn try_field_get_reg(
     ic_ptr: *const c_void,
     is_len_name: bool,
 ) -> bool {
-    #[cfg(not(target_pointer_width = "64"))]
+    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
     {
         let _ = (layout, regs, dst, obj, ic_ptr, is_len_name);
         false
     }
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     {
         let otag = unsafe { reg_tag(regs, obj) };
         let opayload = unsafe { reg_payload(regs, obj) };
@@ -587,12 +587,12 @@ pub(crate) unsafe fn try_load_array_i32_reg(
     arr: u16,
     idx: u16,
 ) -> Option<i64> {
-    #[cfg(not(target_pointer_width = "64"))]
+    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
     {
         let _ = (layout, regs, arr, idx);
         None
     }
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     {
         if unsafe { reg_tag(regs, idx) } != value_tag::I64
             || unsafe { reg_tag(regs, arr) } != value_tag::ARRAY
@@ -639,12 +639,12 @@ pub(crate) unsafe fn try_array_get_i64_reg(
     arr: u16,
     idx: u16,
 ) -> bool {
-    #[cfg(not(target_pointer_width = "64"))]
+    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
     {
         let _ = (layout, regs, dst, arr, idx);
         false
     }
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     {
         if unsafe { reg_tag(regs, idx) } != value_tag::I64
             || unsafe { reg_tag(regs, arr) } != value_tag::ARRAY
@@ -677,12 +677,12 @@ pub(crate) unsafe fn try_array_get_f64_reg(
     arr: u16,
     idx: u16,
 ) -> bool {
-    #[cfg(not(target_pointer_width = "64"))]
+    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
     {
         let _ = (layout, regs, dst, arr, idx);
         false
     }
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     {
         if unsafe { reg_tag(regs, idx) } != value_tag::I64
             || unsafe { reg_tag(regs, arr) } != value_tag::ARRAY
@@ -715,12 +715,12 @@ pub(crate) unsafe fn try_array_get_ref_reg(
     arr: u16,
     idx: u16,
 ) -> bool {
-    #[cfg(not(target_pointer_width = "64"))]
+    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
     {
         let _ = (layout, regs, dst, arr, idx);
         false
     }
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     {
         if unsafe { reg_tag(regs, idx) } != value_tag::I64
             || unsafe { reg_tag(regs, arr) } != value_tag::ARRAY
@@ -749,7 +749,7 @@ pub(crate) unsafe fn try_array_get_ref_reg(
     }
 }
 
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 #[inline(always)]
 unsafe fn array_get_into(
     layout: &VmLayout,
@@ -840,12 +840,12 @@ pub(crate) unsafe fn try_array_get_reg(
     arr: u16,
     idx: u16,
 ) -> bool {
-    #[cfg(not(target_pointer_width = "64"))]
+    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
     {
         let _ = (layout, regs, dst, arr, idx);
         false
     }
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     {
         if unsafe { reg_tag(regs, idx) } != value_tag::I64
             || unsafe { reg_tag(regs, arr) } != value_tag::ARRAY
@@ -866,12 +866,12 @@ pub(crate) unsafe fn try_inline_array_get(
     arr: AbiValue,
     idx_val: AbiValue,
 ) -> Option<AbiValue> {
-    #[cfg(not(target_pointer_width = "64"))]
+    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
     {
         let _ = (layout, arr, idx_val);
         None
     }
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     {
         if idx_val.tag != value_tag::I64 || arr.tag != value_tag::ARRAY {
             return None;
@@ -894,12 +894,12 @@ pub(crate) unsafe fn try_array_set_i32_reg(
     idx: u16,
     val: u16,
 ) -> bool {
-    #[cfg(not(target_pointer_width = "64"))]
+    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
     {
         let _ = (layout, regs, arr, idx, val);
         false
     }
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     {
         if !unsafe { both_i64(regs, idx, val) } || unsafe { reg_tag(regs, arr) } != value_tag::ARRAY
         {
@@ -926,7 +926,7 @@ pub(crate) unsafe fn try_array_set_i32_reg(
     }
 }
 
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 #[inline(never)]
 unsafe fn try_array_set_ref_hdr(
     layout: &VmLayout,
@@ -993,7 +993,7 @@ unsafe fn try_array_set_ref_hdr(
     true
 }
 
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 #[inline(always)]
 unsafe fn try_array_set_prim_raw(
     layout: &VmLayout,
@@ -1060,12 +1060,12 @@ pub(crate) unsafe fn try_array_set_prim_reg(
     idx: u16,
     val: u16,
 ) -> bool {
-    #[cfg(not(target_pointer_width = "64"))]
+    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
     {
         let _ = (layout, regs, arr, idx, val);
         false
     }
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     {
         if unsafe { reg_tag(regs, idx) } != value_tag::I64
             || unsafe { reg_tag(regs, arr) } != value_tag::ARRAY
@@ -1094,12 +1094,12 @@ pub(crate) unsafe fn try_inline_array_set_prim(
     idx_val: AbiValue,
     val: AbiValue,
 ) -> bool {
-    #[cfg(not(target_pointer_width = "64"))]
+    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
     {
         let _ = (layout, ir, arr, idx_val, val);
         false
     }
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     {
         if idx_val.tag != value_tag::I64 || arr.tag != value_tag::ARRAY {
             return false;
@@ -1139,12 +1139,12 @@ pub(crate) unsafe fn try_static_get_reg(
     cell_ptr: *const c_void,
     epoch_ptr: *const c_void,
 ) -> bool {
-    #[cfg(not(target_pointer_width = "64"))]
+    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
     {
         let _ = (layout, regs, dst, cell_ptr, epoch_ptr);
         false
     }
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     {
         if cell_ptr.is_null() || epoch_ptr.is_null() {
             return false;
@@ -1208,12 +1208,12 @@ pub(crate) unsafe fn try_inline_static_set(
     epoch_ptr: *const c_void,
     val: AbiValue,
 ) -> bool {
-    #[cfg(not(target_pointer_width = "64"))]
+    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
     {
         let _ = (layout, cell_ptr, epoch_ptr, val);
         return false;
     }
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     {
         if cell_ptr.is_null() || epoch_ptr.is_null() {
             return false;
@@ -1285,12 +1285,12 @@ pub(crate) unsafe fn try_inline_str_intrinsic(
     idx_val: AbiValue,
     gated: bool,
 ) -> Option<AbiValue> {
-    #[cfg(not(target_pointer_width = "64"))]
+    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
     {
         let _ = (layout, thread, kind, recv, idx_val, gated);
         return None;
     }
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     {
         if recv.tag != value_tag::STR {
             return None;
@@ -1348,12 +1348,12 @@ pub(crate) unsafe fn try_inline_str_intrinsic(
 /// Inline UTF-8 byte equality for two `STR` values without bouncing through Core FFI.
 #[inline(always)]
 pub(crate) unsafe fn try_str_eq(layout: &VmLayout, a: AbiValue, b: AbiValue) -> Option<bool> {
-    #[cfg(not(target_pointer_width = "64"))]
+    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
     {
         let _ = (layout, a, b);
         return None;
     }
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     {
         if a.tag != value_tag::STR || b.tag != value_tag::STR {
             return None;
