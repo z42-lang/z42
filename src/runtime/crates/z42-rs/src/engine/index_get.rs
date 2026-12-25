@@ -18,45 +18,71 @@ use crate::engine::layout::VmLayout;
 use crate::engine::scalar::reg_is_u64;
 use z42_abi::types::{value_tag, AbiValue};
 
+/// Bit 62 set in `fast_tag` indicates a cached `(tag_off, expected_i32)` guard.
+pub const TAG_GUARD_PRESENT_BIT: u64 = 1u64 << 62;
+
 /// A guarded bounds-checked backing-array read:
-/// `if (index < 0 || index >= this.count) throw ...; return this.items[index];`.
+/// `[if (this.tag != expected) throw ...;] if (index < 0 || index >= this.count) throw ...; return this.items[index];`.
 ///
-/// Both IC pointers belong to the callee's immutable flat [`IrFunction`].
+/// All IC pointers belong to the callee's immutable flat [`IrFunction`].
 /// On 64-bit hosts, [`fast_mono`](Self::fast_mono) caches the most recent
 /// monomorphic `(tid << 32) | (count_off << 16) | arr_off` tuple in a single
 /// atomic word so steady-state reads replace IC scans with one atomic load.
+/// When a tag guard is present, [`fast_tag`](Self::fast_tag) caches
+/// `TAG_GUARD_PRESENT_BIT | (tag_off << 32) | (expected as u32)` before
+/// `fast_mono` is released.
 #[derive(Debug)]
 pub struct GuardedIndexGet {
     pub count: *const c_void,
     pub array: *const c_void,
+    pub tag_guard: Option<(*const c_void, i32)>,
     #[cfg(target_pointer_width = "64")]
     fast_mono: AtomicU64,
+    #[cfg(target_pointer_width = "64")]
+    fast_tag: AtomicU64,
 }
 
-// SAFETY: Both IC pointers reference Core's immutable `ResolvedTokens` entries
-// owned by the module for the lifetime of the VM; `fast_mono` is an atomic cache.
+// SAFETY: All IC pointers reference Core's immutable `ResolvedTokens` entries
+// owned by the module for the lifetime of the VM; `fast_mono`/`fast_tag` are atomics.
 unsafe impl Send for GuardedIndexGet {}
 unsafe impl Sync for GuardedIndexGet {}
 
 impl GuardedIndexGet {
-    /// Construct a [`GuardedIndexGet`] from raw `FieldIc` pointers.
+    /// Construct a [`GuardedIndexGet`] from raw `FieldIc` pointers without a tag guard.
     #[inline]
     pub const fn new(count: *const c_void, array: *const c_void) -> Self {
+        Self::with_tag_guard(count, array, None)
+    }
+
+    /// Construct a [`GuardedIndexGet`] with an optional leading `this.tag == expected` guard.
+    #[inline]
+    pub const fn with_tag_guard(
+        count: *const c_void,
+        array: *const c_void,
+        tag_guard: Option<(*const c_void, i32)>,
+    ) -> Self {
         Self {
             count,
             array,
+            tag_guard,
             #[cfg(target_pointer_width = "64")]
             fast_mono: AtomicU64::new(MONO_EMPTY),
+            #[cfg(target_pointer_width = "64")]
+            fast_tag: AtomicU64::new(0),
         }
     }
 
     /// Read the cached packed `(tid << 32 | count_off << 16 | arr_off)` word,
-    /// or [`MONO_EMPTY`] when unpopulated or on 32-bit hosts.
+    /// or [`MONO_EMPTY`] when unpopulated, on 32-bit hosts, or when a tag guard
+    /// is present (use [`Self::fast_mono_and_tag`] for tag-aware callers).
     #[inline]
     pub fn fast_mono_word(&self) -> u64 {
+        if self.tag_guard.is_some() {
+            return MONO_EMPTY;
+        }
         #[cfg(target_pointer_width = "64")]
         {
-            self.fast_mono.load(Ordering::Relaxed)
+            self.fast_mono.load(Ordering::Acquire)
         }
         #[cfg(not(target_pointer_width = "64"))]
         {
@@ -64,10 +90,31 @@ impl GuardedIndexGet {
         }
     }
 
+    /// Read the cached `(mono, tag_guard)` pair. When `mono != MONO_EMPTY`,
+    /// `tag_guard == 0` means no tag guard; otherwise bit 62 is set and
+    /// `tag_off = ((tag_guard >> 32) & 0xFFFF)`, `expected = tag_guard as i32`.
+    #[inline]
+    pub fn fast_mono_and_tag(&self) -> (u64, u64) {
+        #[cfg(target_pointer_width = "64")]
+        {
+            let mono = self.fast_mono.load(Ordering::Acquire);
+            if mono == MONO_EMPTY || mono == 0 {
+                return (MONO_EMPTY, 0);
+            }
+            (mono, self.fast_tag.load(Ordering::Relaxed))
+        }
+        #[cfg(not(target_pointer_width = "64"))]
+        {
+            (MONO_EMPTY, 0)
+        }
+    }
+
     /// Recognize the guarded bounds-checked indexer IR shape from a flat [`IrFunction`]:
     ///
     /// - 2 params (`this`, signed integer `index`), no exceptions, `method_flags == 0`, `>= 3` blocks
-    /// - entry block: `z = 0; c = (index < z); br.cond c, short_or_throw, rhs`
+    /// - optional leading tag guard in block 0:
+    ///   `tag = this.f0; k = const; c = (tag != k) [or ==]; br.cond c, throw, bounds_blk`
+    /// - `bounds_blk`: `z = 0; c = (index < z); br.cond c, short_or_throw, rhs`
     /// - `rhs` block: `cnt = this.f1; ge = (index >= cnt);`
     ///   - short-circuit `||` form: `br merge`, `short` sets `ge = true; br merge`,
     ///     empty `merge` does `br.cond ge, throw, tail`
@@ -99,7 +146,13 @@ impl GuardedIndexGet {
         };
         let valid_tmp = |r: u32| r >= 2 && r < reg_count;
 
-        let entry = blocks.first()?;
+        let (tag_guard, bounds_idx) = match match_leading_tag_guard(blocks, body, reg_types, valid_tmp)
+        {
+            Some((tag_ic, expected, next_idx)) => (Some((tag_ic, expected)), next_idx),
+            None => (None, 0u32),
+        };
+
+        let entry = blocks.get(bounds_idx as usize)?;
         let IrTerm::BrCond {
             cond,
             true_target,
@@ -108,7 +161,11 @@ impl GuardedIndexGet {
         else {
             return None;
         };
-        if true_target == 0 || false_target == 0 {
+        if true_target == 0
+            || false_target == 0
+            || true_target == bounds_idx
+            || false_target == bounds_idx
+        {
             return None;
         }
         let [zero_insn, lt_insn] = body(entry)? else {
@@ -148,7 +205,7 @@ impl GuardedIndexGet {
 
         let tail_idx = match rhs.terminator {
             IrTerm::Br { target: merge_idx } => {
-                if merge_idx == 0 {
+                if merge_idx == 0 || merge_idx == bounds_idx {
                     return None;
                 }
                 let short = blocks.get(true_target as usize)?;
@@ -191,7 +248,7 @@ impl GuardedIndexGet {
             _ => return None,
         };
 
-        if tail_idx == 0 {
+        if tail_idx == 0 || tail_idx == bounds_idx {
             return None;
         }
         let tail = blocks.get(tail_idx as usize)?;
@@ -215,7 +272,7 @@ impl GuardedIndexGet {
         if *arr != *a_reg || *elem != ret_reg || !valid_tmp(*arr) || !valid_tmp(*elem) {
             return None;
         }
-        Some(Self::new(*count_ic, *array_ic))
+        Some(Self::with_tag_guard(*count_ic, *array_ic, tag_guard))
     }
 
     /// Attempt to execute the guarded backing-array read directly on `regs`.
@@ -321,8 +378,19 @@ impl GuardedIndexGet {
             let fields = unsafe { hdr.offset(layout.obj_fields_offset as isize) };
             let idx_i64 = idx.payload as i64;
 
-            let mono = self.fast_mono.load(Ordering::Relaxed);
+            let mono = self.fast_mono.load(Ordering::Acquire);
             if mono != 0 && mono != MONO_EMPTY && (mono >> 32) as u32 == tid {
+                let tag_word = self.fast_tag.load(Ordering::Relaxed);
+                if tag_word != 0 {
+                    let tag_off = ((tag_word >> 32) & 0xFFFF) as usize;
+                    let expected = tag_word as i32;
+                    let actual = unsafe {
+                        (&*fields.add(tag_off).cast::<AtomicU32>()).load(Ordering::Relaxed)
+                    } as i32;
+                    if actual != expected {
+                        return None;
+                    }
+                }
                 let count_off = ((mono >> 16) & 0xFFFF) as usize;
                 let arr_off = (mono & 0xFFFF) as usize;
                 return unsafe { get_at_offsets(layout, fields, count_off, arr_off, idx_i64) };
@@ -341,6 +409,20 @@ impl GuardedIndexGet {
         tid: u32,
         idx_i64: i64,
     ) -> Option<AbiValue> {
+        let mut tag_word = 0u64;
+        if let Some((tag_ic, expected)) = self.tag_guard {
+            let (tag_kind, tag_off) = unsafe { match_field_ic_tid(layout, tid, tag_ic)? };
+            if tag_kind != layout.field_tag_i32 || tag_off > usize::from(u16::MAX) {
+                return None;
+            }
+            let actual =
+                unsafe { (&*fields.add(tag_off).cast::<AtomicU32>()).load(Ordering::Relaxed) }
+                    as i32;
+            if actual != expected {
+                return None;
+            }
+            tag_word = TAG_GUARD_PRESENT_BIT | ((tag_off as u64) << 32) | u64::from(expected as u32);
+        }
         let (count_kind, count_off) = unsafe { match_field_ic_tid(layout, tid, self.count)? };
         if count_kind != layout.field_tag_i32 {
             return None;
@@ -351,10 +433,63 @@ impl GuardedIndexGet {
         }
         if count_off <= usize::from(u16::MAX) && arr_off <= usize::from(u16::MAX) {
             let packed = ((tid as u64) << 32) | ((count_off as u64) << 16) | (arr_off as u64);
-            self.fast_mono.store(packed, Ordering::Relaxed);
+            self.fast_tag.store(tag_word, Ordering::Relaxed);
+            self.fast_mono.store(packed, Ordering::Release);
         }
         unsafe { get_at_offsets(layout, fields, count_off, arr_off, idx_i64) }
     }
+}
+
+/// Match an optional leading `if (this.tag != K) { throw ...; }` block at block 0,
+/// returning `(tag_ic, expected_i32, next_block_idx)`.
+pub(crate) fn match_leading_tag_guard<'a>(
+    blocks: &'a [IrBlock],
+    body: impl Fn(&'a IrBlock) -> Option<&'a [IrInsn]>,
+    reg_types: &[IrType],
+    valid_tmp: impl Fn(u32) -> bool,
+) -> Option<(*const c_void, i32, u32)> {
+    let b0 = blocks.first()?;
+    let IrTerm::BrCond {
+        cond,
+        true_target,
+        false_target,
+    } = b0.terminator
+    else {
+        return None;
+    };
+    let [IrInsn::FieldGet {
+        dst: tag_reg,
+        obj: 0,
+        ic_ptr: tag_ic,
+        ..
+    }, const_insn, cmp_insn] = body(b0)?
+    else {
+        return None;
+    };
+    if !valid_tmp(*tag_reg) || reg_is_u64(reg_types, *tag_reg) {
+        return None;
+    }
+    let (k_reg, expected) = match *const_insn {
+        IrInsn::ConstI32 { dst, val } => (dst, val),
+        IrInsn::ConstI64 { dst, val } => (dst, i32::try_from(val).ok()?),
+        _ => return None,
+    };
+    if !valid_tmp(k_reg) {
+        return None;
+    }
+    let (cmp_dst, next_idx) = match *cmp_insn {
+        IrInsn::Ne { dst, a, b } if (a == *tag_reg && b == k_reg) || (a == k_reg && b == *tag_reg) => {
+            (dst, false_target)
+        }
+        IrInsn::Eq { dst, a, b } if (a == *tag_reg && b == k_reg) || (a == k_reg && b == *tag_reg) => {
+            (dst, true_target)
+        }
+        _ => return None,
+    };
+    if cmp_dst != cond || !valid_tmp(cmp_dst) || next_idx == 0 {
+        return None;
+    }
+    Some((*tag_ic, expected, next_idx))
 }
 
 #[cfg(target_pointer_width = "64")]

@@ -2,6 +2,7 @@
 //! shared scalar/memory fast-path primitives, and domain service vtables.
 
 pub mod append;
+pub mod guarded_field;
 pub mod index_get;
 pub mod ir;
 pub mod layout;
