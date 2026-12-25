@@ -426,6 +426,30 @@ unsafe extern "C" fn capture_suspend(
                 (crate::tasks::async_cont::Suspension::Call(arg_regs), pc)
             }
         };
+        let sanitized: Vec<Value>;
+        let regs_to_capture: &[Value] = if is_await_task == 2 {
+            let [m0, m1] = func.jit_gc_root_mask();
+            if (m0 & m1) != u64::MAX && regs.len() <= 128 {
+                sanitized = regs
+                    .iter()
+                    .enumerate()
+                    .map(|(r, v)| {
+                        let word = if r < 64 { m0 } else { m1 };
+                        let bit = 1u64 << (r & 63);
+                        if (word & bit) != 0 || matches!(v, Value::I64(_) | Value::F64(_)) {
+                            *v
+                        } else {
+                            Value::Null
+                        }
+                    })
+                    .collect();
+                &sanitized
+            } else {
+                regs
+            }
+        } else {
+            regs
+        };
         match crate::tasks::async_cont::capture_frame(
             ctx,
             func,
@@ -434,7 +458,7 @@ unsafe extern "C" fn capture_suspend(
             stamp,
             dst,
             suspension,
-            regs,
+            regs_to_capture,
             mta_slice,
             writebacks,
         ) {
@@ -465,6 +489,12 @@ unsafe extern "C" fn pop_reg_slab_chunk(thread: ThreadHandle) {
     }
 }
 
+unsafe extern "C" fn set_jit_gc_root_mask(func: FuncHandle, mask_lo: u64, mask_hi: u64) {
+    if let Some(f) = unsafe { func.cast::<Function>().as_ref() } {
+        f.set_jit_gc_root_mask(mask_lo, mask_hi);
+    }
+}
+
 pub(super) static SERVICE: FrameService = FrameService {
     header: ApiHeader::of::<FrameService>(FrameService::VERSION),
     push_frame,
@@ -492,4 +522,5 @@ pub(super) static SERVICE: FrameService = FrameService {
     capture_suspend,
     push_reg_slab_chunk,
     pop_reg_slab_chunk,
+    set_jit_gc_root_mask,
 };

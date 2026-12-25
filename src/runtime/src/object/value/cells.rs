@@ -105,6 +105,19 @@ impl<'a> Cells<'a> {
         }
     }
 
+    /// Borrow 4-byte-aligned primitive cells as relaxed-atomic `AtomicU32`s (`char[]` / `int[]`).
+    #[inline]
+    pub(crate) fn as_atomic_u32s(&self) -> &'a [AtomicU32] {
+        let count = self.len / 4;
+        if count == 0 {
+            return &[];
+        }
+        debug_assert_eq!(self.base as usize % core::mem::align_of::<AtomicU32>(), 0);
+        // SAFETY: `self.base` is 8-aligned (view contract) and valid for `count * 4 <= self.len`
+        // bytes for `'a`; every concurrent access to primitive cells uses relaxed atomics.
+        unsafe { core::slice::from_raw_parts(self.base.cast::<AtomicU32>(), count) }
+    }
+
     /// Copy `dst.len()` bytes starting at `off` out of the view (whole-blob snapshots: a boxed
     /// struct, an inline struct's primitive bytes, a `byte[]` handed to FFI). `false` when out of
     /// bounds.

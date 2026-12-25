@@ -42,7 +42,7 @@ pub(crate) mod reflection;
 mod query_memo;
 mod state;
 pub use state::MetadataState;
-pub(crate) use state::{QueryCacheUsage, RetiredLookups, ThreadMetadataState, TypeQueries};
+pub(crate) use state::{CachedElemMode, QueryCacheUsage, RetiredLookups, ThreadMetadataState, TypeQueries};
 
 pub mod statics;
 pub mod builtin_catalog;

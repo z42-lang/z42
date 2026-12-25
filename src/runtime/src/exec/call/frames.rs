@@ -72,8 +72,11 @@ pub struct VmFrame {
 }
 
 const ABI_REGS_TAG: usize = z42_rs::engine::services::ABI_FRAME_REGS_TAG;
-const _: () = assert!(core::mem::align_of::<Vec<Value>>() >= 2);
-const _: () = assert!(core::mem::align_of::<z42_rs::engine::services::AbiRegBuffer>() >= 2);
+const ABI_NATIVE_TAG: usize = z42_rs::engine::services::ABI_FRAME_NATIVE_TAG;
+const ABI_TAG_MASK: usize = ABI_REGS_TAG | ABI_NATIVE_TAG;
+const _: () = assert!(core::mem::align_of::<Vec<Value>>() >= 4);
+const _: () = assert!(core::mem::align_of::<z42_rs::engine::services::AbiRegBuffer>() >= 4);
+const _: () = assert!(core::mem::align_of::<z42_rs::engine::layout::NativeFrame>() >= 4);
 const _: () = {
     use core::mem::{align_of, offset_of, size_of};
     use z42_rs::engine::services::AbiVmFrame;
@@ -104,7 +107,7 @@ unsafe impl Sync for VmFrame {}
 
 impl VmFrame {
     pub fn new(func: *const Function, regs: *const Vec<Value>) -> Self {
-        debug_assert_eq!(regs.addr() & ABI_REGS_TAG, 0);
+        debug_assert_eq!(regs.addr() & ABI_TAG_MASK, 0);
         Self {
             func, regs,
             pc: Cell::new(PC_UNSET),
@@ -150,7 +153,7 @@ impl VmFrame {
     }
 
     /// Return raw `(ptr, len)` to this frame's live register buffer, handling both
-    /// Core `Vec<Value>` frames and C-ABI engine `AbiRegBuffer` frames.
+    /// Core `Vec<Value>` frames and C-ABI engine `AbiRegBuffer` / `NativeFrame` frames.
     ///
     /// # Safety
     /// Caller must hold owner-thread access while the owning activation remains alive.
@@ -162,7 +165,7 @@ impl VmFrame {
         }
         if (raw.addr() & ABI_REGS_TAG) != 0 {
             let abi_ptr = raw
-                .map_addr(|a| a & !ABI_REGS_TAG)
+                .map_addr(|a| a & !ABI_TAG_MASK)
                 .cast::<z42_rs::engine::services::AbiRegBuffer>();
             let buf = unsafe { &*abi_ptr };
             if !buf.ptr.is_null() && buf.len > 0 {
@@ -187,6 +190,45 @@ impl VmFrame {
         } else {
             // SAFETY: `AbiValue` is asserted bit-identical in size/alignment/layout to `Value`.
             unsafe { std::slice::from_raw_parts(ptr, len) }
+        }
+    }
+
+    /// Visit GC root slots of this frame. For `Normal` JIT activations tagged with
+    /// [`ABI_NATIVE_TAG`] whose `Function::jit_gc_root_mask() != [u64::MAX; 2]` and `len <= 128`,
+    /// only register indices whose bit is set are visited, skipping uninitialized slots.
+    ///
+    /// # Safety
+    /// Same contract as [`Self::regs_slice`].
+    #[inline]
+    pub(crate) unsafe fn visit_gc_roots(&self, mut visit: impl FnMut(&Value)) {
+        let raw = self.regs;
+        if (raw.addr() & ABI_TAG_MASK) == ABI_TAG_MASK && !self.func.is_null() {
+            let [m0, m1] = unsafe { (*self.func).jit_gc_root_mask() };
+            if (m0 & m1) != u64::MAX {
+                let slice = unsafe { self.regs_slice() };
+                if slice.len() <= 128 {
+                    let mut lo = m0;
+                    while lo != 0 {
+                        let r = lo.trailing_zeros() as usize;
+                        if r < slice.len() {
+                            visit(&slice[r]);
+                        }
+                        lo &= lo - 1;
+                    }
+                    let mut hi = m1;
+                    while hi != 0 {
+                        let r = 64 + hi.trailing_zeros() as usize;
+                        if r < slice.len() {
+                            visit(&slice[r]);
+                        }
+                        hi &= hi - 1;
+                    }
+                    return;
+                }
+            }
+        }
+        for value in unsafe { self.regs_slice() } {
+            visit(value);
         }
     }
 
