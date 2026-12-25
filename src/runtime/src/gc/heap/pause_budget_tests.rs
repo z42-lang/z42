@@ -9,7 +9,7 @@ const MIB: u64 = 1024 * 1024;
 /// were allocated since the previous one.
 fn sample(pause_us: u64, scanned: u64, survivors: u64, grown: u64, used: &mut u64) -> MinorSample {
     let used_before = *used + grown;
-    let s = MinorSample { pause_us, scanned, survivors, used_before, used_after: *used };
+    let s = MinorSample { pause_us, scanned, survivors, used_before, used_after: *used, mutators: 1 };
     s
 }
 
@@ -69,3 +69,83 @@ fn a_collection_that_scanned_nothing_teaches_nothing() {
     assert_eq!(b.observe(sample(5_000, 0, 0, 16 * MIB, &mut used), 16 * MIB, Bounds::BYTES), None);
     assert_eq!(b.cost_ns_per_entry(), 0, "the model must not learn from it");
 }
+
+#[test]
+fn low_survival_small_live_set_caps_nursery_footprint() {
+    let b = PauseBudget::new(10_000);
+    let mut used = 1 * MIB;
+    let mut nursery = 16 * MIB;
+    for _ in 0..32 {
+        // Very cheap minor (5 ns/entry), 0 survivors, 64 B/entry.
+        let entries = nursery / 64;
+        nursery = b
+            .observe(sample((entries * 5 / 1000).max(1), entries, 0, nursery, &mut used), nursery, Bounds::BYTES)
+            .expect("adaptive");
+    }
+    assert_eq!(nursery, 16 * MIB, "low-survival small-object churn must cap at 16 MiB");
+}
+
+#[test]
+fn low_survival_oversize_allocations_scale_past_cap() {
+    let b = PauseBudget::new(10_000);
+    let mut used = 1 * MIB;
+    let mut nursery = 16 * MIB;
+    for _ in 0..32 {
+        // Oversize buffers (64 KiB/entry, bpe > 1024), 0 survivors.
+        let entries = (nursery / (64 * 1024)).max(1);
+        nursery = b
+            .observe(sample((entries * 50 / 1000).max(1), entries, 0, nursery, &mut used), nursery, Bounds::BYTES)
+            .expect("adaptive");
+    }
+    assert!(nursery > 16 * MIB, "oversize streaming allocations should scale past 16 MiB, got {nursery}");
+}
+
+#[test]
+fn low_survival_large_live_set_scales_past_cap() {
+    let b = PauseBudget::new(10_000);
+    let mut used = 24 * MIB;
+    let mut nursery = 16 * MIB;
+    for _ in 0..32 {
+        // Large live set (24 MiB > 8 MiB threshold), low survival, small objects.
+        let entries = nursery / 64;
+        nursery = b
+            .observe(sample((entries * 5 / 1000).max(1), entries, 0, nursery, &mut used), nursery, Bounds::BYTES)
+            .expect("adaptive");
+    }
+    assert!(nursery > 16 * MIB, "large live-set workload should scale past 16 MiB, got {nursery}");
+}
+
+#[test]
+fn higher_survival_scales_past_low_survival_cap() {
+    let b = PauseBudget::new(10_000);
+    let mut used = 16 * MIB;
+    let mut nursery = 16 * MIB;
+    for _ in 0..32 {
+        let entries = nursery / 64;
+        // 10% survival (>5% threshold) should not be capped at 16 MiB.
+        let survivors = entries / 10;
+        nursery = b
+            .observe(sample((entries * 5 / 1000).max(1), entries, survivors, nursery, &mut used), nursery, Bounds::BYTES)
+            .expect("adaptive");
+    }
+    assert!(nursery > 16 * MIB, "higher-survival workload should scale past 16 MiB, got {nursery}");
+}
+
+#[test]
+fn multi_mutator_low_survival_scales_past_cap() {
+    let b = PauseBudget::new(10_000);
+    let mut used = 1 * MIB;
+    let mut nursery = 16 * MIB;
+    for _ in 0..32 {
+        let entries = nursery / 64;
+        let mut s = sample((entries * 5 / 1000).max(1), entries, 0, nursery, &mut used);
+        s.mutators = 4;
+        nursery = b.observe(s, nursery, Bounds::BYTES).expect("adaptive");
+    }
+    assert!(
+        nursery > 16 * MIB,
+        "multi-mutator workload should scale past 16 MiB cap to amortize STW barriers, got {nursery}"
+    );
+}
+
+
