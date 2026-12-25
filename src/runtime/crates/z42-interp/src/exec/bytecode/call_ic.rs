@@ -15,60 +15,62 @@ impl Program {
         ii: u16,
     ) -> (usize, u64) {
         let cf_opt = self.call_fasts.get(usize::from(site));
-        if cf_opt.is_some_and(CallFastSlot::has_array_arg) {
-            let block_idx = usize::from(block);
-            let arr_ii = usize::from(ii) - 1;
-            let block_start = unsafe { env.ir.blocks() }[block_idx].insns_start as usize;
-            let IrInsn::ArrayGet {
-                dst: elem,
-                arr,
-                idx,
-                ..
-            } = unsafe { env.ir.insns() }[block_start + arr_ii]
-            else {
-                unreachable!("fused ArrayGet+Call must be preceded by IrInsn::ArrayGet");
-            };
-            let regs = unsafe { (*env.frame).native.regs.ptr };
-            if !unsafe {
-                fast_mem::try_array_get_reg(
-                    &env.engine.services.layout,
-                    regs,
-                    elem as u16,
-                    arr as u16,
-                    idx as u16,
-                )
-            } {
-                let res = unsafe { Self::exec_ir_step_cold(env, block_idx, arr_ii) };
-                if !matches!(res, StepResult::Continue) {
-                    let after = unsafe { self.finish_non_continue(env, block_idx, pc_idx, res) };
-                    return (after, packed_sp);
+        let tail_flags = cf_opt.map_or(0, |cf| cf.tail_flags);
+        let (call_dst, add_acc) = if tail_flags != 0 {
+            if cf_opt.is_some_and(CallFastSlot::has_array_arg) {
+                let block_idx = usize::from(block);
+                let arr_ii = usize::from(ii) - 1;
+                let block_start = unsafe { env.ir.blocks() }[block_idx].insns_start as usize;
+                let IrInsn::ArrayGet {
+                    dst: elem,
+                    arr,
+                    idx,
+                    ..
+                } = unsafe { env.ir.insns() }[block_start + arr_ii]
+                else {
+                    unreachable!("fused ArrayGet+Call must be preceded by IrInsn::ArrayGet");
+                };
+                let regs = unsafe { (*env.frame).native.regs.ptr };
+                if !unsafe {
+                    fast_mem::try_array_get_reg(
+                        &env.engine.services.layout,
+                        regs,
+                        elem as u16,
+                        arr as u16,
+                        idx as u16,
+                    )
+                } {
+                    let res = unsafe { Self::exec_ir_step_cold(env, block_idx, arr_ii) };
+                    if !matches!(res, StepResult::Continue) {
+                        let after = unsafe { self.finish_non_continue(env, block_idx, pc_idx, res) };
+                        return (after, packed_sp);
+                    }
                 }
             }
-        }
-        let has_add = cf_opt.is_some_and(CallFastSlot::has_add);
-        let (call_dst, add_acc) = if has_add {
-            let block_start =
-                unsafe { env.ir.blocks() }[usize::from(block)].insns_start as usize;
-            let IrInsn::Call { dst: orig_dst, .. } =
-                unsafe { env.ir.insns() }[block_start + usize::from(ii)]
-            else {
-                unreachable!("fused Call+Add must point at IrInsn::Call");
-            };
-            (orig_dst as u16, dst)
+            if cf_opt.is_some_and(CallFastSlot::has_add) {
+                let block_start =
+                    unsafe { env.ir.blocks() }[usize::from(block)].insns_start as usize;
+                let IrInsn::Call { dst: orig_dst, .. } =
+                    unsafe { env.ir.insns() }[block_start + usize::from(ii)]
+                else {
+                    unreachable!("fused Call+Add must point at IrInsn::Call");
+                };
+                (orig_dst as u16, dst)
+            } else {
+                (dst, 0)
+            }
         } else {
             (dst, 0)
         };
         let (next_idx, next_sp) =
             unsafe { self.exec_call_bc_inner(env, packed_sp, pc_idx, call_dst, site, block, ii) };
-        if next_idx != pc_idx + 1 {
+        if (tail_flags & !CALL_FAST_HAS_ARRAY_ARG) == 0 || next_idx != pc_idx + 1 {
             return (next_idx, next_sp);
         }
         let Some(cf) = cf_opt else {
             return (next_idx, next_sp);
         };
-        if (cf.tail_flags & !CALL_FAST_HAS_ARRAY_ARG) == 0 {
-            return (next_idx, next_sp);
-        }
+        let has_add = cf.has_add();
         let to_tag = cf.convert_to_tag();
         let block_idx = usize::from(block);
 
@@ -135,118 +137,129 @@ impl Program {
         // Zero-frame inline call fast path: avoids `safepoint_slot` flush/reload atomics,
         // `BoundMtaGuard` setup, and 16-arg `exec_call` dispatch on leaf `ScalarReturn`,
         // `GuardedAppend`, `GuardedIndexGet`, `str_intrinsic`, and `direct_reader` hits.
-        if cs.has_forwarded_mta == 0 && cs.mta.len == 0 {
-            let frame = unsafe { &mut *env.frame };
-            let regs_slice = frame.regs();
-            let args_slice = unsafe { cs.args.as_slice() };
+        let nested_target: Option<&PreparedPlan> = 'resolve: {
+            if cs.has_forwarded_mta == 0 && cs.mta.len == 0 {
+                let frame = unsafe { &mut *env.frame };
+                let regs_slice = frame.regs();
+                let args_slice = unsafe { cs.args.as_slice() };
 
-            if cs.str_intrinsic != IrStrIntrinsic::None {
-                let recv_ok = args_slice
-                    .first()
-                    .and_then(|&r| regs_slice.get(r as usize))
-                    .copied();
-                let idx_ok = match cs.str_intrinsic {
-                    IrStrIntrinsic::Length | IrStrIntrinsic::ByteLength => Some(AbiValue::NULL),
-                    IrStrIntrinsic::CharAt => args_slice
-                        .get(1)
+                if cs.str_intrinsic != IrStrIntrinsic::None {
+                    let recv_ok = args_slice
+                        .first()
                         .and_then(|&r| regs_slice.get(r as usize))
-                        .copied(),
-                    IrStrIntrinsic::None => None,
-                };
-                if let (Some(rv), Some(iv)) = (recv_ok, idx_ok) {
-                    if let Some(val) = unsafe {
-                        fast_mem::try_inline_str_intrinsic(
-                            layout,
-                            env.thread,
-                            cs.str_intrinsic,
-                            rv,
-                            iv,
-                            true,
-                        )
-                    } {
-                        unsafe {
-                            fast_mem::write_reg_raw(frame.native.regs.ptr, dst, val.tag, val.payload);
+                        .copied();
+                    let idx_ok = match cs.str_intrinsic {
+                        IrStrIntrinsic::Length | IrStrIntrinsic::ByteLength => Some(AbiValue::NULL),
+                        IrStrIntrinsic::CharAt => args_slice
+                            .get(1)
+                            .and_then(|&r| regs_slice.get(r as usize))
+                            .copied(),
+                        IrStrIntrinsic::None => None,
+                    };
+                    if let (Some(rv), Some(iv)) = (recv_ok, idx_ok) {
+                        if let Some(val) = unsafe {
+                            fast_mem::try_inline_str_intrinsic(
+                                layout,
+                                env.thread,
+                                cs.str_intrinsic,
+                                rv,
+                                iv,
+                                true,
+                            )
+                        } {
+                            unsafe {
+                                fast_mem::write_reg_raw(
+                                    frame.native.regs.ptr,
+                                    dst,
+                                    val.tag,
+                                    val.payload,
+                                );
+                            }
+                            sp_rem -= 1;
+                            let next_sp = if sp_rem == 0 {
+                                unsafe { refill_or_poll_safepoint(env, sp_init) }
+                            } else {
+                                pack_sp(sp_rem, sp_init)
+                            };
+                            return (pc_idx + 1, next_sp);
                         }
-                        sp_rem -= 1;
-                        let next_sp = if sp_rem == 0 {
-                            unsafe { refill_or_poll_safepoint(env, sp_init) }
-                        } else {
-                            pack_sp(sp_rem, sp_init)
-                        };
-                        return (pc_idx + 1, next_sp);
                     }
                 }
-            }
 
-            if args_slice.len() == 1 && !cs.direct_reader.entry.is_null() {
-                let amb = unsafe {
-                    (&*cs.direct_reader.ambiguous.cast::<AtomicU8>()).load(Ordering::Relaxed)
-                };
-                if amb == 0 {
-                    let ready = unsafe {
-                        (&*cs.direct_reader.ready.cast::<AtomicU32>()).load(Ordering::Relaxed)
+                if args_slice.len() == 1 && !cs.direct_reader.entry.is_null() {
+                    let amb = unsafe {
+                        (&*cs.direct_reader.ambiguous.cast::<AtomicU8>()).load(Ordering::Relaxed)
                     };
-                    let epoch = unsafe {
-                        (&*cs.direct_reader.epoch.cast::<AtomicU32>()).load(Ordering::Relaxed)
-                    };
-                    if ready == epoch {
-                        if let Some(&ov) = regs_slice.get(args_slice[0] as usize) {
-                            if let Some(val) = unsafe {
-                                fast_mem::try_inline_field_get_mono(
-                                    layout,
-                                    ov,
-                                    cs.direct_reader.entry,
-                                )
-                            } {
-                                unsafe {
-                                    fast_mem::write_reg_raw(
-                                        frame.native.regs.ptr,
-                                        dst,
-                                        val.tag,
-                                        val.payload,
-                                    );
+                    if amb == 0 {
+                        let ready = unsafe {
+                            (&*cs.direct_reader.ready.cast::<AtomicU32>()).load(Ordering::Relaxed)
+                        };
+                        let epoch = unsafe {
+                            (&*cs.direct_reader.epoch.cast::<AtomicU32>()).load(Ordering::Relaxed)
+                        };
+                        if ready == epoch {
+                            if let Some(&ov) = regs_slice.get(args_slice[0] as usize) {
+                                if let Some(val) = unsafe {
+                                    fast_mem::try_inline_field_get_mono(
+                                        layout,
+                                        ov,
+                                        cs.direct_reader.entry,
+                                    )
+                                } {
+                                    unsafe {
+                                        fast_mem::write_reg_raw(
+                                            frame.native.regs.ptr,
+                                            dst,
+                                            val.tag,
+                                            val.payload,
+                                        );
+                                    }
+                                    sp_rem -= 1;
+                                    let next_sp = if sp_rem == 0 {
+                                        unsafe { refill_or_poll_safepoint(env, sp_init) }
+                                    } else {
+                                        pack_sp(sp_rem, sp_init)
+                                    };
+                                    return (pc_idx + 1, next_sp);
                                 }
-                                sp_rem -= 1;
-                                let next_sp = if sp_rem == 0 {
-                                    unsafe { refill_or_poll_safepoint(env, sp_init) }
-                                } else {
-                                    pack_sp(sp_rem, sp_init)
-                                };
-                                return (pc_idx + 1, next_sp);
                             }
                         }
                     }
                 }
-            }
 
-            let unresolved = layout.unresolved_token;
-            let slot = self.call_plans.get(usize::from(site));
-            let cached = slot
-                .map(|s| s.load(Ordering::Relaxed))
-                .unwrap_or(core::ptr::null_mut());
-            let target_plan = if !cached.is_null() {
-                Some(unsafe { &*cached })
-            } else {
-                let token = if !cs.token_ptr.is_null() {
-                    unsafe { (&*cs.token_ptr.cast::<AtomicU32>()).load(Ordering::Relaxed) }
+                let unresolved = layout.unresolved_token;
+                let slot = self.call_plans.get(usize::from(site));
+                let cached = slot
+                    .map(|s| s.load(Ordering::Relaxed))
+                    .unwrap_or(core::ptr::null_mut());
+                let target_plan = if !cached.is_null() {
+                    Some(unsafe { &*cached })
                 } else {
-                    cs.method_id
-                };
-                if token != unresolved {
-                    let plan = unsafe { env.engine.plan_by_fn_id(env.thread, env.module, token) };
-                    if let (Some(p), Some(s)) = (plan, slot) {
-                        s.store(core::ptr::from_ref(p).cast_mut(), Ordering::Relaxed);
+                    let token = if !cs.token_ptr.is_null() {
+                        unsafe { (&*cs.token_ptr.cast::<AtomicU32>()).load(Ordering::Relaxed) }
+                    } else {
+                        cs.method_id
+                    };
+                    if token != unresolved {
+                        let plan =
+                            unsafe { env.engine.plan_by_fn_id(env.thread, env.module, token) };
+                        if let (Some(p), Some(s)) = (plan, slot) {
+                            s.store(core::ptr::from_ref(p).cast_mut(), Ordering::Relaxed);
+                        }
+                        plan
+                    } else {
+                        None
                     }
-                    plan
-                } else {
-                    None
-                }
-            };
-            if let Some(target_plan) = target_plan {
-                if unsafe { target_plan.call_barriers_clear() }
-                    && target_plan.has_direct_field_reader == 0
-                    && target_plan.forward_token == unresolved
-                {
+                };
+                if let Some(target_plan) = target_plan {
+                    if !target_plan.has_special_fast {
+                        if !env.has_opt_engine && unsafe { target_plan.call_barriers_clear() } {
+                            break 'resolve Some(target_plan);
+                        }
+                    } else if unsafe { target_plan.call_barriers_clear() }
+                        && target_plan.has_direct_field_reader == 0
+                        && target_plan.forward_token == unresolved
+                    {
                     if let Some(ret) = target_plan.scalar_return.as_deref() {
                         if let Some(val) = ret.evaluate(regs_slice, args_slice) {
                             unsafe {
@@ -383,82 +396,85 @@ impl Program {
                         }
                     }
                     if !env.has_opt_engine {
-                        sp_rem -= 1;
-                        if sp_rem == 0 {
-                            (sp_rem, sp_init) =
-                                unpack_sp(unsafe { refill_or_poll_safepoint(env, sp_init) });
-                        }
-                        let outcome = unsafe {
-                            exec_function_from_regs_nested(
-                                env.engine,
-                                env.thread,
-                                env.module,
-                                target_plan,
-                                regs_slice,
-                                args_slice,
-                                cs.linear_offset,
-                            )
-                        };
-                        match outcome.kind {
-                            AbiOutcomeKind::ReturnedValue => {
-                                if matches!(self.code[pc_idx], BcOp::CallRet { .. })
-                                    && frame.ref_writebacks.is_empty()
-                                {
-                                    flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
-                                    env.outcome.set(outcome);
-                                    return (COLD_RETURN, pack_sp(sp_rem, sp_init));
-                                }
-                                unsafe {
-                                    fast_mem::write_reg_raw(
-                                        frame.native.regs.ptr,
-                                        dst,
-                                        outcome.value.tag,
-                                        outcome.value.payload,
-                                    );
-                                }
-                                return (pc_idx + 1, pack_sp(sp_rem, sp_init));
-                            }
-                            AbiOutcomeKind::ReturnedVoid => {
-                                unsafe {
-                                    fast_mem::write_reg_raw(
-                                        frame.native.regs.ptr,
-                                        dst,
-                                        value_tag::NULL,
-                                        0,
-                                    );
-                                }
-                                return (pc_idx + 1, pack_sp(sp_rem, sp_init));
-                            }
-                            _ => {
-                                flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
-                                let step = apply_call_outcome(
-                                    env.engine,
-                                    env.thread,
-                                    env.plan.func,
-                                    env.ir,
-                                    frame,
-                                    usize::from(block),
-                                    usize::from(ii),
-                                    u32::from(dst),
-                                    outcome,
-                                );
-                                let (fresh_rem, fresh_init) =
-                                    load_safepoint_batch(env.safepoint_slot);
-                                let next_pc = match step {
-                                    StepResult::Continue => pc_idx + 1,
-                                    other => unsafe {
-                                        self.finish_non_continue(
-                                            env,
-                                            usize::from(block),
-                                            pc_idx,
-                                            other,
-                                        )
-                                    },
-                                };
-                                return (next_pc, pack_sp(fresh_rem, fresh_init));
-                            }
-                        }
+                        break 'resolve Some(target_plan);
                     }
+                }
+            }
+        }
+        None
+        };
+
+        if let Some(target_plan) = nested_target {
+            let frame = unsafe { &mut *env.frame };
+            let regs_slice = frame.regs();
+            let args_slice = unsafe { cs.args.as_slice() };
+            sp_rem -= 1;
+            if sp_rem == 0 {
+                (sp_rem, sp_init) =
+                    unpack_sp(unsafe { refill_or_poll_safepoint(env, sp_init) });
+            }
+            let outcome = unsafe {
+                exec_function_from_regs_nested(
+                    env.engine,
+                    env.thread,
+                    env.module,
+                    target_plan,
+                    regs_slice,
+                    args_slice,
+                    cs.linear_offset,
+                )
+            };
+            match outcome.kind {
+                AbiOutcomeKind::ReturnedValue => {
+                    if matches!(self.code[pc_idx], BcOp::CallRet { .. })
+                        && frame.ref_writebacks.is_empty()
+                    {
+                        flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
+                        env.outcome.set(outcome);
+                        return (COLD_RETURN, pack_sp(sp_rem, sp_init));
+                    }
+                    unsafe {
+                        fast_mem::write_reg_raw(
+                            frame.native.regs.ptr,
+                            dst,
+                            outcome.value.tag,
+                            outcome.value.payload,
+                        );
+                    }
+                    return (pc_idx + 1, pack_sp(sp_rem, sp_init));
+                }
+                AbiOutcomeKind::ReturnedVoid => {
+                    unsafe {
+                        fast_mem::write_reg_raw(
+                            frame.native.regs.ptr,
+                            dst,
+                            value_tag::NULL,
+                            0,
+                        );
+                    }
+                    return (pc_idx + 1, pack_sp(sp_rem, sp_init));
+                }
+                _ => {
+                    flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
+                    let step = apply_call_outcome(
+                        env.engine,
+                        env.thread,
+                        env.plan.func,
+                        env.ir,
+                        frame,
+                        usize::from(block),
+                        usize::from(ii),
+                        u32::from(dst),
+                        outcome,
+                    );
+                    let (fresh_rem, fresh_init) = load_safepoint_batch(env.safepoint_slot);
+                    let next_pc = match step {
+                        StepResult::Continue => pc_idx + 1,
+                        other => unsafe {
+                            self.finish_non_continue(env, usize::from(block), pc_idx, other)
+                        },
+                    };
+                    return (next_pc, pack_sp(fresh_rem, fresh_init));
                 }
             }
         }
