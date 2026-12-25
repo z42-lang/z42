@@ -50,6 +50,18 @@ int _ensureZ42b(string root) {
                           _toolchainCompileLibs(root));
 }
 
+// 编齐所有平台无关的 workload 与工具链 .zpkg（不编 apphost 原生 stub、不做 publish），
+// 供 CI `package ci` 一次性打包分发，四平台 `package-host` 直接复用。
+int _ensureToolchainZpkgs(string root) {
+    int pc = _ensureToolchainDeps(root); if (pc != 0) { return pc; }
+    string vm = _builtVm(root, "release");
+    string driver = _driverZpkg(root, "release");
+    string libs = _toolchainCompileLibs(root);
+    int rc = _buildToolchainProjects(root, vm, driver, libs, _workloadTomls());
+    if (rc != 0) { return rc; }
+    return _buildToolchainProjects(root, vm, driver, libs, _toolchainApphostTomls());
+}
+
 // ── build workload ───────────────────────────────────────────────────────────
 // Compile the workload libs → 各自的 dist（见 `_workloadTomls` 头注）。launcher 的 z42c build 不依赖这一步的
 // 产物位置（它走 path 依赖，自己会建），这里保留是因为 `build workload` 本身是个面向人的命令。
