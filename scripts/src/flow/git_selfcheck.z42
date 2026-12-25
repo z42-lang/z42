@@ -8,6 +8,8 @@ void _flowGitChecks(FlowConfig cfg) {
     string eventName = Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME", "");
     string eventSha = Environment.GetEnvironmentVariable("GITHUB_SHA", "");
     string release = Environment.GetEnvironmentVariable("XTASK_RELEASE_REQUIRED", "");
+    string vFull = Environment.GetEnvironmentVariable("XTASK_VALIDATION_FULL", "");
+    string vBase = Environment.GetEnvironmentVariable("XTASK_VALIDATION_BASE", "");
     try {
         _scGit(dir, new string[]{ "init", "-q" });
         _scGit(dir, new string[]{ "config", "core.autocrlf", "false" });
@@ -43,6 +45,16 @@ void _flowGitChecks(FlowConfig cfg) {
             && cumulative.Files[0] == "src/runtime/tests/private.rs", "coalesced empty push retains intermediate private test changes");
         _gateAssert(_strIn(_flowOutputs(cfg, cumulative), "runtime_checks"), "cumulative validation preserves tests independently of publication");
         options.Base = "";
+        options.MainScope = true;
+        Environment.SetEnvironmentVariable("XTASK_VALIDATION_FULL", "false");
+        Environment.SetEnvironmentVariable("XTASK_VALIDATION_BASE", base_);
+        FlowPlan scopedMain = _flowCreate(cfg, options, dir);
+        _gateAssert(!scopedMain.Full && scopedMain.Base == base_ && scopedMain.Files.Length == 1, "--main-scope consumes XTASK_VALIDATION_BASE when validation_full=false");
+        Environment.SetEnvironmentVariable("XTASK_VALIDATION_FULL", "");
+        Environment.SetEnvironmentVariable("XTASK_VALIDATION_BASE", "");
+        FlowPlan fallbackMain = _flowCreate(cfg, options, dir);
+        _gateAssert(fallbackMain.Full, "--main-scope falls back to full validation when main-scope outputs are absent");
+        options.MainScope = false;
         _scWrite(dir, "artifacts/event.json", eventJson);
         foreach (var kind in new string[]{ "push", "schedule", "workflow_dispatch" }) {
             Environment.SetEnvironmentVariable("GITHUB_EVENT_NAME", kind);
@@ -114,6 +126,8 @@ void _flowGitChecks(FlowConfig cfg) {
         Environment.SetEnvironmentVariable("GITHUB_EVENT_NAME", eventName);
         Environment.SetEnvironmentVariable("GITHUB_SHA", eventSha);
         Environment.SetEnvironmentVariable("XTASK_RELEASE_REQUIRED", release);
+        Environment.SetEnvironmentVariable("XTASK_VALIDATION_FULL", vFull);
+        Environment.SetEnvironmentVariable("XTASK_VALIDATION_BASE", vBase);
         Directory.Delete(dir, true);
     }
     Console.WriteLine("  ✓ flow Git: event bases, full events, fetch failures, rename and stale plans");

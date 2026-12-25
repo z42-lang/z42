@@ -69,6 +69,7 @@ class TestChangedCommand : Command {
 class TestE2eCommand : Command {
     [Option("skip rebuild before run")] public bool NoRebuild;
     [Option("regen goldens only — skip z42c+stdlib rebuild (consume bootstrap output)")] public bool NoBuild;
+    [Option("extract shared golden .zbc bundle (.tar) into artifacts/build before running")] public string GoldensArchive = "";
     [Option("run only src/tests/<cat> (e.g. classes, cross-zpkg)")] public string Dir = "";
     [Option("golden name or source-path substring; exact fixture name with --dir cross-zpkg or multi-exe")] public string File = "";
     [Option("execution mode (default: both)", choices: new string[]{ "interp", "jit" })] public string Mode = "";
@@ -178,8 +179,8 @@ class TestAppCommand : Command {
         plats.Add("all");
         this.Platform = this.AddArgument<string>("platform", "", "all = every platform this host supports; others are skipped with a reason",
             required: true, choices: plats.ToArray());
-        this.Step = this.AddArgument<string>("step", "", "one step only (default: the whole pipeline; smoke = wasm pkg-nodejs smoke)",
-            choices: new string[]{ "stage", "build", "assets", "bundle", "run", "smoke" });
+        this.Step = this.AddArgument<string>("step", "", "one step only (default: the whole pipeline; smoke = wasm pkg-nodejs smoke, prime = wasm Playwright deps + Chromium probe)",
+            choices: new string[]{ "stage", "build", "assets", "bundle", "run", "smoke", "prime" });
     }
     public override int Run() { return _testApp(this); }
 }

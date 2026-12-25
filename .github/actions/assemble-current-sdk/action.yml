@@ -6,18 +6,11 @@ runs:
     # golden .zbc 只在这里编一次，下游 interp / jit 跑同一份字节（.zbc 与执行模式无关）。
     - name: Build golden .zbc test assets (compile shared assets once)
       shell: bash
-      run: |
-        xtask build test
+      run: xtask build test
 
     - name: Assemble .z42 toolchain (package dev-sdk) + bundle goldens
       shell: bash
-      run: |
-        set -euo pipefail
-        xtask package dev-sdk --out "$RUNNER_TEMP/z42sdk"
-        # Keep the build mirror paths so both consumers find language and library goldens.
-        cd artifacts/build
-        shopt -s nullglob
-        tar -cf "$RUNNER_TEMP/z42sdk/goldens.tar" tests libraries/*/release/tests
+      run: xtask package dev-sdk --out "$RUNNER_TEMP/z42sdk" --bundle-goldens
 
     - name: Upload current-sdk-ubuntu-latest
       uses: actions/upload-artifact@v7

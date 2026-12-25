@@ -1,0 +1,225 @@
+// xtask — `ci` 设备测试器、`setup-z42-sdk` 安装器委派与 `.github/` 全量 `xtask` 委派纪律的回归自检。
+namespace Z42Xtask;
+
+using Std.Collections;
+using Std.IO;
+
+void _ciDeviceAndDelegationChecks() {
+    string root = _root();
+    _ciSetupSdkChecks(root);
+    _ciAndroidRunnerChecks(root);
+    _ciDelegationChecks(root);
+}
+
+void _ciSetupSdkChecks(string root) {
+    if (Platform.IsWindows()) { return; }
+    string action = File.ReadAllText(Path.Join(root, ".github/actions/setup-z42-sdk/action.yml"));
+    _gateAssert(action.Contains("scripts/install-z42.sh") && action.Contains("scripts/install-z42.ps1")
+        && !action.Contains("tar -C \"$DEST\" -xzf"),
+        "setup-z42-sdk delegates archive unpacking to scripts/install-z42.{sh,ps1}");
+    string script = _ciShellBody(action, "- id: sdk").Replace("${{ inputs.rid }}", "");
+    string dir = _xtaskWork(root, "setup z42 sdk");
+    _resetDir(dir);
+    try {
+        _scGit(dir, new string[]{ "init", "-q" });
+        _scWrite(dir, "scripts/versions.toml", File.ReadAllText(Path.Join(root, "scripts/versions.toml")));
+        _scWrite(dir, "scripts/xtask.z42.toml", "[project]\nname = \"xtask\"\n");
+        Directory.Create(Path.Join(dir, "src/compiler"));
+        _ciProbe(dir, "scripts/install-z42.sh", "scripts/install-z42.sh");
+
+        // Build a minimal valid SDK .tar.gz archive for the current Unix host.
+        string pkgDir = Path.Join(dir, "fake-sdk");
+        _scWrite(pkgDir, "z42", "#!/bin/sh\necho 'z42 0.9.0-nightly'\n");
+        _scWrite(pkgDir, "bin/z42vm", "#!/bin/sh\necho 'z42vm 0.9.0'\n");
+        _scWrite(pkgDir, "programs/z42c/z42c.driver.zpkg", "driver");
+        _scWrite(pkgDir, "libs/z42.core.zpkg", "core");
+        _makeExe(Path.Join(pkgDir, "z42"));
+        _makeExe(Path.Join(pkgDir, "bin/z42vm"));
+        string tarPath = Path.Join(dir, "fake-sdk.tar.gz");
+        _exec(_relTar(pkgDir, tarPath));
+
+        string stub = "gh() {\n"
+            + "  echo \"gh $*\" >> \"$GH_LOG\"\n"
+            + "  if [ \"$1 $2\" = 'release download' ]; then cp \"$FAKE_SDK_TAR\" \"$7\"; return 0; fi\n"
+            + "  if [ \"$1 $2\" = 'release view' ]; then echo 'abc123seed'; return 0; fi\n"
+            + "  return 1\n"
+            + "}\n";
+        string ghLog = Path.Join(dir, "gh.log");
+        string out1 = Path.Join(dir, "out1.txt");
+        File.WriteAllText(out1, "");
+        ProcessResult r1 = new Process("bash").Arg("-c").Arg(stub + script).WorkingDirectory(dir)
+            .Env("FAKE_SDK_TAR", tarPath).Env("GH_LOG", ghLog).Env("GITHUB_OUTPUT", out1).Run();
+        _gateAssert(r1.ExitCode == 0 && File.ReadAllText(Path.Join(dir, ".z42/seed-id.txt")).Trim() == "abc123seed"
+            && File.ReadAllText(out1).Contains("seed-src=nightly")
+            && File.Exists(Path.Join(dir, ".z42/install.toml")),
+            "setup-z42-sdk installs SDK archive via install-z42.sh: " + r1.Stdout + r1.Stderr);
+
+        // Second invocation on the same runner must reuse .z42 without calling gh at all.
+        File.Delete(ghLog);
+        string out2 = Path.Join(dir, "out2.txt");
+        File.WriteAllText(out2, "");
+        ProcessResult r2 = new Process("bash").Arg("-c").Arg("gh() { exit 99; }\n" + script).WorkingDirectory(dir)
+            .Env("GITHUB_OUTPUT", out2).Run();
+        _gateAssert(r2.ExitCode == 0 && r2.Stdout.Contains("reusing installed SDK")
+            && File.ReadAllText(out2).Contains("seed-src=nightly") && !File.Exists(ghLog),
+            "setup-z42-sdk reuses installed .z42 without re-downloading: " + r2.Stdout + r2.Stderr);
+    } finally { Directory.Delete(dir, true); }
+    Console.WriteLine("  ✓ setup-z42-sdk: install-z42.sh delegation and idempotent .z42 reuse");
+}
+
+void _ciAndroidRunnerChecks(string root) {
+    if (Platform.IsWindows()) { return; }
+    string dir = _xtaskWork(root, "ci android runner");
+    _resetDir(dir);
+    string prevSmoke = Environment.GetEnvironmentVariable("Z42_ANDROID_SMOKE", "");
+    string prevShard = Environment.GetEnvironmentVariable("Z42_SHARD", "");
+    try {
+        string adb = Path.Join(dir, "fake-adb");
+        _scWrite(dir, "fake-adb",
+            "#!/usr/bin/env bash\nset -eu\n"
+            + "if [ \"$1\" = shell ] && [ \"$2\" = getprop ]; then echo \"${ADB_READY:-true}\"; exit 0; fi\n"
+            + "if [ \"$1\" = shell ] && [ \"$2\" = pm ]; then [ \"${ADB_READY:-true}\" = true ]; exit $?; fi\n"
+            + "if [ \"$1\" = logcat ] && [ \"${2:-}\" = -c ]; then exit 0; fi\n"
+            + "if [ \"$1\" = logcat ]; then echo 'I/Z42Test: sample logcat line'; sleep 30; exit 0; fi\n"
+            + "if [ \"$1\" = pull ]; then mkdir -p \"$3\"; printf 'tomb' > \"$3/tombstone_00\"; exit 0; fi\n"
+            + "exit 1\n");
+        _makeExe(adb);
+
+        // 1. Boot readiness timeout fails cleanly.
+        Environment.SetEnvironmentVariable("ADB_READY", "false");
+        int timeoutRc = _ciTestAndroid(dir, adb, (string[] a) => 0, 2, 1, 1);
+        _gateAssert(timeoutRc == 1, "ci test-android fails when emulator never becomes ready");
+
+        // 2. Ready emulator + exit 0 WITHOUT JUnit XML must fail (guards empty APK install).
+        Environment.SetEnvironmentVariable("ADB_READY", "true");
+        Environment.SetEnvironmentVariable("Z42_ANDROID_SMOKE", "1");
+        string[] recorded = new string[]{ "" };
+        int noXmlRc = _ciTestAndroid(dir, adb, (string[] a) => {
+            recorded[0] = String.Join(" ", a);
+            return 0;
+        }, 2, 1, 10);
+        _gateAssert(noXmlRc == 1 && recorded[0] == "android --filter z42.compression"
+            && File.ReadAllText(Path.Join(dir, "android-embed-logcat.txt")).Contains("sample logcat line")
+            && File.Exists(Path.Join(dir, "android-tombstones/tombstone_00")),
+            "ci test-android rejects missing JUnit XML while still capturing logcat and tombstones");
+
+        // 3. Ready emulator + sharded run + JUnit XML present succeeds.
+        Environment.SetEnvironmentVariable("Z42_ANDROID_SMOKE", "0");
+        Environment.SetEnvironmentVariable("Z42_SHARD", "2");
+        _scWrite(dir,
+            "artifacts/intermediate/toolchain/workload/android/host/z42vm/build/outputs/androidTest-results/connected/TEST-emu.xml",
+            "<testsuite tests=\"1\"/>\n");
+        int okRc = _ciTestAndroid(dir, adb, (string[] a) => {
+            recorded[0] = String.Join(" ", a);
+            return 0;
+        }, 2, 1, 10);
+        _gateAssert(okRc == 0 && recorded[0] == "android --shard 2/3",
+            "ci test-android passes when JUnit XML is emitted on sharded run");
+    } finally {
+        Environment.SetEnvironmentVariable("ADB_READY", "");
+        Environment.SetEnvironmentVariable("Z42_ANDROID_SMOKE", prevSmoke);
+        Environment.SetEnvironmentVariable("Z42_SHARD", prevShard);
+        Directory.Delete(dir, true);
+    }
+    Console.WriteLine("  ✓ ci test-android: boot gate, continuous logcat, JUnit guard and tombstones");
+}
+
+bool _ciLineCallsForbiddenTool(string trimmed) {
+    foreach (var bad in new string[]{ "cargo ", "npm ", "npx ", "gradlew", "xcodebuild", "tar ", "unzip ", "apt-get ", "z42b " }) {
+        if (trimmed.StartsWith(bad) || trimmed.Contains(" " + bad) || trimmed.Contains(";" + bad) || trimmed.Contains("|" + bad)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool _ciIsAllowedNonXtaskBlock(string rel, string body) {
+    if (rel == ".github/actions/setup-z42-sdk/action.yml") { return true; }
+    if (rel == ".github/actions/ci-bootstrap/action.yml" || rel == ".github/actions/xtask-bootstrap-artifact/action.yml") {
+        return true;
+    }
+    // Lightweight GitHub Commit Status notifications and the no-checkout ubuntu-slim ci-ok aggregator.
+    if (body.Contains("gh api") && body.Contains("/statuses/") && !body.Contains("xtask")) { return true; }
+    if (rel == ".github/workflows/ci.yml" && body.Contains("CI job results") && body.Contains("jq -r")) { return true; }
+    return false;
+}
+
+List<string> _ciExtractExecutableBlocks(string text) {
+    var blocks = new List<string>();
+    string[] lines = text.Replace("\r\n", "\n").Split("\n");
+    int i = 0;
+    while (i < lines.Length) {
+        string raw = lines[i];
+        string t = raw.Trim();
+        if (t.StartsWith("#")) { i = i + 1; continue; }
+        bool multi = t == "run: |" || t == "run: |-" || t == "run: >" || t.StartsWith("run: |")
+            || t == "script: |" || t == "script: |-" || t.StartsWith("script: |");
+        if (multi) {
+            int indent = _csIndent(raw);
+            var body = new List<string>();
+            int j = i + 1;
+            while (j < lines.Length) {
+                if (!_csBlank(lines[j]) && _csIndent(lines[j]) <= indent) { break; }
+                body.Add(lines[j]);
+                j = j + 1;
+            }
+            blocks.Add(String.Join("\n", body.ToArray()));
+            i = j;
+            continue;
+        }
+        if (t.StartsWith("run: ") && t != "run: |") {
+            blocks.Add(t.Substring(5).Trim());
+        } else if (t.StartsWith("script: ")) {
+            blocks.Add(t.Substring(8).Trim());
+        }
+        i = i + 1;
+    }
+    return blocks;
+}
+
+// 机械守卫「CI 除 install-z42 与自举/状态上报外一律调用 xtask」：
+//   1. .github/scripts 不得留存绕过 xtask 的脚本；
+//   2. workflow / action 的 run: 与 script: 块禁止直接调用 cargo/npm/npx/gradlew/xcodebuild/tar/unzip/apt-get/z42b；
+//   3. 除 setup-z42-sdk（调 install-z42）、ci-bootstrap/xtask-bootstrap-artifact（产 xtask 自身）与无检出状态汇总块外，
+//      每个执行块都必须调用 xtask。
+void _ciDelegationChecks(string root) {
+    string scriptsDir = Path.Join(root, ".github/scripts");
+    if (Directory.Exists(scriptsDir)) {
+        string[] stray = Directory.EnumerateRecursive(scriptsDir);
+        _gateAssert(stray.Length == 0, ".github/scripts must not contain bypass scripts: " + String.Join(", ", stray));
+    }
+    string ghDir = Path.Join(root, ".github");
+    var bad = new List<string>();
+    int scanned = 0;
+    foreach (var r in Directory.EnumerateRecursive(ghDir)) {
+        string rel = ".github/" + r.Replace("\\", "/");
+        if (!rel.EndsWith(".yml") && !rel.EndsWith(".yaml")) { continue; }
+        scanned = scanned + 1;
+        List<string> blocks = _ciExtractExecutableBlocks(File.ReadAllText(Path.Join(root, rel)));
+        for (int b = 0; b < blocks.Count; b = b + 1) {
+            string block = blocks[b];
+            if (rel != ".github/actions/setup-z42-sdk/action.yml") {
+                foreach (var ln in block.Split("\n")) {
+                    string tl = ln.Trim();
+                    if (tl.Length == 0 || tl.StartsWith("#") || tl.StartsWith("echo ")) { continue; }
+                    if (_ciLineCallsForbiddenTool(tl)) {
+                        bad.Add(rel + ": direct tool call in CI shell (`" + tl + "`) — delegate to xtask");
+                    }
+                }
+            }
+            bool callsXtask = block.Contains("xtask ") || block.Contains("/ci/xtask\"") || block.Contains("/ci/xtask ");
+            if (!callsXtask && !_ciIsAllowedNonXtaskBlock(rel, block)) {
+                bad.Add(rel + ": CI run/script block does not invoke xtask (`" + _firstLines(block.Trim(), 1) + "`)");
+            }
+            if (!block.Contains("\n")) {
+                string bt = block.Trim();
+                if ((bt.StartsWith("\"") && !bt.EndsWith("\"")) || (bt.StartsWith("'") && !bt.EndsWith("'"))) {
+                    bad.Add(rel + ": malformed YAML quoted scalar on single-line run/script (`" + bt + "`)");
+                }
+            }
+        }
+    }
+    _gateAssert(scanned >= 10, "CI delegation scanner must inspect all workflows and actions");
+    _gateAssert(bad.Count == 0, "CI must delegate to xtask (except install-z42):\n  " + String.Join("\n  ", bad.ToArray()));
+    Console.WriteLine("  ✓ CI delegation: " + scanned.ToString() + " YAML files delegate exclusively to xtask / install-z42");
+}

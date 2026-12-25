@@ -32,6 +32,18 @@ using Std.Collections;
 // is not an error.
 // `test e2e` sub-selection: dirFilter narrows to one src/tests/<cat>; fileFilter
 // matches a case by name or a source-path substring. Both "" = run everything.
+// 将 `package dev-sdk --bundle-goldens` 产出的 goldens.tar 解包到 artifacts/build 镜像目录。
+int _extractGoldensArchive(string root, string archiveOpt) {
+    string archive = Path.IsRooted(archiveOpt) ? archiveOpt : Path.Join(root, archiveOpt);
+    if (!File.Exists(archive)) {
+        ConsoleError.WriteLine("error: goldens archive not found: " + archive);
+        return 1;
+    }
+    string buildRoot = _buildDir(root);
+    Directory.Create(buildRoot);
+    return _exec(_tarTool().Arg("-xf").Arg(archive).Arg("-C").Arg(buildRoot));
+}
+
 int _runVmGoldensF(string[] modes, int jobs, int shardK, int shardN, string dirFilter, string fileFilter) {
     string root = _root();
     if (jobs < 1) { jobs = 1; }

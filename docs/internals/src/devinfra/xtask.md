@@ -16,12 +16,12 @@
 | 命令 | 管什么 |
 |---|---|
 | `flow` | 按改动规划、执行与导出依赖图，配置见[按改动规划流程](flows.md) |
-| `ci` | 计划驱动的宿主验证、GitHub 运行恢复、累计发布选择、资产上传及离线检查，见[CI 拓扑](ci.md) |
+| `ci` | 计划驱动的宿主/模拟器测试编排、预构建 VM 校验、GitHub 运行恢复、累计发布选择、资产上传及离线检查，见[CI 拓扑](ci.md) |
 | `build` | **编译**各组件：`runtime` / `compiler` / `stdlib` / `workload` / `toolchain [z42b]` / `test` / `all`；**生成**文档产物：`docs`（reference 的 stdlib 生成页）/ `docs index`（把 Rust 运行时各 crate 的条目与 rustdoc 写进 `artifacts/doc/rust.idx`，`z42 doc` 由此也能查 Rust 符号，见[文档索引与 `z42 doc`](../toolchain/doc.md)）|
-| `package` | **组装**（只把已编好的产物摆成某种布局，缺产物即报错并点名该跑的 `build`）：发行包 `sdk` / `runtime` / `workload`（都可带 `--archive [--label L]` 同时出发布归档；`sdk --verify` 再在这份 SDK 上跑 packages.toml 自检 + 发行包夹具 + golden）、开发态 `dev-sdk`（`.z42` SDK 布局）/ `ci`（已建好构建树的 zpkg 快照，CI 的 `toolchain-<os>` artifact）、发布汇总 `release`（CI 汇总 job 专用：合并 desktop workload → SHA256SUMS → release-index.json；见[打包引擎](packaging.md)）|
+| `package` | **组装**（只把已编好的产物摆成某种布局，缺产物即报错并点名该跑的 `build`）：发行包 `sdk` / `runtime` / `workload`（都可带 `--archive [--label L]` 同时出发布归档；`sdk --verify` 再在这份 SDK 上跑 packages.toml 自检 + 发行包夹具 + golden）、开发态 `dev-sdk [--bundle-goldens]`（`.z42` SDK 布局与可选共享 `goldens.tar`）/ `ci`（已建好构建树的 zpkg 快照，CI 的 `toolchain-<os>` artifact）、发布汇总 `release`（CI 汇总 job 专用：合并 desktop workload → SHA256SUMS → release-index.json；见[打包引擎](packaging.md)）|
 | `test` | 跑用例，按「契约属于谁」分：`e2e` / `stdlib` / `compiler` / `toolchain` / `runtime` / `app` / `docs`，外加 `changed`、`list`；裸 `test [--no-build] [--skip …]` = 完整 GREEN gate（见[怎么跑测试](testing.md)、[测试门禁](test-gate.md)）|
 | `check` | 静态检查与 xtask 自身契约回归：每个叶子一个子命令（`check -h` 列出），`check docs` / `check xtask` 是聚合；不带名字时每项各跑一次并汇总。登记表是 `scripts/src/test/check/registry.z42`，进 GREEN 的叶子同时也是 stage，见[怎么跑测试](testing.md) |
-| `bench` | 基准、`check` 判定夹具及 `criterion-report`、原生 VM `vm`；裸 `bench` = e2e 场景（见[性能基准与回归门禁](benchmarking.md)）|
+| `bench` | 基准、`check` 判定夹具、`criterion-report`、原生 VM `vm` 以及 CI 缓存预热 `warm` / 基线拷贝 `seed-base`；裸 `bench` = e2e 场景（见[性能基准与回归门禁](benchmarking.md)）|
 | `setup` | 准备本机：裸 `setup [--os android\|ios\|wasm] [--force]` = 安装，`setup vscode` = 编辑器扩展，`setup check` = 只读在场校验（见 §7）|
 | `profile` | 对单个 `.z42` 脚本做 cpu / heap / threads / e2e 剖析 |
 | `clean` | 删构建产物（`tests` / `bench` / `intermediate` / `all`，默认删生产 cache/dist；各自删什么见[产物目录布局](artifacts-layout.md) §4）|
@@ -40,18 +40,18 @@ graph LR
     XT -->|委派通用构建 / 测试 / 打包| SDK["SDK 工具：z42 / z42b / z42c<br/>（面向所有 z42 项目的通用机制）"]
 ```
 
-- **CI 尽量调用 `xtask`**：workflow YAML 与复合 action 只负责 runner 分配、矩阵拆分、缓存与 artifact 传递，
-  所有构建、测试、校验、打包、发版与分析逻辑都落成 `xtask <cmd>`。开发者在本地可以直接跑同一条命令复现与
+- **CI 调用 `xtask`（除 `install-z42` 安装器与冷启动引导外）**：workflow YAML 与复合 action 只负责 runner 分配、矩阵拆分、缓存与 artifact 传递，
+  所有构建、测试、校验、打包、发版与分析逻辑都落成 `xtask <cmd>`（由 `xtask check flows` 机械扫描 `.github/` 全部执行块守卫）。开发者在本地可以直接跑同一条命令复现与
   验证，避免「只活在 CI inline shell 里的逻辑」与本地体验分裂。
 - **`xtask` 尽量调用 SDK 工具（`z42` / `z42b` / `z42c`）**：编译、工程/workspace 构建、发布打包、测试与基准单元的
   发现和执行、清单校验、文档提取等通用能力优先由 SDK 工具承担，而不是在 `scripts/` 里维护平行实现。
   当 `xtask` 为绕开 SDK 缺口不得不自己拼流程时（例如批量编译、并行测试调度、发布闭包完整性检查），应持续把
   该能力下沉进 `z42b` / `z42c`——仓库自身就是 SDK 最大的 dogfooding 现场。
 - **保留在上层的合理边界**：
-  - **冷启动与自举破环**：下载上一版 nightly 种子（`setup-z42-sdk` / `install-z42`）、启动 `.github/ci/xtask` 垫片，
+  - **冷启动与自举破环**：下载上一版 nightly 种子并通过 `scripts/install-z42.{sh,ps1}` 离线安装到 `.z42`（`setup-z42-sdk`，同一台 runner 已存在有效 `.z42` 时直接复用）、启动 `.github/ci/xtask` 垫片，
     以及 `z42c` ⇄ `z42.package` 等跨代破环步骤无法交由尚未建好的当前 SDK 自身完成。
   - **Rust 运行时**优先使用 Cargo 的原生产物。具体分工见下文。
-  - **CI 基础设施**：runner 获取、Swatinem `rust-cache`、GitHub Actions artifact 传递与分支保护聚合门（`ci-ok`）
+  - **CI 基础设施**：runner 获取、Swatinem `rust-cache`、GitHub Actions artifact 传递与无检出的分支保护/状态上报步骤（`ci-ok`、`queue-status`）
     属于平台编排层。
 
 ### Rust 运行时优先使用 Cargo 原生产物

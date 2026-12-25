@@ -54,10 +54,21 @@ FlowPlan _flowCreate(FlowConfig cfg, FlowPlanCommand options, string root) {
         if (options.Base.Length > 0 && name != "push") { throw new Exception("--event-file accepts --base only for push validation"); }
         head = Environment.GetEnvironmentVariable("GITHUB_SHA", "HEAD");
         policy = "ci";
-        if (name == "push") { base_ = options.Base.Length > 0 ? options.Base : ev.Get("before").AsString(); }
+        if (name == "push") {
+            if (options.Base.Length > 0) {
+                base_ = options.Base;
+            } else if (options.MainScope && !full) {
+                string vFull = Environment.GetEnvironmentVariable("XTASK_VALIDATION_FULL", "");
+                string vBase = Environment.GetEnvironmentVariable("XTASK_VALIDATION_BASE", "");
+                if (vFull == "false" && vBase.Length > 0) { base_ = vBase; }
+                else { full = true; fallback = "cumulative main validation requires full policy"; }
+            } else {
+                base_ = ev.Get("before").AsString();
+            }
+        }
         else if (name == "pull_request") { base_ = ""; }
         else { full = true; fallback = "event requires full validation: " + name; }
-        if (name == "push" && (base_.Length == 0 || base_ == "0000000000000000000000000000000000000000")) {
+        if (!full && name == "push" && (base_.Length == 0 || base_ == "0000000000000000000000000000000000000000")) {
             full = true; fallback = "missing event base";
         }
     }

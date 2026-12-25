@@ -52,6 +52,10 @@ int _componentVerify(string root, string pkg, string profile) {
         .Arg("--test-threads=1").Arg("--nocapture").Run();
     Console.Write(result.Stdout);
     if (result.ExitCode != 0) {
+        if (Platform.IsLinux() && !File.Exists("/usr/bin/gdb") && Environment.GetEnvironmentVariable("CI", "") == "true") {
+            _exec(new Process("sudo").Arg("apt-get").Arg("update").Arg("-qq"));
+            _exec(new Process("sudo").Arg("apt-get").Arg("install").Arg("-y").Arg("gdb"));
+        }
         if (Platform.IsLinux() && File.Exists("/usr/bin/gdb")) {
             ProcessResult trace = _componentFixtureProcess("/usr/bin/gdb", native, probe, Path.Join(pkg, "libs"))
                 .Arg("--batch").Arg("-ex").Arg("run").Arg("-ex").Arg("thread apply all bt")

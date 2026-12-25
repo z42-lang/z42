@@ -106,9 +106,11 @@ class PackageWorkloadCommand : Command {
 
 class PackageDevSdkCommand : Command {
     [Option("output dir (default: artifacts/.z42)")] public string Out = "";
+    [Option("also bundle compiled language and library golden .zbc mirrors into <out>/goldens.tar")]
+    public bool BundleGoldens;
 
     public PackageDevSdkCommand() : base("dev-sdk", "assemble built z42c + stdlib + z42vm (+ published apphosts) → .z42 layout (--toolchain / learn-book examples consume it)") {}
-    public override int Run() { return _packageDevSdk(this.Out); }
+    public override int Run() { return _packageDevSdk(this.Out, this.BundleGoldens); }
 }
 
 class PackageCiCommand : Command {

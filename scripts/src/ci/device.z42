@@ -1,0 +1,183 @@
+// xtask — CI 平台宿主校验与模拟器测试编排：
+//   ci verify-prebuilt-vm --rid <linux-x64|macos-arm64>   校验预构建宿主 z42vm 动态库、可执行位与版本号
+//   ci enable-kvm                                         配置 Linux runner /dev/kvm udev 权限
+//   ci test-ios [--shard <k>]                             按事件路由 iOS 模拟器冒烟或分片
+//   ci test-android                                       等待模拟器就绪、后台持续采 logcat、跑测试、拉取 tombstones 与 JUnit 校验
+namespace Z42Xtask;
+
+using Std.Cli;
+using Std.Encoding;
+using Std.IO;
+using Std.Threading;
+
+int _ciVerifyPrebuiltVm(string root, string rid, string expectedVersion = "") {
+    if (rid != "linux-x64" && rid != "macos-arm64") {
+        throw new CliException("unsupported prebuilt VM RID: " + rid);
+    }
+    string runnerOs = Environment.GetEnvironmentVariable("RUNNER_OS", "");
+    string runnerArch = Environment.GetEnvironmentVariable("RUNNER_ARCH", "");
+    if (rid == "macos-arm64") {
+        bool ok = (runnerOs.Length > 0 || runnerArch.Length > 0)
+            ? (runnerOs == "macOS" && runnerArch == "ARM64")
+            : Platform.IsMacOS();
+        if (!ok) {
+            ConsoleError.WriteLine("Prebuilt macos-arm64 host VM requires macOS/ARM64 runner");
+            return 1;
+        }
+    } else {
+        bool ok = (runnerOs.Length > 0 || runnerArch.Length > 0)
+            ? (runnerOs == "Linux" && runnerArch == "X64")
+            : Platform.IsLinux();
+        if (!ok) {
+            ConsoleError.WriteLine("Prebuilt linux-x64 host VM requires Linux/X64 runner");
+            return 1;
+        }
+    }
+    string bin = Path.Join(root, "artifacts/build/runtime/release-dynamic");
+    string ext = rid == "macos-arm64" ? ".dylib" : ".so";
+    foreach (var lib in new string[]{ "libz42", "libz42_interp", "libz42_jit", "libz42_compression", "libz42_crypto" }) {
+        string libPath = Path.Join(bin, lib + ext);
+        if (!File.Exists(libPath) || File.GetSize(libPath) == 0) {
+            ConsoleError.WriteLine("Missing host library: " + lib + ext);
+            return 1;
+        }
+    }
+    string vm = Path.Join(bin, "z42vm");
+    if (!File.Exists(vm)) {
+        ConsoleError.WriteLine("Missing prebuilt host VM: " + vm);
+        return 1;
+    }
+    _makeExe(vm);
+    ProcessResult r = new Process(vm).Arg("--version").Run();
+    if (r.ExitCode != 0) {
+        ConsoleError.WriteLine("Prebuilt host VM --version failed with exit " + r.ExitCode.ToString());
+        return 1;
+    }
+    string reported = r.Stdout.Trim();
+    if (!reported.StartsWith("z42vm ") || reported.Length <= 6 || reported.CharAt(6) < '0' || reported.CharAt(6) > '9') {
+        ConsoleError.WriteLine("Invalid prebuilt host VM version output: " + reported);
+        return 1;
+    }
+    string ver = reported.Substring(6);
+    string want = expectedVersion.Length > 0 ? expectedVersion : _vRead(root, "project.version");
+    if (ver != want) {
+        ConsoleError.WriteLine("drift: vm=" + ver + " scripts/versions.toml=" + want);
+        return 1;
+    }
+    Console.WriteLine("✓ prebuilt host VM (" + rid + "): " + reported);
+    return 0;
+}
+
+int _ciEnableKvm() {
+    string rule = "KERNEL==\"kvm\", GROUP=\"kvm\", MODE=\"0666\", OPTIONS+=\"static_node=kvm\"\n";
+    int rc = new Process("sudo").Arg("tee").Arg("/etc/udev/rules.d/99-kvm4all.rules")
+        .Stdin(Stdio.Pipe()).StdinBytes(Utf8.GetBytes(rule))
+        .Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;
+    if (rc != 0) { return rc; }
+    rc = _exec(new Process("sudo").Arg("udevadm").Arg("control").Arg("--reload-rules"));
+    if (rc != 0) { return rc; }
+    return _exec(new Process("sudo").Arg("udevadm").Arg("trigger").Arg("--name-match=kvm"));
+}
+
+string[] _ciSelectIosArgs(string rtDir, string eventName, string shard) {
+    if (rtDir.Length == 0 || !Directory.Exists(Path.Join(rtDir, "native"))) {
+        throw new Exception("Z42_RUNTIME_DIR/native is missing: '" + rtDir + "'");
+    }
+    if (eventName.Length == 0) {
+        throw new Exception("GITHUB_EVENT_NAME is required");
+    }
+    if (eventName == "schedule" || eventName == "workflow_dispatch") {
+        string sh = shard.Length > 0 ? shard : "1";
+        return new string[]{ "--shard", sh.Contains("/") ? sh : (sh + "/3") };
+    }
+    return new string[]{ "--filter", "z42.compression" };
+}
+
+int _ciTestIos(string shard, Func<string[], int> runApp = null) {
+    string rtDir = Environment.GetEnvironmentVariable("Z42_RUNTIME_DIR", "");
+    string ev = Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME", "");
+    string[] sel = _ciSelectIosArgs(rtDir, ev, shard);
+    string[] args = new string[]{ "ios", sel[0], sel[1] };
+    return runApp != null ? runApp(args) : _newTestAppCommand().Invoke(args);
+}
+
+int _ciTestAndroid(string root, string adbBin = "adb", Func<string[], int> runApp = null,
+                   int maxPolls = 90, int pollSleepMs = 2000, int flushSleepMs = 3000) {
+    bool ready = false;
+    for (int i = 0; i < maxPolls; i = i + 1) {
+        ProcessResult ce = new Process(adbBin).Arg("shell").Arg("getprop").Arg("sys.user.0.ce_available").Run();
+        if (ce.ExitCode == 0 && ce.Stdout.Replace("\r", "").Trim() == "true") {
+            ProcessResult pm = new Process(adbBin).Arg("shell").Arg("pm").Arg("path").Arg("android").Run();
+            if (pm.ExitCode == 0) {
+                ready = true;
+                break;
+            }
+        }
+        if (pollSleepMs > 0) { Thread.Sleep(pollSleepMs); }
+    }
+    if (!ready) {
+        ConsoleError.WriteLine("error: emulator not ready (sys.user.0.ce_available / package service)");
+        return 1;
+    }
+
+    new Process(adbBin).Arg("logcat").Arg("-c").Run();
+    string logcatPath = Path.Join(root, "android-embed-logcat.txt");
+    ProcessHandle logcat = new Process(adbBin).Arg("logcat")
+        .Stdout(Stdio.ToFile(logcatPath))
+        .Stderr(Stdio.Inherit())
+        .Spawn();
+
+    int rc = 1;
+    try {
+        string[] args;
+        if (Environment.GetEnvironmentVariable("Z42_ANDROID_SMOKE", "0") == "1") {
+            args = new string[]{ "android", "--filter", "z42.compression" };
+        } else {
+            string sh = Environment.GetEnvironmentVariable("Z42_SHARD", "1");
+            if (sh.Length == 0) { sh = "1"; }
+            args = new string[]{ "android", "--shard", sh.Contains("/") ? sh : (sh + "/3") };
+        }
+        rc = runApp != null ? runApp(args) : _newTestAppCommand().Invoke(args);
+
+        string results = Path.Join(root,
+            "artifacts/intermediate/toolchain/workload/android/host/z42vm/build/outputs/androidTest-results/connected");
+        bool hasXml = false;
+        if (Directory.Exists(results)) {
+            foreach (var f in Directory.EnumerateRecursive(results)) {
+                if (f.EndsWith(".xml")) { hasXml = true; break; }
+            }
+        }
+        if (rc == 0 && !hasXml) {
+            ConsoleError.WriteLine("error: connectedAndroidTest produced no JUnit XML under "
+                + results + " — no instrumented test ran");
+            rc = 1;
+        }
+    } finally {
+        if (flushSleepMs > 0) { Thread.Sleep(flushSleepMs); }
+        try { logcat.Kill(); } catch (Exception e) {}
+        logcat.Dispose();
+        new Process(adbBin).Arg("pull").Arg("/data/tombstones").Arg(Path.Join(root, "android-tombstones")).Run();
+        Console.WriteLine("===== android-embed-logcat.txt (tail 120, inline) =====");
+        _ciPrintFileTail(logcatPath, 120);
+        Console.WriteLine("===== end logcat tail =====");
+    }
+    return rc;
+}
+
+void _ciPrintFileTail(string path, int maxLines) {
+    if (!File.Exists(path)) {
+        Console.WriteLine("(no logcat captured)");
+        return;
+    }
+    string[] lines = File.ReadAllText(path).Replace("\r\n", "\n").Split("\n");
+    int end = lines.Length;
+    if (end > 0 && lines[end - 1].Length == 0) { end = end - 1; }
+    if (end == 0) {
+        Console.WriteLine("(no logcat captured)");
+        return;
+    }
+    int start = end > maxLines ? end - maxLines : 0;
+    for (int i = start; i < end; i = i + 1) {
+        Console.WriteLine(lines[i]);
+    }
+}
