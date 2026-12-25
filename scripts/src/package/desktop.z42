@@ -93,6 +93,9 @@ bool _allToolchainZpkgsReady(string root) {
     foreach (var t in _workloadTomls()) {
         if (!File.Exists(_toolchainZpkg(root, t))) { return false; }
     }
+    foreach (var t in _toolchainSharedLibTomls()) {
+        if (!File.Exists(_toolchainZpkg(root, t))) { return false; }
+    }
     foreach (var t in _toolchainApphostTomls()) {
         if (!File.Exists(_toolchainZpkg(root, t))) { return false; }
     }
