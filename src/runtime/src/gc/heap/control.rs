@@ -520,7 +520,7 @@ mod construct {
                 next_collect_at: std::sync::atomic::AtomicU64::new(0),
                 nursery_bytes: std::sync::atomic::AtomicU64::new(
                     config.nursery_bytes
-                        .unwrap_or(pause_budget::INITIAL_NURSERY_BYTES)
+                        .unwrap_or(super::super::auto_collect::DEFAULT_NURSERY_BYTES)
                         .max(1),
                 ),
                 // add-pause-budget-nursery: the allowance unit is the configured nursery and stays put

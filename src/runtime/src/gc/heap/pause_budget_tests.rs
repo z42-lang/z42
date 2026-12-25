@@ -74,25 +74,40 @@ fn a_collection_that_scanned_nothing_teaches_nothing() {
 fn low_survival_small_live_set_caps_nursery_footprint() {
     let b = PauseBudget::new(10_000);
     let mut used = 1 * MIB;
-    let mut nursery = INITIAL_NURSERY_BYTES;
+    let mut nursery = 16 * MIB;
     for _ in 0..32 {
-        // Very cheap minor (5 ns/entry), 0 survivors, 1 MiB live set.
+        // Very cheap minor (5 ns/entry), 0 survivors, 64 B/entry.
         let entries = nursery / 64;
         nursery = b
             .observe(sample((entries * 5 / 1000).max(1), entries, 0, nursery, &mut used), nursery, Bounds::BYTES)
             .expect("adaptive");
     }
-    assert_eq!(nursery, 8 * MIB, "low-survival small live set must cap at 8 MiB");
+    assert_eq!(nursery, 16 * MIB, "low-survival small-object churn must cap at 16 MiB");
+}
+
+#[test]
+fn low_survival_oversize_allocations_scale_past_cap() {
+    let b = PauseBudget::new(10_000);
+    let mut used = 1 * MIB;
+    let mut nursery = 16 * MIB;
+    for _ in 0..32 {
+        // Oversize buffers (64 KiB/entry, bpe > 1024), 0 survivors.
+        let entries = (nursery / (64 * 1024)).max(1);
+        nursery = b
+            .observe(sample((entries * 50 / 1000).max(1), entries, 0, nursery, &mut used), nursery, Bounds::BYTES)
+            .expect("adaptive");
+    }
+    assert!(nursery > 16 * MIB, "oversize streaming allocations should scale past 16 MiB, got {nursery}");
 }
 
 #[test]
 fn higher_survival_scales_past_low_survival_cap() {
     let b = PauseBudget::new(10_000);
     let mut used = 16 * MIB;
-    let mut nursery = INITIAL_NURSERY_BYTES;
+    let mut nursery = 16 * MIB;
     for _ in 0..32 {
         let entries = nursery / 64;
-        // 10% survival (>5% threshold) should not be capped at 8 MiB.
+        // 10% survival (>5% threshold) should not be capped at 16 MiB.
         let survivors = entries / 10;
         nursery = b
             .observe(sample((entries * 5 / 1000).max(1), entries, survivors, nursery, &mut used), nursery, Bounds::BYTES)

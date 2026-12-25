@@ -73,11 +73,8 @@ fn the_heap_unit_follows_the_allocation_size() {
     let bpe = heap.entry_unit.reading();
     assert!(bpe > 0 && bpe < 64, "small strings measure under 64 B, got {bpe}");
     assert_eq!(heap.allowance_unit(), UNIT_ENTRIES * bpe, "unit = UNIT_ENTRIES allocations");
-    assert_eq!(
-        heap.nursery_bytes.load(std::sync::atomic::Ordering::Relaxed),
-        heap.allowance_unit().min(super::super::pause_budget::INITIAL_NURSERY_BYTES),
-        "before the pause budget sizes it, the nursery is capped at INITIAL_NURSERY_BYTES"
-    );
+    assert_eq!(heap.nursery_bytes.load(std::sync::atomic::Ordering::Relaxed), heap.allowance_unit(),
+        "before the pause budget sizes it, the nursery is the unit");
     let b = heap.nursery_bounds();
     assert_eq!((b.min, b.max), (UNIT_ENTRIES / 4 * bpe, UNIT_ENTRIES * 4 * bpe));
     drop(keep);
