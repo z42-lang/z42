@@ -468,3 +468,51 @@ fn with_regs_checked_tracks_ref_tag_and_arbitrary_arg_indices() {
     }
 }
 
+#[test]
+fn with_regs_checked_slab_in_place_and_error_unwind() {
+    use z42_abi::types::value_tag;
+    let mut slab = MockSlab::new(INLINE_REG_CAP + 16);
+    let access = slab.access();
+    let wide = (INLINE_REG_CAP + 3) as u32;
+    let caller = [
+        AbiValue::from_i64(11),
+        AbiValue::from_i64(22),
+        AbiValue::from_i64(33),
+    ];
+
+    InterpFrame::with_regs_checked(
+        || Some(access),
+        Some(AbiValue::from_i64(99)),
+        &caller,
+        &[2, 0],
+        wide,
+        AbiOpaqueSpan::EMPTY,
+        |frame, has_ref| {
+            assert!(!has_ref);
+            assert!(frame.uses_slab());
+            assert_eq!(frame.inherited_sp, 0);
+            assert_eq!(slab.hdr.len, wide as usize);
+            let regs = frame.regs();
+            assert_eq!(regs.len(), wide as usize);
+            assert_eq!(regs[0].payload, 99);
+            assert_eq!(regs[1].payload, 33);
+            assert_eq!(regs[2].payload, 11);
+            assert!(regs[3..].iter().all(|v| v.tag == value_tag::NULL));
+        },
+    )
+    .unwrap();
+    assert_eq!(slab.hdr.len, 0, "slab cursor rewinds on normal drop");
+
+    let err = InterpFrame::with_regs_checked(
+        || Some(access),
+        None,
+        &caller,
+        &[0, 99],
+        wide,
+        AbiOpaqueSpan::EMPTY,
+        |_, _| panic!("must not execute on OOB reg"),
+    );
+    assert_eq!(err.unwrap_err(), "undefined register %99");
+    assert_eq!(slab.hdr.len, 0, "slab cursor rewinds on error unwind");
+}
+

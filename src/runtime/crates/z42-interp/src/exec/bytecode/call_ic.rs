@@ -16,6 +16,7 @@ impl Program {
     ) -> (usize, u64) {
         let cf_opt = self.call_fasts.get(usize::from(site));
         let tail_flags = cf_opt.map_or(0, |cf| cf.tail_flags);
+        let mut cur_sp = packed_sp;
         let (call_dst, add_acc) = if tail_flags != 0 {
             if cf_opt.is_some_and(CallFastSlot::has_array_arg) {
                 let block_idx = usize::from(block);
@@ -40,10 +41,14 @@ impl Program {
                         idx as u16,
                     )
                 } {
+                    let (r, i) = unpack_sp(cur_sp);
+                    flush_safepoint_batch(env.safepoint_slot, r, i);
                     let res = unsafe { Self::exec_ir_step_cold(env, block_idx, arr_ii) };
+                    let (fr, fi) = load_safepoint_batch(env.safepoint_slot);
+                    cur_sp = pack_sp(fr, fi);
                     if !matches!(res, StepResult::Continue) {
                         let after = unsafe { self.finish_non_continue(env, block_idx, pc_idx, res) };
-                        return (after, packed_sp);
+                        return (after, cur_sp);
                     }
                 }
             }
@@ -62,8 +67,8 @@ impl Program {
         } else {
             (dst, 0)
         };
-        let (next_idx, next_sp) =
-            unsafe { self.exec_call_bc_inner(env, packed_sp, pc_idx, call_dst, site, block, ii) };
+        let (next_idx, mut next_sp) =
+            unsafe { self.exec_call_bc_inner(env, cur_sp, pc_idx, call_dst, site, block, ii) };
         if (tail_flags & !CALL_FAST_HAS_ARRAY_ARG) == 0 || next_idx != pc_idx + 1 {
             return (next_idx, next_sp);
         }
@@ -91,7 +96,11 @@ impl Program {
             if let Some((tag, payload)) = convert_prim_fast(val, to_tag) {
                 unsafe { fast_mem::write_reg_raw(regs, conv_dst, tag, payload) };
             } else {
+                let (r, i) = unpack_sp(next_sp);
+                flush_safepoint_batch(env.safepoint_slot, r, i);
                 let res = unsafe { Self::exec_ir_step_cold(env, block_idx, conv_ii) };
+                let (fr, fi) = load_safepoint_batch(env.safepoint_slot);
+                next_sp = pack_sp(fr, fi);
                 if !matches!(res, StepResult::Continue) {
                     let after = unsafe { self.finish_non_continue(env, block_idx, pc_idx, res) };
                     return (after, next_sp);
@@ -110,7 +119,11 @@ impl Program {
                 return (next_idx, next_sp);
             }
             let add_ii = usize::from(ii) + if to_tag != 0 { 2 } else { 1 };
+            let (r, i) = unpack_sp(next_sp);
+            flush_safepoint_batch(env.safepoint_slot, r, i);
             let res = unsafe { Self::exec_ir_step_cold(env, block_idx, add_ii) };
+            let (fr, fi) = load_safepoint_batch(env.safepoint_slot);
+            next_sp = pack_sp(fr, fi);
             let after = unsafe { self.finish_non_continue(env, block_idx, pc_idx, res) };
             return (after, next_sp);
         }
@@ -409,10 +422,11 @@ impl Program {
             let regs_slice = frame.regs();
             let args_slice = unsafe { cs.args.as_slice() };
             sp_rem -= 1;
-            if sp_rem == 0 {
-                (sp_rem, sp_init) =
-                    unpack_sp(unsafe { refill_or_poll_safepoint(env, sp_init) });
-            }
+            let mut cur_sp = if sp_rem == 0 {
+                unsafe { refill_or_poll_safepoint(env, sp_init) }
+            } else {
+                pack_sp(sp_rem, sp_init)
+            };
             let outcome = unsafe {
                 exec_function_from_regs_nested(
                     env.engine,
@@ -422,6 +436,7 @@ impl Program {
                     regs_slice,
                     args_slice,
                     cs.linear_offset,
+                    &mut cur_sp,
                 )
             };
             match outcome.kind {
@@ -429,9 +444,14 @@ impl Program {
                     if matches!(self.code[pc_idx], BcOp::CallRet { .. })
                         && frame.ref_writebacks.is_empty()
                     {
-                        flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
+                        if frame.inherited_sp != 0 {
+                            frame.inherited_sp = cur_sp;
+                        } else if cur_sp != 0 {
+                            let (r, i) = unpack_sp(cur_sp);
+                            flush_safepoint_batch(env.safepoint_slot, r, i);
+                        }
                         env.outcome.set(outcome);
-                        return (COLD_RETURN, pack_sp(sp_rem, sp_init));
+                        return (COLD_RETURN, cur_sp);
                     }
                     unsafe {
                         fast_mem::write_reg_raw(
@@ -441,7 +461,13 @@ impl Program {
                             outcome.value.payload,
                         );
                     }
-                    return (pc_idx + 1, pack_sp(sp_rem, sp_init));
+                    let next_sp = if cur_sp != 0 {
+                        cur_sp
+                    } else {
+                        let (r, i) = load_safepoint_batch(env.safepoint_slot);
+                        pack_sp(r, i)
+                    };
+                    return (pc_idx + 1, next_sp);
                 }
                 AbiOutcomeKind::ReturnedVoid => {
                     unsafe {
@@ -452,10 +478,19 @@ impl Program {
                             0,
                         );
                     }
-                    return (pc_idx + 1, pack_sp(sp_rem, sp_init));
+                    let next_sp = if cur_sp != 0 {
+                        cur_sp
+                    } else {
+                        let (r, i) = load_safepoint_batch(env.safepoint_slot);
+                        pack_sp(r, i)
+                    };
+                    return (pc_idx + 1, next_sp);
                 }
                 _ => {
-                    flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
+                    if cur_sp != 0 {
+                        let (r, i) = unpack_sp(cur_sp);
+                        flush_safepoint_batch(env.safepoint_slot, r, i);
+                    }
                     let step = apply_call_outcome(
                         env.engine,
                         env.thread,
@@ -515,48 +550,8 @@ impl Program {
         block: u16,
         ii: u16,
     ) -> (usize, u64) {
-        let (mut sp_rem, mut sp_init) = unpack_sp(packed_sp);
+        let (mut sp_rem, sp_init) = unpack_sp(packed_sp);
         let layout = &env.engine.services.layout;
-
-        if let Some(pic) = self.vcall_leaf_pics.get(usize::from(site)) {
-            let regs = unsafe { (*env.frame).native.regs.ptr };
-            let ov = unsafe { *regs.add(usize::from(obj)) };
-            if ov.tag == value_tag::I64 {
-                let tid = layout.vcall_prim_i64_id;
-                if tid != 0 && tid != layout.unresolved_token {
-                    if let Some(matched) = pic.lookup(tid) {
-                        let (_, op, _) = ScalarIntLeaf::decode_pic_word(matched);
-                        let arg = pic.arg;
-                        let hit = if arg == VCALL_ARG_NONE && op == PIC_OP_IDENTITY {
-                            unsafe { fast_mem::write_reg_raw(regs, dst, value_tag::I64, ov.payload) };
-                            true
-                        } else if arg != VCALL_ARG_NONE && op == PIC_OP_EQ_I64 {
-                            let av = unsafe { *regs.add(usize::from(arg)) };
-                            if av.tag == value_tag::I64 {
-                                unsafe {
-                                    fast_mem::write_reg_bool(regs, dst, ov.payload == av.payload);
-                                }
-                                true
-                            } else {
-                                false
-                            }
-                        } else {
-                            false
-                        };
-                        if hit {
-                            sp_rem -= 1;
-                            let next_sp = if sp_rem == 0 {
-                                unsafe { refill_or_poll_safepoint(env, sp_init) }
-                            } else {
-                                pack_sp(sp_rem, sp_init)
-                            };
-                            return (pc_idx + 1, next_sp);
-                        }
-                    }
-                }
-            }
-        }
-
         let vs = unsafe { &env.ir.vcall_sites()[usize::from(site)] };
 
         if vs.has_forwarded_mta == 0 && vs.mta.len == 0 {
@@ -643,11 +638,11 @@ impl Program {
                                 {
                                     let args_slice = unsafe { vs.args.as_slice() };
                                     sp_rem -= 1;
-                                    if sp_rem == 0 {
-                                        (sp_rem, sp_init) = unpack_sp(unsafe {
-                                            refill_or_poll_safepoint(env, sp_init)
-                                        });
-                                    }
+                                    let mut cur_sp = if sp_rem == 0 {
+                                        unsafe { refill_or_poll_safepoint(env, sp_init) }
+                                    } else {
+                                        pack_sp(sp_rem, sp_init)
+                                    };
                                     let outcome = unsafe {
                                         exec_function_from_receiver_regs_nested(
                                             env.engine,
@@ -659,6 +654,7 @@ impl Program {
                                             args_slice,
                                             vs.linear_offset,
                                             env.has_opt_engine,
+                                            &mut cur_sp,
                                         )
                                     };
                                     match outcome.kind {
@@ -671,7 +667,14 @@ impl Program {
                                                     outcome.value.payload,
                                                 );
                                             }
-                                            return (pc_idx + 1, pack_sp(sp_rem, sp_init));
+                                            let next_sp = if cur_sp != 0 {
+                                                cur_sp
+                                            } else {
+                                                let (r, i) =
+                                                    load_safepoint_batch(env.safepoint_slot);
+                                                pack_sp(r, i)
+                                            };
+                                            return (pc_idx + 1, next_sp);
                                         }
                                         AbiOutcomeKind::ReturnedVoid => {
                                             unsafe {
@@ -682,14 +685,20 @@ impl Program {
                                                     0,
                                                 );
                                             }
-                                            return (pc_idx + 1, pack_sp(sp_rem, sp_init));
+                                            let next_sp = if cur_sp != 0 {
+                                                cur_sp
+                                            } else {
+                                                let (r, i) =
+                                                    load_safepoint_batch(env.safepoint_slot);
+                                                pack_sp(r, i)
+                                            };
+                                            return (pc_idx + 1, next_sp);
                                         }
                                         _ => {
-                                            flush_safepoint_batch(
-                                                env.safepoint_slot,
-                                                sp_rem,
-                                                sp_init,
-                                            );
+                                            if cur_sp != 0 {
+                                                let (r, i) = unpack_sp(cur_sp);
+                                                flush_safepoint_batch(env.safepoint_slot, r, i);
+                                            }
                                             let step = apply_call_outcome(
                                                 env.engine,
                                                 env.thread,
