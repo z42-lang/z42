@@ -231,7 +231,7 @@ fn method_type_materialization_uses_registered_providers_on_primary_and_worker()
         make_constructed_type: constructed,
         ..crate::corelib::object_protocol()
     });
-    let args = vec!["Demo.Named".to_string()];
+    let args = vec![std::sync::Arc::from("Demo.Named")];
     use crate::exec::type_param_env::method_type_value;
     assert!(matches!(method_type_value(&primary, &args, 0), Value::I64(41)));
     assert!(matches!(method_type_value(&primary, &args, 1), Value::I64(42)));

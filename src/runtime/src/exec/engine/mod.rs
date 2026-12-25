@@ -37,7 +37,7 @@ use super::call::{args::CallArgs, outcome::ExecOutcome};
 
 pub trait Engine: Send + Sync {
     fn invoke(&self, ctx: &VmContext, module: &Module, func: &Function,
-        args: CallArgs<'_>, type_args: &[String]) -> Result<ExecOutcome>;
+        args: CallArgs<'_>, type_args: &[std::sync::Arc<str>]) -> Result<ExecOutcome>;
 }
 
 #[derive(Clone, Copy)]
@@ -220,7 +220,7 @@ impl EngineRegistry {
         total
     }
     fn invoke(&self, ctx: &VmContext, module: &Module, func: &Function,
-        args: CallArgs<'_>, type_args: &[String]) -> Result<ExecOutcome> {
+        args: CallArgs<'_>, type_args: &[std::sync::Arc<str>]) -> Result<ExecOutcome> {
         self.baseline()?
             .invoke(ctx, module, func, args, type_args)
     }
@@ -257,7 +257,7 @@ pub fn invoke(ctx: &VmContext, module: &Module, func: &Function, args: &[Value])
     invoke_args(ctx, module, func, CallArgs::Values(args), &[])
 }
 pub fn invoke_args(ctx: &VmContext, module: &Module, func: &Function,
-    args: CallArgs<'_>, type_args: &[String]) -> Result<ExecOutcome> {
+    args: CallArgs<'_>, type_args: &[std::sync::Arc<str>]) -> Result<ExecOutcome> {
     ctx.core().exec().engines.invoke(ctx, module, func, args, type_args)
 }
 

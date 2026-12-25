@@ -23,7 +23,7 @@ fn capture_native_suspend(
     name: &str,
     args: &[u32],
     regs: &[Value],
-    mta: &[String],
+    mta: &[std::sync::Arc<str>],
 ) -> ComponentStatus {
     use crate::tasks::async_cont::{capture_frame, Suspension};
     use crate::zpkg::ir::Instruction;

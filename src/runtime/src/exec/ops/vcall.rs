@@ -88,7 +88,7 @@ pub fn assert_pic_target(
 /// class or method type parameter. Ordinary call sites need no name allocation.
 pub fn resolve_frame_vcall<'a>(
     ctx: &'a VmContext, module: &'a Module, obj_val: &Value, method: &str, arity: usize,
-    ic: Option<&VCallIc>, caller_type_args: &[String], caller_this: Option<&Value>,
+    ic: Option<&VCallIc>, caller_type_args: &[std::sync::Arc<str>], caller_this: Option<&Value>,
 ) -> Result<ResolvedVCall<'a>> {
     if module.private.is_some() && !(method == "ToString" && arity == 0 && matches!(obj_val,
         Value::I64(_) | Value::F64(_) | Value::Char(_) | Value::Bool(_) | Value::Str(_)))

@@ -243,7 +243,7 @@ pub fn array_new<F: FnOnce() -> u32>(
 /// Bind parameters inside a constructed element name using the current activation.
 #[inline]
 pub fn array_elem_for_activation<'a>(
-    ctx: &VmContext, element: ElemType, method_args: &[String],
+    ctx: &VmContext, element: ElemType, method_args: &[std::sync::Arc<str>],
     receiver: impl FnOnce() -> Option<&'a Value>,
 ) -> ElemType {
     if !element.has_type_param_markers() {
@@ -268,7 +268,7 @@ pub fn array_elem_for_activation<'a>(
     substituted_elem(ctx, element, method_args, receiver)
 }
 
-fn substituted_elem(ctx: &VmContext, element: ElemType, method_args: &[String], receiver: Option<&Value>) -> ElemType {
+fn substituted_elem(ctx: &VmContext, element: ElemType, method_args: &[std::sync::Arc<str>], receiver: Option<&Value>) -> ElemType {
     let env = crate::exec::type_param_env::TypeParamEnv::new(method_args, receiver);
     ElemType::intern(&env.substitute(ctx, &element))
 }
@@ -341,7 +341,7 @@ fn class_type_param_array_args_slow(
 
 /// Resolve a method-level array element from the current activation's arguments.
 pub fn method_type_param_array_args(
-    args: &[String], index: usize,
+    args: &[std::sync::Arc<str>], index: usize,
 ) -> (Option<TypeParamElem>, Option<ElemType>) {
     let Some(name) = args.get(index) else { return (None, None) };
     type_param_array_args(Some(name), ElemKind::of_type_param(name))

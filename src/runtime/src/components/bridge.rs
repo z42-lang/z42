@@ -52,7 +52,7 @@ impl crate::exec::Engine for TestBaseline {
         module: &crate::metadata::Module,
         func: &crate::metadata::Function,
         args: crate::exec::args::CallArgs<'_>,
-        type_args: &[String],
+        type_args: &[std::sync::Arc<str>],
     ) -> anyhow::Result<crate::exec::outcome::ExecOutcome> {
         self.0.invoke(ctx, module, func, args, type_args)
     }

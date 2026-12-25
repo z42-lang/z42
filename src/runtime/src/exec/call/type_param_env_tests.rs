@@ -4,10 +4,14 @@ fn args(v: &[&str]) -> Vec<String> {
     v.iter().map(|s| s.to_string()).collect()
 }
 
+fn mta_args(v: &[&str]) -> Vec<Arc<str>> {
+    v.iter().map(|s| Arc::from(*s)).collect()
+}
+
 #[test]
 fn method_markers_read_the_method_arguments() {
     let ctx = VmContext::new();
-    let mta = args(&["Demo.Entry", "int"]);
+    let mta = mta_args(&["Demo.Entry", "int"]);
     let env = TypeParamEnv::new(&mta, None);
     assert_eq!(env.substitute(&ctx, "Std.Collections.Dictionary<$mta:1,$mta:0>"),
                "Std.Collections.Dictionary<int,Demo.Entry>");
@@ -19,7 +23,7 @@ fn method_markers_read_the_method_arguments() {
 #[test]
 fn test_target_names_builtins_by_class() {
     let ctx = VmContext::new();
-    let mta = args(&["int", "object", "string", "Demo.Entry", "Std.Collections.List<int>"]);
+    let mta = mta_args(&["int", "object", "string", "Demo.Entry", "Std.Collections.List<int>"]);
     let env = TypeParamEnv::new(&mta, None);
     assert_eq!(env.test_target(&ctx, "$mta:0"), "Std.Int32");
     assert_eq!(env.test_target(&ctx, "$mta:1"), "Std.Object");
@@ -42,7 +46,7 @@ fn site_args_without_markers_are_returned_as_is() {
 #[test]
 fn site_args_with_markers_are_substituted_and_interned() {
     let ctx = VmContext::new();
-    let mta = args(&["Demo.Entry"]);
+    let mta = mta_args(&["Demo.Entry"]);
     let env = TypeParamEnv::new(&mta, None);
     let site = TypeArgs::intern(&args(&["$mta:0", "Std.Collections.List<$mta:0>"]));
     assert!(site.has_markers());
@@ -96,12 +100,12 @@ fn class_argument_of_a_constructed_name_comes_from_the_name() {
 #[test]
 fn a_whole_marker_target_is_not_copied() {
     let ctx = VmContext::new();
-    let mta = args(&["Demo.Entry"]);
+    let mta = mta_args(&["Demo.Entry"]);
     let env = TypeParamEnv::new(&mta, None);
     assert!(matches!(env.substituted(&ctx, "Demo.Box$1"), Cow::Borrowed(_)), "no marker: the name itself");
     assert!(matches!(env.substituted(&ctx, "Demo.Box<$mta:5>"), Cow::Borrowed(_)), "unbound marker: verbatim");
     assert!(matches!(env.test_target(&ctx, "$mta:0"), Cow::Borrowed(_)), "a whole marker: the argument itself");
     // A keyword spelling is renamed to the class, which is a constant.
-    let ints = args(&["int"]);
+    let ints = mta_args(&["int"]);
     assert_eq!(TypeParamEnv::new(&ints, None).test_target(&ctx, "$mta:0"), "Std.Int32");
 }

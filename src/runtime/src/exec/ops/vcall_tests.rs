@@ -32,6 +32,8 @@ fn test_vcall(
             .expect("DispatchService")
             .cast::<DispatchService>()
     };
+    let caller_mta: Vec<Arc<str>> = caller_mta.iter().map(|s| Arc::from(s.as_str())).collect();
+    let call_mta: Vec<Arc<str>> = call_mta.iter().map(|s| Arc::from(s.as_str())).collect();
     let mut nf = NativeFrame {
         regs: AbiRegBuffer { ptr: regs.as_mut_ptr().cast(), len: regs.len(), cap: regs.len() },
         ret: AbiValue::NULL,
@@ -81,7 +83,7 @@ fn test_vcall(
                 module,
                 callee,
                 crate::exec::args::CallArgs::Values(&full_args),
-                call_mta,
+                &call_mta,
             )? {
                 crate::exec::outcome::ExecOutcome::Returned(v) => {
                     regs[dst as usize] = v.unwrap_or(Value::Null);
@@ -500,8 +502,8 @@ fn template_slot_dispatch_is_remembered_per_binding() {
     let receiver = receiver_type_id(&obj).unwrap();
     let ic = VCallIc::default();
     let site = "Demo.IFoo<@$mta:0>#Get";
-    let ints = ["int".to_string()];
-    let strings = ["string".to_string()];
+    let ints = [Arc::from("int")];
+    let strings = [Arc::from("string")];
 
     let r = resolve_frame_vcall(&ctx, &entry, &obj, site, 1, Some(&ic), &ints, None).unwrap();
     assert_eq!(target_name(&r), "Demo.W.Get");
@@ -515,7 +517,7 @@ fn template_slot_dispatch_is_remembered_per_binding() {
 
     // The memory is what the site answers from: an entry nobody resolved makes the call.
     ic.template_install(receiver, "bool", 1);
-    let bools = ["bool".to_string()];
+    let bools = [Arc::from("bool")];
     let r = resolve_frame_vcall(&ctx, &entry, &obj, site, 1, Some(&ic), &bools, None).unwrap();
     assert_eq!(target_name(&r), "Demo.W.Get$1$string", "no slot names a `bool` argument");
     assert!(matches!(r.this, Value::Object(_)));
@@ -545,7 +547,7 @@ fn template_slot_dispatch_remembers_only_a_plain_target() {
     let obj = w_object(&ctx, &[("Demo.IFoo<@int>#Get", 0)]);
     let receiver = receiver_type_id(&obj).unwrap();
     let ic = VCallIc::default();
-    let ints = ["int".to_string()];
+    let ints = [Arc::from("int")];
 
     let r = resolve_frame_vcall(&ctx, &entry, &obj, "Demo.IFoo<@$mta:0>#Get", 2, Some(&ic), &ints, None).unwrap();
     assert!(matches!(r.target, VCallTarget::Thrown(_)));
@@ -601,7 +603,7 @@ fn caller() -> Function {
         obj: 1,
         method: method.into(),
         args: vec![3].into_boxed_slice(),
-        method_type_args: mta.iter().map(|s| s.to_string()).collect(),
+        method_type_args: mta.iter().map(|s| Arc::from(*s)).collect(),
     }));
     Function::new(crate::zpkg::ir::Function {
         name: "Entry.Caller".to_string(),
@@ -682,7 +684,7 @@ fn template_slot_dispatch_remembers_an_interface_reference_by_its_source() {
     let id = receiver.type_desc().id.0;
 
     let int_view = make_view("Demo.IFoo<@int>");
-    let ints = ["int".to_string()];
+    let ints = [Arc::from("int")];
     let r = resolve_frame_vcall(&ctx, &entry, &int_view, site, 1, Some(&ic), &ints, None).unwrap();
     assert_eq!(target_name(&r), "Demo.W.Get");
     assert!(is_receiver_itself(&r.this, &object), "the callee takes the underlying object");
@@ -690,7 +692,7 @@ fn template_slot_dispatch_remembers_an_interface_reference_by_its_source() {
     assert_eq!(ic.template_hit(id, "int"), None, "the binding is not what selects the slot here");
 
     let string_view = make_view("Demo.IFoo<@string>");
-    let strings = ["string".to_string()];
+    let strings = [Arc::from("string")];
     let r = resolve_frame_vcall(&ctx, &entry, &string_view, site, 1, Some(&ic), &strings, None).unwrap();
     assert_eq!(target_name(&r), "Demo.W.Get$1$string");
     assert_eq!(ic.template_hit(id, "Demo.IFoo<@string>"), Some(1));

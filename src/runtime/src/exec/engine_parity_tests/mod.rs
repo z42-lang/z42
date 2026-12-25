@@ -208,7 +208,7 @@ pub(super) mod test_support {
         vm: &VmContext,
         site_id: usize,
         args: &[Value],
-        mta: &[String],
+        mta: &[std::sync::Arc<str>],
     ) -> anyhow::Result<ExecOutcome> {
         let tier = current_tier(vm).expect("JIT tier installed");
         tier.invoke(vm, TierTarget::Site(site_id), CallArgs::Values(args), mta)

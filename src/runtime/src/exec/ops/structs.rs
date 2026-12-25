@@ -56,7 +56,7 @@ fn alloc_struct_of(
 
 /// Allocate a method type argument's concrete blob layout in the current frame.
 pub fn method_struct_alloc(
-    ctx: &VmContext, module: &Module, frame_id: u32, arguments: &[String], param_index: usize,
+    ctx: &VmContext, module: &Module, frame_id: u32, arguments: &[std::sync::Arc<str>], param_index: usize,
 ) -> Result<Value, Value> {
     let missing = |message| crate::exec::exception::make_missing_symbol_exception(ctx, module, message);
     let name = arguments.get(param_index)
