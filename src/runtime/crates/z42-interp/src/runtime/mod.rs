@@ -136,6 +136,8 @@ pub(crate) struct PreparedPlan {
     pub(crate) param_count: u32,
     pub(crate) method_flags: u32,
     pub(crate) has_direct_field_reader: u8,
+    pub(crate) has_special_fast: bool,
+    pub(crate) max_reg: u32,
     pub(crate) stores_only: bool,
     pub(crate) append: Option<Box<crate::fusion::GuardedAppend>>,
     pub(crate) index_get: Option<Box<crate::fusion::GuardedIndexGet>>,
@@ -433,22 +435,32 @@ impl BaselineEngine {
             Some(p) => Box::into_raw(p),
             None => core::ptr::null_mut(),
         };
+        let scalar_return = crate::scalar_return::ScalarReturn::prepare(
+            ir_ref,
+            self.fusion,
+            &fused_tails,
+        )
+        .map(Box::new);
+        let append = crate::fusion::guarded_append(ir_ref, self.fusion);
+        let index_get = crate::fusion::guarded_index_get(ir_ref, self.fusion);
+        let has_special_fast = scalar_return.is_some()
+            || append.is_some()
+            || index_get.is_some()
+            || ir_ref.has_direct_field_reader != 0
+            || ir_ref.forward_token != self.services.layout.unresolved_token;
         let built = Box::new(PreparedPlan {
             func,
             ir: ir_ptr,
-            scalar_return: crate::scalar_return::ScalarReturn::prepare(
-                ir_ref,
-                self.fusion,
-                &fused_tails,
-            )
-            .map(Box::new),
+            scalar_return,
             forward_token: ir_ref.forward_token,
             param_count: ir_ref.param_count,
             method_flags: ir_ref.method_flags,
             has_direct_field_reader: ir_ref.has_direct_field_reader,
+            has_special_fast,
+            max_reg: ir_ref.max_reg,
             stores_only: crate::fusion::receiver_stores(ir_ref, self.fusion),
-            append: crate::fusion::guarded_append(ir_ref, self.fusion),
-            index_get: crate::fusion::guarded_index_get(ir_ref, self.fusion),
+            append,
+            index_get,
             program: AtomicPtr::new(program_ptr),
             // When `Program` is built, fused block tails are already compiled into `BcOp`.
             // Only retain `fused_tails` for the untyped `execute_blocks` path when no `Program` exists.
