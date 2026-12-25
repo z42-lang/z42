@@ -58,7 +58,7 @@ void _ciQueuedChecks(FlowConfig cfg) {
     }
     FlowPlan original = _flowSelect(cfg, new string[]{ "src/runtime/src/lib.rs" }, root);
     original.Event = "push"; original.Policy = "ci"; original.Head = "head"; original.Base = "old"; original.ReleaseRequired = "true";
-    api = _newCiQueuedFake(); api.Compare = _ciCompareFiles("src/compiler/z42c.pipeline/tests/incremental/pending.z42", "");
+    api = _newCiQueuedFake(); api.Compare = _ciCompareFiles("src/libraries/z42.crypto/tests/pending.z42", "");
     api.Compare.Set("status", JsonValue.OfString("ahead"));
     FlowPlan fresh = _ciRefreshPlan(api, cfg, original, "owner/repo", root);
     _gateAssert(fresh.Base == "base" && fresh.ReleaseRequired == "false" && _ciRoleRequired(cfg, fresh, "stdlib"), "refresh retains private tests after the successful ancestor");

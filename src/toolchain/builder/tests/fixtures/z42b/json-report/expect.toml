@@ -72,6 +72,35 @@ args = ["test", ".", "--jobs", "0"]
 exit = 2
 stderr_contains = ["invalid --jobs '0'"]
 
+# --mode jit / both：编译一次并在指定 VM 模式执行（both 同时产出 .interp.xml 与 .jit.xml）。
+[[step]]
+args = ["test", ".", "--name", "pass_case", "--mode", "jit"]
+exit = 0
+stdout_contains = ["1 passed, 0 failed"]
+
+[[step]]
+args = ["test", ".", "--name", "pass_case", "--mode", "both", "--report-dir", "{case}/reports/both"]
+exit = 0
+stdout_contains = ["[mode: interp]", "[mode: jit]", "1 passed, 0 failed"]
+exists = ["reports/both/junit.interp.xml", "reports/both/junit.jit.xml"]
+
+[[step]]
+args = ["test", ".", "--jobs", "2", "--mode", "both", "--report-dir", "{case}/reports/both-parallel"]
+env = { Z42_PORTABLE_VM = "{vm}" }
+exit = 1
+stdout_contains = ["[mode: interp]", "[mode: jit]", "pass_case", "fail_case", "standalone (Main, exit 0)"]
+exists = ["reports/both-parallel/fail_case.interp.xml", "reports/both-parallel/fail_case.jit.xml", "reports/both-parallel/pass_case.interp.xml", "reports/both-parallel/pass_case.jit.xml"]
+
+[[step]]
+args = ["test", ".", "--mode", "both", "--format", "json"]
+exit = 2
+stderr_contains = ["--mode both cannot be combined with --format json"]
+
+[[step]]
+args = ["test", ".", "--mode", "bogus"]
+exit = 2
+stderr_contains = ["invalid --mode 'bogus'"]
+
 # 配了 output_dir 的工程：目标产物落 <output_dir>/tests/，不落清单目录旁的 artifacts/；z42b clean 删得到。
 [[step]]
 desc = "换上配了 output_dir 的清单，先清掉默认布局留下的产物"

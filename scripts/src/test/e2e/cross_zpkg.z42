@@ -268,8 +268,7 @@ string _crossExpectedBuildWarning(string dir) {
 // 重建一个 pkg 的 libs 目录（并入 srcLibsDir 的 zpkg），返回该 pkg 的 toml（"" = 找不到）。
 string _prepPkgLibs(string pkgDir, string srcLibsDir) {
     string pkgLibs = Path.Join(pkgDir, "libs");
-    if (Directory.Exists(pkgLibs)) { Directory.Delete(pkgLibs, true); }
-    Directory.Create(pkgLibs);
+    _resetDir(pkgLibs);
     if (srcLibsDir.Length > 0) { _copyZpkgs(srcLibsDir, pkgLibs); }
     return _findManifest(pkgDir).ManifestPath;
 }

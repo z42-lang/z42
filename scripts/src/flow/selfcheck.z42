@@ -226,13 +226,13 @@ void _checkChangedPlans(FlowConfig cfg) {
     string skip = _flowSkipStages(cfg, mixed);
     _gateAssert(!_skipHas(skip, "stdlib") && !_skipHas(skip, "rust-units") && _skipHas(skip, "compiler"), "mixed inputs use the same stage union as CI");
     string unit = "src/libraries/z42.json/tests/object_stream.z42";
-    string compilerTest = "src/compiler/z42c.pipeline/tests/buildsession/host_incremental_tests.z42";
-    string[] mixedSource = _flowTestCommands(new string[]{ compilerTest, "src/libraries/z42.core/src/SequenceSlice.Text.z42" });
+    string fullStdlib = "src/libraries/z42.workspace.toml";
+    string[] mixedSource = _flowTestCommands(new string[]{ fullStdlib, "src/libraries/z42.core/src/SequenceSlice.Text.z42" });
     _gateAssert(mixedSource[0] == "xtask check doc-lints" && _strIn(mixedSource, "xtask test stdlib"),
         "full stdlib tests retain early doc lint for library sources");
     foreach (var first in new bool[]{ true, false }) {
-        FlowPlan suites = _flowSelect(cfg, new string[]{ first ? unit : compilerTest,
-            first ? compilerTest : unit, "src/libraries/z42.json/benches/json_stream_sizes_bench.z42" }, root);
+        FlowPlan suites = _flowSelect(cfg, new string[]{ first ? unit : fullStdlib,
+            first ? fullStdlib : unit, "src/libraries/z42.json/benches/json_stream_sizes_bench.z42" }, root);
         string[] local = _flowLocalCommands(cfg, suites);
         _gateAssert(!_strIn(local, "xtask check doc-lints") && _strIn(local, "xtask test stdlib") && !_strIn(local, "xtask test stdlib z42.json")
             && _strIn(local, "xtask bench stdlib z42.json") && _flowHas(suites.Steps, "library"),
@@ -263,9 +263,13 @@ void _checkChangedPlans(FlowConfig cfg) {
     FlowPlan removedBench = _flowSelect(cfg, new string[]{ scenarios + "deleted.z42" }, root);
     _gateAssert(String.Join(",", _flowLocalCommands(cfg, removedBench)) == "xtask bench --quick"
         && _strIn(_flowOutputs(cfg, removedBench), "bench_integration"), "benchmark removal keeps quick discovery and CI integration");
-    foreach (var member in new string[]{ "z42c.emission", "z42.package", "z42.scripting" }) {
+    FlowPlan subPlan = _flowSelect(cfg, new string[]{ "src/compiler/z42c.emission/tests/unit/a.z42" }, root);
+    _gateAssert(String.Join(",", _flowStages(cfg, subPlan)) == "compiler", "compiler sub-project tests select compiler only");
+    foreach (var member in new string[]{ "z42.package", "z42.scripting" }) {
         FlowPlan plan = _flowSelect(cfg, new string[]{ "src/compiler/" + member + "/tests/unit/a.z42" }, root);
-        _gateAssert(String.Join(",", _flowStages(cfg, plan)) == "compiler,stdlib", "compiler private tests keep both discovery formats");
+        _gateAssert(String.Join(",", _flowStages(cfg, plan)) == "stdlib"
+            && _flowUnitProjects(cfg, plan, "test", "").Length == 1,
+            "compiler unit-format tests select owner-scoped stdlib only: " + member);
     }
     FlowPlan bench = _flowSelect(cfg, new string[]{ "src/compiler/z42c.optimization/benches/cfg_bench.z42" }, root);
     _gateAssert(String.Join(",", _flowStages(cfg, bench)) == "bench", "private compiler benchmarks select performance independently");
@@ -481,6 +485,13 @@ void _flowFixtureSelectionChecks(FlowConfig cfg, string dir, string cross, strin
         mixed.Policy = "ci"; mixed.Event = "pull_request";
         _gateAssert(_flowFixtureName(mixed, "cross-package-fixtures").Length == 0
             && _flowFixtureName(mixed, "compiler-cli-fixtures").Length == 0, "conservative fixture scope: " + other);
-        if (other == command) { _gateAssert(JsonValue.Parse(_ciHostMatrix(mixed)).Get("include").Count() == 4, "mixed PR retains every host"); }
+        if (other == command) {
+            _gateAssert(JsonValue.Parse(_ciHostMatrix(mixed)).Get("include").Count() == 1,
+                "platform-independent fixture PR stays on linux-x64");
+        }
     }
+    FlowPlan rtMixed = _flowSelect(cfg, new string[]{ one, "src/runtime/src/lib.rs" }, dir);
+    rtMixed.Policy = "ci"; rtMixed.Event = "pull_request";
+    _gateAssert(JsonValue.Parse(_ciHostMatrix(rtMixed)).Get("include").Count() == 4,
+        "runtime-mixed PR retains every host");
 }

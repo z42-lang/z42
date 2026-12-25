@@ -75,15 +75,28 @@ int _testPkgsCore(string kind, string suite, string[] dirs, bool noBuild, string
     tooling.BenchSmoke = benchSmoke;
     // `jobs` = unit-level batch width (how many units compile+run concurrently).
     // Default 1 = serial.
-    int jobsN = 1;
-    try { jobsN = int.Parse(jobs); } catch (Exception e) { jobsN = 1; }
+    int jobsN = _parseIntOr(jobs, 1);
     if (jobsN < 1) { jobsN = 1; }
-    int rc = 0;
-    foreach (var backend in _epModesToSweep(mode.Length == 0 ? "interp" : mode)) {
+    string effMode = mode.Length == 0 ? "interp" : mode;
+    string[] backends = _epModesToSweep(effMode);
+    if (kind == "test" && effMode == "both") {
         int totalFailed = 0;
         int totalFiles = 0;
         int libsTested = 0;
-        if (mode == "both") { Console.WriteLine("── stdlib " + backend + " ──"); }
+        Console.WriteLine("── stdlib both (interp + jit) ──");
+        foreach (var dir in dirs) {
+            int f = _runLibKind(root, dir, kind, filter, jobsN, "both", tooling, agg, ref totalFiles, ref libsTested);
+            if (f < 0) { return 2; }
+            totalFailed += f;
+        }
+        return _unitSummary(suite, label, totalFailed, totalFiles, libsTested, filter, requireMatch);
+    }
+    int rc = 0;
+    foreach (var backend in backends) {
+        int totalFailed = 0;
+        int totalFiles = 0;
+        int libsTested = 0;
+        if (effMode == "both") { Console.WriteLine("── stdlib " + backend + " ──"); }
         foreach (var dir in dirs) {
             int f = _runLibKind(root, dir, kind, filter, jobsN, backend, tooling, agg, ref totalFiles, ref libsTested);
             if (f < 0) { return 2; }

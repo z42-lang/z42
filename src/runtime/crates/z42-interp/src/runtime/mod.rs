@@ -210,128 +210,17 @@ impl PreparedPlan {
     }
 }
 
-const FAST_ID_SEG_SHIFT: u32 = 8;
-const FAST_ID_SEG_LEN: usize = 1 << FAST_ID_SEG_SHIFT;
-const FAST_ID_SEG_MASK: usize = FAST_ID_SEG_LEN - 1;
-/// 256 segments × 256 slots = 65_536 ids covered lock-free with zero TLS.
-const FAST_ID_EXTRA_SEGS: usize = 255;
-const FAST_ID_LIMIT: usize = (FAST_ID_EXTRA_SEGS + 1) * FAST_ID_SEG_LEN;
-
-type FastIdSeg = [AtomicPtr<PreparedPlan>; FAST_ID_SEG_LEN];
-
-fn alloc_empty_seg() -> Box<FastIdSeg> {
-    let mut v: Vec<AtomicPtr<PreparedPlan>> = Vec::with_capacity(FAST_ID_SEG_LEN);
-    for _ in 0..FAST_ID_SEG_LEN {
-        v.push(AtomicPtr::new(core::ptr::null_mut()));
-    }
-    match v.into_boxed_slice().try_into() {
-        Ok(arr) => arr,
-        Err(_) => unreachable!("Vec had exact length FAST_ID_SEG_LEN"),
-    }
-}
-
-/// Lock-free `usize -> *const PreparedPlan` segmented table owned by [`BaselineEngine`].
-///
-/// Used for both `ir_id` (process-unique) and `FnId` (primary-module-scoped) so hot
-/// `Call`, `VCall`, `CallIndirect`, and `invoke_entry` paths never hit `thread_local!`
-/// (`__tls_get_addr@PLT` in `cdylib`) or `RwLock` / `HashMap`.
-struct SegPlanTable {
-    seg0: Box<FastIdSeg>,
-    extra: Box<[AtomicPtr<FastIdSeg>; FAST_ID_EXTRA_SEGS]>,
-}
-
-impl SegPlanTable {
-    fn new() -> Self {
-        let mut extra_vec: Vec<AtomicPtr<FastIdSeg>> = Vec::with_capacity(FAST_ID_EXTRA_SEGS);
-        for _ in 0..FAST_ID_EXTRA_SEGS {
-            extra_vec.push(AtomicPtr::new(core::ptr::null_mut()));
-        }
-        let extra = match extra_vec.into_boxed_slice().try_into() {
-            Ok(arr) => arr,
-            Err(_) => unreachable!("Vec had exact length FAST_ID_EXTRA_SEGS"),
-        };
-        Self {
-            seg0: alloc_empty_seg(),
-            extra,
-        }
-    }
-
-    #[inline(always)]
-    fn get(&self, idx: usize) -> Option<*const PreparedPlan> {
-        if idx < FAST_ID_SEG_LEN {
-            // SAFETY: `idx < FAST_ID_SEG_LEN`.
-            let p = unsafe { self.seg0.get_unchecked(idx) }.load(Ordering::Acquire);
-            return (!p.is_null()).then_some(p as *const PreparedPlan);
-        }
-        if idx < FAST_ID_LIMIT {
-            let seg_idx = (idx >> FAST_ID_SEG_SHIFT) - 1;
-            // SAFETY: `idx < FAST_ID_LIMIT` guarantees `seg_idx < FAST_ID_EXTRA_SEGS`.
-            let seg = unsafe { self.extra.get_unchecked(seg_idx) }.load(Ordering::Acquire);
-            if !seg.is_null() {
-                // SAFETY: `seg` is a live `Box<FastIdSeg>` owned by `self` until `Drop`.
-                let p = unsafe { (*seg).get_unchecked(idx & FAST_ID_SEG_MASK) }
-                    .load(Ordering::Acquire);
-                return (!p.is_null()).then_some(p as *const PreparedPlan);
-            }
-        }
-        None
-    }
-
-    fn insert(&self, idx: usize, plan: *const PreparedPlan) {
-        if idx < FAST_ID_SEG_LEN {
-            self.seg0[idx].store(plan as *mut PreparedPlan, Ordering::Release);
-            return;
-        }
-        if idx >= FAST_ID_LIMIT {
-            return;
-        }
-        let seg_idx = (idx >> FAST_ID_SEG_SHIFT) - 1;
-        let slot = &self.extra[seg_idx];
-        let mut seg = slot.load(Ordering::Acquire);
-        if seg.is_null() {
-            let fresh = Box::into_raw(alloc_empty_seg());
-            match slot.compare_exchange(
-                core::ptr::null_mut(),
-                fresh,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            ) {
-                Ok(_) => seg = fresh,
-                Err(existing) => {
-                    // SAFETY: `fresh` was never published; drop the losing allocation.
-                    unsafe { drop(Box::from_raw(fresh)) };
-                    seg = existing;
-                }
-            }
-        }
-        // SAFETY: `seg` is non-null and owned by `self` until `Drop`.
-        unsafe { (*seg)[idx & FAST_ID_SEG_MASK].store(plan as *mut PreparedPlan, Ordering::Release) };
-    }
-}
-
-impl Drop for SegPlanTable {
-    fn drop(&mut self) {
-        for slot in self.extra.iter_mut() {
-            let p = *slot.get_mut();
-            if !p.is_null() {
-                // SAFETY: each non-null slot holds a `Box<FastIdSeg>` from `Box::into_raw`.
-                unsafe { drop(Box::from_raw(p)) };
-            }
-        }
-    }
-}
-
 /// Primary-module-guarded `FnId -> *const PreparedPlan` table.
 struct FastIdTable {
     primary_module: AtomicUsize,
-    slots: SegPlanTable,
+    slots: z42_rs::engine::seg_table::SegPtrTable<PreparedPlan>,
 }
 
 impl FastIdTable {
     fn new() -> Self {
         Self {
             primary_module: AtomicUsize::new(0),
-            slots: SegPlanTable::new(),
+            slots: z42_rs::engine::seg_table::SegPtrTable::new(),
         }
     }
 
@@ -365,7 +254,7 @@ pub(crate) struct BaselineEngine {
     pub(crate) services: ServiceBundle,
     fusion: crate::fusion::FusionKnobs,
     plans: RwLock<HashMap<u64, Box<PreparedPlan>>>,
-    fast_ir_ids: SegPlanTable,
+    fast_ir_ids: z42_rs::engine::seg_table::SegPtrTable<PreparedPlan>,
     fast_ids: FastIdTable,
 }
 
@@ -378,7 +267,7 @@ impl BaselineEngine {
             services,
             fusion,
             plans: RwLock::new(HashMap::new()),
-            fast_ir_ids: SegPlanTable::new(),
+            fast_ir_ids: z42_rs::engine::seg_table::SegPtrTable::new(),
             fast_ids: FastIdTable::new(),
         }
     }

@@ -471,7 +471,7 @@ pub mod helpers {
         caller_offset: u32,
     ) -> u8 {
         unsafe {
-            h::call::jit_vcall(
+            h::vcall_ic::jit_vcall(
                 frame.raw_mut(),
                 ctx,
                 dst,

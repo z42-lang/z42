@@ -26,8 +26,14 @@ on:
       - '.github/actions/setup-z42-sdk/**'
       - '.github/ci/xtask'
       - '.github/workflows/bench-pr.yml'
-      # 负向模式在后 ⇒ 覆盖前面的匹配：只动 .md 的 PR 不触发；.md 与代码同改照旧跑。
+      # 负向模式在后 ⇒ 覆盖前面的匹配：只动 .md / 纯测试 / 非 bench xtask 的 PR 不触发；与代码同改照旧跑。
       - '!**/*.md'
+      - '!src/libraries/*/tests/**'
+      - '!src/compiler/*/tests/**'
+      - '!src/runtime/tests/**'
+      - '!src/runtime/**/*_tests.rs'
+      - '!scripts/src/test/**'
+      - '!scripts/src/profile/**'
   # 仅依赖、工具链与预热配方变更触发 main 预热。每周检查 stable 更新或缓存淘汰。
   push:
     branches: [main]

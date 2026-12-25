@@ -254,6 +254,18 @@ pub mod type_tag {
     pub const STR: u8 = 0x0D;
     pub const OBJECT: u8 = 0x20;
     pub const ARRAY: u8 = 0x21;
+
+    /// True when `tag` denotes one of the 8 primitive integer widths (`i8`..`u64`).
+    #[inline]
+    pub const fn is_int(tag: u8) -> bool {
+        matches!(tag, I8 | I16 | I32 | I64 | U8 | U16 | U32 | U64)
+    }
+
+    /// True when `tag` denotes a primitive floating-point width (`f32` or `f64`).
+    #[inline]
+    pub const fn is_float(tag: u8) -> bool {
+        matches!(tag, F32 | F64)
+    }
 }
 
 /// Exact 16-byte `#[repr(C)]` layout mirror of Core's `object::Value`.

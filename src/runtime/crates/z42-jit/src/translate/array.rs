@@ -444,7 +444,6 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     && self.barrier.is_some()
                 {
                     let (mode_ptr, promo_ptr) = self.barrier.unwrap();
-                    let flags = MemFlagsData::trusted();
                     let idx_v = if self.promoted.get(idx as usize).copied().unwrap_or(false) {
                         read_promoted(self.builder, idx)
                     } else {
@@ -472,112 +471,24 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.continue_if(in_bounds, helper_blk);
 
                     let val_addr = reg_addr(self.builder, self.regs_base, val);
-                    let vtag = load_tag(self.builder, val_addr);
-                    let tag_ok = self.builder.ins().icmp_imm_u(IntCC::UnsignedLessThan, vtag, 32);
-                    self.continue_if(tag_ok, helper_blk);
-                    let vtag_w = self.builder.ins().uextend(types::I64, vtag);
-                    let table = self
-                        .builder
-                        .ins()
-                        .iconst(self.ptr, self.layout.value_tag_to_kind_ptr as i64);
-                    let kaddr = self.builder.ins().iadd(table, vtag_w);
-                    let kind = self.builder.ins().uload8(types::I64, flags, kaddr, 0);
-                    let bad = self.builder.ins().icmp_imm_u(
-                        IntCC::Equal,
-                        kind,
-                        self.layout.ref_word_slow_path_kind as i64,
-                    );
-                    self.continue_unless(bad, helper_blk);
-                    let payload = load_payload_i64(self.builder, val_addr);
-                    let tagged = self.builder.ins().bor(payload, kind);
-                    let zero = self.builder.ins().iconst(types::I64, 0);
-                    let word = self.builder.ins().select(kind, tagged, zero);
-
-                    let marking_addr = self
-                        .builder
-                        .ins()
-                        .iconst(self.ptr, self.layout.satb_marking_heaps_addr as i64);
-                    let marking = self.builder.ins().load(self.ptr, flags, marking_addr, 0);
-                    self.continue_unless(marking, helper_blk);
-
-                    let store_blk = self.builder.create_block();
-                    let gen_chk = self.builder.create_block();
-                    self.builder.ins().brif(kind, gen_chk, &[], store_blk, &[]);
-
-                    self.builder.switch_to_block(gen_chk);
-                    let mode_addr = self.builder.ins().iconst(self.ptr, mode_ptr as i64);
-                    let mode_v = self.builder.ins().uload8(types::I32, flags, mode_addr, 0);
-                    let generational = self.builder.ins().icmp_imm_u(
-                        IntCC::Equal,
-                        mode_v,
-                        self.layout.gc_mode_generational as i64,
-                    );
-                    let owner_chk = self.builder.create_block();
-                    self.builder
-                        .ins()
-                        .brif(generational, owner_chk, &[], store_blk, &[]);
-
-                    // Young array -> no barrier needed. Old array -> must not elide on
-                    // REMEMBERED_BIT because large carded arrays require per-card dirtying;
-                    // only skip barrier when stored value is also old and non-array.
-                    self.builder.switch_to_block(owner_chk);
-                    let promo_addr = self.builder.ins().iconst(self.ptr, promo_ptr as i64);
-                    let promo_v = self.builder.ins().uload8(types::I32, flags, promo_addr, 0);
-                    let tt = self.builder.ins().uload8(
-                        types::I32,
-                        flags,
+                    let packed = self.emit_pack_ref_word_and_satb(val_addr, true, helper_blk);
+                    // Large carded arrays require per-card dirtying on old->young writes,
+                    // so do not elide the barrier on REMEMBERED_BIT (`allow_remembered_elision = false`).
+                    self.emit_generational_ref_barrier(
                         header,
-                        self.layout.obj_type_tag_offset,
+                        &packed,
+                        mode_ptr,
+                        promo_ptr,
+                        false,
+                        helper_blk,
                     );
-                    let owner_age = self.age_of(tt);
-                    let old_owner = self
-                        .builder
-                        .ins()
-                        .icmp(IntCC::UnsignedGreaterThanOrEqual, owner_age, promo_v);
-                    let value_chk = self.builder.create_block();
-                    self.builder.set_cold_block(value_chk);
-                    self.builder
-                        .ins()
-                        .brif(old_owner, value_chk, &[], store_blk, &[]);
-
-                    self.builder.switch_to_block(value_chk);
-                    let is_array = self.builder.ins().icmp_imm_u(
-                        IntCC::Equal,
-                        kind,
-                        self.layout.ref_word_rk_array as i64,
-                    );
-                    self.continue_unless(is_array, helper_blk);
-                    let vhdr = self
-                        .builder
-                        .ins()
-                        .band_imm_s(payload, self.layout.obj_handle_addr_mask as i64);
-                    let vtt = self.builder.ins().uload8(
-                        types::I32,
-                        flags,
-                        vhdr,
-                        self.layout.obj_type_tag_offset,
-                    );
-                    let vage = self.age_of(vtt);
-                    let young_val = self
-                        .builder
-                        .ins()
-                        .icmp(IntCC::UnsignedLessThan, vage, promo_v);
-                    self.builder
-                        .ins()
-                        .brif(young_val, helper_blk, &[], store_blk, &[]);
-
-                    self.builder.switch_to_block(store_blk);
                     let data_ptr = self
                         .builder
                         .ins()
                         .iadd_imm_s(header, self.layout.arr_data_offset);
                     let elem_off = self.builder.ins().ishl_imm_u(idx_v, 3);
                     let elem_addr = self.builder.ins().iadd(data_ptr, elem_off);
-                    if cfg!(target_arch = "x86_64") {
-                        self.builder.ins().store(flags, word, elem_addr, 0);
-                    } else {
-                        self.builder.ins().atomic_store(flags, word, elem_addr);
-                    }
+                    self.emit_ref_word_release_store(packed.word, elem_addr);
                     self.builder.ins().jump(done_blk, &[]);
 
                     self.builder.switch_to_block(helper_blk);

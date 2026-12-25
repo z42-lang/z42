@@ -219,12 +219,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let ret = self.builder.inst_results(inst)[0];
                 self.check(ret);
                 self.reload_promoted_dst(dst);
+                let pc = self.current_linear_offset();
                 emit_safepoint_check(
                     self.builder,
                     self.layout,
                     self.ctx_val,
                     self.frame_val,
                     self.hr_check_safepoint_slow,
+                    pc,
                 );
             }
             IrInsn::LoadFn { dst, site } => {
@@ -295,12 +297,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let ret = self.builder.inst_results(inst)[0];
                 self.check_call_site(ret, dst);
                 self.reload_promoted_dst(dst);
+                let pc = self.current_linear_offset();
                 emit_safepoint_check(
                     self.builder,
                     self.layout,
                     self.ctx_val,
                     self.frame_val,
                     self.hr_check_safepoint_slow,
+                    pc,
                 );
             }
             _ => return Err("tr_call: unexpected opcode in category dispatch".to_string()),
@@ -331,12 +335,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         );
         self.check_call_site(ret, dst);
         self.reload_promoted_dst(dst);
+        let pc = self.current_linear_offset();
         emit_safepoint_check(
             self.builder,
             self.layout,
             self.ctx_val,
             self.frame_val,
             self.hr_check_safepoint_slow,
+            pc,
         );
     }
 
@@ -438,12 +444,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let ret = self.builder.inst_results(inst)[0];
         self.check_call_site(ret, dst);
         self.reload_promoted_dst(dst);
+        let pc = self.current_linear_offset();
         emit_safepoint_check(
             self.builder,
             self.layout,
             self.ctx_val,
             self.frame_val,
             self.hr_check_safepoint_slow,
+            pc,
         );
     }
 
@@ -550,7 +558,6 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         if self.in_cold_path {
             self.builder.set_cold_block(done);
         }
-        let flags = MemFlagsData::trusted();
         let forwarded = self.prev_tagged_reg.filter(|&(r, _, _)| r == obj);
         let (obj_tag, fwd_payload, obj_addr_opt) = if let Some((_, fwd_tag, fwd_pay)) = forwarded {
             (fwd_tag, Some(fwd_pay), None)
@@ -570,18 +577,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 obj_addr_opt.expect("obj_addr loaded when not forwarded"),
             ),
         };
-        let hdr = self
-            .builder
-            .ins()
-            .band_imm_s(bits, self.layout.obj_handle_addr_mask as i64);
-        let td = self
-            .builder
-            .ins()
-            .load(types::I64, flags, hdr, self.layout.obj_type_desc_offset);
-        let tid32 = self
-            .builder
-            .ins()
-            .load(types::I32, flags, td, self.layout.obj_type_id_offset);
+        let hdr = super::object_layout::mask_object_header(self.builder, &self.layout, bits);
+        let tid32 =
+            super::object_layout::load_object_type_id_i32(self.builder, &self.layout, hdr);
         self.emit_vcall_direct_ic_with_tid(
             dst,
             obj,
@@ -654,18 +652,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 obj_addr_opt.expect("obj_addr loaded when not forwarded"),
             ),
         };
-        let hdr = self
-            .builder
-            .ins()
-            .band_imm_s(bits, self.layout.obj_handle_addr_mask as i64);
-        let td = self
-            .builder
-            .ins()
-            .load(types::I64, flags, hdr, self.layout.obj_type_desc_offset);
-        let tid32 = self
-            .builder
-            .ins()
-            .load(types::I32, flags, td, self.layout.obj_type_id_offset);
+        let hdr = super::object_layout::mask_object_header(self.builder, &self.layout, bits);
+        let tid32 =
+            super::object_layout::load_object_type_id_i32(self.builder, &self.layout, hdr);
 
         // 2-slot bimorphic probe on `meta.tid == tid32`.
         let pic_addr = self.builder.ins().iconst(self.ptr, pic_ptr as i64);
@@ -809,25 +798,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             }
             VCallExprKind::ArgFieldConst => {
                 let arg_addr = reg_addr(self.builder, self.regs_base, arg0);
-                let arg_tag = load_tag(self.builder, arg_addr);
-                let is_arg_obj = self
-                    .builder
-                    .ins()
-                    .icmp_imm_s(IntCC::Equal, arg_tag, TAG_OBJECT as i64);
-                self.continue_if(is_arg_obj, direct_miss);
-                let arg_bits = load_payload_i64(self.builder, arg_addr);
-                let arg_hdr = self
-                    .builder
-                    .ins()
-                    .band_imm_s(arg_bits, self.layout.obj_handle_addr_mask as i64);
-                let arg_td = self
-                    .builder
-                    .ins()
-                    .load(types::I64, flags, arg_hdr, self.layout.obj_type_desc_offset);
-                let arg_tid = self
-                    .builder
-                    .ins()
-                    .load(types::I32, flags, arg_td, self.layout.obj_type_id_offset);
+                let (arg_hdr, arg_tid) =
+                    self.guard_object_header_and_tid_i32(arg_addr, direct_miss);
                 let want_tid = self.builder.ins().ireduce(types::I32, payload);
                 let tid_ok = self.builder.ins().icmp(IntCC::Equal, arg_tid, want_tid);
                 self.continue_if(tid_ok, direct_miss);

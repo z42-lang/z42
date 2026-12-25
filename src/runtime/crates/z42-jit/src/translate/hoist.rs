@@ -1100,11 +1100,12 @@ pub(super) fn emit_pure_loop_index_get_hoist(
             && reg_defs.get(dst as usize).copied() == Some(1)
             && reg_uses.get(dst as usize).copied() == Some(1)
         {
+            use z42_abi::types::type_tag;
             match to_tag {
-                0x04 => Some((layout.arr_mode_i32, 2)),
-                0x05 => Some((layout.arr_mode_i64, 3)),
-                0x0A | 0x0B => Some((layout.arr_mode_f64, 3)),
-                0x0C => Some((layout.arr_mode_chars, 2)),
+                type_tag::I32 => Some((layout.arr_mode_i32, 2)),
+                type_tag::I64 => Some((layout.arr_mode_i64, 3)),
+                type_tag::F32 | type_tag::F64 => Some((layout.arr_mode_f64, 3)),
+                type_tag::CHAR => Some((layout.arr_mode_chars, 2)),
                 _ => None,
             }
         } else {
@@ -1165,15 +1166,8 @@ pub(super) fn emit_pure_loop_index_get_hoist(
     br_ok(builder, is_obj);
 
     let recv_bits = load_payload_i64(builder, recv_addr);
-    let hdr = builder
-        .ins()
-        .band_imm_s(recv_bits, layout.obj_handle_addr_mask as i64);
-    let td = builder
-        .ins()
-        .load(types::I64, flags, hdr, layout.obj_type_desc_offset);
-    let tid = builder
-        .ins()
-        .uload32(flags, td, layout.obj_type_id_offset);
+    let hdr = super::object_layout::mask_object_header(builder, layout, recv_bits);
+    let tid = super::object_layout::load_object_type_id_u64(builder, layout, hdr);
     let cached_tid = builder.ins().ushr_imm_u(mono, 32);
     let tid_ok = builder.ins().icmp(IntCC::Equal, cached_tid, tid);
     br_ok(builder, tid_ok);
@@ -1386,15 +1380,8 @@ pub(super) fn emit_append_guard_probe(
     br_ok(builder, is_obj);
 
     let recv_bits = load_payload_i64(builder, recv_addr);
-    let hdr = builder
-        .ins()
-        .band_imm_s(recv_bits, layout.obj_handle_addr_mask as i64);
-    let td = builder
-        .ins()
-        .load(types::I64, flags, hdr, layout.obj_type_desc_offset);
-    let tid = builder
-        .ins()
-        .uload32(flags, td, layout.obj_type_id_offset);
+    let hdr = super::object_layout::mask_object_header(builder, layout, recv_bits);
+    let tid = super::object_layout::load_object_type_id_u64(builder, layout, hdr);
     let cached_tid = builder.ins().ushr_imm_u(mono, 32);
     let tid_ok = builder.ins().icmp(IntCC::Equal, cached_tid, tid);
     br_ok(builder, tid_ok);

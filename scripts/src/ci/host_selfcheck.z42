@@ -108,5 +108,30 @@ void _ciHostStdlibChecks(FlowConfig cfg, string root) {
         "src/libraries/z42.crypto/tests/aes_vectors.z42", "src/libraries/z42.json/tests/object_stream.z42" }, root);
     pair.Event = "pull_request";
     _gateAssert(JsonValue.Parse(_ciStdlibMatrix(cfg, pair, _flowOutputs(cfg, pair))).Get("include").Count() == 5,
-        "multi-project PRs keep both dual-mode shards");
+        "mixed OS-sensitive + pure library PRs keep both dual-mode shards and 3 non-Linux interp legs");
+
+    // P2 matrix tiering: pure-algorithm stdlib and compiler PRs run linux-x64 only; push/runtime/OS-sensitive PRs keep all 4 OSes.
+    FlowPlan pureJson = _flowSelect(cfg, new string[]{ "src/libraries/z42.json/tests/object_stream.z42" }, root);
+    pureJson.Event = "pull_request";
+    var pureStdlib = JsonValue.Parse(_ciStdlibMatrix(cfg, pureJson, _flowOutputs(cfg, pureJson))).Get("include");
+    _gateAssert(pureStdlib.Count() == 1 && pureStdlib.At(0).Get("platform").AsString() == "linux-x64"
+        && pureStdlib.At(0).Get("mode").AsString() == "both",
+        "pure-algorithm stdlib PR runs unsharded linux-x64 dual-mode only");
+    pureJson.Event = "push";
+    _gateAssert(JsonValue.Parse(_ciStdlibMatrix(cfg, pureJson, _flowOutputs(cfg, pureJson))).Get("include").Count() == 5,
+        "main push retains full 4-OS stdlib matrix for pure-algorithm libraries");
+
+    FlowPlan compPr = _flowSelect(cfg, new string[]{ "src/compiler/z42c.optimization/src/IrOpt.z42" }, root);
+    compPr.Event = "pull_request";
+    _gateAssert(JsonValue.Parse(_ciHostMatrix(compPr)).Get("include").Count() == 1
+        && JsonValue.Parse(_ciStdlibMatrix(cfg, compPr, _flowOutputs(cfg, compPr))).Get("include").Count() == 2,
+        "compiler-only PR runs linux-x64 host and linux-x64 dual-mode stdlib shards only");
+    compPr.Event = "push";
+    _gateAssert(JsonValue.Parse(_ciHostMatrix(compPr)).Get("include").Count() == 4,
+        "main push retains all 4 desktop hosts for compiler changes");
+
+    FlowPlan osLibPr = _flowSelect(cfg, new string[]{ "src/libraries/z42.io/src/File.z42" }, root);
+    osLibPr.Event = "pull_request";
+    _gateAssert(JsonValue.Parse(_ciHostMatrix(osLibPr)).Get("include").Count() == 4,
+        "OS-sensitive stdlib PR retains all 4 desktop hosts");
 }

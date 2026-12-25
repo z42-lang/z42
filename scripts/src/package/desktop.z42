@@ -49,7 +49,7 @@ int _packageDesktop(string root, string pkgDir, string rid, string version, stri
 
     // [2c/5] build the toolchain zpkgs (workloads / launcher / z42b / devtools / interactive) + the apphost stub.
     // Only builds; the 5 apphost components are published straight into pkgDir at [install].
-    c = _pkgBuildToolchainComponents(root, z42cDir, cargoOut, cargoTarget, rel);
+    c = _pkgBuildToolchainComponents(root, z42cDir, cargoOut, cargoTarget, rel, noBuild);
     if (c != 0) { return c; }
 
     // [install] packages.toml `[package.sdk].include` 逐组件直接装进 pkgDir。[1/5] 写进 programs/z42c/ 的种子会被 z42c 组件的 publish 以相同字节覆盖。
@@ -89,17 +89,31 @@ int _packageDesktop(string root, string pkgDir, string rid, string version, stri
     return 0;
 }
 
+bool _allToolchainZpkgsReady(string root) {
+    foreach (var t in _workloadTomls()) {
+        if (!File.Exists(_toolchainZpkg(root, t))) { return false; }
+    }
+    foreach (var t in _toolchainApphostTomls()) {
+        if (!File.Exists(_toolchainZpkg(root, t))) { return false; }
+    }
+    return true;
+}
+
 // [2c/5] of _packageDesktop — build the apphost stub + the toolchain zpkgs. Publishing the 5 apphost
 // components (launcher / z42c / z42b / z42d / z42i) into the package happens at [install]
 // (`_pkgInstallApphost`, project paths from packages.toml); each component's own
 // `[platform.desktop] bin`/`payload` drives placement, and z42c.driver's siblings colocate into
 // programs/z42c/ via publish dependency-bundling.
-int _pkgBuildToolchainComponents(string root, string z42cDir, string cargoOut, string cargoTarget, bool rel) {
+int _pkgBuildToolchainComponents(string root, string z42cDir, string cargoOut, string cargoTarget, bool rel, bool noBuild) {
     Console.WriteLine("[2c/5] toolchain zpkgs + apphost stub");
     // apphost stub (z42-apphost crate) → <toolchain cargo out>/apphost — desktop workload's
     // per-RID stub AND the publish template (Z42_APPHOST_TEMPLATE) for z42/z42c/z42b.
     // NOT shipped in the SDK; delivered via the desktop workload.
     int c = _cargo(rel, "build", "src/toolchain/workload/desktop/platform/apphost/Cargo.toml", cargoTarget, ""); if (c != 0) { return c; }
+    if (noBuild && _allToolchainZpkgsReady(root)) {
+        Console.WriteLine("      ✓ toolchain zpkgs reused (--no-build)");
+        return 0;
+    }
     c = _buildToolchainProjects(root, _pkgHostVm(cargoOut), Path.Join(z42cDir, "z42c.driver.zpkg"),
         _toolchainCompileLibs(root), _toolchainApphostTomls());
     if (c != 0) { return c; }

@@ -71,8 +71,10 @@ pub(crate) unsafe extern "C" fn jit_match_catch_type(
 pub(crate) unsafe extern "C" fn jit_check_safepoint_slow(
     _frame: *mut NativeFrame,
     ctx: ThreadHandle,
+    pc: u32,
 ) {
     let rt = unsafe { jit_rt(ctx) };
+    let _pc = unsafe { crate::runtime::frame::TopPcGuard::new(rt, ctx, pc) };
     unsafe { (rt.services.frame.check_safepoint_slow)(ctx) };
 }
 

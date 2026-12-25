@@ -216,8 +216,7 @@ int _androidEmulatorExtras(bool wantEmu, bool force, string avdmanager, string a
             int dc = _curlDownload("https://services.gradle.org/distributions/gradle-" + gradleVer + "-bin.zip", zip);
             if (dc != 0) { return dc; }
             if (_verifySha256(zip, gradleSha, "gradle " + gradleVer) != 0) { return 1; }
-            if (Directory.Exists(gradleDir)) { Directory.Delete(gradleDir, true); }
-            Directory.Create(gradleDir);
+            _resetDir(gradleDir);
             return _exec(new Process("unzip").Arg("-q").Arg(zip).Arg("-d").Arg(gradleDir));
         });
         if (gc != 0) { return gc; }

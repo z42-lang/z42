@@ -1,14 +1,20 @@
-//! Compact dual-mapped (`memfd_create`) JIT code slab allocator for Linux.
+//! Compact W^X JIT code slab allocator for Linux, Android, macOS, and Windows.
 //!
 //! `cranelift-jit`'s built-in memory providers seal an entire OS page on every
 //! `finalize_definitions()` call, so lazy per-function compilation wastes one
-//! 4 KiB/16 KiB RX page and one `mmap`+`mprotect` TLB shootdown per function.
+//! 4 KiB/16 KiB RX page and one `mmap`/`VirtualProtect` TLB shootdown per function.
 //!
-//! On Linux, this allocator backs each 64 KiB slab with an anonymous `memfd`
-//! mapped twice: a strictly `rw-s` view for emitting and relocating machine code
-//! and a strictly `r-xs` view for execution. New functions bump-allocate into
-//! unused tail bytes without ever calling `mprotect` on live RX pages already
-//! executing on other VM threads, preserving W^X and multi-thread safety.
+//! - **Linux / Android**: backs each 64 KiB slab with an anonymous `memfd` mapped
+//!   twice (`rw-s` for emitting/relocating, `r-xs` for execution).
+//! - **macOS**: allocates each 64 KiB slab with `MAP_JIT` and toggles per-thread
+//!   write protection via `pthread_jit_write_protect_np` on Apple Silicon while
+//!   other executing threads retain RX permissions.
+//! - **Windows**: backs each 64 KiB slab with an anonymous `CreateFileMappingW`
+//!   section mapped twice (`FILE_MAP_WRITE` RW view and `FILE_MAP_READ | FILE_MAP_EXECUTE`
+//!   RX view).
+//!
+//! New functions bump-allocate into unused tail bytes without ever changing page
+//! protections on live RX pages already executing on other VM threads.
 
 use std::collections::HashMap;
 use std::ffi::{c_void, CString};
@@ -29,6 +35,89 @@ const VENEER_SIZE: usize = 16;
 /// Size of one inline GOT entry holding an absolute 64-bit target address.
 const GOT_ENTRY_SIZE: usize = 8;
 
+#[cfg(target_os = "windows")]
+mod win32 {
+    use std::ffi::{c_char, c_void};
+
+    pub(super) const INVALID_HANDLE_VALUE: *mut c_void = (-1isize) as *mut c_void;
+    pub(super) const PAGE_EXECUTE_READWRITE: u32 = 0x40;
+    pub(super) const FILE_MAP_WRITE: u32 = 0x0002;
+    pub(super) const FILE_MAP_READ: u32 = 0x0004;
+    pub(super) const FILE_MAP_EXECUTE: u32 = 0x0020;
+
+    #[repr(C)]
+    pub(super) struct SystemInfo {
+        pub _oem_id: u32,
+        pub _page_size: u32,
+        pub _min_app_addr: *mut c_void,
+        pub _max_app_addr: *mut c_void,
+        pub _active_processor_mask: usize,
+        pub _number_of_processors: u32,
+        pub _processor_type: u32,
+        pub allocation_granularity: u32,
+        pub _processor_level: u16,
+        pub _processor_revision: u16,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        pub(super) fn CreateFileMappingW(
+            file: *mut c_void,
+            attrs: *const c_void,
+            protect: u32,
+            max_size_high: u32,
+            max_size_low: u32,
+            name: *const u16,
+        ) -> *mut c_void;
+        pub(super) fn MapViewOfFile(
+            mapping: *mut c_void,
+            desired_access: u32,
+            file_offset_high: u32,
+            file_offset_low: u32,
+            bytes_to_map: usize,
+        ) -> *mut c_void;
+        pub(super) fn UnmapViewOfFile(base_addr: *const c_void) -> i32;
+        pub(super) fn CloseHandle(handle: *mut c_void) -> i32;
+        pub(super) fn GetSystemInfo(info: *mut SystemInfo);
+        pub(super) fn GetCurrentProcess() -> *mut c_void;
+        pub(super) fn FlushInstructionCache(
+            process: *mut c_void,
+            base_addr: *const c_void,
+            size: usize,
+        ) -> i32;
+        pub(super) fn GetModuleHandleW(module_name: *const u16) -> *mut c_void;
+        pub(super) fn GetProcAddress(
+            module: *mut c_void,
+            proc_name: *const c_char,
+        ) -> *const c_void;
+    }
+}
+
+/// RAII guard toggling per-thread W^X write protection on macOS Apple Silicon (`MAP_JIT`).
+/// No-op on all other platforms where the slab exposes a separate writable alias.
+struct JitWriteGuard;
+
+impl JitWriteGuard {
+    #[inline]
+    fn enter() -> Self {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        unsafe {
+            libc::pthread_jit_write_protect_np(0);
+        }
+        Self
+    }
+}
+
+impl Drop for JitWriteGuard {
+    #[inline]
+    fn drop(&mut self) {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        unsafe {
+            libc::pthread_jit_write_protect_np(1);
+        }
+    }
+}
+
 struct DualSlab {
     rw_ptr: *mut u8,
     rx_ptr: *mut u8,
@@ -43,14 +132,26 @@ unsafe impl Send for DualSlab {}
 
 impl Drop for DualSlab {
     fn drop(&mut self) {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         unsafe {
             libc::munmap(self.rx_ptr.cast::<c_void>(), self.len);
             libc::munmap(self.rw_ptr.cast::<c_void>(), self.len);
+        }
+        #[cfg(target_os = "macos")]
+        unsafe {
+            // `MAP_JIT` uses a single virtual mapping (`rw_ptr == rx_ptr`).
+            libc::munmap(self.rx_ptr.cast::<c_void>(), self.len);
+        }
+        #[cfg(target_os = "windows")]
+        unsafe {
+            win32::UnmapViewOfFile(self.rx_ptr.cast::<c_void>());
+            win32::UnmapViewOfFile(self.rw_ptr.cast::<c_void>());
         }
     }
 }
 
 impl DualSlab {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     fn alloc(min_bytes: usize, use_bti: bool) -> Option<Self> {
         let page_size = host_page_size();
         let slab_len = min_bytes
@@ -59,7 +160,17 @@ impl DualSlab {
         let off_len = libc::off_t::try_from(slab_len).ok()?;
 
         // SAFETY: `c"z42-jit-slab"` is a valid NUL-terminated static string.
+        // Android uses raw `SYS_memfd_create` so binaries link against NDK API < 30.
+        #[cfg(target_os = "linux")]
         let fd = unsafe { libc::memfd_create(c"z42-jit-slab".as_ptr(), libc::MFD_CLOEXEC) };
+        #[cfg(target_os = "android")]
+        let fd = unsafe {
+            libc::syscall(
+                libc::SYS_memfd_create,
+                c"z42-jit-slab".as_ptr(),
+                libc::MFD_CLOEXEC as libc::c_ulong,
+            ) as libc::c_int
+        };
         if fd < 0 {
             return None;
         }
@@ -122,6 +233,90 @@ impl DualSlab {
         })
     }
 
+    #[cfg(target_os = "macos")]
+    fn alloc(min_bytes: usize, use_bti: bool) -> Option<Self> {
+        let _ = use_bti;
+        let page_size = host_page_size();
+        let slab_len = min_bytes
+            .max(DEFAULT_SLAB_BYTES)
+            .checked_next_multiple_of(page_size)?;
+
+        let map = unsafe {
+            libc::mmap(
+                ptr::null_mut(),
+                slab_len,
+                libc::PROT_READ | libc::PROT_WRITE | libc::PROT_EXEC,
+                libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_JIT,
+                -1,
+                0,
+            )
+        };
+        if map == libc::MAP_FAILED {
+            return None;
+        }
+        let ptr = map.cast::<u8>();
+        Some(Self {
+            rw_ptr: ptr,
+            rx_ptr: ptr,
+            len: slab_len,
+            pos: 0,
+        })
+    }
+
+    #[cfg(target_os = "windows")]
+    fn alloc(min_bytes: usize, use_bti: bool) -> Option<Self> {
+        let _ = use_bti;
+        let page_size = host_page_size();
+        let slab_len = min_bytes
+            .max(DEFAULT_SLAB_BYTES)
+            .checked_next_multiple_of(page_size)?;
+        let len_u64 = u64::try_from(slab_len).ok()?;
+        let max_size_high = (len_u64 >> 32) as u32;
+        let max_size_low = len_u64 as u32;
+
+        let mapping = unsafe {
+            win32::CreateFileMappingW(
+                win32::INVALID_HANDLE_VALUE,
+                ptr::null(),
+                win32::PAGE_EXECUTE_READWRITE,
+                max_size_high,
+                max_size_low,
+                ptr::null(),
+            )
+        };
+        if mapping.is_null() {
+            return None;
+        }
+
+        let rw = unsafe { win32::MapViewOfFile(mapping, win32::FILE_MAP_WRITE, 0, 0, slab_len) };
+        if rw.is_null() {
+            unsafe { win32::CloseHandle(mapping) };
+            return None;
+        }
+
+        let rx = unsafe {
+            win32::MapViewOfFile(
+                mapping,
+                win32::FILE_MAP_READ | win32::FILE_MAP_EXECUTE,
+                0,
+                0,
+                slab_len,
+            )
+        };
+        unsafe { win32::CloseHandle(mapping) };
+        if rx.is_null() {
+            unsafe { win32::UnmapViewOfFile(rw) };
+            return None;
+        }
+
+        Some(Self {
+            rw_ptr: rw.cast::<u8>(),
+            rx_ptr: rx.cast::<u8>(),
+            len: slab_len,
+            pos: 0,
+        })
+    }
+
     fn try_reserve(&mut self, size: usize, align: usize) -> Option<(*mut u8, *mut u8)> {
         let aligned = self.pos.checked_next_multiple_of(align)?;
         let end = aligned.checked_add(size)?;
@@ -135,9 +330,18 @@ impl DualSlab {
     }
 }
 
+#[cfg(not(target_os = "windows"))]
 fn host_page_size() -> usize {
     let raw = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
     usize::try_from(raw).ok().filter(|&n| n > 0).unwrap_or(4096)
+}
+
+#[cfg(target_os = "windows")]
+fn host_page_size() -> usize {
+    let mut info: win32::SystemInfo = unsafe { core::mem::zeroed() };
+    unsafe { win32::GetSystemInfo(&mut info) };
+    let gran = info.allocation_granularity as usize;
+    if gran > 0 { gran } else { DEFAULT_SLAB_BYTES }
 }
 
 #[derive(Clone, Copy)]
@@ -247,7 +451,7 @@ impl CodeSlabAllocator {
             });
         }
 
-        let shift = choose_x86_jcc_phase(bytes, bb_starts, bb_edges, req_align);
+        let shift = crate::x86_align::choose_x86_jcc_phase(bytes, bb_starts, bb_edges, req_align);
         let code_len = bytes.len().max(1);
         let veneer_base = shift
             .checked_add(code_len)?
@@ -265,36 +469,40 @@ impl CodeSlabAllocator {
         let total_size = got_base.checked_add(got_count.checked_mul(GOT_ENTRY_SIZE)?)?;
 
         let (rw_raw, rx_raw) = self.reserve(total_size.checked_add(shift)?, align)?;
-        if shift > 0 {
-            // Fill leading alignment padding with INT3 so unexecuted slab bytes trap cleanly.
-            unsafe { ptr::write_bytes(rw_raw, 0xcc, shift) };
-        }
-        let (rw_base, rx_base) = unsafe { (rw_raw.add(shift), rx_raw.add(shift)) };
-
-        unsafe {
-            if bytes.is_empty() {
-                *rw_base = 0;
-            } else {
-                ptr::copy_nonoverlapping(bytes.as_ptr(), rw_base, bytes.len());
+        {
+            let _write_guard = JitWriteGuard::enter();
+            if shift > 0 {
+                // Fill leading alignment padding with INT3 so unexecuted slab bytes trap cleanly.
+                unsafe { ptr::write_bytes(rw_raw, 0xcc, shift) };
             }
-        }
+            let (rw_base, rx_base) = unsafe { (rw_raw.add(shift), rx_raw.add(shift)) };
 
-        if !apply_relocations(
-            rw_base,
-            rx_base,
-            veneer_base,
-            got_base,
-            veneer_count,
-            got_count,
-            &resolved,
-        ) {
-            return None;
+            unsafe {
+                if bytes.is_empty() {
+                    *rw_base = 0;
+                } else {
+                    ptr::copy_nonoverlapping(bytes.as_ptr(), rw_base, bytes.len());
+                }
+            }
+
+            if !apply_relocations(
+                rw_base,
+                rx_base,
+                veneer_base,
+                got_base,
+                veneer_count,
+                got_count,
+                &resolved,
+            ) {
+                return None;
+            }
         }
 
         if !sync_code_range(rw_raw, rx_raw, total_size + shift) {
             return None;
         }
 
+        let rx_base = unsafe { rx_raw.add(shift) };
         Some(rx_base.cast_const())
     }
 
@@ -322,7 +530,17 @@ impl CodeSlabAllocator {
         }
         let name = (self.libcall_names)(lc);
         let c_name = CString::new(name).ok()?;
+        #[cfg(not(target_os = "windows"))]
         let sym = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c_name.as_ptr()) };
+        #[cfg(target_os = "windows")]
+        let sym = unsafe {
+            let module = win32::GetModuleHandleW(ptr::null());
+            if module.is_null() {
+                ptr::null()
+            } else {
+                win32::GetProcAddress(module, c_name.as_ptr())
+            }
+        };
         if sym.is_null() {
             return None;
         }
@@ -498,13 +716,32 @@ fn apply_relocations(
     true
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(target_os = "macos")]
+fn sync_code_range(_rw_base: *mut u8, rx_base: *mut u8, len: usize) -> bool {
+    extern "C" {
+        fn sys_icache_invalidate(start: *mut c_void, len: usize);
+    }
+    unsafe { sys_icache_invalidate(rx_base.cast::<c_void>(), len) };
+    core::sync::atomic::fence(Ordering::Release);
+    true
+}
+
+#[cfg(target_os = "windows")]
+fn sync_code_range(_rw_base: *mut u8, rx_base: *mut u8, len: usize) -> bool {
+    let ok = unsafe {
+        win32::FlushInstructionCache(win32::GetCurrentProcess(), rx_base.cast::<c_void>(), len)
+    } != 0;
+    core::sync::atomic::fence(Ordering::Release);
+    ok
+}
+
+#[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "x86_64"))]
 fn sync_code_range(_rw_base: *mut u8, _rx_base: *mut u8, _len: usize) -> bool {
     core::sync::atomic::fence(Ordering::Release);
     true
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "aarch64"))]
 fn sync_code_range(rw_base: *mut u8, rx_base: *mut u8, len: usize) -> bool {
     use core::arch::asm;
     use core::sync::atomic::AtomicU64;
@@ -555,7 +792,7 @@ fn sync_code_range(rw_base: *mut u8, rx_base: *mut u8, len: usize) -> bool {
     aarch64_pipeline_flush_mt()
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "aarch64"))]
 fn aarch64_pipeline_flush_mt() -> bool {
     const MEMBARRIER_CMD_GLOBAL: libc::c_int = 1;
     const MEMBARRIER_CMD_PRIVATE_EXPEDITED_SYNC_CORE: libc::c_int = 32;
@@ -580,379 +817,4 @@ fn aarch64_pipeline_flush_mt() -> bool {
         Err(_) => false,
     }
 }
-
-/// Choose a function start phase `shift ∈ [0, 32)` (a multiple of `req_align`) within a
-/// 64-byte-aligned slab slot so hot loop branches (`jcc`/`jmp` and macro-fused `cmp/test + jcc`)
-/// neither cross nor end on a 32-byte boundary, preventing Intel JCC-erratum DSB decode stalls.
-#[cfg(not(target_arch = "x86_64"))]
-fn choose_x86_jcc_phase(
-    _bytes: &[u8],
-    _bb_starts: &[u32],
-    _bb_edges: &[(u32, u32)],
-    _req_align: usize,
-) -> usize {
-    0
-}
-
-#[cfg(target_arch = "x86_64")]
-fn choose_x86_jcc_phase(
-    bytes: &[u8],
-    bb_starts: &[u32],
-    bb_edges: &[(u32, u32)],
-    req_align: usize,
-) -> usize {
-    if req_align >= 32 || bb_starts.is_empty() {
-        return 0;
-    }
-    // Deduplicate identical offsets left when Cranelift fuses adjacent blocks (e.g. two
-    // identical `jmp header` blocks), so every entry has a strictly positive byte span.
-    let mut starts: Vec<u32> = bb_starts.to_vec();
-    starts.sort_unstable();
-    starts.dedup();
-    let bb_starts = starts.as_slice();
-    let n = bb_starts.len();
-
-    // Reconstruct block-index CFG from `bb_edges` PLUS decoded trailing `jmp`/`jcc` targets,
-    // and collect `raw_back` STRICTLY from actual emitted negative-displacement branches (`rel < 0`).
-    // Using emitted backward branches avoids Cranelift's collapsed-block fake self-edges `(x, x)`
-    // in `bb_edges` while recovering fused trampoline back-edges omitted when `bb_starts` drops a block.
-    let mut idx_edges: Vec<(usize, usize)> = Vec::with_capacity(bb_edges.len() + n);
-    for &(from, to) in bb_edges {
-        if let (Ok(fi), Ok(ti)) = (bb_starts.binary_search(&from), bb_starts.binary_search(&to)) {
-            if fi != ti {
-                idx_edges.push((fi, ti));
-            }
-        }
-    }
-    let resolve_rel = |base_end: usize, rel: i32| -> Option<usize> {
-        let tgt = base_end.checked_add_signed(rel as isize)?;
-        let tgt_u32 = u32::try_from(tgt).ok()?;
-        bb_starts.binary_search(&tgt_u32).ok()
-    };
-    let mut raw_back: Vec<(usize, usize)> = Vec::new();
-    for (i, &start) in bb_starts.iter().enumerate() {
-        let end = bb_starts
-            .get(i + 1)
-            .copied()
-            .unwrap_or(bytes.len() as u32) as usize;
-        let lo = start as usize;
-        if end <= lo || end > bytes.len() {
-            continue;
-        }
-        let mut cur = end;
-        let mut has_uncond = false;
-        if cur >= lo + 5 && bytes[cur - 5] == 0xe9 {
-            let rel = i32::from_le_bytes([
-                bytes[cur - 4],
-                bytes[cur - 3],
-                bytes[cur - 2],
-                bytes[cur - 1],
-            ]);
-            if let Some(ti) = resolve_rel(cur, rel) {
-                idx_edges.push((i, ti));
-                if rel < 0 && ti <= i {
-                    raw_back.push((i, ti));
-                }
-            }
-            cur -= 5;
-            has_uncond = true;
-        } else if cur >= lo + 2 && bytes[cur - 2] == 0xeb {
-            let rel = bytes[cur - 1] as i8 as i32;
-            if let Some(ti) = resolve_rel(cur, rel) {
-                idx_edges.push((i, ti));
-                if rel < 0 && ti <= i {
-                    raw_back.push((i, ti));
-                }
-            }
-            cur -= 2;
-            has_uncond = true;
-        }
-        let mut has_jcc = false;
-        if cur >= lo + 6 && bytes[cur - 6] == 0x0f && (0x80..=0x8f).contains(&bytes[cur - 5]) {
-            let rel = i32::from_le_bytes([
-                bytes[cur - 4],
-                bytes[cur - 3],
-                bytes[cur - 2],
-                bytes[cur - 1],
-            ]);
-            if let Some(ti) = resolve_rel(cur, rel) {
-                idx_edges.push((i, ti));
-                if rel < 0 && ti <= i {
-                    raw_back.push((i, ti));
-                }
-            }
-            has_jcc = true;
-        } else if cur >= lo + 2 && (0x70..=0x7f).contains(&bytes[cur - 2]) {
-            let rel = bytes[cur - 1] as i8 as i32;
-            if let Some(ti) = resolve_rel(cur, rel) {
-                idx_edges.push((i, ti));
-                if rel < 0 && ti <= i {
-                    raw_back.push((i, ti));
-                }
-            }
-            has_jcc = true;
-        }
-        if !has_uncond && has_jcc && i + 1 < n {
-            idx_edges.push((i, i + 1));
-        }
-    }
-    raw_back.sort_unstable();
-    raw_back.dedup();
-    if raw_back.is_empty() {
-        return 0;
-    }
-
-    idx_edges.sort_unstable();
-    idx_edges.dedup();
-
-    let mut pred_counts = vec![0u32; n];
-    for &(_, ti) in &idx_edges {
-        pred_counts[ti] += 1;
-    }
-    let mut pred_off = vec![0usize; n + 1];
-    for i in 0..n {
-        pred_off[i + 1] = pred_off[i] + pred_counts[i] as usize;
-    }
-    let mut preds = vec![0usize; idx_edges.len()];
-    let mut cursor = pred_off[..n].to_vec();
-    for &(u, v) in &idx_edges {
-        preds[cursor[v]] = u;
-        cursor[v] += 1;
-    }
-
-    let block_slice = |idx: usize| -> &[u8] {
-        let lo = bb_starts[idx] as usize;
-        let hi = bb_starts
-            .get(idx + 1)
-            .copied()
-            .unwrap_or(bytes.len() as u32) as usize;
-        if hi <= lo || hi > bytes.len() {
-            &[]
-        } else {
-            &bytes[lo..hi]
-        }
-    };
-    let block_has_call = |idx: usize| -> bool {
-        block_slice(idx)
-            .windows(2)
-            .any(|w| w[0] == 0xff && (0xd0..=0xd7).contains(&w[1]))
-    };
-    let block_has_batched_poll = |idx: usize| -> bool {
-        block_slice(idx)
-            .windows(6)
-            .any(|w| w[0] == 0xf7 && (0xc0..=0xc7).contains(&w[1]) && w[2..6] == [0x3f, 0, 0, 0])
-    };
-
-    // Keep only genuine loops where `from` is reachable from `to` strictly inside `[to..=from]`,
-    // and check whether a call-free cycle exists (so cold inline slow-paths don't downgrade a hot loop).
-    let mut real_loops: Vec<(usize, usize, u32)> = Vec::new();
-    let mut seen = vec![0u32; n];
-    let mut visit_gen = 0u32;
-    let mut stack: Vec<usize> = Vec::new();
-    for &(fi, ti) in &raw_back {
-        if block_has_call(fi) {
-            continue;
-        }
-        // Pass 1: reachability inside `[ti..=fi]` using call-free blocks only.
-        visit_gen += 1;
-        stack.clear();
-        seen[fi] = visit_gen;
-        stack.push(fi);
-        let mut call_free = fi == ti && !block_has_call(ti);
-        while let Some(cur) = stack.pop() {
-            for &p in &preds[pred_off[cur]..pred_off[cur + 1]] {
-                if p < ti || p > fi || block_has_call(p) {
-                    continue;
-                }
-                if p == ti {
-                    call_free = true;
-                }
-                if seen[p] != visit_gen {
-                    seen[p] = visit_gen;
-                    stack.push(p);
-                }
-            }
-        }
-        let mut reaches_header = call_free;
-        if !reaches_header {
-            // Pass 2: general reachability inside `[ti..=fi]`.
-            visit_gen += 1;
-            stack.clear();
-            seen[fi] = visit_gen;
-            stack.push(fi);
-            while let Some(cur) = stack.pop() {
-                for &p in &preds[pred_off[cur]..pred_off[cur + 1]] {
-                    if p < ti || p > fi {
-                        continue;
-                    }
-                    if p == ti {
-                        reaches_header = true;
-                    }
-                    if seen[p] != visit_gen {
-                        seen[p] = visit_gen;
-                        stack.push(p);
-                    }
-                }
-            }
-        }
-        if reaches_header {
-            let batched = block_has_batched_poll(fi)
-                || (fi > 0 && bb_starts[fi - 1] >= bb_starts[ti] && block_has_batched_poll(fi - 1));
-            let weight = if batched {
-                32
-            } else if call_free {
-                8
-            } else {
-                2
-            };
-            real_loops.push((fi, ti, weight));
-        }
-    }
-    if real_loops.is_empty() {
-        return 0;
-    }
-
-    let push_block_branches = |idx: usize,
-                               weight: u32,
-                               scan_inner_jcc: bool,
-                               spans: &mut Vec<(usize, usize, u32)>| {
-        let start = bb_starts[idx];
-        let end = bb_starts
-            .get(idx + 1)
-            .copied()
-            .unwrap_or(bytes.len() as u32);
-        if end <= start || (end as usize) > bytes.len() {
-            return;
-        }
-        let lo = start as usize;
-        let mut cur = end as usize;
-        if cur >= lo + 5 && bytes[cur - 5] == 0xe9 {
-            spans.push((cur - 5, cur, weight));
-            cur -= 5;
-        } else if cur >= lo + 2 && bytes[cur - 2] == 0xeb {
-            spans.push((cur - 2, cur, weight));
-            cur -= 2;
-        }
-        if cur >= lo + 6 && bytes[cur - 6] == 0x0f && (0x80..=0x8f).contains(&bytes[cur - 5]) {
-            let span_start = macro_fused_cmp_test_start(bytes, lo, cur - 6);
-            spans.push((span_start, cur, weight));
-        } else if cur >= lo + 2 && (0x70..=0x7f).contains(&bytes[cur - 2]) {
-            let span_start = macro_fused_cmp_test_start(bytes, lo, cur - 2);
-            spans.push((span_start, cur, weight));
-        } else if scan_inner_jcc && cur > lo + 6 {
-            // When regalloc emits register/stack reload moves between a latch's `test/cmp + jcc`
-            // and its fused trailing `jmp`, scan back within the latch block for the `0f 8x` jcc.
-            let scan_lo = cur.saturating_sub(32).max(lo);
-            for pos in (scan_lo..=cur - 6).rev() {
-                if bytes[pos] == 0x0f && (0x80..=0x8f).contains(&bytes[pos + 1]) {
-                    let span_start = macro_fused_cmp_test_start(bytes, lo, pos);
-                    spans.push((span_start, pos + 6, weight));
-                    break;
-                }
-            }
-        }
-    };
-
-    // Only score innermost real loops, prioritizing batched-safepoint and call-free tight loops.
-    let mut spans: Vec<(usize, usize, u32)> = Vec::new();
-    for &(fi, ti, weight) in &real_loops {
-        let encloses_inner = real_loops
-            .iter()
-            .any(|&(f2, t2, _)| t2 >= ti && f2 <= fi && (f2 - t2) < (fi - ti));
-        if encloses_inner {
-            continue;
-        }
-        push_block_branches(ti, weight, false, &mut spans);
-        if fi != ti {
-            push_block_branches(fi, weight, true, &mut spans);
-            if fi > 0
-                && fi - 1 != ti
-                && bb_starts[fi - 1] >= bb_starts[ti]
-                && preds[pred_off[fi]..pred_off[fi + 1]].contains(&(fi - 1))
-            {
-                push_block_branches(fi - 1, weight, false, &mut spans);
-            }
-        }
-    }
-
-    if spans.is_empty() {
-        return 0;
-    }
-
-    // Preserve at least 8-byte function entry alignment (and `req_align` if larger).
-    const PHASE_ORDER: [usize; 4] = [0, 16, 8, 24];
-    let align_mask = req_align.max(8) - 1;
-    let mut best_shift = 0usize;
-    let mut best_penalty = u32::MAX;
-    for shift in PHASE_ORDER {
-        if (shift & align_mask) != 0 {
-            continue;
-        }
-        let mut penalty = 0u32;
-        for &(s, e, w) in &spans {
-            if ((s + shift) >> 5) != ((e + shift) >> 5) {
-                penalty += w;
-            }
-        }
-        if penalty == 0 {
-            return shift;
-        }
-        if penalty < best_penalty {
-            best_penalty = penalty;
-            best_shift = shift;
-        }
-    }
-    best_shift
-}
-
-#[cfg(target_arch = "x86_64")]
-fn macro_fused_cmp_test_start(bytes: &[u8], lo: usize, jcc_start: usize) -> usize {
-    let with_opt_rex = |op_pos: usize| -> usize {
-        if op_pos > lo && (0x40..=0x4f).contains(&bytes[op_pos - 1]) {
-            op_pos - 1
-        } else {
-            op_pos
-        }
-    };
-    // `test r, imm32` (`f7 /0 id`) or `cmp r, imm32` (`81 /7 id`): 6B (+ optional REX).
-    if jcc_start >= lo + 6 {
-        let op = bytes[jcc_start - 6];
-        let modrm = bytes[jcc_start - 5];
-        if (op == 0xf7 && (0xc0..=0xc7).contains(&modrm))
-            || (op == 0x81 && (0xf8..=0xff).contains(&modrm))
-        {
-            return with_opt_rex(jcc_start - 6);
-        }
-    }
-    // `cmp eax/rax, imm32` (`3d id`) or `test eax/rax, imm32` (`a9 id`): 5B (+ optional REX).
-    if jcc_start >= lo + 5 && matches!(bytes[jcc_start - 5], 0x3d | 0xa9) {
-        return with_opt_rex(jcc_start - 5);
-    }
-    // `cmp r, imm8` (`83 /7 ib`) or `test r8, imm8` (`f6 /0 ib`): 3B (+ optional REX).
-    if jcc_start >= lo + 3 {
-        let op = bytes[jcc_start - 3];
-        let modrm = bytes[jcc_start - 2];
-        if (op == 0x83 && (0xf8..=0xff).contains(&modrm))
-            || (op == 0xf6 && (0xc0..=0xc7).contains(&modrm))
-        {
-            return with_opt_rex(jcc_start - 3);
-        }
-    }
-    // `cmp r, r` (`39`/`3b`), `test r, r` (`85`): 2B (+ optional REX), or `cmp/test al, imm8` (`3c`/`a8`).
-    if jcc_start >= lo + 2 {
-        let op = bytes[jcc_start - 2];
-        let b1 = bytes[jcc_start - 1];
-        if matches!(op, 0x39 | 0x3b | 0x85) && b1 >= 0xc0 {
-            return with_opt_rex(jcc_start - 2);
-        }
-        if matches!(op, 0x3c | 0xa8) {
-            return jcc_start - 2;
-        }
-    }
-    jcc_start
-}
-
-#[cfg(all(test, target_arch = "x86_64"))]
-#[path = "code_slab_tests.rs"]
-mod tests;
 

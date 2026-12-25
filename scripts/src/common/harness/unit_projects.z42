@@ -56,9 +56,13 @@ string[] _ownerUnitProjects(string root, string kind, string owners) {
 int _projectUnitCount(string toml, string kind) {
     string td = Path.Join(Path.GetDirectoryName(toml), kind == "bench" ? "benches" : "tests");
     if (!Directory.Exists(td)) { return 0; }
-    int count = Path.Glob(td, "*.z42").Length;
-    foreach (var e in Path.Glob(td, "*")) {
-        if (File.Exists(Path.Join(e, "source.z42"))) { count = count + 1; }
+    string prefix = Path.Normalize(td).Replace("\\", "/") + "/";
+    int count = 0;
+    foreach (var f in Path.GlobRecursive(td, "*.z42")) {
+        string norm = Path.Normalize(f).Replace("\\", "/");
+        string rel = norm.StartsWith(prefix) ? norm.Substring(prefix.Length) : norm;
+        if (rel.StartsWith("fixtures/") || rel.Contains("/fixtures/")) { continue; }
+        count = count + 1;
     }
     return count;
 }
