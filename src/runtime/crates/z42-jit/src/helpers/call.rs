@@ -119,7 +119,7 @@ pub(crate) unsafe extern "C" fn jit_call_direct(
                 }
             {
                 let rt = unsafe { jit_rt(ctx) };
-                unsafe { inline_set_top_pc(rt, ctx, caller_offset) };
+                let _pc = unsafe { TopPcGuard::new(rt, ctx, caller_offset) };
                 let regs = unsafe { frame_regs(frame) };
                 let mut out = AbiValue::NULL;
                 let st = unsafe {
