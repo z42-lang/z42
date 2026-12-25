@@ -3,10 +3,7 @@
 // *Resolver 子簇；表达式与语句的分派走 visitor（`ExprTyper` / `StmtBinder`），子簇经 `_tc` 回触共享状态。
 namespace Z42.Semantics;
 
-using Z42.Syntax;
-using Z42.Core;
 using Z42.IR;   // add-user-conversions：StrMap
-using Z42.Symbols;
 
 // Optional consumer of source method identities selected during binding.
 public interface IMethodCallSink {

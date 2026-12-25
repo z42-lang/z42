@@ -21,9 +21,7 @@
 //   t<seg(typeFQ)><seg(arity)>arg0..    struct 常量构造
 namespace Z42.Semantics;
 
-using Z42.Syntax;
 using Z42.IR;
-using Z42.Symbols;
 
 public static class ConstBlob {
     public static string Sentinel = "$Default";   // param attr-ref TypeName 哨兵；**必须**与 IrParamDefault.Sentinel 一致

@@ -1,9 +1,5 @@
 namespace Z42.Emission;
 
-using Z42.Semantics;
-using Z42.Symbols;
-using Z42.IR;
-
 public sealed partial class CallEmitter {
     // struct 接收者是值句柄，无虚表。实参中的结构体需要按值复制。
     private TypedReg _emitStructCall(BoundCall c) {

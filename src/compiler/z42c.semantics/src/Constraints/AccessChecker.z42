@@ -13,9 +13,6 @@
 // 名字形式：CurrentClass() 与 FieldSymbol/MethodSymbol.ContainingTypeName 均为**短名**，直接可比。
 namespace Z42.Semantics;
 
-using Z42.Core;
-using Z42.Symbols;
-
 public sealed class AccessChecker {
     private TypeChecker _tc;
     public AccessChecker(TypeChecker tc) { this._tc = tc; }

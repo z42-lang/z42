@@ -1,9 +1,5 @@
 namespace Z42.Emission;
 
-using Z42.Semantics;
-using Z42.Symbols;
-using Z42.IR;
-
 public sealed partial class ExprEmitter {
     public TypedReg VisitArrayNew(BoundArrayNew an, Unit d) {
         TypedReg size = this.Emit(an.Size);

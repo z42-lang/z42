@@ -1,7 +1,5 @@
 namespace Z42.Emission;
 
-using Z42.IR;
-
 public sealed partial class ExprEmitter {
     private TypedReg _readUnionReference(TypedReg storage, int index, int resultTag) {
         TypedReg result = this._ctx.Alloc(resultTag);

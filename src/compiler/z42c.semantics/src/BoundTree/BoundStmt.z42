@@ -3,10 +3,6 @@
 // （refactor-bound-node-split）：纯节点定义无逻辑。表达式节点见 BoundExpr.z42 / BoundExprOp.z42。
 namespace Z42.Semantics;
 
-using Z42.Core;
-using Z42.Syntax;
-using Z42.Symbols;
-
 public abstract class BoundStmt {
     public Span Span;
     public abstract R Accept<R, D>(IBoundStmtVisitor<R, D> v, D d);

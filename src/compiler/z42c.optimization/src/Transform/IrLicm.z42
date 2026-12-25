@@ -12,8 +12,6 @@
 //   单赋值 temp → 定义唯一、pre-header 支配循环 → 提前定义仍支配所有使用点，正确。
 namespace Z42.Optimization;
 
-using Z42.IR;
-
 public sealed class IrLicm {
 
     public static void Run(IrFunction f, int optSet, PureTable pureTable) {

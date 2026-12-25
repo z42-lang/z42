@@ -1,7 +1,5 @@
 namespace Z42.Optimization;
 
-using Z42.IR;
-
 // Track exact receiver classes, not object identity. A copy has its own
 // definition site: the allocation alone need not imply the copy ran.
 public sealed class IrReceiverOrigins {

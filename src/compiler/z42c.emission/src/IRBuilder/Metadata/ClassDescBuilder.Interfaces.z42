@@ -1,8 +1,6 @@
 namespace Z42.Emission;
 
-using Z42.Symbols;
 using Z42.Syntax;
-using Z42.IR;
 
 public sealed partial class ClassDescBuilder {
     [Suppress("style.fnLinesHard", "90 body lines；拆分见 code-organization.md")]

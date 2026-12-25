@@ -20,8 +20,6 @@
 //   - 每次调用都从当前 IR 重算（pass 之间 IR 会变；design D2「各 pass 独立开启也正确」）。
 namespace Z42.Optimization;
 
-using Z42.IR;
-
 public sealed class IrRegCounts {
 
     // 写计数（长度 MaxReg+2）。

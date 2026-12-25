@@ -1,5 +1,4 @@
 namespace Z42.Emission;
-using Z42.IR;
 
 // Build the physical instruction directly, without a per-call plan allocation.
 internal static class CallPlan {

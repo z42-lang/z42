@@ -20,7 +20,6 @@
 //   --run          run on the device (deployable + native runtime were already placed)
 namespace Z42Builder;
 
-using Std.IO;
 using Std.Cli;
 using Z42.Workload.Ios;
 

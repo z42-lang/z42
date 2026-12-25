@@ -1,9 +1,5 @@
 namespace Z42.Emission;
 
-using Z42.Semantics;
-using Z42.Symbols;
-using Z42.IR;
-
 public sealed partial class ExprEmitter {
     // GS4：插值串发射。镜像 C# EmitInterpolation：
     // 1. 所有 part 左→右依次发射，收集寄存器列表；

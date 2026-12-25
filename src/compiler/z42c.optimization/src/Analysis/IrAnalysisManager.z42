@@ -1,7 +1,5 @@
 namespace Z42.Optimization;
 
-using Z42.IR;
-
 // One function and one analysis epoch. Moving instructions preserves counts
 // and edges. Discard the snapshot after a CFG rewrite or register renumbering.
 internal sealed class IrAnalysisManager {

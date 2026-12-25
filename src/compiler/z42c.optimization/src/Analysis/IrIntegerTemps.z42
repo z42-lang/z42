@@ -1,7 +1,5 @@
 namespace Z42.Optimization;
 
-using Z42.IR;
-
 // Reuse only integer results with disjoint live intervals.
 internal static class IrIntegerTemps {
     public static int[] Plan(IrFunction f, int fixedCount) {

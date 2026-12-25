@@ -5,7 +5,6 @@
 // 编译器经 _hostCompiler 静态构造（见 builder.z42）；test/bench 处理见 builder_test.z42。
 namespace Z42Builder;
 
-using Std.IO;
 using Std.Cli;
 using Std.Collections;
 using Std.Toml;

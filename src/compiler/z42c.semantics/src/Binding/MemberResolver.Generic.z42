@@ -10,10 +10,6 @@
 //     与类级型参返回 struct 的 `StructUnboxTarget` 同一个先例。实参那一侧见 `TypeChecker.BoxArgs`。
 namespace Z42.Semantics;
 
-using Z42.Syntax;
-using Z42.Core;
-using Z42.Symbols;
-
 public sealed partial class MemberResolver {
     internal BoundExpr _applyMethodTypeArgs(BoundCall bc, CallExpr call, MethodSymbol ms, TypeEnv env) {
         return this._applyMethodTypeArgs(bc, call, ms, env, null);

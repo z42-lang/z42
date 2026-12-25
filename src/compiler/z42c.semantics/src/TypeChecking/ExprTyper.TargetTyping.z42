@@ -1,8 +1,5 @@
 namespace Z42.Semantics;
 
-using Z42.Syntax;
-using Z42.Symbols;
-
 public sealed partial class ExprTyper {
     // add-target-typed-new：某表达式是否是省略了类名的 target-typed new / 对象初始化器。
     public static bool NeedsConstructionTarget(Expr e) {

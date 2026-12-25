@@ -10,8 +10,6 @@
 // 故 esc[i]（reg i 是否逃逸）= 参数槽 i 是否逃逸（FunctionEmitter 形参 reg 分配 0..ParamCount-1）。
 namespace Z42.Optimization;
 
-using Z42.IR;
-
 // bool[] 的类包装——StrMap 存 object，z42c 受限子集无「as bool[]」数组转型先例，故用类转型（as ParamFlags）。
 public sealed class ParamFlags {
     public bool[] Flags;

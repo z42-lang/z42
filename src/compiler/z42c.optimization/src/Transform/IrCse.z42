@@ -1,7 +1,5 @@
 namespace Z42.Optimization;
 
-using Z42.IR;
-
 internal sealed class IrCse {
     // ── pass: CSE 公共子表达式消除（add-cse-pass）──────────────────────────────────
     // 块内 value-number：`op|操作数ids` 首现记 dst；同 key 复现 → 记 dupDst→firstDst 映射，

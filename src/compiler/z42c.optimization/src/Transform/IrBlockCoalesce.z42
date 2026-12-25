@@ -1,7 +1,5 @@
 namespace Z42.Optimization;
 
-using Z42.IR;
-
 internal static class IrBlockCoalesce {
     // 合并可达单前驱无条件跳转链：A 终结于 BrTerm(B)、B != 0、B != A 且可达前驱数 == 1 → B 并入 A 并移除 B。
     public static void Run(IrFunction f) {

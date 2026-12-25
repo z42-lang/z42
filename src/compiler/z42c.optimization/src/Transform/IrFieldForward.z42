@@ -1,7 +1,5 @@
 namespace Z42.Optimization;
 
-using Z42.IR;
-
 // A stack-eligible allocation has one definition, no address writes and a
 // constructor proven not to leak this. Restrict to entry allocations so that
 // the object dominates all later accesses, including those in loop bodies.

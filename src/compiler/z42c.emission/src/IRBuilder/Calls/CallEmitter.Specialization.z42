@@ -1,8 +1,6 @@
 namespace Z42.Emission;
 
 using Z42.Core;
-using Z42.Semantics;
-using Z42.Symbols;
 
 public sealed partial class CallEmitter {
     // static / base_ctor 的目标类限定：绑定期记下了类型对象（`OwnerCt`）就按它的声明 ns，否则按短名（fqn-tables 5d）。

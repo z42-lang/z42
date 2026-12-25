@@ -4,9 +4,6 @@
 // 单文件那半（多余 / 重复 `using`）住 z42c.semantics 的 `UsingLint`，两者共用其 `_has`。
 namespace Z42.Emission;
 
-using Z42.Semantics;
-using Z42.Symbols;
-
 using Z42.Syntax;
 using Z42.Core;
 

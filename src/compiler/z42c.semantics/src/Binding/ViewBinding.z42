@@ -1,8 +1,5 @@
 namespace Z42.Semantics;
-using Z42.Core;
 using Z42.IR;
-using Z42.Symbols;
-using Z42.Syntax;
 
 internal static class ViewBinding {
     // 避免改变原生 Parse / TryParse 的导出键，旧字节码仍可调用字符串重载。

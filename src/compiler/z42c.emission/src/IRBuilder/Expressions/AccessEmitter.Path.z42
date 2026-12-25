@@ -1,9 +1,5 @@
 namespace Z42.Emission;
 
-using Z42.IR;
-using Z42.Semantics;
-using Z42.Symbols;
-
 // 根布局决定第一层序号属于对象字段表还是结构体布局表。
 internal sealed class StructFieldPath {
     public TypedReg Root;

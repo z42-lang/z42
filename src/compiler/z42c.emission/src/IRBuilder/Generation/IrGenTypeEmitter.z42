@@ -3,11 +3,7 @@
 // blob struct Equals → [Record] 值语义合成；ImplDecl：`<qualTarget>.<m>` 函数。
 namespace Z42.Emission;
 
-using Z42.Semantics;
-using Z42.Symbols;
-
 using Z42.Syntax;
-using Z42.IR;
 
 public sealed class IrGenTypeEmitter {
     private IrGen _g;

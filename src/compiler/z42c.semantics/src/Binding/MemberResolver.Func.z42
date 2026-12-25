@@ -36,10 +36,6 @@
 // 它们是真类的真方法，走 class 分支。两者行为一字不变（golden 里各有一条阴性对照守着）。
 namespace Z42.Semantics;
 
-using Z42.Syntax;
-using Z42.Core;
-using Z42.Symbols;
-
 public sealed partial class MemberResolver {
     // ── 委托类型的字段 / 属性上的调用（call-delegate-members，对齐 C#）──────────────────────
     // `x.F(args)` / `C.S(args)`：类上**没有方法** F，但 F 是委托类型的字段或属性（实例或静态）⇒ 先读出成员值，

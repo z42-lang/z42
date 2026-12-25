@@ -13,10 +13,6 @@
 // 实例化都有）；**特化名**管布局查询 / 成员派发（仅布局与定义不同者）。散开放会让后来者只改一处。
 namespace Z42.Emission;
 
-using Z42.Symbols;
-
-using Z42.IR;
-
 public sealed partial class ExprEmitter {
     // ── add-struct-value-semantics A-use：blob 值 struct 字段 access 翻转助手 ────────────
     // 某静态类型是否 blob 值 struct（多叶子复合，翻转到字节 blob 值语义）。

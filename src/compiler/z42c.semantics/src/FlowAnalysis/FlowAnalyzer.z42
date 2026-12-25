@@ -31,8 +31,6 @@
 // 且被 `ref` 取址的无 init 局部会在**声明处**回填 `default(T)` ⇒ 形参与被取址的局部恒为已赋值。
 namespace Z42.Semantics;
 
-using Z42.Core;
-using Z42.Syntax;
 using Z42.IR;     // StrMap
 
 public sealed partial class FlowAnalyzer : IBoundExprVisitor<Unit, Unit>, IBoundStmtVisitor<Unit, Unit> {

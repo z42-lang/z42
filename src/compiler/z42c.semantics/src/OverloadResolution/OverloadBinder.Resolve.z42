@@ -4,10 +4,6 @@
 // `_withDefaults` / `_adaptArgs` 等）留在 OverloadBinder.z42。
 namespace Z42.Semantics;
 
-using Z42.Syntax;
-using Z42.Core;
-using Z42.Symbols;
-
 public sealed partial class OverloadBinder {
     // 决议核心（类方法 + 自由函数共用）：接收已聚合的候选集 all，与来源（类基链 / 自由函数候选表）无关。
     // 显式类型实参的预筛与代换在它前面一层（`_resolveOverloadCands`，OverloadBinder.Candidates.z42），

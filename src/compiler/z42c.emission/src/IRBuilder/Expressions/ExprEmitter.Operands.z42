@@ -1,9 +1,5 @@
 namespace Z42.Emission;
 
-using Z42.IR;
-using Z42.Semantics;
-using Z42.Symbols;
-
 public sealed partial class ExprEmitter {
     // 数组元素和调用实参都按顺序求值。调用在实参之后还可能求值接收者。
     internal static int LastPossibleWrite(BoundExpr[] exprs, int count, BoundExpr receiver = null) {

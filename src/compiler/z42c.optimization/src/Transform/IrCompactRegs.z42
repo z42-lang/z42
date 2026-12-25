@@ -1,7 +1,5 @@
 namespace Z42.Optimization;
 
-using Z42.IR;
-
 // Addressable slots always stay distinct. Only pure integer expressions
 // can additionally share temporary slots after their last read.
 internal static class IrCompactRegs {

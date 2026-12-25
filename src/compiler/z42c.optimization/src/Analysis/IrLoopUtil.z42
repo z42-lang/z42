@@ -13,8 +13,6 @@
 //   支配/循环分析会错 → 误变换 → miscompile。异常边入 CFG 后再放开。
 namespace Z42.Optimization;
 
-using Z42.IR;
-
 // CFG 分析结果的持有者（一次建、多处用）。
 public sealed class LoopCfg {
     public int    N;         // 块数

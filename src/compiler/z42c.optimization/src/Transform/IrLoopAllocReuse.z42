@@ -20,8 +20,6 @@
 //   SSA 铁律：dst 单赋值、定义支配所有使用点 → 变换后 ctor-Call/元素写仍支配所有读 → 每迭代读到重初始化值。
 namespace Z42.Optimization;
 
-using Z42.IR;
-
 public sealed class IrLoopAllocReuse {
 
     // 模块入口：逐函数处理。

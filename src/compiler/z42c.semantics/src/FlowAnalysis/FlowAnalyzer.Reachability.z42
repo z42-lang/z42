@@ -8,9 +8,6 @@
 // 详见 `NeverCompletes` 的头注。
 namespace Z42.Semantics;
 
-using Z42.Core;
-using Z42.Syntax;
-
 public sealed partial class FlowAnalyzer {
     // ── 漏 return 检查（E0403 MissingReturn，change `add-missing-return-check`）────────────
     //

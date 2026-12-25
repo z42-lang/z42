@@ -1,8 +1,6 @@
 namespace Z42.Emission;
 
 using Std.Collections;
-using Z42.IR;
-using Z42.Symbols;
 
 internal sealed class UnionLayoutEmitter {
     private List<IrUnionLayoutNode> _nodes = new List<IrUnionLayoutNode>();

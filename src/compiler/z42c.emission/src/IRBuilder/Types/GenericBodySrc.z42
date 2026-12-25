@@ -14,8 +14,6 @@
 // Fresh files reuse that binding for ordinary emission as well.
 namespace Z42.Emission;
 
-using Z42.Semantics;
-
 using Z42.Syntax;
 
 public sealed class GenericBodySrc {

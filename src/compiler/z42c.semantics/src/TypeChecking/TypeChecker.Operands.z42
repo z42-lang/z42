@@ -1,8 +1,5 @@
 namespace Z42.Semantics;
 
-using Z42.Core;
-using Z42.Symbols;
-
 public sealed partial class TypeChecker {
     // 操作数约束检查（None / unknown / error → 跳过，防级联）。镜像 C# CheckBinaryOperand。
     internal bool _checkOperand(int kind, string req, Z42Type t, string op, Span sp) {

@@ -5,11 +5,6 @@
 
 namespace Z42.Emission;
 
-using Z42.Semantics;
-using Z42.Symbols;
-
-using Z42.IR;
-
 public sealed partial class CallEmitter {
     private EmitContext _ctx;
     private ExprEmitter _ee;   // 反向引用：递归 .Emit() + struct/typeof/cast 谓词委回 ExprEmitter

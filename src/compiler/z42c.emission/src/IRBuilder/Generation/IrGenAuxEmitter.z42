@@ -2,11 +2,7 @@
 // 接口 TYPE 条目 → enum 类型 → delegate 类型（TYPE + Invoke 桩）→ 自由函数。调用顺序由 Generate 固定（byte-identical）。
 namespace Z42.Emission;
 
-using Z42.Semantics;
-using Z42.Symbols;
-
 using Z42.Syntax;
-using Z42.IR;
 
 public sealed class IrGenAuxEmitter {
     private IrGen _g;

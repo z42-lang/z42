@@ -1,8 +1,5 @@
 namespace Z42.Semantics;
 
-using Z42.Core;
-using Z42.Symbols;
-
 // 绑定点选择调用形式，节点统一保存签名和返回类型。实参数组可能含备用空间，
 // 只有前 ArgCount 项属于这次调用。
 public sealed class BoundCall : BoundExpr {

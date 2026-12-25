@@ -1,6 +1,5 @@
 namespace Z42.Semantics;
 
-using Z42.Core;
 using Z42.IR;
 
 public sealed partial class FlowAnalyzer {

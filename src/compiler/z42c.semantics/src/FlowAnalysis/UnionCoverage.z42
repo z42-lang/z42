@@ -1,8 +1,6 @@
 namespace Z42.Semantics;
 
 using Std.Collections;
-using Z42.Core;
-using Z42.Symbols;
 
 sealed class UnionCoverageColumn {
     public Z42Type Type;

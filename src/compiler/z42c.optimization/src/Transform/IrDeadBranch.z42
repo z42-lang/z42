@@ -10,8 +10,6 @@
 //   移块安全性：有效 IR 里 def 支配 use → 可达块引用的寄存器其定义块必可达，移不可达块不产生悬垂读。
 namespace Z42.Optimization;
 
-using Z42.IR;
-
 public sealed class IrDeadBranch {
     public static void Run(IrFunction f) { IrDeadBranch.RunChanged(f); }
 

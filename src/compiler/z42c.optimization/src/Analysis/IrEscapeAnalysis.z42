@@ -21,8 +21,6 @@
 //     而 IR 看不见 `ref` 修饰 → 被函数体重新定义过的参数槽一律按逃逸处理（见 `ComputeEscapedRegs` Pass A′）。
 namespace Z42.Optimization;
 
-using Z42.IR;
-
 public sealed class IrEscapeAnalysis {
 
     // 模块级入口：先算跨过程参数逃逸摘要（模块不动点），再逐函数用摘要标不逃逸分配。

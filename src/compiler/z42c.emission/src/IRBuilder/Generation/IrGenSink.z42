@@ -4,8 +4,6 @@
 namespace Z42.Emission;
 
 
-using Z42.IR;
-
 public interface IIrGenSink {
     void AddFunc(IrFunction f);
     void AddClass(IrClassDesc c);

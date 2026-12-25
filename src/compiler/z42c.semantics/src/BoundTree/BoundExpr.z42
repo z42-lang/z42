@@ -3,9 +3,6 @@
 // 运算/调用/转换/构造等复合表达式见 BoundExprOp.z42；语句见 BoundStmt.z42。
 namespace Z42.Semantics;
 
-using Z42.Core;
-using Z42.Symbols;
-
 public abstract class BoundExpr {
     public Span Span;
     // 只在能证明求值期间不会改写局部变量时置位。未知节点默认保守处理。

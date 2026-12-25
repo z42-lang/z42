@@ -1,7 +1,5 @@
 namespace Z42.Optimization;
 
-using Z42.IR;
-
 // Replace the entire unit-stride counter with its scaled value. Restrict
 // the product to a single immediately following use before the increment.
 internal static class IrInduction {

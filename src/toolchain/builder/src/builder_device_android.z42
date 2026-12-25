@@ -17,7 +17,6 @@
 // come from the SDK the caller exports (ANDROID_HOME / ANDROID_SDK_ROOT).
 namespace Z42Builder;
 
-using Std.IO;
 using Std.Threading;
 
 // ./gradlew :z42vm:connectedAndroidTest at the host project — ONE connected device runs

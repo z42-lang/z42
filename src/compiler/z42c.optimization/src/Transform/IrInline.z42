@@ -41,8 +41,6 @@
 //      relabel、每 Ret → 绑返回值 + `br cont`）。形参 copy 放 head → 只执行一次（loop 安全）。
 namespace Z42.Optimization;
 
-using Z42.IR;
-
 // 内联展开的寄存器重映射上下文（clean-inline-copies）：
 //   - callee **只读形参**（body 中从不被写）→ 直接代入调用方**实参寄存器**（免 param copy）；
 //   - 被写形参 + 所有非形参寄存器 → `id + Offset` 的 fresh caller reg。

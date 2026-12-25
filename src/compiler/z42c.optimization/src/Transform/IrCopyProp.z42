@@ -1,7 +1,5 @@
 namespace Z42.Optimization;
 
-using Z42.IR;
-
 internal sealed class IrCopyProp {
     public static void Run(IrFunction f) {
         int[] reads = IrRegCounts.Reads(f);

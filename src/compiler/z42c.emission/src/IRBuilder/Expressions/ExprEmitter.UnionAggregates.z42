@@ -1,8 +1,6 @@
 namespace Z42.Emission;
 
-using Z42.IR;
 using Z42.Zbc;
-using Z42.Symbols;
 
 internal sealed class UnionValueParts {
     public TypedReg[] Cells;

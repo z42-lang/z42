@@ -1,7 +1,5 @@
 namespace Std.Archive;
 
-using Std.IO;
-
 /// tar 归档中的单个条目。
 public class TarEntry {
     /// 条目名（含路径）。

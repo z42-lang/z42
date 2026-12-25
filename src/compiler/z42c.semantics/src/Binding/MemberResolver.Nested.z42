@@ -7,10 +7,6 @@
 // 局部变量 / 形参同名时按变量处理（名字查找顺序：局部 > 成员 > 类型）。
 namespace Z42.Semantics;
 
-using Z42.Syntax;
-using Z42.Core;
-using Z42.Symbols;
-
 public sealed partial class MemberResolver {
 
     // `e` 若是**嵌套**类型名（或外层体内的短名）或**全限定**类型名 → 其符号表键（类 / 接口 / 枚举）；否则 ""。

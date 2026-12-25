@@ -1,7 +1,5 @@
 namespace Z42.Optimization;
 
-using Z42.IR;
-
 // Traverse only paths that have not defined id yet. A target of -1
 // checks actual reads alone. A probe also checks a prospective use site.
 internal static class IrDefinitionCoverage {

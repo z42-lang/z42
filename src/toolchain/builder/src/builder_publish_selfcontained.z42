@@ -1,6 +1,5 @@
 // Self-contained desktop publishing: host executable and complete runtime closure.
 namespace Z42Builder;
-using Std.IO;
 using Std.Cli;
 using Std.Toml;
 using Z42.Build;

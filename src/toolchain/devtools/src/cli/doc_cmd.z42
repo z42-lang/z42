@@ -2,7 +2,6 @@
 // 输出格式都在那里，并有单测）；这里只把命令行映射成查询选项、定索引根与缓存位置、打印结果。
 namespace Z42Devtools;
 
-using Std.IO;
 using Std.Cli;
 using Z42.Doc;
 using Z42.Project;   // UserCache

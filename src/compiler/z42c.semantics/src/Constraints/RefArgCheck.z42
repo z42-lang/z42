@@ -4,9 +4,6 @@
 // 而且 OverloadBinder 已经贴着 886 行硬限（code-organization.md）。
 namespace Z42.Semantics;
 
-using Z42.Core;
-using Z42.Symbols;
-
 public static class RefArgCheck {
 
     // 调用点修饰符必须与形参对称。这条修的是 `fix-silent-semantic-gaps` 剩余缺口里排第一的那个：

@@ -8,7 +8,6 @@
 // （同 z42c workspace 构建「成员 dist 在前」）；path 依赖闭包遇到已建成员直接复用，不重建。
 namespace Z42Builder;
 
-using Std.IO;
 using Std.Cli;
 using Z42.Project;
 

@@ -1,8 +1,6 @@
 namespace Z42.Emission;
 
-using Z42.Symbols;
 using Z42.Syntax;
-using Z42.IR;
 
 // 本包**自有声明**的类（class / struct / record，不含接口与导入类）集合，键 = 类的 FQN
 // （与 `Z42ClassType.Fqn()` 同形：`ns.Name`，同包同短名多 arity 时 `ns.Name$N`）。

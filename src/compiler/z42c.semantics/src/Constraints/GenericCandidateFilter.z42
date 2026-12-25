@@ -1,8 +1,5 @@
 namespace Z42.Semantics;
 
-using Z42.Syntax;
-using Z42.Symbols;
-
 public sealed class GenericCandidatePool {
     public MethodSymbol[] Orig;
     public MethodSymbol[] Subst;

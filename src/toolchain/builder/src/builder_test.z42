@@ -9,7 +9,6 @@
 // functions execute under the same VM and mode.
 namespace Z42Builder;
 
-using Std.IO;
 using Std.Cli;
 using Std.Collections;
 using Std.Harness;   // Runner / BundleRunner / TestReport（测试执行器）

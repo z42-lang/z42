@@ -1,9 +1,5 @@
 namespace Z42.Emission;
 
-using Z42.Semantics;
-using Z42.Symbols;
-using Z42.IR;
-
 public sealed partial class CallEmitter {
     // make-enum-distinct-type 1.5：静态类型就是 enum 本身？只认 `IsEnum` 标志（唯一置位点
     // `Z42ClassType.Enum`），不查 `EnumTypes` 表——ToString 拦截必须与本变更建立的类型身份同源，

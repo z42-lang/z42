@@ -1,7 +1,5 @@
 namespace Z42.Optimization;
 
-using Z42.IR;
-
 // One Compute invocation owns this graph. Admission is by name, while pending
 // counts belong to bodies: any eligible body can publish a duplicated name.
 internal sealed class SpeculationWorklist {

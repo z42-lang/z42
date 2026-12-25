@@ -1,7 +1,5 @@
 namespace Z42.Optimization;
 
-using Z42.IR;
-
 internal sealed class IrTempDce {
     // 参数寄存器 live-out：out/ref 参数最终值由调用方读取（跨函数 escape，函数内看不到）。
     // 上界 [0, ParamCount] 含一格：实例/lambda 精确（reg0=this/env），静态/自由多护一格——安全。

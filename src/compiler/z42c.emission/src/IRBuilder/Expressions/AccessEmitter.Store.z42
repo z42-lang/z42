@@ -1,9 +1,5 @@
 namespace Z42.Emission;
 
-using Z42.IR;
-using Z42.Semantics;
-using Z42.Symbols;
-
 public sealed partial class AccessEmitter {
     internal TypedReg _emitAssign(BoundAssign a) {
         if (a.Target is BoundIdent local && a.Value is BoundCall call && call.UnionCase != null) {

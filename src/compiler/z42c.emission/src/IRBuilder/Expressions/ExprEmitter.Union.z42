@@ -1,9 +1,6 @@
 namespace Z42.Emission;
 
-using Z42.IR;
 using Z42.Zbc;
-using Z42.Semantics;
-using Z42.Symbols;
 
 public sealed partial class ExprEmitter {
     private static bool _onlyUnionTag(BoundPattern pat) {

@@ -11,8 +11,6 @@
 // Opt.None 不进这套机制，debug 构建的行表逐字节不变。
 namespace Z42.Optimization;
 
-using Z42.IR;
-
 public sealed class IrLineTable {
 
     // 管线入口：须早于第一个改写指令流的 pass（含 IrInline）。

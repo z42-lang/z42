@@ -1,6 +1,4 @@
 namespace Z42.Emission;
-using Z42.IR;
-using Z42.Symbols;
 using Z42.Syntax;
 using Z42.Optimization;
 

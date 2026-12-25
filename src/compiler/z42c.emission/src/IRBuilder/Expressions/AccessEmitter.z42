@@ -2,10 +2,6 @@
 // 字段路径见 AccessEmitter.Path，写入分派见 AccessEmitter.Store。
 namespace Z42.Emission;
 
-using Z42.Semantics;
-using Z42.Symbols;
-
-using Z42.IR;
 using Z42.Zbc;
 
 public sealed partial class AccessEmitter {

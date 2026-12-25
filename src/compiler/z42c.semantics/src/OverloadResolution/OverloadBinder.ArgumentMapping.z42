@@ -1,9 +1,5 @@
 namespace Z42.Semantics;
 
-using Z42.Syntax;
-using Z42.Core;
-using Z42.Symbols;
-
 public sealed partial class OverloadBinder {
     // fix-overload-defaults-named-args：映射决议 + 歧义诊断（无匹配时返回 null，由调用方报「找不到」）。
     internal MethodSymbol _resolveMappedOrReport(MethodSymbol[] cands, ArgShape shape, string name, Span sp,

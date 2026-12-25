@@ -1,8 +1,5 @@
 namespace Z42.Semantics;
 
-using Z42.Core;
-using Z42.Symbols;
-
 public sealed partial class TypeChecker {
     // add-primitive-value-boxing: 整数值 → object/接口 的隐式装箱插入点。仅**整数**需装箱
     // （int/long/short/byte 运行时同为 I64，装箱才能辨宽度做强类型 is/as/GetType）；

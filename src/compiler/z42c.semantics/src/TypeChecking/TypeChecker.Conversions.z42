@@ -1,8 +1,6 @@
 namespace Z42.Semantics;
 
-using Z42.Core;
 using Z42.IR;
-using Z42.Symbols;
 
 public sealed partial class TypeChecker {
     // ════ tighten-implicit-conversions（PR2）：隐式数值转换的检查 + ConvertInstr 插入 ═════════

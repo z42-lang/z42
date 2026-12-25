@@ -1,7 +1,5 @@
 namespace Z42.Optimization;
 
-using Z42.IR;
-
 // For an ordered, single-definition integer program, local uses end at the
 // read position. A cross-block use keeps its value through each predecessor
 // exit back to the definition. This includes the latch on a loop backedge.
