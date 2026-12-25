@@ -260,3 +260,49 @@ fn late_publications_cannot_overwrite_a_reloaded_working_set() {
     });
     assert_eq!(query_sizes(&state).map(|(len, _)| len), [1; 4]);
 }
+
+#[test]
+fn elem_mode_cache_hits_skips_missing_and_invalidates_on_reload() {
+    use super::CachedElemMode;
+    use crate::object::{ElemKind, ElemType};
+
+    let state = TypeQueries::new();
+    let cls = ElemType::intern("Test.ElemModeCache.Class");
+    let enm = ElemType::intern("Test.ElemModeCache.Enum");
+    let missing = ElemType::intern("Test.ElemModeCache.Unloaded");
+    let raw_cls = cls.as_raw() as usize;
+    let raw_enm = enm.as_raw() as usize;
+    let raw_missing = missing.as_raw() as usize;
+
+    assert_eq!(state.elem_kind_get(raw_cls), None);
+    assert!(state.cached_elem_mode(raw_missing, || None).is_none());
+    assert_eq!(state.elem_kind_get(raw_missing), None);
+    assert_eq!(state.elem_mode_memo_len(), 0);
+
+    let got_cls = state.cached_elem_mode(raw_cls, || Some(CachedElemMode::Kind(ElemKind::Ref)));
+    assert!(matches!(got_cls, Some(CachedElemMode::Kind(ElemKind::Ref))));
+    assert_eq!(state.elem_kind_get(raw_cls), Some(ElemKind::Ref));
+
+    let got_enm = state.cached_elem_mode(raw_enm, || Some(CachedElemMode::Kind(ElemKind::Mixed)));
+    assert!(matches!(got_enm, Some(CachedElemMode::Kind(ElemKind::Mixed))));
+    assert_eq!(state.elem_kind_get(raw_enm), Some(ElemKind::Mixed));
+    assert_eq!(state.elem_mode_memo_len(), 2);
+
+    // Second lookup must hit memo without recomputing.
+    let hit = state.cached_elem_mode(raw_cls, || panic!("expected elem_mode memo hit"));
+    assert!(matches!(hit, Some(CachedElemMode::Kind(ElemKind::Ref))));
+
+    // Reentrant reload during compute must not publish stale result.
+    state.invalidate_all();
+    assert_eq!(state.elem_kind_get(raw_cls), None);
+    assert_eq!(state.elem_kind_get(raw_enm), None);
+    assert_eq!(state.elem_mode_memo_len(), 0);
+
+    let _ = state.cached_elem_mode(raw_cls, || {
+        state.invalidate_all();
+        Some(CachedElemMode::Kind(ElemKind::Ref))
+    });
+    assert_eq!(state.elem_kind_get(raw_cls), None);
+    assert_eq!(state.elem_mode_memo_len(), 0);
+}
+

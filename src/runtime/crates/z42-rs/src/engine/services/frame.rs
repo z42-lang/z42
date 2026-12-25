@@ -25,6 +25,10 @@ impl AbiRegBuffer {
 /// Tag bit set on [`AbiVmFrame::regs`] when pointing at an engine-owned `*const AbiRegBuffer`
 /// (bit 0 == 0 indicates a Core-owned `*const Vec<Value>` or null).
 pub const ABI_FRAME_REGS_TAG: usize = 1;
+/// Additional tag bit combined with [`ABI_FRAME_REGS_TAG`] when the pointer addresses a full
+/// [`crate::engine::layout::NativeFrame`] (whose offset `0` is `regs: AbiRegBuffer` and whose
+/// `gc_root_mask` selects which registers GC root scanning visits).
+pub const ABI_FRAME_NATIVE_TAG: usize = 2;
 
 /// Pure `#[repr(C)]` mirror of Core `VmFrame` (40 bytes on 64-bit, 8-byte aligned).
 ///
@@ -221,6 +225,9 @@ pub struct FrameService {
     pub push_reg_slab_chunk: unsafe extern "C" fn(thread: ThreadHandle, min_slots: usize) -> u8,
     /// Restore the previous register-slab chunk stacked by `push_reg_slab_chunk` (return code `1`).
     pub pop_reg_slab_chunk: unsafe extern "C" fn(thread: ThreadHandle),
+    /// Publish the 128-bit GC root mask `[mask_lo, mask_hi]` computed for `Normal` JIT activations
+    /// of `func` (`[u64::MAX; 2]` scans all `0..len`).
+    pub set_jit_gc_root_mask: unsafe extern "C" fn(func: FuncHandle, mask_lo: u64, mask_hi: u64),
 }
 unsafe impl ComponentInterface for FrameService {
     const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.frame.v1");

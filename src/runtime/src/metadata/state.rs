@@ -3,7 +3,7 @@ use std::sync::Arc;
 use super::query_memo::QueryMemo;
 
 use super::{Module, ids::{func_table::FuncTable, type_table::TypeTable, str_table::StrTable}};
-use crate::object::{ElemType, TypeParamElem};
+use crate::object::{ElemKind, ElemType, StructTypeLayout, TypeParamElem};
 
 pub struct MetadataState {
     pub builtins: &'static super::builtin_catalog::BuiltinCatalog,
@@ -69,11 +69,88 @@ pub(crate) struct RetiredLookups {
     _queries: RetiredQueries,
 }
 
+/// Cached result of resolving an `ElemType` whose static `ElemKind::of` is `Mixed`.
+#[derive(Clone)]
+pub(crate) enum CachedElemMode {
+    Struct(Arc<StructTypeLayout>),
+    Kind(ElemKind),
+}
+
+/// Direct-mapped lock-free cache for resolved non-struct array element kinds
+/// (`ElemType::as_raw() as usize -> ElemKind::{Ref, Mixed}`).
+///
+/// `ElemType` points to a leaked process-lifetime `ElemTypeInfo` (`align >= 4`), so the
+/// low 2 bits of `raw` are always zero and hold the tag: `0` = empty, `1` = `Ref`, `2` = `Mixed`.
+struct ElemKindCache {
+    slots: std::sync::OnceLock<Box<[std::sync::atomic::AtomicUsize]>>,
+}
+
+impl ElemKindCache {
+    const SLOTS: usize = 256;
+    const SLOT_BITS: u32 = Self::SLOTS.trailing_zeros();
+    const TAG_MASK: usize = 3;
+    const TAG_REF: usize = 1;
+    const TAG_MIXED: usize = 2;
+
+    const _ALIGN_CHECK: () = assert!(core::mem::align_of::<crate::object::ElemTypeInfo>() >= 4);
+
+    fn new() -> Self {
+        Self { slots: std::sync::OnceLock::new() }
+    }
+
+    fn alloc_slots() -> Box<[std::sync::atomic::AtomicUsize]> {
+        (0..Self::SLOTS)
+            .map(|_| std::sync::atomic::AtomicUsize::new(0))
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
+    }
+
+    #[inline]
+    fn index(raw: usize) -> usize {
+        (((raw as u64) >> 4).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - Self::SLOT_BITS)) as usize
+    }
+
+    #[inline]
+    fn get(&self, raw: usize) -> Option<ElemKind> {
+        let slots = self.slots.get()?;
+        let w = slots[Self::index(raw)].load(std::sync::atomic::Ordering::Relaxed);
+        if (w & !Self::TAG_MASK) != raw {
+            return None;
+        }
+        match w & Self::TAG_MASK {
+            Self::TAG_REF => Some(ElemKind::Ref),
+            Self::TAG_MIXED => Some(ElemKind::Mixed),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    fn put(&self, raw: usize, kind: ElemKind) {
+        let tag = match kind {
+            ElemKind::Ref => Self::TAG_REF,
+            ElemKind::Mixed => Self::TAG_MIXED,
+            _ => return,
+        };
+        debug_assert_eq!(raw & Self::TAG_MASK, 0);
+        let slots = self.slots.get_or_init(Self::alloc_slots);
+        slots[Self::index(raw)].store(raw | tag, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn clear(&self) {
+        if let Some(slots) = self.slots.get() {
+            for s in slots.iter() {
+                s.store(0, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
+}
+
 struct RetiredQueries {
     _instances: QueryMemo<(u32, u32, u32), bool>,
     _subclasses: QueryMemo<u64, bool>,
     _params: ParamMemo,
     _arrays: QueryMemo<(usize, u32, u32), ElemType>,
+    _elem_modes: QueryMemo<usize, CachedElemMode>,
 }
 
 /// Per-thread front caches contain only complete, stable lookup answers.
@@ -163,6 +240,9 @@ pub(crate) struct TypeQueries {
     /// `new T[n]` element name for a receiver when the element carries class-level markers
     /// only: (element, receiver TypeId, type-argument entry id) → the bound element.
     array_elem_memo: parking_lot::Mutex<QueryMemo<(usize, u32, u32), ElemType>>,
+    /// Lock-free front cache and memo for `elem_mode(element_type)` when `ElemKind::of == Mixed`.
+    elem_kind_cache: ElemKindCache,
+    elem_mode_memo: parking_lot::Mutex<QueryMemo<usize, CachedElemMode>>,
 }
 
 impl TypeQueries {
@@ -173,6 +253,8 @@ impl TypeQueries {
             instances: super::dispatch::instance_isa::InstanceIsa::new(),
             type_param_elem_memo: Default::default(),
             array_elem_memo: Default::default(),
+            elem_kind_cache: ElemKindCache::new(),
+            elem_mode_memo: Default::default(),
         }
     }
 
@@ -184,6 +266,7 @@ impl TypeQueries {
             _subclasses: QueryMemo::detach(&self.subclass_memo, || self.isa_cache.clear()),
             _params: QueryMemo::detach(&self.type_param_elem_memo, || {}),
             _arrays: QueryMemo::detach(&self.array_elem_memo, || {}),
+            _elem_modes: QueryMemo::detach(&self.elem_mode_memo, || self.elem_kind_cache.clear()),
         }
     }
 
@@ -274,6 +357,40 @@ impl TypeQueries {
         bound
     }
 
+    /// Fast lock-free lookup of a resolved non-struct array element kind (`Ref` / `Mixed`).
+    #[inline]
+    pub(crate) fn elem_kind_get(&self, raw_elem: usize) -> Option<ElemKind> {
+        self.elem_kind_cache.get(raw_elem)
+    }
+
+    /// Memoise `elem_mode(element_type)` by interned `ElemType::as_raw() as usize`.
+    /// Returning `None` from `compute` (unresolved declaration) is never cached so a later
+    /// module load can publish the declaration cleanly.
+    pub(crate) fn cached_elem_mode(
+        &self,
+        raw_elem: usize,
+        compute: impl FnOnce() -> Option<CachedElemMode>,
+    ) -> Option<CachedElemMode> {
+        let memo = self.elem_mode_memo.lock();
+        if let Some(hit) = memo.get(&raw_elem).cloned() {
+            if let CachedElemMode::Kind(kind) = hit {
+                self.elem_kind_cache.put(raw_elem, kind);
+            }
+            return Some(hit);
+        }
+        let generation = self.instances.generation();
+        drop(memo);
+        let mode = compute()?;
+        let memo = self.elem_mode_memo.lock();
+        if generation == self.instances.generation() {
+            if let CachedElemMode::Kind(kind) = mode {
+                self.elem_kind_cache.put(raw_elem, kind);
+            }
+            QueryMemo::publish(memo, raw_elem, mode.clone());
+        }
+        Some(mode)
+    }
+
     #[cfg(test)]
     pub(crate) fn subclass_memo_get(&self, recv: u32, key: u32) -> Option<bool> {
         let pair = super::dispatch::pair_key(recv, key);
@@ -298,6 +415,11 @@ impl TypeQueries {
     #[cfg(test)]
     pub(crate) fn array_elem_memo_len(&self) -> usize {
         self.array_elem_memo.lock().len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn elem_mode_memo_len(&self) -> usize {
+        self.elem_mode_memo.lock().len()
     }
 }
 

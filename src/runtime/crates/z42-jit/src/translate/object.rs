@@ -893,10 +893,10 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             ic_addr,
             crate::compiler::JitDirectCallIc::FUNC_OFFSET,
         );
-        let tagged_regs = self
-            .builder
-            .ins()
-            .bor_imm_u(nf_addr, ABI_FRAME_REGS_TAG as i64);
+        let tagged_regs = self.builder.ins().bor_imm_u(
+            nf_addr,
+            (ABI_FRAME_REGS_TAG | z42_rs::engine::services::ABI_FRAME_NATIVE_TAG) as i64,
+        );
         let pc_unset = self.builder.ins().iconst(types::I32, u32::MAX as i64);
         let saved_seq = self
             .builder
