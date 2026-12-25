@@ -70,11 +70,18 @@ sealed class NewCommand : Command {
     [Argument(name: "name", description: "project name (lowercase letters, digits, `-`, `_`, `.`)")]
     public string Name = "";
 
-    [Option(description: "library project (default: executable)")]
+    [Option(shortName: "t", valueName: "template",
+            description: "project template (default: hello-world; run `z42 new --list` to list templates)")]
+    public string Template = "";
+
+    [Option(description: "library project (shorthand for `--template lib`)")]
     public bool Lib = false;
 
-    [Option(description: "plugin project (build-time extension loaded into the toolchain; not linked into apps)")]
+    [Option(description: "plugin project (shorthand for `--template plugin`)")]
     public bool Plugin = false;
+
+    [Option(description: "list available project templates")]
+    public bool List = false;
 
     [Option(name: "path", valueName: "dir", description: "directory to create the project in (default: current dir)")]
     public string PathDir = "";
@@ -82,6 +89,7 @@ sealed class NewCommand : Command {
     public NewCommand() : base("new", "create a new project") {}
 
     public override int Run() {
+        if (!_validOptValue("new", "--template", this.Template)) { return 2; }
         if (!_validOptValue("new", "--path", this.PathDir)) { return 2; }
         return _cmdNew(this);
     }

@@ -55,20 +55,24 @@ int _testPackagesRelease() {
         int nD = _vRidsOfCategory(root, "desktop").Length;   // 桌面 RID：sdk + runtime + desktop 零件
         int nP = rids.Length - nD;                            // 平台 RID：runtime
         int nW = _vCrossWorkloads(root).Length;               // 平台 workload：每个恰由一个主 RID 出（`check versions` 守）
-        _gateAssert(nD > 0 && nP > 0 && nW > 0, "rid table non-empty");
+        string[] caps = _vCapabilityWorkloads(root);
+        int nC = caps.Length;
+        _gateAssert(nD > 0 && nP > 0 && nW > 0 && nC > 0, "rid and capability workload tables non-empty");
         foreach (var rid in rids) {
             _relFakePkg(dist, "z42-" + ver + "-" + rid + "-release", "manifest.toml");
             _relFakePkg(dist, "z42-runtime-" + ver + "-" + rid, "manifest.toml");
             if (_relIsDesktop(rid)) { _relFakePkg(dist, "z42-workload-" + ver + "-desktop-" + rid, "apphost-" + rid); }
         }
-        _relFakePkg(dist, "z42-workload-" + ver + "-test", "manifest.toml");
+        foreach (var cap in caps) {
+            _relFakePkg(dist, "z42-workload-" + ver + "-" + cap, "manifest.toml");
+        }
         _relFakePkg(dist, "z42-" + ver + "-linux-x64-debug", "manifest.toml");   // 噪声
 
         foreach (var d in _sortedStrings(Directory.Enumerate(dist))) {
             _gateAssert(_pkgArchiveDir(Path.Join(dist, d), ver, label, dist) >= 0, "archive " + d);
         }
-        // nD × (sdk + runtime + desktop 零件) + nP 平台 runtime + nW 平台 workload + test
-        int wantArch = nD * 3 + nP + nW + 1;
+        // nD × (sdk + runtime + desktop 零件) + nP 平台 runtime + nW 平台 workload + nC 能力 workload
+        int wantArch = nD * 3 + nP + nW + nC;
         int nArch = Path.Glob(dist, "z42-*.tar.gz").Length + Path.Glob(dist, "z42-*.zip").Length;
         _gateAssert(nArch == wantArch, "archive count " + wantArch.ToString() + " (got " + nArch.ToString() + ")");
         _gateAssert(File.Exists(Path.Join(dist, "z42-sdk-" + label + "-windows-x64.zip")), "windows sdk is zip");
@@ -86,7 +90,7 @@ int _testPackagesRelease() {
         _gateAssert(_exec(_relExtractArchive(merged, x)) == 0, "extract merged");
         _gateAssert(Path.Glob(x, "apphost-*").Length == nD, "merged has " + nD.ToString() + " apphosts");
         // 合并后的校验清单还包含单独发布的编辑器归档。
-        int wantSums = nD * 2 + nP + nW + 2 + _releasedEditors().Length;
+        int wantSums = nD * 2 + nP + nW + 1 + nC + _releasedEditors().Length;
         string sums = File.ReadAllText(Path.Join(dist, "SHA256SUMS"));
         int lines = sums.Trim().Split("\n").Length;
         _gateAssert(lines == wantSums, "SHA256SUMS has " + wantSums.ToString() + " lines (got " + lines.ToString() + ")");
@@ -101,7 +105,9 @@ int _testPackagesRelease() {
             string want = wl == "desktop" ? "" : String.Join(",", _vRidsOfCategory(root, wl));
             _gateAssert(_relJoin(e.Get("runtimes")) == want, "index " + wl + " runtimes = its category's RIDs");
         }
-        _gateAssert(_relJoin(wls.Get("test").Get("host")) == "*" && wls.Get("test").Get("runtimes").Count() == 0, "index test workload");
+        foreach (var cap in caps) {
+            _gateAssert(_relJoin(wls.Get(cap).Get("host")) == "*" && wls.Get(cap).Get("runtimes").Count() == 0, "index capability workload " + cap);
+        }
         // release-notes.md：每个 RID / workload 的归档都在表里；nightly 的安装命令不带版本，其它渠道带上版本。
         string notes = File.ReadAllText(Path.Join(dist, "release-notes.md"));
         foreach (var rid in _vRidNames(root)) {
@@ -111,6 +117,9 @@ int _testPackagesRelease() {
         }
         foreach (var wl in _vWorkloads(root)) {
             _gateAssert(notes.Contains("`" + _wlArchiveName(label, wl) + "`"), "notes list workload " + wl);
+        }
+        foreach (var cap in caps) {
+            _gateAssert(notes.Contains("`" + _wlArchiveName(label, cap) + "`"), "notes list capability workload " + cap);
         }
         _gateAssert(notes.Contains("install-z42.sh | sh\n") && !notes.Contains("--version"), "nightly install command");
         _gateAssert(_releaseGenNotes(label, dist, "stable", "1.2.3") == 0, "stable notes");

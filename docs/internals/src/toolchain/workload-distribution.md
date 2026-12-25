@@ -14,14 +14,14 @@
 
 | 类 | 成员 | 内容 |
 |---|---|---|
-| **平台 workload** | `ios` / `android` / `wasm` / `desktop` | 平台工具链工程（SwiftPM / Gradle / npm 包）+ 模板 + 原生绑定；ios/android/wasm 另带该平台的 **runtime pack** |
-| **能力 workload** | `test` | 平台无关的共享载荷（on-device test-agent，一份字节码全平台通用） |
+| **平台 workload** | `ios` / `android` / `wasm` / `desktop` | 平台工具链工程（SwiftPM / Gradle / npm 包）+ 原生绑定；ios/android/wasm 另带该平台的 **runtime pack** |
+| **能力 workload** | `dev` | 平台无关的开发与测试载荷（`templates/` 工程模板 + `z42.testagent.zpkg` on-device test-agent） |
 
 `desktop` 是平台 workload 里的例外：它**不含 runtime pack**（桌面复用宿主已装的运行时），
 只带每个桌面 RID 的 apphost stub `apphost-<rid>`。这也是为什么 desktop workload 是
 **一个 RID 无关的包**，而 ios/android 的 workload 会拉多份 runtime。
 
-能力 workload 是 **payload-only 形状**：只有一个 zpkg，没有 per-RID runtime pack，
+能力 workload 是 **payload-only 形状**：只含预建字节码与模板资产，没有 per-RID runtime pack，
 `host: ["*"]`。它复用同一套 install 命令，靠 manifest 里的名字驱动。
 
 ## runtime 是 per-RID 的名词，不是第二条安装入口
@@ -72,7 +72,7 @@ SDK 是单版本的，由安装脚本装与更新。
 
 - **4 个桌面 RID 有 `sdk` + `runtime` 两个键**（linux-x64 / linux-arm64 / macos-arm64 / windows-x64）；
   **5 个平台 RID 只有 `runtime`**（ios-arm64 / iossim-arm64 / android-arm64 / android-x64 / browser-wasm）。
-- **5 个 workload 条目**：ios / android / wasm / desktop / test。
+- **5 个 workload 条目**：ios / android / wasm / desktop / dev。
 - `archive` 自带扩展名（windows 是 `.zip`，其余 `.tar.gz`）→ 解压逻辑按名分派，顺手解决 Windows。
 - `sha256` 内置 → 校验不必再单独读 `SHA256SUMS`（后者作为并行资产保留）。
 - `workloads.<wl>.runtimes` 列出装它时要一并拉的目标 runtime RID：
@@ -149,8 +149,8 @@ C 头以 `src/runtime/include/` 为源，发布在 Runtime 包的 `native/includ
 | `workload install/list/uninstall`、铺设策略 | `src/toolchain/launcher/src/launcher_workload.z42` |
 | index 读取、下载校验、tar.gz / zip 解包与替换 | `src/toolchain/distribution/` |
 | `release-index.json` 生成与校验 | `scripts/src/package/release.z42` |
-| workload 包的组装 | `scripts/src/package/desktop.z42` |
-| 各 workload 的内容 | `src/toolchain/workload/<plat>/`、`src/toolchain/workload/test/` |
+| workload 包的组装 | `scripts/src/package/desktop.z42`、`scripts/src/package/dev_workload.z42` |
+| 各 workload 的内容 | `src/toolchain/workload/<plat>/`、`src/toolchain/workload/dev/` |
 
 ## 边界与限制
 

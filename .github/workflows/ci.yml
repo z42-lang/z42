@@ -187,10 +187,10 @@ jobs:
           xtask build runtime --rid host --linkage static
           xtask package runtime --no-build --archive --label nightly --verify
           xtask package workload --archive --label nightly
-          # test workload = payload-only, platform-agnostic → build once on macos-arm64
-          # (package-test-workload) → z42-workload-nightly-test.tar.gz.
+          # dev workload = capability payload (templates + test-agent), platform-agnostic → build once on macos-arm64
+          # → z42-workload-nightly-dev.tar.gz.
           if [ "${{ matrix.platform }}" = "macos-arm64" ]; then
-            xtask package workload test --archive --label nightly
+            xtask package workload dev --archive --label nightly
           fi
 
       - name: Learn-book examples (packaged SDK)

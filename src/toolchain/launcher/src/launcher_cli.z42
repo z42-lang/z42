@@ -199,7 +199,7 @@ sealed class ExportCommand : Command {
 }
 
 sealed class WorkloadCommand : Command {
-    public WorkloadCommand() : base("workload", "install / list / uninstall platform workloads") {
+    public WorkloadCommand() : base("workload", "install / list / uninstall platform and capability workloads") {
         this.AddCommand(new WorkloadInstallCommand());
         this.AddCommand(new WorkloadListCommand());
         this.AddCommand(new WorkloadUninstallCommand());
@@ -207,7 +207,7 @@ sealed class WorkloadCommand : Command {
 }
 
 sealed class WorkloadInstallCommand : Command {
-    [Argument(name: "workload", required: true, description: "<ios|android|wasm|desktop|test>")]
+    [Argument(name: "workload", required: true, description: "<ios|android|wasm|desktop|dev>")]
     public string Workload = "";
     [Option(description: "local tooling package dir (omit for manifest network install)")] public string From = "";
     [Option(description: "local runtime pack dir")] public string Runtime = "";

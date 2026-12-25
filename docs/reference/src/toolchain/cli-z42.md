@@ -173,15 +173,20 @@ $ echo $?
 
 ---
 
-## `z42 new [--lib] [--plugin] [--path <dir>] [<name>]`
+## `z42 new [<name>] [--template <tpl>] [--lib] [--plugin] [--list] [--path <dir>]`
 
-在 `<dir>/<name>`（`--path` 默认当前目录）创建工程。
+在 `<dir>/<name>`（`--path` 默认当前目录）按模板创建工程或工作区。
 
 | 旗标 | 作用 |
 |---|---|
-| `--lib` | 库工程（默认可执行工程） |
-| `--plugin` | 插件工程（构建期扩展，加载进工具链、不链入 app；骨架是 build hook 样例） |
-| `--path <path>` | 创建到哪个目录下（默认当前目录） |
+| `-t, --template <tpl>` | 选择工程模板：`hello-world`（默认可执行工程，`exe` 同义）、`lib`、`plugin`、`workspace`，或已安装 `dev` workload 中的自定义模板目录名 |
+| `--lib` | 库工程快捷旗标（等价于 `--template lib`） |
+| `--plugin` | 插件工程快捷旗标（等价于 `--template plugin`；构建期扩展，加载进工具链、不链入 app，骨架是 build hook 样例） |
+| `--list` | 列出标准模板及已安装 `dev` workload 提供的额外模板 |
+| `--path <path>` | 创建到哪个父目录下（默认当前目录） |
+
+`--template`、`--lib`、`--plugin` 三者互斥；`--list` 不与工程创建参数混用，违反时退出 2。
+工具链优先从已安装的 `dev` workload（`<SDK 根>/runtimes/<ver>/workloads/dev/templates/<tpl>/`）加载模板目录并替换 `{{name}}` / `{{namespace}}` 占位符；未安装 `dev` workload 时内置回落支持 `hello-world`、`lib`、`plugin`、`workspace` 四种标准模板。
 
 `<name>` 须匹配小写字母 / 数字 / `-` / `_` / `.`，且首字符是字母或数字；不合规直接报错退出 2：
 
@@ -191,8 +196,8 @@ z42 new: invalid project name `Probe-K`
   use lowercase letters, digits, `-`, `_` or `.`, starting with a letter or digit (e.g. `my-app`)
 ```
 
-生成四个文件——`z42.toml`、`src/Main.z42`（`--lib` 时为 `src/Lib.z42`；`--plugin` 时为
-`src/ProjectHooks.z42`，一个 build hook 样例）、`.gitignore`、`README.md`：
+单包模板生成四个文件——`z42.toml`、`src/Main.z42`（`lib` 为 `src/Lib.z42`；`plugin` 为
+`src/ProjectHooks.z42`）、`.gitignore`、`README.md`；`workspace` 模板生成 `z42.workspace.toml`、`apps/hello/` 与 `libs/core/` 多包骨架：
 
 ```console
 $ z42 new hello
@@ -659,8 +664,8 @@ z42 toolchain uninstall
 
 ## `z42 workload install|list|uninstall`
 
-安装 / 列出 / 卸载平台 workload。workload 名：`ios` / `android` / `wasm` / `desktop` /
-`test`。
+安装 / 列出 / 卸载平台与能力 workload。workload 名：`ios` / `android` / `wasm` / `desktop` /
+`dev`。
 
 `z42 workload install <workload>`：
 

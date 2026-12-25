@@ -1,0 +1,49 @@
+// xtask — dev capability workload packaging.
+//
+// The `dev` workload is a platform-agnostic CAPABILITY workload (`z42 workload install dev`):
+//   1. `z42.testagent.zpkg` — shared on-device test-agent app.zpkg across all platforms;
+//   2. `templates/`         — project templates (`hello-world`, `lib`, `plugin`, `workspace`)
+//                             consumed by `z42 new [<name>] [--template|-t <tpl>] [--list]`.
+//
+// Reuses the RID-agnostic manifest shape (`kind="workload-tooling"`, `host=["*"]`,
+// no runtime pack) so install/index code handles it uniformly without bedding.
+namespace Z42Xtask;
+
+using Std.IO;
+
+// Build the platform-agnostic dev workload → z42-workload-<version>-dev/ (test-agent
+// zpkg + templates/ + manifest.toml). No per-RID pieces, so no merge step is needed.
+int _buildDevWorkload(string root, string version, string profile) {
+    if (profile.Length == 0) { profile = "release"; }
+    bool rel = (profile == "release");
+    string pkgName = "z42-workload-" + version + "-dev" + (rel ? "" : "-" + profile);
+    string pkgDir = Path.Join(_packagesDir(root), pkgName);
+    Console.WriteLine("Dev workload: " + pkgName);
+    if (Directory.Exists(pkgDir)) { Directory.Delete(pkgDir, true); }
+    Directory.Create(pkgDir);
+
+    string agent = _ensureTestAgent(root);
+    if (agent.Length == 0) { ConsoleError.WriteLine("error: build test-agent failed"); return 1; }
+    File.Copy(agent, Path.Join(pkgDir, "z42.testagent.zpkg"));
+    Console.WriteLine("      ✓ z42.testagent.zpkg (payload)");
+
+    string tplSrc = Path.Join(root, "src/toolchain/workload/dev/templates");
+    if (!Directory.Exists(tplSrc)) {
+        ConsoleError.WriteLine("error: dev workload templates not found at " + tplSrc);
+        return 1;
+    }
+    Directory.Copy(tplSrc, Path.Join(pkgDir, "templates"), true);
+    Console.WriteLine("      ✓ templates/ (hello-world, lib, plugin, workspace)");
+
+    string m = _workloadPkgHeader("z42-workload-dev", version, "", profile, "");
+    m = m + "[contents.payload]\n";
+    m = m + "payload   = \"z42.testagent.zpkg\"  # platform-agnostic test-agent app.zpkg\n";
+    m = m + "templates = \"templates\"           # project scaffolding templates for `z42 new`\n";
+    m = m + "host      = [\"*\"]\n\n";
+    m = m + "[compat]\n";
+    m = m + "host-min-version = \"" + version + "\"\n";
+    File.WriteAllText(Path.Join(pkgDir, "manifest.toml"), m);
+    Console.WriteLine("      ✓ manifest.toml (workload payload — dev, RID-agnostic)");
+    PackageOutputs.Note(pkgDir);
+    return 0;
+}

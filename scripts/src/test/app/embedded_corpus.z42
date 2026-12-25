@@ -207,7 +207,7 @@ _CorpusCase[] _selectBundleCorpus(string root, _CorpusCase[] cases, string rid, 
 //   • shardN==0 → per-category smoke sample to embedCap=60 (_sampleCorpus) — the fast
 //     local default; the whole corpus would blow the emulator/browser job wall.
 string _buildTestBundle(string root, string filter, string rid, int shardK, int shardN) {
-    string bundleDir = Path.Join(_workOut(root, "src/toolchain/workload/test", ""), "bundle");
+    string bundleDir = Path.Join(_workOut(root, "src/toolchain/workload/dev", ""), "bundle");
 
     _CorpusCase[] included = _enumerateCorpus(root, filter);
     int ni = included.Length;

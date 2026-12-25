@@ -1,7 +1,7 @@
 // xtask — `package release-rid` 与 runtime pack 暂存助手。
 //
 // 收口 release.yml 的按 RID 发布矩阵分发（desktop 出 sdk + runtime + workload + macOS 主 host 的
-// test workload；非 desktop 平台 RID 出 runtime + tooling）以及 ci.yml 三处 runtime pack 暂存逻辑，
+// dev workload；非 desktop 平台 RID 出 runtime + tooling）以及 ci.yml 三处 runtime pack 暂存逻辑，
 // 本地开发与 CI 共用同一份决策与目录命名规则。
 namespace Z42Xtask;
 
@@ -21,8 +21,8 @@ string[] _releaseRidSteps(string root, string rid) {
         steps.Add("sdk");
         steps.Add("runtime");
         steps.Add("workload");
-        // test workload = payload-only、与平台无关 → 只在主桌面 host（macos-arm64）出一份。
-        if (actualRid == "macos-arm64") { steps.Add("workload-test"); }
+        // dev workload = 能力 workload、与平台无关 → 只在主桌面 host（macos-arm64）出一份。
+        if (actualRid == "macos-arm64") { steps.Add("workload-dev"); }
     } else {
         steps.Add("runtime:" + actualRid);
     }
@@ -46,8 +46,8 @@ int _packageReleaseRid(string rid, string label, bool noBuild, bool verify) {
             rc = _pkgAfterAssemble(rc, true, label);
         } else if (step == "workload") {
             rc = _pkgAfterAssemble(_packageWorkloadBuild("", "release"), true, label);
-        } else if (step == "workload-test") {
-            rc = _pkgAfterAssemble(_buildTestWorkload(root, _versionsGet(root), "release"), true, label);
+        } else if (step == "workload-dev") {
+            rc = _pkgAfterAssemble(_buildDevWorkload(root, _versionsGet(root), "release"), true, label);
         } else {
             string platRid = step.Substring("runtime:".Length);
             rc = _packageRuntime(platRid, "release", "", false);
@@ -95,7 +95,7 @@ int _selfcheckReleaseRid() {
         throw new Exception("release-rid linux-x64 plan mismatch: " + String.Join(",", lin));
     }
     string[] mac = _releaseRidSteps(root, "macos-arm64");
-    if (String.Join(",", mac) != "sdk,runtime,workload,workload-test") {
+    if (String.Join(",", mac) != "sdk,runtime,workload,workload-dev") {
         throw new Exception("release-rid macos-arm64 plan mismatch: " + String.Join(",", mac));
     }
     string[] wasm = _releaseRidSteps(root, "browser-wasm");

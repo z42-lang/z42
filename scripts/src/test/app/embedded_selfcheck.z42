@@ -32,7 +32,7 @@ int _selfcheckBundleCompileFailure(string root) {
     if (_buildGoldenBundle(root, goodDir).Length == 0 || _buildGoldenBundle(root, badDir).Length > 0) {
         ConsoleError.WriteLine("  ❌ bundle compile: single golden failure was not propagated"); return 1;
     }
-    string goldenDir = Path.Join(_workOut(root, "src/toolchain/workload/test", ""), "golden-bundle");
+    string goldenDir = Path.Join(_workOut(root, "src/toolchain/workload/dev", ""), "golden-bundle");
     if (File.Exists(Path.Join(goldenDir, "manifest.json"))) {
         ConsoleError.WriteLine("  ❌ bundle compile: failed single golden kept a stale manifest"); return 1;
     }

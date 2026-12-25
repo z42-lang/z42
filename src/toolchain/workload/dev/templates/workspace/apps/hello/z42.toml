@@ -1,0 +1,10 @@
+[project]
+name = "{{name}}-hello"
+version = "0.1.0"
+kind = "exe"
+
+[sources]
+include = ["src/**/*.z42"]
+
+[dependencies]
+"{{name}}-core" = { path = "../../libs/core" }

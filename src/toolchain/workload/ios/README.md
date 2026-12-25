@@ -71,7 +71,6 @@ JUnit → `artifacts/reports/tests/ios/junit.xml`。
 | 路径 | 职责 |
 |------|------|
 | `appbuilder/` | workload handler + export |
-| `template/` | `export` 渲染进用户工程的脚手架 |
 | `platform/Package.swift` | SwiftPM 清单 |
 | `platform/Sources/` | Swift facade |
 | `platform/Tests/` | XCTest（R1–R7 + 嵌入语料） |

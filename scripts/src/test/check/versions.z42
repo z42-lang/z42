@@ -139,12 +139,19 @@ int _checkRidTable(string root, TomlValue toml) {
             fail = fail + 1;
         }
     }
-    // ⑤ [workload.hosts] / [workload.title]：键是 workload；hosts 的值是已登记的 desktop RID（launcher 按宿主 RID 比对）。
+    // ⑤ [workload].capabilities / [workload.hosts] / [workload.title]：键是已登记的平台或能力 workload；hosts 的值是已登记的 desktop RID。
     TomlValue wt = toml.Get("workload");
+    string[] caps = _vCapabilityWorkloads(root);
+    foreach (var cap in caps) {
+        if (_strIn(workloads, cap)) {
+            ConsoleError.WriteLine("✗ [workload].capabilities 的 '" + cap + "' 与 [workload].members 重复");
+            fail = fail + 1;
+        }
+    }
     if (wt.ContainsKey("title")) {
         foreach (var wl in wt.Get("title").Keys()) {
-            if (!_strIn(workloads, wl)) {
-                ConsoleError.WriteLine("✗ [workload.title].'" + wl + "' 不在 [workload].members 里");
+            if (!_strIn(workloads, wl) && !_strIn(caps, wl)) {
+                ConsoleError.WriteLine("✗ [workload.title].'" + wl + "' 不在 [workload].members 或 capabilities 里");
                 fail = fail + 1;
             }
         }
@@ -152,8 +159,8 @@ int _checkRidTable(string root, TomlValue toml) {
     if (wt.ContainsKey("hosts")) {
         TomlValue hosts = wt.Get("hosts");
         foreach (var wl in hosts.Keys()) {
-            if (!_strIn(workloads, wl)) {
-                ConsoleError.WriteLine("✗ [workload.hosts].'" + wl + "' 不在 [workload].members 里");
+            if (!_strIn(workloads, wl) && !_strIn(caps, wl)) {
+                ConsoleError.WriteLine("✗ [workload.hosts].'" + wl + "' 不在 [workload].members 或 capabilities 里");
                 fail = fail + 1;
                 continue;
             }

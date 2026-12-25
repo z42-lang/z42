@@ -92,3 +92,35 @@ args = ["clean", "hello/z42.toml"]
 exit = 0
 exists = ["hello/projects/{rid}/main.cpp"]
 absent = ["hello/artifacts"]
+
+# 模板枚举、互斥校验与 workspace 模板端到端构建运行
+[[step]]
+args = ["new", "--list"]
+exit = 0
+stdout_contains = ["hello-world", "lib", "plugin", "workspace"]
+
+[[step]]
+args = ["new", "bad", "--lib", "--plugin"]
+exit = 2
+stderr_contains = ["mutually exclusive"]
+
+[[step]]
+args = ["new", "bad", "--template", "nope"]
+exit = 2
+stderr_contains = ["unknown template"]
+
+[[step]]
+args = ["new", "my-ws", "--template", "workspace"]
+exit = 0
+exists = ["my-ws/z42.workspace.toml", "my-ws/apps/hello/z42.toml", "my-ws/libs/core/z42.toml"]
+
+[[step]]
+args = ["build", "--workspace"]
+cwd = "my-ws"
+exit = 0
+
+[[step]]
+args = ["run", "apps/hello"]
+cwd = "my-ws"
+exit = 0
+stdout_equals = "Hello, World!"
