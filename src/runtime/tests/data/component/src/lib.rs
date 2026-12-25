@@ -23,7 +23,7 @@ static CREATED: AtomicU64 = AtomicU64::new(0);
 static DESTROYED: AtomicU64 = AtomicU64::new(0);
 static INITS: AtomicUsize = AtomicUsize::new(0);
 fn record(log: &AtomicU64, id: u64) {
-    let _ = log.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |x| {
+    let _ = log.try_update(Ordering::SeqCst, Ordering::SeqCst, |x| {
         Some(x.wrapping_mul(16).wrapping_add(id))
     });
 }
