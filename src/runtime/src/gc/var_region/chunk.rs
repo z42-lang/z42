@@ -458,7 +458,7 @@ impl VarRegion {
     ///   the VM exited**.
     ///
     /// Either way the chunk's blocks stop existing to the region first (high-water mark reset,
-    /// free-list entries counted stale) — for a pooled chunk because the memory is about to be
+    /// hole bitmap entries cleared) — for a pooled chunk because the memory is about to be
     /// re-bumped under a fresh generation, for a freed one because it is about to stop existing.
     /// Skips borrowed chunks, the current ambient bump chunk, and already-pooled chunks.
     /// Runs under STW at the sweep tail.
@@ -484,11 +484,8 @@ impl VarRegion {
             // minted in this epoch. Stays odd: every recorded span is a dead (even) offset's.
             self.reuse_gen[ci] = self.reuse_gen[ci].wrapping_add(self.max_span_per_chunk[ci]).wrapping_add(1) | ALIVE_GEN_BIT;
             self.max_span_per_chunk[ci] = 0;
-            // **lazy-var-free-list **: every free-list entry pointing into this
-            // chunk just went stale. They are not evicted here — that scan was the whole cost
-            // this change removes — so record how many there are, exactly: a chunk reaches
-            // this loop only with every block tombstoned, and every non-oversized tombstone
-            // pushed an entry, so its whole block list is now stale free entries.
+            // Bump `pool_epoch` so any stale weak handle into this pooled chunk rejects cleanly;
+            // hole bitmap entries for this chunk are cleared by `clear_chunk_holes` in `purge_blocks`.
             self.pool_epoch[ci] = self.pool_epoch[ci].wrapping_add(1);
             self.blocks_per_chunk[ci] = 0;
             self.live_per_chunk[ci] = 0;
@@ -527,14 +524,16 @@ impl VarRegion {
     /// retire and tombstone keep current — `O(chunks)`, never a walk over blocks.
     pub(super) fn partition_dead_chunks(&self) -> (Vec<usize>, Vec<usize>) {
         let ambient = self.bump_chunk;
-        let already: std::collections::HashSet<usize> =
-            self.var_free_chunk_pool.iter().copied().collect();
+        let mut already = vec![false; self.chunks.len()];
+        for &ci in &self.var_free_chunk_pool {
+            already[ci] = true;
+        }
         let mut pool = Vec::new();
         let mut free = Vec::new();
         for ci in 0..self.chunks.len() {
             if self.borrowed[ci]
                 || Some(ci) == ambient
-                || already.contains(&ci)
+                || already[ci]
                 || self.chunks[ci].is_freed()
                 || self.blocks_per_chunk[ci] == 0
                 || self.live_per_chunk[ci] != 0
