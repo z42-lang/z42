@@ -139,6 +139,8 @@ pub(crate) struct MinorSample {
     pub(crate) survivors: u64,
     pub(crate) used_before: u64,
     pub(crate) used_after: u64,
+    /// Number of registered mutator threads sharing this heap during the pause.
+    pub(crate) mutators: usize,
 }
 
 impl PauseBudget {
@@ -178,7 +180,8 @@ impl PauseBudget {
         // The survivors are already on the next minor's bill; only the headroom may be allocated.
         let headroom = budget_entries.saturating_sub(s.survivors);
         let mut want = headroom.saturating_mul(bpe);
-        if s.survivors.saturating_mul(20) <= s.scanned
+        if s.mutators <= 1
+            && s.survivors.saturating_mul(20) <= s.scanned
             && bpe <= LOW_SURVIVAL_MAX_BPE
             && s.used_after <= LOW_SURVIVAL_MAX_LIVE_BYTES
         {
