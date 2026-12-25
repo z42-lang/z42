@@ -351,8 +351,7 @@ unsafe extern "C" fn obj_new_frame(
         Err(rc) => return rc,
     };
     if let Some((func, id)) = ctor {
-        let mut pins = ctx.heap().pinned_roots();
-        pins.pin(obj_val);
+        let _root = ctx.exec().scoped_root(obj_val);
         let args = unsafe { ctor_args(frame, obj_val, args_ptr, argc) };
         let rc = ctor_outcome_rc(ctx, module, invoke_from_jit_or_baseline(ctx, module, func, id, args, &[]));
         if rc != 0 {
@@ -487,8 +486,7 @@ unsafe extern "C" fn obj_new_interp(
     // be handed out; Core's baseline engine runs it instead.
     let lazy = lazy_holder.is_some();
     if lazy || (id.is_some() && has_optimizing_tier(ctx)) {
-        let mut pins = ctx.heap().pinned_roots();
-        pins.pin(obj_val);
+        let _root = ctx.exec().scoped_root(obj_val);
         let args = unsafe { ctor_args(frame, obj_val, args_ptr, argc) };
         let res = if lazy {
             Some(invoke_from_jit_or_baseline(ctx, module, unsafe { &*func }, id, args, &[]))

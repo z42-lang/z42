@@ -78,6 +78,8 @@ impl<T> OwnerCell<T> {
 pub struct ThreadExecState {
     /// GC-rooted handoff across a JIT error boundary (owner-thread; scanned while parked).
     pending_exception: OwnerCell<Option<Value>>,
+    /// GC-rooted LIFO values held by live [`ScopedRoot`] guards (owner-thread; scanned while parked).
+    scoped_roots: OwnerCell<Vec<Value>>,
     /// GC-rooted `(head, tail)` continuation chain while an async suspension unwinds.
     async_cont: Mutex<Option<(ObjRef, ObjRef)>>,
     /// GC-rooted stack of `(parent_cont_head, split_frame_depth)` while resuming async frames.
@@ -175,6 +177,7 @@ impl ThreadExecState {
     pub(crate) fn new(cctors: &Arc<crate::metadata::statics::CctorRegistry>, engines: &super::engine::EngineRegistry) -> Self {
         Self {
             pending_exception: OwnerCell::new(None),
+            scoped_roots: OwnerCell::new(Vec::new()),
             async_cont: Mutex::new(None),
             active_async_parents: Mutex::new(Vec::new()),
             call_stack: Default::default(),
@@ -679,6 +682,20 @@ impl ThreadExecState {
         self.pending_exception.with(|slot| *slot)
     }
 
+    /// Root `value` on this thread until the returned guard drops.
+    ///
+    /// Owner-thread only. Guards nest LIFO; dropping one truncates back to its own depth, so
+    /// an inner guard left over by an unwinding path is released with its outer one.
+    #[inline]
+    pub(crate) fn scoped_root(&self, value: Value) -> ScopedRoot<'_> {
+        let depth = self.scoped_roots.with_mut(|roots| {
+            let depth = roots.len();
+            roots.push(value);
+            depth
+        });
+        ScopedRoot { exec: self, depth }
+    }
+
     /// Visit the values held in the exception and async continuation handoffs during a root scan.
     ///
     /// # Safety
@@ -691,6 +708,7 @@ impl ThreadExecState {
                     visit(value);
                 }
             });
+            self.scoped_roots.scan_parked(|roots| roots.iter().for_each(|v| visit(v)));
         }
         if let Some((head, _)) = self.async_cont.lock().as_ref() {
             let v = Value::Object(*head);
@@ -1402,6 +1420,21 @@ impl Drop for NoSuspendGuard<'_> {
         self.0
             .no_suspend_depth
             .store(cur.saturating_sub(1), Ordering::Relaxed);
+    }
+}
+
+/// Keeps one value rooted on its owner thread; see [`ThreadExecState::scoped_root`].
+#[must_use = "the value stays rooted only while the guard lives"]
+pub(crate) struct ScopedRoot<'a> {
+    exec: &'a ThreadExecState,
+    depth: usize,
+}
+
+impl Drop for ScopedRoot<'_> {
+    #[inline]
+    fn drop(&mut self) {
+        let depth = self.depth;
+        self.exec.scoped_roots.with_mut(|roots| roots.truncate(depth));
     }
 }
 

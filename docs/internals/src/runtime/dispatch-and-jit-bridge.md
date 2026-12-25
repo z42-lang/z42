@@ -54,6 +54,11 @@ ctor 在分配**之前**绑定：绑定可能加载包、跑包初始化器，�
 `dst` 在 ctor 正常返回后才写：`dst` 可能就是某个实参寄存器，ctor 抛异常时 `dst` 保持原值。
 ctor 挂起与 Core 路径一样按「构造器中不可挂起」报错。
 
+**Core 跑 ctor 时的保活**：`obj_new_frame` 与 `obj_new_interp` 的 Core 收尾分支用
+`ThreadExecState::scoped_root` 把新对象压进本线程的作用域根栈，ctor 返回、分支结束时守卫弹出。
+根栈只由本线程读写，GC 暂停时随异常交接一起扫描（`visit_exception_roots`），不经堆的分片持久根表，
+每次构造省去一次哈希插入与删除。守卫按 LIFO 嵌套，释放时截断到自身深度。
+
 **站点缓存**（`ResolvedTokens.obj_new[site]: ObjNewSite`，[resolver/ic.rs](https://github.com/z42-lang/z42/blob/main/src/runtime/src/metadata/dispatch/ic.rs)）：
 
 | 字段 | 内容 | 何时写 |
