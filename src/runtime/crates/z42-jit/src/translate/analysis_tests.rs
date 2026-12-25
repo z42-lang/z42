@@ -502,3 +502,120 @@ fn vcall_bool_forwarding_requires_gate_monomorphic_ic_and_integer_arg() {
     assert!(!need_on[2], "gated VCall bool only read by tail BrCond needs no store");
     assert!(need_off[2], "ungated VCall bool must still be materialized");
 }
+
+#[test]
+fn local_null_and_gc_masks_distinguish_dead_def_prim_temp_and_gc_live_slots() {
+    use z42_rs::engine::ir::{AbiOpaqueSpan, IrCallSite, IrDirectFieldReader, IrStrIntrinsic};
+    // r0: param (Ref)
+    // r1: dead-def Ref (Call result never read) -> omit both
+    // r2: definitely-assigned Char across both arms of diamond -> omit both
+    // r3: conditionally-assigned I32 (only one arm) -> in null_mask, NOT in gc_local_mask
+    // r4: single-block Ref temp used only by ArrayLen (no GC between def & use) -> omit both
+    // r5: single-block Ref temp live across a Call -> in BOTH null_mask and gc_local_mask
+    // r6: address-taken I32 -> in BOTH null_mask and gc_local_mask
+    // r7: catch_reg Ref -> in BOTH null_mask and gc_local_mask
+    // r8: I32 defined mid-try and read in catch -> in null_mask, NOT in gc_local_mask
+    // r9: Bool cond for diamond branch (fusable or read)
+    // r10: I32 sink for reads
+    let rt = [
+        IrType::Ref,  // r0 param
+        IrType::Ref,  // r1 dead-def
+        IrType::Char, // r2 def-assigned prim
+        IrType::I32,  // r3 cond-assigned prim
+        IrType::Ref,  // r4 single-block non-GC-live Ref temp
+        IrType::Ref,  // r5 single-block GC-live Ref temp
+        IrType::I32,  // r6 addr-taken
+        IrType::Ref,  // r7 catch_reg
+        IrType::I32,  // r8 try-body def read in catch
+        IrType::Bool, // r9 cond
+        IrType::I32,  // r10 sink
+    ];
+    let call_args = [0u32];
+    let call_sites = [IrCallSite {
+        func: AbiStr::from_str("f"),
+        args: AbiU32Span { ptr: call_args.as_ptr(), len: 1 },
+        mta: AbiOpaqueSpan::EMPTY,
+        token_ptr: core::ptr::null(),
+        direct_reader: IrDirectFieldReader::NONE,
+        method_id: 0,
+        linear_offset: 0,
+        has_forwarded_mta: 0,
+        str_intrinsic: IrStrIntrinsic::None,
+        _pad: [0; 6],
+    }];
+    // b0 (try): r1=Call, r4=FieldGet(r0), r10=ArrayLen(r4), r5=FieldGet(r0), r1=Call(r0),
+    //           r10=ArrayLen(r5), r8=ConstI32(1), r9=ConstBool(true), BrCond r9 -> b1, b2
+    // b1: r2=ConstChar('a'), r3=ConstI32(1), Br b3
+    // b2: r2=ConstChar('b'), Br b3
+    // b3: r10=LoadLocalAddr(r6), r10=Add(r3, r10), r10=Copy(r2), RetVal r10
+    // b4 (catch r7): r10=Add(r8, r8), RetVal r7
+    let insns = [
+        // b0: 0..8
+        IrInsn::Call { dst: 1, site: 0 },
+        IrInsn::FieldGet { dst: 4, obj: 0, ic_ptr: core::ptr::null(), name_idx: 0 },
+        IrInsn::ArrayLen { dst: 10, arr: 4 },
+        IrInsn::FieldGet { dst: 5, obj: 0, ic_ptr: core::ptr::null(), name_idx: 0 },
+        IrInsn::Call { dst: 1, site: 0 },
+        IrInsn::ArrayLen { dst: 10, arr: 5 },
+        IrInsn::ConstI32 { dst: 8, val: 1 },
+        IrInsn::ConstBool { dst: 9, val: 1 },
+        // b1: 8..10
+        IrInsn::ConstChar { dst: 2, val: b'a' as u32 },
+        IrInsn::ConstI32 { dst: 3, val: 1 },
+        // b2: 10..11
+        IrInsn::ConstChar { dst: 2, val: b'b' as u32 },
+        // b3: 11..14
+        IrInsn::LoadLocalAddr { dst: 10, slot: 6 },
+        IrInsn::Add { dst: 10, a: 3, b: 10 },
+        IrInsn::Copy { dst: 10, src: 2 },
+        // b4: 14..15
+        IrInsn::Add { dst: 10, a: 8, b: 8 },
+    ];
+    let blocks = [
+        IrBlock { insns_start: 0, insns_len: 8, terminator: IrTerm::BrCond { cond: 9, true_target: 1, false_target: 2 } },
+        IrBlock { insns_start: 8, insns_len: 2, terminator: IrTerm::Br { target: 3 } },
+        IrBlock { insns_start: 10, insns_len: 1, terminator: IrTerm::Br { target: 3 } },
+        IrBlock { insns_start: 11, insns_len: 3, terminator: IrTerm::RetVal { reg: 10 } },
+        IrBlock { insns_start: 14, insns_len: 1, terminator: IrTerm::RetVal { reg: 7 } },
+    ];
+    let exceptions = [IrException {
+        try_start_block: 0,
+        try_end_block: 1,
+        catch_block: 4,
+        catch_reg: 7,
+        catch_type: AbiStr::EMPTY,
+        catch_key_ptr: core::ptr::null(),
+    }];
+    let promoted = vec![false; rt.len()];
+    let bool_mem_needed = vec![true; rt.len()];
+    let (reg_defs, _) = compute_reg_counts(10, &blocks, &insns, &exceptions, &call_sites, &[], &[]);
+    let reg_reads = compute_reg_reads(10, &blocks, &insns, &call_sites, &[], &[]);
+
+    let (null_mask, gc_mask) = compute_local_null_and_gc_masks(
+        &rt,
+        1,
+        rt.len(),
+        &promoted,
+        &bool_mem_needed,
+        &reg_defs,
+        &reg_reads,
+        &blocks,
+        &insns,
+        &exceptions,
+        &call_sites,
+        &[],
+        &[],
+    );
+    assert_eq!(gc_mask & !null_mask, 0, "gc_local_mask must be a subset of null_mask");
+
+    let has = |m: u128, r: usize| (m & (1u128 << r)) != 0;
+    assert!(!has(null_mask, 1) && !has(gc_mask, 1), "r1 dead-def omitted from both");
+    assert!(!has(null_mask, 2) && !has(gc_mask, 2), "r2 def-assigned Char omitted from both");
+    assert!(has(null_mask, 3) && !has(gc_mask, 3), "r3 cond-assigned I32 nulled only, not GC root");
+    assert!(!has(null_mask, 4) && !has(gc_mask, 4), "r4 single-block non-GC Ref temp omitted");
+    assert!(has(null_mask, 5) && has(gc_mask, 5), "r5 Ref temp live across Call kept in both");
+    assert!(has(null_mask, 6) && has(gc_mask, 6), "r6 addr-taken local kept in both");
+    assert!(has(null_mask, 7) && has(gc_mask, 7), "r7 catch_reg kept in both");
+    assert!(has(null_mask, 8) && !has(gc_mask, 8), "r8 try-def read in catch nulled only");
+    assert!(!has(null_mask, 9) && !has(gc_mask, 9), "r9 def-assigned Bool omitted from both");
+}

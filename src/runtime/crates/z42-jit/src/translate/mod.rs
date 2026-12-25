@@ -571,21 +571,27 @@ pub(crate) fn translate_function(
     } else {
         (1u128 << first_local) - 1
     };
-    let mut null_mask: u128 = 0;
-    if use_gc_mask {
-        for r in first_local..frame_len_normal {
-            let is_prom = promoted.get(r).copied().unwrap_or(false);
-            let is_fused_bool = !bool_mem_needed.get(r).copied().unwrap_or(true)
-                && reg_types.get(r).copied() == Some(IrType::Bool);
-            let is_unused = reg_defs.get(r).copied().unwrap_or(1) == 0
-                && !reg_reads.get(r).copied().unwrap_or(true);
-            if !is_prom && !is_fused_bool && !is_unused {
-                null_mask |= 1u128 << r;
-            }
-        }
-    }
+    let (null_mask, gc_local_mask) = if use_gc_mask {
+        compute_local_null_and_gc_masks(
+            reg_types,
+            first_local,
+            frame_len_normal,
+            &promoted,
+            &bool_mem_needed,
+            &reg_defs,
+            &reg_reads,
+            blocks,
+            insns,
+            exceptions,
+            call_sites,
+            vcall_sites,
+            aux_sites,
+        )
+    } else {
+        (0, 0)
+    };
     let gc_root_mask: [u64; 2] = if use_gc_mask {
-        let full = param_mask | null_mask;
+        let full = param_mask | gc_local_mask;
         [full as u64, (full >> 64) as u64]
     } else {
         [u64::MAX; 2]

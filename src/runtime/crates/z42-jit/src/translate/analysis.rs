@@ -882,6 +882,407 @@ pub(super) fn compute_reg_reads(
     reads
 }
 
+#[inline]
+fn is_non_gc_primitive_type(ty: IrType) -> bool {
+    ty.is_integer() || matches!(ty, IrType::F32 | IrType::F64 | IrType::Bool | IrType::Char)
+}
+
+#[inline]
+fn insn_always_non_prim_producer(instr: &IrInsn) -> bool {
+    use IrInsn as I;
+    matches!(
+        instr,
+        I::ConstStr { .. }
+            | I::StrConcat { .. }
+            | I::ToStr { .. }
+            | I::ObjNew { .. }
+            | I::ArrayNew { .. }
+            | I::ArrayNewLit { .. }
+            | I::MkClos { .. }
+            | I::LoadFn { .. }
+            | I::Typeof { .. }
+            | I::StructAlloc { .. }
+            | I::MethodStructAlloc { .. }
+            | I::StructCopy { .. }
+            | I::StructCopyDynamic { .. }
+            | I::AsCast { .. }
+            | I::DefaultOf { .. }
+            | I::MethodDefault { .. }
+            | I::LoadLocalAddr { .. }
+            | I::LoadElemAddr { .. }
+            | I::LoadFieldAddr { .. }
+            | I::MethodTypeArg { .. }
+            | I::LoadMethodWitness { .. }
+            | I::PinPtr { .. }
+    )
+}
+
+#[inline]
+fn insn_may_gc_while_args_live(instr: &IrInsn, rt: &[IrType]) -> bool {
+    use IrInsn as I;
+    match *instr {
+        I::ConstI32 { .. }
+        | I::ConstI64 { .. }
+        | I::ConstF64 { .. }
+        | I::ConstBool { .. }
+        | I::ConstChar { .. }
+        | I::ConstNull { .. }
+        | I::Copy { .. }
+        | I::Sub { .. }
+        | I::Mul { .. }
+        | I::Div { .. }
+        | I::Rem { .. }
+        | I::BitAnd { .. }
+        | I::BitOr { .. }
+        | I::BitXor { .. }
+        | I::BitNot { .. }
+        | I::Shl { .. }
+        | I::Shr { .. }
+        | I::Neg { .. }
+        | I::Not { .. }
+        | I::And { .. }
+        | I::Or { .. }
+        | I::Eq { .. }
+        | I::Ne { .. }
+        | I::Lt { .. }
+        | I::Le { .. }
+        | I::Gt { .. }
+        | I::Ge { .. }
+        | I::ArrayLen { .. }
+        | I::FieldSet { .. }
+        | I::ArraySet { .. }
+        | I::StructFieldGetPrim { .. }
+        | I::StructFieldSetPrim { .. }
+        | I::UnpinPtr { .. } => false,
+        I::Add { dst, a, b } => !(rt.get(dst as usize).copied().is_some_and(is_non_gc_primitive_type)
+            && rt.get(a as usize).copied().is_some_and(is_non_gc_primitive_type)
+            && rt.get(b as usize).copied().is_some_and(is_non_gc_primitive_type)),
+        I::Convert { dst, .. } | I::FieldGet { dst, .. } | I::ArrayGet { dst, .. } => {
+            !rt.get(dst as usize).copied().is_some_and(is_non_gc_primitive_type)
+        }
+        _ => true,
+    }
+}
+
+/// Compute tight `(null_mask, gc_local_mask)` over `first_local..frame_len` (`frame_len <= 128`).
+///
+/// Always maintains `gc_local_mask ⊆ null_mask` so every slot scanned by GC is initialized to
+/// `TAG_NULL` before the entry safepoint. Omits locals that are:
+/// - promoted to Cranelift SSA variables,
+/// - fused comparison `Bool` registers never stored to memory,
+/// - never read (and not address-taken / catch-bound),
+/// - definitely assigned before every read with a non-GC primitive type, or
+/// - single-block temporaries with no GC-capable instruction between def and last use.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn compute_local_null_and_gc_masks(
+    rt: &[IrType],
+    first_local: usize,
+    frame_len: usize,
+    promoted: &[bool],
+    bool_mem_needed: &[bool],
+    reg_defs: &[u32],
+    reg_reads: &[bool],
+    blocks: &[IrBlock],
+    insns: &[IrInsn],
+    exceptions: &[IrException],
+    call_sites: &[IrCallSite],
+    vcall_sites: &[IrVCallSite],
+    aux_sites: &[IrAuxSite],
+) -> (u128, u128) {
+    debug_assert!(frame_len <= 128);
+    let nb = blocks.len();
+    if nb == 0 || first_local >= frame_len {
+        return (0, 0);
+    }
+
+    let param_mask: u128 = if first_local >= 128 {
+        u128::MAX
+    } else {
+        (1u128 << first_local) - 1
+    };
+
+    let mut addr_taken: u128 = 0;
+    let mut catch_regs: u128 = 0;
+    let mut non_prim_def: u128 = 0;
+    for ex in exceptions {
+        let r = ex.catch_reg as usize;
+        if r < frame_len {
+            catch_regs |= 1u128 << r;
+        }
+    }
+
+    let mut gen: Vec<u128> = vec![0; nb];
+    let mut succs: Vec<[usize; 2]> = vec![[usize::MAX; 2]; nb];
+    let mut succ_lens: Vec<u8> = vec![0; nb];
+    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); nb];
+    let mut ex_preds: Vec<Vec<(usize, u32)>> = vec![Vec::new(); nb];
+
+    for (bi, block) in blocks.iter().enumerate() {
+        let start = block.insns_start as usize;
+        let end = start.saturating_add(block.insns_len as usize).min(insns.len());
+        let mut blk_gen: u128 = 0;
+        for instr in &insns[start..end] {
+            if let IrInsn::LoadLocalAddr { slot, .. } = *instr {
+                if (slot as usize) < frame_len {
+                    addr_taken |= 1u128 << slot;
+                }
+            }
+            if let Some(d) = instr.written_reg() {
+                if (d as usize) < frame_len {
+                    let bit = 1u128 << d;
+                    blk_gen |= bit;
+                    if insn_always_non_prim_producer(instr) {
+                        non_prim_def |= bit;
+                    }
+                }
+            }
+        }
+        gen[bi] = blk_gen;
+        match block.terminator {
+            IrTerm::Br { target } => {
+                let t = target as usize;
+                if t < nb {
+                    succs[bi][0] = t;
+                    succ_lens[bi] = 1;
+                    preds[t].push(bi);
+                }
+            }
+            IrTerm::BrCond {
+                true_target,
+                false_target,
+                ..
+            } => {
+                let t = true_target as usize;
+                let f = false_target as usize;
+                let mut len = 0usize;
+                if t < nb {
+                    succs[bi][len] = t;
+                    len += 1;
+                    preds[t].push(bi);
+                }
+                if f < nb && f != t {
+                    succs[bi][len] = f;
+                    len += 1;
+                    preds[f].push(bi);
+                }
+                succ_lens[bi] = len as u8;
+            }
+            IrTerm::RetVoid | IrTerm::RetVal { .. } | IrTerm::Throw { .. } => {}
+        }
+        for ex in exceptions {
+            let s = ex.try_start_block as usize;
+            let e = ex.try_end_block as usize;
+            let c = ex.catch_block as usize;
+            if bi >= s && bi < e && c < nb {
+                ex_preds[c].push((bi, ex.catch_reg));
+            }
+        }
+    }
+
+    // Reachability from entry block 0 (normal + exception edges).
+    let mut reachable = vec![false; nb];
+    let mut ex_succs: Vec<Vec<usize>> = vec![Vec::new(); nb];
+    for (c, list) in ex_preds.iter().enumerate() {
+        for &(tb, _) in list {
+            ex_succs[tb].push(c);
+        }
+    }
+    let mut work = vec![0usize];
+    reachable[0] = true;
+    while let Some(u) = work.pop() {
+        for i in 0..(succ_lens[u] as usize) {
+            let v = succs[u][i];
+            if !reachable[v] {
+                reachable[v] = true;
+                work.push(v);
+            }
+        }
+        for &c in &ex_succs[u] {
+            if !reachable[c] {
+                reachable[c] = true;
+                work.push(c);
+            }
+        }
+    }
+
+    // Forward must-def dataflow (meet = intersection).
+    let mut in_def: Vec<u128> = vec![u128::MAX; nb];
+    let mut out_def: Vec<u128> = vec![u128::MAX; nb];
+    in_def[0] = param_mask;
+    out_def[0] = param_mask | gen[0];
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for bi in 1..nb {
+            if !reachable[bi] {
+                continue;
+            }
+            let mut m = u128::MAX;
+            for &p in &preds[bi] {
+                if reachable[p] {
+                    m &= out_def[p];
+                }
+            }
+            for &(tb, creg) in &ex_preds[bi] {
+                if reachable[tb] {
+                    let cbit = if (creg as usize) < frame_len {
+                        1u128 << creg
+                    } else {
+                        0
+                    };
+                    m &= in_def[tb] | cbit;
+                }
+            }
+            if m != in_def[bi] {
+                in_def[bi] = m;
+                out_def[bi] = m | gen[bi];
+                changed = true;
+            }
+        }
+    }
+
+    // Record reads that may occur before a definition AND single-block def/use spans.
+    const NO_BLK: u32 = u32::MAX;
+    const MULTI_BLK: u32 = u32::MAX - 1;
+    let mut def_blk = [NO_BLK; 128];
+    let mut def_li = [0u32; 128];
+    let mut use_blk = [NO_BLK; 128];
+    let mut first_use_li = [u32::MAX; 128];
+    let mut last_use_li = [0u32; 128];
+    let mut used_in_throw: u128 = 0;
+    let mut may_read_before_def: u128 = 0;
+
+    for (bi, block) in blocks.iter().enumerate() {
+        if !reachable[bi] {
+            continue;
+        }
+        let start = block.insns_start as usize;
+        let end = start.saturating_add(block.insns_len as usize).min(insns.len());
+        let mut cur = in_def[bi];
+        for (li, instr) in insns[start..end].iter().enumerate() {
+            let li_u32 = li as u32;
+            let bi_u32 = bi as u32;
+            for_each_insn_read(instr, call_sites, vcall_sites, aux_sites, |u| {
+                let ui = u as usize;
+                if ui < frame_len {
+                    if (cur & (1u128 << ui)) == 0 {
+                        may_read_before_def |= 1u128 << ui;
+                    }
+                    if use_blk[ui] == NO_BLK {
+                        use_blk[ui] = bi_u32;
+                        first_use_li[ui] = li_u32;
+                        last_use_li[ui] = li_u32;
+                    } else if use_blk[ui] == bi_u32 {
+                        if li_u32 < first_use_li[ui] {
+                            first_use_li[ui] = li_u32;
+                        }
+                        if li_u32 > last_use_li[ui] {
+                            last_use_li[ui] = li_u32;
+                        }
+                    } else {
+                        use_blk[ui] = MULTI_BLK;
+                    }
+                }
+            });
+            if let Some(d) = instr.written_reg() {
+                let di = d as usize;
+                if di < frame_len {
+                    cur |= 1u128 << di;
+                    if def_blk[di] == NO_BLK {
+                        def_blk[di] = bi_u32;
+                        def_li[di] = li_u32;
+                    } else {
+                        def_blk[di] = MULTI_BLK;
+                    }
+                }
+            }
+        }
+        let term_li = (end - start) as u32;
+        let term_read = match block.terminator {
+            IrTerm::RetVal { reg } | IrTerm::BrCond { cond: reg, .. } => Some((reg, false)),
+            IrTerm::Throw { reg, .. } => Some((reg, true)),
+            IrTerm::RetVoid | IrTerm::Br { .. } => None,
+        };
+        if let Some((u, is_throw)) = term_read {
+            let ui = u as usize;
+            if ui < frame_len {
+                if (cur & (1u128 << ui)) == 0 {
+                    may_read_before_def |= 1u128 << ui;
+                }
+                if is_throw {
+                    used_in_throw |= 1u128 << ui;
+                }
+                let bi_u32 = bi as u32;
+                if use_blk[ui] == NO_BLK {
+                    use_blk[ui] = bi_u32;
+                    first_use_li[ui] = term_li;
+                    last_use_li[ui] = term_li;
+                } else if use_blk[ui] == bi_u32 {
+                    if term_li < first_use_li[ui] {
+                        first_use_li[ui] = term_li;
+                    }
+                    if term_li > last_use_li[ui] {
+                        last_use_li[ui] = term_li;
+                    }
+                } else {
+                    use_blk[ui] = MULTI_BLK;
+                }
+            }
+        }
+    }
+
+    let mut null_mask: u128 = 0;
+    let mut gc_local_mask: u128 = 0;
+    for r in first_local..frame_len {
+        let bit = 1u128 << r;
+        let is_prom = promoted.get(r).copied().unwrap_or(false);
+        let is_fused_bool = !bool_mem_needed.get(r).copied().unwrap_or(true)
+            && rt.get(r).copied() == Some(IrType::Bool);
+        let pinned = ((addr_taken | catch_regs) & bit) != 0;
+        let is_dead = !pinned && !reg_reads.get(r).copied().unwrap_or(true);
+        if is_prom || is_fused_bool || is_dead {
+            continue;
+        }
+        let is_non_gc_prim = !pinned
+            && (non_prim_def & bit) == 0
+            && rt.get(r).copied().is_some_and(is_non_gc_primitive_type);
+        if is_non_gc_prim {
+            if (may_read_before_def & bit) != 0 {
+                null_mask |= bit;
+            }
+            continue;
+        }
+        // Single-block non-GC-live temporary (any type, including Ref/Str/Unknown).
+        if !pinned
+            && (used_in_throw & bit) == 0
+            && reg_defs.get(r).copied().unwrap_or(0) == 1
+            && def_blk[r] < nb as u32
+            && use_blk[r] == def_blk[r]
+            && first_use_li[r] > def_li[r]
+        {
+            let b = &blocks[def_blk[r] as usize];
+            let start = b.insns_start as usize;
+            let len = b.insns_len as usize;
+            let from = def_li[r] as usize + 1;
+            let to_excl = (last_use_li[r] as usize + 1).min(len);
+            let mut safe = true;
+            for j in from..to_excl {
+                if insn_may_gc_while_args_live(&insns[start + j], rt) {
+                    safe = false;
+                    break;
+                }
+            }
+            if safe {
+                continue;
+            }
+        }
+        null_mask |= bit;
+        gc_local_mask |= bit;
+    }
+
+    (null_mask, gc_local_mask)
+}
+
 #[cfg(test)]
 #[path = "analysis_tests.rs"]
 mod analysis_tests;
