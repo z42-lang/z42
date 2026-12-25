@@ -1,0 +1,120 @@
+// requires-caps: threads
+// CancellationSource 超时构造、CreateLinked、Dispose 以及 CancellationToken 便捷入口。
+namespace Z42CoreCancellationLinkedTimeoutTests;
+
+using Std.Harness;
+using Std.Threading;
+
+[Test]
+void test_timeout_constructor_and_dispose() {
+    Assert.Throws("ArgumentOutOfRangeException", () => new CancellationSource(-1));
+
+    using var immediate = new CancellationSource(0);
+    Assert.True(immediate.IsCanceled);
+    Assert.True(immediate.Token.IsCanceled);
+
+    using var timed = new CancellationSource(30);
+    Assert.False(timed.IsCanceled);
+    Task.Delay(120).Wait();
+    Assert.True(timed.IsCanceled);
+
+    // 到期前 Dispose 应取消定时器，之后不应被自动取消。
+    var canceledBeforeFire = new CancellationSource(60);
+    canceledBeforeFire.Dispose();
+    canceledBeforeFire.Dispose();
+    Task.Delay(120).Wait();
+    Assert.False(canceledBeforeFire.IsCanceled);
+}
+
+[Test]
+void test_create_linked_two_tokens_propagates_and_isolates() {
+    using var p1 = new CancellationSource();
+    using var p2 = new CancellationSource();
+    using var linked = CancellationSource.CreateLinked(p1.Token, p2.Token);
+
+    int[] fired = new int[1];
+    using var sub = linked.Token.Register(() => { fired[0] = fired[0] + 1; });
+
+    Assert.False(linked.IsCanceled);
+    p2.Cancel();
+    Assert.True(linked.IsCanceled);
+    Assert.False(p1.IsCanceled);
+    Assert.Equal(1, fired[0]);
+
+    // 取消子源不影响父源。
+    using var a = new CancellationSource();
+    using var b = new CancellationSource();
+    using var child = CancellationSource.CreateLinked(a.Token, b.Token);
+    child.Cancel();
+    Assert.True(child.IsCanceled);
+    Assert.False(a.IsCanceled);
+    Assert.False(b.IsCanceled);
+}
+
+[Test]
+void test_create_linked_array_pre_canceled_and_dispose() {
+    Assert.Throws("ArgumentNullException", () => CancellationSource.CreateLinked(null));
+
+    using var already = new CancellationSource();
+    already.Cancel();
+    using var live = new CancellationSource();
+
+    CancellationToken[] arr = new CancellationToken[] { CancellationToken.None, live.Token, already.Token };
+    using var linkedAlready = CancellationSource.CreateLinked(arr);
+    Assert.True(linkedAlready.IsCanceled);
+
+    // Dispose 解除链接后，父再取消不影响子源。
+    using var p = new CancellationSource();
+    var detached = CancellationSource.CreateLinked(p.Token, CancellationToken.None);
+    detached.Dispose();
+    p.Cancel();
+    Assert.False(detached.IsCanceled);
+}
+
+[Test]
+void test_create_linked_wakes_bound_task() {
+    using var p1 = new CancellationSource();
+    using var p2 = new CancellationSource();
+    using var linked = CancellationSource.CreateLinked(p1.Token, p2.Token);
+
+    bool[] caught = new bool[1];
+    using var scope = Task.Scope();
+    Task waiter = scope.Spawn(() => {
+        try {
+            using var bind = Cancellation.Bind(linked);
+            Task.Delay(5000).Wait();
+        } catch (OperationCanceledException e) {
+            caught[0] = true;
+        }
+    });
+    Task.Delay(30).Wait();
+    p1.Cancel();
+    waiter.Wait();
+    Assert.True(caught[0]);
+}
+
+[Test]
+void test_token_none_throw_and_register() {
+    CancellationToken none = CancellationToken.None;
+    Assert.False(none.IsCanceled);
+    none.ThrowIfCancellationRequested();
+    int[] hits = new int[1];
+    using var noneSub = none.Register(() => { hits[0] = hits[0] + 1; });
+    Assert.Equal(0, hits[0]);
+
+    using var cts = new CancellationSource();
+    Assert.Throws("ArgumentNullException", () => cts.Token.Register(null));
+    cts.Token.ThrowIfCancellationRequested();
+
+    var unreg = cts.Token.Register(() => { hits[0] = hits[0] + 10; });
+    unreg.Dispose();
+    using var kept = cts.Token.Register(() => { hits[0] = hits[0] + 1; });
+
+    cts.Cancel();
+    Assert.Equal(1, hits[0]);
+    Assert.Throws("OperationCanceledException", () => cts.Token.ThrowIfCancellationRequested());
+
+    // 已取消令牌上注册回调应立即同步执行。
+    cts.Token.Register(() => { hits[0] = hits[0] + 5; });
+    Assert.Equal(6, hits[0]);
+}
