@@ -710,6 +710,21 @@ impl TaskRuntime {
             self.timers.cancel(timer_id);
         }
     }
+
+    pub(crate) fn link_cancel_parent(
+        &self,
+        exec: &crate::exec::ThreadExecState,
+        parent_id: u64,
+        child_id: u64,
+    ) {
+        if self.cancellation.link_linked_parent(parent_id, child_id) {
+            self.cancel_node_cascade_sync(exec, child_id);
+        }
+    }
+
+    pub(crate) fn dispose_cancel_source(&self, node_id: u64) {
+        self.cancellation.detach_linked_parents_and_timers(node_id);
+    }
 }
 
 /// The caller still owns this chain: it never reached the scheduler's park step.

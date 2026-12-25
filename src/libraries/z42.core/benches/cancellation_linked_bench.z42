@@ -1,0 +1,30 @@
+// requires-caps: threads
+// CancellationSource.CreateLinked + Dispose 高频建链拆链基准。
+namespace Z42CancellationLinkedBench;
+
+using Std.Harness;
+using Std.Threading;
+
+[Benchmark]
+void cancellation_create_linked_dispose(Bencher b) {
+    using var p1 = new CancellationSource();
+    using var p2 = new CancellationSource();
+    CancellationToken t1 = p1.Token;
+    CancellationToken t2 = p2.Token;
+    b.iter(() => {
+        for (int i = 0; i < 256; i = i + 1) {
+            using var linked = CancellationSource.CreateLinked(t1, t2);
+            GC.KeepAlive(linked);
+        }
+    });
+}
+
+[Test]
+void test_cancellation_linked_bench_runs() {
+    using var p1 = new CancellationSource();
+    using var p2 = new CancellationSource();
+    using var linked = CancellationSource.CreateLinked(p1.Token, p2.Token);
+    Assert.False(linked.IsCanceled);
+    p1.Cancel();
+    Assert.True(linked.IsCanceled);
+}

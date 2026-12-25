@@ -282,3 +282,49 @@ fn linking_to_an_already_canceled_parent_delivers_existing_child_work_once() {
     assert_eq!(rt.pop_fired_callback(), 0);
     assert_eq!(rt.take_and_cleanup_wait_slot(slot).unwrap().outcome(), (WAIT_CANCELED, 0));
 }
+
+#[test]
+fn linked_source_propagates_and_disposes_cleanly() {
+    let rt = TaskRuntime::new();
+    let p1 = rt.new_cancel_node(0);
+    let p2 = rt.new_cancel_node(0);
+    let child = rt.new_cancel_node(0);
+    assert!(!rt.cancellation.link_linked_parent(p1, child));
+    assert!(!rt.cancellation.link_linked_parent(p2, child));
+
+    // Dispose detaches both parents so subsequent parent cancel does not affect child,
+    // while child's IsCanceled remains queryable until owner release.
+    rt.dispose_cancel_source(child);
+    rt.cancel_node_cascade(p1);
+    assert!(!rt.cancellation.is_canceled(child));
+
+    // Re-link to already-canceled p1 reports true immediately.
+    assert!(rt.cancellation.link_linked_parent(p1, child));
+    rt.cancel_node_cascade(child);
+    assert!(rt.cancellation.is_canceled(child));
+
+    rt.cancellation.release_owner(child);
+    rt.cancellation.release_owner(p1);
+    rt.cancellation.release_owner(p2);
+    assert_eq!(cancel_snapshot(&rt), CancelSnapshot::default());
+}
+
+#[test]
+fn linked_source_gc_reclaims_extra_parents_without_dispose() {
+    let rt = TaskRuntime::new();
+    let p1 = rt.new_cancel_node(0);
+    let p2 = rt.new_cancel_node(0);
+    let child = rt.new_cancel_node(0);
+    assert!(!rt.cancellation.link_linked_parent(p1, child));
+    assert!(!rt.cancellation.link_linked_parent(p2, child));
+
+    // Release owners of both parents first: they stay alive only because child references them.
+    rt.cancellation.release_owner(p1);
+    rt.cancellation.release_owner(p2);
+    assert_eq!(cancel_snapshot(&rt).retired_other, 2);
+
+    // Releasing child's owner without explicit Dispose must unlink both extra_parents and reclaim all 3 nodes.
+    rt.cancellation.release_owner(child);
+    assert_eq!(cancel_snapshot(&rt), CancelSnapshot::default());
+}
+

@@ -98,6 +98,11 @@ public static class Cancellation {
             return new CancelCallbackSub(0, 0);
         }
 
+        return Cancellation.RegisterOnNode(nodeId, onCancel);
+    }
+
+    internal static IDisposable RegisterOnNode(long nodeId, Action onCancel) {
+        if (nodeId <= 0) { return new CancelCallbackSub(0, 0); }
         long cbId = Cancellation._storeCallback(onCancel);
         if (!Cancellation._registerCallback(nodeId, cbId)) {
             Cancellation.RemoveCallback(cbId);
@@ -191,12 +196,57 @@ public static class Cancellation {
 }
 
 /// 外部事件驱动的独立协作式取消信号源，可通过 `Cancellation.Bind` 接入任意任务子树。
-public sealed class CancellationSource {
+public sealed class CancellationSource : IDisposable {
     private readonly long[] _handle;
 
     /// 创建一个初始未取消的独立 `CancellationSource`。
     public CancellationSource() {
         this._handle = CancellationSource._sourceOwned();
+    }
+
+    /// 创建一个在 `timeoutMillis` 毫秒后自动取消的 `CancellationSource`（`0` 立即取消）。
+    /// @throws ArgumentOutOfRangeException `timeoutMillis < 0` 时。
+    public CancellationSource(long timeoutMillis) {
+        if (timeoutMillis < 0) {
+            throw new ArgumentOutOfRangeException("timeoutMillis");
+        }
+        this._handle = CancellationSource._sourceOwned();
+        this.CancelAfter(timeoutMillis);
+    }
+
+    /// 创建链接到两个令牌的派生 `CancellationSource`，任一父令牌取消时自动级联取消。
+    ///
+    /// 使用完毕建议调用 `Dispose()`（或 `using`）及时解除与父令牌的链接。
+    public static CancellationSource CreateLinked(CancellationToken token1, CancellationToken token2) {
+        var linked = new CancellationSource();
+        long childId = linked._handle[0];
+        if (token1._nodeId > 0) {
+            CancellationSource._linkParent(token1._nodeId, childId);
+            GC.KeepAlive(token1._owner);
+        }
+        if (token2._nodeId > 0) {
+            CancellationSource._linkParent(token2._nodeId, childId);
+            GC.KeepAlive(token2._owner);
+        }
+        GC.KeepAlive(linked._handle);
+        return linked;
+    }
+
+    /// 创建链接到一组令牌的派生 `CancellationSource`；任一父令牌取消时自动级联取消本源。
+    /// @throws ArgumentNullException `tokens` 为 null 时。
+    public static CancellationSource CreateLinked(CancellationToken[] tokens) {
+        if (tokens == null) { throw new ArgumentNullException("tokens"); }
+        var linked = new CancellationSource();
+        long childId = linked._handle[0];
+        for (int i = 0; i < tokens.Length; i = i + 1) {
+            CancellationToken t = tokens[i];
+            if (t._nodeId > 0) {
+                CancellationSource._linkParent(t._nodeId, childId);
+                GC.KeepAlive(t._owner);
+            }
+        }
+        GC.KeepAlive(linked._handle);
+        return linked;
     }
 
     /// 该取消源是否已触发取消。
@@ -231,6 +281,12 @@ public sealed class CancellationSource {
         }
     }
 
+    /// 解除本源与所有链接父令牌的关联并取消尚未触发的 `CancelAfter` 定时器（幂等，释放后仍可查询 `IsCanceled`）。
+    public void Dispose() {
+        CancellationSource._sourceDispose(this._handle[0]);
+        GC.KeepAlive(this._handle);
+    }
+
     [Native("__cancel_source_owned")]
     private static extern long[] _sourceOwned();
 
@@ -242,6 +298,12 @@ public sealed class CancellationSource {
 
     [Native("__cancel_node_cancel_after")]
     private static extern void _nodeCancelAfter(long nodeId, long millis);
+
+    [Native("__cancel_link_parent")]
+    private static extern void _linkParent(long parentId, long childId);
+
+    [Native("__cancel_source_dispose")]
+    private static extern void _sourceDispose(long nodeId);
 }
 
 /// 传播协作式取消信号的轻量只读值令牌。
@@ -256,6 +318,9 @@ public struct CancellationToken {
         this._nodeId = nodeId;
     }
 
+    /// 永不取消的空令牌。
+    public static CancellationToken None => new CancellationToken(0);
+
     /// 关联的取消节点是否已触发取消（默认空令牌恒返回 false）。
     public bool IsCanceled {
         get {
@@ -263,5 +328,22 @@ public struct CancellationToken {
             GC.KeepAlive(this._owner);
             return canceled;
         }
+    }
+
+    /// 若本令牌已触发取消，立即抛出 `OperationCanceledException`。
+    public void ThrowIfCancellationRequested() {
+        if (this.IsCanceled) {
+            throw new OperationCanceledException();
+        }
+    }
+
+    /// 在本令牌关联的取消节点上登记回调；若已取消则立即同步执行 `onCancel` 并返回空订阅。
+    /// @throws ArgumentNullException `onCancel` 为 null 时。
+    public IDisposable Register(Action onCancel) {
+        if (onCancel == null) { throw new ArgumentNullException("onCancel"); }
+        if (this._nodeId <= 0) { return new CancelCallbackSub(0, 0); }
+        IDisposable sub = Cancellation.RegisterOnNode(this._nodeId, onCancel);
+        GC.KeepAlive(this._owner);
+        return sub;
     }
 }

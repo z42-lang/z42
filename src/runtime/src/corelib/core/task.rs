@@ -347,6 +347,26 @@ pub(crate) mod typed {
         }
     }
 
+    #[builtin(name = "__cancel_link_parent")]
+    pub(crate) fn cancel_link_parent(ctx: &VmContext, parent_id: i64, child_id: i64) {
+        if parent_id > 0 && child_id > 0 {
+            ctx.core()
+                .exec()
+                .task_runtime
+                .link_cancel_parent(ctx.exec(), parent_id as u64, child_id as u64);
+        }
+    }
+
+    #[builtin(name = "__cancel_source_dispose")]
+    pub(crate) fn cancel_source_dispose(ctx: &VmContext, node_id: i64) {
+        if node_id > 0 {
+            ctx.core()
+                .exec()
+                .task_runtime
+                .dispose_cancel_source(node_id as u64);
+        }
+    }
+
     #[builtin(name = "__cancel_current_handle")]
     pub(crate) fn cancel_current_handle(ctx: &VmContext) -> Value {
         let rt = &ctx.core().exec().task_runtime;
