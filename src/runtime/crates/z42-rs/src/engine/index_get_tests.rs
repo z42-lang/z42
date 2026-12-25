@@ -309,7 +309,6 @@ fn recognizes_tag_guarded_index_get_shape() {
             terminator: IrTerm::Throw {
                 reg: 0,
                 linear_offset: 0,
-                message: crate::engine::ir::AbiStr::EMPTY,
             },
         },
     ];

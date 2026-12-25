@@ -5,7 +5,7 @@ use crate::engine::guarded_field::{
     GuardedFieldGet, GUARDED_FIELD_OP_LOAD, GUARDED_FIELD_OP_LOAD_NE_ZERO, GUARDED_FIELD_OP_TAG_EQ,
     GUARDED_FIELD_OP_TAG_NE,
 };
-use crate::engine::ir::{AbiStr, IrBlock, IrFunction, IrInsn, IrTerm, IrType};
+use crate::engine::ir::{IrBlock, IrFunction, IrInsn, IrTerm, IrType};
 
 fn make_unary_ir(blocks: &[IrBlock], insns: &[IrInsn], reg_types: &[IrType]) -> IrFunction {
     IrFunction {
@@ -72,7 +72,7 @@ fn recognizes_guarded_field_load_and_ne_zero() {
         IrBlock {
             insns_start: 3,
             insns_len: 0,
-            terminator: IrTerm::Throw { reg: 0, linear_offset: 0, message: AbiStr::EMPTY },
+            terminator: IrTerm::Throw { reg: 0, linear_offset: 0 },
         },
         IrBlock {
             insns_start: 3,
@@ -105,7 +105,7 @@ fn recognizes_guarded_field_load_and_ne_zero() {
         IrBlock {
             insns_start: 3,
             insns_len: 0,
-            terminator: IrTerm::Throw { reg: 0, linear_offset: 0, message: AbiStr::EMPTY },
+            terminator: IrTerm::Throw { reg: 0, linear_offset: 0 },
         },
         IrBlock {
             insns_start: 3,
