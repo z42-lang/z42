@@ -6,16 +6,24 @@ use std::ptr::NonNull;
 
 use crate::object::header::block::{payload_ptr_of, BlockType, GcBlockHeader, BLOCK_ALIGN, FIRST_GEN};
 
-/// Mask isolating the 48-bit header address from a tagged handle (64-bit targets).
+/// Mask isolating the header address from a tagged handle.
+/// On 64-bit targets, the low 48 bits hold the address and the high 16 bits hold the generation.
+/// On 32-bit little-endian targets (such as `wasm32`), `VarGcRef` is `#[repr(C, align(8))]` with
+/// the 32-bit pointer in the low 32 bits and the generation in the high 32 bits.
 #[cfg(target_pointer_width = "64")]
 pub const ADDR_BITS: u32 = 48;
 #[cfg(target_pointer_width = "64")]
 const ADDR_MASK: usize = (1usize << ADDR_BITS) - 1;
 
-/// [`ADDR_MASK`] for native code: AND a handle's bits with it to get the
-/// [`GcBlockHeader`] address (JIT string intrinsics, `object::string::jit_layout`).
+#[cfg(all(target_pointer_width = "32", target_endian = "little"))]
+pub const ADDR_BITS: u32 = 32;
+
+/// Mask for native/fast-path code: AND a handle's 64-bit `AbiValue` payload with it to get the
+/// [`GcBlockHeader`] address.
 #[cfg(target_pointer_width = "64")]
 pub const HANDLE_ADDR_MASK: u64 = ADDR_MASK as u64;
+#[cfg(all(target_pointer_width = "32", target_endian = "little"))]
+pub const HANDLE_ADDR_MASK: u64 = 0xFFFF_FFFF;
 
 /// An 8-byte, type-erased handle to a variable-length GC block. The low 48 bits are the
 /// [`GcBlockHeader`] address, the high 16 bits the block's generation (the header's whole
@@ -24,12 +32,14 @@ pub const HANDLE_ADDR_MASK: u64 = ADDR_MASK as u64;
 /// mixes payload kinds — the block's `type_tag` (not a static `T`) discriminates.
 ///
 /// On 32-bit targets there are no spare high bits, so the generation rides in a separate
-/// `u32` field; the handle is still 8 bytes (4 B pointer + 4 B generation).
+/// `u32` field; `#[repr(C, align(8))]` keeps the handle 8 bytes with `ptr` at offset 0 and
+/// `generation` at offset 4, matching `to_bits()` on little-endian targets (including `wasm32`).
 #[cfg(target_pointer_width = "64")]
 #[derive(Clone, Copy)]
 pub struct VarGcRef(NonNull<GcBlockHeader>);
 
 #[cfg(not(target_pointer_width = "64"))]
+#[repr(C, align(8))]
 #[derive(Clone, Copy)]
 pub struct VarGcRef {
     ptr: NonNull<GcBlockHeader>,
@@ -40,6 +50,10 @@ pub struct VarGcRef {
 // (so a nullable inline reference costs no extra tag byte downstream).
 const _: () = assert!(std::mem::size_of::<VarGcRef>() == 8);
 const _: () = assert!(std::mem::size_of::<Option<VarGcRef>>() == 8);
+#[cfg(not(target_pointer_width = "64"))]
+const _: () = assert!(std::mem::offset_of!(VarGcRef, ptr) == 0);
+#[cfg(not(target_pointer_width = "64"))]
+const _: () = assert!(std::mem::offset_of!(VarGcRef, generation) == 4);
 
 // SAFETY: the block memory is immutable-address + atomically ref-counted-by-GC and lives in
 // a `Mutex`-guarded region; a handle is safe to send/share exactly like `ArrRef`.
