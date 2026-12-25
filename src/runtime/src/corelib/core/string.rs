@@ -69,21 +69,74 @@ pub(crate) mod typed {
     pub(crate) fn byte_length(s: &Str) -> i64 { super::str_byte_length(s) }
 
     #[builtin(name = "__str_index_of_any_ascii", this = "IndexOfAnyAscii", pure)]
-    pub(crate) fn index_of_any_ascii(text: &str, candidates: &str) -> Result<i64, BuiltinError> {
+    pub(crate) fn index_of_any_ascii(text: &Str, candidates: &Str) -> Result<i64, BuiltinError> {
         let mask = ascii_mask(candidates)?;
         if mask == 0 { return Ok(-1); }
         // A matched ASCII byte is always on a scalar boundary.
-        let index = ascii_match(text.as_bytes(), mask);
-        Ok(index.map_or(-1, |i| text[..i].chars().count() as i64))
+        let Some(index) = ascii_match(text.as_bytes(), mask) else {
+            return Ok(-1);
+        };
+        if text.is_known_ascii() {
+            return Ok(index as i64);
+        }
+        Ok(text[..index].chars().count() as i64)
     }
 
-    fn ascii_mask(candidates: &str) -> Result<u128, BuiltinError> {
-        let mut mask = 0u128;
-        for byte in candidates.bytes() {
-            if !byte.is_ascii() {
-                return Err(BuiltinError::Argument("candidates must contain only ASCII characters".into()));
+    #[derive(Clone, Copy)]
+    struct AsciiMaskCache {
+        len: u8,
+        buf: [u8; 64],
+        mask: u128,
+    }
+
+    impl AsciiMaskCache {
+        const EMPTY: Self = Self { len: 0, buf: [0; 64], mask: 0 };
+    }
+
+    thread_local! {
+        static LAST_ASCII_MASK: std::cell::Cell<AsciiMaskCache> = const {
+            std::cell::Cell::new(AsciiMaskCache::EMPTY)
+        };
+    }
+
+    fn ascii_mask(candidates: &Str) -> Result<u128, BuiltinError> {
+        let bytes = candidates.as_bytes();
+        let len = bytes.len();
+        if len == 0 {
+            return Ok(0);
+        }
+        if len <= 64 {
+            let hit = LAST_ASCII_MASK.with(|cell| {
+                let cached = cell.get();
+                if cached.len as usize == len && &cached.buf[..len] == bytes {
+                    Some(cached.mask)
+                } else {
+                    None
+                }
+            });
+            if let Some(mask) = hit {
+                return Ok(mask);
             }
-            mask |= 1u128 << byte;
+        }
+        let mut mask = 0u128;
+        if candidates.is_known_ascii() {
+            for &byte in bytes {
+                mask |= 1u128 << byte;
+            }
+        } else {
+            for &byte in bytes {
+                if !byte.is_ascii() {
+                    return Err(BuiltinError::Argument("candidates must contain only ASCII characters".into()));
+                }
+                mask |= 1u128 << byte;
+            }
+        }
+        if len <= 64 {
+            let mut buf = [0u8; 64];
+            buf[..len].copy_from_slice(bytes);
+            LAST_ASCII_MASK.with(|cell| {
+                cell.set(AsciiMaskCache { len: len as u8, buf, mask });
+            });
         }
         Ok(mask)
     }
@@ -94,7 +147,7 @@ pub(crate) mod typed {
 
     /// Start and result are Unicode scalar indices, even when the scan uses UTF-8 bytes.
     #[builtin(name = "__str_index_of_any_ascii_from", this = "IndexOfAnyAscii", pure)]
-    pub(crate) fn index_of_any_ascii_from(text: &Str, candidates: &str, start: i64) -> Result<i64, BuiltinError> {
+    pub(crate) fn index_of_any_ascii_from(text: &Str, candidates: &Str, start: i64) -> Result<i64, BuiltinError> {
         let mask = ascii_mask(candidates)?;
         let length = string::char_len(text);
         let start = usize::try_from(start).ok().filter(|&i| i <= length).ok_or_else(|| {

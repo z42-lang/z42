@@ -3,7 +3,7 @@ use crate::object::Value;
 
 #[test]
 fn ascii_search_from_uses_scalar_offsets() {
-    let find = |s: &str, start| typed::index_of_any_ascii_from(&s.into(), "\r\n", start).unwrap();
+    let find = |s: &str, start| typed::index_of_any_ascii_from(&s.into(), &"\r\n".into(), start).unwrap();
     assert_eq!(find("x\r\ny", 1), 1);
     assert_eq!(find("x\r\ny", 2), 2);
     assert_eq!(find("é\n😀中\r", 2), 4);
@@ -11,10 +11,10 @@ fn ascii_search_from_uses_scalar_offsets() {
     assert_eq!(find("é\n😀中\r", 5), -1);
     assert_eq!(find("x😀", 0), -1);
     assert_eq!(find("", 0), -1);
-    assert_eq!(typed::index_of_any_ascii_from(&"é\n".into(), "", 0).unwrap(), -1);
-    assert!(typed::index_of_any_ascii_from(&"é".into(), "x", 2).is_err());
-    assert!(typed::index_of_any_ascii_from(&"é".into(), "x", -1).is_err());
-    assert!(typed::index_of_any_ascii_from(&"é".into(), "é", 1).is_err());
+    assert_eq!(typed::index_of_any_ascii_from(&"é\n".into(), &"".into(), 0).unwrap(), -1);
+    assert!(typed::index_of_any_ascii_from(&"é".into(), &"x".into(), 2).is_err());
+    assert!(typed::index_of_any_ascii_from(&"é".into(), &"x".into(), -1).is_err());
+    assert!(typed::index_of_any_ascii_from(&"é".into(), &"é".into(), 1).is_err());
 }
 
 #[test]
@@ -25,13 +25,14 @@ fn ascii_search_preserves_scalar_indices_across_utf8_boundaries() {
             let value = text.as_str().into();
             let length = text.chars().count();
             for candidates in ["\"\\\n", "\0\x7f", "x", ""] {
+                let cand_str = candidates.into();
                 let expected = text.chars().position(|ch| candidates.contains(ch))
                     .map_or(-1, |i| i as i64);
-                assert_eq!(typed::index_of_any_ascii(&text, candidates).unwrap(), expected);
+                assert_eq!(typed::index_of_any_ascii(&value, &cand_str).unwrap(), expected);
                 for start in [0, padding, padding + run, length] {
                     let expected = text.chars().skip(start).position(|ch| candidates.contains(ch))
                         .map_or(-1, |i| (start + i) as i64);
-                    assert_eq!(typed::index_of_any_ascii_from(&value, candidates, start as i64).unwrap(), expected);
+                    assert_eq!(typed::index_of_any_ascii_from(&value, &cand_str, start as i64).unwrap(), expected);
                 }
             }
         }
@@ -313,3 +314,38 @@ fn index_of_fast_paths_agree_between_ascii_and_utf8() {
         }
     }
 }
+
+#[test]
+fn index_of_any_ascii_caches_masks_and_matches_scalar_indices() {
+    let ctx = VmContext::new();
+    let esc: String = (0u8..32).map(|b| b as char).chain(['"', '\\']).collect();
+    let esc_s = ctx.heap().alloc_str(&esc);
+    let same_len_other: String = (33u8..67).map(|b| b as char).collect();
+    let other_s = ctx.heap().alloc_str(&same_len_other);
+    let wide: String = (0u8..96).map(|b| b as char).collect();
+    let wide_s = ctx.heap().alloc_str(&wide);
+    let empty_s = ctx.heap().alloc_str("");
+    let bad_s = ctx.heap().alloc_str("abcé");
+
+    // Repeated calls with same candidates hit cache; ASCII and UTF-8 return scalar indices.
+    let ascii_clean = ctx.heap().alloc_str("abcdefghijklmnopqrstuvwxyz0123456789");
+    let ascii_hit = ctx.heap().alloc_str("0123456789abcdef\nghi");
+    let utf8_hit = ctx.heap().alloc_str("你好😀world\"end");
+    for _ in 0..3 {
+        assert_eq!(typed::index_of_any_ascii(&ascii_clean, &esc_s).unwrap(), -1);
+        assert_eq!(typed::index_of_any_ascii(&ascii_hit, &esc_s).unwrap(), 16);
+        assert_eq!(typed::index_of_any_ascii(&utf8_hit, &esc_s).unwrap(), 8);
+    }
+
+    // Same-length different candidate string must invalidate the cache entry cleanly.
+    assert_eq!(typed::index_of_any_ascii(&ascii_clean, &other_s).unwrap(), 26); // '0' (48 in 33..67)
+    // > 64 byte candidate set bypasses cache and matches properly.
+    assert_eq!(typed::index_of_any_ascii(&ascii_clean, &wide_s).unwrap(), 26); // '0' (48 < 96)
+    // Empty candidates -> -1; non-ASCII candidates -> error.
+    assert_eq!(typed::index_of_any_ascii(&ascii_hit, &empty_s).unwrap(), -1);
+    assert!(typed::index_of_any_ascii(&ascii_hit, &bad_s).is_err());
+    // index_of_any_ascii_from shares the same cache and handles start offset.
+    assert_eq!(typed::index_of_any_ascii_from(&utf8_hit, &esc_s, 3).unwrap(), 8);
+    assert_eq!(typed::index_of_any_ascii_from(&utf8_hit, &esc_s, 9).unwrap(), -1);
+}
+

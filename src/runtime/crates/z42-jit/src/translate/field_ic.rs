@@ -2738,7 +2738,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         }
     }
 
-    fn age_of(&mut self, tt: CValue) -> CValue {
+    pub(super) fn age_of(&mut self, tt: CValue) -> CValue {
         let shifted = self.builder.ins().ushr_imm_u(tt, self.layout.obj_age_shift);
         self.builder
             .ins()
