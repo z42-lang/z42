@@ -206,11 +206,6 @@ public static partial class MaySuspendInfer {
         if (fqn == "Std.Threading.Monitor") {
             return md.Name == "EnterAsyncShielded" || md.Name == "WaitAdaptive";
         }
-        if (fqn == "Std.IO.File") {
-            return md.Name == "ReadAllText" || md.Name == "WriteAllText" || md.Name == "AppendAllText"
-                || md.Name == "ReadAllBytes" || md.Name == "WriteAllBytes"
-                || md.Name == "WriteAllTextAtomic" || md.Name == "WriteAllBytesAtomic";
-        }
         if (fqn == "Std.IO.Console") {
             return md.Name == "ReadLine" || md.Name == "ReadBytes";
         }

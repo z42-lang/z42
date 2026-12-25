@@ -1,0 +1,61 @@
+// requires-caps: fs, threads
+// 整文件读写是普通同步原生调用：任务内直接停放执行，禁挂起边界内可用，多任务并发读写结果正确。
+namespace Z42CoreFileWholeInTaskTests;
+
+using Std.IO;
+using Std.Threading;
+using Std.Harness;
+
+sealed class WholeFileCtorFixture {
+    public string Text;
+    public int Bytes;
+    public WholeFileCtorFixture(string dir) {
+        string p = Path.Join(dir, "ctor.txt");
+        File.WriteAllText(p, "ab");
+        File.AppendAllText(p, "c");
+        File.WriteAllTextAtomic(Path.Join(dir, "atomic.txt"), "z");
+        File.WriteAllBytes(Path.Join(dir, "b.bin"), new byte[3]);
+        File.WriteAllBytesAtomic(Path.Join(dir, "c.bin"), new byte[2]);
+        this.Text = File.ReadAllText(p) + File.ReadAllText(Path.Join(dir, "atomic.txt"));
+        this.Bytes = File.ReadAllBytes(Path.Join(dir, "b.bin")).Length + File.ReadAllBytes(Path.Join(dir, "c.bin")).Length;
+    }
+}
+
+[Test]
+void test_constructor_reads_and_writes_whole_files_inside_task() {
+    string dir = File.CreateTempDir("z42-file-whole");
+    using var scope = Task.Scope();
+    Task<WholeFileCtorFixture> t = scope.Spawn(() => new WholeFileCtorFixture(dir));
+    WholeFileCtorFixture f = t.Result();
+    Assert.Equal("abcz", f.Text);
+    Assert.Equal(5, f.Bytes);
+    Directory.Delete(dir, true);
+}
+
+int _readWriteRounds(string dir, int id, int rounds) {
+    string p = Path.Join(dir, "t" + id.ToString() + ".txt");
+    int ok = 0;
+    for (int i = 0; i < rounds; i = i + 1) {
+        string want = id.ToString() + ":" + i.ToString();
+        File.WriteAllText(p, want);
+        if (File.ReadAllText(p) == want) { ok = ok + 1; }
+    }
+    return ok;
+}
+
+[Test]
+void test_concurrent_tasks_read_and_write_whole_files() {
+    string dir = File.CreateTempDir("z42-file-whole");
+    using var scope = Task.Scope();
+    Task<int>[] tasks = new Task<int>[8];
+    for (int id = 0; id < tasks.Length; id = id + 1) {
+        int captured = id;
+        tasks[id] = scope.Spawn(() => _readWriteRounds(dir, captured, 16));
+    }
+    int total = 0;
+    for (int id = 0; id < tasks.Length; id = id + 1) {
+        total = total + tasks[id].Result();
+    }
+    Assert.Equal(8 * 16, total);
+    Directory.Delete(dir, true);
+}

@@ -105,12 +105,7 @@ internal sealed class _FileLinesEnumerator : IEnumerator<string> {
 
     private int _readNextChunk() {
         Cancellation.CheckRequested();
-        long slot = this._slotId;
-        byte[] buf = this._chunk;
-        if (!Monitor.CanSuspend()) {
-            return FileStreamNative._FileRead(slot, buf, 0, buf.Length);
-        }
-        return Task.Blocking(() => FileStreamNative._FileRead(slot, buf, 0, buf.Length));
+        return FileStreamNative._FileRead(this._slotId, this._chunk, 0, this._chunk.Length);
     }
 
     private void _appendBytes(byte[] src, int offset, int count, ref int lineLen) {

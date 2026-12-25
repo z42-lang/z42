@@ -156,8 +156,8 @@ sequenceDiagram
 - **M:N 调度器、PAL Reactor 与阻塞池**：
   - `WorkerPool` 维护工作线程和缓存行对齐的无锁可窃取环形队列（`WorkerRing`），并在基础工作线程进入阻塞调用导致可用并发度不足时按需补齐弹性补偿线程。载体在量子边界批量发布本地就绪任务，跳过已结束的条目，并按批量与休眠线程数的较小值定向唤醒工作线程。
   - 网络就绪由 PAL Reactor 驱动：采用单次触发（Linux/Android `EPOLLONESHOT | EPOLLRDHUP` 区分首次 `ADD` 与后续 `MOD`、macOS/BSD `EV_ONESHOT`）避免连续非阻塞读写期间的后台轮询线程伪唤醒，通过原子位图直接短路粘性读端 EOF/错误，且唤醒信号经原子去重合并；反应器注册表与句柄槽位表（`ResourceRegistry`）均按 16 分片缓存行对齐，非阻塞小块读写（≤ 16 KiB）复用线程本地缓冲以避免每包堆分配与大栈帧清零。定时器使用带索引的最小堆，按单调截止时间和登记序号排序，空堆时跳过单调时钟读取，取消通过槽位和代数校验后移除。
-  - `BlockingPool`（上限由 `Z42_BLOCKING_MAX_THREADS` 控制）负责 `Task.Blocking`、文件流、DNS 与 TLS 阻塞卸载，并在出队执行前快速跳过已取消或已超时的排队作业。
-  - 路径型文件系统 builtin（复制、移动、删除、建删目录、目录枚举、`Path.Glob`、临时文件与链接等）不经 `BlockingPool`，也不是挂起点：它们返回 `Blocking<…>` 或标注 `blocking`，在载体上停放执行（`NativeParkGuard`），进入停放即触发上面的补偿线程，同时 GC 不必等待该线程。因此这些 API 保持同步签名，构造器等禁挂起边界内也能直接调用，同一调度器上的其他任务照常推进。
+  - `BlockingPool`（上限由 `Z42_BLOCKING_MAX_THREADS` 控制）负责 `Task.Blocking`（进程等待、管道、控制台读等无界阻塞）、DNS 与 TLS 阻塞卸载，并在出队执行前快速跳过已取消或已超时的排队作业。
+  - 文件系统 builtin（整文件读写、`FileStream` 与按行读取的块读写、复制、移动、删除、建删目录、目录枚举、`Path.Glob`、临时文件与链接等）不经 `BlockingPool`，也不是挂起点：它们返回 `Blocking<…>` 或标注 `blocking`，在载体上停放执行（`NativeParkGuard`），进入停放即触发上面的补偿线程，同时 GC 不必等待该线程。因此这些 API 保持同步签名，构造器等禁挂起边界内也能直接调用，同一调度器上的其他任务照常推进；省去委托分配、阻塞池交接与任务挂起恢复，小块读写的单次开销随之下降。
   - `Monitor` 的持有者身份扩展为 `ExecOwner`（`OsThread | Task`），使 `Channel<T>`、`Semaphore` 与 `Selector` 在 OS 线程和异步任务间双向互通；释放锁或单次脉冲仅唤醒单一有效竞争者并自动跳过已取消等待槽，OS 线程退出时自动回收外部线程标签。
 - 宿主可用 `z42_host_poll(vm, budget)` 按预算驱动任务。
 - **可观测性**：`exception.rs` 的 `populate_stack_trace` 在活跃帧之后沿当前任务的 `Continuation.next` 链拼接完整异步栈，跨子任务重抛时追加分隔行与父任务栈；采样 Profiler 遍历 `Continuation` 链输出不断裂火焰图；`RuntimeCounters` 统计 `async_suspensions`、`tasks_spawned`、`work_steals` 与 `carrier_compensations`，`Z42_TASK_DUMP` 导出在途挂起任务。
