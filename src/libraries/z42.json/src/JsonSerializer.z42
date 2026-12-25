@@ -117,7 +117,7 @@ public static class JsonSerializer {
 
     private static JsonValue _longToJson(long value, JsonWriteBuffer writer) {
         if (writer == null) { return JsonValue.OfLong(value); }
-        writer.Put(value.ToString());
+        writer.PutLong(value);
         return null;
     }
 
