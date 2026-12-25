@@ -336,7 +336,7 @@ string _buildAndResolveRun(string manifest, string binName, bool isRelease, bool
     if (!reuse) {
         string[] args = isRelease ? new string[]{ "build", manifest, "--release", "--quiet" }
             : new string[]{ "build", manifest, "--quiet" };
-        errCode = _compileApplication(pm, manifest, _hostRid(), "", args);
+        errCode = _forwardZ42b(args);
         if (errCode != 0) { return ""; }
     }
 

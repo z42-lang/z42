@@ -1,4 +1,5 @@
 desc = "桌面发布：包里的 z42c 构建 → z42 publish 出 apphost → 对着一份已安装形态的 SDK 运行；工程的 [profile.release.runtime] 必须经侧车到达发布出的程序（见 README）"
+tags = ["launcher"]
 
 [[step]]
 tool = "z42c"
@@ -22,6 +23,25 @@ to = "ahome"
 [[step]]
 tool = "exec"
 target = "app/app{exe}"
+args = ["x"]
+env = { Z42_HOME = "{case}/ahome" }
+stdout_contains = ["APPHOST_OK", "GC_SRC=app-config"]
+
+# 桌面端允许把 apphost 发布到清单父目录（同 scripts/xtask.z42.toml 的 publish_dir = ".."）
+[[step]]
+tool = "copy"
+from = "app"
+to = "parent/scripts"
+
+[[step]]
+args = ["publish", "{case}/parent/scripts/app.z42.toml", "-o", "{case}/parent"]
+env = { Z42_APPHOST_TEMPLATE = "{apphost_template}" }
+exit = 0
+exists = ["parent/app{exe}", "parent/app.zpkg"]
+
+[[step]]
+tool = "exec"
+target = "parent/app{exe}"
 args = ["x"]
 env = { Z42_HOME = "{case}/ahome" }
 stdout_contains = ["APPHOST_OK", "GC_SRC=app-config"]

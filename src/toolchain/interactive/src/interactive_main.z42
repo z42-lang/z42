@@ -1,118 +1,154 @@
-// z42i —— z42 交互式 REPL 入口（add-z42-repl 阶段 3）。
+// z42i —— z42 交互式 REPL 入口。
 //
-// read-eval-print 循环：逐行读取累积 → parser 权威的 Completeness.IsIncomplete 判「写完没」（没写完
-// 续读）→ `.` 元指令 or Script.Eval 求值 → 打印结果（null 抑制）。`-c "expr"` 单次求值后退出。
-// 求值引擎 = z42.scripting
-// （编译每轮源 → 内存加载 → 反射调用；跨轮 var carry-forward）。
+// 命令面由 `InteractiveCommand`（`Std.Cli.Command`）声明式定义：支持 `-c <expr>` 单次求值、
+// `-V/--version`、`-h/--help`，无 `-c` 时进入交互式 read-eval-print 循环。
+// 求值引擎 = `z42.scripting`（编译每轮源 → 内存加载 → 反射调用；跨轮 var carry-forward）。
 namespace Z42Interactive;
 
+using Std.Cli;
 using Std.IO;
-using Z42.Scripting;
 using Std.Repl;
-using Std.Threading;   // Thread（add-repl-prewarm：启动即 spawn 预热 worker）
-using Z42.Package;           // ZpkgWriter.Major/Minor（.version 元指令）——add-package-roles 批 0
-using Z42.Zbc;   // ZbcVersion（.version 元指令）——add-package-roles 批 0
+using Std.Threading;
+using Std.Toml;
+using Z42.Package;
+using Z42.Scripting;
+using Z42.Zbc;
 
 void Main() {
-    string[] argv = Environment.GetCommandLineArgs();
-    int ci = _indexOf(argv, "-c");
-    if (ci >= 0 && ci + 1 < argv.Length) {
-        string code = argv[ci + 1];
-        // -c 无续读来源：不完整的代码（缺 } / 操作数等）当语法错误直接退出，不挂起等待输入。
-        if (Completeness.IsIncomplete(code)) {
-            ConsoleError.WriteLine("error: unexpected end of input (incomplete code passed to -c)");
-            Environment.Exit(1);
-        }
-        ScriptState s0 = Script.Create();
-        EvalResult r0 = Script.Eval(s0, code);
-        if (!r0.Success) { ConsoleError.WriteLine(r0.Error); Environment.Exit(1); }
-        if (r0.HasValue && r0.Value != null) { Console.WriteLine(_fmt(r0.Value)); }
-        return;
+    Environment.Exit(new InteractiveCommand().Invoke(Environment.GetCommandLineArgs()));
+}
+
+sealed class InteractiveCommand : Command {
+    private CliOption<string> _evalExpr;
+
+    public InteractiveCommand() : base("z42i", "z42 interactive REPL") {
+        this.EnableVersion();
+        this._evalExpr = this.AddOption<string>("command", "", shortName: "c", valueName: "expr",
+            description: "evaluate <expr>, print the result, and exit");
     }
 
+    public override string VersionText() {
+        return _sdkVersionLine("z42i");
+    }
+
+    public override int Run() {
+        if (this._evalExpr.IsSet) {
+            return _evalOnce(this._evalExpr.Value);
+        }
+        return _runInteractiveLoop();
+    }
+}
+
+int _evalOnce(string code) {
+    // -c 无续读来源：不完整的代码（缺 } / 操作数等）当语法错误直接退出，不挂起等待输入。
+    if (Completeness.IsIncomplete(code)) {
+        ConsoleError.WriteLine("error: unexpected end of input (incomplete code passed to -c)");
+        return 1;
+    }
+    ScriptState s0 = Script.Create();
+    EvalResult r0 = Script.Eval(s0, code);
+    if (!r0.Success) { ConsoleError.WriteLine(r0.Error); return 1; }
+    if (r0.HasValue && r0.Value != null) { Console.WriteLine(_fmt(r0.Value)); }
+    return 0;
+}
+
+int _runInteractiveLoop() {
     Console.WriteLine("z42 REPL — 输入 z42 代码即时求值；. 前缀为元指令（.help / .exit）。");
     ScriptState s = Script.Create();
-    // add-repl-prewarm：启动即 spawn 后台 worker 构建依赖世界（首次 eval 的 ~3.4s 一次性开销），
-    // 与用户在提示符打字并行。主线程随即阻塞在 ReadLine（其原生读取期 GC-safe park，见 corelib/
-    // repl.rs），worker 触发的 GC 不会死等主线程。首次 Eval 顶部 _ensureWarm 会 Join 汇合。
-    // repl-lazy-prelude：worker 只建**骨架**（nsMap 路由 + 惰性 world，不 reconcile prelude / 不预载
-    // usings）→ 秒发布，`1+1` 类纯表达式立即快（哪怕秒回车 _ensureWarm 也只等这个骨架）。首次引用 Std
-    // 符号时由门面 CompileRound 的 E0401 回退按需加载 prelude+usings（前台，一次性）。**不后台 reconcile**：
-    // 本 VM 的 GC 协作会让计算密集的后台线程阻塞主线程 eval（安全点等待）——后台预热反而拖慢 `1+1`。
+    // 启动即 spawn 后台 worker 构建依赖世界骨架（nsMap 路由 + 惰性 world），与用户在提示符打字并行。
+    // 主线程阻塞在 ReadLine（其原生读取期 GC-safe park），首次 Eval 顶部 _ensureWarm 会 Join 汇合。
     s.PrewarmThread = Thread.Start(() => { Script.Prewarm(s); });
-    Repl.SetCompleter("Z42.Scripting.replComplete");   // Tab → 作用域补全（会话变量 / 声明名）
-    Repl.InstallKeywordHighlighting();                 // 输入行语法着色（关键字表取自 Lexer）
-    Repl.SetKeyEditor("Std.Repl.replKeyEdit");         // 缩进感知键位 + 回车整块判定（退格删整级 / Tab 插缩进 / Enter 判写完没；split-z42-repl：ReplEditing 迁 Std.Repl）
-    // 整块多行编辑（add-repl-multiline-editing）：交互（tty）下一次 ReadLine 即读**整条**多行语句——
-    // 回车键重入 ReplEditing 的 "enter" 策略按 Completeness 判写完没，没写完就在缓冲内插换行 + 续行
-    // 缩进（可跨行方向键编辑 / 粘贴回改），写完才提交整块 → 此时 buf=整块、IsIncomplete=false 一轮即求值。
-    // 非交互（管道 / 无 tty）下 ReadLine 退化成读一物理行，故**保留** buf 累积 + IsIncomplete 判定
-    // （承接 add-repl-parser-completeness）——同一循环两模式通吃。续行缩进已下沉回车策略，不再传 initial。
+    Repl.SetCompleter("Z42.Scripting.replComplete");
+    Repl.InstallKeywordHighlighting();
+    Repl.SetKeyEditor("Std.Repl.replKeyEdit");
+    // 交互（tty）下一次 ReadLine 按 Completeness 读整条多行语句；非交互（管道）下逐物理行累积。
     string buf = "";
     while (true) {
-        Completer.SetActive(s);   // 每轮把当前会话交给补全器（.reset 会重建 s → 必须重设）
-        string line = "";
-        if (buf.Length == 0) { line = Repl.ReadLine(">>> "); }
-        else { line = Repl.ReadLine("... "); }
+        Completer.SetActive(s);
+        string line = buf.Length == 0 ? Repl.ReadLine(">>> ") : Repl.ReadLine("... ");
         if (line == null) {
-            // Ctrl-D（EOF）/ Ctrl-C（中断）：续读中（buf 非空）放弃当前多行缓冲、回主提示符；
-            // 主提示符处（buf 空）退出 REPL。用「buf 是否空」定语义，无需区分 Ctrl-C/Ctrl-D。
             Console.WriteLine("");
             if (buf.Length > 0) { buf = ""; continue; }
             break;
         }
-        // 元指令（`.` 前缀）只在首行、单行完整，不参与多行累积。
         if (buf.Length == 0) {
             string t = line.Trim();
             if (t.StartsWith(".")) {
-                if (t == ".exit" || t == ".quit") { break; }
-                else if (t == ".help") { _help(); }
-                else if (t == ".vars") { _vars(s); }
-                else if (t == ".types") { _types(s); }
-                else if (t == ".usings") { _usings(s); }
-                else if (t.StartsWith(".using ")) { _addUsing(s, t); }   // 追加一个 using（注意在 .usings 之后判）
-                else if (t.StartsWith(".type ")) { _showType(s, t); }    // 显示表达式类型（注意在 .types 之后判）
-                else if (t.StartsWith(".members ")) { _showMembers(s, t); }  // 列类型/变量成员
-                else if (t == ".version") { Console.WriteLine(_formatVersion()); }
-                else if (t == ".clear") { _clear(); }
-                else if (t == ".reset") {
-                    // 清空变量/using/声明，回到空白会话（轮次号进程级单调，新会话不会与已加载的 Repl.R{N} 撞名）。
-                    s = Script.Create();
-                    Console.WriteLine("会话已重置（变量 / using / 声明已清空）。");
-                }
-                else { Console.WriteLine("unknown command '" + t + "'; try .help"); }
+                if (_handleMetaCommand(ref s, t)) { break; }
                 continue;
             }
             if (t.Length == 0) { continue; }
         }
-        // 累积到多行缓冲
-        if (buf.Length == 0) { buf = line; } else { buf = buf + "\n" + line; }
-        if (Completeness.IsIncomplete(buf)) { continue; }   // 没写完 → 续读下一行
+        buf = buf.Length == 0 ? line : buf + "\n" + line;
+        if (Completeness.IsIncomplete(buf)) { continue; }
         EvalResult r = Script.Eval(s, buf);
         if (!r.Success) { Console.Write(r.Error); }
         else if (r.HasValue && r.Value != null) { Console.WriteLine(_fmt(r.Value)); }
         buf = "";
     }
+    return 0;
 }
 
-string _fmt(object v) { return "" + v; }   // MVP：ToString via concat（null 已在调用点抑制）
+// 返回 true 表示退出 REPL。
+bool _handleMetaCommand(ref ScriptState s, string t) {
+    if (t == ".exit" || t == ".quit") { return true; }
+    if (t == ".help") { _help(); }
+    else if (t == ".vars") { _vars(s); }
+    else if (t == ".types") { _types(s); }
+    else if (t == ".usings") { _usings(s); }
+    else if (t.StartsWith(".using ")) { _addUsing(s, t); }
+    else if (t.StartsWith(".type ")) { _showType(s, t); }
+    else if (t.StartsWith(".members ")) { _showMembers(s, t); }
+    else if (t == ".version") { Console.WriteLine(_formatVersion()); }
+    else if (t == ".clear") { _clear(); }
+    else if (t == ".reset") {
+        s = Script.Create();
+        Console.WriteLine("会话已重置（变量 / using / 声明已清空）。");
+    }
+    else { Console.WriteLine("unknown command '" + t + "'; try .help"); }
+    return false;
+}
 
-int _indexOf(string[] a, string x) {
-    int i = 0;
-    while (i < a.Length) { if (a[i] == x) { return i; } i = i + 1; }
-    return 0 - 1;
+string _fmt(object v) { return "" + v; }
+
+string _sdkVersionLine(string tool) {
+    string root = Environment.GetEnvironmentVariable("Z42_HOME", "");
+    if (root.Length == 0) {
+        string vm = Environment.GetEnvironmentVariable("Z42_PORTABLE_VM", "");
+        if (vm.Length > 0) {
+            string binDir = Path.GetDirectoryName(vm);
+            if (binDir.Length > 0) {
+                string parent = Path.GetDirectoryName(binDir);
+                root = parent.Length > 0 ? parent : binDir;
+            }
+        }
+    }
+    if (root.Length > 0) {
+        string mf = Path.Join(root, "manifest.toml");
+        if (File.Exists(mf)) {
+            TomlValue doc = TomlValue.Parse(File.ReadAllText(mf));
+            string ver = _manifestStr(doc, "version");
+            string rid = _manifestStr(doc, "rid");
+            string date = _manifestStr(doc, "build-date");
+            if (date.Length > 10) { date = date.Substring(0, 10); }
+            if (ver.Length > 0) {
+                string meta = rid.Length > 0 && date.Length > 0 ? " (" + rid + ", " + date + ")" : "";
+                return tool + " " + ver + meta;
+            }
+        }
+    }
+    return tool + " (dev build)";
+}
+
+string _manifestStr(TomlValue doc, string key) {
+    if (!doc.IsTable() || !doc.ContainsKey("package")) { return ""; }
+    TomlValue pkg = doc.Get("package");
+    if (!pkg.IsTable() || !pkg.ContainsKey(key)) { return ""; }
+    TomlValue v = pkg.Get(key);
+    return v.IsString() ? v.AsString() : "";
 }
 
 // `.version` 元指令：REPL 使用的二进制格式版本（zbc + zpkg，strict-pin 值）。
-//
-// add-package-roles 批 0：本函数原是 `Z42.Scripting.Script.FormatVersion()`，为它一句话，
-// `z42.scripting`（用户面 eval 内核）整包吊着一条 `z42.package`（编译器域）依赖。`.version` 是 REPL
-// **前端的展示职责**，不是 eval 内核的能力 —— 迁来 z42i（SDK-only apphost，依赖编译器域天经地义），
-// scripting 那条依赖随之断掉。
-//
-// 终局：这两个数该由 **VM 自报**（VM 才是「能加载什么格式」的权威；Rust 侧 ZPKG_VERSION_MAJOR/MINOR
-// 已在，只是未经 builtin 暴露给 z42）。届时本函数改调 Std.Runtime、z42i 也不再需要 z42.package。
-// 见 变更 add-package-roles/design.md 批 0 注。
 string _formatVersion() {
     return "zbc " + ZbcVersion.Major.ToString() + "." + ZbcVersion.Minor.ToString()
          + ", zpkg " + ZpkgWriter.Major.ToString() + "." + ZpkgWriter.Minor.ToString();
@@ -136,7 +172,6 @@ void _help() {
 }
 
 void _vars(ScriptState s) {
-    // #34 后：List<string>.ToArray() 跨包正确返回 string[]（不再需 ScriptState 侧绕过访问器）。
     string[] vs = s.VarNames.ToArray();
     if (vs.Length == 0) { Console.WriteLine("  (无会话变量)"); return; }
     int i = 0;
@@ -156,30 +191,23 @@ void _usings(ScriptState s) {
     while (i < us.Length) { Console.WriteLine("  using " + us[i] + ";"); i = i + 1; }
 }
 
-// .using <ns> —— 复用 Script.Eval 的 `using X;` 累积路径（含去重）。
 void _addUsing(ScriptState s, string t) {
-    string ns = t.Substring(7, t.Length - 7).Trim();   // ".using " 占 7 字符
+    string ns = t.Substring(7, t.Length - 7).Trim();
     if (ns.Length == 0) { Console.WriteLine("用法: .using <namespace>"); return; }
     Script.Eval(s, "using " + ns + ";");
     Console.WriteLine("已添加 using " + ns + ";");
 }
 
-// .type <expr> —— 显示表达式的运行期类型名（类 Python `type(x)`）。复用 Script.Eval 求值
-// `(<expr>).GetType().Name`——零新反射管线、对任意表达式都适用（会话变量经 Rewriter 改写）。
-// 表达式被求值一次（与 Python `type(...)` 语义一致，副作用照常发生）。求值失败 → 打印错误。
 void _showType(ScriptState s, string t) {
-    string expr = t.Substring(6, t.Length - 6).Trim();   // ".type " 占 6 字符
+    string expr = t.Substring(6, t.Length - 6).Trim();
     if (expr.Length == 0) { Console.WriteLine("用法: .type <表达式>"); return; }
     EvalResult r = Script.Eval(s, "(" + expr + ").GetType().Name");
     if (!r.Success) { Console.Write(r.Error); return; }
     if (r.HasValue && r.Value != null) { Console.WriteLine(_fmt(r.Value)); }
 }
 
-// .members <类型或变量> —— 列出其成员名。**复用补全器** `replComplete("<arg>.", …)`（类型→静态成员，
-// 会话变量→live 实例成员，含未 reconcile 类型的按需 reconcile）——零新反射管线，与 Tab/ghost 同源。
-// 先 `Script.EnsureWarm` 汇合（.members 可能是首命令、无 eval 触发预热），并把会话交给补全器。
 void _showMembers(ScriptState s, string t) {
-    string arg = t.Substring(9, t.Length - 9).Trim();   // ".members " 占 9 字符
+    string arg = t.Substring(9, t.Length - 9).Trim();
     if (arg.Length == 0) { Console.WriteLine("用法: .members <类型或变量>"); return; }
     Script.EnsureWarm(s);
     Completer.SetActive(s);
@@ -190,11 +218,9 @@ void _showMembers(ScriptState s, string t) {
     while (i < ms.Length) { Console.WriteLine("  " + ms[i]); i = i + 1; }
 }
 
-// .clear —— ANSI 清屏 + 光标归位。z42 词法器不支持 \x1b/\u 转义，故用 (char)27 构造 ESC。
-// 非终端（管道/重定向）下跳过，避免污染输出。
 void _clear() {
     if (!Console.IsTerminal()) { return; }
-    char[] e = new char[1]; e[0] = (char)27;   // ESC；String.FromChars 是 char→string 的既定 idiom
+    char[] e = new char[1]; e[0] = (char)27;
     string esc = String.FromChars(e);
     Console.Write(esc + "[2J" + esc + "[H");
 }

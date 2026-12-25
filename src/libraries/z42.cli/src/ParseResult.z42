@@ -93,6 +93,7 @@ public class ParseResult {
 
     /// 是否命中了 `-h` / `--help`。
     public bool _showHelp;
+    internal bool _showVersion;
 
     /// 全空的初始结果；由 ArgParser.Parse 填充。
     public ParseResult() {
@@ -114,6 +115,7 @@ public class ParseResult {
         this._extrasCount      = 0;
         this._allowExtras      = false;
         this._showHelp         = false;
+        this._showVersion      = false;
     }
 
     /// 返回指定 long-name flag 是否出现过。
@@ -278,4 +280,7 @@ public class ParseResult {
 
     /// argv 里出现过 `-h` / `--help`。
     public bool ShowHelp() { return this._showHelp; }
+
+    /// argv 里出现过 `-V` / `--version`（需调用过 `ArgParser.EnableVersion`）。
+    public bool ShowVersion() { return this._showVersion; }
 }

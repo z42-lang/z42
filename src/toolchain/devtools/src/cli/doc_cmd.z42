@@ -1,42 +1,78 @@
 // z42d doc —— 符号查询：签名、doc 注释与 `file:line`。引擎在编译器域的 z42.doc 包（索引、名字解析、
-// 输出格式都在那里，并有单测）；这里只把命令行映射成查询选项、定索引根与缓存位置、打印结果。
+// 输出格式都在那里，并有单测）；这里只把声明式命令选项映射成查询选项、定索引根与缓存位置、打印结果。
 namespace Z42Devtools;
 
-using Std.IO;
 using Std.Cli;
+using Std.IO;
 using Z42.Doc;
-using Z42.Project;   // UserCache
+using Z42.Project;
 
-public static class DocCommand {
-    public static int Run(ParseResult pr) {
-        string format = pr.GetOption("format");
-        string artifact = pr.GetOption("zdoc");
-        if (artifact.Length > 0 && format.Length > 0) {
+public sealed class DocCommand : Command {
+    [Argument(name: "symbol", description: "Doc ID, qualified-name suffix (Random.NextIntRange) or short name")]
+    public string Symbol = "";
+
+    [Option(shortName: "m", description: "outline a type or namespace: one line per member")]
+    public bool Members = false;
+
+    [Option(shortName: "s", valueName: "query", description: "search names and summaries instead of resolving a symbol")]
+    public string Search = "";
+
+    [Option(description: "include private members in outlines and search results")]
+    public bool Private = false;
+
+    [Option(valueName: "name", description: "only index this package")]
+    public string Pkg = "";
+
+    [Option(valueName: "dir", description: "index root (default: enclosing git repository, else nearest project)")]
+    public string Root = "";
+
+    [Option(description: "print matching entries as JSON")]
+    public bool Json = false;
+
+    [Option(valueName: "fmt", description: "export documentation (mdbook or zdoc)")]
+    public string Format = "";
+
+    [Option(valueName: "file", description: "query a documentation sidecar instead of source")]
+    public string Zdoc = "";
+
+    [Option(valueName: "dir", description: "output directory for --format")]
+    public string Out = "";
+
+    [Option(valueName: "md", description: "resolve the code references in a book page (markdown) to file:line")]
+    public string Page = "";
+
+    [Option(valueName: "symbol", description: "reverse lookup: which book pages / READMEs reference this symbol")]
+    public string Docs = "";
+
+    public DocCommand() : base("doc", "look up symbols and their documentation") { }
+
+    public override int Run() {
+        if (this.Zdoc.Length > 0 && this.Format.Length > 0) {
             ConsoleError.WriteLine("z42 doc: --zdoc cannot be used with --format");
             return 2;
         }
-        string root = pr.GetOption("root");
+        string root = this.Root;
         if (root.Length == 0) { root = SourceTree.FindRoot(Environment.GetCurrentDirectory()); }
         else if (!Path.IsRooted(root)) { root = Path.Normalize(Path.Join(Environment.GetCurrentDirectory(), root)); }
         if (!Directory.Exists(root)) {
             ConsoleError.WriteLine("z42 doc: --root is not a directory: " + root);
             return 2;
         }
-        if (format.Length > 0) { return DocCommand._generate(pr, root, format); }
+        if (this.Format.Length > 0) { return this._generate(root); }
 
         DocQueryOptions o = new DocQueryOptions();
-        o.Query   = pr.GetPositional(0);
-        o.Search  = pr.GetOption("search");
-        o.Members = pr.GetFlag("members");
-        o.Json    = pr.GetFlag("json");
-        o.Private = pr.GetFlag("private");
-        o.Pkg     = pr.GetOption("pkg");
-        o.Page    = pr.GetOption("page");
-        o.Docs    = pr.GetOption("docs");
+        o.Query   = this.Symbol;
+        o.Search  = this.Search;
+        o.Members = this.Members;
+        o.Json    = this.Json;
+        o.Private = this.Private;
+        o.Pkg     = this.Pkg;
+        o.Page    = this.Page;
+        o.Docs    = this.Docs;
         o.Root    = root;
         DocQueryResult r;
-        if (artifact.Length > 0) {
-            r = DocQuery.RunArtifact(o, artifact);
+        if (this.Zdoc.Length > 0) {
+            r = DocQuery.RunArtifact(o, this.Zdoc);
         } else {
             o.CachePath = DocCommand._cachePath(root);
             o.SdkDocsDir = Path.Join(EditorInstall.SdkRoot(), "docs");
@@ -47,31 +83,28 @@ public static class DocCommand {
         return r.Exit;
     }
 
-    // 生成模式：`--format mdbook --out <dir> --pkg <name>` 渲染一个包的 reference 页。
-    private static int _generate(ParseResult pr, string root, string format) {
-        string outDir = pr.GetOption("out");
-        string pkg = pr.GetOption("pkg");
-        if (format != "mdbook" && format != "zdoc") {
-            ConsoleError.WriteLine("z42 doc: unknown --format `" + format + "` (expected `mdbook` or `zdoc`)");
+    private int _generate(string root) {
+        if (this.Format != "mdbook" && this.Format != "zdoc") {
+            ConsoleError.WriteLine("z42 doc: unknown --format `" + this.Format + "` (expected `mdbook` or `zdoc`)");
             return 2;
         }
-        if (outDir.Length == 0) { ConsoleError.WriteLine("z42 doc: --format needs --out <dir>"); return 2; }
-        if (pkg.Length == 0) { ConsoleError.WriteLine("z42 doc: --format needs --pkg <name>"); return 2; }
-        if (!Directory.Exists(outDir)) { Directory.Create(outDir); }
-        DocIndex ix = DocQuery.BuildIndex(root, pkg, "");   // 生成不写共享缓存
+        if (this.Out.Length == 0) { ConsoleError.WriteLine("z42 doc: --format needs --out <dir>"); return 2; }
+        if (this.Pkg.Length == 0) { ConsoleError.WriteLine("z42 doc: --format needs --pkg <name>"); return 2; }
+        if (!Directory.Exists(this.Out)) { Directory.Create(this.Out); }
+        DocIndex ix = DocQuery.BuildIndex(root, this.Pkg, "");
         if (ix.Count() == 0) {
-            ConsoleError.WriteLine("z42 doc: no symbols in package `" + pkg + "`");
+            ConsoleError.WriteLine("z42 doc: no symbols in package `" + this.Pkg + "`");
             return 1;
         }
-        bool zdoc = format == "zdoc";
-        string output = Path.Join(outDir, pkg + (zdoc ? ".zdoc" : ".md"));
-        string contents = zdoc ? DocArtifact.Write(pkg, ix, pr.GetFlag("private")) : DocMd.PackagePage(pkg, DocMd.PkgDir(ix), ix);
+        bool zdoc = this.Format == "zdoc";
+        string output = Path.Join(this.Out, this.Pkg + (zdoc ? ".zdoc" : ".md"));
+        string contents = zdoc ? DocArtifact.Write(this.Pkg, ix, this.Private)
+                               : DocMd.PackagePage(this.Pkg, DocMd.PkgDir(ix), ix);
         File.WriteAllText(output, contents);
         Console.WriteLine("wrote " + output);
         return 0;
     }
 
-    // `<用户缓存根>/doc/<根路径的 key>.idx`；取不到缓存根就不缓存。
     private static string _cachePath(string root) {
         string c = UserCache.Root();
         if (c.Length == 0) { return ""; }

@@ -1,194 +1,262 @@
-// z42 launcher CLI 层：命令树（Std.Cli SubcommandRouter）+ 路由。
+// z42 launcher CLI 层 —— 基于 Std.Cli.Command 的声明式命令树与单向委派路由。
 //
-// 命令分三类：
-//   - launcher 自己实现：run / publish / export / workload，以及帮助和版本请求
-//   - 原样转发给工具：build → z42c（应用钩子和平台工作区由 z42b 编排）；
-//     new / test / bench / clean → z42b；repl → z42i；doc → z42d
-//     （转发命令的参数与帮助由对应工具负责；这里注册只为让 `z42 --help` 列出它们）
-//   - 简写：`z42 <app.zpkg|.zbc|.z42> [-- args]` ≡ `z42 run <app>`（`.z42` = 单文件源码）
+// 职责分工（单向无环）：
+//   - launcher 自身实现：run / publish（Web & 移动端直接编排，桌面端解析 apphost 后转 z42b）/ export / workload / toolchain
+//   - 原样转发 z42b：new / build / test / bench / clean（launcher 不直连 z42c）
+//   - 原样转发 z42i：repl（剥离 VM 级 --mode / --config / --set 后启动交互进程）
+//   - 原样转发 z42d：doc
+//   - 简写与别名：`z42 version`、`z42 help [<cmd>...]`、`z42 <app.zpkg|.zbc|.z42> [-- args]`
 namespace Z42Launcher;
 
 using Std.IO;
 using Std.Cli;
-using Std.Collections;
-using Z42.Project;   // ManifestLocator —— `z42 build` 判定目标是不是 workspace
 
 void _runLauncher(string[] argv) {
-    if (argv.Length == 0) { Console.WriteLine(_launcherRoot().HelpText()); return; }
+    LauncherCommand root = new LauncherCommand();
+    if (argv.Length == 0) {
+        Console.WriteLine(root.HelpText());
+        return;
+    }
     string c0 = argv[0];
-
     if (c0 == "version") { _cmdVersion(); return; }
     if (c0 == "help") { _cmdHelp(_tail(argv, 1)); return; }
     if (c0.EndsWith(".zpkg") || c0.EndsWith(".zbc") || c0.EndsWith(".z42")) { _cmdRun(argv); return; }
-    // run 的 `-- <program args>` 尾巴过不了严格的 ArgParser，走原样解析。
-    if (c0 == "run") { _cmdRun(_tail(argv, 1)); return; }
-    if (c0 == "new" || c0 == "test" || c0 == "bench" || c0 == "clean") {
-        Environment.Exit(_forwardZ42b(argv));
-        return;
-    }
-    if (c0 == "build") {
-        Environment.Exit(_buildCommand(argv));
-        return;
-    }
-    if (c0 == "repl") { Environment.Exit(_forwardRepl(_tail(argv, 1))); return; }
-    if (c0 == "doc") { Environment.Exit(_forwardZ42d(argv)); return; }
 
-    SubcommandRouter root = _launcherRoot();
-    CommandResolution res;
-    try { res = root.Resolve(argv); }
-    catch (CliException e) {
-        ConsoleError.WriteLine("z42: " + e.Message);
-        Environment.Exit(2);
-        return;
-    }
-    if (res.IsHelp())    { Console.WriteLine(res.HelpText()); return; }
-    if (res.IsVersion()) { _cmdVersion(); return; }
-    if (res.IsUnknown()) {
-        ConsoleError.WriteLine(res.ErrorMessage());
-        ConsoleError.WriteLine("run `z42 --help` to see all commands");
-        Environment.Exit(2);
-        return;
-    }
-    _dispatchLauncher(res);
+    int rc = root.Invoke(argv);
+    if (rc != 0) { Environment.Exit(rc); }
 }
 
-// `z42 help [<command> ...]` ≡ `z42 [<command> ...] --help`。
 void _cmdHelp(string[] cmd) {
-    if (cmd.Length == 0) { Console.WriteLine(_launcherRoot().HelpText()); return; }
+    if (cmd.Length == 0) { Console.WriteLine(new LauncherCommand().HelpText()); return; }
     string[] argv = new string[cmd.Length + 1];
-    int i = 0;
-    while (i < cmd.Length) { argv[i] = cmd[i]; i = i + 1; }
+    for (int i = 0; i < cmd.Length; i++) { argv[i] = cmd[i]; }
     argv[cmd.Length] = "--help";
     _runLauncher(argv);
 }
 
-SubcommandRouter _launcherRoot() {
-    SubcommandRouter root = new SubcommandRouter("z42", "the z42 toolchain");
-    root.EnableVersion();
-
-    // 转发命令：只登记名字与一句话说明（参数 / 帮助由工具自己给）。
-    root.Add("new", "create a new project", _fwdParser("z42 new", "create a new project"));
-    root.Add("build", "compile the current project", _fwdParser("z42 build", "compile the current project"));
-
-    ArgParser runP = new ArgParser("z42 run", "build and run the current project");
-    runP.AllowExtras();
-    root.Add("run", "build and run the current project", runP);
-
-    root.Add("test", "run the project's tests", _fwdParser("z42 test", "run the project's tests"));
-    root.Add("bench", "run the project's benchmarks", _fwdParser("z42 bench", "run the project's benchmarks"));
-    root.Add("clean", "remove build output", _fwdParser("z42 clean", "remove build output"));
-    root.Add("repl", "start the interactive REPL", _fwdParser("z42 repl", "start the interactive REPL"));
-    root.Add("doc", "look up a symbol: signature, doc comment and file:line", _fwdParser("z42 doc", "look up a symbol: signature, doc comment and file:line"));
-
-    // Platform deploy commands take `--rid <rid>` (its category selects the platform).
-    ArgParser pub = new ArgParser("z42 publish", "produce a deployable app (--rid selects the platform)");
-    pub.AddOptionalPositional("project", "<manifest> (default: the nearest z42.toml)");
-    pub.AddOption("rid", "", "target RID (default: host; e.g. macos-arm64 / ios-arm64)", "");
-    pub.AddOption("package", "p", "workspace member", "");
-    pub.AddOption("sdk-ver", "", "platform SDK version", "");
-    pub.AddOption("base-url", "", "release mirror", "");
-    pub.AddFlag("no-install", "", "use installed platform components");
-    pub.AddOption("format", "", "Android apk/aab or iOS archive/ipa", "");
-    pub.AddOption("bundle-id", "", "iOS bundle identifier", "");
-    pub.AddOption("app-id", "", "Android application ID", "");
-    pub.AddOption("entry", "", "browser entry point", "");
-    pub.AddOption("bin", "", "select an executable target", "");
-    pub.AddOption("project-dir", "", "publish a trusted exported host project", "");
-    pub.AddOption("output", "o", "output dir (overrides [platform.*].publish_dir)", "");
-    pub.AddFlag("no-build", "", "deploy the already-built zpkg as-is (default: compile first, "
-        + "rebuilding only what changed)");
-    pub.AddFlag("self-contained", "", "embed the z42 runtime (self-contained app; no external z42vm); "
-        + "static/dynamic link via [platform.desktop] link");
-    root.Add("publish", "produce a deployable app", pub);
-
-    ArgParser exp = new ArgParser("z42 export", "generate an editable host project (--rid selects the platform)");
-    exp.AddOptionalPositional("project", "<manifest> (default: the nearest z42.toml)");
-    exp.AddOption("rid", "", "target RID (host / desktop / iOS / Android / browser-wasm)", "");
-    exp.AddOption("ide", "", "vscode (source workspace), cmake, visual-studio, xcode or android-studio", "");
-    exp.AddOption("package", "p", "workspace member", "");
-    exp.AddOption("bin", "", "select an executable target", "");
-    exp.AddOption("output", "o", "output directory (overrides [platform.*].export_dir)", "");
-    exp.AddOption("sdk-ver", "", "platform SDK version to use", "");
-    exp.AddOption("bundle-id", "", "iOS CFBundleIdentifier (ios only)", "");
-    exp.AddOption("app-id", "", "Android application ID (android only)", "");
-    exp.AddOption("entry", "", "wasm entry point e.g. Hello.Main (wasm only)", "");
-    exp.AddFlag("skeleton", "", "generate a mobile project without the runtime or app");
-    exp.AddFlag("no-install", "", "use installed browser components or generate the project skeleton offline (wasm only)");
-    exp.AddOption("base-url", "", "release mirror for browser components (wasm only)", "");
-    exp.AddFlag("debug", "", "export a packed Debug application with source locations (default: Release)");
-    exp.AddFlag("no-build", "", "reuse a packed application from the selected profile");
-    root.Add("export", "generate a desktop, mobile or Web project", exp);
-
-    root.AddRouter("workload", "install / list / uninstall platform workloads", _workloadRouter());
-    root.AddRouter("toolchain", "manage external build tools", _toolchainRouter());
-
-    return root;
+string[] _prependVerb(string verb, string[] rest) {
+    string[] full = new string[rest.Length + 1];
+    full[0] = verb;
+    for (int i = 0; i < rest.Length; i++) { full[i + 1] = rest[i]; }
+    return full;
 }
 
-ArgParser _fwdParser(string name, string desc) {
-    ArgParser p = new ArgParser(name, desc);
-    p.AllowExtras();
-    return p;
-}
+bool _optionValue(string value) { return value.Length > 0 && !value.StartsWith("-"); }
 
-SubcommandRouter _workloadRouter() {
-    SubcommandRouter w = new SubcommandRouter("z42 workload", "install / list / uninstall platform workloads");
-
-    ArgParser inst = new ArgParser("z42 workload install", "install a workload (platform tooling + runtime, or a capability like test)");
-    inst.AddPositional("workload", "<ios|android|wasm|desktop|test>");
-    inst.AddOption("from", "", "local tooling package dir (omit for manifest network install)", "");
-    inst.AddOption("runtime", "", "local runtime pack dir", "");
-    inst.AddOption("base-url", "", "manifest root for network install (default: GitHub releases)", "");
-    inst.AddOption("version", "", "version (default: from package manifest; required for network)", "");
-    inst.AddOption("rid", "", "runtime RID (default: from runtime dir name)", "");
-    w.Add("install", "install a workload", inst);
-
-    w.Add("list", "list installed workloads", new ArgParser("z42 workload list", "list installed workloads"));
-
-    ArgParser rm = new ArgParser("z42 workload uninstall", "uninstall an installed workload");
-    rm.AddPositional("workload", "<wl>");
-    rm.AddOption("version", "", "version (default: all)", "");
-    w.Add("uninstall", "uninstall an installed workload", rm);
-
-    return w;
-}
-
-void _dispatchLauncher(CommandResolution res) {
-    string[] p = res.Path();
-    if (p.Length == 0) { return; }
-    ParseResult r = res.Result();
-    string top = p[0];
-    if (top == "toolchain" && p.Length == 2) { _cmdToolchain(p[1], r); return; }
-    if (top == "publish" || top == "export") {
-        if (!_deploymentValues(r, top)) { Environment.Exit(2); return; }
+sealed class LauncherCommand : Command {
+    public LauncherCommand() : base("z42", "the z42 toolchain") {
+        this.EnableVersion();
+        this.AddCommand(new ForwardZ42bCommand("new", "create a new project"));
+        this.AddCommand(new ForwardZ42bCommand("build", "compile the current project"));
+        this.AddCommand(new RunCommand());
+        this.AddCommand(new ForwardZ42bCommand("test", "run the project's tests"));
+        this.AddCommand(new ForwardZ42bCommand("bench", "run the project's benchmarks"));
+        this.AddCommand(new ForwardZ42bCommand("clean", "remove build output"));
+        this.AddCommand(new ReplCommand());
+        this.AddCommand(new ForwardZ42dCommand("doc", "look up a symbol: signature, doc comment and file:line"));
+        this.AddCommand(new PublishCommand());
+        this.AddCommand(new ExportCommand());
+        this.AddCommand(new WorkloadCommand());
+        this.AddCommand(new ToolchainCommand());
     }
-    if (top == "publish") { _cmdPublish(r); return; }
-    if (top == "export")  { _cmdExport(r);  return; }
-    if (top == "workload" && p.Length >= 2) {
-        string sub = p[1];
-        if (sub == "install")   { _cmdWorkloadInstall(r);   return; }
-        if (sub == "list")      { _cmdWorkloadList(r);      return; }
-        if (sub == "uninstall") { _cmdWorkloadUninstall(r); return; }
+
+    public override string VersionText() { return _versionText(); }
+}
+
+sealed class ForwardZ42bCommand : Command {
+    [Argument(name: "args", passthrough: true, description: "arguments forwarded to z42b")]
+    public string[] Args = new string[0];
+
+    public ForwardZ42bCommand(string name, string description) : base(name, description) {}
+
+    public override int Run() {
+        return _forwardZ42b(_prependVerb(this.CommandName(), this.Args));
+    }
+}
+
+sealed class ForwardZ42dCommand : Command {
+    [Argument(name: "args", passthrough: true, description: "arguments forwarded to z42d")]
+    public string[] Args = new string[0];
+
+    public ForwardZ42dCommand(string name, string description) : base(name, description) {}
+
+    public override int Run() {
+        return _forwardZ42d(_prependVerb(this.CommandName(), this.Args));
+    }
+}
+
+sealed class RunCommand : Command {
+    [Argument(name: "args", passthrough: true, description: "[options] [<target>] [-- <program args>]")]
+    public string[] Args = new string[0];
+
+    public RunCommand() : base("run", "build and run the current project") {}
+
+    public override int Run() {
+        _cmdRun(this.Args);
+        return 0;
+    }
+}
+
+sealed class ReplCommand : Command {
+    [Argument(name: "args", passthrough: true, description: "[--mode <interp|jit>] [--config <file>] [--set <k>=<v>]... [-c <expr>]")]
+    public string[] Args = new string[0];
+
+    public ReplCommand() : base("repl", "start the interactive REPL") {}
+
+    public override int Run() {
+        return _forwardRepl(this.Args);
+    }
+}
+
+sealed class DeploymentRequest {
+    public string Project = "";
+    public string Rid = "";
+    public string Ide = "";
+    public string Package = "";
+    public string Bin = "";
+    public string Output = "";
+    public string SdkVer = "";
+    public string BaseUrl = "";
+    public bool NoInstall = false;
+    public string Format = "";
+    public string BundleId = "";
+    public string AppId = "";
+    public string Entry = "";
+    public string ProjectDir = "";
+    public bool NoBuild = false;
+    public bool SelfContained = false;
+    public bool Skeleton = false;
+    public bool Debug = false;
+}
+
+sealed class PublishCommand : Command {
+    [Argument(name: "project", description: "<manifest> (default: the nearest z42.toml)")]
+    public string Project = "";
+    [Option(description: "target RID (default: host; e.g. macos-arm64 / ios-arm64)")] public string Rid = "";
+    [Option(shortName: "p", description: "workspace member")] public string Package = "";
+    [Option(description: "platform SDK version")] public string SdkVer = "";
+    [Option(description: "release mirror")] public string BaseUrl = "";
+    [Option(description: "use installed platform components")] public bool NoInstall = false;
+    [Option(description: "Android apk/aab or iOS archive/ipa")] public string Format = "";
+    [Option(description: "iOS bundle identifier")] public string BundleId = "";
+    [Option(description: "Android application ID")] public string AppId = "";
+    [Option(description: "browser entry point")] public string Entry = "";
+    [Option(description: "select an executable target")] public string Bin = "";
+    [Option(description: "publish a trusted exported host project")] public string ProjectDir = "";
+    [Option(shortName: "o", description: "output dir (overrides [platform.*].publish_dir)")] public string Output = "";
+    [Option(description: "deploy the already-built zpkg as-is (default: compile first, rebuilding only what changed)")]
+    public bool NoBuild = false;
+    [Option(description: "embed the z42 runtime (self-contained app; no external z42vm); static/dynamic link via [platform.desktop] link")]
+    public bool SelfContained = false;
+
+    public PublishCommand() : base("publish", "produce a deployable app") {}
+
+    public override int Run() {
+        var r = new DeploymentRequest();
+        r.Project = this.Project; r.Rid = this.Rid; r.Package = this.Package;
+        r.SdkVer = this.SdkVer; r.BaseUrl = this.BaseUrl; r.NoInstall = this.NoInstall;
+        r.Format = this.Format; r.BundleId = this.BundleId; r.AppId = this.AppId;
+        r.Entry = this.Entry; r.Bin = this.Bin; r.ProjectDir = this.ProjectDir;
+        r.Output = this.Output; r.NoBuild = this.NoBuild; r.SelfContained = this.SelfContained;
+        if (!_deploymentValues(r, "publish")) { return 2; }
+        _cmdPublish(r);
+        return 0;
+    }
+}
+
+sealed class ExportCommand : Command {
+    [Argument(name: "project", description: "<manifest> (default: the nearest z42.toml)")]
+    public string Project = "";
+    [Option(description: "target RID (host / desktop / iOS / Android / browser-wasm)")] public string Rid = "";
+    [Option(description: "vscode (source workspace), cmake, visual-studio, xcode or android-studio")] public string Ide = "";
+    [Option(shortName: "p", description: "workspace member")] public string Package = "";
+    [Option(description: "select an executable target")] public string Bin = "";
+    [Option(shortName: "o", description: "output directory (overrides [platform.*].export_dir)")] public string Output = "";
+    [Option(description: "platform SDK version to use")] public string SdkVer = "";
+    [Option(description: "iOS CFBundleIdentifier (ios only)")] public string BundleId = "";
+    [Option(description: "Android application ID (android only)")] public string AppId = "";
+    [Option(description: "wasm entry point e.g. Hello.Main (wasm only)")] public string Entry = "";
+    [Option(description: "generate a mobile project without the runtime or app")] public bool Skeleton = false;
+    [Option(description: "use installed browser components or generate the project skeleton offline (wasm only)")]
+    public bool NoInstall = false;
+    [Option(description: "release mirror for browser components (wasm only)")] public string BaseUrl = "";
+    [Option(description: "export a packed Debug application with source locations (default: Release)")] public bool Debug = false;
+    [Option(description: "reuse a packed application from the selected profile")] public bool NoBuild = false;
+
+    public ExportCommand() : base("export", "generate a desktop, mobile or Web project") {}
+
+    public override int Run() {
+        var r = new DeploymentRequest();
+        r.Project = this.Project; r.Rid = this.Rid; r.Ide = this.Ide;
+        r.Package = this.Package; r.Bin = this.Bin; r.Output = this.Output;
+        r.SdkVer = this.SdkVer; r.BundleId = this.BundleId; r.AppId = this.AppId;
+        r.Entry = this.Entry; r.Skeleton = this.Skeleton; r.NoInstall = this.NoInstall;
+        r.BaseUrl = this.BaseUrl; r.Debug = this.Debug; r.NoBuild = this.NoBuild;
+        if (!_deploymentValues(r, "export")) { return 2; }
+        _cmdExport(r);
+        return 0;
+    }
+}
+
+sealed class WorkloadCommand : Command {
+    public WorkloadCommand() : base("workload", "install / list / uninstall platform workloads") {
+        this.AddCommand(new WorkloadInstallCommand());
+        this.AddCommand(new WorkloadListCommand());
+        this.AddCommand(new WorkloadUninstallCommand());
+    }
+}
+
+sealed class WorkloadInstallCommand : Command {
+    [Argument(name: "workload", required: true, description: "<ios|android|wasm|desktop|test>")]
+    public string Workload = "";
+    [Option(description: "local tooling package dir (omit for manifest network install)")] public string From = "";
+    [Option(description: "local runtime pack dir")] public string Runtime = "";
+    [Option(description: "manifest root for network install (default: GitHub releases)")] public string BaseUrl = "";
+    [Option(description: "version (default: from package manifest; required for network)")] public string Version = "";
+    [Option(description: "runtime RID (default: from runtime dir name)")] public string Rid = "";
+
+    public WorkloadInstallCommand() : base("install", "install a workload") {}
+
+    public override int Run() {
+        _cmdWorkloadInstall(this);
+        return 0;
+    }
+}
+
+sealed class WorkloadListCommand : Command {
+    public WorkloadListCommand() : base("list", "list installed workloads") {}
+
+    public override int Run() {
+        _cmdWorkloadList();
+        return 0;
+    }
+}
+
+sealed class WorkloadUninstallCommand : Command {
+    [Argument(name: "workload", required: true, description: "<wl>")]
+    public string Workload = "";
+    [Option(description: "version (default: all)")] public string Version = "";
+
+    public WorkloadUninstallCommand() : base("uninstall", "uninstall an installed workload") {}
+
+    public override int Run() {
+        _cmdWorkloadUninstall(this);
+        return 0;
     }
 }
 
 // ── 转发 ─────────────────────────────────────────────────────────────────────
 
-// new / test / bench / clean → z42b：`z42vm programs/z42b/z42.builder.zpkg -- <argv>`，继承 stdio 与退出码。
 int _forwardZ42b(string[] argv) { return _forwardZ42b(argv, "", ""); }
 
-// free-function-overloads 阶段 2（use）：同名重载（3 参版）——附带一个额外环境变量
-// （publish 用它传预解析的 apphost stub：Z42_APPHOST_TEMPLATE）。此前因不支持重载分名 _forwardZ42bEnv。
 int _forwardZ42b(string[] argv, string extraKey, string extraVal) {
     return _forwardProgram("z42b", "programs/z42b/z42.builder.zpkg", argv, extraKey, extraVal);
 }
 
-// doc → z42d：`z42vm programs/z42d/z42.devtools.zpkg -- doc <args>`，继承 stdio 与退出码。
 int _forwardZ42d(string[] argv) {
     return _forwardProgram("z42d", "programs/z42d/z42.devtools.zpkg", argv, "", "");
 }
 
-// 跑 SDK 里的一个工具程序（`<home>/<rel>`），argv 原样透传。
 int _forwardProgram(string tool, string rel, string[] argv, string extraKey, string extraVal) {
     string zpkg = Path.Join(_home(), rel);
     if (!File.Exists(zpkg)) {
@@ -197,125 +265,12 @@ int _forwardProgram(string tool, string rel, string[] argv, string extraKey, str
     }
     Process proc = new Process(_sdkVm()).Arg(zpkg).Arg("--")
         .Stdin(Stdio.Inherit()).Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit());
-    int i = 0;
-    while (i < argv.Length) { proc = proc.Arg(argv[i]); i = i + 1; }
+    for (int i = 0; i < argv.Length; i++) { proc = proc.Arg(argv[i]); }
     proc = proc.Env("Z42_LIBS", _sdkLibs());
     if (extraKey.Length > 0) { proc = proc.Env(extraKey, extraVal); }
     return proc.Run().ExitCode;
 }
 
-// Parse launcher selectors once. Keep compiler options paired with their values.
-int _buildCommand(string[] argv) {
-    var args = new List<string>();
-    args.Add("build");
-    string target = "";
-    string package = "";
-    string rid = "";
-    bool all = false;
-    for (int i = 1; i < argv.Length; i++) {
-        string a = argv[i];
-        if (a == "-h" || a == "--help") {
-            Console.WriteLine("z42 build [-p <package>] [--rid <target>] [project] [options]");
-            return _forwardZ42c(new string[]{ "build", "--help" });
-        }
-        if (a == "-p" || a == "--package" || a == "--rid") {
-            if (!_buildValue(argv, i)) { return 2; }
-            i++;
-            if (a == "--rid") { rid = _targetRid(argv[i]); } else { package = argv[i]; }
-            continue;
-        }
-        if (a == "--workspace") { all = true; }
-        if (!a.StartsWith("-") && target.Length == 0) { target = a; continue; }
-        args.Add(a == "--output-dir" ? "--output" : a);
-        if (a == "--output" || a == "-o" || a == "--output-dir" || a == "--opt" || a == "--no-opt"
-            || a == "--internal-of" || a == "--jobs" || a == "--package-jobs") {
-            if (!_buildValue(argv, i)) { return 2; }
-            i++; args.Add(argv[i]);
-        }
-    }
-    if (package.Length > 0) {
-        if (all) { ConsoleError.WriteLine("z42 build: --package and --workspace conflict"); return 2; }
-        target = _resolveProjectManifest(target, package, "build");
-        if (target.Length == 0) { return 2; }
-    }
-    if (target.Length > 0) { args.Add(target); }
-    if (rid.Length > 0 && _ridCategory(rid).Length == 0) { ConsoleError.WriteLine("z42 build: unknown RID " + rid); return 2; }
-    try { return _buildForTarget(args, target, rid); }
-    catch (Exception e) { ConsoleError.WriteLine("z42 build: " + e.Message); return 1; }
-}
-
-bool _optionValue(string value) { return value.Length > 0 && !value.StartsWith("-"); }
-
-bool _buildValue(string[] argv, int i) {
-    if (i + 1 < argv.Length && _optionValue(argv[i + 1])) { return true; }
-    ConsoleError.WriteLine("z42 build: missing value for " + argv[i]);
-    return false;
-}
-
-int _buildForTarget(List<string> args, string target, string rid) {
-    ManifestLocation loc = ManifestLocator.FromArgument(target);
-    bool all = args.Contains("--workspace");
-    bool desktop = rid.Length == 0 || _ridCategory(rid) == "desktop";
-    if (loc.Kind == ManifestLocateKind.Project && !all) {
-        ProjectManifest pm = ManifestLoader.Load(loc.ManifestPath);
-        if (!desktop && (pm.Project.Kind == "exe" || pm.ExeCount > 0)) {
-            string dir = Path.GetDirectoryName(loc.ManifestPath);
-            BuildLayout layout = BuildLayout.Resolve(pm, dir.Length > 0 ? dir : ".", args.Contains("--release"));
-            _packedBuildOptions(args, layout, pm);
-        }
-        return _compileApplication(pm, loc.ManifestPath, rid, "", args.ToArray());
-    }
-    if (rid.Length > 0 && (!desktop || _workspaceNeedsBuilder(loc, args))) {
-        args.Add("--rid"); args.Add(rid);
-        return _forwardZ42b(args.ToArray());
-    }
-    if (!all && loc.Kind == ManifestLocateKind.Workspace) { args.Add("--default-members"); }
-    return _forwardZ42c(args.ToArray());
-}
-
-// Keep target-specific hooks on the orchestration path. A pure desktop workspace
-// can use the driver's normal per-member compilation even with an explicit RID.
-bool _workspaceNeedsBuilder(ManifestLocation loc, List<string> args) {
-    if (args.Contains("--output") || args.Contains("-o")) { return true; }
-    string ws = loc.ManifestPath;
-    if (loc.Kind == ManifestLocateKind.Project) { ws = WorkspaceLayout.FindWorkspaceFor(Path.GetDirectoryName(ws)); }
-    if (ws.Length == 0) { return false; }
-    string profile = args.Contains("--release") ? "release" : "debug";
-    WorkspaceLayoutPlan plan = args.Contains("--workspace") ? WorkspacePlan.PlanLayout(ws, profile)
-        : WorkspacePlan.PlanDefault(ws, profile);
-    for (int i = 0; i < plan.Count; i++) {
-        if (ManifestLoader.Load(plan.Tomls[i]).PluginCount > 0) { return true; }
-    }
-    return false;
-}
-
-int _compileApplication(ProjectManifest pm, string manifest, string rid, string mode, string[] args) {
-    if (pm.PluginCount == 0 || pm.ExeCount > 0 || pm.Project.Kind != "exe") { return _forwardZ42c(args); }
-    var command = new List<string>();
-    command.Add("--application-build");
-    command.Add(rid.Length > 0 ? rid : _hostRid());
-    command.Add(manifest);
-    command.Add(mode);
-    command.AddRange(args);
-    return _forwardZ42b(command.ToArray());
-}
-
-// build → SDK 的 bin/z42c（apphost，自带兄弟包与 stdlib 解析）。argv 以 "build" 开头。
-int _forwardZ42c(string[] argv) {
-    string z42c = _sdkBin("z42c");
-    if (!File.Exists(z42c)) {
-        ConsoleError.WriteLine("z42: z42c not found at " + z42c + " — reinstall z42");
-        return 2;
-    }
-    Process proc = new Process(z42c)
-        .Stdin(Stdio.Inherit()).Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit());
-    int i = 0;
-    while (i < argv.Length) { proc = proc.Arg(argv[i]); i = i + 1; }
-    return proc.Run().ExitCode;
-}
-
-// `z42 repl` 帮助。repl 不经 router（`-h` 若不在这里拦住，z42i 会忽略它直接启动 REPL）。
-// 选项与 _forwardRepl 的 launcher 级参数（--mode / --config / --set）及 z42i 自己的 `-c` 保持一致。
 void _printReplHelp() {
     Console.WriteLine("z42 repl — start the interactive REPL");
     Console.WriteLine("");
@@ -366,7 +321,7 @@ int _forwardRepl(string[] argv) {
             else {
                 if (setN == setBuf.Length) {
                     string[] grown = new string[setBuf.Length * 2];
-                    int g = 0; while (g < setN) { grown[g] = setBuf[g]; g = g + 1; }
+                    for (int g = 0; g < setN; g++) { grown[g] = setBuf[g]; }
                     setBuf = grown;
                 }
                 setBuf[setN] = v; setN = setN + 1;
@@ -377,6 +332,10 @@ int _forwardRepl(string[] argv) {
         z42iArgs[z42iN] = a; z42iN = z42iN + 1;
         i = i + 1;
     }
+    return _spawnReplVm(modeOpt, cfgOpt, setBuf, setN, z42iArgs, z42iN);
+}
+
+int _spawnReplVm(string modeOpt, string cfgOpt, string[] setBuf, int setN, string[] z42iArgs, int z42iN) {
     string z42i = Path.Join(_home(), "programs/z42i/z42.interactive.zpkg");
     if (!File.Exists(z42i)) {
         ConsoleError.WriteLine("z42: REPL not found at " + z42i + " — reinstall z42");
@@ -384,14 +343,11 @@ int _forwardRepl(string[] argv) {
     }
     Process proc = new Process(_sdkVm());
     if (modeOpt.Length > 0) { proc = proc.Arg("--mode").Arg(modeOpt); }
-    int sf = 0;
-    while (sf < setN) { proc = proc.Arg("--set").Arg(setBuf[sf]); sf = sf + 1; }
-    // ShareProcessGroup：REPL 交互式驱动 tty；留在后台进程组里拿不到控制终端。
+    for (int sf = 0; sf < setN; sf++) { proc = proc.Arg("--set").Arg(setBuf[sf]); }
     proc = proc.Arg(z42i).Arg("--")
         .Stdin(Stdio.Inherit()).Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit())
         .ShareProcessGroup();
-    int j = 0;
-    while (j < z42iN) { proc = proc.Arg(z42iArgs[j]); j = j + 1; }
+    for (int j = 0; j < z42iN; j++) { proc = proc.Arg(z42iArgs[j]); }
     proc = proc.Env("Z42_LIBS", _sdkLibs());
     if (cfgOpt.Length > 0) { proc = proc.Env("Z42_CONFIG", cfgOpt); }
     return proc.Run().ExitCode;

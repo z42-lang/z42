@@ -51,12 +51,12 @@ exists = ["demo/artifacts/local/ide/.z42-project", "demo/artifacts/debug/dist/sr
 [[step]]
 args = ["build", "demo", "-o"]
 exit = 2
-stderr_contains = ["missing value for -o"]
+stderr_contains = ["requires a value"]
 
 [[step]]
 args = ["build", "demo", "--rid", "--release"]
 exit = 2
-stderr_contains = ["missing value for --rid"]
+stderr_contains = ["--rid requires a value"]
 
 [[step]]
 args = ["build", "demo", "--rid", "browser-wasm", "--packed", "--jobs", "1"]

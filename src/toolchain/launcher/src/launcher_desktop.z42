@@ -1,20 +1,19 @@
 namespace Z42Launcher;
 
-using Std.Cli;
 using Std.IO;
 using Z42.Project;
 
 // This editable host uses the installed SDK. CMake stages the complete private package directory.
-int _desktopProject(ParseResult r, string rid, bool publish = false) {
+int _desktopProject(DeploymentRequest r, string rid, bool publish = false) {
     string verb = publish ? "publish" : "export";
-    string manifest = _resolveProjectManifest(r.GetPositional(0), r.GetOption("package"), verb);
+    string manifest = _resolveProjectManifest(r.Project, r.Package, verb);
     if (manifest.Length == 0) { return 2; }
     ProjectManifest pm = _expLoadManifest("desktop", manifest, publish);
     if (pm == null) { return 2; }
-    string output = _deploymentOutput(pm, manifest, rid, publish, r.GetOption("output"));
-    string dir = publish ? r.GetOption("project-dir") : output;
+    string output = _deploymentOutput(pm, manifest, rid, publish, r.Output);
+    string dir = publish ? r.ProjectDir : output;
     if (!_checkHost(dir, rid, pm.Project.Name, publish, output, false)) { return 2; }
-    string app = _platformPackage(manifest, pm, rid, r.GetOption("bin"), r.GetFlag("no-build"), publish || !r.GetFlag("debug"), verb);
+    string app = _platformPackage(manifest, pm, rid, r.Bin, r.NoBuild, publish || !r.Debug, verb);
     if (app.Length == 0) { return 1; }
     string stage = Directory.CreateTempDir("z42-cmake-");
     try {

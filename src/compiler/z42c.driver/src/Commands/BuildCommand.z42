@@ -28,14 +28,14 @@ sealed class BuildCommand : Command {
     [Option(description: "build every workspace member (topological order)")]
     public bool Workspace = false;
 
-    [Option(description: "build workspace default_members only")]
-    public bool DefaultMembers = false;
-
     [Option(description: "full rebuild (ignore the incremental build cache)")]
     public bool NoIncremental = false;
 
     [Option(valueName: "pkg", description: "internal access grant: treat <pkg> as same-package")]
     public string InternalOf = "";
+
+    [Option(valueName: "dir", description: "prepend package search directory before Z42_LIBS")]
+    public string[] LibsDir = new string[0];
 
     [Option(description: "build the workspace graph in this VM")]
     public bool WorkspaceInProcess = false;
@@ -75,6 +75,7 @@ sealed class BuildCommand : Command {
 
     private int _execute() {
         BuildLog.SetQuiet(this.Quiet);
+        _setCliLibsDirs(this.LibsDir);
         int cliAdd = 0;
         if (!_parseOptList(this._opt.Value, ref cliAdd)) { return ExitCode.UsageError; }
         int cliRemove = 0;
@@ -95,7 +96,7 @@ sealed class BuildCommand : Command {
         }
         return _dispatchBuildOptions(this.Target, this.Workspace, this.Release, this.Output,
             cliAdd, cliRemove, this.NoIncremental, this.Fix, this.InternalOf,
-            jobsSet, pkgJobs, this.WorkspaceInProcess, pkgJobsSet, this.Packed, this.DefaultMembers);
+            jobsSet, pkgJobs, this.WorkspaceInProcess, pkgJobsSet, this.Packed);
     }
 }
 
@@ -128,7 +129,7 @@ string _resolveBuildManifest(string target, ref bool workspace) {
 
 int _dispatchBuildOptions(string target, bool isWorkspace, bool isRelease, string outputDir,
     int cliAdd, int cliRemove, bool noIncremental, bool isFix, string internalOf, bool jobsSet, int packageJobs, bool workspaceInProcess,
-    bool packageJobsSet, bool packed, bool defaults) {
+    bool packageJobsSet, bool packed) {
     string toml = _resolveBuildManifest(target, ref isWorkspace);
     if (toml.Length == 0) { return ExitCode.UsageError; }
     // cliAdd / cliRemove 原样透传到底层 `_build` 与各成员自身的 `[optimize]` 复合。
@@ -146,7 +147,7 @@ int _dispatchBuildOptions(string target, bool isWorkspace, bool isRelease, strin
         }
         int fileJobs = jobsSet ? ParallelConfig.Jobs(int.MaxValue) : 1;
         return _buildWorkspace(toml, isRelease, outputDir, cliAdd, cliRemove, noIncremental, packageJobs, fileJobs, workspaceInProcess,
-            packageJobsSet, defaults);
+            packageJobsSet);
     }
     if (workspaceInProcess) { ConsoleError.WriteLine("z42c build: --workspace-in-process requires a workspace"); return ExitCode.UsageError; }
     if (packageJobs != 1) { ConsoleError.WriteLine("z42c build: --package-jobs requires an explicit workspace graph"); return ExitCode.UsageError; }

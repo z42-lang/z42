@@ -3,7 +3,7 @@
 ## 职责
 
 SDK 的唯一命令入口 `z42`：新建 / 构建 / 运行 / 测试工程、发布应用、管理平台 workload。
-`build` 转发 z42c，`new` / `test` / `bench` / `clean` 转发 z42b，`repl` 转发 z42i，`doc` 转发 z42d；其余在这里实现。
+`new` / `build` / `test` / `bench` / `clean` 单向转发给 z42b，`repl` 转发给 z42i，`doc` 转发给 z42d；`run` / `publish` / `export` / `workload` / `toolchain` 在本组件内实现（其中 `run` 与 `export` 的编译步骤、桌面端 `publish` 的 apphost 生成同样委派给 z42b）。
 不管理多个运行时版本（SDK 单版本，运行应用用同址 `bin/z42vm`），不做自更新（由安装脚本负责）。
 
 `z42` 本身是通用 apphost stub（`src/toolchain/workload/desktop/platform/apphost`），打包时 patch 成
@@ -13,10 +13,10 @@ payload=`programs/launcher/launcher.zpkg`；本目录只有 launcher 核心的 z
 
 | 功能 | 入口 / 文件 |
 |------|-----------|
-| 命令树、路由、转发 z42b / z42c / z42i / z42d、`help` | `src/launcher_cli.z42` 的 `_runLauncher` / `_launcherRoot` |
+| 声明式命令树、路由、转发 z42b / z42i / z42d、`help` | `src/launcher_cli.z42` 的 `_runLauncher` / `LauncherCommand` |
 | SDK 布局解析（`_home` / `_sdkVm` / `_sdkLibs` / `_sdkBin`） | `src/launcher.z42` |
 | `run`（工程 / 示例 / 单文件构建、`-p` 选成员、`--release` → z42vm） | `src/launcher_run.z42` 的 `_cmdRun` |
-| `version` | `src/launcher.z42` 的 `_cmdVersion` |
+| `version` | `src/launcher.z42` 的 `_cmdVersion` / `_versionText` |
 | `publish` / `export`（含工程定位与 Wasm 组件准备） | `src/launcher_export.z42` |
 | `toolchain install / list / doctor / path / uninstall` | `src/launcher_toolchain.z42` |
 | `workload install / list / uninstall` | `src/launcher_workload.z42` |

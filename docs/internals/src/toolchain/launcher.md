@@ -90,42 +90,38 @@ apphost 启动做两步。
 
 ## 动词分派
 
-命令树用 `Std.Cli` 的嵌套 router 建，`z42 <cmd> -h` 每层都带描述。分三类：
+命令树基于 `Std.Cli.Command` 声明式构建（`LauncherCommand`），`z42 [<cmd>] -h` 与 `-V/--version` 由同一套机制驱动。按执行归属分三类：
 
 | 命令 | 谁实现 | 怎么到 |
 |---|---|---|
-| `run` / `version` / `help` | launcher 自己 | 直接处理 |
-| `publish` / `export` / `workload` | launcher 自己 | router dispatch |
-| `build` | **z42c**；工作区目标 → **z42b** | `_buildTargetsWorkspace` 判目标（`--workspace`、argv 里第一个已存在的清单 / 目录，都没有则向上找最近清单）：工作区 → `_forwardZ42b`，否则 `_forwardZ42c` 直接跑 `bin/z42c` apphost；argv 原样 |
-| `new` / `test` / `bench` / `clean` | **z42b** | `_forwardZ42b`：`z42vm programs/z42b/z42.builder.zpkg -- <argv>` |
-| `repl` | **z42i** | `_forwardRepl`：同上，另设 `ShareProcessGroup` |
+| `version` / `help` / `<file>` 简写 | launcher 自己 | 路由前快捷处理（`help <cmd>` 改写为 `<cmd> --help`） |
+| `run` / `publish` / `export` / `workload` / `toolchain` | launcher 自己 | `LauncherCommand.Invoke` 绑定执行（`run` 与 `export` 的编译步骤、桌面端 `publish` 的 apphost 生成委派给 z42b） |
+| `new` / `build` / `test` / `bench` / `clean` | **z42b** | `ForwardZ42bCommand`（透传参数）→ `_forwardZ42b`：`z42vm programs/z42b/z42.builder.zpkg -- <argv>`；launcher 不直连 `z42c` |
+| `doc` | **z42d** | `ForwardZ42dCommand` → `_forwardZ42d`：`z42vm programs/z42d/z42.devtools.zpkg -- doc ...` |
+| `repl` | **z42i** | `ReplCommand` → `_forwardRepl`：剥离 VM 级旗标后启动 `z42i`，另设 `ShareProcessGroup` |
 
 还有一条简写：`z42 <app.zpkg|.zbc|.z42> [-- args]` 等价于 `z42 run <app>`。
 
 三点机制细节：
 
-- **转发命令在 router 里只登记名字与一句话说明**（`AllowExtras` 的空 parser），参数与帮助由目标工具
-  自己给——否则命令面会在两处各写一遍、各自漂移。
+- **转发命令在 `LauncherCommand` 里使用 `[Argument(passthrough: true)]` 叶子命令登记**，连 `-h/--help` 在内的后续参数原样交给目标工具——避免命令面在两处各写一遍、各自漂移。
 - **转发都显式传 `Z42_LIBS`**，指向 SDK 的 `libs/`。用单个目录而不是拼多段路径：Windows 上
   `:` 分隔会被盘符冒号截断。
 - **`repl` 必须 `ShareProcessGroup`**：REPL 要驱动 tty，留在新建的后台进程组里拿不到控制终端
-  （没有提示符、读 tty 触发 `SIGTTIN`）。`z42 repl -h` 也必须由 launcher 拦下自己打印，
-  否则 z42i 会忽略它直接进入交互。
+  （没有提示符、读 tty 触发 `SIGTTIN`）。`z42 repl -h` 由 `_forwardRepl` 合并打印 VM 级选项与 `z42i` 选项帮助。
 
-`publish` 的转发多一步：apphost stub 的解析留在 launcher（它才管已装 workload），
-解析结果经 `Z42_APPHOST_TEMPLATE` 传给 z42b，于是 z42b 的 publish 不含任何 runtime/workload 解析逻辑。
+`publish` 的桌面端转发多一步：apphost stub 的解析留在 launcher（它才管已装 workload），
+解析结果经 `Z42_APPHOST_TEMPLATE` 传给 z42b，于是 z42b 的 publish 不含任何 runtime/workload 解析逻辑。桌面端允许 `publish_dir` 指向清单所在目录或其祖先目录（如仓库根），只要不与 `export_dir` 重合或落入 `export_dir` 内部。
 
-⚠️ **转发 publish 的 argv 是手工重建的**（`_publishForwardArgv`）：launcher 注册了却没重建进 argv 的
-旗标会被**静默吞掉**。这不是理论风险——漏了 `--self-contained` 就会导致只有直接敲 `z42b publish`
-才能走到嵌入路径。加一个 publish 旗标 = 改两处。
+⚠️ **转发桌面端 publish 的 argv 是按已校验字段重建的**（`_publishForwardArgv`）：新增桌面端 publish 旗标须同步在 `PublishCommand`（launcher 与 z42b 两处）及 `_publishForwardArgv` 登记。
 
 `export` 经 `ManifestLoader.Load` 解析与审计清单（校验 `UnknownKeys` 并从 `ProjectManifest.Platform` 读平台字段），
-缺省先调 `bin/z42c build --release --quiet` 保证导出的 `.zpkg` 与源码同步，`--no-build` 跳过构建直接复用已有产物。
+缺省先调 `z42b build --rid <rid> --packed --quiet`（带 `--mode export` 供 `BuildHooks` 感知）保证导出的 `.zpkg` 与源码同步，`--no-build` 跳过构建直接复用已有产物。
 
 ## `z42 run`：目标构建与单遍解析
 
-`run` 不走严格的 `ArgParser`（`-- <program args>` 尾巴过不了），在 `launcher_run.z42` 中做单遍扫参：
-认 `--bin` / `--example` / `-p` / `--package` / `--release` / `--mode` / `--config` / `--set`，
+`run` 通过 `RunCommand` 的 `passthrough` 参数将原始参数交给 `launcher_run.z42` 做单遍扫参（保留 `-- <program args>` 严格截断）：
+认 `--bin` / `--example` / `-p` / `--package` / `--rid` / `--no-build` / `--release` / `--mode` / `--config` / `--set`，
 遇到 `--` 立即截断并把剩余参数全归程序，缺值或未识别的 `-*` 选项一律报退出码 2。
 
 目标形态：
@@ -133,7 +129,7 @@ apphost 启动做两步。
 | 目标 | 做什么 |
 |---|---|
 | `<app.zpkg>` / `<app.zbc>` | 直接跑（拒绝 `--bin` / `--example` / `--package` / `--release`） |
-| 目录 / `z42.toml` / 不给目标（可选 `-p <member>`） | 定位清单 → 若带 `--example <name>`，经 `z42b test <manifest> --examples --name <name> --build-only --format json [--release]` 复用示例发现、父包构建与依赖同置，解析返回 JSON 里的 zpkg；否则先校验 `--bin` 再 `bin/z42c build --quiet [--release]`，按 `BuildLayout` 定位 dist → 跑产物 |
+| 目录 / `z42.toml` / 不给目标（可选 `-p <member>`） | 定位清单 → 若带 `--example <name>`，经 `z42b test <manifest> --examples --name <name> --build-only --format json [--release]` 复用示例发现、父包构建与依赖同置，解析返回 JSON 里的 zpkg；否则先校验 `--bin` 再委派 `z42b build <manifest> --quiet [--release]`，按 `BuildLayout` 定位 dist → 跑产物 |
 | `<file>.z42` | 合成清单 → 走上面同一条工程路径（支持 `--release`，拒绝 `--bin` / `--example` / `--package`） |
 
 工程有多个 `[[exe]]` 目标时在构建前即校验 `--bin`（缺失或非法退出 2 并列出目标）；单目标工程传不匹配的 `--bin` 同样拒绝。

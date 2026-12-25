@@ -54,3 +54,41 @@ stderr_contains = ["mutually exclusive"]
 args = ["toolchain", "doctor", "--rid", "ios-arm64"]
 exit = 1
 stderr_contains = ["--rid browser-wasm"]
+
+[[step]]
+tool = "z42b"
+args = ["--version"]
+exit = 0
+stdout_starts_with = "z42b "
+
+[[step]]
+tool = "z42b"
+args = ["run"]
+exit = 2
+stderr_contains = ["unknown command"]
+
+[[step]]
+tool = "z42b"
+args = ["export"]
+exit = 2
+stderr_contains = ["unknown command"]
+
+[[step]]
+tool = "z42c"
+args = ["build", "--default-members"]
+exit = 2
+stderr_contains = ["unknown option"]
+
+[[step]]
+tool = "exec"
+target = "{sdk}/bin/z42d{exe}"
+args = ["--version"]
+exit = 0
+stdout_starts_with = "z42d "
+
+[[step]]
+tool = "exec"
+target = "{sdk}/bin/z42i{exe}"
+args = ["--version"]
+exit = 0
+stdout_starts_with = "z42i "
