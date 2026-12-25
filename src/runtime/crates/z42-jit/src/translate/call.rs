@@ -61,6 +61,46 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         );
                     }
                 } else if !self.is_throw_block[self.block_idx]
+                    && self.in_loop[self.block_idx]
+                    && args_slice.len() == 1
+                    && cs.mta.len == 0
+                    && cs.direct_reader.entry.is_null()
+                    && self
+                        .reg_types
+                        .get(args_slice[0] as usize)
+                        .copied()
+                        .is_none_or(|t| {
+                            matches!(
+                                t,
+                                z42_rs::engine::ir::IrType::Unknown
+                                    | z42_rs::engine::ir::IrType::Ref
+                            )
+                        })
+                    && self
+                        .reg_types
+                        .get(dst as usize)
+                        .copied()
+                        .is_some_and(|t| {
+                            matches!(
+                                t,
+                                z42_rs::engine::ir::IrType::Bool
+                                    | z42_rs::engine::ir::IrType::I32
+                                    | z42_rs::engine::ir::IrType::I64
+                                    | z42_rs::engine::ir::IrType::F64
+                                    | z42_rs::engine::ir::IrType::Str
+                            )
+                        })
+                    && self.reg_reads.get(dst as usize).copied().unwrap_or(false)
+                {
+                    self.emit_guarded_field_get_ic(
+                        dst,
+                        cs.func,
+                        cs.args,
+                        cs.method_id,
+                        cs.token_ptr,
+                        cs.linear_offset,
+                    );
+                } else if !self.is_throw_block[self.block_idx]
                     && cs.mta.len == 0
                     && cs.direct_reader.entry.is_null()
                     && args_slice.len() <= 8
@@ -594,6 +634,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             tid32,
             core::ptr::null(),
             core::ptr::null(),
+            core::ptr::null(),
             done,
             false,
         );
@@ -900,6 +941,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             tid32,
             core::ptr::null(),
             pic_ptr,
+            core::ptr::null(),
             done,
             true,
         );
@@ -1237,6 +1279,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         tid32: cranelift_codegen::ir::Value,
         leaf_pic_ptr: *const core::sync::atomic::AtomicU64,
         field_expr_pic_ptr: *const crate::compiler::JitVCallFieldExprPic,
+        guarded_ic_ptr: *const crate::compiler::JitAppendIc,
         done: cranelift_codegen::ir::Block,
         cold_blocks: bool,
     ) {
@@ -1246,6 +1289,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             ic_ptr,
             leaf_pic_ptr,
             field_expr_pic_ptr,
+            guarded_ic_ptr,
         };
         let saved_cold = self.in_cold_path;
         let target_done = if cold_blocks {
@@ -1760,6 +1804,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 ic_ptr: vcall_ic_ptr,
                 leaf_pic_ptr,
                 field_expr_pic_ptr,
+                guarded_ic_ptr,
             } => self.emit_vcall_direct_helper_raw(
                 dst,
                 obj,
@@ -1770,6 +1815,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 leaf_pic_ptr,
                 ic_ptr_addr as *const crate::compiler::JitVCallDirectIc,
                 field_expr_pic_ptr,
+                guarded_ic_ptr,
             ),
         };
         if inline_prom_write {
@@ -1813,6 +1859,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         leaf_pic_ptr: *const core::sync::atomic::AtomicU64,
         direct_ic_ptr: *const crate::compiler::JitVCallDirectIc,
         field_expr_pic_ptr: *const crate::compiler::JitVCallFieldExprPic,
+        guarded_ic_ptr: *const crate::compiler::JitAppendIc,
     ) -> cranelift_codegen::ir::Value {
         self.spill_promoted_reg(obj);
         self.spill_promoted_regs_slice(unsafe { args.as_slice() });
@@ -1828,6 +1875,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .builder
             .ins()
             .iconst(self.ptr, field_expr_pic_ptr as i64);
+        let gic_val = self.builder.ins().iconst(self.ptr, guarded_ic_ptr as i64);
         let inst = self.builder.ins().call(
             self.hr_vcall_direct,
             &[
@@ -1844,6 +1892,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 pic_val,
                 dic_val,
                 epic_val,
+                gic_val,
             ],
         );
         self.builder.inst_results(inst)[0]
@@ -1907,6 +1956,7 @@ enum DirectIcSlow {
         ic_ptr: *const c_void,
         leaf_pic_ptr: *const core::sync::atomic::AtomicU64,
         field_expr_pic_ptr: *const crate::compiler::JitVCallFieldExprPic,
+        guarded_ic_ptr: *const crate::compiler::JitAppendIc,
     },
 }
 

@@ -478,7 +478,7 @@ pub(super) unsafe fn call_compiled(
                     && !entry.call_init_ready_ptr.is_null()
                     && !entry.barrier_epoch_ptr.is_null()
                 {
-                    let word = index_get.fast_mono_word();
+                    let (word, tag_word) = index_get.fast_mono_and_tag();
                     if word != z42_rs::engine::append::MONO_EMPTY {
                         let ic = unsafe { &*append_ic_ptr };
                         ic.ready_ptr.store(
@@ -489,6 +489,40 @@ pub(super) unsafe fn call_compiled(
                             entry.barrier_epoch_ptr.cast::<c_void>().cast_mut(),
                             Ordering::Relaxed,
                         );
+                        ic.tag_guard.store(tag_word, Ordering::Relaxed);
+                        ic.mono.store(word, Ordering::Release);
+                    }
+                }
+                if (dst as usize) < regs.len() {
+                    unsafe { frame_regs_mut(frame)[dst as usize] = val };
+                }
+                return 0;
+            }
+        }
+    }
+
+    if let Some(field_get) = entry.guarded_field_get.as_deref() {
+        if mta.len == 0 && argc == 1 && !args_ptr.is_null() {
+            let regs = unsafe { frame_regs(frame) };
+            let args = unsafe { core::slice::from_raw_parts(args_ptr, 1) };
+            if let Some(val) = unsafe { field_get.try_get(&rt.services.layout, regs, args) } {
+                if !append_ic_ptr.is_null()
+                    && unsafe { (*append_ic_ptr).kind } == crate::compiler::CALL_IC_GUARDED_FIELD
+                    && !entry.call_init_ready_ptr.is_null()
+                    && !entry.barrier_epoch_ptr.is_null()
+                {
+                    let (word, meta) = field_get.fast_mono_and_meta();
+                    if word != z42_rs::engine::append::MONO_EMPTY {
+                        let ic = unsafe { &*append_ic_ptr };
+                        ic.ready_ptr.store(
+                            entry.call_init_ready_ptr.cast::<c_void>().cast_mut(),
+                            Ordering::Relaxed,
+                        );
+                        ic.epoch_ptr.store(
+                            entry.barrier_epoch_ptr.cast::<c_void>().cast_mut(),
+                            Ordering::Relaxed,
+                        );
+                        ic.tag_guard.store(meta, Ordering::Relaxed);
                         ic.mono.store(word, Ordering::Release);
                     }
                 }
@@ -581,7 +615,9 @@ pub(super) unsafe fn call_compiled(
     // directly via `call_indirect` without entering `jit_call_direct`.
     if !direct_ic_ptr.is_null()
         && (append_ic_ptr.is_null()
-            || (entry.guarded_append.is_none() && entry.guarded_index_get.is_none()))
+            || (entry.guarded_append.is_none()
+                && entry.guarded_index_get.is_none()
+                && entry.guarded_field_get.is_none()))
         && mta.len == 0
         && argc == entry.param_count
     {

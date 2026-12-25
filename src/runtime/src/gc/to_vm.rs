@@ -35,6 +35,11 @@ pub(crate) trait GcPause {}
 pub(crate) unsafe trait GcToVm: GcRoots {
     /// None means another collector owns the pause; no collection may run.
     fn suspend_all(&self) -> Option<Box<dyn GcPause + '_>>;
+
+    /// Number of registered mutator threads sharing this heap.
+    fn mutator_count(&self) -> usize {
+        1
+    }
 }
 
 /// VM-owned association snapshot, retained across incremental sweep slices.
