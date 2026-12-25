@@ -132,7 +132,7 @@ sequenceDiagram
 | `WhenAllSettled` | 等待全部进入终态并返回 `void`，不重抛子任务异常 |
 | `WhenAny(..., bool cancelOthers = false)` | 返回首个进入终态的胜出 `Task` / `Task<T>` 句柄（不自动重抛子任务异常）；`cancelOthers = true` 时自动取消其余分支 |
 | `WhenEach` | 按完成序号流式产出已进入终态的 `Task` / `Task<T>` 句柄，单个任务失败不中断循环 |
-| `WaitAsync(timeoutMs)` | 限时等待目标任务；超时仅令等待方抛 `TimeoutException`，不取消原任务 |
+| `Wait(timeoutMs)` / `Result(timeoutMs)` / `WaitAsync(timeoutMs)` | 限时等待目标任务；超时仅令等待方抛 `TimeoutException`，不取消原任务。`Wait` / `Result` 重载直接挂接等待槽与定时器，零包装任务开销 |
 
 - **空数组边界**：`WhenAll([])` / `WhenAllSettled([])` / `WhenEach([])` 立即同步返回空结果；`WhenAny([])` 立即抛 `ArgumentException`，避免永久挂起。
 - `Task.Wait()`、`Result()`、`ResultOr()` 及 `Exception` 属性读取按各自契约标记异常已接管（Observed）。等待终态本身不重抛子任务异常。

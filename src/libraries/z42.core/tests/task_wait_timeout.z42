@@ -1,0 +1,59 @@
+// requires-caps: threads
+// Task.Wait(long timeoutMs) 与 Task<T>.Result(long timeoutMs) 零包装限时等待。
+namespace Z42CoreTaskWaitTimeoutTests;
+
+using Std.Harness;
+using Std.Threading;
+
+[Test]
+void test_wait_and_result_timeout_presettled_and_validation() {
+    Task done = Task.CompletedTask;
+    done.Wait(0);
+    done.Wait(50);
+    done.Wait(-1);
+    Assert.Throws("ArgumentOutOfRangeException", () => done.Wait(-2));
+
+    Task<int> ready = Task.FromResult(42);
+    Assert.Equal(42, ready.Result(0));
+    Assert.Equal(42, ready.Result(50));
+    Assert.Equal(42, ready.Result(-1));
+    Assert.Throws("ArgumentOutOfRangeException", () => ready.Result(-2));
+
+    Task<int> faulted = Task<int>.FromException(new InvalidOperationException("boom"));
+    Assert.Throws("InvalidOperationException", () => faulted.Result(50));
+
+    Task canceled = Task.FromCanceled();
+    Assert.Throws("OperationCanceledException", () => canceled.Wait(50));
+}
+
+[Test]
+void test_wait_and_result_timeout_does_not_cancel_source_task() {
+    var voidGate = new TaskPromise();
+    Assert.Throws("TimeoutException", () => voidGate.Task.Wait(0));
+    Assert.Throws("TimeoutException", () => voidGate.Task.Wait(15));
+    Assert.False(voidGate.Task.IsCompleted);
+    voidGate.TrySetResult();
+    voidGate.Task.Wait(1000);
+
+    var valGate = new TaskPromise<int>();
+    Assert.Throws("TimeoutException", () => valGate.Task.Result(0));
+    Assert.Throws("TimeoutException", () => valGate.Task.Result(15));
+    Assert.False(valGate.Task.IsCompleted);
+    valGate.TrySetResult(99);
+    Assert.Equal(99, valGate.Task.Result(1000));
+}
+
+[Test]
+void test_wait_and_result_timeout_completes_before_deadline_in_task() {
+    using var scope = Task.Scope();
+    Task<int> work = scope.Spawn(() => {
+        Task.Delay(15).Wait();
+        return 77;
+    });
+    Assert.Equal(77, work.Result(2000));
+
+    Task voidWork = scope.Spawn(() => {
+        Task.Delay(15).Wait();
+    });
+    voidWork.Wait(2000);
+}

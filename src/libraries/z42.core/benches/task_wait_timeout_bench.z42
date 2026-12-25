@@ -1,0 +1,52 @@
+// requires-caps: threads
+// 对比 Task.Wait(timeoutMs) / Task<T>.Result(timeoutMs) 零包装直等与 WaitAsync(timeoutMs) 包装任务的开销。
+namespace Z42TaskWaitTimeoutBench;
+
+using Std.Harness;
+using Std.Threading;
+
+static long _runDirect(int rounds) {
+    long acc = 0;
+    using var scope = Task.Scope();
+    for (int i = 0; i < rounds; i = i + 1) {
+        int v = i;
+        Task<int> t = scope.Spawn(() => v);
+        acc = acc + (long)t.Result(5000);
+    }
+    return acc;
+}
+
+static long _runWaitAsync(int rounds) {
+    long acc = 0;
+    using var scope = Task.Scope();
+    for (int i = 0; i < rounds; i = i + 1) {
+        int v = i;
+        Task<int> t = scope.Spawn(() => v);
+        acc = acc + (long)t.WaitAsync(5000).Result();
+    }
+    return acc;
+}
+
+[Benchmark]
+void task_result_timeout_direct(Bencher b) {
+    long[] sum = new long[1];
+    b.iter(() => {
+        sum[0] = _runDirect(64);
+    });
+    Assert.Equal(64L * 63L / 2L, sum[0]);
+}
+
+[Benchmark]
+void task_wait_async_wrapper(Bencher b) {
+    long[] sum = new long[1];
+    b.iter(() => {
+        sum[0] = _runWaitAsync(64);
+    });
+    Assert.Equal(64L * 63L / 2L, sum[0]);
+}
+
+[Test]
+void test_task_wait_timeout_bench_runs() {
+    Assert.Equal(6L, _runDirect(4));
+    Assert.Equal(6L, _runWaitAsync(4));
+}
