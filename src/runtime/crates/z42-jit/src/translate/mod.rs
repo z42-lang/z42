@@ -30,10 +30,13 @@ mod call;
 mod array;
 #[cfg(target_pointer_width = "64")]
 mod array_layout;
+#[cfg(target_pointer_width = "64")]
+mod object_layout;
 mod object;
 mod structs;
 mod term;
 mod str_intrinsics;
+mod barrier;
 mod field_ic;
 mod static_field;
 
