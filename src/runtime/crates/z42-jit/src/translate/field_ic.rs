@@ -2256,6 +2256,46 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             );
         }
         let args_slice = unsafe { args.as_slice() };
+        if !ic_ptr.is_null() && self.can_emit_vcall_direct_ic(dst, obj, args_slice) {
+            if dst_ty == Some(IrType::F64) && arg_ty == Some(IrType::F64) {
+                return self.emit_vcall_expr_specialized_pic(
+                    dst,
+                    obj,
+                    arg0,
+                    method,
+                    args,
+                    ic_ptr,
+                    linear_offset,
+                    super::call::VCallExprKind::F64Leaf,
+                );
+            }
+            if dst_ty.is_some_and(IrType::is_integer) && arg_ty == Some(IrType::Str) {
+                return self.emit_vcall_expr_specialized_pic(
+                    dst,
+                    obj,
+                    arg0,
+                    method,
+                    args,
+                    ic_ptr,
+                    linear_offset,
+                    super::call::VCallExprKind::StrLenConst,
+                );
+            }
+            if dst_ty.is_some_and(IrType::is_integer)
+                && matches!(arg_ty, Some(IrType::Ref | IrType::Unknown))
+            {
+                return self.emit_vcall_expr_specialized_pic(
+                    dst,
+                    obj,
+                    arg0,
+                    method,
+                    args,
+                    ic_ptr,
+                    linear_offset,
+                    super::call::VCallExprKind::ArgFieldConst,
+                );
+            }
+        }
         if ic_ptr.is_null()
             || !dst_ty.is_some_and(IrType::is_integer)
             || !arg_ty.is_some_and(IrType::is_integer)

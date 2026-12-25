@@ -803,6 +803,7 @@ unsafe fn try_publish_vcall_field_expr(
     layout: &z42_rs::engine::layout::VmLayout,
     entry: &FnEntry,
     tid: u32,
+    arg0: Option<AbiValue>,
     field_expr_pic_ptr: *const JitVCallFieldExprPic,
 ) {
     if field_expr_pic_ptr.is_null() {
@@ -812,12 +813,12 @@ unsafe fn try_publish_vcall_field_expr(
         return;
     };
     #[cfg(target_pointer_width = "64")]
-    if let Some((meta, offsets)) = unsafe { expr.resolve_slot(layout, tid) } {
+    if let Some((meta, offsets)) = unsafe { expr.resolve_slot(layout, tid, arg0) } {
         let pic = unsafe { &*field_expr_pic_ptr };
         let _ = unsafe { claim_vcall_field_expr_slot(pic, tid, meta, offsets) };
     }
     #[cfg(not(target_pointer_width = "64"))]
-    let _ = (layout, expr, tid);
+    let _ = (layout, expr, tid, arg0);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -961,6 +962,11 @@ unsafe fn vcall_impl(
                             }
                         }
                         unsafe { inline_set_top_pc(rt, ctx, caller_offset) };
+                        let arg0_val = if argc == 1 && !args_ptr.is_null() {
+                            regs.get(unsafe { *args_ptr } as usize).copied()
+                        } else {
+                            None
+                        };
                         let args =
                             AbiCallArgs::receiver(receiver, regs.as_ptr(), regs.len(), args_ptr, argc);
                         let outcome =
@@ -976,6 +982,7 @@ unsafe fn vcall_impl(
                                             &rt.services.layout,
                                             entry,
                                             tid,
+                                            arg0_val,
                                             field_expr_pic_ptr,
                                         );
                                     }
