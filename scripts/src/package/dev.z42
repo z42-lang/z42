@@ -193,6 +193,7 @@ int _packageCi(string dest) {
     var toStage = new List<string>();
     toStage.Add(_z42bToml());
     foreach (var t in _workloadTomls()) { if (!toStage.Contains(t)) { toStage.Add(t); } }
+    foreach (var t in _toolchainSharedLibTomls()) { if (!toStage.Contains(t)) { toStage.Add(t); } }
     foreach (var t in _toolchainApphostTomls()) { if (!toStage.Contains(t)) { toStage.Add(t); } }
     var stagedDirs = new List<string>();
     foreach (var toml in toStage) {
