@@ -1,0 +1,79 @@
+// requires-caps: fs, threads
+// 任务内 FileStream 小块读与 File.ReadLines 逐块读：每次原生调用的卸载 / 停放成本占主导。
+namespace Z42FileStreamTaskBench;
+
+using Std.Harness;
+using Std.IO;
+using Std.Threading;
+
+static string _fixture(string dir) {
+    string path = Path.Join(dir, "data.txt");
+    var sb = new Std.Text.StringBuilder();
+    for (int i = 0; i < 4096; i = i + 1) {
+        sb.Append("".PadRight(63, 'x'));
+        sb.Append("\n");
+    }
+    File.WriteAllText(path, sb.ToString());
+    return path;
+}
+
+// 以 4 KiB 块读完 256 KiB 文件，返回读到的字节数。
+static long _readChunks(string path) {
+    var fs = new FileStream(path);
+    byte[] buf = new byte[4096];
+    long total = 0;
+    int n = fs.Read(buf, 0, buf.Length);
+    while (n > 0) {
+        total = total + (long)n;
+        n = fs.Read(buf, 0, buf.Length);
+    }
+    fs.Close();
+    return total;
+}
+
+static long _countLines(string path) {
+    long lines = 0;
+    foreach (string line in File.ReadLines(path)) {
+        lines = lines + 1;
+    }
+    return lines;
+}
+
+static long _inTask(Func<long> body) {
+    using var scope = Task.Scope();
+    Task<long> t = scope.Spawn(body);
+    return t.Result();
+}
+
+[Benchmark]
+void filestream_read_4k_in_task(Bencher b) {
+    string dir = File.CreateTempDir("z42-filestream-bench");
+    string path = _fixture(dir);
+    long[] total = new long[1];
+    b.iter(() => {
+        total[0] = _inTask(() => _readChunks(path));
+    });
+    Assert.Equal(4096L * 64L, total[0]);
+    Directory.Delete(dir, true);
+}
+
+[Benchmark]
+void file_read_lines_in_task(Bencher b) {
+    string dir = File.CreateTempDir("z42-filestream-bench");
+    string path = _fixture(dir);
+    long[] lines = new long[1];
+    b.iter(() => {
+        lines[0] = _inTask(() => _countLines(path));
+    });
+    Assert.Equal(4096L, lines[0]);
+    Directory.Delete(dir, true);
+}
+
+[Test]
+void test_filestream_task_bench_bodies_run() {
+    string dir = File.CreateTempDir("z42-filestream-bench");
+    string path = _fixture(dir);
+    Assert.Equal(4096L * 64L, _inTask(() => _readChunks(path)));
+    Assert.Equal(4096L, _inTask(() => _countLines(path)));
+    Directory.Delete(dir, true);
+}

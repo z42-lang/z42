@@ -20,7 +20,7 @@
 |------|------|------|
 | `Stream.z42` | `Stream` | 流基类（能力查询 + Read/Write/Flush/ReadAllBytes/WriteAllBytes/ReadExactly/CopyTo + Seek） |
 | `MemoryStream.z42` | `MemoryStream` | `byte[]`-backed Stream（可写可增长 / 只读视图 + `ToArray()`） |
-| `FileStream.z42` | `FileStream` | OS 文件 Stream（并发任务内自动卸载至阻塞池，同步上下文零开销直调） |
+| `FileStream.z42` | `FileStream` | OS 文件 Stream（读写为停放执行的原生调用，任务内由调度器补偿载体） |
 | `Pipe.z42` | `Pipe` / `PipeReader` / `PipeWriter` | 内存有界背压异步字节管道（`Reader`/`Writer` 均继承 `Stream`，满/空自适应挂起） |
 | `StreamBufferWriter.z42` | `StreamBufferWriter` | 向固定缓冲区直接填充字节，分段写入目标流 |
 | `BufferedStream.z42` | `BufferedStream` | 单缓冲流包装，合并小读写（默认 4 KB） |

@@ -2,7 +2,7 @@ namespace Std.IO;
 
 using Std.Threading;
 
-/// OS 文件支撑的异步流，按 FileMode 打开，生命周期由本对象持有（Close() 释放 OS 句柄）。
+/// OS 文件支撑的流，按 FileMode 打开，生命周期由本对象持有（Close() 释放 OS 句柄）。
 public class FileStream : Stream {
     private long _slotId;
     private int  _mode;
@@ -46,7 +46,7 @@ public class FileStream : Stream {
 
     // ── 读 ─────────────────────────────────────────────────────
 
-    /// 从文件异步读取字节；关闭或非读模式抛相应异常。
+    /// 从文件读取字节（原生调用停放执行，任务内调用时调度器补偿载体）；关闭或非读模式抛相应异常。
     public override int Read(byte[] buffer, int offset, int count) {
         if (this._closed) {
             throw new InvalidOperationException("FileStream: stream is closed");
@@ -59,16 +59,12 @@ public class FileStream : Stream {
         }
         if (count == 0) { return 0; }
         Cancellation.ThrowIfRequested();
-        long slot = this._slotId;
-        if (!Task.CanSuspend) {
-            return FileStreamNative._FileRead(slot, buffer, offset, count);
-        }
-        return Task.Blocking(() => { return FileStreamNative._FileRead(slot, buffer, offset, count); });
+        return FileStreamNative._FileRead(this._slotId, buffer, offset, count);
     }
 
     // ── 写 ─────────────────────────────────────────────────────
 
-    /// 向文件写入字节（并发任务内自动卸载至阻塞池，同步上下文零开销直调）；关闭或只读模式抛相应异常。
+    /// 向文件写入字节（原生调用停放执行）；关闭或只读模式抛相应异常。
     public override void Write(byte[] buffer, int offset, int count) {
         if (this._closed) {
             throw new InvalidOperationException("FileStream: stream is closed");
@@ -81,12 +77,7 @@ public class FileStream : Stream {
         }
         if (count == 0) { return; }
         Cancellation.ThrowIfRequested();
-        long slot = this._slotId;
-        if (!Task.CanSuspend) {
-            FileStreamNative._FileWrite(slot, buffer, offset, count);
-            return;
-        }
-        Task.Blocking(() => { FileStreamNative._FileWrite(slot, buffer, offset, count); });
+        FileStreamNative._FileWrite(this._slotId, buffer, offset, count);
     }
 
     // ── 定位 / 长度 / 位置 ─────────────────────────────────────
@@ -138,16 +129,11 @@ public class FileStream : Stream {
 
     // ── Flush / Close ─────────────────────────────────────────
 
-    /// 刷新到 OS（并发任务内自动卸载至阻塞池）；已关闭时静默返回。
+    /// 刷新到 OS（原生调用停放执行）；已关闭时静默返回。
     public override void Flush() {
         if (this._closed) { return; }
         Cancellation.ThrowIfRequested();
-        long slot = this._slotId;
-        if (!Task.CanSuspend) {
-            FileStreamNative._FileFlush(slot);
-            return;
-        }
-        Task.Blocking(() => { FileStreamNative._FileFlush(slot); });
+        FileStreamNative._FileFlush(this._slotId);
     }
 
     /// 幂等关闭；关闭后 Read / Write / Length / Position / Seek 抛 InvalidOperationException。

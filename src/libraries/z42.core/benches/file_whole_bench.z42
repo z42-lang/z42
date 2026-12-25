@@ -1,0 +1,69 @@
+// requires-caps: fs, threads
+// 任务内整文件小块读写的单次开销：每次调用的卸载 / 停放成本占主导。
+namespace Z42FileWholeBench;
+
+using Std.Harness;
+using Std.IO;
+using Std.Threading;
+
+static string _fixture(string dir) {
+    string path = Path.Join(dir, "page.txt");
+    File.WriteAllText(path, "".PadRight(4096, 'x'));
+    return path;
+}
+
+// 在受调度任务内连续读 `rounds` 次，返回读到的总字符数。
+static long _readLoop(string path, int rounds) {
+    long total = 0;
+    for (int i = 0; i < rounds; i = i + 1) {
+        total = total + (long)File.ReadAllText(path).Length;
+    }
+    return total;
+}
+
+static void _writeLoop(string path, byte[] data, int rounds) {
+    for (int i = 0; i < rounds; i = i + 1) {
+        File.WriteAllBytes(path, data);
+    }
+}
+
+static long _inTask(Func<long> body) {
+    using var scope = Task.Scope();
+    Task<long> t = scope.Spawn(body);
+    return t.Result();
+}
+
+[Benchmark]
+void file_read_text_4k_in_task(Bencher b) {
+    string dir = File.CreateTempDir("z42-file-whole-bench");
+    string path = _fixture(dir);
+    long[] total = new long[1];
+    b.iter(() => {
+        total[0] = _inTask(() => _readLoop(path, 64));
+    });
+    Assert.Equal(64L * 4096L, total[0]);
+    Directory.Delete(dir, true);
+}
+
+[Benchmark]
+void file_write_bytes_4k_in_task(Bencher b) {
+    string dir = File.CreateTempDir("z42-file-whole-bench");
+    string path = Path.Join(dir, "out.bin");
+    byte[] data = new byte[4096];
+    b.iter(() => {
+        _inTask(() => {
+            _writeLoop(path, data, 64);
+            return 0L;
+        });
+    });
+    Assert.Equal(4096L, File.GetSize(path));
+    Directory.Delete(dir, true);
+}
+
+[Test]
+void test_file_whole_bench_bodies_run() {
+    string dir = File.CreateTempDir("z42-file-whole-bench");
+    string path = _fixture(dir);
+    Assert.Equal(2L * 4096L, _inTask(() => _readLoop(path, 2)));
+    Directory.Delete(dir, true);
+}
