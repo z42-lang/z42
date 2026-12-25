@@ -395,10 +395,8 @@ void _flowPreflightChecks(FlowConfig cfg) {
 // 这里只放「改了就该全量验证」的跨族基建；有自己的验证面的文件应当补 input 规则，不要往这里加。
 string[] _flowDeliberatelyUnowned() {
     return new string[]{
-        "scripts/src/build/golden_assets.z42", "scripts/src/build/seed.z42", "scripts/src/build/toolchain.z42",
         "scripts/src/common/components.z42", "scripts/src/common/fs.z42", "scripts/src/common/logging.z42",
-        "scripts/src/common/repository.z42", "scripts/src/common/toolchain.z42", "scripts/src/common/toolset.z42",
-        "scripts/src/common/harness/execution_profile.z42"
+        "scripts/src/common/repository.z42", "scripts/src/common/toolchain.z42", "scripts/src/common/toolset.z42"
     };
 }
 
