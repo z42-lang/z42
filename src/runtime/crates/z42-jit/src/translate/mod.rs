@@ -578,7 +578,6 @@ pub(crate) fn translate_function(
             frame_len_normal,
             &promoted,
             &bool_mem_needed,
-            &reg_defs,
             &reg_reads,
             blocks,
             insns,

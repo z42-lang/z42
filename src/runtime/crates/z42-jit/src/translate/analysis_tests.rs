@@ -588,7 +588,6 @@ fn local_null_and_gc_masks_distinguish_dead_def_prim_temp_and_gc_live_slots() {
     }];
     let promoted = vec![false; rt.len()];
     let bool_mem_needed = vec![true; rt.len()];
-    let (reg_defs, _) = compute_reg_counts(10, &blocks, &insns, &exceptions, &call_sites, &[], &[]);
     let reg_reads = compute_reg_reads(10, &blocks, &insns, &call_sites, &[], &[]);
 
     let (null_mask, gc_mask) = compute_local_null_and_gc_masks(
@@ -597,7 +596,6 @@ fn local_null_and_gc_masks_distinguish_dead_def_prim_temp_and_gc_live_slots() {
         rt.len(),
         &promoted,
         &bool_mem_needed,
-        &reg_defs,
         &reg_reads,
         &blocks,
         &insns,
@@ -612,7 +610,7 @@ fn local_null_and_gc_masks_distinguish_dead_def_prim_temp_and_gc_live_slots() {
     assert!(!has(null_mask, 1) && !has(gc_mask, 1), "r1 dead-def omitted from both");
     assert!(!has(null_mask, 2) && !has(gc_mask, 2), "r2 def-assigned Char omitted from both");
     assert!(has(null_mask, 3) && !has(gc_mask, 3), "r3 cond-assigned I32 nulled only, not GC root");
-    assert!(!has(null_mask, 4) && !has(gc_mask, 4), "r4 single-block non-GC Ref temp omitted");
+    assert!(has(null_mask, 4) && has(gc_mask, 4), "r4 FieldGet Ref slot stays rooted");
     assert!(has(null_mask, 5) && has(gc_mask, 5), "r5 Ref temp live across Call kept in both");
     assert!(has(null_mask, 6) && has(gc_mask, 6), "r6 addr-taken local kept in both");
     assert!(has(null_mask, 7) && has(gc_mask, 7), "r7 catch_reg kept in both");
