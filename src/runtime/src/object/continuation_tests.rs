@@ -54,7 +54,7 @@ fn continuation_chain_survives_minor_promotion_write_barrier_and_major_gc() {
         Arc::from([3, 7]),
         0,
         None,
-        &["Std.Int32".to_string()],
+        &[Arc::from("Std.Int32")],
     ));
     let inner_val = alloc_continuation(&heap, inner_meta, &[inner_payload, Value::I64(99)]);
     heap.unpin_root(pin_inner_payload);
@@ -171,6 +171,6 @@ fn repeated_generic_capture_shares_names_and_keeps_prior_instantiations_alive() 
     let b = super::shared_method_args(&["A".into()]).unwrap();
     assert!(Arc::ptr_eq(&a, &b));
     let c = super::shared_method_args(&["B".into()]).unwrap();
-    assert_eq!(a[0], "A");
-    assert_eq!(c[0], "B");
+    assert_eq!(&*a[0], "A");
+    assert_eq!(&*c[0], "B");
 }

@@ -385,7 +385,7 @@ fn dynamic_type_param_marker_skips_ic_and_binds_per_call() {
             &vm,
             crate::exec::TierTarget::Site(0),
             CallArgs::Values(&[oa]),
-            &["Demo.A".to_string()],
+            &[std::sync::Arc::from("Demo.A")],
         )
         .expect("invoke 1")
         .expect("ok 1");
@@ -394,7 +394,7 @@ fn dynamic_type_param_marker_skips_ic_and_binds_per_call() {
             &vm,
             crate::exec::TierTarget::Site(0),
             CallArgs::Values(&[oa]),
-            &["Demo.B".to_string()],
+            &[std::sync::Arc::from("Demo.B")],
         )
         .expect("invoke 2")
         .expect("ok 2");

@@ -408,7 +408,7 @@ fn generic_array_new_resolves_method_type_args() {
         &m,
         &m.functions[0],
         CallArgs::Values(&[Value::I64(3)]),
-        &["int".to_string()],
+        &[std::sync::Arc::from("int")],
     )
     .unwrap();
     assert!(matches!(out, ExecOutcome::Returned(Some(Value::I64(0)))));
@@ -419,7 +419,7 @@ fn generic_array_new_resolves_method_type_args() {
         &m,
         &m.functions[0],
         CallArgs::Values(&[Value::I64(2)]),
-        &["string".to_string()],
+        &[std::sync::Arc::from("string")],
     )
     .unwrap();
     assert!(matches!(out, ExecOutcome::Returned(Some(Value::Null))));

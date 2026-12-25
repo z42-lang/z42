@@ -44,7 +44,7 @@ impl CodeSites {
                     }
                     Instruction::ObjNew(insn) => {
                         let i = object_args.len();
-                        object_args.push(TypeArgs::intern(&insn.type_args));
+                        object_args.push(TypeArgs::intern_strs(&insn.type_args));
                         i as u32
                     }
                     Instruction::StructAlloc(_) => {

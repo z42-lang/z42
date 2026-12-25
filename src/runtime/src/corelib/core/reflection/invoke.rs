@@ -334,8 +334,9 @@ fn invoke_function_mode(
     invoke_arity_check(&func.name, func.param_count, call_args.len()).map_err(BuiltinError::from_exception)?;
     ensure_callee_inits(ctx, module, func)?;
 
+    let mta_arc: Vec<Arc<str>> = method_type_args.iter().map(|s| Arc::from(s.as_str())).collect();
     let invoke = |args: &[Value]| {
-        exec::invoke_args(ctx, module, func, CallArgs::Values(args), method_type_args)
+        exec::invoke_args(ctx, module, func, CallArgs::Values(args), &mta_arc)
     };
     #[cfg_attr(not(feature = "interp"), allow(unused_mut))]
     let mut outcome = if exec::indirect_return::needs_boxed_return(func, call_args.len()) {

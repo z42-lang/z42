@@ -45,7 +45,7 @@ unsafe fn dispatch_vcall_common(
     argc: usize,
     ic_ptr: *const c_void,
     caller_offset: u32,
-    mta: &[String],
+    mta: &[std::sync::Arc<str>],
     null_err_rc: u8,
     on_local: impl FnOnce(&Function, Option<usize>, Value, &[Value], &[u32], Option<&FieldIcEntry>) -> u8,
 ) -> u8 {
@@ -266,7 +266,7 @@ unsafe fn invoke_vcall_local(
     this_val: Value,
     regs: &[Value],
     arg_regs: &[u32],
-    mta: &[String],
+    mta: &[std::sync::Arc<str>],
     cache_reader: Option<&FieldIcEntry>,
 ) -> u8 {
     if mta.is_empty() && arg_regs.is_empty() {
@@ -367,7 +367,7 @@ unsafe fn vcall_frame_impl(
     argc: usize,
     ic_ptr: *const c_void,
     caller_offset: u32,
-    mta: &[String],
+    mta: &[std::sync::Arc<str>],
 ) -> u8 {
     #[cfg(test)]
     VCALL_SLOW_HITS.with(|c| c.set(c.get().wrapping_add(1)));
@@ -457,12 +457,12 @@ pub(super) unsafe extern "C" fn vcall_mta_frame(
     mta_ptr: *const c_void,
     mta_len: usize,
 ) -> u8 {
-    let site_mta: &[String] = if mta_ptr.is_null() || mta_len == 0 {
+    let site_mta: &[std::sync::Arc<str>] = if mta_ptr.is_null() || mta_len == 0 {
         &[]
     } else {
-        unsafe { core::slice::from_raw_parts(mta_ptr.cast::<String>(), mta_len) }
+        unsafe { core::slice::from_raw_parts(mta_ptr.cast::<std::sync::Arc<str>>(), mta_len) }
     };
-    let bound: Vec<String>;
+    let bound: Vec<std::sync::Arc<str>>;
     let effective = if site_mta
         .iter()
         .any(|s| crate::zpkg::index::type_param_markers::has_markers(s))
@@ -471,7 +471,10 @@ pub(super) unsafe extern "C" fn vcall_mta_frame(
             let caller_mta = unsafe { opaque_mta((*frame).method_type_args) };
             let recv0 = unsafe { native_regs(frame) }.first();
             let env = TypeParamEnv::new(caller_mta, recv0);
-            bound = site_mta.iter().map(|s| env.substitute(ctx, s)).collect();
+            bound = site_mta
+                .iter()
+                .map(|s| std::sync::Arc::from(env.substitute(ctx, s)))
+                .collect();
             &bound[..]
         } else {
             site_mta
