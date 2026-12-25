@@ -75,27 +75,42 @@ impl<T> OwnerCell<T> {
     }
 }
 
-pub struct ThreadExecState {
-    /// GC-rooted handoff across a JIT error boundary (owner-thread; scanned while parked).
-    pending_exception: OwnerCell<Option<Value>>,
-    /// GC-rooted LIFO values held by live [`ScopedRoot`] guards (owner-thread; scanned while parked).
-    scoped_roots: OwnerCell<Vec<Value>>,
+/// GC-rooted async continuation unwind/resume state for one OS thread.
+struct AsyncSuspendState {
     /// GC-rooted `(head, tail)` continuation chain while an async suspension unwinds.
-    async_cont: Mutex<Option<(ObjRef, ObjRef)>>,
+    cont: Mutex<Option<(ObjRef, ObjRef)>>,
     /// GC-rooted stack of `(parent_cont_head, split_frame_depth)` while resuming async frames.
-    active_async_parents: Mutex<Vec<(Option<ObjRef>, usize)>>,
-    /// Owner-thread only; other threads read only after the owner is parked.
-    call_stack: super::call::frame_stack::FrameStack,
-    /// Installed at the bottom push and restored after the last pop.
-    engine_guards: super::call::engine_guards::EngineGuards,
-    /// LIFO frame-scoped linear bump arenas; owner-thread lock-free, scanned while parked.
-    stack_arena: OwnerCell<super::call::stack_alloc::StackArena>,
-    struct_arena: OwnerCell<StructArena>,
-    transient_arena: OwnerCell<TransientArena>,
-    /// Backing chunks for the per-thread contiguous virtual register slab (`jit_head.reg_slab`).
-    reg_slab_state: OwnerCell<RegSlabState>,
-    /// Owner-thread source; zero is reserved for a frame that has taken no id.
-    next_frame_id: AtomicU32,
+    active_parents: Mutex<Vec<(Option<ObjRef>, usize)>>,
+}
+
+impl AsyncSuspendState {
+    fn new() -> Self {
+        Self {
+            cont: Mutex::new(None),
+            active_parents: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+/// LIFO frame-scoped linear bump arenas; owner-thread lock-free, scanned while parked.
+struct FrameArenas {
+    stack: OwnerCell<super::call::stack_alloc::StackArena>,
+    structs: OwnerCell<StructArena>,
+    transient: OwnerCell<TransientArena>,
+}
+
+impl FrameArenas {
+    fn new() -> Self {
+        Self {
+            stack: OwnerCell::new(Default::default()),
+            structs: OwnerCell::new(Default::default()),
+            transient: OwnerCell::new(Default::default()),
+        }
+    }
+}
+
+/// Per-thread cooperative scheduler, cancellation, and ambient task-local state.
+struct TaskSchedState {
     /// True while executing inside an uninterruptible cancellation shield (`using` async Dispose).
     cancel_shield: AtomicBool,
     /// Strictly non-nested `TaskId` (`0` outside scheduler task quantum).
@@ -128,6 +143,50 @@ pub struct ThreadExecState {
     sched_id_end: AtomicU64,
     /// Synchronous cancellation callbacks triggered by this thread, drained locally before Cancel() returns.
     sync_fired_callbacks: Mutex<VecDeque<i64>>,
+}
+
+impl TaskSchedState {
+    fn new() -> Self {
+        Self {
+            cancel_shield: AtomicBool::new(false),
+            current_task: AtomicU64::new(0),
+            scheduler_worker_id: AtomicUsize::new(usize::MAX),
+            scheduler_driver_depth: AtomicUsize::new(0),
+            no_suspend_depth: AtomicU32::new(0),
+            private_assembly: AtomicU32::new(0),
+            scheduler_idle_park: AtomicBool::new(false),
+            local_runnext: AtomicU64::new(0),
+            ready_turn: AtomicUsize::new(0),
+            cooperative_turn: AtomicUsize::new(0),
+            local_ready_queue: Mutex::new(VecDeque::new()),
+            local_ready_count: AtomicUsize::new(0),
+            ambient_task_locals: Mutex::new(Value::Null),
+            ambient_deadline_ns: AtomicI64::new(0),
+            ambient_cancel_node: AtomicU64::new(0),
+            sched_id_rt_uid: AtomicU64::new(0),
+            sched_id_next: AtomicU64::new(0),
+            sched_id_end: AtomicU64::new(0),
+            sync_fired_callbacks: Mutex::new(VecDeque::new()),
+        }
+    }
+}
+
+pub struct ThreadExecState {
+    /// GC-rooted handoff across a JIT error boundary (owner-thread; scanned while parked).
+    pending_exception: OwnerCell<Option<Value>>,
+    /// GC-rooted LIFO values held by live [`ScopedRoot`] guards (owner-thread; scanned while parked).
+    scoped_roots: OwnerCell<Vec<Value>>,
+    async_state: AsyncSuspendState,
+    /// Owner-thread only; other threads read only after the owner is parked.
+    call_stack: super::call::frame_stack::FrameStack,
+    /// Installed at the bottom push and restored after the last pop.
+    engine_guards: super::call::engine_guards::EngineGuards,
+    arenas: FrameArenas,
+    /// Backing chunks for the per-thread contiguous virtual register slab (`jit_head.reg_slab`).
+    reg_slab_state: OwnerCell<RegSlabState>,
+    /// Owner-thread source; zero is reserved for a frame that has taken no id.
+    next_frame_id: AtomicU32,
+    sched: TaskSchedState,
     /// Active module override when invoking on a bare `VmContext::new()` with no entry module.
     active_module_override: std::sync::atomic::AtomicPtr<crate::metadata::Module>,
     jit_head: JitHead,
@@ -178,34 +237,13 @@ impl ThreadExecState {
         Self {
             pending_exception: OwnerCell::new(None),
             scoped_roots: OwnerCell::new(Vec::new()),
-            async_cont: Mutex::new(None),
-            active_async_parents: Mutex::new(Vec::new()),
+            async_state: AsyncSuspendState::new(),
             call_stack: Default::default(),
             engine_guards: Default::default(),
-            stack_arena: OwnerCell::new(Default::default()),
-            struct_arena: OwnerCell::new(Default::default()),
-            transient_arena: OwnerCell::new(Default::default()),
+            arenas: FrameArenas::new(),
             reg_slab_state: OwnerCell::new(RegSlabState::default()),
             next_frame_id: AtomicU32::new(1),
-            cancel_shield: AtomicBool::new(false),
-            current_task: AtomicU64::new(0),
-            scheduler_worker_id: AtomicUsize::new(usize::MAX),
-            scheduler_driver_depth: AtomicUsize::new(0),
-            no_suspend_depth: AtomicU32::new(0),
-            private_assembly: AtomicU32::new(0),
-            scheduler_idle_park: AtomicBool::new(false),
-            local_runnext: AtomicU64::new(0),
-            ready_turn: AtomicUsize::new(0),
-            cooperative_turn: AtomicUsize::new(0),
-            local_ready_queue: Mutex::new(VecDeque::new()),
-            local_ready_count: AtomicUsize::new(0),
-            ambient_task_locals: Mutex::new(Value::Null),
-            ambient_deadline_ns: AtomicI64::new(0),
-            ambient_cancel_node: AtomicU64::new(0),
-            sched_id_rt_uid: AtomicU64::new(0),
-            sched_id_next: AtomicU64::new(0),
-            sched_id_end: AtomicU64::new(0),
-            sync_fired_callbacks: Mutex::new(VecDeque::new()),
+            sched: TaskSchedState::new(),
             active_module_override: std::sync::atomic::AtomicPtr::new(core::ptr::null_mut()),
             jit_head: JitHead::new(cctors, engines),
         }
@@ -220,75 +258,75 @@ impl ThreadExecState {
         alloc_batch: impl FnOnce(u64) -> u64,
     ) -> u64 {
         const BATCH: u64 = 64;
-        if self.sched_id_rt_uid.load(Ordering::Relaxed) == rt_uid {
-            let cur = self.sched_id_next.load(Ordering::Relaxed);
-            if cur < self.sched_id_end.load(Ordering::Relaxed) {
-                self.sched_id_next.store(cur + 1, Ordering::Relaxed);
+        if self.sched.sched_id_rt_uid.load(Ordering::Relaxed) == rt_uid {
+            let cur = self.sched.sched_id_next.load(Ordering::Relaxed);
+            if cur < self.sched.sched_id_end.load(Ordering::Relaxed) {
+                self.sched.sched_id_next.store(cur + 1, Ordering::Relaxed);
                 return cur;
             }
         }
         let base = alloc_batch(BATCH);
-        self.sched_id_rt_uid.store(rt_uid, Ordering::Relaxed);
-        self.sched_id_next.store(base + 1, Ordering::Relaxed);
-        self.sched_id_end.store(base + BATCH, Ordering::Relaxed);
+        self.sched.sched_id_rt_uid.store(rt_uid, Ordering::Relaxed);
+        self.sched.sched_id_next.store(base + 1, Ordering::Relaxed);
+        self.sched.sched_id_end.store(base + BATCH, Ordering::Relaxed);
         base
     }
 
     #[inline]
     pub fn enter_cancel_shield(&self) -> bool {
-        self.cancel_shield.swap(true, Ordering::Relaxed)
+        self.sched.cancel_shield.swap(true, Ordering::Relaxed)
     }
 
     #[inline]
     pub fn exit_cancel_shield(&self, prev: bool) {
-        self.cancel_shield.store(prev, Ordering::Relaxed);
+        self.sched.cancel_shield.store(prev, Ordering::Relaxed);
     }
 
     #[inline]
     pub fn is_cancel_shielded(&self) -> bool {
-        self.cancel_shield.load(Ordering::Relaxed)
+        self.sched.cancel_shield.load(Ordering::Relaxed)
     }
 
     #[inline]
     pub fn current_task_id(&self) -> u64 {
-        self.current_task.load(Ordering::Relaxed)
+        self.sched.current_task.load(Ordering::Relaxed)
     }
 
     #[inline]
     pub(crate) fn set_current_task_id(&self, task_id: u64) -> u64 {
-        self.current_task.swap(task_id, Ordering::Relaxed)
+        self.sched.current_task.swap(task_id, Ordering::Relaxed)
     }
 
     #[inline]
     pub(crate) fn scheduler_worker_id(&self) -> Option<usize> {
-        let id = self.scheduler_worker_id.load(Ordering::Relaxed);
+        let id = self.sched.scheduler_worker_id.load(Ordering::Relaxed);
         (id != usize::MAX).then_some(id)
     }
 
     #[inline]
     pub(crate) fn set_scheduler_worker_id(&self, worker_id: Option<usize>) {
-        self.scheduler_worker_id
+        self.sched.scheduler_worker_id
             .store(worker_id.unwrap_or(usize::MAX), Ordering::Relaxed);
     }
 
     #[inline]
     pub(crate) fn enter_scheduler_driver(&self) {
-        self.scheduler_driver_depth.fetch_add(1, Ordering::Relaxed);
+        self.sched.scheduler_driver_depth.fetch_add(1, Ordering::Relaxed);
     }
 
     #[inline]
     pub(crate) fn exit_scheduler_driver(&self) {
-        self.scheduler_driver_depth.fetch_sub(1, Ordering::Relaxed);
+        self.sched.scheduler_driver_depth.fetch_sub(1, Ordering::Relaxed);
     }
 
     #[inline]
     pub(crate) fn is_driving_scheduler(&self) -> bool {
-        self.scheduler_driver_depth.load(Ordering::Relaxed) > 0
+        self.sched.scheduler_driver_depth.load(Ordering::Relaxed) > 0
     }
 
     #[inline]
     pub(crate) fn private_assembly(&self) -> crate::object::identity::AssemblyId {
-        crate::object::identity::AssemblyId(self.private_assembly.load(Ordering::Relaxed))
+        crate::object::identity::AssemblyId(self.sched.private_assembly.load(Ordering::Relaxed))
     }
 
     #[inline]
@@ -297,16 +335,16 @@ impl ThreadExecState {
         impl Drop for Restore<'_> {
             fn drop(&mut self) { self.0.store(self.1, Ordering::Relaxed); }
         }
-        let previous = self.private_assembly.load(Ordering::Relaxed);
-        let _restore = Restore(&self.private_assembly, previous);
-        self.private_assembly.store(assembly.0, Ordering::Relaxed);
+        let previous = self.sched.private_assembly.load(Ordering::Relaxed);
+        let _restore = Restore(&self.sched.private_assembly, previous);
+        self.sched.private_assembly.store(assembly.0, Ordering::Relaxed);
         call()
     }
 
     #[inline]
     pub(crate) fn enter_no_suspend(&self) -> NoSuspendGuard<'_> {
-        let cur = self.no_suspend_depth.load(Ordering::Relaxed);
-        self.no_suspend_depth.store(cur.saturating_add(1), Ordering::Relaxed);
+        let cur = self.sched.no_suspend_depth.load(Ordering::Relaxed);
+        self.sched.no_suspend_depth.store(cur.saturating_add(1), Ordering::Relaxed);
         NoSuspendGuard(self)
     }
 
@@ -326,7 +364,7 @@ impl ThreadExecState {
     pub(crate) fn can_suspend_as_task(&self) -> bool {
         if self.current_task_id() == 0
             || !self.is_driving_scheduler()
-            || self.no_suspend_depth.load(Ordering::Relaxed) != 0
+            || self.sched.no_suspend_depth.load(Ordering::Relaxed) != 0
         {
             return false;
         }
@@ -343,73 +381,73 @@ impl ThreadExecState {
 
     #[inline]
     pub(crate) fn set_scheduler_idle_park(&self, idle: bool) {
-        self.scheduler_idle_park.store(idle, Ordering::Relaxed);
+        self.sched.scheduler_idle_park.store(idle, Ordering::Relaxed);
     }
 
     #[inline]
     pub(crate) fn is_scheduler_idle_park(&self) -> bool {
-        self.scheduler_idle_park.load(Ordering::Relaxed)
+        self.sched.scheduler_idle_park.load(Ordering::Relaxed)
     }
 
     #[inline]
     pub(crate) fn swap_local_runnext(&self, task_id: u64) -> Option<u64> {
         // Owner-thread only: plain load + store avoids x86 LOCK XCHG while keeping Sync.
-        let prev = self.local_runnext.load(Ordering::Relaxed);
-        self.local_runnext.store(task_id, Ordering::Relaxed);
+        let prev = self.sched.local_runnext.load(Ordering::Relaxed);
+        self.sched.local_runnext.store(task_id, Ordering::Relaxed);
         (prev != 0).then_some(prev)
     }
 
     #[inline]
     pub(crate) fn take_local_runnext(&self) -> Option<u64> {
-        let cur = self.local_runnext.load(Ordering::Relaxed);
+        let cur = self.sched.local_runnext.load(Ordering::Relaxed);
         if cur == 0 {
             return None;
         }
-        self.local_runnext.store(0, Ordering::Relaxed);
+        self.sched.local_runnext.store(0, Ordering::Relaxed);
         Some(cur)
     }
 
     #[inline]
     pub(crate) fn local_ready_count(&self) -> usize {
-        self.local_ready_count.load(Ordering::Relaxed)
+        self.sched.local_ready_count.load(Ordering::Relaxed)
     }
 
     #[inline]
     pub(crate) fn push_local_ready(&self, task_id: u64) -> usize {
-        let mut q = self.local_ready_queue.lock();
+        let mut q = self.sched.local_ready_queue.lock();
         q.push_back(task_id);
         let len = q.len();
-        self.local_ready_count.store(len, Ordering::Relaxed);
+        self.sched.local_ready_count.store(len, Ordering::Relaxed);
         len
     }
 
     /// Only the owning carrier advances the checkpoint counter.
     #[inline]
     pub(crate) fn cooperative_turn_due(&self) -> bool {
-        let turn = self.cooperative_turn.load(Ordering::Relaxed).wrapping_add(1);
-        self.cooperative_turn.store(turn, Ordering::Relaxed);
+        let turn = self.sched.cooperative_turn.load(Ordering::Relaxed).wrapping_add(1);
+        self.sched.cooperative_turn.store(turn, Ordering::Relaxed);
         turn % 32 == 0
     }
 
     pub(crate) fn has_local_work(&self) -> bool {
-        self.local_runnext.load(Ordering::Relaxed) != 0 || self.local_ready_count() != 0
+        self.sched.local_runnext.load(Ordering::Relaxed) != 0 || self.local_ready_count() != 0
     }
 
     #[inline]
     pub(crate) fn next_ready_turn(&self) -> usize {
         // Only the owning driver advances this counter.
-        let turn = self.ready_turn.load(Ordering::Relaxed);
-        self.ready_turn.store(turn.wrapping_add(1), Ordering::Relaxed);
+        let turn = self.sched.ready_turn.load(Ordering::Relaxed);
+        self.sched.ready_turn.store(turn.wrapping_add(1), Ordering::Relaxed);
         turn
     }
 
     pub(crate) fn pop_local_ready(&self) -> Option<u64> {
-        if self.local_ready_count.load(Ordering::Relaxed) == 0 {
+        if self.sched.local_ready_count.load(Ordering::Relaxed) == 0 {
             return None;
         }
-        let mut q = self.local_ready_queue.lock();
+        let mut q = self.sched.local_ready_queue.lock();
         let id = q.pop_front();
-        self.local_ready_count.store(q.len(), Ordering::Relaxed);
+        self.sched.local_ready_count.store(q.len(), Ordering::Relaxed);
         id
     }
 
@@ -434,12 +472,12 @@ impl ThreadExecState {
             &mut heap[..]
         };
         {
-            let mut q = self.local_ready_queue.lock();
+            let mut q = self.sched.local_ready_queue.lock();
             let (front, back) = q.as_slices();
             batch[..front.len()].copy_from_slice(front);
             batch[front.len()..count].copy_from_slice(back);
             q.clear();
-            self.local_ready_count.store(0, Ordering::Relaxed);
+            self.sched.local_ready_count.store(0, Ordering::Relaxed);
         }
         if let Some(id) = newest {
             batch[count] = id;
@@ -449,47 +487,47 @@ impl ThreadExecState {
 
     #[inline]
     pub(crate) fn get_ambient_task_locals(&self) -> Value {
-        *self.ambient_task_locals.lock()
+        *self.sched.ambient_task_locals.lock()
     }
 
     #[inline]
     pub(crate) fn set_ambient_task_locals(&self, val: Value) {
-        *self.ambient_task_locals.lock() = val;
+        *self.sched.ambient_task_locals.lock() = val;
     }
 
     #[inline]
     pub(crate) fn ambient_deadline_ns(&self) -> i64 {
-        self.ambient_deadline_ns.load(Ordering::Relaxed)
+        self.sched.ambient_deadline_ns.load(Ordering::Relaxed)
     }
 
     #[inline]
     pub(crate) fn set_ambient_deadline_ns(&self, ns: i64) {
-        self.ambient_deadline_ns.store(ns, Ordering::Relaxed);
+        self.sched.ambient_deadline_ns.store(ns, Ordering::Relaxed);
     }
 
     #[inline]
     pub(crate) fn ambient_cancel_node(&self) -> u64 {
-        self.ambient_cancel_node.load(Ordering::Relaxed)
+        self.sched.ambient_cancel_node.load(Ordering::Relaxed)
     }
 
     #[inline]
     pub(crate) fn set_ambient_cancel_node(&self, node_id: u64) {
-        self.ambient_cancel_node.store(node_id, Ordering::Relaxed);
+        self.sched.ambient_cancel_node.store(node_id, Ordering::Relaxed);
     }
 
     pub(crate) fn push_sync_fired_callbacks(&self, ids: &[i64]) {
         if !ids.is_empty() {
-            self.sync_fired_callbacks.lock().extend(ids.iter().copied());
+            self.sched.sync_fired_callbacks.lock().extend(ids.iter().copied());
         }
     }
 
     #[inline]
     pub(crate) fn pop_sync_fired_callback(&self) -> Option<i64> {
-        self.sync_fired_callbacks.lock().pop_front()
+        self.sched.sync_fired_callbacks.lock().pop_front()
     }
 
     pub(crate) fn drain_sync_fired_callbacks(&self, out: &mut Vec<i64>) {
-        let mut q = self.sync_fired_callbacks.lock();
+        let mut q = self.sched.sync_fired_callbacks.lock();
         if !q.is_empty() {
             out.extend(q.drain(..));
         }
@@ -497,13 +535,13 @@ impl ThreadExecState {
 
     #[inline]
     pub(crate) fn struct_arena_mark(&self) -> usize {
-        self.struct_arena.with(|a| a.base())
+        self.arenas.structs.with(|a| a.base())
     }
 
     #[inline]
     pub(crate) fn truncate_struct_arena(&self, mark: usize) {
-        if self.struct_arena.with(|a| a.base()) > mark {
-            self.struct_arena.with_mut(|a| a.truncate(mark));
+        if self.arenas.structs.with(|a| a.base()) > mark {
+            self.arenas.structs.with_mut(|a| a.truncate(mark));
             self.call_stack.record_struct_arena_base(arena_base(mark));
         }
     }
@@ -710,17 +748,17 @@ impl ThreadExecState {
             });
             self.scoped_roots.scan_parked(|roots| roots.iter().for_each(|v| visit(v)));
         }
-        if let Some((head, _)) = self.async_cont.lock().as_ref() {
+        if let Some((head, _)) = self.async_state.cont.lock().as_ref() {
             let v = Value::Object(*head);
             visit(&v);
         }
-        for (parent_opt, _) in self.active_async_parents.lock().iter() {
+        for (parent_opt, _) in self.async_state.active_parents.lock().iter() {
             if let Some(parent) = parent_opt {
                 let v = Value::Object(*parent);
                 visit(&v);
             }
         }
-        let ambient_locals = self.ambient_task_locals.lock();
+        let ambient_locals = self.sched.ambient_task_locals.lock();
         if !matches!(*ambient_locals, Value::Null) {
             visit(&ambient_locals);
         }
@@ -734,30 +772,30 @@ impl ThreadExecState {
     }
 
     pub(crate) fn set_async_cont(&self, head: ObjRef, tail: ObjRef) {
-        let mut guard = self.async_cont.lock();
+        let mut guard = self.async_state.cont.lock();
         *guard = Some((head, tail));
         self.jit_head.async_pending.store(1, Ordering::Relaxed);
     }
 
     pub(crate) fn take_async_cont(&self) -> Option<(ObjRef, ObjRef)> {
-        let mut guard = self.async_cont.lock();
+        let mut guard = self.async_state.cont.lock();
         let taken = guard.take();
         self.jit_head.async_pending.store(0, Ordering::Relaxed);
         taken
     }
 
     pub(crate) fn push_active_async_parent(&self, parent: Option<ObjRef>, split_depth: usize) {
-        self.active_async_parents.lock().push((parent, split_depth));
+        self.async_state.active_parents.lock().push((parent, split_depth));
     }
 
     pub(crate) fn set_top_active_async_parent(&self, parent: Option<ObjRef>) {
-        if let Some(top) = self.active_async_parents.lock().last_mut() {
+        if let Some(top) = self.async_state.active_parents.lock().last_mut() {
             top.0 = parent;
         }
     }
 
     pub(crate) fn pop_active_async_parent(&self) {
-        self.active_async_parents.lock().pop();
+        self.async_state.active_parents.lock().pop();
     }
 
     /// Snapshot suspended async parent continuation chains (outermost-to-innermost per segment)
@@ -765,7 +803,7 @@ impl ThreadExecState {
     pub(crate) fn snapshot_async_parents(
         &self,
     ) -> Vec<(Vec<crate::exec::stack::FrameSnapshot>, usize)> {
-        let parents: Vec<(Option<ObjRef>, usize)> = self.active_async_parents.lock().clone();
+        let parents: Vec<(Option<ObjRef>, usize)> = self.async_state.active_parents.lock().clone();
         let mut out = Vec::new();
         for (head_opt, split_depth) in parents {
             let Some(mut cur) = head_opt else { continue };
@@ -817,7 +855,7 @@ impl ThreadExecState {
     /// Allocate a non-escaping object for the lifetime of its creating frame.
     #[cfg(test)]
     pub fn alloc_stack_object(&self, frame_id: u32, obj: crate::object::OwnedObject) -> Value {
-        let (idx, obj_base, arr_base) = self.stack_arena.with_mut(|a| {
+        let (idx, obj_base, arr_base) = self.arenas.stack.with_mut(|a| {
             let idx = a.alloc_obj(frame_id, obj);
             let (o, ar) = a.bases();
             (idx, o, ar)
@@ -835,7 +873,7 @@ impl ThreadExecState {
         type_desc: Arc<crate::object::TypeDesc>,
         type_args: crate::object::TypeArgs,
     ) -> Value {
-        let (idx, obj_base, arr_base) = self.stack_arena.with_mut(|a| {
+        let (idx, obj_base, arr_base) = self.arenas.stack.with_mut(|a| {
             let idx = a.alloc_instance(frame_id, type_desc, type_args);
             let (o, ar) = a.bases();
             (idx, o, ar)
@@ -847,7 +885,7 @@ impl ThreadExecState {
 
     #[cfg(test)]
     pub(super) fn alloc_stack_array(&self, frame_id: u32, elems: Vec<Value>) -> Value {
-        let (idx, obj_base, arr_base) = self.stack_arena.with_mut(|a| {
+        let (idx, obj_base, arr_base) = self.arenas.stack.with_mut(|a| {
             let idx = a.alloc_typed_arr(frame_id, crate::object::ElemType::empty(), elems);
             let (o, ar) = a.bases();
             (idx, o, ar)
@@ -867,7 +905,7 @@ impl ThreadExecState {
         len: usize,
         fill: Value,
     ) -> Value {
-        let (idx, obj_base, arr_base) = self.stack_arena.with_mut(|a| {
+        let (idx, obj_base, arr_base) = self.arenas.stack.with_mut(|a| {
             let idx = a.alloc_typed_arr_filled(frame_id, elem_type, kind, len, fill);
             let (o, ar) = a.bases();
             (idx, o, ar)
@@ -886,7 +924,7 @@ impl ThreadExecState {
         kind: ElemKind,
         elems: impl ExactSizeIterator<Item = Value>,
     ) -> Value {
-        let (idx, obj_base, arr_base) = self.stack_arena.with_mut(|a| {
+        let (idx, obj_base, arr_base) = self.arenas.stack.with_mut(|a| {
             let idx = a.alloc_typed_arr_iter(frame_id, elem_type, kind, elems);
             let (o, ar) = a.bases();
             (idx, o, ar)
@@ -902,7 +940,7 @@ impl ThreadExecState {
         idx: u32,
         frame_id: u32,
     ) -> anyhow::Result<crate::object::ElemType> {
-        self.stack_arena.with(|a| a.arr_elem_type(idx, frame_id))
+        self.arenas.stack.with(|a| a.arr_elem_type(idx, frame_id))
     }
 
     /// Borrow the stack object directly from the owner-thread linear slab.
@@ -911,21 +949,21 @@ impl ThreadExecState {
     pub(super) fn with_stack_object<R>(
         &self, idx: u32, frame_id: u32, f: impl FnOnce(&crate::object::ScriptObject) -> R,
     ) -> anyhow::Result<R> {
-        self.stack_arena.with(|a| a.with_obj(idx, frame_id, f))
+        self.arenas.stack.with(|a| a.with_obj(idx, frame_id, f))
     }
 
     #[inline]
     pub(super) fn with_stack_array<R>(
         &self, idx: u32, frame_id: u32, f: impl FnOnce(&[Value]) -> R,
     ) -> anyhow::Result<R> {
-        self.stack_arena.with(|a| a.with_arr(idx, frame_id, f))
+        self.arenas.stack.with(|a| a.with_arr(idx, frame_id, f))
     }
 
     #[inline]
     pub(super) fn with_stack_array_mut<R>(
         &self, idx: u32, frame_id: u32, f: impl FnOnce(&mut [Value], ArrayMode) -> R,
     ) -> anyhow::Result<R> {
-        self.stack_arena.with_mut(|a| a.with_arr_mut(idx, frame_id, f))
+        self.arenas.stack.with_mut(|a| a.with_arr_mut(idx, frame_id, f))
     }
 
     /// Visit heap values reachable from the live stack objects and arrays.
@@ -934,7 +972,7 @@ impl ThreadExecState {
     /// Caller is the owner thread, or the owner stays parked for the duration of the scan.
     pub(crate) unsafe fn scan_stack_alloc_roots(&self, visit: &mut dyn FnMut(&Value)) {
         // SAFETY: caller's parked-owner contract.
-        unsafe { self.stack_arena.scan_parked(|a| a.scan_roots(visit)) };
+        unsafe { self.arenas.stack.scan_parked(|a| a.scan_roots(visit)) };
     }
 
     /// Allocate a value-struct blob for the lifetime of its creating frame using a loaded
@@ -946,7 +984,7 @@ impl ThreadExecState {
         descriptor: Arc<crate::object::TypeDesc>,
         initialize: impl FnOnce(&mut [u8], &mut [Value]),
     ) -> Option<Value> {
-        let (idx, base) = self.struct_arena.with_mut(|a| {
+        let (idx, base) = self.arenas.structs.with_mut(|a| {
             let idx = a.alloc_descriptor(frame_id, descriptor, initialize)?;
             Some((idx, a.base()))
         })?;
@@ -969,7 +1007,7 @@ impl ThreadExecState {
         layout: Arc<crate::object::StructTypeLayout>,
         initialize: impl FnOnce(&mut [u8], &mut [Value]),
     ) -> Value {
-        let (idx, base) = self.struct_arena.with_mut(|a| {
+        let (idx, base) = self.arenas.structs.with_mut(|a| {
             let idx = a.alloc(frame_id, descriptor, type_name, layout, initialize);
             (idx, a.base())
         });
@@ -983,40 +1021,40 @@ impl ThreadExecState {
     pub(super) fn with_struct_slot<R>(
         &self, idx: u32, frame_id: u32, read: impl FnOnce(StructSlotRef<'_>) -> R,
     ) -> anyhow::Result<R> {
-        self.struct_arena.with(|a| a.with(idx, frame_id, read))
+        self.arenas.structs.with(|a| a.with(idx, frame_id, read))
     }
 
     #[inline]
     pub(super) fn with_struct_slot_mut<R>(
         &self, idx: u32, frame_id: u32, write: impl FnOnce(&mut StructSlotMut<'_>) -> R,
     ) -> anyhow::Result<R> {
-        self.struct_arena.with_mut(|a| a.with_mut(idx, frame_id, write))
+        self.arenas.structs.with_mut(|a| a.with_mut(idx, frame_id, write))
     }
 
     #[inline]
     pub(super) fn with_struct_bytes_mut<R>(
         &self, idx: u32, frame_id: u32, write: impl FnOnce(&mut [u8]) -> R,
     ) -> anyhow::Result<R> {
-        self.struct_arena.with_mut(|a| a.with_bytes_mut(idx, frame_id, write))
+        self.arenas.structs.with_mut(|a| a.with_bytes_mut(idx, frame_id, write))
     }
 
     #[inline]
     pub(super) fn struct_ref_leaf(&self, idx: u32, frame_id: u32, offset: u32) -> anyhow::Result<Value> {
-        self.struct_arena.with(|a| a.get_ref(idx, frame_id, offset))
+        self.arenas.structs.with(|a| a.get_ref(idx, frame_id, offset))
     }
 
     #[inline]
     pub(super) fn set_struct_ref_leaf(
         &self, idx: u32, frame_id: u32, offset: u32, value: Value,
     ) -> anyhow::Result<()> {
-        self.struct_arena.with_mut(|a| a.set_ref(idx, frame_id, offset, value))
+        self.arenas.structs.with_mut(|a| a.set_ref(idx, frame_id, offset, value))
     }
 
     #[inline]
     pub(super) fn copy_struct_slots(
         &self, dst: (u32, u32), src: (u32, u32), size: Option<usize>,
     ) -> anyhow::Result<()> {
-        self.struct_arena
+        self.arenas.structs
             .with_mut(|a| a.copy_slots(dst.0, dst.1, src.0, src.1, size))
     }
 
@@ -1024,7 +1062,7 @@ impl ThreadExecState {
     pub(super) fn struct_slots_equal(
         &self, lhs: (u32, u32), rhs: (u32, u32), same_type: bool,
     ) -> anyhow::Result<bool> {
-        self.struct_arena.with(|a| a.slots_equal(lhs, rhs, same_type))
+        self.arenas.structs.with(|a| a.slots_equal(lhs, rhs, same_type))
     }
 
     /// Copy the type name, bytes and references while the source frame is live.
@@ -1041,7 +1079,7 @@ impl ThreadExecState {
     pub(crate) fn with_struct_bytes<R>(
         &self, idx: u32, frame_id: u32, read: impl FnOnce(&[u8]) -> R,
     ) -> anyhow::Result<R> {
-        self.struct_arena.with(|a| a.with_bytes(idx, frame_id, read))
+        self.arenas.structs.with(|a| a.with_bytes(idx, frame_id, read))
     }
 
     /// Visit reference leaves in live struct slots.
@@ -1050,7 +1088,7 @@ impl ThreadExecState {
     /// Caller is the owner thread, or the owner stays parked for the duration of the scan.
     pub(crate) unsafe fn scan_struct_roots(&self, visit: &mut dyn FnMut(&Value)) {
         // SAFETY: caller's parked-owner contract.
-        unsafe { self.struct_arena.scan_parked(|a| a.scan_roots(visit)) };
+        unsafe { self.arenas.structs.scan_parked(|a| a.scan_roots(visit)) };
     }
 
     /// Allocate the address of a location for the lifetime of its creating frame.
@@ -1091,25 +1129,25 @@ impl ThreadExecState {
     /// Clone the reference descriptor after validating the handle's type and frame.
     #[inline]
     pub fn ref_kind(&self, idx: u32, frame_id: u32) -> anyhow::Result<RefKind> {
-        self.transient_arena.with(|a| a.ref_kind(idx, frame_id))
+        self.arenas.transient.with(|a| a.ref_kind(idx, frame_id))
     }
 
     /// Copy the pinned view after validating the handle's type and frame.
     #[inline]
     pub fn pinned_view(&self, idx: u32, frame_id: u32) -> anyhow::Result<PinnedViewData> {
-        self.transient_arena.with(|a| a.pinned_view(idx, frame_id))
+        self.arenas.transient.with(|a| a.pinned_view(idx, frame_id))
     }
 
     /// Disarm the unwind cleanup for a pinned view on explicit `UnpinPtr` and return its metadata.
     #[inline]
     pub(crate) fn release_pinned_view(&self, idx: u32, frame_id: u32) -> anyhow::Result<PinnedViewData> {
-        self.transient_arena.with_mut(|a| a.release_pinned_view(idx, frame_id))
+        self.arenas.transient.with_mut(|a| a.release_pinned_view(idx, frame_id))
     }
 
     /// Copy the projection metadata after validating the handle's type and frame.
     #[inline]
     pub(crate) fn struct_view(&self, idx: u32, frame_id: u32) -> anyhow::Result<StructView> {
-        self.transient_arena.with(|a| a.struct_view(idx, frame_id))
+        self.arenas.transient.with(|a| a.struct_view(idx, frame_id))
     }
 
     /// Visit GC roots held by live transient payloads.
@@ -1118,14 +1156,14 @@ impl ThreadExecState {
     /// Caller is the owner thread, or the owner stays parked for the duration of the scan.
     pub(crate) unsafe fn scan_transient_roots(&self, visit: &mut dyn FnMut(&Value)) {
         // SAFETY: caller's parked-owner contract.
-        unsafe { self.transient_arena.scan_parked(|a| a.scan_roots(visit)) };
+        unsafe { self.arenas.transient.scan_parked(|a| a.scan_roots(visit)) };
     }
 
     #[inline]
     pub(crate) fn with_transient_scratch<T>(&self, f: impl FnOnce() -> T) -> T {
-        let mark = self.transient_arena.with(|a| a.base());
+        let mark = self.arenas.transient.with(|a| a.base());
         let result = f();
-        let cleanups = self.transient_arena.with_mut(|a| a.truncate(mark));
+        let cleanups = self.arenas.transient.with_mut(|a| a.truncate(mark));
         self.call_stack.record_transient_arena_base(arena_base(mark));
         for cleanup in cleanups { cleanup(); }
         result
@@ -1133,7 +1171,7 @@ impl ThreadExecState {
 
     #[inline]
     fn transient_alloc(&self, frame_id: u32, payload: TransientPayload) -> u32 {
-        let (idx, base) = self.transient_arena.with_mut(|a| {
+        let (idx, base) = self.arenas.transient.with_mut(|a| {
             let idx = a.alloc(frame_id, payload);
             (idx, a.base())
         });
@@ -1148,15 +1186,15 @@ impl ThreadExecState {
             let (obj_base, arr_base) = (f.stack_obj_base as usize, f.stack_arr_base as usize);
             let (struct_base, transient_base) = (f.struct_base as usize, f.transient_base as usize);
             // For each owner-thread arena, truncate only when this frame actually grew it.
-            let (cur_obj, cur_arr) = self.stack_arena.with(|a| a.bases());
+            let (cur_obj, cur_arr) = self.arenas.stack.with(|a| a.bases());
             if cur_obj != obj_base || cur_arr != arr_base {
-                self.stack_arena.with_mut(|a| a.truncate(obj_base, arr_base));
+                self.arenas.stack.with_mut(|a| a.truncate(obj_base, arr_base));
             }
-            if self.struct_arena.with(|a| a.base()) != struct_base {
-                self.struct_arena.with_mut(|a| a.truncate(struct_base));
+            if self.arenas.structs.with(|a| a.base()) != struct_base {
+                self.arenas.structs.with_mut(|a| a.truncate(struct_base));
             }
-            if self.transient_arena.with(|a| a.base()) != transient_base {
-                let cleanups = self.transient_arena.with_mut(|a| a.truncate(transient_base));
+            if self.arenas.transient.with(|a| a.base()) != transient_base {
+                let cleanups = self.arenas.transient.with_mut(|a| a.truncate(transient_base));
                 for cleanup in cleanups {
                     cleanup();
                 }
@@ -1217,7 +1255,7 @@ impl ThreadExecState {
         if !self.call_stack.owned_by_current_thread() {
             return Vec::new();
         }
-        if !self.active_async_parents.lock().is_empty() {
+        if !self.async_state.active_parents.lock().is_empty() {
             return self.logical_stack().into_iter().map(|frame| frame.func_name).collect();
         }
         self.call_stack.with_frames(|frames| {
@@ -1370,7 +1408,7 @@ pub fn push_frame(ctx: &crate::vm::VmContext, frame: crate::exec::frames::VmFram
 pub fn current_tier(ctx: &crate::vm::VmContext) -> Option<&super::engine::ActiveTier> {
     #[cfg(feature = "jit")]
     {
-        if ctx.exec().private_assembly.load(Ordering::Relaxed) != 0 { return None; }
+        if ctx.exec().sched.private_assembly.load(Ordering::Relaxed) != 0 { return None; }
         let pointer = ctx.exec().jit_head.jit.load(std::sync::atomic::Ordering::Acquire);
         // SAFETY: construction and refresh only cache tiers from the core the
         // context owns. The registry retains the installed tier for its lifetime.
@@ -1416,8 +1454,9 @@ pub(crate) struct NoSuspendGuard<'a>(&'a ThreadExecState);
 impl Drop for NoSuspendGuard<'_> {
     #[inline]
     fn drop(&mut self) {
-        let cur = self.0.no_suspend_depth.load(Ordering::Relaxed);
+        let cur = self.0.sched.no_suspend_depth.load(Ordering::Relaxed);
         self.0
+            .sched
             .no_suspend_depth
             .store(cur.saturating_sub(1), Ordering::Relaxed);
     }
