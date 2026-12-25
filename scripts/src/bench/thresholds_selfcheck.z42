@@ -3,8 +3,6 @@
 // 「门禁那一列」就不再对应真实门禁。注释里提到的不算。
 namespace Z42Xtask;
 
-using Std.IO;
-
 int _selfcheckBenchThresholds() {
     string yml = File.ReadAllText(Path.Join(_root(), ".github/workflows/bench-pr.yml"));
     int gates = 0;

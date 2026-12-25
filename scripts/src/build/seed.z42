@@ -2,9 +2,6 @@
 // 只有 `build compiler` / `build stdlib` 用；设计见 docs/internals/src/compiler/self-hosting.md。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Time;
-
 // ── cold-start seed resolution (shared: build compiler / build stdlib + CI) ───
 //
 // A cold tree has no in-tree z42c/stdlib seed. Instead of erroring, resolve one

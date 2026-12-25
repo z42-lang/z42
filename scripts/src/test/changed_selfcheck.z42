@@ -1,10 +1,6 @@
 // 用独立 Git 仓库和索引验证真实读取失败；不接触工作树自身的索引。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Json;
-using Std.Collections;
-
 int _selfcheckChangedGit() {
     string dir = File.CreateTempDir("z42-changed-git-");
     string cwd = Environment.GetCurrentDirectory();

@@ -1,8 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Json;
-
 // Pure-function fixtures exercise thresholds, interval width and between-round dispersion.
 int _abSelfTest() {
     int fails = 0;

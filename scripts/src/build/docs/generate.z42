@@ -7,9 +7,6 @@
 //      src/toolchain/devtools/rust-index（syn 解析，沿 mod 声明走模块树，测试模块不进索引）。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Cli;
-using Std.Collections;
 using Z42.Doc;
 
 class BuildDocsCommand : Command {

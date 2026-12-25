@@ -1,8 +1,5 @@
 namespace Z42Xtask;
 
-using Std.Cli;
-using Std.IO;
-
 class BenchTools {
     public string Vm = "";
     public string Libs = "";

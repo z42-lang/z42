@@ -1,8 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
-using Std.Json;
 using Std.Regex;
 
 bool _ciNightlyProducer(string name) {

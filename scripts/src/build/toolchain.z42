@@ -8,9 +8,6 @@
 // (`[build].dist_dir`, `[platform.desktop].publish_dir`), NEVER hardcoded here.
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Time;
-
 // Ensure the toolchain build prereqs (z42vm + stdlib + self-contained z42c.driver) EXIST — build only what's
 // missing. Unlike `_buildCompiler`, this does NOT force a z42c `--workspace` rebuild on a warm tree:
 // `build workload` / `build toolchain` compile the toolchain, not the compiler — a dev who changed z42c runs

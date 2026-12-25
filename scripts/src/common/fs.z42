@@ -9,9 +9,6 @@
 // （package/dev.z42）**故意不吞异常**，与下面 best-effort 的 `_copyAll` 语义相反，不能合并。
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.IO;
-
 // reset 一个私有目录（删后建）。
 void _resetDir(string d) {
     if (Directory.Exists(d)) { Directory.Delete(d, true); }

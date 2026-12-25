@@ -26,8 +26,6 @@
 //   · _tlCapFixtures() 列的 fixture：它故意写未知能力名，测的正是 deny-by-default 本身。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
 using Z42.Project;
 
 string _tlDocPath(string root) { return Path.Join(root, "docs/internals/src/devinfra/test-layout.md"); }

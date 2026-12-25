@@ -1,8 +1,6 @@
 // 开发树夹具共用的进程工厂，供编译器与 builder 套件使用。
 namespace Z42Xtask;
 
-using Std.IO;
-
 // 开发树的工具：都由 z42vm 起，Z42_LIBS（以及 z42b 的编译器 probing）只经 `_z42Proc` / `_z42bProc` 设置。
 public sealed class DevFixtureTool : FixtureTool {
     public bool Probing;

@@ -9,9 +9,6 @@
 // 在 `xtask check versions`。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Toml;
-
 int _setupCheck(string os) {
     string root = _root();
     TomlValue toml = _vparse(root);

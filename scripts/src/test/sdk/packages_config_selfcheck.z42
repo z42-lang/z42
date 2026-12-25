@@ -7,8 +7,6 @@
 // One of three layers of the packages.toml self-check (see test/sdk/package_selfcheck.z42).
 namespace Z42Xtask;
 
-using Std.IO;
-
 void _pkgAssertEq(string what, string expected, string got) {
     if (expected != got) {
         throw new Exception("packages-config: " + what + ": expected \"" + expected + "\" got \"" + got + "\"");

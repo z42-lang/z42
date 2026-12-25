@@ -1,8 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Json;
-
 int _checkFlows() {
     try {
         FlowConfig cfg = _flowLoad(Path.Join(_root(), "scripts/flows.toml"));

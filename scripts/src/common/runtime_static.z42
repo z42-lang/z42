@@ -2,9 +2,6 @@
 // 把 rlib 重组为 C 归档，桌面端再从组件归档里剔除 libz42.a 已提供的 core 闭包成员。
 // 图的落点与 cargo 配方在 runtime_graph.z42；把归档装进包是 package/ 的事。
 namespace Z42Xtask;
-using Std.Collections;
-using Std.IO;
-using Std.Cli;
 
 string _providerCargo(string root, string rid, string profile) {
     return Path.Join(_componentStaticDir(root, rid), "providers/" + _ridToCargo(rid) + "/" + profile);

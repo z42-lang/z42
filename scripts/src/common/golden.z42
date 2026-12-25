@@ -2,9 +2,6 @@
 // walk, the golden .zbc artifact mirror, and entry-name derivation.
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.IO;
-
 // ── unified golden-corpus walk ───────────────────────────────────────────────
 //
 // ONE filesystem traversal of the golden corpus, shared by every consumer

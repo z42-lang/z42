@@ -1,7 +1,5 @@
 // Exercise the production iOS exporter with the actual published Framework set.
 namespace Z42Xtask;
-using Std.IO;
-using Std.Cli;
 
 int _componentIosVerifyExport(string root, string pkg, string zbc, string work) {
     string source = Path.Join(work, "export-probe");

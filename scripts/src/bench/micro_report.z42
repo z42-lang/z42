@@ -1,9 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Json;
-using Std.Time;
-
 class MicroExecution {
     public JsonValue Captures = JsonValue.OfArray();
     public string Outcome = "exception";

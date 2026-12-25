@@ -1,8 +1,6 @@
 // 编译器自举不动点：同参重建、快照与除 BLID 外的包头 / 段比较。
 namespace Z42Xtask;
 
-using Std.IO;
-
 // Self-host 不动点：gen1 = 现有 canonical dist（冷树由旧版 nightly 种子编出）；gen2 = 用 gen1 自己的
 // driver 再跑一遍同参 `--workspace`。若 gen1==gen2（未改代码生成/优化或暖树），一次重建即收敛；
 // 若 gen1≠gen2（PR 改了代码生成或优化，gen1 由旧版种子编出），则以 gen2 快照为基线再跑一次得 gen3，

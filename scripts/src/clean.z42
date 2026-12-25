@@ -1,10 +1,6 @@
 // xtask — `clean` 命令：按 target 删 artifacts/build/（编译产物）与 artifacts/intermediate/（中间物）。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Cli;
-using Std.Collections;
-
 // ── clean ─────────────────────────────────────────────────────────────────────
 //
 //   clean         生产 cache/dist：各 stdlib 成员的 <lib>/<profile>/{cache,dist} + 扁平视图 intermediate/libraries/flat/

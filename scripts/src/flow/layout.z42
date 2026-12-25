@@ -5,10 +5,6 @@
 // `vm` / `compiler-build` 这类别名。路径由 common/layout.z42 里各自的单一定义函数算出，改布局时这里自动跟上。
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.IO;
-using Std.Cli;
-
 public sealed class LayoutEntryZ {
     public string Rel;     // 相对 artifacts/ 的路径（目录带尾 /）；不在 artifacts/ 下时是绝对路径
     public string Name;    // 显示名：相对父条目的那一段

@@ -10,9 +10,6 @@
 //   - `_platformAssets`（test/app/platform.z42）：**完全不看 toolchain**，改成看是行为变更。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Toml;
-
 // 解析结果。Ok=false 时 _resolveToolset 已经打印过具体原因，调用方直接 return 1 即可。
 class ToolsetZ {
     public string DriverZpkg { get; set; }   // z42c.driver.zpkg（全部编译器成员包 colocated 在同目录）

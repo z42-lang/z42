@@ -1,7 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-
 // Extract the actual literal shell body. These tests exercise production YAML,
 // so a changed command cannot silently leave a copied test implementation green.
 string _ciShellBody(string text, string marker) {

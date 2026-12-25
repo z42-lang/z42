@@ -2,8 +2,6 @@
 // 承接 release.yml 的版本对账与 prerelease 判定，替代内联 awk / sort -V，本地可直接调用与离线单测。
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.IO;
 using Std.Regex;
 
 bool _isPrereleaseVersion(string version) {

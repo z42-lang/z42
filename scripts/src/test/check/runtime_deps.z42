@@ -2,9 +2,6 @@
 // 同步承接 ci.yml `package-wasm` 的依赖图守门，本地可运行 `xtask check runtime-deps`。
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.IO;
-
 string[] _runtimeDepsForbiddenLines(string treeOut) {
     List<string> bad = new List<string>();
     foreach (var raw in treeOut.Replace("\r\n", "\n").Split("\n")) {

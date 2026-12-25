@@ -1,8 +1,6 @@
 // `xtask check` 的命令面：聚合与叶子都从登记表生成，这里不放任何名单。
 namespace Z42Xtask;
 
-using Std.Cli;
-
 class CheckCommand : Command {
     public CheckCommand() : base("check", "static checks and code-reference reports") {
         this.SetDefaultAction("run every registered check once and report every failure");

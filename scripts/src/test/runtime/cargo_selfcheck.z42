@@ -1,7 +1,5 @@
 // Run real Cargo against tiny workspaces so directory/config discovery is exercised without VM builds.
 namespace Z42Xtask;
-using Std.IO;
-using Std.Cli;
 
 int _selfcheckRuntimeCargo() {
     string root = _root();

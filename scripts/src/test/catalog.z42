@@ -9,9 +9,6 @@
 // platform, runtime cargo, bench) are NOT case-granular; see test-gate.md.
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
-
 // The command a developer runs to execute just this one case.
 string _runCmdFor(_CorpusCase c) {
     if (c.kind == "golden") { return "test e2e --file " + c.name; }

@@ -3,9 +3,6 @@
 // 这里按标识符引用找消费者，不看目录名，所以规则和消费者谁变了都当场报红。
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.IO;
-
 // 有意窄选、并且各自在别处有断言的助手，不在这里重复核对。
 string[] _flowNarrowHelpers() {
     return new string[]{

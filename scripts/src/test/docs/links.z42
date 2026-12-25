@@ -12,9 +12,6 @@
 // 代码块内容（示例文本，见 _stripFences）。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
-
 int _testDocs(string root) {
     Console.WriteLine("▶ test docs");
     if (_selfcheckDocLinks(root) != 0) { return 1; }

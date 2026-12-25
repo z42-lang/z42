@@ -13,10 +13,6 @@
 // This is the per-RID "C host links the published artifact" smoke across Linux, macOS, and Windows.
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
-using Std.Toml;
-
 public class DesktopBackend : IPlatformBackend, ITestRunnerBackend {
     public string Name() { return "desktop"; }
 

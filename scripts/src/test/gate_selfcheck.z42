@@ -1,9 +1,6 @@
 // Stage execution regressions: required, skip, first failure, exit codes and registry.
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
-
 int _selfcheckGateStages() {
     _checkGateRegistry(_gateStages(false));
     _selfcheckExamplesStage();

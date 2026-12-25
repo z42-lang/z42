@@ -1,6 +1,5 @@
 // Relocatable same-build iOS component Frameworks; static archives remain separate.
 namespace Z42Xtask;
-using Std.IO;
 
 // 组件清单归 [runtime.lib]（纯 cdylib，不再分发 z42_std.framework）。
 string[] _iosFrameworkStems(string rid) {

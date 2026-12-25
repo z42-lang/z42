@@ -1,8 +1,6 @@
 // xtask — 仓库根与源码树事实：仓库根（git）、源码里的常量、zpkg 文件头。
 namespace Z42Xtask;
 
-using Std.IO;
-
 // ── 源码常量 / zpkg 头 ───────────────────────────────────────────────────────
 
 // 源码里 `<decl><n>;` 的 n（如 "public static int CompilerFingerprint = "）；读不到 → -1。

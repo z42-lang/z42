@@ -2,7 +2,6 @@
 // 跑离线安装冒烟：`--version` + 保留安装目录内非 SDK 状态（`runtimes/keep`）+ `z42 new` + `z42 run`。
 namespace Z42Xtask;
 
-using Std.IO;
 using Std.Regex;
 
 string _installerSmokeDefaultArchive(string root, string rid, string label) {

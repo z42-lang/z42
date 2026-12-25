@@ -10,9 +10,6 @@
 // flow/、ci/、setup/、bench/、profile/），权威命令面是 `xtask -h`（逐层 `-h` 自动生成）。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Cli;
-
 void Main() {
     _ensureDriverVm();
     Environment.Exit(_xtaskCli().Invoke(Environment.GetCommandLineArgs()));

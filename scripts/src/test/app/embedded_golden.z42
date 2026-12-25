@@ -4,10 +4,6 @@
 // 编成 packed .zpkg，供共享 VM 按包声明解析依赖。语料枚举与分片见 test/app/embedded_corpus.z42。
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.IO;
-using Std.Json;
-
 // ── 单个 golden 用例 → 一例 bundle（`test app desktop --zbc <golden-dir>`）──────
 //
 // 与语料 bundle 里的 golden 走同一条路（_compileBundleCases + BundleRunner）：source.z42 原样编成 .zbc，

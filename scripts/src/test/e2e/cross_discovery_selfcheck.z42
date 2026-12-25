@@ -1,7 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-
 void _selfcheckCrossFixtureDiscovery() {
     _gateAssert(_fixtureBuildMatches(1, "error E1", "E1", "") && !_fixtureBuildMatches(0, "E1", "E1", "")
         && !_fixtureBuildMatches(1, "E2", "E1", ""), "negative fixture requires both failure and expected diagnostic");

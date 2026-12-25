@@ -2,8 +2,6 @@
 // 这里只有命令类与参数；编译脚本和四个维度的剖析在 profile.z42。
 namespace Z42Xtask;
 
-using Std.Cli;
-
 // `profile <script>` entry. Resolves + compiles the script, then dispatches the
 // selected dimensions. No dimension flag → all four + report.md.
 class ProfileCommand : Command {

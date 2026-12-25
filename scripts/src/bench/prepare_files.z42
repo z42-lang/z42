@@ -1,8 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Cli;
-using Std.Collections;
 using Std.Crypto;
 using Std.Encoding;
 using Z42.Project;

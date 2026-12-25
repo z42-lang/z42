@@ -1,7 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
 using Std.Threading;
 using Z42.Syntax;
 

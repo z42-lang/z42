@@ -1,9 +1,6 @@
 // stdlib / compiler 域的单元工程选择与分片：传递真实清单，不从目录名推断包名。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
-using Std.Cli;
 using Z42.Project;
 
 // 独立编译器测试工程归 test compiler；不能按发现到的 [Test] 数量屏蔽孤儿源。

@@ -1,9 +1,5 @@
 // Cargo JSON is the contract for locating intermediate artifacts and native inputs.
 namespace Z42Xtask;
-using Std.Collections;
-using Std.IO;
-using Std.Json;
-using Std.Cli;
 
 string[] _cargoArtifactSearchPaths(string json) {
     List<string> paths = new List<string>();

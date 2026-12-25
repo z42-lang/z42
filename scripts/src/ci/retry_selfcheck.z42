@@ -1,8 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Json;
-
 class CiFakeGitHub : CiGitHub {
     public JsonValue RunData;
     public JsonValue Pr;

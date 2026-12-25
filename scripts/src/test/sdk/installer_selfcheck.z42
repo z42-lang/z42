@@ -4,9 +4,6 @@
 // 真实 SDK 的离线安装与 workload 保留由 CI 的 Installer smoke 覆盖。
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.IO;
-
 // 一种安装器解释器：sh 跑 install-z42.sh，PowerShell（pwsh / Windows PowerShell）跑 install-z42.ps1。
 class _InstallerShell {
     public string Kind;   // "sh" | "ps"

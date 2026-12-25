@@ -12,9 +12,7 @@
 //   4. z42vm <main>.zpkg --mode <interp|jit>
 namespace Z42Xtask;
 
-using Std.IO;
 using Std.Threading;
-using Std.Collections;
 using Z42.Project;
 
 // 硬链接写穿透门。本 stage 把 stdlib **硬链接**进每个 fixture 的临时
@@ -101,7 +99,6 @@ int _testCrossZpkgImpl(string mode, string suite, string[] act) {
 
     return _fixtureSummary(pass, failures);
 }
-
 
 // Required manifests identify the case independently of its expected output.
 string _crossFixtureIssue(string dir) {

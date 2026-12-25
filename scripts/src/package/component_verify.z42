@@ -1,7 +1,5 @@
 // Verify a relocated package against real Rust host calls and normal destructors.
 namespace Z42Xtask;
-using Std.IO;
-using Std.Cli;
 
 Process _componentTestProcess(string exe, string native) {
     return new Process(exe).WorkingDirectory(native)

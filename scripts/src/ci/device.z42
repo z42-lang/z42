@@ -5,9 +5,7 @@
 //   ci test-android                                       等待模拟器就绪、后台持续采 logcat、跑测试、拉取 tombstones 与 JUnit 校验
 namespace Z42Xtask;
 
-using Std.Cli;
 using Std.Encoding;
-using Std.IO;
 using Std.Threading;
 
 int _ciVerifyPrebuiltVm(string root, string rid, string expectedVersion = "") {

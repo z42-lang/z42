@@ -6,8 +6,6 @@
 //                              （要全部 RID 的归档，单机凑不齐）
 namespace Z42Xtask;
 
-using Std.Cli;
-
 class PackageCommand : Command {
     public PackageCommand() : base("package", "assemble packages / layouts from built artifacts") {
         this.AddCommand(new PackageSdkCommand());

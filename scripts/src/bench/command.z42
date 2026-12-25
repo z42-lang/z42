@@ -2,10 +2,6 @@
 // --ab-selftest 切到对比与门禁模式）；`stdlib` = 各库 [Benchmark]；`targets` = 清单 [[bench]] 目标夹具。
 namespace Z42Xtask;
 
-using Std.Cli;
-using Std.IO;
-using Std.Time;   // Stopwatch — bench 进程计时标记
-
 class BenchCommand : Command {
     [Option("micro A/B: select owners from a validated flow plan")] public string Plan = "";
     [Option("micro A/B: comma-separated exact package owners")] public string Owners = "";

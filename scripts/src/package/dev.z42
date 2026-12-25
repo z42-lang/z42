@@ -6,10 +6,6 @@
 // （`build compiler` / `build stdlib` / `build runtime` / `build toolchain`）。
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.IO;
-using Std.Time;
-
 // ── package dev-sdk ──────────────────────────────────────────────────────────
 
 // `package dev-sdk [--out <dir>]` — assemble the current toolchain into a `.z42` layout

@@ -7,8 +7,6 @@
 // (common/harness/fixture_build.z42).
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
 using Z42.Project;
 
 // 构建前置与 cross-zpkg 共用 _ensureFixtureToolchain（test/gate.z42）。

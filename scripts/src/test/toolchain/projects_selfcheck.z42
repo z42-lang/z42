@@ -1,8 +1,6 @@
 // 测试包发现与实际 z42b 转发：清单文件名、目录名和 project.name 可以不同。
 namespace Z42Xtask;
 
-using Std.IO;
-
 int _selfcheckTestProjects(string root, TargetTooling tt) {
     string dir = _xtaskWork(root, "test-projects");
     _resetDir(dir);

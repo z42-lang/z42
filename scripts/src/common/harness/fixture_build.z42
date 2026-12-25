@@ -1,9 +1,6 @@
 // 多包与多入口夹具共用的构建、产物和隔离 libs 助手。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
-
 // 汇总夹具结果；失败数从集合取得。
 int _fixtureSummary(int pass, List<string> failures) {
     Console.WriteLine("\n══════════════════════════════════════");
@@ -68,7 +65,6 @@ void _copyStdlibZpkgs(string distDir, string dstDir) {
 string _fixtureDist(string pkgDir) {
     return Path.Join(Path.Join(Path.Join(pkgDir, "artifacts"), "debug"), "dist");
 }
-
 
 string _firstZpkg(string dir) {
     if (!Directory.Exists(dir)) return "";

@@ -1,9 +1,5 @@
 namespace Z42Xtask;
 
-using Std.Json;
-using Std.Collections;
-using Std.IO;
-
 class CiStaleFake : CiGitHub {
     public JsonValue Current;
     public JsonValue Old;

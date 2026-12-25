@@ -1,8 +1,6 @@
 // 验证实际 examples stage 的跳过与外部 SDK 消费路径不触发工具链构建。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
 using Std.Threading;
 
 int _selfcheckExamplesStage() {

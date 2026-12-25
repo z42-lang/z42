@@ -1,11 +1,6 @@
 // xtask — GREEN 与 e2e 编排，以及执行和列表共用的 stage 登记、skip 校验与计时。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Time;
-using Std.Collections;
-using Std.Cli;
-
 // stage 耗时无条件输出，便于默认 verbosity 的 CI 日志定位瓶颈。
 
 // Completed stage timings keep each name beside its elapsed time.
@@ -376,7 +371,6 @@ int[] _parseShard(string s) {
     }
     return r;
 }
-
 
 // Change-scoped stage keys come from the execution registry.
 string[] _gateStageKeys(string changes = "") {

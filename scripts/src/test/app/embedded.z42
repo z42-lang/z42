@@ -9,8 +9,6 @@
 //     SDK 里装好的 `test` workload 解析，不由 xtask 传。
 namespace Z42Xtask;
 
-using Std.IO;
-
 // _buildTestBundle with the "→ build test-bundle" progress line.
 string _announceTestBundle(string root, string filter, string rid, int shardK, int shardN) {
     Console.WriteLine("→ build test-bundle" + (filter.Length > 0 ? (" (filter: " + filter + ")") : " (all)"));

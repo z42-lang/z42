@@ -23,9 +23,6 @@
 // 只把最终产物（pkg-web / .so / xcframework）的输出目录指到副本里。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
-
 // 宿主工程的源码位置（只读；Rust crate 从这里编）。
 string _deviceHostSrc(string root, string platform) {
     return Path.Join(root, "src/toolchain/workload/" + platform + "/platform");

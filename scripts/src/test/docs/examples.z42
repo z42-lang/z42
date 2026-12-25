@@ -6,10 +6,6 @@
 // 会话脚本格式见 docs/internals/src/devinfra/learn-examples.md；stage 说明见 docs/internals/src/devinfra/test-gate.md。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Time;
-using Std.Collections;
-
 int _testExamples(TestDocsCommand o) {
     if (o.Jobs < 0) { ConsoleError.WriteLine("error: --jobs must be zero (automatic) or positive"); return 1; }
     string root = _root();

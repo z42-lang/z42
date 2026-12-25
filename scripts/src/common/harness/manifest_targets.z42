@@ -16,8 +16,6 @@
 // Z42_LIBS) stays visible without being listed.
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Json;
 using Z42.Project;
 
 // ── manifest access (null-tolerant: missing/broken toml → null) ───────────────

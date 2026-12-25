@@ -2,10 +2,6 @@
 // （点名请求、清单定位）登记在 check/registry.z42，不在这里重复挂载。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
-using Std.Cli;
-
 int _selfcheckFixtureTargets(string root, TargetTooling tt) {
     string dir = _xtaskWork(root, "fixture-target-selection");
     _resetDir(dir);

@@ -1,8 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Json;
-
 class MicroFixtureCapture : MicroCapture {
     public string Fixtures = "";
     public string Scenario = "overlap";

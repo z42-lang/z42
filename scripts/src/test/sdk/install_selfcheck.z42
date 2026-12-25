@@ -12,8 +12,6 @@
 // plus the repo's real, already-built stdlib dist for the stdlib component.
 namespace Z42Xtask;
 
-using Std.IO;
-
 _PkgComponent _instComp(string name, string kind, string project) {
     _PkgComponent comp = new _PkgComponent();
     comp.name = name;

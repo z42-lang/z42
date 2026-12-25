@@ -14,9 +14,6 @@
 // The counter摘要 comes from the JSON counter surface (`z42vm --stats=json`, scraped off stderr).
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Json;
-
 // Compiled artifact + shared paths handed to each dimension handler.
 class ProfileCtx {
     public string root;

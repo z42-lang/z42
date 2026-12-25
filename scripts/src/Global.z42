@@ -1,0 +1,7 @@
+// 包级公共全局导入。
+global using Std.Cli;
+global using Std.Collections;
+global using Std.IO;
+global using Std.Json;
+global using Std.Time;
+global using Std.Toml;

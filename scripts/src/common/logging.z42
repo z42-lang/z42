@@ -1,9 +1,6 @@
 // xtask — 输出详略（verbosity）与每个流程的开始 / 结束 / 耗时标记。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Time;
-
 // ── verbosity (MSBuild-style, cumulative): quiet<minimal<normal<detailed<diag ─
 //
 // Set via the global `--verbosity` / `-v <level>` option, stashed in Z42_VERBOSITY

@@ -6,8 +6,6 @@
 // 夹具助手负责在临时树里写文件、跑 git、造假的进程结果。
 namespace Z42Xtask;
 
-using Std.IO;
-
 void _gateAssert(bool condition, string what) {
     if (!condition) { throw new Exception("selfcheck failed: " + what); }
 }

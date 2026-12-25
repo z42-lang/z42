@@ -1,10 +1,6 @@
 // embedded bundle 回归：RID 类别选样、分片全覆盖、编译失败不发布旧 manifest。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Cli;
-using Std.Json;
-
 int _selfcheckBundleCompileFailure(string root) {
     string dir = _xtaskWork(root, "bundle-compile-failure");
     _resetDir(dir);

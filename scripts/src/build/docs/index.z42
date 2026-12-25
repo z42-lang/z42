@@ -1,10 +1,6 @@
 // Rust 符号索引的共享构建入口，供 build docs index 与引用报告使用。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Time;
-using Std.Collections;
-
 int _docIndex() {
     string root = _root();
     Stopwatch sw = _procStart("build docs index (Rust crates → artifacts/doc/rust.idx)");

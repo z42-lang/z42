@@ -14,10 +14,6 @@
 // each result carries real caps — never a static guess.
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.IO;
-using Std.Json;
-
 // Ground-truth capability snapshot of a VM binary, from the probe.
 class VmCaps {
     public string Os;            // raw Std.Platform.OS()   (linux/macos/windows/wasm/ios/android)
