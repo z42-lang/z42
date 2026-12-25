@@ -76,7 +76,7 @@ void _ciGoldenChecks() {
     string consume = _ciJobSection(workflow, "consume-current-sdk");
     string vmJit = _ciJobSection(workflow, "vm-jit-consistency");
     _gateAssert(consume.Contains("path: .z42")
-        && consume.Contains("\"./.github/ci/xtask\" --toolchain \"$PWD/.z42\" test e2e --mode interp --no-rebuild --goldens-archive .z42/goldens.tar")
+        && consume.Contains("run: ./.github/ci/xtask --toolchain \"$PWD/.z42\" test e2e --mode interp --no-rebuild --goldens-archive .z42/goldens.tar")
         && vmJit.Contains("xtask test e2e --mode jit --no-rebuild --goldens-archive .z42-dl/goldens.tar --shard 1/1")
         && !consume.Contains("tar -xf") && !vmJit.Contains("tar -xf"),
         "both current-sdk consumers delegate golden extraction to xtask test e2e --goldens-archive");

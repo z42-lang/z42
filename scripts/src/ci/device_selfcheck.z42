@@ -207,9 +207,15 @@ void _ciDelegationChecks(string root) {
                     }
                 }
             }
-            bool callsXtask = block.Contains("xtask ") || block.Contains("/ci/xtask\"");
+            bool callsXtask = block.Contains("xtask ") || block.Contains("/ci/xtask\"") || block.Contains("/ci/xtask ");
             if (!callsXtask && !_ciIsAllowedNonXtaskBlock(rel, block)) {
                 bad.Add(rel + ": CI run/script block does not invoke xtask (`" + _firstLines(block.Trim(), 1) + "`)");
+            }
+            if (!block.Contains("\n")) {
+                string bt = block.Trim();
+                if ((bt.StartsWith("\"") && !bt.EndsWith("\"")) || (bt.StartsWith("'") && !bt.EndsWith("'"))) {
+                    bad.Add(rel + ": malformed YAML quoted scalar on single-line run/script (`" + bt + "`)");
+                }
             }
         }
     }
