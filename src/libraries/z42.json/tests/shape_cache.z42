@@ -145,3 +145,39 @@ void test_shaped_object_inline_scalar_kinds_and_growth() {
     bigDoc = bigDoc + "]";
     Assert.Equal(bigDoc, JsonValue.Stringify(JsonValue.Parse(bigDoc)));
 }
+
+[Test]
+void test_shaped_object_inline_value_paths_and_edge_cases() {
+    string doc = "["
+        + "{\"i\":0,\"b\":true,\"f\":false,\"n\":null,\"s\":\"a\",\"sub\":{\"k\":256,\"m\":257,\"d\":1.5,\"e\":1e2,\"q\":\"\\n\",\"z\":\"\"}},"
+        + "{\"i\":42,\"b\":false,\"f\":true,\"n\":null,\"s\":\"~\",\"sub\":{\"k\":0,\"m\":-1,\"d\":-0.5,\"e\":255,\"q\":\"ok\",\"z\":\"x\"}}"
+        + "]";
+    JsonValue arr = JsonValue.Parse(doc);
+    Assert.Equal(2, arr.Count());
+    Assert.Equal(0L, arr.At(0).Get("i").AsLong());
+    Assert.Equal(true, arr.At(0).Get("b").AsBool());
+    Assert.Equal(false, arr.At(0).Get("f").AsBool());
+    Assert.Equal(true, arr.At(0).Get("n").IsNull());
+    Assert.Equal("a", arr.At(0).Get("s").AsString());
+    Assert.Equal(256L, arr.At(0).Get("sub").Get("k").AsLong());
+    Assert.Equal(257L, arr.At(0).Get("sub").Get("m").AsLong());
+    Assert.Equal(1.5, arr.At(0).Get("sub").Get("d").AsDouble());
+    Assert.Equal(100.0, arr.At(0).Get("sub").Get("e").AsDouble());
+    Assert.Equal("\n", arr.At(0).Get("sub").Get("q").AsString());
+    Assert.Equal("", arr.At(0).Get("sub").Get("z").AsString());
+
+    Assert.Equal(42L, arr.At(1).Get("i").AsLong());
+    Assert.Equal(false, arr.At(1).Get("b").AsBool());
+    Assert.Equal(true, arr.At(1).Get("f").AsBool());
+    Assert.Equal("~", arr.At(1).Get("s").AsString());
+    Assert.Equal(-1L, arr.At(1).Get("sub").Get("m").AsLong());
+    Assert.Equal(255L, arr.At(1).Get("sub").Get("e").AsLong());
+
+    bool threwLeadingZero = false;
+    try { JsonValue.Parse("[{\"a\":1},{\"a\":01}]"); } catch (JsonException) { threwLeadingZero = true; }
+    Assert.Equal(true, threwLeadingZero);
+
+    bool threwTrailingBool = false;
+    try { JsonValue.Parse("[{\"a\":true},{\"a\":truex}]"); } catch (JsonException) { threwTrailingBool = true; }
+    Assert.Equal(true, threwTrailingBool);
+}
