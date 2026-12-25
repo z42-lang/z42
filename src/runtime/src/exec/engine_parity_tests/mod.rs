@@ -249,6 +249,7 @@ jit_parity_mods!(
     guarded_index_get_tests,
     lazy_load_tests,
     lazy_tests,
+    packed_bytes_tests,
     qualified_cross_tests,
     runtime_tests,
     static_field_tests,

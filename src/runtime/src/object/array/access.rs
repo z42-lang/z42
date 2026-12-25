@@ -429,7 +429,11 @@ impl ArrayObject {
     pub(crate) fn jit_packed(&self) -> (*const u8, i64, i64) {
         let m = self.mode();
         match m {
-            ArrayMode::I32 | ArrayMode::Chars | ArrayMode::I64 | ArrayMode::F64 => {
+            ArrayMode::Bytes
+            | ArrayMode::I32
+            | ArrayMode::Chars
+            | ArrayMode::I64
+            | ArrayMode::F64 => {
                 // Not STRUCT: the elements start at the payload (no layout word).
                 let p = std::cell::UnsafeCell::raw_get(self.payload.as_ptr()) as *const u8;
                 (p, (self.payload.len() >> m.shift()) as i64, 1 << m.shift())

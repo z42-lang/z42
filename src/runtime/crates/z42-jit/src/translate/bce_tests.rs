@@ -449,3 +449,212 @@ fn bce_follows_copied_loop_bounds_at_their_definition() {
     ops[6] = Copy { dst: 0, src: 0 };
     assert!(!matches(&ops, &types));
 }
+
+static BYTE_SRC: [u8; 8] = [0x00, 0x01, 0x7F, 0x80, 0xFE, 0xFF, 0x2A, 0xC3];
+static mut BYTE_DST: [u8; 8] = [0u8; 8];
+static BYTE_SRC_WIDTH: AtomicI32 = AtomicI32::new(1);
+static BYTE_HELPER_GETS: AtomicU32 = AtomicU32::new(0);
+static BYTE_HELPER_SETS: AtomicU32 = AtomicU32::new(0);
+
+extern "C" fn stub_byte_array_data(
+    _: *mut u8,
+    _: *const u8,
+    arr: u32,
+    out_ptr: *mut *const u8,
+    out_len: *mut u64,
+    out_width: *mut u64,
+) {
+    unsafe {
+        if arr == 0 {
+            let w = BYTE_SRC_WIDTH.load(Ordering::Relaxed);
+            *out_ptr = BYTE_SRC.as_ptr();
+            *out_len = BYTE_SRC.len() as u64;
+            *out_width = w as u64;
+        } else {
+            *out_ptr = core::ptr::addr_of_mut!(BYTE_DST) as *const u8;
+            *out_len = 8;
+            *out_width = 1;
+        }
+    }
+}
+
+extern "C" fn stub_byte_array_len(frame_ptr: *mut u8, _: *const u8, dst: u32, _arr: u32) -> u8 {
+    let frame = unsafe { &mut *(frame_ptr as *mut BceTestFrame) };
+    let regs = unsafe { core::slice::from_raw_parts_mut(frame.regs_ptr, frame.regs_len) };
+    regs[dst as usize] = AbiValue {
+        tag: TAG_I64,
+        _pad: [0; 7],
+        payload: BYTE_SRC.len() as u64,
+    };
+    0
+}
+
+extern "C" fn stub_byte_array_get(
+    frame_ptr: *mut u8,
+    _: *const u8,
+    dst: u32,
+    _arr: u32,
+    idx: u32,
+    _erased: u8,
+) -> u8 {
+    BYTE_HELPER_GETS.fetch_add(1, Ordering::Relaxed);
+    let frame = unsafe { &mut *(frame_ptr as *mut BceTestFrame) };
+    let regs = unsafe { core::slice::from_raw_parts_mut(frame.regs_ptr, frame.regs_len) };
+    let i = regs[idx as usize].payload as usize;
+    regs[dst as usize] = AbiValue {
+        tag: TAG_I64,
+        _pad: [0; 7],
+        payload: BYTE_SRC[i] as u64,
+    };
+    0
+}
+
+extern "C" fn stub_byte_array_set(
+    frame_ptr: *mut u8,
+    _: *const u8,
+    _arr: u32,
+    idx: u32,
+    val: u32,
+) -> u8 {
+    BYTE_HELPER_SETS.fetch_add(1, Ordering::Relaxed);
+    let frame = unsafe { &mut *(frame_ptr as *mut BceTestFrame) };
+    let regs = unsafe { core::slice::from_raw_parts_mut(frame.regs_ptr, frame.regs_len) };
+    let i = regs[idx as usize].payload as usize;
+    let v = regs[val as usize].payload as u8;
+    unsafe {
+        BYTE_DST[i] = v;
+    }
+    0
+}
+
+#[test]
+fn bce_byte_array_fast_body_and_width_mismatch_fallback() {
+    let mut layout: VmLayout = unsafe { core::mem::zeroed() };
+    layout.abi_version = VM_LAYOUT_VERSION;
+    layout.struct_size = core::mem::size_of::<VmLayout>() as u32;
+    layout.value_stride = core::mem::size_of::<AbiValue>() as i64;
+    layout.jit_frame_regs_ptr_offset = core::mem::offset_of!(BceTestFrame, regs_ptr) as i32;
+    layout.jit_frame_ret_offset = core::mem::offset_of!(BceTestFrame, ret) as i32;
+    layout.jit_frame_has_ret_offset = core::mem::offset_of!(BceTestFrame, has_ret) as i32;
+    layout.vm_stack_limit_offset = core::mem::offset_of!(BceTestCtx, stack_limit) as i32;
+    layout.vm_safepoint_skip_offset = core::mem::offset_of!(BceTestCtx, safepoint_skip) as i32;
+
+    let symbols = [
+        HelperSymbol::new("jit_stack_overflow", stub_void as *const c_void),
+        HelperSymbol::new("jit_check_safepoint_slow", stub_safepoint_slow as *const c_void),
+        HelperSymbol::new(
+            "jit_null_locals",
+            crate::helpers::call::jit_null_locals as *const c_void,
+        ),
+        HelperSymbol::new("jit_array_data_opt", stub_byte_array_data as *const c_void),
+        HelperSymbol::new("jit_array_len", stub_byte_array_len as *const c_void),
+        HelperSymbol::new("jit_array_get", stub_byte_array_get as *const c_void),
+        HelperSymbol::new("jit_array_set", stub_byte_array_set as *const c_void),
+    ];
+    let mut compiler = LazyCompiler::setup(layout, &symbols, IrCompilerConfig::default()).unwrap();
+
+    let name = b"bce_byte_copy_sum";
+    let reg_types = [
+        IrType::Ref,  // r0: src byte[]
+        IrType::Ref,  // r1: dst byte[]
+        IrType::I32,  // r2: sum
+        IrType::I32,  // r3: i
+        IrType::I32,  // r4: len
+        IrType::I32,  // r5: step
+        IrType::Bool, // r6: cond
+        IrType::U8,   // r7: elem
+    ];
+    let insns = [
+        IrInsn::ConstI32 { dst: 2, val: 0 },
+        IrInsn::ConstI32 { dst: 3, val: 0 },
+        IrInsn::ArrayLen { dst: 4, arr: 0 },
+        IrInsn::ConstI32 { dst: 5, val: 1 },
+        IrInsn::Lt { dst: 6, a: 3, b: 4 },
+        IrInsn::ArrayGet { dst: 7, arr: 0, idx: 3, erased: 0 },
+        IrInsn::ArraySet { arr: 1, idx: 3, val: 7 },
+        IrInsn::Add { dst: 2, a: 2, b: 7 },
+        IrInsn::Add { dst: 3, a: 3, b: 5 },
+        IrInsn::Lt { dst: 6, a: 3, b: 4 },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 5,
+            terminator: IrTerm::BrCond { cond: 6, true_target: 1, false_target: 2 },
+        },
+        IrBlock {
+            insns_start: 5,
+            insns_len: 5,
+            terminator: IrTerm::BrCond { cond: 6, true_target: 1, false_target: 2 },
+        },
+        IrBlock {
+            insns_start: 10,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 2 },
+        },
+    ];
+    let reg_defs = [0, 0, 2, 2, 1, 1, 2, 1];
+    let (by_pre, by_body) =
+        compute_bce_loops(&blocks, &insns, &[], &reg_types, &reg_defs, &[], EntryMode::Normal);
+    assert_eq!(by_pre.len(), 1);
+    assert_eq!(by_body[&1].extra_arrs, vec![(1, 1)]);
+
+    let func = IrFunction {
+        abi_version: IR_VERSION,
+        struct_size: core::mem::size_of::<IrFunction>() as u32,
+        name: AbiStr { ptr: name.as_ptr(), len: name.len() },
+        max_reg: 7,
+        param_count: 2,
+        reg_types_ptr: reg_types.as_ptr(),
+        reg_types_len: reg_types.len(),
+        blocks_ptr: blocks.as_ptr(),
+        blocks_len: blocks.len(),
+        insns_ptr: insns.as_ptr(),
+        insns_len: insns.len(),
+        ..IrFunction::EMPTY
+    };
+    let code = compiler.compile_fn(&func, None).unwrap();
+    let f: extern "C" fn(*mut u8, *const u8) -> u8 = unsafe { core::mem::transmute(code) };
+    let expected_sum: i64 = BYTE_SRC.iter().map(|&b| b as i64).sum();
+
+    // 1. Matching width == 1: BCE fast body runs with 0 helper calls and unsigned zero-extension.
+    BYTE_SRC_WIDTH.store(1, Ordering::Relaxed);
+    BYTE_HELPER_GETS.store(0, Ordering::Relaxed);
+    BYTE_HELPER_SETS.store(0, Ordering::Relaxed);
+    unsafe {
+        BYTE_DST = [0u8; 8];
+    }
+    let mut regs = [AbiValue::NULL; 8];
+    let mut frame = BceTestFrame {
+        regs_ptr: regs.as_mut_ptr(),
+        regs_len: regs.len(),
+        ret: AbiValue::NULL,
+        has_ret: 0,
+    };
+    let ctx = BceTestCtx {
+        stack_limit: 0,
+        safepoint_skip: 1024,
+    };
+    assert_eq!(f(&mut frame as *mut _ as *mut u8, &ctx as *const _ as *const u8), 0);
+    assert_eq!(frame.has_ret, 1);
+    assert_eq!(frame.ret.payload as i64, expected_sum);
+    assert_eq!(unsafe { BYTE_DST }, BYTE_SRC);
+    assert_eq!(BYTE_HELPER_GETS.load(Ordering::Relaxed), 0);
+    assert_eq!(BYTE_HELPER_SETS.load(Ordering::Relaxed), 0);
+
+    // 2. Width mismatch (runtime width == 4 vs expected byte width == 1):
+    //    preheader clamps both dlen and dwidth to 0, so BCE skips fast_blk and falls back safely.
+    BYTE_SRC_WIDTH.store(4, Ordering::Relaxed);
+    BYTE_HELPER_GETS.store(0, Ordering::Relaxed);
+    BYTE_HELPER_SETS.store(0, Ordering::Relaxed);
+    unsafe {
+        BYTE_DST = [0u8; 8];
+    }
+    frame.has_ret = 0;
+    assert_eq!(f(&mut frame as *mut _ as *mut u8, &ctx as *const _ as *const u8), 0);
+    assert_eq!(frame.ret.payload as i64, expected_sum);
+    assert_eq!(unsafe { BYTE_DST }, BYTE_SRC);
+    assert_eq!(BYTE_HELPER_GETS.load(Ordering::Relaxed), BYTE_SRC.len() as u32);
+    assert_eq!(BYTE_HELPER_SETS.load(Ordering::Relaxed), 0);
+}
+

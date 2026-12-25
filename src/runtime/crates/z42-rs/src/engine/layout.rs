@@ -8,7 +8,7 @@
 use core::ffi::c_void;
 
 /// Current wire version of [`VmLayout`].
-pub const VM_LAYOUT_VERSION: u32 = 5;
+pub const VM_LAYOUT_VERSION: u32 = 6;
 
 /// Sentinel returned by `jit_get_bool` when condition evaluation threw an exception.
 pub const GET_BOOL_ERR: u8 = 255;
@@ -110,13 +110,15 @@ pub enum PackedArrayMode {
     I64 = 1,
     Chars = 2,
     F64 = 3,
+    Bytes = 4,
 }
 
 impl PackedArrayMode {
-    /// `log2` of the element byte width (4 B for `I32`/`Chars`, 8 B for `I64`/`F64`).
+    /// `log2` of the element byte width (1 B for `Bytes`, 4 B for `I32`/`Chars`, 8 B for `I64`/`F64`).
     #[inline(always)]
     pub const fn shift(self) -> u8 {
         match self {
+            Self::Bytes => 0,
             Self::I32 | Self::Chars => 2,
             Self::I64 | Self::F64 => 3,
         }
@@ -190,6 +192,7 @@ pub struct VmLayout {
     pub arr_mode_mask_bits: i64,
     pub arr_struct_mode: i64,
     pub arr_packed_shifts: i64,
+    pub arr_mode_bytes: u8,
     pub arr_mode_i32: u8,
     pub arr_mode_i64: u8,
     pub arr_mode_chars: u8,
@@ -241,6 +244,7 @@ impl VmLayout {
     #[inline(always)]
     pub const fn array_mode_value(&self, mode: PackedArrayMode) -> u8 {
         match mode {
+            PackedArrayMode::Bytes => self.arr_mode_bytes,
             PackedArrayMode::I32 => self.arr_mode_i32,
             PackedArrayMode::I64 => self.arr_mode_i64,
             PackedArrayMode::Chars => self.arr_mode_chars,
