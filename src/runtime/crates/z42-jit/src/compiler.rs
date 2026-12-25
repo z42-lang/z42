@@ -293,10 +293,23 @@ impl JitVCallFieldExprPic {
     }
 }
 
+/// Unified ownership arena for all heap-pinned JIT IC/PIC tables referenced by
+/// compiled machine code. Declared after `jit` and `code_slab` in [`LazyCompiler`]
+/// so executable mappings are unmapped before any IC/PIC box is freed.
+#[derive(Default)]
+pub(crate) struct IcArena {
+    pub(crate) vcall_leaf_pics: Vec<VCallLeafPicBox>,
+    pub(crate) append_ics: Vec<Box<JitAppendIc>>,
+    pub(crate) type_check_ics: Vec<Box<JitTypeCheckIc>>,
+    pub(crate) direct_call_ics: Vec<Box<JitDirectCallIc>>,
+    pub(crate) vcall_direct_ics: Vec<Box<JitVCallDirectIc>>,
+    pub(crate) vcall_field_expr_pics: Vec<Box<JitVCallFieldExprPic>>,
+}
+
 /// Mutable Cranelift compilation state: compiles `IrFunction` to native code on demand.
 pub(crate) struct LazyCompiler {
     jit: std::mem::ManuallyDrop<JITModule>,
-    /// Compact dual-mapped RX/RW code slabs on Linux; declared before PIC/IC boxes so
+    /// Compact dual-mapped RX/RW code slabs on Linux; declared before `ics` so
     /// executable mappings are unmapped before tables referenced by generated code drop.
     #[cfg(target_os = "linux")]
     code_slab: crate::code_slab::CodeSlabAllocator,
@@ -308,23 +321,7 @@ pub(crate) struct LazyCompiler {
     fb_ctx: FunctionBuilderContext,
     profile: bool,
     debug_promote: bool,
-    /// Heap-pinned PIC tables referenced by compiled machine code; dropped only after
-    /// `Drop::drop` releases executable mappings.
-    vcall_leaf_pics: Vec<VCallLeafPicBox>,
-    /// Heap-pinned guarded-append site ICs referenced by compiled code; dropped only after
-    /// `Drop::drop` releases executable mappings.
-    append_ics: Vec<Box<JitAppendIc>>,
-    /// Heap-pinned `IsInstance` / `AsCast` site ICs referenced by compiled code; dropped only
-    /// after `Drop::drop` releases executable mappings.
-    type_check_ics: Vec<Box<JitTypeCheckIc>>,
-    /// Heap-pinned direct JIT-to-JIT call ICs referenced by compiled code; dropped only after
-    /// `Drop::drop` releases executable mappings.
-    direct_call_ics: Vec<Box<JitDirectCallIc>>,
-    /// Heap-pinned bimorphic direct `VCall` ICs referenced by compiled code; dropped only after
-    /// `Drop::drop` releases executable mappings.
-    vcall_direct_ics: Vec<Box<JitVCallDirectIc>>,
-    /// Heap-pinned bimorphic field-expression `VCall` PICs referenced by compiled code.
-    vcall_field_expr_pics: Vec<Box<JitVCallFieldExprPic>>,
+    ics: IcArena,
     #[cfg(test)]
     finalized: Vec<tests::Body>,
 }
@@ -409,12 +406,7 @@ impl LazyCompiler {
             fb_ctx: FunctionBuilderContext::new(),
             profile: config.profile != 0,
             debug_promote: config.debug_promote != 0,
-            vcall_leaf_pics: Vec::new(),
-            append_ics: Vec::new(),
-            type_check_ics: Vec::new(),
-            direct_call_ics: Vec::new(),
-            vcall_direct_ics: Vec::new(),
-            vcall_field_expr_pics: Vec::new(),
+            ics: IcArena::default(),
             #[cfg(test)]
             finalized: Vec::new(),
         })
@@ -546,12 +538,12 @@ impl LazyCompiler {
             &mut self.fb_ctx,
             &self.helper_ids,
             &self.layout,
-            &mut self.vcall_leaf_pics,
-            &mut self.append_ics,
-            &mut self.type_check_ics,
-            &mut self.direct_call_ics,
-            &mut self.vcall_direct_ics,
-            &mut self.vcall_field_expr_pics,
+            &mut self.ics.vcall_leaf_pics,
+            &mut self.ics.append_ics,
+            &mut self.ics.type_check_ics,
+            &mut self.ics.direct_call_ics,
+            &mut self.ics.vcall_direct_ics,
+            &mut self.ics.vcall_field_expr_pics,
             func,
             entry_mode,
             self.debug_promote,
@@ -598,12 +590,12 @@ impl LazyCompiler {
             &mut self.fb_ctx,
             &self.helper_ids,
             &self.layout,
-            &mut self.vcall_leaf_pics,
-            &mut self.append_ics,
-            &mut self.type_check_ics,
-            &mut self.direct_call_ics,
-            &mut self.vcall_direct_ics,
-            &mut self.vcall_field_expr_pics,
+            &mut self.ics.vcall_leaf_pics,
+            &mut self.ics.append_ics,
+            &mut self.ics.type_check_ics,
+            &mut self.ics.direct_call_ics,
+            &mut self.ics.vcall_direct_ics,
+            &mut self.ics.vcall_field_expr_pics,
             func,
             translate::EntryMode::AsyncResume,
             self.debug_promote,
