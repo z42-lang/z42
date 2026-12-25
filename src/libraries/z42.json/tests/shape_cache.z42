@@ -96,3 +96,33 @@ void test_small_int_and_decimal_float_fast_paths() {
     Assert.Equal(1234567890.12345, arr.At(9).AsDouble());
     Assert.Equal(125.0, arr.At(10).AsDouble());
 }
+
+[Test]
+void test_ascii_string_singletons_and_short_quoted_escapes() {
+    string doc = "[\"\",\"a\",\"z\",\" \",\"~\",\"\\n\",\"\\\"\",\"\\\\\",\"é\",\"short_clean\",\"short\\nquote\\\"slash\\\\\",\"abcdefghijklmnopqrstuvwxyz0123456789_long\"]";
+    JsonValue arr = JsonValue.Parse(doc);
+    Assert.Equal(12, arr.Count());
+    Assert.Equal("", arr.At(0).AsString());
+    Assert.Equal("a", arr.At(1).AsString());
+    Assert.Equal("z", arr.At(2).AsString());
+    Assert.Equal(" ", arr.At(3).AsString());
+    Assert.Equal("~", arr.At(4).AsString());
+    Assert.Equal("\n", arr.At(5).AsString());
+    Assert.Equal("\"", arr.At(6).AsString());
+    Assert.Equal("\\", arr.At(7).AsString());
+    Assert.Equal("é", arr.At(8).AsString());
+    Assert.Equal(doc, JsonValue.Stringify(arr));
+}
+
+[Test]
+void test_put_double_fast_path_edge_cases() {
+    double[] xs = new double[] {
+        0.0, -0.0, 3.0, -3.0, 1.5, -1.5, 0.1, 0.2, 0.3, -73.5, 1234567.8,
+        0.123456789, 1e20, -1e-10
+    };
+    for (int i = 0; i < xs.Length; i++) {
+        string got = JsonValue.Stringify(JsonValue.OfDouble(xs[i]));
+        Assert.Equal(xs[i].ToString(), got);
+    }
+}
+

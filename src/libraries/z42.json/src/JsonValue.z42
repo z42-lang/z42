@@ -45,10 +45,13 @@ public class JsonValue {
     internal static readonly JsonValue _nullSingleton = JsonValue.MakeNull();
     internal static readonly JsonValue _trueSingleton = JsonValue.MakeBool(true);
     internal static readonly JsonValue _falseSingleton = JsonValue.MakeBool(false);
+    internal static readonly JsonValue _emptyStringSingleton = JsonValue.MakeString("");
     internal static readonly JsonValue[] _smallInts = JsonValue.MakeSmallInts();
+    internal static readonly JsonValue[] _asciiCharValues = JsonValue.MakeAsciiCharValues();
 
     private static JsonValue MakeNull() { JsonValue v = new JsonValue(); v._kind = 0; return v; }
     private static JsonValue MakeBool(bool b) { JsonValue v = new JsonValue(); v._kind = 1; v._count = b ? 1 : 0; return v; }
+    private static JsonValue MakeString(string s) { JsonValue v = new JsonValue(); v._kind = 4; v._str = s; return v; }
     private static JsonValue[] MakeSmallInts() {
         JsonValue[] cache = new JsonValue[257];
         for (int i = 0; i <= 256; i++) {
@@ -56,6 +59,15 @@ public class JsonValue {
             v._kind = 2;
             v._long = (long)i;
             cache[i] = v;
+        }
+        return cache;
+    }
+    private static JsonValue[] MakeAsciiCharValues() {
+        JsonValue[] cache = new JsonValue[95];
+        byte[] one = new byte[1];
+        for (int i = 0; i < 95; i++) {
+            one[0] = (byte)(32 + i);
+            cache[i] = JsonValue.MakeString(String.FromUtf8(one, 0, 1));
         }
         return cache;
     }
