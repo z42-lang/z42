@@ -1785,7 +1785,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         ptr
     }
 
-    fn emit_store_i64_dst(&mut self, dst_reg: u32, payload: CValue) {
+    pub(super) fn emit_store_i64_dst(&mut self, dst_reg: u32, payload: CValue) {
         if self.promoted.get(dst_reg as usize).copied().unwrap_or(false) {
             write_promoted(self.builder, self.reg_types, dst_reg, payload);
         } else {
@@ -2044,6 +2044,22 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             if use_direct_ic {
                 self.builder.set_cold_block(leaf_miss);
                 self.builder.switch_to_block(leaf_miss);
+                let dst_int = self
+                    .reg_types
+                    .get(dst as usize)
+                    .copied()
+                    .is_some_and(IrType::is_integer);
+                let (expr_pic_ptr, direct_miss) = if dst_int {
+                    let dm = self.builder.create_block();
+                    let ep = self.emit_vcall_field_expr_pic_probe(dst, hdr, tid32, None, dm, done);
+                    (ep, dm)
+                } else {
+                    (core::ptr::null(), leaf_miss)
+                };
+                if dst_int {
+                    self.builder.set_cold_block(direct_miss);
+                    self.builder.switch_to_block(direct_miss);
+                }
                 self.emit_vcall_direct_ic_with_tid(
                     dst,
                     obj,
@@ -2053,6 +2069,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     linear_offset,
                     tid32,
                     pic_ptr,
+                    expr_pic_ptr,
                     done,
                     true,
                 );
@@ -2313,6 +2330,11 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         if use_direct_ic {
             self.builder.set_cold_block(leaf_miss);
             self.builder.switch_to_block(leaf_miss);
+            let direct_miss = self.builder.create_block();
+            let expr_pic_ptr =
+                self.emit_vcall_field_expr_pic_probe(dst, hdr, tid32, Some(x), direct_miss, done);
+            self.builder.set_cold_block(direct_miss);
+            self.builder.switch_to_block(direct_miss);
             self.emit_vcall_direct_ic_with_tid(
                 dst,
                 obj,
@@ -2322,6 +2344,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 linear_offset,
                 tid32,
                 pic_ptr,
+                expr_pic_ptr,
                 done,
                 true,
             );

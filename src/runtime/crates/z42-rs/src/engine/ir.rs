@@ -22,6 +22,10 @@ pub const IR_METHOD_FLAG_SRET: u32 = 1 << 3;
 /// the serialized u8 method flags. Core always rechecks the resolved target.
 pub const IR_METHOD_FLAG_VCALL_FORWARD: u32 = 1 << 8;
 
+/// Instance, non-varargs, non-generic method with no `NoInlining`/`NoOptimization`/`Sret`
+/// flags and no exception table — eligible for pure field-expression inline specialization.
+pub const IR_METHOD_FLAG_FIELD_EXPR_ELIGIBLE: u32 = 1 << 9;
+
 /// Static register IR type tag (exact mirror of `z42_zpkg::IrType`).
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
