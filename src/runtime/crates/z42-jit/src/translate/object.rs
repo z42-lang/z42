@@ -30,6 +30,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     && dst <= self.max_reg
                     && args_slice.iter().all(|&r| r <= self.max_reg)
                     && self.direct_call_ctx.is_some()
+                    && !self.is_throw_block[self.block_idx]
                     && (self.in_loop[self.block_idx] || self.allow_non_loop_direct_calls);
                 if can_direct {
                     self.emit_obj_new_direct_ic(

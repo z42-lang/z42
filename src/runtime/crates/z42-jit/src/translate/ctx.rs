@@ -91,6 +91,7 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) direct_call_ctx: Option<(cranelift_codegen::ir::SigRef, cranelift_codegen::ir::StackSlot)>,
     pub(super) in_cold_path: bool,
     pub(super) in_loop: &'a [bool],
+    pub(super) is_throw_block: &'a [bool],
     pub(super) allow_non_loop_direct_calls: bool,
     pub(super) hr_builtin: FuncRef,
     pub(super) hr_capture_direct_suspend: FuncRef,
