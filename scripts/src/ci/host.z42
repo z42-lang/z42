@@ -69,7 +69,7 @@ string _ciHostSkips(FlowConfig cfg, FlowPlan plan, string rid) {
     skip.AddRange(new string[]{ "stdlib", "compiler", "vscode-syntax" });
     if (rid != "linux-x64") {
         skip.AddRange(new string[]{
-            "cross-zpkg", "bench", "examples",
+            "cross-zpkg", "bench", "examples", "gcgen",
             "doc-links", "diagcodes", "flows", "ci-shell", "proc-env",
             "layout", "versions", "doc-lints", "readme-tree"
         });

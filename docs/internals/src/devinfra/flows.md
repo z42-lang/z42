@@ -147,18 +147,20 @@ xtask flow plan --event-file "$GITHUB_EVENT_PATH" \
 | 入库字节基线夹具（`{zbc,zpkg}-format/`） | 编译器、标准库单测，加读取它们的 Rust strict-pin 测试 |
 | Android / iOS / wasm 执行器 | 仅对应平台编译与 smoke。仅改 iOS 执行器或 `.github/actions/test-ios/` 的 PR 只编模拟器，同时涉及平台打包时仍编真机。共享设备实现保留全部平台契约 |
 | `examples/**/README.md` | 文档链接检查；不当成章节重放 |
-| VM 内部算法（仅 `tasks/task_sched/wait.rs`） | PR 保留四平台宿主、桌面 C ABI、解释器与 JIT、编译器、标准库、工具链消费和性能验证，示例由 Linux 开发 SDK 重放，省去宿主 SDK 打包和设备打包及测试。非 PR 仍执行完整平台验证 |
+| VM 内部算法（`tasks/task_sched/wait.rs`）与 JIT crate（`crates/z42-jit/**`） | PR 保留桌面 C ABI、解释器/JIT 一致性、编译器、标准库与对应性能验证（`z42-jit` 仅跑 `jit` A/B 且跳过 GC Criterion），省去移动端/WASM 平台打包。非 PR 仍执行完整平台验证 |
+| 桌面专用运行时工具 crate（`z42-repl` / `z42-debugger` / `z42-profiler`）与交互工具链（`src/toolchain/interactive/**`） | 仅保留运行时/工具链验证，不触发移动端/WASM 平台打包或 GC 基准 |
+| 编译器子工程单测、非代码生成包（`z42.doc` / `z42.project` / `z42.build` / `z42.scripting`） | 子工程单测只跑 `compiler`；单元格式编译器测试按 `{owner}` 选测；非代码生成包跳过 A/B 性能门 |
 | 其他 VM / 编译器 / 标准库生产源 | 正确性消费者与对应性能类别；其他 VM 生产源保留完整运行时和平台契约 |
 | 无法识别的输入 | 完整策略，不以“脚本文件”作为自动免测依据 |
 
-内部算法文件按精确路径登记，仍是发布输入。普通 VM 生产文件在 `runtime-execution` 之上增加 `platform`，混合改动取并集。包含 GC、原生接口或网络实现时仍选完整平台验证，即便改动只涉及生产文件中的测试钩子。单独的 SDK 或设备验证义务也保留。
+内部算法与桌面专用 crate 按精确路径登记，仍是发布输入。普通 VM 生产文件在 `runtime-execution` 之上增加 `platform`，混合改动取并集。包含 GC、原生接口或网络实现时仍选完整平台验证，即便改动只涉及生产文件中的测试钩子。单独的 SDK 或设备验证义务也保留。
 
 文档由 `check docs` 聚合链接、诊断码、布局与 README 源码树检查：无宿主验证时复用规划器 job，有宿主验证时由宿主覆盖。归档契约是本地可直接执行的独立检查，完整 SDK 验证仍聚合相同夹具。
 
 宿主 job 在本机准备工具链；`host-validation` 不额外申请供分片 / 编译器消费者下载的共享工具链产物。仅宿主验证的计划不会启动无消费者的 `compile-toolchain`，发布所需的准备仍由累计发布策略保留。
 
 标准库实现文件的 CI 单元与 micro 选择使用标准库 workspace 的生产依赖图，取改动包和传递反向依赖。
-开发目标也可以直接引用已安装的包，因此保留清单或源码引用这些包的工程，以及依赖无法由该图限定的编译器域工程。
+开发目标与编译器域工程也可以直接引用已安装的包，因此按清单或源码是否实际引用受影响包名/命名空间来保留相关工程，不再无条件全选无关的编译器域包。
 混合改动取并集。核心库、测试框架、清单变更、缺失基线或无法确认命名空间时保留全量。
 
 `test stdlib --plan <文件>` 和 `bench stdlib --plan <文件>` 在计划绑定的工作树中保留 `{owner}`，并与分片取交集。micro A/B 向 base、head 分别传递同一组已验证的包名。

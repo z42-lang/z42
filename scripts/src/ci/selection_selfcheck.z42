@@ -200,8 +200,8 @@ void _ciBenchBootstrapChecks(FlowConfig cfg, string root, YamlValue pr, YamlValu
         _gateAssert(_strIn(checks, key), "artifact bootstrap retains " + key);
     }
     string[] tests = new string[]{ artifact, "src/runtime/tests/architecture.rs" };
-    _gateAssert(_ciPathsMatch(pr, tests) && _ciBenchOnly(cfg, tests, root),
-        "artifact plus tests keeps only the lightweight benchmark checks");
+    _gateAssert(!_ciPathsMatch(pr, tests) && _ciBenchOnly(cfg, tests, root),
+        "artifact plus pure runtime tests skips bench-pr trigger and keeps only lightweight checks");
     string[] mixed = new string[]{ artifact, "src/compiler/z42c.pipeline/src/PackageCompile.z42" };
     string[] selected = _flowOutputs(cfg, _flowSelect(cfg, mixed, root));
     _gateAssert(_ciPathsMatch(pr, mixed) && _strIn(selected, "bench_stdlib")
@@ -235,10 +235,12 @@ void _ciTriggerChecks(FlowConfig cfg, string root) {
     YamlValue bench = _ciTriggers(root, "bench-pr.yml");
     YamlValue pr = bench.Get("pull_request").Get("paths");
     string readme = "src/libraries/z42.crypto/README.md";
-    _gateAssert(!_ciPathsMatch(pr, new string[]{ readme, "src/runtime/README.md", "src/tests/basic/test.z42" }),
-        "benchmark PR excludes Markdown after matching source directories and skips golden tests");
+    _gateAssert(!_ciPathsMatch(pr, new string[]{ readme, "src/runtime/README.md", "src/tests/basic/test.z42",
+        "src/libraries/z42.crypto/tests/aes_vectors.z42", "src/compiler/z42c.syntax/tests/lexer_test.z42",
+        "scripts/src/test/gate.z42", "scripts/src/profile/profile.z42" }),
+        "benchmark PR excludes Markdown, pure tests, and non-bench xtask scripts");
     foreach (var file in new string[]{ "src/runtime/src/lib.rs", "src/libraries/z42.crypto/src/Sha3.z42",
-        "src/compiler/z42.doc/src/Rendering/DocMd.z42", "src/benches/scenarios/03_startup.z42", "scripts/src/bench/prepare.z42" }) {
+        "src/compiler/z42c.pipeline/src/PackageCompile.z42", "src/benches/scenarios/03_startup.z42", "scripts/src/bench/prepare.z42" }) {
         string[] mixed = new string[]{ readme, file };
         _gateAssert(_ciPathsMatch(pr, mixed) && !_ciBenchOnly(cfg, mixed, root),
             "benchmark PR must admit and measure mixed changes: " + file);

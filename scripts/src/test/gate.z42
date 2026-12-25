@@ -204,17 +204,20 @@ GateStage[] _gateStages(bool noBuild, string[] benchProjects = null, string[] te
     // package fixtures still execute their products with debug assertions enabled.
     bool cliOnly = cli.Length > 0;
     bool packagesOnly = _flowOnlyInput(plan, "cross-package-fixtures") || _flowOnlyInput(plan, "multi-exe-fixtures");
+    bool needGoldens = plan == null || plan.Full
+        || (plan.Policy == "ci" && plan.Event != "pull_request")
+        || _flowHas(plan.Steps, "e2e") || _flowHas(plan.Steps, "green") || _flowHas(plan.Steps, "host-z42-consumers");
     if (cliOnly) {
         if (!noBuild) { stages.Add(new GateStage("", "build compiler for CLI fixtures", () => _buildCompiler())); }
     } else if (packagesOnly) {
         stages.Add(new GateStage("", "prepare package fixtures",
             () => noBuild ? _buildDebugVmAndCompression() : _ensureFixtureToolchain(false)));
-    } else {
+    } else if (needGoldens) {
         stages.Add(new GateStage("", "build wave (debug vm + regen)", () => _gateBuildWave(noBuild)));
     }
     stages.Add(new GateStage("rust-units", "rust units (lib tests + test-target build)", "rust", () => _testRuntimeUnits()));
     if (!cliOnly && !packagesOnly) {
-        stages.Add(new GateStage("", fullE2e ? "e2e goldens (interp jit)" : "e2e goldens (interp; jit → vm-jit-consistency)",
+        stages.Add(new GateStage("e2e", fullE2e ? "e2e goldens (interp jit)" : "e2e goldens (interp; jit → vm-jit-consistency)", "z42",
             () => _testE2eCore(fullE2e ? "interp jit" : "interp", false, true, "4", new int[2], "", "")));
     }
     GateStage[] product = new GateStage[]{
