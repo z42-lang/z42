@@ -661,6 +661,7 @@ fn lower_insn(
                 type_name: AbiStr::from_str(&insn.type_name),
                 symbol: AbiStr::from_str(&insn.symbol),
                 args,
+                linear_offset: func.linear_offset(bi as u32, ii as u32),
             });
             IrInsn::CallNative { dst: insn.dst, site }
         }
@@ -1020,6 +1021,7 @@ fn lower_insn(
             let site = tables.push_aux(IrAuxSite::CallNativeVtable {
                 slot: u32::from(*vtable_slot),
                 args: AbiU32Span::from_slice(args),
+                linear_offset: func.linear_offset(bi as u32, ii as u32),
             });
             IrInsn::CallNativeVtable {
                 dst: *dst,

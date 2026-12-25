@@ -633,8 +633,10 @@ pub(crate) unsafe extern "C" fn jit_native_module(
     name_len: usize,
     args_ptr: *const u32,
     argc: usize,
+    caller_offset: u32,
 ) -> u8 {
     let rt = unsafe { jit_rt(ctx) };
+    let _pc = unsafe { TopPcGuard::new(rt, ctx, caller_offset) };
     let regs = unsafe { frame_regs(frame) };
     let mut out = AbiValue::NULL;
     let st = unsafe {

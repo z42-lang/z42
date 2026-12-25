@@ -701,10 +701,12 @@ pub(super) unsafe fn exec_leaf_memory(
                 type_name,
                 symbol,
                 args,
+                linear_offset,
             } = (unsafe { ir.aux_sites()[site as usize] })
             else {
                 return StepResult::InternalError;
             };
+            let _pc = unsafe { crate::runtime::frame::TopPcGuard::new(&engine.services, thread, linear_offset) };
             let mut out = AbiValue::NULL;
             let st = unsafe {
                 (engine.services.dispatch.call_native)(
@@ -730,10 +732,12 @@ pub(super) unsafe fn exec_leaf_memory(
             }
         }
         IrInsn::CallNativeVtable { site, .. } => {
-            let IrAuxSite::CallNativeVtable { slot, .. } = (unsafe { ir.aux_sites()[site as usize] })
+            let IrAuxSite::CallNativeVtable { slot, linear_offset, .. } =
+                (unsafe { ir.aux_sites()[site as usize] })
             else {
                 return StepResult::InternalError;
             };
+            let _pc = unsafe { crate::runtime::frame::TopPcGuard::new(&engine.services, thread, linear_offset) };
             let st = unsafe { (engine.services.dispatch.call_native_vtable)(thread, slot) };
             unsafe { take_exception_or_fatal(engine, thread, func, block_idx, instr_idx, st) }
         }

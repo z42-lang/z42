@@ -142,6 +142,7 @@ pub enum IrAuxSite {
         type_name: AbiStr,
         symbol: AbiStr,
         args: AbiU32Span,
+        linear_offset: u32,
     } = 1,
     LoadFn {
         func: AbiStr,
@@ -206,6 +207,7 @@ pub enum IrAuxSite {
     CallNativeVtable {
         slot: u32,
         args: AbiU32Span,
+        linear_offset: u32,
     } = 13,
 }
 
