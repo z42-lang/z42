@@ -54,6 +54,14 @@ ctor 在分配**之前**绑定：绑定可能加载包、跑包初始化器，�
 `dst` 在 ctor 正常返回后才写：`dst` 可能就是某个实参寄存器，ctor 抛异常时 `dst` 保持原值。
 ctor 挂起与 Core 路径一样按「构造器中不可挂起」报错。
 
+**解释器的字节码 `BcOp::ObjNew` 站点缓存**：非调试、无优化层（纯解释器模式）下，字节码计划为
+非泛型、非栈分配的 `ObjNew` 站点维护 `ObjNewFastSlot`（`plan`、`ready_ptr`、`epoch_ptr`）。
+首次走完 `obj_new_interp` 后，无构造器的 0 参站点写入 `OBJ_NEW_CTORLESS_SENTINEL`（后续直接走
+3 参 `obj_new_ctorless_fast`），有构造器的站点经 `obj_new_direct_probe` 记下站点屏障指针并缓存
+构造器的 `PreparedPlan` 指针；热路径只需校验 `init_ready == barrier_epoch` 后调 3 参
+`obj_new_plain_alloc_fast`，再直接走 `try_receiver_stores`（仅字段赋值 ctor 跳过帧推入）或
+`exec_ctor_from_regs`，省去 `exec_abs_ir_cold`、15 参 `obj_new_interp` 与每次 `plan_of` / `prepare_function`。
+
 **Core 跑 ctor 时的保活**：`obj_new_frame` 与 `obj_new_interp` 的 Core 收尾分支用
 `ThreadExecState::scoped_root` 把新对象压进本线程的作用域根栈，ctor 返回、分支结束时守卫弹出。
 根栈只由本线程读写，GC 暂停时随异常交接一起扫描（`visit_exception_roots`），不经堆的分片持久根表，

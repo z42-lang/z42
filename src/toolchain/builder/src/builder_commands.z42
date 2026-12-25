@@ -5,7 +5,6 @@
 //（无 `bin/z42c`）或显式图隔离 worker 回退进程内 `_orchestrate`（`Z42cCompiler`）。
 namespace Z42Builder;
 
-using Std.IO;
 using Std.Toml;
 using Z42.Build;
 using Z42.Pipeline;

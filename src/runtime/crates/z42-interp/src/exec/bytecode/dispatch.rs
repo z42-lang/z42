@@ -1277,6 +1277,33 @@ impl Program {
                     pc = unsafe { code_base.add(next_idx) };
                     continue;
                 }
+                BcOp::ObjNew {
+                    dst,
+                    site,
+                    block,
+                    ii,
+                } => {
+                    let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
+                    let (next_idx, packed_sp) = unsafe {
+                        self.exec_obj_new_bc(
+                            &env,
+                            pack_sp(sp_rem, sp_init),
+                            pc_idx,
+                            dst,
+                            site,
+                            block,
+                            ii,
+                        )
+                    };
+                    if next_idx == COLD_RETURN {
+                        return env.outcome.get();
+                    }
+                    (sp_rem, sp_init) = unpack_sp(packed_sp);
+                    regs = unsafe { (*env.frame).native.regs.ptr };
+                    osr_threshold = unsafe { (*env.frame).osr_threshold };
+                    pc = unsafe { code_base.add(next_idx) };
+                    continue;
+                }
                 BcOp::ExecIr {
                     block,
                     ii,

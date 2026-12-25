@@ -1957,6 +1957,35 @@ impl Program {
             }
         }
 
+        let aux_sites = unsafe { ir.aux_sites() };
+        let has_obj_new = aux_sites
+            .iter()
+            .any(|s| matches!(s, z42_rs::engine::ir::IrAuxSite::ObjNew { .. }));
+        let obj_new_fasts: Box<[ObjNewFastSlot]> = if has_obj_new {
+            aux_sites
+                .iter()
+                .map(|s| match *s {
+                    z42_rs::engine::ir::IrAuxSite::ObjNew {
+                        args,
+                        object_args_raw,
+                        site_ptr,
+                        ctor_known,
+                        stack_alloc,
+                        ..
+                    } if object_args_raw.is_null()
+                        && !site_ptr.is_null()
+                        && stack_alloc == 0
+                        && (ctor_known & 2) == 0 =>
+                    {
+                        ObjNewFastSlot::new(site_ptr, args)
+                    }
+                    _ => ObjNewFastSlot::empty(),
+                })
+                .collect()
+        } else {
+            Box::new([])
+        };
+
         Some(Box::new(Self {
             starts: starts.into_boxed_slice(),
             code: code.into_boxed_slice(),
@@ -1964,6 +1993,7 @@ impl Program {
             call_plans,
             vcall_leaf_pics,
             call_fasts,
+            obj_new_fasts,
             min_regs: ir.max_reg as u16,
         }))
     }

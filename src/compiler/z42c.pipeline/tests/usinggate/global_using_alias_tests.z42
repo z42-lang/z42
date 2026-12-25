@@ -147,6 +147,19 @@ void test_global_file_wrong_case_subdir_or_duplicate_reports_E0211() {
         new string[]{"global using Std.IO;\n", "global using Std.Text;\n",
             "namespace App;\nvoid F() { Console.WriteLine(\"x\"); StringBuilder sb = new StringBuilder(); }\n"}, null);
     Assert.True(gpDiagCount(dupGlobal, "E0211") >= 1);
+
+    // 树外 staging 清单（如自举预构建 `.prebuild-*`）指向祖先路径带 `/src/` 的包根 `<repo>/src/compiler/pkg/src/Global.z42` 应放行，
+    // 而 `<repo>/src/compiler/pkg/src/Sub/Global.z42` 仍报 E0211。
+    CompileArtifacts outOfTreeOk = gpCompile(
+        new string[]{"/repo/src/compiler/pkg/src/Global.z42", "/repo/src/compiler/pkg/src/Lexer/Lex.z42"},
+        new string[]{"global using Std.IO;\n", "namespace App;\nvoid F() { Console.WriteLine(\"x\"); }\n"}, null);
+    Assert.Equal(0, outOfTreeOk.ErrorCount);
+    Assert.Equal(0, gpDiagCount(outOfTreeOk, "E0211"));
+
+    CompileArtifacts outOfTreeSub = gpCompile(
+        new string[]{"/repo/src/compiler/pkg/src/Sub/Global.z42", "/repo/src/compiler/pkg/src/Lexer/Lex.z42"},
+        new string[]{"global using Std.IO;\n", "namespace App;\nvoid F() { Console.WriteLine(\"x\"); }\n"}, null);
+    Assert.True(gpDiagCount(outOfTreeSub, "E0211") >= 1);
 }
 
 [Test]

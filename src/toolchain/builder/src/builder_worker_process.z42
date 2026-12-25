@@ -1,7 +1,5 @@
 namespace Z42Builder;
 
-using Std.IO;
-
 string _builderWorkerProgram() {
     foreach (var dir in ModuleSearch.Dirs()) {
         string path = Path.Join(dir, "z42.builder.zpkg");

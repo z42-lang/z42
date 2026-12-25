@@ -1954,3 +1954,66 @@ fn safepoint_batch_pack_unpack_and_flush_preserves_force_poke() {
     dispatch::flush_safepoint_batch(&slot, 10, 64);
     assert_eq!(slot.load(Ordering::Relaxed), 1);
 }
+
+#[test]
+fn obj_new_lowers_to_bc_op_and_populates_fast_slot_for_plain_heap_site() {
+    let dummy_site: u64 = 0;
+    let dummy_ta: u64 = 0;
+    let arg_regs = [0u32];
+    let aux_sites = [
+        z42_rs::engine::ir::IrAuxSite::ObjNew {
+            class_name: z42_rs::engine::ir::AbiStr::from_str("Demo.P"),
+            ctor_name: z42_rs::engine::ir::AbiStr::from_str("Demo.P.P$1"),
+            args: z42_rs::engine::ir::AbiU32Span {
+                ptr: arg_regs.as_ptr(),
+                len: arg_regs.len(),
+            },
+            object_args_raw: core::ptr::null(),
+            site_ptr: (&dummy_site as *const u64).cast(),
+            ctor_known: 1,
+            stack_alloc: 0,
+        },
+        z42_rs::engine::ir::IrAuxSite::ObjNew {
+            class_name: z42_rs::engine::ir::AbiStr::from_str("Demo.G"),
+            ctor_name: z42_rs::engine::ir::AbiStr::from_str("Demo.G.G$0"),
+            args: z42_rs::engine::ir::AbiU32Span::EMPTY,
+            object_args_raw: (&dummy_ta as *const u64).cast(),
+            site_ptr: (&dummy_site as *const u64).cast(),
+            ctor_known: 1,
+            stack_alloc: 0,
+        },
+        z42_rs::engine::ir::IrAuxSite::ObjNew {
+            class_name: z42_rs::engine::ir::AbiStr::from_str("Demo.S"),
+            ctor_name: z42_rs::engine::ir::AbiStr::from_str("Demo.S.S$0"),
+            args: z42_rs::engine::ir::AbiU32Span::EMPTY,
+            object_args_raw: core::ptr::null(),
+            site_ptr: (&dummy_site as *const u64).cast(),
+            ctor_known: 1,
+            stack_alloc: 1,
+        },
+    ];
+    let insns = [
+        IrInsn::ObjNew { dst: 1, site: 0 },
+        IrInsn::ObjNew { dst: 2, site: 1 },
+        IrInsn::ObjNew { dst: 3, site: 2 },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: 3,
+        terminator: IrTerm::RetVal { reg: 1 },
+    }];
+    let types = [IrType::I64, IrType::Unknown, IrType::Unknown, IrType::Unknown];
+    let mut ir = make_ir(&blocks, &insns, &types, 4, 1);
+    ir.aux_sites_ptr = aux_sites.as_ptr();
+    ir.aux_sites_len = aux_sites.len();
+    let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
+    let prog = Program::prepare(&ir, &tails).expect("valid flat program");
+
+    assert!(matches!(prog.code[0], BcOp::ObjNew { dst: 1, site: 0, .. }));
+    assert!(matches!(prog.code[1], BcOp::ObjNew { dst: 2, site: 1, .. }));
+    assert!(matches!(prog.code[2], BcOp::ObjNew { dst: 3, site: 2, .. }));
+    assert_eq!(prog.obj_new_fasts.len(), 3);
+    assert!(!prog.obj_new_fasts[0].site_ptr.is_null());
+    assert!(prog.obj_new_fasts[1].site_ptr.is_null(), "generic ObjNew must stay on slow path");
+    assert!(prog.obj_new_fasts[2].site_ptr.is_null(), "stack-allocated ObjNew must stay on slow path");
+}

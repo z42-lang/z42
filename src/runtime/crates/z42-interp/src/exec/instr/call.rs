@@ -771,10 +771,93 @@ pub(super) unsafe fn exec_obj_new<const DEBUG: bool>(
     }
 }
 
+/// Bytecode slow path for `BcOp::ObjNew`: runs `obj_new_interp`, executes any handed-off
+/// constructor, and returns `(step, resolved_ctor_plan, ctorless_candidate)` so the caller
+/// can warm its `ObjNewFastSlot` when running without an optimizing tier.
+#[allow(clippy::too_many_arguments)]
+#[cold]
+#[inline(never)]
+pub(crate) unsafe fn exec_obj_new_for_bc(
+    engine: &BaselineEngine,
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    caller_func: FuncHandle,
+    frame: &mut InterpFrame,
+    block_idx: usize,
+    instr_idx: usize,
+    dst: u32,
+    class_name: AbiStr,
+    ctor_name: AbiStr,
+    args: AbiU32Span,
+    object_args_raw: *const c_void,
+    site_ptr: *const c_void,
+    ctor_known: u8,
+    stack_alloc: u8,
+) -> (StepResult, Option<*const PreparedPlan>, bool) {
+    frame.ensure_reg(dst);
+    let flags = (ctor_known & 1) | ((stack_alloc & 1) << 1);
+    let mut ctor: FuncHandle = core::ptr::null();
+    let mut obj = AbiValue::NULL;
+    let rc = unsafe {
+        (engine.services.object.obj_new_interp)(
+            &mut frame.native,
+            thread,
+            module,
+            dst,
+            class_name.ptr,
+            class_name.len,
+            ctor_name.ptr,
+            ctor_name.len,
+            args.ptr,
+            args.len,
+            object_args_raw,
+            site_ptr,
+            flags,
+            &mut ctor,
+            &mut obj,
+        )
+    };
+    match rc {
+        0 => {
+            let ctorless = args.len == 0 && unsafe { ctor_name.as_str() } != "@default";
+            (StepResult::Continue, None, ctorless)
+        }
+        3 => {
+            let Some(plan) = (unsafe { engine.plan_of(thread, module, ctor) }) else {
+                unsafe {
+                    locate_error(
+                        engine,
+                        thread,
+                        caller_func,
+                        block_idx,
+                        instr_idx,
+                        "failed to prepare constructor IR",
+                    );
+                }
+                return (StepResult::InternalError, None, false);
+            };
+            let plan_ptr: *const PreparedPlan = plan;
+            let step = unsafe {
+                run_interp_ctor_plan::<false>(
+                    engine, thread, module, caller_func, frame, block_idx, instr_idx, dst, args,
+                    plan, obj,
+                )
+            };
+            let cache = matches!(step, StepResult::Continue).then_some(plan_ptr);
+            (step, cache, false)
+        }
+        other => (
+            unsafe { frame_call_failed(engine, thread, caller_func, block_idx, instr_idx, other) },
+            None,
+            false,
+        ),
+    }
+}
+
 /// No safepoints until the caller roots the receiver. A miss can replay
 /// earlier stores: they only set primitive fields on an unpublished object
 /// and the body never reads them. Keep all barrier decisions in fast_mem.
-unsafe fn try_receiver_stores(
+pub(crate) unsafe fn try_receiver_stores(
     engine: &BaselineEngine,
     plan: &PreparedPlan,
     obj: AbiValue,
@@ -833,6 +916,27 @@ unsafe fn run_interp_ctor<const DEBUG: bool>(
         }
         return StepResult::InternalError;
     };
+    unsafe {
+        run_interp_ctor_plan::<DEBUG>(
+            engine, thread, module, caller_func, frame, block_idx, instr_idx, dst, args, plan, obj,
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn run_interp_ctor_plan<const DEBUG: bool>(
+    engine: &BaselineEngine,
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    caller_func: FuncHandle,
+    frame: &mut InterpFrame,
+    block_idx: usize,
+    instr_idx: usize,
+    dst: u32,
+    args: AbiU32Span,
+    plan: &PreparedPlan,
+    obj: AbiValue,
+) -> StepResult {
     let args_slice = unsafe { args.as_slice() };
     if !DEBUG && plan.stores_only && args_slice.len() + 1 == plan.param_count as usize
         && unsafe { try_receiver_stores(engine, plan, obj, frame.regs(), args_slice) }

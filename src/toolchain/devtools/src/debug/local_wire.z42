@@ -1,6 +1,5 @@
 namespace Z42Devtools;
 
-using Std.IO;
 using Std.Net.Sockets;
 
 // Framed Z42/2 text transport and field/path helpers for local debug sessions.

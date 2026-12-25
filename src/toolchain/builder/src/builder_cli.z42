@@ -4,7 +4,6 @@
 // 不反向调用顶层 `z42` launcher，单包纯编译优先委派同址 SDK `bin/z42c`（无 SDK 编译器时回退进程内 Z42cCompiler）。
 namespace Z42Builder;
 
-using Std.IO;
 using Std.Cli;
 using Std.Collections;
 using Std.Toml;

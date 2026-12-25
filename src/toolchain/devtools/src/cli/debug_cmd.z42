@@ -1,7 +1,5 @@
 namespace Z42Devtools;
 
-using Std.IO;
-
 internal static class DebugCommand {
     public static int Run(bool dap, bool remote) {
         if (!dap) {
