@@ -195,11 +195,13 @@ static ARR_DATA: [i32; 160] = {
 static ARR_WIDTH: AtomicI32 = AtomicI32::new(4);
 static HELPER_GET_CALLS: AtomicU32 = AtomicU32::new(0);
 static SAFEPOINT_SLOW_CALLS: AtomicU32 = AtomicU32::new(0);
+static LAST_SAFEPOINT_PC: AtomicU32 = AtomicU32::new(u32::MAX);
 
 extern "C" fn stub_void(_: *mut u8, _: *const u8) {}
 
-extern "C" fn stub_safepoint_slow(_: *mut u8, ctx_ptr: *const u8) {
+extern "C" fn stub_safepoint_slow(_: *mut u8, ctx_ptr: *const u8, pc: u32) {
     SAFEPOINT_SLOW_CALLS.fetch_add(1, Ordering::Relaxed);
+    LAST_SAFEPOINT_PC.store(pc, Ordering::Relaxed);
     let ctx = unsafe { &mut *(ctx_ptr as *mut BceTestCtx) };
     ctx.safepoint_skip = 1024;
 }
@@ -384,6 +386,7 @@ fn execute_bce_loop(diamond: bool) {
     ARR_WIDTH.store(4, Ordering::Relaxed);
     HELPER_GET_CALLS.store(0, Ordering::Relaxed);
     SAFEPOINT_SLOW_CALLS.store(0, Ordering::Relaxed);
+    LAST_SAFEPOINT_PC.store(u32::MAX, Ordering::Relaxed);
     let mut regs = [AbiValue::NULL; 8];
     let mut frame = BceTestFrame {
         regs_ptr: regs.as_mut_ptr(),
@@ -399,7 +402,20 @@ fn execute_bce_loop(diamond: bool) {
     assert_eq!(frame.has_ret, 1);
     assert_eq!(frame.ret.payload as i64, expected_sum);
     assert_eq!(HELPER_GET_CALLS.load(Ordering::Relaxed), 0);
-    assert!(SAFEPOINT_SLOW_CALLS.load(Ordering::Relaxed) >= 1);
+    assert_eq!(SAFEPOINT_SLOW_CALLS.load(Ordering::Relaxed), 1);
+    assert_eq!(LAST_SAFEPOINT_PC.load(Ordering::Relaxed), 0);
+
+    // 1b. Skip prologue (safepoint_skip == 2 -> 1) so the batched back-edge safepoint fires.
+    SAFEPOINT_SLOW_CALLS.store(0, Ordering::Relaxed);
+    LAST_SAFEPOINT_PC.store(u32::MAX, Ordering::Relaxed);
+    ctx.safepoint_skip = 2;
+    frame.has_ret = 0;
+    assert_eq!(f(&mut frame as *mut _ as *mut u8, &ctx as *const _ as *const u8), 0);
+    assert_eq!(frame.has_ret, 1);
+    assert_eq!(frame.ret.payload as i64, expected_sum);
+    assert_eq!(SAFEPOINT_SLOW_CALLS.load(Ordering::Relaxed), 1);
+    let expected_backedge_pc = if diamond { (4u32 << 16) | 2 } else { (1u32 << 16) | 4 };
+    assert_eq!(LAST_SAFEPOINT_PC.load(Ordering::Relaxed), expected_backedge_pc);
 
     // 2. Non-packed fallback (width == 0): falls back to checked body and computes exact same sum.
     ARR_WIDTH.store(0, Ordering::Relaxed);

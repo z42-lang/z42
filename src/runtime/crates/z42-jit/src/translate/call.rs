@@ -219,12 +219,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let ret = self.builder.inst_results(inst)[0];
                 self.check(ret);
                 self.reload_promoted_dst(dst);
+                let pc = self.current_linear_offset();
                 emit_safepoint_check(
                     self.builder,
                     self.layout,
                     self.ctx_val,
                     self.frame_val,
                     self.hr_check_safepoint_slow,
+                    pc,
                 );
             }
             IrInsn::LoadFn { dst, site } => {
@@ -295,12 +297,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let ret = self.builder.inst_results(inst)[0];
                 self.check_call_site(ret, dst);
                 self.reload_promoted_dst(dst);
+                let pc = self.current_linear_offset();
                 emit_safepoint_check(
                     self.builder,
                     self.layout,
                     self.ctx_val,
                     self.frame_val,
                     self.hr_check_safepoint_slow,
+                    pc,
                 );
             }
             _ => return Err("tr_call: unexpected opcode in category dispatch".to_string()),
@@ -331,12 +335,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         );
         self.check_call_site(ret, dst);
         self.reload_promoted_dst(dst);
+        let pc = self.current_linear_offset();
         emit_safepoint_check(
             self.builder,
             self.layout,
             self.ctx_val,
             self.frame_val,
             self.hr_check_safepoint_slow,
+            pc,
         );
     }
 
@@ -438,12 +444,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let ret = self.builder.inst_results(inst)[0];
         self.check_call_site(ret, dst);
         self.reload_promoted_dst(dst);
+        let pc = self.current_linear_offset();
         emit_safepoint_check(
             self.builder,
             self.layout,
             self.ctx_val,
             self.frame_val,
             self.hr_check_safepoint_slow,
+            pc,
         );
     }
 

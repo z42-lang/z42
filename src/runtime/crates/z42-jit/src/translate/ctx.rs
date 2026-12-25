@@ -163,6 +163,11 @@ pub(super) struct TxCtx<'a, 'b> {
 
 impl<'a, 'b> TxCtx<'a, 'b> {
     #[inline]
+    pub(super) fn current_linear_offset(&self) -> u32 {
+        ((self.block_idx as u32) << 16) | ((self.local_i as u32) & 0xffff)
+    }
+
+    #[inline]
     pub(super) fn is_bce_checked(&self, arr: u32, idx: u32) -> bool {
         let Some((bce, active_extra)) = self.bce_active else {
             return false;

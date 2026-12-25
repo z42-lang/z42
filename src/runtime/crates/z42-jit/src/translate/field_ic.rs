@@ -326,12 +326,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let _ = self.emit_ref_field_load(addr, dst, slow);
             }
         }
+        let pc = self.current_linear_offset();
         emit_safepoint_check(
             self.builder,
             self.layout,
             self.ctx_val,
             self.frame_val,
             self.hr_check_safepoint_slow,
+            pc,
         );
         self.builder.ins().jump(done, &[]);
 

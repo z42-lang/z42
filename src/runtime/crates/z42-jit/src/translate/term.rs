@@ -57,6 +57,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     return Err(format!("JIT: Br target block {target} out of range"));
                 };
                 if target <= self.block_idx {
+                    let pc = self.current_linear_offset();
                     emit_safepoint_check_to(
                         self.builder,
                         self.layout,
@@ -64,6 +65,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         self.frame_val,
                         self.hr_check_safepoint_slow,
                         target_blk,
+                        pc,
                     );
                 } else {
                     self.builder.ins().jump(target_blk, &[]);
@@ -203,6 +205,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         .filter(|(b, _)| self.bce_back_target.is_some() && b.step_is_one)
                         .map(|(b, _)| b.idx_reg)
                         .or_else(|| (true_idx == self.block_idx).then_some(self.unit_step_safepoint_reg).flatten());
+                    let pc = self.current_linear_offset();
                     if let Some(idx_reg) = batch_reg {
                         // The poll uses only the low six bits of the counter.
                         let idx_val = load_int_as(
@@ -217,6 +220,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                             self.hr_check_safepoint_slow,
                             true_blk,
                             idx_val,
+                            pc,
                         );
                     } else {
                         emit_safepoint_check_to(
@@ -226,6 +230,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                             self.frame_val,
                             self.hr_check_safepoint_slow,
                             true_blk,
+                            pc,
                         );
                     }
                 }
@@ -234,6 +239,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     let batch_reg = (false_idx == self.block_idx)
                         .then_some(self.unit_step_safepoint_reg)
                         .flatten();
+                    let pc = self.current_linear_offset();
                     if let Some(idx_reg) = batch_reg {
                         // The poll uses only the low six bits of the counter.
                         let idx_val = load_int_as(
@@ -248,6 +254,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                             self.hr_check_safepoint_slow,
                             false_blk,
                             idx_val,
+                            pc,
                         );
                     } else {
                         emit_safepoint_check_to(
@@ -257,6 +264,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                             self.frame_val,
                             self.hr_check_safepoint_slow,
                             false_blk,
+                            pc,
                         );
                     }
                 }
