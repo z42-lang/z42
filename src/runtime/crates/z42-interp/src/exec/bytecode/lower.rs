@@ -1,4 +1,4 @@
-use super::prepare::{encode_add_flags, is_int_reg, pow2_shift};
+use super::prepare::{encode_add_flags, encode_sub_flags, is_int_reg, pow2_shift, reg_is_i32};
 use super::*;
 
 /// Lower one body instruction, returning `(BcOp, absorbed_const_reg)`.
@@ -85,7 +85,7 @@ pub(super) fn lower_body_insn(
                 if let Some(imm) = known_consts[b as usize].and_then(|v| i32::try_from(v).ok()) {
                     return (
                         BcOp::AddImm {
-                            add_flags: encode_add_flags(types, a, b, false),
+                            add_flags: encode_add_flags(types, dst, a, b, false),
                             dst: dst as u16,
                             src: a as u16,
                             imm,
@@ -96,7 +96,7 @@ pub(super) fn lower_body_insn(
                 if let Some(imm) = known_consts[a as usize].and_then(|v| i32::try_from(v).ok()) {
                     return (
                         BcOp::AddImm {
-                            add_flags: encode_add_flags(types, a, b, true),
+                            add_flags: encode_add_flags(types, dst, a, b, true),
                             dst: dst as u16,
                             src: b as u16,
                             imm,
@@ -106,6 +106,7 @@ pub(super) fn lower_body_insn(
                 }
             }
             BcOp::AddI64 {
+                wrap_i32: reg_is_i32(types, dst),
                 dst: dst as u16,
                 a: a as u16,
                 b: b as u16,
@@ -127,7 +128,7 @@ pub(super) fn lower_body_insn(
                 if let Some(imm) = known_consts[b as usize].and_then(|v| i32::try_from(v).ok()) {
                     return (
                         BcOp::SubImm {
-                            any_u64: u8::from(pair_u64(types, a, b)),
+                            sub_flags: encode_sub_flags(types, dst, a, b),
                             dst: dst as u16,
                             src: a as u16,
                             imm,
@@ -137,6 +138,7 @@ pub(super) fn lower_body_insn(
                 }
             }
             BcOp::SubI64 {
+                wrap_i32: reg_is_i32(types, dst),
                 dst: dst as u16,
                 a: a as u16,
                 b: b as u16,
@@ -155,6 +157,7 @@ pub(super) fn lower_body_insn(
                 );
             }
             BcOp::MulI64 {
+                wrap_i32: reg_is_i32(types, dst),
                 dst: dst as u16,
                 a: a as u16,
                 b: b as u16,
@@ -178,6 +181,7 @@ pub(super) fn lower_body_insn(
                     return (
                         BcOp::DivPow2I64 {
                             shift,
+                            wrap_i32: reg_is_i32(types, dst),
                             dst: dst as u16,
                             src: a as u16,
                         },
@@ -191,6 +195,7 @@ pub(super) fn lower_body_insn(
                 } else {
                     BinKind::Div
                 },
+                wrap_i32: reg_is_i32(types, dst),
                 dst: dst as u16,
                 a: a as u16,
                 b: b as u16,
@@ -214,6 +219,7 @@ pub(super) fn lower_body_insn(
                 } else {
                     BinKind::Rem
                 },
+                wrap_i32: reg_is_i32(types, dst),
                 dst: dst as u16,
                 a: a as u16,
                 b: b as u16,
@@ -224,6 +230,7 @@ pub(super) fn lower_body_insn(
                 if let Some(imm) = known_consts[b as usize].and_then(|v| i32::try_from(v).ok()) {
                     return (
                         BcOp::BitAndImm {
+                            wrap_i32: reg_is_i32(types, dst),
                             dst: dst as u16,
                             src: a as u16,
                             imm,
@@ -234,6 +241,7 @@ pub(super) fn lower_body_insn(
                 if let Some(imm) = known_consts[a as usize].and_then(|v| i32::try_from(v).ok()) {
                     return (
                         BcOp::BitAndImm {
+                            wrap_i32: reg_is_i32(types, dst),
                             dst: dst as u16,
                             src: b as u16,
                             imm,
@@ -244,6 +252,7 @@ pub(super) fn lower_body_insn(
             }
             BcOp::BinI64 {
                 kind: BinKind::BitAnd,
+                wrap_i32: reg_is_i32(types, dst),
                 dst: dst as u16,
                 a: a as u16,
                 b: b as u16,
@@ -251,18 +260,21 @@ pub(super) fn lower_body_insn(
         }
         BitOr { dst, a, b } => BcOp::BinI64 {
             kind: BinKind::BitOr,
+            wrap_i32: reg_is_i32(types, dst),
             dst: dst as u16,
             a: a as u16,
             b: b as u16,
         },
         BitXor { dst, a, b } => BcOp::BinI64 {
             kind: BinKind::BitXor,
+            wrap_i32: reg_is_i32(types, dst),
             dst: dst as u16,
             a: a as u16,
             b: b as u16,
         },
         Shl { dst, a, b } => BcOp::BinI64 {
             kind: BinKind::Shl,
+            wrap_i32: reg_is_i32(types, dst),
             dst: dst as u16,
             a: a as u16,
             b: b as u16,
@@ -273,22 +285,26 @@ pub(super) fn lower_body_insn(
             } else {
                 BinKind::Shr
             },
+            wrap_i32: reg_is_i32(types, dst),
             dst: dst as u16,
             a: a as u16,
             b: b as u16,
         },
         Neg { dst, src } => BcOp::Unary {
             kind: UnaryKind::Neg,
+            wrap_i32: reg_is_i32(types, dst),
             dst: dst as u16,
             src: src as u16,
         },
         Not { dst, src } => BcOp::Unary {
             kind: UnaryKind::Not,
+            wrap_i32: false,
             dst: dst as u16,
             src: src as u16,
         },
         BitNot { dst, src } => BcOp::Unary {
             kind: UnaryKind::BitNot,
+            wrap_i32: reg_is_i32(types, dst),
             dst: dst as u16,
             src: src as u16,
         },
@@ -312,6 +328,7 @@ pub(super) fn lower_body_insn(
             if is_int_pair(a, b) {
                 BcOp::BinI64 {
                     kind: BinKind::from_cmp(op, unsigned),
+                    wrap_i32: false,
                     dst: dst as u16,
                     a: a as u16,
                     b: b as u16,

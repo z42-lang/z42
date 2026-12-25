@@ -14,6 +14,7 @@ pub(super) const CMP_UNSIGNED: u8 = 1 << 3;
 pub(super) const CMP_YES_BACKEDGE: u8 = 1 << 4;
 pub(super) const CMP_NO_BACKEDGE: u8 = 1 << 5;
 pub(super) const CMP_IMM_SWAPPED: u8 = 1 << 6;
+pub(super) const CMP_WRAP_I32: u8 = 1 << 7;
 
 pub(super) const SELECT_MODE_MASK: u8 = 0x30;
 pub(super) const SELECT_MODE_IMM: u8 = 0x00;
@@ -23,6 +24,10 @@ pub(super) const SELECT_MODE_ADD: u8 = 0x20;
 pub(super) const ADD_FLAG_A_U64: u8 = 1 << 0;
 pub(super) const ADD_FLAG_B_U64: u8 = 1 << 1;
 pub(super) const ADD_FLAG_IMM_LHS: u8 = 1 << 2;
+pub(super) const ADD_FLAG_WRAP_I32: u8 = 1 << 3;
+
+pub(super) const SUB_FLAG_ANY_U64: u8 = 1 << 0;
+pub(super) const SUB_FLAG_WRAP_I32: u8 = 1 << 1;
 
 #[inline(always)]
 pub(super) const fn encode_cmp_op(op: CmpOp) -> u8 {
@@ -244,16 +249,19 @@ pub(crate) enum BcOp {
         src: u16,
     },
     AddI64 {
+        wrap_i32: bool,
         dst: u16,
         a: u16,
         b: u16,
     },
     SubI64 {
+        wrap_i32: bool,
         dst: u16,
         a: u16,
         b: u16,
     },
     MulI64 {
+        wrap_i32: bool,
         dst: u16,
         a: u16,
         b: u16,
@@ -265,7 +273,7 @@ pub(crate) enum BcOp {
         imm: i32,
     },
     SubImm {
-        any_u64: u8,
+        sub_flags: u8,
         dst: u16,
         src: u16,
         imm: i32,
@@ -278,13 +286,14 @@ pub(crate) enum BcOp {
         target_pc: u32,
     },
     SubImmBackedge {
-        any_u64: u8,
+        sub_flags: u8,
         dst: u16,
         src: u16,
         imm: i32,
         target_pc: u32,
     },
     AddBackedge {
+        wrap_i32: bool,
         dst: u16,
         a: u16,
         b: u16,
@@ -294,16 +303,19 @@ pub(crate) enum BcOp {
     /// preserving truncation toward zero across all `i64` values including `i64::MIN`.
     DivPow2I64 {
         shift: u8,
+        wrap_i32: bool,
         dst: u16,
         src: u16,
     },
     BitAndImm {
+        wrap_i32: bool,
         dst: u16,
         src: u16,
         imm: i32,
     },
     BinI64 {
         kind: BinKind,
+        wrap_i32: bool,
         dst: u16,
         a: u16,
         b: u16,
@@ -334,6 +346,7 @@ pub(crate) enum BcOp {
     },
     Unary {
         kind: UnaryKind,
+        wrap_i32: bool,
         dst: u16,
         src: u16,
     },
@@ -351,6 +364,7 @@ pub(crate) enum BcOp {
     },
     /// Fused `tmp = arr[idx]; dst = acc + tmp` on `i32[]` where `tmp` has a single dead use.
     ArrayGetI32AddI64 {
+        wrap_i32: bool,
         dst: u16,
         acc: u16,
         arr: u16,
@@ -375,12 +389,14 @@ pub(crate) enum BcOp {
         no_pc: u16,
     },
     ArrayGetI64Add {
+        wrap_i32: bool,
         dst: u16,
         acc: u16,
         arr: u16,
         idx: u16,
     },
     FieldGetAdd {
+        wrap_i32: bool,
         dst: u16,
         acc: u16,
         obj: u16,
@@ -577,7 +593,8 @@ pub(crate) const CALL_FAST_HAS_ADD: u8 = 0x80;
 /// `arg1` was fused into the call site (`CallFastSlot::arg1` carries `arr`,
 /// `CallFastSlot::tail_dst` carries `idx`). Mutually exclusive with trailing `Convert`/`Add`.
 pub(crate) const CALL_FAST_HAS_ARRAY_ARG: u8 = 0x40;
-pub(crate) const CALL_FAST_CONVERT_MASK: u8 = 0x3F;
+pub(crate) const CALL_FAST_WRAP_I32: u8 = 0x20;
+pub(crate) const CALL_FAST_CONVERT_MASK: u8 = 0x1F;
 
 /// Per-call-site inline fast-path cache for 2-arg `GuardedAppend` (e.g. `List<T>.Add`)
 /// and `GuardedIndexGet` (e.g. `List<T>.get_Item`) calls.
@@ -676,7 +693,6 @@ pub(super) unsafe fn try_call_fast(
     mono: u64,
     regs: *mut AbiValue,
     dst: u16,
-    reg_types: &[IrType],
 ) -> bool {
     let ready = unsafe { (*cf.ready_ptr.load(Ordering::Relaxed)).load(Ordering::Relaxed) };
     let epoch = unsafe { (*cf.epoch_ptr.load(Ordering::Relaxed)).load(Ordering::Relaxed) };
@@ -725,7 +741,7 @@ pub(super) unsafe fn try_call_fast(
                         };
                         let sum = (unsafe { fast_mem::reg_payload(regs, dst) } as i64)
                             .wrapping_add(rhs);
-                        let sum = int_result(reg_types, u32::from(cf.tail_dst), sum);
+                        let sum = wrap_int((flags & CALL_FAST_WRAP_I32) != 0, sum);
                         unsafe { fast_mem::write_reg_i64(regs, cf.tail_dst, sum) };
                         return true;
                     }
