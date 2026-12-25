@@ -16,6 +16,15 @@ public sealed class JsonParser {
     private int[] _keyHash;
     private int[] _keyStart;
     private int[] _keyLen;
+    // 2-slot object shape cache (strict mode, <=8 unescaped unique keys) sharing exact-length key arrays.
+    private string[] _s0Keys;
+    private int[] _s0Start;
+    private int[] _s0Len;
+    private int _s0Count;
+    private string[] _s1Keys;
+    private int[] _s1Start;
+    private int[] _s1Len;
+    private int _s1Count;
 
     /// 以 `src` 为输入构建严格模式（RFC 8259）解析器；宽松语法见 Relaxed。
     public JsonParser(string src) {
@@ -32,6 +41,8 @@ public sealed class JsonParser {
         this._keyHash = null;
         this._keyStart = null;
         this._keyLen = null;
+        this._s0Count = 0;
+        this._s1Count = 0;
     }
 
     /// 构建宽松模式解析器：接受 JSON5 风格的 `//` / `/* */` 注释与数组 / 对象尾逗号。
@@ -395,6 +406,11 @@ public sealed class JsonParser {
 
     // ── Number ───────────────────────────────────────────────────────────
 
+    private static readonly double[] _pow10 = new double[] {
+        1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7,
+        1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15
+    };
+
     private JsonValue ParseNumber() {
         byte[] bs = this._bytes;
         int n = this._len;
@@ -419,12 +435,30 @@ public sealed class JsonParser {
                 p++;
             }
         }
-        bool isFloat = p < n && (bs[p] == 46 || bs[p] == 101 || bs[p] == 69);
-        if (!isFloat && digits <= 18) {
+        if (p < n && bs[p] == 46) {
+            int fp = p + 1;
+            int frac = 0;
+            long facc = acc;
+            while (fp < n) {
+                int cc = bs[fp];
+                if (cc < 48 || cc > 57) { break; }
+                if (digits + frac < 15) { facc = facc * 10L + (long)(cc - 48); }
+                frac++;
+                fp++;
+            }
+            if (frac > 0 && digits + frac <= 15 && (fp >= n || (bs[fp] != 101 && bs[fp] != 69))) {
+                this._pos = fp;
+                double d = (double)facc / JsonParser._pow10[frac];
+                return JsonValue.OfDouble(neg ? -d : d);
+            }
+            return this.ParseSlowNumber(start, p, true);
+        }
+        bool isExp = p < n && (bs[p] == 101 || bs[p] == 69);
+        if (!isExp && digits <= 18) {
             this._pos = p;
             return JsonValue.OfLong(neg ? 0L - acc : acc);
         }
-        return this.ParseSlowNumber(start, p, isFloat);
+        return this.ParseSlowNumber(start, p, isExp);
     }
 
     private JsonValue ParseSlowNumber(int start, int p, bool isFloat) {
@@ -459,16 +493,79 @@ public sealed class JsonParser {
 
     // ── Object ───────────────────────────────────────────────────────────
 
-    private JsonValue ParseObject() {
+    private JsonValue FinishPartialShapedObject(string[] sKeys, JsonValue[] vals, int k, int cap, int tailPos) {
+        string[] pk = new string[cap];
+        JsonValue[] pv = new JsonValue[cap];
+        Array.Copy(sKeys, pk, k);
+        Array.Copy(vals, pv, k);
+        JsonValue obj = JsonValue.OfObjectWith(pk, pv, k);
+        return this.ParseObjectTail(obj, tailPos);
+    }
+
+    private JsonValue TryParseShapedObject(int p, string[] sKeys, int[] sStart, int[] sLen, int sc) {
         byte[] bs = this._bytes;
         int n = this._len;
-        int p = this._pos;
-        if (p >= n || bs[p] != 123) { throw this.Err("expected '{'"); }
-        p++;
-        JsonValue obj = JsonValue.OfObject();
+        int l0 = sLen[0];
+        int end0 = p + 1 + l0;
+        if (end0 >= n || bs[end0] != 34) { return null; }
+        int st0 = sStart[0];
+        for (int j = 0; j < l0; j++) {
+            if (bs[p + 1 + j] != bs[st0 + j]) { return null; }
+        }
+        JsonValue[] vals = new JsonValue[sc];
+        p = end0 + 1;
+        if (p < n && bs[p] <= 32) { p = this.SkipWs(p); }
+        if (p >= n || bs[p] != 58) { this._pos = p; throw this.Err("expected ':' after object key"); }
+        this._pos = p + 1;
+        vals[0] = this.ParseValue();
+        p = this._pos;
+
+        for (int k = 1; k < sc; k++) {
+            if (p < n && bs[p] <= 32) { p = this.SkipWs(p); }
+            if (p < n && bs[p] == 125) {
+                string[] pk = new string[k];
+                JsonValue[] pv = new JsonValue[k];
+                Array.Copy(sKeys, pk, k);
+                Array.Copy(vals, pv, k);
+                this._pos = p + 1;
+                return JsonValue.OfObjectWith(pk, pv, k);
+            }
+            if (p >= n || bs[p] != 44) { this._pos = p; throw this.Err("expected ',' or '}' in object"); }
+            p++;
+            if (p < n && bs[p] <= 32) { p = this.SkipWs(p); }
+            if (p >= n || bs[p] != 34) { this._pos = p; throw this.Err("expected '\"' (object key must be string)"); }
+            int lk = sLen[k];
+            int endk = p + 1 + lk;
+            bool match = endk < n && bs[endk] == 34;
+            if (match) {
+                int stk = sStart[k];
+                for (int j = 0; j < lk; j++) {
+                    if (bs[p + 1 + j] != bs[stk + j]) { match = false; break; }
+                }
+            }
+            if (!match) {
+                return this.FinishPartialShapedObject(sKeys, vals, k, sc < 4 ? 4 : sc * 2, p);
+            }
+            p = endk + 1;
+            if (p < n && bs[p] <= 32) { p = this.SkipWs(p); }
+            if (p >= n || bs[p] != 58) { this._pos = p; throw this.Err("expected ':' after object key"); }
+            this._pos = p + 1;
+            vals[k] = this.ParseValue();
+            p = this._pos;
+        }
+        if (p < n && bs[p] <= 32) { p = this.SkipWs(p); }
+        if (p < n && bs[p] == 125) { this._pos = p + 1; return JsonValue.OfObjectWith(sKeys, vals, sc); }
+        if (p < n && bs[p] == 44) {
+            return this.FinishPartialShapedObject(sKeys, vals, sc, sc < 2 ? 4 : sc * 2, p + 1);
+        }
+        this._pos = p;
+        throw this.Err("expected ',' or '}' in object");
+    }
+
+    private JsonValue ParseObjectTail(JsonValue obj, int p) {
+        byte[] bs = this._bytes;
+        int n = this._len;
         bool relaxed = this._relaxed;
-        if (p < n && (bs[p] <= 32 || (relaxed && bs[p] == 47))) { p = this.SkipWs(p); }
-        if (p < n && bs[p] == 125) { this._pos = p + 1; return obj; }
         while (true) {
             if (p < n && (bs[p] <= 32 || (relaxed && bs[p] == 47))) { p = this.SkipWs(p); }
             if (relaxed && p < n && bs[p] == 125) { this._pos = p + 1; return obj; }
@@ -497,6 +594,85 @@ public sealed class JsonParser {
         return obj;
     }
 
+    private void RecordObjectShape(JsonValue obj, int[] starts, int[] lens, int recorded) {
+        int cnt = obj._count;
+        if (cnt <= 0 || cnt != recorded || cnt > 8) { return; }
+        string[] exactKeys = new string[cnt];
+        Array.Copy(obj._keys, exactKeys, cnt);
+        obj._keys = exactKeys;
+        this._s1Keys = this._s0Keys;
+        this._s1Start = this._s0Start;
+        this._s1Len = this._s0Len;
+        this._s1Count = this._s0Count;
+        this._s0Keys = exactKeys;
+        this._s0Start = starts;
+        this._s0Len = lens;
+        this._s0Count = cnt;
+    }
+
+    private JsonValue ParseObject() {
+        byte[] bs = this._bytes;
+        int n = this._len;
+        int p = this._pos;
+        if (p >= n || bs[p] != 123) { throw this.Err("expected '{'"); }
+        p++;
+        bool relaxed = this._relaxed;
+        if (p < n && (bs[p] <= 32 || (relaxed && bs[p] == 47))) { p = this.SkipWs(p); }
+        if (p < n && bs[p] == 125) { this._pos = p + 1; return JsonValue.OfObject(); }
+        if (!relaxed && p < n && bs[p] == 34) {
+            if (this._s0Count > 0) {
+                JsonValue hit = this.TryParseShapedObject(p, this._s0Keys, this._s0Start, this._s0Len, this._s0Count);
+                if (hit != null) { return hit; }
+            }
+            if (this._s1Count > 0) {
+                JsonValue hit = this.TryParseShapedObject(p, this._s1Keys, this._s1Start, this._s1Len, this._s1Count);
+                if (hit != null) { return hit; }
+            }
+        }
+        JsonValue obj = JsonValue.OfObject();
+        int[] starts = !relaxed ? new int[8] : null;
+        int[] lens = !relaxed ? new int[8] : null;
+        int recorded = 0;
+        bool canCache = !relaxed;
+        while (true) {
+            if (p < n && (bs[p] <= 32 || (relaxed && bs[p] == 47))) { p = this.SkipWs(p); }
+            if (relaxed && p < n && bs[p] == 125) { this._pos = p + 1; return obj; }
+            if (p >= n || bs[p] != 34) { this._pos = p; throw this.Err("expected '\"' (object key must be string)"); }
+            int kStart = p + 1;
+            this._pos = p;
+            string key = this.ParseKey();
+            p = this._pos;
+            int kByteLen = p - 1 - kStart;
+            if (canCache) {
+                if (recorded < 8 && kByteLen == key.ByteLength) {
+                    starts[recorded] = kStart;
+                    lens[recorded] = kByteLen;
+                    recorded++;
+                } else {
+                    canCache = false;
+                }
+            }
+            if (p < n && (bs[p] <= 32 || (relaxed && bs[p] == 47))) { p = this.SkipWs(p); }
+            if (p >= n || bs[p] != 58) { this._pos = p; throw this.Err("expected ':' after object key"); }
+            this._pos = p + 1;
+            JsonValue val = this.ParseValue();
+            int prevCount = obj._count;
+            obj.SetObjectEntry(key, val);
+            if (obj._count == prevCount) { canCache = false; }
+            p = this._pos;
+            if (p < n && (bs[p] <= 32 || (relaxed && bs[p] == 47))) { p = this.SkipWs(p); }
+            if (p < n && bs[p] == 44) { p++; continue; }
+            if (p < n && bs[p] == 125) {
+                this._pos = p + 1;
+                if (canCache) { this.RecordObjectShape(obj, starts, lens, recorded); }
+                return obj;
+            }
+            this._pos = p;
+            throw this.Err("expected ',' or '}' in object");
+        }
+        return obj;
+    }
+
     // ── Array ────────────────────────────────────────────────────────────
 
     private JsonValue ParseArray() {
@@ -505,25 +681,32 @@ public sealed class JsonParser {
         int p = this._pos;
         if (p >= n || bs[p] != 91) { throw this.Err("expected '['"); }
         p++;
-        JsonValue arr = JsonValue.OfArray();
         bool relaxed = this._relaxed;
         if (p < n && (bs[p] <= 32 || (relaxed && bs[p] == 47))) { p = this.SkipWs(p); }
-        if (p < n && bs[p] == 93) { this._pos = p + 1; return arr; }
+        if (p < n && bs[p] == 93) { this._pos = p + 1; return JsonValue.OfArray(); }
+        JsonValue[] items = new JsonValue[4];
+        int count = 0;
         while (true) {
             if (relaxed) {
                 if (p < n && (bs[p] <= 32 || bs[p] == 47)) { p = this.SkipWs(p); }
-                if (p < n && bs[p] == 93) { this._pos = p + 1; return arr; }
+                if (p < n && bs[p] == 93) { this._pos = p + 1; return JsonValue.OfArrayWith(items, count); }
             }
             this._pos = p;
             JsonValue v = this.ParseValue();
-            arr.AddArrayItem(v);
+            if (count == items.Length) {
+                JsonValue[] grown = new JsonValue[count * 2];
+                Array.Copy(items, grown, count);
+                items = grown;
+            }
+            items[count] = v;
+            count++;
             p = this._pos;
             if (p < n && (bs[p] <= 32 || (relaxed && bs[p] == 47))) { p = this.SkipWs(p); }
             if (p < n && bs[p] == 44) { p++; continue; }
-            if (p < n && bs[p] == 93) { this._pos = p + 1; return arr; }
+            if (p < n && bs[p] == 93) { this._pos = p + 1; return JsonValue.OfArrayWith(items, count); }
             this._pos = p;
             throw this.Err("expected ',' or ']' in array");
         }
-        return arr;
+        return JsonValue.OfArrayWith(items, count);
     }
 }

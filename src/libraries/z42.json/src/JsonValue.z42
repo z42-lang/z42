@@ -37,7 +37,7 @@ public class JsonValue {
     // `internal` (not `private`) so the same-package JsonWriter reads the
     // representation directly instead of through a method call per value.
     internal int _kind;
-    internal bool _bool;
+    internal int _count;       // Bool: 0/1; Array: item count; Object: key count
     internal long _long;
     internal double _double;
     internal string _str;
@@ -45,24 +45,27 @@ public class JsonValue {
     internal static readonly JsonValue _nullSingleton = JsonValue.MakeNull();
     internal static readonly JsonValue _trueSingleton = JsonValue.MakeBool(true);
     internal static readonly JsonValue _falseSingleton = JsonValue.MakeBool(false);
+    internal static readonly JsonValue[] _smallInts = JsonValue.MakeSmallInts();
 
     private static JsonValue MakeNull() { JsonValue v = new JsonValue(); v._kind = 0; return v; }
-    private static JsonValue MakeBool(bool b) { JsonValue v = new JsonValue(); v._kind = 1; v._bool = b; return v; }
+    private static JsonValue MakeBool(bool b) { JsonValue v = new JsonValue(); v._kind = 1; v._count = b ? 1 : 0; return v; }
+    private static JsonValue[] MakeSmallInts() {
+        JsonValue[] cache = new JsonValue[257];
+        for (int i = 0; i <= 256; i++) {
+            JsonValue v = new JsonValue();
+            v._kind = 2;
+            v._long = (long)i;
+            cache[i] = v;
+        }
+        return cache;
+    }
 
-    // Array storage (kind == 5)
-    internal JsonValue[] _arrayItems;
-    internal int _arrayCount;
-
-    // Object storage as parallel key/value arrays (kind == 6). The arrays are
-    // the source of truth and preserve insertion order (JSON output must be
-    // order-stable). Small objects (≤ 8 keys — the common record shape)
-    // find a key by a linear scan; past that `_objectIndex` maps key → slot so
-    // ContainsKey / Get / Set stay O(1) average and building an n-key object is
-    // O(n) rather than O(n²). The index is built on demand, so a small object
-    // costs two arrays, not a Dictionary per object.
-    internal string[] _objectKeys;
-    internal JsonValue[] _objectValues;
-    internal int _objectCount;
+    // Shared storage for Array items (kind == 5) and Object values (kind == 6).
+    internal JsonValue[] _items;
+    // Object keys (kind == 6). Exact-length arrays (`_keys.Length == _count`) may be shared
+    // across homogeneous objects parsed from the same document; `SetObjectEntry` allocates a
+    // fresh array whenever appending grows past `_keys.Length`.
+    internal string[] _keys;
     private Dictionary<string, int> _objectIndex;   // null until the object exceeds 8 keys
 
     // ── Public entry points ──────────────────────────────────────────────
@@ -143,7 +146,13 @@ public class JsonValue {
     /// 构造一个值为 `b` 的 Bool 值。
     public static JsonValue OfBool(bool b)   { return b ? JsonValue._trueSingleton : JsonValue._falseSingleton; }
     /// 构造一个值为 `n` 的 Long 值。
-    public static JsonValue OfLong(long n)   { JsonValue v = new JsonValue(); v._kind = 2; v._long = n; return v; }
+    public static JsonValue OfLong(long n) {
+        if (n >= 0L && n <= 256L) { return JsonValue._smallInts[(int)n]; }
+        JsonValue v = new JsonValue();
+        v._kind = 2;
+        v._long = n;
+        return v;
+    }
     /// 构造一个值为 `d` 的 Double 值。
     public static JsonValue OfDouble(double d) { JsonValue v = new JsonValue(); v._kind = 3; v._double = d; return v; }
     /// 构造一个值为 `s` 的 String 值。
@@ -152,18 +161,33 @@ public class JsonValue {
     public static JsonValue OfArray() {
         JsonValue v = new JsonValue();
         v._kind = 5;
-        v._arrayItems = new JsonValue[4];
-        v._arrayCount = 0;
+        v._items = new JsonValue[4];
+        v._count = 0;
+        return v;
+    }
+    internal static JsonValue OfArrayWith(JsonValue[] items, int count) {
+        JsonValue v = new JsonValue();
+        v._kind = 5;
+        v._items = items;
+        v._count = count;
         return v;
     }
     /// 构造一个空 Object 值（配合 `Set` 逐键填充）。
     public static JsonValue OfObject() {
         JsonValue v = new JsonValue();
         v._kind = 6;
-        v._objectKeys = new string[4];
-        v._objectValues = new JsonValue[4];
-        v._objectCount = 0;
+        v._keys = new string[4];
+        v._items = new JsonValue[4];
+        v._count = 0;
         v._objectIndex = null;
+        return v;
+    }
+    internal static JsonValue OfObjectWith(string[] keys, JsonValue[] vals, int count) {
+        JsonValue v = new JsonValue();
+        v._kind = 6;
+        v._keys = keys;
+        v._items = vals;
+        v._count = count;
         return v;
     }
 
@@ -202,7 +226,7 @@ public class JsonValue {
     /// 取 bool 值；kind 非 Bool 时抛 `JsonException`。
     public bool AsBool() {
         if (this._kind != 1) { throw new JsonException("expected bool, got " + this.KindName()); }
-        return this._bool;
+        return this._count != 0;
     }
     /// 取 long 值；kind 非 Long 时抛 `JsonException`。
     public long AsLong() {
@@ -234,16 +258,18 @@ public class JsonValue {
         if (this._kind != 6) {
             throw new JsonException("JsonGet on non-object value (" + this.KindName() + ")");
         }
-        Dictionary<string, int> idx = this._objectIndex;
-        if (idx != null) {
-            int slot = idx.GetValueOrDefault(key, -1);
-            if (slot < 0) { throw new JsonException("key not found: " + key); }
-            return this._objectValues[slot];
+        int n = this._count;
+        if (n > 8) {
+            Dictionary<string, int> idx = this._objectIndex;
+            if (idx != null) {
+                int slot = idx.GetValueOrDefault(key, -1);
+                if (slot < 0) { throw new JsonException("key not found: " + key); }
+                return this._items[slot];
+            }
         }
-        string[] keys = this._objectKeys;
-        int n = this._objectCount;
+        string[] keys = this._keys;
         for (int i = 0; i < n; i++) {
-            if (keys[i] == key) { return this._objectValues[i]; }
+            if (keys[i] == key) { return this._items[i]; }
         }
         throw new JsonException("key not found: " + key);
     }
@@ -258,17 +284,17 @@ public class JsonValue {
     internal JsonValue LookupKeySlice(string text, int start, int length) {
         if (this._kind != 6) { return null; }
         int slot = this._slotOf(text.Substring(start, length));
-        return slot < 0 ? null : this._objectValues[slot];
+        return slot < 0 ? null : this._items[slot];
     }
 
     // Slot of `key` in the object arrays, or -1. Linear scan up to 8 keys,
     // one dictionary probe above.
     private int _slotOf(string key) {
-        if (this._objectIndex != null) {
+        int n = this._count;
+        if (n > 8 && this._objectIndex != null) {
             return this._objectIndex.GetValueOrDefault(key, -1);
         }
-        string[] keys = this._objectKeys;
-        int n = this._objectCount;
+        string[] keys = this._keys;
         for (int i = 0; i < n; i++) {
             if (keys[i] == key) { return i; }
         }
@@ -293,7 +319,7 @@ public class JsonValue {
         if (this._kind != 6) { return false; }
         int slot = this._slotOf(key);
         if (slot < 0) { return false; }
-        value = this._objectValues[slot];
+        value = this._items[slot];
         return true;
     }
 
@@ -330,10 +356,10 @@ public class JsonValue {
 
     // 解析器已知本节点为 object，省去 kind 校验与一次 _slotOf 嵌套帧。
     internal void SetObjectEntry(string key, JsonValue v) {
-        Dictionary<string, int> idx = this._objectIndex;
-        string[] keys = this._objectKeys;
-        JsonValue[] vals = this._objectValues;
-        int n = this._objectCount;
+        int n = this._count;
+        string[] keys = this._keys;
+        JsonValue[] vals = this._items;
+        Dictionary<string, int> idx = n > 8 ? this._objectIndex : null;
         if (idx != null) {
             int slot = idx.GetValueOrDefault(key, -1);
             if (slot >= 0) { vals[slot] = v; return; }
@@ -351,13 +377,13 @@ public class JsonValue {
             Array.Copy(vals, nv, n);
             keys = nk;
             vals = nv;
-            this._objectKeys = nk;
-            this._objectValues = nv;
+            this._keys = nk;
+            this._items = nv;
         }
         keys[n] = key;
         vals[n] = v;
         int next = n + 1;
-        this._objectCount = next;
+        this._count = next;
         if (idx != null) {
             idx.Set(key, n);
         } else if (next > 8) {
@@ -372,7 +398,7 @@ public class JsonValue {
     /// 可用 `foreach (var (key, value) in node.Entries())` 解构，非对象抛 `JsonException`。
     public JsonEntries Entries() {
         if (!this.IsObject()) { throw new JsonException("Entries() on non-object value (" + this.KindName() + ")"); }
-        return new JsonEntries(this, this._objectCount);
+        return new JsonEntries(this, this._count);
     }
 
     /// 对象的全部键，按插入顺序；非 object kind 抛 `JsonException`。
@@ -380,16 +406,15 @@ public class JsonValue {
         if (this._kind != 6) {
             throw new JsonException("ObjectKeys() on non-object value (" + this.KindName() + ")");
         }
-        int n = this._objectCount;
+        int n = this._count;
         string[] result = new string[n];
-        Array.Copy(this._objectKeys, result, n);
+        Array.Copy(this._keys, result, n);
         return result;
     }
 
     /// 元素个数：Array 为元素数，Object 为键数；其余 kind 抛 `JsonException`。
     public int Count() {
-        if (this._kind == 5) { return this._arrayCount; }
-        if (this._kind == 6) { return this._objectCount; }
+        if (this._kind == 5 || this._kind == 6) { return this._count; }
         throw new JsonException("JsonCount() on non-collection value (" + this.KindName() + ")");
     }
 
@@ -400,7 +425,7 @@ public class JsonValue {
         if (this._kind != 5) {
             throw new JsonException("JsonLength() on non-array value (" + this.KindName() + ")");
         }
-        return this._arrayCount;
+        return this._count;
     }
 
     /// 按下标（0 起）取元素；非数组或下标越界抛 `JsonException`。
@@ -408,10 +433,10 @@ public class JsonValue {
         if (this._kind != 5) {
             throw new JsonException("JsonAt() on non-array value (" + this.KindName() + ")");
         }
-        if (i < 0 || i >= this._arrayCount) {
+        if (i < 0 || i >= this._count) {
             throw new JsonException("array index out of range");
         }
-        return this._arrayItems[i];
+        return this._items[i];
     }
 
     /// 追加一个元素到数组末尾；非 array kind 抛 `JsonException`。
@@ -423,18 +448,18 @@ public class JsonValue {
     }
 
     internal void AddArrayItem(JsonValue v) {
-        JsonValue[] items = this._arrayItems;
-        int n = this._arrayCount;
+        JsonValue[] items = this._items;
+        int n = this._count;
         if (n == items.Length) {
             int newCap = n * 2;
             if (newCap < 4) { newCap = 4; }
             JsonValue[] na = new JsonValue[newCap];
             Array.Copy(items, na, n);
             items = na;
-            this._arrayItems = na;
+            this._items = na;
         }
         items[n] = v;
-        this._arrayCount = n + 1;
+        this._count = n + 1;
     }
 }
 
@@ -457,7 +482,7 @@ public struct JsonEntries {
     public KeyValuePair<string, JsonValue> this[int index] {
         get {
             if (index < 0 || index >= this._count) { throw new ArgumentOutOfRangeException("index"); }
-            return new KeyValuePair<string, JsonValue>(this._owner._objectKeys[index], this._owner._objectValues[index]);
+            return new KeyValuePair<string, JsonValue>(this._owner._keys[index], this._owner._items[index]);
         }
     }
 
@@ -475,7 +500,7 @@ public struct JsonEntries {
         get {
             int index = this._index;
             if (index < 0 || index >= this._count) { throw new InvalidOperationException("No current entry"); }
-            return new KeyValuePair<string, JsonValue>(this._owner._objectKeys[index], this._owner._objectValues[index]);
+            return new KeyValuePair<string, JsonValue>(this._owner._keys[index], this._owner._items[index]);
         }
     }
 }
