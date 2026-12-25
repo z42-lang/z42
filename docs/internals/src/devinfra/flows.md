@@ -158,6 +158,7 @@ xtask flow plan --event-file "$GITHUB_EVENT_PATH" \
 文档由 `check docs` 聚合链接、诊断码、布局与 README 源码树检查：无宿主验证时复用规划器 job，有宿主验证时由宿主覆盖。归档契约是本地可直接执行的独立检查，完整 SDK 验证仍聚合相同夹具。
 
 宿主 job 在本机准备工具链；`host-validation` 不额外申请供分片 / 编译器消费者下载的共享工具链产物。仅宿主验证的计划不会启动无消费者的 `compile-toolchain`，发布所需的准备仍由累计发布策略保留。
+纯平台无关的 PR（纯算法标准库如 `z42.json` / `z42.yaml` / `z42.regex` / `z42.collections` 等、纯编译器改动、golden/包夹具）在 PR 阶段仅跑 `linux-x64`（覆盖 `interp` + `jit`），`main` push / 定期运行以及涉及 `src/runtime/**`、OS 敏感库（`z42.core` / `z42.io` / `z42.net` / `z42.crypto` / `z42.cli` / `z42.compression` / `z42.threading`）或工具链打包的 PR 仍保留完整四平台矩阵。
 
 标准库实现文件的 CI 单元与 micro 选择使用标准库 workspace 的生产依赖图，取改动包和传递反向依赖。
 开发目标与编译器域工程也可以直接引用已安装的包，因此按清单或源码是否实际引用受影响包名/命名空间来保留相关工程，不再无条件全选无关的编译器域包。

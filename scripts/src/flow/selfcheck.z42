@@ -485,6 +485,13 @@ void _flowFixtureSelectionChecks(FlowConfig cfg, string dir, string cross, strin
         mixed.Policy = "ci"; mixed.Event = "pull_request";
         _gateAssert(_flowFixtureName(mixed, "cross-package-fixtures").Length == 0
             && _flowFixtureName(mixed, "compiler-cli-fixtures").Length == 0, "conservative fixture scope: " + other);
-        if (other == command) { _gateAssert(JsonValue.Parse(_ciHostMatrix(mixed)).Get("include").Count() == 4, "mixed PR retains every host"); }
+        if (other == command) {
+            _gateAssert(JsonValue.Parse(_ciHostMatrix(mixed)).Get("include").Count() == 1,
+                "platform-independent fixture PR stays on linux-x64");
+        }
     }
+    FlowPlan rtMixed = _flowSelect(cfg, new string[]{ one, "src/runtime/src/lib.rs" }, dir);
+    rtMixed.Policy = "ci"; rtMixed.Event = "pull_request";
+    _gateAssert(JsonValue.Parse(_ciHostMatrix(rtMixed)).Get("include").Count() == 4,
+        "runtime-mixed PR retains every host");
 }
