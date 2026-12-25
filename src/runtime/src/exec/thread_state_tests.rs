@@ -74,3 +74,38 @@ fn compiled_context_offsets_address_the_live_thread_fields() {
         std::ptr::from_ref(&head.optimizing_engine).addr(),
     );
 }
+
+fn scoped_roots(exec: &ThreadExecState) -> Vec<Value> {
+    let mut seen = Vec::new();
+    // SAFETY: the test thread owns `exec`.
+    unsafe { exec.visit_exception_roots(&mut |v| seen.push(*v)) };
+    seen
+}
+
+#[test]
+fn scoped_roots_are_scanned_until_their_guard_drops() {
+    let cctors = Arc::new(CctorRegistry::default());
+    let engines = EngineRegistry::new();
+    let exec = ThreadExecState::new(&cctors, &engines);
+
+    let outer = exec.scoped_root(Value::I64(1));
+    {
+        let _inner = exec.scoped_root(Value::I64(2));
+        assert_eq!(scoped_roots(&exec), vec![Value::I64(1), Value::I64(2)]);
+    }
+    assert_eq!(scoped_roots(&exec), vec![Value::I64(1)]);
+    drop(outer);
+    assert!(scoped_roots(&exec).is_empty());
+}
+
+#[test]
+fn dropping_an_outer_scoped_root_releases_leftover_inner_roots() {
+    let cctors = Arc::new(CctorRegistry::default());
+    let engines = EngineRegistry::new();
+    let exec = ThreadExecState::new(&cctors, &engines);
+
+    let outer = exec.scoped_root(Value::I64(1));
+    std::mem::forget(exec.scoped_root(Value::I64(2)));
+    drop(outer);
+    assert!(scoped_roots(&exec).is_empty());
+}

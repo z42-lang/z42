@@ -1,0 +1,68 @@
+// The object under construction stays rooted while its constructor runs, even after the
+// constructor body's last use of `this`, through nested and throwing constructors.
+namespace Demo;
+
+class Junk {
+    public int[] Data;
+    public Junk(int n) { this.Data = new int[n]; }
+}
+
+class LastUse {
+    public int V;
+    public int[] Tail;
+    public LastUse(int v) {
+        this.V = v;
+        this.Tail = new int[4];
+        this.Tail[3] = v;
+        // No use of `this` below: only the runtime's root keeps the new object alive.
+        for (int i = 0; i < 64; i++) { Junk j = new Junk(16); }
+        GC.ForceCollect();
+    }
+}
+
+class Outer {
+    public LastUse Inner;
+    public int W;
+    public Outer(int w) {
+        this.W = w;
+        this.Inner = new LastUse(w * 2);
+        GC.ForceCollect();
+    }
+}
+
+class Fails {
+    public int V;
+    public Fails(int v) {
+        this.V = v;
+        GC.ForceCollect();
+        if (v < 0) { throw new ArgumentException("negative"); }
+    }
+}
+
+void Main() {
+    for (int i = 0; i < 200; i++) {
+        LastUse a = new LastUse(i);
+        Assert.Equal(i, a.V);
+        Assert.Equal(i, a.Tail[3]);
+
+        Outer o = new Outer(i);
+        GC.ForceCollect();
+        Assert.Equal(i, o.W);
+        Assert.Equal(i * 2, o.Inner.V);
+        Assert.Equal(i * 2, o.Inner.Tail[3]);
+    }
+
+    int caught = 0;
+    for (int i = 0; i < 20; i++) {
+        try {
+            Fails f = new Fails(-1);
+        } catch (ArgumentException e) {
+            caught++;
+        }
+        // Roots left by the throwing constructor must not leak into later constructions.
+        Fails ok = new Fails(i);
+        GC.ForceCollect();
+        Assert.Equal(i, ok.V);
+    }
+    Assert.Equal(20, caught);
+}
