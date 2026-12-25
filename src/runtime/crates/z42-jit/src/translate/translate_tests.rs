@@ -2941,3 +2941,173 @@ fn non_loop_direct_call_ic_cap_enables_medium_dispatchers() {
     assert_eq!(DIRECT_CALLS.load(Ordering::Relaxed), 0);
     assert_eq!(GENERIC_CALLS.load(Ordering::Relaxed), 13);
 }
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn ref_array_set_inline_and_barrier_fallbacks() {
+    use core::ffi::c_void;
+    use core::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+    use z42_abi::types::value_tag;
+
+    static SET_HELPER_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static SATB_MARKING: AtomicUsize = AtomicUsize::new(0);
+    static BARRIER_MODE: AtomicU8 = AtomicU8::new(1); // generational
+    static BARRIER_PROMO: AtomicU8 = AtomicU8::new(2);
+    static TAG_TO_KIND: [u8; 32] = {
+        let mut t = [0xFFu8; 32];
+        t[value_tag::NULL as usize] = 0;
+        t[value_tag::OBJECT as usize] = 1;
+        t[value_tag::ARRAY as usize] = 2;
+        t[value_tag::STR as usize] = 3;
+        t
+    };
+
+    #[repr(C, align(8))]
+    struct FakeRefArray {
+        gen: u16,
+        type_tag: u8,
+        _pad0: u8,
+        size: u32,
+        kind: u64,
+        data: [u64; 4],
+    }
+
+    #[repr(C, align(8))]
+    struct FakeObj {
+        gen: u16,
+        type_tag: u8,
+        _pad0: [u8; 5],
+    }
+
+    unsafe extern "C" fn stub_void() {}
+    unsafe extern "C" fn stub_array_set(
+        _: *mut u8,
+        _: *mut u8,
+        _: u32,
+        _: u32,
+        _: u32,
+    ) -> u8 {
+        SET_HELPER_CALLS.fetch_add(1, Ordering::Relaxed);
+        0
+    }
+
+    let mut layout: VmLayout = unsafe { core::mem::zeroed() };
+    layout.abi_version = VM_LAYOUT_VERSION;
+    layout.struct_size = core::mem::size_of::<VmLayout>() as u32;
+    layout.value_stride = core::mem::size_of::<AbiValue>() as i64;
+    layout.jit_frame_regs_ptr_offset = core::mem::offset_of!(TestFrame, regs_ptr) as i32;
+    layout.jit_frame_ret_offset = core::mem::offset_of!(TestFrame, ret) as i32;
+    layout.jit_frame_has_ret_offset = core::mem::offset_of!(TestFrame, has_ret) as i32;
+    layout.vm_stack_limit_offset = core::mem::offset_of!(TestCtx, stack_limit) as i32;
+    layout.vm_safepoint_skip_offset = core::mem::offset_of!(TestCtx, safepoint_skip) as i32;
+    layout.obj_handle_addr_mask = (1u64 << 48) - 1;
+    layout.obj_type_tag_offset = core::mem::offset_of!(FakeRefArray, type_tag) as i32;
+    layout.obj_age_shift = 2;
+    layout.obj_age_mask = 0x07;
+    layout.obj_remembered_bit = 0x20;
+    layout.arr_handle_addr_mask = (1u64 << 48) - 1;
+    layout.arr_handle_gen_shift = 48;
+    layout.arr_gen_offset = core::mem::offset_of!(FakeRefArray, gen) as i32;
+    layout.arr_size_offset = core::mem::offset_of!(FakeRefArray, size) as i32;
+    layout.arr_data_offset = core::mem::offset_of!(FakeRefArray, data) as i64;
+    layout.arr_kind_offset = core::mem::offset_of!(FakeRefArray, kind) as i32;
+    layout.arr_mode_mask_bits = 7;
+    layout.arr_mode_ref = 5;
+    layout.value_tag_to_kind_ptr = TAG_TO_KIND.as_ptr();
+    layout.ref_word_slow_path_kind = 0xFF;
+    layout.ref_word_rk_array = 2;
+    layout.satb_marking_heaps_addr = &SATB_MARKING as *const AtomicUsize as *const c_void;
+    layout.gc_mode_generational = 1;
+
+    let symbols = [
+        HelperSymbol::new("jit_stack_overflow", stub_void as *const c_void),
+        HelperSymbol::new("jit_check_safepoint_slow", stub_void as *const c_void),
+        HelperSymbol::new(
+            "jit_null_locals",
+            crate::helpers::call::jit_null_locals as *const c_void,
+        ),
+        HelperSymbol::new("jit_array_set", stub_array_set as *const c_void),
+    ];
+    let mut compiler =
+        LazyCompiler::setup(layout, &symbols, IrCompilerConfig::default()).unwrap();
+
+    let insns = [IrInsn::ArraySet { arr: 0, idx: 1, val: 2 }];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: 1,
+        terminator: IrTerm::RetVoid,
+    }];
+    let rt = [IrType::Ref, IrType::I32, IrType::Ref];
+    let func = IrFunction {
+        abi_version: IR_VERSION,
+        struct_size: core::mem::size_of::<IrFunction>() as u32,
+        name: AbiStr::from_str("ref_array_set_test"),
+        max_reg: 2,
+        param_count: 3,
+        reg_types_ptr: rt.as_ptr(),
+        reg_types_len: rt.len(),
+        blocks_ptr: blocks.as_ptr(),
+        blocks_len: blocks.len(),
+        insns_ptr: insns.as_ptr(),
+        insns_len: insns.len(),
+        barrier_mode_ptr: &BARRIER_MODE as *const AtomicU8 as *const c_void,
+        barrier_promo_ptr: &BARRIER_PROMO as *const AtomicU8 as *const c_void,
+        ..IrFunction::EMPTY
+    };
+    let code = compiler.compile_fn(&func, None).unwrap();
+
+    let young_obj = FakeObj { gen: 1, type_tag: 0 << 2, _pad0: [0; 5] };
+    let old_obj = FakeObj { gen: 1, type_tag: 3 << 2, _pad0: [0; 5] };
+    let v_young = AbiValue { tag: value_tag::OBJECT, _pad: [0; 7], payload: &young_obj as *const _ as u64 };
+    let v_old = AbiValue { tag: value_tag::OBJECT, _pad: [0; 7], payload: &old_obj as *const _ as u64 };
+
+    // 1. Young Ref array <- young obj: inline, 0 helper calls.
+    let mut arr = FakeRefArray { gen: 5, type_tag: 0 << 2, _pad0: 0, size: 32, kind: 5, data: [0; 4] };
+    let arr_val = AbiValue { tag: value_tag::ARRAY, _pad: [0; 7], payload: (5u64 << 48) | (&arr as *const _ as u64) };
+    SET_HELPER_CALLS.store(0, Ordering::Relaxed);
+    SATB_MARKING.store(0, Ordering::Relaxed);
+    let mut regs = [arr_val, AbiValue::from_i64(2), v_young];
+    let (rc, _) = unsafe { invoke(code, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(SET_HELPER_CALLS.load(Ordering::Relaxed), 0);
+    assert_eq!(arr.data[2], v_young.payload | 1);
+
+    // 2. Old Ref array (even with REMEMBERED_BIT set) <- young obj: MUST fall back to helper.
+    arr.type_tag = (3 << 2) | 0x20;
+    let mut regs = [arr_val, AbiValue::from_i64(1), v_young];
+    let (rc, _) = unsafe { invoke(code, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(SET_HELPER_CALLS.load(Ordering::Relaxed), 1);
+
+    // 3. Old Ref array <- old obj: inline, 0 helper calls.
+    SET_HELPER_CALLS.store(0, Ordering::Relaxed);
+    let mut regs = [arr_val, AbiValue::from_i64(1), v_old];
+    let (rc, _) = unsafe { invoke(code, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(SET_HELPER_CALLS.load(Ordering::Relaxed), 0);
+    assert_eq!(arr.data[1], v_old.payload | 1);
+
+    // 4. Old Ref array <- null: inline, 0 helper calls.
+    let mut regs = [arr_val, AbiValue::from_i64(1), AbiValue::NULL];
+    let (rc, _) = unsafe { invoke(code, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(SET_HELPER_CALLS.load(Ordering::Relaxed), 0);
+    assert_eq!(arr.data[1], 0);
+
+    // 5. SATB marking active: MUST fall back to helper even on young array.
+    arr.type_tag = 0;
+    SATB_MARKING.store(1, Ordering::Relaxed);
+    let mut regs = [arr_val, AbiValue::from_i64(0), v_young];
+    let (rc, _) = unsafe { invoke(code, &mut regs) };
+    SATB_MARKING.store(0, Ordering::Relaxed);
+    assert_eq!(rc, 0);
+    assert_eq!(SET_HELPER_CALLS.load(Ordering::Relaxed), 1);
+
+    // 6. Out-of-bounds index: MUST fall back to helper.
+    SET_HELPER_CALLS.store(0, Ordering::Relaxed);
+    let mut regs = [arr_val, AbiValue::from_i64(4), v_young];
+    let (rc, _) = unsafe { invoke(code, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(SET_HELPER_CALLS.load(Ordering::Relaxed), 1);
+}
+

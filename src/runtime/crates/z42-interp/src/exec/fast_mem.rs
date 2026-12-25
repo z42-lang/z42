@@ -927,6 +927,73 @@ pub(crate) unsafe fn try_array_set_i32_reg(
 }
 
 #[cfg(target_pointer_width = "64")]
+#[inline(never)]
+unsafe fn try_array_set_ref_hdr(
+    layout: &VmLayout,
+    ir: &IrFunction,
+    hdr: *const u8,
+    size: u32,
+    data: *const u8,
+    idx_u64: u64,
+    val_tag: u8,
+    val_payload: u64,
+) -> bool {
+    if idx_u64 >= (size >> 3) as u64
+        || ir.barrier_mode_ptr.is_null()
+        || ir.barrier_promo_ptr.is_null()
+        || val_tag >= 32
+    {
+        return false;
+    }
+    let vkind = unsafe { *layout.value_tag_to_kind_ptr.add(val_tag as usize) };
+    if vkind == layout.ref_word_slow_path_kind {
+        return false;
+    }
+    let marking = unsafe {
+        (&*layout.satb_marking_heaps_addr.cast::<AtomicUsize>()).load(Ordering::Relaxed)
+    };
+    if marking != 0 {
+        return false;
+    }
+    let word = if vkind == 0 {
+        0u64
+    } else {
+        let mode = unsafe { (&*ir.barrier_mode_ptr.cast::<AtomicU8>()).load(Ordering::Relaxed) };
+        if mode == layout.gc_mode_generational {
+            let promo =
+                unsafe { (&*ir.barrier_promo_ptr.cast::<AtomicU8>()).load(Ordering::Relaxed) };
+            let tt = unsafe {
+                (&*hdr.offset(layout.obj_type_tag_offset as isize).cast::<AtomicU8>())
+                    .load(Ordering::Relaxed)
+            };
+            let owner_age = ((tt as u64) >> layout.obj_age_shift) & (layout.obj_age_mask as u64);
+            if owner_age >= promo as u64 {
+                // Old array: never skip on REMEMBERED_BIT because large carded arrays
+                // require per-card dirtying; only skip when value is also old and non-array.
+                if vkind as u64 == layout.ref_word_rk_array {
+                    return false;
+                }
+                let vhdr = (val_payload & layout.obj_handle_addr_mask) as *const u8;
+                let vtt = unsafe {
+                    (&*vhdr.offset(layout.obj_type_tag_offset as isize).cast::<AtomicU8>())
+                        .load(Ordering::Relaxed)
+                };
+                let vage =
+                    ((vtt as u64) >> layout.obj_age_shift) & (layout.obj_age_mask as u64);
+                if vage < promo as u64 {
+                    return false;
+                }
+            }
+        }
+        val_payload | (vkind as u64)
+    };
+    unsafe {
+        (&*data.add((idx_u64 as usize) << 3).cast::<AtomicU64>()).store(word, Ordering::Release);
+    }
+    true
+}
+
+#[cfg(target_pointer_width = "64")]
 #[inline(always)]
 unsafe fn try_array_set_prim_raw(
     layout: &VmLayout,
@@ -1017,18 +1084,19 @@ pub(crate) unsafe fn try_array_set_prim_reg(
     }
 }
 
-/// Inline heap array element store for packed primitive modes (`I32`, `I64`, `Chars`, `F64`).
-/// Zero write barrier needed; any mismatch or out-of-bounds index falls back to Core.
+/// Inline heap array element store for packed primitive modes (`I32`, `I64`, `Chars`, `F64`,
+/// `Bytes`) and barrier-free `Ref` stores; any mismatch or barrier hit falls back to Core.
 #[inline(always)]
 pub(crate) unsafe fn try_inline_array_set_prim(
     layout: &VmLayout,
+    ir: &IrFunction,
     arr: AbiValue,
     idx_val: AbiValue,
     val: AbiValue,
 ) -> bool {
     #[cfg(not(target_pointer_width = "64"))]
     {
-        let _ = (layout, arr, idx_val, val);
+        let _ = (layout, ir, arr, idx_val, val);
         false
     }
     #[cfg(target_pointer_width = "64")]
@@ -1036,8 +1104,29 @@ pub(crate) unsafe fn try_inline_array_set_prim(
         if idx_val.tag != value_tag::I64 || arr.tag != value_tag::ARRAY {
             return false;
         }
-        unsafe {
+        if unsafe {
             try_array_set_prim_raw(layout, arr.payload, idx_val.payload, val.tag, val.payload)
+        } {
+            return true;
+        }
+        let Some((hdr, mode, size)) = (unsafe { guard_array_payload(layout, arr.payload) }) else {
+            return false;
+        };
+        if mode as u8 != layout.arr_mode_ref {
+            return false;
+        }
+        let data = unsafe { hdr.offset(layout.arr_data_offset as isize) };
+        unsafe {
+            try_array_set_ref_hdr(
+                layout,
+                ir,
+                hdr,
+                size,
+                data,
+                idx_val.payload,
+                val.tag,
+                val.payload,
+            )
         }
     }
 }
