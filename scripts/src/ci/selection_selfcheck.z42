@@ -51,8 +51,28 @@ void _ciSelectionChecks(FlowConfig cfg) {
     string selected = "needs.changes.outputs.test_assets == 'true'";
     string bootstrap = _ciJobSection(workflow, "toolchain-bootstrap");
     _gateAssert(!workflow.Contains("\n  assemble-current-sdk:")
-        && bootstrap.Contains("uses: ./" + action + "\n        if: " + selected),
-        "toolchain-bootstrap is the single shared SDK producer whenever test_assets is selected");
+        && bootstrap.Contains("uses: ./" + action + "\n        if: " + selected)
+        && bootstrap.Contains("xtask build toolchain zpkgs"),
+        "toolchain-bootstrap is the single shared SDK producer and prebuilds all platform-neutral toolchain zpkgs");
+    string zpkgTmp = _xtaskWork(root, "toolchain-zpkg-reuse");
+    _resetDir(zpkgTmp);
+    try {
+        var allTomls = new List<string>();
+        allTomls.AddRange(_workloadTomls());
+        allTomls.AddRange(_toolchainApphostTomls());
+        foreach (var t in allTomls) {
+            string dstToml = Path.Join(zpkgTmp, t);
+            Directory.Create(Path.GetDirectoryName(dstToml));
+            File.Copy(Path.Join(root, t), dstToml);
+        }
+        _gateAssert(!_allToolchainZpkgsReady(zpkgTmp), "empty tree is not ready for toolchain zpkg reuse");
+        foreach (var t in allTomls) {
+            string p = _toolchainZpkg(zpkgTmp, t);
+            Directory.Create(Path.GetDirectoryName(p));
+            File.WriteAllText(p, "zpkg");
+        }
+        _gateAssert(_allToolchainZpkgsReady(zpkgTmp), "all workload and apphost zpkgs present enables --no-build reuse");
+    } finally { Directory.Delete(zpkgTmp, true); }
     string[] assetFlags = _flowOutputs(cfg, _flowSelect(cfg, new string[]{ action + "/action.yml" }, root));
     _gateAssert(_strIn(assetFlags, "test_assets") && _strIn(assetFlags, "toolchain_build"), "SDK action changes exercise the producer");
     foreach (var consumer in new string[]{ "consume-current-sdk", "vm-jit-consistency" }) {
