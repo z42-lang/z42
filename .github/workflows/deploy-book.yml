@@ -14,7 +14,7 @@ name: Deploy book to GitHub Pages
 on:
   push:
     branches: [main]
-    paths:
+    paths: &book-paths
       - 'docs/book/**'
       - 'docs/learn/**'
       - 'docs/reference/**'
@@ -32,27 +32,12 @@ on:
       - 'scripts/src/setup/command.z42'
       - 'scripts/versions.toml'
   pull_request:
-    paths:
-      - 'docs/book/**'
-      - 'docs/learn/**'
-      - 'docs/reference/**'
-      - 'docs/internals/**'
-      - 'examples/**'
-      - 'scripts/install-z42.sh'
-      - 'scripts/install-z42.ps1'
-      - 'src/libraries/**'
-      - 'src/compiler/z42.doc/**'
-      - 'scripts/src/build/docs/**'
-      - '.github/workflows/deploy-book.yml'
-      - 'scripts/src/setup/book_tools.z42'
-      - 'scripts/src/setup/ci_tools.z42'
-      - 'scripts/src/setup/ci_installers_selfcheck.z42'
-      - 'scripts/src/setup/command.z42'
-      - 'scripts/versions.toml'
+    paths: *book-paths
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 

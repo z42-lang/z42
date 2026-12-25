@@ -40,6 +40,11 @@ int _selfcheckLibDiscovery() {
         string[] second = _shardUnitProjects(dir, "bench", 2, 2);
         _gateAssert(first.Length + second.Length == benches.Length, "shards lost projects");
         _gateAssert(_projectListHas(first, "z42c.pipeline"), "largest benchmark project not balanced first");
+        int firstUnits = 0;
+        int secondUnits = 0;
+        foreach (var toml in first) { firstUnits = firstUnits + _projectUnitCount(toml, "bench"); }
+        foreach (var toml in second) { secondUnits = secondUnits + _projectUnitCount(toml, "bench"); }
+        _gateAssert(firstUnits == 2 && secondUnits == 2, "LPT sharding must balance unit counts across shards");
         foreach (var toml in first) {
             foreach (var other in second) { _gateAssert(toml != other, "duplicate shard project"); }
         }

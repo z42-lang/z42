@@ -270,8 +270,10 @@ jobs:
         if: steps.refresh.outputs.needed != 'false'
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src/runtime -> ../../artifacts/build/runtime
-          shared-key: test-host-v1
+          workspaces: |
+            src/runtime -> ../../artifacts/build/runtime
+            src/runtime -> ../../artifacts/build/runtime/components/tests/runtime
+          shared-key: test-host-v2
 
       # 每条腿都用上一版 nightly 的 z42c 种子从源码自举（自举纪律保证能编过），之后一切经 xtask。
       - name: Bootstrap toolchain (nightly z42c seed → current source)

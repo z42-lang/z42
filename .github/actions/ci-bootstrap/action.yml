@@ -149,13 +149,18 @@ runs:
         # --no-incremental + `|| echo` + 产物守卫：老 nightly z42c 在 Windows 写增量缓存会在**写完 zpkg 之后**崩（os error 3），
         # 缓存只是优化，跳过它；真失败（没产出 zpkg）由守卫判红。
         echo "── [2/5] SDK z42c builds current xtask.zpkg ──"
-        z42c="$SDK/bin/z42c"; [ -f "$z42c.exe" ] && z42c="$z42c.exe"
-        env -u Z42_LIBS -u Z42_HOME -u Z42_PORTABLE_VM \
-          "$z42c" build scripts/xtask.z42.toml --release --no-incremental \
-          || echo "  seed z42c exited non-zero (nightly Windows cache write?) — verifying xtask.zpkg below"
-        [ -f "$ROOT/artifacts/xtask/xtask.zpkg" ] || { echo "::error::xtask.zpkg not produced"; exit 1; }
-        # 种子身份随 xtask 走（toolchain artifact 带着它）：下游 job 装的 SDK 若不是同一份，就用自己的 SDK 重编 xtask。
-        cp -f "$SDK/seed-id.txt" "$ROOT/artifacts/xtask/seed-id.txt"
+        if [ -f "$ROOT/artifacts/xtask/xtask.zpkg" ] && [ -f "$ROOT/artifacts/xtask/seed-id.txt" ] \
+            && cmp -s "$SDK/seed-id.txt" "$ROOT/artifacts/xtask/seed-id.txt"; then
+          echo "  reusing built xtask.zpkg (seed-id matches)"
+        else
+          z42c="$SDK/bin/z42c"; [ -f "$z42c.exe" ] && z42c="$z42c.exe"
+          env -u Z42_LIBS -u Z42_HOME -u Z42_PORTABLE_VM \
+            "$z42c" build scripts/xtask.z42.toml --release --no-incremental \
+            || echo "  seed z42c exited non-zero (nightly Windows cache write?) — verifying xtask.zpkg below"
+          [ -f "$ROOT/artifacts/xtask/xtask.zpkg" ] || { echo "::error::xtask.zpkg not produced"; exit 1; }
+          # 种子身份随 xtask 走（toolchain artifact 带着它）：下游 job 装的 SDK 若不是同一份，就用自己的 SDK 重编 xtask。
+          cp -f "$SDK/seed-id.txt" "$ROOT/artifacts/xtask/seed-id.txt"
+        fi
 
         # xtask-only：只要 xtask 跑纯源码 / 文档检查的 job 到此为止 —— 省掉 build compiler / stdlib。
         if [ "${XTASK_ONLY:-false}" = "true" ]; then

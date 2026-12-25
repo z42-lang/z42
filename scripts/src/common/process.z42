@@ -162,3 +162,13 @@ Process _tarTool() {
     Process p = new Process(tool);
     return Platform.IsMacOS() ? p : p.Env("LC_ALL", "C.UTF-8").Arg("--force-local");
 }
+
+int _envJobs(string envName, int cap) {
+    if (envName.Length > 0) {
+        int ov = _parseIntOr(Environment.GetEnvironmentVariable(envName, ""), 0);
+        if (ov > 0) { return ov; }
+    }
+    int cpu = OperatingSystem.CpuCount();
+    if (cpu < 1) { return 1; }
+    return cpu < cap ? cpu : cap;
+}
