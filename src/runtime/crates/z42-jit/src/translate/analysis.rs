@@ -105,16 +105,16 @@ pub(super) fn is_forwardable_cmp(
             }
         }
     }
-    let (dst, a, b) = match *instr {
-        IrInsn::Eq { dst, a, b }
-        | IrInsn::Ne { dst, a, b }
-        | IrInsn::Lt { dst, a, b }
-        | IrInsn::Le { dst, a, b }
-        | IrInsn::Gt { dst, a, b }
-        | IrInsn::Ge { dst, a, b } => (dst, a, b),
+    let dst = match *instr {
+        IrInsn::Eq { dst, .. }
+        | IrInsn::Ne { dst, .. }
+        | IrInsn::Lt { dst, .. }
+        | IrInsn::Le { dst, .. }
+        | IrInsn::Gt { dst, .. }
+        | IrInsn::Ge { dst, .. } => dst,
         _ => return None,
     };
-    if is_typed(rt, dst, IrType::Bool) && (is_int_cmp(rt, a, b) || is_f64_cmp(rt, a, b)) {
+    if is_typed(rt, dst, IrType::Bool) {
         Some(dst)
     } else {
         None
