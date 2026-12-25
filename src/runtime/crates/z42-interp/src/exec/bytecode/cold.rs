@@ -50,6 +50,7 @@ impl Program {
                 if let Some(outcome) =
                     unsafe { try_osr_cold(env.engine, env.thread, env.plan, frame, loop_header) }
                 {
+                    frame.inherited_sp = 0;
                     env.outcome.set(outcome);
                     return true;
                 }
@@ -84,20 +85,24 @@ impl Program {
                 } {
                     Ok(Unwind::Catch(target_blk)) => self.starts[target_blk] as usize,
                     Ok(Unwind::Propagate(val)) => {
+                        unsafe { (*env.frame).inherited_sp = 0 };
                         env.outcome.set(AbiExecOutcome::thrown(val));
                         COLD_RETURN
                     }
                     Err(()) => {
+                        unsafe { (*env.frame).inherited_sp = 0 };
                         env.outcome.set(AbiExecOutcome::INTERNAL_ERROR);
                         COLD_RETURN
                     }
                 }
             }
             StepResult::Suspended => {
+                unsafe { (*env.frame).inherited_sp = 0 };
                 env.outcome.set(AbiExecOutcome::SUSPENDED);
                 COLD_RETURN
             }
             StepResult::InternalError => {
+                unsafe { (*env.frame).inherited_sp = 0 };
                 env.outcome.set(AbiExecOutcome::INTERNAL_ERROR);
                 COLD_RETURN
             }

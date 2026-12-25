@@ -149,7 +149,7 @@ pub(crate) unsafe extern "C" fn jit_call_indirect(
         AbiCallArgs::registers(regs.as_ptr(), regs.len(), args_ptr, args_len)
     };
 
-    unsafe { crate::runtime::frame::inline_set_top_pc(rt, ctx, caller_offset) };
+    let _pc = unsafe { crate::runtime::frame::TopPcGuard::new(rt, ctx, caller_offset) };
     if let Some(entry) = rt.resolve_fn_by_id_tiered(ctx, fn_id as usize) {
         let outcome = unsafe { call_with_args(rt, ctx, entry, &call_args, AbiOpaqueSpan::EMPTY) };
         return outcome.store_into(unsafe { frame_regs_mut(frame) }, dst);

@@ -55,6 +55,7 @@ mod profile;
 mod prepare;
 
 use dispatch::{load_safepoint_batch, pack_sp, unpack_sp};
+pub(super) use dispatch::flush_packed_safepoint;
 use op::*;
 pub(crate) use op::Program;
 
