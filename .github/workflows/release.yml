@@ -193,9 +193,6 @@ jobs:
           pattern: 'release-*'
           merge-multiple: true
 
-      - name: List archives
-        run: ls -la dist/
-
       # 合并 4 份逐 RID 桌面 workload → SHA256SUMS → release-index.json（channel stable / tag v<v>）。
       # 与 ci.yml publish-nightly 同一条命令。
       - name: Release aggregate

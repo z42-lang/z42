@@ -9,15 +9,7 @@ runs:
   steps:
     - name: Run simulator tests
       shell: bash
-      env:
-        SHARD: ${{ inputs.shard }}
-      run: |
-        set -euo pipefail
-        test -d "${Z42_RUNTIME_DIR:?}/native"
-        case "${GITHUB_EVENT_NAME:?}" in
-          schedule|workflow_dispatch) xtask test app ios --shard "${SHARD:?}/3" ;;
-          *) xtask test app ios --filter z42.compression ;;
-        esac
+      run: xtask ci test-ios --shard "${{ inputs.shard }}"
     - name: Publish iOS test report (GitHub Check)
       if: always()
       uses: dorny/test-reporter@v3

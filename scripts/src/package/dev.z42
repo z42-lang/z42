@@ -24,7 +24,7 @@ using Std.Time;
 // 前置（缺即红）：`build compiler`（z42c 各成员 release dist）+ `build stdlib`（flat）+ release z42vm。
 // apphost 是**可选**的：没跑过 `build toolchain` 时只出编译工具链布局（CI 的 compile-test-assets 就是这种），
 // 跳过的会列出来；要可运行的完整 SDK（带 launcher）先 `xtask build toolchain`。
-int _packageDevSdk(string outOpt) {
+int _packageDevSdk(string outOpt, bool bundleGoldens = false) {
     string root = _root();
     Stopwatch sw = _procStart("package dev-sdk");
     string outDir = outOpt;
@@ -72,7 +72,41 @@ int _packageDevSdk(string outOpt) {
     }
     _PkgComponent docs = _pkgcfgFindComponent(config, "docs");
     c = _pkgInstallDocs(root, Path.Join(outDir, docs.dest)); if (c != 0) { return c; }
+    if (bundleGoldens) {
+        c = _devSdkBundleGoldens(root, outDir); if (c != 0) { return c; }
+    }
     _procEnd("package dev-sdk", sw);
+    return 0;
+}
+
+// 将 artifacts/build 下已编译的语言与标准库 golden .zbc 镜像打包进 <outDir>/goldens.tar（保留镜像相对路径）。
+int _devSdkBundleGoldens(string root, string outDir) {
+    string buildRoot = _buildDir(root);
+    string langTests = Path.Join(buildRoot, "tests");
+    if (!Directory.Exists(langTests)) {
+        ConsoleError.WriteLine("package dev-sdk --bundle-goldens: 缺 " + langTests + " —— 先跑 xtask build test");
+        return 1;
+    }
+    var entries = new List<string>();
+    entries.Add("tests");
+    string libsBuild = Path.Join(buildRoot, "libraries");
+    if (Directory.Exists(libsBuild)) {
+        foreach (var lib in _enumDirsSorted(libsBuild)) {
+            string rel = "libraries/" + lib + "/release/tests";
+            if (Directory.Exists(Path.Join(buildRoot, rel))) { entries.Add(rel); }
+        }
+    }
+    string outTar = Path.Join(outDir, "goldens.tar");
+    if (File.Exists(outTar)) { File.Delete(outTar); }
+    Process p = _tarTool().Arg("-C").Arg(buildRoot);
+    if (Platform.IsMacOS()) { p = p.Env("COPYFILE_DISABLE", "1").Arg("--no-xattrs").Arg("--no-mac-metadata"); }
+    p = p.Arg("-cf").Arg(outTar).Arg("--").Args(entries.ToArray());
+    int rc = _exec(p);
+    if (rc != 0 || !File.Exists(outTar)) {
+        ConsoleError.WriteLine("package dev-sdk --bundle-goldens: 打包失败 " + outTar);
+        return 1;
+    }
+    Console.WriteLine("  ✓ goldens.tar (" + entries.Count.ToString() + " mirror trees)");
     return 0;
 }
 
