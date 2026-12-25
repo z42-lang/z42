@@ -21,8 +21,9 @@ void test_syntax_table_parses_bool_and_string_modes_sorted() {
 }
 
 [Test]
+[Skip(platform: "wasm", reason: "wasm 沙箱没有真实文件系统")]
 void test_workspace_syntax_parses_and_inherits_into_member() {
-    string root = Path.Join(Path.GetTempPath(), "z42_ws_syntax_" + Process.CurrentId().ToString());
+    string root = Directory.CreateTempDir("z42-ws-syntax");
     Directory.Create(Path.Join(root, "pkg/src"));
     try {
         File.WriteAllText(Path.Join(root, "z42.workspace.toml"),
@@ -52,8 +53,20 @@ void test_workspace_syntax_parses_and_inherits_into_member() {
 }
 
 [Test]
-[ShouldThrow<ManifestException>]
-void test_syntax_table_rejects_integer_value() {
-    string toml = "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[syntax]\ncompat = 123\n";
-    ManifestLoader.ParseText(toml);
+void test_syntax_table_flags_invalid_value_and_non_table() {
+    ProjectManifest m = ManifestLoader.ParseText(
+        "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[syntax]\ncompat = 123\n");
+    Assert.Equal(1, m.SyntaxCount);
+    Assert.Equal("compat", m.SyntaxNames[0]);
+    Assert.Equal("bad", m.RawSyntaxAt(0));
+
+    ProjectManifest badTbl = ManifestLoader.ParseText(
+        "syntax = 123\n[project]\nname = \"demo\"\nversion = \"0.1.0\"\n");
+    Assert.Equal(1, badTbl.UnknownKeys.Length);
+    Assert.Equal("[syntax] must be a table", badTbl.UnknownKeys[0]);
+
+    WorkspaceManifest badWs = ManifestLoader.ParseWorkspaceText(
+        "[workspace]\nmembers = [\"*\"]\nsyntax = 123\n");
+    Assert.Equal(1, badWs.UnknownKeys.Length);
+    Assert.Equal("[workspace.syntax] must be a table", badWs.UnknownKeys[0]);
 }
