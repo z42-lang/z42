@@ -19,11 +19,8 @@
 // 由 `xtask test compiler` 跑）。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Time;
 using Std.Crypto;
 using Std.Encoding;
-using Std.Collections;
 using Z42.Project;
 using Z42.Package;
 

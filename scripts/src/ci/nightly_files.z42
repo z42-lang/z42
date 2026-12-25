@@ -1,9 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
-using Std.Time;
-
 string[] _ciNightlyAssets(string root) {
     string dir = Path.Join(root, "artifacts/packages");
     var assets = new List<string>();

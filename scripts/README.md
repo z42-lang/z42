@@ -67,6 +67,7 @@ scripts/
 ├── packages.toml           发行包内容清单 + runtime 组件打包知识与构建图输出布局（数据，见头注）
 ├── install-z42.{sh,ps1,bat,command}   SDK 安装器（见上文）
 └── src/
+    ├── Global.z42          包级公共全局导入（`Std.{Cli,Collections,IO,Json,Time,Toml}`）
     ├── main.z42            **根命令**：Main → XtaskCommand（全局选项 + 挂各命令族）+ `run` 直通；各族的 `Command` 类住在各自目录的 `command.z42`
     ├── hooks.z42           z42b build hook（`namespace Build`，非 Z42Xtask；`[plugins]` 的单文件条目，自动排除出 [sources]）：
     │                       publish 前现场 cargo 编 apphost stub，免装 desktop workload
@@ -248,8 +249,8 @@ scripts/
     │   ├── upload_selfcheck.z42  upload-release 回归
     │   ├── retry.z42             `ci retry-runner`：hosted runner 未分配时的有界重试判定
     │   ├── retry_selfcheck.z42   retry-runner 回归
-    │   ├── pr_supersede.z42      `ci supersede` 入口：清理被新提交取代的旧 PR 运行与已必败的旧 main 运行
-    │   ├── pr_supersede_selfcheck.z42  过期 PR 与必败旧 main 运行清理回归
+    │   ├── pr_supersede.z42      `ci supersede` 入口：清理被新提交取代或已关闭/合并的 PR 运行与已必败的旧 main 运行
+    │   ├── pr_supersede_selfcheck.z42  过期/已关闭 PR 与必败旧 main 运行清理回归
     │   ├── bench.z42             `ci bench-scope`：bench-pr.yml 的基准检查范围
     │   ├── bench_gap.z42         `ci bench-gap`：base 与 PR 的 zbc/zpkg 格式与 stdlib 命名空间代差检测
     │   ├── selection_selfcheck.z42  改动选择与工作流文本的回归

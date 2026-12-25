@@ -6,10 +6,6 @@
 // CMake 类比：≈ install(TARGETS ... RUNTIME/ARCHIVE DESTINATION) 的数据化。
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.Cli;
-using Std.IO;
-
 class _RtCopy {
     public string Source;       // 绝对路径（构建产物侧）
     public string DestRelative; // 包内相对路径（native/libz42.dylib 等）

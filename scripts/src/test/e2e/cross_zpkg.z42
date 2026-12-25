@@ -12,9 +12,7 @@
 //   4. z42vm <main>.zpkg --mode <interp|jit>
 namespace Z42Xtask;
 
-using Std.IO;
 using Std.Threading;
-using Std.Collections;
 using Z42.Project;
 
 // 硬链接写穿透门。本 stage 把 stdlib **硬链接**进每个 fixture 的临时
@@ -102,7 +100,6 @@ int _testCrossZpkgImpl(string mode, string suite, string[] act) {
     return _fixtureSummary(pass, failures);
 }
 
-
 // Required manifests identify the case independently of its expected output.
 string _crossFixtureIssue(string dir) {
     try {
@@ -123,10 +120,8 @@ string _crossFixtureIssue(string dir) {
 
 // 并发上限沿用 Z42_XPKG_JOBS；每个工作线程同一时间只等一个子进程。
 int _crossJobs() {
-    string ov = Environment.GetEnvironmentVariable("Z42_XPKG_JOBS", "");
-    if (ov.Length > 0) {
-        try { int v = int.Parse(ov); if (v > 0) { return v; } } catch (Exception e) { }
-    }
+    int ov = _parseIntOr(Environment.GetEnvironmentVariable("Z42_XPKG_JOBS", ""), 0);
+    if (ov > 0) { return ov; }
     int cpu = OperatingSystem.CpuCount();
     return cpu > 8 ? cpu : 8;
 }
@@ -273,8 +268,7 @@ string _crossExpectedBuildWarning(string dir) {
 // 重建一个 pkg 的 libs 目录（并入 srcLibsDir 的 zpkg），返回该 pkg 的 toml（"" = 找不到）。
 string _prepPkgLibs(string pkgDir, string srcLibsDir) {
     string pkgLibs = Path.Join(pkgDir, "libs");
-    if (Directory.Exists(pkgLibs)) { Directory.Delete(pkgLibs, true); }
-    Directory.Create(pkgLibs);
+    _resetDir(pkgLibs);
     if (srcLibsDir.Length > 0) { _copyZpkgs(srcLibsDir, pkgLibs); }
     return _findManifest(pkgDir).ManifestPath;
 }

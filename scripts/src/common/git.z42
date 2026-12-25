@@ -1,8 +1,6 @@
 // Shared Git reads for flow planning and local change selection.
 namespace Z42Xtask;
 
-using Std.IO;
-
 string _changedGitRoot() {
     return _gitOutput(new string[]{ "rev-parse", "--show-toplevel" }).Trim();
 }

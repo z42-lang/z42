@@ -1,7 +1,5 @@
 // Relocate a complete same-build shared-library closure, then sign modified Mach-O files.
 namespace Z42Xtask;
-using Std.IO;
-using Std.Cli;
 
 int _componentRelocate(string native) {
     if (!Platform.IsMacOS()) { return 0; } // Linux uses $ORIGIN rpath; Windows resolves colocated DLLs.

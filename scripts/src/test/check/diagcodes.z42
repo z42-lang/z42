@@ -2,10 +2,6 @@
 // 字面量发码允许用于种子过渡，只校验登记；不维护站点快照、白名单或日期。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Time;
-using Std.Collections;
-
 string _dcRegistryPath() { return "src/compiler/z42c.core/src/DiagnosticCodes.z42"; }
 string _dcDocPath() { return "docs/reference/src/appendix/error-codes.md"; }
 string[] _dcCoverageRoots() { return new string[]{ "examples", "scripts/src/test", "docs/learn" }; }

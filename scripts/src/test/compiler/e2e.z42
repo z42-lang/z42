@@ -5,8 +5,6 @@
 // z42c 自身逐字节一致由 build/compiler.z42 的自举不动点覆盖；语言功能由 src/tests 的 golden 覆盖。
 namespace Z42Xtask;
 
-using Std.IO;
-
 int _testCompilerE2e(string root, string vm, string flat, string file = "") {
     Console.WriteLine("");
     Console.WriteLine("── z42c e2e: self-compiled .zbc runs on z42vm ──");

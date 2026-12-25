@@ -13,8 +13,6 @@
 // `_buildDesktopWorkload` 自己装（落点按 RID 变）。
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.IO;
 using Z42.Doc;
 
 // 装组件需要的构建上下文。runtime 包只用到 CargoOut；apphost 组件还要求其余四项齐全（缺则报错，不静默跳过）。

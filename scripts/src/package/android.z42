@@ -22,9 +22,6 @@
 // build.android.install_root). versions.toml = SoT.
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Time;
-
 // ── runtime pack (z42-runtime-<ver>-android-<rid>): per-ABI .so/.a + headers + libs ──
 int _buildRuntimePackageAndroid(string root, string rid, string version, string profile) {
     string pkgDir = _runtimePkgScaffold(root, rid, version, profile);

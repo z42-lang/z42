@@ -1,8 +1,6 @@
 // 用独立小仓库验证诊断码检查，不依赖真实仓库的码号或任何基线。
 namespace Z42Xtask;
 
-using Std.IO;
-
 int _selfcheckDiagCodes(string root) {
     string dir = _xtaskWork(root, "diagcodes-selfcheck");
     _dcFixture(dir);

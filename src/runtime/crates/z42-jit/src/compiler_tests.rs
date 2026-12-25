@@ -74,21 +74,21 @@ fn vcall_direct_ic_claims_two_distinct_tids_and_pins_megamorphic() {
     let s1_ptr = &ic.slots[1] as *const JitDirectCallIc;
 
     // First distinct TypeId (including 0) claims slot 0.
-    let claimed0 = unsafe { crate::helpers::call::claim_vcall_direct_ic_slot(&ic, 0) };
+    let claimed0 = unsafe { crate::helpers::vcall_ic::claim_vcall_direct_ic_slot(&ic, 0) };
     assert_eq!(claimed0.map(|s| s as *const _), Some(s0_ptr));
     assert_eq!(ic.slots[0].expected_tid.load(Ordering::Relaxed), 0);
     // Duplicate TypeId(0) does not consume slot 1.
-    assert!(unsafe { crate::helpers::call::claim_vcall_direct_ic_slot(&ic, 0) }.is_none());
+    assert!(unsafe { crate::helpers::vcall_ic::claim_vcall_direct_ic_slot(&ic, 0) }.is_none());
     assert_eq!(ic.slots[1].expected_tid.load(Ordering::Relaxed), u32::MAX);
 
     // Second distinct TypeId claims slot 1.
-    let claimed1 = unsafe { crate::helpers::call::claim_vcall_direct_ic_slot(&ic, 1) };
+    let claimed1 = unsafe { crate::helpers::vcall_ic::claim_vcall_direct_ic_slot(&ic, 1) };
     assert_eq!(claimed1.map(|s| s as *const _), Some(s1_ptr));
     assert_eq!(ic.slots[1].expected_tid.load(Ordering::Relaxed), 1);
-    assert!(unsafe { crate::helpers::call::claim_vcall_direct_ic_slot(&ic, 1) }.is_none());
+    assert!(unsafe { crate::helpers::vcall_ic::claim_vcall_direct_ic_slot(&ic, 1) }.is_none());
 
     // Third distinct TypeId leaves both slots pinned (megamorphic fallback).
-    assert!(unsafe { crate::helpers::call::claim_vcall_direct_ic_slot(&ic, 2) }.is_none());
+    assert!(unsafe { crate::helpers::vcall_ic::claim_vcall_direct_ic_slot(&ic, 2) }.is_none());
     assert_eq!(ic.slots[0].expected_tid.load(Ordering::Relaxed), 0);
     assert_eq!(ic.slots[1].expected_tid.load(Ordering::Relaxed), 1);
 }
@@ -106,10 +106,10 @@ fn vcall_field_expr_pic_claims_two_slots_and_pins_megamorphic() {
     let m1 = 1u64 | (1u64 << FIELD_EXPR_OP_SHIFT); // TypeId(1), Add
     let m2 = 2u64 | (1u64 << FIELD_EXPR_OP_SHIFT); // TypeId(2), Add
 
-    assert!(unsafe { crate::helpers::call::claim_vcall_field_expr_slot(&pic, 0, m0, 0x0008_0000) });
-    assert!(!unsafe { crate::helpers::call::claim_vcall_field_expr_slot(&pic, 0, m0, 0x0008_0000) });
-    assert!(unsafe { crate::helpers::call::claim_vcall_field_expr_slot(&pic, 1, m1, 0x0000_0000) });
-    assert!(!unsafe { crate::helpers::call::claim_vcall_field_expr_slot(&pic, 2, m2, 0x0000_0004) });
+    assert!(unsafe { crate::helpers::vcall_ic::claim_vcall_field_expr_slot(&pic, 0, m0, 0x0008_0000) });
+    assert!(!unsafe { crate::helpers::vcall_ic::claim_vcall_field_expr_slot(&pic, 0, m0, 0x0008_0000) });
+    assert!(unsafe { crate::helpers::vcall_ic::claim_vcall_field_expr_slot(&pic, 1, m1, 0x0000_0000) });
+    assert!(!unsafe { crate::helpers::vcall_ic::claim_vcall_field_expr_slot(&pic, 2, m2, 0x0000_0004) });
 
     assert_eq!(pic.slots[0].meta.load(Ordering::Relaxed), m0);
     assert_eq!(pic.slots[0].offsets.load(Ordering::Relaxed), 0x0008_0000);
@@ -161,6 +161,42 @@ fn generic_type_check_ic_linear_probes_across_64b_stride_and_collisions() {
         .filter(|s| !s.load(Ordering::Acquire).is_null())
         .count();
     assert_eq!(count_after, TYPE_CHECK_IC_SLOTS);
+}
+
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "windows"
+))]
+#[test]
+fn multiple_lazy_functions_pack_into_single_slab() {
+    let mut c = compiler();
+    let block = IrBlock {
+        insns_start: 0,
+        insns_len: 0,
+        terminator: IrTerm::RetVoid,
+    };
+    let names: Vec<String> = (0..16).map(|i| format!("slab_fn_{i}")).collect();
+    for name in &names {
+        let ir = IrFunction {
+            abi_version: IR_VERSION,
+            struct_size: std::mem::size_of::<IrFunction>() as u32,
+            name: AbiStr::from_str(name),
+            blocks_ptr: &block,
+            blocks_len: 1,
+            ..IrFunction::EMPTY
+        };
+        let _ = c.compile_fn(&ir, None).unwrap();
+    }
+    assert_eq!(c.finalized.len(), 16);
+    let min_start = c.finalized.iter().map(|b| b.start).min().unwrap();
+    let max_end = c.finalized.iter().map(|b| b.start + b.len).max().unwrap();
+    assert!(
+        max_end - min_start <= 64 * 1024,
+        "16 tiny lazily-compiled functions should pack into one 64 KiB slab, got span {} bytes",
+        max_end - min_start
+    );
 }
 
 #[cfg(target_os = "linux")]

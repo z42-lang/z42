@@ -2,9 +2,6 @@
 // 同步承接 deploy-book.yml 的构建与静默失败门禁，本地开发可直接运行 `xtask build docs book` 复现。
 namespace Z42Xtask;
 
-using Std.Cli;
-using Std.Collections;
-using Std.IO;
 using Std.Regex;
 using Std.Uri;
 

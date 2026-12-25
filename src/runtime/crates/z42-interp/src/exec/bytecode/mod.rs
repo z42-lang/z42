@@ -45,6 +45,8 @@ use super::{
 };
 
 mod analysis;
+mod dom;
+mod if_convert;
 mod lower;
 mod call_ic;
 mod cold;

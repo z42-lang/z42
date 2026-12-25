@@ -1,8 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Cli;
-
 class FlowCommand : Command {
     public FlowCommand() : base("flow", "plan and run flows from changed inputs") {
         this.AddCommand(new FlowPlanCommand("plan"));

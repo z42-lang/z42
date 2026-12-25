@@ -38,7 +38,8 @@ pub(super) fn instr_uses_int_cache(rt: &[IrType], instr: &IrInsn) -> bool {
 
         IrInsn::Convert { src, to_tag, .. } => {
             let src_ty = rt.get(src as usize).copied().unwrap_or(IrType::Unknown);
-            (src_ty.is_integer() || src_ty == IrType::F64) && (0x02..=0x09).contains(&to_tag)
+            (src_ty.is_integer() || src_ty == IrType::F64)
+                && z42_abi::types::type_tag::is_int(to_tag)
         }
 
         IrInsn::Copy { dst, src } => {
@@ -47,7 +48,52 @@ pub(super) fn instr_uses_int_cache(rt: &[IrType], instr: &IrInsn) -> bool {
             dt.is_integer() && st.is_integer()
         }
 
-        _ => false,
+        IrInsn::ConstStr { .. }
+        | IrInsn::ConstF64 { .. }
+        | IrInsn::ConstBool { .. }
+        | IrInsn::ConstChar { .. }
+        | IrInsn::ConstNull { .. }
+        | IrInsn::StrConcat { .. }
+        | IrInsn::ToStr { .. }
+        | IrInsn::And { .. }
+        | IrInsn::Or { .. }
+        | IrInsn::Not { .. }
+        | IrInsn::Call { .. }
+        | IrInsn::Builtin { .. }
+        | IrInsn::CallNative { .. }
+        | IrInsn::LoadFn { .. }
+        | IrInsn::MkClos { .. }
+        | IrInsn::CallIndirect { .. }
+        | IrInsn::ArrayNew { .. }
+        | IrInsn::ArrayNewLit { .. }
+        | IrInsn::ArrayGet { .. }
+        | IrInsn::ArraySet { .. }
+        | IrInsn::ArrayLen { .. }
+        | IrInsn::ObjNew { .. }
+        | IrInsn::Typeof { .. }
+        | IrInsn::FieldGet { .. }
+        | IrInsn::FieldSet { .. }
+        | IrInsn::VCall { .. }
+        | IrInsn::IsInstance { .. }
+        | IrInsn::AsCast { .. }
+        | IrInsn::StaticGet { .. }
+        | IrInsn::StaticSet { .. }
+        | IrInsn::StructAlloc { .. }
+        | IrInsn::StructCopy { .. }
+        | IrInsn::StructCopyDynamic { .. }
+        | IrInsn::StructFieldGetPrim { .. }
+        | IrInsn::StructFieldSetPrim { .. }
+        | IrInsn::DefaultOf { .. }
+        | IrInsn::MethodTypeArg { .. }
+        | IrInsn::LoadMethodWitness { .. }
+        | IrInsn::MethodStructAlloc { .. }
+        | IrInsn::MethodDefault { .. }
+        | IrInsn::LoadLocalAddr { .. }
+        | IrInsn::LoadElemAddr { .. }
+        | IrInsn::LoadFieldAddr { .. }
+        | IrInsn::CallNativeVtable { .. }
+        | IrInsn::PinPtr { .. }
+        | IrInsn::UnpinPtr { .. } => false,
     }
 }
 
@@ -680,8 +726,8 @@ pub(super) fn compute_promotable_regs(
                 }
                 I::Convert { dst, src, to_tag } => {
                     let dst_ty = rt.get(dst as usize).copied().unwrap_or(IrType::Unknown);
-                    let to_int = (0x02..=0x09).contains(&to_tag);
-                    let to_float = matches!(to_tag, 0x0A | 0x0B);
+                    let to_int = z42_abi::types::type_tag::is_int(to_tag);
+                    let to_float = z42_abi::types::type_tag::is_float(to_tag);
                     let dst_ok =
                         (to_int && dst_ty.is_integer()) || (to_float && dst_ty == IrType::F64);
                     if !dst_ok {

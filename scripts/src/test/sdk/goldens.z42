@@ -1,8 +1,6 @@
 // 发行包 golden：包内编译器编译一次，包内 VM 分模式执行，输出与退出码共同判定。
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.IO;
 using Std.Threading;
 
 // SDK 验证始终跑解释器和 JIT，只有 interpOnly 用例不进入 JIT。两种模式共享编译结果。

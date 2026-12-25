@@ -6,8 +6,6 @@
 // 并把各工程的 JSON 报告汇总输出。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Json;
 using Z42.Project;
 
 // targets stage 的 example 部分：编译全部工程的 example target，运行标了 `test = true` 的。

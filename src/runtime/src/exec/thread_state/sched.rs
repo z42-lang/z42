@@ -1,0 +1,370 @@
+//! Per-thread cooperative scheduler, cancellation, and ambient task-local state.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use parking_lot::Mutex;
+
+use crate::object::Value;
+use super::{is_constructor_fn_name, NoSuspendGuard, ThreadExecState};
+
+/// Per-thread cooperative scheduler, cancellation, and ambient task-local state.
+pub(super) struct TaskSchedState {
+    /// True while executing inside an uninterruptible cancellation shield (`using` async Dispose).
+    cancel_shield: AtomicBool,
+    /// Strictly non-nested `TaskId` (`0` outside scheduler task quantum).
+    current_task: AtomicU64,
+    /// Pool worker index (`usize::MAX` for non-pool threads such as main or user threads).
+    scheduler_worker_id: AtomicUsize,
+    /// Active scheduler driver nesting depth (`> 0` while driving `TaskRuntime`).
+    scheduler_driver_depth: AtomicUsize,
+    /// Nesting depth of synchronous callback boundaries that forbid task suspension.
+    pub(super) no_suspend_depth: AtomicU32,
+    pub(super) private_assembly: AtomicU32,
+    /// True while parked inside the scheduler's own idle wait (not user blocking native code).
+    scheduler_idle_park: AtomicBool,
+    /// Lock-free single-element LIFO handoff slot (`0` = empty) for zero-contention local scheduling.
+    local_runnext: AtomicU64,
+    /// Worker-local Queued Start deque (used in single-threaded / wasm mode or test fixtures).
+    local_ready_queue: Mutex<VecDeque<u64>>,
+    local_ready_count: AtomicUsize,
+    ready_turn: AtomicUsize,
+    cooperative_turn: AtomicUsize,
+    /// GC-rooted `TaskLocalSnap` when `TaskLocal<T>` is used outside a scheduled `Task`.
+    pub(super) ambient_task_locals: Mutex<Value>,
+    /// Monotonic deadline (`ns`, `0` = none) when `Task.Timeout` is used outside a scheduled `Task`.
+    ambient_deadline_ns: AtomicI64,
+    /// Active `CancelNodeId` (`0` = none) when `Cancellation` is used outside a scheduled `Task`.
+    ambient_cancel_node: AtomicU64,
+    /// Owner-thread batched `TaskRuntime` ID cache (`[sched_id_next, sched_id_end)`).
+    sched_id_rt_uid: AtomicU64,
+    sched_id_next: AtomicU64,
+    sched_id_end: AtomicU64,
+    /// Synchronous cancellation callbacks triggered by this thread, drained locally before Cancel() returns.
+    sync_fired_callbacks: Mutex<VecDeque<i64>>,
+}
+
+impl TaskSchedState {
+    pub(super) fn new() -> Self {
+        Self {
+            cancel_shield: AtomicBool::new(false),
+            current_task: AtomicU64::new(0),
+            scheduler_worker_id: AtomicUsize::new(usize::MAX),
+            scheduler_driver_depth: AtomicUsize::new(0),
+            no_suspend_depth: AtomicU32::new(0),
+            private_assembly: AtomicU32::new(0),
+            scheduler_idle_park: AtomicBool::new(false),
+            local_runnext: AtomicU64::new(0),
+            ready_turn: AtomicUsize::new(0),
+            cooperative_turn: AtomicUsize::new(0),
+            local_ready_queue: Mutex::new(VecDeque::new()),
+            local_ready_count: AtomicUsize::new(0),
+            ambient_task_locals: Mutex::new(Value::Null),
+            ambient_deadline_ns: AtomicI64::new(0),
+            ambient_cancel_node: AtomicU64::new(0),
+            sched_id_rt_uid: AtomicU64::new(0),
+            sched_id_next: AtomicU64::new(0),
+            sched_id_end: AtomicU64::new(0),
+            sync_fired_callbacks: Mutex::new(VecDeque::new()),
+        }
+    }
+}
+
+impl ThreadExecState {
+    /// Pop one scheduler ID from this thread's 64-ID local batch for `rt_uid`.
+    /// Owner-thread only; uses `Relaxed` loads/stores to keep `ThreadExecState: Sync`.
+    #[inline]
+    pub(crate) fn take_batched_sched_id(
+        &self,
+        rt_uid: u64,
+        alloc_batch: impl FnOnce(u64) -> u64,
+    ) -> u64 {
+        const BATCH: u64 = 64;
+        if self.sched.sched_id_rt_uid.load(Ordering::Relaxed) == rt_uid {
+            let cur = self.sched.sched_id_next.load(Ordering::Relaxed);
+            if cur < self.sched.sched_id_end.load(Ordering::Relaxed) {
+                self.sched.sched_id_next.store(cur + 1, Ordering::Relaxed);
+                return cur;
+            }
+        }
+        let base = alloc_batch(BATCH);
+        self.sched.sched_id_rt_uid.store(rt_uid, Ordering::Relaxed);
+        self.sched.sched_id_next.store(base + 1, Ordering::Relaxed);
+        self.sched.sched_id_end.store(base + BATCH, Ordering::Relaxed);
+        base
+    }
+
+    #[inline]
+    pub fn enter_cancel_shield(&self) -> bool {
+        self.sched.cancel_shield.swap(true, Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub fn exit_cancel_shield(&self, prev: bool) {
+        self.sched.cancel_shield.store(prev, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub fn is_cancel_shielded(&self) -> bool {
+        self.sched.cancel_shield.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub fn current_task_id(&self) -> u64 {
+        self.sched.current_task.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub(crate) fn set_current_task_id(&self, task_id: u64) -> u64 {
+        self.sched.current_task.swap(task_id, Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub(crate) fn scheduler_worker_id(&self) -> Option<usize> {
+        let id = self.sched.scheduler_worker_id.load(Ordering::Relaxed);
+        (id != usize::MAX).then_some(id)
+    }
+
+    #[inline]
+    pub(crate) fn set_scheduler_worker_id(&self, worker_id: Option<usize>) {
+        self.sched.scheduler_worker_id
+            .store(worker_id.unwrap_or(usize::MAX), Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn enter_scheduler_driver(&self) {
+        self.sched.scheduler_driver_depth.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn exit_scheduler_driver(&self) {
+        self.sched.scheduler_driver_depth.fetch_sub(1, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn is_driving_scheduler(&self) -> bool {
+        self.sched.scheduler_driver_depth.load(Ordering::Relaxed) > 0
+    }
+
+    #[inline]
+    pub(crate) fn private_assembly(&self) -> crate::object::identity::AssemblyId {
+        crate::object::identity::AssemblyId(self.sched.private_assembly.load(Ordering::Relaxed))
+    }
+
+    #[inline]
+    pub(crate) fn with_private_plans<R>(&self, assembly: crate::object::identity::AssemblyId, call: impl FnOnce() -> R) -> R {
+        struct Restore<'a>(&'a AtomicU32, u32);
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) { self.0.store(self.1, Ordering::Relaxed); }
+        }
+        let previous = self.sched.private_assembly.load(Ordering::Relaxed);
+        let _restore = Restore(&self.sched.private_assembly, previous);
+        self.sched.private_assembly.store(assembly.0, Ordering::Relaxed);
+        call()
+    }
+
+    #[inline]
+    pub(crate) fn enter_no_suspend(&self) -> NoSuspendGuard<'_> {
+        let cur = self.sched.no_suspend_depth.load(Ordering::Relaxed);
+        self.sched.no_suspend_depth.store(cur.saturating_add(1), Ordering::Relaxed);
+        NoSuspendGuard(self)
+    }
+
+    /// True iff any active frame on this thread carries the `$NoSuspend` attribute.
+    pub(crate) fn has_no_suspend_frame(&self) -> bool {
+        self.call_stack.with_frames(|frames| {
+            frames.iter().any(|frame| {
+                // SAFETY: `frame.func` is live for the active frame's lifetime on this owner thread.
+                unsafe { frame.func.as_ref() }
+                    .is_some_and(|f| f.custom_attributes().iter().any(|a| a.type_name == "$NoSuspend"))
+            })
+        })
+    }
+
+    /// True iff the calling frame is executing an async task on an active scheduler driver
+    /// with no enclosing non-suspendable boundary (constructor, `[NoSuspend]`, `ToString`, or blocking pool).
+    pub(crate) fn can_suspend_as_task(&self) -> bool {
+        if self.current_task_id() == 0
+            || !self.is_driving_scheduler()
+            || self.sched.no_suspend_depth.load(Ordering::Relaxed) != 0
+        {
+            return false;
+        }
+        !self.call_stack.with_frames(|frames| {
+            frames.iter().any(|frame| {
+                // SAFETY: `frame.func` is live for the active frame's lifetime on this owner thread.
+                unsafe { frame.func.as_ref() }.is_some_and(|f| {
+                    is_constructor_fn_name(&f.name)
+                        || f.custom_attributes().iter().any(|a| a.type_name == "$NoSuspend")
+                })
+            })
+        })
+    }
+
+    #[inline]
+    pub(crate) fn set_scheduler_idle_park(&self, idle: bool) {
+        self.sched.scheduler_idle_park.store(idle, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn is_scheduler_idle_park(&self) -> bool {
+        self.sched.scheduler_idle_park.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub(crate) fn swap_local_runnext(&self, task_id: u64) -> Option<u64> {
+        // Owner-thread only: plain load + store avoids x86 LOCK XCHG while keeping Sync.
+        let prev = self.sched.local_runnext.load(Ordering::Relaxed);
+        self.sched.local_runnext.store(task_id, Ordering::Relaxed);
+        (prev != 0).then_some(prev)
+    }
+
+    #[inline]
+    pub(crate) fn take_local_runnext(&self) -> Option<u64> {
+        let cur = self.sched.local_runnext.load(Ordering::Relaxed);
+        if cur == 0 {
+            return None;
+        }
+        self.sched.local_runnext.store(0, Ordering::Relaxed);
+        Some(cur)
+    }
+
+    #[inline]
+    pub(crate) fn local_ready_count(&self) -> usize {
+        self.sched.local_ready_count.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub(crate) fn push_local_ready(&self, task_id: u64) -> usize {
+        let mut q = self.sched.local_ready_queue.lock();
+        q.push_back(task_id);
+        let len = q.len();
+        self.sched.local_ready_count.store(len, Ordering::Relaxed);
+        len
+    }
+
+    /// Only the owning carrier advances the checkpoint counter.
+    #[inline]
+    pub(crate) fn cooperative_turn_due(&self) -> bool {
+        let turn = self.sched.cooperative_turn.load(Ordering::Relaxed).wrapping_add(1);
+        self.sched.cooperative_turn.store(turn, Ordering::Relaxed);
+        turn % 32 == 0
+    }
+
+    pub(crate) fn has_local_work(&self) -> bool {
+        self.sched.local_runnext.load(Ordering::Relaxed) != 0 || self.local_ready_count() != 0
+    }
+
+    #[inline]
+    pub(crate) fn next_ready_turn(&self) -> usize {
+        // Only the owning driver advances this counter.
+        let turn = self.sched.ready_turn.load(Ordering::Relaxed);
+        self.sched.ready_turn.store(turn.wrapping_add(1), Ordering::Relaxed);
+        turn
+    }
+
+    pub(crate) fn pop_local_ready(&self) -> Option<u64> {
+        if self.sched.local_ready_count.load(Ordering::Relaxed) == 0 {
+            return None;
+        }
+        let mut q = self.sched.local_ready_queue.lock();
+        let id = q.pop_front();
+        self.sched.local_ready_count.store(q.len(), Ordering::Relaxed);
+        id
+    }
+
+    /// Drain all thread-local runnable task IDs (`local_ready_queue` in FIFO order followed by
+    /// the newest `runnext` slot) so no task is ever orphaned when a thread parks in native code,
+    /// exits a driver, or drops.
+    /// The owner releases the local queue lock before checking tasks or publishing work.
+    #[inline]
+    pub(crate) fn with_drained_local_ready<R>(&self, consume: impl FnOnce(&mut [u64]) -> R) -> R {
+        let count = self.local_ready_count();
+        let mut newest = self.take_local_runnext();
+        if count == 0 {
+            return consume(newest.as_mut_slice());
+        }
+        let len = count + usize::from(newest.is_some());
+        let mut inline = [0; 16];
+        let mut heap;
+        let batch = if len <= inline.len() {
+            &mut inline[..len]
+        } else {
+            heap = vec![0; len];
+            &mut heap[..]
+        };
+        {
+            let mut q = self.sched.local_ready_queue.lock();
+            let (front, back) = q.as_slices();
+            batch[..front.len()].copy_from_slice(front);
+            batch[front.len()..count].copy_from_slice(back);
+            q.clear();
+            self.sched.local_ready_count.store(0, Ordering::Relaxed);
+        }
+        if let Some(id) = newest {
+            batch[count] = id;
+        }
+        consume(batch)
+    }
+
+    #[inline]
+    pub(crate) fn get_ambient_task_locals(&self) -> Value {
+        *self.sched.ambient_task_locals.lock()
+    }
+
+    #[inline]
+    pub(crate) fn set_ambient_task_locals(&self, val: Value) {
+        *self.sched.ambient_task_locals.lock() = val;
+    }
+
+    #[inline]
+    pub(crate) fn ambient_deadline_ns(&self) -> i64 {
+        self.sched.ambient_deadline_ns.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub(crate) fn set_ambient_deadline_ns(&self, ns: i64) {
+        self.sched.ambient_deadline_ns.store(ns, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn ambient_cancel_node(&self) -> u64 {
+        self.sched.ambient_cancel_node.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub(crate) fn set_ambient_cancel_node(&self, node_id: u64) {
+        self.sched.ambient_cancel_node.store(node_id, Ordering::Relaxed);
+    }
+
+    pub(crate) fn push_sync_fired_callbacks(&self, ids: &[i64]) {
+        if !ids.is_empty() {
+            self.sched.sync_fired_callbacks.lock().extend(ids.iter().copied());
+        }
+    }
+
+    #[inline]
+    pub(crate) fn pop_sync_fired_callback(&self) -> Option<i64> {
+        self.sched.sync_fired_callbacks.lock().pop_front()
+    }
+
+    pub(crate) fn drain_sync_fired_callbacks(&self, out: &mut Vec<i64>) {
+        let mut q = self.sched.sync_fired_callbacks.lock();
+        if !q.is_empty() {
+            out.extend(q.drain(..));
+        }
+    }
+
+    #[inline]
+    pub(crate) fn struct_arena_mark(&self) -> usize {
+        self.arenas.structs.with(|a| a.base())
+    }
+
+    #[inline]
+    pub(crate) fn truncate_struct_arena(&self, mark: usize) {
+        if self.arenas.structs.with(|a| a.base()) > mark {
+            self.arenas.structs.with_mut(|a| a.truncate(mark));
+            self.call_stack
+                .record_struct_arena_base(super::arenas::arena_base(mark));
+        }
+    }
+}

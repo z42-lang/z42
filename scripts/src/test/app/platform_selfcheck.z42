@@ -4,9 +4,6 @@
 //   iOS xcframework 的切片：模拟器测试不该连带编真机切片。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Toml;
-
 int _selfcheckJUnitReport() {
     JUnitCase[] cases = new JUnitCase[]{
         new JUnitCase("R1", true, ""),

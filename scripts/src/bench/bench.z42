@@ -1,10 +1,6 @@
 // E2E scenario discovery and single-toolchain baseline capture.
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
-using Std.Cli;
-
 // ── 场景分层 ──────────────────────────────────────────────────────────────────────────────
 // 每个场景在头部注释里声明 `// tier: gate` 或 `// tier: full`：
 //   gate —— PR 门禁测量的那一小组代表性场景（`bench --tier gate`）。

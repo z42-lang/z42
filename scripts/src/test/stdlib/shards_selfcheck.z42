@@ -1,10 +1,6 @@
 // 分片参数与空分片回归：选择为空不能扩大为全库，也不能准备工具链。
 namespace Z42Xtask;
 
-using Std.Cli;
-using Std.IO;
-using Std.Json;
-
 int _selfcheckShards() {
     _gateAssert(String.Join(",", _epModesToSweep("both")) == "interp,jit", "both runs each backend exactly once");
     int[] none = _parseShard("");

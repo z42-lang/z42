@@ -1,9 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Json;
-using Std.Collections;
-
 class MicroBenchmarkKey {
     public string Name;
     public string Metric;

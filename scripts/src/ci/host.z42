@@ -1,25 +1,49 @@
 // Host validation policy shared by GitHub and local reproduction.
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
-using Std.Json;
-
 bool _ciDelegatedStdlib(FlowPlan plan) {
     return plan.Event == "pull_request" || plan.Event == "push";
 }
 
+bool _ciPlatformIndependentPr(FlowPlan plan) {
+    if (plan == null || plan.Event != "pull_request" || plan.Full
+        || plan.Files.Length == 0 || plan.Files.Length != plan.InputMatches.Count) { return false; }
+    string[] pureRules = new string[]{
+        "cross-package-fixtures", "multi-exe-fixtures", "golden-tests",
+        "compiler-subproject-tests", "compiler-private", "compiler-non-codegen",
+        "compiler-production", "compiler-cli-fixtures", "compiler-workspace"
+    };
+    string[] pureLibs = new string[]{
+        "z42.collections", "z42.diagnostics", "z42.encoding", "z42.json",
+        "z42.numerics", "z42.random", "z42.regex", "z42.text",
+        "z42.toml", "z42.uri", "z42.yaml"
+    };
+    foreach (var match in plan.InputMatches) {
+        if (match.Rule == null) { return false; }
+        string id = match.Rule.Id;
+        if (match.Rule.Docs || id == "repo-metadata") { continue; }
+        if (_strIn(pureRules, id)) { continue; }
+        if ((id == "library-tests" || id == "library-implementation" || id == "library-production")
+            && match.Member != null && _strIn(pureLibs, match.Member.Name)) { continue; }
+        return false;
+    }
+    return true;
+}
+
 bool _ciHostStdlibInHost(FlowPlan plan, string[] outputs, string rid) {
-    return (rid == "linux-arm64" || rid == "macos-arm64" || rid == "windows-x64")
+    return !_ciPlatformIndependentPr(plan)
+        && (rid == "linux-arm64" || rid == "macos-arm64" || rid == "windows-x64")
         && _ciDelegatedStdlib(plan) && _flowCiOutput(plan, outputs, "host_checks")
         && _strIn(outputs, "stdlib");
 }
 
-// Only Linux x64 executes cross-package fixtures. Other changes keep the desktop matrix.
+// Platform-independent PRs (pure-algorithm stdlib, compiler, golden/package fixtures) validate on
+// linux-x64 (interp + jit); runtime, OS-sensitive libs, toolchain/packaging PRs and all main/nightly
+// runs retain the full 4-OS desktop matrix.
 string _ciHostMatrix(FlowPlan plan) {
     var include = JsonValue.OfArray();
     include.Add(_ciHostLeg("linux-x64"));
-    if (plan.Event != "pull_request" || !_flowOnlyInput(plan, "cross-package-fixtures")) {
+    if (!_ciPlatformIndependentPr(plan)) {
         foreach (var rid in new string[]{ "linux-arm64", "macos-arm64", "windows-x64" }) { include.Add(_ciHostLeg(rid)); }
     }
     var matrix = JsonValue.OfObject();
@@ -39,16 +63,17 @@ string _ciStdlibMatrix(FlowConfig cfg, FlowPlan plan, string[] outputs) {
         include.Add(_ciHostLeg("linux-x64", mode, "2/2"));
     }
     if (!delegated) { include.Add(_ciHostLeg("linux-x64", "interp", "")); }
-    if (!_ciHostStdlibInHost(plan, outputs, "linux-arm64")) {
+    bool linuxOnlyPr = _ciPlatformIndependentPr(plan);
+    if (!linuxOnlyPr && !_ciHostStdlibInHost(plan, outputs, "linux-arm64")) {
         include.Add(_ciHostLeg("linux-arm64", "interp", ""));
     }
     if (plan.Event == "schedule" || plan.Event == "workflow_dispatch") {
         include.Add(_ciHostLeg("linux-arm64", "jit", ""));
     }
-    if (!_ciHostStdlibInHost(plan, outputs, "macos-arm64")) {
+    if (!linuxOnlyPr && !_ciHostStdlibInHost(plan, outputs, "macos-arm64")) {
         include.Add(_ciHostLeg("macos-arm64", "interp", ""));
     }
-    if (!_ciHostStdlibInHost(plan, outputs, "windows-x64")) {
+    if (!linuxOnlyPr && !_ciHostStdlibInHost(plan, outputs, "windows-x64")) {
         include.Add(_ciHostLeg("windows-x64", "interp", ""));
     }
     var matrix = JsonValue.OfObject();
@@ -73,7 +98,7 @@ string _ciHostSkips(FlowConfig cfg, FlowPlan plan, string rid) {
     skip.AddRange(new string[]{ "stdlib", "compiler", "vscode-syntax" });
     if (rid != "linux-x64") {
         skip.AddRange(new string[]{
-            "cross-zpkg", "bench", "examples",
+            "cross-zpkg", "bench", "examples", "gcgen",
             "doc-links", "diagcodes", "flows", "ci-shell", "proc-env",
             "layout", "versions", "doc-lints", "readme-tree"
         });

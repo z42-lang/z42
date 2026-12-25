@@ -115,7 +115,7 @@ public static class _HttpRequestParser {
             int maxBodyBytes,
             bool streamBody) {
         string te = headers.Get("Transfer-Encoding");
-        if (te != null && te.ToLower() == "chunked") {
+        if (te != null && HttpHeaders.EqualsIgnoreCase(te, "chunked")) {
             if (streamBody) {
                 req.BodyStream = _HttpServerBodyStream.OfChunked(stream, lr, maxBodyBytes);
                 req.BodyStreamLength = -1L;

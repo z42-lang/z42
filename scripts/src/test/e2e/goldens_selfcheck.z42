@@ -1,7 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-
 void _selfcheckVmGoldens() {
     ProcessResult result = new ProcessResult("z42vm", 0, "same\nactual\n", "", new byte[0], new byte[0]);
     _gateAssert(_goldenResultFailure("same\nactual", result).Length == 0, "golden accepts matching stdout after newline normalization");

@@ -1,7 +1,5 @@
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.IO;
 using Z42.Project;
 using Z42.Syntax;
 
@@ -37,8 +35,9 @@ string[] _flowLibraryUnitImpact(string root, string[] projects, FlowPlan plan, s
         foreach (var toml in projects) {
             ProjectManifest project = ManifestLoader.Load(toml);
             string name = project.Project.Name;
-            // Compiler-domain and dynamically loaded dependencies do not share the stdlib workspace graph.
-            if (!_strIn(members.Names, name) || affected.Contains(name) || _flowUnitMentions(toml, project, references)) {
+            // Compiler-domain packages are outside the stdlib workspace graph; include them
+            // only when their manifest or sources actually reference an affected library/namespace.
+            if (affected.Contains(name) || _flowUnitMentions(toml, project, references)) {
                 selected.Add(toml);
             }
         }

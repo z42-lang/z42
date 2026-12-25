@@ -1,10 +1,6 @@
 // Resource preparation, correctness and performance are independent configuration contracts.
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.IO;
-using Std.Json;
-
 void _flowScopeChecks(FlowConfig cfg) {
     string root = _root();
     _flowReleasePreparationChecks(cfg, root);
@@ -300,7 +296,10 @@ void _flowLibraryImpactChecks(FlowConfig cfg, string root) {
         string unrelated = _selectUnitProject(all, "z42.regex");
         _gateAssert(!_strIn(affected, unrelated), "unrelated package skips " + kind);
         if (kind == "bench") {
-            _gateAssert(_strIn(affected, _selectUnitProject(all, "z42c.pipeline")), "compiler-domain benchmarks remain selected");
+            _gateAssert(!_strIn(affected, _selectUnitProject(all, "z42c.syntax")),
+                "unrelated compiler-domain benchmarks are pruned when they do not reference the changed library");
+            _gateAssert(_strIn(affected, _selectUnitProject(all, "z42c.pipeline")),
+                "compiler-domain benchmarks with LoadContext remain selected");
         }
         _gateAssert(_flowUnitProjects(cfg, crypto, kind, "1/2").Length + _flowUnitProjects(cfg, crypto, kind, "2/2").Length
             == affected.Length, "scoped dependency selection survives sharding");
@@ -327,6 +326,35 @@ void _flowLibraryImpactChecks(FlowConfig cfg, string root) {
         "library tests importing JSON without a production dependency remain selected");
     crypto.Base = "";
     _gateAssert(_microPlanOwners(cfg, crypto).Length == 0, "without a known baseline, micro A/B retains the full suite");
+
+    // P1 pruning contracts: desktop-only runtime/toolchain crates, JIT ab_mode, non-codegen compiler, compiler tests.
+    FlowPlan replRt = _flowSelect(cfg, new string[]{ "src/runtime/crates/z42-repl/src/lib.rs" }, root);
+    string[] replRtFlags = _flowOutputs(cfg, replRt);
+    _gateAssert(_strIn(replRtFlags, "runtime_checks") && _strIn(replRtFlags, "vm")
+        && !_strIn(replRtFlags, "platform") && !_strIn(replRtFlags, "bench_vm"),
+        "desktop-only runtime tooling skips mobile/WASM platform packaging and GC Criterion");
+    FlowPlan jitRt = _flowSelect(cfg, new string[]{ "src/runtime/crates/z42-jit/src/lib.rs" }, root);
+    string[] jitRtFlags = _flowOutputs(cfg, jitRt);
+    _gateAssert(_strIn(jitRtFlags, "vm") && _strIn(jitRtFlags, "bench_integration")
+        && !_strIn(jitRtFlags, "platform") && !_strIn(jitRtFlags, "bench_vm")
+        && _ciBenchAbMode(jitRt) == "jit",
+        "JIT-only runtime changes skip mobile/WASM platform + GC Criterion and run jit-only A/B");
+    FlowPlan interpRt = _flowSelect(cfg, new string[]{ "src/runtime/crates/z42-interp/src/lib.rs" }, root);
+    _gateAssert(_ciBenchAbMode(interpRt) == "interp", "interp-only runtime changes run interp-only A/B");
+    FlowPlan compSubTest = _flowSelect(cfg, new string[]{ "src/compiler/z42c.semantics/tests/foo.z42" }, root);
+    string[] compSubFlags = _flowOutputs(cfg, compSubTest);
+    _gateAssert(_strIn(compSubFlags, "compiler_checks") && !_strIn(compSubFlags, "stdlib"),
+        "compiler sub-project test edits do not run full stdlib");
+    FlowPlan compUnitTest = _flowSelect(cfg, new string[]{ "src/compiler/z42c.syntax/tests/lexer_test.z42" }, root);
+    _gateAssert(_flowUnitProjects(cfg, compUnitTest, "test", "").Length == 1,
+        "compiler unit test edits select only their owning package");
+    FlowPlan nonCodegen = _flowSelect(cfg, new string[]{ "src/compiler/z42.doc/src/Rendering/DocMd.z42" }, root);
+    string[] nonCodegenFlags = _flowOutputs(cfg, nonCodegen);
+    _gateAssert(_strIn(nonCodegenFlags, "compiler_checks") && !_strIn(nonCodegenFlags, "bench_stdlib")
+        && !_strIn(nonCodegenFlags, "bench_integration"),
+        "non-codegen compiler packages skip A/B benchmarks");
+    FlowPlan replTool = _flowSelect(cfg, new string[]{ "src/toolchain/interactive/src/repl.z42" }, root);
+    _gateAssert(!_strIn(_flowOutputs(cfg, replTool), "platform"), "REPL toolchain changes skip mobile/WASM packaging");
 }
 
 void _flowReleasePreparationChecks(FlowConfig cfg, string root) {
@@ -395,10 +423,8 @@ void _flowPreflightChecks(FlowConfig cfg) {
 // 这里只放「改了就该全量验证」的跨族基建；有自己的验证面的文件应当补 input 规则，不要往这里加。
 string[] _flowDeliberatelyUnowned() {
     return new string[]{
-        "scripts/src/build/golden_assets.z42", "scripts/src/build/seed.z42", "scripts/src/build/toolchain.z42",
         "scripts/src/common/components.z42", "scripts/src/common/fs.z42", "scripts/src/common/logging.z42",
-        "scripts/src/common/repository.z42", "scripts/src/common/toolchain.z42", "scripts/src/common/toolset.z42",
-        "scripts/src/common/harness/execution_profile.z42"
+        "scripts/src/common/repository.z42", "scripts/src/common/toolchain.z42", "scripts/src/common/toolset.z42"
     };
 }
 

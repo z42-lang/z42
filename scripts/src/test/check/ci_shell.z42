@@ -36,9 +36,6 @@
 
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
-
 // 扫描根：`.github/` 整个（composite action 清单 + workflow）。见头注「覆盖边界」。
 string _csScanDir(string root) { return Path.Join(root, ".github"); }
 

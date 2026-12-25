@@ -10,8 +10,6 @@
 // 运行 / 沙箱见 test/docs/examples_run.z42，书引用校验见 test/docs/examples_book.z42。
 namespace Z42Xtask;
 
-using Std.Collections;
-
 class TranscriptStep {
     public string   Command  { get; set; }   // `$ ` 之后的原文
     public string[] Expected { get; set; }   // 期望输出行（不含锚点行与 [exit] 行）
@@ -27,7 +25,7 @@ internal union TranscriptItem { Step(TranscriptStep step), Anchor(string line) }
 int _exitMarker(string t) {
     if (!t.StartsWith("[exit:") || !t.EndsWith("]")) { return 0 - 1; }
     string n = t.Substring(6, t.Length - 7).Trim();
-    try { return int.Parse(n); } catch (Exception e) { return 0 - 1; }
+    return _parseIntOr(n, 0 - 1);
 }
 
 TranscriptItem[] _parseTranscript(string text) {

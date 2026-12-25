@@ -1,9 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Json;
-using Std.Collections;
-
 class CiFakeUpload : CiUploadTransport {
     public string Mode = "ok";
     public int Uploads;

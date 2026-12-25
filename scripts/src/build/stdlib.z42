@@ -10,9 +10,6 @@
 // （.github/actions/ci-bootstrap），步骤 1 再把种子落进树内布局。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Time;
-
 // 把各成员 dist/*.zpkg + *.zsym hard-link 汇聚到 flat view（VM 单目录查找点）。
 // 不写 namespace index（VM 扫目录读 NSPC，嵌入解析器读 zpkg NSPC）。
 void _assembleStdlibFlatView(string root, string profile) {

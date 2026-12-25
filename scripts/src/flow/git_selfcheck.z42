@@ -1,8 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Json;
-
 void _flowGitChecks(FlowConfig cfg) {
     string dir = _xtaskWork(_root(), "flow git plan"); _resetDir(dir);
     string eventName = Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME", "");

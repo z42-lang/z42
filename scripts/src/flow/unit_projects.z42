@@ -1,9 +1,6 @@
 // Preserve package ownership through local and CI unit-test / benchmark execution.
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.Cli;
-
 string[] _flowUnitProjects(FlowConfig cfg, FlowPlan plan, string kind, string shard) {
     string root = _root();
     string output = kind == "bench" ? "bench_stdlib" : "stdlib";

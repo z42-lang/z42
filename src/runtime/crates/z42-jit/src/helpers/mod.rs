@@ -13,6 +13,7 @@ pub(crate) mod object;
 pub(crate) mod object_field;
 pub(crate) mod struct_ops;
 pub(crate) mod value;
+pub(crate) mod vcall_ic;
 
 use core::ffi::c_void;
 
@@ -275,7 +276,7 @@ pub(crate) fn helper_symbols(services: &ServiceBundle) -> Vec<HelperSymbol> {
     sym!("jit_obj_new", services.object.obj_new_frame);
     sym!("jit_obj_new_ctorless_fast", services.object.obj_new_ctorless_fast);
     sym!("jit_obj_new_plain_alloc_fast", services.object.obj_new_plain_alloc_fast);
-    sym!("jit_obj_new_direct", call::jit_obj_new_direct);
+    sym!("jit_obj_new_direct", vcall_ic::jit_obj_new_direct);
     sym!("jit_typeof", object::jit_typeof);
     sym!("jit_default_of", object::jit_default_of);
     sym!("jit_method_type_arg", object::jit_method_type_arg);
@@ -292,9 +293,9 @@ pub(crate) fn helper_symbols(services: &ServiceBundle) -> Vec<HelperSymbol> {
     sym!("jit_static_get", object::jit_static_get);
     sym!("jit_static_set", object::jit_static_set);
     // vcall
-    sym!("jit_vcall", call::jit_vcall);
-    sym!("jit_vcall_leaf", call::jit_vcall_leaf);
-    sym!("jit_vcall_direct", call::jit_vcall_direct);
+    sym!("jit_vcall", vcall_ic::jit_vcall);
+    sym!("jit_vcall_leaf", vcall_ic::jit_vcall_leaf);
+    sym!("jit_vcall_direct", vcall_ic::jit_vcall_direct);
     sym!("jit_vcall_mta", services.dispatch.vcall_mta_frame);
     // closure
     sym!("jit_load_fn", closure::jit_load_fn);

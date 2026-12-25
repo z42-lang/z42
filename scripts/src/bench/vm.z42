@@ -1,10 +1,6 @@
 // Native Criterion measurements use Rust trees directly, without a z42 toolchain build.
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Toml;
-using Std.Collections;
-
 string[] _benchVmTargets(string root) {
     TomlValue manifest = TomlValue.Parse(File.ReadAllText(Path.Join(root, _runtimeManifest())));
     var targets = new List<string>();

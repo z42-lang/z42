@@ -2,10 +2,6 @@
 // packages.toml [runtime.output] 管理构建目录。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Cli;
-using Std.Toml;
-
 string _componentBuildDir(string root) { return _rtTargetDir(root, "dynamic"); }
 // 命名归 [runtime.naming] 模板（packages.toml）；rid 空 = 宿主 RID。
 string _componentLibrary(string stem, string rid = "") {

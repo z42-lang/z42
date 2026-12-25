@@ -21,6 +21,7 @@ outside = true
 [flows.e2e]
 requires = ["host-validation"]
 command = ["test", "e2e"]
+stages = ["e2e"]
 
 [flows.compiler]
 requires = ["product-tools"]
@@ -147,6 +148,11 @@ outputs = ["platform"]
 [flows.runtime-execution]
 affects = ["runtime-common"]
 outputs = ["desktop", "examples"]
+
+[flows.runtime-jit]
+requires = ["test-assets"]
+affects = ["bench-stdlib", "bench-integration", "runtime", "e2e", "z42-consumers"]
+outputs = ["desktop", "examples", "vm"]
 
 [flows.runtime-common]
 requires = ["test-assets"]
@@ -345,6 +351,22 @@ include = [
 select = ["runtime-execution"]
 
 [[inputs]]
+id = "runtime-desktop-tools"
+include = [
+    "src/runtime/crates/z42-repl/**",
+    "src/runtime/crates/z42-debugger/**",
+    "src/runtime/crates/z42-profiler/**",
+]
+select = ["runtime", "vm"]
+
+[[inputs]]
+id = "runtime-jit"
+include = [
+    "src/runtime/crates/z42-jit/**",
+]
+select = ["runtime-jit"]
+
+[[inputs]]
 id = "runtime-production"
 include = ["src/runtime/**"]
 select = ["runtime-source"]
@@ -515,11 +537,24 @@ select = ["compiler"]
 publish = false
 
 [[inputs]]
+id = "compiler-subproject-tests"
+include = [
+    "src/compiler/z42c.semantics/tests/**",
+    "src/compiler/z42c.pipeline/tests/**",
+    "src/compiler/z42c.emission/tests/**",
+    "src/compiler/z42c.plugin/tests/**",
+    "src/compiler/z42.build/tests/**",
+    "src/compiler/z42c.symbols/tests/**",
+]
+select = ["compiler"]
+publish = false
+
+[[inputs]]
 id = "compiler-private"
 include = ["src/compiler/**"]
 workspace = "src/compiler/z42.workspace.toml"
 relative = ["tests/**"]
-select = ["compiler", "stdlib"]
+select = ["library"]
 publish = false
 
 [[inputs]]
@@ -538,6 +573,16 @@ include = ["src/compiler/z42.package/src/Zbc/ZbcFormat.z42", "src/compiler/z42.p
 select = ["compiler-source", "runtime"]
 
 [[inputs]]
+id = "compiler-non-codegen"
+include = [
+    "src/compiler/z42.doc/**",
+    "src/compiler/z42.project/**",
+    "src/compiler/z42.build/**",
+    "src/compiler/z42.scripting/**",
+]
+select = ["compiler", "stdlib", "toolchain"]
+
+[[inputs]]
 id = "compiler-production"
 include = ["src/compiler/**"]
 select = ["compiler-source"]
@@ -546,6 +591,11 @@ select = ["compiler-source"]
 id = "test-hosts"
 include = ["src/toolchain/launcher/**", "src/toolchain/builder/**"]
 select = ["stdlib", "toolchain", "examples", "platform"]
+
+[[inputs]]
+id = "toolchain-interactive"
+include = ["src/toolchain/interactive/**"]
+select = ["toolchain"]
 
 [[inputs]]
 id = "toolchain-production"
@@ -692,7 +742,7 @@ select = ["xtask"]
 
 [[inputs]]
 id = "xtask-control"
-include = ["scripts/src/main.z42", "scripts/src/clean.z42", "scripts/src/hooks.z42", "scripts/src/build/docs/*.z42", "scripts/src/test/catalog.z42", "scripts/xtask.z42.toml", "scripts/src/**/command.z42", "scripts/src/common/git.z42", "scripts/src/common/selfcheck.z42", "scripts/src/test/changed*.z42", "scripts/src/test/gate*.z42", "scripts/src/test/check/**", "scripts/src/test/docs/examples_selfcheck.z42"]
+include = ["scripts/src/Global.z42", "scripts/src/main.z42", "scripts/src/clean.z42", "scripts/src/hooks.z42", "scripts/src/build/docs/*.z42", "scripts/src/test/catalog.z42", "scripts/xtask.z42.toml", "scripts/src/**/command.z42", "scripts/src/common/git.z42", "scripts/src/common/selfcheck.z42", "scripts/src/test/changed*.z42", "scripts/src/test/gate*.z42", "scripts/src/test/check/**", "scripts/src/test/docs/examples_selfcheck.z42"]
 select = ["xtask"]
 publish = false
 
@@ -755,6 +805,30 @@ publish = false
 id = "unit-harness-executor"
 include = ["scripts/src/common/harness/tooling.z42", "scripts/src/common/harness/manifest_targets.z42", "scripts/src/common/harness/package_units.z42", "scripts/src/test/tooling.z42"]
 select = ["toolchain", "stdlib", "compiler", "bench-stdlib"]
+publish = false
+
+[[inputs]]
+id = "execution-profile-harness"
+include = ["scripts/src/common/harness/execution_profile.z42"]
+select = ["xtask", "e2e", "vm", "stdlib", "compiler", "platform", "sdk", "bench-verdict", "bench-stdlib", "bench-integration"]
+publish = false
+
+[[inputs]]
+id = "golden-assets-builder"
+include = ["scripts/src/build/golden_assets.z42"]
+select = ["xtask", "e2e", "vm", "runtime", "sdk"]
+publish = false
+
+[[inputs]]
+id = "toolchain-builder"
+include = ["scripts/src/build/toolchain.z42"]
+select = ["xtask", "toolchain", "examples", "platform", "sdk"]
+publish = true
+
+[[inputs]]
+id = "seed-bootstrap-builder"
+include = ["scripts/src/build/seed.z42"]
+select = ["xtask", "build-compiler", "build-stdlib", "compiler"]
 publish = false
 
 [[inputs]]

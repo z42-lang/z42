@@ -1,10 +1,6 @@
 // xtask — `clean` 命令：按 target 删 artifacts/build/（编译产物）与 artifacts/intermediate/（中间物）。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Cli;
-using Std.Collections;
-
 // ── clean ─────────────────────────────────────────────────────────────────────
 //
 //   clean         生产 cache/dist：各 stdlib 成员的 <lib>/<profile>/{cache,dist} + 扁平视图 intermediate/libraries/flat/
@@ -118,12 +114,12 @@ int _cleanAll(string root) {
     int n = 0;
     n = n + _rmIfExists(_buildDir(root));
     n = n + _rmIfExists(_intermediateDir(root));
-    n = n + _rmIfExists(_legacyTmpDir(root));
-    n = n + _rmIfExists(_legacyScratchDir(root));
-    n = n + _rmIfExists(_legacyPubStagingDir(root));
-    n = n + _rmIfExists(_legacyReleaseDir(root));    // 归档现与包目录并排放在 packages/
-    n = n + _rmIfExists(_legacyArchivesDir(root));
-    foreach (var d in _legacyReportDirs(root)) { n = n + _rmIfExists(d); }   // 结果已收进 reports/
+    string art = _artifactsDir(root);
+    // 旧布局残留（tmp / .scratch / publish / release / packages/archives / 顶层结果桶）只在此清理，不再写入。
+    foreach (var rel in new string[]{ "tmp", ".scratch", "publish", "release", "packages/archives",
+                                      "test-reports", "bench", "profile" }) {
+        n = n + _rmIfExists(Path.Join(art, rel));
+    }
     int strays = 0;
     foreach (var d in _srcZ42ProjectDirs(root)) {
         strays = strays + _rmIfExists(Path.Join(d, "artifacts")) + _rmIfExists(Path.Join(d, "dist"));

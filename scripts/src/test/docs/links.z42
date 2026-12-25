@@ -12,9 +12,6 @@
 // 代码块内容（示例文本，见 _stripFences）。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
-
 int _testDocs(string root) {
     Console.WriteLine("▶ test docs");
     if (_selfcheckDocLinks(root) != 0) { return 1; }
@@ -477,17 +474,21 @@ bool _isScannedCode(string rel) {
 // 未闭合的反引号串按 markdown 语义是**普通文本**：原样保留这串反引号，从它后面继续扫
 // （其后的内容照常查链接，不漏报死链）。
 string _stripCodeSpans(string line) {
+    if (!line.Contains("`")) { return line; }
     string outLine = "";
     int i = 0;
+    int seg = 0;
     while (i < line.Length) {
-        char c = line.CharAt(i);
-        if (c != '`') { outLine = outLine + c.ToString(); i = i + 1; continue; }
+        if (line.CharAt(i) != '`') { i = i + 1; continue; }
         int j = i;
         while (j < line.Length && line.CharAt(j) == '`') { j = j + 1; }
         int close = _findTickRun(line, j, j - i);
-        if (close < 0) { outLine = outLine + line.Substring(i, j - i); i = j; continue; }
+        if (close < 0) { i = j; continue; }
+        if (i > seg) { outLine = outLine + line.Substring(seg, i - seg); }
         i = close + (j - i);        // 跳过 span 内容与收尾定界符
+        seg = i;
     }
+    if (seg < line.Length) { outLine = outLine + line.Substring(seg, line.Length - seg); }
     return outLine;
 }
 

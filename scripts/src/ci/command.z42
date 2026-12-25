@@ -1,9 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Json;
-using Std.Cli;
-
 class CiCommand : Command {
     public CiCommand() : base("ci", "GitHub CI control operations") {
         this.AddCommand(new CiHostTestCommand());

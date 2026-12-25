@@ -22,9 +22,6 @@
 // overflow-checks coverage); the caller _testE2eCore builds it first.
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
-
 // Returns 0 if every case in every mode passes, 1 on any failure (or setup error).
 // shardK/shardN (both > 0) split the golden set across parallel CI machines: a
 // shard keeps cases whose stable enumeration index ≡ shardK-1 (mod shardN). 0/0 =

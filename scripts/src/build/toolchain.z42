@@ -8,9 +8,6 @@
 // (`[build].dist_dir`, `[platform.desktop].publish_dir`), NEVER hardcoded here.
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Time;
-
 // Ensure the toolchain build prereqs (z42vm + stdlib + self-contained z42c.driver) EXIST — build only what's
 // missing. Unlike `_buildCompiler`, this does NOT force a z42c `--workspace` rebuild on a warm tree:
 // `build workload` / `build toolchain` compile the toolchain, not the compiler — a dev who changed z42c runs
@@ -51,6 +48,18 @@ int _ensureZ42b(string root) {
     int pc = _ensureToolchainDeps(root); if (pc != 0) { return pc; }
     return _buildZ42bWith(root, _builtVm(root, "release"), _driverZpkg(root, "release"),
                           _toolchainCompileLibs(root));
+}
+
+// 编齐所有平台无关的 workload 与工具链 .zpkg（不编 apphost 原生 stub、不做 publish），
+// 供 CI `package ci` 一次性打包分发，四平台 `package-host` 直接复用。
+int _ensureToolchainZpkgs(string root) {
+    int pc = _ensureToolchainDeps(root); if (pc != 0) { return pc; }
+    string vm = _builtVm(root, "release");
+    string driver = _driverZpkg(root, "release");
+    string libs = _toolchainCompileLibs(root);
+    int rc = _buildToolchainProjects(root, vm, driver, libs, _workloadTomls());
+    if (rc != 0) { return rc; }
+    return _buildToolchainProjects(root, vm, driver, libs, _toolchainApphostTomls());
 }
 
 // ── build workload ───────────────────────────────────────────────────────────

@@ -13,6 +13,9 @@
 #![cfg_attr(not(feature = "std"), no_std)]
 
 #[cfg(feature = "engine")]
+extern crate alloc;
+
+#[cfg(feature = "engine")]
 pub mod engine;
 pub mod panic_hook;
 

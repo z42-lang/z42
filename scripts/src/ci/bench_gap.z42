@@ -2,8 +2,6 @@
 // 承接 bench-pr.yml 的代差门控（benchmarking.md §10），支持按 git ref 或已检出目录本地复现。
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.IO;
 using Std.Regex;
 
 class _BenchGapResult {

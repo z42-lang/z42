@@ -10,9 +10,6 @@
 // 挂在 check docs（改 README）与 check xtask（改 xtask 源码）两条路径上；解析器与「未暂存的删除」各有回归。
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.IO;
-
 int _checkReadmeTree() {
     try {
         if (_selfcheckReadmeTree() != 0) { return 1; }

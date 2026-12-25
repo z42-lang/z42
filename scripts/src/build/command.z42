@@ -2,8 +2,6 @@
 // toolchain / golden_assets 与 docs/）。
 namespace Z42Xtask;
 
-using Std.Cli;
-
 class BuildCommand : Command {
     public BuildCommand() : base("build", "build components") {
         this.AddCommand(new BuildRuntimeCommand());
@@ -44,17 +42,18 @@ class BuildWorkloadCommand : Command {
     public override int Run() { return _buildWorkload(); }
 }
 
-// `build toolchain [z42b]`：不带 component = 全部 apphost；`z42b` = 只按当前 z42c 编 z42b（CI 暂存
-// toolchain artifact 前用，不必付 workload + apphost publish 的代价）。
+// `build toolchain [z42b|zpkgs]`：不带 component = 全部 apphost；`z42b` = 只按当前 z42c 编 z42b；
+// `zpkgs` = 编齐全部平台无关的 workload + 工具链 .zpkg（CI 暂存 toolchain artifact 前用，四平台打包复用）。
 class BuildToolchainCommand : Command {
-    [Argument("only (re)build the z42b builder zpkg, no apphost publish (default: all apphosts)",
-              choices: new string[]{ "z42b" })]
+    [Argument("only (re)build z42b or all platform-neutral toolchain zpkgs, no apphost publish (default: all apphosts)",
+              choices: new string[]{ "z42b", "zpkgs" })]
     public string Component = "";
 
     public BuildToolchainCommand() : base("toolchain", "publish toolchain apphosts (z42/z42c/z42b/z42d/z42i) → each toml's publish_dir") {}
 
     public override int Run() {
         if (this.Component == "z42b") { return _ensureZ42b(_root()); }
+        if (this.Component == "zpkgs") { return _ensureToolchainZpkgs(_root()); }
         return _buildToolchain();
     }
 }

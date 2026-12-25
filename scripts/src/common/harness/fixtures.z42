@@ -9,10 +9,7 @@
 // 加用例 = 加一个目录；断言写不进现有的键时，在这里加一个通用的键（并补进 fixture-harness.md），不在 xtask 里写专项检查。
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.IO;
 using Std.Threading;
-using Std.Toml;
 
 // 工具表的一项：`tool = "<Name>"` 的一步怎么起进程。
 public class FixtureTool {

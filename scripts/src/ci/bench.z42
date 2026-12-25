@@ -1,8 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Json;
-
 string[] _ciBenchKinds() { return new string[]{ "bench_stdlib", "bench_vm", "bench_integration" }; }
 
 bool _ciBenchOnly(FlowConfig cfg, string[] files, string root) {
@@ -30,11 +27,20 @@ FlowPlan _ciBenchPlan(FlowConfig cfg, string root, string base_, string eventFil
 
 string _ciBenchAbMode(FlowPlan plan) {
     if (plan.Full) { return "both"; }
+    bool anyRuntime = false;
+    bool nonJit = false;
+    bool nonInterp = false;
     foreach (var raw in plan.Files) {
         string file = raw.Replace("\\", "/");
-        if (file.StartsWith("src/runtime/") && !file.EndsWith(".md")) { return "both"; }
+        if (!file.StartsWith("src/runtime/") || file.EndsWith(".md")) { continue; }
+        anyRuntime = true;
+        if (!file.StartsWith("src/runtime/crates/z42-jit/")) { nonJit = true; }
+        if (!file.StartsWith("src/runtime/crates/z42-interp/")) { nonInterp = true; }
     }
-    return "jit";
+    if (!anyRuntime) { return "jit"; }
+    if (!nonJit) { return "jit"; }
+    if (!nonInterp) { return "interp"; }
+    return "both";
 }
 
 int _ciBenchScope(string base_, string eventFile) {

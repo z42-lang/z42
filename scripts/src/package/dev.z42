@@ -6,10 +6,6 @@
 // （`build compiler` / `build stdlib` / `build runtime` / `build toolchain`）。
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.IO;
-using Std.Time;
-
 // ── package dev-sdk ──────────────────────────────────────────────────────────
 
 // `package dev-sdk [--out <dir>]` — assemble the current toolchain into a `.z42` layout
@@ -191,20 +187,31 @@ int _packageCi(string dest) {
     // 只组装：z42b 由前一步 `xtask build toolchain z42b` 按当前 z42c 编好（格式须与 z42c 一致，见 _ensureZ42b）。
     if (!File.Exists(_toolchainZpkg(root, _z42bToml()))) {
         ConsoleError.WriteLine("package ci: z42b 未编（" + _toolchainZpkg(root, _z42bToml())
-            + "）—— 先跑 xtask build toolchain z42b");
+            + "）—— 先跑 xtask build toolchain z42b 或 zpkgs");
         return 1;
     }
-    // 目标位置 = z42b toml 解析出的 dist 目录相对仓库根的同一位置（不写死）。
-    string bSrc = Path.GetDirectoryName(_toolchainZpkg(root, _z42bToml()));
-    if (_rootRel(root, bSrc).Length == 0) {
-        ConsoleError.WriteLine("package ci: z42b dist 不在仓库内（" + bSrc + "），无法按相对位置暂存");
-        return 1;
+    var toStage = new List<string>();
+    toStage.Add(_z42bToml());
+    foreach (var t in _workloadTomls()) { if (!toStage.Contains(t)) { toStage.Add(t); } }
+    foreach (var t in _toolchainApphostTomls()) { if (!toStage.Contains(t)) { toStage.Add(t); } }
+    var stagedDirs = new List<string>();
+    foreach (var toml in toStage) {
+        string zpkg = _toolchainZpkg(root, toml);
+        if (!File.Exists(zpkg)) { continue; }
+        string bSrc = Path.GetDirectoryName(zpkg);
+        string rel = _rootRel(root, bSrc);
+        if (rel.Length == 0) {
+            ConsoleError.WriteLine("package ci: toolchain dist 不在仓库内（" + bSrc + "），无法按相对位置暂存");
+            return 1;
+        }
+        if (stagedDirs.Contains(rel)) { continue; }
+        stagedDirs.Add(rel);
+        string bDst = Path.Join(dest, rel);
+        Directory.Create(bDst);
+        // 只拷产物文件、不拷子目录：dist 里可能有按 rid 分的 native 子目录（hooks 产出），
+        // 那些不属于平台无关 zpkg 暂存。
+        _stageCopyExt(bSrc, bDst, "*");
     }
-    string bDst = Path.Join(dest, _rootRel(root, bSrc));
-    Directory.Create(bDst);
-    // 只拷产物文件、不拷子目录：dist 里可能有按 rid 分的 native 子目录（hooks 产出），
-    // 那些不属于 z42b 运行所需。
-    _stageCopyExt(bSrc, bDst, "*");
     Console.WriteLine("staged toolchain -> " + dest);
     _procEnd("package ci", sw);
     return 0;

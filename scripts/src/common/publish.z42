@@ -1,8 +1,6 @@
 // 构建与打包共用的 z42c build / z42b publish 调用；发布只部署已编好的字节。
 namespace Z42Xtask;
 
-using Std.IO;
-
 // ── z42c / z42b invocation (internal SDK packaging) ─────────────────────────
 // Apphost patching is NOT done here — `_z42bPublish` below delegates to the single
 // implementation in z42b (`_pubProduceApphost`, builder_apphost.z42), the same one

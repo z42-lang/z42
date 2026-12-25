@@ -1,7 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-
 int _checkBenchVerdicts() {
     _selfcheckBenchThresholds();
     _benchScenarioChecks();

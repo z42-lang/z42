@@ -1,6 +1,5 @@
 // Verify actual macOS loader precedence with two libraries sharing a filename.
 namespace Z42Xtask;
-using Std.IO;
 
 int _selfcheckRuntimeLoader() {
     if (!Platform.IsMacOS()) { return 0; }

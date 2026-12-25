@@ -1,9 +1,6 @@
 // xtask — `ci` 设备测试器、`setup-z42-sdk` 安装器委派与 `.github/` 全量 `xtask` 委派纪律的回归自检。
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.IO;
-
 void _ciDeviceAndDelegationChecks() {
     string root = _root();
     _ciSetupSdkChecks(root);

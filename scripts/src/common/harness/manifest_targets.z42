@@ -16,8 +16,6 @@
 // Z42_LIBS) stays visible without being listed.
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Json;
 using Z42.Project;
 
 // ── manifest access (null-tolerant: missing/broken toml → null) ───────────────
@@ -27,14 +25,6 @@ ProjectManifest _loadManifestOr(string tomlPath) {
     if (!File.Exists(tomlPath)) { return null; }
     try { return ManifestLoader.Load(tomlPath); }
     catch (Exception e) { return null; }
-}
-
-// Explicit [[test]]/[[bench]]/[[example]] targets for a kind (empty when none).
-RunTarget[] _explicitTargets(ProjectManifest m, string kind) {
-    if (m == null) { return new RunTarget[0]; }
-    if (kind == "bench")   { return m.Benches; }
-    if (kind == "example") { return m.Examples; }
-    return m.Tests;
 }
 
 // ── per-package driver (called by _testPkgsCore, test/stdlib/runner.z42) ──────
@@ -132,11 +122,6 @@ class MicroBenchAgg {
         this._addReportObject(root, lib);
         Console.WriteLine("  captured " + lib);
         return 1;
-    }
-
-    // Parse one z42b `--format json` module output; append each benchmark's stats.
-    internal void addModuleJson(string moduleJson, string lib) {
-        this._addReportObject(JsonValue.Parse(moduleJson.Trim()), lib);
     }
 
     private void _addReportObject(JsonValue root, string lib) {

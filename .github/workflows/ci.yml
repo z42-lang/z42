@@ -329,12 +329,13 @@ jobs:
         with:
           gh-token: ${{ secrets.GITHUB_TOKEN }}
 
-      # z42b 进这个 artifact（tier-2 设备 job 经它跑），按当前 z42c 编；`package ci` 只组装。
+      # 所有平台无关工具链 .zpkg（含 z42b / launcher / z42d / z42i / workloads）一次性编好进 artifact，
+      # 四平台 package-host 直接复用；`package ci` 只组装。
       - name: Snapshot built toolchain (package ci; zpkg products only)
         shell: bash
         run: |
           set -euo pipefail
-          xtask build toolchain z42b
+          xtask build toolchain zpkgs
           xtask package ci "$RUNNER_TEMP/tc"
 
       # 只涉及 Learn 示例的验证复用本 Linux runner 上的当前工具链，避免为教材改动启动四平台打包。

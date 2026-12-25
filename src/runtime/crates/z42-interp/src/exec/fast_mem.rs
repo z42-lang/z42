@@ -346,48 +346,10 @@ pub(crate) unsafe fn try_inline_field_set(
     let cell = unsafe { hdr.offset(layout.obj_fields_offset as isize).add(off) };
 
     if kind == layout.field_loc_kind_ref {
-        if ir.barrier_mode_ptr.is_null() || ir.barrier_promo_ptr.is_null() || val.tag >= 32 {
+        let Some(word) = (unsafe {
+            try_pack_ref_word_for_store::<true>(layout, ir, hdr, val.tag, val.payload)
+        }) else {
             return false;
-        }
-        let vkind = unsafe { *layout.value_tag_to_kind_ptr.add(val.tag as usize) };
-        if vkind == layout.ref_word_slow_path_kind {
-            return false;
-        }
-        // SATB marking active -> fall back to Core write barrier.
-        let marking = unsafe {
-            (&*layout.satb_marking_heaps_addr.cast::<AtomicUsize>()).load(Ordering::Relaxed)
-        };
-        if marking != 0 {
-            return false;
-        }
-        let word = if vkind == 0 {
-            0u64
-        } else {
-            let mode = unsafe { (&*ir.barrier_mode_ptr.cast::<AtomicU8>()).load(Ordering::Relaxed) };
-            if mode == layout.gc_mode_generational {
-                let promo = unsafe { (&*ir.barrier_promo_ptr.cast::<AtomicU8>()).load(Ordering::Relaxed) };
-                let tt = unsafe {
-                    (&*hdr.offset(layout.obj_type_tag_offset as isize).cast::<AtomicU8>()).load(Ordering::Relaxed)
-                };
-                let owner_age = ((tt as u64) >> layout.obj_age_shift) & (layout.obj_age_mask as u64);
-                let remembered = ((tt as u64) & (layout.obj_remembered_bit as u64)) != 0;
-                if owner_age >= promo as u64 && !remembered {
-                    // Old, unremembered owner storing a non-null ref:
-                    // arrays always take slow path; objects take slow path if value is young.
-                    if vkind as u64 == layout.ref_word_rk_array {
-                        return false;
-                    }
-                    let vhdr = (val.payload & layout.obj_handle_addr_mask) as *const u8;
-                    let vtt = unsafe {
-                        (&*vhdr.offset(layout.obj_type_tag_offset as isize).cast::<AtomicU8>()).load(Ordering::Relaxed)
-                    };
-                    let vage = ((vtt as u64) >> layout.obj_age_shift) & (layout.obj_age_mask as u64);
-                    if vage < promo as u64 {
-                        return false;
-                    }
-                }
-            }
-            val.payload | (vkind as u64)
         };
         // Match Cells::store_ref_word even when the GC barrier can be elided.
         unsafe { (&*cell.cast::<AtomicU64>()).store(word, Ordering::Release) };
@@ -926,6 +888,68 @@ pub(crate) unsafe fn try_array_set_i32_reg(
     }
 }
 
+/// Pack a `Value` into a tagged `RefWord` and check SATB + generational write-barrier
+/// elision preconditions. Returns `None` when the store must fall back to Core's barrier.
+///
+/// Object fields pass `ALLOW_REMEMBERED_ELISION = true`; reference arrays pass `false`
+/// because large carded arrays require per-card dirtying on old->young writes.
+#[cfg(target_pointer_width = "64")]
+#[inline(always)]
+unsafe fn try_pack_ref_word_for_store<const ALLOW_REMEMBERED_ELISION: bool>(
+    layout: &VmLayout,
+    ir: &IrFunction,
+    owner_hdr: *const u8,
+    val_tag: u8,
+    val_payload: u64,
+) -> Option<u64> {
+    if ir.barrier_mode_ptr.is_null() || ir.barrier_promo_ptr.is_null() || val_tag >= 32 {
+        return None;
+    }
+    let vkind = unsafe { *layout.value_tag_to_kind_ptr.add(val_tag as usize) };
+    if vkind == layout.ref_word_slow_path_kind {
+        return None;
+    }
+    let marking = unsafe {
+        (&*layout.satb_marking_heaps_addr.cast::<AtomicUsize>()).load(Ordering::Relaxed)
+    };
+    if marking != 0 {
+        return None;
+    }
+    if vkind == 0 {
+        return Some(0u64);
+    }
+    let mode = unsafe { (&*ir.barrier_mode_ptr.cast::<AtomicU8>()).load(Ordering::Relaxed) };
+    if mode == layout.gc_mode_generational {
+        let promo = unsafe { (&*ir.barrier_promo_ptr.cast::<AtomicU8>()).load(Ordering::Relaxed) };
+        let tt = unsafe {
+            (&*owner_hdr
+                .offset(layout.obj_type_tag_offset as isize)
+                .cast::<AtomicU8>())
+            .load(Ordering::Relaxed)
+        };
+        let owner_age = ((tt as u64) >> layout.obj_age_shift) & (layout.obj_age_mask as u64);
+        let skip_remembered =
+            ALLOW_REMEMBERED_ELISION && ((tt as u64) & (layout.obj_remembered_bit as u64)) != 0;
+        if owner_age >= promo as u64 && !skip_remembered {
+            if vkind as u64 == layout.ref_word_rk_array {
+                return None;
+            }
+            let vhdr = (val_payload & layout.obj_handle_addr_mask) as *const u8;
+            let vtt = unsafe {
+                (&*vhdr
+                    .offset(layout.obj_type_tag_offset as isize)
+                    .cast::<AtomicU8>())
+                .load(Ordering::Relaxed)
+            };
+            let vage = ((vtt as u64) >> layout.obj_age_shift) & (layout.obj_age_mask as u64);
+            if vage < promo as u64 {
+                return None;
+            }
+        }
+    }
+    Some(val_payload | (vkind as u64))
+}
+
 #[cfg(target_pointer_width = "64")]
 #[inline(never)]
 unsafe fn try_array_set_ref_hdr(
@@ -938,54 +962,13 @@ unsafe fn try_array_set_ref_hdr(
     val_tag: u8,
     val_payload: u64,
 ) -> bool {
-    if idx_u64 >= (size >> 3) as u64
-        || ir.barrier_mode_ptr.is_null()
-        || ir.barrier_promo_ptr.is_null()
-        || val_tag >= 32
-    {
+    if idx_u64 >= (size >> 3) as u64 {
         return false;
     }
-    let vkind = unsafe { *layout.value_tag_to_kind_ptr.add(val_tag as usize) };
-    if vkind == layout.ref_word_slow_path_kind {
+    let Some(word) = (unsafe {
+        try_pack_ref_word_for_store::<false>(layout, ir, hdr, val_tag, val_payload)
+    }) else {
         return false;
-    }
-    let marking = unsafe {
-        (&*layout.satb_marking_heaps_addr.cast::<AtomicUsize>()).load(Ordering::Relaxed)
-    };
-    if marking != 0 {
-        return false;
-    }
-    let word = if vkind == 0 {
-        0u64
-    } else {
-        let mode = unsafe { (&*ir.barrier_mode_ptr.cast::<AtomicU8>()).load(Ordering::Relaxed) };
-        if mode == layout.gc_mode_generational {
-            let promo =
-                unsafe { (&*ir.barrier_promo_ptr.cast::<AtomicU8>()).load(Ordering::Relaxed) };
-            let tt = unsafe {
-                (&*hdr.offset(layout.obj_type_tag_offset as isize).cast::<AtomicU8>())
-                    .load(Ordering::Relaxed)
-            };
-            let owner_age = ((tt as u64) >> layout.obj_age_shift) & (layout.obj_age_mask as u64);
-            if owner_age >= promo as u64 {
-                // Old array: never skip on REMEMBERED_BIT because large carded arrays
-                // require per-card dirtying; only skip when value is also old and non-array.
-                if vkind as u64 == layout.ref_word_rk_array {
-                    return false;
-                }
-                let vhdr = (val_payload & layout.obj_handle_addr_mask) as *const u8;
-                let vtt = unsafe {
-                    (&*vhdr.offset(layout.obj_type_tag_offset as isize).cast::<AtomicU8>())
-                        .load(Ordering::Relaxed)
-                };
-                let vage =
-                    ((vtt as u64) >> layout.obj_age_shift) & (layout.obj_age_mask as u64);
-                if vage < promo as u64 {
-                    return false;
-                }
-            }
-        }
-        val_payload | (vkind as u64)
     };
     unsafe {
         (&*data.add((idx_u64 as usize) << 3).cast::<AtomicU64>()).store(word, Ordering::Release);

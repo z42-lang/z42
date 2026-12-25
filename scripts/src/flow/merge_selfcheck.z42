@@ -1,8 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Json;
-
 void _flowPrGitChecks(FlowConfig cfg) {
     string dir = _xtaskWork(_root(), "flow merge base"); _resetDir(dir);
     string eventName = Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME", "");

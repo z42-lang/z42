@@ -1,8 +1,6 @@
 // GitHub transport is injectable so control policies run offline in xtask checks.
 namespace Z42Xtask;
 
-using Std.Json;
-using Std.IO;
 using Std.Threading;
 
 class CiGitHub {

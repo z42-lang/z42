@@ -9,7 +9,7 @@
 | 工作流 | 触发事件 | 结果与发布范围 | 失败时先查 |
 |---|---|---|---|
 | [ci.yml](ci.yml) | 面向 main 的 PR、main 推送、每日定时、手动 | 验证计划、测试结果和 SDK 包。仅 main 推送或在 main 手动运行时可发布 nightly | `changes` 的 `ci-plan` 和 `ci-ok` 列出的失败 job |
-| [retry-ci-runner.yml](retry-ci-runner.yml) | PR 或 main 推送的 CI 请求、失败，PR 重跑结束，手动指定 run ID | 清理过期 PR 运行与已必败的旧 main 运行，仅重试未取得托管 runner 的故障，无直接发布 | `retry` 的判断和原运行的步骤记录 |
+| [retry-ci-runner.yml](retry-ci-runner.yml) | PR 或 main 推送的 CI 请求、失败，PR 重跑结束，PR 关闭/合并，手动指定 run ID | 清理过期/已关闭 PR 运行与已必败的旧 main 运行，仅重试未取得托管 runner 的故障，无直接发布 | `retry` 的判断和原运行的步骤记录 |
 | [bench-pr.yml](bench-pr.yml) | 命中路径的 main 目标 PR 或 main 推送、每周定时、手动 | PR 按需生成 A/B 报告与 Criterion 结果，其他事件预热缓存，无发布 | `bench-scope` 的选测与格式代差，再看 `bench-regression` 或 `bench-vm-criterion` |
 | [deploy-book.yml](deploy-book.yml) | 命中路径的 PR 或 main 推送、手动 | 构建文档站点，PR 只构建，其他事件发布到 Pages | `build` 的生成与链接检查，再看 `deploy` |
 | [release.yml](release.yml) | 版本标签推送、手动指定版本 | 发布各平台的 SDK 归档与 `SHA256SUMS` | `verify` 核对版本，再查对应的 `package` 和 `publish` |

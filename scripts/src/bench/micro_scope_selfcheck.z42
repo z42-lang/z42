@@ -1,7 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-
 void _microScopeChecks() {
     string root = _root(); FlowConfig cfg = _flowConfigFor(root);
     foreach (var file in new string[]{ "src/libraries/z42.json/benches/reader.z42", "src/compiler/z42c.pipeline/benches/read.z42" }) {

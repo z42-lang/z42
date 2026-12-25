@@ -14,10 +14,6 @@
 // 期望计数全部从 [rid.*] / [workload] 表推出（加 RID 不用改这里）。
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.IO;
-using Std.Json;
-
 void _relFakePkg(string from, string name, string file) {
     string d = Path.Join(from, name);
     Directory.Create(d);

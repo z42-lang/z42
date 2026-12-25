@@ -9,9 +9,6 @@
 // edit only, never a change to this file.
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Toml;
-
 // One entry in [package.*] — a publishable artifact assembled from `include`d
 // components. `manifest` is either "auto" (glob the assembled tree) or a named
 // fixed template (see _pkgEmitManifest callers).

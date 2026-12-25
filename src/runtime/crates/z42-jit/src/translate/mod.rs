@@ -30,10 +30,13 @@ mod call;
 mod array;
 #[cfg(target_pointer_width = "64")]
 mod array_layout;
+#[cfg(target_pointer_width = "64")]
+mod object_layout;
 mod object;
 mod structs;
 mod term;
 mod str_intrinsics;
+mod barrier;
 mod field_ic;
 mod static_field;
 
@@ -708,7 +711,7 @@ pub(crate) fn translate_function(
         }
     }
 
-    emit_safepoint_check(&mut builder, layout, ctx_val, frame_val, hr_check_safepoint_slow);
+    emit_safepoint_check(&mut builder, layout, ctx_val, frame_val, hr_check_safepoint_slow, 0);
 
     let direct_call_ctx = if let (Some(sig), Some(nf_slot)) = (sig_jit_fn, direct_call_frame_slot) {
         let flags = MemFlagsData::trusted();
@@ -1156,15 +1159,18 @@ pub(crate) fn translate_function(
                         }),
                     ) = (*instr, next_instr.copied())
                     {
-                        const T_I32: u8 = 0x04;
-                        const T_I64: u8 = 0x05;
-                        const T_F32: u8 = 0x0A;
-                        const T_F64: u8 = 0x0B;
-                        const T_CHAR: u8 = 0x0C;
+                        use z42_abi::types::type_tag;
                         let cs = call_sites[site as usize];
                         let args_slice = unsafe { cs.args.as_slice() };
                         let fusable = src == call_dst
-                            && matches!(to_tag, T_I32 | T_I64 | T_F32 | T_F64 | T_CHAR)
+                            && matches!(
+                                to_tag,
+                                type_tag::I32
+                                    | type_tag::I64
+                                    | type_tag::F32
+                                    | type_tag::F64
+                                    | type_tag::CHAR
+                            )
                             && reg_types.get(call_dst as usize).copied() == Some(IrType::Unknown)
                             && reg_defs.get(call_dst as usize).copied() == Some(1)
                             && reg_uses.get(call_dst as usize).copied() == Some(1)
@@ -1502,6 +1508,7 @@ pub(crate) fn translate_function(
             cx.bce_pre_target = bce_pre_owned
                 .as_ref()
                 .map(|(bce, fast_blk, extra)| (*bce, *fast_blk, extra.as_slice()));
+            cx.local_i = block.insns_len as usize;
             cx.tr_terminator(block.terminator)?;
         }
     }

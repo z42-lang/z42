@@ -15,8 +15,6 @@
 // common/golden.z42 定义一次。
 namespace Z42Xtask;
 
-using Std.IO;
-
 string _distFixturesSrc() { return "src/toolchain/launcher/tests/fixtures/package"; }
 
 // `package sdk --verify`：packages.toml 自检 → SDK 顶层不占安装目录的本地状态名 → 备好本机桌面 workload → 在 `sdkDir`

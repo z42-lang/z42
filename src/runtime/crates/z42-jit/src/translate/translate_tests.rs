@@ -2513,7 +2513,7 @@ fn char_int_conversions_stay_inline_and_fall_back_on_invalid_scalar() {
         to_tag: u32,
     ) -> u8 {
         CONVERT_CALLS.fetch_add(1, Ordering::Relaxed);
-        if to_tag == 0x01 {
+        if to_tag == z42_abi::types::type_tag::CHAR as u32 {
             return 1;
         }
         let frame = unsafe { &mut *(frame_ptr as *mut TestFrame) };
@@ -2608,8 +2608,12 @@ fn char_int_conversions_stay_inline_and_fall_back_on_invalid_scalar() {
     assert_eq!(ret.unwrap().payload as i64, -999);
     assert_eq!(CONVERT_CALLS.load(Ordering::Relaxed), 1);
 
-    // 2) I32 -> Char (0x01)
-    let insns_i2c = [IrInsn::Convert { dst: 1, src: 0, to_tag: 0x01 }];
+    // 2) I32 -> Char (type_tag::CHAR = 0x0C)
+    let insns_i2c = [IrInsn::Convert {
+        dst: 1,
+        src: 0,
+        to_tag: z42_abi::types::type_tag::CHAR,
+    }];
     let blocks_i2c = [IrBlock {
         insns_start: 0,
         insns_len: 1,
@@ -2651,6 +2655,36 @@ fn char_int_conversions_stay_inline_and_fall_back_on_invalid_scalar() {
         assert_eq!(rc, 1, "invalid scalar {invalid:#x} must hit fallback");
         assert_eq!(CONVERT_CALLS.load(Ordering::Relaxed), 1);
     }
+
+    // 3) Regression: I32 -> Bool (type_tag::BOOL = 0x01) must NOT take the inline Char path.
+    let insns_i2b = [IrInsn::Convert {
+        dst: 1,
+        src: 0,
+        to_tag: z42_abi::types::type_tag::BOOL,
+    }];
+    let rt_i2b = [IrType::I32, IrType::Bool];
+    let fn_i2b = IrFunction {
+        abi_version: IR_VERSION,
+        struct_size: core::mem::size_of::<IrFunction>() as u32,
+        name: AbiStr::from_str("int_to_bool_fallback_test"),
+        max_reg: 1,
+        param_count: 1,
+        reg_types_ptr: rt_i2b.as_ptr(),
+        reg_types_len: rt_i2b.len(),
+        blocks_ptr: blocks_i2c.as_ptr(),
+        blocks_len: blocks_i2c.len(),
+        insns_ptr: insns_i2b.as_ptr(),
+        insns_len: insns_i2b.len(),
+        ..IrFunction::EMPTY
+    };
+    let code_i2b = compiler.compile_fn(&fn_i2b, None).unwrap();
+    CONVERT_CALLS.store(0, Ordering::Relaxed);
+    let mut r = [AbiValue::NULL; 2];
+    r[0] = i64_val(65);
+    let (rc, ret) = unsafe { invoke(code_i2b, &mut r) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload as i64, -999);
+    assert_eq!(CONVERT_CALLS.load(Ordering::Relaxed), 1);
 }
 
 #[cfg(target_pointer_width = "64")]

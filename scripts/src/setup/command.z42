@@ -6,8 +6,6 @@
 // 漂移检查与机器无关，在 `xtask check versions`。
 namespace Z42Xtask;
 
-using Std.Cli;
-
 // --os 的取值域 = versions.toml [workload] 的跨平台 workload，运行时注入 choices。
 class SetupCommand : Command {
     [Option("force reinstall")] public bool Force;

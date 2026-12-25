@@ -17,9 +17,6 @@
 //   无关」这个目标。base 与 pr 都在上限内时，规则自然退化成纯绝对上限。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
-
 // 一个 scenario×mode 在一套工具链下的停顿中位数。
 class PauseMedian {
     public int Rc;          // 0 = ok；2 = 跑失败 / 输出里没有 gc-pause 行

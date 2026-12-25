@@ -1,11 +1,6 @@
 // xtask — GREEN 与 e2e 编排，以及执行和列表共用的 stage 登记、skip 校验与计时。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Time;
-using Std.Collections;
-using Std.Cli;
-
 // stage 耗时无条件输出，便于默认 verbosity 的 CI 日志定位瓶颈。
 
 // Completed stage timings keep each name beside its elapsed time.
@@ -121,8 +116,7 @@ int _testE2eCore(string modes, bool rebuild, bool noBuild, string jobs, int[] sh
     // modes is a space-separated token string (e.g. "interp jit"); split to the
     // string[] _runVmGoldensF expects. jobs parses to int (default 1 on garbage).
     string[] modeList = _splitWords(modes);
-    int jobsN = 1;
-    try { jobsN = int.Parse(jobs); } catch (Exception e) { jobsN = 1; }
+    int jobsN = _parseIntOr(jobs, 1);
     return _runVmGoldensF(modeList, jobsN, shard[0], shard[1], dirFilter, fileFilter);
 }
 
@@ -209,17 +203,20 @@ GateStage[] _gateStages(bool noBuild, string[] benchProjects = null, string[] te
     // package fixtures still execute their products with debug assertions enabled.
     bool cliOnly = cli.Length > 0;
     bool packagesOnly = _flowOnlyInput(plan, "cross-package-fixtures") || _flowOnlyInput(plan, "multi-exe-fixtures");
+    bool needGoldens = plan == null || plan.Full
+        || (plan.Policy == "ci" && plan.Event != "pull_request")
+        || _flowHas(plan.Steps, "e2e") || _flowHas(plan.Steps, "green") || _flowHas(plan.Steps, "host-z42-consumers");
     if (cliOnly) {
         if (!noBuild) { stages.Add(new GateStage("", "build compiler for CLI fixtures", () => _buildCompiler())); }
     } else if (packagesOnly) {
         stages.Add(new GateStage("", "prepare package fixtures",
             () => noBuild ? _buildDebugVmAndCompression() : _ensureFixtureToolchain(false)));
-    } else {
+    } else if (needGoldens) {
         stages.Add(new GateStage("", "build wave (debug vm + regen)", () => _gateBuildWave(noBuild)));
     }
     stages.Add(new GateStage("rust-units", "rust units (lib tests + test-target build)", "rust", () => _testRuntimeUnits()));
     if (!cliOnly && !packagesOnly) {
-        stages.Add(new GateStage("", fullE2e ? "e2e goldens (interp jit)" : "e2e goldens (interp; jit → vm-jit-consistency)",
+        stages.Add(new GateStage("e2e", fullE2e ? "e2e goldens (interp jit)" : "e2e goldens (interp; jit → vm-jit-consistency)", "z42",
             () => _testE2eCore(fullE2e ? "interp jit" : "interp", false, true, "4", new int[2], "", "")));
     }
     GateStage[] product = new GateStage[]{
@@ -376,7 +373,6 @@ int[] _parseShard(string s) {
     }
     return r;
 }
-
 
 // Change-scoped stage keys come from the execution registry.
 string[] _gateStageKeys(string changes = "") {

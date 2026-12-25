@@ -19,8 +19,6 @@
 //   · 注释行。
 namespace Z42Xtask;
 
-using Std.IO;
-
 // 一行代码是否直接设了 `name`：子进程级 `.Env(…)` 或 xtask 进程级 `SetEnvironmentVariable(…)`。
 bool _peSetsProcEnv(string line, string name) {
     return line.Contains(".Env(\"" + name + "\"") || line.Contains("SetEnvironmentVariable(\"" + name + "\"");

@@ -1,7 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-
 int _ciInstallBooks(string root, string target, string stage, string rid, bool force, CiToolOps ops) {
     Directory.Create(Path.Join(target, "bin"));
     foreach (var name in new string[]{ "mdbook", "mdbook-mermaid" }) {

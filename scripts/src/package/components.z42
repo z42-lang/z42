@@ -5,9 +5,6 @@
 // 组件、静态归档与它们点名的第三方导入库。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Cli;
-
 int _packageDynamicRuntime(string rid, string profile, bool noBuild, bool verify) {
     string root = _root();
     string host = _detectHostRid();

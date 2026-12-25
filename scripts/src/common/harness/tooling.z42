@@ -1,8 +1,6 @@
 // Shared resolved tools and runner argv for test/bench harnesses.
 namespace Z42Xtask;
 
-using Std.IO;
-
 // Resolved toolchain for a manifest-target run (release build-tree paths).
 class TargetTooling {
     public string Vm { get; set; }
@@ -18,8 +16,10 @@ class TargetTooling {
     public bool   Ok { get; set; }
     public bool   BenchSmoke { get; set; }
     public Process UnitProcess(string root, string project, string kind, string mode) {
-        Process p = _z42bProc(this.Vm, this.Libs).Arg("--mode").Arg(mode).Arg(this.BuilderZpkg)
+        string vmMode = (mode == "interp" || mode == "jit" || mode == "both") ? "interp" : mode;
+        Process p = _z42bProc(this.Vm, this.Libs).Arg("--mode").Arg(vmMode).Arg(this.BuilderZpkg)
             .Arg("--").Arg(kind).Arg(project).WorkingDirectory(root);
+        if (mode.Length > 0 && mode != "interp") { p = p.Arg("--mode").Arg(mode); }
         if (this.BenchSmoke && kind == "bench") { p = p.Env("Z42_BENCH_SMOKE", "1"); }
         return p;
     }

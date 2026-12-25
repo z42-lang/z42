@@ -1,9 +1,6 @@
 // Whole-round micro captures share one policy between local runs and CI.
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
-using Std.Cli;
 using Z42.Project;
 
 class MicroCapture {

@@ -17,50 +17,38 @@ pub(super) fn emit_i64_narrow_bits(
     si: cranelift_codegen::ir::Value,
     to_tag: u8,
 ) -> cranelift_codegen::ir::Value {
-    // SEMANTICS: `scalar::convert_value` → `convert_from_i64` integer-narrowing
-    // arm — inline Cranelift mirror (ireduce+sextend / band-mask). Tag constants
-    // mirror `scalar::T_*` (Cranelift needs compile-time consts; the local copy
-    // is deliberate — keep in sync with the single source of truth
-    // `crate::object::TAG_*`, which `scalar::T_*` re-exports).
-    const T_I8: u8 = 0x02;
-    const T_I16: u8 = 0x03;
-    const T_I32: u8 = 0x04;
-    const T_I64: u8 = 0x05;
-    const T_U8: u8 = 0x06;
-    const T_U16: u8 = 0x07;
-    const T_U32: u8 = 0x08;
-    const T_U64: u8 = 0x09;
+    use z42_abi::types::type_tag;
     match to_tag {
         // I64 / U64: no truncation — pass through.
-        T_I64 | T_U64 => si,
+        type_tag::I64 | type_tag::U64 => si,
         // Signed narrowing: ireduce → sextend back to i64 (sign-extend bits).
-        T_I8 => {
+        type_tag::I8 => {
             let low = builder.ins().ireduce(types::I8, si);
             builder.ins().sextend(types::I64, low)
         }
-        T_I16 => {
+        type_tag::I16 => {
             let low = builder.ins().ireduce(types::I16, si);
             builder.ins().sextend(types::I64, low)
         }
-        T_I32 => {
+        type_tag::I32 => {
             let low = builder.ins().ireduce(types::I32, si);
             builder.ins().sextend(types::I64, low)
         }
         // Unsigned narrowing: zero-extend low N bits — equivalent to
         // bit-and with the mask.
-        T_U8 => {
+        type_tag::U8 => {
             let mask = builder.ins().iconst(types::I64, 0xFF);
             builder.ins().band(si, mask)
         }
-        T_U16 => {
+        type_tag::U16 => {
             let mask = builder.ins().iconst(types::I64, 0xFFFF);
             builder.ins().band(si, mask)
         }
-        T_U32 => {
+        type_tag::U32 => {
             let mask = builder.ins().iconst(types::I64, 0xFFFFFFFF);
             builder.ins().band(si, mask)
         }
-        // Caller's matches!() restricts to_tag — this is unreachable.
+        // Caller's `type_tag::is_int` restricts to_tag — this is unreachable.
         _ => si,
     }
 }
@@ -79,20 +67,10 @@ pub(super) fn emit_i64_convert(
     store_int(builder, cache, promoted, dst, result);
 }
 
-/// jit-native-convert-float: emit `frame.regs[dst] = Value::F64(src as f64)` for
-/// an integer→float `Convert`. All narrow ints are stored as `Value::I64` with
-/// the payload already sign/zero-extended to i64, so a single `fcvt_from_sint`
-/// (signed src) / `fcvt_from_uint` (unsigned src) on the i64 payload reproduces
-/// interp's `x as f64` / `u as f64` exactly (interp uses full f64 precision even
-/// for an `F32` target — no f32 rounding — so this covers both `to_tag`
-/// F32/F64). Result discriminant `TAG_F64`.
-///
-/// Reads `src` straight from memory: the Phase 2C promotion whitelist
-/// disqualifies any reg used as a non-int-`Convert` src, so `src` is never a
-/// resident Variable here.
-///
-/// SEMANTICS: `scalar::convert_value` → `convert_from_i64` int→float arm
-/// (I2F = full f64 precision, F32 target also f64). Inline Cranelift mirror.
+/// Emit `frame.regs[dst] = Value::F64(src as f64)` for an integer→float `Convert`.
+/// All narrow ints are stored as `Value::I64` with the payload already sign/zero-extended
+/// to i64, so a single `fcvt_from_sint`/`fcvt_from_uint` matches interp's full-f64
+/// precision for both `F32` and `F64` targets.
 pub(super) fn emit_int_to_f64(
     builder: &mut FunctionBuilder,
     regs_base: cranelift_codegen::ir::Value,
@@ -111,49 +89,47 @@ pub(super) fn emit_int_to_f64(
     store_f64(builder, promoted, regs_base, dst, f);
 }
 
-/// jit-native-convert-float (float→int): emit `frame.regs[dst] = Value::I64(f as T)`
-/// for an F64→integer `Convert`. Rust's `as` (used by interp `convert_from_f64`)
-/// is a *saturating* float→int cast with NaN→0; Cranelift `fcvt_to_sint_sat` /
-/// `fcvt_to_uint_sat` reproduce that byte-for-byte (same clamp-to-range, same
-/// NaN→0). Every narrow int lives as a `Value::I64` payload, so the saturated
-/// low-width result is sign/zero-extended back to i64 — matching interp's
-/// `(f as i8) as i64` / `(f as u8) as i64` etc. fix-u64-semantics: `T_U64`
-/// now saturates into the **u64** range (`fcvt_to_uint_sat`), matching interp's
-/// `convert_from_f64` `f as u64`（C# `(ulong)f`：负 → 0、超上限 → u64::MAX）.
-/// Result discriminant `TAG_I64`.
-///
-/// SEMANTICS: `scalar::convert_value` → `convert_from_f64` float→int arm
-/// (F2I = saturate + NaN→0; `T_U64` uses unsigned u64 saturation). Inline mirror
-/// via `fcvt_to_sint_sat` / `fcvt_to_uint_sat`.
+/// Emit `frame.regs[dst] = Value::I64(f as T)` for an F64→integer `Convert` via
+/// saturating `fcvt_to_sint_sat` / `fcvt_to_uint_sat` (matching Rust `as` and NaN→0).
 pub(super) fn emit_f64_to_int(
     builder: &mut FunctionBuilder,
     regs_base: cranelift_codegen::ir::Value,
     cache: &mut RegCache,
     promoted: &[bool],
-    dst: u32, src: u32, to_tag: u8,
+    dst: u32,
+    src: u32,
+    to_tag: u8,
 ) {
-    const T_I8:  u8 = 0x02;
-    const T_I16: u8 = 0x03;
-    const T_I32: u8 = 0x04;
-    const T_I64: u8 = 0x05;
-    const T_U8:  u8 = 0x06;
-    const T_U16: u8 = 0x07;
-    const T_U32: u8 = 0x08;
-    const T_U64: u8 = 0x09;
+    use z42_abi::types::type_tag;
     let f = load_f64(builder, promoted, regs_base, src);
     let result = match to_tag {
-        // Signed narrow widths: saturating fcvt to width, sign-extend to i64.
-        T_I8  => { let v = builder.ins().fcvt_to_sint_sat(types::I8,  f); builder.ins().sextend(types::I64, v) }
-        T_I16 => { let v = builder.ins().fcvt_to_sint_sat(types::I16, f); builder.ins().sextend(types::I64, v) }
-        T_I32 => { let v = builder.ins().fcvt_to_sint_sat(types::I32, f); builder.ins().sextend(types::I64, v) }
-        T_I64 => builder.ins().fcvt_to_sint_sat(types::I64, f),
-        // fix-u64-semantics: u64 饱和（负 → 0、超上限 → u64::MAX、NaN → 0）。
-        T_U64 => builder.ins().fcvt_to_uint_sat(types::I64, f),
-        // Unsigned narrow widths: saturating fcvt to width, zero-extend to i64.
-        T_U8  => { let v = builder.ins().fcvt_to_uint_sat(types::I8,  f); builder.ins().uextend(types::I64, v) }
-        T_U16 => { let v = builder.ins().fcvt_to_uint_sat(types::I16, f); builder.ins().uextend(types::I64, v) }
-        T_U32 => { let v = builder.ins().fcvt_to_uint_sat(types::I32, f); builder.ins().uextend(types::I64, v) }
-        // Caller's matches!() restricts to_tag to the eight integer widths.
+        type_tag::I8 => {
+            let v = builder.ins().fcvt_to_sint_sat(types::I8, f);
+            builder.ins().sextend(types::I64, v)
+        }
+        type_tag::I16 => {
+            let v = builder.ins().fcvt_to_sint_sat(types::I16, f);
+            builder.ins().sextend(types::I64, v)
+        }
+        type_tag::I32 => {
+            let v = builder.ins().fcvt_to_sint_sat(types::I32, f);
+            builder.ins().sextend(types::I64, v)
+        }
+        type_tag::I64 => builder.ins().fcvt_to_sint_sat(types::I64, f),
+        type_tag::U64 => builder.ins().fcvt_to_uint_sat(types::I64, f),
+        type_tag::U8 => {
+            let v = builder.ins().fcvt_to_uint_sat(types::I8, f);
+            builder.ins().uextend(types::I64, v)
+        }
+        type_tag::U16 => {
+            let v = builder.ins().fcvt_to_uint_sat(types::I16, f);
+            builder.ins().uextend(types::I64, v)
+        }
+        type_tag::U32 => {
+            let v = builder.ins().fcvt_to_uint_sat(types::I32, f);
+            builder.ins().uextend(types::I64, v)
+        }
+        // Caller's `type_tag::is_int` restricts to_tag to the eight integer widths.
         _ => builder.ins().fcvt_to_sint_sat(types::I64, f),
     };
     store_int(builder, cache, promoted, dst, result);

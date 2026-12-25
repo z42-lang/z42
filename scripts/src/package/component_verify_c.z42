@@ -1,10 +1,5 @@
 // C-only consumers: no runtime Rust dependency can mask a missing packaged library.
 namespace Z42Xtask;
-using Std.IO;
-using Std.Cli;
-using Std.Json;
-using Std.Toml;
-using Std.Collections;
 
 string _componentBundlePath(string root, string rid, string profile) {
     return Path.Join(_packagesDir(root), "z42-runtime-" + _versionsGet(root) + "-" + rid + (profile == "release" ? "" : "-" + profile));

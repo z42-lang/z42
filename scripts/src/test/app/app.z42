@@ -12,9 +12,6 @@
 // 接着的设备跑不了 Android）。`all` 跑本机支持的全部平台，最后给一张汇总表。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Cli;
-
 int _testApp(TestAppCommand c) {
     string which = c.Platform.Value;
     string step = c.Step.Value;

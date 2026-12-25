@@ -12,9 +12,6 @@
 // [platform.ios] (SoT).
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Time;
-
 // ── runtime pack (z42-runtime-<ver>-<rid>): native libraries + Frameworks + headers + libs ──
 int _buildRuntimePackageIos(string root, string rid, string version, string profile) {
     string iosMin = _vReadOr(root, "platform.ios.min_ios", "16.0");

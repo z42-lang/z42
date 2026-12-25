@@ -1,8 +1,6 @@
 // Real dependency-free Cargo fixtures verify both trees, argv and failure propagation.
 namespace Z42Xtask;
 
-using Std.IO;
-
 int _selfcheckVmBenchRunner() {
     string dir = _xtaskWork(_root(), "vm-bench-runner"); _resetDir(dir);
     try {
