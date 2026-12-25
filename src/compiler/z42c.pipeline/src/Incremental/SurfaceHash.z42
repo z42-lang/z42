@@ -318,6 +318,12 @@ internal static class SurfaceHash {
             if (raw.Decls[i] is UsingDecl) {
                 UsingDecl u = raw.Decls[i] as UsingDecl;
                 if (u.IsGlobal) { value = value + u.Name.Length.ToString() + ":" + u.Name + ";"; }
+            } else if (raw.Decls[i] is UsingAliasDecl) {
+                UsingAliasDecl ua = raw.Decls[i] as UsingAliasDecl;
+                if (ua.IsGlobal) {
+                    string sig = "alias:" + ua.Name + "=" + ua.Target.Dump();
+                    value = value + sig.Length.ToString() + ":" + sig + ";";
+                }
             }
             i = i + 1;
         }

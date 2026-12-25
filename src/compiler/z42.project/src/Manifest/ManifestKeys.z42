@@ -48,7 +48,7 @@ public static class ManifestKeys {
     public static string AndroidKeys()   { return "link/export_dir/publish_dir/app_id/display_name/version_code/version_name/min_sdk/target_sdk/permissions"; }
     public static string WasmKeys()      { return "link/export_dir/publish_dir/title"; }
     public static string WsRootKeys()    { return "workspace"; }
-    public static string WorkspaceKeys() { return "members/exclude/default_members/build/dependencies"; }
+    public static string WorkspaceKeys() { return "members/exclude/default_members/build/dependencies/syntax"; }
     public static string WsBuildKeys()   { return "output_dir/cache_dir/graph"; }
 
     /// 单项目清单：返回审计结果（`Unknown()` 错误行，不含清单路径前缀）。
@@ -80,6 +80,8 @@ public static class ManifestKeys {
         }
         ManifestKeys._runtimeMode(a, root);
         ManifestKeys._lints(a, root);
+        TomlValue syn = null;
+        if (root.TryGet("syntax", ref syn) && !syn.IsTable()) { a.Add("[syntax] must be a table"); }
         return a;
     }
 
@@ -152,6 +154,8 @@ public static class ManifestKeys {
             a.Check(w, "[workspace]", ManifestKeys.WorkspaceKeys());
             a.CheckSub(w, "build", ManifestKeys.WsBuildKeys(), "workspace.build");
             ManifestKeys._deps(a, w, "dependencies", "workspace.dependencies");
+            TomlValue wsyn = null;
+            if (w.TryGet("syntax", ref wsyn) && !wsyn.IsTable()) { a.Add("[workspace.syntax] must be a table"); }
         }
         return a;
     }

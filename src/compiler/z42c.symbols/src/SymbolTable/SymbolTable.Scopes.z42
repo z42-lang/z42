@@ -155,7 +155,7 @@ public sealed partial class SymbolTable {
     }
 
 
-    // add-type-alias：扫 CU 的 UsingAliasDecl → name → Target TypeExpr（文件级）。无别名返回 null。
+    // add-type-alias：扫 CU 的 UsingAliasDecl → name → Target TypeExpr（文件级优先于包级注入副本）。无别名返回 null。
     public static StrMap BuildAliases(CompilationUnit cu) {
         StrMap m = null;
         int i = 0;
@@ -163,11 +163,15 @@ public sealed partial class SymbolTable {
             if (cu.Decls[i] is UsingAliasDecl) {
                 UsingAliasDecl a = cu.Decls[i] as UsingAliasDecl;
                 if (m == null) { m = new StrMap(); }
-                m.Put(a.Name, a.Target);
+                if (!a.Injected || !m.ContainsKey(a.Name)) { m.Put(a.Name, a.Target); }
             }
             i = i + 1;
         }
         return m;
+    }
+
+    public bool IsTypeAlias(string name) {
+        return name != null && this.CurrentAliases != null && name.IndexOf('.') < 0 && this.CurrentAliases.Find(name) >= 0;
     }
 
     // ── 基表分流的**唯一判定**（qualified-base-name）──────────────────────────────────

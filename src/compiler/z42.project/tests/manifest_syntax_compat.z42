@@ -1,0 +1,59 @@
+// `[syntax]` / `[workspace.syntax]` 语法升级兼容配置解析与继承测试。
+namespace Z42ProjectSyntaxCompatTests;
+
+using Std.IO;
+using Z42.Project;
+using Std.Harness;
+
+[Test]
+void test_syntax_table_parses_bool_and_string_modes_sorted() {
+    string toml = "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[syntax]\n"
+        + "global_file_scope = \"warn\"\ncompat = \"migrate\"\ncontrol_flow = false\n";
+    ProjectManifest m = ManifestLoader.ParseText(toml);
+    Assert.Equal(3, m.SyntaxCount);
+    Assert.Equal("compat", m.SyntaxNames[0]);
+    Assert.Equal("str:migrate", m.RawSyntaxAt(0));
+    Assert.Equal("control_flow", m.SyntaxNames[1]);
+    Assert.Equal("false", m.RawSyntaxAt(1));
+    Assert.Equal(false, m.SyntaxValues[1]);
+    Assert.Equal("global_file_scope", m.SyntaxNames[2]);
+    Assert.Equal("str:warn", m.RawSyntaxAt(2));
+}
+
+[Test]
+void test_workspace_syntax_parses_and_inherits_into_member() {
+    string root = Path.Join(Path.GetTempPath(), "z42_ws_syntax_" + Process.CurrentId().ToString());
+    Directory.Create(Path.Join(root, "pkg/src"));
+    try {
+        File.WriteAllText(Path.Join(root, "z42.workspace.toml"),
+            "[workspace]\nmembers = [\"pkg\"]\n\n[workspace.syntax]\ncompat = \"migrate\"\ncontrol_flow = true\n");
+        File.WriteAllText(Path.Join(root, "pkg/z42.toml"),
+            "[project]\nname = \"pkg\"\nversion = \"0.1.0\"\n\n[syntax]\nglobal_file_scope = \"deny\"\n");
+        WorkspaceManifest ws = ManifestLoader.LoadWorkspace(Path.Join(root, "z42.workspace.toml"));
+        Assert.Equal(2, ws.SyntaxCount);
+        Assert.Equal("compat", ws.SyntaxNames[0]);
+        Assert.Equal("str:migrate", ws.SyntaxRawValues[0]);
+
+        ProjectManifest pm = ManifestLoader.Load(Path.Join(root, "pkg/z42.toml"));
+        Assert.Equal(2, pm.WsSyntaxCount);
+        Assert.Equal("compat", pm.WsSyntaxNames[0]);
+        Assert.Equal("str:migrate", pm.WsSyntaxRawValues[0]);
+        Assert.Equal(1, pm.SyntaxCount);
+        Assert.Equal("global_file_scope", pm.SyntaxNames[0]);
+        Assert.Equal("str:deny", pm.RawSyntaxAt(0));
+
+        pm.AddCliSyntax("compat", "str:legacy");
+        Assert.Equal(1, pm.CliSyntaxCount);
+        Assert.Equal("compat", pm.CliSyntaxNames[0]);
+        Assert.Equal("str:legacy", pm.CliSyntaxRawValues[0]);
+    } finally {
+        if (Directory.Exists(root)) { Directory.Delete(root, true); }
+    }
+}
+
+[Test]
+[ShouldThrow<ManifestException>]
+void test_syntax_table_rejects_integer_value() {
+    string toml = "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[syntax]\ncompat = 123\n";
+    ManifestLoader.ParseText(toml);
+}

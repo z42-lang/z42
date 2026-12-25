@@ -1,0 +1,7 @@
+// **负例**：可执行包里写 `[ModuleInit]` ⇒ E0487（位置与纯净度本身满足 Global.z42 契约，以独立锁定 E0487）。
+namespace Demo.ExeRejApp;
+
+using Std.IO;
+
+[ModuleInit]
+void Init() { Console.WriteLine("app-init"); }

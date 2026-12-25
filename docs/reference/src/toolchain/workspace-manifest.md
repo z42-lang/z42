@@ -21,6 +21,9 @@ default_members = ["apps/hello"]         # 默认成员子集
 
 [workspace.build]                        # 集中产物（见 L6.5）；整段可省略
 output_dir = "artifacts/${project_name}/${profile}"
+
+[workspace.syntax]                       # 全工作区默认语法与升级兼容配置；整段可省略
+compat = "migrate"
 ```
 
 | 键 | 说明 |
@@ -30,6 +33,7 @@ output_dir = "artifacts/${project_name}/${profile}"
 | `default_members` | 省略或为空时选择全部成员。条目可用成员名或相对工作区根的目录。`z42 build` 构建选中的成员及其依赖，`--workspace` 选择全部。`run`、`publish` 和 `export` 需要选定一个成员。依赖优先构建，无依赖约束时采用声明顺序，未知成员报 WS031。 [工作区命令](cli-z42.md#工作区) |
 | `dependencies` | 中央依赖声明，条目写法同 `[dependencies]`。当前只解析与校验键名，构建不消费 |
 | `build` | 接受 `output_dir`、`cache_dir` 和可选的 `graph` 子表，见 [L6.5](#l65-workspacebuild-集中产物) |
+| `syntax` | 工作区级默认语法特性与升级兼容配置，写法同工程清单 [`[syntax]`](project-extensions.md#syntax--语法特性与升级兼容开关)；成员自己的 `[syntax]` 与 CLI `--syntax` 可逐项覆盖 |
 
 ## L6.3 成员发现
 

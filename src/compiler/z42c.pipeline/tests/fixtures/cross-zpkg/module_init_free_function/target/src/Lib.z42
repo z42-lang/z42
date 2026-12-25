@@ -8,9 +8,4 @@ namespace Demo.ModInit;
 
 using Std.IO;
 
-static class Boot {
-    [ModuleInit]
-    static void Init() { Console.WriteLine("module-init"); }
-}
-
 public void Ping() { Console.WriteLine("ping"); }
