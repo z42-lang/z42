@@ -2,7 +2,6 @@ namespace Z42Devtools;
 
 using Std.Cli;
 using Std.Collections;
-using Std.IO;
 using Std.Json;
 
 internal sealed class QueryCommand : Command {

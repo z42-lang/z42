@@ -4,7 +4,6 @@
 namespace Z42Devtools;
 
 using Std.Cli;
-using Std.IO;
 using Std.Toml;
 
 void Main() {

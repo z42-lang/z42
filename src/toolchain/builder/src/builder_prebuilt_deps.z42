@@ -1,6 +1,5 @@
 namespace Z42Builder;
 
-using Std.IO;
 using Std.Collections;
 using Z42.Build;
 using Z42.IR;

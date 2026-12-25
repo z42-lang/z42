@@ -14,7 +14,6 @@
 // 零代码生成、零子进程。
 namespace Z42Builder;
 
-using Std.IO;
 using Std.Reflection;   // Assembly
 using Z42.Build;
 using Z42.Package;   // PluginCaps（只收 hook 位）
