@@ -5,9 +5,13 @@ using Std.IO;
 using Std.Collections;
 using Std.Json;
 
+bool _ciDelegatedStdlib(FlowPlan plan) {
+    return plan.Event == "pull_request" || plan.Event == "push";
+}
+
 bool _ciHostStdlibInHost(FlowPlan plan, string[] outputs, string rid) {
     return (rid == "linux-arm64" || rid == "macos-arm64" || rid == "windows-x64")
-        && plan.Event == "pull_request" && _flowCiOutput(plan, outputs, "host_checks")
+        && _ciDelegatedStdlib(plan) && _flowCiOutput(plan, outputs, "host_checks")
         && _strIn(outputs, "stdlib");
 }
 
@@ -25,16 +29,16 @@ string _ciHostMatrix(FlowPlan plan) {
 
 string _ciStdlibMatrix(FlowConfig cfg, FlowPlan plan, string[] outputs) {
     var include = JsonValue.OfArray();
-    // PR shards share one toolchain across both modes. Keep independent non-PR legs.
-    bool pr = plan.Event == "pull_request";
-    string mode = pr ? "both" : "jit";
-    if (pr && !plan.Full && _strIn(outputs, "stdlib") && _flowUnitProjects(cfg, plan, "test", "").Length == 1) {
+    // PR and main push shards share one Linux toolchain across both modes. Keep independent scheduled/manual legs.
+    bool delegated = _ciDelegatedStdlib(plan);
+    string mode = delegated ? "both" : "jit";
+    if (plan.Event == "pull_request" && !plan.Full && _strIn(outputs, "stdlib") && _flowUnitProjects(cfg, plan, "test", "").Length == 1) {
         include.Add(_ciHostLeg("linux-x64", mode, ""));
     } else {
         include.Add(_ciHostLeg("linux-x64", mode, "1/2"));
         include.Add(_ciHostLeg("linux-x64", mode, "2/2"));
     }
-    if (!pr) { include.Add(_ciHostLeg("linux-x64", "interp", "")); }
+    if (!delegated) { include.Add(_ciHostLeg("linux-x64", "interp", "")); }
     if (!_ciHostStdlibInHost(plan, outputs, "linux-arm64")) {
         include.Add(_ciHostLeg("linux-arm64", "interp", ""));
     }
@@ -85,22 +89,28 @@ int _ciTestHost(string path) {
     FlowConfig cfg = _flowConfigFor(root);
     FlowPlan plan = _flowReadPlan(cfg, path, root);
     string[] outputs = _flowOutputs(cfg, plan);
-    if (!_flowCiOutput(plan, outputs, "host_checks")) { return 0; }
-    string[] benches = null;
-    if (rid == "linux-x64" && _strIn(outputs, "bench_stdlib")) {
-        benches = _flowUnitProjects(cfg, plan, "bench", "");
+    bool hostChecks = _flowCiOutput(plan, outputs, "host_checks");
+    bool delegatedStdlib = (rid == "linux-arm64" || rid == "macos-arm64" || rid == "windows-x64")
+        && _ciDelegatedStdlib(plan) && _strIn(outputs, "stdlib");
+    if (!hostChecks && !delegatedStdlib) { return 0; }
+    int rc = 0;
+    if (hostChecks) {
+        string[] benches = null;
+        if (rid == "linux-x64" && _strIn(outputs, "bench_stdlib")) {
+            benches = _flowUnitProjects(cfg, plan, "bench", "");
+        }
+        rc = _testAll(true, _ciHostSkips(cfg, plan, rid), benches, null, plan); if (rc != 0) { return rc; }
+        rc = _ciCheckGoldenBaselines(root); if (rc != 0) { return rc; }
     }
-    int rc = _testAll(true, _ciHostSkips(cfg, plan, rid), benches, null, plan); if (rc != 0) { return rc; }
-    rc = _ciCheckGoldenBaselines(root); if (rc != 0) { return rc; }
-    if (_ciHostStdlibInHost(plan, outputs, rid)) {
+    if (delegatedStdlib) {
         rc = _testLibCore("test", _flowUnitProjects(cfg, plan, "test", ""), true,
             "", "4", "interp", null, "", "", "");
         if (rc != 0) { return rc; }
     }
-    if (_strIn(outputs, "runtime_checks")) {
+    if (hostChecks && _strIn(outputs, "runtime_checks")) {
         rc = _testRuntime(); if (rc != 0) { return rc; }
     }
-    if (plan.Event == "pull_request" && rid == "linux-x64"
+    if (hostChecks && plan.Event == "pull_request" && rid == "linux-x64"
         && Environment.GetEnvironmentVariable("GITHUB_ACTIONS", "") == "true" && _ciMergeLatestMain(root)) {
         return _checkDiagCodes();
     }
