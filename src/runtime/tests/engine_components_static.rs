@@ -87,7 +87,7 @@ fn jit_fallback_uses_the_bound_baseline_provider() {
     struct Baseline;
     impl Engine for Baseline {
         fn invoke(&self, _: &VmContext, _: &Module, func: &z42::metadata::Function,
-            args: CallArgs<'_>, _: &[String]) -> anyhow::Result<ExecOutcome> {
+            args: CallArgs<'_>, _: &[std::sync::Arc<str>]) -> anyhow::Result<ExecOutcome> {
             anyhow::ensure!(func.name == "Demo.Main" && matches!(args, CallArgs::Values([])));
             Ok(ExecOutcome::Returned(Some(Value::I64(17))))
         }
