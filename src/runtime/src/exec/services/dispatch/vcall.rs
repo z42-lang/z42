@@ -49,7 +49,14 @@ unsafe fn dispatch_vcall_common(
     null_err_rc: u8,
     on_local: impl FnOnce(&Function, Option<usize>, Value, &[Value], &[u32], Option<&FieldIcEntry>) -> u8,
 ) -> u8 {
+    struct ResetTopPc<'a>(&'a VmContext);
+    impl Drop for ResetTopPc<'_> {
+        fn drop(&mut self) {
+            self.0.exec().set_top_frame_pc(crate::exec::frames::PC_UNSET);
+        }
+    }
     ctx.exec().set_top_frame_pc(caller_offset);
+    let _reset_pc = ResetTopPc(ctx);
 
     let regs = unsafe { native_regs(frame) };
     let obj_val = match reg_ref(regs, obj) {
