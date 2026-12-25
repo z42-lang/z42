@@ -2499,5 +2499,286 @@ fn inline_vcall_packed_hoist_reads_fast_and_falls_back_on_mismatch_stale_and_non
     assert_eq!(FALLBACK_GET_HITS.load(Ordering::Relaxed), 2);
 }
 
+#[test]
+fn char_int_conversions_stay_inline_and_fall_back_on_invalid_scalar() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
+    static CONVERT_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    extern "C" fn stub_convert(
+        frame_ptr: *mut u8,
+        _: *const u8,
+        dst: u32,
+        _: u32,
+        to_tag: u32,
+    ) -> u8 {
+        CONVERT_CALLS.fetch_add(1, Ordering::Relaxed);
+        if to_tag == 0x01 {
+            return 1;
+        }
+        let frame = unsafe { &mut *(frame_ptr as *mut TestFrame) };
+        let regs = unsafe { core::slice::from_raw_parts_mut(frame.regs_ptr, frame.regs_len) };
+        regs[dst as usize] = i64_val(-999);
+        0
+    }
+
+    let mut layout: VmLayout = unsafe { core::mem::zeroed() };
+    layout.abi_version = VM_LAYOUT_VERSION;
+    layout.struct_size = core::mem::size_of::<VmLayout>() as u32;
+    layout.value_stride = core::mem::size_of::<AbiValue>() as i64;
+    layout.jit_frame_regs_ptr_offset = core::mem::offset_of!(TestFrame, regs_ptr) as i32;
+    layout.jit_frame_ret_offset = core::mem::offset_of!(TestFrame, ret) as i32;
+    layout.jit_frame_has_ret_offset = core::mem::offset_of!(TestFrame, has_ret) as i32;
+    layout.vm_stack_limit_offset = core::mem::offset_of!(TestCtx, stack_limit) as i32;
+    layout.vm_safepoint_skip_offset = core::mem::offset_of!(TestCtx, safepoint_skip) as i32;
+
+    let symbols = [
+        HelperSymbol::new("jit_stack_overflow", stub_void as *const c_void),
+        HelperSymbol::new("jit_check_safepoint_slow", stub_void as *const c_void),
+        HelperSymbol::new(
+            "jit_null_locals",
+            crate::helpers::call::jit_null_locals as *const c_void,
+        ),
+        HelperSymbol::new("jit_convert", stub_convert as *const c_void),
+    ];
+    let mut compiler = LazyCompiler::setup(layout, &symbols, IrCompilerConfig::default()).unwrap();
+
+    // 1) Char -> I32 (0x04) and Char -> I8 (0x02)
+    let insns_c2i32 = [IrInsn::Convert { dst: 1, src: 0, to_tag: 0x04 }];
+    let insns_c2i8 = [IrInsn::Convert { dst: 1, src: 0, to_tag: 0x02 }];
+    let blocks_c2i = [IrBlock {
+        insns_start: 0,
+        insns_len: 1,
+        terminator: IrTerm::RetVal { reg: 1 },
+    }];
+    let rt_c2i32 = [IrType::Char, IrType::I32];
+    let rt_c2i8 = [IrType::Char, IrType::I8];
+    let fn_c2i32 = IrFunction {
+        abi_version: IR_VERSION,
+        struct_size: core::mem::size_of::<IrFunction>() as u32,
+        name: AbiStr::from_str("char_to_i32_test"),
+        max_reg: 1,
+        param_count: 1,
+        reg_types_ptr: rt_c2i32.as_ptr(),
+        reg_types_len: rt_c2i32.len(),
+        blocks_ptr: blocks_c2i.as_ptr(),
+        blocks_len: blocks_c2i.len(),
+        insns_ptr: insns_c2i32.as_ptr(),
+        insns_len: insns_c2i32.len(),
+        ..IrFunction::EMPTY
+    };
+    let fn_c2i8 = IrFunction {
+        name: AbiStr::from_str("char_to_i8_test"),
+        reg_types_ptr: rt_c2i8.as_ptr(),
+        reg_types_len: rt_c2i8.len(),
+        insns_ptr: insns_c2i8.as_ptr(),
+        insns_len: insns_c2i8.len(),
+        ..fn_c2i32
+    };
+    let code_c2i32 = compiler.compile_fn(&fn_c2i32, None).unwrap();
+    let code_c2i8 = compiler.compile_fn(&fn_c2i8, None).unwrap();
+
+    CONVERT_CALLS.store(0, Ordering::Relaxed);
+    let mut regs = [AbiValue::NULL; 2];
+    regs[0] = AbiValue::from_char('A');
+    let (rc, ret) = unsafe { invoke(code_c2i32, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload as i64, 65);
+    let (rc, ret) = unsafe { invoke(code_c2i8, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload as i64, 65);
+    assert_eq!(CONVERT_CALLS.load(Ordering::Relaxed), 0);
+
+    // 0x00FF -> 255 as I32 and -1 as I8
+    regs = [AbiValue::NULL; 2];
+    regs[0] = AbiValue::from_char('\u{00FF}');
+    let (rc, ret) = unsafe { invoke(code_c2i32, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload as i64, 255);
+    let (rc, ret) = unsafe { invoke(code_c2i8, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload as i64, -1);
+    assert_eq!(CONVERT_CALLS.load(Ordering::Relaxed), 0);
+
+    // Unexpected runtime tag falls back to jit_convert
+    regs = [AbiValue::NULL; 2];
+    regs[0] = AbiValue::NULL;
+    let (rc, ret) = unsafe { invoke(code_c2i32, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload as i64, -999);
+    assert_eq!(CONVERT_CALLS.load(Ordering::Relaxed), 1);
+
+    // 2) I32 -> Char (0x01)
+    let insns_i2c = [IrInsn::Convert { dst: 1, src: 0, to_tag: 0x01 }];
+    let blocks_i2c = [IrBlock {
+        insns_start: 0,
+        insns_len: 1,
+        terminator: IrTerm::RetVal { reg: 1 },
+    }];
+    let rt_i2c = [IrType::I32, IrType::Char];
+    let fn_i2c = IrFunction {
+        abi_version: IR_VERSION,
+        struct_size: core::mem::size_of::<IrFunction>() as u32,
+        name: AbiStr::from_str("int_to_char_test"),
+        max_reg: 1,
+        param_count: 1,
+        reg_types_ptr: rt_i2c.as_ptr(),
+        reg_types_len: rt_i2c.len(),
+        blocks_ptr: blocks_i2c.as_ptr(),
+        blocks_len: blocks_i2c.len(),
+        insns_ptr: insns_i2c.as_ptr(),
+        insns_len: insns_i2c.len(),
+        ..IrFunction::EMPTY
+    };
+    let code_i2c = compiler.compile_fn(&fn_i2c, None).unwrap();
+
+    for scalar in [0i64, 65, 0xD7FF, 0xE000, 0x10_FFFF] {
+        CONVERT_CALLS.store(0, Ordering::Relaxed);
+        let mut r = [AbiValue::NULL; 2];
+        r[0] = i64_val(scalar);
+        let (rc, ret) = unsafe { invoke(code_i2c, &mut r) };
+        assert_eq!(rc, 0, "scalar {scalar:#x} should convert inline");
+        assert_eq!(ret.unwrap().tag, z42_abi::types::value_tag::CHAR);
+        assert_eq!(ret.unwrap().payload as i64, scalar);
+        assert_eq!(CONVERT_CALLS.load(Ordering::Relaxed), 0);
+    }
+
+    for invalid in [0xD800i64, 0xDFFF, 0x11_0000, -1] {
+        CONVERT_CALLS.store(0, Ordering::Relaxed);
+        let mut r = [AbiValue::NULL; 2];
+        r[0] = i64_val(invalid);
+        let (rc, _) = unsafe { invoke(code_i2c, &mut r) };
+        assert_eq!(rc, 1, "invalid scalar {invalid:#x} must hit fallback");
+        assert_eq!(CONVERT_CALLS.load(Ordering::Relaxed), 1);
+    }
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn null_and_string_eq_ne_use_inline_fast_paths() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
+    static EQ_STR_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static EQ_HELPER_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static NE_HELPER_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    #[repr(C, align(8))]
+    struct FakeStr {
+        len: u32,
+        data: [u8; 8],
+    }
+
+    extern "C" fn stub_eq_str(_: *const u8, pa: *const AbiValue, pb: *const AbiValue) -> u8 {
+        EQ_STR_CALLS.fetch_add(1, Ordering::Relaxed);
+        let a = unsafe { &*((*pa).payload as *const FakeStr) };
+        let b = unsafe { &*((*pb).payload as *const FakeStr) };
+        u8::from(a.len == b.len && a.data[..a.len as usize] == b.data[..b.len as usize])
+    }
+    extern "C" fn stub_eq(_: *mut u8, _: *const u8, _: u32, _: u32, _: u32) {
+        EQ_HELPER_CALLS.fetch_add(1, Ordering::Relaxed);
+    }
+    extern "C" fn stub_ne(_: *mut u8, _: *const u8, _: u32, _: u32, _: u32) {
+        NE_HELPER_CALLS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    let mut layout: VmLayout = unsafe { core::mem::zeroed() };
+    layout.abi_version = VM_LAYOUT_VERSION;
+    layout.struct_size = core::mem::size_of::<VmLayout>() as u32;
+    layout.value_stride = core::mem::size_of::<AbiValue>() as i64;
+    layout.jit_frame_regs_ptr_offset = core::mem::offset_of!(TestFrame, regs_ptr) as i32;
+    layout.jit_frame_ret_offset = core::mem::offset_of!(TestFrame, ret) as i32;
+    layout.jit_frame_has_ret_offset = core::mem::offset_of!(TestFrame, has_ret) as i32;
+    layout.vm_stack_limit_offset = core::mem::offset_of!(TestCtx, stack_limit) as i32;
+    layout.vm_safepoint_skip_offset = core::mem::offset_of!(TestCtx, safepoint_skip) as i32;
+    layout.str_handle_addr_mask = !0u64;
+    layout.str_len_offset = 0;
+    layout.str_data_offset = 4;
+
+    let symbols = [
+        HelperSymbol::new("jit_stack_overflow", stub_void as *const c_void),
+        HelperSymbol::new("jit_check_safepoint_slow", stub_void as *const c_void),
+        HelperSymbol::new(
+            "jit_null_locals",
+            crate::helpers::call::jit_null_locals as *const c_void,
+        ),
+        HelperSymbol::new("jit_eq_str", stub_eq_str as *const c_void),
+        HelperSymbol::new("jit_eq", stub_eq as *const c_void),
+        HelperSymbol::new("jit_ne", stub_ne as *const c_void),
+    ];
+    let mut compiler = LazyCompiler::setup(layout, &symbols, IrCompilerConfig::default()).unwrap();
+
+    let insns_eq = [IrInsn::Eq { dst: 2, a: 0, b: 1 }];
+    let insns_ne = [IrInsn::Ne { dst: 2, a: 0, b: 1 }];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: 1,
+        terminator: IrTerm::RetVal { reg: 2 },
+    }];
+    let rt = [IrType::Unknown, IrType::Unknown, IrType::Bool];
+    let fn_eq = IrFunction {
+        abi_version: IR_VERSION,
+        struct_size: core::mem::size_of::<IrFunction>() as u32,
+        name: AbiStr::from_str("null_str_eq_test"),
+        max_reg: 2,
+        param_count: 2,
+        reg_types_ptr: rt.as_ptr(),
+        reg_types_len: rt.len(),
+        blocks_ptr: blocks.as_ptr(),
+        blocks_len: blocks.len(),
+        insns_ptr: insns_eq.as_ptr(),
+        insns_len: insns_eq.len(),
+        ..IrFunction::EMPTY
+    };
+    let fn_ne = IrFunction {
+        name: AbiStr::from_str("null_str_ne_test"),
+        insns_ptr: insns_ne.as_ptr(),
+        insns_len: insns_ne.len(),
+        ..fn_eq
+    };
+    let code_eq = compiler.compile_fn(&fn_eq, None).unwrap();
+    let code_ne = compiler.compile_fn(&fn_ne, None).unwrap();
+
+    // Null == Null and Null != Null stay inline (zero helper calls).
+    EQ_HELPER_CALLS.store(0, Ordering::Relaxed);
+    NE_HELPER_CALLS.store(0, Ordering::Relaxed);
+    let mut regs = [AbiValue::NULL, AbiValue::NULL, AbiValue::NULL];
+    let (rc, ret) = unsafe { invoke(code_eq, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload, 1);
+    let (rc, ret) = unsafe { invoke(code_ne, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload, 0);
+    assert_eq!(EQ_HELPER_CALLS.load(Ordering::Relaxed), 0);
+    assert_eq!(NE_HELPER_CALLS.load(Ordering::Relaxed), 0);
+
+    // String length mismatch short-circuits inline (zero jit_eq_str calls).
+    let s_ab = FakeStr { len: 2, data: *b"ab\0\0\0\0\0\0" };
+    let s_abc = FakeStr { len: 3, data: *b"abc\0\0\0\0\0" };
+    let s_ab2 = FakeStr { len: 2, data: *b"ab\0\0\0\0\0\0" };
+    let v_ab = AbiValue { tag: z42_abi::types::value_tag::STR, _pad: [0; 7], payload: &s_ab as *const _ as u64 };
+    let v_abc = AbiValue { tag: z42_abi::types::value_tag::STR, _pad: [0; 7], payload: &s_abc as *const _ as u64 };
+    let v_ab2 = AbiValue { tag: z42_abi::types::value_tag::STR, _pad: [0; 7], payload: &s_ab2 as *const _ as u64 };
+
+    EQ_STR_CALLS.store(0, Ordering::Relaxed);
+    let mut regs = [v_ab, v_abc, AbiValue::NULL];
+    let (rc, ret) = unsafe { invoke(code_eq, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload, 0);
+    let (rc, ret) = unsafe { invoke(code_ne, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload, 1);
+    assert_eq!(EQ_STR_CALLS.load(Ordering::Relaxed), 0);
+
+    // Same-length distinct handles invoke jit_eq_str and return true / false.
+    let mut regs = [v_ab, v_ab2, AbiValue::NULL];
+    let (rc, ret) = unsafe { invoke(code_eq, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload, 1);
+    let (rc, ret) = unsafe { invoke(code_ne, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload, 0);
+    assert_eq!(EQ_STR_CALLS.load(Ordering::Relaxed), 2);
+}
+
 
 

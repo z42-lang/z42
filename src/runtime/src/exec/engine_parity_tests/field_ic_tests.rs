@@ -848,3 +848,40 @@ fn chained_ref_field_get_forwards_receiver_to_field_get() {
     assert!(null_out.unwrap_err().contains("cannot read field `v` of a null reference"));
 }
 
+#[test]
+fn unknown_typed_field_get_uses_inline_ref_ic_and_falls_back_for_prim() {
+    use IrType::*;
+    let m = module(vec![func(
+        "T.UnknownGet",
+        1,
+        &[Ref, Unknown],
+        vec![block("entry", vec![get(1, 0, "slot")], ret(1))],
+    )]);
+    let vm = VmContext::new();
+    let ref_holder = class("RefHolder", 0x7100_0030, &[("slot", F::Ref)]);
+    let prim_holder = class("PrimHolder", 0x7100_0031, &[("slot", F::I64)]);
+    let payload_cls = class("Payload", 0x7100_0032, &[("x", F::I64)]);
+
+    let p = new_obj(&vm, &payload_cls, 1);
+    let h_ref = new_obj(&vm, &ref_holder, 1);
+    let Value::Object(r_hr) = h_ref else { unreachable!() };
+    r_hr.borrow().set_field_value(0, &p);
+
+    let h_null = new_obj(&vm, &ref_holder, 1);
+
+    let h_prim = new_obj(&vm, &prim_holder, 1);
+    let Value::Object(r_hp) = h_prim else { unreachable!() };
+    r_hp.borrow().set_field_value(0, &Value::I64(77));
+
+    let j = Jitted::new(&vm, &m, 0);
+    assert_eq!(j.run(&[h_ref]), (Ok(p), 1), "cold warms KIND_REF IC");
+    assert_eq!(j.run(&[h_ref]), (Ok(p), 0), "warm Unknown ref read is native");
+    assert_eq!(j.run(&[h_null]), (Ok(Value::Null), 0), "warm Unknown null read is native");
+    assert_eq!(interp(&m, 0, &[h_ref]), p);
+    assert_eq!(interp(&m, 0, &[h_null]), Value::Null);
+
+    // Primitive cell under the same Unknown-typed site misses KIND_REF guard and falls back.
+    assert_eq!(j.run(&[h_prim]), (Ok(Value::I64(77)), 1));
+    assert_eq!(interp(&m, 0, &[h_prim]), Value::I64(77));
+}
+

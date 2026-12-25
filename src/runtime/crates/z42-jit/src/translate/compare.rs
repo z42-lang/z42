@@ -133,6 +133,25 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             self.builder.ins().jump(done_blk, &[]);
 
             self.builder.switch_to_block(compare_contents);
+            if cfg!(target_pointer_width = "64") && self.layout.str_handle_addr_mask != 0 {
+                let flags = MemFlagsData::trusted();
+                let mask = self.layout.str_handle_addr_mask as i64;
+                let ha = self.builder.ins().band_imm_s(lhs, mask);
+                let hb = self.builder.ins().band_imm_s(rhs, mask);
+                let la = self.builder.ins().uload32(flags, ha, self.layout.str_len_offset);
+                let lb = self.builder.ins().uload32(flags, hb, self.layout.str_len_offset);
+                let same_len = self.builder.ins().icmp(IntCC::Equal, la, lb);
+                let call_eq = self.builder.create_block();
+                let diff_len = self.builder.create_block();
+                self.builder.ins().brif(same_len, call_eq, &[], diff_len, &[]);
+
+                self.builder.switch_to_block(diff_len);
+                let res = self.builder.ins().iconst(types::I8, i64::from(kind == CmpKind::Ne));
+                store_const_tag(self.builder, d_addr, TAG_BOOL, res);
+                self.builder.ins().jump(done_blk, &[]);
+
+                self.builder.switch_to_block(call_eq);
+            }
             let inst = self.builder.ins().call(self.hr_eq_str, &[self.ctx_val, a_addr, b_addr]);
             let mut r = self.builder.inst_results(inst)[0];
             if kind == CmpKind::Ne {
@@ -147,13 +166,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             let slow_blk = self.builder.create_block();
             let a_null = self.builder.ins().icmp_imm_s(IntCC::Equal, ta, TAG_NULL as i64);
             let b_null = self.builder.ins().icmp_imm_s(IntCC::Equal, tb, TAG_NULL as i64);
-            let cross_null = self.builder.ins().bxor(a_null, b_null);
-            self.builder.ins().brif(cross_null, fast_null, &[], slow_blk, &[]);
+            let any_null = self.builder.ins().bor(a_null, b_null);
+            self.builder.ins().brif(any_null, fast_null, &[], slow_blk, &[]);
             self.builder.switch_to_block(fast_null);
-            let v = self
-                .builder
-                .ins()
-                .iconst(types::I8, if kind == CmpKind::Eq { 0 } else { 1 });
+            let v = if kind == CmpKind::Eq {
+                self.builder.ins().icmp(IntCC::Equal, a_null, b_null)
+            } else {
+                self.builder.ins().icmp(IntCC::NotEqual, a_null, b_null)
+            };
             store_const_tag(self.builder, d_addr, TAG_BOOL, v);
             self.builder.ins().jump(done_blk, &[]);
             self.builder.switch_to_block(slow_blk);

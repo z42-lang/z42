@@ -386,6 +386,32 @@ pub(crate) unsafe extern "C" fn jit_eq_str(
     let a = unsafe { *pa };
     let b = unsafe { *pb };
     let rt = unsafe { jit_rt(ctx) };
+    #[cfg(target_pointer_width = "64")]
+    {
+        let layout = &rt.services.layout;
+        if a.tag == value_tag::STR
+            && b.tag == value_tag::STR
+            && layout.str_handle_addr_mask != 0
+        {
+            if a.payload == b.payload {
+                return 1;
+            }
+            let ha = (a.payload & layout.str_handle_addr_mask) as *const u8;
+            let hb = (b.payload & layout.str_handle_addr_mask) as *const u8;
+            let la = unsafe { *(ha.offset(layout.str_len_offset as isize).cast::<u32>()) } as usize;
+            let lb = unsafe { *(hb.offset(layout.str_len_offset as isize).cast::<u32>()) } as usize;
+            if la != lb {
+                return 0;
+            }
+            let sa = unsafe {
+                core::slice::from_raw_parts(ha.offset(layout.str_data_offset as isize), la)
+            };
+            let sb = unsafe {
+                core::slice::from_raw_parts(hb.offset(layout.str_data_offset as isize), lb)
+            };
+            return u8::from(sa == sb);
+        }
+    }
     unsafe { (rt.services.object.str_eq)(a, b) }
 }
 

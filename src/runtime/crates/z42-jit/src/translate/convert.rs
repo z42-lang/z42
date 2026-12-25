@@ -8,6 +8,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     pub(super) fn tr_convert(&mut self, instr: &IrInsn) -> Result<(), String> {
         match *instr {
             IrInsn::Convert { dst, src, to_tag } => {
+                const T_CHAR: u8 = 0x01;
                 const T_I8: u8 = 0x02;
                 const T_I16: u8 = 0x03;
                 const T_I32: u8 = 0x04;
@@ -65,10 +66,51 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         src,
                         src_signed,
                     );
-                } else if src_ty == IrType::Unknown && to_int {
-                    // Generic/erased container reads (`List<T>.get_Item`) return `Unknown`
-                    // followed by `Convert` to the instantiated primitive type. Guard on
-                    // `TAG_I64` inline and fall back to `hr_convert` only for boxed/other tags.
+                } else if src_is_int && to_tag == T_CHAR {
+                    let fast_blk = self.builder.create_block();
+                    let slow_blk = self.builder.create_block();
+                    let done_blk = self.builder.create_block();
+                    self.builder.set_cold_block(slow_blk);
+                    if self.in_cold_path {
+                        self.builder.set_cold_block(fast_blk);
+                        self.builder.set_cold_block(done_blk);
+                    }
+                    let si = load_int(self.builder, self.cache, self.promoted, self.regs_base, src);
+                    let u = self.builder.ins().band_imm_u(si, 0xFFFF_FFFF);
+                    let in_range = self
+                        .builder
+                        .ins()
+                        .icmp_imm_u(IntCC::UnsignedLessThanOrEqual, u, 0x10_FFFF);
+                    let high = self.builder.ins().band_imm_u(u, 0xFFFF_F800);
+                    let not_surrogate =
+                        self.builder.ins().icmp_imm_u(IntCC::NotEqual, high, 0xD800);
+                    let valid = self.builder.ins().band(in_range, not_surrogate);
+                    self.builder.ins().brif(valid, fast_blk, &[], slow_blk, &[]);
+
+                    self.builder.switch_to_block(fast_blk);
+                    let dst_addr = reg_addr(self.builder, self.regs_base, dst);
+                    store_const_tag(self.builder, dst_addr, TAG_CHAR, u);
+                    self.builder.ins().jump(done_blk, &[]);
+
+                    self.builder.switch_to_block(slow_blk);
+                    self.spill_promoted_reg(src);
+                    let d = self.ri(dst);
+                    let s = self.ri(src);
+                    let t = self.builder.ins().iconst(types::I32, to_tag as i64);
+                    let inst = self
+                        .builder
+                        .ins()
+                        .call(self.hr_convert, &[self.frame_val, self.ctx_val, d, s, t]);
+                    let ret = self.builder.inst_results(inst)[0];
+                    self.check(ret);
+                    self.builder.ins().jump(done_blk, &[]);
+
+                    self.builder.switch_to_block(done_blk);
+                } else if (src_ty == IrType::Unknown || src_ty == IrType::Char) && to_int {
+                    // Generic/erased container reads (`List<T>.get_Item`) return `Unknown`, and
+                    // `char -> int` casts carry `TAG_CHAR`; guard on the expected runtime tag
+                    // inline and fall back to `hr_convert` only for boxed/other tags.
+                    let expected_tag = if src_ty == IrType::Char { TAG_CHAR } else { TAG_I64 };
                     let fast_blk = self.builder.create_block();
                     let slow_blk = self.builder.create_block();
                     let done_blk = self.builder.create_block();
@@ -80,13 +122,13 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
                     let src_addr = reg_addr(self.builder, self.regs_base, src);
                     let src_tag = load_tag(self.builder, src_addr);
-                    let is_i64 = self
+                    let tag_ok = self
                         .builder
                         .ins()
-                        .icmp_imm_s(IntCC::Equal, src_tag, TAG_I64 as i64);
+                        .icmp_imm_s(IntCC::Equal, src_tag, expected_tag as i64);
                     self.builder
                         .ins()
-                        .brif(is_i64, fast_blk, &[], slow_blk, &[]);
+                        .brif(tag_ok, fast_blk, &[], slow_blk, &[]);
 
                     self.builder.switch_to_block(fast_blk);
                     let si = load_payload_i64(self.builder, src_addr);

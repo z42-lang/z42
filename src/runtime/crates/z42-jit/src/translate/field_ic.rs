@@ -38,7 +38,9 @@ impl InlineCell {
         if let Some(p) = field_prim_kind(rt, reg, layout) {
             return Some(InlineCell::Prim(p));
         }
-        (is_typed(rt, reg, IrType::Ref) || is_typed(rt, reg, IrType::Str))
+        (is_typed(rt, reg, IrType::Ref)
+            || is_typed(rt, reg, IrType::Str)
+            || is_typed(rt, reg, IrType::Unknown))
             .then_some(InlineCell::Ref)
     }
 }
