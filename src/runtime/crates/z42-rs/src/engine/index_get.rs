@@ -7,11 +7,11 @@
 //! semantics on out-of-range indices, polymorphic receivers, or struct arrays.
 
 use core::ffi::c_void;
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use crate::engine::append::MONO_EMPTY;
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 use crate::engine::append::{match_field_ic_tid, object_header_and_tid_payload};
 use crate::engine::ir::{IrBlock, IrFunction, IrInsn, IrTerm, IrType};
 use crate::engine::layout::VmLayout;
@@ -36,9 +36,9 @@ pub struct GuardedIndexGet {
     pub count: *const c_void,
     pub array: *const c_void,
     pub tag_guard: Option<(*const c_void, i32)>,
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     fast_mono: AtomicU64,
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     fast_tag: AtomicU64,
 }
 
@@ -65,26 +65,26 @@ impl GuardedIndexGet {
             count,
             array,
             tag_guard,
-            #[cfg(target_pointer_width = "64")]
+            #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
             fast_mono: AtomicU64::new(MONO_EMPTY),
-            #[cfg(target_pointer_width = "64")]
+            #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
             fast_tag: AtomicU64::new(0),
         }
     }
 
     /// Read the cached packed `(tid << 32 | count_off << 16 | arr_off)` word,
-    /// or [`MONO_EMPTY`] when unpopulated, on 32-bit hosts, or when a tag guard
+    /// or [`MONO_EMPTY`] when unpopulated, on unsupported hosts, or when a tag guard
     /// is present (use [`Self::fast_mono_and_tag`] for tag-aware callers).
     #[inline]
     pub fn fast_mono_word(&self) -> u64 {
         if self.tag_guard.is_some() {
             return MONO_EMPTY;
         }
-        #[cfg(target_pointer_width = "64")]
+        #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
         {
             self.fast_mono.load(Ordering::Acquire)
         }
-        #[cfg(not(target_pointer_width = "64"))]
+        #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
         {
             MONO_EMPTY
         }
@@ -95,7 +95,7 @@ impl GuardedIndexGet {
     /// `tag_off = ((tag_guard >> 32) & 0xFFFF)`, `expected = tag_guard as i32`.
     #[inline]
     pub fn fast_mono_and_tag(&self) -> (u64, u64) {
-        #[cfg(target_pointer_width = "64")]
+        #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
         {
             let mono = self.fast_mono.load(Ordering::Acquire);
             if mono == MONO_EMPTY || mono == 0 {
@@ -103,7 +103,7 @@ impl GuardedIndexGet {
             }
             (mono, self.fast_tag.load(Ordering::Relaxed))
         }
-        #[cfg(not(target_pointer_width = "64"))]
+        #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
         {
             (MONO_EMPTY, 0)
         }
@@ -318,12 +318,12 @@ impl GuardedIndexGet {
         obj: AbiValue,
         idx: AbiValue,
     ) -> Option<AbiValue> {
-        #[cfg(not(target_pointer_width = "64"))]
+        #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
         {
             let _ = (layout, mono, obj, idx);
             None
         }
-        #[cfg(target_pointer_width = "64")]
+        #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
         {
             if obj.tag != value_tag::OBJECT
                 || idx.tag != value_tag::I64
@@ -361,12 +361,12 @@ impl GuardedIndexGet {
         obj: AbiValue,
         idx: AbiValue,
     ) -> Option<AbiValue> {
-        #[cfg(not(target_pointer_width = "64"))]
+        #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
         {
             let _ = (layout, obj, idx);
             None
         }
-        #[cfg(target_pointer_width = "64")]
+        #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
         {
             if obj.tag != value_tag::OBJECT || idx.tag != value_tag::I64 {
                 return None;
@@ -400,7 +400,7 @@ impl GuardedIndexGet {
         }
     }
 
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     #[cold]
     unsafe fn try_get_slow(
         &self,
@@ -492,7 +492,7 @@ pub(crate) fn match_leading_tag_guard<'a>(
     Some((*tag_ic, expected, next_idx))
 }
 
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 #[inline(always)]
 unsafe fn get_at_offsets(
     layout: &VmLayout,
@@ -514,7 +514,7 @@ unsafe fn get_at_offsets(
     unsafe { try_array_get_raw(layout, arr_handle, idx_i64 as u64) }
 }
 
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 #[inline(always)]
 unsafe fn try_array_get_raw(
     layout: &VmLayout,
@@ -527,7 +527,7 @@ unsafe fn try_array_get_raw(
     if actual_gen != expected_gen {
         return None;
     }
-    let kind_word = unsafe { *(hdr.offset(layout.arr_kind_offset as isize).cast::<u64>()) };
+    let kind_word = unsafe { *(hdr.offset(layout.arr_kind_offset as isize).cast::<usize>()) } as u64;
     let mode_u8 = (kind_word & (layout.arr_mode_mask_bits as u64)) as u8;
     let size = unsafe { *(hdr.offset(layout.arr_size_offset as isize).cast::<u32>()) };
     let data = unsafe { hdr.offset(layout.arr_data_offset as isize) };

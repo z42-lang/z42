@@ -150,7 +150,7 @@ public sealed class JsonParser {
         if (p >= n) { throw this.Err("unexpected end of input"); }
         byte b = bs[p];
         JsonValue v = null;
-        if (b == 34) { v = JsonValue.OfString(this.ParseString()); }
+        if (b == 34) { v = this.ParseStringValue(p); }
         else if (b == 123) { v = this.ParseObject(); }
         else if (b == 91) { v = this.ParseArray(); }
         else if (b == 116) { v = this.ParseTrue(p); }
@@ -260,6 +260,29 @@ public sealed class JsonParser {
             p++;
         }
         return this.ParseEscapedString(start, p);
+    }
+
+    private JsonValue ParseStringValue(int p) {
+        byte[] bs = this._bytes;
+        int n = this._len;
+        int start = p + 1;
+        p = start;
+        while (p < n) {
+            byte b = bs[p];
+            if (b == 34) {
+                this._pos = p + 1;
+                int len = p - start;
+                if (len == 0) { return JsonValue._emptyStringSingleton; }
+                if (len == 1) {
+                    int c = bs[start];
+                    if (c >= 32 && c <= 126) { return JsonValue._asciiCharValues[c - 32]; }
+                }
+                return JsonValue.OfString(String.FromUtf8(bs, start, len));
+            }
+            if (b == 92 || b < 32) { break; }
+            p++;
+        }
+        return JsonValue.OfString(this.ParseEscapedString(start, p));
     }
 
     private string ParseString() {

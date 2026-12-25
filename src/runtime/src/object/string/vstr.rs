@@ -57,6 +57,7 @@ use crate::object::header::{BlockType, VarGcRef};
 /// docs. `Copy` because the handle is a plain pointer with no owned resource (the
 /// GC owns the block); cloning is a bitwise copy.
 #[derive(Clone, Copy)]
+#[repr(transparent)]
 pub struct Str {
     /// Handle to the `BlockType::Str` GC block (`{GcBlockHeader, UTF-8 bytes}`).
     block: VarGcRef,

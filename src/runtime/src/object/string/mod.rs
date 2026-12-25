@@ -17,7 +17,7 @@
 mod vstr;
 mod str_meta;
 pub(crate) mod ascii;
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 pub mod jit_layout;
 pub use str_meta::{byte_range, char_at, char_len};
 pub use vstr::Str;
