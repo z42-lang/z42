@@ -130,20 +130,21 @@ mkdir -p artifacts && cp -R <warm 树>/artifacts/xtask artifacts/
 
 ## 5. z42c 的编译阶段转储
 
-改编译器时用的调试面（`src/compiler/z42c.driver/src/Main.z42`）。需要 stdlib 的调用前缀
+改编译器时用的调试面（`src/compiler/z42c.driver/src/Commands/DriverCommand.z42`）。需要 stdlib 的调用前缀
 `Z42_LIBS="$PWD/.z42/libs"`：
 
 | 命令 | 输出 |
 |---|---|
-| `z42c --dump-keywords` | 关键字表，一行一个（vscode 语法门拿它对账） |
-| `z42c --dump-tokens <f.z42>` | token 流 |
-| `z42c --dump-ast <f.z42>` | AST s-表达式 |
-| `z42c --dump-doc <f.z42>` | 每个声明挂到的 doc 注释（`<种类> <名字> = <原文>`），未认领的块记作 `orphan@<行>` |
-| `z42c --dump-bound <f.z42>` | 类型检查后的 Bound 树（含类型注解 + 诊断计数） |
-| `z42c --dump-ir <f.z42> [--opt-all]` | `.zasm` 风格的 IR 文本：与 `--emit-zbc` 同一条编译（`Z42_LIBS` 解析依赖、有错只报诊断不出 IR） |
-| `z42c --emit-zbc <f.z42> <out.zbc> [--opt-all]` | 单文件编到 `.zbc` |
+| `z42c dump keywords` | 关键字表，一行一个（vscode 语法门拿它对账） |
+| `z42c dump tokens <f.z42>` | token 流 |
+| `z42c dump ast <f.z42>` | AST s-表达式 |
+| `z42c dump doc <f.z42>` | 每个声明挂到的 doc 注释（`<种类> <名字> = <原文>`），未认领的块记作 `orphan@<行>` |
+| `z42c dump bound <f.z42>` | 类型检查后的 Bound 树（含类型注解 + 诊断计数） |
+| `z42c dump ir <f.z42> [--opt-all]` | `.zasm` 风格的 IR 文本：与 `emit-zbc` 同一条编译（`Z42_LIBS` 解析依赖、有错只报诊断不出 IR） |
+| `z42c emit-zbc <f.z42> <out.zbc> [--opt-all]` | 单文件编到 `.zbc` |
+| `z42c emit-zbc-batch <manifest>` | 共享一次 `Z42_LIBS` 扫描的批量单文件 `.zbc` 编译 |
 
-`--emit-zbc` 的默认优化集**关掉了** StackAlloc / Inline / PureCall / DeadBranch / Devirt
+`emit-zbc` 的默认优化集**关掉了** StackAlloc / Inline / PureCall / DeadBranch / Devirt
 （开了会改 golden 字节）；`--opt-all` 按真实 release 全优化编——**写优化类 golden 必须挂
 `opt_all` sidecar**，否则那些 pass 一条路都走不到。
 

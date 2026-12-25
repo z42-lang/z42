@@ -200,7 +200,7 @@ int _smokeBundleHost(string root, TargetTooling tt) {
     string outDir = Path.Join(_workOut(root, "src/toolchain/workload/test", ""), "smoke-bundle-host");
     Directory.Create(outDir);
     string zbc = Path.Join(outDir, "pass_unit.zbc");
-    int ec = _exec(_z42cProc(tt.Vm, tt.Libs, tt.DriverZpkg).Arg("--emit-zbc").Arg(src).Arg(zbc).WorkingDirectory(root));
+    int ec = _exec(_z42cProc(tt.Vm, tt.Libs, tt.DriverZpkg).Arg("emit-zbc").Arg(src).Arg(zbc).WorkingDirectory(root));
     if (ec != 0) { Console.WriteLine("  ❌ bundle-host: compile fixture failed"); return 1; }
     string manifest = Path.Join(outDir, "manifest.json");
     File.WriteAllText(manifest, "{\"cases\":[{\"name\":\"bundle_host_smoke\",\"zbc\":\"pass_unit.zbc\"}]}\n");

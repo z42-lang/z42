@@ -894,7 +894,7 @@ z42c.semantics 依赖它作跨包 API。给它加新 `IsStruct` 字段并在 z42
 装箱 `ScriptObject`。`field_get` 必须认它，否则同一个接收者上
 `id(v).Sum()` 正常、`id(v).X` 会抛 `FieldGet: expected object, got BoxedStruct(…整屏堆转储…)`。
 
-- **为什么落到通用 `field_get`**：调用点的静态类型是裸 `T`（`--dump-bound` 实测
+- **为什么落到通用 `field_get`**：调用点的静态类型是裸 `T`（`dump bound` 实测
   `(call id … :T)`、成员 `:<unknown>`）⇒ `AccessEmitter._emitMember` 的
   `_isBlobStruct(m.Target.Type())` 判假 ⇒ 不走 `struct_fget_prim`（那条本就认盒）。
 - **做法 = 复用反射那条已验证的按名取叶子路径**（`accessors::boxed_struct_field_get`，

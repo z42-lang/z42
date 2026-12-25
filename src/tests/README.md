@@ -88,7 +88,7 @@
 | `source.zbc` | run | 由 `./xtask build test` 生成，按组件镜像落 `artifacts/build/tests/<rel>/source.zbc`（不与源同处，gitignored） |
 | `expected_output.txt` | run | stdout 期望。**默认不要有这个文件**——见下方「先写 assert-only」。缺失 = assert-only 模式 |
 | `interp_only` | 可选 marker | 跳过 JIT 模式 |
-| `opt_all` | 可选 marker | **按真实 release 全优化编**（`z42c --emit-zbc --opt-all`）。默认的 `--emit-zbc` 优化集关掉了逃逸分析 / 内联 / loop-alloc-reuse（它们会改 golden 字节），所以不加这个 marker 的用例跑不到那几个 pass。测优化 pass 的用例必须加 |
+| `opt_all` | 可选 marker | **按真实 release 全优化编**（`z42c emit-zbc ... --opt-all`）。默认的 `emit-zbc` 优化集关掉了逃逸分析 / 内联 / loop-alloc-reuse（它们会改 golden 字节），所以不加这个 marker 的用例跑不到那几个 pass。测优化 pass 的用例必须加 |
 
 > **先写 assert-only，别默认加 `expected_output.txt`**。
 > 把断言写成 `Assert.Equal(...)` 而不是「打印一行、再拿侧车比对」有三个好处：期望值就在

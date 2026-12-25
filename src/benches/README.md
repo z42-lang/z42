@@ -39,9 +39,9 @@ xtask test changed HEAD     # 编译并快速测量本地改动的场景
 ```bash
 mkdir -p artifacts/gc1
 export Z42_LIBS="$PWD/.z42/libs"
-.z42/bin/z42c --emit-zbc src/benches/scenarios/13_gc_large_heap.z42 artifacts/gc1/13.zbc --opt-all
-.z42/bin/z42c --emit-zbc src/benches/probe/gc_schedule.z42 artifacts/gc1/probe.zbc --opt-all
-.z42/bin/z42c --emit-zbc src/benches/probe/gc_schedule_report.z42 artifacts/gc1/report.zbc --opt-all
+.z42/bin/z42c emit-zbc src/benches/scenarios/13_gc_large_heap.z42 artifacts/gc1/13.zbc --opt-all
+.z42/bin/z42c emit-zbc src/benches/probe/gc_schedule.z42 artifacts/gc1/probe.zbc --opt-all
+.z42/bin/z42c emit-zbc src/benches/probe/gc_schedule_report.z42 artifacts/gc1/report.zbc --opt-all
 taskset -c 2 .z42/bin/z42vm artifacts/gc1/probe.zbc Bench.GcSchedule.Main -- "$A" "$B" artifacts/gc1/13.zbc 3 artifacts/gc1/r1 ABBAABBAABBAABBA plain > artifacts/gc1/r1.log
 taskset -c 2 .z42/bin/z42vm artifacts/gc1/probe.zbc Bench.GcSchedule.Main -- "$A" "$B" artifacts/gc1/13.zbc 3 artifacts/gc1/r2 BAABBAABBAABBAAB plain > artifacts/gc1/r2.log
 taskset -c 2 .z42/bin/z42vm artifacts/gc1/probe.zbc Bench.GcSchedule.Main -- "$A" "$B" artifacts/gc1/13.zbc 3 artifacts/gc1/diag ABBABAAB trace > artifacts/gc1/diag.log

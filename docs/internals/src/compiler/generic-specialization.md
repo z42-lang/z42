@@ -48,7 +48,7 @@ z42 的 IR 把**字节偏移烘焙进指令**（`struct_fget_prim %0 @8`）。�
 
 1. **有错误就不进代码生成**（`CuCompile.GenerateIfClean`，见[包级编译流程](source-compile.md#包级编译流程逐步)）。病态源码的类型实参可以无限加深，
    有错误时连特化都不会开始。`Generate` 只有两个调用点：包构建 `CuCompile._compileCu` 与单文件
-   `IrDump.BuildModuleDOpt`（`--emit-zbc` / `--dump-ir` / IR dump 单测都走它），都经 `GenerateIfClean`。
+   `IrDump.BuildModuleDOpt`（`emit-zbc` / `dump ir` / IR dump 单测都走它），都经 `GenerateIfClean`。
 2. **工作表上限** `SpecializationGuard.SpecializationCap`。每个特化要发一整个函数体，上限取 2000 而非两万 ——
    取太高等于还是挂死。**良型**代码也能撞上：值类型实例化各有一份代码，`struct Rec<T>` 的体里用到
    `Rec<Rec<T>>` 就展不完。`SpecializationGuard` 另设**嵌套深度上限** `DepthCap = 100`（工作项入表时

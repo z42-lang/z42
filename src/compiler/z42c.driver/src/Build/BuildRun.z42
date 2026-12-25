@@ -1,8 +1,8 @@
-// z42c driver 的两个编译命令体（自 Main.z42 拆出，Pc3 大文件拆分）：
-// SingleFileCommand = --emit-zbc / --dump-ir / dump-* 的单文件路径；BuildRun = `z42c build`
+// z42c driver 的整包编译命令体：
+// SingleFileCommand = `emit-zbc` / `emit-zbc-batch` / `dump *` 的单文件路径；BuildRun = `z42c build`
 // 的整包编译本体（清单校验 → 源发现 → 依赖扫描 → 增量 → 编译 → 诊断）；产物写
 //（generator 落盘 / exe 目标 / 单产物）在 BuildOutputs.z42。与
-// BuildCommand.z42（参数解析与清单定位）、Main.z42（CLI 分发 + usage）分片同一命名空间自由函数。
+// BuildCommand.z42 / DriverCommand.z42（声明式命令定义）、Main.z42（入口）共享同一命名空间。
 
 namespace Z42.Driver;
 

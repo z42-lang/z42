@@ -13,7 +13,7 @@
 |------|------|
 | 词法化 | `Z42.Syntax.Lexer`：`Tokenize()` → `TokenCount()` / `TokenAt(i)` |
 | 解析表达式 / 语句 / 编译单元 | `new Parser(src, file)`：`ParseExpression()` → `Expr` / `ParseStatement()` → `Stmt` / `ParseCompilationUnit()` → `CompilationUnit`（均 `.Dump()` 出 s-expression）|
-| 前端 dump | `DumpTool.DumpTokens` / `DumpAst` / `DumpDoc`（driver 的 `--dump-tokens` / `--dump-ast` / `--dump-doc` 调用）|
+| 前端 dump | `DumpTool.DumpTokens` / `DumpAst` / `DumpDoc`（driver 的 `dump tokens` / `dump ast` / `dump doc` 调用）|
 | doc 注释 | Lexer 收集 `DocBlock`（`DocBlockCount()` / `DocBlockAt(i)`）；解析后读 `Decl.Doc` / `EnumMember.Doc` / `CompilationUnit.Doc`，孤立块 = `CompilationUnit.DocBlocks` 里 `Claimed` 为假的 |
 | 输入不完整判定 | Parser 的 `IncompleteAtEof`（REPL 续读依据）|
 | 诊断局部抑制 | `SuppressionSet`（`#suppress` 源码区间 + `[Suppress]` 声明活跃栈；analyzer 与语义层共用）|

@@ -114,9 +114,9 @@ ref Box q) { q = p; }` 发射成 `copy q ← p`：写回 caller 的正是入参 
 `FieldGet` 定义，不受影响。门：`src/tests/optimization/escape_summary_ref_writeback.z42`（与
 `escape_ref_param_writeback/` 对称：那边 callee 分配，这边 caller 分配）。
 
-> **为什么这类 bug 会活到 release 用户手上**：`--emit-zbc`（golden 用例的编译路径）的默认优化集**减掉了**
+> **为什么这类 bug 会活到 release 用户手上**：`emit-zbc`（golden 用例的编译路径）的默认优化集**减掉了**
 > `StackAlloc`（会改 golden 字节），于是不带 `opt_all` sidecar 的用例在门禁里**不会开逃逸分析**。
-> `opt_all` sidecar（`z42c --emit-zbc --opt-all` → `Opt.All`）挂在 `src/tests/optimization/` 全体上，这类用例才真正
+> `opt_all` sidecar（`z42c emit-zbc --opt-all` → `Opt.All`）挂在 `src/tests/optimization/` 全体上，这类用例才真正
 > 测它们声称要测的东西。见 `src/tests/README.md` sidecar 表。
 
 ### 🔴 `ref` 的调用点不可内联
@@ -154,7 +154,7 @@ Error: type mismatch in arithmetic: Ref { idx: 0, frame_id: 1 } vs I64(1)
 writeback（正确性更完整、工作量大得多、且大概要动格式）；若将来 `ref` 小函数的内联真成为
 热点，那才是该做的事。与本页「铁律」同一姿态：**宁可少一次机会，不要错**。
 
-**为什么容易漏**：`--emit-zbc`（golden 的编译路径）默认优化集**关掉 Inline**，所以 `refs/` 类目的用例
+**为什么容易漏**：`emit-zbc`（golden 的编译路径）默认优化集**关掉 Inline**，所以 `refs/` 类目的用例
 须挂 `opt_all` sidecar 才会覆盖到。详见 [测试怎么跑](../devinfra/testing.md) 的 `opt_all` 一节。
 
 ### 跨过程参数逃逸摘要（`IrEscapeSummary`）

@@ -104,7 +104,7 @@ CallExpr ─► MemberResolver._bindCall / _bindMemberCall
 >
 > 它们只在**传参**处暴露，因为赋值上下文很少跨包构造出这些形状。
 >
-> 另：`--emit-zbc` 路径必须输出编译诊断，否则「binder 报的错没人看见」。
+> 另：`emit-zbc` 路径必须输出编译诊断，否则「binder 报的错没人看见」。
 
 **残留洞**（有意，代码内均有注释指向去处，不静默）：
 

@@ -67,7 +67,7 @@
 >
 > **`Name()` 保持裸名不变**：它同时是元数据拼写与查找键，改它会打烂派发与 golden。诊断文本
 > 另走 `Z42Type.DiagName`（实例化接口 → `NameWithArgs()`，其余原样），否则实参不符会打印成
-> 「cannot assign IBox to IBox」。也刻意**不改 `Dump()`** —— 那是 `--dump-bound` 的既有形态。
+> 「cannot assign IBox to IBox」。也刻意**不改 `Dump()`** —— 那是 `dump bound` 的既有形态。
 
 > **步 6c（H2）** 负责 inst→inst（G/H/I 三条之外）：步 5 的 `Z42InstantiatedType.IsAssignableTo` 只比 `Name()` 全等，
 > 没有 H2 则 `Bag<int> b = new SubBag<int>();` 直接 E0402。H2 的判定 = **类型实参逐位规范同名**

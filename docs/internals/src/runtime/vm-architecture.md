@@ -399,7 +399,7 @@ blob）、`transient_arena`（`Ref`/`PinnedView`/`StructRefHeap` 的 payload）�
 **GC race**：pop 的 skip 分支对 arena 零操作 → 与 GC 扫描一致；truncate 分支在 arena `Mutex` 内 → 与
 `scan_roots` 互斥，GC 要么扫到待释放槽（仍合法存活 `Value`）要么扫到已释放，皆安全。
 
-实测：前端 typecheck 4.757→4.617s = **2.9%**，`--dump-bound` 逐字节一致，`push_frame` 197→125 /
+实测：前端 typecheck 4.757→4.617s = **2.9%**，`dump bound` 逐字节一致，`push_frame` 197→125 /
 `pop_frame` 151→110 samples，无格式/wire/语义变更。
 
 **Native interop 入口**：`interop::register_native_type(ctx, Arc<RegisteredType>)` /

@@ -1,7 +1,7 @@
-desc = "--emit-zbc-batch 共享一次 Z42_LIBS 扫描批量编译多个源（含默认优化与 --opt-all），产物与 --emit-zbc 一致且可执行"
+desc = "emit-zbc-batch 共享一次 Z42_LIBS 扫描批量编译多个源（含默认优化与 --opt-all），产物与 emit-zbc 一致且可执行"
 
 [[step]]
-args = ["--emit-zbc-batch", "batch.tsv"]
+args = ["emit-zbc-batch", "batch.tsv"]
 exit = 0
 exists = ["a.zbc", "b.zbc"]
 stdout_contains = ["OK\ta.zbc", "OK\tb.zbc"]
