@@ -395,29 +395,63 @@ internal sealed class JsonWriteBuffer {
     }
 
     private void WriteShapedObject(JsonValue[] values, int n, byte[] kb, int[] ko, int[] kl) {
+        int p = this._pos;
+        byte[] buf = this._buf;
         for (int i = 0; i < n; i++) {
             int len = kl[i];
             int off = ko[i];
-            int p = this._pos;
-            if (p + len > this._buf.Length) { this.GrowFor(len); }
-            byte[] buf = this._buf;
-            for (int j = 0; j < len; j++) {
-                buf[p + j] = kb[off + j];
+            if (p + len + 6 > buf.Length) {
+                this._pos = p;
+                this.GrowFor(len + 6);
+                buf = this._buf;
             }
-            this._pos = p + len;
+            for (int j = 0; j < len; j++) { buf[p + j] = kb[off + j]; }
+            p = p + len;
             JsonValue v = values[i];
             int k = v._kind;
+            if (k == 2) {
+                long lv = v._long;
+                if (lv >= 0L && lv < 1000L) {
+                    int iv = (int)lv;
+                    if (iv < 10) {
+                        buf[p] = (byte)(48 + iv); p = p + 1;
+                    } else if (iv < 100) {
+                        int q = iv / 10;
+                        buf[p] = (byte)(48 + q); buf[p + 1] = (byte)(48 + (iv - q * 10)); p = p + 2;
+                    } else {
+                        int q100 = iv / 100; int rem = iv - q100 * 100; int q10 = rem / 10;
+                        buf[p] = (byte)(48 + q100); buf[p + 1] = (byte)(48 + q10); buf[p + 2] = (byte)(48 + (rem - q10 * 10));
+                        p = p + 3;
+                    }
+                    continue;
+                }
+            } else if (k == 1) {
+                if (v._count != 0) {
+                    buf[p] = (byte)116; buf[p + 1] = (byte)114; buf[p + 2] = (byte)117; buf[p + 3] = (byte)101;
+                    p = p + 4;
+                } else {
+                    buf[p] = (byte)102; buf[p + 1] = (byte)97; buf[p + 2] = (byte)108; buf[p + 3] = (byte)115; buf[p + 4] = (byte)101;
+                    p = p + 5;
+                }
+                continue;
+            } else if (k == 0) {
+                buf[p] = (byte)110; buf[p + 1] = (byte)117; buf[p + 2] = (byte)108; buf[p + 3] = (byte)108;
+                p = p + 4;
+                continue;
+            }
+            this._pos = p;
             if (k == 4) { this.PutQuoted(v._str); }
+            else if (k == 6) { this.WriteObject(v); }
             else if (k == 2) { this.PutLong(v._long); }
-            else if (k == 1) { this.PutBool(v._count != 0); }
             else if (k == 3) { this.PutDouble(v._double); }
             else if (k == 5) { this.WriteArray(v); }
             else { this.WriteValue(v); }
+            p = this._pos;
+            buf = this._buf;
         }
-        int pe = this._pos;
-        if (pe == this._buf.Length) { this.GrowFor(1); }
-        this._buf[pe] = (byte)125;
-        this._pos = pe + 1;
+        if (p == buf.Length) { this._pos = p; this.GrowFor(1); buf = this._buf; }
+        buf[p] = (byte)125;
+        this._pos = p + 1;
     }
 
     private bool TryCacheShapeKeys(string[] keys, int n) {

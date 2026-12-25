@@ -126,3 +126,22 @@ void test_put_double_fast_path_edge_cases() {
     }
 }
 
+[Test]
+void test_shaped_object_inline_scalar_kinds_and_growth() {
+    string doc = "["
+        + "{\"a\":0,\"b\":9,\"c\":10,\"d\":99,\"e\":100,\"f\":999,\"g\":1000,\"h\":-1,\"t\":true,\"u\":false,\"n\":null,\"s\":\"x\",\"x\":1.5,\"arr\":[1,2],\"sub\":{\"k\":42}},"
+        + "{\"a\":1,\"b\":8,\"c\":42,\"d\":50,\"e\":256,\"f\":777,\"g\":99999,\"h\":-42,\"t\":false,\"u\":true,\"n\":null,\"s\":\"y\",\"x\":-2.5,\"arr\":[],\"sub\":{\"k\":0}}"
+        + "]";
+    JsonValue arr = JsonValue.Parse(doc);
+    Assert.Equal(doc, JsonValue.Stringify(arr));
+
+    // Repeat 40 identical-shape objects to exercise buffer growth across field writes.
+    string row = "{\"id\":999,\"ok\":true,\"no\":false,\"nil\":null,\"neg\":-7,\"big\":10000,\"tag\":\"abc\"}";
+    string bigDoc = "[";
+    for (int i = 0; i < 40; i++) {
+        if (i > 0) { bigDoc = bigDoc + ","; }
+        bigDoc = bigDoc + row;
+    }
+    bigDoc = bigDoc + "]";
+    Assert.Equal(bigDoc, JsonValue.Stringify(JsonValue.Parse(bigDoc)));
+}
