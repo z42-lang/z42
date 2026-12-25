@@ -1328,3 +1328,175 @@ fn test_modules_are_private_and_follow_file_layout() {
     violations.sort();
     assert!(violations.is_empty(), "Test layout violations:\n{}", violations.join("\n"));
 }
+
+/// Default line budget for production `.rs` files under `src/` and `crates/`.
+const MAX_PRODUCTION_FILE_LINES: usize = 1000;
+
+/// Existing large production files grandfathered with a strictly shrinking line cap.
+///
+/// Rules:
+/// - New production files must stay within [`MAX_PRODUCTION_FILE_LINES`].
+/// - Listed files must not grow past their recorded cap.
+/// - Once a listed file is split to `<= MAX_PRODUCTION_FILE_LINES`, remove it from this list.
+const LEGACY_LARGE_FILES: &[(&str, usize)] = &[
+    ("crates/z42-interp/src/exec/bytecode/call_ic.rs", 1040),
+    ("crates/z42-interp/src/exec/bytecode/dispatch.rs", 1340),
+    ("crates/z42-interp/src/exec/bytecode/prepare.rs", 1620),
+    ("crates/z42-interp/src/exec/fast_mem.rs", 1370),
+    ("crates/z42-interp/src/exec/instr/call.rs", 1080),
+    ("crates/z42-jit/src/translate/analysis.rs", 1220),
+    ("crates/z42-jit/src/translate/array.rs", 1390),
+    ("crates/z42-jit/src/translate/call.rs", 1920),
+    ("crates/z42-jit/src/translate/hoist.rs", 1640),
+    ("crates/z42-jit/src/translate/mod.rs", 1530),
+    ("crates/z42-jit/src/translate/object.rs", 1060),
+    ("crates/z42-rs/src/engine/scalar.rs", 1160),
+    ("src/exec/ir_lower/mod.rs", 1060),
+];
+
+#[test]
+fn production_files_stay_within_line_budget() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let caps: std::collections::BTreeMap<&str, usize> =
+        LEGACY_LARGE_FILES.iter().copied().collect();
+    let mut seen_legacy = BTreeSet::new();
+    let mut violations = Vec::new();
+    let mut stack = vec![root.join("src"), root.join("crates")];
+
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if !matches!(name, "tests" | "benches" | "examples" | "target")
+                    && !name.ends_with("_tests")
+                {
+                    stack.push(path);
+                }
+                continue;
+            }
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let rel = path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+            if is_test_file(&rel) {
+                continue;
+            }
+            let src = std::fs::read_to_string(&path).unwrap();
+            let lines = src.lines().count();
+            if let Some(&cap) = caps.get(rel.as_str()) {
+                seen_legacy.insert(rel.clone());
+                if lines > cap {
+                    violations.push(format!(
+                        "{rel}: {lines} lines exceeds legacy cap {cap} (split instead of growing)"
+                    ));
+                } else if lines <= MAX_PRODUCTION_FILE_LINES {
+                    violations.push(format!(
+                        "{rel}: {lines} lines is now <= {MAX_PRODUCTION_FILE_LINES}; remove it from LEGACY_LARGE_FILES"
+                    ));
+                }
+            } else if lines > MAX_PRODUCTION_FILE_LINES {
+                violations.push(format!(
+                    "{rel}: {lines} lines exceeds budget {MAX_PRODUCTION_FILE_LINES} (split into cohesive submodules)"
+                ));
+            }
+        }
+    }
+
+    for &(rel, _) in LEGACY_LARGE_FILES {
+        if !seen_legacy.contains(rel) {
+            violations.push(format!(
+                "{rel}: listed in LEGACY_LARGE_FILES but no longer exists; remove stale entry"
+            ));
+        }
+    }
+
+    violations.sort();
+    assert!(
+        violations.is_empty(),
+        "Production file line-budget violations:\n{}",
+        violations.join("\n")
+    );
+}
+
+const FORBIDDEN_LOCAL_TYPE_TAG_CONSTS: &[&str] = &[
+    "T_VOID", "T_BOOL", "T_CHAR", "T_I8", "T_I16", "T_I32", "T_I64", "T_U8", "T_U16", "T_U32",
+    "T_U64", "T_F32", "T_F64", "T_STR", "T_NULL", "T_OBJECT",
+];
+
+fn find_local_type_tag_consts(src: &str) -> Vec<String> {
+    struct ConstFinder(Vec<String>);
+    impl<'ast> Visit<'ast> for ConstFinder {
+        fn visit_item_const(&mut self, node: &'ast syn::ItemConst) {
+            let name = node.ident.to_string();
+            if FORBIDDEN_LOCAL_TYPE_TAG_CONSTS.contains(&name.as_str()) {
+                self.0.push(name);
+            }
+            visit::visit_item_const(self, node);
+        }
+        fn visit_impl_item_const(&mut self, node: &'ast syn::ImplItemConst) {
+            let name = node.ident.to_string();
+            if FORBIDDEN_LOCAL_TYPE_TAG_CONSTS.contains(&name.as_str()) {
+                self.0.push(name);
+            }
+            visit::visit_impl_item_const(self, node);
+        }
+    }
+    let parsed = syn::parse_file(src).expect("parse Rust source");
+    let mut finder = ConstFinder(Vec::new());
+    finder.visit_file(&parsed);
+    finder.0
+}
+
+#[test]
+fn no_local_type_tag_magic_constants_in_execution_engines() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut violations = Vec::new();
+    let mut stack = vec![
+        root.join("crates/z42-jit/src"),
+        root.join("crates/z42-interp/src"),
+    ];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let rel = path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+            if is_test_file(&rel) {
+                continue;
+            }
+            let src = std::fs::read_to_string(&path).unwrap();
+            for name in find_local_type_tag_consts(&src) {
+                violations.push(format!(
+                    "{rel}: local `const {name}` forbidden; use `z42_abi::types::type_tag` instead"
+                ));
+            }
+        }
+    }
+    violations.sort();
+    assert!(
+        violations.is_empty(),
+        "Local wire type_tag constant violations:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn local_type_tag_scanner_catches_magic_constants() {
+    assert_eq!(
+        find_local_type_tag_consts("const T_CHAR: u8 = 0x01; const OTHER: u8 = 2;"),
+        vec!["T_CHAR".to_string()]
+    );
+    assert!(
+        find_local_type_tag_consts("use z42_abi::types::type_tag; fn f() -> u8 { type_tag::CHAR }")
+            .is_empty()
+    );
+}
+
