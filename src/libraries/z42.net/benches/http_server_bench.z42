@@ -1,0 +1,117 @@
+// requires-caps: socket-listen, threads
+// HttpServer 高并发 keep-alive 吞吐基准（单连接复用 + 8 并发客户端 keep-alive）。
+namespace Z42HttpServerBench;
+
+using Std.Harness;
+using Std.Net.Http;
+using Std.Threading;
+
+static int _clientBurst(string url, int rounds) {
+    using var client = new HttpClient();
+    client.SetKeepAlive(true);
+    int ok = 0;
+    for (int i = 0; i < rounds; i = i + 1) {
+        HttpResponse r = client.Get(url);
+        if (r.StatusCode == 200) { ok = ok + 1; }
+    }
+    return ok;
+}
+
+[Benchmark]
+void http_server_keepalive_single_32(Bencher b) {
+    using var server = new HttpServer();
+    server.Bind("127.0.0.1", 0);
+    string url = "http://127.0.0.1:" + Int32.ToString(server.LocalPort()) + "/ping";
+
+    using var scope = Task.Scope();
+    Task srv = scope.Spawn(() => {
+        server.Serve((HttpServerContext ctx) => {
+            ctx.SendText(200, "pong");
+        }, 32);
+    });
+
+    using var client = new HttpClient();
+    client.SetKeepAlive(true);
+    try {
+        b.iter(() => {
+            for (int i = 0; i < 32; i = i + 1) {
+                HttpResponse r = client.Get(url);
+                Assert.Equal(200, r.StatusCode);
+            }
+        });
+    } finally {
+        client.Dispose();
+        server.Shutdown(500);
+    }
+    srv.Wait();
+}
+
+static int _clientBurstOn(HttpClient client, string url, int rounds) {
+    int ok = 0;
+    for (int i = 0; i < rounds; i = i + 1) {
+        HttpResponse r = client.Get(url);
+        if (r.StatusCode == 200) { ok = ok + 1; }
+    }
+    return ok;
+}
+
+[Benchmark]
+void http_server_keepalive_concurrent_8x16(Bencher b) {
+    using var server = new HttpServer();
+    server.Bind("127.0.0.1", 0);
+    string url = "http://127.0.0.1:" + Int32.ToString(server.LocalPort()) + "/ping";
+
+    using var outer = Task.Scope();
+    Task srv = outer.Spawn(() => {
+        server.Serve((HttpServerContext ctx) => {
+            ctx.SendText(200, "pong");
+        }, 64);
+    });
+
+    HttpClient[] clients = new HttpClient[8];
+    for (int i = 0; i < 8; i = i + 1) {
+        clients[i] = new HttpClient();
+        clients[i].SetKeepAlive(true);
+    }
+    try {
+        b.iter(() => {
+            using var wave = Task.Scope();
+            Task<int>[] tasks = new Task<int>[8];
+            for (int i = 0; i < 8; i = i + 1) {
+                HttpClient c = clients[i];
+                tasks[i] = wave.Spawn(() => _clientBurstOn(c, url, 16));
+            }
+            int total = 0;
+            for (int i = 0; i < 8; i = i + 1) {
+                total = total + tasks[i].Result();
+            }
+            Assert.Equal(128, total);
+        });
+    } finally {
+        for (int i = 0; i < 8; i = i + 1) {
+            clients[i].Dispose();
+        }
+        server.Shutdown(500);
+    }
+    srv.Wait();
+}
+
+[Test]
+void test_http_server_bench_runs() {
+    using var server = new HttpServer();
+    server.Bind("127.0.0.1", 0);
+    string url = "http://127.0.0.1:" + Int32.ToString(server.LocalPort()) + "/ping";
+
+    using var scope = Task.Scope();
+    Task srv = scope.Spawn(() => {
+        server.Serve((HttpServerContext ctx) => {
+            ctx.SendText(200, "pong");
+        }, 16);
+    });
+    try {
+        Assert.Equal(4, _clientBurst(url, 4));
+    } finally {
+        server.Shutdown(500);
+    }
+    srv.Wait();
+}
