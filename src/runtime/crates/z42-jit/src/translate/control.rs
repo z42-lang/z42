@@ -51,9 +51,10 @@ pub(super) fn emit_safepoint_check(
     ctx_val: cranelift_codegen::ir::Value,
     frame_val: cranelift_codegen::ir::Value,
     hr_slow: cranelift_codegen::ir::FuncRef,
+    pc: u32,
 ) {
     let fast_blk = builder.create_block();
-    emit_safepoint_check_to(builder, layout, ctx_val, frame_val, hr_slow, fast_blk);
+    emit_safepoint_check_to(builder, layout, ctx_val, frame_val, hr_slow, fast_blk, pc);
     builder.switch_to_block(fast_blk);
 }
 
@@ -66,6 +67,7 @@ pub(super) fn emit_safepoint_check_to(
     frame_val: cranelift_codegen::ir::Value,
     hr_slow: cranelift_codegen::ir::FuncRef,
     target_blk: cranelift_codegen::ir::Block,
+    pc: u32,
 ) {
     let flags = MemFlagsData::trusted();
     let skip_off = layout.vm_safepoint_skip_offset;
@@ -77,7 +79,8 @@ pub(super) fn emit_safepoint_check_to(
     builder.set_cold_block(slow_blk);
     builder.ins().brif(cond, target_blk, &[], slow_blk, &[]);
     builder.switch_to_block(slow_blk);
-    builder.ins().call(hr_slow, &[frame_val, ctx_val]);
+    let pc_val = builder.ins().iconst(types::I32, pc as i64);
+    builder.ins().call(hr_slow, &[frame_val, ctx_val, pc_val]);
     builder.ins().jump(target_blk, &[]);
 }
 
@@ -85,6 +88,7 @@ pub(super) fn emit_safepoint_check_to(
 /// Checks `[ctx + safepoint_skip]` once every 64 iterations and decrements by 64 so the
 /// effective polling cadence matches `Z42_SAFEPOINT_THROTTLE` while eliminating the
 /// per-iteration store-to-load forwarding loop-carried dependency on `safepoint_skip`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_bce_safepoint_check_to(
     builder: &mut FunctionBuilder,
     layout: &VmLayout,
@@ -93,6 +97,7 @@ pub(super) fn emit_bce_safepoint_check_to(
     hr_slow: cranelift_codegen::ir::FuncRef,
     target_blk: cranelift_codegen::ir::Block,
     idx_val: cranelift_codegen::ir::Value,
+    pc: u32,
 ) {
     let low = builder.ins().band_imm_u(idx_val, 63);
     let hit = builder.ins().icmp_imm_u(IntCC::Equal, low, 0);
@@ -111,7 +116,8 @@ pub(super) fn emit_bce_safepoint_check_to(
     builder.set_cold_block(slow_blk);
     builder.ins().brif(cond, target_blk, &[], slow_blk, &[]);
     builder.switch_to_block(slow_blk);
-    builder.ins().call(hr_slow, &[frame_val, ctx_val]);
+    let pc_val = builder.ins().iconst(types::I32, pc as i64);
+    builder.ins().call(hr_slow, &[frame_val, ctx_val, pc_val]);
     builder.ins().jump(target_blk, &[]);
 }
 

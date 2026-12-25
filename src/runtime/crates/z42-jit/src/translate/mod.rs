@@ -711,7 +711,7 @@ pub(crate) fn translate_function(
         }
     }
 
-    emit_safepoint_check(&mut builder, layout, ctx_val, frame_val, hr_check_safepoint_slow);
+    emit_safepoint_check(&mut builder, layout, ctx_val, frame_val, hr_check_safepoint_slow, 0);
 
     let direct_call_ctx = if let (Some(sig), Some(nf_slot)) = (sig_jit_fn, direct_call_frame_slot) {
         let flags = MemFlagsData::trusted();
@@ -1508,6 +1508,7 @@ pub(crate) fn translate_function(
             cx.bce_pre_target = bce_pre_owned
                 .as_ref()
                 .map(|(bce, fast_blk, extra)| (*bce, *fast_blk, extra.as_slice()));
+            cx.local_i = block.insns_len as usize;
             cx.tr_terminator(block.terminator)?;
         }
     }

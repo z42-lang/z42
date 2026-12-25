@@ -194,7 +194,7 @@ pub(crate) fn declare_imports(jit: &mut JITModule) -> Result<HelperIds, String> 
         install_catch: decl!("jit_install_catch", [ptr, ptr, i32t], []),
         install_local_catch: decl!("jit_install_local_catch", [ptr, ptr, i32t], []),
         match_catch_type: decl!("jit_match_catch_type", [ptr, ptr, ptr, i64t, ptr], [i8t]),
-        check_safepoint_slow: decl!("jit_check_safepoint_slow", [ptr, ptr], []),
+        check_safepoint_slow: decl!("jit_check_safepoint_slow", [ptr, ptr, i32t], []),
         stack_overflow: decl!("jit_stack_overflow", [ptr, ptr], []),
         fatal_pending: decl!("jit_fatal_pending", [ptr, ptr], [i8t]),
         load_fn: decl!("jit_load_fn", [ptr, ptr, i32t, ptr, i64t, ptr], [i8t]),
