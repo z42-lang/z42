@@ -9,14 +9,24 @@
 #[cfg(all(
     feature = "jit",
     any(target_arch = "x86_64", target_arch = "aarch64"),
-    target_os = "linux"
+    any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "windows"
+    )
 ))]
 mod code_slab;
 
 #[cfg(all(
     feature = "jit",
     any(target_arch = "x86_64", target_arch = "aarch64"),
-    target_os = "linux"
+    any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "windows"
+    )
 ))]
 mod x86_align;
 

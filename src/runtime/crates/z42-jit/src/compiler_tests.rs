@@ -163,6 +163,42 @@ fn generic_type_check_ic_linear_probes_across_64b_stride_and_collisions() {
     assert_eq!(count_after, TYPE_CHECK_IC_SLOTS);
 }
 
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "windows"
+))]
+#[test]
+fn multiple_lazy_functions_pack_into_single_slab() {
+    let mut c = compiler();
+    let block = IrBlock {
+        insns_start: 0,
+        insns_len: 0,
+        terminator: IrTerm::RetVoid,
+    };
+    let names: Vec<String> = (0..16).map(|i| format!("slab_fn_{i}")).collect();
+    for name in &names {
+        let ir = IrFunction {
+            abi_version: IR_VERSION,
+            struct_size: std::mem::size_of::<IrFunction>() as u32,
+            name: AbiStr::from_str(name),
+            blocks_ptr: &block,
+            blocks_len: 1,
+            ..IrFunction::EMPTY
+        };
+        let _ = c.compile_fn(&ir, None).unwrap();
+    }
+    assert_eq!(c.finalized.len(), 16);
+    let min_start = c.finalized.iter().map(|b| b.start).min().unwrap();
+    let max_end = c.finalized.iter().map(|b| b.start + b.len).max().unwrap();
+    assert!(
+        max_end - min_start <= 64 * 1024,
+        "16 tiny lazily-compiled functions should pack into one 64 KiB slab, got span {} bytes",
+        max_end - min_start
+    );
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
