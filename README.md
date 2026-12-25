@@ -1,4 +1,4 @@
-# <img src="docs/logo/z42-icon.svg" width="32" align="absmiddle" alt="z42 logo"> z42
+# <img src="https://raw.githubusercontent.com/z42-lang/z42-lang.github.io/main/docs/logo/z42-icon.svg" width="32" align="absmiddle" alt="z42 logo"> z42
 
 A **full-stack programming language** designed for simplicity, productivity, and performance.
 
@@ -6,6 +6,10 @@ A **full-stack programming language** designed for simplicity, productivity, and
 - **42** — the answer to the ultimate question
 
 > 🚧 **z42 is under active development.** The language, compiler, runtime, and toolchain are evolving rapidly and are not yet stable for production use. Star the repository to follow progress.
+
+- [Official website](https://z42-lang.github.io/) — Explore the language, read code examples, and get started with the SDK.
+- [Playground](https://z42-lang.github.io/#playground) — Read about the upcoming browser-based editor and follow the [WebAssembly project](https://github.com/z42-lang/playground).
+- [Benchmarks](https://z42-lang.github.io/benchmarks/) — Compare z42, C#, and Python on Linux x64 and in the browser, including execution time and memory use.
 
 ---
 
