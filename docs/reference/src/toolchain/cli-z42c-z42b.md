@@ -58,6 +58,7 @@ cache -> ./artifacts/debug/.cache (1 files)
 | `--internal-of <包名>` | internal 授权：把 `<包名>` 当作宿主、本包以**同包待遇**编译——宿主的 internal 成员对本包源码可见（与测试单元看父包 internal 同一机制）。正常由编排侧传入：lib 的 `[plugins.export]` 条目写 `internal = true` 时，z42b 代建该插件自动带上；手写它等于替宿主做了授权，见 [z42.toml · `[plugins.export]`](z42-toml.md) 与[插件](compile-time-extensions.md) |
 | `--opt <name>` | 开启一项优化（可重复） |
 | `--no-opt <name>` | 关闭一项优化（可重复） |
+| `--syntax <key>=<val>` | 覆盖 `[syntax]` 语法特性或升级兼容档位（可重复，如 `--syntax compat=migrate`） |
 | `--jobs <n>` | 包内文件级并行编译度，默认 `min(4, CPU 核数)`；`0` = 全部核数；`1` = 串行。产物与并行度无关、逐字节一致 |
 | `--package-jobs <n>` | 显式 `workspace.build.graph` 的包级进程预算，最多同时运行 `n` 个隔离 worker。显式给出（含 `1`）即用隔离 worker；不给时，没有成员声明编译器插件的图在本进程内构建（见下一行），其余图用 `1` 个 worker。图 worker 的文件级预算默认 `1`；包级预算大于 `1` 时不接受同时启用文件级多并行。普通单工程或无图工作区不支持大于 `1` 的包级预算 |
 | `--workspace-in-process` | 在同一个编译器进程内按显式图逐包构建，包内仍可用 `--jobs`。没有编译器插件、也没给 `--package-jobs` 的图缺省就走这条路，并打一行进度提示（`-q` 下去掉）。要求包级预算为 `1`、使用独占的成员产物目录，并且不加载编译器插件 |

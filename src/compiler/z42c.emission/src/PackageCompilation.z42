@@ -36,7 +36,6 @@ public sealed class PackageCompilation {
         this._cus = cus;
         this._files = files;
         this._count = count;
-        CuPreprocess._injectGlobalUsings(cus, count);
         var collector = new SymbolCollector();
         this.Symbols = collector.CollectAll(cus, files, count, imported);
         this._diags = collector.Diags;

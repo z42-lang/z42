@@ -1,0 +1,14 @@
+[project]
+name = "driver"
+version = "0.1.0"
+kind = "exe"
+pack = true
+[sources]
+include = ["*.z42"]
+[build]
+output_dir = "../artifacts/driver"
+dist_dir = "${output_dir}"
+[platform.desktop]
+apphost = true
+publish_dir = ".."
+payload = "artifacts/driver/driver.zpkg"

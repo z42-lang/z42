@@ -25,3 +25,21 @@ target = "app/app{exe}"
 args = ["x"]
 env = { Z42_HOME = "{case}/ahome" }
 stdout_contains = ["APPHOST_OK", "GC_SRC=app-config"]
+
+# 子目录清单发布到父目录（publish_dir = ".."，如仓库根的 scripts/xtask.z42.toml），且不阻断默认 desktop export
+[[step]]
+args = ["publish", "{case}/root-driver/scripts/driver.z42.toml"]
+env = { Z42_APPHOST_TEMPLATE = "{apphost_template}" }
+exit = 0
+exists = ["root-driver/driver{exe}", "root-driver/artifacts/driver/driver.zpkg"]
+
+[[step]]
+args = ["export", "{case}/root-driver/scripts/driver.z42.toml", "--rid", "host"]
+exit = 0
+stdout_contains = ["CMake project:"]
+
+[[step]]
+tool = "exec"
+target = "root-driver/driver{exe}"
+env = { Z42_HOME = "{case}/ahome" }
+stdout_contains = ["ROOT_DRIVER_OK"]

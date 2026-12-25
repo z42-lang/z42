@@ -1,0 +1,7 @@
+[project]
+name    = "syntax.global.compat"
+version = "0.1.0"
+kind    = "lib"
+
+[syntax]
+compat = "migrate"

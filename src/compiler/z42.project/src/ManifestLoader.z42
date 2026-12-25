@@ -47,8 +47,30 @@ public static partial class ManifestLoader {
     /// 原样打印一行，用户不必再从未捕获异常的栈里猜是哪个文件。
     public static ProjectManifest Load(string tomlPath) {
         string text = File.ReadAllText(tomlPath);
-        try { return ManifestLoader.ParseText(text); }
+        ProjectManifest pm;
+        try { pm = ManifestLoader.ParseText(text); }
         catch (TomlException e) { throw ManifestLoader._atPath(tomlPath, e); }
+        ManifestLoader._inheritWorkspaceSyntax(tomlPath, pm);
+        return pm;
+    }
+
+    private static void _inheritWorkspaceSyntax(string tomlPath, ProjectManifest pm) {
+        string memberDir = Path.GetDirectoryName(tomlPath);
+        if (memberDir.Length == 0) { memberDir = "."; }
+        string wsPath = "";
+        try { wsPath = WorkspaceLayout.FindWorkspaceFor(memberDir); }
+        catch (TomlException e) { return; }
+        if (wsPath.Length == 0 || !File.Exists(wsPath)) { return; }
+        string wsText = File.ReadAllText(wsPath);
+        if (!wsText.Contains("syntax")) { return; }
+        WorkspaceManifest ws;
+        try { ws = ManifestLoader.ParseWorkspaceText(wsText); }
+        catch (TomlException e) { return; }
+        if (ws.SyntaxCount > 0) {
+            pm.WsSyntaxNames = ws.SyntaxNames;
+            pm.WsSyntaxRawValues = ws.SyntaxRawValues;
+            pm.WsSyntaxCount = ws.SyntaxCount;
+        }
     }
 
     /// 从 TOML 文本解析单项目清单（fs-free —— REPL / playground 可复用）。

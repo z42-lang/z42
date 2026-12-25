@@ -1,0 +1,6 @@
+namespace Demo.ModOnce;
+
+using Std.IO;
+
+[ModuleInit]
+void Init() { Console.WriteLine("module-init"); Api.Count = Api.Count + 1; }

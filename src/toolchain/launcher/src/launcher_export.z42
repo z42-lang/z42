@@ -288,6 +288,31 @@ string _platformSdkDir(string rid, string ver) {
     return Path.Join(Path.Join(_runtimesDir(), rid), ver);
 }
 
+bool _desktopPathsSeparate(string exportDir, string target) {
+    return !BuildLayout.ContainsPath(exportDir, target) && !BuildLayout.ContainsPath(target, exportDir);
+}
+
+bool _desktopInPlacePublish(ProjectManifest pm, string manifest, string rid, string publishDir, string exportDir) {
+    if (_ridCategory(rid) != "desktop") { return false; }
+    if (BuildLayout.Absolute(publishDir) == BuildLayout.Absolute(exportDir)) { return false; }
+    string projDir = Path.GetDirectoryName(manifest);
+    if (projDir.Length == 0) { projDir = "."; }
+    if (!BuildLayout.ContainsPath(publishDir, projDir) || !BuildLayout.ContainsPath(publishDir, exportDir)) {
+        return false;
+    }
+    string bin = pm.Platform.HasDesktop ? pm.Platform.Desktop.Bin : "";
+    string payload = pm.Platform.HasDesktop ? pm.Platform.Desktop.Payload : "";
+    if (bin.Length > 0 && !_desktopPathsSeparate(exportDir, Path.Join(publishDir, bin))) { return false; }
+    if (payload.Length > 0 && !_desktopPathsSeparate(exportDir, Path.Join(publishDir, payload))) { return false; }
+    int count = pm.ExeCount == 0 ? 1 : pm.ExeCount;
+    for (int i = 0; i < count; i++) {
+        string name = pm.ExeCount == 0 ? pm.Project.Name : pm.Exes[i].Name;
+        if (bin.Length == 0 && !_desktopPathsSeparate(exportDir, Path.Join(publishDir, name))) { return false; }
+        if (payload.Length == 0 && !_desktopPathsSeparate(exportDir, Path.Join(publishDir, name + ".zpkg"))) { return false; }
+    }
+    return true;
+}
+
 string _deploymentOutput(ProjectManifest pm, string manifest, string rid, bool publish, string cli) {
     string output = BuildLayout.DeploymentDir(pm, manifest, rid, publish, cli);
     string other = BuildLayout.DeploymentDir(pm, manifest, rid, !publish, "");
@@ -298,9 +323,9 @@ string _deploymentOutput(ProjectManifest pm, string manifest, string rid, bool p
     }
     if (publish) { _guardEditable(output, verb); }
     if (BuildLayout.ContainsPath(other, output) || BuildLayout.ContainsPath(output, other)) {
-        bool inPlace = publish && _ridCategory(rid) == "desktop"
-            && BuildLayout.Absolute(output) == BuildLayout.Absolute(Path.GetDirectoryName(manifest));
-        if (!inPlace || BuildLayout.Absolute(output) == BuildLayout.Absolute(other)) {
+        string publishDir = publish ? output : other;
+        string exportDir = publish ? other : output;
+        if (!_desktopInPlacePublish(pm, manifest, rid, publishDir, exportDir)) {
             ConsoleError.WriteLine("z42 " + verb + ": export and publish require separate directories; use --output");
             Environment.Exit(2); return "";
         }

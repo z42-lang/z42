@@ -82,6 +82,8 @@
 | E0208 | `params` 与 `ref`/`out`/默认值同时出现 | ✅ MemberParser.z42（`BlockStmt`） | `void f(params ref int[] a)` |
 | E0209 | 只能出现在文件顶部的**指令**（`using` 导入 / 别名、`namespace`）出现在语句位置。⚠️ `using` **也是一种语句** ⇒ 这条拦截先经 `StmtParser._isUsingStmtStart()` 分流：`using (` / `using var` / `using <类型> <标识符> =` 是语句，其余才落本码 | ✅ `Parser.z42`（`ParseStatement` 开头那段拦截）| 在方法体里写 `using Std.Text;` |
 | E0210 | `using` / `global using` / 类型别名 `using X = T;` 写在文件里第一个类型或函数声明**之后**。对齐 C# CS1529。与 `namespace` 的相对顺序不限 | ✅ `Parser.z42`（`_chkUsingPos`）| `class A { }` 之后写 `using Std.IO;` —— 挪到文件顶部即可 |
+| E0211 | 包级全局声明位置违规：`global using`（含包级类型别名 `global using Id = T;`）与 `[ModuleInit]` 仅允许出现在包源码根唯一的 `Global.z42`（`src/Global.z42` 或扁平根 `Global.z42`）；子目录 `Sub/Global.z42`、错误大小写 `global.z42` 或同一包内出现第二份 `Global.z42` 均报本码（`[syntax] compat = "migrate"` 下可降级为 `W0302`） | ✅ `GlobalPrelude.z42`（`_validateGlobalCandidate` / `_validateRegularFile`） | 在 `src/Main.z42` 里写 `global using Std.IO;` 或 `[ModuleInit]` |
+| E0212 | `Global.z42` 反向纯净锁违规：`Global.z42` 仅允许承载 `global using`（命名空间与类型别名）、顶层 `[ModuleInit]` 初始化函数以及文件自身的 `namespace` / `using`；在其中声明普通类型（`class` / `struct` / `interface` / `enum` / `union` / `delegate` / `impl`）或非 `[ModuleInit]` 函数均报本码（`[syntax] compat = "migrate"` 下可降级为 `W0302`） | ✅ `GlobalPrelude.z42`（`_validateGlobalPurity`） | 在 `src/Global.z42` 里写 `public class Helper { }` |
 
 下面三个码编号落在 E04xx，但实际由**语法层**报出，在此一并登记（E04xx 表不再重复）：
 
@@ -397,6 +399,7 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 
 | 码 | 含义 | 状态 | 触发示例 |
 |---|---|---|---|
+| W0302 | 语法升级兼容迁移警告：当配置 `[syntax] compat = "migrate"`（或具体迁移规则如 `global_file_scope = "warn"`，或 CLI `--syntax compat=migrate`）时，将收紧的新语法规则违例（如 `E0211` / `E0212`）临时降级为警告输出（消息携带 `[<原错误码> -> compat=migrate]` 前缀）并照常完成编译，便于存量代码逐步迁移 | ✅ `GlobalPrelude.z42`（`_emit`） | `compat = "migrate"` 下在 `src/Other.z42` 写 `global using Std.IO;` |
 | W0603 | 包声明了保留命名空间（依赖扫描层软网） | ⚠️ 零发射点 | — |
 | W0604 | 捕获的值快照被赋值 | ⚠️ 零发射点 —— 规避写法（`bool[1]` 单元格）在 stdlib 里有沿用，但编译器当前**不报**这条 | — |
 | W0607 | 不必要的 `using`（对标 C# CS8019 / IDE0005）：本文件没有任何地方用到它；或它指向本来就可见的 prelude（`Std` / `Std.Runtime`）/ 本文件 namespace 及其外围。判「用到」与 E0436 同一份集合。本文件已有编译错误时不报（解析不全，会误报）；generator 生成的源文件不报（它的 using 是编译器从宿主文件抄来的）；`global using` 按**全包**判：没有任何文件用到才报（报在声明处），写在自己命名空间的文件里不算多余。级别可按码在清单 `[lints]` 里调（升 error / 关掉），也可用 `#suppress W0607` 区间豁免，见[编译期扩展](../toolchain/compile-time-extensions.md) | ✅ `UsingLint.z42`、`GlobalUsingLint.z42`（决策在 `UsingLintGate.z42`） | `namespace B; using A; int F() { return 1; }` |

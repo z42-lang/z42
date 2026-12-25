@@ -183,8 +183,24 @@ public sealed partial class SymbolTable {
     //
     // ⚠️ **④ 还不能删**：实测（A5b 测绘）①②③ 之后仍有残留。删它不会有任何一处编译报错
     // （135 个调用点全是字符串键）⇒ 只会变成静默错答案。删之前必须先把残留量到 0。
+    internal string _expandAliasName(string name) {
+        if (name == null || this.CurrentAliases == null) { return name; }
+        int hops = 0;
+        string cur = name;
+        while (hops < 8 && cur.IndexOf('.') < 0 && cur.IndexOf('+') < 0) {
+            int at = this.CurrentAliases.Find(cur);
+            if (at < 0) { break; }
+            TypeExpr te = this.CurrentAliases.ValAt(at) as TypeExpr;
+            if (!(te is NamedType) || (te as NamedType).ArgCount != 0) { break; }
+            cur = (te as NamedType).Name;
+            hops = hops + 1;
+        }
+        return cur;
+    }
+
     private Z42ClassType _resolveClass(string name, int arity = -1) {
         if (name == null) { return null; }
+        name = this._expandAliasName(name);
         // Keep the first mismatch for diagnostics if no visible type has the requested arity.
         Z42ClassType fallback = null;
         int ci = 0;
@@ -324,6 +340,7 @@ public sealed partial class SymbolTable {
 
     private string _scopedKey(StrMap m, StrMap shorts, string name) {
         if (name == null || name == "") { return null; }
+        name = this._expandAliasName(name);
         if (!shorts.ContainsKey(SymbolTable._lastSeg(name))) { return null; }   // 没有任何 enum / delegate 叫这个短名
         int ci = 0;
         while (ci < this.ScopeChain.Length) {
@@ -352,6 +369,7 @@ public sealed partial class SymbolTable {
     // scopeStart 为 0 或已查完整条链后的 ScopeChain.Length；查询期间作用域保持不变。
     private Z42InterfaceType _resolveIface(string name, int scopeStart) {
         if (name == null) { return null; }
+        name = this._expandAliasName(name);
         int ci = scopeStart;
         while (ci < this.ScopeChain.Length) {
             int s = this.InterfacesByFqn.Find(this.ScopeChain[ci] + "." + name);

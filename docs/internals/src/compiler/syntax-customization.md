@@ -103,18 +103,27 @@
 >
 > 加名字前请自己确认 parser 真有消费该语法的代码路径；判据见下面「实施路径」的第 4 条（开启/关闭**两个**测试）。
 
-### 配置来源 ①：项目级 `z42.toml [syntax]`
+### 配置来源 ①：工作区 / 项目级 `[syntax]` 与 CLI `--syntax`（含升级兼容迁移模式）
 
 ```toml
+# 工作区根 z42.workspace.toml（可选基线）
+[workspace.syntax]
+compat = "migrate"
+
+# 工程 z42.toml
 [syntax]
-# 关闭不需要的特性（未列出的沿用 profile 默认）
-exceptions      = false
-pattern_match   = false
-lambda          = false
-bitwise         = true
+compat            = "migrate"   # "strict"（默认）| "migrate"（降级 W0302）| "legacy"（静默放行）
+global_file_scope = "warn"      # "deny" | "warn" | "allow"（亦兼容 true/false）
+exceptions        = false
+pattern_match     = false
 ```
 
-由 manifest 加载路径读入，构造出该项目的 `LanguageFeatures`，交给编译流水线。落地点是 `src/compiler/z42.project/`（manifest 模型 + `ManifestLoader`）与 `src/compiler/z42c.pipeline/`（把它传进编译单元），详见 [工程模型、依赖解析与工作区编译](project-model.md)。
+`LanguageFeatures` 除布尔特性裁剪表外，还承载一张**语法升级迁移规则表**（`SyntaxMigrationMode`: `Deny=0` / `Warn=1` / `Allow=2`，首个登记规则为 `global_file_scope`，控制 `Global.z42` 双向契约 `E0211`/`E0212`）：
+
+- **三层覆盖序**：`[workspace.syntax]` → 工程 `[syntax]` → CLI `z42c build --syntax <key>=<val>`（通过 `--package-jobs` worker 转发链透传）；
+- **层内顺序无关**：`ManifestKnobs.Resolve` 在每一层内先应用 `compat` 档位预设，再应用显式单规则键，因此 TOML 中键的先后顺序不影响最终语义；
+- **增量缓存一致性**：三层原始键值全部编入 `BuildCacheIdentity` 的 `depsId`，仅修改清单或命令行 `--syntax` 也会使增量 probe 精确失效重编；
+- **自举两代 nightly 约束**：本仓编译器与 `xtask` 自身源码清单不得在新特性合入当轮写入种子编译器尚不识别的字符串值或新规则名。
 
 ### 配置来源 ②：文件级 `using syntax`
 

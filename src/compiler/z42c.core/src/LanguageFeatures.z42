@@ -34,17 +34,48 @@
 // 在开关真正接线之前，没有任何门能替你发现这件事。
 namespace Z42.Core;
 
+public static class SyntaxMigrationMode {
+    public static int Deny  = 0;   // 默认 strict：直接报错
+    public static int Warn  = 1;   // migrate：降级为 W0302 告警并继续编译
+    public static int Allow = 2;   // legacy：静默兼容放行
+
+    public static string KnownModes   = "deny/warn/allow";
+    public static string KnownPresets = "strict/migrate/legacy";
+
+    public static int Parse(string text) {
+        if (text == "deny")  { return SyntaxMigrationMode.Deny; }
+        if (text == "warn")  { return SyntaxMigrationMode.Warn; }
+        if (text == "allow") { return SyntaxMigrationMode.Allow; }
+        return 0 - 1;
+    }
+
+    public static int PresetMode(string preset) {
+        if (preset == "strict")  { return SyntaxMigrationMode.Deny; }
+        if (preset == "migrate") { return SyntaxMigrationMode.Warn; }
+        if (preset == "legacy")  { return SyntaxMigrationMode.Allow; }
+        return 0 - 1;
+    }
+}
+
 public sealed class LanguageFeatures {
     private string[] _names;
     private bool[]   _enabled;
     private int      _count;
     public  int      Phase;   // 1 = Phase1（C# 9-12 子集）, 2 = Phase2（保留）
+    private string[] _migNames;
+    private int[]    _migModes;
+    private int      _migCount;
+    public  string   CompatPreset;
 
     public LanguageFeatures() {
-        this._names   = new string[40];
-        this._enabled = new bool[40];
-        this._count   = 0;
-        this.Phase    = 1;
+        this._names        = new string[40];
+        this._enabled      = new bool[40];
+        this._count        = 0;
+        this.Phase         = 1;
+        this._migNames     = new string[16];
+        this._migModes     = new int[16];
+        this._migCount     = 0;
+        this.CompatPreset  = "strict";
     }
 
     // upsert：已存在则覆盖，否则追加。
@@ -89,6 +120,58 @@ public sealed class LanguageFeatures {
 
     public int Count() { return this._count; }
 
+    // ── 语法升级迁移规则表（三态：deny / warn / allow，受 compat 档位预设驱动）──────────
+
+    public void SetMigration(string name, int mode) {
+        int i = 0;
+        while (i < this._migCount) {
+            if (this._migNames[i] == name) { this._migModes[i] = mode; return; }
+            i = i + 1;
+        }
+        this._migNames[this._migCount] = name;
+        this._migModes[this._migCount] = mode;
+        this._migCount = this._migCount + 1;
+    }
+
+    public bool HasMigration(string name) {
+        int i = 0;
+        while (i < this._migCount) {
+            if (this._migNames[i] == name) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    public int MigrationCount() { return this._migCount; }
+
+    public string MigrationNameAt(int i) {
+        if (i < 0 || i >= this._migCount) { return ""; }
+        return this._migNames[i];
+    }
+
+    // 未知或未设默认取 Deny（strict）。
+    public int MigrationMode(string name) {
+        int i = 0;
+        while (i < this._migCount) {
+            if (this._migNames[i] == name) { return this._migModes[i]; }
+            i = i + 1;
+        }
+        return SyntaxMigrationMode.Deny;
+    }
+
+    // 应用总档位（strict → Deny / migrate → Warn / legacy → Allow）；非法值返回 false。
+    public bool ApplyCompatPreset(string preset) {
+        int mode = SyntaxMigrationMode.PresetMode(preset);
+        if (mode < 0) { return false; }
+        this.CompatPreset = preset;
+        int i = 0;
+        while (i < this._migCount) {
+            this._migModes[i] = mode;
+            i = i + 1;
+        }
+        return true;
+    }
+
     // ── 预置 profile ────────────────────────────────────────────────────────
     //
     // 只有一个。`MinimalProfile()`（仅 interpolated_str/ternary/cast/bitwise）已于
@@ -97,7 +180,7 @@ public sealed class LanguageFeatures {
     // ⇒ 它不是「能用而没人用」，是「用不上」。真要按 profile 裁剪，得先加 manifest 键，
     // 那是独立一条（届时它的 4 个名字里已有 3 个真能裁掉语法了）。
 
-    // Phase 1 完整特性集（C# 12 子集全开）。
+    // Phase 1 完整特性集（C# 12 子集全开）+ 当前语法升级硬规则（默认 strict = Deny）。
     public static LanguageFeatures Phase1Profile() {
         var f = new LanguageFeatures();
         f.Set("interpolated_str", true);
@@ -116,6 +199,7 @@ public sealed class LanguageFeatures {
         f.Set("reflection",       true);
         f.Set("bitwise",          true);
         f.Set("using_stmt",       true);   // `using` 语句（add-using-statement 批 3；曾是幻影名）
+        f.SetMigration("global_file_scope", SyntaxMigrationMode.Deny);
         f.Phase = 1;
         return f;
     }

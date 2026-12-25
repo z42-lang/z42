@@ -25,9 +25,14 @@ public static class DiagnosticCodes {
     // `using` / `global using` / 类型别名写在文件里第一个类型 / 函数声明**之后**。对齐 C# CS1529。此前照常生效、
     // 而且作用到整个文件（包括它上面的声明），读者从文件顶部看不出名字从哪来。与 `namespace` 的相对顺序不限。
     public static string UsingAfterDeclaration = "E0210";
+    // 包级全局声明（`global using` / `[ModuleInit]`）只允许出现在包源码根唯一的 `Global.z42`。
+    public static string GlobalDeclOutsideGlobalFile = "E0211";
+    // `Global.z42` 反向纯净锁：只允许 `global using`、顶层 `[ModuleInit]` 初始化函数及必要局部 `using`/`namespace`。
+    public static string GlobalFileImpureDecl        = "E0212";
 
-    // Feature gates
-    public static string FeatureDisabled     = "E0301";
+    // Feature gates & syntax migration
+    public static string FeatureDisabled        = "E0301";
+    public static string SyntaxMigrationWarning = "W0302";
 
     // Type checker
     public static string UndefinedSymbol       = "E0401";

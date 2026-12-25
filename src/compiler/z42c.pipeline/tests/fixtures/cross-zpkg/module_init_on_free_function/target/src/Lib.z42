@@ -6,9 +6,4 @@
 // 守的就是后者。
 namespace Demo.FreeInit;
 
-using Std.IO;
-
-[ModuleInit]
-void Init() { Console.WriteLine("free-init"); }
-
 public int Ping(int x) { return x + 1; }

@@ -2,7 +2,7 @@
 
 pub fn find(bytes: &[u8], mask: u128) -> Option<usize> {
     #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
-    if bytes.len() >= 128 {
+    if bytes.len() >= 16 {
         let prefix = mask.trailing_ones();
         let mut rest = if prefix == 128 {
             0
@@ -26,10 +26,20 @@ pub fn find(bytes: &[u8], mask: u128) -> Option<usize> {
     scalar(bytes, mask)
 }
 
+#[inline]
 fn scalar(bytes: &[u8], mask: u128) -> Option<usize> {
-    bytes
-        .iter()
-        .position(|&byte| byte.is_ascii() && mask & (1u128 << byte) != 0)
+    let lo = mask as u64;
+    let hi = (mask >> 64) as u64;
+    for (i, &byte) in bytes.iter().enumerate() {
+        if byte < 64 {
+            if (lo & (1u64 << byte)) != 0 {
+                return Some(i);
+            }
+        } else if byte < 128 && (hi & (1u64 << (byte - 64))) != 0 {
+            return Some(i);
+        }
+    }
+    None
 }
 
 #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
