@@ -416,6 +416,27 @@ fn obj_new_site_caches_init_ready_epoch_and_borrows_type_desc() {
 }
 
 #[test]
+fn obj_new_site_settles_for_a_class_without_cctor_while_another_cctor_is_pending() {
+    let td = class("Entry.Plain", false);
+    let ctx = VmContext::with_module(module(
+        "Entry", vec![ctor("Entry.Plain..ctor$0", 1)], vec![Arc::clone(&td)],
+    ));
+    let entry = Arc::clone(ctx.module().unwrap());
+    // A static constructor elsewhere that has not run keeps the global pending gate open.
+    ctx.core().runtime().cctors.register("Other.Init", "Other.Init.$cctor");
+    assert!(ctx.core().runtime().cctors.any_pending());
+
+    let site = ObjNewSite::default();
+    let s = site_for((&ctx).funcs(), &entry, Some(&site));
+    let resolved = resolve_class_ref(&ctx, &entry, "Entry.Plain", s).unwrap();
+    let mut holder = None;
+    let _ = prepare_ctor(&ctx, &entry, resolved.as_type_desc(), "Entry.Plain", "Entry.Plain..ctor$0", 1, true, s, &mut holder).unwrap();
+    let epoch = ctx.core().runtime().cctors.barrier_epoch();
+    assert_ne!(epoch, 0);
+    assert_eq!(site.init_ready.load(Ordering::Acquire), epoch);
+}
+
+#[test]
 fn shared_new_never_uses_a_host_constructor_or_silently_drops_a_known_one() {
     use crate::metadata::{private_dispatch::shared_constructor, private_imports::SharedTarget};
     use crate::object::identity::AssemblyId;

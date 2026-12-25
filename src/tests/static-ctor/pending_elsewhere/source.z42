@@ -1,0 +1,34 @@
+// 别的类型的静态构造器尚未运行时，没有静态构造器的类反复 `new`（含带实例 ctor 与无 ctor 两种），
+// 站点可以记下「屏障已放行」；被推迟的静态构造器仍在首次使用时恰好运行一次。
+class Plain { public int X; }
+
+class WithCtor {
+    public int X;
+    public WithCtor(int x) { this.X = x; }
+}
+
+class Lazy {
+    public static int V = 1;
+    public int Inst;
+    static Lazy() { InitProbe.Runs++; Lazy.V = 42; }
+}
+
+class InitProbe { public static int Runs; }
+
+void Main() {
+    long s = 0;
+    for (int i = 0; i < 5000; i++) {
+        Plain p = new Plain();
+        p.X = i;
+        WithCtor w = new WithCtor(i);
+        s += p.X + w.X;
+    }
+    Assert.True(s == 24995000);
+    Assert.Equal(0, InitProbe.Runs);
+
+    for (int i = 0; i < 3; i++) {
+        Lazy l = new Lazy();
+        Assert.Equal(1, InitProbe.Runs);
+        Assert.Equal(42, Lazy.V);
+    }
+}
