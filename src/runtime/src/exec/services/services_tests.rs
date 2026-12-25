@@ -218,3 +218,40 @@ fn sanitize_direct_suspend_regs_preserves_all_non_gc_scalars_and_clears_unmasked
     assert_eq!(out[4], Value::F64(3.5), "unmasked F64 scalar must be preserved");
     assert_eq!(out[5], Value::Null, "unmasked stale GC ref must be sanitized to Null");
 }
+
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
+#[test]
+fn vm_layout_and_handle_abi_payload_match() {
+    let ctx = crate::vm::VmContext::new();
+    let cg_svc = unsafe {
+        &*lookup(CodegenService::ID, CodegenService::VERSION)
+            .unwrap()
+            .cast::<CodegenService>()
+    };
+    let layout = unsafe { &*(cg_svc.vm_layout)() };
+    assert_ne!(layout.obj_handle_addr_mask, 0);
+    assert_ne!(layout.arr_handle_addr_mask, 0);
+    assert_ne!(layout.str_handle_addr_mask, 0);
+    assert_eq!(layout.obj_handle_addr_mask, layout.arr_handle_addr_mask);
+    assert_eq!(layout.obj_handle_addr_mask, layout.str_handle_addr_mask);
+
+    let s = ctx.heap().alloc_str("abc");
+    let s_abi = val_to_abi(Value::Str(s));
+    assert_eq!(s_abi.payload, s.var_ref().to_bits());
+    let s_hdr = (s_abi.payload & layout.str_handle_addr_mask) as *const u8;
+    let s_len = unsafe { *(s_hdr.offset(layout.str_len_offset as isize).cast::<u32>()) };
+    assert_eq!(s_len, 3);
+
+    let arr_val = ctx.heap().alloc_array_typed("int", vec![Value::I64(1), Value::I64(2)]);
+    let Value::Array(arr) = arr_val else { panic!("expected Array") };
+    let arr_abi = val_to_abi(arr_val);
+    assert_eq!(arr_abi.payload, arr.to_tagged_bits());
+    let arr_hdr = (arr_abi.payload & layout.arr_handle_addr_mask) as *const u8;
+    let arr_kind =
+        unsafe { *(arr_hdr.offset(layout.arr_kind_offset as isize).cast::<usize>()) } as u64;
+    assert_eq!(
+        (arr_kind & (layout.arr_mode_mask_bits as u64)) as u8,
+        layout.arr_mode_i32
+    );
+}
+

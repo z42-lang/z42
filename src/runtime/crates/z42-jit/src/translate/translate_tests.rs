@@ -2699,7 +2699,7 @@ fn null_and_string_eq_ne_use_inline_fast_paths() {
     #[repr(C, align(8))]
     struct FakeStr {
         len: u32,
-        data: [u8; 8],
+        data: [u8; 24],
     }
 
     extern "C" fn stub_eq_str(_: *const u8, pa: *const AbiValue, pb: *const AbiValue) -> u8 {
@@ -2786,15 +2786,24 @@ fn null_and_string_eq_ne_use_inline_fast_paths() {
     assert_eq!(NE_HELPER_CALLS.load(Ordering::Relaxed), 0);
 
     // String length mismatch short-circuits inline (zero jit_eq_str calls).
-    let s_ab = FakeStr { len: 2, data: *b"ab\0\0\0\0\0\0" };
-    let s_abc = FakeStr { len: 3, data: *b"abc\0\0\0\0\0" };
-    let s_ab2 = FakeStr { len: 2, data: *b"ab\0\0\0\0\0\0" };
-    let v_ab = AbiValue { tag: z42_abi::types::value_tag::STR, _pad: [0; 7], payload: &s_ab as *const _ as u64 };
-    let v_abc = AbiValue { tag: z42_abi::types::value_tag::STR, _pad: [0; 7], payload: &s_abc as *const _ as u64 };
-    let v_ab2 = AbiValue { tag: z42_abi::types::value_tag::STR, _pad: [0; 7], payload: &s_ab2 as *const _ as u64 };
+    let make_str = |bytes: &[u8]| {
+        let mut s = FakeStr {
+            len: bytes.len() as u32,
+            data: [0; 24],
+        };
+        s.data[..bytes.len()].copy_from_slice(bytes);
+        s
+    };
+    let make_val = |s: &FakeStr| AbiValue {
+        tag: z42_abi::types::value_tag::STR,
+        _pad: [0; 7],
+        payload: s as *const _ as u64,
+    };
+    let s_ab = make_str(b"ab");
+    let s_abc = make_str(b"abc");
 
     EQ_STR_CALLS.store(0, Ordering::Relaxed);
-    let mut regs = [v_ab, v_abc, AbiValue::NULL];
+    let mut regs = [make_val(&s_ab), make_val(&s_abc), AbiValue::NULL];
     let (rc, ret) = unsafe { invoke(code_eq, &mut regs) };
     assert_eq!(rc, 0);
     assert_eq!(ret.unwrap().payload, 0);
@@ -2803,8 +2812,54 @@ fn null_and_string_eq_ne_use_inline_fast_paths() {
     assert_eq!(ret.unwrap().payload, 1);
     assert_eq!(EQ_STR_CALLS.load(Ordering::Relaxed), 0);
 
-    // Same-length distinct handles invoke jit_eq_str and return true / false.
-    let mut regs = [v_ab, v_ab2, AbiValue::NULL];
+    // Same-length distinct short handles (0..=16B) stay inline (zero jit_eq_str calls).
+    let short_cases: &[(&[u8], &[u8], bool)] = &[
+        (b"", b"", true),
+        (b"a", b"a", true),
+        (b"a", b"b", false),
+        (b"ab", b"ab", true),
+        (b"ab", b"ac", false),
+        (b"abc", b"abc", true),
+        (b"abc", b"abd", false),
+        (b"abcd", b"abcd", true),
+        (b"abcd", b"abce", false),
+        (b"abcde", b"abcde", true),
+        (b"abcde", b"abxde", false),
+        (b"abcdefgh", b"abcdefgh", true),
+        (b"abcdefgh", b"abcdefgx", false),
+        (b"abcdefghi", b"abcdefghi", true),
+        (b"abcdefghi", b"abcdxfghi", false),
+        (b"0123456789abcdef", b"0123456789abcdef", true),
+        (b"0123456789abcdef", b"01234567x9abcdef", false),
+    ];
+    for &(a_bytes, b_bytes, expect_eq) in short_cases {
+        let sa = make_str(a_bytes);
+        let sb = make_str(b_bytes);
+        let mut regs = [make_val(&sa), make_val(&sb), AbiValue::NULL];
+        let (rc, ret) = unsafe { invoke(code_eq, &mut regs) };
+        assert_eq!(rc, 0);
+        assert_eq!(ret.unwrap().payload, u64::from(expect_eq), "eq {:?}", a_bytes);
+        let (rc, ret) = unsafe { invoke(code_ne, &mut regs) };
+        assert_eq!(rc, 0);
+        assert_eq!(ret.unwrap().payload, u64::from(!expect_eq), "ne {:?}", a_bytes);
+    }
+    assert_eq!(EQ_STR_CALLS.load(Ordering::Relaxed), 0);
+
+    // >16B with differing first/last 8 bytes rejects inline (zero jit_eq_str calls).
+    let s_long_a = make_str(b"01234567_89abcdef");
+    let s_long_diff = make_str(b"01234567_89abcdeX");
+    let mut regs = [make_val(&s_long_a), make_val(&s_long_diff), AbiValue::NULL];
+    let (rc, ret) = unsafe { invoke(code_eq, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload, 0);
+    let (rc, ret) = unsafe { invoke(code_ne, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload, 1);
+    assert_eq!(EQ_STR_CALLS.load(Ordering::Relaxed), 0);
+
+    // >16B with matching first and last 8 bytes falls back to jit_eq_str.
+    let s_long_same = make_str(b"01234567_89abcdef");
+    let mut regs = [make_val(&s_long_a), make_val(&s_long_same), AbiValue::NULL];
     let (rc, ret) = unsafe { invoke(code_eq, &mut regs) };
     assert_eq!(rc, 0);
     assert_eq!(ret.unwrap().payload, 1);

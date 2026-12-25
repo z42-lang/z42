@@ -13,11 +13,11 @@ use z42_rs::engine::services::CodegenService;
 use crate::gc::{satb, GcMode};
 use crate::metadata::dispatch::FIELD_IC_GUARD_MASK;
 use crate::metadata::statics::{CctorRegistry, StaticCell};
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 use crate::object::array::jit_layout as arr_layout;
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 use crate::object::object_jit_layout as obj_layout;
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 use crate::object::string::jit_layout as str_layout;
 use crate::object::tokens::UNRESOLVED;
 use crate::object::value::{ref_word, tparam_cell};
@@ -31,7 +31,7 @@ use crate::vm::{
     VM_CONTEXT_SAFEPOINT_SKIP_OFFSET, VM_CONTEXT_STACK_LIMIT_OFFSET,
 };
 
-#[cfg(not(target_pointer_width = "64"))]
+#[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
 mod obj_layout {
     pub const HANDLE_ADDR_MASK: u64 = 0;
     pub const TYPE_DESC_OFFSET: i32 = 0;
@@ -43,7 +43,7 @@ mod obj_layout {
     pub const AGE_MASK: i64 = 0;
 }
 
-#[cfg(not(target_pointer_width = "64"))]
+#[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
 mod arr_layout {
     pub const HANDLE_ADDR_MASK: u64 = 0;
     pub const HANDLE_GEN_SHIFT: u32 = 0;
@@ -56,7 +56,7 @@ mod arr_layout {
     pub const PACKED_SHIFTS: i64 = 0;
 }
 
-#[cfg(not(target_pointer_width = "64"))]
+#[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
 mod str_layout {
     pub const HANDLE_ADDR_MASK: u64 = 0;
     pub const LEN_OFFSET: i32 = 0;

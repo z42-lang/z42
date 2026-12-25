@@ -102,7 +102,7 @@ pub use storage::{NativeData, ScriptObject};
 pub use storage::TaskCompletions;
 pub use storage::ObjHeader;
 pub(crate) use storage::TypeDescRef;
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 pub use storage::object_jit_layout;
 pub use fields::FieldWrite;
 pub(crate) use heap_access::{
@@ -129,9 +129,9 @@ pub(crate) use reflected_type::{
 pub(crate) use reflected_type::{MethodDeclarationKey, MethodProjectionKey};
 pub use array::{packed_array_data, reference_array_data, ArrayMode, ArrayObject};
 pub(crate) use array::{ArrayDesc, ElemKind, CELL_STRIDE, REF_STRIDE};
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 pub use array::jit_layout as array_jit_layout;
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 pub use string::jit_layout as string_jit_layout;
 pub use string::Str;
 

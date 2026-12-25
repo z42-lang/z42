@@ -1071,7 +1071,7 @@ impl VCallFieldExpr {
     ///
     /// # Safety
     /// `ic0`/`ic1` must point to live Core `FieldIc` entries for the callee.
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     pub unsafe fn resolve_slot(
         self,
         layout: &crate::engine::layout::VmLayout,
