@@ -22,11 +22,9 @@ flowchart TD
   WP --> PUB
   C --> TH["test-host ×4 OS"]
   C --> ARC["check-archives ×4 OS<br/>（仅归档契约）"]
-  TB -->|非 PR| TA["compile-test-assets"]
-  TB -->|PR| SDK["current-sdk + goldens"]
-  TA --> SDK
+  TB -->|test_assets| SDK["current-sdk + goldens"]
   TB --> PKG["package-host / package-{ios,android}"]
-  PKG --> T2["test-android / 非 PR 的 test-ios"]
+  PKG --> T2["test-android / 定时或手动的 test-ios"]
   SDK --> CONS["test-consume"]
   SDK --> JIT["test-vm-jit ×3 OS"]
   TB --> SL["test-stdlib-{both,jit,interp}"]
@@ -45,8 +43,8 @@ flowchart TD
 取的是同一份（只有 z42vm 按宿主 cargo 现编）。
 
 `xtask-bootstrap-artifact` 按消费方选择 VM 准备方式与 Rust 工具链安装。默认 `vm: build` 在本机编 release VM 和原生库。
-所有 Linux x64 下游消费方（包括不调 Cargo 的 `compile-test-assets`、`compiler-checks`、`test stdlib --no-build`、`publish-nightly`，以及只需要交叉编译或静态库的 `package-android`、`package-wasm`、`test-wasm`、`test-android`、`test-desktop`）均使用 `vm: prebuilt`，直接复用 `compile-toolchain` 上传的 `z42vm-linux-x64`（VM 与同目录 cdylib）。
-PR 在 `package-ios` 的同一台 Mac 上运行模拟器冒烟测试，直接使用本机 VM 和已验证的模拟器运行时目录。仅涉及 iOS 执行器的 PR 只构建模拟器目标，`platform_package` 同时验证真机目标。非 PR 的 `test-ios` 通过 `vm: prebuilt-macos-arm64` 复用同一轮打包任务上传的 VM 和动态库。每片校验宿主、启动 VM、下载模拟器运行时包并运行 Xcode 测试。
+所有 Linux x64 下游消费方（包括不调 Cargo 的 `compiler-checks`、`test stdlib --no-build`、`publish-nightly`，以及只需要交叉编译或静态库的 `package-android`、`package-wasm`、`test-wasm`、`test-android`、`test-desktop`）均使用 `vm: prebuilt`，直接复用 `compile-toolchain` 上传的 `z42vm-linux-x64`（VM 与同目录 cdylib）。
+PR 和 main push 在 `package-ios` 的同一台 Mac 上运行模拟器冒烟测试，直接使用本机 VM 和已验证的模拟器运行时目录。仅涉及 iOS 执行器的 PR 只构建模拟器目标，`platform_package` 同时验证真机目标。定期与手动运行的 `test-ios` 分三片并行，通过 `vm: prebuilt-macos-arm64` 复用同一轮打包任务上传的 VM 和动态库；每片校验宿主、启动 VM、下载模拟器运行时包并运行 Xcode 测试。
 需要后续执行 Cargo 的预编译消费方通过 `rust-targets` 或显式 `setup-rust: "true"` 安装 Rust 与 Swatinem 缓存，不重复编译宿主 release VM。
 `package-host` 在四个平台统一用 Bash 执行 `run` 步骤，确保 Windows 同步等待无扩展名的 `.github/ci/xtask` 并传递退出码。
 该任务使用 `vm: deferred` 只准备 Rust 和缓存；`package sdk` 构建完整 components 运行时图，并用同一图的 VM 编译及发布工具链程序，不再预先构建另一套普通 release VM。组件单测目标、统一 feature 和发行包验证仍保留。
@@ -54,9 +52,8 @@ PR 在 `package-ios` 的同一台 Mac 上运行模拟器冒烟测试，直接使
 `test-vm-jit` 使用 `vm: deferred` 准备 Rust 和 debug 依赖缓存，由 `xtask test e2e` 构建 debug VM 和压缩库，
 保留 debug 断言及溢出检查，并跳过 release 链接。全量 JIT golden 单 job 即可在 ~2 分钟内完成。
 
-`test_assets` 只选择一个生产方。PR 在 `compile-toolchain` 内复用构建树生成 SDK 和 golden，
-省去一次排队及工具链下载。打包等下游会多等这段组装时间。非 PR 保留独立的 `compile-test-assets`，
-让 nightly 打包和发布不依赖测试资产。两条路径的消费方都要求实际生产方成功，并继续跨 job 下载验证。
+选中 `test_assets` 时，`compile-toolchain` 直接复用本机构建树生成 `current-sdk` 和 golden 归档，
+省去独立作业的排队及工具链重复下载；`test-consume` 与 `test-vm-jit` 在其成功后跨 job 下载验证。未选 `test_assets` 时跳过该步骤。
 
 WASM 打包是唯一需要 Binaryen 的步骤。CI 和发版共用 `setup-wasm-opt`，在打包机上恢复缓存，
 由 `xtask setup wasm-opt` 校验版本与修订、必要时从固定修订构建并注册 PATH。
@@ -213,10 +210,15 @@ main / schedule / 手动运行保留完整结果。这个机制不跨独立 job 
 `ci-ok` 继续以 `always()` 汇总，取消和失败仍阻止当前提交合并。
 
 普通取消会重新评估 job 的条件；旧运行中 `always()` 的聚合 job 可能继续等待 runner，
-占住同 PR 的 workflow concurrency。可信 main 的 `retry-ci-runner.yml` 在 CI 的
-`workflow_run: requested` 事件调用 `xtask ci supersede`：只检查最近 100 次 CI PR 运行，
-校验 workflow、PR 链接、head 仓库、分支与较早 run number，并在每次取消前重新读取开放 PR 的最新 head。
-先普通取消，等待两秒，再次校验后才 force-cancel 仍未完成的旧 head。当前 head、其它 PR 与主线发布不参与。
+占住 workflow concurrency。可信 main 的 `retry-ci-runner.yml` 在 PR 和本仓 main push 触发 CI 的
+`workflow_run: requested` 事件时调用 `xtask ci supersede`：
+
+- **PR**：按 head 分支过滤最近 100 次 CI PR 运行，校验 workflow、PR 链接、head 仓库、分支与较早 run number，
+  并在每次取消前重新读取开放 PR 的最新 head；先普通取消，等待两秒，再次校验后才 force-cancel 仍未完成的旧 head。
+- **main push**：当 main 已有更新提交而旧运行仍占着并发锁时，仅对**已必败**的旧 main push 运行执行同样的
+  cancel + force-cancel——要求该运行不是当前 main head、至少已有一个非 `ci-ok` 且非 `publish-nightly` 的已完成 job
+  结论不为 `success` / `skipped`，且没有任何运行中或排队中的 `publish-nightly` job。仍可能通过的旧 main 运行和正在发布的运行绝不取消。
+
 API 的完成竞态按已完成处理，其它错误显式失败；`--dry-run` 可本地查看候选。
 控制 workflow 只检出 `github.workflow_sha` 的可信源码，不消费 PR 产物或运行 PR 代码。
 
@@ -227,8 +229,10 @@ API 的完成竞态按已完成处理，其它错误显式失败；`--dry-run` �
 nightly 写入另有 job 级互斥，避免手动运行与 main push 并发修改同一个 Release。
 
 macOS main push 的任务拿到 runner 后，先用种子 SDK 执行 `xtask ci refresh-plan --role <职责>`。
-它以最近成功的 main 祖先重新计算尚未验证的改动，核对完整 Git 差异后替换本 job 的本地计划；
-待测私有测试仍保留，已经由成功祖先覆盖的生产测试不再重复。PR、定期和手动运行不收窄。
+若当前运行已被更新的 main 提交取代、且同轮已有其它必需 job 失败或取消（无活跃 `publish-nightly`），
+`refresh-plan` 直接输出 `needed=false`，在 Rust 和产品构建之前立即退出并释放 runner。
+否则它以最近成功的 main 祖先重新计算尚未验证的改动，核对完整 Git 差异后替换本 job 的本地计划；
+待测私有测试以及由宿主代跑的 `stdlib` 解释器职责仍保留，已经由成功祖先覆盖的生产测试不再重复。PR、定期和手动运行不收窄。
 发布前提只有在 nightly 是当前提交的祖先、其发布输入已由成功 CI 覆盖、tag 与 Release target 一致、非 draft 的 prerelease
 且配置要求的全部资产均有 uploaded 状态、正大小与 SHA256 收据时才可解除。
 同 head 重跑继续允许修复；缺失资产、错误状态、API 失败、截断差异或 Git 投影不一致均保留原任务。
@@ -292,20 +296,19 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 | `detect-changes` | `changes` | 除明确空 PR 外均运行（含纯文档检查） | — |
 | `check-archives(<plat>)` | `archive-checks` | `archive_checks && !host_package` | linux-x64 / linux-arm64 / macos-arm64 / windows-x64 |
 | `test-host(<plat>)` | `build-and-test` | `host_checks` | linux-x64 / linux-arm64 / macos-arm64 / windows-x64 |
-| `compile-toolchain(linux-x64)` | `toolchain-bootstrap` | `toolchain_build` | — |
-| `compile-test-assets(linux-x64)` | `assemble-current-sdk` | 非 PR 且 `test_assets` | — |
-| `test-consume(linux-x64)` | `consume-current-sdk` | `test_assets` 且 SDK 生产成功 | — |
+| `compile-toolchain(linux-x64)` | `toolchain-bootstrap` | `toolchain_build`（选中 `test_assets` 时一并组装 `current-sdk` 与 `goldens`） | — |
+| `test-consume(linux-x64)` | `consume-current-sdk` | `test_assets` 且工具链组装成功 | — |
 | `test-vm-jit(<plat>)` | `vm-jit-consistency` | `vm ‖ compiler` | linux-x64 / linux-arm64 / windows-x64 |
-| `test-stdlib-<mode>(<plat>)` | `stdlib-consistency` | `stdlib` | PR 的 Linux x64 分片同时运行 interp 和 JIT，单工程不分片；每日另跑 ARM64 JIT；多平台 interp 由规划器生成 |
+| `test-stdlib-<mode>(<plat>)` | `stdlib-consistency` | `stdlib` | PR 与 main push 的 Linux x64 分片用 `--mode both` 同跑 interp 和 JIT（单工程不分片）；未启用 `test-host` 时补跨平台 interp；定期与手动运行拆分 interp / JIT 并加跑 ARM64 JIT |
 | `compiler-checks(linux-x64)` | `compiler-checks` | `compiler_checks` | — |
 | `package-host(<plat>)` | `host-package` | `host_package` | linux-x64 / linux-arm64 / macos-arm64 / windows-x64 |
-| `package-ios(macos-arm64)` | `package-ios` | `platform_package ‖ ios`，PR 在本机运行模拟器冒烟测试 | — |
+| `package-ios(macos-arm64)` | `package-ios` | `platform_package ‖ ios`，PR 与 main push 在本机运行模拟器冒烟测试 | — |
 | `package-android(linux-x64)` | `package-android` | `platform_package ‖ android` | — |
 | `package-wasm(linux-x64)` | `package-wasm` | `platform_package ‖ wasm` | — |
 | `test-desktop-cabi(linux-x64)` | `test-desktop` | `platform ‖ desktop` | — |
-| `test-wasm-browser(linux-x64)` | `test-wasm` | `platform_package ‖ wasm`（PR smoke；schedule / dispatch 3 shard 全量） | smoke / 3 shard |
-| `test-ios-sim(macos-arm64)` | `test-ios` | 非 PR 且 `platform_package ‖ ios`，main 冒烟，schedule / dispatch 全量 | 1 / 3 shard |
-| `test-android-emu(linux-x64)` | `test-android` | `platform_package ‖ android`（PR smoke；schedule / dispatch 3 shard 全量） | 1 / 3 shard |
+| `test-wasm-browser(linux-x64)` | `test-wasm` | `platform_package ‖ wasm`（PR / main push smoke；schedule / dispatch 3 shard 全量） | smoke / 3 shard |
+| `test-ios-sim(macos-arm64)` | `test-ios` | schedule / dispatch（3 shard 全量） | 3 shard |
+| `test-android-emu(linux-x64)` | `test-android` | `platform_package ‖ android`（PR / main push smoke；schedule / dispatch 3 shard 全量） | 1 / 3 shard |
 | `publish-nightly` | `publish-nightly` | （push to main 且 `sdk` 非 false）‖ dispatch | — |
 | `ci-ok` | `ci-ok` | 除明确空 PR 且规划已跳过外均运行 | `ubuntu-slim`，Bash、jq 和 gh |
 
@@ -324,8 +327,8 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 - **`test-vm-jit` 门控带 `compiler` 且覆盖三平台**：z42c 改了 codegen / 优化 pass 会重构 IR，JIT 的**输入**
   就变了；`test-host` 的 interp golden 只覆盖新 `.zbc` 的解释执行，不覆盖它的 JIT lowering。
   矩阵同时覆盖 `linux-x64`（SysV x86_64）、`linux-arm64`（AArch64）和 `windows-x64`（Win64）三种调用约定，复用同一份 `goldens.tar`。
-- **Tier-2 测试复用运行时包**。测试通过 `Z42_RUNTIME_DIR` 读取已构建的运行时。iOS 在 PR 上直接读取打包目录，
-  其他跨 job 的测试通过 `runtime-pack-*` artifact 传递产物。PR 跑快速冒烟，schedule / dispatch 跑 3 片全量语料。
+- **Tier-2 测试复用运行时包**。测试通过 `Z42_RUNTIME_DIR` 读取已构建的运行时。iOS 在 PR 与 main push 上直接读取本机打包目录，
+  其它跨 job 的测试通过 `runtime-pack-*` artifact 传递产物。PR 与 main push 跑快速冒烟，schedule / dispatch 跑 3 片全量语料。
 - `platform_package` 在 `platform` 验证、定期 / 手动运行和需要发布的 main push 上选择全部平台包。
   `host_package` 还响应 `sdk_checks`，用打包的桌面 SDK 验证夹具与示例。
   main push 使用 nightly 的累计 SDK 差异。确认 `sdk=false` 时只按验证职责打包，未知结果保留发布所需的归档。
@@ -360,9 +363,9 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 其余 OS（`linux-arm64`、`macos-arm64`、`windows-x64`）再多跳 `cross-zpkg,bench` 以及 OS 无关的静态检查
 （`doc-links,diagcodes,flows,ci-shell,proc-env,layout,versions,doc-lints,readme-tree`），只保留各自平台真正依赖 OS/架构的验证。
 各腿下载 `ci-plan` artifact，用 `xtask ci test-host --plan artifacts/ci-plan.json` 消费统一 stage 选择，执行前核对提交、配置与工作区。
-PR 的 Linux x64 标准库测试默认分成两片。每片用 `--mode both` 在同一份工具链上依次执行解释器和 JIT 测试，任一模式失败都会判红。非 PR 仍保留独立解释器作业。
-PR 同时选择宿主和标准库验证时，规划器从独立矩阵移出 Linux ARM64、macOS 与 Windows 解释器项，由对应宿主在已有工具链上执行同一计划选出的标准库用例。
-仅标准库验证的 PR、main push 和定期或手动运行保留独立 Linux ARM64 / macOS / Windows 解释器项；定期与手动运行还追加 `linux-arm64` JIT 标准库腿。
+PR 与 main push 的 Linux x64 标准库测试默认分成两片（仅命中单个工程时合并为一片），每片用 `--mode both` 在同一份工具链上依次执行解释器和 JIT 测试，任一模式失败都会判红；定期与手动运行保留独立的解释器和 JIT 作业。
+PR 与 main push 同时选择宿主和标准库验证时，规划器从独立矩阵移出 Linux ARM64、macOS 与 Windows 解释器项，由对应 `test-host` 在已有自举工具链上执行同一计划选出的标准库用例（即使 `refresh-plan` 收窄了 `host_checks`，只要 `stdlib` 仍需验证，宿主腿仍会完成被委派的标准库测试）。
+仅标准库验证的 PR 与 main push，以及定期或手动运行，保留独立 Linux ARM64 / macOS / Windows 解释器项；定期与手动运行还追加 `linux-arm64` JIT 标准库腿。
 Linux x64 宿主的 micro 可运行检查与 A/B 使用同一计划的包范围。
 首次 push、缺失或无法获取基线及 schedule / dispatch 使用完整策略。编译器专项以
 `xtask flow run --plan artifacts/ci-plan.json --job compiler-checks` 消费同一份计划。

@@ -391,3 +391,80 @@ fn forwarded_prefix_and_heap_fallback_leave_a_null_tail() {
         }
     }
 }
+
+#[test]
+fn with_regs_checked_tracks_ref_tag_and_arbitrary_arg_indices() {
+    use z42_abi::types::value_tag;
+    let ref_val = AbiValue {
+        tag: value_tag::REF,
+        _pad: [0; 7],
+        payload: 42,
+    };
+    let caller = [
+        AbiValue::from_i64(10),
+        AbiValue::from_i64(20),
+        ref_val,
+        AbiValue::from_i64(40),
+        AbiValue::from_i64(50),
+    ];
+
+    for need in [6u32, (INLINE_REG_CAP + 2) as u32] {
+        // 0..=4 non-prefix scalar args -> has_ref == false
+        for idxs in [&[][..], &[3], &[4, 1], &[3, 0, 4], &[4, 3, 1, 0]] {
+            InterpFrame::with_regs_checked(
+                || None,
+                None,
+                &caller,
+                idxs,
+                need,
+                AbiOpaqueSpan::EMPTY,
+                |frame, has_ref| {
+                    assert!(!has_ref, "expected no REF for {idxs:?} (need={need})");
+                    frame.sync_native_regs();
+                    let regs = frame.regs();
+                    for (slot, &ci) in idxs.iter().enumerate() {
+                        assert_eq!(regs[slot].payload, caller[ci as usize].payload);
+                    }
+                    assert!(regs[idxs.len()..].iter().all(|v| v.tag == value_tag::NULL));
+                },
+            )
+            .unwrap();
+        }
+
+        // REF arg in 1-, 2-, 3-, 4-arg paths and in receiver -> has_ref == true
+        for (recv, idxs) in [
+            (Some(ref_val), &[][..]),
+            (None, &[2][..]),
+            (None, &[0, 2][..]),
+            (None, &[0, 1, 2][..]),
+            (None, &[0, 1, 3, 2][..]),
+            (Some(AbiValue::from_i64(7)), &[3, 2][..]),
+        ] {
+            InterpFrame::with_regs_checked(
+                || None,
+                recv,
+                &caller,
+                idxs,
+                need,
+                AbiOpaqueSpan::EMPTY,
+                |_frame, has_ref| {
+                    assert!(has_ref, "expected REF detected for recv={recv:?}, idxs={idxs:?}");
+                },
+            )
+            .unwrap();
+        }
+
+        // Out-of-bounds index still errors cleanly
+        let err = InterpFrame::with_regs_checked(
+            || None,
+            None,
+            &caller,
+            &[1, 9],
+            need,
+            AbiOpaqueSpan::EMPTY,
+            |_, _| panic!("should not invoke body on OOB reg"),
+        );
+        assert_eq!(err.unwrap_err(), "undefined register %9");
+    }
+}
+

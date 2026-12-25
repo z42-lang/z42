@@ -10,11 +10,12 @@ public static class TupleArity {
         parser._advance();
         if (index >= TupleArity.Max) { return names; }
         if (names == null) { names = new string[TupleArity.Max]; }
-        for (int i = 0; i < TupleArity.Max; i++) {
-            if (tok.Text == "Item" + (i + 1).ToString() || i < index && names[i] == tok.Text) {
-                parser._diags.Error(DiagnosticCodes.TypeMismatch, "reserved or duplicate tuple element name: " + tok.Text, tok.Span);
-                break;
-            }
+        bool invalid = TupleFacts.IsReservedElementName(tok.Text);
+        for (int i = 0; !invalid && i < index; i++) {
+            if (names[i] == tok.Text) { invalid = true; }
+        }
+        if (invalid) {
+            parser._diags.Error(DiagnosticCodes.TypeMismatch, "reserved or duplicate tuple element name: " + tok.Text, tok.Span);
         }
         names[index] = tok.Text;
         return names;
@@ -23,10 +24,7 @@ public static class TupleArity {
     public static int Min = 2;
     public static int Max = 8;
 
-    public static bool InRange(int n) { return n >= TupleArity.Min && n <= TupleArity.Max; }
+    public static bool InRange(int n) { return TupleFacts.InRange(n); }
 
-    public static string Message(int n) {
-        return "tuples support between " + TupleArity.Min.ToString() + " and " + TupleArity.Max.ToString()
-            + " elements, got " + n.ToString();
-    }
+    public static string Message(int n) { return TupleFacts.ArityErrorMessage(n); }
 }

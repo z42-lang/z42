@@ -411,7 +411,7 @@ public sealed class TypeOpTyper {
             while (i < keys.Length) {
                 FieldSymbol fs = cur.Fields.Get(keys[i]) as FieldSymbol;
                 if (fs != null && fs.IsProp == wantProp && !fs.IsConst
-                    && !TypeOpTyper._startsWith(fs.Name, "__prop_") && !TypeOpTyper._hasStr(names, n, fs.Name)) {
+                    && !SyntheticNames.IsBackingField(fs.Name) && !TypeOpTyper._hasStr(names, n, fs.Name)) {
                     if (n == names.Length) {
                         string[] b = new string[names.Length * 2];
                         Array.Copy(names, b, n);
@@ -470,11 +470,7 @@ public sealed class TypeOpTyper {
 
     // `get_X`（零参）/ `set_X`（一参）→ 属性名 X；其余（普通方法恰叫 get_/set_ 前缀）→ ""。
     private static string _accessorPropName(MethodSymbol ms) {
-        string nm = ms.Name;
-        int pc = ms.Signature.ParamCount;
-        if (TypeOpTyper._startsWith(nm, "get_") && pc == 0) { return nm.Substring(4, nm.Length - 4); }
-        if (TypeOpTyper._startsWith(nm, "set_") && pc == 1) { return nm.Substring(4, nm.Length - 4); }
-        return "";
+        return SyntheticNames.PropertyOfAccessor(ms.Name, ms.Signature.ParamCount);
     }
 
     // 跨包属性回落的走查：沿基链找第一个声明 `get_<name>`（零参）或 `set_<name>`（一参）
@@ -483,9 +479,9 @@ public sealed class TypeOpTyper {
         Z42ClassType cur = ct;
         int hops = 0;
         while (cur != null) {
-            MethodSymbol g = cur.Methods.Get("get_" + name) as MethodSymbol;
+            MethodSymbol g = cur.Methods.Get(SyntheticNames.Getter(name)) as MethodSymbol;
             if (g != null && g.Signature != null && g.Signature.ParamCount == 0) { return cur; }
-            MethodSymbol s = cur.Methods.Get("set_" + name) as MethodSymbol;
+            MethodSymbol s = cur.Methods.Get(SyntheticNames.Setter(name)) as MethodSymbol;
             if (s != null && s.Signature != null && s.Signature.ParamCount == 1) { return cur; }
             if (!cur.HasBase) { break; }
             cur = env.Symbols.BaseOf(cur);   // A5：走句柄

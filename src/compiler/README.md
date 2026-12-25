@@ -11,7 +11,7 @@
 
 | 子包 → zpkg | kind | 源码入口 | 命名空间 |
 |------|:----:|------|------|
-| `z42c.core` | lib | [Diagnostic](z42c.core/src/Diagnostic.z42)、[Span](z42c.core/src/Span.z42) | `Z42.Core`（Span / Diagnostic / Features / ParallelConfig）|
+| `z42c.core` | lib | [Diagnostic](z42c.core/src/Diagnostic.z42)、[LineMap](z42c.core/src/Source/LineMap.z42)、[PrimitiveTypes](z42c.core/src/Names/PrimitiveTypes.z42) | `Z42.Core`（源文本与区间 / 诊断与渲染 / 退出码 / 语言特性 / 共享命名与基元表）|
 | `z42c.syntax` | lib | [Lexer](z42c.syntax/src/Lexer.z42)、[Parser](z42c.syntax/src/Parser.z42) | `Z42.Syntax`（Lexer + Parser + AST + 诊断局部抑制 `SuppressionSet`）|
 | `z42c.plugin` | lib | [AnalyzerDriver](z42c.plugin/src/AnalyzerDriver.z42)、[GeneratorDriver](z42c.plugin/src/GeneratorDriver.z42) | `Z42.Analyzers` + `Z42.Generators`（编译期插件契约包合一：analyzer 契约/加载/驱动/`[lints]` + generator 契约/加载/多轮引擎/内建 `[Forward]`）|
 | `z42.package` | lib | [ZpkgReader](z42.package/src/ZpkgReader.z42)、[ZpkgWriter](z42.package/src/ZpkgWriter.z42) | `Z42.IR` / `Z42.Zbc` / `Z42.Package`（IR 模型 + zbc/zpkg/zsym 读写）|

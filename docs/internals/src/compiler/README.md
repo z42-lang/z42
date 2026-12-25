@@ -9,7 +9,7 @@ z42c —— **用 z42 自己写的编译器**，把 `.z42` 源码编成 `.zpkg`�
 
 | 包 | 位置 | 职责 |
 |---|---|---|
-| `z42c.core` | `src/compiler/z42c.core/` | `Span` / `Diagnostic` / `DiagnosticCodes` |
+| `z42c.core` | `src/compiler/z42c.core/` | 源文本与位置模型（`Span` / `LineMap` / `SourceText`）、诊断与渲染、语言命名与基元类型表 |
 | `z42c.syntax` | `src/compiler/z42c.syntax/` | Lexer + Parser（Pratt 表达式）+ AST |
 | `z42c.semantics` | `src/compiler/z42c.semantics/` | 符号收集 + 绑定 + 类型检查 + 校验（不含代码生成）|
 | `z42c.emission` | `src/compiler/z42c.emission/` | 代码生成（Bound → IR）+ 单文件与包编译编排（`IrDump`、`PackageCompilation`）|

@@ -83,8 +83,7 @@ public sealed class MemberParser {
             this._p._advance();   // 'implicit' / 'explicit'
             this._p._expect(TokenKind.Operator, "operator");
             TypeExpr target = this._p._typeP._parseType();   // 转换目标 = 返回类型
-            string convName = "op_Implicit";
-            if (!isImplicit) { convName = "op_Explicit"; }
+            string convName = OperatorNames.ConversionMethod(!isImplicit);
             return this._parseMethodTail(mods, false, false, target, convName, this._p._typeP._emptyTypeParams(), sp);
         }
         TypeExpr type = this._p._typeP._parseType();
@@ -424,41 +423,11 @@ public sealed class MemberParser {
     }
 
     public static string _operatorMethodName(string op) {
-        if (op == "+") { return "op_Add"; }
-        if (op == "-") { return "op_Subtract"; }
-        if (op == "*") { return "op_Multiply"; }
-        if (op == "/") { return "op_Divide"; }
-        if (op == "%") { return "op_Modulo"; }
-        // add-comparison-operators：比较/相等/位运算符方法名（对齐 C#，与派发侧 TypeFactsTc._operatorMethodNameTc
-        // 一致）。此前这些落到 `op_" + op` = 非法名 `op_==` 等，声明的运算符永远派发不到。
-        if (op == "==") { return "op_Equality"; }
-        if (op == "!=") { return "op_Inequality"; }
-        if (op == "<")  { return "op_LessThan"; }
-        if (op == ">")  { return "op_GreaterThan"; }
-        if (op == "<=") { return "op_LessThanOrEqual"; }
-        if (op == ">=") { return "op_GreaterThanOrEqual"; }
-        if (op == "&")  { return "op_BitwiseAnd"; }
-        if (op == "|")  { return "op_BitwiseOr"; }
-        if (op == "^")  { return "op_ExclusiveOr"; }
-        if (op == "<<") { return "op_LeftShift"; }
-        if (op == ">>") { return "op_RightShift"; }
-        if (op == ">>>") { return "op_UnsignedRightShift"; }   // fix-ushr（C# 11 对齐）
-        // 表外符号 = **不可重载**，与派发侧 `TypeFactsTc._operatorMethodNameTc` 同一约定
-        // （`TypeChecker.z42` 那句「`""` 表不可重载」记的就是它）。此前这里回落 `"op_" + op`
-        // 替表外符号**造了个名字**，于是声明侧「有」而派发侧「无」——两侧对同一个问题给出相反
-        // 答案，非法名 `op_!` 因此一路进到发码。唯一的判据放在这一份表里。
-        return "";
+        return OperatorNames.BinaryMethod(op);
     }
 
-    // fix-unary-op-overload：一元可重载表（C# 镜像命名）。`-` / `+` 与二元同符号——
-    // 按形参个数分流（一元形态在 _parseMethodTail 解析完后改名）。`++` / `--` 刻意不在
-    // 表里（自增走数值域脱糖；z42 无 true/false operator）。
     public static string _unaryOperatorMethodName(string op) {
-        if (op == "-") { return "op_UnaryNegation"; }
-        if (op == "+") { return "op_UnaryPlus"; }
-        if (op == "!") { return "op_LogicalNot"; }
-        if (op == "~") { return "op_OnesComplement"; }
-        return "";
+        return OperatorNames.UnaryMethod(op);
     }
 
     public Decl _parseMethodTail(string mods, bool isFree, bool isCtor, TypeExpr retType, string name, TypeParamList typeParams, Span sp) {

@@ -1,0 +1,168 @@
+// 源文本行首偏移与宽字符索引：一次扫描支持偏移 ↔ 行列（1 基标量列与 0 基 UTF-16 代码单元列）双向换算。
+namespace Z42.Core;
+
+public sealed class LineMap {
+    private char[] _chars;
+    private int[] _starts;
+    private int _lineCount;
+    private int _logicalLines;
+    private int[] _wide;
+    private int _wideCount;
+
+    public LineMap(string text) {
+        string safe = text == null ? "" : text;
+        char[] cs = safe.ToCharArray();
+        this._chars = cs;
+        int len = cs.Length;
+        int[] starts = new int[16];
+        starts[0] = 0;
+        int lines = 1;
+        int lfCount = 0;
+        int[] wide = new int[4];
+        int wideN = 0;
+        int i = 0;
+        while (i < len) {
+            char c = cs[i];
+            if ((int)c > 65535) {
+                if (wideN == wide.Length) { wide = LineMap._grow(wide, wideN); }
+                wide[wideN] = i;
+                wideN = wideN + 1;
+            }
+            if (c == '\r') {
+                if (i + 1 < len && cs[i + 1] == '\n') {
+                    i = i + 1;
+                    lfCount = lfCount + 1;
+                }
+                if (lines == starts.Length) { starts = LineMap._grow(starts, lines); }
+                starts[lines] = i + 1;
+                lines = lines + 1;
+            } else if (c == '\n') {
+                lfCount = lfCount + 1;
+                if (lines == starts.Length) { starts = LineMap._grow(starts, lines); }
+                starts[lines] = i + 1;
+                lines = lines + 1;
+            }
+            i = i + 1;
+        }
+        this._starts = starts;
+        this._lineCount = lines;
+        this._logicalLines = len == 0 ? 0 : ((cs[len - 1] == '\n' || cs[len - 1] == '\r') ? lines - 1 : lines);
+        this._wide = wide;
+        this._wideCount = wideN;
+    }
+
+    public int TextLength() { return this._chars.Length; }
+
+    // 物理行槽数（至少为 1；末尾换行符之后含一个空行槽，供 EOF 定位）。
+    public int LineCount() { return this._lineCount; }
+
+    // 逻辑文件行数（空文件为 0；末尾以换行结束时不把尾部空槽计入总行数）。
+    public int LogicalLineCount() { return this._logicalLines; }
+
+    public int LineStart(int zeroBasedLine) {
+        if (zeroBasedLine <= 0) { return 0; }
+        if (zeroBasedLine >= this._lineCount) { return this._chars.Length; }
+        return this._starts[zeroBasedLine];
+    }
+
+    // 指定行的内容末尾偏移（不含行尾 \r 或 \n）。
+    public int LineEnd(int zeroBasedLine) {
+        if (zeroBasedLine < 0 || zeroBasedLine >= this._lineCount) { return this._chars.Length; }
+        int end = zeroBasedLine + 1 < this._lineCount ? this._starts[zeroBasedLine + 1] : this._chars.Length;
+        if (end > this._starts[zeroBasedLine] && this._chars[end - 1] == '\n') { end = end - 1; }
+        if (end > this._starts[zeroBasedLine] && this._chars[end - 1] == '\r') { end = end - 1; }
+        return end;
+    }
+
+    public int LineIndexAt(int offset) {
+        int clamped = this._clampOffset(offset);
+        return LineMap._upperBound(this._starts, this._lineCount, clamped) - 1;
+    }
+
+    public int LineNumberAt(int offset) {
+        return this.LineIndexAt(offset) + 1;
+    }
+
+    public int ColumnNumberAt(int offset) {
+        int clamped = this._clampOffset(offset);
+        int line = LineMap._upperBound(this._starts, this._lineCount, clamped) - 1;
+        return clamped - this._starts[line] + 1;
+    }
+
+    // 0 基 UTF-16 代码单元列（BMP 占 1，辅助平面标量占 2），对齐 LSP Position.character。
+    public int Utf16ColumnAt(int offset) {
+        int clamped = this._clampOffset(offset);
+        int line = LineMap._upperBound(this._starts, this._lineCount, clamped) - 1;
+        int start = this._starts[line];
+        int extra = LineMap._lowerBound(this._wide, this._wideCount, clamped)
+                  - LineMap._lowerBound(this._wide, this._wideCount, start);
+        return (clamped - start) + extra;
+    }
+
+    // (0 基行, 0 基标量列) → 标量偏移；越界或跨过本行末尾返回 -1。
+    public int OffsetAt(int zeroBasedLine, int zeroBasedColumn) {
+        if (zeroBasedLine < 0 || zeroBasedLine >= this._lineCount || zeroBasedColumn < 0) { return -1; }
+        int start = this._starts[zeroBasedLine];
+        int end = this.LineEnd(zeroBasedLine);
+        int target = start + zeroBasedColumn;
+        return target <= end ? target : -1;
+    }
+
+    // (0 基行, 0 基 UTF-16 代码单元列) → 标量偏移；落在代理对中间或越界时返回 -1。
+    public int OffsetAtUtf16(int zeroBasedLine, int zeroBasedUtf16Col) {
+        if (zeroBasedLine < 0 || zeroBasedLine >= this._lineCount || zeroBasedUtf16Col < 0) { return -1; }
+        int offset = this._starts[zeroBasedLine];
+        int col = 0;
+        int len = this._chars.Length;
+        while (col < zeroBasedUtf16Col && offset < len) {
+            char c = this._chars[offset];
+            if (c == '\r' || c == '\n') { return -1; }
+            col = col + ((int)c > 65535 ? 2 : 1);
+            offset = offset + 1;
+        }
+        return col == zeroBasedUtf16Col ? offset : -1;
+    }
+
+    public Span SpanOf(int start, int end, string file) {
+        int s = start < 0 ? 0 : (start > this._chars.Length ? this._chars.Length : start);
+        int e = end < s ? s : (end > this._chars.Length ? this._chars.Length : end);
+        return new Span(s, e, this.LineNumberAt(s), this.ColumnNumberAt(s), file);
+    }
+
+    private int _clampOffset(int offset) {
+        int len = this._chars.Length;
+        int c = offset < 0 ? 0 : (offset > len ? len : offset);
+        if (c > 0 && c < len && this._chars[c] == '\n' && this._chars[c - 1] == '\r') {
+            c = c - 1;
+        }
+        return c;
+    }
+
+    // 返回 sorted[0..count) 中严格大于 target 的首个下标。
+    private static int _upperBound(int[] sorted, int count, int target) {
+        int lo = 0;
+        int hi = count;
+        while (lo < hi) {
+            int mid = lo + (hi - lo) / 2;
+            if (sorted[mid] <= target) { lo = mid + 1; } else { hi = mid; }
+        }
+        return lo;
+    }
+
+    // 返回 sorted[0..count) 中大于等于 target 的首个下标。
+    private static int _lowerBound(int[] sorted, int count, int target) {
+        int lo = 0;
+        int hi = count;
+        while (lo < hi) {
+            int mid = lo + (hi - lo) / 2;
+            if (sorted[mid] < target) { lo = mid + 1; } else { hi = mid; }
+        }
+        return lo;
+    }
+
+    private static int[] _grow(int[] arr, int count) {
+        int[] bigger = new int[arr.Length * 2];
+        Array.Copy(arr, 0, bigger, 0, count);
+        return bigger;
+    }
+}

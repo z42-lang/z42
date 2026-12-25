@@ -94,6 +94,30 @@ fn vcall_direct_ic_claims_two_distinct_tids_and_pins_megamorphic() {
 }
 
 #[test]
+fn vcall_field_expr_pic_claims_two_slots_and_pins_megamorphic() {
+    use core::sync::atomic::Ordering;
+    use z42_rs::engine::scalar::{FIELD_EXPR_OP_SHIFT, FIELD_EXPR_PIC_EMPTY};
+
+    let pic = JitVCallFieldExprPic::new();
+    assert_eq!(pic.slots[0].meta.load(Ordering::Relaxed), FIELD_EXPR_PIC_EMPTY);
+    assert_eq!(pic.slots[1].meta.load(Ordering::Relaxed), FIELD_EXPR_PIC_EMPTY);
+
+    let m0 = 0u64 | (2u64 << FIELD_EXPR_OP_SHIFT); // TypeId(0), Sub
+    let m1 = 1u64 | (1u64 << FIELD_EXPR_OP_SHIFT); // TypeId(1), Add
+    let m2 = 2u64 | (1u64 << FIELD_EXPR_OP_SHIFT); // TypeId(2), Add
+
+    assert!(unsafe { crate::helpers::call::claim_vcall_field_expr_slot(&pic, 0, m0, 0x0008_0000) });
+    assert!(!unsafe { crate::helpers::call::claim_vcall_field_expr_slot(&pic, 0, m0, 0x0008_0000) });
+    assert!(unsafe { crate::helpers::call::claim_vcall_field_expr_slot(&pic, 1, m1, 0x0000_0000) });
+    assert!(!unsafe { crate::helpers::call::claim_vcall_field_expr_slot(&pic, 2, m2, 0x0000_0004) });
+
+    assert_eq!(pic.slots[0].meta.load(Ordering::Relaxed), m0);
+    assert_eq!(pic.slots[0].offsets.load(Ordering::Relaxed), 0x0008_0000);
+    assert_eq!(pic.slots[1].meta.load(Ordering::Relaxed), m1);
+    assert_eq!(pic.slots[1].offsets.load(Ordering::Relaxed), 0x0000_0000);
+}
+
+#[test]
 fn generic_type_check_ic_linear_probes_across_64b_stride_and_collisions() {
     use core::sync::atomic::Ordering;
 

@@ -1,0 +1,27 @@
+// 语言隐式 prelude 的唯一定义：免 using 恒可见的命名空间与核心标准库包名。
+namespace Z42.Core;
+
+public static class Prelude {
+    public static string PackageName() {
+        return "z42.core";
+    }
+
+    public static bool IsPreludePackage(string pkgName) {
+        return pkgName == "z42.core";
+    }
+
+    public static string RootNamespace() {
+        return "Std";
+    }
+
+    public static string[] Namespaces() {
+        string[] ns = new string[2];
+        ns[0] = "Std";
+        ns[1] = "Std.Runtime";
+        return ns;
+    }
+
+    public static bool ContainsNamespace(string ns) {
+        return ns == "Std" || ns == "Std.Runtime";
+    }
+}

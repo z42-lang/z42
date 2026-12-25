@@ -1,0 +1,97 @@
+// requires-caps: socket-listen, threads
+// TcpClient Happy Eyeballs（RFC 8305）多地址交替并发建连与回退测试。
+namespace Z42NetTcpHappyEyeballsTests;
+
+using Std.Harness;
+using Std.Net.Sockets;
+using Std.Threading;
+
+[Test]
+void test_connect_addresses_validation() {
+    using var c = new TcpClient();
+    Assert.Throws("ArgumentNullException", () => c.Connect((IPAddress[])null, 80));
+    Assert.Throws("ArgumentException", () => c.Connect(new IPAddress[0], 80));
+    IPAddress[] withNull = new IPAddress[1];
+    Assert.Throws("ArgumentException", () => c.Connect(withNull, 80));
+    IPAddress[] valid = new IPAddress[] { IPAddress.Parse("127.0.0.1") };
+    Assert.Throws("ArgumentOutOfRangeException", () => c.Connect(valid, -1));
+    Assert.Throws("ArgumentOutOfRangeException", () => c.Connect(valid, 70000));
+}
+
+[Test]
+void test_connect_addresses_falls_back_in_task() {
+    var server = new TcpListener();
+    server.Bind("127.0.0.1", 0);
+    int port = server.LocalPort();
+
+    using var scope = Task.Scope();
+    Task srv = scope.Spawn(() => {
+        using var peer = server.AcceptTcpClient();
+        byte[] ping = new byte[4];
+        int n = peer.GetStream().Read(ping, 0, 4);
+        Assert.Equal(4, n);
+        peer.GetStream().Write(ping, 0, 4);
+    });
+
+    Task clientTask = scope.Spawn(() => {
+        // ::1 未监听该端口（快速拒连或不可达），应立刻回退到 127.0.0.1 并成功收发数据。
+        IPAddress[] addrs = new IPAddress[] {
+            IPAddress.Parse("::1"),
+            IPAddress.Parse("127.0.0.1")
+        };
+        using var client = new TcpClient();
+        client.SetConnectTimeout(5000);
+        client.Connect(addrs, port);
+        byte[] msg = new byte[] { (byte)1, (byte)2, (byte)3, (byte)4 };
+        client.GetStream().Write(msg, 0, 4);
+        byte[] echo = new byte[4];
+        int n = client.GetStream().Read(echo, 0, 4);
+        Assert.Equal(4, n);
+        Assert.Equal((byte)4, echo[3]);
+    });
+
+    clientTask.Wait();
+    srv.Wait();
+    server.Stop();
+}
+
+[Test]
+void test_connect_addresses_all_refused_throws_socket_exception() {
+    using var scope = Task.Scope();
+    Task t = scope.Spawn(() => {
+        IPAddress[] addrs = new IPAddress[] {
+            IPAddress.Parse("::1"),
+            IPAddress.Parse("127.0.0.1")
+        };
+        using var client = new TcpClient();
+        client.SetConnectTimeout(2000);
+        bool threw = false;
+        try {
+            client.Connect(addrs, 1);
+        } catch (SocketException se) {
+            threw = true;
+        }
+        Assert.True(threw);
+    });
+    t.Wait();
+}
+
+[Test]
+void test_connect_localhost_in_task_succeeds() {
+    var server = new TcpListener();
+    server.Bind("127.0.0.1", 0);
+    int port = server.LocalPort();
+
+    using var scope = Task.Scope();
+    Task srv = scope.Spawn(() => {
+        using var peer = server.AcceptTcpClient();
+    });
+    Task cli = scope.Spawn(() => {
+        using var c = new TcpClient();
+        c.SetConnectTimeout(5000);
+        c.Connect("localhost", port);
+    });
+    cli.Wait();
+    srv.Wait();
+    server.Stop();
+}

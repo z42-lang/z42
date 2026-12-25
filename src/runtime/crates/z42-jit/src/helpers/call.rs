@@ -10,7 +10,7 @@ use z42_abi::types::{
     AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ThreadHandle,
 };
 
-use crate::compiler::{JitAppendIc, JitDirectCallIc, JitVCallDirectIc};
+use crate::compiler::{JitAppendIc, JitDirectCallIc, JitVCallDirectIc, JitVCallFieldExprPic};
 use crate::runtime::frame::{frame_regs, frame_regs_mut, inline_set_top_pc, FnEntry};
 use crate::runtime::services::jit_rt;
 use crate::runtime::state::JitRuntime;
@@ -766,6 +766,60 @@ unsafe fn publish_vcall_direct_ic(
     }
 }
 
+pub(crate) unsafe fn claim_vcall_field_expr_slot(
+    pic: &JitVCallFieldExprPic,
+    tid: u32,
+    meta: u64,
+    offsets: u64,
+) -> bool {
+    use z42_rs::engine::scalar::{FIELD_EXPR_PIC_CLAIMING, FIELD_EXPR_PIC_EMPTY};
+    for slot in &pic.slots {
+        let cur = slot.meta.load(Ordering::Acquire);
+        if (cur as u32) == tid {
+            return false;
+        }
+        if cur != FIELD_EXPR_PIC_EMPTY {
+            continue;
+        }
+        match slot.meta.compare_exchange(
+            FIELD_EXPR_PIC_EMPTY,
+            FIELD_EXPR_PIC_CLAIMING,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => {
+                slot.offsets.store(offsets, Ordering::Relaxed);
+                slot.meta.store(meta, Ordering::Release);
+                return true;
+            }
+            Err(existing) if (existing as u32) == tid => return false,
+            Err(_) => continue,
+        }
+    }
+    false
+}
+
+unsafe fn try_publish_vcall_field_expr(
+    layout: &z42_rs::engine::layout::VmLayout,
+    entry: &FnEntry,
+    tid: u32,
+    field_expr_pic_ptr: *const JitVCallFieldExprPic,
+) {
+    if field_expr_pic_ptr.is_null() {
+        return;
+    }
+    let Some(expr) = entry.field_expr else {
+        return;
+    };
+    #[cfg(target_pointer_width = "64")]
+    if let Some((meta, offsets)) = unsafe { expr.resolve_slot(layout, tid) } {
+        let pic = unsafe { &*field_expr_pic_ptr };
+        let _ = unsafe { claim_vcall_field_expr_slot(pic, tid, meta, offsets) };
+    }
+    #[cfg(not(target_pointer_width = "64"))]
+    let _ = (layout, expr, tid);
+}
+
 #[allow(clippy::too_many_arguments)]
 unsafe fn vcall_impl(
     frame: *mut NativeFrame,
@@ -780,6 +834,7 @@ unsafe fn vcall_impl(
     caller_offset: u32,
     leaf_pic_ptr: *const core::sync::atomic::AtomicU64,
     direct_ic_ptr: *const JitVCallDirectIc,
+    field_expr_pic_ptr: *const JitVCallFieldExprPic,
 ) -> u8 {
     let rt = unsafe { jit_rt(ctx) };
     let regs = unsafe { frame_regs(frame) };
@@ -910,7 +965,24 @@ unsafe fn vcall_impl(
                             AbiCallArgs::receiver(receiver, regs.as_ptr(), regs.len(), args_ptr, argc);
                         let outcome =
                             unsafe { call_with_args(rt, ctx, entry, &args, AbiOpaqueSpan::EMPTY) };
-                        return outcome.store_into(unsafe { frame_regs_mut(frame) }, dst);
+                        let rc = outcome.store_into(unsafe { frame_regs_mut(frame) }, dst);
+                        if rc == 0 && !field_expr_pic_ptr.is_null() {
+                            if let Some(tid) = unsafe {
+                                z42_rs::engine::layout::object_type_id(&rt.services.layout, receiver)
+                            } {
+                                if tid != rt.services.layout.unresolved_token {
+                                    unsafe {
+                                        try_publish_vcall_field_expr(
+                                            &rt.services.layout,
+                                            entry,
+                                            tid,
+                                            field_expr_pic_ptr,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        return rc;
                     }
                 }
             }
@@ -952,6 +1024,7 @@ pub(crate) unsafe extern "C" fn jit_vcall(
             caller_offset,
             core::ptr::null(),
             core::ptr::null(),
+            core::ptr::null(),
         )
     }
 }
@@ -986,13 +1059,15 @@ pub(crate) unsafe extern "C" fn jit_vcall_leaf(
             caller_offset,
             leaf_pic_ptr,
             core::ptr::null(),
+            core::ptr::null(),
         )
     }
 }
 
 /// Slow path for inline bimorphic `VCall` direct JIT-to-JIT dispatch sites: installs
-/// integer leaves into `leaf_pic_ptr` (if non-null) and up to two non-leaf compiled targets
-/// keyed by receiver `TypeId` into `direct_ic_ptr`.
+/// integer leaves into `leaf_pic_ptr` (if non-null), pure field-expression leaves into
+/// `field_expr_pic_ptr` (if non-null), and up to two non-leaf compiled targets keyed by
+/// receiver `TypeId` into `direct_ic_ptr`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) unsafe extern "C" fn jit_vcall_direct(
     frame: *mut NativeFrame,
@@ -1007,6 +1082,7 @@ pub(crate) unsafe extern "C" fn jit_vcall_direct(
     caller_offset: u32,
     leaf_pic_ptr: *const core::sync::atomic::AtomicU64,
     direct_ic_ptr: *const JitVCallDirectIc,
+    field_expr_pic_ptr: *const JitVCallFieldExprPic,
 ) -> u8 {
     unsafe {
         vcall_impl(
@@ -1022,6 +1098,7 @@ pub(crate) unsafe extern "C" fn jit_vcall_direct(
             caller_offset,
             leaf_pic_ptr,
             direct_ic_ptr,
+            field_expr_pic_ptr,
         )
     }
 }

@@ -253,6 +253,46 @@ impl JitVCallDirectIc {
     }
 }
 
+/// One concrete `TypeId` entry in a [`JitVCallFieldExprPic`].
+/// `meta` is published with `Release` after `offsets` is written.
+#[repr(C)]
+pub(crate) struct JitVCallFieldExprSlot {
+    pub(crate) meta: AtomicU64,
+    pub(crate) offsets: AtomicU64,
+}
+
+impl JitVCallFieldExprSlot {
+    pub(crate) const OFFSETS_OFFSET: i32 = 8;
+    pub(crate) const STRIDE: i32 = 16;
+
+    const _ASSERT_LAYOUT: () = {
+        assert!(core::mem::size_of::<Self>() == Self::STRIDE as usize);
+        assert!(core::mem::offset_of!(Self, meta) == 0);
+        assert!(core::mem::offset_of!(Self, offsets) == Self::OFFSETS_OFFSET as usize);
+    };
+
+    pub(crate) fn new() -> Self {
+        Self {
+            meta: AtomicU64::new(z42_rs::engine::scalar::FIELD_EXPR_PIC_EMPTY),
+            offsets: AtomicU64::new(0),
+        }
+    }
+}
+
+/// Two-slot bimorphic inline field-expression PIC for 0-arg and 1-arg integer `VCall` sites.
+#[repr(C)]
+pub(crate) struct JitVCallFieldExprPic {
+    pub(crate) slots: [JitVCallFieldExprSlot; z42_rs::engine::scalar::FIELD_EXPR_PIC_SLOTS],
+}
+
+impl JitVCallFieldExprPic {
+    pub(crate) fn new() -> Self {
+        Self {
+            slots: core::array::from_fn(|_| JitVCallFieldExprSlot::new()),
+        }
+    }
+}
+
 /// Mutable Cranelift compilation state: compiles `IrFunction` to native code on demand.
 pub(crate) struct LazyCompiler {
     jit: std::mem::ManuallyDrop<JITModule>,
@@ -283,6 +323,8 @@ pub(crate) struct LazyCompiler {
     /// Heap-pinned bimorphic direct `VCall` ICs referenced by compiled code; dropped only after
     /// `Drop::drop` releases executable mappings.
     vcall_direct_ics: Vec<Box<JitVCallDirectIc>>,
+    /// Heap-pinned bimorphic field-expression `VCall` PICs referenced by compiled code.
+    vcall_field_expr_pics: Vec<Box<JitVCallFieldExprPic>>,
     #[cfg(test)]
     finalized: Vec<tests::Body>,
 }
@@ -368,6 +410,7 @@ impl LazyCompiler {
             type_check_ics: Vec::new(),
             direct_call_ics: Vec::new(),
             vcall_direct_ics: Vec::new(),
+            vcall_field_expr_pics: Vec::new(),
             #[cfg(test)]
             finalized: Vec::new(),
         })
@@ -493,6 +536,7 @@ impl LazyCompiler {
             &mut self.type_check_ics,
             &mut self.direct_call_ics,
             &mut self.vcall_direct_ics,
+            &mut self.vcall_field_expr_pics,
             func,
             entry_mode,
             self.debug_promote,
@@ -541,6 +585,7 @@ impl LazyCompiler {
             &mut self.type_check_ics,
             &mut self.direct_call_ics,
             &mut self.vcall_direct_ics,
+            &mut self.vcall_field_expr_pics,
             func,
             translate::EntryMode::AsyncResume,
             self.debug_promote,

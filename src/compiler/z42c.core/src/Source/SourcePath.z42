@@ -1,0 +1,49 @@
+// 诊断与工具输出的源文件路径呈现规则：
+// - 相对路径原样保留；
+// - 位于基准目录（默认当前工作目录）之下的绝对路径转为相对路径；
+// - 位于基准目录之外的绝对路径保持原样（不拼出 ../../..）。
+namespace Z42.Core;
+
+using Std.IO;
+
+public static class SourcePath {
+    public static string DisplayPath(string path) {
+        return SourcePath.DisplayPathFrom(path, Environment.GetCurrentDirectory());
+    }
+
+    public static string DisplayPathFrom(string path, string baseDir) {
+        if (path == null || path.Length == 0 || !Path.IsRooted(path)) {
+            return path == null ? "" : path;
+        }
+        if (baseDir == null || baseDir.Length == 0) { return path; }
+        string normBase = SourcePath._trimTrailingSlash(baseDir.Replace("\\", "/"));
+        if (normBase.Length == 0) { return path; }
+        string prefix = normBase == "/" ? "/" : normBase + "/";
+        string normPath = path.Replace("\\", "/");
+        if (normPath.StartsWith(prefix) && normPath.Length > prefix.Length) {
+            return normPath.Substring(prefix.Length, normPath.Length - prefix.Length);
+        }
+        return path;
+    }
+
+    public static string[] DisplayPaths(string[] paths) {
+        return SourcePath.DisplayPathsFrom(paths, Environment.GetCurrentDirectory());
+    }
+
+    public static string[] DisplayPathsFrom(string[] paths, string baseDir) {
+        if (paths == null) { return new string[0]; }
+        string[] result = new string[paths.Length];
+        for (int i = 0; i < paths.Length; i++) {
+            result[i] = SourcePath.DisplayPathFrom(paths[i], baseDir);
+        }
+        return result;
+    }
+
+    private static string _trimTrailingSlash(string dir) {
+        string s = dir;
+        while (s.Length > 1 && s.EndsWith("/")) {
+            s = s.Substring(0, s.Length - 1);
+        }
+        return s;
+    }
+}

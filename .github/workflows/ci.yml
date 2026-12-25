@@ -382,38 +382,18 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-      # PR 复用当前构建树，避免四个消费方一起等第二台 Linux runner。
+      # 选中 test_assets 时直接复用当前构建树组装 current-sdk 与共享 goldens，省去第二台 Linux runner 排队与重下载。
       - uses: ./.github/actions/assemble-current-sdk
-        if: github.event_name == 'pull_request' && needs.changes.outputs.test_assets == 'true'
-
-  # 非 PR 独立组装，避免测试资产阻塞 nightly 打包和发布。
-  assemble-current-sdk:
-    name: compile-test-assets(linux-x64)
-    timeout-minutes: 30
-    needs: [changes, toolchain-bootstrap]
-    if: github.event_name != 'pull_request' && needs.changes.outputs.test_assets == 'true'
-    # 消费方只下载 linux 这一份。
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      # 只编 z42 测试资产与组装 SDK，直接复用同轮已建的 release VM，无需再调 cargo。
-      - uses: ./.github/actions/xtask-bootstrap-artifact
-        with:
-          vm: prebuilt
-
-      - uses: ./.github/actions/assemble-current-sdk
+        if: needs.changes.outputs.test_assets == 'true'
 
   # ── 证明下载来的 current-sdk 是自包含工具链：只用它自己的 z42vm / z42c / libs 编并跑一个真实工程（xtask）。
   consume-current-sdk:
     name: test-consume(linux-x64)
     timeout-minutes: 30
-    # PR 的独立组装 job 会跳过，显式判断实际生产方的结果。
-    needs: [changes, toolchain-bootstrap, assemble-current-sdk]
+    needs: [changes, toolchain-bootstrap]
     if: >-
       !cancelled() && needs.toolchain-bootstrap.result == 'success' &&
-      needs.changes.outputs.test_assets == 'true' &&
-      (github.event_name == 'pull_request' || needs.assemble-current-sdk.result == 'success')
+      needs.changes.outputs.test_assets == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -459,11 +439,10 @@ jobs:
   vm-jit-consistency:
     name: test-vm-jit(${{ matrix.platform }})
     timeout-minutes: 45
-    needs: [changes, toolchain-bootstrap, assemble-current-sdk]
+    needs: [changes, toolchain-bootstrap]
     if: >-
       !cancelled() && needs.toolchain-bootstrap.result == 'success' &&
       needs.changes.outputs.test_assets == 'true' &&
-      (github.event_name == 'pull_request' || needs.assemble-current-sdk.result == 'success') &&
       (needs.changes.outputs.vm == 'true' || needs.changes.outputs.compiler == 'true')
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' }}
@@ -576,7 +555,7 @@ jobs:
   # macos-26 arm64) + iOS Rust targets. The source bootstrap also builds z42c.
   package-ios:
     name: package-ios(macos-arm64)
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 60 || 45 }}
+    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 60 || 45 }}
     env:
       BUILD_IOS_DEVICE: ${{ github.event_name != 'pull_request' || needs.changes.outputs.platform_package == 'true' }}
     permissions:
@@ -602,9 +581,9 @@ jobs:
           cache-key: ios-v2
           rust-targets: ${{ env.BUILD_IOS_DEVICE == 'true' && 'aarch64-apple-ios,aarch64-apple-ios-sim' || 'aarch64-apple-ios-sim' }}
 
-      # Publish the host VM before cross-compiling, separately from simulator and release packs.
+      # Publish the host VM before cross-compiling for scheduled/manual 3-shard simulator jobs.
       - name: Upload macOS ARM64 host VM for simulator tests
-        if: steps.refresh.outputs.needed != 'false' && github.event_name != 'pull_request'
+        if: steps.refresh.outputs.needed != 'false' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         uses: actions/upload-artifact@v7
         with:
           name: z42vm-macos-arm64
@@ -625,14 +604,14 @@ jobs:
           set -euo pipefail
           xtask package runtime --rid iossim-arm64 --archive --label nightly --verify --stage-dir "$RUNNER_TEMP/runtime-pack-iossim-arm64"
 
-      - name: Run PR simulator smoke on the packaging host
-        if: steps.refresh.outputs.needed != 'false' && github.event_name == 'pull_request'
+      - name: Run simulator smoke on the packaging host
+        if: steps.refresh.outputs.needed != 'false' && (github.event_name == 'pull_request' || github.event_name == 'push')
         uses: ./.github/actions/test-ios
         env:
           Z42_RUNTIME_DIR: ${{ runner.temp }}/runtime-pack-iossim-arm64
 
       - name: Upload iossim-arm64 runtime pack
-        if: steps.refresh.outputs.needed != 'false' && github.event_name != 'pull_request'
+        if: steps.refresh.outputs.needed != 'false' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         uses: actions/upload-artifact@v7
         with:
           name: runtime-pack-iossim-arm64
@@ -966,13 +945,13 @@ jobs:
     # 复用 package-ios 预构建的 iossim-arm64 静态库，不再重编 iOS Rust 目标；只跑宿主 VM + 模拟器。
     timeout-minutes: 60
     needs: [changes, toolchain-bootstrap, package-ios]
-    # Platform changes run embedding/JIT/compression smoke; nightly/manual retains the full corpus.
-    if: github.event_name != 'pull_request' && (needs.changes.outputs.platform_package == 'true' || needs.changes.outputs.ios == 'true')
+    # PR 与 main push 已在 package-ios 本机完成模拟器冒烟；定时和手动运行拆 3 片跑全量语料。
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (needs.changes.outputs.platform_package == 'true' || needs.changes.outputs.ios == 'true')
     # 嵌入语料全量分 3 片，每片约 155 个用例，压在模拟器 60 分钟墙内；每片自己起模拟器，R1–R7 并进同一次运行。
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '[1,2,3]' || '[1]') }}
+        shard: [1, 2, 3]
     runs-on: macos-26
     permissions:
       actions: read     # setup-z42-sdk 回退（gh run download）
@@ -980,24 +959,15 @@ jobs:
       checks: write
     steps:
       - uses: actions/checkout@v7
-      - name: Refresh queued main obligations
-        id: refresh
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && runner.os == 'macOS'
-        uses: ./.github/actions/refresh-main-plan
-        with:
-          role: ios
       - uses: ./.github/actions/xtask-bootstrap-artifact
-        if: steps.refresh.outputs.needed != 'false'
         with:
           vm: prebuilt-macos-arm64
       - name: Download prebuilt iossim-arm64 runtime pack
-        if: steps.refresh.outputs.needed != 'false'
         uses: actions/download-artifact@v8
         with:
           name: runtime-pack-iossim-arm64
           path: .runtime-pack-ios
       - uses: ./.github/actions/test-ios
-        if: steps.refresh.outputs.needed != 'false'
         env:
           Z42_RUNTIME_DIR: ${{ github.workspace }}/.runtime-pack-ios
         with:
@@ -1147,7 +1117,6 @@ jobs:
       - build-and-test
       - host-package
       - toolchain-bootstrap
-      - assemble-current-sdk
       - consume-current-sdk
       - vm-jit-consistency
       - stdlib-consistency
