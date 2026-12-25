@@ -620,7 +620,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         };
         let pic_box = Box::new(crate::compiler::JitVCallFieldExprPic::new());
         let pic_ptr: *const crate::compiler::JitVCallFieldExprPic = &*pic_box;
-        self.vcall_field_expr_pics.push(pic_box);
+        self.ics.vcall_field_expr_pics.push(pic_box);
 
         let flags = MemFlagsData::trusted();
         let slow_tag = self.builder.create_block();
@@ -1047,7 +1047,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         };
         let pic_box = Box::new(crate::compiler::JitVCallFieldExprPic::new());
         let pic_ptr: *const crate::compiler::JitVCallFieldExprPic = &*pic_box;
-        self.vcall_field_expr_pics.push(pic_box);
+        self.ics.vcall_field_expr_pics.push(pic_box);
 
         let flags = MemFlagsData::trusted();
         let pic_addr = self.builder.ins().iconst(self.ptr, pic_ptr as i64);
@@ -1339,13 +1339,13 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             DirectIcSlow::DirectCall { .. } => {
                 let ic_box = Box::new(crate::compiler::JitDirectCallIc::new());
                 let ic_ptr: *const crate::compiler::JitDirectCallIc = &*ic_box;
-                self.direct_call_ics.push(ic_box);
+                self.ics.direct_call_ics.push(ic_box);
                 (ic_ptr as usize, false)
             }
             DirectIcSlow::VCallDirect { .. } => {
                 let ic_box = Box::new(crate::compiler::JitVCallDirectIc::new());
                 let ic_ptr: *const crate::compiler::JitVCallDirectIc = &*ic_box;
-                self.vcall_direct_ics.push(ic_box);
+                self.ics.vcall_direct_ics.push(ic_box);
                 (ic_ptr as usize, !self.in_cold_path)
             }
         };
