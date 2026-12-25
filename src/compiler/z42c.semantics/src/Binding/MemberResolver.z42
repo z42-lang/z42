@@ -39,6 +39,10 @@ public sealed partial class MemberResolver {
             // `int.MaxValue` binds to the same static field as `Int32.MaxValue`.
             string clsName = tid.Name;
             Z42ClassType sct = env.Symbols.GetClass(clsName);   // 解析一次随 clsName 携带；每次 HasClass/GetClass 都是整条作用域链
+            if (sct == null && tid.TypeArgCount == 0 && env.Symbols.IsTypeAlias(clsName)) {
+                Z42Type at = env.ResolveType(new NamedType(clsName, new TypeExpr[0], 0, tid.Span));
+                if (at is Z42InstantiatedType) { sct = (at as Z42InstantiatedType).Def; }
+            }
             if (sct == null && PrimModel.IsBuiltin(clsName)) {
                 clsName = PrimModel.Wrapper(clsName); sct = env.Symbols.GetClass(clsName);
             }
@@ -52,11 +56,11 @@ public sealed partial class MemberResolver {
                 // report-crosspkg-duplicate-*：**静态成员读**也是一次类型引用，同样要判同 FQN 跨包
                 // （E0601）/ 本包遮蔽（E0606）。此前只有「静态**调用**」那条被覆盖 ⇒ 实测
                 // `Cfg.N` 与 `Demo.Ns.Cfg.N` 都零诊断，而它们读到的是**哪个包**的那份 N 完全是撞出来的。
-                this._tc._chkStaticOwner(env.Symbols, sct, m.Span);
-                BoundExpr sm = this.BindStaticMember(sct, clsName, m.Name, m.Span, env, writing);
+                this._tc._chkStaticOwnerQualified(env.Symbols, sct, tid.Name, m.Span);
+                BoundExpr sm = this.BindStaticMember(sct, sct.Name(), m.Name, m.Span, env, writing);
                 // P5-b/P3：所有者是闭合泛型 ⇒ 记下解析后的实例化类型，发射端据此拼**按实例化**
                 // 的静态字段键（`Demo.GBox<int>.Count`）。解析不出实例化 → 保持 null ⇒ 回落擦除键。
-                if (sm != null && tid.TypeArgCount > 0 && (sm is BoundStaticGet)) {
+                if (sm != null && (tid.TypeArgCount > 0 || env.Symbols.IsTypeAlias(tid.Name)) && (sm is BoundStaticGet)) {
                     this._bindStaticInstance(sm as BoundStaticGet, tid, env);
                 }
                 if (sm != null) { return sm; }

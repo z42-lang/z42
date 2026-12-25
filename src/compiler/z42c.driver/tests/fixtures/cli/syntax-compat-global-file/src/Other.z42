@@ -1,0 +1,7 @@
+namespace Demo;
+
+global using Std.IO;
+
+public static class Runner {
+    public static void Say() { Console.WriteLine("ok"); }
+}

@@ -1,14 +1,13 @@
 # 包级初始化（`[ModuleInit]`）
 
 ```z42
+// src/Global.z42
 namespace Acme.Widgets;
 
-static class Bootstrap {
-    [ModuleInit]
-    static void Init() {
-        WidgetRegistry.Register("button", ButtonFactory.Create);
-        WidgetRegistry.Register("slider", SliderFactory.Create);
-    }
+[ModuleInit]
+void Init() {
+    WidgetRegistry.Register("button", ButtonFactory.Create);
+    WidgetRegistry.Register("slider", SliderFactory.Create);
 }
 ```
 
@@ -20,29 +19,29 @@ static class Bootstrap {
 
 ## 声明规则
 
-标注目标必须是**有体、无参、返回 `void`、非泛型**的方法：
+`[ModuleInit]` 必须声明在**包源码根唯一的 `Global.z42`**（`src/Global.z42` 或扁平根 `Global.z42`）中，且标注目标必须是**顶层、有体、无参、返回 `void`、非泛型**的函数：
 
 | 写法 | 结果 |
 |---|---|
-| `static class B { [ModuleInit] static void Init() { } }` | ✅ |
-| `[ModuleInit] void Init() { }`（顶层自由函数） | ✅ —— 自由函数无 this，豁免 `static` |
-| `[ModuleInit] private static void Init() { }` | ✅ —— 可见性不限，`private` 最常见 |
-| 类内**实例**方法 / 有参 / 返回非 `void` / 泛型 / 标在类型上 | ❌ `E0486` |
+| `src/Global.z42` 中的顶层 `[ModuleInit] void Init() { }` | ✅ —— 顶层自由函数无 `this`，无需写 `static` |
+| 写在非 `Global.z42` 文件、子目录 `src/Sub/Global.z42` 或 `global.z42` | ❌ `E0211`（`[syntax] compat = "migrate"` 下可降级为 `W0302`） |
+| 在 `Global.z42` 中用 `class` 包裹（如 `static class B { [ModuleInit] static void Init() { } }`）或混放普通类型/函数 | ❌ `E0212`（`Global.z42` 反向纯净锁；`compat = "migrate"` 下可降级为 `W0302`） |
+| 有参 / 返回非 `void` / 泛型 / 无方法体 / 标在类型上 | ❌ `E0486` |
 
 ### 一个包至多一个
 
 ```z42
-// a.z42
-static class BootA { [ModuleInit] static void InitA() { } }
-// b.z42（同一个包）
-static class BootB { [ModuleInit] static void InitB() { } }   // ❌ E0485
+// src/Global.z42
+[ModuleInit] void InitA() { }
+[ModuleInit] void InitB() { }   // ❌ E0485
 ```
 
-要做多件事就写在同一个方法里 —— **那样顺序是显式的**：
+要做多件事就写在同一个初始化函数里 —— **那样顺序是显式的**：
 
 ```z42
+// src/Global.z42
 [ModuleInit]
-static void Init() {
+void Init() {
     LoadNativeCodecs();     // 先
     RegisterHandlers();     // 后
 }
@@ -129,6 +128,8 @@ void Main() {
 
 | 码 | 含义 |
 |---|---|
-| [`E0486`](../appendix/error-codes.md) | `[ModuleInit]` 标注目标非法 |
+| [`E0211`](../appendix/error-codes.md) | `[ModuleInit]` 出现在非包源码根 `Global.z42` 文件，或包内存在多份 / 子目录 `Global.z42` |
+| [`E0212`](../appendix/error-codes.md) | `Global.z42` 内混放了普通类型（如包裹 `[ModuleInit]` 的 `class`）或普通函数 |
+| [`E0486`](../appendix/error-codes.md) | `[ModuleInit]` 标注目标非法（有参、非 `void`、泛型、无方法体或标在非函数上） |
 | [`E0485`](../appendix/error-codes.md) | 一个包里出现了第二个 `[ModuleInit]` |
 | [`E0487`](../appendix/error-codes.md) | 在可执行包（`kind = "exe"`）里用了 `[ModuleInit]` |

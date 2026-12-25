@@ -32,67 +32,10 @@ public static class CuPreprocess {
     // `Std.Harness.Assert`（加载顺序确定性规则的「AssertionError→values not equal」回归）。
     // 那一对类已于 unify-assert-api  合并，本仓不再有语料能触发；
     // **规则本身不变**——prelude ns 属于活跃集，是这个消歧算法的正确性前提，不是为某一对类打的补丁。
-    // add-global-using：收集全包 `global using` 名，注入到每个 CU 的 Decls（缺则补），
-    // 使其对每个文件的名字解析生效。既有 per-CU using 提取点（_activeNamespaces 等）自动纳入。
-    // 幂等：注入的 UsingDecl.IsGlobal=false，重复调用时"已存在"检查跳过。
+    // add-global-using：包级 `global using`（含类型别名与 `Global.z42` 双向契约校验）已下沉到
+    // `SymbolCollector.CollectAll`（`GlobalPrelude`），此处保留薄转发供独立调用方幂等复用。
     internal static void _injectGlobalUsings(CompilationUnit[] cus, int count) {
-        string[] globals = new string[8];
-        int gc = 0;
-        int ci = 0;
-        while (ci < count) {
-            CompilationUnit cu = cus[ci];
-            int di = 0;
-            while (di < cu.DeclCount) {
-                if (cu.Decls[di] is UsingDecl) {
-                    UsingDecl u = cu.Decls[di] as UsingDecl;
-                    if (u.IsGlobal) {
-                        bool seen = false;
-                        int g = 0; while (g < gc) { if (globals[g] == u.Name) { seen = true; } g = g + 1; }
-                        if (!seen) {
-                            if (gc == globals.Length) {
-                                string[] b = new string[globals.Length * 2];
-                                int m = 0; while (m < gc) { b[m] = globals[m]; m = m + 1; }
-                                globals = b;
-                            }
-                            globals[gc] = u.Name; gc = gc + 1;
-                        }
-                    }
-                }
-                di = di + 1;
-            }
-            ci = ci + 1;
-        }
-        if (gc == 0) { return; }
-        ci = 0;
-        while (ci < count) {
-            CompilationUnit cu = cus[ci];
-            int g = 0;
-            while (g < gc) {
-                bool has = false;
-                int di = 0;
-                while (di < cu.DeclCount) {
-                    if (cu.Decls[di] is UsingDecl && (cu.Decls[di] as UsingDecl).Name == globals[g]) {
-                        has = true;
-                        UsingDecl own = cu.Decls[di] as UsingDecl;
-                        if (!own.IsGlobal && !own.Injected) { own.CoveredByGlobal = true; }   // using-csharp-rules PR-3：W0608
-                    }
-                    di = di + 1;
-                }
-                if (!has) {
-                    if (cu.DeclCount == cu.Decls.Length) {
-                        Decl[] nb = new Decl[cu.Decls.Length * 2 + 1];
-                        int m = 0; while (m < cu.DeclCount) { nb[m] = cu.Decls[m]; m = m + 1; }
-                        cu.Decls = nb;
-                    }
-                    UsingDecl inj = new UsingDecl(globals[g], cu.Span);
-                    inj.Injected = true;   // using-csharp-rules PR-3：注入副本不参与多余 using 告警
-                    cu.Decls[cu.DeclCount] = inj;
-                    cu.DeclCount = cu.DeclCount + 1;
-                }
-                g = g + 1;
-            }
-            ci = ci + 1;
-        }
+        GlobalPrelude.InjectNamespacesOnly(cus, count);
     }
     // add-file-scoped-usings：强制 file-scoped usings——本文件用到的 ns（cm.UsedNs）
     // 必须被本文件的 using（含 global using 注入）∪ {Std, Std.Runtime} ∪ 本 ns 的外围链覆盖，否则 E0436。

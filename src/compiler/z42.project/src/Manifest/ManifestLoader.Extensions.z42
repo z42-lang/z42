@@ -123,22 +123,54 @@ public static partial class ManifestLoader {
         pm.OptimizeNames = names; pm.OptimizeValues = vals; pm.OptimizeCount = keys.Length;
     }
 
-    // ── [syntax] ─────────────────────────────────────────────────────────────
-    // `[syntax]` 段逐项 bool（`control_flow = false` / `pattern_match = true` …）→ 中性 name/value 对。
-    // z42.project 不认识特性名的语义（避免与 `LanguageFeatures` 的名单耦合）；消费方
-    // （z42c.pipeline 的 `ManifestKnobs.Resolve`）喂给 `LanguageFeatures`，**未知名在那里报错**。
-    private static void _parseSyntax(TomlValue root, ProjectManifest pm) {
-        TomlValue sy = null;
-        if (!root.TryGet("syntax", ref sy)) { return; }
+    // ── [syntax] / [workspace.syntax] ────────────────────────────────────────
+    // 支持逐项 bool（`control_flow = false`）与迁移配置字符串（`compat = "migrate"` /
+    // `global_file_scope = "warn"`）。按名稳定排序保证增量缓存指纹与键书写顺序无关。
+    // z42.project 只搬运中性编码（"true" / "false" / "str:<val>" / "bad"），语义与合法性在
+    // `ManifestKnobs.Resolve` 集中校验。
+    internal static void _parseSyntaxTable(TomlValue sy, ref string[] names, ref bool[] bvals, ref string[] raws) {
+        if (sy == null || !sy.IsTable()) {
+            names = new string[0]; bvals = new bool[0]; raws = new string[0];
+            return;
+        }
         string[] keys = sy.Keys();
-        string[] names = new string[keys.Length];
-        bool[]   vals  = new bool[keys.Length];
+        int a = 0;
+        while (a < keys.Length) {
+            int min = a; int b = a + 1;
+            while (b < keys.Length) { if (keys[b].CompareTo(keys[min]) < 0) { min = b; } b = b + 1; }
+            if (min != a) { string t = keys[a]; keys[a] = keys[min]; keys[min] = t; }
+            a = a + 1;
+        }
+        names = new string[keys.Length];
+        bvals = new bool[keys.Length];
+        raws  = new string[keys.Length];
         int i = 0;
         while (i < keys.Length) {
             names[i] = keys[i];
-            vals[i]  = sy.Get(keys[i]).AsBool();
+            TomlValue v = sy.Get(keys[i]);
+            if (v.IsBool()) {
+                bool on = v.AsBool();
+                bvals[i] = on;
+                raws[i]  = on ? "true" : "false";
+            } else if (v.IsString()) {
+                bvals[i] = false;
+                raws[i]  = "str:" + v.AsString();
+            } else {
+                bvals[i] = false;
+                raws[i]  = "bad";
+            }
             i = i + 1;
         }
-        pm.SyntaxNames = names; pm.SyntaxValues = vals; pm.SyntaxCount = keys.Length;
+    }
+
+    private static void _parseSyntax(TomlValue root, ProjectManifest pm) {
+        TomlValue sy = null;
+        if (!root.TryGet("syntax", ref sy) || !sy.IsTable()) { return; }
+        string[] names = new string[0];
+        bool[]   vals  = new bool[0];
+        string[] raws  = new string[0];
+        ManifestLoader._parseSyntaxTable(sy, ref names, ref vals, ref raws);
+        pm.SyntaxNames = names; pm.SyntaxValues = vals; pm.SyntaxRawValues = raws;
+        pm.SyntaxCount = names.Length;
     }
 }

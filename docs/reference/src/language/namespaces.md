@@ -103,29 +103,34 @@ W0608: duplicate `using A;` — it is already imported above in this file
 
 本文件已有编译错误时不报这两条（解析不全，「用到」的集合不可信）。
 
-### `global using`（逃生舱）
+### `global using` 与 `Global.z42` 专属契约
 
 ```z42
-// prelude.z42，包内写一处
+// src/Global.z42 —— 包级全局声明的唯一合法落点
+using Std.Collections;
+
 global using Std.IO;
-global using Std.Collections;
-// 包内其它文件无需再 using 即可用 Console / List<T>
+global using Scores = Dictionary<string, int>;
+// 包内其它文件无需再写 using，即可直接使用 Console 与 Scores
 ```
 
-`global using` **包级生效**：注入到包内每个文件的 `using` 集合，从而满足各文件的文件级检查。
-`global` 是**上下文 token**，不是新关键字——只在文件顶层紧跟 `using` 时被识别。
+`global using` **包级生效**：编译期注入到包内每个文件的可见作用域（含命名空间导入与包级类型别名），满足各文件的文件级检查。`global` 是**上下文 token**，不是新关键字——只在文件顶层紧跟 `using` 时被识别。
 
-适合团队 prelude、真正处处要用的命名空间；其余仍建议逐文件 `using`。
+为防止包级全局副作用散落在任意业务文件中造成隐式耦合，编译器对 `Global.z42` 施加**双向编译期契约**：
 
-全包没有任何文件用到它时报 `W0607`（报在声明那一行）。写在它自己命名空间的文件里（`namespace A;` 的文件里写
-`global using A;`）是正常写法，不报——它是给包里别的文件用的。
+1. **正向位置锁（`E0211`）**：`global using`（命名空间或类型别名）与 `[ModuleInit]` **只允许**写在包源码根唯一的 `Global.z42`（标准布局 `src/Global.z42` 或扁平布局根 `Global.z42`）。写在普通文件、子目录 `src/Sub/Global.z42`、错误大小写 `global.z42`，或同一包内同时存在多份 `Global.z42`，均报 `E0211`。
+2. **反向纯净锁（`E0212`）**：`Global.z42` **只允许**包含 `global using`、顶层 `[ModuleInit]` 初始化函数，以及服务于本文件别名目标或初始化函数体的局部 `using` / `namespace`。在 `Global.z42` 中声明普通类型（`class` / `struct` / `interface` / `enum` / `union` / `delegate` / `impl`）或普通函数，报 `E0212`。
 
-## 类型别名 `using Id = T;`
+> **存量工程迁移**：在 `z42.toml` 配置 `[syntax] compat = "migrate"`（或 CLI 传入 `z42c build --syntax compat=migrate`）可将 `E0211` / `E0212` 临时降级为迁移警告 `W0302` 并照常完成构建，便于逐步把散落的全局声明收口至 `src/Global.z42`；详见[插件、诊断与编译开关](../toolchain/project-extensions.md#syntax--语法特性与升级兼容开关)。
 
-给类型起一个**文件级**别名，用来压缩长泛型类型或做语义命名：
+全包没有任何文件用到某条 `global using <ns>;` 时报 `W0607`（报在声明那一行）。写在它自己命名空间的文件里（`namespace A;` 的 `Global.z42` 里写 `global using A;`）是正常写法，不报——它是给包里别的文件用的。
+
+## 类型别名 `using Id = T;` 与 `global using Id = T;`
+
+给类型起一个**文件级**（`using Id = T;`）或**包级**（`global using Id = T;`，须位于 `Global.z42`）别名，用来压缩长泛型类型、消歧同名类型或做语义命名：
 
 ```z42
-using UserId = int;                       // 基本类型
+using UserId = int;                       // 基本类型（文件级）
 using Row    = Dictionary<string, int>;   // 压缩长泛型
 using Names  = List<string>;
 
@@ -134,10 +139,13 @@ UserId next(UserId c) { return c + 1; }
 Row r = new Row();                        // 泛型别名可作 new 的类型
 ```
 
-- **语法**：`using` 后紧跟 `Identifier =` 即别名声明（区别于 `using ns;` 与 `global using`）。
-  目标可以是任意类型表达式，含泛型实参。
-- **语义**：别名与目标类型**完全互通**——`UserId` 就是 `int`，可以互相赋值。
-- **作用域**：文件级，只在声明它的文件里生效；别名本身**不导出**。
+- **语法**：`using`（或 `global using`）后紧跟 `Identifier =` 即别名声明。目标可以是任意类型表达式，含泛型实参、数组、可空与函数类型。
+- **语义**：别名与目标类型**完全互通**——`UserId` 就是 `int`，可以互相赋值，也可通过别名访问目标类型的静态成员与枚举常量。
+- **作用域与自足性**：
+  - `using Id = T;` 只在声明它的文件里生效；
+  - `global using Id = T;`（仅限 `Global.z42`）对**本包全部源文件**生效，且按 `Global.z42` 自身的作用域解析并固化目标类型——消费文件**无需**额外 `using` 目标类型所在的命名空间；
+  - 若某文件同时声明了同名文件级 `using Id = OtherType;`，本文件内局部别名优先；若局部别名与包级别名指向同一目标类型，报冗余警告 `W0608`；
+  - 别名本身**不跨包导出**。
 - 别名在类型解析处即被替换，因此它对重载、赋值兼容性都不产生任何额外区分。
 - 类型形参优先于别名：类里有 `T` 时，`using T = int;` 不会影响 `T` 的解析。
 
@@ -146,7 +154,7 @@ Row r = new Row();                        // 泛型别名可作 new 的类型
 包编译器把每个源文件当一个编译单元（CU）处理，分三步：
 
 1. **全量解析**——所有 CU 解析成 AST，收集各自的 `using`。
-2. **符号收集**——依赖包的导入符号与本包各 CU 的类 / 接口 / 函数形状一起进符号表。
+2. **符号收集**——校验 `Global.z42` 双向契约，把 `global using` 命名空间与包级类型别名注入本包各 CU，再将依赖包的导入符号与本包各 CU 的类 / 接口 / 函数形状一起收集进符号表。
 3. **类型检查 + 代码生成**——绑定函数体；名字按命名空间规则判可见性（`using` / 全限定名 / 外围命名空间）。
 
 **参与名字查找的包**：stdlib 与清单 `[dependencies]` 声明的包全体，与 `using` 无关。依赖了却没声明的包，
@@ -179,9 +187,12 @@ z42c build: kind=exe but no Main() found
 
 | 码 | 何时出现 | 状态 |
 |---|---|---|
+| `E0211` | `global using` / `[ModuleInit]` 出现在非根 `Global.z42` 文件，或包内存在多份 / 子目录 `Global.z42` | 生效 |
+| `E0212` | `Global.z42` 内声明了普通类型或非 `[ModuleInit]` 函数 | 生效 |
+| `W0302` | `[syntax] compat = "migrate"`（或规则设为 `"warn"`）下的语法升级兼容迁移警告 | 生效 |
 | `E0436` | 本文件用到某命名空间（依赖包或同包）却没 `using` 它 | 生效 |
 | `W0607` | 不必要的 `using`：没用到，或指向 prelude / 本文件 namespace 及其外围；`global using` 全包没有文件用到 | 生效 |
-| `W0608` | 重复的 `using`：同文件写了两次，或已有同名 `global using` | 生效 |
+| `W0608` | 重复的 `using` 或类型别名：同文件写了两次，或与包级 `global using` 重复 | 生效 |
 | `E0401` | 名字在任何依赖包里都找不到 | 生效 |
 | `E0601` | 同一个**全限定名**被两个以上的**依赖包**声明——限定名也分不开它们，谁都选不中 | 生效 |
 | `E0606` | 本包声明的类型**遮蔽**了某个导入包的同全限定名类型——被遮的那份无论怎么写都指不到 | 生效 |

@@ -23,10 +23,20 @@ public static class BuildCacheIdentity {
 
     private static string _context(ProjectManifest pm, int effOptSet, bool isRelease, string depsId) {
         depsId = depsId + "|opt" + effOptSet.ToString();
+        int ws = 0;
+        while (ws < pm.WsSyntaxCount) {
+            depsId = depsId + "|wssyn:" + pm.WsSyntaxNames[ws] + "=" + BuildCacheIdentity._synToken(pm.WsSyntaxRawValues[ws]);
+            ws = ws + 1;
+        }
         int sd = 0;
         while (sd < pm.SyntaxCount) {
-            depsId = depsId + "|syn:" + pm.SyntaxNames[sd] + "=" + (pm.SyntaxValues[sd] ? "1" : "0");
+            depsId = depsId + "|syn:" + pm.SyntaxNames[sd] + "=" + BuildCacheIdentity._synToken(pm.RawSyntaxAt(sd));
             sd = sd + 1;
+        }
+        int cs = 0;
+        while (cs < pm.CliSyntaxCount) {
+            depsId = depsId + "|clisyn:" + pm.CliSyntaxNames[cs] + "=" + BuildCacheIdentity._synToken(pm.CliSyntaxRawValues[cs]);
+            cs = cs + 1;
         }
         depsId = depsId + "|mf:" + pm.Project.Name + "@" + pm.Project.Version
                + "/" + pm.Project.Kind
@@ -38,5 +48,11 @@ public static class BuildCacheIdentity {
             mdi = mdi + 1;
         }
         return depsId;
+    }
+
+    private static string _synToken(string raw) {
+        if (raw == "true")  { return "1"; }
+        if (raw == "false") { return "0"; }
+        return raw;
     }
 }

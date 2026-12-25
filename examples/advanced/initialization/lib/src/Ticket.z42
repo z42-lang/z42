@@ -1,9 +1,6 @@
 namespace Booking;
 using Std.IO;
 
-[ModuleInit]
-void Start() { Console.WriteLine("module"); }
-
 public class Ticket {
     public static int Count;
     static Ticket() { Console.WriteLine("type"); }

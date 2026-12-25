@@ -105,7 +105,7 @@ public sealed partial class MemberResolver {
         mem = ViewBinding.ParseMember(ct, mem, args, argCount, env);
         var target = mem.Target as IdentExpr;
         Z42InstantiatedType instance = null;
-        if (target != null && target.TypeArgCount > 0) {
+        if (target != null && (target.TypeArgCount > 0 || env.Symbols.IsTypeAlias(target.Name))) {
             instance = env.ResolveType(new NamedType(target.Name, target.TypeArgs, target.TypeArgCount, target.Span))
                 as Z42InstantiatedType;
             if (instance != null) { ct = instance.Def; }

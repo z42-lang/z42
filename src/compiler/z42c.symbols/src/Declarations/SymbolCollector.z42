@@ -74,6 +74,7 @@ public sealed partial class SymbolCollector {
     [Suppress("style.fnLinesHard", "61 body lines；拆分见 code-organization.md")]
     public SymbolTable CollectAll(CompilationUnit[] cus, string[] files, int cuCount, ImportedSymbols imported) {
         var table = new SymbolTable();
+        GlobalPrelude.ValidateAndInjectNamespaces(cus, files, cuCount, this.Diags);
         int nf = 0;
         while (nf < cuCount) { NestedFlatten.Flatten(cus[nf]); nf = nf + 1; }   // add-nested-types（幂等，每 cu）
         int c = 0;
@@ -106,6 +107,7 @@ public sealed partial class SymbolCollector {
         c = 0;
         while (c < cuCount) { this._stub._passDelegates(table, cus[c]); c = c + 1; }
         this._mergeImportedDelegates(table, imported);   // 本包 delegate 之后并（同 FQN 本包胜出），成员收集之前
+        GlobalPrelude.InjectGlobalAliases(table, cus, cuCount, this);
         c = 0;
         while (c < cuCount) { this._stub._passBindTypeBases(table, cus[c]); c = c + 1; }
         c = 0;

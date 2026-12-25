@@ -35,8 +35,32 @@ public static partial class PackageCompile {
         return sources;
     }
 
+    private static void _stampCuContext(CompileInputs inp) {
+        if (inp == null || inp.Cus == null) { return; }
+        string root = "";
+        string cwd = "";
+        if (inp.SourceRoot != null && inp.SourceRoot.Length > 0) {
+            cwd = Environment.GetCurrentDirectory();
+            root = Path.Normalize(Path.Join(cwd, inp.SourceRoot));
+            if (!root.EndsWith("/")) { root = root + "/"; }
+        }
+        int i = 0;
+        while (i < inp.SrcCount && i < inp.Cus.Length) {
+            CompilationUnit cu = inp.Cus[i];
+            if (cu != null) {
+                if (inp.Features != null) { cu.Features = inp.Features; }
+                if (root != "" && cu.RelPath == "" && inp.Files != null && i < inp.Files.Length) {
+                    string full = Path.Normalize(Path.Join(cwd, inp.Files[i]));
+                    if (full.StartsWith(root)) { cu.RelPath = full.Substring(root.Length); }
+                }
+            }
+            i = i + 1;
+        }
+    }
+
     // 纯核心：② 依赖解析 → ③④ 前置线（FrontLine）→ ⑤ 包级编译 → ⑥⑦ 诊断收口 + 错误门 → ⑧ 组装。零落盘 / 零 Console / 零 ExitCode。
     public static CompileArtifacts Compile(CompileInputs inp) {
+        PackageCompile._stampCuContext(inp);
         CompileStageReport report = inp.Report;
         if (report != null) { report.Begin(); }
         // ── ② 跨包依赖解析（`_resolveDeps`：libsDirs 扫描 → DepIndex + nsMap + usings 聚合 → ImportedSymbols）──
