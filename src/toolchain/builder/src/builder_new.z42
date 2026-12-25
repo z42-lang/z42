@@ -153,7 +153,7 @@ string _renderBuiltinTemplate(string tpl, string dir, string name, string ns) {
         string appSrc = Path.Join(appDir, "src");
         Directory.Create(appSrc);
         File.WriteAllText(Path.Join(appDir, "z42.toml"),
-            _tomlTemplate(name + "-hello", "exe") + "\n[dependencies]\n\"" + name + "-core\" = \"0.1.0\"\n");
+            _tomlTemplate(name + "-hello", "exe") + "\n[dependencies]\n\"" + name + "-core\" = { path = \"../../libs/core\" }\n");
         File.WriteAllText(Path.Join(appSrc, "Main.z42"), _workspaceAppSource(ns));
         return "workspace";
     }
