@@ -382,13 +382,9 @@ impl VarRegion {
         size_class: u8,
         zero_from: usize,
     ) -> VarGcRef {
-        // Fast path: reuse a tombstoned slot of the same class.
-        //
-        // **lazy-var-free-list **: a loop rather than one `pop`, because entries
-        // are no longer evicted when their chunk is pooled (see [`Self::free_lists`]). An
-        // entry whose stamp no longer matches its chunk's `pool_epoch` is discarded here —
-        // that is the one thing standing between this list and handing out a slot inside a
-        // pooled or re-bumped chunk.
+        // Fast path: reuse a tombstoned slot of the same class from the chunk-local
+        // hole bitmaps (`hole_bits` / `hole_chunks`). Stale chunks are already purged
+        // via `clear_chunk_holes` when pooled or freed.
         //
         // M12: not while the flagged-dead list is non-empty — the heap still has side-table
         // entries keyed by those addresses (same rule as `holes::take_holes`).
