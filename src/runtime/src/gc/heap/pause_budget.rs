@@ -65,8 +65,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// (16M at promotion age 2: peak RSS **405 MB** against 198 MB at 32M).
 pub(crate) const MIN_NURSERY: u64 = 4 * 1024 * 1024;
 
+/// Initial nursery size before the first minor is observed when `Z42_GC_NURSERY_BYTES` is unset.
+pub(crate) const INITIAL_NURSERY_BYTES: u64 = MIN_NURSERY;
+
 /// Largest nursery the budget may ask for — the historical default.
 pub(crate) const MAX_NURSERY: u64 = 64 * 1024 * 1024;
+
+/// When a minor sees <=5% survival (pure short-lived garbage), cap adaptive nursery growth
+/// at 8 MiB so churn workloads do not balloon RSS up to 64 MiB.
+const LOW_SURVIVAL_NURSERY_CAP: u64 = 8 * 1024 * 1024;
 
 /// Where the nursery may move: `[MIN_NURSERY, MAX_NURSERY]`, entry-capped by the heap
 /// (`entry_unit.rs`) so a program of small objects gets bounds equal in objects, not in bytes.
@@ -169,7 +176,10 @@ impl PauseBudget {
         let budget_entries = (self.target_us * 1000 / cost).max(1);
         // The survivors are already on the next minor's bill; only the headroom may be allocated.
         let headroom = budget_entries.saturating_sub(s.survivors);
-        let want = headroom.saturating_mul(bpe);
+        let mut want = headroom.saturating_mul(bpe);
+        if s.survivors.saturating_mul(20) <= s.scanned {
+            want = want.min(LOW_SURVIVAL_NURSERY_CAP);
+        }
         self.last_want.store(want, Ordering::Relaxed);
         self.last_bpe.store(bpe, Ordering::Relaxed);
         Some(Self::next_nursery(want, nursery, bounds))

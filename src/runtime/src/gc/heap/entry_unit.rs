@@ -118,6 +118,12 @@ impl EntryUnit {
         }
     }
 
+    /// Whether the entry bound is enabled (false when `Z42_GC_NURSERY_BYTES` is set).
+    #[inline]
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed)
+    }
+
     /// The size reading in force (`0`: off or unmeasured), for the gates and diagnostics.
     #[inline]
     pub(crate) fn reading(&self) -> u64 {
@@ -127,13 +133,15 @@ impl EntryUnit {
 
 impl crate::gc::Heap {
     /// Sample the allocation size at a policy consult (the caller read `reclaimed` under the heap
-    /// mutex), and — while the pause budget has not sized the nursery yet, or is off — keep the
-    /// default nursery at the entry-capped unit.
+    /// mutex), and — while the pause budget has not sized the nursery yet — keep the initial
+    /// default nursery capped at `INITIAL_NURSERY_BYTES` (4 MiB) so low-footprint workloads do not
+    /// accumulate 16 MiB of garbage before their first minor.
     pub(super) fn sample_entry_unit(&self, used: u64, reclaimed: u64) {
         let allocations = self.allocations.load(Ordering::Relaxed);
         self.entry_unit.sample(used.saturating_add(reclaimed), allocations);
-        if !self.pause_budget.has_sized() {
-            self.nursery_bytes.store(self.allowance_unit(), Ordering::Relaxed);
+        if !self.pause_budget.has_sized() && self.entry_unit.is_enabled() {
+            let initial = self.allowance_unit().min(super::pause_budget::INITIAL_NURSERY_BYTES);
+            self.nursery_bytes.store(initial, Ordering::Relaxed);
         }
     }
 

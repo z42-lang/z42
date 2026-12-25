@@ -69,3 +69,35 @@ fn a_collection_that_scanned_nothing_teaches_nothing() {
     assert_eq!(b.observe(sample(5_000, 0, 0, 16 * MIB, &mut used), 16 * MIB, Bounds::BYTES), None);
     assert_eq!(b.cost_ns_per_entry(), 0, "the model must not learn from it");
 }
+
+#[test]
+fn low_survival_small_live_set_caps_nursery_footprint() {
+    let b = PauseBudget::new(10_000);
+    let mut used = 1 * MIB;
+    let mut nursery = INITIAL_NURSERY_BYTES;
+    for _ in 0..32 {
+        // Very cheap minor (5 ns/entry), 0 survivors, 1 MiB live set.
+        let entries = nursery / 64;
+        nursery = b
+            .observe(sample((entries * 5 / 1000).max(1), entries, 0, nursery, &mut used), nursery, Bounds::BYTES)
+            .expect("adaptive");
+    }
+    assert_eq!(nursery, 8 * MIB, "low-survival small live set must cap at 8 MiB");
+}
+
+#[test]
+fn higher_survival_scales_past_low_survival_cap() {
+    let b = PauseBudget::new(10_000);
+    let mut used = 16 * MIB;
+    let mut nursery = INITIAL_NURSERY_BYTES;
+    for _ in 0..32 {
+        let entries = nursery / 64;
+        // 10% survival (>5% threshold) should not be capped at 8 MiB.
+        let survivors = entries / 10;
+        nursery = b
+            .observe(sample((entries * 5 / 1000).max(1), entries, survivors, nursery, &mut used), nursery, Bounds::BYTES)
+            .expect("adaptive");
+    }
+    assert!(nursery > 16 * MIB, "higher-survival workload should scale past 16 MiB, got {nursery}");
+}
+
