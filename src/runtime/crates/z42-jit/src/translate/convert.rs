@@ -2,34 +2,21 @@
 
 use super::ctx::TxCtx;
 use super::*;
+use z42_abi::types::type_tag;
 use z42_rs::engine::ir::{IrInsn, IrType};
 
 impl<'a, 'b> TxCtx<'a, 'b> {
     pub(super) fn tr_convert(&mut self, instr: &IrInsn) -> Result<(), String> {
         match *instr {
             IrInsn::Convert { dst, src, to_tag } => {
-                const T_CHAR: u8 = 0x01;
-                const T_I8: u8 = 0x02;
-                const T_I16: u8 = 0x03;
-                const T_I32: u8 = 0x04;
-                const T_I64: u8 = 0x05;
-                const T_U8: u8 = 0x06;
-                const T_U16: u8 = 0x07;
-                const T_U32: u8 = 0x08;
-                const T_U64: u8 = 0x09;
-                const T_F32: u8 = 0x0A;
-                const T_F64: u8 = 0x0B;
                 let src_ty = self
                     .reg_types
                     .get(src as usize)
                     .copied()
                     .unwrap_or(IrType::Unknown);
                 let src_is_int = src_ty.is_integer();
-                let to_int = matches!(
-                    to_tag,
-                    T_I8 | T_I16 | T_I32 | T_I64 | T_U8 | T_U16 | T_U32 | T_U64
-                );
-                let to_float = matches!(to_tag, T_F32 | T_F64);
+                let to_int = type_tag::is_int(to_tag);
+                let to_float = type_tag::is_float(to_tag);
                 let inline_int = src_is_int && to_int;
                 let inline_f64_to_int = src_ty == IrType::F64 && to_int;
                 if inline_int {
@@ -66,7 +53,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         src,
                         src_signed,
                     );
-                } else if src_is_int && to_tag == T_CHAR {
+                } else if src_is_int && to_tag == type_tag::CHAR {
                     let fast_blk = self.builder.create_block();
                     let slow_blk = self.builder.create_block();
                     let done_blk = self.builder.create_block();

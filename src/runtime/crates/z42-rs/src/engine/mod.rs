@@ -6,4 +6,5 @@ pub mod index_get;
 pub mod ir;
 pub mod layout;
 pub mod scalar;
+pub mod seg_table;
 pub mod services;

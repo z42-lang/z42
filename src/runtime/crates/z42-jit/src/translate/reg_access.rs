@@ -35,22 +35,19 @@ pub const PAYLOAD_OFFSET: i32 = 8;
 pub const TAG_OFFSET: i32 = 0;
 
 // ── Value discriminant bytes ─────────────────────────────────────────────────
-// Mirror `Value`'s `#[repr(C, u8)]` order, pinned by Core's layout tests.
-// object module's `value_discriminants_pinned` test. Only the tags the
-// JIT materializes natively are named here; heap tags (Array/Object/…) never
-// get a native store (their payloads need Arc handling → helper path).
-pub const TAG_I64: u8 = 0;
-pub const TAG_F64: u8 = 1;
-pub const TAG_BOOL: u8 = 2;
-pub const TAG_CHAR: u8 = 3;
-pub const TAG_STR: u8 = 4;
-pub const TAG_NULL: u8 = 5;
+// Re-exported from `z42_abi::types::value_tag` (single source of truth).
+pub const TAG_I64: u8 = z42_abi::types::value_tag::I64;
+pub const TAG_F64: u8 = z42_abi::types::value_tag::F64;
+pub const TAG_BOOL: u8 = z42_abi::types::value_tag::BOOL;
+pub const TAG_CHAR: u8 = z42_abi::types::value_tag::CHAR;
+pub const TAG_STR: u8 = z42_abi::types::value_tag::STR;
+pub const TAG_NULL: u8 = z42_abi::types::value_tag::NULL;
 /// `Value::Array(ArrRef)` — payload is the heap array handle.
-pub const TAG_ARRAY: u8 = 6;
+pub const TAG_ARRAY: u8 = z42_abi::types::value_tag::ARRAY;
 /// `Value::Object(ObjRef)` — payload is the object handle (native field access, `field_ic`).
-pub const TAG_OBJECT: u8 = 7;
-/// `Value::FuncRef(FnId)` — payload is the id (P1-2 PR 8: a native `LoadFn` store).
-pub const TAG_FUNCREF: u8 = 9;
+pub const TAG_OBJECT: u8 = z42_abi::types::value_tag::OBJECT;
+/// `Value::FuncRef(FnId)` — payload is the id.
+pub const TAG_FUNCREF: u8 = z42_abi::types::value_tag::FUNC_REF;
 
 /// Address of `frame.regs[reg]` = `regs_base + reg * VALUE_STRIDE`.
 #[inline]
