@@ -462,6 +462,12 @@ pub(crate) enum BcOp {
         block: u16,
         ii: u16,
     },
+    ObjNew {
+        dst: u16,
+        site: u16,
+        block: u16,
+        ii: u16,
+    },
     ExecIr {
         block: u16,
         ii: u16,
@@ -800,6 +806,45 @@ pub(super) fn convert_prim_fast(val: AbiValue, to_tag: u8) -> Option<(u8, u64)> 
     convert_prim_rare(val, to_tag)
 }
 
+/// Sentinel stored in [`ObjNewFastSlot::plan`] for a warmed 0-arg ctorless site.
+pub(crate) const OBJ_NEW_CTORLESS_SENTINEL: *mut PreparedPlan = 1 as *mut PreparedPlan;
+
+/// Per-`IrAuxSite::ObjNew` inline fast-allocation + constructor-plan slot.
+/// Safe to cache raw pointers because `PreparedPlan` is heap-pinned for the engine lifetime
+/// and `ObjNewSite` / `CctorRegistry` outlive compiled bytecode plans.
+pub(crate) struct ObjNewFastSlot {
+    pub(crate) plan: AtomicPtr<PreparedPlan>,
+    pub(crate) ready_ptr: AtomicPtr<AtomicU32>,
+    pub(crate) epoch_ptr: AtomicPtr<AtomicU32>,
+    pub(crate) site_ptr: *const c_void,
+    pub(crate) args: z42_rs::engine::ir::AbiU32Span,
+}
+
+unsafe impl Send for ObjNewFastSlot {}
+unsafe impl Sync for ObjNewFastSlot {}
+
+impl ObjNewFastSlot {
+    pub(crate) fn empty() -> Self {
+        Self {
+            plan: AtomicPtr::new(core::ptr::null_mut()),
+            ready_ptr: AtomicPtr::new(core::ptr::null_mut()),
+            epoch_ptr: AtomicPtr::new(core::ptr::null_mut()),
+            site_ptr: core::ptr::null(),
+            args: z42_rs::engine::ir::AbiU32Span::EMPTY,
+        }
+    }
+
+    pub(crate) fn new(site_ptr: *const c_void, args: z42_rs::engine::ir::AbiU32Span) -> Self {
+        Self {
+            plan: AtomicPtr::new(core::ptr::null_mut()),
+            ready_ptr: AtomicPtr::new(core::ptr::null_mut()),
+            epoch_ptr: AtomicPtr::new(core::ptr::null_mut()),
+            site_ptr,
+            args,
+        }
+    }
+}
+
 /// Whole-function predecoded flat bytecode plan.
 pub(crate) struct Program {
     /// Strictly monotonic mapping `block_idx -> start_pc` into `code`.
@@ -814,6 +859,8 @@ pub(crate) struct Program {
     pub(crate) vcall_leaf_pics: Box<[VCallLeafPic]>,
     /// Per-call-site inline `GuardedAppend` / `GuardedIndexGet` slot (parallel to `call_plans`).
     pub(crate) call_fasts: Box<[CallFastSlot]>,
+    /// Per-`IrAuxSite` inline `ObjNew` fast-alloc + constructor-plan slot (empty when no `ObjNew`s).
+    pub(crate) obj_new_fasts: Box<[ObjNewFastSlot]>,
     /// Minimum register file length guaranteed to cover every operand in `code`.
     pub(crate) min_regs: u16,
 }
