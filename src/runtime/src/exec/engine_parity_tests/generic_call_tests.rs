@@ -1591,12 +1591,14 @@ fn vcall_direct_ic_handles_type_id_zero_and_polymorphic_fallback() {
 
     let base_td = make_td(0, "Base", None, "Base.Advance");
     let sub_td = make_td(1, "Sub", Some("Base"), "Sub.Advance");
+    let sub2_td = make_td(2, "Sub2", Some("Base"), "Sub2.Advance");
     let module = module_of(vec![
         make_advance("Base.Advance", false),
         make_advance("Sub.Advance", true),
+        make_advance("Sub2.Advance", false),
         drive,
     ]);
-    let drive_fn = &module.functions[2];
+    let drive_fn = &module.functions[3];
 
     let vm = VmContext::new();
     let mut cfg = default_config();
@@ -1605,36 +1607,61 @@ fn vcall_direct_ic_handles_type_id_zero_and_polymorphic_fallback() {
     assert!(resolve_id(&vm, 0));
     assert!(resolve_id(&vm, 1));
     assert!(resolve_id(&vm, 2));
+    assert!(resolve_id(&vm, 3));
 
     let base_obj = vm.heap().alloc_object(base_td, vec![Value::I64(3)], NativeData::None);
     let sub_obj = vm.heap().alloc_object(sub_td, vec![Value::I64(3)], NativeData::None);
+    let sub2_obj = vm.heap().alloc_object(sub2_td, vec![Value::I64(5)], NativeData::None);
 
-    // Warm monomorphic TypeId(0) site through barrier settle + direct-call IC publish.
+    // Warm bimorphic slots: TypeId(0) -> slot 0, TypeId(1) -> slot 1.
     assert!(matches!(
         call_fn(&vm, &module, drive_fn, &[base_obj, Value::I64(8)]),
         Ok(ExecOutcome::Returned(Some(Value::I64(24))))
+    ));
+    assert!(matches!(
+        call_fn(&vm, &module, drive_fn, &[sub_obj, Value::I64(10)]),
+        Ok(ExecOutcome::Returned(Some(Value::I64(60))))
     ));
     let warm_slow = dispatch_vcall_slow_hits();
     assert!(matches!(
         call_fn(&vm, &module, drive_fn, &[base_obj, Value::I64(100)]),
         Ok(ExecOutcome::Returned(Some(Value::I64(300))))
     ));
+    assert!(matches!(
+        call_fn(&vm, &module, drive_fn, &[sub_obj, Value::I64(50)]),
+        Ok(ExecOutcome::Returned(Some(Value::I64(300))))
+    ));
     assert_eq!(
         dispatch_vcall_slow_hits(),
         warm_slow,
-        "warm monomorphic TypeId(0) non-leaf VCall must stay on inline direct-call IC"
+        "warm bimorphic TypeId(0)/TypeId(1) non-leaf VCalls must stay on inline direct-call IC"
     );
 
-    // Subclass (TypeId(1)) at the same call site must fall back cleanly.
-    let sub_jit = call_fn(&vm, &module, drive_fn, &[sub_obj, Value::I64(10)]);
-    let sub_interp = invoke_baseline(&vm, &module, drive_fn, &[sub_obj, Value::I64(10)]);
+    // Third subclass (TypeId(2)) at the same call site must fall back cleanly (megamorphic)
+    // without evicting the first two cached slots.
+    let sub2_jit = call_fn(&vm, &module, drive_fn, &[sub2_obj, Value::I64(10)]);
+    let sub2_interp = invoke_baseline(&vm, &module, drive_fn, &[sub2_obj, Value::I64(10)]);
     assert!(matches!(
-        (sub_jit, sub_interp),
+        (sub2_jit, sub2_interp),
         (
-            Ok(ExecOutcome::Returned(Some(Value::I64(60)))),
-            Ok(ExecOutcome::Returned(Some(Value::I64(60)))),
+            Ok(ExecOutcome::Returned(Some(Value::I64(50)))),
+            Ok(ExecOutcome::Returned(Some(Value::I64(50)))),
         )
     ));
+    let after_mega = dispatch_vcall_slow_hits();
+    assert!(matches!(
+        call_fn(&vm, &module, drive_fn, &[base_obj, Value::I64(20)]),
+        Ok(ExecOutcome::Returned(Some(Value::I64(60))))
+    ));
+    assert!(matches!(
+        call_fn(&vm, &module, drive_fn, &[sub_obj, Value::I64(20)]),
+        Ok(ExecOutcome::Returned(Some(Value::I64(120))))
+    ));
+    assert_eq!(
+        dispatch_vcall_slow_hits(),
+        after_mega,
+        "megamorphic receiver must not evict pinned bimorphic direct-call IC slots"
+    );
 
     // Null receiver must throw identically in both engines.
     assert!(matches!(
@@ -1645,6 +1672,214 @@ fn vcall_direct_ic_handles_type_id_zero_and_polymorphic_fallback() {
         invoke_baseline(&vm, &module, drive_fn, &[Value::Null, Value::I64(1)]),
         Ok(ExecOutcome::Thrown(_))
     ));
+}
+
+#[test]
+fn vcall_field_expr_pic_handles_nullary_unary_and_polymorphic_fallback() {
+    use crate::exec::services::dispatch_vcall_slow_hits;
+    use crate::object::tokens::TypeId;
+    use crate::object::{FieldSlot, NativeData, TypeDesc};
+    use crate::zpkg::ir::FieldGetInsn;
+    use crate::zpkg::IrType;
+
+    let make_td = |id: u32, name: &str, base_name: Option<&str>, count_fn: &str, adv_fn: &str| {
+        std::sync::Arc::new(TypeDesc {
+            id: TypeId(id),
+            name: name.into(),
+            class_flags: 0,
+            visibility: 0,
+            base_name: base_name.map(Into::into),
+            fields: vec![
+                FieldSlot { name: "Cap".into(), type_tag: "int".into(), visibility: 0 },
+                FieldSlot { name: "Top".into(), type_tag: "int".into(), visibility: 0 },
+            ],
+            field_index: [("Cap".into(), 0), ("Top".into(), 1)].into_iter().collect(),
+            vtable: vec![
+                ("Count".into(), count_fn.into()),
+                ("Advance".into(), adv_fn.into()),
+            ],
+            vtable_index: [("Count".into(), 0), ("Advance".into(), 1)].into_iter().collect(),
+            cold: None,
+        })
+    };
+
+    let make_count = |fn_name: &str, is_add: bool| {
+        let op = if is_add {
+            Instruction::Add { dst: 3, a: 1, b: 2 }
+        } else {
+            Instruction::Sub { dst: 3, a: 1, b: 2 }
+        };
+        let mut f = func(
+            fn_name,
+            1,
+            false,
+            vec![
+                Instruction::FieldGet(Box::new(FieldGetInsn { dst: 1, obj: 0, field_name: "Cap".into() })),
+                Instruction::FieldGet(Box::new(FieldGetInsn { dst: 2, obj: 0, field_name: "Top".into() })),
+                op,
+            ],
+            Some(3),
+        );
+        f.reg_types = Box::from([IrType::Ref, IrType::Unknown, IrType::Unknown, IrType::I32]);
+        f.max_reg = 3;
+        f.prepare();
+        f
+    };
+
+    let make_adv = |fn_name: &str, reverse: bool| {
+        let op = if reverse {
+            Instruction::Sub { dst: 3, a: 2, b: 1 }
+        } else {
+            Instruction::Add { dst: 3, a: 1, b: 2 }
+        };
+        let mut f = func(
+            fn_name,
+            2,
+            false,
+            vec![
+                Instruction::FieldGet(Box::new(FieldGetInsn { dst: 2, obj: 0, field_name: "Cap".into() })),
+                op,
+            ],
+            Some(3),
+        );
+        f.reg_types = Box::from([IrType::Ref, IrType::I32, IrType::Unknown, IrType::I32]);
+        f.max_reg = 3;
+        f.prepare();
+        f
+    };
+
+    let make_loop = |name: &str, vcall: Instruction| {
+        let mut f = Function::new(crate::zpkg::ir::Function {
+            name: name.into(),
+            param_count: 2,
+            ret_type: "int".to_string(),
+            param_types: Box::new([]),
+            param_names: Box::new([]),
+            exec_mode: ExecMode::Interp,
+            blocks: vec![
+                BasicBlock {
+                    label: "entry".into(),
+                    instructions: vec![
+                        Instruction::ConstI64 { dst: 2, val: 0 },
+                        Instruction::ConstI64 { dst: 3, val: 0 },
+                        Instruction::ConstI64 { dst: 4, val: 1 },
+                        Instruction::Lt { dst: 5, a: 3, b: 1 },
+                    ],
+                    terminator: Terminator::BrCond {
+                        cond: 5,
+                        true_label: "body".into(),
+                        false_label: "done".into(),
+                    },
+                },
+                BasicBlock {
+                    label: "body".into(),
+                    instructions: vec![
+                        vcall,
+                        Instruction::Add { dst: 6, a: 6, b: 2 },
+                        Instruction::Add { dst: 3, a: 3, b: 4 },
+                        Instruction::Lt { dst: 5, a: 3, b: 1 },
+                    ],
+                    terminator: Terminator::BrCond {
+                        cond: 5,
+                        true_label: "body".into(),
+                        false_label: "done".into(),
+                    },
+                },
+                BasicBlock {
+                    label: "done".into(),
+                    instructions: vec![],
+                    terminator: Terminator::Ret { reg: Some(6) },
+                },
+            ],
+            is_static: true,
+            visibility: 0,
+            method_flags: 0,
+            min_arg: 2,
+            params_from: 0xFF,
+            max_reg: 6,
+            cold: None,
+            reg_types: Box::from([
+                IrType::Ref, IrType::I32, IrType::I32, IrType::I32, IrType::I32, IrType::Bool, IrType::I32,
+            ]),
+            block_index: [("entry".into(), 0), ("body".into(), 1), ("done".into(), 2)].into_iter().collect(),
+            branch_targets: Vec::new(),
+            frame_meta: std::sync::OnceLock::new(),
+        });
+        f.prepare();
+        f
+    };
+
+    let c_vcall = Instruction::VCall(Box::new(VCallInsn {
+        dst: 2, obj: 0, method: "Count".into(), args: Box::new([]), method_type_args: Box::default(),
+    }));
+    let a_vcall = Instruction::VCall(Box::new(VCallInsn {
+        dst: 2, obj: 0, method: "Advance".into(), args: Box::new([2]), method_type_args: Box::default(),
+    }));
+    let mut drive_count = make_loop("DriveCount", c_vcall);
+    let mut drive_adv = make_loop("DriveAdv", a_vcall);
+    // Initialize accumulator reg 6 in entry block.
+    drive_count.blocks[0].instructions.insert(0, Instruction::ConstI64 { dst: 6, val: 0 });
+    drive_adv.blocks[0].instructions.insert(0, Instruction::ConstI64 { dst: 6, val: 0 });
+
+    let t0 = make_td(0, "T0", None, "T0.Count", "T0.Advance");
+    let t1 = make_td(1, "T1", Some("T0"), "T1.Count", "T1.Advance");
+    let t2 = make_td(2, "T2", Some("T0"), "T2.Count", "T2.Advance");
+    let module = module_of(vec![
+        make_count("T0.Count", false), // Cap - Top
+        make_count("T1.Count", true),  // Cap + Top
+        make_count("T2.Count", false), // Cap - Top
+        make_adv("T0.Advance", false), // arg + Cap
+        make_adv("T1.Advance", true),  // Cap - arg
+        make_adv("T2.Advance", false), // arg + Cap
+        drive_count,
+        drive_adv,
+    ]);
+    let dc_fn = &module.functions[6];
+    let da_fn = &module.functions[7];
+
+    let vm = VmContext::new();
+    let mut cfg = default_config();
+    cfg.threshold = 1;
+    install(&vm, &module, cfg).unwrap();
+    for i in 0..8 {
+        assert!(resolve_id(&vm, i));
+    }
+
+    let o0 = vm.heap().alloc_object(t0, vec![Value::I64(10), Value::I64(3)], NativeData::None);
+    let o1 = vm.heap().alloc_object(t1, vec![Value::I64(10), Value::I64(3)], NativeData::None);
+    let o2 = vm.heap().alloc_object(t2, vec![Value::I64(9), Value::I64(4)], NativeData::None);
+
+    // Warm nullary Count() (Cap - Top = 7, Cap + Top = 13) and megamorphic o2 (9 - 4 = 5).
+    for (obj, n, expected) in [(o0, 4, 28), (o1, 4, 52), (o0, 10, 70), (o1, 10, 130), (o2, 4, 20)] {
+        let jit = call_fn(&vm, &module, dc_fn, &[obj, Value::I64(n)]);
+        let interp = invoke_baseline(&vm, &module, dc_fn, &[obj, Value::I64(n)]);
+        assert!(
+            matches!((jit, interp), (Ok(ExecOutcome::Returned(Some(Value::I64(a)))), Ok(ExecOutcome::Returned(Some(Value::I64(b))))) if a == expected && b == expected),
+            "Count mismatch for expected={expected}"
+        );
+    }
+    let slow_before = dispatch_vcall_slow_hits();
+    assert!(matches!(call_fn(&vm, &module, dc_fn, &[o0, Value::I64(20)]), Ok(ExecOutcome::Returned(Some(Value::I64(140))))));
+    assert!(matches!(call_fn(&vm, &module, dc_fn, &[o1, Value::I64(20)]), Ok(ExecOutcome::Returned(Some(Value::I64(260))))));
+    assert_eq!(dispatch_vcall_slow_hits(), slow_before);
+
+    // Warm unary Advance(arg): o0 is arg+10 (0->10->20->30, sum=60), o1 is 10-arg (0->10->0->10, sum=20), o2 is arg+9 (0->9->18, sum=27).
+    for (obj, n, expected) in [(o0, 3, 60), (o1, 3, 20), (o0, 3, 60), (o1, 3, 20), (o2, 2, 27)] {
+        let jit = call_fn(&vm, &module, da_fn, &[obj, Value::I64(n)]);
+        let interp = invoke_baseline(&vm, &module, da_fn, &[obj, Value::I64(n)]);
+        assert!(
+            matches!((jit, interp), (Ok(ExecOutcome::Returned(Some(Value::I64(a)))), Ok(ExecOutcome::Returned(Some(Value::I64(b))))) if a == expected && b == expected),
+            "Advance mismatch for expected={expected}"
+        );
+    }
+    let slow_before = dispatch_vcall_slow_hits();
+    assert!(matches!(call_fn(&vm, &module, da_fn, &[o0, Value::I64(3)]), Ok(ExecOutcome::Returned(Some(Value::I64(60))))));
+    assert!(matches!(call_fn(&vm, &module, da_fn, &[o1, Value::I64(3)]), Ok(ExecOutcome::Returned(Some(Value::I64(20))))));
+    assert_eq!(dispatch_vcall_slow_hits(), slow_before);
+
+    // Null receiver throws identically in both engines.
+    assert!(matches!(call_fn(&vm, &module, dc_fn, &[Value::Null, Value::I64(1)]), Ok(ExecOutcome::Thrown(_))));
+    assert!(matches!(call_fn(&vm, &module, da_fn, &[Value::Null, Value::I64(1)]), Ok(ExecOutcome::Thrown(_))));
 }
 
 

@@ -44,7 +44,7 @@ void _ciSelectionChecks(FlowConfig cfg) {
     _gateAssert(!_ciBenchOnly(cfg, new string[]{ "src/benches/testdata/moved.json", "src/benches/scenarios/old.z42" }, root), "benchmark rename preserves measurements");
     _gateAssert(!_ciBenchOnly(cfg, new string[]{ "unknown.input" }, root), "unknown benchmark inputs keep measurements");
     string workflow = File.ReadAllText(Path.Join(root, ".github/workflows/ci.yml"));
-    foreach (var pair in new string[]{ "build-and-test:host_checks", "toolchain-bootstrap:toolchain_build", "assemble-current-sdk:test_assets" }) {
+    foreach (var pair in new string[]{ "build-and-test:host_checks", "toolchain-bootstrap:toolchain_build" }) {
         string job = pair.Split(":")[0]; string flag = pair.Split(":")[1];
         string header = _ciJobSection(workflow, job);
         header = header.Substring(0, header.IndexOf("    steps:"));
@@ -53,18 +53,17 @@ void _ciSelectionChecks(FlowConfig cfg) {
     string action = ".github/actions/assemble-current-sdk";
     string selected = "needs.changes.outputs.test_assets == 'true'";
     string bootstrap = _ciJobSection(workflow, "toolchain-bootstrap");
-    string separate = _ciJobSection(workflow, "assemble-current-sdk");
-    _gateAssert(bootstrap.Contains("uses: ./" + action + "\n        if: github.event_name == 'pull_request' && " + selected)
-        && separate.Contains("if: github.event_name != 'pull_request' && " + selected)
-        && separate.Contains("uses: ./" + action), "exactly one SDK producer per selected event");
+    _gateAssert(!workflow.Contains("\n  assemble-current-sdk:")
+        && bootstrap.Contains("uses: ./" + action + "\n        if: " + selected),
+        "toolchain-bootstrap is the single shared SDK producer whenever test_assets is selected");
     string[] assetFlags = _flowOutputs(cfg, _flowSelect(cfg, new string[]{ action + "/action.yml" }, root));
     _gateAssert(_strIn(assetFlags, "test_assets") && _strIn(assetFlags, "toolchain_build"), "SDK action changes exercise the producer");
     foreach (var consumer in new string[]{ "consume-current-sdk", "vm-jit-consistency" }) {
         string job = _ciJobSection(workflow, consumer);
-        _gateAssert(job.Contains("needs: [changes, toolchain-bootstrap, assemble-current-sdk]")
-            && job.Contains("!cancelled() && needs.toolchain-bootstrap.result == 'success'") && job.Contains(selected)
-            && job.Contains("github.event_name == 'pull_request' || needs.assemble-current-sdk.result == 'success'"),
-            "SDK consumer accepts a skipped producer only on PRs: " + consumer);
+        _gateAssert(job.Contains("needs: [changes, toolchain-bootstrap]")
+            && job.Contains("!cancelled() && needs.toolchain-bootstrap.result == 'success'")
+            && job.Contains(selected) && !job.Contains("assemble-current-sdk"),
+            "SDK consumer depends directly on toolchain-bootstrap: " + consumer);
     }
     string hostPackage = _ciJobSection(workflow, "host-package");
     _gateAssert(hostPackage.Contains("\n    defaults:\n      run:\n        shell: bash\n")

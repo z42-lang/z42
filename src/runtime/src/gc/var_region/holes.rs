@@ -2,14 +2,14 @@
 //!
 //! A TLAB's bump claim only ever takes a whole fresh or pooled chunk, so the slots that sweeps
 //! tombstone inside chunks that still hold live blocks used to come back only when their whole
-//! chunk died — or through the locked [`VarRegion::alloc`] free-list path, which production
+//! chunk died — or through the locked [`VarRegion::alloc`] hole-bitmap path, which production
 //! allocation (the TLAB) never takes. Under churn the heap therefore grew by every partially-live
 //! chunk.
 //!
 //! This module hands those slots to the TLAB **in per-size-class batches**: on a miss the owning
-//! thread takes up to [`HOLE_BATCH`] slots of the requested class off the region's free list
-//! under the lock, then fills them lock-free ([`VarHoleStash::fill`]) before falling back to the
-//! bump claim.
+//! thread takes up to [`HOLE_BATCH`] slots of the requested class from the region's chunk-local
+//! hole bitmaps under the lock, then fills them lock-free ([`VarHoleStash::fill`]) before falling
+//! back to the bump claim.
 //!
 //! # Why exact-class slots, not free spans
 //!
@@ -25,14 +25,14 @@
 //!   header, whose generation was bumped at tombstone and is kept on reuse, so the generation
 //!   guard rejects it — carving at new offsets would put such an address in the middle of
 //!   another block's payload, where the "generation" is whatever bytes happen to be there;
-//! - the free-list entries already name exactly these slots, epoch-checked (`pool_epoch`), so no
-//!   new staleness rule is needed.
+//! - the chunk-local hole bitmaps (`hole_bits`) are cleared on chunk pool/free, so every set bit
+//!   identifies a reusable dead slot directly.
 //!
 //! # Cost
 //!
 //! The fast path reads two per-class bit masks before the bump claim ([`VarHoleStash`]); a
 //! workload that frees nothing pays two bit tests per allocation. A refill takes the region lock
-//! once per [`HOLE_BATCH`] reused blocks and never reads a block header (the free-list entry names
+//! once per [`HOLE_BATCH`] reused blocks and never reads a block header (the bitmap queue names
 //! the chunk). A reused slot is a cold line somewhere in the heap, so `fill` prefetches the next
 //! slot of the class while the current block is being built. What remains is locality: blocks
 //! allocated together land in whatever holes their classes find, not side by side — measured in
@@ -40,8 +40,8 @@
 //!
 //! # Invariants
 //!
-//! - **One entry per dead slot.** A slot taken into a stash leaves the region's free list, so the
-//!   locked path cannot hand it out twice; [`VarRegion::retire_holes`] pushes the unused ones back.
+//! - **One entry per dead slot.** A slot taken into a stash clears its bit in `hole_bits`, so the
+//!   locked path cannot hand it out twice; [`VarRegion::retire_holes`] sets the unused bits back.
 //! - **Census and young set at take time.** A taken slot is counted live (`live_count`,
 //!   `live_per_chunk`) and put in the young set when it is *taken*, not when it is filled, and
 //!   retire undoes both for the unused ones. Census and young set therefore stay right even if a

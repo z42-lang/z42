@@ -309,51 +309,95 @@ impl InterpFrame {
         mta: AbiOpaqueSpan,
         run: impl FnOnce(&mut Self) -> T,
     ) -> Result<T, String> {
+        Self::with_regs_checked(slab_fn, receiver, caller_regs, indices, max_reg, mta, |f, _| {
+            run(f)
+        })
+    }
+
+    /// Like [`Self::with_regs`], and passes `has_ref_arg` (`true` iff any copied argument has
+    /// `value_tag::REF`) so callers can skip scanning parameters for `ref`/`out` copy-in.
+    #[inline(always)]
+    pub(crate) fn with_regs_checked<T>(
+        slab_fn: impl FnOnce() -> Option<RegSlabAccess>,
+        receiver: Option<AbiValue>,
+        caller_regs: &[AbiValue],
+        indices: &[u32],
+        max_reg: u32,
+        mta: AbiOpaqueSpan,
+        run: impl FnOnce(&mut Self, bool) -> T,
+    ) -> Result<T, String> {
         let offset = usize::from(receiver.is_some());
         let arg_count = indices.len() + offset;
         let need = arg_count.max(max_reg as usize);
+        let mut has_ref = false;
         if INLINE_REG_CAP > 0 && need <= INLINE_REG_CAP {
             let mut frame = Self::new_inline_uninit(0, 0, mta);
+            let dst = frame.inline_regs.as_mut_ptr().cast::<AbiValue>();
             if let Some(value) = receiver {
-                frame.inline_regs[0].write(value);
+                has_ref |= value.tag == z42_abi::types::value_tag::REF;
+                unsafe { dst.write(value) };
             }
-            // Common forwarding signatures use a consecutive register prefix.
-            // Keep a single inline frame, including for mixed receiver calls.
+            let clen = caller_regs.len();
             match indices {
-                [0, 1] if caller_regs.len() >= 2 => {
-                    frame.inline_regs[offset].write(caller_regs[0]);
-                    frame.inline_regs[offset + 1].write(caller_regs[1]);
+                [] => {}
+                &[i0] if (i0 as usize) < clen => {
+                    let v0 = unsafe { *caller_regs.get_unchecked(i0 as usize) };
+                    has_ref |= v0.tag == z42_abi::types::value_tag::REF;
+                    unsafe { dst.add(offset).write(v0) };
                 }
-                [0, 1, 2] if caller_regs.len() >= 3 => {
-                    frame.inline_regs[offset].write(caller_regs[0]);
-                    frame.inline_regs[offset + 1].write(caller_regs[1]);
-                    frame.inline_regs[offset + 2].write(caller_regs[2]);
+                &[i0, i1] if (i0 as usize) < clen && (i1 as usize) < clen => {
+                    let v0 = unsafe { *caller_regs.get_unchecked(i0 as usize) };
+                    let v1 = unsafe { *caller_regs.get_unchecked(i1 as usize) };
+                    has_ref |= (v0.tag == z42_abi::types::value_tag::REF)
+                        | (v1.tag == z42_abi::types::value_tag::REF);
+                    unsafe {
+                        dst.add(offset).write(v0);
+                        dst.add(offset + 1).write(v1);
+                    }
+                }
+                &[i0, i1, i2]
+                    if (i0 as usize) < clen && (i1 as usize) < clen && (i2 as usize) < clen =>
+                {
+                    let v0 = unsafe { *caller_regs.get_unchecked(i0 as usize) };
+                    let v1 = unsafe { *caller_regs.get_unchecked(i1 as usize) };
+                    let v2 = unsafe { *caller_regs.get_unchecked(i2 as usize) };
+                    has_ref |= (v0.tag == z42_abi::types::value_tag::REF)
+                        | (v1.tag == z42_abi::types::value_tag::REF)
+                        | (v2.tag == z42_abi::types::value_tag::REF);
+                    unsafe {
+                        dst.add(offset).write(v0);
+                        dst.add(offset + 1).write(v1);
+                        dst.add(offset + 2).write(v2);
+                    }
                 }
                 _ => {
                     for (i, &idx) in indices.iter().enumerate() {
                         let Some(&val) = caller_regs.get(idx as usize) else {
                             return Err(undefined_reg(idx));
                         };
-                        frame.inline_regs[i + offset].write(val);
+                        has_ref |= val.tag == z42_abi::types::value_tag::REF;
+                        unsafe { dst.add(i + offset).write(val) };
                     }
                 }
             }
-            for slot in &mut frame.inline_regs[arg_count..need] {
-                slot.write(AbiValue::NULL);
+            for i in arg_count..need {
+                unsafe { dst.add(i).write(AbiValue::NULL) };
             }
             frame.inline_len = need;
-            return Ok(run(&mut frame));
+            return Ok(run(&mut frame, has_ref));
         }
         let mut frame = Self::alloc_slab_or_heap(slab_fn(), need, 0, mta);
         if need > 0 {
             let dst = frame.native.regs.ptr;
             if let Some(value) = receiver {
+                has_ref |= value.tag == z42_abi::types::value_tag::REF;
                 unsafe { dst.write(value) };
             }
             for (i, &idx) in indices.iter().enumerate() {
                 let Some(&val) = caller_regs.get(idx as usize) else {
                     return Err(undefined_reg(idx));
                 };
+                has_ref |= val.tag == z42_abi::types::value_tag::REF;
                 unsafe { dst.add(i + offset).write(val) };
             }
             if frame.heap_regs.is_empty() {
@@ -363,7 +407,7 @@ impl InterpFrame {
             }
         }
         frame.sync_native_regs();
-        Ok(run(&mut frame))
+        Ok(run(&mut frame, has_ref))
     }
 
     pub(crate) unsafe fn with_call_args<T>(

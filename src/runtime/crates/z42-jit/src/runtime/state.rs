@@ -222,7 +222,14 @@ impl JitRuntime {
             }
             let t0 = std::time::Instant::now();
             match compile_under_lock(&self.services, self.module, ctx, func, &mut guard, None) {
-                Ok((code_ptr, core_vcall, scalar_leaf, guarded_append, guarded_index_get)) => {
+                Ok((
+                    code_ptr,
+                    core_vcall,
+                    scalar_leaf,
+                    field_expr,
+                    guarded_append,
+                    guarded_index_get,
+                )) => {
                     let forward = (info.forward_token != self.services.layout.unresolved_token)
                         .then_some(info.forward_token);
                     let entry = FnEntry {
@@ -233,6 +240,7 @@ impl JitRuntime {
                         forward,
                         has_direct_field_reader: info.has_direct_field_reader != 0,
                         scalar_leaf,
+                        field_expr,
                         guarded_append,
                         guarded_index_get,
                         core_vcall: core_vcall || forward.is_some() || info.has_direct_field_reader != 0,
@@ -303,7 +311,7 @@ impl JitRuntime {
                 &mut guard,
                 Some(k),
             ) {
-                Ok((code_ptr, _, _, _, _)) => {
+                Ok((code_ptr, _, _, _, _, _)) => {
                     unsafe { (self.services.frame.record_compile_stats)(ctx, 1, 0) };
                     FnEntry {
                         ptr: code_ptr,
@@ -313,6 +321,7 @@ impl JitRuntime {
                         forward: None,
                         has_direct_field_reader: false,
                         scalar_leaf: None,
+                        field_expr: None,
                         guarded_append: None,
                         guarded_index_get: None,
                         core_vcall: true,
@@ -644,6 +653,7 @@ fn compile_under_lock(
         *const u8,
         bool,
         Option<z42_rs::engine::scalar::ScalarIntLeaf>,
+        Option<z42_rs::engine::scalar::VCallFieldExpr>,
         Option<std::sync::Arc<z42_rs::engine::append::GuardedAppend>>,
         Option<std::sync::Arc<z42_rs::engine::index_get::GuardedIndexGet>>,
     ),
@@ -660,6 +670,11 @@ fn compile_under_lock(
     let core_vcall = lowered.ir.method_flags & z42_rs::engine::ir::IR_METHOD_FLAG_VCALL_FORWARD != 0;
     let scalar_leaf = if osr_entry.is_none() {
         z42_rs::engine::scalar::ScalarIntLeaf::from_vcall_ir(&lowered.ir)
+    } else {
+        None
+    };
+    let field_expr = if osr_entry.is_none() && scalar_leaf.is_none() {
+        z42_rs::engine::scalar::VCallFieldExpr::from_vcall_ir(&lowered.ir)
     } else {
         None
     };
@@ -687,7 +702,7 @@ fn compile_under_lock(
     if !lowered.handle.is_null() {
         unsafe { (services.dispatch.drop_lowered_ir)(lowered.handle) };
     }
-    res.map(|ptr| (ptr, core_vcall, scalar_leaf, guarded_append, guarded_index_get))
+    res.map(|ptr| (ptr, core_vcall, scalar_leaf, field_expr, guarded_append, guarded_index_get))
 }
 
 fn compile_resume_under_lock(

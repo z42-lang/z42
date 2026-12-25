@@ -1,0 +1,108 @@
+// Exercise JIT inline direct-ctor ObjNew IC across:
+// 1. 0-arg explicit constructor vs 0-arg ctorless class
+// 2. Multi-arg constructor with dst aliasing an argument register (`n = new Node(n)`)
+// 3. Constructor triggering GC after last use of `this` (trailing root slot)
+// 4. Constructor throwing inside hot loop (dst must remain unchanged)
+// 5. Constructor dirtying per-frame struct arena (`post_cold` with rc == 0 must still store obj)
+namespace Demo;
+
+class Ctorless {
+    public int X;
+}
+
+class ZeroArgCtor {
+    public int V;
+    public ZeroArgCtor() { this.V = 77; }
+}
+
+class Node {
+    public Node Next;
+    public int Depth;
+    public Node(Node next, int step) {
+        this.Next = next;
+        this.Depth = next == null ? step : next.Depth + step;
+    }
+}
+
+class LastUseGc {
+    public int Tag;
+    public int[] Payload;
+    public LastUseGc(int tag) {
+        this.Tag = tag;
+        this.Payload = new int[4];
+        this.Payload[3] = tag * 3;
+        if ((tag & 511) == 511) {
+            GC.ForceCollect();
+        }
+    }
+}
+
+struct Pair {
+    public int A;
+    public int B;
+    public Pair(int a, int b) { this.A = a; this.B = b; }
+}
+
+class UsesStruct {
+    public int Sum;
+    public UsesStruct(int x, int y) {
+        Pair p = new Pair(x, y);
+        this.Sum = p.A + p.B;
+    }
+}
+
+class MaybeFail {
+    public int V;
+    public MaybeFail(int v) {
+        if (v < 0) { throw new ArgumentException("neg"); }
+        this.V = v;
+    }
+}
+
+void Main() {
+    long sum = 0;
+    for (int i = 0; i < 4000; i++) {
+        Ctorless c = new Ctorless();
+        c.X = i;
+        ZeroArgCtor z = new ZeroArgCtor();
+        UsesStruct u = new UsesStruct(i, 1);
+        sum += c.X + z.V + u.Sum;
+    }
+    Assert.True(sum == 16308000);
+
+    // Argument register aliased with destination in a hot loop.
+    Node cur = null;
+    for (int i = 0; i < 3000; i++) {
+        cur = new Node(cur, 1);
+    }
+    Assert.Equal(3000, cur.Depth);
+
+    // Trailing root slot keeps fresh object alive across GC in hot loop.
+    long tagSum = 0;
+    for (int i = 0; i < 3000; i++) {
+        LastUseGc g = new LastUseGc(i);
+        tagSum += g.Tag + g.Payload[3];
+    }
+    Assert.True(tagSum == 17994000);
+
+    // Throwing constructor inside hot loop must leave destination untouched.
+    MaybeFail keep = new MaybeFail(42);
+    int caught = 0;
+    for (int i = 0; i < 3000; i++) {
+        int arg = (i == 2500) ? -1 : i;
+        try {
+            keep = new MaybeFail(arg);
+        } catch (ArgumentException e) {
+            caught++;
+        }
+    }
+    Assert.Equal(1, caught);
+    Assert.Equal(2999, keep.V);
+
+    MaybeFail preserved = new MaybeFail(99);
+    try {
+        preserved = new MaybeFail(-5);
+    } catch (ArgumentException e) {
+    }
+    Assert.Equal(99, preserved.V);
+}

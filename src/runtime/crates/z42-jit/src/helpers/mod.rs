@@ -274,6 +274,8 @@ pub(crate) fn helper_symbols(services: &ServiceBundle) -> Vec<HelperSymbol> {
     // object
     sym!("jit_obj_new", services.object.obj_new_frame);
     sym!("jit_obj_new_ctorless_fast", services.object.obj_new_ctorless_fast);
+    sym!("jit_obj_new_plain_alloc_fast", services.object.obj_new_plain_alloc_fast);
+    sym!("jit_obj_new_direct", call::jit_obj_new_direct);
     sym!("jit_typeof", object::jit_typeof);
     sym!("jit_default_of", object::jit_default_of);
     sym!("jit_method_type_arg", object::jit_method_type_arg);

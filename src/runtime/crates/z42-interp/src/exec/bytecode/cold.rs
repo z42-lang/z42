@@ -429,6 +429,28 @@ impl Program {
         let regs = unsafe { (*env.frame).native.regs.ptr };
         let va = unsafe { *regs.add(usize::from(a)) };
         let vb = unsafe { *regs.add(usize::from(b)) };
+        let op = decode_cmp_op(op_flags);
+        if matches!(op, crate::exec::CmpOp::Eq | crate::exec::CmpOp::Ne) {
+            if let Some(eq) = unsafe { fast_mem::try_str_eq(&env.engine.services.layout, va, vb) } {
+                let cond = if matches!(op, crate::exec::CmpOp::Ne) {
+                    !eq
+                } else {
+                    eq
+                };
+                if write_dst != u32::MAX {
+                    unsafe { fast_mem::write_reg_bool(regs, write_dst as u16, cond) };
+                }
+                let (target_pc, is_back) = if cond {
+                    (yes_pc as usize, (op_flags & CMP_YES_BACKEDGE) != 0)
+                } else {
+                    (no_pc as usize, (op_flags & CMP_NO_BACKEDGE) != 0)
+                };
+                if is_back {
+                    unsafe { env.engine.services.check_safepoint(env.thread) };
+                }
+                return target_pc;
+            }
+        }
         unsafe {
             self.exec_cmp_branch_cold(env, pc_idx, op_flags, write_dst, va, vb, yes_pc, no_pc)
         }

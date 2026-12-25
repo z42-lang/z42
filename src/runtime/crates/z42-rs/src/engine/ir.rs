@@ -12,7 +12,7 @@ use core::ffi::c_void;
 pub use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiU16Span, AbiU32Span};
 
 /// Current wire version of [`IrFunction`].
-pub const IR_VERSION: u32 = 4;
+pub const IR_VERSION: u32 = 5;
 
 /// Exact mirror of `z42_zpkg::ir::METHOD_FLAG_SRET`: function returns a value struct
 /// via hidden sret slot at register `param_count`.
@@ -21,6 +21,10 @@ pub const IR_METHOD_FLAG_SRET: u32 = 1 << 3;
 /// Core may fold a virtual call to this target. A routing hint only, outside
 /// the serialized u8 method flags. Core always rechecks the resolved target.
 pub const IR_METHOD_FLAG_VCALL_FORWARD: u32 = 1 << 8;
+
+/// Instance, non-varargs, non-generic method with no `NoInlining`/`NoOptimization`/`Sret`
+/// flags and no exception table — eligible for pure field-expression inline specialization.
+pub const IR_METHOD_FLAG_FIELD_EXPR_ELIGIBLE: u32 = 1 << 9;
 
 /// Static register IR type tag (exact mirror of `z42_zpkg::IrType`).
 #[repr(u8)]
@@ -70,6 +74,7 @@ pub enum IrStrIntrinsic {
     None = 0,
     Length = 1,
     CharAt = 2,
+    ByteLength = 3,
 }
 
 /// Pre-resolved direct scalar field getter metadata baked into a `Call` site.

@@ -175,6 +175,11 @@ pub(crate) fn array_size(len: &Value) -> OpResult<usize> {
     }
 }
 
+/// Maximum element count routed to `StackArena`'s 16 B/elem `Value` slab. Larger arrays
+/// stay on the packed GC heap so they keep 1–8 B/elem density, inline interpreter/JIT fast
+/// paths (including OSR-inherited arrays), and heap-limit enforcement.
+pub(crate) const MAX_STACK_ARRAY_LEN: usize = 64;
+
 /// `ArrayNew`：`len` 个元素的数组。
 ///
 /// - 元素是有布局的值 struct → STRUCT 堆数组（不走栈分配）。
@@ -182,7 +187,7 @@ pub(crate) fn array_size(len: &Value) -> OpResult<usize> {
 ///   （M13，`List<int>` 的 backing 每元素 4 B）。方法级型参从当前激活解析。
 /// - `bound`：`new T[n]` 在运行期绑定的实参。已绑定的值 struct 使用连续布局；
 ///   引用和未绑定的型参使用擦除存储。反射报告实际绑定的元素类型。
-/// - `stack`：编译器证明不逃逸且运行期允许时给出栈帧号，数组进栈 arena。
+/// - `stack`：编译器证明不逃逸且运行期允许时给出栈帧号；长度不超过 [`MAX_STACK_ARRAY_LEN`] 时进栈 arena。
 #[allow(clippy::too_many_arguments)]
 pub fn array_new<F: FnOnce() -> u32>(
     ctx: &VmContext, len: &Value, elem_tag: u8, element_type: ElemType,
@@ -220,14 +225,16 @@ pub fn array_new<F: FnOnce() -> u32>(
                 default_value_for_tag(elem_tag)
             }
         });
-    if let Some(frame_id) = stack {
-        return Ok(ctx.exec().alloc_typed_stack_array_filled(
-            frame_id(),
-            bound.unwrap_or(element_type),
-            kind,
-            n,
-            default,
-        ));
+    if n <= MAX_STACK_ARRAY_LEN {
+        if let Some(frame_id) = stack {
+            return Ok(ctx.exec().alloc_typed_stack_array_filled(
+                frame_id(),
+                bound.unwrap_or(element_type),
+                kind,
+                n,
+                default,
+            ));
+        }
     }
     // 默认值直接填进 GC 块，不经 `vec![default; n]` 中转。
     alloc(ArrayObject::alloc_filled(ctx.heap(), bound.unwrap_or(element_type), kind, n, default), || format!("array[{n}]"))
@@ -376,8 +383,10 @@ pub fn array_new_lit<F: FnOnce() -> u32>(
         }
         ElemMode::Kind(k) => k,
     };
-    if let Some(frame_id) = stack {
-        return Ok(ctx.exec().alloc_typed_stack_array_iter(frame_id(), element_type, kind, elems));
+    if n <= MAX_STACK_ARRAY_LEN {
+        if let Some(frame_id) = stack {
+            return Ok(ctx.exec().alloc_typed_stack_array_iter(frame_id(), element_type, kind, elems));
+        }
     }
     alloc(ArrayObject::alloc_from_iter(ctx.heap(), element_type, kind, n, elems), || format!("array literal[{n}]"))
 }

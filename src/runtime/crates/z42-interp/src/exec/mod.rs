@@ -233,17 +233,16 @@ pub(crate) unsafe fn exec_function_from_regs_nested(
     arg_indices: &[u32],
     caller_pc: u32,
 ) -> AbiExecOutcome {
-    let ir = unsafe { plan.ir() };
-    InterpFrame::with_regs(
+    InterpFrame::with_regs_checked(
         || unsafe { engine.services.reg_slab(thread) },
         None,
         caller_regs,
         arg_indices,
-        ir.max_reg,
+        plan.max_reg,
         AbiOpaqueSpan::EMPTY,
-        |frame| unsafe {
+        |frame, has_ref| unsafe {
             frame.osr_threshold = 0;
-            exec_function_body_nested(engine, thread, module, plan, frame, caller_pc)
+            exec_function_body_nested(engine, thread, module, plan, frame, caller_pc, has_ref)
         },
     )
     .unwrap_or_else(|msg| {
@@ -267,19 +266,18 @@ pub(crate) unsafe fn exec_function_from_receiver_regs_nested(
     caller_pc: u32,
     has_opt_engine: bool,
 ) -> AbiExecOutcome {
-    let ir = unsafe { plan.ir() };
-    InterpFrame::with_regs(
+    InterpFrame::with_regs_checked(
         || unsafe { engine.services.reg_slab(thread) },
         Some(receiver),
         caller_regs,
         arg_indices,
-        ir.max_reg,
+        plan.max_reg,
         AbiOpaqueSpan::EMPTY,
-        |frame| unsafe {
+        |frame, has_ref| unsafe {
             if !has_opt_engine {
                 frame.osr_threshold = 0;
             }
-            exec_function_body_nested(engine, thread, module, plan, frame, caller_pc)
+            exec_function_body_nested(engine, thread, module, plan, frame, caller_pc, has_ref)
         },
     )
     .unwrap_or_else(|msg| {
@@ -288,7 +286,7 @@ pub(crate) unsafe fn exec_function_from_receiver_regs_nested(
     })
 }
 
-#[inline]
+#[inline(always)]
 unsafe fn exec_function_body_nested(
     engine: &BaselineEngine,
     thread: ThreadHandle,
@@ -296,11 +294,15 @@ unsafe fn exec_function_body_nested(
     plan: &PreparedPlan,
     frame: &mut InterpFrame,
     caller_pc: u32,
+    has_ref: bool,
 ) -> AbiExecOutcome {
-    let ir = unsafe { plan.ir() };
-    frame.sync_native_regs();
-    if !unsafe { copy_in_ref_params(engine, thread, module, ir.param_count as usize, frame) } {
-        return AbiExecOutcome::INTERNAL_ERROR;
+    if has_ref {
+        frame.sync_native_regs();
+        if !unsafe {
+            copy_in_ref_params(engine, thread, module, plan.param_count as usize, frame)
+        } {
+            return AbiExecOutcome::INTERNAL_ERROR;
+        }
     }
 
     let frame_guard = match unsafe {
@@ -1009,7 +1011,8 @@ unsafe fn eval_eq_fallback_cold(
     b: AbiValue,
 ) -> Result<bool, String> {
     if a.tag == value_tag::STR && b.tag == value_tag::STR {
-        let eq = unsafe { (engine.services.object.str_eq)(a, b) } != 0;
+        let eq = unsafe { fast_mem::try_str_eq(&engine.services.layout, a, b) }
+            .unwrap_or_else(|| unsafe { (engine.services.object.str_eq)(a, b) } != 0);
         return Ok(if matches!(op, CmpOp::Ne) { !eq } else { eq });
     }
     let mut out = AbiValue::NULL;

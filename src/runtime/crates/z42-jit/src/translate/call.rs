@@ -589,6 +589,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             linear_offset,
             tid32,
             core::ptr::null(),
+            core::ptr::null(),
             done,
             false,
         );
@@ -598,7 +599,307 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.switch_to_block(done);
     }
 
-    /// Emit the inline monomorphic direct-call probe for a `VCall` whose receiver is
+    /// Emit the inline monomorphic/bimorphic field-expression probe for a `VCall` whose
+    /// receiver is already verified to be `TAG_OBJECT` with header pointer `hdr` and runtime
+    /// `TypeId` in `tid32`. Returns the allocated PIC pointer to pass on the slow path.
+    ///
+    /// On a slot hit, loads 1 (`UnaryFieldBinOp`) or 2 (`NullaryFieldBinOp`) integer fields
+    /// directly from `hdr + obj_fields_offset + off`, executes the binary op, wraps to `i32`
+    /// if required, stores to `dst`, and jumps to `done`. On miss, branches to `miss_blk`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn emit_vcall_field_expr_pic_probe(
+        &mut self,
+        dst: u32,
+        hdr: cranelift_codegen::ir::Value,
+        tid32: cranelift_codegen::ir::Value,
+        arg0_val: Option<cranelift_codegen::ir::Value>,
+        miss_blk: cranelift_codegen::ir::Block,
+        done: cranelift_codegen::ir::Block,
+    ) -> *const crate::compiler::JitVCallFieldExprPic {
+        use z42_rs::engine::scalar::{
+            FieldExprOp, FIELD_EXPR_I32_RESULT_BIT, FIELD_EXPR_KIND0_SHIFT, FIELD_EXPR_KIND1_SHIFT,
+            FIELD_EXPR_KIND_U32, FIELD_EXPR_OP_SHIFT,
+        };
+        let pic_box = Box::new(crate::compiler::JitVCallFieldExprPic::new());
+        let pic_ptr: *const crate::compiler::JitVCallFieldExprPic = &*pic_box;
+        self.vcall_field_expr_pics.push(pic_box);
+
+        let flags = MemFlagsData::trusted();
+        let pic_addr = self.builder.ins().iconst(self.ptr, pic_ptr as i64);
+        let hit_blk = self.builder.create_block();
+        self.builder.append_block_param(hit_blk, self.ptr);
+        self.builder.append_block_param(hit_blk, types::I64);
+
+        let s1_blk = self.builder.create_block();
+        self.builder.set_cold_block(s1_blk);
+        let meta0 = self.builder.ins().atomic_load(types::I64, flags, pic_addr);
+        let tid0 = self.builder.ins().ireduce(types::I32, meta0);
+        let m0 = self.builder.ins().icmp(IntCC::Equal, tid32, tid0);
+        self.builder.ins().brif(
+            m0,
+            hit_blk,
+            &[
+                cranelift_codegen::ir::BlockArg::Value(pic_addr),
+                cranelift_codegen::ir::BlockArg::Value(meta0),
+            ],
+            s1_blk,
+            &[],
+        );
+
+        self.builder.switch_to_block(s1_blk);
+        let s1_addr = self.builder.ins().iadd_imm_s(
+            pic_addr,
+            crate::compiler::JitVCallFieldExprSlot::STRIDE as i64,
+        );
+        let meta1 = self.builder.ins().atomic_load(types::I64, flags, s1_addr);
+        let tid1 = self.builder.ins().ireduce(types::I32, meta1);
+        let m1 = self.builder.ins().icmp(IntCC::Equal, tid32, tid1);
+        self.builder.ins().brif(
+            m1,
+            hit_blk,
+            &[
+                cranelift_codegen::ir::BlockArg::Value(s1_addr),
+                cranelift_codegen::ir::BlockArg::Value(meta1),
+            ],
+            miss_blk,
+            &[],
+        );
+
+        self.builder.switch_to_block(hit_blk);
+        let slot_addr = self.builder.block_params(hit_blk)[0];
+        let meta = self.builder.block_params(hit_blk)[1];
+        let offsets = self.builder.ins().load(
+            types::I64,
+            flags,
+            slot_addr,
+            crate::compiler::JitVCallFieldExprSlot::OFFSETS_OFFSET,
+        );
+        let fields_base = self
+            .builder
+            .ins()
+            .iadd_imm_s(hdr, self.layout.obj_fields_offset as i64);
+
+        let load_field_slow = |cx: &mut Self,
+                               addr: cranelift_codegen::ir::Value,
+                               kind: cranelift_codegen::ir::Value| {
+            let b_i32 = cx.builder.create_block();
+            let b_other = cx.builder.create_block();
+            let b_u32 = cx.builder.create_block();
+            let b_i64 = cx.builder.create_block();
+            let merge = cx.builder.create_block();
+            for b in [b_i32, b_other, b_u32, b_i64, merge] {
+                cx.builder.set_cold_block(b);
+            }
+            cx.builder.append_block_param(merge, types::I64);
+            let is_i32 = cx.builder.ins().icmp_imm_u(IntCC::Equal, kind, 0);
+            cx.builder.ins().brif(is_i32, b_i32, &[], b_other, &[]);
+            cx.builder.switch_to_block(b_i32);
+            let v32 = cx.builder.ins().sload32(flags, addr, 0);
+            cx.builder
+                .ins()
+                .jump(merge, &[cranelift_codegen::ir::BlockArg::Value(v32)]);
+            cx.builder.switch_to_block(b_other);
+            let is_u32 = cx
+                .builder
+                .ins()
+                .icmp_imm_u(IntCC::Equal, kind, FIELD_EXPR_KIND_U32 as i64);
+            cx.builder.ins().brif(is_u32, b_u32, &[], b_i64, &[]);
+            cx.builder.switch_to_block(b_u32);
+            let vu32 = cx.builder.ins().uload32(flags, addr, 0);
+            cx.builder
+                .ins()
+                .jump(merge, &[cranelift_codegen::ir::BlockArg::Value(vu32)]);
+            cx.builder.switch_to_block(b_i64);
+            let v64 = cx.builder.ins().load(types::I64, flags, addr, 0);
+            cx.builder
+                .ins()
+                .jump(merge, &[cranelift_codegen::ir::BlockArg::Value(v64)]);
+            cx.builder.switch_to_block(merge);
+            cx.builder.block_params(merge)[0]
+        };
+
+        let off0 = self.builder.ins().band_imm_u(offsets, 0xFFFF);
+        let addr0 = self.builder.ins().iadd(fields_base, off0);
+        let kinds_mask = if arg0_val.is_some() { 0x3i64 } else { 0xFi64 };
+        let kinds_shift = self
+            .builder
+            .ins()
+            .ushr_imm_u(meta, FIELD_EXPR_KIND0_SHIFT as i64);
+        let kinds = self.builder.ins().band_imm_u(kinds_shift, kinds_mask);
+        let all_i32 = self.builder.ins().icmp_imm_u(IntCC::Equal, kinds, 0);
+
+        let b_fast = self.builder.create_block();
+        let b_slow = self.builder.create_block();
+        let b_ops = self.builder.create_block();
+        self.builder.set_cold_block(b_slow);
+        self.builder.append_block_param(b_ops, types::I64);
+        self.builder.append_block_param(b_ops, types::I64);
+        self.builder.ins().brif(all_i32, b_fast, &[], b_slow, &[]);
+
+        self.builder.switch_to_block(b_fast);
+        let fv0 = self.builder.ins().sload32(flags, addr0, 0);
+        let (fl, fr) = if let Some(x) = arg0_val {
+            (x, fv0)
+        } else {
+            let off1_s = self.builder.ins().ushr_imm_u(offsets, 16);
+            let off1 = self.builder.ins().band_imm_u(off1_s, 0xFFFF);
+            let addr1 = self.builder.ins().iadd(fields_base, off1);
+            let fv1 = self.builder.ins().sload32(flags, addr1, 0);
+            (fv0, fv1)
+        };
+        self.builder.ins().jump(
+            b_ops,
+            &[
+                cranelift_codegen::ir::BlockArg::Value(fl),
+                cranelift_codegen::ir::BlockArg::Value(fr),
+            ],
+        );
+
+        self.builder.switch_to_block(b_slow);
+        let k0 = self.builder.ins().band_imm_u(kinds, 0x3);
+        let sv0 = load_field_slow(self, addr0, k0);
+        let (sl, sr) = if let Some(x) = arg0_val {
+            (x, sv0)
+        } else {
+            let off1_s = self.builder.ins().ushr_imm_u(offsets, 16);
+            let off1 = self.builder.ins().band_imm_u(off1_s, 0xFFFF);
+            let addr1 = self.builder.ins().iadd(fields_base, off1);
+            let k1_shift = self
+                .builder
+                .ins()
+                .ushr_imm_u(meta, FIELD_EXPR_KIND1_SHIFT as i64);
+            let k1 = self.builder.ins().band_imm_u(k1_shift, 0x3);
+            let sv1 = load_field_slow(self, addr1, k1);
+            (sv0, sv1)
+        };
+        self.builder.ins().jump(
+            b_ops,
+            &[
+                cranelift_codegen::ir::BlockArg::Value(sl),
+                cranelift_codegen::ir::BlockArg::Value(sr),
+            ],
+        );
+
+        self.builder.switch_to_block(b_ops);
+        let lhs = self.builder.block_params(b_ops)[0];
+        let rhs = self.builder.block_params(b_ops)[1];
+
+        let op_shift = self.builder.ins().ushr_imm_u(meta, FIELD_EXPR_OP_SHIFT as i64);
+        let op = self.builder.ins().band_imm_u(op_shift, 0xF);
+        let res_blk = self.builder.create_block();
+        self.builder.append_block_param(res_blk, types::I64);
+        let not_add = self.builder.create_block();
+        let add_blk = self.builder.create_block();
+        let sub_blk = self.builder.create_block();
+        let other_op = self.builder.create_block();
+        self.builder.set_cold_block(other_op);
+
+        let is_add = self
+            .builder
+            .ins()
+            .icmp_imm_u(IntCC::Equal, op, FieldExprOp::Add as i64);
+        self.builder.ins().brif(is_add, add_blk, &[], not_add, &[]);
+
+        self.builder.switch_to_block(add_blk);
+        let r_add = self.builder.ins().iadd(lhs, rhs);
+        self.builder
+            .ins()
+            .jump(res_blk, &[cranelift_codegen::ir::BlockArg::Value(r_add)]);
+
+        self.builder.switch_to_block(not_add);
+        let is_sub = self
+            .builder
+            .ins()
+            .icmp_imm_u(IntCC::Equal, op, FieldExprOp::Sub as i64);
+        self.builder.ins().brif(is_sub, sub_blk, &[], other_op, &[]);
+
+        self.builder.switch_to_block(sub_blk);
+        let r_sub = self.builder.ins().isub(lhs, rhs);
+        self.builder
+            .ins()
+            .jump(res_blk, &[cranelift_codegen::ir::BlockArg::Value(r_sub)]);
+
+        self.builder.switch_to_block(other_op);
+        let b_rsub = self.builder.create_block();
+        let b_chk_mul = self.builder.create_block();
+        let b_mul = self.builder.create_block();
+        let b_chk_and = self.builder.create_block();
+        let b_and = self.builder.create_block();
+        let b_chk_or = self.builder.create_block();
+        let b_or = self.builder.create_block();
+        let b_xor = self.builder.create_block();
+        for b in [b_rsub, b_chk_mul, b_mul, b_chk_and, b_and, b_chk_or, b_or, b_xor] {
+            self.builder.set_cold_block(b);
+        }
+        let is_rsub = self
+            .builder
+            .ins()
+            .icmp_imm_u(IntCC::Equal, op, FieldExprOp::ReverseSub as i64);
+        self.builder.ins().brif(is_rsub, b_rsub, &[], b_chk_mul, &[]);
+        self.builder.switch_to_block(b_rsub);
+        let r_rsub = self.builder.ins().isub(rhs, lhs);
+        self.builder
+            .ins()
+            .jump(res_blk, &[cranelift_codegen::ir::BlockArg::Value(r_rsub)]);
+
+        self.builder.switch_to_block(b_chk_mul);
+        let is_mul = self
+            .builder
+            .ins()
+            .icmp_imm_u(IntCC::Equal, op, FieldExprOp::Mul as i64);
+        self.builder.ins().brif(is_mul, b_mul, &[], b_chk_and, &[]);
+        self.builder.switch_to_block(b_mul);
+        let r_mul = self.builder.ins().imul(lhs, rhs);
+        self.builder
+            .ins()
+            .jump(res_blk, &[cranelift_codegen::ir::BlockArg::Value(r_mul)]);
+
+        self.builder.switch_to_block(b_chk_and);
+        let is_and = self
+            .builder
+            .ins()
+            .icmp_imm_u(IntCC::Equal, op, FieldExprOp::BitAnd as i64);
+        self.builder.ins().brif(is_and, b_and, &[], b_chk_or, &[]);
+        self.builder.switch_to_block(b_and);
+        let r_and = self.builder.ins().band(lhs, rhs);
+        self.builder
+            .ins()
+            .jump(res_blk, &[cranelift_codegen::ir::BlockArg::Value(r_and)]);
+
+        self.builder.switch_to_block(b_chk_or);
+        let is_or = self
+            .builder
+            .ins()
+            .icmp_imm_u(IntCC::Equal, op, FieldExprOp::BitOr as i64);
+        self.builder.ins().brif(is_or, b_or, &[], b_xor, &[]);
+        self.builder.switch_to_block(b_or);
+        let r_or = self.builder.ins().bor(lhs, rhs);
+        self.builder
+            .ins()
+            .jump(res_blk, &[cranelift_codegen::ir::BlockArg::Value(r_or)]);
+
+        self.builder.switch_to_block(b_xor);
+        let r_xor = self.builder.ins().bxor(lhs, rhs);
+        self.builder
+            .ins()
+            .jump(res_blk, &[cranelift_codegen::ir::BlockArg::Value(r_xor)]);
+
+        self.builder.switch_to_block(res_blk);
+        let raw_res = self.builder.block_params(res_blk)[0];
+        let is_i32_res = self
+            .builder
+            .ins()
+            .band_imm_u(meta, FIELD_EXPR_I32_RESULT_BIT as i64);
+        let res32 = self.builder.ins().ireduce(types::I32, raw_res);
+        let res32_sext = self.builder.ins().sextend(types::I64, res32);
+        let final_res = self.builder.ins().select(is_i32_res, res32_sext, raw_res);
+        self.emit_store_i64_dst(dst, final_res);
+        self.builder.ins().jump(done, &[]);
+
+        pic_ptr
+    }
+
+    /// Emit the inline monomorphic/bimorphic direct-call probe for a `VCall` whose receiver is
     /// already verified to be `TAG_OBJECT` with runtime `TypeId` in `tid32`.
     /// Branches directly to `done` on all paths; leaves `done` unswitched.
     /// When `cold_blocks` is true (fallback behind a field-reader or scalar-leaf PIC),
@@ -614,6 +915,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         linear_offset: u32,
         tid32: cranelift_codegen::ir::Value,
         leaf_pic_ptr: *const core::sync::atomic::AtomicU64,
+        field_expr_pic_ptr: *const crate::compiler::JitVCallFieldExprPic,
         done: cranelift_codegen::ir::Block,
         cold_blocks: bool,
     ) {
@@ -622,6 +924,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             method,
             ic_ptr,
             leaf_pic_ptr,
+            field_expr_pic_ptr,
         };
         let saved_cold = self.in_cold_path;
         let target_done = if cold_blocks {
@@ -686,6 +989,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     method,
                     ic_ptr,
                     leaf_pic_ptr,
+                    ..
                 } => {
                     if !leaf_pic_ptr.is_null() {
                         self.emit_vcall_leaf_helper(
@@ -714,9 +1018,20 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             return;
         };
 
-        let ic_box = Box::new(crate::compiler::JitDirectCallIc::new());
-        let ic_ptr: *const crate::compiler::JitDirectCallIc = &*ic_box;
-        self.direct_call_ics.push(ic_box);
+        let (ic_ptr_addr, check_slot1) = match &slow_kind {
+            DirectIcSlow::DirectCall { .. } => {
+                let ic_box = Box::new(crate::compiler::JitDirectCallIc::new());
+                let ic_ptr: *const crate::compiler::JitDirectCallIc = &*ic_box;
+                self.direct_call_ics.push(ic_box);
+                (ic_ptr as usize, false)
+            }
+            DirectIcSlow::VCallDirect { .. } => {
+                let ic_box = Box::new(crate::compiler::JitVCallDirectIc::new());
+                let ic_ptr: *const crate::compiler::JitVCallDirectIc = &*ic_box;
+                self.vcall_direct_ics.push(ic_box);
+                (ic_ptr as usize, !self.in_cold_path)
+            }
+        };
 
         let flags = MemFlagsData::trusted();
         let slow = self.builder.create_block();
@@ -728,22 +1043,72 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.append_block_param(err_merge, types::I8);
 
         // 1. Acquire load of compiled callee entry pointer (`code_ptr != null`).
-        let ic_addr = self.builder.ins().iconst(self.ptr, ic_ptr as i64);
-        let code_ptr = self.builder.ins().atomic_load(self.ptr, flags, ic_addr);
-        let is_cold = self.builder.ins().icmp_imm_u(IntCC::Equal, code_ptr, 0);
-        self.continue_unless(is_cold, slow);
+        let ic_addr = self.builder.ins().iconst(self.ptr, ic_ptr_addr as i64);
+        let code0 = self.builder.ins().atomic_load(self.ptr, flags, ic_addr);
+        let is_cold0 = self.builder.ins().icmp_imm_u(IntCC::Equal, code0, 0);
+        self.continue_unless(is_cold0, slow);
 
-        // Optional monomorphic receiver `TypeId` check for `VCall` sites.
-        if let Some(tid32) = expected_tid {
-            let cached_tid = self.builder.ins().load(
+        // Optional monomorphic / bimorphic receiver `TypeId` check for `VCall` sites.
+        let (sel_ic, sel_code) = if let Some(tid32) = expected_tid {
+            let cached_tid0 = self.builder.ins().load(
                 types::I32,
                 flags,
                 ic_addr,
                 crate::compiler::JitDirectCallIc::EXPECTED_TID_OFFSET,
             );
-            let tid_match = self.builder.ins().icmp(IntCC::Equal, tid32, cached_tid);
-            self.continue_if(tid_match, slow);
-        }
+            let tid_match0 = self.builder.ins().icmp(IntCC::Equal, tid32, cached_tid0);
+            if check_slot1 {
+                let check_s1 = self.builder.create_block();
+                let dispatch = self.builder.create_block();
+                self.builder.append_block_param(dispatch, self.ptr);
+                self.builder.append_block_param(dispatch, self.ptr);
+                self.builder.ins().brif(
+                    tid_match0,
+                    dispatch,
+                    &[
+                        cranelift_codegen::ir::BlockArg::Value(ic_addr),
+                        cranelift_codegen::ir::BlockArg::Value(code0),
+                    ],
+                    check_s1,
+                    &[],
+                );
+
+                self.builder.switch_to_block(check_s1);
+                let ic1_addr = self.builder.ins().iadd_imm_s(
+                    ic_addr,
+                    crate::compiler::JitVCallDirectIc::SLOT1_OFFSET as i64,
+                );
+                let code1 = self.builder.ins().atomic_load(self.ptr, flags, ic1_addr);
+                let is_cold1 = self.builder.ins().icmp_imm_u(IntCC::Equal, code1, 0);
+                self.continue_unless(is_cold1, slow);
+                let cached_tid1 = self.builder.ins().load(
+                    types::I32,
+                    flags,
+                    ic1_addr,
+                    crate::compiler::JitDirectCallIc::EXPECTED_TID_OFFSET,
+                );
+                let tid_match1 = self.builder.ins().icmp(IntCC::Equal, tid32, cached_tid1);
+                self.builder.ins().brif(
+                    tid_match1,
+                    dispatch,
+                    &[
+                        cranelift_codegen::ir::BlockArg::Value(ic1_addr),
+                        cranelift_codegen::ir::BlockArg::Value(code1),
+                    ],
+                    slow,
+                    &[],
+                );
+
+                self.builder.switch_to_block(dispatch);
+                let params = self.builder.block_params(dispatch);
+                (params[0], params[1])
+            } else {
+                self.continue_if(tid_match0, slow);
+                (ic_addr, code0)
+            }
+        } else {
+            (ic_addr, code0)
+        };
 
         let fs_addr = self
             .builder
@@ -761,13 +1126,13 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let ready_ptr = self.builder.ins().load(
             self.ptr,
             flags,
-            ic_addr,
+            sel_ic,
             crate::compiler::JitDirectCallIc::READY_PTR_OFFSET,
         );
         let epoch_ptr = self.builder.ins().load(
             self.ptr,
             flags,
-            ic_addr,
+            sel_ic,
             crate::compiler::JitDirectCallIc::EPOCH_PTR_OFFSET,
         );
         let ready = self.builder.ins().atomic_load(types::I32, flags, ready_ptr);
@@ -788,7 +1153,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let slab_cap = self.builder.ins().load(types::I64, flags, slab_addr, 16);
         let frame_len = self.builder.ins().uload32(
             flags,
-            ic_addr,
+            sel_ic,
             crate::compiler::JitDirectCallIc::FRAME_LEN_OFFSET,
         );
         let slab_new = self.builder.ins().iadd(slab_len, frame_len);
@@ -881,7 +1246,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let callee_func = self.builder.ins().load(
             self.ptr,
             flags,
-            ic_addr,
+            sel_ic,
             crate::compiler::JitDirectCallIc::FUNC_OFFSET,
         );
         let tagged_regs = self
@@ -933,7 +1298,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let call_inst = self
             .builder
             .ins()
-            .call_indirect(sig_jit_fn, code_ptr, &[nf_addr, self.ctx_val]);
+            .call_indirect(sig_jit_fn, sel_code, &[nf_addr, self.ctx_val]);
         let rc = self.builder.inst_results(call_inst)[0];
         self.builder.ins().store(flags, slab_len, slab_addr, 8);
 
@@ -1044,7 +1409,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         token_ptr,
                         linear_offset,
                         append_ic_ptr,
-                        ic_ptr,
+                        ic_ptr_addr as *const crate::compiler::JitDirectCallIc,
                     )
                 } else {
                     self.emit_call_direct_helper_raw(
@@ -1054,7 +1419,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         method_id,
                         token_ptr,
                         linear_offset,
-                        ic_ptr,
+                        ic_ptr_addr as *const crate::compiler::JitDirectCallIc,
                     )
                 }
             }
@@ -1063,6 +1428,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 method,
                 ic_ptr: vcall_ic_ptr,
                 leaf_pic_ptr,
+                field_expr_pic_ptr,
             } => self.emit_vcall_direct_helper_raw(
                 dst,
                 obj,
@@ -1071,7 +1437,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 vcall_ic_ptr,
                 linear_offset,
                 leaf_pic_ptr,
-                ic_ptr,
+                ic_ptr_addr as *const crate::compiler::JitVCallDirectIc,
+                field_expr_pic_ptr,
             ),
         };
         if inline_prom_write {
@@ -1113,7 +1480,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         ic_ptr: *const c_void,
         linear_offset: u32,
         leaf_pic_ptr: *const core::sync::atomic::AtomicU64,
-        direct_ic_ptr: *const crate::compiler::JitDirectCallIc,
+        direct_ic_ptr: *const crate::compiler::JitVCallDirectIc,
+        field_expr_pic_ptr: *const crate::compiler::JitVCallFieldExprPic,
     ) -> cranelift_codegen::ir::Value {
         self.spill_promoted_reg(obj);
         self.spill_promoted_regs_slice(unsafe { args.as_slice() });
@@ -1125,6 +1493,10 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let off_val = self.builder.ins().iconst(types::I32, linear_offset as i64);
         let pic_val = self.builder.ins().iconst(self.ptr, leaf_pic_ptr as i64);
         let dic_val = self.builder.ins().iconst(self.ptr, direct_ic_ptr as i64);
+        let epic_val = self
+            .builder
+            .ins()
+            .iconst(self.ptr, field_expr_pic_ptr as i64);
         let inst = self.builder.ins().call(
             self.hr_vcall_direct,
             &[
@@ -1140,6 +1512,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 off_val,
                 pic_val,
                 dic_val,
+                epic_val,
             ],
         );
         self.builder.inst_results(inst)[0]
@@ -1196,5 +1569,6 @@ enum DirectIcSlow {
         method: AbiStr,
         ic_ptr: *const c_void,
         leaf_pic_ptr: *const core::sync::atomic::AtomicU64,
+        field_expr_pic_ptr: *const crate::compiler::JitVCallFieldExprPic,
     },
 }

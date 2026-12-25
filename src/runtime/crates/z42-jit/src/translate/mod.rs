@@ -99,6 +99,8 @@ pub(crate) fn translate_function(
     append_ics: &mut Vec<Box<crate::compiler::JitAppendIc>>,
     type_check_ics: &mut Vec<Box<crate::compiler::JitTypeCheckIc>>,
     direct_call_ics: &mut Vec<Box<crate::compiler::JitDirectCallIc>>,
+    vcall_direct_ics: &mut Vec<Box<crate::compiler::JitVCallDirectIc>>,
+    vcall_field_expr_pics: &mut Vec<Box<crate::compiler::JitVCallFieldExprPic>>,
     func: &IrFunction,
     entry_mode: EntryMode,
     debug_promote: bool,
@@ -393,11 +395,13 @@ pub(crate) fn translate_function(
     let hr_to_str = imp_if!(F_TO_STR, helper_ids.to_str);
     let in_loop = hoist::loop_blocks(blocks);
     let mut direct_call_candidates = 0usize;
+    let mut max_calls_in_block = 0usize;
     let mut has_hot_direct_call = false;
-    if (need & (F_CALL | F_VCALL)) != 0 && cfg!(target_pointer_width = "64") {
+    if (need & (F_CALL | F_VCALL | F_OBJ_NEW)) != 0 && cfg!(target_pointer_width = "64") {
         for (bi, blk) in blocks.iter().enumerate() {
             let start = blk.insns_start as usize;
             let end = start + blk.insns_len as usize;
+            let mut blk_calls = 0usize;
             for insn in &insns[start..end] {
                 match *insn {
                     IrInsn::Call { dst, site } => {
@@ -405,11 +409,13 @@ pub(crate) fn translate_function(
                         let args_slice = unsafe { cs.args.as_slice() };
                         if cs.mta.len == 0
                             && cs.direct_reader.entry.is_null()
+                            && cs.str_intrinsic == z42_rs::engine::ir::IrStrIntrinsic::None
                             && args_slice.len() <= 8
                             && dst <= func.max_reg
                             && args_slice.iter().all(|&r| r <= func.max_reg)
                         {
                             direct_call_candidates += 1;
+                            blk_calls += 1;
                             if in_loop[bi] || unsafe { cs.func.as_str() } == func_name {
                                 has_hot_direct_call = true;
                             }
@@ -419,6 +425,7 @@ pub(crate) fn translate_function(
                         let vs = vcall_sites[site as usize];
                         let args_slice = unsafe { vs.args.as_slice() };
                         if vs.mta.len == 0
+                            && vs.str_intrinsic == z42_rs::engine::ir::IrStrIntrinsic::None
                             && !vs.ic_ptr.is_null()
                             && args_slice.len() <= 7
                             && dst <= func.max_reg
@@ -426,17 +433,48 @@ pub(crate) fn translate_function(
                             && args_slice.iter().all(|&r| r <= func.max_reg)
                         {
                             direct_call_candidates += 1;
+                            blk_calls += 1;
                             if in_loop[bi] {
                                 has_hot_direct_call = true;
+                            }
+                        }
+                    }
+                    IrInsn::ObjNew { dst, site } => {
+                        if let IrAuxSite::ObjNew {
+                            args,
+                            object_args_raw,
+                            site_ptr,
+                            ctor_known,
+                            stack_alloc,
+                            ..
+                        } = aux_sites[site as usize]
+                        {
+                            let args_slice = unsafe { args.as_slice() };
+                            if object_args_raw.is_null()
+                                && !site_ptr.is_null()
+                                && stack_alloc == 0
+                                && (ctor_known & 2) == 0
+                                && args_slice.len() <= 7
+                                && dst <= func.max_reg
+                                && args_slice.iter().all(|&r| r <= func.max_reg)
+                            {
+                                direct_call_candidates += 1;
+                                if in_loop[bi] {
+                                    has_hot_direct_call = true;
+                                }
                             }
                         }
                     }
                     _ => {}
                 }
             }
+            if blk_calls > max_calls_in_block {
+                max_calls_in_block = blk_calls;
+            }
         }
     }
-    let allow_non_loop_direct_calls = direct_call_candidates <= 4;
+    let allow_non_loop_direct_calls = direct_call_candidates <= 4
+        || (direct_call_candidates <= 12 && max_calls_in_block <= 2);
     let enable_direct_call_ic = cfg!(target_pointer_width = "64")
         && (has_hot_direct_call || (allow_non_loop_direct_calls && direct_call_candidates > 0));
 
@@ -497,6 +535,16 @@ pub(crate) fn translate_function(
     let hr_array_len = imp_if!(F_ARRAY_LEN, helper_ids.array_len);
     let hr_obj_new = imp_if!(F_OBJ_NEW, helper_ids.obj_new);
     let hr_obj_new_ctorless_fast = imp_if!(F_OBJ_NEW, helper_ids.obj_new_ctorless_fast);
+    let hr_obj_new_plain_alloc_fast = if enable_direct_call_ic && (need & F_OBJ_NEW) != 0 {
+        jit.declare_func_in_func(helper_ids.obj_new_plain_alloc_fast, builder.func)
+    } else {
+        hr_stack_overflow
+    };
+    let hr_obj_new_direct = if enable_direct_call_ic && (need & F_OBJ_NEW) != 0 {
+        jit.declare_func_in_func(helper_ids.obj_new_direct, builder.func)
+    } else {
+        hr_stack_overflow
+    };
     let hr_typeof = imp_if!(F_TYPEOF, helper_ids.typeof_op);
     let hr_field_get = imp_if!(F_FIELD_GET, helper_ids.field_get);
     let hr_field_set = imp_if!(F_FIELD_SET, helper_ids.field_set);
@@ -924,6 +972,8 @@ pub(crate) fn translate_function(
                 hr_direct_call_post_cold,
                 append_ics,
                 direct_call_ics,
+                vcall_direct_ics,
+                vcall_field_expr_pics,
                 direct_call_ctx,
                 in_cold_path: false,
                 in_loop: &in_loop,
@@ -939,6 +989,8 @@ pub(crate) fn translate_function(
                 hr_array_len,
                 hr_obj_new,
                 hr_obj_new_ctorless_fast,
+                hr_obj_new_plain_alloc_fast,
+                hr_obj_new_direct,
                 hr_typeof,
                 hr_field_get,
                 hr_field_set,

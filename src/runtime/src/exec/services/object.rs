@@ -419,6 +419,102 @@ unsafe extern "C" fn obj_new_ctorless_fast(
     0
 }
 
+/// Fast 3-arg plain-object allocation for warmed JIT `ObjNew` sites with an inline
+/// direct-ctor IC. Caller already verified `site.init_ready == barrier_epoch`.
+unsafe extern "C" fn obj_new_plain_alloc_fast(
+    thread: ThreadHandle,
+    site_ptr: *const c_void,
+    out_val: *mut AbiValue,
+) -> u8 {
+    use std::sync::atomic::Ordering;
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return 1;
+    };
+    let Some(module) = active_module(ctx) else {
+        return 1;
+    };
+    if !ctx.funcs().is_entry(module) {
+        return 1;
+    }
+    let Some(site) = (unsafe { site_ptr.cast::<ObjNewSite>().as_ref() }) else {
+        return 1;
+    };
+    let Some(td) = site.class.get() else {
+        return 1;
+    };
+    if ctx.funcs().has_symbol_ambiguity() {
+        return 1;
+    }
+    let Some((payload, footprint, size_class)) =
+        ObjNewSite::unpack_plain_alloc_meta(site.plain_alloc_meta.load(Ordering::Acquire))
+    else {
+        return 1;
+    };
+    // SAFETY: `site.class` only caches descriptors registered in this VM's loader /
+    // `TypeTable`, which strictly outlives `ctx.heap()` (`VmCore` drops `heap` first).
+    let Some(obj_ref) =
+        (unsafe { ctx.heap().alloc_plain_object_tlab_fast(td, payload, footprint, size_class) })
+    else {
+        return 1;
+    };
+    let Some(out_val) = (unsafe { out_val.as_mut() }) else {
+        return 1;
+    };
+    *out_val = val_to_abi(Value::Object(obj_ref));
+    0
+}
+
+/// Cold probe for JIT direct-ctor `ObjNew` IC installation: exposes the cached constructor
+/// `FnId` and the site's `(init_ready, barrier_epoch)` atomic pointers once warmed.
+#[cold]
+unsafe extern "C" fn obj_new_direct_probe(
+    thread: ThreadHandle,
+    site_ptr: *const c_void,
+    out_ctor_id: *mut u32,
+    out_ready_ptr: *mut *const c_void,
+    out_epoch_ptr: *mut *const c_void,
+) -> u8 {
+    use std::sync::atomic::Ordering;
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return 1;
+    };
+    let Some(module) = active_module(ctx) else {
+        return 1;
+    };
+    if !ctx.funcs().is_entry(module) || ctx.funcs().has_symbol_ambiguity() {
+        return 1;
+    }
+    let Some(site) = (unsafe { site_ptr.cast::<ObjNewSite>().as_ref() }) else {
+        return 1;
+    };
+    if site.class.get().is_none() {
+        return 1;
+    }
+    if ObjNewSite::unpack_plain_alloc_meta(site.plain_alloc_meta.load(Ordering::Acquire)).is_none()
+    {
+        return 1;
+    }
+    let ctor_id = site.ctor.load(Ordering::Relaxed);
+    if ctor_id == UNRESOLVED {
+        return 1;
+    }
+    let epoch = ctx.core().runtime().cctors.barrier_epoch();
+    if epoch == 0 || site.init_ready.load(Ordering::Acquire) != epoch {
+        return 1;
+    }
+    let (Some(out_ctor_id), Some(out_ready_ptr), Some(out_epoch_ptr)) = (
+        unsafe { out_ctor_id.as_mut() },
+        unsafe { out_ready_ptr.as_mut() },
+        unsafe { out_epoch_ptr.as_mut() },
+    ) else {
+        return 1;
+    };
+    *out_ctor_id = ctor_id;
+    *out_ready_ptr = (&site.init_ready as *const std::sync::atomic::AtomicU32).cast::<c_void>();
+    *out_epoch_ptr = ctx.core().runtime().cctors.barrier_epoch_ptr().cast::<c_void>();
+    0
+}
+
 #[cold]
 #[allow(clippy::too_many_arguments)]
 unsafe fn shared_obj_new(
@@ -878,6 +974,8 @@ pub(super) static SERVICE: ObjectService = ObjectService {
     str_eq,
     obj_new_frame,
     obj_new_ctorless_fast,
+    obj_new_plain_alloc_fast,
+    obj_new_direct_probe,
     obj_new_interp,
     field_get,
     field_set,

@@ -452,6 +452,9 @@ pub(crate) struct FnEntry {
     /// Verified single-block integer virtual leaf (`x <op> k` / `k - x`), evaluated
     /// directly inside `jit_vcall` without frame creation or Core FFI.
     pub scalar_leaf: Option<ScalarIntLeaf>,
+    /// Verified single-block pure field-expression virtual method (`this.f0 <op> this.f1`
+    /// or `arg0 <op> this.f0`), published into inline `JitVCallFieldExprPic` slots.
+    pub field_expr: Option<z42_rs::engine::scalar::VCallFieldExpr>,
     /// Verified single-append fast path (`List<T>.Add`-like), evaluated directly
     /// inside `call_compiled` without frame creation or Core FFI.
     pub guarded_append: Option<std::sync::Arc<z42_rs::engine::append::GuardedAppend>>,
@@ -477,6 +480,7 @@ impl FnEntry {
             forward: None,
             has_direct_field_reader: false,
             scalar_leaf: None,
+            field_expr: None,
             guarded_append: None,
             guarded_index_get: None,
             core_vcall: true,

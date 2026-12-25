@@ -198,7 +198,7 @@ pub(crate) struct JitDirectCallIc {
     pub(crate) ready_ptr: AtomicPtr<c_void>,
     pub(crate) epoch_ptr: AtomicPtr<c_void>,
     pub(crate) frame_len: AtomicU32,
-    /// Non-zero concrete receiver `TypeId` for monomorphic `VCall` sites; `0` for direct `Call`.
+    /// Concrete receiver `TypeId` for `VCall` sites; `u32::MAX` while unclaimed or for direct `Call`.
     pub(crate) expected_tid: AtomicU32,
 }
 
@@ -208,8 +208,10 @@ impl JitDirectCallIc {
     pub(crate) const EPOCH_PTR_OFFSET: i32 = 24;
     pub(crate) const FRAME_LEN_OFFSET: i32 = 32;
     pub(crate) const EXPECTED_TID_OFFSET: i32 = 36;
+    pub(crate) const STRIDE: i32 = 40;
 
     const _ASSERT_LAYOUT: () = {
+        assert!(core::mem::size_of::<Self>() == Self::STRIDE as usize);
         assert!(core::mem::offset_of!(Self, code_ptr) == 0);
         assert!(core::mem::offset_of!(Self, func) == Self::FUNC_OFFSET as usize);
         assert!(core::mem::offset_of!(Self, ready_ptr) == Self::READY_PTR_OFFSET as usize);
@@ -226,6 +228,67 @@ impl JitDirectCallIc {
             epoch_ptr: AtomicPtr::new(core::ptr::null_mut()),
             frame_len: AtomicU32::new(0),
             expected_tid: AtomicU32::new(u32::MAX),
+        }
+    }
+}
+
+/// Two-slot bimorphic direct JIT-to-JIT call IC for non-leaf `VCall` sites.
+#[repr(C)]
+pub(crate) struct JitVCallDirectIc {
+    pub(crate) slots: [JitDirectCallIc; 2],
+}
+
+impl JitVCallDirectIc {
+    pub(crate) const SLOT1_OFFSET: i32 = JitDirectCallIc::STRIDE;
+
+    const _ASSERT_LAYOUT: () = {
+        assert!(core::mem::offset_of!(Self, slots) == 0);
+        assert!(core::mem::size_of::<Self>() == (JitDirectCallIc::STRIDE as usize) * 2);
+    };
+
+    pub(crate) fn new() -> Self {
+        Self {
+            slots: [JitDirectCallIc::new(), JitDirectCallIc::new()],
+        }
+    }
+}
+
+/// One concrete `TypeId` entry in a [`JitVCallFieldExprPic`].
+/// `meta` is published with `Release` after `offsets` is written.
+#[repr(C)]
+pub(crate) struct JitVCallFieldExprSlot {
+    pub(crate) meta: AtomicU64,
+    pub(crate) offsets: AtomicU64,
+}
+
+impl JitVCallFieldExprSlot {
+    pub(crate) const OFFSETS_OFFSET: i32 = 8;
+    pub(crate) const STRIDE: i32 = 16;
+
+    const _ASSERT_LAYOUT: () = {
+        assert!(core::mem::size_of::<Self>() == Self::STRIDE as usize);
+        assert!(core::mem::offset_of!(Self, meta) == 0);
+        assert!(core::mem::offset_of!(Self, offsets) == Self::OFFSETS_OFFSET as usize);
+    };
+
+    pub(crate) fn new() -> Self {
+        Self {
+            meta: AtomicU64::new(z42_rs::engine::scalar::FIELD_EXPR_PIC_EMPTY),
+            offsets: AtomicU64::new(0),
+        }
+    }
+}
+
+/// Two-slot bimorphic inline field-expression PIC for 0-arg and 1-arg integer `VCall` sites.
+#[repr(C)]
+pub(crate) struct JitVCallFieldExprPic {
+    pub(crate) slots: [JitVCallFieldExprSlot; z42_rs::engine::scalar::FIELD_EXPR_PIC_SLOTS],
+}
+
+impl JitVCallFieldExprPic {
+    pub(crate) fn new() -> Self {
+        Self {
+            slots: core::array::from_fn(|_| JitVCallFieldExprSlot::new()),
         }
     }
 }
@@ -257,6 +320,11 @@ pub(crate) struct LazyCompiler {
     /// Heap-pinned direct JIT-to-JIT call ICs referenced by compiled code; dropped only after
     /// `Drop::drop` releases executable mappings.
     direct_call_ics: Vec<Box<JitDirectCallIc>>,
+    /// Heap-pinned bimorphic direct `VCall` ICs referenced by compiled code; dropped only after
+    /// `Drop::drop` releases executable mappings.
+    vcall_direct_ics: Vec<Box<JitVCallDirectIc>>,
+    /// Heap-pinned bimorphic field-expression `VCall` PICs referenced by compiled code.
+    vcall_field_expr_pics: Vec<Box<JitVCallFieldExprPic>>,
     #[cfg(test)]
     finalized: Vec<tests::Body>,
 }
@@ -341,6 +409,8 @@ impl LazyCompiler {
             append_ics: Vec::new(),
             type_check_ics: Vec::new(),
             direct_call_ics: Vec::new(),
+            vcall_direct_ics: Vec::new(),
+            vcall_field_expr_pics: Vec::new(),
             #[cfg(test)]
             finalized: Vec::new(),
         })
@@ -465,6 +535,8 @@ impl LazyCompiler {
             &mut self.append_ics,
             &mut self.type_check_ics,
             &mut self.direct_call_ics,
+            &mut self.vcall_direct_ics,
+            &mut self.vcall_field_expr_pics,
             func,
             entry_mode,
             self.debug_promote,
@@ -512,6 +584,8 @@ impl LazyCompiler {
             &mut self.append_ics,
             &mut self.type_check_ics,
             &mut self.direct_call_ics,
+            &mut self.vcall_direct_ics,
+            &mut self.vcall_field_expr_pics,
             func,
             translate::EntryMode::AsyncResume,
             self.debug_promote,

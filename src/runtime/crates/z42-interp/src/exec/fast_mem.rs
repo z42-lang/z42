@@ -1186,7 +1186,7 @@ pub(crate) unsafe fn try_inline_static_set(
     }
 }
 
-/// Inline ASCII string `Length` / `CharAt` intrinsic mirroring `z42-jit/src/translate/str_intrinsics.rs`.
+/// Inline string `Length` / `ByteLength` / `CharAt` intrinsic mirroring `z42-jit/src/translate/str_intrinsics.rs`.
 #[inline(always)]
 pub(crate) unsafe fn try_inline_str_intrinsic(
     layout: &VmLayout,
@@ -1226,11 +1226,14 @@ pub(crate) unsafe fn try_inline_str_intrinsic(
             }
         }
         let hdr = (recv.payload & layout.str_handle_addr_mask) as *const u8;
+        let len = unsafe { *(hdr.offset(layout.str_len_offset as isize).cast::<u32>()) } as u64;
+        if kind == IrStrIntrinsic::ByteLength {
+            return Some(AbiValue::from_i64(len as i64));
+        }
         let tflags = unsafe { *hdr.offset(layout.str_flags_offset as isize) };
         if (tflags & layout.str_ascii_bit) == 0 {
             return None;
         }
-        let len = unsafe { *(hdr.offset(layout.str_len_offset as isize).cast::<u32>()) } as u64;
         match kind {
             IrStrIntrinsic::Length => Some(AbiValue::from_i64(len as i64)),
             IrStrIntrinsic::CharAt => {
@@ -1248,8 +1251,38 @@ pub(crate) unsafe fn try_inline_str_intrinsic(
                     payload: byte as u64,
                 })
             }
-            IrStrIntrinsic::None => None,
+            IrStrIntrinsic::ByteLength | IrStrIntrinsic::None => None,
         }
     }
 }
+
+/// Inline UTF-8 byte equality for two `STR` values without bouncing through Core FFI.
+#[inline(always)]
+pub(crate) unsafe fn try_str_eq(layout: &VmLayout, a: AbiValue, b: AbiValue) -> Option<bool> {
+    #[cfg(not(target_pointer_width = "64"))]
+    {
+        let _ = (layout, a, b);
+        return None;
+    }
+    #[cfg(target_pointer_width = "64")]
+    {
+        if a.tag != value_tag::STR || b.tag != value_tag::STR {
+            return None;
+        }
+        if a.payload == b.payload {
+            return Some(true);
+        }
+        let ha = (a.payload & layout.str_handle_addr_mask) as *const u8;
+        let hb = (b.payload & layout.str_handle_addr_mask) as *const u8;
+        let la = unsafe { *(ha.offset(layout.str_len_offset as isize).cast::<u32>()) } as usize;
+        let lb = unsafe { *(hb.offset(layout.str_len_offset as isize).cast::<u32>()) } as usize;
+        if la != lb {
+            return Some(false);
+        }
+        let sa = unsafe { core::slice::from_raw_parts(ha.offset(layout.str_data_offset as isize), la) };
+        let sb = unsafe { core::slice::from_raw_parts(hb.offset(layout.str_data_offset as isize), lb) };
+        Some(sa == sb)
+    }
+}
+
 
