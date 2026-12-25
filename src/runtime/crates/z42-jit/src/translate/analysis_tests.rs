@@ -617,3 +617,67 @@ fn local_null_and_gc_masks_distinguish_dead_def_prim_temp_and_gc_live_slots() {
     assert!(has(null_mask, 8) && !has(gc_mask, 8), "r8 try-def read in catch nulled only");
     assert!(!has(null_mask, 9) && !has(gc_mask, 9), "r9 def-assigned Bool omitted from both");
 }
+
+#[test]
+fn str_ref_and_char_cmp_tails_forward_to_brcond() {
+    let rt = [
+        IrType::Str,
+        IrType::Str,
+        IrType::Ref,
+        IrType::Char,
+        IrType::Char,
+        IrType::Bool,
+        IrType::Bool,
+        IrType::Bool,
+        IrType::Unknown,
+    ];
+    let insns = [
+        IrInsn::Eq { dst: 5, a: 0, b: 1 },
+        IrInsn::Ne { dst: 6, a: 2, b: 2 },
+        IrInsn::Lt { dst: 7, a: 3, b: 4 },
+        IrInsn::Eq { dst: 8, a: 0, b: 1 },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 1,
+            terminator: IrTerm::BrCond {
+                cond: 5,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 1,
+            insns_len: 1,
+            terminator: IrTerm::BrCond {
+                cond: 6,
+                true_target: 2,
+                false_target: 3,
+            },
+        },
+        IrBlock {
+            insns_start: 2,
+            insns_len: 1,
+            terminator: IrTerm::BrCond {
+                cond: 7,
+                true_target: 3,
+                false_target: 3,
+            },
+        },
+        IrBlock {
+            insns_start: 3,
+            insns_len: 1,
+            terminator: IrTerm::BrCond {
+                cond: 8,
+                true_target: 3,
+                false_target: 3,
+            },
+        },
+    ];
+    let need = compute_bool_mem_needed(&rt, 9, &blocks, &insns, &[], &[], &[], &[], false);
+    assert!(!need[5], "Str Eq -> BrCond should forward without memory store");
+    assert!(!need[6], "Ref Ne -> BrCond should forward without memory store");
+    assert!(!need[7], "Char Lt -> BrCond should forward without memory store");
+    assert!(need[8], "Unknown-typed dst must keep memory store");
+}

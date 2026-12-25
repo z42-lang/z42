@@ -30,6 +30,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     && dst <= self.max_reg
                     && args_slice.iter().all(|&r| r <= self.max_reg)
                     && self.direct_call_ctx.is_some()
+                    && !self.is_throw_block[self.block_idx]
                     && (self.in_loop[self.block_idx] || self.allow_non_loop_direct_calls);
                 if can_direct {
                     self.emit_obj_new_direct_ic(
@@ -386,7 +387,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
         let ic = Box::new(JitTypeCheckIc::new());
         let ic_ptr: *const c_void = (&*ic as *const JitTypeCheckIc).cast::<c_void>();
-        self.type_check_ics.push(ic);
+        self.ics.type_check_ics.push(ic);
 
         let flags = MemFlagsData::trusted();
         let obj_addr = reg_addr(self.builder, self.regs_base, obj);
@@ -722,7 +723,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
         let ic_box = Box::new(crate::compiler::JitDirectCallIc::new());
         let ic_ptr: *const crate::compiler::JitDirectCallIc = &*ic_box;
-        self.direct_call_ics.push(ic_box);
+        self.ics.direct_call_ics.push(ic_box);
 
         let args_slice = unsafe { args.as_slice() };
         let flags = MemFlagsData::trusted();
