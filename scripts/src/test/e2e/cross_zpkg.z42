@@ -123,10 +123,8 @@ string _crossFixtureIssue(string dir) {
 
 // 并发上限沿用 Z42_XPKG_JOBS；每个工作线程同一时间只等一个子进程。
 int _crossJobs() {
-    string ov = Environment.GetEnvironmentVariable("Z42_XPKG_JOBS", "");
-    if (ov.Length > 0) {
-        try { int v = int.Parse(ov); if (v > 0) { return v; } } catch (Exception e) { }
-    }
+    int ov = _parseIntOr(Environment.GetEnvironmentVariable("Z42_XPKG_JOBS", ""), 0);
+    if (ov > 0) { return ov; }
     int cpu = OperatingSystem.CpuCount();
     return cpu > 8 ? cpu : 8;
 }
