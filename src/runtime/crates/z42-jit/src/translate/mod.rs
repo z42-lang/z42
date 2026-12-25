@@ -394,25 +394,44 @@ pub(crate) fn translate_function(
     let in_loop = hoist::loop_blocks(blocks);
     let mut direct_call_candidates = 0usize;
     let mut has_hot_direct_call = false;
-    if (need & F_CALL) != 0 && cfg!(target_pointer_width = "64") {
+    if (need & (F_CALL | F_VCALL)) != 0 && cfg!(target_pointer_width = "64") {
         for (bi, blk) in blocks.iter().enumerate() {
             let start = blk.insns_start as usize;
             let end = start + blk.insns_len as usize;
             for insn in &insns[start..end] {
-                if let IrInsn::Call { dst, site } = *insn {
-                    let cs = call_sites[site as usize];
-                    let args_slice = unsafe { cs.args.as_slice() };
-                    if cs.mta.len == 0
-                        && cs.direct_reader.entry.is_null()
-                        && args_slice.len() <= 8
-                        && dst <= func.max_reg
-                        && args_slice.iter().all(|&r| r <= func.max_reg)
-                    {
-                        direct_call_candidates += 1;
-                        if in_loop[bi] || unsafe { cs.func.as_str() } == func_name {
-                            has_hot_direct_call = true;
+                match *insn {
+                    IrInsn::Call { dst, site } => {
+                        let cs = call_sites[site as usize];
+                        let args_slice = unsafe { cs.args.as_slice() };
+                        if cs.mta.len == 0
+                            && cs.direct_reader.entry.is_null()
+                            && args_slice.len() <= 8
+                            && dst <= func.max_reg
+                            && args_slice.iter().all(|&r| r <= func.max_reg)
+                        {
+                            direct_call_candidates += 1;
+                            if in_loop[bi] || unsafe { cs.func.as_str() } == func_name {
+                                has_hot_direct_call = true;
+                            }
                         }
                     }
+                    IrInsn::VCall { dst, obj, site } => {
+                        let vs = vcall_sites[site as usize];
+                        let args_slice = unsafe { vs.args.as_slice() };
+                        if vs.mta.len == 0
+                            && !vs.ic_ptr.is_null()
+                            && args_slice.len() <= 7
+                            && dst <= func.max_reg
+                            && obj <= func.max_reg
+                            && args_slice.iter().all(|&r| r <= func.max_reg)
+                        {
+                            direct_call_candidates += 1;
+                            if in_loop[bi] {
+                                has_hot_direct_call = true;
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -483,6 +502,11 @@ pub(crate) fn translate_function(
     let hr_field_set = imp_if!(F_FIELD_SET, helper_ids.field_set);
     let hr_vcall = imp_if!(F_VCALL, helper_ids.vcall);
     let hr_vcall_leaf = imp_if!(F_VCALL, helper_ids.vcall_leaf);
+    let hr_vcall_direct = if enable_direct_call_ic && (need & F_VCALL) != 0 {
+        jit.declare_func_in_func(helper_ids.vcall_direct, builder.func)
+    } else {
+        hr_stack_overflow
+    };
     let hr_vcall_mta = imp_if!(F_VCALL, helper_ids.vcall_mta);
     let hr_is_instance = imp_if!(F_IS_INSTANCE, helper_ids.is_instance);
     let hr_is_instance_ic = imp_if!(F_IS_INSTANCE, helper_ids.is_instance_ic);
@@ -920,6 +944,7 @@ pub(crate) fn translate_function(
                 hr_field_set,
                 hr_vcall,
                 hr_vcall_leaf,
+                hr_vcall_direct,
                 hr_vcall_mta,
                 hr_is_instance,
                 hr_is_instance_ic,

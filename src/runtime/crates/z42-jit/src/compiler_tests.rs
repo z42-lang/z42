@@ -56,6 +56,16 @@ fn finalized_bodies_distinguish_normal_osr_and_failed_translation() {
 }
 
 #[test]
+fn direct_call_ic_uses_max_sentinel_for_type_id_zero() {
+    use core::sync::atomic::Ordering;
+
+    let ic = JitDirectCallIc::new();
+    assert!(ic.code_ptr.load(Ordering::Relaxed).is_null());
+    assert_eq!(ic.expected_tid.load(Ordering::Relaxed), u32::MAX);
+    assert_ne!(ic.expected_tid.load(Ordering::Relaxed), 0);
+}
+
+#[test]
 fn generic_type_check_ic_linear_probes_across_64b_stride_and_collisions() {
     use core::sync::atomic::Ordering;
 

@@ -1764,7 +1764,13 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 ic_ptr,
                 linear_offset,
             ),
-            _ => self.emit_vcall_helper(dst, obj, method, args, mta, ic_ptr, linear_offset),
+            _ => {
+                if !ic_ptr.is_null() && self.can_emit_vcall_direct_ic(dst, obj, args_slice) {
+                    self.emit_vcall_direct_ic(dst, obj, method, args, ic_ptr, linear_offset);
+                } else {
+                    self.emit_vcall_helper(dst, obj, method, args, mta, ic_ptr, linear_offset);
+                }
+            }
         }
     }
 
@@ -2026,7 +2032,29 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             let tid32 = self.builder.ins().ireduce(types::I32, tid64);
             let hit_blk = self.builder.create_block();
             self.builder.append_block_param(hit_blk, types::I64);
-            self.emit_vcall_leaf_pic_probe(tid32, pic_ptr, hit_blk, slow);
+            let use_direct_ic = !ic_ptr.is_null() && self.can_emit_vcall_direct_ic(dst, obj, &[]);
+            let leaf_miss = if use_direct_ic {
+                self.builder.create_block()
+            } else {
+                slow
+            };
+            self.emit_vcall_leaf_pic_probe(tid32, pic_ptr, hit_blk, leaf_miss);
+            if use_direct_ic {
+                self.builder.set_cold_block(leaf_miss);
+                self.builder.switch_to_block(leaf_miss);
+                self.emit_vcall_direct_ic_with_tid(
+                    dst,
+                    obj,
+                    method,
+                    args,
+                    ic_ptr,
+                    linear_offset,
+                    tid32,
+                    pic_ptr,
+                    done,
+                    true,
+                );
+            }
 
             self.builder.switch_to_block(hit_blk);
             let w = self.builder.block_params(hit_blk)[0];
@@ -2208,10 +2236,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 linear_offset,
             );
         }
+        let args_slice = unsafe { args.as_slice() };
         if ic_ptr.is_null()
             || !dst_ty.is_some_and(IrType::is_integer)
             || !arg_ty.is_some_and(IrType::is_integer)
         {
+            if !ic_ptr.is_null() && self.can_emit_vcall_direct_ic(dst, obj, args_slice) {
+                return self.emit_vcall_direct_ic(dst, obj, method, args, ic_ptr, linear_offset);
+            }
             return self.emit_vcall_helper(dst, obj, method, args, mta, ic_ptr, linear_offset);
         }
 
@@ -2269,7 +2301,29 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
         let hit_blk = self.builder.create_block();
         self.builder.append_block_param(hit_blk, types::I64);
-        self.emit_vcall_leaf_pic_probe(tid32, pic_ptr, hit_blk, slow);
+        let use_direct_ic = self.can_emit_vcall_direct_ic(dst, obj, args_slice);
+        let leaf_miss = if use_direct_ic {
+            self.builder.create_block()
+        } else {
+            slow
+        };
+        self.emit_vcall_leaf_pic_probe(tid32, pic_ptr, hit_blk, leaf_miss);
+        if use_direct_ic {
+            self.builder.set_cold_block(leaf_miss);
+            self.builder.switch_to_block(leaf_miss);
+            self.emit_vcall_direct_ic_with_tid(
+                dst,
+                obj,
+                method,
+                args,
+                ic_ptr,
+                linear_offset,
+                tid32,
+                pic_ptr,
+                done,
+                true,
+            );
+        }
 
         self.builder.switch_to_block(hit_blk);
         let w = self.builder.block_params(hit_blk)[0];

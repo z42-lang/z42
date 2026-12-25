@@ -2330,6 +2330,11 @@ fn inline_vcall_packed_hoist_reads_fast_and_falls_back_on_mismatch_stale_and_non
         HelperSymbol::new("jit_array_len", stub_array_len_fallback as *const c_void),
         HelperSymbol::new("jit_vcall", stub_vcall as *const c_void),
         HelperSymbol::new("jit_vcall_leaf", stub_vcall as *const c_void),
+        HelperSymbol::new("jit_vcall_direct", stub_vcall as *const c_void),
+        HelperSymbol::new(
+            "jit_direct_call_post_cold",
+            crate::helpers::call::jit_direct_call_post_cold as *const c_void,
+        ),
         HelperSymbol::new("jit_capture_direct_suspend", stub_void as *const c_void),
         HelperSymbol::new(
             "jit_null_locals",

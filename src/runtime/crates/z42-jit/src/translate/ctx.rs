@@ -111,6 +111,7 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) hr_field_set: FuncRef,
     pub(super) hr_vcall: FuncRef,
     pub(super) hr_vcall_leaf: FuncRef,
+    pub(super) hr_vcall_direct: FuncRef,
     pub(super) hr_vcall_mta: FuncRef,
     pub(super) hr_is_instance: FuncRef,
     pub(super) hr_is_instance_ic: FuncRef,

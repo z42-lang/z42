@@ -292,6 +292,7 @@ pub(crate) fn helper_symbols(services: &ServiceBundle) -> Vec<HelperSymbol> {
     // vcall
     sym!("jit_vcall", call::jit_vcall);
     sym!("jit_vcall_leaf", call::jit_vcall_leaf);
+    sym!("jit_vcall_direct", call::jit_vcall_direct);
     sym!("jit_vcall_mta", services.dispatch.vcall_mta_frame);
     // closure
     sym!("jit_load_fn", closure::jit_load_fn);

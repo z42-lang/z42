@@ -198,7 +198,8 @@ pub(crate) struct JitDirectCallIc {
     pub(crate) ready_ptr: AtomicPtr<c_void>,
     pub(crate) epoch_ptr: AtomicPtr<c_void>,
     pub(crate) frame_len: AtomicU32,
-    pub(crate) _pad: u32,
+    /// Non-zero concrete receiver `TypeId` for monomorphic `VCall` sites; `0` for direct `Call`.
+    pub(crate) expected_tid: AtomicU32,
 }
 
 impl JitDirectCallIc {
@@ -206,6 +207,7 @@ impl JitDirectCallIc {
     pub(crate) const READY_PTR_OFFSET: i32 = 16;
     pub(crate) const EPOCH_PTR_OFFSET: i32 = 24;
     pub(crate) const FRAME_LEN_OFFSET: i32 = 32;
+    pub(crate) const EXPECTED_TID_OFFSET: i32 = 36;
 
     const _ASSERT_LAYOUT: () = {
         assert!(core::mem::offset_of!(Self, code_ptr) == 0);
@@ -213,6 +215,7 @@ impl JitDirectCallIc {
         assert!(core::mem::offset_of!(Self, ready_ptr) == Self::READY_PTR_OFFSET as usize);
         assert!(core::mem::offset_of!(Self, epoch_ptr) == Self::EPOCH_PTR_OFFSET as usize);
         assert!(core::mem::offset_of!(Self, frame_len) == Self::FRAME_LEN_OFFSET as usize);
+        assert!(core::mem::offset_of!(Self, expected_tid) == Self::EXPECTED_TID_OFFSET as usize);
     };
 
     pub(crate) fn new() -> Self {
@@ -222,7 +225,7 @@ impl JitDirectCallIc {
             ready_ptr: AtomicPtr::new(core::ptr::null_mut()),
             epoch_ptr: AtomicPtr::new(core::ptr::null_mut()),
             frame_len: AtomicU32::new(0),
-            _pad: 0,
+            expected_tid: AtomicU32::new(u32::MAX),
         }
     }
 }
