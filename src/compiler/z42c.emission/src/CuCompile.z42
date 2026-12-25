@@ -1,7 +1,11 @@
 namespace Z42.Emission;
 
+using Z42.Semantics;
+using Z42.Symbols;
+
 using Z42.Syntax;
 using Z42.Core;
+using Z42.IR;
 
 // 单 CU / partial 编译内核（从 IrDump 分出，irdump-pipeline-split）：per-file typecheck+codegen（_compileCu）
 // + partial 碎片合并（_buildMergedPartial/_mergeFragments）。全私有内核，仅 IrDump 门面同包内调用。

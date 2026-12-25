@@ -1,5 +1,8 @@
 namespace Z42.Semantics;
+using Z42.Core;
 using Z42.IR;
+using Z42.Symbols;
+using Z42.Syntax;
 
 // 保留可由 GC 追踪的数组引用和已求值的下标，不向帧外传递地址。
 internal static class RefLocalBinder {

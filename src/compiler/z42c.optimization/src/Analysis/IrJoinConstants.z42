@@ -1,5 +1,7 @@
 namespace Z42.Optimization;
 
+using Z42.IR;
+
 // A multi-definition integer is constant if all its writes agree and no
 // executable path from entry can read it before the first write. The normal
 // dead-branch pass prunes infeasible edges before the next simplification.

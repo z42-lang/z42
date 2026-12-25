@@ -21,6 +21,8 @@
 // available 不走哨兵——它在 codegen 就变成一条 Builtin 指令，见 design D1/D2。
 namespace Z42.Semantics;
 
+using Z42.Syntax;
+
 public static class MacroRegistry {
     // parser 产出的宏哨兵名前缀（IdentExpr.Name = "$macro:" + 宏名）。
     public static string Prefix = "$macro:";

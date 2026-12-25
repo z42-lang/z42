@@ -1,5 +1,9 @@
 namespace Z42.Emission;
 
+using Z42.Semantics;
+using Z42.Symbols;
+using Z42.IR;
+
 public sealed partial class ExprEmitter {
     // receiver 若为 class 类型返回其 Z42ClassType，用于属性 getter 分派判断。
     internal Z42ClassType _receiverClassType(Z42Type t) {

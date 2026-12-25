@@ -1,5 +1,8 @@
 namespace Z42.Emission;
 
+using Z42.Symbols;
+using Z42.IR;
+
 public sealed partial class ExprEmitter {
     // ident：local/param → 寄存器；裸自身字段 → field_get(reg0=this)；静态字段/未解析 → 占位。
     // add-const-keyword：class.field 是 const 字段 → 返回其 ConstValue（供字面量替换）；否则 null。

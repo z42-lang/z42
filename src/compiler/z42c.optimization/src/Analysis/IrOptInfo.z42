@@ -12,6 +12,8 @@
 //   - 留在本文件的是**优化策略**：CseKey 值编号、TryConstFold 折叠规则。
 namespace Z42.Optimization;
 
+using Z42.IR;
+
 public sealed class IrOptInfo {
 
     // ── const-fold 支持 ─────────────────────────────────────────────────────────────

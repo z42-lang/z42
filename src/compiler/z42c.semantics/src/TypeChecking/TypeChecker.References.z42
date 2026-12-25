@@ -1,5 +1,9 @@
 namespace Z42.Semantics;
 
+using Z42.Syntax;
+using Z42.Core;
+using Z42.Symbols;
+
 public sealed partial class TypeChecker {
     // enforce-class-access：绑定期类型引用点访问校验（体引用：new/var/cast/is/as/typeof/default/catch/泛型实参）。
     // binder 解析出类型后调此；委托静态 AccessChecker.CheckTypeRef，emit 到 _diags。

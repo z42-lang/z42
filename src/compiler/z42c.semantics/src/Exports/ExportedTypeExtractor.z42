@@ -11,7 +11,9 @@
 //   类基名用短名（"Object"，区别于 TYPE 段的 "Std.Object"）。
 namespace Z42.Semantics;
 
+using Z42.Syntax;
 using Z42.IR;
+using Z42.Symbols;
 
 public static class ExportedTypeExtractor {
 

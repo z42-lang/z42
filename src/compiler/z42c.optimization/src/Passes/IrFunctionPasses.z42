@@ -1,5 +1,7 @@
 namespace Z42.Optimization;
 
+using Z42.IR;
+
 internal interface IIrFunctionPass {
     void Run(IrAnalysisManager analysis, int bits, PureTable table);
 }

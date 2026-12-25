@@ -13,6 +13,9 @@
 //
 namespace Z42.Semantics;
 
+using Z42.Syntax;
+using Z42.Symbols;
+
 // 推断失败时 Args 为空。
 public sealed class TypeArgBindings {
     public bool      Ok;

@@ -1,6 +1,8 @@
 namespace Z42.Emission;
 
 using Std.Collections;
+using Z42.IR;
+using Z42.Symbols;
 using Z42.Syntax;
 
 public sealed partial class ClassDescBuilder {

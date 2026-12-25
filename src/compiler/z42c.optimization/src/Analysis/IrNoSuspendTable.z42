@@ -1,6 +1,8 @@
 // 从直接挂起点沿反向调用边传播。只有全部同名实现均可证明安全时才允许跨调用复用栈存储。
 namespace Z42.Optimization;
 
+using Z42.IR;
+
 public sealed class NoSuspendTable {
     private StrMap _set;   // funcName -> "1"（静态证明不会挂起）
 

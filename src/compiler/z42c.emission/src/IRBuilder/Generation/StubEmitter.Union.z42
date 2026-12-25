@@ -1,5 +1,8 @@
 namespace Z42.Emission;
 
+using Z42.IR;
+using Z42.Symbols;
+
 public sealed partial class StubEmitter {
     internal IrFunction _emitLayoutAutoProperty(string name, Z42ClassType owner, string backing,
                                                Z42Type type, string typeName, bool isStatic,

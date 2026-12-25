@@ -10,6 +10,8 @@
 // StrMap 无 Remove（compiler-z42c.md 踩坑）→ 不动点每轮**重建** pure 集（单调收缩，几轮收敛）。
 namespace Z42.Optimization;
 
+using Z42.IR;
+
 // 纯函数集：名字在集中 = 纯。查 O(1)。跨包/无体/被降级 → 不在集 → IsPure 返 false（保守）。
 // 另带「可投机执行」子集（IsSpeculatable）：LICM 把调用提到**可能零迭代**的 pre-header 时用它，
 // 见 IrPureFunctionTable._computeSpeculatable 的头注。

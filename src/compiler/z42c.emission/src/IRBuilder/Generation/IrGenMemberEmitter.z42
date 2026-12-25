@@ -2,7 +2,11 @@
 // 方法（有体 / extern 桩 / abstract 桩）、属性（计算 getter / extern getter / auto-prop get·set 桩）、索引器（get_Item / set_Item）。
 namespace Z42.Emission;
 
+using Z42.Semantics;
+using Z42.Symbols;
+
 using Z42.Syntax;
+using Z42.IR;
 
 public sealed class IrGenMemberEmitter {
     private IrGen _g;

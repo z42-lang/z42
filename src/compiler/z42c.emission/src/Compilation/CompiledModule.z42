@@ -1,6 +1,7 @@
 namespace Z42.Emission;
 
 
+using Z42.IR;
 using Z42.Core;
 
 // 带依赖编译的产物束（CI-4）。

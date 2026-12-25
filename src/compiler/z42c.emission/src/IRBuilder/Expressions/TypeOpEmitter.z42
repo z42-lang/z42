@@ -4,6 +4,11 @@
 // struct 谓词（_isBlobStruct/_blobStructName）经父反向引用 _ee 委回 ExprEmitter 中心工具。
 namespace Z42.Emission;
 
+using Z42.Semantics;
+using Z42.Symbols;
+
+using Z42.IR;
+
 public sealed class TypeOpEmitter {
     private EmitContext _ctx;
     private ExprEmitter _ee;   // 反向引用：递归 .Emit() + typeof 名/struct 谓词委回 ExprEmitter

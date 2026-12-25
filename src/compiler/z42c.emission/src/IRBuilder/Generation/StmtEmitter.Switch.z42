@@ -1,5 +1,8 @@
 namespace Z42.Emission;
 
+using Z42.Semantics;
+using Z42.IR;
+
 public sealed partial class StmtEmitter {
     // 仅对严格递增的 int 常量段做二分，守卫、有序匹配和重复标签留给原比较链。
     private static int _orderedCases(BoundSwitch sw, TypedReg subject) {

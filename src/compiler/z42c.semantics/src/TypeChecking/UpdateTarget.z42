@@ -1,5 +1,7 @@
 namespace Z42.Semantics;
 
+using Z42.Symbols;
+
 // 读改写共用一个位置。沿内联结构体向外找，直到遇到对象引用或数组和下标。
 // 只保存这一级的值，不能把中间的结构体字段复制到局部后再写。
 internal sealed class UpdateTarget {

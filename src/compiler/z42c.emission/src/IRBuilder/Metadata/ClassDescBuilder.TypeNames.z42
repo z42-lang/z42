@@ -1,6 +1,8 @@
 namespace Z42.Emission;
 
+using Z42.Symbols;
 using Z42.Syntax;
+using Z42.IR;
 
 public sealed partial class ClassDescBuilder {
     // fqn-tables 5d：**声明里写的**类型名（基类 / 接口 / 约束基类 / attribute 类）→ FQ。按声明方 CU 的作用域解析

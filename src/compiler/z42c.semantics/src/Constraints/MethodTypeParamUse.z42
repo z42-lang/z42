@@ -20,6 +20,8 @@
 // TypeExpr.z42 5 个 TypeExpr 子类——接口即清单。
 namespace Z42.Semantics;
 
+using Z42.Syntax;
+
 internal static class MethodTypeParamUse {
     // md 的方法体是否消费其**方法级**型参。无型参 / 无方法体（abstract、extern、[Native]）→ false。
     public static bool Consumes(MethodDecl md) {

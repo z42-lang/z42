@@ -8,6 +8,8 @@
 //      `IrLoopAllocReuse`、`IrLicm`、`_passCse` 与 `IrEscapeAnalysis._markEscaping` 共享挂起屏障判据。
 namespace Z42.Optimization;
 
+using Z42.IR;
+
 public static class IrSuspendLiveness {
 
     public static bool IsSuspendBuiltin(IrInstr ins) {

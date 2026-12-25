@@ -1,5 +1,7 @@
 namespace Z42.Optimization;
 
+using Z42.IR;
+
 // Eliminate a local object only when every use can be replaced by a
 // constructor input. Stack allocation alone does not prove this.
 internal static class IrObjectScalars {

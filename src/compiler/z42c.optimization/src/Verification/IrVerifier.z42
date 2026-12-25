@@ -1,5 +1,7 @@
 namespace Z42.Optimization;
 
+using Z42.IR;
+
 // Structural checks for optimizer tests and diagnostics. MaxReg itself can
 // be a destination before compaction. This IR is not SSA.
 public static class IrVerifier {

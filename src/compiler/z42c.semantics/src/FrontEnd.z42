@@ -9,7 +9,10 @@
 // 包构建（`IrDump.BuildPackageCus`）是多 CU + 并行类型检查的形状，另走一条，但步骤与相位序同此。
 namespace Z42.Semantics;
 
+using Z42.Syntax;
+using Z42.Core;
 using Z42.IR;   // ExportedModule
+using Z42.Symbols;
 
 public sealed class FrontEndResult {
     public CompilationUnit Cu;

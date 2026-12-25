@@ -4,7 +4,11 @@
 // 共享状态经 EmitContext（FunctionEmitter 与本类共用同一 ctx）。
 namespace Z42.Emission;
 
+using Z42.Semantics;
+using Z42.Symbols;
+
 using Z42.Syntax;
+using Z42.IR;
 using Z42.Core;
 
 public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {

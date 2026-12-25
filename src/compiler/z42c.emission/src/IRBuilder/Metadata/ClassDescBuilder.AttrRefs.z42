@@ -7,7 +7,10 @@
 namespace Z42.Emission;
 
 using Std.Collections;
+using Z42.Semantics;
+using Z42.Symbols;
 using Z42.Syntax;
+using Z42.IR;
 
 public sealed partial class ClassDescBuilder {
     internal IrAttrRef[] _attrRefs(Decl rawMem) {

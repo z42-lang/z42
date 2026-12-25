@@ -1,5 +1,9 @@
 namespace Z42.Semantics;
 
+using Z42.Syntax;
+using Z42.Core;
+using Z42.Symbols;
+
 public sealed partial class StmtBinder {
     // 解构声明（模式匹配 B）：`T(x,y) = init;`。绑进**当前 env**（后续语句可见，同 is 语义，非 PushScope）。
     // 复用模式引擎 Bind（record/arity/字段类型校验 + 绑定注册）；再 CheckIrrefutable 静态保证不可失败。

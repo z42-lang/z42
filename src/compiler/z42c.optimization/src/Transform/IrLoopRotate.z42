@@ -22,6 +22,8 @@
 //      寄存器（defsGlobal[d]==1），且该寄存器的全函数读取全部位于 h 内其定义点之后（含 h.Term）。
 namespace Z42.Optimization;
 
+using Z42.IR;
+
 public sealed class IrLoopRotate {
 
     public static int MAX_HEADER_INSTRS = 8;

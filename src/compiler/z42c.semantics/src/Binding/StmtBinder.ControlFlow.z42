@@ -1,5 +1,9 @@
 namespace Z42.Semantics;
 
+using Z42.Syntax;
+using Z42.Core;
+using Z42.Symbols;
+
 public sealed partial class StmtBinder {
     private BoundStmt _bindFor(ForStmt f, TypeEnv env, Z42Type ret) {
             TypeEnv forScope = env.PushScope();

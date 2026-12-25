@@ -1,5 +1,7 @@
 namespace Z42.Optimization;
 
+using Z42.IR;
+
 // Post-rotation only. Keep the final increment (the index may be live out).
 // Clone at most 16 integer operations. No calls, traps or hidden control edges.
 internal static class IrSmallLoop {

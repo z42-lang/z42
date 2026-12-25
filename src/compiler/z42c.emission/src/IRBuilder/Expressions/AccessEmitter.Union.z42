@@ -1,6 +1,9 @@
 namespace Z42.Emission;
 
+using Z42.IR;
 using Z42.Zbc;
+using Z42.Semantics;
+using Z42.Symbols;
 
 public sealed partial class AccessEmitter {
     internal TypedReg _readStructUnion(TypedReg owner, string root, int[] path, Z42Type type, TypedReg target = null) {

@@ -1,4 +1,0 @@
-// 包级公共全局导入。
-global using Z42.Core;
-global using Z42.Symbols;
-global using Z42.Syntax;

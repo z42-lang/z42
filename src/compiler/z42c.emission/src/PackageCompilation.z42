@@ -3,6 +3,9 @@ namespace Z42.Emission;
 using Std.Collections;
 using Std.Threading;
 using Z42.Core;
+using Z42.IR;
+using Z42.Semantics;
+using Z42.Symbols;
 using Z42.Syntax;
 
 // 创建时确定全包声明和推导结果，调用方据此选择可复用的 IR。并行发射前冻结共享状态。

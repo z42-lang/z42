@@ -1,5 +1,7 @@
 namespace Z42.Optimization;
 
+using Z42.IR;
+
 internal static class IrInlineForward {
     // Compose argument maps instead of cloning intermediate calls. Charge
     // one instruction plus the argument count per link. Only commit a

@@ -1,5 +1,7 @@
 namespace Z42.Optimization;
 
+using Z42.IR;
+
 internal sealed class IrConstFold {
     // 原始常量和折叠结果遵循同一登记条件。参数有入口初值，取地址也会增加潜在写入计数。
     private static void _record(IrInstr ins, int paramCount, int[] defs, bool[] cint, long[] cval) {

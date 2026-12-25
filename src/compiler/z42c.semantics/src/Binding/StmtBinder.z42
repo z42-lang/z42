@@ -3,6 +3,10 @@
 // 共享状态 _tc._lambda*/_tc._loopDepth、叶子 _tc._isAssignable/_tc._requireBool/_tc._diags。
 namespace Z42.Semantics;
 
+using Z42.Syntax;
+using Z42.Core;
+using Z42.Symbols;
+
 // StmtBinder 语法树 visitor 的 D 参数：语句绑定需要两个上下文（作用域 env + 所属函数返回类型
 // ret——return 语句检查用），接口 D 只有一个槽 ⇒ 复用一个可变 ctx 对象。入口 `_bindStmt` 每次覆写
 // 两个字段后把它随 Accept 下传：零分配；递归安全——每个 VisitXxx 只在入口读一次 d，孩子语句重新

@@ -3,6 +3,8 @@
 // 跨 pass 复用分析前，必须证明前序变换保持该分析的不变量。
 namespace Z42.Optimization;
 
+using Z42.IR;
+
 public sealed class IrOptPipeline {
 
     // add-compiler-inlining：optSet 决定跑哪些 pass（可独立开关，见 OptSet.z42）。

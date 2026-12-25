@@ -1,5 +1,8 @@
 namespace Z42.Emission;
 
+using Z42.Symbols;
+using Z42.IR;
+
 public sealed partial class ClassDescBuilder {
     private string _noteUnionFieldStorage(Z42ClassType owner, FieldSymbol field, Z42Type type = null) {
         string name = PackedUnion.FieldStorageName(owner, field, type);

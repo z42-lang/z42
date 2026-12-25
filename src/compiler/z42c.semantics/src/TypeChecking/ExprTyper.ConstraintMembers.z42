@@ -1,5 +1,8 @@
 namespace Z42.Semantics;
 
+using Z42.Syntax;
+using Z42.Symbols;
+
 public sealed partial class ExprTyper {
     // fix-generic-operator-constraint-dispatch：型参 `paramName` 的 where 约束里，哪个接口声明了
     // `opMethod`（`op_Add` / `op_Subtract` / …）。查不到返回 null（调用方回落既有算术表判据）。

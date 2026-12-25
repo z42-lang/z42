@@ -1,5 +1,7 @@
 namespace Z42.Optimization;
 
+using Z42.IR;
+
 // 只读取当前 IR 和本轮分析结果。变换通过检查后才移动分配并改写构造调用。
 internal static class LoopReuseSafety {
     // ── 对象资格 ──────────────────────────────────────────────────────────────────────

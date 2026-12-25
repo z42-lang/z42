@@ -3,6 +3,10 @@
 // 与 MemberResolver 主文件同一个类（partial 拆分只为守 code-organization 行数上限），共享 `_tc`。
 namespace Z42.Semantics;
 
+using Z42.Syntax;
+using Z42.Core;
+using Z42.Symbols;
+
 public sealed partial class MemberResolver {
     // 与静态调用共用重载选择和泛型推断，避免再次绑定有副作用的收者。
     internal BoundExpr BindViewHelper(string owner, string method, MemberExpr mem, BoundExpr recv,

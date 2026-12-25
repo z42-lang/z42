@@ -7,6 +7,10 @@
 // （`_resolveOverloadCands`）也在这里——它决定的是「哪些重载算候选」。
 namespace Z42.Semantics;
 using Z42.IR;
+using Z42.Core;
+using Z42.Syntax;
+using Z42.Symbols;
+
 
 public sealed partial class OverloadBinder {
     // fix-explicit-type-arg-overload：显式类型实参 `M<A1..An>(...)` 的候选预筛（C# 成员查找规则）。

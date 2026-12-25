@@ -1,5 +1,7 @@
 namespace Z42.Optimization;
 
+using Z42.IR;
+
 // Negative propagation for one immutable module snapshot. Bodies are invalidated
 // once; a name is removed only when its last active provider is invalidated.
 internal sealed class PurityDemotionWorklist {

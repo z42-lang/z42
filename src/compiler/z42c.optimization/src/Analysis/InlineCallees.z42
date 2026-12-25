@@ -1,4 +1,5 @@
 namespace Z42.Optimization;
+using Z42.IR;
 
 // One lookup scope per inline run. Function identities stay fixed; bodies remain live.
 public sealed class InlineCallees {
