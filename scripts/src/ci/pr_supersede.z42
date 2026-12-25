@@ -124,13 +124,77 @@ int _ciSupersedeMain(CiGitHub api, string repo, bool dryRun, int graceMs = 2000)
     return 0;
 }
 
+bool _ciClosedPrRunMatches(JsonValue run, string prNumber, string branch, string headRepo, string headSha) {
+    if (_ciString(run, "event") != "pull_request" || _ciString(run, "status") == "completed"
+        || _ciString(run, "head_branch") != branch) { return false; }
+    // GitHub clears pull_requests to [] on closed/merged PR runs; when non-empty it must match only this PR.
+    if (run.ContainsKey("pull_requests") && run.Get("pull_requests").IsArray()
+        && run.Get("pull_requests").Count() > 0 && _ciLinkedPr(run) != prNumber) { return false; }
+    if (headRepo.Length > 0) {
+        return _ciString(run.Get("head_repository"), "full_name") == headRepo;
+    }
+    return headSha.Length > 0 && _ciString(run, "head_sha") == headSha;
+}
+
+bool _ciClosedPrBranchFree(CiGitHub api, string prefix, string prNumber, string headOwner, string branch) {
+    JsonValue pr = api.Get(prefix + "/pulls/" + prNumber);
+    if (_ciString(pr, "state") != "closed") { return false; }
+    if (headOwner.Length == 0) { return true; }
+    JsonValue openPrs = api.Get(prefix + "/pulls?state=open&head=" + _ciEncodeQueryValue(headOwner + ":" + branch) + "&per_page=10");
+    return openPrs.IsArray() && openPrs.Count() == 0;
+}
+
+bool _ciStaleClosedPrRun(CiGitHub api, string prefix, string prNumber, string headOwner, string branch, string headRepo, string headSha, string runPath) {
+    return _ciClosedPrBranchFree(api, prefix, prNumber, headOwner, branch)
+        && _ciClosedPrRunMatches(api.Get(runPath), prNumber, branch, headRepo, headSha);
+}
+
+int _ciCancelClosedPr(CiGitHub api, string repo, string prNumber, bool dryRun, int graceMs = 2000) {
+    string prefix = "repos/" + repo;
+    JsonValue pr = api.Get(prefix + "/pulls/" + prNumber);
+    if (_ciString(pr, "state") != "closed") { return 0; }
+    JsonValue head = pr.Get("head");
+    string branch = _ciString(head, "ref");
+    if (branch.Length == 0) { return 0; }
+    string headSha = _ciString(head, "sha");
+    string headRepo = head.ContainsKey("repo") && !head.Get("repo").IsNull() ? _ciString(head.Get("repo"), "full_name") : "";
+    string headOwner = "";
+    int slash = headRepo.IndexOf("/");
+    if (slash > 0) { headOwner = headRepo.Substring(0, slash); }
+    else if (head.ContainsKey("user") && !head.Get("user").IsNull()) { headOwner = _ciString(head.Get("user"), "login"); }
+    if (!_ciClosedPrBranchFree(api, prefix, prNumber, headOwner, branch)) { return 0; }
+    string query = prefix + "/actions/runs?event=pull_request&branch=" + _ciEncodeQueryValue(branch) + "&per_page=100";
+    JsonValue runs = api.Get(query).Get("workflow_runs");
+    for (int i = 0; i < runs.Count(); i = i + 1) {
+        JsonValue old = runs.At(i);
+        if (!_ciClosedPrRunMatches(old, prNumber, branch, headRepo, headSha)) { continue; }
+        string runId = old.Get("id").AsLong().ToString();
+        string runPath = prefix + "/actions/runs/" + runId;
+        if (!_ciStaleClosedPrRun(api, prefix, prNumber, headOwner, branch, headRepo, headSha, runPath)) { continue; }
+        Console.WriteLine((dryRun ? "would cancel closed PR run " : "cancel closed PR run ") + runId);
+        if (dryRun) { continue; }
+        _ciCancelPrRun(api, runPath, "cancel");
+        if (graceMs > 0) { Thread.Sleep(graceMs); }
+        if (_ciStaleClosedPrRun(api, prefix, prNumber, headOwner, branch, headRepo, headSha, runPath)) {
+            _ciCancelPrRun(api, runPath, "force-cancel");
+        }
+    }
+    return 0;
+}
+
 int _ciSupersede(CiGitHub api, bool dryRun) {
-    if (Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME", "") != "workflow_run") {
-        throw new Exception("cleanup requires a workflow_run event");
+    string ghEvent = Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME", "");
+    if (ghEvent != "workflow_run" && ghEvent != "pull_request_target") {
+        throw new Exception("cleanup requires a workflow_run or pull_request_target event");
     }
     JsonValue ev = JsonValue.Parse(File.ReadAllText(Environment.GetEnvironmentVariable("GITHUB_EVENT_PATH", "")));
-    JsonValue run = ev.Get("workflow_run");
     string repo = _ciRepo();
+    if (ghEvent == "pull_request_target") {
+        if (_ciString(ev, "action") != "closed") { return 0; }
+        long prNum = ev.Get("pull_request").Get("number").AsLong();
+        return prNum > 0L ? _ciCancelClosedPr(api, repo, prNum.ToString(), dryRun) : 0;
+    }
+    JsonValue run = ev.Get("workflow_run");
     string eventName = _ciString(run, "event");
     if (eventName == "push") {
         return _ciSupersedeMain(api, repo, dryRun);

@@ -4,6 +4,8 @@ on:
   workflow_run:
     workflows: [CI]
     types: [requested, completed]
+  pull_request_target:
+    types: [closed]
   workflow_dispatch:
     inputs:
       run_id:
@@ -19,7 +21,7 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: retry-ci-runner-${{ github.event.workflow_run.id || inputs.run_id }}
+  group: retry-ci-runner-${{ github.event.workflow_run.id || inputs.run_id || format('pr-close-{0}', github.event.pull_request.number) }}
   cancel-in-progress: false
 
 jobs:
@@ -62,6 +64,7 @@ jobs:
   retry:
     if: >-
       github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request_target' && github.event.action == 'closed') ||
       (github.event.action == 'requested' &&
         ((github.event.workflow_run.event == 'pull_request' &&
           github.event.workflow_run.display_title != format('Empty PR @ {0}', github.event.workflow_run.head_sha)) ||
@@ -75,8 +78,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      # workflow_run has write permissions. Only execute the trusted workflow's
-      # revision on main; never check out the PR or download its artifacts.
+      # workflow_run and pull_request_target have write permissions. Only execute
+      # the trusted workflow's revision on main; never check out the PR or download its artifacts.
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.workflow_sha }}
@@ -88,7 +91,9 @@ jobs:
           gh-token: ${{ github.token }}
           xtask-only: "true"
       - name: Release superseded PR and doomed main runs
-        if: github.event_name == 'workflow_run' && github.event.action == 'requested'
+        if: >-
+          (github.event_name == 'workflow_run' && github.event.action == 'requested') ||
+          (github.event_name == 'pull_request_target' && github.event.action == 'closed')
         env:
           GH_TOKEN: ${{ github.token }}
         run: xtask ci supersede
