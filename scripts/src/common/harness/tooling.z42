@@ -1,8 +1,6 @@
 // Shared resolved tools and runner argv for test/bench harnesses.
 namespace Z42Xtask;
 
-using Std.IO;
-
 // Resolved toolchain for a manifest-target run (release build-tree paths).
 class TargetTooling {
     public string Vm { get; set; }

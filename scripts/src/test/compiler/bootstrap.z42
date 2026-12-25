@@ -32,9 +32,6 @@
 //                               (they RUN gen1 z42c to build stdlib + goldens) and compiler-checks.
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Time;
-
 int _bootstrapCheck(string ridArg) {
     Stopwatch sw = _procStart("test compiler bootstrap");
     string root = _root();

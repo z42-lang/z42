@@ -6,9 +6,6 @@
 // 可执行的命令：`z42 …`（SDK 里的 launcher），内建 `cd <dir>` / `cat <file>` / `ls [dir]`。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
-
 internal union ExampleOutcome { Passed(int steps), Rewritten(int steps), Failed(string diagnostics) }
 
 class ExampleRunResult {

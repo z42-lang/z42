@@ -1,8 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Json;
-
 void _ciHostChecks(FlowConfig cfg) {
     string root = _root();
     FlowPlan full = _flowSelect(cfg, new string[0], root, true); full.Full = true; full.Event = "pull_request";

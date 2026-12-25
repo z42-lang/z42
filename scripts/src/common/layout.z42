@@ -16,7 +16,6 @@
 //      artifacts/ 布局就得逐个找。`xtask layout` 把它们打印成目录树，也按相对路径给 CI / 脚本查询。
 namespace Z42Xtask;
 
-using Std.IO;
 // ⚠️ 这个命名空间**不能随手改名**：xtask 是**两头都挂在上一代 SDK 上**的消费者 —— CI 用下载的
 // nightly SDK libs **编译** xtask.zpkg，之后又用**本轮新建的 flat** 当 `Z42_LIBS` **运行**它。
 // 抹掉旧 FQN 的改名会让其中一头必炸。
@@ -140,7 +139,6 @@ string _cargoOutFor(string root, string rid, string profile) {
     string sub = (t.Length == 0) ? profile : (t + "/" + profile);
     return Path.Join(_cargoTargetDir(root), sub);
 }
-
 
 // [runtime.output].workspace 那张图的 <profile>/ — host cargo output dir for z42vm / native libs。
 // R0：动态图走 [profile.release-dynamic]，目录名随 cargo profile（release → release-dynamic）；

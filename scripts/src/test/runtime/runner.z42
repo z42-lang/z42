@@ -1,11 +1,6 @@
 // Rust VM 测试：完整 runtime harness、GREEN 窄版与真实编译负载下的 GC 模式回归。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Time;
-using Std.Json;
-using Std.Cli;
-using Std.Collections;
 using Std.Threading;
 
 // 完整 runtime harness 与 GREEN 窄版的 Cargo 测试配置。

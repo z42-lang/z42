@@ -1,8 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Json;
-
 string[] _releasedEditors() { return new string[]{ "vscode" }; }
 
 string _editorArchiveName(string label, string target) {

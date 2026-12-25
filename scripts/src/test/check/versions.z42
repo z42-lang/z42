@@ -9,10 +9,7 @@
 // 「本机装没装齐」是另一回事，在 `xtask setup check`。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Toml;
 using Std.Regex;
-using Std.Collections;
 
 int _checkVersions() {
     string root = _root();

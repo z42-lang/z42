@@ -5,10 +5,6 @@
 // 本地开发与 CI 共用同一份决策与目录命名规则。
 namespace Z42Xtask;
 
-using Std.Cli;
-using Std.Collections;
-using Std.IO;
-
 // 纯规划器：按 versions.toml [rid.*] 计算某个 RID 应产出的发布包步骤清单；未登记 RID 抛 CliException。
 string[] _releaseRidSteps(string root, string rid) {
     string actualRid = rid.Length > 0 ? rid : _detectHostRid();

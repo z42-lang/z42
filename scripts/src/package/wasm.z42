@@ -10,10 +10,6 @@
 //
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.IO;
-using Std.Time;
-
 // ── runtime pack (z42-runtime-<ver>-browser-wasm): wasm module + bindings + libs ──
 int _buildRuntimePackageWasm(string root, string rid, string version, string profile) {
     string hostRoot = _rtWasmHost(root, profile);

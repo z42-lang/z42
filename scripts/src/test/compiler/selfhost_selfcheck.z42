@@ -1,8 +1,6 @@
 // 不动点比较只排除 BLID；其余段的集合、长度与内容都必须相同。
 namespace Z42Xtask;
 
-using Std.IO;
-
 int _selfcheckSelfHostSections() {
     byte[] first = _selfHostSectionFixture(true, 11);
     byte[] second = _selfHostSectionFixture(true, 22);

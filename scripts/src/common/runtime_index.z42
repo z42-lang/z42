@@ -1,11 +1,6 @@
 // Runtime 组件来自 src/runtime/runtime.toml。包布局由 scripts/packages.toml 定义。
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.Cli;
-using Std.IO;
-using Std.Toml;
-
 class _RtLib {
     public string Name;      // 注册键（host/interp/...）
     public string Cargo;     // -p 包名

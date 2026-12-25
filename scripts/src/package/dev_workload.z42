@@ -9,8 +9,6 @@
 // no runtime pack) so install/index code handles it uniformly without bedding.
 namespace Z42Xtask;
 
-using Std.IO;
-
 // Build the platform-agnostic dev workload → z42-workload-<version>-dev/ (test-agent
 // zpkg + templates/ + manifest.toml). No per-RID pieces, so no merge step is needed.
 int _buildDevWorkload(string root, string version, string profile) {

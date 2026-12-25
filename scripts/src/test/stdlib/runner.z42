@@ -3,11 +3,6 @@
 // 汇总结果；`--shard k/n` 按单元数均衡分包。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Time;
-using Std.Collections;
-using Std.Cli;
-
 int _testLib(LibUnitsCommand c, string kind, string jsonOut) {
     Stopwatch sw = _procStart((kind == "bench") ? "bench stdlib" : "test stdlib");
     string lib = c.Lib;

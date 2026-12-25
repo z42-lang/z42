@@ -1,8 +1,6 @@
 // The Cargo transport must tee byte-identical stdout and preserve child exits.
 namespace Z42Xtask;
 
-using Std.IO;
-
 int _testCargoCaptureTransport() {
     string root = _root(); string dir = _xtaskWork(root, "cargo-capture-transport");
     _resetDir(dir);

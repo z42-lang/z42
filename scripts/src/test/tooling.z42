@@ -1,8 +1,6 @@
 // Shared preparation for stdlib units, explicit targets and project examples.
 namespace Z42Xtask;
 
-using Std.IO;
-
 TargetTooling _prepFixtureTooling(string root, bool noBuild, string vm = "", string driver = "", string libs = "") {
     TargetTooling t = new TargetTooling();
     bool provided = vm.Length > 0 && driver.Length > 0 && libs.Length > 0;

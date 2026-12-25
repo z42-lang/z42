@@ -1,8 +1,6 @@
 // requires-caps 的回归：声明怎么解析、运行期读哪一行、门禁对第二条声明报错。只用小文本，不动真实仓库。
 namespace Z42Xtask;
 
-using Std.IO;
-
 int _selfcheckLayoutCaps() {
     _gateAssert(_isCapsDecl("// requires-caps: threads") && _isCapsDecl("    // requires-caps: threads".Trim()), "a whole trimmed line is a declaration");
     _gateAssert(!_isCapsDecl("see // requires-caps: threads below") && !_isCapsDecl("[Skip(feature: \"threads\")]"),

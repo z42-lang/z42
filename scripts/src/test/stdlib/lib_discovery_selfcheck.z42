@@ -1,6 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
 using Z42.Project;
 
 bool _projectListHas(string[] projects, string name) {

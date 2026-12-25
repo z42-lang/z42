@@ -1,9 +1,6 @@
 // 登记表自身的回归：名字唯一、聚合名有效、进 GREEN 的叶子与静态 stage 一一对应、契约回归只挂在 `xtask` 聚合下。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
-
 string[] _checkNames(CheckSpec[] specs) {
     var names = new List<string>();
     foreach (var spec in specs) { names.Add(spec.Name); }

@@ -2,9 +2,6 @@
 // 加、删、改名只改这里；一个检查只登记一次，聚合与 GREEN stage 都从表里组合出来。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
-
 // 一个可以单跑的检查。Name 既是 `xtask check` 的子命令名，也是它作为 GREEN stage 时的 skip 键；
 // Stage 为空表示不进 GREEN（要 cargo 或归档工具的契约测试）；Groups 是所属聚合，空格分隔。
 class CheckSpec {

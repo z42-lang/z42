@@ -2,8 +2,6 @@
 namespace Z42Xtask;
 
 using Std.Encoding;
-using Std.IO;
-using Std.Json;
 using Std.Threading;
 
 string _ciEncodeQueryValue(string value) {

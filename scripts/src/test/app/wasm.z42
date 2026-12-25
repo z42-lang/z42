@@ -4,8 +4,6 @@
 //   ③ RunTests     : local node + Playwright (R1–R7, Chromium headless)
 namespace Z42Xtask;
 
-using Std.IO;
-
 public class WasmBackend : IPlatformBackend, ITestRunnerBackend {
     public string Name() { return "wasm"; }
 

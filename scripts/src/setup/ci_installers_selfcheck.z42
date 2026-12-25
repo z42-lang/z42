@@ -1,9 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Cli;
-using Std.Collections;
-
 class CiToolFixture : CiToolOps {
     public string Mode = "valid";
     public string Archive = "";

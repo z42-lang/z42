@@ -16,10 +16,6 @@
 // install 不留 --check flag——一个动词一个语义）。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Time;
-using Std.Collections;
-
 // ── 关键字分类表 ──────────────────────────────────────────────────────────────
 // 新关键字进 Lexer 后必须在此恰好归入一组，否则生成/gate 报错（防漂移闭环）。
 string[] _kwControl() { return new string[]{ "return", "if", "else", "while", "for", "foreach", "in", "do", "break", "continue", "switch", "case", "default", "try", "catch", "finally", "throw", "await" }; }

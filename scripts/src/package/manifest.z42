@@ -4,9 +4,6 @@
 // 仍是实体文件，由 [assets].third_party_libs 点名。
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.IO;
-
 string _rtQuoteJoin(List<string> xs) {
     string acc = "";
     foreach (var x in xs) {

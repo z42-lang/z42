@@ -1,9 +1,6 @@
 // `test compiler`：产物存在性、独立测试工程、CLI 夹具与自举不动点的编排。
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.IO;
-using Std.Time;
 using Std.Threading;
 
 // 产物存在性 smoke + [Test] 单元 + e2e 夹具 + 自举不动点。成员清单取 workspace 的 default_members（单一事实源，

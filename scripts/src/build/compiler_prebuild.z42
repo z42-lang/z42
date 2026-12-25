@@ -1,7 +1,5 @@
 // Bootstrap inputs must not inherit the source workspace's implicit SDK member visibility.
 namespace Z42Xtask;
-using Std.IO;
-using Std.Toml;
 using Z42.Project;
 
 string _bootstrapInputManifest(string toml, string staging, string compileLibs) {

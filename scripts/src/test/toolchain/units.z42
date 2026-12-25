@@ -4,10 +4,6 @@
 // 工程可在清单中声明测试源码位置。tests/fixtures/ 由各组件的夹具执行器管理。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Time;
-using Std.Collections;
-using Std.Cli;
 using Z42.Project;
 
 // `xtask test toolchain [<comp>] [--target <name>]`：各工程的 [Test] 单元；comp 为空或是 builder 时再跑 builder 的

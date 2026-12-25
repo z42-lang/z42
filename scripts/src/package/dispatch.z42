@@ -2,9 +2,6 @@
 // native/stdlib copy, and the source-identity gate. Desktop pipeline: package/desktop.z42.
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Time;
-
 // ── shared setup / finish ───────────────────────────────────────────────────
 // Compute pkgDir (z42-<ver>-<rid>-<profile>[-<variant>]) + create bin/libs/native.
 string _pkgSetupDir(string root, string rid, string version, string profile, string variant) {

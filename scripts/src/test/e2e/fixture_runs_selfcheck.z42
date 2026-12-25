@@ -1,7 +1,6 @@
 // 真正运行退出 0 / 7 的程序，防止匹配的输出掩盖进程失败。
 namespace Z42Xtask;
 
-using Std.IO;
 using Z42.Project;
 
 int _selfcheckFixtureRuns(string root, ToolsetZ ts, string mode) {

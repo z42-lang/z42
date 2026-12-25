@@ -1,8 +1,6 @@
 // xtask — 用哪套工具链：运行中的 z42vm、`--toolchain` 选择器与 Rust runtime 的 cargo 调用。
 namespace Z42Xtask;
 
-using Std.IO;
-
 // ── 运行中的 z42vm（子工具定位） ────────────────────────────────────────────────
 
 // Make xtask's z42vm visible to child tool subprocesses whose FindVm() locates

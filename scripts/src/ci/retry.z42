@@ -1,7 +1,5 @@
 namespace Z42Xtask;
 
-using Std.Json;
-
 string _ciAcquisitionError() { return "The job was not acquired by Runner of type hosted even after multiple attempts"; }
 
 bool _ciMainPush(JsonValue run, string repo) {

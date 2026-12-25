@@ -7,9 +7,6 @@
 // (_formatZbcFixtureCases), so `git diff` flags format drift. Tally + return 1 on any failure.
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
-
 // `xtask build test` — compile the golden test assets (src/tests + library tests → `.zbc` mirror under
 // artifacts/build/tests). Ensures z42c + stdlib + z42vm are present (build-if-missing, like the other build
 // commands), then compiles the goldens WITHOUT rebuilding the toolchain.

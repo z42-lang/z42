@@ -8,9 +8,6 @@
 // wasm 的 `wasm-tools`。读不到工具输出即判红（并提示装哪个）——「没装就跳过」是假门。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Toml;
-
 // kind：sdk（桌面 SDK）| runtime（嵌入用 runtime 包，桌面或平台）| tooling（ios / android / wasm 的 workload
 // tooling 包）| workload-desktop（per-RID 桌面 workload）。返回 0 = 全过，1 = 有不符。
 int _pkgLayoutCheck(string root, string pkgDir, string kind, string rid) {

@@ -1,7 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-
 int _ciInstallWasm(string root, string target, string stage, bool force, CiToolOps ops) {
     string version = _vRead(root, "toolchain.binaryen.version");
     string revision = _vRead(root, "toolchain.binaryen.revision");

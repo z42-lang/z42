@@ -1,7 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-
 class BenchPrepareFixture : BenchPrepareOps {
     public int Compiles;
     public int Runtimes;

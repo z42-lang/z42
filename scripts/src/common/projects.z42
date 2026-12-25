@@ -2,7 +2,6 @@
 namespace Z42Xtask;
 
 using Z42.Project;
-using Std.IO;
 
 ManifestLocation _findManifest(string dir) {
     ManifestLocation found = ManifestLocator.FindIn(dir);

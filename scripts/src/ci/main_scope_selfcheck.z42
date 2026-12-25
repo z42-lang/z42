@@ -1,8 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Json;
-
 class CiMainFake : CiGitHub {
     public JsonValue Runs = JsonValue.Parse("{\"workflow_runs\":[{\"head_sha\":\"base\",\"head_branch\":\"main\",\"event\":\"push\",\"status\":\"completed\",\"conclusion\":\"success\"}]}");
     public JsonValue Compare = JsonValue.Parse("{\"status\":\"ahead\",\"files\":[{\"filename\":\"README.md\"}]}");

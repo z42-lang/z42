@@ -2,8 +2,6 @@
 // toolchain / golden_assets 与 docs/）。
 namespace Z42Xtask;
 
-using Std.Cli;
-
 class BuildCommand : Command {
     public BuildCommand() : base("build", "build components") {
         this.AddCommand(new BuildRuntimeCommand());

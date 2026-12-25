@@ -1,8 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Json;
-
 // Publishing uses nightly..head, independently of the event's validation base.
 bool _ciSdkBetween(CiGitHub api, FlowConfig cfg, string root, string repo, string base_, string head) {
     if (base_.Length == 0) { return true; }

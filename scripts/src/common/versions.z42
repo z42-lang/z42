@@ -3,10 +3,6 @@
 //   - root-based (_vRead/_vReadOr/_v*): read through `_vparse`, which parses once per process.
 namespace Z42Xtask;
 
-using Std.Collections;
-using Std.IO;
-using Std.Toml;
-
 // Scalar TomlValue → string (int 23 → "23", bool true → "true"). Throws on non-scalar.
 string _scalarStr(TomlValue v) {
     if (v.IsString()) { return v.AsString(); }

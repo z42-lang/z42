@@ -1,7 +1,6 @@
 // stdlib 文档注释校验。
 namespace Z42Xtask;
 
-using Std.IO;
 using Z42.Doc;
 
 void _sortCounts(string[] codes, int[] counts, int n) {

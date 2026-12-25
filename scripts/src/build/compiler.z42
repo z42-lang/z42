@@ -4,9 +4,6 @@
 // 自举纪律、破环预建、运行期 / 编译期 libs 分离的设计见 docs/internals/src/compiler/self-hosting.md。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Time;
-
 // z42c 自建走自种子路径：种子 = 现有 canonical z42c dist；冷树由 `_ensureSeed` 从 SDK 供种。
 int _buildCompiler() {
     string root = _root();

@@ -4,11 +4,6 @@
 // 再调用发射器编译各用例，最后写 manifest.json 成 test-bundle。
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Cli;
-using Std.Collections;
-using Std.Json;
-
 // One enumerated corpus case (structural descriptor, rid-independent). Shared SoT
 // for both the embedded bundle builder (_buildTestBundle) and the `test list`
 // catalog (_testList) — one enumeration, two consumers, no drift.

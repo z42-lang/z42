@@ -1,8 +1,6 @@
 // 真正执行同输出、退出 0 / 7 的程序，发行包 golden 不能只按输出报绿。
 namespace Z42Xtask;
 
-using Std.IO;
-
 int _selfcheckDistGoldens(string root, string z42c, string vm, string libs, string[] modes) {
     Console.WriteLine("── distribution golden selfcheck (negative cases must be rejected) ──");
     string dir = _xtaskWork(root, "dist-golden-exit");

@@ -1,8 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Json;
-
 int _benchCriterionReport(string home) {
     int regressions = 0;
     foreach (var file in _sortedStrings(Path.GlobRecursive(home, "*/change/estimates.json"))) {

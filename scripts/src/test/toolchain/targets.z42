@@ -11,9 +11,6 @@
 // (test/toolchain/example.z42) reuses _prepFixtureTooling.
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Collections;
-using Std.Cli;
 using Z42.Project;
 
 // Root dir holding the e2e manifest-target fixtures.

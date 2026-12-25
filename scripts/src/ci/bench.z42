@@ -1,8 +1,5 @@
 namespace Z42Xtask;
 
-using Std.IO;
-using Std.Json;
-
 string[] _ciBenchKinds() { return new string[]{ "bench_stdlib", "bench_vm", "bench_integration" }; }
 
 bool _ciBenchOnly(FlowConfig cfg, string[] files, string root) {

@@ -7,8 +7,6 @@
 // 只依赖种子 SDK：由 `check xtask` 与 `package sdk --verify` 的自检聚合执行。
 namespace Z42Xtask;
 
-using Std.IO;
-
 // 一棵只带（可选的）scripts/packages.toml 的夹具树。
 string _rtOutputFixture(string root, string name, string toml) {
     string tree = _xtaskWork(root, name);
