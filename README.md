@@ -7,10 +7,6 @@ A **full-stack programming language** designed for simplicity, productivity, and
 
 > 🚧 **z42 is under active development.** The language, compiler, runtime, and toolchain are evolving rapidly and are not yet stable for production use. Star the repository to follow progress.
 
-- [Official website](https://z42-lang.github.io/) — Explore the language, read code examples, and get started with the SDK.
-- [Playground](https://z42-lang.github.io/#playground) — Read about the upcoming browser-based editor and follow the [WebAssembly project](https://github.com/z42-lang/playground).
-- [Benchmarks](https://z42-lang.github.io/benchmarks/) — Compare z42, C#, and Python on Linux x64 and in the browser, including execution time and memory use.
-
 ---
 
 ## Why z42?
