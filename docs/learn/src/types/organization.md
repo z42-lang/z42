@@ -95,7 +95,7 @@
 {{#include ../../../../examples/types/organization/globalusing/run.console:run}}
 ```
 
-z42 在编译期强制要求 `global using`（与包初始化函数 `[ModuleInit]`）**只能**放在包源码根唯一的 `Global.z42` 中（写在别的文件报 `E0211`），且 `Global.z42` 不能混放普通业务类型或普通函数（违反报 `E0212`）——打开 `Global.z42` 就能一眼看清全包的全部全局导入与启动入口。
+z42 在编译期强制要求 `global using`（与包初始化函数 `[ModuleInit]`）**只能**放在包源码根唯一的 `Global.z42` 中，且 `Global.z42` 不能混放普通业务类型或普通函数（违反任一条件都会直接报错）——打开 `Global.z42` 就能一眼看清全包的全部全局导入与启动入口。
 
 ⚠️ **别滥用**：`global using` 一多，读某个文件时就看不出它到底依赖什么了——那正是文件级
 `using` 想解决的问题。只给「真的处处都要用」的那几个。
