@@ -23,7 +23,7 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) aux_sites: &'a [IrAuxSite],
     pub(super) strs: &'a [AbiStr],
     pub(super) layout: &'a VmLayout,
-    pub(super) vcall_leaf_pics: &'a mut Vec<crate::compiler::VCallLeafPicBox>,
+    pub(super) ics: &'a mut crate::compiler::IcArena,
     pub(super) barrier: Option<(*const c_void, *const c_void)>,
     pub(super) promoted: &'a [bool],
     pub(super) reg_reads: &'a [bool],
@@ -85,10 +85,6 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) hr_call_direct: FuncRef,
     pub(super) hr_call_mta: FuncRef,
     pub(super) hr_direct_call_post_cold: FuncRef,
-    pub(super) append_ics: &'a mut Vec<Box<crate::compiler::JitAppendIc>>,
-    pub(super) direct_call_ics: &'a mut Vec<Box<crate::compiler::JitDirectCallIc>>,
-    pub(super) vcall_direct_ics: &'a mut Vec<Box<crate::compiler::JitVCallDirectIc>>,
-    pub(super) vcall_field_expr_pics: &'a mut Vec<Box<crate::compiler::JitVCallFieldExprPic>>,
     /// Reusable direct-call `(sig_jit_fn, nf_slot)` prepared once in the function prologue.
     /// Addresses (`fs_addr`, `slab_addr`, `nf_addr`) are materialized inside the call site so
     /// hot loops that never take a cold direct-call fallback pay zero register pressure.
@@ -121,7 +117,6 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) hr_is_instance_ic: FuncRef,
     pub(super) hr_as_cast: FuncRef,
     pub(super) hr_as_cast_ic: FuncRef,
-    pub(super) type_check_ics: &'a mut Vec<Box<crate::compiler::JitTypeCheckIc>>,
     pub(super) hr_static_get: FuncRef,
     pub(super) hr_static_set: FuncRef,
     pub(super) hr_struct_alloc: FuncRef,

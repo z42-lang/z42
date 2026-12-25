@@ -38,6 +38,9 @@ mod term;
 mod str_intrinsics;
 mod barrier;
 mod field_ic;
+mod ic_append;
+mod ic_index_get;
+mod ic_vcall;
 mod static_field;
 
 mod control;
@@ -98,12 +101,7 @@ pub(crate) fn translate_function(
     fb_ctx: &mut FunctionBuilderContext,
     helper_ids: &HelperIds,
     layout: &VmLayout,
-    vcall_leaf_pics: &mut Vec<crate::compiler::VCallLeafPicBox>,
-    append_ics: &mut Vec<Box<crate::compiler::JitAppendIc>>,
-    type_check_ics: &mut Vec<Box<crate::compiler::JitTypeCheckIc>>,
-    direct_call_ics: &mut Vec<Box<crate::compiler::JitDirectCallIc>>,
-    vcall_direct_ics: &mut Vec<Box<crate::compiler::JitVCallDirectIc>>,
-    vcall_field_expr_pics: &mut Vec<Box<crate::compiler::JitVCallFieldExprPic>>,
+    ics: &mut crate::compiler::IcArena,
     func: &IrFunction,
     entry_mode: EntryMode,
     debug_promote: bool,
@@ -965,7 +963,7 @@ pub(crate) fn translate_function(
                 aux_sites,
                 strs,
                 layout,
-                vcall_leaf_pics,
+                ics,
                 barrier,
                 promoted: &promoted,
                 reg_reads: &reg_reads,
@@ -1028,10 +1026,6 @@ pub(crate) fn translate_function(
                 hr_call_direct,
                 hr_call_mta,
                 hr_direct_call_post_cold,
-                append_ics,
-                direct_call_ics,
-                vcall_direct_ics,
-                vcall_field_expr_pics,
                 direct_call_ctx,
                 in_cold_path: false,
                 in_loop: &in_loop,
@@ -1060,7 +1054,6 @@ pub(crate) fn translate_function(
                 hr_is_instance_ic,
                 hr_as_cast,
                 hr_as_cast_ic,
-                type_check_ics,
                 hr_static_get,
                 hr_static_set,
                 hr_struct_alloc,
@@ -1382,7 +1375,7 @@ pub(crate) fn translate_function(
                         layout,
                         ptr,
                         regs_base,
-                        cx.append_ics,
+                        &mut cx.ics.append_ics,
                         cx.scoped_hoists,
                     );
                     hoist::emit_pure_loop_append_hoist(
@@ -1399,7 +1392,7 @@ pub(crate) fn translate_function(
                         layout,
                         ptr,
                         regs_base,
-                        cx.append_ics,
+                        &mut cx.ics.append_ics,
                         cx.scoped_hoists,
                     );
                 }
@@ -1441,7 +1434,7 @@ pub(crate) fn translate_function(
                         layout,
                         ptr,
                         regs_base,
-                        cx.append_ics,
+                        &mut cx.ics.append_ics,
                         cx.scoped_hoists,
                     );
                     hoist::emit_pure_loop_append_hoist(
@@ -1458,7 +1451,7 @@ pub(crate) fn translate_function(
                         layout,
                         ptr,
                         regs_base,
-                        cx.append_ics,
+                        &mut cx.ics.append_ics,
                         cx.scoped_hoists,
                     );
                 }
