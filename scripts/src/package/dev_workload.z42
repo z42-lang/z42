@@ -17,8 +17,7 @@ int _buildDevWorkload(string root, string version, string profile) {
     string pkgName = "z42-workload-" + version + "-dev" + (rel ? "" : "-" + profile);
     string pkgDir = Path.Join(_packagesDir(root), pkgName);
     Console.WriteLine("Dev workload: " + pkgName);
-    if (Directory.Exists(pkgDir)) { Directory.Delete(pkgDir, true); }
-    Directory.Create(pkgDir);
+    _resetDir(pkgDir);
 
     string agent = _ensureTestAgent(root);
     if (agent.Length == 0) { ConsoleError.WriteLine("error: build test-agent failed"); return 1; }

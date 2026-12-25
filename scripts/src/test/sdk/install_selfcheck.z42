@@ -36,8 +36,7 @@ int _testPackagesInstall() {
     string root = _root();
     _PkgComponent launcher = _pkgcfgFindComponent(_pkgcfgLoad(root), "z42vm");
     string fakeCargoOut = _xtaskWork(root, "install-test-cargo");
-    if (Directory.Exists(fakeCargoOut)) { Directory.Delete(fakeCargoOut, true); }
-    Directory.Create(fakeCargoOut);
+    _resetDir(fakeCargoOut);
     string stdName = _componentStdPattern().Replace("*", "producer");
     File.WriteAllText(Path.Join(fakeCargoOut, stdName), "stale std");
     string vmName = Platform.IsWindows() ? "z42vm.exe" : "z42vm";
