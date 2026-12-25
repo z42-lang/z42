@@ -101,6 +101,21 @@ fn low_survival_oversize_allocations_scale_past_cap() {
 }
 
 #[test]
+fn low_survival_large_live_set_scales_past_cap() {
+    let b = PauseBudget::new(10_000);
+    let mut used = 24 * MIB;
+    let mut nursery = 16 * MIB;
+    for _ in 0..32 {
+        // Large live set (24 MiB > 8 MiB threshold), low survival, small objects.
+        let entries = nursery / 64;
+        nursery = b
+            .observe(sample((entries * 5 / 1000).max(1), entries, 0, nursery, &mut used), nursery, Bounds::BYTES)
+            .expect("adaptive");
+    }
+    assert!(nursery > 16 * MIB, "large live-set workload should scale past 16 MiB, got {nursery}");
+}
+
+#[test]
 fn higher_survival_scales_past_low_survival_cap() {
     let b = PauseBudget::new(10_000);
     let mut used = 16 * MIB;

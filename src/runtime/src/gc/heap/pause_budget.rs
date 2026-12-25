@@ -68,11 +68,13 @@ pub(crate) const MIN_NURSERY: u64 = 4 * 1024 * 1024;
 /// Largest nursery the budget may ask for — the historical default.
 pub(crate) const MAX_NURSERY: u64 = 64 * 1024 * 1024;
 
-/// When a minor sees <=5% survival of normal/small objects (`bpe <= 1 KiB`), cap adaptive
-/// nursery growth at 16 MiB so churn workloads do not balloon RSS up to 64 MiB while preserving
-/// full throughput for bursty compilers and oversize-buffer streaming (`bpe > 1 KiB`).
+/// When a minor sees <=5% survival of normal/small objects (`bpe <= 1 KiB`) on a small live heap
+/// (`used <= 8 MiB`), cap adaptive nursery growth at 16 MiB so churn workloads do not balloon RSS
+/// up to 64 MiB while preserving full throughput for large-live-set compilers (`z42c`) and
+/// oversize-buffer streaming (`bpe > 1 KiB`).
 const LOW_SURVIVAL_NURSERY_CAP: u64 = 16 * 1024 * 1024;
 const LOW_SURVIVAL_MAX_BPE: u64 = 1024;
+const LOW_SURVIVAL_MAX_LIVE_BYTES: u64 = 8 * 1024 * 1024;
 
 /// Where the nursery may move: `[MIN_NURSERY, MAX_NURSERY]`, entry-capped by the heap
 /// (`entry_unit.rs`) so a program of small objects gets bounds equal in objects, not in bytes.
@@ -176,7 +178,10 @@ impl PauseBudget {
         // The survivors are already on the next minor's bill; only the headroom may be allocated.
         let headroom = budget_entries.saturating_sub(s.survivors);
         let mut want = headroom.saturating_mul(bpe);
-        if s.survivors.saturating_mul(20) <= s.scanned && bpe <= LOW_SURVIVAL_MAX_BPE {
+        if s.survivors.saturating_mul(20) <= s.scanned
+            && bpe <= LOW_SURVIVAL_MAX_BPE
+            && s.used_after <= LOW_SURVIVAL_MAX_LIVE_BYTES
+        {
             want = want.min(LOW_SURVIVAL_NURSERY_CAP);
         }
         self.last_want.store(want, Ordering::Relaxed);
