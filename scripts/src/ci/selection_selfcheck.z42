@@ -59,6 +59,7 @@ void _ciSelectionChecks(FlowConfig cfg) {
     try {
         var allTomls = new List<string>();
         allTomls.AddRange(_workloadTomls());
+        allTomls.AddRange(_toolchainSharedLibTomls());
         allTomls.AddRange(_toolchainApphostTomls());
         foreach (var t in allTomls) {
             string dstToml = Path.Join(zpkgTmp, t);
@@ -71,7 +72,7 @@ void _ciSelectionChecks(FlowConfig cfg) {
             Directory.Create(Path.GetDirectoryName(p));
             File.WriteAllText(p, "zpkg");
         }
-        _gateAssert(_allToolchainZpkgsReady(zpkgTmp), "all workload and apphost zpkgs present enables --no-build reuse");
+        _gateAssert(_allToolchainZpkgsReady(zpkgTmp), "all workload, shared lib, and apphost zpkgs present enables --no-build reuse");
     } finally { Directory.Delete(zpkgTmp, true); }
     string[] assetFlags = _flowOutputs(cfg, _flowSelect(cfg, new string[]{ action + "/action.yml" }, root));
     _gateAssert(_strIn(assetFlags, "test_assets") && _strIn(assetFlags, "toolchain_build"), "SDK action changes exercise the producer");
