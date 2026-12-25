@@ -3111,3 +3111,109 @@ fn ref_array_set_inline_and_barrier_fallbacks() {
     assert_eq!(SET_HELPER_CALLS.load(Ordering::Relaxed), 1);
 }
 
+#[test]
+fn prologue_selective_nulling_sets_gc_root_mask_and_skips_promoted_slots() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
+    static NULL_HELPER_CALLS: AtomicUsize = AtomicUsize::new(0);
+    unsafe extern "C" fn stub_null_locals(regs: *mut AbiValue, start: usize, end: usize) {
+        NULL_HELPER_CALLS.fetch_add(1, Ordering::Relaxed);
+        unsafe { crate::helpers::call::jit_null_locals(regs, start, end) };
+    }
+
+    let mut layout: VmLayout = unsafe { core::mem::zeroed() };
+    layout.abi_version = VM_LAYOUT_VERSION;
+    layout.struct_size = core::mem::size_of::<VmLayout>() as u32;
+    layout.value_stride = core::mem::size_of::<AbiValue>() as i64;
+    layout.jit_frame_regs_ptr_offset = core::mem::offset_of!(TestFrame, regs_ptr) as i32;
+    layout.jit_frame_ret_offset = core::mem::offset_of!(TestFrame, ret) as i32;
+    layout.jit_frame_has_ret_offset = core::mem::offset_of!(TestFrame, has_ret) as i32;
+    layout.vm_stack_limit_offset = core::mem::offset_of!(TestCtx, stack_limit) as i32;
+    layout.vm_safepoint_skip_offset = core::mem::offset_of!(TestCtx, safepoint_skip) as i32;
+    let symbols = [
+        HelperSymbol::new("jit_stack_overflow", stub_void as *const c_void),
+        HelperSymbol::new("jit_check_safepoint_slow", stub_void as *const c_void),
+        HelperSymbol::new("jit_null_locals", stub_null_locals as *const c_void),
+    ];
+    let mut compiler =
+        LazyCompiler::setup(layout, &symbols, IrCompilerConfig::default()).unwrap();
+
+    // 14 regs (> 8 locals):
+    //   r0: param (I64)
+    //   r1..=r10: promoted I64 locals
+    //   r11: fused comparison Bool local (only consumed by BrCond)
+    //   r12: unused Ref local
+    //   r13: live Ref local (read by RetVal)
+    let rt = [
+        IrType::I64, IrType::I64, IrType::I64, IrType::I64, IrType::I64,
+        IrType::I64, IrType::I64, IrType::I64, IrType::I64, IrType::I64,
+        IrType::I64, IrType::Bool, IrType::Ref, IrType::Ref,
+    ];
+    let mut insns = Vec::new();
+    for r in 1..=10u32 {
+        insns.push(IrInsn::ConstI64 { dst: r, val: r as i64 });
+    }
+    insns.push(IrInsn::Add { dst: 1, a: 0, b: 10 });
+    insns.push(IrInsn::Lt { dst: 11, a: 1, b: 2 });
+    let b0_len = insns.len() as u32;
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: b0_len,
+            terminator: IrTerm::BrCond {
+                cond: 11,
+                true_target: 1,
+                false_target: 1,
+            },
+        },
+        IrBlock {
+            insns_start: b0_len,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 13 },
+        },
+    ];
+    let func = IrFunction {
+        abi_version: IR_VERSION,
+        struct_size: core::mem::size_of::<IrFunction>() as u32,
+        name: AbiStr::from_str("selective_null_14"),
+        max_reg: 13,
+        param_count: 1,
+        reg_types_ptr: rt.as_ptr(),
+        reg_types_len: rt.len(),
+        blocks_ptr: blocks.as_ptr(),
+        blocks_len: blocks.len(),
+        insns_ptr: insns.as_ptr(),
+        insns_len: insns.len(),
+        ..IrFunction::EMPTY
+    };
+    let (code, gc_root_mask) = compiler.compile_fn_with_mask(&func, None).unwrap();
+
+    let sentinel = AbiValue::from_i64(0x5A5A);
+    let mut regs = [sentinel; 14];
+    regs[0] = AbiValue::from_i64(42);
+    let mut frame = TestFrame {
+        regs_ptr: regs.as_mut_ptr(),
+        regs_len: regs.len(),
+        ret: AbiValue::NULL,
+        has_ret: 0,
+    };
+    let ctx = TestCtx {
+        stack_limit: 0,
+        safepoint_skip: 1_000_000,
+    };
+    NULL_HELPER_CALLS.store(0, Ordering::Relaxed);
+    let entry: extern "C" fn(*mut TestFrame, *const TestCtx) -> u8 =
+        unsafe { core::mem::transmute(code) };
+    let rc = entry(&mut frame, &ctx);
+    assert_eq!(rc, 0);
+    assert_eq!(NULL_HELPER_CALLS.load(Ordering::Relaxed), 0, "must inline selective nulling instead of calling jit_null_locals");
+    assert_eq!(gc_root_mask, [(1u64 << 0) | (1u64 << 13), 0]);
+    assert_eq!(regs[13].tag, TAG_NULL);
+    assert_eq!(frame.ret.tag, TAG_NULL);
+    // Promoted, fused-bool, and unused local slots must remain untouched in memory.
+    for r in 1..=12 {
+        assert_eq!(regs[r].tag, sentinel.tag, "slot r{r} tag should not be nulled");
+        assert_eq!(regs[r].payload, sentinel.payload, "slot r{r} should not be nulled");
+    }
+}
+

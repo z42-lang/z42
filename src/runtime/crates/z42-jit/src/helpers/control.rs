@@ -76,7 +76,12 @@ pub(crate) unsafe extern "C" fn jit_check_safepoint_slow(
     unsafe { (rt.services.frame.check_safepoint_slow)(ctx) };
 }
 
-pub(crate) unsafe extern "C" fn jit_stack_overflow(_frame: *mut NativeFrame, ctx: ThreadHandle) {
+pub(crate) unsafe extern "C" fn jit_stack_overflow(frame: *mut NativeFrame, ctx: ThreadHandle) {
+    // Stack overflow aborts before prologue local nulling; clear regs.len so GC during
+    // `StackOverflowException` allocation never scans uninitialized local slots.
+    if !frame.is_null() {
+        unsafe { (*frame).regs.len = 0 };
+    }
     let rt = unsafe { jit_rt(ctx) };
     unsafe { (rt.services.frame.report_stack_overflow)(ctx) };
 }

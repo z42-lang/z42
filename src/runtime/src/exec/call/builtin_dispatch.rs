@@ -44,6 +44,17 @@ pub fn invoke_module(
     }))
 }
 
+#[inline(always)]
+fn bump_builtin_calls(ctx: &VmContext) {
+    // Each VmContext owns its RuntimeCounters exclusively (other threads only read via
+    // Relaxed snapshots), so load+add+store avoids an x86_64 `lock add` on every builtin call.
+    let c = &ctx.counters().builtin_calls;
+    c.store(
+        c.load(std::sync::atomic::Ordering::Relaxed).wrapping_add(1),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
 /// Name-keyed entry for callers that hold the arguments as a slice — unit tests,
 /// embedders, and the interpreter's `ToString` dispatch fallback
 /// (`exec_builtin_value`); the engines use [`invoke_builtin`]. A name not in
@@ -51,7 +62,7 @@ pub fn invoke_module(
 pub fn exec_builtin(ctx: &VmContext, name: &str, args: &[Value]) -> Result<Option<Value>> {
     // add-runtime-counters : name-keyed slow path also increments
     // for consistency with invoke_builtin_id (callers may hit either).
-    ctx.counters().builtin_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    bump_builtin_calls(ctx);
 
     if let Some(id) = ctx.core().runtime().builtins.id_of(name) {
         return (ctx.core().exec().builtins[id.0 as usize].call_slice)(ctx, args).map_err(|e| anyhow::Error::new(*e));
@@ -94,7 +105,7 @@ pub fn invoke_builtin(
 pub(crate) fn invoke_builtin_id(
     ctx: &VmContext, id: u32, this: Option<Value>, regs: &[Value], args: &[u32],
 ) -> abi::CallResult {
-    ctx.counters().builtin_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    bump_builtin_calls(ctx);
     let idx = id as usize;
     debug_assert!(idx < ctx.core().exec().builtins.len(), "BuiltinId {id} out of range");
     (ctx.core().exec().builtins[idx].call_regs)(ctx, this, regs, args)

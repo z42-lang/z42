@@ -83,7 +83,7 @@ impl Footprint {
 }
 
 fn saturating_sub(a: &AtomicU64, n: u64) {
-    let _ = a.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| Some(v.saturating_sub(n)));
+    let _ = a.try_update(Ordering::Relaxed, Ordering::Relaxed, |v| Some(v.saturating_sub(n)));
 }
 
 /// What a `malloc(n)` really costs: `n` rounded up to the allocator's size class. Modelled on

@@ -14,23 +14,8 @@ string _abZbcPath(string work, string name, string side) {
 }
 
 // Compile `src` to a .zbc with the given toolchain (vm+driver, Z42_LIBS=libs).
-// 过渡期（随本 PR 合入 main 后移除）：A/B 的 baseDriver 来自旧 main，尚只认旧旗标形态。
-int _abEmitZbc(string vm, string driver, string libs, string src, string zbc, bool allowLegacyBase = false) {
-    ProcessResult res = _z42cProc(vm, libs, driver)
-        .Arg("emit-zbc").Arg(src).Arg(zbc)
-        .Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe()).Run();
-    if (res.ExitCode == 0) {
-        if (res.Stdout.Length > 0) { Console.Write(res.Stdout); }
-        if (res.Stderr.Length > 0) { ConsoleError.Write(res.Stderr); }
-        return 0;
-    }
-    if (allowLegacyBase && (res.Stderr.Contains("unknown command 'emit-zbc'") || res.Stdout.Contains("unknown command 'emit-zbc'"))) {
-        return _exec(_z42cProc(vm, libs, driver)
-            .Arg("--" + "emit-zbc").Arg(src).Arg(zbc));
-    }
-    if (res.Stdout.Length > 0) { Console.Write(res.Stdout); }
-    if (res.Stderr.Length > 0) { ConsoleError.Write(res.Stderr); }
-    return res.ExitCode;
+int _abEmitZbc(string vm, string driver, string libs, string src, string zbc) {
+    return _exec(_z42cProc(vm, libs, driver).Arg("emit-zbc").Arg(src).Arg(zbc));
 }
 
 // One measurement round of one scenario×mode: hyperfine BOTH commands in a single
@@ -97,8 +82,8 @@ AbOutcome _abOneScenario(string work, string name, string ns, string m, string s
     string warmup, string runs, double thr, int extraRounds, bool startsWithPr) {
     string baseZbc = _abZbcPath(work, name, "base");
     string prZbc   = _abZbcPath(work, name, "head");
-    if (_abEmitZbc(baseVm, baseDriver, baseLibs, src, baseZbc, true) != 0) { return AbOutcome.ToolError; }
-    if (_abEmitZbc(prVm,   prDriver,   prLibs,   src, prZbc)         != 0) { return AbOutcome.ToolError; }
+    if (_abEmitZbc(baseVm, baseDriver, baseLibs, src, baseZbc) != 0) { return AbOutcome.ToolError; }
+    if (_abEmitZbc(prVm,   prDriver,   prLibs,   src, prZbc)   != 0) { return AbOutcome.ToolError; }
     string baseCmd = "env Z42_LIBS=" + baseLibs + " " + baseVm + " " + baseZbc + " " + ns + ".Main --mode " + m;
     string prCmd   = "env Z42_LIBS=" + prLibs   + " " + prVm   + " " + prZbc   + " " + ns + ".Main --mode " + m;
     AbRound r1 = _abOneRound(work, name, m, 1, startsWithPr, baseCmd, prCmd, warmup, runs);
