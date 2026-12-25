@@ -197,45 +197,41 @@ int _stageFor(string manifestPath, string rid, string outDir, string libs) {
     return _stageDeployable(bundleDir, agent, libs, outDir, (rid == "browser-wasm"));
 }
 
-// ── test-agent resolution: dogfood `z42 workload install test` (design D4) ────
+// ── test-agent resolution: dogfood `z42 workload install dev` ────────────────
 //
-// The on-device test agent (z42.testagent.zpkg) is no longer an in-tree --agent
-// handed over by xtask; it is the PUBLISHED `test` workload payload (Change C).
-// z42b resolves it from the installed workload, dogfooding the install mechanism:
+// The on-device test agent (z42.testagent.zpkg) ships inside the `dev` capability
+// workload (`runtimes/<ver>/workloads/dev/z42.testagent.zpkg`):
 //   1. home = Z42_HOME | reverse(Z42_PORTABLE_VM) (<sdk>/bin/z42vm → <sdk>).
-//   2. scan <home>/runtimes/<ver>/workloads/test/z42.testagent.zpkg, highest version first.
-//   3. absent → spawn `<home>/z42 workload install test [--from Z42_WORKLOAD_SRC]`
-//      (offline archive dir in CI; omit --from for a network install), then re-scan.
-// Returns the agent zpkg path, or "" (error already reported) on failure.
+//   2. scan <home>/runtimes/<ver>/workloads/dev/z42.testagent.zpkg, highest version first.
+//   3. absent → spawn `<home>/z42 workload install dev [--from Z42_WORKLOAD_SRC]`, then re-scan.
 string _ensureAgent() {
     string home = _sdkHome();
     if (home.Length == 0) {
-        ConsoleError.WriteLine("z42b test: cannot locate SDK home (set Z42_HOME or Z42_PORTABLE_VM) to resolve the test workload agent");
+        ConsoleError.WriteLine("z42b test: cannot locate SDK home (set Z42_HOME or Z42_PORTABLE_VM) to resolve the dev workload agent");
         return "";
     }
     string agent = _findInstalledAgent(home);
     if (agent.Length > 0) { return agent; }
 
-    // Not installed → dogfood `z42 workload install test`.
     string launcher = Path.Join(home, "z42");
     if (!File.Exists(launcher)) {
-        ConsoleError.WriteLine("z42b test: launcher not found at " + launcher + "; install the test workload first (z42 workload install test)");
+        ConsoleError.WriteLine("z42b test: launcher not found at " + launcher + "; install the dev workload first (z42 workload install dev)");
         return "";
     }
     string src = Environment.GetEnvironmentVariable("Z42_WORKLOAD_SRC", "");
-    Console.WriteLine("z42b: test workload not installed → z42 workload install test"
+    Console.WriteLine("z42b: dev workload not installed → z42 workload install dev"
         + (src.Length > 0 ? (" --from " + src) : " (network)"));
-    Process p = new Process(launcher).Arg("workload").Arg("install").Arg("test");
+    Process p = new Process(launcher).Arg("workload").Arg("install").Arg("dev");
     if (src.Length > 0) { p = p.Arg("--from").Arg(src); }
     ProcessResult res = p.Run();
     if (res.Stdout.Length > 0) { Console.Write(res.Stdout); }
     if (res.Stderr.Length > 0) { ConsoleError.WriteLine(res.Stderr); }
-    if (res.ExitCode != 0) { ConsoleError.WriteLine("z42b: z42 workload install test failed"); return ""; }
+    if (res.ExitCode != 0) { ConsoleError.WriteLine("z42b: z42 workload install dev failed"); return ""; }
 
     agent = _findInstalledAgent(home);
     if (agent.Length == 0) {
-        ConsoleError.WriteLine("z42b: test workload installed but z42.testagent.zpkg not found under "
-            + home + "/runtimes/*/workloads/test/");
+        ConsoleError.WriteLine("z42b: dev workload installed but z42.testagent.zpkg not found under "
+            + home + "/runtimes/*/workloads/dev/");
     }
     return agent;
 }
@@ -256,8 +252,8 @@ string _sdkHome() {
     return "";
 }
 
-// Scan <home>/runtimes/<ver>/workloads/test/z42.testagent.zpkg for the highest installed version
-// that has it: the agent ships with a runtime generation, so it has to come from the same version
+// Scan <home>/runtimes/<ver>/workloads/dev/z42.testagent.zpkg for the highest installed version
+// that has it: the agent ships with a runtime generation, so it comes from the same version
 // `_resolveRuntimeDir` takes the runtime pack from. "" if none installed.
 string _findInstalledAgent(string home) {
     string runtimes = Path.Join(home, "runtimes");
@@ -266,5 +262,5 @@ string _findInstalledAgent(string home) {
 }
 
 string _testAgentIn(string runtimes, string ver) {
-    return Path.Join(Path.Join(Path.Join(Path.Join(runtimes, ver), "workloads"), "test"), "z42.testagent.zpkg");
+    return Path.Join(Path.Join(Path.Join(Path.Join(runtimes, ver), "workloads"), "dev"), "z42.testagent.zpkg");
 }

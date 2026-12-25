@@ -1,0 +1,7 @@
+namespace {{namespace}};
+
+public static class Greeter {
+    public static string Hello(string who) {
+        return "Hello, " + who + "!";
+    }
+}

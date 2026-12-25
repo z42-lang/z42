@@ -1,6 +1,6 @@
 # 测试流水线：两层模型（z42b 执行器 + xtask 编排器）
 
-> 代码：`src/toolchain/builder/src/builder_test.z42`、`builder_device*.z42`、`src/libraries/z42.harness/src/BundleRunner.z42`、`scripts/src/test/app/embedded.z42`、`src/toolchain/workload/test/`
+> 代码：`src/toolchain/builder/src/builder_test.z42`、`builder_device*.z42`、`src/libraries/z42.harness/src/BundleRunner.z42`、`scripts/src/test/app/embedded.z42`、`src/toolchain/workload/dev/`
 >
 > gate 由哪些 stage 组成 → [测试门禁](test-gate.md)；各层怎么单跑、用例放哪 →
 > [测试怎么跑](testing.md)。本页写**架构**：一份 test-bundle 是怎么从仓库语料走到设备上的。
@@ -108,24 +108,24 @@ deploy/run 交给 z42b；原生 runtime 的**构建**也留在 xtask。设备由
 `--avd <name>` 就以 headless 方式启动该 AVD、等 `sys.boot_completed`、跑完只关自己起的那台
 （`_runAndroidGradle`；adb / emulator 取调用方导出的 `ANDROID_HOME`）。
 
-## 4. test-agent 的解析：dogfood `test` workload
+## 4. test-agent 的解析：dogfood `dev` workload
 
 设备 RID 上运行的 on-device test-agent（`z42.testagent.zpkg`）不是 xtask 树内现编、经参数交给 z42b
-的临时产物，而是**已发布 `test` workload 的 payload**（见[打包引擎](packaging.md) §4）。
+的临时产物，而是**已发布 `dev` workload 的 payload**（见[打包引擎](packaging.md) §4）。
 z42b 从**自己所在的 SDK** 解析它（`_ensureAgent`，`builder_device.z42`）：
 
 ```
 1. home = Z42_HOME | reverse(Z42_PORTABLE_VM)            # <sdk>/bin/z42vm → <sdk>
-2. 扫 <home>/runtimes/<ver>/workloads/test/z42.testagent.zpkg（按版本号从高到低，取装有它的最高版本）
-3. 缺 → spawn `<home>/z42 workload install test [--from $Z42_WORKLOAD_SRC]` 后重扫
+2. 扫 <home>/runtimes/<ver>/workloads/dev/z42.testagent.zpkg（按版本号从高到低，取装有它的最高版本）
+3. 缺 → spawn `<home>/z42 workload install dev [--from $Z42_WORKLOAD_SRC]` 后重扫
 ```
 
-- **真实已装 SDK**：`z42 workload install test` 已把 agent 放进 workload 目录（步骤 2 命中），
+- **真实已装 SDK**：`z42 workload install dev` 已把 agent 放进 workload 目录（步骤 2 命中），
   首次缺失走步骤 3 的 install-if-missing。装了多个版本时取最高版本——agent 与 runtime pack
   （同样取 `<home>/runtimes/<rid>/` 下的最高版本）是同一代发布的，要配对使用；版本按数值比
   （`0.10.0` 高于 `0.9.0`），`dev` 这类不是版本号的目录名低于任何版本号，只在别无选择时命中。
 - **CI 的设备 job（dev-tree，没有 launcher）**：编译时把现编 agent 直接输出到 z42b 所属 SDK home
-  的同一 workload 目录——`package workload test dev` 产出后拷进 `<home>/runtimes/dev/workloads/test/`
+  的同一 workload 目录——`package workload dev dev` 产出后拷进 `<home>/runtimes/dev/workloads/dev/`
   （`<home>` 由 `Z42_PORTABLE_VM` 反推）。步骤 2 直接命中 ⇒ **无需 launcher spawn、无需下载归档**。
   这样 CI dogfood 的是「workload 布局 + z42b 解析」这套机制，用的却是当前源现编的 agent。
 

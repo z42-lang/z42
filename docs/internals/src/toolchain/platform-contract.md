@@ -103,7 +103,7 @@ Kotlin 一列的名字是 `Z42VMException` 伴生对象里的常量。`FATAL` �
 
 ## 契约测试
 
-R1–R7 端到端契约共用 `src/toolchain/workload/fixtures/` 下的程序，各平台用各自的绑定运行，桌面作为没有沙箱限制的对照组。
+R1–R7 端到端契约共用 `src/toolchain/workload/dev/fixtures/` 下的程序，各平台用各自的绑定运行，桌面作为没有沙箱限制的对照组。
 场景清单、能力门控与 CI 分工见[跨平台测试](../testing/cross-platform.md)；三个 facade 的构建步骤见
 [平台构建与嵌入](../devinfra/build-platforms.md)。
 

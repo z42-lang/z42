@@ -246,7 +246,7 @@ Rust 侧的 `*_tests.rs` 与 `tests/*.rs` 按 cargo 惯例，不在此列。
 | 编译器测试单元（`tests/<unit>/*.z42.toml`） | `build/compiler/<member>/release/tests/<unit>` |
 | 夹具暂存拷贝（在拷贝上编 / 跑，源码树零写入） | 与源码同路径：`intermediate/<组件>/tests/fixtures/<suite>/` |
 | harness 工作目录 | `intermediate/<组件>/<name>`，如 `intermediate/compiler/z42c.pipeline/incremental` |
-| 平台测试（bundle、宿主、R1–R7） | `intermediate/toolchain/workload/<platform>/`；共享的 agent 与语料 bundle 在 `intermediate/toolchain/workload/test/` |
+| 平台测试（bundle、宿主、R1–R7） | `intermediate/toolchain/workload/<platform>/`；共享的 agent 与语料 bundle 在 `intermediate/toolchain/workload/dev/` |
 
 没有共享的 scratch 目录：不属于某个成员的中间物（编译器自举快照等）落 `intermediate/<area>/<name>`；
 xtask 自检的工作目录在 `intermediate/xtask/`。给 CI 消费的报告不进 `build/`：`artifacts/reports/tests/<platform>/`
@@ -261,7 +261,7 @@ xtask 自检的工作目录在 `intermediate/xtask/`。给 CI 消费的报告不
 flowchart LR
   S[src/**/tests 用例] -->|① 收集：目录 + 能力| C[用例清单]
   C -->|② 编译一次| Z[组件 tests 输出里的 .zbc<br/>host 直接跑]
-  Z -->|③ 组 bundle：manifest + .zbc + agent + stdlib| B[workload/test/bundle]
+  Z -->|③ 组 bundle：manifest + .zbc + agent + stdlib| B[workload/dev/bundle]
   B -->|④ 放进暂存的宿主工程副本| H[workload/&lt;p&gt;/host]
   H -->|构建 · 起设备 · 运行 · 取报告| R[reports/tests/&lt;p&gt;/]
 ```
@@ -287,7 +287,7 @@ xtask test app <desktop|wasm|ios|android|all> [stage|build|assets|bundle|run] [-
 desktop 也是一个嵌入宿主（C ABI 宿主），与三个设备平台同一条流水线：R1–R7（分片时只在第 1 片）→ 嵌入
 bundle → 宿主构建 → 运行，最后给一张汇总表。desktop 的语料在 z42b 进程内跑（`--rid host`，与设备上 agent
 内嵌的是同一个 `Std.Harness.BundleRunner`）；设备平台先把 test agent 装进 z42b 会去找的 SDK（构建树的
-`artifacts/build/runtime/runtimes/dev/workloads/test/`；xtask 调 z42b 时总把 `Z42_PORTABLE_VM` 设成跑 z42b 的那个
+`artifacts/build/runtime/runtimes/dev/workloads/dev/`；xtask 调 z42b 时总把 `Z42_PORTABLE_VM` 设成跑 z42b 的那个
 VM，所以本地经 `.z42/z42` 启动也找得到）。
 
 带 step 只做一步（调试 / CI 分步）：`stage` 同步宿主工程副本、`build` 原生构建、`assets` 放 R1–R7 夹具与

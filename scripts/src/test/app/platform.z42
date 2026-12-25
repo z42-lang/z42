@@ -115,7 +115,7 @@ int _platformAssets(IPlatformBackend b, string root) {
     string stdlibDist = _libsDir(root);
     AssetLayout layout = b.Assets(root);
 
-    // (a) fixtures: src/toolchain/workload/fixtures/{hello,multi_line}.z42 → <fixturesDir>/*.zpkg
+    // (a) fixtures: src/toolchain/workload/dev/fixtures/{hello,multi_line}.z42 → <fixturesDir>/*.zpkg
     Directory.Create(layout.fixturesDir);
     int c = _compileFixture(vm, driverZpkg, stdlibDist, root, "hello", layout.fixturesDir);       if (c != 0) { return c; }
     c = _compileFixture(vm, driverZpkg, stdlibDist, root, "multi_line", layout.fixturesDir);      if (c != 0) { return c; }
@@ -193,7 +193,7 @@ void _writeJUnitReport(string root, string platform, string suite, JUnitCase[] c
 }
 
 int _compileFixture(string vm, string driverZpkg, string stdlibDist, string root, string name, string destDir) {
-    string manifest = Path.Join(root, "src/toolchain/workload/fixtures/" + name + ".z42.toml");
+    string manifest = Path.Join(root, "src/toolchain/workload/dev/fixtures/" + name + ".z42.toml");
     return _exec(_z42cProc(vm, stdlibDist, driverZpkg)
         .Arg("build").Arg(manifest).Arg("--release").Arg("--output-dir").Arg(destDir));
 }

@@ -15,7 +15,7 @@
 | [distribution/](distribution) | 统一解析、下载和安装 Runtime、workload 与编辑器资产，SDK 中只部署一份 |
 | [interactive/](interactive) | `z42i` 交互式 REPL（apphost，非 muxer）：片段 → 编译 → VM 求值 → 打印 |
 | [interactive/repl/](interactive/repl) | `z42.repl`（`Std.Repl`）：REPL 终端交互层（rustyline 行编辑 + 缩进感知键位） |
-| [workload/](workload) | 平台 / 能力 workload：`{ios,android,wasm,desktop}/`（appbuilder · platform · template）+ `test/`（on-device test-agent）；按需 `z42 workload install` |
+| [workload/](workload) | 平台 / 能力 workload：`{ios,android,wasm,desktop}/`（appbuilder · platform）+ `dev/`（工程模板 · on-device test-agent · 嵌入契约夹具）；按需 `z42 workload install` |
 
 > 语言核心**编译器在 [`../compiler/`](../compiler)**、VM 在 [`../runtime/`](../runtime)、标准库在 [`../libraries/`](../libraries)，不在本目录。
 

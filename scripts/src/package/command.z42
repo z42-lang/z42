@@ -89,16 +89,16 @@ class PackageWorkloadCommand : Command {
     [Option("build profile", choices: new string[]{ "release", "debug" })] public string Profile = "release";
     [Option("also write the release archive next to the package dir; release profile only")] public bool Archive;
     [Option("--archive: version label in archive names (default: versions.toml version)")] public string Label = "";
-    [Argument("test = the payload-only capability workload (default: per-RID desktop workload)",
-              choices: new string[]{ "test" })]
+    [Argument("dev = the platform-agnostic capability workload (default: per-RID desktop workload)",
+              choices: new string[]{ "dev" })]
     public string Kind = "";
 
-    public PackageWorkloadCommand() : base("workload", "per-RID desktop workload (--rid), or `workload test`") {}
+    public PackageWorkloadCommand() : base("workload", "per-RID desktop workload (--rid), or `workload dev`") {}
 
     public override int Run() {
         _pkgCheckArchive(this.Archive, this.Profile);
-        int c = this.Kind == "test"
-            ? _buildTestWorkload(_root(), _versionsGet(_root()), this.Profile)
+        int c = this.Kind == "dev"
+            ? _buildDevWorkload(_root(), _versionsGet(_root()), this.Profile)
             : _packageWorkloadBuild(this.Rid, this.Profile);
         return _pkgAfterAssemble(c, this.Archive, this.Label);
     }
@@ -135,7 +135,7 @@ class PackageReleaseRidCommand : Command {
     [Option("assemble from existing z42c+stdlib artifacts (CI warm)")] public bool NoBuild;
     [Option("run package verification after assembling")] public bool Verify;
 
-    public PackageReleaseRidCommand() : base("release-rid", "assemble all release archives for one RID (desktop: sdk+runtime+workload[+test]; platform: runtime)") {}
+    public PackageReleaseRidCommand() : base("release-rid", "assemble all release archives for one RID (desktop: sdk+runtime+workload[+dev]; platform: runtime)") {}
     public override int Run() { return _packageReleaseRid(this.Rid, this.Label, this.NoBuild, this.Verify); }
 }
 

@@ -75,6 +75,5 @@ z42b 跑一次 `./gradlew :z42vm:connectedAndroidTest`（R1–R7 + 嵌入语料�
 | 路径 | 职责 |
 |------|------|
 | `appbuilder/` | workload handler + export |
-| `template/` | `export` 渲染进用户工程的脚手架 |
 | `platform/z42vm/` | AAR 模块（Kotlin API + JNI C + androidTest） |
 | `src/runtime/src/lib.rs` | cargo-ndk 构建的 cdylib |

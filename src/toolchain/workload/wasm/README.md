@@ -93,7 +93,6 @@ build + assets + pkg-nodejs Node smoke + headless chromium 的 Playwright R1–R
 | 路径 | 职责 |
 |------|------|
 | `appbuilder/` | workload handler + export |
-| `template/` | `export` 渲染进用户工程的脚手架 |
 | `platform/link/` | C ABI 组件注册与静态链接 |
 | `platform/js/` | npm package surface（`@z42/wasm`） |
 | `platform/demo/` | Node / 浏览器 hello-world demo |

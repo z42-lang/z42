@@ -150,13 +150,13 @@ launcher 的三个 workload 和 z42i 的 REPL 由 z42c 解析路径依赖时构�
 ## 4. payload-only workload
 
 除四个 per-RID **平台 tooling** workload（desktop / ios / android / wasm）外，还有**纯 payload** 的
-**能力 workload**——目前是 **test**（`z42.testagent.zpkg`，见[测试流水线两层模型](test-pipeline.md)）：
+**能力 workload**——目前是 **dev**（`templates/` 工程模板 + `z42.testagent.zpkg`，见[测试流水线两层模型](test-pipeline.md)）：
 平台无关、无 per-RID apphost、无 runtime pack。三个特点：
 
-- **不进 `packages.toml`**：由 `scripts/src/package/test_workload.z42` 的 `_buildTestWorkload`
-  **内联**编 agent + 写 manifest，不走 `[package.*]` 的 include-组件模型——它没有可登记的组件，
-  只有一份预建 zpkg。`package workload test [<version>]` 直接产出。
-- **manifest 复用 `kind="workload-tooling"`** + `host=["*"]` + 无 runtime pack，单 zpkg 由
+- **不进 `packages.toml`**：由 `scripts/src/package/dev_workload.z42` 的 `_buildDevWorkload`
+  **内联**编 agent、拷贝工程模板 + 写 manifest，不走 `[package.*]` 的 include-组件模型——它只包含预建
+  zpkg 与静态模板树。`package workload dev [<version>]` 直接产出。
+- **manifest 复用 `kind="workload-tooling"`** + `host=["*"]` + 无 runtime pack，载荷由
   `[contents.payload]` 段描述。安装侧 `runtimes=[]` ⇒ 天然跳过 bedding（与 desktop 同路径），
   故不需要新 kind 或新分支。
 - **无 merge**：无 per-RID piece，一步 build 的目录即最终归档。CI 在 **macos-arm64 单 host** 建一次
@@ -233,7 +233,7 @@ source-identity 只比「拷进来的东西和源一不一致」，管不到「�
 | 组件安装 | `scripts/src/package/install.z42` | `_pkgInstallPackage`：按 include 逐组件、按 kind 分派直接装进包目录（固定形态组件拷贝，apphost 走 `z42b publish --output`）|
 | desktop 管道 | `scripts/src/package/desktop.z42` | SDK 分段组装 |
 | 移动 / 浏览器管道 | `scripts/src/package/{ios,android,wasm}.z42` | native 产物 + 平台 facade（SwiftPM / Gradle / npm）|
-| 能力 workload | `scripts/src/package/test_workload.z42` | 见 §4 |
+| 能力 workload | `scripts/src/package/dev_workload.z42` | 见 §4 |
 | 发布归档 / 索引 | `scripts/src/package/release.z42` | 打包命令的 `--archive` 归档包目录。`package release` 合并桌面 workload、打包独立编辑器扩展、生成 `SHA256SUMS` 与 `release-index.json` |
 | 自检 + 端到端 | `scripts/src/test/sdk/` 中的自检、`scripts/src/test/sdk/verify.z42` 与 `scripts/src/test/sdk/goldens.z42`，入口 `package sdk --verify` | 解析 / 组件安装 / 发布归档三层自检，再在这份 SDK 上跑发行包夹具 + golden；golden 要求退出 0 且输出匹配 |
 

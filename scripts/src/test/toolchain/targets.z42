@@ -197,7 +197,7 @@ int _smokeBundleHost(string root, TargetTooling tt) {
     if (!File.Exists(src)) { return 0; }
     Console.WriteLine("");
     Console.WriteLine("── bundle-host (z42b test <manifest.json> --rid host) ──");
-    string outDir = Path.Join(_workOut(root, "src/toolchain/workload/test", ""), "smoke-bundle-host");
+    string outDir = Path.Join(_workOut(root, "src/toolchain/workload/dev", ""), "smoke-bundle-host");
     Directory.Create(outDir);
     string zbc = Path.Join(outDir, "pass_unit.zbc");
     int ec = _exec(_z42cProc(tt.Vm, tt.Libs, tt.DriverZpkg).Arg("emit-zbc").Arg(src).Arg(zbc).WorkingDirectory(root));
@@ -215,7 +215,7 @@ int _smokeBundleHost(string root, TargetTooling tt) {
 
 // 单例 golden 也须经 bundle 编译与隔离执行，stdout 不符必须使宿主失败。
 int _smokeGoldenBundleHost(string root, TargetTooling tt) {
-    string dir = Path.Join(_workOut(root, "src/toolchain/workload/test", ""), "smoke-golden-host");
+    string dir = Path.Join(_workOut(root, "src/toolchain/workload/dev", ""), "smoke-golden-host");
     Directory.Create(dir);
     File.WriteAllText(Path.Join(dir, "source.z42"),
         "namespace GoldenBundleSmoke;\nusing Std.IO;\nvoid Main() { Console.WriteLine(\"golden bundle\"); }\n");
