@@ -11,7 +11,7 @@ use z42_abi::types::{
 };
 
 use crate::compiler::{JitAppendIc, JitDirectCallIc, JitVCallDirectIc, JitVCallFieldExprPic};
-use crate::runtime::frame::{frame_regs, frame_regs_mut, inline_set_top_pc, FnEntry};
+use crate::runtime::frame::{frame_regs, frame_regs_mut, FnEntry, TopPcGuard};
 use crate::runtime::services::jit_rt;
 use crate::runtime::state::JitRuntime;
 
@@ -373,6 +373,7 @@ unsafe fn call_compiled(
     append_ic_ptr: *const JitAppendIc,
     direct_ic_ptr: *const JitDirectCallIc,
 ) -> u8 {
+    let _pc = unsafe { TopPcGuard::new(rt, ctx, caller_offset) };
     // Fast steady-state barrier check: 2 atomic loads inside `z42-jit` (0 FFI calls!).
     let barrier_ready = !entry.call_init_ready_ptr.is_null()
         && !entry.barrier_epoch_ptr.is_null()
@@ -453,8 +454,6 @@ unsafe fn call_compiled(
             }
         }
     }
-
-    unsafe { inline_set_top_pc(rt, ctx, caller_offset) };
 
     if let Some(forward_id) = entry.forward {
         if mta.len == 0 && argc == entry.param_count {
@@ -539,7 +538,7 @@ unsafe fn call_interp(
     caller_offset: u32,
     mta: AbiOpaqueSpan,
 ) -> u8 {
-    unsafe { inline_set_top_pc(rt, ctx, caller_offset) };
+    let _pc = unsafe { TopPcGuard::new(rt, ctx, caller_offset) };
     let regs = unsafe { frame_regs(frame) };
     let call_args = AbiCallArgs::registers(regs.as_ptr(), regs.len(), args_ptr, argc);
     let mut out = AbiExecOutcome::VOID;
@@ -934,6 +933,7 @@ unsafe fn vcall_impl(
                         && !entry.core_vcall
                         && entry.param_count == argc + 1
                     {
+                        let _pc = unsafe { TopPcGuard::new(rt, ctx, caller_offset) };
                         if !direct_ic_ptr.is_null() && entry.forward.is_none() {
                             if let Some(tid) = unsafe {
                                 z42_rs::engine::layout::object_type_id(&rt.services.layout, receiver)
@@ -961,7 +961,6 @@ unsafe fn vcall_impl(
                                 }
                             }
                         }
-                        unsafe { inline_set_top_pc(rt, ctx, caller_offset) };
                         let arg0_val = if argc == 1 && !args_ptr.is_null() {
                             regs.get(unsafe { *args_ptr } as usize).copied()
                         } else {
