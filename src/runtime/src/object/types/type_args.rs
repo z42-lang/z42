@@ -56,6 +56,15 @@ fn table() -> &'static RwLock<FxHashMap<&'static [String], TypeArgs>> {
 }
 
 impl TypeArgs {
+    /// 驻留任意 `&[impl AsRef<str>]`（如 `&[Arc<str>]`）；空列表直接走 [`Self::empty`]，零分配。
+    pub fn intern_strs<S: AsRef<str>>(args: &[S]) -> Self {
+        if args.is_empty() {
+            return Self::empty();
+        }
+        let owned: Vec<String> = args.iter().map(|s| s.as_ref().to_owned()).collect();
+        Self::intern(&owned)
+    }
+
     /// 驻留 `args`，返回其句柄（同内容恒同址）。命中只拿读锁；首见才分配并泄漏一个条目。
     /// 空列表走 [`Self::empty`]，不碰表。
     pub fn intern(args: &[String]) -> Self {

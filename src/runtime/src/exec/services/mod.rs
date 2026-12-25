@@ -177,22 +177,22 @@ pub(super) unsafe fn native_regs_mut<'a>(
     }
 }
 
-/// Pack Core's `&[String]` into an [`AbiOpaqueSpan`] for [`opaque_mta`].
+/// Pack Core's `&[Arc<str>]` into an [`AbiOpaqueSpan`] for [`opaque_mta`].
 #[inline(always)]
-pub(crate) fn opaque_mta_span(slice: &[String]) -> AbiOpaqueSpan {
+pub(crate) fn opaque_mta_span(slice: &[std::sync::Arc<str>]) -> AbiOpaqueSpan {
     AbiOpaqueSpan {
         ptr: slice.as_ptr().cast::<core::ffi::c_void>(),
         len: slice.len(),
     }
 }
 
-/// Borrow Core's `&[String]` passed opaquely through an [`AbiOpaqueSpan`].
+/// Borrow Core's `&[Arc<str>]` passed opaquely through an [`AbiOpaqueSpan`].
 #[inline(always)]
-pub(super) unsafe fn opaque_mta<'a>(span: AbiOpaqueSpan) -> &'a [String] {
+pub(super) unsafe fn opaque_mta<'a>(span: AbiOpaqueSpan) -> &'a [std::sync::Arc<str>] {
     if span.ptr.is_null() || span.len == 0 {
         &[]
     } else {
-        unsafe { core::slice::from_raw_parts(span.ptr.cast::<String>(), span.len) }
+        unsafe { core::slice::from_raw_parts(span.ptr.cast::<std::sync::Arc<str>>(), span.len) }
     }
 }
 
@@ -206,7 +206,7 @@ pub(super) fn invoke_from_jit_or_baseline(
     func: &crate::metadata::Function,
     id: Option<usize>,
     args: CallArgs<'_>,
-    mta: &[String],
+    mta: &[std::sync::Arc<str>],
 ) -> anyhow::Result<ExecOutcome> {
     if let Some(res) = try_invoke_optimizing(ctx, id, &args, mta) {
         return res;
@@ -221,7 +221,7 @@ pub(super) fn try_invoke_optimizing(
     ctx: &VmContext,
     id: Option<usize>,
     args: &CallArgs<'_>,
-    mta: &[String],
+    mta: &[std::sync::Arc<str>],
 ) -> Option<anyhow::Result<ExecOutcome>> {
     let fn_id = id?;
     let tier = crate::exec::current_tier(ctx)

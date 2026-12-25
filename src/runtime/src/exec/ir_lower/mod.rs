@@ -142,13 +142,16 @@ fn static_field_token_at(
     r.static_field_tokens.get(site as usize)
 }
 
+const INLINE_LAYOUT_SUPPORTED: bool =
+    cfg!(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")));
+
 fn str_intrinsic_of_call(
     func: &Function,
     callees: &dyn ForwardLookup,
     mid: u32,
     insn: &crate::zpkg::CallInsn,
 ) -> IrStrIntrinsic {
-    if !cfg!(target_pointer_width = "64") || !insn.method_type_args.is_empty() {
+    if !INLINE_LAYOUT_SUPPORTED || !insn.method_type_args.is_empty() {
         return IrStrIntrinsic::None;
     }
     let fwd = if mid != UNRESOLVED {
@@ -177,7 +180,7 @@ fn str_intrinsic_of_vcall(
     callees: &dyn ForwardLookup,
     insn: &crate::zpkg::VCallInsn,
 ) -> IrStrIntrinsic {
-    if !cfg!(target_pointer_width = "64")
+    if !INLINE_LAYOUT_SUPPORTED
         || !insn.method_type_args.is_empty()
         || func.reg_types.get(insn.obj as usize).copied() != Some(IrType::Str)
     {
@@ -204,7 +207,7 @@ fn str_intrinsic_of_vcall(
 }
 
 #[inline]
-fn has_forwarded_mta_flag(mta: &[String]) -> u8 {
+fn has_forwarded_mta_flag(mta: &[std::sync::Arc<str>]) -> u8 {
     u8::from(
         mta.iter()
             .any(|s| crate::zpkg::index::type_param_markers::has_markers(s)),
@@ -599,7 +602,7 @@ fn lower_insn(
                 str_intrinsic_of_call(func, c, method_id, insn)
             });
             let direct_reader = if let Some(c) = callees {
-                if cfg!(target_pointer_width = "64")
+                if INLINE_LAYOUT_SUPPORTED
                     && insn.args.len() == 1
                     && insn.method_type_args.is_empty()
                     && str_intrinsic == IrStrIntrinsic::None
@@ -800,7 +803,7 @@ fn lower_insn(
             let ic_ptr = ic.map_or(ptr::null(), |c| ptr::from_ref(c).cast::<c_void>());
             let field_reader_entry_ptr = ic
                 .filter(|c| {
-                    cfg!(target_pointer_width = "64")
+                    INLINE_LAYOUT_SUPPORTED
                         && insn.args.is_empty()
                         && insn.method_type_args.is_empty()
                         && !c.is_template_site()
@@ -863,7 +866,7 @@ fn lower_insn(
             }
             let token_ptr = tok.map_or(ptr::null(), |a| ptr::from_ref(a).cast::<c_void>());
             let (cell_ptr, epoch_ptr) = if let Some(c) = callees {
-                if cfg!(target_pointer_width = "64") && field_id != UNRESOLVED {
+                if INLINE_LAYOUT_SUPPORTED && field_id != UNRESOLVED {
                     c.static_cell(field_id)
                         .map_or((ptr::null(), ptr::null()), |(cell, ep)| {
                             (cell.cast::<c_void>(), ep.cast::<c_void>())
@@ -898,7 +901,7 @@ fn lower_insn(
             }
             let token_ptr = tok.map_or(ptr::null(), |a| ptr::from_ref(a).cast::<c_void>());
             let (cell_ptr, epoch_ptr) = if let Some(c) = callees {
-                if cfg!(target_pointer_width = "64") && field_id != UNRESOLVED {
+                if INLINE_LAYOUT_SUPPORTED && field_id != UNRESOLVED {
                     c.static_cell(field_id)
                         .map_or((ptr::null(), ptr::null()), |(cell, ep)| {
                             (cell.cast::<c_void>(), ep.cast::<c_void>())

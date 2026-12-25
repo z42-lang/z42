@@ -143,7 +143,12 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         let idx_addr = reg_addr(self.builder, self.regs_base, idx);
                         load_payload_i64(self.builder, idx_addr)
                     };
-                    let val_v = if self.promoted.get(val as usize).copied().unwrap_or(false) {
+                    let val_is_promoted_f64 = mode == PackedArrayMode::F64
+                        && self.promoted.get(val as usize).copied().unwrap_or(false)
+                        && is_typed(self.reg_types, val, IrType::F64);
+                    let val_v = if val_is_promoted_f64 {
+                        read_promoted(self.builder, val)
+                    } else if self.promoted.get(val as usize).copied().unwrap_or(false) {
                         let raw = read_promoted(self.builder, val);
                         if is_typed(self.reg_types, val, IrType::F64) {
                             self.builder
@@ -215,6 +220,19 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                             self.builder
                                 .ins()
                                 .store(MemFlagsData::trusted(), v8, addr1, 0);
+                            self.builder.ins().jump(done_blk, &[]);
+                        } else if mode == PackedArrayMode::F64 {
+                            let is_w8 = self.builder.ins().icmp_imm_s(IntCC::Equal, width, 8);
+                            let store8_blk = self.builder.create_block();
+                            self.builder
+                                .ins()
+                                .brif(is_w8, store8_blk, &[], helper_blk, &[]);
+                            self.builder.switch_to_block(store8_blk);
+                            let off8 = self.builder.ins().ishl_imm_u(idx_v, 3);
+                            let addr8 = self.builder.ins().iadd(data_ptr, off8);
+                            self.builder
+                                .ins()
+                                .store(MemFlagsData::trusted(), val_v, addr8, 0);
                             self.builder.ins().jump(done_blk, &[]);
                         } else {
                             let is_w4 = self.builder.ins().icmp_imm_s(IntCC::Equal, width, 4);
@@ -384,7 +402,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                                 .ins()
                                 .brif(is_w4, store4_blk, &[], not_w4_blk, &[]);
                             self.builder.switch_to_block(store4_blk);
-                            let v32 = self.builder.ins().ireduce(types::I32, val_v);
+                            let store_val = if val_is_promoted_f64 {
+                                self.builder
+                                    .ins()
+                                    .bitcast(types::I64, MemFlagsData::new(), val_v)
+                            } else {
+                                val_v
+                            };
+                            let v32 = self.builder.ins().ireduce(types::I32, store_val);
                             self.builder
                                 .ins()
                                 .store(MemFlagsData::trusted(), v32, elem_addr, 0);
@@ -406,7 +431,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                                     .ins()
                                     .brif(is_w1, do_w1_blk, &[], helper_blk, &[]);
                                 self.builder.switch_to_block(do_w1_blk);
-                                let v8 = self.builder.ins().ireduce(types::I8, val_v);
+                                let v8 = self.builder.ins().ireduce(types::I8, store_val);
                                 self.builder
                                     .ins()
                                     .store(MemFlagsData::trusted(), v8, elem_addr, 0);
@@ -426,7 +451,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
                     self.builder.switch_to_block(helper_blk);
                     self.spill_promoted_int(idx, idx_v);
-                    self.spill_promoted_val(val, val_v);
+                    let spill_v = if val_is_promoted_f64 {
+                        self.builder
+                            .ins()
+                            .bitcast(types::I64, MemFlagsData::new(), val_v)
+                    } else {
+                        val_v
+                    };
+                    self.spill_promoted_val(val, spill_v);
                     let a = self.ri(arr);
                     let i = self.ri(idx);
                     let v = self.ri(val);
@@ -555,26 +587,32 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 };
                 let address = self.builder.ins().iadd(data, offset);
                 let flags = MemFlagsData::trusted();
-                let element = match mode.shift() {
-                    0 => self.builder.ins().uload8(types::I64, flags, address, 0),
-                    2 => {
-                        let raw = self.builder.ins().load(types::I32, flags, address, 0);
-                        self.builder.ins().sextend(types::I64, raw)
-                    }
-                    _ => self.builder.ins().load(types::I64, flags, address, 0),
-                };
-                if self.promoted.get(dst as usize).copied().unwrap_or(false) {
-                    let val = if is_typed(self.reg_types, dst, IrType::F64) {
-                        self.builder
-                            .ins()
-                            .bitcast(types::F64, MemFlagsData::new(), element)
-                    } else {
-                        element
-                    };
+                let dst_promoted = self.promoted.get(dst as usize).copied().unwrap_or(false);
+                if dst_promoted && is_typed(self.reg_types, dst, IrType::F64) && mode.shift() == 3 {
+                    let val = self.builder.ins().load(types::F64, flags, address, 0);
                     write_promoted(self.builder, self.reg_types, dst, val);
                 } else {
-                    let dest = reg_addr(self.builder, self.regs_base, dst);
-                    store_const_tag(self.builder, dest, tag, element);
+                    let element = match mode.shift() {
+                        0 => self.builder.ins().uload8(types::I64, flags, address, 0),
+                        2 => {
+                            let raw = self.builder.ins().load(types::I32, flags, address, 0);
+                            self.builder.ins().sextend(types::I64, raw)
+                        }
+                        _ => self.builder.ins().load(types::I64, flags, address, 0),
+                    };
+                    if dst_promoted {
+                        let val = if is_typed(self.reg_types, dst, IrType::F64) {
+                            self.builder
+                                .ins()
+                                .bitcast(types::F64, MemFlagsData::new(), element)
+                        } else {
+                            element
+                        };
+                        write_promoted(self.builder, self.reg_types, dst, val);
+                    } else {
+                        let dest = reg_addr(self.builder, self.regs_base, dst);
+                        store_const_tag(self.builder, dest, tag, element);
+                    }
                 }
                 return;
             }
@@ -607,26 +645,32 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         };
         let address = self.builder.ins().iadd(data, offset);
         let flags = MemFlagsData::trusted();
-        let element = match mode.shift() {
-            0 => self.builder.ins().uload8(types::I64, flags, address, 0),
-            2 => {
-                let raw = self.builder.ins().load(types::I32, flags, address, 0);
-                self.builder.ins().sextend(types::I64, raw)
-            }
-            _ => self.builder.ins().load(types::I64, flags, address, 0),
-        };
-        if self.promoted.get(dst as usize).copied().unwrap_or(false) {
-            let val = if is_typed(self.reg_types, dst, IrType::F64) {
-                self.builder
-                    .ins()
-                    .bitcast(types::F64, MemFlagsData::new(), element)
-            } else {
-                element
-            };
+        let dst_promoted = self.promoted.get(dst as usize).copied().unwrap_or(false);
+        if dst_promoted && is_typed(self.reg_types, dst, IrType::F64) && mode.shift() == 3 {
+            let val = self.builder.ins().load(types::F64, flags, address, 0);
             write_promoted(self.builder, self.reg_types, dst, val);
         } else {
-            let dest = reg_addr(self.builder, self.regs_base, dst);
-            store_const_tag(self.builder, dest, tag, element);
+            let element = match mode.shift() {
+                0 => self.builder.ins().uload8(types::I64, flags, address, 0),
+                2 => {
+                    let raw = self.builder.ins().load(types::I32, flags, address, 0);
+                    self.builder.ins().sextend(types::I64, raw)
+                }
+                _ => self.builder.ins().load(types::I64, flags, address, 0),
+            };
+            if dst_promoted {
+                let val = if is_typed(self.reg_types, dst, IrType::F64) {
+                    self.builder
+                        .ins()
+                        .bitcast(types::F64, MemFlagsData::new(), element)
+                } else {
+                    element
+                };
+                write_promoted(self.builder, self.reg_types, dst, val);
+            } else {
+                let dest = reg_addr(self.builder, self.regs_base, dst);
+                store_const_tag(self.builder, dest, tag, element);
+            }
         }
         self.builder.ins().jump(done, &[]);
 
@@ -1333,3 +1377,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "array_tests.rs"]
+mod array_tests;
+

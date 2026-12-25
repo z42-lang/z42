@@ -142,7 +142,7 @@ fn object_type_word_owns_one_strong_reference() {
 
 /// What compiled field access reads off a handle (`object_jit_layout`): the descriptor pointer
 /// and its TypeId, the field cells, and the age / remembered bits of the block header.
-#[cfg(all(feature = "jit", target_pointer_width = "64"))]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 #[test]
 fn jit_layout_matches_the_accessors() {
     use super::object_jit_layout as ol;

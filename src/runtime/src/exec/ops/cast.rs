@@ -8,7 +8,7 @@ use crate::metadata::Module;
 /// cache the marker classification here, never a particular activation's type.
 #[inline]
 pub(crate) fn bind_target<'s, 'r>(
-    ctx: &VmContext, declared: &'s str, site: &TypeKeyCell, method_args: &'s [String],
+    ctx: &VmContext, declared: &'s str, site: &TypeKeyCell, method_args: &'s [std::sync::Arc<str>],
     receiver: impl FnOnce() -> Option<&'r Value>,
 ) -> Option<std::borrow::Cow<'s, str>> {
     if !site.is_dynamic(|| crate::zpkg::index::type_param_markers::has_markers(declared)) {

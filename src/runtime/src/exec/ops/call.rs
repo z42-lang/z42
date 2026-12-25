@@ -90,7 +90,7 @@ pub fn fn_ref_id(
 /// Link the exact function carried by a compiled witness. This uses the same
 /// function table and loader as a direct function reference.
 pub fn load_method_witness(
-    ctx: &VmContext, module: &Module, payload: &[String], slot: usize,
+    ctx: &VmContext, module: &Module, payload: &[std::sync::Arc<str>], slot: usize,
 ) -> Result<Value, Value> {
     let target = payload.get(slot)
         .and_then(|entry| entry.strip_prefix("$witness:"))
