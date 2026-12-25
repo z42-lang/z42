@@ -281,7 +281,10 @@ unsafe extern "C" fn bind_forwarded_mta(
     let caller_slice = unsafe { opaque_mta(caller_mta) };
     let recv_ref = unsafe { recv0.cast::<Value>().as_ref() };
     let env = TypeParamEnv::new(caller_slice, recv_ref);
-    let bound: Vec<String> = mta.iter().map(|s| env.substitute(ctx, s)).collect();
+    let bound: Vec<std::sync::Arc<str>> = mta
+        .iter()
+        .map(|s| std::sync::Arc::from(env.substitute(ctx, s)))
+        .collect();
     let boxed = Box::new(bound);
     *out_bound = AbiOpaqueSpan {
         ptr: boxed.as_ptr().cast::<c_void>(),
@@ -293,8 +296,8 @@ unsafe extern "C" fn bind_forwarded_mta(
 
 unsafe extern "C" fn drop_bound_mta(handle: *mut c_void) {
     if !handle.is_null() {
-        // SAFETY: produced by `bind_forwarded_mta` via `Box::into_raw(Box<Vec<String>>)`.
-        unsafe { drop(Box::from_raw(handle.cast::<Vec<String>>())) };
+        // SAFETY: produced by `bind_forwarded_mta` via `Box::into_raw(Box<Vec<Arc<str>>>)`.
+        unsafe { drop(Box::from_raw(handle.cast::<Vec<std::sync::Arc<str>>>())) };
     }
 }
 

@@ -7,11 +7,11 @@
 //! semantics on out-of-range indices, polymorphic receivers, or struct arrays.
 
 use core::ffi::c_void;
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use crate::engine::append::MONO_EMPTY;
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 use crate::engine::append::{match_field_ic_tid, object_header_and_tid_payload};
 use crate::engine::ir::{IrBlock, IrFunction, IrInsn, IrTerm, IrType};
 use crate::engine::layout::VmLayout;
@@ -29,7 +29,7 @@ use z42_abi::types::{value_tag, AbiValue};
 pub struct GuardedIndexGet {
     pub count: *const c_void,
     pub array: *const c_void,
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     fast_mono: AtomicU64,
 }
 
@@ -45,7 +45,7 @@ impl GuardedIndexGet {
         Self {
             count,
             array,
-            #[cfg(target_pointer_width = "64")]
+            #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
             fast_mono: AtomicU64::new(MONO_EMPTY),
         }
     }
@@ -54,11 +54,11 @@ impl GuardedIndexGet {
     /// or [`MONO_EMPTY`] when unpopulated or on 32-bit hosts.
     #[inline]
     pub fn fast_mono_word(&self) -> u64 {
-        #[cfg(target_pointer_width = "64")]
+        #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
         {
             self.fast_mono.load(Ordering::Relaxed)
         }
-        #[cfg(not(target_pointer_width = "64"))]
+        #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
         {
             MONO_EMPTY
         }
@@ -261,12 +261,12 @@ impl GuardedIndexGet {
         obj: AbiValue,
         idx: AbiValue,
     ) -> Option<AbiValue> {
-        #[cfg(not(target_pointer_width = "64"))]
+        #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
         {
             let _ = (layout, mono, obj, idx);
             None
         }
-        #[cfg(target_pointer_width = "64")]
+        #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
         {
             if obj.tag != value_tag::OBJECT
                 || idx.tag != value_tag::I64
@@ -304,12 +304,12 @@ impl GuardedIndexGet {
         obj: AbiValue,
         idx: AbiValue,
     ) -> Option<AbiValue> {
-        #[cfg(not(target_pointer_width = "64"))]
+        #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
         {
             let _ = (layout, obj, idx);
             None
         }
-        #[cfg(target_pointer_width = "64")]
+        #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
         {
             if obj.tag != value_tag::OBJECT || idx.tag != value_tag::I64 {
                 return None;
@@ -332,7 +332,7 @@ impl GuardedIndexGet {
         }
     }
 
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     #[cold]
     unsafe fn try_get_slow(
         &self,
@@ -357,7 +357,7 @@ impl GuardedIndexGet {
     }
 }
 
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 #[inline(always)]
 unsafe fn get_at_offsets(
     layout: &VmLayout,
@@ -379,7 +379,7 @@ unsafe fn get_at_offsets(
     unsafe { try_array_get_raw(layout, arr_handle, idx_i64 as u64) }
 }
 
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 #[inline(always)]
 unsafe fn try_array_get_raw(
     layout: &VmLayout,
@@ -392,7 +392,7 @@ unsafe fn try_array_get_raw(
     if actual_gen != expected_gen {
         return None;
     }
-    let kind_word = unsafe { *(hdr.offset(layout.arr_kind_offset as isize).cast::<u64>()) };
+    let kind_word = unsafe { *(hdr.offset(layout.arr_kind_offset as isize).cast::<usize>()) } as u64;
     let mode_u8 = (kind_word & (layout.arr_mode_mask_bits as u64)) as u8;
     let size = unsafe { *(hdr.offset(layout.arr_size_offset as isize).cast::<u32>()) };
     let data = unsafe { hdr.offset(layout.arr_data_offset as isize) };

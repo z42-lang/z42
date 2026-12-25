@@ -127,7 +127,7 @@ pub(crate) fn capture_frame(
     dst_reg: u32,
     suspension: Suspension<'_>,
     regs: &[Value],
-    method_type_args: &[String],
+    method_type_args: &[Arc<str>],
     refs: &[z42_abi::types::AbiRefWriteback],
 ) -> Result<()> {
     let Some((head, tail)) = ctx.exec().take_async_cont() else {

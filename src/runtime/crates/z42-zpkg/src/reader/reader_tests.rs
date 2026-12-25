@@ -701,3 +701,56 @@ fn read_regt_unpacks_odd_and_even_nibble_counts() {
     assert_eq!(&*regt[0], &[IrType::I32, IrType::U64, IrType::Ref]);
     assert!(regt[1].is_empty());
 }
+
+#[test]
+fn decode_generic_type_args_share_pool_arc_allocations() {
+    use super::instr_decode::decode_block;
+    use super::opcodes::{OP_CALL_GENERIC, OP_OBJ_NEW, OP_RET, OP_TYPEOF, OP_VCALL_GENERIC};
+    use crate::ir::Instruction;
+
+    let pool = vec![
+        "Demo.TypeArg".to_owned(), // pool[0]
+        "Demo.Method".to_owned(),  // pool[1]
+        "Demo.Type".to_owned(),    // pool[2]
+    ];
+    let sigs = sigs_for_test(&["Demo.Callee", "Demo.Ctor"]);
+    let classes = classes_for_test(&["Demo.Box"]);
+    let mut id_map = IdMap::for_v1(&pool, &sigs, &classes);
+    let mut shared_pool = SharedStrPool::new(pool.len());
+    let mut local_strings = LocalStringPool::default();
+
+    let mut bytes = Vec::new();
+    // 1. CallGeneric: dst=0, tok=local(0) -> compact 1, mta=[pool[0]], args=[]
+    bytes.extend_from_slice(&[OP_CALL_GENERIC, 0, 1, 1, 0, 0]);
+    // 2. VCallGeneric: dst=1, method=pool[1], obj=0, mta=[pool[0]], args=[]
+    bytes.extend_from_slice(&[OP_VCALL_GENERIC, 1, 1, 0, 1, 0, 0]);
+    // 3. ObjNew: dst=2, class=local(0)->1, ctor=local(1)->3, args=[], t_count=1, pool[0], flags=0
+    bytes.extend_from_slice(&[OP_OBJ_NEW, 2, 1, 3, 0, 1, 0, 0]);
+    // 4. Typeof: dst=3, type_name=pool[2], t_count=1, pool[0]
+    bytes.extend_from_slice(&[OP_TYPEOF, 3, 2, 1, 0]);
+    // Terminator: RetVoid
+    bytes.push(OP_RET);
+
+    let (instrs, _, _, _) = decode_block(
+        &bytes,
+        1,
+        false,
+        false,
+        &pool,
+        &mut shared_pool,
+        &mut id_map,
+        &mut local_strings,
+    )
+    .unwrap();
+    assert_eq!(instrs.len(), 4);
+
+    let Instruction::Call(c) = &instrs[0] else { panic!("expected Call") };
+    let Instruction::VCall(v) = &instrs[1] else { panic!("expected VCall") };
+    let Instruction::ObjNew(o) = &instrs[2] else { panic!("expected ObjNew") };
+    let Instruction::Typeof(t) = &instrs[3] else { panic!("expected Typeof") };
+
+    assert_eq!(&*c.method_type_args[0], "Demo.TypeArg");
+    assert!(std::sync::Arc::ptr_eq(&c.method_type_args[0], &v.method_type_args[0]));
+    assert!(std::sync::Arc::ptr_eq(&c.method_type_args[0], &o.type_args[0]));
+    assert!(std::sync::Arc::ptr_eq(&c.method_type_args[0], &t.type_args[0]));
+}

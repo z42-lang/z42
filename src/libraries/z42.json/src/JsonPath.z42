@@ -50,7 +50,7 @@ public static class JsonPath {
                         i = stop + 2;  // 跳过结束引号和右方括号。
                         break;
                     case BracketSegment.Index(index, after):
-                        cur = cur != null && cur.IsArray() && index < cur._arrayCount ? cur._arrayItems[index] : null;
+                        cur = cur != null && cur.IsArray() && index < cur._count ? cur._items[index] : null;
                         i = after;
                         break;
                     case BracketSegment.OutOfRange(end):

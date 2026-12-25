@@ -77,18 +77,18 @@ pub struct ContinuationInfo {
     struct_bits: u64,
     struct_flags_overflow: Option<Box<[bool]>>,
     pub struct_views: Option<Box<[Option<ResumedStructView>]>>,
-    method_type_args: Option<Arc<[String]>>,
+    method_type_args: Option<Arc<[Arc<str>]>>,
 }
 
 // Only immutable type names are cached. Bound retention to one ordinary instantiation
 // per carrier, and never pay a TLS lookup or reference count on non-generic calls.
-fn shared_method_args(args: &[String]) -> Option<Arc<[String]>> {
+fn shared_method_args(args: &[Arc<str>]) -> Option<Arc<[Arc<str>]>> {
     if args.is_empty() { return None; }
     if args.len() > 16 || args.iter().any(|s| s.len() > 256) {
         return Some(Arc::from(args));
     }
     thread_local! {
-        static LAST: std::cell::RefCell<Option<Arc<[String]>>> = const { std::cell::RefCell::new(None) };
+        static LAST: std::cell::RefCell<Option<Arc<[Arc<str>]>>> = const { std::cell::RefCell::new(None) };
     }
     LAST.with_borrow_mut(|last| {
         if last.as_deref() != Some(args) {
@@ -128,7 +128,7 @@ impl ContinuationInfo {
         live_regs: Arc<[u16]>,
         struct_bits: u64,
         struct_flags_overflow: Option<Box<[bool]>>,
-        method_type_args: &[String],
+        method_type_args: &[Arc<str>],
     ) -> Self {
         let display_name = Arc::clone(&func_name);
         Self {
@@ -158,7 +158,7 @@ impl ContinuationInfo {
     }
 
     #[inline]
-    pub fn method_type_args(&self) -> &[String] {
+    pub fn method_type_args(&self) -> &[Arc<str>] {
         self.method_type_args.as_deref().unwrap_or_default()
     }
 

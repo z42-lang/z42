@@ -102,7 +102,7 @@ impl Engine for BaselineTier {
         module: &Module,
         func: &Function,
         args: CallArgs<'_>,
-        type_args: &[String],
+        type_args: &[std::sync::Arc<str>],
     ) -> Result<ExecOutcome> {
         let _mod_guard = ActiveModuleGuard::enter(ctx, module);
         let abi_args = crate::exec::services::encode_call_args(args);

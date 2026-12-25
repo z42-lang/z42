@@ -1,0 +1,147 @@
+namespace Z42JsonShapeCacheTests;
+
+using Std.Json;
+using Std.Harness;
+
+[Test]
+void test_homogeneous_nested_objects_roundtrip() {
+    string doc = "[{\"id\":0,\"name\":\"u0\",\"active\":true,\"meta\":{\"score\":1.5}},"
+        + "{\"id\":1,\"name\":\"u1\",\"active\":false,\"meta\":{\"score\":3.25}},"
+        + "{\"id\":256,\"name\":\"u2\",\"active\":true,\"meta\":{\"score\":0.5}}]";
+    JsonValue arr = JsonValue.Parse(doc);
+    Assert.Equal(3, arr.Count());
+    Assert.Equal(0L, arr.At(0).Get("id").AsLong());
+    Assert.Equal(1.5, arr.At(0).Get("meta").Get("score").AsDouble());
+    Assert.Equal(false, arr.At(1).Get("active").AsBool());
+    Assert.Equal(256L, arr.At(2).Get("id").AsLong());
+    Assert.Equal(doc, JsonValue.Stringify(arr));
+}
+
+[Test]
+void test_shape_mismatch_shorter_longer_reordered() {
+    string doc = "[{\"a\":1,\"b\":2,\"c\":3},"
+        + "{\"a\":10,\"b\":20},"
+        + "{\"a\":100,\"b\":200,\"c\":300,\"d\":400},"
+        + "{\"a\":7,\"c\":9,\"b\":8},"
+        + "{\"a\":1,\"b\":2,\"a\":99}]";
+    JsonValue arr = JsonValue.Parse(doc);
+    Assert.Equal(5, arr.Count());
+
+    // Shorter object
+    JsonValue o1 = arr.At(1);
+    Assert.Equal(2, o1.Count());
+    Assert.Equal(10L, o1.Get("a").AsLong());
+    Assert.Equal(20L, o1.Get("b").AsLong());
+    Assert.False(o1.ContainsKey("c"));
+
+    // Longer object
+    JsonValue o2 = arr.At(2);
+    Assert.Equal(4, o2.Count());
+    Assert.Equal(400L, o2.Get("d").AsLong());
+
+    // Reordered keys
+    JsonValue o3 = arr.At(3);
+    Assert.Equal(3, o3.Count());
+    Assert.Equal(9L, o3.Get("c").AsLong());
+    Assert.Equal(8L, o3.Get("b").AsLong());
+    string[] k3 = o3.Keys();
+    Assert.Equal("a", k3[0]);
+    Assert.Equal("c", k3[1]);
+    Assert.Equal("b", k3[2]);
+
+    // Duplicate key keeps last value
+    JsonValue o4 = arr.At(4);
+    Assert.Equal(2, o4.Count());
+    Assert.Equal(99L, o4.Get("a").AsLong());
+    Assert.Equal(2L, o4.Get("b").AsLong());
+}
+
+[Test]
+void test_shared_keys_cow_on_mutation() {
+    string doc = "[{\"x\":1,\"y\":2},{\"x\":3,\"y\":4}]";
+    JsonValue arr = JsonValue.Parse(doc);
+    JsonValue a = arr.At(0);
+    JsonValue b = arr.At(1);
+
+    // Mutate `a` by adding a new key and updating an existing key.
+    a.Set("z", JsonValue.OfLong(99));
+    a.Set("x", JsonValue.OfLong(11));
+
+    Assert.Equal(3, a.Count());
+    Assert.Equal(11L, a.Get("x").AsLong());
+    Assert.Equal(99L, a.Get("z").AsLong());
+
+    // Sibling `b` must be completely unaffected.
+    Assert.Equal(2, b.Count());
+    Assert.Equal(3L, b.Get("x").AsLong());
+    Assert.Equal(4L, b.Get("y").AsLong());
+    Assert.False(b.ContainsKey("z"));
+    Assert.Equal("{\"x\":3,\"y\":4}", JsonValue.Stringify(b));
+}
+
+[Test]
+void test_small_int_and_decimal_float_fast_paths() {
+    string doc = "[-1,0,1,42,256,257,0.0,-1.5,123.456,1234567890.12345,1.25e2]";
+    JsonValue arr = JsonValue.Parse(doc);
+    Assert.Equal(11, arr.Count());
+    Assert.Equal(-1L, arr.At(0).AsLong());
+    Assert.Equal(0L, arr.At(1).AsLong());
+    Assert.Equal(1L, arr.At(2).AsLong());
+    Assert.Equal(42L, arr.At(3).AsLong());
+    Assert.Equal(256L, arr.At(4).AsLong());
+    Assert.Equal(257L, arr.At(5).AsLong());
+    Assert.Equal(0.0, arr.At(6).AsDouble());
+    Assert.Equal(-1.5, arr.At(7).AsDouble());
+    Assert.Equal(123.456, arr.At(8).AsDouble());
+    Assert.Equal(1234567890.12345, arr.At(9).AsDouble());
+    Assert.Equal(125.0, arr.At(10).AsDouble());
+}
+
+[Test]
+void test_ascii_string_singletons_and_short_quoted_escapes() {
+    string doc = "[\"\",\"a\",\"z\",\" \",\"~\",\"\\n\",\"\\\"\",\"\\\\\",\"é\",\"short_clean\",\"short\\nquote\\\"slash\\\\\",\"abcdefghijklmnopqrstuvwxyz0123456789_long\"]";
+    JsonValue arr = JsonValue.Parse(doc);
+    Assert.Equal(12, arr.Count());
+    Assert.Equal("", arr.At(0).AsString());
+    Assert.Equal("a", arr.At(1).AsString());
+    Assert.Equal("z", arr.At(2).AsString());
+    Assert.Equal(" ", arr.At(3).AsString());
+    Assert.Equal("~", arr.At(4).AsString());
+    Assert.Equal("\n", arr.At(5).AsString());
+    Assert.Equal("\"", arr.At(6).AsString());
+    Assert.Equal("\\", arr.At(7).AsString());
+    Assert.Equal("é", arr.At(8).AsString());
+    Assert.Equal(doc, JsonValue.Stringify(arr));
+}
+
+[Test]
+void test_put_double_fast_path_edge_cases() {
+    double[] xs = new double[] {
+        0.0, -0.0, 3.0, -3.0, 1.5, -1.5, 0.1, 0.2, 0.3, -73.5, 1234567.8,
+        0.123456789, 1e20, -1e-10
+    };
+    for (int i = 0; i < xs.Length; i++) {
+        string got = JsonValue.Stringify(JsonValue.OfDouble(xs[i]));
+        Assert.Equal(xs[i].ToString(), got);
+    }
+}
+
+[Test]
+void test_shaped_object_inline_scalar_kinds_and_growth() {
+    string doc = "["
+        + "{\"a\":0,\"b\":9,\"c\":10,\"d\":99,\"e\":100,\"f\":999,\"g\":1000,\"h\":-1,\"t\":true,\"u\":false,\"n\":null,\"s\":\"x\",\"x\":1.5,\"arr\":[1,2],\"sub\":{\"k\":42}},"
+        + "{\"a\":1,\"b\":8,\"c\":42,\"d\":50,\"e\":256,\"f\":777,\"g\":99999,\"h\":-42,\"t\":false,\"u\":true,\"n\":null,\"s\":\"y\",\"x\":-2.5,\"arr\":[],\"sub\":{\"k\":0}}"
+        + "]";
+    JsonValue arr = JsonValue.Parse(doc);
+    Assert.Equal(doc, JsonValue.Stringify(arr));
+
+    // Repeat 40 identical-shape objects to exercise buffer growth across field writes.
+    string row = "{\"id\":999,\"ok\":true,\"no\":false,\"nil\":null,\"neg\":-7,\"big\":10000,\"tag\":\"abc\"}";
+    string bigDoc = "[";
+    for (int i = 0; i < 40; i++) {
+        if (i > 0) { bigDoc = bigDoc + ","; }
+        bigDoc = bigDoc + row;
+    }
+    bigDoc = bigDoc + "]";
+    Assert.Equal(bigDoc, JsonValue.Stringify(JsonValue.Parse(bigDoc)));
+}

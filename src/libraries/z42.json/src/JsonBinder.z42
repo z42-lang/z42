@@ -102,15 +102,15 @@ public static class JsonBinder {
         }
         Type valT = JsonReflect.GenericArg(t, 1);
         object dict = Activator.CreateInstance(t);
-        int count = v._objectCount;
+        int count = v._count;
         if (count == 0) { return dict; }
         MethodInfo setter = JsonReflect.BindMethod(t, "set_Item", new Type[] { keyT, valT });
         object[] args = new object[2];
         int i = 0;
         while (i < count) {
-            string k = v._objectKeys[i];
+            string k = v._keys[i];
             args[0] = k;
-            args[1] = JsonBinder._bind(valT, v._objectValues[i], k, -1);
+            args[1] = JsonBinder._bind(valT, v._items[i], k, -1);
             setter.Invoke(dict, args);
             i = i + 1;
         }
@@ -151,7 +151,7 @@ public static class JsonBinder {
             JsonMember m = members[i];
             if (m.CanWrite) {
                 int slot = v.FindObjectSlot(m.JsonKey);
-                if (slot >= 0) { m.Set(obj, JsonBinder._bind(m.MemberType, v._objectValues[slot], m.JsonKey, -1)); }
+                if (slot >= 0) { m.Set(obj, JsonBinder._bind(m.MemberType, v._items[slot], m.JsonKey, -1)); }
             }
             i = i + 1;
         }
@@ -166,7 +166,7 @@ public static class JsonBinder {
             Type pt = (Type)p.ParameterType;   // 跨包 imported 返回类型须 cast（footgun）
             int slot = v.FindObjectSlot(p.Name);
             if (slot >= 0) {
-                args[i] = JsonBinder._bind(pt, v._objectValues[slot], p.Name, -1);
+                args[i] = JsonBinder._bind(pt, v._items[slot], p.Name, -1);
             } else if (p.IsOptional) {
                 args[i] = p.DefaultValue;
             } else {
@@ -183,7 +183,7 @@ public static class JsonBinder {
             if (m.CanWrite) {
                 int slot = v.FindObjectSlot(m.JsonKey);
                 if (slot >= 0 && !JsonBinder._isCtorParam(m.JsonKey, ps)) {
-                    m.Set(obj, JsonBinder._bind(m.MemberType, v._objectValues[slot], m.JsonKey, -1));
+                    m.Set(obj, JsonBinder._bind(m.MemberType, v._items[slot], m.JsonKey, -1));
                 }
             }
             j = j + 1;

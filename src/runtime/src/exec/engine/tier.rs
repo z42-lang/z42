@@ -14,7 +14,7 @@ pub enum TierTarget<'a> { Site(usize), Existing(&'a Function) }
 
 pub struct OsrState<'a> {
     pub regs: &'a [Value],
-    pub method_type_args: &'a [String],
+    pub method_type_args: &'a [std::sync::Arc<str>],
     pub frame_id: u32,
     pub has_ref_writebacks: bool,
 }
@@ -62,7 +62,7 @@ pub trait TierBackend: Any + Send + Sync {
     fn raw_engine(&self) -> *const core::ffi::c_void {
         core::ptr::null()
     }
-    fn invoke(&self, ctx: &VmContext, target: TierTarget<'_>, args: CallArgs<'_>, method_type_args: &[String])
+    fn invoke(&self, ctx: &VmContext, target: TierTarget<'_>, args: CallArgs<'_>, method_type_args: &[std::sync::Arc<str>])
         -> Option<Result<ExecOutcome>>;
     fn osr(&self, ctx: &VmContext, func: &Function, header: usize, state: OsrState<'_>)
         -> Option<Result<ExecOutcome>>;
@@ -97,7 +97,7 @@ impl ActiveTier {
         (&*self.backend as &dyn Any).downcast_ref()
     }
     #[inline]
-    pub fn invoke(&self, ctx: &VmContext, target: TierTarget<'_>, args: CallArgs<'_>, method_type_args: &[String])
+    pub fn invoke(&self, ctx: &VmContext, target: TierTarget<'_>, args: CallArgs<'_>, method_type_args: &[std::sync::Arc<str>])
         -> Option<Result<ExecOutcome>> { self.backend.invoke(ctx, target, args, method_type_args) }
     pub fn osr(&self, ctx: &VmContext, func: &Function, header: usize, state: OsrState<'_>)
         -> Option<Result<ExecOutcome>> { self.backend.osr(ctx, func, header, state) }
@@ -203,7 +203,7 @@ impl OptimizingTier {
         ctx: &VmContext,
         site_id: usize,
         args: &CallArgs<'_>,
-        method_type_args: &[String],
+        method_type_args: &[std::sync::Arc<str>],
     ) -> Option<Result<ExecOutcome>> {
         let reborrowed = match *args {
             CallArgs::Values(v) => CallArgs::Values(v),
@@ -289,7 +289,7 @@ impl TierBackend for OptimizingTier {
         ctx: &VmContext,
         target: TierTarget<'_>,
         args: CallArgs<'_>,
-        method_type_args: &[String],
+        method_type_args: &[std::sync::Arc<str>],
     ) -> Option<Result<ExecOutcome>> {
         let (target_kind, site_id, func_ptr) = match target {
             TierTarget::Site(id) => (z42_abi::types::AbiTierTargetKind::SiteId, id, core::ptr::null()),
@@ -460,7 +460,7 @@ impl Engine for OptimizingEngine {
         module: &Module,
         func: &Function,
         args: CallArgs<'_>,
-        type_args: &[String],
+        type_args: &[std::sync::Arc<str>],
     ) -> Result<ExecOutcome> {
         let CallArgs::Values(values) = args else {
             bail!("JIT mode entry requires value arguments");
