@@ -554,11 +554,35 @@ pub(crate) fn str_from_chars(ctx: &VmContext, chars: &Value) -> Result<Str, Buil
     if b.is_empty() {
         return Ok(ctx.heap().alloc_str_known_ascii("", true));
     }
-    let mut out = String::with_capacity(b.len());
-    if let Some(chars) = b.packed_chars() {
-        out.extend(chars);
+    if let Some(u32s) = b.packed_char_u32s() {
+        if u32s.iter().all(|a| a.load(std::sync::atomic::Ordering::Relaxed) < 0x80) {
+            let mut ascii_ok = true;
+            if let Some(s) = unsafe {
+                ctx.heap().try_alloc_str_with(u32s.len(), Some(true), |dst| {
+                    let mut check = 0u32;
+                    for (d, a) in dst.iter_mut().zip(u32s) {
+                        let v = a.load(std::sync::atomic::Ordering::Relaxed);
+                        check |= v;
+                        *d = v as u8;
+                    }
+                    if (check & !0x7F) != 0 {
+                        ascii_ok = false;
+                        dst.fill(0);
+                    }
+                })
+            } {
+                if ascii_ok {
+                    return Ok(s);
+                }
+            }
+        }
+        let mut out = String::with_capacity(u32s.len());
+        for a in u32s {
+            out.push(char::from_u32(a.load(std::sync::atomic::Ordering::Relaxed)).unwrap_or('\0'));
+        }
         return Ok(ctx.heap().alloc_str(&out));
     }
+    let mut out = String::with_capacity(b.len());
     for v in b.iter_boxed() {
         match v {
             Value::Char(c) => out.push(c),

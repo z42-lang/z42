@@ -72,9 +72,21 @@ fn to_chars_empty() {
 #[test]
 fn from_chars_preserves_scalars_and_embedded_nul() {
     let ctx = VmContext::new();
-    for text in ["", "abc", "a\0é中😀\u{10ffff}"] {
+    let long_ascii = "x".repeat(4096);
+    let boundary_ascii = "\0abc\x7f";
+    let boundary_non_ascii = format!("{}\u{80}", "a".repeat(256));
+    for (text, expect_ascii) in [
+        ("", true),
+        ("abc", true),
+        (boundary_ascii, true),
+        (long_ascii.as_str(), true),
+        (boundary_non_ascii.as_str(), false),
+        ("a\0é中😀\u{10ffff}", false),
+    ] {
         let array = str_to_chars(&ctx, &text.into());
-        assert_eq!(&*str_from_chars(&ctx, &array).unwrap(), text);
+        let got = str_from_chars(&ctx, &array).unwrap();
+        assert_eq!(&*got, text);
+        assert_eq!(got.is_ascii(), expect_ascii);
     }
 }
 
