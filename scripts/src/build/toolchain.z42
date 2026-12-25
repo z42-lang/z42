@@ -50,6 +50,10 @@ int _ensureZ42b(string root) {
                           _toolchainCompileLibs(root));
 }
 
+string[] _toolchainSharedLibTomls() {
+    return new string[] { "src/toolchain/distribution/z42.toml" };
+}
+
 // 编齐所有平台无关的 workload 与工具链 .zpkg（不编 apphost 原生 stub、不做 publish），
 // 供 CI `package ci` 一次性打包分发，四平台 `package-host` 直接复用。
 int _ensureToolchainZpkgs(string root) {
@@ -58,6 +62,8 @@ int _ensureToolchainZpkgs(string root) {
     string driver = _driverZpkg(root, "release");
     string libs = _toolchainCompileLibs(root);
     int rc = _buildToolchainProjects(root, vm, driver, libs, _workloadTomls());
+    if (rc != 0) { return rc; }
+    rc = _buildToolchainProjects(root, vm, driver, libs, _toolchainSharedLibTomls());
     if (rc != 0) { return rc; }
     return _buildToolchainProjects(root, vm, driver, libs, _toolchainApphostTomls());
 }
