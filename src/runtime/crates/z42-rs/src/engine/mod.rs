@@ -3,6 +3,7 @@
 
 pub mod append;
 pub mod guarded_field;
+pub mod guarded_key;
 pub mod index_get;
 pub mod ir;
 pub mod layout;

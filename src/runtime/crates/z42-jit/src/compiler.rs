@@ -35,20 +35,22 @@ pub(crate) type VCallLeafPicBox = Box<[AtomicU64; VCALL_LEAF_PIC_SLOTS]>;
 pub(crate) const CALL_IC_APPEND: u8 = 1;
 pub(crate) const CALL_IC_INDEX_GET: u8 = 2;
 pub(crate) const CALL_IC_GUARDED_FIELD: u8 = 3;
+pub(crate) const CALL_IC_GUARDED_KEY: u8 = 4;
 
-/// Per-call-site inline monomorphic 2-arg call IC (`GuardedAppend` or `GuardedIndexGet`)
-/// pinned for the lifetime of compiled code.
+/// Per-call-site inline monomorphic call IC (`GuardedAppend`, `GuardedIndexGet`,
+/// `GuardedFieldGet`, or `GuardedKeyGet`) pinned for the lifetime of compiled code.
 ///
-/// Published by `jit_call_append` once the callee's barriers are settled: `ready_ptr` and
-/// `epoch_ptr` are written before `mono` is published with `Release` ordering so inline code
-/// reading `mono` with `Acquire` observes initialized barrier pointers. `kind` is immutable
-/// after allocation and distinguishes append vs index-get inline sites.
+/// Published once the callee's barriers are settled: auxiliary fields (`ready_ptr`,
+/// `epoch_ptr`, `tag_guard`, `extra`) are written before `mono` is published with
+/// `Release` ordering so inline code reading `mono` with `Acquire` observes initialized
+/// metadata. `kind` is immutable after allocation.
 #[repr(C)]
 pub(crate) struct JitAppendIc {
     pub(crate) mono: AtomicU64,
     pub(crate) ready_ptr: AtomicPtr<c_void>,
     pub(crate) epoch_ptr: AtomicPtr<c_void>,
     pub(crate) tag_guard: AtomicU64,
+    pub(crate) extra: AtomicU64,
     pub(crate) kind: u8,
 }
 
@@ -56,12 +58,14 @@ impl JitAppendIc {
     pub(crate) const READY_PTR_OFFSET: i32 = 8;
     pub(crate) const EPOCH_PTR_OFFSET: i32 = 16;
     pub(crate) const TAG_GUARD_OFFSET: i32 = 24;
+    pub(crate) const EXTRA_OFFSET: i32 = 32;
 
     const _ASSERT_LAYOUT: () = {
         assert!(core::mem::offset_of!(Self, mono) == 0);
         assert!(core::mem::offset_of!(Self, ready_ptr) == Self::READY_PTR_OFFSET as usize);
         assert!(core::mem::offset_of!(Self, epoch_ptr) == Self::EPOCH_PTR_OFFSET as usize);
         assert!(core::mem::offset_of!(Self, tag_guard) == Self::TAG_GUARD_OFFSET as usize);
+        assert!(core::mem::offset_of!(Self, extra) == Self::EXTRA_OFFSET as usize);
     };
 
     pub(crate) fn new(kind: u8) -> Self {
@@ -70,6 +74,7 @@ impl JitAppendIc {
             ready_ptr: AtomicPtr::new(core::ptr::null_mut()),
             epoch_ptr: AtomicPtr::new(core::ptr::null_mut()),
             tag_guard: AtomicU64::new(0),
+            extra: AtomicU64::new(0),
             kind,
         }
     }

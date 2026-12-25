@@ -40,6 +40,7 @@ mod barrier;
 mod field_ic;
 mod ic_append;
 mod ic_index_get;
+mod ic_key_get;
 mod ic_vcall;
 mod static_field;
 
