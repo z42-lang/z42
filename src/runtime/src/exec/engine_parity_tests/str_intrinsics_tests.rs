@@ -23,11 +23,16 @@ use std::sync::Arc;
 const GET_LENGTH: usize = 0;
 const CHAR_AT: usize = 1;
 const GET_ITEM: usize = 2;
-const LEN_VCALL: usize = 3;
-const AT_CALL: usize = 4;
-const AT_VCALL: usize = 5;
-const EQ_STR: usize = 6;
-const NE_STR: usize = 7;
+const GET_BYTE_LENGTH: usize = 3;
+const LEN_VCALL: usize = 4;
+const AT_CALL: usize = 5;
+const AT_VCALL: usize = 6;
+const BYTE_LEN_VCALL: usize = 7;
+const BYTE_LEN_CALL: usize = 8;
+const EQ_STR: usize = 9;
+const NE_STR: usize = 10;
+const EQ_STR_BR: usize = 11;
+const NE_STR_BR: usize = 12;
 
 fn func(name: &str, params: usize, regs: &[IrType], instr: Instruction, ret: u32) -> Function {
     Function::new(crate::zpkg::ir::Function {
@@ -48,6 +53,50 @@ fn func(name: &str, params: usize, regs: &[IrType], instr: Instruction, ret: u32
         max_reg: regs.len().saturating_sub(1) as u32,
         cold: None,
         reg_types: regs.into(),
+        block_index: std::collections::HashMap::new(),
+        branch_targets: Vec::new(),
+        frame_meta: std::sync::OnceLock::new(),
+    })
+}
+
+fn func_cmp_branch(name: &str, cmp: Instruction) -> Function {
+    use IrType::*;
+    Function::new(crate::zpkg::ir::Function {
+        name: name.into(),
+        param_count: 2,
+        ret_type: "i64".to_string(),
+        param_types: Box::new([]),
+        param_names: Box::new([]),
+        exec_mode: ExecMode::Jit,
+        blocks: vec![
+            BasicBlock {
+                label: "entry".into(),
+                instructions: vec![cmp],
+                terminator: Terminator::BrCond {
+                    cond: 2,
+                    true_label: "yes".into(),
+                    false_label: "no".into(),
+                },
+            },
+            BasicBlock {
+                label: "yes".into(),
+                instructions: vec![Instruction::ConstI64 { dst: 3, val: 1 }],
+                terminator: Terminator::Ret { reg: Some(3) },
+            },
+            BasicBlock {
+                label: "no".into(),
+                instructions: vec![Instruction::ConstI64 { dst: 3, val: 0 }],
+                terminator: Terminator::Ret { reg: Some(3) },
+            },
+        ],
+        is_static: false,
+        visibility: 0,
+        method_flags: 0,
+        min_arg: 0,
+        params_from: 0xFF,
+        max_reg: 3,
+        cold: None,
+        reg_types: vec![Str, Str, Bool, I64].into(),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
         frame_meta: std::sync::OnceLock::new(),
@@ -90,20 +139,24 @@ fn std_string_type() -> Arc<TypeDesc> {
     })
 }
 
-/// The `Std.String` wrappers as z42c emits them, plus three callers:
-/// `s.Length` (vcall), `s[i]` (static call of the chained `get_Item`) and
-/// `s.CharAt(i)` reached through a vcall.
+/// The `Std.String` wrappers as z42c emits them, plus callers for `Length`,
+/// `ByteLength`, `CharAt`, and string equality.
 fn module() -> Module {
     use IrType::*;
     let functions = vec![
         func("Std.String.get_Length", 1, &[Str, I64], builtin(1, "__str_length", &[0]), 1),
         func("Std.String.CharAt", 2, &[Str, I64, Char], builtin(2, "__str_char_at", &[0, 1]), 2),
         func("Std.String.get_Item", 2, &[Str, I64, Char], call(2, "Std.String.CharAt", &[0, 1]), 2),
+        func("Std.String.get_ByteLength", 1, &[Str, I64], builtin(1, "__str_byte_length", &[0]), 1),
         func("T.Len", 1, &[Str, I64], vcall(1, 0, "get_Length", &[]), 1),
         func("T.At", 2, &[Str, I64, Char], call(2, "Std.String.get_Item", &[0, 1]), 2),
         func("T.AtV", 2, &[Str, I64, Char], vcall(2, 0, "CharAt", &[1]), 2),
+        func("T.ByteLenV", 1, &[Str, I64], vcall(1, 0, "get_ByteLength", &[]), 1),
+        func("T.ByteLenC", 1, &[Str, I64], call(1, "Std.String.get_ByteLength", &[0]), 1),
         func("T.Eq", 2, &[Str, Str, Bool], Instruction::Eq { dst: 2, a: 0, b: 1 }, 2),
         func("T.Ne", 2, &[Str, Str, Bool], Instruction::Ne { dst: 2, a: 0, b: 1 }, 2),
+        func_cmp_branch("T.EqBr", Instruction::Eq { dst: 2, a: 0, b: 1 }),
+        func_cmp_branch("T.NeBr", Instruction::Ne { dst: 2, a: 0, b: 1 }),
     ];
     let func_index = functions.iter().enumerate().map(|(i, f)| (f.name.clone(), i)).collect();
     let mut type_registry = rustc_hash::FxHashMap::default();
@@ -169,7 +222,9 @@ fn run_jit(m: &Module, idx: usize, args: &[Value], init_pending: bool) -> (Strin
         Ok(ExecOutcome::Suspended) => "suspended".into(),
         Err(e) => thrown(&e.to_string()),
     };
-    let slow = [GET_LENGTH, CHAR_AT, GET_ITEM].iter().any(|&w| slot_probe(&vm, w).0 > 0)
+    let slow = [GET_LENGTH, CHAR_AT, GET_ITEM, GET_BYTE_LENGTH]
+        .iter()
+        .any(|&w| slot_probe(&vm, w).0 > 0)
         || crate::exec::services::dispatch_vcall_slow_hits() > vcall_before;
     (out, slow)
 }
@@ -204,10 +259,13 @@ fn string_identity_and_content_comparisons_match_the_interpreter() {
     let shared = s("shared");
     for args in [
         [shared.clone(), shared],
+        [s(""), s("")],
         [s("独立分配"), s("独立分配")],
         [s("left"), s("right")],
+        [s("same"), s("diff")],
+        [s("short"), s("longer")],
     ] {
-        for idx in [EQ_STR, NE_STR] {
+        for idx in [EQ_STR, NE_STR, EQ_STR_BR, NE_STR_BR] {
             let (actual, _) = run_jit(&m, idx, &args, false);
             assert_eq!(actual, run_interp(&m, idx, &args));
         }
@@ -230,6 +288,48 @@ fn length_of_null_throws_identically() {
     let m = module();
     let interp = run_interp(&m, LEN_VCALL, &[Value::Null]);
     assert_eq!(run_jit(&m, LEN_VCALL, &[Value::Null], false).0, interp);
+}
+
+#[test]
+fn byte_length_inline_on_ascii_and_utf8_both_call_shapes() {
+    for f in [BYTE_LEN_VCALL, BYTE_LEN_CALL] {
+        check(f, &[s("")], true, "I64(0)");
+        check(f, &[s("hello")], true, "I64(5)");
+        check(f, &[s("é")], true, "I64(2)");
+        check(f, &[s("😀")], true, "I64(4)");
+        check(f, &[s("héllo你")], true, "I64(9)");
+    }
+}
+
+#[test]
+fn byte_length_of_null_throws_identically() {
+    let m = module();
+    for f in [BYTE_LEN_VCALL, BYTE_LEN_CALL] {
+        let interp = run_interp(&m, f, &[Value::Null]);
+        assert_eq!(run_jit(&m, f, &[Value::Null], false).0, interp);
+    }
+}
+
+#[test]
+fn byte_length_unresolved_call_lowers_via_name_fallback() {
+    use z42_rs::engine::ir::IrStrIntrinsic;
+    let m = module();
+    let vm = VmContext::new();
+    vm.loader().install_lazy_loader(None, 0);
+    vm.core()
+        .loader()
+        .lazy_loader
+        .write()
+        .as_mut()
+        .unwrap()
+        .insert_type("Std.String".into(), std_string_type());
+    // Intentionally do NOT call `resolve_function_tokens` on `BYTE_LEN_CALL` so
+    // `method_id == UNRESOLVED` (matching cross-package interp lowering).
+    let lookup = crate::exec::ir_lower::lookup::CompileLookup { vm: &vm, module: &m };
+    let lowered = crate::exec::ir_lower::lower_function(&m.functions[BYTE_LEN_CALL], 1, &lookup)
+        .expect("lower");
+    assert_eq!(lowered.call_sites.len(), 1);
+    assert_eq!(lowered.call_sites[0].str_intrinsic, IrStrIntrinsic::ByteLength);
 }
 
 #[test]
@@ -263,8 +363,12 @@ fn static_call_with_a_pending_package_init_keeps_the_barrier_path() {
     let m = module();
     let (out, slow) = run_jit(&m, AT_CALL, &[s("hello"), Value::I64(1)], true);
     assert!(out.contains("Char('e')") && slow, "a pending package init closes the gate: {out}");
+    let (out, slow) = run_jit(&m, BYTE_LEN_CALL, &[s("héllo")], true);
+    assert!(out.contains("I64(6)") && slow, "a pending package init closes the gate: {out}");
     let (out, slow) = run_jit(&m, LEN_VCALL, &[s("hello")], true);
     assert!(out.contains("I64(5)") && !slow, "{out}");
+    let (out, slow) = run_jit(&m, BYTE_LEN_VCALL, &[s("héllo")], true);
+    assert!(out.contains("I64(6)") && !slow, "{out}");
 }
 
 #[test]
@@ -272,7 +376,7 @@ fn recognition_is_by_forwarded_builtin() {
     let id = |n| test_catalog().id_of(n).expect("builtin").0;
     assert_eq!(StrIntrinsic::of_builtin(id("__str_length"), test_catalog()), Some(StrIntrinsic::Length));
     assert_eq!(StrIntrinsic::of_builtin(id("__str_char_at"), test_catalog()), Some(StrIntrinsic::CharAt));
-    assert_eq!(StrIntrinsic::of_builtin(id("__str_byte_length"), test_catalog()), None);
+    assert_eq!(StrIntrinsic::of_builtin(id("__str_byte_length"), test_catalog()), Some(StrIntrinsic::ByteLength));
 }
 
 /// The native view of a handle (`object::string::jit_layout`) reads what the Rust accessors do.

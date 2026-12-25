@@ -1,4 +1,4 @@
-//! Inline string `Length` / `CharAt` intrinsics.
+//! Inline string `Length` / `ByteLength` / `CharAt` intrinsics.
 
 use super::ctx::TxCtx;
 use super::*;
@@ -8,7 +8,7 @@ const STR_INTRINSICS_SUPPORTED: bool = cfg!(target_pointer_width = "64");
 
 fn intrinsic_argc(k: IrStrIntrinsic) -> usize {
     match k {
-        IrStrIntrinsic::Length => 1,
+        IrStrIntrinsic::Length | IrStrIntrinsic::ByteLength => 1,
         IrStrIntrinsic::CharAt => 2,
         IrStrIntrinsic::None => 0,
     }
@@ -25,7 +25,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             return None;
         }
         let ok = args.len() == intrinsic_argc(k)
-            && (k == IrStrIntrinsic::Length || idx_int_ok(self.reg_types, args[1]));
+            && (matches!(k, IrStrIntrinsic::Length | IrStrIntrinsic::ByteLength)
+                || idx_int_ok(self.reg_types, args[1]));
         ok.then_some(k)
     }
 
@@ -77,22 +78,26 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .builder
             .ins()
             .band_imm_s(bits, self.layout.str_handle_addr_mask as i64);
-        let tflags = self
-            .builder
-            .ins()
-            .uload8(types::I32, flags, hdr, self.layout.str_flags_offset);
-        let ascii = self
-            .builder
-            .ins()
-            .band_imm_s(tflags, self.layout.str_ascii_bit as i64);
-        self.continue_if(ascii, slow_blk);
+        if k != IrStrIntrinsic::ByteLength {
+            let tflags = self
+                .builder
+                .ins()
+                .uload8(types::I32, flags, hdr, self.layout.str_flags_offset);
+            let ascii = self
+                .builder
+                .ins()
+                .band_imm_s(tflags, self.layout.str_ascii_bit as i64);
+            self.continue_if(ascii, slow_blk);
+        }
 
         let len = self
             .builder
             .ins()
             .uload32(flags, hdr, self.layout.str_len_offset);
         match k {
-            IrStrIntrinsic::Length => self.store_promoted_or_i64(dst, len),
+            IrStrIntrinsic::Length | IrStrIntrinsic::ByteLength => {
+                self.store_promoted_or_i64(dst, len)
+            }
             IrStrIntrinsic::CharAt => {
                 let idx_reg = operands[1];
                 let idx = if self.is_promoted(idx_reg) {
