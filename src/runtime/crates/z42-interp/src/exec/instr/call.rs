@@ -170,7 +170,7 @@ pub(super) unsafe fn exec_call<const DEBUG: bool>(
     let (target_plan, callee_id) = if let Some(plan) = cached {
         (plan, Some(token as usize))
     } else {
-        unsafe { (engine.services.frame.set_top_frame_pc)(thread, linear_offset) };
+        let _pc = unsafe { crate::runtime::frame::TopPcGuard::new(&engine.services, thread, linear_offset) };
         match unsafe {
             bind_call_slow(engine, thread, module, fname, args, token_ptr, frame, dst,
                 caller_func, ir, block_idx, instr_idx)
@@ -182,7 +182,7 @@ pub(super) unsafe fn exec_call<const DEBUG: bool>(
 
     // Fast path: barriers settled & no symbol ambiguity -> zero Core FFI!
     if !unsafe { target_plan.call_barriers_clear() } {
-        unsafe { (engine.services.frame.set_top_frame_pc)(thread, linear_offset) };
+        let _pc = unsafe { crate::runtime::frame::TopPcGuard::new(&engine.services, thread, linear_offset) };
         let st = unsafe {
             (engine.services.dispatch.run_call_barriers)(thread, module, target_plan.func, 1)
         };
@@ -195,7 +195,7 @@ pub(super) unsafe fn exec_call<const DEBUG: bool>(
 
     if effective_mta.len == 0 {
         if target_plan.has_direct_field_reader != 0 {
-            unsafe { (engine.services.frame.set_top_frame_pc)(thread, linear_offset) };
+            let _pc = unsafe { crate::runtime::frame::TopPcGuard::new(&engine.services, thread, linear_offset) };
             let mut hit: u8 = 0;
             let mut out = AbiValue::NULL;
             let st = unsafe {
@@ -223,7 +223,7 @@ pub(super) unsafe fn exec_call<const DEBUG: bool>(
         if target_plan.forward_token != unresolved
             && args_slice.len() == target_plan.param_count as usize
         {
-            unsafe { (engine.services.frame.set_top_frame_pc)(thread, linear_offset) };
+            let _pc = unsafe { crate::runtime::frame::TopPcGuard::new(&engine.services, thread, linear_offset) };
             let mut out = AbiValue::NULL;
             let st = if args_slice.len() == 1 {
                 let arg0 = match frame.get(args_slice[0]) {
@@ -284,7 +284,7 @@ pub(super) unsafe fn exec_call<const DEBUG: bool>(
                 .iter()
                 .any(|&r| frame.regs().get(r as usize).is_some_and(|v| v.tag == value_tag::REF));
             if !has_ref {
-                unsafe { (engine.services.frame.set_top_frame_pc)(thread, linear_offset) };
+                let _pc = unsafe { crate::runtime::frame::TopPcGuard::new(&engine.services, thread, linear_offset) };
                 let call_args = AbiCallArgs::registers(
                     frame.regs().as_ptr(),
                     frame.regs().len(),
@@ -570,7 +570,7 @@ pub(super) unsafe fn exec_call_indirect(
         }
     }
 
-    unsafe { (engine.services.frame.set_top_frame_pc)(thread, linear_offset) };
+    let _pc = unsafe { crate::runtime::frame::TopPcGuard::new(&engine.services, thread, linear_offset) };
     let mut fn_id: u32 = engine.services.layout.unresolved_token;
     let mut has_env: u8 = 0;
     let mut env_val = AbiValue::NULL;

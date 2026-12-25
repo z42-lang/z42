@@ -200,6 +200,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     module,
                     symbol,
                     args,
+                    linear_offset,
                     ..
                 } = self.aux_sites[site as usize]
                 else {
@@ -210,9 +211,10 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let (mp, ml) = self.span_val(module);
                 let (np, nl) = self.span_val(symbol);
                 let (ap, al) = self.reg_span_val(args);
+                let off_val = self.builder.ins().iconst(types::I32, linear_offset as i64);
                 let inst = self.builder.ins().call(
                     self.hr_native_module,
-                    &[self.frame_val, self.ctx_val, d, mp, ml, np, nl, ap, al],
+                    &[self.frame_val, self.ctx_val, d, mp, ml, np, nl, ap, al, off_val],
                 );
                 let ret = self.builder.inst_results(inst)[0];
                 self.check(ret);

@@ -316,6 +316,7 @@ fn enter_nested_pushes_inline_and_falls_back_at_bounds() {
     assert_eq!(mock.pop_hits.load(Ordering::Relaxed), 0);
     assert_eq!(mock.frame_stack.len, 1);
     assert_eq!(mock.frame_stack.depth.load(Ordering::Relaxed), 1);
+    assert_eq!(slots[0].pc, PC_UNSET, "parent frame pc must reset on nested FrameGuard drop");
 
     // 2. Stack limit exceeded must delegate to enter_interp_frame.
     mock.stack_limit = usize::MAX;

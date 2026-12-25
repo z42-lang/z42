@@ -3217,3 +3217,123 @@ fn prologue_selective_nulling_sets_gc_root_mask_and_skips_promoted_slots() {
     }
 }
 
+#[test]
+fn prologue_tight_masks_skip_dead_prim_and_non_gc_temps_and_narrow_gc_root_mask() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
+    static NULL_HELPER_CALLS: AtomicUsize = AtomicUsize::new(0);
+    unsafe extern "C" fn stub_null_locals(regs: *mut AbiValue, start: usize, end: usize) {
+        NULL_HELPER_CALLS.fetch_add(1, Ordering::Relaxed);
+        unsafe { crate::helpers::call::jit_null_locals(regs, start, end) };
+    }
+
+    let mut layout: VmLayout = unsafe { core::mem::zeroed() };
+    layout.abi_version = VM_LAYOUT_VERSION;
+    layout.struct_size = core::mem::size_of::<VmLayout>() as u32;
+    layout.value_stride = core::mem::size_of::<AbiValue>() as i64;
+    layout.jit_frame_regs_ptr_offset = core::mem::offset_of!(TestFrame, regs_ptr) as i32;
+    layout.jit_frame_ret_offset = core::mem::offset_of!(TestFrame, ret) as i32;
+    layout.jit_frame_has_ret_offset = core::mem::offset_of!(TestFrame, has_ret) as i32;
+    layout.vm_stack_limit_offset = core::mem::offset_of!(TestCtx, stack_limit) as i32;
+    layout.vm_safepoint_skip_offset = core::mem::offset_of!(TestCtx, safepoint_skip) as i32;
+    let symbols = [
+        HelperSymbol::new("jit_stack_overflow", stub_void as *const c_void),
+        HelperSymbol::new("jit_check_safepoint_slow", stub_void as *const c_void),
+        HelperSymbol::new("jit_null_locals", stub_null_locals as *const c_void),
+    ];
+    let mut compiler =
+        LazyCompiler::setup(layout, &symbols, IrCompilerConfig::default()).unwrap();
+
+    // 22 regs (> INLINE_NULL_LOCAL_LIMIT = 16):
+    //   r0: param (Bool)
+    //   r1..=r12: definitely-assigned Char locals (not promoted, written before read)
+    //   r13..=r18: dead-def Char locals (written, never read)
+    //   r19: conditionally-assigned Char (only written in b1, read in b3) -> nulled, NOT in gc_root_mask
+    //   r20: live Ref local (read by b3 if needed / kept in both null_mask and gc_root_mask)
+    //   r21: I32 return sink
+    let mut rt = vec![IrType::Char; 22];
+    rt[0] = IrType::Bool;
+    rt[20] = IrType::Ref;
+    rt[21] = IrType::I32;
+
+    let mut insns = Vec::new();
+    // b0: write r1..=r18, branch on r0 -> b1, b2
+    for r in 1..=18u32 {
+        insns.push(IrInsn::ConstChar { dst: r, val: (b'a' as u32) + r });
+    }
+    let b0_len = insns.len() as u32;
+    // b1: write r19, jump b3
+    insns.push(IrInsn::ConstChar { dst: 19, val: b'Z' as u32 });
+    let b1_start = b0_len;
+    // b2: jump b3 (leaves r19 unwritten!)
+    let b2_start = insns.len() as u32;
+    // b3: read r1..=r12 + r19 + r20 via Copy/Eq/RetVal
+    let b3_start = insns.len() as u32;
+    for r in 1..=12u32 {
+        insns.push(IrInsn::Copy { dst: 21, src: r });
+    }
+    insns.push(IrInsn::Copy { dst: 21, src: 19 });
+    insns.push(IrInsn::Copy { dst: 21, src: 20 });
+    let b3_len = insns.len() as u32 - b3_start;
+
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: b0_len,
+            terminator: IrTerm::BrCond {
+                cond: 0,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: b1_start,
+            insns_len: 1,
+            terminator: IrTerm::Br { target: 3 },
+        },
+        IrBlock {
+            insns_start: b2_start,
+            insns_len: 0,
+            terminator: IrTerm::Br { target: 3 },
+        },
+        IrBlock {
+            insns_start: b3_start,
+            insns_len: b3_len,
+            terminator: IrTerm::RetVal { reg: 19 },
+        },
+    ];
+    let func = IrFunction {
+        abi_version: IR_VERSION,
+        struct_size: core::mem::size_of::<IrFunction>() as u32,
+        name: AbiStr::from_str("tight_null_22"),
+        max_reg: 21,
+        param_count: 1,
+        reg_types_ptr: rt.as_ptr(),
+        reg_types_len: rt.len(),
+        blocks_ptr: blocks.as_ptr(),
+        blocks_len: blocks.len(),
+        insns_ptr: insns.as_ptr(),
+        insns_len: insns.len(),
+        ..IrFunction::EMPTY
+    };
+    let (code, gc_root_mask) = compiler.compile_fn_with_mask(&func, None).unwrap();
+
+    // Only param r0 and live Ref r20 belong in gc_root_mask; r19 is nulled only.
+    assert_eq!(gc_root_mask, [(1u64 << 0) | (1u64 << 20), 0]);
+
+    // Take false branch (r0 = false): r19 must have been nulled in prologue and returned as TAG_NULL.
+    let sentinel = AbiValue::from_i64(0x5A5A);
+    let mut regs = [sentinel; 22];
+    regs[0] = AbiValue { tag: TAG_BOOL, _pad: [0; 7], payload: 0 };
+    NULL_HELPER_CALLS.store(0, Ordering::Relaxed);
+    let (rc, ret) = unsafe { invoke(code, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(
+        NULL_HELPER_CALLS.load(Ordering::Relaxed),
+        0,
+        "22-reg function with only 2 live null slots must inline nulling instead of calling jit_null_locals"
+    );
+    assert_eq!(regs[19].tag, TAG_NULL);
+    assert_eq!(regs[20].tag, TAG_NULL);
+    assert_eq!(ret.unwrap().tag, TAG_NULL);
+}

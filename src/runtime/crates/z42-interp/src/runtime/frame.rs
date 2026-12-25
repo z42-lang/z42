@@ -507,6 +507,53 @@ fn undefined_reg(reg: u32) -> String {
 /// RAII guard enrolling `frame.native.regs` as a Core GC root + stack-trace row
 /// and popping it before `frame` drops and recycles its register buffer.
 /// Also carries optional debugger activation state returned by `enter_interp_frame`.
+/// Sentinel matching Core's `frames::PC_UNSET`: top frame has no active call site PC.
+pub(crate) const PC_UNSET: u32 = u32::MAX;
+
+/// Stamp the running thread's top `VmFrame::pc` inline via `AbiFrameStack` (0 FFI calls).
+#[inline(always)]
+pub(crate) unsafe fn inline_set_top_pc(
+    services: &crate::runtime::ServiceBundle,
+    thread: ThreadHandle,
+    pc: u32,
+) {
+    let fs = unsafe { services.frame_stack_ptr(thread) };
+    if !fs.is_null() {
+        let len = unsafe { (*fs).len };
+        if len > 0 {
+            unsafe { (*(*fs).ptr.add(len - 1)).pc = pc };
+            return;
+        }
+    }
+    unsafe { (services.frame.set_top_frame_pc)(thread, pc) };
+}
+
+/// RAII guard that stamps the running thread's top `VmFrame::pc` for the duration of a
+/// call/barrier and resets it to [`PC_UNSET`] on every exit path.
+pub(crate) struct TopPcGuard<'a> {
+    services: &'a crate::runtime::ServiceBundle,
+    thread: ThreadHandle,
+}
+
+impl<'a> TopPcGuard<'a> {
+    #[inline(always)]
+    pub(crate) unsafe fn new(
+        services: &'a crate::runtime::ServiceBundle,
+        thread: ThreadHandle,
+        pc: u32,
+    ) -> Self {
+        unsafe { inline_set_top_pc(services, thread, pc) };
+        Self { services, thread }
+    }
+}
+
+impl Drop for TopPcGuard<'_> {
+    #[inline(always)]
+    fn drop(&mut self) {
+        unsafe { inline_set_top_pc(self.services, self.thread, PC_UNSET) };
+    }
+}
+
 pub(crate) struct FrameGuard {
     pop_frame: unsafe extern "C" fn(ThreadHandle),
     debugger_leave: unsafe extern "C" fn(ThreadHandle, usize),
@@ -514,6 +561,7 @@ pub(crate) struct FrameGuard {
     thread: ThreadHandle,
     dbg_depth: usize,
     pub(crate) dbg_active: bool,
+    stamped_caller_pc: bool,
 }
 
 impl FrameGuard {
@@ -548,6 +596,7 @@ impl FrameGuard {
             thread,
             dbg_depth,
             dbg_active: rc == 1,
+            stamped_caller_pc: caller_pc != PC_UNSET,
         };
         if rc == 2 {
             // Frame was pushed before stack-guard failed; dropping `guard` pops it.
@@ -613,7 +662,8 @@ impl FrameGuard {
             if sp >= limit && len > 0 && len < h.cap {
                 frame.sync_native_regs();
                 let regs_buf_ptr = (&frame.native.regs) as *const AbiRegBuffer;
-                if caller_pc != u32::MAX {
+                let stamped = caller_pc != PC_UNSET;
+                if stamped {
                     unsafe { (*h.ptr.add(len - 1)).pc = caller_pc };
                 }
                 let tagged_regs = regs_buf_ptr
@@ -623,7 +673,7 @@ impl FrameGuard {
                     h.ptr.add(len).write(z42_rs::engine::services::AbiVmFrame {
                         func,
                         regs: tagged_regs,
-                        pc: u32::MAX,
+                        pc: PC_UNSET,
                         arena_seq: h.arena_seq,
                         stack_obj_base: h.stack_obj_base,
                         stack_arr_base: h.stack_arr_base,
@@ -642,6 +692,7 @@ impl FrameGuard {
                     thread,
                     dbg_depth: 0,
                     dbg_active: false,
+                    stamped_caller_pc: stamped,
                 });
             }
         }
@@ -692,6 +743,7 @@ impl FrameGuard {
             thread,
             dbg_depth,
             dbg_active: rc == 1,
+            stamped_caller_pc: caller_pc != PC_UNSET,
         };
         if rc == 2 {
             return Err(());
@@ -714,6 +766,9 @@ impl Drop for FrameGuard {
                 let top = unsafe { &*h.ptr.add(new_len) };
                 if h.arena_seq == top.arena_seq {
                     h.len = new_len;
+                    if self.stamped_caller_pc {
+                        unsafe { (*h.ptr.add(new_len - 1)).pc = PC_UNSET };
+                    }
                     h.depth
                         .store(new_len, core::sync::atomic::Ordering::Relaxed);
                     return;
@@ -721,6 +776,12 @@ impl Drop for FrameGuard {
             }
         }
         unsafe { (self.pop_frame)(self.thread) };
+        if self.stamped_caller_pc && !self.frame_stack.is_null() {
+            let h = unsafe { &mut *self.frame_stack };
+            if h.len > 0 {
+                unsafe { (*h.ptr.add(h.len - 1)).pc = PC_UNSET };
+            }
+        }
     }
 }
 

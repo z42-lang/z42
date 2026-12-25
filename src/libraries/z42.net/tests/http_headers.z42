@@ -69,3 +69,23 @@ void test_iteration_preserves_insertion_order() {
     Assert.Equal("C", h.GetNameAt(2));
     Assert.Equal("3", h.GetValueAt(2));
 }
+
+[Test]
+void test_set_deduplicates_in_place_and_grows() {
+    var h = new HttpHeaders();
+    h.Add("Content-Type", "text/plain");
+    h.Add("X-Custom", "first");
+    h.Add("x-custom", "second");
+    h.Add("Accept", "*/*");
+    h.Set("X-Custom", "only");
+    Assert.Equal(3, h.Count());
+    Assert.Equal("X-Custom", h.GetNameAt(1));
+    Assert.Equal("only", h.GetValueAt(1));
+    Assert.Equal("Accept", h.GetNameAt(2));
+
+    for (int i = 0; i < 16; i = i + 1) {
+        h.Add("X-H-" + i.ToString(), "v" + i.ToString());
+    }
+    Assert.Equal(19, h.Count());
+    Assert.Equal("v15", h.Get("x-h-15"));
+}

@@ -4,6 +4,7 @@ using Std.Encoding;
 using Std.IO;
 using Std.Net.Sockets;
 using Std.Net.WebSockets;
+using Std.Text;
 
 /// 每个 HTTP/HTTPS 请求的服务端处理上下文。
 ///
@@ -245,31 +246,37 @@ public class HttpServerContext {
 
     private void _applyConnectionHeader(HttpHeaders respHeaders) {
         string reqConn = this.Request.Headers.Get("Connection");
-        bool clientWantsClose = reqConn != null && reqConn.ToLower().Contains("close");
-        if (!respHeaders.Contains("Connection")) {
+        bool clientWantsClose = HttpHeaders.ContainsIgnoreCase(reqConn, "close");
+        string? chosen = respHeaders.Get("Connection");
+        if (chosen == null) {
             if (this.KeepAliveDefault && !clientWantsClose) {
-                respHeaders.Set("Connection", "keep-alive");
+                respHeaders.Add("Connection", "keep-alive");
                 this.ShouldCloseConnection = false;
             } else {
-                respHeaders.Set("Connection", "close");
+                respHeaders.Add("Connection", "close");
                 this.ShouldCloseConnection = true;
             }
         } else {
-            string chosen = respHeaders.Get("Connection");
-            this.ShouldCloseConnection = clientWantsClose || (chosen != null && chosen.ToLower().Contains("close"));
+            this.ShouldCloseConnection = clientWantsClose || HttpHeaders.ContainsIgnoreCase(chosen, "close");
         }
     }
 
     private static byte[] _encodeResponseHead(int statusCode, string reasonPhrase, HttpHeaders headers) {
-        string head = "HTTP/1.1 " + Int32.ToString(statusCode) + " " + reasonPhrase + "\r\n";
-        int i = 0;
+        var sb = new StringBuilder();
+        sb.Append("HTTP/1.1 ");
+        sb.Append(Int32.ToString(statusCode));
+        sb.Append(" ");
+        sb.Append(reasonPhrase);
+        sb.Append("\r\n");
         int n = headers.Count();
-        while (i < n) {
-            head = head + headers.GetNameAt(i) + ": " + headers.GetValueAt(i) + "\r\n";
-            i = i + 1;
+        for (int i = 0; i < n; i = i + 1) {
+            sb.Append(headers.GetNameAt(i));
+            sb.Append(": ");
+            sb.Append(headers.GetValueAt(i));
+            sb.Append("\r\n");
         }
-        head = head + "\r\n";
-        return Utf8.GetBytes(head);
+        sb.Append("\r\n");
+        return Utf8.GetBytes(sb.ToString());
     }
 
     private static void _streamFixed(Stream src, Stream dst, long expectedLen) {
