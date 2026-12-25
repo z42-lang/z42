@@ -18,8 +18,11 @@ string _builderWorkerVm() {
 }
 
 Process _builderWorkerProcess(string vm, string program) {
+    return _builderWorkerProcessWithMode(vm, program, RuntimeConfig.Get("mode"));
+}
+
+Process _builderWorkerProcessWithMode(string vm, string program, string? mode) {
     Process command = new Process(vm);
-    string? mode = RuntimeConfig.Get("mode");
-    if (mode != null) { command.Arg("--mode").Arg(mode); }
+    if (mode != null && mode.Length > 0) { command.Arg("--mode").Arg(mode); }
     return command.Arg(program).Arg("--");
 }
