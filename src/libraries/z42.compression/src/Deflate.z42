@@ -1,7 +1,5 @@
 namespace Std.Compression;
 
-using Std.IO;
-
 /// 裸 DEFLATE（RFC 1951）：无帧头、无校验和；一次性 `byte[]` 压缩/解压及流式封装。
 public static class Deflate {
     [Native(lib = "z42_compression", entry = "__deflate_compress")]

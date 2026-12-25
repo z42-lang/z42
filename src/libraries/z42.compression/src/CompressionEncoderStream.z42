@@ -1,7 +1,5 @@
 namespace Std.Compression;
 
-using Std.IO;
-
 /// 写通式压缩编码流：调用方写入明文，流即时压缩并转发给被包装的 `dest`。对应
 /// `Gzip.WrapWrite(...)` 等门面的返回类型，也可直接构造。
 ///

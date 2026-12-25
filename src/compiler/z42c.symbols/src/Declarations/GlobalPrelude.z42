@@ -380,11 +380,14 @@ public static class GlobalPrelude {
     private static bool _isRootGlobalPath(string checkPath, bool hasRelPath, string commonDir, int realCount) {
         if (checkPath == "Global.z42" || checkPath == "src/Global.z42") { return true; }
         string dir = GlobalPrelude._dirOf(checkPath);
-        if (dir.StartsWith("src/") || dir.Contains("/src/")) { return false; }
         if (hasRelPath) {
-            return realCount > 1 && dir == commonDir;
+            return realCount > 1 && dir == commonDir && dir.IndexOf('/') < 0 && dir != "src";
         }
-        if (dir.EndsWith("/src")) { return true; }
+        string parent = GlobalPrelude._dirOf(dir);
+        if (dir.EndsWith("/src")) {
+            return parent != "src" && !parent.EndsWith("/src");
+        }
+        if (dir.StartsWith("src/") || parent == "src" || parent.EndsWith("/src")) { return false; }
         if (realCount > 1) { return dir == commonDir; }
         return dir == "" || checkPath.StartsWith("/");
     }

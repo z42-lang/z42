@@ -4,7 +4,7 @@
 //! live in [`leaf_scalar`]; heap/object/array/struct/ref/native/pin leaf opcodes live in
 //! [`leaf_memory`].
 
-mod call;
+pub(crate) mod call;
 mod leaf_memory;
 mod leaf_scalar;
 

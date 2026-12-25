@@ -5,7 +5,6 @@
 namespace Z42Builder;
 
 using Std.Collections;
-using Std.IO;
 
 int _cmdNew(NewCommand cmd) {
     int selectors = (cmd.Template.Length > 0 ? 1 : 0) + (cmd.Lib ? 1 : 0) + (cmd.Plugin ? 1 : 0);
