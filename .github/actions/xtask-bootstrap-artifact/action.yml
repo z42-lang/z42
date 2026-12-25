@@ -80,12 +80,6 @@ runs:
         name: z42vm-linux-x64
         path: artifacts/build/runtime/release-dynamic
 
-    # upload-artifact 不保留可执行位。
-    - name: Restore exec bit
-      if: ${{ inputs.vm == 'prebuilt' && runner.os == 'Linux' && runner.arch == 'X64' }}
-      shell: bash
-      run: chmod +x artifacts/build/runtime/release-dynamic/z42vm && artifacts/build/runtime/release-dynamic/z42vm --version
-
     # z42c + stdlib + xtask + z42b (.zpkg products) → restored at their repo-relative
     # build-tree locations (`xtask package ci` snapshot). 所有宿主都取同一份 linux 产物（zpkg 与宿主无关）。
     - name: Download toolchain artifact
@@ -122,21 +116,15 @@ runs:
       shell: bash
       run: echo "$GITHUB_WORKSPACE/.github/ci" >> "$GITHUB_PATH"
 
-    # The shim uses the seed SDK, independently of the VM being checked.
-    - name: Validate simulator host VM
+    - name: Validate prebuilt host VM (linux-x64)
+      if: ${{ inputs.vm == 'prebuilt' && runner.os == 'Linux' && runner.arch == 'X64' }}
+      shell: bash
+      run: xtask ci verify-prebuilt-vm --rid linux-x64
+
+    - name: Validate simulator host VM (macos-arm64)
       if: ${{ inputs.vm == 'prebuilt-macos-arm64' }}
       shell: bash
-      run: |
-        set -euo pipefail
-        test "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64
-        bin=artifacts/build/runtime/release-dynamic
-        for lib in libz42 libz42_interp libz42_jit libz42_compression libz42_crypto; do
-          test -s "$bin/$lib.dylib" || { echo "Missing host library: $lib.dylib" >&2; exit 1; }
-        done
-        chmod +x "$bin/z42vm"
-        reported=$("$bin/z42vm" --version)
-        [[ "$reported" == "z42vm "[0-9]* ]] || { echo "Invalid simulator host VM version output" >&2; exit 1; }
-        GITHUB_OUTPUT='' xtask ci verify-release-version --version "${reported#z42vm }"
+      run: xtask ci verify-prebuilt-vm --rid macos-arm64
 
     # z42vm + native cdylibs (libz42, libz42_compression, …) — host-matched, fresh.
     # `xtask build runtime` = the workspace `cargo build --release` (target-dir

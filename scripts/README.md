@@ -17,9 +17,9 @@
 | `check` | 静态检查与 xtask 契约回归 | 聚合 `docs` / `xtask`；叶子 `doc-links` / `diagcodes` / `doc-lints` / `layout` / `readme-tree` / `flows` / `ci-shell` / `proc-env` / `versions` / `vscode-syntax` 等 |
 | `package` | 组装开发态/发行包与发布汇总 | `dev-sdk` / `ci` / `sdk [--verify]` / `runtime` / `workload` / `release`（`--archive` 出归档） |
 | `flow` | 按改动规划、执行与导出依赖图 | `plan` / `run` / `graph` / `check` / `layout` |
-| `ci` | GitHub Actions 调度与发布控制 | `test-host` / `main-scope` / `refresh-plan` / `check-publication` / `publish-nightly` / `upload-release` / `supersede` / `bench-scope` / `check-installers` |
+| `ci` | GitHub Actions 调度、宿主/设备测试编排与发布控制 | `test-host` / `test-ios` / `test-android` / `verify-prebuilt-vm` / `enable-kvm` / `main-scope` / `refresh-plan` / `check-publication` / `publish-nightly` / `upload-release` / `supersede` / `bench-scope` / `check-installers` |
 | `setup` | 本机与 CI 平台依赖安装 / 校验 | `setup [--os android\|ios\|wasm]` / `setup vscode` / `setup book-tools` / `setup wasm-opt` / `setup check` |
-| `bench` / `profile` | 性能基准、A/B 回归与单脚本剖析 | `bench [--quick\|--ab\|--micro-ab\|stdlib\|vm\|check\|prepare]` / `profile <script>` |
+| `bench` / `profile` | 性能基准、A/B 回归、缓存预热与单脚本剖析 | `bench [--quick\|--ab\|--micro-ab\|stdlib\|vm\|warm\|seed-base\|check\|prepare]` / `profile <script>` |
 | `clean` / `run` | 清理产物 / 透传调用 launcher | `clean [tests\|bench\|intermediate\|all]` / `run <zpkg\|.z42>` |
 
 ## 基础用法
@@ -232,6 +232,8 @@ scripts/
     │   ├── github.z42            GitHub API 传输层（可注入，离线自检用假实现）
     │   ├── host.z42              `ci test-host`：按共享计划选本机要跑的 stage 与 stdlib 矩阵
     │   ├── host_selfcheck.z42    宿主验证策略回归
+    │   ├── device.z42            `ci verify-prebuilt-vm` / `ci enable-kvm` / `ci test-ios` / `ci test-android`：预建宿主 VM 校验与模拟器执行编排
+    │   ├── device_selfcheck.z42  `setup-z42-sdk` 安装器委派、Android 模拟器运行器与 `.github/` 全量 `xtask` 委派纪律回归
     │   ├── main_scope.z42        `ci main-scope`：main 累计验证范围与是否需要发布
     │   ├── main_scope_selfcheck.z42  main-scope 回归
     │   ├── refresh.z42           `ci refresh-plan`：排队中的 main 任务对照已验证祖先 / 已发布资产刷新计划
@@ -262,7 +264,7 @@ scripts/
     │   ├── ci_installers_selfcheck.z42  原生安装器离线回归（进程替身，无 Shell 探针）
     │   └── vscode.z42            生成 z42.tmLanguage.json + **`check vscode-syntax` 门**
     ├── bench/              性能测量：bench
-        ├── command.z42           `bench` 族的命令类（不带子命令 = e2e；stdlib / vm / targets）
+        ├── command.z42           `bench` 族的命令类（不带子命令 = e2e；stdlib / vm / warm / seed-base / targets）
         ├── bench.z42 / baseline.z42  e2e 场景捕获 / 离线 baseline 对比
         ├── ab.z42 / statistics.z42  同 runner e2e A/B 编排 / 两层共用的判定数学（`--ab-selftest`）
         ├── statistics_selfcheck.z42  判定数学的纯函数夹具（`--ab-selftest` 的执行体）
@@ -272,7 +274,7 @@ scripts/
         ├── micro.z42 / micro_selfcheck.z42  脚本 micro A/B 整轮捕获、可疑复测与失败传播（本地 / CI 共用）
         ├── micro_scope_selfcheck.z42  micro A/B 的 owner 范围回归，随 micro 自检跑
         ├── micro_report.z42      每次捕获的计时、范围与结果报告
-        ├── vm.z42 / vm_selfcheck.z42  Rust VM Criterion runner 与真实 Cargo 夹具
+        ├── vm.z42 / vm_selfcheck.z42  Rust VM Criterion runner、缓存预热 / 基线依赖拷贝与真实 Cargo 夹具
         ├── criterion.z42         Criterion 置信区间报告
         ├── thresholds.z42 / thresholds_selfcheck.z42  bench 门禁阈值的单源（各模式默认值、停顿三元组、CI 门禁阈值）及其与 bench-pr.yml 的对账
         └── verdict_selfcheck.z42  `bench check`：入库判定夹具与退出码
@@ -289,7 +291,7 @@ scripts/
 ### 目录分层规则
 
 `src/common/` 提供路径、进程、文件系统与共享索引操作，不反调命令实现；其中 `common/harness/` 是 test 与
-bench 共用的执行机制，只被这两族调用。命令入口负责解析参数，具体处理函数按职责放在 `build/`、`test/`、
+bench 共用的执行机制（`unit_projects.z42` 的单元工程集同时供 `flow/unit_projects.z42` 规划切片）。命令入口负责解析参数，具体处理函数按职责放在 `build/`、`test/`、
 `package/`、`setup/`、`bench/`、`profile/`、`flow/`、`ci/`。`test/` 负责组合构建、执行与静态检查（静态检查在 `test/check/`，对外仍是
 `xtask check <name>`；VSCode 检查复用 `setup/` 的生成逻辑）。`test/` 下按被测对象分子目录：产品用例放回所属组件，
 xtask 的计划 / 调度回归作为 `*_selfcheck.z42` 与被测模块放在一起、接入对应自检；断言统一用 `common/selfcheck.z42` 的
@@ -299,9 +301,9 @@ xtask 的计划 / 调度回归作为 `*_selfcheck.z42` 与被测模块放在一�
 被两个以上族用到的东西，就该上移到 `src/common/`——最底层的文件系统原语在
 `src/common/fs.z42`，路径布局在 `src/common/layout.z42`，外部工具探测在 `src/common/toolset.z42`。
 
-> ⚠️ **编译器不会拦你**：namespace 扁平（`Z42Xtask`）+ `include = ["src/**/*.z42"]`，
-> 任何文件都能裸名调任何文件的函数，反向依赖不会报错、只会让人读代码时在目录间打转。
-> 这条规则只能靠 review 守。
+> ⚠️ **扁平命名空间的分层门禁**：namespace 扁平（`Z42Xtask`）+ `include = ["src/**/*.z42"]`，
+> 编译器自身不拦截反向调用；`src/flow/consumers_selfcheck.z42`（随 `xtask check xtask` 与 GREEN 运行）
+> 机械扫描标识符引用，禁止 `common/` 反向引用各命令族或 `common/harness/`，并限制 `common/harness/` 只被 `test/`、`bench/`、自检（`*_selfcheck.z42` / `flow/selfcheck.z42`）及规划切片（`flow/unit_projects.z42` → `unit_projects.z42`）消费。
 
 ### 文件命名规则
 

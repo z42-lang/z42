@@ -95,16 +95,7 @@ jobs:
           XTASK_VALIDATION_BASE: ${{ steps.main_scope.outputs.validation_base }}
           XTASK_VALIDATION_FULL: ${{ steps.main_scope.outputs.validation_full }}
         shell: bash
-        run: |
-          args=()
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
-            if [ "${XTASK_VALIDATION_FULL:-}" = false ] && [ -n "${XTASK_VALIDATION_BASE:-}" ]; then
-              args+=(--base "${XTASK_VALIDATION_BASE:-}")
-            else
-              args+=(--full)
-            fi
-          fi
-          xtask flow plan --event-file "${GITHUB_EVENT_PATH:?GitHub event path is required}" "${args[@]}" --out artifacts/ci-plan.json --github-output "$GITHUB_OUTPUT"
+        run: xtask flow plan --event-file "${GITHUB_EVENT_PATH:?GitHub event path is required}" --main-scope --out artifacts/ci-plan.json --github-output "$GITHUB_OUTPUT"
 
       - name: Setup Rust for selected runner fixtures
         if: steps.filter.outputs.rust_tools == 'true'
@@ -173,10 +164,6 @@ jobs:
         if: steps.refresh.outputs.needed != 'false' && steps.refresh.outputs.platform_package != 'false' && (needs.changes.outputs.platform_package == 'true')
         run: |
           set -euo pipefail
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            sudo apt-get update -qq
-            sudo apt-get install -y gdb
-          fi
           xtask build runtime --rid host --linkage dynamic --profile debug
           xtask package runtime --linkage dynamic --profile debug --no-build --verify
 
@@ -283,8 +270,10 @@ jobs:
         if: steps.refresh.outputs.needed != 'false'
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src/runtime -> ../../artifacts/build/runtime
-          shared-key: test-host-v1
+          workspaces: |
+            src/runtime -> ../../artifacts/build/runtime
+            src/runtime -> ../../artifacts/build/runtime/components/tests/runtime
+          shared-key: test-host-v2
 
       # 每条腿都用上一版 nightly 的 z42c 种子从源码自举（自举纪律保证能编过），之后一切经 xtask。
       - name: Bootstrap toolchain (nightly z42c seed → current source)
@@ -397,42 +386,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Download current-sdk-ubuntu-latest
+      - name: Download current-sdk-ubuntu-latest into .z42
         uses: actions/download-artifact@v8
         with:
           name: current-sdk-ubuntu-latest
-          path: .z42-dl
-      - name: Compile + run via ONLY the downloaded toolchain (consume smoke)
+          path: .z42
+      # .z42 无预编译 xtask.zpkg 与 apphost：.github/ci/xtask 先用这套 current-sdk 的 z42vm + z42c.driver.zpkg
+      # 编译 xtask.zpkg，再直接在这套工具链上解包共享 goldens 并执行 INTERP e2e（含 cross-zpkg 与 multi-exe）。
+      - name: Compile xtask and run INTERP e2e via ONLY the downloaded current-sdk
         shell: bash
-        run: |
-          set -euo pipefail
-          TC="$PWD/.z42-dl"
-          chmod +x "$TC/bin/z42vm"
-          ls "$TC/programs/z42c/" "$TC/libs/" >/dev/null
-          # 直接调 driver 时由 Z42_HOME 给出编译器目录 <sdk>/programs/z42c（xtask 的 z42.project / z42.build 是 deploy = "sdk"）；
-          # 运行期侧车的 ${Z42_HOME}/programs/z42c 由 VM 从自己的位置展开——下面的 `build -h` 就是实测。
-          Z42_HOME="$TC" Z42_LIBS="$TC/libs" "$TC/bin/z42vm" "$TC/programs/z42c/z42c.driver.zpkg" --mode interp -- \
-            build scripts/xtask.z42.toml --release --output-dir "$RUNNER_TEMP/consume-out"
-          test -f "$RUNNER_TEMP/consume-out/xtask.zpkg" \
-            || { echo "::error::current-sdk compile failed — no xtask.zpkg"; exit 1; }
-          # execute the just-compiled zpkg on the toolchain's z42vm (proves run, not just compile)
-          Z42_LIBS="$TC/libs" "$TC/bin/z42vm" "$RUNNER_TEMP/consume-out/xtask.zpkg" -- build -h
-          echo "✅ current-sdk compiles AND runs (cross-job, self-contained)"
-      # current-sdk 里带着只编一次的 golden .zbc；解到规范镜像位置，`--no-rebuild` 直接跑（interp / jit 跑同一份字节）。
-      - name: Extract bundled goldens (shared compiled asset)
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p artifacts/build
-          tar -xf .z42-dl/goldens.tar -C artifacts/build
-      # 无筛选的 e2e 已包含 cross-zpkg 与 multi-exe；golden 消费共享字节，夹具使用下载的工具链编跑一次。
-      - name: Run INTERP e2e (shared goldens + cross-zpkg + multi-exe)
-        shell: bash
-        run: |
-          set -euo pipefail
-          TC="$PWD/.z42-dl"
-          Z42_LIBS="$TC/libs" "$TC/bin/z42vm" "$RUNNER_TEMP/consume-out/xtask.zpkg" -- \
-            --toolchain "$TC" test e2e --mode interp --no-rebuild --jobs 4
+        run: ./.github/ci/xtask --toolchain "$PWD/.z42" test e2e --mode interp --no-rebuild --goldens-archive .z42/goldens.tar --jobs 4
 
   # ── VM goldens 的 JIT 门：覆盖 x86_64 SysV (linux-x64)、AArch64 (linux-arm64) 与 Win64 (windows-x64) 三种 ABI。
   # test-host 只跑 interp；每条腿复用同一份平台无关 goldens.tar，单 job 跑全量 JIT。
@@ -468,19 +431,11 @@ jobs:
         with:
           name: current-sdk-ubuntu-latest
           path: .z42-dl
-      - name: Extract bundled goldens
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p artifacts/build
-          tar -xf .z42-dl/goldens.tar -C artifacts/build
 
       - name: VM goldens — JIT mode
         shell: bash
-        run: |
-          set -euo pipefail
-          # --no-rebuild：直接跑共享 .zbc；--shard 1/1 跑全量 golden 且不重复执行 cross-zpkg / multi-exe。
-          xtask test e2e --mode jit --no-rebuild --shard 1/1 --jobs=4
+        # --no-rebuild：直接跑共享 .zbc；--shard 1/1 跑全量 golden 且不重复执行 cross-zpkg / multi-exe。
+        run: xtask test e2e --mode jit --no-rebuild --goldens-archive .z42-dl/goldens.tar --shard 1/1 --jobs=4
 
   # The planner emits JIT shards and interpreter runs not already assigned to test-host.
   stdlib-consistency:
@@ -831,10 +786,7 @@ jobs:
         id: aggregate
         if: steps.stale.outputs.stale != 'true'
         shell: bash
-        run: |
-          set -euo pipefail
-          ls -la artifacts/packages/
-          xtask package release nightly --channel nightly --tag nightly --version nightly
+        run: xtask package release nightly --channel nightly --tag nightly --version nightly
 
       - name: Signal nightly publishing
         if: github.event_name == 'push' && steps.stale.outputs.stale == 'false'
@@ -901,19 +853,7 @@ jobs:
           path: .runtime-pack-wasm
       - name: Prime Playwright (node deps + Chromium + OS libs)
         shell: bash
-        run: |
-          set -euo pipefail
-          # node deps go into the staged host copy (where `test app wasm` runs Playwright).
-          xtask test app wasm stage
-          cd artifacts/intermediate/toolchain/workload/wasm/host/tests
-          npm ci --no-audit --no-fund
-          # Ubuntu runners often already have the Chromium libraries. Avoid updating
-          # unrelated apt repositories unless the pinned browser fails to start.
-          npx playwright install chromium
-          if ! npx playwright screenshot --browser chromium --timeout 15000 about:blank "$RUNNER_TEMP/chromium-probe.png"; then
-            npx playwright install-deps chromium
-            npx playwright screenshot --browser chromium --timeout 15000 about:blank "$RUNNER_TEMP/chromium-probe.png"
-          fi
+        run: xtask test app wasm prime
       # 整条设备流水线就是一条命令，与本地相同（test-layout §6）；Z42_RUNTIME_DIR 跳过 rust-lld 重编。
       - name: xtask test app wasm (shard ${{ matrix.shard }}/3)
         shell: bash
@@ -993,12 +933,6 @@ jobs:
       checks: write
     steps:
       - uses: actions/checkout@v7
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
-            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
       - uses: ./.github/actions/setup-android-gradle
       - name: Setup Android NDK r30
         uses: nttld/setup-ndk@v1
@@ -1013,6 +947,8 @@ jobs:
         with:
           name: runtime-pack-android
           path: .runtime-pack-android
+      - name: Enable KVM
+        run: xtask ci enable-kvm
       # 冷启动、不缓存 AVD 快照（可选的后续提速）。一条命令跑完整条流水线；action 只提供模拟器，z42b 复用已连上的设备。
       - name: xtask test app android on emulator (shard ${{ matrix.shard }}/3)
         uses: reactivecircus/android-emulator-runner@v2
@@ -1033,10 +969,8 @@ jobs:
           # -memory 4096：默认约 2GB 跑嵌入语料会 OOM。-no-snapshot：冷启动，不读写快照。
           emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 4096
           disable-animations: true
-          # Must stay ONE line: the runner executes each `script:` line in a separate
-          # `sh -c`, so the multi-line body (logcat capture + z42b run + tombstones)
-          # lives in .github/scripts/android-emulator-test.sh.
-          script: bash "$GITHUB_WORKSPACE/.github/scripts/android-emulator-test.sh"
+          # Must stay ONE line: the runner executes each `script:` line in a separate `sh -c`.
+          script: '"$GITHUB_WORKSPACE/.github/ci/xtask" ci test-android'
       - name: Upload Android logcat + tombstones (crash diagnostics)
         if: always()
         uses: actions/upload-artifact@v7

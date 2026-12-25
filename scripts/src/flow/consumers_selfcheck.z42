@@ -100,17 +100,75 @@ bool _flowIsReturnType(string before) {
     return true;
 }
 
-// 文件引用到的 common 助手：逐字符切出标识符去查定义表。整行注释里的提及不算引用。
+// 切出单行代码中的标识符：跳过 // 行尾注释、字符与普通/逐字字符串字面量，仅保留 $"..." 插值槽 {expr} 内的代码。
+string[] _flowCodeTokens(string line) {
+    var tokens = new List<string>();
+    int i = 0;
+    while (i < line.Length) {
+        char c = line.CharAt(i);
+        if (c == '/' && i + 1 < line.Length && line.CharAt(i + 1) == '/') { break; }
+        if (c == '\'') {
+            i = i + 1;
+            while (i < line.Length && line.CharAt(i) != '\'') { i = line.CharAt(i) == '\\' ? i + 2 : i + 1; }
+            i = i + 1;
+            continue;
+        }
+        if (c == '@' && i + 1 < line.Length && line.CharAt(i + 1) == '"') {
+            i = i + 2;
+            while (i < line.Length) {
+                if (line.CharAt(i) == '"' && i + 1 < line.Length && line.CharAt(i + 1) == '"') { i = i + 2; continue; }
+                if (line.CharAt(i) == '"') { i = i + 1; break; }
+                i = i + 1;
+            }
+            continue;
+        }
+        if (c == '$' && i + 1 < line.Length && line.CharAt(i + 1) == '"') {
+            i = i + 2;
+            int depth = 0;
+            while (i < line.Length) {
+                char sc = line.CharAt(i);
+                if (depth == 0) {
+                    if (sc == '\\') { i = i + 2; continue; }
+                    if (sc == '{' && i + 1 < line.Length && line.CharAt(i + 1) == '{') { i = i + 2; continue; }
+                    if (sc == '{') { depth = 1; i = i + 1; continue; }
+                    if (sc == '"') { i = i + 1; break; }
+                    i = i + 1;
+                } else {
+                    if (sc == '{') { depth = depth + 1; i = i + 1; continue; }
+                    if (sc == '}') { depth = depth - 1; i = i + 1; continue; }
+                    if (sc == '"') {
+                        i = i + 1;
+                        while (i < line.Length && line.CharAt(i) != '"') { i = line.CharAt(i) == '\\' ? i + 2 : i + 1; }
+                        i = i + 1;
+                        continue;
+                    }
+                    if (!_isIdentStart(sc)) { i = i + 1; continue; }
+                    int s0 = i;
+                    while (i < line.Length && _isIdentChar(line.CharAt(i))) { i = i + 1; }
+                    tokens.Add(line.Substring(s0, i - s0));
+                }
+            }
+            continue;
+        }
+        if (c == '"') {
+            i = i + 1;
+            while (i < line.Length && line.CharAt(i) != '"') { i = line.CharAt(i) == '\\' ? i + 2 : i + 1; }
+            i = i + 1;
+            continue;
+        }
+        if (!_isIdentStart(c)) { i = i + 1; continue; }
+        int start = i;
+        while (i < line.Length && _isIdentChar(line.CharAt(i))) { i = i + 1; }
+        tokens.Add(line.Substring(start, i - start));
+    }
+    return tokens.ToArray();
+}
+
+// 文件引用到的 common 助手：按代码标识符查定义表。注释与字符串文本里的提及不算引用。
 void _flowScanConsumers(string file, string text, Dictionary<string, string> names, List<string> duplicate,
     Dictionary<string, List<string>> consumers) {
     foreach (var line in text.Replace("\r\n", "\n").Split("\n")) {
-        if (line.TrimStart().StartsWith("//")) { continue; }
-        int i = 0;
-        while (i < line.Length) {
-            if (!_isIdentStart(line.CharAt(i))) { i = i + 1; continue; }
-            int start = i;
-            while (i < line.Length && _isIdentChar(line.CharAt(i))) { i = i + 1; }
-            string token = line.Substring(start, i - start);
+        foreach (var token in _flowCodeTokens(line)) {
             if (!names.ContainsKey(token) || duplicate.Contains(token)) { continue; }
             string owner = names[token];
             if (owner == file || !owner.StartsWith("scripts/src/common/")) { continue; }
@@ -168,4 +226,54 @@ void _flowHelperCoverageChecks(FlowConfig cfg, string root) {
     }
     _gateAssert(missing.Count == 0, "shared helpers select every consumer's validation:\n  " + String.Join("\n  ", _sortedStrings(missing.ToArray())));
     Console.WriteLine("  ✓ shared helpers: every consumer's validation is selected by the helper's rule");
+    _flowLayeringChecks(texts, names, duplicate, consumers);
+}
+
+bool _flowIsCommonBase(string path) {
+    return path.StartsWith("scripts/src/common/") && !path.StartsWith("scripts/src/common/harness/");
+}
+
+// 机械校验 scripts/README.md「目录分层规则」：
+//   1. scripts/src/common/*.z42 不得反向引用命令族或 common/harness/ 定义的符号；
+//   2. scripts/src/common/harness/*.z42 不得反向引用命令族定义的符号，且只被 common/harness/、test/、bench/、
+//      自检（*_selfcheck.z42 / flow/selfcheck.z42）及规划切片（flow/unit_projects.z42 -> unit_projects.z42）消费。
+void _flowLayeringChecks(Dictionary<string, string> texts, Dictionary<string, string> names,
+    List<string> duplicate, Dictionary<string, List<string>> consumers) {
+    string[] sample = _flowCodeTokens("string s = \"Main\"; string t = $\"skip {_ok(\"inner\")}\"; // _ignored");
+    _gateAssert(String.Join(",", sample) == "string,s,string,t,_ok", "code tokenizer skips comments and string text while keeping interpolation expressions");
+    var violations = new List<string>();
+    foreach (var file in texts.Keys()) {
+        bool isBase = _flowIsCommonBase(file);
+        bool isHarness = file.StartsWith("scripts/src/common/harness/");
+        if (!isBase && !isHarness) { continue; }
+        foreach (var line in texts[file].Replace("\r\n", "\n").Split("\n")) {
+            foreach (var token in _flowCodeTokens(line)) {
+                if (!names.ContainsKey(token) || duplicate.Contains(token)) { continue; }
+                string owner = names[token];
+                if (owner == file) { continue; }
+                bool allowed = isBase ? _flowIsCommonBase(owner) : owner.StartsWith("scripts/src/common/");
+                if (!allowed) {
+                    string edge = file + " -> " + owner + " (" + token + ")";
+                    if (!violations.Contains(edge)) { violations.Add(edge); }
+                }
+            }
+        }
+    }
+    foreach (var owner in consumers.Keys()) {
+        if (!owner.StartsWith("scripts/src/common/harness/")) { continue; }
+        foreach (var user in consumers[owner]) {
+            bool ok = user.StartsWith("scripts/src/common/harness/")
+                || user.StartsWith("scripts/src/test/")
+                || user.StartsWith("scripts/src/bench/")
+                || user == "scripts/src/flow/selfcheck.z42"
+                || user.EndsWith("_selfcheck.z42")
+                || (owner == "scripts/src/common/harness/unit_projects.z42" && user == "scripts/src/flow/unit_projects.z42");
+            if (!ok) {
+                string edge = user + " consumes harness helper " + owner;
+                if (!violations.Contains(edge)) { violations.Add(edge); }
+            }
+        }
+    }
+    _gateAssert(violations.Count == 0, "xtask directory layering violations:\n  " + String.Join("\n  ", _sortedStrings(violations.ToArray())));
+    Console.WriteLine("  ✓ xtask layering: common/ and common/harness/ have zero reverse dependencies");
 }

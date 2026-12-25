@@ -553,6 +553,12 @@ include = ["src/toolchain/**"]
 select = ["stdlib", "toolchain", "platform", "compiler"]
 
 [[inputs]]
+id = "device-ci-executor"
+include = ["scripts/src/ci/device.z42"]
+select = ["xtask", "android", "ios"]
+publish = false
+
+[[inputs]]
 id = "ci-control"
 include = ["scripts/src/ci/**"]
 select = ["xtask"]
@@ -660,7 +666,7 @@ select = ["xtask", "runtime", "vm", "bench-measure"]
 
 [[inputs]]
 id = "android-executor"
-include = ["scripts/src/test/app/android*.z42", ".github/actions/setup-android-gradle/**", ".github/scripts/android-emulator-test.sh"]
+include = ["scripts/src/test/app/android*.z42", ".github/actions/setup-android-gradle/**"]
 select = ["xtask", "android"]
 publish = false
 
@@ -706,8 +712,7 @@ publish = false
 # 这一条由 consumers_selfcheck.z42 机械核对：谁引用了 common 下助手定义的名字，谁那条规则的测试义务就得在助手的规则里。
 # 基准测量是独立的义务，不随助手继承。
 [[inputs]]
-# 黄金语料的遍历助手还带着几个通用小函数（_sortStrings、_enumDirsSorted、_firstLine）：
-# 打包、安装脚本、嵌入式语料和编译器增量测试都调它。
+# 黄金语料的枚举与入口推导助手：build test（含 Rust 运行时字节码样例）、e2e、SDK 验证、嵌入式语料与编译器增量测试共用。
 id = "golden-corpus-walk"
 include = ["scripts/src/common/golden.z42"]
 select = ["xtask", "green", "platform", "sdk", "runtime", "vm"]
@@ -750,6 +755,30 @@ publish = false
 id = "unit-harness-executor"
 include = ["scripts/src/common/harness/tooling.z42", "scripts/src/common/harness/manifest_targets.z42", "scripts/src/common/harness/package_units.z42", "scripts/src/test/tooling.z42"]
 select = ["toolchain", "stdlib", "compiler", "bench-stdlib"]
+publish = false
+
+[[inputs]]
+id = "execution-profile-harness"
+include = ["scripts/src/common/harness/execution_profile.z42"]
+select = ["xtask", "e2e", "vm", "stdlib", "compiler", "platform", "sdk", "bench-verdict", "bench-stdlib", "bench-integration"]
+publish = false
+
+[[inputs]]
+id = "golden-assets-builder"
+include = ["scripts/src/build/golden_assets.z42"]
+select = ["xtask", "e2e", "vm", "runtime", "sdk"]
+publish = false
+
+[[inputs]]
+id = "toolchain-builder"
+include = ["scripts/src/build/toolchain.z42"]
+select = ["xtask", "toolchain", "examples", "platform", "sdk"]
+publish = true
+
+[[inputs]]
+id = "seed-bootstrap-builder"
+include = ["scripts/src/build/seed.z42"]
+select = ["xtask", "build-compiler", "build-stdlib", "compiler"]
 publish = false
 
 [[inputs]]

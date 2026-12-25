@@ -24,15 +24,23 @@ string _componentArtifactExecutable(string json) {
     throw new CliException("Cargo did not produce the component integration test executable");
 }
 
-int _componentBuild(string root, string profile) {
+int _componentBuild(string root, string profile, bool withVerifyTest = false) {
     // One graph unifies the shared core's features for both dynamic backends and host.
+    // Packaging builds only need production bins/libs; compiling --all-targets under
+    // release-dynamic wastes minutes on unit tests, 17 other integration tests and Criterion benches.
+    string outDir = _componentCargoOut(root, profile);
+    if (!withVerifyTest) {
+        int rc = _componentCargo(root, profile).Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;
+        if (rc != 0) { return rc; }
+        return _componentBuildDesktopAux(root, profile, outDir);
+    }
     Process build = _componentCargo(root, profile)
-        .Arg("--all-targets").Arg("--message-format=json-render-diagnostics");
+        .Arg("--bins").Arg("--lib").Arg("--test").Arg("engine_components")
+        .Arg("--message-format=json-render-diagnostics");
     // Development targets and every library are in one graph, so transitive
     // dependency features cannot produce a second, incompatible core image.
     ProcessResult result = build.Stderr(Stdio.Inherit()).Run();
     if (result.ExitCode != 0) { return result.ExitCode; }
-    string outDir = _componentCargoOut(root, profile);
     File.WriteAllText(Path.Join(outDir, "component-test-executable.txt"),
         _componentArtifactExecutable(result.Stdout));
     return _componentBuildDesktopAux(root, profile, outDir);
@@ -69,7 +77,7 @@ int _componentBuildStatic(string root, string profile) {
 }
 
 int _componentBuildPlatform(string root, string rid, string profile) {
-    if (_ridCategory(rid) == "desktop") { return _componentBuild(root, profile); }
+    if (_ridCategory(rid) == "desktop") { return _componentBuild(root, profile, true); }
     if (rid == "browser-wasm") { throw new CliException("browser WASM uses static components; native dynamic loading is unavailable"); }
     Process build = _componentPlatformGraph(root, rid, profile, true);
     return _execIn(build, Path.Join(root, "src/runtime"));

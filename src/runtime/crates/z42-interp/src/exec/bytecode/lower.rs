@@ -475,6 +475,22 @@ pub(super) fn lower_body_insn(
                 }
             }
         }
+        ObjNew { dst, site } => {
+            if let Ok(site_u16) = u16::try_from(site) {
+                BcOp::ObjNew {
+                    dst: dst as u16,
+                    site: site_u16,
+                    block,
+                    ii,
+                }
+            } else {
+                BcOp::ExecIr {
+                    block,
+                    ii,
+                    abs_insn,
+                }
+            }
+        }
         _ => BcOp::ExecIr {
             block,
             ii,

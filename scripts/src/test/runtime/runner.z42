@@ -6,6 +6,7 @@ using Std.Time;
 using Std.Json;
 using Std.Cli;
 using Std.Collections;
+using Std.Threading;
 
 // 完整 runtime harness 与 GREEN 窄版的 Cargo 测试配置。
 Process _runtimeTestCargo(string verb) {
@@ -105,9 +106,12 @@ int _verifyRuntimeBackendDependencies() {
 int _runtimeTestRunHarnesses(bool libOnly) {
     int dependencies = _verifyRuntimeBackendDependencies(); if (dependencies != 0) { return dependencies; }
     int fixtures = _prepareRuntimeFixtures(); if (fixtures != 0) { return fixtures; }
-    // Build every harness and production dependency in one Cargo graph.
+    // Build every harness and production dependency in one Cargo graph (omit --benches,
+    // which are skipped below and compiled separately by xtask bench).
     Process cargo = _runtimeTestCargo("build");
-    cargo = libOnly ? cargo.Arg("--tests").Arg("--examples") : cargo.Arg("--all-targets");
+    cargo = libOnly
+        ? cargo.Arg("--tests").Arg("--examples")
+        : cargo.Arg("--lib").Arg("--bins").Arg("--tests").Arg("--examples");
     ProcessResult build = cargo
         .Arg("--message-format=json-render-diagnostics").Stderr(Stdio.Inherit()).Run();
     if (build.ExitCode != 0) { return build.ExitCode; }
@@ -141,7 +145,7 @@ int _runtimeTestRunHarnesses(bool libOnly) {
             .Env("CARGO_TARGET_DIR", _runtimeTestTarget()), directory); if (c != 0) { return c; }
     }
     if (libOnly) { return 0; }
-    return _runtimeTestCargoFor("test", Path.Join(_runtimeTestTarget(), "docs"))
+    return _runtimeTestCargo("test")
         .Arg("--doc").Env("RUST_MIN_STACK", "8388608")
         .Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;
 }
@@ -222,7 +226,7 @@ int _testRuntimeUnits() {
 // asserted collection floor is what makes that safe — if the default changes, or a policy
 // change stops the collector firing, the count collapses and this stage goes red rather
 // than silently testing nothing.
-int _testGcModeWorkload(string label, string modeEnv, string nurseryEnv, string budgetEnv,
+int _testGcModeWorkload(string label, string outSubdir, string modeEnv, string nurseryEnv, string budgetEnv,
                         int minCycles, int jobs) {
     string root = _root();
     string vm = _builtVm(root, "release");
@@ -237,9 +241,8 @@ int _testGcModeWorkload(string label, string modeEnv, string nurseryEnv, string 
         // 显式给并行度：`z42c build` 的默认值是 min(4, 核数)，而回收次数在多线程下随平台与时序
         // 剧烈波动 ⇒ 串行腿钉 1 以保持确定性。
         .Arg("--jobs").Arg(jobs.ToString())
-        // 产物进 runtime 的 tests/ 输出，不落 `src/compiler/z42c.semantics/dist`
-        // （这次构建只为给 GC 施压，产物本身没人用）。
-        .Arg("--output-dir").Arg(_workOut(root, "src/runtime", "gc-modes"))
+        // 产物进 runtime 的 tests/ 输出，按腿隔离目录以支持两条单线程腿并发执行。
+        .Arg("--output-dir").Arg(Path.Join(_workOut(root, "src/runtime", "gc-modes"), outSubdir))
         .Env("Z42_GC_TRACE", "1");
     if (modeEnv != "")    { p = p.Env("Z42_GC_MODE", modeEnv); }
     if (nurseryEnv != "") { p = p.Env("Z42_GC_NURSERY_BYTES", nurseryEnv); }
@@ -275,14 +278,21 @@ int _countGcCycles(string stderrText) {
 }
 
 int _testGcModes() {
-    // The default leg: mode UNSET on purpose — see the note above.
-    int c = _testGcModeWorkload("default mode, nursery 1M", "", "1M", "", 120, 1);
-    if (c != 0) { return c; }
-    c = _testGcModeWorkload("Z42_GC_MODE=stw, budget 16M", "stw", "", "16M", 20, 1);
-    if (c != 0) { return c; }
+    // 两条单线程腿各自独立输出目录并并发执行（合占 2 核），保持每条腿内部的确定性回收次数。
+    int[] serialRc = new int[2];
+    Parallel.ForThreads(0, 2, (int idx) => {
+        if (idx == 0) {
+            // The default leg: mode UNSET on purpose — see the note above.
+            serialRc[0] = _testGcModeWorkload("default mode, nursery 1M", "default-1m", "", "1M", "", 120, 1);
+        } else {
+            serialRc[1] = _testGcModeWorkload("Z42_GC_MODE=stw, budget 16M", "stw-16m", "stw", "", "16M", 20, 1);
+        }
+    }, 2);
+    if (serialRc[0] != 0) { return serialRc[0]; }
+    if (serialRc[1] != 0) { return serialRc[1]; }
     // 多线程编译腿：分代写屏障一类漏洞（年轻对象写进老对象不标脏卡）只在 `--jobs 4` + 小年轻代下
     // 才稳定复现 —— 串行腿撞不上。回收次数在多线程下不确定（多个线程同时越过
     // 阈值时请求会合并），下限只用来抓「回收器完全没被触发」，不追求压测强度（那由上面的串行腿保证）。
-    return _testGcModeWorkload("default mode, nursery 1M, --jobs 4", "", "1M", "", 20, 4);
+    return _testGcModeWorkload("default mode, nursery 1M, --jobs 4", "default-1m-j4", "", "1M", "", 20, 4);
 }
 

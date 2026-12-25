@@ -157,7 +157,7 @@ void _relCheckEditorArchive(string root, string dist, string label, string sums,
 void _relCanonicalEntries(string archive) {
     bool zip = archive.EndsWith(".zip");
     Process list;
-    if (!zip) { list = _relTarTool().Arg("-tf"); }
+    if (!zip) { list = _tarTool().Arg("-tf"); }
     else if (Platform.IsWindows()) { list = _relWindowsZipTar().Arg("-tf"); }
     else { list = new Process("unzip").Arg("-Z1"); }
     foreach (var entry in list.Arg(archive).Run().EnsureSuccess().Stdout.Replace("\r\n", "\n").Split("\n")) {
@@ -199,7 +199,7 @@ void _relTarRoundtrip(string work) {
     _gateAssert(_exec(_relTar(source, archive)) == 0, "tar roundtrip");
     _relCanonicalEntries(archive);
     string target = Path.Join(work, "tar output"); Directory.Create(target);
-    _relTarTool().Arg("-xf").Arg(archive).Arg("-C").Arg(target).Run().EnsureSuccess();
+    _tarTool().Arg("-xf").Arg(archive).Arg("-C").Arg(target).Run().EnsureSuccess();
     _gateAssert(File.ReadAllText(Path.Join(target, "bin/tool")) == File.ReadAllText(tool), "tar preserves nested file bytes");
     _relCheckBinary(Path.Join(target, "bin/payload"));
     foreach (var name in names) {
@@ -215,7 +215,7 @@ void _relTarRoundtrip(string work) {
     string empty = Path.Join(work, "empty input"); Directory.Create(empty);
     string emptyArchive = Path.Join(work, "empty.tar.gz");
     _gateAssert(_exec(_relTar(empty, emptyArchive)) == 0, "empty tar");
-    _gateAssert(_relTarTool().Arg("-tf").Arg(emptyArchive).Run().EnsureSuccess().Stdout.Length == 0, "empty tar has no synthetic root");
+    _gateAssert(_tarTool().Arg("-tf").Arg(emptyArchive).Run().EnsureSuccess().Stdout.Length == 0, "empty tar has no synthetic root");
 }
 
 byte[] _relBinaryPayload() { return new byte[]{ 0, 255, 128, 10, 13, 0, 42 }; }

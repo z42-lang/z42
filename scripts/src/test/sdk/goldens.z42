@@ -84,13 +84,7 @@ int[] _distRunMode(string mode, _DistCase[] cases, string[] zbcs, bool[] compile
 // golden），不超核数；GitHub 4 核 runner 上 = 4，与 test-host 的 e2e goldens（jobs=4）同一量级。
 // `Z42_DIST_JOBS` 逃生舱：不改代码在 CI 上试别的值（1 = 退回串行）。
 int _distRunJobs() {
-    string ov = Environment.GetEnvironmentVariable("Z42_DIST_JOBS", "");
-    if (ov.Length > 0) {
-        try { int v = int.Parse(ov); if (v > 0) { return v; } } catch (Exception e) { }
-    }
-    int cpu = OperatingSystem.CpuCount();
-    if (cpu < 1) { return 1; }
-    return cpu < 8 ? cpu : 8;
+    return _envJobs("Z42_DIST_JOBS", 8);
 }
 
 // ── Case shape + enumeration ───────────────────────────────────────────────

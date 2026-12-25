@@ -44,7 +44,7 @@ internal static class _HttpResponseParser {
         _LineReader lr = head.Reader;
         string te = headers.Get("Transfer-Encoding");
         byte[] body;
-        if (te != null && te.ToLower() == "chunked") {
+        if (te != null && HttpHeaders.EqualsIgnoreCase(te, "chunked")) {
             body = _HttpResponseParser._readChunkedBody(stream, lr);
         } else {
             string cl = headers.Get("Content-Length");

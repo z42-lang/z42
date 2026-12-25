@@ -29,14 +29,6 @@ ProjectManifest _loadManifestOr(string tomlPath) {
     catch (Exception e) { return null; }
 }
 
-// Explicit [[test]]/[[bench]]/[[example]] targets for a kind (empty when none).
-RunTarget[] _explicitTargets(ProjectManifest m, string kind) {
-    if (m == null) { return new RunTarget[0]; }
-    if (kind == "bench")   { return m.Benches; }
-    if (kind == "example") { return m.Examples; }
-    return m.Tests;
-}
-
 // ── per-package driver (called by _testPkgsCore, test/stdlib/runner.z42) ──────
 
 // 跑一个 lib 的 test/bench：**直接转发 z42b**——清单校验、发现规则、孤儿源守卫、并行 worker 与
@@ -132,11 +124,6 @@ class MicroBenchAgg {
         this._addReportObject(root, lib);
         Console.WriteLine("  captured " + lib);
         return 1;
-    }
-
-    // Parse one z42b `--format json` module output; append each benchmark's stats.
-    internal void addModuleJson(string moduleJson, string lib) {
-        this._addReportObject(JsonValue.Parse(moduleJson.Trim()), lib);
     }
 
     private void _addReportObject(JsonValue root, string lib) {

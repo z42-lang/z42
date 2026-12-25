@@ -247,28 +247,16 @@ string _artifactsDir(string root) { return Path.Join(root, "artifacts"); }
 // artifacts/intermediate/ — 不是编译产物、也不是发布资产的一切（见上方「build/ 与 intermediate/」）。
 string _intermediateDir(string root) { return Path.Join(_artifactsDir(root), "intermediate"); }
 
-// 旧的共享工作目录桶 artifacts/tmp 与更早的 artifacts/.scratch —— 只供 `xtask clean all` 清理旧工作树
-// 里的残留。不要往这里写：工作目录归 intermediate/ 下的 owner（见上方「build/ 与 intermediate/」）。
-string _legacyTmpDir(string root) { return Path.Join(_artifactsDir(root), "tmp"); }
-string _legacyScratchDir(string root) { return Path.Join(_artifactsDir(root), ".scratch"); }
-
 // artifacts/tools — downloaded third-party tools (node / android-sdk / gradle / playwright).
 string _toolsDir(string root) { return Path.Join(_artifactsDir(root), "tools"); }
 
 // artifacts/.z42 — the local dev SDK assembled by `package dev-sdk` (default `--sdk` of `test docs examples`).
 string _devSdkDir(string root) { return Path.Join(_artifactsDir(root), ".z42"); }
 
-// 旧的 artifacts/publish（打包暂存根；组件现在直接装进包目录）—— 只供 `xtask clean all` 清理旧工作树里的残留。不要往这里写。
-string _legacyPubStagingDir(string root) { return Path.Join(_artifactsDir(root), "publish"); }
-
 // artifacts/packages — assembled package dirs (z42-<ver>-<rid>-<profile>…) + 打包命令 `--archive` 出的
 // 发布归档（z42-{sdk,runtime,workload}-<label>-….{tar.gz,zip}，名字自带平台 / 架构）+ `package release`
 // 写的 SHA256SUMS / release-index.json。归档与包目录并排：一个是目录、一个是文件，不会相撞。
 string _packagesDir(string root) { return Path.Join(_artifactsDir(root), "packages"); }
-
-// 旧位置（顶层 artifacts/release/、packages/archives/）：只供 `clean all` 清走残留，不再有人写。
-string _legacyReleaseDir(string root) { return Path.Join(_artifactsDir(root), "release"); }
-string _legacyArchivesDir(string root) { return Path.Join(_packagesDir(root), "archives"); }
 
 // artifacts/doc — `z42 doc` 的外部索引（`xtask build docs index` 写的 rust.idx；`z42 doc` 在索引根的这个目录里找 *.idx）。
 string _docIndexDir(string root) { return Path.Join(_artifactsDir(root), "doc"); }
@@ -284,13 +272,6 @@ string _benchDir(string root) { return Path.Join(_reportsDir(root), "benches"); 
 
 // artifacts/reports/profile — `xtask profile` 报告（每个被测脚本一个子目录）。
 string _profileDir(string root) { return Path.Join(_reportsDir(root), "profile"); }
-
-// 旧位置（三个结果目录曾是 artifacts/ 的顶层桶）：只供 `clean all` 清走残留，不再有人写。
-string[] _legacyReportDirs(string root) {
-    return new string[]{ Path.Join(_artifactsDir(root), "test-reports"),
-                         Path.Join(_artifactsDir(root), "bench"),
-                         Path.Join(_artifactsDir(root), "profile") };
-}
 
 // abs 相对 artifacts/ 的路径；dir = true 加尾 /。不在 artifacts/ 下（如 --toolchain 指向外部 SDK）原样返回。
 // abs 为空（如还没建出来的 VM）返回空：Path.Normalize("") 给的是 "."。

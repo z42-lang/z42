@@ -19,6 +19,10 @@ class CiCommand : Command {
         this.AddCommand(new CiBenchGapCommand());
         this.AddCommand(new CiVerifyReleaseVersionCommand());
         this.AddCommand(new CiPublishReleaseCommand());
+        this.AddCommand(new CiVerifyPrebuiltVmCommand());
+        this.AddCommand(new CiEnableKvmCommand());
+        this.AddCommand(new CiTestIosCommand());
+        this.AddCommand(new CiTestAndroidCommand());
     }
 }
 
@@ -168,5 +172,37 @@ class CiPublishReleaseCommand : Command {
     public override int Run() {
         try { return _ciPublishRelease(this.Version, this.Dir); }
         catch (Exception e) { ConsoleError.WriteLine("publish-release: " + e.Message); return 1; }
+    }
+}
+
+class CiVerifyPrebuiltVmCommand : Command {
+    [Option("target RID of the prebuilt host VM", required: true, choices: new string[]{ "linux-x64", "macos-arm64" })]
+    public string Rid = "";
+    public CiVerifyPrebuiltVmCommand() : base("verify-prebuilt-vm", "restore executable bit and verify prebuilt host z42vm libraries and version") {}
+    public override int Run() {
+        try { return _ciVerifyPrebuiltVm(_root(), this.Rid); }
+        catch (Exception e) { ConsoleError.WriteLine("verify-prebuilt-vm: " + e.Message); return 1; }
+    }
+}
+
+class CiEnableKvmCommand : Command {
+    public CiEnableKvmCommand() : base("enable-kvm", "configure /dev/kvm udev permissions on Linux CI runners") {}
+    public override int Run() { return _ciEnableKvm(); }
+}
+
+class CiTestIosCommand : Command {
+    [Option("one-based shard index for scheduled/manual 3-shard runs")] public string Shard = "1";
+    public CiTestIosCommand() : base("test-ios", "run iOS simulator smoke or full-corpus shard according to GITHUB_EVENT_NAME") {}
+    public override int Run() {
+        try { return _ciTestIos(this.Shard); }
+        catch (Exception e) { ConsoleError.WriteLine("ci test-ios: " + e.Message); return 1; }
+    }
+}
+
+class CiTestAndroidCommand : Command {
+    public CiTestAndroidCommand() : base("test-android", "wait for booted Android emulator, stream logcat, run test app android, verify JUnit, and collect tombstones") {}
+    public override int Run() {
+        try { return _ciTestAndroid(_root()); }
+        catch (Exception e) { ConsoleError.WriteLine("ci test-android: " + e.Message); return 1; }
     }
 }

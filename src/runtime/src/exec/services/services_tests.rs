@@ -195,3 +195,26 @@ fn frame_array_object_and_codegen_services_round_trip_on_live_vm() {
     assert_eq!(layout.abi_version, VM_LAYOUT_VERSION);
     assert_eq!(layout.value_stride, 16);
 }
+
+#[test]
+fn sanitize_direct_suspend_regs_preserves_all_non_gc_scalars_and_clears_unmasked_refs() {
+    let ctx = crate::vm::VmContext::new();
+    let s_live = Value::Str(ctx.heap().alloc_str("rooted"));
+    let s_stale = Value::Str(ctx.heap().alloc_str("stale"));
+    let regs = [
+        s_live,
+        Value::Bool(true),
+        Value::Char('z'),
+        Value::I64(42),
+        Value::F64(3.5),
+        s_stale,
+    ];
+    // Only slot 0 is in jit_gc_root_mask; slots 1..=5 are unmasked.
+    let out = super::frame::sanitize_direct_suspend_regs(&regs, [1u64 << 0, 0]);
+    assert_eq!(out[0], s_live, "masked GC root must be preserved");
+    assert_eq!(out[1], Value::Bool(true), "unmasked Bool scalar must be preserved");
+    assert_eq!(out[2], Value::Char('z'), "unmasked Char scalar must be preserved");
+    assert_eq!(out[3], Value::I64(42), "unmasked I64 scalar must be preserved");
+    assert_eq!(out[4], Value::F64(3.5), "unmasked F64 scalar must be preserved");
+    assert_eq!(out[5], Value::Null, "unmasked stale GC ref must be sanitized to Null");
+}

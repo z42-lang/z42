@@ -44,19 +44,31 @@ runs:
         # Windows ships ZIP archives. Use the system tar.exe (bsdtar) for ZIP support.
         case "$RID" in windows-*) EXT=zip ;; *) EXT=tar.gz ;; esac
         DEST="$PWD/.z42"
+        VM_BIN="$DEST/bin/z42vm"
+        case "$RID" in windows-*) VM_BIN="$DEST/bin/z42vm.exe" ;; esac
+        seed_src="nightly"
+        seed_id=""
+        if [ -s "$DEST/seed-id.txt" ] && [ -f "$DEST/programs/z42c/z42c.driver.zpkg" ] && [ -f "$DEST/libs/z42.core.zpkg" ] && [ -f "$VM_BIN" ]; then
+          case "$RID" in windows-*) ;; *) chmod +x "$DEST/z42" "$DEST"/bin/* 2>/dev/null || true ;; esac
+          if [ -s "$DEST/seed-src.txt" ]; then seed_src="$(cat "$DEST/seed-src.txt")"; else seed_src="cached"; fi
+          seed_id="$(cat "$DEST/seed-id.txt")"
+          echo "── setup-z42-sdk: reusing installed SDK ($RID) @ $DEST (source: $seed_src, seed-id: $seed_id) ──"
+          echo "seed-src=$seed_src" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
         work="$(mktemp -d)"
 
-        # 解包到 .z42 + 确认包里真有 z42c 种子。回退路径要原样再做一遍，故成函数。
+        # 统一交由 scripts/install-z42.{sh,ps1} --archive 安装到 .z42，并确认包内带 z42c 种子。
         unpack_and_check() {
-          rm -rf "$DEST"; mkdir -p "$DEST"
+          rm -rf "$DEST"
           if [ "$EXT" = zip ]; then
-            local system_dir archive destination
-            system_dir="$(cygpath -u -S)" || return
-            archive="$(cygpath -aw "$1")" || return
-            destination="$(cygpath -aw "$DEST")" || return
-            "$system_dir/tar.exe" -C "$destination" -xf "$archive" || return
+            local pwsh_bin
+            pwsh_bin="$(command -v pwsh || command -v powershell)" || return
+            "$pwsh_bin" -NoLogo -NoProfile -ExecutionPolicy Bypass \
+              -File "$(cygpath -w "$PWD/scripts/install-z42.ps1")" \
+              -Version nightly -Dest "$(cygpath -w "$DEST")" -NoModifyPath -Archive "$(cygpath -w "$1")" || return
           else
-            tar -C "$DEST" -xzf "$1" || return
+            sh "$PWD/scripts/install-z42.sh" --version nightly --dest "$DEST" --no-modify-path --archive "$1" || return
           fi
           ls "$DEST/programs/z42c/"*.zpkg >/dev/null 2>&1
         }
@@ -74,8 +86,6 @@ runs:
           rm -f "$work/sdk.${EXT}"
           sleep 15
         done
-        seed_src="nightly"
-        seed_id=""
         if [ "$dl_ok" = 1 ] && ! unpack_and_check "$work/sdk.${EXT}"; then
           echo "   nightly SDK has no programs/z42c/ seed — treating as unusable"
           dl_ok=0
@@ -135,10 +145,9 @@ runs:
           cat "$work/dlerr" 2>/dev/null || true
           exit 1
         fi
-        # 归档本身保留可执行位；防御性补一次。
-        case "$RID" in windows-*) ;; *) chmod +x "$DEST/z42" "$DEST"/bin/* 2>/dev/null || true ;; esac
         [ -n "$seed_id" ] || seed_id="$seed_src-unknown"
         printf '%s\n' "$seed_id" > "$DEST/seed-id.txt"
+        printf '%s\n' "$seed_src" > "$DEST/seed-src.txt"
         rm -rf "$work"
         echo "   seed source: $seed_src  seed-id: $seed_id"
         echo "seed-src=$seed_src" >> "$GITHUB_OUTPUT"

@@ -4,7 +4,7 @@
 //! live in [`leaf_scalar`]; heap/object/array/struct/ref/native/pin leaf opcodes live in
 //! [`leaf_memory`].
 
-mod call;
+pub(crate) mod call;
 mod leaf_memory;
 mod leaf_scalar;
 
@@ -215,12 +215,13 @@ pub(in crate::exec) unsafe fn exec_vcall_site(
                             if target_plan.forward_token != unresolved
                                 && vs.args.len + 1 == target_plan.param_count as usize
                             {
-                                unsafe {
-                                    (engine.services.frame.set_top_frame_pc)(
+                                let _pc = unsafe {
+                                    crate::runtime::frame::TopPcGuard::new(
+                                        &engine.services,
                                         thread,
                                         vs.linear_offset,
-                                    );
-                                }
+                                    )
+                                };
                                 let mut out = AbiValue::NULL;
                                 let st = if vs.args.len == 0 {
                                     unsafe {
@@ -289,12 +290,13 @@ pub(in crate::exec) unsafe fn exec_vcall_site(
                                             .is_some_and(|v| v.tag == value_tag::REF)
                                     });
                                 if !has_ref {
-                                    unsafe {
-                                        (engine.services.frame.set_top_frame_pc)(
+                                    let _pc = unsafe {
+                                        crate::runtime::frame::TopPcGuard::new(
+                                            &engine.services,
                                             thread,
                                             vs.linear_offset,
-                                        );
-                                    }
+                                        )
+                                    };
                                     let call_args = AbiCallArgs::receiver(
                                         ov,
                                         frame.regs().as_ptr(),

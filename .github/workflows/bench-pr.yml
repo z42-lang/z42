@@ -40,6 +40,7 @@ on:
       - '.cargo/config.toml'
       - 'rust-toolchain'
       - 'rust-toolchain.toml'
+      - 'scripts/src/bench/vm.z42'
       - '.github/workflows/bench-pr.yml'
   schedule:
     - cron: '0 3 * * 1'
@@ -72,15 +73,17 @@ jobs:
           shared-key: bench-ab-v2
           save-if: ${{ github.event_name != 'pull_request' }}
 
+      - name: Bootstrap xtask (seed SDK only)
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/ci-bootstrap
+        with:
+          rid: linux-x64
+          gh-token: ${{ secrets.GITHUB_TOKEN }}
+          xtask-only: "true"
+
       - name: Build what bench jobs build
         if: steps.rust-cache.outputs.cache-hit != 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          # alias 仅在 src/runtime 目录发现生效，target-dir 与 packages.toml [runtime.output] 对齐。
-          cd src/runtime
-          cargo z42-dynamic --profile release-dynamic
-          cargo bench --locked --no-run
+        run: xtask bench warm
 
   # ── 轻量规划 + 判定自检（~20s）：纯 verdict 改动时下游两个重 job 均跳过 ──
   bench-scope:
@@ -146,25 +149,18 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - *bench-cache
-      # 在编译任一侧之前复制依赖，避免 PR 和 base 共用可写的 target。
-      - &seed-base
-        name: Seed independent base dependencies
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ -d artifacts/build/runtime ]]; then
-            mkdir -p base-src/artifacts/build
-            test ! -e base-src/artifacts/build/runtime
-            cp -a artifacts/build/runtime base-src/artifacts/build/runtime
-          fi
-
       - name: Bootstrap xtask (seed SDK only)
         uses: ./.github/actions/ci-bootstrap
         with:
           rid: linux-x64
           gh-token: ${{ secrets.GITHUB_TOKEN }}
           xtask-only: "true"
+
+      - *bench-cache
+      # 在编译任一侧之前复制依赖，避免 PR 和 base 共用可写的 target。
+      - &seed-base
+        name: Seed independent base dependencies
+        run: xtask bench seed-base --base base-src
 
       - name: VM Criterion A/B (informational)
         run: xtask bench vm --base base-src
@@ -207,11 +203,18 @@ jobs:
           tool: hyperfine@1.20.0
           fallback: cargo-install
 
+      - name: Bootstrap xtask (seed SDK only)
+        uses: ./.github/actions/ci-bootstrap
+        with:
+          rid: linux-x64
+          gh-token: ${{ secrets.GITHUB_TOKEN }}
+          xtask-only: "true"
+
       - *bench-cache
       - *seed-base
 
       # Seed from the prev nightly + build current source warm (xtask bench
-      # rebuilds stdlib via the warm self-build). Same path as CI build-and-test.
+      # rebuilds stdlib via the warm self-build). Reuses `.z42` already installed above.
       - name: Bootstrap toolchain (nightly z42c seed → current source)
         uses: ./.github/actions/ci-bootstrap
         with:

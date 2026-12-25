@@ -69,9 +69,21 @@ void _ciBootstrapChecks() {
 void _ciGoldenChecks() {
     string workflow = File.ReadAllText(Path.Join(_root(), ".github/workflows/ci.yml"));
     string action = File.ReadAllText(Path.Join(_root(), ".github/actions/assemble-current-sdk/action.yml"));
-    string producer = _ciShellBody(action, "- name: Assemble .z42 toolchain (package dev-sdk) + bundle goldens");
+    _gateAssert(action.Contains("run: xtask build test")
+        && action.Contains("run: xtask package dev-sdk --out \"$RUNNER_TEMP/z42sdk\" --bundle-goldens")
+        && !action.Contains("tar -cf"),
+        "assemble-current-sdk delegates golden archive bundling to xtask package dev-sdk --bundle-goldens");
+    string consume = _ciJobSection(workflow, "consume-current-sdk");
+    string vmJit = _ciJobSection(workflow, "vm-jit-consistency");
+    _gateAssert(consume.Contains("path: .z42")
+        && consume.Contains("run: ./.github/ci/xtask --toolchain \"$PWD/.z42\" test e2e --mode interp --no-rebuild --goldens-archive .z42/goldens.tar")
+        && vmJit.Contains("xtask test e2e --mode jit --no-rebuild --goldens-archive .z42-dl/goldens.tar --shard 1/1")
+        && !consume.Contains("tar -xf") && !vmJit.Contains("tar -xf"),
+        "both current-sdk consumers delegate golden extraction to xtask test e2e --goldens-archive");
     string dir = _xtaskWork(_root(), "ci golden transfer");
     try {
+        _resetDir(dir);
+        _gateAssert(_devSdkBundleGoldens(dir, Path.Join(dir, "missing-out")) != 0, "missing language goldens fails bundling");
         foreach (var includeLibrary in new bool[]{ false, true }) {
             _resetDir(dir);
             string language = "tests/basic/hello/source.zbc";
@@ -79,25 +91,40 @@ void _ciGoldenChecks() {
             _scWrite(dir, "artifacts/build/" + language, "language bytes");
             if (includeLibrary) { _scWrite(dir, "artifacts/build/" + library, "library bytes"); }
             _scWrite(dir, "artifacts/build/libraries/z42.core/release/dist/z42.core.zpkg", "not a golden");
-            string temp = Path.Join(dir, "runner temp");
-            new Process("bash").Arg("-c").Arg("xtask() { mkdir -p \"$4\"; }\n" + producer).WorkingDirectory(dir)
-                .Env("RUNNER_TEMP", temp).Run().EnsureSuccess();
-            int i = 0;
-            foreach (var consumer in new string[]{ "- name: Extract bundled goldens (shared compiled asset)", "- name: Extract bundled goldens\n" }) {
-                string target = Path.Join(dir, "consumer" + i.ToString()); i = i + 1;
+            string sdkOut = Path.Join(dir, "z42sdk");
+            Directory.Create(sdkOut);
+            _gateAssert(_devSdkBundleGoldens(dir, sdkOut) == 0, "dev-sdk bundles golden mirrors");
+            for (int i = 0; i < 2; i = i + 1) {
+                string target = Path.Join(dir, "consumer" + i.ToString());
                 Directory.Create(Path.Join(target, ".z42-dl"));
-                File.Copy(Path.Join(temp, "z42sdk/goldens.tar"), Path.Join(target, ".z42-dl/goldens.tar"));
-                string body = _ciShellBody(workflow, consumer);
-                new Process("bash").Arg("-c").Arg(body).WorkingDirectory(target).Run().EnsureSuccess();
+                File.Copy(Path.Join(sdkOut, "goldens.tar"), Path.Join(target, ".z42-dl/goldens.tar"));
+                _gateAssert(_extractGoldensArchive(target, ".z42-dl/goldens.tar") == 0, "extract bundled goldens");
                 _gateAssert(File.ReadAllText(Path.Join(target, "artifacts/build/" + language)) == "language bytes", "language golden roundtrip");
                 _gateAssert(File.Exists(Path.Join(target, "artifacts/build/" + library)) == includeLibrary, "library golden mirror preserved");
                 _gateAssert(!File.Exists(Path.Join(target, "artifacts/build/libraries/z42.core/release/dist/z42.core.zpkg")), "transfer excludes unrelated product");
                 File.Delete(Path.Join(target, ".z42-dl/goldens.tar"));
-                _gateAssert(new Process("bash").Arg("-c").Arg(body).WorkingDirectory(target).Run().ExitCode != 0, "missing golden archive fails");
+                _gateAssert(_extractGoldensArchive(target, ".z42-dl/goldens.tar") != 0, "missing golden archive fails");
             }
         }
+        // Verify .github/ci/xtask auto-compiles xtask.zpkg when .z42 only has bin/z42vm + programs/z42c/z42c.driver.zpkg.
+        string autoDir = Path.Join(dir, "auto-shim");
+        _resetDir(autoDir);
+        _ciProbe(autoDir, ".github/ci/xtask", ".github/ci/xtask");
+        _scWrite(autoDir, ".z42/programs/z42c/z42c.driver.zpkg", "driver");
+        _scWrite(autoDir, ".z42/libs/z42.core.zpkg", "core");
+        _scWrite(autoDir, ".z42/bin/z42vm",
+            "#!/usr/bin/env bash\nset -eu\n"
+            + "if [[ \"$1\" == *z42c.driver.zpkg ]]; then\n"
+            + "  mkdir -p \"$PWD/artifacts/xtask\"\n"
+            + "  printf 'compiled-xtask' > \"$PWD/artifacts/xtask/xtask.zpkg\"\n"
+            + "  exit 0\n"
+            + "fi\n"
+            + "printf 'ran:%s:%s\\n' \"$(cat \"$1\")\" \"$3\"\n");
+        ProcessResult shimRun = new Process(Path.Join(autoDir, ".github/ci/xtask")).Arg("test-arg").WorkingDirectory(autoDir).Run();
+        _gateAssert(shimRun.ExitCode == 0 && shimRun.Stdout.Trim() == "ran:compiled-xtask:test-arg",
+            "CI xtask shim auto-compiles and runs xtask.zpkg from driver-only .z42: " + shimRun.Stdout + shimRun.Stderr);
     } finally { Directory.Delete(dir, true); }
-    Console.WriteLine("  ✓ CI goldens: both consumers, language and library mirrors, missing bundles");
+    Console.WriteLine("  ✓ CI goldens & shim: dev-sdk bundle/extract roundtrip and driver-only xtask auto-compile");
 }
 
 void _ciBenchCacheChecks(string root) {
@@ -109,25 +136,36 @@ void _ciBenchCacheChecks(string root) {
     }
     string warm = _ciJobSection(workflow, "bench-cache-warm");
     _gateAssert(warm.Contains("save-if: ${{ github.event_name != 'pull_request' }}")
-        && warm.Contains("if: steps.rust-cache.outputs.cache-hit != 'true'"), "read-only PRs and no rebuild on exact cache hits");
+        && warm.Contains("if: steps.rust-cache.outputs.cache-hit != 'true'")
+        && warm.Contains("run: xtask bench warm") && !warm.Contains("cargo "),
+        "read-only PRs, no rebuild on exact cache hits, and warm build delegated to xtask bench warm");
     foreach (var job in new string[]{ "bench-vm-criterion", "bench-regression" }) {
         string section = _ciJobSection(workflow, job);
+        int toolBoot = section.IndexOf("xtask-only: \"true\"");
         int cache = section.IndexOf("- *bench-cache");
         int seed = section.IndexOf(job == "bench-vm-criterion" ? "- &seed-base" : "- *seed-base");
-        _gateAssert(section.Contains("runs-on: ubuntu-latest") && cache >= 0 && cache < seed && seed < section.IndexOf("uses: ./.github/actions/ci-bootstrap"),
-            "both measurements start with independent dependency copies: " + job);
+        _gateAssert(section.Contains("runs-on: ubuntu-latest") && toolBoot >= 0 && cache > toolBoot && cache < seed,
+            "both measurements bootstrap xtask-only and seed independent dependency copies before building: " + job);
+        if (job == "bench-regression") {
+            _gateAssert(seed < section.IndexOf("xtask-only: \"false\""),
+                "bench-regression seeds base dependencies before full head bootstrap touches artifacts/build/runtime");
+        } else {
+            _gateAssert(section.Contains("run: xtask bench seed-base --base base-src"),
+                "seed-base anchor delegates to xtask bench seed-base");
+        }
     }
-    string body = _ciShellBody(workflow, "- &seed-base");
     string dir = _xtaskWork(root, "bench cache"); _resetDir(dir);
     try {
         string file = "artifacts/build/runtime/release/deps/example.rlib";
         string baseline = Path.Join(dir, "base-src/" + file);
-        new Process("bash").Arg("-c").Arg(body).WorkingDirectory(dir).Run().EnsureSuccess();
-        _gateAssert(!File.Exists(baseline), "cold cache leaves Cargo to build dependencies");
+        _gateAssert(_benchSeedBase(dir, "base-src") == 0 && !File.Exists(baseline), "cold cache leaves Cargo to build dependencies");
         _scWrite(dir, file, "cached");
-        new Process("bash").Arg("-c").Arg(body).WorkingDirectory(dir).Run().EnsureSuccess();
+        _gateAssert(_benchSeedBase(dir, "base-src") == 0, "warm cache seeds base-src");
         File.WriteAllText(Path.Join(dir, file), "rebuilt");
         _gateAssert(File.ReadAllText(baseline) == "cached", "rebuilding head cannot change base dependencies");
+        bool duplicateRejected = false;
+        try { _benchSeedBase(dir, "base-src"); } catch (Exception e) { duplicateRejected = true; }
+        _gateAssert(duplicateRejected, "bench seed-base refuses to overwrite existing base runtime directory");
     } finally { Directory.Delete(dir, true); }
 }
 
@@ -262,13 +300,17 @@ void _ciBootstrapAvailabilityChecks() {
         "stale PR and doomed main cleanup starts from a requested event before the old run can finish");
 }
 
-// Exercise the actual action body without Xcode. The real verifier is tested in release.z42.
-bool _ciSimulatorHostAccepts(string dir, string body, string os = "macOS", string arch = "ARM64") {
-    string shim = "xtask() { test \"$#\" = 4 && test \"$1 $2 $3\" = 'ci verify-release-version --version' "
-        + "&& test \"$4\" = \"$EXPECTED_VM_VERSION\" && test -z \"$GITHUB_OUTPUT\"; }\n";
-    return new Process("bash").Arg("-c").Arg(shim + body).WorkingDirectory(dir)
-        .Env("RUNNER_OS", os).Env("RUNNER_ARCH", arch).Env("GITHUB_OUTPUT", "not-for-release")
-        .Env("EXPECTED_VM_VERSION", _vRead(_root(), "project.version")).Run().ExitCode == 0;
+bool _ciPrebuiltHostAccepts(string dir, string rid, string os, string arch, string expected) {
+    string prevOs = Environment.GetEnvironmentVariable("RUNNER_OS", "");
+    string prevArch = Environment.GetEnvironmentVariable("RUNNER_ARCH", "");
+    try {
+        Environment.SetEnvironmentVariable("RUNNER_OS", os);
+        Environment.SetEnvironmentVariable("RUNNER_ARCH", arch);
+        return _ciVerifyPrebuiltVm(dir, rid, expected) == 0;
+    } finally {
+        Environment.SetEnvironmentVariable("RUNNER_OS", prevOs);
+        Environment.SetEnvironmentVariable("RUNNER_ARCH", prevArch);
+    }
 }
 
 void _ciIosSmokeChecks(string producer, string consumer) {
@@ -283,19 +325,33 @@ void _ciIosSmokeChecks(string producer, string consumer) {
         && consumer.Contains("if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (needs.changes.outputs.platform_package")
         && consumer.Contains("shard: [1, 2, 3]")
         && consumer.Contains("fail-fast: false") && consumer.Contains("uses: ./.github/actions/test-ios")
-        && consumer.Contains("shard: ${{ matrix.shard }}"), "PR and main push run local simulator smoke on package-ios; scheduled/manual shards consume artifacts");
+        && consumer.Contains("shard: ${{ matrix.shard }}")
+        && action.Contains("run: xtask ci test-ios --shard \"${{ inputs.shard }}\""),
+        "PR and main push run local simulator smoke on package-ios; scheduled/manual shards consume artifacts via xtask ci test-ios");
     string dir = _xtaskWork(_root(), "ios staged pack"); _resetDir(dir);
-    string script = "xtask() { echo \"$*\"; return 7; }\n" + _ciShellBody(action, "Run simulator tests");
+    string prevRt = Environment.GetEnvironmentVariable("Z42_RUNTIME_DIR", "");
+    string prevEv = Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME", "");
     try {
+        bool missingRejected = false;
+        try { _ciSelectIosArgs(dir, "push", "1"); } catch (Exception e) { missingRejected = true; }
+        _gateAssert(missingRejected, "ci test-ios rejects missing Z42_RUNTIME_DIR/native");
         Directory.Create(Path.Join(dir, "native"));
+        Environment.SetEnvironmentVariable("Z42_RUNTIME_DIR", dir);
         foreach (string kind in new string[]{ "push", "pull_request", "schedule", "workflow_dispatch" }) {
-            string args = kind == "push" || kind == "pull_request" ? "--filter z42.compression" : "--shard 2/3";
-            ProcessResult r = new Process("bash").Arg("-c").Arg(script).Env("Z42_RUNTIME_DIR", dir)
-                .Env("GITHUB_EVENT_NAME", kind).Env("SHARD", "2").Run();
-            _gateAssert(r.ExitCode == 7 && r.Stdout.Trim() == "test app ios " + args,
-                "iOS command and failure propagation: " + kind + r.Stderr);
+            Environment.SetEnvironmentVariable("GITHUB_EVENT_NAME", kind);
+            string[] recorded = new string[]{ "" };
+            int rc = _ciTestIos("2", (string[] args) => {
+                recorded[0] = String.Join(" ", args);
+                return 7;
+            });
+            string want = kind == "push" || kind == "pull_request" ? "ios --filter z42.compression" : "ios --shard 2/3";
+            _gateAssert(rc == 7 && recorded[0] == want, "iOS command and failure propagation: " + kind + " (" + recorded[0] + ")");
         }
-    } finally { Directory.Delete(dir, true); }
+    } finally {
+        Environment.SetEnvironmentVariable("Z42_RUNTIME_DIR", prevRt);
+        Environment.SetEnvironmentVariable("GITHUB_EVENT_NAME", prevEv);
+        Directory.Delete(dir, true);
+    }
 }
 
 void _ciSimulatorHostChecks() {
@@ -308,30 +364,39 @@ void _ciSimulatorHostChecks() {
         && producer.Contains("name: z42vm-macos-arm64") && producer.Contains("release-dynamic/*.dylib")
         && consumer.Contains("needs: [changes, toolchain-bootstrap, package-ios]")
         && consumer.Contains("vm: prebuilt-macos-arm64") && action.Contains("name: z42vm-macos-arm64")
-        && !action.Contains("run-id:") && action.Contains("inputs.vm != 'deferred' && inputs.vm != 'prebuilt-macos-arm64'"),
-        "simulator jobs consume their producer's host executable and libraries without rebuilding");
-    string body = _ciShellBody(action, "Validate simulator host VM");
+        && !action.Contains("run-id:") && action.Contains("inputs.vm != 'deferred' && inputs.vm != 'prebuilt-macos-arm64'")
+        && action.Contains("run: xtask ci verify-prebuilt-vm --rid linux-x64")
+        && action.Contains("run: xtask ci verify-prebuilt-vm --rid macos-arm64"),
+        "prebuilt Linux and simulator jobs consume their producer's host executable and libraries via verify-prebuilt-vm");
     int shim = action.IndexOf("Put the xtask CI shim on PATH");
-    _gateAssert(shim >= 0 && shim < action.IndexOf("Validate simulator host VM"), "host version check needs the seed SDK shim");
+    _gateAssert(shim >= 0 && shim < action.IndexOf("verify-prebuilt-vm --rid linux-x64")
+        && shim < action.IndexOf("verify-prebuilt-vm --rid macos-arm64"), "host version check needs the seed SDK shim");
+    string expected = _vRead(_root(), "project.version");
     string dir = _xtaskWork(_root(), "ci simulator host");
     string bin = "artifacts/build/runtime/release-dynamic/";
     _resetDir(dir);
     try {
         foreach (var name in new string[]{ "libz42", "libz42_interp", "libz42_jit", "libz42_compression", "libz42_crypto" }) {
             _scWrite(dir, bin + name + ".dylib", "fixture");
+            _scWrite(dir, bin + name + ".so", "fixture");
         }
         string vm = "#!/bin/sh\nset -eu\ntest \"$1\" = --version\n";
-        string valid = "echo \"z42vm $EXPECTED_VM_VERSION\"\n";
-        foreach (var invalid in new string[]{ "exit 0\n", "echo \"z42vm $EXPECTED_VM_VERSION-wrong\"\n",
-            "echo \"$EXPECTED_VM_VERSION\"\n", valid + "exit 7\n" }) {
+        string valid = "echo \"z42vm " + expected + "\"\n";
+        foreach (var invalid in new string[]{ "exit 0\n", "echo \"z42vm " + expected + "-wrong\"\n",
+            "echo \"" + expected + "\"\n", valid + "exit 7\n" }) {
             _scWrite(dir, bin + "z42vm", vm + invalid);
-            _gateAssert(!_ciSimulatorHostAccepts(dir, body), "reject invalid simulator host version: " + invalid);
+            _gateAssert(!_ciPrebuiltHostAccepts(dir, "macos-arm64", "macOS", "ARM64", expected), "reject invalid simulator host version: " + invalid);
         }
         _scWrite(dir, bin + "z42vm", vm + valid);
-        _gateAssert(_ciSimulatorHostAccepts(dir, body), "accept matching simulator host version");
-        _gateAssert(!_ciSimulatorHostAccepts(dir, body, "Linux", "X64"), "reject wrong simulator host");
+        _gateAssert(_ciPrebuiltHostAccepts(dir, "macos-arm64", "macOS", "ARM64", expected), "accept matching simulator host version");
+        _gateAssert(_ciPrebuiltHostAccepts(dir, "linux-x64", "Linux", "X64", expected), "accept matching Linux prebuilt host version");
+        _gateAssert(!_ciPrebuiltHostAccepts(dir, "macos-arm64", "Linux", "X64", expected), "reject wrong simulator host");
+        _gateAssert(!_ciPrebuiltHostAccepts(dir, "linux-x64", "macOS", "ARM64", expected), "reject wrong Linux host");
         File.Delete(Path.Join(dir, bin + "libz42_crypto.dylib"));
-        _gateAssert(!_ciSimulatorHostAccepts(dir, body), "reject missing simulator host dependencies");
+        _gateAssert(!_ciPrebuiltHostAccepts(dir, "macos-arm64", "macOS", "ARM64", expected), "reject missing simulator host dependencies");
+        File.Delete(Path.Join(dir, bin + "libz42_compression.so"));
+        _gateAssert(!_ciPrebuiltHostAccepts(dir, "linux-x64", "Linux", "X64", expected), "reject missing Linux host dependencies");
     } finally { Directory.Delete(dir, true); }
-    Console.WriteLine("  ✓ simulator host VM: same-run reuse, version, platform and missing-library checks");
+    Console.WriteLine("  ✓ prebuilt host VM: Linux + macOS reuse, version, platform and missing-library checks");
+    _ciDeviceAndDelegationChecks();
 }

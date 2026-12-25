@@ -66,7 +66,7 @@ int _projectUnitCount(string toml, string kind) {
     return count;
 }
 
-// 单元多的包优先，按排序位置轮转分配；每个真实成员只进入一个分片。
+// 单元多的包优先，按当前累计负载最小的分片贪心装箱（LPT）；每个真实成员只进入一个分片，消除轮转对 1 号分片的系统性偏斜。
 string[] _shardUnitProjects(string root, string kind, int k, int n) {
     string[] all = _allUnitProjects(root, kind);
     int m = all.Length;
@@ -78,7 +78,15 @@ string[] _shardUnitProjects(string root, string kind, int k, int n) {
         for (int b = a + 1; b < m; b = b + 1) { if (cnt[idx[b]] > cnt[idx[best]]) { best = b; } }
         int t = idx[a]; idx[a] = idx[best]; idx[best] = t;
     }
+    int[] load = new int[n];
     List<string> picked = new List<string>();
-    for (int p = k - 1; p < m; p = p + n) { picked.Add(all[idx[p]]); }
+    for (int p = 0; p < m; p = p + 1) {
+        int slot = 0;
+        for (int s = 1; s < n; s = s + 1) {
+            if (load[s] < load[slot]) { slot = s; }
+        }
+        load[slot] = load[slot] + cnt[idx[p]];
+        if (slot == k - 1) { picked.Add(all[idx[p]]); }
+    }
     return picked.ToArray();
 }
