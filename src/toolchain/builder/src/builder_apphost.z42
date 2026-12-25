@@ -42,6 +42,10 @@ int _pubProduceApphost(string app, string outPath, string tmpl, string rid) {
         else { buf[payloadStart + k] = (byte)0; }
         k = k + 1;
     }
+    if (Directory.Exists(outPath)) {
+        ConsoleError.WriteLine("z42b publish: output binary path '" + outPath + "' is an existing directory");
+        return 1;
+    }
     File.WriteAllBytes(outPath, buf);
     File.MakeExecutable(outPath);
     // A macOS apphost MUST be re-signed after patching (the kernel rejects the now-

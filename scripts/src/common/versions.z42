@@ -97,9 +97,15 @@ bool _strIn(string[] xs, string x) {
     return false;
 }
 
-// 全部 workload（[workload].members，文件序）。desktop = 宿主 workload，恒在列。
+// 全部平台 workload（[workload].members，文件序）。desktop = 宿主 workload，恒在列。
 string[] _vWorkloads(string root) {
     return _vgetList(_vparse(root), "workload.members");
+}
+
+// 平台无关的能力 workload（[workload].capabilities，如 dev）。
+string[] _vCapabilityWorkloads(string root) {
+    TomlValue w = _vparse(root).Get("workload");
+    return w.ContainsKey("capabilities") ? _vgetList(w, "capabilities") : new string[0];
 }
 
 // workload 可装的宿主 RID（[workload.hosts]）；没登记 = 任意宿主 `*`。

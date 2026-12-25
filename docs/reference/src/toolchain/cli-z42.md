@@ -20,21 +20,21 @@
 | 命令 | 作用 | 谁执行 |
 |---|---|---|
 | `z42 new` | 创建工程 | 转发 z42b |
-| `z42 build` | 编译工程 | z42c 编译，z42b 编排应用钩子和平台工作区 |
-| `z42 run` | 构建并运行 | launcher |
+| `z42 build` | 编译工程或工作区 | 转发 z42b（纯编译由 z42b 委派 z42c） |
+| `z42 run` | 构建并运行 | launcher（编译委派 z42b） |
 | `z42 test` | 运行 `[Test]` | 转发 z42b |
 | `z42 bench` | 运行 `[Benchmark]` | 转发 z42b |
 | `z42 clean` | 删除构建产物 | 转发 z42b |
 | `z42 repl` | 交互式 REPL | 转发 z42i |
 | `z42 doc` | 按名字查符号的签名、doc 注释与位置 | 转发 z42d |
-| `z42 publish` | 产出可部署应用 | launcher → z42b |
-| `z42 export` | 生成平台工程或 VS Code 工作区 | launcher |
+| `z42 publish` | 产出可部署应用 | launcher（桌面端 apphost 委派 z42b） |
+| `z42 export` | 生成平台工程或 VS Code 工作区 | launcher（编译委派 z42b） |
 | `z42 toolchain` | 安装与检查 Web C 链接工具链 | launcher |
 | `z42 workload` | 安装 / 列出 / 卸载平台 workload | launcher |
 | `z42 --version` | 打印版本 | launcher |
 | `z42 [<命令>] --help` | 显示帮助 | launcher |
 
-帮助中的 `COMMANDS` 列出 11 个命令，`OPTIONS` 列出帮助与版本。没有 `install` / `uninstall` / `self-update` / `info` / `list` /
+帮助中的 `COMMANDS` 列出 12 个命令，`OPTIONS` 列出帮助与版本。没有 `install` / `uninstall` / `self-update` / `info` / `list` /
 `default` / `link` / `which`——SDK 是单版本的，launcher 不管理多个运行时版本，
 安装与更新由安装脚本负责。
 
@@ -173,15 +173,20 @@ $ echo $?
 
 ---
 
-## `z42 new [--lib] [--plugin] [--path <dir>] [<name>]`
+## `z42 new [<name>] [--template <tpl>] [--lib] [--plugin] [--list] [--path <dir>]`
 
-在 `<dir>/<name>`（`--path` 默认当前目录）创建工程。
+在 `<dir>/<name>`（`--path` 默认当前目录）按模板创建工程或工作区。
 
 | 旗标 | 作用 |
 |---|---|
-| `--lib` | 库工程（默认可执行工程） |
-| `--plugin` | 插件工程（构建期扩展，加载进工具链、不链入 app；骨架是 build hook 样例） |
-| `--path <path>` | 创建到哪个目录下（默认当前目录） |
+| `-t, --template <tpl>` | 选择工程模板：`hello-world`（默认可执行工程，`exe` 同义）、`lib`、`plugin`、`workspace`，或已安装 `dev` workload 中的自定义模板目录名 |
+| `--lib` | 库工程快捷旗标（等价于 `--template lib`） |
+| `--plugin` | 插件工程快捷旗标（等价于 `--template plugin`；构建期扩展，加载进工具链、不链入 app，骨架是 build hook 样例） |
+| `--list` | 列出标准模板及已安装 `dev` workload 提供的额外模板 |
+| `--path <path>` | 创建到哪个父目录下（默认当前目录） |
+
+`--template`、`--lib`、`--plugin` 三者互斥；`--list` 不与工程创建参数混用，违反时退出 2。
+工具链优先从已安装的 `dev` workload（`<SDK 根>/runtimes/<ver>/workloads/dev/templates/<tpl>/`）加载模板目录并替换 `{{name}}` / `{{namespace}}` 占位符；未安装 `dev` workload 时内置回落支持 `hello-world`、`lib`、`plugin`、`workspace` 四种标准模板。
 
 `<name>` 须匹配小写字母 / 数字 / `-` / `_` / `.`，且首字符是字母或数字；不合规直接报错退出 2：
 
@@ -191,8 +196,8 @@ z42 new: invalid project name `Probe-K`
   use lowercase letters, digits, `-`, `_` or `.`, starting with a letter or digit (e.g. `my-app`)
 ```
 
-生成四个文件——`z42.toml`、`src/Main.z42`（`--lib` 时为 `src/Lib.z42`；`--plugin` 时为
-`src/ProjectHooks.z42`，一个 build hook 样例）、`.gitignore`、`README.md`：
+单包模板生成四个文件——`z42.toml`、`src/Main.z42`（`lib` 为 `src/Lib.z42`；`plugin` 为
+`src/ProjectHooks.z42`）、`.gitignore`、`README.md`；`workspace` 模板生成 `z42.workspace.toml`、`apps/hello/` 与 `libs/core/` 多包骨架：
 
 ```console
 $ z42 new hello
@@ -217,26 +222,27 @@ include = ["src/**/*.z42"]
 
 ## `z42 build [<目标>] [options]`
 
-目标可以是工程目录或清单文件。例如在父目录运行 `z42 build greeter`，会按[工程定位](#工程定位)规则在 `greeter/` 中查找清单，再增量编译。目录中有多份清单时，可以直接指定 `z42 build greeter/app.z42.toml`。单工程的帮助用法行写作 `z42c build`。
+目标可以是工程目录或清单文件。例如在父目录运行 `z42 build greeter`，会按[工程定位](#工程定位)规则在 `greeter/` 中查找清单，再经 `z42b` 增量构建。目录中有多份清单时，可以直接指定 `z42 build greeter/app.z42.toml`。帮助用法行写作 `z42b build`。
 
-目标是工作区（定位到工作区清单、给出工作区目录或清单，或带 `--workspace`）时按依赖顺序逐成员构建，规则见[工作区](#工作区)；工作区的并行构建选项见同一节。
+目标是工作区（定位到工作区清单、给出工作区目录或清单，或带 `--workspace`）时按依赖顺序构建，规则见[工作区](#工作区)；工作区的并行构建选项见同一节。
 
 | 旗标 | 作用 |
 |---|---|
 | `--release` | release profile（默认 debug） |
 | `--workspace` | 构建工作区全部成员（缺省只建 `default_members`），见[工作区](#工作区) |
 | `-p, --package <member>` | 选择工作区成员，与 `--workspace` 互斥 |
-| `--rid <rid>` | `host` 解析为本机 RID。普通单工程沿用同一套编译选项。桌面保留原有包格式，移动端和 Web 应用强制 Packed。普通桌面工作区显式指定 RID 时沿用默认成员选择与 z42c 编译选项。指定 RID 的插件工作区和非桌面工作区仍使用 z42b 的参数集。工作区指定输出目录前请用 `-p` 选择成员 |
+| `--rid <rid>` | `host` 解析为本机 RID。单工程与工作区均支持同一套编译选项。桌面保留原有包格式，移动端和 Web 可执行应用强制 Packed（Debug 落 `dist/packed/`）。工作区指定输出目录（非平铺 `--workspace`）前请用 `-p` 选择成员 |
 | `--packed` | 单工程使用 Packed 容器，保留当前编译配置 |
-| `-o, --output <dir>` 或 `--output-dir <dir>` | 产物（zpkg / zsym / 侧车）写到 `<dir>`，generator 生成的源码写到 `<dir>/generated/<name>`；由 z42c 编译的单工程**不写增量缓存**（该模式不读缓存）|
+| `-o, --output <dir>` 或 `--output-dir <dir>` | 产物（zpkg / zsym / 侧车）写到 `<dir>`，generator 生成的源码写到 `<dir>/generated/<name>`；单工程**不写增量缓存**（该模式不读缓存）|
 | `--no-incremental` | 全量重建（忽略构建缓存） |
 | `--opt <name>` | 开启一项优化（可重复） |
 | `--no-opt <name>` | 关闭一项优化（可重复） |
+| `--syntax <key>=<val>` | 覆盖 `[syntax]` 语法特性或升级兼容档位（可重复，如 `--syntax compat=migrate`） |
 | `--jobs <n>` | 包内文件级并行编译度（默认 `min(4, CPU 核数)`；`1` = 串行）。产物与并行度无关、逐字节一致 |
 | `--fix` | 把 analyzer 携带的代码修复**就地写回**源文件 |
 | `-q` / `--quiet` | 不输出进度（诊断照常打印） |
 
-单入口应用显式声明 `[plugins]` 时，`build`、工程 `run`、`export` 和普通 `publish` 在 z42b 的构建钩子中调用 SDK 编译器。指定 RID 和省略 RID 都保留编译器的索引包、优化与并行选项。多入口和独立运行时发布有各自的宿主流程。使用 `--no-build` 跳过脚本编译，桌面发布仍可使用原生宿主钩子提供 apphost。
+工程或其依赖闭包存在 `BuildHooks` 时，`build`、工程 `run`、`export` 和普通 `publish` 统一在 `z42b` 的构建管线中调用 SDK 编译器，同时保留编译器的索引包、优化与并行选项。使用 `--no-build` 跳过脚本编译时，桌面发布仍可使用原生宿主钩子提供 apphost。
 
 优化名与 profile 默认见 [z42c 与 z42b](cli-z42c-z42b.md)。未识别的选项报错退出 2。
 
@@ -658,8 +664,8 @@ z42 toolchain uninstall
 
 ## `z42 workload install|list|uninstall`
 
-安装 / 列出 / 卸载平台 workload。workload 名：`ios` / `android` / `wasm` / `desktop` /
-`test`。
+安装 / 列出 / 卸载平台与能力 workload。workload 名：`ios` / `android` / `wasm` / `desktop` /
+`dev`。
 
 `z42 workload install <workload>`：
 

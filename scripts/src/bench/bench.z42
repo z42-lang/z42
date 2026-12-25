@@ -166,7 +166,7 @@ int _bench(BenchCommand cmd) {
             // Compile once — the .zbc is mode-agnostic; only the measured run differs.
             string zbc = Path.Join(work, s.Name + ".zbc");
             int cc = _exec(_z42cProc(e.Vm, e.Libs, e.Driver)
-                .Arg("--emit-zbc").Arg(s.Src).Arg(zbc));
+                .Arg("emit-zbc").Arg(s.Src).Arg(zbc));
             if (cc != 0) { return cc; }
             foreach (var m in e.Modes) {
                 if (!_benchModeRunnable(e, s.Name, m)) { continue; }

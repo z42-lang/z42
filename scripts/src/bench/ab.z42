@@ -15,8 +15,7 @@ string _abZbcPath(string work, string name, string side) {
 
 // Compile `src` to a .zbc with the given toolchain (vm+driver, Z42_LIBS=libs).
 int _abEmitZbc(string vm, string driver, string libs, string src, string zbc) {
-    return _exec(_z42cProc(vm, libs, driver)
-        .Arg("--emit-zbc").Arg(src).Arg(zbc));
+    return _exec(_z42cProc(vm, libs, driver).Arg("emit-zbc").Arg(src).Arg(zbc));
 }
 
 // One measurement round of one scenario×mode: hyperfine BOTH commands in a single

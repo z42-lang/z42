@@ -38,6 +38,8 @@ public partial class Command {
     private int        _cmdOptionCount;
     private Argument[] _cmdArguments;      // AddArgument 挂上的（字段之外）
     private int        _cmdArgumentCount;
+    private bool       _cmdVersionEnabled;
+    private string     _cmdVersionText;
 
     /// 用命令名与描述创建命令（根命令的名字即程序名）。
     public Command(string name, string description) {
@@ -52,6 +54,8 @@ public partial class Command {
         this._cmdOptionCount = 0;
         this._cmdArguments = new Argument[2];
         this._cmdArgumentCount = 0;
+        this._cmdVersionEnabled = false;
+        this._cmdVersionText = "";
     }
 
     /// 命令名。
@@ -85,6 +89,17 @@ public partial class Command {
     ///
     /// `description` 显示在帮助的 `(default)` 行。
     public void SetDefaultAction(string description) { this._cmdDefaultDesc = description; }
+
+    /// 启用本命令的 `-V` / `--version` 请求，命中时输出版本文本并以退出码 0 退出。
+    ///
+    /// `versionText` 为空时由 `VersionText()` 动态提供。
+    public void EnableVersion(string versionText = "") {
+        this._cmdVersionEnabled = true;
+        this._cmdVersionText = versionText;
+    }
+
+    /// 返回 `-V` / `--version` 命中时输出的版本文本；子类可覆写以按需读取清单。
+    public virtual string VersionText() { return this._cmdVersionText; }
 
     /// 挂一个 option（基础形态）。
     public void AddOption(Option option) {
@@ -136,7 +151,7 @@ public partial class Command {
     /// 执行前钩子：沿根 → 目标逐个调用（字段已绑定），用于把全局 option 落成副作用。
     public virtual void BeforeRun() { }
 
-    /// 解析 argv、绑定字段并执行命中的命令，返回退出码：帮助 → 0。
+    /// 解析 argv、绑定字段并执行命中的命令，返回退出码：帮助 / 版本 → 0。
     ///
     /// 未知命令 / 参数错误 →
     /// 打到 stderr 并返回 2；否则为 `Run()` 的返回值。
@@ -145,6 +160,10 @@ public partial class Command {
             CommandResolution res = this.Resolve(argv);
             if (res.IsHelp()) {
                 Console.WriteLine(res.HelpText());
+                return 0;
+            }
+            if (res.IsVersion()) {
+                Console.WriteLine(this._resolveVersionTarget(res.Path()).VersionText());
                 return 0;
             }
             if (res.IsUnknown()) {
@@ -161,7 +180,7 @@ public partial class Command {
         }
     }
 
-    /// 只解析不绑定：返回与 `SubcommandRouter.Resolve` 同语义的三态结果。
+    /// 只解析不绑定：返回与 `SubcommandRouter.Resolve` 同语义的结果。
     public CommandResolution Resolve(string[] argv) {
         if (this._cmdChildCount > 0) {
             return this._buildRouter().Resolve(argv);
@@ -169,6 +188,7 @@ public partial class Command {
         ArgParser p = this._buildParser(this._params(), true);
         ParseResult pr = p.Parse(argv);
         if (pr.ShowHelp()) { return CommandResolution.Help(p.HelpText()); }
+        if (pr.ShowVersion()) { return CommandResolution.Version(); }
         return CommandResolution.Match(pr);
     }
 
@@ -179,6 +199,12 @@ public partial class Command {
     }
 
     // ── 树 ───────────────────────────────────────────────────────────────
+
+    private Command _resolveVersionTarget(string[] path) {
+        Command cur = this;
+        for (int i = 0; i < path.Length; i++) { cur = cur._findChild(path[i]); }
+        return cur;
+    }
 
     // 程序名：祖先名 + 自己（`xtask test e2e`）。
     private string _progName() {
@@ -208,6 +234,7 @@ public partial class Command {
 
     private SubcommandRouter _buildRouter() {
         SubcommandRouter r = new SubcommandRouter(this._progName(), this._cmdDescription);
+        if (this._cmdVersionEnabled) { r.EnableVersion(); }
         _CmdParams parameters = this._params();
         this._declareGlobals(r, parameters);
         if (this._cmdDefaultDesc.Length > 0) {

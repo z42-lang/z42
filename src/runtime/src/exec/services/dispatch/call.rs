@@ -397,7 +397,14 @@ pub(super) unsafe extern "C" fn try_indirect_boxed(
             }
         }
     }
+    struct ResetTopPc<'a>(&'a VmContext);
+    impl Drop for ResetTopPc<'_> {
+        fn drop(&mut self) {
+            self.0.exec().set_top_frame_pc(crate::exec::frames::PC_UNSET);
+        }
+    }
     ctx.exec().set_top_frame_pc(caller_offset);
+    let _reset_pc = ResetTopPc(ctx);
     let frame_id = unsafe { lazy_frame_id(ctx, frame_id_ptr) };
     *out_handled = 1;
     match crate::exec::indirect_return::invoke(ctx, module, function, fn_id as usize, frame_id, values)

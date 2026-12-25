@@ -1,121 +1,117 @@
-// z42d CLI 路由 —— Std.Cli 嵌套 router（对照 builder_cli.z42 / launcher_cli.z42）。
+// z42d CLI 命令树 —— 基于 `Std.Cli.Command` 声明式定义。
 //
-// 已实现：doc / symbolicate / install / serve / lsp / query diagnostics / definition / references。
+// 已实现：doc / symbolicate / install / serve / lsp / dbg / query <diagnostics|definition|references>。
 namespace Z42Devtools;
 
 using Std.Cli;
+using Std.Toml;
 
-// exe 入口。standalone（`z42vm z42.devtools.zbc -- <verb> ...`）与 launcher 透传
-// （`z42 <verb> ...`）都经 Environment.GetCommandLineArgs() 拿到动词起的 argv。
 void Main() {
-    Environment.Exit(_runDevtools(Environment.GetCommandLineArgs()));
+    Environment.Exit(new DevtoolsCommand().Invoke(Environment.GetCommandLineArgs()));
 }
 
-// 入口：launcher 透传的 argv（已去掉 `z42` 前缀的动词起）。
-int _runDevtools(string[] argv) {
-    if (argv.Length == 0) { Console.WriteLine(_devtoolsRoot().HelpText()); return 0; }
-
-    SubcommandRouter root = _devtoolsRoot();
-    CommandResolution res;
-    try { res = root.Resolve(argv); }
-    catch (CliException e) {
-        ConsoleError.WriteLine("z42d: " + e.Message);
-        return 2;
+sealed class DevtoolsCommand : Command {
+    public DevtoolsCommand() : base("z42d", "z42 developer toolchain") {
+        this.EnableVersion();
+        this.AddCommand(new LspCommand());
+        this.AddCommand(new QueryCommand());
+        this.AddCommand(new PlannedDevtoolCommand("fmt", "format z42 source files", "path",
+            "file or directory (default: current dir)"));
+        this.AddCommand(new DocCommand());
+        this.AddCommand(new DbgCommand());
+        this.AddCommand(new PlannedDevtoolCommand("prof", "profile runtime / compile performance", "target",
+            "<app.zpkg> | <project.z42.toml>"));
+        this.AddCommand(new PlannedDevtoolCommand("lint", "static analysis", "project",
+            "<project.z42.toml>"));
+        this.AddCommand(new SymbolicateCommand());
+        this.AddCommand(new InstallCommand());
+        this.AddCommand(new ServeCommand());
     }
-    if (res.IsHelp())    { Console.WriteLine(res.HelpText()); return 0; }
-    if (res.IsUnknown()) { ConsoleError.WriteLine(res.ErrorMessage()); return 2; }
-    return _dispatchDevtools(res);
+
+    public override string VersionText() {
+        string mf = Path.Join(EditorInstall.SdkRoot(), "manifest.toml");
+        if (File.Exists(mf)) {
+            TomlValue doc = TomlValue.Parse(File.ReadAllText(mf));
+            string ver = _devtoolsManifestStr(doc, "version");
+            string rid = _devtoolsManifestStr(doc, "rid");
+            string date = _devtoolsManifestStr(doc, "build-date");
+            if (date.Length > 10) { date = date.Substring(0, 10); }
+            if (ver.Length > 0) {
+                string meta = rid.Length > 0 && date.Length > 0 ? " (" + rid + ", " + date + ")" : "";
+                return "z42d " + ver + meta;
+            }
+        }
+        return "z42d (dev build)";
+    }
 }
 
-SubcommandRouter _devtoolsRoot() {
-    SubcommandRouter root = new SubcommandRouter("z42d", "z42 developer toolchain");
-    root.Add("lsp", "start the language server over stdio",
-        new ArgParser("z42d lsp", "start the language server over stdio"));
-    root.AddRouter("query", "query source code as JSON", QueryCommand.Commands());
-
-    // fmt — code formatter（planned）。
-    ArgParser fmt = new ArgParser("z42d fmt", "format z42 source (planned)");
-    fmt.AddOptionalPositional("path", "file or directory (default: current dir)");
-    root.Add("fmt", "format z42 source files", fmt);
-
-    // doc — 符号查询：签名、doc 注释、file:line（引擎在 z42.doc）。
-    ArgParser doc = new ArgParser("z42d doc", "look up a symbol: signature, doc comment and file:line");
-    doc.AddOptionalPositional("symbol", "Doc ID, qualified-name suffix (Random.NextIntRange) or short name");
-    doc.AddFlag("members", "m", "outline a type or namespace: one line per member");
-    doc.AddOption("search", "s", "search names and summaries instead of resolving a symbol", "");
-    doc.AddFlag("private", "", "include private members in outlines and search results");
-    doc.AddOption("pkg", "", "only index this package", "");
-    doc.AddOption("root", "", "index root (default: enclosing git repository, else nearest project)", "");
-    doc.AddFlag("json", "", "print matching entries as JSON");
-    doc.AddOption("format", "", "export documentation (mdbook or zdoc)", "");
-    doc.AddOption("zdoc", "", "query a documentation sidecar instead of source", "");
-    doc.AddOption("out", "", "output directory for --format", "");
-    doc.AddOption("page", "", "resolve the code references in a book page (markdown) to file:line", "");
-    doc.AddOption("docs", "", "reverse lookup: which book pages / READMEs reference this symbol", "");
-    root.Add("doc", "look up symbols and their documentation", doc);
-
-    ArgParser dbg = new ArgParser("z42d dbg", "start a source debugging session");
-    dbg.AddFlag("dap", "", "serve the Debug Adapter Protocol over stdio");
-    dbg.AddFlag("remote", "", "accept a remote debug host over loopback");
-    root.Add("dbg", "debug a built z42 program", dbg);
-
-    // prof — profiler front-end（planned）。
-    ArgParser prof = new ArgParser("z42d prof", "profile a z42 program (planned)");
-    prof.AddOptionalPositional("target", "<app.zpkg> | <project.z42.toml>");
-    root.Add("prof", "profile runtime / compile performance", prof);
-
-    // lint — static analysis（planned）。
-    ArgParser lint = new ArgParser("z42d lint", "static analysis / lint (planned)");
-    lint.AddOptionalPositional("project", "<project.z42.toml>");
-    root.Add("lint", "static analysis", lint);
-
-    // symbolicate — offline stack-trace symbolication (add-offline-symbolication).
-    // Reads a release-stripped crash trace (`at <fn> +0x<off>`) + archived `.zsym`
-    // symbols (repeatable `--syms <file|dir>`, dirs searched recursively — cf.
-    // Breakpad symbol path / `addr2line -e`) → rewrites frames to file:line:col.
-    ArgParser sym = new ArgParser("z42d symbolicate", "offline-symbolicate a stripped crash trace using .zsym symbols");
-    sym.AddPositional("trace", "crash-trace file (`at <fn> +0x<off>` frames)");
-    sym.AddRepeatedOption("syms", "s", "path to a .zsym file or a directory of .zsym (repeatable; dirs searched recursively)");
-    root.Add("symbolicate", "resolve a stripped crash trace via .zsym symbols", sym);
-
-    ArgParser inst = new ArgParser("z42d install", "download and install an editor extension for this SDK");
-    inst.AddPositional("target", "editor to set up (vscode)");
-    inst.AddOption("base-url", "", "release mirror containing release-index.json and its archives", "");
-    root.Add("install", "download and install an editor extension (vscode)", inst);
-
-    ArgParser serve = new ArgParser("z42d serve", "preview a z42 browser export locally");
-    serve.AddPositional("directory", "browser export directory");
-    serve.AddOption("port", "", "loopback port (0 selects an available port)", "8080");
-    root.Add("serve", "preview a z42 browser export", serve);
-
-    return root;
+string _devtoolsManifestStr(TomlValue doc, string key) {
+    if (!doc.IsTable() || !doc.ContainsKey("package")) { return ""; }
+    TomlValue pkg = doc.Get("package");
+    if (!pkg.IsTable() || !pkg.ContainsKey(key)) { return ""; }
+    TomlValue v = pkg.Get(key);
+    return v.IsString() ? v.AsString() : "";
 }
 
-// ── dispatch ──────────────────────────────────────────────────────────────
+sealed class LspCommand : Command {
+    public LspCommand() : base("lsp", "start the language server over stdio") { }
+    public override int Run() { return new LspSession().Run(); }
+}
 
-int _dispatchDevtools(CommandResolution res) {
-    string[] p = res.Path();
-    if (p.Length == 0) { return 0; }
-    string top = p[0];
-    if (top == "lsp") { return new LspSession().Run(); }
-    if (top == "query") { return QueryCommand.Run(p[1], res.Result()); }
-    // symbolicate — first real z42d subcommand (add-offline-symbolication).
-    if (top == "symbolicate") {
-        ParseResult pr = res.Result();
-        string trace = pr.GetPositional(0);
-        string[] syms = pr.GetRepeatedOption("syms");
-        return Symbolicate.Run(trace, syms, syms.Length);
+sealed class DbgCommand : Command {
+    [Option(description: "serve the Debug Adapter Protocol over stdio")]
+    public bool Dap = false;
+
+    [Option(description: "accept a remote debug host over loopback")]
+    public bool Remote = false;
+
+    public DbgCommand() : base("dbg", "debug a built z42 program") { }
+    public override int Run() { return DebugCommand.Run(this.Dap, this.Remote); }
+}
+
+sealed class SymbolicateCommand : Command {
+    [Argument(name: "trace", required: true, description: "crash-trace file (`at <fn> +0x<off>` frames)")]
+    public string Trace = "";
+
+    [Option(shortName: "s", valueName: "path",
+            description: "path to a .zsym file or a directory of .zsym (dirs searched recursively)")]
+    public string[] Syms = new string[0];
+
+    public SymbolicateCommand() : base("symbolicate", "resolve a stripped crash trace via .zsym symbols") { }
+    public override int Run() { return Symbolicate.Run(this.Trace, this.Syms, this.Syms.Length); }
+}
+
+sealed class InstallCommand : Command {
+    [Argument(name: "target", required: true, description: "editor to set up (vscode)")]
+    public string Target = "";
+
+    [Option(valueName: "url", description: "release mirror containing release-index.json and its archives")]
+    public string BaseUrl = "";
+
+    public InstallCommand() : base("install", "download and install an editor extension (vscode)") { }
+    public override int Run() { return EditorInstall.Run(this.Target, this.BaseUrl); }
+}
+
+sealed class ServeCommand : Command {
+    [Argument(name: "directory", required: true, description: "browser export directory")]
+    public string Directory = "";
+
+    [Option(valueName: "port", description: "loopback port (0 selects an available port)")]
+    public string Port = "8080";
+
+    public ServeCommand() : base("serve", "preview a z42 browser export") { }
+    public override int Run() { return WasmPreview.Run(this.Directory, this.Port); }
+}
+
+sealed class PlannedDevtoolCommand : Command {
+    public PlannedDevtoolCommand(string name, string description, string argName, string argDesc)
+        : base(name, description) {
+        this.AddArgument<string>(argName, "", description: argDesc);
     }
-    if (top == "doc") { return DocCommand.Run(res.Result()); }
-    if (top == "dbg") { return DebugCommand.Run(res.Result().GetFlag("dap"), res.Result().GetFlag("remote")); }
-    if (top == "install") {
-        return EditorInstall.Run(res.Result().GetPositional(0), res.Result().GetOption("base-url"));
+
+    public override int Run() {
+        ConsoleError.WriteLine("z42d " + this.CommandName() + ": planned — not yet implemented "
+            + "(developer toolchain scaffold; see src/toolchain/devtools/README.md)");
+        return 1;
     }
-    if (top == "serve") {
-        return WasmPreview.Run(res.Result().GetPositional(0), res.Result().GetOption("port"));
-    }
-    // scaffold：其余子命令尚未实现，统一报 planned。各工具实现期替换为真实处理。
-    ConsoleError.WriteLine("z42d " + top + ": planned — not yet implemented "
-        + "(developer toolchain scaffold; see src/toolchain/devtools/README.md)");
-    return 1;
 }

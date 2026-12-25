@@ -2,7 +2,7 @@
 
 ## 职责
 
-承载按需下载的 **workload**，分两类：**平台 workload**（`ios` / `android` / `wasm` / `desktop`）把 runtime 产的平台无关 `app.zpkg` + 原始库包装成各平台可发布/可导出的工程与产物；**能力 workload**（`test`）提供跨平台的共享件（on-device test-agent，平台无关一份字节码，跑测试流程时按需下载）。**按需 `z42 workload install <name>`** 下载。
+承载按需下载的 **workload**，分两类：**平台 workload**（`ios` / `android` / `wasm` / `desktop`）把 runtime 产的平台无关 `app.zpkg` + 原始库包装成各平台可发布/可导出的工程与产物；**能力 workload**（`dev`）提供跨平台共享的开发脚手架模板（`templates/`）与 on-device test-agent（`z42.testagent.zpkg`），外加各平台嵌入契约测试共用的 `fixtures/`。**按需 `z42 workload install <name>`** 下载。
 
 立柱（见 [platform-export-lifecycle.md](../../../docs/internals/src/toolchain/platform-export.md)）：**`z42 build` 一次产平台无关 `app.zpkg`，零 workload；`export`/`publish`/on-platform `test` 才分叉并门控对应平台 workload。**
 
@@ -15,10 +15,9 @@ Runtime 提供 VM、宿主接口和各目标的原生库。workload 提供平台
 
 | 子目录 | 内容 |
 |------|------|
-| [android/](android) / [ios/](ios) / [wasm/](wasm) | 平台 workload（appbuilder + template + platform）|
+| [android/](android) / [ios/](ios) / [wasm/](wasm) | 平台 workload（appbuilder + platform）|
 | [desktop/](desktop) | 桌面 workload：apphost stub + C-ABI 契约测试 |
-| [test/](test) | 能力 workload：on-device test-agent |
-| `fixtures/` | 各平台测试共用夹具 |
+| [dev/](dev) | 能力 workload：`templates/`（`z42 new` 工程模板）+ `agent/`（on-device test-agent）+ `fixtures/`（各平台共用夹具） |
 
 ## 目录结构
 
@@ -27,7 +26,6 @@ Runtime 提供 VM、宿主接口和各目标的原生库。workload 提供平台
 ```
 workload/<plat>/          # ios / android / wasm（desktop 见下）
 ├── appbuilder/   # z42 workload handler（: WorkloadBase）+ export.z42 —— 发布管线的平台实现
-├── template/     # 工程脚手架（export 渲染进用户工程，包住 runtime pack + app.zpkg）
 └── platform/     # Swift / Kotlin / JS 绑定与该平台的 R1–R7 嵌入契约测试
                   #（ios `Tests/`、android `z42vm/src/androidTest/`、wasm `tests/`）
 ```
@@ -36,16 +34,15 @@ workload/<plat>/          # ios / android / wasm（desktop 见下）
 >
 > **desktop 不套上面这个模板**：它复用宿主 runtime ⇒ 既没有 runtime pack，也**不需要 export**
 > （`export.z42` 才是那三个 appbuilder 里唯一的活代码，被 `launcher_export.z42` 调用）。
-> 它没有 `appbuilder/`、没有 `template/`（apphost patcher 的实现只有 z42b 内联的那一份）。
+> 它没有 `appbuilder/`（apphost patcher 的实现只有 z42b 内联的那一份）。
 > 它**有** `platform/apphost/`（per-RID apphost stub 的 Rust 源，打进 `z42-workload-desktop` 包，
 > `z42 publish` 必需）、`shell/`（测试壳 C 源）与 `tests/`（R1–R7 C harness，见其 README）。
 >
-> 另有一个**非平台的能力 workload**（不套上面平台模板）：`workload/test/`——「测试运行」能力
-> （`z42 workload install test`；平台无关），内含 `agent/`（on-device test-agent，一份字节码全平台共享，见其 README）。
-> 它是 **payload-only 形状**（只有 agent zpkg、无 per-RID runtime pack、`host:["*"]`），复用现有 install CLI（名 manifest 驱动、通配 host）。
->
-> `workload/fixtures/`：各平台 R1–R7 嵌入契约测试**共用**的 z42 夹具（`hello.z42` / `multi_line.z42` 及其 `.z42.toml`），
-> 由 `xtask test app <plat> assets` 编成 `.zbc` 喂给 wasm / iOS / Android / desktop 的测试壳。
+> 另有一个**非平台的能力 workload**：[`workload/dev/`](dev)——「开发脚手架与测试运行」能力
+> （`z42 workload install dev`；平台无关，`host:["*"]`，无 per-RID runtime pack），内含：
+> - `templates/`：`hello-world` / `lib` / `plugin` / `workspace` 工程模板集，由 `z42 new` 发现与渲染；
+> - `agent/`：on-device test-agent（`z42.testagent.zpkg`），一份字节码全平台共享；
+> - `fixtures/`：各平台 R1–R7 嵌入契约测试**共用**的 z42 夹具（`hello.z42` / `multi_line.z42` 及其 `.z42.toml`），由 `xtask test app <plat> assets` 编译并喂给各平台测试壳。
 
 ## 如何测试验证
 

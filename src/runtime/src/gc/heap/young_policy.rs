@@ -246,7 +246,7 @@ impl YoungPolicy {
     pub(crate) fn take_tenure_turn(&self) -> bool {
         let tenure = self
             .left
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
             .is_ok();
         self.last_tenure.store(tenure, Ordering::Relaxed);
         tenure

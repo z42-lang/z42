@@ -38,7 +38,7 @@
 | `src/runtime/` 与 `src/toolchain/` 的全部 Rust crate | `build/runtime/<profile>/`、`build/runtime/<triple>/<profile>/`；组件图在 `build/runtime/components/` 下 | cargo 的 target-dir：`z42vm`、`libz42.*`、`z42` trampoline，以及 apphost stub、wasm / ios / android 平台 crate（产物名互不重名，依赖按 hash 区分）；动态 / 静态 / 入口 / 单测四张组件图各有自己的 target-dir（见下） |
 | `src/libraries/<lib>/` | `build/libraries/<lib>/<profile>/{dist,cache}/` | **per-lib** 编译，构建私有 |
 | `src/compiler/<member>/` | `build/compiler/<member>/<profile>/{dist,cache}/` | 编译器后端各成员 |
-| `src/toolchain/<comp>/` | `build/toolchain/<comp>/{dist,.cache,publish}/` | launcher / builder / devtools / interactive 等：清单只配 `output_dir`，三个子目录走级联默认。各组件根清单的输出目录是 `<comp>/`，其余子工程镜像自己的路径（`interactive/repl` → `toolchain/interactive/repl/`，`workload/test/agent` → `toolchain/workload/test/`）|
+| `src/toolchain/<comp>/` | `build/toolchain/<comp>/{dist,.cache,publish}/` | launcher / builder / devtools / interactive 等：清单只配 `output_dir`，三个子目录走级联默认。各组件根清单的输出目录是 `<comp>/`，其余子工程镜像自己的路径（`interactive/repl` → `toolchain/interactive/repl/`，`workload/dev/agent` → `toolchain/workload/dev/`）|
 | `src/<组件>/` 的测试 | `build/<组件>/<profile>/tests/…`、`build/tests/<rel>` | 测试的**编译产物**（见 §3）。成员内一律 **profile 在外、`tests` 在内**，与 `build/runtime/<profile>/` 同形；`src/tests` 不属于任何包，没有 profile 层 |
 
 **成员目录的第一层只有 profile**（`debug/`、`release/`）：正式产物 `dist/` `cache/`、z42b 的测试 / bench 目标、
@@ -149,7 +149,7 @@ z42c 写产物同样是就地写 ⇒ 穿透到 `libraries/z42.core/release/dist/
 | `intermediate/compiler/z42c.pipeline/incremental` | `test compiler incremental` | 增量与全量对账 |
 | `intermediate/compiler/z42c.driver/tests/fixtures/cli` | `test compiler` | z42c 命令行夹具的暂存拷贝（在拷贝里逐例以用例目录为 cwd 跑 `z42c`）；`outside_repo` 用例另拷到 repo 外的 `/tmp/z42c-e2e-<树名>-cli-<用例>` 再跑 |
 | `intermediate/toolchain/builder/tests/fixtures/{manifest-targets,z42b}` | `test toolchain builder` | z42b 夹具的暂存拷贝；它们的目标产物在组件工作根下的 `targets/`、`dev-targets/` |
-| `intermediate/toolchain/workload/test/` | `test app desktop` / `test toolchain builder` | golden → `[Test]` 归一的 bundle、语料 bundle、bundle-host smoke |
+| `intermediate/toolchain/workload/dev/` | `test app desktop` / `test toolchain builder` | golden → `[Test]` 归一的 bundle、语料 bundle、bundle-host smoke |
 | `intermediate/toolchain/workload/desktop/` | `test app desktop` | C ABI R1–R7 的夹具 zbc 与链接出的 `r1_r7` |
 | `intermediate/toolchain/workload/{wasm,ios,android}/host` | `test app <p>`（整条流水线或 `stage` 单步） | 平台宿主工程（Playwright 页面 / SwiftPM 包 / Gradle 工程）的**暂存副本**：git 跟踪的文件增量同步过来，R1–R7 夹具、stdlib、嵌入 bundle、pkg-web / xcframework / .so 都放这里，平台构建与运行也在这里（`_stageDeviceHost`）。可直接用 Xcode / Android Studio 打开调试 |
 | `intermediate/toolchain/workload/wasm/deploy` | `test app wasm bundle` | wasm 嵌入 deployable（agent + bundle + libs + harness）；`--run` 由 z42b 经 `Z42_WASM_DEPLOY` 交给 Playwright |

@@ -1,14 +1,11 @@
-// z42b 在 workspace 根：build / test / bench / clean 逐成员执行同一动词。
+// z42b 在 workspace 根的编排：build / test / bench / clean 按 `default_members` 或 `--workspace` 规划。
 //
-// 成员集合 = `default_members`（没写或 `[]` = 全部），`--workspace` = 全部；拓扑序（依赖在前）。
-// 规划与 `z42c build --workspace` 同一份实现（Z42.Project.WorkspacePlan），WS031 等规划错误在这里报。
-// 只能落地一个工程的动词（publish / export / run）不逐成员跑：`WorkspacePlan.SingleDefault`（见 `_locateManifest`）。
-//
-// 已建成员的 dist 记进 `WsSiblings`：后续成员按名依赖它时，`_initialInputs` 把这些目录排在 Z42_LIBS 前供扫
-// （同 z42c workspace 构建「成员 dist 在前」）；path 依赖闭包遇到已建成员直接复用，不重建。
+// 纯桌面 `--workspace` 全量构建（无任何 hook 来源且同址 `bin/z42c` 可用）整工作区一次委派给 `z42c build --workspace`，
+// 复用编译器单进程扫描缓存与显式图调度；其余场景（`default_members` 子集、非桌面 `--rid`、含 hook 成员、无 `bin/z42c`）
+// 由 z42b 按拓扑序逐成员调度，并经 `WsSiblings` 将已建成员 dist 透传给后续成员。
 namespace Z42Builder;
 
-using Std.Cli;
+using Z42.Build;
 using Z42.Project;
 
 static class WsSiblings {
@@ -20,14 +17,19 @@ static class WsSiblings {
     public static string Name(int i) { return WsSiblings._names[i]; }
     public static string Dist(int i) { return WsSiblings._dists[i]; }
 
+    public static string[] AllDists() {
+        string[] res = new string[WsSiblings._n];
+        for (int i = 0; i < WsSiblings._n; i++) { res[i] = WsSiblings._dists[i]; }
+        return res;
+    }
+
     public static void Note(string name, string distDir) {
         if (WsSiblings.DistOf(name).Length > 0) { return; }
         if (WsSiblings._n == WsSiblings._names.Length) {
             int cap = WsSiblings._n == 0 ? 8 : WsSiblings._n * 2;
             string[] nn = new string[cap];
             string[] nd = new string[cap];
-            int i = 0;
-            while (i < WsSiblings._n) { nn[i] = WsSiblings._names[i]; nd[i] = WsSiblings._dists[i]; i = i + 1; }
+            for (int i = 0; i < WsSiblings._n; i++) { nn[i] = WsSiblings._names[i]; nd[i] = WsSiblings._dists[i]; }
             WsSiblings._names = nn; WsSiblings._dists = nd;
         }
         WsSiblings._names[WsSiblings._n] = name;
@@ -35,95 +37,158 @@ static class WsSiblings {
         WsSiblings._n = WsSiblings._n + 1;
     }
 
-    // 本轮已建成员 `name` 的 dist 目录；没建过 → ""。
     public static string DistOf(string name) {
-        int i = 0;
-        while (i < WsSiblings._n) {
+        for (int i = 0; i < WsSiblings._n; i++) {
             if (WsSiblings._names[i] == name) { return WsSiblings._dists[i]; }
-            i = i + 1;
         }
         return "";
     }
 }
 
-// 逐成员动词（build / test / bench / clean）的入口分流：目标不是 workspace → -1（调用方走单工程）；
-// 是 → 逐成员跑的退出码。`--workspace` 却找不到 workspace → 报错（不静默退回单工程）。
-int _wsDispatch(ParseResult r, string verb) {
-    string given = r.GetPositional(0);
+string _wsResolveTarget(string verb, string given, bool wantWorkspace, ref int errRc) {
+    errRc = 0;
     ManifestLocation loc = ManifestLocator.FromArgument(given);
     if (!loc.IsFound()) {
         ConsoleError.WriteLine(ManifestLocator.ArgumentError(loc, given));
-        return 2;
+        errRc = 2;
+        return "";
     }
-    if (loc.Kind == ManifestLocateKind.Workspace) { return _wsRunVerb(r, verb, loc.ManifestPath); }
-    if (!r.GetFlag("workspace")) { return -1; }
+    if (loc.Kind == ManifestLocateKind.Workspace) { return loc.ManifestPath; }
+    if (!wantWorkspace) { return ""; }
     string ws = WorkspaceLayout.FindWorkspaceFor(Path.GetDirectoryName(loc.ManifestPath));
-    if (ws.Length > 0) { return _wsRunVerb(r, verb, ws); }
+    if (ws.Length > 0) { return ws; }
     ConsoleError.WriteLine("z42 " + verb + ": --workspace: no workspace for " + loc.ManifestPath);
-    return 2;
+    errRc = 2;
+    return "";
 }
 
-// 逐成员跑 `verb`（计划按拓扑序，依赖在前）。计划里「只因被依赖而入」的成员（Selected = false）：
-// build / test / bench 先把它建出来（后续成员按名依赖它），clean 跳过。build 遇到失败即停（后续成员
-// 可能依赖它）；test / bench 跑完全部目标、任一非零即非零。clean 统一预检。
-int _wsRunVerb(ParseResult r, string verb, string wsToml) {
+bool _wsHasPotentialHooks(WorkspaceLayoutPlan plan) {
+    for (int i = 0; i < plan.Count; i++) {
+        ProjectManifest pm = ManifestLoader.Load(plan.Tomls[i]);
+        if (pm.PluginCount > 0) { return true; }
+        for (int d = 0; d < pm.DepCount; d++) {
+            if (pm.Deps[d].Path.EndsWith(".zpkg")) { return true; }
+        }
+    }
+    return false;
+}
+
+int _wsDispatchBuild(BuildCommand cmd, Target t) {
+    int errRc = 0;
+    string wsToml = _wsResolveTarget("build", cmd.Target, cmd.Workspace, ref errRc);
+    if (errRc != 0) { return errRc; }
+    if (wsToml.Length == 0) { return -1; }
+    if (cmd.Fix) { ConsoleError.WriteLine("z42 build: --fix requires a single project"); return 2; }
+    if (cmd.Packed) { ConsoleError.WriteLine("z42 build: --packed requires a single project"); return 2; }
+    if (cmd.WorkspaceInProcess && cmd.PackageJobs.Value != 1) {
+        ConsoleError.WriteLine("z42 build: --workspace-in-process requires --package-jobs 1");
+        return 2;
+    }
     WorkspaceLayout.SelectWorkspace(wsToml);
-    // clean 不分 profile（两个都删），没注册 --release；只有 test / bench 注册了 --format。
-    string profile = (verb != "clean" && r.GetFlag("release")) ? "release" : "debug";
     WorkspaceLayoutPlan plan;
     try {
-        plan = r.GetFlag("workspace") ? WorkspacePlan.PlanLayout(wsToml, profile)
-                                      : WorkspacePlan.PlanDefault(wsToml, profile);
+        plan = cmd.Workspace ? WorkspacePlan.PlanLayout(wsToml, t.Profile)
+                             : WorkspacePlan.PlanDefault(wsToml, t.Profile);
+    } catch (Exception e) {
+        ConsoleError.WriteLine("z42 build: " + e.Message);
+        return 2;
+    }
+    string driver = _pubFindZ42c();
+    if (cmd.Output.Length > 0) {
+        if (cmd.Rid.Length == 0 && cmd.Workspace && driver.Length > 0 && !_wsHasPotentialHooks(plan)) {
+            return _forwardWorkspaceToDriver(driver, cmd, wsToml);
+        }
+        ConsoleError.WriteLine("z42 build: --output with --rid requires a single project; select one with -p");
+        return 2;
+    }
+    if (cmd.Workspace && t.Family == "desktop" && driver.Length > 0 && !_wsHasPotentialHooks(plan)) {
+        return _forwardWorkspaceToDriver(driver, cmd, wsToml);
+    }
+    if (plan.Graph != null) { return _builderGraphRun(cmd, wsToml, t.Profile); }
+    if (cmd.WorkspaceInProcess) {
+        ConsoleError.WriteLine("z42 build: --workspace-in-process requires workspace.build.graph");
+        return 2;
+    }
+    if (cmd.PackageJobs.Value > 1) {
+        ConsoleError.WriteLine("--package-jobs requires workspace.build.graph");
+        return 2;
+    }
+    _emitRedundantMemberWarnings(wsToml);
+    return _wsRunBuildMembers(cmd, t, plan);
+}
+
+int _forwardWorkspaceToDriver(string driver, BuildCommand cmd, string wsToml) {
+    Process proc = new Process(driver)
+        .Stdin(Stdio.Inherit()).Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit())
+        .Arg("build").Arg(wsToml).Arg("--workspace");
+    if (cmd.Release) { proc = proc.Arg("--release"); }
+    if (cmd.Output.Length > 0) { proc = proc.Arg("--output").Arg(cmd.Output); }
+    if (cmd.NoIncremental) { proc = proc.Arg("--no-incremental"); }
+    if (cmd.Quiet) { proc = proc.Arg("--quiet"); }
+    if (cmd.WorkspaceInProcess) { proc = proc.Arg("--workspace-in-process"); }
+    if (cmd.PackageJobs.IsSet) { proc = proc.Arg("--package-jobs").Arg(cmd.PackageJobs.Value.ToString()); }
+    _appendDriverCommonOpts(ref proc, cmd);
+    return proc.Run().ExitCode;
+}
+
+int _wsRunBuildMembers(BuildCommand cmd, Target t, WorkspaceLayoutPlan plan) {
+    for (int i = 0; i < plan.Count; i++) {
+        string line = "[" + (i + 1).ToString() + "/" + plan.Count.ToString() + "] " + plan.Names[i]
+            + (plan.Selected[i] ? "" : " (dependency)");
+        if (!cmd.Quiet) { Console.WriteLine(line); }
+        int rc = _buildResolvedProject(cmd, t, plan.Tomls[i]).Rc;
+        if (rc != 0) {
+            ConsoleError.WriteLine("z42 build: member `" + plan.Names[i] + "` failed to build; stopping");
+            return rc;
+        }
+    }
+    return 0;
+}
+
+int _wsDispatchDev(DevTargetRequest r, string verb) {
+    int errRc = 0;
+    string wsToml = _wsResolveTarget(verb, r.Target, r.Workspace, ref errRc);
+    if (errRc != 0) { return errRc; }
+    if (wsToml.Length == 0) { return -1; }
+    WorkspaceLayout.SelectWorkspace(wsToml);
+    string profile = r.Release ? "release" : "debug";
+    WorkspaceLayoutPlan plan;
+    try {
+        plan = r.Workspace ? WorkspacePlan.PlanLayout(wsToml, profile)
+                           : WorkspacePlan.PlanDefault(wsToml, profile);
     } catch (Exception e) {
         ConsoleError.WriteLine("z42 " + verb + ": " + e.Message);
         return 2;
     }
-    if (verb == "build" && plan.Graph != null) { return _builderGraphRun(r, wsToml, profile); }
-    if (verb == "build") {
-        try {
-            if (_builderPackageJobs(r) > 1) { throw new Exception("--package-jobs requires workspace.build.graph"); }
-        } catch (Exception e) { ConsoleError.WriteLine(e.Message); return 2; }
-    }
-    // WS032：成员清单按名声明同 workspace 成员依赖 → 纯提示（同 z42c build --workspace；构建序由
-    // default_members 决定，声明只剩冗余）。clean 也照打——它是清单卫生问题，与动词无关。
-    string[] wsWarns = WorkspaceMemberDeps.RedundantDepWarnings(wsToml);
-    int wi = 0;
-    while (wi < wsWarns.Length) { ConsoleError.WriteLine(wsWarns[wi]); wi = wi + 1; }
-    if (verb == "clean") { return _cleanWorkspace(plan); }
-    string format = (verb == "test" || verb == "bench") ? r.GetOption("format") : "";
-    if (format.Length == 0) { format = "pretty"; }
-    // `--format json` 的契约是 stdout 只有一份机器可读报告 ⇒ 多个目标拼不成一份，直接拒绝。
+    _emitRedundantMemberWarnings(wsToml);
+    string format = r.Format.Length > 0 ? r.Format : "pretty";
     bool multipleProjects = plan.SelectedCount() > 1;
     if (format == "json" && multipleProjects) {
         ConsoleError.WriteLine("z42 " + verb + ": --format json needs a single project; this workspace selects "
             + plan.SelectedCount().ToString() + " members (pass one member's manifest)");
         return 2;
     }
-    // 同理：各成员的目标会写出同名的 JUnit 文件，互相覆盖。
-    if (multipleProjects && _reportDirOf(r).Length > 0) {
+    if (multipleProjects && r.ReportDir.Length > 0) {
         ConsoleError.WriteLine("z42 " + verb + ": --report-dir needs a single project; this workspace selects "
             + plan.SelectedCount().ToString() + " members (pass one member's manifest)");
         return 2;
     }
-    bool quietOut = format == "json";   // 单目标 json：进度行走 stderr
-    bool suppressProgress = verb == "build" && r.HasFlag("quiet") && r.GetFlag("quiet");
+    return _wsRunDevMembers(r, verb, format, plan, multipleProjects);
+}
+
+int _wsRunDevMembers(DevTargetRequest r, string verb, string format, WorkspaceLayoutPlan plan, bool multipleProjects) {
+    bool quietOut = format == "json";
     int worst = 0;
-    int i = 0;
-    while (i < plan.Count) {
+    for (int i = 0; i < plan.Count; i++) {
         bool target = plan.Selected[i];
-        string toml = plan.Tomls[i];
         string name = plan.Names[i];
         string line = "[" + (i + 1).ToString() + "/" + plan.Count.ToString() + "] " + name
             + (target ? "" : " (dependency)");
-        i = i + 1;
-        if (!suppressProgress) {
-            if (quietOut) { ConsoleError.WriteLine(line); } else { Console.WriteLine(line); }
-        }
-        int rc;
-        if (verb == "build" || !target) { rc = _buildProjectAt(r, "", "", toml).Rc; }
-        else                            { rc = _runMemberDevTargets(r, verb, format, toml, multipleProjects); }
+        if (quietOut) { ConsoleError.WriteLine(line); } else { Console.WriteLine(line); }
+        int rc = !target ? _buildDevSelfProject(r, "", plan.Tomls[i]).Rc
+                         : _runMemberDevTargets(r, verb, format, plan.Tomls[i], multipleProjects);
         if (rc == 0) { continue; }
-        if (verb == "build" || !target) {
+        if (!target) {
             ConsoleError.WriteLine("z42 " + verb + ": member `" + name + "` failed to build; stopping");
             return rc;
         }
@@ -132,10 +197,29 @@ int _wsRunVerb(ParseResult r, string verb, string wsToml) {
     return worst;
 }
 
-int _cleanWorkspace(WorkspaceLayoutPlan plan) {
+int _wsDispatchClean(CleanCommand cmd) {
+    int errRc = 0;
+    string wsToml = _wsResolveTarget("clean", cmd.Target, cmd.Workspace, ref errRc);
+    if (errRc != 0) { return errRc; }
+    if (wsToml.Length == 0) { return -1; }
+    WorkspaceLayout.SelectWorkspace(wsToml);
+    WorkspaceLayoutPlan plan;
+    try {
+        plan = cmd.Workspace ? WorkspacePlan.PlanLayout(wsToml, "debug")
+                             : WorkspacePlan.PlanDefault(wsToml, "debug");
+    } catch (Exception e) {
+        ConsoleError.WriteLine("z42 clean: " + e.Message);
+        return 2;
+    }
+    _emitRedundantMemberWarnings(wsToml);
     var clean = new CleanPlan();
     for (int i = 0; i < plan.Count; i++) {
         if (plan.Selected[i]) { clean.Add(plan.Tomls[i]); }
     }
     return clean.Execute();
+}
+
+void _emitRedundantMemberWarnings(string wsToml) {
+    string[] wsWarns = WorkspaceMemberDeps.RedundantDepWarnings(wsToml);
+    for (int i = 0; i < wsWarns.Length; i++) { ConsoleError.WriteLine(wsWarns[i]); }
 }

@@ -9,7 +9,6 @@
 // functions execute under the same VM and mode.
 namespace Z42Builder;
 
-using Std.Cli;
 using Std.Collections;
 using Std.Harness;   // Runner / BundleRunner / TestReport（测试执行器）
 using Std.Json;
@@ -17,8 +16,8 @@ using Z42.Build;
 using Z42.Package;
 using Z42.Project;   // ProjectManifest / ManifestLoader（z42b-owns-test-targets：按目标建/跑）
 
-int _cmdTest(ParseResult r)  { return _runModule(r, "test"); }
-int _cmdBench(ParseResult r) { return _runModule(r, "bench"); }
+int _cmdTest(DevTargetRequest r)  { return _runModule(r, "test"); }
+int _cmdBench(DevTargetRequest r) { return _runModule(r, "bench"); }
 
 // Resolve the target → RunModule. RunModule runs both [Test] and [Benchmark]
 // (mirroring the retired Rust runner), so test / bench share this path — a
@@ -31,19 +30,19 @@ int _cmdBench(ParseResult r) { return _runModule(r, "bench"); }
 //                                 injected in-process compiler (_buildProject,
 //                                 wire-z42b-host-build), then run its dist zpkg.
 //                                 Empty target → nearest z42.toml upward (_locateManifest).
-int _runModule(ParseResult r, string verb) {
-    string target = r.GetPositional(0);
+int _runModule(DevTargetRequest r, string verb) {
+    string target = r.Target;
     // Output format: pretty (default, human-readable) | json (structured report
     // with per-benchmark bench_stats) — rebuild-bench-structured-output.
-    string format = r.GetOption("format");
+    string format = r.Format;
     if (format.Length == 0) { format = "pretty"; }
     // `--format json` 的契约：**stdout 只有机器可读的那一份**。构建进度（BuildPipeline 的
     // `compiled: …`）必须改走 stderr，否则消费方解析不了 —— 实测症状是 xtask 转发 bench 时
     // 基线**静默捕获到 0 条**（不报错）。见 Z42.Build.BuildLog。
     BuildLog.SetToStderr(format == "json");
-    string rid = r.GetOption("rid");
+    string rid = r.Rid;
     // `--report-dir`（只有 test 注册）：结果另写一份 JUnit，见 _junitFileFor。
-    string reportDir = _reportDirOf(r);
+    string reportDir = r.ReportDir;
 
     // A `.json` target = a test-bundle manifest (assembled by the fleet
     // orchestrator xtask). z42b is the single-bundle EXECUTOR
@@ -66,7 +65,7 @@ int _runModule(ParseResult r, string verb) {
         return _runTestArtifact(target, format, name, false, null, _junitFileFor(reportDir, name, false));
     }
     // workspace 根 → 逐成员（default_members / --workspace），见 builder_workspace.z42。
-    int wrc = _wsDispatch(r, verb);
+    int wrc = _wsDispatchDev(r, verb);
     if (wrc >= 0) { return wrc; }
     // Otherwise treat as a project manifest (empty → nearest z42.toml): compile then run
     // the produced dist zpkg through the same reflective Runner path. Build
@@ -94,12 +93,12 @@ void _applyOutRoot(ProjectManifest m, string outRoot) {
 //   · 单工程默认布局 → ""，按 `<清单目录>/artifacts` 处理（`z42 clean` 整个删它）。
 // 此前一律是 `<清单目录>/artifacts`：workspace 成员的目标产物落进**源码树**，父包则覆盖 z42c 建的
 // 正式成员产物，`z42 clean` 两头都删不到。
-string _devTargetRoot(ParseResult r, ProjectManifest m, string tomlPath, string kind) {
-    string outRoot = r.GetOption("out-root");
+string _devTargetRoot(DevTargetRequest r, ProjectManifest m, string tomlPath, string kind) {
+    string outRoot = r.OutRoot;
     if (outRoot.Length > 0) { return outRoot; }
     string projDir = Path.GetDirectoryName(tomlPath);
     if (projDir.Length == 0) { projDir = "."; }
-    BuildLayout l = BuildLayout.Resolve(m, projDir, r.GetFlag("release"));
+    BuildLayout l = BuildLayout.Resolve(m, projDir, r.Release);
     if (!l.OutputDirConfigured) { return ""; }
     return Path.Join(l.OutputDir, kind + "s");
 }
@@ -116,20 +115,20 @@ string _devTargetOut(string outRoot, string sourceDir, string kind) {
 
 // 解析 → 逐个建 + 跑。任一非零 → 整体非零（继续跑完其余，一次看全）。
 // `--examples`（只有 test 注册）走 example 目标那条路，见 builder_dev_targets.z42 的 `_runExamples`。
-int _runDevTargets(ParseResult r, string verb, string format) {
-    string tomlPath = _locateManifest(verb, r.GetPositional(0));
+int _runDevTargets(DevTargetRequest r, string verb, string format) {
+    string tomlPath = _locateManifest(verb, r.Target);
     if (tomlPath.Length == 0) { return 2; }
-    if (verb == "test" && r.GetFlag("examples")) { return _runExamples(r, format, tomlPath); }
+    if (verb == "test" && r.Examples) { return _runExamples(r, format, tomlPath); }
     return _runDevTargetsAt(r, verb, format, tomlPath);
 }
 
 // workspace 成员的 test / bench：同上，`--examples` 只在 test 上有。
-int _runMemberDevTargets(ParseResult r, string verb, string format, string toml, bool isolate) {
-    if (verb == "test" && r.GetFlag("examples")) { return _runExamples(r, format, toml); }
+int _runMemberDevTargets(DevTargetRequest r, string verb, string format, string toml, bool isolate) {
+    if (verb == "test" && r.Examples) { return _runExamples(r, format, toml); }
     return _runDevTargetsAt(r, verb, format, toml, isolate);
 }
 
-int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath, bool isolate = false) {
+int _runDevTargetsAt(DevTargetRequest r, string verb, string format, string tomlPath, bool isolate = false) {
     ProjectManifest m = ManifestLoader.Load(tomlPath);
     foreach (var error in m.UnknownKeys) { ConsoleError.WriteLine("z42b: " + tomlPath + ": " + error); }
     if (m.UnknownKeys.Length > 0) { return 2; }
@@ -140,8 +139,8 @@ int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath,
     // ⚠️ 父包不能直接用 workspace 成员的 output_dir：那样父包 dist 会覆盖 z42c 建的正式成员产物。
     string outRootOpt = _devTargetRoot(r, m, tomlPath, kind);
     _applyOutRoot(m, outRootOpt);
-    string nameFilter = r.GetOption("name");
-    string substrFilter = r.GetOption("filter");   // 子串筛一批（零命中是正常结果，不报错）
+    string nameFilter = r.Name;
+    string substrFilter = r.Filter;   // 子串筛一批（零命中是正常结果，不报错）
 
     string projDir = Path.GetDirectoryName(tomlPath);
     if (projDir.Length == 0) { projDir = "."; }
@@ -152,7 +151,7 @@ int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath,
     //
     // 零目标时输出空、退 0：「这个包没有目标」是个正常答案，不是错误。真正危险的
     // 「有源却零单元」由孤儿源守卫在**跑**的路径上判红，不靠 --list 兜。
-    if (r.GetFlag("list")) { return _dtListNames(targets); }
+    if (r.List) { return _dtListNames(targets); }
     int missingRc = _dtCheckMissingNames(verb, kind, nameFilter, targets, m, projDir);
     if (missingRc != 0) { return missingRc; }
     int jobs = _parseDevJobs(r, verb);
@@ -160,17 +159,17 @@ int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath,
     if (targets.Length == 0) {
         return _runDevTargetsEmpty(r, m, verb, kind, format, tomlPath, projDir, outRootOpt, nameFilter, substrFilter, isolate);
     }
-    if (r.GetFlag("build-only")) {
+    if (r.BuildOnly) {
         return _buildOnlyDevTargets(r, m, targets, kind, tomlPath, outRootOpt, format == "json", jobs);
     }
     return _runDevTargetBatch(r, m, targets, kind, tomlPath, format, outRootOpt, isolate, jobs);
 }
 
-int _runDevTargetsEmpty(ParseResult r, ProjectManifest m, string verb, string kind, string format,
+int _runDevTargetsEmpty(DevTargetRequest r, ProjectManifest m, string verb, string kind, string format,
                         string tomlPath, string projDir, string outRootOpt, string nameFilter,
                         string substrFilter, bool isolate) {
     if (substrFilter.Length > 0 && nameFilter.Length == 0) {
-        if (r.GetFlag("build-only") && format == "json") { _emitBuiltJson(JsonValue.OfArray()); return 0; }
+        if (r.BuildOnly && format == "json") { _emitBuiltJson(JsonValue.OfArray()); return 0; }
         string msg = "z42b " + verb + ": no " + kind + " target matched --filter `" + substrFilter + "` (nothing to run)";
         if (format == "json") { ConsoleError.WriteLine(msg); } else { Console.WriteLine(msg); }
         return 0;
@@ -200,18 +199,17 @@ int _runDevTargetsEmpty(ParseResult r, ProjectManifest m, string verb, string ki
         if (format == "json") { ConsoleError.WriteLine(msg); } else { Console.WriteLine(msg); }
     }
     if (!_pkgSourcesHaveTests(m, projDir)) {
-        if (r.GetFlag("build-only") && format == "json") { _emitBuiltJson(JsonValue.OfArray()); return 0; }
+        if (r.BuildOnly && format == "json") { _emitBuiltJson(JsonValue.OfArray()); return 0; }
         string msg = "z42b " + verb + ": 本清单未声明任何 " + kind + " 目标，且本包源里没有 [Test]/[Benchmark] —— 无事可做";
         if (format == "json") { ConsoleError.WriteLine(msg); } else { Console.WriteLine(msg); }
         return 0;
     }
-    BuildOutcome b0 = _buildProjectAt(r, "", outRootOpt, tomlPath);
+    BuildOutcome b0 = _buildDevSelfProject(r, outRootOpt, tomlPath);
     return _finishSelfDevTarget(b0, m.Project.Name, verb, format, isolate, r);
 }
 
-int _parseDevJobs(ParseResult r, string verb) {
-    string raw = "";
-    r.TryGetOption("jobs", ref raw);
+int _parseDevJobs(DevTargetRequest r, string verb) {
+    string raw = r.JobsRaw;
     if (raw.Length == 0) { return 1; }
     int n = 0;
     try { n = int.Parse(raw); } catch (Exception e) { n = 0; }
@@ -222,8 +220,8 @@ int _parseDevJobs(ParseResult r, string verb) {
     return n;
 }
 
-int _finishSelfDevTarget(BuildOutcome b0, string pkgName, string verb, string format, bool isolate, ParseResult r) {
-    if (r.GetFlag("build-only")) {
+int _finishSelfDevTarget(BuildOutcome b0, string pkgName, string verb, string format, bool isolate, DevTargetRequest r) {
+    if (r.BuildOnly) {
         int rc = b0.Rc != 0 ? b0.Rc : (b0.Dist.Length == 0 ? 1 : 0);
         if (rc == 0) { return _buildOnlyOne(pkgName, b0.Dist, format == "json"); }
         if (format == "json") {
@@ -240,15 +238,15 @@ int _finishSelfDevTarget(BuildOutcome b0, string pkgName, string verb, string fo
         ConsoleError.WriteLine("z42b " + verb + ": build produced no runnable artifact");
         return 1;
     }
-    return _runReflectiveArtifact(b0.Dist, format, isolate, null, _junitFileFor(_reportDirOf(r), pkgName, false), pkgName);
+    return _runReflectiveArtifact(b0.Dist, format, isolate, null, _junitFileFor(r.ReportDir, pkgName, false), pkgName);
 }
 
-int _runDevTargetBatch(ParseResult r, ProjectManifest m, DevTarget[] targets, string kind,
+int _runDevTargetBatch(DevTargetRequest r, ProjectManifest m, DevTarget[] targets, string kind,
                        string tomlPath, string format, string outRootOpt, bool isolate, int jobs) {
     if (jobs > 1 && targets.Length > 1 && WsSiblings.Count() == 0) {
         return _runDevTargetParallel(r, m, targets, kind, tomlPath, format, outRootOpt, jobs);
     }
-    string reportDir = _reportDirOf(r);
+    string reportDir = r.ReportDir;
     int worst = 0;
     bool isolateTargets = isolate || targets.Length > 1;
     JsonValue batch = format == "json" && targets.Length > 1 ? JsonValue.OfArray() : null;
@@ -260,7 +258,7 @@ int _runDevTargetBatch(ParseResult r, ProjectManifest m, DevTarget[] targets, st
         else                  { Console.WriteLine("\n── " + kind + " target: " + t.Name + " ──"); }
         // 父包只在第一个目标时建；同一进程里后续目标复用它的 dist（进程内编译器无增量，
         // 每个目标都建一遍 = 父包全量重编 N 遍）。`--reuse-parent` 让第一个也复用（编排方已建好）。
-        bool reuseParent = r.GetFlag("reuse-parent") || ti > 0;
+        bool reuseParent = r.ReuseParent || ti > 0;
         JsonValue targetReport = batch == null ? null : JsonValue.OfObject();
         if (targetReport != null) {
             targetReport.Set("target", JsonValue.OfString(t.Name));
@@ -285,15 +283,15 @@ int _runDevTargetBatch(ParseResult r, ProjectManifest m, DevTarget[] targets, st
     return worst;
 }
 
-int _prepareParallelParent(ParseResult r, ProjectManifest m, string tomlPath) {
+int _prepareParallelParent(DevTargetRequest r, ProjectManifest m, string tomlPath) {
     string sourceDir = Path.GetDirectoryName(tomlPath);
     if (sourceDir.Length == 0) { sourceDir = "."; }
-    Target tgt = _makeTarget(r, "");
+    Target tgt = _makeTarget(r.Rid, r.Release, "");
     if (tgt.Rid.Length == 0) {
         ConsoleError.WriteLine("z42b: unsupported host (" + Platform.OS() + "/" + Platform.Arch() + "); pass --rid");
         return 2;
     }
-    bool reuse = r.GetFlag("reuse-parent");
+    bool reuse = r.ReuseParent;
     ClosurePlan closure = _buildPathDepClosure(tomlPath, m, tgt, false, reuse);
     if (closure.Rc != 0) { return closure.Rc; }
     if (_parentHasSources(m, sourceDir)) {
@@ -365,7 +363,7 @@ int _collectDevTargetWorker(ProcessHandle handle, string targetName, string repo
 
 // 并行目标 worker：父包及路径依赖闭包只建一次，随后按 jobs 宽度分波拉起独立 z42b 进程跑各目标，
 // 按确定顺序汇总输出、JSON 报告与逐目标 JUnit 文件（与 jobs=1 输出契约一致）。
-int _runDevTargetParallel(ParseResult r, ProjectManifest m, DevTarget[] targets, string kind,
+int _runDevTargetParallel(DevTargetRequest r, ProjectManifest m, DevTarget[] targets, string kind,
                           string tomlPath, string format, string outRootOpt, int jobs) {
     int prepRc = _prepareParallelParent(r, m, tomlPath);
     if (prepRc != 0) { return prepRc; }
@@ -380,10 +378,10 @@ int _runDevTargetParallel(ParseResult r, ProjectManifest m, DevTarget[] targets,
         return 1;
     }
 
-    string reportDir = _reportDirOf(r);
+    string reportDir = r.ReportDir;
     if (reportDir.Length > 0) { Directory.Create(reportDir); }
-    string rid = r.GetOption("rid");
-    bool release = r.GetFlag("release");
+    string rid = r.Rid;
+    bool release = r.Release;
     bool json = format == "json";
     JsonValue batch = json ? JsonValue.OfArray() : null;
     int worst = 0;
@@ -416,14 +414,6 @@ int _runDevTargetParallel(ParseResult r, ProjectManifest m, DevTarget[] targets,
     return worst;
 }
 
-
-// `--report-dir` 的值；只有 test 注册了这个选项，bench 上是 ""。
-string _reportDirOf(ParseResult r) {
-    string dir = "";
-    r.TryGetOption("report-dir", ref dir);
-    return dir;
-}
-
 // `--report-dir` 下这次运行的 JUnit 文件：只跑一个套件时是 `junit.xml`，一个工程有多个目标时
 // 各用目标名（多个文件都叫 junit.xml 会互相覆盖）。没给目录时 ""，不写。
 string _junitFileFor(string reportDir, string name, bool many) {
@@ -433,7 +423,7 @@ string _junitFileFor(string reportDir, string name, bool many) {
 
 // 建一个目标并跑它。派生 manifest 只活在内存里 —— 不写任何临时 toml（这正是本变更要消除的
 // 那条「伪造文件 → 落盘 → 读回来」往返；身份就是在那一步丢的）。
-int _runOneDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kind,
+int _runOneDevTarget(DevTargetRequest r, ProjectManifest m, DevTarget t, string kind,
                      string tomlPath, string format, string outRoot, bool reuseParent, bool isolate,
                      JsonValue targetReport, string junitFile) {
     int rc = 0;
@@ -445,12 +435,12 @@ int _runOneDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kind,
 // 建一个 dev 目标（test / bench / example），返回它 dist 里的 zpkg；失败返回 ""，退出码经 `rc` 带回
 // （诊断已打印）。`pkgKind`：test / bench 是 "lib"——反射用例或 Main 都行，父包的 internal 对它可见；
 // example 是 "exe"——按可执行程序编，父包只是普通依赖、只露出公开面。
-string _buildDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kind, string tomlPath, string outRoot,
+string _buildDevTarget(DevTargetRequest r, ProjectManifest m, DevTarget t, string kind, string tomlPath, string outRoot,
                        bool reuseParent, string pkgKind, ref int rc) {
     rc = 0;
     string sourceDir = Path.GetDirectoryName(tomlPath);
     if (sourceDir.Length == 0) { sourceDir = "."; }
-    Target tgt = _makeTarget(r, "");
+    Target tgt = _makeTarget(r.Rid, r.Release, "");
     if (tgt.Rid.Length == 0) {
         ConsoleError.WriteLine("z42b: unsupported host (" + Platform.OS() + "/" + Platform.Arch() + "); pass --rid");
         rc = 2;

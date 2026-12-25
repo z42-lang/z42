@@ -188,3 +188,45 @@ fn empty_stack_has_no_roots_or_snapshots() {
     unsafe { visit_roots(&[], |_| panic!("an empty stack has no roots")); }
     assert!(snapshots(&[]).is_empty());
 }
+
+#[test]
+fn native_frame_gc_root_mask_filters_visited_roots() {
+    use z42_abi::types::AbiValue;
+    use z42_rs::engine::services::{AbiRegBuffer, ABI_FRAME_NATIVE_TAG};
+
+    let func = test_function("Test.Masked", &[], vec![]);
+    func.set_jit_gc_root_mask((1u64 << 0) | (1u64 << 3), 1u64 << (66 - 64));
+
+    let mut regs = [AbiValue::NULL; 70];
+    regs[0] = AbiValue::from_i64(10);
+    regs[1] = AbiValue::from_i64(20);
+    regs[3] = AbiValue::from_i64(40);
+    regs[66] = AbiValue::from_i64(660);
+    let buf = AbiRegBuffer {
+        ptr: regs.as_mut_ptr(),
+        len: regs.len(),
+        cap: regs.len(),
+    };
+    let native_regs = (&buf as *const AbiRegBuffer).map_addr(|a| a | ABI_FRAME_NATIVE_TAG);
+    let masked_frame = VmFrame::new_abi(&func, native_regs);
+    let mut visited = Vec::new();
+    unsafe { visit_roots(&[masked_frame], |v| visited.push(*v)) };
+    assert_eq!(visited.len(), 3);
+    assert!(matches!(visited[0], Value::I64(10)));
+    assert!(matches!(visited[1], Value::I64(40)));
+    assert!(matches!(visited[2], Value::I64(660)));
+
+    // Plain `AbiRegBuffer` frame (without `ABI_FRAME_NATIVE_TAG`) always scans all slots.
+    let plain_abi = VmFrame::new_abi(&func, &buf);
+    visited.clear();
+    unsafe { visit_roots(&[plain_abi], |v| visited.push(*v)) };
+    assert_eq!(visited.len(), 70);
+
+    // `[u64::MAX; 2]` scans every slot in `0..len`.
+    func.set_jit_gc_root_mask(u64::MAX, u64::MAX);
+    let full_native = VmFrame::new_abi(&func, native_regs);
+    visited.clear();
+    unsafe { visit_roots(&[full_native], |v| visited.push(*v)) };
+    assert_eq!(visited.len(), 70);
+}
+

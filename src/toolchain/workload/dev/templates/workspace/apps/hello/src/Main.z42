@@ -1,0 +1,8 @@
+namespace {{namespace}}.Hello;
+
+using Std.IO;
+using {{namespace}}.Core;
+
+void Main() {
+    Console.WriteLine(Greeter.Hello("World"));
+}

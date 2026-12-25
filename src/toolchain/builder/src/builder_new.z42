@@ -1,14 +1,28 @@
-// `z42 new <name> [--lib] [--plugin] [--path <dir>]` —— 创建工程骨架。
-// 生成 z42.toml + 源文件模板 + .gitignore + README.md。模板三种：exe（默认）/ lib / plugin。
-// 测试不单设模板：任何工程的 `tests/*.z42` 都会被 `z42 test` 自动发现。
+// `z42 new [<name>] [--template|-t <tpl>] [--lib] [--plugin] [--list] [--path <dir>]` —— 创建工程骨架。
+//
+// 优先从已安装的 `dev` 能力 workload（`<sdk>/runtimes/<ver>/workloads/dev/templates/<tpl>/`）发现与渲染模板；
+// 未安装 `dev` workload 时，内置回落支持标准模板（`hello-world` / `lib` / `plugin` / `workspace`），保证裸 SDK 开箱可用。
 namespace Z42Builder;
 
-using Std.Cli;
+using Std.Collections;
 
-int _cmdNew(ParseResult r) {
-    string name = r.GetPositional(0);
+int _cmdNew(NewCommand cmd) {
+    int selectors = (cmd.Template.Length > 0 ? 1 : 0) + (cmd.Lib ? 1 : 0) + (cmd.Plugin ? 1 : 0);
+    if (selectors > 1) {
+        ConsoleError.WriteLine("z42 new: options '--template', '--lib', and '--plugin' are mutually exclusive");
+        return 2;
+    }
+    if (cmd.List) {
+        if (cmd.Name.Length > 0 || selectors > 0 || cmd.PathDir.Length > 0) {
+            ConsoleError.WriteLine("z42 new: --list cannot be combined with project creation arguments");
+            return 2;
+        }
+        return _listTemplates();
+    }
+
+    string name = cmd.Name;
     if (name.Length == 0) {
-        ConsoleError.WriteLine("z42 new: missing project name (usage: z42 new <name>)");
+        ConsoleError.WriteLine("z42 new: missing project name (usage: z42 new <name> [--template <tpl>])");
         return 2;
     }
     if (!_isValidProjectName(name)) {
@@ -16,30 +30,142 @@ int _cmdNew(ParseResult r) {
         ConsoleError.WriteLine("  use lowercase letters, digits, `-`, `_` or `.`, starting with a letter or digit (e.g. `my-app`)");
         return 2;
     }
-    string kind = r.GetFlag("plugin") ? "plugin" : (r.GetFlag("lib") ? "lib" : "exe");
 
-    string parent = r.GetOption("path");
+    string tpl = cmd.Plugin ? "plugin" : (cmd.Lib ? "lib" : (cmd.Template.Length > 0 ? cmd.Template : "hello-world"));
+    if (tpl == "exe") { tpl = "hello-world"; }
+
+    string tplRoot = _findDevTemplatesRoot();
+    string tplDir = tplRoot.Length > 0 ? Path.Join(tplRoot, tpl) : "";
+    bool hasDirTpl = tplDir.Length > 0 && Directory.Exists(tplDir);
+    if (!hasDirTpl && !_isBuiltinTemplate(tpl)) {
+        ConsoleError.WriteLine("z42 new: unknown template `" + tpl + "` (run `z42 new --list` to see available templates)");
+        return 2;
+    }
+
+    string parent = cmd.PathDir;
     string dir = parent.Length > 0 ? Path.Join(parent, name) : name;
     if (File.Exists(dir) || (Directory.Exists(dir) && Directory.Enumerate(dir).Length > 0)) {
         ConsoleError.WriteLine("z42 new: `" + dir + "` already exists and is not empty");
         return 1;
     }
 
-    Directory.Create(dir);
-    File.WriteAllText(Path.Join(dir, "z42.toml"), _tomlTemplate(name, kind));
-    File.WriteAllText(Path.Join(dir, ".gitignore"), _gitignoreTemplate());
-    File.WriteAllText(Path.Join(dir, "README.md"), _readmeTemplate(name, kind));
-    string srcDir = Path.Join(dir, "src");
-    Directory.Create(srcDir);
-    if (kind == "exe") { File.WriteAllText(Path.Join(srcDir, "Main.z42"), _exeSource(name)); }
-    else if (kind == "plugin") { File.WriteAllText(Path.Join(srcDir, "ProjectHooks.z42"), _pluginSource(name)); }
-    else               { File.WriteAllText(Path.Join(srcDir, "Lib.z42"), _libSource(name)); }
+    string ns = _nsOf(name);
+    string kind;
+    if (hasDirTpl) {
+        _renderTemplateTree(tplDir, dir, name, ns);
+        kind = _detectRenderedKind(dir, tpl);
+    } else {
+        kind = _renderBuiltinTemplate(tpl, dir, name, ns);
+    }
 
-    Console.WriteLine("Created " + _kindNoun(kind) + " project `" + name + "` in " + dir + "/");
+    Console.WriteLine("Created " + _kindNoun(kind) + " `" + name + "` in " + dir + "/");
     Console.WriteLine("");
     Console.WriteLine("  cd " + dir);
     Console.WriteLine("  " + _nextCommand(kind));
     return 0;
+}
+
+int _listTemplates() {
+    Console.WriteLine("Available project templates:");
+    Console.WriteLine("  hello-world    executable application (default)");
+    Console.WriteLine("  lib            library package (`--lib`)");
+    Console.WriteLine("  plugin         build-time hook / compiler plugin (`--plugin`)");
+    Console.WriteLine("  workspace      multi-package workspace (`apps/*` + `libs/*`)");
+
+    string tplRoot = _findDevTemplatesRoot();
+    if (tplRoot.Length > 0) {
+        List<string> extras = new List<string>();
+        foreach (var entry in Directory.Enumerate(tplRoot)) {
+            if (_isBuiltinTemplate(entry)) { continue; }
+            if (Directory.Exists(Path.Join(tplRoot, entry))) { extras.Add(entry); }
+        }
+        extras.Sort();
+        for (int i = 0; i < extras.Count; i = i + 1) {
+            string custom = extras[i];
+            Console.WriteLine("  " + custom.PadRight(15) + "custom template (dev workload)");
+        }
+    }
+    return 0;
+}
+
+string _devTemplatesIn(string runtimes, string ver) {
+    return Path.Join(Path.Join(Path.Join(Path.Join(runtimes, ver), "workloads"), "dev"), "templates");
+}
+
+string _findDevTemplatesRoot() {
+    string overrideDir = Environment.GetEnvironmentVariable("Z42_TEMPLATES_DIR", "");
+    if (overrideDir.Length > 0 && Directory.Exists(overrideDir)) { return overrideDir; }
+    string home = _sdkHome();
+    if (home.Length > 0) {
+        string runtimes = Path.Join(home, "runtimes");
+        string ver = _highestVersionDir(runtimes, (name) => Directory.Exists(_devTemplatesIn(runtimes, name)));
+        if (ver.Length > 0) { return _devTemplatesIn(runtimes, ver); }
+    }
+    return "";
+}
+
+bool _isBuiltinTemplate(string tpl) {
+    return tpl == "hello-world" || tpl == "lib" || tpl == "plugin" || tpl == "workspace";
+}
+
+void _renderTemplateTree(string srcDir, string dstDir, string name, string ns) {
+    Directory.Create(dstDir);
+    foreach (var entry in Directory.Enumerate(srcDir)) {
+        string srcPath = Path.Join(srcDir, entry);
+        string outName = entry == "_gitignore" ? ".gitignore" : entry;
+        string dstPath = Path.Join(dstDir, outName);
+        if (Directory.Exists(srcPath)) {
+            _renderTemplateTree(srcPath, dstPath, name, ns);
+        } else {
+            string raw = File.ReadAllText(srcPath);
+            string rendered = raw.Replace("{{name}}", name).Replace("{{namespace}}", ns);
+            File.WriteAllText(dstPath, rendered);
+        }
+    }
+}
+
+string _detectRenderedKind(string dir, string tpl) {
+    if (tpl == "workspace" || File.Exists(Path.Join(dir, "z42.workspace.toml"))) { return "workspace"; }
+    if (tpl == "lib" || tpl == "plugin") { return tpl; }
+    string tomlPath = Path.Join(dir, "z42.toml");
+    if (File.Exists(tomlPath)) {
+        string text = File.ReadAllText(tomlPath);
+        if (text.Contains("kind = \"lib\"")) { return "lib"; }
+        if (text.Contains("kind = \"plugin\"")) { return "plugin"; }
+    }
+    return "exe";
+}
+
+string _renderBuiltinTemplate(string tpl, string dir, string name, string ns) {
+    Directory.Create(dir);
+    File.WriteAllText(Path.Join(dir, ".gitignore"), _gitignoreTemplate());
+    if (tpl == "workspace") {
+        File.WriteAllText(Path.Join(dir, "z42.workspace.toml"),
+            "[workspace]\nmembers = [\"apps/*\", \"libs/*\"]\ndefault_members = [\"apps/hello\"]\n");
+        File.WriteAllText(Path.Join(dir, "README.md"), _workspaceReadmeTemplate(name));
+        string libDir = Path.Join(Path.Join(dir, "libs"), "core");
+        string libSrc = Path.Join(libDir, "src");
+        Directory.Create(libSrc);
+        File.WriteAllText(Path.Join(libDir, "z42.toml"), _tomlTemplate(name + "-core", "lib"));
+        File.WriteAllText(Path.Join(libSrc, "Lib.z42"), _libSource(ns + ".Core"));
+        string appDir = Path.Join(Path.Join(dir, "apps"), "hello");
+        string appSrc = Path.Join(appDir, "src");
+        Directory.Create(appSrc);
+        File.WriteAllText(Path.Join(appDir, "z42.toml"),
+            _tomlTemplate(name + "-hello", "exe") + "\n[dependencies]\n\"" + name + "-core\" = { path = \"../../libs/core\" }\n");
+        File.WriteAllText(Path.Join(appSrc, "Main.z42"), _workspaceAppSource(ns));
+        return "workspace";
+    }
+
+    string kind = tpl == "plugin" ? "plugin" : (tpl == "lib" ? "lib" : "exe");
+    File.WriteAllText(Path.Join(dir, "z42.toml"), _tomlTemplate(name, kind));
+    File.WriteAllText(Path.Join(dir, "README.md"), _readmeTemplate(name, kind));
+    string srcDir = Path.Join(dir, "src");
+    Directory.Create(srcDir);
+    if (kind == "exe")         { File.WriteAllText(Path.Join(srcDir, "Main.z42"), _exeSource(ns)); }
+    else if (kind == "plugin") { File.WriteAllText(Path.Join(srcDir, "ProjectHooks.z42"), _pluginSource(name, ns)); }
+    else                       { File.WriteAllText(Path.Join(srcDir, "Lib.z42"), _libSource(ns)); }
+    return kind;
 }
 
 // [a-z0-9][a-z0-9._-]*
@@ -55,11 +181,19 @@ bool _isValidProjectName(string name) {
     return name.Length > 0;
 }
 
-string _kindNoun(string kind) { return kind == "lib" ? "library" : (kind == "plugin" ? "plugin" : "executable"); }
+string _kindNoun(string kind) {
+    if (kind == "workspace") { return "workspace"; }
+    if (kind == "lib")       { return "library project"; }
+    if (kind == "plugin")    { return "plugin project"; }
+    return "executable project";
+}
 
-string _nextCommand(string kind) { return kind == "exe" ? "z42 run" : "z42 build"; }
+string _nextCommand(string kind) {
+    if (kind == "workspace") { return "z42 build --workspace"; }
+    return kind == "exe" ? "z42 run" : "z42 build";
+}
 
-// ── 模板 ─────────────────────────────────────────────────────────────────────
+// ── 内置标准模板 ─────────────────────────────────────────────────────────────
 
 string _tomlTemplate(string name, string kind) {
     string s = "";
@@ -73,10 +207,9 @@ string _tomlTemplate(string name, string kind) {
     return s;
 }
 
-string _exeSource(string name) {
-    // 入口是自由函数 `void Main()`（按此自动探测；C# 式 `static void Main` 放在类里不会被识别）。
+string _exeSource(string ns) {
     string s = "";
-    s = s + "namespace " + _nsOf(name) + ";\n";
+    s = s + "namespace " + ns + ";\n";
     s = s + "\n";
     s = s + "using Std.IO;\n";
     s = s + "\n";
@@ -86,9 +219,9 @@ string _exeSource(string name) {
     return s;
 }
 
-string _libSource(string name) {
+string _libSource(string ns) {
     string s = "";
-    s = s + "namespace " + _nsOf(name) + ";\n";
+    s = s + "namespace " + ns + ";\n";
     s = s + "\n";
     s = s + "public static class Greeter {\n";
     s = s + "    public static string Hello(string who) {\n";
@@ -98,11 +231,9 @@ string _libSource(string name) {
     return s;
 }
 
-// 插件骨架选 hook 样例（三类契约里面最小：一个类、一个相位回调，`z42 build` 即可验证）。
-// analyzer / generator 见 docs/learn「给编译器加一条检查：插件」章。
-string _pluginSource(string name) {
+string _pluginSource(string name, string ns) {
     string s = "";
-    s = s + "namespace " + _nsOf(name) + ";\n";
+    s = s + "namespace " + ns + ";\n";
     s = s + "\n";
     s = s + "using Std.IO;\n";
     s = s + "using Z42.Build;\n";
@@ -112,6 +243,19 @@ string _pluginSource(string name) {
     s = s + "    public override void BeforeCompile(IPipelineContext ctx) {\n";
     s = s + "        Console.WriteLine(\"" + name + ": BeforeCompile\");\n";
     s = s + "    }\n";
+    s = s + "}\n";
+    return s;
+}
+
+string _workspaceAppSource(string ns) {
+    string s = "";
+    s = s + "namespace " + ns + ".Hello;\n";
+    s = s + "\n";
+    s = s + "using Std.IO;\n";
+    s = s + "using " + ns + ".Core;\n";
+    s = s + "\n";
+    s = s + "void Main() {\n";
+    s = s + "    Console.WriteLine(Greeter.Hello(\"World\"));\n";
     s = s + "}\n";
     return s;
 }
@@ -133,7 +277,18 @@ string _readmeTemplate(string name, string kind) {
     return s;
 }
 
-// ── 辅助 ─────────────────────────────────────────────────────────────────────
+string _workspaceReadmeTemplate(string name) {
+    string s = "";
+    s = s + "# " + name + "\n";
+    s = s + "\n";
+    s = s + "```sh\n";
+    s = s + "z42 build --workspace    # build all workspace members\n";
+    s = s + "z42 run apps/hello       # build and run apps/hello\n";
+    s = s + "z42 test --workspace     # run all workspace tests\n";
+    s = s + "z42 clean                # remove build output\n";
+    s = s + "```\n";
+    return s;
+}
 
 // 工程名 → PascalCase 命名空间（"my-app" → "MyApp"）。
 string _nsOf(string name) {
@@ -149,7 +304,6 @@ string _nsOf(string name) {
         }
         i = i + 1;
     }
-    // 命名空间不能以数字开头（"2048" → "App2048"）。
     if (r.Length == 0 || (r.CharAt(0) >= '0' && r.CharAt(0) <= '9')) { return "App" + r; }
     return r;
 }

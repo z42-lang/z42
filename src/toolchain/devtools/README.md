@@ -21,7 +21,7 @@
 待办：`fmt`（源码格式化）、`prof`（性能剖析）、`lint`（静态检查）已登记命令面，
 运行时只打印 "planned" 并返回 1。
 
-形态对照 z42b（builder）：**一个 exe + 一个 Std.Cli 嵌套 router**，launcher 命令分发
+形态对照 z42b（builder）：**一个 exe + 一棵 `Std.Cli.Command` 声明式命令树**（支持 `-V/--version` 与每层 `-h/--help`），launcher 命令分发
 （`z42 doc` → `z42d doc`，同 `z42 test` → `z42b`）。
 
 ```
@@ -51,7 +51,7 @@ src/toolchain/devtools/src/{cli,core,debug,lsp}/*.z42  →  z42.devtools.zpkg  �
 | 谁 | 命令 | 落点 | 特点 |
 |---|------|------|------|
 | **SDK 用户** | `z42d install vscode` | `~/.vscode/extensions/z42.z42-lang/`（用户级） | 按 SDK 发行标签下载并校验扩展归档 |
-| **仓库开发者** | `xtask setup vscode` | `<repo>/.vscode/extensions/`（工作区） | **symlink 回源码树**，且先经 `z42c --dump-keywords` 重新生成 grammar——改 Lexer 关键字即时生效 |
+| **仓库开发者** | `xtask setup vscode` | `<repo>/.vscode/extensions/`（工作区） | **symlink 回源码树**，且先经 `z42c dump keywords` 重新生成 grammar——改 Lexer 关键字即时生效 |
 
 发行汇总按扩展清单打出独立归档。安装命令调用 SDK 共享的 [distribution](../distribution/) 解析和下载资产，
 `xtask package sdk --verify` 检查发行索引、归档内容和安装流程。

@@ -198,6 +198,7 @@ scripts/
     │   ├── dispatch.z42          sdk / runtime / workload 入口、cargo 助手、native/stdlib 拷贝与 source-identity 门
     │   ├── {desktop,ios,ios_dynamic,android,wasm}.z42  各 RID 类别的管道
     │   ├── dev.z42               `package dev-sdk` / `package ci`（只组装已编好的产物）
+    │   ├── dev_workload.z42      **`package workload dev`**：打平台无关的 `dev` 能力 workload（`templates/` 工程模板集 + `z42.testagent.zpkg`）
     │   ├── editors.z42           发布汇总用的独立编辑器扩展归档
     │   ├── install.z42           组件安装：按 packages.toml 安装产物，将所有者 C 声明聚合为 native 统一头
     │   ├── installer_smoke.z42   `package installer-smoke`：用真实 install-z42.{sh,ps1} 对打包出的 SDK 归档跑离线安装冒烟
@@ -207,7 +208,6 @@ scripts/
     │   ├── manifest.z42          runtime 包的 manifest.toml（嵌入者可机读的链接配方）
     │   ├── component_link.z42    同构建共享库闭包的重定位与签名
     │   ├── component_verify{,_c,_ios,_wasm}.z42  组件校验：Rust 宿主 / 纯 C 宿主 / iOS 导出 / WASM 重链接（`--verify` 与 bundle 校验）
-    │   ├── test_workload.z42     **`package workload test`**：打 payload-only 的 test workload（`test` 是 workload 名，不是「测试」）
     │   ├── release.z42           `--archive`（包目录 → 归档）/ `package release`（合并桌面零件、打包扩展、生成校验清单与索引）
     │   └── release_rid.z42       `package release-rid`（单 RID 发布归档编排）、`--stage-dir` 暂存与已打包宿主 SDK/runtime 定位
     ├── flow/               `flow plan / run / graph / check / layout`：按改动文件选择要跑的流程（机制见 flows.md）
@@ -314,4 +314,4 @@ xtask 的计划 / 调度回归作为 `*_selfcheck.z42` 与被测模块放在一�
 | 被多个命令共用的执行机制（不对应任何命令） | `src/common/harness/<名>.z42` | `src/common/harness/manifest_targets.z42` |
 | 某模块的 throw-on-mismatch **自检层** | 与被测模块同目录的 `<模块>_selfcheck.z42` | `src/test/sdk/packages_config_selfcheck.z42`、`src/test/gate_selfcheck.z42` |
 
-> `src/package/test_workload.z42` 打的是名为 `test` 的 workload，不是测试代码。
+> `src/package/dev_workload.z42` 打的是名为 `dev` 的能力 workload（工程模板 + test-agent），不是开发草稿。

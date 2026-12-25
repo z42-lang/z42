@@ -1,0 +1,80 @@
+// `z42c` 顶层声明式命令树与 `z42c dump` 子命令族。
+namespace Z42.Driver;
+
+using Std.Cli;
+using Std.IO;
+using Z42.Core;
+using Z42.Syntax;
+using Z42.Semantics;
+
+sealed class DriverCommand : Command {
+    public DriverCommand() : base("z42c", "z42 compiler") {
+        this.AddCommand(new BuildCommand());
+        this.AddCommand(new EmitZbcCommand());
+        this.AddCommand(new EmitZbcBatchCommand());
+        this.AddCommand(new DumpCommand());
+    }
+}
+
+sealed class DumpCommand : Command {
+    public DumpCommand() : base("dump", "dump compiler front-end or IR representations") {
+        this.AddCommand(new DumpKeywordsCommand());
+        this.AddCommand(new DumpStageCommand("tokens", "lexed token stream"));
+        this.AddCommand(new DumpStageCommand("ast", "parsed AST s-expression"));
+        this.AddCommand(new DumpStageCommand("doc", "doc comments attached to declarations"));
+        this.AddCommand(new DumpStageCommand("bound", "type-checked Bound tree"));
+        this.AddCommand(new DumpIrCommand());
+    }
+}
+
+sealed class DumpKeywordsCommand : Command {
+    public DumpKeywordsCommand() : base("keywords", "registered lexer keyword table (one per line)") { }
+
+    public override int Run() {
+        Console.Write(DumpTool.DumpKeywords());
+        return ExitCode.Ok;
+    }
+}
+
+sealed class DumpStageCommand : Command {
+    [Argument(name: "file", required: true, description: "source .z42 file")]
+    public string FilePath = "";
+
+    private string _stage;
+
+    public DumpStageCommand(string stage, string description) : base(stage, description) {
+        this._stage = stage;
+    }
+
+    public override int Run() {
+        if (!File.Exists(this.FilePath)) {
+            ConsoleError.WriteLine("z42c dump " + this._stage + ": source file not found: " + this.FilePath);
+            return ExitCode.UsageError;
+        }
+        string src = File.ReadAllText(this.FilePath);
+        if (this._stage == "tokens") {
+            Console.WriteLine(DumpTool.DumpTokens(src));
+        } else if (this._stage == "ast") {
+            Console.WriteLine(DumpTool.DumpAst(src));
+        } else if (this._stage == "doc") {
+            Console.Write(DumpTool.DumpDoc(src));
+        } else {
+            Console.WriteLine(SemanticDump.DumpAll(src));
+        }
+        return ExitCode.Ok;
+    }
+}
+
+sealed class DumpIrCommand : Command {
+    [Argument(name: "file", required: true, description: "source .z42 file")]
+    public string FilePath = "";
+
+    [Option(description: "enable full release optimizations (Opt.All)")]
+    public bool OptAll = false;
+
+    public DumpIrCommand() : base("ir", ".zasm-like IR text (same pipeline as emit-zbc)") { }
+
+    public override int Run() {
+        return _runSingleFile("z42c dump ir", this.FilePath, "", false, this.OptAll);
+    }
+}

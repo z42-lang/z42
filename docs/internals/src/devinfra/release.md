@@ -16,14 +16,14 @@
 |---|---|---|
 | **SDK**（完整开发包） | `z42-sdk-{version}-{rid}` | 只有 4 个 desktop RID |
 | **runtime**（嵌入用） | `z42-runtime-{version}-{rid}` | 全部 9 个 RID |
-| **workload** | `z42-workload-{label}-{wl}` | 5 个：`desktop` / `ios` / `android` / `wasm` / `test` |
+| **workload** | `z42-workload-{label}-{wl}` | 5 个：`desktop` / `ios` / `android` / `wasm` / `dev` |
 
 各包装什么、组件怎么登记见[打包引擎 §3](packaging.md)。两条对操作有影响的边界：
 
 - runtime 包**不含** z42c / z42vm，所以它不能当自举种子——种子在 SDK 包的 `programs/z42c/` 里
   （见[自举与种子](../compiler/self-hosting.md)）。
-- `test` workload 平台无关、不进 `packages.toml`，CI 只在**一台 host** 上建一次，
-  本地对应 `xtask package workload test [<version>]`。
+- `dev` workload 平台无关、不进 `packages.toml`，CI 只在**一台 host** 上建一次，
+  本地对应 `xtask package workload dev [<version>]`。
 
 ## 2. 9 个 RID
 
@@ -167,7 +167,7 @@ git tag vY && git push origin vY           # ⑤ 触发 .github/workflows/releas
 |---|---|
 | `verify-version(linux-x64)` | 校验 `tag` 去掉 `v` 后等于 `versions.toml [project].version`，不等就 fail-fast |
 | `compile-toolchain(linux-x64)` | 在 `linux-x64` 上一次自举当前 `z42c` + `stdlib` + `z42b`，供全部下游打包 job 复用 |
-| `package-<rid>`（9 个 RID matrix） | 每 RID 一台 runner，通过 `xtask-bootstrap-artifact` 复用工具链快照再打包：desktop RID 跑 `package sdk` + `package runtime` + `package workload`（外加在 `macos-arm64` 上 `package workload test`），平台 RID 跑 `package runtime --rid <rid>`（仅 `browser-wasm` 在打包前准备固定版本的 `wasm-opt`）；各打包命令带 `--archive --label <version>`，在本 runner 上随打包出归档（保留可执行位；Windows 出 zip） |
+| `package-<rid>`（9 个 RID matrix） | 每 RID 一台 runner，通过 `xtask-bootstrap-artifact` 复用工具链快照再打包：desktop RID 跑 `package sdk` + `package runtime` + `package workload`（外加在 `macos-arm64` 上 `package workload dev`），平台 RID 跑 `package runtime --rid <rid>`（仅 `browser-wasm` 在打包前准备固定版本的 `wasm-opt`）；各打包命令带 `--archive --label <version>`，在本 runner 上随打包出归档（保留可执行位；Windows 出 zip） |
 | `publish-release(linux-x64)` | 仅用种子 SDK 启动 `xtask`（`xtask-only`），汇总归档运行 `xtask package release <version> --dir dist`（合并 desktop workload → `SHA256SUMS` → `release-index.json` → `release-notes.md`），再由 `xtask ci publish-release <version> --dir dist` 核对版本和附件并创建发布 |
 
 **artifact 命名**（`<v>` 在 nightly 里是字面量 `nightly`）：

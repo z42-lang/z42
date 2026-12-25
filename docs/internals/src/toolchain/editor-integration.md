@@ -5,7 +5,7 @@
 > `src/toolchain/devtools/src/lsp/session.z42`（语言服务器传输与会话）、
 > `scripts/src/setup/vscode.z42`（生成器 + 门禁检查）、
 > `src/compiler/z42c.syntax/src/Lexer.z42`（关键字 SoT）、
-> Main.z42（`Main`）（`--dump-keywords` 路由）、
+> `src/compiler/z42c.driver/src/Commands/DriverCommand.z42`（`dump keywords` 路由）、
 > `scripts/src/test/gate.z42`（gate 挂接）。
 
 SDK 的语法诊断与方法导航可由一次性 CLI 查询或持续运行的 LSP 会话调用。VS Code 扩展连接 LSP，并用 TextMate grammar 提供语法高亮。
@@ -77,7 +77,7 @@ IDE 通过标准输入输出向 `z42d dbg --dap --remote` 发起 DAP `attach`。
 Lexer.z42 _initKeywords()                 ← 关键字唯一 SoT
     │  KeywordCount() / KeywordNameAt(i)
     ▼
-z42c --dump-keywords                      ← 每行一个，注册序
+z42c dump keywords                        ← 每行一个，注册序
     ▼
 scripts/src/setup/vscode.z42
     ├─ 分类表（control / declaration / modifier / operator / type / literal）
@@ -87,7 +87,7 @@ scripts/src/setup/vscode.z42
 syntaxes/z42.tmLanguage.json              ← 生成产物，入库
 ```
 
-生成器 fork in-tree 的 z42c（`--dump-keywords`；编译器没 build 过就先 `build compiler`），
+生成器 fork in-tree 的 z42c（`dump keywords`；编译器没 build 过就先 `build compiler`），
 把 dump 切成非空行数组，校验后按**六个** `__KW_<GROUP>__` 占位符注入 alternation。
 
 **确定性**：每组的 alternation 按 **dump 的注册序**输出，不按分类表的声明序——同样的输入必然同样的字节，
@@ -113,7 +113,7 @@ syntaxes/z42.tmLanguage.json              ← 生成产物，入库
 | `xtask setup vscode` | **仓库开发者** | 重新生成 grammar 写回入库路径，然后建 symlink `<repo>/.vscode/extensions/z42.z42-lang` → `src/toolchain/editors/vscode` |
 | `xtask check vscode-syntax` | 门禁 | **in-process** 调同一个生成函数渲染到内存，与入库文件做字节 diff（分类穷尽校验顺带跑了）；产物缺失 → 提示去跑 install |
 
-**为什么两条安装路而不是一条**：SDK 里没有生成器（`--dump-keywords` 那套是编译器的调试面），
+**为什么两条安装路而不是一条**：SDK 里没有生成器（`dump keywords` 那套是编译器的调试面），
 只有生成好的产物；而开发者要的恰恰是「改完 Lexer 立刻看到效果」，需要 symlink 回源码树。
 两者落点故意不同（用户级 vs 工作区），互不覆盖，可并存。
 

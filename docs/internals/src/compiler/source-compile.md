@@ -103,7 +103,7 @@ flowchart TD
 | IR 生成 | `z42c.emission/src/IRBuilder/Generation/IrGen.z42` | Bound 树转换为带函数、类型和常量池的 `IrModule`，并执行模块内优化 |
 | 写出 | `z42.package/src/Zbc/Encoding/ZbcWriter.z42`、`z42.package/src/Zpkg/Writing/ZpkgBuilder.z42` | 写出 `.zbc`，由包级路径组装 `.zpkg` |
 
-用 `z42c --dump-tokens`、`--dump-ast`、`--dump-bound`、`--dump-ir` 观测单文件的中间产物；`--dump-doc` 输出文档注释。包级插件、工作区调度与文件级缓存通过相应的构建入口观察。[命令参考](https://z42-lang.github.io/z42/reference/toolchain/cli-z42c-z42b.html)
+用 `z42c dump tokens`、`dump ast`、`dump bound`、`dump ir` 观测单文件的中间产物；`dump doc` 输出文档注释。包级插件、工作区调度与文件级缓存通过相应的构建入口观察。[命令参考](https://z42-lang.github.io/z42/reference/toolchain/cli-z42c-z42b.html)
 
 ### 解析与错误恢复
 
@@ -111,7 +111,7 @@ flowchart TD
 attribute 之前」与「attribute 之后、修饰符之前」两个 token 下标，按 `NextTok` 二分认领对应的 `///` 块，挂到
 `Decl.Doc`（`AttributedDecl` 的挂在 `Inner` 上）或 `EnumMember.Doc`。认领按位置幂等，回溯重解析不受影响。
 收尾时文件开头（`NextTok == 0`）的 `//!` 块合成 `CompilationUnit.Doc`，全部块挂在 `CompilationUnit.DocBlocks`，
-未认领的即孤立块，留给文档检查报告。观察：`--dump-doc`。
+未认领的即孤立块，留给文档检查报告。观察：`z42c dump doc`。
 
 **AST 节点**（class 继承层次，**非** record；每个节点带 `Span Span` 用于错误报告，带 `virtual Dump()` 产 s-expr 供 golden 对账）：
 

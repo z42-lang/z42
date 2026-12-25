@@ -1,0 +1,87 @@
+// `Command.EnableVersion` / `VersionText()` 与叶子 `ArgParser.EnableVersion()` 单测。
+namespace Z42CliCommandVersionTests;
+
+using Std.Cli;
+using Std.Harness;
+
+sealed class VersionedTree : Command {
+    public int Queries = 0;
+
+    public VersionedTree() : base("ztool", "versioned tool") {
+        this.EnableVersion();
+        this.AddCommand(new ChildCmd());
+    }
+
+    public override string VersionText() {
+        this.Queries = this.Queries + 1;
+        return "ztool 1.2.3";
+    }
+}
+
+sealed class ChildCmd : Command {
+    [Option(description: "child version target")]
+    public string Version = "latest";
+
+    public ChildCmd() : base("sub", "subcommand") { }
+    public override int Run() { return 7; }
+}
+
+sealed class VersionedLeaf : Command {
+    [Argument(required: true, description: "required target")]
+    public string Target = "";
+
+    public VersionedLeaf() : base("zleaf", "single command") {
+        this.EnableVersion("zleaf 0.9.0");
+    }
+
+    public override int Run() { return 11; }
+}
+
+sealed class ConflictingLeaf : Command {
+    [Option(shortName: "V", description: "collides with -V")]
+    public bool Verbose = false;
+
+    public ConflictingLeaf() : base("bad", "bad command") {
+        this.EnableVersion("bad 1.0");
+    }
+
+    public override int Run() { return 0; }
+}
+
+[Test]
+void test_command_tree_version_and_lazy_text() {
+    VersionedTree cmd = new VersionedTree();
+    Assert.True(cmd.HelpText().Contains("-V, --version"));
+    Assert.Equal(0, cmd.Queries);
+
+    CommandResolution rShort = cmd.Resolve(new string[]{ "-V" });
+    Assert.True(rShort.IsVersion());
+    CommandResolution rLong = cmd.Resolve(new string[]{ "--version" });
+    Assert.True(rLong.IsVersion());
+
+    Assert.Equal(0, cmd.Invoke(new string[]{ "--version" }));
+    Assert.Equal(1, cmd.Queries);
+}
+
+[Test]
+void test_subcommand_can_still_define_own_version_option() {
+    VersionedTree cmd = new VersionedTree();
+    Assert.Equal(7, cmd.Invoke(new string[]{ "sub", "--version", "2.0" }));
+    Assert.Equal(0, cmd.Queries);
+}
+
+[Test]
+void test_leaf_command_version_bypasses_required_args() {
+    VersionedLeaf leaf = new VersionedLeaf();
+    Assert.True(leaf.HelpText().Contains("-V, --version"));
+    Assert.True(leaf.Resolve(new string[]{ "-V" }).IsVersion());
+    Assert.True(leaf.Resolve(new string[]{ "--version" }).IsVersion());
+    Assert.Equal(0, leaf.Invoke(new string[]{ "-V" }));
+    Assert.Equal(2, leaf.Invoke(new string[0]));
+}
+
+[Test]
+void test_leaf_version_conflict_rejected() {
+    ConflictingLeaf bad = new ConflictingLeaf();
+    Assert.Equal(2, bad.Invoke(new string[]{ "-V" }));
+}

@@ -89,14 +89,14 @@ int _releaseGenIndex(string label, string dist, string channel, string tag, stri
     string sums = File.ReadAllText(sumsPath);
     string ts = _utcNow();
 
-    // RID / workload 清单：versions.toml [rid.*] / [workload].members（desktop RID 出 sdk+runtime，
-    // 其余出 runtime；workload 归档另加 release 专用的 `test` 伪 workload——测试 bundle 的归档名，不是平台）。
+    // RID / workload 清单：versions.toml [rid.*] / [workload].members + capabilities。
     string[] dRids = _vRidsOfCategory(root, "desktop");
     List<string> pRids = new List<string>();
     foreach (var rid in _vRidNames(root)) { if (_vRidCategory(root, rid) != "desktop") { pRids.Add(rid); } }
+    string[] caps = _vCapabilityWorkloads(root);
     List<string> wls = new List<string>();
     wls.AddRange(_vWorkloads(root));
-    wls.Add("test");
+    wls.AddRange(caps);
 
     // ── validate: every required archive has a sha in SHA256SUMS ──
     List<string> required = new List<string>();
@@ -131,10 +131,10 @@ int _releaseGenIndex(string label, string dist, string channel, string tag, stri
         runtimes.Set(rid, e);
     }
 
-    // 平台 workload 依赖其类别下全部 RID 的 runtime 包；desktop 复用宿主 runtime，test 只有 payload。
+    // 平台 workload 依赖其类别下全部 RID 的 runtime 包；desktop 复用宿主 runtime，能力 workload（dev）无 runtime 包。
     JsonValue workloads = JsonValue.OfObject();
     foreach (var wl in wls) {
-        string[] rts = (wl == "desktop" || wl == "test") ? new string[0] : _vRidsOfCategory(root, wl);
+        string[] rts = (wl == "desktop" || _strIn(caps, wl)) ? new string[0] : _vRidsOfCategory(root, wl);
         workloads.Set(wl, _jWorkload(label, sums, wl, _jStrs(_vWorkloadHosts(root, wl)), _jStrs(rts)));
     }
 
@@ -195,7 +195,7 @@ JsonValue _jWorkload(string label, string sums, string name, JsonValue host, Jso
 //   z42-<v>-<rid>-release            桌面 RID → z42-sdk-<L>-<rid>；平台 RID 只由主 RID 出 → z42-workload-<L>-<wl>
 //   z42-runtime-<v>-<rid>            → z42-runtime-<L>-<rid>
 //   z42-workload-<v>-desktop-<rid>   → z42-workload-<L>-desktop-<rid>（release 合并成一份）
-//   z42-workload-<v>-test            → z42-workload-<L>-test
+//   z42-workload-<v>-dev             → z42-workload-<L>-dev
 // 扩展名：Windows RID 的 sdk / runtime / desktop 零件出 `.zip`，其余 `.tar.gz`——规则只在 `_relArchiveExt` 一处
 // （按 versions.toml 的 triple 判定）；release-index 用的 `_sdkName` / `_rtName` 与 `--archive` 出的名字同源。
 
@@ -217,7 +217,9 @@ string _relPrimaryWorkload(string rid) {
 
 // 包目录名 → 归档文件名（含扩展名）；不是要发布的包 → ""。
 string _relArchiveName(string dirName, string ver, string label) {
-    if (dirName == "z42-workload-" + ver + "-test") { return _wlArchiveName(label, "test"); }
+    foreach (var cap in _vCapabilityWorkloads(_root())) {
+        if (dirName == "z42-workload-" + ver + "-" + cap) { return _wlArchiveName(label, cap); }
+    }
     foreach (var rid in _relRids()) {
         if (dirName == "z42-" + ver + "-" + rid + "-release") {
             if (_relIsDesktop(rid)) { return _sdkName(label, rid); }
@@ -387,7 +389,9 @@ int _releaseGenNotes(string label, string distDir, string channel, string versio
     foreach (var wl in _vWorkloads(root)) {
         md.Add("| " + _vWorkloadTitle(root, wl) + " | `" + _wlArchiveName(label, wl) + "` |");
     }
-    md.Add("| Test (capability; test-agent payload) | `" + _wlArchiveName(label, "test") + "` |");
+    foreach (var cap in _vCapabilityWorkloads(root)) {
+        md.Add("| " + _vWorkloadTitle(root, cap) + " | `" + _wlArchiveName(label, cap) + "` |");
+    }
     md.Add("");
     md.Add("## Editor extensions");
     md.Add("");

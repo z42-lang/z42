@@ -80,6 +80,24 @@ string _normPath(string p) {
 // `Z42_LIBS` 只回答「编译期依赖面」。z42c 自己运行期加载的库另有来处：VM 按 入口目录 → `Z42_PROBING_PATHS` →
 // `Z42_LIBS` 的顺序找依赖，自举时上一代 driver 要的那一代库挂 probing（xtask `_z42cProcSeed`），同名包运行期
 // 先取 probing 那份，编译期只看这里。
+static class _CliSearchDirs {
+    public static string[] Extra = new string[0];
+}
+
+void _setCliLibsDirs(string[] dirs) {
+    _CliSearchDirs.Extra = dirs == null ? new string[0] : dirs;
+}
+
+string[] _baseLibDirs() {
+    string[] ext = _extLibDirs();
+    string[] extra = _CliSearchDirs.Extra;
+    if (extra.Length == 0) { return ext; }
+    string[] res = new string[extra.Length + ext.Length];
+    for (int i = 0; i < extra.Length; i++) { res[i] = extra[i]; }
+    for (int j = 0; j < ext.Length; j++) { res[extra.Length + j] = ext[j]; }
+    return res;
+}
+
 string[] _extLibDirs() {
     string env = Environment.GetEnvironmentVariable("Z42_LIBS", "");
     if (env.Length == 0) { return new string[0]; }

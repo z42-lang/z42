@@ -466,7 +466,7 @@ impl JitRuntime {
                 entry.max_reg,
                 args,
                 mta,
-                |callee| enter_compiled(self, ctx, entry.ptr, entry.func, callee),
+                |callee| enter_compiled(self, ctx, entry.ptr, entry.func, callee, true),
             )
         } {
             Ok(o) => o,
@@ -512,7 +512,7 @@ impl JitRuntime {
             regs_slice,
             state.frame_id,
             state.method_type_args,
-            |osr_frame| unsafe { enter_compiled(self, ctx, entry.ptr, entry.func, osr_frame) },
+            |osr_frame| unsafe { enter_compiled(self, ctx, entry.ptr, entry.func, osr_frame, false) },
         );
         *out_outcome = unsafe { outcome.into_abi_outcome(self, ctx) };
         AbiTryStatus::Handled
@@ -698,11 +698,16 @@ fn compile_under_lock(
         })
         .flatten()
         .map(std::sync::Arc::new);
-    let res = compiler.compile_fn(&lowered.ir, osr_entry);
+    let res = compiler.compile_fn_with_mask(&lowered.ir, osr_entry);
     if !lowered.handle.is_null() {
         unsafe { (services.dispatch.drop_lowered_ir)(lowered.handle) };
     }
-    res.map(|ptr| (ptr, core_vcall, scalar_leaf, field_expr, guarded_append, guarded_index_get))
+    res.map(|(ptr, gc_root_mask)| {
+        if osr_entry.is_none() {
+            unsafe { (services.frame.set_jit_gc_root_mask)(func, gc_root_mask[0], gc_root_mask[1]) };
+        }
+        (ptr, core_vcall, scalar_leaf, field_expr, guarded_append, guarded_index_get)
+    })
 }
 
 fn compile_resume_under_lock(

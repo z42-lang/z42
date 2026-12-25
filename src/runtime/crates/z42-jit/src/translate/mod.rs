@@ -104,7 +104,7 @@ pub(crate) fn translate_function(
     func: &IrFunction,
     entry_mode: EntryMode,
     debug_promote: bool,
-) -> Result<Vec<(u32, u32)>, String> {
+) -> Result<(Vec<(u32, u32)>, [u64; 2]), String> {
     debug_assert_eq!(layout.value_stride, reg_access::VALUE_STRIDE);
 
     let func_name = unsafe { func.name.as_str() };
@@ -269,7 +269,16 @@ pub(crate) fn translate_function(
             _ => {}
         }
     }
+    let mut has_async_builtin = false;
     for ins in insns {
+        if let IrInsn::Builtin { site, .. } = *ins {
+            if let Some(IrAuxSite::Builtin { name, .. }) = aux_sites.get(site as usize) {
+                let s = unsafe { name.as_str() };
+                if matches!(s, "__async_suspend" | "__await_task" | "__sync_await") {
+                    has_async_builtin = true;
+                }
+            }
+        }
         need |= match *ins {
             IrInsn::ConstI32 { .. } => F_CONST_I32,
             IrInsn::ConstI64 { .. } => F_CONST_I64,
@@ -514,7 +523,79 @@ pub(crate) fn translate_function(
     } else {
         0
     };
-    let hr_null_locals = if local_count_normal > 8 {
+    let promoted = compute_promotable_regs(
+        reg_types,
+        func.max_reg as usize,
+        first_local,
+        blocks,
+        insns,
+        exceptions,
+        true,
+    );
+    let reg_reads = compute_reg_reads(
+        func.max_reg as usize,
+        blocks,
+        insns,
+        call_sites,
+        vcall_sites,
+        aux_sites,
+    );
+    let (reg_defs, reg_uses) = compute_reg_counts(
+        func.max_reg as usize,
+        blocks,
+        insns,
+        exceptions,
+        call_sites,
+        vcall_sites,
+        aux_sites,
+    );
+    let allow_vcall_br_forward = entry_mode != EntryMode::AsyncResume
+        && layout.vcall_prim_i64_id != 0
+        && layout.vcall_prim_i64_id != layout.unresolved_token;
+    let bool_mem_needed = compute_bool_mem_needed(
+        reg_types,
+        func.max_reg as usize,
+        blocks,
+        insns,
+        exceptions,
+        call_sites,
+        vcall_sites,
+        aux_sites,
+        allow_vcall_br_forward,
+    );
+    const INLINE_NULL_LOCAL_LIMIT: usize = 16;
+    let use_gc_mask =
+        entry_mode == EntryMode::Normal && !has_async_builtin && frame_len_normal <= 128;
+    let param_mask: u128 = if first_local >= 128 {
+        u128::MAX
+    } else {
+        (1u128 << first_local) - 1
+    };
+    let mut null_mask: u128 = 0;
+    if use_gc_mask {
+        for r in first_local..frame_len_normal {
+            let is_prom = promoted.get(r).copied().unwrap_or(false);
+            let is_fused_bool = !bool_mem_needed.get(r).copied().unwrap_or(true)
+                && reg_types.get(r).copied() == Some(IrType::Bool);
+            let is_unused = reg_defs.get(r).copied().unwrap_or(1) == 0
+                && !reg_reads.get(r).copied().unwrap_or(true);
+            if !is_prom && !is_fused_bool && !is_unused {
+                null_mask |= 1u128 << r;
+            }
+        }
+    }
+    let gc_root_mask: [u64; 2] = if use_gc_mask {
+        let full = param_mask | null_mask;
+        [full as u64, (full >> 64) as u64]
+    } else {
+        [u64::MAX; 2]
+    };
+    let need_null_helper = if use_gc_mask {
+        (null_mask.count_ones() as usize) > INLINE_NULL_LOCAL_LIMIT
+    } else {
+        local_count_normal > 8
+    };
+    let hr_null_locals = if need_null_helper {
         Some(jit.declare_func_in_func(helper_ids.null_locals, builder.func))
     } else {
         None
@@ -592,22 +673,32 @@ pub(crate) fn translate_function(
         layout.jit_frame_regs_ptr_offset,
     );
 
-    // Null-initialize local register slots `[first_local..frame_len]` BEFORE the entry safepoint
-    // so GC root scans always see valid `AbiValue::NULL` tags even when entered via `emit_direct_call_ic`.
-    // For `<= 8` locals unroll inline (0 blocks); for `> 8` locals call `jit_null_locals` (0 loops).
-    if local_count_normal > 0 {
+    // Null-initialize live local slots BEFORE the entry safepoint so GC root scans always see
+    // valid `TAG_NULL` discriminants even when entered via `emit_direct_call_ic`. `Value::Null`
+    // is discriminant-only (payload is never read), and writing the full 8-byte tag+pad word
+    // matches subsequent 8-byte slot copies without 1B->8B x86_64 store-forwarding stalls.
+    // When `use_gc_mask` holds, promoted scalar, fused-bool, and unused local slots are excluded
+    // from both prologue nulling and `Function::jit_gc_root_mask`.
+    if entry_mode == EntryMode::Normal {
+        let flags = MemFlagsData::trusted();
         if let Some(hr_nl) = hr_null_locals {
             let start = builder.ins().iconst(ptr, first_local as i64);
             let end = builder.ins().iconst(ptr, frame_len_normal as i64);
             builder.ins().call(hr_nl, &[regs_base, start, end]);
-        } else {
-            let flags = MemFlagsData::trusted();
+        } else if use_gc_mask {
+            if null_mask != 0 {
+                let null_tag64 = builder.ins().iconst(types::I64, TAG_NULL as i64);
+                let mut m = null_mask;
+                while m != 0 {
+                    let r = m.trailing_zeros() as i32;
+                    builder.ins().store(flags, null_tag64, regs_base, r * 16);
+                    m &= m - 1;
+                }
+            }
+        } else if local_count_normal > 0 {
             let null_tag64 = builder.ins().iconst(types::I64, TAG_NULL as i64);
-            let zero64 = builder.ins().iconst(types::I64, 0);
             for r in first_local..frame_len_normal {
-                let off = (r as i32) * 16;
-                builder.ins().store(flags, null_tag64, regs_base, off);
-                builder.ins().store(flags, zero64, regs_base, off + 8);
+                builder.ins().store(flags, null_tag64, regs_base, (r as i32) * 16);
             }
         }
     }
@@ -625,47 +716,6 @@ pub(crate) fn translate_function(
     } else {
         None
     };
-
-    let promoted = compute_promotable_regs(
-        reg_types,
-        func.max_reg as usize,
-        first_local,
-        blocks,
-        insns,
-        exceptions,
-        true,
-    );
-    let reg_reads = compute_reg_reads(
-        func.max_reg as usize,
-        blocks,
-        insns,
-        call_sites,
-        vcall_sites,
-        aux_sites,
-    );
-    let (reg_defs, reg_uses) = compute_reg_counts(
-        func.max_reg as usize,
-        blocks,
-        insns,
-        exceptions,
-        call_sites,
-        vcall_sites,
-        aux_sites,
-    );
-    let allow_vcall_br_forward = entry_mode != EntryMode::AsyncResume
-        && layout.vcall_prim_i64_id != 0
-        && layout.vcall_prim_i64_id != layout.unresolved_token;
-    let bool_mem_needed = compute_bool_mem_needed(
-        reg_types,
-        func.max_reg as usize,
-        blocks,
-        insns,
-        exceptions,
-        call_sites,
-        vcall_sites,
-        aux_sites,
-        allow_vcall_br_forward,
-    );
     let dom_int_consts = DominatingIntConsts::compute(
         reg_types,
         func.max_reg as usize,
@@ -1453,7 +1503,7 @@ pub(crate) fn translate_function(
 
     builder.seal_all_blocks();
     builder.finalize(jit.target_config());
-    Ok(resume_sites)
+    Ok((resume_sites, gc_root_mask))
 }
 
 #[cfg(test)]

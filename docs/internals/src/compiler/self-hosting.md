@@ -103,7 +103,7 @@ z42c 只用**种子编译器**（上一个 nightly）编得过的语言子集写
 
 ## CLI
 
-`z42c.driver` 提供 `--dump-keywords` / `--dump-tokens` / `--dump-ast` / `--dump-bound` / `--dump-ir` / `--emit-zbc <src> <out>` / `build [<manifest>]`（含 `--workspace`、`--output-dir`）。完整列表见 `z42c --help`。
+`z42c.driver` 基于 `Std.Cli.Command` 提供声明式命令树：`build [<manifest>]`（含 `--workspace`、`-o|--output|--output-dir`）、`emit-zbc <src> <out>`、`emit-zbc-batch <manifest>` 与 `dump <keywords|tokens|ast|doc|bound|ir>`。完整列表见 `z42c --help`。
 
 ## .zbc 写入器（`z42.package/src/Zbc/`）
 

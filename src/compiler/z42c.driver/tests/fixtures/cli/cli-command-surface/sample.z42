@@ -1,0 +1,10 @@
+namespace CliSurfaceSample;
+
+/// Sample greeting function.
+public int Add(int a, int b) {
+    return a + b;
+}
+
+void Main() {
+    int x = Add(2, 3);
+}

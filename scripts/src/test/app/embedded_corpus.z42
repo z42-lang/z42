@@ -207,7 +207,7 @@ _CorpusCase[] _selectBundleCorpus(string root, _CorpusCase[] cases, string rid, 
 //   • shardN==0 → per-category smoke sample to embedCap=60 (_sampleCorpus) — the fast
 //     local default; the whole corpus would blow the emulator/browser job wall.
 string _buildTestBundle(string root, string filter, string rid, int shardK, int shardN) {
-    string bundleDir = Path.Join(_workOut(root, "src/toolchain/workload/test", ""), "bundle");
+    string bundleDir = Path.Join(_workOut(root, "src/toolchain/workload/dev", ""), "bundle");
 
     _CorpusCase[] included = _enumerateCorpus(root, filter);
     int ni = included.Length;
@@ -242,7 +242,7 @@ string _compileTestBundle(string root, _CorpusCase[] sel, string bundleDir) {
 }
 
 // 编译选中的用例进 bundleDir，返回与 sel 对齐的 manifest JSON 数组；任一失败返回 null 并打印诊断。
-// golden 经 `z42c --emit-zbc-batch`（与 `build test` 共用 _compileGoldenBatch，摊薄进程启动与 stdlib 扫描开销）；
+// golden 经 `z42c emit-zbc-batch`（与 `build test` 共用 _compileGoldenBatch，摊薄进程启动与 stdlib 扫描开销）；
 // stdlib [Test] 单元经 `z42b test --release --build-only --format json`（不再在源码树旁写合成清单）。
 // 各库按独立输出根隔离并复用已建好的 release 父包，可并行构建。
 JsonValue _compileBundleCases(string root, _CorpusCase[] sel, string bundleDir) {
@@ -270,7 +270,7 @@ JsonValue _compileBundleCases(string root, _CorpusCase[] sel, string bundleDir) 
             optAlls[gi] = c.optAll;
         }
         bool[] compiled = _compileGoldenBatch(sources, outputs, optAlls,
-            manifest => _releaseZ42c(root).Arg("--emit-zbc-batch").Arg(manifest));
+            manifest => _releaseZ42c(root).Arg("emit-zbc-batch").Arg(manifest));
         for (int gi = 0; gi < gn; gi = gi + 1) {
             int idx = goldenIdx[gi];
             _CorpusCase c = sel[idx];
@@ -281,7 +281,7 @@ JsonValue _compileBundleCases(string root, _CorpusCase[] sel, string bundleDir) 
                 failed = true;
                 ConsoleError.WriteLine("  ✗ golden " + c.name);
                 // 失败路径单独重跑一次以输出完整编译器诊断（成功路径零额外进程）。
-                Process diag = _releaseZ42c(root).Arg("--emit-zbc").Arg(c.src).Arg(outputs[gi]);
+                Process diag = _releaseZ42c(root).Arg("emit-zbc").Arg(c.src).Arg(outputs[gi]);
                 if (c.optAll) { diag = diag.Arg("--opt-all"); }
                 ProcessResult r = diag.Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe()).Run();
                 if (r.Stdout.Length > 0) { ConsoleError.Write(r.Stdout); }

@@ -20,20 +20,19 @@
 //   --run          run on the device (deployable + native runtime were already placed)
 namespace Z42Builder;
 
-using Std.Cli;
 using Z42.Workload.Ios;
 
 // Entry from _runModule when target=.json and rid is a device RID. Reads the
 // build/run/stage-only flags and drives the matching per-platform steps.
-int _runDevice(ParseResult r, string manifestPath, string rid) {
-    bool wantStage = r.GetFlag("stage-only");
-    bool wantRun   = r.GetFlag("run");
+int _runDevice(DevTargetRequest r, string manifestPath, string rid) {
+    bool wantStage = r.StageOnly;
+    bool wantRun   = r.RunFlag;
     // Default (no sub-step flag) = stage + run.
     if (!wantStage && !wantRun) { wantStage = true; wantRun = true; }
 
-    string outDir = r.GetOption("out");
+    string outDir = r.Out;
     // --project: 宿主外壳（Playwright 页面 / SwiftPM 包 / Gradle 工程）所在目录，--run 在这里启动平台驱动。
-    string project = r.GetOption("project");
+    string project = r.Project;
     string libs    = Environment.GetEnvironmentVariable("Z42_LIBS", "");
 
     if (!_isDeviceRid(rid)) {
@@ -50,7 +49,7 @@ int _runDevice(ParseResult r, string manifestPath, string rid) {
 
     // stage: platform-agnostic (shared Slice 2 assembler), then bed the prebuilt runtime pack.
     if (wantStage) {
-        int sc = _stageFor(r, manifestPath, rid, outDir, libs);
+        int sc = _stageFor(manifestPath, rid, outDir, libs);
         if (sc != 0) { return sc; }
         string rt = _resolveRuntimeDir(rid);
         if (rt.Length == 0) {
@@ -65,8 +64,8 @@ int _runDevice(ParseResult r, string manifestPath, string rid) {
 
     // run: spawn the platform-native driver.
     if (rid == "browser-wasm") { return _runWasmPlaywright(r, project, outDir); }
-    if (rid == "ios-arm64" || rid == "iossim-arm64") { return _runIosXcodebuild(r.GetOption("report-dir"), project); }
-    if (rid == "android-arm64" || rid == "android-x64") { return _runAndroidGradle(project, r.GetOption("avd")); }
+    if (rid == "ios-arm64" || rid == "iossim-arm64") { return _runIosXcodebuild(r.ReportDir, project); }
+    if (rid == "android-arm64" || rid == "android-x64") { return _runAndroidGradle(project, r.Avd); }
     ConsoleError.WriteLine("z42b test --rid " + rid + ": device run not wired for this rid");
     return 2;
 }
@@ -76,9 +75,9 @@ int _runDevice(ParseResult r, string manifestPath, string rid) {
 // browser cache via Z42_PW_BROWSERS. Exit code = the device run verdict.
 // `outDir`（`--out`）非空 ⇒ 经 Z42_WASM_DEPLOY 告诉 playwright 配置 deployable 在哪（此前配置里写死了
 // `artifacts/build/wasm-test`，布局一挪就断——tidy-test-output-dirs）。
-int _runWasmPlaywright(ParseResult r, string host, string outDir) {
+int _runWasmPlaywright(DevTargetRequest r, string host, string outDir) {
     string testsDir = Path.Join(host, "tests");
-    string nodeBin  = r.GetOption("node-bin");
+    string nodeBin  = r.NodeBin;
     string browsers = Environment.GetEnvironmentVariable("Z42_PW_BROWSERS", "");
     string npx = (nodeBin.Length > 0) ? Path.Join(nodeBin, "npx") : "npx";
 
@@ -182,7 +181,7 @@ string _androidRidAbi(string rid) {
 }
 
 // stage-only path for any device rid (delegates to the shared Slice 2 assembler).
-int _stageFor(ParseResult r, string manifestPath, string rid, string outDir, string libs) {
+int _stageFor(string manifestPath, string rid, string outDir, string libs) {
     if (outDir.Length == 0) {
         ConsoleError.WriteLine("z42b test --rid " + rid + ": --out <dir> required"); return 2;
     }
@@ -197,45 +196,41 @@ int _stageFor(ParseResult r, string manifestPath, string rid, string outDir, str
     return _stageDeployable(bundleDir, agent, libs, outDir, (rid == "browser-wasm"));
 }
 
-// ── test-agent resolution: dogfood `z42 workload install test` (design D4) ────
+// ── test-agent resolution: dogfood `z42 workload install dev` ────────────────
 //
-// The on-device test agent (z42.testagent.zpkg) is no longer an in-tree --agent
-// handed over by xtask; it is the PUBLISHED `test` workload payload (Change C).
-// z42b resolves it from the installed workload, dogfooding the install mechanism:
+// The on-device test agent (z42.testagent.zpkg) ships inside the `dev` capability
+// workload (`runtimes/<ver>/workloads/dev/z42.testagent.zpkg`):
 //   1. home = Z42_HOME | reverse(Z42_PORTABLE_VM) (<sdk>/bin/z42vm → <sdk>).
-//   2. scan <home>/runtimes/<ver>/workloads/test/z42.testagent.zpkg, highest version first.
-//   3. absent → spawn `<home>/z42 workload install test [--from Z42_WORKLOAD_SRC]`
-//      (offline archive dir in CI; omit --from for a network install), then re-scan.
-// Returns the agent zpkg path, or "" (error already reported) on failure.
+//   2. scan <home>/runtimes/<ver>/workloads/dev/z42.testagent.zpkg, highest version first.
+//   3. absent → spawn `<home>/z42 workload install dev [--from Z42_WORKLOAD_SRC]`, then re-scan.
 string _ensureAgent() {
     string home = _sdkHome();
     if (home.Length == 0) {
-        ConsoleError.WriteLine("z42b test: cannot locate SDK home (set Z42_HOME or Z42_PORTABLE_VM) to resolve the test workload agent");
+        ConsoleError.WriteLine("z42b test: cannot locate SDK home (set Z42_HOME or Z42_PORTABLE_VM) to resolve the dev workload agent");
         return "";
     }
     string agent = _findInstalledAgent(home);
     if (agent.Length > 0) { return agent; }
 
-    // Not installed → dogfood `z42 workload install test`.
     string launcher = Path.Join(home, "z42");
     if (!File.Exists(launcher)) {
-        ConsoleError.WriteLine("z42b test: launcher not found at " + launcher + "; install the test workload first (z42 workload install test)");
+        ConsoleError.WriteLine("z42b test: launcher not found at " + launcher + "; install the dev workload first (z42 workload install dev)");
         return "";
     }
     string src = Environment.GetEnvironmentVariable("Z42_WORKLOAD_SRC", "");
-    Console.WriteLine("z42b: test workload not installed → z42 workload install test"
+    Console.WriteLine("z42b: dev workload not installed → z42 workload install dev"
         + (src.Length > 0 ? (" --from " + src) : " (network)"));
-    Process p = new Process(launcher).Arg("workload").Arg("install").Arg("test");
+    Process p = new Process(launcher).Arg("workload").Arg("install").Arg("dev");
     if (src.Length > 0) { p = p.Arg("--from").Arg(src); }
     ProcessResult res = p.Run();
     if (res.Stdout.Length > 0) { Console.Write(res.Stdout); }
     if (res.Stderr.Length > 0) { ConsoleError.WriteLine(res.Stderr); }
-    if (res.ExitCode != 0) { ConsoleError.WriteLine("z42b: z42 workload install test failed"); return ""; }
+    if (res.ExitCode != 0) { ConsoleError.WriteLine("z42b: z42 workload install dev failed"); return ""; }
 
     agent = _findInstalledAgent(home);
     if (agent.Length == 0) {
-        ConsoleError.WriteLine("z42b: test workload installed but z42.testagent.zpkg not found under "
-            + home + "/runtimes/*/workloads/test/");
+        ConsoleError.WriteLine("z42b: dev workload installed but z42.testagent.zpkg not found under "
+            + home + "/runtimes/*/workloads/dev/");
     }
     return agent;
 }
@@ -256,8 +251,8 @@ string _sdkHome() {
     return "";
 }
 
-// Scan <home>/runtimes/<ver>/workloads/test/z42.testagent.zpkg for the highest installed version
-// that has it: the agent ships with a runtime generation, so it has to come from the same version
+// Scan <home>/runtimes/<ver>/workloads/dev/z42.testagent.zpkg for the highest installed version
+// that has it: the agent ships with a runtime generation, so it comes from the same version
 // `_resolveRuntimeDir` takes the runtime pack from. "" if none installed.
 string _findInstalledAgent(string home) {
     string runtimes = Path.Join(home, "runtimes");
@@ -266,5 +261,5 @@ string _findInstalledAgent(string home) {
 }
 
 string _testAgentIn(string runtimes, string ver) {
-    return Path.Join(Path.Join(Path.Join(Path.Join(runtimes, ver), "workloads"), "test"), "z42.testagent.zpkg");
+    return Path.Join(Path.Join(Path.Join(Path.Join(runtimes, ver), "workloads"), "dev"), "z42.testagent.zpkg");
 }

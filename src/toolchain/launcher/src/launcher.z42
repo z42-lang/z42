@@ -96,15 +96,17 @@ string[] _installedVersions() {
 
 // `z42 --version` / `z42 -V` / `z42 version`：`z42 <version> (<rid>, <build-date>)`。
 // 数据来自 SDK 的 manifest.toml；从源码树直接组装的 SDK 没有它 → `z42 (dev build)`。
-void _cmdVersion() {
+void _cmdVersion() { Console.WriteLine(_versionText()); }
+
+string _versionText() {
     string mf = Path.Join(_home(), "manifest.toml");
-    if (!File.Exists(mf)) { Console.WriteLine("z42 (dev build)"); return; }
+    if (!File.Exists(mf)) { return "z42 (dev build)"; }
     TomlValue t = TomlValue.Parse(File.ReadAllText(mf));
     string ver = _tomlStr(t, "package", "version");
     string rid = _tomlStr(t, "package", "rid");
     string date = _tomlStr(t, "package", "build-date");
     if (date.Length > 10) { date = date.Substring(0, 10); }
-    Console.WriteLine("z42 " + ver + " (" + rid + ", " + date + ")");
+    return "z42 " + ver + " (" + rid + ", " + date + ")";
 }
 
 string _tomlStr(TomlValue root, string section, string key) {

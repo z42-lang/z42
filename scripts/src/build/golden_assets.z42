@@ -18,7 +18,7 @@ int _buildTest() {
     return _regenGolden();
 }
 
-// 批量 golden 编译的并发 worker 数。每个 worker 经 `z42c --emit-zbc-batch` 共享一次进程启动与
+// 批量 golden 编译的并发 worker 数。每个 worker 经 `z42c emit-zbc-batch` 共享一次进程启动与
 // 一次 `Z42_LIBS` 扫描，主体是 CPU 密集编译，默认取 CPU 核数（并按条目数收敛，避免小过滤集空起多进程）；
 // `Z42_REGEN_JOBS` 逃生舱可显式覆盖并发度。
 int _regenJobs() {
@@ -44,7 +44,7 @@ int _regenBatchWorkers(int itemCount) {
 }
 
 // 共享批量编译引擎（`build/golden_assets.z42` 与 `test/sdk/goldens.z42` 共用）：
-// 按轮询分片写入临时 manifest，并行启动 `workers` 个 `z42c --emit-zbc-batch <manifest>` 进程，
+// 按轮询分片写入临时 manifest，并行启动 `workers` 个 `z42c emit-zbc-batch <manifest>` 进程，
 // 逐条回收 `OK\t<out>` 结果，返回与输入等长的成功标记数组。
 bool[] _compileGoldenBatch(string[] sources, string[] outputs, bool[] optAlls, Func<string, Process> makeProc) {
     int n = sources.Length;
@@ -207,7 +207,7 @@ int _regenGoldenF(string dirFilter, string fileFilter) {
         Console.WriteLine("  (no golden case matched the filter — nothing to regenerate)");
     }
 
-    // ── Compile cases in parallel batches (--emit-zbc-batch) ─────────────
+    // ── Compile cases in parallel batches (emit-zbc-batch) ───────────────
     string[] sources = new string[caseCount];
     string[] outputs = new string[caseCount];
     bool[] optAlls = new bool[caseCount];
@@ -217,7 +217,7 @@ int _regenGoldenF(string dirFilter, string fileFilter) {
         optAlls[i] = cases[i].optAll;
     }
     bool[] compiled = _compileGoldenBatch(sources, outputs, optAlls,
-        manifest => _z42cProc(vmBin, stdlibDist, driverZpkg).Arg("--emit-zbc-batch").Arg(manifest));
+        manifest => _z42cProc(vmBin, stdlibDist, driverZpkg).Arg("emit-zbc-batch").Arg(manifest));
 
     int pass = 0;
     List<string> failures = new List<string>();

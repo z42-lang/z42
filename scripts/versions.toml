@@ -172,14 +172,15 @@ tier         = "tier1"
 # 「有哪些 workload」的单一真相源——xtask 的 `test app` / `package *` / `setup --os`
 # 参数校验、release 索引的 workload 清单都从这里读，不在代码里另抄名单。
 # desktop = 宿主 workload（复用宿主 runtime：无 appbuilder、无独立 runtime 包）；
-# 其余为跨平台 workload（= `setup --os` 的参数域）。
-# release 索引里另有一个 `test` 伪 workload（测试 bundle 的归档名），它不是平台、不进本表。
+# 其余 members 为跨平台 workload（= `setup --os` 的参数域）；
+# capabilities = 平台无关的能力 workload（如 `dev`：工程模板集 + on-device test-agent）。
 [workload]
-members = ["desktop", "ios", "android", "wasm"]
+members      = ["desktop", "ios", "android", "wasm"]
+capabilities = ["dev"]
 
 # 平台 workload 能装在哪些宿主 RID 上：release 索引的 `host`，launcher 下载前按它拒绝。不列 = 任意宿主。
 # workload 依赖的 runtime 包不在这里写——就是 [rid.*] 里 category 等于该 workload 的那些 RID。
-# `xtask check versions` 校验键是 members、值是已登记的 desktop RID。
+# `xtask check versions` 校验键是已登记 workload、值是已登记的 desktop RID。
 [workload.hosts]
 ios     = ["macos-arm64"]                                          # Xcode
 android = ["macos-arm64", "linux-x64", "linux-arm64", "windows-x64"]
@@ -190,6 +191,7 @@ desktop = "Desktop (apphost)"
 ios     = "iOS (SwiftPM)"
 android = "Android (Gradle)"
 wasm    = "WASM (npm)"
+dev     = "Dev (project templates + test-agent)"
 
 # ══════════════════════════════════════════════════════════════════════════
 # RID: 目标 RID 登记（xtask `_ridToCargo` / `_ridCategory` / release 归档矩阵的唯一来源）

@@ -1,29 +1,27 @@
 # `z42c` / `z42b` / `z42d`
 
 > 代码：
-> `src/compiler/z42c.driver/src/Main.z42`（z42c 入口与退出码契约）、
-> `src/compiler/z42c.driver/src/Commands/BuildCommand.z42`（`build` 的选项解析）、
+> `src/compiler/z42c.driver/src/Main.z42`（z42c 入口与版本输出）、
+> `src/compiler/z42c.driver/src/Commands/DriverCommand.z42`（顶层命令树与 `dump` 子命令族）、
+> `src/compiler/z42c.driver/src/Commands/BuildCommand.z42`（`build` 声明式选项绑定）、
 > `src/compiler/z42c.optimization/src/Passes/OptSet.z42`（优化名表）、
 > `src/toolchain/builder/src/builder_cli.z42`（z42b 命令树）、
 > `src/toolchain/devtools/src/cli/devtools_cli.z42`（z42d 命令树）
 >
 > 日常用法走 [`z42` 命令面](cli-z42.md)；这几个二进制是它转发的目标，也可以直接敲。
 
-SDK 的 `bin/` 下有三个可以直接敲的可执行文件：
+SDK 的 `bin/` 下有四个可以直接敲的可执行工具（均支持 `-h/--help` 与 `-V/--version`）：
 
-- **`z42c`** — 编译器。对工程或单个源文件做编译，产出 `.zpkg` / `.zbc`。`z42 build`
-  原样转发给它。
-- **`z42b`** — 构建编排器。把「编译 → 运行 / 发布」串起来。`z42 new` / `test` / `bench`
-  / `clean` 以及 `z42 publish` 的后半程转发给它。
+- **`z42c`** — 纯编译器。对工程、工作区（恒为全部成员）或单个源文件做平台无关编译，产出 `.zpkg` / `.zbc`。不感知 `--rid`、`default_members` 或 `BuildHooks`。
+- **`z42b`** — 项目生命周期与构建编排器。拥有 `new` / `build` / `test` / `bench` / `clean` 与桌面端 `publish`；`z42` 将项目类命令单向转发给它，它再把纯包编译委派给同址 `bin/z42c`（无 `bin/z42c` 的开发树回退进程内 `Z42cCompiler`）。
+- **`z42d`** — 开发者工具，提供 `doc`（查询文档）、`install`（安装编辑器集成）、`symbolicate`（还原崩溃栈）、`query diagnostics`（JSON 语法诊断）、`query definition|references`（方法导航）、`serve`（本地预览）与 `lsp` / `dbg` 会话。
+- **`z42i`** — 交互式 REPL 宿主（支持 `-c/--command <expr>` 单次求值；`z42 repl` 转发至此）。
 
-- **`z42d`** — 开发者工具，提供 `doc`（查询文档）、`install`（安装编辑器集成）、`symbolicate`
-  （还原崩溃栈）、`query diagnostics`（JSON 语法诊断）、`query definition|references`（方法导航）与 `lsp`（语言服务器会话）。
-
-z42c 还有一组 `--dump-*` 编译阶段转储开关，面向改编译器本身的人，不在本书范围。
+z42c 还提供 `z42c dump <keywords|tokens|ast|doc|bound|ir>` 编译阶段转储子命令，面向改编译器本身的人，不在本书范围。
 
 ## 退出码
 
-两个工具共用同一套契约（`Main.z42` 的 `Main`——入口与各 `ExitCode` 出口）：
+工具链统一遵循同一套退出码契约（`Z42.Core.ExitCode`）：
 
 | 码 | 常量 | 含义 |
 |---|---|---|
@@ -37,7 +35,7 @@ z42c 还有一组 `--dump-*` 编译阶段转储开关，面向改编译器本身
 
 编译工程并将 `.zpkg` 写入分发目录。debug 默认使用 indexed 布局，release 默认使用 packed 布局。目标可以是目录或清单文件。省略目标时按[工程定位](cli-z42.md#工程定位)规则从当前目录向上找。显式指定目录时只在该目录查找清单。
 `z42c build path/to/workspace` 和 `z42c build path/to/workspace/suite.z42.toml` 构建指定的工作区。`z42c build --workspace path/to/member` 从指定成员确定所属工作区。z42c 的工作区构建恒编**全部**成员、
-不看 `default_members`——按 `default_members` 选成员是编排器 z42b 的事（`z42 build` 在工作区上就走 z42b，
+不看 `default_members`——按 `default_members` 或 `-p` 选成员是编排器 z42b 的职责（`z42 build` 统一经 z42b 编排，
 见 [`z42` · 工作区](cli-z42.md#工作区)）。
 
 ```console
@@ -50,20 +48,23 @@ cache -> ./artifacts/debug/.cache (1 files)
 | 选项 | 作用 |
 |---|---|
 | `--release` | release profile（默认 debug） |
+| `--packed` | 单工程产出 packed `.zpkg` 而不改变其 profile |
 | `--workspace` | 按拓扑序编译工作区全部成员 |
-| `--output-dir <dir>` | 产物（zpkg / zsym / 侧车）写到 `<dir>`。单工程：generator 生成的源码写到 `<dir>/generated/<name>`，**不写增量缓存**（该模式本就不读缓存，写了只会在工程目录旁留下残留）。与 `--workspace` 连用时全部成员共用它，成员一律 packed，缓存按成员落 `<dir>/.cache/<name>`（见 [z42.toml · pack](z42-toml.md)） |
+| `-o` / `--output` / `--output-dir <dir>` | 产物（zpkg / zsym / 侧车）写到 `<dir>`。单工程：generator 生成的源码写到 `<dir>/generated/<name>`，**不写增量缓存**（该模式本就不读缓存，写了只会在工程目录旁留下残留）。与 `--workspace` 连用时全部成员共用它，成员一律 packed，缓存按成员落 `<dir>/.cache/<name>`（见 [z42.toml · pack](z42-toml.md)） |
 | `--no-incremental` | 全量重建，忽略构建缓存 |
 | `--internal-of <包名>` | internal 授权：把 `<包名>` 当作宿主、本包以**同包待遇**编译——宿主的 internal 成员对本包源码可见（与测试单元看父包 internal 同一机制）。正常由编排侧传入：lib 的 `[plugins.export]` 条目写 `internal = true` 时，z42b 代建该插件自动带上；手写它等于替宿主做了授权，见 [z42.toml · `[plugins.export]`](z42-toml.md) 与[插件](compile-time-extensions.md) |
+| `--libs-dir <dir>` | 在 `Z42_LIBS` 之前前置一个包搜索目录（可重复；从该目录命中的包按非框架依赖参与 exe 同置，供 `z42b` 透传已构建的工作区兄弟 `dist`） |
 | `--opt <name>` | 开启一项优化（可重复） |
 | `--no-opt <name>` | 关闭一项优化（可重复） |
-| `--jobs <n>` | 包内文件级并行编译度，默认 `min(4, CPU 核数)`；`1` = 串行。产物与并行度无关、逐字节一致 |
+| `--syntax <key>=<val>` | 覆盖 `[syntax]` 语法特性或升级兼容档位（可重复，如 `--syntax compat=migrate`） |
+| `--jobs <n>` | 包内文件级并行编译度，默认 `min(4, CPU 核数)`；`0` = 全部核数；`1` = 串行。产物与并行度无关、逐字节一致 |
 | `--package-jobs <n>` | 显式 `workspace.build.graph` 的包级进程预算，最多同时运行 `n` 个隔离 worker。显式给出（含 `1`）即用隔离 worker；不给时，没有成员声明编译器插件的图在本进程内构建（见下一行），其余图用 `1` 个 worker。图 worker 的文件级预算默认 `1`；包级预算大于 `1` 时不接受同时启用文件级多并行。普通单工程或无图工作区不支持大于 `1` 的包级预算 |
 | `--workspace-in-process` | 在同一个编译器进程内按显式图逐包构建，包内仍可用 `--jobs`。没有编译器插件、也没给 `--package-jobs` 的图缺省就走这条路，并打一行进度提示（`-q` 下去掉）。要求包级预算为 `1`、使用独占的成员产物目录，并且不加载编译器插件 |
 | `--fix` | 把 analyzer 携带的代码修复就地写回源文件 |
 | `-q` / `--quiet` | 不输出进度行，诊断照常打印 |
 | `-h` / `--help` | 显示帮助 |
 
-未识别的选项报错退出 2。
+未识别的选项或非法参数报错退出 2。
 
 ### 优化开关
 
@@ -109,29 +110,29 @@ analyzer 在报诊断的同时可以携带一个「代码修复」（一组文�
 修复由 analyzer 自身产出，包括第三方 `[plugins]` zpkg——「谁报诊断谁产修复」。
 **只对单包 `build` 生效**，`--workspace` 下不应用。
 
-## `z42c --emit-zbc <file.z42> <out.zbc> [--opt-all]`
+## `z42c emit-zbc <file.z42> <out.zbc> [--opt-all]`
 
 把单个源文件编译为裸 `.zbc`，供编译器和字节码工具使用。可部署程序请用 `z42 build --release` 生成 packed `.zpkg`。
 有编译错误时逐条打印诊断、退出 1、**不写产物**；
 无错但有 warning 时照样把 warning 打出来。
 
 ```console
-$ z42c --emit-zbc bad.z42 bad.zbc
+$ z42c emit-zbc bad.z42 bad.zbc
 z42c: 1 error(s) in bad.z42
   bad.z42(2,15): E0443: undefined type: NoSuchTypeAtAll
 $ echo $?
 1
 ```
 
-`--opt-all` 按 release 全优化编。不给它时走的是 emit-zbc 自己的默认优化集，比 release
-少若干 pass。
+`--opt-all` 按 release 全优化编。不给它时走的是 `emit-zbc` 自己的默认优化集，比 release
+少若干 pass。批量编译同语义条目可使用 `z42c emit-zbc-batch <manifest>`（共享一次 `Z42_LIBS` 扫描）。
 
 设了 `Z42_LIBS` 时会扫该目录做跨包依赖解析，`using` 到的 stdlib 符号才能 emit 出正确的
 全限定函数名；没设则回落为「无依赖单文件」编译。
 
 ### `Z42_LIBS` 是编译期的依赖解析面
 
-z42c 编译你的工程时，`[dependencies]` 只从 `Z42_LIBS` 解析；从这里解析到的依赖按框架包处理、不复制进 `dist/`
+z42c 编译你的工程时，`[dependencies]` 从 `--libs-dir`（若有）与 `Z42_LIBS` 解析；从 `Z42_LIBS` 解析到的依赖按框架包处理、不复制进 `dist/`
 （见 [`deploy`](z42-toml.md) 的默认规则）。
 
 z42c 自己是 z42 程序，运行期加载它自己依赖的库走 VM 的搜索序：入口 zpkg 所在目录 → `Z42_PROBING_PATHS` → `Z42_LIBS`。
@@ -149,22 +150,21 @@ z42c 自己是 z42 程序，运行期加载它自己依赖的库走 VM 的搜索
 
 ## `z42b`
 
-z42b 编译为 `z42.builder.zpkg`，用户通过 launcher 到达它的命令：
+z42b 编译为 `z42.builder.zpkg`，只拥有项目生命周期、构建编排与桌面端发布（不提供 `run` 或 `export`，不反向调用 `z42`）：
 
 | z42b 命令 | 用户入口 | 说明 |
 |---|---|---|
-| `new` | `z42 new` | 旗标见 [`z42` 命令面](cli-z42.md) |
-| `test` | `z42 test` | 同上 |
-| `bench` | `z42 bench` | 同上 |
-| `clean` | `z42 clean` | 同上 |
-| `publish` | `z42 publish` | launcher 先解析已安装 workload 的 apphost，再转发 |
-| `build` | `z42 build --rid <rid>` | 单入口应用的构建钩子由 z42b 编排，脚本由 z42c 编译。普通桌面工作区使用 z42c。指定 RID 的插件工作区及非桌面工作区使用 z42b |
-| `export` / `run` | 对应的启动器命令 | 交给同一 SDK 的 `z42`，支持相同的目标平台选项 |
+| `new` | `z42 new` | 创建工程骨架，旗标见 [`z42` 命令面](cli-z42.md) |
+| `build` | `z42 build` | 统一承接单工程与工作区构建：支持 `-p/--package`、`default_members`、`--workspace`、`--rid`、`BuildHooks` 与全部编译器构建选项；SDK 态委派 `bin/z42c` 编译，无 `bin/z42c` 的独立宿主回退进程内 `Z42cCompiler` |
+| `test` | `z42 test` | 编译并反射运行 `[Test]` / `[[example]]` / 设备测试包 |
+| `bench` | `z42 bench` | 编译并反射运行 `[Benchmark]` |
+| `clean` | `z42 clean` | 清理构建与测试目标产物 |
+| `publish` | `z42 publish`（桌面端） | 产出桌面端 apphost（launcher 先解析已装 desktop workload 的 stub 再经 `Z42_APPHOST_TEMPLATE` 转发） |
 
-`z42b publish` 直接发布桌面应用时需要指定 `--rid`。使用 `z42 publish` 可以默认选择宿主。显式指定移动端或浏览器 RID 时，由启动器负责发布。
+`z42b publish` 直接发布桌面应用时需要指定 `--rid`。使用 `z42 publish` 可以默认选择本机宿主；移动端与浏览器 RID 的 `publish` 以及全部 `export` / `run` 由顶层 `z42` 负责。
 
 `z42b build <workspace> --package-jobs <n>` 与工作区的 `z42 build` 共用显式图和预算规则；
-默认 `n=1`，每个图 worker 的文件级预算为 `1`。z42b 的显式图没有进程内缺省，恒用隔离 worker。
+纯桌面 `--workspace` 全量构建（无 hook 来源且存在 `bin/z42c`）整工作区委派给 `z42c build --workspace`，其余工作区构建由 z42b 按拓扑序或隔离图 worker 调度。
 `test` / `bench` / `clean` 保持逐成员执行。
 
 ### z42b 编译时认清单的哪些段
@@ -182,9 +182,8 @@ z42b 编译为 `z42.builder.zpkg`，用户通过 launcher 到达它的命令：
 
 测试 / bench 目标**继承父包**的 `[optimize]` / `[syntax]` / `[lints]` / `[plugins]`。
 
-与 `z42c build` 的差别：z42b 只产出 packed 单产物——显式写 `pack = false` 是用法错误；`[[exe]]` 多入口不认。
-`z42b build` 支持 `--no-incremental` 与 `-q` / `--quiet`，并复用同一套 `generated_dir` 落盘、文件级 IR 增量缓存与
-可执行目标 `.runtimeconfig.toml` 侧车生成。编译**警告**以 `warning:` 前缀打到 stderr。
+在 SDK 态下，`z42b build` 委派 `bin/z42c` 编译，完整支持 indexed debug 布局、`[[exe]]` 多入口、`--packed`、`--opt` / `--no-opt`、`--jobs` 与 `--fix`；无 `bin/z42c` 的独立宿主（进程内 `Z42cCompiler`）只产出 packed 单产物（显式写 `pack = false` 是用法错误）。
+两条路径均支持 `--no-incremental` 与 `-q` / `--quiet`，并复用同一套 `generated_dir` 落盘、文件级 IR 增量缓存与可执行目标 `.runtimeconfig.toml` 侧车生成。编译**警告**以 `warning:` 前缀打到 stderr。
 
 ## `z42d query diagnostics`
 

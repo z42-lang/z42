@@ -43,6 +43,23 @@ pub(super) fn flush_safepoint_batch(slot: &AtomicU32, local_rem: u32, initial_ba
     }
 }
 
+#[cold]
+#[inline(never)]
+pub(in crate::exec) unsafe fn flush_packed_safepoint(
+    engine: &BaselineEngine,
+    thread: ThreadHandle,
+    packed_sp: u64,
+) {
+    let slot = unsafe {
+        &*(thread
+            .cast::<u8>()
+            .offset(engine.services.layout.vm_safepoint_skip_offset as isize)
+            .cast::<AtomicU32>())
+    };
+    let (rem, init) = unpack_sp(packed_sp);
+    flush_safepoint_batch(slot, rem, init);
+}
+
 pub(super) struct ExecEnv<'a> {
     pub(super) engine: &'a BaselineEngine,
     pub(super) thread: ThreadHandle,
@@ -77,6 +94,7 @@ pub(super) unsafe fn refill_or_poll_safepoint(env: &ExecEnv<'_>, initial_batch: 
 #[inline(never)]
 unsafe fn report_non_bool_branch(env: &ExecEnv<'_>, sp_rem: u32, sp_init: u32, tag: u8) {
     flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
+    unsafe { (*env.frame).inherited_sp = 0 };
     unsafe {
         report_error(
             env.engine,
@@ -87,27 +105,25 @@ unsafe fn report_non_bool_branch(env: &ExecEnv<'_>, sp_rem: u32, sp_init: u32, t
 }
 
 #[inline(always)]
-unsafe fn eval_vcall_leaf_pic(
+pub(super) unsafe fn eval_vcall_leaf_pic(
     layout: &z42_rs::engine::layout::VmLayout,
     pic: &VCallLeafPic,
     regs: *const AbiValue,
     obj: u16,
-) -> Option<i64> {
+) -> Option<(u8, u64)> {
     let first = pic.slots[0].load(Ordering::Relaxed);
     if first == VCALL_LEAF_PIC_EMPTY {
         return None;
     }
     let ov = unsafe { *regs.add(usize::from(obj)) };
-    if ov.tag != value_tag::OBJECT {
-        return None;
-    }
-    let tid = unsafe { fast_mem::object_type_id(layout, ov.payload) }?;
-    let matched = pic.lookup_from(first, tid)?;
-    let (_, op, lit) = ScalarIntLeaf::decode_pic_word(matched);
-    let arg = pic.arg;
-    if arg == VCALL_ARG_NONE {
-        (op == PIC_OP_CONST).then_some(lit)
-    } else {
+    if ov.tag == value_tag::OBJECT {
+        let tid = unsafe { fast_mem::object_type_id(layout, ov.payload) }?;
+        let matched = pic.lookup_from(first, tid)?;
+        let (_, op, lit) = ScalarIntLeaf::decode_pic_word(matched);
+        let arg = pic.arg;
+        if arg == VCALL_ARG_NONE {
+            return (op == PIC_OP_CONST).then_some((value_tag::I64, lit as u64));
+        }
         let av = unsafe { *regs.add(usize::from(arg)) };
         if av.tag != value_tag::I64 {
             return None;
@@ -123,8 +139,27 @@ unsafe fn eval_vcall_leaf_pic(
             PIC_OP_BIT_XOR => Some(x ^ lit),
             _ => None,
         }?;
-        Some(wrap_int(op & PIC_ARITH_I32 != 0, n))
+        return Some((value_tag::I64, wrap_int(op & PIC_ARITH_I32 != 0, n) as u64));
     }
+    if ov.tag == value_tag::I64 {
+        let tid = layout.vcall_prim_i64_id;
+        if tid == 0 || tid == layout.unresolved_token {
+            return None;
+        }
+        let matched = pic.lookup_from(first, tid)?;
+        let (_, op, _) = ScalarIntLeaf::decode_pic_word(matched);
+        let arg = pic.arg;
+        if arg == VCALL_ARG_NONE && op == PIC_OP_IDENTITY {
+            return Some((value_tag::I64, ov.payload));
+        }
+        if arg != VCALL_ARG_NONE && op == PIC_OP_EQ_I64 {
+            let av = unsafe { *regs.add(usize::from(arg)) };
+            if av.tag == value_tag::I64 {
+                return Some((value_tag::BOOL, u64::from(ov.payload == av.payload)));
+            }
+        }
+    }
+    None
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -174,7 +209,11 @@ impl Program {
                 .offset(layout.vm_safepoint_skip_offset as isize)
                 .cast::<AtomicU32>())
         };
-        let (mut sp_rem, mut sp_init) = load_safepoint_batch(safepoint_slot);
+        let (mut sp_rem, mut sp_init) = if frame.inherited_sp != 0 {
+            unpack_sp(frame.inherited_sp)
+        } else {
+            load_safepoint_batch(safepoint_slot)
+        };
         let mut osr_threshold: u32 = frame.osr_threshold;
         let has_opt_engine = unsafe { engine.services.has_optimizing_engine(thread) };
 
@@ -221,6 +260,7 @@ impl Program {
                 flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
                 let next_idx = unsafe { $call };
                 if next_idx == COLD_RETURN {
+                    unsafe { (*env.frame).inherited_sp = 0 };
                     return env.outcome.get();
                 }
                 (sp_rem, sp_init) = load_safepoint_batch(env.safepoint_slot);
@@ -236,8 +276,13 @@ impl Program {
             super::profile::record(&mut previous, unsafe { &*pc });
             match unsafe { *pc } {
                 BcOp::RetVoid => {
-                    flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
                     let f = unsafe { &mut *env.frame };
+                    if f.inherited_sp != 0 && f.ref_writebacks.is_empty() {
+                        f.inherited_sp = pack_sp(sp_rem, sp_init);
+                        return AbiExecOutcome::VOID;
+                    }
+                    flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
+                    f.inherited_sp = 0;
                     if !f.ref_writebacks.is_empty()
                         && !unsafe { run_ref_writebacks_slow(env.engine, env.thread, env.module, f) }
                     {
@@ -247,8 +292,13 @@ impl Program {
                 }
                 BcOp::RetVal { reg } => {
                     let val = unsafe { *regs.add(usize::from(reg)) };
-                    flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
                     let f = unsafe { &mut *env.frame };
+                    if f.inherited_sp != 0 && f.ref_writebacks.is_empty() {
+                        f.inherited_sp = pack_sp(sp_rem, sp_init);
+                        return AbiExecOutcome::returned(val);
+                    }
+                    flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
+                    f.inherited_sp = 0;
                     if !f.ref_writebacks.is_empty()
                         && !unsafe { run_ref_writebacks_slow(env.engine, env.thread, env.module, f) }
                     {
@@ -1138,8 +1188,13 @@ impl Program {
                         }
                     }
                     let val = unsafe { *regs.add(usize::from(dst)) };
-                    flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
                     let f = unsafe { &mut *env.frame };
+                    if f.inherited_sp != 0 && f.ref_writebacks.is_empty() {
+                        f.inherited_sp = pack_sp(sp_rem, sp_init);
+                        return AbiExecOutcome::returned(val);
+                    }
+                    flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
+                    f.inherited_sp = 0;
                     if !f.ref_writebacks.is_empty()
                         && !unsafe {
                             run_ref_writebacks_slow(env.engine, env.thread, env.module, f)
@@ -1157,8 +1212,10 @@ impl Program {
                     ii,
                 } => {
                     if let Some(pic) = self.vcall_leaf_pics.get(usize::from(site)) {
-                        if let Some(res) = unsafe { eval_vcall_leaf_pic(layout, pic, regs, obj) } {
-                            unsafe { write_reg_i64(regs, dst, res) };
+                        if let Some((tag, payload)) =
+                            unsafe { eval_vcall_leaf_pic(layout, pic, regs, obj) }
+                        {
+                            unsafe { write_reg_raw(regs, dst, tag, payload) };
                             sp_rem -= 1;
                             if sp_rem == 0 {
                                 (sp_rem, sp_init) =

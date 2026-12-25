@@ -1,26 +1,21 @@
-// z42b CLI 路由 —— Std.Cli 嵌套 router（对照 launcher_cli.z42）。
+// z42b CLI 路由 —— 基于 Std.Cli.Command 的声明式命令树。
 //
-// 用户经 `z42 <verb>` 到达 new / test / bench / clean / publish（launcher 转发），故这些命令的
-// 帮助名写 `z42 <verb>`；build 供编排方（xtask）直接调用，保留 `z42b` 名。
-// 编译器经 _hostCompiler 静态构造（见 builder.z42）；test/bench 处理见 builder_test.z42。
+// 职责边界：z42b 是项目生命周期与构建编排器，拥有 new / build / test / bench / clean 与桌面端 publish；
+// 不反向调用顶层 `z42` launcher，单包纯编译优先委派同址 SDK `bin/z42c`（无 SDK 编译器时回退进程内 Z42cCompiler）。
 namespace Z42Builder;
 
 using Std.Cli;
 using Std.Collections;
 using Std.Toml;
-using Z42.Project;   // ManifestLoader / BuildLayout（clean）
+using Z42.Project;
 
-// exe 入口。standalone（`z42vm z42.builder.zbc -- <verb> ...`）与 launcher 透传
-// （`z42 <verb> ...`）都经 Environment.GetCommandLineArgs() 拿到动词起的 argv。
 void Main() {
     string[] args = Environment.GetCommandLineArgs();
-    if (args.Length > 0 && args[0] == "--application-build") { Environment.Exit(_applicationBuild(args)); return; }
     if (args.Length > 0 && args[0] == "--package-worker") { Environment.Exit(_builderWorkspaceWorker(args)); return; }
     if (args.Length > 0 && args[0] == "--reflective-worker") { Environment.Exit(_runReflectiveWorker(args)); return; }
     Environment.Exit(_runBuilderGuarded(args));
 }
 
-// 清单写错（TOML 语法 / 值类型）⇒ 一行错误 + 退出码 1（同 z42c build），不甩未捕获异常的栈。
 int _runBuilderGuarded(string[] argv) {
     try { return _runBuilder(argv); }
     catch (TomlException e) {
@@ -29,146 +24,280 @@ int _runBuilderGuarded(string[] argv) {
     }
 }
 
-// 入口：launcher 透传的 argv（已去掉 `z42` 前缀的动词起）。
 int _runBuilder(string[] argv) {
-    if (argv.Length == 0) { Console.WriteLine(_builderRoot().HelpText()); return 0; }
-
-    // Only desktop publish is implemented here. The launcher owns projects
-    // and device execution and never forwards these routes back to z42b.
-    bool forwardToLauncher = argv[0] == "export" || argv[0] == "run";
-    if (argv[0] == "publish") {
-        for (int i = 1; i + 1 < argv.Length; i++) {
-            if (argv[i] == "--rid" && RuntimeTarget.Family(argv[i + 1]) != "desktop") { forwardToLauncher = true; }
-        }
+    BuilderCommand root = new BuilderCommand();
+    if (argv.Length == 0) {
+        Console.WriteLine(root.HelpText());
+        return 0;
     }
-    if (forwardToLauncher) {
-        string home = _sdkHome();
-        string launcher = Path.Join(home, Platform.IsWindows() ? "z42.exe" : "z42");
-        if (home.Length == 0 || !File.Exists(launcher)) {
-            ConsoleError.WriteLine("z42b: this command requires the z42 SDK launcher (set Z42_HOME)");
-            return 2;
-        }
-        Process child = new Process(launcher);
-        foreach (var arg in argv) { child = child.Arg(arg); }
-        return child.Run().ExitCode;
+    return root.Invoke(argv);
+}
+
+bool _validOptValue(string verb, string flag, string val) {
+    if (val.Length == 0 || !val.StartsWith("-")) { return true; }
+    ConsoleError.WriteLine("z42 " + verb + ": " + flag + " requires a value");
+    return false;
+}
+
+string _builderVersionText() {
+    string home = _sdkHome();
+    string mf = home.Length > 0 ? Path.Join(home, "manifest.toml") : "";
+    if (mf.Length == 0 || !File.Exists(mf)) { return "z42b (dev build)"; }
+    TomlValue t = TomlValue.Parse(File.ReadAllText(mf));
+    string ver = _pubTomlStr(t, "package", "version", "");
+    string rid = _pubTomlStr(t, "package", "rid", "");
+    string date = _pubTomlStr(t, "package", "build-date", "");
+    if (date.Length > 10) { date = date.Substring(0, 10); }
+    return "z42b " + ver + " (" + rid + ", " + date + ")";
+}
+
+sealed class BuilderCommand : Command {
+    public BuilderCommand() : base("z42b", "z42 build orchestrator") {
+        this.EnableVersion();
+        this.AddCommand(new NewCommand());
+        this.AddCommand(new BuildCommand());
+        this.AddCommand(new TestCommand());
+        this.AddCommand(new BenchCommand());
+        this.AddCommand(new CleanCommand());
+        this.AddCommand(new PublishCommand());
     }
 
-    SubcommandRouter root = _builderRoot();
-    CommandResolution res;
-    try { res = root.Resolve(argv); }
-    catch (CliException e) {
-        ConsoleError.WriteLine("z42b: " + e.Message);
-        return 2;
+    public override string VersionText() { return _builderVersionText(); }
+}
+
+sealed class NewCommand : Command {
+    [Argument(name: "name", description: "project name (lowercase letters, digits, `-`, `_`, `.`)")]
+    public string Name = "";
+
+    [Option(shortName: "t", valueName: "template",
+            description: "project template (default: hello-world; run `z42 new --list` to list templates)")]
+    public string Template = "";
+
+    [Option(description: "library project (shorthand for `--template lib`)")]
+    public bool Lib = false;
+
+    [Option(description: "plugin project (shorthand for `--template plugin`)")]
+    public bool Plugin = false;
+
+    [Option(description: "list available project templates")]
+    public bool List = false;
+
+    [Option(name: "path", valueName: "dir", description: "directory to create the project in (default: current dir)")]
+    public string PathDir = "";
+
+    public NewCommand() : base("new", "create a new project") {}
+
+    public override int Run() {
+        if (!_validOptValue("new", "--template", this.Template)) { return 2; }
+        if (!_validOptValue("new", "--path", this.PathDir)) { return 2; }
+        return _cmdNew(this);
     }
-    if (res.IsHelp())    { Console.WriteLine(res.HelpText()); return 0; }
-    if (res.IsUnknown()) { ConsoleError.WriteLine(res.ErrorMessage()); return 2; }
-    return _dispatchBuilder(res);
 }
 
-// `z42 new` 的参数面（exe 默认 / --lib / --plugin 三种骨架，见 builder_new.z42）。
-ArgParser _newArgParser() {
-    ArgParser newP = new ArgParser("z42 new", "create a new project");
-    newP.AddOptionalPositional("name", "project name (lowercase letters, digits, `-`, `_`, `.`)");
-    newP.AddFlag("lib", "", "library project (default: executable)");
-    newP.AddFlag("plugin", "", "plugin project (build-time extension loaded into the toolchain; not linked into apps)");
-    newP.AddOption("path", "", "directory to create the project in (default: current dir)", "");
-    return newP;
+sealed class BuildCommand : Command {
+    [Argument(name: "project", description: "<manifest|dir> (default: nearest manifest; a workspace builds its default_members)")]
+    public string Target = "";
+
+    [Option(shortName: "p", valueName: "member", description: "select a workspace member by name or relative dir")]
+    public string Package = "";
+
+    [Option(description: "build every workspace member (default: default_members)")]
+    public bool Workspace = false;
+
+    [Option(valueName: "rid", description: "target RID (default: host)")]
+    public string Rid = "";
+
+    [Option(shortName: "o", alias: new string[]{ "output-dir" }, valueName: "dir",
+            description: "output directory for one project")]
+    public string Output = "";
+
+    [Option(description: "release profile (default: debug)")]
+    public bool Release = false;
+
+    [Option(description: "pack a single project without changing its profile")]
+    public bool Packed = false;
+
+    [Option(description: "rebuild from scratch, ignoring build cache")]
+    public bool NoIncremental = false;
+
+    [Option(shortName: "q", description: "suppress progress output (diagnostics are still printed)")]
+    public bool Quiet = false;
+
+    [Option(description: "apply analyzer code fixes to the sources")]
+    public bool Fix = false;
+
+    [Option(valueName: "pkg", description: "internal access grant: treat <pkg> as same-package")]
+    public string InternalOf = "";
+
+    [Option(description: "build the workspace graph in this VM")]
+    public bool WorkspaceInProcess = false;
+
+    [Option(valueName: "mode", description: "pipeline target mode for hooks (export | publish)")]
+    public string Mode = "";
+
+    [Option(valueName: "key=val", description: "override a [syntax] feature or compat mode (e.g. compat=migrate)")]
+    public string[] Syntax = new string[0];
+
+    public CliOption<string[]> Opt;
+    public CliOption<string[]> NoOpt;
+    public CliOption<int> Jobs;
+    public CliOption<int> PackageJobs;
+
+    public BuildCommand() : base("build", "compile a project or workspace to .zpkg") {
+        this.Opt = this.AddOption<string[]>("opt", new string[0],
+            description: "enable an optimization", valueName: "name");
+        this.NoOpt = this.AddOption<string[]>("no-opt", new string[0],
+            description: "disable an optimization", valueName: "name");
+        this.Jobs = this.AddOption<int>("jobs", 0,
+            description: "parallel compile jobs (0 = all CPU cores; default: min(4, CPU cores); 1 = serial)",
+            valueName: "n");
+        this.PackageJobs = this.AddOption<int>("package-jobs", 1,
+            description: "isolated package workers (requires workspace.build.graph)",
+            valueName: "n");
+    }
+
+    public override int Run() {
+        if (!_validOptValue("build", "--package", this.Package)) { return 2; }
+        if (!_validOptValue("build", "--rid", this.Rid)) { return 2; }
+        if (!_validOptValue("build", "--output", this.Output)) { return 2; }
+        if (!_validOptValue("build", "--internal-of", this.InternalOf)) { return 2; }
+        if (!_validOptValue("build", "--mode", this.Mode)) { return 2; }
+        return _cmdBuild(this);
+    }
 }
 
-SubcommandRouter _builderRoot() {
-    SubcommandRouter root = new SubcommandRouter("z42b", "z42 build orchestrator");
+sealed class PublishCommand : Command {
+    [Argument(name: "project", description: "<project.z42.toml>")]
+    public string Project = "";
 
-    // new / build / publish / export（编译器静态构造）。
-    root.Add("new", "create a new project", _newArgParser());
+    [Option(valueName: "rid", description: "target RID (desktop; run via `z42 publish` to default to host)")]
+    public string Rid = "";
 
-    ArgParser build = new ArgParser("z42b build", "compile to a platform-agnostic app.zpkg");
-    build.AddOptionalPositional("project", "<manifest|dir> (default: the nearest manifest; a workspace builds its default_members)");
-    build.AddFlag("workspace", "", "build every workspace member (default: default_members)");
-    build.AddOption("rid", "", "target RID (default: host)", "");
-    build.AddOption("output", "o", "script package directory for one project", "");
-    build.AddFlag("release", "", "release profile (default: debug)");
-    build.AddFlag("no-incremental", "", "rebuild from scratch, ignoring build cache");
-    build.AddFlag("quiet", "q", "suppress progress output (diagnostics are still printed)");
-    build.AddOption("package-jobs", "", "isolated package workers (requires workspace.build.graph)", "1");
-    root.Add("build", "compile to a platform-agnostic app.zpkg", build);
+    [Option(valueName: "name", description: "select an executable target")]
+    public string Bin = "";
 
-    ArgParser pub = new ArgParser("z42b publish", "produce a release deployable (desktop apphost)");
-    pub.AddOptionalPositional("project", "<project.z42.toml>");
-    pub.AddOption("rid", "", "target RID (desktop; run via `z42 publish` to default to host)", "");
-    pub.AddOption("bin", "", "select an executable target", "");
-    pub.AddOption("output", "o", "output dir (overrides [platform.desktop].publish_dir)", "");
-    pub.AddFlag("self-contained", "", "embed the z42 runtime (self-contained app; no external z42vm); "
-        + "static/dynamic link via [platform.desktop] link");
-    pub.AddFlag("no-build", "", "deploy the already-built zpkg as-is (default: run z42c first, "
-        + "which rebuilds only what changed)");
-    root.Add("publish", "produce a release deployable", pub);
+    [Option(shortName: "o", valueName: "dir", description: "output dir (overrides [platform.desktop].publish_dir)")]
+    public string Output = "";
 
-    ArgParser exp = new ArgParser("z42b export", "generate a native IDE project (ios/android)");
-    exp.AddOptionalPositional("project", "<project.z42.toml>");
-    exp.AddOption("rid", "", "target RID (ios-arm64 / android-arm64 / browser-wasm)", "");
-    root.Add("run", "run an application via the SDK launcher", new ArgParser("z42 run", "run an application"));
-    root.Add("export", "generate a native IDE project", exp);
+    [Option(description: "embed the z42 runtime (self-contained app; no external z42vm); static/dynamic link via [platform.desktop] link")]
+    public bool SelfContained = false;
 
-    root.Add("test", "run [Test] in a compiled module, project, or test-bundle", _testArgParser());
-    root.Add("bench", "run [Benchmark] in a compiled module or project", _benchArgParser());
+    [Option(description: "deploy the already-built zpkg as-is (default: run z42c first, rebuilding only what changed)")]
+    public bool NoBuild = false;
 
-    // clean — remove a project's build artifacts (moved out of z42c: the compiler
-    // only compiles; artifact lifecycle belongs to the orchestrator z42b).
-    ArgParser clean = new ArgParser("z42 clean", "remove the project's build output (dist, cache, artifacts)");
-    clean.AddOptionalPositional("project", "<manifest|dir> (default: the nearest manifest; a workspace cleans its default_members)");
-    clean.AddFlag("workspace", "", "clean every workspace member (default: default_members)");
-    root.Add("clean", "remove build output", clean);
+    public PublishCommand() : base("publish", "produce a desktop release deployable") {}
 
-    return root;
+    public override int Run() {
+        if (!_validOptValue("publish", "--rid", this.Rid)) { return 2; }
+        if (!_validOptValue("publish", "--bin", this.Bin)) { return 2; }
+        if (!_validOptValue("publish", "--output", this.Output)) { return 2; }
+        return _cmdPublishZ42b(this);
+    }
 }
 
-// test / bench 共享的 dev-target 选项。
-void _addDevTargetOptions(ArgParser p, string kind, string formatHelp, string ridHelp) {
-    p.AddFlag("workspace", "", kind + " every workspace member (default: default_members)");
-    p.AddOption("format", "", formatHelp, "pretty");
-    p.AddOption("name", "", "only build+run the named [[" + kind + "]] target(s) (comma-separated for multiple; default: all)", "");
-    p.AddOption("filter", "", "only targets whose name contains this substring", "");
-    p.AddOption("rid", "", ridHelp, "");
-    p.AddFlag("release", "", "compile-then-test: release profile (default: debug)");
-    p.AddFlag("list", "", "只列出 " + kind + " 目标名（一行一个），不编译不运行");
-    p.AddFlag("build-only", "", "只编译目标不运行；配合 --format json 输出各目标的 zpkg / zsym 路径");
-    p.AddFlag("reuse-parent", "", "父包 dist 已存在则直接复用、不重建（编排方已先建好父包时用）");
-    p.AddOption("out-root", "", "产物根（默认 <清单目录>/artifacts；配了 output_dir 或为 workspace 成员时是 <output_dir>/tests|benches|examples）：目标输出与父包构建都落其下", "");
-    p.AddOption("jobs", "j", "parallel target workers (default: 1)", "1");
+sealed class DevTargetRequest {
+    public string Target = "";
+    public bool Workspace = false;
+    public string Format = "pretty";
+    public string Name = "";
+    public string Filter = "";
+    public string Rid = "";
+    public bool Release = false;
+    public bool List = false;
+    public bool BuildOnly = false;
+    public bool ReuseParent = false;
+    public string OutRoot = "";
+    public string JobsRaw = "";
+    public string Out = "";
+    public bool RunFlag = false;
+    public bool StageOnly = false;
+    public string Project = "";
+    public string ReportDir = "";
+    public string Avd = "";
+    public string NodeBin = "";
+    public bool Examples = false;
 }
 
-ArgParser _testArgParser() {
-    ArgParser test = new ArgParser("z42 test", "build the project and run its [Test] units");
-    test.AddOptionalPositional("target", "<manifest|dir|file.zpkg|file.zbc|bundle.json> (default: the nearest manifest; a workspace tests its default_members)");
-    _addDevTargetOptions(test, "test", "output format: pretty|json", "target RID: host (default, in-process) | device (assemble deployable)");
-    test.AddOption("out", "", "device RID: output dir for the assembled {app,libs,bundle} deployable", "");
-    test.AddFlag("run", "", "device RID: run on the device/emulator (the deployable + prebuilt native runtime are already in place), collect the report");
-    test.AddFlag("stage-only", "", "device RID: only assemble the {app,libs,bundle} deployable (no run)");
-    test.AddOption("project", "", "device RID: the host project dir (Playwright page / SwiftPM package / Gradle project) — the runtime pack is bedded into it and --run starts the platform driver there", "");
-    test.AddOption("report-dir", "", "directory to write a JUnit report into: host runs (bundle / artifact / test targets) and device --run (ios)", "");
-    test.AddOption("avd", "", "device RID --run (android): AVD to boot headless when no device is attached (shut down afterwards)", "");
-    test.AddOption("node-bin", "", "device RID --run: hermetic node bin dir (provisioned by xtask) to prepend to PATH", "");
-    test.AddFlag("examples", "", "只处理 [[example]] / [examples] 目标：全部编译，test = true 的编译后运行；--name 点名的那个总会运行");
-    return test;
+sealed class TestCommand : Command {
+    [Argument(name: "target", description: "<manifest|dir|file.zpkg|file.zbc|bundle.json> (default: nearest manifest; a workspace tests its default_members)")]
+    public string Target = "";
+    [Option(description: "test every workspace member (default: default_members)")] public bool Workspace = false;
+    [Option(description: "output format: pretty|json")] public string Format = "pretty";
+    [Option(description: "only build+run the named [[test]] target(s) (comma-separated; default: all)")] public string Name = "";
+    [Option(description: "only targets whose name contains this substring")] public string Filter = "";
+    [Option(description: "target RID: host (default, in-process) | device (assemble deployable)")] public string Rid = "";
+    [Option(description: "compile-then-test: release profile (default: debug)")] public bool Release = false;
+    [Option(description: "list test target names (one per line), without compiling or running")] public bool List = false;
+    [Option(description: "compile targets without running; with --format json emits built zpkg / zsym paths")] public bool BuildOnly = false;
+    [Option(description: "reuse parent package dist if already built")] public bool ReuseParent = false;
+    [Option(description: "artifact root for derived targets and parent build")] public string OutRoot = "";
+    [Option(shortName: "j", description: "parallel target workers (default: 1)")] public string Jobs = "1";
+    [Option(name: "out", description: "device RID: output dir for the assembled {app,libs,bundle} deployable")] public string Out = "";
+    [Option(name: "run", description: "device RID: run on the device/emulator and collect the report")] public bool RunFlag = false;
+    [Option(description: "device RID: only assemble the {app,libs,bundle} deployable (no run)")] public bool StageOnly = false;
+    [Option(description: "device RID: host project dir (Playwright page / SwiftPM package / Gradle project)")] public string Project = "";
+    [Option(description: "directory to write a JUnit report into")] public string ReportDir = "";
+    [Option(description: "device RID --run (android): AVD to boot headless when no device is attached")] public string Avd = "";
+    [Option(description: "device RID --run: hermetic node bin dir to prepend to PATH")] public string NodeBin = "";
+    [Option(description: "compile [[example]] / [examples] targets and run those with test = true (or --name)")] public bool Examples = false;
+
+    public TestCommand() : base("test", "run [Test] in a compiled module, project, or test-bundle") {}
+
+    public override int Run() {
+        var r = new DevTargetRequest();
+        r.Target = this.Target; r.Workspace = this.Workspace; r.Format = this.Format;
+        r.Name = this.Name; r.Filter = this.Filter; r.Rid = this.Rid; r.Release = this.Release;
+        r.List = this.List; r.BuildOnly = this.BuildOnly; r.ReuseParent = this.ReuseParent;
+        r.OutRoot = this.OutRoot; r.JobsRaw = this.Jobs; r.Out = this.Out; r.RunFlag = this.RunFlag;
+        r.StageOnly = this.StageOnly; r.Project = this.Project; r.ReportDir = this.ReportDir;
+        r.Avd = this.Avd; r.NodeBin = this.NodeBin; r.Examples = this.Examples;
+        return _cmdTest(r);
+    }
 }
 
-ArgParser _benchArgParser() {
-    ArgParser bench = new ArgParser("z42 bench", "build the project and run its [Benchmark] units");
-    bench.AddOptionalPositional("target", "<manifest|dir|file.zpkg|file.zbc> (default: the nearest manifest; a workspace benches its default_members)");
-    _addDevTargetOptions(bench, "bench", "output format: pretty|json (json adds bench_stats)", "compile-then-test: target RID (default: host)");
-    return bench;
+sealed class BenchCommand : Command {
+    [Argument(name: "target", description: "<manifest|dir|file.zpkg|file.zbc> (default: nearest manifest; a workspace benches its default_members)")]
+    public string Target = "";
+    [Option(description: "bench every workspace member (default: default_members)")] public bool Workspace = false;
+    [Option(description: "output format: pretty|json (json adds bench_stats)")] public string Format = "pretty";
+    [Option(description: "only build+run the named [[bench]] target(s) (comma-separated; default: all)")] public string Name = "";
+    [Option(description: "only targets whose name contains this substring")] public string Filter = "";
+    [Option(description: "compile-then-test: target RID (default: host)")] public string Rid = "";
+    [Option(description: "compile-then-test: release profile (default: debug)")] public bool Release = false;
+    [Option(description: "list bench target names (one per line), without compiling or running")] public bool List = false;
+    [Option(description: "compile targets without running; with --format json emits built zpkg / zsym paths")] public bool BuildOnly = false;
+    [Option(description: "reuse parent package dist if already built")] public bool ReuseParent = false;
+    [Option(description: "artifact root for derived targets and parent build")] public string OutRoot = "";
+    [Option(shortName: "j", description: "parallel target workers (default: 1)")] public string Jobs = "1";
+
+    public BenchCommand() : base("bench", "run [Benchmark] in a compiled module or project") {}
+
+    public override int Run() {
+        var r = new DevTargetRequest();
+        r.Target = this.Target; r.Workspace = this.Workspace; r.Format = this.Format;
+        r.Name = this.Name; r.Filter = this.Filter; r.Rid = this.Rid; r.Release = this.Release;
+        r.List = this.List; r.BuildOnly = this.BuildOnly; r.ReuseParent = this.ReuseParent;
+        r.OutRoot = this.OutRoot; r.JobsRaw = this.Jobs;
+        return _cmdBench(r);
+    }
 }
 
-// `z42 clean [<manifest|dir>]` —— 删除工程的构建产物（debug + release 两个 profile）。
-// 删什么由 BuildLayout 决定（与 z42c 写产物同一规则）：dist 目录、cache 目录、generated 目录；
-// output_dir 未显式配置时它是工程独占的 `<工程>/artifacts/`，整个删除（`z42b test|bench` 的目标产物
-// 在里面的 `<kind>-targets/`，一并清掉）。显式配置的 output_dir 可能与别的工程共享（如仓库级
-// artifacts/），只删解析出的子目录，不删 output_dir 本身；这种布局下目标产物另在 `<output_dir>/tests` |
-// `benches`，由 CleanPlan 按目标收集。
-int _cmdClean(ParseResult r) {
-    int wrc = _wsDispatch(r, "clean");
+sealed class CleanCommand : Command {
+    [Argument(name: "project", description: "<manifest|dir> (default: nearest manifest; a workspace cleans its default_members)")]
+    public string Target = "";
+
+    [Option(description: "clean every workspace member (default: default_members)")]
+    public bool Workspace = false;
+
+    public CleanCommand() : base("clean", "remove build output") {}
+
+    public override int Run() { return _cmdClean(this); }
+}
+
+int _cmdClean(CleanCommand cmd) {
+    int wrc = _wsDispatchClean(cmd);
     if (wrc >= 0) { return wrc; }
-    string toml = _locateManifest("clean", r.GetPositional(0));
+    string toml = _locateManifest("clean", cmd.Target);
     if (toml.Length == 0) { return 2; }
     var plan = new CleanPlan();
     plan.Add(toml);
@@ -203,7 +332,6 @@ sealed class CleanPlan {
         if (dir.Length > 0 && !this._dirs.Contains(dir)) { this._dirs.Add(dir); }
     }
 
-    // tests/benches/examples can contain sources. Only remove empty parents of removed targets.
     private void _devTargets(ProjectManifest pm, BuildLayout l) {
         string[] kinds = new string[]{ "test", "bench", "example" };
         for (int i = 0; i < kinds.Length; i++) {
@@ -253,23 +381,4 @@ sealed class CleanPlan {
         if (removed == 0) { Console.WriteLine("nothing to clean"); }
         return 0;
     }
-}
-
-// ── dispatch ──────────────────────────────────────────────────────────────
-
-int _dispatchBuilder(CommandResolution res) {
-    string[] p = res.Path();
-    if (p.Length == 0) { return 0; }
-    ParseResult r = res.Result();
-    string top = p[0];
-    if (top == "test")  { return _cmdTest(r); }
-    if (top == "bench") { return _cmdBench(r); }
-    if (top == "clean") { return _cmdClean(r); }
-    if (top == "publish") { return _cmdPublishZ42b(r); }   // move-publish-to-z42b
-    // wire-z42b 2b：build/new/export 编排（编译器经 _hostCompiler 静态构造）。
-    if (top == "build")  { return _cmdBuild(r); }
-    if (top == "new")    { return _cmdNew(r); }
-
-    ConsoleError.WriteLine("z42b " + top + ": unknown verb");
-    return 2;
 }

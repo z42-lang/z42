@@ -11,7 +11,7 @@ use z42_abi::types::{
 };
 
 use crate::compiler::{JitAppendIc, JitDirectCallIc, JitVCallDirectIc, JitVCallFieldExprPic};
-use crate::runtime::frame::{frame_regs, frame_regs_mut, inline_set_top_pc, FnEntry};
+use crate::runtime::frame::{frame_regs, frame_regs_mut, FnEntry, TopPcGuard};
 use crate::runtime::services::jit_rt;
 use crate::runtime::state::JitRuntime;
 
@@ -103,6 +103,51 @@ pub(crate) unsafe extern "C" fn jit_call_direct(
 ) -> u8 {
     #[cfg(feature = "test-hooks")]
     crate::test_hooks::bump_call_helper();
+    // Direct `[Native]` forwarders never publish a compiled `code_ptr`, so repeated calls
+    // enter here. Reuse `JitDirectCallIc::expected_tid` (unused on direct `Call` sites) to
+    // cache the resolved `forward_token` and bypass `resolve_fn_by_id_tiered`.
+    if !direct_ic_ptr.is_null() {
+        let ic = unsafe { &*direct_ic_ptr };
+        let fwd = ic.expected_tid.load(Ordering::Acquire);
+        if fwd != u32::MAX && argc == ic.frame_len.load(Ordering::Relaxed) as usize {
+            let ready_p = ic.ready_ptr.load(Ordering::Relaxed).cast::<AtomicU32>();
+            let epoch_p = ic.epoch_ptr.load(Ordering::Relaxed).cast::<AtomicU32>();
+            if !ready_p.is_null()
+                && !epoch_p.is_null()
+                && unsafe {
+                    (*ready_p).load(Ordering::Acquire) == (*epoch_p).load(Ordering::Relaxed)
+                }
+            {
+                let rt = unsafe { jit_rt(ctx) };
+                let _pc = unsafe { TopPcGuard::new(rt, ctx, caller_offset) };
+                let regs = unsafe { frame_regs(frame) };
+                let mut out = AbiValue::NULL;
+                let st = unsafe {
+                    (rt.services.dispatch.call_forward)(
+                        ctx,
+                        rt.module,
+                        ic.func.load(Ordering::Relaxed),
+                        fwd,
+                        0,
+                        AbiValue::NULL,
+                        regs.as_ptr(),
+                        regs.len(),
+                        args_ptr,
+                        argc,
+                        &mut out,
+                    )
+                };
+                if st == ComponentStatus::OK {
+                    unsafe { frame_regs_mut(frame)[dst as usize] = out };
+                    return 0;
+                }
+                if st == ComponentStatus::SUSPENDED {
+                    return crate::runtime::frame::JIT_STATUS_SUSPEND;
+                }
+                return 1;
+            }
+        }
+    }
     unsafe {
         call_impl(
             frame,
@@ -373,6 +418,7 @@ unsafe fn call_compiled(
     append_ic_ptr: *const JitAppendIc,
     direct_ic_ptr: *const JitDirectCallIc,
 ) -> u8 {
+    let _pc = unsafe { TopPcGuard::new(rt, ctx, caller_offset) };
     // Fast steady-state barrier check: 2 atomic loads inside `z42-jit` (0 FFI calls!).
     let barrier_ready = !entry.call_init_ready_ptr.is_null()
         && !entry.barrier_epoch_ptr.is_null()
@@ -454,10 +500,32 @@ unsafe fn call_compiled(
         }
     }
 
-    unsafe { inline_set_top_pc(rt, ctx, caller_offset) };
-
     if let Some(forward_id) = entry.forward {
         if mta.len == 0 && argc == entry.param_count {
+            if !direct_ic_ptr.is_null()
+                && forward_id != u32::MAX
+                && !entry.call_init_ready_ptr.is_null()
+                && !entry.barrier_epoch_ptr.is_null()
+            {
+                let ic = unsafe { &*direct_ic_ptr };
+                if ic.code_ptr.load(Ordering::Relaxed).is_null()
+                    && ic.expected_tid.load(Ordering::Relaxed) == u32::MAX
+                {
+                    ic.func
+                        .store(entry.func.cast_mut(), Ordering::Relaxed);
+                    ic.ready_ptr.store(
+                        entry.call_init_ready_ptr.cast::<c_void>().cast_mut(),
+                        Ordering::Relaxed,
+                    );
+                    ic.epoch_ptr.store(
+                        entry.barrier_epoch_ptr.cast::<c_void>().cast_mut(),
+                        Ordering::Relaxed,
+                    );
+                    ic.frame_len
+                        .store(entry.param_count as u32, Ordering::Relaxed);
+                    ic.expected_tid.store(forward_id, Ordering::Release);
+                }
+            }
             let regs = unsafe { frame_regs(frame) };
             let mut out = AbiValue::NULL;
             let st = unsafe {
@@ -539,7 +607,7 @@ unsafe fn call_interp(
     caller_offset: u32,
     mta: AbiOpaqueSpan,
 ) -> u8 {
-    unsafe { inline_set_top_pc(rt, ctx, caller_offset) };
+    let _pc = unsafe { TopPcGuard::new(rt, ctx, caller_offset) };
     let regs = unsafe { frame_regs(frame) };
     let call_args = AbiCallArgs::registers(regs.as_ptr(), regs.len(), args_ptr, argc);
     let mut out = AbiExecOutcome::VOID;
@@ -934,6 +1002,7 @@ unsafe fn vcall_impl(
                         && !entry.core_vcall
                         && entry.param_count == argc + 1
                     {
+                        let _pc = unsafe { TopPcGuard::new(rt, ctx, caller_offset) };
                         if !direct_ic_ptr.is_null() && entry.forward.is_none() {
                             if let Some(tid) = unsafe {
                                 z42_rs::engine::layout::object_type_id(&rt.services.layout, receiver)
@@ -961,7 +1030,6 @@ unsafe fn vcall_impl(
                                 }
                             }
                         }
-                        unsafe { inline_set_top_pc(rt, ctx, caller_offset) };
                         let arg0_val = if argc == 1 && !args_ptr.is_null() {
                             regs.get(unsafe { *args_ptr } as usize).copied()
                         } else {

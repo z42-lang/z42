@@ -45,7 +45,7 @@ int _emitRuntimeFixture(string root, string name, string output) {
     try {
         int rc = _exec(_z42cProcMode(_builtVm(root, "release"), _libsDir(root), _driverZpkg(root, "release"), "interp")
             .Env("Z42_RUNTIME_LIBRARY", _fixtureCore(root))
-            .Arg("--emit-zbc").Arg(source).Arg(pending));
+            .Arg("emit-zbc").Arg(source).Arg(pending));
         if (rc != 0) { return rc; }
         if (!File.Exists(pending) || File.GetSize(pending) == 0L) {
             throw new CliException("compiler produced no bytecode for " + source);

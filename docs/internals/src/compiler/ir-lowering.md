@@ -214,7 +214,7 @@ setter 对数组元素和类内可写字段复用实例方法的接收者。若�
 
 Bound 树 + `SemanticModel` → `IrModule`。逐个类方法与顶层函数交给 `FunctionEmitter` 发射为寄存器式 IR 函数，汇总类描述与字符串池成 `IrModule`。函数以 `Class.Method`（类方法）或函数名（顶层函数）为键。
 
-生成入口 `IrGen.Generate(cu, model, optSet)` 同时接收编译单元和语义模型。前者提供声明与源码信息，后者提供已绑定的函数体和符号表。可以用 `--dump-bound` 和 `--dump-ir` 对照同一段源码。
+生成入口 `IrGen.Generate(cu, model, optSet)` 同时接收编译单元和语义模型。前者提供声明与源码信息，后者提供已绑定的函数体和符号表。可以用 `dump bound` 和 `dump ir` 对照同一段源码。
 
 ### 从调用表达式到调用指令
 
@@ -331,7 +331,7 @@ PatternEmitter（烘焙 `struct_fget_prim` 等指令的立即数 offset）**同�
 
 所以「逐 CU 各建一份」与「整包建一份」结果恒等。故布局表由 `IrDump.BuildPackageCus`
 在 per-file 循环前算一次，经 `CuCompile._compileCu` 注入 `IrGen.Layouts`；`IrGen.Generate`
-只在**未注入**时（单文件 `--dump-ir` / 单测路径）自行计算。
+只在**未注入**时（单文件 `dump ir` / 单测路径）自行计算。
 
 > **为什么这不是可有可无的微优化**：若每个 CU 都把**整包 + 全部导入符号**的布局重算一遍
 > ——以拆出 `z42c.symbols` 之前的 `z42c.semantics`（95 个文件）为测量对象，就是重建 95 次，实测占该编译总指令数的 31.8%。

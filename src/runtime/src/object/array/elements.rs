@@ -44,15 +44,12 @@ fn decode_char(bits: u64) -> char {
 }
 
 impl ArrayObject {
-    /// Read a packed char[] without constructing a Value for each scalar.
-    /// Keep the same per-element relaxed atomic loads as get_boxed.
-    pub(crate) fn packed_chars(&self) -> Option<impl Iterator<Item = char> + '_> {
+    /// Borrow a packed `char[]` payload as relaxed-atomic `u32` code points without
+    /// constructing `Value`s or repeating per-element bounds checks.
+    #[inline]
+    pub(crate) fn packed_char_u32s(&self) -> Option<&[std::sync::atomic::AtomicU32]> {
         if self.mode() != ArrayMode::Chars { return None; }
-        let cells = self.cells();
-        let width = 1 << ArrayMode::Chars.shift();
-        Some((0..self.len()).map(move |i| {
-            decode_char(cells.load_bits(i * width, width).unwrap_or(0))
-        }))
+        Some(self.cells().as_atomic_u32s())
     }
 
     /// Bounds-checked read as owned `Value`.

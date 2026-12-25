@@ -1,7 +1,7 @@
 # z42c.driver
 
 ## 职责
-CLI 入口（命令路由）。唯一 **exe** 子包，对外别名 = 用户 `z42c` 命令。命令面：前端 dump（`--dump-keywords` / `--dump-tokens` / `--dump-ast` / `--dump-bound` / `--dump-ir`）、`--emit-zbc`（源 → IrGen → ZbcWriter → 裸 `.zbc`，供编译器工具使用）、`build [<目标>]`（产 zpkg，含文件级增量 + 运行配置侧车 + `[profile.*.runtime]` 旋钮名校验）、`build --workspace`（多包拓扑序）。编译实现在 `z42c.pipeline` / `z42c.emission` / `z42c.semantics`，本包只做命令路由、构建编排与 dist 装配。
+CLI 入口（声明式命令路由）。唯一 **exe** 子包，对外别名 = 用户 `z42c` 命令。命令树基于 `Std.Cli.Command` 定义：`build [<目标>]`（产 `.zpkg`，含文件级增量 + 运行配置侧车 + `[profile.*.runtime]` 旋钮校验）、`build --workspace`（多包拓扑序）、`emit-zbc` / `emit-zbc-batch`（单文件 / 批量编裸 `.zbc`，供编译器与测试工具使用）、`dump <keywords|tokens|ast|doc|bound|ir>`（编译阶段转储）。编译实现在 `z42c.pipeline` / `z42c.emission` / `z42c.semantics`，本包只做命令路由、构建编排与 dist 装配。
 
 ## 功能索引
 
@@ -11,12 +11,13 @@ CLI 入口（命令路由）。唯一 **exe** 子包，对外别名 = 用户 `z4
 
 | 命令 | 说明 |
 |------|------|
-| `z42c --dump-tokens\|--dump-ast\|--dump-bound\|--dump-ir <file>` | 前端 / IR dump |
-| `z42c --emit-zbc <file.z42> <out.zbc>` | 单文件编 `.zbc` |
-| `z42c build [<目标>] [--release] [--no-incremental] [--output-dir <d>] [--jobs <n>] [--opt <name>] [--no-opt <name>] [--fix] [-q]` | 编工程；目标可以是目录或清单文件，省略时从当前目录向上定位；`[project].pack` 决议 packed/indexed（debug 默认 indexed——散装 zbc + FILE 主文件；`pack=false ∧ --release` 报错） |
+| `z42c dump <keywords\|tokens\|ast\|doc\|bound\|ir> [<file>]` | 前端与 IR 编译阶段转储（`dump ir` 支持 `--opt-all`） |
+| `z42c emit-zbc <file.z42> <out.zbc> [--opt-all]` | 单文件编译为裸 `.zbc` |
+| `z42c emit-zbc-batch <manifest>` | 共享一次 `Z42_LIBS` 扫描的批量单文件 `.zbc` 编译 |
+| `z42c build [<目标>] [--release] [--packed] [--no-incremental] [-o\|--output\|--output-dir <d>] [--libs-dir <d>] [--syntax <k>=<v>] [--jobs <n>] [--opt <name>] [--no-opt <name>] [--fix] [-q]` | 编工程；目标可以是目录或清单文件，省略时从当前目录向上定位；`[project].pack` 决议 packed/indexed（debug 默认 indexed——散装 zbc + FILE 主文件；`pack=false ∧ --release` 报错） |
 | `z42c build --workspace [--output-dir <d>]` | 按拓扑序构建全部 workspace 成员；显式图没有编译器插件且未给 `--package-jobs` 时在本进程内逐包构建，否则起隔离 worker（`--package-jobs <n>`） |
 
-完整选项见 `z42c build -h` 与 [cli-z42c-z42b.md](../../../docs/reference/src/toolchain/cli-z42c-z42b.md)。
+完整选项见 `z42c --help`、`z42c build --help` 与 [cli-z42c-z42b.md](../../../docs/reference/src/toolchain/cli-z42c-z42b.md)。
 
 ## 增量编译（文件级）
 `build` 按源哈希、声明指纹与名字引用决定初步失效范围。包级推导可能改变调用方必须遵守的挂起契约，编译器会在发射前核对上下文。缓存目录默认为 `${output_dir}/.cache`，保存各文件的 IR、元数据和包级源清单。`--no-incremental` 强制全量，`Z42_INCR_DEBUG=1` 输出失效原因。
@@ -28,7 +29,7 @@ CLI 入口（命令路由）。唯一 **exe** 子包，对外别名 = 用户 `z4
 ## 基础用法
 SDK 安装后 `z42c` 直接可用；dev 树下经 VM 运行 driver zpkg：
 ```bash
-z42vm <programs/z42c>/z42c.driver.zpkg -- --emit-zbc <file.z42> <out.zbc>
+z42vm <programs/z42c>/z42c.driver.zpkg -- emit-zbc <file.z42> <out.zbc>
 z42vm <out.zbc> Main        # 执行产物
 ```
 跨包 dep 解析读 `Z42_LIBS`。通常无需手动设置：z42vm 把它解析出的 libs 目录（`<binary>/../libs` SDK 布局 / dev flat view）回写进 `$Z42_LIBS`（见 vm-architecture.md「VM 启动流程」的 `libs_env_to_publish`）。仅当 libs 不在 VM 默认搜索路径时才显式 `Z42_LIBS=<flat>`——此时**必须是单个**目录含全部依赖（见 self-hosting.md 的 Z42_LIBS 单目录陷阱）。
@@ -46,8 +47,10 @@ z42vm <out.zbc> Main        # 执行产物
 ## 核心文件
 | 文件 | 职责 |
 |------|------|
-| `src/Main.z42` | `void Main()`：读 `Environment.GetCommandLineArgs()`，路由 `--dump-keywords` → `DumpTool.DumpKeywords`、`--dump-tokens`/`--dump-ast` → `DumpTool`、`--dump-bound` → `SemanticDump`、`--emit-zbc <src> <out>` / `--dump-ir <src>` → `_cmdSingleFile`（同一条单文件编译：Z42_LIBS 解析依赖 → `IrDump.BuildModuleDOpt` → 有错打诊断并非零退出，否则写 `.zbc` / 打 IR 文本）、`build` → `_cmdBuild`（`namespace Z42.Driver`）|
-| `src/Commands/BuildCommand.z42` | `z42c build` 参数解析：未知选项报错、`-h`、`--quiet`；不给清单时 `ManifestLocator.FindUp` 定位（工作区 → `--workspace`）→ `_build` / `_buildWorkspace` |
+| `src/Main.z42` | `void Main()`：拦截内部 `--package-worker` 协议与 `-V`/`--version`，将命令路由交由声明式 `DriverCommand.Invoke(argv)` |
+| `src/Commands/DriverCommand.z42` | 顶层 `DriverCommand` 与 `DumpCommand` 子命令树（`keywords` / `tokens` / `ast` / `doc` / `bound` / `ir`） |
+| `src/Commands/BuildCommand.z42` | `BuildCommand`（`z42c build`）：声明式选项与目标参数绑定、`ManifestLocator` 定位，分派至单工程 `_buildWithLayout` 或 `_buildWorkspace` |
+| `src/Commands/SingleFileCommand.z42` | `EmitZbcCommand`（`z42c emit-zbc`）与 `EmitZbcBatchCommand`（`z42c emit-zbc-batch`），以及与 `dump ir` 共用的单文件编译管线 |
 | `src/Workspace/WorkspaceBuild.z42` | workspace 构建编排（`_buildWorkspace*` / `_findWorkspaceToml`）：按 `[workspace.build].output_dir` 展开成员布局，成员产物落各自 dist，兄弟解析扫全成员 dist + Z42_LIBS |
 | `src/Workspace/WorkspaceWorker.z42` / `src/Workspace/WorkspaceWorkerPlan.z42` | 显式图 worker 启动、输出回放、已规划成员与依赖边的临时快照 |
 | `src/Dependencies/ExeDeps.z42` | exe 产物的兄弟包依赖 bundling（`_bundleExeDeps`）：非框架依赖的已构建 zpkg（+ `.zsym`）复制进 exe dist |

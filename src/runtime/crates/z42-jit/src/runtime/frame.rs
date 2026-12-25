@@ -547,6 +547,9 @@ impl NativeOutcome {
     }
 }
 
+/// Sentinel matching `Core`'s `frames::PC_UNSET`: top frame has no active call site PC.
+pub(crate) const PC_UNSET: u32 = u32::MAX;
+
 /// Stamp the running thread's top `VmFrame::pc` inline via `AbiFrameStack` (0 FFI calls).
 #[inline(always)]
 pub(crate) unsafe fn inline_set_top_pc(rt: &JitRuntime, ctx: ThreadHandle, pc: u32) {
@@ -559,6 +562,28 @@ pub(crate) unsafe fn inline_set_top_pc(rt: &JitRuntime, ctx: ThreadHandle, pc: u
         }
     }
     unsafe { (rt.services.frame.set_top_frame_pc)(ctx, pc) };
+}
+
+/// RAII guard that stamps the running thread's top `VmFrame::pc` for the duration of a
+/// call/barrier and resets it to [`PC_UNSET`] on every exit path.
+pub(crate) struct TopPcGuard<'a> {
+    rt: &'a JitRuntime,
+    ctx: ThreadHandle,
+}
+
+impl<'a> TopPcGuard<'a> {
+    #[inline(always)]
+    pub(crate) unsafe fn new(rt: &'a JitRuntime, ctx: ThreadHandle, pc: u32) -> Self {
+        unsafe { inline_set_top_pc(rt, ctx, pc) };
+        Self { rt, ctx }
+    }
+}
+
+impl Drop for TopPcGuard<'_> {
+    #[inline(always)]
+    fn drop(&mut self) {
+        unsafe { inline_set_top_pc(self.rt, self.ctx, PC_UNSET) };
+    }
 }
 
 /// Push a nested activation frame directly onto `AbiFrameStack` when `len > 0 && len < cap`,
@@ -634,9 +659,16 @@ pub(crate) unsafe fn enter_compiled(
     code: *const u8,
     func: FuncHandle,
     frame: &mut NativeFrame,
+    masked: bool,
 ) -> NativeOutcome {
     let jit_fn: JitFn = unsafe { core::mem::transmute(code) };
-    unsafe { inline_push_frame(rt, ctx, func, &frame.regs) };
+    let regs_ptr = if masked {
+        (&frame.regs as *const AbiRegBuffer)
+            .map_addr(|a| a | z42_rs::engine::services::ABI_FRAME_NATIVE_TAG)
+    } else {
+        &frame.regs as *const AbiRegBuffer
+    };
+    unsafe { inline_push_frame(rt, ctx, func, regs_ptr) };
     let r = unsafe { jit_fn(frame, ctx) };
     unsafe { inline_pop_frame(rt, ctx) };
     if r == 0 {
@@ -703,7 +735,7 @@ pub(crate) unsafe fn call_entry(
     entry: &FnEntry,
     frame: &mut NativeFrame,
 ) -> NativeOutcome {
-    unsafe { enter_compiled(rt, ctx, entry.ptr, entry.func, frame) }
+    unsafe { enter_compiled(rt, ctx, entry.ptr, entry.func, frame, true) }
 }
 
 #[cfg(test)]

@@ -60,6 +60,9 @@ pub struct Function {
     str_base: u32,
     sites: OnceLock<Box<CodeSites>>,
     suspend_liveness: OnceLock<Box<SuspendLiveness>>,
+    /// 128-bit GC root mask `[lo, hi]` published by the optimizing JIT for `Normal` activations
+    /// with `<= 128` registers. `[u64::MAX; 2]` means scan all slots `0..len`.
+    jit_gc_root_mask: [std::sync::atomic::AtomicU64; 2],
 }
 impl Function {
     pub fn new(definition: ir::Function) -> Self {
@@ -79,7 +82,22 @@ impl Function {
             str_base: 0,
             sites: OnceLock::new(),
             suspend_liveness: OnceLock::new(),
+            jit_gc_root_mask: [
+                std::sync::atomic::AtomicU64::new(u64::MAX),
+                std::sync::atomic::AtomicU64::new(u64::MAX),
+            ],
         }
+    }
+    #[inline]
+    pub fn jit_gc_root_mask(&self) -> [u64; 2] {
+        let lo = self.jit_gc_root_mask[0].load(std::sync::atomic::Ordering::Acquire);
+        let hi = self.jit_gc_root_mask[1].load(std::sync::atomic::Ordering::Relaxed);
+        [lo, hi]
+    }
+    #[inline]
+    pub fn set_jit_gc_root_mask(&self, mask_lo: u64, mask_hi: u64) {
+        self.jit_gc_root_mask[1].store(mask_hi, std::sync::atomic::Ordering::Relaxed);
+        self.jit_gc_root_mask[0].store(mask_lo, std::sync::atomic::Ordering::Release);
     }
     #[inline]
     pub fn str_base(&self) -> u32 {

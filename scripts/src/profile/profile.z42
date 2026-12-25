@@ -68,7 +68,7 @@ int _profile(ProfileCommand c) {
     string zbc = Path.Join(outDir, baseName + ".zbc");
     Console.WriteLine("→ compiling " + script + " → " + zbc);
     int cc = _exec(_z42cProc(vm, libs, driverZpkg)
-        .Arg("--emit-zbc").Arg(srcAbs).Arg(zbc));
+        .Arg("emit-zbc").Arg(srcAbs).Arg(zbc));
     if (cc != 0) { ConsoleError.WriteLine("error: compile failed"); return cc; }
 
     ProfileCtx ctx = new ProfileCtx();

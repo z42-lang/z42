@@ -7,21 +7,40 @@ using Std.IO;
 
 string _emVersion() { return "4.0.15"; }
 
-SubcommandRouter _toolchainRouter() {
-    var router = new SubcommandRouter("z42 toolchain", "manage external build tools");
-    foreach (var action in new string[]{ "doctor", "install", "path", "list", "uninstall" }) {
-        string help = action + " Emscripten for Web C ABI linking";
-        var parser = new ArgParser("z42 toolchain " + action, help);
-        parser.AddOption("rid", "", "target runtime", "browser-wasm");
-        parser.AddOption("backend", "", "compiler backend", "emscripten");
-        parser.AddOption("tool-version", "", "pinned Emscripten release", _emVersion());
-        if (action == "install") {
-            parser.AddOption("from", "", "offline official wasm-binaries archive", "");
-            parser.AddOption("base-url", "", "HTTPS mirror of emscripten-releases-builds", "");
-        }
-        router.Add(action, help, parser);
+sealed class ToolchainCommand : Command {
+    public ToolchainCommand() : base("toolchain", "manage external build tools") {
+        this.AddCommand(new ToolchainActionCommand("doctor", "doctor Emscripten for Web C ABI linking"));
+        this.AddCommand(new ToolchainInstallCommand());
+        this.AddCommand(new ToolchainActionCommand("path", "path Emscripten for Web C ABI linking"));
+        this.AddCommand(new ToolchainActionCommand("list", "list Emscripten for Web C ABI linking"));
+        this.AddCommand(new ToolchainActionCommand("uninstall", "uninstall Emscripten for Web C ABI linking"));
     }
-    return router;
+}
+
+sealed class ToolchainActionCommand : Command {
+    [Option(description: "target runtime")] public string Rid = "browser-wasm";
+    [Option(description: "compiler backend")] public string Backend = "emscripten";
+    [Option(description: "pinned Emscripten release")] public string ToolVersion = "4.0.15";
+
+    public ToolchainActionCommand(string action, string description) : base(action, description) {}
+
+    public override int Run() {
+        return _cmdToolchain(this.CommandName(), this.Rid, this.Backend, this.ToolVersion, "", "");
+    }
+}
+
+sealed class ToolchainInstallCommand : Command {
+    [Option(description: "target runtime")] public string Rid = "browser-wasm";
+    [Option(description: "compiler backend")] public string Backend = "emscripten";
+    [Option(description: "pinned Emscripten release")] public string ToolVersion = "4.0.15";
+    [Option(description: "offline official wasm-binaries archive")] public string From = "";
+    [Option(description: "HTTPS mirror of emscripten-releases-builds")] public string BaseUrl = "";
+
+    public ToolchainInstallCommand() : base("install", "install Emscripten for Web C ABI linking") {}
+
+    public override int Run() {
+        return _cmdToolchain("install", this.Rid, this.Backend, this.ToolVersion, this.From, this.BaseUrl);
+    }
 }
 
 class _EmBundle {
@@ -33,7 +52,6 @@ class _EmBundle {
     }
 }
 
-// emsdk 4.0.15 / emscripten-releases-tags.json. Pin the payload itself.
 _EmBundle _emBundle(string host) {
     if (host == "linux-x64") { return new _EmBundle("linux", "c0ed25c30e1d747072de0c9053cde27ca83a8d2424e8bc6b7d39dccf42fcba35", "353229388"); }
     if (host == "linux-arm64") { return new _EmBundle("linux", "1e250570d0ea7a3112f65ca0f31031793aa836d968dfc88323b7826d737c1b81", "335568016"); }
@@ -100,9 +118,7 @@ void _emProbe(string root) {
     }
 }
 
-void _emFetch(ParseResult r, _EmBundle bundle, string archive) {
-    string local = r.GetOption("from");
-    string mirror = r.GetOption("base-url");
+void _emFetch(string local, string mirror, _EmBundle bundle, string archive) {
     if (local.Length > 0) {
         if (!File.Exists(local)) { throw new Exception("offline archive not found: " + local); }
         File.Copy(local, archive);
@@ -121,12 +137,12 @@ void _emFetch(ParseResult r, _EmBundle bundle, string archive) {
     }
 }
 
-void _emInstall(ParseResult r, string root, _EmBundle bundle) {
+void _emInstall(string local, string mirror, string root, _EmBundle bundle) {
     string tmp = Path.Join(Path.GetDirectoryName(root), ".install-" + Guid.NewGuid().ToString());
     Directory.Create(tmp);
     try {
         string archive = Path.Join(tmp, Platform.IsWindows() ? "sdk.zip" : "sdk.tar.xz");
-        _emFetch(r, bundle, archive);
+        _emFetch(local, mirror, bundle, archive);
         _emRun(new Process("tar").Arg("-xf").Arg(archive).Arg("-C").Arg(tmp), "extract Emscripten");
         string stage = Path.Join(tmp, "install");
         _emProbe(stage);
@@ -137,13 +153,13 @@ void _emInstall(ParseResult r, string root, _EmBundle bundle) {
     }
 }
 
-void _cmdToolchain(string action, ParseResult r) {
+int _cmdToolchain(string action, string rid, string backend, string toolVersion, string from, string baseUrl) {
     try {
-        if (r.GetOption("rid") != "browser-wasm" || r.GetOption("backend") != "emscripten") {
+        if (rid != "browser-wasm" || backend != "emscripten") {
             throw new Exception("expected --rid browser-wasm --backend emscripten");
         }
-        if (r.GetOption("tool-version") != _emVersion()) { throw new Exception("supported tool version: " + _emVersion()); }
-        if (action == "install" && r.GetOption("from").Length > 0 && r.GetOption("base-url").Length > 0) {
+        if (toolVersion != _emVersion()) { throw new Exception("supported tool version: " + _emVersion()); }
+        if (action == "install" && from.Length > 0 && baseUrl.Length > 0) {
             throw new Exception("--from and --base-url are mutually exclusive");
         }
         string host = _hostRid();
@@ -158,7 +174,7 @@ void _cmdToolchain(string action, ParseResult r) {
                 || (!Directory.Exists(root) && Process.Which("emcc") != null)) {
                 _emProbe(external);
                 Console.WriteLine("OK external emscripten " + _emVersion() + " " + host + " " + external);
-                return;
+                return 0;
             }
         }
         if (Directory.Exists(root) && (!File.Exists(marker) || File.ReadAllText(marker) != bundle.Digest)) {
@@ -166,21 +182,22 @@ void _cmdToolchain(string action, ParseResult r) {
         }
         if (action == "list") {
             if (Directory.Exists(root)) { Console.WriteLine(label); }
-            return;
+            return 0;
         }
         if (action == "uninstall") {
             if (Directory.Exists(root)) { Directory.Delete(root, true); }
-            return;
+            return 0;
         }
         if (action == "install" && !Directory.Exists(root)) {
             Console.WriteLine("Installing " + label);
-            _emInstall(r, root, bundle);
+            _emInstall(from, baseUrl, root, bundle);
         } else if (!Directory.Exists(root)) {
             throw new Exception("missing " + label + ". Run z42 toolchain install --rid browser-wasm");
         } else if (action != "path") { _emProbe(root); }
         Console.WriteLine(action == "path" ? root : "OK " + label);
+        return 0;
     } catch (Exception error) {
         ConsoleError.WriteLine("z42 toolchain: " + error.Message);
-        Environment.Exit(1);
+        return 1;
     }
 }

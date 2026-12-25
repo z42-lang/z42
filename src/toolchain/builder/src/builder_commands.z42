@@ -1,15 +1,10 @@
-// z42b 命令处理层（build / publish / export；test / bench 见 builder_test.z42）。
+// z42b `build` 命令与工程构建编排层。
 //
-// 每个 verb 是薄编排：解析参数 → ManifestLoader.Load → 构造 Target → _orchestrate
-// （builder.z42）。动词语义见 platform-export-lifecycle.md：
-//   build   平台无关 app.zpkg（Mode="" → tail 全 no-op）
-//   publish 一路到 Package（Mode=Publish；--rid 选平台）
-//   export  到 GenerateProject 停（Mode=Export；仅 ios/android）
-//   test    host + 平台上跑 [Test]（取代 Rust test-runner）—— 待 retire-test-runner（反射前置）
-//   bench   跑 [Benchmark]（Bencher）—— 同上
+// 职责：定位清单 / `-p` 选成员 / 校验 `--rid` → 有同址 SDK `bin/z42c` 时将纯编译委派给 `z42c build`
+//（存在 `BuildHooks` 时包入 `BuildPipeline` + `ApplicationCompiler` 执行各相位回调）；独立 / 开发树模式
+//（无 `bin/z42c`）或显式图隔离 worker 回退进程内 `_orchestrate`（`Z42cCompiler`）。
 namespace Z42Builder;
 
-using Std.Cli;
 using Std.Toml;
 using Z42.Build;
 using Z42.Pipeline;
@@ -22,12 +17,8 @@ sealed class BuilderSidecarReporter : IBuildReporter {
     public void Warn(string line) { ConsoleError.WriteLine("z42b build: warning: " + line); }
 }
 
-// ── 工程清单定位 ───────────────────────────────────────────────────────────────
+// ── 工程清单定位与 `-p` 成员选择 ──────────────────────────────────────────────
 
-// 命令给出的工程清单：给了就用（须存在；给目录则看该目录）；没给就从当前目录向上找
-// （ManifestLocator，与 z42 run / z42c build 同一规则）。失败打印原因并返回 ""。
-// 落到 workspace 清单 → `default_members` 恰选中的那一个成员（逐成员跑的动词在此之前已被
-// `_wsDispatch` 分流走，到这里的只有单工程动词）。
 string _locateManifest(string verb, string given) {
     ManifestLocation loc = ManifestLocator.FromArgument(given);
     if (loc.Kind == ManifestLocateKind.Project) { return loc.ManifestPath; }
@@ -42,8 +33,51 @@ string _singleMember(string verb, string wsToml) {
     catch (Exception e) { ConsoleError.WriteLine("z42 " + verb + ": " + e.Message); return ""; }
 }
 
+string _resolveBuildPackage(string given, string pkgOpt) {
+    ManifestLocation loc = ManifestLocator.FromArgument(given);
+    if (!loc.IsFound()) {
+        ConsoleError.WriteLine(ManifestLocator.ArgumentError(loc, given));
+        return "";
+    }
+    if (loc.Kind == ManifestLocateKind.Workspace) {
+        return _selectBuildWorkspaceMember(loc.ManifestPath, pkgOpt);
+    }
+    string projDir = Path.GetDirectoryName(loc.ManifestPath);
+    if (projDir.Length == 0) { projDir = "."; }
+    string wsToml = WorkspaceLayout.FindWorkspaceFor(projDir);
+    if (wsToml.Length > 0) { return _selectBuildWorkspaceMember(wsToml, pkgOpt); }
+    ProjectManifest pm = ManifestLoader.Load(loc.ManifestPath);
+    if (pm.Project.Name == pkgOpt) { return loc.ManifestPath; }
+    ConsoleError.WriteLine("z42 build: --package `" + pkgOpt + "` not found (current project is `"
+        + pm.Project.Name + "` and is not in a workspace)");
+    return "";
+}
 
-// path 依赖闭包的构建结果：各成员 dist 目录（叶子在前）+ 退出码。
+string _selectBuildWorkspaceMember(string wsToml, string query) {
+    WorkspaceLayout.SelectWorkspace(wsToml);
+    WorkspaceLayoutPlan plan;
+    try { plan = WorkspacePlan.PlanLayout(wsToml, "debug"); }
+    catch (Exception e) { ConsoleError.WriteLine("z42 build: " + e.Message); return ""; }
+    string wsDir = Path.GetDirectoryName(wsToml);
+    if (wsDir.Length == 0) { wsDir = "."; }
+    string wsNorm = Path.Normalize(wsDir).Replace("\\", "/");
+    string qNorm = query.Replace("\\", "/");
+    if (qNorm.EndsWith("/")) { qNorm = qNorm.Substring(0, qNorm.Length - 1); }
+    for (int i = 0; i < plan.Count; i++) {
+        if (plan.Names[i] == query) { return plan.Tomls[i]; }
+    }
+    for (int i = 0; i < plan.Count; i++) {
+        string mDir = Path.Normalize(Path.GetDirectoryName(plan.Tomls[i])).Replace("\\", "/");
+        string rel = mDir.StartsWith(wsNorm + "/") ? mDir.Substring(wsNorm.Length + 1) : mDir;
+        if (rel == qNorm) { return plan.Tomls[i]; }
+    }
+    ConsoleError.WriteLine("z42 build: --package `" + query + "` matches no member in `" + wsToml + "`; members:");
+    for (int i = 0; i < plan.Count; i++) { ConsoleError.WriteLine("    - " + plan.Names[i]); }
+    return "";
+}
+
+// ── path 依赖闭包（进程内编译路径与 dev-target 父包构建共用）────────────────
+
 class ClosurePlan {
     public int      Rc    { get; set; }
     public string[] Dists { get; set; }
@@ -52,41 +86,24 @@ class ClosurePlan {
     public int      Count { get; set; }
 }
 
-// 按拓扑序（叶子在前）逐个建 path 依赖闭包成员，累积其 dist 目录。
-//
-// 与 driver 的那份**共用同一个解析器**（`Z42.Project.PathDepPlan`）；不同的只是「怎么建
-// 一个成员」—— driver 调它自己的 `_build`，这里调 `_orchestrate` + 落 dist（本编排路的等价动作）。
-// 这一层差异无法消掉：两条路的 per-member 构建语义本就不同（rid/workload/hooks vs 纯包编译）。
-//
-// 每个成员的依赖扫描面 = **已建成员的 dist**（post-order ⇒ 它的依赖都已在内）+ Z42_LIBS。
 ClosurePlan _buildPathDepClosure(string tomlPath, ProjectManifest consumer, Target t, bool targetScoped = false,
                                  bool reuseBuilt = false, bool noIncremental = false, bool quiet = false) {
     ClosurePlan r = new ClosurePlan();
     r.Rc = 0; r.Dists = new string[0]; r.Names = new string[0]; r.Tomls = new string[0]; r.Count = 0;
     if (BuilderWorkspaceState.Current() != null) { return r; }
-    // 🔴 `Resolve` 会抛（依赖成环 / 目录里不是恰一份 manifest）——异常消息本身是好的，
-    // 接住只打消息，别让用户拿到一串 z42b 内部栈帧（同 driver 那处）。
     PathDepClosure closure;
-    try {
-        closure = PathDepPlan.Resolve(tomlPath, consumer);
-    } catch (Exception e) {
-        ConsoleError.WriteLine(e.Message);
-        r.Rc = 1;
-        return r;
-    }
+    try { closure = PathDepPlan.Resolve(tomlPath, consumer); }
+    catch (Exception e) { ConsoleError.WriteLine(e.Message); r.Rc = 1; return r; }
     if (closure.Count == 0) { return r; }
     string[] dists = new string[closure.Count];
     string[] names = new string[closure.Count];
     int dn = 0;
-    int ci = 0;
-    while (ci < closure.Count) {
+    for (int ci = 0; ci < closure.Count; ci++) {
         string depToml = closure.Tomls[ci];
         ProjectManifest depPm = closure.Manifests[ci];
-        ci = ci + 1;
         string depDir = Path.GetDirectoryName(depToml);
         if (depDir.Length == 0) { depDir = "."; }
         Dirs dd = _computeDirs(depPm, depDir, t.Profile);
-        // workspace 逐成员构建里本轮已建过的成员：直接用它的 dist，不重建。
         string builtDist = WsSiblings.DistOf(depPm.Project.Name);
         if (targetScoped && builtDist.Length > 0 && _builderAbsolute(builtDist) != _builderAbsolute(dd.Dist)) {
             builtDist = "";
@@ -98,7 +115,6 @@ ClosurePlan _buildPathDepClosure(string tomlPath, ProjectManifest consumer, Targ
             dists[dn] = builtDist; names[dn] = depPm.Project.Name; dn = dn + 1;
             continue;
         }
-        // 插件工程不得作运行期依赖（与 driver 同判据、同改法指路）。
         if (depPm.Project.IsPlugin()) {
             ConsoleError.WriteLine("z42b build: [dependencies] `" + depPm.Project.Name
                 + "` 是插件工程（kind = \"" + depPm.Project.Kind + "\"），不能作运行期依赖。"
@@ -106,101 +122,187 @@ ClosurePlan _buildPathDepClosure(string tomlPath, ProjectManifest consumer, Targ
             r.Rc = 1;
             return r;
         }
-        string sidecar;
-        int drc = _orchestrate(depPm, t, depDir, "", dists, dn, ref sidecar, targetScoped ? dn : 0, noIncremental, quiet);
+        int drc = _compileClosureMember(depPm, t, depDir, dd, dists, dn, targetScoped, noIncremental, quiet);
         if (drc != 0) { r.Rc = drc; return r; }
-        // 落 dist（下一个成员与消费方都从这里解析它）。
-        string depBuilt = Path.Join(dd.Intermediate, "app.zpkg");
-        if (!File.Exists(depBuilt)) {
-            ConsoleError.WriteLine("z42b build: path 依赖 `" + depPm.Project.Name + "` 没有产出 app.zpkg（"
-                + depBuilt + "）");
-            r.Rc = 1;
-            return r;
-        }
-        Directory.Create(dd.Dist);
-        _copyBuilderPackage(depBuilt, Path.Join(dd.Dist, depPm.Project.Name + ".zpkg"), sidecar);
         dists[dn] = dd.Dist; names[dn] = depPm.Project.Name; dn = dn + 1;
-        if (!targetScoped) { WsSiblings.Note(depPm.Project.Name, dd.Dist); }
     }
     r.Dists = dists; r.Names = names; r.Tomls = closure.Tomls; r.Count = dn;
     return r;
 }
 
-// build via the embedded compiler. Desktop publish uses _cmdPublishZ42b.
-
-int _cmdBuild(ParseResult r) {
-    if (r.GetOption("output").Length > 0 && (r.GetFlag("workspace")
-        || ManifestLocator.FromArgument(r.GetPositional(0)).Kind == ManifestLocateKind.Workspace)) {
-        ConsoleError.WriteLine("z42 build: --output with --rid requires a single project; select one with -p");
-        return 2;
+int _compileClosureMember(ProjectManifest depPm, Target t, string depDir, Dirs dd, string[] dists, int dn,
+                          bool targetScoped, bool noIncremental, bool quiet) {
+    string sidecar;
+    int drc = _orchestrate(depPm, t, depDir, "", dists, dn, ref sidecar, targetScoped ? dn : 0, noIncremental, quiet);
+    if (drc != 0) { return drc; }
+    string depBuilt = Path.Join(dd.Intermediate, "app.zpkg");
+    if (!File.Exists(depBuilt)) {
+        ConsoleError.WriteLine("z42b build: path 依赖 `" + depPm.Project.Name + "` 没有产出 app.zpkg（" + depBuilt + "）");
+        return 1;
     }
-    int wrc = _wsDispatch(r, "build");
-    if (wrc >= 0) { return wrc; }
-    try {
-        if (_builderPackageJobs(r) > 1) { throw new Exception("--package-jobs requires an explicit workspace graph"); }
-    } catch (Exception e) { ConsoleError.WriteLine(e.Message); return 2; }
-    return _buildProject(r, "").Rc;
+    Directory.Create(dd.Dist);
+    _copyBuilderPackage(depBuilt, Path.Join(dd.Dist, depPm.Project.Name + ".zpkg"), sidecar);
+    if (!targetScoped) { WsSiblings.Note(depPm.Project.Name, dd.Dist); }
+    return 0;
 }
 
+// ── `z42b build` 入口与分流 ──────────────────────────────────────────────────
 
-// 构建产出：退出码 + dist zpkg 路径（Dist="" 表示无 dist——app.zpkg 缺失或
-// dep-bundle 失败）。compile-then-test（builder_test._runModule）取 Dist 续跑 [Test]；
-// _cmdBuild 取 Rc 返回。auto-property + 隐式默认 ctor（对齐本 codebase 的 TestUnit/DepBundle）。
 class BuildOutcome {
     public int    Rc   { get; set; }
     public string Dist { get; set; }
 }
 
-// 编译一个工程 → BuildOutcome。build（mode=""）/ publish 产 dist/<name>.zpkg。诊断在此打印。_runVerb 与 compile-then-test
-// 共用同一份 orchestrate + dist 组装（单一真相；无 target 按 _locateManifest 向上找）。
-BuildOutcome _buildProject(ParseResult r, string mode) { return _buildProjectAt(r, mode, ""); }
+int _cmdBuild(BuildCommand cmd) {
+    if (cmd.Jobs.IsSet && cmd.Jobs.Value < 0) {
+        ConsoleError.WriteLine("z42 build: --jobs must be zero (automatic) or a positive integer");
+        return 2;
+    }
+    if (cmd.PackageJobs.IsSet && cmd.PackageJobs.Value < 1) {
+        ConsoleError.WriteLine("z42 build: --package-jobs must be positive");
+        return 2;
+    }
+    Target t = _makeTarget(cmd.Rid, cmd.Release, cmd.Mode);
+    if (cmd.Rid.Length > 0 && t.Family.Length == 0) {
+        ConsoleError.WriteLine("z42 build: unknown RID " + cmd.Rid);
+        return 2;
+    }
+    if (t.Rid.Length == 0 || t.Family.Length == 0) {
+        ConsoleError.WriteLine("z42b: unsupported host (" + Platform.OS() + "/" + Platform.Arch() + "); pass --rid");
+        return 2;
+    }
+    if (cmd.Package.Length > 0) {
+        if (cmd.Workspace) { ConsoleError.WriteLine("z42 build: --package and --workspace conflict"); return 2; }
+        if (cmd.WorkspaceInProcess) { ConsoleError.WriteLine("z42 build: --workspace-in-process requires a workspace"); return 2; }
+        if (cmd.PackageJobs.IsSet && cmd.PackageJobs.Value != 1) {
+            ConsoleError.WriteLine("z42 build: --package-jobs requires an explicit workspace graph");
+            return 2;
+        }
+        string memberToml = _resolveBuildPackage(cmd.Target, cmd.Package);
+        if (memberToml.Length == 0) { return 2; }
+        return _buildResolvedProject(cmd, t, memberToml).Rc;
+    }
+    int wrc = _wsDispatchBuild(cmd, t);
+    if (wrc >= 0) { return wrc; }
+    if (cmd.WorkspaceInProcess) { ConsoleError.WriteLine("z42 build: --workspace-in-process requires a workspace"); return 2; }
+    if (cmd.PackageJobs.IsSet && cmd.PackageJobs.Value != 1) {
+        ConsoleError.WriteLine("z42 build: --package-jobs requires an explicit workspace graph");
+        return 2;
+    }
+    string tomlPath = _locateManifest("build", cmd.Target);
+    if (tomlPath.Length == 0) { return 2; }
+    return _buildResolvedProject(cmd, t, tomlPath).Rc;
+}
 
-// `outRoot` 非空 → 清单加载后套 `_applyOutRoot`（`z42b test --out-root` 的零目标回落用）。
-BuildOutcome _buildProjectAt(ParseResult r, string mode, string outRoot) {
-    string tomlPath = _locateManifest(mode.Length > 0 ? mode : "build", r.GetPositional(0));
-    if (tomlPath.Length == 0) {
-        BuildOutcome bad = new BuildOutcome();
-        bad.Dist = "";
+BuildOutcome _buildResolvedProject(BuildCommand cmd, Target t, string tomlPath) {
+    string driver = _pubFindZ42c();
+    if (driver.Length > 0 && BuilderWorkspaceState.Current() == null) {
+        return _buildWithDriver(driver, cmd, t, tomlPath);
+    }
+    return _buildInProcess(t, "", tomlPath, cmd.NoIncremental, cmd.Quiet, cmd.Output);
+}
+
+BuildOutcome _buildDevSelfProject(DevTargetRequest r, string outRoot, string tomlPath) {
+    BuildOutcome bad = new BuildOutcome();
+    bad.Dist = "";
+    Target t = _makeTarget(r.Rid, r.Release, "");
+    if (t.Rid.Length == 0 || t.Family.Length == 0) {
+        ConsoleError.WriteLine("z42b: unsupported host (" + Platform.OS() + "/" + Platform.Arch() + "); pass --rid");
         bad.Rc = 2;
         return bad;
     }
-    return _buildProjectAt(r, mode, outRoot, tomlPath);
+    return _buildInProcess(t, outRoot, tomlPath, false, false, "");
 }
 
-// 清单已定位（workspace 逐成员 / compile-then-test 已解析过）。
-BuildOutcome _buildProjectAt(ParseResult r, string mode, string outRoot, string tomlPath) {
+// ── SDK `bin/z42c` 委派路径 ──────────────────────────────────────────────────
+
+BuildOutcome _buildWithDriver(string driver, BuildCommand cmd, Target t, string tomlPath) {
+    BuildOutcome o = new BuildOutcome();
+    o.Dist = "";
+    ProjectManifest pm = ManifestLoader.Load(tomlPath);
+    string projDir = Path.GetDirectoryName(tomlPath);
+    if (projDir.Length == 0) { projDir = "."; }
+    BuildLayout layout = BuildLayout.Resolve(pm, projDir, cmd.Release);
+    bool nonDesktopApp = t.Family != "desktop" && (pm.Project.Kind == "exe" || pm.ExeCount > 0);
+    bool forcePacked = cmd.Packed || nonDesktopApp;
+    string effOutput = cmd.Output;
+    if (effOutput.Length == 0 && nonDesktopApp) {
+        string packedDist = layout.PackedDistDir(pm);
+        if (packedDist != layout.DistDir) { effOutput = packedDist; }
+    }
+    Dirs dirs = _computeDirs(pm, projDir, t.Profile, t.Family, cmd.Output);
+    Process proc = _driverSingleBuildProc(driver, cmd, tomlPath, forcePacked, effOutput);
+    string pkgFile = Path.Join(dirs.Dist, (pm.ExeCount > 0 ? pm.Exes[0].Name : pm.Project.Name) + ".zpkg");
+    if (pm.PluginCount > 0 || pm.DepCount > 0) {
+        string[] sibs = WsSiblings.AllDists();
+        HookLoad hl = _loadHooks(pm, projDir, Path.Join(dirs.Intermediate, "hooks"), sibs, sibs.Length);
+        if (!hl.Ok) { o.Rc = 1; return o; }
+        if (hl.Hooks != null) {
+            var compiler = new ApplicationCompiler();
+            compiler.Driver = proc;
+            compiler.Package = pkgFile;
+            var ctx = new PipelineContext();
+            ctx.Target = t;
+            ctx.Dirs = dirs;
+            o.Rc = _runApplicationPipeline(pm, hl.Hooks, ctx, compiler, cmd.Quiet);
+            if (o.Rc == 0) { o.Dist = pkgFile; WsSiblings.Note(pm.Project.Name, dirs.Dist); }
+            return o;
+        }
+    }
+    o.Rc = proc.Run().ExitCode;
+    if (o.Rc == 0) { o.Dist = pkgFile; WsSiblings.Note(pm.Project.Name, dirs.Dist); }
+    return o;
+}
+
+Process _driverSingleBuildProc(string driver, BuildCommand cmd, string tomlPath, bool forcePacked, string effOutput) {
+    Process proc = new Process(driver)
+        .Stdin(Stdio.Inherit()).Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit())
+        .Arg("build").Arg(tomlPath);
+    if (cmd.Release) { proc = proc.Arg("--release"); }
+    if (forcePacked) { proc = proc.Arg("--packed"); }
+    if (effOutput.Length > 0) { proc = proc.Arg("--output").Arg(effOutput); }
+    if (cmd.NoIncremental) { proc = proc.Arg("--no-incremental"); }
+    if (cmd.Quiet) { proc = proc.Arg("--quiet"); }
+    if (cmd.Fix) { proc = proc.Arg("--fix"); }
+    if (cmd.InternalOf.Length > 0) { proc = proc.Arg("--internal-of").Arg(cmd.InternalOf); }
+    _appendDriverCommonOpts(ref proc, cmd);
+    for (int s = 0; s < WsSiblings.Count(); s++) {
+        proc = proc.Arg("--libs-dir").Arg(WsSiblings.Dist(s));
+    }
+    return proc;
+}
+
+void _appendDriverCommonOpts(ref Process proc, BuildCommand cmd) {
+    for (int i = 0; i < cmd.Syntax.Length; i++) { proc = proc.Arg("--syntax").Arg(cmd.Syntax[i]); }
+    string[] opt = cmd.Opt.Value;
+    for (int i = 0; i < opt.Length; i++) { proc = proc.Arg("--opt").Arg(opt[i]); }
+    string[] noOpt = cmd.NoOpt.Value;
+    for (int i = 0; i < noOpt.Length; i++) { proc = proc.Arg("--no-opt").Arg(noOpt[i]); }
+    if (cmd.Jobs.IsSet) { proc = proc.Arg("--jobs").Arg(cmd.Jobs.Value.ToString()); }
+}
+
+// ── 进程内回退路径（无同址 `bin/z42c` 或显式图隔离 worker）──────────────────
+
+BuildOutcome _buildInProcess(Target t, string outRoot, string tomlPath, bool noIncr, bool quiet, string output) {
     BuildOutcome o = new BuildOutcome();
     o.Dist = "";
     ProjectManifest m = ManifestLoader.Load(tomlPath);
     _applyOutRoot(m, outRoot);
     string sourceDir = Path.GetDirectoryName(tomlPath);
     if (sourceDir.Length == 0) { sourceDir = "."; }
-    Target t = _makeTarget(r, mode);
-    if (t.Rid.Length == 0 || t.Family.Length == 0) {
-        ConsoleError.WriteLine("z42b: unsupported host (" + Platform.OS() + "/" + Platform.Arch() + "); pass --rid");
-        o.Rc = 2;
-        return o;
-    }
-    bool noIncr = r.HasFlag("no-incremental") && r.GetFlag("no-incremental");
-    bool quiet = r.HasFlag("quiet") && r.GetFlag("quiet");
-    string output = "";
-    bool hasOutput = r.TryGetOption("output", ref output);
     Dirs dirs = _computeDirs(m, sourceDir, t.Profile, t.Family, output);
     bool indexed = m.Project.HasPack && !m.Project.Pack;
-    if (hasOutput && (m.ExeCount > 0 || (indexed && m.Project.Kind == "exe"))) {
-        o.Rc = _buildExeTargets(tomlPath, dirs.Dist, t, noIncr, quiet);
-        if (o.Rc == 0) { WsSiblings.Note(m.Project.Name, dirs.Dist); }
+    if (output.Length > 0 && (m.ExeCount > 0 || (indexed && m.Project.Kind == "exe"))) {
+        ConsoleError.WriteLine("z42 build: this application requires the SDK compiler");
+        o.Rc = 1;
         return o;
     }
     TomlValue toml = TomlValue.Parse(File.ReadAllText(tomlPath));
-    string[] closureDists = new string[0];
-    int closureDistN = 0;
     ClosurePlan cp = _buildPathDepClosure(tomlPath, m, t, false, false, noIncr, quiet);
     if (cp.Rc != 0) { o.Rc = cp.Rc; return o; }
-    closureDists = cp.Dists; closureDistN = cp.Count;
 
     string sidecar;
-    int rc = _orchestrate(m, t, sourceDir, "", closureDists, closureDistN, ref sidecar, 0, noIncr, quiet, output);
+    int rc = _orchestrate(m, t, sourceDir, "", cp.Dists, cp.Count, ref sidecar, 0, noIncr, quiet, output);
     if (rc != 0) { o.Rc = rc; return o; }
     string builtZpkg = Path.Join(dirs.Intermediate, "app.zpkg");
     if (File.Exists(builtZpkg)) {
@@ -219,27 +321,9 @@ BuildOutcome _buildProjectAt(ParseResult r, string mode, string outRoot, string 
     return o;
 }
 
-// 从 CLI 选项构造 Target。--rid 缺省 = host RID；profile 由 --release 决定。
-Target _makeTarget(ParseResult r, string mode) {
-    string rid = r.GetOption("rid");
-    if (rid.Length == 0) { rid = _hostRid(); }
+Target _makeTarget(string ridOpt, bool release, string mode) {
+    string rid = (ridOpt.Length == 0 || ridOpt == "host") ? _hostRid() : ridOpt;
     string family = _familyOfRid(rid);
-    string profile = r.GetFlag("release") ? "release" : "debug";
+    string profile = release ? "release" : "debug";
     return new Target(rid, family, profile, mode);
-}
-
-// HostTarget 只生成一个 packed 包。用编译器驱动解析 [[exe]] 或显式 indexed 布局，
-// Web 和移动端在单独的目录强制 packed，与 run 复用同一个包。
-int _buildExeTargets(string tomlPath, string dist, Target t, bool noIncr, bool quiet) {
-    string compiler = _pubFindZ42c();
-    if (compiler.Length == 0) {
-        ConsoleError.WriteLine("z42 build: this application requires the SDK compiler");
-        return 1;
-    }
-    Process child = new Process(compiler).Arg("build").Arg(tomlPath).Arg("--output").Arg(dist);
-    if (t.Profile == "release") { child.Arg("--release"); }
-    if (t.Family != "desktop") { child.Arg("--packed"); }
-    if (quiet) { child.Arg("--quiet"); }
-    if (noIncr) { child.Arg("--no-incremental"); }
-    return child.Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;
 }

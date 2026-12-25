@@ -4,37 +4,43 @@ using Std.Cli;
 using Std.Collections;
 using Std.Json;
 
-internal static class QueryCommand {
-    public static SubcommandRouter Commands() {
-        var query = new SubcommandRouter("z42d query", "query source code as JSON");
-        var diagnostics = new ArgParser("z42d query diagnostics", "print lexer and parser diagnostics as JSON");
-        diagnostics.AddOptionalPositional("path", "source file, or a virtual filename with --stdin");
-        diagnostics.AddFlag("stdin", "", "read UTF-8 source from standard input");
-        query.Add("diagnostics", "query syntax diagnostics", diagnostics);
-        foreach (string name in new string[]{"definition", "references"}) {
-            var command = new ArgParser("z42d query " + name, "locate a static or instance method in the current source project");
-            command.AddPositional("path", "source file");
-            command.AddOption("manifest", "", "project manifest to use for this source file", "");
-            command.AddRequiredOption("line", "", "zero-based line");
-            command.AddRequiredOption("character", "", "zero-based UTF-16 column");
-            command.AddFlag("stdin", "", "replace the queried file's text with stdin");
-            if (name == "references") { command.AddFlag("include-declaration", "", "include the method declaration"); }
-            query.Add(name, "query method " + name, command);
-        }
-        return query;
+internal sealed class QueryCommand : Command {
+    public QueryCommand() : base("query", "query source code as JSON") {
+        this.AddCommand(new QueryDiagnosticsCommand());
+        this.AddCommand(new QueryNavigationCommand("definition", false));
+        this.AddCommand(new QueryNavigationCommand("references", true));
     }
 
-    public static int Run(string name, ParseResult args) {
-        if (name != "diagnostics") { return QueryCommand.Navigate(name, args); }
-        string path = args.GetPositional(0);
-        bool stdin = args.GetFlag("stdin");
-        if (path.Length == 0 && !stdin) {
+    internal static string ReadStdin() {
+        var buffer = new MemoryStream();
+        byte[] chunk = Console.ReadBytes(8192);
+        while (chunk.Length > 0) {
+            buffer.Write(chunk, 0, chunk.Length);
+            chunk = Console.ReadBytes(8192);
+        }
+        byte[] bytes = buffer.ToArray();
+        return String.FromUtf8(bytes, 0, bytes.Length);
+    }
+}
+
+internal sealed class QueryDiagnosticsCommand : Command {
+    [Argument(name: "path", description: "source file, or a virtual filename with --stdin")]
+    public string SourcePath = "";
+
+    [Option(description: "read UTF-8 source from standard input")]
+    public bool Stdin = false;
+
+    public QueryDiagnosticsCommand() : base("diagnostics", "query syntax diagnostics") { }
+
+    public override int Run() {
+        string path = this.SourcePath;
+        if (path.Length == 0 && !this.Stdin) {
             ConsoleError.WriteLine("z42d query diagnostics: supply a file path or --stdin");
             return 2;
         }
         if (path.Length == 0) { path = "<stdin>"; }
         try {
-            string source = stdin ? QueryCommand.ReadStdin() : File.ReadAllText(path);
+            string source = this.Stdin ? QueryCommand.ReadStdin() : File.ReadAllText(path);
             var result = JsonValue.OfObject();
             result.Set("path", JsonValue.OfString(path));
             result.Set("positionEncoding", JsonValue.OfString("utf-16"));
@@ -46,39 +52,52 @@ internal static class QueryCommand {
             return 1;
         }
     }
+}
 
-    private static int Navigate(string name, ParseResult args) {
-        int line = 0;
-        int column = 0;
-        if (!Int32.TryParse(args.GetOption("line"), ref line) || !Int32.TryParse(args.GetOption("character"), ref column)
-            || line < 0 || column < 0) {
+internal sealed class QueryNavigationCommand : Command {
+    [Argument(name: "path", required: true, description: "source file")]
+    public string SourcePath = "";
+
+    [Option(valueName: "file", description: "project manifest to use for this source file")]
+    public string Manifest = "";
+
+    [Option(required: true, valueName: "n", description: "zero-based line")]
+    public int Line = 0;
+
+    [Option(required: true, valueName: "n", description: "zero-based UTF-16 column")]
+    public int Character = 0;
+
+    [Option(description: "replace the queried file's text with stdin")]
+    public bool Stdin = false;
+
+    private bool _refs;
+    private CliOption<bool>? _includeDeclaration;
+
+    public QueryNavigationCommand(string name, bool refs) : base(name, "query method " + name) {
+        this._refs = refs;
+        this._includeDeclaration = refs
+            ? this.AddOption<bool>("include-declaration", false, description: "include the method declaration")
+            : null;
+    }
+
+    public override int Run() {
+        if (this.Line < 0 || this.Character < 0) {
             ConsoleError.WriteLine("line and character must be nonnegative integers");
             return 2;
         }
         try {
-            string path = MethodNavigation.Absolute(args.GetPositional(0));
+            string path = MethodNavigation.Absolute(this.SourcePath);
             var overlays = new Dictionary<string, string>();
-            if (args.GetFlag("stdin")) { overlays.Set(path, QueryCommand.ReadStdin()); }
+            if (this.Stdin) { overlays.Set(path, QueryCommand.ReadStdin()); }
             else if (!File.Exists(path)) { throw new Exception("source file not found: " + path); }
-            bool refs = name == "references";
-            var hits = new MethodNavigation().Query(path, line, column, refs, refs && args.GetFlag("include-declaration"),
-                                                   overlays, args.GetOption("manifest"));
+            bool incl = this._includeDeclaration != null && ((CliOption<bool>)this._includeDeclaration).Value;
+            var hits = new MethodNavigation().Query(path, this.Line, this.Character, this._refs, this._refs && incl,
+                                                    overlays, this.Manifest);
             Console.WriteLine(JsonValue.Stringify(hits));
             return 0;
         } catch (Exception e) {
-            ConsoleError.WriteLine("z42d query " + name + ": " + e.Message);
+            ConsoleError.WriteLine("z42d query " + this.CommandName() + ": " + e.Message);
             return 1;
         }
-    }
-
-    private static string ReadStdin() {
-        var buffer = new MemoryStream();
-        byte[] chunk = Console.ReadBytes(8192);
-        while (chunk.Length > 0) {
-            buffer.Write(chunk, 0, chunk.Length);
-            chunk = Console.ReadBytes(8192);
-        }
-        byte[] bytes = buffer.ToArray();
-        return String.FromUtf8(bytes, 0, bytes.Length);
     }
 }

@@ -35,7 +35,7 @@ bool[] _distCompileAll(_DistCase[] cases, string[] zbcs, string z42c, string lib
         optAlls[i] = cases[i].optAll;
     }
     return _compileGoldenBatch(sources, zbcs, optAlls,
-        manifest => _z42Proc(z42c, libsDir).Arg("--emit-zbc-batch").Arg(manifest));
+        manifest => _z42Proc(z42c, libsDir).Arg("emit-zbc-batch").Arg(manifest));
 }
 
 string _distCaseFailure(_DistCase c, string zbc, string mode, string vm, string libs) {

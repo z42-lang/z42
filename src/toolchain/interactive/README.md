@@ -16,7 +16,7 @@ src/toolchain/interactive/src/*.z42  →  z42.interactive.zpkg  →  apphost z42
 
 | 功能 | 入口 / 文件 |
 |------|-----------|
-| 交互循环 / `-c "<expr>"` 单次求值 / `.` 元指令 | `src/interactive_main.z42` 的 `Main` |
+| 声明式命令入口（`-c/--command`、`-V/--version`、`-h/--help`）/ 交互循环 / `.` 元指令 | `src/interactive_main.z42` 的 `Main` / `InteractiveCommand` |
 | 求值内核（编译 → 加载 → 反射调用，跨轮变量保留） | [`z42.scripting`](../../compiler/z42.scripting)（`Script.Eval`） |
 | 终端行编辑 | [`repl/`](repl)（`Std.Repl`） |
 

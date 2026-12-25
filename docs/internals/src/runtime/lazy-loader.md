@@ -193,7 +193,7 @@ dispatch 的 `module` 填写，同样满足上面的身份不变式 → 这几�
   （加载但从不调用的函数零解析开销），且天然拿到正确的 entry-module 身份。
 - **并发安全**：worker 线程可并发首执同一函数；两者各自构建等价 `ResolvedTokens`
   （静态字段 id 按名幂等、同值），`OnceLock::set` 取胜者，落败者丢弃无副作用。
-- **实测**：自编译前端 typecheck **1.26× faster**，`--dump-bound` 输出逐字节一致，
+- **实测**：自编译前端 typecheck **1.26× faster**，`dump bound` 输出逐字节一致，
   无格式/wire/语义变更。
 
 ### JIT cross-zpkg 调用解析

@@ -27,7 +27,7 @@ owned pin buffer 在非 native 平台也保留，native 库句柄则活到其他
 后果有三条，都会在改测试基建时撞上：
 
 - 各平台的测试资产步骤（`xtask test app <plat> assets`，实现在
-  `scripts/src/test/app/platform.z42`）把 `src/toolchain/workload/fixtures/*.z42` 在 **host 端**编成 packed `.zpkg`，
+  `scripts/src/test/app/platform.z42`）把 `src/toolchain/workload/dev/fixtures/*.z42` 在 **host 端**编成 packed `.zpkg`，
   再拷进 `Z42VM.xcframework/Resources/` / `z42vm/src/main/assets/` / `pkg-{web,nodejs}/`。
 - 平台 facade 的 test harness（XCTest / JUnit / Playwright）加载预编的 `.zpkg`，测试代码里不出现 `z42c`。
 - 这条约束在编译器不再需要 host 工具链之前不会变。
@@ -58,7 +58,7 @@ owned pin buffer 在非 native 平台也保留，native 库句柄则活到其他
 |------|------|
 | `src/runtime/include/z42_host.h` | 宿主 C ABI。统一头 `z42.h` 汇总该接口。iOS 安装器使用 Runtime 的头文件和模块描述组装 XCFramework，Android CMake 直接使用 Runtime 的 include 目录 |
 | `src/runtime/src/host/` | Rust 宿主服务及 C ABI 适配（`ffi.rs`） |
-| `src/toolchain/workload/fixtures/` | 各平台契约测试共用的 z42 夹具（`hello.z42` / `multi_line.z42`） |
+| `src/toolchain/workload/dev/fixtures/` | 各平台契约测试共用的 z42 夹具（`hello.z42` / `multi_line.z42`） |
 | `src/toolchain/workload/{desktop,ios,android,wasm}/platform/` | 平台适配 |
 | `src/toolchain/workload/desktop/tests/r1_r7.c` | 真·外部 C 消费者：链 `libz42`，跑 R1–R7 七个契约场景。改 ABI 时这是第一道拦截 |
 
