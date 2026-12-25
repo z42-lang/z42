@@ -81,3 +81,51 @@ void test_call_sites_group_by_selected_overload_across_files() {
     Assert.Equal("first.z42#1 second.z42#3 ", intSites);
     Assert.Equal("first.z42#2 ", strSites);
 }
+
+[Test]
+void test_call_navigation_via_global_using_namespace() {
+    string[] files = new string[]{"src/Global.z42", "src/Choices.z42", "src/Use.z42"};
+    string[] sources = new string[]{
+        "global using Lib;\n",
+        "namespace Lib;\npublic class Choices {\n  public static int Pick(int x) { return 1; }\n"
+            + "  public static int Pick(string x) { return 2; }\n}\n",
+        "namespace App;\nint Run() { return Choices.Pick(\"seven\"); }\n"
+    };
+    var units = new CompilationUnit[3];
+    for (int i = 0; i < 3; i++) { units[i] = new Parser(sources[i], files[i]).ParseCompilationUnit(); }
+    var collector = new SymbolCollector();
+    var table = collector.CollectAll(units, files, 3, null);
+    Assert.Equal(false, collector.Diags.HasErrors());
+    var diags = new DiagnosticBag();
+    var model = new TypeChecker(diags).Infer(units[2], table);
+    Assert.Equal(false, diags.HasErrors());
+    var ret = (model.GetBody("Run") as BoundBlock).Stmts[0] as BoundReturn;
+    var call = ret.Value as BoundCall;
+    var method = call.OwnerCt.Methods.Get(call.MethodName) as MethodSymbol;
+    Assert.Equal("src/Choices.z42", method.Decl.NameSpan.File);
+    Assert.Equal(4, method.Decl.NameSpan.Line);
+}
+
+[Test]
+void test_call_navigation_via_global_using_type_alias() {
+    string[] files = new string[]{"src/Global.z42", "src/Choices.z42", "src/Use.z42"};
+    string[] sources = new string[]{
+        "using Lib;\nglobal using Picker = Choices;\n",
+        "namespace Lib;\npublic class Choices {\n  public static int Pick(int x) { return 1; }\n"
+            + "  public static int Pick(string x) { return 2; }\n}\n",
+        "namespace App;\nint Run() { return Picker.Pick(7); }\n"
+    };
+    var units = new CompilationUnit[3];
+    for (int i = 0; i < 3; i++) { units[i] = new Parser(sources[i], files[i]).ParseCompilationUnit(); }
+    var collector = new SymbolCollector();
+    var table = collector.CollectAll(units, files, 3, null);
+    Assert.Equal(false, collector.Diags.HasErrors());
+    var diags = new DiagnosticBag();
+    var model = new TypeChecker(diags).Infer(units[2], table);
+    Assert.Equal(false, diags.HasErrors());
+    var ret = (model.GetBody("Run") as BoundBlock).Stmts[0] as BoundReturn;
+    var call = ret.Value as BoundCall;
+    var method = call.OwnerCt.Methods.Get(call.MethodName) as MethodSymbol;
+    Assert.Equal("src/Choices.z42", method.Decl.NameSpan.File);
+    Assert.Equal(3, method.Decl.NameSpan.Line);
+}

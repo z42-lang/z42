@@ -76,14 +76,14 @@
 这条规则看着啰嗦，好处是**每个文件的依赖自己说清楚**：删掉一个文件的 `using` 只会让这个
 文件报错，不会让另一个不相关的文件神秘地编译失败。
 
-### `global using`：真的处处都要用的，写一处
+### `global using`：全包共用的集中写进 `Global.z42`
 
-某个命名空间确实全包都在用（日志、集合），可以在一个文件里写 `global using`，
+某个命名空间确实全包都在用（日志、集合），可以在包源码根的 **`src/Global.z42`** 里写 `global using`，
 **整个包的文件都不必再写**：
 
 ```z42
-// examples/types/organization/globalusing/src/prelude.z42
-{{#include ../../../../examples/types/organization/globalusing/src/prelude.z42}}
+// examples/types/organization/globalusing/src/Global.z42
+{{#include ../../../../examples/types/organization/globalusing/src/Global.z42}}
 ```
 
 ```z42
@@ -95,14 +95,14 @@
 {{#include ../../../../examples/types/organization/globalusing/run.console:run}}
 ```
 
-习惯做法是单独建一个 `prelude.z42` 专放这些，一眼就能看到全包的公共依赖。
+z42 在编译期强制要求 `global using`（与包初始化函数 `[ModuleInit]`）**只能**放在包源码根唯一的 `Global.z42` 中，且 `Global.z42` 不能混放普通业务类型或普通函数（违反任一条件都会直接报错）——打开 `Global.z42` 就能一眼看清全包的全部全局导入与启动入口。
 
 ⚠️ **别滥用**：`global using` 一多，读某个文件时就看不出它到底依赖什么了——那正是文件级
 `using` 想解决的问题。只给「真的处处都要用」的那几个。
 
 ## 类型别名：给类型起个短名字
 
-`using 名字 = 类型;` 在**当前文件**里给类型起个别名，常用来压缩长泛型或表达语义：
+`using 名字 = 类型;` 在**当前文件**里给类型起个别名（若全包共用，也可在 `src/Global.z42` 里写 `global using 名字 = 类型;`），常用来压缩长泛型或表达语义：
 
 ```z42
 // examples/types/organization/alias/alias.z42
@@ -122,7 +122,7 @@
 
 - **别名与目标类型完全互通**——`UserId` 就是 `int`，可以互相赋值，**不是**新类型。
   想要「不能互相赋值的 UserId」得用 `struct` 包一层。
-- **只在声明它的文件里有效**，不会跟着类型导出到别的包。
+- `using 名字 = 类型;` **只在当前文件有效**；`Global.z42` 里的 `global using 名字 = 类型;` **在本包全部文件有效**；两者都不会跟着类型导出到别的包。
 - 泛型别名可以直接 `new`（`new Scores()`）。
 
 ## 访问控制：哪些东西对外可见

@@ -328,6 +328,9 @@ public static class GeneratorDriver {
             if (d is UsingDecl) {
                 UsingDecl u = d as UsingDecl;
                 if (!u.IsGlobal) { s = s + "using " + u.Name + ";\n"; }
+            } else if (d is UsingAliasDecl) {
+                UsingAliasDecl ua = d as UsingAliasDecl;
+                if (!ua.IsGlobal && !ua.Injected) { s = s + "using " + ua.Name + " = " + ua.Target.Dump() + ";\n"; }
             }
             i = i + 1;
         }
@@ -344,6 +347,7 @@ public static class GeneratorDriver {
         int ui = 0;
         while (ui < raw.DeclCount) {
             if (raw.Decls[ui] is UsingDecl) { (raw.Decls[ui] as UsingDecl).Injected = true; }
+            else if (raw.Decls[ui] is UsingAliasDecl) { (raw.Decls[ui] as UsingAliasDecl).Injected = true; }
             ui = ui + 1;
         }
         return HandlerRegistry.RunAst(raw);
@@ -366,6 +370,10 @@ public static class GeneratorDriver {
         }
         CompilationUnit nu = new CompilationUnit(cu.HasNamespace, cu.Namespace, nd, w, cu.Span);
         nu.ParseDiags = cu.ParseDiags;
+        nu.SuppressRegions = cu.SuppressRegions;
+        nu.SuppressRegionCount = cu.SuppressRegionCount;
+        nu.Features = cu.Features;
+        nu.RelPath = cu.RelPath;
         return nu;
     }
 

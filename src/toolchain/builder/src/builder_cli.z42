@@ -128,6 +128,9 @@ sealed class BuildCommand : Command {
     [Option(valueName: "mode", description: "pipeline target mode for hooks (export | publish)")]
     public string Mode = "";
 
+    [Option(valueName: "key=val", description: "override a [syntax] feature or compat mode (e.g. compat=migrate)")]
+    public string[] Syntax = new string[0];
+
     public CliOption<string[]> Opt;
     public CliOption<string[]> NoOpt;
     public CliOption<int> Jobs;

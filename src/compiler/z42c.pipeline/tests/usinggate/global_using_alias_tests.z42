@@ -1,0 +1,228 @@
+// `Global.z42` 双向契约（E0211 / E0212）、`global using Id = Type;` 包级类型别名与 `[syntax]` 迁移兼容单测。
+namespace Z42cPipelineGlobalPreludeTests;
+
+using Std.IO;
+using Z42.Core;
+using Z42.Project;
+using Z42.Pipeline;
+using Z42.Emission;
+using Std.Harness;
+
+bool gpHasLibs() { return Environment.GetEnvironmentVariable("Z42_LIBS", "") != ""; }
+
+CompileArtifacts gpCompile(string[] files, string[] srcs, LanguageFeatures feat) {
+    string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
+    string[] dirs = libs.Split(":");
+    int n = srcs.Length;
+    string[] hashes = new string[n];
+    int i = 0;
+    while (i < n) { hashes[i] = "GP" + i.ToString(); i = i + 1; }
+    CompileInputs cin = new CompileInputs();
+    cin.Texts = srcs; cin.Files = files; cin.SrcHashes = hashes; cin.SrcCount = n;
+    cin.Cus = IrDump.ParseAll(srcs, files, n);
+    cin.Features = feat;
+    cin.Name = "demo.gp"; cin.Version = "0.1.0"; cin.Kind = "lib";
+    cin.HasEntry = false; cin.Entry = "";
+    cin.IsRelease = false;
+    cin.LibsDirs = dirs; cin.LibsDirsN = dirs.Length;
+    cin.DeclaredDeps = new string[0]; cin.DepCount = 0;
+    return PackageCompile.Compile(cin);
+}
+
+int gpDiagCount(CompileArtifacts art, string needle) {
+    int n = 0;
+    int ci = 0;
+    while (ci < art.Cms.Length) {
+        int di = 0;
+        while (di < art.Cms[ci].DiagCount) {
+            if (art.Cms[ci].DiagMsgs()[di].Contains(needle)) { n = n + 1; }
+            di = di + 1;
+        }
+        ci = ci + 1;
+    }
+    return n;
+}
+
+// ── `global using Id = Type;` 包级类型别名与作用域自足性 ──────────────────────────────────
+
+[Test]
+void test_global_using_type_alias_works_without_consumer_using() {
+    if (!gpHasLibs()) { return; }
+    // Global.z42 用文件局部 `using Std.Collections;` + `using Lib;` 定义包级别名；
+    // Worker.z42 零 `using`，直接使用泛型别名、类静态方法别名、枚举别名与接口别名。
+    string[] files = new string[]{"src/Global.z42", "src/Lib.z42", "src/Worker.z42"};
+    string[] srcs = new string[]{
+        "using Std.Collections;\nusing Lib;\n"
+            + "using IntList = List<int>;\n"
+            + "global using BucketMap = Dictionary<string, IntList>;\n"
+            + "global using Ops = Helper;\n"
+            + "global using Hue = Color;\n"
+            + "global using ICalc = IMetric;\n",
+        "namespace Lib;\n"
+            + "public static class Helper { public static int Tag = 9; public static int Who() { return 42; } }\n"
+            + "public enum Color { Red, Blue }\n"
+            + "public interface IMetric { int Score(); }\n",
+        "namespace App;\n"
+            + "public class Impl : ICalc {\n"
+            + "    public BucketMap Map;\n"
+            + "    public Impl() { this.Map = new BucketMap(); }\n"
+            + "    public int Score() { Hue h = Hue.Blue; return Ops.Who() + Ops.Tag + (int)h; }\n"
+            + "}\n"
+    };
+    CompileArtifacts art = gpCompile(files, srcs, null);
+    Assert.Equal(0, art.ErrorCount);
+    Assert.Equal(0, gpDiagCount(art, "E0436"));
+    Assert.Equal(0, gpDiagCount(art, "W0607"));
+}
+
+[Test]
+void test_global_using_alias_redundant_local_warns_W0608_but_shadow_is_clean() {
+    if (!gpHasLibs()) { return; }
+    string[] files = new string[]{"src/Global.z42", "src/Same.z42", "src/Diff.z42"};
+    string[] srcs = new string[]{
+        "global using Num = int;\n",
+        "namespace App;\nusing Num = int;\npublic int Same(Num x) { return x; }\n",
+        "namespace App;\nusing Num = long;\npublic long Diff(Num x) { return x; }\n"
+    };
+    CompileArtifacts art = gpCompile(files, srcs, null);
+    Assert.Equal(0, art.ErrorCount);
+    Assert.Equal(1, gpDiagCount(art, "W0608"));
+    Assert.Equal(1, gpDiagCount(art, "Same.z42"));
+    Assert.Equal(0, gpDiagCount(art, "Diff.z42"));
+}
+
+[Test]
+void test_global_using_alias_undefined_target_reports_E0443() {
+    if (!gpHasLibs()) { return; }
+    string[] files = new string[]{"src/Global.z42", "src/Worker.z42"};
+    string[] srcs = new string[]{
+        "global using Ghost = MissingType;\n",
+        "namespace App;\npublic int Run() { return 1; }\n"
+    };
+    CompileArtifacts art = gpCompile(files, srcs, null);
+    Assert.True(art.ErrorCount > 0);
+    Assert.True(gpDiagCount(art, "E0443") >= 1);
+}
+
+// ── `Global.z42` 正向位置锁（E0211）与反向纯净锁（E0212）──────────────────────────────────
+
+[Test]
+void test_global_decl_outside_global_file_reports_E0211() {
+    if (!gpHasLibs()) { return; }
+    CompileArtifacts a1 = gpCompile(
+        new string[]{"src/Other.z42", "src/Main.z42"},
+        new string[]{"global using Std.IO;\n", "namespace App;\npublic int F() { return 1; }\n"}, null);
+    Assert.True(gpDiagCount(a1, "E0211") >= 1);
+
+    CompileArtifacts a2 = gpCompile(
+        new string[]{"src/Other.z42", "src/Main.z42"},
+        new string[]{"global using Id = int;\n", "namespace App;\npublic Id F() { return 1; }\n"}, null);
+    Assert.True(gpDiagCount(a2, "E0211") >= 1);
+
+    CompileArtifacts a3 = gpCompile(
+        new string[]{"src/Other.z42"},
+        new string[]{"namespace App;\n[ModuleInit]\nvoid Init() { }\n"}, null);
+    Assert.True(gpDiagCount(a3, "E0211") >= 1);
+}
+
+[Test]
+void test_global_file_wrong_case_subdir_or_duplicate_reports_E0211() {
+    if (!gpHasLibs()) { return; }
+    // 错误大小写 global.z42
+    CompileArtifacts wrongCase = gpCompile(
+        new string[]{"src/global.z42", "src/Main.z42"},
+        new string[]{"global using Std.IO;\n", "namespace App;\nvoid F() { Console.WriteLine(\"x\"); }\n"}, null);
+    Assert.True(gpDiagCount(wrongCase, "E0211") >= 1);
+    Assert.True(gpDiagCount(wrongCase, "case-sensitive") >= 1);
+
+    // 子目录 src/Sub/Global.z42
+    CompileArtifacts subDir = gpCompile(
+        new string[]{"src/Sub/Global.z42", "src/Main.z42"},
+        new string[]{"global using Std.IO;\n", "namespace App;\nvoid F() { Console.WriteLine(\"x\"); }\n"}, null);
+    Assert.True(gpDiagCount(subDir, "E0211") >= 1);
+
+    // 两份 Global.z42（根 Global.z42 + src/Global.z42）
+    CompileArtifacts dupGlobal = gpCompile(
+        new string[]{"Global.z42", "src/Global.z42", "src/Main.z42"},
+        new string[]{"global using Std.IO;\n", "global using Std.Text;\n",
+            "namespace App;\nvoid F() { Console.WriteLine(\"x\"); StringBuilder sb = new StringBuilder(); }\n"}, null);
+    Assert.True(gpDiagCount(dupGlobal, "E0211") >= 1);
+}
+
+[Test]
+void test_global_file_reverse_purity_lock_reports_E0212() {
+    if (!gpHasLibs()) { return; }
+    // 合法：global using + 顶层 [ModuleInit] void Init()
+    CompileArtifacts clean = gpCompile(
+        new string[]{"src/Global.z42", "src/Lib.z42"},
+        new string[]{"namespace App;\nglobal using Std.IO;\n[ModuleInit]\nvoid Init() { Console.WriteLine(\"ok\"); }\n",
+            "namespace App;\npublic int Value() { return 1; }\n"}, null);
+    Assert.Equal(0, clean.ErrorCount);
+    Assert.Equal(0, gpDiagCount(clean, "E0212"));
+
+    // 违例：Global.z42 里放普通类或非 [ModuleInit] 函数
+    CompileArtifacts impureClass = gpCompile(
+        new string[]{"src/Global.z42"},
+        new string[]{"namespace App;\npublic class Leaked { }\n"}, null);
+    Assert.Equal(1, gpDiagCount(impureClass, "E0212"));
+
+    CompileArtifacts impureFunc = gpCompile(
+        new string[]{"src/Global.z42"},
+        new string[]{"namespace App;\npublic int Helper() { return 1; }\n"}, null);
+    Assert.Equal(1, gpDiagCount(impureFunc, "E0212"));
+}
+
+// ── `[syntax]` 升级兼容模式（strict / migrate / legacy 与单规则覆盖）──────────────────────────
+
+[Test]
+void test_syntax_compat_migrate_and_legacy_modes() {
+    if (!gpHasLibs()) { return; }
+    string[] files = new string[]{"src/Global.z42", "src/Other.z42"};
+    string[] srcs = new string[]{
+        "namespace App;\npublic class LegacyInGlobal { }\n",
+        "namespace App;\nglobal using Std.IO;\nvoid F() { Console.WriteLine(\"hi\"); }\n"
+    };
+
+    LanguageFeatures migrate = LanguageFeatures.Phase1Profile();
+    Assert.True(migrate.ApplyCompatPreset("migrate"));
+    CompileArtifacts migArt = gpCompile(files, srcs, migrate);
+    Assert.Equal(0, migArt.ErrorCount);
+    Assert.Equal(2, gpDiagCount(migArt, "W0302"));
+    Assert.Equal(1, gpDiagCount(migArt, "[E0211 -> compat=migrate]"));
+    Assert.Equal(1, gpDiagCount(migArt, "[E0212 -> compat=migrate]"));
+
+    LanguageFeatures legacy = LanguageFeatures.Phase1Profile();
+    Assert.True(legacy.ApplyCompatPreset("legacy"));
+    CompileArtifacts legArt = gpCompile(files, srcs, legacy);
+    Assert.Equal(0, legArt.ErrorCount);
+    Assert.Equal(0, gpDiagCount(legArt, "W0302"));
+}
+
+[Test]
+void test_manifest_knobs_resolve_preset_and_per_rule_order_independent() {
+    // 无论 `global_file_scope = "deny"` 写在 `compat = "migrate"` 之前还是之后，单规则均覆盖档位预设。
+    ProjectManifest m1 = ManifestLoader.ParseText(
+        "[project]\nname = \"d\"\nversion = \"0.1.0\"\n[syntax]\ncompat = \"migrate\"\nglobal_file_scope = \"deny\"\n");
+    KnobResult r1 = ManifestKnobs.Resolve(m1, "z42.toml", false, 0, 0, false);
+    Assert.Equal(0, r1.ErrorCount);
+    Assert.Equal(SyntaxMigrationMode.Deny, r1.Features.MigrationMode("global_file_scope"));
+
+    // CLI 覆盖 manifest
+    m1.AddCliSyntax("global_file_scope", "str:warn");
+    KnobResult r2 = ManifestKnobs.Resolve(m1, "z42.toml", false, 0, 0, false);
+    Assert.Equal(0, r2.ErrorCount);
+    Assert.Equal(SyntaxMigrationMode.Warn, r2.Features.MigrationMode("global_file_scope"));
+
+    // 非法档位与非法模式报错
+    ProjectManifest badPreset = ManifestLoader.ParseText(
+        "[project]\nname = \"d\"\nversion = \"0.1.0\"\n[syntax]\ncompat = \"bogus\"\n");
+    KnobResult rp = ManifestKnobs.Resolve(badPreset, "z42.toml", false, 0, 0, false);
+    Assert.Equal(1, rp.ErrorCount);
+    Assert.True(rp.Errors[0].Contains("unknown compat preset \"bogus\""));
+
+    ProjectManifest badMode = ManifestLoader.ParseText(
+        "[project]\nname = \"d\"\nversion = \"0.1.0\"\n[syntax]\nglobal_file_scope = \"bogus\"\n");
+    KnobResult rm = ManifestKnobs.Resolve(badMode, "z42.toml", false, 0, 0, false);
+    Assert.Equal(1, rm.ErrorCount);
+    Assert.True(rm.Errors[0].Contains("unknown migration mode \"bogus\""));
+}

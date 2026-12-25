@@ -1,0 +1,53 @@
+// requires-caps: socket-listen, threads
+// HttpServer 原子连接状态机与优雅关停排干：空闲 keep-alive 连接立即关闭，在途请求正常完成。
+namespace Z42NetHttpServerShutdownDrainTests;
+
+using Std.Harness;
+using Std.Net.Http;
+using Std.Threading;
+
+[Test]
+void test_shutdown_drains_inflight_request_and_closes_idle_keepalive() {
+    using var server = new HttpServer();
+    server.Bind("127.0.0.1", 0);
+    string baseUrl = "http://127.0.0.1:" + Int32.ToString(server.LocalPort());
+
+    var enteredSlow = new TaskPromise();
+    var releaseSlow = new TaskPromise();
+
+    using var scope = Task.Scope();
+    Task srv = scope.Spawn(() => {
+        server.Serve((HttpServerContext ctx) => {
+            if (ctx.Request.Url == "/slow") {
+                enteredSlow.TrySetResult();
+                releaseSlow.Task.Wait();
+                ctx.SendText(200, "slow-ok");
+                return;
+            }
+            ctx.SendText(200, "fast-ok");
+        }, 16);
+    });
+
+    // 先建立一条空闲 keep-alive 连接。
+    using var idleClient = new HttpClient();
+    idleClient.SetKeepAlive(true);
+    HttpResponse warm = idleClient.Get(baseUrl + "/fast");
+    Assert.Equal(200, warm.StatusCode);
+
+    // 发起一条在途慢请求并等待服务端进入 handler。
+    Task<int> slowTask = scope.Spawn(() => {
+        using var c = new HttpClient();
+        HttpResponse r = c.Get(baseUrl + "/slow");
+        return r.StatusCode;
+    });
+    enteredSlow.Task.Wait();
+
+    // 在途请求尚未完成时发起 Shutdown(2000)，稍后放行慢请求，应完整排干且慢请求拿到 200。
+    Task shutdownTask = scope.Spawn(() => { server.Shutdown(2000); });
+    Task.Delay(30).Wait();
+    releaseSlow.TrySetResult();
+
+    Assert.Equal(200, slowTask.Result());
+    shutdownTask.Wait();
+    srv.Wait();
+}

@@ -307,22 +307,24 @@ graph TD
     P[前置：解析 RID + 要求 gh 已登录] --> DL[gh release download nightly<br/>z42-sdk-nightly-RID 解包]
     DL --> V{nightly z42vm +<br/>programs/z42c/driver 存在?}
     V -->|否| E1[红：nightly 包缺种子]
-    V -->|是| A["(A) nightly 轨<br/>nightly z42vm + z42c + stdlib<br/>拓扑序编当前成员"]
+    V -->|是| A["(A) nightly 轨<br/>nightly z42vm + z42c + stdlib<br/>先编 scripts/xtask.z42.toml，再拓扑序编当前 z42c 成员"]
     A --> B["(B) repo 轨 sanity<br/>仓库 z42vm + z42c + stdlib<br/>同样编一遍（未 build 则跳过）"]
-    B --> J{判定 退出码 = A}
-    J -->|A 绿| OK[无越界]
+    B --> J{判定 退出码 = A 及已运行的 B}
+    J -->|绿| OK[无越界]
     J -->|A 红 B 绿| VIO[越界：当前源用了 nightly<br/>不具备的语法 / 格式 / API<br/>→ support 先行拆分或回退]
     J -->|A 红 B 红| SRC[源码本身编不过<br/>先修编译错误]
 ```
 
-每轨的编译核心 `_bcRunWorkspace` 是一个**拓扑序 + runlibs 累积**循环，因为单包 `build <toml>`
-只从 `Z42_LIBS` 解析依赖，后面的成员要能看到前面刚建的：
+每轨由两段隔离编译组成，对应 `ci-bootstrap` 的真实顺序：
+
+1. **`_bcRunXtask`（对齐 `ci-bootstrap` `[2/5]`）**：直接对着该轨 SDK 的 `libs/` 与 `programs/z42c/`（**不经过**当前源码的 `_ensureBootstrapSelfDepLibs` 预建）隔离编译 `z42.doc` 与 `scripts/xtask.z42.toml`（含合成插件 `xtask.hooks`）。因此 `scripts/` 提前使用尚未进入 nightly 的新语法，或提前调用当前分支刚加进 `Z42.Project` / `Z42.Build` / `Z42.Package` / `Z42.Syntax` 的新 API，都会在此直接报红。
+2. **`_bcRunWorkspace`（对齐 `build compiler`）**：先执行 `_ensureBootstrapSelfDepLibs` 预建自依赖库，再走**拓扑序 + runlibs 累积**循环编译全部编译器成员（单包 `build <toml>` 只从 `Z42_LIBS` 解析依赖，后面的成员要能看到前面刚建的）：
 
 ```
-runlibs = 拷(该轨 stdlib) + 拷(该轨 z42c 兄弟包)           # 种子 libs
+runlibs = 拷(该轨 stdlib) → _ensureBootstrapSelfDepLibs 预建自依赖库
 for m in members(拓扑序):
-    <该轨 z42vm> <该轨 driver> --mode interp -- build src/compiler/<m>/<m>.z42.toml \
-        --release --output-dir <out/m>   Z42_LIBS=runlibs
+    <该轨 z42vm> <该轨 driver> --mode interp -- build <隔离清单(m)> \
+        --release --no-incremental --output-dir <out/m>   Z42_LIBS=runlibs
     产物存在且非空 → 拷 <m>.zpkg 进 runlibs                # 累积：供后续成员解析
     否则 → 该轨 fail
 ```
@@ -334,11 +336,8 @@ per-member `--output-dir` + runlibs 累积的隔离布局才能让每个成员�
 `build compiler` 的无 `--output-dir` 路径）。
 
 种子取自 **SDK** nightly 的 `programs/z42c/`（runtime 包是纯嵌入包、不带 z42c）。
-(A) 轨的 z42vm / driver / stdlib **全是 nightly 的**（旧解析器 + 旧格式 + 旧 stdlib API），所以
-**语法轴和 stdlib API 轴的越界都会在此暴露**；(B) 轨换成仓库当前工具链，仅作「源码本身没写坏」的
-对照，不影响退出码。工作目录 `artifacts/intermediate/compiler/bootstrap-check/`。
-
-**已知限制**：只编编译器成员，**不编 xtask 源**——xtask 源的越界目前只能由 CI 冷启动兜底。
+(A) 轨的 z42vm / driver / stdlib **全是 nightly 的**（旧解析器 + 旧格式 + 旧 stdlib 与 SDK 编译器库 API），所以
+**语法轴、格式轴与 `xtask` / 非自依赖 stdlib API 轴的越界都会在此暴露**；(B) 轨换成仓库当前工具链验证第二代自建，失败同样计入退出码。工作目录 `artifacts/intermediate/compiler/bootstrap-check/`。
 
 ## 10. 边界与限制
 

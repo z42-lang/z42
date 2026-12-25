@@ -55,6 +55,10 @@ public sealed class AttributeSynth {
         while (j < this._facCount) { nd[cu.DeclCount + j] = this._fac[j]; j = j + 1; }
         CompilationUnit nu = new CompilationUnit(cu.HasNamespace, cu.Namespace, nd, cu.DeclCount + this._facCount, cu.Span);
         nu.ParseDiags = cu.ParseDiags;   // fix-parse-diags-dropped：重建 CU 时传递 parse 诊断
+        nu.SuppressRegions = cu.SuppressRegions;
+        nu.SuppressRegionCount = cu.SuppressRegionCount;
+        nu.Features = cu.Features;
+        nu.RelPath = cu.RelPath;
         return nu;
     }
 

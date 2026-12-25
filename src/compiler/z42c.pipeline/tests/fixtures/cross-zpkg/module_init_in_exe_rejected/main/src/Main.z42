@@ -8,9 +8,4 @@ namespace Demo.ExeRejApp;
 using Std.IO;
 using Demo.ExeRejLib;
 
-static class Boot {
-    [ModuleInit]
-    static void Init() { Console.WriteLine("app-init"); }
-}
-
 void Main() { Console.WriteLine(Ping(1).ToString()); }

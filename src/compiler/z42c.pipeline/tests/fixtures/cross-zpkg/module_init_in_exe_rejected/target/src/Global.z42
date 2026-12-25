@@ -1,0 +1,6 @@
+namespace Demo.ExeRejLib;
+
+using Std.IO;
+
+[ModuleInit]
+void Init() { Console.WriteLine("lib-init"); }

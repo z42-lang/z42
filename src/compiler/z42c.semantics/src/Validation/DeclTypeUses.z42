@@ -67,6 +67,9 @@ internal static class DeclTypeUses {
             ImplDecl im = d as ImplDecl;
             DeclTypeUses._type(im.TraitType, view, tps, tpc, diags);
             DeclTypeUses._type(im.TargetType, view, tps, tpc, diags);
+        } else if (d is UsingAliasDecl) {
+            UsingAliasDecl ua = d as UsingAliasDecl;
+            if (!ua.Injected) { DeclTypeUses._type(ua.Target, view, tps, tpc, diags); }
         }
     }
 
