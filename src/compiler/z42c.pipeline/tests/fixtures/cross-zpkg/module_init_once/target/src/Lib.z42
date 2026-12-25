@@ -3,15 +3,10 @@ namespace Demo.ModOnce;
 
 using Std.IO;
 
-static class Boot {
-    public static int Count = 0;
-    [ModuleInit]
-    static void Init() { Console.WriteLine("module-init"); Boot.Count = Boot.Count + 1; }
-}
-
 public static class Api {
+    public static int Count = 0;
     public static void Hello() { Console.WriteLine("hello"); }
-    public static int Runs() { return Boot.Count; }
+    public static int Runs() { return Api.Count; }
 }
 
 public void Ping() { Console.WriteLine("ping"); }

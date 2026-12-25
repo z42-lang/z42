@@ -274,6 +274,7 @@ Process _driverSingleBuildProc(string driver, BuildCommand cmd, string tomlPath,
 }
 
 void _appendDriverCommonOpts(ref Process proc, BuildCommand cmd) {
+    for (int i = 0; i < cmd.Syntax.Length; i++) { proc = proc.Arg("--syntax").Arg(cmd.Syntax[i]); }
     string[] opt = cmd.Opt.Value;
     for (int i = 0; i < opt.Length; i++) { proc = proc.Arg("--opt").Arg(opt[i]); }
     string[] noOpt = cmd.NoOpt.Value;

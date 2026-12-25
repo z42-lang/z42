@@ -37,6 +37,9 @@ sealed class BuildCommand : Command {
     [Option(valueName: "dir", description: "prepend package search directory before Z42_LIBS")]
     public string[] LibsDir = new string[0];
 
+    [Option(valueName: "key=val", description: "override a [syntax] feature or compat mode (e.g. compat=migrate)")]
+    public string[] Syntax = new string[0];
+
     [Option(description: "build the workspace graph in this VM")]
     public bool WorkspaceInProcess = false;
 
@@ -74,8 +77,12 @@ sealed class BuildCommand : Command {
     }
 
     private int _execute() {
+        CliSyntax.Reset();
         BuildLog.SetQuiet(this.Quiet);
         _setCliLibsDirs(this.LibsDir);
+        for (int i = 0; i < this.Syntax.Length; i++) {
+            if (!CliSyntax.TryOption(this.Syntax[i])) { return ExitCode.UsageError; }
+        }
         int cliAdd = 0;
         if (!_parseOptList(this._opt.Value, ref cliAdd)) { return ExitCode.UsageError; }
         int cliRemove = 0;
@@ -97,6 +104,52 @@ sealed class BuildCommand : Command {
         return _dispatchBuildOptions(this.Target, this.Workspace, this.Release, this.Output,
             cliAdd, cliRemove, this.NoIncremental, this.Fix, this.InternalOf,
             jobsSet, pkgJobs, this.WorkspaceInProcess, pkgJobsSet, this.Packed);
+    }
+}
+
+static class CliSyntax {
+    public static string[] Keys = new string[0];
+    public static string[] Raws = new string[0];
+    public static int      Count = 0;
+
+    public static void Reset() {
+        CliSyntax.Keys = new string[0];
+        CliSyntax.Raws = new string[0];
+        CliSyntax.Count = 0;
+    }
+
+    public static bool ParseAndAdd(string spec) {
+        int eq = spec.IndexOf('=');
+        if (eq <= 0 || eq == spec.Length - 1) { return false; }
+        string k = spec.Substring(0, eq).Trim();
+        string v = spec.Substring(eq + 1, spec.Length - eq - 1).Trim();
+        if (k.Length == 0 || v.Length == 0) { return false; }
+        string raw = (v == "true" || v == "false") ? v : ("str:" + v);
+        CliSyntax.AddRaw(k, raw);
+        return true;
+    }
+
+    public static void AddRaw(string k, string raw) {
+        int n = CliSyntax.Count;
+        string[] nk = new string[n + 1];
+        string[] nv = new string[n + 1];
+        int i = 0;
+        while (i < n) { nk[i] = CliSyntax.Keys[i]; nv[i] = CliSyntax.Raws[i]; i = i + 1; }
+        nk[n] = k; nv[n] = raw;
+        CliSyntax.Keys = nk; CliSyntax.Raws = nv; CliSyntax.Count = n + 1;
+    }
+
+    public static void Apply(ProjectManifest pm) {
+        if (CliSyntax.Count == 0) { return; }
+        pm.CliSyntaxNames = CliSyntax.Keys;
+        pm.CliSyntaxRawValues = CliSyntax.Raws;
+        pm.CliSyntaxCount = CliSyntax.Count;
+    }
+
+    public static bool TryOption(string spec) {
+        if (CliSyntax.ParseAndAdd(spec)) { return true; }
+        ConsoleError.WriteLine("z42c build: --syntax expects `<key>=<value>` (e.g. `--syntax compat=migrate`)");
+        return false;
     }
 }
 
@@ -132,7 +185,6 @@ int _dispatchBuildOptions(string target, bool isWorkspace, bool isRelease, strin
     bool packageJobsSet, bool packed) {
     string toml = _resolveBuildManifest(target, ref isWorkspace);
     if (toml.Length == 0) { return ExitCode.UsageError; }
-    // cliAdd / cliRemove 原样透传到底层 `_build` 与各成员自身的 `[optimize]` 复合。
     if (!jobsSet) { ParallelConfig.SetJobs(_defaultBuildJobs()); }
     if (isWorkspace) {
         if (isFix) { ConsoleError.WriteLine("z42c build: --fix requires a single project"); return ExitCode.UsageError; }

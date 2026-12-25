@@ -8,14 +8,16 @@ using Std.Threading;
 
 /// 跟踪一条活跃服务端连接的空闲/在途状态，使 `Stop()` / `Shutdown()` 可立即唤醒空闲 keep-alive 连接而不截断在途请求。
 internal class _ActiveHttpConn {
+    internal const int StateBusy = 0;
+    internal const int StateIdle = 1;
+    internal const int StateClosed = 2;
+
     internal IDisposable Peer;
-    internal bool IsIdle;
-    internal bool Closed;
+    internal AtomicInt State;
 
     internal _ActiveHttpConn(IDisposable peer) {
         this.Peer = peer;
-        this.IsIdle = false;
-        this.Closed = false;
+        this.State = new AtomicInt(_ActiveHttpConn.StateBusy);
     }
 }
 
@@ -26,7 +28,7 @@ internal class _ActiveHttpConn {
 public class HttpServer : IDisposable {
     private TcpListener? _listener;
     private TlsListener? _tlsListener;
-    private bool _stopped;
+    private AtomicBool _stopped;
     private int _localPort;
     private string _bindHost;
     private bool _keepAlive;
@@ -40,7 +42,7 @@ public class HttpServer : IDisposable {
     public HttpServer() {
         this._listener = null;
         this._tlsListener = null;
-        this._stopped = false;
+        this._stopped = new AtomicBool(false);
         this._localPort = 0;
         this._bindHost = "";
         this._keepAlive = true;
@@ -124,7 +126,7 @@ public class HttpServer : IDisposable {
         var tlsLis = this._tlsListener;
         if (tlsLis != null) {
             TlsClient tlsPeer = tlsLis.AcceptTlsClient();
-            if (this._stopped) {
+            if (this._stopped.Load()) {
                 try { tlsPeer.Dispose(); } catch (Exception e) { }
                 throw new SocketClosedException();
             }
@@ -134,7 +136,7 @@ public class HttpServer : IDisposable {
         var tcpLis = this._listener;
         if (tcpLis != null) {
             TcpClient peer = tcpLis.AcceptTcpClient();
-            if (this._stopped) {
+            if (this._stopped.Load()) {
                 try { peer.Dispose(); } catch (Exception e) { }
                 throw new SocketClosedException();
             }
@@ -157,7 +159,7 @@ public class HttpServer : IDisposable {
         }
         var gate = new Semaphore(maxConcurrency);
         using var scope = Task.Scope();
-        while (!this._stopped) {
+        while (!this._stopped.Load()) {
             var tlsLis = this._tlsListener;
             var tcpLis = this._listener;
             if (tlsLis == null && tcpLis == null) {
@@ -176,14 +178,14 @@ public class HttpServer : IDisposable {
                 return;
             } catch (Exception e) {
                 gate.Release();
-                if (this._stopped || Cancellation.IsRequested) { return; }
+                if (this._stopped.Load() || Cancellation.IsRequested) { return; }
                 continue;
             }
             if (rawPeer == null) {
                 gate.Release();
                 return;
             }
-            if (this._stopped) {
+            if (this._stopped.Load()) {
                 gate.Release();
                 try { rawPeer.Dispose(); } catch (Exception e) { }
                 return;
@@ -201,8 +203,7 @@ public class HttpServer : IDisposable {
 
     /// 停止接受新连接并立即关闭所有空闲 keep-alive 连接，在途请求完成后 `Serve` 自动退出；幂等。
     public void Stop() {
-        if (this._stopped) return;
-        this._stopped = true;
+        if (this._stopped.Exchange(true)) return;
         var tls = this._tlsListener;
         if (tls != null) {
             this._tlsListener = null;
@@ -225,7 +226,7 @@ public class HttpServer : IDisposable {
                 this._closeConnections(false);
                 return;
             }
-            Task.Delay(5);
+            Task.Delay(5).Wait();
         }
     }
 
@@ -271,14 +272,14 @@ public class HttpServer : IDisposable {
                 }
                 var ctx = this._readAndDispatchOne(
                     owner, tcp, tls, stream, lr, tracker, handler,
-                    allowKeepAlive && !this._stopped, isSubsequent);
+                    allowKeepAlive && !this._stopped.Load(), isSubsequent);
                 if (ctx != null) {
                     requestsHandled = requestsHandled + 1;
                     if (ctx.OwnershipTransferred) {
                         ownershipTransferred = true;
                         break;
                     }
-                    if (!allowKeepAlive || this._stopped || ctx.ShouldCloseConnection || !HttpServer._bodyConsumed(ctx.Request)) {
+                    if (!allowKeepAlive || this._stopped.Load() || ctx.ShouldCloseConnection || !HttpServer._bodyConsumed(ctx.Request)) {
                         break;
                     }
                 } else {
@@ -315,7 +316,7 @@ public class HttpServer : IDisposable {
             }
             parsed = true;
             ctx = new HttpServerContext(req, stream);
-            ctx.ConfigureServerState(owner, lr, keepAliveDefault && !this._stopped);
+            ctx.ConfigureServerState(owner, lr, keepAliveDefault && !this._stopped.Load());
             handler(ctx);
             if (!ctx.ResponseSent) {
                 this._tryEmitErrorResponse(stream, 500, "Internal Server Error", "Handler did not call ctx.Send*");
@@ -330,7 +331,7 @@ public class HttpServer : IDisposable {
             return null;
         } catch (Exception e) {
             if (!parsed) {
-                if (!this._stopped && !allowCleanEof) {
+                if (!this._stopped.Load() && !allowCleanEof) {
                     this._tryEmitErrorResponse(stream, 400, "Bad Request", "Malformed request: " + e.Message);
                 }
             } else if (ctx != null && !ctx.ResponseSent) {
@@ -350,12 +351,13 @@ public class HttpServer : IDisposable {
     }
 
     private bool _enterIdleOrStop(_ActiveHttpConn tracker, TcpClient? tcp, TlsClient? tls) {
-        bool ok = this._conns.Read((List<_ActiveHttpConn> list) => {
-            if (this._stopped || tracker.Closed) { return false; }
-            tracker.IsIdle = true;
-            return true;
-        });
-        if (!ok) { return false; }
+        if (tracker.State.CompareExchange(_ActiveHttpConn.StateBusy, _ActiveHttpConn.StateIdle) != _ActiveHttpConn.StateBusy) {
+            return false;
+        }
+        if (this._stopped.Load()) {
+            tracker.State.CompareExchange(_ActiveHttpConn.StateIdle, _ActiveHttpConn.StateClosed);
+            return false;
+        }
         if (this._idleTimeoutMs > 0) {
             if (tcp != null) { tcp.SetReadTimeout(this._idleTimeoutMs); }
             if (tls != null) { tls.SetReadTimeout(this._idleTimeoutMs); }
@@ -364,15 +366,14 @@ public class HttpServer : IDisposable {
     }
 
     private void _markBusy(_ActiveHttpConn tracker, TcpClient? tcp, TlsClient? tls, bool hadIdleTimeout) {
-        this._conns.Lock((List<_ActiveHttpConn> list) => {
-            tracker.IsIdle = false;
-            return list;
-        });
-        if (hadIdleTimeout && this._idleTimeoutMs > 0) {
-            try {
-                if (tcp != null) { tcp.SetReadTimeout(0); }
-                if (tls != null) { tls.SetReadTimeout(0); }
-            } catch (Exception e) { }
+        if (hadIdleTimeout) {
+            tracker.State.CompareExchange(_ActiveHttpConn.StateIdle, _ActiveHttpConn.StateBusy);
+            if (this._idleTimeoutMs > 0) {
+                try {
+                    if (tcp != null) { tcp.SetReadTimeout(0); }
+                    if (tls != null) { tls.SetReadTimeout(0); }
+                } catch (Exception e) { }
+            }
         }
     }
 
@@ -407,8 +408,10 @@ public class HttpServer : IDisposable {
             int i = 0;
             while (i < list.Count) {
                 _ActiveHttpConn c = list[i];
-                if (!c.Closed && (!onlyIdle || c.IsIdle)) {
-                    c.Closed = true;
+                bool claimed = onlyIdle
+                    ? (c.State.CompareExchange(_ActiveHttpConn.StateIdle, _ActiveHttpConn.StateClosed) == _ActiveHttpConn.StateIdle)
+                    : (c.State.Exchange(_ActiveHttpConn.StateClosed) != _ActiveHttpConn.StateClosed);
+                if (claimed) {
                     victims.Add(c.Peer);
                 }
                 i = i + 1;
@@ -423,7 +426,7 @@ public class HttpServer : IDisposable {
     }
 
     private void _ensureCanBind() {
-        if (this._stopped) {
+        if (this._stopped.Load()) {
             throw new SocketClosedException();
         }
         if (this._listener != null || this._tlsListener != null) {
@@ -435,7 +438,7 @@ public class HttpServer : IDisposable {
         if (this._listener == null && this._tlsListener == null) {
             throw new InvalidOperationException("HttpServer not bound");
         }
-        if (this._stopped) {
+        if (this._stopped.Load()) {
             throw new SocketClosedException();
         }
     }

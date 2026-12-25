@@ -197,7 +197,7 @@ pub(super) unsafe fn exec_leaf_memory(
         IrInsn::ArraySet { arr, idx, val } => {
             if let (Ok(av), Ok(iv), Ok(vv)) = (frame.get(arr), frame.get(idx), frame.get(val)) {
                 if unsafe {
-                    fast_mem::try_inline_array_set_prim(&engine.services.layout, av, iv, vv)
+                    fast_mem::try_inline_array_set_prim(&engine.services.layout, ir, av, iv, vv)
                 } {
                     return StepResult::Continue;
                 }

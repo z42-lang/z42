@@ -232,6 +232,7 @@ pub(crate) unsafe fn exec_function_from_regs_nested(
     caller_regs: &[AbiValue],
     arg_indices: &[u32],
     caller_pc: u32,
+    packed_sp: &mut u64,
 ) -> AbiExecOutcome {
     InterpFrame::with_regs_checked(
         || unsafe { engine.services.reg_slab(thread) },
@@ -242,7 +243,9 @@ pub(crate) unsafe fn exec_function_from_regs_nested(
         AbiOpaqueSpan::EMPTY,
         |frame, has_ref| unsafe {
             frame.osr_threshold = 0;
-            exec_function_body_nested(engine, thread, module, plan, frame, caller_pc, has_ref)
+            exec_function_body_nested(
+                engine, thread, module, plan, frame, caller_pc, has_ref, packed_sp,
+            )
         },
     )
     .unwrap_or_else(|msg| {
@@ -265,6 +268,7 @@ pub(crate) unsafe fn exec_function_from_receiver_regs_nested(
     arg_indices: &[u32],
     caller_pc: u32,
     has_opt_engine: bool,
+    packed_sp: &mut u64,
 ) -> AbiExecOutcome {
     InterpFrame::with_regs_checked(
         || unsafe { engine.services.reg_slab(thread) },
@@ -277,7 +281,9 @@ pub(crate) unsafe fn exec_function_from_receiver_regs_nested(
             if !has_opt_engine {
                 frame.osr_threshold = 0;
             }
-            exec_function_body_nested(engine, thread, module, plan, frame, caller_pc, has_ref)
+            exec_function_body_nested(
+                engine, thread, module, plan, frame, caller_pc, has_ref, packed_sp,
+            )
         },
     )
     .unwrap_or_else(|msg| {
@@ -286,6 +292,7 @@ pub(crate) unsafe fn exec_function_from_receiver_regs_nested(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 #[inline(always)]
 unsafe fn exec_function_body_nested(
     engine: &BaselineEngine,
@@ -295,6 +302,7 @@ unsafe fn exec_function_body_nested(
     frame: &mut InterpFrame,
     caller_pc: u32,
     has_ref: bool,
+    packed_sp: &mut u64,
 ) -> AbiExecOutcome {
     if has_ref {
         frame.sync_native_regs();
@@ -312,10 +320,20 @@ unsafe fn exec_function_body_nested(
         Err(()) => return AbiExecOutcome::INTERNAL_ERROR,
     };
 
+    if !frame_guard.dbg_active {
+        if let Some(program) = plan.program() {
+            frame.inherited_sp = *packed_sp;
+            let outcome = unsafe { program.execute(engine, thread, module, plan, frame, 0) };
+            *packed_sp = frame.inherited_sp;
+            return outcome;
+        }
+    }
+    if *packed_sp != 0 {
+        unsafe { bytecode::flush_packed_safepoint(engine, thread, *packed_sp) };
+        *packed_sp = 0;
+    }
     if frame_guard.dbg_active {
         unsafe { execute_blocks::<true>(engine, thread, module, plan, frame, 0, 0) }
-    } else if let Some(program) = plan.program() {
-        unsafe { program.execute(engine, thread, module, plan, frame, 0) }
     } else {
         unsafe { execute_blocks::<false>(engine, thread, module, plan, frame, 0, 0) }
     }

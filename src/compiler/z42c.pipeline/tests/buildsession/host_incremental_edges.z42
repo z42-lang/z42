@@ -151,10 +151,10 @@ void test_host_dependency_signature_change_is_not_hidden_by_cache() {
 void test_host_global_using_edits_rebuild_sibling_ir_like_fresh() {
     BuildOptions dep = _dependency("nsdep", "namespace Dep;\npublic sealed class Provider { }\n");
     BuildOptions o = _options("nsconsumer", "namespace App;\npublic class Use { public Provider Make() { return new Provider(); } }\n");
-    File.WriteAllText(Path.Join(o.ProjectDir, "src/imports.z42"), "namespace App;\nglobal using Dep;\n");
+    File.WriteAllText(Path.Join(o.ProjectDir, "src/Global.z42"), "namespace App;\nglobal using Dep;\n");
     _useDependency(o, dep); _ok(o);
     Assert.Equal(0, _probe(o).Prep.Plan.FreshCount);
-    File.WriteAllText(Path.Join(o.ProjectDir, "src/imports.z42"), "namespace App;\nusing Dep;\n");
+    File.WriteAllText(Path.Join(o.ProjectDir, "src/Global.z42"), "namespace App;\nusing Dep;\n");
     Assert.Equal(2, _probe(o).Prep.Plan.FreshCount);
     CollectingReporter cached = new CollectingReporter(); o.Reporter = cached;
     BuildResult cachedResult = new BuildSession(o).Run();
@@ -166,7 +166,7 @@ void test_host_global_using_edits_rebuild_sibling_ir_like_fresh() {
     Assert.Equal(fresh.ErrorsText(), cached.ErrorsText());
     if (freshResult.Code == BuildExit.Ok) { Assert.Equal(cachedHash, _hash(o)); }
     o.Incremental = true;
-    File.WriteAllText(Path.Join(o.ProjectDir, "src/imports.z42"), "namespace App;\n");
+    File.WriteAllText(Path.Join(o.ProjectDir, "src/Global.z42"), "namespace App;\n");
     Assert.Equal(2, _probe(o).Prep.Plan.FreshCount);
     o.Reporter = new CollectingReporter();
     cachedResult = new BuildSession(o).Run();
@@ -175,6 +175,29 @@ void test_host_global_using_edits_rebuild_sibling_ir_like_fresh() {
     freshResult = new BuildSession(o).Run();
     Assert.Equal(freshResult.Code, cachedResult.Code);
     if (freshResult.Code == BuildExit.Ok) { Assert.Equal(cachedHash, _hash(o)); }
+    Directory.Delete(o.ProjectDir, true); Directory.Delete(dep.ProjectDir, true);
+}
+
+[Test]
+void test_host_global_using_alias_edits_invalidate_cached_consumer() {
+    BuildOptions dep = _dependency("aliasdep",
+        "namespace Dep;\npublic class BoxA { public int V() { return 10; } }\npublic class BoxB { public int V() { return 20; } }\n");
+    BuildOptions o = _options("aliasconsumer",
+        "namespace App;\npublic class Use { public Picked Make() { return new Picked(); } }\n");
+    File.WriteAllText(Path.Join(o.ProjectDir, "src/Global.z42"), "using Dep;\nglobal using Picked = BoxA;\n");
+    _useDependency(o, dep); _ok(o);
+    string hashA = _hash(o);
+    Assert.Equal(0, _probe(o).Prep.Plan.FreshCount);
+
+    File.WriteAllText(Path.Join(o.ProjectDir, "src/Global.z42"), "using Dep;\nglobal using Picked = BoxB;\n");
+    Assert.Equal(2, _probe(o).Prep.Plan.FreshCount);
+    _ok(o);
+    string cachedHashB = _hash(o);
+    Assert.NotEqual(hashA, cachedHashB);
+
+    o.Incremental = false;
+    _ok(o);
+    Assert.Equal(cachedHashB, _hash(o));
     Directory.Delete(o.ProjectDir, true); Directory.Delete(dep.ProjectDir, true);
 }
 

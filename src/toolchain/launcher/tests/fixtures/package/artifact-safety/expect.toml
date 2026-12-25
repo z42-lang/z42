@@ -104,3 +104,8 @@ args = ["export", "demo", "--rid", "android-arm64", "--skeleton", "--app-id", "o
 exit = 0
 exists = ["demo/artifacts/local/ide/app/src/main/kotlin/org/example/other/MainActivity.kt"]
 absent = ["demo/artifacts/local/ide/app/src/main/kotlin/org/example/demo/MainActivity.kt"]
+
+[[step]]
+args = ["publish", "demo", "--rid", "host", "-o", "demo/projects", "--no-build"]
+exit = 2
+stderr_contains = ["export and publish require separate directories"]

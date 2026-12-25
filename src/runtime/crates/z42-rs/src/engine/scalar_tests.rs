@@ -487,3 +487,171 @@ fn vcall_field_expr_matches_nullary_and_unary_shapes() {
     assert!(VCallFieldExpr::from_vcall_ir(&IrFunction { exceptions_len: 1, ..ir_u }).is_none());
     assert!(VCallFieldExpr::from_vcall_ir(&IrFunction { method_flags: 0, ..ir_n }).is_none());
 }
+
+#[test]
+fn vcall_field_expr_matches_f64_arg_field_and_str_len_shapes() {
+    use core::ffi::c_void;
+    use crate::engine::ir::{IrStrIntrinsic, IrVCallSite, IR_METHOD_FLAG_FIELD_EXPR_ELIGIBLE};
+    use crate::engine::layout::VmLayout;
+    use crate::engine::scalar::{
+        FIELD_EXPR_ARG_FIELD_BIT, FIELD_EXPR_F64_BIT, FIELD_EXPR_I32_RESULT_BIT,
+        FIELD_EXPR_OP_SHIFT, FIELD_EXPR_STR_LEN_BIT,
+    };
+    use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiU32Span};
+
+    let dummy0 = 0x1000usize as *const c_void;
+    let layout: VmLayout = unsafe { core::mem::zeroed() };
+
+    // 1-arg F64 leaf: `return arg0 + 5.0;`
+    let f64_insns = [
+        IrInsn::ConstF64 { dst: 2, val: 5.0 },
+        IrInsn::Add { dst: 3, a: 1, b: 2 },
+    ];
+    let f64_blk = [IrBlock { insns_start: 0, insns_len: 2, terminator: IrTerm::RetVal { reg: 3 } }];
+    let f64_ty = [IrType::Ref, IrType::F64, IrType::F64, IrType::F64];
+    let ir_f64 = IrFunction {
+        param_count: 2,
+        method_flags: IR_METHOD_FLAG_FIELD_EXPR_ELIGIBLE,
+        reg_types_ptr: f64_ty.as_ptr(),
+        reg_types_len: f64_ty.len(),
+        blocks_ptr: f64_blk.as_ptr(),
+        blocks_len: f64_blk.len(),
+        insns_ptr: f64_insns.as_ptr(),
+        insns_len: f64_insns.len(),
+        ..IrFunction::EMPTY
+    };
+    let expr_f64 = VCallFieldExpr::from_vcall_ir(&ir_f64).expect("match UnaryF64Leaf");
+    assert_eq!(
+        expr_f64,
+        VCallFieldExpr::UnaryF64Leaf { op: FieldExprOp::Add, imm_bits: 5.0f64.to_bits() }
+    );
+    let (meta, pay) = unsafe { expr_f64.resolve_slot(&layout, 7, None) }.expect("encode f64 slot");
+    assert_eq!(meta & 0xFFFF_FFFF, 7);
+    assert_ne!(meta & FIELD_EXPR_F64_BIT, 0);
+    assert_eq!((meta >> FIELD_EXPR_OP_SHIFT) & 0xF, FieldExprOp::Add as u64);
+    assert_eq!(pay, 5.0f64.to_bits());
+
+    // Reversed F64 subtraction: `return 3.0 - arg0;`
+    let f64_rsub = [
+        IrInsn::ConstF64 { dst: 2, val: 3.0 },
+        IrInsn::Sub { dst: 3, a: 2, b: 1 },
+    ];
+    assert_eq!(
+        VCallFieldExpr::from_vcall_ir(&IrFunction { insns_ptr: f64_rsub.as_ptr(), ..ir_f64 }),
+        Some(VCallFieldExpr::UnaryF64Leaf {
+            op: FieldExprOp::ReverseSub,
+            imm_bits: 3.0f64.to_bits(),
+        })
+    );
+    // Reject non-F64 arg and Div.
+    let f64_bad_ty = [IrType::Ref, IrType::I32, IrType::F64, IrType::F64];
+    assert!(VCallFieldExpr::from_vcall_ir(&IrFunction {
+        reg_types_ptr: f64_bad_ty.as_ptr(),
+        ..ir_f64
+    })
+    .is_none());
+    let f64_div = [
+        IrInsn::ConstF64 { dst: 2, val: 2.0 },
+        IrInsn::Div { dst: 3, a: 1, b: 2 },
+    ];
+    assert!(VCallFieldExpr::from_vcall_ir(&IrFunction {
+        insns_ptr: f64_div.as_ptr(),
+        ..ir_f64
+    })
+    .is_none());
+
+    // 1-arg arg.field <op> imm16: `return arg0.Amount - 1;`
+    let af_insns = [
+        IrInsn::FieldGet { dst: 2, obj: 1, ic_ptr: dummy0, name_idx: 0 },
+        IrInsn::ConstI64 { dst: 3, val: 1 },
+        IrInsn::Sub { dst: 4, a: 2, b: 3 },
+    ];
+    let af_blk = [IrBlock { insns_start: 0, insns_len: 3, terminator: IrTerm::RetVal { reg: 4 } }];
+    let af_ty = [IrType::Ref, IrType::Ref, IrType::Unknown, IrType::I64, IrType::I32];
+    let ir_af = IrFunction {
+        param_count: 2,
+        method_flags: IR_METHOD_FLAG_FIELD_EXPR_ELIGIBLE,
+        reg_types_ptr: af_ty.as_ptr(),
+        reg_types_len: af_ty.len(),
+        blocks_ptr: af_blk.as_ptr(),
+        blocks_len: af_blk.len(),
+        insns_ptr: af_insns.as_ptr(),
+        insns_len: af_insns.len(),
+        ..IrFunction::EMPTY
+    };
+    assert_eq!(
+        VCallFieldExpr::from_vcall_ir(&ir_af),
+        Some(VCallFieldExpr::UnaryArgFieldConstOp {
+            op: FieldExprOp::Sub,
+            ic0: dummy0,
+            imm: 1,
+            i32_result: true,
+        })
+    );
+    // Reject out-of-range i16 constant and null ic_ptr.
+    let af_big = [
+        IrInsn::FieldGet { dst: 2, obj: 1, ic_ptr: dummy0, name_idx: 0 },
+        IrInsn::ConstI64 { dst: 3, val: i64::from(i16::MAX) + 1 },
+        IrInsn::Add { dst: 4, a: 2, b: 3 },
+    ];
+    assert!(VCallFieldExpr::from_vcall_ir(&IrFunction { insns_ptr: af_big.as_ptr(), ..ir_af }).is_none());
+    let af_null = [
+        IrInsn::FieldGet { dst: 2, obj: 1, ic_ptr: core::ptr::null(), name_idx: 0 },
+        IrInsn::ConstI64 { dst: 3, val: 1 },
+        IrInsn::Add { dst: 4, a: 2, b: 3 },
+    ];
+    assert!(VCallFieldExpr::from_vcall_ir(&IrFunction { insns_ptr: af_null.as_ptr(), ..ir_af }).is_none());
+    assert_eq!(FIELD_EXPR_ARG_FIELD_BIT & FIELD_EXPR_F64_BIT, 0);
+
+    // 1-arg str.Length <op> imm: `return arg0.Length + 1;`
+    let vs = [IrVCallSite {
+        method: AbiStr::EMPTY,
+        args: AbiU32Span::EMPTY,
+        mta: AbiOpaqueSpan::EMPTY,
+        ic_ptr: core::ptr::null(),
+        field_reader_entry_ptr: core::ptr::null(),
+        linear_offset: 0,
+        has_forwarded_mta: 0,
+        str_intrinsic: IrStrIntrinsic::Length,
+        _pad: [0; 2],
+    }];
+    let sl_insns = [
+        IrInsn::VCall { dst: 2, obj: 1, site: 0 },
+        IrInsn::ConstI64 { dst: 3, val: 1 },
+        IrInsn::Add { dst: 4, a: 2, b: 3 },
+    ];
+    let sl_ty = [IrType::Ref, IrType::Str, IrType::Unknown, IrType::I64, IrType::I32];
+    let ir_sl = IrFunction {
+        param_count: 2,
+        method_flags: IR_METHOD_FLAG_FIELD_EXPR_ELIGIBLE,
+        reg_types_ptr: sl_ty.as_ptr(),
+        reg_types_len: sl_ty.len(),
+        blocks_ptr: af_blk.as_ptr(),
+        blocks_len: af_blk.len(),
+        insns_ptr: sl_insns.as_ptr(),
+        insns_len: sl_insns.len(),
+        vcall_sites_ptr: vs.as_ptr(),
+        vcall_sites_len: vs.len(),
+        ..IrFunction::EMPTY
+    };
+    let expr_sl = VCallFieldExpr::from_vcall_ir(&ir_sl).expect("match UnaryStrLenConstOp");
+    assert_eq!(
+        expr_sl,
+        VCallFieldExpr::UnaryStrLenConstOp { op: FieldExprOp::Add, imm: 1, i32_result: true }
+    );
+    let (sl_meta, sl_pay) = unsafe { expr_sl.resolve_slot(&layout, 11, None) }.expect("encode str len slot");
+    assert_eq!(sl_meta & 0xFFFF_FFFF, 11);
+    assert_ne!(sl_meta & FIELD_EXPR_STR_LEN_BIT, 0);
+    assert_ne!(sl_meta & FIELD_EXPR_I32_RESULT_BIT, 0);
+    assert_eq!((sl_meta >> FIELD_EXPR_OP_SHIFT) & 0xF, FieldExprOp::Add as u64);
+    assert_eq!(sl_pay, 1);
+
+    // Reject non-Length intrinsic.
+    let vs_bad = [IrVCallSite { str_intrinsic: IrStrIntrinsic::ByteLength, ..vs[0] }];
+    assert!(VCallFieldExpr::from_vcall_ir(&IrFunction {
+        vcall_sites_ptr: vs_bad.as_ptr(),
+        ..ir_sl
+    })
+    .is_none());
+}
+

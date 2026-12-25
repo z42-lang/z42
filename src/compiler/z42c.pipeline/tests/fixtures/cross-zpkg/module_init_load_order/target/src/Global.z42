@@ -1,0 +1,6 @@
+namespace Demo.OrderA;
+
+using Std.IO;
+
+[ModuleInit]
+void Init() { Console.WriteLine("A-init"); }

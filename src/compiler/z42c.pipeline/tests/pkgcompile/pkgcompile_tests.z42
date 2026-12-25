@@ -51,9 +51,9 @@ CompileInputs _inputs(string src, string kind) {
 
 // 两源同包 + 真实依赖世界（global using / file-scope 检查用：E0436 只对**跨包**依赖 ns 发火，
 // 所以必须有 LibsDirs，否则 `Console` 压根解析不到、报的是 E0401 而不是 E0436）。
-CompileInputs _inputs2Libs(string srcA, string srcB, string[] dirs) {
+CompileInputs _inputs2LibsNamed(string fileA, string srcA, string srcB, string[] dirs) {
     string[] texts = new string[2]; texts[0] = srcA; texts[1] = srcB;
-    string[] files = new string[2]; files[0] = "prelude.z42"; files[1] = "Main.z42";
+    string[] files = new string[2]; files[0] = fileA; files[1] = "Main.z42";
     string[] hashes = new string[2]; hashes[0] = "AAAA1111"; hashes[1] = "BBBB2222";
     CompileInputs cin = new CompileInputs();
     cin.Texts = texts; cin.Files = files; cin.SrcHashes = hashes; cin.SrcCount = 2;
@@ -67,6 +67,10 @@ CompileInputs _inputs2Libs(string srcA, string srcB, string[] dirs) {
     return cin;
 }
 
+CompileInputs _inputs2Libs(string srcA, string srcB, string[] dirs) {
+    return _inputs2LibsNamed("prelude.z42", srcA, srcB, dirs);
+}
+
 // ── `global using` 跨文件生效（add-global-using 的首份自动覆盖）──────────────────────
 //
 // 🔴 这条特性此前**零自动覆盖**：全仓 grep `global using` 只命中 z42c.syntax 的 parser 单测
@@ -77,8 +81,9 @@ void test_global_using_covers_sibling_file() {
     string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
     if (libs == "") { return; }   // 无 libs 环境 → 跳过（同本文件其它 fixture 用例）
     string[] dirs = _depDirs(libs);
-    // prelude 写 global using；Main **自己一条 using 都没有**。
-    CompileArtifacts art = PackageCompile.Compile(_inputs2Libs(
+    // Global.z42 写 global using；Main **自己一条 using 都没有**。
+    CompileArtifacts art = PackageCompile.Compile(_inputs2LibsNamed(
+        "Global.z42",
         "namespace Gu;\nglobal using Std.IO;\n",
         "namespace Gu;\nvoid Go() { Console.WriteLine(\"x\"); }\n", dirs));
     Assert.Equal(0, art.ErrorCount);

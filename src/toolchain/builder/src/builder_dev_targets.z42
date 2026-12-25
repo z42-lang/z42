@@ -216,6 +216,9 @@ ProjectManifest _deriveTargetManifest(ProjectManifest m, DevTarget t, string kin
     // （此前派生清单丢了这四段 ⇒ 测试目标按默认值编，父包开的 syntax 特性在测试里用不了、analyzer 不跑）。
     dm.OptimizeNames = m.OptimizeNames; dm.OptimizeValues = m.OptimizeValues; dm.OptimizeCount = m.OptimizeCount;
     dm.SyntaxNames = m.SyntaxNames; dm.SyntaxValues = m.SyntaxValues; dm.SyntaxCount = m.SyntaxCount;
+    dm.SyntaxRawValues = m.SyntaxRawValues;
+    dm.WsSyntaxNames = m.WsSyntaxNames; dm.WsSyntaxRawValues = m.WsSyntaxRawValues; dm.WsSyntaxCount = m.WsSyntaxCount;
+    dm.CliSyntaxNames = m.CliSyntaxNames; dm.CliSyntaxRawValues = m.CliSyntaxRawValues; dm.CliSyntaxCount = m.CliSyntaxCount;
     dm.LintNames = m.LintNames; dm.LintSeverities = m.LintSeverities; dm.LintCount = m.LintCount;
     dm.LintWarningsAsErrors = m.LintWarningsAsErrors;
     dm.Plugins = m.Plugins; dm.PluginCount = m.PluginCount;

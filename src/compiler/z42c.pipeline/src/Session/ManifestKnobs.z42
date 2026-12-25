@@ -81,25 +81,13 @@ public static class ManifestKnobs {
             uk = uk + 1;
         }
         r.OptSet = Opt.Resolve(isRelease, optToml.Bits, optToml.Mask, cliAdd, cliRemove);
-        // [syntax] → LanguageFeatures；未知特性名报错（`Has` 分得出「未知」与「已知但关着」）。
+        // [syntax] 三层决议：[workspace.syntax] → 包 [syntax] → CLI `--syntax`（未知名与非法值一律报错）。
         LanguageFeatures feats = LanguageFeatures.Phase1Profile();
-        int sy = 0;
-        while (sy < pm.SyntaxCount) {
-            string sname = pm.SyntaxNames[sy];
-            if (!feats.Has(sname)) {
-                string known = "";
-                int kf = 0;
-                while (kf < feats.Count()) {
-                    if (kf > 0) { known = known + "/"; }
-                    known = known + feats.NameAt(kf);
-                    kf = kf + 1;
-                }
-                r.AddError(label + ": [syntax] unknown syntax feature `" + sname + "` (known: " + known + ")");
-            } else {
-                feats.Set(sname, pm.SyntaxValues[sy]);
-            }
-            sy = sy + 1;
-        }
+        ManifestKnobs._applySyntaxTable(feats, pm.WsSyntaxNames, pm.WsSyntaxRawValues, null, pm.WsSyntaxCount,
+            label, "[workspace.syntax]", r);
+        ManifestKnobs._applySyntaxTable(feats, pm.SyntaxNames, pm.SyntaxRawValues, pm.SyntaxValues, pm.SyntaxCount,
+            label, "[syntax]", r);
+        ManifestKnobs._applyCliSyntax(feats, pm.CliSyntaxNames, pm.CliSyntaxRawValues, pm.CliSyntaxCount, label, r);
         r.Features = feats;
         // [lints]：中性 name/severity 串对 → LintConfig（仅 analyzer 运行时消费）。
         if (pm.LintCount > 0 || pm.LintWarningsAsErrors) {
@@ -148,7 +136,7 @@ public static class ManifestKnobs {
     }
 }
 
-public static void _rejectPluginInternal(ProjectManifest pm, string label, KnobResult r) {
+    public static void _rejectPluginInternal(ProjectManifest pm, string label, KnobResult r) {
         int pi = 0;
         while (pi < pm.PluginCount) {
             if (pm.Plugins[pi].Internal) {
@@ -158,5 +146,93 @@ public static void _rejectPluginInternal(ProjectManifest pm, string label, KnobR
             }
             pi = pi + 1;
         }
+    }
+
+    // 清单 / 工作区语法表：两遍决议（先应用 compat 总档位，再应用逐项开关/规则，与 TOML 键书写顺序无关）。
+    private static void _applySyntaxTable(LanguageFeatures feats, string[] names, string[] raws, bool[] bvals,
+                                          int count, string label, string section, KnobResult r) {
+        int i = 0;
+        while (i < count) {
+            if (names[i] == "compat") {
+                string raw0 = (raws != null && i < raws.Length) ? raws[i] : (bvals != null && bvals[i] ? "true" : "false");
+                ManifestKnobs._applyOneSyntax(feats, names[i], raw0, label, section, r);
+            }
+            i = i + 1;
+        }
+        i = 0;
+        while (i < count) {
+            if (names[i] != "compat") {
+                string raw1 = (raws != null && i < raws.Length) ? raws[i] : (bvals != null && bvals[i] ? "true" : "false");
+                ManifestKnobs._applyOneSyntax(feats, names[i], raw1, label, section, r);
+            }
+            i = i + 1;
+        }
+    }
+
+    // 命令行 `--syntax <key>=<val>`：按命令行出现顺序依次叠加。
+    private static void _applyCliSyntax(LanguageFeatures feats, string[] names, string[] raws, int count,
+                                        string label, KnobResult r) {
+        int i = 0;
+        while (i < count) {
+            ManifestKnobs._applyOneSyntax(feats, names[i], raws[i], label, "--syntax", r);
+            i = i + 1;
+        }
+    }
+
+    private static void _applyOneSyntax(LanguageFeatures feats, string sname, string raw,
+                                        string label, string section, KnobResult r) {
+        if (sname == "compat") {
+            if (!raw.StartsWith("str:")) {
+                r.AddError(label + ": " + section + " `compat` expects a string preset (known: "
+                    + SyntaxMigrationMode.KnownPresets + ")");
+                return;
+            }
+            string preset = raw.Substring(4, raw.Length - 4);
+            if (!feats.ApplyCompatPreset(preset)) {
+                r.AddError(label + ": " + section + " unknown compat preset \"" + preset + "\" (known: "
+                    + SyntaxMigrationMode.KnownPresets + ")");
+            }
+            return;
+        }
+        if (feats.Has(sname)) {
+            if (raw == "true")       { feats.Set(sname, true); }
+            else if (raw == "false") { feats.Set(sname, false); }
+            else {
+                r.AddError(label + ": " + section + " syntax feature `" + sname + "` expects a boolean (`true` or `false`)");
+            }
+            return;
+        }
+        if (feats.HasMigration(sname)) {
+            if (raw == "true")       { feats.SetMigration(sname, SyntaxMigrationMode.Deny); return; }
+            else if (raw == "false") { feats.SetMigration(sname, SyntaxMigrationMode.Allow); return; }
+            if (raw.StartsWith("str:")) {
+                string mtext = raw.Substring(4, raw.Length - 4);
+                int mode = SyntaxMigrationMode.Parse(mtext);
+                if (mode >= 0) { feats.SetMigration(sname, mode); return; }
+                r.AddError(label + ": " + section + " `" + sname + "`: unknown migration mode \"" + mtext
+                    + "\" (known: " + SyntaxMigrationMode.KnownModes + ")");
+                return;
+            }
+            r.AddError(label + ": " + section + " `" + sname + "` expects \"" + SyntaxMigrationMode.KnownModes.Replace("/", "\"/\"")
+                + "\" or a boolean");
+            return;
+        }
+        r.AddError(label + ": " + section + " unknown syntax feature `" + sname + "` (known: "
+            + ManifestKnobs._knownSyntax(feats) + ")");
+    }
+
+    private static string _knownSyntax(LanguageFeatures feats) {
+        string known = "compat";
+        int kf = 0;
+        while (kf < feats.Count()) {
+            known = known + "/" + feats.NameAt(kf);
+            kf = kf + 1;
+        }
+        int km = 0;
+        while (km < feats.MigrationCount()) {
+            known = known + "/" + feats.MigrationNameAt(km);
+            km = km + 1;
+        }
+        return known;
     }
 }
