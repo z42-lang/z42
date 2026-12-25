@@ -2,13 +2,13 @@
 
 ## 职责
 
-CLI 命令行参数解析库（`Std.Cli`），提供声明式命令树（`Command` + `[Option]`/`[Argument]`）与底层 `ArgParser` / `SubcommandRouter`，覆盖 flag、option、positional、自动 `-h/--help` 与拼写建议。完整公开 API 与语法规则由源码 `///` 生成，见 [z42.cli 参考页](../../../docs/reference/src/stdlib/cli.md)。
+CLI 命令行参数解析库（`Std.Cli`），提供声明式命令树（`Command` + `[Option]`/`[Argument]`）与底层 `ArgParser` / `SubcommandRouter`，覆盖 flag、option、positional、自动 `-h/--help`、`-V/--version`（`EnableVersion` / `VersionText`）与拼写建议。完整公开 API 与语法规则由源码 `///` 生成，见 [z42.cli 参考页](../../../docs/reference/src/stdlib/cli.md)。
 
 ## 功能索引
 
 | 功能 | 入口 / 文件 |
 |---|---|
-| 声明式命令树（推荐） | `Std.Cli.Command`、`[Option]`、`[Argument]`（`src/Command.z42`、`src/CommandAttributes.z42`） |
+| 声明式命令树（推荐） | `Std.Cli.Command`、`[Option]`、`[Argument]`、`EnableVersion`（`src/Command.z42`、`src/CommandAttributes.z42`） |
 | 强类型 / 命令式参数对象 | `Std.Cli.Option`、`Argument`、`CliOption<T>`、`CliArgument<T>`（`src/Option.z42`、`src/Argument.z42`、`src/CliOption.z42`） |
 | 底层参数解析与结果 | `Std.Cli.ArgParser`、`ParseResult`（`src/ArgParser.z42`、`src/ParseResult.z42`） |
 | 嵌套子命令路由 | `Std.Cli.SubcommandRouter`、`CommandResolution`（`src/SubcommandRouter.z42`、`src/CommandResolution.z42`） |

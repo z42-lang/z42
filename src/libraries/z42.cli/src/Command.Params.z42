@@ -37,6 +37,7 @@ public partial class Command {
     // 也作普通 option（没有子命令可路由时，全局与否没有区别）。
     private ArgParser _buildParser(_CmdParams ps, bool includeGlobals) {
         ArgParser p = new ArgParser(this._progName(), this._cmdDescription);
+        if (includeGlobals && this._cmdVersionEnabled) { p.EnableVersion(); }
         int i = 0;
         while (i < ps.OptionCount) {
             Option o = ps.Options[i];

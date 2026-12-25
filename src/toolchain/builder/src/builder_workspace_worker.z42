@@ -1,7 +1,6 @@
 namespace Z42Builder;
 
 using Std.IO;
-using Std.Cli;
 using Std.Hashing;
 using Z42.Project;
 using Z42.Build;
@@ -24,28 +23,23 @@ WorkspaceLayoutPlan _builderGraphPlan(string ws, string profile, bool all, strin
     return plan;
 }
 
-int _builderPackageJobs(ParseResult r) {
-    int jobs = Int32.Parse(r.GetOption("package-jobs"));
-    if (jobs < 1) { throw new Exception("--package-jobs must be positive"); }
-    return jobs;
-}
-
-int _builderGraphRun(ParseResult r, string ws, string profile) {
+int _builderGraphRun(BuildCommand cmd, string ws, string profile) {
     try {
-        WorkspaceLayoutPlan plan = _builderGraphPlan(ws, profile, r.GetFlag("workspace"), r.GetOption("rid"));
-        int jobs = _builderPackageJobs(r);
+        WorkspaceLayoutPlan plan = _builderGraphPlan(ws, profile, cmd.Workspace, cmd.Rid);
+        int jobs = cmd.PackageJobs.Value;
+        if (jobs < 1) { throw new Exception("--package-jobs must be positive"); }
         _builderValidateWorkers(plan, profile);
         string absolute = Path.Normalize(Path.IsRooted(ws) ? ws : Path.Join(Environment.GetCurrentDirectory(), ws));
         string pin = Murmur3.Hash128Hex(File.ReadAllBytes(absolute));
         string vm = _builderWorkerVm(); string program = _builderWorkerProgram();
-        bool noIncr = r.HasFlag("no-incremental") && r.GetFlag("no-incremental");
-        bool quiet = r.HasFlag("quiet") && r.GetFlag("quiet");
+        bool noIncr = cmd.NoIncremental;
+        bool quiet = cmd.Quiet;
         PackageWorker[] workers = new PackageWorker[plan.Count];
         int i = 0;
         while (i < plan.Count) {
             Process command = _builderWorkerProcess(vm, program);
             command.Arg("--package-worker").Arg("builder-workspace-v1")
-                .Arg(absolute).Arg(pin).Arg(plan.Names[i]).Arg(profile).Arg(r.GetOption("rid"));
+                .Arg(absolute).Arg(pin).Arg(plan.Names[i]).Arg(profile).Arg(cmd.Rid);
             if (noIncr) { command.Arg("--no-incremental"); }
             if (quiet) { command.Arg("--quiet"); }
             workers[i] = new PackageWorker(command); i = i + 1;

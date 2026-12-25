@@ -2,11 +2,9 @@
 
 ## 职责
 
-z42 项目「编译 → 发布」**全流程的构建编排器**：读 `z42.toml` / `--rid` →
-装配并驱动 [`z42.build`](../../compiler/z42.build) 管线，逐相位调度执行
-（Resolve → Compile → Trim → Assets → Configure → GenerateProject → NativeBuild → Package）。
-编译为 `z42b.zpkg`（Exe-mode），由 launcher 命令分发调用
-（`z42 build` / `publish` / `export` / `run --rid` / `test`）。
+z42 项目生命周期与构建编排器：基于 `Std.Cli.Command` 提供 `new` / `build` / `test` / `bench` / `clean` 与桌面端 `publish`。
+读 `z42.toml` / 工作区清单 / `-p` / `--rid` → 负责工作区 `default_members` 规划、成员间产物可见性（`WsSiblings`）、`BuildHooks` 相位注入、反射式 `[Test]` / `[Benchmark]` 执行以及桌面端 apphost 打包。
+编译为 `z42.builder.zpkg`（Exe-mode），由 launcher 单向转发调用（`z42 new` / `build` / `test` / `bench` / `clean` / 桌面端 `publish`），也可直接运行 `bin/z42b`。
 
 类比关系（沿用 launcher 的「z42 源 → zpkg → apphost」模式）：
 
@@ -16,9 +14,8 @@ src/toolchain/builder/src/*.z42  →  z42b.zpkg  →  apphost z42b
 ```
 
 **不做**：
-- **编译本身** —— 经 `z42c.pipeline` 的 `ICompiler` 接口（定义于 `z42c.pipeline`）**在进程内**调编译器库（z42c）。
-  与独立 `z42c.driver` CLI **引用同一份实现，不 fork z42c 子进程**；本模块只编排 + 注入。
-- **平台专属实现** —— 住各 workload 的 `*.workload.zpkg`（`: WorkloadBase` 子类）。
+- **纯编译前端/后端实现** —— SDK 态 `z42b build` 与 `z42b publish` 将包编译委派给同址 `bin/z42c`（存在 `BuildHooks` 时经 `ApplicationCompiler` 包入 `BuildPipeline` 执行相位回调）；独立 / 开发树模式（无同址 `bin/z42c`）与派生 `test`/`bench` 目标通过 `z42c.pipeline` 的 `Z42cCompiler` 在进程内执行同一编译管线。
+- **应用运行与跨平台工程导出** —— `run`、`export` 与非桌面端 `publish` 归顶层 `z42` launcher，z42b 不反向调用 launcher。
 - **管线接口/相位流程定义** —— 住 [`src/compiler/z42.build/`](../../compiler/z42.build)
   （`BuildPipeline` / `IPipelineContext` / `ICompiler` / `WorkloadBase` / `BuildHooks`）。本模块是**驱动方**。
 
@@ -26,7 +23,8 @@ src/toolchain/builder/src/*.z42  →  z42b.zpkg  →  apphost z42b
 
 | 功能 | 入口 / 文件 |
 |------|-----------|
-| 命令路由（new / test / bench / clean / publish / build / export） | `src/builder_cli.z42` |
+| 声明式命令树（`BuilderCommand`：new / build / test / bench / clean / publish）与 `CleanPlan` | `src/builder_cli.z42` |
+| 单包构建、`-p` 成员定位、SDK `z42c` 委派与进程内编译回退 | `src/builder_commands.z42`、`src/builder_application.z42` |
 | 工作区根逐成员 build / test / bench / clean（`default_members`，`--workspace` = 全部） | `src/builder_workspace.z42` |
 | 显式图 build 的隔离 worker 与完成产物复用 | `src/builder_workspace_worker.z42`，`--package-jobs` |
 | 私有源码运行期闭包 | `src/builder_runtime_sources.z42`；只沿私有边选择成员，shared 分支不额外播种其子树 |

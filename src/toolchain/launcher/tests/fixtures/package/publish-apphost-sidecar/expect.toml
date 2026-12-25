@@ -1,4 +1,5 @@
 desc = "桌面发布：包里的 z42c 构建 → z42 publish 出 apphost → 对着一份已安装形态的 SDK 运行；工程的 [profile.release.runtime] 必须经侧车到达发布出的程序（见 README）"
+tags = ["launcher"]
 
 [[step]]
 tool = "z42c"

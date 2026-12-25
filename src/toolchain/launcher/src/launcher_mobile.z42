@@ -1,35 +1,34 @@
 namespace Z42Launcher;
 
 using Std.IO;
-using Std.Cli;
 using Z42.Project;
 using Z42.Workload.Android;
 using Z42.Workload.Ios;
 
-int _mobileCommand(ParseResult r, bool publish) {
-    string rid = r.GetOption("rid");
-    string manifest = _resolveProjectManifest(r.GetPositional(0), r.GetOption("package"), publish ? "publish" : "export");
+int _mobileCommand(DeploymentRequest r, bool publish) {
+    string rid = r.Rid;
+    string manifest = _resolveProjectManifest(r.Project, r.Package, publish ? "publish" : "export");
     if (manifest.Length == 0) { return 2; }
     ProjectManifest pm = _expLoadManifest(rid, manifest, publish);
     if (pm == null) { return 2; }
-    bool skeleton = !publish && r.GetFlag("skeleton");
-    string root = _deploymentOutput(pm, manifest, rid, publish, r.GetOption("output"));
-    string dir = publish ? r.GetOption("project-dir") : root;
+    bool skeleton = !publish && r.Skeleton;
+    string root = _deploymentOutput(pm, manifest, rid, publish, r.Output);
+    string dir = publish ? r.ProjectDir : root;
     bool editable = !publish || dir.Length > 0;
     if (!editable) { dir = _platformDir(manifest, pm, true, "projects", rid); }
     else if (!_checkHost(dir, rid, pm.Project.Name, publish, root, skeleton)) { return 2; }
     string app = "";
     if (!skeleton) {
-        app = _platformPackage(manifest, pm, rid, r.GetOption("bin"), r.GetFlag("no-build"), publish || !r.GetFlag("debug"), publish ? "publish" : "export");
+        app = _platformPackage(manifest, pm, rid, r.Bin, r.NoBuild, publish || !r.Debug, publish ? "publish" : "export");
         if (app.Length == 0) { return 1; }
     }
     try {
-        var mobile = new MobileTarget(pm, rid, _platformVersion(r.GetOption("sdk-ver"), skeleton || r.GetFlag("no-install")));
-        mobile.Debug = !publish && r.GetFlag("debug");
-        string id = r.GetOption(_ridCategory(rid) == "ios" ? "bundle-id" : "app-id");
+        var mobile = new MobileTarget(pm, rid, _platformVersion(r.SdkVer, skeleton || r.NoInstall));
+        mobile.Debug = !publish && r.Debug;
+        string id = _ridCategory(rid) == "ios" ? r.BundleId : r.AppId;
         if (editable && publish) { id = File.ReadAllText(Path.Join(dir, ".z42-project")).Split("\n")[3]; }
         mobile.Refresh(app, dir, id, skeleton);
-        if (publish) { return mobile.Build(dir, root, r.GetOption("format"), "", true); }
+        if (publish) { return mobile.Build(dir, root, r.Format, "", true); }
         Console.WriteLine((skeleton ? "Project skeleton: " : "Project: ") + dir);
         return 0;
     } catch (Exception e) { ConsoleError.WriteLine("z42 " + rid + ": " + e.Message); return 1; }

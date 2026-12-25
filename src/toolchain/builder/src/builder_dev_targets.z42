@@ -13,7 +13,6 @@
 // 不是新方向。设计 SoT：变更 z42b-owns-test-targets/design.md。
 namespace Z42Builder;
 
-using Std.Cli;
 using Std.IO;
 using Std.Json;
 using Z42.Project;
@@ -301,7 +300,7 @@ void _dtPrintAvailable(ProjectManifest m, string kind, string sourceDir) {
 // `--format json` 时 stdout 只有一份报告（示例自己的输出转去 stderr）：
 //   {"tool":"z42b","examples":[{"name":…,"status":"compiled"|"passed"|"failed"|"error","exit_code":N}]}
 // 返回第一个非零退出码（编译失败算 1），全过是 0。
-int _runExamples(ParseResult r, string format, string tomlPath) {
+int _runExamples(DevTargetRequest r, string format, string tomlPath) {
     ProjectManifest m = ManifestLoader.Load(tomlPath);
     foreach (var error in m.UnknownKeys) { ConsoleError.WriteLine("z42b: " + tomlPath + ": " + error); }
     if (m.UnknownKeys.Length > 0) { return 2; }
@@ -309,16 +308,16 @@ int _runExamples(ParseResult r, string format, string tomlPath) {
     if (projDir.Length == 0) { projDir = "."; }
     string outRoot = _devTargetRoot(r, m, tomlPath, "example");
     _applyOutRoot(m, outRoot);
-    string nameFilter = r.GetOption("name");
-    string substrFilter = r.GetOption("filter");
+    string nameFilter = r.Name;
+    string substrFilter = r.Filter;
     DevTarget[] targets = _resolveDevTargets(m, "example", nameFilter, substrFilter, projDir);
-    if (r.GetFlag("list")) { return _dtListNames(targets); }
+    if (r.List) { return _dtListNames(targets); }
     int missingRc = _dtCheckMissingNames("test", "example", nameFilter, targets, m, projDir);
     if (missingRc != 0) { return missingRc; }
     int jobs = _parseDevJobs(r, "test");
     if (jobs < 1) { return 2; }
     bool json = format == "json";
-    bool buildOnly = r.GetFlag("build-only");
+    bool buildOnly = r.BuildOnly;
     if (targets.Length == 0) { return _exampleEmpty(nameFilter, substrFilter, json, buildOnly, m, projDir); }
     if (buildOnly) { return _buildOnlyDevTargets(r, m, targets, "example", tomlPath, outRoot, json, jobs); }
     JsonValue batch = json ? JsonValue.OfArray() : null;
@@ -327,7 +326,7 @@ int _runExamples(ParseResult r, string format, string tomlPath) {
     while (i < targets.Length) {
         DevTarget t = targets[i];
         string status = "";
-        int rc = _runOneExample(r, m, t, tomlPath, outRoot, r.GetFlag("reuse-parent") || i > 0,
+        int rc = _runOneExample(r, m, t, tomlPath, outRoot, r.ReuseParent || i > 0,
                                 t.RunInTest || nameFilter.Length > 0, json, ref status);
         tally.Add(status, rc);
         if (json) { batch.Add(_exampleReport(t.Name, status, rc)); }
@@ -354,7 +353,7 @@ int _exampleEmpty(string nameFilter, string substrFilter, bool json, bool buildO
 // 复用 `_buildDevTarget`（建父包、派清单、编目标、同置依赖），跳过执行。json 模式在 stdout
 // 输出单行报告：
 //   {"tool":"z42b","built":[{"name":…,"zpkg":…,"zsym":…,"status":"built"|"error","exit_code":N}]}
-int _buildOnlyDevTargets(ParseResult r, ProjectManifest m, DevTarget[] targets, string kind,
+int _buildOnlyDevTargets(DevTargetRequest r, ProjectManifest m, DevTarget[] targets, string kind,
                          string tomlPath, string outRoot, bool json, int jobs) {
     if (jobs > 1 && targets.Length > 1 && WsSiblings.Count() == 0) {
         return _buildOnlyDevTargetsParallel(r, m, targets, kind, tomlPath, outRoot, json, jobs);
@@ -366,7 +365,7 @@ int _buildOnlyDevTargets(ParseResult r, ProjectManifest m, DevTarget[] targets, 
         DevTarget t = targets[i];
         if (!json) { Console.WriteLine("\n── " + kind + " target: " + t.Name + " ──"); }
         int rc = 0;
-        string dist = _buildDevTarget(r, m, t, kind, tomlPath, outRoot, r.GetFlag("reuse-parent") || i > 0, pkgKind, ref rc);
+        string dist = _buildDevTarget(r, m, t, kind, tomlPath, outRoot, r.ReuseParent || i > 0, pkgKind, ref rc);
         if (dist.Length == 0 && rc == 0) { rc = 1; }
         if (rc != 0 && worst == 0) { worst = rc; }
         string zsym = _zsymForZpkg(dist);
@@ -423,7 +422,7 @@ int _collectBuildOnlyWorker(ProcessHandle handle, string targetName, bool json, 
     return rc;
 }
 
-int _buildOnlyDevTargetsParallel(ParseResult r, ProjectManifest m, DevTarget[] targets, string kind,
+int _buildOnlyDevTargetsParallel(DevTargetRequest r, ProjectManifest m, DevTarget[] targets, string kind,
                                  string tomlPath, string outRoot, bool json, int jobs) {
     int prepRc = _prepareParallelParent(r, m, tomlPath);
     if (prepRc != 0) { return prepRc; }
@@ -436,8 +435,8 @@ int _buildOnlyDevTargetsParallel(ParseResult r, ProjectManifest m, DevTarget[] t
         ConsoleError.WriteLine("z42b " + kind + ": " + e.Message);
         return 1;
     }
-    string rid = r.GetOption("rid");
-    bool release = r.GetFlag("release");
+    string rid = r.Rid;
+    bool release = r.Release;
     JsonValue built = json ? JsonValue.OfArray() : null;
     int worst = 0;
     int k = 0;
@@ -494,7 +493,7 @@ void _emitBuiltJson(JsonValue built) {
 }
 
 // 建一个 example，按需运行，返回它的退出码；`status` 是报告里的状态。
-int _runOneExample(ParseResult r, ProjectManifest m, DevTarget t, string tomlPath, string outRoot,
+int _runOneExample(DevTargetRequest r, ProjectManifest m, DevTarget t, string tomlPath, string outRoot,
                    bool reuseParent, bool run, bool json, ref string status) {
     status = "compiled";
     if (!json) { Console.WriteLine("\n── example target: " + t.Name + " ──"); }

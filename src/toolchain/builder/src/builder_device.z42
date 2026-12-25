@@ -21,20 +21,19 @@
 namespace Z42Builder;
 
 using Std.IO;
-using Std.Cli;
 using Z42.Workload.Ios;
 
 // Entry from _runModule when target=.json and rid is a device RID. Reads the
 // build/run/stage-only flags and drives the matching per-platform steps.
-int _runDevice(ParseResult r, string manifestPath, string rid) {
-    bool wantStage = r.GetFlag("stage-only");
-    bool wantRun   = r.GetFlag("run");
+int _runDevice(DevTargetRequest r, string manifestPath, string rid) {
+    bool wantStage = r.StageOnly;
+    bool wantRun   = r.RunFlag;
     // Default (no sub-step flag) = stage + run.
     if (!wantStage && !wantRun) { wantStage = true; wantRun = true; }
 
-    string outDir = r.GetOption("out");
+    string outDir = r.Out;
     // --project: 宿主外壳（Playwright 页面 / SwiftPM 包 / Gradle 工程）所在目录，--run 在这里启动平台驱动。
-    string project = r.GetOption("project");
+    string project = r.Project;
     string libs    = Environment.GetEnvironmentVariable("Z42_LIBS", "");
 
     if (!_isDeviceRid(rid)) {
@@ -51,7 +50,7 @@ int _runDevice(ParseResult r, string manifestPath, string rid) {
 
     // stage: platform-agnostic (shared Slice 2 assembler), then bed the prebuilt runtime pack.
     if (wantStage) {
-        int sc = _stageFor(r, manifestPath, rid, outDir, libs);
+        int sc = _stageFor(manifestPath, rid, outDir, libs);
         if (sc != 0) { return sc; }
         string rt = _resolveRuntimeDir(rid);
         if (rt.Length == 0) {
@@ -66,8 +65,8 @@ int _runDevice(ParseResult r, string manifestPath, string rid) {
 
     // run: spawn the platform-native driver.
     if (rid == "browser-wasm") { return _runWasmPlaywright(r, project, outDir); }
-    if (rid == "ios-arm64" || rid == "iossim-arm64") { return _runIosXcodebuild(r.GetOption("report-dir"), project); }
-    if (rid == "android-arm64" || rid == "android-x64") { return _runAndroidGradle(project, r.GetOption("avd")); }
+    if (rid == "ios-arm64" || rid == "iossim-arm64") { return _runIosXcodebuild(r.ReportDir, project); }
+    if (rid == "android-arm64" || rid == "android-x64") { return _runAndroidGradle(project, r.Avd); }
     ConsoleError.WriteLine("z42b test --rid " + rid + ": device run not wired for this rid");
     return 2;
 }
@@ -77,9 +76,9 @@ int _runDevice(ParseResult r, string manifestPath, string rid) {
 // browser cache via Z42_PW_BROWSERS. Exit code = the device run verdict.
 // `outDir`（`--out`）非空 ⇒ 经 Z42_WASM_DEPLOY 告诉 playwright 配置 deployable 在哪（此前配置里写死了
 // `artifacts/build/wasm-test`，布局一挪就断——tidy-test-output-dirs）。
-int _runWasmPlaywright(ParseResult r, string host, string outDir) {
+int _runWasmPlaywright(DevTargetRequest r, string host, string outDir) {
     string testsDir = Path.Join(host, "tests");
-    string nodeBin  = r.GetOption("node-bin");
+    string nodeBin  = r.NodeBin;
     string browsers = Environment.GetEnvironmentVariable("Z42_PW_BROWSERS", "");
     string npx = (nodeBin.Length > 0) ? Path.Join(nodeBin, "npx") : "npx";
 
@@ -183,7 +182,7 @@ string _androidRidAbi(string rid) {
 }
 
 // stage-only path for any device rid (delegates to the shared Slice 2 assembler).
-int _stageFor(ParseResult r, string manifestPath, string rid, string outDir, string libs) {
+int _stageFor(string manifestPath, string rid, string outDir, string libs) {
     if (outDir.Length == 0) {
         ConsoleError.WriteLine("z42b test --rid " + rid + ": --out <dir> required"); return 2;
     }

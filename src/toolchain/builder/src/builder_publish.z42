@@ -17,7 +17,6 @@ namespace Z42Builder;
 
 using Std.IO;
 using Std.Toml;
-using Std.Cli;
 using Z42.Build;
 using Z42.Project;   // ManifestLocator —— 「工程清单在哪」的单一判据
 // apphost patching is inlined in builder_apphost.z42 (_pubProduceApphost) so z42b
@@ -26,15 +25,15 @@ using Z42.Project;   // ManifestLocator —— 「工程清单在哪」的单一
 // the package is gone: this inline copy was its only live reader).
 
 // Entry from builder_cli dispatch (`z42b publish <toml> [--rid <rid>] [--output <dir>]`).
-int _cmdPublishZ42b(ParseResult r) {
-    string rid = r.GetOption("rid");
+int _cmdPublishZ42b(PublishCommand r) {
+    string rid = r.Rid == "host" ? _hostRid() : r.Rid;
     if (rid.Length == 0) {
         ConsoleError.WriteLine("z42b publish: --rid required (run via `z42 publish` to default to host)");
         return 2;
     }
     if (_pubRidCategory(rid) != "desktop") {
         ConsoleError.WriteLine("z42b publish: " + _pubRidCategory(rid)
-            + " deployable not yet implemented (B5) — only desktop (apphost) is supported.");
+            + " deployable belongs to `z42 publish` — z42b only publishes desktop apphosts.");
         return 2;
     }
     return _pubDesktop(r, rid);
@@ -43,8 +42,8 @@ int _cmdPublishZ42b(ParseResult r) {
 // desktop apphost publish for `rid`. Emits <root>/<bin> (apphost) + optional
 // <root>/<payload> (copied zpkg); the apphost embeds the zpkg path relative to itself.
 [Suppress("style.fnLinesHard", "90 body lines；拆分见 code-organization.md")]
-int _pubDesktop(ParseResult r, string rid) {
-    string tomlPath = r.GetPositional(0);
+int _pubDesktop(PublishCommand r, string rid) {
+    string tomlPath = r.Project;
     if (tomlPath.Length == 0 || !tomlPath.EndsWith(".toml")) {
         ConsoleError.WriteLine("usage: z42b publish <project.z42.toml> [--rid <rid>] [--output <dir>]");
         return 2;
@@ -59,7 +58,7 @@ int _pubDesktop(ParseResult r, string rid) {
         ConsoleError.WriteLine("z42b publish: [project].name missing in " + tomlPath);
         return 1;
     }
-    string chosen = r.GetOption("bin");
+    string chosen = r.Bin;
     string[] exeNames = _pubExes(toml);
     if (chosen.Length > 0 && !(exeNames.Length == 0 ? chosen == projName : _pubContains(exeNames, exeNames.Length, chosen))) {
         ConsoleError.WriteLine("z42 publish: unknown --bin " + chosen);
@@ -78,7 +77,7 @@ int _pubDesktop(ParseResult r, string rid) {
     // vs the default apphost that spawns an external z42vm. Static/dynamic link per
     // `[platform.desktop] link`. Distinct output shape (app dir: exe + app.zpkg +
     // libs/), so it takes its own path and returns before the spawn-stub logic.
-    if (r.GetFlag("self-contained")) {
+    if (r.SelfContained) {
         if (exeNames.Length > 1 && chosen.Length == 0) {
             ConsoleError.WriteLine("z42 publish --self-contained: choose one target with --bin");
             return 2;
@@ -92,7 +91,7 @@ int _pubDesktop(ParseResult r, string rid) {
     //      → 免装 desktop workload，去掉下载依赖）
     //   ② Z42_APPHOST_TEMPLATE：launcher 解析已装 workload 传入（Decision 3.5）
     //   ③ 皆无 → 报错提示 workload install / hook 两条路。
-    bool reuse = r.GetFlag("no-build");
+    bool reuse = r.NoBuild;
     string stub = _pubHookApphostStub(toml, tomlPath, projName, rid, ref reuse);
     if (stub == null) { return 1; }   // 声明了 hooks 却失败：诊断已打印，不回落 ②（fail-build-on-hooks-error）
     if (stub.Length == 0) {
@@ -236,8 +235,8 @@ BuildLayout _pubLayout(string tomlPath) {
     return BuildLayout.Resolve(ManifestLoader.Load(tomlPath), projDir, true);
 }
 
-string _pubOutput(ParseResult r, string tomlPath, string rid) {
-    return BuildLayout.DeploymentDir(ManifestLoader.Load(tomlPath), tomlPath, rid, true, r.GetOption("output"));
+string _pubOutput(PublishCommand r, string tomlPath, string rid) {
+    return BuildLayout.DeploymentDir(ManifestLoader.Load(tomlPath), tomlPath, rid, true, r.Output);
 }
 
 string _pubStage(string source, string target, string name, string manifest, TomlValue toml, string rid) {

@@ -25,7 +25,6 @@
 namespace Z42Launcher;
 
 using Std.IO;
-using Std.Cli;
 using Z42.Distribution;
 using Z42.Workload.Ios;
 
@@ -39,18 +38,18 @@ string _workloadsDir(string ver) {
 //   - LOCAL : --from (and/or --runtime) point at xtask-produced dirs (B2).
 //   - NETWORK: neither --from nor --runtime → read release-index.json (GitHub or
 //     --base-url), download the workload tooling + each runtime pack it lists.
-void _cmdWorkloadInstall(ParseResult r) {
-    string wl = r.GetPositional(0);
+void _cmdWorkloadInstall(WorkloadInstallCommand r) {
+    string wl = r.Workload;
     if (wl.Length == 0) {
         ConsoleError.WriteLine("usage: z42 workload install <wl> [--from <tooling>] [--runtime <pack>] [--base-url <url>] [--version <ver>] [--rid <rid>]");
         Environment.Exit(2); return;
     }
-    string from = r.GetOption("from");
-    string runtimeFrom = r.GetOption("runtime");
+    string from = r.From;
+    string runtimeFrom = r.Runtime;
     if (from.Length > 0 || runtimeFrom.Length > 0) {
         _workloadInstallLocal(r, wl, from, runtimeFrom);
     } else {
-        try { _workloadInstallNetwork(wl, r.GetOption("version"), r.GetOption("base-url")); }
+        try { _workloadInstallNetwork(wl, r.Version, r.BaseUrl); }
         catch (Exception error) {
             ConsoleError.WriteLine("z42 workload install: " + error.Message);
             Environment.Exit(1);
@@ -60,12 +59,12 @@ void _cmdWorkloadInstall(ParseResult r) {
 
 // LOCAL install (B2): --from (re)installs tooling; --runtime adds a RID slice
 // ADDITIVELY (omit --from for android's 2nd ABI — don't clobber the 1st slice).
-void _workloadInstallLocal(ParseResult r, string wl, string from, string runtimeFrom) {
+void _workloadInstallLocal(WorkloadInstallCommand r, string wl, string from, string runtimeFrom) {
     if (from.Length > 0 && !Directory.Exists(from)) {
         ConsoleError.WriteLine("z42 workload install: --from not found: " + from);
         Environment.Exit(1); return;
     }
-    string ver = r.GetOption("version");
+    string ver = r.Version;
     if (ver.Length == 0 && from.Length > 0) { ver = _workloadVersionFromManifest(from); }
     if (ver.Length == 0) {
         ConsoleError.WriteLine("z42 workload install: --version <ver> required (or a manifest.toml in --from)");
@@ -86,7 +85,7 @@ void _workloadInstallLocal(ParseResult r, string wl, string from, string runtime
             ConsoleError.WriteLine("z42 workload install: --runtime not found: " + runtimeFrom);
             Environment.Exit(1); return;
         }
-        string rid = r.GetOption("rid");
+        string rid = r.Rid;
         if (rid.Length == 0) { rid = _ridFromRuntimeDir(runtimeFrom); }
         if (rid.Length == 0) {
             ConsoleError.WriteLine("z42 workload install: --rid <rid> required when --runtime given (or name the dir z42-runtime-<ver>-<rid>)");
@@ -226,17 +225,17 @@ bool _listInstalledWorkloads() {
     return any;
 }
 
-void _cmdWorkloadList(ParseResult r) {
+void _cmdWorkloadList() {
     if (!_listInstalledWorkloads()) { Console.WriteLine("(no workloads installed)"); }
 }
 
-void _cmdWorkloadUninstall(ParseResult r) {
-    string wl = r.GetPositional(0);
+void _cmdWorkloadUninstall(WorkloadUninstallCommand r) {
+    string wl = r.Workload;
     if (wl.Length == 0) {
         ConsoleError.WriteLine("usage: z42 workload uninstall <wl> [--version <ver>]");
         Environment.Exit(2); return;
     }
-    string ver = r.GetOption("version");
+    string ver = r.Version;
     string[] vers = (ver.Length > 0) ? _single(ver) : _installedVersions();
     bool removed = false;
     int i = 0;

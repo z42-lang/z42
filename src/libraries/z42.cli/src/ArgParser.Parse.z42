@@ -12,6 +12,7 @@ public partial class ArgParser {
     public ParseResult Parse(string[] argv) { return this.ParseFrom(argv, 0, null); }
 
     internal ParseResult ParseFrom(string[] argv, int idx, _PersistentScope? scope) {
+        this.ValidateVersionFlags();
         ParseResult r = this.NewResult();
         // 只有作为独立 token 遇到的 `--` 才切换到位置参数模式。
         // 选项及其取值由同一个解析器一次消费。
@@ -26,6 +27,11 @@ public partial class ArgParser {
             if (!sawSeparator) {
                 if (a == "-h" || a == "--help") {
                     r._showHelp = true;
+                    idx = idx + 1;
+                    continue;
+                }
+                if (this._versionEnabled && (a == "-V" || a == "--version")) {
+                    r._showVersion = true;
                     idx = idx + 1;
                     continue;
                 }
@@ -119,9 +125,9 @@ public partial class ArgParser {
         }
     }
 
-    // 必填 positional 与必填 option 校验；请求 --help 时跳过（便于无参数打印帮助）。
+    // 必填 positional 与必填 option 校验；请求 --help / --version 时跳过（便于直接打印）。
     private void _CheckRequired(ParseResult r) {
-        if (r._showHelp) { return; }
+        if (r._showHelp || r._showVersion) { return; }
         // 必填全在前（AddPositional 排序约束），requiredCount = 前导必填数；缺可选不报错。
         int requiredCount = 0;
         while (requiredCount < this._positionalCount && !this._positionalOptional[requiredCount]) {
@@ -144,9 +150,9 @@ public partial class ArgParser {
         }
     }
 
-    // 互斥组校验；请求 --help 时跳过。
+    // 互斥组校验；请求 --help / --version 时跳过。
     private void _CheckMutex(ParseResult r) {
-        if (r._showHelp) { return; }
+        if (r._showHelp || r._showVersion) { return; }
         int g = 0;
         while (g < this._mutexGroupCount) {
             _MutexGroup grp = this._mutexGroups[g];
@@ -371,9 +377,10 @@ public partial class ArgParser {
         return true;
     }
 
-    // 拼写建议的候选：全部 flag/option long + 别名 + 保留的 help。
+    // 拼写建议的候选：全部 flag/option long + 别名 + 保留的 help（与可选的 version）。
     private string[] LongNameCandidates() {
-        string[] c = new string[this._flagCount + this._optionCount + this._aliasCount + 1];
+        int extra = this._versionEnabled ? 2 : 1;
+        string[] c = new string[this._flagCount + this._optionCount + this._aliasCount + extra];
         int k = 0;
         int i = 0;
         while (i < this._flagCount) { c[k] = this._flagLongs[i]; k = k + 1; i = i + 1; }
@@ -382,6 +389,7 @@ public partial class ArgParser {
         int a = 0;
         while (a < this._aliasCount) { c[k] = this._aliasNames[a]; k = k + 1; a = a + 1; }
         c[k] = "help";
+        if (this._versionEnabled) { c[k + 1] = "version"; }
         return c;
     }
 

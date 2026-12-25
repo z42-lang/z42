@@ -1,10 +1,11 @@
-// A launcher build must keep the SDK driver's indexed output, cache, dependency
-// resolution and compiler flags. Run it inside the ordinary hook pipeline.
+// Wrap SDK `bin/z42c` driver execution inside `BuildPipeline` when `BuildHooks`
+// are present so indexed debug layout, incremental cache, and compiler flags
+// remain identical to direct `z42c` compilation while hooks execute per phase.
 namespace Z42Builder;
 
-using Z42.Pipeline;
 using Std.IO;
 using Z42.Build;
+using Z42.Pipeline;
 using Z42.Project;
 
 sealed class ApplicationCompiler : ICompiler {
@@ -19,46 +20,14 @@ sealed class ApplicationCompiler : ICompiler {
     public CompileResult Compile(CompileRequest req) {
         this.ExitCode = this.Driver.Run().ExitCode;
         if (this.ExitCode != 0) { return new CompileResult("", "", false, "application compiler failed"); }
-        if (!File.Exists(this.Package)) { return new CompileResult("", "", false, "missing " + this.Package); }
-        string sym = this.Package.Substring(0, this.Package.Length - 5) + ".zsym";
-        return new CompileResult(this.Package, File.Exists(sym) ? sym : "", true, "");
+        if (this.Package.Length > 0 && !File.Exists(this.Package)) {
+            return new CompileResult("", "", false, "missing " + this.Package);
+        }
+        string sym = this.Package.Length > 5
+            ? this.Package.Substring(0, this.Package.Length - 5) + ".zsym"
+            : "";
+        return new CompileResult(this.Package, sym.Length > 0 && File.Exists(sym) ? sym : "", true, "");
     }
-}
-
-int _applicationBuild(string[] argv) {
-    if (argv.Length < 5 || argv[4] != "build") { return 2; }
-    string rid = argv[1];
-    string manifest = argv[2];
-    string family = RuntimeTarget.Family(rid);
-    string driver = _pubFindZ42c();
-    if (driver.Length == 0 || family.Length == 0) {
-        ConsoleError.WriteLine("z42 build: plugin application requires a valid target and SDK compiler");
-        return 2;
-    }
-    var compiler = new ApplicationCompiler();
-    compiler.Driver = new Process(driver).Stdin(Stdio.Inherit()).Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit());
-    bool release = false;
-    bool quiet = false;
-    string output = "";
-    for (int i = 4; i < argv.Length; i++) {
-        compiler.Driver.Arg(argv[i]);
-        if (argv[i] == "--release") { release = true; }
-        if (argv[i] == "--quiet" || argv[i] == "-q") { quiet = true; }
-        if ((argv[i] == "--output" || argv[i] == "-o") && i + 1 < argv.Length) { output = argv[i + 1]; }
-    }
-    ProjectManifest pm = ManifestLoader.Load(manifest);
-    string dir = Path.GetDirectoryName(manifest);
-    if (dir.Length == 0) { dir = "."; }
-    string profile = release ? "release" : "debug";
-    Dirs dirs = _computeDirs(pm, dir, profile, family, output);
-    compiler.Package = Path.Join(dirs.Dist, pm.Project.Name + ".zpkg");
-    HookLoad hl = _loadHooks(pm, dir, Path.Join(dirs.Intermediate, "hooks"), new string[0], 0);
-    if (!hl.Ok) { return 1; }
-    if (hl.Hooks == null) { return compiler.Driver.Run().ExitCode; }
-    var ctx = new PipelineContext();
-    ctx.Target = new Target(rid, family, profile, argv[3]);
-    ctx.Dirs = dirs;
-    return _runApplicationPipeline(pm, hl.Hooks, ctx, compiler, quiet);
 }
 
 int _runApplicationPipeline(ProjectManifest pm, BuildHooks hooks, PipelineContext ctx, ApplicationCompiler compiler, bool quiet) {

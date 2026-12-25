@@ -6,10 +6,26 @@ using Std.Text;
 public partial class ArgParser {
 
     internal const string HelpOptionLine = "    -h, --help    Print this help and exit\n";
+    internal const string VersionOptionLine = "    -V, --version    Print version information and exit\n";
+    private bool _versionEnabled = false;
     private HashSet<int>? _defaultsInDescription;
     private Dictionary<int, string>? _optionValueNames;
     private Dictionary<int, string>? _positionalValueNames;
     private string? _variadicValueName;
+
+    /// 启用本解析器的 `-V` / `--version` 请求（通过 `ParseResult.ShowVersion()` 读取）。
+    ///
+    /// 启用后 `--version` 与 `-V` 不可再注册为普通 flag 或 option。
+    public void EnableVersion() {
+        this._versionEnabled = true;
+        this.ValidateVersionFlags();
+    }
+
+    internal void ValidateVersionFlags() {
+        if (this._versionEnabled && this.UsesOptionName("version", "V")) {
+            throw new CliException("option '--version' and short name '-V' are reserved when version is enabled");
+        }
+    }
 
     internal void HideLastOptionDefault() {
         var defaults = this._defaultsInDescription;
@@ -44,6 +60,7 @@ public partial class ArgParser {
 
     /// 生成 USAGE / OPTIONS / ARGS 帮助文本。
     public string HelpText() {
+        this.ValidateVersionFlags();
         StringBuilder sb = new StringBuilder();
         sb.Append(this._programName);
         if (this._description.Length > 0) {
@@ -127,7 +144,10 @@ public partial class ArgParser {
             sb.Append("\n");
             i = i + 1;
         }
-        if (includeHelp) { sb.Append(ArgParser.HelpOptionLine); }
+        if (includeHelp) {
+            sb.Append(ArgParser.HelpOptionLine);
+            if (this._versionEnabled) { sb.Append(ArgParser.VersionOptionLine); }
+        }
         return sb.ToString();
     }
 

@@ -1,12 +1,11 @@
 // Self-contained desktop publishing: host executable and complete runtime closure.
 namespace Z42Builder;
 using Std.IO;
-using Std.Cli;
 using Std.Toml;
 using Z42.Build;
 using Z42.Project;
 
-int _pubDesktopSelfContained(ParseResult r, TomlValue toml, string tomlPath, string projName, string rid) {
+int _pubDesktopSelfContained(PublishCommand r, TomlValue toml, string tomlPath, string projName, string rid) {
     bool isWin = rid.StartsWith("windows-");
     string link = _pubPlatform(toml, "desktop", "link", PlatformSet.DefaultLink("desktop"));
     if (link != "static" && link != "dynamic") {
@@ -43,7 +42,7 @@ int _pubDesktopSelfContained(ParseResult r, TomlValue toml, string tomlPath, str
     }
 
     // build app.zpkg（依赖 zpkg 由 z42c 一并 colocate 进 dist，同上）
-    string zpkgSrc = _pubEnsureBuilt(tomlPath, toml, projName, r.GetFlag("no-build"));
+    string zpkgSrc = _pubEnsureBuilt(tomlPath, toml, projName, r.NoBuild);
     if (zpkgSrc.Length == 0) { return 1; }
     string distDir = Path.GetDirectoryName(zpkgSrc);
 
