@@ -1,5 +1,4 @@
 using Std;
-using Std.IO;
 using Std.Reflection;
 using Std.Runtime.InteropServices;
 
@@ -229,5 +228,4 @@ static void Main() {
     TestStringByteAt();
     TestPtrAndNativeMemory();
     TestExternFieldsAndInheritance();
-    Console.WriteLine("native_interop_ptr_extern: OK");
 }
