@@ -67,6 +67,8 @@ pub struct Function {
     lazy_body: Option<(Arc<crate::zpkg::reader::LazyMemberBodies>, u32)>,
     /// Materialized `ir::Function` once a lazy body has been decoded on first access.
     decoded_def: OnceLock<Arc<ir::Function>>,
+    /// Optional shared lazy `.zsym` sidecar handle + this function's slot index.
+    lazy_debug: Option<(Arc<crate::zpkg::reader::LazySidecar>, u32)>,
 }
 impl Function {
     pub fn new(definition: ir::Function) -> Self {
@@ -92,6 +94,7 @@ impl Function {
             ],
             lazy_body: None,
             decoded_def: OnceLock::new(),
+            lazy_debug: None,
         }
     }
     #[inline]
@@ -101,20 +104,6 @@ impl Function {
         slot: u32,
     ) {
         self.lazy_body = Some((bodies, slot));
-    }
-    /// Attach debug tables onto the stub definition without forcing lazy body decoding.
-    pub(crate) fn set_debug_info(
-        &mut self,
-        line_table: Vec<crate::zpkg::debug::LineEntry>,
-        local_vars: Vec<crate::zpkg::debug::LocalVar>,
-    ) {
-        let def = Arc::make_mut(&mut self.definition);
-        if !line_table.is_empty() {
-            def.cold_mut().line_table = line_table.into_boxed_slice();
-        }
-        if !local_vars.is_empty() {
-            def.cold_mut().local_vars = local_vars.into_boxed_slice();
-        }
     }
     /// True if this function's bytecode body has not yet been decoded.
     #[inline]
@@ -227,9 +216,42 @@ impl Function {
         self.sites
             .get_or_init(|| Box::new(CodeSites::new(self.body())))
     }
+    #[inline]
+    pub(crate) fn set_lazy_debug(&mut self, sidecar: Arc<crate::zpkg::reader::LazySidecar>, slot: u32) {
+        self.lazy_debug = Some((sidecar, slot));
+    }
+    #[inline]
+    pub fn line_table(&self) -> &[crate::zpkg::debug::LineEntry] {
+        let eager = self.definition.line_table();
+        if !eager.is_empty() {
+            return eager;
+        }
+        match self.lazy_debug.as_ref() {
+            Some((sidecar, slot)) => sidecar.line_table(*slot as usize),
+            None => &[],
+        }
+    }
+    #[inline]
+    pub fn local_vars(&self) -> &[crate::zpkg::debug::LocalVar] {
+        let eager = self.definition.local_vars();
+        if !eager.is_empty() {
+            return eager;
+        }
+        match self.lazy_debug.as_ref() {
+            Some((sidecar, slot)) => sidecar.local_vars(*slot as usize),
+            None => &[],
+        }
+    }
+    pub fn frame_name_file(&self) -> (Arc<str>, Arc<str>) {
+        let (name, file) = self.definition.frame_meta.get_or_init(|| {
+            let file = self.line_table().first().and_then(|e| e.file.as_deref()).unwrap_or("");
+            (Arc::from(crate::zpkg::debug::format_frame_name(&self.definition)), Arc::from(file))
+        });
+        (name.clone(), file.clone())
+    }
     fn suspend_liveness(&self) -> &SuspendLiveness {
         self.suspend_liveness
-            .get_or_init(|| Box::new(SuspendLiveness::compute(self.body())))
+            .get_or_init(|| Box::new(SuspendLiveness::compute_for(self)))
     }
 
     pub(crate) fn suspend_sites(&self) -> impl Iterator<Item = (usize, usize)> + '_ {

@@ -597,6 +597,22 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     super::ic_vcall_expr::VCallExprKind::StrLenConst,
                 );
             }
+            if self.in_loop[self.block_idx]
+                && self.layout.str_handle_addr_mask != 0
+                && self.layout.str_data_offset >= 0
+                && arg_ty == Some(IrType::Str)
+                && dst_ty.is_none_or(|t| matches!(t, IrType::Unknown | IrType::Ref))
+            {
+                return self.emit_guarded_key_vcall_ic(
+                    dst,
+                    obj,
+                    arg0,
+                    method,
+                    args,
+                    ic_ptr,
+                    linear_offset,
+                );
+            }
             if dst_ty.is_some_and(IrType::is_integer)
                 && matches!(arg_ty, Some(IrType::Ref | IrType::Unknown))
             {
