@@ -51,6 +51,4 @@
 
 ## 工具入口
 
-Codex 和 Claude Code 分别通过 `.agents/skills` 与 `.claude/skills` 目录链接读取同一份技能。
-工具不跟随符号链接或检出环境未启用符号链接时，从根 [AGENTS.md](../../AGENTS.md) 进入本表。
-相对路径按 `docs/agent/skills/<name>/SKILL.md` 的实际位置解析。执行权限以当前工具环境为准。
+所有工具统一从仓库根 [AGENTS.md](../../AGENTS.md) 进入，按上表读取技能。相对路径以各自的 `SKILL.md` 所在目录为准。执行权限以当前工具环境为准。
