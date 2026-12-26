@@ -15,21 +15,19 @@
 ```
 z42 doc <args>                      launcher：`doc` 原样转发
   └─ z42vm programs/z42d/z42.devtools.zpkg -- doc <args>
-       └─ DocCommand                z42d：命令行 → DocQueryOptions；定索引根与缓存路径；打印
-            └─ DocQuery.Run         z42.doc：建索引 → 解析名字 → 选输出形态（纯函数，有单测）
-                 ├─ SourceTree      找根、遍历 .z42、按最近的清单归包
-                 ├─ IndexCache      按文件增量：未变的文件抄缓存，变了的交给 SyntaxIndexer
-                 ├─ ExternalIndex   并入 <根>/artifacts/doc/*.idx（Rust 运行时的条目）
-                 ├─ SyntaxIndexer   Parser → AST → DocItem（doc 原文来自 Decl.Doc）
-                 ├─ DocParser       doc 原文 → DocComment（摘要 / 正文 / tag / 链接 / 示例）
-                 ├─ DocIndex        名字解析 / 成员 / 搜索
-                 ├─ DocMd           --format mdbook：包索引 → reference 包页 markdown
-                 └─ DocFormat       文本或 JSON（正文与 tag 经 DocParser 结构化渲染）
+       └─ DocCommand                定索引根、校验选项、选择入口并输出结果
+            ├─ 默认查询 → DocQuery.Run
+            │    ├─ BuildIndex      从源码建索引，按文件复用缓存
+            │    ├─ ExternalIndex   并入 <根>/artifacts/doc/*.idx
+            │    └─ 按查询方式补充 SDK 文档，解析名字并输出文本或 JSON
+            ├─ --zdoc → DocQuery.RunArtifact   只查指定旁挂文件
+            └─ --format → BuildIndex           从指定包源码建索引，不写共享缓存
+                 ├─ mdbook → DocMd.PackagePage
+                 └─ zdoc   → DocArtifact.Write
 ```
 
-逻辑都在编译器域的 `z42.doc` 包里，z42d 只做薄胶水：工具链目录没有测试基础设施，而编译器包的扁平
-`tests/*.z42` 由 `xtask test stdlib` 自动发现。`z42.doc` 不是编译器 driver 的依赖，SDK 的 `programs/z42c`
-里没有它，所以 z42d 以 path 依赖引用、由 z42c 代建并连同 `z42c.syntax` / `z42c.core` 复制进 `programs/z42d`。
+`z42d` 负责命令行，索引、查询和渲染由编译器域的 `z42.doc` 包提供。
+`xtask test stdlib z42.doc` 运行该包的测试，覆盖索引、查询、旁挂文件、渲染与注释校验。
 
 ## 2. 语法级索引
 
@@ -78,7 +76,7 @@ z42 doc <args>                      launcher：`doc` 原样转发
 
 ## 5. mdbook 渲染（`z42 doc --format mdbook`）
 
-`DocMd.PackagePage` 把一个包的语法级索引渲染成 `reference/stdlib/<pkg>.md`：页首「由 z42 doc 生成」
+`DocMd.PackagePage` 将单包语法索引渲染为 Markdown，输出路径由调用方决定。页面包含页首「由 z42 doc 生成」
 注释、标题（包名 —— `//!` 摘要）、包路径与命名空间行、`//!` 正文与 `@warning`、每个类型一个 `##`
 （类型文档 + ```` ```z42 ```` 签名总览块）、每个 public 成员一个 `###`（正文、`@param` 表、`@throws`、
 `@example`）。单页包先列主命名空间中的公开类型，保留原有标题，随后用命名空间限定的标题列出
@@ -87,25 +85,32 @@ z42 doc <args>                      launcher：`doc` 原样转发
 
 - **成员导航**：每个成员带一个 `<a id>` 锚点（Doc ID 的 slug），类型标题下一行成员索引链到各锚点。mdBook 的
   SUMMARY 不支持锚点条目，成员级导航只能放在页内。
-- **源码位置**：每个声明一行 `file:line`。`DocMd.SourceBase` 非空时渲染成链接，点击直达仓库源码的那一行；
-  基址取 book.toml 的 `git-repository-url`（`blob/main`），`Z42_DOC_SOURCE_BASE` 可覆盖（本地预览 / 镜像）。
-  生成页里的行号随每次 gen 重写，不属于手写页的引用检查范围（§8）。
+- **源码位置**：每个声明一行 `file:line`。`DocMd.SourceBase` 非空时渲染成链接，点击直达仓库源码的那一行。
+  单包导出默认显示纯文本。`xtask build docs` 默认链接到本仓库的 `blob/main`，可用 `Z42_DOC_SOURCE_BASE` 指定镜像或其他分支。修改 `book.toml` 不会改变此基址。
+  生成页的行号随构建更新，不属于手写页的引用检查范围。
 - **同名声明合并**：partial 类型并成一页（代表声明），泛型委托按元数各一页。
 - **type-split**：太大的包一个类型一页——索引页 `<short>.md` 加每个类型的 `<short>.<Type>.md`（当前只有
   `z42.core`，清单硬编码在 xtask 里，待 `[doc] split` 清单键就绪后改读清单）。SUMMARY.md 里该包的页清单
   区段由 `xtask build docs` 在构建副本内填充，按命名空间分组、组下列类型。仓库仅维护区段标记和手写导航。
 
-`z42d doc --format mdbook --out <dir> --pkg <name>` 渲染一个包到 `<dir>/<name>.md`（生成不写共享索引缓存）。
-`xtask build docs` 将参考手册模板和主题复制到 `artifacts/intermediate/xtask/docs/reference/`，
-为所有写了 `//!` 的包生成页面，并从命名空间摘要合成标准库总览表。每次都从当前源码重建，旧页面不会残留。
+单包导出和整书构建使用不同的文件名。以 `z42.random` 为例：
+
+| 命令 | 输出 |
+|---|---|
+| `z42 doc --format mdbook --out artifacts/api --pkg z42.random` | `artifacts/api/z42.random.md`，保留完整包名 |
+| `xtask build docs` | `artifacts/intermediate/xtask/docs/reference/src/stdlib/random.md`，去掉 `z42.` 前缀 |
+
+`xtask build docs` 先清空参考手册构建目录，再复制模板与主题，为带 `//!` 的标准库包生成页面并合成总览表。
+修改 API 说明时编辑源码里的 `///` 或 `//!`。手写导航和概述在参考手册源码中维护，生成页无需提交。
 `xtask build docs book` 默认重新合成，`--no-gen` 则复用上次合成的整本参考手册，包括当时的手写页。
+
 文档检查和发布都会运行生成器：
 
 | 谁 | 何时 |
 |---|---|
-| `deploy-book.yml` | 构建 reference 之前（xtask-only bootstrap 后 `xtask build docs`）；stdlib 源码、`z42.doc`、`scripts/src/build/docs/generate.z42` 的改动都触发它 |
+| `deploy-book.yml` | 引导构建 xtask 后运行 `xtask build docs book --out _site`，由该命令合成参考手册并构建站点 |
 | `xtask test docs`（GREEN gate 的 docs stage、CI docs-check） | 查链接之前——手写页链进生成页的链接、生成页自己的链接一起查 |
-| 本地 | 读 / 预览 reference 的 stdlib 页之前手动跑一次 |
+| 本地 | 只检查生成的 Markdown 时运行 `xtask build docs`，预览整站时直接运行 `xtask build docs book` |
 
 所以没有「生成页 ↔ 源码」的漂移门禁：发布物永远从当前源码渲染。代价是 GitHub 源码树里看不到这些页，看网站或
 本地 gen。gen 用的解析器是 xtask 自带的 z42c.syntax，CI 上是种子 SDK 的那份——stdlib 用上种子还不认的语法时，
@@ -181,7 +186,9 @@ tag、W0805 public 声明缺 `///`、W0806 历史注记（日期 / spec 名模�
 
 当前由 `z42 doc --format zdoc` 显式导出，索引级别为 `syntax`。`--zdoc` 查询只访问指定文件。
 SDK 的 `[component.docs]` 从同版本源码生成标准库旁挂文件并安装到 `docs/`。
-普通查询用 SDK 文档补齐工作区缺少的包。项目构建自动输出和语义级索引尚待接入。
+按名查询先在工作区索引中关闭模糊匹配查找。未命中时补入 SDK 中工作区缺少的包，再允许模糊匹配。
+`--search` 直接合并这些包后搜索。`--page` 和 `--docs` 使用工作区及外部索引，不加载 SDK 旁挂文件。
+项目构建自动输出和语义级索引尚待接入。
 
 ## 9. 边界与限制
 
