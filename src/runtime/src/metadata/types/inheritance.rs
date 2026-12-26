@@ -21,20 +21,11 @@ pub(super) fn merge_with_base(
     class_name:  &str,
     base: Option<&TypeDesc>,
 ) -> (Vec<FieldSlot>, NameIndex, Vec<(String, String)>, NameIndex) {
-    let (mut fields, mut vtable, mut vtable_index) = match base {
-        Some(base) => (base.fields.clone(), base.vtable.clone(), base.vtable_index.clone()),
-        None       => (Vec::new(), Vec::new(), NameIndex::new()),
+    let (fields, field_index) = merge_fields(own_fields, base);
+    let (mut vtable, mut vtable_index) = match base {
+        Some(base) => (base.vtable.clone(), base.vtable_index.clone()),
+        None       => (Vec::new(), NameIndex::new()),
     };
-
-    // Append own fields skipping name collisions (subclass can't shadow).
-    for f in own_fields {
-        if !fields.iter().any(|s| s.name == f.name) {
-            fields.push(f.clone());
-        }
-    }
-    let field_index: NameIndex = fields.iter().enumerate()
-        .map(|(i, f)| (f.name.to_string(), i))
-        .collect();
 
     // Apply own methods: override if base method same simple name, else append.
     // fix-value-type-object-methods ③: skip **static** methods — they are never
@@ -57,6 +48,28 @@ pub(super) fn merge_with_base(
     apply_iface_slots(&mut vtable_index, own_iface_slots);
 
     (fields, field_index, vtable, vtable_index)
+}
+
+/// Slots and their index are one layout. Unlike virtual methods, neither
+/// inherited fields nor earlier declarations can be replaced by a later one.
+fn merge_fields(own: &[FieldSlot], base: Option<&TypeDesc>) -> (Vec<FieldSlot>, NameIndex) {
+    let mut fields = Vec::with_capacity(base.map_or(0, |b| b.fields.len()) + own.len());
+    let mut index = match base {
+        Some(base) if !base.fields.is_empty() => {
+            fields.extend_from_slice(&base.fields);
+            base.field_index.clone()
+        }
+        _ => NameIndex::with_capacity(own.len()),
+    };
+    for field in own {
+        if !index.contains_key(&field.name) {
+            index.insert(field.name.to_string(), fields.len());
+            fields.push(field.clone());
+        }
+    }
+    // Duplicates leave unused slots in an otherwise exact, long-lived allocation.
+    fields.shrink_to_fit();
+    (fields, index)
 }
 
 /// fix-interface-overload-dispatch: make each interface-slot key an **alias of the slot**
@@ -118,15 +131,6 @@ fn try_fixup_inheritance_inner(
     // this class carries no own object layout (e.g. 0-own-field derived not emitting a
     // block). Convergence rides on the same `needs_fixup` gate as `fields`.
     let mut planned = Vec::<(String, MergedLayout, Option<Arc<crate::object::ObjectLayout>>, _)>::new();
-    // fix-silent-symbol-resolution：`base_unmerged` 的清位**不能**挂在 `needs_fixup` 上。
-    // 基类一旦可解析，`needs_fixup` 比的是「字段/vtable 条数对不对得上」——基类若**零字段
-    // 零非静态方法**（标记基类），条数天然相等 ⇒ needs_fixup 恒 false ⇒ 旗子永远清不掉
-    // ⇒ ObjNew 会把一个其实完好的类型误判成「基类缺失」。故单独收一份「基类已可解析」的
-    // 清位名单，与 needs_fixup 无关。
-    // 旗子沿基链传递（见 `build_type_registry`），清位同样要整条链都可解析：基类自己带旗且
-    // 本轮清不掉 ⇒ 子类也不清。按链在同一轮里收敛——标记基类不产生 `newly_fixed`，拖到下一轮
-    // 不动点循环就已经停了。
-    let clear_flag = clearable_flags(registry, erased_bases);
     for (name, td) in registry.iter() {
         let Some(base) = storage_base(td, registry, erased_bases) else { continue; };
         if checked.is_some_and(|table| table.is_current(td) && table.is_current(base)) {
@@ -169,18 +173,22 @@ fn try_fixup_inheritance_inner(
         planned.push((name.clone(), layout, composed, defaults));
     }
 
-    // ── Phase 2: apply mutations.
-    let mut newly_fixed = 0;
-    // 先清旗子：`planned` 的那批也在这份名单里，合并动作在下面照做，互不冲突。
-    // 清位本身**不**计入 `newly_fixed` —— 那个计数是不动点循环的终止条件，把「只清了
-    // 一面旗子」算成「又修了一个」会让循环多转一轮甚至撞上安全上限。
-    for name in clear_flag {
-        if let Some(arc) = registry.get_mut(&name) {
-            if let Some(cold) = Arc::make_mut(arc).cold.as_mut() {
-                cold.base_unmerged = false;
+    // A descendant sees its parent's new prefix only on the next pass. Keep
+    // the whole chain flagged until layouts converge, including equal-width
+    // replacements. A marker base needs no rebuild and clears in one pass.
+    if planned.is_empty() {
+        for name in clearable_flags(registry, erased_bases) {
+            if let Some(arc) = registry.get_mut(&name) {
+                if let Some(cold) = Arc::make_mut(arc).cold.as_mut() {
+                    cold.base_unmerged = false;
+                }
             }
         }
+        return 0;
     }
+
+    // ── Phase 2: apply mutations.
+    let mut newly_fixed = 0;
     for (name, (new_fields, new_field_index, new_vtable, new_vtable_index), new_composed, defaults) in planned {
         let arc = match registry.get_mut(&name) {
             Some(arc) => arc,
@@ -316,28 +324,36 @@ pub(crate) fn unconverged_type_names(registry: &FxHashMap<String, Arc<TypeDesc>>
         .collect()
 }
 
-/// True if this TypeDesc's currently-merged view is missing inherited
-/// entries that have since become resolvable in `registry`. We compare
-/// `fields.len()` against `own_fields.len() + base.fields.len()`; a
-/// mismatch means a fixup is needed.
-///
-/// `own_methods` is allowed to contain multiple entries with the same
-/// `simple_name` (arity-overloaded methods like `Foo$1` / `Foo$2` both
-/// map to the same vtable slot `Foo`); count *distinct* simple names
+/// Verify the base prefix while the chain is unresolved. An inherited field
+/// can replace a same-named declaration without changing the field count.
+/// Then consume the distinct own slots in declaration order. The already
+/// matched part of the index doubles as the set of seen declarations.
+fn fields_need_fixup(td: &TypeDesc, base: &TypeDesc) -> bool {
+    let inherited = base.fields.len();
+    if td.fields.len() < inherited { return true; }
+    if td.base_unmerged() && td.fields.iter().zip(&base.fields).any(|(actual, expected)| {
+        actual.name != expected.name || actual.type_tag != expected.type_tag
+            || actual.visibility != expected.visibility
+    }) {
+        return true;
+    }
+
+    let mut next = inherited;
+    for field in td.own_fields() {
+        if base.field_index.contains_key(&field.name) { continue; }
+        if td.fields.get(next).is_some_and(|slot| slot.name == field.name) {
+            next += 1;
+        } else if !td.field_index.get(&field.name).is_some_and(|slot| (inherited..next).contains(slot)) {
+            return true;
+        }
+    }
+    next != td.fields.len()
+}
+
+/// Overloads can map to the same vtable slot. Count distinct simple names
 /// for the vtable size projection, mirroring [`merge_with_base`].
 fn needs_fixup(td: &TypeDesc, base: &TypeDesc) -> bool {
-    // Count *distinct* own field names not already in base — mirroring
-    // `merge_with_base`, which pushes each own field only if its name isn't
-    // already present (dedup against the growing layout). Counting with
-    // multiplicity here would permanently disagree with the merged layout for
-    // a class carrying duplicate field names (e.g. a copy-pasted declaration),
-    // making `needs_fixup` true forever → the caller's fixed-point loop spins.
-    let mut seen_f: std::collections::HashSet<&str> = std::collections::HashSet::new();
-    let expected_field_count = base.fields.len()
-        + td.own_fields().iter()
-            .filter(|f| !base.fields.iter().any(|b| b.name == f.name))
-            .filter(|f| seen_f.insert(f.name.as_ref()))
-            .count();
+    if fields_need_fixup(td, base) { return true; }
     // fix-value-type-object-methods ③: skip static own methods here too — they are
     // excluded from the vtable in `merge_with_base`, so the projection must match or
     // `needs_fixup` stays true forever (loader non-convergence).
@@ -350,5 +366,9 @@ fn needs_fixup(td: &TypeDesc, base: &TypeDesc) -> bool {
         .filter(|simple| seen.insert(*simple))
         .count();
     let expected_vtable_count = base.vtable.len() + own_unique_methods;
-    td.fields.len() != expected_field_count || td.vtable.len() != expected_vtable_count
+    td.vtable.len() != expected_vtable_count
 }
+
+#[cfg(test)]
+#[path = "inheritance_tests.rs"]
+mod tests;

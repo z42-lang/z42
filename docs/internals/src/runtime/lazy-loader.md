@@ -276,6 +276,9 @@ Sub : Std.Exception { ... }` 加载时，`Std.Exception`（在 z42.core）尚
 - 用 `merge_with_base` 计算**初始** `fields / field_index / vtable /
   vtable_index`。本 module 内 base 可解析 → 完整继承；跨 zpkg base 不
   可解析 → 仅含 own 部分（后续 fixup 补齐）。
+- `merge_fields` 同步构建字段表和名称索引。子类复制基类的字段和索引，
+  按声明顺序追加索引中尚未出现的名字。基类的槽号、类型和可见性优先，
+  同一类内的重名声明保留第一次出现的字段。
 
 **阶段 2 — 跨包继承补全**
 - 新包的描述符进入 `type_registry` 后，[`LazyLoader::fixup_and_publish`](https://github.com/z42-lang/z42/blob/main/src/runtime/src/loader/lazy/registry.rs)
@@ -283,8 +286,13 @@ Sub : Std.Exception { ... }` 加载时，`Std.Exception`（在 z42.core）尚
 - 扫描整个 `type_registry`，对每个 base 链 *新近可解析* 的 TypeDesc
   （`needs_fixup` 检测），用 `merge_with_base` 用全局 registry 重算
   layout，然后 `Arc::make_mut` mutate 该 TypeDesc。
-- 加载器重复补全直到本轮没有布局更新。一次补全可能
-  让另一个 TypeDesc 变可解析（三级链 `A → B → C`：B 先 fix → C 后 fix）。
+- `fields_need_fixup` 用基类索引排除继承来的名字，依次核对本类新增的槽。
+  遇到重复声明时，通过子类索引确认该槽已经核对过，无需另建去重集合。
+- 基类晚到且与子类字段重名时，字段总数可能不变。带有 `base_unmerged`
+  标志的类型还要核对继承部分的字段顺序、类型和可见性。
+  每轮读取同一份快照，`A → B → C` 中的 C 要到下一轮才能看到 B 的新布局。
+  加载器在本轮没有布局更新时，统一清除整条基类链均已解析的标志。
+  没有字段和实例方法的标记基类也能在这一轮完成补全。
 
 **`Arc::make_mut`（clone-on-write）**：常态下 lazy_loader 是当前 TypeDesc 的
 **唯一**强引用持有者（type 还没被实例化；`build_type_registry` 之后立刻
