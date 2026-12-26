@@ -57,8 +57,8 @@ fn bump_builtin_calls(ctx: &VmContext) {
 
 /// Name-keyed entry for callers that hold the arguments as a slice — unit tests,
 /// embedders, and the interpreter's `ToString` dispatch fallback
-/// (`exec_builtin_value`); the engines use [`invoke_builtin`]. A name not in
-/// `BUILTINS` throws `Std.MissingSymbolException` (as an undefined function does).
+/// (`exec_builtin_value`); the engines use [`invoke_builtin`]. Both paths try
+/// the builtin catalog, then native exports, before reporting a missing symbol.
 pub fn exec_builtin(ctx: &VmContext, name: &str, args: &[Value]) -> Result<Option<Value>> {
     // add-runtime-counters : name-keyed slow path also increments
     // for consistency with invoke_builtin_id (callers may hit either).
@@ -111,7 +111,7 @@ pub(crate) fn invoke_builtin_id(
     (ctx.core().exec().builtins[idx].call_regs)(ctx, this, regs, args)
 }
 
-/// [`invoke_builtin`] by name: the table, else `MissingSymbolException`.
+/// Resolve an unqualified call through the catalog and native exports.
 #[cold]
 #[inline(never)]
 fn invoke_by_name(

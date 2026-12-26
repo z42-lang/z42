@@ -1,14 +1,11 @@
-//! Load-time token resolution for the introduce-method-token spec
-//! (Phase 1). Walks every IR instruction in a freshly built
-//! `Module` and pre-fills per-function `ResolvedTokens` so the dispatch
-//! hot path can index `Vec<Function>` / `Vec<Value>` directly without
-//! per-call hashing.
+//! Per-function token resolution for the VM dispatch caches. Entry and lazily
+//! loaded functions can populate their site tables at different times.
 //!
-//! Only **load-time-knowable** references are resolved here:
+//! Resolve references using the services available when the table is built:
 //!
 //!   • `Call.func`            → `FnId` (every callee already registered in the
 //!                              VM's `FuncTable`; the rest filled on first dispatch)
-//!   • `Builtin.name`         → `BuiltinId` (closed set — panic on miss)
+//!   • `Builtin.name`         → `BuiltinId` or `UNRESOLVED` for dispatch by name
 //!   • `LoadFn` / `MkClos`    → `FnId` of the target (P1-2 PR 8; same rule as `Call`)
 //!   • `ObjNew` class + ctor  → `ObjNewSite` (class descriptor + ctor `FnId`; whatever is
 //!                              already registered, the rest filled on first dispatch)
@@ -58,8 +55,8 @@ pub struct ResolvedTokens {
     /// (`jit::compile::state`), baked into a compiled call site when already bound and
     /// read from the cell at run time otherwise.
     pub method_tokens: Vec<AtomicU32>,
-    /// `Builtin` sites: `BuiltinId` resolved at load (closed set —
-    /// panic if a builtin name is unknown).
+    /// Each builtin site holds a catalog ID or `UNRESOLVED`. Dispatch retries
+    /// unresolved names and can consult native exports before reporting a miss.
     pub builtin_tokens: Vec<u32>,
     /// `ObjNew` sites (P1-2 PR 5): the resolved class descriptor and ctor `FnId`, plus the
     /// cache-ctorless-objnew mark — see [`ObjNewSite`]. Used only when the function runs
@@ -113,7 +110,7 @@ use crate::metadata::dispatch::ic::{FieldIc, ObjNewSite, VCallIc};
 pub trait ResolveServices {
     /// Function identity table (read-only lookups: `is_entry` / `id_of` / `get`).
     fn funcs(&self) -> &crate::metadata::ids::func_table::FuncTable;
-    /// Builtin name catalog (read-only `id_of`; closed set).
+    /// Read-only catalog for resolving unqualified builtin names.
     fn builtins(&self) -> &crate::metadata::builtin_catalog::BuiltinCatalog;
     /// Static field table; `resolve` lazily allocates the cross-zpkg field id.
     fn statics(&self) -> crate::metadata::statics::StaticFields<'_>;
@@ -309,9 +306,8 @@ pub fn resolve_function_tokens(
 
         let builtin_tokens: Vec<u32> = builtin_site_names.iter()
             .map(|name| {
-                // A name not in `BUILTINS` stays `UNRESOLVED` rather than panicking (this
-                // can run at JIT compile time, where a panic aborts the VM); the call
-                // site then resolves it by name and throws `MissingSymbolException`.
+                // Resolution may run during JIT compilation. Defer a missing name to
+                // dispatch so only an executed call can raise MissingSymbolException.
                 svc.builtins().id_of(name)
                     .map_or(crate::object::tokens::UNRESOLVED, |b| b.0)
             })
