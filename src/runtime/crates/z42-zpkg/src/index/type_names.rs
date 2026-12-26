@@ -111,9 +111,10 @@ fn split_top_commas(s: &str) -> Vec<&str> {
 // - 去掉空白（旧拼写 `Pair<Int32, Int64>` 的逗号后空格）。
 
 /// 内建类型：关键字 ↔ `Std` 全名（顺序无关；`float` 是 `Std.Single`）。
-const BUILTIN_TYPES: [(&str, &str); 14] = [
+const BUILTIN_TYPES: [(&str, &str); 16] = [
     ("sbyte", "Std.SByte"), ("byte", "Std.Byte"), ("short", "Std.Int16"), ("ushort", "Std.UInt16"),
     ("int", "Std.Int32"), ("uint", "Std.UInt32"), ("long", "Std.Int64"), ("ulong", "Std.UInt64"),
+    ("nint", "Std.IntPtr"), ("nuint", "Std.UIntPtr"),
     ("float", "Std.Single"), ("double", "Std.Double"), ("bool", "Std.Boolean"), ("char", "Std.Char"),
     ("string", "Std.String"), ("object", "Std.Object"),
 ];

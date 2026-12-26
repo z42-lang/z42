@@ -222,6 +222,10 @@ public sealed class AssignTyper {
             var owner = ExprTyper.ReceiverClass(member.Target.Type());
             if (owner == null) { return true; }
             var field = this._tc._member._findField(env.Symbols, owner, member.MemberName);
+            if (field == null && StructLayout.IsPtrType(member.Target.Type()) && (member.Target.Type() is Z42InstantiatedType pi) && pi.ArgCount == 1) {
+                var elemOwner = ExprTyper.ReceiverClass(pi.TypeArgs[0]);
+                if (elemOwner != null) { field = this._tc._member._findField(env.Symbols, elemOwner, member.MemberName); }
+            }
             bool self = member.Target is BoundIdent receiver && receiver.Name == "this";
             return this._checkInstanceWrite(field, self, span, env);
         }

@@ -56,6 +56,10 @@ public sealed partial class AccessEmitter {
     }
 
     private void _storeOwnerField(BoundIdent id, FieldSymbol field, TypedReg value) {
+        if (field.IsExtern) {
+            this._emitOwnerExternWrite(field, id.Type(), value);
+            return;
+        }
         TypedReg self = new TypedReg(0, IrType.Ref);
         string root = this._ctx.OwnerStructName;
         Z42Type type = this._ctx.ConcreteUnionType(id.Type());
@@ -76,6 +80,7 @@ public sealed partial class AccessEmitter {
     }
 
     private void _storeMember(BoundMember member, TypedReg value) {
+        if (this._tryEmitNativeWrite(member, value)) { return; }
         Z42Type receiver = member.Target.Type();
         // 嵌套结构体的叶子写入要沿原存储寻址。先把接收者读成独立值会写入副本。
         if (this._ee._isBlobStruct(receiver)) {

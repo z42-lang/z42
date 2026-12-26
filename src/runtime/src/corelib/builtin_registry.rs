@@ -33,6 +33,7 @@ const TYPED: &[&[abi::BuiltinDesc]] = &[
     #[cfg(not(feature = "net"))]
     crate::corelib::net::unsupported::net::DESCS,
     crate::corelib::core::array::typed::DESCS,
+    crate::corelib::core::interop::typed::DESCS,
     crate::exec::SEMANTIC_BUILTIN_DESCS,
     crate::exec::UNION_FRAME_DESCS,
     crate::exec::UNION_FRAME_STORE,

@@ -488,6 +488,19 @@ public sealed partial class MemberResolver {
                 Z42Type gret = MemberResolver._substGeneric(itGetter.Signature.Ret, instT);
                 return BoundCall.Instance(target, itDef.Name(), "get_" + m.Name, new BoundExpr[0], 0, itGetter.Signature, m.Span, gret);
             }
+            // `Ptr<T>.Field` 编译期字段穿透：Ptr<T> 自身成员（Address/IsNull 等）优先，未命中时查 T 的非静态字段。
+            if (StructLayout.IsPtrType(instT) && instT.ArgCount == 1) {
+                Z42Type elemT = instT.TypeArgs[0];
+                Z42ClassType elemCt = ExprTyper.ReceiverClass(elemT);
+                if (elemCt != null && elemCt.IsStruct && !elemCt.IsBuiltinType()) {
+                    FieldSymbol pfs = this._findField(env.Symbols, elemCt, m.Name);
+                    if (pfs != null && !pfs.IsStatic && !pfs.IsProp) {
+                        this._tc._access.CheckAccess(pfs.Visibility, pfs.ContainingTypeName, env, env.Symbols, "field", m.Name, m.Span);
+                        Z42Type pft = elemT is Z42InstantiatedType ei ? MemberResolver._substGeneric(pfs.FieldType, ei) : pfs.FieldType;
+                        return new BoundMember(target, m.Name, pft, m.Span);
+                    }
+                }
+            }
             // 无字段、无 getter：同非泛型类收者报 E0401（此前一律松绑定 Unknown ⇒ 后续成员全按裸名派发）。
             // 仍松绑定的两种：成员表为空的 stub（候选集不完整）；名字其实是方法（方法组取值不归这里管）。
             if ((itDef.Fields.Count() == 0 && itDef.Methods.Count() == 0)

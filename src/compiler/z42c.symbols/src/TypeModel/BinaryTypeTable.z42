@@ -123,13 +123,15 @@ public static class TypeFacts {
         if (TypeFacts._isFloatOnly(a)  || TypeFacts._isFloatOnly(b))  { return Z42ClassType.Builtin("float"); }
         if (TypeFacts._isULongName(a)  || TypeFacts._isULongName(b))  { return Z42ClassType.Builtin("ulong"); }
         if (TypeFacts._isLongName(a)   || TypeFacts._isLongName(b))   { return Z42ClassType.Builtin("long"); }
+        if (a == "nuint" || b == "nuint")                             { return Z42ClassType.Builtin("nuint"); }
+        if (a == "nint"  || b == "nint")                              { return Z42ClassType.Builtin("nint"); }
         return Z42ClassType.Builtin("int");
     }
 
     public static bool _isNumericName(string n) {
         if (n == "int" || n == "long" || n == "float" || n == "double") { return true; }
         if (n == "byte" || n == "sbyte" || n == "short" || n == "ushort") { return true; }
-        if (n == "uint" || n == "ulong") { return true; }
+        if (n == "uint" || n == "ulong" || n == "nint" || n == "nuint") { return true; }
         return false;
     }
 

@@ -345,7 +345,7 @@ pub(crate) fn type_value_arg_name(ty: &Value) -> Option<String> {
 /// interfaces — live on this descriptor. `None` for a non-constructed Type, or an
 /// instantiation no loaded package declared (an imported generic the main package instantiated:
 /// its definition's base / interface names are all there is).
-pub(super) fn instantiation_desc(ctx: &VmContext, ty: &Value) -> Option<Arc<TypeDesc>> {
+pub(crate) fn instantiation_desc(ctx: &VmContext, ty: &Value) -> Option<Arc<TypeDesc>> {
     if !matches!(read_obj_slot(ty, "__typeArgs"), Value::Array(_)) {
         return None;
     }
@@ -363,7 +363,7 @@ pub(super) fn type_handle(args: &[Value]) -> Option<Arc<TypeDesc>> {
 }
 
 /// [`type_handle`] for a single receiver — the typed-builtin shape (P1-8 批次 1)。
-pub(super) fn type_handle_of(ty: &Value) -> Option<Arc<TypeDesc>> {
+pub(crate) fn type_handle_of(ty: &Value) -> Option<Arc<TypeDesc>> {
     match ty {
         Value::Object(rc) => {
             let obj = rc.borrow();

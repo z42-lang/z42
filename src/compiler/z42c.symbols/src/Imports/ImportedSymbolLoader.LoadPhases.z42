@@ -133,6 +133,10 @@ public static partial class ImportedSymbolLoader {
                 nct.IsRecord = cl.IsRecord;
                 nct.IsMustDispose = cl.IsMustDispose;
                 HandlerRegistry.ApplyStructLayoutSpec(nct, cl.StructLayoutSpec);
+                if (cl.NativePlaneSpec != null && cl.NativePlaneSpec != "") {
+                    nct.HasNativePlane = true;
+                    nct.NativePlaneSpec = cl.NativePlaneSpec;
+                }
                 // 类侧关联类型绑定（zbc 1.42，assoc-type-crosspkg）：`class IntBag:IEnum{type Item=int;}` 的
                 // `Item=int` 经 TYPE assoc 块恢复 → Z42ClassType.AssocBinding*，供 ConstraintChecker 使用点
                 // 跨包匹配（`AssocBindingOf` 不再恒空，删 IsImported 守卫后跨包错绑定/缺绑定才报得出）。

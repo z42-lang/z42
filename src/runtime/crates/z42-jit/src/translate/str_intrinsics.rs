@@ -9,7 +9,7 @@ const STR_INTRINSICS_SUPPORTED: bool = cfg!(target_pointer_width = "64");
 fn intrinsic_argc(k: IrStrIntrinsic) -> usize {
     match k {
         IrStrIntrinsic::Length | IrStrIntrinsic::ByteLength => 1,
-        IrStrIntrinsic::CharAt => 2,
+        IrStrIntrinsic::CharAt | IrStrIntrinsic::ByteAt => 2,
         IrStrIntrinsic::None => 0,
     }
 }
@@ -78,7 +78,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .builder
             .ins()
             .band_imm_s(bits, self.layout.str_handle_addr_mask as i64);
-        if k != IrStrIntrinsic::ByteLength {
+        if !matches!(k, IrStrIntrinsic::ByteLength | IrStrIntrinsic::ByteAt) {
             let tflags = self
                 .builder
                 .ins()
@@ -115,6 +115,23 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     .uload8(types::I32, flags, at, self.layout.str_data_offset);
                 let dst_addr = reg_addr(self.builder, self.regs_base, dst);
                 store_const_tag(self.builder, dst_addr, TAG_CHAR, byte);
+            }
+            IrStrIntrinsic::ByteAt => {
+                let idx_reg = operands[1];
+                let idx = if self.is_promoted(idx_reg) {
+                    read_promoted(self.builder, idx_reg)
+                } else {
+                    let idx_addr = reg_addr(self.builder, self.regs_base, idx_reg);
+                    load_payload_i64(self.builder, idx_addr)
+                };
+                let in_range = self.builder.ins().icmp(IntCC::UnsignedLessThan, idx, len);
+                self.continue_if(in_range, slow_blk);
+                let at = self.builder.ins().iadd(hdr, idx);
+                let byte = self
+                    .builder
+                    .ins()
+                    .uload8(types::I64, flags, at, self.layout.str_data_offset);
+                self.store_promoted_or_i64(dst, byte);
             }
             IrStrIntrinsic::None => {}
         }

@@ -3,26 +3,26 @@
 namespace Z42.Core;
 
 public static class PrimitiveTypes {
-    // 码序（0..13）：sbyte short int long byte ushort uint ulong float double bool char string object。
+    // 码序（0..15）：sbyte short int long byte ushort uint ulong float double bool char string object nint nuint。
     private static string[] _fq = new string[]{
         "Std.SByte", "Std.Int16", "Std.Int32", "Std.Int64",
         "Std.Byte", "Std.UInt16", "Std.UInt32", "Std.UInt64",
         "Std.Single", "Std.Double", "Std.Boolean", "Std.Char",
-        "Std.String", "Std.Object"
+        "Std.String", "Std.Object", "Std.IntPtr", "Std.UIntPtr"
     };
 
     private static string[] _wrap = new string[]{
         "SByte", "Int16", "Int32", "Int64",
         "Byte", "UInt16", "UInt32", "UInt64",
         "Single", "Double", "Boolean", "Char",
-        "String", "Object"
+        "String", "Object", "IntPtr", "UIntPtr"
     };
 
     private static string[] _kw = new string[]{
         "sbyte", "short", "int", "long",
         "byte", "ushort", "uint", "ulong",
         "float", "double", "bool", "char",
-        "string", "object"
+        "string", "object", "nint", "nuint"
     };
 
     // 任意拼写（关键字 / BCL 包装名 / Std.* 全限定名，可带尾部 `?`）→ canonical 关键字名。
@@ -66,6 +66,7 @@ public static class PrimitiveTypes {
                 if (s == "UInt64") { return "ulong"; }
                 return s;
             }
+            if (c0 == 'I' && s == "IntPtr") { return "nint"; }
             if (c0 == 'S') {
                 if (s == "String") { return "string"; }
                 if (s == "Single") { return "float"; }
@@ -75,11 +76,15 @@ public static class PrimitiveTypes {
             if (c0 == 'O' && s == "Object") { return "object"; }
             return s;
         }
-        if (len == 7 && c0 == 'B' && s == "Boolean") { return "bool"; }
+        if (len == 7) {
+            if (c0 == 'B' && s == "Boolean") { return "bool"; }
+            if (c0 == 'U' && s == "UIntPtr") { return "nuint"; }
+            return s;
+        }
         return s;
     }
 
-    // canonical 关键字名 → 内建码（0..13；非内建返回 -1）。
+    // canonical 关键字名 → 内建码（0..15；非内建返回 -1）。
     public static int Code(string canon) {
         if (canon == null) { return -1; }
         int len = canon.Length;
@@ -92,6 +97,7 @@ public static class PrimitiveTypes {
             if (c0 == 'l' && canon == "long") { return 3; }
             if (c0 == 'u' && canon == "uint") { return 6; }
             if (c0 == 'c' && canon == "char") { return 11; }
+            if (c0 == 'n' && canon == "nint") { return 14; }
             return -1;
         }
         if (len == 5) {
@@ -99,6 +105,7 @@ public static class PrimitiveTypes {
             if (c0 == 's') { if (canon == "short") { return 1; } if (canon == "sbyte") { return 0; } return -1; }
             if (c0 == 'u' && canon == "ulong") { return 7; }
             if (c0 == 'f' && canon == "float") { return 8; }
+            if (c0 == 'n' && canon == "nuint") { return 15; }
             return -1;
         }
         if (len == 6) {
@@ -112,6 +119,10 @@ public static class PrimitiveTypes {
         return -1;
     }
 
+    public static bool IsScalarCode(int c)  { return (c >= 0 && c <= 11) || c == 14 || c == 15; }
+    public static bool IsIntegerCode(int c) { return (c >= 0 && c <= 7) || c == 14 || c == 15; }
+    public static bool IsNumericCode(int c) { return (c >= 0 && c <= 9) || c == 11 || c == 14 || c == 15; }
+
     public static bool IsBuiltin(string name) {
         return PrimitiveTypes.Code(PrimitiveTypes.Canon(name)) >= 0;
     }
@@ -120,31 +131,27 @@ public static class PrimitiveTypes {
         return PrimitiveTypes.Code(name) >= 0;
     }
 
-    // 除 object 以外的 13 个基元/string 关键字（严格匹配源码小写关键字）。
+    // 除 object 以外的基元/string 关键字（含上下文类型名 nint / nuint）。
     public static bool IsPrimitiveKeyword(string name) {
         int c = PrimitiveTypes.Code(name);
-        return c >= 0 && c <= 12;
+        return (c >= 0 && c <= 12) || c == 14 || c == 15;
     }
 
-    // 严格匹配数值或 char 关键字（sbyte..double + char）。
+    // 严格匹配数值或 char 关键字（sbyte..double + char + nint/nuint）。
     public static bool IsNumericKeyword(string name) {
-        int c = PrimitiveTypes.Code(name);
-        return (c >= 0 && c <= 9) || c == 11;
+        return PrimitiveTypes.IsNumericCode(PrimitiveTypes.Code(name));
     }
 
     public static bool IsScalarValue(string name) {
-        int c = PrimitiveTypes.Code(PrimitiveTypes.Canon(name));
-        return c >= 0 && c <= 11;
+        return PrimitiveTypes.IsScalarCode(PrimitiveTypes.Code(PrimitiveTypes.Canon(name)));
     }
 
     public static bool IsInteger(string name) {
-        int c = PrimitiveTypes.Code(PrimitiveTypes.Canon(name));
-        return c >= 0 && c <= 7;
+        return PrimitiveTypes.IsIntegerCode(PrimitiveTypes.Code(PrimitiveTypes.Canon(name)));
     }
 
     public static bool IsNumeric(string name) {
-        int c = PrimitiveTypes.Code(PrimitiveTypes.Canon(name));
-        return (c >= 0 && c <= 9) || c == 11;
+        return PrimitiveTypes.IsNumericCode(PrimitiveTypes.Code(PrimitiveTypes.Canon(name)));
     }
 
     public static string Fq(string name) {
@@ -163,8 +170,9 @@ public static class PrimitiveTypes {
     }
 
     public static bool CanWiden(string fromCanon, string toCanon) {
-        if (fromCanon == "int")   { return toCanon == "long" || toCanon == "float" || toCanon == "double"; }
-        if (fromCanon == "long")  { return toCanon == "float" || toCanon == "double"; }
+        if (fromCanon == "int")   { return toCanon == "long" || toCanon == "nint" || toCanon == "float" || toCanon == "double"; }
+        if (fromCanon == "uint")  { return toCanon == "long" || toCanon == "ulong" || toCanon == "nuint" || toCanon == "double"; }
+        if (fromCanon == "long" || fromCanon == "nint") { return toCanon == "float" || toCanon == "double"; }
         if (fromCanon == "float") { return toCanon == "double"; }
         return false;
     }

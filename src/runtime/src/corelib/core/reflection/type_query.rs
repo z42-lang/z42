@@ -429,11 +429,11 @@ pub(super) fn is_primitive_type_name(name: &str) -> bool {
         name,
         // source-keyword forms (reflection normalizes i32→int etc.)
         "int" | "long" | "short" | "byte" | "sbyte"
-            | "uint" | "ulong" | "ushort"
+            | "uint" | "ulong" | "ushort" | "nint" | "nuint"
             | "float" | "double" | "bool" | "char"
             // BCL PascalCase struct names (well_known_names)
             | "Std.Int32" | "Std.Int64" | "Std.Int16" | "Std.SByte" | "Std.Byte"
-            | "Std.UInt16" | "Std.UInt32" | "Std.UInt64"
+            | "Std.UInt16" | "Std.UInt32" | "Std.UInt64" | "Std.IntPtr" | "Std.UIntPtr"
             | "Std.Single" | "Std.Double" | "Std.Boolean" | "Std.Char"
     )
 }

@@ -475,16 +475,16 @@ public static class Conversion {
     // 整数→浮点项（int/uint/long/ulong → float、long/ulong → double），令其落入 ExplicitNumeric。
     // char 视作 21-bit Unicode 标量：可无损进 int/uint/long/ulong/float/double。
     public static bool _widensLossless(string f, string t) {
-        if (f == "sbyte")  { return t == "short" || t == "int" || t == "long" || t == "float" || t == "double"; }
-        if (f == "byte")  { return t == "short" || t == "ushort" || t == "int" || t == "uint" || t == "long" || t == "ulong" || t == "float" || t == "double"; }
-        if (f == "short") { return t == "int" || t == "long" || t == "float" || t == "double"; }
-        if (f == "ushort") { return t == "int" || t == "uint" || t == "long" || t == "ulong" || t == "float" || t == "double"; }
-        if (f == "int") { return t == "long" || t == "double"; }                 // ✗ float（有损）
-        if (f == "uint") { return t == "long" || t == "ulong" || t == "double"; }   // ✗ float（有损）
-        if (f == "long") { return false; }                                    // ✗ float/double（有损）
-        if (f == "ulong") { return false; }                                    // ✗ float/double（有损）
+        if (f == "sbyte")  { return t == "short" || t == "int" || t == "long" || t == "nint" || t == "float" || t == "double"; }
+        if (f == "byte")  { return t == "short" || t == "ushort" || t == "int" || t == "uint" || t == "long" || t == "ulong" || t == "nint" || t == "nuint" || t == "float" || t == "double"; }
+        if (f == "short") { return t == "int" || t == "long" || t == "nint" || t == "float" || t == "double"; }
+        if (f == "ushort") { return t == "int" || t == "uint" || t == "long" || t == "ulong" || t == "nint" || t == "nuint" || t == "float" || t == "double"; }
+        if (f == "int") { return t == "long" || t == "nint" || t == "double"; }                 // ✗ float（有损）
+        if (f == "uint") { return t == "long" || t == "ulong" || t == "nuint" || t == "double"; }   // ✗ float（有损）
+        if (f == "long" || f == "nint") { return false; }                                    // ✗ float/double（有损）；nint↔long 显式转换
+        if (f == "ulong" || f == "nuint") { return false; }                                  // ✗ float/double（有损）；nuint↔ulong 显式转换
         if (f == "float") { return t == "double"; }
-        if (f == "char"){ return t == "int" || t == "uint" || t == "long" || t == "ulong" || t == "float" || t == "double"; }
+        if (f == "char"){ return t == "int" || t == "uint" || t == "long" || t == "ulong" || t == "nint" || t == "nuint" || t == "float" || t == "double"; }
         return false;
     }
 }

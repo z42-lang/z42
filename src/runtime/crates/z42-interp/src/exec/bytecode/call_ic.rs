@@ -163,7 +163,7 @@ impl Program {
                         .copied();
                     let idx_ok = match cs.str_intrinsic {
                         IrStrIntrinsic::Length | IrStrIntrinsic::ByteLength => Some(AbiValue::NULL),
-                        IrStrIntrinsic::CharAt => args_slice
+                        IrStrIntrinsic::CharAt | IrStrIntrinsic::ByteAt => args_slice
                             .get(1)
                             .and_then(|&r| regs_slice.get(r as usize))
                             .copied(),
@@ -562,7 +562,7 @@ impl Program {
                     let args_slice = unsafe { vs.args.as_slice() };
                     let idx_ok = match vs.str_intrinsic {
                         IrStrIntrinsic::Length | IrStrIntrinsic::ByteLength => Some(AbiValue::NULL),
-                        IrStrIntrinsic::CharAt => args_slice
+                        IrStrIntrinsic::CharAt | IrStrIntrinsic::ByteAt => args_slice
                             .first()
                             .and_then(|&r| regs_slice.get(r as usize))
                             .copied(),

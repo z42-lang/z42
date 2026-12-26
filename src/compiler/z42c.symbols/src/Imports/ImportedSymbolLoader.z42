@@ -606,6 +606,39 @@ private static string _fqTrimTypeArgs(string fq) {
             }
             i = i + 1;
         }
+        if (cl.NativePlaneSpec != null && cl.NativePlaneSpec != "") {
+            ImportedSymbolLoader._fillImportedExternFields(r, ct, cl.NativePlaneSpec, tps, tpc);
+        }
+    }
+
+    private static void _fillImportedExternFields(ImportedSymbols r, Z42ClassType ct, string spec, string[] tps, int tpc) {
+        int semi = spec.IndexOf(';');
+        if (semi < 0 || semi + 1 >= spec.Length) { return; }
+        string rest = spec.Substring(semi + 1);
+        while (rest.Length > 0) {
+            int comma = rest.IndexOf(',');
+            string item = comma < 0 ? rest : rest.Substring(0, comma);
+            rest = comma < 0 ? "" : rest.Substring(comma + 1);
+            int eq = item.IndexOf('=');
+            if (eq > 0) {
+                string fname = item.Substring(0, eq);
+                string rhs = item.Substring(eq + 1);
+                int c1 = rhs.IndexOf(':');
+                if (c1 > 0 && !ct.Fields.ContainsKey(fname)) {
+                    int off = 0;
+                    string afterC1 = rhs.Substring(c1 + 1);
+                    int c2 = afterC1.IndexOf(':');
+                    string vcode = c2 >= 0 ? afterC1.Substring(0, c2) : "0";
+                    string ftypeName = c2 >= 0 ? afterC1.Substring(c2 + 1) : afterC1;
+                    string vis = vcode == "1" ? "private" : vcode == "2" ? "protected" : vcode == "3" ? "internal" : "public";
+                    Z42Type ft = ImportedSymbolLoader._resolve(r, ftypeName, tps, tpc);
+                    FieldSymbol efs = new FieldSymbol(fname, vis, ft, false, ct.Name());
+                    efs.IsExtern = true;
+                    if (Int32.TryParse(rhs.Substring(0, c1), ref off)) { efs.NativeOffset = off; }
+                    ct.Fields.Put(fname, efs);
+                }
+            }
+        }
     }
 
     // `String.IndexOf(char)` 已是 bulk char[] 版（ToCharArray 一次 + ArrayGet 扫）；原来这里

@@ -1,0 +1,16 @@
+namespace Std.Runtime.InteropServices;
+
+/// 堆外原生内存的零初始化分配、清零与释放工具。
+public static class NativeMemory {
+    /// 分配 `byteCount` 字节的 16 字节对齐零初始化堆外内存，返回首地址（`0` 字节时仍返回非零可释放句柄）。
+    [Native("__native_mem_alloc_zeroed")]
+    public static extern IntPtr AllocZeroed(UIntPtr byteCount);
+
+    /// 释放由 `AllocZeroed` 分配的堆外内存；`ptr` 为 `0` 时无操作。
+    [Native("__native_mem_free")]
+    public static extern void Free(IntPtr ptr);
+
+    /// 将以 `ptr` 为首地址的 `byteCount` 字节清零；`byteCount > 0` 且 `ptr == 0` 时抛 `NullReferenceException`。
+    [Native("__native_mem_clear")]
+    public static extern void Clear(IntPtr ptr, UIntPtr byteCount);
+}

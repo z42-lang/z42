@@ -360,14 +360,23 @@ public sealed class MemberCollector {
                 FieldSymbol fsym = new FieldSymbol(fd.Name, this._sc._vis(fd.ModFlags, "private"), ft, fstatic, c.Name);
                 fsym.IsNullable = (fd.Type is NullableType);   // define-null-check-marks：`string? X;` → 读出即受检
                 fsym.IsReadonly = Mod.Has(fd.ModFlags, Mod.Readonly);   // add-readonly-fields-opt：本地字段 readonly → 优化提示
+                fsym.IsExtern = Mod.Has(fd.ModFlags, Mod.Extern);
                 if (fconst) { this._collectConstField(fd, fsym, c.Name, classConstEnv); }   // add-const-keyword：求值 + 登记 ConstVal + 诊断
                 MemberCollector._applyFieldDeclDirectives(c.Members[j], fd, fsym);
                 ct.Fields.Put(fd.Name, fsym);
 
                 // G18：实例字段记有序元数据（声明序 + TSIG 规范拼写）供 TSIG 继承字段展开；static 不入（C# 不继承合并 static）。
-                // 用 resolved Z42Type.Name() 镜像 C# TypeToString(sym.Type)：接口→裸名、Predicate<T>→Func<T,bool>、
-                // Func/Action 规范化；Unknown/Error → AST fallback（imported 包 interface 未进 ImportedSymbols 时降级）。
-                if (!fstatic) { string fsp = (ft is Z42UnknownType || ft is Z42ErrorType) ? TypeNameResolver.TsigTypeName(fd.Type) : TypeNameResolver.SurfaceTypeName(ft); ct.AddOwnField(fd.Name, fsp, this._sc._vis(fd.ModFlags, "private")); }
+                // `extern` 实例字段归属 Native 平面（不占 GC 托管槽，不入 OwnFieldNames）。
+                if (!fstatic) {
+                    string fsp = (ft is Z42UnknownType || ft is Z42ErrorType) ? TypeNameResolver.TsigTypeName(fd.Type) : TypeNameResolver.SurfaceTypeName(ft);
+                    string fvis = this._sc._vis(fd.ModFlags, "private");
+                    if (fsym.IsExtern) {
+                        ct.HasOwnExternFields = true; ct.HasNativePlane = true;
+                        ct.AddOwnExternField(fd.Name, fsp, fvis);
+                    } else {
+                        ct.AddOwnField(fd.Name, fsp, fvis);
+                    }
+                }
             } else if (mem is PropertyDecl) {
                 // 属性作为字段处理（type-checking 用；auto-property { get;/set; } 等同只读/读写字段）。
                 PropertyDecl pd = mem as PropertyDecl;

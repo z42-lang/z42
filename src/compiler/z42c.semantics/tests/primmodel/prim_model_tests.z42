@@ -101,11 +101,15 @@ void test_fq_and_wrapper_projections() {
     Assert.Equal("Std.Double",  PrimModel.Fq("double"));
     Assert.Equal("Std.String",  PrimModel.Fq("string"));
     Assert.Equal("Std.Object",  PrimModel.Fq("object"));
+    Assert.Equal("Std.IntPtr",  PrimModel.Fq("nint"));
+    Assert.Equal("Std.UIntPtr", PrimModel.Fq("nuint"));
     // Wrapper = 历史 _primWrapper。
     Assert.Equal("Int32",   PrimModel.Wrapper("int"));
     Assert.Equal("Boolean", PrimModel.Wrapper("bool"));
     Assert.Equal("Single",  PrimModel.Wrapper("float"));
     Assert.Equal("String",  PrimModel.Wrapper("string"));
+    Assert.Equal("IntPtr",  PrimModel.Wrapper("nint"));
+    Assert.Equal("UIntPtr", PrimModel.Wrapper("nuint"));
 }
 
 [Test]
@@ -114,6 +118,10 @@ void test_irtag_matches_primtag() {
     Assert.Equal(IrType.I32,  PrimModel.IrTag("int"));
     Assert.Equal(IrType.I32,  PrimModel.IrTag("Int32"));
     Assert.Equal(IrType.I64,  PrimModel.IrTag("long"));
+    Assert.Equal(IrType.I64,  PrimModel.IrTag("nint"));
+    Assert.Equal(IrType.I64,  PrimModel.IrTag("IntPtr"));
+    Assert.Equal(IrType.U64,  PrimModel.IrTag("nuint"));
+    Assert.Equal(IrType.U64,  PrimModel.IrTag("UIntPtr"));
     Assert.Equal(IrType.U8,   PrimModel.IrTag("byte"));
     Assert.Equal(IrType.F32,  PrimModel.IrTag("float"));
     Assert.Equal(IrType.F64,  PrimModel.IrTag("double"));

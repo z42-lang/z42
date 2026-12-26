@@ -1,0 +1,58 @@
+namespace Std.Runtime.InteropServices;
+
+/// 核心库内部使用的受检托管对象槽位读写原语。
+///
+/// 按类型描述符的经校验槽位序号执行零装箱标量读写与带写屏障的引用读写，不向脚本暴露 GC 堆裸地址。
+internal static class ObjectMemory {
+    /// 分配指定引用类的零初始化实例而不执行构造函数。
+    [Native("__obj_mem_alloc_uninit")]
+    internal static extern object AllocUninitialized(Type type);
+
+    /// 返回指定类型的实例字段总槽位数。
+    [Native("__obj_mem_slot_count")]
+    internal static extern int SlotCount(Type type);
+
+    /// 查找指定实例字段的槽位序号；不存在或为隐藏合成槽时返回 `-1`。
+    [Native("__obj_mem_slot_index")]
+    internal static extern int SlotIndex(Type type, string fieldName);
+
+    /// 按槽位读取整数标量字段（统一符号/零扩展为 64 位整数）。
+    [Native("__obj_mem_read_i64")]
+    internal static extern long ReadI64(object obj, int slot);
+
+    /// 按槽位读取浮点标量字段（`float` 自动提升为 `double`）。
+    [Native("__obj_mem_read_f64")]
+    internal static extern double ReadF64(object obj, int slot);
+
+    /// 按槽位读取布尔标量字段。
+    [Native("__obj_mem_read_bool")]
+    internal static extern bool ReadBool(object obj, int slot);
+
+    /// 按槽位读取字符标量字段。
+    [Native("__obj_mem_read_char")]
+    internal static extern char ReadChar(object obj, int slot);
+
+    /// 按槽位读取托管引用字段。
+    [Native("__obj_mem_read_ref")]
+    internal static extern object ReadRef(object obj, int slot);
+
+    /// 按槽位写入整数标量字段（按目标字段物理宽度截断存储）。
+    [Native("__obj_mem_write_i64")]
+    internal static extern void WriteI64(object obj, int slot, long value);
+
+    /// 按槽位写入浮点标量字段（`float` 字段自动降精度存储）。
+    [Native("__obj_mem_write_f64")]
+    internal static extern void WriteF64(object obj, int slot, double value);
+
+    /// 按槽位写入布尔标量字段。
+    [Native("__obj_mem_write_bool")]
+    internal static extern void WriteBool(object obj, int slot, bool value);
+
+    /// 按槽位写入字符标量字段。
+    [Native("__obj_mem_write_char")]
+    internal static extern void WriteChar(object obj, int slot, char value);
+
+    /// 按槽位写入托管引用字段，自动触发并发增量与分代写屏障。
+    [Native("__obj_mem_write_ref")]
+    internal static extern void WriteRef(object obj, int slot, object value);
+}

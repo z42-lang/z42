@@ -58,6 +58,7 @@ fn to_jit_str_intrinsic(k: StrIntrinsic) -> IrStrIntrinsic {
         StrIntrinsic::Length => IrStrIntrinsic::Length,
         StrIntrinsic::CharAt => IrStrIntrinsic::CharAt,
         StrIntrinsic::ByteLength => IrStrIntrinsic::ByteLength,
+        StrIntrinsic::ByteAt => IrStrIntrinsic::ByteAt,
     }
 }
 

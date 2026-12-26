@@ -96,7 +96,9 @@ pub(crate) fn is_integer_class(cn: &str) -> bool {
     matches!(cn,
         "Std.Int32" | "Std.Int64" | "Std.Int16" | "Std.SByte"
         | "Std.Byte" | "Std.UInt16" | "Std.UInt32" | "Std.UInt64"
+        | "Std.IntPtr" | "Std.UIntPtr"
         | "Int32" | "Int64" | "Int16" | "SByte"
-        | "Byte" | "UInt16" | "UInt32" | "UInt64")
+        | "Byte" | "UInt16" | "UInt32" | "UInt64"
+        | "IntPtr" | "UIntPtr")
 }
 

@@ -1,0 +1,125 @@
+// `extern` 字段与 `Ptr<T>` 内存映射契约检查（E0923 / NativeInteropInvalid）。
+namespace Z42.Symbols;
+
+using Z42.Core;
+using Z42.Syntax;
+
+public sealed partial class DeclEnforcer {
+
+    internal void CheckPackageNativeInterop(SymbolTable table, CompilationUnit[] cus, int cuCount) {
+        StructLayout sl = null;
+        for (int ci = 0; ci < cuCount; ci++) {
+            CompilationUnit cu = cus[ci];
+            if (cu == null) { continue; }
+            SymbolTable sv = table.WithScopeOf(cu);
+            for (int di = 0; di < cu.DeclCount; di++) {
+                Decl d = this._sc._unwrap(cu.Decls[di]);
+                if (d is ClassDecl c) {
+                    sl = this._niCheckClass(sv, c, sl);
+                } else if (d is MethodDecl f) {
+                    sl = this._niCheckMethodOrFuncTypes(sv, f.RetType, f.Params, f.ParamCount, f.TypeParams, sl);
+                }
+            }
+        }
+    }
+
+    private StructLayout _niEnsureLayout(SymbolTable sv, StructLayout sl) {
+        return sl != null ? sl : StructLayout.BuildFromSymbols(sv);
+    }
+
+    private StructLayout _niCheckClass(SymbolTable sv, ClassDecl c, StructLayout sl) {
+        bool isStruct = c.Kind == "struct";
+        bool isStatic = Mod.Has(c.ModFlags, Mod.Static);
+        bool isGeneric = c.TypeParams.Count > 0;
+        Z42ClassType ct = (c.Kind == "class" || isStruct) ? sv.LocalClassOf(sv.ScopeNs, c) : null;
+        bool isPtrSelf = ct != null && ct.Fqn() == "Std.Runtime.InteropServices.Ptr";
+        if (ct != null && ct.HasOwnExternFields && ct.HasExplicitStructLayout && ct.LayoutKind == StructLayoutMode.Auto) {
+            Span tsp = ct.LayoutSpan != null ? ct.LayoutSpan : c.Span;
+            this._sc.Diags.Error(DiagnosticCodes.NativeInteropInvalid,
+                "`extern`-bearing class `" + c.Name + "` cannot use `LayoutKind.Auto` on its native plane", tsp);
+        }
+        for (int j = 0; j < c.MemberCount; j++) {
+            Decl mem = this._sc._unwrap(c.Members[j]);
+            if (mem is FieldDecl fd) {
+                sl = this._niCheckField(sv, c, ct, fd, isStruct, isStatic, isGeneric, isPtrSelf, sl);
+            } else if (mem is MethodDecl md && !isPtrSelf) {
+                sl = this._niCheckMethodOrFuncTypes(sv, md.RetType, md.Params, md.ParamCount, md.TypeParams, sl);
+            } else if (mem is PropertyDecl pd && !isPtrSelf) {
+                sl = this._niCheckTypeExprPtr(sv, pd.Type, c.TypeParams.Names, c.TypeParams.Count, sl);
+            }
+        }
+        return sl;
+    }
+
+    private StructLayout _niCheckField(SymbolTable sv, ClassDecl c, Z42ClassType ct, FieldDecl fd,
+                                       bool isStruct, bool isStatic, bool isGeneric, bool isPtrSelf, StructLayout sl) {
+        if (!isPtrSelf) {
+            sl = this._niCheckTypeExprPtr(sv, fd.Type, c.TypeParams.Names, c.TypeParams.Count, sl);
+        }
+        if (!Mod.Has(fd.ModFlags, Mod.Extern)) { return sl; }
+        if (isStruct || isStatic || isGeneric) {
+            this._sc.Diags.Error(DiagnosticCodes.NativeInteropInvalid,
+                "`extern` field `" + c.Name + "." + fd.Name + "` is only allowed on non-static, non-generic `class` declarations",
+                fd.Span);
+            return sl;
+        }
+        if (Mod.Has(fd.ModFlags, Mod.Static | Mod.Const)) {
+            this._sc.Diags.Error(DiagnosticCodes.NativeInteropInvalid,
+                "`extern` field `" + c.Name + "." + fd.Name + "` cannot be `static` or `const`", fd.Span);
+            return sl;
+        }
+        if (fd.HasInit) {
+            this._sc.Diags.Error(DiagnosticCodes.NativeInteropInvalid,
+                "`extern` field `" + c.Name + "." + fd.Name + "` cannot have a managed initializer", fd.Span);
+        }
+        if (ct != null) {
+            FieldSymbol fs = ct.Fields.Get(fd.Name) as FieldSymbol;
+            if (fs != null) {
+                sl = this._niEnsureLayout(sv, sl);
+                if (!sl.IsUnmanagedNativeType(fs.FieldType, 0)) {
+                    this._sc.Diags.Error(DiagnosticCodes.NativeInteropInvalid,
+                        "`extern` field `" + c.Name + "." + fd.Name + "` has type `" + Z42Type.DiagName(fs.FieldType)
+                        + "`, which must be an unmanaged non-`Auto` value type", fd.Type.Span);
+                }
+            }
+        }
+        return sl;
+    }
+
+    private StructLayout _niCheckMethodOrFuncTypes(SymbolTable sv, TypeExpr retType, Param[] ps, int pCount,
+                                                   TypeParamList tps, StructLayout sl) {
+        string[] tpn = tps != null ? tps.Names : new string[0];
+        int tpc = tps != null ? tps.Count : 0;
+        if (retType != null) { sl = this._niCheckTypeExprPtr(sv, retType, tpn, tpc, sl); }
+        for (int i = 0; i < pCount; i++) {
+            if (ps[i] != null && ps[i].Type != null) {
+                sl = this._niCheckTypeExprPtr(sv, ps[i].Type, tpn, tpc, sl);
+            }
+        }
+        return sl;
+    }
+
+    private StructLayout _niCheckTypeExprPtr(SymbolTable sv, TypeExpr te, string[] tp, int tpc, StructLayout sl) {
+        if (te == null) { return sl; }
+        if (te is NullableType nt) { return this._niCheckTypeExprPtr(sv, nt.Inner, tp, tpc, sl); }
+        if (te is ArrayType at) { return this._niCheckTypeExprPtr(sv, at.Elem, tp, tpc, sl); }
+        if (te is NamedType named) {
+            for (int i = 0; i < named.ArgCount; i++) {
+                sl = this._niCheckTypeExprPtr(sv, named.Args[i], tp, tpc, sl);
+            }
+            if (named.ArgCount == 1) {
+                Z42Type resolved = sv.ResolveTypeP(named, tp, tpc);
+                if (StructLayout.IsPtrType(resolved) && (resolved is Z42InstantiatedType inst) && inst.ArgCount == 1) {
+                    Z42Type target = inst.TypeArgs[0];
+                    sl = this._niEnsureLayout(sv, sl);
+                    if (!sl.IsUnmanagedNativeType(target, 0)) {
+                        this._sc.Diags.Error(DiagnosticCodes.NativeInteropInvalid,
+                            "`Ptr<" + Z42Type.DiagName(target) + ">` requires an unmanaged non-`Auto` value type argument",
+                            named.Span);
+                    }
+                }
+            }
+        }
+        return sl;
+    }
+}

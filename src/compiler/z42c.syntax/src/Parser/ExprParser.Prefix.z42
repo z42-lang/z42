@@ -13,7 +13,10 @@ public sealed partial class ExprParser {
     private Expr _parseCastPrefix(Token t, int k) {
         // C 风格强制转换 `(Type)expr`：`( 类型关键字 )` 无歧义（类型关键字不能作值）。
         // 用户类 cast `(C)x` 留 `as`（避免与 `(expr)` 歧义）。操作数按一元优先级（85）绑定。
-        if (k == TokenKind.LParen && this._p._isTypeKeyword(this._p._peekAt(1).Kind)
+        if (k == TokenKind.LParen
+            && (this._p._isTypeKeyword(this._p._peekAt(1).Kind)
+                || (this._p._peekAt(1).Kind == TokenKind.Identifier
+                    && (this._p._peekAt(1).Text == "nint" || this._p._peekAt(1).Text == "nuint")))
             && this._p._peekAt(2).Kind == TokenKind.RParen) {
             this._p._advance();
             TypeExpr ct = this._p._typeP._parseType();

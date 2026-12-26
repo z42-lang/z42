@@ -66,7 +66,7 @@ public sealed partial class ClassDescBuilder {
         var cd = this._classHeader(c, declarationAttrs != null, ref baseRef, ref reflectionBase);
         var owner = this._declaredClass(c);
         declarationAttrs = this._classFields(cd, c, owner, declarationAttrs);
-        ClassDescBuilder._classAttributes(cd, owner, declarationAttrs, baseRef, reflectionBase);
+        this._classAttributes(cd, owner, declarationAttrs, baseRef, reflectionBase);
         this._classInterfaces(cd, c, owner);
         ClassDescBuilder._classFlags(cd, c, hasRecord);
         this._classLayout(cd, c.Kind == "struct");
@@ -121,8 +121,8 @@ public sealed partial class ClassDescBuilder {
         return cd;
     }
 
-    private static void _classAttributes(IrClassDesc cd, Z42ClassType owner, IrAttrRef[] attrs,
-                                         string baseRef, string reflectionBase) {
+    private void _classAttributes(IrClassDesc cd, Z42ClassType owner, IrAttrRef[] attrs,
+                                  string baseRef, string reflectionBase) {
         if (attrs != null) { cd.Attrs = attrs; }
         if (reflectionBase != "") {
             cd.Attrs = ClassDescBuilder._appendAttrRef(cd.Attrs, "$ReflectionBase", reflectionBase);
@@ -137,6 +137,13 @@ public sealed partial class ClassDescBuilder {
             string layoutSpec = HandlerRegistry.EncodeStructLayoutSpec(owner);
             if (layoutSpec != "") {
                 cd.Attrs = ClassDescBuilder._appendAttrRef(cd.Attrs, IrStructLayout.Sentinel, layoutSpec);
+            }
+        }
+        if (owner != null && owner.HasNativePlane && this._g.Layouts != null
+                && !IrNativePlane.Has(cd.Attrs, cd.Attrs.Length)) {
+            string nativeSpec = this._g.Layouts.EncodeNativePlaneSpec(owner);
+            if (nativeSpec != "") {
+                cd.Attrs = ClassDescBuilder._appendAttrRef(cd.Attrs, IrNativePlane.Sentinel, nativeSpec);
             }
         }
         cd.AttrCount = cd.Attrs.Length;

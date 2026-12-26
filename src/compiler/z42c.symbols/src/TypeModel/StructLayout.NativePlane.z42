@@ -1,0 +1,296 @@
+// 双平面类（含 `extern` 实例字段）的堆外 Native 平面布局计算、跨包 `$NativePlane` 编解码，
+// 以及 `unmanaged` 非 `Auto` 值类型校验（`extern` 字段与 `Ptr<T>` 共用）。
+namespace Z42.Symbols;
+
+using Z42.Core;
+using Z42.IR;
+
+public sealed partial class StructLayout {
+    private StrMap _nativeCache;   // classKey → StructLayoutInfo（Native 平面布局）
+    private StrMap _baseKeys;      // classKey → baseClassKey（供 NativeLayout 继承续排）
+
+    private void _initNativePlanes(SymbolTable table, StrMap owner, string[] keys) {
+        int ni = 0;
+        while (ni < keys.Length) {
+            Z42ClassType ct = owner.Get(keys[ni]) as Z42ClassType;
+            if (ct != null && ct.HasNativePlane) {
+                Z42ClassType baseCt = table.BaseOf(ct);
+                if (baseCt != null && baseCt.HasNativePlane) {
+                    this._baseKeys.Put(keys[ni], new StrBox(LayoutKey.OfClass(baseCt)));
+                }
+            }
+            ni = ni + 1;
+        }
+        int nj = 0;
+        while (nj < keys.Length) {
+            Z42ClassType ct = owner.Get(keys[nj]) as Z42ClassType;
+            if (ct != null && ct.HasNativePlane) { this.NativeLayoutOf(keys[nj]); }
+            nj = nj + 1;
+        }
+    }
+
+    public StructLayoutInfo NativeLayoutOf(string classKey) {
+        if (classKey == null || classKey == "") { return null; }
+        string key = LayoutKey.Norm(classKey);
+        StructLayoutInfo hit = this._nativeCache.Get(key) as StructLayoutInfo;
+        if (hit != null) { return hit; }
+        if (this._base != null) {
+            StructLayoutInfo bhit = this._base._nativeCache.Get(key) as StructLayoutInfo;
+            if (bhit != null) { return bhit; }
+        }
+        Z42ClassType ct = this.OwnerOf(key);
+        if (ct == null || !ct.HasNativePlane) { return null; }
+        if (ct.IsImported && ct.NativePlaneSpec != "") {
+            StructLayoutInfo decoded = this._decodeNativePlane(key, ct.NativePlaneSpec);
+            this._nativeCache.Put(key, decoded);
+            return decoded;
+        }
+        StructLayoutInfo computed = this._computeNativeLayout(key, ct);
+        this._nativeCache.Put(key, computed);
+        return computed;
+    }
+
+    public int NativeFieldOffset(string classKey, string fieldName) {
+        StructLayoutInfo li = this.NativeLayoutOf(classKey);
+        if (li == null) { return -1; }
+        int idx = li.FieldIndexOf(fieldName);
+        return idx >= 0 ? li.FieldOffsets[idx] : -1;
+    }
+
+    public string EncodeNativePlaneSpec(Z42ClassType ct) {
+        if (ct == null || !ct.HasNativePlane) { return ""; }
+        StructLayoutInfo li = this.NativeLayoutOf(LayoutKey.OfClass(ct));
+        if (li == null) { return ""; }
+        string s = li.Size.ToString() + ":" + li.Align.ToString() + ";";
+        for (int i = 0; i < li.FieldCount; i++) {
+            if (i > 0) { s = s + ","; }
+            FieldSymbol fs = ct.Fields.Get(li.FieldNames[i]) as FieldSymbol;
+            string vcode = StructLayout._visToCode(fs != null ? fs.Visibility : "public");
+            s = s + li.FieldNames[i] + "=" + li.FieldOffsets[i].ToString() + ":" + vcode + ":" + li.FieldTypeNames[i];
+        }
+        return s;
+    }
+
+    private StructLayoutInfo _computeNativeLayout(string key, Z42ClassType ct) {
+        StructLayoutInfo info = new StructLayoutInfo(key);
+        int baseSize = 0;
+        int baseAlign = 1;
+        StrBox bk = this._baseKeys != null ? this._baseKeys.Get(key) as StrBox : null;
+        if (bk != null && bk.Value != "") {
+            StructLayoutInfo bli = this.NativeLayoutOf(bk.Value);
+            if (bli != null) {
+                for (int bi = 0; bi < bli.FieldCount; bi++) {
+                    info.AddField(bli.FieldNames[bi], bli.FieldOffsets[bi], bli.FieldSizes[bi],
+                                  bli.FieldKinds[bi], bli.FieldTypeNames[bi]);
+                }
+                baseSize = bli.Size;
+                baseAlign = bli.Align > 0 ? bli.Align : 1;
+            }
+        }
+        int n = ct.OwnExternFieldCount;
+        int[] sizes = new int[n];
+        int[] aligns = new int[n];
+        int[] kinds = new int[n];
+        string[] ftypes = new string[n];
+        int maxAlign = baseAlign;
+        for (int i = 0; i < n; i++) {
+            string fname = ct.OwnExternFieldNames[i];
+            FieldSymbol fs = ct.Fields.Get(fname) as FieldSymbol;
+            string ft = fs != null ? LayoutKey.Of(fs.FieldType) : ct.OwnExternFieldSpellings[i];
+            if (ft == "") { ft = ct.OwnExternFieldSpellings[i]; }
+            ftypes[i] = ft;
+            int sz = 8; int al = 8; int k = StructLeafKind.Prim;
+            this._measureNativeField(ft, fs != null ? fs.FieldType : null, ref sz, ref al, ref k);
+            if (ct.LayoutPack > 0 && ct.LayoutPack < al) { al = ct.LayoutPack; }
+            sizes[i] = sz; aligns[i] = al; kinds[i] = k;
+            if (al > maxAlign) { maxAlign = al; }
+        }
+        if (ct.LayoutAlign > maxAlign) { maxAlign = ct.LayoutAlign; }
+        int endExtent = StructLayout._placeNativeFields(ct, info, ftypes, sizes, aligns, kinds, n, baseSize);
+        info.Align = maxAlign;
+        info.Size = ct.LayoutSize > endExtent ? ct.LayoutSize : StructLayout._alignUp(endExtent, maxAlign);
+        return info;
+    }
+
+    private static int _placeNativeFields(Z42ClassType ct, StructLayoutInfo info, string[] ftypes,
+                                          int[] sizes, int[] aligns, int[] kinds, int n, int baseSize) {
+        int mode = ct.HasExplicitStructLayout ? ct.LayoutKind : StructLayoutMode.Sequential;
+        int endExtent = baseSize;
+        if (mode == StructLayoutMode.CUnion) {
+            for (int i = 0; i < n; i++) {
+                info.AddField(ct.OwnExternFieldNames[i], baseSize, sizes[i], kinds[i], ftypes[i]);
+                if (baseSize + sizes[i] > endExtent) { endExtent = baseSize + sizes[i]; }
+            }
+            return endExtent;
+        }
+        if (mode == StructLayoutMode.Explicit) {
+            for (int i = 0; i < n; i++) {
+                FieldSymbol fs = ct.Fields.Get(ct.OwnExternFieldNames[i]) as FieldSymbol;
+                int off = (fs != null && fs.HasExplicitOffset) ? fs.ExplicitOffset : baseSize;
+                info.AddField(ct.OwnExternFieldNames[i], off, sizes[i], kinds[i], ftypes[i]);
+                if (off + sizes[i] > endExtent) { endExtent = off + sizes[i]; }
+            }
+            return endExtent;
+        }
+        int cur = baseSize;
+        for (int i = 0; i < n; i++) {
+            cur = StructLayout._alignUp(cur, aligns[i]);
+            info.AddField(ct.OwnExternFieldNames[i], cur, sizes[i], kinds[i], ftypes[i]);
+            cur = cur + sizes[i];
+        }
+        return cur > endExtent ? cur : endExtent;
+    }
+
+    private void _measureNativeField(string ft, Z42Type resolved, ref int sz, ref int al, ref int k) {
+        if (StructLayout.IsPtrType(resolved) || StructLayout.IsPtrTypeName(ft)) {
+            sz = 8; al = 8; k = StructLeafKind.Struct; return;
+        }
+        if (resolved != null && (resolved is Z42ClassType) && (resolved as Z42ClassType).IsEnum) {
+            sz = 8; al = 8; k = StructLeafKind.Prim; return;
+        }
+        string canon = PrimModel.Canon(ft);
+        if (StructLayout._isPrim(canon)) {
+            sz = StructLayout.LeafSize(canon, StructLeafKind.Prim);
+            al = sz; k = StructLeafKind.Prim; return;
+        }
+        if (this.IsStructType(ft)) {
+            StructLayoutInfo sub = this.LayoutOf(ft);
+            sz = sub.Size; al = sub.Align > 0 ? sub.Align : 1; k = StructLeafKind.Struct; return;
+        }
+        sz = 8; al = 8; k = StructLeafKind.Prim;
+    }
+
+    private StructLayoutInfo _decodeNativePlane(string key, string spec) {
+        StructLayoutInfo info = new StructLayoutInfo(key);
+        int semi = spec.IndexOf(';');
+        string head = semi >= 0 ? spec.Substring(0, semi) : spec;
+        int colon = head.IndexOf(':');
+        if (colon > 0) {
+            int sz = 0; int al = 1;
+            if (StructLayout._tryParseNonNeg(head.Substring(0, colon), ref sz)) { info.Size = sz; }
+            if (StructLayout._tryParseNonNeg(head.Substring(colon + 1), ref al)) { info.Align = al > 0 ? al : 1; }
+        }
+        if (semi < 0 || semi + 1 >= spec.Length) { return info; }
+        string rest = spec.Substring(semi + 1);
+        while (rest.Length > 0) {
+            int comma = rest.IndexOf(',');
+            string item = comma < 0 ? rest : rest.Substring(0, comma);
+            rest = comma < 0 ? "" : rest.Substring(comma + 1);
+            this._decodeNativeFieldItem(info, item);
+        }
+        return info;
+    }
+
+    private void _decodeNativeFieldItem(StructLayoutInfo info, string item) {
+        int eq = item.IndexOf('=');
+        if (eq <= 0) { return; }
+        string fname = item.Substring(0, eq);
+        string rhs = item.Substring(eq + 1);
+        int c1 = rhs.IndexOf(':');
+        if (c1 <= 0) { return; }
+        int off = 0;
+        if (!StructLayout._tryParseNonNeg(rhs.Substring(0, c1), ref off)) { return; }
+        string afterC1 = rhs.Substring(c1 + 1);
+        int c2 = afterC1.IndexOf(':');
+        string ftype = c2 >= 0 ? afterC1.Substring(c2 + 1) : afterC1;
+        int sz = 8; int al = 8; int k = StructLeafKind.Prim;
+        this._measureNativeField(ftype, null, ref sz, ref al, ref k);
+        info.AddField(fname, off, sz, k, ftype);
+    }
+
+    public static bool IsPtrType(Z42Type t) {
+        if (t is Z42InstantiatedType inst) {
+            return inst.Def != null && inst.Def.Fqn() == "Std.Runtime.InteropServices.Ptr";
+        }
+        if (t is Z42ClassType ct) {
+            return ct.Fqn() == "Std.Runtime.InteropServices.Ptr";
+        }
+        return false;
+    }
+
+    public static bool IsPtrTypeName(string name) {
+        return name != null && (name.StartsWith("Std.Runtime.InteropServices.Ptr<") || name == "Std.Runtime.InteropServices.Ptr");
+    }
+
+    // 校验 `t` 是否满足堆外内存映射（`extern` 字段或 `Ptr<T>`）的 `unmanaged` 且非 `Auto` 值类型契约。
+    public bool IsUnmanagedNativeType(Z42Type t, int depth) {
+        if (t == null || depth > 16) { return false; }
+        if (t is Z42GenericParamType || t is Z42ArrayType || t is Z42InterfaceType || t is Z42FuncType) { return false; }
+        if (StructLayout.IsPtrType(t)) {
+            if (t is Z42InstantiatedType pi && pi.ArgCount == 1) {
+                return this.IsUnmanagedNativeType(pi.TypeArgs[0], depth + 1);
+            }
+            return false;
+        }
+        if (t is Z42ClassType ct) {
+            if (ct.IsEnum) { return true; }
+            if (PrimitiveTypes.IsScalarCode(ct.PrimCode())) { return true; }
+            if (!ct.IsStruct) { return false; }
+            if (ct.UnionCases != null || ct.LayoutKind == StructLayoutMode.Auto) { return false; }
+            string lk = LayoutKey.OfClass(ct);
+            StructLayoutInfo li = this.LayoutOf(lk);
+            if (li == null || li.RefLeafCount > 0 || li.HasTaggedReferences) { return false; }
+            return this._noAutoNestedStruct(li, depth + 1);
+        }
+        if (t is Z42InstantiatedType inst) {
+            Z42ClassType def = inst.Def;
+            if (def == null || !def.IsStruct || def.UnionCases != null || def.LayoutKind == StructLayoutMode.Auto) { return false; }
+            string lk = LayoutKey.Of(inst);
+            StructLayoutInfo li = this.LayoutOf(lk);
+            if (li == null || li.RefLeafCount > 0 || li.HasTaggedReferences) { return false; }
+            return this._noAutoNestedStruct(li, depth + 1);
+        }
+        return false;
+    }
+
+    public int UnmanagedSizeOf(Z42Type t) {
+        if (t == null) { return 0; }
+        if (StructLayout.IsPtrType(t)) { return 8; }
+        if (t is Z42ClassType ct) {
+            if (ct.IsEnum) { return 8; }
+            if (PrimitiveTypes.IsScalarCode(ct.PrimCode())) {
+                return StructLayout.LeafSize(ct.CanonName(), StructLeafKind.Prim);
+            }
+            if (ct.IsStruct) { return this.LayoutOf(LayoutKey.OfClass(ct)).Size; }
+        }
+        if (t is Z42InstantiatedType inst && inst.Def != null && inst.Def.IsStruct) {
+            return this.LayoutOf(LayoutKey.Of(inst)).Size;
+        }
+        return 0;
+    }
+
+    private bool _noAutoNestedStruct(StructLayoutInfo li, int depth) {
+        if (depth > 16) { return false; }
+        for (int i = 0; i < li.FieldCount; i++) {
+            if (li.FieldKinds[i] == StructLeafKind.Struct) {
+                string fn = li.FieldTypeNames[i];
+                if (StructLayout.IsPtrTypeName(fn)) { continue; }
+                Z42ClassType subCt = this.OwnerOf(fn);
+                if (subCt != null && subCt.LayoutKind == StructLayoutMode.Auto) { return false; }
+                StructLayoutInfo sub = this.LayoutOf(fn);
+                if (sub == null || sub.RefLeafCount > 0 || sub.HasTaggedReferences) { return false; }
+                if (!this._noAutoNestedStruct(sub, depth + 1)) { return false; }
+            }
+        }
+        return true;
+    }
+
+    private static string _visToCode(string vis) {
+        if (vis == "private") { return "1"; }
+        if (vis == "protected") { return "2"; }
+        if (vis == "internal") { return "3"; }
+        return "0";
+    }
+
+    private static bool _tryParseNonNeg(string s, ref int val) {
+        if (s == null || s.Length == 0) { return false; }
+        int acc = 0;
+        for (int i = 0; i < s.Length; i++) {
+            char ch = s.CharAt(i);
+            if (ch < '0' || ch > '9') { return false; }
+            acc = acc * 10 + ((int)ch - 48);
+        }
+        val = acc;
+        return true;
+    }
+}

@@ -205,7 +205,7 @@ public sealed partial class EmitContext {
     // 运行期由 Value 反推会得到**错类**的基元。入参须是 `PrimModel.Canon` 的结果（关键字拼写）。
     public static bool IsRuntimeAmbiguousPrim(string kw) {
         if (kw == "sbyte" || kw == "short" || kw == "byte" || kw == "ushort") { return true; }
-        if (kw == "uint" || kw == "ulong" || kw == "long") { return true; }
+        if (kw == "uint" || kw == "ulong" || kw == "long" || kw == "nint" || kw == "nuint") { return true; }
         return kw == "float";
     }
 

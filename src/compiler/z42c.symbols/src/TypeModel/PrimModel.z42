@@ -80,5 +80,6 @@ public static class PrimModel {
     // 与 `IrType` 的一致性由 `tests/codegen/prim_model_tag_tests.z42` 的门守着（漂了就红）。
     private static int[] _tag = new int[]{
         1, 2, 3, 4, 5, 6, 7, 8,          // I8  I16 I32 I64 U8  U16 U32 U64
-        9, 10, 11, 12, 13, 14 };         // F32 F64 Bool Char Str Ref
+        9, 10, 11, 12, 13, 14,           // F32 F64 Bool Char Str Ref
+        4, 8 };                          // nint(I64) nuint(U64)
 }
