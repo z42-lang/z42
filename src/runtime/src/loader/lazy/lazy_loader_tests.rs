@@ -670,6 +670,32 @@ fn inserting_a_loaded_type_registers_its_static_ctor() {
     assert!(!reg.is_done("Demo.Cfg"), "登记不等于执行");
 }
 
+#[test]
+fn seeding_entry_types_only_arms_module_initializers_and_preserves_ownership() {
+    let reg = Arc::new(crate::metadata::statics::CctorRegistry::default());
+    let mut loader = LazyLoader::new(Vec::new(), 0, Vec::new(), Vec::new());
+    loader.set_cctor_registry(Arc::clone(&reg));
+    let module = "Demo.$Module";
+    let types = [
+        type_desc_with_cctor("Demo.Cfg", Some("Demo.Cfg.$cctor")),
+        type_desc_with_cctor(module, Some("Demo.$Module.$init")),
+        type_desc_with_cctor("Empty.$Module", None),
+    ].into_iter().map(|td| (td.name.clone(), td)).collect();
+    let functions = ["Other.Ping$0".to_owned()];
+
+    loader.seed_types_for_lookup(&types, &functions);
+    assert_eq!(reg.registered_count(), 1);
+    assert!(reg.any_pending());
+    assert!(reg.pending_module_owns(module, "Demo.Cfg"));
+    assert!(reg.pending_module_owns(module, &functions[0]));
+    assert_eq!(reg.module_init_snapshot().len(), 1);
+
+    let epoch = reg.barrier_epoch();
+    reg.register_type(&types[module]);
+    loader.seed_types_for_lookup(&types, &functions);
+    assert_eq!(reg.barrier_epoch(), epoch);
+}
+
 // ── D4-fix：合成实例化产物的重复到达不是歧义 ──────────────────────────────────
 //
 // complete-generic-instantiation：每个用到 `Std.ValueTuple2<Int32,String>` 的包都会**各合成

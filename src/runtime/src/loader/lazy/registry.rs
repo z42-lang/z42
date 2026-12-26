@@ -34,9 +34,7 @@ impl OwnedSyms {
         }
         if let Some(reg) = cctors {
             for td in &self.module_descs {
-                if let Some(func) = td.cctor_func() {
-                    reg.register(&td.name, func);
-                }
+                reg.register_type(td);
                 reg.register_module_init(td, self.names.clone());
             }
         }
