@@ -63,8 +63,8 @@ fn load_zbc(fs: &dyn Vfs, path: &str) -> Result<DecodedProgram> {
     let raw = fs.read(path).with_context(|| format!("cannot read `{path}`"))?;
     let mut decoded = load_zbc_bytes(&raw).with_context(|| format!("cannot parse binary zbc `{path}`"))?;
 
-    // 1.2 split-debug-symbols: attach a lazy `<basename>.zsym` handle so the
-    // sidecar is neither read nor parsed until debug info is actually queried.
+    // Defer parsing until a debug query. A VFS without a local path must
+    // supply the sidecar bytes here.
     let sidecar_path = Path::new(path).with_extension("zsym");
     if let Some(sp) = sidecar_path.to_str() {
         attach_zbc_sidecar(fs, &mut decoded.module, &raw, sp);
@@ -142,9 +142,8 @@ fn load_zpkg(fs: &dyn Vfs, path: &str) -> Result<DecodedProgram> {
         }
     }
 
-    // 1.5b split-debug-symbols: attach a lazy `<basename>.zsym` handle before
-    // merge_modules so line tables resolve on demand without reading or parsing
-    // the sidecar on normal runs.
+    // Preserve member slots before merging. Keep local paths for deferred
+    // reads and buffer bytes from other VFS sources for deferred parsing.
     let sidecar_path = Path::new(path).with_extension("zsym");
     let sidecar = sidecar_path.to_str().and_then(|sp| {
         if let Some(local) = fs.local_path(sp) {
@@ -266,9 +265,8 @@ fn load_zpkg_bytes_with_sidecar(
     })
 }
 
-/// Shared tail of every zpkg load path (packed by path / packed by bytes /
-/// indexed): merge → registries/indices. Extracted by add-indexed-zpkg-min-patch
-/// so indexed reuses the exact packed pipeline (zero divergence after module_pairs).
+/// Indexed members have independent string pools. Packed loads pass the
+/// shared pool directly to `assemble_zpkg_program_with_pool`.
 fn assemble_zpkg_program(
     entry_hint: Option<String>,
     dependencies: Vec<ZpkgDep>,

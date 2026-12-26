@@ -152,10 +152,9 @@ pub struct LazyLoader {
     /// ones. Attached by `VmContext::install_lazy_loader_with_deps`; a loader built directly
     /// (unit tests) starts with a private empty table.
     types: Arc<crate::metadata::ids::TypeTable>,
-    /// The VM's [`StrTable`](crate::metadata::ids::StrTable): each loaded package's
-    /// string pool is appended there and its `ConstStr` operands are shifted by the returned
-    /// first id (`remap_const_str`), so every operand is an id in the VM's one string id
-    /// space (entry-module pool first). Attached by `VmContext::install_lazy_loader_with_deps`;
+    /// The VM's [`StrTable`](crate::metadata::ids::StrTable) appends each package pool.
+    /// Functions retain its first id as `str_base` so lowering can resolve package-local
+    /// literals without rewriting shared IR. Attached by `VmContext::install_lazy_loader_with_deps`;
     /// a loader built directly (unit tests) starts with a private table whose ids below
     /// `main_pool_len` are reserved.
     strings: Arc<crate::metadata::ids::StrTable>,

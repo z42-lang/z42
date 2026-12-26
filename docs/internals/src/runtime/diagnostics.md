@@ -75,11 +75,11 @@ POSIX 致命信号由 diagnostics 的信号处理器通过 PAL 报告。native s
 
 ## 调试符号与离线符号化
 
-按路径加载时，Loader 在主文件旁探测同名的 `.zsym`。对于 packed zpkg，读端验证文件头、`BLID` 和模块数，再按模块与函数的位置把行表及局部变量表合入仍可变的模块。合入发生在包内装配之前，运行时构造堆栈可以直接读行表。单个模块的函数数不符时跳过该模块；缺少 sidecar 或校验失败时仍可执行。indexed 包的调试记录随各独立的 zbc 读取。
+按路径加载独立 zbc 或 packed zpkg 时，加载器探测同名 `.zsym`。本地文件只记录路径，无法提供本地路径的 VFS 则预读字节。首次查询行表或局部变量表时，`LazySidecar` 才解析并核对构建标识，缓存查询结果。独立 zbc 还要核对函数数目。packed 包按模块顺序匹配命名空间和函数数目，不匹配的模块跳过。缺少符号或校验失败不影响执行。indexed 包从各独立的 zbc 读取调试记录。
 
 有行表时，堆栈带源码位置。没有行表而帧带字节码位置时，堆栈用 `+0x<offset>` 标识位置，编码为 `(block << 16) | instr`。工具可用独立保存的 `.zsym` 按帧键和偏移恢复位置。[命令参考](https://z42-lang.github.io/z42/reference/toolchain/cli-z42c-z42b.html#z42d-symbolicate)
 
-配对和调试段的编码见 [zpkg 包格式](../formats/zpkg.md#mdbg--调试信息仅-sidecar)。运行期合入实现在 `src/runtime/src/loader/package/decode.rs`。
+配对和调试段的编码见 [zpkg 包格式](../formats/zpkg.md#mdbg--调试信息仅-sidecar)。加载器在 `loader/package/decode.rs` 关联符号，`z42-zpkg` 的 `reader/sidecar.rs` 负责解析与配对。
 
 ## 2. Safepoint 采样 profiler（P2）—— 核心
 

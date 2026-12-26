@@ -229,7 +229,7 @@ load_zpkg_file(file_name):
   loaded_zpkgs.insert(file_name)           # ★ 着色：先标记后加载
 
   artifact = decode_program_file(file_path)
-  remap ConstStr indices + 并入函数注册表 / type_registry（first-wins）
+  登记字符串池与函数的 str_base + 并入函数注册表 / type_registry（first-wins）
 
   # 递归展开该 zpkg 自己的 ZpkgDep 进 declared 集合
   for dep in artifact.dependencies:
@@ -248,16 +248,12 @@ load_zpkg_file(file_name):
 
 ### ConstStr 索引重映射
 
-主模块 string pool 占字符串 id `[0, n)`；懒加载 zpkg 的 ConstStr 原始索引是相对
-自己 pool 的。注册包时：
+入口模块的字符串池占用 VM 字符串表的前 `n` 个槽位。注册依赖包时，`StrTable::append_module`
+返回该包的首个字符串 id，加载器把它记在每个链接函数的 `str_base` 中。共享 IR 仍使用包内索引。
 
-```rust
-offset = vm.strings.append(take(artifact.module.string_pool))   // 首个 id
-// 新加载 zpkg 的每个 Function 的 ConstStr.idx += offset
-```
-
-之后每个 `ConstStr.idx` 都是本 VM `StrTable` 里的 id，运行时按 id 直接取，不再分段查
-（见「ConstStr：每 VM 的字符串表」）。
+例如，某包的首个 id 为 100，函数中的 `ConstStr(3)` 在 IR 降低时经 `Function::resolve_str_id`
+得到 103。这样注册依赖时无需解码或改写函数体。执行与驻留过程见
+[每 VM 的字符串表](vm-architecture.md#conststr每-vm-的字符串表)。
 
 ### `z42.core` 永不经过懒加载
 

@@ -1,9 +1,5 @@
-/// Module merge logic: combine multiple IR modules into one for .zpkg loading.
-///
-/// The only complexity is the `string_pool` offset remap: each `ConstStr { dst, idx }`
-/// instruction references an index into its module's string pool. When N pools are
-/// concatenated, every index from module i must be shifted by the cumulative length of
-/// pools 0..i-1.
+//! Assemble members of a single package. Packed members share one string pool.
+//! Members with independent pools need package-relative literal indices.
 use crate::metadata::Module;
 use anyhow::Result;
 use std::collections::HashSet;
@@ -12,13 +8,15 @@ use std::collections::HashSet;
 ///
 /// Merge rules:
 /// - `string_pool`: concatenated in order; `ConstStr.idx` remapped accordingly.
-/// - `classes`: idempotent merge by `name` (last definition wins).
-/// - `functions`: idempotent merge by `name` (last definition wins).
+/// - `classes`: idempotent merge by `name` (first definition wins).
+/// - `functions`: idempotent merge by `name` (first definition wins).
 /// - `name`: taken from the first module.
 pub fn merge_modules(modules: Vec<Module>) -> Result<Module> {
     merge_modules_with_pool(modules, None)
 }
 
+/// Packed members already index the shared pool. Without one, concatenate
+/// member pools and rebase their literal references in member order.
 pub fn merge_modules_with_pool(
     mut modules: Vec<Module>,
     shared_string_pool: Option<Vec<String>>,
@@ -74,8 +72,7 @@ pub fn merge_modules_with_pool(
     Ok(merged)
 }
 
-/// Shift every `ConstStr.idx` by `str_offset` so cross-module merge produces
-/// a flat global string index space.
+/// Rebase member-local literals into the package pool before VM registration.
 fn remap_functions(functions: &mut [crate::metadata::Function], str_offset: u32) {
     for func in functions { func.remap_string_ids(str_offset); }
 }
