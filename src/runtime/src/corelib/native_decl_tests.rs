@@ -1,27 +1,10 @@
-//! add-native-decl-consistency-check: the stdlib's `[Native("__x")]` declarations and the
-//! VM's registered provider catalog are two hand-maintained lists that must agree. Before this test the
-//! first sign of drift was a load-time `unknown builtin` panic when the mismatched function
-//! was first resolved (and only if that code path ran). The test scans `src/libraries/**/*.z42`
-//! at `cargo test` time and enforces both directions:
+//! Cross-check native declarations against registered functions and independent
+//! module descriptors. Both positional names and named `entry` values contribute
+//! to this name-based audit. Provider identity is tested by `qualified_call_tests`.
 //!
-//! * every declared `[Native("__x")]` name must exist in registered provider catalog (a typo / a removed builtin
-//!   fails here, not at runtime);
-//! * every registered provider catalog name must be declared somewhere in the stdlib **or** be on the explicit
-//!   allowlist of names that are legitimately never declared in z42 source (emitted directly by
-//!   the compiler / used by the VM internally / host-only). Adding a builtin without declaring
-//!   it and without extending the allowlist fails here, which keeps the allowlist honest.
-//!
-//! * **（split-null-sentinel-channels ④）** 声明的返回类型是否 `void` 必须与表项的
-//!   `RetKind::Void` 一致。没有这一条，下次加 builtin 时两边会悄悄漂开：一个声明为
-//!   `void` 的 builtin 若登出 `RetKind::Str`，它就又能产出 `Value` 了 ——
-//!   而「用 `Value::Null` 表示无返回值」正是本 change 要消掉的那个混用。
-//!
-//! P1-8 批次 12b 后表里只有类型化 builtin；删表项的判据照旧——「已发布种子里还有没有
-//! z42 源声明这个名字」（`strings -n 3 | grep <name>`，必须先 strings；直接 grep 二进制
-//! 会假缺席）。
-//!
-//! Only the positional `[Native("__x")]` form is checked: the `[Native(lib=..., entry=...)]`
-//! form binds to native extensions (`crates/z42-compression/src/registration.rs`), not to registered provider catalog.
+//! Every declared name needs an implementation. Undeclared exports require an
+//! explicit allowlist entry. A separate check compares voidness so a caller
+//! never mistakes a missing return value for a returned null.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -98,10 +81,8 @@ const UNDECLARED_ALLOWLIST: &[(&str, &str)] = &[
     // `2026-09-14-store-sync-values-in-heap` 规定的 `strings -n 3 | grep` 核过：0 引用。
 ];
 
-/// 扫描根 —— **两个都要**（relocate-compiler-domain-libs）：用户 stdlib 在
-/// `src/libraries/`，编译器域（`z42.scripting` / `z42.package` / `z42c.*` …）在 `src/compiler/`。
-/// 只扫前者时 `__repl_complete_probe` / `__repl_member_names` / `__load_bytecode_in_memory`
-/// 当场变成「未声明」——它们声明在 `z42.scripting` 里，而那个包挪去了 `src/compiler/`。
+/// Include the interactive tools alongside the libraries and compiler:
+/// the REPL declares its own module exports.
 fn z42_source_roots() -> Vec<PathBuf> {
     let base = Path::new(env!("Z42_RUNTIME_DIR"));
     vec![base.join("../libraries"), base.join("../compiler"), base.join("../toolchain/interactive")]
@@ -120,7 +101,7 @@ fn collect_z42_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// `[Native("__name")]` occurrences outside line comments. Returns (name, "file:line").
+/// Native names and source locations found by the declaration scanner.
 fn declared_natives() -> Vec<(String, String)> {
     declared_natives_full().into_iter().map(|(n, _, w)| (n, w)).collect()
 }
@@ -143,9 +124,7 @@ fn declared_natives_full() -> Vec<(String, bool, String)> {
         for (ln, line) in text.lines().enumerate() {
             let code = line.split("//").next().unwrap_or("");
             let mut rest = code;
-            // 两种形态同 loop 收集:位置参数 `[Native("__x")]` 与 ext 库形态
-            // `[Native(lib = "...", entry = "__x")]`(P1-8 批次 9 起 entry 名进主表,
-            // typed builtin 的名字即 entry 名)。entry 出现在 lib 之后,先扫到谁处理谁。
+            // Collect both positional names and named entries in source order.
             loop {
                 let (i, off, tagged) = match (
                     rest.find("[Native(\""),
