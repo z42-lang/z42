@@ -3,7 +3,7 @@
 use super::*;
 use super::analysis::IrAnalysis;
 use super::dom::strictly_dominates;
-use super::prepare::{as_int_const, is_int_reg};
+use super::prepare_helpers::{as_int_const, is_int_reg};
 
 pub(super) enum TriangleAction {
     SetImm { dst: u32, imm: i32 },

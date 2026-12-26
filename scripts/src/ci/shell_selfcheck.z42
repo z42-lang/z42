@@ -294,12 +294,9 @@ void _ciBootstrapAvailabilityChecks() {
         "skip requested cleanup only for an empty PR marker matching the run head");
     _gateAssert(retry.Contains("types: [requested, completed]") && retry.Contains("run: xtask ci supersede")
         && retry.Contains("github.event.action == 'requested'")
-        && retry.Contains("github.event.workflow_run.head_repository.full_name == github.repository"),
-        "stale PR and doomed main cleanup starts from a requested event before the old run can finish");
-    _gateAssert(retry.Contains("pull_request_target:\n    types: [closed]")
-        && retry.Contains("format('pr-close-{0}', github.event.pull_request.number)")
-        && retry.Contains("github.event_name == 'pull_request_target' && github.event.action == 'closed'"),
-        "closed or merged PR cancels all remaining PR workflow runs from trusted main");
+        && retry.Contains("github.event.workflow_run.head_repository.full_name == github.repository")
+        && !retry.Contains("pull_request_target"),
+        "stale PR, closed PR, and doomed main cleanup starts from trusted workflow_run without pull_request_target");
 }
 
 bool _ciPrebuiltHostAccepts(string dir, string rid, string os, string arch, string expected) {

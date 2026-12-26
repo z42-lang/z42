@@ -461,6 +461,10 @@ pub(crate) struct FnEntry {
     /// Verified bounds-checked indexer fast path (`List<T>.get_Item`-like), evaluated
     /// directly inside `call_compiled` and published to inline `JitAppendIc` sites.
     pub guarded_index_get: Option<std::sync::Arc<z42_rs::engine::index_get::GuardedIndexGet>>,
+    /// Verified 1-arg tag-guarded field getter / tag predicate, evaluated inside
+    /// `call_compiled` and published to inline `JitAppendIc` (`CALL_IC_GUARDED_FIELD`) sites.
+    pub guarded_field_get:
+        Option<std::sync::Arc<z42_rs::engine::guarded_field::GuardedFieldGet>>,
     /// Keep folded wrappers, field readers and specialized leaf calls on Core dispatch.
     pub core_vcall: bool,
     pub call_init_ready_ptr: *const AtomicU32,
@@ -483,6 +487,7 @@ impl FnEntry {
             field_expr: None,
             guarded_append: None,
             guarded_index_get: None,
+            guarded_field_get: None,
             core_vcall: true,
             call_init_ready_ptr: core::ptr::null(),
             barrier_epoch_ptr: core::ptr::null(),

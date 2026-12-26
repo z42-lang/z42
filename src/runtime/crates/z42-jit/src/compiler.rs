@@ -34,6 +34,7 @@ pub(crate) type VCallLeafPicBox = Box<[AtomicU64; VCALL_LEAF_PIC_SLOTS]>;
 
 pub(crate) const CALL_IC_APPEND: u8 = 1;
 pub(crate) const CALL_IC_INDEX_GET: u8 = 2;
+pub(crate) const CALL_IC_GUARDED_FIELD: u8 = 3;
 
 /// Per-call-site inline monomorphic 2-arg call IC (`GuardedAppend` or `GuardedIndexGet`)
 /// pinned for the lifetime of compiled code.
@@ -47,17 +48,20 @@ pub(crate) struct JitAppendIc {
     pub(crate) mono: AtomicU64,
     pub(crate) ready_ptr: AtomicPtr<c_void>,
     pub(crate) epoch_ptr: AtomicPtr<c_void>,
+    pub(crate) tag_guard: AtomicU64,
     pub(crate) kind: u8,
 }
 
 impl JitAppendIc {
     pub(crate) const READY_PTR_OFFSET: i32 = 8;
     pub(crate) const EPOCH_PTR_OFFSET: i32 = 16;
+    pub(crate) const TAG_GUARD_OFFSET: i32 = 24;
 
     const _ASSERT_LAYOUT: () = {
         assert!(core::mem::offset_of!(Self, mono) == 0);
         assert!(core::mem::offset_of!(Self, ready_ptr) == Self::READY_PTR_OFFSET as usize);
         assert!(core::mem::offset_of!(Self, epoch_ptr) == Self::EPOCH_PTR_OFFSET as usize);
+        assert!(core::mem::offset_of!(Self, tag_guard) == Self::TAG_GUARD_OFFSET as usize);
     };
 
     pub(crate) fn new(kind: u8) -> Self {
@@ -65,6 +69,7 @@ impl JitAppendIc {
             mono: AtomicU64::new(MONO_EMPTY),
             ready_ptr: AtomicPtr::new(core::ptr::null_mut()),
             epoch_ptr: AtomicPtr::new(core::ptr::null_mut()),
+            tag_guard: AtomicU64::new(0),
             kind,
         }
     }
