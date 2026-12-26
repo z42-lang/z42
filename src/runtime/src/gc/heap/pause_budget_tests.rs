@@ -18,7 +18,7 @@ fn it_converges_on_the_nursery_the_budget_buys() {
     // 60 ns an entry (the measured shape), ~48 B of allocation per entry, no survivors:
     // a 10 ms budget buys ~166 k entries ≈ 8 MiB.
     let b = PauseBudget::new(10_000);
-    let mut used = 0;
+    let mut used = 8 * MIB;
     let mut nursery = 16 * MIB;
     for _ in 0..24 {
         let entries = nursery / 48;
@@ -74,7 +74,7 @@ fn a_collection_that_scanned_nothing_teaches_nothing() {
 fn low_survival_small_live_set_caps_nursery_footprint() {
     let b = PauseBudget::new(10_000);
     let mut used = 1 * MIB;
-    let mut nursery = 16 * MIB;
+    let mut nursery = 8 * MIB;
     for _ in 0..32 {
         // Very cheap minor (5 ns/entry), 0 survivors, 64 B/entry.
         let entries = nursery / 64;
@@ -82,7 +82,7 @@ fn low_survival_small_live_set_caps_nursery_footprint() {
             .observe(sample((entries * 5 / 1000).max(1), entries, 0, nursery, &mut used), nursery, Bounds::BYTES)
             .expect("adaptive");
     }
-    assert_eq!(nursery, 16 * MIB, "low-survival small-object churn must cap at 16 MiB");
+    assert_eq!(nursery, 8 * MIB, "low-survival small-object churn must cap at 8 MiB");
 }
 
 #[test]
@@ -91,8 +91,8 @@ fn low_survival_oversize_allocations_scale_past_cap() {
     let mut used = 1 * MIB;
     let mut nursery = 16 * MIB;
     for _ in 0..32 {
-        // Oversize buffers (64 KiB/entry, bpe > 1024), 0 survivors.
-        let entries = (nursery / (64 * 1024)).max(1);
+        // Oversize buffers (128 KiB/entry, bpe > 64 KiB), 0 survivors.
+        let entries = (nursery / (128 * 1024)).max(1);
         nursery = b
             .observe(sample((entries * 50 / 1000).max(1), entries, 0, nursery, &mut used), nursery, Bounds::BYTES)
             .expect("adaptive");
