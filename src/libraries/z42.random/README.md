@@ -29,7 +29,7 @@ Console.WriteLine(r.NextInt());      // -1024113624 (deterministic)
 Console.WriteLine(r.NextDouble());   // [0, 1)
 Console.WriteLine(r.NextIntRange(1, 7));  // 模拟骰子
 
-var live = new Random();             // wall-clock seed → 每次启动不同
+var live = new Random();             // 使用当前墙钟毫秒数作为种子
 ```
 
 ## 依赖关系

@@ -1,6 +1,6 @@
 # 包划分与依赖层级
 
-> 代码：`src/libraries/*/z42.*.z42.toml`（依赖声明）、`src/libraries/README.md`（目录说明）
+> 代码：`src/libraries/z42.workspace.toml`（构建依赖图）、`src/libraries/README.md`（目录说明）
 >
 > 一个方法落哪一层实现、全仓 native 表面有多大 → [实现分层与 native 预算](architecture.md)。
 > 接口面怎么设计（漏斗 / 正交轴 / 便利糖）→ [API 设计准则](api-guidelines.md)。
@@ -38,37 +38,20 @@
 （见 [`z42.toml` 参考](https://z42-lang.github.io/z42/reference/toolchain/project-dependencies.html#依赖必须无环no-circular-dependencies)）在
 stdlib 上的特化。
 
-**「层级」是从 manifest 算出来的量，不是钉在包上的标签**——一个包的深度 = 它依赖闭包里最深那条链
-再加一。源码注释与 `src/libraries/README.md` 里散落的 `L0` / `L1` / `L2` / `L3` 写法是这个量的口语
-速记，不构成额外契约；判定归属永远看依赖闭包，不看别人给它贴的层号。
+标准库的直接依赖由 [workspace 清单](https://github.com/z42-lang/z42/blob/main/src/libraries/z42.workspace.toml)
+的 `[workspace.build.graph]` 声明。每个键是包名，数组列出该包的直接依赖。沿边继续查找即可得到依赖闭包。
+`z42.core` 的深度为 0，其他包的深度为所有直接依赖的最大深度加 1。
 
-按各包 `z42.*.z42.toml` 实测：
-
-| 深度 | 包 | 依赖 |
-|---|---|---|
-| **0** | `z42.core` | —（隐式 prelude，含基础集合与核心并发原语 `Std.Threading`） |
-| **1** | `z42.collections` / `z42.encoding` / `z42.random` / `z42.regex` / `z42.text` / `z42.threading` | core |
-| **2** | `z42.io` | core, collections, encoding, text |
-| | `z42.numerics` | core, random |
-| | `z42.uri` | core, text |
-| **3** | `z42.cli` | core, text, io |
-| | `z42.compression` | core, io |
-| | `z42.crypto` | core, encoding, numerics |
-| | `z42.json` | core, text, io |
-| | `z42.harness` | core, io |
-| | `z42.toml` / `z42.yaml` | core, io |
-| **4** | `z42.net` | core, text, io, encoding, random, crypto, compression, uri |
-| | `z42.diagnostics` | core, io, json |
-| **5** | `z42.scripting` | core, io, build, test, z42c.core, z42c.syntax |
-
-几处值得记住的形状：
+判断依赖时要查类型所属的包。同一个命名空间可以横跨多个包。例如 `Std.IO.Environment` 和
+`Std.IO.Console` 都由 `z42.core` 提供。`z42.cli` 读取环境变量无需依赖 `z42.io`，
+`z42.harness` 则通过 `z42.json` 间接依赖 `z42.io`。
 
 - **`z42.io` 不在最底层**：`StreamReader`/`StreamWriter` 收 `Std.Encoding.Encoding` 并复用 `z42.collections` 的 `ArrayPool`、`StringWriter`
   用 `Std.Text.StringBuilder`，所以 io 压在 collections / encoding / text 之上。
 - **核心并发原语随 `z42.core` 预加载**：`Task` / `TaskScope` / `Cancellation` / `Channel<T>` / `Mutex<T>` / `RwLock<T>` / `Semaphore` / `Atomic*` / `Selector` / `Thread` 物理在 `z42.core/src/Threading/`（命名空间 `Std.Threading`），供 `z42.core`（`File` / `Console`）、`z42.io`、`z42.net` 直接复用；`z42.threading` 仅依赖 `z42.core`，提供 `Timer` / `PeriodicTimer` / `StateMachine` / `Once` / `CountdownEvent` / `Barrier` / `Parallel`。
-- **`z42.numerics` 依赖 `z42.random`**：`BigInt.IsProbablyPrime` 的 Miller-Rabin 见证数。这条又逼得
-  `z42.random` **不能**依赖 `z42.crypto`（会成环 crypto → numerics → random → crypto），
-  `Random.FromEntropy()` 因此一直缺席。
+- **`z42.numerics` 依赖 `z42.random`**。`BigInt.IsProbablyPrime` 需要伪随机数。
+  若 `z42.random` 直接依赖 `z42.crypto`，会形成 crypto → numerics → random → crypto 的环。
+  操作系统熵源由 `z42.core` 的 `Std.Runtime.Entropy` 提供。
 - **序列化三兄弟 toml / json / yaml 都依赖 io**：因为各自都提供 `ParseStream` / `WriteTo(Stream, …)`。
 
 新开包时**不要去找「我属于哪一层」**，而是问「我的依赖闭包是什么、有没有环」。
