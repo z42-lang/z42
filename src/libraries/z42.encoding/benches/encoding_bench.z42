@@ -14,8 +14,7 @@ byte[] _mkPayload() {
     return data;
 }
 
-// n-byte deterministic payload — KB-scale inputs make the decode-side char[]
-// materialisation (vs per-char CharAt) measurable.
+// Deterministic payload for KB-scale roundtrips.
 byte[] _mkPayloadN(int n) {
     byte[] data = new byte[n];
     int i = 0;
@@ -39,6 +38,26 @@ void base64_into_buffer(Bencher b) {
     byte[] dest = new byte[Base64.GetEncodedLength(input.Length)];
     b.iter(() => {
         Assert.Equal(dest.Length, Base64.Encode(input, dest, 0));
+        GC.KeepAlive(dest);
+    });
+}
+
+[Benchmark]
+void hex_decode_into_buffer(Bencher b) {
+    string input = Hex.Encode(_mkPayload());
+    var dest = new byte[Hex.GetDecodedLength(input)];
+    b.iter(() => {
+        Assert.Equal(dest.Length, Hex.Decode(input, dest, 0));
+        GC.KeepAlive(dest);
+    });
+}
+
+[Benchmark]
+void base64_decode_into_buffer(Bencher b) {
+    string input = Base64.Encode(_mkPayload());
+    var dest = new byte[Base64.GetDecodedLength(input)];
+    b.iter(() => {
+        Assert.Equal(dest.Length, Base64.Decode(input, dest, 0));
         GC.KeepAlive(dest);
     });
 }
