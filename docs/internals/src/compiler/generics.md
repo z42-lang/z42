@@ -406,7 +406,7 @@ key 属于标记拼法，每次激活指的类型不同）。`ObjNew` 的站点�
 - `__methodof` 已在同一个发射器里立了这个先例（见 `TypeOpEmitter._emitMethodOf` 抬头）。
 
 ⇒ **看到这里没有 `ClassTypeArg` opcode 不是漏做**，是刻意用更便宜的载体兑现同一语义。
-⚠️ `BuiltinId` 就是 `BUILTINS` 表下标、会被烤进 zbc ⇒ 新 builtin **只可表尾追加**。
+`Builtin` 指令在 [zbc](../formats/zbc.md) 中保存名称。运行时解析的 `BuiltinId` 只对当前执行表有效。已有产物依赖入口名称和调用约定，调整表项顺序不会改变其绑定。
 
 #### 类级载体的两个边界
 

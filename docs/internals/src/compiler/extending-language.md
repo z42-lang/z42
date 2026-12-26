@@ -46,7 +46,7 @@
 
 | 路线 | 成本 | 何时适用 |
 |---|---|---|
-| **复用 `BuiltinInstr` + 常量字符串参数** | ~3 文件，**零格式 bump** | 新语义能表达成「一次 builtin 调用 + 常量串区分」。`BuiltinId` 不进 wire（是进程内下标），表尾追加即可。先例：`__box_prim`（`TypeOpEmitter._emitBox`）、`__sym_available`（`_emitSymAvailable`） |
+| **复用 `BuiltinInstr` + 常量字符串参数** | ~3 文件，**零格式 bump** | 新语义能表达成「一次 builtin 调用 + 常量串区分」。字节码记录名称，运行时解析 `BuiltinId`。先例：`__box_prim`（`TypeOpEmitter._emitBox`）、`__sym_available`（`_emitSymAvailable`） |
 | **attr-ref 哨兵 + 编译期消解** | ~5 文件，**零格式 bump** | 新特性能在编译期完全消解成既有构造。骑既有 SIGS/param attr-ref blob 通道，未标注符号不追加 → 老 golden 逐字节不变。先例：`$Deprecated` / `$Default` / `$Caller:*` |
 
 同类需求优先选哨兵而非新 flag 位 / opcode，以避开格式-bump 两代自举回归。**拿不准就先问，别默认加 opcode。**
