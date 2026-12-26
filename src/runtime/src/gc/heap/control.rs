@@ -491,6 +491,7 @@ mod construct {
                 retained_type_descs: parking_lot::RwLock::new(rustc_hash::FxHashMap::default()),
                 remembered:    Mutex::new(Vec::new()),
                 array_cards:   parking_lot::RwLock::new(rustc_hash::FxHashMap::default()),
+                last_carded:   std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
                 promotion_policy: Default::default(),
                 mark_queue: Mutex::new(Vec::new()),
                 alloc_black: std::sync::atomic::AtomicBool::new(false),
