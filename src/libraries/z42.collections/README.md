@@ -28,7 +28,7 @@
 
 | 文件 | 类型 | 说明 |
 |------|------|------|
-| `Sequence.z42` / `SequenceIterator.z42` | `Sequence<T>` 及枚举器 | 按需筛选和转换，短路、耗尽和异常时释放上游 |
+| `Sequence.z42` / `SequenceIterator.z42` | `Sequence<T>` 及枚举器 | 按需筛选和转换，短路、耗尽和异常时释放上游。数组前缀经单次 Select 后，ToArray 按索引直接写入结果，前后的 Take 都限制读取数量 |
 | `Queue.z42` | `Queue<T>` | 单线程环形队列（FIFO），支持 TryDequeue / TryPeek |
 | `Stack.z42` | `Stack<T>` | 单线程动态数组栈（LIFO），支持 TryPop / TryPeek |
 | `LinkedList.z42` | `LinkedList<T>` / `LinkedListNode<T>` | 双向链表（O(1) 端点 / O(n) Find） |
