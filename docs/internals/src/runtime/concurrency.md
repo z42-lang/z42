@@ -50,14 +50,10 @@ JIT 与解释器的挂起捕获支持无染色直接调用点（`Suspension::Dir
 
 #### 统一调用约定
 
-编译器**不生成状态机合成类，也不对函数做同步/异步双倍编译**。所有函数沿用 [JIT 后端](jit-design.md) 同一物理签名：
-
-```rust
-pub type JitFn = unsafe extern "C" fn(frame: *mut JitFrame, ctx: *const VmContext) -> u8;
-// 0 = 同步完成（返回值在 frame.ret）
-// 1 = 抛出异常（异常在 ctx.pending_exception）
-// 2 = 发生挂起（Continuation 链头在 ctx.async_cont）
-```
+普通调用和可能挂起的调用共用 [JIT 原生函数 ABI](jit-design.md#原生函数-abi)。
+正常完成时从当前帧读取返回值。遇到挂起时，运行时先保存恢复所需的活跃值，
+再用状态码 2 逐层退出原生调用，途中跳过托管异常处理器。恢复入口另接收挂起点索引，
+用来确定从哪条指令继续执行。
 
 ```mermaid
 sequenceDiagram

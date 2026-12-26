@@ -73,7 +73,7 @@ exec 负责 IL、类型解析和帧适配。装箱与快照归 object，具体�
 
 ## 引擎注册与调用边界
 
-共享运行时位于统一 `z42` 包，基线解释器整体位于纯 C ABI 组件 `z42-interp`，Cranelift JIT 优化引擎整体位于纯 C ABI 组件 `z42-jit`。两者仅依赖 Tier 0 `z42-abi`、互不依赖实现，也均不依赖 `z42` Core 或 `z42-zpkg`。host 经内部 `components::api` 请求程序准备，组件层按执行模式选择来源并绑定 Baseline/Optimizing 角色，经纯 C ABI 的 `BaselineEngineApi` / `OptimizingEngineApi` 装配基线与优化引擎，并通过 `ServiceLocator::get_service` 暴露 6 张无状态域服务表与 `VmLayout`。`VmCore.exec.engines` 持有每 VM 注册表与一次发布的 `ActiveTier`。Engine 接收连续值、寄存器索引或带接收者的借用视图，并返回共享 `ExecOutcome`。JIT 冷回落经此接口进入基线解释器；VM 与两个后端不需要彼此的具体帧类型。
+共享运行时位于统一 `z42` 包，基线解释器整体位于纯 C ABI 组件 `z42-interp`，Cranelift JIT 优化引擎整体位于纯 C ABI 组件 `z42-jit`。两个引擎共享 `z42-abi` 与 `z42-rs` 的 `engine` 功能，互不依赖实现，也均不依赖 `z42` Core 或 `z42-zpkg`。host 经内部 `components::api` 请求程序准备，组件层按执行模式选择来源并绑定 Baseline/Optimizing 角色，经纯 C ABI 的 `BaselineEngineApi` / `OptimizingEngineApi` 装配基线与优化引擎，并通过 `ServiceLocator::get_service` 暴露 6 张无状态域服务表与 `VmLayout`。`VmCore.exec.engines` 持有每 VM 注册表与一次发布的 `ActiveTier`。Engine 接收连续值、寄存器索引或带接收者的借用视图，并返回共享 `ExecOutcome`。JIT 冷回落经此接口进入基线解释器；VM 与两个后端不需要彼此的具体帧类型。
 
 ActiveTier 拥有后端实现并缓存 OSR 阈值。编译槽、编译器、OSR 入口和代码页由 JIT 自己持有；所有 worker 共享所属 core 的注册结果，其他 VM 独立。竞争安装保留首个发布实例，失败候选安全释放；所属模块校验仍由后端执行。
 
@@ -338,15 +338,15 @@ regs，interp `RefKind::Stack` 跨帧 deref 通过 `frame.regs`。
 
 ### 寄存器池、引擎入口 guard、frame_id
 
-一次调用除了 push / pop 之外的固定开销都收在 `VmContext` 上，调用路径上不碰 thread-local、不做 RMW：
+每个执行线程独立管理调用帧的寄存器存储。解释器和 JIT 共用以下约束。
 
-- **寄存器池**由 `ThreadExecState` 私有持有。解释器和 JIT 将借用的 `CallArgs` 交给
-  `prepare_registers`，在发布帧之前填入参数，其余槽初始化为 `Null`。帧退出根栈后才可归还。
-  空闲文件长度为零，以容量计费。小文件最多 64 槽，大文件最多 256 KiB，每类最多 512 个。
-  池内扩容不会超过所属分组的上限。超过单文件上限的调用直接分配，保留池内可复用的大文件。
-  每个执行状态最多保留 2 MiB 空闲寄存器载荷，不含容器头与分配器开销。
+- **小帧**可把寄存器内联在栈上，避免访问共享分配逻辑。是否内联取决于引擎和构建配置。
+- **宽帧**通常从 Core 为当前线程维护的 `RegSlab` 分配连续槽位。当前块空间足够时只移动游标。
+  空间不足时保存旧块和游标，切换到新块或可复用的空闲块，避免移动仍被调用方和 GC 引用的寄存器。
+- **退栈**时先解除帧的根登记，再回退游标或弹出溢出块，恢复上层帧使用的块。
+  引擎的线程局部执行计划缓存与这块存储相互独立。
 - **引擎入口 guard**（`exec/call/engine_guards.rs`）：两个 thread-local 要在 z42 代码运行期间指向当前 VM——
-  `exec::ambient` 的堆（`Str::new` / `.into()` 从它分配，`str_meta` 缓存按它的 epoch 作用域）和
+  `gc::ambient` 的堆（`Str::new` / `.into()` 从它分配，`str_meta` 缓存按它的 epoch 作用域）和
   `native-interop` 下 `exec::VmGuard` 管理的 `CURRENT_VM`（`z42_*` 导出函数经 `current_vm()` 找 VM）。
   它们在一条活动链内不变，所以只在**栈底帧** push 时安装（`push_frame` 里 `FrameStack::push` 报告深度 0→1，
   一次 load 一次分支），栈再次变空时（`pop_frame` 后深度为 0）恢复原值。嵌套帧不碰 thread-local。
@@ -356,7 +356,6 @@ regs，interp `RefKind::Stack` 跨帧 deref 通过 `frame.regs`。
   - 同一线程上**别的 VM 的代码**插进来的唯一途径是宿主重入（native 回调里 `z42_host_invoke`）：A → native →
     B → native → A 时，A 的栈非空、thread-local 却指着 B。所以 `exec::invoke_entry` **无条件**安装两者；
     每个 guard 恢复它进来时看到的值（已是同一 VM 时为 no-op），嵌套按序退栈。
-  - `jit::run_fn` 在入口 push 之前另装一个堆 guard，覆盖入口函数的惰性编译。
   - 栈底帧 push 时还把**驱动本 ctx 的线程**的栈下限（`exec::stack_guard::limit()`）写进 `jit_head.stack_limit`，
     JIT 序言比较的就是它；同一 ctx 换线程驱动时随新的栈底帧更新。
 - **frame_id 惰性分配**：帧的 id 只用来给它在 arena 里分配的槽打标签（栈分配对象 / 数组、`Ref`、`PinnedView`、
@@ -428,7 +427,7 @@ blob）、`transient_arena`（`Ref`/`PinnedView`/`StructRefHeap` 的 payload）�
 CLI 和嵌入接口按所属 VM 取走报告，取走报告不会清除致命标志。
 
 - interp 的 `find_handler` 与 JIT 的 catch 分发（`jit_fatal_pending`）一律不进 handler，`finally` 也不跑；
-- builtin 错误不再转成 `Std.Exception`（`exec_call::builtin`）；
+- builtin 错误不再转成 `Std.Exception`（解释器内置调用）；
 - 于是错误一路退到最外层入口：`z42vm` 打印报告、以退出码 3 结束；`z42_host_run_app` 返回 3；
   `z42_host_invoke` 返回 `Z42_HOST_ERR_FATAL`。
 
@@ -708,13 +707,9 @@ const_str(module, idx):
 | Pending exception (interp) | 无 thread_local —— interp 全程走 `ExecOutcome::Thrown(Value)` |
 | Pending exception / 静态字段 (JIT) | `ctx.pending_exception` / `VmCore.runtime.statics`，无同步桥接 |
 
-> JIT 端所有 extern "C" helper 签名都带 `ctx: *const VmContext` 第 2 参——**运行线程自己的**上下文，
-> 即编译码被调用时收到的那个（`jit::runtime::invoke::enter_compiled` 传入）；Cranelift translate 在调用点插入 `ctx_val`。
-> helper 用 `vm_ctx_ref(ctx)` 直接解引用，共享的 JIT 状态经 `ctx.jit()`（缓存的 `&ActiveTier`，`jit_rt(ctx)`）取。
->
-> 寄存器池由 `VmContext` 的执行状态持有。`VmContext` 是所有 runtime-mutable 状态的唯一规范来源；
-> 调用入口仍用 thread-local，由引擎入口 guard 维护的 `CURRENT_VM` 与 ambient 堆指针（供拿不到 ctx 的
-> `z42_*` 导出函数与 `Str::new` 使用）。
+> 原生函数接收当前线程的 `ThreadHandle`。Core 将它映射到该线程的 `VmContext`。
+> JIT 通过 `VmLayout` 约定的偏移取得当前 VM 的引擎句柄，依赖 VM 状态的操作通过服务表完成。
+> 不显式接收线程句柄的宿主回调仍依赖入口 guard 维护的活动 VM 和堆。
 
 ### 为什么不预加载所有 stdlib
 

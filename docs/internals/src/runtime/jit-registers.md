@@ -135,7 +135,7 @@ block-param**——这两个最难的点被 Cranelift 全包。promoted reg 的�
 无挂起与慢路径回落时，promoted reg 与 `frame.regs` 的同步只在两处：
 1. **prologue 种子**：`def_var(var, load frame.regs[reg])` 在 entry 块种一次。param 得实参值；局部得
    垃圾（Null payload），被其首个真正 def 支配覆盖（dead seed 无害）。**OSR 变体**同样在 OSR 入口块种——
-   此时 `frame.regs` 正是 interp 拷入的 live 状态（`from_interp_regs`），Cranelift 用它作循环头 phi 的
+   此时 `frame.regs` 正是 interp 拷入的 live 状态，Cranelift 用它作循环头 phi 的
    OSR-incoming 值。
 2. **`Ret` 直写**：`use_var(var)` 连同常量 tag（`TAG_I64` / `TAG_F64`）直接写进 `frame.ret`，不经 `frame.regs[r]`。
 

@@ -150,8 +150,9 @@ native 库                      z42vm
 
 ### 4.1 `CallNative`
 
-`CallNativeInstr(dst, module, type, symbol, args)` 由编译器发射（`StubEmitter`），interp 在
-`exec_ffi::ffi_call` 消费：
+`CallNativeInstr(dst, module, type, symbol, args)` 用类型名区分两种分派。类型名为空时，
+Core 按模块名和符号调用模块提供方，见[独立原生模块](native-extensions.md)。
+类型名非空且启用了 `native-interop` 时，解释器通过 `DispatchService::call_native` 进入以下类型化调用流程。
 
 ```
 计数 native_calls + 发 NativeCallEntered 事件
@@ -165,25 +166,24 @@ native 库                      z42vm
   → marshal::z42_to_value(z_ret, &ret_ty) → frame.set(dst)
 ```
 
-计数器在**分派之前**自增：失败的调用（未知类型 / marshal 错）同样是 FFI 流量，也要计进去。
+类型化调用的计数器在**分派之前**自增：失败的调用（未知类型 / marshal 错）同样是 FFI 流量，也要计进去。
 
 ### 4.2 marshal 的两类错误
 
-`MarshalErr` 分两支，决定错误怎么冒出去：
+类型化调用通过 `NativeCallError` 区分两类失败。
 
-- **`InvalidMarshal`** —— 用户可捕获，构造成 `Std.InvalidMarshalException` 经 interp 的值型 throw 通道
-  返回（`Ok(Some(exc))`）。当前只有一个来源：`string` 含内部 NUL 无法做成 `*const c_char`。
-- **`Internal`** —— `anyhow!` 错误，不可捕获。类型对不上 blittable 子集、`PinnedView` 直接进 marshal 等
-  都走这支。
+- `InvalidMarshal` 表示无法按要求转换参数，例如字符串包含内部 NUL。Core 构造
+  `Std.InvalidMarshalException` 并返回 `ComponentStatus::THROWN`，由托管异常处理器处理。
+- `Internal` 记录运行时内部错误，跳过托管异常处理器。
 
 ### 4.3 引擎覆盖
 
-**只有解释器实现了这条通路。** `CallNative` / `CallNativeVtable` 都在 JIT 的 `unsupported_reason` 名单
-里：含这两条指令的函数整体不进 JIT，回落解释执行（`jit/translate/unsupported.rs`）。`PinPtr` /
-`UnpinPtr` 同理。
-
-这不是暂时的实现懒惰——JIT 直接发 `call` 需要先有 Tier 3 的 vtable 槽解析（§8.1），而那一层还不存在。
-在此之前"JIT 发直接调用、AOT 由链接器解析"只是目标形态。
+| 指令或条件 | 执行路径 |
+|---|---|
+| `CallNative`，类型名为空 | 解释器和 JIT 都可执行。JIT 使用 `jit_native_module`，与解释器共用 Core 的模块分派服务。 |
+| `CallNative`，类型名非空 | Core 在准备优化 IR 时拒绝该函数，交给解释器执行类型化调用。 |
+| `PinPtr`、`UnpinPtr` | 含这些指令的函数也回落到解释器。 |
+| `CallNativeVtable` | 无法进入 JIT。解释器调用服务时仍会收到错误，见[虚表槽调用](#81-tier-3-源生成器)。 |
 
 ---
 
@@ -499,13 +499,8 @@ z42.net 改调新方法，旧方法与旧 builtin 一起挂债；种子不再声
 
 ### 8.1 Tier 3 源生成器
 
-`CallNativeVtable` 在 `exec_ffi.rs` 里是**无条件 `bail!`**：
-
-```rust
-pub(super) fn ffi_call_vtable(vtable_slot: u16) -> Result<()> {
-    bail!("CallNativeVtable not yet implemented (...): slot={vtable_slot}");
-}
-```
+解释器将 `CallNativeVtable` 的槽号传给 `DispatchService::call_native_vtable`。
+启用原生互操作时，Core 报告该槽调用尚未实现。关闭原生互操作时，Core 报告功能不可用。
 
 指令在 IR 与 zbc 里都有编号（见 [ir.md](../formats/ir.md)），编译器没有发射点。整条编译期绑定链
 （读元数据 → 校验签名 → 发 vtable 槽 → 运行期解析为函数指针）都还不存在。

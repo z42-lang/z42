@@ -11,7 +11,7 @@
 | z42-profiler | component | CPU 采样与堆分析（纯 C ABI，零 Core 依赖）；通过 components::api 按需准备 |
 | z42-debugger | component | 调试器后端（纯 C ABI，零 Core 依赖）；通过 components::api 按需准备 |
 | z42-jit | component | Cranelift JIT 编译器（纯 C ABI，零 Core 依赖）；通过 components::api 按需准备 |
-| z42-interp | component | 基线字节码解释器（纯 C ABI，仅依赖 `z42-abi` 与 `z42-rs` 的 `engine` feature，零 Core / `z42-zpkg` 依赖）；含超级指令融合、TLS 帧/计划缓存与完整 68-opcode 执行循环 |
+| z42-interp | component | 基线字节码解释器（纯 C ABI，仅依赖 `z42-abi` 与 `z42-rs` 的 `engine` feature，零 Core / `z42-zpkg` 依赖）；含超级指令融合、TLS 计划缓存、内联小帧与按线程分配的寄存器区 |
 | z42-zpkg | VM 模块 | 直接 Rust 引用的 zpkg/zbc/zsym、静态 IR 和 PackageImage；无 VM 依赖 |
 | z42-abi | 配套协议模块 | 纯 C API 的 `no_std` 镜像（`include/*.h` 1:1 映射：类型 ABI、宿主、原生模块、组件描述符与 `ServiceLocator`） |
 | z42-rs | 配套 SDK 与内部接口模块 | 统一 Rust 接口层：`engine`（`no_std` 引擎协议/IR/标量原语/域服务）、`std` 模块辅助、`socket_error`、`types` 及内嵌 `macros/` proc-macro |
