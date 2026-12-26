@@ -141,6 +141,21 @@ public class BinaryWriter {
         this._stream.Write(buf, 0, 8);
     }
 
+    // ── 无符号整数 ───────────────────────────────────────────
+
+    /// 写 2 字节小端无符号整数。
+    public void WriteUInt16LE(ushort v) { this.WriteInt16LE((int)v); }
+    /// 写 2 字节大端无符号整数。
+    public void WriteUInt16BE(ushort v) { this.WriteInt16BE((int)v); }
+    /// 写 4 字节小端无符号整数。
+    public void WriteUInt32LE(uint v) { this.WriteInt32LE((int)v); }
+    /// 写 4 字节大端无符号整数。
+    public void WriteUInt32BE(uint v) { this.WriteInt32BE((int)v); }
+    /// 写 8 字节小端无符号整数。
+    public void WriteUInt64LE(ulong v) { this.WriteInt64LE((long)v); }
+    /// 写 8 字节大端无符号整数。
+    public void WriteUInt64BE(ulong v) { this.WriteInt64BE((long)v); }
+
     // ── 浮点（IEEE-754）──────────────────────────────────────
 
     // Single 接受 double（宽入窄线），写为 4 字节 f32；超出 f32 精度 / 范围的值在此舍入。

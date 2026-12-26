@@ -17,6 +17,23 @@ void binary_writer_over_stream(Bencher b) {
 }
 
 [Benchmark]
+void binary_unsigned_fields(Bencher b) {
+    using var stream = new MemoryStream(14);
+    var writer = BinaryWriter.OverStream(stream);
+    var reader = BinaryReader.OverStream(stream);
+    b.iter(() => {
+        stream.Seek(0L, SeekOrigin.Begin);
+        writer.WriteUInt16BE((ushort)0xFEDC);
+        writer.WriteUInt32LE((uint)2309737967L);
+        writer.WriteUInt64BE(0xFEDCBA9876543210ul);
+        stream.Seek(0L, SeekOrigin.Begin);
+        Assert.True(reader.ReadUInt16BE() == (ushort)0xFEDC);
+        Assert.True(reader.ReadUInt32LE() == (uint)2309737967L);
+        Assert.True(reader.ReadUInt64BE() == 0xFEDCBA9876543210ul);
+    });
+}
+
+[Benchmark]
 void binary_stream_round_trip(Bencher b) {
     using var stream = new MemoryStream();
     b.iter(() => {
