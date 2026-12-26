@@ -160,8 +160,15 @@ fn load_zpkg(fs: &dyn Vfs, path: &str) -> Result<DecodedProgram> {
         None
     };
 
-    load_zpkg_bytes_with_sidecar(&raw, sidecar)
-        .with_context(|| format!("cannot parse zpkg `{path}`"))
+    let mut decoded = load_zpkg_bytes_with_sidecar(&raw, sidecar)
+        .with_context(|| format!("cannot parse zpkg `{path}`"))?;
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(local) = fs.local_path(path) {
+        if let Ok(Some(mapped)) = crate::zpkg::reader::MmapZpkgMeta::from_path(local) {
+            decoded.module.mmap_meta = Some(mapped);
+        }
+    }
+    Ok(decoded)
 }
 
 enum PendingSidecar {
@@ -268,6 +275,11 @@ fn load_zpkg_bytes_with_sidecar(
     .map(|mut decoded| {
         decoded.package_version = Some(meta.version);
         decoded.content_id = Some(crate::loader::content_id(raw));
+        if decoded.module.mmap_meta.is_none() {
+            if let Ok(Some(mapped)) = crate::zpkg::reader::MmapZpkgMeta::from_zpkg_bytes(raw) {
+                decoded.module.mmap_meta = Some(mapped);
+            }
+        }
         decoded
     })
 }
