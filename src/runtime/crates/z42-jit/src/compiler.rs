@@ -615,7 +615,13 @@ impl LazyCompiler {
             self.emit_compiled_fn(sym_name, &sig)
                 .map(|(code_ptr, body_len)| (code_ptr, body_len, mask))
         });
-        self.jit.clear_context(&mut self.codegen_ctx);
+        let large_body = emit_res.as_ref().is_ok_and(|&(_, body_len, _)| body_len > 8192);
+        if large_body {
+            self.codegen_ctx = Context::new();
+            self.fb_ctx = FunctionBuilderContext::new();
+        } else {
+            self.jit.clear_context(&mut self.codegen_ctx);
+        }
         let (code_ptr, body_len, gc_root_mask) = emit_res?;
 
         #[cfg(test)]
