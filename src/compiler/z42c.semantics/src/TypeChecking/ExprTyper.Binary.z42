@@ -39,6 +39,7 @@ public sealed partial class ExprTyper {
             if (gopMs != null) {
                 BoundExpr[] gopArgs = new BoundExpr[1];
                 gopArgs[0] = right;
+                AsyncSemantics.NoteDirectSuspend(this._tc, gopMs.Signature, opMethod, sp);
                 return BoundCall.InstanceWithoutSignature(left, lt.Name(), opMethod, gopArgs, 1, lt, sp);
             }
         }
@@ -50,6 +51,7 @@ public sealed partial class ExprTyper {
             if (opMs != null) {
                 Z42ClassType declaration = MemberResolver._declClassOf(env.Symbols, lct, opMs);
                 if (declaration == null) { declaration = lct; }
+                AsyncSemantics.NoteDirectSuspend(this._tc, opMs.Signature, opMs.Name, sp);
                 return BoundCall.Static(declaration, declaration.Name(), opMs.CallKey(), opArgs, 2, opMs.Signature, sp);
             }
         }

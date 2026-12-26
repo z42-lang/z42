@@ -224,7 +224,7 @@ record 位置解构、属性模式、嵌套、裸绑定、`if` 守卫，外加 o
 **为什么临界区不做成关键字**：`Mutex<T>.Lock(body)` 用闭包表达同一件事，零新语法。
 `lock` 关键字还会诱导「锁住任意对象」这种 C# 式反模式——`Mutex<T>` 把锁和它保护的数据绑在一起。
 
-函数采用零签名染色模型：声明签名不写 `async` 修饰符，编译器通过全程序与跨包调用图不动点推导 `MaySuspend` 并将目标归为静态同步、静态可挂起或动态不确定三态。所有调用共享同一物理调用约定（`0=ok / 1=throw / 2=suspend`），真正挂起时才在调用点按需捕获 `Continuation`（Interp 与 Cranelift JIT 原生 `resume_entry` 跳转表均支持直接恢复）。顺序异步等待与并发分叉分别在调用点通过 `await` 与 `async`（自动接入显式或隐式函数级 `Task.Scope()`，返回 `Task` 的工厂函数走无作用域逃逸）表达，禁止挂起边界由构造器护栏与 `[NoSuspend]` 契约静态+动态双重守护。运行时由 M:N Work-Stealing `WorkerPool`、弹性阻塞池与跨平台 PAL `IoReactor`（`epoll` / `kqueue` / `IOCP`）驱动，`z42.core`（`File` / `Console`）、`z42.io` 流与 `z42.net` 全系网络 I/O 均已接入非阻塞模型。
+函数采用零签名染色模型：声明签名不写 `async` 修饰符，顺序调用也不写 `await`；编译器通过全程序与跨包调用图不动点推导 `MaySuspend`（覆盖方法、自由函数、局部函数、计算属性、索引器、运算符、用户转换、`impl` 与 `[Forward]`），并在包编译 IR 层按负向极性导出静态非挂起证明（仅对含潜在动态挂起点的具体体标记 `$MaySuspendIr`，纯非挂起函数零额外字节）供跨包逃逸分析与循环分配复用消费。所有调用共享同一物理调用约定（`0=ok / 1=throw / 2=suspend`），真正挂起时才在调用点按需捕获 `Continuation`（Interp 与 Cranelift JIT 原生 `resume_entry` 跳转表均支持直接恢复）。调用点 `async` 派生一等 `Task` / `Task<T>` 并发句柄（配合 `Task : IDisposable` 的 `using var t = async ...` 实现词法取消收尾，动态批量任务池使用 `Task.Scope()` + `scope.Spawn`），`await` 专用于解包单一 `Task` / `Task<T>`，禁挂起边界由构造器/初始化器护栏与 `[NoSuspend]`（含委托及值协议接口契约）静态+动态双重守护。运行时由 M:N Work-Stealing `WorkerPool`、弹性阻塞池与跨平台 PAL `IoReactor`（`epoll` / `kqueue` / `IOCP`）驱动，`z42.core`（`File` / `Console`）、`z42.io` 流与 `z42.net` 全系网络 I/O 均已接入非阻塞模型。
 
 ⚠️ 线程与任务间**共享 GC 堆与静态字段**，**数据竞争由程序员负责**。「类型系统防竞争」不是当前状态。
 

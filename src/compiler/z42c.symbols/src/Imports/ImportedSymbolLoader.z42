@@ -65,6 +65,7 @@ public sealed class ImportedSymbols {
     public StrMap DeclaredDeps;
     public string SelfPkg;
     public bool   EnforceDeclaredDeps;
+    public StrMap StaticNoSuspend;
     public ImportedSymbols() {
         this.Constraints = new StrMap();
         this.ImplOrigins = new StrMap();
@@ -84,6 +85,7 @@ public sealed class ImportedSymbols {
         this.EnumTypeVisByFqn = new StrMap();      // access-top-scope
         this.EnumConsts = new StrMap();
         this.DelegatesByFqn = new StrMap();
+        this.StaticNoSuspend = new StrMap();
     }
 }
 
@@ -255,16 +257,17 @@ public static partial class ImportedSymbolLoader {
     private static void _fillMembers(ImportedSymbols r, ExportedModule[] exported, string[] pkgNames,
                                       string parentPkg, ImportActivation plan) {
         // ── Phase2：成员填充（骨架齐备后解析类型可互指）──
-        // 类成员先填（perf-parallel-import-fill）：`_fillClass` 只读 Phase1 建好的表、只写它自己那个类对象，
-        // 类与类之间互不依赖 ⇒ 按「类」分组并行（同一个类的多份——partial 跨模块——同组、保原序，由一个任务
-        // 独占）。先收集再一次 Parallel.ForThreads；收集序 = 原逐模块序，所以每个类拿到的成员与登记顺序和串行逐字节一致。
-        // 委托 / 自由函数 / 接口方法不依赖已填的类成员（`_resolve` 只查骨架表），仍在下面逐模块串行。
+        // 命名委托先于类成员串行入表（_fillImportedDelegates 只读骨架表），使并发 _fillClass 解析字段/签名时
+        // r.DelegatesByFqn 已完整只读就绪。
+        for (int oi = 0; oi < plan.Count; oi++) {
+            ImportedSymbolLoader._fillImportedDelegates(r, exported[plan.Order[oi]]);
+        }
         ImportedSymbolLoader._fillClasses(r, exported, pkgNames, plan);
         if (r.HasUnions) { ImportedSymbolLoader._buildUnionLayouts(r); }
         for (int oi = 0; oi < plan.Count; oi++) {
             int i = plan.Order[oi];
             ExportedModule em = exported[i];
-            ImportedSymbolLoader._fillDelegatesAndFunctions(r, em, pkgNames[i], parentPkg);   // delegate + 自由函数（LoadPhases 分片）
+            ImportedSymbolLoader._fillDelegatesAndFunctions(r, em, pkgNames[i], parentPkg);   // 自由函数（LoadPhases 分片）
             ImportedSymbolLoader._fillInterfaceMethods(r, em);   // imported 接口方法 + 父接口实参（LoadPhases 分片）
         }
     }
@@ -306,12 +309,27 @@ public static partial class ImportedSymbolLoader {
                 if (ct != null) {
                     fill.Add(fqnKey, ct, cl);
                     ImportedSymbolLoader._importClassConstraints(r, fqnKey, cl);
+                    ImportedSymbolLoader._importClassStaticNoSuspend(r, ct, cl);
                 }
                 c = c + 1;
             }
             oi = oi + 1;
         }
         Parallel.ForThreads(0, fill.GroupCount, (int index) => { fill.Run(index); }, ParallelConfig.Jobs(fill.GroupCount));
+    }
+
+    // _fillClass 在 Parallel.ForThreads 中跨线程并发执行，共享表 StaticNoSuspend 必须在主线程收集阶段填充。
+    private static void _importClassStaticNoSuspend(ImportedSymbols r, Z42ClassType ct, ExportedClass cl) {
+        if (cl.UnionCases != null || cl.MethodCount == 0) { return; }
+        string ownerFqn = ct.Fqn();
+        int i = 0;
+        while (i < cl.MethodCount) {
+            ExportedMethod m = cl.Methods[i];
+            if (m.IsStaticNoSuspend) {
+                r.StaticNoSuspend.Put(ownerFqn + "." + m.Name, "1");
+            }
+            i = i + 1;
+        }
     }
 
     internal static string ImplKey(string target, string trait) {
@@ -367,8 +385,11 @@ public static partial class ImportedSymbolLoader {
                 while (j < me.ParamCount) { ps[j] = ImportedSymbolLoader._resolve(r, me.Params[j].TypeName, etps, etpc); j = j + 1; }
                 var sig = new Z42FuncType(ps, me.ParamCount, ImportedSymbolLoader._resolve(r, me.ReturnType, etps, etpc));
                 sig.ParamsFrom = me.ParamsFrom;
+                if (me.IsStaticNoSuspend && me.ImplFunctionName != null && me.ImplFunctionName != "") {
+                    r.StaticNoSuspend.Put(me.ImplFunctionName, "1");
+                }
                 ImportedSymbolLoader._fillParamMeta(sig, me.Params, me.ParamCount, me.RefInfoKnown, me.RetIsNullable, me.ReturnTupleNames);   // PR6：跨包默认值/ caller
-                ImportedSymbolLoader._fillAsyncMeta(sig, me.Params, me.ParamCount, me.IsAsync, me.IsPassthroughAsync, me.RetIsAsyncDelegate);
+                ImportedSymbolLoader._fillAsyncMeta(sig, me.Params, me.ParamCount, me.IsAsync, me.RetIsAsyncDelegate, me.RetIsNoSuspendDelegate);
                 sig.IsInferredAsync = me.IsInferredAsync;
                 sig.IsNoSuspend = me.IsNoSuspend;
                 if (open) { sig = ImplTargets.NormalizeSignature(sig, classParams, ct); }
@@ -520,6 +541,7 @@ private static string _fqTrimTypeArgs(string fq) {
         int tpc = cl.TpCount;
         ImportedSymbolLoader._fillClassFields(r, ct, cl, tps, tpc);
         ct.Methods.EnsureCapacity(cl.MethodCount);   // perf-strmap：导入方法数已知，一次到位
+        string ownerFqn = ct.Fqn();
         int i = 0;
         while (i < cl.MethodCount) {
             ExportedMethod m = cl.Methods[i];
@@ -533,11 +555,12 @@ private static string _fqTrimTypeArgs(string fq) {
                 var sig = new Z42FuncType(ps, m.ParamCount, ImportedSymbolLoader._resolve(r, m.ReturnType, mtps, mtpc));
                 sig.ParamsFrom = m.ParamsFrom;
                 ImportedSymbolLoader._fillParamMeta(sig, m.Params, m.ParamCount, m.RefInfoKnown, m.RetIsNullable, m.ReturnTupleNames);   // PR6：跨包默认值/ caller（静态+实例主路径）
-                ImportedSymbolLoader._fillAsyncMeta(sig, m.Params, m.ParamCount, m.IsAsync, m.IsPassthroughAsync, m.RetIsAsyncDelegate);
-                sig.IsInferredAsync = m.IsInferredAsync;
-                sig.IsNoSuspend = m.IsNoSuspend;
+                ImportedSymbolLoader._fillAsyncMeta(sig, m.Params, m.ParamCount, m.IsAsync, m.RetIsAsyncDelegate, m.RetIsNoSuspendDelegate);
                 int srcDol = ImportedSymbolLoader._dollarAt(m.Name);
                 string srcName = (srcDol >= 0) ? m.Name.Substring(0, srcDol) : m.Name;
+                MaySuspendInfer.ApplyIntrinsicNoSuspendCallbacks(ownerFqn, srcName, srcName == ct.Name(), sig);
+                sig.IsInferredAsync = m.IsInferredAsync;
+                sig.IsNoSuspend = m.IsNoSuspend;
                 var sym = new MethodSymbol(srcName, m.Visibility, sig, m.IsStatic, ct.Name(), false, null);
                 sym.RegKey = m.Name;
                 sym.RequiredUnionTypes = m.UnionTypes;
@@ -566,7 +589,9 @@ private static string _fqTrimTypeArgs(string fq) {
             ExportedField fd = cl.Fields[i];
             if (!ct.Fields.ContainsKey(fd.Name)) {
                 Z42Type ft = ImportedSymbolLoader._resolve(r, fd.TypeName, tps, tpc);
-                if (fd.IsAsyncDelegate && (ft is Z42FuncType)) {
+                if (fd.IsNoSuspendDelegate && (ft is Z42FuncType)) {
+                    ft = Z42FuncType.AsNoSuspend(ft as Z42FuncType);
+                } else if (fd.IsAsyncDelegate && (ft is Z42FuncType)) {
                     Z42FuncType original = ft as Z42FuncType;
                     Z42FuncType sig = original.WithTypes(original.ParamTypes, original.ParamCount, original.Ret);
                     sig.IsAsync = true;
@@ -612,13 +637,6 @@ private static string _fqTrimTypeArgs(string fq) {
     // 手写的循环每字符要 `s.Length` + `s.CharAt(i)` 两次 builtin 分发。
     private static int _dollarAt(string s) { return s.IndexOf('$'); }
 
-    // PR6：把 ExportedParam 的 DefaultBlob / CallerKind 填进 Z42FuncType（跨包默认值/ caller 宏传播）。
-    // fix-crosspkg-named-args：同批填形参**源名**（命名实参跨包归位用；来源是 SIGS 的 name_str_idx）。
-    // pz 已是逻辑参数序（TsigReconcile._params 跳 this 槽）→ 与 sig.ParamTypes 对齐。
-    // record-ref-in-signature：`known` = 该方法的 ref 信息是否写全了（`$RefSig` 完备性标记）。
-    // **旧包传 false** ⇒ `HasRefInfo()` 为假 ⇒ 对称性检查整条跳过。不能省略这个参数按
-    // 「ParamIsRef 全 false」推断——那会把旧包判成「已知全非 ref」，让引用未重编旧包、
-    // 且写了 `F(ref v)` 的调用点被成批误报 E0473。见 record-ref-in-signature 的 design §D2。
     private static void _fillParamMeta(Z42FuncType sig, ExportedParam[] pz, int count, bool known, bool retMarked, string[] tupleNames) {
         if (tupleNames != null && sig.Ret is Z42InstantiatedType) {
             var tuple = sig.Ret as Z42InstantiatedType;
@@ -630,10 +648,6 @@ private static string _fqTrimTypeArgs(string fq) {
         string[] cls = new string[count];
         string[] names = new string[count];
         bool[] refs = new bool[count];
-        // define-null-check-marks 3.3：跨包 `?` 标记。发射端早就把它写进 TSIG 了
-        // （`TypeNameResolver._hybridTypeName` 对 `NullableType` 追加 `?`），只是加载侧
-        // `_resolve` 把后缀当垃圾剥掉、标记位一位不还原 ⇒ **跨过包边界义务就没了**。
-        // stdlib 对用户代码就是跨包，不补这一截，「标注 stdlib 的『可能没有』API」等于白标。
         bool[] nulls = new bool[count];
         int i = 0;
         while (i < count) {
@@ -648,17 +662,20 @@ private static string _fqTrimTypeArgs(string fq) {
     }
 
     internal static void _fillAsyncMeta(Z42FuncType sig, ExportedParam[] pz, int count,
-                                        bool isAsync, bool isPassthrough, bool retIsAsyncDel) {
+                                        bool isAsync, bool retIsAsyncDel, bool retIsNoSuspDel = false) {
         sig.IsAsync = isAsync;
-        sig.IsPassthroughAsync = isPassthrough;
         int i = 0;
         while (i < count) {
-            if (pz[i].IsAsyncDelegate && (sig.ParamTypes[i] is Z42FuncType)) {
+            if (pz[i].IsNoSuspendDelegate && (sig.ParamTypes[i] is Z42FuncType)) {
+                sig.ParamTypes[i] = Z42FuncType.AsNoSuspend(sig.ParamTypes[i] as Z42FuncType);
+            } else if (pz[i].IsAsyncDelegate && (sig.ParamTypes[i] is Z42FuncType)) {
                 sig.ParamTypes[i] = Z42FuncType.AsAsync(sig.ParamTypes[i] as Z42FuncType);
             }
             i = i + 1;
         }
-        if (retIsAsyncDel && (sig.Ret is Z42FuncType)) {
+        if (retIsNoSuspDel && (sig.Ret is Z42FuncType)) {
+            sig.Ret = Z42FuncType.AsNoSuspend(sig.Ret as Z42FuncType);
+        } else if (retIsAsyncDel && (sig.Ret is Z42FuncType)) {
             sig.Ret = Z42FuncType.AsAsync(sig.Ret as Z42FuncType);
         }
     }

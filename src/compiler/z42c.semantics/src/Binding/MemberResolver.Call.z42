@@ -38,15 +38,13 @@ public sealed partial class MemberResolver {
         Expr[] rawArgs = new Expr[]{ assign.Value };
         BoundExpr[] args = new BoundExpr[]{ this._bindCallArg(assign.Value, env) };
         CallExpr call = new CallExpr(member, rawArgs, 1, assign.Span);
-        return this._bindInstanceMemberCall(member, receiver, receiver.Type(), args, 1, rawArgs, env, assign.Span, call);
+        BoundExpr res = this._bindInstanceMemberCall(member, receiver, receiver.Type(), args, 1, rawArgs, env, assign.Span, call);
+        return AsyncSemantics.FinishCall(this._tc, call, res, env);
     }
 
     internal BoundExpr _bindCall(CallExpr call, TypeEnv env) {
         var implicitCase = MemberResolver.ImplicitCase(call);
         if (implicitCase != null) { return this.BindImplicitCase(implicitCase, call, null, env); }
-        if (AsyncSemantics.IsSyncBridgeCall(call, env)) {
-            return AsyncSemantics.BindSync(this._tc, call.Args[0], call.Span, env);
-        }
         BoundExpr res = this._bindCallCore(call, env);
         return AsyncSemantics.FinishCall(this._tc, call, res, env);
     }

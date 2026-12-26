@@ -31,7 +31,16 @@ public sealed partial class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
                     Z42Type[] pts = new Z42Type[lmd.ParamCount];
                     int z = 0; while (z < lmd.ParamCount) { pts[z] = scope.ResolveType(lmd.Params[z].Type); z = z + 1; }
                     Z42FuncType lfsig = new Z42FuncType(pts, lmd.ParamCount, scope.ResolveType(lmd.RetType));
-                    lfsig.IsAsync = Mod.Has(lmd.ModFlags, Mod.Async);
+                    lfsig.IsAsync = !lmd.IsNoSuspend && lmd.MaySuspend;
+                    lfsig.IsInferredAsync = lfsig.IsAsync;
+                    lfsig.IsNoSuspend = lmd.IsNoSuspend;
+                    int lp = 0;
+                    while (lp < lmd.ParamCount) {
+                        if (lmd.Params[lp].IsNoSuspend && (pts[lp] is Z42FuncType)) {
+                            pts[lp] = Z42FuncType.AsNoSuspend(pts[lp] as Z42FuncType);
+                        }
+                        lp = lp + 1;
+                    }
                     scope.DefineLocalFn(lmd.Name, lfsig);
                 }
                 pp = pp + 1;

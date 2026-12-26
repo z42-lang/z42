@@ -19,7 +19,7 @@ internal static class RefLocalBinder {
             source = ix.Target;
             subscript = ix.Indices[0];
         }
-        if (source == null || (tc._inAsyncFn && decl.IsRefLocal)) { return ViewBinding.Reject(tc, sp); }
+        if (source == null) { return ViewBinding.Reject(tc, sp); }
         var target = tc._expr._bindExpr(source, env);
         var index = tc._expr._bindExpr(subscript, env);
         Z42Type element = ViewBinding.Element(target.Type());

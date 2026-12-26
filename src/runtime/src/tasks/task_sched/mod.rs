@@ -54,6 +54,7 @@ pub(crate) struct TaskRuntime {
     ready: ready_queue::ReadyQueue,
     worker_pool: worker_pool::WorkerPool,
     blocking_pool: Arc<blocking_pool::BlockingPool>,
+    active_spawned: AtomicUsize,
     active_detached: AtomicUsize,
     timers: Arc<TimerDriver>,
     fired_callbacks: Mutex<VecDeque<i64>>,
@@ -110,6 +111,7 @@ impl TaskRuntime {
             ready: Default::default(),
             worker_pool: worker_pool::WorkerPool::default(),
             blocking_pool: Arc::new(blocking_pool::BlockingPool::new()),
+            active_spawned: AtomicUsize::new(0),
             active_detached: AtomicUsize::new(0),
             timers,
             fired_callbacks: Mutex::new(VecDeque::new()),
@@ -438,6 +440,7 @@ impl TaskRuntime {
             }
         }
 
+        self.active_spawned.fetch_add(1, Ordering::AcqRel);
         if detached {
             self.active_detached.fetch_add(1, Ordering::AcqRel);
         }
@@ -643,10 +646,13 @@ impl TaskRuntime {
             let field = if status == TASK_COMPLETED { "_result" } else { "_exception" };
             write_task_field(heap, &target, field, &payload);
         }
-        let Some(task::Published { root, waiters, streams, scope_id, detached, cancel_node_id }) = claim.publish(status) else {
+        let Some(task::Published { root, waiters, streams, scope_id, detached, is_promise, cancel_node_id }) = claim.publish(status) else {
             return false;
         };
         self.cancellation.release_owner(cancel_node_id);
+        if !is_promise {
+            self.active_spawned.fetch_sub(1, Ordering::AcqRel);
+        }
         if detached {
             self.active_detached.fetch_sub(1, Ordering::AcqRel);
         }

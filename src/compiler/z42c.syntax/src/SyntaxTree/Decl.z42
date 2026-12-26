@@ -17,7 +17,8 @@ public sealed class Param {
     public int      AttrCount;
     public DocBlock Doc;       // param-docs：类型位置参数前置 `///`（record 字段的挂靠点）。方法形参不认领，
                                // 保持「方法参数文档用 @param」的单一口径。默认 null → 现有调用面不变。
-    public Param(TypeExpr type, string name, Span span) { this.Span = span; this.Type = type; this.Name = name; this.IsRef = false; this.IsParams = false; this.Default = null; this.Attrs = new Attr[0]; this.AttrCount = 0; this.Doc = null; }
+    public bool     IsNoSuspend;
+    public Param(TypeExpr type, string name, Span span) { this.Span = span; this.Type = type; this.Name = name; this.IsRef = false; this.IsParams = false; this.Default = null; this.Attrs = new Attr[0]; this.AttrCount = 0; this.Doc = null; this.IsNoSuspend = false; }
     // Dump 不含 Default（镜像 C# AstDumper.VisitParam：仅 `Param {mod}{name} {span}`，不输出默认值）→ 无默认值参数 Dump 不变。
     public string Dump() { return this.Type.Dump() + " " + this.Name; }
 }
@@ -262,6 +263,9 @@ public sealed class PropertyDecl : Decl {
     public Stmt     GetBody;      // 仅 HasGetBody 时有效（getter 块体）
     public bool     HasSetBody;   // add-property-custom-setter：自定义 setter（`{ set { ... } }`）；true → SetBody 有效、无 __prop_X 后备字段
     public Stmt     SetBody;      // 仅 HasSetBody 时有效（setter 块体，含隐式 value 参）
+    public bool     IsNoSuspend;
+    public bool     GetMaySuspend;
+    public bool     SetMaySuspend;
     public PropertyDecl(string mods, TypeExpr type, string name,
                         bool hasGet, string getMods, bool hasSet, string setMods,
                         bool hasInit, Expr init,
@@ -271,6 +275,7 @@ public sealed class PropertyDecl : Decl {
         this.HasInit = hasInit; this.Init = init;
         this.HasGetBody = false; this.GetBody = null;   // post-construction 由 parser 置（镜像 ClassDecl.IsPartial）
         this.HasSetBody = false; this.SetBody = null;
+        this.IsNoSuspend = false; this.GetMaySuspend = false; this.SetMaySuspend = false;
     }
     public override string Dump() {
         string m = (this.Mods == "") ? "" : (this.Mods + " ");
@@ -361,10 +366,14 @@ public sealed class IndexerDecl : Decl {
     public Stmt    GetBody;        // 仅 HasGet 时有效
     public bool    HasSet;
     public Stmt    SetBody;        // 仅 HasSet 时有效
+    public bool    IsNoSuspend;
+    public bool    GetMaySuspend;
+    public bool    SetMaySuspend;
     public IndexerDecl(string mods, TypeExpr retType, Param[] params_, int paramCount,
                        bool hasGet, Stmt getBody, bool hasSet, Stmt setBody, Span span) { this.Span = span;
         this.Mods = mods; this.ModFlags = Mod.Parse(mods); this.RetType = retType; this.Params = params_; this.ParamCount = paramCount;
         this.HasGet = hasGet; this.GetBody = getBody; this.HasSet = hasSet; this.SetBody = setBody;
+        this.IsNoSuspend = false; this.GetMaySuspend = false; this.SetMaySuspend = false;
     }
     public override string Dump() { return "(indexer " + this.RetType.Dump() + ")"; }
 }
@@ -437,11 +446,13 @@ public sealed class DelegateDecl : Decl {
     public int           WhereCount;
     public Param[]       Params;
     public int           ParamCount;
+    public bool          IsNoSuspend;
     public DelegateDecl(string mods, TypeExpr retType, string name, TypeParamList typeParams,
                         Param[] ps, int pc, WhereClause[] wheres, int whereCount,
                 Span span) { this.Span = span;
         this.Mods = mods; this.ModFlags = Mod.Parse(mods); this.RetType = retType; this.Name = name; this.TypeParams = typeParams;
         this.Params = ps; this.ParamCount = pc; this.Wheres = wheres; this.WhereCount = whereCount;
+        this.IsNoSuspend = false;
     }
     public override string Dump() {
         string m = (this.Mods == "") ? "" : (this.Mods + " ");

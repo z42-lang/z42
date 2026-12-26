@@ -10,5 +10,6 @@ namespace Std;
 /// "X8" 表示 8 位 hex；日期类型可能识别 "yyyy-MM-dd" 等。
 public interface IFormattable {
     /// 按 format 格式串返回字符串表示。
+    [NoSuspend]
     string ToString(string format);
 }

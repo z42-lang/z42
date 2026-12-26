@@ -45,9 +45,9 @@ z42 源码 ──z42c──> z42 IR ──[IrEscapeAnalysis]──> IR(部分 al
 CFG」的坑）。
 
 **引擎 `ComputeEscapedRegs(m, f, table, markRefWriteback)`**（四步；`table`=跨过程摘要，解析 call 实参用）：
-1. **Pass A**：逐指令 / 终结子，按操作数**角色**把「经逃逸角色读到的 reg」入种子集（透传 builtin `__async_suspend` / `__sync_await` / `__cancel_shield_*` 自身不把操作数标逃逸）。
+1. **Pass A**：逐指令 / 终结子，按操作数**角色**把「经逃逸角色读到的 reg」入种子集（透传 builtin `__cancel_shield_*` 自身不把操作数标逃逸）。
 2. **Pass A′**：`ref`/`out` **形参写回汇点**（见下节；仅 `markRefWriteback=true` 时，即本函数内的栈分配判定）。
-3. **跨挂起位点活跃（`IrSuspendLiveness.MarkLiveAcrossSuspend`）**：若函数含 `__async_suspend` 或 `__await_task`，按基本块 CFG + 异常表（`IrExcEntry`）求反向活跃不动点，把任一挂起位点之后仍存活的全部寄存器（含形参槽）标入逃逸集——挂起退栈会截断帧局部 arena，跨挂起存活的对象/数组必须走 GC 堆，且跨挂起存活的形参经 `IrEscapeSummary` 自动传导到调用方阻止实参栈分配；在挂起前已死的对象照常允许 `StackAlloc`。
+3. **跨挂起位点活跃（`IrSuspendLiveness.MarkLiveAcrossSuspend`）**：若函数含潜在挂起指令（不在 `NoSuspendTable`——含同模块已证明不挂起函数与跨包导入的静态非挂起函数集 `ImportedStaticNoSuspend`——内的 `Call`，以及 `VCall`、`CallIndirect` 与可挂起 `Builtin`），按基本块 CFG + 异常表（`IrExcEntry`）求反向活跃不动点，把任一挂起位点之后仍存活的全部寄存器（含形参槽）标入逃逸集——挂起退栈会截断帧局部 arena，跨挂起存活的对象/数组必须走 GC 堆，且跨挂起存活的形参经 `IrEscapeSummary` 自动传导到调用方阻止实参栈分配；在挂起前已死的对象照常允许 `StackAlloc`。
 4. **Pass B**：copy 传递闭包不动点——`dst = copy src`，dst 逃逸 ⇒ src 逃逸（对象经 copy 流出）。
 
 **角色感知逃逸汇点规则表（可扩展核心）**——逐操作数按角色分类。顺序即优先级：① 有摘要的静态调用 →

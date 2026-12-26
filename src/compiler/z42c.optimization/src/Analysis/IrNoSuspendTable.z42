@@ -1,14 +1,24 @@
-// 从直接挂起点沿反向调用边传播。只有全部同名实现均可证明安全时才允许跨调用复用栈存储。
+// 从直接挂起点沿反向调用边传播。只有全部同名实现均可证明安全时才允许跨调用复用栈存储；
+// 跨包已由 IR 证明 `$StaticNoSuspend` 的目标函数由 `externalNoSuspend` 注入并向下游传递。
 namespace Z42.Optimization;
 
 using Z42.IR;
 
 public sealed class NoSuspendTable {
-    private StrMap _set;   // funcName -> "1"（静态证明不会挂起）
+    private StrMap _set;        // 本模块内静态证明不会挂起的函数名 -> "1"
+    private StrMap _external;   // 跨包已证明 `$StaticNoSuspend` 的函数名 -> "1"
 
-    public NoSuspendTable(StrMap set) { this._set = set; }
+    public NoSuspendTable(StrMap set, StrMap external = null) {
+        this._set = set;
+        this._external = external;
+    }
 
     public bool IsNoSuspend(string name) {
+        if (name == null || name == "") { return false; }
+        return this._set.ContainsKey(name) || (this._external != null && this._external.ContainsKey(name));
+    }
+
+    public bool IsLocalNoSuspend(string name) {
         if (name == null || name == "") { return false; }
         return this._set.ContainsKey(name);
     }
@@ -26,6 +36,10 @@ internal sealed class SuspendCaller {
 
 public static class IrNoSuspendTable {
     public static NoSuspendTable Compute(IrModule m) {
+        return IrNoSuspendTable.Compute(m, null);
+    }
+
+    public static NoSuspendTable Compute(IrModule m, StrMap externalNoSuspend) {
         StrMap local = new StrMap();
         StrMap callers = new StrMap();
         StrMap unsafeNames = new StrMap();
@@ -36,7 +50,7 @@ public static class IrNoSuspendTable {
         }
         for (int i = 0; i < m.FuncCount; i++) {
             IrFunction f = m.Functions[i];
-            if (IrNoSuspendTable._scan(f, local, callers) && unsafeNames.TryAdd(f.Name, "1")) {
+            if (IrNoSuspendTable._scan(f, local, externalNoSuspend, callers) && unsafeNames.TryAdd(f.Name, "1")) {
                 queue[end++] = f.Name;
             }
         }
@@ -52,10 +66,27 @@ public static class IrNoSuspendTable {
             string name = m.Functions[i].Name;
             if (!unsafeNames.ContainsKey(name)) { safe.Put(name, "1"); }
         }
-        return new NoSuspendTable(safe);
+        return new NoSuspendTable(safe, externalNoSuspend);
     }
 
-    private static bool _scan(IrFunction f, StrMap local, StrMap callers) {
+    public static NoSuspendTable ComputeAndStamp(IrModule m, StrMap externalNoSuspend = null) {
+        NoSuspendTable table = IrNoSuspendTable.Compute(m, externalNoSuspend);
+        for (int i = 0; i < m.FuncCount; i++) {
+            IrFunction f = m.Functions[i];
+            if (f.BlockCount > 0 && !table.IsLocalNoSuspend(f.Name)
+                && !IrAsync.MaySuspend(f) && !IrMethodImpl.Has(f, IrMethodImpl.NoInlining)
+                && !IrAsync.Has(f, IrAsync.MaySuspendIrSentinel)) {
+                IrAttrRef[] next = new IrAttrRef[f.AttrCount + 1];
+                for (int k = 0; k < f.AttrCount; k++) { next[k] = f.Attrs[k]; }
+                next[f.AttrCount] = new IrAttrRef(IrAsync.MaySuspendIrSentinel, "");
+                f.Attrs = next;
+                f.AttrCount = f.AttrCount + 1;
+            }
+        }
+        return table;
+    }
+
+    private static bool _scan(IrFunction f, StrMap local, StrMap externalNoSuspend, StrMap callers) {
         if (f.BlockCount == 0 || IrMethodImpl.Has(f, IrMethodImpl.NoInlining)) { return true; }
         for (int bi = 0; bi < f.BlockCount; bi++) {
             IrBlock block = f.Blocks[bi];
@@ -63,8 +94,12 @@ public static class IrNoSuspendTable {
                 IrInstr ins = block.Instrs[ii];
                 if (ins is CallInstr) {
                     string name = (ins as CallInstr).Func;
-                    if (name == null || name == "" || !local.ContainsKey(name)) { return true; }
-                    callers.Put(name, new SuspendCaller(f.Name, callers.Get(name) as SuspendCaller));
+                    if (name == null || name == "") { return true; }
+                    if (local.ContainsKey(name)) {
+                        callers.Put(name, new SuspendCaller(f.Name, callers.Get(name) as SuspendCaller));
+                    } else if (externalNoSuspend == null || !externalNoSuspend.ContainsKey(name)) {
+                        return true;
+                    }
                 } else if (IrSuspendLiveness.MaySuspend(ins, null)) {
                     return true;
                 }

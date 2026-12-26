@@ -58,7 +58,6 @@ public sealed partial class TypeChecker {
         string name = symbols.FirstAmbiguousBareName(src);   // 含嵌套位置（泛型实参 / 数组元素…）；限定名跳过
         if (name != "") { this.ChkAmbiguousBareName(symbols, name, sp); }
         NullableValueTypes.Check(src, symbols, new string[0], 0, this._diags);   // E0476：值类型写 `?`（struct / enum）
-        SymbolCollector.CheckAsyncTypeExpr(this._diags, symbols.ResolveType(src), src, sp);
     }
 
     // add-bare-name-ambiguity-diagnostic（E0456）：**非限定**短名同时匹配多个可见 ns 里的类型 → 报歧义。

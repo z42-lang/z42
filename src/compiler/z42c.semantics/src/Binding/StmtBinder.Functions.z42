@@ -8,13 +8,21 @@ using Z42.Symbols;
 public sealed partial class StmtBinder {
     private BoundStmt _bindLocalFunction(LocalFunctionStmt lf, TypeEnv env, Z42Type ret) {
             MethodDecl lmd = lf.Decl;
-            AsyncSemantics.CheckLocalFunctionDecl(this._tc, lmd, env);
             TypeEnv lscope = env.PushScope();   // 体内可见同级/外层局部函数（递归/前向引用）+ 外层局部变量（L3 捕获）
             lscope.FnLocals = null;   // 同 _bindLambda：形参不登记进外层的表
             lscope.MarkFnBoundary();   // forbid-local-shadowing：局部函数是独立函数体，形参 / 体内局部可遮蔽外层名字（C# 8）
             int lpi = 0;
             while (lpi < lmd.ParamCount) {
                 Z42Type lpt = env.ResolveType(lmd.Params[lpi].Type);
+                if (lmd.Params[lpi].IsNoSuspend) {
+                    if (lpt is Z42FuncType) {
+                        lpt = Z42FuncType.AsNoSuspend(lpt as Z42FuncType);
+                    } else if (!(lpt is Z42UnknownType) && !(lpt is Z42ErrorType)) {
+                        this._tc._diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                            "`[NoSuspend]` parameter attribute is only valid on delegate or function-typed parameters",
+                            lmd.Params[lpi].Span);
+                    }
+                }
                 MustDisposeCheck.CheckDisallowedSlot(this._tc._diags, env.Symbols, lpt, "parameter", lmd.Params[lpi].Name, lmd.Params[lpi].Type.Span);
                 lscope.DefineParam(lmd.Params[lpi].Name, lpt, lmd.Params[lpi].Span);
                 lpi = lpi + 1;
@@ -30,10 +38,9 @@ public sealed partial class StmtBinder {
             this._tc._lambdaCaps = new BoundCapture[2]; this._tc._lambdaCapCount = 0;
             Z42Type lret = env.ResolveType(lmd.RetType);
             MustDisposeCheck.CheckContained(this._tc._diags, env.Symbols, lret, lmd.RetType.Span);
-            FnAsyncFrame lfFrame = AsyncSemantics.BeginFnBody(this._tc, lscope, env.Symbols, lret,
-                Mod.Has(lmd.ModFlags, Mod.Async), lmd.IsNoSuspend, true, false);
+            FnAsyncFrame lfFrame = AsyncSemantics.BeginFnBody(this._tc, lmd.IsNoSuspend);
             BoundStmt lbody = this._bindStmt(lmd.Body, lscope, lret);
-            lbody = AsyncSemantics.FinalizeLocalFn(this._tc, lfFrame, lmd, lbody, env, lscope, lf.Span);
+            AsyncSemantics.FinalizeLocalFn(this._tc, lfFrame, lmd, env);
             BoundCapture[] lcaps = new BoundCapture[this._tc._lambdaCapCount];
             for (int lci = 0; lci < this._tc._lambdaCapCount; lci = lci + 1) {
                 BoundCapture capture = this._tc._lambdaCaps[lci];
@@ -70,11 +77,10 @@ public sealed partial class StmtBinder {
         Z42Type vt = env.ResolveType(v.Type);
         this._tc._chkTypeRef(vt, env, v.Type.Span);   // enforce-class-access：局部变量声明类型引用
         this._tc.ChkAmbiguousBareNameT(env.Symbols, v.Type, v.Type.Span);   // add-bare-name-ambiguity-diagnostic：E0456
-        SymbolCollector.CheckAsyncTypeExpr(this._tc._diags, vt, v.Type, v.Type.Span);
         return vt;
     }
 
-    [Suppress("style.fnLinesHard", "70 body lines；拆分见 code-organization.md")]
+    [Suppress("style.fnLinesHard", "65 body lines；拆分见 code-organization.md")]
     internal BoundExpr _bindLambda(LambdaExpr lam, Z42FuncType expected, TypeEnv env) {
         if (lam.ParamCount != expected.ParamCount) {
             this._tc._diags.Error(DiagnosticCodes.TypeMismatch,
@@ -83,8 +89,8 @@ public sealed partial class StmtBinder {
         string[] pnames = new string[lam.ParamCount];
         Z42Type[] ptypes = new Z42Type[lam.ParamCount];
         TypeEnv lenv = env.PushScope();
-        lenv.FnLocals = null;   // 形参先不登记进**外层** lambda 的表（下面换成本 lambda 自己的表）
-        lenv.MarkFnBoundary();   // forbid-local-shadowing：lambda 形参 / 体内局部可遮蔽外层名字（C# 8）
+        lenv.FnLocals = null;
+        lenv.MarkFnBoundary();
         int i = 0;
         while (i < lam.ParamCount) {
             pnames[i] = lam.Params[i].Name;
@@ -96,29 +102,18 @@ public sealed partial class StmtBinder {
             lenv.DefineParam(pnames[i], pt, lam.Params[i].Span);
             i = i + 1;
         }
-        // 嵌套 lambda：保存外层 frame（绑完恢复），并把内层对「外层非局部变量」的捕获
-        // **透传**给外层——外层须把该变量捕获进自己 env，内层经外层 env 间接取
-        // （ExprEmitter._captureEnvIdx）。原共享 _lambdaCaps（无 save/restore）意外做了透传，
-        // 但丢外层自身在内层前/后的捕获；简单 save/restore 修了后者却丢透传（破 closure_l3_capture
-        // case 4：`f=()=>{ g=()=>k2*2; return g() }`，f 不直接用 k2 仅 g 用 → f 必须透传捕获 k2）。
-        // 二者兼顾：save/restore + 透传。
-        AsyncSemantics.CheckLambdaParams(this._tc, lam, ptypes);
         bool savedActive = this._tc._lambdaActive;
         StrMap savedLocals = this._tc._lambdaLocals;
         BoundCapture[] savedCaps = this._tc._lambdaCaps; int savedCapCount = this._tc._lambdaCapCount;
         this._tc._lambdaActive = true;
         this._tc._lambdaLocals = new StrMap();
-        lenv.FnLocals = this._tc._lambdaLocals;   // 体内一切声明经 TypeEnv.Define 自动登记
+        lenv.FnLocals = this._tc._lambdaLocals;
         i = 0;
         while (i < lam.ParamCount) { this._tc._lambdaLocals.Put(pnames[i], ptypes[i]); i = i + 1; }
         this._tc._lambdaCaps = new BoundCapture[2];
         this._tc._lambdaCapCount = 0;
-        // break/continue 上下文不跨函数边界：lambda 体发码成独立函数（自己的 EmitContext，
-        // InLoop() 恒 false → break/continue 静默不发码），故绑定期须归零、绑完恢复外层。
         int savedLoopDepth = this._tc._loopDepth; int savedSwitchDepth = this._tc._switchDepth;
-        bool exprIsFork = !lam.HasBlock && (lam.ExprBody is UnaryExpr) && ((lam.ExprBody as UnaryExpr).Op == "async");
-        FnAsyncFrame lamFrame = AsyncSemantics.BeginFnBody(this._tc, lenv, lenv.Symbols, expected.Ret,
-            lam.IsAsync, false, true, exprIsFork);
+        FnAsyncFrame lamFrame = AsyncSemantics.BeginFnBody(this._tc, expected.IsNoSuspend);
         this._tc._loopDepth = 0; this._tc._switchDepth = 0;
         BoundExpr exprBody = null;
         BoundStmt blockBody = null;
@@ -140,24 +135,19 @@ public sealed partial class StmtBinder {
             }
         }
         this._tc._loopDepth = savedLoopDepth; this._tc._switchDepth = savedSwitchDepth;
-        bool lamUsedImp = this._tc._usedImplicitScope;
-        bool lamMaySusp = this._tc._bodyMaySuspend || lamUsedImp;
+        bool lamMaySusp = this._tc._bodyMaySuspend;
+        bool lamDynCall = this._tc._bodyHasDynamicCall;
         Z42Type inferredExprRet = exprBody != null ? exprBody.Type() : null;
         AsyncSemantics.RestoreFnFrame(this._tc, lamFrame);
-        if (lamUsedImp) {
-            blockBody = AsyncSemantics.WrapLambdaImplicitScope(this._tc, lamFrame.OwnImpScope, lam, exprBody, blockBody, inferredExprRet, lenv);
-        }
         int thisCapCount = this._tc._lambdaCapCount;
         BoundCapture[] caps = new BoundCapture[thisCapCount];
         i = 0;
         while (i < thisCapCount) { caps[i] = this._tc._lambdaCaps[i]; i = i + 1; }
-        // 恢复外层 frame
         this._tc._lambdaActive = savedActive;
         this._tc._lambdaLocals = savedLocals;
         this._tc._lambdaCaps = savedCaps; this._tc._lambdaCapCount = savedCapCount;
         this._forwardCaptures(caps);
-        return AsyncSemantics.BuildFinalLambda(this._tc, lamUsedImp, lamMaySusp, lamFrame.OwnImpScope,
-                                               lam, pnames, ptypes, expected, exprBody, blockBody,
+        return AsyncSemantics.BuildFinalLambda(lamMaySusp, lamDynCall, lam, pnames, ptypes, expected, exprBody, blockBody,
                                                inferredExprRet, caps, thisCapCount);
     }
 }

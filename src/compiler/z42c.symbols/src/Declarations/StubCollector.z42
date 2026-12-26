@@ -18,68 +18,61 @@ public sealed partial class StubCollector {
         while (i < cu.DeclCount) {
             Decl d = this._sc._unwrap(cu.Decls[i]);
             if (d is DelegateDecl) {
-                DelegateDecl dd = d as DelegateDecl;
-                // fix-generic-delegate-symbol（欠债表 bug B5）：泛型 delegate 也必须注册。
-                // 此前 `TypeParams.Count == 0` 守卫把它整条跳过 ⇒ 类型位写 `Mapper<int,string>`
-                // 报 `E0443: undefined type: Mapper`，而 `IrGenAuxEmitter.EmitDelegates` **照发**
-                // TYPE 元数据 + `Invoke(...) -> R`（未解析的型参名）——又一处 binder/emitter 不对称。
-                // 签名用 `ResolveTypeP` 带上 delegate 自己的型参 ⇒ `T`/`R` 解析成 Z42GenericParamType
-                // 而非 Unknown。按裸名查找后再代入，才能确定结构体返回约定。
-                // fix-delegate-param-default：`delegate void Log(string m, int level = 3);`
-                // 此前**静默接受**这个默认值再整个丢掉 —— 委托类型的签名只记类型，调用点走
-                // CallIndirect（没有「可选参数」这一层），于是 `l("hi")` 报 E1005「too few
-                // arguments」，而读者眼里声明处明明写着默认值。默认值不可能生效，就该在
-                // **写它的地方**说，而不是在调用点报一个看起来矛盾的错。
-                bool isAsyncDel = Mod.Has(dd.ModFlags, Mod.Async);
-                int dp = 0;
-                while (dp < dd.ParamCount) {
-                    if (isAsyncDel && dd.Params[dp].IsRef) {
-                        this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
-                            "`async` delegate `" + dd.Name + "` cannot declare `ref` parameter `" + dd.Params[dp].Name + "`",
-                            dd.Params[dp].Span);
-                    }
-                    if (dd.Params[dp].Default != null) {
-                        this._sc.Diags.Error(DiagnosticCodes.TypeMismatch,
-                            "delegate parameter `" + dd.Params[dp].Name + "` cannot have a default value — a delegate type records only parameter types, so the default could never be applied at a call site",
-                            dd.Params[dp].Span);
-                    }
-                    dp = dp + 1;
-                }
-                string dkey = SymbolTable.DeclKey(cu.HasNamespace ? cu.Namespace : "", dd.Name);   // 表键 = FQN（同名不同 ns 各一份）
-                if (!table.Delegates.ContainsKey(dkey)) {
-                    // A5b-2d：签名按**本 CU 作用域**解析（此前用根表，经 using 引入的类型全靠短名表回落；回落删掉后
-                    // 会静默变成 Unknown）+ 补声明位类型引用检查（E0443 / 引用处 E0436），与字段 / 方法签名同口径。
-                    SymbolTable sv = table.WithScopeOf(cu);
-                    Z42Type[] ps = new Z42Type[dd.ParamCount];
-                    int p = 0;
-                    while (p < dd.ParamCount) {
-                        ps[p] = sv.ResolveTypeP(dd.Params[p].Type, dd.TypeParams.Names, dd.TypeParams.Count);
-                        this._sc._chkTypeRef(ps[p], "", sv, dd.Params[p].Type.Span);
-                        MustDisposeCheck.CheckDisallowedSlot(this._sc.Diags, sv, ps[p], "delegate parameter", dd.Params[p].Name, dd.Params[p].Type.Span);
-                        p = p + 1;
-                    }
-                    Z42Type dret = sv.ResolveTypeP(dd.RetType, dd.TypeParams.Names, dd.TypeParams.Count);
-                    this._sc._chkTypeRef(dret, "", sv, dd.RetType.Span);
-                    MustDisposeCheck.CheckContained(this._sc.Diags, sv, dret, dd.RetType.Span);
-                    Z42FuncType newDft = new Z42FuncType(ps, dd.ParamCount, dret);
-                    newDft.IsAsync = isAsyncDel;
-                    newDft.DelegateTypeParamNames = dd.TypeParams.Names;
-                    newDft.DelegateTypeParamCount = dd.TypeParams.Count;
-                    table.Delegates.Put(dkey, newDft);
-                    // access-top-scope：仅显式 private/protected 时记录可见性（同 enum 口径）。
-                    if (Mod.Has(dd.ModFlags, Mod.Private) || Mod.Has(dd.ModFlags, Mod.Protected)) {
-                        Z42FuncType dft = table.Delegates.Get(dkey) as Z42FuncType;
-                        dft.DeclVis = Mod.Has(dd.ModFlags, Mod.Private) ? "private" : "protected";
-                        dft.DeclFile = dd.Span.File;   // 显示名轴（同 _putClassStub）
-                        dft.DeclNs = cu.HasNamespace ? cu.Namespace : "";
-                        dft.DeclName = dd.Name;
-                    }
-                    table.DelegateNs.Put(dkey, new StrBox(cu.HasNamespace ? cu.Namespace : ""));   // using-csharp-rules PR-2
-                    table.NoteDelegateKey(dkey);
-                }
+                this._registerDelegate(table, cu, cu.Decls[i], d as DelegateDecl);
             }
             i = i + 1;
         }
+    }
+
+    private void _registerDelegate(SymbolTable table, CompilationUnit cu, Decl rawDecl, DelegateDecl dd) {
+        // fix-generic-delegate-symbol（欠债表 bug B5）：泛型 delegate 也必须注册；签名用 `ResolveTypeP` 带上自身型参。
+        // fix-delegate-param-default：委托调用点走 CallIndirect 无可选参数层，禁止声明形参默认值。
+        bool isNoSuspDel = HandlerRegistry.ValidateNoSuspend(this._sc.Diags, rawDecl);
+        string dkey = SymbolTable.DeclKey(cu.HasNamespace ? cu.Namespace : "", dd.Name);
+        if (MaySuspendInfer.IsIntrinsicNoSuspendDelegate(dkey)) { isNoSuspDel = true; }
+        dd.IsNoSuspend = isNoSuspDel;
+        for (int dp = 0; dp < dd.ParamCount; dp = dp + 1) {
+            if (dd.Params[dp].Default != null) {
+                this._sc.Diags.Error(DiagnosticCodes.TypeMismatch,
+                    "delegate parameter `" + dd.Params[dp].Name + "` cannot have a default value — a delegate type records only parameter types, so the default could never be applied at a call site",
+                    dd.Params[dp].Span);
+            }
+        }
+        if (table.Delegates.ContainsKey(dkey)) { return; }
+        SymbolTable sv = table.WithScopeOf(cu);
+        Z42Type[] ps = new Z42Type[dd.ParamCount];
+        for (int p = 0; p < dd.ParamCount; p = p + 1) {
+            ps[p] = sv.ResolveTypeP(dd.Params[p].Type, dd.TypeParams.Names, dd.TypeParams.Count);
+            this._sc._chkTypeRef(ps[p], "", sv, dd.Params[p].Type.Span);
+            MustDisposeCheck.CheckDisallowedSlot(this._sc.Diags, sv, ps[p], "delegate parameter", dd.Params[p].Name, dd.Params[p].Type.Span);
+            if (HandlerRegistry.ValidateParamNoSuspend(this._sc.Diags, dd.Params[p])) {
+                dd.Params[p].IsNoSuspend = true;
+                if (ps[p] is Z42FuncType) {
+                    ps[p] = Z42FuncType.AsNoSuspend(ps[p] as Z42FuncType);
+                } else if (!(ps[p] is Z42UnknownType) && !(ps[p] is Z42ErrorType)) {
+                    this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                        "`[NoSuspend]` parameter attribute is only valid on delegate or function-typed parameters",
+                        dd.Params[p].Span);
+                }
+            }
+        }
+        Z42Type dret = sv.ResolveTypeP(dd.RetType, dd.TypeParams.Names, dd.TypeParams.Count);
+        this._sc._chkTypeRef(dret, "", sv, dd.RetType.Span);
+        MustDisposeCheck.CheckContained(this._sc.Diags, sv, dret, dd.RetType.Span);
+        Z42FuncType newDft = new Z42FuncType(ps, dd.ParamCount, dret);
+        newDft.IsNoSuspend = isNoSuspDel;
+        newDft.DelegateTypeParamNames = dd.TypeParams.Names;
+        newDft.DelegateTypeParamCount = dd.TypeParams.Count;
+        table.Delegates.Put(dkey, newDft);
+        // access-top-scope：仅显式 private/protected 时记录可见性（同 enum 口径）。
+        if (Mod.Has(dd.ModFlags, Mod.Private) || Mod.Has(dd.ModFlags, Mod.Protected)) {
+            newDft.DeclVis = Mod.Has(dd.ModFlags, Mod.Private) ? "private" : "protected";
+            newDft.DeclFile = dd.Span.File;
+            newDft.DeclNs = cu.HasNamespace ? cu.Namespace : "";
+            newDft.DeclName = dd.Name;
+        }
+        table.DelegateNs.Put(dkey, new StrBox(cu.HasNamespace ? cu.Namespace : ""));
+        table.NoteDelegateKey(dkey);
     }
 
     internal void _passEnums(SymbolTable table, CompilationUnit cu) {

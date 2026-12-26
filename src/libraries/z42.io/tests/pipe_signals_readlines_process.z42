@@ -53,13 +53,13 @@ void test_pipe_text_pipeline_and_broken_pipe() {
     // StreamWriter -> PipeWriter -> PipeReader -> StreamReader 端到端流式文本管道。
     using var textPipe = new Pipe(128);
     using (var s = Task.Scope()) {
-        async {
+        s.Spawn(() => {
             using (var sw = new StreamWriter(textPipe.Writer, Encoding.GetUtf8(), 64, false)) {
                 for (int i = 0; i < 50; i = i + 1) {
                     sw.WriteLine("line-" + i.ToString() + "-你好");
                 }
             }
-        };
+        });
         var sr = new StreamReader(textPipe.Reader);
         for (int i = 0; i < 50; i = i + 1) {
             Assert.Equal("line-" + i.ToString() + "-你好", sr.ReadLine());

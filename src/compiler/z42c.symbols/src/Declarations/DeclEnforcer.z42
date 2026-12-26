@@ -242,10 +242,30 @@ public sealed partial class DeclEnforcer {
         string[] implKeys = this._sc._partialImpls.Keys();
         int i = 0;
         while (i < implKeys.Length) {
+            MethodDecl implMd = this._sc._partialImpls.Get(implKeys[i]) as MethodDecl;
             if (!this._sc._partialDecls.ContainsKey(implKeys[i])) {
-                MethodDecl implMd = this._sc._partialImpls.Get(implKeys[i]) as MethodDecl;
                 this._sc.Diags.Error(DiagnosticCodes.PartialMethodSigMismatch,
                     "partial method `" + implMd.Name + "` implementation has no matching declaration (declaration and implementation signatures must match exactly)", implMd.Span);
+            } else {
+                MethodDecl declMd = this._sc._partialDecls.Get(implKeys[i]) as MethodDecl;
+                MethodSymbol implSym = this._sc._partialImplSyms.Get(implKeys[i]) as MethodSymbol;
+                if (declMd != null && implMd != null) {
+                    if (declMd.IsNoSuspend) {
+                        implMd.IsNoSuspend = true;
+                        if (implSym != null && implSym.Signature != null) { implSym.Signature.IsNoSuspend = true; }
+                    }
+                    int p = 0;
+                    while (p < declMd.ParamCount && p < implMd.ParamCount) {
+                        if (declMd.Params[p].IsNoSuspend) {
+                            implMd.Params[p].IsNoSuspend = true;
+                            if (implSym != null && implSym.Signature != null && p < implSym.Signature.ParamCount
+                                && (implSym.Signature.ParamTypes[p] is Z42FuncType)) {
+                                implSym.Signature.ParamTypes[p] = Z42FuncType.AsNoSuspend(implSym.Signature.ParamTypes[p] as Z42FuncType);
+                            }
+                        }
+                        p = p + 1;
+                    }
+                }
             }
             i = i + 1;
         }

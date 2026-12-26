@@ -1,9 +1,9 @@
-// AsyncSemantics —— M1a 异步前端语义规则集中实现：
-//   - `await` / `sync`（含 `sync(expr)` 函数式回退）绑定与 `Task` / `Task<T>` 解包；
-//   - 所有异步调用（含 `async void`、虚调用、委托间接调用）的必消费检查（E0514）；
-//   - `$PassthroughAsync` 调用点静态收窄与单调同步覆写冗余 `await` 告警（W0702）；
-//   - `ref` 实参跨越同一调用表达式内 `await` 挂起点的禁令（E0517）；
-//   - `using` 异步 `public async void Dispose()` 形状降糖、`FaultPreFinally` `Cancel()` 与取消屏蔽。
+// AsyncSemantics —— 无染色异步前端语义规则：
+//   - `await expr` 仅作用于单一 `Task`（→ `void`）或 `Task<T>`（→ `T`），非 `Task` 操作数一律报 `E0515`；
+//   - 顺序调用零染色透明挂起，`[NoSuspend]` / 构造器 / 初始化器 / 对象协议边界静态校验（`E0515`）；
+//   - 闭合非挂起方法组 / 函数引用自动满足 `[NoSuspend]` 委托目标类型；
+//   - `ref` 实参跨越同一调用表达式内 `await` 挂起点的禁令（`E0517`）；
+//   - `using` 按需取消屏蔽（静态可证不挂起的 `Dispose()` 零屏蔽开销，多态或可挂起 `Dispose()` 自动包裹屏蔽）。
 namespace Z42.Semantics;
 
 using Z42.Core;
@@ -12,136 +12,77 @@ using Z42.Symbols;
 
 public static partial class AsyncSemantics {
 
-    public static bool IsConsumedAsyncCall(BoundExpr e) {
-        BoundExpr cur = e;
-        while (cur is BoundConvert) { cur = (cur as BoundConvert).E; }
-        if (cur is BoundCall) { return (cur as BoundCall).AsyncConsume != 0; }
-        if (cur is BoundIndirectCall) { return (cur as BoundIndirectCall).AsyncConsume != 0; }
-        return false;
-    }
-
-    public static bool IsSyncBridgeCall(CallExpr call, TypeEnv env) {
-        if (call == null || !(call.Callee is IdentExpr)) { return false; }
-        if (call.TypeArgCount > 0 || call.ArgCount != 1) { return false; }
-        IdentExpr id = call.Callee as IdentExpr;
-        if (id.Name != "sync") { return false; }
-        if (env.LookupVar("sync") != null || env.LookupLocalFn("sync") != null) { return false; }
-        if (env.Symbols != null && env.Symbols.ResolveFuncNs("sync") != null) { return false; }
-        if (AsyncSemantics._hasEnclosingClassMember(env, "sync")) { return false; }
-        return true;
-    }
-
-    private static bool _hasEnclosingClassMember(TypeEnv env, string name) {
-        if (env == null || !env.HasClass() || env.Symbols == null) { return false; }
-        string scope = env.CurrentClassKey();
-        while (scope != "") {
-            Z42ClassType ct = env.Symbols.GetClass(scope);
-            while (ct != null) {
-                if (ct.Fields.ContainsKey(name) || ct.Methods.ContainsKey(name)
-                    || ct.Methods.ContainsKey("get_" + name) || ct.OverloadsOf(name).Length > 0) {
-                    return true;
-                }
-                ct = ct.HasBase ? env.Symbols.BaseOf(ct) : null;
-            }
-            scope = MemberResolver._outerOf(scope);
+    public static void NoteDirectSuspend(TypeChecker tc, Z42FuncType sig, string label, Span sp) {
+        if (tc == null || sig == null || !sig.IsAsync || sig.IsNoSuspend) { return; }
+        if (tc._inNoSuspendFn) {
+            tc._diags.Error(DiagnosticCodes.AwaitOutsideAsync,
+                "cannot call suspending member `" + label
+                + "` inside a constructor, initializer, `[NoSuspend]` function, or implicit object protocol method",
+                sp);
         }
-        return false;
+        tc._awaitSeq = tc._awaitSeq + 1;
+        tc._bodyMaySuspend = true;
+    }
+
+    public static void NoteMemberDispatch(TypeChecker tc, SymbolTable symbols, Z42Type recvType,
+                                          MethodSymbol ms, Z42FuncType sig, bool isIfaceDispatch,
+                                          string label, Span sp) {
+        AsyncSemantics.NoteDirectSuspend(tc, sig, label, sp);
+        if (tc == null || (sig != null && (sig.IsNoSuspend || sig.IsAsync))) { return; }
+        if (isIfaceDispatch) {
+            tc._bodyHasDynamicCall = true;
+            return;
+        }
+        Z42ClassType ct = null;
+        if (recvType is Z42ClassType) { ct = recvType as Z42ClassType; }
+        else if (recvType is Z42InstantiatedType) { ct = (recvType as Z42InstantiatedType).Def; }
+        if (ct == null || ct.IsStruct || ct.IsSealed) { return; }
+        if (ms != null && (ms.IsStatic || ms.IsSealed)) { return; }
+        if (ms != null && sig != null && AsyncSemantics._isImplicitObjectProtocolSym(ms, sig)) { return; }
+        string key = (ms != null && ms.RegKey != null && ms.RegKey != "") ? ms.RegKey : label;
+        if (AsyncSemantics._isOpenVirtualOnClass(symbols, ct, key)) {
+            tc._bodyHasDynamicCall = true;
+        }
+    }
+
+    public static Z42FuncType EffectiveDelegateSig(SymbolTable symbols, Z42ClassType ownerCt, MethodSymbol ms) {
+        if (ms == null || ms.Signature == null) { return null; }
+        Z42FuncType sig = ms.Signature;
+        if (sig.IsNoSuspend || sig.IsAsync) { return sig; }
+        if (ownerCt == null || ms.IsStatic || ownerCt.IsStruct || ownerCt.IsSealed || ms.IsSealed) {
+            return Z42FuncType.AsNoSuspend(sig);
+        }
+        if (AsyncSemantics._isImplicitObjectProtocolSym(ms, sig)) {
+            return Z42FuncType.AsNoSuspend(sig);
+        }
+        string key = (ms.RegKey != null && ms.RegKey != "") ? ms.RegKey : ms.Name;
+        if (!AsyncSemantics._isOpenVirtualOnClass(symbols, ownerCt, key)) {
+            return Z42FuncType.AsNoSuspend(sig);
+        }
+        return sig;
     }
 
     public static BoundExpr BindAwait(TypeChecker tc, Expr rawOperand, Span sp, TypeEnv env) {
         if (tc._inNoSuspendFn) {
             tc._diags.Error(DiagnosticCodes.AwaitOutsideAsync,
-                "`await` cannot be used inside a constructor, `[NoSuspend]` function, or implicit object protocol method", sp);
+                "`await` cannot be used inside a constructor, initializer, `[NoSuspend]` function, or implicit object protocol method",
+                sp);
         }
-        BoundExpr combExpr = AsyncSemantics.TryBindCombinator(tc, rawOperand, 1, sp, env);
-        if (combExpr != null) {
-            tc._awaitSeq = tc._awaitSeq + 1;
-            tc._bodyMaySuspend = true;
-            return combExpr;
-        }
-        Expr savedTarget = tc._asyncConsumeTarget;
-        int savedMode = tc._asyncConsumeMode;
-        int savedRes = tc._asyncConsumeResult;
-        tc._asyncConsumeTarget = rawOperand;
-        tc._asyncConsumeMode = 1;
-        tc._asyncConsumeResult = 0;
         BoundExpr operand = tc._expr._bindExpr(rawOperand, env);
-        int res = tc._asyncConsumeResult;
-        tc._asyncConsumeTarget = savedTarget;
-        tc._asyncConsumeMode = savedMode;
-        tc._asyncConsumeResult = savedRes;
-
         tc._awaitSeq = tc._awaitSeq + 1;
+        tc._bodyMaySuspend = true;
         Z42Type ot = operand.Type();
-        if (res == 1) {
-            tc._bodyMaySuspend = true;
-            BoundUnary consumed = new BoundUnary("await", operand, ot, sp);
-            Z42Type nestedTaskPayload = AsyncSemantics._tryUnwrapTaskHandle(env.Symbols, ot);
-            if (nestedTaskPayload != null) {
-                return AsyncSemantics._wrapTaskUnwrap("await", consumed, nestedTaskPayload, sp);
-            }
-            return consumed;
-        }
-        if (res == 2) {
-            tc._diags.Warning(DiagnosticCodes.RedundantAwait,
-                "redundant `await` — target call is statically synchronous at this call site", sp);
-            return operand;
-        }
         if ((ot is Z42ErrorType) || (ot is Z42UnknownType)) {
-            tc._bodyMaySuspend = true;
             return new BoundUnary("await", operand, ot, sp);
         }
         Z42Type taskPayload = AsyncSemantics._tryUnwrapTaskHandle(env.Symbols, ot);
         if (taskPayload != null) {
-            tc._bodyMaySuspend = true;
             return AsyncSemantics._wrapTaskUnwrap("await", operand, taskPayload, sp);
         }
         if (!tc._inNoSuspendFn) {
             tc._diags.Error(DiagnosticCodes.AwaitOutsideAsync,
-                "cannot `await` synchronous expression of type `" + Z42Type.DiagName(ot)
-                + "` — `await` requires a call or `Task`", sp);
-        }
-        return operand;
-    }
-
-    public static BoundExpr BindSync(TypeChecker tc, Expr rawOperand, Span sp, TypeEnv env) {
-        if (tc._inAsyncFn) {
-            tc._diags.Error(DiagnosticCodes.SyncInsideAsync,
-                "`sync` bridge operator cannot be used inside an `async` function — use `await` instead", sp);
-        }
-        BoundExpr combExpr = AsyncSemantics.TryBindCombinator(tc, rawOperand, 2, sp, env);
-        if (combExpr != null) {
-            return combExpr;
-        }
-        Expr savedTarget = tc._asyncConsumeTarget;
-        int savedMode = tc._asyncConsumeMode;
-        int savedRes = tc._asyncConsumeResult;
-        tc._asyncConsumeTarget = rawOperand;
-        tc._asyncConsumeMode = 2;
-        tc._asyncConsumeResult = 0;
-        BoundExpr operand = tc._expr._bindExpr(rawOperand, env);
-        int res = tc._asyncConsumeResult;
-        tc._asyncConsumeTarget = savedTarget;
-        tc._asyncConsumeMode = savedMode;
-        tc._asyncConsumeResult = savedRes;
-
-        if (res == 1) {
-            return new BoundUnary("sync", operand, operand.Type(), sp);
-        }
-        if (res == 2) {
-            return operand;
-        }
-        Z42Type ot = operand.Type();
-        if ((ot is Z42ErrorType) || (ot is Z42UnknownType)) {
-            return new BoundUnary("sync", operand, ot, sp);
-        }
-        Z42Type taskPayload = AsyncSemantics._tryUnwrapTaskHandle(env.Symbols, ot);
-        if (taskPayload != null) {
-            return AsyncSemantics._wrapTaskUnwrap("sync", operand, taskPayload, sp);
-        }
-        if (!tc._inAsyncFn) {
-            tc._diags.Error(DiagnosticCodes.SyncInsideAsync,
-                "`sync` requires an `async` call or `Task` operand, got synchronous `" + Z42Type.DiagName(ot) + "`", sp);
+                "cannot `await` expression of type `" + Z42Type.DiagName(ot)
+                + "` — `await` requires a `Task` or `Task<T>`", sp);
         }
         return operand;
     }
@@ -179,134 +120,34 @@ public static partial class AsyncSemantics {
         BoundExpr inner = boundRes;
         while (inner is BoundConvert) { inner = (inner as BoundConvert).E; }
         if (inner is BoundCall bc) {
-            AsyncSemantics._finishDirectCall(tc, callAst, bc, env);
+            AsyncSemantics.CheckRefArgsAcrossAwait(tc, bc.Args, bc.ArgCount);
+            if (callAst != tc._forkCallTarget) {
+                if (bc.Kind == "instance") {
+                    Z42Type recvT = bc.Receiver != null ? bc.Receiver.Type() : null;
+                    bool isIface = bc.IfaceSlot != "" || (recvT is Z42InterfaceType) || (recvT is Z42GenericParamType);
+                    AsyncSemantics.NoteMemberDispatch(tc, env != null ? env.Symbols : null, recvT, bc.InstanceMethod, bc.CalleeSig, isIface, bc.MethodName, callAst.Span);
+                } else {
+                    AsyncSemantics.NoteDirectSuspend(tc, bc.CalleeSig, bc.MethodName, callAst.Span);
+                }
+            }
             return boundRes;
         }
         if (inner is BoundIndirectCall bic) {
-            AsyncSemantics._finishIndirectCall(tc, callAst, bic, env);
+            AsyncSemantics.CheckRefArgsAcrossAwait(tc, bic.Args, bic.ArgCount);
+            if (callAst != tc._forkCallTarget && bic.Callee != null) {
+                Z42FuncType ft = bic.Callee.Type() as Z42FuncType;
+                if (ft != null && !ft.IsNoSuspend) {
+                    if (tc._inNoSuspendFn) {
+                        tc._diags.Error(DiagnosticCodes.AwaitOutsideAsync,
+                            "cannot invoke non-`[NoSuspend]` delegate inside a constructor, initializer, `[NoSuspend]` function, or implicit object protocol method",
+                            callAst.Span);
+                    }
+                    tc._awaitSeq = tc._awaitSeq + 1;
+                    tc._bodyMaySuspend = true;
+                }
+            }
         }
         return boundRes;
-    }
-
-    private static void _finishDirectCall(TypeChecker tc, CallExpr callAst, BoundCall bc, TypeEnv env) {
-        AsyncSemantics.CheckRefArgsAcrossAwait(tc, bc.Args, bc.ArgCount);
-        Z42FuncType sig = bc.CalleeSig;
-        if (sig != null && sig.IsAsync) {
-            bool narrowed = sig.IsPassthroughAsync
-                && AsyncSemantics._allAsyncDelegateArgsSync(sig, bc.Args, bc.ArgCount);
-            if (narrowed) {
-                if (callAst == tc._asyncConsumeTarget
-                    && AsyncSemantics._tryUnwrapTaskHandle(env.Symbols, bc.Type()) == null) {
-                    tc._asyncConsumeResult = 2;
-                }
-                return;
-            }
-            if (tc._inNoSuspendFn && callAst != tc._asyncConsumeTarget) {
-                tc._diags.Error(DiagnosticCodes.AwaitOutsideAsync,
-                    "cannot call suspending function `" + bc.MethodName
-                    + "` inside a constructor, `[NoSuspend]` function, or implicit object protocol method",
-                    callAst.Span);
-            }
-            tc._bodyMaySuspend = true;
-            if (callAst == tc._asyncConsumeTarget) {
-                bc.AsyncConsume = tc._asyncConsumeMode == 3 ? 1 : tc._asyncConsumeMode;
-                tc._asyncConsumeResult = 1;
-            } else if (!sig.IsInferredAsync) {
-                tc._diags.Error(DiagnosticCodes.AsyncUnconsumed,
-                    "`async` call to `" + bc.MethodName + "` must be consumed with `await` or `async`", callAst.Span);
-            }
-            return;
-        }
-        if (callAst == tc._asyncConsumeTarget && AsyncSemantics._tryUnwrapTaskHandle(env.Symbols, bc.Type()) == null) {
-            if (tc._asyncConsumeMode == 1) {
-                if (AsyncSemantics.IsDynamicCallSite(env.Symbols, bc)) {
-                    bc.AsyncConsume = 1;
-                    tc._asyncConsumeResult = 1;
-                } else {
-                    tc._asyncConsumeResult = 2;
-                }
-            } else if (tc._asyncConsumeMode == 2 && sig != null && bc.Kind == "instance" && bc.Receiver != null) {
-                if (AsyncSemantics._narrowsAsyncContract(env.Symbols, bc.Receiver.Type(), bc.MethodName, sig)) {
-                    tc._asyncConsumeResult = 2;
-                }
-            }
-        }
-    }
-
-    private static void _finishIndirectCall(TypeChecker tc, CallExpr callAst, BoundIndirectCall bic, TypeEnv env) {
-        AsyncSemantics.CheckRefArgsAcrossAwait(tc, bic.Args, bic.ArgCount);
-        Z42FuncType ft = bic.Callee != null ? (bic.Callee.Type() as Z42FuncType) : null;
-        if (ft != null && ft.IsAsync) {
-            if (tc._inNoSuspendFn && callAst != tc._asyncConsumeTarget) {
-                tc._diags.Error(DiagnosticCodes.AwaitOutsideAsync,
-                    "cannot call suspending delegate inside a constructor, `[NoSuspend]` function, or implicit object protocol method",
-                    callAst.Span);
-            }
-            tc._bodyMaySuspend = true;
-            if (callAst == tc._asyncConsumeTarget) {
-                bic.AsyncConsume = tc._asyncConsumeMode == 3 ? 1 : tc._asyncConsumeMode;
-                tc._asyncConsumeResult = 1;
-            } else if (!ft.IsInferredAsync) {
-                tc._diags.Error(DiagnosticCodes.AsyncUnconsumed,
-                    "`async` delegate call must be consumed with `await` or `async`", callAst.Span);
-            }
-        } else if (callAst == tc._asyncConsumeTarget && tc._asyncConsumeMode == 1
-                   && AsyncSemantics._tryUnwrapTaskHandle(env.Symbols, bic.Type()) == null) {
-            if (ft != null && ft.IsNoSuspend) {
-                tc._asyncConsumeResult = 2;
-            } else {
-                bic.AsyncConsume = 1;
-                tc._asyncConsumeResult = 1;
-            }
-        }
-    }
-
-    private static bool _allAsyncDelegateArgsSync(Z42FuncType sig, BoundExpr[] args, int argCount) {
-        if (args == null) { return false; }
-        bool sawAsyncParam = false;
-        int i = 0;
-        while (i < sig.ParamCount && i < argCount) {
-            Z42Type pt = sig.ParamTypes[i];
-            if ((pt is Z42FuncType) && (pt as Z42FuncType).IsAsync) {
-                sawAsyncParam = true;
-                if (args[i] == null) { return false; }
-                Z42FuncType at = args[i].Type() as Z42FuncType;
-                if (at == null || at.IsAsync) { return false; }
-            }
-            i = i + 1;
-        }
-        return sawAsyncParam;
-    }
-
-    private static bool _narrowsAsyncContract(SymbolTable symbols, Z42Type recvType, string methodKey, Z42FuncType syncSig) {
-        if (symbols == null || recvType == null) { return false; }
-        Z42ClassType ct = null;
-        if (recvType is Z42ClassType) { ct = recvType as Z42ClassType; }
-        else if (recvType is Z42InstantiatedType) { ct = (recvType as Z42InstantiatedType).Def; }
-        if (ct == null) { return false; }
-        string baseName = methodKey;
-        int dollar = methodKey.IndexOf('$');
-        if (dollar > 0) { baseName = methodKey.Substring(0, dollar); }
-        Z42ClassType anc = ct.HasBase ? symbols.BaseOf(ct) : null;
-        while (anc != null) {
-            MethodSymbol ams = anc.Methods.Get(methodKey) as MethodSymbol;
-            if (ams == null) { ams = anc.Methods.Get(baseName) as MethodSymbol; }
-            if (ams != null && ams.Signature != null && ams.Signature.IsAsync) { return true; }
-            anc = anc.HasBase ? symbols.BaseOf(anc) : null;
-        }
-        int ii = 0;
-        while (ii < ct.InterfaceCount) {
-            Z42InterfaceType it = symbols.GetInterface(ct.InterfaceNames[ii]);
-            if (it != null) {
-                MethodSymbol ims = InterfaceClosure.FindMethod(symbols, it, baseName);
-                if (ims != null && ims.Signature != null && ims.Signature.IsAsync
-                    && ims.Signature.ParamCount == syncSig.ParamCount) {
-                    return true;
-                }
-            }
-            ii = ii + 1;
-        }
-        return false;
     }
 
     public static void CheckRefArgsAcrossAwait(TypeChecker tc, BoundExpr[] args, int argCount) {
@@ -317,7 +158,7 @@ public static partial class AsyncSemantics {
                 BoundRefArg ra = args[i] as BoundRefArg;
                 if (ra.AwaitSeqAtBind != tc._awaitSeq) {
                     tc._diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
-                        "`ref` argument cannot live across an `await` suspension point in the same call — evaluate the `await` expression into a local variable first",
+                        "`ref` argument cannot live across a suspension point in the same call — evaluate the suspending expression into a local variable first",
                         ra.Span);
                 }
             }
@@ -325,32 +166,7 @@ public static partial class AsyncSemantics {
         }
     }
 
-    public static void CheckLocalFunctionDecl(TypeChecker tc, MethodDecl lmd, TypeEnv env) {
-        bool isAsync = Mod.Has(lmd.ModFlags, Mod.Async);
-        SymbolCollector.CheckAsyncTypeExpr(tc._diags, env.ResolveType(lmd.RetType), lmd.RetType, lmd.RetType.Span);
-        int i = 0;
-        while (i < lmd.ParamCount) {
-            if (isAsync && lmd.Params[i].IsRef) {
-                tc._diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
-                    "`async` local function `" + lmd.Name + "` cannot declare `ref` parameter `" + lmd.Params[i].Name + "`",
-                    lmd.Params[i].Span);
-            }
-            SymbolCollector.CheckAsyncTypeExpr(tc._diags, env.ResolveType(lmd.Params[i].Type), lmd.Params[i].Type, lmd.Params[i].Type.Span);
-            i = i + 1;
-        }
-    }
-
-    public static void CheckLambdaParams(TypeChecker tc, LambdaExpr lam, Z42Type[] ptypes) {
-        int i = 0;
-        while (i < lam.ParamCount) {
-            if (lam.Params[i].HasType) {
-                SymbolCollector.CheckAsyncTypeExpr(tc._diags, ptypes[i], lam.Params[i].Type, lam.Params[i].Type.Span);
-            }
-            i = i + 1;
-        }
-    }
-
-    // ── `using` / `foreach` 异步形状匹配与取消屏蔽 ─────────────────────────
+    // ── `using` 挂起判定与按需取消屏蔽 ────────────────────────────────────────
     public static MethodSymbol FindZeroArgPublicMethod(SymbolTable symbols, Z42Type rt, string name) {
         if (rt == null || (rt is Z42UnknownType) || (rt is Z42ErrorType)) { return null; }
         if (rt is Z42InterfaceType) {
@@ -384,12 +200,35 @@ public static partial class AsyncSemantics {
 
     public static bool HasAsyncDispose(SymbolTable symbols, Z42Type rt) {
         MethodSymbol ms = AsyncSemantics.FindZeroArgPublicMethod(symbols, rt, ProtocolNames.Dispose);
-        return ms != null && ms.Signature != null && ms.Signature.IsAsync && (ms.Signature.Ret is Z42VoidType);
+        return ms != null && ms.Signature != null && ms.Signature.IsAsync && !ms.Signature.IsNoSuspend
+            && (ms.Signature.Ret is Z42VoidType);
     }
 
     public static bool HasZeroArgSyncCancel(SymbolTable symbols, Z42Type rt) {
         MethodSymbol ms = AsyncSemantics.FindZeroArgPublicMethod(symbols, rt, "Cancel");
         return ms != null && ms.Signature != null && !ms.Signature.IsAsync && (ms.Signature.Ret is Z42VoidType);
+    }
+
+    // 仅当资源类型的 `Dispose()` 静态可证不挂起（闭合 struct/sealed/非虚且 `!IsAsync`，或带 `[NoSuspend]`）时跳过取消屏蔽。
+    public static bool IsProvenSyncDispose(SymbolTable symbols, Z42Type rt) {
+        if (rt == null || (rt is Z42UnknownType) || (rt is Z42ErrorType)) { return true; }
+        if (rt is Z42GenericParamType) { return false; }
+        if (rt is Z42InterfaceType) {
+            MethodSymbol ims = symbols == null ? null
+                : InterfaceClosure.FindMethod(symbols, rt as Z42InterfaceType, ProtocolNames.Dispose);
+            return ims != null && ims.Signature != null && ims.Signature.IsNoSuspend;
+        }
+        Z42ClassType ct = null;
+        if (rt is Z42ClassType) { ct = rt as Z42ClassType; }
+        else if (rt is Z42InstantiatedType) { ct = (rt as Z42InstantiatedType).Def; }
+        if (ct == null) { return true; }
+        MethodSymbol ms = AsyncSemantics.FindZeroArgPublicMethod(symbols, rt, ProtocolNames.Dispose);
+        if (ms == null || ms.Signature == null) { return true; }
+        if (ms.Signature.IsNoSuspend) { return true; }
+        if (ms.Signature.IsAsync) { return false; }
+        if (ct.IsStruct || ct.IsSealed || ms.IsSealed) { return true; }
+        string key = (ms.RegKey != null && ms.RegKey != "") ? ms.RegKey : ms.Name;
+        return !AsyncSemantics._isOpenVirtualOnClass(symbols, ct, key);
     }
 
     public static BoundStmt WrapShieldedStmt(TypeChecker tc, BoundStmt inner, Span sp) {
@@ -407,19 +246,17 @@ public static partial class AsyncSemantics {
         return new BoundBlock(stmts, 2, sp);
     }
 
-    public static BoundStmt BindAsyncUsing(TypeChecker tc, UsingStmt us, Stmt rest, TypeEnv env, Z42Type ret, Z42Type probedRt) {
-        return AsyncSemantics.BindShieldedUsing(tc, us, rest, env, ret, probedRt, true);
-    }
-
     public static BoundStmt BindShieldedUsing(TypeChecker tc, UsingStmt us, Stmt rest, TypeEnv env, Z42Type ret, Z42Type probedRt, bool isAsyncDispose) {
         Span sp = us.Span;
         if (isAsyncDispose) {
             if (tc._inNoSuspendFn) {
                 tc._diags.Error(DiagnosticCodes.AwaitOutsideAsync,
-                    "`using` on async disposable type `" + Z42Type.DiagName(probedRt)
-                    + "` is not allowed inside a constructor, `[NoSuspend]` function, or implicit object protocol method", sp);
+                    "`using` on suspending disposable type `" + Z42Type.DiagName(probedRt)
+                    + "` is not allowed inside a constructor, initializer, `[NoSuspend]` function, or implicit object protocol method", sp);
             }
             tc._bodyMaySuspend = true;
+        } else {
+            tc._bodyHasDynamicCall = true;
         }
         TypeEnv bScope = env.PushScope();
         TypeExpr rty = us.HasDecl ? us.Type : new NamedType("var", new TypeExpr[0], 0, sp);
@@ -430,14 +267,10 @@ public static partial class AsyncSemantics {
         Z42Type rt = probedRt;
         if (boundDecl is BoundVarDeclStmt) { rt = (boundDecl as BoundVarDeclStmt).VarType; }
 
-        bool pushTaskScope = (rt is Z42ClassType) && ((rt as Z42ClassType).Fqn() == "Std.Threading.TaskScope");
-        if (pushTaskScope) { tc.PushScopeVar(rname); }
         BoundStmt boundTryBody = tc._stmt.BindStmt(rest, bScope, ret);
-        if (pushTaskScope) { tc.PopScopeVar(); }
 
         Expr rawDispose = new CallExpr(new MemberExpr(new IdentExpr(rname, sp), ProtocolNames.Dispose, sp), new Expr[0], 0, sp);
-        Expr disposeCall = isAsyncDispose ? new UnaryExpr("await", rawDispose, sp) : rawDispose;
-        Stmt disposeStmt = AsyncSemantics._guardNotNullStmt(rname, rt, new ExprStmt(disposeCall, sp), sp);
+        Stmt disposeStmt = AsyncSemantics._guardNotNullStmt(rname, rt, new ExprStmt(rawDispose, sp), sp);
         bool savedNoSusp = tc._inNoSuspendFn;
         if (isAsyncDispose) { tc._inNoSuspendFn = false; }
         BoundStmt boundDispose = tc._stmt.BindStmt(disposeStmt, bScope, ret);
@@ -457,49 +290,6 @@ public static partial class AsyncSemantics {
         outStmts[0] = boundDecl;
         outStmts[1] = bt;
         return new BoundBlock(outStmts, 2, sp);
-    }
-
-    public static BoundExpr BindSpawn(TypeChecker tc, Expr rawOperand, Span sp, TypeEnv env) {
-        if (tc._scopeVarDepth <= 0) {
-            tc._diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
-                "`spawn` can only be used inside a `scope { ... }` block", sp);
-            return new BoundError("spawn outside scope", new Z42ErrorType(), sp);
-        }
-        string scopeVar = tc._scopeVarStack[tc._scopeVarDepth - 1];
-        Expr spawnCallee = new MemberExpr(new IdentExpr(scopeVar, sp), "Spawn", sp);
-        if (rawOperand is LambdaExpr) {
-            Expr[] largs = new Expr[1];
-            largs[0] = rawOperand;
-            return tc._expr._bindExpr(new CallExpr(spawnCallee, largs, 1, sp), env);
-        }
-        int diagMark = tc._diags.Count();
-        int seqMark = tc._awaitSeq;
-        Expr savedTarget = tc._asyncConsumeTarget;
-        int savedMode = tc._asyncConsumeMode;
-        int savedRes = tc._asyncConsumeResult;
-        tc._asyncConsumeTarget = rawOperand;
-        tc._asyncConsumeMode = 1;
-        tc._asyncConsumeResult = 0;
-        BoundExpr probed = tc._expr._bindExpr(rawOperand, env);
-        int asyncRes = tc._asyncConsumeResult;
-        tc._asyncConsumeTarget = savedTarget;
-        tc._asyncConsumeMode = savedMode;
-        tc._asyncConsumeResult = savedRes;
-        tc._diags.TruncateTo(diagMark);
-        tc._awaitSeq = seqMark;
-
-        Expr bodyExpr = asyncRes == 1 ? new UnaryExpr("await", rawOperand, sp) : rawOperand;
-        Expr argExpr = null;
-        if (probed.Type() is Z42VoidType) {
-            Stmt[] bstmts = new Stmt[1];
-            bstmts[0] = new ExprStmt(bodyExpr, sp);
-            argExpr = new LambdaExpr(new LambdaParam[0], 0, true, null, new BlockStmt(bstmts, 1, sp), sp);
-        } else {
-            argExpr = new LambdaExpr(new LambdaParam[0], 0, false, bodyExpr, null, sp);
-        }
-        Expr[] args = new Expr[1];
-        args[0] = argExpr;
-        return tc._expr._bindExpr(new CallExpr(spawnCallee, args, 1, sp), env);
     }
 
     private static Stmt _guardNotNullStmt(string rname, Z42Type rt, Stmt action, Span sp) {

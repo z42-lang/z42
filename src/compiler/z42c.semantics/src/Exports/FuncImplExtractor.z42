@@ -71,20 +71,19 @@ internal static class FuncImplExtractor {
             Param p = method.Params[i];
             ps[i] = new ExportedParam(p.Name, FuncImplExtractor._implTypeName(view, p.Type, typeParams));
             Z42Type rpt = view.ResolveTypeP(p.Type, typeParams, typeParams.Length);
-            ps[i].IsAsyncDelegate = (rpt is Z42FuncType) && (rpt as Z42FuncType).IsAsync;
+            ps[i].IsNoSuspendDelegate = p.IsNoSuspend || ((rpt is Z42FuncType) && (rpt as Z42FuncType).IsNoSuspend);
         }
         string ret = method.IsCtor ? "void" : FuncImplExtractor._implTypeName(view, method.RetType, typeParams);
         string vis = DeclFacts.classVisStr(DeclFacts._visCode(method.ModFlags, 0));
         ExportedMethod im = new ExportedMethod(method.Name, ret, vis, Mod.Has(method.ModFlags, Mod.Static),
             Mod.Has(method.ModFlags, Mod.Virtual), Mod.Has(method.ModFlags, Mod.Abstract),
             ExportedTypeExtractor._requiredCount(method.Params, method.ParamCount), ps, method.ParamCount);
-        im.IsAsync = Mod.Has(method.ModFlags, Mod.Async) || method.MaySuspend;
-        im.IsInferredAsync = !Mod.Has(method.ModFlags, Mod.Async) && method.MaySuspend;
-        im.IsPassthroughAsync = method.IsPassthroughAsync;
+        im.IsAsync = method.MaySuspend && !method.IsNoSuspend;
+        im.IsInferredAsync = im.IsAsync;
         im.IsNoSuspend = method.IsNoSuspend;
         if (!method.IsCtor) {
             Z42Type rret = view.ResolveTypeP(method.RetType, typeParams, typeParams.Length);
-            im.RetIsAsyncDelegate = (rret is Z42FuncType) && (rret as Z42FuncType).IsAsync;
+            im.RetIsNoSuspendDelegate = (rret is Z42FuncType) && (rret as Z42FuncType).IsNoSuspend;
         }
         return im;
     }
@@ -107,7 +106,6 @@ internal static class FuncImplExtractor {
         return args;
     }
 
-    // 短名 FQ 化：本 CU 作用域解析到类 / 接口 → "<declNs>.<name>"，否则 "<currentNs>.<name>"。
     private static string _fqOf(string name, string currentNs, SymbolTable view) {
         Z42ClassType ct = view.GetClass(name);
         if (ct != null) { return ct.Fqn(); }
@@ -116,7 +114,6 @@ internal static class FuncImplExtractor {
         return name.IndexOf(".") >= 0 ? name : SymbolTable.QualOf(currentNs, name);
     }
 
-    // TypeExpr → 短名（NamedType.Name；非 Named 形态 → ""，镜像 C# ExtractTypeName 返回 null）。
     private static string _typeShortName(TypeExpr t) {
         if (t is NamedType) { return (t as NamedType).Name; }
         return "";
@@ -124,24 +121,20 @@ internal static class FuncImplExtractor {
 
 
     internal static ExportedFunc _extractFunc(MethodDecl md, string declNs, SymbolTable symbols) {
-        // free-function-overloads：按 **RegKey** 精确取 THIS 重载（FunctionsByFqn 键 = QualOf(ns, RegKey)；
-        // primary 的 RegKey=裸名 ⇒ 与旧的按 md.Name 取等价，字节稳定）。重载各份 RegKey 唯一 → 取到正确签名，
-        // 不再像旧的按 md.Name 取到 primary 的错签名。
         MethodSymbol ms = symbols.GetFuncIn(declNs, md.RegKey);
         ExportedParam[] ps = new ExportedParam[0];
         string ret = "void";
         int pc = 0;
         int paramsFrom = 0 - 1;
-        // 保留 arity 兜底：重复/错误路径下符号可能未按预期注册；arity 不符即退回 decl 自身写法，
-        // 防越界崩。正常（唯一或合法重载）路径 arity 必符 → 走上支，与旧行为一致。
         if (ms != null && ms.Signature.ParamCount == md.ParamCount) {
             Z42FuncType sig = ms.Signature;
             pc = sig.ParamCount;
             ps = new ExportedParam[pc];
             int i = 0;
             while (i < pc) {
-                ps[i] = new ExportedParam(md.Params[i].Name, TypeNameResolver._hybridTypeName(md.Params[i].Type, sig.ParamTypes[i]));   // fix-crosspkg-named-args：源名
-                ps[i].IsAsyncDelegate = (sig.ParamTypes[i] is Z42FuncType) && (sig.ParamTypes[i] as Z42FuncType).IsAsync;
+                ps[i] = new ExportedParam(md.Params[i].Name, TypeNameResolver._hybridTypeName(md.Params[i].Type, sig.ParamTypes[i]));
+                ps[i].IsNoSuspendDelegate = md.Params[i].IsNoSuspend
+                    || ((sig.ParamTypes[i] is Z42FuncType) && (sig.ParamTypes[i] as Z42FuncType).IsNoSuspend);
                 i = i + 1;
             }
             ret = TypeNameResolver._hybridTypeName(md.RetType, sig.Ret);
@@ -152,24 +145,21 @@ internal static class FuncImplExtractor {
             int i = 0;
             while (i < pc) {
                 ps[i] = new ExportedParam(md.Params[i].Name, TypeNameResolver.TsigTypeName(md.Params[i].Type));
+                ps[i].IsNoSuspendDelegate = md.Params[i].IsNoSuspend;
                 i = i + 1;
             }
             ret = TypeNameResolver.TsigTypeName(md.RetType);
         }
-        // free-function-overloads：导出名 = RegKey（primary=裸名→字节稳定；非-primary 带签名后缀）。
-        // 导入侧 base 名可由 RegKey 剥首个 `$` 复原（标识符不含 `$`），故无需新增 TSIG 字段。
         ExportedFunc ef = new ExportedFunc(md.RegKey, ret, ExportedTypeExtractor._requiredCount(md.Params, pc), ps, pc);
         ef.ParamsFrom = paramsFrom;
         if (ms != null && ms.Signature != null) {
             ef.IsAsync = ms.Signature.IsAsync;
             ef.IsInferredAsync = ms.Signature.IsInferredAsync;
-            ef.IsPassthroughAsync = ms.Signature.IsPassthroughAsync;
             ef.IsNoSuspend = ms.Signature.IsNoSuspend;
-            ef.RetIsAsyncDelegate = (ms.Signature.Ret is Z42FuncType) && (ms.Signature.Ret as Z42FuncType).IsAsync;
+            ef.RetIsNoSuspendDelegate = (ms.Signature.Ret is Z42FuncType) && (ms.Signature.Ret as Z42FuncType).IsNoSuspend;
         } else {
-            ef.IsAsync = Mod.Has(md.ModFlags, Mod.Async) || md.MaySuspend;
-            ef.IsInferredAsync = !Mod.Has(md.ModFlags, Mod.Async) && md.MaySuspend;
-            ef.IsPassthroughAsync = md.IsPassthroughAsync;
+            ef.IsAsync = md.MaySuspend && !md.IsNoSuspend;
+            ef.IsInferredAsync = ef.IsAsync;
             ef.IsNoSuspend = md.IsNoSuspend;
         }
         return ef;

@@ -10,15 +10,24 @@ public sealed class IrOptPipeline {
     // add-compiler-inlining：optSet 决定跑哪些 pass（可独立开关，见 OptSet.z42）。
     // optSet==None（debug 默认）→ 整体跳过（-O0，忠实可调试）。每个 pass 各自从当前 IR
     // 重算 reads/defs → 单独开启也正确（design D2 独立性约束）。
+    // 自举过渡期（bootstrap-and-formats.md §二）：静态方法按完整签名 mangle，保旧 2 参重载供上一代种子发射层调用；待新种子覆盖后可合并默认参数。
     public static void Run(IrModule m, int optSet) {
-        IrOptPipeline._run(m, optSet, false);
+        IrOptPipeline._run(m, optSet, false, null);
+    }
+
+    public static void Run(IrModule m, int optSet, StrMap externalNoSuspend) {
+        IrOptPipeline._run(m, optSet, false, externalNoSuspend);
     }
 
     public static void RunChecked(IrModule m, int optSet) {
-        IrOptPipeline._run(m, optSet, true);
+        IrOptPipeline._run(m, optSet, true, null);
     }
 
-    private static void _run(IrModule m, int optSet, bool check) {
+    public static void RunChecked(IrModule m, int optSet, StrMap externalNoSuspend) {
+        IrOptPipeline._run(m, optSet, true, externalNoSuspend);
+    }
+
+    private static void _run(IrModule m, int optSet, bool check, StrMap externalNoSuspend) {
         if (check) { IrVerifier.Check(m, "input"); }
         if (optSet == Opt.None) { return; }
         // 行表跟着指令走（IrLineTable）：入口标注须早于一切改写指令流的 pass（含 inline），出口按最终指令序回写。
@@ -37,18 +46,12 @@ public sealed class IrOptPipeline {
             passes.Run(m.Functions[fi], check);
             fi = fi + 1;
         }
-        // pass: escape-analysis 栈上分配（模块级，最后跑）—— 所有 per-函数变换 + inline 已定型，
-        // 分析匹配最终执行的 IR（inline 把 call 展开后可能解锁更多不逃逸对象）。标记帧内分配，
-        // 对同块内仅按常量位置读取的短整数数组再做标量替换。
         NoSuspendTable noSuspend = null;
         if (Opt.Has(optSet, Opt.StackAlloc) || Opt.Has(optSet, Opt.LoopAllocReuse)) {
-            noSuspend = IrNoSuspendTable.Compute(m);
+            noSuspend = IrNoSuspendTable.Compute(m, externalNoSuspend);
         }
         if (Opt.Has(optSet, Opt.StackAlloc)) { IrEscapeAnalysis.Run(m, noSuspend); }
         if (Opt.Has(optSet, Opt.StackAlloc) && Opt.Has(optSet, Opt.CopyProp)) { IrFieldForward.Run(m); }
-        // pass: loop-alloc-reuse（模块级，**escape 之后**）—— 依赖 StackAlloc 标志判「迭代内可复用」，
-        // 把循环体内可复用的 ObjNew/ArrayNew hoist 到 pre-header（只分配一次）+ 循环体重初始化。
-        // 复用 IrLoopUtil 的 CFG/循环机件；单独开也需 StackAlloc 先跑（否则无候选，安全空转）——design D5。
         if (Opt.Has(optSet, Opt.LoopAllocReuse)) { IrLoopAllocReuse.Run(m, noSuspend); }
         if (Opt.Has(optSet, Opt.LoopRotate)) { IrLoopRotate.Run(m); }
         if (Opt.Has(optSet, Opt.CompactRegs)) {

@@ -188,7 +188,8 @@ public sealed partial class IrGen {
         string modName = "main";   // 模块名 = 根命名空间（对齐 C# `cu.Namespace ?? "main"`）
         if (cu.HasNamespace) { modName = cu.Namespace; }
         IrModule irm = new IrModule(modName, this._pool, this._poolCount, classes, cc, funcs, fc);
-        IrOptPipeline.Run(irm, optSet);   // 编译期 IR 优化管线（可独立开关的 OptSet，interp-first）
+        StrMap extNoSusp = this._symbols != null ? this._symbols.ImportedStaticNoSuspend : null;
+        IrOptPipeline.Run(irm, optSet, extNoSusp);
         return irm;
     }
 }

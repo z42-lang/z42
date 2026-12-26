@@ -33,19 +33,17 @@ internal static class ClassExtractor {
                     string iret = TypeNameResolver._hybridTypeName(md.RetType, sig.Ret);
                     ExportedMethod imz = BuiltinTypeDefs._im(md.Name, iret, pts, sig.ParamCount);   // 接口方法无重载，bare Name
                     imz.IsAsync = sig.IsAsync;
-                    imz.IsPassthroughAsync = sig.IsPassthroughAsync;
                     imz.IsNoSuspend = sig.IsNoSuspend;
-                    imz.RetIsAsyncDelegate = (sig.Ret is Z42FuncType) && (sig.Ret as Z42FuncType).IsAsync;
+                    imz.RetIsNoSuspendDelegate = (sig.Ret is Z42FuncType) && (sig.Ret as Z42FuncType).IsNoSuspend;
                     int px = 0;
                     while (px < sig.ParamCount && px < imz.ParamCount) {
-                        imz.Params[px].IsAsyncDelegate = (sig.ParamTypes[px] is Z42FuncType) && (sig.ParamTypes[px] as Z42FuncType).IsAsync;
+                        imz.Params[px].IsNoSuspendDelegate = (sig.ParamTypes[px] is Z42FuncType) && (sig.ParamTypes[px] as Z42FuncType).IsNoSuspend;
                         px = px + 1;
                     }
                     ms[mc] = imz;
                     mc = mc + 1;
                 }
             } else if (mem is PropertyDecl) {
-                // 接口属性 getter → "get_PropName"（镜像 C# PropertyDecl lowering）
                 PropertyDecl pd = mem as PropertyDecl;
                 if (pd.HasGet) {
                     string gkey = "get_" + pd.Name;
@@ -54,7 +52,10 @@ internal static class ClassExtractor {
                     if (gsym != null) {
                         Z42FuncType gsig = gsym.Signature;
                         string gret = TypeNameResolver._resolvedTypeName(gsig.Ret);
-                        ms[mc] = BuiltinTypeDefs._im(gkey, gret, new string[0], 0);
+                        ExportedMethod gim = BuiltinTypeDefs._im(gkey, gret, new string[0], 0);
+                        gim.IsNoSuspend = gsig.IsNoSuspend;
+                        gim.RetIsNoSuspendDelegate = (gsig.Ret is Z42FuncType) && (gsig.Ret as Z42FuncType).IsNoSuspend;
+                        ms[mc] = gim;
                         mc = mc + 1;
                     }
                 }
@@ -142,6 +143,7 @@ internal static class ClassExtractor {
                 }
                 instEfz.IsAsyncDelegate = instFs != null && (instFs.FieldType is Z42FuncType) && (instFs.FieldType as Z42FuncType).IsAsync;
                 instEfz.IsInferredAsyncDelegate = instEfz.IsAsyncDelegate && (instFs.FieldType as Z42FuncType).IsInferredAsync;
+                instEfz.IsNoSuspendDelegate = instFs != null && (instFs.FieldType is Z42FuncType) && (instFs.FieldType as Z42FuncType).IsNoSuspend;
                 o.Items[o.Count] = instEfz;
                 o.Count = o.Count + 1;
                 fi = fi + 1;
@@ -167,6 +169,7 @@ internal static class ClassExtractor {
                     ExportedField statEfz = new ExportedField(fd.Name, tn, vis, true);
                     statEfz.IsAsyncDelegate = fs != null && (fs.FieldType is Z42FuncType) && (fs.FieldType as Z42FuncType).IsAsync;
                     statEfz.IsInferredAsyncDelegate = statEfz.IsAsyncDelegate && (fs.FieldType as Z42FuncType).IsInferredAsync;
+                    statEfz.IsNoSuspendDelegate = fs != null && (fs.FieldType is Z42FuncType) && (fs.FieldType as Z42FuncType).IsNoSuspend;
                     o.Items[o.Count] = statEfz;
                     o.Count = o.Count + 1;
                 }
@@ -335,11 +338,10 @@ internal static class ClassExtractor {
         int i = 0;
         while (i < pc) {
             ps[i] = new ExportedParam(md.Params[i].Name, TypeNameResolver._hybridTypeName(md.Params[i].Type, sig.ParamTypes[i]));   // fix-crosspkg-named-args：源名
-            ps[i].IsAsyncDelegate = (sig.ParamTypes[i] is Z42FuncType) && (sig.ParamTypes[i] as Z42FuncType).IsAsync;
+            ps[i].IsNoSuspendDelegate = md.Params[i].IsNoSuspend
+                || ((sig.ParamTypes[i] is Z42FuncType) && (sig.ParamTypes[i] as Z42FuncType).IsNoSuspend);
             i = i + 1;
         }
-        // G18：override → flags 0（镜像 C# FuncToMethod：仅 FunctionModifiers.Virtual 置 isVirtual；
-        // override 方法的 Modifiers 不含 Virtual）。仅 `virtual` 关键字置位。
         bool isVirtual = Mod.Has(md.ModFlags, Mod.Virtual);
         bool isAbstract = Mod.Has(md.ModFlags, Mod.Abstract);
         string ret = "void";
@@ -350,14 +352,11 @@ internal static class ClassExtractor {
         em.ParamsFrom = sig.ParamsFrom;
         em.IsAsync = sig.IsAsync;
         em.IsInferredAsync = sig.IsInferredAsync;
-        em.IsPassthroughAsync = sig.IsPassthroughAsync;
         em.IsNoSuspend = sig.IsNoSuspend;
-        em.RetIsAsyncDelegate = (sig.Ret is Z42FuncType) && (sig.Ret as Z42FuncType).IsAsync;
+        em.RetIsNoSuspendDelegate = (sig.Ret is Z42FuncType) && (sig.Ret as Z42FuncType).IsNoSuspend;
         return em;
     }
 
-    // G18-import：imported 祖先方法（无 MethodDecl）→ 从 MethodSymbol 构建 ExportedMethod。
-    // 类比 _fromSymbol 但用 _resolvedTypeName（无 AST TypeExpr nullable 补 "?"）。
     private static ExportedMethod _fromImportedMethod(string methKey, MethodSymbol ms, bool isVirtual, bool isAbstract) {
         Z42FuncType sig = ms.Signature;
         int pc = sig.ParamCount;
@@ -366,7 +365,7 @@ internal static class ClassExtractor {
         while (i < pc) {
             string ipn = (sig.ParamNames != null && i < sig.ParamNames.Length) ? sig.ParamNames[i] : "p" + i.ToString();   // fix-crosspkg-named-args：导入祖先沿用其源名
             ps[i] = new ExportedParam(ipn, TypeNameResolver._resolvedTypeName(sig.ParamTypes[i]));
-            ps[i].IsAsyncDelegate = (sig.ParamTypes[i] is Z42FuncType) && (sig.ParamTypes[i] as Z42FuncType).IsAsync;
+            ps[i].IsNoSuspendDelegate = (sig.ParamTypes[i] is Z42FuncType) && (sig.ParamTypes[i] as Z42FuncType).IsNoSuspend;
             i = i + 1;
         }
         string ret = TypeNameResolver._resolvedTypeName(sig.Ret);
@@ -374,9 +373,8 @@ internal static class ClassExtractor {
         em.ParamsFrom = sig.ParamsFrom;
         em.IsAsync = sig.IsAsync;
         em.IsInferredAsync = sig.IsInferredAsync;
-        em.IsPassthroughAsync = sig.IsPassthroughAsync;
         em.IsNoSuspend = sig.IsNoSuspend;
-        em.RetIsAsyncDelegate = (sig.Ret is Z42FuncType) && (sig.Ret as Z42FuncType).IsAsync;
+        em.RetIsNoSuspendDelegate = (sig.Ret is Z42FuncType) && (sig.Ret as Z42FuncType).IsNoSuspend;
         return em;
     }
 

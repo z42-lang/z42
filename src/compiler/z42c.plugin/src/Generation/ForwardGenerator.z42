@@ -371,7 +371,8 @@ public sealed class ForwardGenerator : Generator {
     // asPartial：③ 档的实现侧必须带 `partial` 才能与用户那份声明配对；①② 档**没有**声明可配对
     // （整个方法都是 generator 造的），带上 `partial` 反而是 E0434「实现找不到匹配的声明」。
     private static string _renderForwarderM(MethodDecl md, string fieldName, string modsOverride, bool asPartial) {
-        string sig = "    " + modsOverride;
+        string prefix = (!asPartial && md.IsNoSuspend) ? "    [NoSuspend]\n" : "";
+        string sig = prefix + "    " + modsOverride;
         if (asPartial && !Mod.Has(Mod.Parse(modsOverride), Mod.Partial)) { sig = sig + " partial"; }
         sig = sig + " " + md.RetType.Dump() + " " + md.Name + "(";
         string args = "";
@@ -379,6 +380,7 @@ public sealed class ForwardGenerator : Generator {
         while (i < md.ParamCount) {
             Param p = md.Params[i];
             if (i > 0) { sig = sig + ", "; args = args + ", "; }
+            if (p.IsNoSuspend) { sig = sig + "[NoSuspend] "; }
             if (p.IsParams) { sig = sig + "params "; }
             if (p.IsRef) { sig = sig + "ref "; args = args + "ref "; }
             sig = sig + p.Type.Dump() + " " + p.Name;

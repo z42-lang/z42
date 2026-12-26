@@ -24,11 +24,14 @@ internal sealed class CancelCallbackSub : IDisposable {
     }
 }
 
+// 自举过渡期：待新种子支持委托声明上的 `[NoSuspend]` 后直接补 `[NoSuspend]` 并移除编译器内建标记。
+internal delegate void CancelCallback();
+
 /// 当前任务与作用域的协作式取消查询、外部令牌绑定及清理屏蔽静态入口。
 public static class Cancellation {
-    private static readonly object                 _cbLock = Monitor.New();
-    private static readonly Dictionary<long, Action> _cbs  = new Dictionary<long, Action>();
-    private static long                            _nextCb = 1;
+    private static readonly object                         _cbLock = Monitor.New();
+    private static readonly Dictionary<long, CancelCallback> _cbs  = new Dictionary<long, CancelCallback>();
+    private static long                                    _nextCb = 1;
 
     /// 当前上下文是否已收到取消请求或超时已到期（在取消屏蔽期内恒为 false）。
     public static bool IsRequested {
@@ -112,7 +115,7 @@ public static class Cancellation {
         return new CancelCallbackSub(nodeId, cbId);
     }
 
-    private static long _storeCallback(Action cb) {
+    private static long _storeCallback(CancelCallback cb) {
         Monitor.Enter(Cancellation._cbLock);
         long id = 0;
         try {
@@ -139,7 +142,7 @@ public static class Cancellation {
         while (true) {
             long id = Cancellation._popFired();
             if (id <= 0) { return; }
-            Action cb = null;
+            CancelCallback cb = null;
             Monitor.Enter(Cancellation._cbLock);
             try {
                 if (Cancellation._cbs.ContainsKey(id)) {

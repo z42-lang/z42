@@ -1,10 +1,9 @@
-// M1a 异步 IR 发射与优化器挂起屏障单测：
-//   1. `Call`/`VCall`/`CallIndirect`（pc）与 `__async_suspend`/`__sync_await`（pc+1）严格紧邻
-//      （含泛型值 struct 返回拆箱场景）；
-//   2. `$PassthroughAsync` 收窄调用点零挂起 builtin；
-//   3. `using` 异步 `Dispose()` 的 `FaultPreFinally` `Cancel()` 仅落异常分支，且 `Dispose()` 包裹取消屏蔽；
-//   4. `Opt.All` 下跨 `await` 存活对象（含跨过程形参摘要）禁栈分配，循环内含挂起禁 `IrLoopAllocReuse`，
-//      快速路径 `async` 函数不内联、不被 CSE 消重。
+// 无染色异步 IR 发射与优化器挂起屏障单测：
+//   1. 顺序调用与 `await task` 零 `__async_suspend` / `__sync_await` 指令；调用点 `async` 分叉零隐式函数级 `TaskScope`（`ExcCount == 0`）；
+//   2. `using` 按需取消屏蔽：可挂起 / 带 `Cancel()` / 多态接口 / 开放虚 `Dispose()` 包裹 `__cancel_shield_enter`/`__cancel_shield_exit`，
+//      而 `struct` / `sealed` / 闭合非虚同步 `Dispose()` 零取消屏蔽开销；
+//   3. `Opt.All` 下跨挂起存活对象（含跨过程形参摘要）禁栈分配，循环内含挂起禁 `IrLoopAllocReuse`，
+//      可挂起函数不内联、不被 CSE 消重，跨包 `$StaticNoSuspend` 注入 `IrNoSuspendTable` 解锁优化。
 namespace Z42cSemanticsCodegenTests;
 
 using Z42.IR;
@@ -20,25 +19,6 @@ IrFunction _findIrFunc(IrModule m, string name) {
         i = i + 1;
     }
     return null;
-}
-
-bool _hasAdjacentCallBuiltin(IrFunction f, string builtinName) {
-    int bi = 0;
-    while (bi < f.BlockCount) {
-        IrBlock blk = f.Blocks[bi];
-        int ii = 0;
-        while (ii + 1 < blk.InstrCount) {
-            IrInstr a = blk.Instrs[ii];
-            IrInstr b = blk.Instrs[ii + 1];
-            bool isCall = (a is CallInstr) || (a is VCallInstr) || (a is CallIndirectInstr);
-            if (isCall && (b is BuiltinInstr) && (b as BuiltinInstr).Name == builtinName) {
-                return true;
-            }
-            ii = ii + 1;
-        }
-        bi = bi + 1;
-    }
-    return false;
 }
 
 int _countBuiltin(IrFunction f, string builtinName) {
@@ -58,106 +38,6 @@ int _countBuiltin(IrFunction f, string builtinName) {
     return c;
 }
 
-[Test]
-void test_call_and_suspend_strictly_adjacent_including_generic_struct_unbox() {
-    string src = "public struct Pair { public int A; public int B; public Pair(int a, int b) { this.A = a; this.B = b; } }\n"
-        + "async T Echo<T>(T v) { return v; }\n"
-        + "async int UseAwait() {\n"
-        + "    Pair p = await Echo<Pair>(new Pair(1, 2));\n"
-        + "    return p.A + p.B;\n"
-        + "}\n"
-        + "int UseSync() {\n"
-        + "    Pair p = sync Echo<Pair>(new Pair(3, 4));\n"
-        + "    return p.A + p.B;\n"
-        + "}\n";
-    IrModule m = IrDump.BuildModuleDOpt(src, "<input>", null, null, Opt.All).Module;
-    IrFunction fAwait = _findIrFunc(m, "UseAwait");
-    IrFunction fSync = _findIrFunc(m, "UseSync");
-    Assert.Equal(true, fAwait != null && _hasAdjacentCallBuiltin(fAwait, "__async_suspend"));
-    Assert.Equal(true, fSync != null && _hasAdjacentCallBuiltin(fSync, "__sync_await"));
-}
-
-[Test]
-void test_passthrough_narrowed_call_emits_no_suspend_builtin() {
-    string src = "async int Map(int x, async (int) -> int fn) { return await fn(x); }\n"
-        + "int Caller() { return Map(10, v => v + 1); }\n";
-    IrModule m = IrDump.BuildModuleDOpt(src, "<input>", null, null, Opt.All).Module;
-    IrFunction f = _findIrFunc(m, "Caller");
-    Assert.Equal(true, f != null);
-    Assert.Equal(0, _countBuiltin(f, "__async_suspend"));
-    Assert.Equal(0, _countBuiltin(f, "__sync_await"));
-}
-
-[Test]
-void test_async_using_emits_fault_cancel_and_cancel_shield() {
-    string src = "class Res {\n"
-        + "    public void Cancel() { }\n"
-        + "    public async void Dispose() { }\n"
-        + "}\n"
-        + "async int Work() {\n"
-        + "    using var r = new Res();\n"
-        + "    return 7;\n"
-        + "}\n";
-    string dump = IrDump.DumpFunc(src, "Work");
-    Assert.Equal(true, dump.Contains("__cancel_shield_enter"));
-    Assert.Equal(true, dump.Contains("__cancel_shield_exit"));
-    Assert.Equal(true, dump.Contains("Cancel"));
-    Assert.Equal(true, dump.Contains("__async_suspend"));
-}
-
-[Test]
-void test_async_using_multiple_early_returns_preserve_finally_stack() {
-    string src = "class Res {\n"
-        + "    public async void Dispose() { }\n"
-        + "}\n"
-        + "async int Work(int k) {\n"
-        + "    using var r = new Res();\n"
-        + "    if (k == 1) { return 10; }\n"
-        + "    if (k == 2) { return 20; }\n"
-        + "    return 30;\n"
-        + "}\n";
-    IrModule m = IrDump.BuildModuleDOpt(src, "<input>", null, null, Opt.None).Module;
-    IrFunction f = _findIrFunc(m, "Work");
-    Assert.Equal(true, f != null);
-    Assert.Equal(true, _countBuiltin(f, "__cancel_shield_enter") >= 4);
-    Assert.Equal(true, _countBuiltin(f, "__async_suspend") >= 4);
-}
-
-[Test]
-void test_escape_analysis_prevents_stack_alloc_across_await_and_interprocedurally() {
-    string src = "class Box { public int V; public Box(int v) { this.V = v; } }\n"
-        + "async int Tick(int x) { return x + 1; }\n"
-        + "async int LiveAcross() {\n"
-        + "    Box live = new Box(10);\n"
-        + "    int t = await Tick(1);\n"
-        + "    return live.V + t;\n"
-        + "}\n"
-        + "async int DeadBefore() {\n"
-        + "    Box dead = new Box(20);\n"
-        + "    int v = dead.V;\n"
-        + "    int t = await Tick(v);\n"
-        + "    return t;\n"
-        + "}\n"
-        + "async int CalleeHoldsParamAcrossAwait(Box b) {\n"
-        + "    int t = await Tick(1);\n"
-        + "    return b.V + t;\n"
-        + "}\n"
-        + "async int CallerPassesToSuspendingCallee() {\n"
-        + "    Box arg = new Box(30);\n"
-        + "    return await CalleeHoldsParamAcrossAwait(arg);\n"
-        + "}\n";
-    IrModule m = IrDump.BuildModuleDOpt(src, "<input>", null, null, Opt.All).Module;
-
-    IrFunction fLive = _findIrFunc(m, "LiveAcross");
-    IrFunction fDead = _findIrFunc(m, "DeadBefore");
-    IrFunction fCaller = _findIrFunc(m, "CallerPassesToSuspendingCallee");
-    Assert.Equal(true, fLive != null && fDead != null && fCaller != null);
-
-    Assert.Equal(false, _firstObjNewStackAlloc(fLive));
-    Assert.Equal(true, _firstObjNewStackAlloc(fDead));
-    Assert.Equal(false, _firstObjNewStackAlloc(fCaller));
-}
-
 bool _firstObjNewStackAlloc(IrFunction f) {
     int bi = 0;
     while (bi < f.BlockCount) {
@@ -174,37 +54,6 @@ bool _firstObjNewStackAlloc(IrFunction f) {
     return false;
 }
 
-[Test]
-void test_fast_path_async_function_is_not_inlined_or_cse_collapsed_and_loop_reuse_disabled() {
-    string src = "class Node { public int X; public Node(int x) { this.X = x; } }\n"
-        + "async int FastStep(int x) { return x + 1; }\n"
-        + "async int TwoAwaits() {\n"
-        + "    int a = await FastStep(5);\n"
-        + "    int b = await FastStep(5);\n"
-        + "    return a + b;\n"
-        + "}\n"
-        + "async int LoopAwait(int n) {\n"
-        + "    int s = 0;\n"
-        + "    int i = 0;\n"
-        + "    while (i < n) {\n"
-        + "        Node nd = new Node(i);\n"
-        + "        int t = await FastStep(i);\n"
-        + "        s = s + nd.X + t;\n"
-        + "        i = i + 1;\n"
-        + "    }\n"
-        + "    return s;\n"
-        + "}\n";
-    IrModule m = IrDump.BuildModuleDOpt(src, "<input>", null, null, Opt.All).Module;
-    IrFunction fTwo = _findIrFunc(m, "TwoAwaits");
-    Assert.Equal(true, fTwo != null);
-    Assert.Equal(2, _countBuiltin(fTwo, "__async_suspend"));
-
-    // 循环内含挂起屏障：IrLoopAllocReuse 不得把 obj_new 提到 entry pre-header。
-    IrFunction fLoop = _findIrFunc(m, "LoopAwait");
-    Assert.Equal(true, fLoop != null);
-    Assert.Equal(false, _blockHasObjNew(fLoop.Blocks[0]));
-}
-
 bool _blockHasObjNew(IrBlock blk) {
     int i = 0;
     while (i < blk.InstrCount) {
@@ -212,6 +61,173 @@ bool _blockHasObjNew(IrBlock blk) {
         i = i + 1;
     }
     return false;
+}
+
+[Test]
+void test_colorless_direct_suspend_emits_no_legacy_suspend_builtins_and_free_fork_has_zero_exc_table() {
+    string src = "namespace Std.Threading;\n"
+        + "public class Task {\n"
+        + "    [Native(\"__await_task\")] internal static extern object AwaitTask(object t);\n"
+        + "    public static Task<T> __SpawnUnscoped<T>(Std.Func<T> body) { return null; }\n"
+        + "}\n"
+        + "public sealed class Task<T> : Task { }\n"
+        + "class Rt { [Native(\"__async_yield\")] public static extern void Yield(); }\n"
+        + "public struct Pair { public int A; public int B; public Pair(int a, int b) { this.A = a; this.B = b; } }\n"
+        + "T Echo<T>(T v) { Rt.Yield(); return v; }\n"
+        + "int DirectCall() {\n"
+        + "    Pair p = Echo<Pair>(new Pair(1, 2));\n"
+        + "    return p.A + p.B;\n"
+        + "}\n"
+        + "int FreeForkAndAwait() {\n"
+        + "    Task<int> t = async Echo<int>(42);\n"
+        + "    return await t;\n"
+        + "}\n";
+    IrModule m = IrDump.BuildModuleDOpt(src, "<input>", null, null, Opt.All).Module;
+    IrFunction fDirect = _findIrFunc(m, "Std.Threading.DirectCall");
+    IrFunction fFork = _findIrFunc(m, "Std.Threading.FreeForkAndAwait");
+    Assert.True(fDirect != null && fFork != null);
+    Assert.Equal(0, _countBuiltin(fDirect, "__async_suspend"));
+    Assert.Equal(0, _countBuiltin(fDirect, "__sync_await"));
+    Assert.Equal(0, _countBuiltin(fFork, "__async_suspend"));
+    Assert.Equal(0, fFork.ExcCount);
+}
+
+[Test]
+void test_on_demand_cancel_shield_for_using_disposables() {
+    string src = "class Rt { [Native(\"__async_yield\")] public static extern void Yield(); }\n"
+        + "interface IDisposable { void Dispose(); }\n"
+        + "struct SyncStructGuard : IDisposable {\n"
+        + "    public int X;\n"
+        + "    public void Dispose() { }\n"
+        + "}\n"
+        + "sealed class ClosedSyncRes : IDisposable {\n"
+        + "    public void Dispose() { }\n"
+        + "}\n"
+        + "class OpenVirtualRes : IDisposable {\n"
+        + "    public virtual void Dispose() { }\n"
+        + "}\n"
+        + "class AsyncCancelRes : IDisposable {\n"
+        + "    public void Cancel() { }\n"
+        + "    public void Dispose() { Rt.Yield(); }\n"
+        + "}\n"
+        + "int UseSyncStruct() { using var g = new SyncStructGuard(); return 1; }\n"
+        + "int UseClosedSync() { using var r = new ClosedSyncRes(); return 2; }\n"
+        + "int UsePolyIface(IDisposable d) { using var r = d; return 3; }\n"
+        + "int UseOpenVirtual(OpenVirtualRes o) { using var r = o; return 4; }\n"
+        + "int UseAsyncCancel() { using var r = new AsyncCancelRes(); return 5; }\n";
+    IrModule m = IrDump.BuildModuleDOpt(src, "<input>", null, null, Opt.None).Module;
+
+    IrFunction fStruct = _findIrFunc(m, "UseSyncStruct");
+    IrFunction fClosed = _findIrFunc(m, "UseClosedSync");
+    IrFunction fPoly = _findIrFunc(m, "UsePolyIface");
+    IrFunction fOpen = _findIrFunc(m, "UseOpenVirtual");
+    IrFunction fAsync = _findIrFunc(m, "UseAsyncCancel");
+
+    // 静态可证不挂起的 struct 与闭合同步类跳过取消屏蔽内层 try/finally。
+    Assert.Equal(0, _countBuiltin(fStruct, "__cancel_shield_enter"));
+    Assert.Equal(0, _countBuiltin(fClosed, "__cancel_shield_enter"));
+
+    // 多态接口、开放虚方法与可挂起/带 Cancel() 资源包裹取消屏蔽。
+    Assert.True(_countBuiltin(fPoly, "__cancel_shield_enter") >= 1);
+    Assert.True(_countBuiltin(fOpen, "__cancel_shield_enter") >= 1);
+    Assert.True(_countBuiltin(fAsync, "__cancel_shield_enter") >= 1);
+    Assert.True(IrDump.DumpFunc(src, "UseAsyncCancel").Contains("Cancel"));
+}
+
+[Test]
+void test_async_using_multiple_early_returns_preserve_finally_stack() {
+    string src = "class Rt { [Native(\"__async_yield\")] public static extern void Yield(); }\n"
+        + "interface IDisposable { void Dispose(); }\n"
+        + "class Res : IDisposable {\n"
+        + "    public void Dispose() { Rt.Yield(); }\n"
+        + "}\n"
+        + "int Work(int k) {\n"
+        + "    using var r = new Res();\n"
+        + "    if (k == 1) { return 10; }\n"
+        + "    if (k == 2) { return 20; }\n"
+        + "    return 30;\n"
+        + "}\n";
+    IrModule m = IrDump.BuildModuleDOpt(src, "<input>", null, null, Opt.None).Module;
+    IrFunction f = _findIrFunc(m, "Work");
+    Assert.True(f != null);
+    Assert.True(_countBuiltin(f, "__cancel_shield_enter") >= 4);
+}
+
+[Test]
+void test_escape_analysis_prevents_stack_alloc_across_suspend_and_interprocedurally() {
+    string src = "class Rt { [Native(\"__async_yield\")] public static extern void Yield(); }\n"
+        + "class Box { public int V; public Box(int v) { this.V = v; } }\n"
+        + "int Tick(int x) { Rt.Yield(); return x + 1; }\n"
+        + "int LiveAcross() {\n"
+        + "    Box live = new Box(10);\n"
+        + "    int t = Tick(1);\n"
+        + "    return live.V + t;\n"
+        + "}\n"
+        + "int DeadBefore() {\n"
+        + "    Box dead = new Box(20);\n"
+        + "    int v = dead.V;\n"
+        + "    int t = Tick(v);\n"
+        + "    return t;\n"
+        + "}\n"
+        + "int CalleeHoldsParamAcrossSuspend(Box b) {\n"
+        + "    int t = Tick(1);\n"
+        + "    return b.V + t;\n"
+        + "}\n"
+        + "int CallerPassesToSuspendingCallee() {\n"
+        + "    Box arg = new Box(30);\n"
+        + "    return CalleeHoldsParamAcrossSuspend(arg);\n"
+        + "}\n";
+    IrModule m = IrDump.BuildModuleDOpt(src, "<input>", null, null, Opt.All).Module;
+
+    IrFunction fLive = _findIrFunc(m, "LiveAcross");
+    IrFunction fDead = _findIrFunc(m, "DeadBefore");
+    IrFunction fCaller = _findIrFunc(m, "CallerPassesToSuspendingCallee");
+    Assert.True(fLive != null && fDead != null && fCaller != null);
+
+    Assert.False(_firstObjNewStackAlloc(fLive));
+    Assert.True(_firstObjNewStackAlloc(fDead));
+    Assert.False(_firstObjNewStackAlloc(fCaller));
+}
+
+[Test]
+void test_suspending_function_is_not_inlined_or_cse_collapsed_and_loop_reuse_disabled() {
+    string src = "class Rt { [Native(\"__async_yield\")] public static extern void Yield(); }\n"
+        + "class Node { public int X; public Node(int x) { this.X = x; } }\n"
+        + "int FastStep(int x) { Rt.Yield(); return x + 1; }\n"
+        + "int TwoSuspends() {\n"
+        + "    int a = FastStep(5);\n"
+        + "    int b = FastStep(5);\n"
+        + "    return a + b;\n"
+        + "}\n"
+        + "int LoopSuspend(int n) {\n"
+        + "    int s = 0;\n"
+        + "    int i = 0;\n"
+        + "    while (i < n) {\n"
+        + "        Node nd = new Node(i);\n"
+        + "        int t = FastStep(i);\n"
+        + "        s = s + nd.X + t;\n"
+        + "        i = i + 1;\n"
+        + "    }\n"
+        + "    return s;\n"
+        + "}\n";
+    IrModule m = IrDump.BuildModuleDOpt(src, "<input>", null, null, Opt.All).Module;
+    IrFunction fTwo = _findIrFunc(m, "TwoSuspends");
+    Assert.True(fTwo != null);
+    int callCount = 0;
+    for (int bi = 0; bi < fTwo.BlockCount; bi++) {
+        IrBlock blk = fTwo.Blocks[bi];
+        for (int ii = 0; ii < blk.InstrCount; ii++) {
+            if ((blk.Instrs[ii] is CallInstr) && (blk.Instrs[ii] as CallInstr).Func == "FastStep") {
+                callCount = callCount + 1;
+            }
+        }
+    }
+    Assert.Equal(2, callCount);
+
+    // 循环内含挂起调用：IrLoopAllocReuse 不得把 obj_new 提到 entry pre-header。
+    IrFunction fLoop = _findIrFunc(m, "LoopSuspend");
+    Assert.True(fLoop != null);
+    Assert.False(_blockHasObjNew(fLoop.Blocks[0]));
 }
 
 [Test]
@@ -239,13 +255,13 @@ void test_colorless_no_suspend_preserves_stack_alloc_and_vcall_blocks_it() {
     IrFunction fLeaf = _findIrFunc(m, "LiveAcrossLocalLeaf");
     IrFunction fVCall = _findIrFunc(m, "LiveAcrossVCall");
     IrFunction fOpaque = _findIrFunc(m, "LiveAcrossOpaque");
-    Assert.Equal(true, fLeaf != null && _firstObjNewStackAlloc(fLeaf));
-    Assert.Equal(true, fVCall != null && !_firstObjNewStackAlloc(fVCall));
-    Assert.Equal(true, fOpaque != null && !_firstObjNewStackAlloc(fOpaque));
+    Assert.True(fLeaf != null && _firstObjNewStackAlloc(fLeaf));
+    Assert.True(fVCall != null && !_firstObjNewStackAlloc(fVCall));
+    Assert.True(fOpaque != null && !_firstObjNewStackAlloc(fOpaque));
 }
 
 [Test]
-void test_suspend_propagates_through_calls_and_callbacks() {
+void test_suspend_propagates_through_calls_and_external_static_no_suspend_unlocks_callers() {
     var m = SpeculationChainFixture.Make(128, false);
     Assert.True(IrNoSuspendTable.Compute(m).IsNoSuspend("f0"));
     var body = m.Functions[127].Blocks[0];
@@ -254,8 +270,19 @@ void test_suspend_propagates_through_calls_and_callbacks() {
         body.Instrs[0] = new BuiltinInstr(dst, name, new TypedReg[0], 0);
         Assert.False(IrNoSuspendTable.Compute(m).IsNoSuspend("f0"));
     }
-    body.Instrs[0] = new CallInstr(dst, "Std.Array.Find", new TypedReg[0], 0);
+    body.Instrs[0] = new CallInstr(dst, "ExtPkg.PureHelper", new TypedReg[0], 0);
     Assert.False(IrNoSuspendTable.Compute(m).IsNoSuspend("f0"));
+    StrMap ext = new StrMap();
+    ext.Put("ExtPkg.PureHelper", "1");
+    NoSuspendTable withExt = IrNoSuspendTable.ComputeAndStamp(m, ext);
+    Assert.True(withExt.IsNoSuspend("f0"));
+    Assert.True(withExt.IsNoSuspend("ExtPkg.PureHelper"));
+    Assert.False(IrAsync.Has(m.Functions[0], IrAsync.MaySuspendIrSentinel));
+
+    NoSuspendTable withoutExt = IrNoSuspendTable.ComputeAndStamp(m);
+    Assert.False(withoutExt.IsNoSuspend("f0"));
+    Assert.True(IrAsync.Has(m.Functions[0], IrAsync.MaySuspendIrSentinel));
+
     body.Instrs[0] = new CallInstr(dst, "f0", new TypedReg[0], 0);
     Assert.True(IrNoSuspendTable.Compute(m).IsNoSuspend("f0"));
     m.Functions[127].Name = "f1";
@@ -266,7 +293,7 @@ void test_suspend_propagates_through_calls_and_callbacks() {
 void test_suspend_builtin_contract() {
     Assert.True(IrSuspendLiveness.IsSuspendingBuiltinName("__async_yield"));
     Assert.True(IrSuspendLiveness.IsSuspendingBuiltinName("__task_wait_any"));
-    Assert.True(IrSuspendLiveness.IsSuspendingBuiltinName("__net_read"));
+    Assert.True(IrSuspendLiveness.IsSuspendingBuiltinName("__tcp_wait_io"));
     Assert.True(IrSuspendLiveness.IsSuspendingBuiltinName("__monitor_wait_sender"));
     Assert.False(IrSuspendLiveness.IsSuspendingBuiltinName("__task_create"));
     Assert.False(IrSuspendLiveness.IsSuspendingBuiltinName("__async_yield_extra"));
