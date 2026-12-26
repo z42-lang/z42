@@ -68,15 +68,11 @@ pub(crate) const MIN_NURSERY: u64 = 4 * 1024 * 1024;
 /// Largest nursery the budget may ask for — the historical default.
 pub(crate) const MAX_NURSERY: u64 = 64 * 1024 * 1024;
 
-/// Starting nursery when adaptive pause-budget sizing is active (no explicit `Z42_GC_NURSERY_BYTES`).
-/// Starting at 8 MiB avoids a 16 MiB first-minor RSS spike on small workloads while avoiding the
-/// frequent-minor throughput hit of 4 MiB on high-rate tiny-object allocation loops.
-pub(crate) const INITIAL_ADAPTIVE_NURSERY: u64 = 8 * 1024 * 1024;
-
 /// When a minor sees <=2% survival of objects up to 64 KiB/entry on a small live heap
-/// (`used <= 2 MiB`), cap adaptive nursery growth at 8 MiB so churn workloads (`list_append`,
-/// `object_create`, `json.parse`, `json.stringify`) stay compact in RSS while preserving full
-/// throughput and scaling for large-live-set compilers (`z42c`) and >64 KiB streaming buffers.
+/// (`used <= 2 MiB`), cap adaptive nursery growth at 8 MiB so single-threaded churn workloads
+/// (`list_append`, `object_create`, `json.parse`, `json.stringify`) stay compact in RSS while
+/// preserving full throughput and scaling for multi-threaded workloads, large-live-set compilers
+/// (`z42c`), and >64 KiB streaming buffers.
 const LOW_SURVIVAL_NURSERY_CAP: u64 = 8 * 1024 * 1024;
 const LOW_SURVIVAL_MAX_BPE: u64 = 64 * 1024;
 const LOW_SURVIVAL_MAX_LIVE_BYTES: u64 = 2 * 1024 * 1024;

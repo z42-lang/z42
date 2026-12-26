@@ -521,11 +521,7 @@ mod construct {
                 next_collect_at: std::sync::atomic::AtomicU64::new(0),
                 nursery_bytes: std::sync::atomic::AtomicU64::new(
                     config.nursery_bytes
-                        .unwrap_or(if crate::pal::time::HAS_CLOCK && (config.pause_target_ms * 1000.0) as u64 != 0 {
-                            pause_budget::INITIAL_ADAPTIVE_NURSERY
-                        } else {
-                            super::super::auto_collect::DEFAULT_NURSERY_BYTES
-                        })
+                        .unwrap_or(super::super::auto_collect::DEFAULT_NURSERY_BYTES)
                         .max(1),
                 ),
                 // add-pause-budget-nursery: the allowance unit is the configured nursery and stays put
