@@ -210,7 +210,13 @@ pub(crate) mod typed {
     pub(crate) fn index_of_char(s: &Str, c: char) -> i64 {
         if s.is_known_ascii() {
             if !c.is_ascii() { return -1; }
-            return s.as_bytes().iter().position(|&b| b == c as u8).map_or(-1, |at| at as i64);
+            return memchr::memchr(c as u8, s.as_bytes()).map_or(-1, |at| at as i64);
+        }
+        if c.is_ascii() {
+            return match memchr::memchr(c as u8, s.as_bytes()) {
+                Some(at) => s[..at].chars().count() as i64,
+                None => -1,
+            };
         }
         match s.find(c) { Some(at) => s[..at].chars().count() as i64, None => -1 }
     }
@@ -220,7 +226,13 @@ pub(crate) mod typed {
     pub(crate) fn last_index_of_char(s: &Str, c: char) -> i64 {
         if s.is_known_ascii() {
             if !c.is_ascii() { return -1; }
-            return s.as_bytes().iter().rposition(|&b| b == c as u8).map_or(-1, |at| at as i64);
+            return memchr::memrchr(c as u8, s.as_bytes()).map_or(-1, |at| at as i64);
+        }
+        if c.is_ascii() {
+            return match memchr::memrchr(c as u8, s.as_bytes()) {
+                Some(at) => s[..at].chars().count() as i64,
+                None => -1,
+            };
         }
         match s.rfind(c) { Some(at) => s[..at].chars().count() as i64, None => -1 }
     }
@@ -228,23 +240,45 @@ pub(crate) mod typed {
     /// `IndexOf(string)` —— 空针 0、未命中 -1（标量下标）；ASCII 串命中免二次 `chars().count()`。
     #[builtin(name = "__str_index_of", this = "_nativeIndexOf", pure)]
     pub(crate) fn index_of(s: &Str, needle: &Str) -> i64 {
-        if needle.is_empty() { return 0; }
+        let nb = needle.as_bytes();
+        if nb.is_empty() { return 0; }
+        let hb = s.as_bytes();
+        let at = if nb.len() > hb.len() {
+            None
+        } else if nb.len() == 1 {
+            memchr::memchr(nb[0], hb)
+        } else if hb.len() <= 256 && nb.len() <= 16 {
+            let (first, tail, limit) = (nb[0], &nb[1..], hb.len() - nb.len() + 1);
+            let mut off = 0;
+            let mut found = None;
+            while off < limit {
+                let Some(rel) = memchr::memchr(first, &hb[off..limit]) else { break };
+                let pos = off + rel;
+                if &hb[pos + 1..pos + nb.len()] == tail {
+                    found = Some(pos);
+                    break;
+                }
+                off = pos + 1;
+            }
+            found
+        } else {
+            memchr::memmem::find(hb, nb)
+        };
         if s.is_known_ascii() {
-            if !needle.is_known_ascii() && !needle.as_bytes().is_ascii() { return -1; }
-            return s.find(needle.as_str()).map_or(-1, |at| at as i64);
+            return at.map_or(-1, |i| i as i64);
         }
-        match s.find(needle.as_str()) { Some(at) => s[..at].chars().count() as i64, None => -1 }
+        match at { Some(i) => s[..i].chars().count() as i64, None => -1 }
     }
 
     /// `LastIndexOf(string)` —— 空针 Length、未命中 -1（标量下标）；ASCII 串命中免二次 `chars().count()`。
     #[builtin(name = "__str_last_index_of", this = "_nativeLastIndexOf", pure)]
     pub(crate) fn last_index_of(s: &Str, needle: &Str) -> i64 {
         if needle.is_empty() { return string::char_len(s) as i64; }
+        let at = memchr::memmem::rfind(s.as_bytes(), needle.as_bytes());
         if s.is_known_ascii() {
-            if !needle.is_known_ascii() && !needle.as_bytes().is_ascii() { return -1; }
-            return s.rfind(needle.as_str()).map_or(-1, |at| at as i64);
+            return at.map_or(-1, |i| i as i64);
         }
-        match s.rfind(needle.as_str()) { Some(at) => s[..at].chars().count() as i64, None => -1 }
+        match at { Some(i) => s[..i].chars().count() as i64, None => -1 }
     }
 
     #[builtin(name = "__str_split", this = "Split")]
