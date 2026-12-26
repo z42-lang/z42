@@ -367,6 +367,7 @@ void bench_custom() {
 |---|---|
 | `Bencher.fixed(int warmupIters, int sampleIters)` | **固定档（推荐入口）**：warmup `warmupIters` 次，采样恰好 `sampleIters` 次，不自适应——确定性采样数，正确性波 / CI A/B 的现状口径 |
 | `Bencher.adaptive()` | **自适应**：warmup 10 次，随后一段试跑估算单次耗时，取 n 填满约 50 ms 的测量预算，n 夹在 `[20, 2000]` |
+| `Bencher.countAllocations(Action body)` | 执行一次回调，返回托管堆分配次数（`long`）。不预热、不计时、不改变基准摘要。详见[分配计数](#分配计数) |
 | `Bencher(int warmupIters, int sampleIters)` | 同 `fixed(...)` 的构造器形态（历史写法，语义一致） |
 | `Bencher()` | 同 `adaptive()` 的构造器形态 |
 | `void iter(Action body)` | 先跑 warmup（不计时），再逐次计时采样；返回后下面的统计量全部就位 |
@@ -392,6 +393,25 @@ DCE 防护的推荐顺序：**返回值基准**（形态 1，体里什么都不�
 ```
 bench[<label>] min=<n>ns median=<n>ns max=<n>ns mean=<n>ns stddev=<n>ns samples=<n>
 ```
+
+### 分配计数
+
+用 `Bencher.countAllocations` 单独执行一次回调，再用 `iter` 计时。将准备工作放在回调外，避免把输入和委托的创建计入结果。
+
+```z42
+using Std.Harness;
+
+[Benchmark]
+void allocate_buffer(Bencher b) {
+    Action allocate = () => GC.KeepAlive(new byte[4096]);
+    Assert.Equal(1L, Bencher.countAllocations(allocate));
+    b.iter(allocate);
+}
+```
+
+计数反映测量期间同一托管堆上的分配次数，已扣除探针读取快照的开销。不同大小的数组各计一次。
+并发任务也可能分配对象，精确对比时应隔离运行。回调的副作用会保留，有状态的操作需在计时前恢复初始状态。
+传入 `null` 抛出 `ArgumentNullException`，回调异常原样传播。
 
 ## `z42 test` / `z42 bench`
 

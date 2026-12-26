@@ -254,15 +254,15 @@ catch (Exception e) {
 
 #### 登记为什么不在 `insert_type` 里
 
-`insert_type` 是**逐类型**漏斗 —— 走到某个 `$Module` 时，同包的类型表还没填完、函数表也不在
-手上，算不出 owner 集合。所以登记挪到**整包缝**：`lazy_loader/registry.rs` 两处循环之后
-（磁盘 zpkg / 内存模块）、`seed_types_for_lookup` 之后（急切主包）。
+每个包在登记初始化器时提供完整的类型名和函数名。单次 `insert_type` 只看见一个类型，
+无法确定同包自由函数的归属。两条路径共用 `loader/lazy/registry.rs` 中的 `package_symbols`。
 
-🔴 `register_module_init` 的 owner 集合是**必填参数**：漏供的路径**编译期就过不去**，
-不存在「忘了供 ⇒ 静默退回按 ns 猜」这种形态。
+- 入口装配借用函数名，只有新登记的 `$Module` 带初始化器时才遍历。发布类型后登记归属。
+- 磁盘和内存加载在合并前检查初始化器。无初始化器的包跳过归属建表。有初始化器时，
+  使用合并前的全部定义收集符号，包括重名项，保持原有归属语义。类型和函数登记完毕后再发布归属。
 
-急切主包那条路额外收一个 `func_names`：主包自己的**自由函数**既不在类型表里、也不是任何
-类型的成员，不传进来就判不出归属。
+`register_module_init` 要求传入归属集合。同一包的多个初始化器以 `Arc` 共享一份不可变集合。
+失败查询只复制描述符和集合的共享引用，在取构造器状态锁前释放列表锁，仍按登记顺序选择首个匹配的失败包。
 
 守这条的是 `src/compiler/z42c.pipeline/tests/fixtures/cross-zpkg/module_init_failure_catchable/`，判别力在最后那两行
 **无关调用**上（退回修复 ⇒ 死在第一个 catch 块内部）。

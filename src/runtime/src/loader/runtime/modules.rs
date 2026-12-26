@@ -28,10 +28,11 @@ impl RuntimeLoader<'_> {
         );
         if let Some(loader) = self.state.lazy_loader.write().as_mut() {
             loader.entry_identity = packages.entry_identity;
-        }
-        if let Some(entry) = self.metadata.module.as_deref() {
-            let func_names: Vec<_> = entry.functions.iter().map(|f| f.name.clone()).collect();
-            self.seed_lazy_loader_types(&entry.type_registry, &func_names);
+            if let Some(entry) = self.metadata.module.as_deref() {
+                loader.seed_types_with_names(
+                    &entry.type_registry, entry.functions.iter().map(|f| f.name.as_str()),
+                );
+            }
         }
         for decoded in packages.programs {
             self.register_eager_program(decoded)?;

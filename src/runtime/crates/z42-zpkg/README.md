@@ -13,7 +13,7 @@ crate 类型：VM 独立模块。由消费方直接通过 Cargo/Rust API 引用�
 | `src/format/` | magic、依赖记录、严格版本校验与构建标识 |
 | `src/reader/` | 产物、节目录、指令、签名、类型与符号 sidecar 解析 |
 | `src/ir/` | 静态模块、函数、类型、指令与执行策略枚举 |
-| `src/index/` | 名称索引、类型名与型参标记查询 |
+| `src/index/` | 字段和虚方法名称索引、类型名与型参标记查询。小表线性扫描，宽表使用保留插入顺序的索引 |
 | `src/debug/` | 源位置、局部变量、DBUG 记录与帧位置查询 |
 | `src/image.rs` | 可跨 VM 共享的不可变 PackageImage |
 
@@ -30,6 +30,9 @@ crate 类型：VM 独立模块。由消费方直接通过 Cargo/Rust API 引用�
 在 `src/runtime/` 运行 `cargo bench -p z42-zpkg --bench packed_decode -- <包路径>` 可以测量
 完整 packed 解码。此基准分别记录解码并释放的耗时、单次解码的分配调用、峰值存活申请字节和输出
 存活申请字节。包输入缓冲在采样开始前读取。
+
+在 `src/runtime/` 运行 `cargo bench -p z42-zpkg --bench name_index` 比较不同宽度下的批量建表、
+逐项插入、查找命中和未命中。可在 `--` 后传入一个或多个 zpkg 路径，另行统计各包的声明字段数。
 
 ## 关联文档
 

@@ -129,3 +129,60 @@ fn entry_storage_is_box_str_not_string() {
     let entry_size = size_of::<(Box<str>, usize)>();
     assert!(entry_size <= 32, "entry too wide: {} bytes", entry_size);
 }
+
+#[test]
+fn wide_tables_do_not_expand_the_embedded_index() {
+    assert_eq!(
+        std::mem::size_of::<NameIndex>(),
+        std::mem::size_of::<Vec<(Box<str>, usize)>>()
+    );
+    assert!(matches!(NameIndex::new().entries, super::Storage::Linear(_)));
+}
+
+#[test]
+fn promotion_preserves_aliases_updates_and_original_key_storage() {
+    let mut index = NameIndex::new();
+    for i in 0..super::INDEXED_FROM - 1 {
+        assert_eq!(index.insert(format!("field{i}"), i), None);
+    }
+    let original = index.keys().next().unwrap().as_ptr();
+    assert_eq!(index.insert("field0".into(), 17), Some(0));
+    assert!(matches!(index.entries, super::Storage::Linear(_)));
+    assert_eq!(index.insert("IFace#Get".into(), 17), None);
+    assert!(matches!(index.entries, super::Storage::Indexed(_)));
+    assert_eq!(index.keys().next().unwrap().as_ptr(), original);
+    assert_eq!(index.get("IFace#Get"), index.get("field0"));
+    assert_eq!(index.insert("field0".into(), 72), Some(17));
+    assert_eq!(index.get("IFace#Get"), Some(&17));
+    assert_eq!(index.len(), super::INDEXED_FROM);
+    assert_eq!(index.iter().next(), Some(("field0", 72)));
+    assert_eq!(index.iter().last(), Some(("IFace#Get", 17)));
+}
+
+#[test]
+fn preallocated_and_growing_indexes_match_for_duplicate_and_non_ascii_names() {
+    let pairs: Vec<_> = (0..512)
+        .map(|i| (format!("成员{}", i % 173), i))
+        .chain([(String::new(), 0), ("成员0".into(), 1000)])
+        .collect();
+    let collected: NameIndex = pairs.iter().cloned().collect();
+    let mut growing = NameIndex::new();
+    let mut expected = std::collections::HashMap::new();
+    let mut order = Vec::new();
+    for (name, slot) in pairs {
+        let prev = expected.insert(name.clone(), slot);
+        if prev.is_none() {
+            order.push(name.clone());
+        }
+        assert_eq!(growing.insert(name, slot), prev);
+    }
+    assert!(growing.iter().eq(collected.iter()));
+    assert!(collected.keys().eq(order.iter().map(String::as_str)));
+    for name in &order {
+        assert_eq!(collected.get(name), expected.get(name));
+    }
+    assert!(!collected.contains_key("成员不存在"));
+    let mut copy = collected.clone();
+    assert_eq!(copy.insert(String::new(), 99), Some(0));
+    assert_eq!(collected.get(""), Some(&0));
+}

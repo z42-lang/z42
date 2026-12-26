@@ -35,6 +35,14 @@ void bench_add_argform(Bencher b) {
     });
 }
 
+// 分配计数单独执行一次，计时循环只测被测操作。
+[Benchmark]
+void bench_allocate_buffer(Bencher b) {
+    Action allocate = () => GC.KeepAlive(new byte[4096]);
+    Assert.Equal(1L, Bencher.countAllocations(allocate));
+    b.iter(allocate);
+}
+
 // ── ③ 逃生口：[Test] + 自建 Bencher（自定档 2/5 + 自定标签）─────────
 
 [Test]

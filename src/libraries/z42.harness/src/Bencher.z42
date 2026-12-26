@@ -73,6 +73,25 @@ public class Bencher {
         return new Bencher();
     }
 
+    /// 执行一次 `body`，返回期间观察到的托管堆分配次数，扣除探针自身的快照开销。
+    ///
+    /// 不预热、不计时、不输出摘要。回调抛出的异常原样传播。
+    /// 同一堆上的并发分配也会计入，建议在隔离进程中测量。
+    /// 在调用前创建的委托和输入不计入。只统计分配次数，不统计字节数或存活对象数。
+    ///
+    ///     long count = Bencher.countAllocations(() => {
+    ///         GC.KeepAlive(new byte[4096]);
+    ///     });
+    ///
+    /// @throws ArgumentNullException 当 `body` 为 null。
+    public static long countAllocations(Action body) {
+        if (body == null) { throw new ArgumentNullException("body"); }
+        long before = GC.GetStats().Allocations;
+        body();
+        // GetStats 先读取计数再创建 HeapStats，两次读数之间只包含第一份快照。
+        return GC.GetStats().Allocations - before - 1L;
+    }
+
     // 仅由 Runner 在执行 `[Benchmark]` 期间置 true：保证 `Z42_BENCH_SMOKE=1` 只缩短
     // `[Benchmark]` 语料（含其内部自建的 `new Bencher(...)`），不破坏 `[Test]` 中
     // 对显式 `new Bencher(w, n)` 采样数的断言。

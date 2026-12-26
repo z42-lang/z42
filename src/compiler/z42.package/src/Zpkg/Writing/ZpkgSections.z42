@@ -18,6 +18,7 @@ internal static class ZpkgSections {
         int count = payload.IsPacked() ? 6 : 5;
         int implCount = ZpkgSections._implModuleCount(zpkg);
         int total = count;
+        if (payload.IsPacked()) { total++; }
         if (implCount > 0) { total++; }
         if (zpkg.CarriedCount > 0) { total++; }
         string[] tags = new string[total];
@@ -27,6 +28,11 @@ internal static class ZpkgSections {
         tags[2] = "NSPC"; data[2] = ZpkgSections._buildNspc(zpkg, pool);
         tags[3] = "DEPS"; data[3] = ZpkgSections._buildDeps(zpkg, pool);
         payload.Write(zpkg, pool, tags, data);
+        if (payload.IsPacked()) {
+            tags[count] = "RMET";
+            data[count] = ZpkgMetaWriter.Build(zpkg);
+            count++;
+        }
         if (implCount > 0) {
             tags[count] = "IMPL";
             data[count] = ZpkgImplWriter.Build(zpkg, pool, implCount);
@@ -133,16 +139,28 @@ internal static class ZpkgSections {
         w.WriteU16(secCount);
         w.WriteU32(0);
         int offset = 16 + secCount * 12;
+        int[] offsets = new int[secCount];
         int i = 0;
         while (i < secCount) {
+            if (tags[i] == "RMET") {
+                int rem = offset & 7;
+                if (rem != 0) { offset = offset + (8 - rem); }
+            }
+            offsets[i] = offset;
             w.WriteUtf8Bytes(tags[i]);
             w.WriteU32(offset);
             w.WriteU32(datas[i].Len());
             offset = offset + datas[i].Len();
             i = i + 1;
         }
+        int written = 16 + secCount * 12;
         i = 0;
-        while (i < secCount) { w.AppendWriter(datas[i]); i = i + 1; }
+        while (i < secCount) {
+            while (written < offsets[i]) { w.WriteU8(0); written = written + 1; }
+            w.AppendWriter(datas[i]);
+            written = written + datas[i].Len();
+            i = i + 1;
+        }
         return w;
     }
 }

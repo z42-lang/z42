@@ -43,6 +43,39 @@ void _invokeRetainedDependency(AssemblyLoadContext client) {
     Assert.Equal("s627!", new PluginInstance(existing, "Isolated.Entry").Invoke("!"));
 }
 
+void _checkDependencyReport(long id, long a, long b) {
+    var report = AssemblyLoadContext.GetUnloadReport(id);
+    Assert.Equal(2, report.Paths.Length);
+    bool first = false;
+    bool second = false;
+    long targetId = 0;
+    foreach (var path in report.Paths) {
+        Assert.Equal("Assembly", path.Reason);
+        var edge = path.Steps[0];
+        Assert.Equal("Dependency", edge.Kind);
+        Assert.Equal("demo.privateversion.zpkg", edge.Name);
+        var source = edge.Source;
+        var target = edge.Target;
+        if (source != null && target != null) {
+            Assert.Equal("demo.isolated", source.PackageName);
+            Assert.True(source.AssemblyId != target.AssemblyId);
+            if (source.ContextId == a && source.ContextName == "client-a") { first = true; }
+            if (source.ContextId == b && source.ContextName == "client-b") { second = true; }
+            Assert.Equal(id, target.ContextId);
+            Assert.Equal("shared", target.ContextName);
+            Assert.Equal("demo.privateversion", target.PackageName);
+            Assert.Equal("1.10.0", target.PackageVersion);
+            if (targetId == 0) { targetId = target.AssemblyId; }
+            Assert.Equal(targetId, target.AssemblyId);
+        }
+    }
+    Assert.True(first && second && targetId > 0);
+    var limited = AssemblyLoadContext.GetUnloadReport(id, 1);
+    Assert.True(limited.IsTruncated);
+    Assert.Equal(1, limited.Paths.Length);
+    Assert.True(AssemblyLoadContext.GetUnloadReport(id, 16, 1).IsTruncated);
+}
+
 long _exerciseSharedClients(string entry, string lib) {
     var a = AssemblyLoadContext.CreateCollectible("client-a");
     var b = AssemblyLoadContext.CreateCollectible("client-b");
@@ -65,6 +98,7 @@ long _exerciseSharedClients(string entry, string lib) {
         }
         Assert.True(first && second);
         Assert.Equal("Truncated", AssemblyLoadContext.GetUnloadPaths(id, 1)[1]);
+        _checkDependencyReport(id, a.Id, b.Id);
         a.Unload();
         GC.ForceCollect();
         string[] path = AssemblyLoadContext.GetUnloadPath(id);

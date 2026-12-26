@@ -59,8 +59,8 @@ fn unload_releases_projection_capacity_without_recycling_survivors() {
         assert!(types.get(&heap, &definition, &[]).is_some());
         let cache = types.types.lock();
         let index = members.0.lock();
-        assert_eq!((cache.len(), index.by_key.len(), index.by_handle.len()), (1, 1, 1));
-        let sizes = [cache.capacity(), index.by_key.capacity(), index.by_handle.capacity()];
+        assert_eq!((cache.len(), index.by_key.len(), index.live_count, index.slots.len()), (1, 1, 1, 1));
+        let sizes = [cache.capacity(), index.by_key.capacity(), index.slots.capacity()];
         assert!(sizes.iter().all(|&n| n < 1024), "retained capacities: {sizes:?}");
     }
 }

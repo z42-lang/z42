@@ -1,0 +1,269 @@
+namespace Std.Serialization;
+
+using Std.Reflection;
+using Std.Runtime.InteropServices;
+
+/// 序列化值种类常量（供各格式引擎 O(1) 整数分支分派，避免热路径字符串比较）。
+public static class SerdeKind {
+    /// 其他或未特化类型。
+    public static readonly int Other  = 0;
+    /// 32 位有符号整数（`int` / `Std.Int32`）。
+    public static readonly int Int32  = 1;
+    /// 64 位有符号整数（`long` / `Std.Int64`）。
+    public static readonly int Int64  = 2;
+    /// 64 位浮点数（`double` / `Std.Double`）。
+    public static readonly int Double = 3;
+    /// 布尔值（`bool` / `Std.Boolean`）。
+    public static readonly int Bool   = 4;
+    /// Unicode 标量字符（`char` / `Std.Char`）。
+    public static readonly int Char   = 5;
+    /// 字符串（`string` / `Std.String`）。
+    public static readonly int String = 6;
+    /// 普通类或结构体对象。
+    public static readonly int Object = 7;
+    /// 数组类型（`T[]`）。
+    public static readonly int Array  = 8;
+    /// 泛型列表（`Std.Collections.List<T>`）。
+    public static readonly int List   = 9;
+    /// 泛型字典（`Std.Collections.Dictionary<K, V>`）。
+    public static readonly int Dict   = 10;
+}
+
+/// 单个可序列化成员的预编译访问计划。
+///
+/// 对引用类的实例字段，直接绑定物理托管槽下标并经内部 `ObjectMemory` 做零装箱标量/引用读写
+/// （完整保留 SATB 与分代写屏障）；对属性或值类型成员安全回退到反射访问器。
+public sealed class SerdeMemberPlan {
+    /// 成员声明名。
+    public readonly string Name;
+    /// 成员静态类型。
+    public readonly Type MemberType;
+    /// 成员种类常量（`SerdeKind.*`）。
+    public readonly int Kind;
+    /// 是否可读。
+    public readonly bool CanRead;
+    /// 是否可写。
+    public readonly bool CanWrite;
+    /// 是否为字段（否则为属性）。
+    public readonly bool IsField;
+    /// 对应的反射成员元数据（供格式层读取自定义特性）。
+    public readonly MemberInfo Member;
+    private readonly int _slot;
+    private readonly FieldInfo _field;
+    private readonly PropertyInfo _prop;
+
+    internal SerdeMemberPlan(string name, Type memberType, int kind, bool canRead, bool canWrite,
+                             bool isField, MemberInfo member, int slot, FieldInfo field, PropertyInfo prop) {
+        this.Name = name;
+        this.MemberType = memberType;
+        this.Kind = kind;
+        this.CanRead = canRead;
+        this.CanWrite = canWrite;
+        this.IsField = isField;
+        this.Member = member;
+        this._slot = slot;
+        this._field = field;
+        this._prop = prop;
+    }
+
+    /// 是否具备直接物理托管槽（零装箱读写路径）。
+    public bool HasDirectSlot { get { return this._slot >= 0; } }
+
+    /// 读取 32/64 位整数成员（字段走零装箱直读）。
+    public long ReadInt64(object target) {
+        if (this._slot >= 0) { return ObjectMemory.ReadI64(target, this._slot); }
+        object v = this.GetBoxed(target);
+        if (this.Kind == SerdeKind.Int32) { return (long)(int)v; }
+        return (long)v;
+    }
+
+    /// 读取 double 成员（字段走零装箱直读）。
+    public double ReadDouble(object target) {
+        if (this._slot >= 0) { return ObjectMemory.ReadF64(target, this._slot); }
+        return (double)this.GetBoxed(target);
+    }
+
+    /// 读取 bool 成员（字段走零装箱直读）。
+    public bool ReadBool(object target) {
+        if (this._slot >= 0) { return ObjectMemory.ReadBool(target, this._slot); }
+        return (bool)this.GetBoxed(target);
+    }
+
+    /// 读取 char 成员（字段走零装箱直读）。
+    public char ReadChar(object target) {
+        if (this._slot >= 0) { return ObjectMemory.ReadChar(target, this._slot); }
+        return (char)this.GetBoxed(target);
+    }
+
+    /// 读取引用成员（字段走直读）。
+    public object ReadRef(object target) {
+        if (this._slot >= 0) { return ObjectMemory.ReadRef(target, this._slot); }
+        return this.GetBoxed(target);
+    }
+
+    /// 写入 32/64 位整数成员（字段走零装箱直写）。
+    public void WriteInt64(object target, long value) {
+        if (this._slot >= 0) { ObjectMemory.WriteI64(target, this._slot, value); return; }
+        if (this.Kind == SerdeKind.Int32) { this.SetBoxed(target, (int)value); return; }
+        this.SetBoxed(target, value);
+    }
+
+    /// 写入 double 成员（字段走零装箱直写）。
+    public void WriteDouble(object target, double value) {
+        if (this._slot >= 0) { ObjectMemory.WriteF64(target, this._slot, value); return; }
+        this.SetBoxed(target, value);
+    }
+
+    /// 写入 bool 成员（字段走零装箱直写）。
+    public void WriteBool(object target, bool value) {
+        if (this._slot >= 0) { ObjectMemory.WriteBool(target, this._slot, value); return; }
+        this.SetBoxed(target, value);
+    }
+
+    /// 写入 char 成员（字段走零装箱直写）。
+    public void WriteChar(object target, char value) {
+        if (this._slot >= 0) { ObjectMemory.WriteChar(target, this._slot, value); return; }
+        this.SetBoxed(target, value);
+    }
+
+    /// 写入引用成员（字段走直写，保留 GC 写屏障）。
+    public void WriteRef(object target, object value) {
+        if (this._slot >= 0) { ObjectMemory.WriteRef(target, this._slot, value); return; }
+        this.SetBoxed(target, value);
+    }
+
+    /// 通用装箱读取回退。
+    public object GetBoxed(object target) {
+        if (this._field != null) { return this._field.GetValue(target); }
+        return this._prop.GetValue(target);
+    }
+
+    /// 通用装箱写入回退。
+    public void SetBoxed(object target, object value) {
+        if (this._field != null) { this._field.SetValue(target, value); return; }
+        this._prop.SetValue(target, value);
+    }
+}
+
+/// 格式无关的预编译类型序列化计划，按 `Type` 弱生命周期挂载（无跨 ALC 泄漏）。
+public sealed class SerdeTypePlan {
+    /// 目标运行期类型。
+    public readonly Type TargetType;
+    /// 目标类型种类常量（`SerdeKind.*`）。
+    public readonly int Kind;
+    /// 是否存在无参构造器（或无显式构造器）。
+    public readonly bool HasNoArgCtor;
+    /// 参数最多的带参构造器（用于无默认构造器类型）。
+    public readonly ConstructorInfo ParamCtor;
+    /// `ParamCtor` 对应的参数元数据快照。
+    public readonly ParameterInfo[] ParamCtorParams;
+    /// 全部公开实例字段与可读/可写公开实例属性计划。
+    public readonly SerdeMemberPlan[] Members;
+    /// 供具体格式引擎（如 `z42.json`）挂载格式专属计划，随本对象同生命周期回收。
+    public object FormatData;
+
+    private SerdeTypePlan(Type t, int kind, bool hasNoArg, ConstructorInfo paramCtor,
+                          ParameterInfo[] paramCtorParams, SerdeMemberPlan[] members) {
+        this.TargetType = t;
+        this.Kind = kind;
+        this.HasNoArgCtor = hasNoArg;
+        this.ParamCtor = paramCtor;
+        this.ParamCtorParams = paramCtorParams;
+        this.Members = members;
+        this.FormatData = null;
+    }
+
+    /// 获取或构建 `t` 的序列化类型计划（O(1) 直接读取 `Type._serdePlan`）。
+    public static SerdeTypePlan For(Type t) {
+        if ((object)t == null) { throw new ArgumentNullException("t"); }
+        SerdeTypePlan hit = t._serdePlan as SerdeTypePlan;
+        if (hit != null) { return hit; }
+        SerdeTypePlan built = SerdeTypePlan._build(t);
+        t._serdePlan = built;
+        return built;
+    }
+
+    /// 分类运行期 `Type` 的序列化种类。
+    public static int KindOf(Type t) {
+        if ((object)t == null) { return SerdeKind.Other; }
+        if (t.IsArray) { return SerdeKind.Array; }
+        string fn = t.FullName;
+        if (fn == "Std.Int32" || fn == "int") { return SerdeKind.Int32; }
+        if (fn == "Std.Int64" || fn == "long") { return SerdeKind.Int64; }
+        if (fn == "Std.Double" || fn == "double") { return SerdeKind.Double; }
+        if (fn == "Std.Boolean" || fn == "bool") { return SerdeKind.Bool; }
+        if (fn == "Std.Char" || fn == "char") { return SerdeKind.Char; }
+        if (fn == "Std.String" || fn == "string") { return SerdeKind.String; }
+        int lt = fn.IndexOf("<");
+        string baseFn = lt < 0 ? fn : fn.Substring(0, lt);
+        if (baseFn == "Std.Collections.List") { return SerdeKind.List; }
+        if (baseFn == "Std.Collections.Dictionary") { return SerdeKind.Dict; }
+        return SerdeKind.Object;
+    }
+
+    private static SerdeTypePlan _build(Type t) {
+        int kind = SerdeTypePlan.KindOf(t);
+        if (kind != SerdeKind.Object) {
+            return new SerdeTypePlan(t, kind, true, null, null, new SerdeMemberPlan[0]);
+        }
+        ConstructorInfo[] ctors = t.GetConstructors();
+        ConstructorInfo paramCtor = null;
+        ParameterInfo[] paramCtorParams = null;
+        int mostParams = 0;
+        bool hasNoArg = ctors.Length == 0;
+        for (int i = 0; i < ctors.Length; i = i + 1) {
+            ParameterInfo[] ps = ctors[i].GetParameters();
+            if (ps.Length == 0) {
+                hasNoArg = true;
+            } else if (ps.Length > mostParams) {
+                paramCtor = ctors[i];
+                paramCtorParams = ps;
+                mostParams = ps.Length;
+            }
+        }
+        SerdeMemberPlan[] members = SerdeTypePlan._collectMembers(t);
+        return new SerdeTypePlan(t, kind, hasNoArg, paramCtor, paramCtorParams, members);
+    }
+
+    private static SerdeMemberPlan[] _collectMembers(Type t) {
+        FieldInfo[] fs = t.GetFields();
+        PropertyInfo[] ps = t.GetProperties();
+        SerdeMemberPlan[] buf = new SerdeMemberPlan[fs.Length + ps.Length];
+        int n = 0;
+        bool canDirect = !t.IsValueType;
+        for (int i = 0; i < fs.Length; i = i + 1) {
+            FieldInfo f = fs[i];
+            if (f.IsStatic || !f.IsPublic) { continue; }
+            Type ft = (Type)f.FieldType;
+            int fkind = SerdeTypePlan.KindOf(ft);
+            int slot = (canDirect && SerdeTypePlan._supportsDirectSlot(fkind, ft))
+                ? ObjectMemory.SlotIndex(t, f.Name) : -1;
+            buf[n] = new SerdeMemberPlan(f.Name, ft, fkind, true, true, true, f, slot, f, null);
+            n = n + 1;
+        }
+        for (int i = 0; i < ps.Length; i = i + 1) {
+            PropertyInfo p = ps[i];
+            bool canRead = p.CanReadPublicInstance;
+            bool canWrite = p.CanWritePublicInstance;
+            if (!canRead && !canWrite) { continue; }
+            Type pt = (Type)p.PropertyType;
+            int pkind = SerdeTypePlan.KindOf(pt);
+            buf[n] = new SerdeMemberPlan(p.Name, pt, pkind, canRead, canWrite, false, p, -1, null, p);
+            n = n + 1;
+        }
+        SerdeMemberPlan[] trimmed = new SerdeMemberPlan[n];
+        for (int i = 0; i < n; i = i + 1) { trimmed[i] = buf[i]; }
+        return trimmed;
+    }
+
+    private static bool _supportsDirectSlot(int kind, Type ft) {
+        if (kind == SerdeKind.Int32 || kind == SerdeKind.Int64 || kind == SerdeKind.Double
+                || kind == SerdeKind.Bool || kind == SerdeKind.Char || kind == SerdeKind.String) {
+            return true;
+        }
+        if (kind == SerdeKind.Array || kind == SerdeKind.List || kind == SerdeKind.Dict) {
+            return true;
+        }
+        return kind == SerdeKind.Object && !ft.IsValueType;
+    }
+}
