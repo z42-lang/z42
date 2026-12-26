@@ -103,9 +103,42 @@ public sealed partial class AccessEmitter {
         return name == "Address" || name == "IsNull" || name == "_addr";
     }
 
+    // 快速预检：仅沿 `BoundMember` 链走到根（不做任何布局表/字符串/哈希查找），
+    // 普通托管结构体路径（如 `a.b.c.d.e`）在此短路返回 false。
+    private bool _hasNativeRoot(BoundMember m) {
+        BoundExpr cur = m;
+        while (cur is BoundMember bm) {
+            Z42Type rt = bm.Target.Type();
+            if (rt is Z42ClassType ct && ct.IsStruct) {
+                cur = bm.Target;
+                continue;
+            }
+            if (rt is Z42InstantiatedType it && it.Def != null && it.Def.IsStruct) {
+                if (StructLayout.IsPtrType(it)) {
+                    return !AccessEmitter._isPtrOwnMember(bm.MemberName);
+                }
+                cur = bm.Target;
+                continue;
+            }
+            Z42ClassType owner = this._ee._receiverClassType(rt);
+            FieldSymbol field = AccessEmitter._memberField(owner, bm.MemberName);
+            return field != null && field.IsExtern;
+        }
+        if (cur is BoundIdent id) {
+            if (this._ctx.OwnerCt == null) { return false; }
+            FieldSymbol pf = this._ownerField(id.Name, id.Name.GetHashCode());
+            return pf != null && pf.IsExtern;
+        }
+        BoundExpr tgt = (cur is BoundConvert conv) ? conv.E : cur;
+        return tgt is BoundCall pc && pc.Receiver != null
+            && StructLayout.IsPtrType(pc.Receiver.Type())
+            && pc.MethodName == "get_Item" && pc.ArgCount == 1;
+    }
+
     // 尝试把 `m`（可为任意深度的嵌套 unmanaged struct 链）解析为堆外基址 + 偏移量。
     // 命中时返回 true，并输出 baseAddr 与 byteOffset。
     private bool _tryResolveNativeMember(BoundMember m, ref TypedReg baseAddr, ref TypedReg byteOffset) {
+        if (!this._hasNativeRoot(m)) { return false; }
         int accOff = 0;
         BoundMember cur = m;
         while (true) {
