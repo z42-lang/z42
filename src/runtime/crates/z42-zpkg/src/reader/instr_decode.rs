@@ -2,43 +2,6 @@ use super::*;
 use crate::ir::BranchTargets;
 use std::sync::Arc;
 
-/// Index-addressed `Arc<str>` interning cache over a decoded STRS pool.
-/// Every repeated lookup of the same pool index becomes an O(1) `Arc::clone`
-/// instead of allocating and copying a new `String`.
-pub(super) struct SharedStrPool {
-    cache: Vec<Option<Arc<str>>>,
-    unresolved: Option<Arc<str>>,
-}
-
-impl SharedStrPool {
-    #[inline]
-    pub(super) fn new(pool_len: usize) -> Self {
-        Self {
-            cache: vec![None; pool_len],
-            unresolved: None,
-        }
-    }
-
-    #[inline]
-    pub(super) fn get(&mut self, pool: &[impl AsRef<str>], idx: u32) -> Result<Arc<str>> {
-        let i = idx as usize;
-        let Some(slot) = self.cache.get_mut(i) else {
-            bail!("string pool index {} out of range", idx);
-        };
-        if let Some(s) = slot {
-            return Ok(Arc::clone(s));
-        }
-        let s: Arc<str> = Arc::from(pool[i].as_ref());
-        *slot = Some(Arc::clone(&s));
-        Ok(s)
-    }
-
-    #[inline]
-    pub(super) fn unresolved(&mut self) -> Arc<str> {
-        Arc::clone(self.unresolved.get_or_insert_with(|| Arc::from("<unresolved>")))
-    }
-}
-
 // ── Block decoding (zbc 1.51 compact wire, monomorphized on WIDE_REGS / WIDE_BLOCKS) ──
 
 #[inline(always)]

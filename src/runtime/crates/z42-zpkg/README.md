@@ -11,7 +11,7 @@ crate 类型：VM 独立模块。由消费方直接通过 Cargo/Rust API 引用�
 | 入口 | 职责 |
 |---|---|
 | `src/format/` | magic、依赖记录、严格版本校验与构建标识 |
-| `src/reader/` | 产物、节目录、指令、签名、类型与符号 sidecar 解析 |
+| `src/reader/` | 产物、节目录、指令、签名、类型与符号 sidecar 解析。字符串池读取和名称缓存见 `string_pool.rs`，按函数解码见 `lazy_body.rs` |
 | `src/ir/` | 静态模块、函数、类型、指令与执行策略枚举 |
 | `src/index/` | 字段和虚方法名称索引、类型名与型参标记查询。小表线性扫描，宽表使用保留插入顺序的索引 |
 | `src/debug/` | 源位置、局部变量、DBUG 记录与帧位置查询 |
@@ -27,9 +27,11 @@ crate 类型：VM 独立模块。由消费方直接通过 Cargo/Rust API 引用�
 
 在 `src/runtime/` 运行 `cargo test -p z42-zpkg`。本库是 workspace 默认成员，原有测试随实现迁入，完整 `./xtask test` 会执行其单元测试。
 
-在 `src/runtime/` 运行 `cargo bench -p z42-zpkg --bench packed_decode -- <包路径>` 可以测量
-完整 packed 解码。此基准分别记录解码并释放的耗时、单次解码的分配调用、峰值存活申请字节和输出
-存活申请字节。包输入缓冲在采样开始前读取。
+在 `src/runtime/` 运行 `cargo bench -p z42-zpkg --bench packed_decode -- <包路径>` 可测量
+packed 包解码。省略包路径时使用仓内的多模块样例。默认项一次解码整个包，`lazy-bodies` 复用
+已读取的成员元数据，逐个解码并释放函数体，`lazy-all` 从包字节开始并同时保留函数签名和全部解码结果。
+每项分别测量解码并释放的耗时、分配调用次数、累计申请字节（含重新分配时的新大小）、峰值存活字节
+和释放前的输出存活字节。输入缓冲在采样前读取。
 
 在 `src/runtime/` 运行 `cargo bench -p z42-zpkg --bench name_index` 比较不同宽度下的批量建表、
 逐项插入、查找命中和未命中。可在 `--` 后传入一个或多个 zpkg 路径，另行统计各包的声明字段数。

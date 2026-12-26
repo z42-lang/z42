@@ -1,5 +1,48 @@
 use super::*;
+use rustc_hash::FxHashMap;
 use std::borrow::Cow;
+use std::sync::Arc;
+
+/// Intern instruction operands by STRS index for the lifetime of one decode.
+pub(super) struct SharedStrPool {
+    cache: StringCache,
+    unresolved: Option<Arc<str>>,
+}
+
+enum StringCache {
+    Dense(Vec<Option<Arc<str>>>),
+    Sparse(FxHashMap<u32, Arc<str>>),
+}
+
+impl SharedStrPool {
+    pub(super) fn new(pool_len: usize) -> Self {
+        Self { cache: StringCache::Dense(vec![None; pool_len]), unresolved: None }
+    }
+
+    /// A lazy body sees the entire package's indices but touches only its own operands.
+    /// Avoid allocating and dropping a package-sized vector for each function.
+    pub(super) fn for_body() -> Self {
+        Self { cache: StringCache::Sparse(FxHashMap::default()), unresolved: None }
+    }
+
+    #[inline]
+    pub(super) fn get(&mut self, pool: &[impl AsRef<str>], idx: u32) -> Result<Arc<str>> {
+        let i = idx as usize;
+        let out_of_range = || anyhow::anyhow!("string pool index {} out of range", idx);
+        let value = pool.get(i).ok_or_else(out_of_range)?;
+        let intern = || Arc::from(value.as_ref());
+        let string = match &mut self.cache {
+            StringCache::Dense(slots) => slots.get_mut(i).ok_or_else(out_of_range)?.get_or_insert_with(intern),
+            StringCache::Sparse(slots) => slots.entry(idx).or_insert_with(intern),
+        };
+        Ok(Arc::clone(string))
+    }
+
+    #[inline]
+    pub(super) fn unresolved(&mut self) -> Arc<str> {
+        Arc::clone(self.unresolved.get_or_insert_with(|| Arc::from("<unresolved>")))
+    }
+}
 
 /// STRS segment dictionary followed by strings encoded as segment indices.
 struct StringPoolReader<'a> {
