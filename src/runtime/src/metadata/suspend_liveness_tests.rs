@@ -165,3 +165,39 @@ fn preserves_suspend_dst_when_live_in_catch_handler() {
     let lv = SuspendLiveness::compute(&f);
     assert_eq!(lv.live_after(0, 2), &[1]);
 }
+
+#[test]
+fn compute_for_does_not_load_lazy_sidecar() {
+    use std::sync::Arc;
+    let b0 = BasicBlock {
+        label: Cow::Borrowed("entry"),
+        instructions: vec![
+            Instruction::ConstI32 { dst: 0, val: 1 },
+            Instruction::Call(Box::new(CallInsn {
+                dst: 1,
+                func: Arc::from("Foo.Bar$0"),
+                args: Box::new([]),
+                method_type_args: Box::new([]),
+            })),
+        ],
+        terminator: Terminator::Ret { reg: Some(0) },
+    };
+    let mut ir = blank_fn(0, true, vec![b0]);
+    ir.prepare();
+
+    let sidecar = Arc::new(crate::zpkg::reader::LazySidecar::from_zpkg_path(
+        std::path::PathBuf::from("/nonexistent/should_not_open.zsym"),
+        [0x77; 16],
+        vec![("Test".into(), 1)],
+    ));
+    let mut func = crate::metadata::Function::new(ir);
+    func.set_lazy_debug(Arc::clone(&sidecar), 0);
+
+    let lv = SuspendLiveness::compute_for(&func);
+    assert_eq!(lv.live_after(0, 1), &[0]);
+    assert!(
+        !sidecar.is_loaded(),
+        "SuspendLiveness::compute_for must not trigger lazy .zsym loading"
+    );
+}
+

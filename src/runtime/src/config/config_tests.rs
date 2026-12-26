@@ -2089,3 +2089,25 @@ fn invalid_knob_does_not_claim_default_or_echo_input() {
     assert!(!cli.diagnostics[0].message.contains("CANARY"));
     assert!(cli.into_result(false).is_err());
 }
+
+#[test]
+fn debug_symbols_knob_defaults_to_auto_and_accepts_off() {
+    let ctx = full_ctx();
+    let (def_cfg, _) = resolve_all(&[], &[], None, None, &ctx);
+    assert_eq!(def_cfg.debug_symbols, None);
+    assert!(def_cfg.debug_symbols_enabled());
+
+    let (auto_cfg, _) = resolve_all(&[], &[("Z42_DEBUG_SYMBOLS", "auto")], None, None, &ctx);
+    assert_eq!(auto_cfg.debug_symbols.as_deref(), Some("auto"));
+    assert!(auto_cfg.debug_symbols_enabled());
+
+    let (off_cfg, _) = resolve_all(&[], &[("Z42_DEBUG_SYMBOLS", "off")], None, None, &ctx);
+    assert_eq!(off_cfg.debug_symbols.as_deref(), Some("off"));
+    assert!(!off_cfg.debug_symbols_enabled());
+
+    let (bad_cfg, res) = resolve_all(&[], &[("Z42_DEBUG_SYMBOLS", "bogus")], None, None, &ctx);
+    assert_eq!(bad_cfg.debug_symbols, None);
+    assert!(bad_cfg.debug_symbols_enabled());
+    assert!(!res.diagnostics.is_empty());
+}
+

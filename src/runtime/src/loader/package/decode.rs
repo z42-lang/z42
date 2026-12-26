@@ -74,6 +74,9 @@ fn load_zbc(fs: &dyn Vfs, path: &str) -> Result<DecodedProgram> {
 }
 
 fn attach_zbc_sidecar(fs: &dyn Vfs, module: &mut Module, main: &[u8], sym_path: &str) {
+    if !crate::config::runtime_config().debug_symbols_enabled() {
+        return;
+    }
     let sidecar = if let Some(local) = fs.local_path(sym_path) {
         if !fs.exists(sym_path) {
             return;
@@ -145,14 +148,18 @@ fn load_zpkg(fs: &dyn Vfs, path: &str) -> Result<DecodedProgram> {
     // 1.5b split-debug-symbols: attach a lazy `<basename>.zsym` handle before
     // merge_modules so line tables resolve on demand without reading or parsing
     // the sidecar on normal runs.
-    let sidecar_path = Path::new(path).with_extension("zsym");
-    let sidecar = sidecar_path.to_str().and_then(|sp| {
-        if let Some(local) = fs.local_path(sp) {
-            fs.exists(sp).then(|| PendingSidecar::Path(local.to_path_buf()))
-        } else {
-            fs.read(sp).ok().map(|b| PendingSidecar::Bytes(b.into_boxed_slice()))
-        }
-    });
+    let sidecar = if crate::config::runtime_config().debug_symbols_enabled() {
+        let sidecar_path = Path::new(path).with_extension("zsym");
+        sidecar_path.to_str().and_then(|sp| {
+            if let Some(local) = fs.local_path(sp) {
+                fs.exists(sp).then(|| PendingSidecar::Path(local.to_path_buf()))
+            } else {
+                fs.read(sp).ok().map(|b| PendingSidecar::Bytes(b.into_boxed_slice()))
+            }
+        })
+    } else {
+        None
+    };
 
     load_zpkg_bytes_with_sidecar(&raw, sidecar)
         .with_context(|| format!("cannot parse zpkg `{path}`"))

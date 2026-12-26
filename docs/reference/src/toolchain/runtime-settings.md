@@ -92,22 +92,22 @@ z42c build: warning: [profile.release.runtime] 未知运行时旋钮 `gc-mdoe`�
 - `--all`：让 `--list-knobs` / `--show-config` 连 `unsupported` 与 `internal` 档一起列出；
 - `--json`：改输出 JSON 而非文本。
 
-### 默认只看得到 19 个
+### 默认只看得到 20 个
 
-`--list-knobs` 默认**只列 `public` 档的 19 个**，`--all` 才列出全部 54 个：
+`--list-knobs` 默认**只列 `public` 档的 20 个**，`--all` 才列出全部 55 个：
 
 ```console
 $ z42vm --list-knobs
-runtime knobs (19 of 54; pass --all for unsupported + internal knobs)
+runtime knobs (20 of 55; pass --all for unsupported + internal knobs)
 …
 $ z42vm --list-knobs --all
-runtime knobs (54 of 54)
+runtime knobs (55 of 55)
 ```
 
-`--show-config` 同样默认 19 行、`--all` 54 行。从 z42 代码里调
-`Std.Runtime.RuntimeConfig.Names()` 拿到的是**全部 54 个**——脚本侧不分档。
+`--show-config` 同样默认 20 行、`--all` 55 行。从 z42 代码里调
+`Std.Runtime.RuntimeConfig.Names()` 拿到的是**全部 55 个**——脚本侧不分档。
 
-那 54 个里有 7 个是**元旋钮**（`Z42_CONFIG` / `Z42_APP_CONFIG` / `Z42_STRICT_CONFIG` /
+那 55 个里有 7 个是**元旋钮**（`Z42_CONFIG` / `Z42_APP_CONFIG` / `Z42_STRICT_CONFIG` /
 `Z42_HOME` / `Z42_PORTABLE_VM` / `Z42_DEBUG_TOKEN` / `Z42_RUNTIME_LIBRARY`）。它们用于定位配置和 SDK、控制诊断或提供调试凭据，不能写入应用配置文件。调试令牌和 Core 路径只从环境变量读取。
 
 `--show-config` 的输出每行是 `key = 值  [来源层]`，被压过的层缩进列在下面：
@@ -217,6 +217,7 @@ probing 路径 ${Z42_HOME}/programs/z42c 无法解析 —— 是否没有安装 
 | `no-native-load` | `Z42_NO_NATIVE_LOAD` | bool | 关，允许 VM 运行时加载 |
 | `native-path` | `Z42_NATIVE_PATH` | path-list | 包相对搜索 |
 | `crash-dir` | `Z42_CRASH_DIR` | path | 不写文件，崩溃报告只进 stderr |
+| `debug-symbols` | `Z42_DEBUG_SYMBOLS` | enum(`auto`\|`off`) | `auto`（按需惰性读取 `.zsym`；`off` 禁用侧车探测） |
 | `gc-mode` | `Z42_GC_MODE` | enum（见下） | `generational-mark-sweep` |
 | `gc-max-bytes` | `Z42_GC_MAX_BYTES` | string（字节数或带后缀） | 无上限 |
 | `gc-trace` | `Z42_GC_TRACE` | bool | 关（关时不装观察者，零开销） |

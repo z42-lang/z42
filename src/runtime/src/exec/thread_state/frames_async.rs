@@ -142,11 +142,32 @@ impl ThreadExecState {
             loop {
                 if let Some(meta) = crate::object::continuation_meta(&cur) {
                     if !meta.is_yield_sentinel {
+                        let (file, line, column) = if meta.line == 0
+                            && meta.call_site_offset != u32::MAX
+                        {
+                            if let Some((sidecar, slot)) = meta.lazy_debug.as_ref() {
+                                let table = sidecar.line_table(*slot as usize);
+                                let file = table
+                                    .first()
+                                    .and_then(|e| e.file.clone())
+                                    .unwrap_or_else(|| Arc::clone(&meta.file));
+                                let (l, c) = crate::zpkg::debug::resolve_line(
+                                    table,
+                                    meta.call_site_offset >> 16,
+                                    meta.call_site_offset & 0xffff,
+                                );
+                                (file, l, c)
+                            } else {
+                                (Arc::clone(&meta.file), meta.line, meta.column)
+                            }
+                        } else {
+                            (Arc::clone(&meta.file), meta.line, meta.column)
+                        };
                         chain.push(crate::exec::stack::FrameSnapshot {
                             func_name: Arc::clone(&meta.display_name),
-                            file: Arc::clone(&meta.file),
-                            line: meta.line,
-                            column: meta.column,
+                            file,
+                            line,
+                            column,
                             offset: meta.call_site_offset,
                         });
                     }
@@ -254,7 +275,7 @@ impl ThreadExecState {
             return self.logical_stack().into_iter().map(|frame| frame.func_name).collect();
         }
         self.call_stack.with_frames(|frames| {
-            frames.iter().map(|frame| frame.func().frame_name_file().0).collect()
+            frames.iter().map(|frame| frame.func().display_name()).collect()
         })
     }
 
