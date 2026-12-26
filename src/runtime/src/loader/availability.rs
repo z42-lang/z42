@@ -85,7 +85,13 @@ pub(crate) fn fold_availability(
     let resolve = |module: &Module, key: &str| {
         resolve_key(fs, module, key, declared, loaded)
     };
+    let mut member_has_sym: std::collections::HashMap<usize, bool> = std::collections::HashMap::new();
     for fi in 0..module.functions.len() {
+        if !function_has_probe(&module.functions[fi], &mut member_has_sym) {
+            continue;
+        }
+        // Materialize lazy body into owned `definition` before mutating blocks/instructions.
+        let _ = &mut *module.functions[fi];
         let folded_here = fold_probes_in_function(module, fi, &mut cache, &mut stats, &resolve);
         if folded_here == 0 {
             continue;
@@ -104,20 +110,33 @@ pub(crate) fn fold_availability(
     stats
 }
 
+fn function_has_probe(
+    f: &crate::metadata::Function,
+    member_has_sym: &mut std::collections::HashMap<usize, bool>,
+) -> bool {
+    if let Some(bodies) = f.lazy_bodies() {
+        let key = std::sync::Arc::as_ptr(bodies) as usize;
+        let has_sym = *member_has_sym
+            .entry(key)
+            .or_insert_with(|| bodies.contains_string(SYM_AVAILABLE));
+        if !has_sym {
+            return false;
+        }
+    }
+    f.body().blocks.iter().any(|b| {
+        b.instructions.iter().any(|i| matches!(
+            i, Instruction::Builtin(bi) if &*bi.name == SYM_AVAILABLE
+        ))
+    })
+}
+
 /// 模块里是否出现过探测 builtin。
 fn module_has_probe(module: &Module) -> bool {
-    if module.functions.iter().any(|f| f.is_body_lazy())
-        && !module.string_pool.iter().any(|s| s == SYM_AVAILABLE)
-    {
-        return false;
-    }
-    module.functions.iter().any(|f| {
-        f.body().blocks.iter().any(|b| {
-            b.instructions.iter().any(|i| matches!(
-                i, Instruction::Builtin(bi) if &*bi.name == SYM_AVAILABLE
-            ))
-        })
-    })
+    let mut member_has_sym: std::collections::HashMap<usize, bool> = std::collections::HashMap::new();
+    module
+        .functions
+        .iter()
+        .any(|f| function_has_probe(f, &mut member_has_sym))
 }
 
 /// 把一个函数里所有 `__sym_available` 站点折成 `ConstBool`。返回折叠数。

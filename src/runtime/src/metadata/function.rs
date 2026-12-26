@@ -121,6 +121,11 @@ impl Function {
     pub fn is_body_lazy(&self) -> bool {
         self.lazy_body.is_some() && self.decoded_def.get().is_none()
     }
+    /// Optional lazy body source for packed `.zpkg` functions.
+    #[inline]
+    pub(crate) fn lazy_bodies(&self) -> Option<&Arc<crate::zpkg::reader::LazyMemberBodies>> {
+        self.lazy_body.as_ref().map(|(bodies, _)| bodies)
+    }
     /// Return the materialized `ir::Function` (decoding its ZBC body on first access
     /// if this function was loaded lazily from a packed `.zpkg`).
     #[inline]

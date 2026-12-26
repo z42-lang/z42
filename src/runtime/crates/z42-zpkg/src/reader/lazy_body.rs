@@ -61,6 +61,12 @@ impl LazyMemberBodies {
         self.ranges.is_empty()
     }
 
+    /// True if `needle` is present in this member's `STRS` string pool.
+    #[inline]
+    pub fn contains_string(&self, needle: &str) -> bool {
+        self.pool.iter().any(|s| &**s == needle)
+    }
+
     /// Decode function `slot` and materialize a prepared [`Function`] by
     /// combining the decoded body with `stub`'s already-loaded signature,
     /// generics, attributes, debug info, and register types.
