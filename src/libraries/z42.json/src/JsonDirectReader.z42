@@ -1,0 +1,411 @@
+namespace Std.Json;
+
+using Std.Reflection;
+using Std.Serialization;
+
+// 零 DOM 流式 JSON 反序列化器：直接从 UTF-8 字节流按 JsonTypePlan 写入目标对象/数组/集合，
+// 避免中间 JsonValue 树分配、对象键字符串分配与标量装箱。
+internal sealed partial class JsonDirectReader {
+    private const int MAX_DEPTH = 512;
+    private byte[] _bytes;
+    private int _len;
+    private int _pos;
+    private int _depth;
+    private byte[] _strBuf;
+
+    private JsonDirectReader(string src) {
+        if (src == null) { throw new ArgumentNullException("json"); }
+        int n = src.ByteLength;
+        byte[] bs = new byte[n];
+        if (n > 0) { src.CopyUtf8To(0, bs, 0, n); }
+        this._bytes = bs;
+        this._len = n;
+        this._pos = 0;
+        this._depth = 0;
+        this._strBuf = null;
+    }
+
+    internal static object Deserialize(Type target, string json) {
+        if ((object)target == null) { throw new ArgumentNullException("type"); }
+        JsonDirectReader r = new JsonDirectReader(json);
+        r._skipWs();
+        if (r._pos >= r._len) {
+            throw r._err("empty input (RFC 8259 requires at least one JSON value)");
+        }
+        object result = r._readRoot(target);
+        r._skipWs();
+        if (r._pos < r._len) {
+            throw r._err("unexpected trailing characters after root value");
+        }
+        return result;
+    }
+
+    private object _readRoot(Type target) {
+        try {
+            return this._readValue(target, JsonTypePlan.For(target));
+        } catch (JsonException e) {
+            if (!e._hasRootPrefix) {
+                e.Message = "$" + e._bindingPath + ": " + e.Message;
+                e._hasRootPrefix = true;
+            }
+            throw e;
+        }
+    }
+
+    private object _readNested(Type target, JsonTypePlan plan, string key, int index) {
+        try {
+            return this._readValue(target, plan);
+        } catch (JsonException e) {
+            if (key != null) { e._bindingPath = "." + key + e._bindingPath; }
+            else if (index >= 0) { e._bindingPath = "[" + index.ToString() + "]" + e._bindingPath; }
+            throw e;
+        }
+    }
+
+    private object _readValue(Type target, JsonTypePlan plan) {
+        this._skipWs();
+        if (this._pos >= this._len) { throw this._err("unexpected end of input"); }
+        if (this._bytes[this._pos] == 110) {
+            this._readNull();
+            return null;
+        }
+        int k = plan.Kind;
+        if (k == SerdeKind.Int32)  { return this._readInt32(); }
+        if (k == SerdeKind.Int64)  { return this._readInt64(); }
+        if (k == SerdeKind.Double) { return this._readDouble(); }
+        if (k == SerdeKind.Bool)   { return this._readBool(); }
+        if (k == SerdeKind.String) { return this._readString(); }
+        if (k == SerdeKind.Array)  { return this._readArray(plan); }
+        if (k == SerdeKind.List)   { return this._readList(plan); }
+        if (k == SerdeKind.Dict)   { return this._readDict(plan); }
+        return this._readObject(target, plan);
+    }
+
+    private object _readObject(Type target, JsonTypePlan plan) {
+        if (this._bytes[this._pos] != 123) {
+            throw this._err("expected JSON object for " + target.FullName);
+        }
+        if ((!plan.Core.HasNoArgCtor && plan.Core.ParamCtor != null) || plan.HasWritableProperty) {
+            return this._readObjectViaBinder(target);
+        }
+        if (plan.HasCustomAttributes) {
+            plan = JsonTypePlan.For(target);
+        }
+        this._enter();
+        this._pos = this._pos + 1;
+        object obj = Activator.CreateInstance(target);
+        this._skipWs();
+        if (this._pos < this._len && this._bytes[this._pos] == 125) {
+            this._pos = this._pos + 1;
+            this._depth = this._depth - 1;
+            return obj;
+        }
+        while (true) {
+            this._skipWs();
+            JsonFieldPlan field = this._readObjectKey(plan);
+            this._skipWs();
+            if (this._pos >= this._len || this._bytes[this._pos] != 58) {
+                throw this._err("expected ':' after object key");
+            }
+            this._pos = this._pos + 1;
+            this._skipWs();
+            if (field == null) {
+                this._skipValue();
+            } else {
+                this._readIntoField(obj, field);
+            }
+            this._skipWs();
+            if (this._pos >= this._len) { throw this._err("unterminated object"); }
+            byte sep = this._bytes[this._pos];
+            if (sep == 44) { this._pos = this._pos + 1; continue; }
+            if (sep == 125) { this._pos = this._pos + 1; break; }
+            throw this._err("expected ',' or '}' in object");
+        }
+        this._depth = this._depth - 1;
+        return obj;
+    }
+
+    // 含带参构造器（无无参构造器）的对象：局部切出当前对象子串回退到 JsonBinder，保 100% 语义一致。
+    private object _readObjectViaBinder(Type target) {
+        int start = this._pos;
+        this._skipValue();
+        string sub = String.FromUtf8(this._bytes, start, this._pos - start);
+        JsonValue dom = JsonValue.Parse(sub);
+        return JsonBinder.BindValue(target, dom);
+    }
+
+    private JsonFieldPlan _readObjectKey(JsonTypePlan plan) {
+        if (this._pos >= this._len || this._bytes[this._pos] != 34) {
+            throw this._err("expected string key in object");
+        }
+        byte[] bs = this._bytes;
+        int len = this._len;
+        int p = this._pos + 1;
+        int start = p;
+        int h = -2128831035;
+        while (p < len) {
+            byte b = bs[p];
+            if (b == 34) {
+                int klen = p - start;
+                this._pos = p + 1;
+                return plan.FindWritableByBytes(bs, start, klen, h);
+            }
+            if (b == 92 || b < 32) {
+                string key = this._readString();
+                return plan.FindWritableByKey(key);
+            }
+            h = (h ^ (int)b) * 16777619;
+            p = p + 1;
+        }
+        throw this._err("unterminated string key");
+    }
+
+    private void _readIntoField(object obj, JsonFieldPlan fp) {
+        SerdeMemberPlan m = fp.Member;
+        try {
+            if (this._pos >= this._len) { throw this._err("unexpected end of input"); }
+            if (this._bytes[this._pos] == 110) {
+                this._readNull();
+                if (!m.MemberType.IsValueType) { m.WriteRef(obj, null); }
+                else { throw this._err("cannot bind null to " + m.MemberType.FullName); }
+                return;
+            }
+            int k = m.Kind;
+            if (k == SerdeKind.Int32) { m.WriteInt64(obj, (long)this._readInt32()); return; }
+            if (k == SerdeKind.Int64) { m.WriteInt64(obj, this._readInt64()); return; }
+            if (k == SerdeKind.Double) { m.WriteDouble(obj, this._readDouble()); return; }
+            if (k == SerdeKind.Bool) { m.WriteBool(obj, this._readBool()); return; }
+            if (k == SerdeKind.String) { m.WriteRef(obj, this._readString()); return; }
+            object child = this._readValue(m.MemberType, JsonTypePlan.For(m.MemberType));
+            m.WriteRef(obj, child);
+        } catch (JsonException e) {
+            e._bindingPath = "." + fp.JsonKey + e._bindingPath;
+            throw e;
+        }
+    }
+
+    private object _readArray(JsonTypePlan plan) {
+        if (this._bytes[this._pos] != 91) {
+            throw this._err("expected JSON array for " + plan.Core.TargetType.FullName);
+        }
+        this._enter();
+        this._pos = this._pos + 1;
+        this._skipWs();
+        int ek = plan.ElemKind;
+        object result = null;
+        if (ek == SerdeKind.Int32) { result = this._readIntArray(); }
+        else if (ek == SerdeKind.Int64) { result = this._readLongArray(); }
+        else if (ek == SerdeKind.Double) { result = this._readDoubleArray(); }
+        else if (ek == SerdeKind.String) { result = this._readStringArray(); }
+        else { result = this._readObjectArray(plan.ElemType); }
+        this._depth = this._depth - 1;
+        return result;
+    }
+
+    private int[] _readIntArray() {
+        if (this._pos < this._len && this._bytes[this._pos] == 93) {
+            this._pos = this._pos + 1;
+            return new int[0];
+        }
+        int[] buf = new int[8];
+        int n = 0;
+        while (true) {
+            this._skipWs();
+            if (n == buf.Length) {
+                int[] next = new int[buf.Length * 2];
+                Array.Copy(buf, next, n);
+                buf = next;
+            }
+            try { buf[n] = this._readInt32(); }
+            catch (JsonException e) { e._bindingPath = "[" + n.ToString() + "]" + e._bindingPath; throw e; }
+            n = n + 1;
+            if (!this._nextArrayElem()) { break; }
+        }
+        if (n == buf.Length) { return buf; }
+        int[] res = new int[n];
+        Array.Copy(buf, res, n);
+        return res;
+    }
+
+    private long[] _readLongArray() {
+        if (this._pos < this._len && this._bytes[this._pos] == 93) {
+            this._pos = this._pos + 1;
+            return new long[0];
+        }
+        long[] buf = new long[8];
+        int n = 0;
+        while (true) {
+            this._skipWs();
+            if (n == buf.Length) {
+                long[] next = new long[buf.Length * 2];
+                Array.Copy(buf, next, n);
+                buf = next;
+            }
+            try { buf[n] = this._readInt64(); }
+            catch (JsonException e) { e._bindingPath = "[" + n.ToString() + "]" + e._bindingPath; throw e; }
+            n = n + 1;
+            if (!this._nextArrayElem()) { break; }
+        }
+        if (n == buf.Length) { return buf; }
+        long[] res = new long[n];
+        Array.Copy(buf, res, n);
+        return res;
+    }
+
+    private double[] _readDoubleArray() {
+        if (this._pos < this._len && this._bytes[this._pos] == 93) {
+            this._pos = this._pos + 1;
+            return new double[0];
+        }
+        double[] buf = new double[8];
+        int n = 0;
+        while (true) {
+            this._skipWs();
+            if (n == buf.Length) {
+                double[] next = new double[buf.Length * 2];
+                Array.Copy(buf, next, n);
+                buf = next;
+            }
+            try { buf[n] = this._readDouble(); }
+            catch (JsonException e) { e._bindingPath = "[" + n.ToString() + "]" + e._bindingPath; throw e; }
+            n = n + 1;
+            if (!this._nextArrayElem()) { break; }
+        }
+        if (n == buf.Length) { return buf; }
+        double[] res = new double[n];
+        Array.Copy(buf, res, n);
+        return res;
+    }
+
+    private string[] _readStringArray() {
+        if (this._pos < this._len && this._bytes[this._pos] == 93) {
+            this._pos = this._pos + 1;
+            return new string[0];
+        }
+        string[] buf = new string[8];
+        int n = 0;
+        while (true) {
+            this._skipWs();
+            if (n == buf.Length) {
+                string[] next = new string[buf.Length * 2];
+                Array.Copy(buf, next, n);
+                buf = next;
+            }
+            try {
+                if (this._pos < this._len && this._bytes[this._pos] == 110) {
+                    this._readNull();
+                    buf[n] = null;
+                } else {
+                    buf[n] = this._readString();
+                }
+            } catch (JsonException e) { e._bindingPath = "[" + n.ToString() + "]" + e._bindingPath; throw e; }
+            n = n + 1;
+            if (!this._nextArrayElem()) { break; }
+        }
+        if (n == buf.Length) { return buf; }
+        string[] res = new string[n];
+        Array.Copy(buf, res, n);
+        return res;
+    }
+
+    private object _readObjectArray(Type elemType) {
+        if (this._pos < this._len && this._bytes[this._pos] == 93) {
+            this._pos = this._pos + 1;
+            return Array.CreateInstance(elemType, 0);
+        }
+        JsonTypePlan elemPlan = JsonTypePlan.Peek(elemType);
+        object[] buf = new object[8];
+        int n = 0;
+        while (true) {
+            this._skipWs();
+            if (n == buf.Length) {
+                object[] next = new object[buf.Length * 2];
+                Array.Copy(buf, next, n);
+                buf = next;
+            }
+            buf[n] = this._readNested(elemType, elemPlan, null, n);
+            n = n + 1;
+            if (!this._nextArrayElem()) { break; }
+        }
+        Array arr = Array.CreateInstance(elemType, n);
+        for (int i = 0; i < n; i = i + 1) { arr.SetValue(buf[i], i); }
+        return arr;
+    }
+
+    private object _readList(JsonTypePlan plan) {
+        if (this._bytes[this._pos] != 91) {
+            throw this._err("expected JSON array for " + plan.Core.TargetType.FullName);
+        }
+        this._enter();
+        this._pos = this._pos + 1;
+        object list = Activator.CreateInstance(plan.Core.TargetType);
+        this._skipWs();
+        if (this._pos < this._len && this._bytes[this._pos] == 93) {
+            this._pos = this._pos + 1;
+            this._depth = this._depth - 1;
+            return list;
+        }
+        JsonTypePlan elemPlan = JsonTypePlan.Peek(plan.ElemType);
+        object[] args = new object[1];
+        int n = 0;
+        while (true) {
+            this._skipWs();
+            args[0] = this._readNested(plan.ElemType, elemPlan, null, n);
+            plan.AddOrSetMethod.Invoke(list, args);
+            n = n + 1;
+            if (!this._nextArrayElem()) { break; }
+        }
+        this._depth = this._depth - 1;
+        return list;
+    }
+
+    private object _readDict(JsonTypePlan plan) {
+        if (!plan.KeyIsString) {
+            throw this._err("Dictionary key type must be string for JSON object deserialization, got " + plan.KeyType.FullName);
+        }
+        if (this._bytes[this._pos] != 123) {
+            throw this._err("expected JSON object for " + plan.Core.TargetType.FullName);
+        }
+        this._enter();
+        this._pos = this._pos + 1;
+        object dict = Activator.CreateInstance(plan.Core.TargetType);
+        this._skipWs();
+        if (this._pos < this._len && this._bytes[this._pos] == 125) {
+            this._pos = this._pos + 1;
+            this._depth = this._depth - 1;
+            return dict;
+        }
+        JsonTypePlan valPlan = JsonTypePlan.Peek(plan.ElemType);
+        object[] args = new object[2];
+        while (true) {
+            this._skipWs();
+            string k = this._readString();
+            this._skipWs();
+            if (this._pos >= this._len || this._bytes[this._pos] != 58) {
+                throw this._err("expected ':' after object key");
+            }
+            this._pos = this._pos + 1;
+            this._skipWs();
+            args[0] = k;
+            args[1] = this._readNested(plan.ElemType, valPlan, k, -1);
+            plan.AddOrSetMethod.Invoke(dict, args);
+            this._skipWs();
+            if (this._pos >= this._len) { throw this._err("unterminated object"); }
+            byte sep = this._bytes[this._pos];
+            if (sep == 44) { this._pos = this._pos + 1; continue; }
+            if (sep == 125) { this._pos = this._pos + 1; break; }
+            throw this._err("expected ',' or '}' in object");
+        }
+        this._depth = this._depth - 1;
+        return dict;
+    }
+
+    private bool _nextArrayElem() {
+        this._skipWs();
+        if (this._pos >= this._len) { throw this._err("unterminated array"); }
+        byte sep = this._bytes[this._pos];
+        if (sep == 44) { this._pos = this._pos + 1; return true; }
+        if (sep == 93) { this._pos = this._pos + 1; return false; }
+        throw this._err("expected ',' or ']' in array");
+    }
+}

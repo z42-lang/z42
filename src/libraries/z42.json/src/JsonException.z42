@@ -7,8 +7,9 @@ public class JsonException : Exception {
     /// 1-based 列号；0 = 不可用。
     public int Column;
 
-    // 仅在反序列化失败时，由 JsonBinder 逐层填充。
+    // 仅在反序列化失败时，由 JsonBinder / JsonDirectReader 逐层填充。
     internal string _bindingPath = "";
+    internal bool _hasRootPrefix = false;
 
     /// 无位置版本：Line / Column 置 0。
     public JsonException(string message) : base(message) {
