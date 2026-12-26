@@ -133,7 +133,13 @@ impl crate::gc::Heap {
         let allocations = self.allocations.load(Ordering::Relaxed);
         self.entry_unit.sample(used.saturating_add(reclaimed), allocations);
         if !self.pause_budget.has_sized() {
-            self.nursery_bytes.store(self.allowance_unit(), Ordering::Relaxed);
+            let unit = self.allowance_unit();
+            let target = if self.pause_budget.enabled() {
+                unit.min(super::pause_budget::INITIAL_ADAPTIVE_NURSERY)
+            } else {
+                unit
+            };
+            self.nursery_bytes.store(target, Ordering::Relaxed);
         }
     }
 
