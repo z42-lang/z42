@@ -34,28 +34,60 @@ pub(super) fn validate_fields(classes: &[ClassDesc]) -> Result<()> {
             (object.size, &object.ref_offsets)
         };
 
-        let mut end = 0;
+        let extents: Vec<(u32, u32, u8)> = if is_struct {
+            class.struct_field_table.iter().map(|f| (f.offset, f.size, f.kind)).collect()
+        } else {
+            let object = class.object_layout.as_ref().ok_or_else(|| {
+                anyhow::anyhow!("inline union fields of `{}` require an object layout", class.name)
+            })?;
+            (0..class.fields.len())
+                .map(|i| (object.field_offsets[i], object.field_sizes[i], object.field_kinds[i]))
+                .collect()
+        };
+
         for (i, field) in class.fields.iter().enumerate() {
-            let (offset, size, kind) = if is_struct {
-                let field = &class.struct_field_table[i];
-                (field.offset, field.size, field.kind)
-            } else {
-                let object = class.object_layout.as_ref().unwrap();
-                (object.field_offsets[i], object.field_sizes[i], object.field_kinds[i])
-            };
-            ensure!(offset >= end && offset.checked_add(size).is_some_and(|end| end <= owner_size),
-                "overlapping or out-of-bounds field `{}.{}`", class.name, field.name);
-            end = offset + size;
-            if !is_storage_name(&field.type_tag) { continue; }
+            let (offset, size, _) = extents[i];
+            ensure!(
+                offset.checked_add(size).is_some_and(|end| end <= owner_size),
+                "overlapping or out-of-bounds field `{}.{}`",
+                class.name,
+                field.name
+            );
+        }
+
+        for (i, field) in class.fields.iter().enumerate() {
+            if !is_storage_name(&field.type_tag) {
+                continue;
+            }
+            let (offset, size, kind) = extents[i];
+            let field_end = offset + size;
             let layout = unions.get(field.type_tag.as_str()).ok_or_else(|| {
                 anyhow::anyhow!("missing inline union layout `{}`", field.type_tag)
             })?;
             let root = layout.root();
-            ensure!(kind == STRUCT_LEAF_STRUCT && size == root.size && offset % root.align as u32 == 0,
-                "inline union field `{}.{}` does not match its type layout", class.name, field.name);
-            ensure!(refs.iter().all(|&reference| reference >= end
-                || reference.checked_add(8).is_some_and(|end| end <= offset)),
-                "static reference overlaps inline union field `{}.{}`", class.name, field.name);
+            ensure!(
+                kind == STRUCT_LEAF_STRUCT && size == root.size && offset % root.align as u32 == 0,
+                "inline union field `{}.{}` does not match its type layout",
+                class.name,
+                field.name
+            );
+            ensure!(
+                refs.iter().all(|&reference| reference >= field_end
+                    || reference.checked_add(8).is_some_and(|end| end <= offset)),
+                "static reference overlaps inline union field `{}.{}`",
+                class.name,
+                field.name
+            );
+            if root.reference_count != 0 {
+                ensure!(
+                    extents.iter().enumerate().all(|(j, &(o_off, o_size, _))| {
+                        j == i || o_size == 0 || o_off >= field_end || o_off.saturating_add(o_size) <= offset
+                    }),
+                    "overlapping or out-of-bounds field `{}.{}`",
+                    class.name,
+                    field.name
+                );
+            }
         }
     }
     Ok(())
