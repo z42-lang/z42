@@ -23,7 +23,7 @@ struct PrivateEdge {
     target: Option<AssemblyId>,
 }
 
-pub(crate) struct UnloadAssembly {
+pub(crate) struct RetentionAssembly {
     pub context: ContextId,
     pub assembly: AssemblyId,
     pub name: String,
@@ -31,7 +31,7 @@ pub(crate) struct UnloadAssembly {
     pub version: Option<String>,
 }
 
-impl UnloadAssembly {
+impl RetentionAssembly {
     fn capture(ctx: &VmContext, assembly: AssemblyId) -> Self {
         let loader = ctx.loader();
         // The pause keeps every published edge's owner and target registered.
@@ -46,7 +46,7 @@ impl UnloadAssembly {
     }
 }
 
-impl std::fmt::Display for UnloadAssembly {
+impl std::fmt::Display for RetentionAssembly {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "[context={}, assembly={}] name={:?}", self.context.0, self.assembly.0, self.name)?;
         if let Some(package) = &self.package { write!(f, " package={package:?}")?; }
@@ -55,16 +55,46 @@ impl std::fmt::Display for UnloadAssembly {
     }
 }
 
-pub(crate) struct UnloadStep {
+pub(crate) struct RetentionStep {
     pub kind: &'static str,
     pub name: String,
-    pub source: Option<Box<UnloadAssembly>>,
-    pub target: Option<Box<UnloadAssembly>>,
+    location: Location,
+    pub source: Option<Box<RetentionAssembly>>,
+    pub target: Option<Box<RetentionAssembly>>,
 }
 
-impl UnloadStep {
+// Keep the field boundary in the owned qualified name. No second copy of
+// the names or VM descriptor needs to survive the pause.
+enum Location {
+    Field(usize),
+    Element(usize),
+    Other,
+}
+
+impl RetentionStep {
     fn plain(kind: &'static str, name: String) -> Self {
-        Self { kind, name, source: None, target: None }
+        Self { kind, name, location: Location::Other, source: None, target: None }
+    }
+
+    fn static_field(name: String) -> Self {
+        let location = crate::metadata::declaration_owner_name(&name)
+            .map_or(Location::Other, |owner| Location::Field(owner.len()));
+        Self { location, ..Self::plain("StaticField", name) }
+    }
+
+    pub(crate) fn type_and_field(&self) -> (&str, &str) {
+        match self.location {
+            Location::Field(dot) => (&self.name[..dot], &self.name[dot + 1..]),
+            _ if self.kind == "Object" => (&self.name, ""),
+            _ => ("", ""),
+        }
+    }
+
+    pub(crate) fn array_index(&self) -> i64 {
+        match self.location {
+            Location::Element(index) => index as i64,
+            _ => -1,
+        }
     }
 
     fn text(&self) -> String {
@@ -79,25 +109,28 @@ impl UnloadStep {
 }
 
 impl PrivateEdge {
-    fn describe(&self, ctx: &VmContext) -> UnloadStep {
-        UnloadStep {
-            kind: if self.target.is_some() { "Dependency" } else { "StaticField" },
-            name: self.name.clone(),
-            source: Some(Box::new(UnloadAssembly::capture(ctx, self.source))),
-            target: self.target.map(|id| Box::new(UnloadAssembly::capture(ctx, id))),
+    fn describe(&self, ctx: &VmContext) -> RetentionStep {
+        let step = match self.target {
+            Some(_) => RetentionStep::plain("Dependency", self.name.clone()),
+            None => RetentionStep::static_field(self.name.clone()),
+        };
+        RetentionStep {
+            source: Some(Box::new(RetentionAssembly::capture(ctx, self.source))),
+            target: self.target.map(|id| Box::new(RetentionAssembly::capture(ctx, id))),
+            ..step
         }
     }
 }
 
 // Static aliases and matching frames share the same tail during the pause.
 pub(crate) struct PathGroup {
-    pub roots: Vec<UnloadStep>,
-    pub tail: Vec<UnloadStep>,
+    pub roots: Vec<RetentionStep>,
+    pub tail: Vec<RetentionStep>,
     pub reason: String,
 }
 
 #[derive(Default)]
-pub(crate) struct UnloadReport {
+pub(crate) struct RetentionReport {
     pub groups: Vec<PathGroup>,
     pub truncated: bool,
 }
@@ -162,10 +195,10 @@ impl Search {
         }
         let mut names = if node.root == RootKind::StaticField {
             ctx.statics().root_names(node.value, limit).into_iter()
-                .map(|name| UnloadStep::plain("StaticField", name)).collect::<Vec<_>>()
+                .map(RetentionStep::static_field).collect::<Vec<_>>()
         } else if self.per_root && node.root == RootKind::StackFrame {
             pause.retaining_frames(node.origin, limit).into_iter()
-                .map(|name| UnloadStep::plain("StackFrame", name)).collect()
+                .map(|name| RetentionStep::plain("StackFrame", name)).collect()
         } else { Vec::new() };
         if node.root == RootKind::StaticField {
             if let Some(labels) = node.value.gc_block().and_then(|b| self.static_roots.get(&b.addr())) {
@@ -178,14 +211,14 @@ impl Search {
                 RootKind::StackFrame => "StackFrame",
                 RootKind::Pinned => "Pinned",
             };
-            names.push(UnloadStep::plain(kind, String::new()));
+            names.push(RetentionStep::plain(kind, String::new()));
         }
         path.reverse();
         PathGroup { roots: names, tail: path, reason }
     }
 }
 
-fn label(value: Value, child: Option<Value>) -> UnloadStep {
+fn label(value: Value, child: Option<Value>) -> RetentionStep {
     let target = child.and_then(|v| v.gc_block()).map(|b| b.addr());
     let matches = |v: &Value| v.gc_block().is_some_and(|b| Some(b.addr()) == target);
     match value {
@@ -195,11 +228,14 @@ fn label(value: Value, child: Option<Value>) -> UnloadStep {
             if target.is_some() {
                 for (slot, field) in td.fields.iter().enumerate() {
                     if matches(&object.field_value(slot)) {
-                        return UnloadStep::plain("Field", format!("{}.{}", td.name, field.name));
+                        return RetentionStep {
+                            location: Location::Field(td.name.len()),
+                            ..RetentionStep::plain("Field", format!("{}.{}", td.name, field.name))
+                        };
                     }
                 }
             }
-            UnloadStep::plain("Object", td.name.clone())
+            RetentionStep::plain("Object", td.name.clone())
         }
         Value::Array(array) => {
             let array = array.borrow();
@@ -209,20 +245,26 @@ fn label(value: Value, child: Option<Value>) -> UnloadStep {
                     index = Some(i);
                 }
             });
-            UnloadStep::plain("Array", index.map_or_else(|| "Array".into(), |i| format!("Array[{i}]")))
+            match index {
+                Some(i) => RetentionStep {
+                    location: Location::Element(i),
+                    ..RetentionStep::plain("Array", format!("Array[{i}]"))
+                },
+                None => RetentionStep::plain("Array", "Array".into()),
+            }
         }
-        Value::InterfaceRef(_) => UnloadStep::plain("Interface", String::new()),
-        Value::Closure(_) => UnloadStep::plain("Closure", String::new()),
+        Value::InterfaceRef(_) => RetentionStep::plain("Interface", String::new()),
+        Value::Closure(_) => RetentionStep::plain("Closure", String::new()),
         _ => unreachable!("only traversable blocks enter the queue"),
     }
 }
 
 pub(crate) fn unload_path(ctx: &VmContext, id: ContextId, limit: usize) -> Vec<String> {
-    let report = search_paths(ctx, id, limit, None);
+    let report = search_paths(ctx, Target::Context(id), limit, None);
     let Some(group) = report.groups.first() else {
         return if report.truncated { vec!["Truncated".into()] } else { Vec::new() };
     };
-    let mut steps: Vec<_> = group.roots.iter().chain(&group.tail).map(UnloadStep::text).collect();
+    let mut steps: Vec<_> = group.roots.iter().chain(&group.tail).map(RetentionStep::text).collect();
     steps.push(group.reason.clone());
     steps
 }
@@ -233,7 +275,7 @@ pub(crate) fn unload_paths(ctx: &VmContext, id: ContextId, limit: usize, paths: 
     let report = unload_report(ctx, id, limit, paths);
     let mut lines = Vec::new();
     for group in report.groups {
-        let mut tail: Vec<_> = group.tail.iter().map(UnloadStep::text).collect();
+        let mut tail: Vec<_> = group.tail.iter().map(RetentionStep::text).collect();
         tail.push(group.reason);
         let suffix = tail.join(" -> ");
         lines.extend(group.roots.iter().map(|root| format!("{} -> {suffix}", root.text())));
@@ -242,15 +284,32 @@ pub(crate) fn unload_paths(ctx: &VmContext, id: ContextId, limit: usize, paths: 
     lines
 }
 
-pub(crate) fn unload_report(ctx: &VmContext, id: ContextId, limit: usize, paths: usize) -> UnloadReport {
-    search_paths(ctx, id, limit, Some(paths))
+pub(crate) fn unload_report(ctx: &VmContext, id: ContextId, limit: usize, paths: usize) -> RetentionReport {
+    search_paths(ctx, Target::Context(id), limit, Some(paths))
 }
 
-fn search_paths(ctx: &VmContext, id: ContextId, limit: usize, paths: Option<usize>) -> UnloadReport {
+pub(crate) fn retention_report(ctx: &VmContext, weak: &crate::gc::WeakRef, limit: usize, paths: usize) -> RetentionReport {
+    search_paths(ctx, Target::Weak(weak), limit, Some(paths))
+}
+
+enum Target<'a> {
+    Context(ContextId),
+    Weak(&'a crate::gc::WeakRef),
+}
+
+fn search_paths(ctx: &VmContext, target: Target<'_>, limit: usize, paths: Option<usize>) -> RetentionReport {
     super::with_heap_pause(ctx, |pause| {
-        let Some(snapshot) = ctx.loader().unloading_snapshot(id) else { return UnloadReport::default() };
+        // A weak handle may expire while waiting for another collector to finish.
+        let (context, address) = match target {
+            Target::Context(id) => (Some(id), None),
+            Target::Weak(weak) => match ctx.heap().weak_target_address(weak) {
+                Some(addr) => (None, Some(addr)),
+                None => return RetentionReport::default(),
+            },
+        };
+        let Some(snapshot) = ctx.loader().retention_snapshot(context) else { return RetentionReport::default() };
         let mut search = Search { per_root: paths.is_some(), ..Default::default() };
-        let mut report = UnloadReport::default();
+        let mut report = RetentionReport::default();
         let mut remaining = paths.unwrap_or(1);
         pause.inspect_heap().roots(&mut |v, root| search.push(v, None, root, limit));
         let mut conditional: HashMap<ContextId, Vec<(PrivateEdge, Value)>> = HashMap::new();
@@ -274,11 +333,13 @@ fn search_paths(ctx: &VmContext, id: ContextId, limit: usize, paths: Option<usiz
             let node = search.queue[cursor];
             cursor += 1;
             if search.found.contains(&(node.origin, node.root)) { continue; }
-            if let Value::Object(obj) | Value::BoxedStruct(obj) = node.value {
-                let mut reason = None;
+            let mut reason = None;
+            if address.is_some_and(|addr| node.value.gc_block().is_some_and(|b| b.addr() == addr)) {
+                reason = Some("Target".to_owned());
+            } else if let Value::Object(obj) | Value::BoxedStruct(obj) = node.value {
                 snapshot.visit_retainers(&obj.borrow(), |owner, kind| {
-                    if owner == id {
-                        reason = Some(kind);
+                    if Some(owner) == context {
+                        reason = Some(format!("{kind:?}"));
                         return;
                     }
                     let Some(fields) = conditional.get(&owner) else { return };
@@ -286,19 +347,19 @@ fn search_paths(ctx: &VmContext, id: ContextId, limit: usize, paths: Option<usiz
                         search.follow_statics(cursor - 1, fields, limit);
                     }
                 });
-                if let Some(kind) = reason {
-                    let room = if search.per_root { remaining.saturating_add(1) } else { 1 };
-                    let mut group = search.describe(ctx, pause, cursor - 1, format!("{kind:?}"), room);
-                    report.truncated = group.roots.len() > remaining;
-                    group.roots.truncate(remaining);
-                    if !group.roots.is_empty() {
-                        remaining -= group.roots.len();
-                        report.groups.push(group);
-                    }
-                    if report.truncated || !search.per_root { return report; }
-                    search.found.insert((node.origin, node.root));
-                    continue;
+            }
+            if let Some(reason) = reason {
+                let room = if search.per_root { remaining.saturating_add(1) } else { 1 };
+                let mut group = search.describe(ctx, pause, cursor - 1, reason, room);
+                report.truncated = group.roots.len() > remaining;
+                group.roots.truncate(remaining);
+                if !group.roots.is_empty() {
+                    remaining -= group.roots.len();
+                    report.groups.push(group);
                 }
+                if report.truncated || !search.per_root { return report; }
+                search.found.insert((node.origin, node.root));
+                continue;
             }
             // After overflow the queued BFS prefix still contains shortest paths.
             // Finish matching it, but never expand past a skipped node.

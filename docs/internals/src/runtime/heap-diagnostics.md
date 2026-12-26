@@ -1,12 +1,10 @@
 # 堆保留诊断（Heap Retention Diagnostics）
 
-> 上位设计（context 卸载专项诊断）：[load-context.md](load-context-design.md) §5。
+> 应用场景见[程序集加载上下文](load-context.md#通用强引用链与卸载报告)。
 
 ## 为什么
 
-z42 自有**精确 GC**，能回答 .NET GC 回答不了的问题：**"这个对象为什么还活着 / 被谁钉住"**。
-用途：内存泄漏定位、collectible `AssemblyLoadContext` 卸载迟迟不回收的排查（后者是这个通用工具的
-一个应用场景——本能力**不绑定** AssemblyLoadContext）。
+宿主可以在 VM 内查询对象为何仍然存活，定位缓存、事件订阅和插件卸载中的强引用。
 
 ## API（`Std.Diagnostics.Heap`）
 
@@ -14,14 +12,31 @@ z42 自有**精确 GC**，能回答 .NET GC 回答不了的问题：**"这个对
 |------|------|------|
 | **L1** | `DirectReferrers(object) -> Retainer[]` | 哪些**堆对象**直接持有 target 的引用 |
 | **L2** | `RetainingRoots(object) -> RootRef[]` | 从 target 反向可达的 **GC 根**（类别级） |
+| **L3** | `GetRetentionReport(WeakHandle, int maxPaths = 16, int maxNodes = 100000) -> RetentionReport` | 从各个根到对象或数组的最短强引用链 |
 
 - `Retainer`：`TypeName`（引用者 FQ 类型名，数组以 `[]` 结尾）+ `Id`（堆身份）。
 - `RootRef`：`Kind: RootKind`（`StaticField` / `StackFrame` / `Pinned`）。
-- target 非堆对象（primitive/null）→ 空数组。
+- L1 和 L2 对非堆对象返回空数组。L3 使用 `WeakHandle.MakeWeak` 创建的弱句柄，避免查询参数本身成为强引用。调用方仍然持有的局部变量可能出现在结果里。
 
 ## 机制 / 实现
 
-### 反向引用图
+### L3 从根查找路径
+
+`diagnostics/paths.rs` 在 VM 暂停后检查弱句柄是否仍有效，只读取目标身份，不升格弱引用。
+查询不强制回收，不依赖 profiler。无根可达与已经回收都会得到空路径，不能用它区分这两种状态。
+
+搜索从静态字段、栈和固定根开始，按来源和对象身份去重，沿强引用广度优先遍历。
+不同来源可经过同一个节点，每次访问分别计入节点预算。插件静态字段遵循 GC 的条件可达规则。
+命中后按父节点还原路径，只为命中的路径解析字段、数组下标与程序集信息。
+同一对象有多个字段或元素指向同一子对象时只展示首个匹配位置。
+暂停结束后构建托管报告，报告不保留目标、引用者或元数据句柄。
+
+两个预算均须为正。达到预算且仍有未检查节点或未返回路径时，`IsTruncated` 为真。
+节点预算不限制扫描单个大数组所需的时间。查询适合排查问题时按需调用。
+普通对象的 `Reason` 为 `Target`。ALC 用上下文编号匹配任一保留它的对象，
+复用同一搜索和[报告结构](load-context.md#通用强引用链与卸载报告)。
+
+### L1 和 L2 反向引用图
 GC 只有**正向**追踪（`Value::trace_children`）；诊断需**反向**。查询时做一次堆扫描：
 
 ```
@@ -46,7 +61,7 @@ L2 retaining_roots(target)  = 从 target 沿 rev 反向 BFS，收集途经对象
 归 `StackFrame`。堆先枚举 pin 和强句柄根，类别为 `Pinned`。
 独立堆注册的普通闭包只提供标记根。
 
-### 准确性
+### L1 和 L2 的准确性
 诊断层通过 `request_gc_pause` 获取暂停，在 `diagnostics/retention.rs` 中先回收再把
 `GcPauseGuard` 借出的 `PausedHeap` 交给 profiler。视图限定在暂停期和收集线程上，
 因此读取其他线程的帧根时，其所有者已停在安全点或 native 等待区。另一收集器正在运行时，
@@ -54,8 +69,7 @@ L2 retaining_roots(target)  = 从 target 沿 rev 反向 BFS，收集途经对象
 
 ## 边界 / 后续
 
-- **L3 完整引用链**（根 → … → target 整条路径 + 多路径 + 环去重展示）仍待实施。卸载中的上下文已支持按 ID 查询[一条最短路径](load-context.md#查询阻止卸载的引用链)。
-- **具体根名**（哪个 static 字段名 / 哪个局部变量）—— 需 root-source 精确标签，本能力只到**类别级**。
+- L3 可以显示静态字段名和可识别的栈帧，无法定位局部变量名。L2 只显示根类别。
 - **常态零开销的保留边注册**（load-context.md §5 第 1 层「框架边」）—— 本能力走按需堆扫描（第 2 层路线）。
 
 ## 关联

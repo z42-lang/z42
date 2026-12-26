@@ -52,8 +52,8 @@ pub use observer::{RuntimeEvent, RuntimeObserver};
 pub(crate) mod sampling;
 pub(crate) use sampling::Sampling;
 pub(crate) mod retention;
-mod unload;
-pub(crate) use unload::{UnloadAssembly, UnloadReport, UnloadStep, unload_path, unload_paths, unload_report};
+mod paths;
+pub(crate) use paths::{retention_report, RetentionAssembly, RetentionReport, RetentionStep, unload_path, unload_paths, unload_report};
 
 use crate::gc::types::PauseHistogram;
 use crate::threads::safepoint::NativeParkGuard;

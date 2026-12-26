@@ -1,40 +1,49 @@
-namespace Std.Runtime;
+namespace Std.Diagnostics;
 
-/// 一次卸载路径查询的快照。保存报告不会阻止程序集回收。
-public sealed class UnloadReport {
+/// GC 根引用链的快照。保存报告不会阻止目标对象或程序集回收。
+public sealed class RetentionReport {
     /// 每个来源的一条最短路径。无路径或上下文未处于卸载中时为空。
-    public UnloadPath[] Paths { get; }
+    public RetentionPath[] Paths { get; }
 
     /// 达到路径或节点预算，还有未检查的来源。
     public bool IsTruncated { get; }
 }
 
-/// 从 GC 根到阻止卸载的对象的一条强引用链。
-public sealed class UnloadPath {
+/// 从 GC 根到目标对象的一条强引用链。
+public sealed class RetentionPath {
     /// 按根到目标排序，第一步表示引用来源。
-    public UnloadStep[] Steps { get; }
+    public RetentionStep[] Steps { get; }
 
-    /// 保留原因，包括 Context、Assembly、Type、Member、Instance、GenericArgument 和 Continuation。
+    /// 对象或数组查询为 Target。上下文的保留原因包括 Context、Assembly、Type、Member、Instance、GenericArgument 和 Continuation。
     public string Reason { get; }
 }
 
 /// 引用链中的一步。共享依赖和插件静态字段带有程序集信息。
-public sealed class UnloadStep {
+public sealed class RetentionStep {
     /// Dependency、StaticField、StackFrame、Pinned、Field、Object、Array、Interface 或 Closure。
     public string Kind { get; }
 
     /// 依赖文件名、字段名、类型名或位置说明。只有类别时为空串。
     public string Name { get; }
 
+    /// 对象或实例字段所在对象的运行时类型名，或静态字段所属类型名。其他步骤为空串。
+    public string TypeName { get; }
+
+    /// 实例字段或静态字段的名称，不含类型前缀。无法定位字段时为空串。
+    public string FieldName { get; }
+
+    /// 引用下一跳的数组元素下标，从零开始。没有对应元素时为 -1。
+    public long ArrayIndex { get; }
+
     /// 共享依赖请求方或插件静态字段所属程序集。其他步骤为空。
-    public UnloadAssembly? Source { get; }
+    public RetentionAssembly? Source { get; }
 
     /// 共享依赖的提供方。其他步骤为空。
-    public UnloadAssembly? Target { get; }
+    public RetentionAssembly? Target { get; }
 }
 
 /// 查询时的程序集身份，只保存编号和清单信息。
-public sealed class UnloadAssembly {
+public sealed class RetentionAssembly {
     /// 当前 VM 内的上下文编号。
     public long ContextId { get; }
 
