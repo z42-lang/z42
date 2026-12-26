@@ -324,6 +324,7 @@ pub(crate) struct IcArena {
     pub(crate) direct_call_ics: Vec<Box<JitDirectCallIc>>,
     pub(crate) vcall_direct_ics: Vec<Box<JitVCallDirectIc>>,
     pub(crate) vcall_field_expr_pics: Vec<Box<JitVCallFieldExprPic>>,
+    pub(crate) array_desc_ics: Vec<Box<std::sync::atomic::AtomicPtr<core::ffi::c_void>>>,
 }
 
 /// Mutable Cranelift compilation state: compiles `IrFunction` to native code on demand.
