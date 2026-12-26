@@ -53,7 +53,6 @@ public class Dictionary<TKey, TValue> : IBoxedStorage<TKey>, IBoxedStorage<TValu
             int hc = key.GetHashCode();
             int h = (hc + (hc >> 31)) & 0x7FFFFFFF;
             int[] index = this._index;
-            int[] hs = this._hashes;
             int mask = index.Length - 1;
             int s = h & mask;
             int perturb = h;
@@ -61,7 +60,7 @@ public class Dictionary<TKey, TValue> : IBoxedStorage<TKey>, IBoxedStorage<TValu
                 int e = index[s];
                 if (e > 0) {
                     int i = e - 1;
-                    if (hs[i] == h && this._keys[i].Equals(key)) return this._values[i];
+                    if (this._hashes[i] == h && this._keys[i].Equals(key)) return this._values[i];
                 } else if (e == 0) {
                     return default(TValue);
                 }
@@ -124,7 +123,6 @@ public class Dictionary<TKey, TValue> : IBoxedStorage<TKey>, IBoxedStorage<TValu
         int hc = key.GetHashCode();
         int h = (hc + (hc >> 31)) & 0x7FFFFFFF;
         int[] index = this._index;
-        int[] hs = this._hashes;
         int mask = index.Length - 1;
         int s = h & mask;
         int perturb = h;
@@ -132,7 +130,7 @@ public class Dictionary<TKey, TValue> : IBoxedStorage<TKey>, IBoxedStorage<TValu
             int e = index[s];
             if (e > 0) {
                 int i = e - 1;
-                if (hs[i] == h && this._keys[i].Equals(key)) {
+                if (this._hashes[i] == h && this._keys[i].Equals(key)) {
                     value = this._values[i];
                     return true;
                 }
@@ -162,7 +160,6 @@ public class Dictionary<TKey, TValue> : IBoxedStorage<TKey>, IBoxedStorage<TValu
         int hc = key.GetHashCode();
         int h = (hc + (hc >> 31)) & 0x7FFFFFFF;
         int[] index = this._index;
-        int[] hs = this._hashes;
         int mask = index.Length - 1;
         int s = h & mask;
         int perturb = h;
@@ -170,7 +167,7 @@ public class Dictionary<TKey, TValue> : IBoxedStorage<TKey>, IBoxedStorage<TValu
             int e = index[s];
             if (e > 0) {
                 int i = e - 1;
-                if (hs[i] == h && this._keys[i].Equals(key)) return this._values[i];
+                if (this._hashes[i] == h && this._keys[i].Equals(key)) return this._values[i];
             } else if (e == 0) {
                 return defaultValue;
             }
@@ -184,7 +181,6 @@ public class Dictionary<TKey, TValue> : IBoxedStorage<TKey>, IBoxedStorage<TValu
         int hc = key.GetHashCode();
         int h = (hc + (hc >> 31)) & 0x7FFFFFFF;
         int[] index = this._index;
-        int[] hs = this._hashes;
         int mask = index.Length - 1;
         int s = h & mask;
         int perturb = h;
@@ -192,7 +188,7 @@ public class Dictionary<TKey, TValue> : IBoxedStorage<TKey>, IBoxedStorage<TValu
             int e = index[s];
             if (e > 0) {
                 int i = e - 1;
-                if (hs[i] == h && this._keys[i].Equals(key)) return true;
+                if (this._hashes[i] == h && this._keys[i].Equals(key)) return true;
             } else if (e == 0) {
                 return false;
             }
