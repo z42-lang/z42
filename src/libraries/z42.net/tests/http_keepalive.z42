@@ -153,7 +153,8 @@ void test_keepalive_off_uses_close_header_and_separate_connections() {
     });
 
     var client = new HttpClient();
-    Assert.True(!client.GetKeepAlive());   // default off
+    Assert.True(client.GetKeepAlive());    // default on
+    client.SetKeepAlive(false);
 
     HttpResponse a = client.Get(url);
     Assert.Equal(200, a.StatusCode);

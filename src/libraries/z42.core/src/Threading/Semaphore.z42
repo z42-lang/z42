@@ -1,12 +1,15 @@
 namespace Std.Threading;
 
 
+using Std.Time;
+
 /// 异步计数信号量：限制同时访问有限资源或并发度的任务/线程数。
 ///
-/// 有可用许可时零分配直过，许可耗尽时挂起当前任务而不阻塞载体线程，并自动响应取消与超时。
+/// 有可用许可时无锁原子 CAS 零分配直过，许可耗尽时挂起当前任务而不阻塞载体线程，并自动响应取消与超时。
 public sealed class Semaphore {
     private readonly object _mon;
-    private int _count;
+    private readonly AtomicInt _count;
+    private readonly AtomicInt _waiters;
     private readonly int _maxCount;
 
     /// 构造无上限的计数信号量，初始许可数为 `initialCount`。
@@ -16,7 +19,8 @@ public sealed class Semaphore {
             throw new ArgumentOutOfRangeException("initialCount");
         }
         this._mon = Monitor.New();
-        this._count = initialCount;
+        this._count = new AtomicInt(initialCount);
+        this._waiters = new AtomicInt(0);
         this._maxCount = 2147483647;
     }
 
@@ -30,44 +34,42 @@ public sealed class Semaphore {
             throw new ArgumentOutOfRangeException("maxCount");
         }
         this._mon = Monitor.New();
-        this._count = initialCount;
+        this._count = new AtomicInt(initialCount);
+        this._waiters = new AtomicInt(0);
         this._maxCount = maxCount;
     }
 
     /// 查询当前可用许可数的瞬时快照。
     public int CurrentCount() {
-        Monitor.Enter(this._mon);
-        try {
-            return this._count;
-        } finally {
-            Monitor.ExitUnchanged(this._mon);
-        }
+        return this._count.Load();
     }
 
     /// 非阻塞尝试获取一个许可；无可用许可时立即返回 false。
     public bool TryWait() {
-        Monitor.Enter(this._mon);
-        bool ok = false;
-        try {
-            if (this._count > 0) {
-                this._count = this._count - 1;
-                ok = true;
+        while (true) {
+            int cur = this._count.Load();
+            if (cur <= 0) {
+                return false;
             }
-        } finally {
-            Monitor.ExitUnchanged(this._mon);
+            if (this._count.CompareExchange(cur, cur - 1) == cur) {
+                return true;
+            }
         }
-        return ok;
     }
 
     /// 等待并获取一个许可；等待期间响应当前任务取消与外层超时。
     public void Wait() {
+        if (this.TryWait()) {
+            return;
+        }
         Monitor.EnterAsync(this._mon);
+        this._waiters.Increment();
         try {
-            while (this._count == 0) {
+            while (!this.TryWait()) {
                 Monitor.WaitAsync(this._mon);
             }
-            this._count = this._count - 1;
         } finally {
+            this._waiters.Decrement();
             Monitor.ExitUnchanged(this._mon);
         }
     }
@@ -78,24 +80,44 @@ public sealed class Semaphore {
         if (timeoutMs < 0) {
             throw new ArgumentOutOfRangeException("timeoutMs");
         }
-        long deadline = timeoutMs == 0 ? 0L : Task.MonotonicNs() + timeoutMs * 1000000L;
+        if (this.TryWait()) {
+            return true;
+        }
+        if (timeoutMs == 0) {
+            return false;
+        }
+        long deadline = Task.MonotonicNs() + timeoutMs * 1000000L;
         Monitor.EnterAsync(this._mon);
+        this._waiters.Increment();
         try {
-            while (this._count == 0) {
-                if (timeoutMs == 0) { return false; }
+            while (!this.TryWait()) {
                 long now = Task.MonotonicNs();
                 if (now >= deadline) { return false; }
                 long remMs = (deadline - now + 999999L) / 1000000L;
                 Monitor.WaitAsync(this._mon, remMs);
             }
-            this._count = this._count - 1;
             return true;
         } finally {
+            this._waiters.Decrement();
             Monitor.ExitUnchanged(this._mon);
         }
     }
 
-    /// 等待并获取一个许可，返回 `[MustDispose]` 守卫；离开 `using` 作用域自动归还许可。
+    /// 带 `TimeSpan` 超时等待并获取一个许可；成功返回 true，超时返回 false。
+    /// @throws ArgumentOutOfRangeException `timeout` 为负时长时。
+    public bool Wait(TimeSpan timeout) {
+        long ns = timeout.TotalNanoseconds();
+        if (ns < 0L) {
+            throw new ArgumentOutOfRangeException("timeout");
+        }
+        if (ns == 0L) {
+            return this.TryWait();
+        }
+        long ms = (ns + 999999L) / 1000000L;
+        return this.Wait(ms);
+    }
+
+    /// 等待并获取一个许可，返回零堆分配的 `[MustDispose]` 值守卫；离开 `using` 作用域自动归还许可。
     ///
     /// 适用于限流或跨挂起点串行门控（如 `new Semaphore(1, 1)` 配合 `using var _ = gate.Acquire();`）。
     public SemaphorePermit Acquire() {
@@ -116,29 +138,30 @@ public sealed class Semaphore {
         if (releaseCount < 1) {
             throw new ArgumentOutOfRangeException("releaseCount");
         }
-        Monitor.Enter(this._mon);
-        bool updated = false;
-        try {
-            if (releaseCount > this._maxCount - this._count) {
+        while (true) {
+            int cur = this._count.Load();
+            if (releaseCount > this._maxCount - cur) {
                 throw new InvalidOperationException("Semaphore.Release would exceed maxCount.");
             }
-            this._count = this._count + releaseCount;
-            updated = true;
-        } finally {
-            if (!updated) {
-                Monitor.ExitUnchanged(this._mon);
-            } else if (releaseCount == 1) {
-                Monitor.ExitOne(this._mon);
-            } else {
-                Monitor.Exit(this._mon);
+            if (this._count.CompareExchange(cur, cur + releaseCount) == cur) {
+                break;
             }
+        }
+        if (this._waiters.Load() == 0) {
+            return;
+        }
+        Monitor.Enter(this._mon);
+        if (releaseCount == 1) {
+            Monitor.ExitOne(this._mon);
+        } else {
+            Monitor.Exit(this._mon);
         }
     }
 }
 
-/// `Semaphore.Acquire()` 返回的许可守卫：离开 `using` 作用域时幂等归还许可。
+/// `Semaphore.Acquire()` 返回的零堆分配许可守卫：离开 `using` 作用域时幂等归还许可。
 [MustDispose]
-public sealed class SemaphorePermit : IDisposable {
+public struct SemaphorePermit : IDisposable {
     private Semaphore _sem;
 
     internal SemaphorePermit(Semaphore sem) {
