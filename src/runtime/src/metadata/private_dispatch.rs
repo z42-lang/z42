@@ -12,7 +12,7 @@ pub(crate) fn link_yield(module: &mut Module, imports: &super::private_imports::
     let is_yield = |op: &Instruction| matches!(op, Instruction::Call(site)
         if &*site.func == YIELD && site.args.is_empty() && site.method_type_args.is_empty());
     for function in &mut module.functions {
-        if !function.blocks.iter().flat_map(|b| &b.instructions).any(is_yield) { continue; }
+        if !function.body().blocks.iter().flat_map(|b| &b.instructions).any(is_yield) { continue; }
         for op in function.blocks.iter_mut().flat_map(|b| &mut b.instructions) {
             if !is_yield(op) { continue; }
             let Instruction::Call(site) = op else { unreachable!() };
