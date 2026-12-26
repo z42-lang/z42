@@ -2,9 +2,8 @@
 //! `TaskLocal`, `Cancellation`, and `Selector`.
 
 use crate::exec::builtin_abi::BuiltinError;
-use crate::tasks::task_sched::blocking_pool::BlockingJob;
 use crate::object::Value;
-use super::threading::SpawnedEnvRoot;
+use crate::tasks::{BlockingJob, SpawnedEnvRoot};
 use crate::vm::VmContext;
 
 pub(crate) fn spawn_run_blocking(
@@ -50,6 +49,7 @@ pub(crate) fn spawn_run_blocking(
 pub(crate) mod typed {
     use crate::exec::builtin_abi::BuiltinError;
     use crate::object::Value;
+    use crate::tasks::{self, CancellationRegistry, TaskRuntime, WaitMode};
     use crate::vm::VmContext;
 
     fn module_arc(ctx: &VmContext) -> Result<std::sync::Arc<crate::metadata::Module>, BuiltinError> {
@@ -151,7 +151,7 @@ pub(crate) mod typed {
         payload: &Value,
     ) -> Result<bool, BuiltinError> {
         let _target_pin = ctx.heap().pin_all([*task]);
-        let (target, task_id) = crate::tasks::task_sched::TaskRuntime::extract_task(task)?;
+        let (target, task_id) = TaskRuntime::extract_task(task)?;
         let m = module_arc(ctx)?;
         ctx.core()
             .exec()
@@ -231,7 +231,7 @@ pub(crate) mod typed {
 
     #[builtin(name = "__task_wait_all_settled")]
     pub(crate) fn task_wait_all_settled(ctx: &VmContext, tasks: &Value) -> Result<i64, BuiltinError> {
-        ctx.core().exec().task_runtime.wait_group(ctx, tasks, crate::tasks::task_sched::types::WaitMode::AllSettled)
+        ctx.core().exec().task_runtime.wait_group(ctx, tasks, WaitMode::AllSettled)
     }
 
     #[builtin(name = "__task_wait_all")]
@@ -292,11 +292,11 @@ pub(crate) mod typed {
 
     #[builtin(name = "__task_monotonic_ns")]
     pub(crate) fn task_monotonic_ns() -> i64 {
-        crate::tasks::task_sched::monotonic_ns()
+        tasks::monotonic_ns()
     }
 
     // Capture the ID separately: the managed handle lives in a movable heap.
-    fn cancel_handle(ctx: &VmContext, id: u64, release: fn(&crate::tasks::task_sched::CancellationRegistry, u64)) -> Value {
+    fn cancel_handle(ctx: &VmContext, id: u64, release: fn(&CancellationRegistry, u64)) -> Value {
         use crate::object::{ArrayObject, ElemType};
         use std::sync::Arc;
 
@@ -315,7 +315,7 @@ pub(crate) mod typed {
     #[builtin(name = "__cancel_source_owned")]
     pub(crate) fn cancel_source_owned(ctx: &VmContext) -> Value {
         let id = ctx.core().exec().task_runtime.new_cancel_node_for(ctx.exec(), 0);
-        cancel_handle(ctx, id, crate::tasks::task_sched::CancellationRegistry::release_owner)
+        cancel_handle(ctx, id, CancellationRegistry::release_owner)
     }
 
     #[builtin(name = "__cancel_node_is_canceled")]
@@ -374,7 +374,7 @@ pub(crate) mod typed {
         if !rt.cancellation().export_token(id) {
             return Value::Null;
         }
-        cancel_handle(ctx, id, crate::tasks::task_sched::CancellationRegistry::release_export)
+        cancel_handle(ctx, id, CancellationRegistry::release_export)
     }
 
     #[builtin(name = "__cancel_local_node")]
@@ -394,13 +394,13 @@ pub(crate) mod typed {
         if rt.is_current_canceled(ctx.exec()) {
             let m = module_arc(ctx)?;
             return Err(BuiltinError::Thrown(
-                crate::tasks::task_sched::make_canceled_exception(ctx, m.as_ref()),
+                tasks::make_canceled_exception(ctx, m.as_ref()),
             ));
         }
         if rt.is_current_timed_out(ctx.exec()) {
             let m = module_arc(ctx)?;
             return Err(BuiltinError::Thrown(
-                crate::tasks::task_sched::make_timeout_exception(ctx, m.as_ref()),
+                tasks::make_timeout_exception(ctx, m.as_ref()),
             ));
         }
         Ok(())

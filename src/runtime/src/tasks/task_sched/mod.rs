@@ -2,7 +2,7 @@
 //! hierarchical cancellation trees, single-winner `WaitSlot` arbitration, and timers.
 
 mod ambient;
-pub(crate) mod blocking_pool;
+mod blocking_pool;
 mod cancel;
 mod driver;
 mod ready_queue;
@@ -12,7 +12,7 @@ mod task_object;
 mod wait;
 mod timer;
 mod worker_pool;
-pub(crate) mod types;
+mod types;
 
 use crate::tasks::async_cont::{push_park_sentinel, StepInput};
 use crate::exec::builtin_abi::BuiltinError;
@@ -29,11 +29,13 @@ use std::sync::{
     Arc, Weak,
 };
 
+pub(crate) use blocking_pool::{BlockingJob, SpawnedEnvRoot};
 pub(crate) use cancel::CancellationRegistry;
 pub(crate) use driver::{make_canceled_exception, make_timeout_exception};
 pub(crate) use task_object::read_task_field;
 use task_object::write_task_field;
 pub(crate) use timer::monotonic_ns;
+pub(crate) use types::WaitMode;
 use timer::{TimerAction, TimerDriver, TimerTarget};
 use types::{
     is_terminal_status, presettled_status, ShardedTable, TaskEntry, TaskRecord, WaitKind, WaitSlot,
