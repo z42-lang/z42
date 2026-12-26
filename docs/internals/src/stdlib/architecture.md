@@ -202,19 +202,18 @@ VM 注册表由各 `#[builtins]` 模块的 `DESCS` 组合，实际数量随构�
 
 ## 6. 加载与可见性
 
-**`z42.core` 是隐式 prelude**（`DepScan.IsPrelude`，硬编码单元素名单）：VM 启动即加载，`Std` 导出的
-名字在任何文件里免 `using` 可见，用户工程**不得**在 `.z42.toml` 里声明它。
+**包可用性与短名可见性分别判断。** `DepScan.IsPrelude` 只认 `z42.core`，VM 启动时加载这个包。
+编译器通过 `Prelude.Namespaces()` 默认导入 `Std` 和 `Std.Runtime`。例如，`Console` 定义在
+`src/libraries/z42.core/src/IO/Console.z42`，属于 `Std.IO`。在其他命名空间中可以导入 `Std.IO`
+后使用短名，也可以直接写 `Std.IO.Console`。
 
-**全部 stdlib 自动可见，但 namespace 要 `using` 才激活。** 每个 `z42.*` 包都随工具链分发、无条件进
-编译器视野（`ScanLibsForNamespaces` / `BuildDepIndex` 对 `z42.*` 跳过 declared-deps 过滤），同 Rust
-不在 `Cargo.toml` 里列 `std`。`[dependencies]` 只为第三方包而设；声明 `z42.*` 依赖纯属冗余，其中
-「同 workspace 成员」子集由 workspace 构建按 **WS032** 逐条提示（文档案 `z42-toml.md` L6.2）。
-（历史注：早期文档曾把这条许给从未实现的 WS013；WS032 是它落地时收窄的、可执行的版本——SDK 库
-在普通工程里的按名声明是可见性种子，不提示。）
+**标准库与 SDK 编译器库的可见性不同。** 工程默认可引用 SDK 的标准库。普通 exe 和 lib 工程
+要使用 `z42.project` 等编译器库，需要在清单中按名声明。仅凭 `z42.` 前缀无法区分两者。
 
-这两条合起来的后果，经常被误解：**`Console` 物理上住在 `z42.core`（`src/IO/Console.z42`），但它的
-namespace 是 `Std.IO`，不在 prelude 名单里，所以 hello world 仍必须写 `using Std.IO;`**——不写报
-`E0436`。「把 Console 上提到 core」已经发生，「`Std.IO` 进 prelude using」没有。
+- `ManifestChecks.WarnStdlibDeps` 按实际解析目录及包提供的 `Std` 或 `Std.*` 命名空间判断是否提示 `W0610`。
+  指定路径、要求复制部署或属于工作区成员的依赖跳过这项检查。
+- `WorkspaceMemberDeps.RedundantDepWarnings` 检查同一工作区内的按名依赖。未指定 `path` 或 `deploy`
+  时提示 `WS032`，这项检查不依赖标准库包名。
 
 VM 找 stdlib zpkg 的顺序（`src/runtime/src/cli.rs::resolve_libs_dir`）：
 
