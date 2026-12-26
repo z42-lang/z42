@@ -452,7 +452,6 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.switch_to_block(found_blk);
         let found_idx = self.builder.block_params(found_blk)[0];
         self.emit_index_get_ref(items_size, items_data, found_idx, dst, done, miss);
-        self.builder.ins().jump(done, &[]);
 
         ic_ptr
     }

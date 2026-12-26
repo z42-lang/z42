@@ -469,12 +469,20 @@ impl Heap {
     }
 
     pub fn upgrade_weak(&self, weak: &WeakRef) -> Option<Value> {
-        let v = match &weak.inner {
+        // Shade while marking; refuse a doomed target while sweeping.
+        self.weak_value(weak).filter(|v| self.admit_resurrected(v))
+    }
+
+    /// Compare identities during a heap pause without resurrecting or marking the target.
+    pub(crate) fn weak_target_address(&self, weak: &WeakRef) -> Option<usize> {
+        Some(self.weak_value(weak)?.gc_block()?.addr())
+    }
+
+    fn weak_value(&self, weak: &WeakRef) -> Option<Value> {
+        match &weak.inner {
             WeakRefInner::Object(w) => self.upgrade_weak_object(w).map(Value::Object),
             WeakRefInner::Array (w) => self.upgrade_weak_array(w).map(Value::Array),
-        };
-        // add-incremental-major-gc M2a/M2b: shade while marking; refuse a doomed target while sweeping.
-        v.filter(|v| self.admit_resurrected(v))
+        }
     }
 
     // ── 8.6 Soft references ──────────────────────────────────────────────────

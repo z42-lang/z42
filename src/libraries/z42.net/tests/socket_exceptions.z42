@@ -6,6 +6,7 @@ namespace Z42NetSocketExceptionsTests;
 
 using Std.IO;
 using Std.Net;
+using Std.Net.Http;
 using Std.Net.Sockets;
 using Std.Harness;
 
@@ -39,6 +40,20 @@ void test_socket_exception_is_a_net_exception() {
         TcpClient.ConnectTo("127.0.0.1", port);
     } catch (NetException e) {
         caught = e is SocketException;
+    }
+    Assert.True(caught);
+}
+
+[Test]
+void test_http_server_rejects_an_already_listening_endpoint() {
+    using var first = new HttpServer();
+    using var second = new HttpServer();
+    first.Bind("127.0.0.1", 0);
+    bool caught = false;
+    try {
+        second.Bind("127.0.0.1", first.LocalPort());
+    } catch (SocketException e) {
+        caught = e.SocketErrorCode == SocketError.AddressAlreadyInUse;
     }
     Assert.True(caught);
 }
