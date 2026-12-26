@@ -62,6 +62,7 @@ gate 里还串着若干**静态检查** stage（纯文本扫描 / 生成物比�
 
 文档检查在构建副本中校验标准库导航和概览，保留工作区中的手写模板。
 `xtask build docs book` 分别复制门户与 internals 的 `book.toml`、`src/` 和 `theme/` 到临时目录。Mermaid 安装和渲染都在副本中进行，成功或失败时只清理该副本。
+发布站点中，标准库生成页的工具栏链接到包源码目录，声明旁的链接定位到具体源码行。手写概览页保留 GitHub 编辑入口。直接运行 `mdbook serve` 只预览 Markdown 渲染，核对工具栏时请使用 `xtask build docs book` 的输出。
 正文中以 `src/runtime/`、`src/compiler/`、`src/libraries/`、`src/toolchain/` 或 `scripts/src/` 开头的独立行内代码路径会按本地文件核对（扩展名为 `.rs`、`.z42` 或 `.toml`）。示意路径使用占位符或围栏代码块。
 
 书页符号引用用 `z42 doc --page <页>` 手动查看（`?` = 未解析链、`✗` = 行号引用；原 `check doc-refs` 批量报告已在引用清零后退役）。doc-lints 在 GREEN gate 里，改了 stdlib `///` 的 PR 走的正是它。reference 的 stdlib 生成页
