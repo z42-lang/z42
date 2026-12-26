@@ -224,6 +224,11 @@ void _ciQueueStatusChecks(string retry) {
 
 void _ciSchedulingChecks() {
     string workflow = File.ReadAllText(Path.Join(_root(), ".github/workflows/ci.yml"));
+    string host = _ciJobSection(workflow, "build-and-test");
+    _gateAssert(host.Contains("tee artifacts/ci-logs/test-all.log")
+        && host.Contains("path: artifacts/ci-logs/")
+        && !host.Contains("/var/folders/") && !host.Contains("/tmp/z42-test-all."),
+        "host test logs are uploaded from this job's workspace without scanning system temp directories");
     string workflowHeader = workflow.Substring(0, workflow.IndexOf("\njobs:"));
     string planner = _ciJobSection(workflow, "changes");
     _gateAssert(workflowHeader.Contains("group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}\n")
