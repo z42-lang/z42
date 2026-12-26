@@ -1,6 +1,6 @@
 namespace Std.Net.Http;
 
-/// 响应正文在解压前或自动解压期间超过 HttpClient 配置的字节上限。
+/// 响应头、单行、字段数量、原始正文或解压输出超过 HttpClient 配置的上限。
 public class HttpResponseTooLargeException : HttpException {
     /// 构造正文超限异常。
     public HttpResponseTooLargeException() : base("HTTP response exceeds encoded body limit") {}
