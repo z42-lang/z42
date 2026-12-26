@@ -99,6 +99,7 @@ fn for_loop_elides_dead_cmp_write_single_use_consts_and_fallthrough_jump() {
     assert!(matches!(
         prog.code[4],
         BcOp::ArrayGetI32AddI64 {
+            wrap_i32: true,
             dst: 1,
             acc: 1,
             arr: 0,
@@ -184,6 +185,7 @@ fn power_of_two_signed_division_matches_wrapping_div_everywhere() {
         prog.code[0],
         BcOp::DivPow2I64 {
             shift: 1,
+            wrap_i32: false,
             dst: 2,
             src: 0
         }
@@ -192,6 +194,7 @@ fn power_of_two_signed_division_matches_wrapping_div_everywhere() {
         prog.code[1],
         BcOp::DivPow2I64 {
             shift: 3,
+            wrap_i32: false,
             dst: 4,
             src: 0
         }
@@ -248,10 +251,83 @@ fn unsigned_division_does_not_use_signed_div_pow2() {
         prog.code[1],
         BcOp::BinI64 {
             kind: BinKind::DivU,
+            wrap_i32: false,
             dst: 2,
             a: 0,
             b: 1
         }
+    ));
+}
+
+#[test]
+fn static_wrap_i32_flags_match_dst_reg_types() {
+    let insns = [
+        IrInsn::ConstI32 { dst: 2, val: 5 },
+        IrInsn::Add { dst: 3, a: 0, b: 1 },
+        IrInsn::Add { dst: 4, a: 0, b: 2 },
+        IrInsn::Sub { dst: 5, a: 0, b: 2 },
+        IrInsn::Add { dst: 6, a: 1, b: 2 },
+        IrInsn::Sub { dst: 7, a: 1, b: 2 },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: 6,
+        terminator: IrTerm::RetVal { reg: 7 },
+    }];
+    let types = [
+        IrType::I32,
+        IrType::I64,
+        IrType::I32,
+        IrType::I32,
+        IrType::I32,
+        IrType::I32,
+        IrType::I64,
+        IrType::I64,
+    ];
+    let ir = make_ir(&blocks, &insns, &types, 8, 2);
+    let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
+    let prog = Program::prepare(&ir, &tails).expect("valid flat program");
+
+    assert!(matches!(prog.code[0], BcOp::ConstI64 { dst: 2, val: 5 }));
+    assert!(matches!(
+        prog.code[1],
+        BcOp::AddI64 {
+            wrap_i32: true,
+            dst: 3,
+            ..
+        }
+    ));
+    assert!(matches!(
+        prog.code[2],
+        BcOp::AddImm {
+            add_flags,
+            dst: 4,
+            ..
+        } if (add_flags & ADD_FLAG_WRAP_I32) != 0
+    ));
+    assert!(matches!(
+        prog.code[3],
+        BcOp::SubImm {
+            sub_flags,
+            dst: 5,
+            ..
+        } if (sub_flags & SUB_FLAG_WRAP_I32) != 0
+    ));
+    assert!(matches!(
+        prog.code[4],
+        BcOp::AddImm {
+            add_flags,
+            dst: 6,
+            ..
+        } if (add_flags & ADD_FLAG_WRAP_I32) == 0
+    ));
+    assert!(matches!(
+        prog.code[5],
+        BcOp::SubImm {
+            sub_flags,
+            dst: 7,
+            ..
+        } if (sub_flags & SUB_FLAG_WRAP_I32) == 0
     ));
 }
 
@@ -941,7 +1017,7 @@ fn array_get_i32_add_skips_fusion_when_loaded_temp_has_multiple_uses() {
             idx: 1
         }
     ));
-    assert!(matches!(prog.code[1], BcOp::AddI64 { dst: 2, a: 2, b: 3 }));
+    assert!(matches!(prog.code[1], BcOp::AddI64 { dst: 2, a: 2, b: 3, .. }));
 }
 
 #[test]
@@ -1010,7 +1086,7 @@ fn dominating_non_entry_const_folds_in_dominated_loop_but_not_sibling_branch() {
         }
     ));
     assert!(
-        matches!(prog.code[b3_start], BcOp::AddI64 { dst: 1, a: 1, b: 3 }),
+        matches!(prog.code[b3_start], BcOp::AddI64 { dst: 1, a: 1, b: 3, .. }),
         "non-dominated sibling block must NOT fold b1's constant: {:?}",
         prog.code[b3_start]
     );
@@ -1199,7 +1275,7 @@ fn call_index_add_fuses_direct_and_converted_patterns_and_skips_multi_use() {
     assert_eq!(prog_multi.call_fasts[0].convert_to_tag(), type_tag::I32);
     assert!(!prog_multi.call_fasts[0].has_add());
     assert_eq!(prog_multi.call_fasts[0].tail_dst, 4);
-    assert!(matches!(prog_multi.code[1], BcOp::AddI64 { dst: 2, a: 4, b: 2 }));
+    assert!(matches!(prog_multi.code[1], BcOp::AddI64 { dst: 2, a: 4, b: 2, .. }));
 }
 
 
@@ -1891,12 +1967,12 @@ fn eval_vcall_leaf_pic_handles_i64_identity_and_eq() {
     let pic_id = VCallLeafPic::new(VCALL_ARG_NONE);
     let regs = [AbiValue::from_i64(-12345), AbiValue::from_i64(-12345)];
     assert_eq!(
-        unsafe { dispatch::eval_vcall_leaf_pic(&layout, &pic_id, regs.as_ptr(), 0) },
+        unsafe { dispatch_helpers::eval_vcall_leaf_pic(&layout, &pic_id, regs.as_ptr(), 0) },
         None
     );
     pic_id.insert(id_leaf.pack_pic_word(42).expect("pack identity"));
     assert_eq!(
-        unsafe { dispatch::eval_vcall_leaf_pic(&layout, &pic_id, regs.as_ptr(), 0) },
+        unsafe { dispatch_helpers::eval_vcall_leaf_pic(&layout, &pic_id, regs.as_ptr(), 0) },
         Some((value_tag::I64, (-12345i64) as u64))
     );
 
@@ -1909,17 +1985,17 @@ fn eval_vcall_leaf_pic_handles_i64_identity_and_eq() {
     let pic_eq = VCallLeafPic::new(1);
     pic_eq.insert(eq_leaf.pack_pic_word(42).expect("pack eq"));
     assert_eq!(
-        unsafe { dispatch::eval_vcall_leaf_pic(&layout, &pic_eq, regs.as_ptr(), 0) },
+        unsafe { dispatch_helpers::eval_vcall_leaf_pic(&layout, &pic_eq, regs.as_ptr(), 0) },
         Some((value_tag::BOOL, 1))
     );
     let regs_ne = [AbiValue::from_i64(7), AbiValue::from_i64(9)];
     assert_eq!(
-        unsafe { dispatch::eval_vcall_leaf_pic(&layout, &pic_eq, regs_ne.as_ptr(), 0) },
+        unsafe { dispatch_helpers::eval_vcall_leaf_pic(&layout, &pic_eq, regs_ne.as_ptr(), 0) },
         Some((value_tag::BOOL, 0))
     );
     let regs_non_i64_arg = [AbiValue::from_i64(7), AbiValue::NULL];
     assert_eq!(
-        unsafe { dispatch::eval_vcall_leaf_pic(&layout, &pic_eq, regs_non_i64_arg.as_ptr(), 0) },
+        unsafe { dispatch_helpers::eval_vcall_leaf_pic(&layout, &pic_eq, regs_non_i64_arg.as_ptr(), 0) },
         None
     );
 
@@ -1927,31 +2003,31 @@ fn eval_vcall_leaf_pic_handles_i64_identity_and_eq() {
     let mut bad_layout = layout;
     bad_layout.vcall_prim_i64_id = 0;
     assert_eq!(
-        unsafe { dispatch::eval_vcall_leaf_pic(&bad_layout, &pic_id, regs.as_ptr(), 0) },
+        unsafe { dispatch_helpers::eval_vcall_leaf_pic(&bad_layout, &pic_id, regs.as_ptr(), 0) },
         None
     );
     bad_layout.vcall_prim_i64_id = layout.unresolved_token;
     assert_eq!(
-        unsafe { dispatch::eval_vcall_leaf_pic(&bad_layout, &pic_eq, regs.as_ptr(), 0) },
+        unsafe { dispatch_helpers::eval_vcall_leaf_pic(&bad_layout, &pic_eq, regs.as_ptr(), 0) },
         None
     );
 }
 
 #[test]
 fn safepoint_batch_pack_unpack_and_flush_preserves_force_poke() {
-    let packed = dispatch::pack_sp(17, 64);
+    let packed = dispatch_helpers::pack_sp(17, 64);
     assert_ne!(packed, 0);
-    assert_eq!(dispatch::unpack_sp(packed), (17, 64));
+    assert_eq!(dispatch_helpers::unpack_sp(packed), (17, 64));
 
     let slot = AtomicU32::new(100);
-    dispatch::flush_safepoint_batch(&slot, 64, 64);
+    dispatch_helpers::flush_safepoint_batch(&slot, 64, 64);
     assert_eq!(slot.load(Ordering::Relaxed), 100);
-    dispatch::flush_safepoint_batch(&slot, 40, 64);
+    dispatch_helpers::flush_safepoint_batch(&slot, 40, 64);
     assert_eq!(slot.load(Ordering::Relaxed), 76);
 
     // External force_safepoint poke (`<= 1`) must never be overwritten.
     slot.store(1, Ordering::Relaxed);
-    dispatch::flush_safepoint_batch(&slot, 10, 64);
+    dispatch_helpers::flush_safepoint_batch(&slot, 10, 64);
     assert_eq!(slot.load(Ordering::Relaxed), 1);
 }
 

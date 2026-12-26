@@ -49,6 +49,11 @@ class CiStaleFake : CiGitHub {
             value = JsonValue.Parse("{\"object\":{\"sha\":\"" + this.MainHead + "\"}}");
         } else if (path.Contains("/compare/")) {
             value = JsonValue.Parse("{\"status\":\"" + this.CompareStatus + "\"}");
+        } else if (path.EndsWith("/pulls?state=open&per_page=100")) {
+            value = JsonValue.OfArray(); value.Add(this.Pr);
+        } else if (path.EndsWith("/actions/runs?event=pull_request&per_page=100")) {
+            value = JsonValue.OfObject(); JsonValue runs = JsonValue.OfArray();
+            runs.Add(this.Current); value.Set("workflow_runs", runs);
         } else { throw new Exception("unexpected stale-run API GET " + path); }
         return JsonValue.Parse(JsonValue.StringifyPretty(value));
     }
@@ -120,30 +125,29 @@ void _ciDoomedMainChecks() {
 }
 
 class CiClosedPrFake : CiGitHub {
-    public JsonValue Pr;
     public JsonValue OpenPrs;
+    public JsonValue LiveBranchOpen;
+    public JsonValue ClosedPr;
     public JsonValue CiRun;
     public JsonValue BenchRun;
     public List<string> Posts = new List<string>();
-    public int RunReads;
     public string Race = "";
     public CiClosedPrFake() {
-        this.Pr = JsonValue.Parse("{\"number\":3,\"state\":\"closed\",\"head\":{\"ref\":\"fix/slash+name\",\"sha\":\"abc\",\"repo\":{\"full_name\":\"owner/repo\"},\"user\":{\"login\":\"owner\"}},\"base\":{\"ref\":\"main\",\"repo\":{\"full_name\":\"owner/repo\"}}}");
-        this.OpenPrs = JsonValue.OfArray();
-        this.CiRun = JsonValue.Parse("{\"id\":51,\"path\":\".github/workflows/ci.yml\",\"event\":\"pull_request\",\"status\":\"queued\",\"head_sha\":\"abc\",\"head_branch\":\"fix/slash+name\",\"head_repository\":{\"full_name\":\"owner/repo\"},\"pull_requests\":[]}");
-        this.BenchRun = JsonValue.Parse("{\"id\":52,\"path\":\".github/workflows/bench-pr.yml\",\"event\":\"pull_request\",\"status\":\"in_progress\",\"head_sha\":\"abc\",\"head_branch\":\"fix/slash+name\",\"head_repository\":{\"full_name\":\"owner/repo\"},\"pull_requests\":[{\"number\":3}]}");
+        this.OpenPrs = JsonValue.Parse("[{\"number\":9,\"state\":\"open\",\"head\":{\"ref\":\"active-pr\",\"repo\":{\"full_name\":\"owner/repo\"}}}]");
+        this.LiveBranchOpen = JsonValue.OfArray();
+        this.ClosedPr = JsonValue.Parse("{\"number\":3,\"state\":\"closed\"}");
+        this.CiRun = JsonValue.Parse("{\"id\":51,\"path\":\".github/workflows/ci.yml\",\"event\":\"pull_request\",\"status\":\"queued\",\"head_sha\":\"abc\",\"head_branch\":\"merged-pr\",\"head_repository\":{\"full_name\":\"owner/repo\"},\"pull_requests\":[]}");
+        this.BenchRun = JsonValue.Parse("{\"id\":52,\"path\":\".github/workflows/bench-pr.yml\",\"event\":\"pull_request\",\"status\":\"in_progress\",\"head_sha\":\"abc\",\"head_branch\":\"merged-pr\",\"head_repository\":{\"full_name\":\"owner/repo\"},\"pull_requests\":[{\"number\":3}]}");
     }
     public override JsonValue Get(string path) {
         JsonValue value;
-        string expectedBranch = _ciEncodeQueryValue(_ciString(this.Pr.Get("head"), "ref"));
-        if (path.EndsWith("/pulls/3")) { value = this.Pr; }
-        else if (path.Contains("/pulls?state=open&head=")) { value = this.OpenPrs; }
-        else if (path.EndsWith("/actions/runs?event=pull_request&branch=" + expectedBranch + "&per_page=100")) {
+        if (path.EndsWith("/pulls?state=open&per_page=100")) { value = this.OpenPrs; }
+        else if (path.Contains("/pulls?state=open&head=")) { value = this.LiveBranchOpen; }
+        else if (path.EndsWith("/pulls/3")) { value = this.ClosedPr; }
+        else if (path.EndsWith("/actions/runs?event=pull_request&per_page=100")) {
             value = JsonValue.OfObject(); JsonValue runs = JsonValue.OfArray();
             runs.Add(this.CiRun); runs.Add(this.BenchRun); value.Set("workflow_runs", runs);
         } else if (path.EndsWith("/actions/runs/51")) {
-            this.RunReads = this.RunReads + 1;
-            if (this.RunReads == 1 && this.Race == "reopen-before") { this.Pr.Set("state", JsonValue.OfString("open")); }
             value = this.CiRun;
         } else if (path.EndsWith("/actions/runs/52")) {
             value = this.BenchRun;
@@ -157,8 +161,8 @@ class CiClosedPrFake : CiGitHub {
             || path == "repos/owner/repo/actions/runs/52/force-cancel", "only verified closed-PR runs are mutated: " + path);
         this.Posts.Add(path);
         if (path.EndsWith("/cancel")) {
-            if (this.Race == "reopen") { this.Pr.Set("state", JsonValue.OfString("open")); }
-            if (this.Race == "reuse-branch") { this.OpenPrs.Add(JsonValue.Parse("{\"number\":99}")); }
+            if (this.Race == "reopen") { this.ClosedPr.Set("state", JsonValue.OfString("open")); }
+            if (this.Race == "reuse-branch") { this.LiveBranchOpen.Add(JsonValue.Parse("{\"number\":99}")); }
             if (this.Race == "complete" || this.Race == "complete-error") {
                 this.CiRun.Set("status", JsonValue.OfString("completed"));
                 this.BenchRun.Set("status", JsonValue.OfString("completed"));
@@ -170,53 +174,50 @@ class CiClosedPrFake : CiGitHub {
 
 void _ciClosedPrChecks() {
     var api = new CiClosedPrFake();
-    _ciCancelClosedPr(api, "owner/repo", "3", false, 0);
+    _ciReapClosedPrRuns(api, "owner/repo", false, 0);
     _gateAssert(api.Posts.Count == 4
         && api.Posts[0].EndsWith("/51/cancel") && api.Posts[1].EndsWith("/51/force-cancel")
         && api.Posts[2].EndsWith("/52/cancel") && api.Posts[3].EndsWith("/52/force-cancel"),
-        "closed PR cancels and force-cancels all active PR workflows even when pull_requests is cleared");
+        "closed-PR reaper cancels and force-cancels all active PR workflows even when pull_requests is cleared");
     api = new CiClosedPrFake();
-    _ciCancelClosedPr(api, "owner/repo", "3", true, 0);
-    _gateAssert(api.Posts.Count == 0, "closed PR dry-run never mutates");
+    _ciReapClosedPrRuns(api, "owner/repo", true, 0);
+    _gateAssert(api.Posts.Count == 0, "closed-PR dry-run never mutates");
     api = new CiClosedPrFake();
-    api.Pr.Get("head").Get("repo").Set("full_name", JsonValue.OfString("fork/repo"));
     api.CiRun.Get("head_repository").Set("full_name", JsonValue.OfString("fork/repo"));
     api.BenchRun.Get("head_repository").Set("full_name", JsonValue.OfString("fork/repo"));
-    _ciCancelClosedPr(api, "owner/repo", "3", false, 0);
-    _gateAssert(api.Posts.Count == 4, "closed fork PR cancels all active PR workflows");
+    _ciReapClosedPrRuns(api, "owner/repo", false, 0);
+    _gateAssert(api.Posts.Count == 4, "closed-PR reaper cancels fork PR runs");
     api = new CiClosedPrFake();
-    api.Pr.Get("head").Set("repo", JsonValue.Parse("null"));
-    api.BenchRun.Set("head_sha", JsonValue.OfString("other-sha"));
-    _ciCancelClosedPr(api, "owner/repo", "3", false, 0);
-    _gateAssert(api.Posts.Count == 2 && api.Posts[0].EndsWith("/51/cancel"),
-        "deleted fork PR matches by head_sha and preserves mismatched runs");
-    foreach (var guard in new string[]{ "open-pr", "reused-branch", "completed", "wrong-event", "wrong-branch", "wrong-repo", "other-pr", "multiple-prs" }) {
+    for (int i = 0; i < 100; i = i + 1) { api.OpenPrs.Add(JsonValue.Parse("{\"number\":999,\"head\":{\"ref\":\"other\",\"repo\":{\"full_name\":\"owner/repo\"}}}")); }
+    _ciReapClosedPrRuns(api, "owner/repo", false, 0);
+    _gateAssert(api.Posts.Count == 0, "closed-PR reaper skips conservatively when open PRs fill one page");
+    foreach (var guard in new string[]{ "open-branch", "open-pr-number", "live-open-branch", "linked-open-pr", "completed", "wrong-event", "empty-branch", "empty-repo" }) {
         api = new CiClosedPrFake();
         api.BenchRun.Set("status", JsonValue.OfString("completed"));
-        if (guard == "open-pr") { api.Pr.Set("state", JsonValue.OfString("open")); }
-        if (guard == "reused-branch") { api.OpenPrs.Add(JsonValue.Parse("{\"number\":99}")); }
+        if (guard == "open-branch") { api.CiRun.Set("head_branch", JsonValue.OfString("active-pr")); }
+        if (guard == "open-pr-number") { api.CiRun.Set("pull_requests", JsonValue.Parse("[{\"number\":9}]")); }
+        if (guard == "live-open-branch") { api.LiveBranchOpen.Add(JsonValue.Parse("{\"number\":99}")); }
+        if (guard == "linked-open-pr") { api.CiRun.Set("pull_requests", JsonValue.Parse("[{\"number\":3}]")); api.ClosedPr.Set("state", JsonValue.OfString("open")); }
         if (guard == "completed") { api.CiRun.Set("status", JsonValue.OfString("completed")); }
         if (guard == "wrong-event") { api.CiRun.Set("event", JsonValue.OfString("push")); }
-        if (guard == "wrong-branch") { api.CiRun.Set("head_branch", JsonValue.OfString("other")); }
-        if (guard == "wrong-repo") { api.CiRun.Get("head_repository").Set("full_name", JsonValue.OfString("fork/repo")); }
-        if (guard == "other-pr") { api.CiRun.Set("pull_requests", JsonValue.Parse("[{\"number\":4}]")); }
-        if (guard == "multiple-prs") { api.CiRun.Set("pull_requests", JsonValue.Parse("[{\"number\":3},{\"number\":4}]")); }
-        _ciCancelClosedPr(api, "owner/repo", "3", false, 0);
-        _gateAssert(api.Posts.Count == 0, "closed PR cleanup preserves " + guard);
+        if (guard == "empty-branch") { api.CiRun.Set("head_branch", JsonValue.OfString("")); }
+        if (guard == "empty-repo") { api.CiRun.Set("head_repository", JsonValue.Parse("null")); }
+        _ciReapClosedPrRuns(api, "owner/repo", false, 0);
+        _gateAssert(api.Posts.Count == 0, "closed-PR reaper preserves " + guard);
     }
     foreach (var race in new string[]{ "reopen", "reuse-branch", "complete", "complete-error" }) {
         api = new CiClosedPrFake();
-        api.BenchRun.Set("status", JsonValue.OfString("completed"));
+        api.CiRun.Set("status", JsonValue.OfString("completed"));
         api.Race = race;
-        _ciCancelClosedPr(api, "owner/repo", "3", false, 0);
-        _gateAssert(api.Posts.Count == 1, "closed PR cleanup revalidates race: " + race);
+        _ciReapClosedPrRuns(api, "owner/repo", false, 0);
+        _gateAssert(api.Posts.Count == 1, "closed-PR reaper revalidates race: " + race);
     }
     api = new CiClosedPrFake();
     api.BenchRun.Set("status", JsonValue.OfString("completed"));
     api.Race = "denied";
     bool failed = false;
-    try { _ciCancelClosedPr(api, "owner/repo", "3", false, 0); } catch (Exception e) { failed = true; }
-    _gateAssert(failed && api.Posts.Count == 1, "closed PR permission errors remain visible");
+    try { _ciReapClosedPrRuns(api, "owner/repo", false, 0); } catch (Exception e) { failed = true; }
+    _gateAssert(failed && api.Posts.Count == 1, "closed-PR permission errors remain visible");
 }
 
 void _ciPrSupersedeChecks() {
@@ -275,17 +276,10 @@ void _ciPrSupersedeChecks() {
         Environment.SetEnvironmentVariable("GITHUB_REPOSITORY", "owner/repo");
         File.WriteAllText(path, "{\"workflow_run\":{\"id\":42,\"event\":\"pull_request\"}}");
         api = new CiStaleFake();
-        _gateAssert(_ciSupersede(api, true) == 0 && api.Posts.Count == 0, "PR workflow event dry-run inspects PR and main queues cleanly");
+        _gateAssert(_ciSupersede(api, true) == 0 && api.Posts.Count == 0, "PR workflow event dry-run inspects PR, closed-PR, and main queues cleanly");
         File.WriteAllText(path, "{\"workflow_run\":{\"id\":92,\"event\":\"push\"}}");
         api = new CiStaleFake(); api.MainRun.Set("status", JsonValue.OfString("queued"));
-        _gateAssert(_ciSupersede(api, true) == 0 && api.Posts.Count == 0, "main push workflow event delegates to doomed-main dry-run");
-        Environment.SetEnvironmentVariable("GITHUB_EVENT_NAME", "pull_request_target");
-        File.WriteAllText(path, "{\"action\":\"closed\",\"pull_request\":{\"number\":3}}");
-        var closedApi = new CiClosedPrFake();
-        _gateAssert(_ciSupersede(closedApi, true) == 0 && closedApi.Posts.Count == 0, "pull_request_target closed event delegates to closed-PR dry-run");
-        File.WriteAllText(path, "{\"action\":\"opened\",\"pull_request\":{\"number\":3}}");
-        closedApi = new CiClosedPrFake();
-        _gateAssert(_ciSupersede(closedApi, false) == 0 && closedApi.Posts.Count == 0, "pull_request_target non-closed event is ignored");
+        _gateAssert(_ciSupersede(api, true) == 0 && api.Posts.Count == 0, "main push workflow event delegates to doomed-main and closed-PR dry-run");
     } finally {
         Environment.SetEnvironmentVariable("GITHUB_EVENT_NAME", eventName);
         Environment.SetEnvironmentVariable("GITHUB_EVENT_PATH", eventPath);

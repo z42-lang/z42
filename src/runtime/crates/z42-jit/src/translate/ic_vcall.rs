@@ -260,6 +260,21 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let hdr = super::object_layout::mask_object_header(self.builder, &self.layout, bits);
         let tid64 = super::object_layout::load_object_type_id_u64(self.builder, &self.layout, hdr);
 
+        let use_direct_ic = !ic_ptr.is_null() && self.can_emit_vcall_direct_ic(dst, obj, &[]);
+        let can_guarded_field = use_direct_ic
+            && self.in_loop[self.block_idx]
+            && self
+                .reg_types
+                .get(dst as usize)
+                .copied()
+                .is_some_and(|t| {
+                    matches!(
+                        t,
+                        IrType::Bool | IrType::I32 | IrType::I64 | IrType::F64 | IrType::Str
+                    )
+                });
+        let has_after_field = pic_ptr.is_some() || use_direct_ic;
+
         if let (true, Some(cell)) = (has_field_ic, cell) {
             let icp = self
                 .builder
@@ -277,7 +292,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 .bor_imm_u(tid_hi, cell.ic_kind(self.layout) as i64);
             let ok = self.builder.ins().icmp(IntCC::Equal, masked, want);
             let field_hit = self.builder.create_block();
-            let field_miss = if pic_ptr.is_some() {
+            let field_miss = if has_after_field {
                 self.builder.create_block()
             } else {
                 slow
@@ -301,16 +316,24 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             }
             self.builder.ins().jump(done, &[]);
 
-            if pic_ptr.is_some() {
+            if has_after_field {
                 self.builder.switch_to_block(field_miss);
             }
         }
+
+        let guarded_ic_ptr = if can_guarded_field {
+            let g_miss = self.builder.create_block();
+            let gic = self.emit_guarded_field_probe_from_hdr(dst, hdr, tid64, g_miss, done);
+            self.builder.switch_to_block(g_miss);
+            gic
+        } else {
+            core::ptr::null()
+        };
 
         if let Some(pic_ptr) = pic_ptr {
             let tid32 = self.builder.ins().ireduce(types::I32, tid64);
             let hit_blk = self.builder.create_block();
             self.builder.append_block_param(hit_blk, types::I64);
-            let use_direct_ic = !ic_ptr.is_null() && self.can_emit_vcall_direct_ic(dst, obj, &[]);
             let leaf_miss = if use_direct_ic {
                 self.builder.create_block()
             } else {
@@ -346,6 +369,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     tid32,
                     pic_ptr,
                     expr_pic_ptr,
+                    guarded_ic_ptr,
                     done,
                     true,
                 );
@@ -378,6 +402,22 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 self.emit_store_i64_dst(dst, recv_pay);
                 self.builder.ins().jump(done, &[]);
             }
+        } else if use_direct_ic {
+            let tid32 = self.builder.ins().ireduce(types::I32, tid64);
+            self.emit_vcall_direct_ic_with_tid(
+                dst,
+                obj,
+                method,
+                args,
+                ic_ptr,
+                linear_offset,
+                tid32,
+                core::ptr::null(),
+                core::ptr::null(),
+                guarded_ic_ptr,
+                done,
+                false,
+            );
         }
 
         self.builder.switch_to_block(slow);
@@ -542,7 +582,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     args,
                     ic_ptr,
                     linear_offset,
-                    super::call::VCallExprKind::F64Leaf,
+                    super::ic_vcall_expr::VCallExprKind::F64Leaf,
                 );
             }
             if dst_ty.is_some_and(IrType::is_integer) && arg_ty == Some(IrType::Str) {
@@ -554,7 +594,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     args,
                     ic_ptr,
                     linear_offset,
-                    super::call::VCallExprKind::StrLenConst,
+                    super::ic_vcall_expr::VCallExprKind::StrLenConst,
                 );
             }
             if dst_ty.is_some_and(IrType::is_integer)
@@ -568,7 +608,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     args,
                     ic_ptr,
                     linear_offset,
-                    super::call::VCallExprKind::ArgFieldConst,
+                    super::ic_vcall_expr::VCallExprKind::ArgFieldConst,
                 );
             }
         }
@@ -577,6 +617,19 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             || !arg_ty.is_some_and(IrType::is_integer)
         {
             if !ic_ptr.is_null() && self.can_emit_vcall_direct_ic(dst, obj, args_slice) {
+                if arg_ty.is_some_and(IrType::is_integer)
+                    && matches!(dst_ty, Some(IrType::Ref | IrType::Str))
+                {
+                    return self.emit_vcall_guarded_index_get_ref_ic(
+                        dst,
+                        obj,
+                        arg0,
+                        method,
+                        args,
+                        ic_ptr,
+                        linear_offset,
+                    );
+                }
                 return self.emit_vcall_direct_ic(dst, obj, method, args, ic_ptr, linear_offset);
             }
             return self.emit_vcall_helper(dst, obj, method, args, mta, ic_ptr, linear_offset);
@@ -650,6 +703,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 tid32,
                 pic_ptr,
                 expr_pic_ptr,
+                core::ptr::null(),
                 done,
                 true,
             );
@@ -782,5 +836,4 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.ins().jump(done, &[]);
         self.builder.switch_to_block(done);
     }
-
 }

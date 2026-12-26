@@ -44,6 +44,10 @@ unsafe impl GcToVm for VmContext {
     fn suspend_all(&self) -> Option<Box<dyn GcPause + '_>> {
         request_gc_pause(self).map(|guard| Box::new(guard) as Box<dyn GcPause + '_>)
     }
+
+    fn mutator_count(&self) -> usize {
+        self.core().threads().registered_context_count()
+    }
 }
 
 impl VmContext {

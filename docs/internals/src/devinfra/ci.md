@@ -209,13 +209,13 @@ main / schedule / 手动运行保留完整结果。这个机制不跨独立 job 
 
 普通取消会重新评估 job 的条件；旧运行中 `always()` 的聚合 job 可能继续等待 runner，
 占住 workflow concurrency。可信 main 的 `retry-ci-runner.yml` 在 PR 和本仓 main push 触发 CI 的
-`workflow_run: requested` 事件，以及 PR 关闭/合并的 `pull_request_target: closed` 事件时调用 `xtask ci supersede`：
+`workflow_run: requested` 事件时调用 `xtask ci supersede`（不使用在公共仓库默认受限的 `pull_request_target`）：
 
 - **PR（新提交取代）**：按 head 分支过滤最近 100 次 CI PR 运行，校验 workflow、PR 链接、head 仓库、分支与较早 run number，
   并在每次取消前重新读取开放 PR 的最新 head；先普通取消，等待两秒，再次校验后才 force-cancel 仍未完成的旧 head。
-- **PR（关闭/合并）**：在 PR 确认处于 `closed` 且同 `head_owner:branch` 不存在其他开放 PR 时，按分支查询仓库级未完成
-  `pull_request` 运行（覆盖 `ci.yml`、`bench-pr.yml`、`deploy-book.yml` 等全部 PR 工作流），核对 head 仓库（已删 fork 时退回
-  `head_sha`）与 PR 链接后执行 cancel + force-cancel，避免已合并 PR 继续占用并发 runner 槽位。
+- **PR（已关闭/合并扫尾）**：拉取当前开放 PR（达到 100 个上限时保守跳过）与最近 100 次 `event=pull_request` 运行
+  （覆盖 `ci.yml`、`bench-pr.yml`、`deploy-book.yml` 等全部 PR 工作流），筛出不属于任何开放 PR 的未完成运行；
+  每次 cancel 与 force-cancel 前实时确认同 `head_owner:branch` 下无开放 PR 且关联 PR 均已 `closed`，避免已合并 PR 占满并发槽位。
 - **main push**：当 main 已有更新提交而旧运行仍占着并发锁时，仅对**已必败**的旧 main push 运行执行同样的
   cancel + force-cancel——要求该运行不是当前 main head、至少已有一个非 `ci-ok` 且非 `publish-nightly` 的已完成 job
   结论不为 `success` / `skipped`，且没有任何运行中或排队中的 `publish-nightly` job。仍可能通过的旧 main 运行和正在发布的运行绝不取消。

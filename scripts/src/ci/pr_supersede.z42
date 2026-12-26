@@ -124,58 +124,75 @@ int _ciSupersedeMain(CiGitHub api, string repo, bool dryRun, int graceMs = 2000)
     return 0;
 }
 
-bool _ciClosedPrRunMatches(JsonValue run, string prNumber, string branch, string headRepo, string headSha) {
-    if (_ciString(run, "event") != "pull_request" || _ciString(run, "status") == "completed"
-        || _ciString(run, "head_branch") != branch) { return false; }
-    // GitHub clears pull_requests to [] on closed/merged PR runs; when non-empty it must match only this PR.
-    if (run.ContainsKey("pull_requests") && run.Get("pull_requests").IsArray()
-        && run.Get("pull_requests").Count() > 0 && _ciLinkedPr(run) != prNumber) { return false; }
-    if (headRepo.Length > 0) {
-        return _ciString(run.Get("head_repository"), "full_name") == headRepo;
-    }
-    return headSha.Length > 0 && _ciString(run, "head_sha") == headSha;
-}
-
-bool _ciClosedPrBranchFree(CiGitHub api, string prefix, string prNumber, string headOwner, string branch) {
-    JsonValue pr = api.Get(prefix + "/pulls/" + prNumber);
-    if (_ciString(pr, "state") != "closed") { return false; }
-    if (headOwner.Length == 0) { return true; }
-    JsonValue openPrs = api.Get(prefix + "/pulls?state=open&head=" + _ciEncodeQueryValue(headOwner + ":" + branch) + "&per_page=10");
-    return openPrs.IsArray() && openPrs.Count() == 0;
-}
-
-bool _ciStaleClosedPrRun(CiGitHub api, string prefix, string prNumber, string headOwner, string branch, string headRepo, string headSha, string runPath) {
-    return _ciClosedPrBranchFree(api, prefix, prNumber, headOwner, branch)
-        && _ciClosedPrRunMatches(api.Get(runPath), prNumber, branch, headRepo, headSha);
-}
-
-int _ciCancelClosedPr(CiGitHub api, string repo, string prNumber, bool dryRun, int graceMs = 2000) {
-    string prefix = "repos/" + repo;
-    JsonValue pr = api.Get(prefix + "/pulls/" + prNumber);
-    if (_ciString(pr, "state") != "closed") { return 0; }
-    JsonValue head = pr.Get("head");
-    string branch = _ciString(head, "ref");
-    if (branch.Length == 0) { return 0; }
-    string headSha = _ciString(head, "sha");
-    string headRepo = head.ContainsKey("repo") && !head.Get("repo").IsNull() ? _ciString(head.Get("repo"), "full_name") : "";
-    string headOwner = "";
+string _ciRunHeadOwner(JsonValue run) {
+    if (!run.ContainsKey("head_repository") || run.Get("head_repository").IsNull()) { return ""; }
+    string headRepo = _ciString(run.Get("head_repository"), "full_name");
     int slash = headRepo.IndexOf("/");
-    if (slash > 0) { headOwner = headRepo.Substring(0, slash); }
-    else if (head.ContainsKey("user") && !head.Get("user").IsNull()) { headOwner = _ciString(head.Get("user"), "login"); }
-    if (!_ciClosedPrBranchFree(api, prefix, prNumber, headOwner, branch)) { return 0; }
-    string query = prefix + "/actions/runs?event=pull_request&branch=" + _ciEncodeQueryValue(branch) + "&per_page=100";
-    JsonValue runs = api.Get(query).Get("workflow_runs");
+    return slash > 0 ? headRepo.Substring(0, slash) : "";
+}
+
+bool _ciRunOwnedByOpenPr(JsonValue run, JsonValue openPrs) {
+    string branch = _ciString(run, "head_branch");
+    string headRepo = run.ContainsKey("head_repository") && !run.Get("head_repository").IsNull()
+        ? _ciString(run.Get("head_repository"), "full_name") : "";
+    for (int i = 0; i < openPrs.Count(); i = i + 1) {
+        JsonValue pr = openPrs.At(i);
+        long num = pr.ContainsKey("number") ? pr.Get("number").AsLong() : 0L;
+        if (num > 0L && run.ContainsKey("pull_requests") && run.Get("pull_requests").IsArray()) {
+            JsonValue links = run.Get("pull_requests");
+            for (int j = 0; j < links.Count(); j = j + 1) {
+                if (links.At(j).Get("number").AsLong() == num) { return true; }
+            }
+        }
+        JsonValue head = pr.Get("head");
+        string prBranch = _ciString(head, "ref");
+        string prRepo = head.ContainsKey("repo") && !head.Get("repo").IsNull()
+            ? _ciString(head.Get("repo"), "full_name") : "";
+        if (branch.Length > 0 && prBranch == branch && headRepo.Length > 0 && prRepo == headRepo) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool _ciStaleClosedPrRun(CiGitHub api, string prefix, string runPath) {
+    JsonValue fresh = api.Get(runPath);
+    if (_ciString(fresh, "event") != "pull_request" || _ciString(fresh, "status") == "completed") { return false; }
+    string branch = _ciString(fresh, "head_branch");
+    string headOwner = _ciRunHeadOwner(fresh);
+    if (branch.Length == 0 || headOwner.Length == 0) { return false; }
+    JsonValue liveOpen = api.Get(prefix + "/pulls?state=open&head=" + _ciEncodeQueryValue(headOwner + ":" + branch) + "&per_page=10");
+    if (!liveOpen.IsArray() || liveOpen.Count() != 0) { return false; }
+    if (fresh.ContainsKey("pull_requests") && fresh.Get("pull_requests").IsArray()) {
+        JsonValue links = fresh.Get("pull_requests");
+        for (int i = 0; i < links.Count(); i = i + 1) {
+            long num = links.At(i).Get("number").AsLong();
+            if (num <= 0L) { return false; }
+            if (_ciString(api.Get(prefix + "/pulls/" + num.ToString()), "state") != "closed") { return false; }
+        }
+    }
+    return true;
+}
+
+int _ciReapClosedPrRuns(CiGitHub api, string repo, bool dryRun, int graceMs = 2000) {
+    string prefix = "repos/" + repo;
+    JsonValue openPrs = api.Get(prefix + "/pulls?state=open&per_page=100");
+    // Conservative bound: never guess closed status if open PRs exceed one page.
+    if (!openPrs.IsArray() || openPrs.Count() >= 100) { return 0; }
+    JsonValue runs = api.Get(prefix + "/actions/runs?event=pull_request&per_page=100").Get("workflow_runs");
     for (int i = 0; i < runs.Count(); i = i + 1) {
         JsonValue old = runs.At(i);
-        if (!_ciClosedPrRunMatches(old, prNumber, branch, headRepo, headSha)) { continue; }
+        if (_ciString(old, "event") != "pull_request" || _ciString(old, "status") == "completed") { continue; }
+        if (_ciString(old, "head_branch").Length == 0 || _ciRunHeadOwner(old).Length == 0) { continue; }
+        if (_ciRunOwnedByOpenPr(old, openPrs)) { continue; }
         string runId = old.Get("id").AsLong().ToString();
         string runPath = prefix + "/actions/runs/" + runId;
-        if (!_ciStaleClosedPrRun(api, prefix, prNumber, headOwner, branch, headRepo, headSha, runPath)) { continue; }
+        if (!_ciStaleClosedPrRun(api, prefix, runPath)) { continue; }
         Console.WriteLine((dryRun ? "would cancel closed PR run " : "cancel closed PR run ") + runId);
         if (dryRun) { continue; }
         _ciCancelPrRun(api, runPath, "cancel");
         if (graceMs > 0) { Thread.Sleep(graceMs); }
-        if (_ciStaleClosedPrRun(api, prefix, prNumber, headOwner, branch, headRepo, headSha, runPath)) {
+        if (_ciStaleClosedPrRun(api, prefix, runPath)) {
             _ciCancelPrRun(api, runPath, "force-cancel");
         }
     }
@@ -183,22 +200,19 @@ int _ciCancelClosedPr(CiGitHub api, string repo, string prNumber, bool dryRun, i
 }
 
 int _ciSupersede(CiGitHub api, bool dryRun) {
-    string ghEvent = Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME", "");
-    if (ghEvent != "workflow_run" && ghEvent != "pull_request_target") {
-        throw new Exception("cleanup requires a workflow_run or pull_request_target event");
+    if (Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME", "") != "workflow_run") {
+        throw new Exception("cleanup requires a workflow_run event");
     }
     JsonValue ev = JsonValue.Parse(File.ReadAllText(Environment.GetEnvironmentVariable("GITHUB_EVENT_PATH", "")));
-    string repo = _ciRepo();
-    if (ghEvent == "pull_request_target") {
-        if (_ciString(ev, "action") != "closed") { return 0; }
-        long prNum = ev.Get("pull_request").Get("number").AsLong();
-        return prNum > 0L ? _ciCancelClosedPr(api, repo, prNum.ToString(), dryRun) : 0;
-    }
     JsonValue run = ev.Get("workflow_run");
+    string repo = _ciRepo();
     string eventName = _ciString(run, "event");
     if (eventName == "push") {
-        return _ciSupersedeMain(api, repo, dryRun);
+        int mainRc = _ciSupersedeMain(api, repo, dryRun);
+        return mainRc != 0 ? mainRc : _ciReapClosedPrRuns(api, repo, dryRun);
     }
     int rc = _ciSupersedePr(api, repo, run.Get("id").AsLong().ToString(), dryRun);
-    return rc != 0 ? rc : _ciSupersedeMain(api, repo, dryRun);
+    if (rc != 0) { return rc; }
+    rc = _ciSupersedeMain(api, repo, dryRun);
+    return rc != 0 ? rc : _ciReapClosedPrRuns(api, repo, dryRun);
 }

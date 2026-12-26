@@ -348,6 +348,7 @@ impl crate::gc::Heap {
                         survivors,
                         used_before,
                         used_after: used_before.saturating_sub(freed_bytes),
+                        mutators: vm.mutator_count(),
                     });
                     self.observe_minor_yield(
                         freed_bytes,

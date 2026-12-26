@@ -7,50 +7,10 @@ use super::dom::{compute_idom, strictly_dominates, UNREACHABLE_DOM};
 use super::if_convert::{
     is_definitely_i64_at, match_diamond_arm, match_triangle_arm, DiamondArm, TriangleAction,
 };
-#[inline]
-pub(super) fn as_int_const(insn: &IrInsn) -> Option<(u32, i64)> {
-    match *insn {
-        IrInsn::ConstI32 { dst, val } => Some((dst, i64::from(val))),
-        IrInsn::ConstI64 { dst, val } => Some((dst, val)),
-        _ => None,
-    }
-}
-
-#[inline]
-fn may_suspend_or_call(insn: &IrInsn) -> bool {
-    matches!(
-        insn,
-        IrInsn::Call { .. }
-            | IrInsn::VCall { .. }
-            | IrInsn::CallIndirect { .. }
-            | IrInsn::Builtin { .. }
-            | IrInsn::ObjNew { .. }
-            | IrInsn::CallNative { .. }
-            | IrInsn::CallNativeVtable { .. }
-    )
-}
-
-#[inline]
-pub(super) fn pow2_shift(val: i64) -> Option<u8> {
-    if val >= 2 && (val & (val - 1)) == 0 {
-        let shift = val.trailing_zeros() as u8;
-        (shift >= 1 && shift < 63).then_some(shift)
-    } else {
-        None
-    }
-}
-
-#[inline(always)]
-pub(super) fn is_int_reg(types: &[IrType], r: u32) -> bool {
-    types.get(r as usize).copied().is_some_and(IrType::is_integer)
-}
-
-#[inline(always)]
-pub(super) fn encode_add_flags(types: &[IrType], a: u32, b: u32, imm_is_lhs: bool) -> u8 {
-    u8::from(reg_is_u64(types, a))
-        | (u8::from(reg_is_u64(types, b)) << 1)
-        | if imm_is_lhs { ADD_FLAG_IMM_LHS } else { 0 }
-}
+use super::prepare_helpers::{
+    as_int_const, encode_add_flags, encode_sub_flags, is_int_reg, load_add, may_suspend_or_call,
+    reg_is_i32,
+};
 
 
 impl Program {
@@ -513,9 +473,14 @@ impl Program {
                                                 let (op_dst, tail_flags, tail_dst, advance) =
                                                     if let Some((acc_u16, d_u16)) = add_pair {
                                                         block_consts[usize::from(d_u16)] = None;
+                                                        let wrap = if reg_is_i32(types, u32::from(d_u16)) {
+                                                            CALL_FAST_WRAP_I32
+                                                        } else {
+                                                            0
+                                                        };
                                                         (
                                                             acc_u16,
-                                                            CALL_FAST_HAS_ADD | to_tag,
+                                                            CALL_FAST_HAS_ADD | wrap | to_tag,
                                                             d_u16,
                                                             3,
                                                         )
@@ -566,12 +531,17 @@ impl Program {
                                                 if let (Ok(acc_u16), Ok(d_u16)) =
                                                     (u16::try_from(acc), u16::try_from(d))
                                                 {
+                                                    let wrap = if reg_is_i32(types, d) {
+                                                        CALL_FAST_WRAP_I32
+                                                    } else {
+                                                        0
+                                                    };
                                                     elidable_slot.fill(None);
                                                     block_consts[call_dst as usize] = None;
                                                     block_consts[d as usize] = None;
                                                     fused_call_tails.push((
                                                         site as usize,
-                                                        CALL_FAST_HAS_ADD,
+                                                        CALL_FAST_HAS_ADD | wrap,
                                                         d_u16,
                                                     ));
                                                     push_op!(
@@ -656,7 +626,9 @@ impl Program {
                         elidable_slot[idx_reg as usize] = None;
                         push_op!(
                             BcOp::AddImmCmpJumpI64 {
-                                op_flags: encode_cmp_op(eff_op) | base_flags,
+                                op_flags: encode_cmp_op(eff_op)
+                                    | base_flags
+                                    | if reg_is_i32(types, idx_reg) { CMP_WRAP_I32 } else { 0 },
                                 idx: idx_reg as u16,
                                 step,
                                 bound: bound as u16,
@@ -825,7 +797,11 @@ impl Program {
                                             if is_add {
                                                 push_op!(
                                                     BcOp::AddImm {
-                                                        add_flags: 0,
+                                                        add_flags: if reg_is_i32(types, vreg) {
+                                                            ADD_FLAG_WRAP_I32
+                                                        } else {
+                                                            0
+                                                        },
                                                         dst: vreg as u16,
                                                         src: src as u16,
                                                         imm: imm as i32,
@@ -1088,12 +1064,18 @@ impl Program {
                                             emitted_triangle = true;
                                         }
                                         TriangleAction::AddReg { dst: td, rhs } => {
+                                            let wrap = if reg_is_i32(types, td) {
+                                                CMP_WRAP_I32
+                                            } else {
+                                                0
+                                            };
                                             if let Some(c_imm) = b_imm32 {
                                                 mark_absorbed!(b);
                                                 push_op!(
                                                     BcOp::SelectOpI64 {
                                                         op_flags: encode_cmp_op(eff_op)
-                                                            | SELECT_MODE_ADD,
+                                                            | SELECT_MODE_ADD
+                                                            | wrap,
                                                         dst: td as u16,
                                                         a: a as u16,
                                                         b: rhs as u16,
@@ -1111,7 +1093,8 @@ impl Program {
                                                         op_flags: encode_cmp_op(flip_cmp_op(
                                                             eff_op
                                                         )) | CMP_IMM_SWAPPED
-                                                            | SELECT_MODE_ADD,
+                                                            | SELECT_MODE_ADD
+                                                            | wrap,
                                                         dst: td as u16,
                                                         a: b as u16,
                                                         b: rhs as u16,
@@ -1213,7 +1196,7 @@ impl Program {
                         let op = if let Some(imm) = b_imm {
                             mark_absorbed!(b);
                             BcOp::AddImmBackedge {
-                                add_flags: encode_add_flags(types, a, b, false),
+                                add_flags: encode_add_flags(types, dst, a, b, false),
                                 dst: dst as u16,
                                 src: a as u16,
                                 imm,
@@ -1222,7 +1205,7 @@ impl Program {
                         } else if let Some(imm) = a_imm {
                             mark_absorbed!(a);
                             BcOp::AddImmBackedge {
-                                add_flags: encode_add_flags(types, a, b, true),
+                                add_flags: encode_add_flags(types, dst, a, b, true),
                                 dst: dst as u16,
                                 src: b as u16,
                                 imm,
@@ -1230,6 +1213,7 @@ impl Program {
                             }
                         } else {
                             BcOp::AddBackedge {
+                                wrap_i32: reg_is_i32(types, dst),
                                 dst: dst as u16,
                                 a: a as u16,
                                 b: b as u16,
@@ -1251,7 +1235,7 @@ impl Program {
                             mark_absorbed!(b);
                             push_op!(
                                 BcOp::SubImmBackedge {
-                                    any_u64: u8::from(pair_u64(types, a, b)),
+                                    sub_flags: encode_sub_flags(types, dst, a, b),
                                     dst: dst as u16,
                                     src: a as u16,
                                     imm,
@@ -1262,6 +1246,7 @@ impl Program {
                         } else {
                             push_op!(
                                 BcOp::SubI64 {
+                                    wrap_i32: reg_is_i32(types, dst),
                                     dst: dst as u16,
                                     a: a as u16,
                                     b: b as u16,
@@ -1556,58 +1541,4 @@ impl Program {
             min_regs: ir.max_reg as u16,
         }))
     }
-}
-
-fn load_add(
-    load: &IrInsn,
-    add: &IrInsn,
-    types: &[IrType],
-    analysis: &IrAnalysis,
-) -> Option<(BcOp, usize, usize)> {
-    let IrInsn::Add { dst, a, b } = *add else {
-        return None;
-    };
-    let t = match *load {
-        IrInsn::ArrayGet { dst, erased: 0, .. } | IrInsn::FieldGet { dst, .. } => dst,
-        _ => return None,
-    };
-    if a == b
-        || (a != t && b != t)
-        || analysis.pinned[t as usize]
-        || analysis.defs[t as usize] != 1
-        || analysis.uses[t as usize] != 1
-        || !is_int_reg(types, dst)
-        || !is_int_reg(types, a)
-        || !is_int_reg(types, b)
-        || reg_is_u64(types, a)
-        || reg_is_u64(types, b)
-    {
-        return None;
-    }
-    let acc = if a == t { b as u16 } else { a as u16 };
-    let dst = dst as u16;
-    let op = match (*load, types.get(t as usize)?) {
-        (IrInsn::ArrayGet { arr, idx, .. }, IrType::I32) => BcOp::ArrayGetI32AddI64 {
-            dst,
-            acc,
-            arr: arr as u16,
-            idx: idx as u16,
-        },
-        (IrInsn::ArrayGet { arr, idx, .. }, IrType::I64) => BcOp::ArrayGetI64Add {
-            dst,
-            acc,
-            arr: arr as u16,
-            idx: idx as u16,
-        },
-        (IrInsn::FieldGet { obj, ic_ptr, .. }, IrType::I32 | IrType::I64) if !ic_ptr.is_null() => {
-            BcOp::FieldGetAdd {
-                dst,
-                acc,
-                obj: obj as u16,
-                ic_ptr,
-            }
-        }
-        _ => return None,
-    };
-    Some((op, t as usize, usize::from(dst)))
 }

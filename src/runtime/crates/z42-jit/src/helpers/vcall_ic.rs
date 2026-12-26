@@ -144,6 +144,7 @@ unsafe fn vcall_impl(
     leaf_pic_ptr: *const core::sync::atomic::AtomicU64,
     direct_ic_ptr: *const JitVCallDirectIc,
     field_expr_pic_ptr: *const JitVCallFieldExprPic,
+    guarded_ic_ptr: *const crate::compiler::JitAppendIc,
 ) -> u8 {
     let rt = unsafe { jit_rt(ctx) };
     let regs = unsafe { frame_regs(frame) };
@@ -243,26 +244,116 @@ unsafe fn vcall_impl(
                         && entry.param_count == argc + 1
                     {
                         let _pc = unsafe { TopPcGuard::new(rt, ctx, caller_offset) };
-                        if !direct_ic_ptr.is_null() && entry.forward.is_none() {
+                        let ensure_barrier = || -> bool {
+                            let barrier_ready = !entry.call_init_ready_ptr.is_null()
+                                && !entry.barrier_epoch_ptr.is_null()
+                                && unsafe {
+                                    (*entry.call_init_ready_ptr).load(Ordering::Acquire)
+                                        == (*entry.barrier_epoch_ptr).load(Ordering::Relaxed)
+                                };
+                            if barrier_ready {
+                                return true;
+                            }
+                            let st = unsafe {
+                                (rt.services.dispatch.run_call_barriers)(
+                                    ctx, rt.module, entry.func, 0,
+                                )
+                            };
+                            st == ComponentStatus::OK
+                        };
+
+                        if argc == 0 {
+                            if let Some(fg) = entry.guarded_field_get.as_deref() {
+                                if !ensure_barrier() {
+                                    return 1;
+                                }
+                                if let Some(val) =
+                                    unsafe { fg.try_get_value(&rt.services.layout, receiver) }
+                                {
+                                    if !guarded_ic_ptr.is_null()
+                                        && unsafe { (*guarded_ic_ptr).kind }
+                                            == crate::compiler::CALL_IC_GUARDED_FIELD
+                                        && !entry.call_init_ready_ptr.is_null()
+                                        && !entry.barrier_epoch_ptr.is_null()
+                                    {
+                                        let (word, meta) = fg.fast_mono_and_meta();
+                                        if word != z42_rs::engine::append::MONO_EMPTY {
+                                            let ic = unsafe { &*guarded_ic_ptr };
+                                            ic.ready_ptr.store(
+                                                entry.call_init_ready_ptr.cast::<c_void>().cast_mut(),
+                                                Ordering::Relaxed,
+                                            );
+                                            ic.epoch_ptr.store(
+                                                entry.barrier_epoch_ptr.cast::<c_void>().cast_mut(),
+                                                Ordering::Relaxed,
+                                            );
+                                            ic.tag_guard.store(meta, Ordering::Relaxed);
+                                            ic.mono.store(word, Ordering::Release);
+                                        }
+                                    }
+                                    if (dst as usize) < regs.len() {
+                                        unsafe { frame_regs_mut(frame)[dst as usize] = val };
+                                    }
+                                    return 0;
+                                }
+                            }
+                        } else if argc == 1 && !args_ptr.is_null() {
+                            if let Some(ig) = entry.guarded_index_get.as_deref() {
+                                if let Some(&arg0) = regs.get(unsafe { *args_ptr } as usize) {
+                                    if !ensure_barrier() {
+                                        return 1;
+                                    }
+                                    if let Some(val) = unsafe {
+                                        ig.try_get_values(&rt.services.layout, receiver, arg0)
+                                    } {
+                                        if !guarded_ic_ptr.is_null()
+                                            && unsafe { (*guarded_ic_ptr).kind }
+                                                == crate::compiler::CALL_IC_INDEX_GET
+                                            && !entry.call_init_ready_ptr.is_null()
+                                            && !entry.barrier_epoch_ptr.is_null()
+                                        {
+                                            let (word, tag_word) = ig.fast_mono_and_tag();
+                                            if word != z42_rs::engine::append::MONO_EMPTY {
+                                                let ic = unsafe { &*guarded_ic_ptr };
+                                                ic.ready_ptr.store(
+                                                    entry
+                                                        .call_init_ready_ptr
+                                                        .cast::<c_void>()
+                                                        .cast_mut(),
+                                                    Ordering::Relaxed,
+                                                );
+                                                ic.epoch_ptr.store(
+                                                    entry
+                                                        .barrier_epoch_ptr
+                                                        .cast::<c_void>()
+                                                        .cast_mut(),
+                                                    Ordering::Relaxed,
+                                                );
+                                                ic.tag_guard.store(tag_word, Ordering::Relaxed);
+                                                ic.mono.store(word, Ordering::Release);
+                                            }
+                                        }
+                                        if (dst as usize) < regs.len() {
+                                            unsafe { frame_regs_mut(frame)[dst as usize] = val };
+                                        }
+                                        return 0;
+                                    }
+                                }
+                            }
+                        }
+
+                        if !direct_ic_ptr.is_null()
+                            && entry.forward.is_none()
+                            && (guarded_ic_ptr.is_null()
+                                || (entry.guarded_field_get.is_none()
+                                    && entry.guarded_index_get.is_none()))
+                        {
                             if let Some(tid) = unsafe {
                                 z42_rs::engine::layout::object_type_id(&rt.services.layout, receiver)
                             } {
                                 if tid != rt.services.layout.unresolved_token {
-                                    let barrier_ready = !entry.call_init_ready_ptr.is_null()
-                                        && !entry.barrier_epoch_ptr.is_null()
-                                        && unsafe {
-                                            (*entry.call_init_ready_ptr).load(Ordering::Acquire)
-                                                == (*entry.barrier_epoch_ptr).load(Ordering::Relaxed)
-                                        };
-                                    if !barrier_ready {
-                                        let st = unsafe {
-                                            (rt.services.dispatch.run_call_barriers)(
-                                                ctx, rt.module, entry.func, 0,
-                                            )
-                                        };
-                                        if st != ComponentStatus::OK {
-                                            return 1;
-                                        }
+                                    if !ensure_barrier() {
+                                        return 1;
                                     }
                                     unsafe {
                                         publish_vcall_direct_ic(rt, ctx, entry, direct_ic_ptr, tid);
@@ -340,6 +431,7 @@ pub(crate) unsafe extern "C" fn jit_vcall(
             core::ptr::null(),
             core::ptr::null(),
             core::ptr::null(),
+            core::ptr::null(),
         )
     }
 }
@@ -375,14 +467,16 @@ pub(crate) unsafe extern "C" fn jit_vcall_leaf(
             leaf_pic_ptr,
             core::ptr::null(),
             core::ptr::null(),
+            core::ptr::null(),
         )
     }
 }
 
 /// Slow path for inline bimorphic `VCall` direct JIT-to-JIT dispatch sites: installs
 /// integer leaves into `leaf_pic_ptr` (if non-null), pure field-expression leaves into
-/// `field_expr_pic_ptr` (if non-null), and up to two non-leaf compiled targets keyed by
-/// receiver `TypeId` into `direct_ic_ptr`.
+/// `field_expr_pic_ptr` (if non-null), guarded field/index getters into `guarded_ic_ptr`
+/// (if non-null), and up to two non-leaf compiled targets keyed by receiver `TypeId`
+/// into `direct_ic_ptr`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) unsafe extern "C" fn jit_vcall_direct(
     frame: *mut NativeFrame,
@@ -398,6 +492,7 @@ pub(crate) unsafe extern "C" fn jit_vcall_direct(
     leaf_pic_ptr: *const core::sync::atomic::AtomicU64,
     direct_ic_ptr: *const JitVCallDirectIc,
     field_expr_pic_ptr: *const JitVCallFieldExprPic,
+    guarded_ic_ptr: *const crate::compiler::JitAppendIc,
 ) -> u8 {
     unsafe {
         vcall_impl(
@@ -414,6 +509,7 @@ pub(crate) unsafe extern "C" fn jit_vcall_direct(
             leaf_pic_ptr,
             direct_ic_ptr,
             field_expr_pic_ptr,
+            guarded_ic_ptr,
         )
     }
 }
