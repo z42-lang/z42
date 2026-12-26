@@ -32,8 +32,9 @@ public static class Zip {
 
     // ── Read ────────────────────────────────────────────────────────
 
-    /// 解析 zip 字节为条目数组（`Content` 已解压）。输入短于 22 字节（EOCD 最小长度）抛
-    /// `ArchiveException`。
+    /// 读取 ZIP 归档并返回已解压的条目数组。
+    ///
+    /// @throws ArchiveException 输入短于 22 字节或中央目录声明为 UTF-8 的名称编码无效。
     public static ZipEntry[] Read(byte[] zipBytes) {
         if (zipBytes.Length < 22) {
             throw new ArchiveException("zip archive too small (< 22 bytes EOCD)");
@@ -60,7 +61,8 @@ public static class Zip {
             int extraLen    = _ReadU16LE(zipBytes, cdCursor + 30);
             int commentLen  = _ReadU16LE(zipBytes, cdCursor + 32);
             int localOff    = _ReadU32LE(zipBytes, cdCursor + 42);
-            string name = _ReadStr(zipBytes, cdCursor + 46, nameLen);
+            int flags = _ReadU16LE(zipBytes, cdCursor + 8);
+            string name = _ReadName(zipBytes, cdCursor + 46, nameLen, flags);
 
             int localSig = _ReadU32LE(zipBytes, localOff);
             if (localSig != Zip._sigLocalFileHeader) {
@@ -98,9 +100,9 @@ public static class Zip {
 
     // ── Write ────────────────────────────────────────────────────────
 
-    [Suppress("style.fnLinesHard", "75 body lines；拆分见 code-organization.md")]
     /// 逐条按 `CompressionMethod` 打包成 zip 字节。
     ///
+    /// 名称按 UTF-8 写入，超过 65,535 字节抛 `ArchiveException`。
     /// method 不是 0 / 8 抛 `ArchiveException`。空条目表产出 22 字节（只有 EOCD）的
     /// 合法空归档。时间戳固定为 zip 格式的纪元零点（1980 年 1 月 1 日，MS-DOS zip
     /// 时间起点）。
@@ -112,14 +114,6 @@ public static class Zip {
         long[] crc32s         = new long[n];
         int[]  compressedLens = new int[n];
         int[]  localOffsets   = new int[n];
-        // Compressed data for each entry — we don't have byte[][], so
-        // we keep them as separate byte[] in a parallel array (works
-        // because byte[] IS a value the array can hold; only `byte[][]`
-        // syntactic forms aren't supported).
-        // Wait — z42 supports `Type[]` for any Type. Use ZipEntry[] as
-        // precedent. byte[][] should work via the same mechanism: array
-        // of `byte[]` references. If it doesn't lex, fall back to
-        // concatenating into one big buffer + offset-tracking.
 
         // Single aggregate buffer: LFH+name+data per entry. Grows on
         // append. Each entry's LFH offset is recorded before appending.
@@ -127,6 +121,9 @@ public static class Zip {
         int i = 0;
         while (i < n) {
             ZipEntry e = entries[i];
+            if (e.Name.ByteLength > 65535) {
+                throw new ArchiveException("zip: UTF-8 name exceeds 65535 bytes");
+            }
             byte[] rawContent = e.Content;
             int method = e.CompressionMethod;
             byte[] data;
@@ -154,21 +151,26 @@ public static class Zip {
             agg.AppendU32LE(crc);
             agg.AppendU32LE((long)data.Length);  // compressed size
             agg.AppendU32LE((long)rawContent.Length);  // uncompressed size
-            byte[] nameBytes = Zip._utf8Bytes(e.Name);
-            agg.AppendU16LE(nameBytes.Length);
+            agg.AppendU16LE(e.Name.ByteLength);
             agg.AppendU16LE(0);                  // extra-field length
-            agg.AppendBytes(nameBytes);
+            agg.AppendName(e.Name);
             agg.AppendBytes(data);
 
             i = i + 1;
         }
 
+        Zip._WriteDirectory(agg, entries, crc32s, compressedLens, localOffsets);
+        return agg.Finish();
+    }
+
+    private static void _WriteDirectory(_GrowBuf agg, ZipEntry[] entries, long[] crc32s,
+                                        int[] compressedLens, int[] localOffsets) {
+        int n = entries.Length;
         int cdOffset = agg.Count();
         // Central directory entries — 46 fixed bytes each.
-        i = 0;
+        int i = 0;
         while (i < n) {
             ZipEntry e = entries[i];
-            byte[] nameBytes = Zip._utf8Bytes(e.Name);
             agg.AppendU32LE((long)Zip._sigCentralDirHeader);
             agg.AppendU16LE(0x031E);             // version-made-by: 3 (Unix) << 8 | 30 (4.5)
             agg.AppendU16LE(20);                 // version-needed
@@ -179,14 +181,14 @@ public static class Zip {
             agg.AppendU32LE(crc32s[i]);
             agg.AppendU32LE((long)compressedLens[i]);
             agg.AppendU32LE((long)e.Content.Length);
-            agg.AppendU16LE(nameBytes.Length);
+            agg.AppendU16LE(e.Name.ByteLength);
             agg.AppendU16LE(0);                  // extra
             agg.AppendU16LE(0);                  // comment
             agg.AppendU16LE(0);                  // disk number start
             agg.AppendU16LE(0);                  // internal attrs
             agg.AppendU32LE(0L);                 // external attrs (0644 << 16 typical; 0 = no-op)
             agg.AppendU32LE((long)localOffsets[i]);
-            agg.AppendBytes(nameBytes);
+            agg.AppendName(e.Name);
             i = i + 1;
         }
         int cdSize = agg.Count() - cdOffset;
@@ -200,8 +202,6 @@ public static class Zip {
         agg.AppendU32LE((long)cdSize);
         agg.AppendU32LE((long)cdOffset);
         agg.AppendU16LE(0);                      // comment length
-
-        return agg.Finish();
     }
 
     // ── CRC-32 (poly 0xEDB88320, IEEE 802.3) ────────────────────────────
@@ -244,42 +244,6 @@ public static class Zip {
         return crc ^ 0xFFFFFFFFL;
     }
 
-    // UTF-8 encode (z42.encoding's Utf8 lives in another package — keep
-    // Zip self-contained by inlining a minimal UTF-8 encoder for
-    // ASCII / BMP / supplementary code points).
-    private static byte[] _utf8Bytes(string s) {
-        // Count bytes first.
-        int count = 0;
-        int i = 0;
-        while (i < s.Length) {
-            int c = (int)s.CharAt(i);
-            if (c < 0x80)        { count = count + 1; }
-            else if (c < 0x800)  { count = count + 2; }
-            else                  { count = count + 3; }
-            i = i + 1;
-        }
-        byte[] r = new byte[count];
-        int pos = 0;
-        i = 0;
-        while (i < s.Length) {
-            int c = (int)s.CharAt(i);
-            if (c < 0x80) {
-                r[pos] = (byte)c;
-                pos = pos + 1;
-            } else if (c < 0x800) {
-                r[pos]     = (byte)(0xC0 | (c >> 6));
-                r[pos + 1] = (byte)(0x80 | (c & 0x3F));
-                pos = pos + 2;
-            } else {
-                r[pos]     = (byte)(0xE0 | (c >> 12));
-                r[pos + 1] = (byte)(0x80 | ((c >> 6) & 0x3F));
-                r[pos + 2] = (byte)(0x80 | (c & 0x3F));
-                pos = pos + 3;
-            }
-            i = i + 1;
-        }
-        return r;
-    }
 
     /// 按名字精确匹配取出条目内容；找不到抛 `ArchiveException`。
     public static byte[] ExtractFile(byte[] zipBytes, string name) {
@@ -369,7 +333,14 @@ public static class Zip {
              | (((int)bytes[off + 3]) << 24);
     }
 
-    private static string _ReadStr(byte[] bytes, int offset, int len) {
+    private static string _ReadName(byte[] bytes, int offset, int len, int flags) {
+        if (offset < 0 || offset > bytes.Length - len) {
+            throw new ArchiveException("zip: truncated entry name");
+        }
+        if ((flags & 0x0800) != 0) {
+            try { return String.FromUtf8(bytes, offset, len); }
+            catch (FormatException e) { throw new ArchiveException("zip: invalid UTF-8 entry name"); }
+        }
         // `new string(chars)` 返回的是 GcRef 包装的命名空间局部 "Std.Archive.string"
         // 类型而非原始 `Std.String`，会破坏下游 CharAt / Length / Split 调用；
         // 改用 `String.FromChars`。
@@ -422,6 +393,13 @@ public class _GrowBuf {
         this._buf[this._count + 2] = (byte)((v >> 16) & 0xFFL);
         this._buf[this._count + 3] = (byte)((v >> 24) & 0xFFL);
         this._count = this._count + 4;
+    }
+
+    internal void AppendName(string name) {
+        int n = name.ByteLength;
+        this._ensure(n);
+        name.CopyUtf8To(0, this._buf, this._count, n);
+        this._count = this._count + n;
     }
 
     /// 追加一段字节。
