@@ -714,6 +714,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.ins().jump(done, &[]);
     }
 
+    /// Terminates the current block. On success, store the reference and
+    /// jump to `done`. Failed bounds or tag checks branch to `slow`.
     pub(super) fn emit_index_get_ref(
         &mut self,
         size: cranelift_codegen::ir::Value,
