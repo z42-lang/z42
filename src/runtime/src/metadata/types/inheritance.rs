@@ -139,6 +139,11 @@ fn try_fixup_inheritance_inner(
         if !needs_fixup(td, base) {
             continue;
         }
+        if td.base_unmerged() && base.base_unmerged()
+            && matches!(base_chain(td, registry, erased_bases), BaseChain::Cyclic)
+        {
+            continue;
+        }
         let layout = merge_with_base(
             td.own_fields(),
             td.own_methods(),
@@ -177,7 +182,12 @@ fn try_fixup_inheritance_inner(
     // the whole chain flagged until layouts converge, including equal-width
     // replacements. A marker base needs no rebuild and clears in one pass.
     if planned.is_empty() {
-        for name in clearable_flags(registry, erased_bases) {
+        let resolved: Vec<_> = registry.iter()
+            .filter(|(_, td)| td.base_unmerged()
+                && matches!(base_chain(td, registry, erased_bases), BaseChain::Resolved))
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in resolved {
             if let Some(arc) = registry.get_mut(&name) {
                 if let Some(cold) = Arc::make_mut(arc).cold.as_mut() {
                     cold.base_unmerged = false;
@@ -292,26 +302,23 @@ pub(super) fn inherited_generic_zeros(
     Some(zeros.into_boxed_slice())
 }
 
-/// Types whose `base_unmerged` flag can be cleared now: every class up the base chain is
-/// in `registry` and no ancestor keeps its flag. Chain-depth walk per flagged type.
-fn clearable_flags(
+enum BaseChain { Resolved, Missing, Cyclic }
+
+/// A missing ancestor still permits composing a partial layout. A cycle has
+/// no stable base prefix and must stay unresolved without scheduling rebuilds.
+fn base_chain(
+    start: &TypeDesc,
     registry: &FxHashMap<String, Arc<TypeDesc>>,
     erased_bases: &rustc_hash::FxHashSet<String>,
-) -> Vec<String> {
-    let chain_resolved = |start: &TypeDesc| -> bool {
-        let mut cur = start;
-        for _ in 0..=registry.len() {
-            if cur.base_name.is_none() { return true; }
-            let Some(bt) = storage_base(cur, registry, erased_bases) else { return false; };
-            if !bt.base_unmerged() { return true; }
-            cur = bt;
-        }
-        false   // base-class cycle: never resolvable
-    };
-    registry.iter()
-        .filter(|(_, td)| td.base_unmerged() && chain_resolved(td))
-        .map(|(name, _)| name.clone())
-        .collect()
+) -> BaseChain {
+    let mut cur = start;
+    for _ in 0..=registry.len() {
+        if cur.base_name.is_none() { return BaseChain::Resolved; }
+        let Some(bt) = storage_base(cur, registry, erased_bases) else { return BaseChain::Missing; };
+        if !bt.base_unmerged() { return BaseChain::Resolved; }
+        cur = bt;
+    }
+    BaseChain::Cyclic
 }
 
 /// Names of types still reporting `needs_fixup` — used only to make the
