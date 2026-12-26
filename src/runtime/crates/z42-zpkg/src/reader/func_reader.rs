@@ -451,6 +451,86 @@ pub(super) fn read_dbug(
     Ok(result)
 }
 
+/// Decode only `line_table` entries from a `DBUG` section, skipping `local_vars`
+/// without allocating `LocalVar` vectors or interning local variable names.
+pub(super) fn read_dbug_lines_only(
+    sec: &[u8],
+    pool: &[impl AsRef<str>],
+    shared_pool: &mut SharedStrPool,
+) -> Result<Box<[Box<[crate::debug::LineEntry]>]>> {
+    let mut c = Cursor::new(sec);
+    let func_count = c.read_u32()? as usize;
+    let mut result = Vec::with_capacity(func_count.min(c.remaining() / 2));
+
+    for _ in 0..func_count {
+        let line_count = c.read_varint()? as usize;
+        let mut line_table = Vec::with_capacity(line_count.min(c.remaining() / 5));
+        let mut block = 0u32;
+        let mut instr = 0u32;
+        let mut line = 0u32;
+        let mut column = 0u32;
+        let mut file: Option<std::sync::Arc<str>> = None;
+        for _ in 0..line_count {
+            block = block.wrapping_add_signed(c.read_svarint32()?);
+            instr = instr.wrapping_add_signed(c.read_svarint32()?);
+            line = line.wrapping_add_signed(c.read_svarint32()?);
+            column = column.wrapping_add_signed(c.read_svarint32()?);
+            if c.read_u8()? != 0 {
+                let id = c.read_varint()?;
+                file = if id == 0 { None } else { Some(shared_pool.get(pool, id - 1)?) };
+            }
+            line_table.push(crate::debug::LineEntry {
+                block, instr, line, file: file.clone(), column,
+            });
+        }
+
+        let var_count = c.read_varint()? as usize;
+        for _ in 0..var_count {
+            let _name_idx = c.read_varint()?;
+            let _reg = c.read_varint()?;
+        }
+
+        result.push(line_table.into_boxed_slice());
+    }
+    Ok(result.into_boxed_slice())
+}
+
+/// Decode only `local_vars` entries from a `DBUG` section, skipping `line_table`
+/// entries without allocating `LineEntry` vectors or interning file paths.
+pub(super) fn read_dbug_locals_only(
+    sec: &[u8],
+    pool: &[impl AsRef<str>],
+    shared_pool: &mut SharedStrPool,
+) -> Result<Box<[Box<[crate::debug::LocalVar]>]>> {
+    let mut c = Cursor::new(sec);
+    let func_count = c.read_u32()? as usize;
+    let mut result = Vec::with_capacity(func_count.min(c.remaining() / 2));
+
+    for _ in 0..func_count {
+        let line_count = c.read_varint()? as usize;
+        for _ in 0..line_count {
+            let _db = c.read_svarint32()?;
+            let _di = c.read_svarint32()?;
+            let _dl = c.read_svarint32()?;
+            let _dc = c.read_svarint32()?;
+            if c.read_u8()? != 0 {
+                let _id = c.read_varint()?;
+            }
+        }
+
+        let var_count = c.read_varint()? as usize;
+        let mut local_vars = Vec::with_capacity(var_count.min(c.remaining() / 2));
+        for _ in 0..var_count {
+            let name = shared_pool.get(pool, c.read_varint()?)?;
+            let reg = u16::try_from(c.read_varint()?)?;
+            local_vars.push(crate::debug::LocalVar { name, reg });
+        }
+
+        result.push(local_vars.into_boxed_slice());
+    }
+    Ok(result.into_boxed_slice())
+}
+
 /// zbc 1.51: decode nibble-packed REGT section (reg_count: varint + ceil(reg_count/2) bytes,
 /// low nibble = even slot, high nibble = odd slot) into one `Box<[IrType]>` per function.
 pub(super) fn read_regt(sec: &[u8]) -> Result<Vec<Box<[crate::IrType]>>> {

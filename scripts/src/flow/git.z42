@@ -18,6 +18,12 @@ string _flowSnapshot(string root) {
     text = text + _gitOutput(new string[]{ "-C", root, "diff", "--no-ext-diff", "--binary", "HEAD", "--" });
     foreach (var file in _changedFiles("HEAD", root)) {
         string path = Path.Join(root, file);
+        // 目录链接的内容是链接目标路径，不能按普通文件读取，也不能递归散列目标目录。
+        if (Directory.Exists(path)) {
+            string target = new Process("readlink").Arg(path).Run().EnsureSuccess().Stdout;
+            text = text + "\0" + file + "\0" + _flowDigest(target);
+            continue;
+        }
         if (File.Exists(path)) { text = text + "\0" + file + "\0" + _flowDigestBytes(path); }
     }
     return _flowDigest(text);

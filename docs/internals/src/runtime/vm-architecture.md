@@ -571,7 +571,7 @@ JIT 的冷回落和热点提升通过已注册的基线引擎 / `ActiveTier` 交
 
 ## Sidecar 调试符号加载
 
-按路径加载独立 zbc 或 packed 包时，加载器为有外部符号的函数关联共享的 `LazySidecar`。查询行号或局部变量时才解析符号。见[调试符号与离线符号化](diagnostics.md#调试符号与离线符号化)和[包装配与程序集身份](merge-retirement.md)。
+启用符号探测且按路径加载独立 zbc 或 packed 包时，加载器为有外部符号的函数关联共享的 `LazySidecar`。查询行号或局部变量时才解析符号。见[调试符号与离线符号化](diagnostics.md#调试符号与离线符号化)和[包装配与程序集身份](merge-retirement.md)。
 
 ## Embedding Entry
 

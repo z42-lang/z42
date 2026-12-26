@@ -75,7 +75,9 @@ POSIX 致命信号由 diagnostics 的信号处理器通过 PAL 报告。native s
 
 ## 调试符号与离线符号化
 
-按路径加载独立 zbc 或 packed zpkg 时，加载器探测同名 `.zsym`。本地文件只记录路径，无法提供本地路径的 VFS 则预读字节。首次查询行表或局部变量表时，`LazySidecar` 才解析并核对构建标识，缓存查询结果。独立 zbc 还要核对函数数目。packed 包按模块顺序匹配命名空间和函数数目，不匹配的模块跳过。缺少符号或校验失败不影响执行。indexed 包从各独立的 zbc 读取调试记录。
+默认（`Z42_DEBUG_SYMBOLS=auto`）按路径加载独立 zbc 或 packed zpkg 时，加载器探测同名 `.zsym`。设置 `Z42_DEBUG_SYMBOLS=off` 可跳过探测。本地文件只记录路径，无法提供本地路径的 VFS 则预读字节。
+
+`LazySidecar` 按需分别解析并缓存行表和局部变量表。独立 zbc 校验构建标识和函数数目。packed 包只解码查询命中的模块的对应表，并校验构建标识、模块命名空间和函数数目。缺少符号或校验失败不影响执行。indexed 包从各独立的 zbc 读取调试记录。
 
 有行表时，堆栈带源码位置。没有行表而帧带字节码位置时，堆栈用 `+0x<offset>` 标识位置，编码为 `(block << 16) | instr`。工具可用独立保存的 `.zsym` 按帧键和偏移恢复位置。[命令参考](https://z42-lang.github.io/z42/reference/toolchain/cli-z42c-z42b.html#z42d-symbolicate)
 

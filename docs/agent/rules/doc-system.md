@@ -80,7 +80,7 @@ README       ──链──▶  三本书             ✅ 允许
 三本书 / README ─链─▶  docs/agent/        ❌ 不允许（链接与纯文本路径引用均禁止）
 ```
 
-- 根 `README.md`、`AGENTS.md` 与 `docs/README.md` 的总入口分流可引用 `docs/agent/`；其他书页、各书 `book.toml`、目录 README、源码注释、脚本和 CI 均不得出现 `docs/agent/` 或 `agent/rules/` 路径（含反引号纯文本引用）。
+- 根 `README.md`、`AGENTS.md` 与 `docs/README.md` 的总入口分流可引用 `docs/agent/`；其他书页、各书 `book.toml`、目录 README、源码注释、脚本和 CI 均不得出现 `docs/agent/`、`agent/rules/` 或 `agent/skills/` 路径（含反引号纯文本引用）。
 - 需要解释操作与机制时链接书页，不把读者带进 AI 协作流程。`xtask check docs` 机械校验全仓相对链接、越层引用与 `book.toml`。
 
 ### 2.2 三本书之间
@@ -133,7 +133,7 @@ agent 与仓库 README 仍按仓库文件路径链接。标准库生成页只存
 | **`.zbc` / `.zpkg` / IR 格式** | `bootstrap-and-formats.md`、`internals/devinfra/format-bump.md`、`internals/formats/` | `internals/formats/` 规格页、`format-bump.md`（若版本清单变）、`z42.package/README.md` | `xtask check docs`、`xtask test runtime` |
 | **新增 / 移动 / 重命名目录或包** | [readme-writing.md](readme-writing.md)、父目录 README | 必选目录建/改六段 README、同步父 README；顶层目录变 → 根 README + `docs/agent/README.md`；更新引用旧路径的书页 | `xtask check docs` |
 | **`xtask` / CI / 构建测试门禁** | `code-organization.md`、`scripts/README.md`、`internals/devinfra/{xtask,ci,testing,test-gate,flows}.md` | `internals/devinfra/` 对应页、`scripts/README.md`（含源码树）；删改命令名全仓检索清理 | `xtask check docs`（含 `readme-tree`、`layout`） |
-| **AI 协作规范 / 文档规则** | `AGENTS.md`、`docs/agent/README.md`、`philosophy.md`（规范冲突检测） | 只改权威定义一处，同步索引；改文档门禁规则同步 `scripts/src/test/docs/links.z42` | `xtask check docs`（改脚本加 `xtask check xtask`） |
+| **AI 协作规范 / 文档规则** | `AGENTS.md`、`docs/agent/README.md`、`philosophy.md`（规范冲突检测） | 只改权威定义一处，同步索引；改门禁时同步对应检查和自检 | `xtask check docs`（改脚本加 `xtask check xtask`） |
 | **learn 章节 / 配套示例** | [learn-chapter](../skills/learn-chapter/SKILL.md)、`docs/learn/OUTLINE.md`、`internals/devinfra/learn-examples.md` | `examples/<part>/<ch>/`、`docs/learn/src/<part>/<ch>.md`、`SUMMARY.md`、`OUTLINE.md`、`examples/README.md` | `xtask test docs examples <ch>`、`xtask check docs` |
 
 ### 书页与导航同步
@@ -152,7 +152,7 @@ agent 与仓库 README 仍按仓库文件路径链接。标准库生成页只存
 | 门 | 内容 |
 |---|---|
 | **① 同一个 PR** | 文档与代码同分支同 PR。禁止「代码先合、文档后补」 |
-| **② `xtask check docs`** | 聚合 `doc-links`（全仓相对链接、本仓 blob/main 链接、明确的源码文件路径、禁越层引用、禁跨书相对路径、`SUMMARY.md` 无孤页、必选目录 README 存在且含四段必备）、`diagcodes`、`layout`、`readme-tree`。动 `learn`/`examples` 另跑 `xtask test docs examples`；动 stdlib 注释另跑 `xtask check doc-lints` |
+| **② `xtask check docs`** | 聚合 `doc-links`（全仓相对链接、本仓 blob/main 链接、明确的源码文件路径、技能页头与索引、禁越层引用、禁跨书相对路径、`SUMMARY.md` 无孤页、必选目录 README 存在且含四段必备）、`diagcodes`、`layout`、`readme-tree`。动 `learn`/`examples` 另跑 `xtask test docs examples`；动 stdlib 注释另跑 `xtask check doc-lints` |
 | **③ 合并前 doc-check** | 人工兜底，清单如下 |
 
 **合并前 doc-check 清单**（全部勾上才能合并）：
@@ -176,8 +176,28 @@ agent 与仓库 README 仍按仓库文件路径链接。标准库生成页只存
    |---|---|
    | 页头「待办」行（可选） | 本页已知缺口的一行摘要，没有就整行省掉 |
    | internals 机制页 `## 问题与后续` | 当前限制、已知缺陷及其影响；待办写明下一步，有可用的绕行办法时一并记录 |
-   | 「问题与后续」下的 `### Deferred` | 已决定延后的具体事项及恢复条件，格式见[延后特性管理](philosophy.md#延后特性管理必须遵守) |
+   | 「问题与后续」下的 `### Deferred` | 已决定延后的具体事项及恢复条件，格式见[延后事项模板](#延后事项模板) |
    | reference 参考页 `## 不支持` | 用户需要知道的当前限制与已知问题 |
    | 目录 README `## 待办` | 只与本目录绑定的那几条 |
 
 违反即按文档过时处理：见到就改，不需要单独立项。
+
+### 技能登记
+
+每个 `docs/agent/skills/<name>/` 目录提供一份 `SKILL.md`。页头用两行 `---` 包围，`name` 与目录同名，`description` 说明触发条件，两者各写一行、不加引号。
+在 [Agent 索引](../README.md) 的技能表登记 `[<name>](skills/<name>/SKILL.md)`。模板和参考资料放在所属技能内，避免多个入口维护副本。
+
+### 延后事项模板
+
+```markdown
+#### <ID>: <标题>
+
+- **来源**：PR / 机制页 / 实施发现
+- **触发原因**：为什么暂不做
+- **前置依赖**：解锁需要什么
+- **触发条件**：什么时候回来处理
+- **当前 workaround**（如有）：现阶段如何绕过
+```
+
+ID 保持稳定；设计期可用 `<feature>-future-<name>`，实施期可沿用 `D-N` 或 `<name>-residual`。
+完成后删除对应缺口与索引，历史由 PR / git 承载。

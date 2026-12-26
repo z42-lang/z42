@@ -1,7 +1,7 @@
 # book 写作规范
 
 > 本文件管 `reference` 与 `internals` 的成章、导航、页型与写法。内容归属、链接方向、文档同步与当前状态规则见
-> [doc-system.md](doc-system.md)；延后项格式见 [philosophy.md](philosophy.md#延后特性管理必须遵守)；
+> [doc-system.md](doc-system.md)；延后项格式见 [延后事项模板](doc-system.md#延后事项模板)；
 > 编写 `learn` 章节与配套 `examples/` 见 [learn-chapter](../skills/learn-chapter/SKILL.md)。
 
 ## 成章与导航
@@ -96,4 +96,3 @@ z42 代码使用 `z42` 标注，IR / 输出用对应格式或 `text`。行为变
 - 文件名用 kebab-case，H1 唯一；每节先给结论，页长软限约 400 行，超长时按独立主题拆页。
 - 机制页优先用稳定概念和公开符号定位实现。目录入口交给 README，私有文件清单用符号索引查询。确需精确指路时写可校验的仓库路径，不写行号。
 - 写代码读不出的机制与理由，不逐句复述实现；入口用法与文件清单链接目录 README，完整操作配方可归 internals。
-

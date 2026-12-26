@@ -1,10 +1,6 @@
 # z42 人机协作工作流（以 Pull Request 为单位）
 
-> 本文件只放**每次会话必须遵守的协作主线、边界与门禁**。
-> 具体操作 SOP 按任务加载对应 skill：
-> [pr-delivery](../skills/pr-delivery/SKILL.md)（建树、PR 模板、验证、同步/解冲突、合并与清理）·
-> [continuous-iteration](../skills/continuous-iteration/SKILL.md)（持续迭代、PR 合批/拆分、批量授权、会话恢复）·
-> [perf-optimization](../skills/perf-optimization/SKILL.md)（性能 A/B 测量与回退排查）。
+> 本页规定授权边界和交付门禁。执行步骤按[任务索引](../README.md)加载。
 
 ## 核心模型
 
@@ -17,15 +13,9 @@ PR 描述记录本轮目标、方案、进度、决策与验证；长期知识�
 
 ## 功能、工具与开发脚本使用 z42
 
-项目功能和工具使用 z42 实现。只有确有必要时才使用 Rust、C 或 C++，并在 PR 中说明原因。
-编辑器集成优先复用 SDK 的标准协议入口，避免为单个编辑器新增专用脚本。
-
-为加快完善 z42，开发、排查和验证过程中需要编写的临时脚本、辅助程序和自动化任务**必须使用 z42**，
-包括一次性检查与数据处理。可以直接运行系统命令、已有 CLI 或工具应用。不得通过这些入口执行新写的
-Python、JavaScript 等脚本来替代 z42。
-
-实际使用中发现 z42 难以完成任务或缺少必要能力时，向 User 提出具体问题，说明任务、尝试过的做法、
-遇到的阻碍和希望支持的能力。有最小复现时一并提供，供后续改进。
+项目功能、工具使用 z42；确需 Rust、C 或 C++ 时在 PR 说明理由。编辑器集成优先复用 SDK 标准协议。
+临时脚本、辅助程序、自动化与一次性数据处理也必须用 z42。可直接运行系统命令、已有 CLI 或应用，不得借此执行新写的其他语言脚本。
+遇 z42 能力缺口，向 User 说明任务、尝试、阻碍和所需能力，有最小复现时一并提供。
 
 ## PR 即在制品账本
 
@@ -105,7 +95,7 @@ force-push、删他人分支等未授权动作需确认；本轮合并与清理�
 | Bug fix | 至少 1 个回归测试，覆盖修复的 bug 场景 |
 | 新 IR 指令 / VM 行为 | golden test (`run/`) 验证端到端执行结果 |
 | 新 CLI 命令 / 工程文件字段 | 单元测试验证解析正确性 + 错误输入报错 |
-| 性能优化 | 被优化路径须有 bench 覆盖，按 [perf-optimization](../skills/perf-optimization/SKILL.md) 做同 runner A/B 对比并记录；门禁规则见 [性能基准与回归门禁](../../internals/src/devinfra/benchmarking.md) |
+| 性能优化 | 被优化路径须有 bench 覆盖，按 [perf-optimization](../skills/perf-optimization/SKILL.md) 对可比项做同 runner A/B，记录结果与未测原因；门禁规则见 [性能基准与回归门禁](../../internals/src/devinfra/benchmarking.md) |
 | refactor | 确保已有测试仍覆盖（不必新增，但不得删除测试） |
 
 新增用例先按[测试用例组织规范 §1](../../internals/src/devinfra/test-layout.md#1-用例放哪)确定归属和执行器，复用已有工程源集与夹具 harness；不为单条用例新增 CI 名单、逐用例 tier 配置或独立 gate 登记表。

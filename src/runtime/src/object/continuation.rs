@@ -78,6 +78,8 @@ pub struct ContinuationInfo {
     struct_flags_overflow: Option<Box<[bool]>>,
     pub struct_views: Option<Box<[Option<ResumedStructView>]>>,
     method_type_args: Option<Arc<[Arc<str>]>>,
+    /// Deferred `.zsym` sidecar handle + function slot, resolved only if a stack trace is captured.
+    pub(crate) lazy_debug: Option<(Arc<crate::zpkg::reader::LazySidecar>, u32)>,
 }
 
 // Only immutable type names are cached. Bound retention to one ordinary instantiation
@@ -154,6 +156,7 @@ impl ContinuationInfo {
             writebacks: Box::default(),
             writable_locals: false,
             method_type_args: shared_method_args(method_type_args),
+            lazy_debug: None,
         }
     }
 
@@ -229,6 +232,7 @@ impl ContinuationInfo {
             writebacks: Box::default(),
             writable_locals: false,
             method_type_args: None,
+            lazy_debug: None,
         }
     }
 
