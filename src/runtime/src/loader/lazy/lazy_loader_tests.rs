@@ -805,6 +805,40 @@ fn ll_zpkg_with_functions(
 }
 
 #[test]
+fn seeding_without_a_new_initializer_never_reads_function_names() {
+    let mut loader = LazyLoader::new(vec![], 0, vec![], vec![]);
+    loader.set_cctor_registry(Arc::new(crate::metadata::statics::CctorRegistry::default()));
+    let mut types = FxHashMap::default();
+    types.insert("Demo.T".into(), type_desc_with_cctor("Demo.T", Some("Demo.T.Init")));
+    types.insert("Empty.$Module".into(), type_desc_with_cctor("Empty.$Module", None));
+    let unexpected = || std::iter::once_with(|| -> &'static str { panic!("unneeded ownership scan") });
+    loader.seed_types_with_names(&types, unexpected());
+    let name = "New.$Module";
+    types.insert(name.into(), type_desc_with_cctor(name, Some("New.Init")));
+    loader.seed_types_with_names(&types, std::iter::once("Free.Call$0"));
+    loader.seed_types_with_names(&types, unexpected());
+    assert!(loader.cctors.as_ref().unwrap().pending_module_owns(name, "Free.Call$0"));
+}
+
+#[test]
+fn dependency_ownership_includes_definitions_before_collision_filtering() {
+    let reg = Arc::new(crate::metadata::statics::CctorRegistry::default());
+    let mut loader = LazyLoader::new(vec![], 0, vec![], vec![]);
+    loader.set_cctor_registry(Arc::clone(&reg));
+    loader.register_decoded_program(ll_zpkg_with_functions("First", "first", &["Shared.F$0"])).unwrap();
+    let mut decoded = ll_zpkg_with_functions("Second", "second", &["Shared.F$0", "Elsewhere.Free$0"]);
+    let init = "Second.$Module";
+    decoded.module.type_registry.insert(init.into(), type_desc_with_cctor(init, Some("Second.Init")));
+    decoded.module.type_registry.insert("Peer.Box".into(), type_desc_with_cctor("Peer.Box", None));
+    loader.register_decoded_program(decoded).unwrap();
+    for name in ["Shared.F$0", "Elsewhere.Free$0", "Peer.Box.Value"] {
+        assert!(reg.pending_module_owns(init, name), "{name}");
+    }
+    assert!(!reg.pending_module_owns(init, "Second.Unrelated$0"));
+    assert_eq!(reg.module_init_snapshot().len(), 1);
+}
+
+#[test]
 fn package_registration_appends_fn_ids_first_wins() {
     use crate::metadata::ids::func_table::FuncTable;
     use crate::object::tokens::FnId;

@@ -208,10 +208,15 @@ impl LazyLoader {
     /// `func_names` = 同一个（主）包的函数 FQN。**归属判定要它**：主包自己的自由函数
     /// （`Ns.F$n`）既不在 `types` 里、也不是任何类型的成员，不传进来就判不出归属
     /// （fix-module-init-ownership）。调用方手上就是完整的 `Module`，取 `functions` 即可。
-    pub fn seed_types_for_lookup(
+    pub fn seed_types_for_lookup(&mut self, types: &FxHashMap<String, Arc<TypeDesc>>, func_names: &[String]) {
+        self.seed_types_with_names(types, func_names.iter().map(String::as_str));
+    }
+
+    /// Consume function names only when a newly seeded initializer needs them.
+    pub(super) fn seed_types_with_names<'a>(
         &mut self,
         types: &FxHashMap<String, Arc<TypeDesc>>,
-        func_names: &[String],
+        func_names: impl Iterator<Item = &'a str>,
     ) {
         // 入口类型由 VM 装配时登记。补充查找索引只处理带初始化器的 `$Module`，
         // 待整包类型和函数名齐备后再登记其归属。
@@ -231,13 +236,9 @@ impl LazyLoader {
         self.publish_types();
         if !module_descs.is_empty() {
             if let Some(reg) = self.cctors.as_ref() {
-                let owned: rustc_hash::FxHashSet<String> = types
-                    .values()
-                    .map(|t| t.name.clone())
-                    .chain(func_names.iter().cloned())
-                    .collect();
+                let owned = registry::package_symbols(types, func_names);
                 for td in &module_descs {
-                    reg.register_module_init(td, owned.clone());
+                    reg.register_module_init(td, Arc::clone(&owned));
                 }
             }
         }

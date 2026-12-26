@@ -26,12 +26,7 @@ pub(crate) fn is_module_pseudo_type(type_fq: &str) -> bool {
     }
 }
 
-/// 包初始化伪类型 `module_fq`（`<ns>.$Module`）是否**覆盖**符号 `sym_fq`。
-///
-/// 判据 = 命名空间前缀 `<ns>.`，与编译器**放置**伪类型的规则同源
-/// （`ModuleInitSynth.Emit` 用 CU 的 `g.Ns` 限定）——不是第二套约定。
-/// 无命名空间的裸 `$Module` 覆盖一切。尾点不可省：`Demo.Lib.` 不匹配 `Demo.Library.X`。
-/// 归属判定：`sym_fq` 是否属于某个包 —— **先确认是哪个包，再无关命名空间**。
+/// Match a symbol against the package's declared functions and types.
 ///
 /// # 为什么不能按命名空间前缀判（这是本函数存在的全部理由）
 ///
@@ -96,11 +91,11 @@ pub struct CctorEntry {
     pub(crate) state: CctorState,
 }
 
-/// Package initializer and the exact set of symbols its package owns.
-#[derive(Debug)]
+/// Initializers in the same package share one immutable ownership index.
+#[derive(Clone, Debug)]
 struct ModuleInitEntry {
     desc: Arc<crate::object::TypeDesc>,
-    owned: FxHashSet<String>,
+    owned: Arc<FxHashSet<String>>,
 }
 
 /// Per-VM initialization facts for types that declare a static constructor.
@@ -244,7 +239,7 @@ impl CctorRegistry {
     pub(crate) fn register_module_init(
         &self,
         desc: &Arc<crate::object::TypeDesc>,
-        owned: FxHashSet<String>,
+        owned: Arc<FxHashSet<String>>,
     ) {
         let mut v = self.module_inits.lock().unwrap_or_else(|e| e.into_inner());
         if v.iter().any(|e| e.desc.name == desc.name) {
@@ -274,15 +269,12 @@ impl CctorRegistry {
     /// `module_failed`。两者驱动的是两件不同的事（见字段注释）——前者「把还没跑的跑掉」，
     /// 后者「触达失败包时重抛」，后者必须带归属判定（[`Self::failed_module_owning`]）。
     pub(crate) fn refresh_module_pending(&self) {
-        let names: Vec<String> = {
-            let v = self.module_inits.lock().unwrap_or_else(|e| e.into_inner());
-            v.iter().map(|e| e.desc.name.clone()).collect()
-        };
+        let modules = self.module_init_snapshot();
         let m = self.map.lock().unwrap_or_else(|e| e.into_inner());
         let mut remaining = 0usize;
         let mut failed = 0usize;
-        for n in &names {
-            match m.get(n.as_str()).map(|e| &e.state) {
+        for td in &modules {
+            match m.get(td.name.as_str()).map(|e| &e.state) {
                 Some(CctorState::Done)      => {}
                 Some(CctorState::Failed(_)) => failed += 1,
                 _                           => remaining += 1,
@@ -308,17 +300,6 @@ impl CctorRegistry {
         matches!(m.get(type_fq).map(|e| &e.state), Some(CctorState::Failed(_)))
     }
 
-    /// **归属判定**：`sym_fq`（被调函数 / 被 new 的类型 / 静态字段的 FQ 名）是否落在某个
-    /// **已失败**的包里；是则返回那个包的 `<ns>.$Module` 伪类型描述符，供调用方用
-    /// `ensure_type_init` 重抛（复用同一条错误文案，不另写一份）。
-    ///
-    /// 判据 = 命名空间前缀：伪类型 FQ 是 `<ns>.$Module`，覆盖 `<ns>.` 开头的一切。这与编译器
-    /// **放置**伪类型的规则同源（`ModuleInitSynth.Emit` 用 CU 的 `g.Ns` 限定），不是第二套
-    /// 约定 —— 两侧不会各自漂移。
-    ///
-    /// ✅ 那条「已知边界」已消除：判据从命名空间前缀换成**包的符号集合**，
-    /// 所以「一个包声明了互不嵌套的多个命名空间」不再影响归属 —— 同包的兄弟命名空间照样重抛，
-    /// 别的包也不会被毒。见 [`module_owns_symbol`] 的头注。
     /// Whether the pending (not-yet-run) module initializer `init_name` owns
     /// `sym_fq`. The call barrier asks this to fire ONLY the module the
     /// touched symbol belongs to — "first touch of THIS package's code" is
@@ -338,16 +319,11 @@ impl CctorRegistry {
 
     pub(crate) fn failed_module_owning(&self, sym_fq: &str) -> Option<Arc<crate::object::TypeDesc>> {
         if !self.any_module_init_failed() { return None; }
-        // 先取快照再拿 map 锁：初始化器是用户代码，遍历时持 module_inits 锁会在重入时自锁。
-        let entries: Vec<(Arc<crate::object::TypeDesc>, FxHashSet<String>)> = self
-            .module_inits
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .map(|e| (Arc::clone(&e.desc), e.owned.clone()))
-            .collect();
+        // Snapshot only shared handles. Release the list lock before consulting
+        // constructor state, and preserve registration order for the first failure.
+        let entries = self.module_inits.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let m = self.map.lock().unwrap_or_else(|e| e.into_inner());
-        for (td, owned) in entries {
+        for ModuleInitEntry { desc: td, owned } in entries {
             if !matches!(m.get(td.name.as_str()).map(|e| &e.state), Some(CctorState::Failed(_))) {
                 continue;
             }
