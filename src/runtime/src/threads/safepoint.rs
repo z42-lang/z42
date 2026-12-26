@@ -210,7 +210,6 @@ pub(crate) fn debug_assert_frame_change_not_parked() {
 /// Publish the 0 -> >0 native-park transition: set aside TLAB claims, bump
 /// `parked_count` exactly once for this thread, and wake any waiting collector.
 fn publish_native_park(ctx: &VmContext) {
-    #[cfg(feature = "interp")]
     ctx.core().exec().task_runtime.on_mutator_park_enter(ctx.exec());
     // Set TLAB claims aside rather than retiring on every blocking call; a collector
     // starting while we are parked retires them on our behalf (`request_gc_pause`).
@@ -261,10 +260,9 @@ fn native_park_decr(ctx: &VmContext) {
     ctx.threads().park_depth.store(prev - 1, Ordering::Relaxed);
     if prev == 1 {
         publish_native_unpark(ctx);
+        ctx.core().exec().task_runtime.on_mutator_park_exit(ctx.exec());
     }
     crate::gc::to_vm::resume_allocations();
-    #[cfg(feature = "interp")]
-    ctx.core().exec().task_runtime.on_mutator_park_exit(ctx.exec());
 }
 
 /// RAII: marks the calling `VmContext` GC-safe for the duration of a blocking

@@ -8,7 +8,7 @@
 
 | 入口 | 职责 |
 |---|---|
-| `mod.rs` | 域入口，导出 `io_reactor`、`async_cont`（`feature = "interp"`）与 `task_sched`（`feature = "interp"`） |
+| `mod.rs` | 域入口，导出 `io_reactor`、`async_cont` 与 `task_sched` |
 | `task_sched/` | 任务记录、就绪队列、工作窃取 worker pool、blocking pool、定时器、取消令牌、结构化作用域与等待槽 |
 | `io_reactor.rs` | 平台 I/O 多路复用反应器与任务唤醒器注册（`IoReactor` / `IoRegistration` / `IoTaskWaker`） |
 | `async_cont.rs` | 异步挂起帧 `Continuation` 按需捕获、`O(1)` 内层循环恢复与 `block_on_continuation` 同步桥接 |

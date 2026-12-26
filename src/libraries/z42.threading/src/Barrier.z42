@@ -5,12 +5,14 @@ internal sealed class _BarrierState {
     internal long Phase;
     internal TaskPromise Gate;
     internal bool Disposed;
+    internal bool PhaseCompleting;
 
     internal _BarrierState() {
-        this.Arrived  = 0;
-        this.Phase    = 0;
-        this.Gate     = new TaskPromise();
-        this.Disposed = false;
+        this.Arrived         = 0;
+        this.Phase           = 0;
+        this.Gate            = new TaskPromise();
+        this.Disposed        = false;
+        this.PhaseCompleting = false;
     }
 }
 
@@ -142,9 +144,7 @@ public sealed class Barrier : IDisposable {
             long curPhase = s.Phase;
             TaskPromise curGate = s.Gate;
             if (s.Arrived == this._participants) {
-                s.Arrived = 0;
-                s.Phase   = curPhase + 1;
-                s.Gate    = new TaskPromise();
+                s.PhaseCompleting = true;
                 return new _BarrierTicket(true, curPhase, curGate);
             }
             return new _BarrierTicket(false, curPhase, curGate);
@@ -152,6 +152,7 @@ public sealed class Barrier : IDisposable {
     }
 
     private void _completePhase(_BarrierTicket ticket) {
+        Exception? postErr = null;
         try {
             if (this._postPhase != null) {
                 this._postPhase();
@@ -159,15 +160,28 @@ public sealed class Barrier : IDisposable {
                 this._postPhaseWithSelf(this);
             }
         } catch (Exception e) {
-            ticket.Gate.TrySetException(e);
-            throw e;
+            postErr = e;
+        } finally {
+            this._state.Read<int>((_BarrierState s) => {
+                if (!s.Disposed && s.Phase == ticket.Phase) {
+                    s.Arrived         = 0;
+                    s.Phase           = ticket.Phase + 1;
+                    s.Gate            = new TaskPromise();
+                    s.PhaseCompleting = false;
+                }
+                return 0;
+            });
+        }
+        if (postErr != null) {
+            ticket.Gate.TrySetException(postErr);
+            throw postErr;
         }
         ticket.Gate.TrySetResult();
     }
 
     private bool _rollbackIfSamePhase(long phase) {
         return this._state.Read<bool>((_BarrierState s) => {
-            if (!s.Disposed && s.Phase == phase && s.Arrived > 0) {
+            if (!s.Disposed && !s.PhaseCompleting && s.Phase == phase && s.Arrived > 0) {
                 s.Arrived = s.Arrived - 1;
                 return true;
             }

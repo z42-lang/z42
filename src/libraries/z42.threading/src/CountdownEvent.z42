@@ -102,18 +102,19 @@ public sealed class CountdownEvent {
         }
         TaskPromise prevGate = this._gate.Exchange(nextGate);
         this._count.Store(count);
-        if (count == 0) {
-            prevGate.TrySetResult();
-        }
+        // Always release waiters parked on the superseded gate so they re-observe `_count` / `nextGate`.
+        prevGate.TrySetResult();
     }
 
     /// 挂起等待计数归零；等待期间响应当前任务取消与外层超时。
     public void Wait() {
-        Cancellation.ThrowIfRequested();
-        if (this._count.Load() == 0) { return; }
-        Task gateTask = this._gate.Load().Task;
-        if (this._count.Load() == 0) { return; }
-        gateTask.Wait();
+        while (true) {
+            Cancellation.ThrowIfRequested();
+            if (this._count.Load() == 0) { return; }
+            Task gateTask = this._gate.Load().Task;
+            if (this._count.Load() == 0) { return; }
+            gateTask.Wait();
+        }
     }
 
     /// 带超时等待计数归零；归零返回 true，本参数超时返回 false，外层任务取消继续抛出。
@@ -122,19 +123,27 @@ public sealed class CountdownEvent {
         if (timeoutMs < -1) {
             throw new ArgumentOutOfRangeException("timeoutMs");
         }
+        if (timeoutMs == -1) {
+            this.Wait();
+            return true;
+        }
         Cancellation.ThrowIfRequested();
         if (this._count.Load() == 0) { return true; }
         if (timeoutMs == 0) { return false; }
-        Task gateTask = this._gate.Load().Task;
-        if (this._count.Load() == 0) { return true; }
-        if (timeoutMs == -1) {
-            gateTask.Wait();
-            return true;
+        long deadlineMs = (Clock.MonoNanos() / 1000000L) + timeoutMs;
+        while (true) {
+            Cancellation.ThrowIfRequested();
+            if (this._count.Load() == 0) { return true; }
+            Task gateTask = this._gate.Load().Task;
+            if (this._count.Load() == 0) { return true; }
+            long remaining = deadlineMs - (Clock.MonoNanos() / 1000000L);
+            if (remaining <= 0) { return this._count.Load() == 0; }
+            var sel = new Selector();
+            var doneArm = sel.Task(gateTask);
+            var timerArm = sel.After(remaining);
+            int hit = sel.Wait();
+            if (this._count.Load() == 0) { return true; }
+            if (hit != doneArm.CaseId) { return false; }
         }
-        var sel = new Selector();
-        var doneArm = sel.Task(gateTask);
-        var timerArm = sel.After(timeoutMs);
-        int hit = sel.Wait();
-        return hit == doneArm.CaseId || this._count.Load() == 0;
     }
 }

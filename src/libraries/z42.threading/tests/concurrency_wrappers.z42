@@ -398,3 +398,41 @@ void test_parallel_stops_dispatching_after_single_worker_failure() {
     Assert.True(itemsFailed);
     Assert.Equal(2, calls.Load());
 }
+
+[Test]
+void test_countdown_reset_wakes_waiter_and_barrier_post_phase_sees_completing_phase() {
+    // CountdownEvent.Reset(2) must wake waiters parked on the previous gate so they observe the new gate.
+    var cd = new CountdownEvent(1);
+    using (var s = Task.Scope()) {
+        Task waiter = async cd.Wait();
+        while (!waiter.IsSuspended && !waiter.IsCompleted) {
+            Task.Yield();
+        }
+        cd.Reset(2);
+        cd.Signal();
+        Assert.False(waiter.IsCompleted);
+        cd.Signal();
+        await waiter;
+    }
+    Assert.Equal(0, cd.CurrentCount);
+
+    // Barrier postPhaseAction must observe the phase number that just completed (0, then 1).
+    var seenPhases = new List<long>();
+    using var b = new Barrier(2, (Barrier self) => {
+        seenPhases.Add(self.CurrentPhaseNumber);
+    });
+    using (var s = Task.Scope()) {
+        Task t1 = async {
+            Assert.Equal(0L, b.SignalAndWait());
+            Assert.Equal(1L, b.SignalAndWait());
+        };
+        Assert.Equal(0L, b.SignalAndWait());
+        Assert.Equal(1L, b.SignalAndWait());
+        await t1;
+    }
+    Assert.Equal(2, seenPhases.Count);
+    Assert.Equal(0L, seenPhases[0]);
+    Assert.Equal(1L, seenPhases[1]);
+    Assert.Equal(2L, b.CurrentPhaseNumber);
+}
+

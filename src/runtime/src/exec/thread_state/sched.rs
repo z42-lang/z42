@@ -13,8 +13,14 @@ pub(super) struct TaskSchedState {
     cancel_shield: AtomicBool,
     /// Strictly non-nested `TaskId` (`0` outside scheduler task quantum).
     current_task: AtomicU64,
+    /// Dedicated logical owner ID for nested `drive_root_continuation` frames (`0` at top-level).
+    root_owner_id: AtomicU64,
     /// Pool worker index (`usize::MAX` for non-pool threads such as main or user threads).
     scheduler_worker_id: AtomicUsize,
+    /// True for any attached scheduler pool worker (base or elastic compensation).
+    is_pool_worker: AtomicBool,
+    /// True while this thread holds an active `+1` in `WorkerPool.blocked_workers`.
+    worker_blocking_counted: AtomicBool,
     /// Active scheduler driver nesting depth (`> 0` while driving `TaskRuntime`).
     scheduler_driver_depth: AtomicUsize,
     /// Nesting depth of synchronous callback boundaries that forbid task suspension.
@@ -48,7 +54,10 @@ impl TaskSchedState {
         Self {
             cancel_shield: AtomicBool::new(false),
             current_task: AtomicU64::new(0),
+            root_owner_id: AtomicU64::new(0),
             scheduler_worker_id: AtomicUsize::new(usize::MAX),
+            is_pool_worker: AtomicBool::new(false),
+            worker_blocking_counted: AtomicBool::new(false),
             scheduler_driver_depth: AtomicUsize::new(0),
             no_suspend_depth: AtomicU32::new(0),
             private_assembly: AtomicU32::new(0),
@@ -119,6 +128,16 @@ impl ThreadExecState {
     }
 
     #[inline]
+    pub(crate) fn current_root_owner_id(&self) -> u64 {
+        self.sched.root_owner_id.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub(crate) fn set_current_root_owner_id(&self, owner_id: u64) -> u64 {
+        self.sched.root_owner_id.swap(owner_id, Ordering::Relaxed)
+    }
+
+    #[inline]
     pub(crate) fn scheduler_worker_id(&self) -> Option<usize> {
         let id = self.sched.scheduler_worker_id.load(Ordering::Relaxed);
         (id != usize::MAX).then_some(id)
@@ -128,6 +147,27 @@ impl ThreadExecState {
     pub(crate) fn set_scheduler_worker_id(&self, worker_id: Option<usize>) {
         self.sched.scheduler_worker_id
             .store(worker_id.unwrap_or(usize::MAX), Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn is_pool_worker(&self) -> bool {
+        self.sched.is_pool_worker.load(Ordering::Relaxed)
+            || self.scheduler_worker_id().is_some()
+    }
+
+    #[inline]
+    pub(crate) fn set_pool_worker(&self, active: bool) {
+        self.sched.is_pool_worker.store(active, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn try_enter_worker_blocking(&self) -> bool {
+        !self.sched.worker_blocking_counted.swap(true, Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub(crate) fn try_exit_worker_blocking(&self) -> bool {
+        self.sched.worker_blocking_counted.swap(false, Ordering::Relaxed)
     }
 
     #[inline]
@@ -180,11 +220,11 @@ impl ThreadExecState {
         })
     }
 
-    /// True iff the calling frame is executing an async task on an active scheduler driver
-    /// with no enclosing non-suspendable boundary (constructor, `[NoSuspend]`, `ToString`, or blocking pool).
+    /// True iff the calling frame is executing on an active scheduler driver (spawned task or
+    /// root continuation) with no enclosing non-suspendable boundary (constructor, `[NoSuspend]`,
+    /// `ToString`, or blocking pool).
     pub(crate) fn can_suspend_as_task(&self) -> bool {
-        if self.current_task_id() == 0
-            || !self.is_driving_scheduler()
+        if !self.is_driving_scheduler()
             || self.sched.no_suspend_depth.load(Ordering::Relaxed) != 0
         {
             return false;
