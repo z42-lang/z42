@@ -72,6 +72,13 @@ Function::reg_file_len()  ← 权威计数（纯函数，不读 self.max_reg）
 
 调试、方法类型实参、引用参数、异常表、方法标志、关闭融合或关闭类型融合都会禁用上述路径。计数与边界、字段 IC 与数组模式检查全部在首次写入前完成；任一检查失败均从入口执行原 IR 或原编译体。回归用例见 `src/tests/basic/guarded_append.z42` 与 `src/runtime/src/exec/engine_parity_tests/guarded_index_get_tests.rs`，基准场景见 `src/benches/scenarios/40_guarded_append.z42` 与 `src/benches/scenarios/52_guarded_list_index.z42`。
 
+### JIT 字符串键查找（`GuardedKeyGet`）
+
+循环中的直接调用和虚调用可以共用 `emit_guarded_key_probe_from_hdr`。
+探测命中后，`emit_index_get_ref` 检查引用数组的边界和值标签，写入目标寄存器并跳到完成块。
+检查失败时它跳到调用点提供的回退块。两条路径都已结束当前基本块，
+调用方要先切换到其他基本块才能继续发出指令。
+
 ## 问题与后续
 
 ### Deferred

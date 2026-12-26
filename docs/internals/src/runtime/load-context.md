@@ -527,7 +527,13 @@ try {
 若预算不足且已入队的节点中没有目标，返回 `["Truncated"]`。没有可达路径或状态不为
 `Unloading` 时返回空数组。清除引用后仍需等待 GC，用 `GetUnloadDiagnostics` 确认回收。
 
-### 结构化卸载报告
+### 通用强引用链与卸载报告
+
+`Std.Diagnostics.Heap.GetRetentionReport(weak)` 和 `AssemblyLoadContext.GetUnloadReport(id)`
+共用 `Std.Diagnostics.RetentionReport` 和同一套根搜索。前者按弱句柄匹配一个对象或数组，
+后者匹配所有能保留指定上下文的对象。只跟踪 ALC 包装对象的弱句柄会漏掉实例、泛型参数等来源。
+两种查询都遵循 GC 对插件静态字段的规则，卸载中的静态字段只有在所属上下文从外部可达时才继续跟踪。
+查询只在暂停期间比较身份，不升格弱句柄，不在正常执行时维护反向引用表。
 
 宿主和调试器可以调用 `AssemblyLoadContext.GetUnloadReport(id, maxPaths = 16, maxNodes = 100000)`。
 例如，下面按请求方的上下文编号查找它对共享契约的绑定。调用者只需保存两个上下文的编号。
@@ -547,12 +553,19 @@ foreach (var path in report.Paths) {
 
 | 成员 | 含义 |
 |---|---|
-| `UnloadReport.Paths` | 每个来源的一条最短路径。目标不在卸载中或没有找到路径时为空 |
-| `UnloadReport.IsTruncated` | 路径或节点预算不足。已返回的路径仍有效，此时不能凭空数组判断已无引用 |
-| `UnloadPath.Steps` / `Reason` | 从根到目标的步骤，以及目标保留上下文的原因，如 `Assembly`、`Instance` |
-| `UnloadStep.Kind` / `Name` | 引用类别和名称。依赖的名称为清单文件名，字段的名称包含声明类型，只有类别时名称为空串 |
-| `UnloadStep.Source` / `Target` | `Dependency` 给出请求方和提供方。插件的 `StaticField` 仅给出所属程序集，其他步骤均为空 |
-| `UnloadAssembly` | `ContextId`、`ContextName`、`AssemblyId`、`PackageName`、`PackageVersion`。缺少清单信息时相应字符串为空 |
+| `RetentionReport.Paths` | 每个来源的一条最短路径。未找到路径、弱句柄失效或指定上下文不在卸载中时为空 |
+| `RetentionReport.IsTruncated` | 路径或节点预算不足。已返回的路径仍有效，此时不能凭空数组判断已无引用 |
+| `RetentionPath.Steps` / `Reason` | 从根到目标的步骤。对象或数组命中为 `Target`，卸载查询为保留原因，如 `Assembly`、`Instance` |
+| `RetentionStep.Kind` / `Name` | 引用类别和名称。依赖的名称为清单文件名，字段的名称包含类型前缀，只有类别时名称为空串 |
+| `RetentionStep.TypeName` / `FieldName` | 对象或实例字段所在对象的运行时类型名、静态字段所属类型名，以及不带类型前缀的字段名。无对应信息时为空串 |
+| `RetentionStep.ArrayIndex` | 指向下一跳的数组元素下标，从 0 开始。非数组步骤或没有匹配元素时为 -1 |
+| `RetentionStep.Source` / `Target` | `Dependency` 给出请求方和提供方。插件的 `StaticField` 仅给出所属程序集，其他步骤均为空 |
+| `RetentionAssembly` | `ContextId`、`ContextName`、`AssemblyId`、`PackageName`、`PackageVersion`。缺少清单信息时相应字符串为空 |
+
+例如上文的 `Demo.Holder.Items` 对应 `TypeName == "Demo.Holder"`、`FieldName == "Items"`，
+下一步的 `Array[1]` 对应 `ArrayIndex == 1`。闭合泛型静态字段保留类型实参，
+如 `PrivateClosed.Box<int>.Saved` 的类型名为 `PrivateClosed.Box<int>`。
+同一对象或数组的多个位置指向下一跳时，只标出遍历中首个匹配的位置。
 
 查询和 `GetUnloadPaths` 使用相同的遍历与正数预算。两次调用各自观察当时的引用图。
 报告不含插件句柄，可以在清除宿主引用和 GC 回收后继续读取。需要确认回收状态时查询 `GetUnloadDiagnostics(id)`。

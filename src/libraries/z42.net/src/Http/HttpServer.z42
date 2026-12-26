@@ -53,11 +53,11 @@ public class HttpServer : IDisposable {
         this._conns = new Mutex<List<_ActiveHttpConn>>(new List<_ActiveHttpConn>());
     }
 
-    /// 绑定明文 HTTP 到 `host:port`（默认开启 `SO_REUSEADDR`；`port = 0` 由 OS 分配临时端口）。
+    /// 绑定明文 HTTP 到 `host:port`。端口 0 由 OS 分配，已监听的同一地址和端口不能重复绑定。
     public void Bind(string host, int port) {
         this._ensureCanBind();
         var lis = new TcpListener();
-        lis.SetReuseAddress(true);
+        // Use the platform default. Forcing SO_REUSEADDR on Windows allows a second live listener.
         lis.Bind(host, port);
         this._listener = lis;
         this._localPort = lis.LocalPort();
