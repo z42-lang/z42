@@ -27,6 +27,7 @@ mod arith;
 mod compare;
 mod convert;
 mod call;
+mod call_helpers;
 mod array;
 #[cfg(target_pointer_width = "64")]
 mod array_layout;
@@ -39,8 +40,10 @@ mod str_intrinsics;
 mod barrier;
 mod field_ic;
 mod ic_append;
+mod ic_field_get;
 mod ic_index_get;
 mod ic_vcall;
+mod ic_vcall_guarded;
 mod static_field;
 
 mod control;
