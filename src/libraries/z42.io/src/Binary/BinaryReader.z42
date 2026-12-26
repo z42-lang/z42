@@ -208,6 +208,20 @@ public class BinaryReader {
         return (hi << 32) | lo;
     }
 
+    // 无符号与有符号整数共用线上位型、短读循环和 EOF 处理。
+    /// 读 2 字节小端无符号整数。
+    public ushort ReadUInt16LE() { return (ushort)this.ReadInt16LE(); }
+    /// 读 2 字节大端无符号整数。
+    public ushort ReadUInt16BE() { return (ushort)this.ReadInt16BE(); }
+    /// 读 4 字节小端无符号整数。
+    public uint ReadUInt32LE() { return (uint)this.ReadInt32LE(); }
+    /// 读 4 字节大端无符号整数。
+    public uint ReadUInt32BE() { return (uint)this.ReadInt32BE(); }
+    /// 读 8 字节小端无符号整数。
+    public ulong ReadUInt64LE() { return (ulong)this.ReadInt64LE(); }
+    /// 读 8 字节大端无符号整数。
+    public ulong ReadUInt64BE() { return (ulong)this.ReadInt64BE(); }
+
     // ── 浮点（IEEE-754）──────────────────────────────────────
 
     // 线上 4 字节 f32，返回时加宽成 double。

@@ -6,8 +6,12 @@
 `z42.core` 一个包就横跨 `Std` / `Std.Collections` / `Std.IO` / `Std.Time` 等多个命名空间。
 每页页头都写明了该页对应的包路径与命名空间。
 
-`z42.core` 是**隐式 prelude**：所有程序自动加载，不需要也不能在 `z42.toml` 里声明依赖。
-其余包按需在清单里声明，字段写法见[工程清单 z42.toml](../toolchain/z42-toml.md)。
+使用 SDK 自带的标准库包时，无需在 `[dependencies]` 中逐个声明。例如，使用 `z42.random` 的 `Random` 类型，
+在源码中写 `using Std.Random;` 即可。指定包路径或部署方式时，见[工程依赖与部署](../toolchain/project-dependencies.md)。
+
+`z42.core` 是隐式加载的基础包。`Std` 和 `Std.Runtime` 默认可见，其他命名空间的短名仍遵循
+[名称导入规则](../language/namespaces.md)。例如，`Console` 虽然由 `z42.core` 提供，
+在其他命名空间中仍需导入 `Std.IO` 才能直接写 `Console`，也可以写全限定名 `Std.IO.Console`。
 
 ## 按包索引
 

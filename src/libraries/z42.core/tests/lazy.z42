@@ -132,6 +132,7 @@ void test_faulted_factory_caches_exception() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要创建和等待多个原生线程")]
 void test_concurrent_threads_and_tasks_invoke_factory_once() {
     var calls = new AtomicInt(0);
     var lazy = new Lazy<int>(() => {

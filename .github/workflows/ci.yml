@@ -290,16 +290,13 @@ jobs:
           mkdir -p artifacts/ci-logs
           xtask ci test-host --plan artifacts/ci-plan.json 2>&1 | tee artifacts/ci-logs/test-all.log
 
-      # 失败时把 stage 保留的临时输出传上来（runner 回收后就没了）。
+      # test-host 的输出已由 tee 保存。只上传本任务的日志，避免遍历其他用户的临时目录。
       - name: Upload test logs on failure
         if: steps.refresh.outputs.needed != 'false' && (failure())
         uses: actions/upload-artifact@v7
         with:
           name: test-logs-${{ matrix.os }}
-          path: |
-            artifacts/ci-logs/
-            /tmp/z42-test-all.*
-            /var/folders/*/*/T/z42-test-all.*
+          path: artifacts/ci-logs/
           retention-days: 7
           if-no-files-found: warn
 

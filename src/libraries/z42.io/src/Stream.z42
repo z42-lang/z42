@@ -12,7 +12,7 @@
 //!
 //! - StreamReader 固定有限缓冲预读，不可与底层裸读交替。默认按 UTF-8 解码，BOM 探测需显式开启。
 //! - 没有超时旋钮：ReadTimeout / WriteTimeout 不存在。
-//! - BinaryReader / BinaryWriter 没有无符号读写，也没有 Close() / Dispose()，生命周期归底层 Stream。
+//! - BinaryReader / BinaryWriter 没有 Close() / Dispose()，生命周期归底层 Stream。
 //! - 子进程不经 shell，Timeout 只管 Run()，Stdio.ToFile 不能用于 stdin。
 //! - Ansi 没有 256 色 / truecolor / 背景色，也没有光标定位 / 清屏的生成接口。
 namespace Std.IO;

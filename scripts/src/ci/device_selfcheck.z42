@@ -1,6 +1,8 @@
 // xtask — `ci` 设备测试器、`setup-z42-sdk` 安装器委派与 `.github/` 全量 `xtask` 委派纪律的回归自检。
 namespace Z42Xtask;
 
+using Std.Threading;
+
 void _ciDeviceAndDelegationChecks() {
     string root = _root();
     _ciSetupSdkChecks(root);
@@ -77,7 +79,7 @@ void _ciAndroidRunnerChecks(string root) {
             + "if [ \"$1\" = shell ] && [ \"$2\" = getprop ]; then echo \"${ADB_READY:-true}\"; exit 0; fi\n"
             + "if [ \"$1\" = shell ] && [ \"$2\" = pm ]; then [ \"${ADB_READY:-true}\" = true ]; exit $?; fi\n"
             + "if [ \"$1\" = logcat ] && [ \"${2:-}\" = -c ]; then exit 0; fi\n"
-            + "if [ \"$1\" = logcat ]; then echo 'I/Z42Test: sample logcat line'; sleep 30; exit 0; fi\n"
+            + "if [ \"$1\" = logcat ]; then echo 'I/Z42Test: sample logcat line'; exec sleep 30; fi\n"
             + "if [ \"$1\" = pull ]; then mkdir -p \"$3\"; printf 'tomb' > \"$3/tombstone_00\"; exit 0; fi\n"
             + "exit 1\n");
         _makeExe(adb);
@@ -91,12 +93,21 @@ void _ciAndroidRunnerChecks(string root) {
         Environment.SetEnvironmentVariable("ADB_READY", "true");
         Environment.SetEnvironmentVariable("Z42_ANDROID_SMOKE", "1");
         string[] recorded = new string[]{ "" };
-        int noXmlRc = _ciTestAndroid(dir, adb, (string[] a) => {
+        string logcat = Path.Join(dir, "android-embed-logcat.txt");
+        Func<string[], int> runApp = (string[] a) => {
             recorded[0] = String.Join(" ", a);
+            // The fake app can finish before the background adb gets scheduled.
+            // Observe its first line before returning control to logcat cleanup.
+            Stopwatch timer = Stopwatch.StartNew();
+            while (!File.Exists(logcat) || !File.ReadAllText(logcat).Contains("sample logcat line")) {
+                _gateAssert(timer.Elapsed().TotalMilliseconds() < 5000, "fake adb did not emit a logcat line");
+                Thread.Sleep(10);
+            }
             return 0;
-        }, 2, 1, 10);
+        };
+        int noXmlRc = _ciTestAndroid(dir, adb, runApp, 2, 1, 0);
         _gateAssert(noXmlRc == 1 && recorded[0] == "android --filter z42.compression"
-            && File.ReadAllText(Path.Join(dir, "android-embed-logcat.txt")).Contains("sample logcat line")
+            && File.ReadAllText(logcat).Contains("sample logcat line")
             && File.Exists(Path.Join(dir, "android-tombstones/tombstone_00")),
             "ci test-android rejects missing JUnit XML while still capturing logcat and tombstones");
 
@@ -106,10 +117,7 @@ void _ciAndroidRunnerChecks(string root) {
         _scWrite(dir,
             "artifacts/intermediate/toolchain/workload/android/host/z42vm/build/outputs/androidTest-results/connected/TEST-emu.xml",
             "<testsuite tests=\"1\"/>\n");
-        int okRc = _ciTestAndroid(dir, adb, (string[] a) => {
-            recorded[0] = String.Join(" ", a);
-            return 0;
-        }, 2, 1, 10);
+        int okRc = _ciTestAndroid(dir, adb, runApp, 2, 1, 0);
         _gateAssert(okRc == 0 && recorded[0] == "android --shard 2/3",
             "ci test-android passes when JUnit XML is emitted on sharded run");
     } finally {

@@ -25,18 +25,19 @@ void test_silent_peer_handshake_timeout_is_io_exception() {
 
 [Test]
 void test_tls_connect_refused_is_socket_exception() {
-    var l = new TcpListener();
-    l.Bind("127.0.0.1", 0);
-    int port = l.LocalPort();
-    l.Stop();
-    bool caught = false;
+    // Keep the target port bound to an outbound socket until the probe finishes.
+    using var server = TcpListener.Create("127.0.0.1", 0);
+    using var owner = TcpClient.ConnectTo("127.0.0.1", server.LocalPort());
+    var local = owner.LocalEndPoint();
+    if (local == null) throw new InvalidOperationException("Connected TCP client has no local endpoint");
+    using var c = new TlsClient();
     try {
-        var c = new TlsClient();
-        c.Connect("127.0.0.1", port, 5000);
+        c.Connect("127.0.0.1", local.Port(), 5000);
     } catch (SocketException e) {
-        caught = e.SocketErrorCode == SocketError.ConnectionRefused;
+        Assert.Equal((int)SocketError.ConnectionRefused, (int)e.SocketErrorCode);
+        return;
     }
-    Assert.True(caught);
+    Assert.Fail("Expected the TCP connection to fail before the TLS handshake");
 }
 
 [Test]

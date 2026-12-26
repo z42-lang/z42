@@ -94,7 +94,7 @@ version = "0.1.0"
 
 **各 `kind` 的产物：**
 
-| kind | 产物 | 说明 |
+| kind | 产物（相对 `output_dir`，使用默认 `dist_dir`） | 说明 |
 |------|------|------|
 | `exe` | `dist/<name>.zpkg`（带入口） | 可执行程序；用到的依赖随产物部署 |
 | `lib` | `dist/<name>.zpkg` | 类库，由最终 exe 决定怎么部署 |
@@ -232,7 +232,13 @@ incremental = true     # 启用增量编译，默认 true
 
 **strip（剥离调试信息）**：没有独立的键或 CLI flag，**strip ≡ `--release`**。strip 时主 `<name>.zpkg` 不含 DBUG body，配套产出 `<name>.zsym` sidecar（zpkg 0.4 `SymOnly` flag，含 MDBG + BLID）。runtime 加载主 zpkg 后自动探测同目录 sidecar 并按 build_id 配对合并，缺失或不匹配时静默退化（trace 维持函数名 + 签名）。
 
-**产物输出：**
+**产物输出**
+
+下表中的路径相对 `output_dir`，假设未单独配置 `dist_dir` 和 `cache_dir`。
+独立工程默认使用工程根目录下的 `artifacts/<profile>/`。例如，`z42 build` 将包写到
+`artifacts/debug/dist/<name>.zpkg`，缓存写到 `artifacts/debug/.cache/`。
+`z42 build --release` 将包和调试符号写到 `artifacts/release/dist/`。
+工作区成员默认使用工作区根目录下的[集中产物目录](workspace-manifest.md#l65-workspacebuild-集中产物)。
 
 | pack 值 | strip（`--release`） | 产物 | 说明 |
 |---------|---------|------|------|
@@ -246,8 +252,6 @@ incremental = true     # 启用增量编译，默认 true
 > （debug 也一样）；成员显式写了 `pack = false` 则报错。per-member 布局（不带 `--output-dir`）不受影响。
 
 **增量编译**默认启用。连续构建同一工程时可以复用缓存。用 `z42 build --no-incremental` 强制本次全量编译，或在 `[build]` 设置 `incremental = false`。工作区构建同样支持这个开关。
-
-对于使用默认目录的独立工程，`z42 build` 将包写到 `dist/<name>.zpkg`，调试缓存写到 `artifacts/debug/.cache/`。工作区成员使用后文的[集中产物目录](workspace-manifest.md#l65-workspacebuild-集中产物)。
 
 ---
 

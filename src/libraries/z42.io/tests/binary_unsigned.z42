@@ -1,0 +1,149 @@
+namespace Z42IoBinaryUnsignedTests;
+
+using Std.Harness;
+using Std.IO;
+using Std.IO.Binary;
+
+// 独立于读写器的字节向量，所有值的最高位都为 1。
+byte[] wireBytes() {
+    return new byte[] {
+        (byte)0xDC, (byte)0xFE, (byte)0xFE, (byte)0xDC,
+        (byte)0xEF, (byte)0xCD, (byte)0xAB, (byte)0x89,
+        (byte)0x89, (byte)0xAB, (byte)0xCD, (byte)0xEF,
+        (byte)0x10, (byte)0x32, (byte)0x54, (byte)0x76,
+        (byte)0x98, (byte)0xBA, (byte)0xDC, (byte)0xFE,
+        (byte)0xFE, (byte)0xDC, (byte)0xBA, (byte)0x98,
+        (byte)0x76, (byte)0x54, (byte)0x32, (byte)0x10
+    };
+}
+
+void checkValues(BinaryReader r) {
+    Assert.Equal(0xFEDC, (int)r.ReadUInt16LE());
+    Assert.Equal(0xFEDC, (int)r.ReadUInt16BE());
+    Assert.Equal(2309737967L, (long)r.ReadUInt32LE());
+    Assert.Equal(2309737967L, (long)r.ReadUInt32BE());
+    Assert.True(r.ReadUInt64LE() == 0xFEDCBA9876543210ul);
+    Assert.True(r.ReadUInt64BE() == 0xFEDCBA9876543210ul);
+}
+
+void writeValues(BinaryWriter w) {
+    w.WriteUInt16LE((ushort)0xFEDC);
+    w.WriteUInt16BE((ushort)0xFEDC);
+    w.WriteUInt32LE((uint)2309737967L);
+    w.WriteUInt32BE((uint)2309737967L);
+    w.WriteUInt64LE(0xFEDCBA9876543210ul);
+    w.WriteUInt64BE(0xFEDCBA9876543210ul);
+}
+
+[Test]
+void reader_decodes_both_byte_orders() {
+    var r = new BinaryReader(wireBytes());
+    checkValues(r);
+    Assert.Equal(28, r.GetPosition());
+    Assert.True(r.EndOfStream());
+}
+
+[Test]
+void writer_emits_exact_bytes() {
+    var w = new BinaryWriter();
+    writeValues(w);
+    byte[] actual = w.ToArray();
+    byte[] expected = wireBytes();
+    Assert.Equal(expected.Length, actual.Length);
+    for (int i = 0; i < expected.Length; i++) { Assert.Equal((int)expected[i], (int)actual[i]); }
+}
+
+[Test]
+void zero_high_bit_and_max_round_trip() {
+    var w = new BinaryWriter();
+    w.WriteUInt16LE((ushort)0);
+    w.WriteUInt32BE((uint)0);
+    w.WriteUInt64LE(0ul);
+    w.WriteUInt16BE((ushort)32768);
+    w.WriteUInt32LE((uint)2147483648L);
+    w.WriteUInt64BE(0x8000000000000000ul);
+    w.WriteUInt16LE(UInt16.MaxValue);
+    w.WriteUInt32BE(UInt32.MaxValue);
+    w.WriteUInt64LE(UInt64.MaxValue);
+    var r = new BinaryReader(w.ToArray());
+    Assert.Equal(0, (int)r.ReadUInt16LE());
+    Assert.Equal(0L, (long)r.ReadUInt32BE());
+    Assert.True(r.ReadUInt64LE() == 0ul);
+    Assert.Equal(32768, (int)r.ReadUInt16BE());
+    Assert.Equal(2147483648L, (long)r.ReadUInt32LE());
+    Assert.True(r.ReadUInt64BE() == 0x8000000000000000ul);
+    Assert.Equal(65535, (int)r.ReadUInt16LE());
+    Assert.Equal(4294967295L, (long)r.ReadUInt32BE());
+    Assert.Equal("18446744073709551615", r.ReadUInt64LE().ToString());
+    Assert.True(r.EndOfStream());
+}
+
+[Test]
+void signed_and_unsigned_fields_share_the_cursor() {
+    using var stream = new MemoryStream();
+    var w = BinaryWriter.OverStream(stream);
+    w.WriteByte(7);
+    w.WriteInt16BE(-1);
+    w.WriteUInt32LE(UInt32.MaxValue);
+    w.WriteInt64BE(-1L);
+    stream.Seek(0L, SeekOrigin.Begin);
+    var r = BinaryReader.OverStream(stream);
+    Assert.Equal(7, r.ReadByte());
+    Assert.Equal(65535, (int)r.ReadUInt16BE());
+    Assert.Equal(-1, r.ReadInt32LE());
+    Assert.True(r.ReadUInt64BE() == UInt64.MaxValue);
+    Assert.Equal(15L, stream.Position());
+}
+
+class RecordingStream : Stream {
+    public int Calls;
+    public int[] Widths = new int[6];
+
+    public override bool CanWrite() { return true; }
+    public override void Write(byte[] buffer, int offset, int count) {
+        this.Widths[this.Calls] = count;
+        this.Calls++;
+    }
+}
+
+[Test]
+void borrowed_writer_emits_one_write_per_field() {
+    var s = new RecordingStream();
+    writeValues(BinaryWriter.OverStream(s));
+    Assert.Equal(6, s.Calls);
+    int[] expected = new int[] { 2, 2, 4, 4, 8, 8 };
+    for (int i = 0; i < expected.Length; i++) { Assert.Equal(expected[i], s.Widths[i]); }
+}
+
+class BytewiseStream : Stream {
+    private byte[] _data;
+    public int Consumed;
+
+    public BytewiseStream(byte[] data) { this._data = data; }
+    public override bool CanRead() { return true; }
+    public override int Read(byte[] buffer, int offset, int count) {
+        if (count == 0 || this.Consumed == this._data.Length) { return 0; }
+        buffer[offset] = this._data[this.Consumed];
+        this.Consumed++;
+        return 1;
+    }
+}
+
+[Test]
+void non_seekable_stream_accepts_short_reads() {
+    var s = new BytewiseStream(wireBytes());
+    checkValues(BinaryReader.OverStream(s));
+    Assert.Equal(28, s.Consumed);
+}
+
+[Test]
+void incomplete_fields_consume_only_available_bytes() {
+    for (int n = 0; n < 8; n++) {
+        var s = new BytewiseStream(new byte[n]);
+        var r = BinaryReader.OverStream(s);
+        Assert.Throws("EndOfStreamException", () => r.ReadUInt64LE());
+        Assert.Equal(n, s.Consumed);
+    }
+    Assert.Throws("EndOfStreamException", () => new BinaryReader(new byte[1]).ReadUInt16BE());
+    Assert.Throws("EndOfStreamException", () => new BinaryReader(new byte[3]).ReadUInt32LE());
+}
