@@ -1,5 +1,7 @@
 namespace Std.Threading;
 
+using Std.Time;
+
 /// 表示一个正在执行或已进入终态的异步并发任务句柄。
 public class Task : IDisposable {
     internal long      _id;
@@ -102,6 +104,12 @@ public class Task : IDisposable {
         Task.WaitTimeout(this, timeoutMs);
     }
 
+    /// 限时等待当前任务进入终态（`TimeSpan` 重载）；超时仅抛 `TimeoutException` 且不取消原任务。
+    /// @throws ArgumentOutOfRangeException `timeout` 为负时长时。
+    public void Wait(TimeSpan timeout) {
+        Task.WaitTimeout(this, Task._toNonNegativeMs(timeout, "timeout"));
+    }
+
     /// 返回带限时等待的包装任务；超时仅令等待方以 `TimeoutException` 失败，不取消原任务。
     /// @throws ArgumentOutOfRangeException `timeoutMs < -1` 时。
     public Task WaitAsync(long timeoutMs) {
@@ -112,6 +120,19 @@ public class Task : IDisposable {
         }
         Task src = this;
         return Task.__SpawnUnscoped(() => { Task.WaitTimeout(src, timeoutMs); });
+    }
+
+    /// 返回带 `TimeSpan` 限时等待的包装任务；超时仅令等待方以 `TimeoutException` 失败，不取消原任务。
+    /// @throws ArgumentOutOfRangeException `timeout` 为负时长时。
+    public Task WaitAsync(TimeSpan timeout) {
+        return this.WaitAsync(Task._toNonNegativeMs(timeout, "timeout"));
+    }
+
+    internal static long _toNonNegativeMs(TimeSpan duration, string paramName) {
+        long ns = duration.TotalNanoseconds();
+        if (ns < 0L) { throw new ArgumentOutOfRangeException(paramName); }
+        if (ns == 0L) { return 0L; }
+        return (ns + 999999L) / 1000000L;
     }
 
     // ── 零调度开销预结算任务工厂 ────────────────────────────────────────────
@@ -157,11 +178,23 @@ public class Task : IDisposable {
         return ScopeGuard.ForDeadline(prev);
     }
 
+    /// 在 `using` 作用域内设置相对截止超时（`TimeSpan` 重载），到期唤醒挂起等待并抛 `TimeoutException`。
+    /// @throws ArgumentOutOfRangeException `duration` 为负时长时。
+    public static ScopeGuard Timeout(TimeSpan duration) {
+        return Task.Timeout(Task._toNonNegativeMs(duration, "duration"));
+    }
+
     /// 直接挂起当前任务指定毫秒数（零 `Task` 对象分配）；期间响应取消与外层超时。
     /// @throws ArgumentOutOfRangeException `millis < 0` 时。
     public static void Sleep(long millis) {
         if (millis < 0) { throw new ArgumentOutOfRangeException("millis"); }
         Task._delay(millis);
+    }
+
+    /// 直接挂起当前任务指定时长（`TimeSpan` 重载，零 `Task` 对象分配）；期间响应取消与外层超时。
+    /// @throws ArgumentOutOfRangeException `duration` 为负时长时。
+    public static void Sleep(TimeSpan duration) {
+        Task.Sleep(Task._toNonNegativeMs(duration, "duration"));
     }
 
     /// 创建在指定毫秒后完成的定时器 `Task`（`millis == 0` 返回零分配 `CompletedTask`）。
@@ -172,6 +205,12 @@ public class Task : IDisposable {
         Task t = new Task();
         if (Task._delayTask(t, millis)) { return t; }
         return Task.__SpawnUnscoped(() => { Task._delay(millis); });
+    }
+
+    /// 创建在指定时长后完成的定时器 `Task`（`TimeSpan` 重载）。
+    /// @throws ArgumentOutOfRangeException `duration` 为负时长时。
+    public static Task Delay(TimeSpan duration) {
+        return Task.Delay(Task._toNonNegativeMs(duration, "duration"));
     }
 
     /// 当前执行上下文是否处于可安全异步挂起的受调度任务内（非普通线程、构造器、`[NoSuspend]` 或 FFI 回调）。
@@ -359,6 +398,119 @@ public class Task : IDisposable {
         return new TaskEachSequence<T>(tasks);
     }
 
+    /// 并发等待任意 `IEnumerable<Task>` 集合中的任务全部成功。
+    public static void WhenAllOf(IEnumerable<Task> tasks) {
+        TaskCombinators.WhenAllArray(Task._collectTasks(tasks));
+    }
+
+    /// 并发等待任意 `IEnumerable<Task<T>>` 集合中的带值任务全部成功，按输入顺序返回结果数组 `T[]`。
+    public static T[] WhenAllOf<T>(IEnumerable<Task<T>> tasks) {
+        return TaskCombinators.WhenAllTyped<T>(Task._collectTypedTasks<T>(tasks));
+    }
+
+    /// 等待任意 `IEnumerable<Task>` 集合中的任务全部进入终态，不抛出子任务自身异常。
+    public static void WhenAllSettledOf(IEnumerable<Task> tasks) {
+        TaskCombinators.WhenAllSettledArray(Task._collectTasks(tasks));
+    }
+
+    /// 等待任意 `IEnumerable<Task>` 集合中首个进入终态者并返回该胜出任务句柄；可选自动取消其余任务。
+    public static Task WhenAnyOf(IEnumerable<Task> tasks, bool cancelOthers = false) {
+        return TaskCombinators.WhenAnyArray(Task._collectTasks(tasks), cancelOthers);
+    }
+
+    /// 等待任意 `IEnumerable<Task<T>>` 集合中首个进入终态者并返回该胜出 `Task<T>` 句柄；可选自动取消其余任务。
+    public static Task<T> WhenAnyOf<T>(IEnumerable<Task<T>> tasks, bool cancelOthers = false) {
+        return TaskCombinators.WhenAnyTyped<T>(Task._collectTypedTasks<T>(tasks), cancelOthers);
+    }
+
+    /// 返回按任务实际完成顺序逐个产出已完成 `Task` 句柄的可枚举序列（集合版）。
+    public static TaskEachSequence WhenEachOf(IEnumerable<Task> tasks) {
+        return new TaskEachSequence(Task._collectTasks(tasks));
+    }
+
+    /// 返回按任务实际完成顺序逐个产出已完成 `Task<T>` 句柄的可枚举序列（集合版）。
+    public static TaskEachSequence<T> WhenEachOf<T>(IEnumerable<Task<T>> tasks) {
+        return new TaskEachSequence<T>(Task._collectTypedTasks<T>(tasks));
+    }
+
+    /// 有界并发映射：以不超过 `maxConcurrency` 的并发度对 `items` 逐项执行 `transform`，按输入顺序返回 `TOut[]`。
+    ///
+    /// 任一项失败或取消时，结构化作用域自动取消其余在途任务并抛出首个异常。
+    /// @throws ArgumentNullException `items` 或 `transform` 为 null 时。
+    /// @throws ArgumentOutOfRangeException `maxConcurrency < 1` 时。
+    public static TOut[] Map<TIn, TOut>(IEnumerable<TIn> items, int maxConcurrency, Func<TIn, TOut> transform) {
+        if (items == null) { throw new ArgumentNullException("items"); }
+        if (transform == null) { throw new ArgumentNullException("transform"); }
+        if (maxConcurrency < 1) { throw new ArgumentOutOfRangeException("maxConcurrency"); }
+        TIn[] input = new TIn[8];
+        int n = 0;
+        foreach (TIn item in items) {
+            if (n == input.Length) {
+                TIn[] grown = new TIn[input.Length * 2];
+                for (int k = 0; k < n; k = k + 1) { grown[k] = input[k]; }
+                input = grown;
+            }
+            input[n] = item;
+            n = n + 1;
+        }
+        TOut[] results = new TOut[n];
+        if (n == 0) { return results; }
+        var sem = new Semaphore(maxConcurrency, maxConcurrency);
+        using (var scope = Task.Scope()) {
+            for (int i = 0; i < n; i = i + 1) {
+                int idx = i;
+                TIn val = input[idx];
+                scope.Spawn(() => {
+                    using var _ = sem.Acquire();
+                    results[idx] = transform(val);
+                });
+            }
+        }
+        return results;
+    }
+
+    private static Task[] _collectTasks(IEnumerable<Task> tasks) {
+        if (tasks == null) { throw new ArgumentNullException("tasks"); }
+        Task[] buf = new Task[8];
+        int n = 0;
+        foreach (Task t in tasks) {
+            if (n == buf.Length) {
+                Task[] grown = new Task[buf.Length * 2];
+                for (int k = 0; k < n; k = k + 1) { grown[k] = buf[k]; }
+                buf = grown;
+            }
+            buf[n] = t;
+            n = n + 1;
+        }
+        if (n == buf.Length) { return buf; }
+        Task[] arr = new Task[n];
+        for (int i = 0; i < n; i = i + 1) {
+            arr[i] = buf[i];
+        }
+        return arr;
+    }
+
+    private static Task<T>[] _collectTypedTasks<T>(IEnumerable<Task<T>> tasks) {
+        if (tasks == null) { throw new ArgumentNullException("tasks"); }
+        Task<T>[] buf = new Task<T>[8];
+        int n = 0;
+        foreach (Task<T> t in tasks) {
+            if (n == buf.Length) {
+                Task<T>[] grown = new Task<T>[buf.Length * 2];
+                for (int k = 0; k < n; k = k + 1) { grown[k] = buf[k]; }
+                buf = grown;
+            }
+            buf[n] = t;
+            n = n + 1;
+        }
+        if (n == buf.Length) { return buf; }
+        Task<T>[] arr = new Task<T>[n];
+        for (int i = 0; i < n; i = i + 1) {
+            arr[i] = buf[i];
+        }
+        return arr;
+    }
+
     internal static void _checkWaitCode(int w) { TaskCombinators.CheckWaitCode(w); }
 
     internal static void _checkAnyWaitCode(long w) { TaskCombinators.CheckAnyWaitCode(w); }
@@ -494,6 +646,12 @@ public sealed class Task<T> : Task {
         }
         Task<T> src = this;
         return Task.__SpawnUnscoped<T>(() => src._waitWithTimeout(timeoutMs));
+    }
+
+    /// 返回带 `TimeSpan` 限时等待的强类型包装任务；超时仅令等待方抛 `TimeoutException`，不取消原任务。
+    /// @throws ArgumentOutOfRangeException `timeout` 为负时长时。
+    public Task<T> WaitAsync(TimeSpan timeout) {
+        return this.WaitAsync(Task._toNonNegativeMs(timeout, "timeout"));
     }
 
     private T _waitWithTimeout(long timeoutMs) {

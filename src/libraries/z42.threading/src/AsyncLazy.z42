@@ -1,0 +1,99 @@
+namespace Std.Threading;
+
+/// 并发安全的异步惰性初始化容器：首次访问时执行工厂并缓存结果，并发调用方自动去重共享同一计算。
+///
+/// 工厂函数可自由挂起（异步 I/O、等待任务等）而不阻塞载体线程；
+/// `retryOnFailure = true` 时失败不缓存，后续调用可重新尝试初始化。
+public sealed class AsyncLazy<T> {
+    private readonly Semaphore _lock;
+    private readonly bool _retryOnFailure;
+    private Func<T>? _factory;
+    private Task<T>? _inFlight;
+    private T _value;
+    private Exception? _fault;
+    private int _phase; // 0 = uninitialized, 1 = initializing, 2 = succeeded, 3 = faulted
+
+    /// 用初始化工厂 `valueFactory` 构造 `AsyncLazy<T>`。
+    /// @throws ArgumentNullException `valueFactory` 为 null 时。
+    public AsyncLazy(Func<T> valueFactory, bool retryOnFailure = false) {
+        if (valueFactory == null) {
+            throw new ArgumentNullException("valueFactory");
+        }
+        this._lock = new Semaphore(1, 1);
+        this._retryOnFailure = retryOnFailure;
+        this._factory = valueFactory;
+        this._inFlight = null;
+        this._value = default(T);
+        this._fault = null;
+        this._phase = 0;
+    }
+
+    /// 是否已成功完成初始化并缓存了结果。
+    public bool IsValueCreated {
+        get {
+            using var _ = this._lock.Acquire();
+            return this._phase == 2;
+        }
+    }
+
+    /// 获取初始化值；若尚未初始化则触发或加入进行中的异步初始化，并传播工厂异常。
+    public T GetValue() {
+        Task<T>? shared = null;
+        TaskPromise<T>? leaderPromise = null;
+        Func<T>? factory = null;
+
+        using (var _ = this._lock.Acquire()) {
+            if (this._phase == 2) {
+                return this._value;
+            }
+            if (this._phase == 3) {
+                Exception? cachedFault = this._fault;
+                if (cachedFault != null) { throw cachedFault; }
+            }
+            if (this._phase == 1) {
+                shared = this._inFlight;
+            } else {
+                this._phase = 1;
+                factory = this._factory;
+                leaderPromise = new TaskPromise<T>();
+                this._inFlight = leaderPromise.Task;
+            }
+        }
+
+        if (shared != null) {
+            return shared.Result();
+        }
+
+        T computed = default(T);
+        Exception? err = null;
+        try {
+            if (factory != null) {
+                computed = factory();
+            }
+        } catch (Exception e) {
+            err = e;
+        }
+
+        using (var _ = this._lock.Acquire()) {
+            this._inFlight = null;
+            if (err == null) {
+                this._value = computed;
+                this._phase = 2;
+                this._factory = null;
+            } else if (this._retryOnFailure) {
+                this._phase = 0;
+            } else {
+                this._fault = err;
+                this._phase = 3;
+                this._factory = null;
+            }
+        }
+
+        if (err == null) {
+            if (leaderPromise != null) { leaderPromise.TrySetResult(computed); }
+            return computed;
+        }
+        if (leaderPromise != null) { leaderPromise.TrySetException(err); }
+        throw err;
+    }
+}
