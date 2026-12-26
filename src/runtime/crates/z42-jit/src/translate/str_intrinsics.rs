@@ -9,7 +9,7 @@ const STR_INTRINSICS_SUPPORTED: bool = cfg!(target_pointer_width = "64");
 fn intrinsic_argc(k: IrStrIntrinsic) -> usize {
     match k {
         IrStrIntrinsic::Length | IrStrIntrinsic::ByteLength => 1,
-        IrStrIntrinsic::CharAt => 2,
+        IrStrIntrinsic::CharAt | IrStrIntrinsic::IndexOf => 2,
         IrStrIntrinsic::None => 0,
     }
 }
@@ -25,8 +25,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             return None;
         }
         let ok = args.len() == intrinsic_argc(k)
-            && (matches!(k, IrStrIntrinsic::Length | IrStrIntrinsic::ByteLength)
-                || idx_int_ok(self.reg_types, args[1]));
+            && (k != IrStrIntrinsic::CharAt || idx_int_ok(self.reg_types, args[1]));
         ok.then_some(k)
     }
 
@@ -45,7 +44,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             return None;
         }
         let ok = args.len() + 1 == intrinsic_argc(k)
-            && args.first().is_none_or(|&i| idx_int_ok(self.reg_types, i));
+            && (k != IrStrIntrinsic::CharAt
+                || args.first().is_none_or(|&i| idx_int_ok(self.reg_types, i)));
         ok.then_some(k)
     }
 
@@ -115,6 +115,39 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     .uload8(types::I32, flags, at, self.layout.str_data_offset);
                 let dst_addr = reg_addr(self.builder, self.regs_base, dst);
                 store_const_tag(self.builder, dst_addr, TAG_CHAR, byte);
+            }
+            IrStrIntrinsic::IndexOf => {
+                let needle_addr = reg_addr(self.builder, self.regs_base, operands[1]);
+                let n_tag = load_tag(self.builder, needle_addr);
+                let n_is_str = self
+                    .builder
+                    .ins()
+                    .icmp_imm_s(IntCC::Equal, n_tag, TAG_STR as i64);
+                self.continue_if(n_is_str, slow_blk);
+                let n_bits = load_payload_i64(self.builder, needle_addr);
+                let n_hdr = self
+                    .builder
+                    .ins()
+                    .band_imm_s(n_bits, self.layout.str_handle_addr_mask as i64);
+                let n_len = self
+                    .builder
+                    .ins()
+                    .load(types::I32, flags, n_hdr, self.layout.str_len_offset);
+                let h_len32 = self.builder.ins().ireduce(types::I32, len);
+                let h_data = self
+                    .builder
+                    .ins()
+                    .iadd_imm_s(hdr, self.layout.str_data_offset as i64);
+                let n_data = self
+                    .builder
+                    .ins()
+                    .iadd_imm_s(n_hdr, self.layout.str_data_offset as i64);
+                let call = self
+                    .builder
+                    .ins()
+                    .call(self.hr_str_index_of, &[h_data, h_len32, n_data, n_len]);
+                let res = self.builder.inst_results(call)[0];
+                self.store_promoted_or_i64(dst, res);
             }
             IrStrIntrinsic::None => {}
         }

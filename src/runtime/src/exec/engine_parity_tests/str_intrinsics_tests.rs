@@ -33,6 +33,9 @@ const EQ_STR: usize = 9;
 const NE_STR: usize = 10;
 const EQ_STR_BR: usize = 11;
 const NE_STR_BR: usize = 12;
+const INDEX_OF: usize = 13;
+const INDEX_OF_VCALL: usize = 14;
+const INDEX_OF_CALL: usize = 15;
 
 fn func(name: &str, params: usize, regs: &[IrType], instr: Instruction, ret: u32) -> Function {
     Function::new(crate::zpkg::ir::Function {
@@ -157,6 +160,9 @@ fn module() -> Module {
         func("T.Ne", 2, &[Str, Str, Bool], Instruction::Ne { dst: 2, a: 0, b: 1 }, 2),
         func_cmp_branch("T.EqBr", Instruction::Eq { dst: 2, a: 0, b: 1 }),
         func_cmp_branch("T.NeBr", Instruction::Ne { dst: 2, a: 0, b: 1 }),
+        func("Std.String.IndexOf", 2, &[Str, Str, I64], builtin(2, "__str_index_of", &[0, 1]), 2),
+        func("T.IndexOfV", 2, &[Str, Str, I64], vcall(2, 0, "IndexOf", &[1]), 2),
+        func("T.IndexOfC", 2, &[Str, Str, I64], call(2, "Std.String.IndexOf", &[0, 1]), 2),
     ];
     let func_index = functions.iter().enumerate().map(|(i, f)| (f.name.clone(), i)).collect();
     let mut type_registry = rustc_hash::FxHashMap::default();
@@ -222,7 +228,7 @@ fn run_jit(m: &Module, idx: usize, args: &[Value], init_pending: bool) -> (Strin
         Ok(ExecOutcome::Suspended) => "suspended".into(),
         Err(e) => thrown(&e.to_string()),
     };
-    let slow = [GET_LENGTH, CHAR_AT, GET_ITEM, GET_BYTE_LENGTH]
+    let slow = [GET_LENGTH, CHAR_AT, GET_ITEM, GET_BYTE_LENGTH, INDEX_OF]
         .iter()
         .any(|&w| slot_probe(&vm, w).0 > 0)
         || crate::exec::services::dispatch_vcall_slow_hits() > vcall_before;
@@ -372,11 +378,44 @@ fn static_call_with_a_pending_package_init_keeps_the_barrier_path() {
 }
 
 #[test]
+fn index_of_inline_on_ascii_both_call_shapes() {
+    for f in [INDEX_OF_VCALL, INDEX_OF_CALL] {
+        check(f, &[s("hello world"), s("world")], true, "I64(6)");
+        check(f, &[s("hello world"), s("xyz")], true, "I64(-1)");
+        check(f, &[s("hello"), s("")], true, "I64(0)");
+        check(f, &[s(""), s("")], true, "I64(0)");
+        check(f, &[s(""), s("a")], true, "I64(-1)");
+        check(f, &[s("aaaaaaab"), s("aab")], true, "I64(5)");
+    }
+}
+
+#[test]
+fn index_of_non_ascii_takes_the_helper() {
+    for f in [INDEX_OF_VCALL, INDEX_OF_CALL] {
+        check(f, &[s("héllo world"), s("world")], false, "I64(6)");
+        check(f, &[s("hello 你好"), s("你好")], false, "I64(6)");
+        check(f, &[s("héllo"), s("xyz")], false, "I64(-1)");
+    }
+}
+
+#[test]
+fn index_of_null_throws_identically() {
+    let m = module();
+    for f in [INDEX_OF_VCALL, INDEX_OF_CALL] {
+        let interp = run_interp(&m, f, &[Value::Null, s("a")]);
+        assert_eq!(run_jit(&m, f, &[Value::Null, s("a")], false).0, interp);
+        let interp2 = run_interp(&m, f, &[s("hello"), Value::Null]);
+        assert_eq!(run_jit(&m, f, &[s("hello"), Value::Null], false).0, interp2);
+    }
+}
+
+#[test]
 fn recognition_is_by_forwarded_builtin() {
     let id = |n| test_catalog().id_of(n).expect("builtin").0;
     assert_eq!(StrIntrinsic::of_builtin(id("__str_length"), test_catalog()), Some(StrIntrinsic::Length));
     assert_eq!(StrIntrinsic::of_builtin(id("__str_char_at"), test_catalog()), Some(StrIntrinsic::CharAt));
     assert_eq!(StrIntrinsic::of_builtin(id("__str_byte_length"), test_catalog()), Some(StrIntrinsic::ByteLength));
+    assert_eq!(StrIntrinsic::of_builtin(id("__str_index_of"), test_catalog()), Some(StrIntrinsic::IndexOf));
 }
 
 /// The native view of a handle (`object::string::jit_layout`) reads what the Rust accessors do.

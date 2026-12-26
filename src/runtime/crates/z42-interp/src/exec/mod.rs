@@ -2,6 +2,7 @@
 
 mod error;
 mod fast_mem;
+mod fast_str;
 mod instr;
 mod ir_loop;
 pub(crate) mod bytecode;
