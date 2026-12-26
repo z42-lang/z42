@@ -14,15 +14,23 @@ enum StringCache {
     Sparse(FxHashMap<u32, Arc<str>>),
 }
 
+// Limit the scratch array initialized and dropped for each lazy function.
+// Divide the byte budget first so a large pool length cannot overflow.
+const MAX_DENSE_BODY_SLOTS: usize = 128 * 1024 / std::mem::size_of::<Option<Arc<str>>>();
+
 impl SharedStrPool {
     pub(super) fn new(pool_len: usize) -> Self {
         Self { cache: StringCache::Dense(vec![None; pool_len]), unresolved: None }
     }
 
-    /// A lazy body sees the entire package's indices but touches only its own operands.
-    /// Avoid allocating and dropping a package-sized vector for each function.
-    pub(super) fn for_body() -> Self {
-        Self { cache: StringCache::Sparse(FxHashMap::default()), unresolved: None }
+    /// Keep direct indexing for small pools. A single function in a large
+    /// package only needs to intern the indices used by its own operands.
+    pub(super) fn for_body(pool_len: usize) -> Self {
+        if pool_len <= MAX_DENSE_BODY_SLOTS {
+            Self::new(pool_len)
+        } else {
+            Self { cache: StringCache::Sparse(FxHashMap::default()), unresolved: None }
+        }
     }
 
     #[inline]
