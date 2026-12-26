@@ -59,12 +59,13 @@ public class UdpClient : IDisposable {
         if (this._disposed) {
             throw new SocketClosedException();
         }
+        string targetHost = this._resolveTargetHost(remoteHost);
         if (!this._bound) {
-            this._autoBindFor(remoteHost);
+            this._autoBindFor(targetHost);
         }
         while (true) {
             Cancellation.ThrowIfRequested();
-            int n = UdpSocketNative.TrySend(this._slotId, data, 0, length, remoteHost, remotePort);
+            int n = UdpSocketNative.TrySend(this._slotId, data, 0, length, targetHost, remotePort);
             if (n >= 0) {
                 return n;
             }
@@ -261,6 +262,30 @@ public class UdpClient : IDisposable {
         if (!this._bound) {
             throw new InvalidOperationException(msg);
         }
+    }
+
+    private string _resolveTargetHost(string remoteHost) {
+        if (remoteHost == null || remoteHost.Length == 0 || IPAddress.TryParse(remoteHost) != null) {
+            return remoteHost;
+        }
+        IPAddress[] addrs = Dns.GetHostAddresses(remoteHost);
+        if (addrs.Length == 0) {
+            return remoteHost;
+        }
+        if (this._bound && this._bindHost != null) {
+            IPAddress? boundIp = IPAddress.TryParse(this._bindHost);
+            if (boundIp != null) {
+                bool wantV6 = boundIp.IsIPv6();
+                int i = 0;
+                while (i < addrs.Length) {
+                    if (addrs[i].IsIPv6() == wantV6) {
+                        return addrs[i].ToString();
+                    }
+                    i = i + 1;
+                }
+            }
+        }
+        return addrs[0].ToString();
     }
 
     private void _autoBindFor(string remoteHost) {

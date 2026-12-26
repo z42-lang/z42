@@ -17,9 +17,65 @@ use std::cell::RefCell;
 // (inner capture sees inner output only; outer sees outer pre + post but
 // not inner). See 变更 extend-z42-test-library scenario 5.
 
+use parking_lot::Mutex;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::LazyLock;
+
 thread_local! {
     static STDOUT_SINKS: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
     static STDERR_SINKS: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
+}
+
+static ACTIVE_TASK_SINKS: AtomicUsize = AtomicUsize::new(0);
+static TASK_STDOUT_SINKS: LazyLock<Mutex<HashMap<u64, Vec<Vec<u8>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static TASK_STDERR_SINKS: LazyLock<Mutex<HashMap<u64, Vec<Vec<u8>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn push_task_sink(stream: Stream, tid: u64) {
+    let map = match stream {
+        Stream::Stdout => &TASK_STDOUT_SINKS,
+        Stream::Stderr => &TASK_STDERR_SINKS,
+    };
+    map.lock().entry(tid).or_default().push(Vec::new());
+    ACTIVE_TASK_SINKS.fetch_add(1, Ordering::Release);
+}
+
+fn take_task_sink(stream: Stream, tid: u64) -> Vec<u8> {
+    let map = match stream {
+        Stream::Stdout => &TASK_STDOUT_SINKS,
+        Stream::Stderr => &TASK_STDERR_SINKS,
+    };
+    let mut g = map.lock();
+    let popped = g.get_mut(&tid).and_then(|stack| stack.pop());
+    if g.get(&tid).is_some_and(|stack| stack.is_empty()) {
+        g.remove(&tid);
+    }
+    drop(g);
+    if popped.is_some() {
+        ACTIVE_TASK_SINKS.fetch_sub(1, Ordering::AcqRel);
+    }
+    popped.unwrap_or_default()
+}
+
+fn try_capture_task_sink(tid: u64, stream: Stream, text: &str, append_newline: bool) -> bool {
+    if tid == 0 || ACTIVE_TASK_SINKS.load(Ordering::Acquire) == 0 {
+        return false;
+    }
+    let map = match stream {
+        Stream::Stdout => &TASK_STDOUT_SINKS,
+        Stream::Stderr => &TASK_STDERR_SINKS,
+    };
+    let mut g = map.lock();
+    if let Some(top) = g.get_mut(&tid).and_then(|stack| stack.last_mut()) {
+        top.extend_from_slice(text.as_bytes());
+        if append_newline {
+            top.push(b'\n');
+        }
+        return true;
+    }
+    false
 }
 
 fn dispatch_host_sink(ctx: &VmContext, text: &str, append_newline: bool, stream: Stream) -> bool {
@@ -49,13 +105,16 @@ enum Stream {
 /// pipe whose reader stalls fills up — and that part is returned as a [`Blocking`] write,
 /// run parked.
 fn route(ctx: &VmContext, stream: Stream, text: String, append_newline: bool) -> Blocking<()> {
+    if dispatch_host_sink(ctx, &text, append_newline, stream) {
+        return Blocking::ready(());
+    }
+    if try_capture_task_sink(ctx.exec().current_task_id(), stream, &text, append_newline) {
+        return Blocking::ready(());
+    }
     let sinks = match stream {
         Stream::Stdout => &STDOUT_SINKS,
         Stream::Stderr => &STDERR_SINKS,
     };
-    if dispatch_host_sink(ctx, &text, append_newline, stream) {
-        return Blocking::ready(());
-    }
     let captured = sinks.with(|sinks| match sinks.borrow_mut().last_mut() {
         Some(top) => {
             top.extend_from_slice(text.as_bytes());
@@ -170,20 +229,49 @@ pub(crate) mod typed {
 
 #[z42_rs::builtins]
 pub(crate) mod harness {
+    use super::{push_task_sink, take_task_sink, Stream};
+    use crate::vm::VmContext;
+
     #[builtin(name = "__test_io_install_stdout_sink")]
-    pub(crate) fn test_io_install_stdout_sink() { super::push_stdout_sink() }
+    pub(crate) fn test_io_install_stdout_sink(ctx: &VmContext) {
+        let tid = ctx.exec().current_task_id();
+        if tid != 0 {
+            push_task_sink(Stream::Stdout, tid);
+        } else {
+            super::push_stdout_sink();
+        }
+    }
 
     #[builtin(name = "__test_io_take_stdout_buffer")]
-    pub(crate) fn test_io_take_stdout_buffer() -> String {
-        String::from_utf8_lossy(&super::take_stdout_sink()).into_owned()
+    pub(crate) fn test_io_take_stdout_buffer(ctx: &VmContext) -> String {
+        let tid = ctx.exec().current_task_id();
+        let bytes = if tid != 0 {
+            take_task_sink(Stream::Stdout, tid)
+        } else {
+            super::take_stdout_sink()
+        };
+        String::from_utf8_lossy(&bytes).into_owned()
     }
 
     #[builtin(name = "__test_io_install_stderr_sink")]
-    pub(crate) fn test_io_install_stderr_sink() { super::push_stderr_sink() }
+    pub(crate) fn test_io_install_stderr_sink(ctx: &VmContext) {
+        let tid = ctx.exec().current_task_id();
+        if tid != 0 {
+            push_task_sink(Stream::Stderr, tid);
+        } else {
+            super::push_stderr_sink();
+        }
+    }
 
     #[builtin(name = "__test_io_take_stderr_buffer")]
-    pub(crate) fn test_io_take_stderr_buffer() -> String {
-        String::from_utf8_lossy(&super::take_stderr_sink()).into_owned()
+    pub(crate) fn test_io_take_stderr_buffer(ctx: &VmContext) -> String {
+        let tid = ctx.exec().current_task_id();
+        let bytes = if tid != 0 {
+            take_task_sink(Stream::Stderr, tid)
+        } else {
+            super::take_stderr_sink()
+        };
+        String::from_utf8_lossy(&bytes).into_owned()
     }
 }
 

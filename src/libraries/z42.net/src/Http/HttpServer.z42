@@ -53,10 +53,11 @@ public class HttpServer : IDisposable {
         this._conns = new Mutex<List<_ActiveHttpConn>>(new List<_ActiveHttpConn>());
     }
 
-    /// 绑定明文 HTTP 到 `host:port`（`port = 0` 由 OS 分配临时端口）。
+    /// 绑定明文 HTTP 到 `host:port`（默认开启 `SO_REUSEADDR`；`port = 0` 由 OS 分配临时端口）。
     public void Bind(string host, int port) {
         this._ensureCanBind();
         var lis = new TcpListener();
+        lis.SetReuseAddress(true);
         lis.Bind(host, port);
         this._listener = lis;
         this._localPort = lis.LocalPort();
@@ -267,9 +268,7 @@ public class HttpServer : IDisposable {
             int requestsHandled = 0;
             while (true) {
                 bool isSubsequent = requestsHandled > 0;
-                if (isSubsequent) {
-                    if (!this._enterIdleOrStop(tracker, tcp, tls)) { break; }
-                }
+                if (!this._enterIdleOrStop(tracker, tcp, tls)) { break; }
                 var ctx = this._readAndDispatchOne(
                     owner, tcp, tls, stream, lr, tracker, handler,
                     allowKeepAlive && !this._stopped.Load(), isSubsequent);
@@ -310,7 +309,7 @@ public class HttpServer : IDisposable {
         try {
             HttpRequest? req = _HttpRequestParser.ReadRequestWithLimits(
                 stream, lr, this._maxHeaderBytes, this._maxBodyBytes, allowCleanEof, this._streamRequestBodies);
-            this._markBusy(tracker, tcp, tls, allowCleanEof);
+            this._markBusy(tracker, tcp, tls);
             if (req == null) {
                 return null;
             }
@@ -365,15 +364,13 @@ public class HttpServer : IDisposable {
         return true;
     }
 
-    private void _markBusy(_ActiveHttpConn tracker, TcpClient? tcp, TlsClient? tls, bool hadIdleTimeout) {
-        if (hadIdleTimeout) {
-            tracker.State.CompareExchange(_ActiveHttpConn.StateIdle, _ActiveHttpConn.StateBusy);
-            if (this._idleTimeoutMs > 0) {
-                try {
-                    if (tcp != null) { tcp.SetReadTimeout(0); }
-                    if (tls != null) { tls.SetReadTimeout(0); }
-                } catch (Exception e) { }
-            }
+    private void _markBusy(_ActiveHttpConn tracker, TcpClient? tcp, TlsClient? tls) {
+        tracker.State.CompareExchange(_ActiveHttpConn.StateIdle, _ActiveHttpConn.StateBusy);
+        if (this._idleTimeoutMs > 0) {
+            try {
+                if (tcp != null) { tcp.SetReadTimeout(0); }
+                if (tls != null) { tls.SetReadTimeout(0); }
+            } catch (Exception e) { }
         }
     }
 

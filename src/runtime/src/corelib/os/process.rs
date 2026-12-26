@@ -364,15 +364,31 @@ fn wait_with_timeout_and_cancel(
 
 /// Wait for a spawned child and drain any piped stdout / stderr concurrently so even a single
 /// redirected pipe producing >64 KB cannot deadlock on a full OS pipe buffer.
-pub(crate) fn wait_and_drain(
-    mut child: Child, stdout: Option<Pipe<ChildStdout>>, stderr: Option<Pipe<ChildStderr>>,
+/// Honors cooperative task cancellation by terminating and reaping the child process tree.
+pub(crate) fn wait_and_drain_cancellable(
+    mut child: Child,
+    stdout: Option<Pipe<ChildStdout>>,
+    stderr: Option<Pipe<ChildStderr>>,
+    tree: &crate::pal::process::ProcessTree,
+    can_cancel: bool,
+    is_canceled: &dyn Fn() -> bool,
 ) -> Result<RunOutput, BuiltinError> {
     let h_o = stdout.map(|o| std::thread::spawn(move || read_all(&mut *o.lock())));
     let h_e = stderr.map(|e| std::thread::spawn(move || read_all(&mut *e.lock())));
-    let status = child.wait()?;
+    let outcome = wait_with_timeout_and_cancel(&mut child, -1, tree, can_cancel, is_canceled)?;
     let out_bytes = h_o.map(|h| h.join().unwrap_or_default()).unwrap_or_default();
     let err_bytes = h_e.map(|h| h.join().unwrap_or_default()).unwrap_or_default();
-    Ok(RunOutput { status, stdout: out_bytes, stderr: err_bytes })
+    match outcome {
+        WaitOutcome::Exited(status) => Ok(RunOutput { status, stdout: out_bytes, stderr: err_bytes }),
+        WaitOutcome::Canceled => Err(BuiltinError::Exception {
+            class: "Std.OperationCanceledException",
+            message: "The process wait was canceled.".into(),
+        }),
+        WaitOutcome::TimedOut => Err(BuiltinError::Exception {
+            class: "Std.TimeoutException",
+            message: "The process wait timed out.".into(),
+        }),
+    }
 }
 
 /// Drain the stdout / stderr readers into byte vecs (after the child exited).
@@ -495,7 +511,7 @@ pub(crate) mod typed {
         }).then(|ctx: &VmContext, slot| Ok(super::state(ctx)?.slots.insert_new(slot) as i64))
     }
 
-    /// `ProcessHandle.Wait()` — consumes the slot; the wait + drain run parked.
+    /// `ProcessHandle.Wait()` — consumes the slot; the wait + drain run parked and honor task cancellation.
     #[builtin(name = "__process_wait")]
     pub(crate) fn process_wait(ctx: &VmContext, slot: i64) -> Result<Blocking<RunOutput>, BuiltinError> {
         let mut s = super::state(ctx)?.slots.take(slot as u64).ok_or_else(|| handle_invalid(None, slot))?;
@@ -503,7 +519,19 @@ pub(crate) mod typed {
         // Close our stdin end first — a child reading its stdin to EOF would deadlock us.
         drop(s.stdin_writer.take());
         let (out, err) = (s.stdout_reader.take(), s.stderr_reader.take());
-        Ok(Blocking::new(move || super::wait_and_drain(child, out, err)))
+        let tree = s.tree;
+        let cancel_node_id = ctx.core().exec().task_runtime.current_cancel_node(ctx.exec());
+        let task_rt = ctx.core().exec().task_runtime.clone();
+        Ok(Blocking::new(move || {
+            super::wait_and_drain_cancellable(
+                child,
+                out,
+                err,
+                &tree,
+                cancel_node_id != 0,
+                &|| task_rt.cancellation().is_canceled(cancel_node_id),
+            )
+        }))
     }
 
     /// `TryWait()` — null while the child runs; once it exited, consumes the slot.

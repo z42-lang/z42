@@ -192,13 +192,16 @@ impl TaskRuntime {
         if self.ready.flush_local(exec) {
             self.worker_pool.ensure_worker();
         }
-        if exec.scheduler_worker_id().is_some() && !exec.is_scheduler_idle_park() {
+        if exec.is_pool_worker()
+            && !exec.is_scheduler_idle_park()
+            && exec.try_enter_worker_blocking()
+        {
             self.worker_pool.on_worker_blocking_enter();
         }
     }
 
     pub(crate) fn on_mutator_park_exit(&self, exec: &crate::exec::ThreadExecState) {
-        if exec.scheduler_worker_id().is_some() && !exec.is_scheduler_idle_park() {
+        if exec.try_exit_worker_blocking() {
             self.worker_pool.on_worker_blocking_exit();
         }
     }
