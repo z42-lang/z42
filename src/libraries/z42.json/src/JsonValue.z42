@@ -47,6 +47,7 @@ public class JsonValue {
     internal static readonly JsonValue _falseSingleton = JsonValue.MakeBool(false);
     internal static readonly JsonValue _emptyStringSingleton = JsonValue.MakeString("");
     internal static readonly JsonValue[] _smallInts = JsonValue.MakeSmallInts();
+    internal static readonly JsonValue[] _negSmallInts = JsonValue.MakeNegSmallInts();
     internal static readonly JsonValue[] _asciiCharValues = JsonValue.MakeAsciiCharValues();
 
     private static JsonValue MakeNull() { JsonValue v = new JsonValue(); v._kind = 0; return v; }
@@ -58,6 +59,16 @@ public class JsonValue {
             JsonValue v = new JsonValue();
             v._kind = 2;
             v._long = (long)i;
+            cache[i] = v;
+        }
+        return cache;
+    }
+    private static JsonValue[] MakeNegSmallInts() {
+        JsonValue[] cache = new JsonValue[65];
+        for (int i = 1; i <= 64; i++) {
+            JsonValue v = new JsonValue();
+            v._kind = 2;
+            v._long = (long)(0 - i);
             cache[i] = v;
         }
         return cache;
@@ -160,6 +171,7 @@ public class JsonValue {
     /// 构造一个值为 `n` 的 Long 值。
     public static JsonValue OfLong(long n) {
         if (n >= 0L && n <= 512L) { return JsonValue._smallInts[(int)n]; }
+        if (n < 0L && n >= -64L) { return JsonValue._negSmallInts[(int)(0L - n)]; }
         JsonValue v = new JsonValue();
         v._kind = 2;
         v._long = n;
