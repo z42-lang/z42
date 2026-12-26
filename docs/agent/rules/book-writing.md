@@ -1,8 +1,8 @@
 # book 写作规范
 
-> 本文件管成章、导航、页型与示例写法。内容归属、链接方向、文档同步与当前状态规则统一见
-> [doc-system.md](doc-system.md)；延后项格式见 [philosophy.md](philosophy.md#延后特性管理必须遵守)，
-> 手册规划见 [learn/OUTLINE.md](../../learn/OUTLINE.md)。
+> 本文件管 `reference` 与 `internals` 的成章、导航、页型与写法。内容归属、链接方向、文档同步与当前状态规则见
+> [doc-system.md](doc-system.md)；延后项格式见 [philosophy.md](philosophy.md#延后特性管理必须遵守)；
+> 编写 `learn` 章节与配套 `examples/` 见 [learn-chapter](../skills/learn-chapter/SKILL.md)。
 
 ## 成章与导航
 
@@ -11,7 +11,7 @@
 - 侧栏的子页表达主题上的从属关系。文件路径按稳定的主题命名，方便调整阅读顺序时沿用已有链接。
 - 新增、移动或改名时，按 [doc-system 的文档同步规则](doc-system.md#书页与导航同步)核对入口和引用。
 
-## 第一部分：reference / internals
+## reference 与 internals 页型与写法
 
 ### 页型与页头
 
@@ -97,59 +97,3 @@ z42 代码使用 `z42` 标注，IR / 输出用对应格式或 `text`。行为变
 - 机制页优先用稳定概念和公开符号定位实现。目录入口交给 README，私有文件清单用符号索引查询。确需精确指路时写可校验的仓库路径，不写行号。
 - 写代码读不出的机制与理由，不逐句复述实现；入口用法与文件清单链接目录 README，完整操作配方可归 internals。
 
-## 第二部分：learn 学习手册与 examples
-
-### 章节与读者
-
-- 一章一页，路径 `docs/learn/src/<part>/<chapter>.md`。未写章节登记在 `OUTLINE.md`，可发布后挂入 `SUMMARY.md`。
-- 一章围绕一个学习目标，按「目标 → 前置条件 → 动手步骤 → 预期结果 → 关键现象的解释 → 小结与下一步」组织。
-  首次术语加粗并解释；与 C# 不同的地方用引用块说明。
-- 只讲学习本章所需的规则，完整契约链接 reference；不展开编译器或 VM 实现，链接方向按 doc-system。
-- 通用阅读约定只写在 `getting-started/how-to-read.md`，各章不重复「代码在哪、输出怎么读」等通用说明。
-  具体片段仍须说明所属文件与运行方式。
-
-### 示例出处与输出
-
-两种出处写法：
-
-1. 手把手章节在正文点名新建 / 修改的文件，再 include 整文件，章尾链接示例目录。
-2. 片段章节在 `z42` 块首写完整仓库路径注释，再 include 对应锚点：
-
-````markdown
-```z42
-// examples/<part>/<chapter>/<file>.z42
-{{#include ../../../../examples/<part>/<chapter>/<file>.z42:code}}
-```
-````
-
-出处注释与 include 必须同指一个文件；同文件的后续片段也各自标注。
-`console` 块由命令行说明执行对象，不额外加出处注释。
-报错示例同时展示触发错误的源码；多个片段的输出按会话锚点拆分，不能把整程序输出贴给单个片段。
-
-### include 与会话门禁
-
-**本节只约束 learn。** z42 示例与可重放的终端命令 / 输出来自 `examples/`，由 `xtask test docs examples` 校验。
-
-- `z42` / `console` 块正文只放一条 include；`z42` 块可在前面加上述出处注释（B6）。
-- 不可运行示意用 `text`，必要时少量使用 `z42,ignore`；安装、curl、编辑器等无法在会话沙箱运行的命令用
-  `sh` / `powershell`，示意输出用 `text`。
-- 片段引用 `// ANCHOR: name` / `// ANCHOR_END: name`，不用行号（B2、B3）；有锚点的源文件不整文件 include（B4）。
-- 页面只能 include `examples/<part>/<chapter>/` 下的内容（B5）；跨章节的独立示例各自维护。
-- 章节目录与示例目录对应（B9）；每个工程至少被一个会话脚本覆盖（B8），每个脚本至少被一页 include（B7）。
-
-```text
-examples/<part>/<chapter>/
-  <project>/
-    z42.toml
-    src/Main.z42
-    run.console
-  <scene>/<scene>.console
-```
-
-工程会话的沙箱是工程副本；演示 `z42 new` 等创建操作的会话放在空 scene 目录。
-examples 只放手册配套内容，语言 / 库的覆盖写进测试；源码不加重复页面说明的「本文件演示了」头注释。
-
-### 会话脚本与校验
-
-脚本语法、沙箱、重放和 `--bless` 见[学习手册示例与会话脚本](../../internals/src/devinfra/learn-examples.md)。
-尽量少用通配符，只匹配确实会变的部分；`--bless` 后人工审 diff，不能把不稳定输出直接固化。
