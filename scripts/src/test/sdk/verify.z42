@@ -192,6 +192,8 @@ FixtureSuite _distFixtureSuite(string root, string distDir, string apphostTmpl, 
     else if (rid.StartsWith("macos-") || rid.StartsWith("ios-") || rid.StartsWith("iossim-")) { sfx = ".dylib"; }
 
     FixtureSuite s = new FixtureSuite("发行包夹具", _distFixturesSrc());
+    // Bound a stuck child so the suite can still report the failing case and step.
+    s.StepTimeoutMs = 180000;
     s.StageDir = stageDir;
     s.TmpTag = "dist";
     s.DefaultTool = "z42";

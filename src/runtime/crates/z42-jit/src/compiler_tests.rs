@@ -11,17 +11,75 @@ pub(super) struct Body {
 }
 
 fn compiler() -> LazyCompiler {
-    // SAFETY: VmLayout contains only integers and raw pointers. This RetVoid
-    // fixture needs no lookup tables. The generated code is never executed.
+    // SAFETY: VmLayout contains only integers and raw pointers. These
+    // compile-only fixtures never execute generated code or access the tables.
     let mut layout: VmLayout = unsafe { std::mem::zeroed() };
     layout.abi_version = VM_LAYOUT_VERSION;
     layout.struct_size = std::mem::size_of::<VmLayout>() as u32;
     layout.value_stride = 16;
-    // The entry checks still need two symbols for relocation at finalize time.
+    // Entry checks and cold call paths need relocation targets at finalize time.
     extern "C" fn unused(_: *mut u8, _: *const u8) {}
-    let symbols = ["jit_stack_overflow", "jit_check_safepoint_slow"]
+    let symbols = [
+        "jit_stack_overflow", "jit_check_safepoint_slow", "jit_null_locals",
+        "jit_call_direct", "jit_call_append", "jit_vcall", "jit_vcall_direct",
+        "jit_direct_call_post_cold", "jit_capture_direct_suspend",
+    ]
         .map(|name| HelperSymbol::new(name, unused as *const core::ffi::c_void));
     LazyCompiler::setup(layout, &symbols, IrCompilerConfig::default()).unwrap()
+}
+
+#[test]
+fn guarded_key_loop_compiles_both_direct_and_virtual_probes() {
+    use z42_rs::engine::ir::{
+        AbiOpaqueSpan, AbiU32Span, IrCallSite, IrDirectFieldReader, IrInsn,
+        IrStrIntrinsic, IrType, IrVCallSite,
+    };
+
+    let mut c = compiler();
+    c.layout.str_handle_addr_mask = (1u64 << 48) - 1;
+    c.layout.arr_handle_addr_mask = (1u64 << 48) - 1;
+    c.layout.arr_handle_gen_shift = 48;
+    let regs = [IrType::Ref, IrType::Str, IrType::Bool, IrType::Ref, IrType::Ref];
+    let args = [0u32, 1];
+    let call = IrCallSite {
+        func: AbiStr::from_str("Map.Get"),
+        args: AbiU32Span { ptr: args.as_ptr(), len: 2 },
+        mta: AbiOpaqueSpan::EMPTY, token_ptr: core::ptr::null(),
+        direct_reader: IrDirectFieldReader::NONE, method_id: 0, linear_offset: 0,
+        has_forwarded_mta: 0, str_intrinsic: IrStrIntrinsic::None, _pad: [0; 6],
+    };
+    let ic = AtomicU64::new(0);
+    let vcall = IrVCallSite {
+        method: AbiStr::from_str("Get"),
+        args: AbiU32Span { ptr: args[1..].as_ptr(), len: 1 },
+        mta: AbiOpaqueSpan::EMPTY, ic_ptr: core::ptr::from_ref(&ic).cast(),
+        field_reader_entry_ptr: core::ptr::null(), linear_offset: 1,
+        has_forwarded_mta: 0, str_intrinsic: IrStrIntrinsic::None, _pad: [0; 2],
+    };
+    let insns = [
+        IrInsn::Call { dst: 3, site: 0 },
+        IrInsn::VCall { dst: 4, obj: 3, site: 0 },
+    ];
+    let blocks = [
+        IrBlock { insns_start: 0, insns_len: 0, terminator: IrTerm::Br { target: 1 } },
+        IrBlock { insns_start: 0, insns_len: 2, terminator: IrTerm::BrCond {
+            cond: 2, true_target: 1, false_target: 2,
+        } },
+        IrBlock { insns_start: 2, insns_len: 0, terminator: IrTerm::RetVal { reg: 4 } },
+    ];
+    let ir = IrFunction {
+        abi_version: IR_VERSION, struct_size: std::mem::size_of::<IrFunction>() as u32,
+        name: AbiStr::from_str("guarded_key_loop"), param_count: 3, max_reg: 4,
+        reg_types_ptr: regs.as_ptr(), reg_types_len: regs.len(),
+        blocks_ptr: blocks.as_ptr(), blocks_len: blocks.len(),
+        insns_ptr: insns.as_ptr(), insns_len: insns.len(),
+        call_sites_ptr: &call, call_sites_len: 1,
+        vcall_sites_ptr: &vcall, vcall_sites_len: 1,
+        ..IrFunction::EMPTY
+    };
+    c.compile_fn(&ir, None).unwrap();
+    // A fallback-only translation would never exercise the probe's hit block.
+    assert_eq!(c.ics.append_ics.iter().filter(|ic| ic.kind == CALL_IC_GUARDED_KEY).count(), 2);
 }
 
 fn compile_pair(compiler: &mut LazyCompiler) {

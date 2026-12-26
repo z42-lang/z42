@@ -34,7 +34,7 @@
 | `StringReader.z42` / `StringWriter.z42` | `StringReader` / `StringWriter` | 内存字符串同步读 / 累积写 |
 | `StreamReader.z42` / `StreamWriter.z42` | `StreamReader` / `StreamWriter` | UTF-8、UTF-16、UTF-32 字符流，支持可选 BOM 探测与写入自动刷新 |
 | `Csv/` | `Std.IO.Csv.CsvReader` / `CsvWriter` | 逐条读写 CSV / TSV，支持引号、字段内换行、记录长度上限和 `ReadRows()` 惰性查询 |
-| `Binary/BinaryReader.z42` / `Binary/BinaryWriter.z42` | `BinaryReader` / `BinaryWriter`（namespace `Std.IO.Binary`） | 低层二进制读 / 写；`new …` 或 `OverStream(stream)` |
+| `Binary/BinaryReader.z42` / `Binary/BinaryWriter.z42` | `BinaryReader` / `BinaryWriter`（namespace `Std.IO.Binary`） | 按大小端读写 16、32、64 位有符号和无符号整数、浮点数，支持变长整数和 UTF-8 字符串 |
 | `Binary/BinaryException.z42` | `BinaryException`（namespace `Std.IO.Binary`） | 二进制越界 / 非法参数 |
 | `Process.z42` | `Process` | 子进程 builder + 启动（并发排空三路管道避免 >64 KB 死锁，任务内支持异步取消树杀） |
 | `ProcessHandle.z42` / `ProcessResult.z42` | 进程句柄 / 结果 | 非阻塞等待 / 优雅 `Kill()`（`SIGTERM`）/ 强制 `KillForce()`（`SIGKILL`）/ stdio 读写 |

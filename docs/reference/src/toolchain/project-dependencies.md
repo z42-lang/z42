@@ -15,8 +15,12 @@ kind    = "exe"
 "my-http"  = "*"         # 版本约束目前只做存在性校验，不做 semver 比较
 ```
 
-**标准库不用声明**：`z42.core` / `z42.io` / `z42.text` 等随 SDK 分发（`libs/`），总是可用。在 `[dependencies]` 里写它们
-会报 [W0610](../appendix/error-codes.md)（照常构建）；例外是要用下文的 `deploy = "copy"` 把它复制进 exe 自包含的。
+随 SDK 安装在 `libs/` 下的标准库包默认可用。普通工程按名声明 `z42.core`、`z42.io` 等标准库包时，
+编译器会提示 [W0610](../appendix/error-codes.md)，默认仍会构建。指定 `path` 或
+[`deploy = "copy"`](#部署方式) 时保留该声明，不触发这条警告。
+
+[工作区成员](workspace-manifest.md)之间的依赖不报 W0610。工作区构建时，若按名声明同一工作区的成员，
+且未指定 `path` 或 `deploy`，会收到 `WS032` 提示。
 
 可以指定源码工程或已构建的包。
 
