@@ -39,6 +39,18 @@
 | `src/WebSockets/_FrameCodec.z42` | internal | 异步 RFC 6455 §5 帧编解码（支持服务端解掩码客户端帧与 per-message-deflate） |
 | `src/WebSockets/WebSocketException.z42` / `WebSocketProtocolException.z42` | 异常 | WS 基类异常 / 协议违规 |
 
+## HTTP 客户端响应限制
+
+每次请求和重定向都使用独立的响应限额。以下三项同时适用于 `Send` 和 `SendStreaming`，默认 -1 表示不限，恰好达到上限仍可通过。
+
+| 设置 | 计数范围 |
+|---|---|
+| `SetMaxResponseHeaderBytes` | 状态行、头字段、尾部字段和各段结束空行的原始字节总数，含实际行尾 |
+| `SetMaxResponseLineBytes` | 上述每一行以及分块大小行（含扩展）的字节数，含行尾 |
+| `SetMaxResponseHeaderCount` | 头字段和尾部字段累计出现次数，重复字段逐条计算 |
+
+数据块及其后的 CRLF 不计入上述限额。超限抛 `HttpResponseTooLargeException`。`SendStreaming` 返回后仍使用原配置，在读取分块或尾部时超限会关闭流。若还需限制正文，请分别配置传输字节和自动解压输出上限。
+
 ## 如何测试验证
 
 ```bash

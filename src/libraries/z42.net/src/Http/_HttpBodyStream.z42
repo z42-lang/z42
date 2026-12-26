@@ -148,7 +148,7 @@ public class _HttpBodyStream : Stream {
             }
             if (size == 0) {
                 while (true) {
-                    if ((lr.ReadChunkLine()).Length == 0) { break; }
+                    if ((lr.ReadFieldLine(true)).Length == 0) { break; }
                 }
                 this._atEof = true;
                 return 0;
