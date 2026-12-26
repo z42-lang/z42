@@ -53,6 +53,10 @@ impl SuspendLiveness {
     }
 
     pub(crate) fn compute_for(func: &super::Function) -> Self {
+        if func.lazy_debug().is_some() {
+            // Defer .zsym I/O and parsing until an async stack trace is actually captured.
+            return Self::compute_with(func.body(), &[], func.display_name(), empty_arc_str());
+        }
         let (display_name, file) = func.frame_name_file();
         Self::compute_with(func.body(), func.line_table(), display_name, file)
     }

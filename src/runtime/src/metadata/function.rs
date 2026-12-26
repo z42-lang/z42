@@ -221,6 +221,10 @@ impl Function {
         self.lazy_debug = Some((sidecar, slot));
     }
     #[inline]
+    pub(crate) fn lazy_debug(&self) -> Option<&(Arc<crate::zpkg::reader::LazySidecar>, u32)> {
+        self.lazy_debug.as_ref()
+    }
+    #[inline]
     pub fn line_table(&self) -> &[crate::zpkg::debug::LineEntry] {
         let eager = self.definition.line_table();
         if !eager.is_empty() {
@@ -241,6 +245,13 @@ impl Function {
             Some((sidecar, slot)) => sidecar.local_vars(*slot as usize),
             None => &[],
         }
+    }
+    /// Formatted frame display name without triggering lazy `.zsym` sidecar loading.
+    pub fn display_name(&self) -> Arc<str> {
+        if let Some((name, _)) = self.definition.frame_meta.get() {
+            return Arc::clone(name);
+        }
+        Arc::from(crate::zpkg::debug::format_frame_name(&self.definition))
     }
     pub fn frame_name_file(&self) -> (Arc<str>, Arc<str>) {
         let (name, file) = self.definition.frame_meta.get_or_init(|| {

@@ -130,3 +130,114 @@ fn lazy_sidecar_missing_path_defers_io_and_returns_empty() {
     assert!(lazy.is_loaded());
 }
 
+#[test]
+fn lazy_sidecar_zpkg_scopes_decoding_by_module_and_table_kind() {
+    use crate::format::{ZPKG_MAGIC, ZPKG_VERSION_MAJOR, ZPKG_VERSION_MINOR};
+
+    fn push_varint(buf: &mut Vec<u8>, mut v: u64) {
+        loop {
+            let mut b = (v & 0x7f) as u8;
+            v >>= 7;
+            if v != 0 {
+                b |= 0x80;
+            }
+            buf.push(b);
+            if v == 0 {
+                break;
+            }
+        }
+    }
+    fn push_svarint(buf: &mut Vec<u8>, v: i32) {
+        let zz = ((v << 1) ^ (v >> 31)) as u32 as u64;
+        push_varint(buf, zz);
+    }
+    fn make_dbug(file_id_1based: u64, line: i32, var_name_idx: u64, var_reg: u64) -> Vec<u8> {
+        let mut d = Vec::new();
+        d.extend_from_slice(&1u32.to_le_bytes()); // func_count = 1
+        push_varint(&mut d, 1); // line_count = 1
+        push_svarint(&mut d, 0); // block
+        push_svarint(&mut d, 0); // instr
+        push_svarint(&mut d, line); // line
+        push_svarint(&mut d, 4); // col
+        d.push(1); // file changed
+        push_varint(&mut d, file_id_1based);
+        push_varint(&mut d, 1); // var_count = 1
+        push_varint(&mut d, var_name_idx);
+        push_varint(&mut d, var_reg);
+        d
+    }
+
+    // String pool: 0="ModA", 1="ModB", 2="A.z42", 3="B.z42", 4="varA", 5="varB"
+    let strings = ["ModA", "ModB", "A.z42", "B.z42", "varA", "varB"];
+    let mut strs = Vec::new();
+    strs.extend_from_slice(&(strings.len() as u32).to_le_bytes()); // seg_count
+    for s in strings {
+        push_varint(&mut strs, s.len() as u64);
+        strs.extend_from_slice(s.as_bytes());
+    }
+    strs.extend_from_slice(&(strings.len() as u32).to_le_bytes()); // entry count
+    for idx in 0..strings.len() {
+        push_varint(&mut strs, 1); // 1 segment
+        push_varint(&mut strs, idx as u64);
+    }
+
+    let dbug_a = make_dbug(3, 10, 4, 1); // file = pool[2] = "A.z42", var = pool[4] = "varA"
+    let dbug_b = make_dbug(4, 20, 5, 2); // file = pool[3] = "B.z42", var = pool[5] = "varB"
+    let mut mdbg = Vec::new();
+    mdbg.extend_from_slice(&2u32.to_le_bytes()); // mod_count = 2
+    for (ns_idx, dbug) in [(0u32, &dbug_a), (1u32, &dbug_b)] {
+        mdbg.extend_from_slice(&ns_idx.to_le_bytes());
+        mdbg.extend_from_slice(&1u32.to_le_bytes()); // func_count = 1
+        mdbg.extend_from_slice(&0u32.to_le_bytes()); // frame_name_idx placeholder
+        mdbg.extend_from_slice(&(dbug.len() as u32).to_le_bytes());
+        mdbg.extend_from_slice(dbug);
+    }
+
+    let blid = [0x42u8; 16];
+    let sections: [(&[u8; 4], &[u8]); 3] = [(b"STRS", &strs), (b"MDBG", &mdbg), (b"BLID", &blid)];
+    let mut raw = Vec::new();
+    raw.extend_from_slice(&ZPKG_MAGIC);
+    raw.extend_from_slice(&ZPKG_VERSION_MAJOR.to_le_bytes());
+    raw.extend_from_slice(&ZPKG_VERSION_MINOR.to_le_bytes());
+    raw.extend_from_slice(&0x04u16.to_le_bytes()); // FlagSymOnly
+    raw.extend_from_slice(&(sections.len() as u16).to_le_bytes());
+    raw.extend_from_slice(&0u32.to_le_bytes());
+    let mut offset = 16 + sections.len() * 12;
+    for (tag, body) in sections {
+        raw.extend_from_slice(tag);
+        raw.extend_from_slice(&(offset as u32).to_le_bytes());
+        raw.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        offset += body.len();
+    }
+    for (_, body) in sections {
+        raw.extend_from_slice(body);
+    }
+
+    let lazy = super::LazySidecar::from_zpkg_bytes(
+        raw.into_boxed_slice(),
+        blid,
+        vec![("ModA".into(), 1), ("ModB".into(), 1)],
+    );
+    assert!(!lazy.is_loaded());
+
+    // Querying module 0's line_table must NOT decode module 0's locals or module 1 at all.
+    let lines_a = lazy.line_table(0);
+    assert_eq!(lines_a.len(), 1);
+    assert_eq!(lines_a[0].line, 10);
+    assert_eq!(lines_a[0].file.as_deref(), Some("A.z42"));
+    assert!(lazy.is_module_lines_loaded(0));
+    assert!(!lazy.is_module_locals_loaded(0));
+    assert!(!lazy.is_module_lines_loaded(1));
+    assert!(!lazy.is_module_locals_loaded(1));
+
+    // Querying module 1's local_vars must NOT decode module 1's lines or module 0's locals.
+    let locals_b = lazy.local_vars(1);
+    assert_eq!(locals_b.len(), 1);
+    assert_eq!(&*locals_b[0].name, "varB");
+    assert_eq!(locals_b[0].reg, 2);
+    assert!(!lazy.is_module_locals_loaded(0));
+    assert!(!lazy.is_module_lines_loaded(1));
+    assert!(lazy.is_module_locals_loaded(1));
+}
+
+
