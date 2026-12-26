@@ -53,13 +53,16 @@ class AsyncService : IAsyncContract {
     }
 
     [NoSuspend]
-    public static int InvokeDynamicInsideNoSuspend(Func<int> fn) {
+    public static int InvokeDynamicInsideNoSuspend(NoSuspendIntFn fn) {
         return fn();
     }
 }
 
+[NoSuspend]
+delegate int NoSuspendIntFn();
+
 class SuspendingCtorTarget {
-    public static Func<int> Hook = () => 0;
+    public static NoSuspendIntFn Hook = () => 0;
     public int Value;
 
     public SuspendingCtorTarget() {
@@ -146,10 +149,12 @@ void test_method_info_may_suspend_metadata_and_nosuspend_runtime_guards() {
     Assert.True(FindMethod(ifaceType, "FetchAsync").MaySuspend);
     Assert.False(FindMethod(ifaceType, "SyncCheck").MaySuspend);
 
-    // [NoSuspend] 方法内通过动态委托触发挂起在运行期被 NoSuspendGuard 拦截并抛 InvalidOperationException。
+    // 编译期直调非 `[NoSuspend]` 委托已由 E0515 静态拦截；此处经 `Delegate` 擦除下转验证 VM 运行期 NoSuspendGuard 纵深防御。
+    Delegate erasedSuspending = (Func<int>)(() => AsyncService.StaticSumAsync(1, 2));
+    NoSuspendIntFn sneaky = (NoSuspendIntFn)erasedSuspending;
     bool rejectedInNoSuspend = false;
     try {
-        AsyncService.InvokeDynamicInsideNoSuspend(() => AsyncService.StaticSumAsync(1, 2));
+        AsyncService.InvokeDynamicInsideNoSuspend(sneaky);
     } catch (InvalidOperationException) {
         rejectedInNoSuspend = true;
     }
@@ -157,7 +162,7 @@ void test_method_info_may_suspend_metadata_and_nosuspend_runtime_guards() {
     Assert.Equal(9, AsyncService.InvokeDynamicInsideNoSuspend(() => 9));
 
     // 构造器 / Activator.CreateInstance 边界禁止异步挂起。
-    SuspendingCtorTarget.Hook = () => AsyncService.StaticSumAsync(1, 2);
+    SuspendingCtorTarget.Hook = sneaky;
     try {
         bool rejectedInCtor = false;
         try {

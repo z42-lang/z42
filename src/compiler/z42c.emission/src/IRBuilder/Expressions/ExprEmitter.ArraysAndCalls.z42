@@ -80,14 +80,12 @@ public sealed partial class ExprEmitter {
     public TypedReg VisitLambda(BoundLambda n, Unit d) { return this._emitLambda(n); }
     public TypedReg VisitIndirectCall(BoundIndirectCall ic, Unit d) {
         TypedReg[] args = this._call._emitArgs(ic.Args, ic.ArgCount, ic.Callee);
-        if (ic.Callee is BoundLambda && ic.AsyncConsume == 0 && !this._isBlobStruct(ic.Type())) {
+        if (ic.Callee is BoundLambda && !this._isBlobStruct(ic.Type())) {
             BoundLambda lam = ic.Callee as BoundLambda;
             if (this._canCallDirect(lam)) { return this._directLambda(lam, args, ic.Type()); }
         }
         TypedReg callee = this.Emit(ic.Callee);
-        TypedReg raw = this._call._emitIndirectCall(callee, args, ic.ArgCount, ic.Type());
-        if (ic.AsyncConsume == 0) { return raw; }
-        return this._op._emitAsyncConsume(raw, ic.AsyncConsume);
+        return this._call._emitIndirectCall(callee, args, ic.ArgCount, ic.Type());
     }
     // add-symbol-availability-macro：`available!(X)` → Builtin("__sym_available", ConstStr(key))
     public TypedReg VisitSymAvailable(BoundSymAvailable n, Unit d) { return this._top._emitSymAvailable(n); }

@@ -48,7 +48,7 @@ void _assertFreshCompilation(CacheFixture f, IncrPrep prep, bool expectErrors) {
 void _chainApiControl(bool reverse, bool invalid) {
     string root = File.CreateTempDir("cache-chain-api");
     try {
-        ParallelConfig.SetJobs(1); CacheFixture f = new CacheFixture(root, _chainTexts(reverse));
+        ParallelConfig.SetJobs(1); CacheFixture f = CacheFixture.Create(root, _chainTexts(reverse));
         f.Check(f.Read());
         int a = _chainIndex(0, reverse);
         if (invalid) { f.Texts[a] = f.Texts[a].Replace("class A", "class RenamedA"); }
@@ -99,7 +99,7 @@ void test_cached_chain_missing_entry_and_unreadable_ir_keep_distinct_closures() 
         while (damage < 4) {
             string root = File.CreateTempDir("cache-chain-degrade");
             try {
-                ParallelConfig.SetJobs(1); CacheFixture f = new CacheFixture(root, _chainTexts(order == 1));
+                ParallelConfig.SetJobs(1); CacheFixture f = CacheFixture.Create(root, _chainTexts(order == 1));
                 f.Check(f.Read());
                 int a = _chainIndex(0, order == 1); _damageChainCache(f, a, damage);
                 int[] jobs = new int[]{1, 2, 4}; int j = 0;

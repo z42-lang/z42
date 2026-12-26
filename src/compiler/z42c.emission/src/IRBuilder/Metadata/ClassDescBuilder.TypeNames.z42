@@ -74,11 +74,8 @@ public sealed partial class ClassDescBuilder {
 
     private IrAttrRef[] _withFieldMarks(IrAttrRef[] refs, TypeExpr t, FieldSymbol fsy, string unionStorage = "") {
         IrAttrRef[] outRefs = this._withNullableMark(refs, t);
-        if (fsy != null && (fsy.FieldType is Z42FuncType) && (fsy.FieldType as Z42FuncType).IsAsync) {
-            outRefs = ClassDescBuilder._appendAttrRef(outRefs, IrAsync.DelegateSentinel, "");
-            if ((fsy.FieldType as Z42FuncType).IsInferredAsync) {
-                outRefs = ClassDescBuilder._appendAttrRef(outRefs, IrAsync.InferredSentinel, "");
-            }
+        if (fsy != null && (fsy.FieldType is Z42FuncType) && (fsy.FieldType as Z42FuncType).IsNoSuspend) {
+            outRefs = ClassDescBuilder._appendAttrRef(outRefs, IrAsync.NoSuspendDelegateSentinel, "");
         }
         if (unionStorage != "" && fsy.IsReadonly && (fsy.Visibility == "public" || fsy.Visibility == "protected")) {
             outRefs = ClassDescBuilder._appendAttrRef(outRefs, IrUnionSignature.ReadonlyFieldMark, "");
@@ -152,6 +149,9 @@ public sealed partial class ClassDescBuilder {
             Z42ClassType dct = (rt as Z42InstantiatedType).Def;
             if (dct != null && dct.PrimCode() < 0 && dct.Namespace != "") { return dct.Fqn(); }
         }
+        string dk = this._scope().DelegateKey(nt.Name);
+        if (dk == null && nt.Name.IndexOf('.') >= 0) { dk = this._scope().DelegateKey(nt.Name.Replace(".", "+")); }
+        if (dk != null && dk.IndexOf('.') >= 0) { return dk; }
         return "";
     }
 

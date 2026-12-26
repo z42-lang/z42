@@ -59,18 +59,17 @@ Func<int> MakeAdd(int a, int b) {
 }
 
 [Test]
-void test_callsite_async_fork_explicit_and_implicit_scope() {
+void test_callsite_async_fork_free_and_lexical_using_task() {
     {
-        using var s = Task.Scope();
-        Task<int> a = async Add(1, 2);
-        Task<int> b = async { return await Add(3, 4) * 2; };
+        using Task<int> a = async Add(1, 2);
+        using Task<int> b = async { return Add(3, 4) * 2; };
         Assert.Equal(3, await a);
         Assert.Equal(14, await b);
     }
 
-    // 函数级隐式结构化作用域：未显式声明 Task.Scope() 时在函数退出前自动汇合。
+    // 自由 `async` 分叉产出独立一等 `Task` 句柄，无隐式函数级作用域裹挟。
     Task<int> x = async Add(10, 20);
-    Task<int> y = async { return await Add(5, 7); };
+    Task<int> y = async { return Add(5, 7); };
     Assert.Equal(42, await x + await y);
 }
 
@@ -78,10 +77,40 @@ Task<int> StartUnscopedAdd(int a, int b) {
     return async Add(a, b);
 }
 
+void StartEscapedIntoSlot(Task<int>[] slot, int a, int b) {
+    slot[0] = async Add(a, b);
+}
+
 [Test]
-void test_task_returning_function_async_fork_escapes_unscoped() {
+void test_free_async_fork_escapes_any_function_and_using_task_cancels_on_exit() {
     Task<int> escaped = StartUnscopedAdd(19, 23);
     Assert.Equal(42, await escaped);
+
+    Task<int>[] slot = new Task<int>[1];
+    StartEscapedIntoSlot(slot, 11, 31);
+    Assert.Equal(42, await slot[0]);
+
+    // `using var t = async ...`：离开词法作用域时若尚未完成，自动 Cancel() 并等待落定，且不重抛子任务异常。
+    var entered = new TaskPromise<int>();
+    int[] cleaned = new int[1];
+    Task<int> observedHandle = null;
+    {
+        using Task<int> bg = async WaitForCancellationSignaled(entered, cleaned);
+        observedHandle = bg;
+        entered.Task.Wait();
+    }
+    Assert.True(observedHandle.IsCanceled);
+    Assert.Equal(1, cleaned[0]);
+
+    // 已失败的子任务在 `using` 词法退出时也不在 `Dispose()` 中二次重抛异常。
+    Task<int> faultedBg = null;
+    {
+        using Task<int> bad = async Fail("quiet-dispose");
+        faultedBg = bad;
+        Task.WhenAllSettled(bad);
+    }
+    Assert.True(faultedBg.IsFaulted);
+    Assert.Equal("quiet-dispose", faultedBg.Exception.Message);
 }
 
 [Test]
@@ -90,8 +119,8 @@ void test_scope_fail_fast_rethrows_primary_and_cancels_siblings() {
     Task<int> slow = null;
     try {
         using var s = Task.Scope();
-        slow = async SlowValue(1, 5000);
-        async Fail("boom");
+        slow = s.Spawn(() => SlowValue(1, 5000));
+        s.Spawn(() => Fail("boom"));
     } catch (InvalidOperationException e) {
         caught = e.Message == "boom";
     }
@@ -138,7 +167,7 @@ void test_supervise_remembers_observation_after_handle_collection() {
 
 [Test]
 void test_colorless_call_drives_suspension_from_top_level() {
-    int v = await Add(20, 22);
+    int v = Add(20, 22);
     Assert.Equal(42, v);
 }
 
@@ -294,7 +323,6 @@ void test_when_each_orders_tasks_that_completed_before_iteration() {
 [Test]
 void test_scope_async_when_all_and_fail_fast_cleanup() {
     {
-        using var s = Task.Scope();
         (a, b) = Task.WhenAll(async Add(10, 20), async Add(3, 4));
         Assert.Equal(30, a);
         Assert.Equal(7, b);
@@ -304,10 +332,9 @@ void test_scope_async_when_all_and_fail_fast_cleanup() {
     int[] failCleaned = new int[1];
     bool caught = false;
     try {
-        using var s = Task.Scope();
-        Task.WhenAll(
-            async FailAfter(failEntered.Task, "sync-boom"),
-            async WaitForCancellationSignaled(failEntered, failCleaned));
+        using var t1 = async FailAfter(failEntered.Task, "sync-boom");
+        using var t2 = async WaitForCancellationSignaled(failEntered, failCleaned);
+        Task.WhenAll(t1, t2);
     } catch (InvalidOperationException ex) {
         caught = ex.Message == "sync-boom";
     }

@@ -12,7 +12,8 @@ public sealed class ExportedParam {
     public bool   IsNullable;    // define-null-check-marks 3.3：该形参标了 `?`（从 `$Nullable` 哨兵读出）。
                                  // 同 IsRef：**内存 DTO 字段，不入 wire** —— wire 侧走 param attr-ref 通道。
     public bool   IsAsyncDelegate;
-    public ExportedParam(string name, string typeName) { this.Name = name; this.TypeName = typeName; this.DefaultBlob = ""; this.CallerKind = ""; this.IsRef = false; this.IsNullable = false; this.IsAsyncDelegate = false; }
+    public bool   IsNoSuspendDelegate;
+    public ExportedParam(string name, string typeName) { this.Name = name; this.TypeName = typeName; this.DefaultBlob = ""; this.CallerKind = ""; this.IsRef = false; this.IsNullable = false; this.IsAsyncDelegate = false; this.IsNoSuspendDelegate = false; }
 }
 
 public sealed class ExportedMethod {
@@ -58,6 +59,7 @@ public sealed class ExportedMethod {
         this.RefInfoKnown = false; this.RetIsNullable = false;
         this.IsAsync = false; this.IsPassthroughAsync = false; this.RetIsAsyncDelegate = false;
         this.IsNoSuspend = false; this.IsInferredAsync = false;
+        this.RetIsNoSuspendDelegate = false; this.IsStaticNoSuspend = false;
     }
     public bool RefInfoKnown;   // record-ref-in-signature：本方法的 ref 信息是否写全了
                                 // （`$RefSig` 完备性标记）。假 = 旧包，**不知道**，非「全非 ref」。
@@ -70,6 +72,8 @@ public sealed class ExportedMethod {
     public bool RetIsAsyncDelegate;
     public bool IsNoSuspend;
     public bool IsInferredAsync;
+    public bool RetIsNoSuspendDelegate;
+    public bool IsStaticNoSuspend;
 }
 
 public sealed class ExportedField {
@@ -90,10 +94,12 @@ public sealed class ExportedField {
     public bool   IsReadonly;
     // 投影的祖先字段和内联联合有独立的绑定类型与存储名。
     public string StorageTypeName;
+    public bool   IsNoSuspendDelegate;
     public ExportedField(string name, string typeName, string visibility, bool isStatic) {
         this.Name = name; this.TypeName = typeName; this.Visibility = visibility; this.IsStatic = isStatic;
         this.IsDeprecated = false; this.DeprecationMsg = "";
         this.IsNullable = false; this.IsAsyncDelegate = false; this.StorageTypeName = "";
+        this.IsNoSuspendDelegate = false;
     }
 }
 
@@ -273,6 +279,7 @@ public sealed class ExportedFunc {
         this.IsDeprecated = false; this.DeprecationMsg = "";
         this.IsAsync = false; this.IsPassthroughAsync = false; this.RetIsAsyncDelegate = false;
         this.IsNoSuspend = false; this.IsInferredAsync = false;
+        this.RetIsNoSuspendDelegate = false; this.IsStaticNoSuspend = false;
     }
     public bool RefInfoKnown;   // record-ref-in-signature：本方法的 ref 信息是否写全了
                                 // （`$RefSig` 完备性标记）。假 = 旧包，**不知道**，非「全非 ref」。
@@ -284,6 +291,8 @@ public sealed class ExportedFunc {
     public bool RetIsAsyncDelegate;
     public bool IsNoSuspend;
     public bool IsInferredAsync;
+    public bool RetIsNoSuspendDelegate;
+    public bool IsStaticNoSuspend;
 }
 
 public sealed class ExportedDelegate {
@@ -298,6 +307,8 @@ public sealed class ExportedDelegate {
     public string           Visibility;
     public bool             IsAsync;
     public bool             RetIsAsyncDelegate;
+    public bool             IsNoSuspend;
+    public bool             RetIsNoSuspendDelegate;
     public ExportedDelegate(string name, string returnType,
                              ExportedParam[] params_, int paramCount,
                              string[] typeParams, int tpCount,
@@ -309,6 +320,8 @@ public sealed class ExportedDelegate {
         this.Visibility = "public";
         this.IsAsync = false;
         this.RetIsAsyncDelegate = false;
+        this.IsNoSuspend = false;
+        this.RetIsNoSuspendDelegate = false;
     }
 }
 

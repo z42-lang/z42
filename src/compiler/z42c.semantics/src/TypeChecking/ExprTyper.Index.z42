@@ -59,6 +59,7 @@ public sealed partial class ExprTyper {
             args[ix.IndexCount] = value;
         }
         this._tc.BoxArgs(args, count, method, env.Symbols);
+        AsyncSemantics.NoteDirectSuspend(this._tc, method.Signature, key, assignment != null ? assignment.Span : ix.Span);
         if (assignment != null) {
             var setter = BoundCall.Instance(target, owner, key, args, count, method.Signature, assignment.Span, new Z42VoidType());
             if (slot != null) { setter.BindIfaceSlot(slot, method.Name); }

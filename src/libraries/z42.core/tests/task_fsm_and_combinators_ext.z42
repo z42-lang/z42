@@ -195,13 +195,16 @@ void test_task_delay_handle_and_non_generic_task_promise() {
     Assert.True(dupTyped);
 }
 
+[NoSuspend]
+delegate void NoSuspendBlockingAction();
+
 [Test]
 void test_when_any_cancel_others_flag() {
     // cancelOthers = false（默认）：慢分支不被取消，后续仍可正常汇合。
     var slowGate = new TaskPromise();
-    using (var s = Task.Scope()) {
-        Task<int> fast = async { Task.Yield(); return 10; };
-        Task<int> slow = async DelayedCompute(slowGate, 20);
+    {
+        using Task<int> fast = async { Task.Yield(); return 10; };
+        using Task<int> slow = async DelayedCompute(slowGate, 20);
         Task<int> won = Task.WhenAny(fast, slow, false);
         Assert.Equal(10, await won);
         Assert.False(slow.IsCanceled);
@@ -211,12 +214,12 @@ void test_when_any_cancel_others_flag() {
 
     // cancelOthers = true：胜出后自动取消其余分支。
     var entered = new TaskPromise();
-    using (var s = Task.Scope(true)) {
-        Task<int> winner = async {
+    {
+        using Task<int> winner = async {
             entered.Task.Wait();
             return 7;
         };
-        Task<int> loser = async {
+        using Task<int> loser = async {
             entered.SetResult();
             Task.Sleep(5000);
             return 99;
@@ -297,8 +300,8 @@ void test_selector_task_arms_multiplex_with_channels_and_timers() {
 
     // 已完成分支禁用后，后续 Wait 等待异步唤醒的 pVoid。
     intArm.Disable();
-    using (var s = Task.Scope()) {
-        async {
+    {
+        using var bg = async {
             Task.Sleep(10);
             pVoid.SetResult();
         };
@@ -315,10 +318,13 @@ void test_selector_task_arms_multiplex_with_channels_and_timers() {
 
 [Test]
 void test_task_blocking_forbids_async_suspension_inside_worker() {
+    // 编译期向 `Task.Blocking` 直传可挂起 lambda 已由 E0515 拦截；此处经 `Delegate` 下转验证运行期线程边界护栏。
+    Delegate erased = (Action)(() => { Task.Yield(); });
+    NoSuspendBlockingAction sneaky = (NoSuspendBlockingAction)erased;
     bool rejected = false;
     try {
         Task.Blocking(() => {
-            Task.Yield();
+            sneaky();
         });
     } catch (InvalidOperationException) {
         rejected = true;

@@ -22,31 +22,25 @@ public sealed partial class StmtBinder {
     // 不另写一份 —— `class A : B` 而 `B : IDisposable` 时 `A` 也可 dispose。
     private BoundStmt _bindUsing(UsingStmt us, Stmt rest, TypeEnv env, Z42Type ret) {
             Span sp = us.Span;
-            bool isScopeBlock = (us.Init is IdentExpr) && (us.Init as IdentExpr).Name == "$scope_init";
-            string scopeName = "";
-            if (isScopeBlock) {
-                Expr taskType = new MemberExpr(new MemberExpr(new IdentExpr("Std", sp), "Threading", sp), "Task", sp);
-                Expr scopeCall = new CallExpr(new MemberExpr(taskType, "Scope", sp), new Expr[0], 0, sp);
-                scopeName = "$scope_" + this._tc._scopeSeq.ToString();
-                this._tc._scopeSeq = this._tc._scopeSeq + 1;
-                us = new UsingStmt(true, us.Type, scopeName, scopeCall, false, us.Body, sp);
-            }
             TypeEnv uScope = env.PushScope();
             int diagMark = this._tc._diags.Count();
             int seqMark = this._tc._awaitSeq;
+            bool savedMaySusp = this._tc._bodyMaySuspend;
             BoundExpr uInit = this._tc._expr._bindExpr(us.Init, uScope);
             Z42Type rt = uInit.Type();
             bool isAsyncDisp = AsyncSemantics.HasAsyncDispose(uScope.Symbols, rt);
-            if (isAsyncDisp || AsyncSemantics.HasZeroArgSyncCancel(uScope.Symbols, rt)) {
-                this._tc._diags.TruncateTo(diagMark);
-                this._tc._awaitSeq = seqMark;
-                return AsyncSemantics.BindShieldedUsing(this._tc, us, rest, env, ret, rt, isAsyncDisp);
-            }
-            if (!StmtBinder._isDisposable(uScope.Symbols, rt)) {
+            bool hasCancel = AsyncSemantics.HasZeroArgSyncCancel(uScope.Symbols, rt);
+            bool disposable = isAsyncDisp || hasCancel || StmtBinder._isDisposable(uScope.Symbols, rt);
+            if (!disposable) {
                 this._tc._diags.Error(DiagnosticCodes.UsingTargetNotDisposable,
                     "`using` requires a type that implements `Std.IDisposable`, but `"
                     + rt.Name() + "` does not — declare `: IDisposable` on it (a `Dispose()` method alone is not enough)",
                     sp);
+            } else if (isAsyncDisp || hasCancel || !AsyncSemantics.IsProvenSyncDispose(uScope.Symbols, rt)) {
+                this._tc._diags.TruncateTo(diagMark);
+                this._tc._awaitSeq = seqMark;
+                this._tc._bodyMaySuspend = savedMaySusp;
+                return AsyncSemantics.BindShieldedUsing(this._tc, us, rest, env, ret, rt, isAsyncDisp);
             }
             // 资源变量：有声明且非丢弃符 `_` 就用用户的名字/类型，否则合成唯一局部名（span 起始偏移唯一化，防嵌套/多个 `using var _ =` 撞槽）。
             TypeExpr rty = us.HasDecl ? us.Type : new NamedType("var", new TypeExpr[0], 0, sp);

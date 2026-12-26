@@ -101,18 +101,11 @@ public sealed partial class InheritanceResolver {
                 span);
             return;
         }
-        if (ms.IsAsync && !ms.IsInferredAsync && !cs.IsAsync) {
-            this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
-                "`" + ownerName + "." + implSym.Name + "` cannot be `async` when " + kindWord
-                + " `" + contractName + "` is synchronous — effect narrowing (`sync <: async`) is monotonic and irreversible",
-                span);
-            return;
-        }
         if ((cs.Ret is Z42FuncType) && (ms.Ret is Z42FuncType)) {
-            if ((ms.Ret as Z42FuncType).IsAsync && !(cs.Ret as Z42FuncType).IsAsync) {
+            if ((cs.Ret as Z42FuncType).IsNoSuspend && !(ms.Ret as Z42FuncType).IsNoSuspend) {
                 this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
-                    "`" + ownerName + "." + implSym.Name + "` returns an `async` delegate where "
-                    + kindWord + " `" + contractName + "` expects a synchronous delegate", span);
+                    "`" + ownerName + "." + implSym.Name + "` drops `[NoSuspend]` on returned delegate required by "
+                    + kindWord + " `" + contractName + "`", span);
                 return;
             }
         }
@@ -121,11 +114,10 @@ public sealed partial class InheritanceResolver {
         int i = 0;
         while (i < n) {
             if ((cs.ParamTypes[i] is Z42FuncType) && (ms.ParamTypes[i] is Z42FuncType)) {
-                if ((cs.ParamTypes[i] as Z42FuncType).IsAsync && !(ms.ParamTypes[i] as Z42FuncType).IsAsync) {
+                if (!(cs.ParamTypes[i] as Z42FuncType).IsNoSuspend && (ms.ParamTypes[i] as Z42FuncType).IsNoSuspend) {
                     this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
-                        "`" + ownerName + "." + implSym.Name + "` narrows parameter #" + (i + 1).ToString()
-                        + " from `async` delegate to synchronous delegate, breaking callers of "
-                        + kindWord + " `" + contractName + "`", span);
+                        "`" + ownerName + "." + implSym.Name + "` adds `[NoSuspend]` on parameter #" + (i + 1).ToString()
+                        + " not present on " + kindWord + " `" + contractName + "`", span);
                     return;
                 }
             }

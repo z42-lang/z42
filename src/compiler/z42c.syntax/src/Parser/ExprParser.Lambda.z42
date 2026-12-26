@@ -19,8 +19,13 @@ public sealed partial class ExprParser {
 
     private Expr _parseLambda() {
         Span sp = this._p._peek().Span;
-        bool isAsync = false;
-        if (this._p._peek().Kind == TokenKind.Async) { isAsync = true; this._p._advance(); }
+        if (this._p._peek().Kind == TokenKind.Async) {
+            Span asp = this._p._peek().Span;
+            this._p._advance();
+            this._p._diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                "`async` cannot be used on lambda parameters — lambdas suspend transparently; use `async { ... }` to fork a concurrent task",
+                asp);
+        }
         LambdaParam[] ps = new LambdaParam[4];
         int pc = 0;
         if (this._p._peek().Kind == TokenKind.Identifier) {           // 单参无括号
@@ -58,14 +63,10 @@ public sealed partial class ExprParser {
         this._p._expect(TokenKind.FatArrow, "=>");
         if (this._p._peek().Kind == TokenKind.LBrace) {
             Stmt blk = this._p.ParseStatement();
-            LambdaExpr blam = new LambdaExpr(ps, pc, true, null, blk, sp);
-            blam.IsAsync = isAsync;
-            return blam;
+            return new LambdaExpr(ps, pc, true, null, blk, sp);
         }
         Expr body = this._parseExpr(ParseTable.AtAssign());         // 含赋值层（`=> x = y` = `=> (x=y)`，镜像 C#；逗号仍停）
-        LambdaExpr elam = new LambdaExpr(ps, pc, false, body, null, sp);
-        elam.IsAsync = isAsync;
-        return elam;
+        return new LambdaExpr(ps, pc, false, body, null, sp);
     }
 
     private static char _unescapeChar(string tokenText) {

@@ -11,7 +11,7 @@ public sealed partial class ExprParser {
         if (k == TokenKind.StringLiteral || k == TokenKind.CharLiteral) { return true; }
         if (k == TokenKind.InterpolatedStringLiteral || k == TokenKind.RawStringLiteral) { return true; }
         if (k == TokenKind.True || k == TokenKind.False) { return true; }
-        if (k == TokenKind.New) { return true; }
+        if (k == TokenKind.New || k == TokenKind.Await || k == TokenKind.Async) { return true; }
         return false;
     }
 

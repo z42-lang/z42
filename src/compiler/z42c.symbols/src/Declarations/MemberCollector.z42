@@ -72,21 +72,16 @@ public sealed class MemberCollector {
                 // （DeclBinder 旧的按裸名去重已删——primary/非-primary 后裸名去重会误判合法重载）。
                 if (prevD != null) {
                     string at = prevD.Span.File + ":" + prevD.Span.Line.ToString();
-                    if (Mod.Has(prevD.ModFlags, Mod.Async) != Mod.Has(m.ModFlags, Mod.Async)) {
-                        this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
-                            "`async` is not part of overload signature — cannot overload `" + SymbolTable.QualOf(table.ScopeNs, m.Name) + "` differing only by `async` (already declared at " + at + ")", m.Span);
-                    } else {
-                        this._sc.Diags.Error(DiagnosticCodes.DuplicateDeclaration,
-                            "duplicate top-level function `" + SymbolTable.QualOf(table.ScopeNs, m.Name) + "` — a function with the "
-                            + "same signature is already declared at " + at + "; free functions may overload only by parameter types", m.Span);
-                    }
+                    this._sc.Diags.Error(DiagnosticCodes.DuplicateDeclaration,
+                        "duplicate top-level function `" + SymbolTable.QualOf(table.ScopeNs, m.Name) + "` — a function with the "
+                        + "same signature is already declared at " + at + "; free functions may overload only by parameter types", m.Span);
                 } else {
                     this._sc._freeFnSigSeen.Put(sigFqn, m);
                     table.AddFunc(table.ScopeNs, m.Name, msym, true);
                 }
-            } else if (HandlerRegistry.HasNoSuspend(cu.Decls[i])) {
+            } else if (!(d is DelegateDecl) && HandlerRegistry.HasNoSuspend(cu.Decls[i])) {
                 this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
-                    "`[NoSuspend]` can only be applied to methods or functions", d.Span);
+                    "`[NoSuspend]` can only be applied to methods, functions, properties, indexers, delegates, or delegate parameters", d.Span);
             }
             i = i + 1;
         }
@@ -94,15 +89,16 @@ public sealed class MemberCollector {
 
     private Decl _unwrapTypedMember(Decl raw) {
         Decl mem = this._sc._unwrap(raw);
-        if (!(mem is MethodDecl) && HandlerRegistry.HasNoSuspend(raw)) {
+        if (!(mem is MethodDecl) && !(mem is PropertyDecl) && !(mem is IndexerDecl) && !(mem is DelegateDecl)
+            && HandlerRegistry.HasNoSuspend(raw)) {
             this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
-                "`[NoSuspend]` can only be applied to methods or functions", mem.Span);
+                "`[NoSuspend]` can only be applied to methods, functions, properties, indexers, delegates, or delegate parameters", mem.Span);
         }
         return mem;
     }
 
     private void _applyNoSuspendAttr(Decl raw, MethodDecl md, MethodSymbol msym, string label) {
-        if (!HandlerRegistry.HasNoSuspend(raw)) { return; }
+        if (!HandlerRegistry.ValidateNoSuspend(this._sc.Diags, raw)) { return; }
         if (md.IsCtor) {
             this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
                 "`[NoSuspend]` cannot be applied to constructors (constructors are implicitly non-suspending)", md.Span);
@@ -110,10 +106,19 @@ public sealed class MemberCollector {
         }
         md.IsNoSuspend = true;
         if (msym != null && msym.Signature != null) { msym.Signature.IsNoSuspend = true; }
-        if (Mod.Has(md.ModFlags, Mod.Async)) {
-            this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
-                "`[NoSuspend]` " + label + " cannot be `async`", md.Span);
+    }
+
+    private Z42Type _resolveIndexerParam(SymbolTable table, Param prm, string[] tp, int tpc) {
+        Z42Type pt = table.ResolveTypeP(prm.Type, tp, tpc);
+        if (HandlerRegistry.ValidateParamNoSuspend(this._sc.Diags, prm)) {
+            prm.IsNoSuspend = true;
+            if (pt is Z42FuncType) { pt = Z42FuncType.AsNoSuspend(pt as Z42FuncType); }
+            else if (!(pt is Z42UnknownType) && !(pt is Z42ErrorType)) {
+                this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                    "`[NoSuspend]` parameter attribute is only valid on delegate or function-typed parameters", prm.Span);
+            }
         }
+        return pt;
     }
 
     // 接口方法签名（体可无；签名同类方法解析）（port-z42c-interface）。
@@ -121,19 +126,12 @@ public sealed class MemberCollector {
     private void _fillInterface(SymbolTable table, ClassDecl c) {
         // 按本命名空间的 FQN 取：短名表只留同名接口里的一份，别的 ns 的同名接口会一个方法都填不进去。
         Z42InterfaceType it = table.InterfacesByFqn.Get(SymbolTable.QualOf(table.ScopeNs, c.Name)) as Z42InterfaceType;   it.Methods.EnsureCapacity(c.MemberCount);   // perf-strmap：同 _fillClass
-        // add-associated-types PR-2（`Self`）：接口内 `Self` 指代**实现类型**，实现方式是把它当成一个
-        // 隐式类型形参塞进 paramNames —— ResolveTypeP 的形参命中分支随即把 `Self` 解析成
-        // Z42GenericParamType("Self")，与真型参 `T` 走**完全同一条路**：不新造类型、约束位/成员签名
-        // 匹配/派发键三处零改动（design D5）。作用域**仅接口**：类的 _fillClass 不加这一项 ⇒ 类里写
-        // `Self` 在 ResolveTypeP 具名路径未命中 → 携名 Z42UnknownType → E0443（与其它未定义类型同码）。
         string[] tp = MemberCollector._withSelf(c.TypeParams.Names, c.TypeParams.Count);
         int tpc = c.TypeParams.Count + 1;
         int j = 0;
         while (j < c.MemberCount) {
             Decl mem = this._unwrapTypedMember(c.Members[j]);
             if (mem is AssocTypeDecl) {
-                // add-associated-types PR-3：接口里的 `type Item;` —— 声明一个由**实现方**决定的类型。
-                // 接口侧只登记名字；带绑定（`type Item = int;`）写在接口里是没意义的，报诊断。
                 AssocTypeDecl atd = mem as AssocTypeDecl;
                 if (atd.HasBound) {
                     this._sc.Diags.Error(DiagnosticCodes.AssocTypeBinding,
@@ -146,97 +144,67 @@ public sealed class MemberCollector {
                 MethodDecl md = mem as MethodDecl;
                 MethodSymbol ims = this._sc._methodSymbol(table, md, c.Name, tp, tpc);
                 this._applyNoSuspendAttr(c.Members[j], md, ims, "interface method `" + c.Name + "." + md.Name + "`");
-                MethodSymbol prevIms = it.Methods.Get(md.Name) as MethodSymbol;
-                if (prevIms != null && prevIms.Signature != null && ims.Signature != null
-                    && DispatchKeys.MethodKey(md.Name, prevIms.Signature) == DispatchKeys.MethodKey(md.Name, ims.Signature)
-                    && prevIms.Signature.IsAsync != ims.Signature.IsAsync) {
-                    this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
-                        "`async` is not part of overload signature — cannot overload `" + c.Name + "." + md.Name + "` differing only by `async`", md.Span);
-                }
                 it.AddDeclaredMethod(md.Name, ims);
             } else if (mem is PropertyDecl) {
-                // 接口属性 getter → get_X 方法符号（镜像 C# IEnumerator<T>.Current → get_Current）。
                 PropertyDecl pd = mem as PropertyDecl;
-                if (Mod.Has(pd.ModFlags, Mod.Async)) {
-                    this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid, "property `" + pd.Name + "` cannot be declared `async`", pd.Span);
-                }
+                bool pNoSusp = HandlerRegistry.ValidateNoSuspend(this._sc.Diags, c.Members[j]);
+                pd.IsNoSuspend = pNoSusp;
                 Z42Type ipft = table.ResolveTypeP(pd.Type, tp, tpc);
                 MustDisposeCheck.CheckDisallowedSlot(this._sc.Diags, table, ipft, "property", pd.Name, pd.Type.Span);
                 if (pd.HasGet) {
                     string gkey = "get_" + pd.Name;
-                    Z42Type gret = ipft;
-                    Z42Type[] gps = new Z42Type[0];
-                    var gsig = new Z42FuncType(gps, 0, gret);
-                    // carry-iface-null-marks：`?` 标记。方法那条路由 `_methodSymbol` 统一填，
-                    // 访问器这几条是**手搓 Z42FuncType**、一直漏填 ⇒ 接口属性标了 `?` 在**本包**
-                    // 也不受检（跨包那半由 `$IfaceNull` 哨兵携带，两边必须同时有，否则导入侧
-                    // 比声明包自己还严）。判据同 `_methodSymbol`：AST 里 `NullableType` 还在。
+                    var gsig = new Z42FuncType(new Z42Type[0], 0, ipft);
                     gsig.RetIsNullable = (pd.Type is NullableType);
+                    gsig.IsNoSuspend = pNoSusp;
                     var getter = new MethodSymbol(gkey, "public", gsig, false, c.Name, false, null);
                     getter.Property = pd;
                     it.AddDeclaredMethod(gkey, getter);
                 }
                 if (pd.HasSet) {
-                    // fix-iface-property-setter：接口属性 setter → set_X(value) 方法符号（镜像下面索引器的
-                    // set_Item + 类侧 _fillClass 的 set_X）。此前 _fillInterface 只建 get_X ⇒ 接口属性 setter
-                    // 整段丢弃：缺 setter 的实现静默通过满足性校验、经接口给属性赋值无处派发。value 参类型 = 属性类型。
                     string skey = "set_" + pd.Name;
-                    Z42Type sret = table.ResolveTypeP(pd.Type, tp, tpc);
-                    Z42Type[] sps = new Z42Type[1];
-                    sps[0] = sret;
+                    Z42Type[] sps = new Z42Type[1]; sps[0] = ipft;
                     var ssig = new Z42FuncType(sps, 1, new Z42VoidType());
-                    bool[] snull = new bool[1]; snull[0] = (pd.Type is NullableType);   // carry-iface-null-marks：value 参
+                    bool[] snull = new bool[1]; snull[0] = (pd.Type is NullableType);
                     ssig.ParamIsNullable = snull;
+                    ssig.IsNoSuspend = pNoSusp;
                     var setter = new MethodSymbol(skey, "public", ssig, false, c.Name, false, null);
                     setter.Property = pd;
                     it.AddDeclaredMethod(skey, setter);
                 }
             } else if (mem is IndexerDecl) {
-                // fix-iface-self-completeness-gaps A3：接口索引器 `T this[params]` → get_Item / set_Item
-                // 方法符号（镜像 _fillClass 的 IndexerDecl lowering + 接口属性 getter 的 get_X 处理）。此前
-                // `_fillInterface` 不处理 IndexerDecl ⇒ 接口索引器不进 it.Methods ⇒ 调用点无从解析。返回位
-                // `Self`/型参照常经 tp/tpc 解析（tp 含 Self），调用点 `ExprTyper._bindIndex` 的接口分支再
-                // `_substSelf` 成接口自身。接口成员恒 public。
                 IndexerDecl id = mem as IndexerDecl;
-                if (Mod.Has(id.ModFlags, Mod.Async)) {
-                    this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid, "indexer cannot be declared `async`", id.Span);
-                }
+                bool iNoSusp = HandlerRegistry.ValidateNoSuspend(this._sc.Diags, c.Members[j]);
+                id.IsNoSuspend = iNoSusp;
                 Z42Type idRet = table.ResolveTypeP(id.RetType, tp, tpc);
                 MustDisposeCheck.CheckDisallowedSlot(this._sc.Diags, table, idRet, "indexer", "this[]", id.RetType.Span);
+                Z42Type[] idxPs = new Z42Type[id.ParamCount];
                 int ipi = 0;
                 while (ipi < id.ParamCount) {
-                    MustDisposeCheck.CheckDisallowedSlot(this._sc.Diags, table, table.ResolveTypeP(id.Params[ipi].Type, tp, tpc), "indexer parameter", id.Params[ipi].Name, id.Params[ipi].Type.Span);
+                    idxPs[ipi] = this._resolveIndexerParam(table, id.Params[ipi], tp, tpc);
+                    MustDisposeCheck.CheckDisallowedSlot(this._sc.Diags, table, idxPs[ipi], "indexer parameter", id.Params[ipi].Name, id.Params[ipi].Type.Span);
                     ipi = ipi + 1;
                 }
                 if (id.HasGet) {
                     Z42Type[] getPs1 = new Z42Type[id.ParamCount];
-                    bool[] getNull = new bool[id.ParamCount];   // carry-iface-null-marks
+                    bool[] getNull = new bool[id.ParamCount];
                     int qi0 = 0;
-                    while (qi0 < id.ParamCount) {
-                        getPs1[qi0] = table.ResolveTypeP(id.Params[qi0].Type, tp, tpc);
-                        getNull[qi0] = (id.Params[qi0].Type is NullableType);
-                        qi0 = qi0 + 1;
-                    }
+                    while (qi0 < id.ParamCount) { getPs1[qi0] = idxPs[qi0]; getNull[qi0] = (id.Params[qi0].Type is NullableType); qi0 = qi0 + 1; }
                     var gisig = new Z42FuncType(getPs1, id.ParamCount, idRet);
                     gisig.ParamIsNullable = getNull; gisig.RetIsNullable = (id.RetType is NullableType);
-                    it.AddDeclaredMethod("get_Item", new MethodSymbol("get_Item", "public",
-                        gisig, false, c.Name, false, null));
+                    gisig.IsNoSuspend = iNoSusp;
+                    it.AddDeclaredMethod("get_Item", new MethodSymbol("get_Item", "public", gisig, false, c.Name, false, null));
                 }
                 if (id.HasSet) {
                     Z42Type[] setPs1 = new Z42Type[id.ParamCount + 1];
-                    bool[] setNull = new bool[id.ParamCount + 1];   // carry-iface-null-marks
+                    bool[] setNull = new bool[id.ParamCount + 1];
                     int qi1 = 0;
-                    while (qi1 < id.ParamCount) {
-                        setPs1[qi1] = table.ResolveTypeP(id.Params[qi1].Type, tp, tpc);
-                        setNull[qi1] = (id.Params[qi1].Type is NullableType);
-                        qi1 = qi1 + 1;
-                    }
+                    while (qi1 < id.ParamCount) { setPs1[qi1] = idxPs[qi1]; setNull[qi1] = (id.Params[qi1].Type is NullableType); qi1 = qi1 + 1; }
                     setPs1[id.ParamCount] = idRet;
-                    setNull[id.ParamCount] = (id.RetType is NullableType);   // 末位 value 参 = 索引器类型
+                    setNull[id.ParamCount] = (id.RetType is NullableType);
                     var sisig = new Z42FuncType(setPs1, id.ParamCount + 1, new Z42VoidType());
                     sisig.ParamIsNullable = setNull;
-                    it.AddDeclaredMethod("set_Item", new MethodSymbol("set_Item", "public",
-                        sisig, false, c.Name, false, null));
+                    sisig.IsNoSuspend = iNoSusp;
+                    it.AddDeclaredMethod("set_Item", new MethodSymbol("set_Item", "public", sisig, false, c.Name, false, null));
                 }
             } else if (mem is FieldDecl) {
                 // add-interface-member-check：接口没有字段（静态/实例都没有）。此前 FieldDecl 被本循环
@@ -358,11 +326,9 @@ public sealed class MemberCollector {
                 // Func/Action 规范化；Unknown/Error → AST fallback（imported 包 interface 未进 ImportedSymbols 时降级）。
                 if (!fstatic) { string fsp = (ft is Z42UnknownType || ft is Z42ErrorType) ? TypeNameResolver.TsigTypeName(fd.Type) : TypeNameResolver.SurfaceTypeName(ft); ct.AddOwnField(fd.Name, fsp, this._sc._vis(fd.ModFlags, "private")); }
             } else if (mem is PropertyDecl) {
-                // 属性作为字段处理（type-checking 用；auto-property { get;/set; } 等同只读/读写字段）。
                 PropertyDecl pd = mem as PropertyDecl;
-                if (Mod.Has(pd.ModFlags, Mod.Async)) {
-                    this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid, "property `" + pd.Name + "` cannot be declared `async`", pd.Span);
-                }
+                bool pNoSusp = HandlerRegistry.ValidateNoSuspend(this._sc.Diags, c.Members[j]);
+                pd.IsNoSuspend = pNoSusp;
                 Z42Type pft = table.ResolveTypeP(pd.Type, tp, tpc);
                 this._sc._chkTypeRefT(pft, pd.Type, c.Name, table, pd.Type.Span);   // enforce-class-access：属性类型引用 + E0456
                 MustDisposeCheck.CheckDisallowedSlot(this._sc.Diags, table, pft, "property", pd.Name, pd.Type.Span);
@@ -372,100 +338,84 @@ public sealed class MemberCollector {
                 ct.Fields.Put(pd.Name, pfsym);
                 pfsym.IsProp = true;
                 pfsym.PropBackingName = FieldSymbol.BackingNameFor(pd);
-                // 静态后备字段由类描述符记录，不进入实例布局。
                 if (!pfstatic && pfsym.PropBackingName != "") {
                     string pfsp = (pft is Z42UnknownType || pft is Z42ErrorType)
                         ? TypeNameResolver.TsigTypeName(pd.Type) : TypeNameResolver.SurfaceTypeName(pft);
                     ct.AddOwnField(pfsym.PropBackingName, pfsp, "private");
                 }
                 if (!pd.HasSet) { pfsym.IsPropNoSetter = true; }
-                // get_X / set_X accessor 方法符号（IrGen 发 builtin stub 或编译体；镜像 C# SynthesizeClassAutoProp）。
                 string pvis = this._sc._vis(pd.ModFlags, "private");
-                // add-accessor-visibility：访问器级可见性修饰符（`public int P { get; private set; }` 的 `private`）
-                // 覆盖属性级；空则继承属性级（`_vis` 对空 mods 回落 dflt=pvis）。此前 get_X/set_X 一律用 pvis
-                // ⇒ `private set` 被静默当 public，封装被突破、反射报错 public。CheckAccess 据 set_X.Visibility
-                // 拦外部写，故符号可见性一改，访问控制自动生效。
                 string pgetVis = this._sc._vis(pd.GetModFlags, pvis);
                 string psetVis = this._sc._vis(pd.SetModFlags, pvis);
-                // 仅访问器级修饰符存在时带上 setter 可见性（否则与属性级同、普通字段访问检查已覆盖）。
                 if (pd.SetMods != "") { pfsym.SetterVis = psetVis; }
                 if (pd.GetMods != "") { pfsym.GetterVis = pgetVis; }
-                Z42Type[] getPs0 = new Z42Type[0];
                 if (pd.HasGet) {
-                    var gsig0 = new Z42FuncType(getPs0, 0, pft);
-                    gsig0.RetIsNullable = (pd.Type is NullableType);   // carry-iface-null-marks：类侧访问器同款
+                    var gsig0 = new Z42FuncType(new Z42Type[0], 0, pft);
+                    gsig0.RetIsNullable = (pd.Type is NullableType);
+                    gsig0.IsNoSuspend = pNoSusp;
                     var getter = new MethodSymbol("get_" + pd.Name, pgetVis, gsig0, pfstatic, c.Name, false, null);
                     getter.Property = pd;
                     ct.Methods.Put(getter.Name, getter);
                 }
                 if (pd.HasSet) {
-                    Z42Type[] setPs0 = new Z42Type[1];
-                    setPs0[0] = pft;
+                    Z42Type[] setPs0 = new Z42Type[1]; setPs0[0] = pft;
                     var ssig0 = new Z42FuncType(setPs0, 1, new Z42VoidType());
-                    bool[] snull0 = new bool[1]; snull0[0] = (pd.Type is NullableType);   // value 参
+                    bool[] snull0 = new bool[1]; snull0[0] = (pd.Type is NullableType);
                     ssig0.ParamIsNullable = snull0;
+                    ssig0.IsNoSuspend = pNoSusp;
                     var setter = new MethodSymbol("set_" + pd.Name, psetVis, ssig0, pfstatic, c.Name, false, null);
                     setter.Property = pd;
                     ct.Methods.Put(setter.Name, setter);
                 }
             } else if (mem is IndexerDecl) {
-                // get_Item / set_Item accessor 方法符号（IndexerDecl lowering；镜像 C# IndexerDecl → get_Item/set_Item）。
                 IndexerDecl id = mem as IndexerDecl;
-                if (Mod.Has(id.ModFlags, Mod.Async)) {
-                    this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid, "indexer cannot be declared `async`", id.Span);
-                }
+                bool iNoSusp = HandlerRegistry.ValidateNoSuspend(this._sc.Diags, c.Members[j]);
+                id.IsNoSuspend = iNoSusp;
                 Z42Type idRet = table.ResolveTypeP(id.RetType, tp, tpc);
                 this._sc._chkTypeRef(idRet, c.Name, table, id.RetType.Span);   // enforce-class-access：索引器返回类型引用
                 MustDisposeCheck.CheckDisallowedSlot(this._sc.Diags, table, idRet, "indexer", "this[]", id.RetType.Span);
+                Z42Type[] cidxPs = new Z42Type[id.ParamCount];
                 int cipi = 0;
                 while (cipi < id.ParamCount) {
-                    MustDisposeCheck.CheckDisallowedSlot(this._sc.Diags, table, table.ResolveTypeP(id.Params[cipi].Type, tp, tpc), "indexer parameter", id.Params[cipi].Name, id.Params[cipi].Type.Span);
+                    cidxPs[cipi] = this._resolveIndexerParam(table, id.Params[cipi], tp, tpc);
+                    MustDisposeCheck.CheckDisallowedSlot(this._sc.Diags, table, cidxPs[cipi], "indexer parameter", id.Params[cipi].Name, id.Params[cipi].Type.Span);
                     cipi = cipi + 1;
                 }
                 bool idStatic = Mod.Has(id.ModFlags, Mod.Static);
                 string idvis = this._sc._vis(id.ModFlags, "private");
                 if (id.HasGet) {
                     Z42Type[] getPs1 = new Z42Type[id.ParamCount];
-                    bool[] getNull = new bool[id.ParamCount];   // carry-iface-null-marks：类侧访问器同款
+                    bool[] getNull = new bool[id.ParamCount];
                     int qi0 = 0;
-                    while (qi0 < id.ParamCount) {
-                        getPs1[qi0] = table.ResolveTypeP(id.Params[qi0].Type, tp, tpc);
-                        getNull[qi0] = (id.Params[qi0].Type is NullableType);
-                        qi0 = qi0 + 1;
-                    }
+                    while (qi0 < id.ParamCount) { getPs1[qi0] = cidxPs[qi0]; getNull[qi0] = (id.Params[qi0].Type is NullableType); qi0 = qi0 + 1; }
                     var gisig = new Z42FuncType(getPs1, id.ParamCount, idRet);
                     gisig.ParamIsNullable = getNull; gisig.RetIsNullable = (id.RetType is NullableType);
+                    gisig.IsNoSuspend = iNoSusp;
                     ct.Methods.Put("get_Item", new MethodSymbol("get_Item", idvis, gisig, idStatic, c.Name, false, null));
                 }
                 if (id.HasSet) {
                     Z42Type[] setPs1 = new Z42Type[id.ParamCount + 1];
                     bool[] setNull = new bool[id.ParamCount + 1];
                     int qi1 = 0;
-                    while (qi1 < id.ParamCount) {
-                        setPs1[qi1] = table.ResolveTypeP(id.Params[qi1].Type, tp, tpc);
-                        setNull[qi1] = (id.Params[qi1].Type is NullableType);
-                        qi1 = qi1 + 1;
-                    }
+                    while (qi1 < id.ParamCount) { setPs1[qi1] = cidxPs[qi1]; setNull[qi1] = (id.Params[qi1].Type is NullableType); qi1 = qi1 + 1; }
                     setPs1[id.ParamCount] = idRet;
-                    setNull[id.ParamCount] = (id.RetType is NullableType);   // 末位 value 参 = 索引器类型
+                    setNull[id.ParamCount] = (id.RetType is NullableType);
                     var sisig = new Z42FuncType(setPs1, id.ParamCount + 1, new Z42VoidType());
                     sisig.ParamIsNullable = setNull;
+                    sisig.IsNoSuspend = iNoSusp;
                     ct.Methods.Put("set_Item", new MethodSymbol("set_Item", idvis, sisig, idStatic, c.Name, false, null));
                 }
             } else if (mem is MethodDecl) {
                 MethodDecl md = mem as MethodDecl;
-                // add-partial-types：partial method 配对追踪（canonical sig key，独立于重载 mangle）。
-                if (md.IsPartial) {
-                    string psk = this._partialSigKey(c.Name, md);
-                    if (md.HasBody) { this._sc._partialImpls.Put(psk, md); } else { this._sc._partialDecls.Put(psk, md); }
-                }
-                // ctor（G11）也收集为方法（名=类名，ret void）：使 TypeChecker 能绑其体、IrGen 能发 `<Class>.<Class>` 函数。
-                // GS3：重载方法注册 Name$arity；unique 方法 bare name（镜像 C# SymbolCollector.Classes.cs regName 逻辑）。
-                // add-type-based-overloads：同 (name,arity) ≥2（type-based 重载）→ Name$arity$typesig 消歧。
                 bool mst = Mod.Has(md.ModFlags, Mod.Static);
                 MethodSymbol msym = this._sc._methodSymbol(table, md, c.Name, tp, tpc);
                 if (HandlerRegistry.HasDeprecated(c.Members[j])) { msym.IsDeprecated = true; msym.DeprecationMsg = HandlerRegistry.DeprecatedMsg(c.Members[j]); }   // add-deprecated-directive：本地方法级
                 this._applyNoSuspendAttr(c.Members[j], md, msym, "method `" + c.Name + "." + md.Name + "`");
+                if (md.IsPartial) {
+                    string psk = this._partialSigKey(c.Name, md);
+                    if (md.HasBody) { this._sc._partialImpls.Put(psk, md); this._sc._partialImplSyms.Put(psk, msym); }
+                    else { this._sc._partialDecls.Put(psk, md); }
+                }
                 // stabilize-dispatch-keys（方案A，静态-only）：
                 // - 常规静态方法：恒全签名 mangle → 键是方法自身签名的纯函数，加/删重载不再 re-mangle 现有静态键
                 //   （根治 params-for-Join 的 bootstrap 破坏）。静态无 vtable 派发、编译期决议、emit 用 RegKey → 安全。

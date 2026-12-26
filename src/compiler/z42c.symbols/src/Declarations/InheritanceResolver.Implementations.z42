@@ -54,7 +54,7 @@ public sealed partial class InheritanceResolver {
                             MethodDecl md = unwrappedM as MethodDecl;
                             string[] aliases = implD.TargetParamNames;
                             MethodSymbol method = this._sc._methodSymbol(table, md, targetName, aliases, aliases.Length);
-                            if (HandlerRegistry.HasNoSuspend(rawImplM)) {
+                            if (HandlerRegistry.ValidateNoSuspend(this._sc.Diags, rawImplM)) {
                                 md.IsNoSuspend = true;
                                 if (method.Signature != null) { method.Signature.IsNoSuspend = true; }
                             }
@@ -63,6 +63,10 @@ public sealed partial class InheritanceResolver {
                             }
                             SymbolCollector.RegisterMethod(target, md, method, md.Name);
                             target.AddOwnMethod(md.Name, Mod.Has(md.ModFlags, Mod.Virtual), false);
+                        } else if (HandlerRegistry.HasNoSuspend(rawImplM)) {
+                            this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                                "`[NoSuspend]` can only be applied to methods, properties, indexers, delegates, or delegate parameters",
+                                unwrappedM.Span);
                         }
                         m = m + 1;
                     }

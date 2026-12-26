@@ -78,33 +78,25 @@ void test_inline_lookup_call_free_module() {
 [Test]
 void test_inline_async_narrowed_site_only_not_suspend_site() {
     IrModule m = InlineLookupFixture.Make(2);
-    // Mark leaf0 as async (`$Async` sentinel) with pure curated body (no suspend inside).
-    IrFunction leaf0 = m.Functions[0];
-    leaf0.Attrs = new IrAttrRef[] { new IrAttrRef(IrAsync.Sentinel, "") };
-    leaf0.AttrCount = 1;
-
-    // caller0 calls leaf0 without a following `__async_suspend` (narrowed sync call site).
-    // caller1 calls leaf0 immediately followed by `__async_suspend`.
-    IrFunction caller1 = m.Functions[3];
-    IrBlock b1 = caller1.Blocks[0];
-    CallInstr c1 = b1.Instrs[0] as CallInstr;
-    c1.Func = "leaf0";
-    TypedReg suspDst = new TypedReg(2, IrType.I64);
-    b1.Instrs = new IrInstr[] {
-        c1,
-        new BuiltinInstr(suspDst, "__async_suspend", new TypedReg[] { c1.Dst }, 1)
+    // Pure curated body is inlined directly; callee containing a suspending builtin is never inlined.
+    IrFunction leaf1 = m.Functions[1];
+    TypedReg yieldDst = new TypedReg(1, IrType.I64);
+    leaf1.Blocks[0].Instrs = new IrInstr[] {
+        new BuiltinInstr(yieldDst, "__async_yield", new TypedReg[0], 0),
+        leaf1.Blocks[0].Instrs[0]
     };
-    b1.InstrCount = 2;
-    caller1.MaxReg = 3;
+    leaf1.Blocks[0].InstrCount = 2;
+    leaf1.MaxReg = 2;
 
     IrInline.Run(m);
 
-    // Narrowed sync call site in caller0 MUST be inlined.
+    // Pure curated leaf0 call in caller0 MUST be inlined.
     IrBlock b0 = m.Functions[2].Blocks[0];
     Assert.False(b0.Instrs[0] is CallInstr);
     Assert.Contains("const.i64 0", b0.Instrs[0].Dump());
 
-    // Suspend-barrier call site in caller1 MUST retain its CallInstr.
+    // Suspending leaf1 call in caller1 MUST retain its CallInstr.
+    IrFunction caller1 = m.Functions[3];
     Assert.True(caller1.Blocks[0].Instrs[0] is CallInstr);
 }
 

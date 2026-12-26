@@ -167,9 +167,8 @@ public sealed partial class StmtBinder {
             // var __e = <Iter>.GetEnumerator();
             Expr getEnum = new CallExpr(new MemberExpr(fe.Iter, ProtocolNames.GetEnumerator, sp), new Expr[0], 0, sp);
             Stmt declE = new VarDeclStmt(varTy, eName, getEnum, sp);
-            // while ([await] __e.MoveNext()) { <fe.Type> <fe.Name> = __e.Current; <fe.Body> }
+            // while (__e.MoveNext()) { <fe.Type> <fe.Name> = __e.Current; <fe.Body> }
             Expr moveNext = new CallExpr(new MemberExpr(new IdentExpr(eName, sp), ProtocolNames.MoveNext, sp), new Expr[0], 0, sp);
-            if (fePlan.AsyncMoveNext) { moveNext = new UnaryExpr("await", moveNext, sp); }
             Expr curGet = new MemberExpr(new IdentExpr(eName, sp), ProtocolNames.Current, sp);   // 属性 getter → get_Current 虚调用
             Stmt declX = new VarDeclStmt(fe.Type, fe.Name, curGet, sp);
             Stmt[] whileBodyStmts = new Stmt[2];
@@ -180,7 +179,6 @@ public sealed partial class StmtBinder {
             Stmt body = whileStmt;
             if (fePlan.Disposable) {
                 Expr disposeCall = new CallExpr(new MemberExpr(new IdentExpr(eName, sp), ProtocolNames.Dispose, sp), new Expr[0], 0, sp);
-                if (fePlan.AsyncDispose) { disposeCall = new UnaryExpr("await", disposeCall, sp); }
                 Stmt disposeStmt = new ExprStmt(disposeCall, sp);
                 body = new TryCatchStmt(whileStmt, new CatchClause[0], 0, true, disposeStmt, sp);
             }

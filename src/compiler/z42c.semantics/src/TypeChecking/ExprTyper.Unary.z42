@@ -16,8 +16,6 @@ public sealed partial class ExprTyper {
         }
         if (u.Op == "await") { return AsyncSemantics.BindAwait(this._tc, u.Operand, u.Span, env); }
         if (u.Op == "async") { return AsyncSemantics.BindAsyncFork(this._tc, u.Operand, u.Span, env); }
-        if (u.Op == "sync")  { return AsyncSemantics.BindSync(this._tc, u.Operand, u.Span, env); }
-        if (u.Op == "spawn") { return AsyncSemantics.BindSpawn(this._tc, u.Operand, u.Span, env); }
         BoundExpr operand = this._bindExpr(u.Operand, env);
         if (writes && u.Operand is IndexExpr) {
             var update = ViewBinding.IndexedUpdate(this._tc, u.Operand, operand, u.Op, null, env);
@@ -34,10 +32,6 @@ public sealed partial class ExprTyper {
             var update = new UpdateTarget(this, env, operand, true);
             return update.Wrap(this._bindBuiltinUnary(u, update.Target, op));
         }
-        // fix-unary-op-overload：用户类型的一元重载（op_UnaryNegation / op_UnaryPlus /
-        // op_LogicalNot / op_OnesComplement）——镜像 BindBinaryBound 的次序：先 op_ 派发、
-        // 不命中回落原生表。自增自减已在上面按写入处理。
-        // 泛型型参的约束派发（二元有）刻意不做：现有协议未声明一元操作符。
         if (ot is Z42ClassType && !ot.IsScalarType()) {
             string unaryMethod = TypeFactsTc._unaryOperatorMethodNameTc(u.Op);
             if (unaryMethod != "") {
@@ -46,9 +40,9 @@ public sealed partial class ExprTyper {
                 opArgs[0] = operand;
                 MethodSymbol opMs = this._tc._overload._resolveOverload(env.Symbols, ct, unaryMethod, opArgs, 1, null, u.Span, null, env);
                 if (opMs != null) {
-                    // CallKey 而非裸 RegKey：同 BindBinaryBound 的 unify-blob-return-abi 纪律。
                     Z42ClassType declaration = MemberResolver._declClassOf(env.Symbols, ct, opMs);
                     if (declaration == null) { declaration = ct; }
+                    AsyncSemantics.NoteDirectSuspend(this._tc, opMs.Signature, opMs.Name, u.Span);
                     return BoundCall.Static(declaration, declaration.Name(), opMs.CallKey(), opArgs, 1, opMs.Signature, u.Span);
                 }
             }

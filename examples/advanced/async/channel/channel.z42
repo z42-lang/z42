@@ -3,10 +3,9 @@ using Std.Threading;
 
 void StreamNumbers() {
     var ch = new Channel<int>(2);
-    using var _ = Task.Scope();
-    async {
+    using var producer = async {
         for (int i = 1; i <= 3; i++) {
-            await ch.Send(i * 10);
+            ch.Send(i * 10);
         }
         ch.Close();
     };
@@ -19,13 +18,13 @@ void StreamNumbers() {
 void CheckTimeout() {
     try {
         using var _ = Task.Timeout(30);
-        await Task.Sleep(500);
+        Task.Sleep(500);
     } catch (TimeoutException) {
         Console.WriteLine("已按超时取消");
     }
 }
 
 void Main() {
-    await StreamNumbers();
-    await CheckTimeout();
+    StreamNumbers();
+    CheckTimeout();
 }

@@ -87,12 +87,6 @@ public sealed class IfaceBridgeSynth {
         args[total] = sretH;
         this._ctx.Emit(new CallInstr(callDst, concreteFq, args, total + 1));
         bool isAsyncBridge = ms != null && ms.Signature != null && ms.Signature.IsAsync;
-        if (isAsyncBridge) {
-            TypedReg suspDst = this._ctx.Alloc(IrType.Void);
-            TypedReg[] sargs = new TypedReg[1];
-            sargs[0] = callDst;
-            this._ctx.Emit(new BuiltinInstr(suspDst, "__async_suspend", sargs, 1));
-        }
         // 装箱成引用：接口槽位 / 型参位放的是引用，blob 字节本身塞不进去。`__box_struct` 已是既有通道
         // （`CallEmitter` 装箱 struct receiver 用的同一个）。
         TypedReg boxed = this._ctx.Alloc(IrType.Ref);
@@ -112,7 +106,7 @@ public sealed class IfaceBridgeSynth {
         IrFunction bridgeFn = this._finish(fnName, total, ifaceRetName, pt);
         if (isAsyncBridge) {
             IrAttrRef[] ba = new IrAttrRef[1];
-            ba[0] = new IrAttrRef(IrAsync.Sentinel, "");
+            ba[0] = new IrAttrRef(IrAsync.InferredSentinel, "");
             bridgeFn.Attrs = ba;
             bridgeFn.AttrCount = 1;
         }

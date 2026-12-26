@@ -155,15 +155,6 @@ public sealed class OperatorEmitter {
         return d;
     }
 
-    internal TypedReg _emitAsyncConsume(TypedReg raw, int mode) {
-        TypedReg dst = this._ctx.Alloc(raw.Type);
-        TypedReg[] args = new TypedReg[1];
-        args[0] = raw;
-        string bname = mode == 2 ? "__sync_await" : "__async_suspend";
-        this._ctx.Emit(new BuiltinInstr(dst, bname, args, 1));
-        return dst;
-    }
-
     private TypedReg _tryEmitAsyncUnary(BoundUnary u) {
         string uop = u.Op;
         if (uop == "__cancel_shield_enter") {
@@ -179,17 +170,13 @@ public sealed class OperatorEmitter {
             this._ctx.Emit(new BuiltinInstr(d, "__cancel_shield_exit", sargs, 1));
             return d;
         }
-        if (uop == "await" || uop == "sync") {
-            if (AsyncSemantics.IsConsumedAsyncCall(u.Operand)) {
-                return this._ee.Emit(u.Operand);
-            }
+        if (uop == "await") {
             TypedReg taskReg = this._ee.Emit(u.Operand);
             int dIr = this._ee._isBlobStruct(u.Type()) ? IrType.Ref : this._ctx.ToIrType(u.Type());
             TypedReg d = this._ctx.Alloc(dIr);
             TypedReg[] targs = new TypedReg[1];
             targs[0] = taskReg;
-            string tb = uop == "sync" ? "__sync_task" : "__await_task";
-            this._ctx.Emit(new BuiltinInstr(d, tb, targs, 1));
+            this._ctx.Emit(new BuiltinInstr(d, "__await_task", targs, 1));
             return d;
         }
         return null;

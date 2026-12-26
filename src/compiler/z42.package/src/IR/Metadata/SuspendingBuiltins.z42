@@ -4,9 +4,9 @@ namespace Z42.IR;
 public static class SuspendingBuiltins {
     public static bool Contains(string nm) {
         if (nm == null || nm == "") { return false; }
-        if (nm == "__async_suspend" || nm == "__await_task" || nm == "__sync_await" || nm == "__sync_task") { return true; }
-        if (nm == "__async_yield" || nm == "__task_delay" || nm == "__task_scope_join") { return true; }
-        if (nm.StartsWith("__task_wait") || nm.StartsWith("__net_")) { return true; }
+        if (nm == "__await_task" || nm == "__async_yield" || nm == "__task_delay" || nm == "__task_scope_join") { return true; }
+        if (nm.StartsWith("__task_wait")) { return true; }
+        if (nm == "__tcp_wait_io" || nm == "__tcp_listener_wait_readable" || nm == "__udp_wait_io") { return true; }
         if (nm == "__monitor_try_enter_or_wait" || nm == "__monitor_release_and_wait" || nm == "__monitor_wait_sender") { return true; }
         if (nm == "__method_invoke_async" || nm == "__prop_get" || nm == "__prop_set") { return true; }
         return false;
