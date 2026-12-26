@@ -11,6 +11,7 @@ fn semantic_builtin_table_owns_expected_compiler_intrinsics() {
         "__box_imported_struct",
         "__adapt_imported_struct",
         "__struct_field_receiver",
+        "__struct_copy_region",
         "__value_type_equals",
         "__struct_hash_code",
         "__struct_eq",
@@ -24,7 +25,7 @@ fn semantic_builtin_table_owns_expected_compiler_intrinsics() {
             "missing compiler semantic builtin `{expected}` in exec::ops::semantic_builtins"
         );
     }
-    assert_eq!(names.len(), 13);
+    assert_eq!(names.len(), 14);
 }
 
 #[test]

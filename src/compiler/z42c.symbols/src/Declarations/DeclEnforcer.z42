@@ -9,6 +9,13 @@ public sealed partial class DeclEnforcer {
     private SymbolCollector _sc;   // hub 反向引用：共享辅助 + partial 状态 + 编排
     public DeclEnforcer(SymbolCollector sc) { this._sc = sc; }
 
+    internal void CheckDeclarationConventions(CompilationUnit[] cus, int cuCount) {
+        int c = 0; while (c < cuCount) { this._passAttributeSuffixEnforce(cus[c]); c = c + 1; }
+        c = 0;     while (c < cuCount) { this._passAnalyzerSuffixEnforce(cus[c]); c = c + 1; }
+        c = 0;     while (c < cuCount) { this._passBuiltinNameClash(cus[c]); c = c + 1; }
+        c = 0;     while (c < cuCount) { this._passGeneratorSuffixEnforce(cus[c]); c = c + 1; }
+    }
+
     // attribute-handler-registry PR2（D8 后缀约定）：任何直接以 `Attribute` 基类派生的用户类，其类名
     // **必须**以 `Attribute` 结尾——用名 `[X]` 剥后缀 ↔ 定义名 `XAttribute` 带后缀，AttributeSynth 按此
     // 展开合成工厂 `new XAttribute()`。违规 → E0444（把 C# 的软警告 CA1710 提成硬编译错，design D8 注）。

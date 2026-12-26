@@ -136,7 +136,7 @@ public sealed partial class StructLayout {
     private StructLayoutInfo _inlineFieldLayout(string typeName) {
         if (!this.IsStructType(typeName)) { return null; }
         StructLayoutInfo layout = this.LayoutOf(typeName);
-        return layout.FieldCount > 0 && layout.Size > 0 ? layout : null;
+        return layout.Size > 0 && (layout.FieldCount > 0 || layout.HasExplicitSize) ? layout : null;
     }
 
     // A complete layout may have no payload even when it declares nested struct fields.

@@ -384,3 +384,137 @@ void test_views_compute_same_instantiation_concurrently() {
     Assert.Equal(0, bad);
     Assert.Equal("", b.ErrorType);
 }
+
+[Test]
+void test_layout_cunion_struct_and_class() {
+    var table = new SymbolTable();
+    var u = new Z42ClassType("FloatBits", false, "");
+    u.IsStruct = true;
+    u.LayoutKind = StructLayoutMode.CUnion;
+    u.AddOwnField("Bits", "uint", "public");
+    u.AddOwnField("Val", "float", "public");
+    u.AddOwnField("Wide", "long", "public");
+    table.ClassesByFqn.Put("FloatBits", u);
+
+    var cu = new Z42ClassType("ClassUnion", true, "Std.Object");
+    cu.LayoutKind = StructLayoutMode.CUnion;
+    cu.AddOwnField("A", "int", "public");
+    cu.AddOwnField("B", "double", "public");
+    table.ClassesByFqn.Put("ClassUnion", cu);
+
+    var sl = StructLayout.BuildFromSymbols(table);
+    var lu = sl.LayoutOf("FloatBits");
+    Assert.Equal(0, _fieldOff(lu, "Bits"));
+    Assert.Equal(0, _fieldOff(lu, "Val"));
+    Assert.Equal(0, _fieldOff(lu, "Wide"));
+    Assert.Equal(8, lu.Size);
+    Assert.Equal(8, lu.Align);
+    Assert.True(lu.HasOverlappingFields);
+    Assert.True(lu.NeedsRawRegionCopy);
+    Assert.False(sl.HasFloatLeaf("FloatBits"));
+
+    var lcu = sl.ObjectLayoutOf("ClassUnion");
+    Assert.Equal(0, _fieldOff(lcu, "A"));
+    Assert.Equal(0, _fieldOff(lcu, "B"));
+    Assert.Equal(8, lcu.Size);
+}
+
+[Test]
+void test_layout_explicit_overlapping_scalars_and_sorted_refs() {
+    var table = new SymbolTable();
+    var ex = new Z42ClassType("Variant", false, "");
+    ex.IsStruct = true;
+    ex.LayoutKind = StructLayoutMode.Explicit;
+    var fSecondRef = new FieldSymbol("SecondRef", "public", Z42ClassType.Builtin("string"), false, "Variant");
+    fSecondRef.HasExplicitOffset = true; fSecondRef.ExplicitOffset = 16;
+    ex.Fields.Put("SecondRef", fSecondRef);
+    ex.AddOwnField("SecondRef", "string", "public");
+
+    var fInt = new FieldSymbol("AsInt", "public", Z42ClassType.Builtin("int"), false, "Variant");
+    fInt.HasExplicitOffset = true; fInt.ExplicitOffset = 0;
+    ex.Fields.Put("AsInt", fInt);
+    ex.AddOwnField("AsInt", "int", "public");
+
+    var fFloat = new FieldSymbol("AsFloat", "public", Z42ClassType.Builtin("float"), false, "Variant");
+    fFloat.HasExplicitOffset = true; fFloat.ExplicitOffset = 0;
+    ex.Fields.Put("AsFloat", fFloat);
+    ex.AddOwnField("AsFloat", "float", "public");
+
+    var fFirstRef = new FieldSymbol("FirstRef", "public", Z42ClassType.Builtin("string"), false, "Variant");
+    fFirstRef.HasExplicitOffset = true; fFirstRef.ExplicitOffset = 8;
+    ex.Fields.Put("FirstRef", fFirstRef);
+    ex.AddOwnField("FirstRef", "string", "public");
+
+    table.ClassesByFqn.Put("Variant", ex);
+    var sl = StructLayout.BuildFromSymbols(table);
+    var li = sl.LayoutOf("Variant");
+    Assert.Equal(24, li.Size);
+    Assert.Equal(16, li.FieldOffsets[0]);
+    Assert.Equal(0,  li.FieldOffsets[1]);
+    Assert.Equal(0,  li.FieldOffsets[2]);
+    Assert.Equal(8,  li.FieldOffsets[3]);
+    Assert.Equal(2,  li.RefLeafCount);
+    Assert.Equal(8,  li.RefLeafOffsets[0]);
+    Assert.Equal(16, li.RefLeafOffsets[1]);
+    Assert.True(li.HasOverlappingFields);
+    Assert.False(sl.HasFloatLeaf("Variant"));
+}
+
+[Test]
+void test_layout_auto_compacts_holes_keeping_declaration_indices() {
+    var table = new SymbolTable();
+    var c = new Z42ClassType("Compact", true, "Std.Object");
+    c.LayoutKind = StructLayoutMode.Auto;
+    c.AddOwnField("B0", "byte", "public");
+    c.AddOwnField("L0", "long", "public");
+    c.AddOwnField("B1", "byte", "public");
+    c.AddOwnField("I0", "int", "public");
+    c.AddOwnField("S0", "short", "public");
+    table.ClassesByFqn.Put("Compact", c);
+
+    var sl = StructLayout.BuildFromSymbols(table);
+    var ol = sl.ObjectLayoutOf("Compact");
+    Assert.Equal(16, ol.Size);
+    Assert.Equal("B0", ol.FieldNames[0]);
+    Assert.Equal("L0", ol.FieldNames[1]);
+    Assert.Equal("B1", ol.FieldNames[2]);
+    Assert.Equal("I0", ol.FieldNames[3]);
+    Assert.Equal("S0", ol.FieldNames[4]);
+    Assert.Equal(0,  _fieldOff(ol, "L0"));
+    Assert.Equal(8,  _fieldOff(ol, "I0"));
+    Assert.Equal(12, _fieldOff(ol, "S0"));
+    Assert.Equal(14, _fieldOff(ol, "B0"));
+    Assert.Equal(15, _fieldOff(ol, "B1"));
+}
+
+[Test]
+void test_layout_pack_align_and_explicit_size() {
+    var table = new SymbolTable();
+    var packed = new Z42ClassType("Packed", false, "");
+    packed.IsStruct = true;
+    packed.LayoutKind = StructLayoutMode.Sequential;
+    packed.LayoutPack = 1;
+    packed.AddOwnField("Tag", "byte", "public");
+    packed.AddOwnField("Payload", "long", "public");
+    table.ClassesByFqn.Put("Packed", packed);
+
+    var pad = new Z42ClassType("Pad16", false, "");
+    pad.IsStruct = true;
+    pad.LayoutKind = StructLayoutMode.Sequential;
+    pad.LayoutAlign = 16;
+    pad.LayoutSize = 32;
+    table.ClassesByFqn.Put("Pad16", pad);
+
+    var sl = StructLayout.BuildFromSymbols(table);
+    var lp = sl.LayoutOf("Packed");
+    Assert.Equal(0, _fieldOff(lp, "Tag"));
+    Assert.Equal(1, _fieldOff(lp, "Payload"));
+    Assert.Equal(9, lp.Size);
+    Assert.Equal(1, lp.Align);
+
+    var lpad = sl.LayoutOf("Pad16");
+    Assert.Equal(32, lpad.Size);
+    Assert.Equal(16, lpad.Align);
+    Assert.True(lpad.NeedsRawRegionCopy);
+    Assert.True(sl.IsBlobStruct("Pad16"));
+}

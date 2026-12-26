@@ -90,8 +90,19 @@ impl<'a> Cells<'a> {
     }
 
     /// Relaxed-load the raw bits of the `w`-byte primitive cell at `off`.
+    /// Misaligned cells (`Pack = 1/2/4` or `[FieldOffset]`) fall back to naturally aligned atomic chunks.
     #[inline(always)]
     pub(crate) fn load_bits(&self, off: usize, w: usize) -> Option<u64> {
+        if !matches!(w, 1 | 2 | 4 | 8) || off.checked_add(w)? > self.len {
+            return None;
+        }
+        if off % w != 0 {
+            let mut buf = [0u8; 8];
+            if !self.copy_out(off, &mut buf[low_bytes(w)]) {
+                return None;
+            }
+            return Some(u64::from_ne_bytes(buf));
+        }
         let p = self.at(off, w)?;
         // SAFETY: aligned + in bounds (`at`), view contract.
         unsafe {
@@ -543,9 +554,16 @@ impl<'a> Cells<'a> {
     }
 
     /// Relaxed-store raw `bits` into the `w`-byte primitive cell at `off`; `false` when out of
-    /// bounds or `w` is not a cell width.
+    /// bounds or `w` is not a cell width. Misaligned cells use naturally aligned atomic chunks.
     #[inline(always)]
     pub(crate) fn store_bits(&self, off: usize, w: usize, bits: u64) -> bool {
+        if !matches!(w, 1 | 2 | 4 | 8) || off.checked_add(w).is_none_or(|end| end > self.len) {
+            return false;
+        }
+        if off % w != 0 {
+            let buf = bits.to_ne_bytes();
+            return self.copy_in_chunks(off, &buf[low_bytes(w)]);
+        }
         let Some(p) = self.at(off, w) else { return false };
         // SAFETY: aligned + in bounds (`at`), view contract.
         unsafe {
@@ -652,3 +670,7 @@ unsafe fn copy_raw<const WIDTH: usize>(dst: *mut u8, src: *mut u8, n: usize, bac
         for index in 0..n { copy(index); }
     }
 }
+
+#[cfg(test)]
+#[path = "cells_tests.rs"]
+mod cells_tests;

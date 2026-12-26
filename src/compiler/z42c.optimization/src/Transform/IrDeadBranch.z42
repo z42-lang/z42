@@ -40,6 +40,7 @@ public sealed class IrDeadBranch {
     // 折叠恒定条件，或把两臂返回的相反布尔常量还原为条件值。
     private static bool _foldBranches(IrFunction f) {
         int n = f.MaxReg + 2;
+        int fixedParams = IrOptInfo.FixedParamCount(f);
         bool[] known = new bool[n];
         bool[] bval  = new bool[n];
         int[] defs = IrRegCounts.Defs(f);
@@ -53,7 +54,7 @@ public sealed class IrDeadBranch {
                     boolConstants++;
                     ConstBoolInstr cb = blk.Instrs[ii] as ConstBoolInstr;
                     int d = cb.Dst.Id;
-                    if (d >= 0 && d < n && defs[d] == 1) { known[d] = true; bval[d] = cb.Value; }
+                    if (d >= fixedParams && d < n && defs[d] == 1) { known[d] = true; bval[d] = cb.Value; }
                 }
                 ii = ii + 1;
             }
@@ -102,9 +103,10 @@ public sealed class IrDeadBranch {
         if (yes.Term is RetTerm && no.Term is RetTerm) {
             RetTerm t = yes.Term as RetTerm;
             RetTerm e = no.Term as RetTerm;
+            int fixedParams = IrOptInfo.FixedParamCount(f);
             // 直接返回时会省略写入，故只允许未取址的单定义临时量。
             if (!t.HasReg || !e.HasReg || t.Reg.Id != a.Dst.Id || e.Reg.Id != b.Dst.Id
-                || a.Dst.Id < f.ParamCount || b.Dst.Id < f.ParamCount
+                || a.Dst.Id < fixedParams || b.Dst.Id < fixedParams
                 || defs[a.Dst.Id] != 1 || defs[b.Dst.Id] != 1) { return false; }
             blk.Term = new RetTerm(true, a.Value ? bc.Cond : a.Dst);
             if (a.Value) { return true; }
@@ -176,6 +178,7 @@ public sealed class IrDeadBranch {
     // 保留 `while (flag)` 等跨循环携带布尔标志的初始化写。
     private static bool _threadConstBoolJumps(IrFunction f) {
         int n = f.BlockCount;
+        int fixedParams = IrOptInfo.FixedParamCount(f);
         int[] reads = IrRegCounts.Reads(f);
         bool changed = false;
         int pi = 0;
@@ -186,7 +189,7 @@ public sealed class IrDeadBranch {
                 if (last is ConstBoolInstr) {
                     ConstBoolInstr cb = last as ConstBoolInstr;
                     int c = cb.Dst.Id;
-                    if (c >= 0 && c < reads.Length && reads[c] == 1) {
+                    if (c >= fixedParams && c < reads.Length && reads[c] == 1) {
                         int mi = IrDeadBranch._indexOf(f, (p.Term as BrTerm).Label);
                         if (mi > 0 && mi != pi) {
                             IrBlock m = f.Blocks[mi];

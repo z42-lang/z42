@@ -1,0 +1,23 @@
+namespace Demo.LayoutTarget;
+
+using Std.Runtime.InteropServices;
+
+[StructLayout(LayoutKind.CUnion)]
+public struct FloatWord {
+    public uint Bits;
+    public float Val;
+}
+
+[StructLayout(LayoutKind.Explicit, Size = 24)]
+public struct ExplicitRecord {
+    [FieldOffset(0)]  public int Code;
+    [FieldOffset(0)]  public float Score;
+    [FieldOffset(8)]  public string Tag;
+    [FieldOffset(16)] public int Tail;
+}
+
+[StructLayout(LayoutKind.Sequential, Pack = 1)]
+public struct WireHeader {
+    public byte Kind;
+    public long Sequence;
+}

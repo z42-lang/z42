@@ -1,0 +1,305 @@
+// `[StructLayout]` 与 `[FieldOffset]` 的语法良构性（E0921）与语义布局安全（E0922）检查。
+namespace Z42.Symbols;
+
+using Z42.Core;
+using Z42.IR;
+using Z42.Syntax;
+
+public sealed partial class DeclEnforcer {
+
+    internal void CheckPackageStructLayouts(SymbolTable table, CompilationUnit[] cus, int cuCount) {
+        StrMap malformedFqns = new StrMap();
+        bool anyExplicitLayout = false;
+        for (int ci = 0; ci < cuCount; ci++) {
+            CompilationUnit cu = cus[ci];
+            if (cu == null) { continue; }
+            SymbolTable sv = table.WithScopeOf(cu);
+            for (int di = 0; di < cu.DeclCount; di++) {
+                if (this._slWalkTopDecl(sv, cu.Decls[di], malformedFqns)) {
+                    anyExplicitLayout = true;
+                }
+            }
+        }
+        if (anyExplicitLayout) {
+            this._slValidateSemantics(table, malformedFqns);
+        }
+    }
+
+    private bool _slWalkTopDecl(SymbolTable sv, Decl raw, StrMap malformedFqns) {
+        Decl d = this._sc._unwrap(raw);
+        if (d is ClassDecl) {
+            ClassDecl c = d as ClassDecl;
+            bool isNonStaticType = (c.Kind == "class" || c.Kind == "struct") && !Mod.Has(c.ModFlags, Mod.Static);
+            Z42ClassType ct = isNonStaticType ? sv.LocalClassOf(sv.ScopeNs, c) : null;
+            bool hasExplicit = ct != null && ct.HasExplicitStructLayout;
+            bool bad = this._slCheckTypeAttrs(raw, isNonStaticType);
+            if (bad && ct != null) { malformedFqns.Put(ct.Fqn(), "1"); }
+            for (int j = 0; j < c.MemberCount; j++) {
+                Decl mem = this._sc._unwrap(c.Members[j]);
+                if (mem is ClassDecl || mem is EnumDecl) { continue; }
+                if (this._slCheckMemberAttrs(c.Members[j], mem, ct, bad || (ct != null && malformedFqns.ContainsKey(ct.Fqn())))) {
+                    if (ct != null) { malformedFqns.Put(ct.Fqn(), "1"); }
+                }
+            }
+            return hasExplicit;
+        }
+        this._slRejectAttrsOnOtherDecl(raw, d);
+        return false;
+    }
+
+    private bool _slCheckTypeAttrs(Decl raw, bool isNonStaticType) {
+        if (!(raw is AttributedDecl)) { return false; }
+        AttributedDecl ad = raw as AttributedDecl;
+        bool seenSl = false;
+        bool bad = false;
+        for (int a = 0; a < ad.AttrCount; a++) {
+            Attr at = ad.Attrs[a];
+            if (HandlerRegistry.IsFieldOffsetDirective(at.Name)) {
+                this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed,
+                    "`[FieldOffset]` can only be applied to a non-static, non-const instance field", at.Span);
+                bad = true;
+            } else if (HandlerRegistry.IsStructLayoutDirective(at.Name)) {
+                if (!isNonStaticType) {
+                    this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed,
+                        "`[StructLayout]` can only be applied to a non-static `struct` or `class` declaration", at.Span);
+                    bad = true;
+                } else if (seenSl) {
+                    this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed,
+                        "duplicate `[StructLayout]` attribute on the same declaration", at.Span);
+                    bad = true;
+                } else {
+                    seenSl = true;
+                    int k = 0; int p = 0; int al = 0; int sz = 0;
+                    string err = HandlerRegistry._parseStructLayoutAttr(at, ref k, ref p, ref al, ref sz);
+                    if (err != "") {
+                        this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed, err, at.Span);
+                        bad = true;
+                    }
+                }
+            }
+        }
+        return bad;
+    }
+
+    private bool _slCheckMemberAttrs(Decl raw, Decl mem, Z42ClassType ct, bool ownerMalformed) {
+        bool isInstField = (mem is FieldDecl) && !Mod.Has((mem as FieldDecl).ModFlags, Mod.Static | Mod.Const);
+        int seenFoCount = 0;
+        bool bad = false;
+        if (raw is AttributedDecl) {
+            AttributedDecl ad = raw as AttributedDecl;
+            for (int a = 0; a < ad.AttrCount; a++) {
+                Attr at = ad.Attrs[a];
+                if (HandlerRegistry.IsStructLayoutDirective(at.Name)) {
+                    this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed,
+                        "`[StructLayout]` can only be applied to a non-static `struct` or `class` declaration", at.Span);
+                    bad = true;
+                } else if (HandlerRegistry.IsFieldOffsetDirective(at.Name)) {
+                    bad = this._slValidateFieldOffsetAttr(at, mem, ct, isInstField, ownerMalformed, ref seenFoCount) || bad;
+                }
+            }
+        }
+        if (!ownerMalformed && !bad && ct != null && ct.LayoutKind == StructLayoutMode.Explicit) {
+            if (isInstField && seenFoCount == 0) {
+                FieldDecl fd = mem as FieldDecl;
+                this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed,
+                    "instance field `" + ct.Name() + "." + fd.Name + "` in `[StructLayout(LayoutKind.Explicit)]` must specify `[FieldOffset(n)]`",
+                    fd.Span);
+                bad = true;
+            } else if ((mem is PropertyDecl) && !Mod.Has((mem as PropertyDecl).ModFlags, Mod.Static)
+                       && FieldSymbol.BackingNameFor(mem as PropertyDecl) != "") {
+                PropertyDecl pd = mem as PropertyDecl;
+                this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed,
+                    "auto-property `" + ct.Name() + "." + pd.Name + "` is not allowed in `[StructLayout(LayoutKind.Explicit)]`; declare an explicit backing field with `[FieldOffset(n)]`",
+                    pd.Span);
+                bad = true;
+            }
+        }
+        return bad;
+    }
+
+    private bool _slValidateFieldOffsetAttr(Attr at, Decl mem, Z42ClassType ct,
+                                            bool isInstField, bool ownerMalformed, ref int seenFoCount) {
+        if (!isInstField || ct == null) {
+            this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed,
+                "`[FieldOffset]` can only be applied to a non-static, non-const instance field", at.Span);
+            return true;
+        }
+        if (seenFoCount > 0) {
+            this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed,
+                "duplicate `[FieldOffset]` attribute on field `" + (mem as FieldDecl).Name + "`", at.Span);
+            return true;
+        }
+        seenFoCount = seenFoCount + 1;
+        int off = 0;
+        string err = HandlerRegistry._parseFieldOffsetAttr(at, ref off);
+        if (err != "") {
+            this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed, err, at.Span);
+            return true;
+        }
+        if (!ownerMalformed && ct.LayoutKind != StructLayoutMode.Explicit) {
+            this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed,
+                "`[FieldOffset]` on `" + ct.Name() + "." + (mem as FieldDecl).Name
+                + "` requires `[StructLayout(LayoutKind.Explicit)]` on `" + ct.Name() + "`", at.Span);
+            return true;
+        }
+        return false;
+    }
+
+    private void _slRejectAttrsOnOtherDecl(Decl raw, Decl d) {
+        if (raw is AttributedDecl) {
+            AttributedDecl ad = raw as AttributedDecl;
+            for (int a = 0; a < ad.AttrCount; a++) {
+                Attr at = ad.Attrs[a];
+                if (HandlerRegistry.IsStructLayoutDirective(at.Name)) {
+                    this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed,
+                        "`[StructLayout]` can only be applied to a non-static `struct` or `class` declaration", at.Span);
+                } else if (HandlerRegistry.IsFieldOffsetDirective(at.Name)) {
+                    this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed,
+                        "`[FieldOffset]` can only be applied to a non-static, non-const instance field", at.Span);
+                }
+            }
+        }
+        if (d is ImplDecl) {
+            ImplDecl im = d as ImplDecl;
+            for (int j = 0; j < im.MethodCount; j++) {
+                this._slRejectAttrsOnOtherDecl(im.Methods[j], this._sc._unwrap(im.Methods[j]));
+            }
+        }
+    }
+
+    private void _slValidateSemantics(SymbolTable table, StrMap malformedFqns) {
+        StructLayout sl = StructLayout.BuildFromSymbols(table);
+        Z42ClassType[] all = table.SortedClasses();
+        for (int i = 0; i < all.Length; i++) {
+            Z42ClassType ct = all[i];
+            if (ct == null || ct.IsImported || ct.UnionCases != null || !ct.HasExplicitStructLayout) { continue; }
+            if (malformedFqns.ContainsKey(ct.Fqn())) { continue; }
+            this._slValidateOneType(ct, sl);
+        }
+    }
+
+    private void _slValidateOneType(Z42ClassType ct, StructLayout sl) {
+        Span tsp = ct.LayoutSpan != null ? ct.LayoutSpan : new Span(0, 0, 1, 1, ct.DeclFile);
+        if (ct.GenericParamCount > 0) {
+            if (ct.LayoutKind == StructLayoutMode.CUnion || ct.LayoutKind == StructLayoutMode.Explicit) {
+                string mode = ct.LayoutKind == StructLayoutMode.CUnion ? "CUnion" : "Explicit";
+                this._sc.Diags.Error(DiagnosticCodes.StructLayoutInvalid,
+                    "`[StructLayout(LayoutKind." + mode + ")]` cannot be applied to generic type `" + ct.Name() + "`", tsp);
+                return;
+            }
+            if (ct.LayoutPack > 0 && ct.LayoutPack < 8 && DeclEnforcer._hasTypeParamOwnField(ct)) {
+                this._sc.Diags.Error(DiagnosticCodes.StructLayoutInvalid,
+                    "`Pack = " + ct.LayoutPack.ToString() + "` (< 8) cannot be used on generic type `" + ct.Name() + "` with type-parameter fields", tsp);
+                return;
+            }
+        }
+        string lkey = LayoutKey.OfClass(ct);
+        StructLayoutInfo li = ct.IsStruct ? sl.LayoutOf(lkey) : sl.ObjectLayoutOf(lkey);
+        if (ct.LayoutKind == StructLayoutMode.CUnion) {
+            this._slCheckCUnionFields(ct, sl, li, tsp);
+        } else if (ct.LayoutKind == StructLayoutMode.Explicit) {
+            this._slCheckExplicitFields(ct, sl, li, tsp);
+        }
+        if (ct.LayoutPack > 0 && ct.LayoutPack < 8 && (li.RefLeafCount > 0 || li.HasTaggedReferences)) {
+            this._sc.Diags.Error(DiagnosticCodes.StructLayoutInvalid,
+                "`Pack = " + ct.LayoutPack.ToString() + "` (< 8) cannot be used on `" + ct.Name() + "` because it contains managed references", tsp);
+        }
+        this._slCheckExplicitSize(ct, li, tsp);
+    }
+
+    private void _slCheckCUnionFields(Z42ClassType ct, StructLayout sl, StructLayoutInfo li, Span tsp) {
+        for (int i = 0; i < li.FieldCount; i++) {
+            int fk = li.FieldKinds[i];
+            bool hasRef = StructLeafKind.IsRef(fk);
+            if (fk == StructLeafKind.Struct) {
+                StructLayoutInfo sub = sl.LayoutOf(li.FieldTypeNames[i]);
+                hasRef = sub.RefLeafCount > 0 || sub.HasTaggedReferences;
+            }
+            if (hasRef) {
+                Span fsp = DeclEnforcer._fieldSpanOf(ct, li.FieldNames[i], tsp);
+                this._sc.Diags.Error(DiagnosticCodes.StructLayoutInvalid,
+                    "`[StructLayout(LayoutKind.CUnion)]` field `" + ct.Name() + "." + li.FieldNames[i]
+                    + "` contains managed references; all `CUnion` fields must be unmanaged", fsp);
+            }
+        }
+    }
+
+    private void _slCheckExplicitFields(Z42ClassType ct, StructLayout sl, StructLayoutInfo li, Span tsp) {
+        for (int i = 0; i < li.FieldCount; i++) {
+            Span fsp = DeclEnforcer._fieldSpanOf(ct, li.FieldNames[i], tsp);
+            int fk = li.FieldKinds[i];
+            if (StructLeafKind.IsRef(fk)) {
+                this._slCheckOneRefRange(ct, li, i, li.FieldOffsets[i], 8, 8, fsp);
+            } else if (fk == StructLeafKind.Struct) {
+                StructLayoutInfo sub = sl.LayoutOf(li.FieldTypeNames[i]);
+                if (sub.HasTaggedReferences) {
+                    int reqAl = sub.Align > 0 ? sub.Align : 8;
+                    this._slCheckOneRefRange(ct, li, i, li.FieldOffsets[i], li.FieldSizes[i], reqAl, fsp);
+                } else {
+                    for (int k = 0; k < sub.RefLeafCount; k++) {
+                        if (!this._slCheckOneRefRange(ct, li, i, li.FieldOffsets[i] + sub.RefLeafOffsets[k], 8, 8, fsp)) { break; }
+                    }
+                }
+            }
+        }
+    }
+
+    private bool _slCheckOneRefRange(Z42ClassType ct, StructLayoutInfo li, int fieldIdx,
+                                     int rStart, int rLen, int reqAlign, Span fsp) {
+        if (rStart % reqAlign != 0) {
+            this._sc.Diags.Error(DiagnosticCodes.StructLayoutInvalid,
+                "managed reference in field `" + ct.Name() + "." + li.FieldNames[fieldIdx]
+                + "` at byte offset " + rStart.ToString() + " must be " + reqAlign.ToString() + "-byte aligned", fsp);
+            return false;
+        }
+        int rEnd = rStart + rLen;
+        for (int j = 0; j < li.FieldCount; j++) {
+            if (j == fieldIdx || li.FieldSizes[j] <= 0) { continue; }
+            if (j < fieldIdx && StructLeafKind.IsRef(li.FieldKinds[j]) && li.FieldOffsets[j] % 8 == 0) { continue; }
+            int oStart = li.FieldOffsets[j]; int oEnd = oStart + li.FieldSizes[j];
+            if (rStart < oEnd && oStart < rEnd) {
+                this._sc.Diags.Error(DiagnosticCodes.StructLayoutInvalid,
+                    "managed reference in field `" + ct.Name() + "." + li.FieldNames[fieldIdx]
+                    + "` overlaps field `" + li.FieldNames[j] + "` in `[StructLayout(LayoutKind.Explicit)]`", fsp);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void _slCheckExplicitSize(Z42ClassType ct, StructLayoutInfo li, Span tsp) {
+        if (ct.LayoutSize <= 0) { return; }
+        int rawExtent = 0;
+        for (int i = 0; i < li.FieldCount; i++) {
+            int end = li.FieldOffsets[i] + li.FieldSizes[i];
+            if (end > rawExtent) { rawExtent = end; }
+        }
+        if (ct.LayoutSize < rawExtent) {
+            this._sc.Diags.Error(DiagnosticCodes.StructLayoutInvalid,
+                "explicit `Size = " + ct.LayoutSize.ToString() + "` on `" + ct.Name()
+                + "` is smaller than its fields' byte extent (" + rawExtent.ToString() + ")", tsp);
+        } else if ((li.RefLeafCount > 0 || li.HasTaggedReferences) && ct.LayoutSize % 8 != 0) {
+            this._sc.Diags.Error(DiagnosticCodes.StructLayoutInvalid,
+                "explicit `Size = " + ct.LayoutSize.ToString() + "` on `" + ct.Name()
+                + "` must be a multiple of 8 bytes because it contains managed references", tsp);
+        } else if (ct.LayoutAlign > 1 && ct.LayoutSize % ct.LayoutAlign != 0) {
+            this._sc.Diags.Error(DiagnosticCodes.StructLayoutInvalid,
+                "explicit `Size = " + ct.LayoutSize.ToString() + "` on `" + ct.Name()
+                + "` must be a multiple of explicit `Align = " + ct.LayoutAlign.ToString() + "`", tsp);
+        }
+    }
+
+    private static bool _hasTypeParamOwnField(Z42ClassType ct) {
+        for (int i = 0; i < ct.OwnFieldCount; i++) {
+            Z42Type ft = StructLayout.OwnFieldStorageType(ct, i);
+            if (ft is Z42GenericParamType) { return true; }
+        }
+        return false;
+    }
+
+    private static Span _fieldSpanOf(Z42ClassType ct, string fname, Span fallback) {
+        FieldSymbol fs = ct.Fields.Get(fname) as FieldSymbol;
+        if (fs == null && fname.StartsWith("__prop_")) { fs = ct.Fields.Get(fname.Substring(7)) as FieldSymbol; }
+        return (fs != null && fs.DeclSpan != null) ? fs.DeclSpan : fallback;
+    }
+}

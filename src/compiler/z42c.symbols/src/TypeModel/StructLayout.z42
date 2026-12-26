@@ -32,7 +32,12 @@ public static class StructLeafKind {
 public sealed class StructFieldsDef {
     public string[] FieldNames;
     public string[] FieldTypeNames;
+    public int[]    FieldExplicitOffsets;
     public int      FieldCount;
+    public int      LayoutKind;
+    public int      LayoutPack;
+    public int      LayoutAlign;
+    public int      LayoutSize;
     internal int   UnionAlignment;
     internal bool  HasTaggedReferences;
     // generic-struct-erased-slot-value-copy：**定义**的型参名（`Pair<A,B>` → ["A","B"]）。
@@ -44,21 +49,27 @@ public sealed class StructFieldsDef {
     public StructFieldsDef() {
         this.FieldNames = new string[0];
         this.FieldTypeNames = new string[0];
+        this.FieldExplicitOffsets = new int[0];
         this.FieldCount = 0;
+        this.LayoutKind = 0; this.LayoutPack = 0; this.LayoutAlign = 0; this.LayoutSize = 0;
         this.TypeParamNames = new string[0];
         this.TpCount = 0;
     }
     public void Add(string name, string typeName) {
+        this.AddWithOffset(name, typeName, -1);
+    }
+    public void AddWithOffset(string name, string typeName, int explicitOffset) {
         if (this.FieldCount == this.FieldNames.Length) {
             int cap = this.FieldNames.Length * 2;
             if (cap == 0) { cap = 4; }
-            string[] nn = new string[cap]; string[] nt = new string[cap];
+            string[] nn = new string[cap]; string[] nt = new string[cap]; int[] no = new int[cap];
             int i = 0;
-            while (i < this.FieldCount) { nn[i] = this.FieldNames[i]; nt[i] = this.FieldTypeNames[i]; i = i + 1; }
-            this.FieldNames = nn; this.FieldTypeNames = nt;
+            while (i < this.FieldCount) { nn[i] = this.FieldNames[i]; nt[i] = this.FieldTypeNames[i]; no[i] = this.FieldExplicitOffsets[i]; i = i + 1; }
+            this.FieldNames = nn; this.FieldTypeNames = nt; this.FieldExplicitOffsets = no;
         }
         this.FieldNames[this.FieldCount] = name;
         this.FieldTypeNames[this.FieldCount] = typeName;
+        this.FieldExplicitOffsets[this.FieldCount] = explicitOffset;
         this.FieldCount = this.FieldCount + 1;
     }
 }
@@ -70,12 +81,16 @@ public sealed class StructLayoutInfo {
     public int    Align;   // = 最大成员对齐
     internal bool IsPackedUnion;
     public bool HasTaggedReferences;
+    public bool HasOverlappingFields;
+    public bool HasExplicitSize;
+    public bool NeedsRawRegionCopy;
     // 直接字段（codegen 算 lvalue 地址 `obj.f` / 递归 `line.a.x`）：
     public string[] FieldNames; public int[] FieldOffsets; public int[] FieldSizes; public int[] FieldKinds; public string[] FieldTypeNames; public int FieldCount;
     // 扁平引用叶子（GC 位图 + StructCopy/析构分流）：byte offset + 种类（ArcString / GcRef）。
     public int[] RefLeafOffsets; public int[] RefLeafKinds; public int RefLeafCount;
     public StructLayoutInfo(string typeName) {
         this.TypeName = typeName; this.Size = 0; this.Align = 1;
+        this.HasOverlappingFields = false; this.HasExplicitSize = false; this.NeedsRawRegionCopy = false;
         this.FieldNames = new string[0]; this.FieldOffsets = new int[0]; this.FieldSizes = new int[0];
         this.FieldKinds = new int[0]; this.FieldTypeNames = new string[0]; this.FieldCount = 0;
         this.RefLeafOffsets = new int[0]; this.RefLeafKinds = new int[0]; this.RefLeafCount = 0;
@@ -304,8 +319,14 @@ public sealed partial class StructLayout {
         // Scalar wrappers stay in scalar registers, even though IsStruct is true.
         if (ct.IsStruct && PrimModel.IsScalarValue(key)) { return; }
         StructFieldsDef def = new StructFieldsDef();
+        def.LayoutKind  = ct.LayoutKind;
+        def.LayoutPack  = ct.LayoutPack;
+        def.LayoutAlign = ct.LayoutAlign;
+        def.LayoutSize  = ct.LayoutSize;
         for (int j = 0; j < ct.OwnFieldCount; j = j + 1) {
-            def.Add(ct.OwnFieldNames[j], StructLayout._ownFieldType(ct, j, shortIdx));
+            FieldSymbol fs = StructLayout._ownFieldSymbol(ct, j);
+            int expOff = (fs != null && fs.HasExplicitOffset) ? fs.ExplicitOffset : -1;
+            def.AddWithOffset(ct.OwnFieldNames[j], StructLayout._ownFieldType(ct, j, shortIdx), expOff);
         }
         def.TypeParamNames = ct.GenericParamNames;
         def.TpCount = ct.GenericParamCount;
@@ -339,10 +360,15 @@ public sealed partial class StructLayout {
         this._hasClosedUnionLayouts = true;
     }
 
-    internal static Z42Type OwnFieldStorageType(Z42ClassType ct, int j) {
+    private static FieldSymbol _ownFieldSymbol(Z42ClassType ct, int j) {
         string fname = ct.OwnFieldNames[j];
         FieldSymbol fs = ct.Fields.Get(fname) as FieldSymbol;
         if (fs == null && fname.StartsWith("__prop_")) { fs = ct.Fields.Get(fname.Substring(7)) as FieldSymbol; }
+        return fs;
+    }
+
+    internal static Z42Type OwnFieldStorageType(Z42ClassType ct, int j) {
+        FieldSymbol fs = StructLayout._ownFieldSymbol(ct, j);
         if (fs == null) { return null; }
         return fs.StorageType != null ? fs.StorageType : fs.FieldType;
     }
@@ -437,91 +463,16 @@ public sealed partial class StructLayout {
         return index < 0 ? -1 : this.ObjectLayoutOf(className).FieldOffsets[index];
     }
 
-    // ── unify-object-byte-layout PR-1：对象全字段布局（8B 引用，休眠元数据）───────────
+    // ── unify-object-byte-layout PR-1：对象全字段布局（8B 引用）───────────
     //
-    // 一个非-struct 引用类的**全部直接字段**（基元 + 引用 + 内联 struct）的对象相对字节布局：
-    // per-field (offset, size, kind) 供 FieldGet/反射；扁平引用位图（含内联 struct 内部叶子）供 GC。
-    // 引用叶子按**8B 裸指针**算（终点 C# 布局；runtime 消费在 PR-2/3，本 PR 仅携带不消费）。
-    // offset 从 0 起（本类 OWN 区）；继承 base-shift 由消费方（PR-2）组合（镜像 fields=base++own）。
-
-    // 引用宽度 8B 版 _sizeOf（对象布局终点；基元宽度不变）。
+    // 引用宽度 8B 版 _sizeOf（基元宽度不变）。
     private int _objSizeOf(string typeName, int kind) {
         if (StructLeafKind.IsRef(kind)) { return 8; }
         return StructLayout.LeafSize(typeName, kind);
     }
 
-    // 8B 引用版 struct 展平布局（内联 struct 字段扁平进对象布局时用）。twin of LayoutOf/_compute，
-    // 但引用叶子 8B。环检测在途集独立于 16B 版（_objStructInProgress），命中返回空布局打断递归。
-    private StructLayoutInfo _objLayoutOfStruct(string structName) {
-        string key = LayoutKey.Norm(structName);
-        object cached = this._objStructCache.Get(key);
-        if (cached == null && this._base != null) { cached = this._base._objStructCache.Get(key); }
-        if (cached is StructLayoutInfo) { return cached as StructLayoutInfo; }
-        if (this._objStructInProgress.ContainsKey(key)) { return new StructLayoutInfo(key); }
-        object d = this._defs.Get(key);
-        if (!(d is StructFieldsDef)) { return new StructLayoutInfo(key); }
-        StructFieldsDef def = d as StructFieldsDef;
-        this._objStructInProgress.Put(key, "1");
-        StructLayoutInfo info = this._computeObjFields(key, def, new StrMap());
-        this._objStructCache.Put(key, info);
-        return info;
-    }
-
-    // 布局主算法（8B 引用版）：逐字段按对齐排布，累积 size/align，展平引用叶子（含嵌套/内联 struct）。
-    // 与 _compute 同形，差异仅：引用叶子用 _objSizeOf（8B）、嵌套 struct 递归走 _objLayoutOfStruct（8B）。
     private StructLayoutInfo _computeObjFields(string typeName, StructFieldsDef def, StrMap subst) {
-        StructLayoutInfo info = new StructLayoutInfo(typeName);
-        int offset = 0;
-        int maxAlign = 1;
-        int i = 0;
-        while (i < def.FieldCount) {
-            string fname = def.FieldNames[i];
-            string ftype = def.FieldTypeNames[i];
-            // generic-struct-erased-slot-value-copy：字段声明类型先过代换表（`T` → `P2`），同 _compute。
-            // fix-nested-generic-field-layout：同样递归进实例化实参（两处必须同口径，否则
-            // 类里的内联 struct 字段与裸 struct 的同名布局会分叉）。
-            ftype = StructLayout._substFieldTypeName(ftype, subst, this._hasDependentUnionMembers);
-            int kind = this._kindOf(ftype);
-            int size = 0;
-            int align = 0;
-            if (kind == StructLeafKind.Struct) {
-                // 内联 struct 字段用 struct 布局（LayoutOf/_compute），使对象里的 struct 字段字节布局与
-                // 独立 struct（arena/装箱/struct[]）**逐字节一致**——runtime 反射读对象内联 struct 字段、
-                // 装箱成 BoxedStruct 直接拷字节即可，无需转换；嵌套 struct 的引用叶子 offset 亦一致。
-                // unify-object-byte-layout PR-3 chunk 2c：LayoutOf/_compute 的引用叶子现已 8B（_sizeOf 塌缩），
-                // 故对象内联 struct 与独立 struct 同为 8B——D13 的 8B(对象)/16B(struct) 分裂消除，仍 byte-identical。
-                StructLayoutInfo nested = this.LayoutOf(ftype);
-                size = nested.Size;
-                align = nested.Align;
-                if (align == 0) { align = 1; }   // 空/环兜底
-                offset = StructLayout._alignUp(offset, align);
-                info.AddField(fname, offset, size, kind, ftype);
-                int k = 0;
-                while (k < nested.RefLeafCount) {
-                    info.AddRefLeaf(offset + nested.RefLeafOffsets[k], nested.RefLeafKinds[k]);
-                    k = k + 1;
-                }
-            } else {
-                size = this._objSizeOf(ftype, kind);
-                align = this._alignOf(kind, size);
-                offset = StructLayout._alignUp(offset, align);
-                // chunk 2a：对象块直接字段的 FieldKinds 细化（GcRef→object/array/closure），供 2b 安全内联。
-                // 仅 FieldKinds 细化；size/align + 引用位图仍用粗粒度 kind（8B，byte-identical）→ 格式变更仅限
-                // array/delegate 直接字段的 field_kinds 字节，offset/位图/struct 块全不动。
-                int fieldKind = kind;
-                if (kind == StructLeafKind.GcRef) { fieldKind = this._refineDirectRefKind(ftype); }
-                info.AddField(fname, offset, size, fieldKind, ftype);
-                if (StructLeafKind.IsRef(kind)) {
-                    info.AddRefLeaf(offset, kind);   // 引用叶子入位图（8B，粗粒度 kind，与 struct 块一致）
-                }
-            }
-            offset = offset + size;
-            if (align > maxAlign) { maxAlign = align; }
-            i = i + 1;
-        }
-        info.Align = maxAlign;
-        info.Size = StructLayout._alignUp(offset, maxAlign);
-        return info;
+        return this._computeWithSpec(typeName, def, subst, true);
     }
 
     // 计算并缓存某非-struct class 的对象全字段布局（BuildFromSymbols 预计算调用）。
@@ -552,17 +503,17 @@ public sealed partial class StructLayout {
         return new StructLayoutInfo(k);
     }
 
-    // 某 class 是否有对象布局（有直接字段 → 设 CLASS_FLAG_HAS_OBJECT_LAYOUT + emit 对象块）。
+    // 某 class 是否有对象布局（有直接字段或显式 Size → emit 对象块）。
     public bool HasObjectLayout(string className) {
-        return this.ObjectLayoutOf(className).FieldCount > 0;
+        StructLayoutInfo ol = this.ObjectLayoutOf(className);
+        return ol.FieldCount > 0 || ol.Size > 0;
     }
 
-    // add-value-auto-iequatable：布局（递归含嵌套 struct 字段）是否含浮点叶子。blob 按位比较与浮点
-    // Eq 语义（+0.0==-0.0 为真、NaN!=NaN）不等价——合成 Equals 的保留名 `Equals$1$synth`（runtime
-    // 据此走原生 blob 比较）只对 float-free 布局启用；含浮点（或查无布局）返回 true → 调用方回落
-    // 既有逐叶路径。叶子类型名是 canonical 拼写（`float`/`double`）。
+    // add-value-auto-iequatable：布局（递归含嵌套 struct 字段）是否含非重叠浮点叶子。
+    // 含重叠字段的联合布局（CUnion / 重叠 Explicit）统一按原始位图像比较与哈希，不做 -0.0 归一化，避免破坏位重解释自反性。
     public bool HasFloatLeaf(string typeName) {
         StructLayoutInfo li = this.LayoutOf(typeName);
+        if (li.HasOverlappingFields) { return false; }
         int i = 0;
         while (i < li.FieldCount) {
             string ft = li.FieldTypeNames[i];
@@ -623,21 +574,6 @@ public sealed partial class StructLayout {
     }
 
     // 字段声明类型名过代换表。**整名匹配 + 递归进实例化实参**（fix-nested-generic-field-layout）。
-    //
-    // 🔴 此前只做整名匹配，于是「字段类型本身是个实例化」这一格**代换不到**：
-    // `struct Wrap<T> { Loc<T,long> inner; }` + `Wrap<P2>` 时 `subst = {T→P2}`，而字段类型串是
-    // `"Loc<T,long>"` —— 整名不在表里 ⇒ 不代换 ⇒ 这里按**擦除**的 `Loc`（A 当 8B 句柄）算，
-    // 得 16B；而访问侧的类型是语义层结构递归出来的 `Loc<P2,long>`（a 内联 16B + b 8B = 24B）。
-    // 两侧对同一批字节的理解不一致 ⇒ 实测崩在
-    // `struct field write out of blob bounds (off=16, w=8, len=16)`：
-    // 分配端给 16 字节，访问端按 off=16 写 —— 越界。
-    //
-    // ⚠️ 重组必须用 `InstName`（那是「编译器 / wire / 运行期三方必须用的同一份拼法」）。
-    // 自己拼一份会让描述符名对不上，而运行期 `resolve_layout` 查不到是**静默落兜底布局**
-    // ——零引用叶子的实例化恰好照常工作、有引用叶子的才崩，规律不自解释。
-    //
-    // 递归而非一层：`Wrap<Loc<T,long>>` / `Loc<Wrap<T>,long>` 都要代换到底。
-    // 不在表里且无 `<` ⇒ 原样返回（非型参的具体类型名，本就不该动）。
     private static string _substFieldTypeName(string ftype, StrMap subst, bool projectArrays) {
         if (subst.ContainsKey(ftype)) { return (subst.Get(ftype) as StrBox).Value; }
         if (projectArrays && ftype.EndsWith("[]")) {
@@ -659,53 +595,9 @@ public sealed partial class StructLayout {
         return StructLayout.InstName(StructLayout.BaseNameOf(ftype), args, args.Length);
     }
 
-    // 布局主算法：逐字段按对齐排布，累积 size/align，展平引用叶子。
+    // 布局主算法（委托至 StructLayout.Custom.z42 的统一布局引擎）。
     private StructLayoutInfo _compute(string typeName, StructFieldsDef def, StrMap subst) {
-        StructLayoutInfo info = new StructLayoutInfo(typeName);
-        int offset = 0;
-        int maxAlign = 1;
-        int i = 0;
-        while (i < def.FieldCount) {
-            string fname = def.FieldNames[i];
-            string ftype = def.FieldTypeNames[i];
-            // generic-struct-erased-slot-value-copy：字段声明类型名先过代换表（`A` → `P2`）。
-            // 代换之后一切照旧——下游拿到的已是具体名（可能本身又是实例化名，递归 LayoutOf 会再代换一层）。
-            // fix-nested-generic-field-layout：代换**递归进实例化实参**（`Loc<T,long>` → `Loc<P2,long>`），
-            // 不再只认整名 —— 见 `_substFieldTypeName` 头注（只认整名时分配端与访问端布局会分裂）。
-            ftype = StructLayout._substFieldTypeName(ftype, subst, this._hasDependentUnionMembers);
-            int kind = this._kindOf(ftype);
-            int size = 0;
-            int align = 0;
-            if (kind == StructLeafKind.Struct) {
-                StructLayoutInfo nested = this.LayoutOf(ftype);
-                info.HasTaggedReferences = info.HasTaggedReferences || nested.HasTaggedReferences;
-                size = nested.Size;
-                align = nested.Align;
-                if (align == 0) { align = 1; }   // 空/环兜底
-                offset = StructLayout._alignUp(offset, align);
-                info.AddField(fname, offset, size, kind, ftype);
-                // 嵌套 struct 的引用叶子并入父布局（偏移平移）。
-                int k = 0;
-                while (k < nested.RefLeafCount) {
-                    info.AddRefLeaf(offset + nested.RefLeafOffsets[k], nested.RefLeafKinds[k]);
-                    k = k + 1;
-                }
-            } else {
-                size = StructLayout.LeafSize(ftype, kind);
-                align = this._alignOf(kind, size);
-                offset = StructLayout._alignUp(offset, align);
-                info.AddField(fname, offset, size, kind, ftype);
-                if (StructLeafKind.IsRef(kind)) {
-                    info.AddRefLeaf(offset, kind);   // 引用叶子入位图（带种类）
-                }
-            }
-            offset = offset + size;
-            if (align > maxAlign) { maxAlign = align; }
-            i = i + 1;
-        }
-        info.Align = maxAlign;
-        info.Size = StructLayout._alignUp(offset, maxAlign);
-        return info;
+        return this._computeWithSpec(typeName, def, subst, false);
     }
 
     // 字段类型名 → 存储种类（ABI 子决策 #2）。**粗粒度**（Prim/ArcString/GcRef/Struct）——保持不变，

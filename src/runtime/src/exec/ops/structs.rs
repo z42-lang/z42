@@ -16,6 +16,10 @@ pub(crate) mod boxing_tests;
 mod relayout;
 pub(crate) use relayout::{adapt_imported_struct, erased_layout, erased_payload};
 
+#[path = "struct_region_copy.rs"]
+mod region_copy;
+pub(crate) use region_copy::copy_struct_region;
+
 /// Allocate a zeroed struct blob stamped with the current activation id. The slot remembers
 /// the loaded type its layout came from, so boxing the value later need not look it up again.
 pub fn struct_alloc_val(
@@ -464,6 +468,9 @@ pub fn resolve_for_access_cached(
     let root_td = ctx.loader().resolve_type(root_type);
     if let Some(td) = &root_td {
         validate_base_space(td.is_struct(), root_type, base_val, who)?;
+        if is_open_generic_class(td) {
+            return Ok(resolve_struct_path_on_owner(ctx, root_type, path, base_val, false)?.0);
+        }
     }
     let declared = resolve_struct_path(ctx, root_type, path, false);
     if let Ok((off, _)) = declared {
@@ -478,9 +485,38 @@ pub fn resolve_for_access_cached(
     Ok(resolve_struct_path_on_owner_fallback(ctx, root_type, path, base_val, false, declared)?.0)
 }
 
+#[inline]
+fn is_open_generic_class(td: &ty::TypeDesc) -> bool {
+    !td.is_struct() && !td.type_params().is_empty() && td.type_args().is_empty()
+}
+
+fn closed_ancestor_name(ctx: &VmContext, base_val: &Value, root_type: &str) -> Result<Option<Arc<str>>> {
+    let mut cur = match base_val {
+        Value::Object(object) => Some(object.clone_type_desc()),
+        Value::StackObject { idx, frame_id } => Some(
+            ctx.exec().with_stack_object(*idx, *frame_id, |object| object.clone_type_desc())?,
+        ),
+        _ => None,
+    };
+    while let Some(td) = cur {
+        if crate::object::TypeDesc::erased_definition_name(&td.name) == Some(root_type) {
+            return Ok(Some(td.shared_name()));
+        }
+        cur = td.base_name.as_deref().and_then(|b| ctx.loader().resolve_type(b));
+    }
+    Ok(None)
+}
+
 fn resolve_struct_path_on_owner(
     ctx: &VmContext, root_type: &str, path: &[u16], base_val: &Value, project: bool,
 ) -> Result<(u32, Arc<str>)> {
+    if ctx.loader().resolve_type(root_type).as_deref().is_some_and(is_open_generic_class) {
+        if let Some(closed) = closed_ancestor_name(ctx, base_val, root_type)? {
+            if let Ok(resolved) = resolve_struct_path(ctx, &closed, path, project) {
+                return Ok(resolved);
+            }
+        }
+    }
     let declared = resolve_struct_path(ctx, root_type, path, project);
     resolve_struct_path_on_owner_fallback(ctx, root_type, path, base_val, project, declared)
 }
@@ -499,15 +535,9 @@ fn resolve_struct_path_on_owner_fallback(
 
     // Shared class bodies name the generic definition. An intermediate
     // inline field can need the receiver's closed descriptor to name its layout.
-    let actual_name = match base_val {
-        Value::Object(object) => object.type_desc().name.clone(),
-        Value::StackObject { idx, frame_id } => ctx.exec()
-            .with_stack_object(*idx, *frame_id, |object| object.type_desc.name.clone())?,
-        _ => return declared,
-    };
-    if crate::object::TypeDesc::erased_definition_name(&actual_name) != Some(root_type) {
+    let Some(actual_name) = closed_ancestor_name(ctx, base_val, root_type)? else {
         return declared;
-    }
+    };
     resolve_struct_path(ctx, &actual_name, path, project).or(declared)
 }
 

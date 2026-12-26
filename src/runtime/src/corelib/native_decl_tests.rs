@@ -70,6 +70,7 @@ const UNDECLARED_ALLOWLIST: &[(&str, &str)] = &[
     // layouts — a single-instruction value comparison over any struct representation.
     ("__struct_eq", "compiler-emitted: add-struct-value-eq-fastpath"),
     ("__struct_eq_same_type", "compiler-emitted: same closed imported struct type"),
+    ("__struct_copy_region", "compiler-emitted: raw region copy for CUnion/Explicit/Size structs"),
     ("__union_pack_slot", "compiler-emitted: materialize a packed union before boxing"),
     ("__union_unpack_slot", "compiler-emitted: recover a packed union after unboxing"),
     ("__union_cell", "compiler-emitted: read a frame union cell"),
