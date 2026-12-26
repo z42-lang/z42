@@ -10,7 +10,9 @@ public static class Heap {
     [Native(lib = "z42_diagnostics", entry = "__heap_retaining_roots")]
     public static extern RootRef[] RetainingRoots(object target);
 
-    /// 从每个 GC 根到对象或数组的一条最短强引用链。传弱句柄，避免查询本身保活目标。
+    /// 从每个 GC 根到对象或数组的一条最短强引用链。
+    ///
+    /// 传弱句柄，避免查询本身保活目标。
     /// 暂停 VM，不主动触发 GC。目标已回收或没有路径时返回空报告。
     /// 超出搜索预算时 IsTruncated 为 true，已找到的路径仍有效。
     /// @throws ArgumentOutOfRangeException 路径或节点预算不是正数。

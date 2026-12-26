@@ -14,7 +14,9 @@ public sealed class RetentionPath {
     /// 按根到目标排序，第一步表示引用来源。
     public RetentionStep[] Steps { get; }
 
-    /// 对象或数组查询为 Target。上下文的保留原因包括 Context、Assembly、Type、Member、Instance、GenericArgument 和 Continuation。
+    /// 对象或数组查询为 Target，卸载查询为上下文的保留原因。
+    ///
+    /// 保留原因包括 Context、Assembly、Type、Member、Instance、GenericArgument 和 Continuation。
     public string Reason { get; }
 }
 
