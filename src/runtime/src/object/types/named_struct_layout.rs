@@ -460,6 +460,8 @@ fn is_prim(c: &str) -> bool {
             | "uint"
             | "long"
             | "ulong"
+            | "nint"
+            | "nuint"
             | "float"
             | "double"
             | "bool"
@@ -485,7 +487,7 @@ fn size_of(canon: &str, is_ref: bool) -> u32 {
         "sbyte" | "byte" | "bool" => 1,
         "short" | "ushort" => 2,
         "int" | "uint" | "float" | "char" => 4,
-        "long" | "ulong" | "double" => 8,
+        "long" | "ulong" | "nint" | "nuint" | "double" => 8,
         _ => 8, // unknown primitive fallback (mirrors the compiler)
     }
 }
@@ -501,11 +503,11 @@ fn tag_from_name(t: &str) -> u8 {
         "sbyte" => ty::TAG_I8,
         "short" => ty::TAG_I16,
         "int" => ty::TAG_I32,
-        "long" => ty::TAG_I64,
+        "long" | "nint" => ty::TAG_I64,
         "byte" => ty::TAG_U8,
         "ushort" => ty::TAG_U16,
         "uint" => ty::TAG_U32,
-        "ulong" => ty::TAG_U64,
+        "ulong" | "nuint" => ty::TAG_U64,
         "float" => ty::TAG_F32,
         "double" => ty::TAG_F64,
         "char" => ty::TAG_CHAR,

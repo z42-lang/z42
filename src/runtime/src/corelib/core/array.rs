@@ -28,6 +28,8 @@ fn elem_tag(name: &str) -> &str {
         "uint" | "u32" | "Std.UInt32" => "uint",
         "long" | "i64" | "Std.Int64" => "long",
         "ulong" | "u64" | "Std.UInt64" => "ulong",
+        "nint" | "Std.IntPtr" => "nint",
+        "nuint" | "Std.UIntPtr" => "nuint",
         "float" | "f32" | "Std.Single" => "float",
         "double" | "f64" | "Std.Double" => "double",
         "bool" | "Std.Boolean" => "bool",
@@ -52,6 +54,8 @@ fn int_wrapper_fqn(tag: &str) -> Option<&'static str> {
         "uint" => "Std.UInt32",
         "long" => "Std.Int64",
         "ulong" => "Std.UInt64",
+        "nint" => "Std.IntPtr",
+        "nuint" => "Std.UIntPtr",
         _ => return None,
     })
 }

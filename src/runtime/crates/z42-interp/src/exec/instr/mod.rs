@@ -56,7 +56,9 @@ pub(in crate::exec) unsafe fn exec_call_site<const DEBUG: bool>(
         let recv_ok = args_slice.first().and_then(|&r| frame.get(r).ok());
         let idx_ok = match cs.str_intrinsic {
             IrStrIntrinsic::Length | IrStrIntrinsic::ByteLength => Some(AbiValue::NULL),
-            IrStrIntrinsic::CharAt | IrStrIntrinsic::IndexOf => args_slice.get(1).and_then(|&r| frame.get(r).ok()),
+            IrStrIntrinsic::CharAt | IrStrIntrinsic::IndexOf | IrStrIntrinsic::ByteAt => {
+                args_slice.get(1).and_then(|&r| frame.get(r).ok())
+            }
             IrStrIntrinsic::None => None,
         };
         if let (Some(rv), Some(iv)) = (recv_ok, idx_ok) {
@@ -152,7 +154,9 @@ pub(in crate::exec) unsafe fn exec_vcall_site(
                 let args_slice = unsafe { vs.args.as_slice() };
                 let idx_ok = match vs.str_intrinsic {
                     IrStrIntrinsic::Length | IrStrIntrinsic::ByteLength => Some(AbiValue::NULL),
-                    IrStrIntrinsic::CharAt | IrStrIntrinsic::IndexOf => args_slice.first().and_then(|&r| frame.get(r).ok()),
+                    IrStrIntrinsic::CharAt | IrStrIntrinsic::IndexOf | IrStrIntrinsic::ByteAt => {
+                        args_slice.first().and_then(|&r| frame.get(r).ok())
+                    }
                     IrStrIntrinsic::None => None,
                 };
                 if let Some(iv) = idx_ok {

@@ -1,0 +1,57 @@
+namespace Std;
+using Std.Buffers;
+
+/// 内置 `nuint` 类型（64 位无符号指针宽度整数）的包装结构体，实现 IComparable / IEquatable / INumber。
+public struct UIntPtr : IComparable, IEquatable, INumber {
+    /// 空指针零值：0。
+    public static UIntPtr Zero = UIntPtr.Parse("0");
+    /// 恒定字节宽度：8。
+    public static int Size = 8;
+    /// 最大值：18446744073709551615（全 1 位）。
+    public static UIntPtr MaxValue = UIntPtr.Parse("18446744073709551615");
+    /// 最小值：0。
+    public static UIntPtr MinValue = UIntPtr.Parse("0");
+
+    /// 解析无符号整数字符串。
+    ///
+    /// 格式错误抛 FormatException，越界抛 OverflowException，null 抛 ArgumentNullException。
+    [Native("__uint64_parse")]     public static extern UIntPtr Parse(string s);
+    /// 返回十进制字符串表示。
+    [Native("__uint64_to_string")] public extern string ToString();
+
+    /// 非抛出解析：成功把值写入 `v` 并返回 true；格式错误 / 越界 / null 返回 false 且 `v` 置 0。
+    [Native("__uint64_try_parse")] public static extern bool TryParse(string s, ref UIntPtr v);
+
+    [Native("__uintptr_from_u64")] internal static extern UIntPtr FromUInt64(ulong v);
+
+    /// 值相等比较。
+    [Native("__uintptr_equals")]   public extern bool Equals(UIntPtr other);
+    /// 返回哈希码（折叠高低 32 位）。
+    [Native("__uintptr_hash")]     public extern int GetHashCode();
+    /// 比较大小，返回负 / 0 / 正。
+    [Native("__uintptr_compare")]  public extern int CompareTo(UIntPtr other);
+
+    /// 加法。
+    [Native("__uintptr_add")]      public static extern UIntPtr op_Add(UIntPtr a, UIntPtr b);
+    /// 减法。
+    [Native("__uintptr_sub")]      public static extern UIntPtr op_Subtract(UIntPtr a, UIntPtr b);
+    /// 乘法。
+    [Native("__uintptr_mul")]      public static extern UIntPtr op_Multiply(UIntPtr a, UIntPtr b);
+    /// 除法。
+    [Native("__uintptr_div")]      public static extern UIntPtr op_Divide(UIntPtr a, UIntPtr b);
+    /// 取模。
+    [Native("__uintptr_rem")]      public static extern UIntPtr op_Modulo(UIntPtr a, UIntPtr b);
+
+    /// 将只读字符视图解析为 UIntPtr，解析失败时抛出异常。
+    public static UIntPtr ParseSpan(ReadOnlySpan<char> s) {
+        return UIntPtr.FromUInt64(UInt64.ParseSpan(s));
+    }
+
+    /// 尝试将只读字符视图解析为 UIntPtr，成功时写入 value 并返回 true，失败时返回 false。
+    public static bool TryParseSpan(ReadOnlySpan<char> s, ref UIntPtr value) {
+        ulong v = 0;
+        bool ok = UInt64.TryParseSpan(s, ref v);
+        value = UIntPtr.FromUInt64(v);
+        return ok;
+    }
+}

@@ -25,11 +25,13 @@ public sealed partial class InheritanceResolver {
                         // ⇒ 任意深度的 `Deep : DInt : GBox<int>` 都能把 `T` 换到底。
                         // 组合手法照 `InterfaceClosure.BaseAt`（那边是接口侧的同一件事）。
                         Z42InstantiatedType curInst = null;
+                        bool baseHasNativePlane = false;
                         int depth = 0;
                         while (cur != null && table.BaseOf(cur) != null) {
                             Z42ClassType baseCt = table.BaseOf(cur);
                             if (baseCt == null) { cur = null; }
                             else {
+                                if (baseCt.HasNativePlane) { baseHasNativePlane = true; }
                                 Z42InstantiatedType baseInst = table.ProjectBaseInstance(cur, curInst);
                                 string[] bfns = baseCt.Fields.Keys();
                                 int k = 0;
@@ -43,6 +45,16 @@ public sealed partial class InheritanceResolver {
                                 curInst = baseInst;
                                 cur = baseCt;
                                 depth = SymbolTable.NextBaseHop(depth);
+                            }
+                        }
+                        if (baseHasNativePlane) { ct.HasNativePlane = true; }
+                        if (!ct.IsStruct && ct.HasOwnExternFields && !baseHasNativePlane && !ct.SynthesizesNativePtr) {
+                            ct.HasNativePlane = true;
+                            ct.SynthesizesNativePtr = true;
+                            if (!ct.Fields.ContainsKey("$native_ptr")) {
+                                FieldSymbol pfs = new FieldSymbol("$native_ptr", "private", Z42ClassType.Builtin("nint"), false, ct.Name());
+                                ct.Fields.Put("$native_ptr", pfs);
+                                ct.AddOwnField("$native_ptr", "nint", "private");
                             }
                         }
                     }

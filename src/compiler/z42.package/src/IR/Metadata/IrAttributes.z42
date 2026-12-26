@@ -80,3 +80,25 @@ public static class IrStructLayout {
         return "";
     }
 }
+
+// 含 `extern` 字段类的堆外 Native 平面跨包元数据哨兵：
+// 载荷格式 `"<totalSize>:<align>;<name>=<offset>:<vis>:<type>,..."`（零 .zbc/.zpkg wire 格式 bump）。
+public static class IrNativePlane {
+    public static string Sentinel = "$NativePlane";
+    public static bool Has(IrAttrRef[] attrs, int count) {
+        int i = 0;
+        while (i < count) {
+            if (attrs[i] != null && attrs[i].TypeName == IrNativePlane.Sentinel) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+    public static string Spec(IrAttrRef[] attrs, int count) {
+        int i = 0;
+        while (i < count) {
+            if (attrs[i] != null && attrs[i].TypeName == IrNativePlane.Sentinel) { return attrs[i].FactoryFunc; }
+            i = i + 1;
+        }
+        return "";
+    }
+}

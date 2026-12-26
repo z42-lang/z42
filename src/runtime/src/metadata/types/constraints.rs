@@ -75,7 +75,7 @@ fn check_signature_type_ref(
 ) -> Result<()> {
     if matches!(name,
         "void" | "int" | "long" | "short" | "byte" | "sbyte"
-        | "uint" | "ulong" | "ushort"
+        | "uint" | "ulong" | "ushort" | "nint" | "nuint"
         | "float" | "double" | "bool" | "char" | "string" | "object"
     ) {
         return Ok(());

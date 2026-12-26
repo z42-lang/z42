@@ -7,6 +7,8 @@ using Z42.IR;
 public sealed partial class CallEmitter {
     // struct 接收者是值句柄，无虚表。实参中的结构体需要按值复制。
     private TypedReg _emitStructCall(BoundCall c) {
+        TypedReg ptrRes = this._ee._tryEmitPtrIntrinsicCall(c);
+        if (ptrRes != null) { return ptrRes; }
         // A closed, statically identical pair already has the identity check
         // that boxed equality would perform. A local receiver read cannot
         // mutate the argument between evaluation and comparison.

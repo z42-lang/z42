@@ -380,7 +380,7 @@ public sealed partial class SymbolTable {
 
     private bool _isPrim(string n) {
         if (n == "int" || n == "long" || n == "short" || n == "byte" || n == "sbyte") { return true; }
-        if (n == "uint" || n == "ulong" || n == "ushort") { return true; }
+        if (n == "uint" || n == "ulong" || n == "ushort" || n == "nint" || n == "nuint") { return true; }
         if (n == "double" || n == "float" || n == "bool" || n == "char" || n == "string" || n == "object") { return true; }
         return false;
     }

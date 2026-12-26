@@ -189,6 +189,8 @@ fn tag_from_name_signedness_guardrail() {
         ("ushort", ty::TAG_U16),
         ("uint", ty::TAG_U32),
         ("ulong", ty::TAG_U64),
+        ("nint", ty::TAG_I64),
+        ("nuint", ty::TAG_U64),
         ("float", ty::TAG_F32),
         ("double", ty::TAG_F64),
         ("char", ty::TAG_CHAR),

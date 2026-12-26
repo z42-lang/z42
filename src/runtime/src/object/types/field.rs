@@ -57,11 +57,11 @@ pub(crate) fn empty_struct_matches(value: &Value, name: &str) -> bool {
 /// `Zero<int>()` call.
 pub fn default_value_for(type_tag: &str) -> Value {
     match type_tag {
-        "int" | "long" | "short" | "byte" | "sbyte" | "ushort" | "uint" | "ulong"
+        "int" | "long" | "short" | "byte" | "sbyte" | "ushort" | "uint" | "ulong" | "nint" | "nuint"
         | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64"
         | "isize" | "usize"
         | "Std.Int32" | "Std.Int64" | "Std.Int16" | "Std.SByte" | "Std.Byte"
-        | "Std.UInt16" | "Std.UInt32" | "Std.UInt64" => Value::I64(0),
+        | "Std.UInt16" | "Std.UInt32" | "Std.UInt64" | "Std.IntPtr" | "Std.UIntPtr" => Value::I64(0),
         "double" | "float" | "f32" | "f64" | "Std.Double" | "Std.Single" => Value::F64(0.0),
         "bool" | "Std.Boolean" => Value::Bool(false),
         "char" | "Std.Char" => Value::Char('\0'),

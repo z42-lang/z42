@@ -342,6 +342,7 @@ public sealed class TypeParser {
         if (n == "float"  || n == "f32")  { return true; }
         if (n == "double" || n == "f64")  { return true; }
         if (n == "bool"   || n == "char") { return true; }
+        if (n == "nint"   || n == "nuint") { return true; }
         return false;
     }
 }

@@ -36,6 +36,7 @@ mod object;
 mod structs;
 mod term;
 mod str_intrinsics;
+mod native_mem;
 mod barrier;
 mod field_ic;
 mod ic_append;
@@ -85,7 +86,7 @@ fn is_resume_site(instr: &IrInsn, next: Option<&IrInsn>, aux_sites: &[IrAuxSite]
                 if s == "__async_suspend" || s == "__await_task" {
                     return true;
                 }
-                if s == "__sync_await" {
+                if s == "__sync_await" || native_mem::is_inline_native_mem_builtin(s) {
                     return false;
                 }
             }

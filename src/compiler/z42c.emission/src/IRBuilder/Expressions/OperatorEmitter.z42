@@ -126,7 +126,7 @@ public sealed class OperatorEmitter {
         if (n == "sbyte") { u = IrType.U8; }
         else if (n == "short") { u = IrType.U16; }
         else if (n == "int")   { u = IrType.U32; }
-        else if (n == "long")  { u = IrType.U64; }
+        else if (n == "long" || n == "nint")  { u = IrType.U64; }
         if (u == 0) { return x; }
         return this._ctx.EmitConvert(x, u);
     }

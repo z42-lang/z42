@@ -466,7 +466,7 @@ fn load_module_from_path_dedupes_module_dir() {
 #[test]
 fn primitive_keyword_names_are_recognized() {
     // 无点号的编译器关键字 → 守卫命中（不进 Fallback-B 全量扫描）
-    for n in ["int", "long", "short", "byte", "sbyte", "uint", "ulong", "ushort",
+    for n in ["int", "long", "short", "byte", "sbyte", "uint", "ulong", "ushort", "nint", "nuint",
               "float", "double", "bool", "char", "string", "object", "void"] {
         assert!(is_primitive_keyword_name(n), "`{n}` should be a primitive keyword name");
     }

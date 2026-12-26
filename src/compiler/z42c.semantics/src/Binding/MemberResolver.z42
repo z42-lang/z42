@@ -474,6 +474,19 @@ public sealed partial class MemberResolver {
                 Z42Type gret = MemberResolver._substGeneric(itGetter.Signature.Ret, instT);
                 return BoundCall.Instance(target, itDef.Name(), "get_" + m.Name, new BoundExpr[0], 0, itGetter.Signature, m.Span, gret);
             }
+            // `Ptr<T>.Field` 编译期字段穿透：Ptr<T> 自身成员（Address/IsNull 等）优先，未命中时查 T 的非静态字段。
+            if (StructLayout.IsPtrType(instT) && instT.ArgCount == 1) {
+                Z42Type elemT = instT.TypeArgs[0];
+                Z42ClassType elemCt = ExprTyper.ReceiverClass(elemT);
+                if (elemCt != null && elemCt.IsStruct && !elemCt.IsBuiltinType()) {
+                    FieldSymbol pfs = this._findField(env.Symbols, elemCt, m.Name);
+                    if (pfs != null && !pfs.IsStatic && !pfs.IsProp) {
+                        this._tc._access.CheckAccess(pfs.Visibility, pfs.ContainingTypeName, env, env.Symbols, "field", m.Name, m.Span);
+                        Z42Type pft = elemT is Z42InstantiatedType ei ? MemberResolver._substGeneric(pfs.FieldType, ei) : pfs.FieldType;
+                        return new BoundMember(target, m.Name, pft, m.Span);
+                    }
+                }
+            }
             if ((itDef.Fields.Count() == 0 && itDef.Methods.Count() == 0)
                 || this._tc._overload._hasAnyOverload(env.Symbols, itDef, m.Name)) {
                 return new BoundMember(target, m.Name, new Z42UnknownType(), m.Span);

@@ -182,6 +182,8 @@ public sealed partial class StructLayout {
         this._objStructCache = new StrMap();
         this._objStructInProgress = new StrMap();
         this._isStructMemo = new StrMap();
+        this._nativeCache = new StrMap();
+        this._baseKeys = new StrMap();
         this.ErrorType = "";
         this.ErrorCycle = "";
         this._owners = null;
@@ -194,6 +196,7 @@ public sealed partial class StructLayout {
         v._classDefs = this._classDefs;
         v._erasureNames = this._erasureNames;
         v._owners = this._owners;
+        v._baseKeys = this._baseKeys;
         v._memberUnions = this._memberUnions;
         v._hasDependentUnionMembers = this._hasDependentUnionMembers;
         v._base = this;
@@ -270,6 +273,7 @@ public sealed partial class StructLayout {
         // 休眠元数据（本 PR 只随 zbc 携带、runtime 不消费）；无字段的 class 得空布局（FieldCount 0）。
         int n = 0;
         while (n < ckeys.Length) { sl._computeObjectLayout(ckeys[n]); n = n + 1; }
+        sl._initNativePlanes(table, owner, keys);
         return sl;
     }
 
@@ -319,13 +323,19 @@ public sealed partial class StructLayout {
         // Scalar wrappers stay in scalar registers, even though IsStruct is true.
         if (ct.IsStruct && PrimModel.IsScalarValue(key)) { return; }
         StructFieldsDef def = new StructFieldsDef();
-        def.LayoutKind  = ct.LayoutKind;
-        def.LayoutPack  = ct.LayoutPack;
-        def.LayoutAlign = ct.LayoutAlign;
-        def.LayoutSize  = ct.LayoutSize;
+        // 双平面类（含 extern 字段）的 `[StructLayout]` 仅控制 Native 平面；托管平面保持默认 Auto 排布。
+        if (!ct.IsStruct && ct.HasNativePlane) {
+            def.LayoutKind = StructLayoutMode.Auto;
+            def.LayoutPack = 0; def.LayoutAlign = 0; def.LayoutSize = 0;
+        } else {
+            def.LayoutKind  = ct.LayoutKind;
+            def.LayoutPack  = ct.LayoutPack;
+            def.LayoutAlign = ct.LayoutAlign;
+            def.LayoutSize  = ct.LayoutSize;
+        }
         for (int j = 0; j < ct.OwnFieldCount; j = j + 1) {
             FieldSymbol fs = StructLayout._ownFieldSymbol(ct, j);
-            int expOff = (fs != null && fs.HasExplicitOffset) ? fs.ExplicitOffset : -1;
+            int expOff = (!ct.HasNativePlane && fs != null && fs.HasExplicitOffset) ? fs.ExplicitOffset : -1;
             def.AddWithOffset(ct.OwnFieldNames[j], StructLayout._ownFieldType(ct, j, shortIdx), expOff);
         }
         def.TypeParamNames = ct.GenericParamNames;
@@ -663,7 +673,7 @@ public sealed partial class StructLayout {
         if (c == "sbyte" || c == "byte" || c == "bool") { return 1; }
         if (c == "short" || c == "ushort") { return 2; }
         if (c == "int" || c == "uint" || c == "float" || c == "char") { return 4; }
-        if (c == "long" || c == "ulong" || c == "double") { return 8; }
+        if (c == "long" || c == "ulong" || c == "nint" || c == "nuint" || c == "double") { return 8; }
         return 8;   // 未知基元兜底（不该发生）
     }
 
@@ -676,6 +686,7 @@ public sealed partial class StructLayout {
     private static bool _isPrim(string canon) {
         return canon == "sbyte" || canon == "byte" || canon == "short" || canon == "ushort"
             || canon == "int" || canon == "uint" || canon == "long" || canon == "ulong"
+            || canon == "nint" || canon == "nuint"
             || canon == "float" || canon == "double" || canon == "bool" || canon == "char";
     }
 

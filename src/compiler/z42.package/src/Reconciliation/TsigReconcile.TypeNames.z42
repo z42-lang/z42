@@ -48,6 +48,8 @@ public static partial class TsigReconcile {
         if (w == "UInt16") { return "ushort"; }
         if (w == "UInt32") { return "uint"; }
         if (w == "UInt64") { return "ulong"; }
+        if (w == "IntPtr") { return "nint"; }
+        if (w == "UIntPtr") { return "nuint"; }
         return w;
     }
 

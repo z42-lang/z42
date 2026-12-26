@@ -46,6 +46,9 @@ public sealed partial class String : IComparable, IEquatable {
     /// 第 `index` 个字符（`s[index]` 同）。越界（含负数）抛 IndexOutOfRangeException。
     [Native("__str_char_at")]   public extern char CharAt(int index);
 
+    /// 第 `byteIndex` 个 UTF-8 字节，O(1)。越界（含负数）抛 IndexOutOfRangeException。
+    [Native("__str_byte_at")]   public extern byte ByteAt(int byteIndex);
+
     /// 共享原始字符串的只读视图，窗口按 Unicode 标量计数。
     public ReadOnlySpan<char> AsSpan() { return new ReadOnlySpan<char>(this, 0, this.Length); }
 

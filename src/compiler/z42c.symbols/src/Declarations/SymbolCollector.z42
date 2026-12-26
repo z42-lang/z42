@@ -161,6 +161,7 @@ public sealed partial class SymbolCollector {
         // （target 与其 impl 块可能分处不同 CU，本 pass 独立成一轮跨 CU 循环才能看到全部并入的 trait）。
         while (c < cuCount) { this._inherit._passImplIfaceComplete(table, cus[c]); c = c + 1; }
         this._enforce.CheckPackageStructLayouts(table, cus, cuCount);
+        this._enforce.CheckPackageNativeInterop(table, cus, cuCount);
         ModuleInitScan.CheckPackage(cus, cuCount, this.Diags);
         MaySuspendInfer.Run(this, table, cus, cuCount);
         return table;

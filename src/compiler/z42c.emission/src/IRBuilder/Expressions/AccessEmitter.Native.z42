@@ -1,0 +1,315 @@
+// 堆外内存访问发射：双平面类 `extern` 实例字段、`Ptr<T>` 成员解引用与 `Ptr<T>` 指针原语方法。
+// 所有原生读写统一经 `__native_read_*` / `__native_write_*`，空指针检查由基址在偏移前执行。
+namespace Z42.Emission;
+
+using Z42.IR;
+using Z42.Semantics;
+using Z42.Symbols;
+
+public sealed partial class AccessEmitter {
+    private TypedReg _emitConstI64(int value) {
+        TypedReg r = this._ctx.Alloc(IrType.I64);
+        this._ctx.Emit(new ConstI64Instr(r, value.ToString()));
+        return r;
+    }
+
+    private TypedReg _emitObjNativePtr(TypedReg obj) {
+        TypedReg ptr = this._ctx.Alloc(IrType.I64);
+        this._ctx.Emit(new FieldGetInstr(ptr, obj, "$native_ptr"));
+        return ptr;
+    }
+
+    internal TypedReg _emitPtrAddr(TypedReg ptrStructReg, Z42Type ptrType) {
+        string layout = this._ee._blobStructName(ptrType);
+        return this._emitStructFieldGet(layout, "_addr", ptrStructReg, IrType.I64);
+    }
+
+    internal TypedReg _emitConstructPtr(TypedReg addrReg, Z42Type ptrType) {
+        string layout = this._ee._blobStructName(ptrType);
+        string allocName = this._ee._blobAllocationName(ptrType, layout);
+        TypedReg dst = this._ctx.Alloc(IrType.Ref);
+        this._ctx.Emit(new StructAllocInstr(dst, allocName, 8));
+        this._emitStructFieldSet(layout, "_addr", dst, addrReg);
+        return dst;
+    }
+
+    // 码序（见 PrimitiveTypes）：0:sbyte 1:short 2:int 3:long 4:byte 5:ushort 6:uint 7:ulong
+    // 8:float 9:double 10:bool 11:char 14:nint 15:nuint。
+    private static string _nativeScalarOp(Z42Type type, bool isWrite) {
+        string prefix = isWrite ? "__native_write_" : "__native_read_";
+        if (type is Z42ClassType ct) {
+            if (ct.IsEnum) { return prefix + "i64"; }
+            int code = ct.PrimCode();
+            if (code == 0) { return prefix + "i8"; }
+            if (code == 4) { return prefix + "u8"; }
+            if (code == 1) { return prefix + "i16"; }
+            if (code == 5) { return prefix + "u16"; }
+            if (code == 2) { return prefix + "i32"; }
+            if (code == 6) { return prefix + "u32"; }
+            if (code == 3 || code == 14) { return prefix + "i64"; }
+            if (code == 7 || code == 15) { return prefix + "u64"; }
+            if (code == 8) { return prefix + "f32"; }
+            if (code == 9) { return prefix + "f64"; }
+            if (code == 10) { return prefix + "bool"; }
+            if (code == 11) { return prefix + "char"; }
+        }
+        return "";
+    }
+
+    internal TypedReg _emitNativeLoad(TypedReg baseAddr, TypedReg byteOffset, Z42Type fieldType) {
+        string op = AccessEmitter._nativeScalarOp(fieldType, false);
+        if (op != "") {
+            TypedReg dst = this._ctx.Alloc(this._ctx.ToIrType(fieldType));
+            this._ctx.Emit(new BuiltinInstr(dst, op, new TypedReg[] { baseAddr, byteOffset }, 2));
+            return dst;
+        }
+        int size = this._ctx.Gen.Layouts.UnmanagedSizeOf(fieldType);
+        string layout = this._ee._blobStructName(fieldType);
+        string allocName = this._ee._blobAllocationName(fieldType, layout);
+        TypedReg blob = this._ctx.Alloc(IrType.Ref);
+        this._ctx.Emit(new StructAllocInstr(blob, allocName, size));
+        TypedReg szReg = this._emitConstI64(size);
+        this._ctx.Emit(new BuiltinInstr(this._ctx.Alloc(IrType.Void), "__native_read_struct_into",
+            new TypedReg[] { baseAddr, byteOffset, blob, szReg }, 4));
+        return blob;
+    }
+
+    internal void _emitNativeStore(TypedReg baseAddr, TypedReg byteOffset, Z42Type fieldType, TypedReg val) {
+        string op = AccessEmitter._nativeScalarOp(fieldType, true);
+        if (op != "") {
+            this._ctx.Emit(new BuiltinInstr(this._ctx.Alloc(IrType.Void), op,
+                new TypedReg[] { baseAddr, byteOffset, val }, 3));
+            return;
+        }
+        int size = this._ctx.Gen.Layouts.UnmanagedSizeOf(fieldType);
+        TypedReg szReg = this._emitConstI64(size);
+        this._ctx.Emit(new BuiltinInstr(this._ctx.Alloc(IrType.Void), "__native_write_struct",
+            new TypedReg[] { baseAddr, byteOffset, val, szReg }, 4));
+    }
+
+    internal TypedReg _emitOwnerExternRead(FieldSymbol field, Z42Type fieldType) {
+        int off = this._ctx.Gen.Layouts.NativeFieldOffset(LayoutKey.OfClass(this._ctx.OwnerCt), field.Name);
+        TypedReg baseAddr = this._emitObjNativePtr(new TypedReg(0, IrType.Ref));
+        return this._emitNativeLoad(baseAddr, this._emitConstI64(off), fieldType);
+    }
+
+    internal void _emitOwnerExternWrite(FieldSymbol field, Z42Type fieldType, TypedReg val) {
+        int off = this._ctx.Gen.Layouts.NativeFieldOffset(LayoutKey.OfClass(this._ctx.OwnerCt), field.Name);
+        TypedReg baseAddr = this._emitObjNativePtr(new TypedReg(0, IrType.Ref));
+        this._emitNativeStore(baseAddr, this._emitConstI64(off), fieldType, val);
+    }
+
+    private static bool _isPtrOwnMember(string name) {
+        return name == "Address" || name == "IsNull" || name == "_addr";
+    }
+
+    // 快速预检：仅沿 `BoundMember` 链走到根（不做任何布局表/字符串/哈希查找），
+    // 普通托管结构体路径（如 `a.b.c.d.e`）在此短路返回 false。
+    private bool _hasNativeRoot(BoundMember m) {
+        BoundExpr cur = m;
+        while (cur is BoundMember bm) {
+            Z42Type rt = bm.Target.Type();
+            if (rt is Z42ClassType ct && ct.IsStruct) {
+                cur = bm.Target;
+                continue;
+            }
+            if (rt is Z42InstantiatedType it && it.Def != null && it.Def.IsStruct) {
+                if (StructLayout.IsPtrType(it)) {
+                    return !AccessEmitter._isPtrOwnMember(bm.MemberName);
+                }
+                cur = bm.Target;
+                continue;
+            }
+            Z42ClassType owner = this._ee._receiverClassType(rt);
+            FieldSymbol field = AccessEmitter._memberField(owner, bm.MemberName);
+            return field != null && field.IsExtern;
+        }
+        if (cur is BoundIdent id) {
+            if (this._ctx.OwnerCt == null) { return false; }
+            FieldSymbol pf = this._ownerField(id.Name, id.Name.GetHashCode());
+            return pf != null && pf.IsExtern;
+        }
+        BoundExpr tgt = (cur is BoundConvert conv) ? conv.E : cur;
+        return tgt is BoundCall pc && pc.Receiver != null
+            && StructLayout.IsPtrType(pc.Receiver.Type())
+            && pc.MethodName == "get_Item" && pc.ArgCount == 1;
+    }
+
+    // 尝试把 `m`（可为任意深度的嵌套 unmanaged struct 链）解析为堆外基址 + 偏移量。
+    // 命中时返回 true，并输出 baseAddr 与 byteOffset。
+    private bool _tryResolveNativeMember(BoundMember m, ref TypedReg baseAddr, ref TypedReg byteOffset) {
+        if (!this._hasNativeRoot(m)) { return false; }
+        int accOff = 0;
+        BoundMember cur = m;
+        while (true) {
+            Z42Type recvType = cur.Target.Type();
+            if (StructLayout.IsPtrType(recvType)) {
+                if (AccessEmitter._isPtrOwnMember(cur.MemberName)) { return false; }
+                Z42InstantiatedType pi = recvType as Z42InstantiatedType;
+                if (pi == null || pi.ArgCount != 1) { return false; }
+                int foff = this._structFieldByteOffset(pi.TypeArgs[0], cur.MemberName);
+                if (foff < 0) { return false; }
+                TypedReg ptrVal = this._ee.Emit(cur.Target);
+                baseAddr = this._emitPtrAddr(ptrVal, recvType);
+                byteOffset = this._emitConstI64(foff + accOff);
+                return true;
+            }
+            if (this._ee._isBlobStruct(recvType)) {
+                int foff = this._structFieldByteOffset(recvType, cur.MemberName);
+                if (foff < 0) { return false; }
+                accOff = accOff + foff;
+                if (cur.Target is BoundMember parentMem) {
+                    cur = parentMem;
+                    continue;
+                }
+                if (cur.Target is BoundIdent parentId) {
+                    FieldSymbol pf = this._ownerField(parentId.Name, parentId.Name.GetHashCode());
+                    if (pf != null && pf.IsExtern) {
+                        int noff = this._ctx.Gen.Layouts.NativeFieldOffset(LayoutKey.OfClass(this._ctx.OwnerCt), pf.Name);
+                        if (noff < 0) { return false; }
+                        baseAddr = this._emitObjNativePtr(new TypedReg(0, IrType.Ref));
+                        byteOffset = this._emitConstI64(noff + accOff);
+                        return true;
+                    }
+                    return false;
+                }
+                BoundExpr tgt = (cur.Target is BoundConvert conv) ? conv.E : cur.Target;
+                if (tgt is BoundCall parentCall && parentCall.Receiver != null
+                        && StructLayout.IsPtrType(parentCall.Receiver.Type())
+                        && parentCall.MethodName == "get_Item" && parentCall.ArgCount == 1) {
+                    return this._resolvePtrIndexedNative(parentCall, accOff, ref baseAddr, ref byteOffset);
+                }
+                return false;
+            }
+            Z42ClassType owner = this._ee._receiverClassType(recvType);
+            FieldSymbol field = AccessEmitter._memberField(owner, cur.MemberName);
+            if (field != null && field.IsExtern) {
+                int noff = this._ctx.Gen.Layouts.NativeFieldOffset(LayoutKey.OfClass(owner), field.Name);
+                if (noff < 0) { return false; }
+                TypedReg obj = this._ee.Emit(cur.Target);
+                baseAddr = this._emitObjNativePtr(obj);
+                byteOffset = this._emitConstI64(noff + accOff);
+                return true;
+            }
+            return false;
+        }
+    }
+
+    private bool _resolvePtrIndexedNative(BoundCall idxCall, int tailOff, ref TypedReg baseAddr, ref TypedReg byteOffset) {
+        Z42InstantiatedType pi = idxCall.Receiver.Type() as Z42InstantiatedType;
+        if (pi == null || pi.ArgCount != 1) { return false; }
+        int elemSize = this._ctx.Gen.Layouts.UnmanagedSizeOf(pi.TypeArgs[0]);
+        TypedReg idxReg = this._ee.Emit(idxCall.Args[0]);
+        TypedReg ptrVal = this._ee.Emit(idxCall.Receiver);
+        baseAddr = this._emitPtrAddr(ptrVal, idxCall.Receiver.Type());
+        TypedReg scaled = this._ctx.Alloc(IrType.I64);
+        this._ctx.Emit(new MulInstr(scaled, idxReg, this._emitConstI64(elemSize)));
+        if (tailOff == 0) {
+            byteOffset = scaled;
+        } else {
+            TypedReg total = this._ctx.Alloc(IrType.I64);
+            this._ctx.Emit(new AddInstr(total, scaled, this._emitConstI64(tailOff)));
+            byteOffset = total;
+        }
+        return true;
+    }
+
+    private int _structFieldByteOffset(Z42Type structType, string memberName) {
+        string layoutKey = this._ee._blobStructName(structType);
+        if (layoutKey == "") { return -1; }
+        StructLayoutInfo li = this._ctx.Gen.Layouts.LayoutOf(layoutKey);
+        if (li == null) { return -1; }
+        Z42ClassType sct = this._ee._receiverClassType(structType);
+        FieldSymbol sf = AccessEmitter._memberField(sct, memberName);
+        string storage = AccessEmitter._storageName(sf, memberName);
+        int idx = li.FieldIndexOf(storage);
+        return idx >= 0 ? li.FieldOffsets[idx] : -1;
+    }
+
+    internal TypedReg _tryEmitNativeRead(BoundMember m) {
+        TypedReg baseAddr = null;
+        TypedReg byteOffset = null;
+        if (!this._tryResolveNativeMember(m, ref baseAddr, ref byteOffset)) { return null; }
+        return this._emitNativeLoad(baseAddr, byteOffset, m.Type());
+    }
+
+    internal bool _tryEmitNativeWrite(BoundMember m, TypedReg value) {
+        TypedReg baseAddr = null;
+        TypedReg byteOffset = null;
+        if (!this._tryResolveNativeMember(m, ref baseAddr, ref byteOffset)) { return false; }
+        this._emitNativeStore(baseAddr, byteOffset, m.Type(), value);
+        return true;
+    }
+
+    internal TypedReg _tryEmitPtrIntrinsicCall(BoundCall c) {
+        if (c.Receiver == null || !StructLayout.IsPtrType(c.Receiver.Type())) { return null; }
+        Z42InstantiatedType pi = c.Receiver.Type() as Z42InstantiatedType;
+        if (pi == null || pi.ArgCount != 1) { return null; }
+        Z42Type elemType = pi.TypeArgs[0];
+        if (elemType is Z42GenericParamType) { return null; }
+        string name = c.MethodName;
+        if (name == "get_Address" && c.ArgCount == 0) {
+            return this._emitPtrAddr(this._ee.Emit(c.Receiver), c.Receiver.Type());
+        }
+        if (name == "get_IsNull" && c.ArgCount == 0) {
+            TypedReg addr = this._emitPtrAddr(this._ee.Emit(c.Receiver), c.Receiver.Type());
+            TypedReg res = this._ctx.Alloc(IrType.Bool);
+            this._ctx.Emit(new EqInstr(res, addr, this._emitConstI64(0)));
+            return res;
+        }
+        if (name == "Read" && c.ArgCount == 0) {
+            TypedReg addr = this._emitPtrAddr(this._ee.Emit(c.Receiver), c.Receiver.Type());
+            return this._emitNativeLoad(addr, this._emitConstI64(0), elemType);
+        }
+        if (name == "Write" && c.ArgCount == 1) {
+            TypedReg val = this._ee._emitBefore(c.Args[0], c.Receiver);
+            TypedReg addr = this._emitPtrAddr(this._ee.Emit(c.Receiver), c.Receiver.Type());
+            this._emitNativeStore(addr, this._emitConstI64(0), elemType, val);
+            return this._ctx.Alloc(IrType.Void);
+        }
+        if (name == "Cast" && c.ArgCount == 0) {
+            TypedReg addr = this._emitPtrAddr(this._ee.Emit(c.Receiver), c.Receiver.Type());
+            return this._emitConstructPtr(addr, c.Type());
+        }
+        return this._emitPtrOffsetOrIndexCall(c, elemType, name);
+    }
+
+    private TypedReg _emitPtrOffsetOrIndexCall(BoundCall c, Z42Type elemType, string name) {
+        if (name == "Add" && c.ArgCount == 1) {
+            TypedReg idx = this._ee._emitBefore(c.Args[0], c.Receiver);
+            TypedReg addr = this._emitPtrAddr(this._ee.Emit(c.Receiver), c.Receiver.Type());
+            int elemSize = this._ctx.Gen.Layouts.UnmanagedSizeOf(elemType);
+            TypedReg delta = this._ctx.Alloc(IrType.I64);
+            this._ctx.Emit(new MulInstr(delta, idx, this._emitConstI64(elemSize)));
+            TypedReg next = this._ctx.Alloc(IrType.I64);
+            this._ctx.Emit(new AddInstr(next, addr, delta));
+            return this._emitConstructPtr(next, c.Type());
+        }
+        if (name == "AddBytes" && c.ArgCount == 1) {
+            TypedReg off = this._ee._emitBefore(c.Args[0], c.Receiver);
+            TypedReg addr = this._emitPtrAddr(this._ee.Emit(c.Receiver), c.Receiver.Type());
+            TypedReg next = this._ctx.Alloc(IrType.I64);
+            this._ctx.Emit(new AddInstr(next, addr, off));
+            return this._emitConstructPtr(next, c.Type());
+        }
+        if (name == "get_Item" && c.ArgCount == 1) {
+            TypedReg idx = this._ee._emitBefore(c.Args[0], c.Receiver);
+            TypedReg addr = this._emitPtrAddr(this._ee.Emit(c.Receiver), c.Receiver.Type());
+            int elemSize = this._ctx.Gen.Layouts.UnmanagedSizeOf(elemType);
+            TypedReg off = this._ctx.Alloc(IrType.I64);
+            this._ctx.Emit(new MulInstr(off, idx, this._emitConstI64(elemSize)));
+            return this._emitNativeLoad(addr, off, elemType);
+        }
+        if (name == "set_Item" && c.ArgCount == 2) {
+            TypedReg idx = this._ee._emitBefore(c.Args[0], c.Receiver);
+            TypedReg val = this._ee._emitBefore(c.Args[1], c.Receiver);
+            TypedReg addr = this._emitPtrAddr(this._ee.Emit(c.Receiver), c.Receiver.Type());
+            int elemSize = this._ctx.Gen.Layouts.UnmanagedSizeOf(elemType);
+            TypedReg off = this._ctx.Alloc(IrType.I64);
+            this._ctx.Emit(new MulInstr(off, idx, this._emitConstI64(elemSize)));
+            this._emitNativeStore(addr, off, elemType, val);
+            return this._ctx.Alloc(IrType.Void);
+        }
+        return null;
+    }
+}

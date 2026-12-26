@@ -56,6 +56,8 @@ public sealed partial class AccessEmitter {
         if (m.InstGetter != null) { return this._ee.Emit(m.InstGetter); }
         TypedReg unionValue = this._tryReadUnionField(m.Target, m.MemberName, m.Type());
         if (unionValue != null) { return unionValue; }
+        TypedReg nativeValue = this._tryEmitNativeRead(m);
+        if (nativeValue != null) { return nativeValue; }
         // arr.Length（PS-2/SA）：C# 字节实证 = FieldGet obj, "Length"（非 ArrayLen 指令；VM 对数组特判）
         if (m.MemberName == "Length" && (m.Target.Type() is Z42ArrayType)) {
             TypedReg arr0 = this._ee.Emit(m.Target);
@@ -425,6 +427,7 @@ public sealed partial class AccessEmitter {
             return this._emitGetter(new TypedReg(0, IrType.Ref), id.Name, id.Type(), this._ctx.ToIrType(id.Type()));
         }
         if (field != null) {
+            if (field.IsExtern) { return this._emitOwnerExternRead(field, id.Type()); }
             TypedReg unionValue = this._tryReadUnionField(null, id.Name, id.Type());
             if (unionValue != null) { return unionValue; }
             if (this._ctx.OwnerStructName != "") {

@@ -311,9 +311,10 @@ public static class DiagnosticCodes {
 
     public static string BuiltinTypeNameClash    = "E0499";  // 在 `Std` 之外声明的**顶层 `class` / `struct`**，名字是内建基元的 BCL 拼写（`Int32` / `Single` / `String` / `Object` …共 14 个）。此前**零诊断**：`PrimModel.Canon` 是个纯字符串函数、不看命名空间，把用户这个类型名折成关键字 ⇒ `StructLayout.BuildFromSymbols` 判它是标量、**根本不建布局** ⇒ `ClassDescBuilder` 的 `IsStructType` miss、尺寸与逐字段表一个都不填，而 `ZbcWriter` 仍按 struct 位**无条件**写出一个 size 0 的空块。三副面孔实测：普通 struct ⇒ 运行期 `FieldSet: expected object, got F64(0.0)`；泛型 struct ⇒ `struct field write out of blob bounds`；`[Record]` struct ⇒ **编译器自己崩**（uncaught exception @ `AccessEmitter._pathAppend`，那正是 #938 的符号化守卫 —— 它早就知道这里不对，只是所在位置只能抛）。⚠️ **判据问 `PrimModel.Canon` 本人**（`Code(Canon(name)) >= 0`），不抄那张 14 名表 —— 缺陷的根因就是 `Canon` 的折叠行为，抄名单就是再造一处判据复制。⚠️ 必须用 `Code` 而**不是** `IsScalarValue`：后者只到码 11，**漏掉 `string` / `object`**，而那两个实测一样会崩。⚠️ 豁免是 `PreludeNs.Root()`（`Std`）——`z42.core` 的 `Std.Single` **就是** `float` 的包装类型声明，那里的折叠是对的。用户若把这些名字声明进 `Std`，由**既有的 E0606**（本包遮蔽导入）拦截，本码不重复管辖；声明**新**名字进 `Std` 则完全合法。⚠️ 实测不受影响故**不管**：`enum` / `interface` / **嵌套类型**（flatten 后名字是 `Outer+Single`，折不动）；小写关键字（`struct float`）由语法层 E0202 拦下。
 
-    // ── 内存布局指令（[StructLayout] / [FieldOffset]）────────────────────────────
+    // ── 内存布局指令与堆外 Native 直访（[StructLayout] / [FieldOffset] / extern field / Ptr<T>）──
     public static string StructLayoutMalformed   = "E0921";  // `[StructLayout]` / `[FieldOffset]` 放置目标或语法参数非法（非 `struct`/`class`、重复标注、未知命名参数、`Pack` 非 `{0,1,2,4,8,16}`、`Align` 非 2 的幂、`Size < 0`、负偏移、非 `Explicit` 下写 `[FieldOffset]` 或 `Explicit` 下漏写 `[FieldOffset]`）。
     public static string StructLayoutInvalid     = "E0922";  // `[StructLayout]` / `[FieldOffset]` 语义布局约束违规（`CUnion` 含托管引用或带标签引用 union、开放泛型 `CUnion`/`Explicit`、`Explicit` 或 `Pack < 8` 导致托管引用字段未 8 字节对齐或与其它字段重叠、显式 `Size` 小于字段实际末尾偏移）。
+    public static string NativeInteropInvalid    = "E0923";  // `extern` 字段或 `Ptr<T>` 内存映射契约违规：`extern` 字段声明在 `struct`/泛型类/静态或常量字段上、带托管初始化器、类型含托管引用或采用 `LayoutKind.Auto`；或 `Ptr<T>` 目标类型 `T` 非 `unmanaged` 值类型或采用 `LayoutKind.Auto`。
 
     // ── 穷尽性（add-switch-exhaustiveness）────────────────────────────────────
     public static string SwitchNotExhaustive     = "W0700";  // 【Warning】`switch` 不穷尽：对 `bool` / `enum` / 封闭类型做 `switch` 时漏了分支且没有 `default`。

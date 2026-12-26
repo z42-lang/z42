@@ -68,6 +68,22 @@ pub(crate) mod typed {
     #[builtin(name = "__str_byte_length", this = "get_ByteLength", pure)]
     pub(crate) fn byte_length(s: &Str) -> i64 { super::str_byte_length(s) }
 
+    /// 第 `i` 个 UTF-8 字节，O(1)；越界抛 `IndexOutOfRangeException`。
+    #[builtin(name = "__str_byte_at", this = "ByteAt", pure)]
+    pub(crate) fn str_byte_at(this: &Str, i: i64) -> Result<i64, BuiltinError> {
+        let bytes = this.as_bytes();
+        usize::try_from(i)
+            .ok()
+            .and_then(|idx| bytes.get(idx).copied())
+            .map(i64::from)
+            .ok_or_else(|| {
+                BuiltinError::IndexOutOfRange(format!(
+                    "byte index {i} is out of range for a string of byte length {}",
+                    bytes.len()
+                ))
+            })
+    }
+
     #[builtin(name = "__str_index_of_any_ascii", this = "IndexOfAnyAscii", pure)]
     pub(crate) fn index_of_any_ascii(text: &Str, candidates: &Str) -> Result<i64, BuiltinError> {
         let mask = ascii_mask(candidates)?;

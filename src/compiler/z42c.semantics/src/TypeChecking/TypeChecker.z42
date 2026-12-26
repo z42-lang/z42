@@ -78,6 +78,7 @@ public sealed partial class TypeChecker {
         } else if (isUsingResource) {
             MustDisposeCheck.CheckContained(this._diags, env.Symbols, type, sp);
         }
+        this.ValidatePtrType(type, env.Symbols, sp);
         if (name != "" && name != "_" && name.IndexOf('$') < 0) {
             TypeEnv hit = env.LocalConflictEnv(name);
             if (hit != null) {
@@ -95,6 +96,22 @@ public sealed partial class TypeChecker {
             env.DeclSpans.Put(name, sp);
         }
         env.Define(name, type);
+    }
+
+    internal StructLayout _nativeSl;
+
+    internal void ValidatePtrType(Z42Type type, SymbolTable syms, Span sp) {
+        if (type == null || syms == null || !(type is Z42InstantiatedType inst)) { return; }
+        if (!StructLayout.IsPtrType(inst) || inst.ArgCount != 1) { return; }
+        Z42Type target = inst.TypeArgs[0];
+        if (target is Z42GenericParamType || target is Z42ErrorType || target is Z42UnknownType) {
+            if (target is Z42GenericParamType && this._currentNs == "Std.Runtime.InteropServices") { return; }
+        }
+        if (this._nativeSl == null) { this._nativeSl = StructLayout.BuildFromSymbols(syms); }
+        if (!this._nativeSl.IsUnmanagedNativeType(target, 0)) {
+            this._diags.Error(DiagnosticCodes.NativeInteropInvalid,
+                "`Ptr<" + Z42Type.DiagName(target) + ">` requires an unmanaged non-`Auto` value type argument", sp);
+        }
     }
 
     public void ChkAmbiguousBareName(SymbolTable symbols, string name, Span sp) {

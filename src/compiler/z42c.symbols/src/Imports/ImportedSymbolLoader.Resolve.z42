@@ -223,6 +223,7 @@ public static partial class ImportedSymbolLoader {
     private static bool _isPrim(string n) {
         return n == "int" || n == "long" || n == "short" || n == "byte"
             || n == "uint" || n == "ulong" || n == "ushort" || n == "sbyte"
+            || n == "nint" || n == "nuint"
             || n == "float" || n == "double" || n == "bool" || n == "string" || n == "char"
             || n == "object" || n == "str";
     }

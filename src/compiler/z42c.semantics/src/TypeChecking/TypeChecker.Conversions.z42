@@ -205,8 +205,8 @@ public sealed partial class TypeChecker {
         if (t == "ushort") { return v >= 0 && v <= 65535; }
         if (t == "int")    { return v >= (0 - 2147483647 - 1) && v <= 2147483647; }
         if (t == "uint")   { return v >= 0 && v <= 4294967295; }
-        if (t == "long")   { return true; }               // 任意 long 常量在 long 范围
-        if (t == "ulong")  { return v >= 0; }             // long 上界 < ulong 上界，故仅需非负
+        if (t == "long" || t == "nint")   { return true; } // 任意 long 常量在 long/nint(64b) 范围
+        if (t == "ulong" || t == "nuint") { return v >= 0; } // long 上界 < ulong/nuint 上界，故仅需非负
         if (t == "char") { return v >= 0 && v <= 1114111; } // Unicode 标量上界 0x10FFFF
         return false;   // float / bool / 非整数 → 无常量例外
     }
