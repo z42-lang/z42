@@ -181,6 +181,11 @@ name = "signal_crash_helper"
 path = "examples/signal_crash_helper.rs"
 
 [[bench]]
+name = "vcall_bench"
+path = "benches/vcall_bench.rs"
+harness = false
+
+[[bench]]
 name = "gc_cycle_bench"
 path = "benches/gc_cycle_bench.rs"
 harness = false

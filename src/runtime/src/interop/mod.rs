@@ -68,7 +68,7 @@ mod marshal_tests;
 #[cfg(all(test, feature = "native-interop"))]
 mod registry_tests;
 #[cfg(test)]
-mod state_tests;
+mod native_resources_tests;
 
 pub(crate) fn state_for_vm(providers: &'static providers::NativeRegistry) -> native_resources::NativeResourceState { native_resources::NativeResourceState::new(providers) }
 

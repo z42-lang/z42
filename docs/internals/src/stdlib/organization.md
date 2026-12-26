@@ -68,22 +68,17 @@ stdlib 上的特化。
 
 ### extern 落点：只有两处
 
-`extern` / `[Native(...)]` 声明**只允许**出现在：
+标准库的 `extern` / `[Native(...)]` 声明**只允许**出现在：
 
 1. **`z42.core`**（①）——唯一可以写裸 `[Native("__x")]`、省略 `lib=` 的包；
-2. **运行时非必需的独立库**（②）——正常程序执行不依赖它（codec、heap 内省、测试钩子），且有专属的
-   native 库或运行时组件与之成对：已有的 cdylib（`z42.compression` ↔ `crates/z42-compression`），或运行时
-   拆分规划里的组件（[组件化运行时](../runtime/componentized-runtime.md)）。**声明必须写
-   `lib = "<native 库名>"`**，名字须对应那个真实存在或已规划的库 / 组件，不是随手填的标签。
-
-   判据是「运行时离了它能不能跑」，不是「实现今天住在哪」：diagnostics / harness 的实现眼下还在 VM 主
-   builtin 表里，`lib=` 写它们将来拆出的组件名；运行时拆分时只动运行时一侧，库里的声明不用改。
+2. **运行时非必需的独立库**（②）——声明用 `lib` 指定实际注册的提供方名称。
+   `z42_diagnostics` 和 `z42_harness` 在运行时内分别注册，`z42_compression` 提供独立 C 模块。
+   三者都按模块名和入口名查找，见 [native ABI](../runtime/native-abi.md)。
 
    编译期强制：包编译时，`z42.core` 以外的 `[Native]` 缺 `lib=` 报 `E0919`，没有白名单。
 
-**其余位置一律零 extern**，包括 ③ 纯脚本库，以及**编译器与工具链的全部包**（`src/compiler/**`：
-`z42c.*`、`z42.package`、`z42.project`、`z42.build`、`z42.doc`、`z42.scripting`……）。它们需要的平台
-能力、哈希、编码、反射，一律调 core 或 ② 库的**公开 API**，不直接绑 VM builtin、不重复声明别处已有的符号。
+③ 纯脚本库和编译器包通过 core 或 ② 库的公开 API 使用平台能力，不重复声明已有的符号。
+工具链自有的原生模块由对应工具声明。例如交互式 REPL 在 `src/toolchain/interactive/repl/src/Repl.z42` 中绑定 `z42_repl`。
 
 编译器侧的性能需求同样走[性能升级阶梯](architecture.md#2-落点决策script-first)：先优化脚本；仍不达标，就把
 **通用原语**下沉成 core 的公开 API（例：hex 编码、非加密哈希、文件 mtime），编译器再调那个 API。不在编译器

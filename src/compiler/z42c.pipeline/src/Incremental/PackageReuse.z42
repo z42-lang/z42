@@ -39,11 +39,27 @@ internal static class PackageReuse {
     }
 
     private static void _add(List<string> facts, int owner, Decl d) {
-        if (!(d is MethodDecl)) { return; }
-        var md = d as MethodDecl;
-        if (!md.MaySuspend && !md.IsPassthroughAsync) { return; }
-        facts.Add(owner.ToString() + ":" + md.RegKey + (md.MaySuspend ? ":S" : ":-")
-            + (md.IsPassthroughAsync ? ":P\n" : ":-\n"));
+        if (d is MethodDecl md) {
+            if (!md.MaySuspend && !md.IsNoSuspend) { return; }
+            facts.Add(owner.ToString() + ":m:" + md.RegKey
+                + (md.MaySuspend ? ":S" : ":-")
+                + (md.IsNoSuspend ? ":N\n" : ":-\n"));
+        } else if (d is PropertyDecl pd) {
+            if (!pd.GetMaySuspend && !pd.SetMaySuspend && !pd.IsNoSuspend) { return; }
+            facts.Add(owner.ToString() + ":p:" + pd.Name
+                + (pd.GetMaySuspend ? ":G" : ":-")
+                + (pd.SetMaySuspend ? ":S" : ":-")
+                + (pd.IsNoSuspend ? ":N\n" : ":-\n"));
+        } else if (d is IndexerDecl id) {
+            if (!id.GetMaySuspend && !id.SetMaySuspend && !id.IsNoSuspend) { return; }
+            facts.Add(owner.ToString() + ":i:" + id.ParamCount.ToString()
+                + (id.GetMaySuspend ? ":G" : ":-")
+                + (id.SetMaySuspend ? ":S" : ":-")
+                + (id.IsNoSuspend ? ":N\n" : ":-\n"));
+        } else if (d is DelegateDecl dd) {
+            if (!dd.IsNoSuspend) { return; }
+            facts.Add(owner.ToString() + ":d:" + dd.Name + ":N\n");
+        }
     }
 
     internal static IrModule[] SelectCached(CompileInputs inp, FrontLineResult fl, string key) {

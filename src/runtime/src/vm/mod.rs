@@ -34,7 +34,7 @@ mod composition;
 #[cfg(feature = "cli")]
 pub(crate) use composition::resolve_package_search;
 #[cfg(test)]
-pub(crate) use composition::{core_catalog, core_functions, core_registry, freeze};
+pub(crate) use composition::{core_catalog, core_functions, core_registry};
 mod extensions;
 pub(crate) mod registry;
 mod wiring {
@@ -68,7 +68,9 @@ pub use extensions::{ExtensionState, VmExtensions};
 
 pub(crate) mod app_state;
 pub(crate) mod assembly;
-pub(crate) mod defaults;
+mod builder;
+#[cfg(test)]
+pub(crate) use builder::VmBuilder;
 pub(crate) mod program;
 #[cfg(any(feature = "shared-core", feature = "jit-test-support"))]
 pub(crate) use program::LoadedProgram;
@@ -441,4 +443,4 @@ mod vm_tests;
 
 #[cfg(any(test, feature = "jit-test-support"))]
 #[doc(hidden)]
-pub use defaults::jit_test_context;
+pub use builder::jit_test_context;

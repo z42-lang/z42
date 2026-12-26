@@ -233,8 +233,8 @@ impl CctorRegistry {
         self.module_pending.load(Ordering::Relaxed) != 0
     }
 
-    /// 加载期登记一个包的 `<ns>.$Module` 伪类型。由 `LazyLoader::insert_type` 在自己的写锁内
-    /// 调用 —— **只记账，不执行**：初始化器是用户代码，在加载锁内跑它会重入符号解析而死锁。
+    /// 加载器收齐整包符号后登记 `<ns>.$Module` 的归属。持有加载锁时只记账，
+    /// 执行初始化器可能重入符号解析而死锁。
     /// 执行归屏障（`Initialization::ensure_module_inits`），那时锁已释放。
     /// `owned` = **这个包实际拥有的符号名集合**（类型 FQN ∪ 函数 FQN），归属判定的唯一依据。
     ///
@@ -355,6 +355,15 @@ impl CctorRegistry {
             if module_owns_symbol(&owned, sym_fq) { return Some(td); }
         }
         None
+    }
+
+    /// 在类型可见前登记其构造器。只解析静态方法也能触发首次使用，
+    /// 若推迟到查询类型或执行屏障时才登记，pending 可能为零而直接放行。
+    pub(crate) fn register_type(&self, desc: &crate::object::TypeDesc) {
+        if let Some(func) = desc.cctor_func() {
+            crate::tracing::debug!("cctor-register: type `{}` -> `{}`", desc.name, func);
+            self.register(&desc.name, func);
+        }
     }
 
     /// 加载期登记一个「有静态构造器」的类型。幂等（同一类型重复登记不重复计数）。

@@ -95,7 +95,7 @@ z42 VM 的目标形态是**被别的程序嵌进去**，独立可执行文件只
 
 | 方向 | 规则 |
 |---|---|
-| **z42 调 native** | `extern` 方法配 `[Native("__name")]`，按名字解析到 VM 的 builtin 表或 ext 表 |
+| **z42 调 native** | `extern` 方法配 `[Native]`。内置函数按名解析，模块函数按提供方与入口名解析，类型方法还需指定类型，见 [native ABI](runtime/native-abi.md) |
 | **宿主调 z42** | VM 导出 C ABI（`z42_host_*`），宿主用 C 或 Rust 都能驱动 |
 | **数据共享** | struct 字段布局可预测；GC 指针不跨边界 |
 | **调用成本** | 从 z42 调一个 native 函数不应比一次间接跳转更贵——不插 trampoline、不做 marshaling |

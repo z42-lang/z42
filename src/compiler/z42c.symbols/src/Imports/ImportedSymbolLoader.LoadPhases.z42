@@ -239,9 +239,8 @@ public static partial class ImportedSymbolLoader {
         }
     }
 
-    // ── Phase2 · delegate 与自由函数（骨架齐备后解析类型可互指）──────────────────────────
+    // ── Phase2 · 自由函数（骨架与命名委托齐备后解析类型可互指）──────────────────────────
     private static void _fillDelegatesAndFunctions(ImportedSymbols r, ExportedModule em, string pkgName, string parentPkg) {
-        ImportedSymbolLoader._fillImportedDelegates(r, em);
         int f = 0;
         while (f < em.FunctionCount) {
             ExportedFunc fz = em.Functions[f];
@@ -251,6 +250,9 @@ public static partial class ImportedSymbolLoader {
                 SymbolTable.NoteNsInto(r.FuncOriginAll, fzBase, em.Namespace + "#" + pkgName);
             }
             string fzFqn = SymbolTable.QualOf(em.Namespace, fz.Name);
+            if (fz.IsStaticNoSuspend) {
+                r.StaticNoSuspend.Put(fzFqn, "1");
+            }
             if (!r.FunctionsByFqn.ContainsKey(fzFqn)) {
                 string[] ftps = ImportedSymbolLoader._tpsWith(new string[0], 0, fz.TypeParams);
                 int ftpc = ftps.Length;
@@ -260,7 +262,7 @@ public static partial class ImportedSymbolLoader {
                 Z42FuncType sig = new Z42FuncType(ps, fz.ParamCount, ImportedSymbolLoader._resolve(r, fz.ReturnType, ftps, ftpc));
                 sig.ParamsFrom = fz.ParamsFrom;
                 ImportedSymbolLoader._fillParamMeta(sig, fz.Params, fz.ParamCount, fz.RefInfoKnown, fz.RetIsNullable, fz.ReturnTupleNames);
-                ImportedSymbolLoader._fillAsyncMeta(sig, fz.Params, fz.ParamCount, fz.IsAsync, fz.IsPassthroughAsync, fz.RetIsAsyncDelegate);
+                ImportedSymbolLoader._fillAsyncMeta(sig, fz.Params, fz.ParamCount, fz.IsAsync, fz.RetIsAsyncDelegate, fz.RetIsNoSuspendDelegate);
                 sig.IsInferredAsync = fz.IsInferredAsync;
                 sig.IsNoSuspend = fz.IsNoSuspend;
                 MethodSymbol fsym = new MethodSymbol(fzBase, "public", sig, false, "", false, null);
@@ -286,17 +288,22 @@ public static partial class ImportedSymbolLoader {
                 int dp = 0;
                 while (dp < dz.ParamCount) {
                     dps[dp] = ImportedSymbolLoader._resolve(r, dz.Params[dp].TypeName, dz.TypeParams, dz.TpCount);
-                    if (dz.Params[dp].IsAsyncDelegate && (dps[dp] is Z42FuncType)) {
+                    if (dz.Params[dp].IsNoSuspendDelegate && (dps[dp] is Z42FuncType)) {
+                        dps[dp] = Z42FuncType.AsNoSuspend(dps[dp] as Z42FuncType);
+                    } else if (dz.Params[dp].IsAsyncDelegate && (dps[dp] is Z42FuncType)) {
                         dps[dp] = Z42FuncType.AsAsync(dps[dp] as Z42FuncType);
                     }
                     dp = dp + 1;
                 }
                 Z42Type dret = ImportedSymbolLoader._resolve(r, dz.ReturnType, dz.TypeParams, dz.TpCount);
-                if (dz.RetIsAsyncDelegate && (dret is Z42FuncType)) {
+                if (dz.RetIsNoSuspendDelegate && (dret is Z42FuncType)) {
+                    dret = Z42FuncType.AsNoSuspend(dret as Z42FuncType);
+                } else if (dz.RetIsAsyncDelegate && (dret is Z42FuncType)) {
                     dret = Z42FuncType.AsAsync(dret as Z42FuncType);
                 }
                 Z42FuncType dft = new Z42FuncType(dps, dz.ParamCount, dret);
                 dft.IsAsync = dz.IsAsync;
+                dft.IsNoSuspend = dz.IsNoSuspend;
                 dft.DelegateTypeParamNames = dz.TypeParams;
                 dft.DelegateTypeParamCount = dz.TpCount;
                 r.DelegatesByFqn.Put(dfqn, dft);
@@ -322,17 +329,8 @@ public static partial class ImportedSymbolLoader {
             Z42InterfaceType it2 = r.InterfacesByFqn.Get(em.Namespace == "" ? iz2.Name : em.Namespace + "." + iz2.Name) as Z42InterfaceType;
             if (it2 != null) {
                 ImportedSymbolLoader._importInterfaceConstraints(r, it2.Fqn(), iz2);
-                // add-associated-types PR-2：接口方法签名的型参上下文 = 接口 TypeParams ∪ {"Self"}。
-                // **顺带修既有缺口**：此前这里走 `_resolve(r, name)` 单参版（无型参上下文）⇒ 跨包
-                // 泛型接口方法里的 `T` 落到 `Z42ClassType.Builtin("T")` 兜底垃圾类型，而非
-                // Z42GenericParamType。`Self` 会踩同一个坑，故一并接上（design D5）。
                 string[] itp2 = MemberCollector._withSelf(iz2.TypeParams, iz2.TpCount);
                 int itpc2 = iz2.TpCount + 1;
-                // 父接口的**带实参**形态（与本包 `StubCollector._addIfaceBases` 存 AST 节点同形）。
-                // 骨架那一步（Phase1）只能恢复裸短名 —— 它是查找键，实参被剥掉了；沿继承链代换
-                // 型参却正需要实参（`interface ILeaf : IMid<int>`）。放在 Phase2 是因为解析父接口
-                // 要求**所有**骨架已建（Phase1 内父接口可能还没轮到），而 `_resolve` 认 FQ 名 +
-                // 泛型实例化串，正好吃 TSIG 存的那个形态。
                 int ibr = 0;
                 while (ibr < it2.BaseCount && ibr < iz2.BaseCount) {
                     if (it2.BaseRefs[ibr] == null) {
@@ -347,9 +345,6 @@ public static partial class ImportedSymbolLoader {
                 while (im2 < iz2.MethodCount) {
                     ExportedMethod mz = iz2.Methods[im2];
                     if (!it2.Methods.ContainsKey(mz.Name)) {
-                        // R1：接口级型参（**含 `Self`**，add-self-type 的 `itp2`）∪ **方法级**型参。
-                        // 此前方法级一个都没喂 → `IBasicCollection<T>.AddOne(T)` 的 `T` 降级成
-                        // 名为 "T" 的普通类 ⇒ `AddOne(1)` 报 `int → T`。
                         string[] itps = ImportedSymbolLoader._tpsWith(itp2, itpc2, mz.TypeParams);
                         int itpc = itps.Length;
                         Z42Type[] mps = new Z42Type[mz.ParamCount];
@@ -357,7 +352,7 @@ public static partial class ImportedSymbolLoader {
                         while (mj2 < mz.ParamCount) { mps[mj2] = ImportedSymbolLoader._resolve(r, mz.Params[mj2].TypeName, itps, itpc); mj2 = mj2 + 1; }
                         Z42FuncType msig = new Z42FuncType(mps, mz.ParamCount, ImportedSymbolLoader._resolve(r, mz.ReturnType, itps, itpc));
                         ImportedSymbolLoader._fillParamMeta(msig, mz.Params, mz.ParamCount, mz.RefInfoKnown, mz.RetIsNullable, mz.ReturnTupleNames);   // PR6
-                        ImportedSymbolLoader._fillAsyncMeta(msig, mz.Params, mz.ParamCount, mz.IsAsync, mz.IsPassthroughAsync, mz.RetIsAsyncDelegate);
+                        ImportedSymbolLoader._fillAsyncMeta(msig, mz.Params, mz.ParamCount, mz.IsAsync, mz.RetIsAsyncDelegate, mz.RetIsNoSuspendDelegate);
                         msig.IsNoSuspend = mz.IsNoSuspend;
                         // add-interface-satisfaction-check：`isStatic` 此前硬编码 `false`，
                         // 而 `mz.IsStatic` 明明就在手上 ⇒ 跨包看 `INumber.op_Add` 这类

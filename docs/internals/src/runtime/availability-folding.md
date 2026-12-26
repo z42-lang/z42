@@ -99,5 +99,4 @@ z42 IR 的 CFG **只从终结子构建、不含异常隐式边**（try→catch/f
 ## 零格式变更
 
 复用 `Builtin` opcode + 常量字符串参数编码语义（`__box_prim` 是同款先例），
-**不新增 IR opcode、不 bump zbc/zpkg 格式**。新增 builtin 只需在表尾追加——`BuiltinId`
-是进程内下标，不进 wire。
+**不新增 IR opcode、不 bump zbc/zpkg 格式**。字节码记录 builtin 名称，执行表下标 `BuiltinId` 在运行时解析。

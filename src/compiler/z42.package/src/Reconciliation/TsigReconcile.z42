@@ -86,6 +86,8 @@ public static partial class TsigReconcile {
                     ef.IsPassthroughAsync = IrAsync.Has(f.Attrs, f.AttrCount, IrAsync.PassthroughSentinel);
                     ef.RetIsAsyncDelegate = IrAsync.Has(f.Attrs, f.AttrCount, IrAsync.DelegateSentinel);
                     ef.IsNoSuspend = IrAsync.Has(f.Attrs, f.AttrCount, IrAsync.NoSuspendSentinel);
+                    ef.RetIsNoSuspendDelegate = IrAsync.Has(f.Attrs, f.AttrCount, IrAsync.NoSuspendDelegateSentinel);
+                    ef.IsStaticNoSuspend = IrAsync.IsStaticNoSuspendSig(f, ef.IsAsync, false, false);
                     if (afc == allFuncs.Length) { ExportedFunc[] b = new ExportedFunc[allFuncs.Length * 2]; int k = 0; while (k < afc) { b[k] = allFuncs[k]; k = k + 1; } allFuncs = b; }
                     allFuncs[afc] = ef; afc = afc + 1;
                 }

@@ -93,6 +93,8 @@ public sealed class IrGenAuxEmitter {
                     ddesc.TypeParams = dd.TypeParams.Names; ddesc.TypeParamCount = dd.TypeParams.Count;
                     ddesc.TypeParamConstraints = new IrConstraintDesc[dd.TypeParams.Count];
                 }
+                IrAttrRef[] dattrs = this._g._classDescB._attrRefs(cu.Decls[i]);
+                if (dattrs.Length > 0) { ddesc.Attrs = dattrs; ddesc.AttrCount = dattrs.Length; }
                 this._out.AddClass(ddesc);
                 this._out.AddFunc(this._g._stubE._emitDelegateInvoke(dfq, dd));
             }

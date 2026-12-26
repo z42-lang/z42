@@ -191,14 +191,46 @@ impl ThreadExecState {
     }
 
     #[inline]
-    pub(crate) fn with_private_plans<R>(&self, assembly: crate::object::identity::AssemblyId, call: impl FnOnce() -> R) -> R {
-        struct Restore<'a>(&'a AtomicU32, u32);
-        impl Drop for Restore<'_> {
-            fn drop(&mut self) { self.0.store(self.1, Ordering::Relaxed); }
+    pub(crate) fn with_execution_context<R>(
+        &self,
+        assembly: crate::object::identity::AssemblyId,
+        tier: Option<&crate::exec::engine::ActiveTier>,
+        call: impl FnOnce() -> R,
+    ) -> R {
+        struct Restore<'a> {
+            state: &'a ThreadExecState,
+            prev_assembly: u32,
+            prev_engine: *mut core::ffi::c_void,
+            #[cfg(feature = "jit")]
+            prev_jit: *mut crate::exec::engine::ActiveTier,
         }
-        let previous = self.sched.private_assembly.load(Ordering::Relaxed);
-        let _restore = Restore(&self.sched.private_assembly, previous);
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) {
+                self.state.sched.private_assembly.store(self.prev_assembly, Ordering::Relaxed);
+                self.state.jit_head.optimizing_engine.store(self.prev_engine, Ordering::Release);
+                #[cfg(feature = "jit")]
+                self.state.jit_head.jit.store(self.prev_jit, Ordering::Release);
+            }
+        }
+        let prev_assembly = self.sched.private_assembly.load(Ordering::Relaxed);
+        let prev_engine = self.jit_head.optimizing_engine.load(Ordering::Relaxed);
+        #[cfg(feature = "jit")]
+        let prev_jit = self.jit_head.jit.load(Ordering::Relaxed);
+        let _restore = Restore {
+            state: self,
+            prev_assembly,
+            prev_engine,
+            #[cfg(feature = "jit")]
+            prev_jit,
+        };
+        let next_engine = tier.map_or(core::ptr::null_mut(), |t| t.raw_engine().cast_mut());
         self.sched.private_assembly.store(assembly.0, Ordering::Relaxed);
+        self.jit_head.optimizing_engine.store(next_engine, Ordering::Release);
+        #[cfg(feature = "jit")]
+        {
+            let next_jit = tier.map_or(core::ptr::null_mut(), |t| std::ptr::from_ref(t).cast_mut());
+            self.jit_head.jit.store(next_jit, Ordering::Release);
+        }
         call()
     }
 

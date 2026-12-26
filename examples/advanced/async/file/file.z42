@@ -9,8 +9,7 @@ string RoundTrip(string path) {
 void Main() {
     string path = File.CreateTempFile("async", ".txt");
     try {
-        using var _ = Task.Scope();
-        Task<string> work = async RoundTrip(path);
+        using Task<string> work = async RoundTrip(path);
         Console.WriteLine(await work);
     } finally {
         File.Delete(path);

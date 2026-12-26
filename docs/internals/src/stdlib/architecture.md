@@ -141,69 +141,60 @@ JSON 流输出在遍历完成后通过 `String.ConcatPartsUtf8` 拼接 UTF-8。�
 
 ## 3. `[Native]` 的两种形态
 
-`[Native]` 是编译器原生封闭集里的 **directive**（`HandlerRegistry.IsNativeDirective`），不走
-store-meta 的反射工厂路径。`StubEmitter._emitNativeStub` 按有没有 `type=` 分流成两条完全不同的
-通路：
+`StubEmitter._emitNativeStub` 根据 `lib` 和 `type` 选择指令。两种指令的字段见 [zbc 指令表](../formats/zbc.md)。
 
-| 写法 | 发的指令 | 解析方式 |
+| 声明 | 指令 | 调用目标 |
 |---|---|---|
-| `[Native("__str_length")]` | `BuiltinInstr` | 名字 → `BUILTINS[]` 下标，加载期解析，未命中留 `UNRESOLVED` 调用期再解 |
-| `[Native(lib = "z42_compression", entry = "__zstd_compress")]` | `BuiltinInstr`（**同一条**） | 同上；`lib=` 不参与解析，只是给人看的标注。实际符号由 ext loader 注册进 per-VM 的 ext 表 |
-| `[Native(lib =, type =, entry =)]` | `CallNativeInstr` | typed native type 通路，libffi |
+| `[Native("__str_length")]` | `BuiltinInstr` | 按名称查找，能解析时使用当前 VM 的 `BuiltinId` |
+| `[Native(lib = "z42_compression", entry = "__zstd_compress")]` | `CallNativeInstr`，类型名为空 | 只查指定模块的导出。缺失时抛出 `Std.MissingSymbolException`，即使其他模块提供同名函数 |
+| 同时指定 `lib`、`type` 和 `entry` | `CallNativeInstr`，类型名非空 | 通过已注册的原生类型描述符调用对应方法 |
 
-第三种在 stdlib 里没有使用者。前两种的表结构、`BuiltinId` 烤进 zbc 的不变式、ext 表高位打标，
-全部归 [native ABI](../runtime/native-abi.md)，本页不重复。
+标准库使用前两种声明。字节码保存名称，`BuiltinId` 由运行时解析。模块函数与原生类型方法的调用约定见 [native ABI](../runtime/native-abi.md)。
 
 方法体必须省略（`;` 结尾），`extern` 关键字与 `[Native]` 同时写：
 
 ```z42
 [Native("__thread_spawn")]
-public static extern long Spawn(object action);
+private static extern long _spawn(object action);
 ```
 
 实例方法与属性也支持——`Std.Type` 的 `FullName` / `IsEnum` 等都是 `public extern … { get; }`。
 
-**名字写错不会在编译期报错。** 编译器不查 builtin 注册表，一个不存在的 `__foo` 能顺利编过，到
-调用时才炸（实测：`Std.MissingSymbolException: undefined function Bad.Nope$1$i32`）。新增 builtin
-时这条决定了验证只能靠跑。
+编译器检查声明形式，不核对运行时注册表。未解析的名称可保留到调用时。新增入口时应同时验证声明与注册表，并实际调用该入口。
 
 ## 4. 新增一个 builtin 要改哪里
 
 1. `src/runtime/src/corelib/<area>.rs` —— 在该文件的 `#[z42_rs::builtins]` 模块里写一个类型化函数
-   `#[builtin(name = "__…")] fn f(…) -> Result<T, BuiltinError>`（新模块要在 `builtin_table.rs` 的 `TYPED`
+   `#[builtin(name = "__…")] fn f(…) -> Result<T, BuiltinError>`（新模块要在 `corelib/builtin_registry.rs` 的 `TYPED`
    里加一行；签名约定、错误类型、`blocking` 见 [native ABI §6.2](../runtime/native-abi.md)）。
 2. `src/libraries/z42.core/src/…` —— 写 `[Native("__…")] public static extern` 声明；归属见
-   [包划分](organization.md)。声明只能落在 core，或写了 `lib=` 的运行时非必需独立库；编译器 / 工具链包不行
+   [包划分](organization.md)。声明只能落在 core，或写了 `lib=` 的运行时非必需独立库
    （[extern 落点](organization.md#extern-落点只有两处)）。
 
-没有第三处：z42c 不维护 builtin 签名表，签名就是那条 z42 声明本身，参数个数与类型也不在编译期对账
-（不一致时调用即报内部错误，靠测试发现）。命名约定（`__<area>_<verb>`）与 area 清单在
-[native ABI §6.5](../runtime/native-abi.md)。
+z42c 不维护运行时 builtin 签名表。新增入口时还要检查参数类型、个数和返回值约定，见 [native ABI](../runtime/native-abi.md)。
 
 ## 5. native 表面与对账
 
 VM 注册表由各 `#[builtins]` 模块的 `DESCS` 组合，实际数量随构建 feature 变化。
-`corelib/native_decl_tests.rs` 对源码声明、注册符号、豁免项及返回类型做双向检查；新增接口须在同一次变更中满足对账。
-在 `src/runtime/` 运行 `cargo test --lib native_decl_tests` 可验证当前构建的实际表面。
+`corelib/native_decl_tests.rs` 双向核对声明、注册符号和豁免项，并检查返回值是否为 `void`。
+在 `src/runtime/` 运行 `cargo test -p z42 --lib -- native_decl_tests qualified_call_tests`，还可验证同名导出的模块隔离和缺失符号行为。
 
 | 包 | native 归属 | 性质 |
 |---|---|---|
 | `z42.core` | 执行基座、平台语义层及字符串/数组/类型元数据存储原语 | 语义汇聚核 |
-| `z42.harness` | `lib = "z42_harness"` | 运行时非必需，实现在 VM builtin 表 |
-| `z42.diagnostics` | `lib = "z42_diagnostics"` | 运行时非必需，实现在 VM builtin 表 |
-| `z42.compression` | `lib = "z42_compression"` 的 `entry` | 运行时非必需，独立 cdylib |
+| `z42.harness` | `lib = "z42_harness"` | 测试 IO 描述符，单独注册提供方 |
+| `z42.diagnostics` | `lib = "z42_diagnostics"` | 运行时诊断描述符，单独注册提供方 |
+| `z42.compression` | `lib = "z42_compression"` 的 `entry` | 独立 C 模块 |
 
-compression 由 cdylib 加载时注册到 per-VM ext 表，见 [native ABI §6.6](../runtime/native-abi.md)。
+压缩模块支持动态装入和静态注册，见 [Compression 原生模块](../runtime/native-ext-loader.md)。
 其余能力库保持零 extern，需要存储或平台能力时经 core 或独立能力库公开接口调用；具体落点见
 [包划分规则](organization.md#extern-落点只有两处)。
 
 ### 表里没有 stdlib 声明的条目
 
-一部分是编译器直接发射的（`__box_prim` / `__box_struct` / `__methodof` / `__struct_hash_code` /
-`__class_type_arg` / `__class_default`），一部分住在宿主侧（`__repl_*`）。清单与理由在
-`corelib/native_decl_tests.rs` 的 `UNDECLARED_ALLOWLIST`；表项可以真删——`BuiltinId` 不跨进程持久化，
-判据只是「已发布种子里还有没有 z42 源声明这个名字」（零引用的 `__concat` / `__len` / `__contains`
-已按此判据连同实现删除）。
+编译器直接发射的 `__box_prim`、`__methodof`、`__class_type_arg` 等入口，以及为已发布种子保留的旧入口，
+由 `corelib/native_decl_tests.rs` 的 `UNDECLARED_ALLOWLIST` 记录原因。REPL 的 `__repl_readline` 等声明
+位于工具链的 `src/toolchain/interactive/repl/src/Repl.z42`，按 `z42_repl` 模块名调用。
 
 > 审计时注意：`grep "extern"` 会大量命中注释——`z42.io` / `z42.net` / `z42.json` / `z42.text` 里
 > 提到 extern 的行全是「本文件不自带 extern，已上移 core」这类说明。要数真实声明必须匹配

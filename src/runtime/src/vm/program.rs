@@ -146,7 +146,6 @@ fn load_program_with_components(
             native,
             mode: request.mode,
             components,
-            freeze_extensions: super::composition::freeze,
         },
         prepared.initial_events,
     )?;

@@ -3,4 +3,11 @@
 
 pub(crate) mod io_reactor;
 pub(crate) mod async_cont;
-pub(crate) mod task_sched;
+#[cfg(feature = "interp")]
+mod task_sched;
+
+#[cfg(feature = "interp")]
+pub(crate) use task_sched::{
+    BlockingJob, CancellationRegistry, SpawnedEnvRoot, TaskRuntime, WaitMode,
+    abandon_wait, make_canceled_exception, make_timeout_exception, monotonic_ns,
+};

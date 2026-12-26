@@ -1,4 +1,4 @@
-use super::VmContext;
+use super::{VmBuilder, VmContext};
 use crate::config::RuntimeConfig;
 use crate::gc::GcMode;
 
@@ -8,9 +8,14 @@ fn construct_uses_supplied_extension_factory() {
         extensions.register(String::from("injected")).unwrap();
         extensions.freeze()
     }
-    let ctx = super::construct(None, crate::pal::fs::default_vfs(), Default::default(),
-        crate::exec::EngineRegistry::new(), injected, Default::default(),
-        crate::config::runtime_config().vm_config());
+    let ctx = VmBuilder {
+        module: None,
+        vfs: crate::pal::fs::default_vfs(),
+        extensions: Default::default(),
+        engines: crate::exec::EngineRegistry::new(),
+        host_sinks: Default::default(),
+        config: crate::config::runtime_config().vm_config(),
+    }.build_with(injected, crate::corelib::object_protocol());
     assert_eq!(ctx.ext::<String>().map(String::as_str), Some("injected"));
     assert!(crate::corelib::application::state(&ctx).is_err());
 }
@@ -22,20 +27,8 @@ fn captured_vm_inputs_choose_independent_heap_modes() {
     let stw = settings.vm_config();
     settings.gc_mode = GcMode::GenerationalMarkSweep;
     let generational = settings.vm_config();
-    let first = configured_context(
-        None,
-        crate::pal::fs::default_vfs(),
-        crate::vm::freeze(Default::default()),
-        stw,
-        crate::corelib::object_protocol(),
-    );
-    let second = configured_context(
-        None,
-        crate::pal::fs::default_vfs(),
-        crate::vm::freeze(Default::default()),
-        generational,
-        crate::corelib::object_protocol(),
-    );
+    let first = configured_context(stw);
+    let second = configured_context(generational);
     assert_eq!(first.heap().mode(), GcMode::StwMarkSweep);
     assert_eq!(second.heap().mode(), GcMode::GenerationalMarkSweep);
     assert_eq!(first.heap().mode(), GcMode::StwMarkSweep);
@@ -80,11 +73,9 @@ use std::{cell::Cell, sync::Arc};
 thread_local! { static PROTOCOL_CALLS: Cell<usize> = const { Cell::new(0) }; }
 
 fn protocol_context(protocol: ObjectProtocol<VmContext, BuiltinError>) -> std::pin::Pin<Box<VmContext>> {
-    configured_context(
-        None, crate::pal::fs::default_vfs(),
-        crate::vm::freeze(Default::default()),
-        RuntimeConfig::from_getter(|_| None).vm_config(), protocol,
-    )
+    let config = RuntimeConfig::from_getter(|_| None).vm_config();
+    VmBuilder::bare(crate::pal::fs::default_vfs(), config)
+        .build_with(super::composition::freeze, protocol)
 }
 
 fn protocol_module() -> crate::metadata::Module {
@@ -249,9 +240,7 @@ fn stack_allocation_policy_is_per_vm_and_shared_with_workers() {
     for (value, enabled, stats) in [("on", true, false), ("off", false, false), ("stats", true, true)] {
         let mut settings = RuntimeConfig::from_getter(|_| None);
         settings.stackalloc = Some(value.into());
-        let ctx = configured_context(None, crate::pal::fs::default_vfs(),
-            crate::vm::freeze(Default::default()), settings.vm_config(),
-            crate::corelib::object_protocol());
+        let ctx = configured_context(settings.vm_config());
         let worker = VmContext::new_with_core(ctx.core.clone());
         assert_eq!(stack_alloc_enabled(&ctx), enabled);
         assert_eq!(stats_enabled(&ctx), stats);
@@ -272,9 +261,7 @@ fn safepoint_policy_is_per_vm_and_shared_by_worker_resets() {
     for throttle in [1, 7, 1024] {
         let mut settings = RuntimeConfig::from_getter(|_| None);
         settings.safepoint_throttle = throttle;
-        let ctx = configured_context(None, crate::pal::fs::default_vfs(),
-            crate::vm::freeze(Default::default()), settings.vm_config(),
-            crate::corelib::object_protocol());
+        let ctx = configured_context(settings.vm_config());
         let worker = VmContext::new_with_core(ctx.core.clone());
         for view in [&ctx, &worker] {
             assert_eq!(throttle_n(view), throttle);
@@ -289,9 +276,6 @@ fn safepoint_policy_is_per_vm_and_shared_by_worker_resets() {
 }
 
 
-fn configured_context(module: Option<std::sync::Arc<crate::metadata::Module>>, vfs: std::sync::Arc<dyn crate::pal::fs::Vfs>,
-    extensions: crate::vm::ExtensionState, config: crate::config::VmConfig,
-    protocol: ObjectProtocol<VmContext, BuiltinError>) -> std::pin::Pin<Box<VmContext>> {
-    super::with_config(module, vfs, extensions, config, protocol, crate::components::api::engine_registry(),
-        Default::default())
+fn configured_context(config: crate::config::VmConfig) -> std::pin::Pin<Box<VmContext>> {
+    VmBuilder::bare(crate::pal::fs::default_vfs(), config).build()
 }

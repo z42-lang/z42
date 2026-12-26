@@ -24,7 +24,6 @@ public sealed partial class SymbolCollector {
     // `table` 必须是**带作用域的 per-CU 视图**（_passMembers 顶部建），否则 ScopeNs/ScopeUsings 为空、
     // 判据恒返回 false —— 那就成了「装了个从不响的门」。
     internal void _chkTypeRefT(Z42Type t, TypeExpr te, string cls, SymbolTable table, Span sp) {
-        SymbolCollector.CheckAsyncTypeExpr(this.Diags, t, te, sp);
         TypeRefAccess.CheckTypeRef(t, cls, table.ScopeNs, table, this.Diags, sp);   // access-top-scope：curNs=本 CU 作用域 ns（顶层 protected 判定）
         this._chkTypeRefPkg(t, table, sp);   // report-crosspkg-duplicate-type：E0601 / E0606（声明位）
         string name = table.FirstAmbiguousBareName(te);   // 含嵌套位置（`List<Widget>` / `Widget[]`）；限定名跳过
@@ -37,36 +36,6 @@ public sealed partial class SymbolCollector {
     // 只看**解析结果的 FQN**（重复的是 FQN 本身，写全限定名一样分不开）；与 E0456（看源码写法）不同。
     internal void _chkTypeRefPkg(Z42Type t, SymbolTable table, Span sp) {
         table.ReportTypeOrigin(SymbolCollector.PkgCheckFqn(t), this.Diags, sp);
-    }
-
-    public static void CheckAsyncTypeExpr(DiagnosticBag diags, Z42Type t, TypeExpr te, Span sp) {
-        if (te == null || diags == null) { return; }
-        if (te is NullableType) { SymbolCollector.CheckAsyncTypeExpr(diags, t, (te as NullableType).Inner, sp); return; }
-        if (te is ArrayType && t is Z42ArrayType) {
-            SymbolCollector.CheckAsyncTypeExpr(diags, (t as Z42ArrayType).Elem, (te as ArrayType).Elem, sp);
-            return;
-        }
-        if (te is NamedType) {
-            NamedType nt = te as NamedType;
-            if (nt.IsAsync && t != null && !(t is Z42FuncType) && !(t is Z42UnknownType) && !(t is Z42ErrorType)) {
-                diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
-                    "`async` type modifier is only valid on delegate or function types, got `" + Z42Type.DiagName(t) + "`", nt.Span);
-            }
-            if (t is Z42InstantiatedType) {
-                Z42InstantiatedType it = t as Z42InstantiatedType;
-                bool isMulti = it.Def != null && it.Def.Name().StartsWith("Multicast");
-                int i = 0;
-                while (i < nt.ArgCount && i < it.ArgCount) {
-                    if (isMulti && (it.TypeArgs[i] is Z42FuncType) && (it.TypeArgs[i] as Z42FuncType).IsAsync) {
-                        diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
-                            "multicast type `" + it.Def.Name() + "` cannot use `async` delegate handler `" + Z42Type.DiagName(it.TypeArgs[i]) + "` — use `Channel<T>` for async event streams",
-                            nt.Args[i].Span);
-                    }
-                    SymbolCollector.CheckAsyncTypeExpr(diags, it.TypeArgs[i], nt.Args[i], nt.Args[i].Span);
-                    i = i + 1;
-                }
-            }
-        }
     }
 
     // 取一个类型引用的 FQN（类 / 泛型实例化的定义类 / 接口）；其余（型参、基元、数组…）返回 ""。
@@ -86,4 +55,7 @@ public sealed partial class SymbolCollector {
     internal string _vis(int mods, string dflt) {
         return DeclFacts.classVisStr(DeclFacts._visCode(mods, DeclFacts.visCodeOf(dflt)));
     }
+
+    // 自举过渡期（bootstrap-and-formats.md §二）：供上一代种子语义层在冷启动重试期解析符号；待新种子覆盖后删除。
+    public static void CheckAsyncTypeExpr(DiagnosticBag diags, Z42Type rt, TypeExpr te, Span sp) { }
 }

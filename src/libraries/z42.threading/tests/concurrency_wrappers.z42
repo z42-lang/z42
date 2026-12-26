@@ -103,12 +103,12 @@ void test_countdown_event_lock_free_signals_try_add_and_reset() {
         using var s = Task.Scope();
         Task w1 = async { cd.Wait(); };
         Task w2 = async { Assert.True(cd.Wait(2000)); };
-        async {
+        s.Spawn(() => {
             Task.Sleep(10);
             Assert.False(cd.Signal());
             Assert.False(cd.Signal(2));
             Assert.True(cd.Signal());
-        };
+        });
         Task.WhenAll(w1, w2);
     }
     Assert.True(cd.IsSet);

@@ -189,10 +189,7 @@ public sealed class IrGenMemberEmitter {
             string pgIrName = this._irOwner(c) + ".get_" + pd.Name;
             this._requireBody(bodyM, pgKey, pgIrName);
             if (bodyM.HasBody(pgKey)) {
-                TypeParamList emptyTpPg = new TypeParamList(new string[0], 0, pd.Span);
-                MethodDecl synthPg = new MethodDecl("", false, false, pd.Type, "get_" + pd.Name,
-                                                     emptyTpPg, new WhereClause[0], 0,
-                                                     new Param[0], 0, true, pd.GetBody, new Expr[0], 0, false, pd.Span);
+                MethodDecl synthPg = IrGenMemberEmitter._synthPropDecl(pd, false);
                 var fePg = new FunctionEmitter(model.Symbols, g);
                 IrFunction pgIrf = fePg.EmitFunction(pgIrName, synthPg, bodyM.GetBody(pgKey),
                     !pdStatic, pdStatic, owner, c.TypeParams.Names, c.TypeParams.Count, null,
@@ -200,20 +197,19 @@ public sealed class IrGenMemberEmitter {
                 IrGenFacts._fillParamMeta(pgIrf, synthPg, !pdStatic);   // add-param-metadata（reconcile 补齐）
                 pgIrf.Visibility = pdGetVis;   // add-accessor-visibility（synthPg.Mods 为空，须显式覆盖）
                 pgIrf.MethodFlags = pgIrf.MethodFlags | pdMethodFlags;   // fix-emit-zbc-virtual-dispatch
+                this._applyPropAsyncMeta(pgIrf, synthPg, pd, false, pdStatic);
                 this._addPropertyAccessor(pgIrf, owner, synthPg.Name);
             }
         } else if (pd.HasGet && pdExtern) {
             string nat2 = g._stubE._nativeIntrinsic(rawMem);
             if (nat2 != "") {
-                TypeParamList emptyTpP = new TypeParamList(new string[0], 0, pd.Span);
-                MethodDecl synthPd = new MethodDecl("", false, false, pd.Type, "get_" + pd.Name,
-                                                     emptyTpP, new WhereClause[0], 0,
-                                                     new Param[0], 0, false, null, new Expr[0], 0, false, pd.Span);
+                MethodDecl synthPd = IrGenMemberEmitter._synthPropDecl(pd, false);
                 IrFunction pstub = g._stubE._emitNativeStub(this._irOwner(c) + ".get_" + pd.Name,
                                                          synthPd, nat2, pdStatic, rawMem);
                 IrGenFacts._fillParamMeta(pstub, synthPd, !pdStatic);   // add-param-metadata（reconcile 补齐）
                 pstub.Visibility = pdGetVis;   // add-accessor-visibility
                 pstub.MethodFlags = pstub.MethodFlags | pdMethodFlags;   // fix-emit-zbc-virtual-dispatch
+                this._applyPropAsyncMeta(pstub, synthPd, pd, false, pdStatic);
                 this._out.AddFunc(pstub);
             }
         } else if (pd.HasGet && !pdExtern) {
@@ -239,6 +235,7 @@ public sealed class IrGenMemberEmitter {
             ag.MinArg = 0;   // getter 逻辑参数 0（reconcile：ctor 默认=含 this 总数，需覆盖）
             ag.Visibility = pdGetVis;   // add-accessor-visibility
             ag.MethodFlags = ag.MethodFlags | pdMethodFlags;   // fix-emit-zbc-virtual-dispatch
+            this._applyPropAsyncMeta(ag, null, pd, false, pdStatic);
             this._addPropertyAccessor(ag, owner, "get_" + pd.Name);
             if (pd.HasSet) {
                 string setIrNm = this._irOwner(c) + ".set_" + pd.Name;
@@ -248,6 +245,7 @@ public sealed class IrGenMemberEmitter {
                 sg.MinArg = 1;   // setter 逻辑参数 1
                 sg.Visibility = pdSetVis;   // add-accessor-visibility（`private set` 等）
                 sg.MethodFlags = sg.MethodFlags | pdMethodFlags;   // fix-emit-zbc-virtual-dispatch
+                this._applyPropAsyncMeta(sg, null, pd, true, pdStatic);
                 this._addPropertyAccessor(sg, owner, "set_" + pd.Name);
             }
         }
@@ -259,13 +257,7 @@ public sealed class IrGenMemberEmitter {
             string psIrName = this._irOwner(c) + ".set_" + pd.Name;
             this._requireBody(bodyM, psKey, psIrName);
             if (bodyM.HasBody(psKey)) {
-                TypeParamList emptyTpPs = new TypeParamList(new string[0], 0, pd.Span);
-                TypeExpr voidRetP = new NamedType("void", new TypeExpr[0], 0, pd.Span);
-                Param[] setPsP = new Param[1];
-                setPsP[0] = new Param(pd.Type, "value", pd.Span);
-                MethodDecl synthPs = new MethodDecl("", false, false, voidRetP, "set_" + pd.Name,
-                                                     emptyTpPs, new WhereClause[0], 0,
-                                                     setPsP, 1, true, pd.SetBody, new Expr[0], 0, false, pd.Span);
+                MethodDecl synthPs = IrGenMemberEmitter._synthPropDecl(pd, true);
                 var fePs = new FunctionEmitter(model.Symbols, g);
                 IrFunction psIrf = fePs.EmitFunction(psIrName, synthPs, bodyM.GetBody(psKey),
                     !pdStatic, pdStatic, owner, c.TypeParams.Names, c.TypeParams.Count, null,
@@ -273,9 +265,80 @@ public sealed class IrGenMemberEmitter {
                 IrGenFacts._fillParamMeta(psIrf, synthPs, !pdStatic);   // add-param-metadata（reconcile 补齐）
                 psIrf.Visibility = pdSetVis;   // add-accessor-visibility（synthPs.Mods 为空，须显式覆盖）
                 psIrf.MethodFlags = psIrf.MethodFlags | pdMethodFlags;   // fix-emit-zbc-virtual-dispatch
+                this._applyPropAsyncMeta(psIrf, synthPs, pd, true, pdStatic);
                 this._addPropertyAccessor(psIrf, owner, synthPs.Name);
             }
         }
+    }
+
+    private static MethodDecl _synthPropDecl(PropertyDecl pd, bool isSetter) {
+        TypeParamList emptyTp = new TypeParamList(new string[0], 0, pd.Span);
+        MethodDecl m;
+        if (isSetter) {
+            TypeExpr voidRet = new NamedType("void", new TypeExpr[0], 0, pd.Span);
+            Param[] setPs = new Param[] { new Param(pd.Type, "value", pd.Span) };
+            m = new MethodDecl("", false, false, voidRet, "set_" + pd.Name,
+                               emptyTp, new WhereClause[0], 0,
+                               setPs, 1, pd.HasSetBody, pd.SetBody, new Expr[0], 0, false, pd.Span);
+            m.MaySuspend = pd.SetMaySuspend && !pd.IsNoSuspend;
+        } else {
+            m = new MethodDecl("", false, false, pd.Type, "get_" + pd.Name,
+                               emptyTp, new WhereClause[0], 0,
+                               new Param[0], 0, pd.HasGetBody, pd.GetBody, new Expr[0], 0, false, pd.Span);
+            m.MaySuspend = pd.GetMaySuspend && !pd.IsNoSuspend;
+        }
+        m.IsNoSuspend = pd.IsNoSuspend;
+        return m;
+    }
+
+    private void _applyPropAsyncMeta(IrFunction irf, MethodDecl synth, PropertyDecl pd, bool isSetter, bool isStatic) {
+        bool isNoSuspDel = this._g._classDescB._isNoSuspendDelegateTypeExpr(pd.Type);
+        bool maySusp = !pd.IsNoSuspend && (isSetter ? pd.SetMaySuspend : pd.GetMaySuspend);
+        if (!pd.IsNoSuspend && !maySusp && !isNoSuspDel) { return; }
+        this._attachAccessorAsyncAttrs(irf, pd.IsNoSuspend, maySusp, !isSetter && isNoSuspDel);
+        if (isSetter && isNoSuspDel) {
+            MethodDecl m = synth != null ? synth : IrGenMemberEmitter._synthPropDecl(pd, true);
+            this._attachAccessorNoSuspendParamAttrs(irf, m, !isStatic);
+        }
+    }
+
+    private void _attachAccessorAsyncAttrs(IrFunction irf, bool isNoSuspend, bool maySuspend, bool retNoSuspDel) {
+        IrAttrRef[] refs = irf.Attrs != null ? irf.Attrs : new IrAttrRef[0];
+        if (isNoSuspend) {
+            refs = ClassDescBuilder._appendAttrRef(refs, IrAsync.NoSuspendSentinel, "");
+        } else if (maySuspend) {
+            refs = ClassDescBuilder._appendAttrRef(refs, IrAsync.InferredSentinel, "");
+        }
+        if (retNoSuspDel) {
+            refs = ClassDescBuilder._appendAttrRef(refs, IrAsync.NoSuspendDelegateSentinel, "");
+        }
+        irf.Attrs = refs;
+        irf.AttrCount = refs.Length;
+    }
+
+    private void _attachAccessorNoSuspendParamAttrs(IrFunction irf, MethodDecl md, bool isInstance) {
+        bool anyNoSuspParam = false;
+        for (int j = 0; j < md.ParamCount; j++) {
+            if (md.Params[j].IsNoSuspend || this._g._classDescB._isNoSuspendDelegateTypeExpr(md.Params[j].Type)) {
+                anyNoSuspParam = true;
+            }
+        }
+        if (!anyNoSuspParam) { return; }
+        int off = isInstance ? 1 : 0;
+        int total = md.ParamCount + off;
+        IrAttrRefList[] r = irf.ParamAttrs;
+        if (r == null || r.Length != total) {
+            r = new IrAttrRefList[total];
+            for (int k = 0; k < total; k++) { r[k] = new IrAttrRefList(new IrAttrRef[0], 0); }
+        }
+        for (int j = 0; j < md.ParamCount; j++) {
+            if (md.Params[j].IsNoSuspend || this._g._classDescB._isNoSuspendDelegateTypeExpr(md.Params[j].Type)) {
+                IrAttrRef[] pa = ClassDescBuilder._appendAttrRef(r[j + off].Items, IrAsync.NoSuspendDelegateSentinel, "");
+                r[j + off] = new IrAttrRefList(pa, pa.Length);
+            }
+        }
+        irf.ParamAttrs = r;
+        irf.ParamAttrsLen = total;
     }
 
     private Z42FuncType _propertyUnionSignature(Z42ClassType owner, string name) {
@@ -301,6 +364,9 @@ public sealed class IrGenMemberEmitter {
         SemanticModel bodyM = g.SpecBodyModel != null ? g.SpecBodyModel : model;   // 同 EmitProperty
         TypeParamList emptyTpI = new TypeParamList(new string[0], 0, idx.Span);
         TypeExpr voidRet = new NamedType("void", new TypeExpr[0], 0, idx.Span);
+        int idxVis = DeclFacts._visCode(idx.ModFlags, 1);
+        int idxFlags = IrGenFacts._methodFlags(idx.ModFlags);
+        bool idxRetNoSuspDel = g._classDescB._isNoSuspendDelegateTypeExpr(idx.RetType);
         if (idx.HasGet) {
             string getKey = ownerKey + ".get_Item";
             string getIrName = this._irOwner(c) + ".get_Item";
@@ -309,9 +375,15 @@ public sealed class IrGenMemberEmitter {
                 MethodDecl synthGet = new MethodDecl("", false, false, idx.RetType, "get_Item",
                                                       emptyTpI, new WhereClause[0], 0,
                                                       idx.Params, idx.ParamCount, true, idx.GetBody, new Expr[0], 0, false, idx.Span);
+                synthGet.IsNoSuspend = idx.IsNoSuspend;
+                synthGet.MaySuspend = idx.GetMaySuspend && !idx.IsNoSuspend;
                 var feGet = new FunctionEmitter(model.Symbols, g);
                 IrFunction getIrf = feGet.EmitFunction(getIrName, synthGet, bodyM.GetBody(getKey),
                                                         true, false, owner, c.TypeParams.Names, c.TypeParams.Count);
+                this._attachAccessorAsyncAttrs(getIrf, synthGet.IsNoSuspend, synthGet.MaySuspend, idxRetNoSuspDel);
+                this._attachAccessorNoSuspendParamAttrs(getIrf, synthGet, true);
+                getIrf.Visibility = idxVis;
+                getIrf.MethodFlags = getIrf.MethodFlags | idxFlags;
                 IrGenFacts._fillParamMeta(getIrf, synthGet, true);   // add-param-metadata（reconcile 补齐）
                 this._out.AddFunc(getIrf);
             }
@@ -328,9 +400,15 @@ public sealed class IrGenMemberEmitter {
                 MethodDecl synthSet = new MethodDecl("", false, false, voidRet, "set_Item",
                                                       emptyTpI, new WhereClause[0], 0,
                                                       setPs, idx.ParamCount + 1, true, idx.SetBody, new Expr[0], 0, false, idx.Span);
+                synthSet.IsNoSuspend = idx.IsNoSuspend;
+                synthSet.MaySuspend = idx.SetMaySuspend && !idx.IsNoSuspend;
                 var feSet = new FunctionEmitter(model.Symbols, g);
                 IrFunction setIrf = feSet.EmitFunction(setIrName, synthSet, bodyM.GetBody(setKey),
                                                         true, false, owner, c.TypeParams.Names, c.TypeParams.Count);
+                this._attachAccessorAsyncAttrs(setIrf, synthSet.IsNoSuspend, synthSet.MaySuspend, false);
+                this._attachAccessorNoSuspendParamAttrs(setIrf, synthSet, true);
+                setIrf.Visibility = idxVis;
+                setIrf.MethodFlags = setIrf.MethodFlags | idxFlags;
                 IrGenFacts._fillParamMeta(setIrf, synthSet, true);   // add-param-metadata（reconcile 补齐）
                 this._out.AddFunc(setIrf);
             }

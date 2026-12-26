@@ -1,4 +1,4 @@
-use super::{pin_owned_buffer, release_owned_buffer, pinned_owned_buffer_count};
+use super::{pin_owned_buffer, pinned_owned_buffer_count, release_owned_buffer};
 use crate::vm::VmContext;
 
 #[test]

@@ -50,11 +50,27 @@ struct OptimizingFactory {
 unsafe impl Send for OptimizingFactory {}
 unsafe impl Sync for OptimizingFactory {}
 
-// Plans borrow function IR. Destroy the private backend before dropping its
-// module, including during VM teardown and when a call outlives the registry lock.
+// Plans borrow function IR. Destroy the private optimizing and baseline backends
+// before dropping their module, including during VM teardown and when a call
+// outlives the registry lock.
 struct AssemblyPlans {
+    jit: OnceLock<Option<ActiveTier>>,
     tier: BaselineTier,
     module: Arc<Module>,
+}
+
+impl AssemblyPlans {
+    fn optimizing_tier(&self, engines: &EngineRegistry, ctx: &VmContext) -> Option<&ActiveTier> {
+        self.jit
+            .get_or_init(|| {
+                let config = engines.jit_config().ok()?;
+                let (api, instance) = engines.optimizing_factory().ok()?;
+                OptimizingTier::create(api, instance, ctx, &self.module, config)
+                    .ok()
+                    .map(ActiveTier::new)
+            })
+            .as_ref()
+    }
 }
 
 pub(crate) struct EngineRegistry {
@@ -174,6 +190,7 @@ impl EngineRegistry {
             match private.entry(assembly) {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.get().clone(),
                 std::collections::hash_map::Entry::Vacant(entry) => entry.insert(Arc::new(AssemblyPlans {
+                    jit: OnceLock::new(),
                     tier: self.baseline()?.private_tier()?,
                     module: module.clone(),
                 })).clone(),
@@ -181,7 +198,15 @@ impl EngineRegistry {
         };
         anyhow::ensure!(Arc::ptr_eq(&plans.module, module), "private module identity changed");
         let func = module.functions.get(row).ok_or_else(|| anyhow::anyhow!("invalid private function"))?;
-        ctx.exec().with_private_plans(assembly, || plans.tier.invoke(ctx, module, func, CallArgs::Values(args), &[]))
+        let jit_tier = plans.optimizing_tier(self, ctx);
+        ctx.exec().with_execution_context(assembly, jit_tier, || {
+            if let Some(opt) = jit_tier.and_then(ActiveTier::backend::<OptimizingTier>) {
+                if self.jit_config().is_ok_and(|cfg| cfg.threshold == 0) {
+                    return opt.invoke_entry(ctx, module, func, args);
+                }
+            }
+            plans.tier.invoke(ctx, module, func, CallArgs::Values(args), &[])
+        })
     }
 
     #[cfg(feature = "interp")]
@@ -191,7 +216,8 @@ impl EngineRegistry {
     ) -> Result<ExecOutcome> {
         let plans = self.private.lock().get(&meta.assembly).cloned()
             .ok_or_else(|| anyhow::anyhow!("Missing suspended assembly {}", meta.assembly.0))?;
-        ctx.exec().with_private_plans(meta.assembly, || {
+        let jit_tier = plans.optimizing_tier(self, ctx);
+        ctx.exec().with_execution_context(meta.assembly, jit_tier, || {
             plans.tier.resume(ctx, &plans.module, cur, meta, incoming)
         })
     }
@@ -203,6 +229,19 @@ impl EngineRegistry {
                 private.remove(id);
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn private_plan_count(&self) -> usize {
+        self.private.lock().len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn private_has_jit_tier(&self, assembly: AssemblyId) -> bool {
+        self.private
+            .lock()
+            .get(&assembly)
+            .is_some_and(|plans| plans.jit.get().and_then(|t| t.as_ref()).is_some())
     }
 
     pub(crate) fn reclaim_baseline_plans(&self, ir_ids: &[u64]) -> usize {
@@ -221,6 +260,19 @@ impl EngineRegistry {
     }
     fn invoke(&self, ctx: &VmContext, module: &Module, func: &Function,
         args: CallArgs<'_>, type_args: &[std::sync::Arc<str>]) -> Result<ExecOutcome> {
+        let private_id = ctx.exec().private_assembly();
+        if module.private.is_some() && private_id.0 != 0 {
+            let plans = self.private.lock().get(&private_id).cloned();
+            if let Some(plans) = plans {
+                if std::ptr::eq(plans.module.as_ref(), module) {
+                    return plans.tier.invoke(ctx, module, func, args, type_args);
+                }
+            }
+        } else if module.private.is_none() && private_id.0 != 0 {
+            return ctx.exec().with_execution_context(AssemblyId(0), self.tier(), || {
+                self.baseline()?.invoke(ctx, module, func, args, type_args)
+            });
+        }
         self.baseline()?
             .invoke(ctx, module, func, args, type_args)
     }

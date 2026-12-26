@@ -150,7 +150,8 @@ public static class HandlerRegistry {
     }
 
     public static bool IsNoSuspendDirective(string name) {
-        return name == "NoSuspend";
+        return name == "NoSuspend" || name == "NoSuspendAttribute"
+            || name == "Std.Threading.NoSuspend" || name == "Std.Threading.NoSuspendAttribute";
     }
 
     public static bool HasNoSuspend(Decl rawMem) {
@@ -162,6 +163,34 @@ public static class HandlerRegistry {
             a = a + 1;
         }
         return false;
+    }
+
+    public static bool ValidateNoSuspend(DiagnosticBag diags, Decl rawMem) {
+        if (!(rawMem is AttributedDecl)) { return false; }
+        AttributedDecl ad = rawMem as AttributedDecl;
+        return HandlerRegistry._validateNoSuspendList(diags, ad.Attrs, ad.AttrCount);
+    }
+
+    public static bool ValidateParamNoSuspend(DiagnosticBag diags, Param prm) {
+        if (prm == null || prm.AttrCount <= 0) { return false; }
+        return HandlerRegistry._validateNoSuspendList(diags, prm.Attrs, prm.AttrCount);
+    }
+
+    private static bool _validateNoSuspendList(DiagnosticBag diags, Attr[] attrs, int count) {
+        bool seen = false;
+        int a = 0;
+        while (a < count) {
+            Attr at = attrs[a];
+            if (HandlerRegistry.IsNoSuspendDirective(at.Name)) {
+                if (diags != null && (at.ArgCount > 0 || at.TypeArgCount > 0 || seen)) {
+                    diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                        "`[NoSuspend]` takes no arguments and cannot be duplicated", at.Span);
+                }
+                seen = true;
+            }
+            a = a + 1;
+        }
+        return seen;
     }
 
     public static bool IsStructLayoutDirective(string name) { return StructLayoutDirective.IsStructLayoutDirective(name); }
