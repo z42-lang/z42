@@ -19,7 +19,7 @@
 | 文件 | 类型 | 职责 |
 |------|------|------|
 | `Stream.z42` | `Stream` | 流基类（能力查询 + Read/Write/Flush/ReadAllBytes/WriteAllBytes/ReadExactly/CopyTo + Seek） |
-| `MemoryStream.z42` | `MemoryStream` | `byte[]`-backed Stream（可写可增长 / 只读视图 + `ToArray()`） |
+| `MemoryStream.z42` | `MemoryStream` | 默认或指定初始容量的可增长写入流、已有数组的只读视图及 `ToArray()` 快照 |
 | `FileStream.z42` | `FileStream` | OS 文件 Stream（读写为停放执行的原生调用，任务内由调度器补偿载体） |
 | `Pipe.z42` | `Pipe` / `PipeReader` / `PipeWriter` | 内存有界背压异步字节管道（`Reader`/`Writer` 均继承 `Stream`，满/空自适应挂起） |
 | `StreamBufferWriter.z42` | `StreamBufferWriter` | 向固定缓冲区直接填充字节，分段写入目标流 |
@@ -29,8 +29,8 @@
 | `StringReader.z42` / `StringWriter.z42` | `StringReader` / `StringWriter` | 内存字符串同步读 / 累积写 |
 | `StreamReader.z42` / `StreamWriter.z42` | `StreamReader` / `StreamWriter` | UTF-8、UTF-16、UTF-32 字符流，支持可选 BOM 探测与写入自动刷新 |
 | `Csv/` | `Std.IO.Csv.CsvReader` / `CsvWriter` | 逐条读写 CSV / TSV，支持引号、字段内换行、记录长度上限和 `ReadRows()` 惰性查询 |
-| `BinaryReader.z42` / `BinaryWriter.z42` | `BinaryReader` / `BinaryWriter`（namespace `Std.IO.Binary`） | 低层二进制读 / 写；`new …` 或 `OverStream(stream)` |
-| `BinaryException.z42` | `BinaryException`（namespace `Std`） | 二进制越界 / 非法参数 |
+| `Binary/BinaryReader.z42` / `Binary/BinaryWriter.z42` | `BinaryReader` / `BinaryWriter`（namespace `Std.IO.Binary`） | 低层二进制读 / 写；`new …` 或 `OverStream(stream)` |
+| `Binary/BinaryException.z42` | `BinaryException`（namespace `Std.IO.Binary`） | 二进制越界 / 非法参数 |
 | `Process.z42` | `Process` | 子进程 builder + 启动（并发排空三路管道避免 >64 KB 死锁，任务内支持异步取消树杀） |
 | `ProcessHandle.z42` / `ProcessResult.z42` | 进程句柄 / 结果 | 非阻塞等待 / 优雅 `Kill()`（`SIGTERM`）/ 强制 `KillForce()`（`SIGKILL`）/ stdio 读写 |
 | `Stdio.z42` | `Stdio` | 子进程 stdio 配置（Null / Inherit / Pipe / File） |

@@ -7,6 +7,30 @@ using Std.IO;
 using Std.Harness;
 
 [Test]
+void capacity_does_not_expose_unwritten_bytes() {
+    foreach (int capacity in new int[] { 0, 1, 17, 4096 }) {
+        using var stream = new MemoryStream(capacity);
+        Assert.True(stream.CanWrite());
+        Assert.Equal(0L, stream.Position());
+        Assert.Equal(0L, stream.Length());
+        Assert.Equal(-1, stream.ReadByte());
+        Assert.Equal(0, stream.ToArray().Length);
+        byte[] data = new byte[capacity];
+        if (capacity > 0) data[0] = (byte)42;
+        stream.Write(data, 0, data.Length);
+        stream.WriteByte((byte)99);
+        var snapshot = stream.ToArray();
+        Assert.Equal(capacity + 1, snapshot.Length);
+        if (capacity > 0) Assert.Equal(42, (int)snapshot[0]);
+        Assert.Equal(99, (int)snapshot[capacity]);
+        stream.Seek(0L, SeekOrigin.Begin);
+        stream.WriteByte((byte)1);
+        Assert.Equal(99, (int)snapshot[capacity]);
+    }
+    Assert.Throws("ArgumentOutOfRangeException", () => new MemoryStream(-1));
+}
+
+[Test]
 void test_empty_stream_initial_state() {
     MemoryStream s = new MemoryStream();
     Assert.True(s.CanRead());
