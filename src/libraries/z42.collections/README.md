@@ -10,7 +10,7 @@
 
 ## 功能索引
 
-公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/collections.md)（由源码 doc 注释生成）。
+公开 API 完整签名见 [reference 包页](https://z42-lang.github.io/z42/reference/stdlib/collections.html)（由源码 doc 注释生成）。
 
 | 功能 | 入口 / 文件 |
 |---|---|
@@ -53,7 +53,7 @@ xtask bench stdlib z42.collections    # 本库全部 [Benchmark]
 
 ## 关联文档
 
-- 用法与规则（参考手册）：[核心集合](../../../docs/reference/src/stdlib/core.List.md) · [z42.collections](../../../docs/reference/src/stdlib/collections.md)
+- 用法与规则（参考手册）：[核心集合](https://z42-lang.github.io/z42/reference/stdlib/core.List.html) · [z42.collections](https://z42-lang.github.io/z42/reference/stdlib/collections.html)
 - 设计 / 机制（实现内幕）：[标准库三层架构](../../../docs/internals/src/stdlib/architecture.md) · [包划分与 interop 归属](../../../docs/internals/src/stdlib/organization.md)
 
 ## 依赖关系

@@ -2,9 +2,8 @@
 //!
 //! Owns the full JIT runtime (`JitRuntime`, tier/OSR slot tables, `JitFrame`,
 //! direct-bind `jit_*` runtime helpers) plus Cranelift code generation.
-//! Communicates with `z42` Core strictly through `z42-abi` (`OptimizingEngineApi`,
-//! domain `*Service` tables, `VmLayout`, `IrFunction`). Carries zero Rust-ABI
-//! dependency on `z42` Core or `z42-zpkg`.
+//! Implements `OptimizingEngineApi` from `z42-abi`. Service tables, layout and
+//! flat IR come from `z42_rs::engine`. The component does not link Core or `z42-zpkg`.
 
 #[cfg(all(
     feature = "jit",

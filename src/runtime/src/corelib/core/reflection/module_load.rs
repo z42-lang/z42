@@ -7,11 +7,8 @@ use super::*;
 /// registries. Returns Null.
 pub(crate) fn load_module(ctx: &VmContext, path: &crate::object::Str) -> anyhow::Result<Value> {
     let path = path.to_string();
-    // Static fields of the loaded closure need nothing here: their initializers are
-    // per-type and run lazily at first use, and `load_module_into_vm` already drains
-    // the pending type-load queue. Do NOT call `init_static_fields` — it clears every
-    // static field in the VM, so the caller's own state (and any already-initialized
-    // type) would silently read back as zero after each load.
+    // Loading a module must preserve the caller’s static state. Each type runs
+    // its initializer on first use, after the loader drains pending type loads.
     ctx.loader().load_module_into_vm(&path)?;
     Ok(Value::Null)
 }
@@ -47,13 +44,8 @@ pub(crate) fn load_bytecode_in_memory(ctx: &VmContext, bytes_arr: &Value) -> any
         None => bail!("__load_bytecode_in_memory: missing byte[] argument"),
     };
     ctx.loader().load_module_bytes_into_vm(&bytes)?;
-    // unify-static-init-into-cctor（7.4）：此前在此**只跑本轮**的 `__static_init__`
-    // —— 不能跑全量 `init_static_fields`，那会清空所有静态字段、毁掉 REPL 跨轮
-    // carry-forward（用户 `.Add` 进 List 的东西会没）。
-    //
-    // 静态初始化器现已是**每类型的类型初始化器**、按首次使用惰性触发：本轮的
-    // `Vars{N}` 在被读/写时自然初始化（读写静态字段都是触发点），且天然**只**初始化
-    // 本轮触及的类型 —— 既不需要这条通道，也不再有「跑全量」的诱惑。
+    // REPL submissions share the VM. Initialize each submission’s fields lazily
+    // so that earlier submissions retain their values.
     Ok(Value::Bool(true))
 }
 

@@ -7,7 +7,7 @@ using Std.Uri;
 
 class BuildDocsBookCommand : Command {
     [Option("output site directory (default: <repo>/_site)")] public string Out = "";
-    [Option("skip regenerating reference stdlib pages before mdBook build")] public bool NoGen;
+    [Option("reuse the staged reference book from build docs")] public bool NoGen;
 
     public BuildDocsBookCommand() : base("book", "build all four mdBooks and verify includes, code blocks, and published links") {}
 
@@ -29,17 +29,24 @@ string _bookToolExe(string root, string name) {
     return name;
 }
 
-// 运行单个 mdBook 构建，并在需要时临时安装 mdbook-mermaid（构建后恢复 book.toml 与目录原状，不脏工作区）。
+// mdbook-mermaid install 会改写 book.toml 和脚本。只复制构建输入，
+// 不把旧的渲染输出或工作区里其他文件带进安装目录。
+void _stageMermaidBook(string source, string stage) {
+    File.Copy(Path.Join(source, "book.toml"), Path.Join(stage, "book.toml"));
+    foreach (var dir in new string[]{ "src", "theme" }) {
+        _copySourceTree(Path.Join(source, dir), Path.Join(stage, dir));
+    }
+}
+
 string _bookBuildOne(string root, string bookRelDir, string outDir, bool useMermaid, string pathEnv) {
-    string bookDir = Path.Join(root, bookRelDir);
-    string tomlPath = Path.Join(bookDir, "book.toml");
-    string savedToml = File.ReadAllText(tomlPath);
-    string[] beforeEntries = Directory.Enumerate(bookDir);
+    string source = Path.Join(root, bookRelDir);
     string mdbook = _bookToolExe(root, "mdbook");
     string mermaid = _bookToolExe(root, "mdbook-mermaid");
+    string bookDir = useMermaid ? Directory.CreateTempDir("z42-mdbook-") : source;
     try {
         string log = "";
         if (useMermaid) {
+            _stageMermaidBook(source, bookDir);
             ProcessResult m = new Process(mermaid).Arg("install").Arg(".")
                 .WorkingDirectory(bookDir).Env("PATH", pathEnv)
                 .Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe()).Run();
@@ -56,16 +63,7 @@ string _bookBuildOne(string root, string bookRelDir, string outDir, bool useMerm
         if (b.ExitCode != 0) { throw new Exception("mdbook build failed in " + bookRelDir); }
         return log + bOut;
     } finally {
-        if (useMermaid) {
-            File.WriteAllText(tomlPath, savedToml);
-            foreach (var entry in Directory.Enumerate(bookDir)) {
-                if (!_strIn(beforeEntries, entry)) {
-                    string added = Path.Join(bookDir, entry);
-                    if (Directory.Exists(added)) { Directory.Delete(added, true); }
-                    else if (File.Exists(added)) { File.Delete(added); }
-                }
-            }
-        }
+        if (useMermaid) { Directory.Delete(bookDir, true); }
     }
 }
 
@@ -164,6 +162,10 @@ string[] _bookFindBrokenLinks(string site) {
 }
 
 int _docBuildBooks(string root, string outArg, bool noGen) {
+    if (noGen && !File.Exists(Path.Join(root, _referenceStage() + "/book.toml"))) {
+        ConsoleError.WriteLine("build docs book --no-gen: run xtask build docs first");
+        return 1;
+    }
     if (!noGen) {
         int rc = _docGen();
         if (rc != 0) { return rc; }
@@ -178,7 +180,7 @@ int _docBuildBooks(string root, string outArg, bool noGen) {
     try {
         log = log + _bookBuildOne(root, "docs/book", site, true, pathEnv);
         log = log + _bookBuildOne(root, "docs/learn", Path.Join(site, "learn"), false, pathEnv);
-        log = log + _bookBuildOne(root, "docs/reference", Path.Join(site, "reference"), false, pathEnv);
+        log = log + _bookBuildOne(root, _referenceStage(), Path.Join(site, "reference"), false, pathEnv);
         log = log + _bookBuildOne(root, "docs/internals", Path.Join(site, "internals"), true, pathEnv);
     } catch (Exception e) {
         ConsoleError.WriteLine("::error::" + e.Message);
@@ -220,6 +222,26 @@ int _selfcheckBookValidation() {
     string work = _xtaskWork(root, "book-validation-selfcheck");
     _resetDir(work);
     try {
+        string source = Path.Join(work, "source");
+        string stage = Path.Join(work, "stage");
+        Directory.Create(Path.Join(source, "src"));
+        Directory.Create(Path.Join(source, "theme"));
+        Directory.Create(stage);
+        File.WriteAllText(Path.Join(source, "book.toml"), "[book]");
+        File.WriteAllText(Path.Join(source, "src/SUMMARY.md"), "# Summary");
+        File.WriteAllText(Path.Join(source, "theme/style.css"), "body {}");
+        File.WriteAllText(Path.Join(source, "mermaid.min.js"), "local");
+        _stageMermaidBook(source, stage);
+        _gateAssert(File.ReadAllText(Path.Join(stage, "book.toml")) == "[book]"
+            && File.Exists(Path.Join(stage, "src/SUMMARY.md"))
+            && File.Exists(Path.Join(stage, "theme/style.css"))
+            && !File.Exists(Path.Join(stage, "mermaid.min.js")), "stage only Mermaid book inputs");
+        File.WriteAllText(Path.Join(stage, "book.toml"), "installed");
+        File.WriteAllText(Path.Join(stage, "mermaid.min.js"), "generated");
+        Directory.Delete(stage, true);
+        _gateAssert(File.ReadAllText(Path.Join(source, "book.toml")) == "[book]"
+            && File.ReadAllText(Path.Join(source, "mermaid.min.js")) == "local", "Mermaid installation leaves sources intact");
+
         _gateAssert(!_bookLogHasError("2026-01-01 [INFO] Building book\n"), "clean mdBook log passes");
         _gateAssert(_bookLogHasError("2026-01-01 [ERROR] (mdbook::utils): broken include\n"), "[ERROR] in mdBook log fails");
 

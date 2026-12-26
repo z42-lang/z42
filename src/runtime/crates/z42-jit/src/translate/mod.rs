@@ -39,8 +39,11 @@ mod str_intrinsics;
 mod barrier;
 mod field_ic;
 mod ic_append;
+mod ic_guarded_field;
 mod ic_index_get;
+mod ic_key_get;
 mod ic_vcall;
+mod ic_vcall_expr;
 mod static_field;
 
 mod control;

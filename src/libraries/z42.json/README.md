@@ -33,7 +33,7 @@ JSON RFC 8259 reader / writer + **对象 ↔ JSON serde**（`JsonSerializer`）�
 | `src/JsonPropertyAttribute.z42` / `src/JsonIgnoreAttribute.z42` | `[JsonProperty("name")]` / `[JsonIgnore]` |
 
 ## 入口点
-公开 API 的完整签名见 [reference 包页](../../../docs/reference/src/stdlib/json.md)（由源码 doc 注释生成）。
+公开 API 的完整签名见 [reference 包页](https://z42-lang.github.io/z42/reference/stdlib/json.html)（由源码 doc 注释生成）。
 
 `JsonWriter.Write` 每次返回独立文档。重复调用及失败后的重试由 `tests/writer_reuse.z42` 覆盖。
 
@@ -113,7 +113,7 @@ xtask bench stdlib z42.json -k json_escape_scan_bench
 
 ## 关联文档
 
-- 用法与规则（参考手册）：[z42.json](../../../docs/reference/src/stdlib/json.md)
+- 用法与规则（参考手册）：[z42.json](https://z42-lang.github.io/z42/reference/stdlib/json.html)
 - 设计 / 机制（实现内幕）：[标准库三层架构](../../../docs/internals/src/stdlib/architecture.md) · [包划分与 interop 归属](../../../docs/internals/src/stdlib/organization.md) · [JSON serde 的反射底座](../../../docs/internals/src/stdlib/json-serde.md)
 
 ## 依赖关系

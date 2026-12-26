@@ -1,17 +1,9 @@
-# docs/agent/ — AI 协作规范
+# docs/agent/ — AI 协作规范与技能
 
-给大模型（及与之协作的人）的**工作流程、判据与约束**，与具体 AI 工具无关：Claude Code、Codex、Cursor、Gemini 等
-都从这里读同一份规范。这里只有规范；系统知识在三本书，目录说明在各级 README——下面「开工」一节告诉你怎么找到它们。
+本页按任务和子系统分流。协作边界归 rules，多步任务归 skills，机制和命令配方查三本书。
 
-> z42 是一门融合 C#、Rust、Python 优点的系统编程语言：编译器 z42c 用 z42 自举（`src/compiler`，编译为 zpkg），
-> 虚拟机用 Rust（Interpreter / JIT，规划 AOT）。当前迭代的范围与进度记在对应 PR。
-
-**每次会话先读**：本文件 · [workflow.md](rules/workflow.md)（流程主线）· [philosophy.md](rules/philosophy.md)（判断准则）。
-动任何文档（README / 书页 / 本目录）之前先读 [doc-system.md](rules/doc-system.md)（文档规则）；其余按下方索引「什么时候读」进。
-
-规范去重与冲突处理见 [philosophy.md](rules/philosophy.md#规范冲突检测必须遵守)。
-
----
+**每次会话先读**：本文件 · [workflow.md](rules/workflow.md)（流程主线与边界）· [philosophy.md](rules/philosophy.md)（判断准则）。
+动任何文档（README / 书页 / 本目录）之前先读 [doc-system.md](rules/doc-system.md)（文档规则）；具体任务流程按下方 **Skills** 按需加载。
 
 ## 开工：先找 README 和书
 
@@ -44,39 +36,24 @@
 
 ---
 
-## 规范索引
+## Skills（按任务触发加载）
 
-### 推进一次变更时
+只加载当前步骤需要的技能。可组合使用，例如排查性能回退先复现，再按性能流程测量。只读分析停在证据与建议。
 
-| 文件 | 管什么 |
-|------|--------|
-| [workflow.md](rules/workflow.md) | 流程主线（以 PR 为单位）：隔离铁律、阶段 0–6、Spec-First、PR 描述、批量授权、持续迭代与发起 PR、自动解决冲突、按改动范围的 GREEN、越界防护、测试要求 |
-| [commit-log.md](rules/commit-log.md) | 提交信息格式 `type(scope): 描述`、scope 子系统表、页脚 |
-| [philosophy.md](rules/philosophy.md) | 做选择时的判准：最终方案优先 / 根因修复 / 不做兼容 / 设计完整性 / 工具链委派与 Cargo 原生产物优先 / 规范冲突检测 / 事实校正 / 延后管理 |
+| Skill | 什么时候加载 |
+|---|---|
+| [language-feature](skills/language-feature/SKILL.md) | 设计、实现或调整语言语法和语义，核对编译器、运行时、测试与文档影响 |
+| [bug-investigation](skills/bug-investigation/SKILL.md) | 复现缺陷、定位首个偏离契约的阶段、验证根因修复 |
+| [pr-delivery](skills/pr-delivery/SKILL.md) | 开工建 worktree、撰写 PR 描述、跑按改动范围的 GREEN、合并前收尾、同步 main / 解冲突、squash 合并与清理 |
+| [continuous-iteration](skills/continuous-iteration/SKILL.md) | User 要求持续迭代 / 批量授权推进、多 PR 合批与拆分、中断交接或说「继续」/「暂停」时 |
+| [perf-optimization](skills/perf-optimization/SKILL.md) | 执行编译器 / VM 性能优化、同 runner A/B 基准测量、排查结果偏离预期与填写 PR 性能表 |
+| [bootstrap-format-change](skills/bootstrap-format-change/SKILL.md) | 改动自举构建链 / 种子兜底、让仓内源码使用新语法/清单键/API（`support → use`）、或改 `.zbc`/`.zpkg` wire 格式 |
+| [learn-chapter](skills/learn-chapter/SKILL.md) | 新增或修改 `docs/learn/` 学习手册章节、配套 `examples/` 工程、`ANCHOR` include 与 `.console` 会话脚本 |
 
-### 写文档时
+提交与 PR 标题按[提交规范](rules/commit-log.md)编写。规则冲突按[判断准则](rules/philosophy.md#规范冲突检测必须遵守)处理。
 
-| 文件 | 管什么 |
-|------|--------|
-| [doc-system.md](rules/doc-system.md) | 内容归属速查矩阵（README / 书 / agent）、链接方向、变更读写矩阵、三道门、防漂移 |
-| [book-writing.md](rules/book-writing.md) | 三本书的页型与写法：页头、机制页骨架、图表、检索；`learn` 的章节写法与 `examples/` 会话脚本 |
-| [readme-writing.md](rules/readme-writing.md) | 根 README 与目录 README 的**适用层级与六段模板（唯一 SoT）** |
+## 工具入口
 
-### 写代码时
-
-| 文件 | 管什么 |
-|------|--------|
-| [code-organization.md](rules/code-organization.md) | z42 代码与组织规范：文件/函数规模门禁与 `partial` 拆分；编译器、标准库、工具链与 `xtask` 子系统红线 |
-| [runtime-rust.md](rules/runtime-rust.md) | Rust VM 约定：模块/组件边界、公开面与文件命名、错误处理、测试组织、原生代码与 GC、执行模式、依赖引入 |
-| [common-pitfalls.md](rules/common-pitfalls.md) | 跨语言共同陷阱：加载顺序非确定性、id 作用域 |
-
-### 碰自举链 / 改格式时
-
-| 文件 | 管什么 |
-|------|--------|
-| [bootstrap-and-formats.md](rules/bootstrap-and-formats.md) | 种子替代、support / use 的 nightly 边界、冷启动自举校验、`.zbc` / `.zpkg` 格式 bump 纪律与编译器缓存身份 |
-
-## 各 AI 工具的入口
-
-规范只在本目录维护；根 [`AGENTS.md`](../../AGENTS.md) 负责入口与提交流程速查，各工具的入口配置指向它。
-工具能力、记忆位置与执行权限以当前工具环境为准，仓库规范不替代工具权限设置。
+Codex 和 Claude Code 分别通过 `.agents/skills` 与 `.claude/skills` 目录链接读取同一份技能。
+工具不跟随符号链接或检出环境未启用符号链接时，从根 [AGENTS.md](../../AGENTS.md) 进入本表。
+相对路径按 `docs/agent/skills/<name>/SKILL.md` 的实际位置解析。执行权限以当前工具环境为准。

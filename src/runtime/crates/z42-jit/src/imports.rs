@@ -1,8 +1,7 @@
 //! Cranelift helper symbol binding and import signature declarations.
 //!
-//! Runtime helper addresses are supplied by Core at `JitCompilerApi::create`
-//! time via [`z42_rs::engine::layout::HelperSymbolSpan`]. This module binds those symbols
-//! into `JITBuilder` and declares their Cranelift `Signature`s.
+//! The engine combines local helpers with direct service pointers. Each symbol
+//! bound to the JIT builder must match its declared Cranelift import signature.
 
 use cranelift_codegen::ir::{types, AbiParam};
 use cranelift_jit::{JITBuilder, JITModule};

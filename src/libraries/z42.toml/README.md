@@ -5,11 +5,11 @@ TOML 1.0 subset reader / writer。覆盖 `z42` manifest（`*.z42.toml`）和
 build-driver `versions.toml` 解析需要的所有语法。
 
 不实现：datetime、注释 / 原格式保留、Stringify 格式选项
-（见 [docs/reference/src/stdlib/toml.md](../../../docs/reference/src/stdlib/toml.md)「不支持」节）。
+（见 [z42.toml](https://z42-lang.github.io/z42/reference/stdlib/toml.html)「不支持」节）。
 
 ## 功能索引
 
-公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/toml.md)（由源码 `///` 生成）；核心入口为 `Std.Toml.TomlValue`（`Parse` / `Stringify` / `Of*` / `Get` / `Set`）与 `Std.Toml.TomlException`。
+公开 API 完整签名见 [reference 包页](https://z42-lang.github.io/z42/reference/stdlib/toml.html)（由源码 `///` 生成）；核心入口为 `Std.Toml.TomlValue`（`Parse` / `Stringify` / `Of*` / `Get` / `Set`）与 `Std.Toml.TomlException`。
 
 ## 核心文件
 | 文件 | 职责 |
@@ -20,7 +20,7 @@ build-driver `versions.toml` 解析需要的所有语法。
 | `src/TomlWriter.z42` | 内部 stringifier（canonical TOML，sort 后输出） |
 
 ## 入口点
-公开 API 的完整签名见 [reference 包页](../../../docs/reference/src/stdlib/toml.md)（由源码 doc 注释生成）。
+公开 API 的完整签名见 [reference 包页](https://z42-lang.github.io/z42/reference/stdlib/toml.html)（由源码 doc 注释生成）。
 
 ## 用法
 
@@ -48,5 +48,5 @@ xtask test stdlib z42.toml    # 本库全部 [Test]
 
 ## 关联文档
 
-- 用法与规则（参考手册）：[z42.toml](../../../docs/reference/src/stdlib/toml.md)
+- 用法与规则（参考手册）：[z42.toml](https://z42-lang.github.io/z42/reference/stdlib/toml.html)
 - 设计 / 机制（实现内幕）：[标准库三层架构](../../../docs/internals/src/stdlib/architecture.md) · [包划分与 interop 归属](../../../docs/internals/src/stdlib/organization.md)

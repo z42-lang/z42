@@ -254,8 +254,7 @@ arena 索引在子帧里无意义。每个线程的 `ThreadExecState` 持有自�
   （`translate.rs` "JIT ignores stack_alloc in v1"）。interp-first（准则 1）：优化只服务无 Cranelift
   兜底的 interp；`interp==jit` 靠「输出相同、表示不同」成立。
 - **JIT（OSR 继承的栈句柄）—— 必须处理**：⚠️ 不能以为"一个对象整个生命期在同一引擎内 → JIT 永不遇到栈
-  句柄"：**OSR 是函数中途 interp→JIT 切换**（`from_interp_regs` 拷
-  `frame.regs`）。若 interp 段在**循环外**已栈分配一个对象/数组（`Value::StackObject/StackArray` 存于
+  句柄"：**OSR 在函数执行中途交接寄存器值**。若解释器在循环外已栈分配一个对象或数组（`Value::StackObject/StackArray` 存于
   `frame.regs`），回边 OSR 进 JIT 后 JIT 代码会**继承并访问**该句柄。故 JIT 的字段/元素 helper
   **必须**镜像 interp 处理栈句柄：`jit_field_get`/`jit_field_set`（对象，复用 FieldIc、栈槽无 write
   barrier）与 `jit_array_get`/`jit_array_set`/`jit_array_len`（数组）各带一条 `StackObject`/`StackArray`

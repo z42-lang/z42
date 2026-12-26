@@ -7,7 +7,7 @@ z42 文本处理类型。**纯脚本实现** —— 严格遵循 [`src/libraries
 
 ## 功能索引
 
-公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/text.md)。导入 `Std.Text` 即可使用。多语言搜索示例见 [search.z42](../../../examples/stdlib/text/search.z42)。
+公开 API 完整签名见 [reference 包页](https://z42-lang.github.io/z42/reference/stdlib/text.html)。导入 `Std.Text` 即可使用。多语言搜索示例见 [search.z42](../../../examples/stdlib/text/search.z42)。
 
 ## 核心文件
 
@@ -63,7 +63,7 @@ xtask test stdlib z42.text    # 本库全部 [Test]
 
 ## 关联文档
 
-- 用法与规则（参考手册）：[z42.text](../../../docs/reference/src/stdlib/text.md)
+- 用法与规则（参考手册）：[z42.text](https://z42-lang.github.io/z42/reference/stdlib/text.html)
 - 设计 / 机制（实现内幕）：[标准库三层架构](../../../docs/internals/src/stdlib/architecture.md) · [包划分与 interop 归属](../../../docs/internals/src/stdlib/organization.md)
 
 ## 依赖关系

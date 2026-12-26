@@ -1,26 +1,12 @@
-//! JIT-untranslatable opcode table (single source for prescan + bail arms).
-//!
-//! Split out of `translate/mod.rs` by refactor-jit-translate-split (H2).
-//!
-//! Generic sites bind class and method markers from the current activation.
+//! Core checks opcode support before handing a function to the optimizing engine.
 
 use crate::metadata::Function;
 use crate::zpkg::Instruction;
 
-/// Return `Some(reason)` if `func` contains an opcode the JIT cannot yet
-/// translate, otherwise `None`. Keep this list in lock-step with the `bail!`
-/// arms in `translate_instr` below — every opcode that bails there must be
-/// reported here so `compile_module` can skip the function up front rather than
-/// abort mid-translation.
-///
-/// fix-jit-cross-zpkg-transitive-eager : with `--mode jit` now the
-/// default and eager loading pulling the *whole* transitive dep closure into
-/// the module, the merged module routinely contains stdlib functions that use
-/// `out`/`ref` params (`LoadLocalAddr`) or native interop (`CallNative`). Those
-/// must degrade per-function to interp (the slot is cached as Rejected and the
-/// calling helper runs the bytecode on the interpreter), not fail the program.
+/// Reject only the affected function. Its callers can still use native code
+/// and invoke this function through the baseline engine.
 pub(crate) fn jit_unsupported_reason(func: &Function) -> Option<&'static str> {
-    for block in &func.blocks {
+    for block in &func.body().blocks {
         for instr in &block.instructions {
             if let Some(reason) = unsupported_reason(instr) {
                 return Some(reason);
@@ -31,12 +17,7 @@ pub(crate) fn jit_unsupported_reason(func: &Function) -> Option<&'static str> {
 }
 
 /// Single source of truth for "which opcodes the JIT cannot translate, and why".
-///
-/// converge-vm-arith-semantics (H3): this collapses the two hand-maintained
-/// lists that previously had to be kept in lock-step — the prescan (above) and
-/// the `bail!` arms in `translate_instr`. The prescan loops over this; each
-/// `bail!` arm sources its message from here (`unsupported_reason(instr).expect(..)`),
-/// so the two checkpoints can never drift.
+/// Keep these restrictions aligned with the IR lowering and JIT translation paths.
 pub(crate) fn unsupported_reason(instr: &Instruction) -> Option<&'static str> {
     Some(match instr {
         Instruction::CallNative(insn) if !insn.type_name.is_empty() => "CallNative typed",

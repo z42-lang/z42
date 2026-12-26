@@ -6,7 +6,7 @@
 > `src/runtime/src/host`（Rust wrapper）、
 > `src/toolchain/workload/dev/agent/src/agent.z42`（test-agent）、
 > `src/toolchain/workload/desktop/shell/testhost.c`（desktop C 壳）、
-> `src/toolchain/workload/wasm/platform/src/lib.rs` + `wasm/testhost/`（浏览器面）、
+> `src/toolchain/workload/wasm/platform/js/` + `wasm/testhost/`（浏览器面）、
 > `scripts/src/test/app/embedded_corpus.z42`（语料枚举 / 采样 / 分片）、
 > `src/runtime/.cargo/config.toml`（wasm shadow stack）。
 >
@@ -181,5 +181,5 @@ z42 解释器**在原生调用栈上递归**——每次 z42 调用一层原生�
 | agent 的命令面 / 报告通道 | `src/toolchain/workload/dev/agent/src/agent.z42` |
 | bundle 的跑法（golden 隔离 / unit 共享） | `src/libraries/z42.harness/src/BundleRunner.z42` |
 | 语料枚举 / 采样 / 分片 | `scripts/src/test/app/embedded_corpus.z42` |
-| wasm 宿主面 | `src/toolchain/workload/wasm/platform/src/lib.rs` + `wasm/testhost/` |
+| wasm 宿主面 | `src/toolchain/workload/wasm/platform/js/` + `wasm/testhost/` |
 | 栈预算 | mobile：`host/mod.rs` 的 `EMBED_STACK`；wasm：`src/runtime/.cargo/config.toml` 的 `-zstack-size` |

@@ -6,7 +6,7 @@
 
 ## 功能索引
 
-公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/encoding.md)（由源码 `///` 生成）。
+公开 API 完整签名见 [reference 包页](https://z42-lang.github.io/z42/reference/stdlib/encoding.html)（由源码 `///` 生成）。
 
 | 功能 | 入口 / 文件 |
 |---|---|
@@ -27,7 +27,7 @@
 | `src/Encoding.z42` | `Std.Encoding.Encoding` 提供 UTF-8、大小端 UTF-16 和 UTF-32 实例，供字符流使用 |
 
 ## 入口点
-公开 API 的完整签名见 [reference 包页](../../../docs/reference/src/stdlib/encoding.md)（由源码 doc 注释生成）。
+公开 API 的完整签名见 [reference 包页](https://z42-lang.github.io/z42/reference/stdlib/encoding.html)（由源码 doc 注释生成）。
 
 使用 `Encoding.GetByteCount` 计算目标空间，用 `GetBytes(s, destination, offset)` 写入已有数组。
 目标区间和异常行为由 `tests/encoding_destination.z42` 覆盖。
@@ -54,5 +54,5 @@ xtask test stdlib z42.encoding    # 本库全部 [Test]（含 tests/encoding_des
 
 ## 关联文档
 
-- 用法与规则（参考手册）：[z42.encoding](../../../docs/reference/src/stdlib/encoding.md)
+- 用法与规则（参考手册）：[z42.encoding](https://z42-lang.github.io/z42/reference/stdlib/encoding.html)
 - 设计 / 机制（实现内幕）：[标准库三层架构](../../../docs/internals/src/stdlib/architecture.md) · [包划分与 interop 归属](../../../docs/internals/src/stdlib/organization.md)

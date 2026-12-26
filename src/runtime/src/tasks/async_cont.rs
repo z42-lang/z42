@@ -106,7 +106,7 @@ impl Suspension<'_> {
 }
 
 fn direct_call_sret_reg(func: &Function, block_idx: usize, instr_idx: usize) -> Option<u32> {
-    let ins = func.blocks.get(block_idx)?.instructions.get(instr_idx)?;
+    let ins = func.body().blocks.get(block_idx)?.instructions.get(instr_idx)?;
     match ins {
         crate::zpkg::ir::Instruction::Call(c) => c.args.last().copied(),
         crate::zpkg::ir::Instruction::VCall(v) => v.args.last().copied(),
@@ -288,7 +288,7 @@ pub(crate) fn capture_frame(
         pins.extend(live_values.iter().copied());
     }
 
-    let (line, column) = if call_site_offset == u32::MAX {
+    let (line, column) = if call_site_offset == u32::MAX || func.lazy_debug().is_some() {
         (0, 0)
     } else if let Some(site) = site_opt {
         let default_call_off =
@@ -329,6 +329,9 @@ pub(crate) fn capture_frame(
     .with_struct_views(struct_views.map(Vec::into_boxed_slice))
     .with_location(Arc::clone(cached_display_name), Arc::clone(cached_file), line, column);
 
+    meta.lazy_debug = func
+        .lazy_debug()
+        .map(|(sidecar, slot)| (Arc::clone(sidecar), *slot));
     meta.writebacks = writebacks.into_boxed_slice();
     meta.assembly = ctx.exec().private_assembly();
     meta.writable_locals = writable_locals;

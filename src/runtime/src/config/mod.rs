@@ -301,6 +301,8 @@ pub struct RuntimeConfig {
     /// `Z42_STACKALLOC` — 逃逸分析栈上分配的开关 / 统计。原样存字符串，五路 match
     /// 留在消费点（`exec/call/stack_alloc.rs`），那里还有一层 `AtomicU32` 缓存。
     pub stackalloc: Option<String>,
+    /// `Z42_DEBUG_SYMBOLS` — 运行时 `.zsym` 调试符号侧车探测策略（`auto` | `off`）。
+    pub debug_symbols: Option<String>,
 
     // ── complete-runtime-settings P1: provenance ─────────────────────────
     /// 每个旋钮的生效值 + 来源层 + 被丢弃的值。由 [`RuntimeConfig::resolve_with`]
@@ -355,12 +357,19 @@ impl Default for RuntimeConfig {
             fusion_debug: false,
             task_dump: false,
             stackalloc: None,
+            debug_symbols: None,
             resolved: Vec::new(),
         }
     }
 }
 
 impl RuntimeConfig {
+    /// Whether runtime `.zsym` debug sidecar discovery is enabled (`Z42_DEBUG_SYMBOLS != off`).
+    #[inline]
+    pub fn debug_symbols_enabled(&self) -> bool {
+        self.debug_symbols.as_deref() != Some("off")
+    }
+
     /// Stack size for a thread the VM creates: `Z42_THREAD_STACK_BYTES`, or 16 MiB —
     /// 2× the desktop main-thread default, which the test corpus runs within.
     pub fn vm_thread_stack_size(&self) -> usize {
@@ -540,6 +549,7 @@ impl RuntimeConfig {
             fusion_debug:        parse_bool_knob(&get, "Z42_FUSION_DEBUG"),
             task_dump:           parse_bool_knob(&get, "Z42_TASK_DUMP"),
             stackalloc:          get("Z42_STACKALLOC"),
+            debug_symbols:       get("Z42_DEBUG_SYMBOLS"),
 
             resolved: res.knobs.clone(),
         }

@@ -30,7 +30,7 @@ using Std.Collections;
 /// 七种 kind：Null / Bool / Long / Double / String / Array / Object。
 public class JsonValue {
     // 与 Std.Toml.TomlValue 同款 discriminated-union 设计：单 int kind + 多个 typed 槽位 +
-    // Is*/As* 谓词访问。详见 docs/reference/src/stdlib/json.md。
+    // Is*/As* 谓词访问。
     //
     // kind 0=Null 1=Bool 2=Long 3=Double 4=String 5=Array 6=Object
     //   （注意 Null 在 JSON 中是 first-class value，与 TOML 不同 —— TOML 无 null）
@@ -53,8 +53,8 @@ public class JsonValue {
     private static JsonValue MakeBool(bool b) { JsonValue v = new JsonValue(); v._kind = 1; v._count = b ? 1 : 0; return v; }
     private static JsonValue MakeString(string s) { JsonValue v = new JsonValue(); v._kind = 4; v._str = s; return v; }
     private static JsonValue[] MakeSmallInts() {
-        JsonValue[] cache = new JsonValue[257];
-        for (int i = 0; i <= 256; i++) {
+        JsonValue[] cache = new JsonValue[513];
+        for (int i = 0; i <= 512; i++) {
             JsonValue v = new JsonValue();
             v._kind = 2;
             v._long = (long)i;
@@ -159,7 +159,7 @@ public class JsonValue {
     public static JsonValue OfBool(bool b)   { return b ? JsonValue._trueSingleton : JsonValue._falseSingleton; }
     /// 构造一个值为 `n` 的 Long 值。
     public static JsonValue OfLong(long n) {
-        if (n >= 0L && n <= 256L) { return JsonValue._smallInts[(int)n]; }
+        if (n >= 0L && n <= 512L) { return JsonValue._smallInts[(int)n]; }
         JsonValue v = new JsonValue();
         v._kind = 2;
         v._long = n;

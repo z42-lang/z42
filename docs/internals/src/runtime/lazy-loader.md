@@ -127,7 +127,7 @@ try_lookup_function(func_name):        # RuntimeLoader 先查 per-thread fn_look
   先入口模块、再已登记的惰性函数，与调用路径冷解析同一优先级。惰性包里的函数首执解析时自己的包已登记，
   **包内调用一开始就绑好**；调入尚未加载的包的站点留 `UNRESOLVED`。只查不加载。签名容不下本站点实参数的目标
   不填（与首次绑定同一判定，见 [missing-symbol.md](missing-symbol.md)）。
-- **调用**（[exec_call.rs](https://github.com/z42-lang/z42/blob/main/src/runtime/crates/z42-interp/src/interp/ops/exec_call.rs)）：
+- **调用**：
 
 ```
 token 已绑定:
@@ -173,11 +173,8 @@ Field 无 IC、Builtin/Static 走名字查、每个 Call 都对 entry module 的
 `func_index` 做一次 String hash+`memcmp` 且 miss、再 `try_lookup_function`。
 profile 里 `get_inner`+`memcmp`+`try_lookup_*` 的大头即源于此。
 
-做法：`resolve_module` 的**单函数体**抽成
-[`resolve_function_tokens(func, module, ctx)`](https://github.com/z42-lang/z42/blob/main/src/runtime/src/metadata/resolve.rs)，
-并在 [`exec_function_body`](https://github.com/z42-lang/z42/blob/main/src/runtime/crates/z42-interp/src/interp/run/mod.rs) 顶部**首次执行时**
-按需填充（`if func.resolved.get().is_none()`，OnceLock 门禁 → 每函数只解析一次；
-热路径仅一次 relaxed atomic load，指令循环本就要再读它）。
+Core 在 `lower_function_for_interp` 为基线引擎生成共享 IR 时检查函数的解析缓存。若尚未填充，
+则调用 `resolve_function_tokens` 解析该函数的站点。后续执行复用已缓存的结果。
 
 **模块身份不变式（关键正确性约束）**：填充用的 `module` 必须是该函数**运行期实际
 dispatch 所对的 Module**——始终是 entry module（惰性 callee 由调用方的 `module`
@@ -200,7 +197,7 @@ dispatch 的 `module` 填写，同样满足上面的身份不变式 → 这几�
 
 JIT 按函数**惰性**编译（首次或达调用阈值才编，机制见 [jit.md](jit.md)），槽位按 JIT id（= `FnId`）索引，
 入口模块与依赖包的函数使用同一张表。CLI 的解释器与 JIT 按需加载路径候选，嵌入入口在装配前通过文件回调读取声明的依赖闭包。跨包 callee 在其所属包内定义，也有 `FnId`。
-`jit_call`（[jit/helpers/call.rs](https://github.com/z42-lang/z42/blob/main/src/runtime/crates/z42-jit/src/jit/helpers/call.rs)）：
+普通跨包调用以 `jit_call` 为例，按以下顺序处理。
 
 1. **取 id**：烘焙的 `method_id` → 站点 `method_tokens` 单元 → 都没有时按名绑定：解码名字、调 interp 的
    `bind_callee`（`func_index` → `try_lookup_function`（可能加载包）→ 签名判定 → 写回 token），找不到抛
@@ -213,26 +210,12 @@ JIT 按函数**惰性**编译（首次或达调用阈值才编，机制见 [jit.
 
 ### 单函数 interp 降级：不可 JIT 翻译的 opcode
 
-stdlib 里必然含有 JIT 尚未支持的 opcode —— `out`/`ref`/`in` 参数（`LoadLocalAddr` /
-`LoadElemAddr` / `LoadFieldAddr`）、native interop（`CallNative` / `CallNativeVtable` /
-`PinPtr` / `UnpinPtr`）、以及泛型方法体 / 泛型调用（`MethodTypeArg` / `MethodDefault` / 带 `method_type_args` 的
-`Call`/`VCall`）。碰到这些 opcode 若直接 `bail!`，错误冒泡到顶层会让**整个程序 abort**，所以采用
-**逐函数降级**而非「整模块要么全编译要么全失败」。
+Core 在为优化引擎准备 IR 时用 `jit_unsupported_reason` 检查函数。只要其中一条指令需要解释执行，
+整个函数就回落到基线引擎。例如，取局部变量地址和固定指针都需要这条路径。
+具体限制由 `unsupported_reason` 定义，泛型调用本身不会导致函数被拒绝。
 
-1. **首编前判定**（`jit_unsupported_reason`，[jit/translate/unsupported.rs](https://github.com/z42-lang/z42/blob/main/src/runtime/crates/z42-jit/src/jit/translate/unsupported.rs)；
-   调用点 `JitRuntime::resolve_fn_by_id_thr`）：函数达到编译条件时先扫描一次，含不可翻译 opcode 的
-   **不编译**：槽位记为 Rejected（`JitSlot.state` 负缓存，此后不再重扫；编译失败同样记 Rejected、不重编），
-   入口函数与惰性函数一样。名单由 `unsupported_reason(instr)`
-   单一来源给出，`translate_function` 里的 `bail!` 分支也取自它，两处不会漂移。
-
-2. **调用点自动走 interp 兜底**：`Call` 永远经 `jit_call` helper 跳转，**从不**
-   emit cranelift 直接调用，所以被拒绝的 callee 取不到入口 → `jit_call` 按 id 取到函数 → 解释器执行。`VCall` 的目标解析由与 interp 共用的
-   `exec::ops::vcall::resolve_vcall` 完成，[jit/helpers/vcall.rs](https://github.com/z42-lang/z42/blob/main/src/runtime/crates/z42-jit/src/jit/helpers/vcall.rs)
-   只决定怎么调：有编译入口走原生，否则在解释器上以填好接收者的帧执行。
-
-3. **entry 也兜底**：`jit::run_fn` 在入口取不到时（被拒绝的 entry）改用 `interp::run::exec_function`
-   执行，而不是硬报 `entry not found`。静态字段初始化器由执行访问点的类型初始化屏障惰性触发；`drain_pending_type_loads` 只解析类型并加载包，
-   不再有 `__static_init__` 名单需要在 JIT 侧枚举。
+降级以函数为单位。调用方仍可运行原生代码，被调函数的入口不可用时由解释器执行。
+两条路径都要遵守包初始化和类型初始化屏障。
 
 > 净效果：JIT 尽量编原生码，含 interp-only opcode 的函数在解释器上跑（它调用的已编译函数仍经混合模式
 > 分流回原生码），全程对外行为与 `--mode interp` 一致。回归测试：`src/tests/refs/{out_var,
@@ -246,7 +229,7 @@ load_zpkg_file(file_name):
   loaded_zpkgs.insert(file_name)           # ★ 着色：先标记后加载
 
   artifact = decode_program_file(file_path)
-  remap ConstStr indices + 并入函数注册表 / type_registry（first-wins）
+  登记字符串池与函数的 str_base + 并入函数注册表 / type_registry（first-wins）
 
   # 递归展开该 zpkg 自己的 ZpkgDep 进 declared 集合
   for dep in artifact.dependencies:
@@ -265,16 +248,12 @@ load_zpkg_file(file_name):
 
 ### ConstStr 索引重映射
 
-主模块 string pool 占字符串 id `[0, n)`；懒加载 zpkg 的 ConstStr 原始索引是相对
-自己 pool 的。注册包时：
+入口模块的字符串池占用 VM 字符串表的前 `n` 个槽位。注册依赖包时，`StrTable::append_module`
+返回该包的首个字符串 id，加载器把它记在每个链接函数的 `str_base` 中。共享 IR 仍使用包内索引。
 
-```rust
-offset = vm.strings.append(take(artifact.module.string_pool))   // 首个 id
-// 新加载 zpkg 的每个 Function 的 ConstStr.idx += offset
-```
-
-之后每个 `ConstStr.idx` 都是本 VM `StrTable` 里的 id，运行时按 id 直接取，不再分段查
-（见「ConstStr：每 VM 的字符串表」）。
+例如，某包的首个 id 为 100，函数中的 `ConstStr(3)` 在 IR 降低时经 `Function::resolve_str_id`
+得到 103。这样注册依赖时无需解码或改写函数体。执行与驻留过程见
+[每 VM 的字符串表](vm-architecture.md#conststr每-vm-的字符串表)。
 
 ### `z42.core` 永不经过懒加载
 

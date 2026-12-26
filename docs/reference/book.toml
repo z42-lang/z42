@@ -4,8 +4,7 @@
 # 判据：不读实现也能用对。三本书的分工见 docs/README.md。
 #
 # 🔴 本书正文不得链接 internals——一旦反向链，用户会被带进实现细节（仅首页 src/README.md 允许分流）。
-# 本地预览：cargo install mdbook 后，先在仓库根跑  xtask build docs（标准库页由源码 /// 生成、不入库），
-# 再在本目录跑  mdbook serve --open
+# 在仓库根运行 xtask build docs，再执行 mdbook serve artifacts/intermediate/xtask/docs/reference --open。
 
 [book]
 title = "z42 语言参考"

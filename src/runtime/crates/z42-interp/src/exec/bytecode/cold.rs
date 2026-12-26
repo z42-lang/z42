@@ -1,5 +1,5 @@
 use super::*;
-use super::dispatch::{flush_safepoint_batch, COLD_RETURN, ExecEnv};
+use super::dispatch_helpers::{flush_safepoint_batch, COLD_RETURN, ExecEnv};
 
 impl Program {
     #[cold]

@@ -13,9 +13,8 @@ use z42_abi::types::{
 
 use super::state::JitRuntime;
 
-/// Small-to-medium frames (`<= 24` registers = 384 B) stay inline on the Rust stack
-/// with zero slab-cursor traffic and zero `Drop` glue; all frames `> 24` registers bump-allocate
-/// from the thread's contiguous Core-owned `RegSlab` (replacing the former TLS `JIT_REG_POOL`).
+/// Inline frames need no slab guard. Wider frames normally borrow slots from
+/// the current thread’s Core slab and fall back to owned storage if unavailable.
 #[cfg(any(not(debug_assertions), test))]
 pub(crate) const INLINE_JIT_REG_CAP: usize = 24;
 #[cfg(all(debug_assertions, not(test)))]
@@ -465,6 +464,10 @@ pub(crate) struct FnEntry {
     /// `call_compiled` and published to inline `JitAppendIc` (`CALL_IC_GUARDED_FIELD`) sites.
     pub guarded_field_get:
         Option<std::sync::Arc<z42_rs::engine::guarded_field::GuardedFieldGet>>,
+    /// Verified 2-arg tag-guarded linear key-lookup getter, published to inline
+    /// `JitAppendIc` (`CALL_IC_GUARDED_KEY`) sites.
+    pub guarded_key_get:
+        Option<std::sync::Arc<z42_rs::engine::guarded_key::GuardedKeyGet>>,
     /// Keep folded wrappers, field readers and specialized leaf calls on Core dispatch.
     pub core_vcall: bool,
     pub call_init_ready_ptr: *const AtomicU32,
@@ -488,6 +491,7 @@ impl FnEntry {
             guarded_append: None,
             guarded_index_get: None,
             guarded_field_get: None,
+            guarded_key_get: None,
             core_vcall: true,
             call_init_ready_ptr: core::ptr::null(),
             barrier_epoch_ptr: core::ptr::null(),

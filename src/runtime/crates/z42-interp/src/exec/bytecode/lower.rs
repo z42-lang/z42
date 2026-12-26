@@ -1,4 +1,4 @@
-use super::prepare::{encode_add_flags, encode_sub_flags, is_int_reg, pow2_shift, reg_is_i32};
+use super::prepare_helpers::{encode_add_flags, encode_sub_flags, is_int_reg, pow2_shift, reg_is_i32};
 use super::*;
 
 /// Lower one body instruction, returning `(BcOp, absorbed_const_reg)`.

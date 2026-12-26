@@ -46,9 +46,28 @@ impl Default for SuspendLiveness {
 }
 
 impl SuspendLiveness {
+    #[cfg(test)]
     pub fn compute(func: &IrFunction) -> Self {
-        let func_name: Arc<str> = Arc::from(func.name.as_str());
         let (display_name, file) = func.frame_name_file();
+        Self::compute_with(func, func.line_table(), display_name, file)
+    }
+
+    pub(crate) fn compute_for(func: &super::Function) -> Self {
+        if func.lazy_debug().is_some() {
+            // Defer .zsym I/O and parsing until an async stack trace is actually captured.
+            return Self::compute_with(func.body(), &[], func.display_name(), empty_arc_str());
+        }
+        let (display_name, file) = func.frame_name_file();
+        Self::compute_with(func.body(), func.line_table(), display_name, file)
+    }
+
+    fn compute_with(
+        func: &IrFunction,
+        line_table: &[crate::zpkg::debug::LineEntry],
+        display_name: Arc<str>,
+        file: Arc<str>,
+    ) -> Self {
+        let func_name: Arc<str> = Arc::from(func.name.as_str());
         let num_blocks = func.blocks.len();
         let num_regs = func.reg_file_len() as usize;
         if num_blocks == 0 || num_regs == 0 || !has_suspend_site(func) {
@@ -91,7 +110,6 @@ impl SuspendLiveness {
         let pin_this = !func.is_static && func.param_count > 0;
         let pin_sret = (func.method_flags & crate::zpkg::ir::METHOD_FLAG_SRET != 0)
             .then_some(func.param_count);
-        let line_table = func.line_table();
         let mut sites = Vec::new();
         for b in 0..num_blocks {
             let block = &func.blocks[b];

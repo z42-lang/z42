@@ -51,13 +51,15 @@ mod lower;
 mod call_ic;
 mod cold;
 mod dispatch;
+mod dispatch_helpers;
 mod op;
 #[cfg(feature = "opcode-profile")]
 mod profile;
 mod prepare;
+mod prepare_helpers;
 
-use dispatch::{load_safepoint_batch, pack_sp, unpack_sp};
-pub(super) use dispatch::flush_packed_safepoint;
+use dispatch_helpers::{load_safepoint_batch, pack_sp, unpack_sp};
+pub(super) use dispatch_helpers::flush_packed_safepoint;
 use op::*;
 pub(crate) use op::Program;
 

@@ -346,7 +346,8 @@ unsafe fn vcall_impl(
                             && entry.forward.is_none()
                             && (guarded_ic_ptr.is_null()
                                 || (entry.guarded_field_get.is_none()
-                                    && entry.guarded_index_get.is_none()))
+                                    && entry.guarded_index_get.is_none()
+                                    && entry.guarded_key_get.is_none()))
                         {
                             if let Some(tid) = unsafe {
                                 z42_rs::engine::layout::object_type_id(&rt.services.layout, receiver)
@@ -357,6 +358,37 @@ unsafe fn vcall_impl(
                                     }
                                     unsafe {
                                         publish_vcall_direct_ic(rt, ctx, entry, direct_ic_ptr, tid);
+                                    }
+                                }
+                            }
+                        }
+                        if argc == 1
+                            && !guarded_ic_ptr.is_null()
+                            && unsafe { (*guarded_ic_ptr).kind }
+                                == crate::compiler::CALL_IC_GUARDED_KEY
+                            && !entry.call_init_ready_ptr.is_null()
+                            && !entry.barrier_epoch_ptr.is_null()
+                        {
+                            if let Some(gk) = entry.guarded_key_get.as_deref() {
+                                let ic = unsafe { &*guarded_ic_ptr };
+                                if ic.mono.load(Ordering::Relaxed)
+                                    == z42_rs::engine::append::MONO_EMPTY
+                                    && ensure_barrier()
+                                {
+                                    if let Some((word, tag_word, items_meta)) =
+                                        unsafe { gk.resolve_mono(&rt.services.layout, receiver) }
+                                    {
+                                        ic.ready_ptr.store(
+                                            entry.call_init_ready_ptr.cast::<c_void>().cast_mut(),
+                                            Ordering::Relaxed,
+                                        );
+                                        ic.epoch_ptr.store(
+                                            entry.barrier_epoch_ptr.cast::<c_void>().cast_mut(),
+                                            Ordering::Relaxed,
+                                        );
+                                        ic.tag_guard.store(tag_word, Ordering::Relaxed);
+                                        ic.extra.store(items_meta, Ordering::Relaxed);
+                                        ic.mono.store(word, Ordering::Release);
                                     }
                                 }
                             }

@@ -8,7 +8,7 @@ Deterministic 伪随机数生成器（PCG-XSH-RR 64→32 输出）。Seed 后输
 
 ## 功能索引
 
-公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/random.md)（由源码 `///` 生成）；核心入口为 `Std.Random.Random`（`src/Random.z42`）。
+公开 API 完整签名见 [reference 包页](https://z42-lang.github.io/z42/reference/stdlib/random.html)（由源码 `///` 生成）；核心入口为 `Std.Random.Random`（`src/Random.z42`）。
 
 ## 核心文件
 | 文件 | 职责 |
@@ -16,7 +16,7 @@ Deterministic 伪随机数生成器（PCG-XSH-RR 64→32 输出）。Seed 后输
 | `src/Random.z42` | `Std.Random.Random` 类，PCG-XSH-RR 实现 + range / double / bool helpers + `ShuffleInt/Long/String` / `SampleInt/String` 集合操作 + `NextGaussian` / `NextExponential` 分布 |
 
 ## 入口点
-公开 API 的完整签名见 [reference 包页](../../../docs/reference/src/stdlib/random.md)（由源码 doc 注释生成）。
+公开 API 的完整签名见 [reference 包页](https://z42-lang.github.io/z42/reference/stdlib/random.html)（由源码 doc 注释生成）。
 
 ## 用法
 
@@ -53,5 +53,5 @@ xtask test stdlib z42.random    # 本库全部 [Test]
 
 ## 关联文档
 
-- 用法与规则（参考手册）：[z42.random](../../../docs/reference/src/stdlib/random.md)
+- 用法与规则（参考手册）：[z42.random](https://z42-lang.github.io/z42/reference/stdlib/random.html)
 - 设计 / 机制（实现内幕）：[标准库三层架构](../../../docs/internals/src/stdlib/architecture.md) · [包划分与 interop 归属](../../../docs/internals/src/stdlib/organization.md)

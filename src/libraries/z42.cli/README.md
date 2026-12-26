@@ -2,7 +2,7 @@
 
 ## 职责
 
-CLI 命令行参数解析库（`Std.Cli`），提供声明式命令树（`Command` + `[Option]`/`[Argument]`）与底层 `ArgParser` / `SubcommandRouter`，覆盖 flag、option、positional、自动 `-h/--help`、`-V/--version`（`EnableVersion` / `VersionText`）与拼写建议。完整公开 API 与语法规则由源码 `///` 生成，见 [z42.cli 参考页](../../../docs/reference/src/stdlib/cli.md)。
+CLI 命令行参数解析库（`Std.Cli`），提供声明式命令树（`Command` + `[Option]`/`[Argument]`）与底层 `ArgParser` / `SubcommandRouter`，覆盖 flag、option、positional、自动 `-h/--help`、`-V/--version`（`EnableVersion` / `VersionText`）与拼写建议。完整公开 API 与语法规则由源码 `///` 生成，见 [z42.cli 参考页](https://z42-lang.github.io/z42/reference/stdlib/cli.html)。
 
 ## 功能索引
 
@@ -42,7 +42,7 @@ xtask test stdlib z42.cli       # 本库全部 [Test]
 
 ## 关联文档
 
-- 用法与规则（参考手册）：[z42.cli](../../../docs/reference/src/stdlib/cli.md)
+- 用法与规则（参考手册）：[z42.cli](https://z42-lang.github.io/z42/reference/stdlib/cli.html)
 - 学习手册：[命令行程序](../../../docs/learn/src/stdlib/cli.md)
 - 设计 / 机制（实现内幕）：[标准库三层架构](../../../docs/internals/src/stdlib/architecture.md) · [包划分与 interop 归属](../../../docs/internals/src/stdlib/organization.md)
 

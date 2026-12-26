@@ -6,7 +6,7 @@
 
 ## 功能索引
 
-完整公开 API 与不支持项见 [z42.compression 参考页](../../../docs/reference/src/stdlib/compression.md)（由源码 `///` 生成）。
+完整公开 API 与不支持项见 [z42.compression 参考页](https://z42-lang.github.io/z42/reference/stdlib/compression.html)（由源码 `///` 生成）。
 
 | 功能 | 入口 / 文件 |
 |---|---|
@@ -77,7 +77,7 @@ int n = Tar.ExtractTo(tarBytes, "dest");
 // in-memory buffered；真流式 pipeline 见 compression.md「不支持」。
 ```
 
-See [docs/reference/src/stdlib/compression.md](../../../docs/reference/src/stdlib/compression.md)
+See [z42.compression](https://z42-lang.github.io/z42/reference/stdlib/compression.html)
 for the full API + unsupported items.
 
 ## 核心文件
@@ -98,5 +98,5 @@ xtask test stdlib z42.compression
 
 ## 关联文档
 
-- 用法与规则（参考手册）：[z42.compression](../../../docs/reference/src/stdlib/compression.md)
+- 用法与规则（参考手册）：[z42.compression](https://z42-lang.github.io/z42/reference/stdlib/compression.html)
 - 设计 / 机制（实现内幕）：[标准库三层架构](../../../docs/internals/src/stdlib/architecture.md) · [包划分与 interop 归属](../../../docs/internals/src/stdlib/organization.md)
