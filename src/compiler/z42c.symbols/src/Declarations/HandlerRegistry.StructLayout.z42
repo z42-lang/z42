@@ -1,0 +1,206 @@
+// `[StructLayout]` 与 `[FieldOffset]` 内建指令的实参解析与跨包哨兵编解码。
+namespace Z42.Symbols;
+
+using Z42.Core;
+using Z42.IR;
+using Z42.Syntax;
+
+// 与 `Std.Runtime.InteropServices.LayoutKind` 数值严格一一对应。
+public static class StructLayoutMode {
+    public static int Sequential = 0;
+    public static int CUnion     = 1;
+    public static int Explicit   = 2;
+    public static int Auto       = 3;
+}
+
+public static class StructLayoutDirective {
+    public static bool IsStructLayoutDirective(string name) { return name == "StructLayout"; }
+    public static bool IsFieldOffsetDirective(string name)  { return name == "FieldOffset"; }
+
+    // 解析 `LayoutKind.<Member>`（可带 `Std.Runtime.InteropServices.` 限定前缀）；不匹配返回 -1。
+    public static int ParseLayoutKind(Expr e) {
+        if (!(e is MemberExpr)) { return -1; }
+        MemberExpr me = e as MemberExpr;
+        if (!StructLayoutDirective._isLayoutKindTarget(me.Target)) { return -1; }
+        if (me.Name == "Sequential") { return StructLayoutMode.Sequential; }
+        if (me.Name == "CUnion")     { return StructLayoutMode.CUnion; }
+        if (me.Name == "Explicit")   { return StructLayoutMode.Explicit; }
+        if (me.Name == "Auto")       { return StructLayoutMode.Auto; }
+        return -1;
+    }
+
+    private static bool _isLayoutKindTarget(Expr target) {
+        if (target is IdentExpr) { return (target as IdentExpr).Name == "LayoutKind"; }
+        string chain = StructLayoutDirective._memberChain(target);
+        return chain == "Std.Runtime.InteropServices.LayoutKind"
+            || chain == "Runtime.InteropServices.LayoutKind"
+            || chain == "InteropServices.LayoutKind";
+    }
+
+    private static string _memberChain(Expr e) {
+        if (e is IdentExpr) { return (e as IdentExpr).Name; }
+        if (e is MemberExpr) {
+            MemberExpr me = e as MemberExpr;
+            string prefix = StructLayoutDirective._memberChain(me.Target);
+            return prefix == "" ? "" : prefix + "." + me.Name;
+        }
+        return "";
+    }
+
+    public static bool TryEvalLayoutInt(Expr e, ref long outVal) {
+        ConstValue cv = ConstEval.Eval(e, new StrMap());
+        if (cv == null || cv.Kind != ConstValue.KInt) { return false; }
+        outVal = cv.IntVal;
+        return true;
+    }
+
+    public static bool IsValidPack(long v) {
+        return v == 0L || v == 1L || v == 2L || v == 4L || v == 8L || v == 16L;
+    }
+
+    public static bool IsValidAlign(long v) {
+        return v == 0L || v == 1L || v == 2L || v == 4L || v == 8L || v == 16L || v == 32L || v == 64L;
+    }
+
+    // 读取首个语法合法的 `[StructLayout(...)]`；非法形态由 DeclEnforcer 统一报 E0921。
+    public static bool TryReadStructLayout(Decl raw, ref int kind, ref int pack, ref int align,
+                                           ref int size, ref Span span) {
+        if (!(raw is AttributedDecl)) { return false; }
+        AttributedDecl ad = raw as AttributedDecl;
+        for (int a = 0; a < ad.AttrCount; a++) {
+            Attr at = ad.Attrs[a];
+            if (!StructLayoutDirective.IsStructLayoutDirective(at.Name)) { continue; }
+            if (StructLayoutDirective._parseStructLayoutAttr(at, ref kind, ref pack, ref align, ref size) == "") {
+                span = at.Span;
+                return true;
+            }
+            return false;
+        }
+        return false;
+    }
+
+    // 校验并解析单个 `[StructLayout(...)]`；返回 "" 表合法，否则返回 E0921 错误消息。
+    internal static string _parseStructLayoutAttr(Attr at, ref int kind, ref int pack,
+                                                  ref int align, ref int size) {
+        if (at.ArgCount < 1 || (at.Args[0] is AssignExpr)) {
+            return "`[StructLayout]` requires a positional `LayoutKind` argument (`LayoutKind.Sequential`, `LayoutKind.CUnion`, `LayoutKind.Explicit`, or `LayoutKind.Auto`)";
+        }
+        int k = StructLayoutDirective.ParseLayoutKind(at.Args[0]);
+        if (k < 0) {
+            return "`[StructLayout]` first argument must be `LayoutKind.Sequential`, `LayoutKind.CUnion`, `LayoutKind.Explicit`, or `LayoutKind.Auto`";
+        }
+        kind = k; pack = 0; align = 0; size = 0;
+        int seenMask = 0;
+        for (int i = 1; i < at.ArgCount; i++) {
+            string err = StructLayoutDirective._parseNamedLayoutArg(
+                at.Args[i], ref pack, ref align, ref size, ref seenMask);
+            if (err != "") { return err; }
+        }
+        return "";
+    }
+
+    private static string _parseNamedLayoutArg(Expr arg, ref int pack, ref int align, ref int size,
+                                               ref int seenMask) {
+        if (!(arg is AssignExpr) || !((arg as AssignExpr).Target is IdentExpr)) {
+            return "`[StructLayout]` optional parameters must be named (`Pack = ...`, `Align = ...`, or `Size = ...`)";
+        }
+        AssignExpr ae = arg as AssignExpr;
+        string key = (ae.Target as IdentExpr).Name;
+        long val = 0;
+        bool okInt = StructLayoutDirective.TryEvalLayoutInt(ae.Value, ref val);
+        if (key == "Pack") {
+            if ((seenMask & 1) != 0) { return "duplicate `Pack` argument in `[StructLayout]`"; }
+            if (!okInt || !StructLayoutDirective.IsValidPack(val)) { return "`Pack` in `[StructLayout]` must be 0, 1, 2, 4, 8, or 16"; }
+            seenMask = seenMask | 1; pack = (int)val; return "";
+        }
+        if (key == "Align") {
+            if ((seenMask & 2) != 0) { return "duplicate `Align` argument in `[StructLayout]`"; }
+            if (!okInt || !StructLayoutDirective.IsValidAlign(val)) { return "`Align` in `[StructLayout]` must be 0 or a power of two between 1 and 64"; }
+            seenMask = seenMask | 2; align = (int)val; return "";
+        }
+        if (key == "Size") {
+            if ((seenMask & 4) != 0) { return "duplicate `Size` argument in `[StructLayout]`"; }
+            if (!okInt || val < 0L || val > 1073741824L) { return "`Size` in `[StructLayout]` must be a non-negative integer"; }
+            seenMask = seenMask | 4; size = (int)val; return "";
+        }
+        return "unknown `[StructLayout]` named argument `" + key + "` (expected `Pack`, `Align`, or `Size`)";
+    }
+
+    // 读取首个语法合法的 `[FieldOffset(N)]`。
+    public static bool TryReadFieldOffset(Decl raw, ref int offset, ref Span span) {
+        if (!(raw is AttributedDecl)) { return false; }
+        AttributedDecl ad = raw as AttributedDecl;
+        for (int a = 0; a < ad.AttrCount; a++) {
+            Attr at = ad.Attrs[a];
+            if (!StructLayoutDirective.IsFieldOffsetDirective(at.Name)) { continue; }
+            if (StructLayoutDirective._parseFieldOffsetAttr(at, ref offset) == "") {
+                span = at.Span;
+                return true;
+            }
+            return false;
+        }
+        return false;
+    }
+
+    internal static string _parseFieldOffsetAttr(Attr at, ref int offset) {
+        if (at.ArgCount != 1 || (at.Args[0] is AssignExpr)) {
+            return "`[FieldOffset]` takes exactly one non-negative integer byte offset";
+        }
+        long val = 0;
+        if (!StructLayoutDirective.TryEvalLayoutInt(at.Args[0], ref val) || val < 0L || val > 1073741824L) {
+            return "`[FieldOffset]` argument must be a non-negative integer constant";
+        }
+        offset = (int)val;
+        return "";
+    }
+
+    // 仅在布局异于默认（struct 默认 Sequential=0，class 默认 Auto=3，且无 Pack/Align/Size）时产出跨包哨兵串。
+    public static string EncodeStructLayoutSpec(Z42ClassType ct) {
+        if (ct == null) { return ""; }
+        int dflt = ct.IsStruct ? StructLayoutMode.Sequential : StructLayoutMode.Auto;
+        if (ct.LayoutKind == dflt && ct.LayoutPack == 0 && ct.LayoutAlign == 0 && ct.LayoutSize == 0) {
+            return "";
+        }
+        string head = ct.LayoutKind.ToString() + ":" + ct.LayoutPack.ToString()
+            + ":" + ct.LayoutAlign.ToString() + ":" + ct.LayoutSize.ToString();
+        if (ct.LayoutKind != StructLayoutMode.Explicit || ct.OwnFieldCount == 0) { return head; }
+        string tail = "";
+        for (int i = 0; i < ct.OwnFieldCount; i++) {
+            string fn = ct.OwnFieldNames[i];
+            FieldSymbol fs = ct.Fields.Get(fn) as FieldSymbol;
+            int off = (fs != null && fs.HasExplicitOffset) ? fs.ExplicitOffset : 0;
+            if (i > 0) { tail = tail + ","; }
+            tail = tail + fn + "=" + off.ToString();
+        }
+        return head + ":" + tail;
+    }
+
+    public static void ApplyStructLayoutSpec(Z42ClassType ct, string spec) {
+        if (spec == null || spec == "") {
+            ct.LayoutKind = ct.IsStruct ? StructLayoutMode.Sequential : StructLayoutMode.Auto;
+            return;
+        }
+        string[] parts = spec.Split(":");
+        if (parts.Length < 4) { return; }
+        ct.HasExplicitStructLayout = true;
+        ct.LayoutKind  = Convert.ToInt32(parts[0]);
+        ct.LayoutPack  = Convert.ToInt32(parts[1]);
+        ct.LayoutAlign = Convert.ToInt32(parts[2]);
+        ct.LayoutSize  = Convert.ToInt32(parts[3]);
+    }
+
+    public static bool LookupExplicitOffsetInSpec(string spec, string fieldName, ref int offset) {
+        if (spec == null || spec == "") { return false; }
+        string[] parts = spec.Split(":");
+        if (parts.Length < 5 || parts[4] == "") { return false; }
+        string[] items = parts[4].Split(",");
+        string prefix = fieldName + "=";
+        for (int i = 0; i < items.Length; i++) {
+            if (items[i].StartsWith(prefix)) {
+                offset = Convert.ToInt32(items[i].Substring(prefix.Length));
+                return true;
+            }
+        }
+        return false;
+    }
+}

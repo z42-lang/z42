@@ -58,3 +58,25 @@ public static class IrMustDispose {
         return false;
     }
 }
+
+// 非默认 `[StructLayout]` 跨包元数据哨兵：仅在布局异于类型默认（struct 非默认 Sequential、class 非默认 Auto，
+// 或指定了 Pack/Align/Size）时持久化 `"kind:pack:align:size[:off0,off1,...]"`，供导入端 `StructLayout` 精确复现内联尺寸与对齐。
+public static class IrStructLayout {
+    public static string Sentinel = "$StructLayout";
+    public static bool Has(IrAttrRef[] attrs, int count) {
+        int i = 0;
+        while (i < count) {
+            if (attrs[i] != null && attrs[i].TypeName == IrStructLayout.Sentinel) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+    public static string Spec(IrAttrRef[] attrs, int count) {
+        int i = 0;
+        while (i < count) {
+            if (attrs[i] != null && attrs[i].TypeName == IrStructLayout.Sentinel) { return attrs[i].FactoryFunc; }
+            i = i + 1;
+        }
+        return "";
+    }
+}

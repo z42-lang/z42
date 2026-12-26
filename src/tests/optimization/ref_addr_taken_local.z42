@@ -15,6 +15,18 @@ bool TryNum(int i, ref int v) {
     return false;
 }
 
+string MarkFlagOnce(string key, int val, ref int outVal, ref bool seen) {
+    int one = 1;
+    int prior = outVal + one;
+    if (key == "Size") {
+        if (seen) { return "duplicate:" + prior.ToString(); }
+        seen = true;
+        outVal = val;
+        return "";
+    }
+    return "unknown";
+}
+
 void Main() {
     // ① 字符串：每轮 `string s = ""` 必须真的执行
     string seen = "";
@@ -44,4 +56,13 @@ void Main() {
     TryFill(0, ref a);
     Assert.Equal("orig", t);
     Assert.Equal("first", a);
+
+    // ④ ref bool / ref int 形参先判读再单次赋常量：不得在编译期把入口形参折成该常量或消掉写回
+    bool seenSize = false;
+    int parsedSize = 10;
+    Assert.Equal("", MarkFlagOnce("Size", 24, ref parsedSize, ref seenSize));
+    Assert.True(seenSize);
+    Assert.Equal(24, parsedSize);
+    Assert.Equal("duplicate:25", MarkFlagOnce("Size", 32, ref parsedSize, ref seenSize));
+    Assert.Equal(24, parsedSize);
 }

@@ -189,6 +189,12 @@ c.Next();                                // 42
 > }
 > ```
 
+## 内存布局
+
+非静态 `class` 默认采用确定性的 `LayoutKind.Auto`：每一继承层新增的实例字段按对齐降序（同对齐档保持声明序）重排以消除填充空洞，派生类字段层接在基类布局之后。
+
+当需要固定声明序或特定重叠/填充布局时，可在类上标注 `[StructLayout]`（`Sequential`、`CUnion`、`Explicit`、`Auto` 及 `Pack`、`Align`、`Size`）与 `[FieldOffset(n)]`。其中 `CUnion` 仅允许在本层包含非托管值字段，`Explicit` 要求托管引用字段按 8 字节对齐且不与其他字段重叠。完整规则见[自定义 Attribute 与反射](attributes.md#控制内存布局structlayout-与-fieldoffset)。
+
 ## 相关
 
 - [静态成员与实例成员](static-members.md) / [泛型类型与静态字段](generic-types.md)

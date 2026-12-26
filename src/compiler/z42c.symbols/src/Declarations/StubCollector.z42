@@ -493,24 +493,32 @@ public sealed partial class StubCollector {
                         this._putClassStub(table, key, c, hasBase, baseName, baseRef, ifaces, ifc, needsMangle, file,
                                            dupNs);   // fix-type-ref-ns-collision
                     }
-                    // add-deprecated-directive：本地类级 `[Deprecated]`（任一碎片带即标记）。stub 已注册 → 回查设位。
-                    if (HandlerRegistry.HasDeprecated(cu.Decls[i])) {
-                        Z42ClassType ctd = table.ClassesByFqn.Get(declFqn) as Z42ClassType;
-                        if (ctd != null) { ctd.IsDeprecated = true; ctd.DeprecationMsg = HandlerRegistry.DeprecatedMsg(cu.Decls[i]); }
-                    }
-                    // add-record-value-semantics：本地类级 `[Record]`（class/struct）。stub 已注册 → 回查设位，
-                    // 供 OperatorEmitter 判定 record-class `==`/`!=` 脱糖成值 Equals。
-                    if (HandlerRegistry.HasRecord(cu.Decls[i])) {
-                        Z42ClassType ctr = table.ClassesByFqn.Get(declFqn) as Z42ClassType;
-                        if (ctr != null) { ctr.IsRecord = true; }
-                    }
-                    if (HandlerRegistry.HasMustDispose(cu.Decls[i])) {
-                        Z42ClassType ctm = table.ClassesByFqn.Get(declFqn) as Z42ClassType;
-                        if (ctm != null) { ctm.IsMustDispose = true; }
-                    }
+                    this._applyClassDeclDirectives(table, declFqn, cu.Decls[i], c);
                 }
             }
             i = i + 1;
+        }
+    }
+
+    private void _applyClassDeclDirectives(SymbolTable table, string declFqn, Decl rawDecl, ClassDecl c) {
+        Z42ClassType ct = table.ClassesByFqn.Get(declFqn) as Z42ClassType;
+        if (ct == null) { return; }
+        if (HandlerRegistry.HasDeprecated(rawDecl)) {
+            ct.IsDeprecated = true; ct.DeprecationMsg = HandlerRegistry.DeprecatedMsg(rawDecl);
+        }
+        if (HandlerRegistry.HasRecord(rawDecl)) { ct.IsRecord = true; }
+        if (HandlerRegistry.HasMustDispose(rawDecl)) { ct.IsMustDispose = true; }
+        if (Mod.Has(c.ModFlags, Mod.Static)) { return; }
+        int kind = 0; int pack = 0; int align = 0; int size = 0; Span sp = null;
+        if (HandlerRegistry.TryReadStructLayout(rawDecl, ref kind, ref pack, ref align, ref size, ref sp)) {
+            if (ct.HasExplicitStructLayout) {
+                this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed,
+                    "duplicate `[StructLayout]` on partial type `" + c.Name + "`", sp);
+            } else {
+                ct.HasExplicitStructLayout = true;
+                ct.LayoutKind = kind; ct.LayoutPack = pack; ct.LayoutAlign = align; ct.LayoutSize = size;
+                ct.LayoutSpan = sp;
+            }
         }
     }
 
@@ -537,6 +545,7 @@ public sealed partial class StubCollector {
         ct.BaseRef = baseRef;   // fix-inherited-typeparam-field-type：保住 `<...>`，供基类链型参代换
         ct.Namespace = ns;   // fix-type-ref-ns-collision：声明 ns（供 Fqn() + 限定名解析）
         ct.IsStruct = c.Kind == "struct";   // add-struct-value-semantics：值类型标志（`[Record] class` 仍是引用类型，IsStruct=false）
+        ct.LayoutKind = ct.IsStruct ? StructLayoutMode.Sequential : StructLayoutMode.Auto;
         ct.IsSealed = Mod.Has(c.ModFlags, Mod.Sealed);   // impl-sealed-semantics-devirt：本地 sealed class
         ct.IsAbstract = Mod.Has(c.ModFlags, Mod.Abstract);   // add-internal-hierarchy-exhaustiveness：本地 abstract class（封闭层次穷尽性排除不可实例化类）
         ct.Visibility = DeclFacts.classVis(c.ModFlags, c.Name.IndexOf('+') >= 0);   // enforce-class-access：位置默认（嵌套→private / 顶层→internal，显式优先）

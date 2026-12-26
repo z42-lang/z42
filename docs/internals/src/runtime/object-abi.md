@@ -218,15 +218,15 @@ ObjectHeader {
 
 实例字段按**字节布局**存放在对象头之后的字段区（`ScriptObject::cells()`），布局由加载期组合出的 `ObjectLayout`
 （[object/types/layout.rs](https://github.com/z42-lang/z42/blob/main/src/runtime/src/object/types/layout.rs) 的 `compose_object_layout`）决定，`alloc` 时定长。
-编译器的对象布局给每个引用字段留 8 B、每个基元字段按自身宽度对齐（`StructLayout._alignOf`），运行时照单使用，**不改字节码格式**。
+编译器的实例布局引擎（`StructLayout`）统一服务 `struct`（默认 `Sequential`）与非静态 `class`（默认 `Auto`），并支持 `[StructLayout]`（`Sequential` / `CUnion` / `Explicit` / `Auto` + `Pack` / `Align` / `Size`）与 `[FieldOffset]`；编译器按排布策略在编译期算出每个字段的精确偏移与本层 `Size` / `Align` 写入类型描述符，运行时 `compose_object_layout` 与 `StructTypeLayout` 直接消费编译器交付的偏移，**不重新按顺序推导覆盖**。
 每个直接字段落在一种**单元**里（`FieldAccess::cell()` → `FieldCell`）：
 
 | 单元 | 哪些字段 | 位置与宽度 | 读 / 写 |
 |---|---|---|---|
-| 基元 `Prim` | `int` / `long` / `double` / `bool` / `char` … | `bytes` 的组合偏移，声明宽度 | 同宽 relaxed 原子 |
+| 基元 `Prim` | `int` / `long` / `double` / `bool` / `char` … | `bytes` 的组合偏移，声明宽度 | 自然对齐走同宽 relaxed 原子；`Pack` / `[FieldOffset]` 非自然对齐走 `Cells` 分块原子拼装 |
 | 引用字 `Ref` | `string`、类、数组、接口、`object`、委托 | `bytes` 的组合偏移，8 B（`ObjectLayout.ref_cells`） | release 写 / acquire 读 |
 | 型参 `TypeParam` | 型参字段（`T F;`、`T? F;`） | 标签字在组合偏移（`ObjectLayout.tparam_cells`），负载字追加在编译器布局之后，各 8 B | 标签字 release 写 / acquire 读，负载字 relaxed |
-| struct 根 `Struct` | 内联值 struct 字段 | 独立 blob 的布局原样摊在 `bytes`：基元叶子 + 引用叶子的引用字（`ObjectLayout.ref_cells`） | `StructFieldGetPrim` / `SetPrim` |
+| struct 根 `Struct` | 内联值 struct 字段 | 独立 blob 的布局原样摊在 `bytes`：基元叶子 + 引用叶子的引用字（`ObjectLayout.ref_cells`） | `StructFieldGetPrim` / `SetPrim`（重叠布局整体拷贝走 `__struct_copy_region`） |
 
 **引用字**（[object/value/ref_word.rs](https://github.com/z42-lang/z42/blob/main/src/runtime/src/object/value/ref_word.rs)）是自描述的：
 低 3 位记种类，其余位是句柄原始位（`ObjRef` / `ArrRef::to_tagged_bits`、`VarGcRef::to_bits`，块头 8 字节对齐，低 3 位恒为 0），
@@ -251,6 +251,7 @@ ObjectHeader {
 - **堆上的值 struct 只有一种布局**（[object/value/struct_blob.rs](https://github.com/z42-lang/z42/blob/main/src/runtime/src/object/value/struct_blob.rs)）：
   装箱 struct 的整个 payload、对象里内联的 struct 字段、`struct[]` 的每个元素都是编译器的 struct 布局（`StructTypeLayout`），
   引用叶子是编译器给它留的 8 B 槽里的引用字。于是内联 struct 与独立 blob 逐字节同布局，偏移只有一套。
+  当 `CUnion` 或 `Explicit` 产生字段区间重叠时（编译期已禁止任何引用或型参字段参与），内联子块拷贝走原始字节区间复制（`__struct_copy_region`）而非逐字段读写，且 `ValueType.Equals` / `GetHashCode` 关闭 IEEE-754 浮点规范化、直接按字节载荷工作，防止对整型活跃变体误按 `NaN`/`-0.0` 折叠位模式。
   帧 arena（`StructRef`）是寄存器侧的形态：`bytes` + 按 `ref_offsets` 顺序的 16 B `Value`（arena 是 GC 根）；
   `struct_blob::read` / `write` 在两种形态之间转换（读出时引用槽清零，快照里从不带句柄位；写入时每个引用叶子经引用字写原语，
   SATB 记旧字，装不进 8 B 的值装箱，落下的引用交给调用方的写屏障）。

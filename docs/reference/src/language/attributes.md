@@ -201,6 +201,53 @@ public sealed class LeaseGuard : IDisposable {
 - 任何裸丢弃、非 `using` 变量绑定、存入字段 / 容器 / 泛型实参、传参、擦除转型或闭包捕获均报 [`E0513`](../appendix/error-codes.md)。
 - `MustDispose` 是编译器内建指令名，不需要 `using`，也不合成运行期反射实例。
 
+## 控制内存布局：`[StructLayout]` 与 `[FieldOffset]`
+
+贴在 `struct` 或非静态 `class` 上，控制该类型本层直接实例字段（含自动属性后备存储）在内存中的字节排布：
+
+```z42
+using Std.Runtime.InteropServices;
+
+[StructLayout(LayoutKind.Sequential, Pack = 1)]
+public struct PackedHeader {
+    public byte Tag;
+    public int Length;    // 偏移 1，总大小 5
+}
+
+[StructLayout(LayoutKind.CUnion)]
+public struct ScalarBits {
+    public long I64;      // 偏移 0
+    public double F64;    // 偏移 0
+    public int Lo32;      // 偏移 0
+}
+
+[StructLayout(LayoutKind.Explicit, Size = 16, Align = 16)]
+public struct PacketSlot {
+    [FieldOffset(0)] public int Kind;
+    [FieldOffset(4)] public int Flags;
+    [FieldOffset(8)] public double Value;
+}
+```
+
+### 布局种类（`Std.Runtime.InteropServices.LayoutKind`）
+
+| 枚举项 | 排布规则 | 默认适用载体 |
+|---|---|---|
+| `LayoutKind.Sequential` | 按字段声明顺序依次排布，遵循字段自然对齐（或 `Pack` 上限） | `struct` 默认 |
+| `LayoutKind.Auto` | 按对齐降序（`64 -> 32 -> 16 -> 8 -> 4 -> 2 -> 1`）重排，同对齐档保持声明序以消除填充空洞 | 非静态 `class` 默认 |
+| `LayoutKind.CUnion` | C `union` 排布：本层所有直接实例字段起始偏移均为 `0`，总大小取最大字段尺寸按类型对齐取整 | 需显式标注 |
+| `LayoutKind.Explicit` | 显式偏移排布：本层每个直接实例字段（及自动属性）均须标注 `[FieldOffset(n)]`（`n >= 0`） | 需显式标注 |
+
+### 命名参数与约束
+
+- `Pack`：字段对齐上限，允许 `{0, 1, 2, 4, 8, 16}`（`0` 表示不限制，使用字段自然对齐）。
+- `Align`：类型整体最小对齐要求，允许 `0` 或 `1..=64` 之间的 2 的幂（最终对齐取 `max(自然/Pack 对齐, Align)`）。
+- `Size`：类型本层的最小字节总大小（`>= 0`）。若 `Size > 0`，当 `Size` 小于字段排布所需的自然字节数时报 [`E0922`](../appendix/error-codes.md)；对无字段的 `struct` 指定 `Size > 0` 可声明固定字节宽度的不透明块。
+- **继承与分层**：`class` 的布局控制作用于本类新增的直接实例字段层；派生类的字段层接在基类布局之后（基类段按 8 字节边界向上取整后叠加派生类本层偏移）。
+- **GC 类型安全**：`LayoutKind.CUnion` 与 `LayoutKind.Explicit` 不可用于泛型类型；`CUnion` 的本层直接字段不得包含托管引用类型或内含引用的嵌套 `struct`；`Explicit` 允许非托管值字段任意重叠，也允许包含托管引用字段，但每个托管引用槽位必须按 8 字节对齐且不得与任何其他字段重叠；含托管引用或类型参数的类型不得指定非零 `Pack < 8`（违者均报 [`E0922`](../appendix/error-codes.md)）。
+- **错误码**：指令落点、参数名称或常量取值非法、`[FieldOffset]` 与 `LayoutKind.Explicit` 不配对或重复标注（含 `partial` 多分片）报 [`E0921`](../appendix/error-codes.md)；违反引用重叠/对齐禁令、`Pack < 8` 约束或 `Size` 尺寸/对齐倍数约束报 [`E0922`](../appendix/error-codes.md)。
+- `StructLayout` 与 `FieldOffset` 是编译器内建指令名，不需要为特性名本身写 `using`（首参写 `LayoutKind.*`，可带或不带 `Std.Runtime.InteropServices.` 限定前缀）。
+
 ## 编译期 caller 宏
 
 对齐 C# 的 `[CallerMemberName]` / `[CallerLineNumber]` / `[CallerFilePath]`——四个内建的编译期宏，

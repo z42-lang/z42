@@ -1,0 +1,165 @@
+// `StructLayout` 的统一内存布局排布引擎：覆盖 `Sequential` / `CUnion` / `Explicit` / `Auto` 与 `Pack` / `Align` / `Size`。
+//
+// 不变量：
+//   · `FieldNames` / `FieldOffsets` / `FieldSizes` / `FieldKinds` 始终保持**字段声明顺序** `0..FieldCount`，
+//     与 `IrClassDesc.Fields` / `TypeDesc.fields` 下标严格平行；`Auto` 重排只改变 `FieldOffsets[i]` 的数值，不改变槽位下标。
+//   · `RefLeafOffsets` / `RefLeafKinds` 始终按字节偏移升序排列。
+namespace Z42.Symbols;
+
+using Z42.IR;
+
+public sealed partial class StructLayout {
+
+    private StructLayoutInfo _computeWithSpec(string typeName, StructFieldsDef def, StrMap subst, bool isObj) {
+        StructLayoutInfo info = new StructLayoutInfo(typeName);
+        int n = def.FieldCount;
+        string[] ftypes = new string[n];
+        int[] coarseKinds = new int[n];
+        int[] fieldKinds  = new int[n];
+        int[] sizes       = new int[n];
+        int[] effAligns   = new int[n];
+        StructLayoutInfo[] nesteds = new StructLayoutInfo[n];
+        this._measureFields(def, subst, isObj, ftypes, coarseKinds, fieldKinds, sizes, effAligns, nesteds, info);
+
+        int[] offsets = new int[n];
+        int maxAlign = 1;
+        int endExtent = StructLayout._placeFields(def, sizes, effAligns, offsets, ref maxAlign);
+        if (def.LayoutAlign > maxAlign) { maxAlign = def.LayoutAlign; }
+
+        for (int i = 0; i < n; i++) {
+            info.AddField(def.FieldNames[i], offsets[i], sizes[i], fieldKinds[i], ftypes[i]);
+            if (coarseKinds[i] == StructLeafKind.Struct) {
+                StructLayoutInfo nested = nesteds[i];
+                for (int k = 0; k < nested.RefLeafCount; k++) {
+                    info.AddRefLeaf(offsets[i] + nested.RefLeafOffsets[k], nested.RefLeafKinds[k]);
+                }
+            } else if (StructLeafKind.IsRef(coarseKinds[i])) {
+                info.AddRefLeaf(offsets[i], coarseKinds[i]);
+            }
+        }
+        StructLayout._sortRefLeaves(info);
+        info.Align = maxAlign;
+        info.HasExplicitSize = def.LayoutSize > 0;
+        info.Size = def.LayoutSize > endExtent ? def.LayoutSize : StructLayout._alignUp(endExtent, maxAlign);
+        info.HasOverlappingFields = StructLayout._detectOverlap(offsets, sizes, n);
+        info.NeedsRawRegionCopy = info.HasOverlappingFields || info.HasExplicitSize
+            || def.LayoutKind == StructLayoutMode.CUnion || def.LayoutKind == StructLayoutMode.Explicit;
+        return info;
+    }
+
+    private void _measureFields(StructFieldsDef def, StrMap subst, bool isObj,
+                                string[] ftypes, int[] coarseKinds, int[] fieldKinds,
+                                int[] sizes, int[] effAligns, StructLayoutInfo[] nesteds,
+                                StructLayoutInfo info) {
+        for (int i = 0; i < def.FieldCount; i++) {
+            string ftype = StructLayout._substFieldTypeName(def.FieldTypeNames[i], subst, this._hasDependentUnionMembers);
+            ftypes[i] = ftype;
+            int kind = this._kindOf(ftype);
+            coarseKinds[i] = kind;
+            int fkind = (isObj && kind == StructLeafKind.GcRef) ? this._refineDirectRefKind(ftype) : kind;
+            fieldKinds[i] = fkind;
+            int sz = 0; int al = 1;
+            if (kind == StructLeafKind.Struct) {
+                StructLayoutInfo nested = this.LayoutOf(ftype);
+                nesteds[i] = nested;
+                if (!isObj && nested.HasTaggedReferences) { info.HasTaggedReferences = true; }
+                sz = nested.Size;
+                al = nested.Align > 0 ? nested.Align : 1;
+            } else {
+                sz = isObj ? this._objSizeOf(ftype, kind) : StructLayout.LeafSize(ftype, kind);
+                al = this._alignOf(kind, sz);
+            }
+            if (def.LayoutPack > 0 && def.LayoutPack < al && !StructLeafKind.IsRef(kind)) {
+                if (kind != StructLeafKind.Struct || (nesteds[i].RefLeafCount == 0 && !nesteds[i].HasTaggedReferences)) {
+                    al = def.LayoutPack;
+                }
+            }
+            sizes[i] = sz;
+            effAligns[i] = al;
+        }
+    }
+
+    private static int _placeFields(StructFieldsDef def, int[] sizes, int[] effAligns,
+                                    int[] offsets, ref int maxAlign) {
+        int n = def.FieldCount;
+        maxAlign = 1;
+        for (int i = 0; i < n; i++) {
+            if (effAligns[i] > maxAlign) { maxAlign = effAligns[i]; }
+        }
+        if (def.LayoutKind == StructLayoutMode.CUnion) {
+            int maxSize = 0;
+            for (int i = 0; i < n; i++) {
+                offsets[i] = 0;
+                if (sizes[i] > maxSize) { maxSize = sizes[i]; }
+            }
+            return maxSize;
+        }
+        if (def.LayoutKind == StructLayoutMode.Explicit) {
+            int maxEnd = 0;
+            for (int i = 0; i < n; i++) {
+                int off = (i < def.FieldExplicitOffsets.Length && def.FieldExplicitOffsets[i] >= 0)
+                    ? def.FieldExplicitOffsets[i] : 0;
+                offsets[i] = off;
+                if (off + sizes[i] > maxEnd) { maxEnd = off + sizes[i]; }
+            }
+            return maxEnd;
+        }
+        if (def.LayoutKind == StructLayoutMode.Auto) {
+            return StructLayout._placeAuto(sizes, effAligns, offsets, n);
+        }
+        int cur = 0;
+        for (int i = 0; i < n; i++) {
+            cur = StructLayout._alignUp(cur, effAligns[i]);
+            offsets[i] = cur;
+            cur = cur + sizes[i];
+        }
+        return cur;
+    }
+
+    // 确定性紧凑排布：按对齐降序（64→32→16→8→4→2→1），同对齐桶内严格保持字段声明序。
+    private static int _placeAuto(int[] sizes, int[] effAligns, int[] offsets, int n) {
+        bool[] placed = new bool[n];
+        int cur = 0;
+        int bucket = 64;
+        while (bucket >= 1) {
+            for (int i = 0; i < n; i++) {
+                if (!placed[i] && effAligns[i] >= bucket) {
+                    cur = StructLayout._alignUp(cur, effAligns[i]);
+                    offsets[i] = cur;
+                    cur = cur + sizes[i];
+                    placed[i] = true;
+                }
+            }
+            bucket = bucket / 2;
+        }
+        return cur;
+    }
+
+    private static void _sortRefLeaves(StructLayoutInfo info) {
+        for (int i = 1; i < info.RefLeafCount; i++) {
+            int off = info.RefLeafOffsets[i];
+            int knd = info.RefLeafKinds[i];
+            int j = i - 1;
+            while (j >= 0 && info.RefLeafOffsets[j] > off) {
+                info.RefLeafOffsets[j + 1] = info.RefLeafOffsets[j];
+                info.RefLeafKinds[j + 1] = info.RefLeafKinds[j];
+                j = j - 1;
+            }
+            info.RefLeafOffsets[j + 1] = off;
+            info.RefLeafKinds[j + 1] = knd;
+        }
+    }
+
+    private static bool _detectOverlap(int[] offsets, int[] sizes, int n) {
+        for (int i = 0; i < n; i++) {
+            if (sizes[i] <= 0) { continue; }
+            int s0 = offsets[i]; int e0 = s0 + sizes[i];
+            for (int j = i + 1; j < n; j++) {
+                if (sizes[j] <= 0) { continue; }
+                int s1 = offsets[j]; int e1 = s1 + sizes[j];
+                if (s0 < e1 && s1 < e0) { return true; }
+            }
+        }
+        return false;
+    }
+}
