@@ -2298,6 +2298,7 @@ name = "z42-zpkg"
 version = "0.9.0"
 dependencies = [
  "anyhow",
+ "indexmap",
  "memmap2",
  "rustc-hash 2.1.3",
 ]

@@ -5,9 +5,10 @@ use parking_lot::{Condvar, Mutex};
 use std::cmp::Ordering as CmpOrdering;
 use std::sync::{
     atomic::{AtomicBool, AtomicI64, Ordering},
-    Arc, OnceLock, Weak,
+    Arc, Weak,
 };
-use std::time::{Duration, Instant};
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Duration;
 
 /// A deadline and its numeric target IDs belong to the same scheduler. Never
 /// accept the queue and dispatch target as separate arguments at call sites.
@@ -47,11 +48,10 @@ pub(super) trait TimerTarget: Sized + Send + Sync + 'static {
 }
 
 /// Monotonic nanoseconds elapsed since process-wide timer origin (`>= 1`; `0` = no deadline).
+#[inline]
 pub(crate) fn monotonic_ns() -> i64 {
-    static ORIGIN: OnceLock<Instant> = OnceLock::new();
-    let origin = ORIGIN.get_or_init(Instant::now);
-    let nanos = origin.elapsed().as_nanos();
-    let clamped = nanos.min((i64::MAX - 1) as u128) as i64;
+    let nanos = crate::pal::time::monotonic_ns();
+    let clamped = nanos.min((i64::MAX - 1) as u64) as i64;
     clamped.saturating_add(1)
 }
 
@@ -66,6 +66,10 @@ pub(super) enum TimerAction {
     /// Trigger `CancellationSource.CancelAfter(ms)`.
     CancelNode {
         node_id: u64,
+    },
+    /// Complete a native timer-backed `Task.Delay(ms)` directly on timer expiry.
+    CompleteDelayTask {
+        task_id: u64,
     },
 }
 

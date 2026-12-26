@@ -73,7 +73,7 @@ fn pending_module_init_owns_the_static_fields_of_its_types() {
     });
     let owned: FxHashSet<String> = ["Demo.MiPending.Counter", "Demo.MiPending.Ping$0"]
         .iter().map(|s| s.to_string()).collect();
-    r.register_module_init(&m, owned);
+    r.register_module_init(&m, Arc::new(owned));
     let init = "Demo.MiPending.$Module";
     assert!(r.pending_module_owns(init, "Demo.MiPending.Counter"), "类型");
     assert!(r.pending_module_owns(init, "Demo.MiPending.Ping$0"), "函数");
@@ -81,6 +81,42 @@ fn pending_module_init_owns_the_static_fields_of_its_types() {
     assert!(r.pending_module_owns(init, "Demo.MiPending.Counter.Get$1"), "静态方法：同上");
     assert!(!r.pending_module_owns(init, "Demo.MiPendingOther.Value"), "别的包的静态字段");
     assert!(!r.pending_module_owns("Demo.Other.$Module", "Demo.MiPending.Counter.Value"), "别的包的初始化器");
+}
+
+#[test]
+fn package_initializers_share_symbols_and_keep_the_first_registration() {
+    use crate::object::{TypeDesc, TypeDescCold, tokens::TypeId};
+
+    let vm = crate::vm::VmContext::new();
+    vm.loader().install_lazy_loader(None, 0);
+    let types = ["A.$Module", "B.$Module"].into_iter().map(|name| {
+        let desc = Arc::new(TypeDesc {
+            name: name.into(), base_name: None, id: TypeId::UNRESOLVED,
+            class_flags: 0, visibility: 0, fields: vec![], field_index: Default::default(),
+            vtable: vec![], vtable_index: Default::default(),
+            cold: Some(Box::new(TypeDescCold {
+                cctor_func: Some(format!("{name}.Run$0").into()), ..Default::default()
+            })),
+        });
+        (name.to_string(), desc)
+    }).collect();
+    let registry = &vm.core().runtime().cctors;
+    vm.loader().seed_lazy_loader_types(&types, &["Sibling.Call$0".into()]);
+    let epoch = registry.barrier_epoch();
+    vm.loader().seed_lazy_loader_types(&types, &["Later.Call$0".into()]);
+    assert_eq!(registry.barrier_epoch(), epoch);
+    assert!(!registry.pending_module_owns("A.$Module", "Later.Call$0"));
+    {
+        let entries = registry.module_inits.lock().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert!(Arc::ptr_eq(&entries[0].owned, &entries[1].owned));
+    }
+    registry.finish("A.$Module", Some("boom".into()));
+    registry.finish("B.$Module", None);
+    registry.refresh_module_pending();
+    assert_eq!(registry.failed_module_owning("Sibling.Call$0").unwrap().name, "A.$Module");
+    assert!(registry.failed_module_owning("A.Unrelated$0").is_none());
+    assert!(registry.failed_module_owning("Later.Call$0").is_none());
 }
 
 #[test]
@@ -278,7 +314,7 @@ fn barrier_epoch_moves_on_every_invalidating_event() {
         vtable_index: crate::zpkg::NameIndex::new(), cold: None,
         id: crate::object::tokens::TypeId::UNRESOLVED,
     });
-    assert!(moved(&|| r.register_module_init(&m, FxHashSet::default())), "a package initializer registered");
+    assert!(moved(&|| r.register_module_init(&m, Arc::default())), "a package initializer registered");
     r.register("Demo.$Module", "Demo.$Module.$init");
     assert!(claim(&r, "Demo.$Module").unwrap().is_some());
     r.finish("Demo.$Module", Some("boom".to_string()));
@@ -314,7 +350,7 @@ fn static_field_barrier_records_only_a_settled_verdict() {
         vtable_index: crate::zpkg::NameIndex::new(), cold: None,
         id: crate::object::tokens::TypeId::UNRESOLVED,
     });
-    ctx.core.runtime.cctors.register_module_init(&m, FxHashSet::default());
+    ctx.core.runtime.cctors.register_module_init(&m, Arc::default());
     ctx.core.runtime.cctors.register("Demo.$Module", "Demo.$Module.$init");
     assert!(claim(&ctx.core.runtime.cctors, "Demo.$Module").unwrap().is_some());
     assert!(ctx.initialization().ensure_static_field_init("Demo.Holder.Count", Some(id.0)).is_ok());
@@ -346,6 +382,6 @@ fn callee_barrier_settled_tracks_the_same_events_as_the_epoch() {
         vtable_index: crate::zpkg::NameIndex::new(), cold: None,
         id: crate::object::tokens::TypeId::UNRESOLVED,
     });
-    ctx.core.runtime.cctors.register_module_init(&m, FxHashSet::default());
+    ctx.core.runtime.cctors.register_module_init(&m, Arc::default());
     assert!(!ctx.initialization().callee_barrier_settled(&owner));
 }

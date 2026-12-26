@@ -42,6 +42,10 @@ public class MemoryStream : Stream {
 
     // ── 读 ─────────────────────────────────────────────────────
 
+    internal override int RemainingReadHint() {
+        return this._position < this._length ? this._length - this._position : 0;
+    }
+
     /// 从当前位置填充 buffer[offset..offset+count]，返回实际读到的字节数，0 = EOF。
     public override int Read(byte[] buffer, int offset, int count) {
         if (this._buffer == null) throw new InvalidOperationException("MemoryStream: stream is closed");

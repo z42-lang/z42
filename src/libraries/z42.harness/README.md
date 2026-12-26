@@ -15,6 +15,7 @@ attribute 的写法见 `docs/reference/`。
 |------|------|
 | 捕获 console 输出 | `TestIO.captureStdout` / `captureStderr` / `captureBoth`（`src/TestIO.z42`） |
 | 基准测量 | `Bencher.iter` / `iterValue` / `printSummary` / `Min·Max·Median·Mean·StdDev·Total·Samples` / `Bencher.fixed·adaptive`（`src/Bencher.z42`）；防优化沉点 `Std.GC.KeepAlive`（core） |
+| 堆分配计数 | `Bencher.countAllocations` 单次执行回调，独立于计时采样 |
 | 命令式 runner（无 lambda） | `TestRunner.Begin` / `Fail` / `Summary`（`src/TestRunner.z42`） |
 | bench 摘要解析 | `BenchStats.parse`（`Bencher.printSummary` 输出行的反向解析；执行器据此写 `bench_stats`） |
 | 测试 attribute | `[Test]` / `[Benchmark]` / `[Setup]` / `[Teardown]` / `[Skip]` / `[Ignore]` / `[Timeout]` / `[ShouldThrow<E>]`（+ `IExpectsException`）（`src/TestAttributes.z42`）|

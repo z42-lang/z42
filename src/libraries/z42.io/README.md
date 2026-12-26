@@ -14,6 +14,11 @@
 `TextReader`/`TextWriter` 体系、`Std.IO.Binary.BinaryReader`/`BinaryWriter`、`Process`/`ProcessHandle`/`Stdio`、
 `Signals`/`SignalKind`、`Ansi`。通用缓冲区复用由 [`z42.collections`](../z42.collections/README.md) 的 `Std.Collections.ArrayPool<T>` 提供。
 
+`Stream.ReadAllBytes(maxBytes)` 从当前位置读到 EOF，每次最多请求 4 KiB。超过上限时多消费一个字节并抛
+`IOException`。`MemoryStream` 按剩余内容和上限中的较小值预分配，实际长度仍由 `Read` 决定。
+其他流无需提供长度或位置。未知长度流读满首块后复用至多 4 KiB 的缓冲区，遇到短读继续填充，
+确认 EOF 后按实际尾块长度扩容。返回的数组独立于内存流的底层数据。
+
 ## 核心文件
 
 | 文件 | 类型 | 职责 |

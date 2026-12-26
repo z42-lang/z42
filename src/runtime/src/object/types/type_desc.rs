@@ -29,17 +29,14 @@ pub struct TypeDesc {
     /// until [`crate::metadata::types::try_fixup_inheritance`] runs at
     /// lazy-load time, which rebuilds this vector to include inherited slots.
     pub fields: Vec<FieldSlot>,
-    /// `field_name → slot index` — linear scan (review.md C4 P1:
-    /// `NameIndex` replaces `HashMap<String, usize>` because typical class
-    /// field counts ≤16, where `Vec<(Box<str>, usize)>` scan beats hash +
-    /// string compare). Same cross-zpkg fixup semantics as `fields`.
+    /// Field name to slot. Rebuilt with `fields` during cross-package fixup.
+    /// NameIndex selects a linear scan or an ordered map according to width.
     pub field_index: crate::zpkg::NameIndex,
     /// Virtual method table: slot → (simple_method_name, qualified_func_name).
     /// Derived class overrides replace base entries at the same slot index.
     /// Same cross-zpkg fixup semantics as `fields`.
     pub vtable: Vec<(String, String)>,
-    /// `method_name → vtable slot index` — linear scan (review.md C5 P1).
-    /// Same rationale as `field_index`.
+    /// Method names and interface aliases can refer to the same vtable slot.
     pub vtable_index: crate::zpkg::NameIndex,
     /// add-reflection-type-flags (zbc 1.12): class-shape flags byte
     /// (`bytecode::CLASS_FLAG_*` — abstract/sealed/struct/record). Reflection

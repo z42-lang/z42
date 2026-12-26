@@ -527,6 +527,36 @@ try {
 若预算不足且已入队的节点中没有目标，返回 `["Truncated"]`。没有可达路径或状态不为
 `Unloading` 时返回空数组。清除引用后仍需等待 GC，用 `GetUnloadDiagnostics` 确认回收。
 
+### 结构化卸载报告
+
+宿主和调试器可以调用 `AssemblyLoadContext.GetUnloadReport(id, maxPaths = 16, maxNodes = 100000)`。
+例如，下面按请求方的上下文编号查找它对共享契约的绑定。调用者只需保存两个上下文的编号。
+
+```z42
+var report = AssemblyLoadContext.GetUnloadReport(contractId);
+foreach (var path in report.Paths) {
+    foreach (var step in path.Steps) {
+        var source = step.Source;
+        var target = step.Target;
+        if (source != null && target != null && source.ContextId == clientId) {
+            Console.WriteLine(source.ContextName + " uses " + target.PackageName + " " + target.PackageVersion);
+        }
+    }
+}
+```
+
+| 成员 | 含义 |
+|---|---|
+| `UnloadReport.Paths` | 每个来源的一条最短路径。目标不在卸载中或没有找到路径时为空 |
+| `UnloadReport.IsTruncated` | 路径或节点预算不足。已返回的路径仍有效，此时不能凭空数组判断已无引用 |
+| `UnloadPath.Steps` / `Reason` | 从根到目标的步骤，以及目标保留上下文的原因，如 `Assembly`、`Instance` |
+| `UnloadStep.Kind` / `Name` | 引用类别和名称。依赖的名称为清单文件名，字段的名称包含声明类型，只有类别时名称为空串 |
+| `UnloadStep.Source` / `Target` | `Dependency` 给出请求方和提供方。插件的 `StaticField` 仅给出所属程序集，其他步骤均为空 |
+| `UnloadAssembly` | `ContextId`、`ContextName`、`AssemblyId`、`PackageName`、`PackageVersion`。缺少清单信息时相应字符串为空 |
+
+查询和 `GetUnloadPaths` 使用相同的遍历与正数预算。两次调用各自观察当时的引用图。
+报告不含插件句柄，可以在清除宿主引用和 GC 回收后继续读取。需要确认回收状态时查询 `GetUnloadDiagnostics(id)`。
+
 ### 多个引用来源与缓存清理
 
 `GetUnloadPaths(id, maxPaths = 16, maxNodes = 100000)` 返回字符串数组，每条文本用

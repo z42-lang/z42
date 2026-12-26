@@ -1,18 +1,9 @@
-/// Core library — native function implementations backing the z42 standard library.
-///
-/// Provider descriptors are assembled in corelib::builtin_registry.
-/// Every builtin is reachable through the `BUILTINS` table (`crate::corelib::builtin_registry`): the
-/// engines call `exec::call::builtin_dispatch::invoke_builtin` (interp `Instruction::Builtin`, JIT `jit_builtin`, and
-/// the `[Native]` wrapper short-circuit of both — `exec::call::forward`), reading the
-/// arguments in place from the caller's registers; callers that hold the arguments as a
-/// slice use `exec::call::builtin_dispatch::exec_builtin`. A builtin is a typed Rust function (builtin ABI v2,
-/// `exec::call::builtin_abi`) — arguments and errors are typed by its Rust signature.
-///
-/// Submodules are organised by functional category (≈ CoreCLR `classlibnative/`):
-///   `core`        — values, reflection, threading, diagnostics, and basic builtins
-///   `io`          — console, TestIO sinks, filesystem, and shared byte buffers
-///   `os`          — processes, platform capabilities, and system queries
-
+//! Native implementations backing the standard library.
+//!
+//! `builtin_registry` groups typed Rust descriptors by provider. The VM pairs
+//! the builtin name catalog with its execution table. Engines dispatch bare
+//! calls through `invoke_builtin`; slice callers use `exec_builtin`. Qualified
+//! module calls use `invoke_module` and retain the provider name.
 mod resource_registry;
 pub(crate) mod application;
 pub(crate) mod core;

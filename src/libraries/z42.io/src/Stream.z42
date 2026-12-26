@@ -101,7 +101,10 @@ public class Stream : IDisposable {
 
     // ── 便利方法（组合在 Read / Write 之上）─────────────────
 
-    /// 读到 EOF 为止，返回精确长度的新 byte[]（内部按 4 KB 分块累积）。
+    // 只供预分配使用。普通流未知剩余长度，不查询可能阻塞或不受支持的 Length / Position。
+    internal virtual int RemainingReadHint() { return -1; }
+
+    /// 读到 EOF 为止，返回精确长度的新 byte[]，单次最多请求 4 KiB。
     public byte[] ReadAllBytes() {
         return this.ReadAllBytes(Int32.MaxValue);
     }
@@ -116,27 +119,48 @@ public class Stream : IDisposable {
         if (maxBytes < 0) {
             throw new ArgumentException("ReadAllBytes: maxBytes must be non-negative");
         }
-        int capacity = maxBytes < 4096 ? maxBytes : 4096;
-        byte[] buf = new byte[capacity > 0 ? capacity : 1];
-        byte[] acc = new byte[capacity];
+        int hint = this.RemainingReadHint();
+        int capacity = hint < 0 ? 4096 : hint;
+        byte[] acc = new byte[capacity < maxBytes ? capacity : maxBytes];
+        byte[] spill = null;
         int total = 0;
         while (true) {
+            int space = acc.Length - total;
+            // 首块和有长度提示的流直接填充。未知长度流扩容后复用固定小块，避免把大数组交给底层流。
+            if (space > 0 && (hint >= 0 || spill == null)) {
+                int n = this.Read(acc, total, space < 4096 ? space : 4096);
+                if (n <= 0) { break; }
+                total = total + n;
+                continue;
+            }
+            // 先比较再加一，即使上限为 int.MaxValue 也不会溢出。
             int remaining = maxBytes - total;
-            int request = remaining < buf.Length ? remaining + 1 : buf.Length;
-            int n = this.Read(buf, 0, request);
-            if (n <= 0) { break; }
-            if (n > remaining) {
+            int request = remaining < 4096 ? remaining + 1 : 4096;
+            if (hint >= 0) { request = 1; }
+            if (spill == null) { spill = new byte[request]; }
+            int extra = this.Read(spill, 0, request);
+            if (extra <= 0) { break; }
+            // 短读不代表 EOF。先填满探测块或确认读完，避免末尾不足一块时翻倍后又裁剪。
+            while (extra < request) {
+                int more = this.Read(spill, extra, request - extra);
+                if (more <= 0) { break; }
+                extra += more;
+            }
+            if (extra > remaining) {
                 throw new IOException("ReadAllBytes: input exceeds " + maxBytes.ToString() + " bytes");
             }
-            if (total + n > acc.Length) {
-                // 每次至多增加一块，翻倍已足够。先比较再乘，避免接近 int 上限时溢出。
-                int newCap = acc.Length > maxBytes / 2 ? maxBytes : acc.Length * 2;
+            if (extra > space) {
+                // 确认 EOF 后一次分配到位，否则按上限饱和翻倍。
+                int newCap = total > maxBytes / 2 ? maxBytes : total * 2;
+                if (newCap == 0) { newCap = maxBytes < 4096 ? maxBytes : 4096; }
+                if (extra < request) { newCap = total + extra; }
                 byte[] grown = new byte[newCap];
-                Array.CopyRange(acc, 0, grown, 0, total);
+                if (total > 0) { Array.CopyRange(acc, 0, grown, 0, total); }
                 acc = grown;
             }
-            Array.CopyRange(buf, 0, acc, total, n);
-            total = total + n;
+            Array.CopyRange(spill, 0, acc, total, extra);
+            total = total + extra;
+            if (extra < request) { break; }
         }
         if (total == acc.Length) { return acc; }
         byte[] result = new byte[total];

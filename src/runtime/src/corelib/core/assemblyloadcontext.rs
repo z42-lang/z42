@@ -273,11 +273,24 @@ pub(crate) mod typed {
         Ok(())
     }
 
-    #[builtin(name = "__lctx_paths")]
-    pub(crate) fn paths(ctx: &VmContext, id: i64, max_paths: i64, max_nodes: i64) -> Result<Value, BuiltinError> {
+    fn budgets(max_paths: i64, max_nodes: i64) -> Result<(usize, usize), BuiltinError> {
         let positive = |n: i64| usize::try_from(n).ok().filter(|&n| n > 0)
             .ok_or_else(|| BuiltinError::ArgumentOutOfRange("path and node budgets must be positive".into()));
-        let (paths, nodes) = (positive(max_paths)?, positive(max_nodes)?);
+        Ok((positive(max_paths)?, positive(max_nodes)?))
+    }
+
+    #[builtin(name = "__lctx_unload_report")]
+    pub(crate) fn report(ctx: &VmContext, id: i64, max_paths: i64, max_nodes: i64) -> Result<Value, BuiltinError> {
+        let (paths, nodes) = budgets(max_paths, max_nodes)?;
+        let report = u32::try_from(id).map_or_else(|_| Default::default(), |id| {
+            crate::diagnostics::unload_report(ctx, ContextId(id), nodes, paths)
+        });
+        super::super::diagnostics::unload_report(ctx, report)
+    }
+
+    #[builtin(name = "__lctx_paths")]
+    pub(crate) fn paths(ctx: &VmContext, id: i64, max_paths: i64, max_nodes: i64) -> Result<Value, BuiltinError> {
+        let (paths, nodes) = budgets(max_paths, max_nodes)?;
         let paths = u32::try_from(id).map_or_else(|_| Vec::new(), |id| {
             crate::diagnostics::unload_paths(ctx, ContextId(id), nodes, paths)
         });

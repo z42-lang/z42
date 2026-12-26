@@ -91,6 +91,110 @@ void test_read_all_bytes_grows_to_limit() {
     Assert.Equal(42, (int)b[8999]);
 }
 
+// 声明可定位，但 Length / Position 沿用基类的异常。每次读取可跨越不同的块边界。
+class ChunkStream : Stream {
+    public int Consumed;
+    public int LargestBuffer;
+    public int EofReads;
+    private int _length;
+    private int _chunk;
+
+    public ChunkStream(int length, int chunk) {
+        this._length = length;
+        this._chunk = chunk;
+    }
+
+    public override bool CanRead() { return true; }
+    public override bool CanSeek() { return true; }
+
+    public override int Read(byte[] buffer, int offset, int count) {
+        Assert.True(count > 0 && count <= 4096);
+        Assert.True(offset >= 0 && offset <= buffer.Length - count);
+        if (buffer.Length > this.LargestBuffer) { this.LargestBuffer = buffer.Length; }
+        if (this.Consumed == this._length) { this.EofReads++; }
+        int n = count < this._chunk ? count : this._chunk;
+        if (n > this._length - this.Consumed) { n = this._length - this.Consumed; }
+        for (int i = 0; i < n; i++) { buffer[offset + i] = (byte)((this.Consumed + i) % 127); }
+        this.Consumed = this.Consumed + n;
+        return n;
+    }
+}
+
+[Test]
+void test_read_all_bytes_preserves_data_across_growth() {
+    foreach (int length in new int[] { 4095, 4096, 4097, 8192, 8193, 17001 }) {
+        var s = new ChunkStream(length, 997);
+        byte[] data = s.ReadAllBytes();
+        Assert.Equal(length, data.Length);
+        for (int i = 0; i < length; i++) { Assert.Equal(i % 127, (int)data[i]); }
+    }
+}
+
+[Test]
+void test_read_all_bytes_batches_short_tail_until_first_eof() {
+    foreach (int length in new int[] { 8193, 12287, 12288, 12289, 16385 }) {
+        var s = new ChunkStream(length, 73);
+        byte[] data = s.ReadAllBytes();
+        Assert.Equal(length, data.Length);
+        Assert.Equal(1, s.EofReads);
+        Assert.True(s.LargestBuffer <= 4096);
+        for (int i = 8192; i < length; i++) { Assert.Equal(i % 127, (int)data[i]); }
+    }
+}
+
+[Test]
+void test_read_all_bytes_short_tail_preserves_limit_and_next_byte() {
+    var s = new ChunkStream(9002, 73);
+    Assert.Throws("IOException", () => s.ReadAllBytes(9000));
+    Assert.Equal(9001, s.Consumed);
+    Assert.Equal(0, s.EofReads);
+    Assert.Equal(9001 % 127, s.ReadByte());
+}
+
+[Test]
+void test_read_all_bytes_unknown_length_limit_and_next_read() {
+    foreach (int limit in new int[] { 0, 1, 4095, 4096, 4097, 8191, 8192, 9000 }) {
+        Assert.Equal(limit, new ChunkStream(limit, 4096).ReadAllBytes(limit).Length);
+        var s = new ChunkStream(limit + 2, 4096);
+        Assert.Throws("IOException", () => s.ReadAllBytes(limit));
+        Assert.Equal(limit + 1, s.Consumed);
+        Assert.Equal((limit + 1) % 127, s.ReadByte());
+    }
+}
+
+class DerivedMemoryStream : MemoryStream {
+    private ChunkStream _source = new ChunkStream(4097, 257);
+
+    public override int Read(byte[] buffer, int offset, int count) {
+        return this._source.Read(buffer, offset, count);
+    }
+}
+
+[Test]
+void test_read_all_bytes_respects_overridden_read_despite_empty_memory_buffer() {
+    var s = new DerivedMemoryStream();
+    byte[] data = s.ReadAllBytes();
+    Assert.Equal(4097, data.Length);
+    Assert.Equal(4096 % 127, (int)data[4096]);
+}
+
+[Test]
+void test_read_all_bytes_memory_returns_independent_remaining_slice() {
+    byte[] bytes = new byte[5000];
+    bytes[3] = (byte)42;
+    var s = new MemoryStream(bytes);
+    s.Seek(3L, SeekOrigin.Begin);
+    byte[] data = s.ReadAllBytes();
+    bytes[3] = (byte)1;
+    Assert.Equal(4997, data.Length);
+    Assert.Equal(42, (int)data[0]);
+    Assert.Equal(5000L, s.Position());
+    var writable = new MemoryStream();
+    writable.Seek(100L, SeekOrigin.Begin);
+    Assert.Equal(0, writable.ReadAllBytes().Length);
+    Assert.Equal(100L, writable.Position());
+}
+
 [Test]
 void test_unreadable_stream_rejects_new_overloads() {
     var s = new Stream();
