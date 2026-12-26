@@ -7,7 +7,7 @@ use z42_rs::engine::ir::{IrAuxSite, IrInsn, IrType};
 use z42_rs::engine::layout::PackedArrayMode;
 
 impl<'a, 'b> TxCtx<'a, 'b> {
-    fn spill_promoted_int(&mut self, reg: u32, val: cranelift_codegen::ir::Value) {
+    pub(super) fn spill_promoted_int(&mut self, reg: u32, val: cranelift_codegen::ir::Value) {
         if self.is_promoted(reg) && !self.is_readonly_param(reg) {
             let addr = reg_addr(self.builder, self.regs_base, reg);
             store_const_tag(self.builder, addr, TAG_I64, val);
@@ -37,55 +37,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
     pub(super) fn tr_array(&mut self, instr: &IrInsn) -> Result<(), String> {
         match *instr {
-            IrInsn::ArrayNew { dst, size, site } => {
-                let IrAuxSite::ArrayNew {
-                    elem_tag,
-                    type_param_kind,
-                    type_param_index,
-                    array_type_raw,
-                    ..
-                } = self.aux_sites[site as usize]
-                else {
-                    return Err("tr_array: invalid ArrayNew site".to_string());
-                };
-                self.spill_promoted_reg(size);
-                let d = self.ri(dst);
-                let s = self.ri(size);
-                let t = self.builder.ins().iconst(types::I8, elem_tag as i64);
-                let et = self.builder.ins().iconst(self.ptr, array_type_raw as i64);
-                let tp = self
-                    .builder
-                    .ins()
-                    .iconst(types::I32, type_param_index as i64);
-                let tpk = self
-                    .builder
-                    .ins()
-                    .iconst(types::I8, type_param_kind as i64);
-                let owner = if type_param_kind == 2 && type_param_index >= 0 {
-                    owner_type(self.func_name).unwrap_or("")
-                } else {
-                    ""
-                };
-                let owner_ptr = self.builder.ins().iconst(self.ptr, owner.as_ptr() as i64);
-                let owner_len = self.builder.ins().iconst(types::I64, owner.len() as i64);
-                let inst = self.builder.ins().call(
-                    self.hr_array_new,
-                    &[
-                        self.frame_val,
-                        self.ctx_val,
-                        d,
-                        s,
-                        t,
-                        et,
-                        tp,
-                        tpk,
-                        owner_ptr,
-                        owner_len,
-                    ],
-                );
-                let ret = self.builder.inst_results(inst)[0];
-                self.check(ret);
-            }
+            IrInsn::ArrayNew { dst, size, site } => self.tr_array_new(dst, size, site)?,
             IrInsn::ArrayNewLit { dst, site } => {
                 let IrAuxSite::ArrayNewLit {
                     elems,

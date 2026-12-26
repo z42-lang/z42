@@ -28,6 +28,7 @@ mod compare;
 mod convert;
 mod call;
 mod array;
+mod array_new;
 #[cfg(target_pointer_width = "64")]
 mod array_layout;
 #[cfg(target_pointer_width = "64")]
@@ -619,12 +620,10 @@ pub(crate) fn translate_function(
         None
     };
     let hr_builtin = imp_if!(F_BUILTIN, helper_ids.builtin);
-    let hr_capture_direct_suspend = imp_if!(
-        F_CALL | F_VCALL | F_CALL_INDIRECT | F_BUILTIN,
-        helper_ids.capture_direct_suspend
-    );
+    let hr_capture_direct_suspend = imp_if!(F_CALL | F_VCALL | F_CALL_INDIRECT | F_BUILTIN, helper_ids.capture_direct_suspend);
     let hr_native_module = imp_if!(F_NATIVE_MODULE, helper_ids.native_module);
     let hr_array_new = imp_if!(F_ARRAY_NEW, helper_ids.array_new);
+    let hr_array_new_zeroed_fast = imp_if!(F_ARRAY_NEW, helper_ids.array_new_zeroed_fast);
     let hr_array_new_lit = imp_if!(F_ARRAY_NEW_LIT, helper_ids.array_new_lit);
     let hr_array_get = imp_if!(F_ARRAY_GET, helper_ids.array_get);
     let hr_array_data_opt = imp_if!(F_ARRAY_GET | F_ARRAY_SET, helper_ids.array_data_opt);
@@ -1048,6 +1047,7 @@ pub(crate) fn translate_function(
                 hr_capture_direct_suspend,
                 hr_native_module,
                 hr_array_new,
+                hr_array_new_zeroed_fast,
                 hr_array_new_lit,
                 hr_array_get,
                 hr_array_data,
