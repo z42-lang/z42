@@ -61,6 +61,7 @@ gate 里还串着若干**静态检查** stage（纯文本扫描 / 生成物比�
 | `xtask check xtask` | 聚合：只依赖种子 SDK 的 xtask 契约回归（stage 编排、规划器、夹具清单、workflow 文本、runtime 构建图布局等）加上表中归 xtask 自己的检查；GREEN 把同一份契约回归名单跑成恒跑的 `xtask-contracts` stage |
 
 文档检查在构建副本中校验标准库导航和概览，保留工作区中的手写模板。
+`xtask build docs book` 分别复制门户与 internals 的 `book.toml`、`src/` 和 `theme/` 到临时目录。Mermaid 安装和渲染都在副本中进行，成功或失败时只清理该副本。
 正文中以 `src/runtime/`、`src/compiler/`、`src/libraries/`、`src/toolchain/` 或 `scripts/src/` 开头的独立行内代码路径会按本地文件核对（扩展名为 `.rs`、`.z42` 或 `.toml`）。示意路径使用占位符或围栏代码块。
 
 书页符号引用用 `z42 doc --page <页>` 手动查看（`?` = 未解析链、`✗` = 行号引用；原 `check doc-refs` 批量报告已在引用清零后退役）。doc-lints 在 GREEN gate 里，改了 stdlib `///` 的 PR 走的正是它。reference 的 stdlib 生成页

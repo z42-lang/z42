@@ -32,6 +32,7 @@ reference 在仓库根执行 `xtask build docs`，再运行 `mdbook serve artifa
 修改手写页或标准库注释后重新运行生成命令。类型导航、包概览和 API 页只在构建副本中生成。
 本地校验：`xtask check docs`（链接、分层边界、摘要孤页、诊断码、布局与 scripts 源码树）；改了 `learn` / `examples` 追加 `xtask test docs examples`；改了 stdlib 注释追加 `xtask check doc-lints`。
 用 `xtask build docs book` 构建发布站点，并核对生成页面里的站内链接与锚点。
+门户与 internals 在独立的临时副本中安装 Mermaid，构建期间也不会改写源码目录中的配置和脚本。
 
 语种：`learn` / `reference` 中文先行，内容稳定后出英文版（另一套 SUMMARY，共用 `examples/`）；
 `internals` 只有中文。关键术语一律保留英文原词。
