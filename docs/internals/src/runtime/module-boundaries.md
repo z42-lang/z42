@@ -185,7 +185,6 @@ vm/mod.rs 只负责共享 Core 与线程视图的组合、布局、构造和生�
 | 两后端各写一份同一语义，且已漂移 | JIT helper 把内部错误降成可捕获的字符串异常（`jit/helpers/mod.rs` 的 `raise`）；歧义判定只在解释器回落路径（`jit/helpers/call.rs`） | JIT 下内部错误与歧义调用的行为不同于解释器。目标：共用实现归 `exec::ops`，两后端只做寄存器适配，helper 状态能表达内部错误 |
 | 类型名到描述符的映射有三份 | `Module::type_registry`、`LazyLoader::type_registry`、`TypeTable`；消费点先查入口模块、再查 loader、再按 `base_unmerged` 复查（`exec/ops/obj_new.rs`、`exec/ops/cast.rs` 等） | 继承补全只修 loader 那份，漏复查就读到旧 vtable。目标：loader 注册表是唯一的名字到描述符映射 |
 | 一个包的注册编排分散 | `loader/package`、`loader/program.rs`、`vm/assembly.rs`、`loader/runtime/modules.rs`、`loader/lazy`、`metadata/state.rs` | [静态构造器登记](static-ctor-init.md)已归 `CctorRegistry::register_type`，整包注册顺序仍由多处协调 |
-| VM 构造跨多个入口 | `vm/composition.rs` 的默认构造入口和 `vm/program.rs` 的程序加载分别选择配置及装配输入 | 核对两条路径对配置快照、服务绑定与失败回滚的共同契约 |
 | 线程指针仍手写 Send/Sync | mutator 注册与挂接已收口为 `threads::{attach_context, detach_context}`；`threads/state.rs` 的 `VmContextPtr` 仍手写 `Send` / `Sync` | 目标：进一步收窄指针封装并审视 RAII 守卫 |
 | 编译器发射的 VM 语义 builtin 住在 corelib | `corelib/core/union_frame.rs`、`corelib/core/convert.rs` 里的 `__union_*`、`__box_*` 转发回 `exec::ops` | 调用路径多绕一层 builtin 表。目标：归 exec 自有的描述符模块 |
 | 测试门面进入生产代码 | `components/backends.rs` 的 `cfg(test)` 来源选项与 `components::api::engine_registry` 测试预注册 | 单测仍保留测试专用装配钩子；后续按需收敛至与生产一致的组件注册入口 |
@@ -225,6 +224,10 @@ flowchart TD
 不因拆成 crate 而增加运行时加载。三类 crate 的实际接入关系见[组件化运行时](componentized-runtime.md#1-库边界与四层制品分层tier-04)。
 
 ### 宿主输入与初始化分工
+
+独立上下文与完整程序都通过 `vm/builder.rs` 的 `VmBuilder` 创建主上下文。构造器只消费传入的配置快照。
+`composition.rs` 的独立入口使用默认引擎注册表，`assembly.rs` 传入宿主输出端和空引擎表，
+等加载器与 token 准备完成再绑定选定的组件。worker 直接共享已构造的 Core。
 
 main.rs 动态加载共享 Core 的进程入口；Core 的 cli feature 下解析参数、环境和相对路径，C 绑定和其它平台也消费同一 VM 服务契约。
 同构建 Rust 宿主使用 Rust 接口；需要 C 互操作的边界才使用版本化 C 布局/回调，不跨 C ABI 传 Rust trait 对象。

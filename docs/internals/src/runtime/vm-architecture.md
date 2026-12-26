@@ -96,7 +96,7 @@ VM 装配注入 Core；worker 共享所属 Core 的不可变表，不存入 Exec
 |---|---|---|
 | 产物准备 | `loader/program.rs` | 宿主解析请求并提供 VFS 和 resolver，Loader 准备入口模块与依赖 |
 | 可用性裁剪 | `loader/program.rs` | 由 VM 装配发起，在模块进入 Core 和 token 解析前裁剪并重建受影响索引 |
-| Core 构造 | `vm/mod.rs` | 创建堆和各子系统状态，由 `vm/wiring.rs` 连接根扫描、暂停请求与加载上下文回收服务 |
+| Core 构造 | `vm/builder.rs`、`vm/mod.rs` | 组装输入，创建堆和各子系统状态，由 `mod.rs` 中的 `wiring` 连接根扫描、暂停请求与加载上下文回收服务 |
 | 主线程注册 | `vm/mod.rs` | 上下文地址固定、登记根扫描地址、启用 TLAB 并绑定 SATB |
 | 加载与执行准备 | `vm/assembly.rs`、`RuntimeLoader`、`metadata/resolve` | 登记 cctor、安装并播种惰性加载器、准备 token |
 | 组件装配 | `components`、`vm/assembly.rs` | 创建组件、连接执行后端，之后发布 LoadedProgram |
@@ -240,7 +240,9 @@ Rust 查询/注册/pin 操作经 interop 模块函数访问冻结扩展状态，
 每个 VM 的每类槽号从 1 开始、永不复用。阻塞 I/O 只在表锁下克隆 `Arc`，释放锁后再做系统调用；
 关闭操作移除槽项并按所属模块协议唤醒等待者。必需状态缺失走 `BuiltinError::Internal`。
 
-VM 组合与装配集中在 `vm/`：`mod.rs` 持有 Core/线程视图、布局偏移、核心注册表和生命周期；`assembly.rs` 负责程序准备，`defaults.rs` 捕获默认输入，`services.rs` 组合服务，`extensions.rs` 冻结扩展状态。消费者仍使用 `crate::vm`，不引用实现文件路径。
+VM 组合与装配集中在 `vm/`。`mod.rs` 持有 Core/线程视图、布局偏移、核心注册表和生命周期。
+`assembly.rs` 负责程序准备，`composition.rs` 组合默认服务，`extensions.rs` 冻结扩展状态。
+`builder.rs` 汇合宿主输入，重置入口模块链接状态，按配置快照创建采样器并构造主上下文。消费者仍使用 `crate::vm`，不引用实现文件路径。
 帧栈归 `exec/call/frame_stack.rs`，异常交接归 `exec/thread_state.rs`，缺符号裁决归 `exec/symbol_resolution.rs`；静态状态归 `metadata/statics/`，初始化执行与等待归 `exec/init.rs`，零值物化归 `exec/ops/object/static_defaults.rs`。不在 VM 目录重建已拆除的 frames/statics/lookup 转发层。
 
 `VmCore.loader` 是 `loader/state.rs` 的 `LoaderState`，持有惰性加载器、加载上下文、待初始化类型队列、
