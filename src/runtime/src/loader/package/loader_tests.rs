@@ -1202,3 +1202,29 @@ fn own_methods_are_the_functions_under_the_class_name() {
     assert_eq!(own("A.B.C"), ["A.B.C.Inner"]);
     assert_eq!(own("G<int>"), ["G<int>.Special", "G.Shared"]);
 }
+
+#[test]
+fn packed_zpkg_maps_rmet_section_zero_copy() {
+    let core_zpkg = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../artifacts/intermediate/libraries/flat/release/z42.core.zpkg");
+    if !core_zpkg.exists() {
+        return;
+    }
+    let decoded = crate::loader::package::decode_program_file(
+        crate::pal::fs::default_vfs().as_ref(),
+        core_zpkg.to_str().expect("utf8 path"),
+    )
+    .expect("decode z42.core.zpkg");
+    let meta = decoded.module.mmap_meta().expect("z42.core.zpkg should carry RMET section");
+    assert!(meta.is_mmap_backed(), "disk-backed zpkg should use zero-copy OS mmap");
+    assert!(meta.types().len() > 50, "expected >50 types in z42.core RMET, got {}", meta.types().len());
+    assert!(meta.fields().len() > 50, "expected >50 fields in z42.core RMET, got {}", meta.fields().len());
+    assert!(meta.methods().len() > 200, "expected >200 methods in z42.core RMET, got {}", meta.methods().len());
+    let fptr = meta
+        .field_ptr_of("Std.Reflection.FieldInfo", 0, false)
+        .expect("FieldInfo slot 0 in RMET");
+    let f = unsafe { &*fptr };
+    assert!(!meta.str_at(f.header.name_off, f.header.name_len).is_empty());
+    assert!(!meta.str_at(f.type_name_off, f.type_name_len).is_empty());
+}
+

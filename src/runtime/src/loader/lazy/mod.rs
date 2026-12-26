@@ -158,6 +158,8 @@ pub struct LazyLoader {
     /// a loader built directly (unit tests) starts with a private table whose ids below
     /// `main_pool_len` are reserved.
     strings: Arc<crate::metadata::ids::StrTable>,
+    /// Pinned read-only `mmap` metadata views for lazily loaded root packages.
+    mmap_metas: Vec<Arc<crate::zpkg::reader::MmapZpkgMeta>>,
 }
 
 /// runtime-ambiguous-use-site: the two ambiguity sets, behind one `Box` so
@@ -295,6 +297,7 @@ impl LazyLoader {
             funcs: Arc::new(FuncTable::new(None)),
             types: Arc::new(TypeTable::default()),
             strings: Arc::new(strings),
+            mmap_metas: Vec::new(),
         }
     }
 

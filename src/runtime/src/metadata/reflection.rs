@@ -114,8 +114,42 @@ pub(crate) struct ReflectionMembers(Mutex<MemberIndex>);
 #[derive(Default)]
 struct MemberIndex {
     by_key: FxHashMap<Arc<MemberKey>, i64>,
-    by_handle: FxHashMap<i64, Arc<MemberKey>>,
-    last_handle: i64,
+    /// Monotonic slot window indexed by `((-handle - 1) as u64 - base)` — eliminates
+    /// the second `FxHashMap` while guaranteeing handles are strictly decreasing and never reused.
+    slots: std::collections::VecDeque<Option<Arc<MemberKey>>>,
+    base: u64,
+    next_id: u64,
+    live_count: usize,
+}
+
+impl MemberIndex {
+    #[inline]
+    fn slot_index(&self, handle: i64) -> Option<usize> {
+        if handle >= 0 {
+            return None;
+        }
+        let id = u64::try_from(-(handle.checked_add(1)?)).ok()?;
+        let rel = id.checked_sub(self.base)?;
+        usize::try_from(rel).ok()
+    }
+
+    #[inline]
+    fn handle_for_id(id: u64) -> i64 {
+        -(id as i64) - 1
+    }
+
+    fn compact(&mut self) {
+        while matches!(self.slots.front(), Some(None)) {
+            self.slots.pop_front();
+            self.base += 1;
+        }
+        while matches!(self.slots.back(), Some(None)) {
+            self.slots.pop_back();
+        }
+        if let Some(target) = unload_index_target(self.slots.len(), self.slots.capacity()) {
+            self.slots.shrink_to(target);
+        }
+    }
 }
 
 impl ReflectionMembers {
@@ -132,17 +166,29 @@ impl ReflectionMembers {
         if let Some(&handle) = index.by_key.get(&key) {
             return handle;
         }
-        // Positive handles are dense FnIds, zero is reserved for unmanaged objects.
-        let handle = index.last_handle.checked_sub(1).expect("reflection handle space exhausted");
-        index.last_handle = handle;
+        // Positive handles are dense FnIds, zero is reserved for unmanaged objects,
+        // negative handles are strictly decreasing monotonic IDs backed by `slots`.
+        let id = index.next_id;
+        index.next_id = id.checked_add(1).expect("reflection handle space exhausted");
+        if index.slots.is_empty() {
+            index.base = id;
+        }
+        let rel = (id - index.base) as usize;
+        if index.slots.len() < rel {
+            index.slots.resize(rel, None);
+        }
         let key = Arc::new(key);
-        index.by_handle.insert(handle, key.clone());
+        index.slots.push_back(Some(key.clone()));
+        index.live_count += 1;
+        let handle = MemberIndex::handle_for_id(id);
         index.by_key.insert(key, handle);
         handle
     }
 
     pub(crate) fn get(&self, handle: i64) -> Option<Arc<MemberKey>> {
-        self.0.lock().by_handle.get(&handle).cloned()
+        let index = self.0.lock();
+        let slot = index.slot_index(handle)?;
+        index.slots.get(slot).and_then(|entry| entry.clone())
     }
 
     pub(crate) fn function(handle: i64) -> Option<FnId> {
@@ -169,30 +215,44 @@ impl ReflectionMembers {
             return;
         }
         let mut index = self.0.lock();
-        let mut retired: HashSet<i64> = index.by_handle.iter().filter_map(|(&handle, key)| {
-            key.depends_on(assemblies, types).then_some(handle)
-        }).collect();
-        let parameters: Vec<_> = index.by_handle.iter().filter_map(|(&handle, key)| {
-            match key.as_ref() {
-                MemberKey::Parameter { owner, .. } if retired.contains(owner) => Some(handle),
+        let base = index.base;
+        let mut retired: HashSet<i64> = index
+            .slots
+            .iter()
+            .enumerate()
+            .filter_map(|(offset, entry)| {
+                let key = entry.as_ref()?;
+                key.depends_on(assemblies, types)
+                    .then_some(MemberIndex::handle_for_id(base + offset as u64))
+            })
+            .collect();
+        let parameters: Vec<_> = index
+            .slots
+            .iter()
+            .enumerate()
+            .filter_map(|(offset, entry)| match entry.as_ref()?.as_ref() {
+                MemberKey::Parameter { owner, .. } if retired.contains(owner) => {
+                    Some(MemberIndex::handle_for_id(base + offset as u64))
+                }
                 _ => None,
-            }
-        }).collect();
+            })
+            .collect();
         retired.extend(parameters);
         if retired.is_empty() {
             return;
         }
         for handle in retired {
-            if let Some(key) = index.by_handle.remove(&handle) {
-                index.by_key.remove(&key);
+            if let Some(slot) = index.slot_index(handle) {
+                if let Some(key) = index.slots.get_mut(slot).and_then(Option::take) {
+                    index.by_key.remove(&key);
+                    index.live_count = index.live_count.saturating_sub(1);
+                }
             }
         }
         if let Some(target) = unload_index_target(index.by_key.len(), index.by_key.capacity()) {
             index.by_key.shrink_to(target);
         }
-        if let Some(target) = unload_index_target(index.by_handle.len(), index.by_handle.capacity()) {
-            index.by_handle.shrink_to(target);
-        }
+        index.compact();
     }
 }
 

@@ -17,7 +17,7 @@ public static class DependencySurfaceIdentity {
         while (si < z.SectionCount) {
             string tag = z.Sections[si].Tag;
             if (tag != "META" && tag != "STRS" && tag != "NSPC" && tag != "DEPS"
-                && tag != "SIGS" && tag != "MODS" && tag != "IMPL" && tag != "BLID") { return ""; }
+                && tag != "SIGS" && tag != "MODS" && tag != "RMET" && tag != "IMPL" && tag != "BLID") { return ""; }
             si = si + 1;
         }
         if (z.HasSection("IMPL")) { return ""; }

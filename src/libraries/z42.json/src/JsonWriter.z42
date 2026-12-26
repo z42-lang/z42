@@ -96,6 +96,15 @@ internal sealed class JsonWriteBuffer {
         return String.FromUtf8(this._buf, 0, this._pos);
     }
 
+    internal bool IsPretty { get { return this._pretty; } }
+
+    internal void PutRawBytes(byte[] src, int off, int len) {
+        int pos = this._pos;
+        if (pos + len > this._buf.Length) { this.GrowFor(len); }
+        Array.CopyRange(src, off, this._buf, pos, len);
+        this._pos = pos + len;
+    }
+
     /// 遍历一个值并拼接 UTF-8 字节。每个缓冲实例调用一次。
     internal byte[] WriteUtf8(JsonValue v) {
         this.WriteValue(v);
@@ -161,7 +170,7 @@ internal sealed class JsonWriteBuffer {
         this.PutQuotedKey(key, this._pretty);
     }
 
-    private void PutByte(byte b) {
+    internal void PutByte(byte b) {
         int pos = this._pos;
         if (pos == this._buf.Length) { this.GrowFor(1); }
         this._buf[pos] = b;

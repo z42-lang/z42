@@ -292,6 +292,9 @@ impl LazyLoader {
         // add-crosspkg-impl-reflection: `impl Trait for Type` pairs back GetInterfaces across
         // packages, whichever path loaded the program.
         self.seed_impls(impl_pairs);
+        if let Some(meta) = module.mmap_meta().cloned() {
+            self.mmap_metas.push(meta);
+        }
         let (module_data, functions, types) = module.into_registration_parts();
         let offset = self.strings.append_module(module_data)
             .ok_or_else(|| anyhow::anyhow!("string id space exhausted"))?;

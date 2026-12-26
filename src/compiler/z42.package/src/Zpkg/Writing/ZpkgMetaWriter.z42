@@ -1,0 +1,228 @@
+// 8 字节对齐只读 mmap 反射元数据段（RMET）写入器。
+// 与 Rust 端 `z42_zpkg::reader::mmap_meta` 的 `#[repr(C)]` POD 布局严格逐字节一致：
+//   Header (48B) + TDEF (40B × N) + FDEF (32B × M) + MDEF (32B × K) + MSTR (UTF-8 池)。
+namespace Z42.Package;
+
+using Z42.IR;
+
+internal sealed class MetaStrPool {
+    private ByteWriter _buf;
+    private StrIndex     _map;
+    private int[]      _offs;
+    private int[]      _lens;
+    private int        _count;
+
+    public MetaStrPool() {
+        this._buf = new ByteWriter();
+        this._map = new StrIndex();
+        this._offs = new int[64];
+        this._lens = new int[64];
+        this._count = 0;
+    }
+
+    public int Intern(string s) {
+        string text = s == null ? "" : s;
+        int idx = this._map.Get(text);
+        if (idx >= 0) { return idx; }
+        int id = this._count;
+        if (id >= this._offs.Length) {
+            int cap = this._offs.Length * 2;
+            int[] no = new int[cap];
+            int[] nl = new int[cap];
+            int i = 0;
+            while (i < id) { no[i] = this._offs[i]; nl[i] = this._lens[i]; i = i + 1; }
+            this._offs = no;
+            this._lens = nl;
+        }
+        int start = this._buf.Len();
+        this._buf.WriteUtf8Bytes(text);
+        int len = this._buf.Len() - start;
+        this._offs[id] = start;
+        this._lens[id] = len;
+        this._map.Put(text, id);
+        this._count = id + 1;
+        return id;
+    }
+
+    public int Off(int id) { return this._offs[id]; }
+    public int Len(int id) { return this._lens[id]; }
+    public ByteWriter Bytes() { return this._buf; }
+}
+
+internal static class ZpkgMetaWriter {
+    internal static ByteWriter Build(ZpkgFile zpkg) {
+        var strs = new MetaStrPool();
+        var typeIndex = new StrIndex();
+        var tdef = new ByteWriter();
+        var fdef = new ByteWriter();
+        var mdef = new ByteWriter();
+
+        int typeCount = 0;
+        int fieldCount = 0;
+        int methodCount = 0;
+
+        int mi = 0;
+        while (mi < zpkg.ModuleCount) {
+            IrModule irm = zpkg.Modules[mi].Module;
+            int ci = 0;
+            while (ci < irm.ClassCount) {
+                IrClassDesc cd = irm.Classes[ci];
+                int tidx = typeCount;
+                typeIndex.Put(cd.Name, tidx);
+                int fstart = fieldCount;
+                fieldCount = ZpkgMetaWriter._writeClassFields(fdef, strs, cd, tidx, fieldCount);
+                ZpkgMetaWriter._writeTypeRow(tdef, strs, cd, fstart);
+                typeCount = typeCount + 1;
+                ci = ci + 1;
+            }
+            mi = mi + 1;
+        }
+
+        int funcRow = 0;
+        mi = 0;
+        while (mi < zpkg.ModuleCount) {
+            IrModule irm = zpkg.Modules[mi].Module;
+            int fi = 0;
+            while (fi < irm.FuncCount) {
+                IrFunction fn = irm.Functions[fi];
+                ZpkgMetaWriter._writeMethodRow(mdef, strs, typeIndex, fn, funcRow);
+                funcRow = funcRow + 1;
+                methodCount = methodCount + 1;
+                fi = fi + 1;
+            }
+            mi = mi + 1;
+        }
+
+        return ZpkgMetaWriter._assemble(typeCount, fieldCount, methodCount, tdef, fdef, mdef, strs.Bytes());
+    }
+
+    private static void _writeTypeRow(ByteWriter w, MetaStrPool strs, IrClassDesc cd, int fieldStart) {
+        string simple = ZpkgMetaWriter._simpleName(cd.Name);
+        int nameId = strs.Intern(simple);
+        int fullId = strs.Intern(cd.Name);
+        int kindAndFlags = 1 | ((cd.Flags & 255) << 8) | ((cd.Visibility & 255) << 16);
+        w.WriteU32(kindAndFlags);
+        w.WriteU32(strs.Off(nameId));
+        w.WriteU32(strs.Len(nameId));
+        w.WriteU32(strs.Off(fullId));
+        w.WriteU32(strs.Len(fullId));
+        w.WriteU32(fieldStart);
+        w.WriteU16(cd.FieldCount);
+        w.WriteU16(cd.StaticFieldCount);
+        w.WriteU32(0);
+        w.WriteU16(0);
+        w.WriteU16(cd.TypeParamCount);
+        w.WriteU32(cd.Flags2);
+    }
+
+    private static int _writeClassFields(ByteWriter w, MetaStrPool strs, IrClassDesc cd, int tidx, int fieldCount) {
+        int i = 0;
+        while (i < cd.FieldCount) {
+            IrFieldDesc fd = cd.Fields[i];
+            int byteOff = -1;
+            if (cd.StructFieldOffsets != null && i < cd.StructFieldOffsets.Length) {
+                byteOff = cd.StructFieldOffsets[i];
+            }
+            ZpkgMetaWriter._writeFieldRow(w, strs, fd, tidx, i, byteOff, false);
+            fieldCount = fieldCount + 1;
+            i = i + 1;
+        }
+        i = 0;
+        while (i < cd.StaticFieldCount) {
+            IrFieldDesc sfd = cd.StaticFields[i];
+            ZpkgMetaWriter._writeFieldRow(w, strs, sfd, tidx, i, -1, true);
+            fieldCount = fieldCount + 1;
+            i = i + 1;
+        }
+        return fieldCount;
+    }
+
+    private static void _writeFieldRow(ByteWriter w, MetaStrPool strs, IrFieldDesc fd,
+                                       int tidx, int slotIdx, int byteOff, bool isStatic) {
+        int nameId = strs.Intern(fd.Name);
+        int typeId = strs.Intern(fd.Type);
+        int vis = fd.Visibility & 255;
+        int kf = 2 | (isStatic ? 256 : 0) | (vis == 0 ? 512 : 0) | (vis == 1 ? 1024 : 0) | (vis << 16);
+        w.WriteU32(kf);
+        w.WriteU32(strs.Off(nameId));
+        w.WriteU32(strs.Len(nameId));
+        w.WriteU32(strs.Off(typeId));
+        w.WriteU32(strs.Len(typeId));
+        w.WriteU32(tidx);
+        w.WriteU32(slotIdx);
+        w.WriteU32(byteOff);
+    }
+
+    private static void _writeMethodRow(ByteWriter w, MetaStrPool strs, StrIndex typeIndex,
+                                        IrFunction fn, int funcRow) {
+        int nameId = strs.Intern(fn.Name);
+        int retId = strs.Intern(fn.RetType);
+        int ownerIdx = ZpkgMetaWriter._ownerTypeIdx(typeIndex, fn.Name);
+        int vis = fn.Visibility & 255;
+        int kind = fn.Name.Contains(".ctor") ? 4 : 3;
+        int kf = kind
+            | (fn.IsStatic ? 256 : 0)
+            | (vis == 0 ? 512 : 0)
+            | (vis == 1 ? 1024 : 0)
+            | ((fn.MethodFlags & 255) << 12)
+            | (vis << 20);
+        w.WriteU32(kf);
+        w.WriteU32(strs.Off(nameId));
+        w.WriteU32(strs.Len(nameId));
+        w.WriteU32(strs.Off(retId));
+        w.WriteU32(strs.Len(retId));
+        w.WriteU32(ownerIdx);
+        w.WriteU32(funcRow);
+        w.WriteU16(fn.ParamCount);
+        w.WriteU16(fn.MinArg);
+    }
+
+    private static int _ownerTypeIdx(StrIndex typeIndex, string fullName) {
+        if (fullName == null) { return -1; }
+        int dollar = fullName.IndexOf("$");
+        string head = dollar >= 0 ? fullName.Substring(0, dollar) : fullName;
+        int dot = head.LastIndexOf(".");
+        if (dot <= 0) { return -1; }
+        string owner = head.Substring(0, dot);
+        return typeIndex.Get(owner);
+    }
+
+    private static string _simpleName(string full) {
+        if (full == null) { return ""; }
+        int plus = full.LastIndexOf("+");
+        int dot = full.LastIndexOf(".");
+        int sep = plus > dot ? plus : dot;
+        return sep >= 0 ? full.Substring(sep + 1) : full;
+    }
+
+    private static ByteWriter _assemble(int typeCount, int fieldCount, int methodCount,
+                                        ByteWriter tdef, ByteWriter fdef, ByteWriter mdef, ByteWriter mstr) {
+        int typesOff = 48;
+        int fieldsOff = typesOff + tdef.Len();
+        int methodsOff = fieldsOff + fdef.Len();
+        int stringsOff = methodsOff + mdef.Len();
+
+        var w = new ByteWriter();
+        w.WriteUtf8Bytes("RMET");
+        w.WriteU16(1);
+        w.WriteU16(0);
+        w.WriteU32(typeCount);
+        w.WriteU32(fieldCount);
+        w.WriteU32(methodCount);
+        w.WriteU32(mstr.Len());
+        w.WriteU32(typesOff);
+        w.WriteU32(fieldsOff);
+        w.WriteU32(methodsOff);
+        w.WriteU32(stringsOff);
+        w.WriteU32(0);
+        w.WriteU32(0);
+        w.AppendWriter(tdef);
+        w.AppendWriter(fdef);
+        w.AppendWriter(mdef);
+        w.AppendWriter(mstr);
+        int pad = (8 - (w.Len() & 7)) & 7;
+        int p = 0;
+        while (p < pad) { w.WriteU8(0); p = p + 1; }
+        return w;
+    }
+}
