@@ -200,6 +200,11 @@ name = "gc_soft_cap_bench"
 path = "benches/gc_soft_cap_bench.rs"
 harness = false
 
+[[bench]]
+name = "package_registration_bench"
+path = "benches/package_registration_bench.rs"
+harness = false
+
 [[example]]
 name = "run_app_smoke"
 path = "examples/run_app_smoke.rs"
