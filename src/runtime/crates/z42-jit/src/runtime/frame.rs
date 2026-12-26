@@ -465,6 +465,10 @@ pub(crate) struct FnEntry {
     /// `call_compiled` and published to inline `JitAppendIc` (`CALL_IC_GUARDED_FIELD`) sites.
     pub guarded_field_get:
         Option<std::sync::Arc<z42_rs::engine::guarded_field::GuardedFieldGet>>,
+    /// Verified 2-arg tag-guarded linear key-lookup getter, published to inline
+    /// `JitAppendIc` (`CALL_IC_GUARDED_KEY`) sites.
+    pub guarded_key_get:
+        Option<std::sync::Arc<z42_rs::engine::guarded_key::GuardedKeyGet>>,
     /// Keep folded wrappers, field readers and specialized leaf calls on Core dispatch.
     pub core_vcall: bool,
     pub call_init_ready_ptr: *const AtomicU32,
@@ -488,6 +492,7 @@ impl FnEntry {
             guarded_append: None,
             guarded_index_get: None,
             guarded_field_get: None,
+            guarded_key_get: None,
             core_vcall: true,
             call_init_ready_ptr: core::ptr::null(),
             barrier_epoch_ptr: core::ptr::null(),

@@ -617,7 +617,8 @@ pub(super) unsafe fn call_compiled(
         && (append_ic_ptr.is_null()
             || (entry.guarded_append.is_none()
                 && entry.guarded_index_get.is_none()
-                && entry.guarded_field_get.is_none()))
+                && entry.guarded_field_get.is_none()
+                && entry.guarded_key_get.is_none()))
         && mta.len == 0
         && argc == entry.param_count
     {
@@ -627,7 +628,41 @@ pub(super) unsafe fn call_compiled(
     let regs = unsafe { frame_regs(frame) };
     let call_args = AbiCallArgs::registers(regs.as_ptr(), regs.len(), args_ptr, argc);
     let outcome = unsafe { call_with_args(rt, ctx, entry, &call_args, mta) };
-    outcome.store_into(unsafe { frame_regs_mut(frame) }, dst)
+    let status = outcome.store_into(unsafe { frame_regs_mut(frame) }, dst);
+    if status == 0
+        && mta.len == 0
+        && argc == 2
+        && !args_ptr.is_null()
+        && !append_ic_ptr.is_null()
+        && unsafe { (*append_ic_ptr).kind } == crate::compiler::CALL_IC_GUARDED_KEY
+        && !entry.call_init_ready_ptr.is_null()
+        && !entry.barrier_epoch_ptr.is_null()
+    {
+        if let Some(gk) = entry.guarded_key_get.as_deref() {
+            let ic = unsafe { &*append_ic_ptr };
+            if ic.mono.load(Ordering::Relaxed) == z42_rs::engine::append::MONO_EMPTY {
+                let regs_now = unsafe { frame_regs(frame) };
+                if let Some(&recv_val) = regs_now.get(unsafe { *args_ptr } as usize) {
+                    if let Some((word, tag_word, items_meta)) =
+                        unsafe { gk.resolve_mono(&rt.services.layout, recv_val) }
+                    {
+                        ic.ready_ptr.store(
+                            entry.call_init_ready_ptr.cast::<c_void>().cast_mut(),
+                            Ordering::Relaxed,
+                        );
+                        ic.epoch_ptr.store(
+                            entry.barrier_epoch_ptr.cast::<c_void>().cast_mut(),
+                            Ordering::Relaxed,
+                        );
+                        ic.tag_guard.store(tag_word, Ordering::Relaxed);
+                        ic.extra.store(items_meta, Ordering::Relaxed);
+                        ic.mono.store(word, Ordering::Release);
+                    }
+                }
+            }
+        }
+    }
+    status
 }
 
 #[inline(never)]

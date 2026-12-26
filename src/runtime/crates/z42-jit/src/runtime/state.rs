@@ -230,6 +230,7 @@ impl JitRuntime {
                     guarded_append,
                     guarded_index_get,
                     guarded_field_get,
+                    guarded_key_get,
                 )) => {
                     let forward = (info.forward_token != self.services.layout.unresolved_token)
                         .then_some(info.forward_token);
@@ -245,6 +246,7 @@ impl JitRuntime {
                         guarded_append,
                         guarded_index_get,
                         guarded_field_get,
+                        guarded_key_get,
                         core_vcall: core_vcall || forward.is_some() || info.has_direct_field_reader != 0,
                         call_init_ready_ptr: info.call_init_ready_ptr.cast::<AtomicU32>(),
                         barrier_epoch_ptr: info.barrier_epoch_ptr.cast::<AtomicU32>(),
@@ -313,7 +315,7 @@ impl JitRuntime {
                 &mut guard,
                 Some(k),
             ) {
-                Ok((code_ptr, _, _, _, _, _, _)) => {
+                Ok((code_ptr, _, _, _, _, _, _, _)) => {
                     unsafe { (self.services.frame.record_compile_stats)(ctx, 1, 0) };
                     FnEntry {
                         ptr: code_ptr,
@@ -327,6 +329,7 @@ impl JitRuntime {
                         guarded_append: None,
                         guarded_index_get: None,
                         guarded_field_get: None,
+                        guarded_key_get: None,
                         core_vcall: true,
                         call_init_ready_ptr: info.call_init_ready_ptr.cast::<AtomicU32>(),
                         barrier_epoch_ptr: info.barrier_epoch_ptr.cast::<AtomicU32>(),
@@ -660,6 +663,7 @@ fn compile_under_lock(
         Option<std::sync::Arc<z42_rs::engine::append::GuardedAppend>>,
         Option<std::sync::Arc<z42_rs::engine::index_get::GuardedIndexGet>>,
         Option<std::sync::Arc<z42_rs::engine::guarded_field::GuardedFieldGet>>,
+        Option<std::sync::Arc<z42_rs::engine::guarded_key::GuardedKeyGet>>,
     ),
     String,
 > {
@@ -712,6 +716,16 @@ fn compile_under_lock(
         })
         .flatten()
         .map(std::sync::Arc::new);
+    let guarded_key_get = osr_entry
+        .is_none()
+        .then(|| {
+            z42_rs::engine::guarded_key::GuardedKeyGet::from_ir(
+                &lowered.ir,
+                lowered.ir.max_reg.saturating_add(1),
+            )
+        })
+        .flatten()
+        .map(std::sync::Arc::new);
     let res = compiler.compile_fn_with_mask(&lowered.ir, osr_entry);
     if !lowered.handle.is_null() {
         unsafe { (services.dispatch.drop_lowered_ir)(lowered.handle) };
@@ -728,6 +742,7 @@ fn compile_under_lock(
             guarded_append,
             guarded_index_get,
             guarded_field_get,
+            guarded_key_get,
         )
     })
 }
