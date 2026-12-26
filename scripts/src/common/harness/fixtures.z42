@@ -40,6 +40,7 @@ public sealed class FixtureSuite {
     public string DefaultTool;   // 步骤不写 `tool` 时用哪个
     public string DefaultLibs;   // `libs` 缺省时的 Z42_LIBS（只对 Libs = true 的工具有意义）
     public string OnlyName = "";  // Exact directory name, never a path or glob.
+    public long StepTimeoutMs = -1; // Per external process, unlimited unless set by the suite.
     public string OnlyTag;       // 非空：只跑 `tags` 含它的用例
     public FixtureTool[] Tools;
     public FixturePair[] Vars;   // 套件占位符：A = 名（不带花括号），B = 值
@@ -233,7 +234,9 @@ string _fxExec(FixtureCtx cx, FixtureTool t, TomlValue st) {
         p = p.Stdin(Stdio.Pipe()).StdinBytes(File.ReadAllBytes(input));
     }
     foreach (var a in _fxStrings(st, "args", cx)) { p = p.Arg(a); }
-    return _fxCheck(st, p.Run(), cx);
+    if (cx.Suite.StepTimeoutMs > 0) { p = p.Timeout(cx.Suite.StepTimeoutMs); }
+    try { return _fxCheck(st, p.Run(), cx); }
+    catch (ProcessTimeoutException e) { return t.Name + " 超时：" + e.Message; }
 }
 
 // 这一步的环境：工具缺省（EnvSet / EnvRemove）之上叠这一步的 `env`（表，设值；值可为 ""）与

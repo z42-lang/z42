@@ -1,5 +1,6 @@
 // 实现笔记：native 句柄（ContextId）存于 VM 的 NativeData；本类无数据字段。
 namespace Std.Runtime;
+using Std.Diagnostics;
 
 /// z42 的加载上下文（对标 dotnet `AssemblyLoadContext`）。
 ///
@@ -55,12 +56,12 @@ public sealed class AssemblyLoadContext {
     /// 仅查询正在卸载的上下文。查询暂停 VM，使用与 GetUnloadPaths 相同的搜索和预算。
     /// 超出预算时 IsTruncated 为 true，Paths 仍包含已找到的路径。
     /// @throws ArgumentOutOfRangeException 路径或节点预算不是正数。
-    public static UnloadReport GetUnloadReport(long id, int maxPaths = 16, int maxNodes = 100000) {
+    public static RetentionReport GetUnloadReport(long id, int maxPaths = 16, int maxNodes = 100000) {
         return AssemblyLoadContext.FindUnloadReport(id, maxPaths, maxNodes);
     }
 
     [Native("__lctx_unload_report")]
-    private static extern UnloadReport FindUnloadReport(long id, int maxPaths, int maxNodes);
+    private static extern RetentionReport FindUnloadReport(long id, int maxPaths, int maxNodes);
 
     /// 登记一次性缓存清理动作，手动清理或卸载时执行。仅适用于活动的可卸载上下文。
     public void RegisterCacheCleanup(Action cleanup) {

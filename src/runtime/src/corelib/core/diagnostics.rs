@@ -36,9 +36,9 @@ fn alloc_named(ctx: &VmContext, type_name: &str, named: &[(&str, Value)]) -> Res
     Ok(ctx.heap().alloc_object(td, slots, NativeData::None))
 }
 
-fn unload_assembly(ctx: &VmContext, info: Option<&crate::diagnostics::UnloadAssembly>) -> Result<Value, BuiltinError> {
+fn retention_assembly(ctx: &VmContext, info: Option<&crate::diagnostics::RetentionAssembly>) -> Result<Value, BuiltinError> {
     let Some(info) = info else { return Ok(Value::Null); };
-    alloc_named(ctx, "Std.Runtime.UnloadAssembly", &[
+    alloc_named(ctx, "Std.Diagnostics.RetentionAssembly", &[
         ("__prop_ContextId", Value::I64(info.context.0.into())),
         ("__prop_AssemblyId", Value::I64(info.assembly.0.into())),
         ("__prop_ContextName", Value::Str(info.name.as_str().into())),
@@ -47,15 +47,19 @@ fn unload_assembly(ctx: &VmContext, info: Option<&crate::diagnostics::UnloadAsse
     ])
 }
 
-fn unload_step(ctx: &VmContext, step: &crate::diagnostics::UnloadStep) -> Result<Value, BuiltinError> {
+fn retention_step(ctx: &VmContext, step: &crate::diagnostics::RetentionStep) -> Result<Value, BuiltinError> {
     let mut pins = ctx.heap().pinned_roots();
-    let source = unload_assembly(ctx, step.source.as_deref())?;
+    let source = retention_assembly(ctx, step.source.as_deref())?;
     pins.pin(source);
-    let target = unload_assembly(ctx, step.target.as_deref())?;
+    let target = retention_assembly(ctx, step.target.as_deref())?;
     pins.pin(target);
-    alloc_named(ctx, "Std.Runtime.UnloadStep", &[
+    let (owner, field) = step.type_and_field();
+    alloc_named(ctx, "Std.Diagnostics.RetentionStep", &[
         ("__prop_Kind", Value::Str(step.kind.into())),
         ("__prop_Name", Value::Str(step.name.as_str().into())),
+        ("__prop_TypeName", Value::Str(owner.into())),
+        ("__prop_FieldName", Value::Str(field.into())),
+        ("__prop_ArrayIndex", Value::I64(step.array_index())),
         ("__prop_Source", source),
         ("__prop_Target", target),
     ])
@@ -63,7 +67,7 @@ fn unload_step(ctx: &VmContext, step: &crate::diagnostics::UnloadStep) -> Result
 
 // Build managed objects only after the heap pause. Keep each unfinished
 // array's elements rooted across allocations, including nested projections.
-pub(super) fn unload_report(ctx: &VmContext, report: crate::diagnostics::UnloadReport) -> Result<Value, BuiltinError> {
+pub(super) fn retention_report(ctx: &VmContext, report: crate::diagnostics::RetentionReport) -> Result<Value, BuiltinError> {
     let mut pins = ctx.heap().pinned_roots();
     let mut paths = Vec::new();
     for group in report.groups {
@@ -71,13 +75,13 @@ pub(super) fn unload_report(ctx: &VmContext, report: crate::diagnostics::UnloadR
             let mut step_pins = ctx.heap().pinned_roots();
             let mut steps = Vec::with_capacity(1 + group.tail.len());
             for step in std::iter::once(root).chain(&group.tail) {
-                let value = unload_step(ctx, step)?;
+                let value = retention_step(ctx, step)?;
                 step_pins.pin(value);
                 steps.push(value);
             }
-            let steps = ctx.heap().alloc_array_typed("Std.Runtime.UnloadStep", steps);
+            let steps = ctx.heap().alloc_array_typed("Std.Diagnostics.RetentionStep", steps);
             step_pins.pin(steps);
-            let path = alloc_named(ctx, "Std.Runtime.UnloadPath", &[
+            let path = alloc_named(ctx, "Std.Diagnostics.RetentionPath", &[
                 ("__prop_Steps", steps),
                 ("__prop_Reason", Value::Str(group.reason.as_str().into())),
             ])?;
@@ -85,9 +89,9 @@ pub(super) fn unload_report(ctx: &VmContext, report: crate::diagnostics::UnloadR
             paths.push(path);
         }
     }
-    let paths = ctx.heap().alloc_array_typed("Std.Runtime.UnloadPath", paths);
+    let paths = ctx.heap().alloc_array_typed("Std.Diagnostics.RetentionPath", paths);
     pins.pin(paths);
-    alloc_named(ctx, "Std.Runtime.UnloadReport", &[
+    alloc_named(ctx, "Std.Diagnostics.RetentionReport", &[
         ("__prop_Paths", paths),
         ("__prop_IsTruncated", Value::Bool(report.truncated)),
     ])
@@ -170,11 +174,31 @@ fn root_kind_ord(k: RootKind) -> i64 {
     }
 }
 
-/// 堆滞留诊断 / 计数器投影迁 builtin ABI v2(P1-8 批次 12b)。两个 retention 查询
-/// 停世界但不执行 z42 代码;非堆目标按 lenient 约定回空数组。
+pub(super) fn budgets(max_paths: i64, max_nodes: i64) -> Result<(usize, usize), BuiltinError> {
+    let positive = |n: i64| usize::try_from(n).ok().filter(|&n| n > 0)
+        .ok_or_else(|| BuiltinError::ArgumentOutOfRange("path and node budgets must be positive".into()));
+    Ok((positive(max_paths)?, positive(max_nodes)?))
+}
+
 #[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
+
+    #[builtin(name = "__heap_retention_report")]
+    pub(crate) fn report(ctx: &VmContext, handle: &Value, max_paths: i64, max_nodes: i64) -> Result<Value, BuiltinError> {
+        let (paths, nodes) = budgets(max_paths, max_nodes)?;
+        let weak = match handle {
+            Value::Object(obj) => match &obj.borrow().native() {
+                NativeData::WeakRef(w) => Some(w.clone()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let report = weak.map_or_else(Default::default, |w| {
+            crate::diagnostics::retention_report(ctx, &w, nodes, paths)
+        });
+        retention_report(ctx, report)
+    }
 
     #[builtin(name = "__heap_direct_referrers")]
     pub(crate) fn direct_referrers(ctx: &VmContext, target: &Value) -> Result<Value, BuiltinError> {

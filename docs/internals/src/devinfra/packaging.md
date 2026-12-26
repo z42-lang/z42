@@ -237,6 +237,7 @@ source-identity 只比「拷进来的东西和源一不一致」，管不到「�
 | 发布归档 / 索引 | `scripts/src/package/release.z42` | 打包命令的 `--archive` 归档包目录。`package release` 合并桌面 workload、打包独立编辑器扩展、生成 `SHA256SUMS` 与 `release-index.json` |
 | 自检 + 端到端 | `scripts/src/test/sdk/` 中的自检、`scripts/src/test/sdk/verify.z42` 与 `scripts/src/test/sdk/goldens.z42`，入口 `package sdk --verify` | 解析 / 组件安装 / 发布归档三层自检，再在这份 SDK 上跑发行包夹具 + golden；golden 要求退出 0 且输出匹配 |
 
+发行包夹具的每个外部命令限时 180 秒。超时判失败，报告用例、工具和多步用例的步骤编号。
 发行包 golden 由包内编译器编译一次。解释器运行全部用例，JIT 复用相同字节码并跳过仅限解释器的用例。
 每种模式用 `Parallel.ForThreads` 动态分配用例，默认最多使用 8 个线程且不超过 CPU 核数。
 设置 `Z42_DIST_JOBS=1` 可串行复现。失败信息按语料顺序输出，启动失败、非零退出和输出不符均判失败。

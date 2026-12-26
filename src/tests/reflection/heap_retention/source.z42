@@ -10,9 +10,54 @@ class Holder {
 
 static class Keeper {
     public static object kept;
+    public static Holder saved;
+    public static WeakHandle array;
+}
+
+// Return only weak handles so the caller's stack is not a second owner.
+WeakHandle keepTarget() {
+    var target = new Holder();
+    var items = new Holder[]{ null, target };
+    var owner = new Holder();
+    owner.item = items;
+    Keeper.saved = owner;
+    Keeper.array = WeakHandle.MakeWeak(items);
+    return WeakHandle.MakeWeak(target);
+}
+
+void checkPaths() {
+    var weak = keepTarget();
+    RetentionReport report = Heap.GetRetentionReport(weak);
+    Assert.False(report.IsTruncated);
+    Assert.Equal(1, report.Paths.Length);
+    var path = report.Paths[0];
+    Assert.Equal("Target", path.Reason);
+    var steps = path.Steps;
+    Assert.Equal(4, steps.Length);
+    Assert.Equal("Demo.Keeper", steps[0].TypeName);
+    Assert.Equal("saved", steps[0].FieldName);
+    Assert.Equal("item", steps[1].FieldName);
+    Assert.Equal(1L, steps[2].ArrayIndex);
+    Assert.Equal("Demo.Holder", steps[3].TypeName);
+    var arrayPath = Heap.GetRetentionReport(Keeper.array).Paths[0];
+    Assert.Equal(3, arrayPath.Steps.Length);
+    Assert.Equal("Array", arrayPath.Steps[2].Kind);
+    Assert.Equal(-1L, arrayPath.Steps[2].ArrayIndex);
+    Assert.True(Heap.GetRetentionReport(weak, 1, 1).IsTruncated);
+    Assert.Throws("ArgumentOutOfRangeException", () => { Heap.GetRetentionReport(weak, 0); });
+    Keeper.saved = null;
+    Assert.Equal(0, Heap.GetRetentionReport(weak).Paths.Length);
+    GC.ForceCollect();
+    Assert.Null(WeakHandle.Upgrade(weak));
+    Assert.Null(WeakHandle.Upgrade(Keeper.array));
+    var expired = Heap.GetRetentionReport(weak);
+    Assert.Equal(0, expired.Paths.Length);
+    Assert.False(expired.IsTruncated);
+    Assert.Equal(1L, report.Paths[0].Steps[2].ArrayIndex);
 }
 
 void Main() {
+    checkPaths();
     // L1：h.item → target，则 h（Demo.Holder）是 target 的直接引用者。
     Holder h = new Holder();
     Holder target = new Holder();

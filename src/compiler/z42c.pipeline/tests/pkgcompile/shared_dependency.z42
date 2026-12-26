@@ -54,6 +54,9 @@ void _checkDependencyReport(long id, long a, long b) {
         var edge = path.Steps[0];
         Assert.Equal("Dependency", edge.Kind);
         Assert.Equal("demo.privateversion.zpkg", edge.Name);
+        Assert.Equal("", edge.TypeName);
+        Assert.Equal("", edge.FieldName);
+        Assert.Equal(-1L, edge.ArrayIndex);
         var source = edge.Source;
         var target = edge.Target;
         if (source != null && target != null) {
