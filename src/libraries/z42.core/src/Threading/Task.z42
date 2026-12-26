@@ -75,7 +75,7 @@ public class Task : IDisposable {
 
     /// 仅向当前任务及其派生的后代子树发送协作式取消信号，不影响兄弟任务或父作用域。
     public void Cancel() {
-        Task.CancelRaw(this._id);
+        Task._cancelTask(this);
         Cancellation.DrainFiredCallbacks();
     }
 
@@ -169,6 +169,8 @@ public class Task : IDisposable {
     public static Task Delay(long millis) {
         if (millis < 0) { throw new ArgumentOutOfRangeException("millis"); }
         if (millis == 0) { return Task.CompletedTask; }
+        Task t = new Task();
+        if (Task._delayTask(t, millis)) { return t; }
         return Task.__SpawnUnscoped(() => { Task._delay(millis); });
     }
 
@@ -373,14 +375,25 @@ public class Task : IDisposable {
     [Native("__task_detach")]
     private static extern long _detach(object task, object callable);
 
+    internal static int GetStatus(long taskId) {
+        if (taskId == -1L) { return 4; }
+        if (taskId == -2L) { return 5; }
+        if (taskId == -3L) { return 6; }
+        if (taskId == 0L) { return 0; }
+        return Task._statusRaw(taskId);
+    }
+
     [Native("__task_status")]
-    internal static extern int GetStatus(long taskId);
+    private static extern int _statusRaw(long taskId);
 
     [Native("__task_mark_observed")]
     internal static extern void MarkObserved(long taskId);
 
     [Native("__task_cancel")]
     internal static extern void CancelRaw(long taskId);
+
+    [Native("__task_cancel_task")]
+    private static extern void _cancelTask(object task);
 
     [Native("__task_wait_single_settled")]
     internal static extern int WaitSingleSettled(object task);
@@ -399,6 +412,9 @@ public class Task : IDisposable {
 
     [Native("__task_delay")]
     private static extern void _delay(long millis);
+
+    [Native("__task_delay_task")]
+    private static extern bool _delayTask(object task, long millis);
 
     [Native("__task_run_blocking")]
     private static extern void _runBlocking(object task, object callable);

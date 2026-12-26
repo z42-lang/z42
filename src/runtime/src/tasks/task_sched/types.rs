@@ -175,8 +175,12 @@ pub(crate) enum TaskEntry {
         wait_slot_id: u64,
         cancel_shielded: bool,
     },
-    /// External `TaskPromise<T>` or timer-completed `Task.Delay` (never scheduled onto ready queue).
+    /// External `TaskPromise<T>` (never scheduled onto ready queue).
     Promise,
+    /// Native timer-backed `Task.Delay(ms)` settled directly by the timer thread without a worker quantum.
+    DelayTimer {
+        timer_id: u64,
+    },
 }
 
 /// Per-task runtime record (`TaskId >= 1`).

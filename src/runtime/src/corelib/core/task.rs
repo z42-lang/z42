@@ -138,6 +138,18 @@ pub(crate) mod typed {
         Ok(id)
     }
 
+    #[builtin(name = "__task_delay_task")]
+    pub(crate) fn task_delay_task(
+        ctx: &VmContext,
+        task: &Value,
+        millis: i64,
+    ) -> Result<bool, BuiltinError> {
+        ctx.core()
+            .exec()
+            .task_runtime
+            .delay_task(ctx.heap(), ctx.exec(), task, millis)
+    }
+
     #[builtin(name = "__task_promise_new")]
     pub(crate) fn task_promise_new(ctx: &VmContext, task: &Value) -> Result<i64, BuiltinError> {
         ctx.core().exec().task_runtime.promise_new(ctx.heap(), task, false)
@@ -193,6 +205,14 @@ pub(crate) mod typed {
                 .task_runtime
                 .cancel_single_task_sync(ctx.exec(), task_id as u64);
         }
+    }
+
+    #[builtin(name = "__task_cancel_task")]
+    pub(crate) fn task_cancel_task(ctx: &VmContext, task: &Value) {
+        ctx.core()
+            .exec()
+            .task_runtime
+            .cancel_task_obj(ctx.heap(), ctx.exec(), task);
     }
 
     #[builtin(name = "__task_wait_single_settled")]
@@ -370,7 +390,7 @@ pub(crate) mod typed {
     #[builtin(name = "__cancel_current_handle")]
     pub(crate) fn cancel_current_handle(ctx: &VmContext) -> Value {
         let rt = &ctx.core().exec().task_runtime;
-        let id = rt.current_cancel_node(ctx.exec());
+        let id = rt.ensure_current_cancel_node(ctx.exec());
         if !rt.cancellation().export_token(id) {
             return Value::Null;
         }
@@ -379,7 +399,7 @@ pub(crate) mod typed {
 
     #[builtin(name = "__cancel_local_node")]
     pub(crate) fn cancel_local_node(ctx: &VmContext) -> i64 {
-        ctx.core().exec().task_runtime.current_cancel_node(ctx.exec()) as i64
+        ctx.core().exec().task_runtime.ensure_current_cancel_node(ctx.exec()) as i64
     }
 
     #[builtin(name = "__cancel_is_requested")]

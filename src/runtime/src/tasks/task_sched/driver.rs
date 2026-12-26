@@ -276,7 +276,11 @@ impl TaskRuntime {
         target: &ObjRef,
     ) -> StepInput {
         let Some((status, first_observer)) = self.tasks.observe_terminal_with_first(target_task_id) else {
-            return StepInput::Value(Value::Null);
+            let status = match read_task_field(target, "_id") {
+                Value::I64(id) => super::types::presettled_status(id as u64).unwrap_or(TASK_COMPLETED),
+                _ => TASK_COMPLETED,
+            };
+            return Self::terminal_input(ctx, module, target, status, false);
         };
         Self::terminal_input(ctx, module, target, status, first_observer)
     }
@@ -336,7 +340,7 @@ impl TaskRuntime {
         let _guard = TaskQuantumGuard::enter(ctx.exec(), task_id, cancel_shielded);
 
         let step_result: ContinuationStep = match entry {
-            TaskEntry::None | TaskEntry::Promise => return Ok(()),
+            TaskEntry::None | TaskEntry::Promise | TaskEntry::DelayTimer { .. } => return Ok(()),
             TaskEntry::InitialCallable { fn_id, args_root } => {
                 let root = PersistentRoot::adopt(ctx.heap(), args_root);
                 if cancel_req || self.cancellation.is_canceled(cancel_nid) {

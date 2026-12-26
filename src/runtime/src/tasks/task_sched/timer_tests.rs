@@ -105,6 +105,11 @@ fn timer_occupancy(rt: &TaskRuntime, batches: usize, phase: &str) -> (usize, usi
                     cancellations += 1;
                 }
             }
+            TimerAction::CompleteDelayTask { task_id } => {
+                if !super::super::types::is_terminal_status(rt.tasks.status_of(task_id)) {
+                    delays += 1;
+                }
+            }
         }
     }
     eprintln!(
