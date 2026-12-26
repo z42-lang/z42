@@ -1,0 +1,44 @@
+namespace Z42StreamReadAllBench;
+
+using Std.Harness;
+using Std.IO;
+
+class ChunkStream : Stream {
+    private MemoryStream _source;
+    private int _chunk;
+
+    public ChunkStream(byte[] data, int chunk) {
+        this._source = new MemoryStream(data);
+        this._chunk = chunk;
+    }
+
+    public override bool CanRead() { return true; }
+
+    public override int Read(byte[] buffer, int offset, int count) {
+        return this._source.Read(buffer, offset, count < this._chunk ? count : this._chunk);
+    }
+}
+
+void ReadAll(Bencher b, int length, int chunk) {
+    byte[] data = new byte[length];
+    data[length - 1] = (byte)42;
+    b.iter(() => {
+        Stream source = chunk > 0 ? (Stream)new ChunkStream(data, chunk) : new MemoryStream(data);
+        byte[] result = source.ReadAllBytes();
+        Assert.Equal(length, result.Length);
+        Assert.Equal(42, (int)result[length - 1]);
+        GC.KeepAlive(result);
+    });
+}
+
+[Benchmark]
+void read_all_memory_64b(Bencher b) { ReadAll(b, 64, 0); }
+
+[Benchmark]
+void read_all_memory_1m(Bencher b) { ReadAll(b, 1048576, 0); }
+
+[Benchmark]
+void read_all_unknown_1m(Bencher b) { ReadAll(b, 1048576, 4096); }
+
+[Benchmark]
+void read_all_short_7b_16k(Bencher b) { ReadAll(b, 16384, 7); }
