@@ -526,27 +526,34 @@ fn try_erased_level<'a>(
 /// `{c}.{m}$arity` / `{c}.{m}` (or the reverse when `arity_first == false`, the primitive path's
 /// historical order), then the bare canonical slot when the operand is a resolved full key
 /// (`Name$arity$types`, stabilize-instance-dispatch-keys PR-1 — inert while operands carry no
-/// `$`), then the same three against `Std.Object`. Module-local hits install the PIC when
-/// `ic_key` (synthetic receiver id) is given; cross-zpkg hits resolve through the lazy loader.
+/// `$`), then the same three against `Std.Object`. Each spelling probes the module then
+/// the lazy loader before advancing. An eligible hit from either source installs the PIC.
 fn resolve_by_candidates<'a>(
     ctx: &'a VmContext, module: &'a Module, class_name: &str, method: &str, arity: usize,
     arity_first: bool, ic_key: Option<u32>, ic: Option<&VCallIc>,
 ) -> Option<VCallTarget<'a>> {
-    let bare = method.split_once('$').map(|(b, _)| b);
-    let mut candidates: Vec<String> = Vec::with_capacity(6);
-    let mut push_pair = |cls: &str| {
-        let mangled = format!("{}.{}${}", cls, method, arity);
-        let plain = format!("{}.{}", cls, method);
-        if arity_first { candidates.push(mangled); candidates.push(plain); }
-        else { candidates.push(plain); candidates.push(mangled); }
-        if let Some(b) = bare { candidates.push(format!("{}.{}", cls, b)); }
-    };
-    push_pair(class_name);
-    push_pair("Std.Object");
-    for name in &candidates {
-        if let Some(target) = target_by_name(ctx, module, name) {
-            if let Some(key) = ic_key { install_ic(ic, arity, key, &target); }
-            return Some(target);
+    use crate::zpkg::index::STD_OBJECT;
+    use std::fmt::Write;
+
+    // One scratch key per miss. Reserve the separator and a typical `$NN` suffix.
+    let mut name = String::with_capacity(class_name.len().max(STD_OBJECT.len()) + method.len() + 4);
+    let bare = method.split_once('$').map(|(slot, _)| (slot, false));
+    for cls in [class_name, STD_OBJECT] {
+        name.clear();
+        name.push_str(cls);
+        name.push('.');
+        let prefix_len = name.len();
+        let spellings = [(method, arity_first), (method, !arity_first)];
+        for (slot, suffix) in spellings.into_iter().chain(bare) {
+            name.truncate(prefix_len);
+            name.push_str(slot);
+            if suffix {
+                write!(name, "${arity}").expect("writing to a String cannot fail");
+            }
+            if let Some(target) = target_by_name(ctx, module, &name) {
+                if let Some(key) = ic_key { install_ic(ic, arity, key, &target); }
+                return Some(target);
+            }
         }
     }
     None

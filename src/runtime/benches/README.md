@@ -10,7 +10,8 @@ z42 VM 内部模块的微基准。用 [criterion](https://bheisler.github.io/cri
 
 | 文件 | 内容 |
 |------|------|
-| `gc_cycle_bench.rs` | GC 环回收、根标记和 STW 软引用复活后遍历长链与宽对象图 |
+| `vcall_bench.rs` | 无内联缓存时的虚调用解析，覆盖原生值的原名、参数个数后缀、去后缀及 Std.Object 回退 |
+| `gc_cycle_bench.rs` | GC 环回收、根标记和 STW 软引用复活，覆盖大量独立目标、长链与宽对象图 |
 | `gc_handles_bench.rs` | 稀疏和密集强句柄的根枚举与分代 minor 回收，以及强弱句柄分配和释放 |
 | `gc_soft_cap_bench.rs` | 批量分配后的 full GC 停顿及软上限下的堆占用 |
 

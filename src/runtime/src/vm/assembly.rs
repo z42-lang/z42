@@ -18,7 +18,6 @@ pub(crate) struct AssemblyOptions<'a> {
     pub native: crate::loader::NativeLoading,
     pub mode: crate::zpkg::ExecMode,
     pub components: &'a ComponentInputs,
-    pub freeze_extensions: fn(crate::vm::VmExtensions) -> crate::vm::ExtensionState,
 }
 
 /// Prepare the context before the host publishes a callable program.
@@ -30,7 +29,7 @@ pub(crate) fn build(
     initial_events: Vec<(String, Option<u64>)>,
 ) -> Result<Pin<Box<VmContext>>> {
     let jit_config = inputs.settings.runtime().jit_config();
-    let ctx = build_context(module, inputs, options.freeze_extensions)?;
+    let ctx = build_context(module, inputs)?;
     ctx.loader().configure_native(options.native)?;
     if let Some(module) = ctx.module() {
         resolve_tokens(&ctx, module);
@@ -56,9 +55,7 @@ pub(crate) struct ProgramInputs {
     pub host_sinks: crate::pal::console::HostSinks,
 }
 
-fn build_context(mut module: Module, inputs: ProgramInputs,
-    freeze_extensions: fn(crate::vm::VmExtensions) -> crate::vm::ExtensionState,
-) -> anyhow::Result<Pin<Box<VmContext>>> {
+fn build_context(mut module: Module, inputs: ProgramInputs) -> Result<Pin<Box<VmContext>>> {
     // Fold before Core takes ownership and before any token is resolved.
     if let Some(avail_stats) = crate::loader::prepare_program_availability(
         &*inputs.vfs, &mut module, &inputs.packages,
@@ -70,15 +67,15 @@ fn build_context(mut module: Module, inputs: ProgramInputs,
     let vm_config = inputs.settings.runtime().vm_config();
     let mut extensions = crate::vm::VmExtensions::new();
     inputs.settings.install(&mut extensions)?;
-    let ctx = super::defaults::construct(
-        Some(module),
-        inputs.vfs,
+    let ctx = super::builder::VmBuilder {
+        module: Some(module),
+        vfs: inputs.vfs,
         extensions,
-        crate::exec::EngineRegistry::new(),
-        freeze_extensions,
-        inputs.host_sinks,
-        vm_config,
-    );
+        // prepare_program attaches selected components after token resolution.
+        engines: crate::exec::EngineRegistry::new(),
+        host_sinks: inputs.host_sinks,
+        config: vm_config,
+    }.build();
     // Entry types register initialization facts before any use. The lazy loader
     // does the same when additional types become visible.
     if let Some(m) = ctx.module() {

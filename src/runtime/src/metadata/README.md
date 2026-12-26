@@ -13,7 +13,10 @@
 | `state.rs` | `MetadataState`：入口 module、身份表与静态初始化事实，每 VM 创建、跨 worker 共享；`ThreadMetadataState` 将名称绑定与 TypeQueries 分开，后者保存 ISA 查询结果，显式模块重载经 `invalidate_all` 一同失效 |
 | `Module` / `Function` | 静态定义的链接投影、写时复制和 VM 站点状态 |
 | `ids/` | token、FnId / TypeId、函数/类型/字符串表与只追加分段表 |
-| `types/` | TypeDesc 注册表组装、继承补全和约束验证 |
+| `types/registry.rs` | 按基类优先顺序构建包内类型描述符，校验值类型布局 |
+| `types/inheritance.rs` | 初次链接与跨包补全共用的字段和虚表合并、接口槽及泛型继承 |
+| `types/embedded_unions.rs` | 验证内联 union 的布局，在初次链接与继承补全时组合引用区域 |
+| `types/constraints.rs` | 泛型类型约束验证 |
 | `reflection.rs` | 每 VM 的反射 Type 弱缓存和方法投影身份 |
 | `resolve.rs` | 每函数预链接与 ResolvedTokens 侧表 |
 | `suspend_liveness.rs` | 基于 IR CFG 与 `ExceptionEntry` 的惰性挂起点存活寄存器反向分析缓存 |

@@ -7,6 +7,44 @@ use super::*;
 use crate::gc::{GcMode, Heap};
 
 #[test]
+fn stw_drain_reuses_both_empty_frontiers_without_retaining_targets() {
+    let heap = Heap::default();
+    let parent = heap.alloc_array((0..128).map(|_| heap.alloc_array(vec![Value::Null])).collect());
+    let weak = heap.make_weak(&parent).unwrap();
+    let pin = heap.pin_root(parent);
+    heap.mark_queue_for_test_mut().reserve(128);
+    heap.inner.lock().root_scratch.reserve(128);
+    let first = heap.mark_queue_for_test_mut().as_ptr();
+    let second = heap.inner.lock().root_scratch.as_ptr();
+    assert_eq!(heap.snapshot_roots_into_mark_queue_for_test(), 1);
+    assert_eq!(heap.drain_mark_queue(), 129);
+    {
+        let queue = heap.mark_queue_for_test_mut();
+        let inner = heap.inner.lock();
+        assert!(queue.is_empty() && inner.root_scratch.is_empty());
+        let buffers = [queue.as_ptr(), inner.root_scratch.as_ptr()];
+        assert!(buffers.contains(&first) && buffers.contains(&second));
+    }
+    heap.unpin_root(pin);
+    heap.force_collect();
+    assert!(heap.upgrade_weak(&weak).is_none());
+}
+
+#[test]
+fn stw_drain_releases_oversized_frontiers_only_after_tracing() {
+    let heap = Heap::default();
+    let root = heap.alloc_array(vec![heap.alloc_array(vec![Value::Null])]);
+    heap.pin_root(root);
+    let oversized = super::super::MAX_IDLE_VALUE_SLOTS + 1;
+    heap.mark_queue_for_test_mut().reserve(oversized);
+    assert_eq!(heap.snapshot_roots_into_mark_queue_for_test(), 1);
+    heap.inner.lock().root_scratch.reserve(oversized);
+    assert_eq!(heap.drain_mark_queue(), 2);
+    assert_eq!(heap.mark_queue_for_test_mut().capacity(), 0);
+    assert_eq!(heap.inner.lock().root_scratch.capacity(), 0);
+}
+
+#[test]
 fn snapshot_roots_marks_and_enqueues_pinned_roots() {
     let heap = Heap::default();
 

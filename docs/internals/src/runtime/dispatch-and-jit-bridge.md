@@ -133,8 +133,8 @@ struct TypeDesc {
 }
 ```
 
-TypeDesc 由 `build_type_registry`（`metadata/types/registry.rs`）在模块加载完成后按 topo
-sort 预计算一次，避免运行时重复构建。
+模块加载时，`metadata/types/registry.rs` 的 `build_package_type_registry` 按基类优先顺序构建 TypeDesc。
+初次链接和跨包继承补全都通过 `metadata/types/inheritance.rs` 合并字段与虚表。
 
 #### NameIndex：linear-scan 替代 HashMap
 
