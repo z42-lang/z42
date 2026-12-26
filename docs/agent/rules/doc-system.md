@@ -98,6 +98,8 @@ learn  ──链──▶  reference          internals  ──链──▶  lea
 
 **书内链接用相对路径，跨书链接用绝对站点 URL。** 三本书分别构建，磁盘上的跨书相对路径在站点中不能直接沿用：
 `docs/<book>/src/<路径>.md` 对应 `https://z42-lang.github.io/z42/<book>/<路径>.html`，README 首页对应 `index.html`。
+正文链接到同书目录的 `README.md` 时写 `index.md`（例如 `../stdlib/index.md#概览`），否则 mdBook 会生成不存在的 `README.html`。
+`SUMMARY.md` 登记章节时仍写实际源文件名 `README.md`。
 绝对站点 URL 不受相对死链检查覆盖，页面移动时须人工核对；此格式要求不改变上面的链接方向限制。
 agent 与仓库 README 仍按仓库文件路径链接。标准库生成页只存在于构建副本，仓库 README 引用这些页时使用发布站点 URL。
 
