@@ -415,6 +415,49 @@ pub(crate) unsafe extern "C" fn jit_eq_str(
     unsafe { (rt.services.object.str_eq)(a, b) }
 }
 
+/// Pure leaf SIMD substring search (`memchr::memmem::find`) for ASCII haystacks.
+/// Called directly by `str_intrinsics::emit_str_intrinsic` with raw UTF-8 byte
+/// slices extracted from the `Str` headers, bypassing `jit_call`/`jit_vcall`
+/// and `AbiValue` boxing.
+pub(crate) unsafe extern "C" fn jit_str_index_of(
+    h_ptr: *const u8,
+    h_len: u32,
+    n_ptr: *const u8,
+    n_len: u32,
+) -> i64 {
+    let nlen = n_len as usize;
+    if nlen == 0 {
+        return 0;
+    }
+    let hlen = h_len as usize;
+    if nlen > hlen {
+        return -1;
+    }
+    let haystack = unsafe { core::slice::from_raw_parts(h_ptr, hlen) };
+    let needle = unsafe { core::slice::from_raw_parts(n_ptr, nlen) };
+    if nlen == 1 {
+        return memchr::memchr(needle[0], haystack).map_or(-1, |i| i as i64);
+    }
+    if hlen <= 256 && nlen <= 16 {
+        let first = needle[0];
+        let tail = &needle[1..];
+        let limit = hlen - nlen + 1;
+        let mut off = 0;
+        while off < limit {
+            let Some(rel) = memchr::memchr(first, &haystack[off..limit]) else {
+                return -1;
+            };
+            let pos = off + rel;
+            if &haystack[pos + 1..pos + nlen] == tail {
+                return pos as i64;
+            }
+            off = pos + 1;
+        }
+        return -1;
+    }
+    memchr::memmem::find(haystack, needle).map_or(-1, |i| i as i64)
+}
+
 pub(crate) unsafe extern "C" fn jit_add_str(
     ctx: ThreadHandle,
     pa: *const AbiValue,

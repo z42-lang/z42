@@ -980,7 +980,7 @@ impl Program {
                     cold_step!(self.exec_ir_cold(&env, pc_idx));
                 }
                 BcOp::ArraySetGeneric { arr, idx, val } => {
-                    if unsafe { fast_mem::try_array_set_prim_reg(layout, regs, arr, idx, val) } {
+                    if unsafe { fast_mem::try_array_set_prim_reg(layout, ir, regs, arr, idx, val) } {
                         pc = unsafe { pc.add(1) };
                         continue;
                     }

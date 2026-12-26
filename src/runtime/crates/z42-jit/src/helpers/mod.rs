@@ -243,6 +243,7 @@ pub(crate) fn helper_symbols(services: &ServiceBundle) -> Vec<HelperSymbol> {
     sym!("jit_shl", arith::jit_shl);
     sym!("jit_shr", arith::jit_shr);
     sym!("jit_eq_str", arith::jit_eq_str);
+    sym!("jit_str_index_of", arith::jit_str_index_of);
     sym!("jit_add_str", arith::jit_add_str);
     sym!("jit_add_str_u64", arith::jit_add_str_u64);
     // call

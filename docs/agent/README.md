@@ -7,7 +7,7 @@
 
 ## 开工：先找 README 和书
 
-分析 / 审查仓库前先同步最新版本并记录基线，见 [workflow 阶段 0](rules/workflow.md#阶段-0意图识别)。
+分析 / 审查仓库前先同步最新版本并记录基线，见 [意图与基线](rules/workflow.md#意图与基线)。
 
 **读代码前，先按这个顺序找资料**——README 是入口，书是细节，别从源码盲搜：
 
@@ -38,16 +38,13 @@
 
 ## Skills（按任务触发加载）
 
-只加载当前步骤需要的技能。可组合使用，例如排查性能回退先复现，再按性能流程测量。只读分析停在证据与建议。
+只加载当前任务需要的技能。例如排查编译器缺陷先用 investigation 定位，再用 compiler-development 核对自举影响。需要提交改动时按 delivery 交付。
 
 | Skill | 什么时候加载 |
 |---|---|
-| [language-feature](skills/language-feature/SKILL.md) | 设计、实现或调整语言语法和语义，核对编译器、运行时、测试与文档影响 |
-| [bug-investigation](skills/bug-investigation/SKILL.md) | 复现缺陷、定位首个偏离契约的阶段、验证根因修复 |
-| [pr-delivery](skills/pr-delivery/SKILL.md) | 开工建 worktree、撰写 PR 描述、跑按改动范围的 GREEN、合并前收尾、同步 main / 解冲突、squash 合并与清理 |
-| [continuous-iteration](skills/continuous-iteration/SKILL.md) | User 要求持续迭代 / 批量授权推进、多 PR 合批与拆分、中断交接或说「继续」/「暂停」时 |
-| [perf-optimization](skills/perf-optimization/SKILL.md) | 执行编译器 / VM 性能优化、同 runner A/B 基准测量、排查结果偏离预期与填写 PR 性能表 |
-| [bootstrap-format-change](skills/bootstrap-format-change/SKILL.md) | 改动自举构建链 / 种子兜底、让仓内源码使用新语法/清单键/API（`support → use`）、或改 `.zbc`/`.zpkg` wire 格式 |
+| [delivery](skills/delivery/SKILL.md) | 单次交付、持续迭代、批量授权、继续与暂停、PR 合批拆分、验证、CI、合并与清理 |
+| [investigation](skills/investigation/SKILL.md) | 复现缺陷、排查回退、定位根因、优化性能、验证正确性与 A/B 收益 |
+| [compiler-development](skills/compiler-development/SKILL.md) | 语言设计与实现、编译阶段、自举边界、种子替换、仓内使用新能力、产物格式与缓存身份 |
 | [learn-chapter](skills/learn-chapter/SKILL.md) | 新增或修改 `docs/learn/` 学习手册章节、配套 `examples/` 工程、`ANCHOR` include 与 `.console` 会话脚本 |
 
 提交与 PR 标题按[提交规范](rules/commit-log.md)编写。规则冲突按[判断准则](rules/philosophy.md#规范冲突检测必须遵守)处理。
