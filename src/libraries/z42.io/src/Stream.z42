@@ -126,30 +126,41 @@ public class Stream : IDisposable {
         int total = 0;
         while (true) {
             int space = acc.Length - total;
-            if (space > 0) {
+            // 首块和有长度提示的流直接填充。未知长度流扩容后复用固定小块，避免把大数组交给底层流。
+            if (space > 0 && (hint >= 0 || spill == null)) {
                 int n = this.Read(acc, total, space < 4096 ? space : 4096);
                 if (n <= 0) { break; }
                 total = total + n;
                 continue;
             }
-            // 满块时先确认仍有数据，避免恰好 EOF 时翻倍。未知长度流仍按块读取。
+            // 先比较再加一，即使上限为 int.MaxValue 也不会溢出。
             int remaining = maxBytes - total;
             int request = remaining < 4096 ? remaining + 1 : 4096;
             if (hint >= 0) { request = 1; }
             if (spill == null) { spill = new byte[request]; }
             int extra = this.Read(spill, 0, request);
             if (extra <= 0) { break; }
+            // 短读不代表 EOF。先填满探测块或确认读完，避免末尾不足一块时翻倍后又裁剪。
+            while (extra < request) {
+                int more = this.Read(spill, extra, request - extra);
+                if (more <= 0) { break; }
+                extra += more;
+            }
             if (extra > remaining) {
                 throw new IOException("ReadAllBytes: input exceeds " + maxBytes.ToString() + " bytes");
             }
-            // 先比较再乘避免溢出。派生类覆写 Read 时，即使零长度提示也能继续增长。
-            int newCap = total > maxBytes / 2 ? maxBytes : total * 2;
-            if (newCap == 0) { newCap = maxBytes < 4096 ? maxBytes : 4096; }
-            byte[] grown = new byte[newCap];
-            if (total > 0) { Array.CopyRange(acc, 0, grown, 0, total); }
-            Array.CopyRange(spill, 0, grown, total, extra);
-            acc = grown;
+            if (extra > space) {
+                // 确认 EOF 后一次分配到位，否则按上限饱和翻倍。
+                int newCap = total > maxBytes / 2 ? maxBytes : total * 2;
+                if (newCap == 0) { newCap = maxBytes < 4096 ? maxBytes : 4096; }
+                if (extra < request) { newCap = total + extra; }
+                byte[] grown = new byte[newCap];
+                if (total > 0) { Array.CopyRange(acc, 0, grown, 0, total); }
+                acc = grown;
+            }
+            Array.CopyRange(spill, 0, acc, total, extra);
             total = total + extra;
+            if (extra < request) { break; }
         }
         if (total == acc.Length) { return acc; }
         byte[] result = new byte[total];

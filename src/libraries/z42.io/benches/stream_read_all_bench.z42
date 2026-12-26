@@ -40,5 +40,12 @@ void read_all_memory_1m(Bencher b) { ReadAll(b, 1048576, 0); }
 [Benchmark]
 void read_all_unknown_1m(Bencher b) { ReadAll(b, 1048576, 4096); }
 
+// 多一个字节就跨过翻倍边界。和整块、末段包含多个完整块的情形分别测量。
+[Benchmark]
+void read_all_unknown_1m_plus_one(Bencher b) { ReadAll(b, 1048577, 4096); }
+
+[Benchmark]
+void read_all_unknown_1536k(Bencher b) { ReadAll(b, 1572864, 4096); }
+
 [Benchmark]
 void read_all_short_7b_16k(Bencher b) { ReadAll(b, 16384, 7); }

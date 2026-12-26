@@ -94,6 +94,8 @@ void test_read_all_bytes_grows_to_limit() {
 // 声明可定位，但 Length / Position 沿用基类的异常。每次读取可跨越不同的块边界。
 class ChunkStream : Stream {
     public int Consumed;
+    public int LargestBuffer;
+    public int EofReads;
     private int _length;
     private int _chunk;
 
@@ -108,6 +110,8 @@ class ChunkStream : Stream {
     public override int Read(byte[] buffer, int offset, int count) {
         Assert.True(count > 0 && count <= 4096);
         Assert.True(offset >= 0 && offset <= buffer.Length - count);
+        if (buffer.Length > this.LargestBuffer) { this.LargestBuffer = buffer.Length; }
+        if (this.Consumed == this._length) { this.EofReads++; }
         int n = count < this._chunk ? count : this._chunk;
         if (n > this._length - this.Consumed) { n = this._length - this.Consumed; }
         for (int i = 0; i < n; i++) { buffer[offset + i] = (byte)((this.Consumed + i) % 127); }
@@ -124,6 +128,27 @@ void test_read_all_bytes_preserves_data_across_growth() {
         Assert.Equal(length, data.Length);
         for (int i = 0; i < length; i++) { Assert.Equal(i % 127, (int)data[i]); }
     }
+}
+
+[Test]
+void test_read_all_bytes_batches_short_tail_until_first_eof() {
+    foreach (int length in new int[] { 8193, 12287, 12288, 12289, 16385 }) {
+        var s = new ChunkStream(length, 73);
+        byte[] data = s.ReadAllBytes();
+        Assert.Equal(length, data.Length);
+        Assert.Equal(1, s.EofReads);
+        Assert.True(s.LargestBuffer <= 4096);
+        for (int i = 8192; i < length; i++) { Assert.Equal(i % 127, (int)data[i]); }
+    }
+}
+
+[Test]
+void test_read_all_bytes_short_tail_preserves_limit_and_next_byte() {
+    var s = new ChunkStream(9002, 73);
+    Assert.Throws("IOException", () => s.ReadAllBytes(9000));
+    Assert.Equal(9001, s.Consumed);
+    Assert.Equal(0, s.EofReads);
+    Assert.Equal(9001 % 127, s.ReadByte());
 }
 
 [Test]
