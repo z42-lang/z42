@@ -36,6 +36,11 @@ mod lazy_body;
 mod sidecar;
 mod zpkg;
 mod zpkg_index;
+pub mod mmap_meta;
+
+pub use mmap_meta::{
+    MmapZpkgMeta, ZpkgFieldDef, ZpkgMemberHeader, ZpkgMetaHeader, ZpkgMethodDef, ZpkgTypeDef,
+};
 
 // Internal hub: private re-glob of every submodule so `read_zbc` (here) and each
 // sibling's own `use super::*` resolve all reader helpers uniformly.

@@ -14,6 +14,7 @@ pub struct Module {
     pub functions: Vec<Function>,
     pub type_registry: TypeRegistry,
     pub(crate) private: Option<Box<PrivateLinkage>>,
+    pub(crate) mmap_meta: Option<Arc<crate::zpkg::reader::MmapZpkgMeta>>,
 }
 
 #[derive(Debug, Default)]
@@ -130,7 +131,12 @@ impl Module {
             data: Arc::new(data),
             functions,
             type_registry,
+            mmap_meta: None,
         }
+    }
+    #[inline]
+    pub fn mmap_meta(&self) -> Option<&Arc<crate::zpkg::reader::MmapZpkgMeta>> {
+        self.mmap_meta.as_ref()
     }
     pub(crate) fn from_ir(module: ir::Module) -> Self {
         Self::new(
@@ -155,6 +161,7 @@ impl Module {
                 .map(Function::from_definition)
                 .collect(),
             type_registry: Default::default(),
+            mmap_meta: None,
         }
     }
     /// Capture definitions only. The image never retains this module's type registry or caches.
