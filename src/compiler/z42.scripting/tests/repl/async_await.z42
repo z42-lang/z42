@@ -38,7 +38,7 @@ void test_repl_top_level_await_and_var_carry() {
 
     // 声明位 / lambda 显式 async 修饰符已退役（E0517），调用点 async 产生自由 Task 句柄并由 await 消费。
     Assert.False(Script.Eval(s, "var badLegacy = async () => 7;").Success);
-    Assert.Equal("ok", _step(s, "var forked = async AddAfterYield(20, 22);"));
+    Assert.True(Script.Eval(s, "var forked = async AddAfterYield(20, 22);").Success);
     Assert.Equal("42", _step(s, "await forked"));
     Assert.Equal("45", _step(s, "fn2()"));
 
