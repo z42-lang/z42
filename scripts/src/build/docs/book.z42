@@ -7,7 +7,7 @@ using Std.Uri;
 
 class BuildDocsBookCommand : Command {
     [Option("output site directory (default: <repo>/_site)")] public string Out = "";
-    [Option("skip regenerating reference stdlib pages before mdBook build")] public bool NoGen;
+    [Option("reuse the staged reference book from build docs")] public bool NoGen;
 
     public BuildDocsBookCommand() : base("book", "build all four mdBooks and verify includes, code blocks, and published links") {}
 
@@ -164,6 +164,10 @@ string[] _bookFindBrokenLinks(string site) {
 }
 
 int _docBuildBooks(string root, string outArg, bool noGen) {
+    if (noGen && !File.Exists(Path.Join(root, _referenceStage() + "/book.toml"))) {
+        ConsoleError.WriteLine("build docs book --no-gen: run xtask build docs first");
+        return 1;
+    }
     if (!noGen) {
         int rc = _docGen();
         if (rc != 0) { return rc; }
@@ -178,7 +182,7 @@ int _docBuildBooks(string root, string outArg, bool noGen) {
     try {
         log = log + _bookBuildOne(root, "docs/book", site, true, pathEnv);
         log = log + _bookBuildOne(root, "docs/learn", Path.Join(site, "learn"), false, pathEnv);
-        log = log + _bookBuildOne(root, "docs/reference", Path.Join(site, "reference"), false, pathEnv);
+        log = log + _bookBuildOne(root, _referenceStage(), Path.Join(site, "reference"), false, pathEnv);
         log = log + _bookBuildOne(root, "docs/internals", Path.Join(site, "internals"), true, pathEnv);
     } catch (Exception e) {
         ConsoleError.WriteLine("::error::" + e.Message);

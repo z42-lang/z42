@@ -6,7 +6,7 @@ z42 任意精度 + 扩展数值类型：`BigInt`（任意精度整数）/ `Compl
 
 ## 功能索引
 
-公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/numerics.md)（由源码 `///` 生成）。
+公开 API 完整签名见 [reference 包页](https://z42-lang.github.io/z42/reference/stdlib/numerics.html)（由源码 `///` 生成）。
 
 | 功能 | 入口 / 文件 |
 |---|---|
@@ -23,7 +23,7 @@ z42 任意精度 + 扩展数值类型：`BigInt`（任意精度整数）/ `Compl
 | `Decimal.z42` | `Decimal` | 十进制定点数 |
 
 ## 入口点
-公开 API 的完整签名见 [reference 包页](../../../docs/reference/src/stdlib/numerics.md)（由源码 doc 注释生成）。
+公开 API 的完整签名见 [reference 包页](https://z42-lang.github.io/z42/reference/stdlib/numerics.html)（由源码 doc 注释生成）。
 
 ## 依赖关系
 
@@ -34,7 +34,7 @@ z42 任意精度 + 扩展数值类型：`BigInt`（任意精度整数）/ `Compl
 
 纯脚本，无 VM 改动。Magnitude 用 `int[]` little-endian 31-bit limb（每 limb
 存 0..2^31-1，留 1 bit 给 mul 中间结果 fit `long` i64）；sign 用 `int _sign`
-(-1/0/+1)。详 [docs/reference/src/stdlib/numerics.md](../../../docs/reference/src/stdlib/numerics.md)。
+(-1/0/+1)。详 [z42.numerics](https://z42-lang.github.io/z42/reference/stdlib/numerics.html)。
 
 ## 如何测试验证
 
@@ -44,5 +44,5 @@ xtask test stdlib z42.numerics    # 本库全部 [Test]
 
 ## 关联文档
 
-- 用法与规则（参考手册）：[z42.numerics](../../../docs/reference/src/stdlib/numerics.md)
+- 用法与规则（参考手册）：[z42.numerics](https://z42-lang.github.io/z42/reference/stdlib/numerics.html)
 - 设计 / 机制（实现内幕）：[标准库三层架构](../../../docs/internals/src/stdlib/architecture.md) · [包划分与 interop 归属](../../../docs/internals/src/stdlib/organization.md)

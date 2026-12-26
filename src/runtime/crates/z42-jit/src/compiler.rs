@@ -1,4 +1,4 @@
-//! Per-VM lazy Cranelift compiler instance owned across [`z42_abi::component::JitCompilerApi`].
+//! Per-VM lazy Cranelift compiler owned by the optimizing engine.
 
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64};

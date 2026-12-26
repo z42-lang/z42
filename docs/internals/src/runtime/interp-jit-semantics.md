@@ -1,6 +1,6 @@
 # 解释器 / JIT 标量语义的单一真相源
 
-> 代码：`src/runtime/crates/z42-abi/src/scalar.rs`（标量真相源）+ `src/runtime/src/exec/ops/convert.rs`、`src/runtime/src/exec/ops/object/`（对象操作真相源）、`src/runtime/crates/z42-interp/src/exec/instr/`
+> 代码：`src/runtime/crates/z42-rs/src/engine/scalar.rs`（标量真相源）+ `src/runtime/src/exec/ops/convert.rs`、`src/runtime/src/exec/ops/object/`（对象操作真相源）、`src/runtime/crates/z42-interp/src/exec/instr/`
 > （interp 消费）、`src/runtime/crates/z42-jit/src/helpers/arith.rs` +
 > `helpers/object.rs`（JIT helper 消费）、`src/runtime/crates/z42-jit/src/translate/emit_int.rs` +
 > `emit_fc.rs`（JIT 内联镜像）。
@@ -21,19 +21,10 @@ z42 的算术 / 比较 / 数值转换语义，运行时有**三条执行路径**
 
 ### 路径 1 + 2：真共享（运行期同一 Rust 函数）
 
-`z42-abi::scalar`（Tier 0，interp / jit / Core **对称依赖**）持**值级标量规则**：
+解释器与 JIT 共享 `z42_rs::engine::scalar` 中的值级标量规则。运算使用 `AbiValue` 和寄存器类型信息，
+无需跨越组件边界。字符串拼接、装箱值拆箱等需要访问堆的情况返回 `FallbackToRuntime`，
+由调用方交给 Core 的对象服务处理。
 
-```
-int_binop(va, vb, int_op, float_op)   numeric_lt(va, vb)   eval_cmp(op, va, vb)
-int_bitop(va, vb, op)                 convert_value(v, to_tag)
-is_int_div_by_zero(lhs, rhs)  DIV_BY_ZERO_EXC  div_by_zero_msg(op)  SHIFT_MASK
-```
-
-- interp `ops.rs` 保留**寄存器取值**（「undefined register」错误是 interp 执行模型专属），
-  取到 `&Value` 后调 `scalar::*`。
-- JIT helper（`arith.rs`）不自带 `int_binop_helper`/`numeric_lt_helper` 之类副本，统一调 `scalar::*`；`jit_convert` 委托 `scalar::convert_value`。
-
-解释器与动态 JIT helper 共用 `scalar::wrapping_binop` 和 `scalar::DivRem::eval`。
 整数加减乘按位回绕，只有混合浮点加宽时才需要区分符号。动态 JIT 路径从当前执行函数的寄存器类型取得 U64 提示，
 即使另一侧没有类型提示，也能将 `ulong` 最大值加宽到约 1.8447 × 10¹⁹。
 整数除法和取余对符号敏感，动态路径同样需要读取类型。只有两个操作数都是整数且除数为零时，才抛出
@@ -263,7 +254,7 @@ sealed 类去虚化后的调用）发的是 `Call`，接收者只是第 0 个实
 （`src/tests/operators/arith_semantics_edge.z42`，在 interp 与 `--mode jit` 下各跑一遍、
 断言 byte-identical）把「注释担保」升级为「测试担保」。
 
-`z42-abi/src/scalar.rs` 模块文档以一张表钉住**七个易漂移的载重决策**，三路共同引用：
+以下七项边界行为需要在解释器、JIT helper 和内联机器码之间保持一致。
 
 | 决策 | 规则 | 内联镜像 |
 |------|------|---------|

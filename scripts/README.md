@@ -115,7 +115,7 @@ scripts/
     │   ├── toolchain.z42         build workload / build toolchain [z42b]（apphost publish，路径从各 toml 读）
     │   ├── golden_assets.z42     **`build test` 的实现**（golden .zbc 编译；_buildTest / _regenGolden / _regenCore）
     │   └── docs/
-    │       ├── generate.z42      `build docs`：reference 的 stdlib 生成页 + SUMMARY 区段
+    │       ├── generate.z42      `build docs`：在构建目录合成 reference、标准库 API、概览及类型导航
     │       ├── index.z42         `build docs index`：Rust 符号索引（`z42 doc` 查询用）
     │       └── book.z42          `build docs book`：构建全部四本 mdBook + 校验 `[ERROR]` / 未解析 include / 空代码块
     ├── test/               `test` 命令族与各类验证，按被测对象分子目录（见 test-layout.md §1）

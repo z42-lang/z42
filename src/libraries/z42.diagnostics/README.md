@@ -8,7 +8,7 @@
 完整引用链（堆诊断 L3）；并发探针 / 采样 profiler。
 
 ## 功能索引
-公开 API 的完整签名见 [reference 包页](../../../docs/reference/src/stdlib/diagnostics.md)（由源码 doc 注释生成）。
+公开 API 的完整签名见 [reference 包页](https://z42-lang.github.io/z42/reference/stdlib/diagnostics.html)（由源码 doc 注释生成）。
 
 | 功能 | 入口 / 文件 |
 |------|-----------|
@@ -64,7 +64,7 @@ RuntimeStats.Counters 的投影单测（Rust 侧 append-only 注册）：`cargo 
 src/runtime/Cargo.toml --release --lib diagnostics`。
 
 ## 关联文档
-- 日志 API 参考：`docs/reference/src/stdlib/diagnostics.md`
+- 日志 API 参考：[diagnostics](https://z42-lang.github.io/z42/reference/stdlib/diagnostics.html)
 - 运行时计数暴露机制：`docs/internals/src/runtime/diagnostics-design.md` §5
 - 计数来源（VM 侧）：`src/runtime/src/diagnostics/counters.rs`（`RuntimeCounters`/`ProfileSnapshot`）、
   `src/runtime/src/corelib/core/diagnostics.rs`（`__diag_counters` builtin）

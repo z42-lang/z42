@@ -7,10 +7,10 @@ z42 标准库的加密算法包：摘要 / MAC / 密钥派生 / 对称加密与 
 唯一的 native 入口是 `SecureRandom`（OS 熵源，经 `z42.core` 的 `Entropy` 声明点）。
 只提供一次性 `byte[]` 进 / `byte[]` 出的原语，不含流式接口、密钥格式解析、证书 / TLS 封装。
 
-API 参考：[`docs/reference/src/stdlib/crypto.md`](../../../docs/reference/src/stdlib/crypto.md)。
+API 参考：[z42.crypto](https://z42-lang.github.io/z42/reference/stdlib/crypto.html)。
 
 ## 功能索引
-公开 API 的完整签名见 [reference 包页](../../../docs/reference/src/stdlib/crypto.md)（由源码 doc 注释生成）。
+公开 API 的完整签名见 [reference 包页](https://z42-lang.github.io/z42/reference/stdlib/crypto.html)（由源码 doc 注释生成）。
 
 ## 基础用法
 
@@ -37,7 +37,7 @@ xtask test stdlib z42.crypto    # 本库全部 [Test]：每个算法一个 *_vec
 `tests/secp256k1/` 是目录单元（`source.z42` + `vectors.z42` 共享 namespace，须一起编）。全部通过即可。
 
 ## 关联文档
-- API 参考与「不支持」清单：[`docs/reference/src/stdlib/crypto.md`](../../../docs/reference/src/stdlib/crypto.md)
+- API 参考与「不支持」清单：[z42.crypto](https://z42-lang.github.io/z42/reference/stdlib/crypto.html)
 
 ## 核心文件
 

@@ -12,27 +12,6 @@
 ## 按包索引
 
 <!-- z42-doc:stdlib-overview-begin -->
-| 包 | 主命名空间 | 概述 |
-|---|---|---|
-| [z42.core](core.md) | `Std` | 核心类型与预导入工具。 |
-| [z42.collections](collections.md) | `Std.Collections` | 进阶集合容器。 |
-| [z42.encoding](encoding.md) | `Std.Encoding` | 字节与文本的编解码。 |
-| [z42.text](text.md) | `Std.Text` | 字符串构建与文本工具。 |
-| [z42.threading](threading.md) | `Std.Threading` | 定时与高阶并发工具库。 |
-| [z42.io](io.md) | `Std.IO` | 流式 I/O、二进制读写与子进程。 |
-| [z42.toml](toml.md) | `Std.Toml` | 把 TOML 1.0 文本解析成值树（[`TomlValue`]），或把值树写回 canonical TOML 文本。 |
-| [z42.uri](uri.md) | `Std.Uri` | URI 解析与 percent 编解码。 |
-| [z42.regex](regex.md) | `Std.Regex` | 正则表达式编译与匹配。 |
-| [z42.cli](cli.md) | `Std.Cli` | 命令行参数解析。 |
-| [z42.json](json.md) | `Std.Json` | JSON 读写与对象序列化。 |
-| [z42.diagnostics](diagnostics.md) | `Std.Diagnostics` | 日志与运行时自省。 |
-| [z42.random](random.md) | `Std.Random` | 确定性伪随机数：给同一个 seed 得到同一串数。 |
-| [z42.numerics](numerics.md) | `Std.Numerics` | 任意精度整数 / 十进制定点 / 复数。 |
-| [z42.crypto](crypto.md) | `Std.Crypto` | 加密原语。 |
-| [z42.compression](compression.md) | `Std.Compression` | 压缩算法与归档格式。 |
-| [z42.yaml](yaml.md) | `Std.Yaml` | YAML 读写。 |
-| [z42.net](net.md) | `Std.Net.Sockets` | 异步非阻塞的网络类型。 |
-| [z42.harness](harness.md) | `Std.Harness` | 测试框架：声明（attribute）、发现（反射）、运行与报告。 |
 <!-- z42-doc:stdlib-overview-end -->
 
 ## 不在本部分

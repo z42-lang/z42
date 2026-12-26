@@ -49,7 +49,7 @@ gate 里还串着若干**静态检查** stage（纯文本扫描 / 生成物比�
 | 命令 | 守什么 |
 |---|---|
 | `xtask check` | 每个叶子各跑一次，跑完汇总哪些红 |
-| `xtask check doc-links` | 文档相对链接与文档结构（也在 `check docs` 里） |
+| `xtask check doc-links` | 相对链接、本仓库 blob/main 链接、源码路径与文档结构（也在 `check docs` 里） |
 | `xtask check diagcodes` | 每个发得出去的诊断码在登记表里登记恰好一次 |
 | `xtask check vscode-syntax` | VSCode 语法文件 ↔ Lexer 关键字表同步 |
 | `xtask check ci-shell` | CI composite action 的 `run:` 块没有先用后赋的变量 |
@@ -59,6 +59,9 @@ gate 里还串着若干**静态检查** stage（纯文本扫描 / 生成物比�
 | `xtask check versions` | `scripts/versions.toml` 与它的投影一致：Cargo workspace 版本、Android / iOS 平台下限，以及 workflow 里的 RID 矩阵（release.yml 的 package 矩阵、ci.yml 的 host-package 矩阵与平台打包步骤） |
 | `xtask check doc-lints` | **文档门禁**：stdlib doc 注释没有 W08xx 发现（硬门、无白名单） |
 | `xtask check xtask` | 聚合：只依赖种子 SDK 的 xtask 契约回归（stage 编排、规划器、夹具清单、workflow 文本、runtime 构建图布局等）加上表中归 xtask 自己的检查；GREEN 把同一份契约回归名单跑成恒跑的 `xtask-contracts` stage |
+
+文档检查在构建副本中校验标准库导航和概览，保留工作区中的手写模板。
+正文中以 `src/runtime/`、`src/compiler/`、`src/libraries/`、`src/toolchain/` 或 `scripts/src/` 开头的独立行内代码路径会按本地文件核对（扩展名为 `.rs`、`.z42` 或 `.toml`）。示意路径使用占位符或围栏代码块。
 
 书页符号引用用 `z42 doc --page <页>` 手动查看（`?` = 未解析链、`✗` = 行号引用；原 `check doc-refs` 批量报告已在引用清零后退役）。doc-lints 在 GREEN gate 里，改了 stdlib `///` 的 PR 走的正是它。reference 的 stdlib 生成页
 不入库、没有对账门（发布时现生成）。两道的机制见[文档索引与 `z42 doc`](../toolchain/doc.md)。

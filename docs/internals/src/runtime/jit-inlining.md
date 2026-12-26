@@ -40,7 +40,7 @@ JIT 只对普通堆对象尝试该路径。站点缓存按接收者类型返回�
 
 ## 整数虚方法的短路执行
 
-单块整数叶方法的形状识别与求值位于共享 `z42_abi::scalar::ScalarIntLeaf`：
+单块整数叶方法的形状识别与求值位于共享 `z42_rs::engine::scalar::ScalarIntLeaf`：
 若目标方法只有一个基本块、无方法型参和异常表、无禁止内联或间接返回/可变参数，且仅返回单个整数常量（0 参 `Const`）或仅加载一个整数常量并对其与唯一的整数实参执行加、减、乘、按位与、或、异或中的一种后直接返回（1 参），则缓存该运算形状。
 
 - **解释器侧**：`PreparedPlan` 在准备阶段通过 `ScalarReturn` 统一识别并承载静态与虚调用纯标量叶（`VCallLeaf`），不额外增加 `PreparedPlan` 的内联体积。扁平字节码循环在站点 `VCallIc` 命中普通堆对象后（0 参单字段读取未命中时，或 1 参整数实参），若目标计划带有匹配的虚调用叶，直接以 64 位回绕运算求值并写回目标寄存器，随后在本地 safepoint 预算上扣减，不再经 Core 派发服务往返或建立被调帧。
@@ -249,7 +249,7 @@ PRIM 数组的读写内联（`object::packed_array_data`）不变。
 > 代码：`z42-abi/src/services/object.rs`（`ObjectService::obj_new_ctorless_fast`）、
 > `src/runtime/src/metadata/dispatch/ic.rs`（`ObjNewSite::plain_alloc_meta`）、
 > `src/runtime/src/gc/heap/alloc.rs`（`Heap::alloc_plain_object_tlab_fast_in_region`）、
-> `src/runtime/src/exec/services/object.rs`（`obj_new_ctorless_fast`）。
+> `src/runtime/src/exec/services/object/alloc.rs`（`obj_new_ctorless_fast`）。
 
 对 0 实参、非泛型、堆分配的 `ObjNew` 站点，JIT 优先调用 3 参数的 `ObjectService::obj_new_ctorless_fast(ctx, site_ptr, &regs[dst])`：
 站点已在 `ObjNewSite` 缓存完整 `TypeDesc`、初始化纪元、`ctorless` 标记和预打包的 `(payload, footprint, size_class)`，且无符号歧义 / 严格 OOM / 堆上限 / 采样器时，在**单次** `try_with_armed_tlab` TLS 查找内完成 `VarHoleStash` 优先复用或 dry-stash `VarChunkClaim` 线性分配并直接发布对象；任意条件不满足时返回 `1` 回落完整 12 参 `obj_new_frame`。

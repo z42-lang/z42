@@ -8,15 +8,21 @@
 //   ④ 三本书间链接边界：learn / reference 正文不链 internals；书内不使用跨书相对路径
 //   ⑤ 三本书都有 SUMMARY.md 且无重复登记；reference / internals 另查孤页（learn 由 examples_book.z42 核对）
 //
-// 有意不查：外部 URL（联网让门禁慢且不稳）、纯锚点 `#section`（要解析标题生成 slug）、
+// 本仓库 blob/main 链接按本地文件检查。有意不查：其他外部 URL（联网让门禁慢且不稳）、纯锚点 `#section`（要解析标题生成 slug）、
 // 代码块内容（示例文本，见 _stripFences）。
 namespace Z42Xtask;
 
 int _testDocs(string root) {
     Console.WriteLine("▶ test docs");
     if (_selfcheckDocLinks(root) != 0) { return 1; }
+    string summary = Path.Join(root, "docs/reference/src/SUMMARY.md");
+    string overview = Path.Join(root, "docs/reference/src/stdlib/README.md");
+    string beforeSummary = File.ReadAllText(summary);
+    string beforeOverview = File.ReadAllText(overview);
     if (_docGen() != 0) { return 1; }
-    Console.WriteLine("① 相对链接可解析");
+    _gateAssert(File.ReadAllText(summary) == beforeSummary && File.ReadAllText(overview) == beforeOverview,
+        "reference generation must leave both source templates unchanged");
+    Console.WriteLine("① 仓内链接与源码路径可解析");
     string[] found = _collectDeadLinks(root);
     if (found.Length > 0) {
         foreach (var f in found) { ConsoleError.WriteLine("  ✗ " + f); }
@@ -111,7 +117,7 @@ int _checkAgentRefs(string root, bool quiet) {
     foreach (var file in _docMarkdownFiles(root)) {
         string rel = _relToRoot(root, file);
         if (rel.StartsWith("docs/agent/") || rel == "README.md" || rel == "docs/README.md" || rel == "AGENTS.md") { continue; }
-        foreach (var line in _stripFenceBlocksOnly(File.ReadAllText(file)).Split("\n")) {
+        foreach (var line in _stripFenceBlocksOnly(File.ReadAllText(_docInput(root, file))).Split("\n")) {
             if (line.Contains("docs/agent/") || line.Contains("agent/rules/")) {
                 if (!quiet) { ConsoleError.WriteLine("  ✗ " + rel + " -> " + line.Trim()); }
                 bad = bad + 1;
@@ -155,7 +161,7 @@ int _checkBookBoundaries(string root, bool quiet) {
         if (!inLearn && !inRef && !inInternals) { continue; }
         bool isUserBody = (inLearn && rel != "docs/learn/src/README.md")
             || (inRef && rel != "docs/reference/src/README.md");
-        foreach (var line in _stripFences(File.ReadAllText(file)).Split("\n")) {
+        foreach (var line in _stripFences(File.ReadAllText(_docInput(root, file))).Split("\n")) {
             foreach (var target in _linkTargets(line)) {
                 if (_isRepoRelative(target) && target.Contains("../")
                     && (target.Contains("internals/") || target.Contains("reference/") || target.Contains("learn/") || target.Contains("book/"))) {
@@ -188,14 +194,14 @@ int _checkBookSummaries(string root, bool quiet) {
         string srcDir = Path.Join(root, "docs/" + book + "/src");
         string summaryPath = Path.Join(srcDir, "SUMMARY.md");
         string source = _relToRoot(root, summaryPath);
-        if (!File.Exists(summaryPath)) {
+        if (!File.Exists(_docInput(root, summaryPath))) {
             if (!quiet) { ConsoleError.WriteLine("  ✗ [书目缺失] " + source); }
             bad = bad + 1;
             continue;
         }
         var listed = new HashSet<string>();
         int lineNo = 0;
-        foreach (var line in _stripFences(File.ReadAllText(summaryPath)).Split("\n")) {
+        foreach (var line in _stripFences(File.ReadAllText(_docInput(root, summaryPath))).Split("\n")) {
             lineNo = lineNo + 1;
             foreach (var target in _linkTargets(line)) {
                 if (!_isRepoRelative(target)) { continue; }
@@ -244,6 +250,15 @@ int _selfcheckDocLinks(string root) {
     _scWrite(tree, "docs/internals/src/README.md", "# internals\n");
 
     _gateAssert(_collectDeadLinksQuiet(tree).Length == 0, "clean fixture has no dead links");
+    string probe = "docs/probe.md";
+    string repo = "https://github.com/z42-lang/z42/blob/main/";
+    _scWrite(tree, "src/compiler/live.z42", "");
+    _scWrite(tree, probe, "[live](" + repo + "src/compiler/live.z42#L2)\n`src/compiler/live.z42`\n"
+        + "`src/runtime/…/example.rs`\n`src/Main.z42`\n```\n`src/runtime/missing.rs`\n```\n");
+    _gateAssert(_collectDeadLinksQuiet(tree).Length == 0, "local blob links, examples and placeholders");
+    _scWrite(tree, probe, "[gone](" + repo + "src/runtime/gone.rs)\n`scripts/src/gone.z42`\n");
+    _gateAssert(_collectDeadLinksQuiet(tree).Length == 2, "missing blob and literal source paths");
+    File.Delete(Path.Join(tree, probe));
     _gateAssert(_checkAgentRefs(tree, true) == 0, "allowed entry points pass agent ref check");
     _gateAssert(_checkBookBoundaries(tree, true) == 0, "book home link to internals is allowed");
     _gateAssert(_checkBookSummaries(tree, true) == 1, "missing Learn summary is caught");
@@ -315,7 +330,7 @@ string[] _collectDeadLinks(string root) {
         acc.AddRange(sc.Dead);
     }
     Console.WriteLine("  扫描 " + files.Length.ToString() + " 篇，检查 "
-        + checked.ToString() + " 条相对链接");
+        + checked.ToString() + " 条仓内链接与源码路径");
     return acc.ToArray();
 }
 
@@ -325,14 +340,31 @@ sealed class DocScan {
     public DocScan(int checkedCount, string[] dead) { this.Checked = checkedCount; this.Dead = dead; }
 }
 
-// 参与检查的 markdown：docs/ 全部 + 根 README + AGENTS.md + .github/**/README.md + scripts/README.md + examples/**/README.md + src/**/README.md。
+// 校验始终按仓库路径解析跨目录链接，只有 reference 的文件内容来自合成副本。
+string _docInput(string root, string file) {
+    string rel = _relToRoot(root, file);
+    string prefix = "docs/reference/";
+    if (!rel.StartsWith(prefix)) { return file; }
+    string stage = Path.Join(root, _referenceStage());
+    if (!Directory.Exists(stage)) { return file; } // 未生成的隔离自检树
+    return Path.Join(stage, rel.Substring(prefix.Length, rel.Length - prefix.Length));
+}
+
 string[] _docMarkdownFiles(string root) {
     var acc = new List<string>();
     // EnumerateRecursive 返回的是**相对传入目录**的子路径，须自行拼回。
     string docs = Path.Join(root, "docs");
+    string reference = Path.Join(root, _referenceStage());
+    bool staged = Directory.Exists(reference);
+    if (staged) {
+        foreach (var f in Directory.EnumerateRecursive(reference)) {
+            if (f.EndsWith(".md")) { acc.Add(Path.Join(root, "docs/reference/" + f.Replace("\\", "/"))); }
+        }
+    }
     if (Directory.Exists(docs)) {
         foreach (var f in Directory.EnumerateRecursive(docs)) {
             string rel = f.Replace("\\", "/");
+            if (rel.StartsWith("reference/") && staged) { continue; }
             if (rel.EndsWith(".md")) { _addIfFile(acc, Path.Join(docs, rel)); }
         }
     }
@@ -374,14 +406,51 @@ DocScan _checkOneDoc(string root, string file) {
     int checkedCount = 0;
     var dead = new List<string>();
     string dir = Path.GetDirectoryName(file);
-    foreach (var line in _stripFences(File.ReadAllText(file)).Split("\n")) {
+    string text = File.ReadAllText(_docInput(root, file));
+    string api = "https://z42-lang.github.io/z42/reference/stdlib/";
+    string repo = "https://github.com/z42-lang/z42/blob/main/";
+    // 仅检查独立的、仓库根起算的源码文件名。排除示例工程、通配符和占位符。
+    foreach (var line in _stripFenceBlocksOnly(text).Split("\n")) {
+        if (!line.Contains("`") || line.Contains("``")) { continue; }
+        string[] spans = line.Split("`");
+        for (int i = 1; i + 1 < spans.Length; i = i + 2) {
+            string path = spans[i];
+            if (!(path.StartsWith("src/runtime/") || path.StartsWith("src/compiler/")
+                || path.StartsWith("src/libraries/") || path.StartsWith("src/toolchain/")
+                || path.StartsWith("scripts/src/"))) { continue; }
+            if (!(path.EndsWith(".rs") || path.EndsWith(".z42") || path.EndsWith(".toml"))) { continue; }
+            if (path.Contains("…") || path.Contains("*") || path.Contains("<") || path.Contains("{") || path.Contains(" ")
+                || path.Contains("..") || path.Contains("[")) { continue; }
+            checkedCount = checkedCount + 1;
+            if (!File.Exists(Path.Join(root, path))) { dead.Add(_relToRoot(root, file) + " -> " + path); }
+        }
+    }
+    foreach (var line in _stripFences(text).Split("\n")) {
         foreach (var target in _linkTargets(line)) {
+            // README 的标准库链接指向发布站点，在本地合成副本中验证。
+            if (target.StartsWith(api)) {
+                string page = _stripAnchor(target.Substring(api.Length, target.Length - api.Length));
+                if (page.EndsWith(".html")) {
+                    checkedCount = checkedCount + 1;
+                    string name = page == "index.html" ? "README" : page.Substring(0, page.Length - 5);
+                    string path = Path.Join(root, "docs/reference/src/stdlib/" + name + ".md");
+                    if (!File.Exists(_docInput(root, path))) { dead.Add(_relToRoot(root, file) + " -> " + target); }
+                }
+                continue;
+            }
+            if (target.StartsWith(repo)) {
+                checkedCount = checkedCount + 1;
+                string path = _stripAnchor(target.Substring(repo.Length, target.Length - repo.Length));
+                if (!File.Exists(Path.Join(root, path))) { dead.Add(_relToRoot(root, file) + " -> " + target); }
+                continue;
+            }
             if (_isRepoRelative(target)) {
                 checkedCount = checkedCount + 1;
                 string rel = _stripAnchor(target);
                 if (rel.Length > 0) {
                     string resolved = Path.Normalize(Path.Join(dir, rel));
                     // mdBook 把目录的 README.md 渲染成 index.html，书内链接必须写 index.md 才不会 404
+                    resolved = _docInput(root, resolved);
                     // （写 README.md 会被转成不存在的 README.html）；磁盘上对应的是 README.md。
                     string fwd = resolved.Replace("\\", "/");
                     if (fwd.EndsWith("/index.md") && !File.Exists(resolved)) {

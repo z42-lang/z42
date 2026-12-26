@@ -288,7 +288,7 @@ pub mod typed {
 三步：
 
 1. 在领域文件的 `#[builtins]` 模块里写函数（没有就建一个 `pub mod typed`）；
-2. 新模块要在 `corelib/builtins.rs` 的 `TYPED` 里加**一行**（模块的 `DESCS`）——模块里的函数不再逐个登记，
+2. 新模块要在 `corelib/builtin_registry.rs` 的 `TYPED` 里加**一行**（模块的 `DESCS`）——模块里的函数不再逐个登记，
    写了 `#[builtin]` 就在表里；`#[builtin]` 写在 `#[builtins]` 模块之外是编译错误（找不到该属性）；
 3. z42 侧用 `[Native("__foo")] … extern` 声明（stdlib）。
 

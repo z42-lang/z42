@@ -8,7 +8,7 @@ opaque URI。
 
 ## 功能索引
 
-公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/uri.md)（由源码 `///` 生成）；核心入口为 `Std.Uri.Uri`（`Parse` / `Resolve` / `EncodeComponent` / `DecodeComponent`）、`UriParser`、`UriCodec` 与 `Std.UriException`。
+公开 API 完整签名见 [reference 包页](https://z42-lang.github.io/z42/reference/stdlib/uri.html)（由源码 `///` 生成）；核心入口为 `Std.Uri.Uri`（`Parse` / `Resolve` / `EncodeComponent` / `DecodeComponent`）、`UriParser`、`UriCodec` 与 `Std.UriException`。
 
 ## 核心文件
 | 文件 | 职责 |
@@ -19,7 +19,7 @@ opaque URI。
 | `src/UriException.z42` | `Std.UriException`（malformed input / bad percent escape） |
 
 ## 入口点
-公开 API 的完整签名见 [reference 包页](../../../docs/reference/src/stdlib/uri.md)（由源码 doc 注释生成）。
+公开 API 的完整签名见 [reference 包页](https://z42-lang.github.io/z42/reference/stdlib/uri.html)（由源码 doc 注释生成）。
 
 ## 用法
 
@@ -79,7 +79,7 @@ Console.WriteLine(Uri.EncodeForm(tags)); // "tag=a%2Bb&tag=x%26y"
 - **UTF-8 百分号编码**逐字节转义。非法转义、裸非 ASCII 输入或无效 UTF-8 在解码时抛 `UriException`。
 - **opaque URI（无 `//`）**：scheme 之后直接是 path，如 `mailto:user@host`、`urn:isbn:...`
 
-## 不支持（见 `docs/reference/src/stdlib/uri.md`「不支持」节）
+## 不支持（见 [uri](https://z42-lang.github.io/z42/reference/stdlib/uri.html)「不支持」节）
 
 - 相对引用单独 `Parse`（只能作为 `Resolve` 的第二个参数）
 - IPv6 字面量拆分量（`[::1]` 原样保留）
@@ -94,5 +94,5 @@ xtask test stdlib z42.uri    # 本库全部 [Test]
 
 ## 关联文档
 
-- 用法与规则（参考手册）：[z42.uri](../../../docs/reference/src/stdlib/uri.md)
+- 用法与规则（参考手册）：[z42.uri](https://z42-lang.github.io/z42/reference/stdlib/uri.html)
 - 设计 / 机制（实现内幕）：[标准库三层架构](../../../docs/internals/src/stdlib/architecture.md) · [包划分与 interop 归属](../../../docs/internals/src/stdlib/organization.md)

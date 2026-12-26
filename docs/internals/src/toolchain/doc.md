@@ -93,12 +93,12 @@ z42 doc <args>                      launcher：`doc` 原样转发
 - **同名声明合并**：partial 类型并成一页（代表声明），泛型委托按元数各一页。
 - **type-split**：太大的包一个类型一页——索引页 `<short>.md` 加每个类型的 `<short>.<Type>.md`（当前只有
   `z42.core`，清单硬编码在 xtask 里，待 `[doc] split` 清单键就绪后改读清单）。SUMMARY.md 里该包的页清单
-  区段由 `xtask build docs` 重写：标记注释夹住，按命名空间分草稿章、章下列类型；区段外不许生成改动。区段随
-  SUMMARY 入库、不设门禁——发布前总会重新生成，入库那份落后只表现为本地 gen 后 `git status` 多一处改动。
+  区段由 `xtask build docs` 在构建副本内填充，按命名空间分组、组下列类型。仓库仅维护区段标记和手写导航。
 
 `z42d doc --format mdbook --out <dir> --pkg <name>` 渲染一个包到 `<dir>/<name>.md`（生成不写共享索引缓存）。
-`xtask build docs` 生成全部写了 `//!` 的包的页面到 `docs/reference/src/stdlib/`，并删掉不再生成的旧页（该目录除
-`README.md` 外全归 gen 所有）；内容不变的页不重写。**生成页不入库**（`.gitignore`）。标准库首页的总览表从同一批包的命名空间摘要更新，表外介绍保持手写。
+`xtask build docs` 将参考手册模板和主题复制到 `artifacts/intermediate/xtask/docs/reference/`，
+为所有写了 `//!` 的包生成页面，并从命名空间摘要合成标准库总览表。每次都从当前源码重建，旧页面不会残留。
+`xtask build docs book` 默认重新合成，`--no-gen` 则复用上次合成的整本参考手册，包括当时的手写页。
 文档检查和发布都会运行生成器：
 
 | 谁 | 何时 |

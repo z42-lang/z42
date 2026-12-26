@@ -260,7 +260,7 @@ C initialize 当前建立进程单例宿主会话，不等于创建一个承载�
 
 | 当前文件/文件组 | 实际职责 | 候选名称/拆分方向 |
 |---|---|---|
-| host/c_config.rs、corelib/core/config.rs、gc/config.rs、JIT config.rs | C 宿主配置、托管查询、GC 输入、JIT 输入 | 宿主 C 配置/错误/编组已收口为 c_config/c_error/c_marshal.rs；其余候选为 runtime_config_builtins.rs、gc_config.rs、jit_config.rs |
+| host/c_config.rs、corelib/core/runtime_config.rs、gc/config.rs、JIT config.rs | C 宿主配置、托管查询、GC 输入、JIT 输入 | 宿主 C 配置/错误/编组已收口为 c_config/c_error/c_marshal.rs；其余候选为 runtime_config_builtins.rs、gc_config.rs、jit_config.rs |
 | host/session.rs、interop/state.rs | Rust/C 嵌入会话；原生模块/类型/buffer 状态 | 宿主会话命名已收口；interop 候选为 native_resources.rs |
 | threads/state.rs、loader/state.rs、exec/state.rs、metadata/state.rs | mutator、加载、执行、链接状态 | mutator_state.rs、loader_state.rs、execution_state.rs、link_state.rs |
 | 四处 builtins.rs | 组装提供方、声明导出、名称目录、执行派发 | builtin_registry_builder.rs、core_builtin_descriptors.rs、builtin_symbol_catalog.rs、builtin_dispatch.rs |
@@ -286,7 +286,7 @@ C initialize 当前建立进程单例宿主会话，不等于创建一个承载�
 | `exec/ops/object/struct_leaf.rs` | 布局查询、快照、装箱分配和写屏障 | 布局、装箱、快照和堆叶子写入归 object；类型加载、命名字段编排与帧句柄解析留在 exec |
 | `exec/ops/structs.rs` | 当前帧 struct 分配、拆箱、复制及布局解析 | arena 生命周期与 frame_id 校验归 exec；布局事实通过只读查询提供 |
 | `exec/ops/object/error.rs` | OpError 到托管异常的物化 | 保留执行层；对象存储层返回自己的错误事实，不构造 VM 异常 |
-| `exec/ops/convert.rs` | 数值转换桥接（纯标量算术/比较/除余/位运算归 `z42-abi::scalar`） | 保留 `Value` 级转换语义；输入是 Value 并不足以证明属于 object |
+| `exec/ops/convert.rs` | 数值转换桥接（纯标量算术/比较/除余/位运算归 `z42_rs::engine::scalar`） | 保留 `Value` 级转换语义；输入是 Value 并不足以证明属于 object |
 
 object 堆访问接口只接收 Heap、对象/数组句柄、字段位置或已解析的 TypeDesc，不依赖 VmContext、帧、OpError 或 IL。
 实现通过 object 根导出，反射和异常栈迹直接使用对象写入接口；普通存储操作不需要动态注册查询。
