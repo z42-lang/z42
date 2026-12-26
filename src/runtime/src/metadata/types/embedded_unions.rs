@@ -81,7 +81,8 @@ fn collect<'a>(
         "cyclic or excessively nested struct layout for `{name}`"
     );
     let mut output = Vec::new();
-    for (field, cell) in class.fields.iter().zip(&class.struct_field_table) {
+    let mut tagged_field_indices = Vec::new();
+    for (idx, (field, cell)) in class.fields.iter().zip(&class.struct_field_table).enumerate() {
         if cell.kind != STRUCT_LEAF_STRUCT {
             continue;
         }
@@ -94,6 +95,7 @@ fn collect<'a>(
                     cell.size == plan.root().size,
                     "union field region size differs in `{name}`"
                 );
+                tagged_field_indices.push(idx);
                 output.push(EmbeddedUnion {
                     offset: cell.offset,
                     first_ref: 0,
@@ -110,6 +112,7 @@ fn collect<'a>(
                         .is_some_and(|layout| layout.size == cell.size),
                     "embedded struct region size differs in `{name}`"
                 );
+                tagged_field_indices.push(idx);
                 for region in nested {
                     let offset = cell.offset.checked_add(region.offset).ok_or_else(|| {
                         anyhow::anyhow!("embedded union offset overflow in `{name}`")
@@ -128,14 +131,12 @@ fn collect<'a>(
             class.fields.len() == class.struct_field_table.len(),
             "incomplete embedded union struct fields for `{name}`"
         );
-        validate_extents(
-            name,
-            storage.size,
-            class
-                .struct_field_table
-                .iter()
-                .map(|cell| (cell.offset, cell.size)),
-        )?;
+        let extents: Vec<(u32, u32)> = class
+            .struct_field_table
+            .iter()
+            .map(|cell| (cell.offset, cell.size))
+            .collect();
+        validate_extents(name, storage.size, &extents, &tagged_field_indices)?;
         output.sort_unstable_by_key(|region| region.offset);
         let mut end = 0;
         let mut next_slot = storage.ref_offsets.len();
@@ -166,15 +167,27 @@ fn collect<'a>(
 fn validate_extents(
     name: &str,
     size: u32,
-    extents: impl Iterator<Item = (u32, u32)>,
+    extents: &[(u32, u32)],
+    tagged_indices: &[usize],
 ) -> Result<()> {
-    let mut end = 0;
-    for (offset, width) in extents {
+    for &(offset, width) in extents {
         ensure!(
-            offset >= end && offset.checked_add(width).is_some_and(|last| last <= size),
+            offset.checked_add(width).is_some_and(|last| last <= size),
             "overlapping or out-of-bounds embedded union member in `{name}`"
         );
-        end = offset + width;
+    }
+    for &i in tagged_indices {
+        let (off, width) = extents[i];
+        let end = off + width;
+        for (j, &(o_off, o_width)) in extents.iter().enumerate() {
+            if j == i || o_width == 0 {
+                continue;
+            }
+            ensure!(
+                o_off >= end || o_off.saturating_add(o_width) <= off,
+                "overlapping or out-of-bounds embedded union member in `{name}`"
+            );
+        }
     }
     Ok(())
 }
@@ -209,23 +222,29 @@ fn validate_objects(
                 && class.fields.len() == storage.field_kinds.len(),
             "incomplete embedded union object fields for `{name}`"
         );
-        validate_extents(
-            name,
-            storage.size,
-            storage
-                .field_offsets
-                .iter()
-                .copied()
-                .zip(storage.field_sizes.iter().copied()),
-        )?;
+        let extents: Vec<(u32, u32)> = storage
+            .field_offsets
+            .iter()
+            .copied()
+            .zip(storage.field_sizes.iter().copied())
+            .collect();
+        let tagged_indices: Vec<usize> = class
+            .fields
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| regions.contains_key(&f.type_tag).then_some(i))
+            .collect();
+        validate_extents(name, storage.size, &extents, &tagged_indices)?;
         for (index, field) in class.fields.iter().enumerate() {
             let Some(nested) = regions.get(&field.type_tag) else {
                 continue;
             };
-            let child = types[field.type_tag.as_str()]
-                .struct_layout
-                .as_ref()
-                .unwrap();
+            let Some(child) = types
+                .get(field.type_tag.as_str())
+                .and_then(|c| c.struct_layout.as_ref())
+            else {
+                anyhow::bail!("missing struct layout for `{}`", field.type_tag);
+            };
             let offset = storage.field_offsets[index];
             ensure!(
                 storage.field_kinds[index] == STRUCT_LEAF_STRUCT
