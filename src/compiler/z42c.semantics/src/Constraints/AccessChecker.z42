@@ -30,7 +30,7 @@ public sealed class AccessChecker {
             if (dc != null && dc.Methods != null) {
                 MethodSymbol getter = dc.Methods.Get("get_" + field.Name) as MethodSymbol;
                 if (getter != null) {
-                    AsyncSemantics.NoteDirectSuspend(this._tc, getter.Signature, "get_" + field.Name, sp);
+                    AsyncSemantics.NoteMemberDispatch(this._tc, env.Symbols, dc, getter, getter.Signature, false, "get_" + field.Name, sp);
                 }
             }
         }

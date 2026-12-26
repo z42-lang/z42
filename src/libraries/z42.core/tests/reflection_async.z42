@@ -149,8 +149,9 @@ void test_method_info_may_suspend_metadata_and_nosuspend_runtime_guards() {
     Assert.True(FindMethod(ifaceType, "FetchAsync").MaySuspend);
     Assert.False(FindMethod(ifaceType, "SyncCheck").MaySuspend);
 
-    // 编译期直调非 `[NoSuspend]` 委托已由 E0515 静态拦截；此处经 `Delegate` 擦除下转验证 VM 运行期 NoSuspendGuard 纵深防御。
-    Delegate erasedSuspending = (Func<int>)(() => AsyncService.StaticSumAsync(1, 2));
+    // 编译期直调非 `[NoSuspend]` 委托已由 E0515 静态拦截；此处经 `object` 擦除下转验证 VM 运行期 NoSuspendGuard 纵深防御。
+    Func<int> rawSuspending = () => AsyncService.StaticSumAsync(1, 2);
+    object erasedSuspending = rawSuspending;
     NoSuspendIntFn sneaky = (NoSuspendIntFn)erasedSuspending;
     bool rejectedInNoSuspend = false;
     try {

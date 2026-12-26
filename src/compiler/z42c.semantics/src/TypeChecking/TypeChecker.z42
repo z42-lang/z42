@@ -108,6 +108,7 @@ public sealed partial class TypeChecker {
     public VarDeclStmt _usingResourceDecl;
     internal bool   _inNoSuspendFn;
     internal bool   _bodyMaySuspend;
+    internal bool   _bodyHasDynamicCall;
     internal int    _awaitSeq;
     internal Expr   _forkCallTarget;
     internal int    _shieldSeq;
@@ -117,6 +118,7 @@ public sealed partial class TypeChecker {
         this._diags = diags;
         this._inNoSuspendFn = false;
         this._bodyMaySuspend = false;
+        this._bodyHasDynamicCall = false;
         this._awaitSeq = 0;
         this._forkCallTarget = null;
         this._shieldSeq = 0;

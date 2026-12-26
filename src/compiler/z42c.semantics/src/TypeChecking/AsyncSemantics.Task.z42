@@ -287,6 +287,7 @@ public static partial class AsyncSemantics {
         int taskSeqMark = tc._taskSeq;
         bool savedNoSusp = tc._inNoSuspendFn;
         bool savedMaySusp = tc._bodyMaySuspend;
+        bool savedDynCall = tc._bodyHasDynamicCall;
         bool savedActive = tc._lambdaActive;
         Z42.IR.StrMap savedLocals = tc._lambdaLocals;
         BoundCapture[] savedCaps = tc._lambdaCaps;
@@ -315,6 +316,7 @@ public static partial class AsyncSemantics {
         tc._taskSeq = taskSeqMark;
         tc._inNoSuspendFn = savedNoSusp;
         tc._bodyMaySuspend = savedMaySusp;
+        tc._bodyHasDynamicCall = savedDynCall;
         tc._lambdaActive = savedActive;
         tc._lambdaLocals = savedLocals;
         tc._lambdaCaps = savedCaps;

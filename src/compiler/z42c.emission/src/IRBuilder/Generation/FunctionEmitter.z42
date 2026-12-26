@@ -443,16 +443,16 @@ public sealed class FunctionEmitter {
                               "Interp", paramTypes, totalParams, regTypes, this._ctx.RegTagCount,
                               lines, lines.Length, localVars, localVars.Length);
         if (this._ctx.RetIsStruct) { lifted.MethodFlags = lifted.MethodFlags | IrGenFacts.MethodFlagSret; }
-        if (ft != null && (ft.IsAsync || ft.IsNoSuspend)) {
-            int lac = (ft.IsNoSuspend ? 1 : 0) + (ft.IsAsync && !ft.IsNoSuspend ? 1 : 0);
-            if (lac > 0) {
-                IrAttrRef[] la = new IrAttrRef[lac];
-                int lai = 0;
-                if (ft.IsNoSuspend) { la[lai] = new IrAttrRef(IrAsync.NoSuspendSentinel, ""); lai = lai + 1; }
-                if (ft.IsAsync && !ft.IsNoSuspend) { la[lai] = new IrAttrRef(IrAsync.InferredSentinel, ""); lai = lai + 1; }
-                lifted.Attrs = la;
-                lifted.AttrCount = lac;
-            }
+        bool emitNoSusp = lam.IsNoSuspendBoundary;
+        bool emitAsync = ft != null && ft.IsAsync && !emitNoSusp;
+        if (emitNoSusp || emitAsync) {
+            int lac = (emitNoSusp ? 1 : 0) + (emitAsync ? 1 : 0);
+            IrAttrRef[] la = new IrAttrRef[lac];
+            int lai = 0;
+            if (emitNoSusp) { la[lai] = new IrAttrRef(IrAsync.NoSuspendSentinel, ""); lai = lai + 1; }
+            if (emitAsync) { la[lai] = new IrAttrRef(IrAsync.InferredSentinel, ""); lai = lai + 1; }
+            lifted.Attrs = la;
+            lifted.AttrCount = lac;
         }
         // 异常表（lambda_try_catch）：lambda 体含 try/catch → 须把子 ctx 的 exc 表附到
         // lifted 函数（镜像 EmitFunction:101-106）。漏此则 lifted 体无 handler → 异常不被捕获。
@@ -530,6 +530,7 @@ public sealed class FunctionEmitter {
         ft.IsNoSuspend = md.IsNoSuspend;
         ft.IsAsync = !md.IsNoSuspend && md.MaySuspend;
         BoundLambda synth = new BoundLambda(pn, pt, md.ParamCount, true, null, lfn.Body, lfn.Captures, lfn.CaptureCount, ft, lfn.Span);
+        synth.IsNoSuspendBoundary = md.IsNoSuspend;
         this._ctx.Locals.Put(lfn.Name, this._expr._emitLambda(synth, lifted));
     }
 

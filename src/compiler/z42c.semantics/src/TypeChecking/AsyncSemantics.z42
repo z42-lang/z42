@@ -24,6 +24,27 @@ public static partial class AsyncSemantics {
         tc._bodyMaySuspend = true;
     }
 
+    public static void NoteMemberDispatch(TypeChecker tc, SymbolTable symbols, Z42Type recvType,
+                                          MethodSymbol ms, Z42FuncType sig, bool isIfaceDispatch,
+                                          string label, Span sp) {
+        AsyncSemantics.NoteDirectSuspend(tc, sig, label, sp);
+        if (tc == null || (sig != null && (sig.IsNoSuspend || sig.IsAsync))) { return; }
+        if (isIfaceDispatch) {
+            tc._bodyHasDynamicCall = true;
+            return;
+        }
+        Z42ClassType ct = null;
+        if (recvType is Z42ClassType) { ct = recvType as Z42ClassType; }
+        else if (recvType is Z42InstantiatedType) { ct = (recvType as Z42InstantiatedType).Def; }
+        if (ct == null || ct.IsStruct || ct.IsSealed) { return; }
+        if (ms != null && (ms.IsStatic || ms.IsSealed)) { return; }
+        if (ms != null && sig != null && AsyncSemantics._isImplicitObjectProtocolSym(ms, sig)) { return; }
+        string key = (ms != null && ms.RegKey != null && ms.RegKey != "") ? ms.RegKey : label;
+        if (AsyncSemantics._isOpenVirtualOnClass(symbols, ct, key)) {
+            tc._bodyHasDynamicCall = true;
+        }
+    }
+
     public static Z42FuncType EffectiveDelegateSig(SymbolTable symbols, Z42ClassType ownerCt, MethodSymbol ms) {
         if (ms == null || ms.Signature == null) { return null; }
         Z42FuncType sig = ms.Signature;
@@ -101,7 +122,13 @@ public static partial class AsyncSemantics {
         if (inner is BoundCall bc) {
             AsyncSemantics.CheckRefArgsAcrossAwait(tc, bc.Args, bc.ArgCount);
             if (callAst != tc._forkCallTarget) {
-                AsyncSemantics.NoteDirectSuspend(tc, bc.CalleeSig, bc.MethodName, callAst.Span);
+                if (bc.Kind == "instance") {
+                    Z42Type recvT = bc.Receiver != null ? bc.Receiver.Type() : null;
+                    bool isIface = bc.IfaceSlot != "" || (recvT is Z42InterfaceType) || (recvT is Z42GenericParamType);
+                    AsyncSemantics.NoteMemberDispatch(tc, env != null ? env.Symbols : null, recvT, bc.InstanceMethod, bc.CalleeSig, isIface, bc.MethodName, callAst.Span);
+                } else {
+                    AsyncSemantics.NoteDirectSuspend(tc, bc.CalleeSig, bc.MethodName, callAst.Span);
+                }
             }
             return boundRes;
         }
@@ -228,6 +255,8 @@ public static partial class AsyncSemantics {
                     + "` is not allowed inside a constructor, initializer, `[NoSuspend]` function, or implicit object protocol method", sp);
             }
             tc._bodyMaySuspend = true;
+        } else {
+            tc._bodyHasDynamicCall = true;
         }
         TypeEnv bScope = env.PushScope();
         TypeExpr rty = us.HasDecl ? us.Type : new NamedType("var", new TypeExpr[0], 0, sp);

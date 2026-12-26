@@ -136,6 +136,7 @@ public sealed partial class StmtBinder {
         }
         this._tc._loopDepth = savedLoopDepth; this._tc._switchDepth = savedSwitchDepth;
         bool lamMaySusp = this._tc._bodyMaySuspend;
+        bool lamDynCall = this._tc._bodyHasDynamicCall;
         Z42Type inferredExprRet = exprBody != null ? exprBody.Type() : null;
         AsyncSemantics.RestoreFnFrame(this._tc, lamFrame);
         int thisCapCount = this._tc._lambdaCapCount;
@@ -146,7 +147,7 @@ public sealed partial class StmtBinder {
         this._tc._lambdaLocals = savedLocals;
         this._tc._lambdaCaps = savedCaps; this._tc._lambdaCapCount = savedCapCount;
         this._forwardCaptures(caps);
-        return AsyncSemantics.BuildFinalLambda(lamMaySusp, lam, pnames, ptypes, expected, exprBody, blockBody,
+        return AsyncSemantics.BuildFinalLambda(lamMaySusp, lamDynCall, lam, pnames, ptypes, expected, exprBody, blockBody,
                                                inferredExprRet, caps, thisCapCount);
     }
 }

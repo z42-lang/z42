@@ -26,6 +26,7 @@ public sealed partial class StmtBinder {
             int diagMark = this._tc._diags.Count();
             int seqMark = this._tc._awaitSeq;
             bool savedMaySusp = this._tc._bodyMaySuspend;
+            bool savedDynCall = this._tc._bodyHasDynamicCall;
             BoundExpr uInit = this._tc._expr._bindExpr(us.Init, uScope);
             Z42Type rt = uInit.Type();
             bool isAsyncDisp = AsyncSemantics.HasAsyncDispose(uScope.Symbols, rt);
@@ -40,6 +41,7 @@ public sealed partial class StmtBinder {
                 this._tc._diags.TruncateTo(diagMark);
                 this._tc._awaitSeq = seqMark;
                 this._tc._bodyMaySuspend = savedMaySusp;
+                this._tc._bodyHasDynamicCall = savedDynCall;
                 return AsyncSemantics.BindShieldedUsing(this._tc, us, rest, env, ret, rt, isAsyncDisp);
             }
             // 资源变量：有声明且非丢弃符 `_` 就用用户的名字/类型，否则合成唯一局部名（span 起始偏移唯一化，防嵌套/多个 `using var _ =` 撞槽）。

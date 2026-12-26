@@ -10,43 +10,52 @@ internal sealed class FnAsyncFrame {
     public int  SavedAwaitSeq;
     public bool SavedNoSuspend;
     public bool SavedBodyMaySuspend;
+    public bool SavedBodyHasDynamicCall;
 }
 
 public static partial class AsyncSemantics {
 
     internal static FnAsyncFrame BeginFnBody(TypeChecker tc, bool noSuspend) {
         FnAsyncFrame f = new FnAsyncFrame();
-        f.SavedAwaitSeq       = tc._awaitSeq;
-        f.SavedNoSuspend      = tc._inNoSuspendFn;
-        f.SavedBodyMaySuspend = tc._bodyMaySuspend;
+        f.SavedAwaitSeq           = tc._awaitSeq;
+        f.SavedNoSuspend          = tc._inNoSuspendFn;
+        f.SavedBodyMaySuspend     = tc._bodyMaySuspend;
+        f.SavedBodyHasDynamicCall = tc._bodyHasDynamicCall;
 
-        tc._awaitSeq       = 0;
-        tc._inNoSuspendFn  = noSuspend;
-        tc._bodyMaySuspend = false;
+        tc._awaitSeq           = 0;
+        tc._inNoSuspendFn      = noSuspend;
+        tc._bodyMaySuspend     = false;
+        tc._bodyHasDynamicCall = false;
         return f;
     }
 
     internal static void RestoreFnFrame(TypeChecker tc, FnAsyncFrame f) {
-        tc._awaitSeq       = f.SavedAwaitSeq;
-        tc._inNoSuspendFn  = f.SavedNoSuspend;
-        tc._bodyMaySuspend = f.SavedBodyMaySuspend;
+        tc._awaitSeq           = f.SavedAwaitSeq;
+        tc._inNoSuspendFn      = f.SavedNoSuspend;
+        tc._bodyMaySuspend     = f.SavedBodyMaySuspend;
+        tc._bodyHasDynamicCall = f.SavedBodyHasDynamicCall;
     }
 
     internal static void FinalizeLocalFn(TypeChecker tc, FnAsyncFrame f, MethodDecl lmd, TypeEnv outerEnv) {
         bool maySusp = tc._bodyMaySuspend;
+        bool dynCall = tc._bodyHasDynamicCall;
         AsyncSemantics.RestoreFnFrame(tc, f);
-        if (maySusp && !lmd.IsNoSuspend) {
-            lmd.MaySuspend = true;
+        if (!lmd.IsNoSuspend) {
             Z42FuncType regSig = outerEnv.LookupLocalFn(lmd.Name);
-            if (regSig != null) {
-                regSig.IsAsync = true;
-                regSig.IsInferredAsync = true;
-                regSig.IsNoSuspend = false;
+            if (maySusp) {
+                lmd.MaySuspend = true;
+                if (regSig != null) {
+                    regSig.IsAsync = true;
+                    regSig.IsInferredAsync = true;
+                    regSig.IsNoSuspend = false;
+                }
+            } else if (regSig != null) {
+                regSig.IsNoSuspend = !dynCall;
             }
         }
     }
 
-    internal static BoundLambda BuildFinalLambda(bool maySusp, LambdaExpr lam, string[] pnames, Z42Type[] ptypes,
+    internal static BoundLambda BuildFinalLambda(bool maySusp, bool hasDynamicCall, LambdaExpr lam, string[] pnames, Z42Type[] ptypes,
                                                  Z42FuncType expected, BoundExpr exprBody, BoundStmt blockBody,
                                                  Z42Type inferredExprRet, BoundCapture[] caps, int capCount) {
         Z42FuncType finalSig = expected;
@@ -60,7 +69,7 @@ public static partial class AsyncSemantics {
                 }
             }
         }
-        bool wantNoSusp = expected.IsNoSuspend || !maySusp;
+        bool wantNoSusp = expected.IsNoSuspend || (!maySusp && !hasDynamicCall);
         bool wantAsync = maySusp && !expected.IsNoSuspend;
         if (finalSig.IsAsync != wantAsync || finalSig.IsInferredAsync != wantAsync || finalSig.IsNoSuspend != wantNoSusp) {
             finalSig = finalSig.WithTypes(finalSig.ParamTypes, finalSig.ParamCount, finalSig.Ret);
@@ -68,9 +77,11 @@ public static partial class AsyncSemantics {
             finalSig.IsInferredAsync = wantAsync;
             finalSig.IsNoSuspend = wantNoSusp;
         }
-        return new BoundLambda(pnames, ptypes, lam.ParamCount,
-                               lam.HasBlock, exprBody, blockBody,
-                               caps, capCount, finalSig, lam.Span);
+        BoundLambda node = new BoundLambda(pnames, ptypes, lam.ParamCount,
+                                           lam.HasBlock, exprBody, blockBody,
+                                           caps, capCount, finalSig, lam.Span);
+        node.IsNoSuspendBoundary = expected.IsNoSuspend;
+        return node;
     }
 
     public static BoundExpr BindAsyncFork(TypeChecker tc, Expr rawOperand, Span sp, TypeEnv env) {

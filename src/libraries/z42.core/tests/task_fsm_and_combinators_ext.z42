@@ -318,8 +318,9 @@ void test_selector_task_arms_multiplex_with_channels_and_timers() {
 
 [Test]
 void test_task_blocking_forbids_async_suspension_inside_worker() {
-    // 编译期向 `Task.Blocking` 直传可挂起 lambda 已由 E0515 拦截；此处经 `Delegate` 下转验证运行期线程边界护栏。
-    Delegate erased = (Action)(() => { Task.Yield(); });
+    // 编译期向 `Task.Blocking` 直传可挂起 lambda 已由 E0515 拦截；此处经 `object` 下转验证运行期线程边界护栏。
+    Action raw = () => { Task.Yield(); };
+    object erased = raw;
     NoSuspendBlockingAction sneaky = (NoSuspendBlockingAction)erased;
     bool rejected = false;
     try {

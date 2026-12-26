@@ -370,7 +370,7 @@ public sealed partial class MemberResolver {
                 // self-return-type-substitution：属性 getter 同款（`interface IBox { Self Inner { get; } }`）；
                 // 接口型参也同款代换（`IBox<int>.Cur` 是 int 而非 T）。getter 无形参，不必补查实参。
                 Z42Type gRet = MemberResolver.InterfaceResult(ig.Signature.Ret, it, gown);
-                AsyncSemantics.NoteDirectSuspend(this._tc, ig.Signature, "get_" + m.Name, m.Span);
+                AsyncSemantics.NoteMemberDispatch(this._tc, env.Symbols, tt, ig, ig.Signature, true, "get_" + m.Name, m.Span);
                 BoundCall gcall = BoundCall.Instance(target, it.Name(), "get_" + m.Name,
                     new BoundExpr[0], 0, ig.Signature, m.Span, gRet);
                 gcall.BindIfaceSlot(gown, ig.Name);   // fix-interface-overload-dispatch：同方法那条
@@ -410,7 +410,7 @@ public sealed partial class MemberResolver {
                 }
                 Z42FuncType cgsig = MemberResolver._substSelfSig(cgs.Signature, tt);
                 this._tc._access.CheckDeprecatedM(cgs, m.Name, m.Span);
-                AsyncSemantics.NoteDirectSuspend(this._tc, cgsig, "get_" + m.Name, m.Span);
+                AsyncSemantics.NoteMemberDispatch(this._tc, env.Symbols, tt, cgs, cgsig, true, "get_" + m.Name, m.Span);
                 BoundCall cgcall = BoundCall.Instance(target, tt.Name(), "get_" + m.Name,
                     new BoundExpr[0], 0, cgsig, m.Span);
                 if (!cgs.IsStatic) { cgcall.BindIfaceSlot(cghit.Owner, cgs.Name); }
@@ -468,7 +468,7 @@ public sealed partial class MemberResolver {
                 if (!this._tc._overload.CheckUnionSignature(itGetter, env.Symbols, m.Span)) {
                     return new BoundError("unavailable getter layout", new Z42ErrorType(), m.Span);
                 }
-                AsyncSemantics.NoteDirectSuspend(this._tc, itGetter.Signature, "get_" + m.Name, m.Span);
+                AsyncSemantics.NoteMemberDispatch(this._tc, env.Symbols, tt, itGetter, itGetter.Signature, false, "get_" + m.Name, m.Span);
                 BoundExpr tpg = this._instTypeParamGetter(target, itDef, itGetter, instT, m.Span);
                 if (tpg != null) { return tpg; }
                 Z42Type gret = MemberResolver._substGeneric(itGetter.Signature.Ret, instT);
@@ -523,7 +523,7 @@ public sealed partial class MemberResolver {
                 if (!this._tc._overload.CheckUnionSignature(getter, env.Symbols, m.Span)) {
                     return new BoundError("unavailable getter layout", new Z42ErrorType(), m.Span);
                 }
-                if (!writing) { AsyncSemantics.NoteDirectSuspend(this._tc, getter.Signature, "get_" + m.Name, m.Span); }
+                if (!writing) { AsyncSemantics.NoteMemberDispatch(this._tc, env.Symbols, ct, getter, getter.Signature, false, "get_" + m.Name, m.Span); }
                 return BoundCall.Instance(target, ct.Name(), "get_" + m.Name, new BoundExpr[0], 0, getter.Signature, m.Span);
             }
             MethodSymbol mg = this._tc._overload._findMethod(env.Symbols, ct, m.Name);
