@@ -1,0 +1,215 @@
+namespace Std.Yaml;
+
+/// 维护单个文档内的锚点、别名和映射合并规则。
+public sealed partial class YamlParser {
+    // Try to parse an anchor declaration (`&name`) or alias reference
+    // (`*name`) at the current position. Returns the resulting YamlValue
+    // if either was found, `null` otherwise. `parentIndent` is the indent
+    // of the line containing the indicator; needed when the anchored value
+    // is a block at deeper indent.
+    private YamlValue _TryParseAnchorOrAlias(int parentIndent) {
+        if (this._pos >= this._length) { return null; }
+        char c = this._chars[this._pos];
+        if (c != '&' && c != '*') { return null; }
+        bool isAnchor = (c == '&');
+        this._Advance();
+        string name = this._ParseAnchorName();
+        if (name.Length == 0) {
+            throw this._Err(isAnchor
+                ? "expected anchor name after '&'"
+                : "expected anchor name after '*'");
+        }
+        if (!isAnchor) {
+            // Alias: look up and return a deep clone.
+            YamlValue target = this._LookupAnchor(name);
+            if (target == null) {
+                throw this._Err("undefined anchor: *" + name);
+            }
+            // Consume trailing whitespace + comment + EOL for the alias line.
+            this._SkipInlineSpacesAndOptionalComment();
+            this._ConsumeRestOfLine();
+            return target.DeepClone();
+        }
+        // Anchor declaration: parse the value that follows.
+        this._SkipInlineSpaces();
+        YamlValue val;
+        if (this._pos >= this._length
+                || this._chars[this._pos] == '\n'
+                || this._chars[this._pos] == '\r'
+                || (this._chars[this._pos] == '#' && this._IsCommentStart())) {
+            // Block value: anchored content is on subsequent indented lines.
+            this._ConsumeRestOfLine();
+            this._SkipBlankLines();
+            if (this._pos >= this._length) {
+                val = YamlValue.OfNull();
+            } else {
+                int nextIndent = this._CurrentLineIndent();
+                if (nextIndent > parentIndent) {
+                    val = this._ParseBlockValue(nextIndent);
+                } else {
+                    val = YamlValue.OfNull();
+                }
+            }
+        } else if (this._chars[this._pos] == '|' || this._chars[this._pos] == '>') {
+            // Block scalar follows the anchor on the same line.
+            YamlValue block = this._TryParseBlockScalar(parentIndent);
+            val = block != null ? block : YamlValue.OfNull();
+        } else if (this._chars[this._pos] == '[' || this._chars[this._pos] == '{') {
+            val = this._ParseFlow();
+            this._SkipInlineSpacesAndOptionalComment();
+            this._ConsumeRestOfLine();
+        } else {
+            val = this._ParseBlockScalarValue();
+            this._ConsumeRestOfLine();
+        }
+        this._RegisterAnchor(name, val);
+        return val;
+    }
+
+    /// Parse an anchor name starting at `_pos` (after the `&` or `*` sigil).
+    ///
+    /// Accepts alphanumerics + `_` `-` `.` (YAML 1.2 is more permissive but
+    /// this covers all common use cases). Stops at whitespace / EOL / flow
+    /// indicators.
+    private string _ParseAnchorName() {
+        int start = this._pos;
+        while (this._pos < this._length) {
+            char c = this._chars[this._pos];
+            bool ok = (c >= 'a' && c <= 'z')
+                || (c >= 'A' && c <= 'Z')
+                || (c >= '0' && c <= '9')
+                || c == '_' || c == '-' || c == '.';
+            if (!ok) { break; }
+            this._Advance();
+        }
+        return this._src.Substring(start, this._pos - start);
+    }
+
+    private void _RegisterAnchor(string name, YamlValue v) {
+        // Overwrite policy: YAML 1.2 allows re-declaring an anchor (later
+        // wins for subsequent aliases). Match that behaviour.
+        int i = 0;
+        while (i < this._anchorCount) {
+            if (this._anchorNames[i] == name) {
+                this._anchorValues[i] = v;
+                return;
+            }
+            i = i + 1;
+        }
+        if (this._anchorCount == this._anchorNames.Length) {
+            int newCap = this._anchorNames.Length * 2;
+            string[]    nk = new string[newCap];
+            YamlValue[] nv = new YamlValue[newCap];
+            int j = 0;
+            while (j < this._anchorCount) {
+                nk[j] = this._anchorNames[j];
+                nv[j] = this._anchorValues[j];
+                j = j + 1;
+            }
+            this._anchorNames  = nk;
+            this._anchorValues = nv;
+        }
+        this._anchorNames[this._anchorCount]  = name;
+        this._anchorValues[this._anchorCount] = v;
+        this._anchorCount = this._anchorCount + 1;
+    }
+
+    private YamlValue _LookupAnchor(string name) {
+        int i = 0;
+        while (i < this._anchorCount) {
+            if (this._anchorNames[i] == name) {
+                return this._anchorValues[i];
+            }
+            i = i + 1;
+        }
+        return null;
+    }
+
+    // ── Merge keys (`<<: *anchor`) ───────────────────────────────────────
+    //
+    // YAML 1.1 merge-key extension (`tag:yaml.org,2002:merge`). Dispatched by
+    // _ParseBlockMapping / _ParseFlowMapping when an unquoted plain `<<` key is
+    // parsed. The value must resolve to a mapping or a sequence of mappings; each
+    // source mapping contributes (k, v.DeepClone()) entries except for keys already
+    // present in the destination. Earlier sources override later ones (spec).
+    // Explicit keys override merged keys regardless of source position — the parser
+    // tracks "this key came from a merge" in `_mergedKeys` and lets an explicit
+    // Set() overwrite.
+    //
+    // _mergedKeys is per-mapping state. Each mapping parser saves the outer state to
+    // locals, resets, runs, then restores before return. Recursion via _ParseBlockValue
+    // → _ParseBlockMapping / _ParseFlow is safe because the nested parser does its own
+    // save/restore.
+
+    /// Merge `mergeVal` into `dst`.
+    ///
+    /// `mergeVal` must be a mapping or a sequence whose every item is a
+    /// mapping; anything else throws. For each source mapping (in order),
+    /// insert every (k, v) for which `dst` does not already contain `k`,
+    /// recording `k` in `_mergedKeys`.
+    private void _ApplyMerge(YamlValue dst, YamlValue mergeVal) {
+        if (mergeVal.IsMapping()) {
+            this._MergeOneSource(dst, mergeVal);
+            return;
+        }
+        if (mergeVal.IsSequence()) {
+            int n = mergeVal.Length();
+            int i = 0;
+            while (i < n) {
+                YamlValue item = mergeVal.At(i);
+                if (!item.IsMapping()) {
+                    throw this._Err("merge key '<<' sequence item must be a mapping, got " + item.KindName());
+                }
+                this._MergeOneSource(dst, item);
+                i = i + 1;
+            }
+            return;
+        }
+        throw this._Err("merge key '<<' value must be a mapping or sequence of mappings, got " + mergeVal.KindName());
+    }
+
+    private void _MergeOneSource(YamlValue dst, YamlValue source) {
+        int count = source.Count();
+        int i = 0;
+        while (i < count) {
+            string k = source.MapKeyAt(i);
+            if (!dst.ContainsKey(k)) {
+                dst.Set(k, source.MapValueAt(i).DeepClone());
+                this._AppendMergedKey(k);
+            }
+            i = i + 1;
+        }
+    }
+
+    private void _AppendMergedKey(string key) {
+        if (this._mergedKeys == null) { this._mergedKeys = new string[8]; }
+        if (this._mergedCount == this._mergedKeys.Length) {
+            this._mergedKeys = Array.Resize(this._mergedKeys, this._mergedCount * 2);
+        }
+        this._mergedKeys[this._mergedCount] = key;
+        this._mergedCount = this._mergedCount + 1;
+    }
+
+    /// Returns the index of `key` in the current merged-key table, or -1.
+    ///
+    /// Linear scan — merge counts are typically <10.
+    private int _IndexOfMergedKey(string key) {
+        int i = 0;
+        while (i < this._mergedCount) {
+            if (this._mergedKeys[i] == key) { return i; }
+            i = i + 1;
+        }
+        return -1;
+    }
+
+    /// Drop entry at `index` from `_mergedKeys`, shifting tail down by 1.
+    private void _RemoveMergedKeyAt(int index) {
+        int i = index;
+        while (i + 1 < this._mergedCount) {
+            this._mergedKeys[i] = this._mergedKeys[i + 1];
+            i = i + 1;
+        }
+        this._mergedCount = this._mergedCount - 1;
+        this._mergedKeys[this._mergedCount] = "";
+    }
+}
