@@ -13,9 +13,8 @@ use z42_abi::types::{
 
 use super::state::JitRuntime;
 
-/// Small-to-medium frames (`<= 24` registers = 384 B) stay inline on the Rust stack
-/// with zero slab-cursor traffic and zero `Drop` glue; all frames `> 24` registers bump-allocate
-/// from the thread's contiguous Core-owned `RegSlab` (replacing the former TLS `JIT_REG_POOL`).
+/// Inline frames need no slab guard. Wider frames normally borrow slots from
+/// the current thread’s Core slab and fall back to owned storage if unavailable.
 #[cfg(any(not(debug_assertions), test))]
 pub(crate) const INLINE_JIT_REG_CAP: usize = 24;
 #[cfg(all(debug_assertions, not(test)))]

@@ -404,15 +404,13 @@ Core 通过 `OptimizingEngineApi` 装配 JIT。编译器读取共享的 `IrFunct
 
 **Raw memory access invariants**:
 
-- `JitFrame` 寄存器文件按 `max_reg + 1` 定长初始化且存活期间不扩容（release 下小型帧栈内联，大型帧回落到每线程 `JIT_REG_POOL` 的 `Vec`），
-  首字段 `regs_ptr`（偏移 `JIT_FRAME_REGS_PTR_OFFSET` = 0）在原地执行期间稳定指向该缓冲区；
-  函数序言按偏移 0 load 一次，缓存为 SSA `regs_base`，不调 helper。
-- Slot 地址 `= regs_base + idx * 16`（`VALUE_STRIDE = size_of::<Value>()`，`jit/translate/reg_access.rs`；
-  pinned by `value_size_observed` test）。
+- `NativeFrame.regs` 描述当前调用的寄存器缓冲区。调用期间基址必须稳定，生成码才能将它缓存为 `regs_base`。
+  内联小帧和使用线程寄存器区的宽帧都满足[这一约束](vm-architecture.md#寄存器池引擎入口-guardframe_id)。
+- 寄存器槽地址为 `regs_base + idx * 16`。`VALUE_STRIDE` 必须与 ABI 值的大小一致。
 - 写时只写 1 B discriminant + 8 B payload；不调 `drop` 因为前任 slot
   值在 `reg_types[dst]` 静态类型下必是 Null（首次写）或同类型 primitive
   （`Value` 为 `Copy`，无 Drop）。
-- 读时取 payload @ offset 8（VPALUE/I64/F64/Bool 用同一 offset；u8
+- 读时取 payload @ offset 8（Value/I64/F64/Bool 用同一 offset；u8
   discriminant 不参与计算）。
 
 **为什么不全程 inline**: helper 仍负责（且会持续负责）：
@@ -450,7 +448,7 @@ mixed-type sites 调用，删除会让那些 sites 慢一档。
 
 ## Method token system
 
-位置：`src/runtime/src/object/tokens.rs` + `metadata/resolve.rs`（+ `dispatch/ic.rs`）+ `metadata/statics/fields.rs` 的 `resolve` + 各 `interp/ops/exec_*.rs` 热路径
+站点 token 由 Core 解析。执行引擎从共享 IR 读取已解析的站点，未命中时交给运行时服务处理。
 
 **问题**: z42 IR 所有跨引用 dispatch 用 `String` + `HashMap.get()` 做身份。每次虚调用一次 hash + 字符串等价比较；IR 内存表示膨胀；反射 R-series 设计无 token 锚点。
 

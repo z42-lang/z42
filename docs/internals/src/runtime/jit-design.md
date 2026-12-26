@@ -33,11 +33,13 @@ type JitFn = unsafe extern "C" fn(frame: *mut NativeFrame, ctx: ThreadHandle) ->
 
 每次调用独立使用一个 `NativeFrame`。`regs` 描述寄存器缓冲区，`method_type_args` 保存方法类型实参。
 正常返回时状态码为 0，有返回值时设置 `has_ret` 并写入 `ret`。异常沿调用链传播时返回 1。
+状态码 2 表示挂起，状态码 4 表示不可捕获的内部错误。两者都要跳过托管异常处理器，
+只有挂起路径可借助保存的续体恢复执行。
 
 ## 指令翻译（`translate/`）
 
 - 每个 z42 基本块对应一个 Cranelift 块；`Br` / `BrCond` / `Ret` / `Throw` 译成原生跳转与返回。
-  `Ret %r` 内联把返回值写进 `frame.ret` 并置 `frame.has_ret = 1`（偏移见 `JIT_FRAME_RET_OFFSET` / `JIT_FRAME_HAS_RET_OFFSET`），不调 helper。
+  `Ret %r` 内联把返回值写进 `frame.ret` 并置 `frame.has_ret = 1`，不调 helper。
   `BrCond` 先调 `jit_get_bool`（返回 0 / 1，非 Bool 时返回 `JIT_GET_BOOL_ERR` 并挂异常）。
 - 回边（后向 `Br`，以及有一个目标在后方的 `BrCond`）前内联 safepoint 快路（两次 load/store + 分支），慢路调 `jit_check_safepoint_slow`；函数序言内联栈深检查，越界调 `jit_stack_overflow`。
 - 类型已知的整数 / 浮点标量运算、比较、转换、除余，以及部分字段读写，直接生成原生指令（寄存器缓存、loop-carried 驻留等见 [jit.md](jit.md)）。

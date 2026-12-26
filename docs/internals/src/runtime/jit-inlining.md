@@ -26,7 +26,7 @@ JIT 这一侧：
 
 ## JIT 虚调用命中已编译方法
 
-没有方法类型实参的 `jit_vcall` 和解释器共用 `z42_abi::layout::try_inline_vcall_ic`。
+没有方法类型实参的 `jit_vcall` 和解释器共用 `z42_rs::engine::layout::try_inline_vcall_ic`。
 JIT 只对普通堆对象尝试该路径。站点缓存按接收者类型返回函数编号，JIT 先用
 `peek_fn_by_id` 读取已发布的编译入口，未发布时再经 `resolve_fn_by_id_tiered` 递增分层计数并在达到阈值后编译。
 若已编译入口带有 `scalar_leaf` 且参数匹配，直接求值写回目标寄存器；否则在非 `core_vcall` 且参数数量吻合时，

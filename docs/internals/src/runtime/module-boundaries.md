@@ -43,7 +43,10 @@ components 命名空间只公开同构建必需的 abi/bridge 子模块，内部
 VM 程序准备、执行角色查询和分析请求通过内部 `components::api`。基线/优化角色绑定由每 VM 的组件注册表保存，
 先验证提供方存在、角色唯一及接口版本/大小/对齐，再创建实例；消费者不传 interp/JIT 的组件 ID。
 附着返回成功但未登记所需引擎仍失败。执行循环继续使用准备时注册的引擎，不逐指令查询组件表。
-引擎注册表及共享执行状态仅在 Runtime crate 内可见。完整基线解释器（含 `SuperInsn` 融合、TLS 计划缓存、TLS 寄存器池与 68-opcode 执行循环）已整体位于独立的 `z42-interp` crate，完整 Cranelift JIT 优化引擎（含 `JitRuntime`、槽位表、原生帧与 `jit_*` helper）已整体位于独立的 `z42-jit` crate；两者仅依赖 Tier 0 `z42-abi`，分别通过 `BaselineEngineApi` 与 `OptimizingEngineApi` 及 6 张无状态域服务表与 Core 交互。Core `exec/` 不再包含任何解释器或 JIT 运行时实现，仅保留引擎中立的 `exec::ir_lower`、`exec::services` 与 `BaselineTier` / `OptimizingTier` 适配器。解释器与 JIT 通过组件桥登记引擎和 tier，桥要求后端代码覆盖 VM 的使用期。
+引擎注册表和共享执行状态由 Core 持有。`z42-interp` 管理基线执行循环、指令融合与计划缓存，
+`z42-jit` 管理原生代码、函数槽位与运行时 helper。两者均使用 `z42-abi` 和 `z42-rs` 的 `engine` 功能，
+经 C ABI 服务访问 Core。Core 负责 IR 降低、服务实现和引擎适配，并保证组件代码在 VM 使用期间保持有效。
+装配过程见[引擎注册与选择](componentized-runtime.md#2-引擎注册与选择)。
 `components::api` 在装配时选择解释器和优化引擎，向注册表传入引擎接口。
 `tests/architecture.rs` 检查共享执行代码、纯 C ABI 组件和适配器之间的依赖方向。
 `exec::invoke_mode` 按当前上下文取引擎。托管平台能力通过 `components::api` 查询注册和来源状态。
