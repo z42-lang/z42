@@ -1,0 +1,61 @@
+namespace Z42TestBenchAllocations;
+
+using Std.Harness;
+
+[Test]
+void empty_action_excludes_probe_and_setup() {
+    Assert.Equal(0L, Bencher.countAllocations(() => { }));
+    byte[] input = new byte[32];
+    Action reuse = () => GC.KeepAlive(input);
+    Assert.Equal(0L, Bencher.countAllocations(reuse));
+    Assert.Equal(0L, Bencher.countAllocations(reuse));
+}
+
+[Test]
+void counts_objects_once_regardless_of_size() {
+    int[] calls = new int[1];
+    long count = Bencher.countAllocations(() => {
+        calls[0]++;
+        GC.KeepAlive(new byte[1]);
+        GC.KeepAlive(new byte[4096]);
+    });
+    Assert.Equal(1, calls[0]);
+    Assert.Equal(2L, count);
+}
+
+[Test]
+void rejects_null_action() {
+    Assert.Throws("ArgumentNullException", () => Bencher.countAllocations(null));
+}
+
+[Test]
+void propagates_original_error_without_retrying() {
+    var failure = new InvalidOperationException("stop");
+    int[] calls = new int[1];
+    bool caught = false;
+    try {
+        Bencher.countAllocations(() => {
+            calls[0]++;
+            throw failure;
+        });
+    } catch (InvalidOperationException e) {
+        caught = Object.ReferenceEquals(failure, e);
+    }
+    Assert.True(caught);
+    Assert.Equal(1, calls[0]);
+    Assert.Equal(0L, Bencher.countAllocations(() => { }));
+}
+
+[Test]
+void allocation_probe_leaves_timing_summary_unchanged() {
+    var b = Bencher.fixed(0, 3);
+    b.iter(() => { });
+    string before = TestIO.captureStdout(() => b.printSummary("timed"));
+    string after = TestIO.captureStdout(() => {
+        long count = Bencher.countAllocations(() => GC.KeepAlive(new byte[8]));
+        Assert.Equal(1L, count);
+        b.printSummary("timed");
+    });
+    Assert.Equal(before, after);
+    Assert.Equal(3, b.Samples);
+}
