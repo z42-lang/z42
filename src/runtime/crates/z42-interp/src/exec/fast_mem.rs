@@ -980,6 +980,7 @@ unsafe fn try_array_set_ref_hdr(
 #[inline(always)]
 unsafe fn try_array_set_prim_raw(
     layout: &VmLayout,
+    ir: &IrFunction,
     arr_handle: u64,
     idx_u64: u64,
     val_tag: u8,
@@ -999,6 +1000,10 @@ unsafe fn try_array_set_prim_raw(
             }
             return true;
         }
+    } else if mode_u8 == layout.arr_mode_ref {
+        return unsafe {
+            try_array_set_ref_hdr(layout, ir, hdr, size, data, idx_u64, val_tag, val_payload)
+        };
     } else if mode_u8 == layout.arr_mode_i64 && val_tag == value_tag::I64 {
         if idx_u64 < (size >> 3) as u64 {
             unsafe {
@@ -1038,6 +1043,7 @@ unsafe fn try_array_set_prim_raw(
 #[inline(always)]
 pub(crate) unsafe fn try_array_set_prim_reg(
     layout: &VmLayout,
+    ir: &IrFunction,
     regs: *const AbiValue,
     arr: u16,
     idx: u16,
@@ -1045,7 +1051,7 @@ pub(crate) unsafe fn try_array_set_prim_reg(
 ) -> bool {
     #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
     {
-        let _ = (layout, regs, arr, idx, val);
+        let _ = (layout, ir, regs, arr, idx, val);
         false
     }
     #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
@@ -1058,6 +1064,7 @@ pub(crate) unsafe fn try_array_set_prim_reg(
         unsafe {
             try_array_set_prim_raw(
                 layout,
+                ir,
                 reg_payload(regs, arr),
                 reg_payload(regs, idx),
                 reg_tag(regs, val),
@@ -1087,29 +1094,8 @@ pub(crate) unsafe fn try_inline_array_set_prim(
         if idx_val.tag != value_tag::I64 || arr.tag != value_tag::ARRAY {
             return false;
         }
-        if unsafe {
-            try_array_set_prim_raw(layout, arr.payload, idx_val.payload, val.tag, val.payload)
-        } {
-            return true;
-        }
-        let Some((hdr, mode, size)) = (unsafe { guard_array_payload(layout, arr.payload) }) else {
-            return false;
-        };
-        if mode as u8 != layout.arr_mode_ref {
-            return false;
-        }
-        let data = unsafe { hdr.offset(layout.arr_data_offset as isize) };
         unsafe {
-            try_array_set_ref_hdr(
-                layout,
-                ir,
-                hdr,
-                size,
-                data,
-                idx_val.payload,
-                val.tag,
-                val.payload,
-            )
+            try_array_set_prim_raw(layout, ir, arr.payload, idx_val.payload, val.tag, val.payload)
         }
     }
 }
