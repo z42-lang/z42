@@ -76,6 +76,24 @@ z42_rs::native_fn!(brotli_decompress, |call| {
     })
 });
 #[cfg(feature = "backend")]
+z42_rs::native_fn!(decompress_bounded, |call| {
+    let algo = call.integer(1)?;
+    let limit = call.integer(2)?;
+    if !(0..=i64::from(i32::MAX)).contains(&limit) {
+        return Err(sdk::Error::new("Std.ArgumentOutOfRangeException", "maxBytes"));
+    }
+    call.with_bytes(0, |input| {
+        let output = crate::ffi::compression::decompress_bounded(input, algo, limit as u32);
+        match result("__decompress_bounded", output)? {
+            Some(bytes) => Ok(Value::Bytes(bytes)),
+            None => Err(sdk::Error::new(
+                "Std.Compression.DecompressionLimitException",
+                "decompressed output exceeds maxBytes",
+            )),
+        }
+    })
+});
+#[cfg(feature = "backend")]
 z42_rs::native_fn!(lz4_compress, |call| {
     let level = call.integer(1)?;
     call.with_bytes(0, |input| {
@@ -167,6 +185,9 @@ z42_rs::native_descriptors! {
         compressor_dispose => ("__compressor_dispose",
                 [abi::Z42_NATIVE_VALUE_I64],
                 abi::Z42_NATIVE_VALUE_VOID, 0),
+        decompress_bounded => ("__decompress_bounded",
+                [abi::Z42_NATIVE_VALUE_BYTES, abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64],
+                abi::Z42_NATIVE_VALUE_BYTES, 0),
     }
 }
 #[cfg(feature = "backend")]

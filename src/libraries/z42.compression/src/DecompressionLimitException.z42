@@ -1,0 +1,7 @@
+namespace Std.Compression;
+
+/// 解压输出超过指定的字节上限，没有返回部分明文。
+public class DecompressionLimitException : CompressionException {
+    /// 用错误描述构造解压超限异常。
+    public DecompressionLimitException(string message) : base(message) {}
+}

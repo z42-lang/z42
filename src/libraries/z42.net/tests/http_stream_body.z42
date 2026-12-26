@@ -9,6 +9,7 @@ using Std.Threading;
 using Std.Net.Sockets;
 using Std.Net.Http;
 using Std.Encoding;
+using Std.Compression;
 using Std.Harness;
 
 // Helper: drain one HTTP request from a Stream (stops at \r\n\r\n).
@@ -321,8 +322,8 @@ void streaming_closes_on_header_timeout() {
     _checkFailedStream("");
 }
 
-// 仅响应头交接成功后的 Read 才允许报告截断。每次只读一个字节，覆盖跨次读取的帧状态。
-void _checkFraming(string method, string status, string framing, string body, bool truncated) {
+// 缓冲模式在 Send 中校验完整响应，流式模式交接响应头后逐字节读取并校验。
+void _checkFraming(string method, string status, string framing, string body, bool truncated, bool buffered = false) {
     using var listener = new TcpListener();
     listener.Bind("127.0.0.1", 0);
     string url = "http://127.0.0.1:" + listener.LocalPort().ToString() + "/";
@@ -335,6 +336,18 @@ void _checkFraming(string method, string status, string framing, string body, bo
         byte[] bytes = Utf8.GetBytes("HTTP/1.1 " + status + "\r\n" + framing + "\r\n\r\n" + body);
         stream.Write(bytes, 0, bytes.Length);
     });
+    if (buffered) {
+        bool failed = false;
+        try {
+            client.Send(new HttpRequest(method, url));
+        } catch (HttpProtocolException e) {
+            failed = true;
+        } finally {
+            worker.Join();
+        }
+        Assert.Equal(truncated, failed);
+        return;
+    }
     var response = client.SendStreaming(new HttpRequest(method, url));
     var input = response.BodyStream;
     bool rejected = false;
@@ -354,8 +367,134 @@ void _checkFraming(string method, string status, string framing, string body, bo
     Assert.Equal(truncated, rejected);
 }
 
+void _checkDecoded(string encoding, byte[] body, int limit, bool reject, bool autoDecode) {
+    using var listener = TcpListener.Create("127.0.0.1", 0);
+    string url = "http://127.0.0.1:" + listener.LocalPort().ToString() + "/";
+    using var client = new HttpClient();
+    client.SetTimeout(5000);
+    client.SetAutoDecompress(autoDecode);
+    client.SetMaxEncodedBodyBytes(body.Length);
+    client.SetMaxDecompressedBodyBytes(limit);
+    var worker = Thread.Start(() => {
+        using var peer = listener.AcceptTcpClient();
+        var stream = peer.GetStream();
+        _drainReq(stream);
+        var head = Utf8.GetBytes("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Encoding: " + encoding
+            + "\r\nContent-Length: " + body.Length.ToString() + "\r\n\r\n");
+        stream.Write(head, 0, head.Length);
+        stream.Write(body, 0, body.Length);
+    });
+    bool rejected = false;
+    try {
+        var response = client.Get(url);
+        Assert.Equal(autoDecode ? 8192 : body.Length, response.Body.Length);
+    } catch (HttpResponseTooLargeException e) {
+        Assert.True(e.Message.Contains("decompressed"));
+        rejected = true;
+    } finally {
+        worker.Join();
+    }
+    Assert.Equal(reject, rejected);
+}
+
+[Test]
+void auto_decompression_limits_are_independent_of_wire_bytes() {
+    using var client = new HttpClient();
+    Assert.Equal(-1, client.GetMaxDecompressedBodyBytes());
+    client.SetMaxDecompressedBodyBytes(42);
+    Assert.Throws("ArgumentOutOfRangeException", () => client.SetMaxDecompressedBodyBytes(-2));
+    Assert.Equal(42, client.GetMaxDecompressedBodyBytes());
+    client.SetMaxDecompressedBodyBytes(-1);
+    Assert.Equal(-1, client.GetMaxDecompressedBodyBytes());
+    var data = new byte[8192];
+    var gzip = Gzip.Compress(data);
+    var br = Brotli.Compress(data);
+    _checkDecoded("gzip", gzip, 8191, true, true);
+    _checkDecoded("GZIP", gzip, 8192, false, true);
+    _checkDecoded("br", br, 0, true, true);
+    _checkDecoded("br", br, 8192, false, true);
+    _checkDecoded("gzip", gzip, 0, false, false);
+}
+
+void _checkBudget(string headers, string body, int limit, string expected, bool reject, string method = "GET") {
+    foreach (bool streaming in new bool[] { false, true }) {
+        using var listener = TcpListener.Create("127.0.0.1", 0);
+        string url = "http://127.0.0.1:" + listener.LocalPort().ToString() + "/";
+        using var client = new HttpClient();
+        client.SetTimeout(5000);
+        client.SetMaxEncodedBodyBytes(limit);
+        var worker = Thread.Start(() => {
+            using var peer = listener.AcceptTcpClient();
+            var stream = peer.GetStream();
+            _drainReq(stream);
+            var bytes = Utf8.GetBytes("HTTP/1.1 200 OK\r\nConnection: close\r\n" + headers + "\r\n" + body);
+            stream.Write(bytes, 0, bytes.Length);
+        });
+        bool rejected = false;
+        bool returned = false;
+        try {
+            var req = new HttpRequest(method, url);
+            if (streaming) {
+                var response = client.SendStreaming(req);
+                returned = true;
+                using var input = response.BodyStream;
+                client.SetMaxEncodedBodyBytes(-1);
+                Assert.Equal(expected, Utf8.GetString(input.ReadAllBytes()));
+            } else {
+                var response = client.Send(req);
+                Assert.Equal(expected, Utf8.GetString(response.Body));
+            }
+        } catch (HttpResponseTooLargeException e) {
+            rejected = true;
+        } finally {
+            worker.Join();
+        }
+        Assert.Equal(reject, rejected);
+        if (streaming && reject) Assert.Equal(!headers.StartsWith("Content-Length"), returned);
+    }
+}
+
+[Test]
+void encoded_limit_checks_lengths_and_bodyless_requests() {
+    using var client = new HttpClient();
+    Assert.Equal(-1, client.GetMaxEncodedBodyBytes());
+    client.SetMaxEncodedBodyBytes(7);
+    Assert.Throws("ArgumentOutOfRangeException", () => client.SetMaxEncodedBodyBytes(-2));
+    Assert.Equal(7, client.GetMaxEncodedBodyBytes());
+    _checkBudget("Content-Length: 3\r\n", "中", 3, "中", false);
+    _checkBudget("Content-Length: 3\r\n", "", 2, "", true);
+    _checkBudget("Content-Length: 3\r\n", "", 0, "", false, "HEAD");
+    _checkBudget("Content-Length: 0\r\n", "", 0, "", false);
+}
+
+[Test]
+void encoded_limit_counts_payload_across_chunks() {
+    string headers = "Transfer-Encoding: chunked\r\n";
+    _checkBudget(headers, "1;ext=1\r\na\r\n2\r\nbc\r\n0\r\nX-T: 1\r\n\r\n", 3, "abc", false);
+    _checkBudget(headers, "1\r\na\r\n2\r\n", 2, "", true);
+    _checkBudget(headers, "0\r\n\r\n", 0, "", false);
+    _checkBudget(headers, "1\r\n", 0, "", true);
+}
+
+[Test]
+void encoded_limit_distinguishes_exact_eof_and_extra_data() {
+    _checkBudget("", "abc", 3, "abc", false);
+    _checkBudget("", "abcd", 3, "", true);
+    _checkBudget("", "", 0, "", false);
+    _checkBudget("", "x", 0, "", true);
+}
+
 void _checkChunk(string body, bool truncated) {
     _checkFraming(HttpMethod.Get, "200 OK", "Transfer-Encoding: chunked", body, truncated);
+    _checkFraming(HttpMethod.Get, "200 OK", "Transfer-Encoding: chunked", body, truncated, true);
+}
+
+[Test]
+void chunked_responses_require_crlf_and_accept_extensions() {
+    _checkChunk("2;ext=value\r\nab\r\n0\r\nX-T: 1\r\n\r\n", false);
+    _checkChunk("2\nab\r\n0\r\n\r\n", true);
+    _checkChunk("2\r\nabX\r\n0\r\n\r\n", true);
+    _checkChunk("100000000\r\n", true);
 }
 
 [Test]
