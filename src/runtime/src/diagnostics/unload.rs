@@ -1,4 +1,4 @@
-//! On-demand, forward search from GC roots. Only owned text escapes the VM pause.
+//! On-demand forward search from GC roots. Only owned diagnostic data escapes the pause.
 use crate::{
     gc::walk::RootKind,
     loader::contexts::{AssemblyId, ContextId},
@@ -23,29 +23,83 @@ struct PrivateEdge {
     target: Option<AssemblyId>,
 }
 
-impl PrivateEdge {
-    // Resolve metadata only for reported paths, after the registry walk
-    // releases its lock. No module or managed handle escapes the pause.
-    fn describe(&self, ctx: &VmContext) -> String {
-        let source = assembly_label(ctx, self.source);
-        match self.target {
-            Some(target) => format!("dependency {} from {source} to {}", self.name, assembly_label(ctx, target)),
-            None => format!("StaticField {} {source}", self.name),
+pub(crate) struct UnloadAssembly {
+    pub context: ContextId,
+    pub assembly: AssemblyId,
+    pub name: String,
+    pub package: Option<String>,
+    pub version: Option<String>,
+}
+
+impl UnloadAssembly {
+    fn capture(ctx: &VmContext, assembly: AssemblyId) -> Self {
+        let loader = ctx.loader();
+        // The pause keeps every published edge's owner and target registered.
+        let context = loader.assembly_context(assembly).expect("registered private assembly");
+        let module = loader.assembly_module(assembly);
+        let imports = module.as_ref().and_then(|m| m.private.as_ref()).map(|p| &p.imports);
+        Self {
+            context, assembly, name: loader.context_name(context).unwrap_or_default(),
+            package: imports.and_then(|i| i.package.clone()),
+            version: imports.and_then(|i| i.version.clone()),
         }
     }
 }
 
-fn assembly_label(ctx: &VmContext, id: AssemblyId) -> String {
-    let loader = ctx.loader();
-    let Some(owner) = loader.assembly_context(id) else { return format!("[assembly={}]", id.0) };
-    let name = loader.context_name(owner).unwrap_or_default();
-    let mut label = format!("[context={}, assembly={}] name={name:?}", owner.0, id.0);
-    let module = loader.assembly_module(id);
-    if let Some(private) = module.as_ref().and_then(|m| m.private.as_ref()) {
-        if let Some(package) = &private.imports.package { label.push_str(&format!(" package={package:?}")); }
-        if let Some(version) = &private.imports.version { label.push_str(&format!(" version={version:?}")); }
+impl std::fmt::Display for UnloadAssembly {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "[context={}, assembly={}] name={:?}", self.context.0, self.assembly.0, self.name)?;
+        if let Some(package) = &self.package { write!(f, " package={package:?}")?; }
+        if let Some(version) = &self.version { write!(f, " version={version:?}")?; }
+        Ok(())
     }
-    label
+}
+
+pub(crate) struct UnloadStep {
+    pub kind: &'static str,
+    pub name: String,
+    pub source: Option<Box<UnloadAssembly>>,
+    pub target: Option<Box<UnloadAssembly>>,
+}
+
+impl UnloadStep {
+    fn plain(kind: &'static str, name: String) -> Self {
+        Self { kind, name, source: None, target: None }
+    }
+
+    fn text(&self) -> String {
+        match (&self.source, &self.target) {
+            (Some(source), Some(target)) => format!("dependency {} from {source} to {target}", self.name),
+            (Some(source), _) => format!("StaticField {} {source}", self.name),
+            _ if self.kind == "StaticField" && !self.name.is_empty() => format!("StaticField {}", self.name),
+            _ if self.name.is_empty() => self.kind.into(),
+            _ => self.name.clone(),
+        }
+    }
+}
+
+impl PrivateEdge {
+    fn describe(&self, ctx: &VmContext) -> UnloadStep {
+        UnloadStep {
+            kind: if self.target.is_some() { "Dependency" } else { "StaticField" },
+            name: self.name.clone(),
+            source: Some(Box::new(UnloadAssembly::capture(ctx, self.source))),
+            target: self.target.map(|id| Box::new(UnloadAssembly::capture(ctx, id))),
+        }
+    }
+}
+
+// Static aliases and matching frames share the same tail during the pause.
+pub(crate) struct PathGroup {
+    pub roots: Vec<UnloadStep>,
+    pub tail: Vec<UnloadStep>,
+    pub reason: String,
+}
+
+#[derive(Default)]
+pub(crate) struct UnloadReport {
+    pub groups: Vec<PathGroup>,
+    pub truncated: bool,
 }
 
 #[derive(Default)]
@@ -94,9 +148,9 @@ impl Search {
     fn describe(
         &self, ctx: &VmContext, pause: &crate::threads::safepoint::GcPauseGuard<'_>,
         mut index: usize, reason: String, limit: usize,
-    ) -> (Vec<String>, Vec<String>) {
+    ) -> PathGroup {
         let mut node = self.queue[index];
-        let mut path = vec![reason, label(node.value, None)];
+        let mut path = vec![label(node.value, None)];
         while let Some(parent) = node.parent {
             if let Some(step) = self.static_steps.get(&index) {
                 path.push(step.describe(ctx));
@@ -108,22 +162,30 @@ impl Search {
         }
         let mut names = if node.root == RootKind::StaticField {
             ctx.statics().root_names(node.value, limit).into_iter()
-                .map(|name| format!("StaticField {name}")).collect::<Vec<_>>()
+                .map(|name| UnloadStep::plain("StaticField", name)).collect::<Vec<_>>()
         } else if self.per_root && node.root == RootKind::StackFrame {
-            pause.retaining_frames(node.origin, limit)
+            pause.retaining_frames(node.origin, limit).into_iter()
+                .map(|name| UnloadStep::plain("StackFrame", name)).collect()
         } else { Vec::new() };
         if node.root == RootKind::StaticField {
             if let Some(labels) = node.value.gc_block().and_then(|b| self.static_roots.get(&b.addr())) {
                 names.extend(labels.iter().take(limit - names.len()).map(|edge| edge.describe(ctx)));
             }
         }
-        if names.is_empty() { names.push(format!("{:?}", node.root)); }
+        if names.is_empty() {
+            let kind = match node.root {
+                RootKind::StaticField => "StaticField",
+                RootKind::StackFrame => "StackFrame",
+                RootKind::Pinned => "Pinned",
+            };
+            names.push(UnloadStep::plain(kind, String::new()));
+        }
         path.reverse();
-        (names, path)
+        PathGroup { roots: names, tail: path, reason }
     }
 }
 
-fn label(value: Value, child: Option<Value>) -> String {
+fn label(value: Value, child: Option<Value>) -> UnloadStep {
     let target = child.and_then(|v| v.gc_block()).map(|b| b.addr());
     let matches = |v: &Value| v.gc_block().is_some_and(|b| Some(b.addr()) == target);
     match value {
@@ -133,11 +195,11 @@ fn label(value: Value, child: Option<Value>) -> String {
             if target.is_some() {
                 for (slot, field) in td.fields.iter().enumerate() {
                     if matches(&object.field_value(slot)) {
-                        return format!("{}.{}", td.name, field.name);
+                        return UnloadStep::plain("Field", format!("{}.{}", td.name, field.name));
                     }
                 }
             }
-            td.name.clone()
+            UnloadStep::plain("Object", td.name.clone())
         }
         Value::Array(array) => {
             let array = array.borrow();
@@ -147,29 +209,49 @@ fn label(value: Value, child: Option<Value>) -> String {
                     index = Some(i);
                 }
             });
-            index.map_or_else(|| "Array".into(), |i| format!("Array[{i}]"))
+            UnloadStep::plain("Array", index.map_or_else(|| "Array".into(), |i| format!("Array[{i}]")))
         }
-        Value::InterfaceRef(_) => "Interface".into(),
-        Value::Closure(_) => "Closure".into(),
+        Value::InterfaceRef(_) => UnloadStep::plain("Interface", String::new()),
+        Value::Closure(_) => UnloadStep::plain("Closure", String::new()),
         _ => unreachable!("only traversable blocks enter the queue"),
     }
 }
 
 pub(crate) fn unload_path(ctx: &VmContext, id: ContextId, limit: usize) -> Vec<String> {
-    search_paths(ctx, id, limit, None)
+    let report = search_paths(ctx, id, limit, None);
+    let Some(group) = report.groups.first() else {
+        return if report.truncated { vec!["Truncated".into()] } else { Vec::new() };
+    };
+    let mut steps: Vec<_> = group.roots.iter().chain(&group.tail).map(UnloadStep::text).collect();
+    steps.push(group.reason.clone());
+    steps
 }
 
 /// One shortest path for each root, including distinct static aliases.
 /// Keep the existing single-path API's flat, per-hop result unchanged.
 pub(crate) fn unload_paths(ctx: &VmContext, id: ContextId, limit: usize, paths: usize) -> Vec<String> {
+    let report = unload_report(ctx, id, limit, paths);
+    let mut lines = Vec::new();
+    for group in report.groups {
+        let mut tail: Vec<_> = group.tail.iter().map(UnloadStep::text).collect();
+        tail.push(group.reason);
+        let suffix = tail.join(" -> ");
+        lines.extend(group.roots.iter().map(|root| format!("{} -> {suffix}", root.text())));
+    }
+    if report.truncated { lines.push("Truncated".into()); }
+    lines
+}
+
+pub(crate) fn unload_report(ctx: &VmContext, id: ContextId, limit: usize, paths: usize) -> UnloadReport {
     search_paths(ctx, id, limit, Some(paths))
 }
 
-fn search_paths(ctx: &VmContext, id: ContextId, limit: usize, paths: Option<usize>) -> Vec<String> {
+fn search_paths(ctx: &VmContext, id: ContextId, limit: usize, paths: Option<usize>) -> UnloadReport {
     super::with_heap_pause(ctx, |pause| {
-        let Some(snapshot) = ctx.loader().unloading_snapshot(id) else { return Vec::new() };
+        let Some(snapshot) = ctx.loader().unloading_snapshot(id) else { return UnloadReport::default() };
         let mut search = Search { per_root: paths.is_some(), ..Default::default() };
-        let mut results = Vec::new();
+        let mut report = UnloadReport::default();
+        let mut remaining = paths.unwrap_or(1);
         pause.inspect_heap().roots(&mut |v, root| search.push(v, None, root, limit));
         let mut conditional: HashMap<ContextId, Vec<(PrivateEdge, Value)>> = HashMap::new();
         let mut activated = HashSet::new();
@@ -205,18 +287,16 @@ fn search_paths(ctx: &VmContext, id: ContextId, limit: usize, paths: Option<usiz
                     }
                 });
                 if let Some(kind) = reason {
-                    let room = paths.map_or(1, |max| (max - results.len()).saturating_add(1));
-                    let (names, path) = search.describe(ctx, pause, cursor - 1, format!("{kind:?}"), room);
-                    let Some(max) = paths else { return names.into_iter().chain(path).collect() };
-                    search.found.insert((node.origin, node.root));
-                    let suffix = path.join(" -> ");
-                    for name in names {
-                        if results.len() == max {
-                            results.push("Truncated".into());
-                            return results;
-                        }
-                        results.push(format!("{name} -> {suffix}"));
+                    let room = if search.per_root { remaining.saturating_add(1) } else { 1 };
+                    let mut group = search.describe(ctx, pause, cursor - 1, format!("{kind:?}"), room);
+                    report.truncated = group.roots.len() > remaining;
+                    group.roots.truncate(remaining);
+                    if !group.roots.is_empty() {
+                        remaining -= group.roots.len();
+                        report.groups.push(group);
                     }
+                    if report.truncated || !search.per_root { return report; }
+                    search.found.insert((node.origin, node.root));
                     continue;
                 }
             }
@@ -228,7 +308,7 @@ fn search_paths(ctx: &VmContext, id: ContextId, limit: usize, paths: Option<usiz
                 });
             }
         }
-        if search.truncated { results.push("Truncated".into()); }
-        results
+        report.truncated = search.truncated;
+        report
     })
 }
