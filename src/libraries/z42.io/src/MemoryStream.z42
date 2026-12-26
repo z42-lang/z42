@@ -11,8 +11,13 @@ public class MemoryStream : Stream {
     private bool   _writable;
 
     /// 构造空、可写、可增长的内存流（初始容量 16，超出时 2× 增长）。
-    public MemoryStream() {
-        this._buffer   = new byte[16];
+    public MemoryStream() : this(16) {}
+
+    /// 预留 capacity 字节构造可增长的可写流，长度和位置从零开始。
+    /// @throws ArgumentOutOfRangeException capacity 为负数。
+    public MemoryStream(int capacity) {
+        if (capacity < 0) throw new ArgumentOutOfRangeException("capacity");
+        this._buffer   = new byte[capacity];
         this._length   = 0;
         this._position = 0;
         this._writable = true;

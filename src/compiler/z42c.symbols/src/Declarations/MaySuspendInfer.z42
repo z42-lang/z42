@@ -1,13 +1,10 @@
-// MaySuspendInfer —— 自底向上调用图不动点推导函数的挂起效应（`MaySuspend` / `$Async`），并校验
-// `[NoSuspend]` 覆盖与接口实现契约。
+// MaySuspendInfer —— 自底向上调用图不动点推导函数的挂起效应（`MaySuspend` / `$InferredAsync`），并校验
+// `[NoSuspend]` 覆盖与接口实现契约（含计算属性、索引器、运算符、转换、局部函数、`impl Trait for Type` 与 `[Forward]`）。
 //
 // 种子源：
-//   1. 挂起型 `[Native("...")]` 内建绑定（如 `__async_yield`、`__await_task`、`__task_delay`、
-//      `__task_wait*`、`__task_scope_join`、`__monitor_*_wait*`、`__net_*`、`__method_invoke_async`、
-//      `__prop_get`、`__prop_set`）；
-//   2. 函数体内的 `await` 表达式（排除静态可证纯同步非 `Task` 调用）、非 `Task` 返回函数内的无作用域
-//      `async` 分叉（退出时隐式 `TaskScope.Dispose` 会汇合挂起）、以及异步 `using` / `foreach`；
-//   3. 传递调用已标记 `sig.IsAsync` 的目标（排除标记 `[NoSuspend]` 的函数与实参全同步的 `$PassthroughAsync`）。
+//   1. 挂起型 `[Native("...")]` 内建绑定（由 `SuspendingBuiltins.Contains` 统一给出）；
+//   2. 函数体内的 `await` 表达式，以及可挂起的 `using` `Dispose()` / `foreach` 迭代器；
+//   3. 传递调用已标记 `sig.IsAsync` 的方法、自由函数、局部函数、计算属性访问器、索引器访问器、重载运算符与用户转换。
 namespace Z42.Symbols;
 
 using Z42.IR;
@@ -26,7 +23,6 @@ public static partial class MaySuspendInfer {
             c = c + 1;
         }
         bool changed = true;
-        // 每次有变化至少新增一个签名标记，已标记的签名不会再次触发变化。
         while (changed) {
             changed = false;
             c = 0;
@@ -58,6 +54,47 @@ public static partial class MaySuspendInfer {
         return false;
     }
 
+    // 自举过渡期（bootstrap-and-formats.md §二）：当前种子尚不支持在 `z42.core` / `z42.threading` 源码委托声明与形参上写 `[NoSuspend]`，
+    // 由编译器对同步临界区与同步回调 API 做内建 `[NoSuspend]` 标记；待新种子覆盖后转回源码标注并删除本表。
+    public static bool IsIntrinsicNoSuspendDelegate(string dkey) {
+        return dkey == "Std.Threading.CancelCallback" || dkey == "Std.Threading.ThreadLocalFactory";
+    }
+
+    public static void ApplyIntrinsicNoSuspendCallbacks(string ownerFqn, string methodName, bool isCtor, Z42FuncType sig) {
+        if (sig == null || ownerFqn == null || ownerFqn == "") { return; }
+        string baseFqn = ownerFqn;
+        int dol = baseFqn.IndexOf('$');
+        if (dol > 0) { baseFqn = baseFqn.Substring(0, dol); }
+        bool match = false;
+        if (baseFqn == "Std.Threading.Mutex") {
+            match = methodName == "Lock" || methodName == "TryLock" || methodName == "Read"
+                || methodName == "TryRead" || methodName == "Update" || methodName == "TryUpdate";
+        } else if (baseFqn == "Std.Threading.RwLock") {
+            match = methodName == "Read" || methodName == "TryRead" || methodName == "Write"
+                || methodName == "TryWrite" || methodName == "Update" || methodName == "TryUpdate";
+        } else if (baseFqn == "Std.Threading.Task") {
+            match = methodName == "Blocking";
+        } else if (baseFqn == "Std.Threading.Cancellation") {
+            match = methodName == "Register" || methodName == "RegisterOnNode" || methodName == "_storeCallback";
+        } else if (baseFqn == "Std.Threading.CancellationToken") {
+            match = methodName == "Register";
+        } else if (baseFqn == "Std.Threading.Barrier" || baseFqn == "Std.Threading.ThreadLocal") {
+            match = isCtor || methodName == "Barrier" || methodName == "ThreadLocal";
+        } else if (baseFqn == "Std.Array") {
+            match = methodName == "Sort" || methodName == "_mergeSortCmp" || methodName == "BinarySearch";
+        } else if (baseFqn == "Std.Collections.List") {
+            match = methodName == "Sort" || methodName == "MergeSortCmp";
+        }
+        if (!match) { return; }
+        int i = 0;
+        while (i < sig.ParamCount) {
+            if (sig.ParamTypes[i] is Z42FuncType) {
+                sig.ParamTypes[i] = Z42FuncType.AsNoSuspend(sig.ParamTypes[i] as Z42FuncType);
+            }
+            i = i + 1;
+        }
+    }
+
     private static string _nativeName(Decl rawDecl) {
         if (!(rawDecl is AttributedDecl)) { return ""; }
         AttributedDecl ad = rawDecl as AttributedDecl;
@@ -78,12 +115,10 @@ public static partial class MaySuspendInfer {
     }
 
     private static void _markSuspend(MethodDecl md, MethodSymbol ms) {
-        md.MaySuspend = true;
+        if (md != null) { md.MaySuspend = true; }
         if (ms != null && ms.Signature != null && !ms.Signature.IsAsync) {
             ms.Signature.IsAsync = true;
-            if (!Mod.Has(md.ModFlags, Mod.Async)) {
-                ms.Signature.IsInferredAsync = true;
-            }
+            ms.Signature.IsInferredAsync = true;
         }
     }
 
@@ -138,19 +173,23 @@ public static partial class MaySuspendInfer {
                 ClassDecl cd = d as ClassDecl;
                 if (cd.Kind == "class" || cd.Kind == "struct") {
                     Z42ClassType ct = sv.LocalClassOf(sv.ScopeNs, cd);
-                    int j = 0;
-                    while (j < cd.MemberCount) {
-                        Decl m = MaySuspendInfer._unwrap(cd.Members[j]);
-                        if (m is MethodDecl) {
-                            MethodDecl md = m as MethodDecl;
-                            if (!md.IsCtor && md.HasBody && md.RegKey != "" && ct != null) {
-                                MethodSymbol ms = ct.Methods.Get(md.RegKey) as MethodSymbol;
-                                if (MaySuspendInfer._inferOne(table, sv, cuNs, ct, md, ms)) {
-                                    changed = true;
+                    if (ct != null) {
+                        int j = 0;
+                        while (j < cd.MemberCount) {
+                            Decl m = MaySuspendInfer._unwrap(cd.Members[j]);
+                            if (m is MethodDecl) {
+                                MethodDecl md = m as MethodDecl;
+                                if (md.HasBody) {
+                                    MethodSymbol ms = (!md.IsCtor && md.RegKey != "") ? (ct.Methods.Get(md.RegKey) as MethodSymbol) : null;
+                                    if (MaySuspendInfer._inferOne(table, sv, cuNs, ct, md, ms)) { changed = true; }
                                 }
+                            } else if (m is PropertyDecl) {
+                                if (MaySuspendInfer._inferProperty(table, sv, cuNs, ct, m as PropertyDecl)) { changed = true; }
+                            } else if (m is IndexerDecl) {
+                                if (MaySuspendInfer._inferIndexer(table, sv, cuNs, ct, m as IndexerDecl)) { changed = true; }
                             }
+                            j = j + 1;
                         }
-                        j = j + 1;
                     }
                 }
             } else if (d is ImplDecl) {
@@ -164,9 +203,7 @@ public static partial class MaySuspendInfer {
                             MethodDecl md = im as MethodDecl;
                             if (!md.IsCtor && md.HasBody && md.RegKey != "" && ict != null) {
                                 MethodSymbol ms = ict.Methods.Get(md.RegKey) as MethodSymbol;
-                                if (MaySuspendInfer._inferOne(table, sv, cuNs, ict, md, ms)) {
-                                    changed = true;
-                                }
+                                if (MaySuspendInfer._inferOne(table, sv, cuNs, ict, md, ms)) { changed = true; }
                             }
                         }
                         m = m + 1;
@@ -176,9 +213,7 @@ public static partial class MaySuspendInfer {
                 MethodDecl fmd = d as MethodDecl;
                 if (fmd.HasBody && fmd.RegKey != "") {
                     MethodSymbol fms = table.GetFuncIn(cuNs, fmd.RegKey);
-                    if (MaySuspendInfer._inferOne(table, sv, cuNs, null, fmd, fms)) {
-                        changed = true;
-                    }
+                    if (MaySuspendInfer._inferOne(table, sv, cuNs, null, fmd, fms)) { changed = true; }
                 }
             }
             i = i + 1;
@@ -186,25 +221,68 @@ public static partial class MaySuspendInfer {
         return changed;
     }
 
-    private static bool _isTaskReturnType(SymbolTable sv, Z42Type t) {
-        if (t == null) { return false; }
-        Z42ClassType ct = null;
-        if (t is Z42ClassType) { ct = t as Z42ClassType; }
-        else if (t is Z42InstantiatedType) { ct = (t as Z42InstantiatedType).Def; }
-        while (ct != null) {
-            string fqn = ct.Fqn();
-            if (fqn == "Std.Threading.Task" || fqn == "Std.Threading.Task$1") { return true; }
-            if (!ct.HasBase || sv == null) { return false; }
-            ct = sv.BaseOf(ct);
+    private static bool _inferProperty(SymbolTable table, SymbolTable sv, string cuNs, Z42ClassType ct, PropertyDecl pd) {
+        if (pd == null) { return false; }
+        bool changed = false;
+        if (pd.HasGetBody && pd.GetBody != null) {
+            MethodSymbol getter = ct.Methods.Get("get_" + pd.Name) as MethodSymbol;
+            Z42FuncType gsig = getter != null ? getter.Signature : null;
+            bool skipGet = pd.IsNoSuspend || pd.GetMaySuspend || gsig == null || gsig.IsNoSuspend || gsig.IsAsync;
+            if (MaySuspendInfer._scanBody(table, sv, cuNs, ct, null, 0, gsig, pd.GetBody, !skipGet) && !skipGet) {
+                pd.GetMaySuspend = true;
+                MaySuspendInfer._markSuspend(null, getter);
+                changed = true;
+            }
         }
-        return false;
+        if (pd.HasSetBody && pd.SetBody != null) {
+            MethodSymbol setter = ct.Methods.Get("set_" + pd.Name) as MethodSymbol;
+            Z42FuncType ssig = setter != null ? setter.Signature : null;
+            bool skipSet = pd.IsNoSuspend || pd.SetMaySuspend || ssig == null || ssig.IsNoSuspend || ssig.IsAsync;
+            Param[] vp = new Param[] { new Param(pd.Type, "value", pd.Span) };
+            if (MaySuspendInfer._scanBody(table, sv, cuNs, ct, vp, 1, ssig, pd.SetBody, !skipSet) && !skipSet) {
+                pd.SetMaySuspend = true;
+                MaySuspendInfer._markSuspend(null, setter);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private static bool _inferIndexer(SymbolTable table, SymbolTable sv, string cuNs, Z42ClassType ct, IndexerDecl id) {
+        if (id == null) { return false; }
+        bool changed = false;
+        if (id.HasGet && id.GetBody != null) {
+            MethodSymbol getter = ct.Methods.Get("get_Item") as MethodSymbol;
+            Z42FuncType gsig = getter != null ? getter.Signature : null;
+            bool skipGet = id.IsNoSuspend || id.GetMaySuspend || gsig == null || gsig.IsNoSuspend || gsig.IsAsync;
+            if (MaySuspendInfer._scanBody(table, sv, cuNs, ct, id.Params, id.ParamCount, gsig, id.GetBody, !skipGet) && !skipGet) {
+                id.GetMaySuspend = true;
+                MaySuspendInfer._markSuspend(null, getter);
+                changed = true;
+            }
+        }
+        if (id.HasSet && id.SetBody != null) {
+            MethodSymbol setter = ct.Methods.Get("set_Item") as MethodSymbol;
+            Z42FuncType ssig = setter != null ? setter.Signature : null;
+            bool skipSet = id.IsNoSuspend || id.SetMaySuspend || ssig == null || ssig.IsNoSuspend || ssig.IsAsync;
+            Param[] sps = new Param[id.ParamCount + 1];
+            int p = 0;
+            while (p < id.ParamCount) { sps[p] = id.Params[p]; p = p + 1; }
+            sps[id.ParamCount] = new Param(id.RetType, "value", id.Span);
+            if (MaySuspendInfer._scanBody(table, sv, cuNs, ct, sps, id.ParamCount + 1, ssig, id.SetBody, !skipSet) && !skipSet) {
+                id.SetMaySuspend = true;
+                MaySuspendInfer._markSuspend(null, setter);
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     private static bool _isAdaptiveMonitorBarrier(Z42ClassType ownerCt, MethodDecl md) {
         if (ownerCt == null || md == null) { return false; }
         string fqn = ownerCt.Fqn();
         if (fqn == "Std.Threading.Monitor") {
-            return md.Name == "EnterAsyncShielded" || md.Name == "WaitAdaptive";
+            return md.Name == "EnterAsyncShielded" || md.Name == "EnterAdaptive" || md.Name == "WaitAdaptive";
         }
         if (fqn == "Std.IO.Console") {
             return md.Name == "ReadLine" || md.Name == "ReadBytes";
@@ -213,16 +291,17 @@ public static partial class MaySuspendInfer {
     }
 
     private static bool _inferOne(SymbolTable table, SymbolTable sv, string cuNs, Z42ClassType ownerCt, MethodDecl md, MethodSymbol ms) {
-        if (ms == null || ms.Signature == null || md.IsNoSuspend || ms.Signature.IsNoSuspend) { return false; }
-        if (MaySuspendInfer.IsImplicitNoSuspendProtocol(md, ms) || MaySuspendInfer._isAdaptiveMonitorBarrier(ownerCt, md)) { return false; }
-        if (ms.Signature.IsAsync) {
-            if (!md.MaySuspend && !Mod.Has(md.ModFlags, Mod.Async)) { md.MaySuspend = true; }
+        if (!md.HasBody || md.Body == null) { return false; }
+        Z42FuncType sig = ms != null ? ms.Signature : null;
+        bool skipOuter = md.IsCtor || md.IsNoSuspend || sig == null || sig.IsNoSuspend
+            || MaySuspendInfer.IsImplicitNoSuspendProtocol(md, ms)
+            || MaySuspendInfer._isAdaptiveMonitorBarrier(ownerCt, md);
+        if (!skipOuter && sig.IsAsync) {
+            MaySuspendInfer._scanBody(table, sv, cuNs, ownerCt, md.Params, md.ParamCount, sig, md.Body, false);
+            if (!md.MaySuspend) { md.MaySuspend = true; }
             return false;
         }
-        if (!md.HasBody || md.Body == null) { return false; }
-        bool retIsTask = MaySuspendInfer._isTaskReturnType(sv, ms.Signature.Ret);
-        MaySuspendInfer.BodyVisitor v = new MaySuspendInfer.BodyVisitor(table, sv, cuNs, ownerCt, md, ms.Signature, retIsTask);
-        if (v.Check(md.Body)) {
+        if (MaySuspendInfer._scanBody(table, sv, cuNs, ownerCt, md.Params, md.ParamCount, sig, md.Body, !skipOuter) && !skipOuter) {
             MaySuspendInfer._markSuspend(md, ms);
             return true;
         }

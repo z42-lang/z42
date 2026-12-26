@@ -6,27 +6,46 @@ namespace Std.Encoding;
 /// 严格校验：非法字符 / 长度非 4 倍数 / padding 超过 2 个抛 `Std.FormatException`。
 
 public static class Base64 {
-    private static string _alpha =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    private static byte[] _alpha = Utf8.GetBytes("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
+
+    /// 返回 byteCount 个字节编码后的 ASCII 字节数，包含末尾填充。
+    /// @throws ArgumentOutOfRangeException 输入为负或结果超出 int 范围。
+    public static int GetEncodedLength(int byteCount) {
+        if (byteCount < 0 || byteCount > (int.MaxValue / 4) * 3) {
+            throw new ArgumentOutOfRangeException("byteCount");
+        }
+        return ((byteCount + 2) / 3) * 4;
+    }
 
     /// 把字节编码为标准 Base64 字符串（带 `=` padding）。
     public static string Encode(byte[] bytes) {
         if (bytes.Length == 0) return "";
-        string alpha = Base64._alpha;
-        int outLen = ((bytes.Length + 2) / 3) * 4;
-        char[] result = new char[outLen];
+        byte[] result = new byte[Base64.GetEncodedLength(bytes.Length)];
+        Base64.Encode(bytes, result, 0);
+        return Utf8.GetString(result);
+    }
+
+    /// 从 offset 开始写入带填充的 Base64 ASCII 字节，返回写入字节数。
+    /// @throws ArgumentNullException 输入或目标数组为空引用。
+    /// @throws ArgumentOutOfRangeException 偏移越界、长度溢出或空间不足，目标保持不变。
+    public static int Encode(byte[] bytes, byte[] destination, int offset) {
+        if (bytes == null) throw new ArgumentNullException("bytes");
+        if (destination == null) throw new ArgumentNullException("destination");
+        int count = Base64.GetEncodedLength(bytes.Length);
+        if (offset < 0 || offset > destination.Length - count) throw new ArgumentOutOfRangeException("offset");
+        byte[] alpha = Base64._alpha;
         int srcI = 0;
-        int dstI = 0;
+        int dstI = offset;
         // 完整 3-byte 块
         while (srcI + 3 <= bytes.Length) {
             int b0 = (int)bytes[srcI];
             int b1 = (int)bytes[srcI + 1];
             int b2 = (int)bytes[srcI + 2];
             int triple = (b0 << 16) | (b1 << 8) | b2;
-            result[dstI]     = alpha.CharAt((triple >> 18) & 0x3F);
-            result[dstI + 1] = alpha.CharAt((triple >> 12) & 0x3F);
-            result[dstI + 2] = alpha.CharAt((triple >> 6) & 0x3F);
-            result[dstI + 3] = alpha.CharAt(triple & 0x3F);
+            destination[dstI]     = alpha[(triple >> 18) & 0x3F];
+            destination[dstI + 1] = alpha[(triple >> 12) & 0x3F];
+            destination[dstI + 2] = alpha[(triple >> 6) & 0x3F];
+            destination[dstI + 3] = alpha[triple & 0x3F];
             srcI = srcI + 3;
             dstI = dstI + 4;
         }
@@ -34,19 +53,19 @@ public static class Base64 {
         int rem = bytes.Length - srcI;
         if (rem == 1) {
             int b0 = (int)bytes[srcI];
-            result[dstI]     = alpha.CharAt((b0 >> 2) & 0x3F);
-            result[dstI + 1] = alpha.CharAt((b0 << 4) & 0x3F);
-            result[dstI + 2] = '=';
-            result[dstI + 3] = '=';
+            destination[dstI]     = alpha[(b0 >> 2) & 0x3F];
+            destination[dstI + 1] = alpha[(b0 << 4) & 0x3F];
+            destination[dstI + 2] = (byte)'=';
+            destination[dstI + 3] = (byte)'=';
         } else if (rem == 2) {
             int b0 = (int)bytes[srcI];
             int b1 = (int)bytes[srcI + 1];
-            result[dstI]     = alpha.CharAt((b0 >> 2) & 0x3F);
-            result[dstI + 1] = alpha.CharAt(((b0 << 4) | (b1 >> 4)) & 0x3F);
-            result[dstI + 2] = alpha.CharAt((b1 << 2) & 0x3F);
-            result[dstI + 3] = '=';
+            destination[dstI]     = alpha[(b0 >> 2) & 0x3F];
+            destination[dstI + 1] = alpha[((b0 << 4) | (b1 >> 4)) & 0x3F];
+            destination[dstI + 2] = alpha[(b1 << 2) & 0x3F];
+            destination[dstI + 3] = (byte)'=';
         }
-        return String.FromChars(result);
+        return count;
     }
 
     /// 把标准 Base64 字符串解码为字节，严格校验。

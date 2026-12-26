@@ -25,6 +25,15 @@ public sealed class AccessChecker {
         if (!writing && field.GetterVis != "") {
             this.CheckAccess(field.GetterVis, field.ContainingTypeName, env, env.Symbols, "property getter", field.Name, sp);
         }
+        if (!writing && field.IsProp && env != null && env.Symbols != null && field.ContainingTypeName != "") {
+            Z42ClassType dc = env.Symbols.GetClass(field.ContainingTypeName);
+            if (dc != null && dc.Methods != null) {
+                MethodSymbol getter = dc.Methods.Get("get_" + field.Name) as MethodSymbol;
+                if (getter != null) {
+                    AsyncSemantics.NoteMemberDispatch(this._tc, env.Symbols, dc, getter, getter.Signature, false, "get_" + field.Name, sp);
+                }
+            }
+        }
     }
 
     // 校验从 env 当前上下文访问「declClass 的 vis 成员」是否允许；违规 emit E0404。

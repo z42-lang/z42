@@ -1,0 +1,11 @@
+[project]
+name    = "demo.layoutapp"
+version = "0.1.0"
+kind    = "exe"
+pack    = true
+
+[dependencies]
+"demo.layouttarget" = "0.1.0"
+
+[sources]
+include = ["src/**/*.z42"]

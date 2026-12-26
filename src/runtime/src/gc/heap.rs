@@ -578,7 +578,10 @@ pub struct Heap {
     /// 512 B segmented dirty-card bitsets for remembered large old-gen arrays (`> 2 KiB`),
     /// keyed by block address. Entries exist only while a large array has `ARRAY_CARDED_BIT`
     /// set and are dropped when all cards become clean or when the array dies.
-    array_cards: parking_lot::RwLock<rustc_hash::FxHashMap<usize, barrier::ArrayCards>>,
+    array_cards: parking_lot::RwLock<rustc_hash::FxHashMap<usize, Box<barrier::ArrayCards>>>,
+    /// Single-slot lock-free cache of the most recently dirtied carded array's `Box<ArrayCards>`.
+    /// Mutators only insert `Box` entries (never remove/move); STW GC clears this before removals.
+    last_carded: std::sync::atomic::AtomicPtr<barrier::ArrayCards>,
     /// **adaptive-promotion **: whether a survivor one tier short of promotion
     /// should be promoted now rather than spend another collection being re-marked. Decided
     /// per minor from the survival rate of the tier it would skip — see

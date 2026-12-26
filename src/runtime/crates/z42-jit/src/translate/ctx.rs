@@ -98,6 +98,7 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) hr_capture_direct_suspend: FuncRef,
     pub(super) hr_native_module: FuncRef,
     pub(super) hr_array_new: FuncRef,
+    pub(super) hr_array_new_zeroed_fast: FuncRef,
     pub(super) hr_array_new_lit: FuncRef,
     pub(super) hr_array_get: FuncRef,
     #[cfg_attr(target_pointer_width = "64", allow(dead_code))]

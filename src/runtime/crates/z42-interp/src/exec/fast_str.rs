@@ -60,6 +60,17 @@ pub(crate) unsafe fn try_inline_str_intrinsic(
         if kind == IrStrIntrinsic::ByteLength {
             return Some(AbiValue::from_i64(len as i64));
         }
+        if kind == IrStrIntrinsic::ByteAt {
+            if idx_val.tag != value_tag::I64 {
+                return None;
+            }
+            let idx = idx_val.payload;
+            if idx >= len {
+                return None;
+            }
+            let byte = unsafe { *hdr.add(idx as usize).offset(layout.str_data_offset as isize) };
+            return Some(AbiValue::from_i64(byte as i64));
+        }
         let tflags = unsafe { *hdr.offset(layout.str_flags_offset as isize) };
         if (tflags & layout.str_ascii_bit) == 0 {
             return None;
@@ -112,7 +123,7 @@ pub(crate) unsafe fn try_inline_str_intrinsic(
                 let at = find_bytes_fast(h_bytes, n_bytes).map_or(-1, |i| i as i64);
                 Some(AbiValue::from_i64(at))
             }
-            IrStrIntrinsic::ByteLength | IrStrIntrinsic::None => None,
+            IrStrIntrinsic::ByteLength | IrStrIntrinsic::ByteAt | IrStrIntrinsic::None => None,
         }
     }
 }

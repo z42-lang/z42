@@ -250,6 +250,47 @@ static void _lostReply(string method, bool retry) {
 }
 
 [Test]
+void oversized_reply_on_pooled_socket_is_not_retried() {
+    _oversizedReply(false);
+    _oversizedReply(true);
+}
+
+void _oversizedReply(bool headers) {
+    using var listener = TcpListener.Create("127.0.0.1", 0);
+    string url = "http://127.0.0.1:" + Int32.ToString(listener.LocalPort());
+    string[] seen = new string[1];
+    var worker = Thread.Start(() => {
+        using var first = listener.AcceptTcpClient();
+        first.SetReadTimeout(5000);
+        var stream = first.GetStream();
+        _readOneRequest(stream);
+        _reply(stream, "ok", "keep-alive");
+        _readOneRequest(stream);
+        _reply(stream, "too large", "keep-alive");
+        using var next = listener.AcceptTcpClient();
+        next.SetReadTimeout(5000);
+        seen[0] = _readOneRequest(next.GetStream());
+        _reply(next.GetStream(), "ok", "close");
+    });
+    using var client = new HttpClient();
+    client.SetTimeout(5000);
+    client.SetKeepAlive(true);
+    client.SetMaxEncodedBodyBytes(2);
+    Assert.Equal("ok", (client.Get(url + "/warm")).BodyAsString());
+    if (headers) {
+        client.SetMaxEncodedBodyBytes(-1);
+        client.SetMaxResponseHeaderCount(0);
+    }
+    bool rejected = false;
+    try { client.Get(url + "/large"); } catch (HttpResponseTooLargeException e) { rejected = true; }
+    client.SetMaxResponseHeaderCount(-1);
+    if (rejected) Assert.Equal("ok", (client.Get(url + "/probe")).BodyAsString());
+    worker.Join();
+    Assert.True(rejected);
+    Assert.True(seen[0].StartsWith("GET /probe "));
+}
+
+[Test]
 void test_keepalive_idempotent_methods_recover_after_lost_response() {
     _lostReply("GET", true);
     _lostReply("PUT", true);

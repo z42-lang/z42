@@ -13,17 +13,24 @@ public sealed class CacheFixture {
     public string[] Texts;
     public string[] Hashes;
     public string[] Expected;
+    private CacheFixture() {}
     // Callers own the directory before construction, including failed setup.
-    public CacheFixture(string root, int count) {
+    public static CacheFixture Create(string root, int count) {
         string[] texts = new string[count]; int i = 0;
         while (i < count) {
             texts[i] = "namespace T; string Pick" + i.ToString()
                 + "(int n) { if (n > 0) { return \"left\"; } return \"right\"; }\n";
             i = i + 1;
         }
-        this._initialize(root, texts, false);
+        CacheFixture f = new CacheFixture();
+        f._initialize(root, texts, false);
+        return f;
     }
-    public CacheFixture(string root, string[] texts) { this._initialize(root, texts, true); }
+    public static CacheFixture Create(string root, string[] texts) {
+        CacheFixture f = new CacheFixture();
+        f._initialize(root, texts, true);
+        return f;
+    }
     private void _initialize(string root, string[] texts, bool sharedPackage) {
         this.Root = root; this.Texts = texts;
         this.Cache = Path.Join(root, "cache"); Directory.Create(this.Cache);

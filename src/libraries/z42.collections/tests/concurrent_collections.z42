@@ -59,13 +59,13 @@ void test_array_pool_buckets_leases_clear_and_threads() {
     // 多线程并发租还压测。
     using (var s = Task.Scope()) {
         for (int w = 0; w < 4; w = w + 1) {
-            async {
+            s.Spawn(() => {
                 for (int k = 0; k < 128; k = k + 1) {
                     using var l = ArrayPools.RentLease<int>(128, true);
                     Assert.Equal(0, l.Array[0]);
                     l.Array[0] = k + 1;
                 }
-            };
+            });
         }
     }
 }
@@ -107,13 +107,13 @@ void test_concurrent_dictionary_crud_factories_and_parallel_stress() {
     using (var s = Task.Scope()) {
         for (int w = 0; w < 4; w = w + 1) {
             int workerId = w;
-            async {
+            s.Spawn(() => {
                 for (int i = 0; i < 200; i = i + 1) {
                     int key = workerId * 200 + i;
                     Assert.True(counters.TryAdd(key, key * 2));
                     counters.AddOrUpdate(-1, 1, (int k, int old) => old + 1);
                 }
-            };
+            });
         }
     }
     Assert.Equal(801, counters.Count);
@@ -170,14 +170,14 @@ void test_concurrent_queue_multi_segment_mpmc() {
     using (var s = Task.Scope()) {
         for (int p = 0; p < 4; p = p + 1) {
             int baseVal = p * perProducer;
-            async {
+            s.Spawn(() => {
                 for (int i = 1; i <= perProducer; i = i + 1) {
                     q.Enqueue(baseVal + i);
                 }
-            };
+            });
         }
         for (int c = 0; c < 4; c = c + 1) {
-            async {
+            s.Spawn(() => {
                 int item = 0;
                 while (consumed.Load() < totalItems) {
                     if (q.TryDequeue(ref item)) {
@@ -187,7 +187,7 @@ void test_concurrent_queue_multi_segment_mpmc() {
                         Task.Yield();
                     }
                 }
-            };
+            });
         }
     }
     long expectedSum = (long)totalItems * (long)(totalItems + 1) / 2L;

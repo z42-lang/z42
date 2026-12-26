@@ -8,6 +8,7 @@
 //   · handler    —— 编译期消费并聚合成包级产物（`[ModuleInit]`）。外部 Generator / Analyzer 不经这里。
 namespace Z42.Symbols;
 
+using Z42.Core;
 using Z42.Syntax;
 using Z42.IR;
 
@@ -58,7 +59,6 @@ public static class HandlerRegistry {
     // 编译器原生封闭集。`[Native]`（native/builtin 绑定 → 死体桩，烘进 descriptor）+ `[Suppress]`
     // （PR3c：analyzer 诊断局部关闭，**纯编译期消费、不烘 descriptor / 不写 blob**——归 directive 仅为让
     // KindOf≠StoreMeta，避免 AttributeSynth 合成反射工厂 + 免建 backing 类，同 Native 靠名字识别）。
-    // Layout/Repr/Inline/Deprecated 由后续 PR 加入本集（design §Built-in directive）。
     public static bool IsDirectiveAttr(string name) {
         return HandlerRegistry.IsNativeDirective(name)
             || HandlerRegistry.IsSuppressDirective(name)
@@ -66,7 +66,9 @@ public static class HandlerRegistry {
             || HandlerRegistry.IsRecordDirective(name)
             || HandlerRegistry.IsMethodImplDirective(name)
             || HandlerRegistry.IsMustDisposeDirective(name)
-            || HandlerRegistry.IsNoSuspendDirective(name);
+            || HandlerRegistry.IsNoSuspendDirective(name)
+            || HandlerRegistry.IsStructLayoutDirective(name)
+            || HandlerRegistry.IsFieldOffsetDirective(name);
     }
 
     // PR3c：`[Suppress("Id","reason")]` directive 识别（AnalyzerDriver 读，不持久化）。保留名，用户不可
@@ -148,7 +150,8 @@ public static class HandlerRegistry {
     }
 
     public static bool IsNoSuspendDirective(string name) {
-        return name == "NoSuspend";
+        return name == "NoSuspend" || name == "NoSuspendAttribute"
+            || name == "Std.Threading.NoSuspend" || name == "Std.Threading.NoSuspendAttribute";
     }
 
     public static bool HasNoSuspend(Decl rawMem) {
@@ -160,6 +163,54 @@ public static class HandlerRegistry {
             a = a + 1;
         }
         return false;
+    }
+
+    public static bool ValidateNoSuspend(DiagnosticBag diags, Decl rawMem) {
+        if (!(rawMem is AttributedDecl)) { return false; }
+        AttributedDecl ad = rawMem as AttributedDecl;
+        return HandlerRegistry._validateNoSuspendList(diags, ad.Attrs, ad.AttrCount);
+    }
+
+    public static bool ValidateParamNoSuspend(DiagnosticBag diags, Param prm) {
+        if (prm == null || prm.AttrCount <= 0) { return false; }
+        return HandlerRegistry._validateNoSuspendList(diags, prm.Attrs, prm.AttrCount);
+    }
+
+    private static bool _validateNoSuspendList(DiagnosticBag diags, Attr[] attrs, int count) {
+        bool seen = false;
+        int a = 0;
+        while (a < count) {
+            Attr at = attrs[a];
+            if (HandlerRegistry.IsNoSuspendDirective(at.Name)) {
+                if (diags != null && (at.ArgCount > 0 || at.TypeArgCount > 0 || seen)) {
+                    diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                        "`[NoSuspend]` takes no arguments and cannot be duplicated", at.Span);
+                }
+                seen = true;
+            }
+            a = a + 1;
+        }
+        return seen;
+    }
+
+    public static bool IsStructLayoutDirective(string name) { return StructLayoutDirective.IsStructLayoutDirective(name); }
+    public static bool IsFieldOffsetDirective(string name)  { return StructLayoutDirective.IsFieldOffsetDirective(name); }
+    public static bool TryReadStructLayout(Decl raw, ref int kind, ref int pack, ref int align, ref int size, ref Span span) {
+        return StructLayoutDirective.TryReadStructLayout(raw, ref kind, ref pack, ref align, ref size, ref span);
+    }
+    internal static string _parseStructLayoutAttr(Attr at, ref int kind, ref int pack, ref int align, ref int size) {
+        return StructLayoutDirective._parseStructLayoutAttr(at, ref kind, ref pack, ref align, ref size);
+    }
+    public static bool TryReadFieldOffset(Decl raw, ref int offset, ref Span span) {
+        return StructLayoutDirective.TryReadFieldOffset(raw, ref offset, ref span);
+    }
+    internal static string _parseFieldOffsetAttr(Attr at, ref int offset) {
+        return StructLayoutDirective._parseFieldOffsetAttr(at, ref offset);
+    }
+    public static string EncodeStructLayoutSpec(Z42ClassType ct) { return StructLayoutDirective.EncodeStructLayoutSpec(ct); }
+    public static void ApplyStructLayoutSpec(Z42ClassType ct, string spec) { StructLayoutDirective.ApplyStructLayoutSpec(ct, spec); }
+    public static bool LookupExplicitOffsetInSpec(string spec, string fieldName, ref int offset) {
+        return StructLayoutDirective.LookupExplicitOffsetInSpec(spec, fieldName, ref offset);
     }
 
     // `[MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.NoOptimization)]`（取 C# 同名写法）：烘进

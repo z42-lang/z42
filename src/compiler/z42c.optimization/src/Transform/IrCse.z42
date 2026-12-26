@@ -10,7 +10,7 @@ internal sealed class IrCse {
     public static void Run(IrAnalysisManager analysis, int optSet, PureTable pureTable) {
         IrFunction f = analysis.Function;
         int[] defs = analysis.Defs();
-        int pc = f.ParamCount;
+        int pc = IrOptInfo.FixedParamCount(f);
         // add-readonly-fields-opt：readonly-fget 失效——凡函数内被 field_set 写过的字段，跳过其 readonly CSE
         // （保守正确：readonly 字段只在 ctor 经 this 写 → 仅 ctor 自身不消重、非热点；普通方法无 readonly 写 → 全消重）。
         StrMap writtenFields = IrCse._collectWrittenFields(f);
@@ -124,7 +124,8 @@ internal sealed class IrCse {
     // 遇非只读指令即 kill 所有 ArrayGet 项；仅当重复定义完全块内局部使用才删指令，
     // 多赋值目标改写为 CopyInstr（保留写副作用，省去重复计算）。
     private static void _runEbbCse(IrFunction f, TypedReg[] replacements) {
-        var rewrites = new EbbRewrites(replacements, f.ParamCount);
+        int fixedParams = IrOptInfo.FixedParamCount(f);
+        var rewrites = new EbbRewrites(replacements, fixedParams);
         int nb = f.BlockCount;
         int nr = f.MaxReg + 2;
         int[] defs = IrRegCounts.Defs(f);
@@ -132,7 +133,7 @@ internal sealed class IrCse {
         bool[] addrTaken = IrCse._collectAddrTaken(f, nr);
         bool[] cint = new bool[nr];
         long[] cval = new long[nr];
-        IrCse._collectConstI64(f, defs, addrTaken, cint, cval);
+        IrCse._collectConstI64(f, fixedParams, defs, addrTaken, cint, cval);
         int[] predCount = new int[nb];
         int[] uniquePred = new int[nb];
         IrCse._buildUniquePred(f, predCount, uniquePred);
@@ -172,7 +173,7 @@ internal sealed class IrCse {
         return addrTaken;
     }
 
-    private static void _collectConstI64(IrFunction f, int[] defs, bool[] addrTaken, bool[] cint, long[] cval) {
+    private static void _collectConstI64(IrFunction f, int fixedParams, int[] defs, bool[] addrTaken, bool[] cint, long[] cval) {
         int nr = cint.Length;
         int bi = 0;
         while (bi < f.BlockCount) {
@@ -182,7 +183,7 @@ internal sealed class IrCse {
                 IrInstr ins = blk.Instrs[ii];
                 if (IrOptInfo.IsConstI64(ins)) {
                     TypedReg d = (ins as ConstI64Instr).Dst;
-                    if (d.Id >= 0 && d.Id < nr && defs[d.Id] == 1 && !addrTaken[d.Id] && d.Type != IrType.U64) {
+                    if (d.Id >= fixedParams && d.Id < nr && defs[d.Id] == 1 && !addrTaken[d.Id] && d.Type != IrType.U64) {
                         cint[d.Id] = true;
                         cval[d.Id] = IrOptInfo.ConstI64Val(ins);
                     }
@@ -261,7 +262,7 @@ internal sealed class IrCse {
             TypedReg hit = env.Find(cand.Key, cand.Dst.Type);
             if (hit != null && hit.Id != cand.Dst.Id) {
                 int localUses = IrCse._countUsesInBlockAfter(blk, ii, cand.Dst.Id);
-                if (defs[cand.Dst.Id] == 1
+                if (cand.Dst.Id >= rewrites.Params && defs[cand.Dst.Id] == 1
                     && reads[cand.Dst.Id] == localUses
                     && !IrCse._isDefInBlockAfter(blk, ii, hit.Id)) {
                     IrCse._replaceUsesInBlockAfter(blk, ii, cand.Dst.Id, hit);

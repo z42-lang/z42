@@ -143,6 +143,62 @@ fn compute_inner(resolve: &TypeResolver, type_name: &str, depth: u32) -> Result<
             align: root.align as u32,
         });
     }
+    // Prefer the compiler-delivered per-field byte table (supports CUnion, Explicit, Auto, Pack, Size).
+    if let Some(sl) = td.struct_layout_ref().filter(|sl| {
+        sl.fields.len() == td.fields.len() && (!td.fields.is_empty() || sl.size > 0)
+    }) {
+        let mut leaves = Vec::with_capacity(td.fields.len());
+        let mut max_align: u32 = 1;
+        for (f, entry) in td.fields.iter().zip(sl.fields.iter()) {
+            let ftype = &*f.type_tag;
+            if entry.kind == ty::STRUCT_LEAF_STRUCT {
+                let fq = resolve_named(resolve, type_name, ftype)
+                    .map(|(_, fq)| fq)
+                    .unwrap_or_else(|| ftype.to_string());
+                let nested = compute_inner(resolve, &fq, depth + 1)?;
+                max_align = max_align.max(nested.align.max(1));
+                leaves.push(FieldLeaf {
+                    name: f.name.to_string(),
+                    byte_off: entry.offset,
+                    size: entry.size,
+                    tag: ty::TAG_UNKNOWN,
+                    is_struct: true,
+                    is_ref: false,
+                    type_name: fq,
+                });
+            } else {
+                let is_ref = matches!(
+                    entry.kind,
+                    ty::STRUCT_LEAF_ARCSTRING
+                        | ty::STRUCT_LEAF_GCREF
+                        | ty::STRUCT_LEAF_GCREF_ARRAY
+                        | ty::STRUCT_LEAF_GCREF_CLOSURE
+                );
+                let align = if is_ref { 8 } else { entry.size.max(1) };
+                max_align = max_align.max(align);
+                let tag = if is_ref {
+                    tag_from_name(ftype)
+                } else {
+                    super::layout::resolve_prim_tag(ftype, entry.size)
+                };
+                leaves.push(FieldLeaf {
+                    name: f.name.to_string(),
+                    byte_off: entry.offset,
+                    size: entry.size,
+                    tag,
+                    is_struct: false,
+                    is_ref,
+                    type_name: ftype.to_string(),
+                });
+            }
+        }
+        return Ok(ComputedLayout {
+            leaves,
+            ref_offsets: sl.ref_offsets.to_vec(),
+            size: sl.size as u32,
+            align: max_align,
+        });
+    }
 
     let mut offset: u32 = 0;
     let mut max_align: u32 = 1;
@@ -282,11 +338,14 @@ pub(crate) fn float_field_ranges<'a>(
     if let Some(ranges) = layout.float_field_ranges.get() {
         return Ok(ranges);
     }
+    if layout.has_overlapping_fields() {
+        return Ok(layout.float_field_ranges.get_or_init(|| Box::new([])));
+    }
     let mut ranges = Vec::new();
     collect_float_fields(resolve, name, layout, 0, 0, &mut ranges)?;
     ranges.sort_unstable_by_key(|range| range.start);
     if ranges.windows(2).any(|pair| pair[0].end > pair[1].start) {
-        bail!("struct hash: overlapping float field ranges in `{name}`");
+        return Ok(layout.float_field_ranges.get_or_init(|| Box::new([])));
     }
     Ok(layout.float_field_ranges.get_or_init(|| ranges.into_boxed_slice()))
 }
@@ -298,7 +357,7 @@ fn collect_float_fields(
     if depth > 64 {
         bail!("struct hash: nesting too deep / cyclic value struct `{name}`");
     }
-    if layout.size == 0 {
+    if layout.size == 0 || layout.has_overlapping_fields() {
         return Ok(());
     }
     let td = resolve(name).ok_or_else(|| anyhow::anyhow!("struct hash: unknown type `{name}`"))?;
@@ -401,6 +460,8 @@ fn is_prim(c: &str) -> bool {
             | "uint"
             | "long"
             | "ulong"
+            | "nint"
+            | "nuint"
             | "float"
             | "double"
             | "bool"
@@ -426,7 +487,7 @@ fn size_of(canon: &str, is_ref: bool) -> u32 {
         "sbyte" | "byte" | "bool" => 1,
         "short" | "ushort" => 2,
         "int" | "uint" | "float" | "char" => 4,
-        "long" | "ulong" | "double" => 8,
+        "long" | "ulong" | "nint" | "nuint" | "double" => 8,
         _ => 8, // unknown primitive fallback (mirrors the compiler)
     }
 }
@@ -442,11 +503,11 @@ fn tag_from_name(t: &str) -> u8 {
         "sbyte" => ty::TAG_I8,
         "short" => ty::TAG_I16,
         "int" => ty::TAG_I32,
-        "long" => ty::TAG_I64,
+        "long" | "nint" => ty::TAG_I64,
         "byte" => ty::TAG_U8,
         "ushort" => ty::TAG_U16,
         "uint" => ty::TAG_U32,
-        "ulong" => ty::TAG_U64,
+        "ulong" | "nuint" => ty::TAG_U64,
         "float" => ty::TAG_F32,
         "double" => ty::TAG_F64,
         "char" => ty::TAG_CHAR,

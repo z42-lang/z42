@@ -1,0 +1,45 @@
+namespace Z42SequenceBench;
+
+using Std.Collections;
+using Std.Harness;
+
+Sequence<int> Source() {
+    int[] data = new int[1024];
+    for (int i = 0; i < data.Length; i++) { data[i] = i; }
+    return Sequence<int>.FromArray(data);
+}
+
+void Materialize(Bencher b, Sequence<int> source, int count, int last) {
+    b.iter(() => {
+        int[] result = source.ToArray();
+        Assert.Equal(count, result.Length);
+        Assert.Equal(last, result[count - 1]);
+        GC.KeepAlive(result);
+    });
+}
+
+[Benchmark]
+void sequence_array_to_array(Bencher b) {
+    Materialize(b, Source(), 1024, 1023);
+}
+
+[Benchmark]
+void sequence_select_to_array(Bencher b) {
+    Materialize(b, Source().Select<int>((int value) => value + 1), 1024, 1024);
+}
+
+[Benchmark]
+void sequence_build_select_take_to_array(Bencher b) {
+    var source = Source();
+    b.iter(() => {
+        int[] result = source.Select<int>((int value) => value + 1).Take(64).ToArray();
+        Assert.Equal(64, result.Length);
+        Assert.Equal(64, result[63]);
+        GC.KeepAlive(result);
+    });
+}
+
+[Benchmark]
+void sequence_where_take_to_array(Bencher b) {
+    Materialize(b, Source().Where((int value) => value % 2 == 0).Take(64), 64, 126);
+}

@@ -1,0 +1,231 @@
+using Std;
+using Std.Reflection;
+using Std.Runtime.InteropServices;
+
+struct Vec2 {
+    public int X;
+    public int Y;
+}
+
+struct Node {
+    public int Id;
+    public Vec2 Pos;
+    public double Score;
+}
+
+class NativeHeader {
+    public string ManagedTag;
+    public extern int Magic;
+    public extern ushort Flags;
+    public extern ushort Version;
+
+    public int ReadMagicBare() {
+        return Magic;
+    }
+
+    public void WriteMagicBare(int v) {
+        Magic = v;
+    }
+}
+
+class NativeSubHeader : NativeHeader {
+    public extern long PayloadOffset;
+    public extern Vec2 Anchor;
+}
+
+[StructLayout(LayoutKind.CUnion)]
+class NativeUnionOverlay {
+    public extern uint Bits;
+    public extern float FloatVal;
+}
+
+static void Check(bool cond, string msg) {
+    if (!cond) { throw new Exception("FAIL: " + msg); }
+}
+
+static void TestIntPtrAndUIntPtr() {
+    nint a = (nint)100;
+    nint b = (nint)25;
+    Check((a + b) == (nint)125, "nint add");
+    Check((a - b) == (nint)75, "nint sub");
+    Check((a * (nint)2) == (nint)200, "nint mul");
+    Check(a > b && b < a, "nint cmp");
+    Check(IntPtr.Size == 8, "IntPtr.Size");
+    Check(UIntPtr.Size == 8, "UIntPtr.Size");
+
+    nuint u1 = (nuint)40;
+    nuint u2 = (nuint)2;
+    Check((u1 + u2) == (nuint)42, "nuint add");
+    Check(u1 > u2, "nuint cmp");
+
+    // Boxing & arrays & reflection
+    object boxed = a;
+    Check(boxed is nint, "nint is");
+    nint unboxed = (nint)boxed;
+    Check(unboxed == (nint)100, "nint unbox");
+
+    nint[] arr = new nint[3];
+    arr[0] = (nint)11;
+    arr[1] = (nint)22;
+    arr[2] = (nint)33;
+    Check(arr[0] + arr[1] + arr[2] == (nint)66, "nint[] sum");
+
+    Type tNint = typeof(nint);
+    Type tNuint = typeof(nuint);
+    Check(tNint == typeof(IntPtr), "typeof(nint) == typeof(IntPtr)");
+    Check(tNuint == typeof(UIntPtr), "typeof(nuint) == typeof(UIntPtr)");
+}
+
+static void TestStringByteAt() {
+    string ascii = "ABC0";
+    Check(ascii.ByteAt(0) == (byte)65, "ByteAt A");
+    Check(ascii.ByteAt(1) == (byte)66, "ByteAt B");
+    Check(ascii.ByteAt(2) == (byte)67, "ByteAt C");
+    Check(ascii.ByteAt(3) == (byte)48, "ByteAt 0");
+
+    // Multi-byte UTF-8: '中' = E4 B8 AD
+    string zh = "中";
+    Check(zh.ByteAt(0) == (byte)0xE4, "ByteAt UTF-8 b0");
+    Check(zh.ByteAt(1) == (byte)0xB8, "ByteAt UTF-8 b1");
+    Check(zh.ByteAt(2) == (byte)0xAD, "ByteAt UTF-8 b2");
+
+    bool caught = false;
+    try {
+        byte oob = ascii.ByteAt(4);
+        Check(oob == (byte)0, "unreachable");
+    } catch (IndexOutOfRangeException) {
+        caught = true;
+    }
+    Check(caught, "ByteAt out of range");
+}
+
+static void TestPtrAndNativeMemory() {
+    // Null Ptr<T> check
+    Ptr<Node> nullPtr = Ptr<Node>.Null;
+    Check(nullPtr.IsNull, "Ptr.Null.IsNull");
+    Check(nullPtr.Address == (nint)0, "Ptr.Null.Address");
+    bool nullCaught = false;
+    try {
+        int badId = nullPtr.Id;
+        Check(badId == 0, "unreachable");
+    } catch (NullReferenceException) {
+        nullCaught = true;
+    }
+    Check(nullCaught, "nullPtr.Id throws NullReferenceException");
+
+    bool nullIdxCaught = false;
+    try {
+        int badY = nullPtr[2].Pos.Y;
+        Check(badY == 0, "unreachable");
+    } catch (NullReferenceException) {
+        nullIdxCaught = true;
+    }
+    Check(nullIdxCaught, "nullPtr[2].Pos.Y throws NullReferenceException");
+
+    int nodeSize = NativeMarshal.NativeSizeOf(typeof(Node));
+    Check(nodeSize == 24, "NativeSizeOf(Node) == 24");
+
+    nint mem = NativeMemory.AllocZeroed((nuint)(nodeSize * 4));
+    Check(mem != (nint)0, "AllocZeroed non-zero");
+
+    Ptr<Node> p = new Ptr<Node>(mem);
+    Check(!p.IsNull, "non-null ptr");
+    p.Id = 7;
+    p.Pos.X = 10;
+    p.Pos.Y = 20;
+    p.Score = 3.5;
+
+    p[2].Id = 99;
+    p[2].Pos.X = -5;
+    p[2].Pos.Y = 42;
+    p[2].Score = 9.25;
+
+    Check(p.Id == 7 && p.Pos.X == 10 && p.Pos.Y == 20 && p.Score == 3.5, "p direct field read");
+    Check(p[2].Id == 99 && p[2].Pos.X == -5 && p[2].Pos.Y == 42 && p[2].Score == 9.25, "p[2] nested field read");
+
+    Ptr<Node> p2 = p.Add(2);
+    Node copy = p2.Read();
+    Check(copy.Id == 99 && copy.Pos.X == -5 && copy.Pos.Y == 42 && copy.Score == 9.25, "p.Add(2).Read()");
+
+    Node replacement = new Node();
+    replacement.Id = 123;
+    replacement.Pos.X = 1;
+    replacement.Pos.Y = 2;
+    replacement.Score = 6.5;
+    p.Add(1).Write(replacement);
+    Check(p[1].Id == 123 && p[1].Pos.X == 1 && p[1].Pos.Y == 2 && p[1].Score == 6.5, "p.Add(1).Write()");
+
+    // Cast<int>() reinterpretation of first field Id
+    Ptr<int> asInt = p.Cast<int>();
+    Check(asInt.Read() == 7, "Cast<int>().Read()");
+
+    NativeMemory.Clear(mem, (nuint)(nodeSize * 4));
+    Check(p.Id == 0 && p[2].Id == 0, "NativeMemory.Clear");
+    NativeMemory.Free(mem);
+}
+
+static void TestExternFieldsAndInheritance() {
+    Check(NativeMarshal.NativeSizeOf(typeof(NativeHeader)) == 8, "NativeHeader native size == 8");
+    Check(NativeMarshal.NativeSizeOf(typeof(NativeSubHeader)) == 24, "NativeSubHeader native size == 24");
+
+    NativeSubHeader sub = new NativeSubHeader();
+    sub.ManagedTag = "ok";
+    Check(!NativeMarshal.HasHandle(sub), "unbound HasHandle false");
+
+    // Reading unbound extern field throws NullReferenceException
+    bool caught = false;
+    try {
+        int badMagic = sub.Magic;
+        Check(badMagic == 0, "unreachable");
+    } catch (NullReferenceException) {
+        caught = true;
+    }
+    Check(caught, "unbound extern field throws NullReferenceException");
+
+    // Reflection must hide $native_ptr
+    FieldInfo[] fields = typeof(NativeHeader).GetFields();
+    for (int i = 0; i < fields.Length; i++) {
+        Check(fields[i].Name != "$native_ptr", "$native_ptr hidden from reflection");
+    }
+
+    nint buf = NativeMemory.AllocZeroed((nuint)24);
+    NativeMarshal.SetHandle(sub, buf);
+    Check(NativeMarshal.HasHandle(sub), "bound HasHandle true");
+    Check(NativeMarshal.GetHandle(sub) == buf, "GetHandle roundtrip");
+
+    sub.Magic = 0x5A343200;
+    sub.Flags = (ushort)7;
+    sub.Version = (ushort)3;
+    sub.PayloadOffset = 4096;
+    sub.Anchor.X = 111;
+    sub.Anchor.Y = 222;
+
+    Check(sub.ReadMagicBare() == 0x5A343200, "bare extern read");
+    sub.WriteMagicBare(42);
+    Check(sub.Magic == 42, "bare extern write");
+    Check(sub.Flags == (ushort)7 && sub.Version == (ushort)3, "ushort extern fields");
+    Check(sub.PayloadOffset == 4096, "derived extern long");
+    Check(sub.Anchor.X == 111 && sub.Anchor.Y == 222, "derived extern nested struct");
+
+    // Verify raw off-heap bytes match via Ptr<int>
+    Ptr<int> raw = new Ptr<int>(buf);
+    Check(raw[0] == 42, "raw[0] == Magic");
+    Check(raw[4] == 111 && raw[5] == 222, "raw[4..5] == Anchor");
+
+    // CUnion extern overlay class
+    NativeUnionOverlay uo = new NativeUnionOverlay();
+    nint ubuf = NativeMemory.AllocZeroed((nuint)4);
+    NativeMarshal.SetHandle(uo, ubuf);
+    uo.FloatVal = 1.0f;
+    Check(uo.Bits == 0x3F800000u, "CUnion extern class overlay");
+
+    NativeMemory.Free(ubuf);
+    NativeMemory.Free(buf);
+}
+
+static void Main() {
+    TestIntPtrAndUIntPtr();
+    TestStringByteAt();
+    TestPtrAndNativeMemory();
+    TestExternFieldsAndInheritance();
+}

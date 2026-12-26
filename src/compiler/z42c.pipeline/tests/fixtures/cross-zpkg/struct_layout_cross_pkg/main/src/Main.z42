@@ -1,0 +1,39 @@
+namespace Demo.LayoutApp;
+
+using Demo.LayoutTarget;
+
+struct Envelope {
+    public WireHeader Header;
+    public FloatWord Word;
+    public int Marker;
+}
+
+class Container {
+    public ExplicitRecord Rec;
+    public WireHeader Hdr;
+}
+
+void Main() {
+    var env = new Envelope();
+    env.Header.Kind = (byte)0x5A;
+    env.Header.Sequence = 0x0102030405060708L;
+    env.Word.Val = 1.5f;
+    env.Marker = 999;
+
+    Envelope copy = env;
+    Assert.Equal((byte)0x5A, copy.Header.Kind);
+    Assert.Equal(0x0102030405060708L, copy.Header.Sequence);
+    Assert.Equal(0x3FC00000u, copy.Word.Bits);
+    Assert.Equal(999, copy.Marker);
+
+    var c = new Container();
+    c.Rec.Score = 2.0f;
+    c.Rec.Tag = "cross-pkg";
+    c.Rec.Tail = 77;
+    c.Hdr = copy.Header;
+
+    Assert.Equal(0x40000000, c.Rec.Code);
+    Assert.Equal("cross-pkg", c.Rec.Tag);
+    Assert.Equal(77, c.Rec.Tail);
+    Assert.Equal(0x0102030405060708L, c.Hdr.Sequence);
+}

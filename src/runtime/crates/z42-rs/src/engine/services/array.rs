@@ -82,6 +82,15 @@ pub struct ArrayService {
         owner_ptr: *const u8,
         owner_len: usize,
     ) -> u8,
+    /// Fast concrete zero-initialized heap array allocation (`0` = ok, `1` = slow fallback).
+    pub array_new_zeroed_fast: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        len: i64,
+        elem_type_raw: *const c_void,
+        elem_tag: u8,
+        desc_cache: *const c_void,
+        out_val: *mut AbiValue,
+    ) -> u8,
     pub array_len: unsafe extern "C" fn(
         thread: ThreadHandle,
         arr: AbiValue,
@@ -108,6 +117,6 @@ pub struct ArrayService {
 }
 unsafe impl ComponentInterface for ArrayService {
     const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.array.v1");
-    const VERSION: u32 = 3;
+    const VERSION: u32 = 4;
 }
 

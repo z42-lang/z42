@@ -28,6 +28,7 @@ mod compare;
 mod convert;
 mod call;
 mod array;
+mod array_new;
 #[cfg(target_pointer_width = "64")]
 mod array_layout;
 #[cfg(target_pointer_width = "64")]
@@ -36,6 +37,7 @@ mod object;
 mod structs;
 mod term;
 mod str_intrinsics;
+mod native_mem;
 mod barrier;
 mod field_ic;
 mod ic_append;
@@ -85,7 +87,7 @@ fn is_resume_site(instr: &IrInsn, next: Option<&IrInsn>, aux_sites: &[IrAuxSite]
                 if s == "__async_suspend" || s == "__await_task" {
                     return true;
                 }
-                if s == "__sync_await" {
+                if s == "__sync_await" || native_mem::is_inline_native_mem_builtin(s) {
                     return false;
                 }
             }
@@ -618,12 +620,10 @@ pub(crate) fn translate_function(
         None
     };
     let hr_builtin = imp_if!(F_BUILTIN, helper_ids.builtin);
-    let hr_capture_direct_suspend = imp_if!(
-        F_CALL | F_VCALL | F_CALL_INDIRECT | F_BUILTIN,
-        helper_ids.capture_direct_suspend
-    );
+    let hr_capture_direct_suspend = imp_if!(F_CALL | F_VCALL | F_CALL_INDIRECT | F_BUILTIN, helper_ids.capture_direct_suspend);
     let hr_native_module = imp_if!(F_NATIVE_MODULE, helper_ids.native_module);
     let hr_array_new = imp_if!(F_ARRAY_NEW, helper_ids.array_new);
+    let hr_array_new_zeroed_fast = imp_if!(F_ARRAY_NEW, helper_ids.array_new_zeroed_fast);
     let hr_array_new_lit = imp_if!(F_ARRAY_NEW_LIT, helper_ids.array_new_lit);
     let hr_array_get = imp_if!(F_ARRAY_GET, helper_ids.array_get);
     let hr_array_data_opt = imp_if!(F_ARRAY_GET | F_ARRAY_SET, helper_ids.array_data_opt);
@@ -1047,6 +1047,7 @@ pub(crate) fn translate_function(
                 hr_capture_direct_suspend,
                 hr_native_module,
                 hr_array_new,
+                hr_array_new_zeroed_fast,
                 hr_array_new_lit,
                 hr_array_get,
                 hr_array_data,

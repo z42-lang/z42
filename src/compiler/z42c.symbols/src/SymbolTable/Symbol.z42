@@ -178,6 +178,11 @@ public sealed class FieldSymbol {
     // 跨包暂不携带：字段的 TSIG 拼写走 `SurfaceTypeName(ft)`（已擦除 `?`），
     // 导入字段一律 false ⇒ **漏报**方向，符合 D4。
     public bool       IsNullable;
+    public bool       HasExplicitOffset;
+    public int        ExplicitOffset;
+    public Span       DeclSpan;
+    public bool       IsExtern;
+    public int        NativeOffset;
     public FieldSymbol(string name, string visibility, Z42Type fieldType, bool isStatic, string containingTypeName) {
         this.Name = name; this.Visibility = visibility; this.FieldType = fieldType;
         this.IsStatic = isStatic; this.ContainingTypeName = containingTypeName;
@@ -188,6 +193,8 @@ public sealed class FieldSymbol {
         this.SetterVis = "";
         this.GetterVis = "";
         this.IsNullable = false;
+        this.HasExplicitOffset = false; this.ExplicitOffset = 0; this.DeclSpan = null;
+        this.IsExtern = false; this.NativeOffset = -1;
     }
     public string Dump() { return "(field " + this.Name + " " + this.FieldType.Dump() + ")"; }
     public FieldSymbol WithType(Z42Type ft) {
@@ -203,6 +210,11 @@ public sealed class FieldSymbol {
         ns.SetterVis = this.SetterVis;
         ns.GetterVis = this.GetterVis;
         ns.IsNullable = this.IsNullable;   // define-null-check-marks：`?` 标记跟着字段走
+        ns.HasExplicitOffset = this.HasExplicitOffset;
+        ns.ExplicitOffset = this.ExplicitOffset;
+        ns.DeclSpan = this.DeclSpan;
+        ns.IsExtern = this.IsExtern;
+        ns.NativeOffset = this.NativeOffset;
         return ns;
     }
 }

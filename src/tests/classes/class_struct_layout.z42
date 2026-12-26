@@ -1,0 +1,117 @@
+using Std.Runtime.InteropServices;
+
+struct Vec2i {
+    public int X;
+    public int Y;
+    public Vec2i(int x, int y) { this.X = x; this.Y = y; }
+}
+
+// Default Auto layout on class with interleaved narrow/wide/ref/inline-struct fields.
+class AutoCompactNode {
+    public byte Tag;
+    public long Id;
+    public bool Active;
+    public string Name;
+    public Vec2i Pos;
+    public short Extra;
+}
+
+// Generic class under default Auto layout where field offsets depend on concrete T alignment.
+class GenericAutoHolder<T> {
+    public T Dynamic;
+    public Vec2i Anchor;
+    public byte Marker;
+
+    public int AnchorSum() => this.Anchor.X + this.Anchor.Y + (int)this.Marker;
+}
+
+class ManagedBase {
+    public string Title;
+    public int Version;
+}
+
+// Derived class using CUnion on its own unmanaged layer while Base owns GC references.
+[StructLayout(LayoutKind.CUnion)]
+class UnionDerived : ManagedBase {
+    public uint RawBits;
+    public float FloatVal;
+}
+
+[StructLayout(LayoutKind.Explicit, Size = 24)]
+class ExplicitPacket : ManagedBase {
+    [FieldOffset(0)]  public ulong Word;
+    [FieldOffset(0)]  public int Low32;
+    [FieldOffset(4)]  public int High32;
+    [FieldOffset(8)]  public string Payload;
+    [FieldOffset(16)] public int Checksum;
+}
+
+[StructLayout(LayoutKind.Sequential, Pack = 1)]
+class PackedFrame {
+    public byte Header;
+    public long Seq;
+    public int Crc;
+}
+
+void Main() {
+    var node = new AutoCompactNode();
+    node.Tag = (byte)9;
+    node.Id = 0x123456789ABCDEF0L;
+    node.Active = true;
+    node.Name = "compact";
+    node.Pos = new Vec2i(11, 22);
+    node.Extra = (short)-300;
+    Assert.Equal((byte)9, node.Tag);
+    Assert.Equal(0x123456789ABCDEF0L, node.Id);
+    Assert.True(node.Active);
+    Assert.Equal("compact", node.Name);
+    Assert.Equal(11, node.Pos.X);
+    Assert.Equal(22, node.Pos.Y);
+    Assert.Equal((short)-300, node.Extra);
+
+    var gb = new GenericAutoHolder<byte>();
+    gb.Dynamic = (byte)5;
+    gb.Anchor = new Vec2i(10, 20);
+    gb.Marker = (byte)3;
+    Assert.Equal((byte)5, gb.Dynamic);
+    Assert.Equal(33, gb.AnchorSum());
+
+    var gs = new GenericAutoHolder<string>();
+    gs.Dynamic = "wide";
+    gs.Anchor = new Vec2i(7, 8);
+    gs.Marker = (byte)1;
+    Assert.Equal("wide", gs.Dynamic);
+    Assert.Equal(16, gs.AnchorSum());
+
+    var ud = new UnionDerived();
+    ud.Title = "header";
+    ud.Version = 3;
+    ud.FloatVal = 1.0f;
+    Assert.Equal("header", ud.Title);
+    Assert.Equal(3, ud.Version);
+    Assert.Equal(0x3F800000u, ud.RawBits);
+    ud.RawBits = 0x40000000u;
+    Assert.Equal(2.0f, ud.FloatVal);
+    Assert.Equal("header", ud.Title);
+
+    var pkt = new ExplicitPacket();
+    pkt.Title = "pkt";
+    pkt.Version = 1;
+    pkt.Word = 0x0000000200000005uL;
+    pkt.Payload = "hello";
+    pkt.Checksum = 777;
+    Assert.Equal("pkt", pkt.Title);
+    Assert.Equal(1, pkt.Version);
+    Assert.Equal(5, pkt.Low32);
+    Assert.Equal(2, pkt.High32);
+    Assert.Equal("hello", pkt.Payload);
+    Assert.Equal(777, pkt.Checksum);
+
+    var pf = new PackedFrame();
+    pf.Header = (byte)0xAA;
+    pf.Seq = 0x0102030405060708L;
+    pf.Crc = -42;
+    Assert.Equal((byte)0xAA, pf.Header);
+    Assert.Equal(0x0102030405060708L, pf.Seq);
+    Assert.Equal(-42, pf.Crc);
+}

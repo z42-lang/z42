@@ -11,7 +11,7 @@
 | `install.rs` | 装载事务：开库 → 校验描述符 → 注册 → 记入 loader 映像缓存（interop→loader 单向） |
 | `providers.rs` | `NativeProvider`、事务式 `RegistryBuilder` 与不可变 `NativeRegistry`；统一生成 builtin 查询目录和执行表 |
 | `module.rs`、`native_call.rs`、`native_value.rs` | 通用模块描述符校验、每 VM 实例、C 值复制及脚本回调 |
-| `state.rs` | 每 VM 的模块实例、native 类型与 pin buffer；worker 共享所属 VM 的状态 |
+| `native_resources.rs` | 每 VM 的模块实例、native 类型与 pin buffer；worker 共享所属 VM 的状态 |
 | `registry.rs` | 校验类型描述符、签名并构建 libffi 调用记录 |
 | `registered_call.rs`、`dispatch.rs`、`marshal.rs` | 已注册类型方法的参数转换、调用和结果转换 |
 | `ffi.rs`、`error.rs` | 原生 C 注册、查询与线程错误通道；函数及签名类型从 `interop` 导出，活动 VM 守卫由 `exec::VmGuard` 提供 |
@@ -37,7 +37,7 @@ Tier 1 外部类型仍按 `(module, name)` 在每 VM 注册。`interop::load_lib
 
 ## 核心文件
 
-`providers.rs` 管理内置函数提供方快照；`state.rs` 管理每 VM 的外部类型与 buffer。二者均不承担脚本类型身份（归 metadata）或动态库代码寿命（归 loader）。
+`providers.rs` 管理内置函数提供方快照，`native_resources.rs` 管理每 VM 的外部类型与 buffer。脚本类型身份归 metadata，动态库代码寿命归 loader。
 
 ## 当前边界
 

@@ -138,7 +138,12 @@ fn owner_of(ctx: &VmContext) -> ExecOwner {
     if tid != 0 {
         ExecOwner::Task(tid)
     } else {
-        me()
+        let rid = ctx.exec().current_root_owner_id();
+        if rid != 0 {
+            ExecOwner::Task(rid)
+        } else {
+            me()
+        }
     }
 }
 
@@ -467,7 +472,8 @@ pub(crate) mod typed {
     /// Parking a non-suspendable task also parks its scheduler worker.
     #[builtin(name = "__monitor_is_pinned_task")]
     pub(crate) fn monitor_is_pinned_task(ctx: &VmContext) -> bool {
-        ctx.exec().current_task_id() != 0 && !ctx.exec().can_suspend_as_task()
+        (ctx.exec().current_task_id() != 0 || ctx.exec().is_driving_scheduler())
+            && !ctx.exec().can_suspend_as_task()
     }
 
     /// Acquire immediately if uncontended (`true`), or spin/park if non-suspendable (`true`),

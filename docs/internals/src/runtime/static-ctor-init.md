@@ -58,12 +58,15 @@ if any_pending() { ensure_type_init(...) }   // 热路径的全部代价
 ## 登记点：必须早于第一次使用
 
 门只统计**已登记**的类型，所以「登记」必须发生在任何人能用到该类型之前；否则门读到 0，屏障被整个跳过。
-登记点只有两处，都是「类型进入可见范围」的那一刻：
+入口装配和惰性加载都调用 `CctorRegistry::register_type`，由它读取描述符并幂等登记静态构造器。
 
 | 类型从哪来 | 登记点 |
 |---|---|
 | 主程序 + 急切合并的依赖 | 模块合并后扫一遍 type registry |
 | 惰性加载的依赖包（zpkg 文件 / 内存模块） | `LazyLoader::insert_type`——**入表即登记**，两条加载路径共用这一个入口 |
+
+入口类型补入加载器查找索引时，`seed_types_for_lookup` 只补登记带初始化器的 `$Module`。
+两条路径都在收齐整包类型名和函数名后调用 `register_module_init`，记录包初始化器的符号归属。
 
 加载器持有同一份 `Arc<CctorRegistry>`，在自己的写锁内登记。锁顺序固定为「加载器写锁 → registry 互斥锁」，
 registry 的任何方法都不会反过来访问加载器，因此没有死锁。
@@ -79,7 +82,7 @@ sequenceDiagram
     participant R as CctorRegistry
     Call->>L: 解析 Dep.C.M（未加载）
     L->>L: 加载 dep.zpkg
-    L->>R: insert_type(C) → register（pending=1）
+    L->>R: insert_type(C) → register_type（pending=1）
     Call->>R: 屏障：any_pending? 是 → claim(C) → 跑 cctor
     Call->>Call: 执行 M
 ```

@@ -247,6 +247,37 @@ pub(crate) mod typed {
             .map_err(|e| BuiltinError::Internal(e.to_string()))
     }
 
+    /// Copy a custom-layout (`CUnion` / `Explicit` / `Size`) struct region preserving raw bytes and references.
+    #[builtin(name = "__struct_copy_region")]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn struct_copy_region(
+        ctx: &VmContext,
+        src_base: &Value,
+        src_root: &Str,
+        src_path: &Str,
+        dst_base: &Value,
+        dst_root: &Str,
+        dst_path: &Str,
+        struct_type: &Str,
+    ) -> Result<(), BuiltinError> {
+        if matches!(src_base, Value::Null) || matches!(dst_base, Value::Null) {
+            return Err(BuiltinError::NullReference(
+                "__struct_copy_region: null struct owner".into(),
+            ));
+        }
+        crate::exec::ops::copy_struct_region(
+            ctx,
+            src_base,
+            &src_root.to_string(),
+            &src_path.to_string(),
+            dst_base,
+            &dst_root.to_string(),
+            &dst_path.to_string(),
+            &struct_type.to_string(),
+        )
+        .map_err(|e| BuiltinError::Internal(e.to_string()))
+    }
+
     #[builtin(name = "__value_type_equals")]
     pub(crate) fn value_type_equals(
         ctx: &VmContext,

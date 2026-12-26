@@ -24,6 +24,7 @@ public sealed partial class SymbolCollector {
     // partial method 配对追踪：canonical sig key "Cls#Name(pt,…)" → MethodDecl。decl-only 擦除，impl 需匹配 decl。
     internal StrMap _partialDecls;
     internal StrMap _partialImpls;
+    internal StrMap _partialImplSyms;
     // free-function-overloads：**本地**自由函数 primary 判定的包级 tracker（基名 FQN → "1"）。
     // 只统计本地声明（导入函数不入），且**声明序首个 = primary（裸键）**，故须包级（跨文件同 ns 同名
     // 只能一个 primary）。_passMembers 跨 CU 按文件序累积（CollectAll 的 _passMembers 循环）。
@@ -43,6 +44,7 @@ public sealed partial class SymbolCollector {
         this.Diags = new DiagnosticBag();
         this._partialDecls = new StrMap();
         this._partialImpls = new StrMap();
+        this._partialImplSyms = new StrMap();
         this._freeFnLocalSeen = new StrMap();   // free-function-overloads
         this._freeFnSigSeen = new StrMap();     // free-function-overloads
         this._stub = new StubCollector(this);
@@ -132,14 +134,7 @@ public sealed partial class SymbolCollector {
         c = 0;
         while (c < cuCount) { this._inherit._passSealedEnforce(table, cus[c]); c = c + 1; }   // impl-sealed-semantics-devirt
         this._inherit._propagateBridgeMarks(table);   // add-iface-return-bridge ⑦：全部 CU 之后一次（perf-bridge-marks-once）
-        c = 0;
-        while (c < cuCount) { this._enforce._passAttributeSuffixEnforce(cus[c]); c = c + 1; }   // attribute-handler-registry PR2（D8 后缀）
-        c = 0;
-        while (c < cuCount) { this._enforce._passAnalyzerSuffixEnforce(cus[c]); c = c + 1; }   // attribute-handler-registry PR3a（D8 analyzer 后缀）
-        c = 0;
-        while (c < cuCount) { this._enforce._passBuiltinNameClash(cus[c]); c = c + 1; }      // add-builtin-name-clash-diagnostic（E0499）
-        c = 0;
-        while (c < cuCount) { this._enforce._passGeneratorSuffixEnforce(cus[c]); c = c + 1; }   // attribute-handler-registry PR4a（D8 generator 后缀）
+        this._enforce.CheckDeclarationConventions(cus, cuCount);
         c = 0;
         // enforce-test-attr-placement：[Test]/[Benchmark]/[Setup]/[Teardown] 位置+签名强制（E0911/0912/0915）。
         while (c < cuCount) { this._tests._passTestAttrEnforce(cus[c]); c = c + 1; }
@@ -165,13 +160,10 @@ public sealed partial class SymbolCollector {
         // fix-iface-self-completeness-gaps A2：impl 块接口成员齐备性——须在所有 CU 的 _passImpls 全跑完后
         // （target 与其 impl 块可能分处不同 CU，本 pass 独立成一轮跨 CU 循环才能看到全部并入的 trait）。
         while (c < cuCount) { this._inherit._passImplIfaceComplete(table, cus[c]); c = c + 1; }
-        // add-module-init-hook：包编译路径的 `[ModuleInit]` 校验（E0486 标注目标非法 /
-        // E0485 包内第二个）。单 CU 入口（SemanticDump / `--emit-zbc` / REPL）经 `Collect` 同样走到这里。
-        //
-        // 挂在 collector 而不是 IrDump.BuildPackageCus：collector 的 Diags 被两条路都合并，
-        // 且 E0485 要跨 CU 计数、必须在 per-file 并行段之前。
+        this._enforce.CheckPackageStructLayouts(table, cus, cuCount);
+        this._enforce.CheckPackageNativeInterop(table, cus, cuCount);
         ModuleInitScan.CheckPackage(cus, cuCount, this.Diags);
-        MaySuspendInfer.Run(this, table, cus, cuCount); PassthroughAsyncInfer.Run(table, cus, cuCount);
+        MaySuspendInfer.Run(this, table, cus, cuCount);
         return table;
     }
 

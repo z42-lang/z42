@@ -1,7 +1,6 @@
 namespace Std.Compression;
 
-/// 压缩异常类型，继承 `Exception`。该类型存在，但标准库自身不抛它——压缩/解压的失败路径
-/// 当前不可捕获。
+/// 压缩操作异常的基类。原生解码器报告的数据格式错误使用 IOException。
 public class CompressionException : Exception {
     /// 用 `message` 构造压缩异常。
     public CompressionException(string message) : base(message) { }

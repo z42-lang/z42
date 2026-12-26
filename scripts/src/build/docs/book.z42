@@ -161,6 +161,29 @@ string[] _bookFindBrokenLinks(string site) {
     return sorted;
 }
 
+// mdBook uses the same edit template for every chapter. Generated API pages
+// only exist in the build tree. Use DocMd's package path, including for split types.
+void _bookApiSourceLinks(string dir) {
+    Regex source = Regex.Compile("<!-- 由 z42 doc 生成，勿手改。源：(src/libraries/[a-zA-Z0-9_.-]+)/ -->");
+    Regex edit = Regex.Compile("<a href=\"([^\"]+)/edit/([^/]+)/docs/reference/src/stdlib/[^\"]+\"[^>]*>\\s*<i id=\"git-edit-button\"[^>]*></i>\\s*</a>");
+    foreach (var name in Directory.Enumerate(dir)) {
+        if (!name.EndsWith(".html") || name == "index.html") { continue; }
+        string file = Path.Join(dir, name);
+        string html = File.ReadAllText(file);
+        int main = html.IndexOf("<main>");
+        if (main < 0) { throw new Exception("missing mdBook main in " + file); }
+        var button = edit.Find(html.Substring(0, main));
+        var pkg = source.Find(html.Substring(main));
+        if (button == null || pkg == null) {
+            throw new Exception("cannot resolve generated API source link in " + file);
+        }
+        string url = button.Group(1) + "/tree/" + button.Group(2) + "/" + pkg.Group(1);
+        string link = "<a href=\"" + url + "\" title=\"查看包源码\" aria-label=\"查看包源码\">"
+            + "<i class=\"fa fa-code\"></i></a>";
+        File.WriteAllText(file, html.Substring(0, button.Start()) + link + html.Substring(button.End()));
+    }
+}
+
 int _docBuildBooks(string root, string outArg, bool noGen) {
     if (noGen && !File.Exists(Path.Join(root, _referenceStage() + "/book.toml"))) {
         ConsoleError.WriteLine("build docs book --no-gen: run xtask build docs first");
@@ -181,6 +204,7 @@ int _docBuildBooks(string root, string outArg, bool noGen) {
         log = log + _bookBuildOne(root, "docs/book", site, true, pathEnv);
         log = log + _bookBuildOne(root, "docs/learn", Path.Join(site, "learn"), false, pathEnv);
         log = log + _bookBuildOne(root, _referenceStage(), Path.Join(site, "reference"), false, pathEnv);
+        _bookApiSourceLinks(Path.Join(site, "reference/stdlib"));
         log = log + _bookBuildOne(root, "docs/internals", Path.Join(site, "internals"), true, pathEnv);
     } catch (Exception e) {
         ConsoleError.WriteLine("::error::" + e.Message);
@@ -258,6 +282,19 @@ int _selfcheckBookValidation() {
         _gateAssert(emp.Length == 1 && emp[0] == "empty.html", "detects empty code block");
 
         Directory.Create(Path.Join(work, "reference"));
+        string api = Path.Join(work, "reference/stdlib");
+        Directory.Create(api);
+        string edit = "<a href=\"https://github.com/z42-lang/z42/edit/main/docs/reference/src/stdlib/core.String.md\">"
+            + "<i id=\"git-edit-button\" class=\"fa fa-edit\"></i></a>";
+        string body = "<main><!-- 由 z42 doc 生成，勿手改。源：src/libraries/z42.core/ -->String</main>";
+        string overview = edit.Replace("core.String.md", "README.md") + "<main>Overview</main>";
+        File.WriteAllText(Path.Join(api, "index.html"), overview);
+        File.WriteAllText(Path.Join(api, "core.String.html"), edit + body);
+        _bookApiSourceLinks(api);
+        string rendered = File.ReadAllText(Path.Join(api, "core.String.html"));
+        _gateAssert(rendered.Contains("https://github.com/z42-lang/z42/tree/main/src/libraries/z42.core\"")
+            && !rendered.Contains("/edit/") && rendered.EndsWith(body), "split API page links to package source");
+        _gateAssert(File.ReadAllText(Path.Join(api, "index.html")) == overview, "keep handwritten overview edit link");
         File.WriteAllText(Path.Join(work, "reference/index.html"), "<main><h1 id=\"List&lt;T&gt;\">List</h1></main>");
         File.WriteAllText(Path.Join(work, "index.html"),
             "<main><a href=\"https://z42-lang.github.io/z42/reference/#List%3CT%3E\">ok</a>"

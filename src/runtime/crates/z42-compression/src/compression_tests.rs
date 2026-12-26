@@ -13,6 +13,33 @@ const SAMPLE: &[u8] =
 // ── DEFLATE family ──────────────────────────────────────────────────────────
 
 #[test]
+fn bounded_output_checks_empty_exact_and_one_over() {
+    for plain in [&[][..], SAMPLE, &vec![0u8; 1024 * 1024]] {
+        let size = plain.len() as u32;
+        let gzip = deflate_compress(plain, 6, 2).unwrap();
+        let br = brotli_compress(plain, 4).unwrap();
+        for (algo, data) in [(2, gzip), (11, br)] {
+            assert_eq!(decompress_bounded(&data, algo, size).unwrap().unwrap(), plain);
+            if size > 0 {
+                assert_eq!(decompress_bounded(&data, algo, size - 1).unwrap(), None);
+                assert_eq!(decompress_bounded(&data, algo, 0).unwrap(), None);
+            }
+            let short = &data[..data.len() - 1];
+            assert_eq!(decompress_bounded(short, algo, size).unwrap_err().0, Z42_COMPRESSION_ERR_DECOMPRESS);
+        }
+    }
+}
+
+#[test]
+fn bounded_gzip_checks_trailer_at_limit() {
+    let mut gzip = deflate_compress(SAMPLE, 6, 2).unwrap();
+    let crc = gzip.len() - 8;
+    gzip[crc] ^= 1;
+    assert_eq!(decompress_bounded(&gzip, 2, SAMPLE.len() as u32).unwrap_err().0, Z42_COMPRESSION_ERR_DECOMPRESS);
+    assert_eq!(decompress_bounded(&gzip, 42, 0).unwrap_err().0, Z42_COMPRESSION_ERR_INVALID_MODE);
+}
+
+#[test]
 fn gzip_round_trip_default_level() {
     let compressed = deflate_compress(SAMPLE, 6, 2).unwrap();
     let decompressed = deflate_decompress(&compressed, 2).unwrap();

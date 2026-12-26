@@ -11,7 +11,8 @@ internal static class ViewBinding {
         if (ct == null || ct.Namespace != "Std") return mem;
         string name = ct.Name();
         if (name == "Int32" || name == "Int64" || name == "Int16" || name == "SByte" || name == "UInt16"
-            || name == "Byte" || name == "UInt32" || name == "UInt64" || name == "Single" || name == "Double") {
+            || name == "Byte" || name == "UInt32" || name == "UInt64" || name == "IntPtr" || name == "UIntPtr"
+            || name == "Single" || name == "Double") {
             args[0] = ViewBinding.ReadOnly(args[0], env);
             return new MemberExpr(mem.Target, mem.Name + "Span", mem.Span);
         }

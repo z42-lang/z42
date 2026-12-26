@@ -1,0 +1,178 @@
+// `[StructLayout]` 与 `[FieldOffset]` 编译期诊断单测（E0921 语法形态与放置、E0922 语义布局安全）。
+namespace Z42cSemanticsStructLayoutEnforceTests;
+
+using Z42.Syntax;
+using Z42.Symbols;
+using Std.Harness;
+
+int _diagCount(string src, string code) {
+    var p = new Parser(src, "t.z42");
+    var cu = p.ParseCompilationUnit();
+    var coll = new SymbolCollector();
+    coll.Collect(cu);
+    int n = 0;
+    for (int i = 0; i < coll.Diags.Count(); i++) {
+        if (coll.Diags.Get(i).Code == code) { n = n + 1; }
+    }
+    return n;
+}
+
+int _diagCountTwoFiles(string srcA, string srcB, string code) {
+    var cuA = new Parser(srcA, "a.z42").ParseCompilationUnit();
+    var cuB = new Parser(srcB, "b.z42").ParseCompilationUnit();
+    var coll = new SymbolCollector();
+    coll.CollectAll(new CompilationUnit[] { cuA, cuB }, new string[] { "a.z42", "b.z42" }, 2, null);
+    int n = 0;
+    for (int i = 0; i < coll.Diags.Count(); i++) {
+        if (coll.Diags.Get(i).Code == code) { n = n + 1; }
+    }
+    return n;
+}
+
+[Test]
+void test_valid_struct_and_class_layouts() {
+    Assert.Equal(0, _diagCount(
+        "[StructLayout(LayoutKind.Sequential, Pack = 1, Size = 16)] struct S { public byte A; public long B; }",
+        "E0921"));
+    Assert.Equal(0, _diagCount(
+        "[StructLayout(Std.Runtime.InteropServices.LayoutKind.CUnion, Align = 16)] struct U { public long A; public double B; }",
+        "E0921"));
+    Assert.Equal(0, _diagCount(
+        "[StructLayout(LayoutKind.Explicit, Size = 24)] class C { [FieldOffset(0)] public int A; [FieldOffset(0)] public float B; [FieldOffset(8)] public string S; static int K; }",
+        "E0922"));
+    Assert.Equal(0, _diagCountTwoFiles(
+        "[StructLayout(LayoutKind.Explicit)] partial struct Split { [FieldOffset(0)] public int Lo; }",
+        "partial struct Split { [FieldOffset(4)] public int Hi; }",
+        "E0921"));
+}
+
+[Test]
+void test_e0921_placement_and_duplicates() {
+    Assert.Equal(1, _diagCount("[StructLayout(LayoutKind.Sequential)] interface I {}", "E0921"));
+    Assert.Equal(1, _diagCount("[StructLayout(LayoutKind.Sequential)] enum E { A }", "E0921"));
+    Assert.Equal(1, _diagCount("[StructLayout(LayoutKind.Sequential)] static class Util {}", "E0921"));
+    Assert.Equal(1, _diagCount("class C { [StructLayout(LayoutKind.Sequential)] void M() {} }", "E0921"));
+    Assert.Equal(1, _diagCount(
+        "[StructLayout(LayoutKind.Sequential)] [StructLayout(LayoutKind.Auto)] struct S { public int X; }",
+        "E0921"));
+    Assert.Equal(1, _diagCountTwoFiles(
+        "[StructLayout(LayoutKind.Sequential)] partial class P { public int A; }",
+        "[StructLayout(LayoutKind.Auto)] partial class P { public int B; }",
+        "E0921"));
+    Assert.Equal(1, _diagCount(
+        "[StructLayout(LayoutKind.Explicit)] struct S { [FieldOffset(0)] [FieldOffset(4)] public int X; }",
+        "E0921"));
+}
+
+[Test]
+void test_e0921_malformed_arguments_and_field_offset_pairing() {
+    Assert.Equal(1, _diagCount("[StructLayout] struct S { public int X; }", "E0921"));
+    Assert.Equal(1, _diagCount("[StructLayout(0)] struct S { public int X; }", "E0921"));
+    Assert.Equal(1, _diagCount("[StructLayout(LayoutKind.Unknown)] struct S { public int X; }", "E0921"));
+    Assert.Equal(1, _diagCount("[StructLayout(LayoutKind.Sequential, Pack = 3)] struct S { public int X; }", "E0921"));
+    Assert.Equal(1, _diagCount("[StructLayout(LayoutKind.Sequential, Align = 12)] struct S { public int X; }", "E0921"));
+    Assert.Equal(1, _diagCount("[StructLayout(LayoutKind.Sequential, Size = -1)] struct S { public int X; }", "E0921"));
+    Assert.Equal(1, _diagCount("[StructLayout(LayoutKind.Sequential, Foo = 1)] struct S { public int X; }", "E0921"));
+    Assert.Equal(1, _diagCount("struct S { [FieldOffset(0)] public int X; }", "E0921"));
+    Assert.Equal(1, _diagCount(
+        "[StructLayout(LayoutKind.Explicit)] struct S { public int MissingOffset; }",
+        "E0921"));
+    Assert.Equal(1, _diagCount(
+        "[StructLayout(LayoutKind.Explicit)] struct S { [FieldOffset(-4)] public int Neg; }",
+        "E0921"));
+    Assert.Equal(1, _diagCount(
+        "[StructLayout(LayoutKind.Explicit)] class C { [FieldOffset(0)] public static int BadStatic; }",
+        "E0921"));
+    Assert.Equal(1, _diagCount(
+        "[StructLayout(LayoutKind.Explicit)] class C { public int AutoProp { get; set; } }",
+        "E0921"));
+}
+
+[Test]
+void test_e0922_cunion_and_generic_restrictions() {
+    Assert.Equal(1, _diagCount(
+        "[StructLayout(LayoutKind.CUnion)] struct BadRef { public long Bits; public string Name; }",
+        "E0922"));
+    Assert.Equal(1, _diagCount(
+        "struct Inner { public string S; } [StructLayout(LayoutKind.CUnion)] struct Outer { public long Bits; public Inner In; }",
+        "E0922"));
+    Assert.Equal(1, _diagCount(
+        "[StructLayout(LayoutKind.CUnion)] struct Gen<T> { public T Item; }",
+        "E0922"));
+    Assert.Equal(1, _diagCount(
+        "[StructLayout(LayoutKind.Explicit)] class GenExplicit<T> { [FieldOffset(0)] public T Item; }",
+        "E0922"));
+    // Derived class CUnion is allowed when Base holds GC references and Derived's own fields are unmanaged.
+    Assert.Equal(0, _diagCount(
+        "class Base { public string Name; } [StructLayout(LayoutKind.CUnion)] class Derived : Base { public long I; public double F; }",
+        "E0922"));
+}
+
+[Test]
+void test_e0922_explicit_ref_alignment_overlap_pack_and_size() {
+    Assert.Equal(1, _diagCount(
+        "[StructLayout(LayoutKind.Explicit)] struct MisalignedRef { [FieldOffset(4)] public string S; }",
+        "E0922"));
+    Assert.Equal(1, _diagCount(
+        "[StructLayout(LayoutKind.Explicit)] struct OverlapRefScalar { [FieldOffset(0)] public long Bits; [FieldOffset(0)] public string S; }",
+        "E0922"));
+    Assert.Equal(1, _diagCount(
+        "[StructLayout(LayoutKind.Explicit)] class OverlapTwoRefs { [FieldOffset(0)] public string A; [FieldOffset(0)] public string B; }",
+        "E0922"));
+    Assert.Equal(1, _diagCount(
+        "[StructLayout(LayoutKind.Sequential, Pack = 1)] struct PackedWithRef { public byte Tag; public string S; }",
+        "E0922"));
+    Assert.Equal(1, _diagCount(
+        "[StructLayout(LayoutKind.Sequential, Size = 4)] struct TooSmall { public long X; }",
+        "E0922"));
+    Assert.Equal(1, _diagCount(
+        "[StructLayout(LayoutKind.Sequential, Size = 12)] struct RefBadStride { public string S; }",
+        "E0922"));
+    Assert.Equal(1, _diagCount(
+        "[StructLayout(LayoutKind.Sequential, Align = 16, Size = 20)] struct BadAlignMultiple { public long X; }",
+        "E0922"));
+}
+
+[Test]
+void test_e0923_native_interop_contracts() {
+    Assert.Equal(1, _diagCount("struct BadStruct { public extern int X; }", "E0923"));
+    Assert.Equal(1, _diagCount("static class BadStatic { public extern int X; }", "E0923"));
+    Assert.Equal(1, _diagCount("class BadGen<T> { public extern int X; }", "E0923"));
+    Assert.Equal(1, _diagCount("class BadStaticField { public static extern int X; }", "E0923"));
+    Assert.Equal(1, _diagCount("class BadInit { public extern int X = 1; }", "E0923"));
+    Assert.Equal(1, _diagCount("class BadManagedType { public extern string S; }", "E0923"));
+    Assert.Equal(1, _diagCount(
+        "[StructLayout(LayoutKind.Auto)] struct AutoS { public int X; } class BadAutoField { public extern AutoS A; }",
+        "E0923"));
+    Assert.Equal(1, _diagCount(
+        "[StructLayout(LayoutKind.Auto)] class BadAutoClass { public extern int X; }",
+        "E0923"));
+    Assert.Equal(0, _diagCount(
+        "struct Vec { public int X; public int Y; } class Base { public extern int Tag; } class Derived : Base { public extern Vec Pos; }",
+        "E0923"));
+}
+
+[Test]
+void test_native_plane_layout_and_inheritance() {
+    string src = "class Base { public string Managed; public extern byte A; public extern int B; } "
+        + "class Derived : Base { public extern long C; }";
+    var cu = new Parser(src, "t.z42").ParseCompilationUnit();
+    var coll = new SymbolCollector();
+    var table = coll.Collect(cu);
+    Assert.Equal(0, coll.Diags.Count());
+    Z42ClassType bct = table.GetClass("Base");
+    Z42ClassType dct = table.GetClass("Derived");
+    Assert.True(bct.SynthesizesNativePtr);
+    Assert.True(bct.HasNativePlane);
+    Assert.False(dct.SynthesizesNativePtr);
+    Assert.True(dct.HasNativePlane);
+    var sl = StructLayout.BuildFromSymbols(table);
+    var bli = sl.NativeLayoutOf("Base");
+    var dli = sl.NativeLayoutOf("Derived");
+    Assert.Equal(8, bli.Size);
+    Assert.Equal(0, sl.NativeFieldOffset("Base", "A"));
+    Assert.Equal(4, sl.NativeFieldOffset("Base", "B"));
+    Assert.Equal(16, dli.Size);
+    Assert.Equal(8, sl.NativeFieldOffset("Derived", "C"));
+}
+

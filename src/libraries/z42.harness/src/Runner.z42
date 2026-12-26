@@ -12,13 +12,13 @@
 //! - 发现：[`TestDiscovery`]——扫描自由函数和静态方法的 attribute 元数据，再读取测试、基准和夹具的 attribute 实例；
 //! - 运行：[`Runner`]（pretty / json 两种输出；`RunModuleResults` 供跨模块聚合）；
 //! - 基准：[`Bencher`] 计时采样与摘要行，`BenchStats` 把摘要行解析成结构化数据；
-//! - 输出捕获：`TestIO`——捕获被测代码的 stdout / stderr，嵌套按栈组合；
+//! - 输出捕获：`TestIO`——捕获被测代码的 stdout / stderr，嵌套按栈组合并按任务隔离；
+//! - 超时门禁：`[Timeout(ms)]` 在 `[Test]` 执行期通过 `Task.Timeout` 强制超时并抛出 `TimeoutException`；
 //! - 无反射的命令式 runner：`TestRunner`（Begin / Fail / Summary 三段式）。
 //!
 //! ## 不支持
 //!
 //! - 没有并行测试：条目按全限定名排序顺序执行。
-//! - `[Timeout]` 只做编译期校验（毫秒必须为正），运行期不强制超时。
 //! - 没有 parameterized / 数据驱动测试：`[Test]` 必须零参，参数化要自己写循环。
 //! - `[Setup]` / `[Teardown]` 按命名空间（或同一类型）成组，没有共享实例的类级夹具。
 //! - `TestResult` 没有 duration / 失败位置 / 栈：运行期没有可靠来源，略去而不是编造。
@@ -29,6 +29,7 @@ namespace Std.Harness;
 
 using Std.IO;
 using Std.Collections;
+using Std.Threading;
 
 // 仅 JSON 模式捕获成功调用的 stdout。异常保留运行期类型供 ShouldThrow 判定。
 internal union InvokeOutcome {
@@ -205,8 +206,14 @@ public static class Runner {
     }
 
     private static void _invokeBody(TestCase e) {
-        if (e.IsBenchmark() && !e.TakesBencher()) { Runner._runTimed(e); }
-        else { e.Invoke(); }
+        if (e.IsBenchmark() && !e.TakesBencher()) {
+            Runner._runTimed(e);
+        } else if (e.IsTest() && e.TimeoutMs > 0) {
+            using var _ = Task.Timeout((long)e.TimeoutMs);
+            e.Invoke();
+        } else {
+            e.Invoke();
+        }
     }
 
     // 零参基准的计时壳：与注入形态同一固定档（2, 20；Z42_BENCH_SMOKE=1 时 0, 1）、同一摘要行格式（按函数名）——两条路唯一

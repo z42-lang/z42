@@ -153,7 +153,7 @@ collectible context 回收时移除依赖其程序集或 TypeId 的索引项，�
 返回 `null`，链式 `.FullName` 直接 `FieldGet on Null` 崩。
 
 **坑不在编译器重载决议**（它正确选中 arity-0 的 `GetType`），而在**运行期 vtable 构建**
-（`metadata/types/registry.rs::merge_with_base`）：
+（`metadata/types/inheritance.rs::merge_with_base`）：
 
 - `Std.Type` 声明了一个**静态** `GetType(string fqn)`（`Type.z42`，`[Native("__type_get_type")]`，
   按 FQ 名查类型）。它的限定函数名 `Std.Type.GetType$1$string` 进 `own_methods`。

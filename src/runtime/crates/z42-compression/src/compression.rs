@@ -31,7 +31,6 @@ const ALGO_DEFLATE_RAW: i32 = 0;
 const ALGO_ZLIB:        i32 = 1;
 const ALGO_GZIP:        i32 = 2;
 const ALGO_ZSTD:        i32 = 10;
-#[allow(dead_code)]
 const ALGO_BROTLI:      i32 = 11;
 
 type AlgoResult = Result<Vec<u8>, (i32, String)>;
@@ -204,6 +203,25 @@ pub fn brotli_decompress(input: &[u8]) -> AlgoResult {
     brotli::BrotliDecompress(&mut reader, &mut out)
         .map_err(|e| (Z42_COMPRESSION_ERR_DECOMPRESS, format!("invalid brotli data: {e:?}")))?;
     Ok(out)
+}
+
+// Probe one extra output byte. At the exact limit we still read EOF so the
+// decoder can check the trailer. Never reserve from an untrusted declared size.
+fn read_bounded(reader: impl Read, limit: u32) -> Result<Option<Vec<u8>>, (i32, String)> {
+    let mut out = Vec::new();
+    reader.take(u64::from(limit) + 1).read_to_end(&mut out)
+        .map_err(|e| (Z42_COMPRESSION_ERR_DECOMPRESS, format!("invalid compressed data: {e}")))?;
+    Ok((out.len() <= limit as usize).then_some(out))
+}
+
+pub(crate) fn decompress_bounded(input: &[u8], algo: i64, limit: u32)
+    -> Result<Option<Vec<u8>>, (i32, String)>
+{
+    match i32::try_from(algo) {
+        Ok(ALGO_GZIP) => read_bounded(GzDecoder::new(input), limit),
+        Ok(ALGO_BROTLI) => read_bounded(brotli::Decompressor::new(input, 4096), limit),
+        _ => Err((Z42_COMPRESSION_ERR_INVALID_MODE, format!("unsupported bounded decoder {algo}"))),
+    }
 }
 
 // ── Streaming slot table ────────────────────────────────────────────────────

@@ -374,6 +374,84 @@ unsafe extern "C" fn ref_data_frame(
     }
 }
 
+#[cold]
+unsafe fn resolve_zeroed_array_desc(
+    ctx: &crate::vm::VmContext,
+    elem_type_raw: *const c_void,
+    elem_tag: u8,
+) -> Option<&'static crate::object::ArrayDesc> {
+    use crate::object::{default_value_for_tag, ArrayMode, ElemKind};
+    if elem_type_raw.is_null() {
+        return None;
+    }
+    let raw_et = unsafe { ElemType::from_raw(elem_type_raw.cast::<ElemTypeInfo>()) };
+    if raw_et.has_type_param_markers() {
+        return None;
+    }
+    let kind = match crate::exec::ops::object::array::elem_mode(ctx, raw_et, false) {
+        crate::exec::ops::object::array::ElemMode::Kind(k) => k,
+        crate::exec::ops::object::array::ElemMode::Struct(_) => return None,
+    };
+    let fill = default_value_for_tag(elem_tag);
+    let zero = match (kind, &fill) {
+        (ElemKind::Bytes | ElemKind::I32 | ElemKind::I64, Value::I64(0)) => true,
+        (ElemKind::Chars, Value::Char('\0')) => true,
+        (ElemKind::Bool, Value::Bool(false)) => true,
+        (ElemKind::F64, Value::F64(f)) => f.to_bits() == 0,
+        (ElemKind::Ref | ElemKind::Mixed, Value::Null) => true,
+        _ => false,
+    };
+    if !zero {
+        return None;
+    }
+    Some(raw_et.array_desc(ArrayMode::of_kind(kind), 0))
+}
+
+unsafe extern "C" fn array_new_zeroed_fast(
+    thread: ThreadHandle,
+    len: i64,
+    elem_type_raw: *const c_void,
+    elem_tag: u8,
+    desc_cache: *const c_void,
+    out_val: *mut AbiValue,
+) -> u8 {
+    use std::sync::atomic::{AtomicPtr, Ordering};
+    if len < 0 {
+        return 1;
+    }
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return 1;
+    };
+    let Some(slot) = (unsafe {
+        desc_cache
+            .cast::<AtomicPtr<crate::object::ArrayDesc>>()
+            .as_ref()
+    }) else {
+        return 1;
+    };
+    let mut desc_ptr = slot.load(Ordering::Acquire);
+    if desc_ptr.is_null() {
+        let Some(desc) = (unsafe { resolve_zeroed_array_desc(ctx, elem_type_raw, elem_tag) }) else {
+            return 1;
+        };
+        desc_ptr = (desc as *const crate::object::ArrayDesc).cast_mut();
+        slot.store(desc_ptr, Ordering::Release);
+    }
+    // SAFETY: `desc_ptr` points to a `'static` `ArrayDesc` interned by `ElemType::array_desc`.
+    let desc = unsafe { &*desc_ptr };
+    let arr = ctx
+        .heap()
+        .alloc_array_with_zero_from(desc, len as usize, None, 0, &mut |_| {});
+    if matches!(arr, Value::Null) {
+        return 1;
+    }
+    let Some(out_val) = (unsafe { out_val.as_mut() }) else {
+        return 1;
+    };
+    *out_val = val_to_abi(arr);
+    0
+}
+
 pub(super) static SERVICE: ArrayService = ArrayService {
     header: ApiHeader::of::<ArrayService>(ArrayService::VERSION),
     array_new,
@@ -383,6 +461,7 @@ pub(super) static SERVICE: ArrayService = ArrayService {
     array_get_frame,
     array_set_frame,
     array_new_frame,
+    array_new_zeroed_fast,
     array_len,
     packed_data_frame,
     ref_data_frame,

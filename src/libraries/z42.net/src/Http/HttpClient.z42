@@ -57,6 +57,11 @@ public class HttpClient : IDisposable {
     private int _maxRedirects;
     private int _timeoutMs;
     private bool _autoDecompress;
+    private int _maxEncodedBodyBytes = -1;
+    private int _maxDecompressedBodyBytes = -1;
+    private int _maxResponseHeaderBytes = -1;
+    private int _maxResponseLineBytes = -1;
+    private int _maxResponseHeaderCount = -1;
     private bool _keepAlive;
     private Mutex<int> _poolLock;
     private string[] _poolKeys;
@@ -129,6 +134,69 @@ public class HttpClient : IDisposable {
 
     /// 是否启用自动解压。
     public bool GetAutoDecompress() { return this._autoDecompress; }
+
+    /// 设置每条响应正文的字节上限，默认 -1 表示不限，0 只允许空正文。
+    ///
+    /// Send 和 SendStreaming 均在移除分块边界后、自动解压前计数，不含响应头或尾部字段。
+    /// 每次重定向单独计数。此设置不限制解压后的大小。
+    /// 已知长度超限时在返回响应前抛 HttpResponseTooLargeException，未知长度在读取时检查。
+    /// @throws ArgumentOutOfRangeException maxBytes 小于 -1。
+    public void SetMaxEncodedBodyBytes(int maxBytes) {
+        if (maxBytes < -1) throw new ArgumentOutOfRangeException("maxBytes");
+        this._maxEncodedBodyBytes = maxBytes;
+    }
+
+    /// 返回每条响应解压前的正文上限，-1 表示不限。
+    public int GetMaxEncodedBodyBytes() { return this._maxEncodedBodyBytes; }
+
+    /// 设置自动解压 gzip 或 br 时每条响应的明文字节上限，默认 -1 表示不限，0 只允许空明文。
+    ///
+    /// 超限抛 HttpResponseTooLargeException。SendStreaming 和未解压的响应仅受 SetMaxEncodedBodyBytes 限制。
+    /// @throws ArgumentOutOfRangeException maxBytes 小于 -1。
+    public void SetMaxDecompressedBodyBytes(int maxBytes) {
+        if (maxBytes < -1) throw new ArgumentOutOfRangeException("maxBytes");
+        this._maxDecompressedBodyBytes = maxBytes;
+    }
+
+    /// 返回自动解压时的明文字节上限，-1 表示不限。
+    public int GetMaxDecompressedBodyBytes() { return this._maxDecompressedBodyBytes; }
+
+    /// 设置每条响应的头部总字节上限。默认 -1 不限，0 拒绝任何状态行。
+    ///
+    /// 状态行、头字段、尾部字段及两段结束空行均计入，包含实际行尾，不含分块大小行。
+    /// 超限抛 HttpResponseTooLargeException。流式响应的尾部在读取到达时检查。
+    /// @throws ArgumentOutOfRangeException maxBytes 小于 -1。
+    public void SetMaxResponseHeaderBytes(int maxBytes) {
+        if (maxBytes < -1) throw new ArgumentOutOfRangeException("maxBytes");
+        this._maxResponseHeaderBytes = maxBytes;
+    }
+
+    /// 返回每条响应的头部总字节上限，-1 表示不限。
+    public int GetMaxResponseHeaderBytes() { return this._maxResponseHeaderBytes; }
+
+    /// 设置状态行、头字段行、分块大小及扩展行、尾部字段行的单行字节上限，包含行尾。
+    ///
+    /// 默认 -1 不限，0 拒绝任何行。超限抛 HttpResponseTooLargeException。
+    /// @throws ArgumentOutOfRangeException maxBytes 小于 -1。
+    public void SetMaxResponseLineBytes(int maxBytes) {
+        if (maxBytes < -1) throw new ArgumentOutOfRangeException("maxBytes");
+        this._maxResponseLineBytes = maxBytes;
+    }
+
+    /// 返回响应单行字节上限，-1 表示不限。
+    public int GetMaxResponseLineBytes() { return this._maxResponseLineBytes; }
+
+    /// 设置每条响应的头字段与尾部字段总数上限，重复字段逐条计数。
+    ///
+    /// 默认 -1 不限，0 只允许无字段的响应。超限抛 HttpResponseTooLargeException。
+    /// @throws ArgumentOutOfRangeException maxCount 小于 -1。
+    public void SetMaxResponseHeaderCount(int maxCount) {
+        if (maxCount < -1) throw new ArgumentOutOfRangeException("maxCount");
+        this._maxResponseHeaderCount = maxCount;
+    }
+
+    /// 返回响应字段总数上限，-1 表示不限。
+    public int GetMaxResponseHeaderCount() { return this._maxResponseHeaderCount; }
 
     /// 设置连接与读写超时（毫秒）；`millis <= 0` 禁用。
     public void SetTimeout(int millis) { this._timeoutMs = millis; }
@@ -213,18 +281,24 @@ public class HttpClient : IDisposable {
         _PooledHttpConn conn = this._openFreshConnection(url);
         try {
             HttpClient._writeRequestToStream(conn.Transport, request, url);
-            _HttpResponseHead head = _HttpResponseParser.ReadHead(conn.Transport);
+            _HttpResponseHead head = this._readHead(conn.Transport);
             HttpResponse resp = new HttpResponse(head.StatusCode, head.ReasonPhrase, head.Headers, new byte[0]);
             if (_HttpResponseParser.HasNoBody(request.Method, head.StatusCode)) {
                 resp.BodyStream = _HttpBodyStream.OfLength(conn, conn.Transport, head.Reader, 0);
             } else {
-                resp.BodyStream = HttpClient._buildBodyStream(conn, conn.Transport, head.Reader, head.Headers);
+                resp.BodyStream = _HttpResponseParser.OpenBody(conn, conn.Transport, head, this._maxEncodedBodyBytes);
             }
             return resp;
         } catch (Exception e) {
             conn.Dispose();
             throw e;
         }
+    }
+
+    private _HttpResponseHead _readHead(Stream stream) {
+        var reader = new _LineReader(stream);
+        reader.SetLimits(this._maxResponseHeaderBytes, this._maxResponseLineBytes, this._maxResponseHeaderCount);
+        return _HttpResponseParser.ReadHead(reader);
     }
 
     private HttpResponse _sendOnce(HttpRequest request) {
@@ -249,8 +323,13 @@ public class HttpClient : IDisposable {
             }
             try {
                 HttpClient._writeRequestToStream(conn.Transport, request, url);
-                resp = _HttpResponseParser.ReadBuffered(conn.Transport, request.Method);
+                var head = this._readHead(conn.Transport);
+                resp = _HttpResponseParser.ReadBuffered(conn.Transport, head, request.Method, this._maxEncodedBodyBytes);
                 succeeded = true;
+            } catch (HttpResponseTooLargeException e) {
+                // 已收到响应数据，超限不属于空闲连接失效，不能按断线重试。
+                conn.Dispose();
+                throw e;
             } catch (Exception e) {
                 conn.Dispose();
                 conn = null;
@@ -443,12 +522,8 @@ public class HttpClient : IDisposable {
             string encRaw = resp.Headers.Get("Content-Encoding");
             if (encRaw != null && resp.Body != null && resp.Body.Length > 0) {
                 string enc = encRaw.ToLower();
-                if (enc == "gzip") {
-                    try { resp.Body = Gzip.Decompress(resp.Body); }
-                    catch (Exception e) { throw new HttpException("auto-decompress: gzip decode failed: " + e.Message); }
-                } else if (enc == "br") {
-                    try { resp.Body = Brotli.Decompress(resp.Body); }
-                    catch (Exception e) { throw new HttpException("auto-decompress: brotli decode failed: " + e.Message); }
+                if (enc == "gzip" || enc == "br") {
+                    resp.Body = HttpClient._decodeBody(resp.Body, enc, this._maxDecompressedBodyBytes);
                 }
             }
         }
@@ -457,20 +532,18 @@ public class HttpClient : IDisposable {
         }
     }
 
-    private static Stream _buildBodyStream(IDisposable owner, Stream stream, object lr, HttpHeaders headers) {
-        string te = headers.Get("Transfer-Encoding");
-        if (te != null && te.ToLower() == "chunked") {
-            return _HttpBodyStream.OfChunked(owner, stream, lr);
+    private static byte[] _decodeBody(byte[] body, string enc, int limit) {
+        try {
+            if (enc == "gzip") {
+                return limit < 0 ? Gzip.Decompress(body) : Gzip.Decompress(body, limit);
+            }
+            return limit < 0 ? Brotli.Decompress(body) : Brotli.Decompress(body, limit);
+        } catch (DecompressionLimitException e) {
+            throw new HttpResponseTooLargeException("HTTP response exceeds decompressed body limit");
+        } catch (Exception e) {
+            string name = enc == "gzip" ? "gzip" : "brotli";
+            throw new HttpException("auto-decompress: " + name + " decode failed: " + e.Message);
         }
-        string cl = headers.Get("Content-Length");
-        if (cl != null) {
-            int len;
-            try { len = Int32.Parse(cl); }
-            catch (Exception e) { throw new HttpProtocolException("invalid Content-Length: '" + cl + "'"); }
-            if (len < 0) { throw new HttpProtocolException("negative Content-Length"); }
-            return _HttpBodyStream.OfLength(owner, stream, lr, len);
-        }
-        return _HttpBodyStream.OfEof(owner, stream, lr);
     }
 
     private static bool _canReplayRequest(HttpRequest request) {

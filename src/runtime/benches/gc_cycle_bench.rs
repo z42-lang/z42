@@ -105,6 +105,25 @@ fn build_large_array(heap: &Heap, n: usize) -> Value {
     heap.alloc_array(build_leaves(heap, n))
 }
 
+fn bench_stw_softref_targets(c: &mut Criterion) {
+    // Many independent targets exercise the initial grey queue, whereas a
+    // single revived root with many descendants stresses subsequent layers.
+    let heap = Heap::new(z42::gc::GcConfig {
+        mode: GcMode::StwMarkSweep,
+        ..Default::default()
+    });
+    heap.pause();
+    let handles: Vec<_> = (0..4096)
+        .map(|_| heap.register_soft_ref(&heap.alloc_array(vec![Value::Null])))
+        .collect();
+    heap.resume();
+    assert!(handles.iter().all(|&id| id != 0));
+    c.bench_function("gc_cycle/stw_softref_targets_4096", |b| {
+        b.iter(|| black_box(heap.force_collect()));
+    });
+    assert!(handles.iter().all(|&id| matches!(heap.soft_ref_get(id), Value::Array(_))));
+}
+
 fn bench_stw_softref_frontiers(c: &mut Criterion) {
     for (name, width, depth) in [("chain_4096", 1, 4096), ("wide_256x16", 256, 16)] {
         let heap = Heap::new(z42::gc::GcConfig {
@@ -353,6 +372,7 @@ fn bench_minor_pauses(c: &mut Criterion) {
 criterion_group!(
     benches,
     bench_cycle_heavy_100,
+    bench_stw_softref_targets,
     bench_stw_softref_frontiers,
     bench_shallow_tree_1k,
     bench_large_array_10k,

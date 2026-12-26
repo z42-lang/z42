@@ -121,15 +121,11 @@ impl VmContext {
         vfs: Arc<dyn crate::pal::fs::Vfs>,
         extensions: VmExtensions,
     ) -> std::pin::Pin<Box<Self>> {
-        super::defaults::construct(
+        super::builder::VmBuilder {
             module,
-            vfs,
             extensions,
-            crate::components::api::engine_registry(),
-            freeze,
-            Default::default(),
-            crate::config::runtime_config().vm_config(),
-        )
+            ..super::builder::VmBuilder::bare(vfs, crate::config::runtime_config().vm_config())
+        }.build()
     }
 
     /// Instantiate shared package definitions with fresh per-VM types and caches.

@@ -230,7 +230,7 @@ pub(super) fn is_primitive_keyword_name(name: &str) -> bool {
         && matches!(
             name,
             "int" | "long" | "short" | "byte" | "sbyte"
-                | "uint" | "ulong" | "ushort"
+                | "uint" | "ulong" | "ushort" | "nint" | "nuint"
                 | "float" | "double" | "bool" | "char"
                 | "string" | "object" | "void"
         )

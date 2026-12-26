@@ -79,7 +79,7 @@ void test_synthetic_names() {
 
 [Test]
 void test_primitive_types_roundtrip_and_predicates() {
-    for (int code = 0; code < 14; code++) {
+    for (int code = 0; code < 16; code++) {
         string kw = PrimitiveTypes.KeywordOfCode(code);
         string wrap = PrimitiveTypes.WrapperOfCode(code);
         string fq = PrimitiveTypes.FqOfCode(code);
@@ -96,13 +96,19 @@ void test_primitive_types_roundtrip_and_predicates() {
     }
 
     Assert.True(PrimitiveTypes.IsPrimitiveKeyword("string"));
+    Assert.True(PrimitiveTypes.IsPrimitiveKeyword("nint"));
+    Assert.True(PrimitiveTypes.IsPrimitiveKeyword("nuint"));
     Assert.False(PrimitiveTypes.IsPrimitiveKeyword("object"));
     Assert.False(PrimitiveTypes.IsPrimitiveKeyword("Int32"));
     Assert.True(PrimitiveTypes.IsNumericKeyword("char"));
     Assert.False(PrimitiveTypes.IsNumericKeyword("bool"));
     Assert.True(PrimitiveTypes.IsScalarValue("Std.Boolean"));
+    Assert.True(PrimitiveTypes.IsScalarValue("Std.IntPtr"));
+    Assert.True(PrimitiveTypes.IsScalarValue("Std.UIntPtr"));
     Assert.False(PrimitiveTypes.IsScalarValue("string"));
     Assert.True(PrimitiveTypes.IsInteger("ulong"));
+    Assert.True(PrimitiveTypes.IsInteger("nint"));
+    Assert.True(PrimitiveTypes.IsInteger("nuint"));
     Assert.False(PrimitiveTypes.IsInteger("float"));
     Assert.True(PrimitiveTypes.IsNumeric("Std.Char"));
     Assert.False(PrimitiveTypes.IsNumeric("bool"));
@@ -112,6 +118,10 @@ void test_primitive_types_roundtrip_and_predicates() {
     Assert.Equal("", PrimitiveTypes.Fq("Widget"));
 
     Assert.True(PrimitiveTypes.CanWiden("int", "long"));
+    Assert.True(PrimitiveTypes.CanWiden("int", "nint"));
+    Assert.True(PrimitiveTypes.CanWiden("uint", "nuint"));
+    Assert.False(PrimitiveTypes.CanWiden("nint", "long"));
+    Assert.False(PrimitiveTypes.CanWiden("long", "nint"));
     Assert.True(PrimitiveTypes.CanWiden("int", "double"));
     Assert.True(PrimitiveTypes.CanWiden("float", "double"));
     Assert.False(PrimitiveTypes.CanWiden("long", "int"));

@@ -1,0 +1,188 @@
+using Std;
+using Std.Reflection;
+using Std.Runtime.InteropServices;
+
+[StructLayout(LayoutKind.CUnion)]
+struct FloatIntUnion {
+    public uint Bits;
+    public float Value;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+struct Split64 {
+    public uint Lo;
+    public uint Hi;
+}
+
+[StructLayout(LayoutKind.CUnion)]
+struct Word64Union {
+    public ulong Full;
+    public double DoubleVal;
+    public Split64 Halves;
+}
+
+[StructLayout(LayoutKind.Explicit, Size = 24)]
+struct TaggedVariant {
+    [FieldOffset(0)]  public int Kind;
+    [FieldOffset(4)]  public int IntVal;
+    [FieldOffset(4)]  public float FloatVal;
+    [FieldOffset(8)]  public string Label;
+    [FieldOffset(16)] public int Tail;
+}
+
+[StructLayout(LayoutKind.Sequential, Pack = 1)]
+struct PackedHeader {
+    public byte Magic;
+    public int Length;
+    public short Flags;
+    public long Timestamp;
+}
+
+[StructLayout(LayoutKind.Sequential, Size = 32)]
+struct FixedTailStruct {
+    public long Head;
+}
+
+[StructLayout(LayoutKind.Auto)]
+struct AutoStruct {
+    public byte A;
+    public long B;
+    public short C;
+    public int D;
+}
+
+class Holder {
+    public Word64Union InlineUnion;
+    public TaggedVariant InlineVariant;
+    public PackedHeader InlinePacked;
+    public FixedTailStruct InlineFixed;
+}
+
+void TestCUnionReinterpretAndIdentity() {
+    var u = new FloatIntUnion();
+    u.Value = 1.5f;
+    Assert.Equal(0x3FC00000u, u.Bits);
+
+    u.Bits = 0x40400000u;
+    Assert.Equal(3.0f, u.Value);
+
+    // Signaling/custom NaN bit pattern must survive by-value copy, inline field copy, and array storage unchanged.
+    var nanU = new FloatIntUnion();
+    nanU.Bits = 0x7F800001u;
+    FloatIntUnion nanCopy = nanU;
+    Assert.Equal(0x7F800001u, nanCopy.Bits);
+    Assert.True(nanU.Equals(nanCopy));
+    Assert.Equal(nanU.GetHashCode(), nanCopy.GetHashCode());
+
+    // Negative zero vs positive zero keep distinct raw bit identities in untagged CUnion.
+    var negZero = new FloatIntUnion();
+    negZero.Bits = 0x80000000u;
+    var posZero = new FloatIntUnion();
+    posZero.Bits = 0x00000000u;
+    Assert.False(negZero.Equals(posZero));
+
+    var w = new Word64Union();
+    w.Full = 0x1122334455667788uL;
+    Assert.Equal(0x55667788u, w.Halves.Lo);
+    Assert.Equal(0x11223344u, w.Halves.Hi);
+    w.Halves.Hi = 0xAABBCCDDu;
+    Assert.Equal(0xAABBCCDD55667788uL, w.Full);
+
+    // Reflection on boxed CUnion reads and writes overlapping fields accurately.
+    object boxed = u;
+    Type ut = typeof(FloatIntUnion);
+    FieldInfo fBits = FindField(ut, "Bits");
+    FieldInfo fVal = FindField(ut, "Value");
+    Assert.Equal(0x40400000u, (uint)fBits.GetValue(boxed));
+    fVal.SetValue(boxed, -2.0f);
+    Assert.Equal(0xC0000000u, (uint)fBits.GetValue(boxed));
+}
+
+FieldInfo FindField(Type t, string name) {
+    FieldInfo[] fields = t.GetFields();
+    for (int i = 0; i < fields.Length; i++) {
+        if (fields[i].Name == name) { return fields[i]; }
+    }
+    Assert.True(false);
+    return null;
+}
+
+void TestExplicitWithGcReference() {
+    var v = new TaggedVariant();
+    v.Kind = 2;
+    v.FloatVal = 2.5f;
+    v.Label = "payload-" + v.Kind.ToString();
+    v.Tail = 99;
+    Assert.Equal(0x40200000, v.IntVal);
+    Assert.Equal("payload-2", v.Label);
+    Assert.Equal(99, v.Tail);
+
+    var h = new Holder();
+    h.InlineVariant = v;
+    v.Label = "mutated-local";
+    v.IntVal = 0;
+    Assert.Equal(0x40200000, h.InlineVariant.IntVal);
+    Assert.Equal(2.5f, h.InlineVariant.FloatVal);
+    Assert.Equal("payload-2", h.InlineVariant.Label);
+    Assert.Equal(99, h.InlineVariant.Tail);
+
+    var arr = new TaggedVariant[2];
+    arr[1] = h.InlineVariant;
+    Assert.Equal(2.5f, arr[1].FloatVal);
+    Assert.Equal("payload-2", arr[1].Label);
+    Assert.Equal(99, arr[1].Tail);
+}
+
+void TestPack1AndAutoAndExplicitSize() {
+    var p = new PackedHeader();
+    p.Magic = (byte)0x7F;
+    p.Length = 0x12345678;
+    p.Flags = (short)0x2345;
+    p.Timestamp = 0x0102030405060708L;
+
+    PackedHeader p2 = p;
+    Assert.Equal((byte)0x7F, p2.Magic);
+    Assert.Equal(0x12345678, p2.Length);
+    Assert.Equal((short)0x2345, p2.Flags);
+    Assert.Equal(0x0102030405060708L, p2.Timestamp);
+
+    var h = new Holder();
+    h.InlinePacked = p2;
+    Assert.Equal(0x12345678, h.InlinePacked.Length);
+    Assert.Equal(0x0102030405060708L, h.InlinePacked.Timestamp);
+
+    var parr = new PackedHeader[3];
+    parr[1] = p2;
+    parr[2].Magic = (byte)1;
+    parr[2].Timestamp = -77L;
+    Assert.Equal((byte)0x7F, parr[1].Magic);
+    Assert.Equal(0x12345678, parr[1].Length);
+    Assert.Equal(0x0102030405060708L, parr[1].Timestamp);
+    Assert.Equal(-77L, parr[2].Timestamp);
+
+    object boxedPacked = p2;
+    PackedHeader unboxed = (PackedHeader)boxedPacked;
+    Assert.Equal(0x12345678, unboxed.Length);
+    Assert.Equal(0x0102030405060708L, unboxed.Timestamp);
+
+    var f = new FixedTailStruct();
+    f.Head = 424242L;
+    h.InlineFixed = f;
+    Assert.Equal(424242L, h.InlineFixed.Head);
+
+    var a = new AutoStruct();
+    a.A = (byte)7;
+    a.B = 9000000000L;
+    a.C = (short)321;
+    a.D = -12345;
+    Assert.Equal((byte)7, a.A);
+    Assert.Equal(9000000000L, a.B);
+    Assert.Equal((short)321, a.C);
+    Assert.Equal(-12345, a.D);
+}
+
+void Main() {
+    TestCUnionReinterpretAndIdentity();
+    TestExplicitWithGcReference();
+    TestPack1AndAutoAndExplicitSize();
+}

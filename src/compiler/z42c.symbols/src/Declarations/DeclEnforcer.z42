@@ -9,6 +9,13 @@ public sealed partial class DeclEnforcer {
     private SymbolCollector _sc;   // hub 反向引用：共享辅助 + partial 状态 + 编排
     public DeclEnforcer(SymbolCollector sc) { this._sc = sc; }
 
+    internal void CheckDeclarationConventions(CompilationUnit[] cus, int cuCount) {
+        int c = 0; while (c < cuCount) { this._passAttributeSuffixEnforce(cus[c]); c = c + 1; }
+        c = 0;     while (c < cuCount) { this._passAnalyzerSuffixEnforce(cus[c]); c = c + 1; }
+        c = 0;     while (c < cuCount) { this._passBuiltinNameClash(cus[c]); c = c + 1; }
+        c = 0;     while (c < cuCount) { this._passGeneratorSuffixEnforce(cus[c]); c = c + 1; }
+    }
+
     // attribute-handler-registry PR2（D8 后缀约定）：任何直接以 `Attribute` 基类派生的用户类，其类名
     // **必须**以 `Attribute` 结尾——用名 `[X]` 剥后缀 ↔ 定义名 `XAttribute` 带后缀，AttributeSynth 按此
     // 展开合成工厂 `new XAttribute()`。违规 → E0444（把 C# 的软警告 CA1710 提成硬编译错，design D8 注）。
@@ -235,10 +242,30 @@ public sealed partial class DeclEnforcer {
         string[] implKeys = this._sc._partialImpls.Keys();
         int i = 0;
         while (i < implKeys.Length) {
+            MethodDecl implMd = this._sc._partialImpls.Get(implKeys[i]) as MethodDecl;
             if (!this._sc._partialDecls.ContainsKey(implKeys[i])) {
-                MethodDecl implMd = this._sc._partialImpls.Get(implKeys[i]) as MethodDecl;
                 this._sc.Diags.Error(DiagnosticCodes.PartialMethodSigMismatch,
                     "partial method `" + implMd.Name + "` implementation has no matching declaration (declaration and implementation signatures must match exactly)", implMd.Span);
+            } else {
+                MethodDecl declMd = this._sc._partialDecls.Get(implKeys[i]) as MethodDecl;
+                MethodSymbol implSym = this._sc._partialImplSyms.Get(implKeys[i]) as MethodSymbol;
+                if (declMd != null && implMd != null) {
+                    if (declMd.IsNoSuspend) {
+                        implMd.IsNoSuspend = true;
+                        if (implSym != null && implSym.Signature != null) { implSym.Signature.IsNoSuspend = true; }
+                    }
+                    int p = 0;
+                    while (p < declMd.ParamCount && p < implMd.ParamCount) {
+                        if (declMd.Params[p].IsNoSuspend) {
+                            implMd.Params[p].IsNoSuspend = true;
+                            if (implSym != null && implSym.Signature != null && p < implSym.Signature.ParamCount
+                                && (implSym.Signature.ParamTypes[p] is Z42FuncType)) {
+                                implSym.Signature.ParamTypes[p] = Z42FuncType.AsNoSuspend(implSym.Signature.ParamTypes[p] as Z42FuncType);
+                            }
+                        }
+                        p = p + 1;
+                    }
+                }
             }
             i = i + 1;
         }

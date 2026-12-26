@@ -1,0 +1,57 @@
+namespace Std;
+using Std.Buffers;
+
+/// 内置 `nint` 类型（64 位有符号指针宽度整数）的包装结构体，实现 IComparable / IEquatable / INumber。
+public struct IntPtr : IComparable, IEquatable, INumber {
+    /// 空指针零值：0。
+    public static IntPtr Zero = IntPtr.Parse("0");
+    /// 恒定字节宽度：8。
+    public static int Size = 8;
+    /// 最大值：9223372036854775807。
+    public static IntPtr MaxValue = IntPtr.Parse("9223372036854775807");
+    /// 最小值：-9223372036854775808。
+    public static IntPtr MinValue = IntPtr.Parse("-9223372036854775808");
+
+    /// 解析整数字符串。
+    ///
+    /// 格式错误抛 FormatException，越界抛 OverflowException，null 抛 ArgumentNullException。
+    [Native("__int64_parse")]      public static extern IntPtr Parse(string s);
+    /// 返回十进制字符串表示。
+    [Native("__int32_to_string")]  public extern string ToString();
+
+    /// 非抛出解析：成功把值写入 `v` 并返回 true；格式错误 / 越界 / null 返回 false 且 `v` 置 0。
+    [Native("__int64_try_parse")]  public static extern bool TryParse(string s, ref IntPtr v);
+
+    [Native("__intptr_from_i64")]  internal static extern IntPtr FromInt64(long v);
+
+    /// 值相等比较。
+    [Native("__intptr_equals")]    public extern bool Equals(IntPtr other);
+    /// 返回哈希码（折叠高低 32 位）。
+    [Native("__intptr_hash")]      public extern int GetHashCode();
+    /// 比较大小，返回负 / 0 / 正。
+    [Native("__intptr_compare")]   public extern int CompareTo(IntPtr other);
+
+    /// 加法。
+    [Native("__intptr_add")]       public static extern IntPtr op_Add(IntPtr a, IntPtr b);
+    /// 减法。
+    [Native("__intptr_sub")]       public static extern IntPtr op_Subtract(IntPtr a, IntPtr b);
+    /// 乘法。
+    [Native("__intptr_mul")]       public static extern IntPtr op_Multiply(IntPtr a, IntPtr b);
+    /// 除法。
+    [Native("__intptr_div")]       public static extern IntPtr op_Divide(IntPtr a, IntPtr b);
+    /// 取模。
+    [Native("__intptr_rem")]       public static extern IntPtr op_Modulo(IntPtr a, IntPtr b);
+
+    /// 将只读字符视图解析为 IntPtr，解析失败时抛出异常。
+    public static IntPtr ParseSpan(ReadOnlySpan<char> s) {
+        return IntPtr.FromInt64(Int64.ParseSpan(s));
+    }
+
+    /// 尝试将只读字符视图解析为 IntPtr，成功时写入 value 并返回 true，失败时返回 false。
+    public static bool TryParseSpan(ReadOnlySpan<char> s, ref IntPtr value) {
+        long v = 0L;
+        bool ok = Int64.TryParseSpan(s, ref v);
+        value = IntPtr.FromInt64(v);
+        return ok;
+    }
+}

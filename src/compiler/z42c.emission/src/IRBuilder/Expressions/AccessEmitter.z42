@@ -56,6 +56,8 @@ public sealed partial class AccessEmitter {
         if (m.InstGetter != null) { return this._ee.Emit(m.InstGetter); }
         TypedReg unionValue = this._tryReadUnionField(m.Target, m.MemberName, m.Type());
         if (unionValue != null) { return unionValue; }
+        TypedReg nativeValue = this._tryEmitNativeRead(m);
+        if (nativeValue != null) { return nativeValue; }
         // arr.Length（PS-2/SA）：C# 字节实证 = FieldGet obj, "Length"（非 ArrayLen 指令；VM 对数组特判）
         if (m.MemberName == "Length" && (m.Target.Type() is Z42ArrayType)) {
             TypedReg arr0 = this._ee.Emit(m.Target);
@@ -336,6 +338,10 @@ public sealed partial class AccessEmitter {
             return;
         }
         StructLayoutInfo li = this._ctx.Gen.Layouts.LayoutOf(structName);
+        if (li.NeedsRawRegionCopy) {
+            this._emitRawRegionCopy(srcBase, srcRoot, srcPath, dstBase, dstRoot, dstPath, structName);
+            return;
+        }
         int i = 0;
         while (i < li.FieldCount) {
             int[] sp = AccessEmitter._pathAppend(srcPath, i);
@@ -351,6 +357,27 @@ public sealed partial class AccessEmitter {
             }
             i = i + 1;
         }
+    }
+
+    private void _emitRawRegionCopy(TypedReg srcBase, string srcRoot, int[] srcPath,
+                                    TypedReg dstBase, string dstRoot, int[] dstPath, string structName) {
+        TypedReg sRoot = this._ctx.Alloc(IrType.Str);
+        this._ctx.Emit(new ConstStrInstr(sRoot, this._ctx.Gen.Intern(srcRoot)));
+        TypedReg sPath = this._emitOptStructPath(srcPath);
+        TypedReg dRoot = this._ctx.Alloc(IrType.Str);
+        this._ctx.Emit(new ConstStrInstr(dRoot, this._ctx.Gen.Intern(dstRoot)));
+        TypedReg dPath = this._emitOptStructPath(dstPath);
+        TypedReg tName = this._ctx.Alloc(IrType.Str);
+        this._ctx.Emit(new ConstStrInstr(tName, this._ctx.Gen.Intern(this._ctx.QualifyLayout(structName))));
+        this._ctx.Emit(new BuiltinInstr(this._ctx.Alloc(IrType.Void), "__struct_copy_region",
+            new TypedReg[] { srcBase, sRoot, sPath, dstBase, dRoot, dPath, tName }, 7));
+    }
+
+    private TypedReg _emitOptStructPath(int[] path) {
+        if (path.Length > 0) { return this._emitStructPath(path); }
+        TypedReg empty = this._ctx.Alloc(IrType.Str);
+        this._ctx.Emit(new ConstStrInstr(empty, this._ctx.Gen.Intern("")));
+        return empty;
     }
 
     // 读取结构体元素时复制出独立值。字段写入和原地方法调用需要元素本身的句柄。
@@ -400,6 +427,7 @@ public sealed partial class AccessEmitter {
             return this._emitGetter(new TypedReg(0, IrType.Ref), id.Name, id.Type(), this._ctx.ToIrType(id.Type()));
         }
         if (field != null) {
+            if (field.IsExtern) { return this._emitOwnerExternRead(field, id.Type()); }
             TypedReg unionValue = this._tryReadUnionField(null, id.Name, id.Type());
             if (unionValue != null) { return unionValue; }
             if (this._ctx.OwnerStructName != "") {

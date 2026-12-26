@@ -261,10 +261,10 @@ fn native_park_decr(ctx: &VmContext) {
     ctx.threads().park_depth.store(prev - 1, Ordering::Relaxed);
     if prev == 1 {
         publish_native_unpark(ctx);
+        #[cfg(feature = "interp")]
+        ctx.core().exec().task_runtime.on_mutator_park_exit(ctx.exec());
     }
     crate::gc::to_vm::resume_allocations();
-    #[cfg(feature = "interp")]
-    ctx.core().exec().task_runtime.on_mutator_park_exit(ctx.exec());
 }
 
 /// RAII: marks the calling `VmContext` GC-safe for the duration of a blocking

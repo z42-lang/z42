@@ -347,9 +347,6 @@ public sealed class StmtParser {
             if (sawComma && this._p._peekAt(o).Kind == TokenKind.Identifier) { return true; }
         }
         if (k == TokenKind.Identifier && this._p._peekAt(1).Kind == TokenKind.Identifier) {
-            if (this._p._peek().Text == "sync") {
-                return this._p._peekAt(2).Kind == TokenKind.Eq && this._p._peekAt(1).Text != "this";
-            }
             return true;
         }
         // nullable 类型注解 var-decl：`Name? name`（如 `IPAddress? a = ...`）。区别于三元
@@ -410,12 +407,39 @@ public sealed class StmtParser {
         return ek == TokenKind.Eq || ek == TokenKind.Semicolon;
     }
 
+    private int _skipAttrBrackets(int start) {
+        int o = start;
+        while (this._p._peekAt(o).Kind == TokenKind.LBracket) {
+            int depth = 0;
+            while (true) {
+                int kk = this._p._peekAt(o).Kind;
+                if (kk == TokenKind.LBracket) { depth = depth + 1; }
+                else if (kk == TokenKind.RBracket) {
+                    depth = depth - 1;
+                    if (depth == 0) { o = o + 1; break; }
+                } else if (kk == TokenKind.Semicolon || kk == TokenKind.LBrace || kk == TokenKind.RBrace || kk == TokenKind.Eof) {
+                    return 0 - 1;
+                }
+                o = o + 1;
+            }
+        }
+        return o;
+    }
+
     internal bool _isLocalFnStart() {
         int start = 0;
-        if (this._p._peek().Kind == TokenKind.Async) { start = 1; }
+        if (this._p._peek().Kind == TokenKind.LBracket) {
+            start = this._skipAttrBrackets(0);
+            if (start <= 0) { return false; }
+        }
+        bool hadPrefix = start > 0;
+        if (this._p._peekAt(start).Kind == TokenKind.Async) {
+            start = start + 1;
+            hadPrefix = true;
+        }
         int k = this._p._peekAt(start).Kind;
         int o = 0 - 1;
-        if (start == 1 && k == TokenKind.LParen) {
+        if (hadPrefix && k == TokenKind.LParen) {
             o = this._p._afterParens(start);
         } else {
             if (!this._p._isTypeKeyword(k) && k != TokenKind.Identifier) { return false; }
@@ -428,7 +452,7 @@ public sealed class StmtParser {
             if (afterName < 0) { return false; }
         }
         if (this._p._peekAt(afterName).Kind != TokenKind.LParen) { return false; }
-        if (start == 1 || (start == 0 && k == TokenKind.Identifier && this._p._peek().Text == "sync")) {
+        if (hadPrefix) {
             return this._parenBalancedThenLocalFnTail(afterName);
         }
         return true;
@@ -464,15 +488,42 @@ public sealed class StmtParser {
 
     internal Stmt _parseLocalFn() {
         Span sp = this._p._peek().Span;
-        string mods = "";
-        if (this._p._peek().Kind == TokenKind.Async) { mods = "async"; this._p._advance(); }
+        AttrList attrs = null;
+        if (this._p._peek().Kind == TokenKind.LBracket) {
+            attrs = this._p._declP._parseAttributes();
+        }
+        if (this._p._peek().Kind == TokenKind.Async) {
+            Span asp = this._p._peek().Span;
+            this._p._advance();
+            this._p._diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                "`async` cannot be used on function declarations — functions suspend transparently; use `async` only at fork sites (`async Call(...)` / `async { ... }`)",
+                asp);
+        }
         TypeExpr type = this._p._typeP._parseType();
         string name = this._p._peek().Text;
         if (this._p._peek().Kind == TokenKind.Identifier) { this._p._advance(); }
         else { this._p._diags.Error(DiagnosticCodes.ExpectedToken, "expected local function name", this._p._peek().Span); }
         TypeParamList tps = this._p._typeP._parseTypeParams();
-        Decl md = this._p._memberP._parseMethodTail(mods, true, false, type, name, tps, sp);
-        return new LocalFunctionStmt(md as MethodDecl, sp);
+        MethodDecl md = this._p._memberP._parseMethodTail("", true, false, type, name, tps, sp) as MethodDecl;
+        if (attrs != null && md != null) {
+            int ai = 0;
+            while (ai < attrs.Count) {
+                Attr at = attrs.Items[ai];
+                if (at.Name == "NoSuspend" || at.Name == "NoSuspendAttribute"
+                    || at.Name == "Std.Threading.NoSuspend" || at.Name == "Std.Threading.NoSuspendAttribute") {
+                    if (at.ArgCount > 0 || at.TypeArgCount > 0 || md.IsNoSuspend) {
+                        this._p._diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                            "`[NoSuspend]` takes no arguments and cannot be duplicated", at.Span);
+                    }
+                    md.IsNoSuspend = true;
+                } else {
+                    this._p._diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                        "attribute `[" + at.Name + "]` is not valid on a local function", at.Span);
+                }
+                ai = ai + 1;
+            }
+        }
+        return new LocalFunctionStmt(md, sp);
     }
 
     // 解构声明起始判别（模式匹配 B + complete-pattern-engine 特性 1）：record 解构到新局部。四种形态：

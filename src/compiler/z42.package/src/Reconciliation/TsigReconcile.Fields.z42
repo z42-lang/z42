@@ -20,6 +20,7 @@ public static partial class TsigReconcile {
                 efz.IsNullable = IrParamDefault.IsNullable(anc.Fields[fi].Attrs, anc.Fields[fi].AttrCount);   // carry-field-null-marks（同一条 attr-ref 通道）
                 efz.IsAsyncDelegate = IrAsync.Has(anc.Fields[fi].Attrs, anc.Fields[fi].AttrCount, IrAsync.DelegateSentinel);
                 efz.IsInferredAsyncDelegate = efz.IsAsyncDelegate && IrAsync.Has(anc.Fields[fi].Attrs, anc.Fields[fi].AttrCount, IrAsync.InferredSentinel);
+                efz.IsNoSuspendDelegate = IrAsync.Has(anc.Fields[fi].Attrs, anc.Fields[fi].AttrCount, IrAsync.NoSuspendDelegateSentinel);
                 fields[fldc] = efz;
                 fldc = fldc + 1; fi = fi + 1;
             }
@@ -34,6 +35,7 @@ public static partial class TsigReconcile {
             sefz.IsNullable = IrParamDefault.IsNullable(cd.StaticFields[sfi].Attrs, cd.StaticFields[sfi].AttrCount);   // carry-field-null-marks
             sefz.IsAsyncDelegate = IrAsync.Has(cd.StaticFields[sfi].Attrs, cd.StaticFields[sfi].AttrCount, IrAsync.DelegateSentinel);
             sefz.IsInferredAsyncDelegate = sefz.IsAsyncDelegate && IrAsync.Has(cd.StaticFields[sfi].Attrs, cd.StaticFields[sfi].AttrCount, IrAsync.InferredSentinel);
+            sefz.IsNoSuspendDelegate = IrAsync.Has(cd.StaticFields[sfi].Attrs, cd.StaticFields[sfi].AttrCount, IrAsync.NoSuspendDelegateSentinel);
             fields[fldc] = sefz;
             fldc = fldc + 1; sfi = sfi + 1;
         }

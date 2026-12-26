@@ -24,6 +24,7 @@ public class _HttpBodyStream : Stream {
     private long        _remaining;   // bytes left in current chunk (chunked)
                                        // OR total bytes left (length)
     private bool        _atEof;
+    private int         _budget = -1;
     private bool        _closed;
 
     /// Content-Length 定界模式构造：读完 `length` 字节即 EOF（0 直接 EOF）。
@@ -58,6 +59,15 @@ public class _HttpBodyStream : Stream {
         this._remaining = 0L;
         this._atEof = false;
         this._closed = false;
+    }
+
+    internal void SetBudget(int maxBytes) {
+        this._budget = maxBytes;
+    }
+
+    internal byte[] ReadBuffered() {
+        if (this._mode == _HttpBodyStream.MODE_LENGTH) return this.ReadExactly((int)this._remaining);
+        return this.ReadAllBytes(this._budget < 0 ? int.MaxValue : this._budget);
     }
 
     /// 是否可读：Close 之前恒 true。
@@ -138,17 +148,31 @@ public class _HttpBodyStream : Stream {
             }
             if (size == 0) {
                 while (true) {
-                    if ((lr.ReadChunkLine()).Length == 0) { break; }
+                    if ((lr.ReadFieldLine(true)).Length == 0) { break; }
                 }
                 this._atEof = true;
                 return 0;
+            }
+            if (this._budget >= 0) {
+                if (size > this._budget) throw new HttpResponseTooLargeException();
+                this._budget -= size;
             }
             this._remaining = (long)size;
         }
     }
 
     private int _readUntilEof(byte[] buffer, int offset, int count) {
+        if (this._budget == 0) {
+            // 只探测 EOF，不把超限的字节写入调用方缓冲区。
+            if (this._fillFromBufferThenStream(new byte[1], 0, 1) != 0) {
+                throw new HttpResponseTooLargeException();
+            }
+            this._atEof = true;
+            return 0;
+        }
+        if (this._budget > 0 && count > this._budget) count = this._budget;
         int got = this._fillFromBufferThenStream(buffer, offset, count);
+        if (this._budget > 0) this._budget -= got;
         if (got == 0) { this._atEof = true; }
         return got;
     }

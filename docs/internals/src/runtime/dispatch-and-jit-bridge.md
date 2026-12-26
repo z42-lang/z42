@@ -133,8 +133,8 @@ struct TypeDesc {
 }
 ```
 
-TypeDesc 由 `build_type_registry`（`metadata/types/registry.rs`）在模块加载完成后按 topo
-sort 预计算一次，避免运行时重复构建。
+模块加载时，`metadata/types/registry.rs` 的 `build_package_type_registry` 按基类优先顺序构建 TypeDesc。
+初次链接和跨包继承补全都通过 `metadata/types/inheritance.rs` 合并字段与虚表。
 
 #### NameIndex：linear-scan 替代 HashMap
 
@@ -462,7 +462,7 @@ pub const UNRESOLVED: u32 = u32::MAX;
 pub struct MethodId(pub u32);     // → Module.functions[id]
 pub struct FnId(pub u32);         // → VmCore.funcs（FuncTable）；入口函数 = Module.functions 下标
 pub struct TypeId(pub u32);       // → 进程内全局唯一（见下「TypeId 的作用域」）
-pub struct BuiltinId(pub u32);    // → BUILTINS[id] 全局静态表
+pub struct BuiltinId(pub u32);    // → 当前 VM 的 builtin 执行表
 pub struct FieldId(pub u32);      // → TypeDesc.fields[id]
 pub struct StaticFieldId(pub u32);// → VmCore.runtime.statics 的单元 id
 pub struct VTableSlot(pub u32);   // → TypeDesc.vtable[id]
@@ -510,7 +510,7 @@ pub struct ResolvedTokens {
 #### TypeId 的作用域：为什么必须进程内全局唯一
 
 六个 token 里，`MethodId` / `FieldId` / `VTableSlot` / `StaticFieldId` 都是**某个模块或某个
-类内部的下标**，出了那个范围没有意义；`BuiltinId` 索引全局静态表。**`TypeId` 是唯一一个
+类内部的下标**，出了那个范围没有意义；`BuiltinId` 索引当前 VM 的 builtin 执行表。**`TypeId` 是唯一一个
 「在一个作用域里发号、却要在跨作用域的比较中当身份用」的 token** —— 上面两条 PIC 都靠
 `recv.type_desc.id == entry.type_id` 这一个 u32 相等来判定「是不是同一个 receiver 类型」。
 
@@ -556,7 +556,7 @@ id 永不复用，所以它也是比地址更稳的缓存键：描述符释放�
 
 ## builtin 查询与调用
 
-位置：纯目录在 `metadata/builtins.rs`，调用在 `exec/call/builtins.rs`，provider 装配在 `corelib/builtin_registry.rs`，实现由 corelib 与 interop 提供。
+位置：纯目录在 `metadata/builtin_catalog.rs`，调用在 `exec/call/builtin_dispatch.rs`，provider 装配在 `corelib/builtin_registry.rs`，实现由 corelib 与 interop 提供。
 
 `Builtin` IR 指令在 interp / JIT 都经 `BuiltinId`（加载期由当前 VM 的 `BuiltinCatalog::id_of` 解析）索引 host 经 interop 注册各提供方后生成的执行表分发（`invoke_builtin`，实参原地从寄存器读；只握着实参切片的调用方用按名入口 `exec_builtin(name, args)`）。ABI 与错误模型见 [native ABI §6](native-abi.md)。
 builtin 按功能分 submodule：`string.rs` / `io.rs` / `math.rs` / `fs.rs` 等，详见 `src/runtime/src/corelib/README.md`。

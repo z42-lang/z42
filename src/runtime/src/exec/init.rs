@@ -63,22 +63,9 @@ impl<'a> Initialization<'a> {
     pub fn new(ctx: &'a crate::vm::VmContext) -> Self { Self { ctx } }
 }
 impl Initialization<'_> {
-    /// 登记一个类型的静态构造器（幂等；没有 cctor 的类型直接返回）。
-    ///
-    /// **必须早于该类型被使用**——`pending` 门只在「已登记」的前提下才有意义：
-    /// 若等到屏障里才登记，门会在首次访问时读到 0 而直接放行，屏障形同虚设。
-    /// 故登记点有两处，都是「类型进入可见范围」的那一刻，合起来覆盖所有可达类型：
-    ///   - 急切：`app.rs` 在模块合并后扫一遍 registry（本函数）
-    ///   - 惰性：`LazyLoader::insert_type`——加载进来的类型**入表即登记**
-    ///
-    /// fix-crosspkg-static-call-cctor：惰性这一处以前挂在 `try_lookup_type` 上。跨包静态方法
-    /// 调用只查函数、从不查类型 ⇒ 类型没登记 ⇒ 门读到 0 ⇒ 静态 ctor（连同注入其体首的静态字段
-    /// 初始化器）不执行，且结果随「之前有没有别的类型被查过」而变。
+    /// 在首次使用前登记类型的静态构造器，不执行用户代码。
     pub fn register_cctor_of(&self, td: &crate::object::TypeDesc) {
-        if let Some(f) = td.cctor_func() {
-            crate::tracing::debug!("cctor-register: type `{}` -> `{}`", td.name, f);
-            self.ctx.core.runtime.cctors.register(&td.name, f);
-        }
+        self.ctx.core.runtime.cctors.register_type(td);
     }
 
     /// 全程序是否还有未初始化的静态构造器。**热路径的门**：`false` ⇒ 屏障可直接跳过。

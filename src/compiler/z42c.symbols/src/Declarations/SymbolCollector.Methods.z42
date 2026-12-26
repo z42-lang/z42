@@ -49,6 +49,16 @@ public sealed partial class SymbolCollector {
             ps[k] = table.ResolveTypeP(md.Params[k].Type, all, allc);
             this._chkTypeRefT(ps[k], md.Params[k].Type, containing, table, md.Params[k].Type.Span);
             MustDisposeCheck.CheckDisallowedSlot(this.Diags, table, ps[k], "parameter", md.Params[k].Name, md.Params[k].Type.Span);
+            if (HandlerRegistry.ValidateParamNoSuspend(this.Diags, md.Params[k])) {
+                md.Params[k].IsNoSuspend = true;
+                if (ps[k] is Z42FuncType) {
+                    ps[k] = Z42FuncType.AsNoSuspend(ps[k] as Z42FuncType);
+                } else if (!(ps[k] is Z42UnknownType) && !(ps[k] is Z42ErrorType)) {
+                    this.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                        "`[NoSuspend]` parameter attribute is only valid on delegate or function-typed parameters",
+                        md.Params[k].Span);
+                }
+            }
             k = k + 1;
         }   // enforce-class-access：方法参数类型引用 + E0456 声明位
         Z42Type ret = table.ResolveTypeP(md.RetType, all, allc);
@@ -58,28 +68,13 @@ public sealed partial class SymbolCollector {
         }   // enforce-class-access：方法返回类型引用 + E0456（ctor RetType 是占位空名，跳过）
         if (md.IsCtor) { ret = new Z42VoidType(); }   // 构造器返回 void（RetType 是占位空名）
         var sig = new Z42FuncType(ps, md.ParamCount, ret);
-        bool isAsync = Mod.Has(md.ModFlags, Mod.Async);
-        if (isAsync) {
-            if (md.IsCtor) {
-                this.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid, "constructors cannot be declared `async`", md.Span);
-                isAsync = false;
-            } else if (md.Name.StartsWith("op_")) {
-                this.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid, "operators cannot be declared `async`", md.Span);
-                isAsync = false;
-            }
+        if (containing != "") {
+            MaySuspendInfer.ApplyIntrinsicNoSuspendCallbacks(SymbolTable.QualOf(table.ScopeNs, containing), md.Name, md.IsCtor, sig);
         }
-        sig.IsAsync = isAsync;
-        // simplify-ref-parameters：把 AST 的 `ref` 标记搬进签名。此前 `Param.IsRef` 只到 caller 侧
-        // 的 load_local_addr 就断了，语义层拿不到 ⇒ 调用点漏写 `ref` 无从判定（写入静默丢失）。
         bool[] refs = new bool[md.ParamCount];
         int rk = 0;
         while (rk < md.ParamCount) {
             refs[rk] = md.Params[rk].IsRef;
-            if (isAsync && refs[rk]) {
-                this.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
-                    "`async` function `" + md.Name + "` cannot declare `ref` parameter `" + md.Params[rk].Name + "`",
-                    md.Params[rk].Span);
-            }
             rk = rk + 1;
         }
         sig.ParamIsRef = refs; sig.RefInfoKnown = true;   // 本地签名从 AST 填，恒可信

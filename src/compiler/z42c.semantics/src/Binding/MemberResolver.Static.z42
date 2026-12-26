@@ -55,6 +55,9 @@ public sealed partial class MemberResolver {
                 return new BoundError("unavailable property layout", new Z42ErrorType(), sp);
             }
         }
+        if (!writing) {
+            AsyncSemantics.NoteDirectSuspend(this._tc, getter.Signature, "get_" + name, sp);
+        }
         var access = new BoundStaticGet(clsName, name, getter.Signature.Ret, sp);
         access.OwnerCt = owner;
         access.IsProp = true;
@@ -254,16 +257,12 @@ public sealed partial class MemberResolver {
 
     // 统一构造：静态方法组节点（Receiver=null + StaticKey=发射键，含重载后缀）。
     private static BoundMethodGroup _staticMethodGroup(Z42ClassType ct, string name, MethodSymbol ms, Span sp) {
-        BoundMethodGroup g = new BoundMethodGroup(null, ct.Name(), name, ms.Signature, sp);
+        BoundMethodGroup g = new BoundMethodGroup(null, ct.Name(), name, AsyncSemantics.EffectiveDelegateSig(null, ct, ms), sp);
         g.OwnerCt = ct;
         g.StaticKey = ms.CallKey();
         return g;
     }
 
-    // feat/method-group-target-typed：重载**静态**方法组 + 目标委托类型 → 精确全签名消解
-    //（ExprTyper._bindMethodGroupTargeted 的静态半边）。≤1 候选返回 null（单方法走普通
-    // BindStaticMethodGroup 直取）；≥2 时 0 匹配 E0477、恰一命中成组（StaticKey=选中者
-    // CallKey，LoadFn 定向到该重载）。经派生类名取基类静态仍拒绝（同 BindStaticMethodGroup）。
     internal BoundExpr ResolveStaticMethodGroupTargeted(Z42ClassType sct, string clsName, string name, Z42FuncType target, Span sp, TypeEnv env) {
         Z42ClassType owner = MemberResolver._classWithStaticNamed(env.Symbols, sct, name);
         if (owner == null) { return null; }
@@ -279,7 +278,7 @@ public sealed partial class MemberResolver {
         int nmatch = 0;
         int i = 0;
         while (i < cands.Length) {
-            Z42FuncType csig = cands[i].Signature as Z42FuncType;
+            Z42FuncType csig = AsyncSemantics.EffectiveDelegateSig(env.Symbols, owner, cands[i]);
             if (csig != null && csig.IsAssignableTo(target)) { chosen = cands[i]; nmatch = nmatch + 1; }
             i = i + 1;
         }

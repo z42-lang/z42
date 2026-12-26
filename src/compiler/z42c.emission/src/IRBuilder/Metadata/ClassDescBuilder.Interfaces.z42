@@ -88,7 +88,7 @@ public sealed partial class ClassDescBuilder {
                 if (ipd.HasGet) {
                     buf.Add("get_" + ipd.Name, this._typeFieldName(ipd.Type, c.TypeParams), 0, pst);
                     signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, IrIfaceNullable.RetSlot, ipd.Type);
-                    signatureAttrs = this._ifaceAsyncTypeSlot(signatureAttrs, buf.count - 1, IrAsync.RetSlot, ipd.Type);
+                    signatureAttrs = this._ifacePropAsyncAttrs(signatureAttrs, buf.count - 1, ipd, false);
                     if (stI != null && stI.HasUnions() && itSym != null) {
                         var getter = itSym.Methods.Get("get_" + ipd.Name) as MethodSymbol;
                         signatureAttrs = PackedUnion.AttachInterfaceSignatureTypes(signatureAttrs, buf.count - 1, getter);
@@ -98,7 +98,7 @@ public sealed partial class ClassDescBuilder {
                     buf.Add("set_" + ipd.Name, "void", 1, pst); buf.AddPt(this._typeFieldName(ipd.Type, c.TypeParams));
                     // setter 的 value 参承载属性类型 ⇒ 标记落在**形参 0**（返回位是 void）。
                     signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, "0", ipd.Type);
-                    signatureAttrs = this._ifaceAsyncTypeSlot(signatureAttrs, buf.count - 1, "0", ipd.Type);
+                    signatureAttrs = this._ifacePropAsyncAttrs(signatureAttrs, buf.count - 1, ipd, true);
                     if (stI != null && stI.HasUnions() && itSym != null) {
                         var setter = itSym.Methods.Get("set_" + ipd.Name) as MethodSymbol;
                         signatureAttrs = PackedUnion.AttachInterfaceSignatureTypes(signatureAttrs, buf.count - 1, setter);
@@ -109,18 +109,18 @@ public sealed partial class ClassDescBuilder {
                 if (iid.HasGet) {
                     buf.Add("get_Item", this._typeFieldName(iid.RetType, c.TypeParams), iid.ParamCount, 0);
                     signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, IrIfaceNullable.RetSlot, iid.RetType);
-                    int qj = 0;
-                    while (qj < iid.ParamCount) {
+                    signatureAttrs = this._ifaceIndexerAsyncAttrs(signatureAttrs, buf.count - 1, iid, false);
+                    for (int qj = 0; qj < iid.ParamCount; qj = qj + 1) {
                         signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, qj.ToString(), iid.Params[qj].Type);
-                        buf.AddPt(this._typeFieldName(iid.Params[qj].Type, c.TypeParams)); qj = qj + 1;
+                        buf.AddPt(this._typeFieldName(iid.Params[qj].Type, c.TypeParams));
                     }
                 }
                 if (iid.HasSet) {
                     buf.Add("set_Item", "void", iid.ParamCount + 1, 0);
-                    int qk = 0;
-                    while (qk < iid.ParamCount) {
+                    signatureAttrs = this._ifaceIndexerAsyncAttrs(signatureAttrs, buf.count - 1, iid, true);
+                    for (int qk = 0; qk < iid.ParamCount; qk = qk + 1) {
                         signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, qk.ToString(), iid.Params[qk].Type);
-                        buf.AddPt(this._typeFieldName(iid.Params[qk].Type, c.TypeParams)); qk = qk + 1;
+                        buf.AddPt(this._typeFieldName(iid.Params[qk].Type, c.TypeParams));
                     }
                     buf.AddPt(this._typeFieldName(iid.RetType, c.TypeParams));
                     // 末位 value 参承载索引器类型（下标 = ParamCount）。

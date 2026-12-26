@@ -213,27 +213,14 @@ impl LazyLoader {
         types: &FxHashMap<String, Arc<TypeDesc>>,
         func_names: &[String],
     ) {
-        // 整包 owner 集合：类型 FQN ∪ 函数 FQN。只在真有 `$Module` 时才会被用到，
-        // 但要在循环**之前**算好 —— 循环里逐个插入时集合还不完整。
+        // 入口类型由 VM 装配时登记。补充查找索引只处理带初始化器的 `$Module`，
+        // 待整包类型和函数名齐备后再登记其归属。
         let mut module_descs: Vec<Arc<TypeDesc>> = Vec::new();
         for (name, td) in types {
             if !self.type_registry.contains_key(name) {
-                // add-module-init-hook: this path seeds the **main** decoded's types and
-                // writes `type_registry` directly — bypassing `insert_type`, the funnel the
-                // lazy path uses. That meant the main package's own `$Module` was never
-                // registered and its `[ModuleInit]` silently never ran.
-                //
-                // ⚠️ Only the `$Module` detection is mirrored here, **not** the general cctor
-                // registration: routing this whole loop through `insert_type` would register
-                // every main-module type's cctor a second time (boot.rs already does it) and
-                // widen the barrier's live set during startup — measured fallout was a
-                // `z42c build --workspace stdlib` failure (`undefined function
-                // Std.IO.Environment.GetCommandLineArgs$0`). Keep the blast radius at
-                // exactly the pseudo-type this feature needs.
-                if crate::metadata::statics::is_module_pseudo_type(&td.name) {
-                    if let (Some(reg), Some(func)) = (self.cctors.as_ref(), td.cctor_func()) {
-                        reg.register(&td.name, func);
-                        // 登记推迟到循环之后：owner 集合要整包齐了才算得准。
+                if crate::metadata::statics::is_module_pseudo_type(&td.name) && td.cctor_func().is_some() {
+                    if let Some(reg) = self.cctors.as_ref() {
+                        reg.register_type(td);
                         module_descs.push(Arc::clone(td));
                     }
                 }
@@ -404,12 +391,8 @@ impl LazyLoader {
         self.cctors = Some(reg);
     }
 
-    /// fix-crosspkg-static-call-cctor: **the single funnel** for a *loaded* type entering
-    /// `type_registry` — it registers the type's static constructor on the way in, so every
-    /// loaded type is registered before anything can use it (the eager/merged-module twin
-    /// of this is the registry scan right after module merge in `app.rs`). Duplicate-name
-    /// policy stays with the callers (the zpkg path warns + records ambiguity, the in-memory
-    /// module path is quiet); this only runs for the entry that actually gets inserted.
+    /// Register a loaded type's initializer before publishing it. Callers decide
+    /// duplicate-name policy. Package ownership requires the full set of symbols.
     ///
     /// Lock order: called under the loader write lock, takes the cctor map mutex. The reverse
     /// never happens — `CctorRegistry` never touches the loader while holding its mutex.
@@ -419,24 +402,10 @@ impl LazyLoader {
         if self.inheritance_snapshot_exact && self.types.is_current(&desc) {
             self.inheritance_snapshot_exact = false;
         }
-        if let (Some(reg), Some(func)) = (self.cctors.as_ref(), desc.cctor_func()) {
-            crate::tracing::debug!("cctor-register (load): type `{}` -> `{}`", desc.name, func);
-            reg.register(&desc.name, func);
-            // add-module-init-hook: a package initializer is just this pseudo-type's
-            // type initializer. **Register only** — running it here is impossible: we
-            // are inside the loader's write lock and the initializer is user code that
-            // re-enters symbol resolution (deadlock). The barrier runs it once the lock
-            // is released, still before any of this package's code executes.
-            //
-            // fix-module-init-ownership：`$Module` 的登记**不再在这里**。
-            // 归属判定要的是「这个包拥有哪些符号」，而本函数是**逐类型**漏斗 —— 走到某个
-            // `$Module` 时，同包的类型表还没填完、函数表也不在手上，算不出那个集合。
-            // 登记改由**整包缝**做（`lazy_loader/registry.rs` 的两处循环之后、
-            // `seed_types_for_lookup` 的循环之后），那里两张表都齐。
-            // `register_module_init` 的 owned 参数是必填的，所以漏接的路径编译期就过不去。
+        if let Some(reg) = self.cctors.as_ref() {
+            reg.register_type(&desc);
         }
         self.type_registry.insert(name, desc);
-
     }
 
     /// cache-ctorless-objnew: **the single funnel** for growing the function registry (`funcs`).

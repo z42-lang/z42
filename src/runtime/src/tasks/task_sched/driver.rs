@@ -485,11 +485,20 @@ impl TaskRuntime {
         let Some((initial_head, _)) = ctx.exec().take_async_cont() else {
             bail!("drive_root_continuation called without pending async_cont");
         };
+        let nested_root = ctx.exec().is_driving_scheduler();
         let saved_task = ctx.exec().set_current_task_id(0);
+        let saved_root_owner = if nested_root {
+            ctx.exec().set_current_root_owner_id(self.alloc_id_for(ctx.exec()))
+        } else {
+            ctx.exec().current_root_owner_id()
+        };
         ctx.exec().enter_scheduler_driver();
         let res = self.drive_root_loop(ctx, module, initial_head);
         ctx.exec().exit_scheduler_driver();
         self.flush_thread_ready(ctx.exec());
+        if nested_root {
+            ctx.exec().set_current_root_owner_id(saved_root_owner);
+        }
         ctx.exec().set_current_task_id(saved_task);
         res
     }
@@ -647,20 +656,20 @@ impl TaskRuntime {
         res
     }
 
-    /// On process/entry exit (`invoke_entry`), cancel all remaining detached tasks and give them
-    /// a bounded cooperative grace window (`50ms`) to flush cleanup without blocking exit forever.
+    /// On process/entry exit (`invoke_entry`), cancel all remaining spawned tasks (detached or
+    /// un-awaited free `async` tasks) and give them a bounded cooperative grace window (`50ms`).
     pub(crate) fn shutdown_detached_tasks(&self, ctx: &VmContext, module: &Module) {
-        if self.active_detached.load(Ordering::Acquire) == 0 {
+        if self.active_spawned.load(Ordering::Acquire) == 0 {
             return;
         }
-        let detached_ids = self.tasks.active_detached_ids();
-        for tid in detached_ids {
+        let active_ids = self.tasks.active_spawned_ids();
+        for tid in active_ids {
             self.cancel_single_task(tid);
         }
         let grace_deadline = monotonic_ns().saturating_add(50_000_000);
         let saved_task = ctx.exec().set_current_task_id(0);
         ctx.exec().enter_scheduler_driver();
-        while self.active_detached.load(Ordering::Acquire) > 0
+        while self.active_spawned.load(Ordering::Acquire) > 0
             && !crate::exec::stack_guard::is_fatal(ctx)
             && monotonic_ns() < grace_deadline
         {

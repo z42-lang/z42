@@ -4,8 +4,7 @@ using Std.IO;
 
 /// HTTP/1.1 客户端响应头与响应体解析器（内部）。
 internal static class _HttpResponseParser {
-    internal static _HttpResponseHead ReadHead(Stream stream) {
-        _LineReader lr = new _LineReader(stream);
+    internal static _HttpResponseHead ReadHead(_LineReader lr) {
         string statusLine = lr.ReadLine();
         if (statusLine == null) {
             throw new HttpProtocolException("unexpected EOF reading status line");
@@ -35,19 +34,23 @@ internal static class _HttpResponseParser {
         return new _HttpResponseHead(statusCode, reason, headers, lr);
     }
 
-    internal static HttpResponse ReadBuffered(Stream stream, string requestMethod) {
-        _HttpResponseHead head = _HttpResponseParser.ReadHead(stream);
+    internal static HttpResponse ReadBuffered(Stream stream, _HttpResponseHead head, string requestMethod, int maxBytes) {
         HttpHeaders headers = head.Headers;
         if (_HttpResponseParser.HasNoBody(requestMethod, head.StatusCode)) {
             return new HttpResponse(head.StatusCode, head.ReasonPhrase, headers, new byte[0]);
         }
-        _LineReader lr = head.Reader;
-        string te = headers.Get("Transfer-Encoding");
-        byte[] body;
+        // 连接仍由 HttpClient 回收或关闭。
+        using var input = _HttpResponseParser.OpenBody(null, stream, head, maxBytes);
+        return new HttpResponse(head.StatusCode, head.ReasonPhrase, headers, input.ReadBuffered());
+    }
+
+    internal static _HttpBodyStream OpenBody(IDisposable owner, Stream stream, _HttpResponseHead head, int maxBytes) {
+        string te = head.Headers.Get("Transfer-Encoding");
+        _HttpBodyStream input;
         if (te != null && HttpHeaders.EqualsIgnoreCase(te, "chunked")) {
-            body = _HttpResponseParser._readChunkedBody(stream, lr);
+            input = _HttpBodyStream.OfChunked(owner, stream, head.Reader);
         } else {
-            string cl = headers.Get("Content-Length");
+            string cl = head.Headers.Get("Content-Length");
             if (cl != null) {
                 int len;
                 try {
@@ -58,12 +61,13 @@ internal static class _HttpResponseParser {
                 if (len < 0) {
                     throw new HttpProtocolException("negative Content-Length");
                 }
-                body = _HttpResponseParser._readExactly(stream, lr, len);
-            } else {
-                body = _HttpResponseParser._readToEnd(stream, lr);
+                if (maxBytes >= 0 && len > maxBytes) throw new HttpResponseTooLargeException();
+                return _HttpBodyStream.OfLength(owner, stream, head.Reader, len);
             }
+            input = _HttpBodyStream.OfEof(owner, stream, head.Reader);
         }
-        return new HttpResponse(head.StatusCode, head.ReasonPhrase, headers, body);
+        input.SetBudget(maxBytes);
+        return input;
     }
 
     internal static bool HasNoBody(string requestMethod, int statusCode) {
@@ -76,7 +80,7 @@ internal static class _HttpResponseParser {
     private static HttpHeaders _readHeaders(_LineReader lr) {
         var headers = new HttpHeaders();
         while (true) {
-            string line = lr.ReadLine();
+            string line = lr.ReadFieldLine(false);
             if (line == null) {
                 throw new HttpProtocolException("unexpected EOF in headers");
             }
@@ -90,77 +94,6 @@ internal static class _HttpResponseParser {
             headers.Add(name, value);
         }
         return headers;
-    }
-
-    private static byte[] _readChunkedBody(Stream stream, _LineReader lr) {
-        byte[] body = new byte[4096];
-        int used = 0;
-        while (true) {
-            string sizeLine = lr.ReadLine();
-            if (sizeLine == null) {
-                throw new HttpProtocolException("unexpected EOF in chunked body");
-            }
-            int semi = _HttpResponseParser._indexOfChar(sizeLine, ';', 0);
-            string sizeStr = semi < 0 ? sizeLine : _HttpResponseParser._substring(sizeLine, 0, semi);
-            int size = _HttpResponseParser._parseHex(sizeStr);
-            if (size < 0) {
-                throw new HttpProtocolException("invalid chunk size: '" + sizeStr + "'");
-            }
-            if (size == 0) {
-                while (true) {
-                    string t = lr.ReadLine();
-                    if (t == null || t.Length == 0) break;
-                }
-                break;
-            }
-            while (used + size > body.Length) {
-                int newCap = body.Length * 2;
-                if (newCap < used + size) newCap = used + size;
-                byte[] grown = new byte[newCap];
-                Array.CopyRange(body, 0, grown, 0, used);
-                body = grown;
-            }
-            byte[] chunk = _HttpResponseParser._readExactly(stream, lr, size);
-            Array.CopyRange(chunk, 0, body, used, size);
-            used = used + size;
-            lr.ReadLine();
-        }
-        byte[] result = new byte[used];
-        if (used > 0) { Array.CopyRange(body, 0, result, 0, used); }
-        return result;
-    }
-
-    private static byte[] _readExactly(Stream stream, _LineReader lr, int n) {
-        if (n == 0) return new byte[0];
-        byte[] buf = new byte[n];
-        int filled = lr.DrainBuffered(buf, 0, n);
-        while (filled < n) {
-            int got = stream.Read(buf, filled, n - filled);
-            if (got == 0) {
-                throw new HttpProtocolException(
-                    "unexpected EOF: needed " + Int32.ToString(n) + " bytes, got " + Int32.ToString(filled));
-            }
-            filled = filled + got;
-        }
-        return buf;
-    }
-
-    private static byte[] _readToEnd(Stream stream, _LineReader lr) {
-        byte[] buf = new byte[4096];
-        int filled = lr.DrainBuffered(buf, 0, buf.Length);
-        while (true) {
-            if (filled == buf.Length) {
-                byte[] grown = new byte[buf.Length * 2];
-                Array.CopyRange(buf, 0, grown, 0, buf.Length);
-                buf = grown;
-            }
-            int got = stream.Read(buf, filled, buf.Length - filled);
-            if (got == 0) break;
-            filled = filled + got;
-        }
-        byte[] result = new byte[filled];
-        if (filled > 0) { Array.CopyRange(buf, 0, result, 0, filled); }
-        return result;
     }
 
     private static int _indexOfChar(string s, char c, int start) {
@@ -198,23 +131,6 @@ internal static class _HttpResponseParser {
         return _HttpResponseParser._substring(s, start, end);
     }
 
-    private static int _parseHex(string s) {
-        if (s == null || s.Length == 0) return -1;
-        long result = 0;
-        int i = 0;
-        while (i < s.Length) {
-            int ch = (int)s.CharAt(i);
-            int digit;
-            if (ch >= 48 && ch <= 57) { digit = ch - 48; }
-            else if (ch >= 97 && ch <= 102) { digit = ch - 97 + 10; }
-            else if (ch >= 65 && ch <= 70) { digit = ch - 65 + 10; }
-            else { return -1; }
-            result = result * 16 + (long)digit;
-            if (result > 2147483647L) { return -1; }
-            i = i + 1;
-        }
-        return (int)result;
-    }
 }
 
 /// 响应头解析结果载体（内部）。
@@ -246,7 +162,9 @@ public class _LineReader {
     private int _bufStart;
     private int _bufEnd;
     private char[] _line;
-    private int _lineLen;
+    private int _headerBytesLeft = -1;
+    private int _maxLineBytes = -1;
+    private int _fieldsLeft = -1;
 
     /// 基于 `stream` 读行（内部 4096 字节预读缓冲）。
     public _LineReader(Stream stream) {
@@ -255,13 +173,21 @@ public class _LineReader {
         this._bufStart = 0;
         this._bufEnd = 0;
         this._line = new char[256];
-        this._lineLen = 0;
+    }
+
+    // 一条响应共用同一读取器。读流进入尾部字段时继续使用已经扣减的额度。
+    internal void SetLimits(int headerBytes, int lineBytes, int fields) {
+        this._headerBytesLeft = headerBytes;
+        this._maxLineBytes = lineBytes;
+        this._fieldsLeft = fields;
     }
 
     /// 异步读一行（不含行尾 CRLF/LF）；EOF 无字节返回 null，空行返回空串。
-    public string ReadLine() { return this._readLine(false); }
+    public string ReadLine() { return this._readLine(false, false); }
 
-    internal string ReadChunkLine() { return this._readLine(true); }
+    internal string ReadFieldLine(bool trailer) { return this._readLine(trailer, true); }
+
+    internal string ReadChunkLine() { return this._readLine(true, false); }
 
     internal void ReadChunkEnd() {
         for (int i = 0; i < 2; i++) {
@@ -276,44 +202,59 @@ public class _LineReader {
         }
     }
 
-    private string _readLine(bool chunk) {
-        this._lineLen = 0;
-        bool any = false;
+    private string _readLine(bool chunk, bool field) {
+        int length = 0;
+        bool header = !chunk || field;
+        int limit = this._maxLineBytes;
+        if (header && this._headerBytesLeft >= 0 && (limit < 0 || this._headerBytesLeft < limit)) {
+            limit = this._headerBytesLeft;
+        }
+        // 将剩余额度折入本行可写容量，普通字符只需一次扩容判断。
+        int writable = this._line.Length;
+        if (limit >= 0 && limit < writable) writable = limit;
+        if (field && this._fieldsLeft == 0) writable = 0;
+        int ending = 0;
         while (true) {
             if (this._bufStart >= this._bufEnd) {
                 if (!(this._refill())) {
                     if (chunk) { throw new HttpProtocolException("unexpected EOF in chunk framing"); }
-                    if (!any) return null;
-                    return this._finishLine();
+                    if (length == 0) return null;
+                    break;
                 }
             }
             int b = (int)this._buf[this._bufStart];
             this._bufStart = this._bufStart + 1;
-            any = true;
-            if (b == 10) {
-                if (chunk) { throw new HttpProtocolException("missing CR before LF in chunk framing"); }
-                return this._finishLine();
-            }
-            if (b == 13) {
-                if (this._bufStart >= this._bufEnd) {
-                    this._refill();
+            if (b == 10 || b == 13) {
+                if (length == limit) {
+                    throw new HttpResponseTooLargeException("HTTP response line or headers too large");
                 }
-                if (this._bufStart < this._bufEnd && (int)this._buf[this._bufStart] == 10) {
-                    this._bufStart = this._bufStart + 1;
-                } else if (chunk) {
-                    throw new HttpProtocolException("missing LF after CR in chunk framing");
+                ending = this._readEnding(b, chunk);
+                if (limit >= 0 && length > limit - ending) {
+                    throw new HttpResponseTooLargeException("HTTP response line or headers too large");
                 }
-                return this._finishLine();
+                break;
             }
-            if (this._lineLen == this._line.Length) {
-                char[] grown = new char[this._line.Length * 2];
-                Array.CopyRange(this._line, 0, grown, 0, this._lineLen);
+            if (length == writable) {
+                if (field && this._fieldsLeft == 0) {
+                    throw new HttpResponseTooLargeException("too many HTTP response fields");
+                }
+                if (length == limit || length == int.MaxValue) {
+                    throw new HttpResponseTooLargeException("HTTP response line or headers too large");
+                }
+                writable = length > int.MaxValue / 2 ? int.MaxValue : length * 2;
+                if (limit >= 0 && writable > limit) writable = limit;
+                char[] grown = new char[writable];
+                Array.CopyRange(this._line, 0, grown, 0, length);
                 this._line = grown;
             }
-            this._line[this._lineLen] = (char)b;
-            this._lineLen = this._lineLen + 1;
+            this._line[length] = (char)b;
+            length++;
         }
-        return this._finishLine();
+        if (header && this._headerBytesLeft >= 0) this._headerBytesLeft -= length + ending;
+        if (field && length > 0 && this._fieldsLeft > 0) this._fieldsLeft--;
+        char[] chars = new char[length];
+        if (length > 0) Array.CopyRange(this._line, 0, chars, 0, length);
+        return String.FromChars(chars);
     }
 
     /// 把预读缓冲里至多 `count` 字节拷到 `dest[offset..]`，返回实际拷贝数。
@@ -334,9 +275,17 @@ public class _LineReader {
         return got > 0;
     }
 
-    private string _finishLine() {
-        char[] chars = new char[this._lineLen];
-        if (this._lineLen > 0) { Array.CopyRange(this._line, 0, chars, 0, this._lineLen); }
-        return String.FromChars(chars);
+    private int _readEnding(int first, bool chunk) {
+        if (first == 10) {
+            if (chunk) throw new HttpProtocolException("missing CR before LF in chunk framing");
+            return 1;
+        }
+        if (this._bufStart >= this._bufEnd) this._refill();
+        if (this._bufStart < this._bufEnd && (int)this._buf[this._bufStart] == 10) {
+            this._bufStart++;
+            return 2;
+        }
+        if (chunk) throw new HttpProtocolException("missing LF after CR in chunk framing");
+        return 1;
     }
 }

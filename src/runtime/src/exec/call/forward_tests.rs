@@ -139,6 +139,15 @@ fn add_module() -> Module {
 }
 
 #[test]
+fn unknown_builtin_stays_unresolved_during_token_resolution() {
+    let m = module_of(vec![wrapper("T.C.Missing", "__no_such_builtin", 0, false)]);
+    let vm = VmContext::new();
+    crate::metadata::resolve::resolve_module(&m, &vm.resolve_services());
+    let tokens = m.functions[0].resolved.get().unwrap();
+    assert_eq!(tokens.builtin_tokens, [crate::object::tokens::UNRESOLVED]);
+}
+
+#[test]
 fn a_wrapper_call_folds_to_its_builtin() {
     let m = add_module();
     let vm = VmContext::new();

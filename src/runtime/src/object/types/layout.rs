@@ -130,6 +130,26 @@ impl StructTypeLayout {
     pub fn field_count(&self) -> usize {
         self.fields.len()
     }
+
+    /// Whether any two non-empty direct fields overlap in byte storage (`CUnion` / overlapping `Explicit`).
+    pub fn has_overlapping_fields(&self) -> bool {
+        for (i, a) in self.fields.iter().enumerate() {
+            if a.size == 0 {
+                continue;
+            }
+            let a_end = a.offset.saturating_add(a.size);
+            for b in &self.fields[i + 1..] {
+                if b.size == 0 {
+                    continue;
+                }
+                let b_end = b.offset.saturating_add(b.size);
+                if a.offset < b_end && b.offset < a_end {
+                    return true;
+                }
+            }
+        }
+        false
+    }
 }
 
 /// unify-object-byte-layout (PR-2, D12): resolved per-field access descriptor for a
@@ -238,7 +258,8 @@ impl FieldLoc {
     pub const OFFSET_SHIFT: u32 = 16;
 
     /// The locator of field `slot` whose access is `fa`; `None` when its coordinate does not fit
-    /// 16 bits (a field area past 64 KiB — such a site just stays uncached).
+    /// 16 bits (a field area past 64 KiB — such a site just stays uncached) or when a packed/explicit
+    /// primitive field is not naturally aligned (routing through `Cells::load_bits`/`store_bits`).
     #[inline]
     pub fn of(fa: &FieldAccess, slot: usize) -> Option<FieldLoc> {
         let (coord, kind) = match fa.cell {
@@ -248,8 +269,9 @@ impl FieldLoc {
             FieldCell::Struct => (0, Self::KIND_STRUCT),
         };
         let width = match fa.cell {
-            // A layout whose width disagrees with its tag stays on the layout path.
+            // A layout whose width disagrees with its tag, or is packed/misaligned, stays on the layout path.
             FieldCell::Prim if prim_cell_width(fa.tag) != Some(fa.width) => return None,
+            FieldCell::Prim if fa.width > 1 && (fa.offset % fa.width) != 0 => return None,
             FieldCell::Prim => fa.width as u8,
             _ => 8,
         };
@@ -292,11 +314,11 @@ pub(crate) fn tag_from_type_name(t: &str) -> u8 {
         "i8" | "sbyte" => TAG_I8,
         "i16" | "short" => TAG_I16,
         "i32" | "int" => TAG_I32,
-        "i64" | "long" => TAG_I64,
+        "i64" | "long" | "nint" => TAG_I64,
         "u8" | "byte" => TAG_U8,
         "u16" | "ushort" => TAG_U16,
         "u32" | "uint" => TAG_U32,
-        "u64" | "ulong" => TAG_U64,
+        "u64" | "ulong" | "nuint" => TAG_U64,
         "f32" | "float" => TAG_F32,
         "f64" | "double" => TAG_F64,
         "char" => TAG_CHAR,

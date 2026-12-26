@@ -72,6 +72,7 @@ pub(super) fn state(ctx: &crate::vm::VmContext) -> Result<&ThreadingState, crate
 use crate::exec::builtin_abi::BuiltinError;
 use crate::exec::outcome::ExecOutcome;
 use crate::object::Value;
+use crate::tasks::SpawnedEnvRoot;
 use crate::vm::VmContext;
 use anyhow::{anyhow, bail, Result};
 use std::sync::Arc;
@@ -165,8 +166,6 @@ pub(crate) fn thread_spawn_with_name(
     state(ctx)?.slots.insert(id, ThreadSlot { handle, done });
     Ok(id as i64)
 }
-
-pub(super) use crate::tasks::task_sched::blocking_pool::SpawnedEnvRoot;
 
 /// Attempts below this use pause hints only (1, 2, 4, … 32 per step); later attempts yield
 /// the OS time slice so a descheduled holder on an oversubscribed machine can run.

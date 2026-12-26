@@ -7,7 +7,7 @@ use super::*;
 /// hidden from `GetFields()` — the property surfaces via `GetProperties()`,
 /// mirroring C#'s hidden `<Name>k__BackingField`.
 pub(super) fn is_autoprop_backing(name: &str) -> bool {
-    name.starts_with("__prop_")
+    name.starts_with("__prop_") || name.starts_with('$')
 }
 
 /// `__type_fields(typeObj) -> FieldInfo[]` — instance fields (incl. inherited;

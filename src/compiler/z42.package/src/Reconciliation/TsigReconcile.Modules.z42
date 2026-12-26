@@ -35,6 +35,8 @@ public static partial class TsigReconcile {
                     dels[dc].Visibility = TsigReconcile._visStr(cd.Visibility);   // access-top-scope：跨包可见性还原
                     dels[dc].IsAsync = IrAsync.Has(inv.Attrs, inv.AttrCount, IrAsync.Sentinel) || IrAsync.Has(cd.Attrs, cd.AttrCount, IrAsync.Sentinel);
                     dels[dc].RetIsAsyncDelegate = IrAsync.Has(inv.Attrs, inv.AttrCount, IrAsync.DelegateSentinel);
+                    dels[dc].IsNoSuspend = IrAsync.Has(inv.Attrs, inv.AttrCount, IrAsync.NoSuspendSentinel) || IrAsync.Has(cd.Attrs, cd.AttrCount, IrAsync.NoSuspendSentinel);
+                    dels[dc].RetIsNoSuspendDelegate = IrAsync.Has(inv.Attrs, inv.AttrCount, IrAsync.NoSuspendDelegateSentinel);
                     dc = dc + 1;
                 }
                 i = i + 1;
@@ -97,6 +99,7 @@ public static partial class TsigReconcile {
                 ps[pi].IsNullable = IrIfaceNullable.Has(cd.Attrs, cd.AttrCount, mi, pi.ToString());
                 ps[pi].IsRef = IrIfaceRef.Has(cd.Attrs, cd.AttrCount, IrIfaceRef.ParamSentinel, IrIfaceRef.ParamSlot(mi, pi));
                 ps[pi].IsAsyncDelegate = IrAsync.HasPayload(cd.Attrs, cd.AttrCount, IrAsync.IfaceDelegateSentinel, IrAsync.EncodeSlot(mi, pi.ToString()));
+                ps[pi].IsNoSuspendDelegate = IrAsync.HasPayload(cd.Attrs, cd.AttrCount, IrAsync.IfaceNoSuspendDelegateSentinel, IrAsync.EncodeSlot(mi, pi.ToString()));
                 pi = pi + 1;
             }
             // fix-imported-iface-static-fidelity（zbc 1.41）：static 位取自 wire（此前硬编码 false）。
@@ -111,6 +114,7 @@ public static partial class TsigReconcile {
             methods[mi].IsAsync = IrAsync.HasPayload(cd.Attrs, cd.AttrCount, IrAsync.IfaceSentinel, mi.ToString());
             methods[mi].IsPassthroughAsync = IrAsync.HasPayload(cd.Attrs, cd.AttrCount, IrAsync.IfacePassthroughSentinel, mi.ToString());
             methods[mi].RetIsAsyncDelegate = IrAsync.HasPayload(cd.Attrs, cd.AttrCount, IrAsync.IfaceDelegateSentinel, IrAsync.EncodeSlot(mi, IrAsync.RetSlot));
+            methods[mi].RetIsNoSuspendDelegate = IrAsync.HasPayload(cd.Attrs, cd.AttrCount, IrAsync.IfaceNoSuspendDelegateSentinel, IrAsync.EncodeSlot(mi, IrAsync.RetSlot));
             methods[mi].IsNoSuspend = IrAsync.HasPayload(cd.Attrs, cd.AttrCount, IrAsync.IfaceNoSuspendSentinel, mi.ToString());
             methods[mi].UnionTypes = IrUnionSignature.InterfaceTypes(cd.Attrs, cd.AttrCount, mi);
             IrIfaceMethodGenerics.Restore(cd.Attrs, cd.AttrCount, mi, methods[mi]);
