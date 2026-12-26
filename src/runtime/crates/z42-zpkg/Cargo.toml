@@ -6,8 +6,14 @@ description = "z42 artifact formats, decoded IR and immutable package definition
 
 [dependencies]
 anyhow = "1"
+# Preserve member insertion order while indexing wide field and virtual method tables.
+indexmap = "2"
 rustc-hash = "2"
 
 [[bench]]
 name = "packed_decode"
+harness = false
+
+[[bench]]
+name = "name_index"
 harness = false

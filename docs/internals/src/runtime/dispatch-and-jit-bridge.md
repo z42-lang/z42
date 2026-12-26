@@ -123,7 +123,7 @@ struct TypeDesc {
     fields: Vec<FieldSlot>,                // 布局顺序，基类字段在前
     //   FieldSlot { name: Box<str>, type_tag: Box<str>, … }
     //   type_tag 用于 ObjNew 选默认值
-    field_index: NameIndex,                // 字段名 → slot（linear scan，见下）
+    field_index: NameIndex,                // 字段名 → slot
     vtable: Vec<(String, String)>,         // 方法名 → FQ func name
     vtable_index: NameIndex,               // method → vtable slot（同上）；另含接口槽键 → 实现所在槽的别名
     class_flags: u8,
@@ -136,25 +136,17 @@ struct TypeDesc {
 模块加载时，`metadata/types/registry.rs` 的 `build_package_type_registry` 按基类优先顺序构建 TypeDesc。
 初次链接和跨包继承补全都通过 `metadata/types/inheritance.rs` 合并字段与虚表。
 
-#### NameIndex：linear-scan 替代 HashMap
+#### NameIndex 的小表与宽表
 
-`field_index` / `vtable_index` 用 `NameIndex`（`Vec<(Box<str>, usize)>`）
-存储，hot path 是 linear scan。**不是 HashMap**。
+`field_index` 和 `vtable_index` 共用 `NameIndex`。命中内联缓存时直接使用槽号。
+缓存未命中或加载器需要按名解析时，查找方式取决于表的宽度。
 
-**为什么**：
-- z42 stdlib + 用户代码典型 class 字段
-  / 方法数 ≤ 16。linear scan ≤16 项的 `Box<str>` ≡ `&str` 比
-  `HashMap<String, usize>` 探测 + 字符串 compare **快**：cache locality 友好，
-  无 hash 函数计算开销，分支预测对小循环友好。
-- IC + PIC 已拦截大部分 hot path 命中。
-  NameIndex 替换的是 **IC miss 时的 fallback 路径**，把"miss = hash + compare"
-  改为"miss = linear scan + str compare"。命中 IC 时完全不走这里。
-- 内存：`Box<str>` 比 `String` 省 8 B / entry（无 capacity 字段）。
-
-**何时该退化为 HashMap**：N ≥ 64 entries 时 linear scan 开始亏。当前 z42 没
-有这种 class；若未来出现，把 `NameIndex` 内部实现改为 hybrid（N ≤ K linear，
-N > K HashMap），调用方零改动 —— `NameIndex` 的 public API 故意按
-`HashMap<String, usize>` 子集设计。
+- 小表扫描 `Vec<(Box<str>, usize)>`，无需哈希。逐项插入第 32 个不同的键时，
+  已有的键和值移入 `IndexMap`，复用字符串存储。覆盖已有键不会触发迁移。
+- 预留容量或批量输入的长度下界达到 32 时直接创建有序哈希表，避免在已知宽度时重复建表。
+  宽表承担额外的哈希索引空间。映射本身装入 `Box`，保持每个类型描述符里两个索引的内嵌大小。
+- 两种表示都按首次插入顺序迭代。覆盖只改槽号，键在表中的位置与槽号相互独立，
+  因此多个接口别名可以指向同一槽号，派生类覆写该槽后仍能通过原别名调用。
 
 **API**：`get(&str) -> Option<&usize>` / `insert(String, usize) -> Option<usize>` /
 `iter()` / `FromIterator<(String, usize)>` / `Clone`。位于

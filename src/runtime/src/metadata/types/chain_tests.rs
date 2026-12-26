@@ -22,6 +22,35 @@ fn descriptor(name: &str, base: Option<&str>, interfaces: &[&str]) -> Arc<crate:
     })
 }
 
+#[test]
+fn wide_inherited_indexes_keep_field_slots_and_interface_aliases() {
+    use crate::object::FieldSlot;
+    use super::inheritance::merge_with_base;
+
+    let field = |i: usize| FieldSlot {
+        name: format!("F{i}").into(), type_tag: "int".into(), visibility: 0,
+    };
+    let fields: Vec<_> = (0..64).map(field).collect();
+    let methods: Vec<Box<str>> = (0..64).map(|i| format!("Base.M{i}").into()).collect();
+    let aliases = [("IReader#Get".into(), "M42".into())];
+    let mut base = descriptor("Base", None, &[]);
+    let td = Arc::get_mut(&mut base).unwrap();
+    (td.fields, td.field_index, td.vtable, td.vtable_index) =
+        merge_with_base(&fields, &methods, &[], &aliases, "Base", None);
+
+    let (fields, field_index, vtable, vtable_index) = merge_with_base(
+        &[field(42), field(64)], &["Derived.M42".into(), "Derived.M64".into()],
+        &[false, false], &[], "Derived", Some(&base),
+    );
+    assert_eq!(fields.len(), 65);
+    assert_eq!(field_index.get("F42"), Some(&42));
+    assert_eq!(field_index.get("F64"), Some(&64));
+    assert_eq!(vtable_index.get("M64"), Some(&64));
+    assert_eq!(vtable_index.get("IReader#Get"), Some(&42));
+    assert_eq!(vtable[42].1, "Derived.M42");
+    assert_eq!(base.vtable[42].1, "Base.M42");
+}
+
 /// `Base <- Derived <- Leaf`, `Impl : IFoo`, and `IA <- IB <- Indirect`.
 fn table() -> Vec<Arc<crate::object::TypeDesc>> {
     vec![
