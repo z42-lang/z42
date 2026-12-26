@@ -1,0 +1,52 @@
+namespace Std.Runtime;
+
+/// 一次卸载路径查询的快照。保存报告不会阻止程序集回收。
+public sealed class UnloadReport {
+    /// 每个来源的一条最短路径。无路径或上下文未处于卸载中时为空。
+    public UnloadPath[] Paths { get; }
+
+    /// 达到路径或节点预算，还有未检查的来源。
+    public bool IsTruncated { get; }
+}
+
+/// 从 GC 根到阻止卸载的对象的一条强引用链。
+public sealed class UnloadPath {
+    /// 按根到目标排序，第一步表示引用来源。
+    public UnloadStep[] Steps { get; }
+
+    /// 保留原因，包括 Context、Assembly、Type、Member、Instance、GenericArgument 和 Continuation。
+    public string Reason { get; }
+}
+
+/// 引用链中的一步。共享依赖和插件静态字段带有程序集信息。
+public sealed class UnloadStep {
+    /// Dependency、StaticField、StackFrame、Pinned、Field、Object、Array、Interface 或 Closure。
+    public string Kind { get; }
+
+    /// 依赖文件名、字段名、类型名或位置说明。只有类别时为空串。
+    public string Name { get; }
+
+    /// 共享依赖请求方或插件静态字段所属程序集。其他步骤为空。
+    public UnloadAssembly? Source { get; }
+
+    /// 共享依赖的提供方。其他步骤为空。
+    public UnloadAssembly? Target { get; }
+}
+
+/// 查询时的程序集身份，只保存编号和清单信息。
+public sealed class UnloadAssembly {
+    /// 当前 VM 内的上下文编号。
+    public long ContextId { get; }
+
+    /// 上下文名，允许重名。
+    public string ContextName { get; }
+
+    /// 当前 VM 内的程序集编号。
+    public long AssemblyId { get; }
+
+    /// 入口清单包名，缺失时为空串。
+    public string PackageName { get; }
+
+    /// 入口清单版本，缺失时为空串。
+    public string PackageVersion { get; }
+}

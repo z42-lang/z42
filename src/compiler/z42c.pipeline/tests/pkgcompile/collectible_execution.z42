@@ -199,6 +199,12 @@ void test_unload_cache_cleanup_is_once_and_per_context() {
         try { AssemblyLoadContext.GetUnloadPaths(a.Id, 0); }
         catch (ArgumentOutOfRangeException ex) { invalid = true; }
         Assert.True(invalid);
+        invalid = false;
+        try { AssemblyLoadContext.GetUnloadReport(a.Id, 1, 0); }
+        catch (ArgumentOutOfRangeException ex) { invalid = true; }
+        Assert.True(invalid);
+        Assert.Equal(0, AssemblyLoadContext.GetUnloadReport(b.Id).Paths.Length);
+        Assert.False(AssemblyLoadContext.GetUnloadReport(-1).IsTruncated);
     } finally {
         a.Unload();
         b.Unload();
@@ -264,10 +270,28 @@ void test_private_static_references() {
         Assert.True(paths[0].Contains("StaticField PrivateDemo.Entry.last"));
         Assert.True(paths[0].Contains("[context=" + pair.First.ToString() + ", assembly="));
         Assert.True(paths[0].Contains("name=\"same\" package=\"private.demo\""));
+        var report = AssemblyLoadContext.GetUnloadReport(pair.Second);
         HostRoot.Saved = null;
         GC.ForceCollect();
         Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.First));
         Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.Second));
+        Assert.Equal(0, AssemblyLoadContext.GetUnloadReport(pair.Second).Paths.Length);
+        var steps = report.Paths[0].Steps;
+        Assert.Equal("StaticField", steps[0].Kind);
+        Assert.True(steps[0].Name.Contains("HostRoot.Saved"));
+        Assert.Null(steps[0].Source);
+        bool found = false;
+        foreach (var step in steps) {
+            var owner = step.Source;
+            if (owner != null && step.Kind == "StaticField") {
+                Assert.Equal("PrivateDemo.Entry.last", step.Name);
+                Assert.Equal(pair.First, owner.ContextId);
+                Assert.Equal("same", owner.ContextName);
+                Assert.Null(step.Target);
+                found = true;
+            }
+        }
+        Assert.True(found);
     } finally {
         HostRoot.Saved = null;
         Directory.Delete(dir, true);

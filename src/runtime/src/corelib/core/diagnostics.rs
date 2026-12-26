@@ -36,6 +36,63 @@ fn alloc_named(ctx: &VmContext, type_name: &str, named: &[(&str, Value)]) -> Res
     Ok(ctx.heap().alloc_object(td, slots, NativeData::None))
 }
 
+fn unload_assembly(ctx: &VmContext, info: Option<&crate::diagnostics::UnloadAssembly>) -> Result<Value, BuiltinError> {
+    let Some(info) = info else { return Ok(Value::Null); };
+    alloc_named(ctx, "Std.Runtime.UnloadAssembly", &[
+        ("__prop_ContextId", Value::I64(info.context.0.into())),
+        ("__prop_AssemblyId", Value::I64(info.assembly.0.into())),
+        ("__prop_ContextName", Value::Str(info.name.as_str().into())),
+        ("__prop_PackageName", Value::Str(info.package.as_deref().unwrap_or_default().into())),
+        ("__prop_PackageVersion", Value::Str(info.version.as_deref().unwrap_or_default().into())),
+    ])
+}
+
+fn unload_step(ctx: &VmContext, step: &crate::diagnostics::UnloadStep) -> Result<Value, BuiltinError> {
+    let mut pins = ctx.heap().pinned_roots();
+    let source = unload_assembly(ctx, step.source.as_deref())?;
+    pins.pin(source);
+    let target = unload_assembly(ctx, step.target.as_deref())?;
+    pins.pin(target);
+    alloc_named(ctx, "Std.Runtime.UnloadStep", &[
+        ("__prop_Kind", Value::Str(step.kind.into())),
+        ("__prop_Name", Value::Str(step.name.as_str().into())),
+        ("__prop_Source", source),
+        ("__prop_Target", target),
+    ])
+}
+
+// Build managed objects only after the heap pause. Keep each unfinished
+// array's elements rooted across allocations, including nested projections.
+pub(super) fn unload_report(ctx: &VmContext, report: crate::diagnostics::UnloadReport) -> Result<Value, BuiltinError> {
+    let mut pins = ctx.heap().pinned_roots();
+    let mut paths = Vec::new();
+    for group in report.groups {
+        for root in &group.roots {
+            let mut step_pins = ctx.heap().pinned_roots();
+            let mut steps = Vec::with_capacity(1 + group.tail.len());
+            for step in std::iter::once(root).chain(&group.tail) {
+                let value = unload_step(ctx, step)?;
+                step_pins.pin(value);
+                steps.push(value);
+            }
+            let steps = ctx.heap().alloc_array_typed("Std.Runtime.UnloadStep", steps);
+            step_pins.pin(steps);
+            let path = alloc_named(ctx, "Std.Runtime.UnloadPath", &[
+                ("__prop_Steps", steps),
+                ("__prop_Reason", Value::Str(group.reason.as_str().into())),
+            ])?;
+            pins.pin(path);
+            paths.push(path);
+        }
+    }
+    let paths = ctx.heap().alloc_array_typed("Std.Runtime.UnloadPath", paths);
+    pins.pin(paths);
+    alloc_named(ctx, "Std.Runtime.UnloadReport", &[
+        ("__prop_Paths", paths),
+        ("__prop_IsTruncated", Value::Bool(report.truncated)),
+    ])
+}
+
 /// `Std.Diagnostics.Heap.DirectReferrers(object target)` (static) → `Retainer[]`.
 pub(crate) fn heap_direct_referrers(ctx: &VmContext, target: &Value) -> Result<Value, BuiltinError> {
     let referrers = crate::diagnostics::retention::direct_referrers(ctx, target)
