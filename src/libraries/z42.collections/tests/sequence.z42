@@ -254,6 +254,7 @@ void test_channel_leaves_unread_items_for_next_consumer() {
 }
 
 [Test]
+[Skip(feature: "fs", reason: "需要写入临时文件并用 File.ReadLines 惰性读取")]
 void test_first_ten_nonempty_lines_leave_the_rest_unprocessed() {
     string path = File.CreateTempFile("z42_seq_limit_", ".txt");
     try {
@@ -270,6 +271,7 @@ void test_first_ten_nonempty_lines_leave_the_rest_unprocessed() {
 }
 
 [Test]
+[Skip(feature: "fs", reason: "需要在两次枚举之间改写临时文件")]
 void test_file_read_lines_reopens_for_each_pass() {
     string path = File.CreateTempFile("z42_seq_", ".txt");
     try {

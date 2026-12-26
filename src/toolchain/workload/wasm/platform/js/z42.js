@@ -244,6 +244,13 @@ export function runTestApp(path, entry, libs, args) {
         }
         return null;
     }});
-    try { vm.runApp(path.slice(dir.length), entry || undefined, args); }
-    finally { vm.dispose(); }
+    try {
+        // The test agent writes its report to the VFS. Host sinks take precedence
+        // over TestIO, even when there is no JS handler to receive the output.
+        frame(({check}) => {
+            check(api.z42_host_set_stdout_sink(vm.host, 0, 0), vm.host);
+            check(api.z42_host_set_stderr_sink(vm.host, 0, 0), vm.host);
+        });
+        vm.runApp(path.slice(dir.length), entry || undefined, args);
+    } finally { vm.dispose(); }
 }
