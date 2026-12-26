@@ -1,6 +1,6 @@
 # 分代 GC 触发策略、记忆集与闸门设计
 
-> 代码：`src/runtime/src/gc/heap/auto_collect.rs`、`src/runtime/src/gc/heap/generational.rs`、`src/runtime/src/gc/heap/remembered.rs`、`src/runtime/src/gc/footprint.rs`
+> 代码：`src/runtime/src/gc/heap/auto_collect.rs`、`src/runtime/src/gc/heap/generational.rs`、`src/runtime/src/gc/heap/barrier.rs`、`src/runtime/src/gc/footprint.rs`
 > 相关：[GC 子系统与 safepoint 协议](gc.md) · [GC 调参与诊断旋钮](gc-tuning.md) · [GC TLAB](gc-tlab.md) · [增量 major：SATB 屏障](gc-incremental-major.md)
 
 ## 自动回收 / safepoint 三态协议

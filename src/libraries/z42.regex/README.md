@@ -4,11 +4,11 @@
 正则表达式 parser + 匹配 / 搜索 / 替换 / split。常见正则语法的子集，接口参照 Python `re` / JavaScript `RegExp`。
 
 **引擎**：backtracking NFA（同 Python/Java/JS）。简单、覆盖 90% 用例；
-pathological pattern（`(a+)+x` 类）下可能指数时间 — 详 `docs/reference/src/stdlib/regex.md`。
+pathological pattern（`(a+)+x` 类）下可能指数时间 — 详 [regex](https://z42-lang.github.io/z42/reference/stdlib/regex.html)。
 
 ## 功能索引
 
-公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/regex.md)（由源码 `///` 生成）；核心入口为 `Std.Regex.Regex`（`Compile` / `IsMatch` / `Find` / `FindAll` / `Replace` / `Split`）、`Std.Regex.Match` 与 `Std.RegexException`。
+公开 API 完整签名见 [reference 包页](https://z42-lang.github.io/z42/reference/stdlib/regex.html)（由源码 `///` 生成）；核心入口为 `Std.Regex.Regex`（`Compile` / `IsMatch` / `Find` / `FindAll` / `Replace` / `Split`）、`Std.Regex.Match` 与 `Std.RegexException`。
 
 ## 核心文件
 | 文件 | 职责 |
@@ -20,7 +20,7 @@ pathological pattern（`(a+)+x` 类）下可能指数时间 — 详 `docs/refere
 | `src/RegexException.z42` | `Std.RegexException`（compile-time errors） |
 
 ## 入口点
-公开 API 的完整签名见 [reference 包页](../../../docs/reference/src/stdlib/regex.md)（由源码 doc 注释生成）。
+公开 API 的完整签名见 [reference 包页](https://z42-lang.github.io/z42/reference/stdlib/regex.html)（由源码 doc 注释生成）。
 
 ```z42
 using Std.Regex;
@@ -79,7 +79,7 @@ m2.Group(2);   // "alice"
 
 ## 不支持
 
-详见 `docs/reference/src/stdlib/regex.md`「不支持」节：
+详见 [regex](https://z42-lang.github.io/z42/reference/stdlib/regex.html)「不支持」节：
 
 - lookahead / lookbehind、原子组、占有量词
 - backreference `\1`（Compile 抛 RegexException）
@@ -96,7 +96,7 @@ xtask test stdlib z42.regex    # 本库全部 [Test]
 
 ## 关联文档
 
-- 用法与规则（参考手册）：[z42.regex](../../../docs/reference/src/stdlib/regex.md)
+- 用法与规则（参考手册）：[z42.regex](https://z42-lang.github.io/z42/reference/stdlib/regex.html)
 - 设计 / 机制（实现内幕）：[标准库三层架构](../../../docs/internals/src/stdlib/architecture.md) · [包划分与 interop 归属](../../../docs/internals/src/stdlib/organization.md)
 
 ## 依赖关系

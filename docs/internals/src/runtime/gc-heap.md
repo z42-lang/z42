@@ -155,7 +155,7 @@ payload 超过块的长度上限（`u32` 字节）的数组按内存不足拒绝
 拷完对写入区间的每个引用槽发写屏障（`objops::array_bulk::barrier_after_range_store`：
 REF / MIXED / FROZEN 是元素本身，struct[] 是元素的每个引用叶子，只对真正的堆引用发、不分配），packed 目的数组不持引用、没有可扫的槽。
 
-**分配落地 = ambient 堆**（[`exec/ambient.rs`](https://github.com/z42-lang/z42/blob/main/src/runtime/src/exec/ambient.rs)）：`current_heap()` +
+**分配落地 = ambient 堆**（[`gc/ambient.rs`](https://github.com/z42-lang/z42/blob/main/src/runtime/src/gc/ambient.rs)）：`current_heap()` +
 `HeapGuard` 在引擎入口设 thread-local（ctx 栈底帧 push 时、宿主 invoke、`jit::run_fn`；见
 [vm-architecture.md](vm-architecture.md#寄存器池引擎入口-guardframe_id)），
 `Str::new`/`.into()` 走活堆分配 → **~189 处 `.into()` 站点零改动**；无堆上下文（无 VM 的单测）

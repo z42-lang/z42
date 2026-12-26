@@ -1,6 +1,6 @@
 // mdbook 渲染器：把一个包的语法级索引渲染成 `reference/stdlib/<pkg>.md` 的 markdown。
 // 只读语法级索引 + DocParser，不碰语义级 `.zdoc`；跨页锚点（Doc ID slug）与嵌套类型展开归迁移期。
-// 页面结构见 docs/reference/src/stdlib/（参考页骨架：概述 / 约定 / 逐项条目）。
+// 包页按概述、约定和逐项条目组织。
 namespace Z42.Doc;
 
 using Std.Text;

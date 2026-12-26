@@ -8,7 +8,7 @@
 
 ## 功能索引
 
-公开 API 的完整签名见 [reference 包页](../../../docs/reference/src/stdlib/io.md)（由源码 doc 注释生成）。
+公开 API 的完整签名见 [reference 包页](https://z42-lang.github.io/z42/reference/stdlib/io.html)（由源码 doc 注释生成）。
 
 流 / 管道 / 文本 / 二进制 / 子进程 / 信号 / ANSI 的入口分别是 `Stream` 家族、`Pipe`（`PipeReader` / `PipeWriter`）、
 `TextReader`/`TextWriter` 体系、`Std.IO.Binary.BinaryReader`/`BinaryWriter`、`Process`/`ProcessHandle`/`Stdio`、
@@ -48,7 +48,7 @@ xtask bench stdlib z42.io    # 本库全部 [Benchmark]
 
 ## 关联文档
 
-- 用法与规则（参考手册）：[文件与控制台（z42.core）](../../../docs/reference/src/stdlib/core.File.md) · [流式 I/O 与子进程（z42.io）](../../../docs/reference/src/stdlib/io.md)
+- 用法与规则（参考手册）：[文件与控制台（z42.core）](https://z42-lang.github.io/z42/reference/stdlib/core.File.html) · [流式 I/O 与子进程（z42.io）](https://z42-lang.github.io/z42/reference/stdlib/io.html)
 - 设计 / 机制（实现内幕）：[标准库三层架构](../../../docs/internals/src/stdlib/architecture.md) · [包划分与 interop 归属](../../../docs/internals/src/stdlib/organization.md) · [API 准则](../../../docs/internals/src/stdlib/api-guidelines.md)
 
 ## 依赖关系

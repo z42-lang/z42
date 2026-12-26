@@ -27,7 +27,9 @@ AGENTS.md           AI 协作入口   跨工具薄指针 → docs/agent/
 | [`internals/`](internals) | 改 z42 本身的人：要动这块代码才需要读 | 怎么实现的、为什么这样、在哪改。构建、选测和发布从[开发基础设施](internals/src/devinfra/README.md)进入 | <https://z42-lang.github.io/z42/internals/> |
 
 三本书各是一个 mdBook，同站发布；[`book/`](book) 仅作为站点根分流门户页，不放正文。
-本地渲染：`cargo install mdbook` 后进对应目录跑 `mdbook serve --open`（reference 先在仓库根跑 `xtask build docs`：标准库页由源码 `///` 生成、不入库）。
+本地预览先安装 mdBook。门户、learn 和 internals 可在各自目录运行 `mdbook serve --open`。
+reference 在仓库根执行 `xtask build docs`，再运行 `mdbook serve artifacts/intermediate/xtask/docs/reference --open`。
+修改手写页或标准库注释后重新运行生成命令。类型导航、包概览和 API 页只在构建副本中生成。
 本地校验：`xtask check docs`（链接、分层边界、摘要孤页、诊断码、布局与 scripts 源码树）；改了 `learn` / `examples` 追加 `xtask test docs examples`；改了 stdlib 注释追加 `xtask check doc-lints`。
 用 `xtask build docs book` 构建发布站点，并核对生成页面里的站内链接与锚点。
 

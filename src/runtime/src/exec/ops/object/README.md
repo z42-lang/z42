@@ -2,8 +2,8 @@
 
 ## 职责
 
-字段、数组、静态字段、值 struct 叶子的读写语义只在这里实现一次；interp（`interp/ops/exec_*`）与 JIT（`jit/helpers/*`）
-都是薄适配层：从寄存器取 `&Value`、调本模块、写回寄存器，再把 `OpError` 映射到各自的异常通道。
+字段、数组、静态字段和值类型叶子的读写语义在这里实现。解释器和 JIT 通过域服务访问这些操作，
+各自处理寄存器和异常通道。
 对象与数组单元格的存储表示（字节布局、8 B 引用字、型参字段的 16 B 单元、打包基元、写屏障）对引擎不可见；对象字段单元的读写本身在 `object/fields.rs`。堆写入与屏障、装箱与快照、数组地址查询由 object 根接口提供；本模块保留 IL 校验、类型解析和帧适配。
 不管对象分配与构造器解析（`exec/ops/obj_new.rs`）、虚调用解析（`exec/ops/vcall.rs`）、类型判定（`exec/ops/stringify.rs::isa_td`）。
 
@@ -29,18 +29,7 @@
 
 ## 基础用法
 
-```rust
-// interp 适配（interp/ops/exec_object.rs）
-match exec::ops::object::field_get(ctx, frame.get(obj)?, name, ic) {
-    Ok(v) => { frame.set(dst, v); Ok(None) }
-    Err(e) => super::ops::raise(ctx, module, e),   // Ok(Some(exc)) 或 Err(内部错误)
-}
-// JIT 适配（jit/helpers/object_field.rs）
-match exec::ops::object::field_get(vm_ctx_ref(ctx), recv, name, ic) {
-    Ok(v) => { (*frame).regs[dst as usize] = v; 0 }
-    Err(e) => raise(ctx, e),                       // pending 结果 + 返回 1
-}
-```
+两个引擎通过对象服务读取字段。成功时将结果写入目标寄存器，失败时保留异常类型和消息。
 
 新增一种对象 / 数组操作：在本模块写实现与单测，两个引擎各加一个适配；用户可见的异常类与消息只写在 `error.rs`。
 

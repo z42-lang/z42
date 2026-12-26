@@ -162,7 +162,7 @@ N > K HashMap），调用方零改动 —— `NameIndex` 的 public API 故意�
 
 ### VCall 指令执行
 
-位置：`src/runtime/crates/z42-interp/src/interp/ops/exec_vcall.rs::vcall`（PIC 命中直调；miss 时调 `exec/ops/vcall.rs::resolve_vcall`）
+站点缓存命中时可直接使用目标，未命中时由 Core 的 `resolve_vcall` 解析。
 
 对象 receiver 的解析（`resolve_vcall` 阶梯第 4 档，伪代码）：
 
@@ -239,7 +239,7 @@ if let Some(&slot) = type_desc.vtable_index.get(method) {
 ### 非 Object receiver 的派发：`primitive_class_name`
 
 `Value` 不是 `Object` 时没有 `TypeDesc` 可查，VM 改用
-`primitive_class_name`（`src/runtime/crates/z42-interp/src/interp/ops/exec_vcall.rs`）把 `Value` 变体映射成
+`primitive_class_name`把 `Value` 变体映射成
 stdlib 类的 FQ 名，再构造 `{class}.{method}` 直查 `func_index`：
 
 ```
@@ -333,124 +333,37 @@ match callee_value {
 两种后端共享：
 - `Module` / `Function` / `Instruction` 数据结构
 - `TypeDesc` / `FieldSlot` / vtable
-- corelib builtin 调度表（`corelib/builtins.rs`）
+- corelib builtin 调度表（`corelib/builtin_registry.rs`）
 - LazyLoader（interp 与 JIT 都经它按需加载依赖 zpkg）
 
 ---
 
 ## JIT↔VM 元数据契约
 
-位置：[`src/runtime/crates/z42-jit/src/jit/compile/vm_interface.rs`](https://github.com/z42-lang/z42/blob/main/src/runtime/crates/z42-jit/src/jit/compile/vm_interface.rs)
+Core 通过 `OptimizingEngineApi` 装配 JIT。编译器读取共享的 `IrFunction` 和 `VmLayout`，
+无需依赖 Core 内部的 Rust 元数据类型。
 
-`pub trait JitVm` 是 JIT 后端对 metadata 模块的**只读契约** ——
-codifies "JIT 编译期需要从 module 拿到什么"，与 helper 运行期通过
-`*const Module` raw pointer 拿到的具体字段访问分离。surface 是 4
-个方法：
-
-```rust
-pub trait JitVm {
-    fn functions(&self) -> &[Function];
-    fn string_pool(&self) -> &[String];
-    fn module_name(&self) -> &str;
-    fn type_lookup(&self, class_name: &str) -> Option<&Arc<TypeDesc>>;
-}
-impl JitVm for Module { ... }   // 默认实现
-```
-
-### 为什么只是契约 codification
-
-"translate 只 take `&dyn JitVm`，不
-import metadata 内部类型；helpers/* 同样走 trait"这一**完整愿景**受两点结构性约束：
-
-1. **translate 必须看见 `Instruction` enum**：近 70 个 arm 的模式匹配是 JIT 的
-   输入语言形态。把 IR 藏在 trait 后等于丢弃 visitor pattern 的编译期穷举性
-2. **helpers 通过 `*const Module` raw pointer 访问 Module**（extern "C" ABI
-   约束）：raw pointer 必须指向具体 sized 类型。`*const dyn JitVm` 是 fat
-   pointer，会破坏 Cranelift 生成代码对 helpers 的 ABI 调用
-
-现状：
-- **define + impl on Module**：codify "JIT compile-time 需要哪些 module 读"
-- **`jit::run` 走 trait method**：`module.functions()` /
-  `module.module_name()` 等替代直接字段访问
-- **helper 暂无 trait 消费者**：`jit_obj_new` 的类 / 构造器解析与 interp 共用
-  `exec::ops::obj_new`，不经 `type_lookup`；raw pointer 不变
-- **签名保持具体类型**：`jit::compile::state::install(vm, &Module)`；`JitRuntime.module:
-  *const Module` 是具体类型
-
-### 待办
-
-- 把余下 9 个 helper 全迁到 trait method
-- 探索 `install<M: JitVm + ?Sized>(vm, module: &M)` generic 化（前提：解决
-  helper 端的 raw pointer ABI 问题，可能需要 type-erased dispatch table）
-- 远期 AOT 后端通过另一个 `JitVm` impl 接入相同 contract
-
-### Mockability
-
-具体 ROI：单元测试可以构造一个 minimal `MockMetadata` struct
-（只实现 trait 关心的 4 个方法）而不必拼装整个 `Module`。
-`vm_interface_tests.rs` 包含一个 `MockMetadata` 示例，覆盖
-`&dyn JitVm` dyn-dispatch 调用。
+运行时 helper 通过 `ServiceLocator` 取得帧、对象、数组、结构体、派发和代码生成服务。
+需要 VM 状态的操作交给这些服务，纯标量运算则直接使用共享规则。
+这样静态链接和动态加载的引擎可使用相同的 C ABI。
 
 ---
 
 ## JIT/EE helper 边界
 
-位置：`src/runtime/crates/z42-jit/src/jit/helpers/`
+生成的机器码通过 helper 执行对象构造、虚调用、异常处理等操作。绑定时必须让地址、导入签名和调用点三者一致。
 
-**问题**: JIT-compiled native code 需要回调 VM 完成所有非纯算术操作（构造对象、字符串、调度虚方法、读静态字段、抛/捕异常等）。这些回调被称为 "helper"，每个是一个 `#[no_mangle] pub unsafe extern "C" fn jit_xxx(...)`。Cranelift 通过 symbol-by-name 解析（`JITBuilder::symbol(name, ptr)`）让生成的 native code 调到 helper。
+1. `helper_symbols` 收集引擎本地函数地址。部分操作直接绑定域服务的函数指针，避免额外转发。
+2. `register_symbol_span` 将名称和地址交给 Cranelift 的 `JITBuilder`。
+3. `declare_imports` 声明参数和返回类型。翻译器使用 `HelperIds` 中的函数标识生成调用。
 
-**要求**: 单一改动点。加新 helper 不能让人在 3 个文件里同步签名（容易漂移）。
-
-**结构**: 三个职责文件 + 按 `Instruction` 类别拆的 helper 子文件:
-
-```
-jit/helpers/
-├── mod.rs        — 共享工具（vm_ctx_ref / jit_rt / jit_module / set_exception / 数值 helper）+
-│                   VM_JIT_INTERFACE_VERSION
-├── registry.rs   — 中央注册表（单一真相源）
-│                   ├── HelperIds {fields...}     ← 一字段一 FuncId
-│                   ├── register_symbols(builder) ← 给 JITBuilder 绑名→指针
-│                   └── declare_imports(jit) -> HelperIds
-│                                                 ← 给 JITModule 声明签名
-├── value.rs      — Const* / Copy / 字符串 / get_bool
-├── arith.rs      — 算术 / 比较 / 逻辑 / 一元 / 位运算
-├── control.rs    — throw / install_catch / match_catch_type
-├── call.rs       — jit_call / jit_builtin
-├── array.rs      — Array*
-├── object.rs     — ObjNew / IsInstance / AsCast / Static* / default_of
-├── object_field.rs — FieldGet / FieldSet
-├── struct_ops.rs — struct 值类型指令（桥接共享 struct_arena）
-├── vcall.rs      — 虚调用调用侧（PIC 命中 → 编译入口；miss → 共享 resolve_vcall → 编译入口或 interp 回退）
-└── closure.rs    — load_fn / mk_clos / call_indirect
-```
-
-**与 `interp/ops/exec_*.rs` 命名对称**: 加新 IR 指令时，interp 与 JIT 改的文件名一一对应（`exec_value.rs` ↔ `helpers/value.rs`），认知负担最小。
-
-**消费者**:
-- `jit/compile/mod.rs::LazyCompiler::setup` 调 `helpers::register_symbols(&mut jit_builder)` 与 `helpers::declare_imports(&mut jit)` 各一次
-- `jit/translate/mod.rs` 通过 `pub use super::helpers::HelperIds;` 重导，逐函数翻译时消费 `HelperIds`
-
-**新增 helper 改 2 处**:
-1. `helpers/<category>.rs` 添加 `pub unsafe extern "C" fn jit_xxx(...)` 函数体
-2. `helpers/registry.rs` 添加:
-   - `HelperIds.xxx: FuncId` 字段
-   - `register_symbols` 中 `reg!("jit_xxx", category::jit_xxx);` 行
-   - `declare_imports` 返回的 `HelperIds {...}` 中 `xxx: decl!("jit_xxx", [params...], [returns...]);` 行
-
-`mod.rs` 与 `translate/` 都不需要知道 helper 列表。
-
-**`VM_JIT_INTERFACE_VERSION: u32 = 1` 作为 hook**: 当前没有运行时校验消费者——单一 JITModule 实现，bump 这个常量当 helper 集合或签名变化时即可。未来若引入第二个 JIT 后端（LLVM / wasm）或多版本 tier-up，启动时校验该值与编译期版本是否兼容，避免 cross-version helper 错配。属于"边界形式化"目标，**不引入校验代码避免过度设计**，留 hook 即可。
-
-**为什么不引入 trait**: trait object dispatch 会带来间接调用开销，违背 zero-cost helper 设计；且 helper 已经走 cranelift symbol 解析机制（按名解析），用 trait 反而绕路。保留 `extern "C"` 直调零开销，仅在边界**形态**上做形式化（HelperIds + registry），不动**调用机制**。
-
-**与 CoreCLR `ICorJitInfo` 对照**: CoreCLR 的 JIT/EE 边界是 callback-based vtable（`ICorJitInfo` 含 ~100 callback），versioned via GUID。z42 当前 ~70 helper、单实现、symbol-by-name 解析——比 ICorJitInfo 简洁但同方向（"单一边界 + 版本号"）。等需要支持多 JIT 后端时再考虑升级到 vtable 形态。
+新增 helper 时要同时核对服务约定、符号绑定和导入签名。只添加函数体不会自动建立导入。
 
 ---
 
 ## JIT type specialization
 
-位置：`src/runtime/crates/z42-jit/src/jit/translate/`（`emit_int.rs` / `emit_fc.rs` / `predicates.rs`）的 `emit_i64_binop` / `emit_i64_cmp` /
-`emit_bool_binop` / `emit_bool_not` / `emit_const_*` + `is_*_typed` 谓词。
+翻译器根据寄存器类型选择整数、浮点或布尔指令。
 依赖：`Function.reg_types: Box<[IrType]>`（来自 zbc REGT section）+
 `Value` enum 锁布局（`#[repr(C, u8)]`，16 B，tag@0、payload@8，pinned by
 `object::tests::value_*_payload_at_offset_8` 与 `size_of::<Value>() == 16` 编译期断言）。
@@ -645,13 +558,13 @@ id 永不复用，所以它也是比地址更稳的缓存键：描述符释放�
 
 ## builtin 查询与调用
 
-位置：纯目录在 `metadata/builtins.rs`，调用在 `exec/call/builtins.rs`，provider 装配在 `corelib/builtins.rs`，实现由 corelib 与 interop 提供。
+位置：纯目录在 `metadata/builtins.rs`，调用在 `exec/call/builtins.rs`，provider 装配在 `corelib/builtin_registry.rs`，实现由 corelib 与 interop 提供。
 
 `Builtin` IR 指令在 interp / JIT 都经 `BuiltinId`（加载期由当前 VM 的 `BuiltinCatalog::id_of` 解析）索引 host 经 interop 注册各提供方后生成的执行表分发（`invoke_builtin`，实参原地从寄存器读；只握着实参切片的调用方用按名入口 `exec_builtin(name, args)`）。ABI 与错误模型见 [native ABI §6](native-abi.md)。
 builtin 按功能分 submodule：`string.rs` / `io.rs` / `math.rs` / `fs.rs` 等，详见 `src/runtime/src/corelib/README.md`。
 
 **新增 builtin 三处同改（强制规则）**：
 1. `corelib/<module>.rs` — 实现
-2. `corelib/builtins.rs` — 新 provider 模块在 TYPED 登记 DESCS；目录从同一表派生，ID 为本次运行的数组下标
+2. `corelib/builtin_registry.rs` — 新 provider 模块在 TYPED 登记 DESCS；目录从同一表派生，ID 为本次运行的数组下标
 3. stdlib 中对应的 `[Native("__name")]` 声明 — 类型签名（`native_decl_tests.rs` 对账）
 
