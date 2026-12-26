@@ -33,7 +33,7 @@
 | `src/Http/SseReader.z42` / `SseWriter.z42` | `SseReader` / `SseEvent` / `SseWriter` | 逐条读写服务器发送事件。服务端用 `HttpServerContext.SendEventStream`，客户端用 `SendStreaming` 和 `HttpResponse.OpenEventStream` |
 | `src/Http/_HttpChunkWriter.z42` | internal | 上传、流式响应与 SSE 共用的 HTTP 分块写入器 |
 | `src/Http/_HttpDigestAuth.z42` / `_HttpResponseParser.z42` / `_HttpRedirect.z42` / `_HttpRequestParser.z42` / `_HttpBodyStream.z42` | internal | Digest 认证、客户端响应解析、重定向单跳构造、服务端请求与流式 body 解析 |
-| `src/Http/HttpException.z42` / `HttpProtocolException.z42` | 异常 | HTTP 基类异常 / wire format 违规 |
+| `src/Http/HttpException.z42` / `HttpProtocolException.z42` / `HttpResponseTooLargeException.z42` | 异常 | HTTP 基类、协议错误与响应正文超限。用 `SetMaxEncodedBodyBytes` 限制解压前的正文，用 `SetMaxDecompressedBodyBytes` 限制 gzip 和 br 自动解压输出。两项默认均不限，流式与未解压响应仅适用前者 |
 | `src/WebSockets/WebSocketClient.z42` / `WebSocketServer.z42` / `WebSocketConnection.z42` | RFC 6455 全双工客户端 / 服务端 / 连接句柄 | 读写分离全双工收发、CSPRNG 掩码、分片重组、`ws://` 与 `wss://`（`BindTls`） |
 | `src/WebSockets/WebSocketMessage.z42` / `WebSocketMessageType.z42` / `WebSocketState.z42` | 消息 / opcode 常量 / 状态常量 | `IsText` / `IsBinary` / `IsClose` / `AsString` 等 |
 | `src/WebSockets/_FrameCodec.z42` | internal | 异步 RFC 6455 §5 帧编解码（支持服务端解掩码客户端帧与 per-message-deflate） |

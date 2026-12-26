@@ -35,19 +35,24 @@ internal static class _HttpResponseParser {
         return new _HttpResponseHead(statusCode, reason, headers, lr);
     }
 
-    internal static HttpResponse ReadBuffered(Stream stream, string requestMethod) {
+    internal static HttpResponse ReadBuffered(Stream stream, string requestMethod, int maxBytes) {
         _HttpResponseHead head = _HttpResponseParser.ReadHead(stream);
         HttpHeaders headers = head.Headers;
         if (_HttpResponseParser.HasNoBody(requestMethod, head.StatusCode)) {
             return new HttpResponse(head.StatusCode, head.ReasonPhrase, headers, new byte[0]);
         }
-        _LineReader lr = head.Reader;
-        string te = headers.Get("Transfer-Encoding");
-        byte[] body;
+        // 连接仍由 HttpClient 回收或关闭。
+        using var input = _HttpResponseParser.OpenBody(null, stream, head, maxBytes);
+        return new HttpResponse(head.StatusCode, head.ReasonPhrase, headers, input.ReadBuffered());
+    }
+
+    internal static _HttpBodyStream OpenBody(IDisposable owner, Stream stream, _HttpResponseHead head, int maxBytes) {
+        string te = head.Headers.Get("Transfer-Encoding");
+        _HttpBodyStream input;
         if (te != null && HttpHeaders.EqualsIgnoreCase(te, "chunked")) {
-            body = _HttpResponseParser._readChunkedBody(stream, lr);
+            input = _HttpBodyStream.OfChunked(owner, stream, head.Reader);
         } else {
-            string cl = headers.Get("Content-Length");
+            string cl = head.Headers.Get("Content-Length");
             if (cl != null) {
                 int len;
                 try {
@@ -58,12 +63,13 @@ internal static class _HttpResponseParser {
                 if (len < 0) {
                     throw new HttpProtocolException("negative Content-Length");
                 }
-                body = _HttpResponseParser._readExactly(stream, lr, len);
-            } else {
-                body = _HttpResponseParser._readToEnd(stream, lr);
+                if (maxBytes >= 0 && len > maxBytes) throw new HttpResponseTooLargeException();
+                return _HttpBodyStream.OfLength(owner, stream, head.Reader, len);
             }
+            input = _HttpBodyStream.OfEof(owner, stream, head.Reader);
         }
-        return new HttpResponse(head.StatusCode, head.ReasonPhrase, headers, body);
+        input.SetBudget(maxBytes);
+        return input;
     }
 
     internal static bool HasNoBody(string requestMethod, int statusCode) {
@@ -90,77 +96,6 @@ internal static class _HttpResponseParser {
             headers.Add(name, value);
         }
         return headers;
-    }
-
-    private static byte[] _readChunkedBody(Stream stream, _LineReader lr) {
-        byte[] body = new byte[4096];
-        int used = 0;
-        while (true) {
-            string sizeLine = lr.ReadLine();
-            if (sizeLine == null) {
-                throw new HttpProtocolException("unexpected EOF in chunked body");
-            }
-            int semi = _HttpResponseParser._indexOfChar(sizeLine, ';', 0);
-            string sizeStr = semi < 0 ? sizeLine : _HttpResponseParser._substring(sizeLine, 0, semi);
-            int size = _HttpResponseParser._parseHex(sizeStr);
-            if (size < 0) {
-                throw new HttpProtocolException("invalid chunk size: '" + sizeStr + "'");
-            }
-            if (size == 0) {
-                while (true) {
-                    string t = lr.ReadLine();
-                    if (t == null || t.Length == 0) break;
-                }
-                break;
-            }
-            while (used + size > body.Length) {
-                int newCap = body.Length * 2;
-                if (newCap < used + size) newCap = used + size;
-                byte[] grown = new byte[newCap];
-                Array.CopyRange(body, 0, grown, 0, used);
-                body = grown;
-            }
-            byte[] chunk = _HttpResponseParser._readExactly(stream, lr, size);
-            Array.CopyRange(chunk, 0, body, used, size);
-            used = used + size;
-            lr.ReadLine();
-        }
-        byte[] result = new byte[used];
-        if (used > 0) { Array.CopyRange(body, 0, result, 0, used); }
-        return result;
-    }
-
-    private static byte[] _readExactly(Stream stream, _LineReader lr, int n) {
-        if (n == 0) return new byte[0];
-        byte[] buf = new byte[n];
-        int filled = lr.DrainBuffered(buf, 0, n);
-        while (filled < n) {
-            int got = stream.Read(buf, filled, n - filled);
-            if (got == 0) {
-                throw new HttpProtocolException(
-                    "unexpected EOF: needed " + Int32.ToString(n) + " bytes, got " + Int32.ToString(filled));
-            }
-            filled = filled + got;
-        }
-        return buf;
-    }
-
-    private static byte[] _readToEnd(Stream stream, _LineReader lr) {
-        byte[] buf = new byte[4096];
-        int filled = lr.DrainBuffered(buf, 0, buf.Length);
-        while (true) {
-            if (filled == buf.Length) {
-                byte[] grown = new byte[buf.Length * 2];
-                Array.CopyRange(buf, 0, grown, 0, buf.Length);
-                buf = grown;
-            }
-            int got = stream.Read(buf, filled, buf.Length - filled);
-            if (got == 0) break;
-            filled = filled + got;
-        }
-        byte[] result = new byte[filled];
-        if (filled > 0) { Array.CopyRange(buf, 0, result, 0, filled); }
-        return result;
     }
 
     private static int _indexOfChar(string s, char c, int start) {
@@ -198,23 +133,6 @@ internal static class _HttpResponseParser {
         return _HttpResponseParser._substring(s, start, end);
     }
 
-    private static int _parseHex(string s) {
-        if (s == null || s.Length == 0) return -1;
-        long result = 0;
-        int i = 0;
-        while (i < s.Length) {
-            int ch = (int)s.CharAt(i);
-            int digit;
-            if (ch >= 48 && ch <= 57) { digit = ch - 48; }
-            else if (ch >= 97 && ch <= 102) { digit = ch - 97 + 10; }
-            else if (ch >= 65 && ch <= 70) { digit = ch - 65 + 10; }
-            else { return -1; }
-            result = result * 16 + (long)digit;
-            if (result > 2147483647L) { return -1; }
-            i = i + 1;
-        }
-        return (int)result;
-    }
 }
 
 /// 响应头解析结果载体（内部）。
