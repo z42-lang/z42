@@ -674,23 +674,47 @@ pub(crate) fn str_copy_utf8(s: &str, source_byte_index: i64, destination: crate:
     Ok(())
 }
 
+fn alloc_validated_utf8(ctx: &VmContext, bytes: &[u8]) -> Result<Str, BuiltinError> {
+    if bytes.is_ascii() {
+        // SAFETY: Every ASCII byte (< 0x80) is valid UTF-8 and known ASCII.
+        let text = unsafe { std::str::from_utf8_unchecked(bytes) };
+        return Ok(ctx.heap().alloc_str_known_ascii(text, true));
+    }
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| BuiltinError::Format("invalid UTF-8 byte sequence".into()))?;
+    unsafe {
+        ctx.heap().try_alloc_str_with(text.len(), Some(false), |dst| {
+            dst.copy_from_slice(text.as_bytes());
+        })
+    }
+    .ok_or_else(|| BuiltinError::Internal("string payload exceeds u32::MAX block limit".into()))
+}
+
 pub(crate) fn str_from_utf8(
     ctx: &VmContext, source: crate::object::ArrRef, offset: i64, count: i64,
 ) -> Result<Str, BuiltinError> {
+    const STACK_LIMIT: usize = 256;
     let src = source.borrow();
     let range = utf8_range(offset, count, src.len())?;
     if src.mode() != crate::object::ArrayMode::Bytes {
         return Err(BuiltinError::InvalidCast("source must be a byte[]".into()));
     }
-    if range.is_empty() {
+    let len = range.len();
+    if len == 0 {
         return Ok(ctx.heap().alloc_str_known_ascii("", true));
     }
-    let bytes = src.byte_range(range.start, range.len())
+    if len <= STACK_LIMIT {
+        let mut stack = [0u8; STACK_LIMIT];
+        let slice = &mut stack[..len];
+        if !src.copy_byte_range(range.start, slice) {
+            return Err(BuiltinError::Internal("validated UTF-8 source range changed".into()));
+        }
+        return alloc_validated_utf8(ctx, slice);
+    }
+    let bytes = src.byte_range(range.start, len)
         .ok_or_else(|| BuiltinError::Internal("validated UTF-8 source range changed".into()))?;
     // Validate and construct from the SAME owned snapshot; a second read would race a writer.
-    let text = std::str::from_utf8(&bytes)
-        .map_err(|_| BuiltinError::Format("invalid UTF-8 byte sequence".into()))?;
-    Ok(ctx.heap().alloc_str(text))
+    alloc_validated_utf8(ctx, &bytes)
 }
 
 #[cfg(test)]
