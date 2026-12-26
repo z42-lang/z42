@@ -72,6 +72,19 @@ void Main() {
     Assert.Equal("Array[1]", path[2]);
     Assert.Equal("Std.Runtime.AssemblyLoadContext", path[3]);
     Assert.Equal("Context", path[4]);
+    var report = AssemblyLoadContext.GetUnloadReport(kept);
+    var steps = report.Paths[0].Steps;
+    Assert.Equal("Demo.Holder", steps[0].TypeName);
+    Assert.Equal("Saved", steps[0].FieldName);
+    Assert.Equal("Demo.Holder", steps[1].TypeName);
+    Assert.Equal("Items", steps[1].FieldName);
+    Assert.Equal(-1L, steps[1].ArrayIndex);
+    Assert.Equal("Array[1]", steps[2].Name);
+    Assert.Equal(1L, steps[2].ArrayIndex);
+    Assert.Equal("", steps[2].FieldName);
+    Assert.Equal("Std.Runtime.AssemblyLoadContext", steps[3].TypeName);
+    Assert.Equal("", steps[3].FieldName);
+    Assert.Equal(-1L, steps[3].ArrayIndex);
     Assert.Equal("Truncated", AssemblyLoadContext.GetUnloadPath(kept, 1)[0]);
     bool rejected = false;
     try {
@@ -84,4 +97,5 @@ void Main() {
     GC.ForceCollect();
     Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(kept));
     Assert.Equal("Context", path[4]);
+    Assert.Equal(1L, report.Paths[0].Steps[2].ArrayIndex);
 }

@@ -285,6 +285,9 @@ void test_private_static_references() {
             var owner = step.Source;
             if (owner != null && step.Kind == "StaticField") {
                 Assert.Equal("PrivateDemo.Entry.last", step.Name);
+                Assert.Equal("PrivateDemo.Entry", step.TypeName);
+                Assert.Equal("last", step.FieldName);
+                Assert.Equal(-1L, step.ArrayIndex);
                 Assert.Equal(pair.First, owner.ContextId);
                 Assert.Equal("same", owner.ContextName);
                 Assert.Null(step.Target);
@@ -431,6 +434,9 @@ void _releaseClosedStatics(StaticPair pair) {
         GC.ForceCollect();
         string[] path = AssemblyLoadContext.GetUnloadPath(pair.Second);
         Assert.True(path[0].Contains("StaticField PrivateClosed.Box<int>.Saved"));
+        var root = AssemblyLoadContext.GetUnloadReport(pair.Second).Paths[0].Steps[0];
+        Assert.Equal("PrivateClosed.Box<int>", root.TypeName);
+        Assert.Equal("Saved", root.FieldName);
         _clearClosedStatic(pair.Owner);
         GC.ForceCollect();
         Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(pair.Second));

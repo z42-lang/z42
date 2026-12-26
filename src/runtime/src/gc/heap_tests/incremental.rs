@@ -223,12 +223,15 @@ fn run_weak_read(read_during_mark: bool) -> bool {
 
     heap.open_major_cycle();
     heap.snapshot_roots_into_mark_queue();
+    // A diagnostic identity check alone must not shade the target in the control case.
+    assert!(heap.weak_target_address(&weak_x).is_some());
     let revived = if read_during_mark { heap.upgrade_weak(&weak_x) } else { None };
     heap.drain_mark_queue();
     heap.close_major_marking();
     heap.sweep_phase();
 
     let alive = is_alive(&heap, &weak_x);
+    assert_eq!(heap.weak_target_address(&weak_x).is_some(), alive);
     std::mem::forget(revived);
     alive
 }

@@ -154,6 +154,11 @@ fn unload_paths_follow_shared_children_from_independent_roots() {
     ]);
     assert_eq!(unload_paths(&ctx, id, 1, 2), ["Truncated"]);
     assert_eq!(unload_paths(&ctx, id, 100, 1)[1], "Truncated");
+    let report = crate::diagnostics::unload_report(&ctx, id, 100, 2);
+    let mut indices: Vec<_> = report.groups.iter().map(|g| g.tail[0].array_index()).collect();
+    indices.sort_unstable();
+    assert_eq!(indices, [0, 1]);
+    assert!(report.groups.iter().all(|g| g.tail[1].array_index() == 0));
     ctx.heap().unpin_root(a);
     assert_eq!(unload_paths(&ctx, id, 100, 2), [paths[1].clone()]);
     ctx.heap().unpin_root(b);
