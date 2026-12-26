@@ -92,7 +92,8 @@ void test_write_packed_header() {
     Assert.Equal("Demo.Main", z.Entry);               // exe 自动检测
     string hex = ZpkgWriter.WritePacked(z, false).ToHex();
     // Header layout: "ZPK\0" magic | major u16 LE | minor u16 LE | flags u16 LE
-    // | secCount u32 LE. secCount 6 since drop-tsig-expt removed the EXPT section.
+    // | secCount u32 LE. This packed fixture has four shared sections plus
+    // SIGS, MODS and RMET, with neither IMPL nor PLGS.
     //
     // The version fields are DERIVED from ZpkgWriter.Major/.Minor, never spelled
     // out: this assertion carried the literal minor 0x21 (33) while the format had
@@ -104,7 +105,7 @@ void test_write_packed_header() {
     Assert.Equal(_hexU16le(ZpkgWriter.Major), hex.Substring(8, 4));   // major
     Assert.Equal(_hexU16le(ZpkgWriter.Minor), hex.Substring(12, 4));  // minor
     Assert.Equal("0300", hex.Substring(16, 4));                        // flags Packed|Exe
-    Assert.Equal("06000000", hex.Substring(20, 8));                    // secCount
+    Assert.Equal("07000000", hex.Substring(20, 8));                    // secCount
 }
 
 
@@ -485,7 +486,9 @@ void test_packed_and_indexed_share_header_and_metadata_order() {
     }
     Assert.Equal("SIGS", packed.Sections[4].Tag);
     Assert.Equal("MODS", packed.Sections[5].Tag);
+    Assert.Equal("RMET", packed.Sections[6].Tag);
     Assert.Equal("FILE", indexed.Sections[4].Tag);
+    Assert.False(indexed.HasSection("RMET"));
 }
 
 [Test]
