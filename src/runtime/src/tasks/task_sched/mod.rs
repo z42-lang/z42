@@ -58,6 +58,7 @@ pub(crate) struct TaskRuntime {
     timers: Arc<TimerDriver>,
     fired_callbacks: Mutex<VecDeque<i64>>,
     has_fired_callbacks: std::sync::atomic::AtomicBool,
+    self_weak: std::sync::OnceLock<Weak<TaskRuntime>>,
 }
 
 impl Default for TaskRuntime {
@@ -82,6 +83,9 @@ impl TimerTarget for TaskRuntime {
             }
             TimerAction::CancelNode { node_id } => {
                 self.cancel_node_cascade(node_id);
+            }
+            TimerAction::CompleteDelayTask { task_id } => {
+                self.settle_delay_task(task_id, TASK_COMPLETED);
             }
         }
     }
@@ -114,6 +118,7 @@ impl TaskRuntime {
             timers,
             fired_callbacks: Mutex::new(VecDeque::new()),
             has_fired_callbacks: std::sync::atomic::AtomicBool::new(false),
+            self_weak: std::sync::OnceLock::new(),
         }
     }
 
@@ -384,6 +389,7 @@ impl TaskRuntime {
         callable: &Value,
         detached: bool,
     ) -> Result<i64, BuiltinError> {
+        let _ = self.self_weak.set(Arc::downgrade(self));
         let Value::Object(task_obj) = task_val else {
             return Err(BuiltinError::Argument(
                 "__task_spawn: expected Task object".to_string(),
@@ -394,9 +400,13 @@ impl TaskRuntime {
             Value::Closure(c) => {
                 let data = crate::object::closure_data_of(c);
                 let env = data.env;
-                let len = env.borrow().len();
-                // Keep snapshot semantics. Only read frozen captures during initialization.
-                let frozen = ArrayObject::alloc_frozen_from(heap, len, |i| env.borrow().get_boxed(i));
+                let frozen = if env.borrow().is_frozen() {
+                    Value::Array(env)
+                } else {
+                    let len = env.borrow().len();
+                    // Keep snapshot semantics. Only read frozen captures during initialization.
+                    ArrayObject::alloc_frozen_from(heap, len, |i| env.borrow().get_boxed(i))
+                };
                 (data.fn_id.0, Some(heap.pin_persistent_root(frozen)))
             }
             other => {
@@ -411,14 +421,18 @@ impl TaskRuntime {
 
         let parent_cancel = if scope_id != 0 {
             self.scopes.cancel_node(scope_id)
-                .unwrap_or_else(|| self.current_cancel_node(exec))
+                .unwrap_or_else(|| self.ensure_current_cancel_node(exec))
         } else if detached {
             0
         } else {
-            self.current_cancel_node(exec)
+            self.ensure_current_cancel_node(exec)
         };
-        let cancel_node_id = self.new_cancel_node_for(exec, parent_cancel);
-        let cancel_requested = self.cancellation.is_canceled(cancel_node_id);
+        let cancel_node_id = if parent_cancel != 0 {
+            self.new_cancel_node_for(exec, parent_cancel)
+        } else {
+            0
+        };
+        let cancel_requested = cancel_node_id != 0 && self.cancellation.is_canceled(cancel_node_id);
         let deadline_ns = if detached {
             0
         } else {
@@ -427,7 +441,9 @@ impl TaskRuntime {
 
         if scope_id != 0 {
             if !self.scopes.attach_child(scope_id) {
-                self.cancellation.release_owner(cancel_node_id);
+                if cancel_node_id != 0 {
+                    self.cancellation.release_owner(cancel_node_id);
+                }
                 if let Some(h) = args_root {
                     heap.unpin_root(h);
                 }
@@ -454,7 +470,9 @@ impl TaskRuntime {
                 completion_order: 0,
                 detached,
                 exception_observed: false,
-                handle_collected: false,
+                // Spawned tasks retire immediately on success (inlining PRESETTLED_SUCCEEDED_ID
+                // onto Task._id) or register a finalizer lazily only on unscoped fault/cancel.
+                handle_collected: true,
                 cancel_requested,
                 completing: false,
                 task_obj_root,
@@ -463,10 +481,63 @@ impl TaskRuntime {
                 streams: Vec::new(),
             },
         );
-        self.track_task_handle(heap, task_val, task_id);
 
         self.schedule_local(exec, task_id);
         Ok(task_id as i64)
+    }
+
+    /// Native timer-backed `Task.Delay(millis)` without allocating a closure, continuation,
+    /// or worker quantum. Returns `false` when an ambient cancellation/deadline requires
+    /// full task-context inheritance.
+    pub(crate) fn delay_task(
+        self: &Arc<Self>,
+        heap: &crate::gc::Heap,
+        exec: &crate::exec::ThreadExecState,
+        task_val: &Value,
+        millis: i64,
+    ) -> Result<bool, BuiltinError> {
+        if self.current_cancel_node(exec) != 0 || self.current_deadline_ns(exec) != 0 {
+            return Ok(false);
+        }
+        let Value::Object(task_obj) = task_val else {
+            return Err(BuiltinError::Argument(
+                "__task_delay_task: expected Task object".to_string(),
+            ));
+        };
+        let task_id = self.alloc_id_for(exec);
+        write_task_field(heap, task_obj, "_id", &Value::I64(task_id as i64));
+
+        self.tasks.insert(
+            task_id,
+            TaskRecord {
+                scope_id: 0,
+                cancel_node_id: 0,
+                active_cancel_node_id: 0,
+                deadline_ns: 0,
+                status: TASK_SUSPENDED,
+                completion_order: 0,
+                detached: false,
+                exception_observed: false,
+                handle_collected: true,
+                cancel_requested: false,
+                completing: false,
+                task_obj_root: None,
+                entry: TaskEntry::DelayTimer { timer_id: 0 },
+                waiters: SmallVec::new(),
+                streams: Vec::new(),
+            },
+        );
+        let deadline_ns = monotonic_ns().saturating_add(millis.saturating_mul(1_000_000));
+        let timer_id = self.schedule_timer(deadline_ns, TimerAction::CompleteDelayTask { task_id });
+        if timer_id == 0 {
+            self.settle_delay_task(task_id, TASK_COMPLETED);
+            write_task_field(heap, task_obj, "_id", &Value::I64(types::PRESETTLED_SUCCEEDED_ID as i64));
+            return Ok(true);
+        }
+        if !self.tasks.attach_delay_timer(task_id, timer_id) {
+            self.timers.cancel(timer_id);
+        }
+        Ok(true)
     }
 
     pub(crate) fn promise_new(
@@ -475,6 +546,7 @@ impl TaskRuntime {
         task_val: &Value,
         worker_owned: bool,
     ) -> Result<i64, BuiltinError> {
+        let _ = self.self_weak.set(Arc::downgrade(self));
         let Value::Object(task_obj) = task_val else {
             return Err(BuiltinError::Argument(
                 "__task_promise_new: expected Task object".to_string(),
@@ -515,6 +587,7 @@ impl TaskRuntime {
         exec: &crate::exec::ThreadExecState,
         task_val: &Value,
     ) -> Result<u64, BuiltinError> {
+        let _ = self.self_weak.set(Arc::downgrade(self));
         let Value::Object(task_obj) = task_val else {
             return Err(BuiltinError::Argument(
                 "__task_run_blocking: expected Task object".to_string(),
@@ -528,7 +601,7 @@ impl TaskRuntime {
             write_task_field(heap, task_obj, "_locals", &locals);
         }
 
-        let parent_cancel = self.current_cancel_node(exec);
+        let parent_cancel = self.ensure_current_cancel_node(exec);
         let cancel_node_id = if parent_cancel != 0 {
             self.new_cancel_node_for(exec, parent_cancel)
         } else {
@@ -549,7 +622,7 @@ impl TaskRuntime {
                 completion_order: 0,
                 detached: false,
                 exception_observed: false,
-                handle_collected: false,
+                handle_collected: true,
                 cancel_requested,
                 completing: false,
                 task_obj_root,
@@ -558,7 +631,6 @@ impl TaskRuntime {
                 streams: Vec::new(),
             },
         );
-        self.track_task_handle(heap, task_val, task_id);
         Ok(task_id)
     }
 
@@ -627,6 +699,22 @@ impl TaskRuntime {
         Ok(self.publish_completion(ctx.heap(), Some(ctx.exec()), claim, Some(target), target_status, val_to_write))
     }
 
+    /// Direct timer-driven settlement for `TaskEntry::DelayTimer` (no Heap access or worker quantum).
+    fn settle_delay_task(&self, task_id: u64, status: u8) {
+        let Some(claim) = self.tasks.claim(task_id, false) else {
+            return;
+        };
+        let Some(task::Published { waiters, streams, .. }) = claim.publish(status) else {
+            return;
+        };
+        for slot_id in streams {
+            self.win_wait_slot_from(None, slot_id, WAIT_READY, 0);
+        }
+        for (slot_id, hint) in waiters {
+            self.notify_task_waiter_from(None, slot_id, hint, status);
+        }
+    }
+
     /// The single winner writes the managed payload before publishing terminal status.
     /// No task shard remains locked during heap access or delivery to waiters.
     fn publish_completion(
@@ -639,14 +727,30 @@ impl TaskRuntime {
         payload: Value,
     ) -> bool {
         let task_id = claim.id;
-        if let Some(target) = target {
+        let retiring_on_success = status == TASK_COMPLETED
+            && self.tasks.with(task_id, |r| r.handle_collected).unwrap_or(false);
+        if let Some(ref target) = target {
             let field = if status == TASK_COMPLETED { "_result" } else { "_exception" };
-            write_task_field(heap, &target, field, &payload);
+            write_task_field(heap, target, field, &payload);
+            if retiring_on_success {
+                write_task_field(heap, target, "_id", &Value::I64(types::PRESETTLED_SUCCEEDED_ID as i64));
+            }
+        }
+        // Cold path: fault/cancel on a finalizer-free task attaches a GC finalizer lazily so
+        // exact status and first-observer tracking stay intact until handle collection.
+        if status != TASK_COMPLETED && self.tasks.mark_needs_finalizer(task_id) {
+            if let (Some(target_ref), Some(rt_arc)) =
+                (target.as_ref(), self.self_weak.get().and_then(Weak::upgrade))
+            {
+                rt_arc.track_task_handle(heap, &Value::Object(ObjRef::clone(target_ref)), task_id);
+            }
         }
         let Some(task::Published { root, waiters, streams, scope_id, detached, cancel_node_id }) = claim.publish(status) else {
             return false;
         };
-        self.cancellation.release_owner(cancel_node_id);
+        if cancel_node_id != 0 {
+            self.cancellation.release_owner(cancel_node_id);
+        }
         if detached {
             self.active_detached.fetch_sub(1, Ordering::AcqRel);
         }
@@ -667,9 +771,42 @@ impl TaskRuntime {
     }
 
     pub(crate) fn cancel_single_task(&self, task_id: u64) {
-        let nid = self.tasks.request_cancel(task_id);
+        let (nid, parked_slot, delay_timer) = self.tasks.request_cancel(task_id);
+        if delay_timer != 0 {
+            self.timers.cancel(delay_timer);
+            self.settle_delay_task(task_id, TASK_CANCELED);
+            return;
+        }
         if nid != 0 {
             self.cancel_node_cascade(nid);
+        } else if parked_slot != 0 {
+            self.win_wait_slot(parked_slot, WAIT_CANCELED, 0);
+        }
+    }
+
+    pub(crate) fn cancel_task_obj(
+        &self,
+        heap: &crate::gc::Heap,
+        exec: &crate::exec::ThreadExecState,
+        task_val: &Value,
+    ) {
+        let Ok((target, task_id)) = Self::extract_task(task_val) else {
+            return;
+        };
+        if task_id == 0 || presettled_status(task_id).is_some() {
+            return;
+        }
+        let (nid, parked_slot, delay_timer) = self.tasks.request_cancel(task_id);
+        if delay_timer != 0 {
+            self.timers.cancel(delay_timer);
+            write_task_field(heap, &target, "_id", &Value::I64(types::PRESETTLED_CANCELED_ID as i64));
+            self.settle_delay_task(task_id, TASK_CANCELED);
+            return;
+        }
+        if nid != 0 {
+            self.cancel_node_cascade_sync(exec, nid);
+        } else if parked_slot != 0 {
+            self.win_wait_slot_from(Some(exec), parked_slot, WAIT_CANCELED, 0);
         }
     }
 
@@ -678,9 +815,16 @@ impl TaskRuntime {
         exec: &crate::exec::ThreadExecState,
         task_id: u64,
     ) {
-        let nid = self.tasks.request_cancel(task_id);
+        let (nid, parked_slot, delay_timer) = self.tasks.request_cancel(task_id);
+        if delay_timer != 0 {
+            self.timers.cancel(delay_timer);
+            self.settle_delay_task(task_id, TASK_CANCELED);
+            return;
+        }
         if nid != 0 {
             self.cancel_node_cascade_sync(exec, nid);
+        } else if parked_slot != 0 {
+            self.win_wait_slot_from(Some(exec), parked_slot, WAIT_CANCELED, 0);
         }
     }
 

@@ -1125,3 +1125,77 @@ fn seven_state_task_fsm_and_presettled_sentinels() {
     }
     assert_eq!(rt.task_status(tid), TASK_COMPLETED as i32);
 }
+
+#[test]
+fn native_delay_task_completes_and_cancels_without_worker_quantum() {
+    use super::types::{
+        PRESETTLED_CANCELED_ID, PRESETTLED_SUCCEEDED_ID, TASK_CANCELED, TASK_COMPLETED,
+        TASK_SUSPENDED,
+    };
+
+    let ctx = crate::vm::VmContext::new();
+    let rt = &ctx.core().exec().task_runtime;
+
+    // Long delay parks as a DelayTimer task and can be canceled cleanly.
+    let cancel_task = task_fixture(&ctx, 0);
+    let _p1 = ctx.heap().pin_all([cancel_task]);
+    assert!(rt.delay_task(ctx.heap(), ctx.exec(), &cancel_task, 60_000).unwrap());
+    let (_, cancel_id) = TaskRuntime::extract_task(&cancel_task).unwrap();
+    assert_eq!(rt.task_status(cancel_id), TASK_SUSPENDED as i32);
+    rt.cancel_task_obj(ctx.heap(), ctx.exec(), &cancel_task);
+    let (_, cancel_obj_id) = TaskRuntime::extract_task(&cancel_task).unwrap();
+    assert!(
+        rt.task_status(cancel_id) == TASK_CANCELED as i32
+            || cancel_obj_id == PRESETTLED_CANCELED_ID
+    );
+
+    // Short delay settles directly from the timer thread without any worker pool.
+    let short_task = task_fixture(&ctx, 0);
+    let _p2 = ctx.heap().pin_all([short_task]);
+    assert!(rt.delay_task(ctx.heap(), ctx.exec(), &short_task, 1).unwrap());
+    let (_, short_id) = TaskRuntime::extract_task(&short_task).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let status = rt.task_status(short_id);
+        let (_, obj_id) = TaskRuntime::extract_task(&short_task).unwrap();
+        if status == TASK_COMPLETED as i32 || obj_id == PRESETTLED_SUCCEEDED_ID {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "native delay task did not settle within 2s (status={status}, obj_id={obj_id})"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn lazy_cancel_node_task_wakes_parked_wait_slot_on_cancel() {
+    use crate::object::{tokens::FnId, Value};
+
+    let ctx = crate::vm::VmContext::new();
+    let rt = &ctx.core().exec().task_runtime;
+
+    // Spawned task without an ambient cancel node starts with cancel_node_id == 0.
+    let task = task_fixture(&ctx, 0);
+    let _pin = ctx.heap().pin_all([task]);
+    let tid = rt
+        .spawn_task(ctx.heap(), ctx.exec(), &task, 0, &Value::FuncRef(FnId(1)), false)
+        .unwrap() as u64;
+    let (_, _, cancel_node) = rt.tasks.take_quantum(tid).unwrap();
+    assert_eq!(cancel_node, 0, "leaf task should lazily skip CancelNode allocation");
+
+    // Parking a wait slot on this task and canceling it must wake the slot directly.
+    let slot_id = rt.alloc_id_for(ctx.exec());
+    rt.wait_slots.insert(slot_id, WaitSlot::new(tid, WaitKind::Delay, 0));
+    let cont = ctx.heap().pin_persistent_root(Value::I64(7));
+    assert!(rt.tasks.save_continuation(tid, cont, slot_id, false));
+    assert!(rt.wait_slots.park(slot_id));
+    rt.cancel_single_task(tid);
+    assert!(
+        rt.wait_slots.ready(slot_id),
+        "canceling a task with lazy cancel_node_id == 0 must wake its parked wait slot"
+    );
+    ctx.heap().unpin_root(cont);
+}
+

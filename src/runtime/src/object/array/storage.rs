@@ -418,6 +418,12 @@ impl ArrayObject {
         unsafe { Cells::from_raw(self.elems_ptr(), self.elem_storage_bytes()) }
     }
 
+    /// True iff this array is immutable (`ArrayMode::Frozen`).
+    #[inline]
+    pub(crate) fn is_frozen(&self) -> bool {
+        self.mode() == ArrayMode::Frozen
+    }
+
     /// FROZEN: the elements as `Value`s (written once before publication, read-only after).
     #[inline]
     pub(in crate::object) fn frozen_values(&self) -> &[Value] {

@@ -67,6 +67,10 @@ pub(super) enum TimerAction {
     CancelNode {
         node_id: u64,
     },
+    /// Complete a native timer-backed `Task.Delay(ms)` directly on timer expiry.
+    CompleteDelayTask {
+        task_id: u64,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]

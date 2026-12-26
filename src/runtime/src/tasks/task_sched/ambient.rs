@@ -13,6 +13,31 @@ impl TaskRuntime {
         exec.ambient_cancel_node()
     }
 
+    /// Return the current cancellation node ID, lazily materializing a `CancelNode` on the
+    /// active task if it started with `cancel_node_id == 0`.
+    pub(crate) fn ensure_current_cancel_node(&self, exec: &ThreadExecState) -> u64 {
+        let tid = exec.current_task_id();
+        if tid == 0 {
+            return exec.ambient_cancel_node();
+        }
+        if let Some(existing) = self.tasks.with(tid, |r| r.active_cancel_node_id) {
+            if existing != 0 {
+                return existing;
+            }
+        }
+        let Some((nid, was_canceled)) = self.tasks.ensure_cancel_node(tid, || {
+            let id = self.alloc_id_for(exec);
+            self.cancellation.insert(id, 0);
+            id
+        }) else {
+            return 0;
+        };
+        if was_canceled {
+            self.cancel_node_cascade_sync(exec, nid);
+        }
+        nid
+    }
+
     pub(super) fn current_deadline_ns(&self, exec: &ThreadExecState) -> i64 {
         let tid = exec.current_task_id();
         if tid != 0 {

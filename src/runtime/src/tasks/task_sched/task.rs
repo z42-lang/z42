@@ -130,17 +130,72 @@ impl TaskRegistry {
         }).is_some()
     }
 
-    pub(super) fn request_cancel(&self, id: u64) -> u64 {
+    /// Request cancellation on `id`. Returns `(cancel_node_id, parked_wait_slot_id, delay_timer_id)`.
+    pub(super) fn request_cancel(&self, id: u64) -> (u64, u64, u64) {
         if id == 0 || presettled_status(id).is_some() {
-            return 0;
+            return (0, 0, 0);
         }
         self.records.with_mut(id, |task| {
             if is_terminal_status(task.status) {
-                return 0;
+                return (0, 0, 0);
             }
             task.cancel_requested = true;
-            task.cancel_node_id
-        }).unwrap_or(0)
+            let parked_slot = match task.entry {
+                TaskEntry::Continuation { wait_slot_id, cancel_shielded: false, .. } => wait_slot_id,
+                _ => 0,
+            };
+            let delay_timer = match task.entry {
+                TaskEntry::DelayTimer { timer_id } => timer_id,
+                _ => 0,
+            };
+            (task.cancel_node_id, parked_slot, delay_timer)
+        }).unwrap_or((0, 0, 0))
+    }
+
+    /// Lazily install a `CancelNode` on a task that started with `cancel_node_id == 0`.
+    /// Returns `(node_id, was_already_canceled)`.
+    pub(super) fn ensure_cancel_node(
+        &self,
+        id: u64,
+        alloc_node: impl FnOnce() -> u64,
+    ) -> Option<(u64, bool)> {
+        self.records.with_mut(id, |task| {
+            if task.active_cancel_node_id != 0 {
+                return (task.active_cancel_node_id, false);
+            }
+            let nid = alloc_node();
+            if task.cancel_node_id == 0 {
+                task.cancel_node_id = nid;
+            }
+            task.active_cancel_node_id = nid;
+            (nid, task.cancel_requested)
+        })
+    }
+
+    /// Mark a task record as requiring GC handle finalization before removal
+    /// (used only on the cold unscoped fault/cancel path for finalizer-free spawned tasks).
+    pub(super) fn mark_needs_finalizer(&self, id: u64) -> bool {
+        self.records.with_mut(id, |task| {
+            if task.handle_collected {
+                task.handle_collected = false;
+                true
+            } else {
+                false
+            }
+        }).unwrap_or(false)
+    }
+
+    pub(super) fn attach_delay_timer(&self, id: u64, timer_id: u64) -> bool {
+        self.records.with_mut(id, |task| {
+            if is_terminal_status(task.status) || task.cancel_requested {
+                return false;
+            }
+            if let TaskEntry::DelayTimer { timer_id: slot } = &mut task.entry {
+                *slot = timer_id;
+                return true;
+            }
+            false
+        }).unwrap_or(false)
     }
 
     pub(super) fn push_deadline(&self, id: u64, deadline: i64) -> Option<i64> {
@@ -218,7 +273,7 @@ impl TaskRegistry {
                 queue.state.lock().ready.push_back((1, index));
                 continue;
             }
-            self.records.with_mut(id, |task| {
+            let found = self.records.with_mut(id, |task| {
                 if is_terminal_status(task.status) {
                     queue.state.lock().ready.push_back((task.completion_order, index));
                 } else {
@@ -227,7 +282,11 @@ impl TaskRegistry {
                     }
                     task.streams.push((std::sync::Arc::downgrade(&queue), index));
                 }
-            })?;
+            });
+            if found.is_none() {
+                // Record was already retired upon successful completion.
+                queue.state.lock().ready.push_back((1, index));
+            }
         }
         // Completed before registration and completed during registration can interleave.
         queue.state.lock().ready.make_contiguous().sort_unstable();
