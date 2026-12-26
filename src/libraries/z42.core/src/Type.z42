@@ -28,6 +28,9 @@ public sealed class Type : MemberInfo, IEquatable {
     /// `GetGenericArguments()` 返回它的快照。
     private Type[] __typeArgs;
 
+    // 供 Std.Serialization 挂载格式无关类型计划；随 Type 弱引用生命周期自动随 ALC 卸载回收。
+    internal object _serdePlan;
+
     /// 按全限定名解析 Type（如 `"Demo.Point"`）；未知返回 null。补足 typeof(T) / obj.GetType()
     /// 之外的反射查找路径。
     [Native("__type_get_type")]

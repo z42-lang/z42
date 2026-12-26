@@ -1,0 +1,285 @@
+namespace Std.Json;
+
+using Std.Collections;
+using Std.Reflection;
+using Std.Serialization;
+
+// 单个 JSON 成员的预编译访问描述符：绑定 SerdeMemberPlan + 解析后的 JSON 键名及 UTF-8 字节。
+internal sealed class JsonFieldPlan {
+    internal readonly SerdeMemberPlan Member;
+    internal readonly string JsonKey;
+    internal readonly byte[] KeyUtf8;
+    internal readonly int KeyHash;
+
+    internal JsonFieldPlan(SerdeMemberPlan member, string jsonKey, byte[] keyUtf8, int keyHash) {
+        this.Member = member;
+        this.JsonKey = jsonKey;
+        this.KeyUtf8 = keyUtf8;
+        this.KeyHash = keyHash;
+    }
+}
+
+// 挂载在 SerdeTypePlan.FormatData 上的 JSON 专属预编译计划（随 Type 弱生命周期同 ALC 回收）。
+internal sealed class JsonTypePlan {
+    internal readonly SerdeTypePlan Core;
+    internal readonly int Kind;
+    internal readonly JsonFieldPlan[] AllFields;
+    internal readonly JsonFieldPlan[] Readable;
+    internal readonly bool HasDuplicateReadableKeys;
+    internal readonly bool HasWritableProperty;
+    internal readonly bool HasCustomAttributes;
+    // 紧凑模式预编码前缀字节表：第 0 项为 `{"k0":`，第 i 项为 `,"ki":`。
+    internal readonly byte[] CompactPrefixBuf;
+    internal readonly int[] CompactPrefixOff;
+    internal readonly int[] CompactPrefixLen;
+    // 集合 / 数组预解析元数据，避免每次遍历重复反射查方法。
+    internal readonly Type ElemType;
+    internal readonly int ElemKind;
+    internal readonly Type KeyType;
+    internal readonly bool KeyIsString;
+    internal readonly PropertyInfo CountProp;
+    internal readonly MethodInfo GetItemMethod;
+    internal readonly MethodInfo AddOrSetMethod;
+    internal readonly MethodInfo KeysMethod;
+
+    private JsonTypePlan(SerdeTypePlan core, JsonFieldPlan[] allFields, JsonFieldPlan[] readable,
+                         bool dupKeys, bool hasWritableProp, bool hasCustomAttrs,
+                         byte[] pbuf, int[] poff, int[] plen,
+                         Type elemType, int elemKind, Type keyType, bool keyIsString,
+                         PropertyInfo countProp, MethodInfo getItem, MethodInfo addOrSet, MethodInfo keys) {
+        this.Core = core;
+        this.Kind = core.Kind;
+        this.AllFields = allFields;
+        this.Readable = readable;
+        this.HasDuplicateReadableKeys = dupKeys;
+        this.HasWritableProperty = hasWritableProp;
+        this.HasCustomAttributes = hasCustomAttrs;
+        this.CompactPrefixBuf = pbuf;
+        this.CompactPrefixOff = poff;
+        this.CompactPrefixLen = plen;
+        this.ElemType = elemType;
+        this.ElemKind = elemKind;
+        this.KeyType = keyType;
+        this.KeyIsString = keyIsString;
+        this.CountProp = countProp;
+        this.GetItemMethod = getItem;
+        this.AddOrSetMethod = addOrSet;
+        this.KeysMethod = keys;
+    }
+
+    internal static JsonTypePlan Peek(Type t) {
+        SerdeTypePlan core = SerdeTypePlan.For(t);
+        JsonTypePlan hit = core.FormatData as JsonTypePlan;
+        if (hit != null) { return hit; }
+        JsonTypePlan built = JsonTypePlan._build(core);
+        core.FormatData = built;
+        return built;
+    }
+
+    internal static JsonTypePlan For(Type t) {
+        SerdeTypePlan core = SerdeTypePlan.For(t);
+        JsonTypePlan hit = core.FormatData as JsonTypePlan;
+        if (hit != null) {
+            return hit.HasCustomAttributes ? JsonTypePlan._buildObject(core) : hit;
+        }
+        JsonTypePlan built = JsonTypePlan._build(core);
+        core.FormatData = built;
+        return built;
+    }
+
+    internal static int HashBytes(byte[] bs, int start, int len) {
+        int h = -2128831035;
+        int end = start + len;
+        for (int i = start; i < end; i = i + 1) {
+            h = (h ^ (int)bs[i]) * 16777619;
+        }
+        return h;
+    }
+
+    internal JsonFieldPlan FindWritableByBytes(byte[] bs, int start, int len, int hash) {
+        JsonFieldPlan[] fs = this.AllFields;
+        for (int i = 0; i < fs.Length; i = i + 1) {
+            JsonFieldPlan f = fs[i];
+            if (!f.Member.CanWrite || f.KeyHash != hash) { continue; }
+            byte[] kb = f.KeyUtf8;
+            if (kb == null || kb.Length != len) { continue; }
+            bool match = true;
+            for (int j = 0; j < len; j = j + 1) {
+                if (bs[start + j] != kb[j]) { match = false; break; }
+            }
+            if (match) { return f; }
+        }
+        return null;
+    }
+
+    internal JsonFieldPlan FindWritableByKey(string key) {
+        JsonFieldPlan[] fs = this.AllFields;
+        for (int i = 0; i < fs.Length; i = i + 1) {
+            if (fs[i].Member.CanWrite && fs[i].JsonKey == key) { return fs[i]; }
+        }
+        return null;
+    }
+
+    private static JsonTypePlan _build(SerdeTypePlan core) {
+        Type t = core.TargetType;
+        int kind = core.Kind;
+        if (kind == SerdeKind.Array) {
+            Type et = (Type)t.GetElementType();
+            return new JsonTypePlan(core, new JsonFieldPlan[0], new JsonFieldPlan[0], false, false, false,
+                null, null, null, et, SerdeTypePlan.KindOf(et), null, false, null, null, null, null);
+        }
+        if (kind == SerdeKind.List) {
+            return JsonTypePlan._buildList(core, t);
+        }
+        if (kind == SerdeKind.Dict) {
+            return JsonTypePlan._buildDict(core, t);
+        }
+        if (kind == SerdeKind.Object) {
+            return JsonTypePlan._buildObject(core);
+        }
+        return new JsonTypePlan(core, new JsonFieldPlan[0], new JsonFieldPlan[0], false, false, false,
+            null, null, null, null, SerdeKind.Other, null, false, null, null, null, null);
+    }
+
+    private static JsonTypePlan _buildList(SerdeTypePlan core, Type t) {
+        Type et = JsonReflect.GenericArg(t, 0);
+        PropertyInfo countProp = null;
+        PropertyInfo[] props = t.GetProperties();
+        for (int i = 0; i < props.Length; i = i + 1) {
+            if (props[i].Name == "Count" && props[i].CanRead) { countProp = props[i]; break; }
+        }
+        MethodInfo getItem = JsonReflect.BindMethod(t, "get_Item", new Type[] { typeof(int) });
+        MethodInfo addMethod = JsonReflect.BindMethod(t, "Add", new Type[] { et });
+        return new JsonTypePlan(core, new JsonFieldPlan[0], new JsonFieldPlan[0], false, false, false,
+            null, null, null, et, SerdeTypePlan.KindOf(et), null, false, countProp, getItem, addMethod, null);
+    }
+
+    private static JsonTypePlan _buildDict(SerdeTypePlan core, Type t) {
+        Type kt = JsonReflect.GenericArg(t, 0);
+        Type vt = JsonReflect.GenericArg(t, 1);
+        string kf = kt.FullName;
+        bool kStr = kf == "string" || kf == "Std.String";
+        MethodInfo keysMethod = JsonReflect.BindMethod(t, "Keys", new Type[0]);
+        MethodInfo getItem = JsonReflect.BindMethod(t, "get_Item", new Type[] { kt });
+        MethodInfo setItem = JsonReflect.BindMethod(t, "set_Item", new Type[] { kt, vt });
+        return new JsonTypePlan(core, new JsonFieldPlan[0], new JsonFieldPlan[0], false, false, false,
+            null, null, null, vt, SerdeTypePlan.KindOf(vt), kt, kStr, null, getItem, setItem, keysMethod);
+    }
+
+    private static JsonTypePlan _buildObject(SerdeTypePlan core) {
+        SerdeMemberPlan[] ms = core.Members;
+        JsonFieldPlan[] allBuf = new JsonFieldPlan[ms.Length];
+        JsonFieldPlan[] readBuf = new JsonFieldPlan[ms.Length];
+        int ac = 0;
+        int rc = 0;
+        bool hasWritableProp = false;
+        bool hasCustomAttrs = false;
+        for (int i = 0; i < ms.Length; i = i + 1) {
+            SerdeMemberPlan m = ms[i];
+            string key = "";
+            if (!JsonTypePlan._resolveKey(m.Member, m.Name, ref key, ref hasCustomAttrs)) { continue; }
+            byte[] kb = null;
+            int kh = 0;
+            if (key != null) {
+                int blen = key.ByteLength;
+                kb = new byte[blen];
+                if (blen > 0) { key.CopyUtf8To(0, kb, 0, blen); }
+                kh = JsonTypePlan.HashBytes(kb, 0, blen);
+            }
+            JsonFieldPlan fp = new JsonFieldPlan(m, key, kb, kh);
+            allBuf[ac] = fp;
+            ac = ac + 1;
+            if (m.CanRead) {
+                readBuf[rc] = fp;
+                rc = rc + 1;
+            }
+            if (!m.IsField && m.CanWrite) { hasWritableProp = true; }
+        }
+        JsonFieldPlan[] all = JsonTypePlan._trim(allBuf, ac);
+        JsonFieldPlan[] readable = JsonTypePlan._trim(readBuf, rc);
+        bool dup = JsonTypePlan._hasDuplicatesOrNull(readable);
+        byte[] pbuf = null;
+        int[] poff = null;
+        int[] plen = null;
+        if (!dup && rc > 0) {
+            JsonTypePlan._encodeCompactPrefixes(readable, ref pbuf, ref poff, ref plen);
+        }
+        return new JsonTypePlan(core, all, readable, dup, hasWritableProp, hasCustomAttrs,
+            pbuf, poff, plen, null, SerdeKind.Other, null, false, null, null, null, null);
+    }
+
+    internal static JsonTypePlan ForObject(Type t) {
+        JsonTypePlan plan = JsonTypePlan.For(t);
+        if (plan.HasCustomAttributes) {
+            return JsonTypePlan._buildObject(plan.Core);
+        }
+        return plan;
+    }
+
+    private static void _encodeCompactPrefixes(JsonFieldPlan[] readable, ref byte[] pbuf,
+                                               ref int[] poff, ref int[] plen) {
+        int n = readable.Length;
+        poff = new int[n];
+        plen = new int[n];
+        JsonWriteBuffer tmp = new JsonWriteBuffer(false, n * 16 + 16);
+        int cur = 0;
+        for (int i = 0; i < n; i = i + 1) {
+            poff[i] = cur;
+            tmp.PutByte(i == 0 ? (byte)123 : (byte)44);
+            tmp.PutQuoted(readable[i].JsonKey);
+            tmp.PutByte((byte)58);
+            int next = tmp.FinishUtf8().Length;
+            plen[i] = next - cur;
+            cur = next;
+        }
+        pbuf = tmp.FinishUtf8();
+    }
+
+    private static bool _hasDuplicatesOrNull(JsonFieldPlan[] readable) {
+        int n = readable.Length;
+        for (int i = 0; i < n; i = i + 1) {
+            if (readable[i].JsonKey == null) { return true; }
+        }
+        if (n <= 8) {
+            for (int i = 0; i < n; i = i + 1) {
+                for (int j = 0; j < i; j = j + 1) {
+                    if (readable[j].JsonKey == readable[i].JsonKey) { return true; }
+                }
+            }
+            return false;
+        }
+        HashSet<string> seen = new HashSet<string>();
+        for (int i = 0; i < n; i = i + 1) {
+            if (!seen.Add(readable[i].JsonKey)) { return true; }
+        }
+        return false;
+    }
+
+    private static bool _resolveKey(MemberInfo member, string defaultName, ref string key, ref bool hasCustomAttrs) {
+        Attribute[] attributes = member.GetAttributes();
+        key = defaultName;
+        if (attributes.Length == 0) { return true; }
+        Type ignoreType = typeof(JsonIgnoreAttribute);
+        Type propertyType = typeof(JsonPropertyAttribute);
+        JsonPropertyAttribute property = null;
+        for (int i = 0; i < attributes.Length; i = i + 1) {
+            Attribute attribute = attributes[i];
+            if ((object)attribute == null) { continue; }
+            Type attributeType = attribute.GetType();
+            if (attributeType.Equals(ignoreType)) { return false; }
+            if (attributeType.Equals(propertyType)) {
+                if (property == null) { property = attribute as JsonPropertyAttribute; }
+            } else {
+                hasCustomAttrs = true;
+            }
+        }
+        if (property != null) { key = property.Name; }
+        return true;
+    }
+
+    private static JsonFieldPlan[] _trim(JsonFieldPlan[] src, int n) {
+        JsonFieldPlan[] outArr = new JsonFieldPlan[n];
+        for (int i = 0; i < n; i = i + 1) { outArr[i] = src[i]; }
+        return outArr;
+    }
+}
