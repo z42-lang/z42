@@ -1,5 +1,5 @@
 use super::*;
-use super::dispatch::{flush_safepoint_batch, refill_or_poll_safepoint, ExecEnv, COLD_RETURN};
+use super::dispatch_helpers::{flush_safepoint_batch, refill_or_poll_safepoint, ExecEnv, COLD_RETURN};
 
 impl Program {
     #[allow(clippy::too_many_arguments)]

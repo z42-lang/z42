@@ -1967,12 +1967,12 @@ fn eval_vcall_leaf_pic_handles_i64_identity_and_eq() {
     let pic_id = VCallLeafPic::new(VCALL_ARG_NONE);
     let regs = [AbiValue::from_i64(-12345), AbiValue::from_i64(-12345)];
     assert_eq!(
-        unsafe { dispatch::eval_vcall_leaf_pic(&layout, &pic_id, regs.as_ptr(), 0) },
+        unsafe { dispatch_helpers::eval_vcall_leaf_pic(&layout, &pic_id, regs.as_ptr(), 0) },
         None
     );
     pic_id.insert(id_leaf.pack_pic_word(42).expect("pack identity"));
     assert_eq!(
-        unsafe { dispatch::eval_vcall_leaf_pic(&layout, &pic_id, regs.as_ptr(), 0) },
+        unsafe { dispatch_helpers::eval_vcall_leaf_pic(&layout, &pic_id, regs.as_ptr(), 0) },
         Some((value_tag::I64, (-12345i64) as u64))
     );
 
@@ -1985,17 +1985,17 @@ fn eval_vcall_leaf_pic_handles_i64_identity_and_eq() {
     let pic_eq = VCallLeafPic::new(1);
     pic_eq.insert(eq_leaf.pack_pic_word(42).expect("pack eq"));
     assert_eq!(
-        unsafe { dispatch::eval_vcall_leaf_pic(&layout, &pic_eq, regs.as_ptr(), 0) },
+        unsafe { dispatch_helpers::eval_vcall_leaf_pic(&layout, &pic_eq, regs.as_ptr(), 0) },
         Some((value_tag::BOOL, 1))
     );
     let regs_ne = [AbiValue::from_i64(7), AbiValue::from_i64(9)];
     assert_eq!(
-        unsafe { dispatch::eval_vcall_leaf_pic(&layout, &pic_eq, regs_ne.as_ptr(), 0) },
+        unsafe { dispatch_helpers::eval_vcall_leaf_pic(&layout, &pic_eq, regs_ne.as_ptr(), 0) },
         Some((value_tag::BOOL, 0))
     );
     let regs_non_i64_arg = [AbiValue::from_i64(7), AbiValue::NULL];
     assert_eq!(
-        unsafe { dispatch::eval_vcall_leaf_pic(&layout, &pic_eq, regs_non_i64_arg.as_ptr(), 0) },
+        unsafe { dispatch_helpers::eval_vcall_leaf_pic(&layout, &pic_eq, regs_non_i64_arg.as_ptr(), 0) },
         None
     );
 
@@ -2003,31 +2003,31 @@ fn eval_vcall_leaf_pic_handles_i64_identity_and_eq() {
     let mut bad_layout = layout;
     bad_layout.vcall_prim_i64_id = 0;
     assert_eq!(
-        unsafe { dispatch::eval_vcall_leaf_pic(&bad_layout, &pic_id, regs.as_ptr(), 0) },
+        unsafe { dispatch_helpers::eval_vcall_leaf_pic(&bad_layout, &pic_id, regs.as_ptr(), 0) },
         None
     );
     bad_layout.vcall_prim_i64_id = layout.unresolved_token;
     assert_eq!(
-        unsafe { dispatch::eval_vcall_leaf_pic(&bad_layout, &pic_eq, regs.as_ptr(), 0) },
+        unsafe { dispatch_helpers::eval_vcall_leaf_pic(&bad_layout, &pic_eq, regs.as_ptr(), 0) },
         None
     );
 }
 
 #[test]
 fn safepoint_batch_pack_unpack_and_flush_preserves_force_poke() {
-    let packed = dispatch::pack_sp(17, 64);
+    let packed = dispatch_helpers::pack_sp(17, 64);
     assert_ne!(packed, 0);
-    assert_eq!(dispatch::unpack_sp(packed), (17, 64));
+    assert_eq!(dispatch_helpers::unpack_sp(packed), (17, 64));
 
     let slot = AtomicU32::new(100);
-    dispatch::flush_safepoint_batch(&slot, 64, 64);
+    dispatch_helpers::flush_safepoint_batch(&slot, 64, 64);
     assert_eq!(slot.load(Ordering::Relaxed), 100);
-    dispatch::flush_safepoint_batch(&slot, 40, 64);
+    dispatch_helpers::flush_safepoint_batch(&slot, 40, 64);
     assert_eq!(slot.load(Ordering::Relaxed), 76);
 
     // External force_safepoint poke (`<= 1`) must never be overwritten.
     slot.store(1, Ordering::Relaxed);
-    dispatch::flush_safepoint_batch(&slot, 10, 64);
+    dispatch_helpers::flush_safepoint_batch(&slot, 10, 64);
     assert_eq!(slot.load(Ordering::Relaxed), 1);
 }
 
