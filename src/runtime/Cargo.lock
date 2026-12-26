@@ -2240,7 +2240,6 @@ dependencies = [
 name = "z42-interp"
 version = "0.9.0"
 dependencies = [
- "memchr",
  "z42-abi",
  "z42-rs",
 ]

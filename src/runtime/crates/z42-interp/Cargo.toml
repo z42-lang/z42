@@ -10,7 +10,6 @@ crate-type = ["rlib", "cdylib"]
 [dependencies]
 z42-abi = { path = "../z42-abi" }
 z42-rs  = { path = "../z42-rs", default-features = false, features = ["engine"] }
-memchr  = "2"
 
 [features]
 default = []

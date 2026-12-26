@@ -118,28 +118,55 @@ pub(crate) unsafe fn try_inline_str_intrinsic(
 }
 
 #[inline]
+fn find_byte_swar(hay: &[u8], needle: u8) -> Option<usize> {
+    let mut i = 0;
+    let len = hay.len();
+    let ptr = hay.as_ptr();
+    let splat = u64::from_ne_bytes([needle; 8]);
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    while i + 8 <= len {
+        // SAFETY: `i + 8 <= len` guarantees 8 readable bytes.
+        let word = unsafe { ptr.add(i).cast::<u64>().read_unaligned() };
+        let x = word ^ splat;
+        let has_zero = x.wrapping_sub(LO) & !x & HI;
+        if has_zero != 0 {
+            #[cfg(target_endian = "little")]
+            let lane = (has_zero.trailing_zeros() >> 3) as usize;
+            #[cfg(target_endian = "big")]
+            let lane = (has_zero.leading_zeros() >> 3) as usize;
+            return Some(i + lane);
+        }
+        i += 8;
+    }
+    while i < len {
+        if hay[i] == needle {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+#[inline]
 fn find_bytes_fast(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     let nlen = needle.len();
+    let first = needle[0];
     if nlen == 1 {
-        return memchr::memchr(needle[0], haystack);
+        return find_byte_swar(haystack, first);
     }
-    let hlen = haystack.len();
-    if hlen <= 256 && nlen <= 16 {
-        let first = needle[0];
-        let tail = &needle[1..];
-        let limit = hlen - nlen + 1;
-        let mut off = 0;
-        while off < limit {
-            let rel = memchr::memchr(first, &haystack[off..limit])?;
-            let pos = off + rel;
-            if &haystack[pos + 1..pos + nlen] == tail {
-                return Some(pos);
-            }
-            off = pos + 1;
+    let tail = &needle[1..];
+    let limit = haystack.len() - nlen + 1;
+    let mut off = 0;
+    while off < limit {
+        let rel = find_byte_swar(&haystack[off..limit], first)?;
+        let pos = off + rel;
+        if &haystack[pos + 1..pos + nlen] == tail {
+            return Some(pos);
         }
-        return None;
+        off = pos + 1;
     }
-    memchr::memmem::find(haystack, needle)
+    None
 }
 
 /// Inline UTF-8 byte equality for two `STR` values without bouncing through Core FFI.
