@@ -21,7 +21,7 @@ PR 描述记录本轮目标、方案、进度、决策与验证；长期知识�
 
 - `gh pr list`（含 draft）查看在制品；只修改当前任务拥有的 PR / 分支，不接管其他会话的工作。
 - 当前进度、方案与授权依据看 PR 描述；历史决策用 `git log -S<符号>` → 提交标题 `(#N)` → `gh pr view N` 追溯。
-- 提交格式与 PR 标题见 [commit-log.md](commit-log.md)；多轮推进与合批拆分见 [continuous-iteration](../skills/continuous-iteration/SKILL.md)。
+- 提交与 PR 标题见[提交规范](commit-log.md)，单轮与多轮交付共用[交付流程](../skills/delivery/SKILL.md)。
 
 ## 变更分类
 
@@ -35,7 +35,7 @@ PR 描述记录本轮目标、方案、进度、决策与验证；长期知识�
 
 拿不准是否改变契约时先核对 reference / internals，存在实质歧义再询问。仅讨论或整理新语法的文档适用最小模式。
 
-## 阶段 0：意图识别
+## 意图与基线
 
 **分析仓库前必须先同步最新版本，纯分析、审查和目录 / 命名建议同样适用。**
 
@@ -46,21 +46,19 @@ PR 描述记录本轮目标、方案、进度、决策与验证；长期知识�
 4. 无法 fetch 时明确报告更新失败与本地版本，不能将旧快照称为最新版本。User 明确指定历史版本或 PR 时按指定版本分析，
    并标明目标版本及其与最新 main 的关系。
 
-先理解当前指令。只要求分析时保持只读；要求实施或持续整理时按授权推进。「继续」与「暂停」按
-[continuous-iteration](../skills/continuous-iteration/SKILL.md#4-中断交接与继续会话恢复协议) 执行。
+只要求分析时保持只读，探索无需建树或开 PR。先读[开工导航](../README.md)，核对相关机制、依赖和在制 PR，有实质取舍时给出选项与推荐。
 
-## 阶段 1–6：变更主线
+## 交付条件
 
-- **阶段 1（探索）**：按[开工导航](../README.md#开工先找-readme-和书)读相关 README、书页与源码，对照机制页、前置依赖与同范围在制 PR；有实质取舍时给选项与推荐，目标明确则直接进入阶段 2（探索不要求建 PR 或分支）。
-- **阶段 2（开工）**：**每次改动使用专属 worktree 与分支，禁止在共享主树直接修改。** 完整模式先开 draft PR 写 Spec-First 方案再实施；最小模式直接实施，验证通过后开 PR。建树与 PR 模板见 [pr-delivery](../skills/pr-delivery/SKILL.md)。
-- **阶段 3（实施前确认）**：最小模式已要求完成即可实施；完整模式有明确授权记录依据后继续，未授权的行为或架构取舍先请 User 裁决。批量授权按 [continuous-iteration](../skills/continuous-iteration/SKILL.md#3-批量授权模式batch-approval) 执行。
-- **阶段 4（实施）**：按有意义的结果汇报，不逐个代码操作报幕。编译器变更按依赖推进：Lexer → Parser / AST → TypeChecker → Codegen → VM → 测试与文档（无关阶段不凑步骤）。不得带着相关失败把 PR 标为完成。
-- **阶段 5（验证）**：**GREEN 按改动范围取得，不默认全量。** 任一必跑项失败都不得标 ready 或合并；具体选测、完整 `xtask test` 触发条件见 [pr-delivery §3](../skills/pr-delivery/SKILL.md#3-提交前验证按改动范围的-green)。
-- **阶段 6（合并与清理）**：文档与代码同 PR 落地；并入最新 main 且按改动范围的 GREEN 与所需 CI 全绿后，直接 squash 合并并清理本轮临时文件、分支与 worktree，无需等 User 确认。完整步骤、CI 期间基线策略、冲突解决与多 PR 并行规则见 [pr-delivery](../skills/pr-delivery/SKILL.md)。
+执行步骤、批量授权与「继续」「暂停」见 [delivery](../skills/delivery/SKILL.md)。
+
+- 每次改动使用专属 worktree 与分支，禁止在共享主树直接修改。完整模式先在 draft PR 写方案与授权依据，最小模式获准后可直接实施。
+- 按有意义的结果汇报进展。代码与文档同 PR 落地，按改动范围取得 GREEN；任一必跑项失败不得标 ready 或合并。
+- 并入最新 main、所需 CI 和审查通过后，直接 squash 合并并清理本轮文件、分支与 worktree，无需重复确认。
 
 ### 验证结果与预期不符
 
-**逐项对照正确性契约和性能目标。** 即使门禁通过，只要输出、诊断或行为不符合约定，或性能未达预期 / 出现回退 / 不同执行模式结果矛盾，就要查明根因并在本轮修正复验（性能优化的排查闭环见 [perf-optimization](../skills/perf-optimization/SKILL.md)）。
+**逐项对照正确性契约和性能目标。** 即使门禁通过，只要输出、诊断或行为不符合约定，或性能未达预期 / 出现回退 / 不同执行模式结果矛盾，就要查明根因并在本轮修正复验（排查步骤见 [investigation](../skills/investigation/SKILL.md)）。
 
 | 失败类型 | 处置 |
 |---|---|
@@ -82,7 +80,7 @@ PR 描述记录本轮目标、方案、进度、决策与验证；长期知识�
 | 普通返工、估时变化、既有规范可确定的前置适配 | 缺少必要权限 / 输入，或有未授权的外部影响 |
 
 实施范围由授权目标决定，必要的根因修复可补入本轮。独立问题另记，目标覆盖时另开 PR。
-force-push、删他人分支等未授权动作需确认；本轮合并与清理的默认授权见阶段 6。
+force-push、删他人分支等未授权动作需确认；本轮合并与清理的默认授权见[交付条件](#交付条件)。
 需要询问时说明证据、选项与推荐，并继续不依赖该决策的工作。
 
 ## 测试要求（必须遵守）
@@ -95,7 +93,7 @@ force-push、删他人分支等未授权动作需确认；本轮合并与清理�
 | Bug fix | 至少 1 个回归测试，覆盖修复的 bug 场景 |
 | 新 IR 指令 / VM 行为 | golden test (`run/`) 验证端到端执行结果 |
 | 新 CLI 命令 / 工程文件字段 | 单元测试验证解析正确性 + 错误输入报错 |
-| 性能优化 | 被优化路径须有 bench 覆盖，按 [perf-optimization](../skills/perf-optimization/SKILL.md) 对可比项做同 runner A/B，记录结果与未测原因；门禁规则见 [性能基准与回归门禁](../../internals/src/devinfra/benchmarking.md) |
+| 性能优化 | 被优化路径须有 bench 覆盖，按 [investigation](../skills/investigation/SKILL.md) 对可比项做同 runner A/B，记录结果与未测原因；门禁规则见 [性能基准与回归门禁](../../internals/src/devinfra/benchmarking.md) |
 | refactor | 确保已有测试仍覆盖（不必新增，但不得删除测试） |
 
 新增用例先按[测试用例组织规范 §1](../../internals/src/devinfra/test-layout.md#1-用例放哪)确定归属和执行器，复用已有工程源集与夹具 harness；不为单条用例新增 CI 名单、逐用例 tier 配置或独立 gate 登记表。
