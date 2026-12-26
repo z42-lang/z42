@@ -32,6 +32,15 @@ namespace Std.Compression;
 
 /// 各压缩算法的等级（level）常量。
 public static class Compression {
+    [Native(lib = "z42_compression", entry = "__decompress_bounded")]
+    private static extern byte[] _DecompressBounded(byte[] data, int algo, int maxBytes);
+
+    internal static byte[] DecompressBounded(byte[] data, int algo, int maxBytes) {
+        if (data == null) throw new ArgumentNullException("data");
+        if (maxBytes < 0) throw new ArgumentOutOfRangeException("maxBytes");
+        return _DecompressBounded(data, algo, maxBytes);
+    }
+
     /// deflate / zlib / gzip 的最快等级（1）。
     public static int Fastest = 1;
     /// deflate / zlib / gzip 的默认等级（6）。

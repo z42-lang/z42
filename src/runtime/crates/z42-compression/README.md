@@ -10,6 +10,8 @@ crate 类型：独立运行时库。算法和独立 C API 可脱离 VM 使用；
 
 `registration.rs` 从同一份签名生成接口声明和实现描述符，导出 `z42_compression_module`；`c_api.rs` 保留独立 C API；`compression.rs` 实现算法与流式句柄。
 
+脚本入口 `__decompress_bounded` 对 gzip 和 Brotli 解码器最多读取上限加一个字节，恰好达到上限时仍检查流末尾。超过上限时丢弃结果并报告 `DecompressionLimitException`。此限制针对输出长度，解码器工作内存、输入和流式句柄独立计算。
+
 ## 基础用法
 
 `backend` feature 启用完整算法，默认开启。关闭时仅提供不可调用的显式接口声明；动态 Core 不依赖该声明 crate，也不预登记 compression。脚本首次调用 compression 模块时，经 loader 找到其自描述入口，由 interop 校验并登记；未使用时不探测、装入、调用描述入口或创建状态。已登记静态/共享入口先于 OS 动态加载；模块入口 `z42_compression_module` 与描述符在两种链接方式中完全一致。

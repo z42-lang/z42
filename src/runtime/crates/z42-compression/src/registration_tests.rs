@@ -2,7 +2,9 @@ use super::*;
 
 #[test]
 fn declaration_has_signatures_without_call_wrappers_or_state() {
-    assert_eq!(DECLARATION.function_count, 12);
+    assert_eq!(DECLARATION.function_count, 13);
+    assert_eq!(DECLARATIONS[12].parameters.len, 3);
+    assert_eq!(DECLARATIONS[12].result, abi::Z42_NATIVE_VALUE_BYTES);
     assert!(
         DECLARATIONS
             .iter()
