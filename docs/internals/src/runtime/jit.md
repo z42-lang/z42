@@ -38,11 +38,11 @@ VmContext（每线程一份）
 └── threads.safepoint_skip                            // safepoint 节流计数，生成码按偏移读写
 ```
 
-**上下文参数 = 运行线程自己的 `VmContext`（`ThreadHandle`）**。每个编译出的函数和每个 helper 的签名都是
-`fn(frame: *mut NativeFrame, ctx: ThreadHandle, …)`，`ctx` 就是调用它的那条线程的上下文（`z42-jit::runtime::frame::enter_compiled`
-传入）。于是帧栈、待抛异常、寄存器池、arena、计数器分片、safepoint 计数、栈下限都直接是本线程的；生成码按
-`VmLayout` 偏移读 `stack_limit` / `cctors` / `safepoint_skip`，
-`z42-jit` helper 按 `VM_OPTIMIZING_ENGINE_OFFSET` 单次原子加载直接借用 `JitRuntime`（零锁、零 FFI）；解释器分流直接使用 `VmContext::tier()` 的注册调用能力。header 指针以 relaxed load 读取，构造和安装从 core 的已发布注册槽取得；早于安装的 context 在下一次底帧入栈时刷新。共享状态发布仍经 OnceLock，代码随 core 保活。
+**线程上下文。** [原生函数入口](jit-design.md#原生函数-abi)通过 `ThreadHandle` 接收当前执行线程的上下文。
+共享同一台 VM 的线程可执行同一段机器码，各自维护帧栈、异常状态和寄存器分配游标。
+生成码依据 `VmLayout` 访问栈下限、初始化屏障和安全点计数。需要引擎状态的 helper 通过
+已绑定的布局偏移取得本线程缓存的引擎句柄，借用该 VM 的 `JitRuntime`。
+帧的存储和回收见[寄存器池与入口保护](vm-architecture.md#寄存器池引擎入口-guardframe_id)。
 
 - **JIT id = `FnId`**（`VmCore.funcs`，见 [vm-architecture.md](vm-architecture.md)「Call 站点 token：FnId」）：
   入口模块的函数是 `0..n`（= `module.functions` 下标），惰性加载包的函数是之后的 id。interp `Call` 站点的

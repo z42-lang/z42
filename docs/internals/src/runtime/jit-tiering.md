@@ -75,16 +75,10 @@ done
 调用的所有子函数——**即便已编译为原生**——也全在 interp 跑。混合模式打破它:**interp 的调用分发也路由到
 已编译的原生码**。
 
-**结构**：interp 帧经 `VmContext::tier()` 读取中立 ActiveTier，静态/虚/闭包调用向其传入借用参数视图。TierBackend 的 JIT 实现选择原来的 tiered/peek 路径并构造自己的 JitFrame；interp 不认识 JitRuntime。没有已安装 tier 时继续解释执行。
+解释器通过 `DispatchService::try_tier_invoke` 传入目标和借用的参数视图。Core 将请求转交给已注册的优化引擎。
+按站点编号分派时，JIT 查找已发布入口或按调用次数尝试编译。无法取得原生入口时返回 `Fallthrough`，由解释器继续执行。
 
-**分发 hook**（`crates/z42-interp/src/exec/instr.rs` 经 `DispatchService::try_tier_invoke`）：解析出 callee 的 JIT id（`Call` 的 token；VCall 的 PIC 载荷或解析结果里的
-`FnId`；`CallIndirect` 是 `FuncRef` / 闭包值里创建时绑定的 `FnId`，闭包的 env 作 reg 0）后，若 VM 装了 JIT
-且 `resolve_fn_by_id_tiered(id)` 返回已编译 entry → 建 `JitFrame`
-（`JitFrame::prepare`）并调用原生代码，转换返回结果；否则(冷/不可编)
-返回 None → 原样走 interp。这一步也计数：从解释器调的函数（入口与惰性一样）照样到阈值升层。GC 统一帧链类型无关（interp `InterpFrame` 与 `JitFrame` 都暴露 `NativeFrame`），
-push/pop_frame 复制即安全。
-
-混合入口与原生调用共用寄存器池的参数检查。源寄存器不存在时，混合入口返回执行错误，不进入原生代码。原生调用通过致命错误标记和待处理异常槽退出，跳过托管 catch。
+原生帧必须在执行前检查实参索引。源寄存器不存在时，混合入口报告执行错误，不能带着未初始化的实参进入原生代码。
 
 > **`Ref(Stack)` 边界不变量（必须）**：路由前若 **arg 或 receiver 寄存器持有 `Ref(Stack)`**（out/ref
 > 参数地址，由 `LoadLocalAddr` 产出）→ **不路由，留 interp**。原生码把每个寄存器都当普通值处理，把栈地址
@@ -93,41 +87,22 @@ push/pop_frame 复制即安全。
 > 混合模式是**唯一**的 interp→native 边界，故这条守卫只在此处需要。这是边界不变量（"栈地址不进原生码"），
 > 非兼容补丁。
 
-### 集中拦截 backstop（保证「已编译函数永不被 interp 执行」）
+### 其他调用入口的分层处理
 
-上面的 per-site hook（`try_tier_invoke`）只覆盖
-interp 的**静态 Call、`CallIndirect` 与 IC 虚 VCall 热路径**。「interp 会执行函数体」的入口里还有多条绕过它们、直接经 `invoke_entry`
-跑函数体：**构造函数**（`ObjNew`）、**`ToString` 派发**
-（`exec/ops/stringify.rs`）、**非 IC / vtable / base-fallback 的虚调用路径**、**跨包静态调用**、以及最隐蔽的
-**builtin 回调**（传给 stdlib 原生方法的比较器/谓词，被调够多次编译后又经 `invoke_entry` 解释执行）。
-
-只靠逐点补全，「已编译函数永不被 interp 执行」这条前提**不成立**——任何新增调用点都可能重开缺口。
-解法是**单一 choke point**：`z42-interp` 的外部入口 `invoke_entry` 先经 `try_native_existing` 查已注册 ActiveTier
-（JIT 内部 `id_of_func` → `peek_fn_by_id`，已编译即建 `JitFrame` 调原生、marshal 成
-`ExecOutcome`；只看不计数，计数归各主调用点），**一拦对所有路径成立**。
-两 `_from_regs` 内部变体只被已 hook 的热路径以**冷 callee** 调用（compiled 的先被 per-site hook 拦走），故
-backstop 完备。同样带 `Ref(Stack)` 守卫（arg 为 Ref → 不路由）。
-
-- **代价**：每次经 `invoke_entry` 进入函数体多一次地址比较 / `FnId` 读和一次槽读，不哈希。
-- **分工**：per-site hook = 热路径快车道；`invoke_entry` backstop = 其余全部路径 +
-  不变量保证。二者对同一调用互斥（hook 命中即 return，不到 `invoke_entry`），无重复执行。
+构造器、反射和内置函数回调等路径也可能请求执行已有函数。解释器通过 `try_native_existing` 尝试使用优化引擎。
+当目标种类为 `ExistingFunc` 时，JIT 先把函数句柄映射到编号。若 `interp_tierup` 为零，仅查已发布的入口，
+否则按该阈值参与分层计数。两种情况下，无法使用原生入口都允许回到解释执行。
 
 ## OSR / 循环回边分层
 
-> 代码：`crates/z42-interp/src/exec/mod.rs`（`try_osr_cold`）与 `crates/z42-interp/src/runtime/frame.rs`（`InterpFrame.back_edge_count`）、
-> `crates/z42-jit/src/translate/mod.rs`（`osr_entry`）、`crates/z42-jit/src/compiler.rs`（`compile_fn_osr`）、
-> `crates/z42-jit/src/runtime/frame.rs`（`from_interp_regs`）、`crates/z42-jit/src/runtime/state.rs`（`resolve_osr_entry`）。
+### 从解释器切换到原生代码
 
-### 为什么 z42 做 OSR 特别简单
+解释器到达循环回边时，循环头需要的值已写入寄存器。两个引擎按相同的 IR 编号解释寄存器槽。
+通过 `AbiOsrState` 交接时，JIT 把这些值复制到原生帧，并保留本次调用的 `frame_id` 和方法类型实参。
+这样，切换前创建的结构体句柄仍然有效，泛型方法也能继续使用相同的类型绑定。
 
-两个既有性质直接使能：
-1. **寄存器在 `frame.regs`（内存），非 SSA**：JIT 原生码逐指令 load/store `frame.regs[i]`
-   （`translate.rs` 缓存 `regs_base = frame.regs.as_mut_ptr()`）。故从循环头 block K 进入时，
-   block `0..K` 计算的中间值**已在 `frame.regs` 内存里**（解释器写的），原生码直接读——无需把
-   SSA 值重建。
-2. **interp 与 JIT 寄存器模型同构**：都是 `Vec<Value>` 按 IR reg 号索引、同一 `Value` 类型。状态
-   交接就是 `JitFrame::from_interp_regs(&interp.regs, max_reg)` 一次拷贝。帧里寄存器之外没有别的
-   值状态（闭包恒堆分配，帧内没有闭包 env arena），所以这次拷贝就是全部交接。
+若存在待写回的引用参数、无法取得函数编号或找不到可用的循环头入口，优化引擎返回 `Fallthrough`。
+解释器继续当前调用，负责完成退出时的引用写回。
 
 ### 机制
 
@@ -140,7 +115,7 @@ flowchart TD
     D -- 否 --> E[block_idx = target; 继续解释]
     D -- 是 --> F[resolve_osr_entry&#40;id, target&#41;<br/>编译/复用 OSR 变体]
     F -- None&#40;不可翻译&#41; --> E
-    F -- Some&#40;entry&#41; --> G[JitFrame::from_interp_regs&#40;frame.regs&#41;<br/>push_frame → native → pop_frame]
+    F -- Some&#40;entry&#41; --> G[复制寄存器并保留帧标识与类型实参<br/>进入原生循环头]
     G --> H[marshal ExecOutcome<br/>return 出 exec_function_body]
 ```
 
@@ -151,9 +126,7 @@ flowchart TD
   正常 prologue（safepoint + `regs_base` + 数组指针 / 字段守卫 hoist——都是需支配全函数的 SSA 值），然后
   `jump cl_blocks[K]`。block `0..K` 变不可达，`seal_all_blocks` 时被 DCE。**非 OSR 路径（`None`）
   字节不变**——专用入口块只在 `Some` 时创建。
-- **跳过 prologue 的正确性**：带 `ref` 形参的帧（`Frame.ref_writebacks` 非空）**不 OSR**——解释器在
-  出口跑 `run_ref_writebacks` 把形参终值写回调用方，OSR 原生帧直接返回会越过它，调用方就看到调用前的旧值。
-  其余帧无入口 ref copy-in、无出口 copy-out 要补；safepoint 刚在回边点查过。golden：`osr/ref_param_writeback`。
+- **引用写回**：原生帧直接返回会跳过解释器的写回步骤，因此带有待写回引用参数的帧必须保留在解释器中。对应测试为 `osr/ref_param_writeback`。
 - **缓存**：`JitRuntime.osr_entries: Mutex<HashMap<(id, K), FnEntry>>`——按 `(JIT id, 循环头 K)`
   键（一函数两循环可在不同 K OSR）。入口函数与惰性函数都能 OSR（id 由 `id_of_func` 取得）。OSR 是稀有事件，用普通 Mutex（非热路径 lock-free 槽表）够。
 - **v1 简化**：交接时解释器自身的 VmFrame 仍在栈上，OSR 原生帧再 push 一个——GC 双扫（interp regs

@@ -100,7 +100,7 @@ impl PrivateImports {
             anyhow::ensure!(!module.type_registry.contains_key(name), "Conflicting private type {name}");
         }
         if self.owners.is_empty() { return Ok(()); }
-        for instruction in module.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.instructions) {
+        for instruction in module.functions.iter().flat_map(|f| &f.body().blocks).flat_map(|b| &b.instructions) {
             let crate::zpkg::Instruction::Call(site) = instruction else { continue };
             let name: &str = &site.func;
             if self.calls.contains_key(name) { continue; }

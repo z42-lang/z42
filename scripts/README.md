@@ -115,9 +115,9 @@ scripts/
     │   ├── toolchain.z42         build workload / build toolchain [z42b]（apphost publish，路径从各 toml 读）
     │   ├── golden_assets.z42     **`build test` 的实现**（golden .zbc 编译；_buildTest / _regenGolden / _regenCore）
     │   └── docs/
-    │       ├── generate.z42      `build docs`：reference 的 stdlib 生成页 + SUMMARY 区段
+    │       ├── generate.z42      `build docs`：在构建目录合成 reference、标准库 API、概览及类型导航
     │       ├── index.z42         `build docs index`：Rust 符号索引（`z42 doc` 查询用）
-    │       └── book.z42          `build docs book`：构建全部四本 mdBook + 校验 `[ERROR]` / 未解析 include / 空代码块
+    │       └── book.z42          `build docs book`：在临时副本安装 Mermaid，构建门户与三本书 + 校验 `[ERROR]` / 未解析 include / 空代码块
     ├── test/               `test` 命令族与各类验证，按被测对象分子目录（见 test-layout.md §1）
     │   ├── command.z42           `test` 族的命令类 + LibUnitsCommand（test stdlib / bench stdlib 共用）
     │   ├── tooling.z42           stdlib / 目标 / example 共用的工具链准备与显式工具链覆盖
@@ -170,6 +170,7 @@ scripts/
     │   ├── docs/                 `test docs`
     │   │   ├── reference.z42           关键字与运算符表核对、章节覆盖报告和参考程序重放
     │   │   ├── links.z42               相对链接死链 + 文档分层 / README 关联文档检查
+    │   │   ├── skills.z42              校验协作技能的元数据与索引登记
     │   │   ├── examples.z42            `test docs examples`：学习手册配套示例门
     │   │   ├── examples_{book,run,transcript}.z42  书↔examples 引用校验、`*.console` 会话重放与改写
     │   │   ├── examples_parallel.z42  用 Parallel.ForThreads 重放会话，按输入顺序汇报，--bless 串行执行

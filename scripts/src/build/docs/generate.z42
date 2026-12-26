@@ -1,5 +1,5 @@
 // xtask — `build docs` 的两块引擎：
-//   ① `build docs`：用 z42.doc 的 DocMd 渲染器把 reference/stdlib 包页生成到 docs/reference/src/stdlib/。
+//   ① `build docs`：用 z42.doc 的 DocMd 渲染器把 reference/stdlib 包页生成到构建目录。
 //      生成页不入库（.gitignore），发布书时（deploy-book.yml）与 `test docs` 前现生成，所以没有漂移门禁。
 //      只对写了 `//!` 的包生效。
 //   ② `build docs index`：把 Rust 运行时各 crate 的条目与 rustdoc 写成 `z42 doc` 的外部索引
@@ -52,8 +52,7 @@ _GenFile[] _typeSplitFiles(string pkg, string shortName, DocIndex ix) {
 }
 
 // SUMMARY.md 里 type-split 包的页清单区段：mdBook 只构建 SUMMARY 列出的页，上百个类型页
-// 手写必然漂移，这段由 build docs 重写（标记注释夹住，区段外不许生成改动）。区段随 SUMMARY 入库但不设门禁：
-// 发布前总会重新生成，入库那份落后只是本地 `git status` 里多一处改动，提交即可。
+// 只在构建副本内填充标记区段，仓库中的模板保留手写导航。
 // 区段按标记 ID（`z42-doc:summary:<short>-begin`）定位，标记行里的说明文字随生成重写。
 string _summaryBeginId(string shortName) { return "<!-- z42-doc:summary:" + shortName + "-begin"; }
 string _summaryBegin(string shortName) { return _summaryBeginId(shortName) + "（xtask build docs 维护，勿手改） -->"; }
@@ -78,8 +77,8 @@ string _summaryBlock(string shortName, DocIndex ix) {
 }
 
 // 把 SUMMARY.md 里 shortName 的区段换成生成内容（不变就不写，免得碰 mtime）。
-int _syncSummary(string root, string shortName, DocIndex ix) {
-    return _syncDocSection(Path.Join(root, "docs/reference/src/SUMMARY.md"),
+int _syncSummary(string stage, string shortName, DocIndex ix) {
+    return _syncDocSection(Path.Join(stage, "src/SUMMARY.md"),
         _summaryBeginId(shortName), _summaryEnd(shortName), _summaryBlock(shortName, ix));
 }
 
@@ -124,11 +123,17 @@ string _docSourceBase() {
     return "https://github.com/z42-lang/z42/blob/main";
 }
 
-// 生成全部写了 `//!` 的包的 reference 页到 docs/reference/src/stdlib/，并删掉不再生成的旧页
-// （类型改名 / 删除后留下的）——该目录除 README.md 外全归 gen 所有。
+string _referenceStage() { return "artifacts/intermediate/xtask/docs/reference"; }
+
+// 从干净的模板合成 reference，忽略旧版生成器在源码树留下的包页。
 int _docGen() {
     string root = _root();
-    string outDir = Path.Join(root, "docs/reference/src/stdlib");
+    string source = Path.Join(root, "docs/reference");
+    string stage = Path.Join(root, _referenceStage());
+    _resetDir(stage);
+    _copySourceTree(Path.Join(source, "theme"), Path.Join(stage, "theme"));
+    _copySourceTree(Path.Join(source, "src"), Path.Join(stage, "src"));
+    string outDir = Path.Join(stage, "src/stdlib");
     DocMd.SourceBase = _docSourceBase();
     HashSet<string> written = new HashSet<string>();
     List<string> overview = new List<string>();
@@ -139,7 +144,7 @@ int _docGen() {
         overview.Add(_docOverviewRow(pkg, page, ix));
         if (_isTypeSplit(pkg)) {
             foreach (var f in _typeSplitFiles(pkg, page, ix)) { _writeDocPage(outDir, f.Name, f.Content, written); }
-            int rc = _syncSummary(root, page, ix);
+            int rc = _syncSummary(stage, page, ix);
             if (rc != 0) { return rc; }
         } else {
             _writeDocPage(outDir, page + ".md", DocMd.PackagePage(pkg, DocMd.PkgDir(ix), ix), written);
@@ -150,11 +155,13 @@ int _docGen() {
     }
     int overviewCode = _syncDocOverview(outDir, overview);
     if (overviewCode != 0) { return overviewCode; }
-    Console.WriteLine("build docs: " + written.Count.ToString() + " page(s) → docs/reference/src/stdlib/");
+    // 生成成功后才允许 --no-gen 复用这份副本。
+    File.Copy(Path.Join(source, "book.toml"), Path.Join(stage, "book.toml"));
+    Console.WriteLine("build docs: " + written.Count.ToString() + " page(s) → " + stage);
     return 0;
 }
 
-// 内容不变就不写：mdbook serve 按 mtime 重建，`test docs` 每次都会先 gen。
+// 构建副本可能包含旧版生成器留下的同名页。
 void _writeDocPage(string outDir, string name, string content, HashSet<string> written) {
     string path = Path.Join(outDir, name);
     if (!File.Exists(path) || File.ReadAllText(path) != content) { File.WriteAllText(path, content); }

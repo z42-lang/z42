@@ -1,0 +1,60 @@
+namespace Z42Xtask;
+
+// 仓内技能采用单行、无引号的 name 和 description，正文里的同名字段不算元数据。
+bool _validSkillHeader(string source, string expected) {
+    string[] lines = source.Split("\n");
+    if (lines.Length == 0 || lines[0].Trim() != "---") { return false; }
+    bool named = false;
+    bool described = false;
+    for (int i = 1; i < lines.Length; i++) {
+        string line = lines[i].Trim();
+        if (line == "---") { return named && described; }
+        if (line.StartsWith("name:")) {
+            if (named || line.Substring(5).Trim() != expected) { return false; }
+            named = true;
+        }
+        if (line.StartsWith("description:")) {
+            string value = line.Substring(12).Trim();
+            if (described || value == "" || value == "\"\"" || value == "''") { return false; }
+            described = true;
+        }
+    }
+    return false;
+}
+
+bool _checkSkillIndex(string dir, bool quiet) {
+    string skills = Path.Join(dir, "skills");
+    string index = Path.Join(dir, "README.md");
+    if (!Directory.Exists(skills) || !File.Exists(index)) {
+        if (!quiet) { ConsoleError.WriteLine("缺少技能目录或索引：" + dir); }
+        return false;
+    }
+    string links = _stripFenceBlocksOnly(File.ReadAllText(index));
+    foreach (var name in _sortedStrings(Directory.Enumerate(skills))) {
+        string folder = Path.Join(skills, name);
+        if (!Directory.Exists(folder)) { continue; }
+        string file = Path.Join(folder, "SKILL.md");
+        if (!File.Exists(file) || !_validSkillHeader(File.ReadAllText(file), name)) {
+            if (!quiet) { ConsoleError.WriteLine(file + " 缺失或页头无效，name 应为 " + name + "，description 须非空"); }
+            return false;
+        }
+        string entry = "[" + name + "](skills/" + name + "/SKILL.md)";
+        if (!links.Contains(entry)) {
+            if (!quiet) { ConsoleError.WriteLine(index + " 缺少 " + entry); }
+            return false;
+        }
+    }
+    return true;
+}
+
+void _selfcheckSkillIndex(string dir) {
+    string header = "---\nname: sample\ndescription: example\n---\n";
+    _scWrite(dir, "skills/sample/SKILL.md", header);
+    _gateAssert(!_checkSkillIndex(dir, true), "unlisted skill");
+    _scWrite(dir, "README.md", "[sample](skills/sample/SKILL.md)\n");
+    _gateAssert(_checkSkillIndex(dir, true), "registered skill");
+    _gateAssert(!_validSkillHeader(header, "other"), "skill name differs from folder");
+    _gateAssert(!_validSkillHeader("---\ndescription: task\n---", "sample"), "missing name");
+    _gateAssert(!_validSkillHeader("---\nname: sample\n---\ndescription: body", "sample"), "missing description");
+    _gateAssert(!_validSkillHeader("---\nname: sample\ndescription:  \n---", "sample"), "empty description");
+}

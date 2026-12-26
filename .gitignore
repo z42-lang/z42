@@ -78,6 +78,6 @@ src/toolchain/*/bin/
 # xtask 生成的 z42b 构建期常量（自 scripts/versions.toml；见 scripts/src/common/versions.z42 _syncBuilderPins）
 src/toolchain/builder/src/builder_pins.z42
 
-# reference 的 stdlib 包页由 `xtask build docs` 从源码 `///` 生成（发布书时 deploy-book.yml 现生成），不入库。
+# 忽略旧版生成器留在参考手册目录中的标准库页。当前构建输出位于 artifacts。
 docs/reference/src/stdlib/*.md
 !docs/reference/src/stdlib/README.md

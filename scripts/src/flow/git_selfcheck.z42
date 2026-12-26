@@ -84,6 +84,7 @@ void _flowGitChecks(FlowConfig cfg) {
         _scWrite(dir, "untracked file.z42", "second\n");
         _flowExpectStale(cfg, saved, dir, "untracked content changed");
         File.Delete(Path.Join(dir, "untracked file.z42"));
+        if (!Platform.IsWindows()) { _flowDirectoryLinkCheck(dir); }
         local = _flowCreate(cfg, options, dir);
         File.WriteAllText(saved, JsonValue.StringifyPretty(_flowJson(cfg, local)));
         string digest = cfg.Digest; cfg.Digest = "changed";
@@ -162,4 +163,15 @@ void _flowConsumerChecks(FlowConfig cfg, FlowPlan plan, string origin) {
             _gateAssert(_flowCommit(dir, plan.Base) == plan.Base, "consumer has the exact plan base after validation");
         }
     }
+}
+
+void _flowDirectoryLinkCheck(string dir) {
+    string link = Path.Join(dir, "directory link");
+    new Process("ln").Args(new string[]{ "-s", "src", link }).Run().EnsureSuccess();
+    string first = _flowSnapshot(dir);
+    _gateAssert(first == _flowSnapshot(dir), "directory link snapshot is stable");
+    new Process("unlink").Arg(link).Run().EnsureSuccess();
+    new Process("ln").Args(new string[]{ "-s", "scripts", link }).Run().EnsureSuccess();
+    _gateAssert(first != _flowSnapshot(dir), "retargeting an untracked directory link invalidates the snapshot");
+    new Process("unlink").Arg(link).Run().EnsureSuccess();
 }

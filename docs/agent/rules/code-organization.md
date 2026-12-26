@@ -37,5 +37,11 @@
 ## 四、工具链与脚本（`src/toolchain/`、`scripts/`）
 
 - **`build` 永不分叉**：`z42c build` 始终产出平台无关的 `.zpkg`，不引入 `--rid` 旗标；平台分叉只发生在 `export`、`publish` 与设备侧 `test`（见[平台发布与导出](../../internals/src/toolchain/platform-export.md)）。
-- **三层委派**：通用构建、测试调度、清单校验与打包能力优先落入 SDK 工具（`z42` / `z42b` / `z42c`），不在 `scripts/` 里平行实现（见 [philosophy.md 工具链三层委派原则](philosophy.md#工具链三层委派原则ci--xtask--sdk-工具)）。
 - **`xtask` 与 `flows.toml` 改动纪律**：修改 `scripts/src/common/` 等共享 helper 会经 `flows.toml` 扩散触发所有消费者验证，非必要不让窄检查脚本反向依赖公共模块；改 `scripts/` 或 `scripts/flows.toml` 后必跑 `xtask check xtask` 与 `xtask flow check`（机制见[按改动规划流程](../../internals/src/devinfra/flows.md)）。
+
+### 工具链三层委派原则（CI → xtask → SDK 工具）
+
+- **CI 尽量调用 `xtask`**：不得把构建、测试、校验、打包或发版业务逻辑写进 workflow 内联 shell；落成 `xtask` 命令让本地开发与 CI 共用同一套入口。
+- **`xtask` 尽量调用 SDK 工具（`z42` / `z42b` / `z42c`）**：通用编译、构建、测试调度、清单校验与打包能力优先补强到 SDK 工具而非在 `scripts/` 里平行实现，持续通过 dogfooding 完善 SDK。
+- **改动 Rust 构建或打包时，先验证 Cargo 的原生产物**。优先用配置表达规则，仅在原生工具无法满足需求时给 `xtask` 增加处理。分工和验收依据见 [xtask 三层委派原则](../../internals/src/devinfra/xtask.md)。
+- 冷启动种子和 CI runner 基础设施的边界也见上文链接。

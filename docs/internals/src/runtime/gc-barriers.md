@@ -72,7 +72,7 @@ fn write_barrier_array_elem(&self, arr: &Value, idx: usize, new: &Value);
 ### 记忆集（对象模型 R6 / R9）
 
 变长区没有卡表，老年代指向年轻代的边由属主自己记：**记忆集**——「持有年轻引用的老属主（对象或数组），下一次 minor
-一定会从它重新出根」（`gc/heap/remembered.rs`）：
+一定会从它重新出根」（`gc/heap/barrier.rs`）：
 
 - **入集**：写屏障看到老属主收到年轻引用，或晋升（minor 清扫、major 后的老化）让一个仍持有年轻引用的属主变老
   （`remember_newly_old`），就对块头 `type_tag` 的 `REMEMBERED_BIT`（bit 5）做一次 `fetch_or`；
@@ -124,7 +124,7 @@ fn write_barrier_array_elem(&self, arr: &Value, idx: usize, new: &Value);
 
 ## 调试不变量
 
-`Heap::debug_validate_invariants`（[`gc/heap/debug.rs`](https://github.com/z42-lang/z42/blob/main/src/runtime/src/gc/heap/debug.rs)）
+`Heap::debug_validate_invariants`（[`gc/heap/observe.rs`](https://github.com/z42-lang/z42/blob/main/src/runtime/src/gc/heap/observe.rs)）
 在每次 collect 末尾检查堆级不变量，任何违反立即 panic 并附详细消息；它只在 `#[cfg(debug_assertions)]` 下编译，
 release 构建零开销。检查两条：
 

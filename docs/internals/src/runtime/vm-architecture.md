@@ -73,7 +73,7 @@ exec 负责 IL、类型解析和帧适配。装箱与快照归 object，具体�
 
 ## 引擎注册与调用边界
 
-共享运行时位于统一 `z42` 包，基线解释器整体位于纯 C ABI 组件 `z42-interp`，Cranelift JIT 优化引擎整体位于纯 C ABI 组件 `z42-jit`。两者仅依赖 Tier 0 `z42-abi`、互不依赖实现，也均不依赖 `z42` Core 或 `z42-zpkg`。host 经内部 `components::api` 请求程序准备，组件层按执行模式选择来源并绑定 Baseline/Optimizing 角色，经纯 C ABI 的 `BaselineEngineApi` / `OptimizingEngineApi` 装配基线与优化引擎，并通过 `ServiceLocator::get_service` 暴露 6 张无状态域服务表与 `VmLayout`。`VmCore.exec.engines` 持有每 VM 注册表与一次发布的 `ActiveTier`。Engine 接收连续值、寄存器索引或带接收者的借用视图，并返回共享 `ExecOutcome`。JIT 冷回落经此接口进入基线解释器；VM 与两个后端不需要彼此的具体帧类型。
+共享运行时位于统一 `z42` 包，基线解释器整体位于纯 C ABI 组件 `z42-interp`，Cranelift JIT 优化引擎整体位于纯 C ABI 组件 `z42-jit`。两个引擎共享 `z42-abi` 与 `z42-rs` 的 `engine` 功能，互不依赖实现，也均不依赖 `z42` Core 或 `z42-zpkg`。host 经内部 `components::api` 请求程序准备，组件层按执行模式选择来源并绑定 Baseline/Optimizing 角色，经纯 C ABI 的 `BaselineEngineApi` / `OptimizingEngineApi` 装配基线与优化引擎，并通过 `ServiceLocator::get_service` 暴露 6 张无状态域服务表与 `VmLayout`。`VmCore.exec.engines` 持有每 VM 注册表与一次发布的 `ActiveTier`。Engine 接收连续值、寄存器索引或带接收者的借用视图，并返回共享 `ExecOutcome`。JIT 冷回落经此接口进入基线解释器；VM 与两个后端不需要彼此的具体帧类型。
 
 ActiveTier 拥有后端实现并缓存 OSR 阈值。编译槽、编译器、OSR 入口和代码页由 JIT 自己持有；所有 worker 共享所属 core 的注册结果，其他 VM 独立。竞争安装保留首个发布实例，失败候选安全释放；所属模块校验仍由后端执行。
 
@@ -142,15 +142,15 @@ worker context 共享同一个 core 的状态；不同 core 拥有各自的登�
 直接提供，不需要 VM 上下文，也不触发加载或执行。
 
 源位置、局部变量和 DBUG 函数记录位于 `z42-zpkg/src/debug`，帧名格式化与无分配的分片输出也由它提供。
-sidecar 的定位、build-id 配对及数据覆盖仍由加载器编排，加载时机见下文「Sidecar 调试符号加载」。
+加载器为函数关联外部调试符号，读取时机见下文「Sidecar 调试符号加载」。
 
-`z42_zpkg::ir::{Module, Function}` 只保存解码后的静态定义。`z42_zpkg::image::PackageImage` 将模块名、
+`z42_zpkg::ir::{Module, Function}` 保存静态定义，packed 包的函数可以先只含签名等元数据。`z42_zpkg::image::PackageImage` 将模块名、
 字符串池、类签名、函数索引与函数定义封装为只读映像；函数定义包含指令、签名、调试信息及由它们推导的
 控制流/帧信息。映像没有 FnId、TypeDesc、GC 值或可变缓存，可以通过 Arc 跨 VM 共享。
 
 `metadata::{Module, Function}` 是每 VM 的链接对象：Module 拥有类型注册表，Function 拥有 FnId、
 ResolvedTokens、类型初始化属主、Native 转发判定与融合执行计划；`sites` 的 OnceLock 侧表保存每个
-is/as/catch 目标键及数组元素/对象泛型实参的驻留句柄。侧表首次使用时建立，此前指令已完整解码；JIT 烘焙
+is/as/catch 目标键及数组元素/对象泛型实参的驻留句柄。侧表首次使用时通过 `body()` 取得完整指令并建立；JIT 烘焙
 这些 VM 侧单元的稳定地址，不把 VM 状态放回映像。
 
 身份与 token 定义位于 `metadata/ids`，类型注册表组装与约束验证位于 `metadata/types`；
@@ -161,11 +161,10 @@ is/as/catch 目标键及数组元素/对象泛型实参的驻留句柄。侧表�
 包定位位于 `loader/locate`，VFS 读取、合并与执行准备位于 `loader/package`；
 惰性路由与注册位于 `loader/lazy`，加载上下文与 assembly 关联由 `loader/contexts.rs` 持有。
 
-常规加载仍按原有顺序解码、合并、构建类型表、验证约束与准备索引；链接对象持有静态定义的 Arc，链接时
-改写字面量索引、裁剪 CFG 或覆盖调试信息使用写时复制。普通定义修改清除派生索引、帧信息和链接缓存；
-仅重映射字符串 id 保留控制流与融合计划。`Module::image()` 捕获当前定义，后续改写不会影响旧映像。
-`VmContext::with_image` 为映像构建新的类型注册表、身份和缓存；跨 VM 不复用已登记的链接函数。
-解码/包加载时机与字节码格式保持不变，没有全局映像缓存或按需解码。
+[单包解码与装配](merge-retirement.md#单包解码与装配)区分 packed 包的按需解码与 indexed 包的直接解码。
+链接对象持有静态定义的 Arc，修改定义时采用写时复制，并清除派生索引、帧信息和链接缓存。
+`Module::image()` 捕获完整定义，后续改写不会影响旧映像。会话内可以缓存包映像，
+`VmContext::with_image` 为映像构建新的类型注册表、身份和缓存，跨 VM 不复用已登记的链接函数。
 
 对象表示集中在 `object/{value,types,header,storage,fields,array,string}`：Value、类型形状与布局、区块头和
 句柄、对象/数组存储及字符串索引。`gc/var_region` 管理分配、回收和弱句柄的 chunk epoch 校验；
@@ -223,7 +222,7 @@ VM 装了 JIT（`--mode jit`）时 worker 一样跑原生码：`VmCore.exec.engi
 - `runtime.module: Option<Arc<Module>>` — 用户编译后的 Module，跨线程共享；测试路径 `None`，生产路径 `Some(Arc::new(module))`
 - `runtime.funcs: Arc<FuncTable>` — VM 级函数身份表（`metadata/ids/func_table.rs`）：每个函数一个 `FnId`（u32，本 VmCore 内稠密、永不复用、只存在于运行期），`get(id)` 无锁。入口模块的函数在构造 VmCore 时整块登记为 `0..n`，**等于 `module.functions` 下标**（槽位借用 `module`，表里持有同一个 `Arc`）；惰性包的函数在 `LazyLoader::insert_function` 入表时逐个追加（槽位持有 `Arc<Function>`），重名 first-wins、不分配新 id。`Function.id` 记录登记得到的 id。名字反查 `id_of` 是冷路径：先查入口模块的 `func_index`，再查惰性函数的 `by_name`。`by_name` 同时就是 lazy loader 的函数名表（加载器自己不另存一份，`probe_function` / `resolve_function` 都经 `FuncTable::lazy_fn` 读它）；惰性函数与入口函数同名时仍各有 id，`id_of` 答入口那个。再次安装 lazy loader（只有测试会）用 `reset_lazy_names` 清空名字空间，槽位与 id 保留。底层是 `metadata/ids/seg_vec.rs` 的 `SegVec`：倍增分段（首段 1024 项）、段永不移动，追加持写者锁并以 Release 发布长度，读侧 Acquire 读长度。消费方：`Call` 站点 token（见下文「Call 站点 token：FnId」）、VCall PIC 载荷、ObjNew 站点的 ctor、`LoadFn` / `MkClos` 站点 token 与 `FuncRef` / 闭包值里的目标（见下文「闭包 dispatch」），以及 JIT 的槽位表——全都存同一个 `FnId`。
 - `runtime.types: Arc<TypeTable>` — VM 级类型身份表（`metadata/ids/type_table.rs`）：`TypeId` → 该类型**最新版本**的描述符，`get(id)` 无锁（Acquire 读槽指针）。`TypeId` 是**进程级**的（`tokens::alloc_type_id_block` 在构建模块类型注册表时整块分配，见下「TypeId 的作用域」），一个 VM 只看到其中稀疏的一部分，所以底层是按裸 id 下标的 `SparseSegTable`（段在首次触碰时分配）。登记：入口模块的 `type_registry` 在构造 VmCore 时整体登记；lazy loader 在每个改动自己类型表的步骤之后调 `LazyLoader::publish_types` 把整张表发布一遍——包加载（继承 fixup 跑完之后，此时新描述符仍独占，fixup 原地改）、`seed_types_for_lookup`、`ensure_base_chain_loaded` 的 fixup。fixup 写时复制出的合并副本与原描述符同 id 同名，发布时槽位改指新副本；发布过的每个版本都留在表里直到表析构，借出的 `&TypeDesc` 不会悬空。同一 id 下名字不同的描述符被拒（first-wins，记 error 日志；只有发号器不变量被破坏才会发生）。重名类型由加载器 first-wins，输家从不发布。**不登记**：按对象现建的回落描述符、corelib 原生句柄单例（两者 `id == UNRESOLVED`）、只由 load context 持有的模块的类型。名字查找仍走 `Module.type_registry` 与加载器的 `type_registry`（两张名字表尚未并入本表）。另外为**类型判定的目标名**保留键（`name_key`，见 [interp-jit-semantics.md](interp-jit-semantics.md)「类型判定的缓存键」）。消费方：`isa_cache` 的键。
-- `runtime.strings: Arc<StrTable>` — VM 级字符串字面量身份表（`metadata/ids/str_table.rs`）：每个 `ConstStr` 操作数都是本 VM 一个稠密、只追加、永不复用的**字符串 id**，槽位存字面量文本与驻留的 GC 字符串。入口模块的 `string_pool` 在构造 VmCore 时整块登记为 `0..n`（槽位不复制文本，从 `module` 读）；惰性包注册时加载器把它的整个池追加进来（`StrTable::append` 返回首个 id，`remap_const_str` 把包内 `ConstStr.idx` 加上它）。再次安装 lazy loader（只有测试会）接着往后编号，旧加载器的函数仍读得到自己的字面量；加载器的 `main_pool_len` 以下、表里没有文本的 id 用空槽占位（`reserve`）。驻留与 GC 根见下「ConstStr：每 VM 的字符串表」。
+- `runtime.strings: Arc<StrTable>` — VM 级字符串字面量身份表（`metadata/ids/str_table.rs`）。入口模块的字符串池从 id 0 开始，各依赖包的字符串池依次追加。每个链接函数记录所属包的首个 id，详见 [ConstStr 索引重映射](lazy-loader.md#conststr-索引重映射)。
 - 静态初始化与加载准备：`runtime.cctors: Arc<CctorRegistry>`（有静态构造器的类型的初始化状态，见 [static-ctor-init.md](static-ctor-init.md)）/ `pending_type_loads` / `pending_type_load_count` / `type_load_batch_inflight`
 - `loader.context_registry: Mutex<ContextRegistry>` — load context / assembly 注册表（见 [load-context.md](load-context.md)）
 - `threads: ThreadState`（`threads/state.rs`）— context 注册表、fatal 标记及 GC safepoint 的 `gc_phase` / `gc_phase_cv` / `parked_count` / `collector_active` / `needs_auto_collect`；每 VM 一份，worker 共享（见 [safepoint-design.md](safepoint-design.md)）
@@ -338,15 +337,15 @@ regs，interp `RefKind::Stack` 跨帧 deref 通过 `frame.regs`。
 
 ### 寄存器池、引擎入口 guard、frame_id
 
-一次调用除了 push / pop 之外的固定开销都收在 `VmContext` 上，调用路径上不碰 thread-local、不做 RMW：
+每个执行线程独立管理调用帧的寄存器存储。解释器和 JIT 共用以下约束。
 
-- **寄存器池**由 `ThreadExecState` 私有持有。解释器和 JIT 将借用的 `CallArgs` 交给
-  `prepare_registers`，在发布帧之前填入参数，其余槽初始化为 `Null`。帧退出根栈后才可归还。
-  空闲文件长度为零，以容量计费。小文件最多 64 槽，大文件最多 256 KiB，每类最多 512 个。
-  池内扩容不会超过所属分组的上限。超过单文件上限的调用直接分配，保留池内可复用的大文件。
-  每个执行状态最多保留 2 MiB 空闲寄存器载荷，不含容器头与分配器开销。
+- **小帧**可把寄存器内联在栈上，避免访问共享分配逻辑。是否内联取决于引擎和构建配置。
+- **宽帧**通常从 Core 为当前线程维护的 `RegSlab` 分配连续槽位。当前块空间足够时只移动游标。
+  空间不足时保存旧块和游标，切换到新块或可复用的空闲块，避免移动仍被调用方和 GC 引用的寄存器。
+- **退栈**时先解除帧的根登记，再回退游标或弹出溢出块，恢复上层帧使用的块。
+  引擎的线程局部执行计划缓存与这块存储相互独立。
 - **引擎入口 guard**（`exec/call/engine_guards.rs`）：两个 thread-local 要在 z42 代码运行期间指向当前 VM——
-  `exec::ambient` 的堆（`Str::new` / `.into()` 从它分配，`str_meta` 缓存按它的 epoch 作用域）和
+  `gc::ambient` 的堆（`Str::new` / `.into()` 从它分配，`str_meta` 缓存按它的 epoch 作用域）和
   `native-interop` 下 `exec::VmGuard` 管理的 `CURRENT_VM`（`z42_*` 导出函数经 `current_vm()` 找 VM）。
   它们在一条活动链内不变，所以只在**栈底帧** push 时安装（`push_frame` 里 `FrameStack::push` 报告深度 0→1，
   一次 load 一次分支），栈再次变空时（`pop_frame` 后深度为 0）恢复原值。嵌套帧不碰 thread-local。
@@ -356,7 +355,6 @@ regs，interp `RefKind::Stack` 跨帧 deref 通过 `frame.regs`。
   - 同一线程上**别的 VM 的代码**插进来的唯一途径是宿主重入（native 回调里 `z42_host_invoke`）：A → native →
     B → native → A 时，A 的栈非空、thread-local 却指着 B。所以 `exec::invoke_entry` **无条件**安装两者；
     每个 guard 恢复它进来时看到的值（已是同一 VM 时为 no-op），嵌套按序退栈。
-  - `jit::run_fn` 在入口 push 之前另装一个堆 guard，覆盖入口函数的惰性编译。
   - 栈底帧 push 时还把**驱动本 ctx 的线程**的栈下限（`exec::stack_guard::limit()`）写进 `jit_head.stack_limit`，
     JIT 序言比较的就是它；同一 ctx 换线程驱动时随新的栈底帧更新。
 - **frame_id 惰性分配**：帧的 id 只用来给它在 arena 里分配的槽打标签（栈分配对象 / 数组、`Ref`、`PinnedView`、
@@ -428,7 +426,7 @@ blob）、`transient_arena`（`Ref`/`PinnedView`/`StructRefHeap` 的 payload）�
 CLI 和嵌入接口按所属 VM 取走报告，取走报告不会清除致命标志。
 
 - interp 的 `find_handler` 与 JIT 的 catch 分发（`jit_fatal_pending`）一律不进 handler，`finally` 也不跑；
-- builtin 错误不再转成 `Std.Exception`（`exec_call::builtin`）；
+- builtin 错误不再转成 `Std.Exception`（解释器内置调用）；
 - 于是错误一路退到最外层入口：`z42vm` 打印报告、以退出码 3 结束；`z42_host_run_app` 返回 3；
   `z42_host_invoke` 返回 `Z42_HOST_ERR_FATAL`。
 
@@ -476,7 +474,7 @@ sequenceDiagram
 
 `loader/program.rs` 组织入口、prelude 和依赖准备，使用 loader 的读取与索引机制。
 interp/JIT 的声明依赖保留为惰性候选，JIT 编译也按函数触发；显式 eager 策略会预加载依赖闭包。
-代码中的 AOT 模式分支不代表已有可执行 AOT 后端。sidecar 调试信息在产物加载时配对，见下文。
+代码中的 AOT 模式分支不代表已有可执行 AOT 后端。sidecar 调试信息按需读取，见下文。
 
 `vm/assembly.rs::build` 在 token 准备前完成可用性裁剪和加载器播种，组件附着成功后才发布程序。
 任何准备错误向宿主返回，不能发布一个缺少所需执行引擎的 `LoadedProgram`。
@@ -573,7 +571,7 @@ JIT 的冷回落和热点提升通过已注册的基线引擎 / `ActiveTier` 交
 
 ## Sidecar 调试符号加载
 
-调试信息在单包装配前写入模块，随模块进入执行态。见[调试符号与离线符号化](diagnostics.md#调试符号与离线符号化)和[包装配与程序集身份](merge-retirement.md)。
+启用符号探测且按路径加载独立 zbc 或 packed 包时，加载器为有外部符号的函数关联共享的 `LazySidecar`。查询行号或局部变量时才解析符号。见[调试符号与离线符号化](diagnostics.md#调试符号与离线符号化)和[包装配与程序集身份](merge-retirement.md)。
 
 ## Embedding Entry
 
@@ -631,12 +629,11 @@ zpkg-based 依赖懒加载、`LazyLoader` 核心数据结构以及 `resolve_name
 
 ## ConstStr：每 VM 的字符串表
 
-`ConstStr { dst, idx }` 的 `idx` 是本 VM `StrTable`（`VmCore.strings`，`metadata/ids/str_table.rs`）里的
-字符串 id（编号见上文 `strings` 与「ConstStr 索引重映射」）。interp `exec_value::const_str` 与 JIT
-helper `jit_const_str` 都调同一个 `VmContext::const_str(module, idx)`：
+静态 IR 的 `ConstStr { dst, idx }` 保存包内索引。降低为执行用 IR 时，`Function::resolve_str_id`
+把它换算为当前 VM 的字符串 id。运行时对象服务通过 `exec::ops::const_string::load` 取值，流程如下。
 
 ```text
-const_str(module, idx):
+load(ctx, module, idx):
   if strings.is_entry(module):        # 生产路径恒成立：惰性函数也对着入口模块跑
     slot = strings.slots[idx]         # SegVec：Acquire 读长度 + 定位段，无锁
     if slot.gc 已设 → 返回它           # OnceLock 的 Acquire 读：不拿锁、不哈希
@@ -708,13 +705,9 @@ const_str(module, idx):
 | Pending exception (interp) | 无 thread_local —— interp 全程走 `ExecOutcome::Thrown(Value)` |
 | Pending exception / 静态字段 (JIT) | `ctx.pending_exception` / `VmCore.runtime.statics`，无同步桥接 |
 
-> JIT 端所有 extern "C" helper 签名都带 `ctx: *const VmContext` 第 2 参——**运行线程自己的**上下文，
-> 即编译码被调用时收到的那个（`jit::runtime::invoke::enter_compiled` 传入）；Cranelift translate 在调用点插入 `ctx_val`。
-> helper 用 `vm_ctx_ref(ctx)` 直接解引用，共享的 JIT 状态经 `ctx.jit()`（缓存的 `&ActiveTier`，`jit_rt(ctx)`）取。
->
-> 寄存器池由 `VmContext` 的执行状态持有。`VmContext` 是所有 runtime-mutable 状态的唯一规范来源；
-> 调用入口仍用 thread-local，由引擎入口 guard 维护的 `CURRENT_VM` 与 ambient 堆指针（供拿不到 ctx 的
-> `z42_*` 导出函数与 `Str::new` 使用）。
+> 原生函数接收当前线程的 `ThreadHandle`。Core 将它映射到该线程的 `VmContext`。
+> JIT 通过 `VmLayout` 约定的偏移取得当前 VM 的引擎句柄，依赖 VM 状态的操作通过服务表完成。
+> 不显式接收线程句柄的宿主回调仍依赖入口 guard 维护的活动 VM 和堆。
 
 ### 为什么不预加载所有 stdlib
 
@@ -725,10 +718,8 @@ const_str(module, idx):
 
 ### 为什么 ConstStr 要重映射索引
 
-主模块的 IR 在编译期生成时已经基于其 string pool；懒加载的 Function 的
-ConstStr 索引相对自己 pool。合并时若不重映射，懒加载函数里的 `ConstStr(3)`
-会引用主模块 pool[3] 而不是它自己的 pool[3]。`remap_const_str` 加上包在
-`StrTable` 里的首个 id，把懒加载索引变成 VM 级字符串 id。
+不同包的索引 3 可能指向不同的字面量。同一个包在两个 VM 中的加载顺序也可能不同。
+将偏移保存在链接函数中，让两个 VM 共享同一份静态 IR，各自按自己的 id 访问字符串表。
 
 ---
 

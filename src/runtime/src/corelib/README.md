@@ -5,7 +5,7 @@
 z42 VM 的**原生 builtin 层**：为 z42 标准库（`Std.*`）里那些无法用纯 z42 表达、
 必须落到 Rust 的能力（IO、文件系统、反射、进程/线程/网络、加密、GC 控制…）提供
 native 实现。builtin 一律写成类型化 Rust 函数（builtin ABI v2，`#[builtin]`，见下「加一个
-builtin」），由 `corelib/builtins.rs` 拼接核心库描述符，再通过 interop 注册为 `z42.core` 提供方；诊断与测试 IO 支持分别注册为 `z42_diagnostics` / `z42_harness`，
+builtin」），由 `corelib/builtin_registry.rs` 拼接核心库描述符，再通过 interop 注册为 `z42.core` 提供方；诊断与测试 IO 支持分别注册为 `z42_diagnostics` / `z42_harness`，
 由解释器 `Instruction::Builtin`、JIT `jit_builtin` 和 `[Native]` 包装函数的折叠调用经
 `invoke_builtin` 调用——实参原地从调用方寄存器读。
 
@@ -27,7 +27,7 @@ GC 堆本身（在 `gc`）。终端脚本适配属于 `crates/z42-repl`，压缩
 | 功能 | 入口 / 文件 |
 |------|-----------|
 | 隔离应用执行 / 退出报告 / 后端可用性 | `application.rs` 私有服务，由 VM 装配层注入，worker 复制函数指针 |
-| builtin 实现与登记 | 各功能模块生成 DESCS；`corelib/builtins.rs` 只拼接核心库；VM 装配层将 corelib provider 交给 interop 通用注册器冻结。名称/ID 查询在 `metadata/builtins.rs`，分发在 `exec/call/builtins.rs` |
+| builtin 实现与登记 | 各功能模块生成 DESCS；`corelib/builtin_registry.rs` 只拼接核心库；VM 装配层将 corelib provider 交给 interop 通用注册器冻结。名称/ID 查询在 `metadata/builtins.rs`，分发在 `exec/call/builtins.rs` |
 | builtin ABI v2：类型化实参 / 返回值、`BuiltinError` 与异常类、`blocking` | **`exec/call/builtin_abi/`**（`args.rs` / `ret.rs` / `error.rs`；宏在 `crates/z42-rs/macros/src/builtins_attr.rs`） |
 | 值转换 / 解析（`Parse` / `TryParse`）/ to-string / Murmur3 | `core/convert.rs`（`typed` 模块，ABI v2）；纯值格式化从 object/value 直接再导出；编译器发射的装箱/接口投影/值等值/异步桥接内建归 `exec/ops/semantic_builtins.rs` |
 | 控制台 IO（print / readline：`typed` 模块，ABI v2；有宿主 sink 就交付它，否则写进程 stdout / stderr，读 stdin 与写进程流都 park）/ TestIO 捕获（sink 栈）；sink 本身归 `pal::console`，经 VM 取得 | `io/mod.rs` |
@@ -73,7 +73,7 @@ Monitor 的状态与所有权转换（取得、释放、等信号后重新持有
    **VM 自身的缺陷**才用 `BuiltinError::Internal`（致命，不可 catch）。会阻塞的 builtin 加 `blocking`
    （整段 park 运行，只收发纯 Rust 数据）或返回 `Blocking::new(..)`；会执行 z42 代码的加 `reenters`。
    完整约定见 internals「native ABI §6」。
-2. 新建的 `#[builtins]` 模块在 `corelib/builtins.rs` 的 `TYPED` 里加**一行**（模块的 `DESCS`）——之后模块里每加一个
+2. 新建的 `#[builtins]` 模块在 `corelib/builtin_registry.rs` 的 `TYPED` 里加**一行**（模块的 `DESCS`）——之后模块里每加一个
    `#[builtin]` 函数就自动登记，无需再碰表。
 3. z42 侧用 `[Native("__foo_bar")]` 声明对应外部函数（stdlib）。
 
@@ -108,7 +108,7 @@ xtask test stdlib
 
 ## 关联文档
 
-- 设计/机制（深入层）：[反射机制](../../../../docs/reference/src/stdlib/core.Type.md)、
+- 设计/机制（深入层）：[反射机制](https://z42-lang.github.io/z42/reference/stdlib/core.Type.html)、
   [运行时 IR](../../../../docs/internals/src/formats/ir.md)
 - 反射能力的引入/演进：`git log -- src/runtime/src/corelib/`（需求↔迭代可追溯）
 
@@ -125,7 +125,7 @@ xtask test stdlib
 |------|------|
 | `mod.rs` | 名称↔`BuiltinId` 解析 + `invoke_builtin` / `exec_builtin` 分发 |
 | `../exec/call/builtin_abi/` | builtin ABI v2：`BuiltinDesc` / `FromArg` / `IntoRet` / `Blocking` / `BuiltinError` + `raise`（两引擎共用的失败出口）；`test_builtins.rs` 是 `cfg(test)` 的测试用 builtin |
-| `corelib/builtins.rs` | 核心库 `DESCS`；corelib 声明核心 provider，interop 冻结目录后生成 BuiltinId |
+| `corelib/builtin_registry.rs` | 核心库 `DESCS`；corelib 声明核心 provider，interop 冻结目录后生成 BuiltinId |
 | `core/reflection/mod.rs` | 具名导出反射操作。核心库注册表从 `reflection::DESCS` 读取按既有顺序编排的内建函数描述符 |
 | `core/reflection/type_object/` | `Std.Type` 对象构造、分配和类型身份投影 |
 | `core/reflection/type_query.rs` | 类型查询谓词（base / interfaces / members / nested / is_abstract·sealed·value·record·interface·class·primitive·generic / assignable_from / visibility）|

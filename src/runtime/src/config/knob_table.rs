@@ -34,6 +34,9 @@ const NOT_WASM: PlatformAvail = PlatformAvail::Except(&["wasm"]);
 /// `Z42_STACKALLOC` 的可辨识取值（其余一切值 → on，见 exec/call/stack_alloc.rs）。
 const STACKALLOC_MODES: &[&str] = &["on", "off", "0", "heap", "stats"];
 
+/// `Z42_DEBUG_SYMBOLS` 的合法取值（默认 `auto`；`off` 彻底禁用 `.zsym` 侧车探测）。
+const DEBUG_SYMBOLS_MODES: &[&str] = &["auto", "off"];
+
 /// 机制内部件 / 调试开关：四层可设，但默认视图隐藏。
 ///
 /// adopt-inline-env-knobs：这些旋钮此前是 `ENV_ONLY`——它们在各自
@@ -85,6 +88,15 @@ pub(crate) const KNOWN_KNOBS: &[KnobSpec] = &[
         description: "directory for panic + signal crash report files",
         default_hint: "unset; reports go to stderr only",
         consumed_by: "diagnostics (CLI panic and fatal signal reports)",
+        ..PUBLIC
+    },
+    KnobSpec {
+        name: "Z42_DEBUG_SYMBOLS",
+        toml_key: "debug-symbols",
+        value: ValueKind::Enum(DEBUG_SYMBOLS_MODES),
+        description: "control runtime `.zsym` sidecar symbol discovery: `auto` (lazy on demand) or `off` (disable `.zsym` lookup)",
+        default_hint: "auto; `.zsym` is read lazily only when stack traces or debugger query line/local tables",
+        consumed_by: "loader/package/decode.rs",
         ..PUBLIC
     },
     KnobSpec {

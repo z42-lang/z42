@@ -63,67 +63,47 @@ fn load_zbc(fs: &dyn Vfs, path: &str) -> Result<DecodedProgram> {
     let raw = fs.read(path).with_context(|| format!("cannot read `{path}`"))?;
     let mut decoded = load_zbc_bytes(&raw).with_context(|| format!("cannot parse binary zbc `{path}`"))?;
 
-    // 1.2 split-debug-symbols: probe `<basename>.zsym` adjacent to the main file
-    // and merge debug info when build_id matches.
+    // Defer parsing until a debug query. A VFS without a local path must
+    // supply the sidecar bytes here.
     let sidecar_path = Path::new(path).with_extension("zsym");
     if let Some(sp) = sidecar_path.to_str() {
-        if let Ok(sym_raw) = fs.read(sp) {
-            apply_zbc_sidecar(&mut decoded.module, &raw, &sym_raw, &sidecar_path);
-            build_block_indices(&mut decoded.module);
-        }
+        attach_zbc_sidecar(fs, &mut decoded.module, &raw, sp);
     }
 
     Ok(decoded)
 }
 
-fn apply_zbc_sidecar(
-    module: &mut Module,
-    main: &[u8],
-    sym: &[u8],
-    sym_path: &Path,
-) {
-    let main_blid = match read_build_id(main) {
-        Some(b) => b,
-        None => {
-            crate::tracing::warn!(
-                "found {} but main zbc has no BLID section; ignoring sidecar",
-                sym_path.display()
-            );
-            return;
-        }
-    };
-    let sidecar = match parse_zbc_sidecar(sym) {
-        Ok(s) => s,
-        Err(e) => {
-            crate::tracing::warn!("ignoring corrupt zbc sidecar {}: {e}", sym_path.display());
-            return;
-        }
-    };
-    if sidecar.build_id != main_blid {
-        crate::tracing::warn!(
-            "{} build_id mismatch: main={} sidecar={}; ignored",
-            sym_path.display(),
-            crate::zpkg::format::short_hex(&main_blid),
-            crate::zpkg::format::short_hex(&sidecar.build_id),
-        );
+fn attach_zbc_sidecar(fs: &dyn Vfs, module: &mut Module, main: &[u8], sym_path: &str) {
+    if !crate::config::runtime_config().debug_symbols_enabled() {
         return;
     }
-    if sidecar.functions.len() != module.functions.len() {
-        crate::tracing::warn!(
-            "{} function count mismatch: main has {} sidecar has {}; ignored",
-            sym_path.display(),
+    let sidecar = if let Some(local) = fs.local_path(sym_path) {
+        if !fs.exists(sym_path) {
+            return;
+        }
+        let Some(main_blid) = read_build_id(main) else {
+            return;
+        };
+        std::sync::Arc::new(LazySidecar::from_zbc_path(
+            local.to_path_buf(),
+            main_blid,
             module.functions.len(),
-            sidecar.functions.len(),
-        );
-        return;
-    }
-    for (i, fb) in sidecar.functions.into_iter().enumerate() {
-        if !fb.line_table.is_empty() {
-            module.functions[i].cold_mut().line_table = fb.line_table.into_boxed_slice();
-        }
-        if !fb.local_vars.is_empty() {
-            module.functions[i].cold_mut().local_vars = fb.local_vars.into_boxed_slice();
-        }
+        ))
+    } else {
+        let Ok(sym_raw) = fs.read(sym_path) else {
+            return;
+        };
+        let Some(main_blid) = read_build_id(main) else {
+            return;
+        };
+        std::sync::Arc::new(LazySidecar::from_zbc_bytes(
+            sym_raw.into_boxed_slice(),
+            main_blid,
+            module.functions.len(),
+        ))
+    };
+    for (i, func) in module.functions.iter_mut().enumerate() {
+        func.set_lazy_debug(std::sync::Arc::clone(&sidecar), i as u32);
     }
 }
 
@@ -165,15 +145,28 @@ fn load_zpkg(fs: &dyn Vfs, path: &str) -> Result<DecodedProgram> {
         }
     }
 
-    // 1.5b split-debug-symbols: probe `<basename>.zsym` adjacent to the main
-    // .zpkg and merge per-module debug info into the loaded modules when
-    // build_id matches. We do this before merge_modules so that line tables
-    // land in the right place (before namespace flattening).
-    let sidecar_path = Path::new(path).with_extension("zsym");
-    let sidecar_raw = sidecar_path.to_str().and_then(|sp| fs.read(sp).ok());
+    // When enabled, keep local paths for deferred reads and buffer bytes
+    // from other VFS sources for deferred parsing.
+    let sidecar = if crate::config::runtime_config().debug_symbols_enabled() {
+        let sidecar_path = Path::new(path).with_extension("zsym");
+        sidecar_path.to_str().and_then(|sp| {
+            if let Some(local) = fs.local_path(sp) {
+                fs.exists(sp).then(|| PendingSidecar::Path(local.to_path_buf()))
+            } else {
+                fs.read(sp).ok().map(|b| PendingSidecar::Bytes(b.into_boxed_slice()))
+            }
+        })
+    } else {
+        None
+    };
 
-    load_zpkg_bytes_with_sidecar(&raw, sidecar_raw.as_deref(), Some(&sidecar_path))
+    load_zpkg_bytes_with_sidecar(&raw, sidecar)
         .with_context(|| format!("cannot parse zpkg `{path}`"))
+}
+
+enum PendingSidecar {
+    Path(std::path::PathBuf),
+    Bytes(Box<[u8]>),
 }
 
 /// Indexed zpkg load (add-indexed-zpkg-min-patch): read the FILE directory,
@@ -236,8 +229,7 @@ fn hex_lower(bytes: &[u8]) -> String {
 
 fn load_zpkg_bytes_with_sidecar(
     raw: &[u8],
-    sym_raw: Option<&[u8]>,
-    sym_path: Option<&Path>,
+    pending_sidecar: Option<PendingSidecar>,
 ) -> Result<DecodedProgram> {
     if raw.len() < 4 || &raw[0..4] != ZPKG_MAGIC {
         bail!("not a binary zpkg payload: expected ZPKG magic bytes");
@@ -245,29 +237,43 @@ fn load_zpkg_bytes_with_sidecar(
 
     let mut package = ZpkgReader::new(raw).context("cannot read zpkg metadata")?;
     let meta = package.metadata().context("cannot read zpkg metadata")?;
-    let mut module_pairs = package.modules().context("cannot load modules from zpkg")?
-        .into_iter().map(|(m, ns)| (Module::from_ir(m), ns)).collect::<Vec<_>>();
+    let (lazy_members, shared_strings) = package
+        .modules_lazy()
+        .context("cannot load modules from zpkg")?;
+    let mut module_pairs = lazy_members
+        .into_iter()
+        .map(|(m, ns, bodies)| {
+            let mut module = Module::from_ir(m);
+            for (slot, func) in module.functions.iter_mut().enumerate() {
+                func.set_lazy_body(std::sync::Arc::clone(&bodies), slot as u32);
+            }
+            (module, ns)
+        })
+        .collect::<Vec<_>>();
 
-    // Apply sidecar (if present + valid + build_id matches) to per-module
-    // function debug fields before flattening.
-    if let Some(sym) = sym_raw {
-        apply_zpkg_sidecar(&mut module_pairs, raw, sym, sym_path);
+    if let Some(pending) = pending_sidecar {
+        attach_zpkg_sidecar(&mut module_pairs, raw, pending);
     }
 
     let impl_pairs = package.impl_pairs().context("cannot read zpkg IMPL section")?;
     drop(package);
-    assemble_zpkg_program(meta.entry, meta.dependencies, module_pairs,
+    assemble_zpkg_program_with_pool(
+        meta.entry,
+        meta.dependencies,
+        module_pairs,
         impl_pairs,
-        Some(meta.name)).map(|mut decoded| {
+        Some(meta.name),
+        Some(shared_strings),
+    )
+    .map(|mut decoded| {
         decoded.package_version = Some(meta.version);
         decoded.content_id = Some(crate::loader::content_id(raw));
         decoded
     })
 }
 
-/// Shared tail of every zpkg load path (packed by path / packed by bytes /
-/// indexed): merge → registries/indices. Extracted by add-indexed-zpkg-min-patch
-/// so indexed reuses the exact packed pipeline (zero divergence after module_pairs).
+/// Indexed members have independent string pools. Packed loads pass the
+/// shared pool directly to `assemble_zpkg_program_with_pool`.
 fn assemble_zpkg_program(
     entry_hint: Option<String>,
     dependencies: Vec<ZpkgDep>,
@@ -275,8 +281,19 @@ fn assemble_zpkg_program(
     impl_pairs: Vec<(String, String)>,
     package_name: Option<String>,
 ) -> Result<DecodedProgram> {
+    assemble_zpkg_program_with_pool(entry_hint, dependencies, module_pairs, impl_pairs, package_name, None)
+}
+
+fn assemble_zpkg_program_with_pool(
+    entry_hint: Option<String>,
+    dependencies: Vec<ZpkgDep>,
+    module_pairs: Vec<(Module, String)>,
+    impl_pairs: Vec<(String, String)>,
+    package_name: Option<String>,
+    shared_string_pool: Option<Vec<String>>,
+) -> Result<DecodedProgram> {
     let modules: Vec<Module> = module_pairs.into_iter().map(|(m, _)| m).collect();
-    let mut module = merge_modules(modules).context("merging zpkg modules")?;
+    let mut module = merge_modules_with_pool(modules, shared_string_pool).context("merging zpkg modules")?;
 
     prepare_module(&mut module)
         .with_context(|| format!("constraint verification failed for module `{}`", module.name))?;
@@ -293,67 +310,31 @@ fn assemble_zpkg_program(
     })
 }
 
-fn apply_zpkg_sidecar(
-    module_pairs: &mut Vec<(Module, String)>,
+fn attach_zpkg_sidecar(
+    module_pairs: &mut [(Module, String)],
     main: &[u8],
-    sym: &[u8],
-    sym_path: Option<&Path>,
+    pending: PendingSidecar,
 ) {
-    let display_path = sym_path.map(|p| p.display().to_string()).unwrap_or_else(|| "<sidecar>".to_owned());
-    let main_blid = match read_build_id(main) {
-        Some(b) => b,
-        None => {
-            crate::tracing::warn!(
-                "found {display_path} but main zpkg has no BLID section; ignoring sidecar"
-            );
-            return;
-        }
-    };
-    let sidecar = match parse_zpkg_sidecar(sym) {
-        Ok(s) => s,
-        Err(e) => {
-            crate::tracing::warn!("ignoring corrupt zpkg sidecar {display_path}: {e}");
-            return;
-        }
-    };
-    if sidecar.build_id != main_blid {
-        crate::tracing::warn!(
-            "{display_path} build_id mismatch: main={} sidecar={}; ignored",
-            crate::zpkg::format::short_hex(&main_blid),
-            crate::zpkg::format::short_hex(&sidecar.build_id),
-        );
+    let Some(main_blid) = read_build_id(main) else {
         return;
-    }
-
-    // Match by namespace: sidecar order matches main MODS order, but we
-    // double-check ns equality to be defensive against future MDBG layout
-    // changes.
-    for ((module, ns), (sym_ns, fns)) in module_pairs.iter_mut().zip(sidecar.modules.into_iter()) {
-        if ns != &sym_ns {
-            crate::tracing::warn!(
-                "{display_path}: sidecar module ns mismatch (main={ns}, sidecar={sym_ns}); skipped this module"
-            );
-            continue;
-        }
-        if fns.len() != module.functions.len() {
-            crate::tracing::warn!(
-                "{display_path}: function count mismatch in module '{ns}' (main={}, sidecar={}); skipped",
-                module.functions.len(),
-                fns.len(),
-            );
-            continue;
-        }
-        for (i, fb) in fns.into_iter().enumerate() {
-            if !fb.line_table.is_empty() {
-                module.functions[i].cold_mut().line_table = fb.line_table.into_boxed_slice();
-            }
-            if !fb.local_vars.is_empty() {
-                module.functions[i].cold_mut().local_vars = fb.local_vars.into_boxed_slice();
-            }
+    };
+    let module_specs: Vec<(String, usize)> = module_pairs
+        .iter()
+        .map(|(m, ns)| (ns.clone(), m.functions.len()))
+        .collect();
+    let sidecar = std::sync::Arc::new(match pending {
+        PendingSidecar::Path(path) => LazySidecar::from_zpkg_path(path, main_blid, module_specs),
+        PendingSidecar::Bytes(bytes) => LazySidecar::from_zpkg_bytes(bytes, main_blid, module_specs),
+    });
+    let mut slot = 0u32;
+    for (module, _) in module_pairs.iter_mut() {
+        for func in &mut module.functions {
+            func.set_lazy_debug(std::sync::Arc::clone(&sidecar), slot);
+            slot += 1;
         }
     }
 }
 
 fn load_zpkg_bytes(raw: &[u8]) -> Result<DecodedProgram> {
-    load_zpkg_bytes_with_sidecar(raw, None, None)
+    load_zpkg_bytes_with_sidecar(raw, None)
 }

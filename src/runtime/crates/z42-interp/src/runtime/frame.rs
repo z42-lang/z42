@@ -7,9 +7,8 @@ use z42_rs::engine::layout::NativeFrame;
 use z42_rs::engine::services::{AbiRegBuffer, FrameService};
 use z42_abi::types::{AbiCallArgs, AbiCallArgsKind, AbiOpaqueSpan, AbiValue, FuncHandle, ThreadHandle};
 
-/// Small-to-medium frames (`<= 24` registers = 384 B) stay inline on the Rust stack
-/// with zero slab-cursor traffic; all frames `> 24` registers bump-allocate from the thread's
-/// contiguous Core-owned `RegSlab` (replacing the former TLS `INTERP_REG_POOL`).
+/// Keep small register files on the stack. Non-test debug builds disable
+/// this path.
 #[cfg(any(not(debug_assertions), test))]
 const INLINE_REG_CAP: usize = 24;
 #[cfg(all(debug_assertions, not(test)))]
@@ -29,10 +28,9 @@ pub(crate) const OSR_THRESHOLD_UNSET: u32 = u32::MAX;
 
 /// One interpreter activation frame.
 ///
-/// Small-to-medium frames (`<= INLINE_REG_CAP` registers) store registers inline in
-/// `inline_regs` (zero slab cursor traffic); wider frames bump-allocate out of the thread's
-/// contiguous Core-owned `RegSlab` (`VmLayout::vm_reg_slab_offset`), eliminating `thread_local!`
-/// pool traffic and `Vec` allocations even for wide frames.
+/// An inline frame owns its slots. Wider frames borrow a contiguous range from
+/// the current thread’s Core slab, with a frame-owned heap buffer as fallback.
+/// Never move a live register range while the GC root stack points into it.
 pub(crate) struct InterpFrame {
     pub(crate) native: NativeFrame,
     /// Bindings for `ref`/`out` parameter exit copy-out.

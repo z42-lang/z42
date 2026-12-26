@@ -7,8 +7,8 @@
 //!   slots carry no text; it is read from the module (the table holds a clone of the
 //!   module's `Arc`).
 //! - **Lazily loaded packages**: the loader appends a package's whole pool in one block
-//!   when it registers the package ([`StrTable::append`]) and shifts the package's
-//!   `ConstStr` operands by the returned first id (`remap_const_str`). Installing a
+//!   via [`StrTable::append_module`]. Each linked function stores the returned first id
+//!   as `str_base`. Lowering resolves `ConstStr.idx` with `Function::resolve_str_id`. Installing a
 //!   loader again (tests only) keeps appending, so an operand of a function the old
 //!   loader registered still names its own text.
 //! - **Reserved ids** ([`StrTable::reserve`]): a loader numbers its packages from its

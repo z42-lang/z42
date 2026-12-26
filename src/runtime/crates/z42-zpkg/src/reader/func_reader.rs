@@ -55,11 +55,23 @@ pub(super) struct FuncBody {
 pub(super) struct LocalStringPool {
     seen: rustc_hash::FxHashMap<u32, u32>,
     strings: Vec<String>,
+    passthrough: bool,
 }
 
 impl LocalStringPool {
+    pub(super) fn passthrough() -> Self {
+        Self {
+            seen: rustc_hash::FxHashMap::default(),
+            strings: Vec::new(),
+            passthrough: true,
+        }
+    }
+
     #[inline]
     pub(super) fn intern(&mut self, global_idx: u32, pool: &[impl AsRef<str>]) -> u32 {
+        if self.passthrough {
+            return global_idx;
+        }
         *self.seen.entry(global_idx).or_insert_with(|| {
             let local_idx = self.strings.len() as u32;
             self.strings.push(
@@ -154,6 +166,8 @@ pub(super) struct IdMap<'a, P> {
     local_classes: &'a [ClassDesc],
     local_func_arcs: Vec<Option<std::sync::Arc<str>>>,
     local_class_arcs: Vec<Option<std::sync::Arc<str>>>,
+    pre_func_arcs: &'a [std::sync::Arc<str>],
+    pre_class_arcs: &'a [std::sync::Arc<str>],
 }
 
 impl<'a, P: AsRef<str>> IdMap<'a, P> {
@@ -169,6 +183,25 @@ impl<'a, P: AsRef<str>> IdMap<'a, P> {
             local_classes,
             local_func_arcs: vec![None; local_funcs.len()],
             local_class_arcs: vec![None; local_classes.len()],
+            pre_func_arcs: &[],
+            pre_class_arcs: &[],
+        }
+    }
+
+    #[inline]
+    pub(super) fn for_lazy(
+        pool: &'a [P],
+        pre_func_arcs: &'a [std::sync::Arc<str>],
+        pre_class_arcs: &'a [std::sync::Arc<str>],
+    ) -> Self {
+        Self {
+            pool,
+            local_funcs: &[],
+            local_classes: &[],
+            local_func_arcs: Vec::new(),
+            local_class_arcs: Vec::new(),
+            pre_func_arcs,
+            pre_class_arcs,
         }
     }
 
@@ -185,6 +218,16 @@ impl<'a, P: AsRef<str>> IdMap<'a, P> {
             return shared_pool.get(self.pool, token - IMPORT_BASE_TOKEN);
         }
         let i = token as usize;
+        if !self.pre_func_arcs.is_empty() {
+            let Some(s) = self.pre_func_arcs.get(i) else {
+                bail!(
+                    "zbc 1.0 method token {} out of range (local_funcs len {})",
+                    token,
+                    self.pre_func_arcs.len()
+                );
+            };
+            return Ok(std::sync::Arc::clone(s));
+        }
         let Some(slot) = self.local_func_arcs.get_mut(i) else {
             bail!(
                 "zbc 1.0 method token {} out of range (local_funcs len {})",
@@ -213,6 +256,16 @@ impl<'a, P: AsRef<str>> IdMap<'a, P> {
             return shared_pool.get(self.pool, token - IMPORT_BASE_TOKEN);
         }
         let i = token as usize;
+        if !self.pre_class_arcs.is_empty() {
+            let Some(s) = self.pre_class_arcs.get(i) else {
+                bail!(
+                    "zbc 1.0 type token {} out of range (local_classes len {})",
+                    token,
+                    self.pre_class_arcs.len()
+                );
+            };
+            return Ok(std::sync::Arc::clone(s));
+        }
         let Some(slot) = self.local_class_arcs.get_mut(i) else {
             bail!(
                 "zbc 1.0 type token {} out of range (local_classes len {})",
@@ -229,6 +282,100 @@ impl<'a, P: AsRef<str>> IdMap<'a, P> {
     }
 }
 
+pub(super) fn decode_func_entry(
+    c: &mut Cursor<'_>,
+    pool: &[impl AsRef<str>],
+    shared_pool: &mut SharedStrPool,
+    id_map: &mut IdMap<'_, impl AsRef<str>>,
+    local_strings: &mut LocalStringPool,
+    block_lens: &mut Vec<usize>,
+    raw_exc: &mut Vec<(u16, u16, u16, u32, u16)>,
+) -> Result<FuncBody> {
+    let flags = c.read_u8()?;
+    let wide_regs   = (flags & 1) != 0;
+    let wide_blocks = (flags & 2) != 0;
+    let has_exc     = (flags & 4) != 0;
+    let block_count = c.read_varint()? as usize;
+    let instr_len   = c.read_varint()? as usize;
+
+    raw_exc.clear();
+    let mut max_written_reg = 0u32;
+    if has_exc {
+        let exc_count = c.read_varint()? as usize;
+        if exc_count > raw_exc.capacity() {
+            raw_exc.reserve(exc_count - raw_exc.len());
+        }
+        for _ in 0..exc_count {
+            let try_start = if wide_blocks { c.read_u16()? } else { u16::from(c.read_u8()?) };
+            let try_end   = if wide_blocks { c.read_u16()? } else { u16::from(c.read_u8()?) };
+            let catch_blk = if wide_blocks { c.read_u16()? } else { u16::from(c.read_u8()?) };
+            let ct_raw    = c.read_varint()?;
+            let catch_reg = if wide_regs { c.read_u16()? } else { u16::from(c.read_u8()?) };
+            if u32::from(catch_reg) > max_written_reg {
+                max_written_reg = u32::from(catch_reg);
+            }
+            raw_exc.push((try_start, try_end, catch_blk, ct_raw, catch_reg));
+        }
+    }
+
+    block_lens.clear();
+    if block_count > block_lens.capacity() {
+        block_lens.reserve(block_count - block_lens.len());
+    }
+    for _ in 0..block_count {
+        block_lens.push(c.read_varint()? as usize);
+    }
+
+    let instr_bytes = c.read_bytes(instr_len)?;
+
+    let mut blocks = Vec::with_capacity(block_count);
+    let mut branch_targets = Vec::with_capacity(block_count);
+    let mut start = 0usize;
+    for &blen in block_lens.iter() {
+        let end = start.checked_add(blen).ok_or_else(|| anyhow::anyhow!("block length overflow"))?;
+        if end > instr_len {
+            bail!("invalid block length range {start}..{end} (instr_len {instr_len})");
+        }
+        let (instrs, term, target, blk_max_reg) =
+            decode_block(&instr_bytes[start..end], block_count, wide_regs, wide_blocks, pool, shared_pool, id_map, local_strings)?;
+        if blk_max_reg > max_written_reg {
+            max_written_reg = blk_max_reg;
+        }
+        blocks.push(BasicBlock {
+            label: block_label(blocks.len()),
+            instructions: instrs,
+            terminator: term,
+        });
+        branch_targets.push(target);
+        start = end;
+    }
+    if start != instr_len {
+        bail!("block lengths sum {start} != instr_len {instr_len}");
+    }
+
+    let exception_table = if raw_exc.is_empty() {
+        Vec::new()
+    } else {
+        raw_exc.drain(..).map(|(ts, te, cb, ct_raw, cr)| {
+            let try_start = block_label(ts as usize).into_owned();
+            let try_end = if (te as usize) < blocks.len() {
+                block_label(te as usize).into_owned()
+            } else {
+                block_label(blocks.len()).into_owned()
+            };
+            let catch_label = block_label(cb as usize).into_owned();
+            let catch_type = if ct_raw == 0 {
+                None
+            } else {
+                pool.get((ct_raw - 1) as usize).map(|s| s.as_ref().to_owned())
+            };
+            ExceptionEntry { try_start, try_end, catch_label, catch_type, catch_reg: cr as u32 }
+        }).collect()
+    };
+
+    Ok(FuncBody { blocks, branch_targets, exception_table, max_written_reg })
+}
+
 pub(super) fn read_func(
     sec: &[u8],
     pool: &[impl AsRef<str>],
@@ -243,89 +390,9 @@ pub(super) fn read_func(
     let mut raw_exc = Vec::new();
 
     for _ in 0..func_count {
-        let flags = c.read_u8()?;
-        let wide_regs   = (flags & 1) != 0;
-        let wide_blocks = (flags & 2) != 0;
-        let has_exc     = (flags & 4) != 0;
-        let block_count = c.read_varint()? as usize;
-        let instr_len   = c.read_varint()? as usize;
-
-        raw_exc.clear();
-        let mut max_written_reg = 0u32;
-        if has_exc {
-            let exc_count = c.read_varint()? as usize;
-            if exc_count > raw_exc.capacity() {
-                raw_exc.reserve(exc_count - raw_exc.len());
-            }
-            for _ in 0..exc_count {
-                let try_start = if wide_blocks { c.read_u16()? } else { u16::from(c.read_u8()?) };
-                let try_end   = if wide_blocks { c.read_u16()? } else { u16::from(c.read_u8()?) };
-                let catch_blk = if wide_blocks { c.read_u16()? } else { u16::from(c.read_u8()?) };
-                let ct_raw    = c.read_varint()?;
-                let catch_reg = if wide_regs { c.read_u16()? } else { u16::from(c.read_u8()?) };
-                if u32::from(catch_reg) > max_written_reg {
-                    max_written_reg = u32::from(catch_reg);
-                }
-                raw_exc.push((try_start, try_end, catch_blk, ct_raw, catch_reg));
-            }
-        }
-
-        block_lens.clear();
-        if block_count > block_lens.capacity() {
-            block_lens.reserve(block_count - block_lens.len());
-        }
-        for _ in 0..block_count {
-            block_lens.push(c.read_varint()? as usize);
-        }
-
-        let instr_bytes = c.read_bytes(instr_len)?;
-
-        let mut blocks = Vec::with_capacity(block_count);
-        let mut branch_targets = Vec::with_capacity(block_count);
-        let mut start = 0usize;
-        for &blen in &block_lens {
-            let end = start.checked_add(blen).ok_or_else(|| anyhow::anyhow!("block length overflow"))?;
-            if end > instr_len {
-                bail!("invalid block length range {start}..{end} (instr_len {instr_len})");
-            }
-            let (instrs, term, target, blk_max_reg) =
-                decode_block(&instr_bytes[start..end], block_count, wide_regs, wide_blocks, pool, shared_pool, id_map, local_strings)?;
-            if blk_max_reg > max_written_reg {
-                max_written_reg = blk_max_reg;
-            }
-            blocks.push(BasicBlock {
-                label: block_label(blocks.len()),
-                instructions: instrs,
-                terminator: term,
-            });
-            branch_targets.push(target);
-            start = end;
-        }
-        if start != instr_len {
-            bail!("block lengths sum {start} != instr_len {instr_len}");
-        }
-
-        let exception_table = if raw_exc.is_empty() {
-            Vec::new()
-        } else {
-            raw_exc.drain(..).map(|(ts, te, cb, ct_raw, cr)| {
-                let try_start = block_label(ts as usize).into_owned();
-                let try_end = if (te as usize) < blocks.len() {
-                    block_label(te as usize).into_owned()
-                } else {
-                    block_label(blocks.len()).into_owned()
-                };
-                let catch_label = block_label(cb as usize).into_owned();
-                let catch_type = if ct_raw == 0 {
-                    None
-                } else {
-                    pool.get((ct_raw - 1) as usize).map(|s| s.as_ref().to_owned())
-                };
-                ExceptionEntry { try_start, try_end, catch_label, catch_type, catch_reg: cr as u32 }
-            }).collect()
-        };
-
-        bodies.push(FuncBody { blocks, branch_targets, exception_table, max_written_reg });
+        bodies.push(decode_func_entry(
+            &mut c, pool, shared_pool, id_map, local_strings, &mut block_lens, &mut raw_exc,
+        )?);
     }
     Ok(bodies)
 }
@@ -382,6 +449,86 @@ pub(super) fn read_dbug(
         result.push(DebugFuncEntry { line_table, local_vars });
     }
     Ok(result)
+}
+
+/// Decode only `line_table` entries from a `DBUG` section, skipping `local_vars`
+/// without allocating `LocalVar` vectors or interning local variable names.
+pub(super) fn read_dbug_lines_only(
+    sec: &[u8],
+    pool: &[impl AsRef<str>],
+    shared_pool: &mut SharedStrPool,
+) -> Result<Box<[Box<[crate::debug::LineEntry]>]>> {
+    let mut c = Cursor::new(sec);
+    let func_count = c.read_u32()? as usize;
+    let mut result = Vec::with_capacity(func_count.min(c.remaining() / 2));
+
+    for _ in 0..func_count {
+        let line_count = c.read_varint()? as usize;
+        let mut line_table = Vec::with_capacity(line_count.min(c.remaining() / 5));
+        let mut block = 0u32;
+        let mut instr = 0u32;
+        let mut line = 0u32;
+        let mut column = 0u32;
+        let mut file: Option<std::sync::Arc<str>> = None;
+        for _ in 0..line_count {
+            block = block.wrapping_add_signed(c.read_svarint32()?);
+            instr = instr.wrapping_add_signed(c.read_svarint32()?);
+            line = line.wrapping_add_signed(c.read_svarint32()?);
+            column = column.wrapping_add_signed(c.read_svarint32()?);
+            if c.read_u8()? != 0 {
+                let id = c.read_varint()?;
+                file = if id == 0 { None } else { Some(shared_pool.get(pool, id - 1)?) };
+            }
+            line_table.push(crate::debug::LineEntry {
+                block, instr, line, file: file.clone(), column,
+            });
+        }
+
+        let var_count = c.read_varint()? as usize;
+        for _ in 0..var_count {
+            let _name_idx = c.read_varint()?;
+            let _reg = c.read_varint()?;
+        }
+
+        result.push(line_table.into_boxed_slice());
+    }
+    Ok(result.into_boxed_slice())
+}
+
+/// Decode only `local_vars` entries from a `DBUG` section, skipping `line_table`
+/// entries without allocating `LineEntry` vectors or interning file paths.
+pub(super) fn read_dbug_locals_only(
+    sec: &[u8],
+    pool: &[impl AsRef<str>],
+    shared_pool: &mut SharedStrPool,
+) -> Result<Box<[Box<[crate::debug::LocalVar]>]>> {
+    let mut c = Cursor::new(sec);
+    let func_count = c.read_u32()? as usize;
+    let mut result = Vec::with_capacity(func_count.min(c.remaining() / 2));
+
+    for _ in 0..func_count {
+        let line_count = c.read_varint()? as usize;
+        for _ in 0..line_count {
+            let _db = c.read_svarint32()?;
+            let _di = c.read_svarint32()?;
+            let _dl = c.read_svarint32()?;
+            let _dc = c.read_svarint32()?;
+            if c.read_u8()? != 0 {
+                let _id = c.read_varint()?;
+            }
+        }
+
+        let var_count = c.read_varint()? as usize;
+        let mut local_vars = Vec::with_capacity(var_count.min(c.remaining() / 2));
+        for _ in 0..var_count {
+            let name = shared_pool.get(pool, c.read_varint()?)?;
+            let reg = u16::try_from(c.read_varint()?)?;
+            local_vars.push(crate::debug::LocalVar { name, reg });
+        }
+
+        result.push(local_vars.into_boxed_slice());
+    }
+    Ok(result.into_boxed_slice())
 }
 
 /// zbc 1.51: decode nibble-packed REGT section (reg_count: varint + ceil(reg_count/2) bytes,

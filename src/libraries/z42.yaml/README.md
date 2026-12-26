@@ -3,10 +3,10 @@
 ## 职责
 
 YAML 1.2 子集 reader / writer，纯脚本实现，形态对齐 `z42.toml` 与 `z42.json`。
-支持序列项中的多字段映射。复杂键和指令等限制见 `docs/reference/src/stdlib/yaml.md`「不支持」节。
+支持序列项中的多字段映射。复杂键和指令等限制见 [yaml](https://z42-lang.github.io/z42/reference/stdlib/yaml.html)「不支持」节。
 
 ## 功能索引
-公开 API 的完整签名见 [reference 包页](../../../docs/reference/src/stdlib/yaml.md)（由源码 doc 注释生成）。
+公开 API 的完整签名见 [reference 包页](https://z42-lang.github.io/z42/reference/stdlib/yaml.html)（由源码 doc 注释生成）。
 
 语法覆盖：block / flow 映射与序列；plain / 单双引号字符串（含转义）；`null` / bool / int（含 `0xFF` / `0o755`）/ float / timestamp；
 block scalar `|` / `>`（含 chomping 与缩进指示）；注释；anchor `&` / alias `*`；`!!str` 等显式 tag；merge key `<<: *anchor`。
@@ -58,7 +58,7 @@ xtask test stdlib z42.yaml    # 本库全部 [Test]
 
 ## 关联文档
 
-- 用法与规则（参考手册）：[z42.yaml](../../../docs/reference/src/stdlib/yaml.md)
+- 用法与规则（参考手册）：[z42.yaml](https://z42-lang.github.io/z42/reference/stdlib/yaml.html)
 - 设计 / 机制（实现内幕）：[标准库三层架构](../../../docs/internals/src/stdlib/architecture.md) · [包划分与 interop 归属](../../../docs/internals/src/stdlib/organization.md)
 
 ## 核心文件

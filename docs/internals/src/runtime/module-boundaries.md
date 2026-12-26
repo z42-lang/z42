@@ -43,7 +43,10 @@ components 命名空间只公开同构建必需的 abi/bridge 子模块，内部
 VM 程序准备、执行角色查询和分析请求通过内部 `components::api`。基线/优化角色绑定由每 VM 的组件注册表保存，
 先验证提供方存在、角色唯一及接口版本/大小/对齐，再创建实例；消费者不传 interp/JIT 的组件 ID。
 附着返回成功但未登记所需引擎仍失败。执行循环继续使用准备时注册的引擎，不逐指令查询组件表。
-引擎注册表及共享执行状态仅在 Runtime crate 内可见。完整基线解释器（含 `SuperInsn` 融合、TLS 计划缓存、TLS 寄存器池与 68-opcode 执行循环）已整体位于独立的 `z42-interp` crate，完整 Cranelift JIT 优化引擎（含 `JitRuntime`、槽位表、原生帧与 `jit_*` helper）已整体位于独立的 `z42-jit` crate；两者仅依赖 Tier 0 `z42-abi`，分别通过 `BaselineEngineApi` 与 `OptimizingEngineApi` 及 6 张无状态域服务表与 Core 交互。Core `exec/` 不再包含任何解释器或 JIT 运行时实现，仅保留引擎中立的 `exec::ir_lower`、`exec::services` 与 `BaselineTier` / `OptimizingTier` 适配器。解释器与 JIT 通过组件桥登记引擎和 tier，桥要求后端代码覆盖 VM 的使用期。
+引擎注册表和共享执行状态由 Core 持有。`z42-interp` 管理基线执行循环、指令融合与计划缓存，
+`z42-jit` 管理原生代码、函数槽位与运行时 helper。两者均使用 `z42-abi` 和 `z42-rs` 的 `engine` 功能，
+经 C ABI 服务访问 Core。Core 负责 IR 降低、服务实现和引擎适配，并保证组件代码在 VM 使用期间保持有效。
+装配过程见[引擎注册与选择](componentized-runtime.md#2-引擎注册与选择)。
 `components::api` 在装配时选择解释器和优化引擎，向注册表传入引擎接口。
 `tests/architecture.rs` 检查共享执行代码、纯 C ABI 组件和适配器之间的依赖方向。
 `exec::invoke_mode` 按当前上下文取引擎。托管平台能力通过 `components::api` 查询注册和来源状态。
@@ -260,7 +263,7 @@ C initialize 当前建立进程单例宿主会话，不等于创建一个承载�
 
 | 当前文件/文件组 | 实际职责 | 候选名称/拆分方向 |
 |---|---|---|
-| host/c_config.rs、corelib/core/config.rs、gc/config.rs、JIT config.rs | C 宿主配置、托管查询、GC 输入、JIT 输入 | 宿主 C 配置/错误/编组已收口为 c_config/c_error/c_marshal.rs；其余候选为 runtime_config_builtins.rs、gc_config.rs、jit_config.rs |
+| host/c_config.rs、corelib/core/runtime_config.rs、gc/config.rs、JIT config.rs | C 宿主配置、托管查询、GC 输入、JIT 输入 | 宿主 C 配置/错误/编组已收口为 c_config/c_error/c_marshal.rs；其余候选为 runtime_config_builtins.rs、gc_config.rs、jit_config.rs |
 | host/session.rs、interop/state.rs | Rust/C 嵌入会话；原生模块/类型/buffer 状态 | 宿主会话命名已收口；interop 候选为 native_resources.rs |
 | threads/state.rs、loader/state.rs、exec/state.rs、metadata/state.rs | mutator、加载、执行、链接状态 | mutator_state.rs、loader_state.rs、execution_state.rs、link_state.rs |
 | 四处 builtins.rs | 组装提供方、声明导出、名称目录、执行派发 | builtin_registry_builder.rs、core_builtin_descriptors.rs、builtin_symbol_catalog.rs、builtin_dispatch.rs |
@@ -286,7 +289,7 @@ C initialize 当前建立进程单例宿主会话，不等于创建一个承载�
 | `exec/ops/object/struct_leaf.rs` | 布局查询、快照、装箱分配和写屏障 | 布局、装箱、快照和堆叶子写入归 object；类型加载、命名字段编排与帧句柄解析留在 exec |
 | `exec/ops/structs.rs` | 当前帧 struct 分配、拆箱、复制及布局解析 | arena 生命周期与 frame_id 校验归 exec；布局事实通过只读查询提供 |
 | `exec/ops/object/error.rs` | OpError 到托管异常的物化 | 保留执行层；对象存储层返回自己的错误事实，不构造 VM 异常 |
-| `exec/ops/convert.rs` | 数值转换桥接（纯标量算术/比较/除余/位运算归 `z42-abi::scalar`） | 保留 `Value` 级转换语义；输入是 Value 并不足以证明属于 object |
+| `exec/ops/convert.rs` | 数值转换桥接（纯标量算术/比较/除余/位运算归 `z42_rs::engine::scalar`） | 保留 `Value` 级转换语义；输入是 Value 并不足以证明属于 object |
 
 object 堆访问接口只接收 Heap、对象/数组句柄、字段位置或已解析的 TypeDesc，不依赖 VmContext、帧、OpError 或 IL。
 实现通过 object 根导出，反射和异常栈迹直接使用对象写入接口；普通存储操作不需要动态注册查询。

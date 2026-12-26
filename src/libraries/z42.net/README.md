@@ -6,7 +6,7 @@
 全部 I/O 入口均为无染色非阻塞方法，自动响应 `Cancellation`，在顶层或并发任务内均可直接调用。
 
 ## 功能索引
-公开 API 的完整签名见 [reference 包页](../../../docs/reference/src/stdlib/net.md)（由源码 doc 注释生成）。
+公开 API 的完整签名见 [reference 包页](https://z42-lang.github.io/z42/reference/stdlib/net.html)（由源码 doc 注释生成）。
 
 ## 核心文件
 
@@ -48,7 +48,7 @@ xtask bench stdlib z42.net   # 本库异步 TCP / UDP / TLS / HTTPS 与 multipar
 
 ## 关联文档
 
-- 用法与规则（参考手册）：[z42.net](../../../docs/reference/src/stdlib/net.md)
+- 用法与规则（参考手册）：[z42.net](https://z42-lang.github.io/z42/reference/stdlib/net.html)
 - 设计 / 机制（实现内幕）：[标准库三层架构](../../../docs/internals/src/stdlib/architecture.md) · [包划分与 interop 归属](../../../docs/internals/src/stdlib/organization.md)
 
 ## 依赖关系
