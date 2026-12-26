@@ -10,7 +10,7 @@ docs/
 ├── learn/          学习手册      用 z42 写程序的人（学）
 ├── reference/      语言参考      用 z42 写程序的人（查）
 ├── internals/      实现内幕      改 z42 本身的人
-├── agent/          AI 协作规范   给大模型的工作流程与约束
+├── agent/          AI 协作规范   给大模型的协作规则与任务技能
 └── <主题>.md       临时迭代底稿（迭代完删除）
 
 src/**/README.md    目录说明      这个目录有什么、怎么用、怎么测、深入读哪页
@@ -41,7 +41,7 @@ reference 在仓库根执行 `xtask build docs`，再运行 `mdbook serve artifa
 
 | 位置 | 是什么 |
 |---|---|
-| [`agent/`](agent/README.md) | AI 协作规范：大模型（及与之协作的人）干活的流程、判据与约束。系统知识不在这里 |
+| [`agent/`](agent/README.md) | AI 协作规范：按任务加载的技能与协作规则。系统知识不在这里 |
 | [`internals/src/features.md`](internals/src/features.md) | 语言特性决策台账（决策 + 状态） |
 | 各 `src/**/README.md` | 目录说明：这个目录有什么、怎么用、怎么测，深入去 internals 哪一页 |
 | 根 [`README.md`](../README.md) | 仓库门面与分流 |

@@ -170,6 +170,7 @@ scripts/
     │   ├── docs/                 `test docs`
     │   │   ├── reference.z42           关键字与运算符表核对、章节覆盖报告和参考程序重放
     │   │   ├── links.z42               相对链接死链 + 文档分层 / README 关联文档检查
+    │   │   ├── skills.z42              校验协作技能的元数据与索引登记
     │   │   ├── examples.z42            `test docs examples`：学习手册配套示例门
     │   │   ├── examples_{book,run,transcript}.z42  书↔examples 引用校验、`*.console` 会话重放与改写
     │   │   ├── examples_parallel.z42  用 Parallel.ForThreads 重放会话，按输入顺序汇报，--bless 串行执行

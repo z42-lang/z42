@@ -294,7 +294,7 @@ publish = false
 
 [[inputs]]
 id = "documentation"
-include = ["docs/**", "**/*.md", "LICENSE*", "README*", "src/libraries/z42.text/LICENSE-UNICODE.txt"]
+include = [".agents/skills", ".claude/skills", "docs/**", "**/*.md", "LICENSE*", "README*", "src/libraries/z42.text/LICENSE-UNICODE.txt"]
 select = ["docs"]
 docs = true
 publish = false
@@ -748,7 +748,7 @@ publish = false
 
 [[inputs]]
 id = "docs-links-executor"
-include = ["scripts/src/test/docs/links.z42"]
+include = ["scripts/src/test/docs/links.z42", "scripts/src/test/docs/skills.z42"]
 select = ["xtask", "docs"]
 publish = false
 
