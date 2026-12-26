@@ -32,10 +32,16 @@
 使用 `Encoding.GetByteCount` 计算目标空间，用 `GetBytes(s, destination, offset)` 写入已有数组。
 目标区间和异常行为由 `tests/encoding_destination.z42` 覆盖。
 
+`Hex` 和 `Base64` 用 `GetEncodedLength(input.Length)` 计算编码所需的字节数。
+`Encode(input, destination, offset)` 将 ASCII 字节写入已有数组并返回写入数。
+`Hex.EncodeUpper` 也支持相同参数。偏移越界或空间不足时抛出 `ArgumentOutOfRangeException`，
+保留目标数组原有内容。边界和填充行为见 `tests/ascii_destination.z42`。
+
 ## 如何测试验证
 
 ```bash
 xtask test stdlib z42.encoding    # 本库全部 [Test]（含 tests/encoding_destination.z42）
+xtask bench stdlib z42.encoding   # 编解码和写入已有数组
 ```
 
 ## 依赖关系

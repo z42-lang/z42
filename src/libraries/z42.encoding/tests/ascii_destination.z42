@@ -1,0 +1,62 @@
+namespace Z42AsciiDestinationTests;
+
+using Std.Encoding;
+using Std.Harness;
+
+[Test]
+void hex_writes_both_cases_inside_the_window() {
+    var input = new byte[] { (byte)0, (byte)15, (byte)171, (byte)255 };
+    var output = Utf8.GetBytes("[........]");
+    Assert.Equal(8, Hex.GetEncodedLength(input.Length));
+    Assert.Equal(8, Hex.Encode(input, output, 1));
+    Assert.Equal("[000fabff]", Utf8.GetString(output));
+    Assert.Equal(8, Hex.EncodeUpper(input, output, 1));
+    Assert.Equal("[000FABFF]", Utf8.GetString(output));
+    Assert.Equal(0, Hex.Encode(new byte[0], output, output.Length));
+    Assert.Equal("[000FABFF]", Utf8.GetString(output));
+}
+
+[Test]
+void base64_writes_rfc_vectors_and_padding_at_offset() {
+    string[] inputs = new string[] { "", "f", "fo", "foo", "foob", "fooba", "foobar" };
+    string[] expected = new string[] { "", "Zg==", "Zm8=", "Zm9v", "Zm9vYg==", "Zm9vYmE=", "Zm9vYmFy" };
+    for (int i = 0; i < inputs.Length; i++) {
+        var input = Utf8.GetBytes(inputs[i]);
+        int n = Base64.GetEncodedLength(input.Length);
+        var output = new byte[n + 2];
+        output[0] = (byte)'[';
+        output[n + 1] = (byte)']';
+        Assert.Equal(n, Base64.Encode(input, output, 1));
+        Assert.Equal("[" + expected[i] + "]", Utf8.GetString(output));
+    }
+    var exact = new byte[4];
+    Assert.Equal(4, Base64.Encode(new byte[] { (byte)251, (byte)255, (byte)255 }, exact, 0));
+    Assert.Equal("+///", Utf8.GetString(exact));
+    Assert.Equal(0, Base64.Encode(new byte[0], exact, 4));
+}
+
+[Test]
+void invalid_destinations_are_rejected_before_writing() {
+    var dest = Utf8.GetBytes("abcde");
+    var input = Utf8.GetBytes("ab");
+    Assert.Throws("ArgumentOutOfRangeException", () => Base64.Encode(input, dest, 2));
+    Assert.Throws("ArgumentOutOfRangeException", () => Hex.Encode(input, dest, 2));
+    Assert.Throws("ArgumentOutOfRangeException", () => Hex.EncodeUpper(input, dest, -1));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base64.Encode(input, dest, int.MaxValue));
+    Assert.Throws("ArgumentOutOfRangeException", () => Hex.Encode(dest, dest, 0));
+    Assert.Throws("ArgumentNullException", () => Hex.Encode(null, dest, 0));
+    Assert.Throws("ArgumentNullException", () => Hex.EncodeUpper(input, null, 0));
+    Assert.Throws("ArgumentNullException", () => Base64.Encode(null, dest, 0));
+    Assert.Throws("ArgumentNullException", () => Base64.Encode(input, null, 0));
+    Assert.Equal("abcde", Utf8.GetString(dest));
+}
+
+[Test]
+void encoded_length_rejects_overflow_without_allocating() {
+    Assert.Equal(2147483646, Hex.GetEncodedLength(1073741823));
+    Assert.Equal(2147483644, Base64.GetEncodedLength(1610612733));
+    Assert.Throws("ArgumentOutOfRangeException", () => Hex.GetEncodedLength(-1));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base64.GetEncodedLength(-1));
+    Assert.Throws("ArgumentOutOfRangeException", () => Hex.GetEncodedLength(1073741824));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base64.GetEncodedLength(1610612734));
+}
