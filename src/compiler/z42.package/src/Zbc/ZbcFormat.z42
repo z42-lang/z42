@@ -127,11 +127,11 @@ public static class Tag {
         if (t == "sbyte") { return Tag.I8; }
         if (t == "short") { return Tag.I16; }
         if (t == "int") { return Tag.I32; }
-        if (t == "long") { return Tag.I64; }
+        if (t == "long" || t == "nint") { return Tag.I64; }
         if (t == "byte") { return Tag.U8; }
         if (t == "ushort") { return Tag.U16; }
         if (t == "uint") { return Tag.U32; }
-        if (t == "ulong") { return Tag.U64; }
+        if (t == "ulong" || t == "nuint") { return Tag.U64; }
         if (t == "float") { return Tag.F32; }
         if (t == "double") { return Tag.F64; }
         if (t == "char") { return Tag.Char; }

@@ -33,7 +33,7 @@ public class Z42Type {
     public static string DiagName(Z42Type t) {
         if (t == null) { return "<null>"; }
         if (t is Z42InstantiatedInterfaceType) { return (t as Z42InstantiatedInterfaceType).NameWithArgs(); }
-        if ((t is Z42FuncType) && (t as Z42FuncType).IsAsync) { return "async " + t.Name(); }
+        if ((t is Z42FuncType) && (t as Z42FuncType).IsNoSuspend) { return "[NoSuspend] " + t.Name(); }
         return t.Name();
     }
 
@@ -51,9 +51,9 @@ public class Z42Type {
     public virtual int    PrimCode()  { return PrimModel.Code(this.CanonName()); }
     // 下面四个 = PrimModel 同名谓词的「类型对象」版本（逐条同义，只是省掉重复 Canon）。
     public bool IsBuiltinType() { return this.PrimCode() >= 0; }
-    public bool IsScalarType()  { int c = this.PrimCode(); return c >= 0 && c <= 11; }
-    public bool IsNumericType() { int c = this.PrimCode(); return (c >= 0 && c <= 9) || c == 11; }
-    public bool IsIntegerType() { int c = this.PrimCode(); return c >= 0 && c <= 7; }
+    public bool IsScalarType()  { return PrimitiveTypes.IsScalarCode(this.PrimCode()); }
+    public bool IsNumericType() { return PrimitiveTypes.IsNumericCode(this.PrimCode()); }
+    public bool IsIntegerType() { return PrimitiveTypes.IsIntegerCode(this.PrimCode()); }
 }
 
 // unify-value-types 阶段 3：`Z42PrimType` 已删除——内建基元/string/object 统一由
@@ -212,6 +212,35 @@ public sealed class Z42ClassType : Z42Type {
     public int  LayoutAlign;
     public int  LayoutSize;
     public Span LayoutSpan;
+    // 双平面类（含 `extern` 实例字段）元数据：托管平面仅含普通字段 + 根类合成的 `$native_ptr`，
+    // Native 平面含 `OwnExternField*`（默认 Sequential，受本类 `[StructLayout]`/`[FieldOffset]` 控制）。
+    public bool     HasOwnExternFields;
+    public bool     HasNativePlane;
+    public bool     SynthesizesNativePtr;
+    public string   NativePlaneSpec;
+    public string[] OwnExternFieldNames;
+    public string[] OwnExternFieldSpellings;
+    public string[] OwnExternFieldVis;
+    public int      OwnExternFieldCount;
+
+    public void AddOwnExternField(string name, string typeSpelling, string vis) {
+        if (this.OwnExternFieldCount == this.OwnExternFieldNames.Length) {
+            int cap = this.OwnExternFieldNames.Length * 2;
+            if (cap < 4) { cap = 4; }
+            string[] nn = new string[cap]; string[] nt = new string[cap]; string[] nv = new string[cap];
+            int i = 0;
+            while (i < this.OwnExternFieldCount) {
+                nn[i] = this.OwnExternFieldNames[i]; nt[i] = this.OwnExternFieldSpellings[i]; nv[i] = this.OwnExternFieldVis[i];
+                i = i + 1;
+            }
+            this.OwnExternFieldNames = nn; this.OwnExternFieldSpellings = nt; this.OwnExternFieldVis = nv;
+        }
+        this.OwnExternFieldNames[this.OwnExternFieldCount] = name;
+        this.OwnExternFieldSpellings[this.OwnExternFieldCount] = typeSpelling;
+        this.OwnExternFieldVis[this.OwnExternFieldCount] = vis;
+        this.OwnExternFieldCount = this.OwnExternFieldCount + 1;
+    }
+
     // add-associated-types PR-3：登记一条关联类型绑定（`type Item = int;`）。
     public void AddAssocBinding(string name, string typeName) {
         if (this.AssocBindingCount == this.AssocBindingNames.Length) {
@@ -265,6 +294,10 @@ public sealed class Z42ClassType : Z42Type {
         this.HasExplicitStructLayout = false;
         this.LayoutKind = 0; this.LayoutPack = 0; this.LayoutAlign = 0; this.LayoutSize = 0;
         this.LayoutSpan = null;
+        this.HasOwnExternFields = false; this.HasNativePlane = false; this.SynthesizesNativePtr = false;
+        this.NativePlaneSpec = "";
+        this.OwnExternFieldNames = new string[0]; this.OwnExternFieldSpellings = new string[0];
+        this.OwnExternFieldVis = new string[0]; this.OwnExternFieldCount = 0;
     }
 
     // unify-value-types Phase 1 阶段 3（消灭 Z42PrimType）：内建基元/string/object 的**轻量合成**
@@ -284,8 +317,8 @@ public sealed class Z42ClassType : Z42Type {
     // E0404（已知编译器 bug，10-14 发现；修好后改回 private）。
     internal static StrMap _mkPrimFly() {
         string[] names = new string[]{
-            "sbyte", "short", "int", "long", "byte", "ushort", "uint", "ulong", "float", "double", "bool", "char", "string", "object",
-            "SByte", "Int16", "Int32", "Int64", "Byte", "UInt16", "UInt32", "UInt64", "Single", "Double", "Boolean", "Char", "String", "Object" };
+            "sbyte", "short", "int", "long", "byte", "ushort", "uint", "ulong", "float", "double", "bool", "char", "string", "object", "nint", "nuint",
+            "SByte", "Int16", "Int32", "Int64", "Byte", "UInt16", "UInt32", "UInt64", "Single", "Double", "Boolean", "Char", "String", "Object", "IntPtr", "UIntPtr" };
         StrMap m = new StrMap();
         int i = 0;
         while (i < names.Length) { m.Put(names[i], Z42ClassType._newBuiltin(names[i])); i = i + 1; }
@@ -309,7 +342,7 @@ public sealed class Z42ClassType : Z42Type {
         // 结果顺手灌进实例记忆 —— 后续 CanonName/PrimCode/IsStruct 三个问题共用这一次扫描。
         ct._canon = PrimModel.Canon(name);
         ct._code  = PrimModel.Code(ct._canon);
-        ct.IsStruct = ct._code >= 0 && ct._code <= 11;
+        ct.IsStruct = PrimitiveTypes.IsScalarCode(ct._code);
         return ct;
     }
 
@@ -578,7 +611,7 @@ public sealed class Z42ClassType : Z42Type {
         // Z42PrimType._canWiden。仅两侧均 Scalar 值类型时按 keyword 名走拓宽表；翻转前无 Scalar 名
         // Z42ClassType 流经 → 当前中立（且与旧 Z42PrimType 路径逐字面同义）。
         int oc = other.PrimCode();
-        if (mc >= 0 && mc <= 11 && oc >= 0 && oc <= 11) {
+        if (PrimitiveTypes.IsScalarCode(mc) && PrimitiveTypes.IsScalarCode(oc)) {
             return PrimModel.CanWiden(PrimModel.KeywordOfCode(mc), PrimModel.KeywordOfCode(oc));
         }
         return false;

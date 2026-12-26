@@ -1,45 +1,63 @@
 // 异步前端类型检查与语义绑定单测：
-// 覆盖无染色 `MaySuspend` 不动点推导、调用点 `async`/`await`、`[NoSuspend]` 边界契约、
-// 动态目标（接口/未封口虚方法/委托）三态分类、必消费规则（E0514）、上下文禁令（E0515/E0516）、
-// 签名合法性与单调覆写（E0517）、`$PassthroughAsync` 收窄与冗余 `await` 告警（W0702）。
+// 覆盖无染色 `MaySuspend` 完备不动点推导（函数/方法/局部函数/计算属性/索引器/运算符/转换/`impl`/`[Forward]`）、
+// `await` 严格消费单一 `Task`/`Task<T>`（含 `(T)await task` 强转消歧）、退役旧声明位 `async`（E0517 语法恢复）、
+// 以及 `[NoSuspend]` 在构造器/初始化器/`.cctor`/委托/形参/协议契约上的静态强制。
 namespace Z42cSemanticsAsyncBindingTests;
 
 using Z42.Semantics;
 using Std.Harness;
 
-[Test]
-void test_valid_async_declarations_and_await_sync_bridge() {
-    string src = "namespace D;\n"
-        + "public struct Pair { public int A; public int B; public Pair(int a, int b) { this.A = a; this.B = b; } }\n"
-        + "public async delegate int AsyncFn(int x);\n"
-        + "async int FreeAdd(int a, int b) { return a + b; }\n"
-        + "public class Svc {\n"
-        + "    public async void Ping() { }\n"
-        + "    public async Pair MakePair(int a, int b) {\n"
-        + "        async int LocalStep(int v) { return await FreeAdd(v, 1); }\n"
-        + "        int x = await LocalStep(a);\n"
-        + "        AsyncFn fn = async y => await FreeAdd(y, 2);\n"
-        + "        int y2 = await fn(b);\n"
-        + "        return new Pair(x, y2);\n"
-        + "    }\n"
-        + "    public int Entry() {\n"
-        + "        sync this.Ping();\n"
-        + "        Pair p = sync(this.MakePair(3, 4));\n"
-        + "        return p.A + p.B;\n"
-        + "    }\n"
-        + "}\n";
-    Assert.Equal("", SemanticDump.FirstErrorCode(src));
+string _taskPrelude() {
+    return "namespace Std.Threading;\n"
+        + "using Std;\n"
+        + "public class Task : IDisposable {\n"
+        + "    [Native(\"__await_task\")] internal static extern object AwaitTask(object t);\n"
+        + "    [Native(\"__async_yield\")] public static extern void Yield();\n"
+        + "    public void Dispose() { Task.Yield(); }\n"
+        + "    public static Task __SpawnUnscoped(Std.Action body) { return null; }\n"
+        + "    public static Task<T> __SpawnUnscoped<T>(Std.Func<T> body) { return null; }\n"
+        + "}\n"
+        + "public sealed class Task<T> : Task { }\n";
+}
+
+string _firstWithTasks(string app) {
+    string stdStub = "namespace Std;\n"
+        + "public interface IDisposable { void Dispose(); }\n"
+        + "public struct ValueTuple2<T1, T2> { public T1 Item1; public T2 Item2; public ValueTuple2(T1 a, T2 b) { this.Item1 = a; this.Item2 = b; } }\n";
+    string[] srcs = new string[] { stdStub, _taskPrelude(), "namespace D;\nusing Std;\nusing Std.Threading;\n" + app };
+    string[] files = new string[] { "std.z42", "tasks.z42", "app.z42" };
+    return SemanticDump.FirstErrorMulti(srcs, files);
 }
 
 [Test]
-void test_sync_contextual_disambiguation_with_local_and_function_named_sync() {
-    string localVarSrc = "namespace D;\n"
-        + "class T {\n"
-        + "    int M() {\n"
-        + "        int sync = 41;\n"
-        + "        return sync + 1;\n"
-        + "    }\n"
+void test_colorless_sequential_calls_and_strict_task_await_with_cast_disambiguation() {
+    string okSrc = "public struct Pair { public int A; public int B; public Pair(int a, int b) { this.A = a; this.B = b; } }\n"
+        + "int Step(int x) { Task.Yield(); return x + 1; }\n"
+        + "void Ping() { Task.Yield(); }\n"
+        + "object BoxPair(int a, int b) { Task.Yield(); return new Pair(a, b); }\n"
+        + "int Entry() {\n"
+        + "    int LocalStep(int v) { return Step(v) + 1; }\n"
+        + "    Ping();\n"
+        + "    Task<int> t1 = async LocalStep(10);\n"
+        + "    Task t2 = async Ping();\n"
+        + "    Task<object> tBox = async BoxPair(3, 4);\n"
+        + "    await t2;\n"
+        + "    Pair p = (Pair)await tBox;\n"
+        + "    return await t1 + p.A + p.B;\n"
         + "}\n";
+    Assert.Equal("", _firstWithTasks(okSrc));
+
+    // `await` 仅接收单一 `Task` 或 `Task<T>`：对非 Task 调用、字面量、元组均报 E0515。
+    Assert.True(_firstWithTasks("int Step() { Task.Yield(); return 1; }\nint Bad() { return await Step(); }\n").StartsWith("E0515@"));
+    Assert.True(_firstWithTasks("void Ping() { Task.Yield(); }\nvoid Bad() { await Ping(); }\n").StartsWith("E0515@"));
+    Assert.True(_firstWithTasks("int Bad() { return await 42; }\n").StartsWith("E0515@"));
+    Assert.True(_firstWithTasks("void Bad(Task<int> a, Task<int> b) { var x = await (a, b); }\n").StartsWith("E0515@"));
+}
+
+[Test]
+void test_sync_identifier_usable_freely_as_local_and_function_name() {
+    string localVarSrc = "namespace D;\n"
+        + "class T { int M() { int sync = 41; return sync + 1; } }\n";
     Assert.Equal("", SemanticDump.FirstErrorCode(localVarSrc));
 
     string userFnSrc = "namespace D;\n"
@@ -49,351 +67,185 @@ void test_sync_contextual_disambiguation_with_local_and_function_named_sync() {
 }
 
 [Test]
-void test_e0514_must_consume_all_async_calls_including_void_and_nested_args() {
-    string unconsumedInt = "namespace D;\n"
-        + "async int Step() { return 1; }\n"
-        + "async void Caller() { Step(); }\n";
-    Assert.Equal("E0514", SemanticDump.FirstErrorCode(unconsumedInt));
-
-    string unconsumedVoid = "namespace D;\n"
-        + "async void Fire() { }\n"
-        + "async void Caller() { Fire(); }\n";
-    Assert.Equal("E0514", SemanticDump.FirstErrorCode(unconsumedVoid));
-
-    string unconsumedDelegate = "namespace D;\n"
-        + "async void Caller(async (int) -> int fn) { fn(1); }\n";
-    Assert.Equal("E0514", SemanticDump.FirstErrorCode(unconsumedDelegate));
-
-    string nestedUnconsumed = "namespace D;\n"
-        + "async int Inner() { return 1; }\n"
-        + "async int Outer(int x) { return x + 1; }\n"
-        + "async int Caller() { return await Outer(Inner()); }\n";
-    Assert.Equal("E0514", SemanticDump.FirstErrorCode(nestedUnconsumed));
-
-    string nestedConsumed = "namespace D;\n"
-        + "async int Inner() { return 1; }\n"
-        + "async int Outer(int x) { return x + 1; }\n"
-        + "async int Caller() { return await Outer(await Inner()); }\n";
-    Assert.Equal("", SemanticDump.FirstErrorCode(nestedConsumed));
+void test_retired_declaration_and_lambda_async_rejected_with_e0517_and_clean_recovery() {
+    Assert.Equal("E0517", SemanticDump.FirstErrorCode("namespace D; async int FreeFn() { int ok = 1; return ok; }"));
+    Assert.Equal("E0517", SemanticDump.FirstErrorCode("namespace D; class C { public async int M() { return 1; } }"));
+    Assert.Equal("E0517", SemanticDump.FirstErrorCode("namespace D; class C { public async C() { } }"));
+    Assert.Equal("E0517", SemanticDump.FirstErrorCode("namespace D; public async delegate int Fn(int x);"));
+    Assert.Equal("E0517", SemanticDump.FirstErrorCode("namespace D; class C { void M(async int x) { } }"));
+    Assert.Equal("E0517", SemanticDump.FirstErrorCode("namespace D; class C { void M(async (int) -> int f) { } }"));
+    Assert.Equal("E0517", SemanticDump.FirstErrorCode("namespace D; class C { public async Func<int> F; }"));
+    Assert.Equal("E0517", SemanticDump.FirstErrorCode("namespace D; void M() { async int Local() { return 1; } }"));
+    Assert.Equal("E0517", SemanticDump.FirstErrorCode("namespace D; void M() { (int) -> int f = async x => x + 1; }"));
 }
 
 [Test]
-void test_colorless_await_allowed_in_plain_functions_and_e0515_in_nosuspend_boundaries() {
-    string awaitInPlainFnAndLambda = "namespace D;\n"
-        + "async int Step() { return 1; }\n"
-        + "int Plain() {\n"
-        + "    (int) -> int f = x => await Step() + x;\n"
-        + "    return await Step() + f(1);\n"
-        + "}\n";
-    Assert.Equal("", SemanticDump.FirstErrorCode(awaitInPlainFnAndLambda));
+void test_nosuspend_boundaries_ctor_initializers_cctor_and_object_protocols() {
+    string hdr = "int Step() { Task.Yield(); return 1; }\n";
 
-    string awaitInNoSuspend = "namespace D;\n"
-        + "async int Step() { return 1; }\n"
-        + "[NoSuspend] int Bad() { return await Step(); }\n";
-    Assert.Equal("E0515", SemanticDump.FirstErrorCode(awaitInNoSuspend));
-
-    string awaitInCtor = "namespace D;\n"
-        + "async int Step() { return 1; }\n"
-        + "class C { public int X; public C() { this.X = await Step(); } }\n";
-    Assert.Equal("E0515", SemanticDump.FirstErrorCode(awaitInCtor));
-
-    string awaitInToString = "namespace D;\n"
-        + "async int Step() { return 1; }\n"
-        + "class C { public override string ToString() { int x = await Step(); return \"\"; } }\n";
-    Assert.Equal("E0515", SemanticDump.FirstErrorCode(awaitInToString));
-
-    string awaitNonCallLiteral = "namespace D;\n"
-        + "int Bad() { return await 42; }\n";
-    Assert.Equal("E0515", SemanticDump.FirstErrorCode(awaitNonCallLiteral));
+    Assert.True(_firstWithTasks(hdr + "[NoSuspend] int Bad(Task<int> t) { return await t; }\n").StartsWith("E0515@"));
+    Assert.True(_firstWithTasks(hdr + "[NoSuspend] int Bad() { return Step(); }\n").StartsWith("E0515@"));
+    Assert.True(_firstWithTasks(hdr + "class C { public int X; public C() { this.X = Step(); } }\n").StartsWith("E0515@"));
+    Assert.True(_firstWithTasks(hdr + "class B { public B(int x) {} }\nclass C : B { public C() : base(Step()) {} }\n").StartsWith("E0515@"));
+    Assert.True(_firstWithTasks(hdr + "class C { public C(int x) {} public C() : this(Step()) {} }\n").StartsWith("E0515@"));
+    Assert.True(_firstWithTasks(hdr + "class C { public int X = Step(); }\n").StartsWith("E0515@"));
+    Assert.True(_firstWithTasks(hdr + "class C { public static int X = Step(); }\n").StartsWith("E0515@"));
+    Assert.True(_firstWithTasks(hdr + "class C { public int P { get; set; } = Step(); }\n").StartsWith("E0515@"));
+    Assert.True(_firstWithTasks(hdr + "class C { static C() { Step(); } }\n").StartsWith("E0515@"));
+    Assert.True(_firstWithTasks(hdr + "class C { public override string ToString() { Step(); return \"\"; } }\n").StartsWith("E0515@"));
+    Assert.True(_firstWithTasks(hdr + "class C { public override int GetHashCode() { return Step(); } }\n").StartsWith("E0515@"));
+    Assert.True(_firstWithTasks(hdr + "class C { public override bool Equals(object o) { return Step() == 1; } }\n").StartsWith("E0515@"));
 }
 
 [Test]
-void test_maysuspend_fixpoint_inference_dynamic_targets_and_w0702_precision() {
-    string fixpointAndDynamic = "namespace D;\n"
-        + "class Rt { [Native(\"__async_yield\")] public static extern void Yield(); }\n"
-        + "int Leaf(int x) { Rt.Yield(); return x + 1; }\n"
-        + "int Mid(int x) { return Leaf(x) * 2; }\n"
-        + "int Pure(int x) { return x + 10; }\n"
-        + "interface IWork { int Exec(int x); [NoSuspend] int Fast(int x); }\n"
-        + "class OpenBase { public virtual int Virt(int x) { return x; } }\n"
-        + "sealed class ClosedSub : OpenBase { public override int Virt(int x) { return x + 1; } }\n"
-        + "int Caller(IWork w, OpenBase b, (int) -> int fn) {\n"
-        + "    int a = await Mid(3);\n"
-        + "    int c = await w.Exec(a);\n"
-        + "    int d = await b.Virt(c);\n"
-        + "    int e = await fn(d);\n"
-        + "    return e;\n"
-        + "}\n";
-    Assert.Equal(0, SemanticDump.ErrorCount(fixpointAndDynamic));
-    Assert.Equal(false, SemanticDump.HasErrorCode(fixpointAndDynamic, "W0702"));
-
-    string redundantPureAwait = "namespace D;\n"
-        + "int Pure(int x) { return x + 1; }\n"
-        + "int Caller() { return await Pure(41); }\n";
-    Assert.Equal(0, SemanticDump.ErrorCount(redundantPureAwait));
-    Assert.Equal(true, SemanticDump.HasErrorCode(redundantPureAwait, "W0702"));
-
-    string redundantNoSuspendIfaceAwait = "namespace D;\n"
-        + "interface IWork { [NoSuspend] int Fast(int x); }\n"
-        + "int Caller(IWork w) { return await w.Fast(1); }\n";
-    Assert.Equal(0, SemanticDump.ErrorCount(redundantNoSuspendIfaceAwait));
-    Assert.Equal(true, SemanticDump.HasErrorCode(redundantNoSuspendIfaceAwait, "W0702"));
-
-    string redundantSealedOverrideAwait = "namespace D;\n"
-        + "class OpenBase { public virtual int Virt(int x) { return x; } }\n"
-        + "sealed class ClosedSub : OpenBase { public override int Virt(int x) { return x + 1; } }\n"
-        + "int Caller(ClosedSub s) { return await s.Virt(1); }\n";
-    Assert.Equal(0, SemanticDump.ErrorCount(redundantSealedOverrideAwait));
-    Assert.Equal(true, SemanticDump.HasErrorCode(redundantSealedOverrideAwait, "W0702"));
-}
-
-[Test]
-void test_nosuspend_attribute_contract_and_override_checks() {
-    string noSuspendCallsInferredAsync = "namespace D;\n"
-        + "class Rt { [Native(\"__async_yield\")] public static extern void Yield(); }\n"
-        + "int Step() { Rt.Yield(); return 1; }\n"
-        + "[NoSuspend] int Bad() { return Step(); }\n";
-    Assert.Equal("E0515", SemanticDump.FirstErrorCode(noSuspendCallsInferredAsync));
-
-    string noSuspendIfaceBrokenByImpl = "namespace D;\n"
-        + "class Rt { [Native(\"__async_yield\")] public static extern void Yield(); }\n"
-        + "interface IFast { [NoSuspend] int Run(); }\n"
-        + "class BadImpl : IFast { public int Run() { Rt.Yield(); return 1; } }\n";
-    Assert.Equal("E0517", SemanticDump.FirstErrorCode(noSuspendIfaceBrokenByImpl));
-
-    string noSuspendVirtualBrokenByOverride = "namespace D;\n"
-        + "class Rt { [Native(\"__async_yield\")] public static extern void Yield(); }\n"
-        + "class Base { [NoSuspend] public virtual int Run() { return 1; } }\n"
-        + "class Sub : Base { public override int Run() { Rt.Yield(); return 2; } }\n";
-    Assert.Equal("E0517", SemanticDump.FirstErrorCode(noSuspendVirtualBrokenByOverride));
-}
-
-[Test]
-void test_e0516_sync_inside_async_or_on_sync_value() {
-    string syncInAsync = "namespace D;\n"
-        + "async int Step() { return 1; }\n"
-        + "async int Bad() { return sync Step(); }\n";
-    Assert.Equal("E0516", SemanticDump.FirstErrorCode(syncInAsync));
-
-    string syncParenInAsync = "namespace D;\n"
-        + "async int Step() { return 1; }\n"
-        + "async int Bad() { return sync(Step()); }\n";
-    Assert.Equal("E0516", SemanticDump.FirstErrorCode(syncParenInAsync));
-
-    string syncOnSyncValue = "namespace D;\n"
-        + "int Bad() { return sync 42; }\n";
-    Assert.Equal("E0516", SemanticDump.FirstErrorCode(syncOnSyncValue));
-}
-
-[Test]
-void test_e0517_invalid_async_signatures_and_ref_across_await() {
-    string asyncCtor = "namespace D; class C { public async C() { } }";
-    Assert.Equal("E0517", SemanticDump.FirstErrorCode(asyncCtor));
-
-    string asyncTypeOnPrim = "namespace D; class C { void M(async int x) { } }";
-    Assert.Equal("E0517", SemanticDump.FirstErrorCode(asyncTypeOnPrim));
-
-    string refParamOnAsync = "namespace D; async int Bad(ref int x) { return x; }";
-    Assert.Equal("E0517", SemanticDump.FirstErrorCode(refParamOnAsync));
-
-    string dupClassOverload = "namespace D; class C { public int F(int x) { return x; } public async int F(int x) { return x; } }";
-    Assert.Equal("E0517", SemanticDump.FirstErrorCode(dupClassOverload));
-
-    string dupFreeOverload = "namespace D; int F(int x) { return x; } async int F(int x) { return x; }";
-    Assert.Equal("E0517", SemanticDump.FirstErrorCode(dupFreeOverload));
-
-    string dupIfaceOverload = "namespace D; interface I { int F(int x); async int F(int x); }";
-    Assert.Equal("E0517", SemanticDump.FirstErrorCode(dupIfaceOverload));
-
-    string multicastPlus = "namespace D;\n"
-        + "void Bad(async (int) -> int a, async (int) -> int b) { var c = a + b; }\n";
-    Assert.Equal("E0517", SemanticDump.FirstErrorCode(multicastPlus));
-
-    string refAcrossAwaitBad = "namespace D;\n"
-        + "void Mut(ref int target, int delta) { target = target + delta; }\n"
-        + "async int Step() { return 3; }\n"
-        + "async int Bad() { int x = 1; Mut(ref x, await Step()); return x; }\n";
-    Assert.Equal("E0517", SemanticDump.FirstErrorCode(refAcrossAwaitBad));
-
-    string refAfterAwaitOk = "namespace D;\n"
-        + "void Mut(int delta, ref int target) { target = target + delta; }\n"
-        + "async int Step() { return 3; }\n"
-        + "async int Good() { int x = 1; Mut(await Step(), ref x); return x; }\n";
-    Assert.Equal("", SemanticDump.FirstErrorCode(refAfterAwaitOk));
-
-    string asyncDelegateFieldsOk = "namespace D;\n"
-        + "class Holder {\n"
-        + "    public async Func<int> Fn;\n"
-        + "    public static async Std.Func<int> Sfn = async () => 7;\n"
-        + "    public async Action Hook { get; set; }\n"
-        + "}\n";
-    Assert.Equal("", SemanticDump.FirstErrorCode(asyncDelegateFieldsOk));
-
-    string asyncPrimFieldBad = "namespace D; class Holder { public async int Bad; }";
-    Assert.Equal("E0517", SemanticDump.FirstErrorCode(asyncPrimFieldBad));
-
-    string asyncMisplacedModFieldBad = "namespace D; class Holder { async public Func<int> Bad; }";
-    Assert.Equal("E0517", SemanticDump.FirstErrorCode(asyncMisplacedModFieldBad));
-}
-
-[Test]
-void test_monotonic_override_narrowing_and_w0702() {
-    string badWidening = "namespace D;\n"
-        + "class Base { public virtual int Run() { return 1; } }\n"
-        + "class Sub : Base { public override async int Run() { return 2; } }\n";
-    Assert.Equal("E0517", SemanticDump.FirstErrorCode(badWidening));
-
-    string badIfaceWidening = "namespace D;\n"
-        + "interface IWork { int Run(); }\n"
-        + "class Sub : IWork { public async int Run() { return 2; } }\n";
-    Assert.Equal("E0517", SemanticDump.FirstErrorCode(badIfaceWidening));
-
-    string goodNarrowingDirect = "namespace D;\n"
-        + "class Base { public virtual async int Run() { return 1; } }\n"
-        + "class Sub : Base { public override int Run() { return 2; } }\n"
-        + "int UseSync(Sub s) { return s.Run(); }\n"
-        + "async int UsePoly(Base b) { return await b.Run(); }\n";
-    Assert.Equal(0, SemanticDump.ErrorCount(goodNarrowingDirect));
-    Assert.Equal(false, SemanticDump.HasErrorCode(goodNarrowingDirect, "W0702"));
-
-    string narrowedRedundantAwait = "namespace D;\n"
-        + "class Base { public virtual async int Run() { return 1; } }\n"
-        + "sealed class Sub : Base { public override int Run() { return 2; } }\n"
-        + "async int UseRedundant(Sub s) { return await s.Run(); }\n";
-    Assert.Equal(0, SemanticDump.ErrorCount(narrowedRedundantAwait));
-    Assert.Equal(true, SemanticDump.HasErrorCode(narrowedRedundantAwait, "W0702"));
-}
-
-[Test]
-void test_passthrough_async_inference_and_callsite_narrowing() {
-    string header = "namespace D;\n"
-        + "async int TrueAsync(int x) { return x + 10; }\n"
-        + "async int Map(int x, async (int) -> int fn) { return await fn(x); }\n"
-        + "async int NotPassthrough(int x, async (int) -> int fn) {\n"
-        + "    int a = await TrueAsync(x);\n"
-        + "    return await fn(a);\n"
-        + "}\n";
-
-    string syncCallSite = header
-        + "int SyncCaller() { return Map(5, v => v * 2); }\n";
-    Assert.Equal(0, SemanticDump.ErrorCount(syncCallSite));
-    Assert.Equal(false, SemanticDump.HasErrorCode(syncCallSite, "W0702"));
-
-    string redundantAwaitSite = header
-        + "async int RedundantCaller() { return await Map(5, v => v * 2); }\n";
-    Assert.Equal(0, SemanticDump.ErrorCount(redundantAwaitSite));
-    Assert.Equal(true, SemanticDump.HasErrorCode(redundantAwaitSite, "W0702"));
-
-    string asyncUnconsumed = header
-        + "async void BadCaller() { Map(5, async v => await TrueAsync(v)); }\n";
-    Assert.Equal("E0514", SemanticDump.FirstErrorCode(asyncUnconsumed));
-
-    string asyncConsumed = header
-        + "async int GoodCaller() { return await Map(5, async v => await TrueAsync(v)); }\n";
-    Assert.Equal(0, SemanticDump.ErrorCount(asyncConsumed));
-    Assert.Equal(false, SemanticDump.HasErrorCode(asyncConsumed, "W0702"));
-
-    string nonPassthroughSyncArg = header
-        + "int BadSyncCaller() { return NotPassthrough(5, v => v * 2); }\n";
-    Assert.Equal("E0514", SemanticDump.FirstErrorCode(nonPassthroughSyncArg));
-
-    string shadowedHeader = header
-        + "[Record] class Wrap(async (int) -> int F, int Tag);\n"
-        + "async int ShadowByDeconstruct(int x, async (int) -> int fn) {\n"
-        + "    Wrap w = new Wrap(async v => await TrueAsync(v), x);\n"
-        + "    { Wrap(fn, _) = w; return await fn(x); }\n"
+void test_nosuspend_delegates_parameters_widening_and_closed_target_inference() {
+    string okSrc = "[NoSuspend] public delegate int FastFn(int x);\n"
+        + "int PureTop(int x) { return x * 2; }\n"
+        + "sealed class Helper { public int Scale(int x) { return x * 3; } }\n"
+        + "int RunFast([NoSuspend] (int) -> int cb, FastFn dfn) {\n"
+        + "    (int) -> int widened1 = cb;\n"
+        + "    (int) -> int widened2 = dfn;\n"
+        + "    return widened1(1) + widened2(2);\n"
         + "}\n"
-        + "async int ShadowByIsPattern(int x, async (int) -> int fn) {\n"
-        + "    object box = new Wrap(async v => await TrueAsync(v), x);\n"
-        + "    if (box is Wrap(fn, _)) { return await fn(x); }\n"
-        + "    return await fn(x);\n"
+        + "int ForwardFast([NoSuspend] (int) -> int cb, FastFn dfn) {\n"
+        + "    return RunFast(cb, dfn);\n"
         + "}\n"
-        + "async int ShadowBySwitch(int x, async (int) -> int fn) {\n"
-        + "    object box = new Wrap(async v => await TrueAsync(v), x);\n"
-        + "    switch (box) {\n"
-        + "        case Wrap(fn, _): return await fn(x);\n"
-        + "        default: return await fn(x);\n"
+        + "int Caller() {\n"
+        + "    int PureLocal(int v) { return v + 5; }\n"
+        + "    Helper h = new Helper();\n"
+        + "    int a = ForwardFast(x => x + 1, PureTop);\n"
+        + "    int b = ForwardFast(v => PureLocal(v), h.Scale);\n"
+        + "    return a + b;\n"
+        + "}\n";
+    Assert.Equal("", _firstWithTasks(okSrc));
+
+    string suspHdr = "[NoSuspend] public delegate int FastFn(int x);\n"
+        + "int Slow(int x) { Task.Yield(); return x; }\n"
+        + "class OpenCls { public virtual int Virt(int x) { return x; } }\n"
+        + "int RunFast([NoSuspend] (int) -> int cb) { return cb(1); }\n";
+
+    // 可挂起 lambda、可挂起方法组、开放虚方法组、未标注委托变量均不得传入 `[NoSuspend]` 委托槽位。
+    Assert.True(_firstWithTasks(suspHdr + "int Bad1() { return RunFast(x => Slow(x)); }\n").StartsWith("E0515@"));
+    Assert.True(_firstWithTasks(suspHdr + "int Bad2() { FastFn f = Slow; return f(1); }\n").StartsWith("E0402@"));
+    Assert.True(_firstWithTasks(suspHdr + "int Bad3(OpenCls o) { return RunFast(o.Virt); }\n").StartsWith("E0402@"));
+    Assert.True(_firstWithTasks(suspHdr + "int Bad4((int) -> int dyn) { return RunFast(dyn); }\n").StartsWith("E0402@"));
+}
+
+[Test]
+void test_maysuspend_propagation_across_properties_indexers_operators_conversions_and_local_fns() {
+    string defs = "struct Num {\n"
+        + "    public int V;\n"
+        + "    public Num(int v) { this.V = v; }\n"
+        + "    public static Num operator +(Num a, Num b) { Task.Yield(); return new Num(a.V + b.V); }\n"
+        + "    public static Num operator -(Num a) { Task.Yield(); return new Num(-a.V); }\n"
+        + "    public static implicit operator int(Num a) { Task.Yield(); return a.V; }\n"
+        + "}\n"
+        + "class Bag {\n"
+        + "    int _v;\n"
+        + "    public int Prop {\n"
+        + "        get { Task.Yield(); return this._v; }\n"
+        + "        set { Task.Yield(); this._v = value; }\n"
+        + "    }\n"
+        + "    public int this[int i] {\n"
+        + "        get { Task.Yield(); return this._v + i; }\n"
+        + "        set { Task.Yield(); this._v = value + i; }\n"
         + "    }\n"
         + "}\n";
-    Assert.Equal(true, SemanticDump.HasErrorCode(shadowedHeader + "int C1() { return ShadowByDeconstruct(5, v => v); }\n", "E0514"));
-    Assert.Equal(true, SemanticDump.HasErrorCode(shadowedHeader + "int C2() { return ShadowByIsPattern(5, v => v); }\n", "E0514"));
-    Assert.Equal(true, SemanticDump.HasErrorCode(shadowedHeader + "int C3() { return ShadowBySwitch(5, v => v); }\n", "E0514"));
-}
 
-[Test]
-void test_upfront_generic_overload_unification_and_fallback() {
-    string src = "namespace D;\n"
-        + "class BoxBase { }\n"
-        + "class Box<T> : BoxBase { public T Val; public Box(T v) { this.Val = v; } }\n"
-        + "class Combinators {\n"
-        + "    public static T[] All<T>(Box<T> a, Box<T> b) { return new T[]{ a.Val, b.Val }; }\n"
-        + "    public static int All(BoxBase a, BoxBase b) { return 2; }\n"
-        + "    public static int All(params BoxBase[] items) { return items.Length; }\n"
-        + "    public static string Pick<T>(T x) { return \"generic\"; }\n"
-        + "    public static int Pick(int x) { return x; }\n"
+    Assert.True(_firstWithTasks(defs + "int PGet(Bag b) { return b.Prop; }\n[NoSuspend] int Bad(Bag b) { return PGet(b); }\n").StartsWith("E0515@"));
+    Assert.True(_firstWithTasks(defs + "void PSet(Bag b) { b.Prop = 1; }\n[NoSuspend] void Bad(Bag b) { PSet(b); }\n").StartsWith("E0515@"));
+    Assert.True(_firstWithTasks(defs + "Bag PInit() { return new Bag { Prop = 3 }; }\n[NoSuspend] Bag Bad() { return PInit(); }\n").StartsWith("E0515@"));
+    Assert.True(_firstWithTasks(defs + "int IGet(Bag b) { return b[0]; }\n[NoSuspend] int Bad(Bag b) { return IGet(b); }\n").StartsWith("E0515@"));
+    Assert.True(_firstWithTasks(defs + "void ISet(Bag b) { b[0] = 2; }\n[NoSuspend] void Bad(Bag b) { ISet(b); }\n").StartsWith("E0515@"));
+    Assert.True(_firstWithTasks(defs + "Num OpAdd(Num a, Num b) { return a + b; }\n[NoSuspend] Num Bad(Num a, Num b) { return OpAdd(a, b); }\n").StartsWith("E0515@"));
+    Assert.True(_firstWithTasks(defs + "Num OpNeg(Num a) { return -a; }\n[NoSuspend] Num Bad(Num a) { return OpNeg(a); }\n").StartsWith("E0515@"));
+    Assert.True(_firstWithTasks(defs + "int Conv(Num a) { int x = a; return x; }\n[NoSuspend] int Bad(Num a) { return Conv(a); }\n").StartsWith("E0515@"));
+
+    string mutualLocalFns = "int Indirect() {\n"
+        + "    int A(int n) { return n <= 0 ? 0 : B(n - 1); }\n"
+        + "    int B(int n) { Task.Yield(); return A(n); }\n"
+        + "    return A(2);\n"
         + "}\n"
-        + "class Use {\n"
-        + "    int Run() {\n"
-        + "        int[] homo = Combinators.All(new Box<int>(1), new Box<int>(2));\n"
-        + "        int hetero2 = Combinators.All(new Box<int>(1), new Box<string>(\"a\"));\n"
-        + "        int hetero3 = Combinators.All(new Box<int>(1), new Box<string>(\"a\"), new Box<int>(3));\n"
-        + "        int nonGen = Combinators.Pick(7);\n"
-        + "        string genStr = Combinators.Pick(\"hi\");\n"
-        + "        return homo[0] + hetero2 + hetero3 + nonGen + genStr.Length;\n"
-        + "    }\n"
-        + "}\n";
-    Assert.Equal("", SemanticDump.FirstErrorCode(src));
+        + "[NoSuspend] int Bad() { return Indirect(); }\n";
+    Assert.True(_firstWithTasks(mutualLocalFns).StartsWith("E0515@"));
 }
 
 [Test]
-void test_async_using_and_foreach_shape_matching() {
-    string baseDefs = "namespace D;\n"
-        + "interface IAsyncDisposable { async void Dispose(); }\n"
-        + "class AsyncRes : IAsyncDisposable {\n"
+void test_nosuspend_contracts_on_interfaces_properties_indexers_impl_blocks_and_overloads() {
+    string ifaceMethodBroken = "interface IFast { [NoSuspend] int Run(); }\n"
+        + "class Bad : IFast { public int Run() { Task.Yield(); return 1; } }\n";
+    Assert.True(_firstWithTasks(ifaceMethodBroken).StartsWith("E0517@"));
+
+    string ifacePropBroken = "interface IFastProp { [NoSuspend] int Val { get; } }\n"
+        + "class Bad : IFastProp { public int Val { get { Task.Yield(); return 1; } } }\n";
+    Assert.True(_firstWithTasks(ifacePropBroken).StartsWith("E0517@"));
+
+    string ifaceIdxBroken = "interface IFastIdx { [NoSuspend] int this[int i] { get; } }\n"
+        + "class Bad : IFastIdx { public int this[int i] { get { Task.Yield(); return i; } } }\n";
+    Assert.True(_firstWithTasks(ifaceIdxBroken).StartsWith("E0517@"));
+
+    string implBlockBroken = "interface IFast { [NoSuspend] int Run(); }\n"
+        + "struct Item { public int V; }\n"
+        + "impl IFast for Item { public int Run() { Task.Yield(); return this.V; } }\n";
+    Assert.True(_firstWithTasks(implBlockBroken).StartsWith("E0517@"));
+
+    // 重载精确匹配：同类型上 `Calc(string)` 会挂起，但 `Calc(int)` 纯同步，实现 `[NoSuspend] int Calc(int)` 不误报。
+    string overloadPrecise = "interface IFastOverload { [NoSuspend] int Calc(int x); }\n"
+        + "class Good : IFastOverload {\n"
+        + "    public int Calc(string s) { Task.Yield(); return s.Length; }\n"
+        + "    public int Calc(int x) { return x + 1; }\n"
+        + "}\n";
+    Assert.Equal("", _firstWithTasks(overloadPrecise));
+}
+
+[Test]
+void test_ref_across_suspend_in_call_and_ref_local_in_suspending_function() {
+    string refAcrossBad = "void Mut(ref int target, int delta) { target = target + delta; }\n"
+        + "int Step() { Task.Yield(); return 3; }\n"
+        + "int Bad() { int x = 1; Mut(ref x, Step()); return x; }\n";
+    Assert.True(_firstWithTasks(refAcrossBad).StartsWith("E0517@"));
+
+    string refAfterOk = "void Mut(int delta, ref int target) { target = target + delta; }\n"
+        + "int Step() { Task.Yield(); return 3; }\n"
+        + "int Good() {\n"
+        + "    int[] arr = new int[] { 10, 20 };\n"
+        + "    ref var alias = ref arr[0];\n"
+        + "    Mut(Step(), ref alias);\n"
+        + "    return arr[0];\n"
+        + "}\n";
+    Assert.Equal("", _firstWithTasks(refAfterOk));
+
+    string captureRefInAsyncBlock = "void Bad() {\n"
+        + "    int[] arr = new int[] { 1 };\n"
+        + "    ref var alias = ref arr[0];\n"
+        + "    Task t = async { alias = 2; };\n"
+        + "}\n";
+    Assert.True(_firstWithTasks(captureRefInAsyncBlock).StartsWith("E0470@"));
+}
+
+[Test]
+void test_async_using_and_foreach_rejected_inside_nosuspend() {
+    string baseDefs = "class AsyncRes : IDisposable {\n"
         + "    public void Cancel() { }\n"
-        + "    public async void Dispose() { }\n"
-        + "}\n"
-        + "class ShapeAsyncRes {\n"
-        + "    public async void Dispose() { }\n"
+        + "    public void Dispose() { Task.Yield(); }\n"
         + "}\n"
         + "class AsyncIter {\n"
         + "    int _i;\n"
-        + "    public async bool MoveNext() { this._i = this._i + 1; return this._i <= 2; }\n"
+        + "    public bool MoveNext() { Task.Yield(); this._i = this._i + 1; return this._i <= 2; }\n"
         + "    public int Current { get { return this._i; } }\n"
-        + "    public async void Dispose() { }\n"
+        + "    public void Dispose() { Task.Yield(); }\n"
         + "}\n"
         + "class AsyncSeq { public AsyncIter GetEnumerator() { return new AsyncIter(); } }\n";
 
-    string okInPlainAndAsync = baseDefs
+    string okInPlain = baseDefs
         + "int Good() {\n"
         + "    int s = 0;\n"
         + "    using var r = new AsyncRes();\n"
-        + "    using var r2 = new ShapeAsyncRes();\n"
         + "    foreach (int x in new AsyncSeq()) { s = s + x; }\n"
         + "    return s;\n"
         + "}\n";
-    Assert.Equal("", SemanticDump.FirstErrorCode(okInPlainAndAsync));
+    Assert.Equal("", _firstWithTasks(okInPlain));
 
-    string badUsingInNoSuspend = baseDefs
-        + "[NoSuspend] void BadUsing() { using var r = new AsyncRes(); }\n";
-    Assert.Equal("E0515", SemanticDump.FirstErrorCode(badUsingInNoSuspend));
-
-    string badForeachInNoSuspend = baseDefs
-        + "[NoSuspend] void BadForeach() { foreach (int x in new AsyncSeq()) { } }\n";
-    Assert.Equal("E0515", SemanticDump.FirstErrorCode(badForeachInNoSuspend));
-}
-
-[Test]
-void test_sync_bare_call_statement_not_misparsed_as_local_fn() {
-    string src = "namespace D;\n"
-        + "async void Work() { }\n"
-        + "async T WorkGen<T>(T x) { return x; }\n"
-        + "void Run() {\n"
-        + "    sync Work();\n"
-        + "    sync WorkGen<int>(1);\n"
-        + "    try { sync Work(); } catch { }\n"
-        + "}\n";
-    Assert.Equal("", SemanticDump.FirstErrorCode(src));
-    string dump = SemanticDump.DumpAll(src);
-    Assert.True(dump.IndexOf("localfn") < 0);
+    Assert.True(_firstWithTasks(baseDefs + "[NoSuspend] void BadUsing() { using var r = new AsyncRes(); }\n").StartsWith("E0515@"));
+    Assert.True(_firstWithTasks(baseDefs + "[NoSuspend] void BadForeach() { foreach (int x in new AsyncSeq()) { } }\n").StartsWith("E0515@"));
 }

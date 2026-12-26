@@ -370,6 +370,7 @@ public sealed partial class MemberResolver {
                 // self-return-type-substitution：属性 getter 同款（`interface IBox { Self Inner { get; } }`）；
                 // 接口型参也同款代换（`IBox<int>.Cur` 是 int 而非 T）。getter 无形参，不必补查实参。
                 Z42Type gRet = MemberResolver.InterfaceResult(ig.Signature.Ret, it, gown);
+                AsyncSemantics.NoteMemberDispatch(this._tc, env.Symbols, tt, ig, ig.Signature, true, "get_" + m.Name, m.Span);
                 BoundCall gcall = BoundCall.Instance(target, it.Name(), "get_" + m.Name,
                     new BoundExpr[0], 0, ig.Signature, m.Span, gRet);
                 gcall.BindIfaceSlot(gown, ig.Name);   // fix-interface-overload-dispatch：同方法那条
@@ -401,23 +402,6 @@ public sealed partial class MemberResolver {
         }
         // GS5：泛型类型形参（TKey/TValue 等）上的成员访问。
         if (tt is Z42GenericParamType) {
-            // check-bare-type-param-member-access A：**约束提供的属性**先查，别落到下面的 Unknown 松绑。
-            //
-            // 🔴 这里此前是直接 `return BoundMember(…Unknown)` —— 于是
-            // `string f<T>(T a) where T : IHasName { return a.Name; }` 在运行期把 `Name` **当字段读**，
-            // 读不到 ⇒ **静默返回 null**（链式 `a.Name.Length` 则崩）。而同一约束的**方法**
-            // `a.GetName()` 一直是对的：`bind-self-param-and-constraint-members` Part A 只给
-            // **方法路**（本文件上方 `rt is Z42GenericParamType` 分支）补了 `_constraintIfaceMethod`，
-            // **属性 / 字段路从未补** —— 本分支就是补上那份不对称。
-            //
-            // 形状镜像上方接口收者的属性路（`BoundCall(get_<Name>)` + `_substSelf`）与方法路的
-            // `_substSelfSig`：**同一个查找函数、同一套 Self 替换**，不另拼一份（约束查找要覆盖
-            // 父接口闭包 + 方法级与类级两个来源，手抄第二份必漂）。
-            //
-            // ⚠️ **`Object` 优先于约束接口**的顺序在属性位今天为空：`Std.Object` 只有方法
-            // （GetType / Equals / GetHashCode / ToString / ReferenceEquals），**没有任何属性**，
-            // 故此处只查约束。将来 Object 若新增属性，**必须在这一行之前**补 Object 查找 ——
-            // 顺序反了会改派发键、撼动自举字节（见上方方法路同款告警）。
             IfaceMethodHit cghit = this._tc._expr._constraintIfaceHit(env, tt.Name(), "get_" + m.Name);
             MethodSymbol cgs = cghit != null ? cghit.Sym : null;
             if (cgs != null && cgs.Signature != null) {
@@ -426,6 +410,7 @@ public sealed partial class MemberResolver {
                 }
                 Z42FuncType cgsig = MemberResolver._substSelfSig(cgs.Signature, tt);
                 this._tc._access.CheckDeprecatedM(cgs, m.Name, m.Span);
+                AsyncSemantics.NoteMemberDispatch(this._tc, env.Symbols, tt, cgs, cgsig, true, "get_" + m.Name, m.Span);
                 BoundCall cgcall = BoundCall.Instance(target, tt.Name(), "get_" + m.Name,
                     new BoundExpr[0], 0, cgsig, m.Span);
                 if (!cgs.IsStatic) { cgcall.BindIfaceSlot(cghit.Owner, cgs.Name); }
@@ -483,13 +468,25 @@ public sealed partial class MemberResolver {
                 if (!this._tc._overload.CheckUnionSignature(itGetter, env.Symbols, m.Span)) {
                     return new BoundError("unavailable getter layout", new Z42ErrorType(), m.Span);
                 }
+                AsyncSemantics.NoteMemberDispatch(this._tc, env.Symbols, tt, itGetter, itGetter.Signature, false, "get_" + m.Name, m.Span);
                 BoundExpr tpg = this._instTypeParamGetter(target, itDef, itGetter, instT, m.Span);
                 if (tpg != null) { return tpg; }
                 Z42Type gret = MemberResolver._substGeneric(itGetter.Signature.Ret, instT);
                 return BoundCall.Instance(target, itDef.Name(), "get_" + m.Name, new BoundExpr[0], 0, itGetter.Signature, m.Span, gret);
             }
-            // 无字段、无 getter：同非泛型类收者报 E0401（此前一律松绑定 Unknown ⇒ 后续成员全按裸名派发）。
-            // 仍松绑定的两种：成员表为空的 stub（候选集不完整）；名字其实是方法（方法组取值不归这里管）。
+            // `Ptr<T>.Field` 编译期字段穿透：Ptr<T> 自身成员（Address/IsNull 等）优先，未命中时查 T 的非静态字段。
+            if (StructLayout.IsPtrType(instT) && instT.ArgCount == 1) {
+                Z42Type elemT = instT.TypeArgs[0];
+                Z42ClassType elemCt = ExprTyper.ReceiverClass(elemT);
+                if (elemCt != null && elemCt.IsStruct && !elemCt.IsBuiltinType()) {
+                    FieldSymbol pfs = this._findField(env.Symbols, elemCt, m.Name);
+                    if (pfs != null && !pfs.IsStatic && !pfs.IsProp) {
+                        this._tc._access.CheckAccess(pfs.Visibility, pfs.ContainingTypeName, env, env.Symbols, "field", m.Name, m.Span);
+                        Z42Type pft = elemT is Z42InstantiatedType ei ? MemberResolver._substGeneric(pfs.FieldType, ei) : pfs.FieldType;
+                        return new BoundMember(target, m.Name, pft, m.Span);
+                    }
+                }
+            }
             if ((itDef.Fields.Count() == 0 && itDef.Methods.Count() == 0)
                 || this._tc._overload._hasAnyOverload(env.Symbols, itDef, m.Name)) {
                 return new BoundMember(target, m.Name, new Z42UnknownType(), m.Span);
@@ -498,27 +495,16 @@ public sealed partial class MemberResolver {
                 "no field `" + m.Name + "` on `" + tt.Name() + "`", m.NameSpan);
             return new BoundMember(target, m.Name, new Z42ErrorType(), m.Span);
         }
-        // prim receiver 属性访问（镜像 _bindMemberCall 的 prim 处理）：prim 名首字母大写 →
-        // stdlib 包装类（"string"→"String"，imported 自 z42.core TSIG）→ 取字段/属性真类型；
-        // 查无则松绑 Unknown（codegen 经 DepIndex/VM builtin 真实解析，如 string.Length）。
         string wrapper = TypeFactsTc._primWrapper(tt.Name());
         Z42ClassType wct = env.Symbols.GetClass(wrapper);
         if (wct != null) {
             FieldSymbol wfs = this._findField(env.Symbols, wct, m.Name);
             if (wfs != null) { return new BoundMember(target, m.Name, wfs.FieldType, m.Span); }
-            // 属性 getter 派发（镜像上面 Z42ClassType 分支）：wrapper 类的 extern 属性
-            // （如 String.ByteLength）注册为 get_<Name> 方法而非字段，须同样查 getter
-            // 才能拿到真实返回类型；否则误判 "member access on non-class" 或松绑 Unknown。
             MethodSymbol wgetter = this._tc._overload._findMethod(env.Symbols, wct, "get_" + m.Name);
             if (wgetter != null && wgetter.Signature != null) {
+                AsyncSemantics.NoteDirectSuspend(this._tc, wgetter.Signature, "get_" + m.Name, m.Span);
                 return BoundCall.Instance(target, PrimModel.Canon(tt.Name()), "get_" + m.Name, new BoundExpr[0], 0, wgetter.Signature, m.Span);
             }
-            // fix-prim-member-not-found：包装类成员表完整时，无字段、无 getter ⇒ 真错（镜像 class 收者
-            // 路径 :409）。此前无条件松绑 Unknown，于是 `int x = 5; x.Bogus` **编译期零诊断**、崩在运行期
-            // `FieldGet: expected object, got I64(5)` —— 不可 catch 的内部错误。方法式同病，见
-            // `MemberResolver.Prim.z42` 的 `BindPrimNoApplicableOverload`。
-            // ⚠️ 两个仍要松绑定的情形：① 成员表为空的 stub（懒加载 / 冷启动未载真类，候选集不完整）；
-            // ② 名字其实是个**方法**（`i.ToString` 不带括号 = 方法组取值，prim 上的方法组不归本次处理）。
             if ((wct.Fields.Count() == 0 && wct.Methods.Count() == 0)
                 || this._tc._overload._hasAnyOverload(env.Symbols, wct, m.Name)) {
                 return new BoundMember(target, m.Name, new Z42UnknownType(), m.Span);
@@ -535,37 +521,35 @@ public sealed partial class MemberResolver {
     private BoundExpr _bindClassMemberAccess(MemberExpr m, BoundExpr target, Z42ClassType ct, TypeEnv env, bool writing = false) {
             FieldSymbol fs = this._findField(env.Symbols, ct, m.Name);
             if (fs != null) {
-                this._tc._access.CheckAccess(fs.Visibility, fs.ContainingTypeName, env, env.Symbols, "field", m.Name, m.Span);   // enforce-access-control
+                this._tc._access.CheckAccess(fs.Visibility, fs.ContainingTypeName, env, env.Symbols, "field", m.Name, m.Span);
                 this._tc._access.CheckGetter(fs, writing, env, m.Span);
-                this._tc._access.CheckDeprecatedF(fs, m.Name, m.Span);   // add-deprecated-directive
+                this._tc._access.CheckDeprecatedF(fs, m.Name, m.Span);
                 if (fs.RequiredUnionType != null && !this._tc._overload.CheckUnionField(fs, env.Symbols, m.Span)) {
                     return new BoundError("unavailable union field layout", new Z42ErrorType(), m.Span);
                 }
                 return new BoundMember(target, m.Name, fs.FieldType, m.Span);
             }
-            // 属性 getter 派发：无字段但有 get_<Name>(0 参) → 虚调用 getter（镜像 C#）。
             MethodSymbol getter = this._tc._overload._findMethod(env.Symbols, ct, "get_" + m.Name);
             if (getter != null && getter.Signature != null) {
-                this._tc._access.CheckAccess(getter.Visibility, getter.ContainingTypeName, env, env.Symbols, "property", m.Name, m.Span);   // enforce-access-control
-                this._tc._access.CheckDeprecatedM(getter, m.Name, m.Span);   // add-deprecated-directive
+                this._tc._access.CheckAccess(getter.Visibility, getter.ContainingTypeName, env, env.Symbols, "property", m.Name, m.Span);
+                this._tc._access.CheckDeprecatedM(getter, m.Name, m.Span);
                 if (!this._tc._overload.CheckUnionSignature(getter, env.Symbols, m.Span)) {
                     return new BoundError("unavailable getter layout", new Z42ErrorType(), m.Span);
                 }
+                if (!writing) { AsyncSemantics.NoteMemberDispatch(this._tc, env.Symbols, ct, getter, getter.Signature, false, "get_" + m.Name, m.Span); }
                 return BoundCall.Instance(target, ct.Name(), "get_" + m.Name, new BoundExpr[0], 0, getter.Signature, m.Span);
             }
-            // 实例方法组（D-1b）：`obj.Method` 作值（非调用）→ BoundMethodGroup（emit 合成 thunk+MkClos）。
-            // stabilize-dispatch-keys（方案A，静态-only）：实例方法保持基线键 → 沿用 _findMethod 按源名查（unique
-            // bare / arity 重载 Name$arity）。静态-only 不 mangle 实例方法，此路径不变。
             MethodSymbol mg = this._tc._overload._findMethod(env.Symbols, ct, m.Name);
             if (mg != null && mg.Signature != null) {
                 this._tc._overload.CheckUnionSignature(mg, env.Symbols, m.Span);
-                this._tc._access.CheckAccess(mg.Visibility, mg.ContainingTypeName, env, env.Symbols, "method", m.Name, m.Span);   // enforce-access-control
-                this._tc._access.CheckDeprecatedM(mg, m.Name, m.Span);   // add-deprecated-directive
+                this._tc._access.CheckAccess(mg.Visibility, mg.ContainingTypeName, env, env.Symbols, "method", m.Name, m.Span);
+                this._tc._access.CheckDeprecatedM(mg, m.Name, m.Span);
                 if (target != null && MustDisposeCheck.IsMustDispose(env.Symbols, target.Type())) {
                     this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
                         "cannot capture `[MustDispose]` receiver of type `" + Z42Type.DiagName(target.Type()) + "` in a method group delegate", m.Span);
                 }
-                BoundMethodGroup bmg = new BoundMethodGroup(target, ct.Name(), m.Name, mg.Signature, m.Span);
+                BoundMethodGroup bmg = new BoundMethodGroup(target, ct.Name(), m.Name,
+                    AsyncSemantics.EffectiveDelegateSig(env.Symbols, ct, mg), m.Span);
                 bmg.OwnerCt = ct;
                 return bmg;
             }

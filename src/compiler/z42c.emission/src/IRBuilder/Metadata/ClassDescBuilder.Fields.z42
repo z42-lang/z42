@@ -28,12 +28,15 @@ public sealed partial class ClassDescBuilder {
                 this._computedPropertyAttrs(combined, property.Name, raw as AttributedDecl);
             }
         }
+        if (owner != null && owner.SynthesizesNativePtr) {
+            ClassDescBuilder._appendField(cd, false, "$native_ptr", "nint", 1, new IrAttrRef[0]);
+        }
         return combined == null ? attrs : combined.ToArray();
     }
 
     private void _declaredField(IrClassDesc cd, ClassDecl c, Z42ClassType owner, FieldDecl field, Decl raw) {
         FieldSymbol symbol = owner.Fields.Get(field.Name) as FieldSymbol;
-        if (symbol != null && symbol.IsConst) { return; }
+        if (symbol != null && (symbol.IsConst || symbol.IsExtern)) { return; }
         // 普通字段保留源拼写。var 需要写入推断类型的限定名，供跨包解析。
         string typeName = this._typeFieldName(field.Type, c.TypeParams);
         if (symbol != null && field.Type is NamedType nt && nt.Name == "var"

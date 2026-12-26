@@ -285,12 +285,18 @@ impl WorkerPool {
             return;
         }
         let cur_comp = self.active_compensation.load(Ordering::Acquire);
-        self.spawn_compensation_locked(rt, target, cur_comp);
+        let spawned = self.spawned_base.load(Ordering::Acquire);
+        let blocked = self.blocked_workers.load(Ordering::Acquire);
+        if (spawned + cur_comp).saturating_sub(blocked) < target {
+            self.spawn_compensation_locked(rt, target, cur_comp);
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn on_worker_blocking_exit(&self) {
-        self.blocked_workers.fetch_sub(1, Ordering::AcqRel);
+        let _ = self
+            .blocked_workers
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |cur| cur.checked_sub(1));
     }
 }
 
@@ -321,6 +327,7 @@ fn run_worker_loop(
         let worker_ctx = crate::vm::VmContext::new_with_core(core);
         let _heap = crate::gc::ambient::HeapGuard::enter(worker_ctx.heap());
         worker_ctx.exec().set_scheduler_worker_id(worker_slot);
+        worker_ctx.exec().set_pool_worker(true);
         let _driver = DriverScopeGuard::enter(worker_ctx.exec());
 
         let mut current = Some(first_task);
@@ -377,6 +384,10 @@ fn run_worker_loop(
             }
         }
         rt.flush_thread_ready(worker_ctx.exec());
+        if worker_ctx.exec().try_exit_worker_blocking() {
+            rt.worker_pool.on_worker_blocking_exit();
+        }
+        worker_ctx.exec().set_pool_worker(false);
         worker_ctx.exec().set_scheduler_worker_id(None);
     }
 }

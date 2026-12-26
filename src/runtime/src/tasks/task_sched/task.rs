@@ -18,6 +18,7 @@ pub(super) struct Published {
     pub(super) scope_id: u64,
     pub(super) cancel_node_id: u64,
     pub(super) detached: bool,
+    pub(super) is_promise: bool,
     pub(super) root: Option<RootHandle>,
     pub(super) streams: SmallVec<[u64; 1]>,
     pub(super) waiters: SmallVec<[(u64, u32); 2]>,
@@ -221,8 +222,11 @@ impl TaskRegistry {
         self.records.with_mut(id, |task| task.waiters.retain(|entry| entry.0 != slot));
     }
 
-    pub(super) fn active_detached_ids(&self) -> Vec<u64> {
-        self.records.collect_ids(|r| r.detached && !is_terminal_status(r.status))
+    pub(super) fn active_spawned_ids(&self) -> Vec<u64> {
+        self.records.collect_ids(|r| {
+            !matches!(r.entry, TaskEntry::Promise | TaskEntry::DelayTimer { .. })
+                && !is_terminal_status(r.status)
+        })
     }
 
     pub(super) fn abandon_worker(&self, id: u64) -> Option<(Option<RootHandle>, u64)> {
@@ -317,7 +321,8 @@ impl Claim<'_> {
             let _order = (!task.streams.is_empty()).then(|| self.registry.stream_order.lock());
             task.completion_order = self.registry.next_completion.fetch_add(1, Ordering::Relaxed);
             task.status = status;
-            if status == TASK_CANCELED && matches!(task.entry, TaskEntry::Promise) {
+            let is_promise = matches!(task.entry, TaskEntry::Promise);
+            if status == TASK_CANCELED && is_promise {
                 task.cancel_requested = true;
             }
             for (weak, index) in std::mem::take(&mut task.streams) {
@@ -341,6 +346,7 @@ impl Claim<'_> {
                 scope_id: settled_scope_id,
                 cancel_node_id: task.cancel_node_id,
                 detached: task.detached,
+                is_promise,
                 root: task.task_obj_root.take(),
                 waiters: std::mem::take(&mut task.waiters),
             });

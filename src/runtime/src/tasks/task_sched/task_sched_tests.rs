@@ -1199,3 +1199,47 @@ fn lazy_cancel_node_task_wakes_parked_wait_slot_on_cancel() {
     ctx.heap().unpin_root(cont);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn nested_native_park_guard_preserves_blocked_workers_accounting() {
+    let ctx = crate::vm::VmContext::with_module(empty_module());
+    let rt = &ctx.core().exec().task_runtime;
+    rt.bind_vm(Arc::downgrade(ctx.core()), 2, 16);
+    rt.worker_pool.set_spawned_base_for_test(2);
+    ctx.exec().set_pool_worker(true);
+
+    let outer = crate::threads::safepoint::NativeParkGuard::enter(&ctx);
+    let inner = crate::threads::safepoint::NativeParkGuard::enter(&ctx);
+    drop(inner);
+    drop(outer);
+
+    // Extra exit calls must never underflow blocked_workers.
+    rt.on_mutator_park_exit(ctx.exec());
+    ctx.exec().set_pool_worker(false);
+
+    let counters = ctx.core().diagnostics().counters();
+    let before = counters.carrier_compensations.load(Ordering::Relaxed);
+    rt.ready.publish(Some(999_998));
+    rt.worker_pool.ensure_worker();
+    assert_eq!(
+        counters.carrier_compensations.load(Ordering::Relaxed),
+        before,
+        "unblocked pool must not spawn compensation workers after nested park/unpark"
+    );
+}
+
+#[test]
+fn root_continuation_driver_allows_cooperative_suspension() {
+    let ctx = crate::vm::VmContext::new();
+    assert_eq!(ctx.exec().current_task_id(), 0);
+    assert!(!ctx.exec().can_suspend_as_task());
+
+    ctx.exec().enter_scheduler_driver();
+    assert!(
+        ctx.exec().can_suspend_as_task(),
+        "root continuation driving scheduler must be allowed to suspend cooperatively"
+    );
+    ctx.exec().exit_scheduler_driver();
+    assert!(!ctx.exec().can_suspend_as_task());
+}
+

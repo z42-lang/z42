@@ -181,6 +181,8 @@ public sealed class FieldSymbol {
     public bool       HasExplicitOffset;
     public int        ExplicitOffset;
     public Span       DeclSpan;
+    public bool       IsExtern;
+    public int        NativeOffset;
     public FieldSymbol(string name, string visibility, Z42Type fieldType, bool isStatic, string containingTypeName) {
         this.Name = name; this.Visibility = visibility; this.FieldType = fieldType;
         this.IsStatic = isStatic; this.ContainingTypeName = containingTypeName;
@@ -192,6 +194,7 @@ public sealed class FieldSymbol {
         this.GetterVis = "";
         this.IsNullable = false;
         this.HasExplicitOffset = false; this.ExplicitOffset = 0; this.DeclSpan = null;
+        this.IsExtern = false; this.NativeOffset = -1;
     }
     public string Dump() { return "(field " + this.Name + " " + this.FieldType.Dump() + ")"; }
     public FieldSymbol WithType(Z42Type ft) {
@@ -210,6 +213,8 @@ public sealed class FieldSymbol {
         ns.HasExplicitOffset = this.HasExplicitOffset;
         ns.ExplicitOffset = this.ExplicitOffset;
         ns.DeclSpan = this.DeclSpan;
+        ns.IsExtern = this.IsExtern;
+        ns.NativeOffset = this.NativeOffset;
         return ns;
     }
 }

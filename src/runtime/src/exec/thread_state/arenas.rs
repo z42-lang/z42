@@ -207,7 +207,7 @@ impl ThreadExecState {
     }
 
     #[inline]
-    pub(in crate::exec) fn with_struct_bytes_mut<R>(
+    pub(crate) fn with_struct_bytes_mut<R>(
         &self, idx: u32, frame_id: u32, write: impl FnOnce(&mut [u8]) -> R,
     ) -> anyhow::Result<R> {
         self.arenas.structs.with_mut(|a| a.with_bytes_mut(idx, frame_id, write))

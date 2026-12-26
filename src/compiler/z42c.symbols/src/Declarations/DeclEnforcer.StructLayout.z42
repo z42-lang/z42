@@ -99,13 +99,17 @@ public sealed partial class DeclEnforcer {
             }
         }
         if (!ownerMalformed && !bad && ct != null && ct.LayoutKind == StructLayoutMode.Explicit) {
+            bool isExternPlane = ct.HasOwnExternFields;
             if (isInstField && seenFoCount == 0) {
                 FieldDecl fd = mem as FieldDecl;
-                this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed,
-                    "instance field `" + ct.Name() + "." + fd.Name + "` in `[StructLayout(LayoutKind.Explicit)]` must specify `[FieldOffset(n)]`",
-                    fd.Span);
-                bad = true;
-            } else if ((mem is PropertyDecl) && !Mod.Has((mem as PropertyDecl).ModFlags, Mod.Static)
+                bool fdExtern = Mod.Has(fd.ModFlags, Mod.Extern);
+                if (!isExternPlane || fdExtern) {
+                    this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed,
+                        "instance field `" + ct.Name() + "." + fd.Name + "` in `[StructLayout(LayoutKind.Explicit)]` must specify `[FieldOffset(n)]`",
+                        fd.Span);
+                    bad = true;
+                }
+            } else if (!isExternPlane && (mem is PropertyDecl) && !Mod.Has((mem as PropertyDecl).ModFlags, Mod.Static)
                        && FieldSymbol.BackingNameFor(mem as PropertyDecl) != "") {
                 PropertyDecl pd = mem as PropertyDecl;
                 this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed,
@@ -194,6 +198,11 @@ public sealed partial class DeclEnforcer {
             }
         }
         string lkey = LayoutKey.OfClass(ct);
+        if (!ct.IsStruct && ct.HasOwnExternFields) {
+            StructLayoutInfo nli = sl.NativeLayoutOf(lkey);
+            if (nli != null) { this._slCheckExplicitSize(ct, nli, tsp); }
+            return;
+        }
         StructLayoutInfo li = ct.IsStruct ? sl.LayoutOf(lkey) : sl.ObjectLayoutOf(lkey);
         if (ct.LayoutKind == StructLayoutMode.CUnion) {
             this._slCheckCUnionFields(ct, sl, li, tsp);

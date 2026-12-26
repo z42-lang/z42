@@ -157,12 +157,16 @@ class CtorReader {
 void test_rwlock_constructor_reader_with_queued_writer() {
     var rw = new RwLock<int>(20);
     var entered = new Semaphore(0);
-    var release = new Semaphore(0);
+    var release = new AtomicInt(0);
     Thread holder = Thread.Start(() => {
         rw.Read((int v) => {
             entered.Release();
             // 旧实现会一直等待写者，超时后放行，让测试能报告读到的值。
-            release.Wait(5000);
+            int waited = 0;
+            while (release.Load() == 0 && waited < 5000) {
+                Thread.Sleep(1);
+                waited = waited + 1;
+            }
         });
     });
     Assert.True(entered.Wait(5000));
@@ -187,7 +191,7 @@ void test_rwlock_constructor_reader_with_queued_writer() {
         scope.Spawn(() => {
             var user = new CtorReader(rw);
             inCtor.Store(user.Seen);
-            release.Release();
+            release.Store(1);
         });
     }
     holder.Join();

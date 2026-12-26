@@ -18,9 +18,8 @@
 | [native-libraries.md](native-libraries.md) | native 库住哪个目录、发布期怎么拍平 |
 | [embedding.md](embedding.md) | 反方向：宿主启动并驱动 VM（`z42.h`） |
 
-判据是 `[Native(...)]` 里**有没有 `type=`**：有 → 本页的 typed 通路；没有 → builtin 名字解析，落
-内部 builtin 或通用 native 模块（§6）。两条通路在编译器里由同一处分流（`StubEmitter._emitNativeStub`），在 VM
-里则是完全不同的两套代码。
+`StubEmitter._emitNativeStub` 对无模块名、无类型名的声明生成 `BuiltinInstr`。显式指定 `lib` 或 `type` 时生成
+`CallNativeInstr`。类型名为空时只查指定提供方的模块函数（§6），类型名非空时按注册的类型描述符调用方法。
 
 `Z42Value` / `Z42Args` / `Z42Error` 三个值形状由本通路与 embedding 通路**共用同一份定义**
 （`z42_abi.h` 与它的 Rust 镜像 crate），`z42.h` 不重复声明——见 [embedding.md §4.1](embedding.md)。
@@ -234,18 +233,17 @@ pub(crate) const DESCS: &[abi::BuiltinDesc] = &JOINED; // provider descriptors
 
 核心库导出内部描述符，由 host 经 interop 注册并冻结成内部执行表。**该表的 slice 下标就是 `BuiltinId`。** Repl、compression 各自导出独立 C 模块描述符，使用通用编组桥，不占用内部执行表的 ID。
 
-> `BuiltinId` **不会被烤进 zbc**：zbc 里存的是**名字**（`BuiltinInsn { dst, name, args }`），
-> `BuiltinId` 由 resolver 在**加载期**按名字填进 `Function.resolved.builtin_tokens`，AOT 也不烤它
-> ⇒ 它是**单次运行内的派发令牌**，不跨进程持久化——增删表项只让下标平移，对既有产物没有影响。
+[zbc](../formats/zbc.md) 的 `Builtin` 指令只保存名称和调用操作数。调整执行表顺序不影响旧产物，
+但已发布的调用方仍依赖原名称、参数及返回值约定。
 
-- 名字唯一：同一个名字只能在表里出现一次（`abi_tests::typed_builtins_are_in_the_table_once`）。
-- 名字 → id 的索引由 `metadata/builtins.rs::BuiltinCatalog` 首次查询时初始化。`interop/providers.rs` 从 host 注册的各提供方描述符按序派生名称/frameless 记录，查询目录与 callable 表编号一致。
+`metadata/builtin_catalog.rs` 中的 `BuiltinCatalog` 首次查询时建立名称索引。存在歧义的裸名不会按注册顺序选出一个 ID。
+`interop/providers.rs` 按提供方描述符构造目录和执行表，两者编号一致。
 
 每 VM 的 MetadataState 接收不可变目录，ExecState 接收匹配的 callable 描述符表；默认装配共享进程内只读数据。runtime 不保存执行 ABI 类型，也不依赖 corelib；实际调用和错误映射属于 exec。
 
-加载期 `metadata::resolve` 从当前 VM 的目录解析 BuiltinId。未知名称保留 UNRESOLVED，真正调用时按名再查；未命中内部 builtin 时，由 interop 查询唯一的 native 模块导出并经通用 C ABI 调用，仍缺失则抛 Std.MissingSymbolException。动态注册不能遮蔽已存在的内部 builtin。
+解析调用点时，`metadata::resolve` 从当前 VM 的目录解析 BuiltinId。未知名称保留 UNRESOLVED，真正调用时按名再查；未命中内部 builtin 时，由 interop 查询唯一的 native 模块导出并经通用 C ABI 调用，仍缺失则抛 Std.MissingSymbolException。动态注册不能遮蔽已存在的内部 builtin。
 
-两个引擎使用 `exec::call::builtins::invoke_builtin(ctx, id, name, this, regs, args)`。实参原地从调用方寄存器读取：this 在前，其后为 regs[args[i]]；持有切片的调用方走同模块 exec_builtin。类型化 wrapper 决定参数转换、阻塞 park 和结果映射。BuiltinCatalog 的 frameless 标记与描述符 reenters 互为否，折叠调用继续使用原有轻帧或无帧协议。
+两个引擎使用 `exec::builtin_dispatch::invoke_builtin(ctx, id, name, this, regs, args)`。实参原地从调用方寄存器读取：this 在前，其后为 regs[args[i]]；持有切片的调用方走同模块 exec_builtin。类型化 wrapper 决定参数转换、阻塞 park 和结果映射。BuiltinCatalog 的 frameless 标记与描述符 reenters 互为否，折叠调用继续使用原有轻帧或无帧协议。
 
 ### 6.1b 有返回值 vs 无返回值
 

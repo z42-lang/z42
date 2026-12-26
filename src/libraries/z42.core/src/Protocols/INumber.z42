@@ -9,13 +9,18 @@ namespace Std;
 /// 信息（`where T : INumber<T>` 纯是「我指我自己」的样板），已由 `Self` 取代。
 public interface INumber {
     /// 加法。
+    [NoSuspend]
     static Self op_Add(Self a, Self b);
     /// 减法。
+    [NoSuspend]
     static Self op_Subtract(Self a, Self b);
     /// 乘法。
+    [NoSuspend]
     static Self op_Multiply(Self a, Self b);
     /// 除法。
+    [NoSuspend]
     static Self op_Divide(Self a, Self b);
     /// 取模。
+    [NoSuspend]
     static Self op_Modulo(Self a, Self b);
 }

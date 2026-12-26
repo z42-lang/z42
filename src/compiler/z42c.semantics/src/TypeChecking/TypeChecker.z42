@@ -78,6 +78,7 @@ public sealed partial class TypeChecker {
         } else if (isUsingResource) {
             MustDisposeCheck.CheckContained(this._diags, env.Symbols, type, sp);
         }
+        this.ValidatePtrType(type, env.Symbols, sp);
         if (name != "" && name != "_" && name.IndexOf('$') < 0) {
             TypeEnv hit = env.LocalConflictEnv(name);
             if (hit != null) {
@@ -97,6 +98,22 @@ public sealed partial class TypeChecker {
         env.Define(name, type);
     }
 
+    internal StructLayout _nativeSl;
+
+    internal void ValidatePtrType(Z42Type type, SymbolTable syms, Span sp) {
+        if (type == null || syms == null || !(type is Z42InstantiatedType inst)) { return; }
+        if (!StructLayout.IsPtrType(inst) || inst.ArgCount != 1) { return; }
+        Z42Type target = inst.TypeArgs[0];
+        if (target is Z42GenericParamType || target is Z42ErrorType || target is Z42UnknownType) {
+            if (target is Z42GenericParamType && this._currentNs == "Std.Runtime.InteropServices") { return; }
+        }
+        if (this._nativeSl == null) { this._nativeSl = StructLayout.BuildFromSymbols(syms); }
+        if (!this._nativeSl.IsUnmanagedNativeType(target, 0)) {
+            this._diags.Error(DiagnosticCodes.NativeInteropInvalid,
+                "`Ptr<" + Z42Type.DiagName(target) + ">` requires an unmanaged non-`Auto` value type argument", sp);
+        }
+    }
+
     public void ChkAmbiguousBareName(SymbolTable symbols, string name, Span sp) {
         string msg = symbols.AmbiguousBareNameMsg(name);
         if (msg != "") { this._diags.Error(DiagnosticCodes.AmbiguousBareTypeName, msg, sp); }
@@ -106,54 +123,23 @@ public sealed partial class TypeChecker {
 
     public IMethodCallSink MethodCalls;
     public VarDeclStmt _usingResourceDecl;
-    internal bool   _inAsyncFn;
     internal bool   _inNoSuspendFn;
-    internal bool   _enclosingReturnsTask;
-    internal string _implicitScopeVar;
-    internal bool   _usedImplicitScope;
     internal bool   _bodyMaySuspend;
+    internal bool   _bodyHasDynamicCall;
     internal int    _awaitSeq;
-    internal Expr   _asyncConsumeTarget;
-    internal int    _asyncConsumeMode;
-    internal int    _asyncConsumeResult;
+    internal Expr   _forkCallTarget;
     internal int    _shieldSeq;
     internal int    _taskSeq;
-    internal string[] _scopeVarStack;
-    internal int    _scopeVarDepth;
-    internal int    _scopeSeq;
-
-    internal void PushScopeVar(string name) {
-        if (this._scopeVarDepth == this._scopeVarStack.Length) {
-            string[] bigger = new string[this._scopeVarStack.Length * 2];
-            int i = 0;
-            while (i < this._scopeVarDepth) { bigger[i] = this._scopeVarStack[i]; i = i + 1; }
-            this._scopeVarStack = bigger;
-        }
-        this._scopeVarStack[this._scopeVarDepth] = name;
-        this._scopeVarDepth = this._scopeVarDepth + 1;
-    }
-
-    internal void PopScopeVar() {
-        if (this._scopeVarDepth > 0) { this._scopeVarDepth = this._scopeVarDepth - 1; }
-    }
 
     public TypeChecker(DiagnosticBag diags) {
         this._diags = diags;
-        this._inAsyncFn = false;
         this._inNoSuspendFn = false;
-        this._enclosingReturnsTask = false;
-        this._implicitScopeVar = "";
-        this._usedImplicitScope = false;
         this._bodyMaySuspend = false;
+        this._bodyHasDynamicCall = false;
         this._awaitSeq = 0;
-        this._asyncConsumeTarget = null;
-        this._asyncConsumeMode = 0;
-        this._asyncConsumeResult = 0;
+        this._forkCallTarget = null;
         this._shieldSeq = 0;
         this._taskSeq = 0;
-        this._scopeVarStack = new string[4];
-        this._scopeVarDepth = 0;
-        this._scopeSeq = 0;
         this._loopDepth = 0;
         this._switchDepth = 0;
         this._lambdaActive = false;

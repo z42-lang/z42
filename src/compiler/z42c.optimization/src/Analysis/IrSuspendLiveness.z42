@@ -14,8 +14,7 @@ public static class IrSuspendLiveness {
 
     public static bool IsSuspendBuiltin(IrInstr ins) {
         if (!(ins is BuiltinInstr)) { return false; }
-        string nm = (ins as BuiltinInstr).Name;
-        return nm == "__async_suspend" || nm == "__await_task";
+        return SuspendingBuiltins.Contains((ins as BuiltinInstr).Name);
     }
 
     public static bool IsSuspendingBuiltinName(string nm) { return SuspendingBuiltins.Contains(nm); }
@@ -33,16 +32,13 @@ public static class IrSuspendLiveness {
 
     public static bool IsSuspendOrSyncBarrier(IrInstr ins) {
         if (!(ins is BuiltinInstr)) { return false; }
-        string nm = (ins as BuiltinInstr).Name;
-        return nm == "__async_suspend" || nm == "__await_task"
-            || nm == "__sync_await" || nm == "__sync_task";
+        return SuspendingBuiltins.Contains((ins as BuiltinInstr).Name);
     }
 
     public static bool IsPassthroughBuiltin(IrInstr ins) {
         if (!(ins is BuiltinInstr)) { return false; }
         string nm = (ins as BuiltinInstr).Name;
-        return nm == "__async_suspend" || nm == "__sync_await"
-            || nm == "__cancel_shield_enter" || nm == "__cancel_shield_exit";
+        return nm == "__cancel_shield_enter" || nm == "__cancel_shield_exit";
     }
 
     public static bool HasAnySuspend(IrFunction f) {

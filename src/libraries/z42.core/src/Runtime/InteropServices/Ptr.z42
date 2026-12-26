@@ -1,0 +1,71 @@
+namespace Std.Runtime.InteropServices;
+
+/// 指向堆外非托管值类型数据的轻量类型化指针（固定 8 字节宽度）。
+///
+/// 类型实参须为不含托管引用且非 `LayoutKind.Auto` 的值类型；对空指针解引用抛 `NullReferenceException`。
+public readonly struct Ptr<T> {
+    private readonly IntPtr _addr;
+
+    /// 由堆外首地址构造类型化指针。
+    public Ptr(IntPtr address) {
+        this._addr = address;
+    }
+
+    /// 底层堆外字节地址。
+    public IntPtr Address {
+        get { return this._addr; }
+    }
+
+    /// 指针是否为空（`Address == 0`）。
+    public bool IsNull {
+        get { return this._addr.Equals(IntPtr.Zero); }
+    }
+
+    /// 空指针常量（`Address == 0`）。
+    public static Ptr<T> Null {
+        get { return new Ptr<T>(IntPtr.Zero); }
+    }
+
+    /// 按元素步长偏移 `elementOffset` 个元素，返回新指针。
+    [Native("__ptr_add")]
+    public extern Ptr<T> Add(int elementOffset);
+
+    /// 按字节偏移 `byteOffset` 个字节，返回新指针。
+    public Ptr<T> AddBytes(IntPtr byteOffset) {
+        return new Ptr<T>(IntPtr.op_Add(this._addr, byteOffset));
+    }
+
+    /// 重解释为指向另一非托管值类型的同址指针。
+    public Ptr<U> Cast<U>() {
+        return new Ptr<U>(this._addr);
+    }
+
+    /// 读取当前地址处的非托管值；空指针抛 `NullReferenceException`。
+    [Native("__ptr_read")]
+    public extern T Read();
+
+    /// 向当前地址写入非托管值；空指针抛 `NullReferenceException`。
+    [Native("__ptr_write")]
+    public extern void Write(T value);
+
+    /// 按元素下标读写第 `index` 个非托管元素；空指针抛 `NullReferenceException`。
+    public T this[int index] {
+        get { return this.Add(index).Read(); }
+        set { this.Add(index).Write(value); }
+    }
+
+    /// 比较两个指针是否指向同一地址。
+    public bool Equals(Ptr<T> other) {
+        return this._addr.Equals(other._addr);
+    }
+
+    /// 返回地址的哈希码。
+    public int GetHashCode() {
+        return this._addr.GetHashCode();
+    }
+
+    /// 返回十进制地址字符串。
+    public string ToString() {
+        return this._addr.ToString();
+    }
+}

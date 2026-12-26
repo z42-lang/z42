@@ -365,6 +365,44 @@ fn target_name(r: &ResolvedVCall<'_>) -> String {
     }
 }
 
+#[test]
+fn primitive_and_boxed_candidates_keep_distinct_precedence() {
+    let ctx = VmContext::with_module(module("Entry", vec![
+        method("Std.Int32.Run", 1),
+        method("Std.Int32.Run$0", 2),
+        method("Std.Object.Run", 3),
+        method("Std.Object.Run$0", 4),
+    ]));
+    let entry = ctx.module().unwrap();
+    let ic = VCallIc::default();
+    let scalar = Value::I64(42);
+    let resolved = resolve_vcall(&ctx, entry, &scalar, "Run", 0, Some(&ic)).unwrap();
+    assert_eq!(target_name(&resolved), "Std.Int32.Run");
+    assert_eq!(vcall_ic_hit(Some(&ic), &scalar), Some(0));
+    let boxed = resolve_by_candidates(&ctx, entry, "Std.Int32", "Run", 0, true, None, None).unwrap();
+    assert_eq!(local(&boxed).1, Some(1));
+    let inherited = resolve_by_candidates(&ctx, entry, "Other", "Run", 0, true, None, None).unwrap();
+    assert_eq!(local(&inherited).1, Some(3));
+    assert!(resolve_by_candidates(&ctx, entry, "Other", "Missing", 0, false, None, None).is_none());
+}
+
+#[test]
+fn primitive_bare_slot_precedes_object_and_lazy_lookup_precedes_next_spelling() {
+    let ctx = VmContext::with_module(module("Entry", vec![
+        method("Std.Int32.Run", 1),
+        method("Std.Object.Run$0", 2),
+        method("Std.Int32.Other$0", 3),
+    ]));
+    let entry = ctx.module().unwrap();
+    let scalar = Value::I64(42);
+    let bare = resolve_vcall(&ctx, entry, &scalar, "Run$0", 0, None).unwrap();
+    assert_eq!(target_name(&bare), "Std.Int32.Run");
+    ctx.loader().install_lazy_loader(None, 0);
+    register_lazy(&ctx, method("Std.Int32.Other", 4));
+    let lazy = resolve_vcall(&ctx, entry, &scalar, "Other", 0, None).unwrap();
+    assert_eq!(target_name(&lazy), "Std.Int32.Other");
+}
+
 /// The interface call reaches the overload the slot alias names, not the one holding the
 /// bare method name — exact key, and the erased key for a site with type arguments.
 #[test]

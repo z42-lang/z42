@@ -637,7 +637,7 @@ impl ElemKind {
             // fits i32 signed range (i8/i16/i32 and u16 ≤ 65535).
             "sbyte" | "i8" | "short" | "i16" | "int" | "i32" | "ushort" | "u16" => Self::I32,
             // 64-bit (uint/u32 fit i64; u64 keeps existing i64-store semantics).
-            "long" | "i64" | "uint" | "u32" | "ulong" | "u64" | "isize" | "usize" => Self::I64,
+            "long" | "i64" | "uint" | "u32" | "ulong" | "u64" | "isize" | "usize" | "nint" | "nuint" => Self::I64,
             "double" | "float" | "f32" | "f64" => Self::F64,
             "string" | "str" | "Std.String" | "object" | "Std.Object" => Self::Ref,
             n if n.ends_with("[]") || n.ends_with("[]?") => Self::Ref,
@@ -665,8 +665,8 @@ impl ElemKind {
             "byte" | "u8" | "Std.Byte" => Self::Bytes,
             "sbyte" | "i8" | "short" | "i16" | "int" | "i32" | "ushort" | "u16"
             | "Std.SByte" | "Std.Int16" | "Std.Int32" | "Std.UInt16" => Self::I32,
-            "long" | "i64" | "uint" | "u32" | "ulong" | "u64" | "isize" | "usize"
-            | "Std.UInt32" | "Std.Int64" | "Std.UInt64" => Self::I64,
+            "long" | "i64" | "uint" | "u32" | "ulong" | "u64" | "isize" | "usize" | "nint" | "nuint"
+            | "Std.UInt32" | "Std.Int64" | "Std.UInt64" | "Std.IntPtr" | "Std.UIntPtr" => Self::I64,
             "char" | "Std.Char" => Self::Chars,
             "bool" | "Std.Boolean" => Self::Bool,
             "double" | "float" | "f32" | "f64" | "Std.Double" | "Std.Single" => Self::F64,

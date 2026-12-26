@@ -61,7 +61,7 @@ pub(super) fn constraint_satisfied_by(ctx: &VmContext, arg_name: &str, constrain
 pub(super) fn is_value_type_primitive(name: &str) -> bool {
     matches!(
         name,
-        "int" | "long" | "short" | "sbyte" | "byte" | "ushort" | "uint" | "ulong"
+        "int" | "long" | "short" | "sbyte" | "byte" | "ushort" | "uint" | "ulong" | "nint" | "nuint"
             | "float" | "double" | "bool" | "char"
             | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "i64" | "u64" | "f32" | "f64"
     )

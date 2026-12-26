@@ -2,7 +2,7 @@
 //! hierarchical cancellation trees, single-winner `WaitSlot` arbitration, and timers.
 
 mod ambient;
-pub(crate) mod blocking_pool;
+mod blocking_pool;
 mod cancel;
 mod driver;
 mod ready_queue;
@@ -12,7 +12,7 @@ mod task_object;
 mod wait;
 mod timer;
 mod worker_pool;
-pub(crate) mod types;
+mod types;
 
 use crate::tasks::async_cont::{push_park_sentinel, StepInput};
 use crate::exec::builtin_abi::BuiltinError;
@@ -29,11 +29,13 @@ use std::sync::{
     Arc, Weak,
 };
 
+pub(crate) use blocking_pool::{BlockingJob, SpawnedEnvRoot};
 pub(crate) use cancel::CancellationRegistry;
 pub(crate) use driver::{make_canceled_exception, make_timeout_exception};
 pub(crate) use task_object::read_task_field;
 use task_object::write_task_field;
 pub(crate) use timer::monotonic_ns;
+pub(crate) use types::WaitMode;
 use timer::{TimerAction, TimerDriver, TimerTarget};
 use types::{
     is_terminal_status, presettled_status, ShardedTable, TaskEntry, TaskRecord, WaitKind, WaitSlot,
@@ -54,6 +56,7 @@ pub(crate) struct TaskRuntime {
     ready: ready_queue::ReadyQueue,
     worker_pool: worker_pool::WorkerPool,
     blocking_pool: Arc<blocking_pool::BlockingPool>,
+    active_spawned: AtomicUsize,
     active_detached: AtomicUsize,
     timers: Arc<TimerDriver>,
     fired_callbacks: Mutex<VecDeque<i64>>,
@@ -114,6 +117,7 @@ impl TaskRuntime {
             ready: Default::default(),
             worker_pool: worker_pool::WorkerPool::default(),
             blocking_pool: Arc::new(blocking_pool::BlockingPool::new()),
+            active_spawned: AtomicUsize::new(0),
             active_detached: AtomicUsize::new(0),
             timers,
             fired_callbacks: Mutex::new(VecDeque::new()),
@@ -193,13 +197,16 @@ impl TaskRuntime {
         if self.ready.flush_local(exec) {
             self.worker_pool.ensure_worker();
         }
-        if exec.scheduler_worker_id().is_some() && !exec.is_scheduler_idle_park() {
+        if exec.is_pool_worker()
+            && !exec.is_scheduler_idle_park()
+            && exec.try_enter_worker_blocking()
+        {
             self.worker_pool.on_worker_blocking_enter();
         }
     }
 
     pub(crate) fn on_mutator_park_exit(&self, exec: &crate::exec::ThreadExecState) {
-        if exec.scheduler_worker_id().is_some() && !exec.is_scheduler_idle_park() {
+        if exec.try_exit_worker_blocking() {
             self.worker_pool.on_worker_blocking_exit();
         }
     }
@@ -454,6 +461,7 @@ impl TaskRuntime {
             }
         }
 
+        self.active_spawned.fetch_add(1, Ordering::AcqRel);
         if detached {
             self.active_detached.fetch_add(1, Ordering::AcqRel);
         }
@@ -745,11 +753,14 @@ impl TaskRuntime {
                 rt_arc.track_task_handle(heap, &Value::Object(ObjRef::clone(target_ref)), task_id);
             }
         }
-        let Some(task::Published { root, waiters, streams, scope_id, detached, cancel_node_id }) = claim.publish(status) else {
+        let Some(task::Published { root, waiters, streams, scope_id, detached, is_promise, cancel_node_id }) = claim.publish(status) else {
             return false;
         };
         if cancel_node_id != 0 {
             self.cancellation.release_owner(cancel_node_id);
+        }
+        if !is_promise {
+            self.active_spawned.fetch_sub(1, Ordering::AcqRel);
         }
         if detached {
             self.active_detached.fetch_sub(1, Ordering::AcqRel);

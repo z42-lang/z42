@@ -25,6 +25,8 @@ public class TestCase {
     public bool ShouldThrow;
     /// 期望抛出的异常类型（`[ShouldThrow<E>]` 的 E）；漏写类型实参为 null。
     public Type? Expected;
+    /// `[Timeout(ms)]` 的超时毫秒数；0 表示未标注超时。
+    public int TimeoutMs;
 
     /// 测试/基准声明的专属 setup（`[Test(setup: methodof(…))]`）；null = 无。
     ///
@@ -49,6 +51,7 @@ public class TestCase {
         this.Skipped = false; this.Ignored = false;
         this.SkipReason = null; this.SkipPlatform = null; this.SkipFeature = null;
         this.ShouldThrow = false; this.Expected = null;
+        this.TimeoutMs = 0;
         this.DeclaredSetup = null; this.DeclaredTeardown = null;
         this.DataProvider = null;
         this.Args = null; this.CaseRows = null;
@@ -117,6 +120,7 @@ public class TestCase {
         c.Skipped = this.Skipped; c.Ignored = this.Ignored;
         c.SkipReason = this.SkipReason; c.SkipPlatform = this.SkipPlatform; c.SkipFeature = this.SkipFeature;
         c.ShouldThrow = this.ShouldThrow; c.Expected = this.Expected;
+        c.TimeoutMs = this.TimeoutMs;
         c.DeclaredSetup = this.DeclaredSetup; c.DeclaredTeardown = this.DeclaredTeardown;
         c.Args = row;
         return c;
@@ -277,6 +281,8 @@ public static class TestDiscovery {
             } else if (at is IExpectsException) {
                 tc.ShouldThrow = true;
                 tc.Expected = (at as IExpectsException).ExceptionType();
+            } else if (at is TimeoutAttribute) {
+                tc.TimeoutMs = (at as TimeoutAttribute).Milliseconds;
             }
             a = a + 1;
         }

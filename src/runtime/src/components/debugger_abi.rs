@@ -358,7 +358,7 @@ pub(super) fn install(
 /// the controller's destructor and for any stops retained by the tool.
 pub struct DebugSession {
     #[cfg(all(feature = "cli", feature = "debugger-hooks", not(target_arch = "wasm32")))]
-    pub(crate) scheduler: std::sync::Weak<crate::tasks::task_sched::TaskRuntime>,
+    pub(crate) scheduler: std::sync::Weak<crate::tasks::TaskRuntime>,
     pub(super) controller: Box<dyn DebuggerController>,
     pub(super) code: Arc<dyn Send + Sync>,
 }

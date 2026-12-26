@@ -89,6 +89,7 @@ public static partial class ImportedSymbolLoader {
             }
             int _fq0 = r.ClassesByFqn.Find(name); if (_fq0 >= 0) { return r.ClassesByFqn.ValAt(_fq0) as Z42ClassType; }
             int _fq1 = r.InterfacesByFqn.Find(name); if (_fq1 >= 0) { return r.InterfacesByFqn.ValAt(_fq1) as Z42InterfaceType; }
+            int _fq2 = r.DelegatesByFqn.Find(name); if (_fq2 >= 0) { return r.DelegatesByFqn.ValAt(_fq2) as Z42FuncType; }
         }
         // add-argument-type-check R5/R7：**imported 委托类型名 → Z42FuncType**。
         // 本地解析器 `SymbolTable.ResolveTypeP:238-254` 早已把 Func/Action/Predicate 映射成结构
@@ -133,6 +134,8 @@ public static partial class ImportedSymbolLoader {
         // imported 类的接口型属性/参数（Pipeline.Compiler : ICompiler）解析错型 → 赋值 E0402）。
         int _gi = r.InterfacesByFqn.Find(name);
         if (_gi >= 0) { return r.InterfacesByFqn.ValAt(_gi) as Z42InterfaceType; }
+        int _gd = constructed ? -1 : r.DelegatesByFqn.Find(name);
+        if (_gd >= 0) { return r.DelegatesByFqn.ValAt(_gd) as Z42FuncType; }
         if (constructed) { return ImportedSymbolLoader._resolveConstructed(r, name, ltIdx, typeParams, tpCount); }
         // GS6: 泛型型参（T/K/V 等）→ Z42GenericParamType，避免降级为 Z42PrimType
         int tp = 0;
@@ -145,7 +148,8 @@ public static partial class ImportedSymbolLoader {
         string baseName = name.Substring(0, ltIdx);
         var cls = r.ClassesByFqn.Get(baseName) as Z42ClassType;
         var iface = cls == null ? r.InterfacesByFqn.Get(baseName) as Z42InterfaceType : null;
-        if (cls == null && iface == null) {
+        var del = (cls == null && iface == null) ? r.DelegatesByFqn.Get(baseName) as Z42FuncType : null;
+        if (cls == null && iface == null && del == null) {
             var layout = r.ClassesByFqn.Get(name) as Z42ClassType;
             return layout == null ? Z42ClassType.Builtin(name) : layout;
         }
@@ -157,7 +161,12 @@ public static partial class ImportedSymbolLoader {
             args[i] = ImportedSymbolLoader._resolve(r, spellings[i], typeParams, tpCount);
         }
         if (cls != null) { return new Z42InstantiatedType(cls, args, args.Length); }
-        return new Z42InstantiatedInterfaceType(iface, args, args.Length);
+        if (iface != null) { return new Z42InstantiatedInterfaceType(iface, args, args.Length); }
+        if (del.DelegateTypeParamCount == args.Length && args.Length > 0) {
+            Z42Type inst = TypeSubst.Apply(del, new NameListMap(del.DelegateTypeParamNames, del.DelegateTypeParamCount, args));
+            if (inst is Z42FuncType) { return inst; }
+        }
+        return del;
     }
 
     private static void _fillConstructedInterfaces(ImportedSymbols r, Z42ClassType ct, ExportedClass cl) {
@@ -214,6 +223,7 @@ public static partial class ImportedSymbolLoader {
     private static bool _isPrim(string n) {
         return n == "int" || n == "long" || n == "short" || n == "byte"
             || n == "uint" || n == "ulong" || n == "ushort" || n == "sbyte"
+            || n == "nint" || n == "nuint"
             || n == "float" || n == "double" || n == "bool" || n == "string" || n == "char"
             || n == "object" || n == "str";
     }

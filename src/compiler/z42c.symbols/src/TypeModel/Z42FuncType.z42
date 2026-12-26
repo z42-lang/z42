@@ -22,7 +22,7 @@ public sealed class Z42FuncType : Z42Type {
         this.ParamDefaults = new string[0]; this.ParamCallers = new string[0]; this.ParamNames = new string[0];
         this.ParamIsRef = new bool[0]; this.RefInfoKnown = false;
         this.ParamIsNullable = new bool[0]; this.RetIsNullable = false;
-        this.IsAsync = false; this.IsPassthroughAsync = false;
+        this.IsAsync = false;
         this.DelegateTypeParamCount = 0;
     }
     // record-ref-in-signature：ref 信息是否**写全了**，由填充点显式置真。
@@ -83,7 +83,6 @@ public sealed class Z42FuncType : Z42Type {
         r.ParamIsNullable = this.ParamIsNullable;
         r.RetIsNullable = this.RetIsNullable;
         r.IsAsync = this.IsAsync;
-        r.IsPassthroughAsync = this.IsPassthroughAsync;
         r.IsInferredAsync = this.IsInferredAsync;
         r.IsNoSuspend = this.IsNoSuspend;
         r.DelegateTypeParamNames = this.DelegateTypeParamNames;
@@ -97,6 +96,15 @@ public sealed class Z42FuncType : Z42Type {
         if (f == null || f.IsAsync) { return f; }
         Z42FuncType c = f.WithTypes(f.ParamTypes, f.ParamCount, f.Ret);
         c.IsAsync = true;
+        return c;
+    }
+
+    public static Z42FuncType AsNoSuspend(Z42FuncType f) {
+        if (f == null || f.IsNoSuspend) { return f; }
+        Z42FuncType c = f.WithTypes(f.ParamTypes, f.ParamCount, f.Ret);
+        c.IsNoSuspend = true;
+        c.IsAsync = false;
+        c.IsInferredAsync = false;
         return c;
     }
     // C# TypeToString 镜像（TSIG/SIGS 串字节实证）：void 返回 → "Action[<p,…>]"；否则 "Func<p,…,ret>"（", " 分隔）。
@@ -154,14 +162,9 @@ public sealed class Z42FuncType : Z42Type {
     }
         public override bool IsAssignableTo(Z42Type other) {
         if (other is Z42ErrorType) { return true; }
-        // add-argument-type-check R7（欠债表 bug C）：此前是 `this.Dump() == other.Dump()` 逐字比 →
-        // `Func<int>` ≠ `Func<Int32>`（同一类型的两种拼写），甚至 `Action` ≠ `Action`（一侧是 imported
-        // 退化成的 Z42ClassType）。`Z42ArrayType` 早已按 `CanonName()` 归一 + 吸收 unknown/error，此处
-        // 补齐同款口径：**逐位结构比较**（arity + 各形参 + 返回），叶子按 CanonName 归一。
-        // 实测既存现场：`closure_l3_loops.z42:58` 今天在**赋值**上下文就报 `Func<int>`→`Func<Int32>`。
         if (other is Z42FuncType) {
             Z42FuncType o = other as Z42FuncType;
-            if (this.IsAsync && !this.IsInferredAsync && !o.IsAsync) { return false; }
+            if (o.IsNoSuspend && !this.IsNoSuspend) { return false; }
             if (this.ParamCount != o.ParamCount) { return false; }
             int i = 0;
             while (i < this.ParamCount) {
@@ -171,12 +174,12 @@ public sealed class Z42FuncType : Z42Type {
             return Z42FuncType._partEq(this.Ret, o.Ret);
         }
         // 双路桥接：imported 委托类型可能退化成同名的 Z42ClassType（`Action` / `Func<int, bool>`），
-        // 与 Conversion._sameBuiltin 的桥接同款——规范名相同即视作同一类型（仅同步委托与无染色推导委托可赋入未标 async 的委托类）。
-        if (other is Z42ClassType) { return (!this.IsAsync || this.IsInferredAsync) && this.CanonName() == other.CanonName(); }
+        // 与 Conversion._sameBuiltin 的桥接同款——规范名相同即视作同一类型。
+        if (other is Z42ClassType) { return this.CanonName() == other.CanonName(); }
         return false;
     }
 
-    // 逐位比较：任一侧 unknown/error 吸收；数组按数组身份比较，嵌套函数要求显式效应一致且双向可赋，其他叶子按 Canon。
+    // 逐位比较：任一侧 unknown/error 吸收；数组按数组身份比较，嵌套函数要求 `[NoSuspend]` 一致且双向可赋，其他叶子按 Canon。
     private static bool _partEq(Z42Type a, Z42Type b) {
         if (a == null || b == null) { return a == b; }
         if ((a is Z42UnknownType) || (a is Z42ErrorType)) { return true; }
@@ -185,16 +188,13 @@ public sealed class Z42FuncType : Z42Type {
             return a.IsAssignableTo(b);
         }
         if ((a is Z42FuncType) && (b is Z42FuncType)) {
-            bool aExplicitAsync = (a as Z42FuncType).IsAsync && !(a as Z42FuncType).IsInferredAsync;
-            bool bExplicitAsync = (b as Z42FuncType).IsAsync && !(b as Z42FuncType).IsInferredAsync;
-            return aExplicitAsync == bExplicitAsync
+            return (a as Z42FuncType).IsNoSuspend == (b as Z42FuncType).IsNoSuspend
                 && a.IsAssignableTo(b) && b.IsAssignableTo(a);
         }
         return a.CanonName() == b.CanonName();
     }
 
     public bool IsAsync;
-    public bool IsPassthroughAsync;
     public bool IsInferredAsync;
     public bool IsNoSuspend;
 }

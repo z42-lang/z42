@@ -159,6 +159,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 };
                 let name_str = unsafe { name.as_str() };
                 let args_slice = unsafe { args.as_slice() };
+                if self.try_emit_native_mem_builtin(name_str, dst, args_slice, name, args, builtin_id) {
+                    return Ok(());
+                }
                 if (name_str == "__async_suspend" || name_str == "__sync_await")
                     && args_slice.len() == 1
                 {

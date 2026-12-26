@@ -112,3 +112,116 @@ fn worker_contexts_share_their_vm_tier_and_refresh_only_at_entry() {
     drop(a);
     assert_eq!(current_tier(&worker).unwrap().backend::<ProbeTier>().unwrap().id, 5);
 }
+
+#[cfg(all(
+    feature = "jit",
+    feature = "interp",
+    any(target_arch = "x86_64", target_arch = "aarch64"),
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+mod collectible_alc_jit_tests {
+    use super::*;
+    use crate::zpkg::ir::{BasicBlock, Instruction, Terminator};
+    use z42_abi::component::Z42_COMPONENT_ID_JIT;
+
+    fn private_add_module(name: &str, delta: i64) -> Arc<Module> {
+        let f = Function::new(crate::zpkg::ir::Function {
+            name: "Plugin.Compute".into(),
+            param_count: 1,
+            ret_type: "long".into(),
+            param_types: Box::new(["long".into()]),
+            param_names: Box::new(["x".into()]),
+            exec_mode: ExecMode::Jit,
+            blocks: vec![BasicBlock {
+                label: "entry".into(),
+                instructions: vec![
+                    Instruction::ConstI64 { dst: 1, val: delta },
+                    Instruction::Add { dst: 2, a: 0, b: 1 },
+                ],
+                terminator: Terminator::Ret { reg: Some(2) },
+            }],
+            is_static: true,
+            visibility: 0,
+            method_flags: 0,
+            min_arg: 1,
+            params_from: 0xFF,
+            max_reg: 3,
+            cold: None,
+            reg_types: Box::new([]),
+            block_index: Default::default(),
+            branch_targets: vec![],
+            frame_meta: std::sync::OnceLock::new(),
+        });
+        Arc::new(Module::new(
+            crate::zpkg::image::ModuleData {
+                name: name.into(),
+                string_pool: vec![],
+                classes: vec![],
+                func_index: [("Plugin.Compute".into(), 0)].into_iter().collect(),
+            },
+            vec![f],
+            Default::default(),
+        ))
+    }
+
+    fn bind_jit(ctx: &VmContext, threshold: u32) {
+        unsafe {
+            crate::components::bridge::test_bind_execution(
+                ctx,
+                Some((Z42_COMPONENT_ID_JIT, z42_jit::z42_jit_init)),
+            )
+            .expect("bind test JIT");
+        }
+        let cfg = JitConfig {
+            threshold,
+            osr_threshold: 16,
+            interp_tierup: threshold,
+            profile: false,
+            debug_promote: false,
+        };
+        let (api, instance) = ctx.core().exec().engines.optimizing_factory().expect("optimizing factory");
+        let _ = (api, instance, cfg);
+    }
+
+    #[test]
+    fn collectible_alc_runs_with_per_assembly_jit_and_reclaims_cleanly() {
+        let ctx = VmContext::new();
+        bind_jit(&ctx, 0);
+        let root_mod = module(false);
+        let root_cfg = ctx.core().exec().engines.jit_config().expect("jit config");
+        let _ = install_optimizing_tier(&ctx, &root_mod, root_cfg).expect("install root tier");
+        let root_tier_ptr = current_tier(&ctx).expect("root tier") as *const ActiveTier;
+
+        let engines = &ctx.core().exec().engines;
+        for cycle in 1..=20u32 {
+            let aid = AssemblyId(100 + cycle);
+            let plugin = private_add_module(&format!("Plugin_{cycle}"), cycle as i64 * 10);
+            let out = engines
+                .invoke_private(&ctx, aid, &plugin, 0, &[Value::I64(5)])
+                .expect("invoke private JIT");
+            assert!(
+                matches!(out, ExecOutcome::Returned(Some(Value::I64(v))) if v == 5 + cycle as i64 * 10),
+                "unexpected private JIT result in cycle {cycle}: {out:?}"
+            );
+            assert!(
+                engines.private_has_jit_tier(aid),
+                "Collectible ALC assembly {cycle} should have its own OptimizingTier"
+            );
+            assert!(
+                std::ptr::eq(current_tier(&ctx).expect("root tier restored"), root_tier_ptr),
+                "root ActiveTier must be restored after private invocation"
+            );
+            assert_eq!(ctx.exec().private_assembly(), AssemblyId(0));
+
+            let mut dead = HashSet::new();
+            dead.insert(aid);
+            engines.reclaim_assembly_plans(&dead);
+            assert_eq!(
+                engines.private_plan_count(),
+                0,
+                "all private AssemblyPlans & OptimizingTier instances must be reclaimed on unload"
+            );
+        }
+    }
+}
+

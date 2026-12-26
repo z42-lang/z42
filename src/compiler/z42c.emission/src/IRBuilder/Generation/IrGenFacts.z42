@@ -11,7 +11,7 @@ internal static class IrGenFacts {
         if (te is NamedType) {
             string nm = (te as NamedType).Name;
             if (nm == "int" || nm == "uint") { return IrType.I32; }
-            if (nm == "long" || nm == "ulong") { return IrType.I64; }
+            if (nm == "long" || nm == "ulong" || nm == "nint" || nm == "nuint") { return IrType.I64; }
             if (nm == "bool") { return IrType.Bool; }
             if (nm == "float") { return IrType.F32; }
             if (nm == "double") { return IrType.F64; }

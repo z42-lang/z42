@@ -7,5 +7,6 @@ namespace Std;
 /// 要比较两个不同类型，用 IComparer<T>（外部比较器形态）——那正是它与本接口的分工。
 public interface IComparable {
     /// 返回负 / 0 / 正，表示 this 小于 / 等于 / 大于 other。
+    [NoSuspend]
     int CompareTo(Self other);
 }

@@ -1,14 +1,36 @@
 //! Derive the tagged regions of inline structs from the delivered TYPE descriptors.
-use crate::object::{EmbeddedUnion, STRUCT_LEAF_STRUCT};
+use crate::object::{EmbeddedUnion, FieldSlot, STRUCT_LEAF_STRUCT};
 use crate::zpkg::ir::ClassDesc;
 use anyhow::{Result, ensure};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::sync::Arc;
 
 pub(super) type Regions = FxHashMap<String, Box<[EmbeddedUnion]>>;
 
 // A consumer may embed a foreign struct without declaring its nominal type.
 // These private TYPE records only describe the bytes nested in local fields.
 pub(super) const IMPORTED_LAYOUT: &str = "$embedded.";
+
+/// Preserve the base's tagged regions and append only this class's own fields.
+pub(super) fn attach_union_refs<'a>(
+    composed: &mut crate::object::ObjectLayout, fields: &[FieldSlot], own_count: usize,
+    lookup: impl Fn(&str) -> (Option<&'a Arc<crate::zpkg::ir::UnionLayoutDesc>>, &'a [EmbeddedUnion]),
+) {
+    let first = fields.len().saturating_sub(own_count);
+    let mut own = Vec::new();
+    for (i, field) in fields.iter().enumerate().skip(first) {
+        if composed.field_kinds.get(i) != Some(&STRUCT_LEAF_STRUCT) { continue; }
+        let offset = composed.field_offsets[i];
+        let (direct, embedded) = lookup(&field.type_tag);
+        if let Some(plan) = direct.filter(|plan| plan.root().reference_count != 0) {
+            own.push((offset, plan.clone()));
+        }
+        own.extend(embedded.iter().map(|region| (offset + region.offset, region.plan.clone())));
+    }
+    if !own.is_empty() {
+        composed.union_refs = composed.union_refs.iter().cloned().chain(own).collect();
+    }
+}
 
 fn layout_key(class: &ClassDesc) -> &str {
     class.name.strip_prefix(IMPORTED_LAYOUT).unwrap_or(&class.name)

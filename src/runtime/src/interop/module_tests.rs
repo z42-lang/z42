@@ -321,15 +321,14 @@ fn declaration_loads_once_on_first_call_and_rejects_mismatched_implementations_a
     extensions
         .register(crate::interop::state_for_vm(registry))
         .unwrap();
-    let ctx = crate::vm::defaults::with_config(
-        None,
-        crate::pal::fs::default_vfs(),
-        extensions.freeze(),
-        crate::config::runtime_config().vm_config(),
-        crate::corelib::object_protocol(),
-        crate::exec::EngineRegistry::new(),
-        Default::default(),
-    );
+    let ctx = crate::vm::VmBuilder {
+        module: None,
+        vfs: crate::pal::fs::default_vfs(),
+        extensions,
+        config: crate::config::runtime_config().vm_config(),
+        engines: crate::exec::EngineRegistry::new(),
+        host_sinks: Default::default(),
+    }.build_with(crate::vm::VmExtensions::freeze, crate::corelib::object_protocol());
     assert!(
         crate::interop::resolve_native_module(&ctx, "native.lazy.test")
             .unwrap()

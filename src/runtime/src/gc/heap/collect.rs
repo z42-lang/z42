@@ -73,15 +73,25 @@ impl crate::gc::Heap {
     /// Returns the count of objects marked during this drain (useful
     /// for tests + diagnostics). 0 on already-empty queue.
     pub(super) fn drain_mark_queue(&self) -> usize {
+        let current = std::mem::take(&mut *self.mark_queue.lock());
+        self.drain_mark_frontiers(current)
+    }
+
+    fn drain_mark_frontiers(&self, mut current: Vec<Value>) -> usize {
+        if current.is_empty() {
+            self.restore_mark_queue(current);
+            return 0;
+        }
         let kind = self.major_mark();
         let mut traced = 0usize;
         // Children wait in the prefetching ring (`mark_ring`) before they are marked, so `RING`
         // header misses are in flight at a time; what is left in it is marked at the end of the
         // round.
         let mut ring = super::mark_ring::MarkRing::new();
-        // This pause owns both frontiers, so they can stay local throughout the drain.
-        let mut current = std::mem::take(&mut *self.mark_queue.lock());
-        let mut next = Vec::new();
+        // Root scanning has finished. Borrow its empty storage for the second
+        // frontier, without holding either heap lock across tracing.
+        let mut next = std::mem::take(&mut self.inner.lock().root_scratch);
+        debug_assert!(next.is_empty());
         while !current.is_empty() {
             for v in &current {
                 traced += 1;
@@ -104,7 +114,20 @@ impl crate::gc::Heap {
             current.clear();
             std::mem::swap(&mut current, &mut next);
         }
+        // After the final swap, next holds the storage of the last nonempty layer.
+        self.recycle_roots(current);
+        self.restore_mark_queue(next);
         traced
+    }
+
+    /// Only the paused collector produces grey work. A slice may still have
+    /// live entries, so the retention limit applies only to empty storage.
+    pub(super) fn restore_mark_queue(&self, stack: Vec<Value>) {
+        if !stack.is_empty() || stack.capacity() <= super::MAX_IDLE_VALUE_SLOTS {
+            let mut queue = self.mark_queue.lock();
+            debug_assert!(queue.is_empty());
+            *queue = stack;
+        }
     }
 
     /// Sweep phase of the mark-sweep collector.
@@ -157,42 +180,29 @@ impl crate::gc::Heap {
         freed_bytes
     }
 
-    /// **add-gc-softref **: after mark_phase, re-mark alive
-    /// soft-ref targets when heap pressure < `Z42_GC_SOFT_THRESHOLD`.
-    /// Snapshots the registry entries under the lock, then calls
-    /// `revive_if_unmarked` outside the lock (only touches RegionEntry
-    /// atomics — no heap lock required).
+    /// Revived targets have their mark bit set, but their descendants must
+    /// still be traced before sweep. The preceding SATB drain left no grey work.
     pub(super) fn revive_soft_refs(&self) {
-        let used_bytes = self.occupied_bytes(); // pressure against the cap: true footprint
+        if !self.has_soft_refs.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
+        let mut current = std::mem::take(&mut *self.mark_queue.lock());
+        debug_assert!(current.is_empty());
+        self.revive_soft_refs_into(&mut current, self.major_mark());
+        self.drain_mark_frontiers(current);
+    }
+
+    /// Both collectors snapshot under the heap lock and mark outside it.
+    pub(super) fn revive_soft_refs_into(&self, stack: &mut Vec<Value>, kind: MarkKind) {
+        let used = self.occupied_bytes();
         let (entries, max_bytes) = {
             let inner = self.inner.lock();
-            let entries = inner.soft_registry.snapshot_entries();
-            let max  = inner.stats.max_bytes.unwrap_or(0);
-            (entries, max)
+            (inner.soft_registry.snapshot_entries(), inner.stats.max_bytes.unwrap_or(0))
         };
-        // revive_pass on snapshot — no lock held; only atomic field access.
-        //
-        // Reviving marks each surviving soft target, but we MUST also trace its
-        // children: an object / array reachable only through the
-        // target is still unmarked after `mark_phase`, so the following
-        // `sweep_phase` would reclaim it out from under the live target →
-        // dangling handle → UAF (release) / generation-mismatch panic (debug). Collect the
-        // revived targets and drain them through the mark queue, exactly as the incremental
-        // major path does in `revive_soft_refs_into` (#701).
-        let kind = self.major_mark();
-        let mut revived: Vec<Value> = Vec::new();
-        let _ = crate::gc::soft_registry::SoftRegistry::revive_snapshot(
-            &entries,
-            used_bytes,
-            max_bytes,
-            self.config.soft_threshold,
-            kind,
-            |e| revived.push(Self::soft_entry_value(e)),
+        crate::gc::soft_registry::SoftRegistry::revive_snapshot(
+            &entries, used, max_bytes, self.config.soft_threshold, kind,
+            |e| stack.push(Self::soft_entry_value(e)),
         );
-        if !revived.is_empty() {
-            self.mark_queue.lock().extend(revived);
-            self.drain_mark_queue();
-        }
     }
 
     /// **add-incremental-major-gc M2a**: whether `v` carries `kind`'s mark. Values that are not

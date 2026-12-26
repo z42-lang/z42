@@ -277,13 +277,13 @@ Sub : Std.Exception { ... }` 加载时，`Std.Exception`（在 z42.core）尚
   vtable_index`。本 module 内 base 可解析 → 完整继承；跨 zpkg base 不
   可解析 → 仅含 own 部分（后续 fixup 补齐）。
 
-**阶段 2 — fixup**（`try_fixup_inheritance`）：
-- 在 [`LazyLoader::load_zpkg_file`](https://github.com/z42-lang/z42/blob/main/src/runtime/src/loader/lazy/registry.rs)
-  把新 zpkg 的 TypeDesc 插入全局 `type_registry` 之后调用（函数本体在 `metadata/types/registry.rs`）。
+**阶段 2 — 跨包继承补全**
+- 新包的描述符进入 `type_registry` 后，[`LazyLoader::fixup_and_publish`](https://github.com/z42-lang/z42/blob/main/src/runtime/src/loader/lazy/registry.rs)
+  调用 `metadata/types/inheritance.rs` 中的 `try_fixup_inheritance_after_publication`。
 - 扫描整个 `type_registry`，对每个 base 链 *新近可解析* 的 TypeDesc
   （`needs_fixup` 检测），用 `merge_with_base` 用全局 registry 重算
   layout，然后 `Arc::make_mut` mutate 该 TypeDesc。
-- 固定点循环（`while try_fixup_inheritance() > 0`）—— 一次 fix-up 可能
+- 加载器重复补全直到本轮没有布局更新。一次补全可能
   让另一个 TypeDesc 变可解析（三级链 `A → B → C`：B 先 fix → C 后 fix）。
 
 **`Arc::make_mut`（clone-on-write）**：常态下 lazy_loader 是当前 TypeDesc 的

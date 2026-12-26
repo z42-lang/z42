@@ -122,7 +122,7 @@ internal static class AttributeDataEmitter {
             // Comparisons and division on unsigned operands need the primitive's width.
             // Retain an unavailable argument when the scalar evaluator uses signed arithmetic.
             string leftType = LayoutKey.Of(binary.Left.Type());
-            if (leftType == "uint" || leftType == "ulong") { return null; }
+            if (leftType == "uint" || leftType == "ulong" || leftType == "nuint") { return null; }
             return ConstEval.ApplyBinary(binary.Op, left, right);
         }
         if (expr is BoundConvert) {
@@ -136,7 +136,7 @@ internal static class AttributeDataEmitter {
             if (inner.Kind == ConstValue.KInt || inner.Kind == ConstValue.KChar) {
                 long bits = inner.IntVal;
                 if (target == "float" || target == "double") {
-                    double value = source == "ulong" ? (double)(ulong)bits : (double)bits;
+                    double value = (source == "ulong" || source == "nuint") ? (double)(ulong)bits : (double)bits;
                     return ConstValue.Float(BitConverter.DoubleToBits(value));
                 }
                 if (target == "sbyte") { return ConstValue.Int((long)(sbyte)bits, conversion.Type()); }
@@ -145,7 +145,7 @@ internal static class AttributeDataEmitter {
                 if (target == "ushort") { return ConstValue.Int((long)(ushort)bits, conversion.Type()); }
                 if (target == "int") { return ConstValue.Int((long)(int)bits, conversion.Type()); }
                 if (target == "uint") { return ConstValue.Int((long)(uint)bits, conversion.Type()); }
-                if (target == "long" || target == "ulong") { return ConstValue.Int(bits, conversion.Type()); }
+                if (target == "long" || target == "ulong" || target == "nint" || target == "nuint") { return ConstValue.Int(bits, conversion.Type()); }
             }
             if (inner.Kind == ConstValue.KFloat && (target == "float" || target == "double")) { return inner; }
         }

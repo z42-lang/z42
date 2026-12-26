@@ -123,8 +123,7 @@ public sealed partial class Parser {
         return new ExprStmt(e, st.Span);
     }
 
-    // 上下文并发语句：`scope { ... }`、`spawn { ... }` 与 `spawn expr;`。
-    // 在 `_steps` 之前识别，避免 `spawn Foo(x);` 被局部函数前瞻误判为 `<Type> <Name>(...)`。
+    // 并发块语句：`async { ... }`。
     private Stmt _tryParseConcurrencyStmt(Token st) {
         if (st.Kind == TokenKind.Async && this._peekAt(1).Kind == TokenKind.LBrace) {
             this._advance();
@@ -132,25 +131,6 @@ public sealed partial class Parser {
             if (this._peek().Kind == TokenKind.Semicolon) { this._advance(); }
             Expr asyncLam = new LambdaExpr(new LambdaParam[0], 0, true, null, asyncBlk, st.Span);
             return new ExprStmt(new UnaryExpr("async", asyncLam, st.Span), st.Span);
-        }
-        if (st.Kind != TokenKind.Identifier) { return null; }
-        if (st.Text == "scope" && this._peekAt(1).Kind == TokenKind.LBrace) {
-            this._advance();
-            Stmt scopeBody = this._stmtP._parseBlock();
-            return new UsingStmt(true, new NamedType("var", new TypeExpr[0], 0, st.Span),
-                "$scope", new IdentExpr("$scope_init", st.Span), false, scopeBody, st.Span);
-        }
-        if (st.Text == "spawn" && this._peekAt(1).Kind == TokenKind.LBrace) {
-            this._advance();
-            Stmt spawnBlk = this._stmtP._parseBlock();
-            if (this._peek().Kind == TokenKind.Semicolon) { this._advance(); }
-            Expr lam = new LambdaExpr(new LambdaParam[0], 0, true, null, spawnBlk, st.Span);
-            return new ExprStmt(new UnaryExpr("spawn", lam, st.Span), st.Span);
-        }
-        if (st.Text == "spawn" && ExprParser._isSpawnOperandStart(this, 1)) {
-            Expr spawnExpr = this._exprP._parseExpr(0);
-            this._expectSemi();
-            return new ExprStmt(spawnExpr, st.Span);
         }
         return null;
     }

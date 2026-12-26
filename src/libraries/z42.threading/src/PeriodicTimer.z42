@@ -2,7 +2,7 @@ namespace Std.Threading;
 
 /// 无回调后台任务的单消费者无漂移周期节拍器（对标 .NET `PeriodicTimer`）。
 ///
-/// 适合 `while (await timer.WaitForNextTick())` 循环：无重叠回调，耗时超过周期时自动合并积压节拍，
+/// 适合 `while (timer.WaitForNextTick())` 循环：无重叠回调，耗时超过周期时自动合并积压节拍，
 /// 调用 `Dispose()` 会立即唤醒挂起中的 `WaitForNextTick()` 并令其安全返回 `false`。
 public sealed class PeriodicTimer : IDisposable {
     private static readonly long _maxChunkMs = 86400000L;

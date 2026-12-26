@@ -4,6 +4,7 @@ using Std.Collections;
 using Std.Threading;
 using Z42.Core;
 using Z42.IR;
+using Z42.Optimization;
 using Z42.Semantics;
 using Z42.Symbols;
 using Z42.Syntax;
@@ -104,9 +105,42 @@ public sealed class PackageCompilation {
                 us, us.Length, new string[0], 0, 0);
         } else {
             this._results[i] = CuCompile._compileCu(cu, this._files[i], this, this._bindings[i]);
+            if (this._results[i] != null && this._results[i].Module != null) {
+                IrNoSuspendTable.ComputeAndStamp(this._results[i].Module, this.Symbols.ImportedStaticNoSuspend);
+            }
         }
         this._results[i].Exported = ExportedTypeExtractor.ExtractP(cu, this.Symbols,
             cu.HasNamespace ? cu.Namespace : "main", this._functions, this._functions.Length, this.LocalClasses.Declarations());
+        PackageCompilation._stampExportedStaticNoSuspend(this._results[i].Module, this._results[i].Exported);
+    }
+
+    private static void _stampExportedStaticNoSuspend(IrModule mod, ExportedModule exp) {
+        if (mod == null || exp == null) { return; }
+        StrMap safe = new StrMap();
+        for (int fi = 0; fi < mod.FuncCount; fi++) {
+            IrFunction fn = mod.Functions[fi];
+            if (fn.BlockCount > 0 && IrAsync.IsStaticNoSuspendSig(fn, IrAsync.MaySuspend(fn), false, false)) {
+                safe.Put(fn.Name, "1");
+            }
+        }
+        string nsPrefix = exp.Namespace == "" || exp.Namespace == "main" ? "" : (exp.Namespace + ".");
+        for (int ci = 0; ci < exp.ClassCount; ci++) {
+            ExportedClass ec = exp.Classes[ci];
+            string clsPrefix = nsPrefix + ec.Name + ".";
+            for (int mi = 0; mi < ec.MethodCount; mi++) {
+                ExportedMethod em = ec.Methods[mi];
+                string fnName = clsPrefix + em.Name;
+                if (safe.ContainsKey(fnName)) {
+                    em.ImplFunctionName = fnName;
+                    em.IsStaticNoSuspend = true;
+                }
+            }
+        }
+        for (int k = 0; k < exp.FunctionCount; k++) {
+            ExportedFunc ef = exp.Functions[k];
+            string fnName = nsPrefix + ef.Name;
+            if (safe.ContainsKey(fnName)) { ef.IsStaticNoSuspend = true; }
+        }
     }
 
     private void _distributeDiagnostics() {

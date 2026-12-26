@@ -34,6 +34,7 @@ public static partial class TsigReconcile {
         ecz.IsDeprecated = IrDeprecation.Has(cd.Attrs, cd.AttrCount); ecz.DeprecationMsg = IrDeprecation.Msg(cd.Attrs, cd.AttrCount);   // add-deprecated-directive（attr-ref 哨兵）
         ecz.IsMustDispose = IrMustDispose.Has(cd.Attrs, cd.AttrCount);
         ecz.StructLayoutSpec = IrStructLayout.Spec(cd.Attrs, cd.AttrCount);
+        ecz.NativePlaneSpec = IrNativePlane.Spec(cd.Attrs, cd.AttrCount);
         ecz.Visibility = TsigReconcile._visStr(cd.Visibility);   // enforce-class-access：类可见性字节 → 字符串（跨包 internal 类引用强制）
         // 类侧关联类型绑定（zbc 1.42，assoc-type-crosspkg）：类记录的 TYPE assoc 块 = `type Item = int;` 的
         // (name, type) 对 → ExportedClass.AssocBinding*，供 ImportedSymbolLoader.AddAssocBinding 恢复。
@@ -91,6 +92,8 @@ public static partial class TsigReconcile {
         em.IsPassthroughAsync = IrAsync.Has(f.Attrs, f.AttrCount, IrAsync.PassthroughSentinel);
         em.RetIsAsyncDelegate = IrAsync.Has(f.Attrs, f.AttrCount, IrAsync.DelegateSentinel);
         em.IsNoSuspend = IrAsync.Has(f.Attrs, f.AttrCount, IrAsync.NoSuspendSentinel);
+        em.RetIsNoSuspendDelegate = IrAsync.Has(f.Attrs, f.AttrCount, IrAsync.NoSuspendDelegateSentinel);
+        em.IsStaticNoSuspend = IrAsync.IsStaticNoSuspendSig(f, em.IsAsync, em.IsAbstract, TsigReconcile._hasNativeAttr(f));
         em.TypeParamConstraints = f.TypeParamConstraints;
         em.TypeParamCount = f.TypeParamCount;   // add-array-paired-sort：跨包方法级泛型形参个数 → 供泛型 arity 重载过滤
         em.TypeParams = f.TypeParams;           // add-argument-type-check R1：型参**名** → ImportedSymbolLoader._resolve 的型参表
@@ -134,6 +137,7 @@ public static partial class TsigReconcile {
                 p.IsRef = IrParamDefault.IsByRef(pal.Items, pal.Count);   // record-ref-in-signature
                 p.IsNullable = IrParamDefault.IsNullable(pal.Items, pal.Count);   // define-null-check-marks 3.3
                 p.IsAsyncDelegate = IrAsync.Has(pal.Items, pal.Count, IrAsync.DelegateSentinel);
+                p.IsNoSuspendDelegate = IrAsync.Has(pal.Items, pal.Count, IrAsync.NoSuspendDelegateSentinel);
             }
             ps[i] = p;
             i = i + 1;

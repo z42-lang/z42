@@ -75,7 +75,6 @@ public class HashSet<T> : IBoxedStorage<T> where T: IEquatable {
         int hc = item.GetHashCode();
         int h = (hc + (hc >> 31)) & 0x7FFFFFFF;
         int[] index = this._index;
-        int[] hs = this._hashes;
         int mask = index.Length - 1;
         int s = h & mask;
         int perturb = h;
@@ -83,7 +82,7 @@ public class HashSet<T> : IBoxedStorage<T> where T: IEquatable {
             int e = index[s];
             if (e > 0) {
                 int idx = e - 1;
-                if (hs[idx] == h && this._elems[idx].Equals(item)) return true;
+                if (this._hashes[idx] == h && this._elems[idx].Equals(item)) return true;
             } else if (e == 0) {
                 return false;
             }

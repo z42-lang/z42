@@ -91,6 +91,7 @@ public sealed class AssignTyper {
         if (AssignTyper._unionSetter(setter)) { return this._bindUnionSetter(a, receiver, owner.Name(), setter, env); }
         BoundExpr value = this._et._bindExpr(a.Value, env);
         this._rejectMustDisposeValue(value, a.Value.Span, env);
+        AsyncSemantics.NoteMemberDispatch(this._tc, env.Symbols, owner, setter, setter.Signature, false, "set_" + name, a.Span);
         return BoundCall.InstanceWithoutSignature(receiver, owner.Name(), "set_" + name,
             new BoundExpr[] { value }, 1, new Z42VoidType(), a.Span);
     }
@@ -109,6 +110,7 @@ public sealed class AssignTyper {
         BoundExpr value = this._et._bindExpr(a.Value, env);
         this._rejectMustDisposeValue(value, a.Value.Span, env);
         var args = this._tc.BoxArgs(new BoundExpr[] { value }, 1, slot.Sym, env.Symbols);
+        AsyncSemantics.NoteMemberDispatch(this._tc, env.Symbols, it, slot.Sym, slot.Sym.Signature, true, key, a.Span);
         var call = BoundCall.Instance(receiver, it.Name(), key, args, 1, slot.Sym.Signature, a.Span, new Z42VoidType());
         call.BindIfaceSlot(slot.Owner, slot.Sym.Name);
         return call;
@@ -148,6 +150,7 @@ public sealed class AssignTyper {
         BoundExpr value = this._et.BindWithTarget(a.Value, type, env);
         this._rejectMustDisposeValue(value, a.Value.Span, env);
         value = this._finishValue(value, type, a.Value.Span, env);
+        AsyncSemantics.NoteMemberDispatch(this._tc, env.Symbols, receiver != null ? receiver.Type() : null, setter, setter.Signature, ifaceOwner != null, setter.Name, a.Span);
         var call = BoundCall.Instance(receiver, owner, setter.CallKey(),
             new BoundExpr[] { value }, 1, setter.Signature, a.Span, new Z42VoidType());
         if (ifaceOwner != null) { call.BindIfaceSlot(ifaceOwner, setter.Name); }
@@ -222,6 +225,10 @@ public sealed class AssignTyper {
             var owner = ExprTyper.ReceiverClass(member.Target.Type());
             if (owner == null) { return true; }
             var field = this._tc._member._findField(env.Symbols, owner, member.MemberName);
+            if (field == null && StructLayout.IsPtrType(member.Target.Type()) && (member.Target.Type() is Z42InstantiatedType pi) && pi.ArgCount == 1) {
+                var elemOwner = ExprTyper.ReceiverClass(pi.TypeArgs[0]);
+                if (elemOwner != null) { field = this._tc._member._findField(env.Symbols, elemOwner, member.MemberName); }
+            }
             bool self = member.Target is BoundIdent receiver && receiver.Name == "this";
             return this._checkInstanceWrite(field, self, span, env);
         }
@@ -268,8 +275,17 @@ public sealed class AssignTyper {
                     "cannot assign to get-only property `" + field.Name + "` outside constructor", span);
                 return false;
             }
-        } else if (field.SetterVis != "") {
-            this._tc._access.CheckAccess(field.SetterVis, field.ContainingTypeName, env, env.Symbols, "property setter", field.Name, span);
+        } else {
+            if (field.SetterVis != "") {
+                this._tc._access.CheckAccess(field.SetterVis, field.ContainingTypeName, env, env.Symbols, "property setter", field.Name, span);
+            }
+            if (env != null && env.Symbols != null && field.ContainingTypeName != "") {
+                Z42ClassType dc = env.Symbols.GetClass(field.ContainingTypeName);
+                if (dc != null && dc.Methods != null) {
+                    MethodSymbol ps = dc.Methods.Get("set_" + field.Name) as MethodSymbol;
+                    if (ps != null) { AsyncSemantics.NoteDirectSuspend(this._tc, ps.Signature, "set_" + field.Name, span); }
+                }
+            }
         }
         return true;
     }
@@ -295,10 +311,18 @@ public sealed class AssignTyper {
 
     private bool _checkStaticPropertyAssign(BoundStaticGet property, TypeEnv env, Span span) {
         var setter = property.PropSetterSymbol;
+        if (setter == null && property.PropSetter != "") {
+            Z42ClassType owner = property.OwnerCt != null ? property.OwnerCt
+                : (env != null && env.Symbols != null ? env.Symbols.GetClass(property.ClassName) : null);
+            if (owner != null && owner.Methods != null) {
+                setter = owner.Methods.Get(property.PropSetter) as MethodSymbol;
+            }
+        }
         if (setter != null) {
             this._tc._access.CheckAccess(setter.Visibility, setter.ContainingTypeName, env, env.Symbols,
                 "property setter", property.FieldName, span);
             this._tc._overload.CheckUnionSignature(setter, env.Symbols, span);
+            AsyncSemantics.NoteDirectSuspend(this._tc, setter.Signature, "set_" + property.FieldName, span);
         }
         if (property.PropSetter != "") { return true; }
         if (property.PropBacking == "") {

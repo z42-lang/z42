@@ -8,7 +8,7 @@ use crate::vm::VmContext;
 pub(crate) fn discard_suspension(ctx: &VmContext) {
     #[cfg(feature = "interp")]
     if let Some((head, _)) = ctx.exec().take_async_cont() {
-        crate::tasks::task_sched::abandon_wait(ctx, head);
+        crate::tasks::abandon_wait(ctx, head);
     }
     #[cfg(not(feature = "interp"))]
     let _ = ctx;

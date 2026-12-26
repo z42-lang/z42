@@ -30,6 +30,8 @@ void test_tag_projection_matches_irtype() {
     Assert.Equal(IrType.Char, PrimModel.IrTagOfCode(11));
     Assert.Equal(IrType.Str,  PrimModel.IrTagOfCode(12));
     Assert.Equal(IrType.Ref,  PrimModel.IrTagOfCode(13));
+    Assert.Equal(IrType.I64,  PrimModel.IrTagOfCode(14));
+    Assert.Equal(IrType.U64,  PrimModel.IrTagOfCode(15));
 }
 
 // 判别力：char 与 int 必须映射到**不同**标签。这一条直接对应被丢弃的转换——

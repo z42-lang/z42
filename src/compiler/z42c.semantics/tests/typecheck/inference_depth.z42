@@ -25,13 +25,17 @@ void suspend_chain_is_order_independent() {
 [Test]
 void passthrough_chain_accepts_synchronous_argument() {
     string src = "namespace D;";
+    string fastSrc = "namespace D;";
     int i = 0;
     while (i < 17) {
         string call = i == 16 ? "fn(x)" : "F" + (i + 1).ToString() + "(x, fn)";
-        src = src + "async int F" + i.ToString() + "(int x, async (int) -> int fn) { return await " + call + "; }";
+        src = src + "int F" + i.ToString() + "(int x, (int) -> int fn) { return " + call + "; }";
+        fastSrc = fastSrc + "int F" + i.ToString() + "(int x, [NoSuspend] (int) -> int fn) { return " + call + "; }";
         i = i + 1;
     }
     Assert.Equal("", SemanticDump.FirstErrorCode(src + "int Caller(){ return F0(5, v => v * 2); }"));
+    Assert.Equal("E0515", SemanticDump.FirstErrorCode(src + "[NoSuspend] int Caller(){ return F0(5, v => v * 2); }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(fastSrc + "[NoSuspend] int Caller(){ return F0(5, v => v * 2); }"));
 }
 
 [Test]

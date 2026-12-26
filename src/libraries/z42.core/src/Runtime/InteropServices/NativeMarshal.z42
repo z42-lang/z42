@@ -1,0 +1,26 @@
+namespace Std.Runtime.InteropServices;
+
+/// 管理双平面类的堆外句柄绑定与非托管映射尺寸查询。
+public static class NativeMarshal {
+    /// 读取含 `extern` 字段实例当前绑定的堆外首地址。
+    ///
+    /// `obj` 为 `null` 时抛 `NullReferenceException`；目标类型不含 `extern` 字段平面时抛 `ArgumentException`。
+    [Native("__native_marshal_get_handle")]
+    public static extern IntPtr GetHandle(object obj);
+
+    /// 绑定或更新含 `extern` 字段实例的堆外首地址（传入 `0` 可解绑）。
+    ///
+    /// `obj` 为 `null` 时抛 `NullReferenceException`；目标类型不含 `extern` 字段平面时抛 `ArgumentException`。
+    [Native("__native_marshal_set_handle")]
+    public static extern void SetHandle(object obj, IntPtr handle);
+
+    /// 判断对象是否非空、具备 `extern` 字段平面且当前绑定的堆外首地址非零。
+    [Native("__native_marshal_has_handle")]
+    public static extern bool HasHandle(object obj);
+
+    /// 返回非托管值类型的物理字节尺寸，或含 `extern` 字段类的堆外映射平面总字节尺寸。
+    ///
+    /// `type` 为 `null` 时抛 `ArgumentNullException`；目标类型不含确定的堆外平面布局时抛 `ArgumentException`。
+    [Native("__native_marshal_native_size_of")]
+    public static extern int NativeSizeOf(Type type);
+}

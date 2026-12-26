@@ -43,4 +43,15 @@ public static class IrAsync {
         }
         return false;
     }
+
+    public static string NoSuspendDelegateSentinel = "$NoSuspendDelegate";
+    public static string IfaceNoSuspendDelegateSentinel = "$IfaceNoSuspendDelegate";
+    public static string MaySuspendIrSentinel = "$MaySuspendIr";
+
+    public static bool IsStaticNoSuspendSig(IrFunction f, bool isAsync, bool isAbstract, bool isNative) {
+        if (f == null || isAsync || isAbstract || isNative) { return false; }
+        if (f.ExecMode != "" && f.ExecMode != "Interp" && f.ExecMode != "Jit") { return false; }
+        if (IrMethodImpl.Has(f, IrMethodImpl.NoInlining)) { return false; }
+        return !IrAsync.Has(f, IrAsync.MaySuspendIrSentinel);
+    }
 }

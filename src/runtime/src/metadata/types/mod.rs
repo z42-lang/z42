@@ -1,13 +1,17 @@
 //! Type descriptor assembly and registry constraint validation.
 mod registry;
+mod inheritance;
 mod embedded_unions;
 mod constraints;
-pub(crate) use registry::{
-    link_private_bases, build_package_type_registry, try_fixup_inheritance_after_publication,
-    try_fixup_inheritance_with_erased_bases, unconverged_type_names,
+pub(crate) use registry::{build_package_type_registry, link_private_bases};
+pub(crate) use inheritance::{
+    try_fixup_inheritance_after_publication, try_fixup_inheritance_with_erased_bases,
+    unconverged_type_names,
 };
 #[cfg(test)]
-pub(crate) use registry::{build_type_registry, try_fixup_inheritance};
+pub(crate) use registry::build_type_registry;
+#[cfg(test)]
+pub(crate) use inheritance::try_fixup_inheritance;
 pub(crate) use constraints::verify_constraints;
 
 #[cfg(test)]
