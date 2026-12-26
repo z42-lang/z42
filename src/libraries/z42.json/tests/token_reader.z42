@@ -139,6 +139,69 @@ void limits_and_skip_validation() {
 }
 
 [Test]
+void saved_values_survive_scratch_reuse_and_property_skip() {
+    string large = Strings.Repeat("中😀", 80);
+    string text = "{\"first\":\"a\\nb\",\"second\":[{\"\\u006b\":\"" + large + "\\t\"}],\"last\":\"ok\"}";
+    var r = new JsonTokenReader(new Segments(text, 1, 1));
+    expect(r, JsonTokenKind.StartObject);
+    expect(r, JsonTokenKind.PropertyName);
+    JsonValue key = r.Value;
+    r.SkipValue();
+    Assert.True(r.Kind == JsonTokenKind.Scalar);
+    JsonValue value = r.Value;
+    expect(r, JsonTokenKind.PropertyName);
+    r.SkipValue();
+    Assert.True(r.Kind == JsonTokenKind.EndArray);
+    Assert.True(r.Value == null);
+    expect(r, JsonTokenKind.PropertyName);
+    Assert.Equal("last", r.Value.AsString());
+    expect(r, JsonTokenKind.Scalar);
+    Assert.Equal("ok", r.Value.AsString());
+    expect(r, JsonTokenKind.EndObject);
+    Assert.False(r.Read());
+    Assert.Equal("first", key.AsString());
+    Assert.Equal("a\nb", value.AsString());
+}
+
+[Test]
+void skip_checks_escapes_and_numbers_at_the_same_position_as_read() {
+    foreach (string text in new string[] {
+        "[\"中文😀\\q\"]", "[\n{\"\\uD800\":0}]", "[\"\\uDC01\"]", "[\"a\nb\"]",
+        "[\"\\u12G4\"]", "[\"ok\",\"unfinished", "[true,tr]", "[123456,1e+]", "[1,01]"
+    }) {
+        var normal = new JsonTokenReader(new Segments(text, 1, 1));
+        JsonException expected = null;
+        try { while (normal.Read()) {} } catch (JsonException e) { expected = e; }
+        Assert.True(expected != null);
+        var skipping = new JsonTokenReader(new Segments(text, 1, 1));
+        expect(skipping, JsonTokenKind.StartArray);
+        JsonException actual = null;
+        try { skipping.SkipValue(); } catch (JsonException e) { actual = e; }
+        Assert.True(actual != null);
+        Assert.Equal(expected.Line, actual.Line);
+        Assert.Equal(expected.Column, actual.Column);
+        Assert.Equal(expected.Message, actual.Message);
+        Assert.Throws("InvalidOperationException", () => skipping.Read());
+    }
+}
+
+[Test]
+void multibyte_limit_counts_scalars_across_buffer_growth() {
+    string data = Strings.Repeat("😀", 64);
+    string doc = "[\"" + data + "\",1]";
+    var r = new JsonTokenReader(new Segments(doc, 1, 1), 66);
+    expect(r, JsonTokenKind.StartArray);
+    expect(r, JsonTokenKind.Scalar);
+    Assert.Equal(data, r.Value.AsString());
+    expect(r, JsonTokenKind.Scalar);
+    Assert.Equal(1L, r.Value.AsLong());
+    expect(r, JsonTokenKind.EndArray);
+    var limited = new JsonTokenReader(new Segments(doc, 1, 1), 65);
+    expect(limited, JsonTokenKind.StartArray);
+    Assert.Throws("JsonException", () => limited.SkipValue());
+}
+
+[Test]
 void eof_releases_scalar_scratch_and_preserves_returned_value() {
     string text = "a".PadRight(65535, 'a');
     var source = new Segments("\"" + text + "\"", 1, 0);
@@ -149,11 +212,12 @@ void eof_releases_scalar_scratch_and_preserves_returned_value() {
     Assert.False(reader.Read());
     Assert.False(source.Closed);
     Assert.Equal(text, saved.AsString());
+    int released = 0;
     foreach (var field in reader.GetType().GetFields()) {
-        if (field.Name == "_buffer") {
+        if (field.Name == "_buffer" || field.Name == "_parser") {
             Assert.True(field.GetValue(reader) == null);
-            return;
+            released++;
         }
     }
-    Assert.Fail("missing token buffer");
+    Assert.Equal(2, released);
 }
