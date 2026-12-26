@@ -19,10 +19,9 @@
 //! - **tar 只支持普通文件**：`Tar.Read` 碰到目录 / 符号链接 / 硬链接 / 设备条目即抛
 //!   `ArchiveException`（`Tar.ExtractStream` 额外接受目录条目）；稀疏文件不支持。pax / GNU
 //!   长名头只在**读取**时认，`Tar.Write` 不写它们。
-//! - **tar 条目名限 100 字节以内的 ASCII**：`Tar.Write` 对更长的名字**静默截断**，
-//!   非 ASCII 字符也会被静默破坏（写入路径不使用 ustar 的 155 字节 prefix 字段）。
-//! - **zip 条目名同样限 ASCII**：`Zip.Write` 按 UTF-8 写出，但 `Zip.Read` 按单字节解码，
-//!   非 ASCII 名字读回来是乱码。
+//! - **tar 写入**只支持不含 NUL 的 ASCII 名称，最长 100 字节。超出范围抛 `ArchiveException`。
+//! - **zip 写入**使用 UTF-8 名称，最长 65,535 字节。读取时按中央目录的 UTF-8 标志解码，
+//!   未设置标志时将每个字节映射为同值字符，不自动探测代码页。
 //! - **zip 只支持 method 0 / 8**：没有 ZIP64（归档需 < 4 GB、条目数 < 65535）、
 //!   没有加密、没有归档注释、不保留 mtime。
 //! - **zip 没有 `CreateFromDirectory`**：自己遍历目录构 `ZipEntry[]` 再 `Zip.Write`。
