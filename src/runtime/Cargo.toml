@@ -33,6 +33,7 @@ toml = "1"         # runtime config files: `[runtime]` tables, app sidecars (con
 
 smallvec = "1"
 indexmap = "2"
+memchr = "2"
 
 anyhow = "1"
 

@@ -1,6 +1,6 @@
 # 提交信息规范
 
-> 触发条件：commit 与 PR 标题。PR 生命周期与协作边界见 [workflow.md](workflow.md)，合并清理步骤见 [pr-delivery](../skills/pr-delivery/SKILL.md)。
+> 触发条件：commit 与 PR 标题。PR 生命周期与协作边界见 [workflow.md](workflow.md)，合并清理步骤见 [delivery](../skills/delivery/SKILL.md)。
 
 ## 格式
 
@@ -11,7 +11,7 @@ type(scope): 描述
 ```
 
 标题 ≤ 72 字符，描述用中文、动词开头、不加句号。正文解释原因与关键决策，不复述 diff。
-实施提交按逻辑单元组织，相关测试和文档同轮交付。PR 合批、拆分见 [continuous-iteration](../skills/continuous-iteration/SKILL.md#2-pr-合批与拆分)，最终 squash 见 [pr-delivery](../skills/pr-delivery/SKILL.md#5-同步-main解冲突与合并)。
+实施提交按逻辑单元组织，相关测试和文档同轮交付。PR 合批、拆分与最终 squash 见[交付流程](../skills/delivery/SKILL.md)。
 
 ## type（改动性质）
 
