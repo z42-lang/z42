@@ -18,23 +18,38 @@ use crate::object::{ArrRef, Value};
 /// set card bits atomically under a shared read lock; minor GC walks only set bits (`tzcnt`)
 /// and clears cards that no longer hold any young reference.
 pub(in crate::gc) struct ArrayCards {
+    pub(super) owner_addr: usize,
     pub(super) elems_per_card: usize,
+    pub(super) shift: u8,
     pub(super) words: Box<[AtomicU64]>,
 }
 
 impl ArrayCards {
-    pub(super) fn new(elems_per_card: usize, card_count: usize) -> Self {
+    pub(super) fn new(owner_addr: usize, elems_per_card: usize, card_count: usize) -> Self {
+        let epc = elems_per_card.max(1);
+        let shift = if epc.is_power_of_two() { epc.trailing_zeros() as u8 } else { 0 };
         let word_count = card_count.div_ceil(64).max(1);
         let words: Vec<AtomicU64> = (0..word_count).map(|_| AtomicU64::new(0)).collect();
         Self {
-            elems_per_card: elems_per_card.max(1),
+            owner_addr,
+            elems_per_card: epc,
+            shift,
             words: words.into_boxed_slice(),
+        }
+    }
+
+    #[inline(always)]
+    fn card_of(&self, idx: usize) -> usize {
+        if self.shift != 0 {
+            idx >> self.shift
+        } else {
+            idx / self.elems_per_card
         }
     }
 
     #[inline]
     pub(super) fn mark_elem(&self, idx: usize) {
-        let card = idx / self.elems_per_card;
+        let card = self.card_of(idx);
         let wi = card >> 6;
         if let Some(w) = self.words.get(wi) {
             let bit = 1u64 << (card & 63);
@@ -46,7 +61,7 @@ impl ArrayCards {
 
     #[inline]
     pub(super) fn is_elem_dirty(&self, idx: usize) -> bool {
-        let card = idx / self.elems_per_card;
+        let card = self.card_of(idx);
         self.words
             .get(card >> 6)
             .is_some_and(|w| (w.load(Ordering::Relaxed) & (1u64 << (card & 63))) != 0)
@@ -91,10 +106,24 @@ impl crate::gc::Heap {
             return;
         }
         if owner_block.block_type().is_cardable_array() {
+            let addr = owner_block.addr();
             if owner_block.is_array_carded() {
+                let cached = self.last_carded.load(Ordering::Acquire);
+                if !cached.is_null() {
+                    // SAFETY: `Box<ArrayCards>` has a stable heap address for its lifetime in
+                    // `self.array_cards`, and entries are only removed during STW GC after
+                    // clearing `self.last_carded`.
+                    let entry = unsafe { &*cached };
+                    if entry.owner_addr == addr {
+                        entry.mark_elem(idx);
+                        return;
+                    }
+                }
                 let cards = self.array_cards.read();
-                if let Some(entry) = cards.get(&owner_block.addr()) {
+                if let Some(entry) = cards.get(&addr) {
+                    let ptr: *const ArrayCards = &**entry;
                     entry.mark_elem(idx);
+                    self.last_carded.store(ptr.cast_mut(), Ordering::Release);
                     return;
                 }
             }
@@ -103,10 +132,12 @@ impl crate::gc::Heap {
                 {
                     let mut cards = self.array_cards.write();
                     let entry = cards
-                        .entry(owner_block.addr())
-                        .or_insert_with(|| ArrayCards::new(elems_per_card, card_count));
+                        .entry(addr)
+                        .or_insert_with(|| Box::new(ArrayCards::new(addr, elems_per_card, card_count)));
+                    let ptr: *const ArrayCards = &**entry;
                     entry.mark_elem(idx);
                     owner_block.set_array_carded();
+                    self.last_carded.store(ptr.cast_mut(), Ordering::Release);
                 }
                 self.remember_block(owner_block);
                 return;
@@ -204,12 +235,12 @@ mod remembered {
                         a.visit_elem_refs(0, a.len(), |idx, child| {
                             if Self::gen_age_of(child) < threshold {
                                 cards
-                                    .get_or_insert_with(|| ArrayCards::new(elems_per_card, card_count))
+                                    .get_or_insert_with(|| ArrayCards::new(b.addr(), elems_per_card, card_count))
                                     .mark_elem(idx);
                             }
                         });
                         if let Some(entry) = cards {
-                            self.array_cards.write().insert(b.addr(), entry);
+                            self.array_cards.write().insert(b.addr(), Box::new(entry));
                             b.set_array_carded();
                             self.remember_block(b);
                         }
@@ -229,6 +260,8 @@ mod remembered {
             let mut set = std::mem::take(&mut *self.remembered.lock());
             let seen = set.len();
             let doomed = self.doomed_unless_marked();
+            self.last_carded
+                .store(std::ptr::null_mut(), std::sync::atomic::Ordering::Relaxed);
             let mut array_cards = self.array_cards.write();
             set.retain(|&b| {
                 if !b.is_live() {
@@ -321,6 +354,8 @@ mod remembered {
                 return;
             }
             if !self.array_cards.read().is_empty() {
+                self.last_carded
+                    .store(std::ptr::null_mut(), std::sync::atomic::Ordering::Relaxed);
                 let mut cards = self.array_cards.write();
                 for addr in dead {
                     cards.remove(addr);
