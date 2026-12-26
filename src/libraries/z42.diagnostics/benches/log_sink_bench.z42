@@ -1,0 +1,37 @@
+namespace Z42LogSinkBench;
+
+using Std.Diagnostics;
+using Std.Harness;
+using Std.IO;
+using Std.Threading;
+
+class CountingWriter : TextWriter {
+    public int Writes;
+    public override void Write(string value) {
+        this.Writes++;
+        GC.KeepAlive(value);
+    }
+}
+
+void MeasureLog(Bencher b, bool json, bool enabled) {
+    var output = new CountingWriter();
+    using ScopeGuard scope = Log.WithSink(json ? LogSink.Json(output) : LogSink.Text(output));
+    var fields = new LogFields().Add("path", "/items").Add("status", "200");
+    int saved = Log.GetMinLevel();
+    try {
+        Log.SetMinLevel(enabled ? LogLevel.Info : LogLevel.Warn);
+        b.iter(() => { Log.Info("completed", fields); });
+        Assert.Equal(enabled, output.Writes > 0);
+    } finally {
+        Log.SetMinLevel(saved);
+    }
+}
+
+[Benchmark]
+void log_disabled(Bencher b) { MeasureLog(b, false, false); }
+
+[Benchmark]
+void log_text_fields(Bencher b) { MeasureLog(b, false, true); }
+
+[Benchmark]
+void log_json_fields(Bencher b) { MeasureLog(b, true, true); }

@@ -59,25 +59,33 @@ public sealed class LogFields {
         if (fields == null || fields._count == 0) return outer;
         var merged = new Dictionary<string, string>();
         if (outer != null) {
-            foreach (var key in outer.Keys()) merged[key] = outer[key];
+            foreach (var pair in outer) merged[pair.Key] = pair.Value;
         }
         for (int i = 0; i < fields._count; i++) merged[fields._keys[i]] = fields._vals[i];
         return merged;
     }
 
     internal static string TextBody(string message, Dictionary<string, string> fields) {
-        string text = message.Replace("\r", "\\r").Replace("\n", "\\n");
+        string text = message.IndexOfAnyAscii("\r\n") < 0
+            ? message : message.Replace("\r", "\\r").Replace("\n", "\\n");
         if (fields == null) return text;
         var output = new StringWriter();
         output.Write(text);
-        foreach (var key in fields.Keys()) LogFields.Append(output, key, fields[key]);
+        foreach (var pair in fields) LogFields.Append(output, pair.Key, pair.Value);
         return output.ToString();
     }
 
     private static void Append(StringWriter output, string key, string value) {
-        string escaped = value.Replace("\\", "\\\\").Replace("\"", "\\\"")
-            .Replace("\r", "\\r").Replace("\n", "\\n");
-        output.Write(" " + key + "=\"" + escaped + "\"");
+        string escaped = value;
+        if (value.IndexOfAnyAscii("\\\"\r\n") >= 0) {
+            escaped = value.Replace("\\", "\\\\").Replace("\"", "\\\"")
+                .Replace("\r", "\\r").Replace("\n", "\\n");
+        }
+        output.Write(" ");
+        output.Write(key);
+        output.Write("=\"");
+        output.Write(escaped);
+        output.Write("\"");
     }
 
     void _grow() {

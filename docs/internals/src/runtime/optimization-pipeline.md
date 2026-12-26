@@ -144,7 +144,7 @@ z42 源码 ──z42c──> z42 IR
 > **典型用户**是 `Std.GC.KeepAlive` 与 harness 计时壳的逐次消费（纯 z42，不需要 native；
 > 原 `BenchHelpers.blackBox` 已删除）。
 >
-> **异步挂起与同步桥接屏障（`IrSuspendLiveness` / `$Async`）**：`async` 函数（含特化泛型实例）在 SIGS `Attrs` 带 `$Async` 哨兵——`IrInline` 与 `IrPureFunctionTable` 一律排除带 `$Async` 的函数，以守住调用点 `Call`/`VCall`/`CallIndirect`（`pc`）与紧邻 `__async_suspend`/`__sync_await`（`pc + 1`）的相邻不变量；循环体若含 `__async_suspend`/`__await_task`/`__sync_await`/`__sync_task`，`IrLoopAllocReuse` 跳过该循环、`IrLicm` 不跨屏障外提 `readonly field_get`，`_passCse` 在遇到屏障时清空块内已见 value-number 表。
+> **无染色异步挂起屏障（`IrSuspendLiveness` / `IrNoSuspendTable` / `$InferredAsync`）**：顺序调用统一透明挂起，仅 `Task` 汇合发射 `__await_task`；可挂起函数在 SIGS `Attrs` 带 `$InferredAsync` 哨兵——`IrInline`、`IrFieldForward` 与 `IrPureFunctionTable` 排除可挂起函数，避免跨挂起点折叠或破坏帧状态恢复；`IrNoSuspendTable`（融合本模块不动点与导入包的 `ImportedStaticNoSuspend`）判定调用指令是否可能挂起，跨潜在挂起点存活的分配禁止 `StackAlloc`，含潜在挂起或 `__await_task` 的循环禁止 `IrLoopAllocReuse`，`IrLicm` 与 `_passCse` 不跨挂起屏障外提或复用可变状态。
 
 解释器直接记录挂起指令的位置。JIT 在真正挂起时遍历该函数已有的挂起活跃性表，用内建调用借用的非空实参数组地址识别指令，同时核对操作名和目标寄存器。相同寄存器编号可在不同指令中复用。调用栈记录的前序调用位置仍用于异常定位，恢复则从实际挂起指令的下一条开始。若无法定位所属帧或指令，运行时回收尚未交给调度器的等待链并报告内部错误。
 

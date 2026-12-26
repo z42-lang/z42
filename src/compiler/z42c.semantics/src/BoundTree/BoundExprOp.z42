@@ -389,6 +389,7 @@ public sealed class BoundLambda : BoundExpr {
     public BoundStmt      BlockBody;    // HasBlock
     public BoundCapture[] Captures;
     public int            CaptureCount;
+    public bool           IsNoSuspendBoundary;
     private Z42Type _t;                 // Z42FuncType
     public BoundLambda(string[] paramNames, Z42Type[] paramTypes, int paramCount,
                        bool hasBlock, BoundExpr exprBody, BoundStmt blockBody,
@@ -397,7 +398,7 @@ public sealed class BoundLambda : BoundExpr {
         this.PreservesLocals = true;
         this.Span = span; this.ParamNames = paramNames; this.ParamTypes = paramTypes; this.ParamCount = paramCount;
         this.HasBlock = hasBlock; this.ExprBody = exprBody; this.BlockBody = blockBody;
-        this.Captures = captures; this.CaptureCount = captureCount; this._t = t;
+        this.Captures = captures; this.CaptureCount = captureCount; this.IsNoSuspendBoundary = false; this._t = t;
     }
     public override Z42Type Type() { return this._t; }
     public override R Accept<R, D>(IBoundExprVisitor<R, D> v, D d) { return v.VisitLambda(this, d); }

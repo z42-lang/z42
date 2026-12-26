@@ -124,20 +124,41 @@ void test_write_handles_empty_content() {
 }
 
 [Test]
-void test_write_utf8_filename_roundtrips_as_bytes() {
-    // Zip.Write emits UTF-8-encoded filenames (GPBF bit 11 set) per spec.
-    // Read currently doesn't decode UTF-8 back into z42 string (it
-    // takes one byte per char), so a CJK filename round-trips through
-    // a different in-memory string but the same raw bytes. Verify the
-    // ASCII portion of the filename + the entry content survive intact;
-    // proper UTF-8 decode in Read is a follow-up.
+void test_write_utf8_filename_roundtrips() {
+    string name = "目录/こんにちは😀.txt";
     ZipEntry[] entries = new ZipEntry[1];
-    entries[0] = new ZipEntry("こんにちは.txt", Utf8.GetBytes("hello"), 0);
+    entries[0] = new ZipEntry(name, Utf8.GetBytes("hello"), 0);
     byte[] archive = Zip.Write(entries);
     ZipEntry[] back = Zip.Read(archive);
     Assert.Equal(1, back.Length);
-    Assert.True(back[0].Name.EndsWith(".txt"));
+    Assert.Equal(name, back[0].Name);
     Assert.Equal("hello", Utf8.GetString(back[0].Content));
+}
+
+[Test]
+void zip_filename_respects_utf8_flag() {
+    byte[] archive = Zip.Write(new ZipEntry[] { new ZipEntry("a", new byte[0], 0) });
+    // One empty STORE entry, one-byte name and no extra fields.
+    int central = 30 + 1;
+    archive[30] = (byte)0xE9;
+    archive[central + 46] = (byte)0xE9;
+    bool rejected = false;
+    try { Zip.Read(archive); } catch (ArchiveException e) { rejected = true; }
+    Assert.True(rejected);
+    archive[7] = (byte)0;
+    archive[central + 9] = (byte)0;
+    Assert.Equal("é", Zip.Read(archive)[0].Name);
+}
+
+[Test]
+void zip_filename_length_is_limited_in_bytes() {
+    string name = Strings.Repeat("中", 21845);
+    ZipEntry[] entries = new ZipEntry[] { new ZipEntry(name, new byte[0], 0) };
+    Assert.Equal(name, Zip.Read(Zip.Write(entries))[0].Name);
+    entries[0].Name = name + "a";
+    bool rejected = false;
+    try { Zip.Write(entries); } catch (ArchiveException e) { rejected = true; }
+    Assert.True(rejected);
 }
 
 [Test]

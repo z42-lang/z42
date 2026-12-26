@@ -47,6 +47,10 @@ public sealed partial class ClassDescBuilder {
         // ⚠️ `rawMem` 是**未剥壳**的（带 attribute 时是 `AttributedDecl` 包装），
         // 直接 `as MethodDecl` 会恒 null —— 同 `_cctorFuncName` 开头那两行的理由。
         MethodDecl rmd = DeclFacts._unwrap(rawMem) as MethodDecl;
+        DelegateDecl rdd = DeclFacts._unwrap(rawMem) as DelegateDecl;
+        if (rdd != null && (HandlerRegistry.HasNoSuspend(rawMem) || rdd.IsNoSuspend)) {
+            refs = ClassDescBuilder._appendAttrRef(refs, IrAsync.NoSuspendSentinel, "");
+        }
         if (rmd != null && !rmd.IsCtor && rmd.RetType is NamedType) {
             NamedType ret = rmd.RetType as NamedType;
             if (ret.TupleNames != null) {
@@ -62,55 +66,62 @@ public sealed partial class ClassDescBuilder {
         if (rmd != null && !rmd.IsCtor) {
             if (HandlerRegistry.HasNoSuspend(rawMem) || rmd.IsNoSuspend) {
                 refs = ClassDescBuilder._appendAttrRef(refs, IrAsync.NoSuspendSentinel, "");
-            }
-            if (Mod.Has(rmd.ModFlags, Mod.Async)) {
-                refs = ClassDescBuilder._appendAttrRef(refs, IrAsync.Sentinel, "");
             } else if (rmd.MaySuspend) {
                 refs = ClassDescBuilder._appendAttrRef(refs, IrAsync.InferredSentinel, "");
             }
-            if (rmd.IsPassthroughAsync) {
-                refs = ClassDescBuilder._appendAttrRef(refs, IrAsync.PassthroughSentinel, "");
-            }
-            if (this._isAsyncDelegateTypeExpr(rmd.RetType)) {
-                refs = ClassDescBuilder._appendAttrRef(refs, IrAsync.DelegateSentinel, "");
+            if (this._isNoSuspendDelegateTypeExpr(rmd.RetType)) {
+                refs = ClassDescBuilder._appendAttrRef(refs, IrAsync.NoSuspendDelegateSentinel, "");
             }
         }
         return refs;
     }
 
-    internal bool _isAsyncDelegateTypeExpr(TypeExpr te) {
+    internal bool _isNoSuspendDelegateTypeExpr(TypeExpr te) {
         if (te == null) { return false; }
         TypeExpr inner = (te is NullableType) ? (te as NullableType).Inner : te;
-        if ((inner is NamedType) && (inner as NamedType).IsAsync) { return true; }
-        if ((inner is FuncTypeExpr) && (inner as FuncTypeExpr).IsAsync) { return true; }
         SymbolTable st = this._scope();
         if (st == null) { return false; }
         Z42Type rt = st.ResolveType(inner);
-        return (rt is Z42FuncType) && (rt as Z42FuncType).IsAsync;
+        return (rt is Z42FuncType) && (rt as Z42FuncType).IsNoSuspend;
     }
 
     internal IrAttrRef[] _ifaceAsyncAttrs(IrAttrRef[] attrs, int methodIndex, MethodDecl method) {
         if (method.IsNoSuspend) {
             attrs = ClassDescBuilder._appendAttrRef(attrs, IrAsync.IfaceNoSuspendSentinel, methodIndex.ToString());
         }
-        if (Mod.Has(method.ModFlags, Mod.Async)) {
-            attrs = ClassDescBuilder._appendAttrRef(attrs, IrAsync.IfaceSentinel, methodIndex.ToString());
-        }
-        if (method.IsPassthroughAsync) {
-            attrs = ClassDescBuilder._appendAttrRef(attrs, IrAsync.IfacePassthroughSentinel, methodIndex.ToString());
-        }
-        attrs = this._ifaceAsyncTypeSlot(attrs, methodIndex, IrAsync.RetSlot, method.RetType);
+        attrs = this._ifaceNoSuspendTypeSlot(attrs, methodIndex, IrAsync.RetSlot, false, method.RetType);
         int i = 0;
         while (i < method.ParamCount) {
-            attrs = this._ifaceAsyncTypeSlot(attrs, methodIndex, i.ToString(), method.Params[i].Type);
+            attrs = this._ifaceNoSuspendTypeSlot(attrs, methodIndex, i.ToString(), method.Params[i].IsNoSuspend, method.Params[i].Type);
             i = i + 1;
         }
         return attrs;
     }
 
-    internal IrAttrRef[] _ifaceAsyncTypeSlot(IrAttrRef[] attrs, int methodIndex, string slot, TypeExpr te) {
-        if (!this._isAsyncDelegateTypeExpr(te)) { return attrs; }
-        return ClassDescBuilder._appendAttrRef(attrs, IrAsync.IfaceDelegateSentinel, IrAsync.EncodeSlot(methodIndex, slot));
+    internal IrAttrRef[] _ifacePropAsyncAttrs(IrAttrRef[] attrs, int methodIndex, PropertyDecl prop, bool isSetter) {
+        if (prop.IsNoSuspend) {
+            attrs = ClassDescBuilder._appendAttrRef(attrs, IrAsync.IfaceNoSuspendSentinel, methodIndex.ToString());
+        }
+        string slot = isSetter ? "0" : IrAsync.RetSlot;
+        return this._ifaceNoSuspendTypeSlot(attrs, methodIndex, slot, false, prop.Type);
+    }
+
+    internal IrAttrRef[] _ifaceIndexerAsyncAttrs(IrAttrRef[] attrs, int methodIndex, IndexerDecl idx, bool isSetter) {
+        if (idx.IsNoSuspend) {
+            attrs = ClassDescBuilder._appendAttrRef(attrs, IrAsync.IfaceNoSuspendSentinel, methodIndex.ToString());
+        }
+        int i = 0;
+        while (i < idx.ParamCount) {
+            attrs = this._ifaceNoSuspendTypeSlot(attrs, methodIndex, i.ToString(), idx.Params[i].IsNoSuspend, idx.Params[i].Type);
+            i = i + 1;
+        }
+        string valSlot = isSetter ? idx.ParamCount.ToString() : IrAsync.RetSlot;
+        return this._ifaceNoSuspendTypeSlot(attrs, methodIndex, valSlot, false, idx.RetType);
+    }
+
+    internal IrAttrRef[] _ifaceNoSuspendTypeSlot(IrAttrRef[] attrs, int methodIndex, string slot, bool explicitNoSuspend, TypeExpr te) {
+        if (!explicitNoSuspend && !this._isNoSuspendDelegateTypeExpr(te)) { return attrs; }
+        return ClassDescBuilder._appendAttrRef(attrs, IrAsync.IfaceNoSuspendDelegateSentinel, IrAsync.EncodeSlot(methodIndex, slot));
     }
 
     // carry-iface-null-marks：`te` 标了 `?` 时追加一条 `$IfaceNull` 哨兵，否则原样返回。
@@ -183,7 +194,7 @@ public sealed partial class ClassDescBuilder {
         }
     }
 
-    private static IrAttrRef[] _appendAttrRef(IrAttrRef[] refs, string typeName, string payload) {
+    internal static IrAttrRef[] _appendAttrRef(IrAttrRef[] refs, string typeName, string payload) {
         IrAttrRef[] out2 = new IrAttrRef[refs.Length + 1];
         int i = 0; while (i < refs.Length) { out2[i] = refs[i]; i = i + 1; }
         out2[refs.Length] = new IrAttrRef(typeName, payload);
@@ -294,8 +305,8 @@ public sealed partial class ClassDescBuilder {
                 pn2[pa.Length] = new IrAttrRef(IrParamDefault.NullableSentinel, "");
                 pa = pn2;
             }
-            if (this._isAsyncDelegateTypeExpr(md.Params[j].Type)) {
-                pa = ClassDescBuilder._appendAttrRef(pa, IrAsync.DelegateSentinel, "");
+            if (md.Params[j].IsNoSuspend || this._isNoSuspendDelegateTypeExpr(md.Params[j].Type)) {
+                pa = ClassDescBuilder._appendAttrRef(pa, IrAsync.NoSuspendDelegateSentinel, "");
             }
             r[j + off] = new IrAttrRefList(pa, pa.Length);
             j = j + 1;

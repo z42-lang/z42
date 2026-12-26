@@ -11,7 +11,7 @@ using CachedReadFixture;
 void test_cache_restore_jobs_keep_raw_modules_and_cache_bytes() {
     ParallelConfig.SetJobs(1); string root = File.CreateTempDir("cached-read-fixture");
     try {
-        CacheFixture f = new CacheFixture(root, 16);
+        CacheFixture f = CacheFixture.Create(root, 16);
         int[] jobs = new int[]{1, 2, 4}; int j = 0;
         while (j < jobs.Length) {
             ParallelConfig.SetJobs(jobs[j]); IncrPrep prep = f.Read();
@@ -57,7 +57,7 @@ string _restoredState(IncrPrep prep, CacheFixture f) {
 void test_cache_restore_multi_failures_match_serial_degradation() {
     ParallelConfig.SetJobs(1); string root = File.CreateTempDir("cached-read-fixture");
     try {
-        CacheFixture f = new CacheFixture(root, 16);
+        CacheFixture f = CacheFixture.Create(root, 16);
         _breakCache(f); IncrPrep serial = f.Read();
         Assert.False(serial.Plan.AllCached); Assert.Equal(5, serial.Plan.FreshCount);
         string expected = _restoredState(serial, f);

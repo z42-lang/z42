@@ -1,0 +1,135 @@
+// requires-caps: socket-listen
+namespace Z42NetHttpResponseLimitsTests;
+
+using Std.Encoding;
+using Std.Harness;
+using Std.IO;
+using Std.Net.Http;
+using Std.Net.Sockets;
+using Std.Threading;
+
+void Reply(TcpListener listener, string response) {
+    using var peer = listener.AcceptTcpClient();
+    peer.SetReadTimeout(5000);
+    var stream = peer.GetStream();
+    int matched = 0;
+    while (matched < 4) {
+        int next = stream.ReadByte();
+        if (next < 0) throw new IOException("incomplete request");
+        int expected = matched % 2 == 0 ? 13 : 10;
+        matched = next == expected ? matched + 1 : 0;
+    }
+    byte[] data = Utf8.GetBytes(response);
+    stream.Write(data, 0, data.Length);
+}
+
+// stage 0 表示成功，1 表示返回头前拒绝，2 表示读取分块正文时拒绝。
+void Check(string wire, int total, int line, int fields, int stage, string expected) {
+    foreach (bool streaming in new bool[] { false, true }) {
+        using var listener = TcpListener.Create("127.0.0.1", 0);
+        string url = "http://127.0.0.1:" + listener.LocalPort().ToString() + "/";
+        using var client = new HttpClient();
+        client.SetTimeout(5000);
+        client.SetMaxResponseHeaderBytes(total);
+        client.SetMaxResponseLineBytes(line);
+        client.SetMaxResponseHeaderCount(fields);
+        var worker = Thread.Start(() => { Reply(listener, wire); });
+        bool rejected = false;
+        bool returned = false;
+        Stream input = null;
+        try {
+            if (streaming) {
+                var response = client.SendStreaming(new HttpRequest("GET", url));
+                returned = true;
+                input = response.BodyStream;
+                client.SetMaxResponseHeaderBytes(-1);
+                client.SetMaxResponseLineBytes(-1);
+                client.SetMaxResponseHeaderCount(-1);
+                Assert.Equal(expected, Utf8.GetString(input.ReadAllBytes()));
+            } else {
+                Assert.Equal(expected, client.Get(url).BodyAsString());
+            }
+        } catch (HttpResponseTooLargeException e) {
+            rejected = true;
+            if (input != null) Assert.False(input.CanRead());
+        } finally {
+            if (input != null) input.Close();
+            worker.Join();
+        }
+        Assert.Equal(stage != 0, rejected);
+        Assert.Equal(streaming && stage != 1, returned);
+    }
+}
+
+[Test]
+void defaults_and_invalid_limits_preserve_configuration() {
+    using var client = new HttpClient();
+    Assert.Equal(-1, client.GetMaxResponseHeaderBytes());
+    Assert.Equal(-1, client.GetMaxResponseLineBytes());
+    Assert.Equal(-1, client.GetMaxResponseHeaderCount());
+    client.SetMaxResponseHeaderBytes(128);
+    client.SetMaxResponseLineBytes(64);
+    client.SetMaxResponseHeaderCount(2);
+    Assert.Throws("ArgumentOutOfRangeException", () => client.SetMaxResponseHeaderBytes(-2));
+    Assert.Throws("ArgumentOutOfRangeException", () => client.SetMaxResponseLineBytes(-2));
+    Assert.Throws("ArgumentOutOfRangeException", () => client.SetMaxResponseHeaderCount(-2));
+    Assert.Equal(128, client.GetMaxResponseHeaderBytes());
+    Assert.Equal(64, client.GetMaxResponseLineBytes());
+    Assert.Equal(2, client.GetMaxResponseHeaderCount());
+}
+
+[Test]
+void header_budget_counts_wire_bytes_line_endings_and_repeated_fields() {
+    string head = "HTTP/1.1 200 OK\r\nX: 中\r\nX: 2\r\n\r\n";
+    Check(head + "body", head.ByteLength, 17, 2, 0, "body");
+    Check(head, head.ByteLength - 1, -1, -1, 1, "");
+    Check(head, -1, 16, -1, 1, "");
+    Check(head, -1, -1, 1, 1, "");
+    Check(head, 0, -1, -1, 1, "");
+    Check(head, -1, 0, -1, 1, "");
+    string empty = "HTTP/1.1 204 OK\n\n";
+    Check(empty, empty.ByteLength, 16, 0, 0, "");
+    Check(empty, empty.ByteLength - 1, -1, -1, 1, "");
+}
+
+[Test]
+void line_limit_checks_crlf_across_refill_and_unterminated_input() {
+    char[] padding = new char[4075];
+    for (int i = 0; i < padding.Length; i++) padding[i] = 'x';
+    string line = "X: " + String.FromChars(padding);
+    string head = "HTTP/1.1 200 OK\r\n" + line + "\r\n\r\n";
+    Check(head + "ok", head.ByteLength, line.ByteLength + 2, 1, 0, "ok");
+    Check(head, -1, line.ByteLength + 1, 1, 1, "");
+    Check("HTTP/1.1 200 OK\r\n" + line, -1, 256, -1, 1, "");
+}
+
+[Test]
+void trailers_share_limits_and_chunk_extensions_obey_line_limit() {
+    string head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+    string size = "1;ext=abcdefghijklmnopqrstuvwxyz\r\n";
+    string trailer = "X: t\r\n\r\n";
+    string wire = head + size + "a\r\n0\r\n" + trailer;
+    int total = head.ByteLength + trailer.ByteLength;
+    Check(wire, total, size.ByteLength, 2, 0, "a");
+    Check(wire, total - 1, -1, 2, 2, "");
+    Check(wire, -1, -1, 1, 2, "");
+    Check(wire, -1, size.ByteLength - 1, 2, 2, "");
+}
+
+[Test]
+void redirect_starts_a_fresh_budget() {
+    using var listener = TcpListener.Create("127.0.0.1", 0);
+    string url = "http://127.0.0.1:" + listener.LocalPort().ToString();
+    string first = "HTTP/1.1 302 Found\r\nLocation: /two\r\nContent-Length: 0\r\n\r\n";
+    using var client = new HttpClient();
+    client.SetTimeout(5000);
+    client.SetMaxRedirects(1);
+    client.SetMaxResponseHeaderCount(2);
+    client.SetMaxResponseHeaderBytes(first.ByteLength);
+    var worker = Thread.Start(() => {
+        Reply(listener, first);
+        Reply(listener, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    });
+    Assert.Equal("ok", client.Get(url + "/one").BodyAsString());
+    worker.Join();
+}

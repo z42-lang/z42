@@ -69,7 +69,7 @@ public sealed partial class TypeChecker {
         if (syms != null) {
             var plan = Conversion.Plan(value.Type(), target, syms);
             if (plan is ConversionPlan.User(method, owner) && method.Name == "op_Implicit") {
-                return TypeChecker._lowerOperator(value, method, owner);
+                return this._lowerOperator(value, method, owner);
             }
         }
         return TypeChecker._convertNumeric(value, target);
@@ -83,7 +83,7 @@ public sealed partial class TypeChecker {
         BoundExpr boxed = this.BoxIfNeeded(value, target);
         if (boxed != value) { return boxed; }
         if (plan is ConversionPlan.User(method, owner) && method.Name == "op_Implicit") {
-            return TypeChecker._lowerOperator(value, method, owner);
+            return this._lowerOperator(value, method, owner);
         }
         return TypeChecker._convertNumeric(value, target);
     }
@@ -99,11 +99,12 @@ public sealed partial class TypeChecker {
 
     // add-user-conversions：用户转换 lower 成静态 op_Implicit/op_Explicit 调用（复用运算符重载 op_Add 脱糖路径）。
     // 返回类型取 ms.Signature.Ret（= 转换目标）；类名取声明所在类 ms.ContainingTypeName；实参 = 被转值。
-    internal static BoundExpr _lowerUserConv(BoundExpr value, ConvResult ur) {
-        return TypeChecker._lowerOperator(value, ur.Method, ur.OwnerCt);
+    internal BoundExpr _lowerUserConv(BoundExpr value, ConvResult ur) {
+        return this._lowerOperator(value, ur.Method, ur.OwnerCt);
     }
 
-    private static BoundExpr _lowerOperator(BoundExpr value, MethodSymbol ms, Z42ClassType owner) {
+    private BoundExpr _lowerOperator(BoundExpr value, MethodSymbol ms, Z42ClassType owner) {
+        AsyncSemantics.NoteDirectSuspend(this, ms.Signature, ms.Name, value.Span);
         BoundExpr[] a = new BoundExpr[1];
         a[0] = value;
         return BoundCall.Static(owner, ms.ContainingTypeName, ms.RegKey, a, 1, ms.Signature, value.Span);

@@ -133,15 +133,17 @@ public sealed class TypeParser {
         bool exprTail = this._exprTail;   // 即读即清：嵌套的实参 / 元素类型按普通类型位解析
         this._exprTail = false;
         Span sp = this._p._peek().Span;
-        bool isAsync = false;
         if (this._p._peek().Kind == TokenKind.Async) {
-            isAsync = true;
+            Span asp = this._p._peek().Span;
             this._p._advance();
+            this._p._diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                "`async` cannot be used on types or delegates — delegates suspend transparently unless marked `[NoSuspend]`",
+                asp);
         }
         // 类型位 `(`：函数类型 `(T1,...) -> R`、元组类型 `(T1, ..., Tn)`（add-tuple-types）、
         // 或括号分组 `(T)`。先解析括号内类型列表，再按尾随 `->` 有无分流（func vs tuple/分组）。
         if (this._p._peek().Kind == TokenKind.LParen) {
-            return this._parseParenTypeWithAsync(isAsync, sp);
+            return this._parseParenType();
         }
         // 名字位只收名字 token（fix-parser-silent-misparse）：此前 `_peek().Text` + 无条件 `_advance()`，
         // `x as 5` / 类体里 `public }` 都零诊断——后者把类的 `}` 当类型名吞掉、类边界随之丢失。
@@ -155,9 +157,7 @@ public sealed class TypeParser {
         }
         TypeExpr[] args = new TypeExpr[4];
         int ac = this._parseAngleTypeArgs(ref args);
-        NamedType nt = new NamedType(name, args, ac, sp);
-        nt.IsAsync = isAsync;
-        TypeExpr t = nt;
+        TypeExpr t = new NamedType(name, args, ac, sp);
         bool isArray = false;
         while (this._p._pendingGt == 0 && this._p._peek().Kind == TokenKind.LBracket && this._p._peekAt(1).Kind == TokenKind.RBracket) {
             this._p._advance(); this._p._advance();
@@ -177,19 +177,6 @@ public sealed class TypeParser {
             t = new NullableType(t, sp);
         }
         return t;
-    }
-
-    private TypeExpr _parseParenTypeWithAsync(bool isAsync, Span sp) {
-        TypeExpr pt = this._parseParenType();
-        if (isAsync) {
-            if (pt is FuncTypeExpr) { (pt as FuncTypeExpr).IsAsync = true; }
-            else if (pt is NamedType && !(pt as NamedType).Name.StartsWith("ValueTuple")) { (pt as NamedType).IsAsync = true; }
-            else {
-                this._p._diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
-                    "`async` type modifier is only valid on delegate or function types", sp);
-            }
-        }
-        return pt;
     }
 
     private int _parseAngleTypeArgs(ref TypeExpr[] args) {
@@ -319,7 +306,7 @@ public sealed class TypeParser {
         int ac = 0;
         while (true) {
             int sk = this._p._peek().Kind;
-            if (sk != TokenKind.Identifier && !this._p._isTypeKeyword(sk) && sk != TokenKind.LParen && sk != TokenKind.Async) { return null; }
+            if (sk != TokenKind.Identifier && !this._p._isTypeKeyword(sk) && sk != TokenKind.LParen) { return null; }
             if (ac == args.Length) {
                 TypeExpr[] b = new TypeExpr[args.Length * 2];
                 Array.Copy(args, b, ac);

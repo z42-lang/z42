@@ -12,7 +12,9 @@ namespace Std;
 /// 实现者必须保证：Equals(x, y) == true ⟹ GetHashCode(x) == GetHashCode(y)。
 public interface IEqualityComparer<T> {
     /// 比较 x 与 y 是否相等。
+    [NoSuspend]
     bool Equals(T x, T y);
     /// 返回 obj 的哈希码，与 Equals 保持一致。
+    [NoSuspend]
     int  GetHashCode(T obj);
 }

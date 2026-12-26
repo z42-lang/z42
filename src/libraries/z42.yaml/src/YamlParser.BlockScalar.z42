@@ -1,0 +1,101 @@
+namespace Std.Yaml;
+
+using Std.Text;
+
+/// 解析多行标量的缩进、折行和末尾换行指示符。
+public sealed partial class YamlParser {
+    // Try to parse a block-scalar indicator (`|` literal or `>` folded)
+    // at the current position. Returns the resulting string YamlValue if
+    // a block scalar starts here; `null` otherwise (caller falls through
+    // to the inline-scalar path). `parentIndent` is the indent of the
+    // line containing the indicator; content lines must indent strictly
+    // more than this.
+    private YamlValue _TryParseBlockScalar(int parentIndent) {
+        if (this._pos >= this._length) { return null; }
+        char first = this._chars[this._pos];
+        if (first != '|' && first != '>') { return null; }
+        bool literal = (first == '|');
+        this._Advance();
+        // Optional chomping (`-` strip, `+` keep, default clip) and indent
+        // indicator (digit 1-9). Either order; at most one of each.
+        // chomp: 0 = clip, 1 = strip, 2 = keep.
+        int chomp = 0;
+        int explicitIndent = -1;
+        int passes = 0;
+        while (passes < 2 && this._pos < this._length) {
+            char c = this._chars[this._pos];
+            if ((c == '-' || c == '+') && chomp == 0) {
+                if (c == '-') { chomp = 1; }
+                else          { chomp = 2; }
+                this._Advance();
+            } else if (c >= '1' && c <= '9' && explicitIndent < 0) {
+                explicitIndent = (int)c - (int)'0';
+                this._Advance();
+            } else {
+                passes = 2;     // exit inner loop
+            }
+            passes = passes + 1;
+        }
+        // Indicator line ends with optional spaces + optional comment + EOL.
+        this._SkipInlineSpacesAndOptionalComment();
+        this._ConsumeRestOfLine();
+        return this._ReadBlockLines(parentIndent, explicitIndent, literal, chomp);
+    }
+
+    private YamlValue _ReadBlockLines(int parentIndent, int explicitIndent, bool literal, int chomp) {
+        StringBuilder content = new StringBuilder();
+        int contentIndent = -1;
+        int pendingBlanks = 0;
+        bool sawContent = false;
+        while (this._pos < this._length) {
+            int lineStart = this._pos;
+            int lineIndent = 0;
+            while (lineStart + lineIndent < this._length
+                    && this._chars[lineStart + lineIndent] == ' ') {
+                lineIndent = lineIndent + 1;
+            }
+            int probe = lineStart + lineIndent;
+            if (probe >= this._length || this._chars[probe] == '\n' || this._chars[probe] == '\r') {
+                if (sawContent) { pendingBlanks++; }
+                // Consume the blank line and continue.
+                this._pos = probe;
+                this._ConsumeRestOfLine();
+                continue;
+            }
+            // First non-blank line decides content indent (unless explicit).
+            if (contentIndent < 0) {
+                contentIndent = explicitIndent > 0 ? parentIndent + explicitIndent : lineIndent;
+            }
+            // 只探测缩进，退回上层的行仍由外层解析器消费。
+            if (contentIndent <= parentIndent || lineIndent < contentIndent) { break; }
+            // Capture the line text starting at contentIndent.
+            int textStart = lineStart + contentIndent;
+            int textEnd = textStart;
+            while (textEnd < this._length
+                    && this._chars[textEnd] != '\n'
+                    && this._chars[textEnd] != '\r') {
+                textEnd = textEnd + 1;
+            }
+            string lineText = this._src.Substring(textStart, textEnd - textStart);
+            // Emit separator between previous content and this line.
+            if (sawContent) {
+                if (literal) { content.Append("\n"); }
+                else if (pendingBlanks == 0) { content.Append(" "); }
+                for (int k = 0; k < pendingBlanks; k++) { content.Append("\n"); }
+            }
+            content.Append(lineText);
+            sawContent = true;
+            pendingBlanks = 0;
+            this._pos = textEnd;
+            this._ConsumeRestOfLine();
+        }
+        // 空正文和 strip 不补换行。clip 补一个，keep 还保留尾部空行。
+        if (sawContent && chomp != 1) {
+            content.Append("\n");
+            if (chomp == 2) {
+                for (int i = 0; i < pendingBlanks; i++) { content.Append("\n"); }
+            }
+        }
+        return YamlValue.OfString(content.ToString());
+    }
+}

@@ -33,11 +33,23 @@
 | `src/Http/SseReader.z42` / `SseWriter.z42` | `SseReader` / `SseEvent` / `SseWriter` | 逐条读写服务器发送事件。服务端用 `HttpServerContext.SendEventStream`，客户端用 `SendStreaming` 和 `HttpResponse.OpenEventStream` |
 | `src/Http/_HttpChunkWriter.z42` | internal | 上传、流式响应与 SSE 共用的 HTTP 分块写入器 |
 | `src/Http/_HttpDigestAuth.z42` / `_HttpResponseParser.z42` / `_HttpRedirect.z42` / `_HttpRequestParser.z42` / `_HttpBodyStream.z42` | internal | Digest 认证、客户端响应解析、重定向单跳构造、服务端请求与流式 body 解析 |
-| `src/Http/HttpException.z42` / `HttpProtocolException.z42` | 异常 | HTTP 基类异常 / wire format 违规 |
+| `src/Http/HttpException.z42` / `HttpProtocolException.z42` / `HttpResponseTooLargeException.z42` | 异常 | HTTP 基类、协议错误与响应正文超限。用 `SetMaxEncodedBodyBytes` 限制解压前的正文，用 `SetMaxDecompressedBodyBytes` 限制 gzip 和 br 自动解压输出。两项默认均不限，流式与未解压响应仅适用前者 |
 | `src/WebSockets/WebSocketClient.z42` / `WebSocketServer.z42` / `WebSocketConnection.z42` | RFC 6455 全双工客户端 / 服务端 / 连接句柄 | 读写分离全双工收发、CSPRNG 掩码、分片重组、`ws://` 与 `wss://`（`BindTls`） |
 | `src/WebSockets/WebSocketMessage.z42` / `WebSocketMessageType.z42` / `WebSocketState.z42` | 消息 / opcode 常量 / 状态常量 | `IsText` / `IsBinary` / `IsClose` / `AsString` 等 |
 | `src/WebSockets/_FrameCodec.z42` | internal | 异步 RFC 6455 §5 帧编解码（支持服务端解掩码客户端帧与 per-message-deflate） |
 | `src/WebSockets/WebSocketException.z42` / `WebSocketProtocolException.z42` | 异常 | WS 基类异常 / 协议违规 |
+
+## HTTP 客户端响应限制
+
+每次请求和重定向都使用独立的响应限额。以下三项同时适用于 `Send` 和 `SendStreaming`，默认 -1 表示不限，恰好达到上限仍可通过。
+
+| 设置 | 计数范围 |
+|---|---|
+| `SetMaxResponseHeaderBytes` | 状态行、头字段、尾部字段和各段结束空行的原始字节总数，含实际行尾 |
+| `SetMaxResponseLineBytes` | 上述每一行以及分块大小行（含扩展）的字节数，含行尾 |
+| `SetMaxResponseHeaderCount` | 头字段和尾部字段累计出现次数，重复字段逐条计算 |
+
+数据块及其后的 CRLF 不计入上述限额。超限抛 `HttpResponseTooLargeException`。`SendStreaming` 返回后仍使用原配置，在读取分块或尾部时超限会关闭流。若还需限制正文，请分别配置传输字节和自动解压输出上限。
 
 ## 如何测试验证
 

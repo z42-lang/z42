@@ -38,7 +38,7 @@ TomlValue.Stringify(root);                     // "version = 42\n"
 ```
 
 ## 依赖关系
-依赖 `z42.core` + `z42.io`（`ParseStream` / `WriteTo` 的 Stream 重载）。
+依赖 `z42.core`、`z42.text`（文本处理）和 `z42.io`（`ParseStream` / `WriteTo` 的流读写）。
 
 ## 如何测试验证
 

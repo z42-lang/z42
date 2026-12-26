@@ -81,7 +81,7 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
                 && this._isBlobStruct(e.Type()) && this._blobStructName(e.Type()) == this._ctx.SretLayout) {
                 return this._call._emitNew(fresh, destination);
             }
-            if (e is BoundCall call && call.UnionCase == null && call.AsyncConsume == 0
+            if (e is BoundCall call && call.UnionCase == null
                 && (call.Kind == "free" || call.Kind == "static")) {
                 return this._call._emitNamedCall(call, destination);
             }
@@ -311,9 +311,7 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
     public TypedReg VisitMethodGroup(BoundMethodGroup n, Unit d) { return this._call._emitMethodGroup(n); }
     public TypedReg VisitCall(BoundCall n, Unit d) {
         if (n.UnionCase != null) { return this._emitUnionConstruction(n); }
-        TypedReg raw = this._call._emitCall(n);
-        if (n.AsyncConsume == 0) { return raw; }
-        return this._op._emitAsyncConsume(raw, n.AsyncConsume);
+        return this._call._emitCall(n);
     }
     public TypedReg VisitBinary(BoundBinary n, Unit d) { return this._op._emitBinary(n); }
     public TypedReg VisitUnary(BoundUnary n, Unit d) {

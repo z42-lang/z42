@@ -36,6 +36,62 @@ class Cursor : IEnumerator<int> {
 }
 
 [Test]
+void array_prefix_returns_independent_live_snapshots() {
+    string[] data = new string[] { "before", null, "tail" };
+    var query = Sequence<string>.FromArray(data).Take(2).Take(10);
+    var first = query.ToArray();
+    Assert.Equal(2, first.Length);
+    Assert.Null(first[1]);
+    first[0] = "result";
+    Assert.Equal("before", data[0]);
+    data[0] = "after";
+    Assert.Equal("after", query.ToArray()[0]);
+    Assert.Equal("result", first[0]);
+    Assert.Equal(0, Sequence<int>.FromArray(new int[0]).ToArray().Length);
+}
+
+[Test]
+void projection_materializes_once_and_filter_drops_exact_count() {
+    int[] calls = new int[1];
+    var source = Sequence<int>.FromArray(new int[] { 10, 20, 30 });
+    var query = source.Select<string>((int i) => {
+        calls[0]++;
+        if (i == 30) throw new FormatException("last");
+        return i == 10 ? null : "second";
+    });
+    var result = query.Take(2).ToArray();
+    Assert.Equal(2, calls[0]);
+    Assert.Equal(2, result.Length);
+    Assert.Null(result[0]);
+    Assert.Equal("second", result[1]);
+    Assert.Throws("FormatException", () => query.ToArray());
+    Assert.Equal(5, calls[0]);
+    var filtered = source.Take(3).Where((int i) => i == 20).Take(int.MaxValue).ToArray();
+    Assert.Equal(1, filtered.Length);
+    Assert.Equal(20, filtered[0]);
+}
+
+[Test]
+void array_select_reads_live_values_in_order_and_respects_both_limits() {
+    int[] data = new int[] { 1, 2, 3, 4 };
+    var query = Sequence<int>.FromArray(data).Take(3).Select<int>((int value) => {
+        if (value == 1) data[1] = 7;
+        if (value == 4) throw new FormatException("outside prefix");
+        return value * 2;
+    });
+    Assert.Equal(0, query.Take(0).ToArray().Length);
+    Assert.Equal(2, data[1]);
+    var first = query.Take(2).ToArray();
+    Assert.Equal(2, first.Length);
+    Assert.Equal(14, first[1]);
+    data[0] = 5;
+    Assert.Equal(10, query.ToArray()[0]);
+    Assert.Equal(2, first[0]);
+    Assert.Equal(3, query.Select<string>((int n) => n.ToString()).ToArray().Length);
+    Assert.Equal(1, query.Where((int n) => n > 10).ToArray().Length);
+}
+
+[Test]
 void test_query_pulls_only_through_last_match() {
     var source = new Probe();
     source.FailAt = 5;

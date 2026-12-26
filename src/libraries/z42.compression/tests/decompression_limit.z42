@@ -1,0 +1,30 @@
+// requires-caps: native-interop
+namespace Z42DecompressionLimitTests;
+
+using Std.Compression;
+using Std.Harness;
+
+[Test]
+void bounded_decode_accepts_empty_and_exact_but_discards_oversized_output() {
+    byte[] empty = new byte[0];
+    Assert.Equal(0, Gzip.Decompress(Gzip.Compress(empty), 0).Length);
+    Assert.Equal(0, Brotli.Decompress(Brotli.Compress(empty), 0).Length);
+    byte[] plain = new byte[65536];
+    plain[65535] = (byte)42;
+    var gzip = Gzip.Compress(plain);
+    var br = Brotli.Compress(plain);
+    Assert.Throws("DecompressionLimitException", () => Gzip.Decompress(gzip, 0));
+    Assert.Throws("DecompressionLimitException", () => Brotli.Decompress(br, 65535));
+    Assert.Equal((byte)42, Gzip.Decompress(gzip, 65536)[65535]);
+    Assert.Equal((byte)42, Brotli.Decompress(br, 65536)[65535]);
+    Assert.Equal(65536, Gzip.Decompress(gzip, int.MaxValue).Length);
+    Assert.Equal(65536, Brotli.Decompress(br).Length);
+}
+
+[Test]
+void invalid_arguments_and_corrupt_input_are_distinct_from_limits() {
+    Assert.Throws("ArgumentNullException", () => Gzip.Decompress(null, 0));
+    Assert.Throws("ArgumentOutOfRangeException", () => Brotli.Decompress(new byte[0], -1));
+    Assert.Throws("IOException", () => Gzip.Decompress(new byte[0], 10));
+    Assert.Throws("IOException", () => Brotli.Decompress(new byte[0], 10));
+}

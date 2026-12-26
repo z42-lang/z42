@@ -39,6 +39,8 @@ Console.WriteLine("allocations so far: " + c.Allocations.ToString());
 
 ## 服务示例
 
+文本和 JSON 输出按插入顺序遍历字段，重复键使用最后给出的值并保留首次出现的位置。文本输出只对含特殊字符的消息和字段值执行替换。每条记录连同行尾只调用一次目标写入器。
+
 使用 `using var` 绑定日志上下文时，需导入 `Std.Diagnostics` 和 `Std.Threading`。请求编号由应用生成或验证，子任务继承创建时的字段和输出设置。
 
 [service-log](../../../examples/stdlib/cli/service-log/src/Service.z42) 在应用层组合配置与输出。默认最低等级为 `info`。程序依次读取 [TOML 文件](../../../examples/stdlib/cli/service-log/service.toml) 的 `level`、非空环境变量 `SERVICE_LOG_LEVEL` 和命令行第二个参数，后一项覆盖前一项。取值为小写 `trace`、`debug`、`info`、`warn` 或 `error`。各层都要合法，配置错误以状态码 2 退出。
@@ -58,6 +60,7 @@ z42 bench "$sample" --release
 
 ```bash
 xtask test stdlib z42.diagnostics    # 本库全部 [Test]（log / runtime counters）
+xtask bench stdlib z42.diagnostics   # 等级过滤、文本和 JSON 日志
 ```
 
 RuntimeStats.Counters 的投影单测（Rust 侧 append-only 注册）：`cargo test --manifest-path

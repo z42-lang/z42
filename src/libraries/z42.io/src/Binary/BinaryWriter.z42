@@ -13,15 +13,17 @@ public class BinaryWriter {
         this._ownsStream = true;
     }
 
+    private BinaryWriter(Stream dest) {
+        this._stream     = dest;
+        this._ownsStream = false;
+    }
+
     /// 写进已有可写 Stream（静态工厂）；dest 不可写抛 BinaryException，不拥有 dest。
     public static BinaryWriter OverStream(Stream dest) {
         if (!dest.CanWrite()) {
             throw new BinaryException("BinaryWriter: dest stream is not writable");
         }
-        BinaryWriter w = new BinaryWriter();
-        w._stream     = dest;
-        w._ownsStream = false;
-        return w;
+        return new BinaryWriter(dest);
     }
 
     // ── 长度 / 快照 ─────────────────────────────────────────

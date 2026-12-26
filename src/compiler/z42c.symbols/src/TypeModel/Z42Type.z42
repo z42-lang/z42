@@ -33,7 +33,7 @@ public class Z42Type {
     public static string DiagName(Z42Type t) {
         if (t == null) { return "<null>"; }
         if (t is Z42InstantiatedInterfaceType) { return (t as Z42InstantiatedInterfaceType).NameWithArgs(); }
-        if ((t is Z42FuncType) && (t as Z42FuncType).IsAsync) { return "async " + t.Name(); }
+        if ((t is Z42FuncType) && (t as Z42FuncType).IsNoSuspend) { return "[NoSuspend] " + t.Name(); }
         return t.Name();
     }
 

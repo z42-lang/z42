@@ -22,4 +22,11 @@ public static class Brotli {
     public static byte[] Decompress(byte[] data) {
         return _DecompressRaw(data);
     }
+
+    /// 解压最多 maxBytes 字节，0 仅接受空明文。限制在原生解码期间生效。
+    /// @throws ArgumentOutOfRangeException maxBytes 为负数。
+    /// @throws DecompressionLimitException 明文超过上限。
+    public static byte[] Decompress(byte[] data, int maxBytes) {
+        return Compression.DecompressBounded(data, AlgoId.Brotli, maxBytes);
+    }
 }

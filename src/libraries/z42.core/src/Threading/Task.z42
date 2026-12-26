@@ -1,7 +1,7 @@
 namespace Std.Threading;
 
 /// 表示一个正在执行或已进入终态的异步并发任务句柄。
-public class Task {
+public class Task : IDisposable {
     internal long      _id;
     internal object    _result;
     internal Exception _exception;
@@ -77,6 +77,16 @@ public class Task {
     public void Cancel() {
         Task.CancelRaw(this._id);
         Cancellation.DrainFiredCallbacks();
+    }
+
+    /// 词法收尾：若任务尚未进入终态则发送取消信号并在取消屏蔽区内等待其落定，不向外重抛任务自身异常。
+    public void Dispose() {
+        if (!this.IsCompleted) {
+            this.Cancel();
+            using (Cancellation.Shield()) {
+                Task.WaitSingleSettled(this);
+            }
+        }
     }
 
     /// 等待当前任务进入终态；若任务失败或被取消则重抛原始异常，并标记异常已被接管。

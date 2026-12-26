@@ -227,7 +227,7 @@ public static class Conversion {
         // from.IsAssignableTo（Z42PrimType 已按 Canon 归一），本 OR 分支不改变结果。
         if ((from is Z42FuncType) && (to is Z42FuncType)) {
             if (!from.IsAssignableTo(to)) { return ConversionPath.SearchOperators; }
-            if (!(from as Z42FuncType).IsAsync && (to as Z42FuncType).IsAsync) { return ConversionPath.Builtin(ConvKind.ImplicitRef); }
+            if ((from as Z42FuncType).IsNoSuspend && !(to as Z42FuncType).IsNoSuspend) { return ConversionPath.Builtin(ConvKind.ImplicitRef); }
             return ConversionPath.Builtin(ConvKind.Identity);
         }
         if (from.IsAssignableTo(to) || Conversion._sameBuiltin(from, to)) { return ConversionPath.Builtin(ConvKind.Identity); }

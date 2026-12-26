@@ -203,6 +203,7 @@ public sealed partial class SymbolTable {
         this.DelegateNs = new StrMap();
         this.EnumShortNames = new StrMap();
         this.DelegateShortNames = new StrMap();
+        this.ImportedStaticNoSuspend = new StrMap();
     }
 
     // unify-type-identity-fqn：**引用方所在的命名空间**（per-CU 视图私有，与 CurrentAliases 同性质）。
@@ -225,6 +226,8 @@ public sealed partial class SymbolTable {
     public StrMap DelegateShortNames;
     // 用户 delegate 的 FQN → 声明 ns（StrBox）。`Delegates` 只存 `Z42FuncType`、没有 ns，记录用法时要它。
     public StrMap DelegateNs;
+    // 跨包已通过 IR CFG 静态证明绝不挂起的函数名集合（IR 全名 → "1"），供 IrNoSuspendTable 解锁跨包调用栈分配与缓冲复用。
+    public StrMap ImportedStaticNoSuspend;
 
     // 视图构造器：**不分配任何表**。共享字段全部指向 `parent` 的同一实例（并行段内只读），只有视图自有的
     // 字段（`CurrentAliases` / `EnclosingClass` / `_sortedClasses` / `_firstArity`）取初值。公开构造器只给**根表**
@@ -263,6 +266,7 @@ public sealed partial class SymbolTable {
         this.DelegateNs = parent.DelegateNs;
         this.EnumShortNames = parent.EnumShortNames;
         this.DelegateShortNames = parent.DelegateShortNames;
+        this.ImportedStaticNoSuspend = parent.ImportedStaticNoSuspend;
         this.CurrentAliases = null;
         this.EnclosingClass = "";
         this._sortedClasses = null;

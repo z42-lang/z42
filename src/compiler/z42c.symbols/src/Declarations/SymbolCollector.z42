@@ -24,6 +24,7 @@ public sealed partial class SymbolCollector {
     // partial method 配对追踪：canonical sig key "Cls#Name(pt,…)" → MethodDecl。decl-only 擦除，impl 需匹配 decl。
     internal StrMap _partialDecls;
     internal StrMap _partialImpls;
+    internal StrMap _partialImplSyms;
     // free-function-overloads：**本地**自由函数 primary 判定的包级 tracker（基名 FQN → "1"）。
     // 只统计本地声明（导入函数不入），且**声明序首个 = primary（裸键）**，故须包级（跨文件同 ns 同名
     // 只能一个 primary）。_passMembers 跨 CU 按文件序累积（CollectAll 的 _passMembers 循环）。
@@ -43,6 +44,7 @@ public sealed partial class SymbolCollector {
         this.Diags = new DiagnosticBag();
         this._partialDecls = new StrMap();
         this._partialImpls = new StrMap();
+        this._partialImplSyms = new StrMap();
         this._freeFnLocalSeen = new StrMap();   // free-function-overloads
         this._freeFnSigSeen = new StrMap();     // free-function-overloads
         this._stub = new StubCollector(this);
@@ -161,7 +163,7 @@ public sealed partial class SymbolCollector {
         this._enforce.CheckPackageStructLayouts(table, cus, cuCount);
         this._enforce.CheckPackageNativeInterop(table, cus, cuCount);
         ModuleInitScan.CheckPackage(cus, cuCount, this.Diags);
-        MaySuspendInfer.Run(this, table, cus, cuCount); PassthroughAsyncInfer.Run(table, cus, cuCount);
+        MaySuspendInfer.Run(this, table, cus, cuCount);
         return table;
     }
 

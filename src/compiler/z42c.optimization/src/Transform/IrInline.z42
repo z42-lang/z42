@@ -373,11 +373,7 @@ public sealed class IrInline {
     }
 
     private static bool _hasFollowingSuspendBarrier(IrBlock blk, int ii) {
-        if (ii + 1 >= blk.InstrCount) { return false; }
-        IrInstr next = blk.Instrs[ii + 1];
-        if (!(next is BuiltinInstr)) { return false; }
-        string nm = (next as BuiltinInstr).Name;
-        return nm == "__async_suspend" || nm == "__sync_await";
+        return false;
     }
 
     private static IrFunction _eligibleCallee(IrFunction caller, IrInstr ins, int budget, bool[] addrRegs, InlineCallees callees, bool hasAsyncBarrier) {

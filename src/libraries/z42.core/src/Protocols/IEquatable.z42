@@ -7,7 +7,9 @@ namespace Std;
 /// 要比较两个不同类型，用 IEqualityComparer<T>（外部比较器形态）——那正是它与本接口的分工。
 public interface IEquatable {
     /// 与另一个同类值做相等比较。
+    [NoSuspend]
     bool Equals(Self other);
     /// 返回哈希码，与 Equals 保持一致（相等对象哈希码必须相同）。
+    [NoSuspend]
     int GetHashCode();
 }

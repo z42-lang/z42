@@ -1,0 +1,305 @@
+namespace Z42.Symbols;
+
+using Z42.Syntax;
+
+internal sealed class LocalFnScope {
+    public MethodDecl[] Decls;
+    public Z42FuncType[] Sigs;
+    public int Count;
+
+    public LocalFnScope() {
+        this.Decls = new MethodDecl[4];
+        this.Sigs = new Z42FuncType[4];
+        this.Count = 0;
+    }
+
+    public void Add(MethodDecl d, SymbolTable sv) {
+        if (this.Count >= this.Decls.Length) {
+            int nl = this.Decls.Length * 2;
+            MethodDecl[] nd = new MethodDecl[nl];
+            Z42FuncType[] ns = new Z42FuncType[nl];
+            int i = 0;
+            while (i < this.Count) { nd[i] = this.Decls[i]; ns[i] = this.Sigs[i]; i = i + 1; }
+            this.Decls = nd;
+            this.Sigs = ns;
+        }
+        Z42Type[] pts = new Z42Type[d.ParamCount];
+        int p = 0;
+        while (p < d.ParamCount) {
+            pts[p] = d.Params[p].Type == null ? new Z42UnknownType() : sv.ResolveType(d.Params[p].Type);
+            p = p + 1;
+        }
+        Z42Type rt = d.RetType == null ? new Z42VoidType() : sv.ResolveType(d.RetType);
+        Z42FuncType sig = new Z42FuncType(pts, d.ParamCount, rt);
+        sig.IsNoSuspend = d.IsNoSuspend;
+        this.Decls[this.Count] = d;
+        this.Sigs[this.Count] = sig;
+        this.Count = this.Count + 1;
+    }
+
+    public int FindIndex(string name, int argCount) {
+        int fallback = 0 - 1;
+        int i = this.Count - 1;
+        while (i >= 0) {
+            MethodDecl d = this.Decls[i];
+            if (d != null && d.Name == name) {
+                if (d.ParamCount == argCount) { return i; }
+                if (argCount <= d.ParamCount && fallback < 0) { fallback = i; }
+            }
+            i = i - 1;
+        }
+        return fallback;
+    }
+}
+
+public static partial class MaySuspendInfer {
+
+    internal static bool _scanBody(SymbolTable table, SymbolTable sv, string cuNs, Z42ClassType ownerCt,
+                                   Param[] ps, int paramCount, Z42FuncType sig, Stmt body, bool scanOuter) {
+        if (body == null) { return false; }
+        LocalFnScope lfs = MaySuspendInfer._collectLocalFns(body, sv, null);
+        if (lfs != null) {
+            bool lfChanged = true;
+            while (lfChanged) {
+                lfChanged = false;
+                int k = 0;
+                while (k < lfs.Count) {
+                    MethodDecl lmd = lfs.Decls[k];
+                    if (lmd != null && !lmd.IsNoSuspend && !lmd.MaySuspend && lmd.HasBody && lmd.Body != null) {
+                        MaySuspendInfer.BodyVisitor lv = new MaySuspendInfer.BodyVisitor(
+                            table, sv, cuNs, ownerCt, lmd.Params, lmd.ParamCount, lfs.Sigs[k], lfs);
+                        if (lv.Check(lmd.Body)) {
+                            lmd.MaySuspend = true;
+                            lfs.Sigs[k].IsAsync = true;
+                            lfChanged = true;
+                        }
+                    }
+                    k = k + 1;
+                }
+            }
+        }
+        if (!scanOuter) { return false; }
+        MaySuspendInfer.BodyVisitor v = new MaySuspendInfer.BodyVisitor(table, sv, cuNs, ownerCt, ps, paramCount, sig, lfs);
+        return v.Check(body);
+    }
+
+    private static LocalFnScope _collectLocalFns(Stmt s, SymbolTable sv, LocalFnScope acc) {
+        if (s == null) { return acc; }
+        if (s is LocalFunctionStmt) {
+            MethodDecl d = (s as LocalFunctionStmt).Decl;
+            if (d != null) {
+                if (acc == null) { acc = new LocalFnScope(); }
+                acc.Add(d, sv);
+                if (d.HasBody && d.Body != null) { acc = MaySuspendInfer._collectLocalFns(d.Body, sv, acc); }
+            }
+            return acc;
+        }
+        if (s is BlockStmt) {
+            BlockStmt b = s as BlockStmt;
+            int i = 0;
+            while (i < b.Count) { acc = MaySuspendInfer._collectLocalFns(b.Stmts[i], sv, acc); i = i + 1; }
+            return acc;
+        }
+        if (s is IfStmt) {
+            IfStmt n = s as IfStmt;
+            acc = MaySuspendInfer._collectLocalFns(n.Then, sv, acc);
+            return n.HasElse ? MaySuspendInfer._collectLocalFns(n.Else, sv, acc) : acc;
+        }
+        if (s is WhileStmt) { return MaySuspendInfer._collectLocalFns((s as WhileStmt).Body, sv, acc); }
+        if (s is DoWhileStmt) { return MaySuspendInfer._collectLocalFns((s as DoWhileStmt).Body, sv, acc); }
+        if (s is ForStmt) {
+            ForStmt f = s as ForStmt;
+            if (f.HasInit) { acc = MaySuspendInfer._collectLocalFns(f.Init, sv, acc); }
+            return MaySuspendInfer._collectLocalFns(f.Body, sv, acc);
+        }
+        if (s is ForeachStmt) { return MaySuspendInfer._collectLocalFns((s as ForeachStmt).Body, sv, acc); }
+        if (s is UsingStmt) {
+            UsingStmt u = s as UsingStmt;
+            return u.IsScoped ? acc : MaySuspendInfer._collectLocalFns(u.Body, sv, acc);
+        }
+        return MaySuspendInfer._collectLocalFnsRest(s, sv, acc);
+    }
+
+    private static LocalFnScope _collectLocalFnsRest(Stmt s, SymbolTable sv, LocalFnScope acc) {
+        if (s is SwitchStmt) {
+            SwitchStmt sw = s as SwitchStmt;
+            int i = 0;
+            while (i < sw.CaseCount) {
+                SwitchCase c = sw.Cases[i];
+                int j = 0;
+                while (j < c.BodyCount) { acc = MaySuspendInfer._collectLocalFns(c.Body[j], sv, acc); j = j + 1; }
+                i = i + 1;
+            }
+            return acc;
+        }
+        if (s is TryCatchStmt) {
+            TryCatchStmt tc = s as TryCatchStmt;
+            acc = MaySuspendInfer._collectLocalFns(tc.TryBody, sv, acc);
+            int i = 0;
+            while (i < tc.CatchCount) { acc = MaySuspendInfer._collectLocalFns(tc.Catches[i].Body, sv, acc); i = i + 1; }
+            return tc.HasFinally ? MaySuspendInfer._collectLocalFns(tc.Finally, sv, acc) : acc;
+        }
+        return acc;
+    }
+
+    internal static Z42ClassType _extractClassType(SymbolTable sv, Z42Type t) {
+        if (t == null) { return null; }
+        if (t is Z42ClassType) {
+            Z42ClassType ct = t as Z42ClassType;
+            if (ct.Methods == null && sv != null && PrimModel.IsBuiltin(ct.Name())) {
+                return sv.GetClass(PrimModel.Wrapper(ct.Name()));
+            }
+            return ct;
+        }
+        if (t is Z42InstantiatedType) { return (t as Z42InstantiatedType).Def; }
+        return null;
+    }
+
+    internal static FieldSymbol _findClassField(SymbolTable sv, Z42ClassType ct, string name) {
+        Z42ClassType cur = ct;
+        while (cur != null) {
+            if (cur.Fields != null && cur.Fields.ContainsKey(name)) {
+                return cur.Fields.Get(name) as FieldSymbol;
+            }
+            if (!cur.HasBase || cur.BaseName == "" || sv == null) { return null; }
+            cur = sv.BaseOf(cur);
+        }
+        return null;
+    }
+
+    private static bool _arityMatches(Z42FuncType sig, int argCount) {
+        if (sig == null) { return false; }
+        if (argCount < 0 || sig.ParamCount == argCount) { return true; }
+        if (sig.ParamsFrom >= 0 && argCount >= sig.ParamsFrom) { return true; }
+        if (argCount < sig.ParamCount && sig.ParamDefaults != null && sig.ParamDefaults.Length == sig.ParamCount) {
+            return sig.ParamDefaults[argCount] != "";
+        }
+        return false;
+    }
+
+    private static bool _argsExact(Z42FuncType sig, Z42Type[] argTypes, int argCount) {
+        if (argTypes == null || sig.ParamCount != argCount) { return false; }
+        int i = 0;
+        while (i < argCount) {
+            if (argTypes[i] == null || sig.ParamTypes[i] == null) { return false; }
+            if (argTypes[i].CanonName() != sig.ParamTypes[i].CanonName()) { return false; }
+            i = i + 1;
+        }
+        return true;
+    }
+
+    private static bool _argsCompatible(SymbolTable sv, Z42FuncType sig, Z42Type[] argTypes, int argCount) {
+        if (argTypes == null) { return true; }
+        int lim = argCount < sig.ParamCount ? argCount : sig.ParamCount;
+        int i = 0;
+        while (i < lim) {
+            Z42Type at = argTypes[i];
+            Z42Type pt = sig.ParamTypes[i];
+            if (at != null && pt != null && sv != null && !Conversion.Classify(at, pt, sv).ImplicitOk()) {
+                return false;
+            }
+            i = i + 1;
+        }
+        return true;
+    }
+
+    internal static MethodSymbol _findClassMethod(SymbolTable sv, Z42ClassType ct, string name, int argCount) {
+        return MaySuspendInfer._findClassMethodTyped(sv, ct, name, null, argCount);
+    }
+
+    internal static MethodSymbol _findClassMethodTyped(SymbolTable sv, Z42ClassType ct, string name, Z42Type[] argTypes, int argCount) {
+        Z42ClassType cur = ct;
+        while (cur != null) {
+            if (cur.Methods != null) {
+                MethodSymbol picked = MaySuspendInfer._pickFromClass(sv, cur, name, argTypes, argCount);
+                if (picked != null) { return picked; }
+            }
+            if (!cur.HasBase || cur.BaseName == "" || sv == null) { return null; }
+            cur = sv.BaseOf(cur);
+        }
+        return null;
+    }
+
+    private static MethodSymbol _pickFromClass(SymbolTable sv, Z42ClassType cur, string name, Z42Type[] argTypes, int argCount) {
+        return MaySuspendInfer._pickFromCands(sv, cur.OverloadsOf(name), argTypes, argCount);
+    }
+
+    internal static MethodSymbol _pickFromCands(SymbolTable sv, MethodSymbol[] cands, Z42Type[] argTypes, int argCount) {
+        if (cands == null || cands.Length == 0) { return null; }
+        MethodSymbol single = null;
+        int arityHits = 0;
+        MethodSymbol exact = null;
+        int exactHits = 0;
+        int i = 0;
+        while (i < cands.Length) {
+            MethodSymbol c = cands[i];
+            if (c != null && MaySuspendInfer._arityMatches(c.Signature, argCount)) {
+                single = c;
+                arityHits = arityHits + 1;
+                if (MaySuspendInfer._argsExact(c.Signature, argTypes, argCount)) {
+                    exact = c;
+                    exactHits = exactHits + 1;
+                }
+            }
+            i = i + 1;
+        }
+        if (arityHits == 0) { return null; }
+        if (arityHits == 1) { return single; }
+        if (exactHits == 1) { return exact; }
+        return MaySuspendInfer._pickCompatibleOrAsync(sv, cands, argTypes, argCount);
+    }
+
+    private static MethodSymbol _pickCompatibleOrAsync(SymbolTable sv, MethodSymbol[] cands, Z42Type[] argTypes, int argCount) {
+        MethodSymbol firstCompat = null;
+        MethodSymbol asyncCompat = null;
+        int i = 0;
+        while (i < cands.Length) {
+            MethodSymbol c = cands[i];
+            if (c != null && MaySuspendInfer._arityMatches(c.Signature, argCount)
+                && MaySuspendInfer._argsCompatible(sv, c.Signature, argTypes, argCount)) {
+                if (firstCompat == null) { firstCompat = c; }
+                if (c.Signature.IsAsync && !c.Signature.IsNoSuspend) { asyncCompat = c; }
+            }
+            i = i + 1;
+        }
+        return asyncCompat != null ? asyncCompat : firstCompat;
+    }
+
+    internal static bool _sigSuspends(MethodSymbol ms) {
+        return ms != null && ms.Signature != null && ms.Signature.IsAsync && !ms.Signature.IsNoSuspend;
+    }
+
+    internal static bool _conversionSuspends(SymbolTable sv, Z42Type fromT, Z42Type toT) {
+        if (sv == null || fromT == null || toT == null) { return false; }
+        ConvResult cr = Conversion.Classify(fromT, toT, sv);
+        return (cr.Kind == ConvKind.UserImplicit || cr.Kind == ConvKind.UserExplicit)
+            && MaySuspendInfer._sigSuspends(cr.Method);
+    }
+
+    internal static bool _operatorSuspends(SymbolTable sv, string opMethod, Z42Type lt, Z42Type rt, int arity) {
+        if (opMethod == "") { return false; }
+        Z42Type[] args = arity == 1 ? new Z42Type[] { lt } : new Z42Type[] { lt, rt };
+        Z42ClassType lct = MaySuspendInfer._extractClassType(sv, lt);
+        if (lct != null && MaySuspendInfer._sigSuspends(MaySuspendInfer._findClassMethodTyped(sv, lct, opMethod, args, arity))) {
+            return true;
+        }
+        if (arity == 2) {
+            Z42ClassType rct = MaySuspendInfer._extractClassType(sv, rt);
+            if (rct != null && rct != lct
+                && MaySuspendInfer._sigSuspends(MaySuspendInfer._findClassMethodTyped(sv, rct, opMethod, args, 2))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    internal static string _dottedPath(Expr e) {
+        if (e is IdentExpr) { return (e as IdentExpr).Name; }
+        if (e is MemberExpr) {
+            MemberExpr m = e as MemberExpr;
+            string p = MaySuspendInfer._dottedPath(m.Target);
+            return p == "" ? "" : (p + "." + m.Name);
+        }
+        return "";
+    }
+}

@@ -36,10 +36,10 @@ void test_repl_top_level_await_and_var_carry() {
     Assert.Equal(true, fnVarDecl.Success);
     Assert.Equal("45", _step(s, "fn2()"));
 
-    // 同签名的显式 async 委托仍须消费，不得污染先前推断出的委托。
-    Assert.True(Script.Eval(s, "var explicitFn = async () => 7;").Success);
-    Assert.True(_step(s, "explicitFn()").Contains("E0514"));
-    Assert.Equal("7", _step(s, "await explicitFn()"));
+    // 声明位 / lambda 显式 async 修饰符已退役（E0517），调用点 async 产生自由 Task 句柄并由 await 消费。
+    Assert.False(Script.Eval(s, "var badLegacy = async () => 7;").Success);
+    Assert.True(Script.Eval(s, "var forked = async AddAfterYield(20, 22);").Success);
+    Assert.Equal("42", _step(s, "await forked"));
     Assert.Equal("45", _step(s, "fn2()"));
 
     // 5. 挂起后抛异常被 REPL 安全捕获且不污染会话状态

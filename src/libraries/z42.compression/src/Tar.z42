@@ -121,7 +121,9 @@ public static class Tar {
     // ── Write ───────────────────────────────────────────────────────
 
     /// 把条目序列化成完整归档字节。名字写入 100 字节 name 字段，不使用 ustar 的 prefix 扩展。
+    /// @throws ArchiveException 条目名超过 100 字节、含 NUL 或非 ASCII 字符。
     public static byte[] Write(TarEntry[] entries) {
+        _ValidateNames(entries);
         // Compute total output size: 512 header + padded payload per
         // entry + 2*512 zero trailer.
         long total = 0;
@@ -157,7 +159,9 @@ public static class Tar {
     // ── WriteStream ──────────────────────────────────────────────────
 
     /// 同 `Write` 但直接把条目序列化写进 `dest`，不在内存里攒完整归档；不关闭 `dest`。
+    /// @throws ArchiveException 任一名称无法写入时，在输出首个条目前抛出。
     public static void WriteStream(TarEntry[] entries, Stream dest) {
+        _ValidateNames(entries);
         byte[] header = new byte[512];
         byte[] pad    = new byte[512];  // reusable scratch for tail-padding
         int idx = 0;
@@ -469,20 +473,17 @@ public static class Tar {
         }
     }
 
-    private static void _WriteStr(byte[] bytes, int offset, int maxLen, string s) {
-        int n = s.Length;
-        if (n > maxLen) {
-            n = maxLen;
-        }
-        int i = 0;
-        while (i < n) {
-            bytes[offset + i] = (byte)s.CharAt(i);
-            i = i + 1;
+    private static void _ValidateNames(TarEntry[] entries) {
+        foreach (var entry in entries) {
+            string name = entry.Name;
+            if (name.ByteLength > 100 || name.ByteLength != name.Length || name.IndexOf('\0') >= 0) {
+                throw new ArchiveException("tar: name must fit 100 ASCII bytes without NUL");
+            }
         }
     }
 
     private static void _WriteHeader(byte[] bytes, int offset, TarEntry e) {
-        _WriteStr(bytes, offset, 100, e.Name);
+        e.Name.CopyUtf8To(0, bytes, offset, e.Name.ByteLength);
         _WriteOctal(bytes, offset + 100, 8, (long)e.Mode);
         _WriteOctal(bytes, offset + 108, 8, 0L);    // uid
         _WriteOctal(bytes, offset + 116, 8, 0L);    // gid
@@ -497,7 +498,7 @@ public static class Tar {
         }
         bytes[offset + 156] = 48;  // typeflag '0' = regular file
         // ustar magic + version (offset 257..264)
-        _WriteStr(bytes, offset + 257, 6, "ustar");
+        "ustar".CopyUtf8To(0, bytes, offset + 257, 5);
         bytes[offset + 263] = 48;  // version '0'
         bytes[offset + 264] = 48;  // version '0'
         // Compute header checksum: sum of all 512 bytes (with checksum

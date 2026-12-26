@@ -8,7 +8,7 @@ using CachedReadFixture;
 void exercise(Bencher b, int files, int jobs) {
     ParallelConfig.SetJobs(1); string root = File.CreateTempDir("cached-read-fixture");
     try {
-        CacheFixture f = new CacheFixture(root, files);
+        CacheFixture f = CacheFixture.Create(root, files);
         ParallelConfig.SetJobs(jobs); f.Check(f.Read());
         b.iter(() => { var result = f.Read(); if (!result.Plan.AllCached) { throw new Exception("lost cache hit"); } });
         f.Check(f.Read());

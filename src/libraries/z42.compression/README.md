@@ -13,7 +13,7 @@
 | 单次压缩 / 解压 | `Std.Compression.{Gzip,Zlib,Deflate,Zstd,Brotli,Lz4}`（`src/*.z42`） |
 | 流式压缩管线 | `Gzip` / `Zlib` / `Deflate` / `Zstd` 的 `WrapWrite` / `WrapRead`（`src/CompressionEncoderStream.z42`、`src/CompressionDecoderStream.z42`） |
 | Tar / Zip 归档 | `Std.Archive.Tar` / `Std.Archive.Zip`（`src/Tar.z42`、`src/Zip.z42`） |
-| 压缩级别与异常 | `Std.Compression.Compression`（`src/Compression.z42`）、`src/Exceptions.z42` |
+| 压缩级别与异常 | `src/Compression.z42`、`src/CompressionException.z42`、`src/DecompressionLimitException.z42`、`src/ArchiveException.z42` |
 
 ## 基础用法
 
@@ -27,6 +27,8 @@ byte[] best         = Gzip.Compress(original, 9);
 byte[] zstdEnc = Zstd.Compress(original);                // default level 3
 byte[] zstdDec = Zstd.Decompress(zstdEnc);
 ```
+
+处理不可信输入时可调用 `Gzip.Decompress(data, maxBytes)` 或 `Brotli.Decompress(data, maxBytes)`。上限按解压后的字节数计算，可取零。超过上限抛 `DecompressionLimitException`，不返回部分明文。需要配套的原生压缩模块。输入长度、解码器工作内存和 `WrapRead` 不受此设置限制。
 
 ## Pipeline (Stream-based)
 

@@ -14,6 +14,9 @@ internal sealed class TlsTable<T> {
     }
 }
 
+// 自举过渡期：待新种子支持委托声明上的 `[NoSuspend]` 后直接补 `[NoSuspend]` 并移除编译器内建标记。
+internal delegate T ThreadLocalFactory<T>();
+
 /// 按 OS 线程隔离的惰性存储容器（对标 .NET `System.Threading.ThreadLocal<T>`）。
 ///
 /// 值存放在托管对象图中的槽位数组内，由 GC 自动追踪；已初始化线程读取 `Value` 或 `IsValueCreated`
@@ -24,7 +27,7 @@ public sealed class ThreadLocal<T> : IDisposable {
 
     private readonly object _mon;
     private readonly bool _trackAllValues;
-    private Func<T> _valueFactory;
+    private ThreadLocalFactory<T> _valueFactory;
     private TlsTable<T> _table;
     private bool _disposed;
 
@@ -169,7 +172,7 @@ public sealed class ThreadLocal<T> : IDisposable {
     }
 
     private T _createSlow(long key, int slot) {
-        Func<T> factory = null;
+        ThreadLocalFactory<T> factory = null;
         Monitor.EnterAdaptive(this._mon);
         try {
             this._ensureNotDisposed();

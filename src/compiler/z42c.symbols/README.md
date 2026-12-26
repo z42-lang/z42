@@ -28,7 +28,7 @@
 | 类级访问 | `TypeRefAccess.CheckTypeRef` / `CheckExposure` |
 | `[MustDispose]` 校验 | `DeclEnforcer.MustDispose`（声明形态 E0512）· `MustDisposeCheck`（槽位与逃逸判定 E0513） |
 | `[StructLayout]` / `[FieldOffset]` 校验 | `HandlerRegistry.StructLayout`（实参解析与 `$StructLayout` 编码）· `DeclEnforcer.StructLayout`（形态 E0921 / 语义 E0922） |
-| 可挂起与透传效应推导 | `MaySuspendInfer.Run`（调用图不动点推导 `MaySuspend` 与 `[NoSuspend]` 契约）· `PassthroughAsyncInfer.Run`（推导 `$PassthroughAsync`） |
+| 可挂起效应与 `[NoSuspend]` 契约推导 | `MaySuspendInfer.Run`（调用图不动点推导 `MaySuspend` / `$InferredAsync`，覆盖方法、属性、索引器、运算符、转换与局部函数，并校验 `[NoSuspend]` 覆盖与接口实现契约） |
 
 ## 关联文档
 - [semantics README](../z42c.semantics/README.md)（Binding / BoundTree / Validation 留在那边）
@@ -56,5 +56,4 @@
 | `src/TypeModel/DispatchKeys.z42` | 派发键派生（MangleKey/TypeKey，定义与导入两侧共用） |
 | `src/Declarations/ConstEval.z42` | 常量表达式求值（AST → ConstValue） |
 | `src/SymbolTable/TypeRefAccess.z42` | 类级访问强制（静态簇） |
-| `src/Declarations/MaySuspendInfer.z42` | 无染色函数/方法调用图 `MaySuspend` 不动点推导与 `[NoSuspend]` 声明校验 |
-| `src/Declarations/PassthroughAsyncInfer.z42` | 高阶函数的 `$PassthroughAsync` 透传效应推导 |
+| `src/Declarations/MaySuspendInfer*.z42` | 无染色函数/方法调用图 `MaySuspend` 不动点推导、成员/局部函数查找与 `[NoSuspend]` 契约校验 |
