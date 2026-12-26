@@ -230,10 +230,9 @@ pub fn push_frame(ctx: &crate::vm::VmContext, frame: crate::exec::frames::VmFram
 pub fn current_tier(ctx: &crate::vm::VmContext) -> Option<&super::engine::ActiveTier> {
     #[cfg(feature = "jit")]
     {
-        if ctx.exec().sched.private_assembly.load(Ordering::Relaxed) != 0 { return None; }
         let pointer = ctx.exec().jit_head.jit.load(std::sync::atomic::Ordering::Acquire);
-        // SAFETY: construction and refresh only cache tiers from the core the
-        // context owns. The registry retains the installed tier for its lifetime.
+        // SAFETY: root tiers live in `EngineRegistry` for the VM's lifetime; private
+        // assembly tiers are pinned by `Arc<AssemblyPlans>` on the active call stack.
         unsafe { pointer.as_ref() }
     }
     #[cfg(not(feature = "jit"))]
@@ -247,6 +246,9 @@ pub fn current_tier(ctx: &crate::vm::VmContext) -> Option<&super::engine::Active
 pub fn refresh_tier(ctx: &crate::vm::VmContext) {
     use std::sync::atomic::Ordering::{Relaxed, Release};
 
+    if ctx.exec().sched.private_assembly.load(Relaxed) != 0 {
+        return;
+    }
     let head = &ctx.exec().jit_head;
     if head.optimizing_engine.load(Relaxed).is_null() {
         if let Some(tier) = ctx.core().exec().engines.tier() {
