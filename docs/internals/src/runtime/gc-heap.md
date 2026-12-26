@@ -260,5 +260,7 @@ auto-collect）→ GC 从不在单条指令/builtin 的 Rust 执行中途运行 
   - 2 个 builtin：`__soft_handle_create(target: object) -> SoftHandle`；`__soft_handle_get(self) -> object`
   - `Std.SoftHandle` 类（`z42.core/GC/SoftHandle.z42`）暴露给 z42 脚本
   - 原子值（int / string / bool）无法被软引用；`Create(atomicVal)` 返回 `Get()` 始终 null 的句柄
-  - **复活必须 trace 子对象（不变量）**：压力低于阈值时 revive 不仅要 mark 软目标本身，还要把它**入灰队列继续 trace**——否则仅经该目标可达的对象 / 数组在随后的 sweep 被回收，留下悬垂句柄（release UAF / debug generation mismatch）。**三条收集路径都要满足**：增量 major 走 `revive_soft_refs_into`（push 进 mark 栈），STW / one-shot-major 走 `revive_soft_refs`（push 进 `mark_queue` 后 `drain_mark_queue`）。回归测试 `stw_softref_revive_keeps_the_targets_children`；**新增收集路径必须同时接这条不变量**。
+  - **复活后必须追踪子对象**。低于压力阈值时，`revive_soft_refs_into` 标记软引用目标并直接写入调用方的灰队列。
+    增量 major 按切片预算继续追踪，STW 和一次性 major 通过 `drain_mark_frontiers` 在暂停内追踪完毕。
+    否则仅经复活目标可达的子对象会在清扫时被回收，留下悬垂句柄。回归测试见 `stw_softref_revive_keeps_the_targets_children`。
 - **延后**：泛型 `SoftRef<T>`，见[升级计划](gc.md#softref-generic-upgrade-泛型-softreft-升级)。

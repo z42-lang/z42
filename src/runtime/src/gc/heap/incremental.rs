@@ -453,12 +453,7 @@ impl crate::gc::Heap {
                     }
                     // A budget can expire on the last grey value. Discard only oversized
                     // empty storage; SATB and soft revival still need another slice.
-                    if !stack.is_empty() || stack.capacity() <= super::MAX_IDLE_VALUE_SLOTS {
-                        // Only this slice writes the grey queue while mutators are parked.
-                        let mut queue = self.mark_queue.lock();
-                        debug_assert!(queue.is_empty());
-                        *queue = stack;
-                    }
+                    self.restore_mark_queue(stack);
                     return false;
                 }
             }
@@ -471,8 +466,7 @@ impl crate::gc::Heap {
                 continue;
             }
             if !cycle.soft_revived {
-                // Soft targets the pressure policy keeps: marked here, and — unlike the one-shot
-                // path — queued, so what they reference is kept too.
+                // Queue revived targets once; their descendants share the slice budget.
                 cycle.soft_revived = true;
                 self.revive_soft_refs_into(&mut stack, kind);
                 if !stack.is_empty() {
@@ -481,17 +475,6 @@ impl crate::gc::Heap {
             }
             return true;
         }
-    }
-
-    fn revive_soft_refs_into(&self, stack: &mut Vec<Value>, kind: MarkKind) {
-        let used = self.occupied_bytes(); // pressure against the cap: true footprint
-        let (entries, max_bytes) = {
-            let inner = self.inner.lock();
-            (inner.soft_registry.snapshot_entries(), inner.stats.max_bytes.unwrap_or(0))
-        };
-        crate::gc::soft_registry::SoftRegistry::revive_snapshot(&entries, used, max_bytes, self.config.soft_threshold, kind, |e| {
-            stack.push(Self::soft_entry_value(e));
-        });
     }
 
     fn finish_incremental_marking(&self, cycle: &mut Cycle) {
