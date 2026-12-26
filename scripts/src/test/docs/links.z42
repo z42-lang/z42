@@ -33,6 +33,7 @@ int _testDocs(string root) {
     }
     // ② 分层链接方向（doc-system §2.1）：三本书、book.toml、目录 README 与代码不得引用 docs/agent。
     if (_checkAgentRefs(root, false) != 0) { return 1; }
+    if (!_checkSkillIndex(Path.Join(root, "docs/agent"), false)) { return 1; }
     // ③ 必选目录 README 存在性与四段必备，以及 src/ 第 2–3 层目录 README 的「关联文档」段。
     if (_checkReadmeRelatedDocs(root, false) != 0) { return 1; }
     // ④ 三本书间边界（doc-system §2.2）：learn / reference 正文不链 internals；书内禁跨书相对路径。
@@ -110,7 +111,11 @@ string[] _mandatoryReadmeDirs(string root) {
 // ② 分层链接方向：**三本书、book.toml、目录 README 与代码不得引用 `docs/agent`**（规范只在 agent，书 / README 只链书）。
 //
 // 豁免入口（doc-system §2.1）：① agent 自己；② 根 `README.md`、`AGENTS.md` 与 `docs/README.md` 的总分流导航。
-// 其余 markdown（含反引号内纯文本路径）与 `docs/*/book.toml` 均禁止出现 `docs/agent/` 或 `agent/rules/`。
+// 其余 markdown（含反引号内纯文本路径）与 `docs/*/book.toml` 均禁止出现 `docs/agent/`、`agent/rules/` 或 `agent/skills/`。
+bool _hasAgentRef(string content) {
+    return content.Contains("docs/agent/") || content.Contains("agent/rules/") || content.Contains("agent/skills/");
+}
+
 int _checkAgentRefs(string root, bool quiet) {
     if (!quiet) { Console.WriteLine("② 分层链接：书 / book.toml / README / 代码不引用 agent"); }
     int bad = 0;
@@ -118,7 +123,7 @@ int _checkAgentRefs(string root, bool quiet) {
         string rel = _relToRoot(root, file);
         if (rel.StartsWith("docs/agent/") || rel == "README.md" || rel == "docs/README.md" || rel == "AGENTS.md") { continue; }
         foreach (var line in _stripFenceBlocksOnly(File.ReadAllText(_docInput(root, file))).Split("\n")) {
-            if (line.Contains("docs/agent/") || line.Contains("agent/rules/")) {
+            if (_hasAgentRef(line)) {
                 if (!quiet) { ConsoleError.WriteLine("  ✗ " + rel + " -> " + line.Trim()); }
                 bad = bad + 1;
             }
@@ -128,7 +133,7 @@ int _checkAgentRefs(string root, bool quiet) {
         string toml = Path.Join(root, "docs/" + sub + "/book.toml");
         if (!File.Exists(toml)) { continue; }
         foreach (var line in File.ReadAllText(toml).Split("\n")) {
-            if (line.Contains("docs/agent/") || line.Contains("agent/rules/")) {
+            if (_hasAgentRef(line)) {
                 if (!quiet) { ConsoleError.WriteLine("  ✗ docs/" + sub + "/book.toml -> " + line.Trim()); }
                 bad = bad + 1;
             }
@@ -284,11 +289,20 @@ int _selfcheckDocLinks(string root) {
 
     _scWrite(tree, "docs/internals/src/README.md", "see `docs/agent/rules/foo.md`\n");
     _gateAssert(_checkAgentRefs(tree, true) == 1, "backticked docs/agent path in book is caught");
+    _scWrite(tree, "docs/internals/src/README.md", "see `../../agent/skills/sample/SKILL.md`\n");
+    _gateAssert(_checkAgentRefs(tree, true) == 1, "relative skill path in book is caught");
     _scWrite(tree, "docs/internals/src/README.md", "# internals\n");
 
     _scWrite(tree, "docs/reference/book.toml", "# see docs/agent/rules/doc-system.md\n");
     _gateAssert(_checkAgentRefs(tree, true) == 1, "docs/agent path in book.toml is caught");
+    _scWrite(tree, "docs/reference/book.toml", "# ../agent/skills/sample/SKILL.md\n");
+    _gateAssert(_checkAgentRefs(tree, true) == 1, "relative skill path in book.toml is caught");
     _scWrite(tree, "docs/reference/book.toml", "# clean\n");
+
+    _scWrite(tree, "src/compiler/live.z42", "// ../../agent/skills/sample/SKILL.md\n");
+    _gateAssert(_checkAgentRefs(tree, true) == 1, "relative skill path in source is caught");
+    _scWrite(tree, "src/compiler/live.z42", "");
+    _selfcheckSkillIndex(Path.Join(tree, "docs/agent"));
 
     _scWrite(tree, "docs/reference/src/a.md", "[bad](https://z42-lang.github.io/z42/internals/x.html)\n");
     _gateAssert(_checkBookBoundaries(tree, true) == 1, "reference body linking internals URL is caught");
@@ -511,7 +525,7 @@ int _checkCodeAgentRefs(string root, bool quiet) {
             string rel = dir + "/" + f.Replace("\\", "/");
             if (!_isScannedCode(rel)) { continue; }
             string full = Path.Join(root, rel);
-            if (File.Exists(full) && !Directory.Exists(full) && File.ReadAllText(full).Contains("docs/agent/")) {
+            if (File.Exists(full) && !Directory.Exists(full) && _hasAgentRef(File.ReadAllText(full))) {
                 if (!quiet) { ConsoleError.WriteLine("  ✗ " + rel); }
                 bad = bad + 1;
             }

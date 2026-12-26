@@ -137,12 +137,14 @@ void _flowScopeChecks(FlowConfig cfg) {
         && _strIn(_flowLocalCommands(cfg, deviceCi), "xtask test app android")
         && _strIn(_flowLocalCommands(cfg, deviceCi), "xtask test app ios"),
         "CI device executor selects Android and iOS validation without a release");
-    FlowPlan links = _flowSelect(cfg, new string[]{ "scripts/src/test/docs/links.z42" }, root);
-    string[] linksFlags = _flowOutputs(cfg, links);
-    string[] linksCommands = _flowLocalCommands(cfg, links);
-    _gateAssert(!links.Full && !links.Publish && linksFlags.Length == 1 && linksFlags[0] == "docs_checks"
-        && _strIn(linksCommands, "xtask check xtask") && _strIn(linksCommands, "xtask check docs"),
-        "link checker selects the documentation check without product consumers");
+    foreach (var checker in new string[]{ "scripts/src/test/docs/links.z42", "scripts/src/test/docs/skills.z42" }) {
+        FlowPlan links = _flowSelect(cfg, new string[]{ checker }, root);
+        string[] linksFlags = _flowOutputs(cfg, links);
+        string[] linksCommands = _flowLocalCommands(cfg, links);
+        _gateAssert(!links.Full && !links.Publish && linksFlags.Length == 1 && linksFlags[0] == "docs_checks"
+            && _strIn(linksCommands, "xtask check xtask") && _strIn(linksCommands, "xtask check docs"),
+            "documentation checker selects docs without product consumers: " + checker);
+    }
     foreach (var plugin in new string[]{ "src/libraries/z42.cli/plugins/help/src/CliHelpHooks.z42",
         "src/libraries/z42.cli/plugins/help/z42.z42.toml",
         "src/libraries/z42.harness/plugins/lint/src/HarnessLintAnalyzer.z42",
