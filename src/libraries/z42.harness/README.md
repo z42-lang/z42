@@ -116,7 +116,8 @@ xtask test stdlib --jobs 0 mylib    # 并行：0 = available_parallelism；N>1 �
 | `src/TestReport.z42` | `static class TestReport` + `TestResult` | pretty / JSON / JUnit 报告 |
 
 ## 依赖关系
-依赖 `z42.core`（反射、`ModuleLoader`）+ `z42.io`（Console）+ `z42.json`（bundle 清单读写）。纯脚本：发现与调用只用通用反射（`Assembly.GetFunctions` / `MethodInfo.Invoke`），golden 隔离用 core 的 `ModuleLoader.RunIsolated`，不依赖测试专用的 VM 能力。
+直接依赖 `z42.core`（反射、`Console`、`ModuleLoader`）和 `z42.json`（bundle 清单读写）。
+测试发现和调用使用通用反射，golden 隔离使用 `ModuleLoader.RunIsolated`。`TestIO` 通过 `z42_harness` 原生组件捕获标准输出和错误输出。
 
 ## 待办
 - criterion-style baseline diff

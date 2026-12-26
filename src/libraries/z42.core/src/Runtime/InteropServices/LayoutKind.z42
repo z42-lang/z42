@@ -1,0 +1,16 @@
+namespace Std.Runtime.InteropServices;
+
+/// 控制 `struct` 或 `class` 实例字段在内存中的物理排布策略。
+///
+/// 配合 `[StructLayout(...)]` 指令特性使用：`struct` 未标注时默认为 `Sequential`，
+/// `class` 未标注时默认为 `Auto`。
+public enum LayoutKind {
+    /// 按字段声明顺序依次排布，遵循自然对齐或 `Pack` 上限。
+    Sequential = 0,
+    /// C 联合体排布：所有直接实例字段起始偏移均为 `0`，总大小取最大字段尺寸按对齐向上取整。
+    CUnion = 1,
+    /// 显式偏移排布：每个直接实例字段必须由 `[FieldOffset(n)]` 指定字节偏移。
+    Explicit = 2,
+    /// 确定性紧凑重排：按对齐降序（`64 -> 32 -> 16 -> 8 -> 4 -> 2 -> 1`）与声明序排布以消除填充空洞。
+    Auto = 3,
+}

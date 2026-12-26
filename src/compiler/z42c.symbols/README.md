@@ -4,7 +4,7 @@
 > 命名空间 `Z42.Symbols`（与物理包一致，消费方的 `using Z42.Symbols` 即声明来源）。对 Binding 的活引用 0 处（#1351/#1355 清零）。
 
 ## 职责
-符号收集（SymbolCollector 及各簇 pass）、符号表（SymbolTable 4 碎片）、导入符号装载（ImportedSymbolLoader + TsigReconcile 世界）、类型模型（Z42Type 家族）、类型代换/转换分类/基元模型/泛型约束/类型实参推断、struct 布局（StructLayout + Query 分片）、常量求值（ConstEval）、类级访问强制（TypeRefAccess）。
+符号收集（SymbolCollector 及各簇 pass）、符号表（SymbolTable 4 碎片）、导入符号装载（ImportedSymbolLoader + TsigReconcile 世界）、类型模型（Z42Type 家族）、类型代换/转换分类/基元模型/泛型约束/类型实参推断、类型实例内存布局（StructLayout + Custom / Query 分片）、常量求值（ConstEval）、类级访问强制（TypeRefAccess）。
 
 `ImportedSymbolLoader` 先按命名空间汇总命中 `using` 的包。同包模块即使不连续也一起激活。
 装载时优先处理这些包和 `z42.core`，再处理其余标准库和已声明的依赖，各档内保留输入顺序。
@@ -22,11 +22,12 @@
 | 接口方差分析 | `Z42InterfaceType.ParameterVariance`，基于已收集的声明签名 |
 | 类型解析 | `SymbolTable.ResolveTypeP` / `GetClass` / `GetInterface` |
 | 导入装载 | `ImportedSymbolLoader.Load`（分阶段装载见 `src/Imports/ImportedSymbolLoader.LoadPhases.z42`） |
-| struct 布局 | `StructLayout`（+ `.Query` 读端查询面分片） |
+| 实例内存布局 | `StructLayout`（+ `.Custom` 自定义布局计算 · `.Query` 读端查询面分片） |
 | 派发键 | `DispatchKeys.MangleKey` / `TypeKey` |
 | 常量求值 | `ConstEval.Eval` |
 | 类级访问 | `TypeRefAccess.CheckTypeRef` / `CheckExposure` |
 | `[MustDispose]` 校验 | `DeclEnforcer.MustDispose`（声明形态 E0512）· `MustDisposeCheck`（槽位与逃逸判定 E0513） |
+| `[StructLayout]` / `[FieldOffset]` 校验 | `HandlerRegistry.StructLayout`（实参解析与 `$StructLayout` 编码）· `DeclEnforcer.StructLayout`（形态 E0921 / 语义 E0922） |
 | 可挂起效应与 `[NoSuspend]` 契约推导 | `MaySuspendInfer.Run`（调用图不动点推导 `MaySuspend` / `$InferredAsync`，覆盖方法、属性、索引器、运算符、转换与局部函数，并校验 `[NoSuspend]` 覆盖与接口实现契约） |
 
 ## 关联文档
@@ -51,7 +52,7 @@
 | `src/Imports/ImportedSymbolLoader*.z42` | 消费从 TYPE、SIGS 与 IMPL 重建的模块记录，建立[跨包符号表](../../../docs/internals/src/compiler/imported-symbols.md#符号表装载) |
 | `src/TypeModel/Z42Type.z42` | 语义类型层次（Prim/Class/Interface + Array/Void/Error/Unknown） |
 | `src/TypeModel/Z42FuncType.z42` | 函数签名类型（形参 / 返回 + 跨包随签名搬运的逐参标注） |
-| `src/TypeModel/StructLayout.z42`（+ `.Query`） | struct 字节精确布局（计算/缓存 + 读端查询面） |
+| `src/TypeModel/StructLayout*.z42` | `struct` 与 `class` 字节精确布局（`Sequential` / `CUnion` / `Explicit` / `Auto` 计算、缓存与读端查询面） |
 | `src/TypeModel/DispatchKeys.z42` | 派发键派生（MangleKey/TypeKey，定义与导入两侧共用） |
 | `src/Declarations/ConstEval.z42` | 常量表达式求值（AST → ConstValue） |
 | `src/SymbolTable/TypeRefAccess.z42` | 类级访问强制（静态簇） |

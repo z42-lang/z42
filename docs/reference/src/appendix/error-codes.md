@@ -362,6 +362,18 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 > E0913 / E0914 / E0917 防的是**静默降级**——编译器读不到合法实参若取默认值继续走
 > （skip 没理由、超时静默失效、抛出类型永不匹配），会把问题全推到运行期且症状指不回病灶。
 
+### E0921–E0922 `[StructLayout]` / `[FieldOffset]`
+
+发射点在
+[`DeclEnforcer.StructLayout.z42`](https://github.com/z42-lang/z42/blob/main/src/compiler/z42c.symbols/src/Declarations/DeclEnforcer.StructLayout.z42)
+与
+[`StubCollector.z42`](https://github.com/z42-lang/z42/blob/main/src/compiler/z42c.symbols/src/Declarations/StubCollector.z42)。
+
+| 码 | 含义 | 状态 | 触发示例 |
+|---|---|---|---|
+| E0921 | `[StructLayout]` 或 `[FieldOffset]` 形态或配对错：贴在不支持的声明上（`static class`、`interface`、`enum`、方法、`static`/`const` 字段等）；带类型实参；位置实参不是合法的 `LayoutKind` 成员；未知或重复的命名实参；`Pack` 不在 `{0, 1, 2, 4, 8, 16}`；`Align` 不为 `0` 且不是 `1..=64` 的 2 的幂；`Size < 0`；`[FieldOffset]` 实参不是单个非负整数常量；非 `LayoutKind.Explicit` 类型中的字段贴了 `[FieldOffset]`；`LayoutKind.Explicit` 类型中的直接实例字段（或自动属性）缺少 `[FieldOffset]`；或同一类型（含 `partial` 多分片）/ 字段重复贴多个 `[StructLayout]` / `[FieldOffset]` | ✅ DeclEnforcer.StructLayout.z42、StubCollector.z42 | `[StructLayout(LayoutKind.Sequential, Pack = 3)] struct S { public int X; }` |
+| E0922 | `[StructLayout]` 与字段的布局安全或尺寸约束冲突：`CUnion` 或 `Explicit` 用在泛型类型上；`CUnion` 类型的直接字段包含托管引用类型或内含引用的嵌套 `struct`；`Explicit` 类型中的托管引用（或内含引用叶子）未按 8 字节对齐或与其他字段字节区间重叠；含托管引用或型参字段的类型指定了 `Pack < 8`（非 0）；显式 `Size > 0` 小于字段排布所需的字节范围，或未满足引用（8 字节）/ 显式 `Align` 的整数倍要求 | ✅ DeclEnforcer.StructLayout.z42 | `[StructLayout(LayoutKind.CUnion)] struct Bad { public int I; public string S; }` |
+
 ---
 
 ## E10xx — 调用实参绑定

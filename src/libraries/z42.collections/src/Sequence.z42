@@ -12,21 +12,31 @@ namespace Std.Collections;
 ///         .Select<int>((string s) => s.Length).Take(10).ToArray();
 public sealed class Sequence<T> : IEnumerable<T> {
     private readonly Func<IEnumerator<T>> _open;
+    // 只传播可证明的精确长度。可变集合、单向源和筛选后的长度均未知。
+    private readonly int _count;
+    // 仅未经过映射的数组前缀可直接复制。
+    private readonly T[] _array;
+    // 数组投影只在 ToArray 时逐项执行，Take 可缩短前缀。
+    private readonly Func<int, T[]> _project;
 
     /// 包装可枚举源，例如 List<T>、File.ReadLines 的结果或 Channel<T>。源不可为 null。
     public Sequence(IEnumerable<T> source) {
         if (source == null) throw new ArgumentNullException("source");
         this._open = () => source.GetEnumerator();
+        this._count = -1;
     }
 
-    private Sequence(Func<IEnumerator<T>> open) {
+    private Sequence(Func<IEnumerator<T>> open, int count, T[] array, Func<int, T[]> project) {
         this._open = open;
+        this._count = count;
+        this._array = array;
+        this._project = project;
     }
 
     /// 按索引顺序遍历数组，不复制元素。数组不可为 null，空数组产生空序列。
     public static Sequence<T> FromArray(T[] items) {
         if (items == null) throw new ArgumentNullException("items");
-        return new Sequence<T>(() => new _ArrayIterator<T>(items));
+        return new Sequence<T>(() => new _ArrayIterator<T>(items), items.Length, items, null);
     }
 
     /// 开始一次遍历。手动获取的枚举器由调用方负责释放。
@@ -37,19 +47,33 @@ public sealed class Sequence<T> : IEnumerable<T> {
     /// 依次保留使 predicate 返回 true 的元素。predicate 不可为 null。
     public Sequence<T> Where(Predicate<T> predicate) {
         if (predicate == null) throw new ArgumentNullException("predicate");
-        return new Sequence<T>(() => new _WhereIterator<T>(this.GetEnumerator(), predicate));
+        return new Sequence<T>(() => new _WhereIterator<T>(this.GetEnumerator(), predicate), -1, null, null);
     }
 
     /// 按需对每个元素调用一次 selector，保持输入顺序。selector 不可为 null。
     public Sequence<TResult> Select<TResult>(Func<T, TResult> selector) {
         if (selector == null) throw new ArgumentNullException("selector");
-        return new Sequence<TResult>(() => new _SelectIterator<T, TResult>(this.GetEnumerator(), selector));
+        Func<int, TResult[]> project = null;
+        if (this._array != null) {
+            project = (int count) => {
+                TResult[] result = new TResult[count];
+                for (int i = 0; i < count; i++) {
+                    result[i] = selector(this._array[i]);
+                }
+                return result;
+            };
+        }
+        return new Sequence<TResult>(() => new _SelectIterator<T, TResult>(this.GetEnumerator(), selector),
+            this._count, null, project);
     }
 
     /// 最多读取 count 项，不额外探测下一项。零不打开源，负数抛 ArgumentOutOfRangeException。
     public Sequence<T> Take(int count) {
         if (count < 0) throw new ArgumentOutOfRangeException("count");
-        return new Sequence<T>(() => new _TakeIterator<T>(count == 0 ? null : this.GetEnumerator(), count));
+        int length = this._count;
+        if (count == 0 || count < length) { length = count; }
+        return new Sequence<T>(() => new _TakeIterator<T>(count == 0 ? null : this.GetEnumerator(), count),
+            length, this._array, this._project);
     }
 
     /// 尝试读取第一项，成功即停止。对单向源会消费这一项。
@@ -65,6 +89,21 @@ public sealed class Sequence<T> : IEnumerable<T> {
 
     /// 按遍历顺序收集全部结果，返回新数组。
     public T[] ToArray() {
+        if (this._project != null) return this._project(this._count);
+        if (this._count >= 0) {
+            T[] result = new T[this._count];
+            if (this._count == 0) return result;
+            if (this._array != null) {
+                Array.Copy(this._array, result, this._count);
+                return result;
+            }
+            int index = 0;
+            foreach (T item in this) {
+                result[index] = item;
+                index++;
+            }
+            return result;
+        }
         var items = new List<T>();
         foreach (T item in this) items.Add(item);
         return items.ToArray();

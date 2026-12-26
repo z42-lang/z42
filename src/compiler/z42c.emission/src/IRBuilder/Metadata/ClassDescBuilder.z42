@@ -133,6 +133,12 @@ public sealed partial class ClassDescBuilder {
         if (owner != null && owner.IsMustDispose && !IrMustDispose.Has(cd.Attrs, cd.Attrs.Length)) {
             cd.Attrs = ClassDescBuilder._appendAttrRef(cd.Attrs, IrMustDispose.Sentinel, "");
         }
+        if (owner != null && !IrStructLayout.Has(cd.Attrs, cd.Attrs.Length)) {
+            string layoutSpec = HandlerRegistry.EncodeStructLayoutSpec(owner);
+            if (layoutSpec != "") {
+                cd.Attrs = ClassDescBuilder._appendAttrRef(cd.Attrs, IrStructLayout.Sentinel, layoutSpec);
+            }
+        }
         cd.AttrCount = cd.Attrs.Length;
     }
 

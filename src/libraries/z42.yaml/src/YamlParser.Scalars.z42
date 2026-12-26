@@ -1,0 +1,411 @@
+namespace Std.Yaml;
+
+using Std.Text;
+
+/// 解析字符串、显式标签和普通标量的类型。
+public sealed partial class YamlParser {
+    // ── Scalars (quoted strings + plain literal type detection) ─────────
+
+    private string _ParseDoubleQuotedString() {
+        this._Advance();  // consume opening "
+        StringBuilder sb = new StringBuilder();
+        // Run-flush: accumulate ordinary chars, flush as one Substring; only
+        // escapes / the closing quote break the run (O(escapes) allocations).
+        int runStart = this._pos;
+        while (this._pos < this._length) {
+            char c = this._chars[this._pos];
+            if (c == '"') {
+                if (this._pos > runStart) { sb.Append(this._src.Substring(runStart, this._pos - runStart)); }
+                this._Advance();
+                return sb.ToString();
+            }
+            if (c == '\\') {
+                if (this._pos > runStart) { sb.Append(this._src.Substring(runStart, this._pos - runStart)); }
+                this._Advance();
+                if (this._pos >= this._length) {
+                    throw this._Err("unterminated string escape");
+                }
+                char esc = this._chars[this._pos];
+                this._Advance();
+                if (esc == 'n')  { sb.Append('\n'); }
+                else if (esc == 't')  { sb.Append('\t'); }
+                else if (esc == 'r')  { sb.Append('\r'); }
+                else if (esc == '\\') { sb.Append('\\'); }
+                else if (esc == '"')  { sb.Append('"'); }
+                else if (esc == '/')  { sb.Append('/'); }
+                else if (esc == '0')  { sb.Append((char)0); }
+                else if (esc == 'u') {
+                    if (this._pos + 4 > this._length) {
+                        throw this._Err("incomplete \\uXXXX escape");
+                    }
+                    string hex = this._src.Substring(this._pos, 4);
+                    int code = 0;
+                    int hi = 0;
+                    while (hi < 4) {
+                        char hc = hex.CharAt(hi);
+                        int hv;
+                        if (hc >= '0' && hc <= '9')      { hv = (int)hc - (int)'0'; }
+                        else if (hc >= 'a' && hc <= 'f') { hv = (int)hc - (int)'a' + 10; }
+                        else if (hc >= 'A' && hc <= 'F') { hv = (int)hc - (int)'A' + 10; }
+                        else { throw this._Err("bad hex in \\uXXXX escape: '" + hc.ToString() + "'"); }
+                        code = code * 16 + hv;
+                        hi = hi + 1;
+                    }
+                    this._pos = this._pos + 4;
+                    this._col = this._col + 4;
+                    sb.Append((char)code);
+                } else {
+                    throw this._Err("unknown string escape: \\" + esc.ToString());
+                }
+                runStart = this._pos;   // escape produced output — next run starts after it
+                continue;
+            }
+            if (c == '\n') {
+                throw this._Err("newline in double-quoted string");
+            }
+            this._Advance();   // extend run
+        }
+        throw this._Err("unterminated double-quoted string");
+    }
+
+    private string _ParseSingleQuotedString() {
+        this._Advance();  // consume opening '
+        StringBuilder sb = new StringBuilder();
+        // Run-flush: single-quoted has only the '' → ' escape; ordinary chars
+        // accumulate into a run flushed as one Substring.
+        int runStart = this._pos;
+        while (this._pos < this._length) {
+            char c = this._chars[this._pos];
+            if (c == '\'') {
+                // YAML 1.2: '' inside a single-quoted string is a literal '.
+                if (this._pos + 1 < this._length && this._chars[this._pos + 1] == '\'') {
+                    if (this._pos > runStart) { sb.Append(this._src.Substring(runStart, this._pos - runStart)); }
+                    sb.Append('\'');
+                    this._Advance();
+                    this._Advance();
+                    runStart = this._pos;
+                    continue;
+                }
+                if (this._pos > runStart) { sb.Append(this._src.Substring(runStart, this._pos - runStart)); }
+                this._Advance();
+                return sb.ToString();
+            }
+            if (c == '\n') {
+                throw this._Err("newline in single-quoted string");
+            }
+            this._Advance();   // extend run
+        }
+        throw this._Err("unterminated single-quoted string");
+    }
+
+    // Single entry point for "scalar value at the current cursor in block context" —
+    // handles `"..."` / `'...'` quoted strings before falling back to plain scalar
+    // reading + type detection. Caller is responsible for `_ConsumeRestOfLine()` after —
+    // this helper only consumes up to the end of the scalar token.
+    private YamlValue _ParseBlockScalarValue() {
+        if (this._pos < this._length) {
+            char first = this._chars[this._pos];
+            if (first == '"') {
+                return YamlValue.OfString(this._ParseDoubleQuotedString());
+            }
+            if (first == '\'') {
+                return YamlValue.OfString(this._ParseSingleQuotedString());
+            }
+        }
+        string raw = this._ConsumePlainScalar(false);
+        return this._ParseScalarLiteral(raw);
+    }
+
+    // Try to parse a YAML tag (`!!str`, `!!int`, etc.) at current position.
+    // Returns the type-coerced YamlValue if a tag was found; null otherwise.
+    // Supports the YAML 1.2 universal type tags `!!str` / `!!int` / `!!float`
+    // / `!!bool` / `!!null`. Unknown / local tags (e.g. `!myTag`) silently
+    // fall back to plain-scalar type inference (z42 v0 has no user tag registry).
+    private YamlValue _TryParseTag(int parentIndent) {
+        if (this._pos >= this._length) { return null; }
+        if (this._chars[this._pos] != '!') { return null; }
+        string tag = this._ParseTagName();
+        this._SkipInlineSpaces();
+        // Parse the following scalar value verbatim (raw text), then coerce.
+        YamlValue raw;
+        if (this._pos < this._length && this._chars[this._pos] == '"') {
+            raw = YamlValue.OfString(this._ParseDoubleQuotedString());
+            this._ConsumeRestOfLine();
+        } else if (this._pos < this._length && this._chars[this._pos] == '\'') {
+            raw = YamlValue.OfString(this._ParseSingleQuotedString());
+            this._ConsumeRestOfLine();
+        } else if (this._pos >= this._length
+                || this._chars[this._pos] == '\n'
+                || this._chars[this._pos] == '\r'
+                || (this._chars[this._pos] == '#' && this._IsCommentStart())) {
+            // No inline value after the tag — tag applies to an empty value.
+            this._ConsumeRestOfLine();
+            raw = YamlValue.OfNull();
+        } else if (this._chars[this._pos] == '[' || this._chars[this._pos] == '{') {
+            // Flow-style value after a tag — coerce only meaningful for
+            // collection tags (!!seq/!!map) which are not in v0 scope.
+            // Treat as the underlying flow value; tag ignored.
+            YamlValue flow = this._ParseFlow();
+            this._SkipInlineSpacesAndOptionalComment();
+            this._ConsumeRestOfLine();
+            return flow;
+        } else {
+            string lit = this._ConsumePlainScalar(false);
+            raw = YamlValue.OfString(lit);
+        }
+        return this._ApplyTagCoercion(tag, raw);
+    }
+
+    /// Parse a tag handle starting with `!`.
+    ///
+    /// Accepts `!`, `!!`, and `!`/`!!` followed by an identifier
+    /// (alphanumerics + `_` `-` `.`). Returns the full handle string
+    /// including leading `!`(s).
+    private string _ParseTagName() {
+        int start = this._pos;
+        this._Advance();                          // first `!`
+        if (this._pos < this._length && this._chars[this._pos] == '!') {
+            this._Advance();                      // optional second `!`
+        }
+        while (this._pos < this._length) {
+            char c = this._chars[this._pos];
+            bool ok = (c >= 'a' && c <= 'z')
+                || (c >= 'A' && c <= 'Z')
+                || (c >= '0' && c <= '9')
+                || c == '_' || c == '-' || c == '.';
+            if (!ok) { break; }
+            this._Advance();
+        }
+        return this._src.Substring(start, this._pos - start);
+    }
+
+    /// Apply a YAML 1.2 universal tag's type coercion to a raw scalar.
+    ///
+    /// Unknown tags fall through to plain-scalar type inference.
+    private YamlValue _ApplyTagCoercion(string tag, YamlValue raw) {
+        if (tag == "!!str") {
+            if (raw.IsNull()) { return YamlValue.OfString(""); }
+            return raw;
+        }
+        if (tag == "!!int") {
+            if (raw.IsNull()) { throw this._Err("!!int tag requires a value"); }
+            string text = raw.AsString().Trim();
+            try { return YamlValue.OfInt(Int64.Parse(text)); }
+            catch (Exception e) {
+                throw this._Err("!!int: value '" + text + "' is not an integer");
+            }
+        }
+        if (tag == "!!float") {
+            if (raw.IsNull()) { throw this._Err("!!float tag requires a value"); }
+            string text = raw.AsString().Trim();
+            try { return YamlValue.OfFloat(Double.Parse(text)); }
+            catch (Exception e) {
+                throw this._Err("!!float: value '" + text + "' is not a float");
+            }
+        }
+        if (tag == "!!bool") {
+            if (raw.IsNull()) { throw this._Err("!!bool tag requires a value"); }
+            string text = raw.AsString().Trim();
+            if (text == "true"  || text == "True"  || text == "TRUE")  { return YamlValue.OfBool(true); }
+            if (text == "false" || text == "False" || text == "FALSE") { return YamlValue.OfBool(false); }
+            throw this._Err("!!bool: value '" + text + "' is not true/false");
+        }
+        if (tag == "!!null") {
+            if (raw.IsNull()) { return raw; }
+            string text = raw.AsString().Trim();
+            if (text == "" || text == "~" || text == "null") { return YamlValue.OfNull(); }
+            throw this._Err("!!null: value '" + text + "' is not empty/~/null");
+        }
+        // Unknown / local tag — silently ignore, re-run scalar inference on
+        // the raw text. z42 v0 doesn't ship a tag registry for user types.
+        if (raw.IsNull()) { return raw; }
+        string s = raw.AsString();
+        return this._ParseScalarLiteral(s.Trim());
+    }
+
+    // 块映射中的普通标量停在行尾或注释前，流式集合中的普通标量停在分隔符前。
+    private string _ConsumePlainScalar(bool flow) {
+        int start = this._pos;
+        int end = start;
+        while (end < this._length) {
+            char c = this._chars[end];
+            if (c == '\n' || c == '\r') { break; }
+            if (flow) {
+                if (c == ',' || c == ']' || c == '}') { break; }
+            } else if (c == '#' && end > start) {
+                char prev = this._chars[end - 1];
+                if (prev == ' ' || prev == '\t') { break; }
+            }
+            end++;
+        }
+        // 两种标量都停在行尾之前，按未裁剪的宽度更新列号。
+        this._col = this._col + (end - start);
+        this._pos = end;
+        while (start < end && this._chars[start].IsWhiteSpace()) { start++; }
+        while (end > start && this._chars[end - 1].IsWhiteSpace()) { end--; }
+        return this._src.Substring(start, end - start);
+    }
+
+    /// Type-detect a trimmed plain scalar.
+    ///
+    ///   "" / "~" / "null"  → null
+    ///   "true" / "false"   → bool
+    ///   integer literal    → int   (sign, decimal only — v0)
+    ///   float literal      → float (sign, decimal point or exponent — v0)
+    ///   otherwise          → string
+    private YamlValue _ParseScalarLiteral(string raw) {
+        if (raw.Length == 0)      { return YamlValue.OfNull(); }
+        char first = raw.CharAt(0);
+        if ((first < '0' || first > '9') && first != '+' && first != '-' && first != '.') {
+            if (raw == "~" || raw == "null" || raw == "Null" || raw == "NULL") { return YamlValue.OfNull(); }
+            if (raw == "true" || raw == "True" || raw == "TRUE") { return YamlValue.OfBool(true); }
+            if (raw == "false" || raw == "False" || raw == "FALSE") { return YamlValue.OfBool(false); }
+            return YamlValue.OfString(raw);
+        }
+        if (first == '0') {
+            if (this._LooksLikeHex(raw)) { return YamlValue.OfInt(this._ParseHex(raw)); }
+            if (this._LooksLikeOctal(raw)) { return YamlValue.OfInt(this._ParseOctal(raw)); }
+        }
+        // ISO 8601 timestamp before numeric inference. `YYYY-...` shape doesn't overlap
+        // int/float lexical patterns so there's no false positive on numeric input. Parse
+        // failure falls through to numeric / string for graceful degradation of
+        // "almost-but-not-quite" date-shaped strings.
+        if (this._LooksLikeTimestamp(raw)) {
+            try { return YamlValue.OfTimestampString(raw); }
+            catch (Exception e) { /* fall through */ }
+        }
+        // Try int → float → string.
+        if (this._LooksLikeInt(raw)) {
+            try { return YamlValue.OfInt(Int64.Parse(raw)); }
+            catch (Exception e) { /* fall through to float / string */ }
+        }
+        if (this._LooksLikeFloat(raw)) {
+            try { return YamlValue.OfFloat(Double.Parse(raw)); }
+            catch (Exception e) { /* fall through to string */ }
+        }
+        return YamlValue.OfString(raw);
+    }
+
+    /// Cheap prefix-check for ISO 8601 — gates whether to attempt it.
+    ///
+    /// `YYYY-MM-DD` exactly, or that followed by `T`/`t`/space + at least
+    /// `HH`; ParseIso8601 does the real validation.
+    private bool _LooksLikeTimestamp(string s) {
+        if (s.Length < 10) { return false; }
+        int i = 0;
+        while (i < 4) {
+            char c = s.CharAt(i);
+            if (c < '0' || c > '9') { return false; }
+            i = i + 1;
+        }
+        if (s.CharAt(4) != '-') { return false; }
+        if (s.CharAt(5) < '0' || s.CharAt(5) > '9') { return false; }
+        if (s.CharAt(6) < '0' || s.CharAt(6) > '9') { return false; }
+        if (s.CharAt(7) != '-') { return false; }
+        if (s.CharAt(8) < '0' || s.CharAt(8) > '9') { return false; }
+        if (s.CharAt(9) < '0' || s.CharAt(9) > '9') { return false; }
+        if (s.Length == 10) { return true; }
+        char sep = s.CharAt(10);
+        if (sep != 'T' && sep != 't' && sep != ' ') { return false; }
+        if (s.Length < 13) { return false; }
+        return (s.CharAt(11) >= '0' && s.CharAt(11) <= '9')
+            && (s.CharAt(12) >= '0' && s.CharAt(12) <= '9');
+    }
+
+    /// YAML 1.2 hex literal: `0x` prefix (lowercase), at least one hex digit.
+    ///
+    /// No sign allowed (matches YAML 1.2 spec §10.2 schema).
+    private bool _LooksLikeHex(string s) {
+        if (s.Length < 3) { return false; }
+        if (s.CharAt(0) != '0' || s.CharAt(1) != 'x') { return false; }
+        int i = 2;
+        while (i < s.Length) {
+            char c = s.CharAt(i);
+            bool isHexDigit = (c >= '0' && c <= '9')
+                || (c >= 'a' && c <= 'f')
+                || (c >= 'A' && c <= 'F');
+            if (!isHexDigit) { return false; }
+            i = i + 1;
+        }
+        return true;
+    }
+
+    private long _ParseHex(string s) {
+        long n = 0;
+        int i = 2;
+        while (i < s.Length) {
+            char c = s.CharAt(i);
+            long d = 0;
+            if (c >= '0' && c <= '9')      { d = (long)((int)c - (int)'0'); }
+            else if (c >= 'a' && c <= 'f') { d = (long)((int)c - (int)'a' + 10); }
+            else                            { d = (long)((int)c - (int)'A' + 10); }
+            n = (n << 4) | d;
+            i = i + 1;
+        }
+        return n;
+    }
+
+    /// YAML 1.2 octal literal: `0o` prefix, at least one octal digit.
+    /// No sign allowed.
+    private bool _LooksLikeOctal(string s) {
+        if (s.Length < 3) { return false; }
+        if (s.CharAt(0) != '0' || s.CharAt(1) != 'o') { return false; }
+        int i = 2;
+        while (i < s.Length) {
+            char c = s.CharAt(i);
+            if (c < '0' || c > '7') { return false; }
+            i = i + 1;
+        }
+        return true;
+    }
+
+    private long _ParseOctal(string s) {
+        long n = 0;
+        int i = 2;
+        while (i < s.Length) {
+            long d = (long)((int)s.CharAt(i) - (int)'0');
+            n = (n << 3) | d;
+            i = i + 1;
+        }
+        return n;
+    }
+
+    private bool _LooksLikeInt(string s) {
+        int i = 0;
+        if (s.Length == 0) { return false; }
+        if (s.CharAt(0) == '+' || s.CharAt(0) == '-') { i = 1; }
+        if (i >= s.Length) { return false; }
+        while (i < s.Length) {
+            char c = s.CharAt(i);
+            if (c < '0' || c > '9') { return false; }
+            i = i + 1;
+        }
+        return true;
+    }
+
+    private bool _LooksLikeFloat(string s) {
+        int i = 0;
+        if (s.Length == 0) { return false; }
+        if (s.CharAt(0) == '+' || s.CharAt(0) == '-') { i = 1; }
+        bool sawDigit = false;
+        bool sawDot = false;
+        bool sawExp = false;
+        while (i < s.Length) {
+            char c = s.CharAt(i);
+            if (c >= '0' && c <= '9') {
+                sawDigit = true;
+            } else if (c == '.' && !sawDot && !sawExp) {
+                sawDot = true;
+            } else if ((c == 'e' || c == 'E') && sawDigit && !sawExp) {
+                sawExp = true;
+                if (i + 1 < s.Length && (s.CharAt(i + 1) == '+' || s.CharAt(i + 1) == '-')) {
+                    i = i + 1;
+                }
+            } else {
+                return false;
+            }
+            i = i + 1;
+        }
+        return sawDigit && (sawDot || sawExp);
+    }
+}

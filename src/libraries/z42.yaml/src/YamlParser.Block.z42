@@ -1,0 +1,256 @@
+namespace Std.Yaml;
+
+/// 按缩进解析块式映射和序列。
+public sealed partial class YamlParser {
+    // ── Block value: dispatch on first non-WS char ──────────────────────
+    //
+    // `requiredIndent` is the indent the next non-blank line must have to
+    // belong to this block. Returns the parsed YamlValue; on return,
+    // `_pos` sits at the start of the line *after* the block (or EOF).
+
+    // Depth-guarded entry to the block funnel (every block nesting level recurses
+    // through here). try/finally decrements on all return paths.
+    private YamlValue _ParseBlockValue(int requiredIndent, bool compactMapping = false) {
+        this._depth = this._depth + 1;
+        if (this._depth > 256) {
+            this._depth = this._depth - 1;
+            throw this._Err("nesting too deep (max 256)");
+        }
+        try {
+            // 序列短横线后的首键已定位，与换行写法共用深度限制。
+            if (compactMapping) return this._ParseBlockMapping(requiredIndent, true);
+            return this._ParseBlockValueInner(requiredIndent);
+        } finally {
+            this._depth = this._depth - 1;
+        }
+    }
+
+    private YamlValue _ParseBlockValueInner(int requiredIndent) {
+        this._SkipBlankLines();
+        if (this._pos >= this._length) {
+            return YamlValue.OfNull();
+        }
+        // Doc boundary `---` / `...` at root-indent terminates the block —
+        // returning null lets the multi-doc loop pick up the boundary cleanly.
+        if (this._IsDocBoundary()) {
+            return YamlValue.OfNull();
+        }
+        int actualIndent = this._CurrentLineIndent();
+        if (actualIndent < requiredIndent) {
+            // Block is empty.
+            return YamlValue.OfNull();
+        }
+        // Inspect first non-WS char to decide block flavour.
+        int lineStart = this._pos;
+        int contentPos = lineStart + actualIndent;
+        if (contentPos >= this._length) {
+            return YamlValue.OfNull();
+        }
+        char first = this._chars[contentPos];
+
+        if (this._IsSequenceDash(contentPos)) return this._ParseBlockSequence(actualIndent);
+
+        // Flow style — single-line `[…]` or `{…}` value at this indent.
+        if (first == '[' || first == '{') {
+            this._pos = contentPos;
+            this._col = actualIndent + 1;
+            YamlValue v = this._ParseFlow();
+            this._SkipInlineSpacesAndOptionalComment();
+            this._ConsumeRestOfLine();
+            return v;
+        }
+
+        // Otherwise it's either a block mapping (`key: …`) or a plain
+        // scalar that takes up the line. Distinguish by scanning the
+        // current line for an unquoted `:` followed by space / EOL.
+        if (this._LineHasMappingColon(contentPos)) {
+            return this._ParseBlockMapping(actualIndent);
+        }
+
+        // Plain scalar (or quoted string) on a single line.
+        this._pos = contentPos;
+        this._col = actualIndent + 1;
+        YamlValue v = this._ParseBlockScalarValue();
+        this._ConsumeRestOfLine();
+        return v;
+    }
+
+    // ── Block mapping ────────────────────────────────────────────────────
+
+    private YamlValue _ParseBlockMapping(int indent, bool atKey = false) {
+        YamlValue m = YamlValue.OfMapping();
+        // Save outer mapping's merged-key table so nested mappings don't clobber
+        // it; reset for this mapping; restore on every return path.
+        string[] savedMergedKeys = this._mergedKeys;
+        int      savedMergedCount = this._mergedCount;
+        this._mergedKeys = null;
+        this._mergedCount = 0;
+        try {
+            if (atKey) this._ParseMappingEntry(m, indent);
+            while (this._MoveToMappingKey(indent)) {
+                this._ParseMappingEntry(m, indent);
+            }
+            return m;
+        } finally {
+            this._mergedKeys = savedMergedKeys;
+            this._mergedCount = savedMergedCount;
+        }
+    }
+
+    private bool _MoveToMappingKey(int indent) {
+        this._SkipBlankLines();
+        if (this._pos >= this._length || this._IsDocBoundary()) return false;
+        int lineIndent = this._CurrentLineIndent();
+        if (lineIndent < indent) return false;
+        if (lineIndent > indent) {
+            throw this._Err("unexpected indent at mapping level (expected "
+                + indent.ToString() + ", got " + lineIndent.ToString() + ")");
+        }
+        int start = this._pos + indent;
+        if (this._IsSequenceDash(start)) return false;
+        this._pos = start;
+        this._col = indent + 1;
+        return true;
+    }
+
+    private bool _IsSequenceDash(int pos) {
+        if (pos >= this._length || this._chars[pos] != '-') return false;
+        if (pos + 1 == this._length) return true;
+        char c = this._chars[pos + 1];
+        return c == ' ' || c == '\n' || c == '\r' || c == '\t';
+    }
+
+    private void _ParseMappingEntry(YamlValue m, int indent, bool flow = false) {
+        MappingKey key = this._ParseMappingKey(flow);
+        if (flow) { this._SkipFlowWS(); } else { this._SkipInlineSpaces(); }
+        if (this._pos >= this._length || this._chars[this._pos] != ':') {
+            string label = flow ? "flow mapping" : "mapping";
+            string text = "<<";
+            if (key is MappingKey.Literal(raw)) { text = raw; }
+            throw this._Err("expected ':' after " + label + " key '" + text + "'");
+        }
+        this._Advance();
+        if (flow) { this._SkipFlowWS(); } else { this._SkipInlineSpaces(); }
+        YamlValue val = flow ? this._ParseFlowValue() : this._ParseEntryValue(indent, false);
+
+        if (key is MappingKey.Literal(name)) {
+            if (m.TryAdd(name, val)) { return; }
+            int mi = this._IndexOfMergedKey(name);
+            if (mi < 0) {
+                string kind = flow ? "flow mapping" : "mapping";
+                throw this._Err("duplicate " + kind + " key '" + name + "'");
+            }
+            this._RemoveMergedKeyAt(mi);
+            m.Set(name, val);
+            return;
+        }
+        this._ApplyMerge(m, val);
+    }
+
+    // 映射的冒号和序列的短横线之后共享值解析。仅映射值允许同列块序列。
+    private YamlValue _ParseEntryValue(int indent, bool sequenceItem) {
+        if (this._pos >= this._length || this._chars[this._pos] == '\n'
+                || this._chars[this._pos] == '\r'
+                || (this._chars[this._pos] == '#' && this._IsCommentStart())) {
+            this._ConsumeRestOfLine();
+            this._SkipBlankLines();
+            if (this._pos >= this._length || this._IsDocBoundary()) return YamlValue.OfNull();
+            int next = this._CurrentLineIndent();
+            if (next > indent || (!sequenceItem && next == indent && this._IsSequenceDash(this._pos + next))) {
+                return this._ParseBlockValue(next);
+            }
+            return YamlValue.OfNull();
+        }
+        if (this._chars[this._pos] == '[' || this._chars[this._pos] == '{') {
+            YamlValue flow = this._ParseFlow();
+            this._SkipInlineSpacesAndOptionalComment();
+            this._ConsumeRestOfLine();
+            return flow;
+        }
+        if (sequenceItem && this._LineHasMappingColon(this._pos)) {
+            // 续行对齐首键的实际列，短横线后可以有多个空格。
+            return this._ParseBlockValue(this._col - 1, true);
+        }
+        YamlValue tagged = this._TryParseTag(indent);
+        if (tagged != null) return tagged;
+        YamlValue anchored = this._TryParseAnchorOrAlias(indent);
+        if (anchored != null) return anchored;
+        YamlValue block = this._TryParseBlockScalar(indent);
+        if (block != null) return block;
+        YamlValue scalar = this._ParseBlockScalarValue();
+        this._ConsumeRestOfLine();
+        return scalar;
+    }
+
+    private MappingKey _ParseMappingKey(bool flow) {
+        if (this._pos >= this._length) {
+            throw this._Err(flow ? "expected flow mapping key, got EOF" : "expected mapping key, got EOF");
+        }
+        char c = this._chars[this._pos];
+        if (c == '"') {
+            return MappingKey.Literal(this._ParseDoubleQuotedString());
+        }
+        if (c == '\'') {
+            return MappingKey.Literal(this._ParseSingleQuotedString());
+        }
+
+        int start = this._pos;
+        if (flow) { this._ScanFlowKey(); } else { this._ScanBlockKey(); }
+        int end = this._pos;
+        while (!flow && end > start && this._chars[end - 1].IsWhiteSpace()) { end--; }
+        if (end - start == 2 && this._chars[start] == '<' && this._chars[start + 1] == '<') {
+            return MappingKey.Merge;
+        }
+        return MappingKey.Literal(this._src.Substring(start, end - start));
+    }
+
+    private void _ScanBlockKey() {
+        // Plain key: read until ':' (followed by space or EOL) or EOL.
+        int start = this._pos;
+        while (this._pos < this._length) {
+            char ch = this._chars[this._pos];
+            if (ch == ':') {
+                // Mapping key terminator iff next is WS/EOL/EOF.
+                if (this._pos + 1 >= this._length
+                    || this._chars[this._pos + 1] == ' '
+                    || this._chars[this._pos + 1] == '\n'
+                    || this._chars[this._pos + 1] == '\r'
+                    || this._chars[this._pos + 1] == '\t') {
+                    break;
+                }
+            }
+            if (ch == '\n' || ch == '\r') { break; }
+            this._pos = this._pos + 1;
+            this._col = this._col + 1;
+        }
+        if (start == this._pos) {
+            throw this._Err("expected mapping key, got empty");
+        }
+    }
+
+    // ── Block sequence ──────────────────────────────────────────────────
+
+    private YamlValue _ParseBlockSequence(int indent) {
+        YamlValue seq = YamlValue.OfSequence();
+        while (true) {
+            this._SkipBlankLines();
+            if (this._pos >= this._length) { break; }
+            // Doc boundary terminates the sequence (multi-doc support).
+            if (this._IsDocBoundary()) { break; }
+            int lineIndent = this._CurrentLineIndent();
+            if (lineIndent < indent) { break; }
+            if (lineIndent > indent) {
+                throw this._Err("unexpected indent at sequence level (expected "
+                    + indent.ToString() + ", got " + lineIndent.ToString() + ")");
+            }
+            int contentPos = this._pos + indent;
+            if (!this._IsSequenceDash(contentPos)) break;
+            this._pos = contentPos + 1;
+            this._col = indent + 2;
+            this._SkipInlineSpaces();
+            YamlValue item = this._ParseEntryValue(indent, true);
+            seq.Add(item);
+        }
+        return seq;
+    }
+}

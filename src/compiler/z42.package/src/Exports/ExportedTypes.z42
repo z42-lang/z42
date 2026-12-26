@@ -165,6 +165,7 @@ public sealed class ExportedClass {
     public bool             IsAbstract;
     public string[]         ConstructedInterfaces;
     public bool             IsMustDispose;
+    public string           StructLayoutSpec;
     public ExportedClass(string name, bool hasBase, string baseName,
                           ExportedField[] fields, int fieldCount,
                           ExportedMethod[] methods, int methodCount,
@@ -184,6 +185,7 @@ public sealed class ExportedClass {
         this.TypeParamConstraints = null; this.TpConstraintCount = 0;   // add-associated-types PR-1（reconcile 后赋值）
         this.AssocBindingNames = new string[0]; this.AssocBindingTypeNames = new string[0]; this.AssocBindingCount = 0;
         this.IsMustDispose = false;
+        this.StructLayoutSpec = "";
     }
 }
 

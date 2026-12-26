@@ -65,4 +65,4 @@ xtask test stdlib z42.cli       # 本库全部 [Test]
 
 ## 依赖关系
 
-依赖 `z42.core`、`z42.text`（`StringBuilder` 拼接帮助文本）、`z42.io`（`AddOptionWithEnv` 读取环境变量）；纯脚本、零 interop。
+依赖 `z42.core`（通过 `Environment` 读取环境变量）和 `z42.text`（用 `StringBuilder` 拼接帮助文本）。本包为纯脚本实现。

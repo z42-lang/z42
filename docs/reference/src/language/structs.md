@@ -182,6 +182,12 @@ void Main() {
 struct 的 `:` 后只能写接口。显式声明类基类型、继承一个 struct，或显式继承
 `Std.ValueType` 都会报 `E0504`。
 
+## 内存布局
+
+`struct` 默认采用 `LayoutKind.Sequential`：实例字段（含自动属性后备存储）按声明顺序排布，遵循各自的自然对齐并在末尾补齐到整体对齐的整数倍。
+
+可通过 `[StructLayout]` 切换为紧凑重排（`Auto`）、C 联合体（`CUnion`）或显式字节偏移（`Explicit` + `[FieldOffset(n)]`），并指定 `Pack`、`Align`、`Size`。含有重叠字段（`CUnion` 或字段区间相交的 `Explicit`）的 `struct` 仅允许非托管值字段，其默认 `ValueType.Equals` 与 `GetHashCode` 按底层字节载荷整体比较与哈希。完整规则与诊断码见[自定义 Attribute 与反射](attributes.md#控制内存布局structlayout-与-fieldoffset)。
+
 ## 限制与已知缺口
 
 ### 泛型 struct 不能用更深一层的自己

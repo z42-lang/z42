@@ -24,6 +24,26 @@ byte[] _mkPayloadN(int n) {
 }
 
 [Benchmark]
+void hex_into_buffer(Bencher b) {
+    var input = _mkPayload();
+    byte[] dest = new byte[Hex.GetEncodedLength(input.Length)];
+    b.iter(() => {
+        Assert.Equal(dest.Length, Hex.Encode(input, dest, 0));
+        GC.KeepAlive(dest);
+    });
+}
+
+[Benchmark]
+void base64_into_buffer(Bencher b) {
+    var input = _mkPayload();
+    byte[] dest = new byte[Base64.GetEncodedLength(input.Length)];
+    b.iter(() => {
+        Assert.Equal(dest.Length, Base64.Encode(input, dest, 0));
+        GC.KeepAlive(dest);
+    });
+}
+
+[Benchmark]
 void bench_base64_roundtrip_4k(Bencher b) {
     byte[] data = _mkPayloadN(4096);
     b.iter(() => {

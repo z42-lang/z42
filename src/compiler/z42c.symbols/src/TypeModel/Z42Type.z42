@@ -4,6 +4,7 @@
 // Z42ClassType 的 Fields/Methods（StrMap 符号）待 1A-2/1A-3（符号就绪后回填）。
 
 namespace Z42.Symbols;
+using Z42.Core;
 using Z42.IR;
 using Z42.Syntax;   // TypeExpr（Z42InterfaceType.BaseRefs 存父接口的声明形态）
 
@@ -204,6 +205,13 @@ public sealed class Z42ClassType : Z42Type {
     // Generic base template bound in the declaring compilation unit.
     public Z42InstantiatedType BoundBaseInstance;
     public bool IsMustDispose;
+    // `[StructLayout]` 内存布局配置（struct 默认 Sequential=0，AST/导入 class 默认 Auto=3）。
+    public bool HasExplicitStructLayout;
+    public int  LayoutKind;
+    public int  LayoutPack;
+    public int  LayoutAlign;
+    public int  LayoutSize;
+    public Span LayoutSpan;
     // add-associated-types PR-3：登记一条关联类型绑定（`type Item = int;`）。
     public void AddAssocBinding(string name, string typeName) {
         if (this.AssocBindingCount == this.AssocBindingNames.Length) {
@@ -254,6 +262,9 @@ public sealed class Z42ClassType : Z42Type {
         this.Visibility = "public";
         this.IsDeprecated = false; this.DeprecationMsg = "";
         this.IsMustDispose = false;
+        this.HasExplicitStructLayout = false;
+        this.LayoutKind = 0; this.LayoutPack = 0; this.LayoutAlign = 0; this.LayoutSize = 0;
+        this.LayoutSpan = null;
     }
 
     // unify-value-types Phase 1 阶段 3（消灭 Z42PrimType）：内建基元/string/object 的**轻量合成**

@@ -9,6 +9,29 @@ using Std.Encoding;
 using Std.Harness;
 
 [Test]
+void tar_name_fits_exactly_or_fails_before_output() {
+    string name = "".PadRight(100, 'a');
+    TarEntry[] entries = new TarEntry[] {
+        new TarEntry(name.Substring(0, 99), new byte[0], 0x1A4),
+        new TarEntry(name, new byte[0], 0x1A4)
+    };
+    TarEntry[] back = Tar.Read(Tar.Write(entries));
+    Assert.Equal(entries[0].Name, back[0].Name);
+    Assert.Equal(name, back[1].Name);
+    foreach (string invalid in new string[] { name + "b", "中文", "a\0b" }) {
+        entries[1].Name = invalid;
+        bool rejected = false;
+        try { Tar.Write(entries); } catch (ArchiveException e) { rejected = true; }
+        Assert.True(rejected);
+        using var dest = new MemoryStream();
+        rejected = false;
+        try { Tar.WriteStream(entries, dest); } catch (ArchiveException e) { rejected = true; }
+        Assert.True(rejected);
+        Assert.Equal(0L, dest.Length());
+    }
+}
+
+[Test]
 void test_write_stream_byte_identical_to_write() {
     // The streaming variant must produce exactly the same archive
     // bytes as Tar.Write for the same entries — different code paths,

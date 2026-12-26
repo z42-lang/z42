@@ -606,6 +606,12 @@ private static string _fqTrimTypeArgs(string fq) {
                 fsym.IsDeprecated = fd.IsDeprecated; fsym.DeprecationMsg = fd.DeprecationMsg;
                 fsym.IsNullable = fd.IsNullable;
                 fsym.IsReadonly = fd.IsReadonly;
+                int expOff = 0;
+                if (!fd.IsStatic && cl.StructLayoutSpec != ""
+                    && HandlerRegistry.LookupExplicitOffsetInSpec(cl.StructLayoutSpec, fd.Name, ref expOff)) {
+                    fsym.HasExplicitOffset = true;
+                    fsym.ExplicitOffset = expOff;
+                }
                 ct.Fields.Put(fd.Name, fsym);
                 if (!fd.IsStatic) {
                     Z42Type storage = fsym.FieldType;

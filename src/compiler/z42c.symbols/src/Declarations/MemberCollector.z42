@@ -245,6 +245,17 @@ public sealed class MemberCollector {
         return 0;
     }
 
+    private static void _applyFieldDeclDirectives(Decl rawMem, FieldDecl fd, FieldSymbol fsym) {
+        fsym.DeclSpan = fd.Span;
+        if (HandlerRegistry.HasDeprecated(rawMem)) {
+            fsym.IsDeprecated = true; fsym.DeprecationMsg = HandlerRegistry.DeprecatedMsg(rawMem);
+        }
+        int foff = 0; Span fsp = null;
+        if (!fsym.IsStatic && HandlerRegistry.TryReadFieldOffset(rawMem, ref foff, ref fsp)) {
+            fsym.HasExplicitOffset = true; fsym.ExplicitOffset = foff;
+        }
+    }
+
     [Suppress("style.fnLinesHard", "153 body lines；拆分见 code-organization.md")]
     private void _fillClass(SymbolTable table, ClassDecl c) {
         // 本 CU 声明的这个类（`table` 已是 `WithScopeOf(cu)` 视图）：arity-mangle 键与对象都按本命名空间的 FQN 取。
@@ -318,7 +329,7 @@ public sealed class MemberCollector {
                 fsym.IsNullable = (fd.Type is NullableType);   // define-null-check-marks：`string? X;` → 读出即受检
                 fsym.IsReadonly = Mod.Has(fd.ModFlags, Mod.Readonly);   // add-readonly-fields-opt：本地字段 readonly → 优化提示
                 if (fconst) { this._collectConstField(fd, fsym, c.Name, classConstEnv); }   // add-const-keyword：求值 + 登记 ConstVal + 诊断
-                if (HandlerRegistry.HasDeprecated(c.Members[j])) { fsym.IsDeprecated = true; fsym.DeprecationMsg = HandlerRegistry.DeprecatedMsg(c.Members[j]); }   // add-deprecated-directive：本地字段级
+                MemberCollector._applyFieldDeclDirectives(c.Members[j], fd, fsym);
                 ct.Fields.Put(fd.Name, fsym);
 
                 // G18：实例字段记有序元数据（声明序 + TSIG 规范拼写）供 TSIG 继承字段展开；static 不入（C# 不继承合并 static）。
@@ -334,7 +345,7 @@ public sealed class MemberCollector {
                 MustDisposeCheck.CheckDisallowedSlot(this._sc.Diags, table, pft, "property", pd.Name, pd.Type.Span);
                 bool pfstatic = Mod.Has(pd.ModFlags, Mod.Static);
                 FieldSymbol pfsym = new FieldSymbol(pd.Name, this._sc._vis(pd.ModFlags, "private"), pft, pfstatic, c.Name);
-                pfsym.IsNullable = (pd.Type is NullableType);   // define-null-check-marks：属性同理（D4 的第一条理由正是属性会被读两次）
+                pfsym.IsNullable = (pd.Type is NullableType); pfsym.DeclSpan = pd.Span;   // define-null-check-marks：属性同理（D4 的第一条理由正是属性会被读两次）
                 ct.Fields.Put(pd.Name, pfsym);
                 pfsym.IsProp = true;
                 pfsym.PropBackingName = FieldSymbol.BackingNameFor(pd);

@@ -1,4 +1,4 @@
-//! 确定性伪随机数：给同一个 seed 得到同一串数。
+//! 固定种子、流编号和调用顺序可以重现同一串伪随机数。
 //!
 //! 适合测试 fixture、模拟、洗牌、临时 ID、UI 抖动。
 //!
@@ -15,8 +15,8 @@
 //!
 //! @warning **不是 CSPRNG。** 输出可预测——观察到少量输出即可反推内部状态。session token、CSRF nonce、
 //! 密钥、盐、密码等任何「不可预测性」有安全含义的场景，一律用 [`Std.Crypto.SecureRandom`]。
-//! @warning **非线程安全。** 一个 `Random` 实例不能被多个线程共用。多线程请每线程一个实例，并用不同的
-//! `streamId` 保证序列互不重叠。
+//! @warning **非线程安全。** 每个线程应使用自己的实例。需要区分流时，请选用不同的奇数 `streamId`。
+//! 不同流的输出值仍可能相同。
 namespace Std.Random;
 using Std.Time;
 
@@ -28,7 +28,7 @@ public class Random {
     // 保证 `Random(seed)` 与旧代码产生同一序列。
     private long _inc;
 
-    /// 用墙钟时间作 seed。每次运行结果不同，**不可复现**。
+    /// 使用当前墙钟毫秒数作为种子。同一毫秒创建的实例会产生相同序列。
     public Random() {
         // wall-clock seed — 同 C# new Random() default behaviour。
         long ms = DateTime.UtcNow().UnixMs();
@@ -40,10 +40,10 @@ public class Random {
         this.Init(seed, 1442695040888963407 | 1);
     }
 
-    /// 固定 seed 并选一条独立的流。
+    /// 用指定的种子和流编号初始化生成器。
     ///
-    /// seed 相同、`streamId` 不同的两个实例，产生的序列互不重叠。
-    /// @param streamId 内部取 `streamId | 1` 作为 PCG 增量
+    /// 编号的最低位会置为 1。例如，种子相同时，编号 8 和 9 产生相同序列。
+    /// @param streamId 流编号，取 `streamId | 1` 作为 PCG 增量。
     public Random(long seed, long streamId) {
         this.Init(seed, streamId | 1);
     }

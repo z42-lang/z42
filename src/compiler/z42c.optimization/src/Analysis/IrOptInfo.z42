@@ -16,6 +16,9 @@ using Z42.IR;
 
 public sealed class IrOptInfo {
 
+    // Physical parameters include the implicit struct result slot after logical arguments (MethodFlags bit3 = sret).
+    public static int FixedParamCount(IrFunction f) { return (f.MethodFlags & 8) != 0 ? f.ParamCount + 1 : f.ParamCount; }
+
     // ── const-fold 支持 ─────────────────────────────────────────────────────────────
     // 整数常量值：ConstI64Instr → _parseIntLit(Text)（canonical，与 ZbcWriter 编码同一解析）。
     public static bool IsConstI64(IrInstr ins) { return ins is ConstI64Instr; }
@@ -183,11 +186,11 @@ public sealed class IrOptInfo {
         if (ins is FieldGetInstr) {
             FieldGetInstr fg = ins as FieldGetInstr;
             if (Opt.Has(optSet, Opt.Cse) && fg.IsArrayLength
-                && IrOptInfo._dstOk(fg.Dst, defs) && IrOptInfo._stableR(fg.Obj, defs, paramCount)) {
+                && IrOptInfo._dstOk(fg.Dst, defs, paramCount) && IrOptInfo._stableR(fg.Obj, defs, paramCount)) {
                 return "alen|" + fg.Obj.Id.ToString();
             }
             if (Opt.Has(optSet, Opt.ReadonlyLoad) && fg.Readonly
-                && IrOptInfo._dstOk(fg.Dst, defs) && IrOptInfo._stableR(fg.Obj, defs, paramCount)) {
+                && IrOptInfo._dstOk(fg.Dst, defs, paramCount) && IrOptInfo._stableR(fg.Obj, defs, paramCount)) {
                 return "fget|" + fg.Obj.Id.ToString() + "|" + fg.Field;
             }
             return null;
@@ -197,7 +200,7 @@ public sealed class IrOptInfo {
         if (ins is CallInstr) {
             CallInstr c = ins as CallInstr;
             if (Opt.Has(optSet, Opt.PureCall) && pureTable != null && pureTable.IsPure(c.Func)
-                && IrOptInfo._dstOk(c.Dst, defs) && IrOptInfo._argsStable(c.Args, c.ArgCount, defs, paramCount)) {
+                && IrOptInfo._dstOk(c.Dst, defs, paramCount) && IrOptInfo._argsStable(c.Args, c.ArgCount, defs, paramCount)) {
                 return "call|" + c.Func + IrOptInfo._argIds(c.Args, c.ArgCount);
             }
             return null;
@@ -205,11 +208,11 @@ public sealed class IrOptInfo {
         if (!Opt.Has(optSet, Opt.Cse)) { return null; }   // 以下 arith / const value-number 仅 Cse 位控
         if (ins is ConstI64Instr) {
             ConstI64Instr ci = ins as ConstI64Instr;
-            return IrOptInfo._dstOk(ci.Dst, defs) ? ("ci|" + IrOptInfo.ConstI64Val(ci).ToString() + "|t" + ci.Dst.Type.ToString()) : null;
+            return IrOptInfo._dstOk(ci.Dst, defs, paramCount) ? ("ci|" + IrOptInfo.ConstI64Val(ci).ToString() + "|t" + ci.Dst.Type.ToString()) : null;
         }
         if (ins is ConstBoolInstr) {
             ConstBoolInstr cb = ins as ConstBoolInstr;
-            return IrOptInfo._dstOk(cb.Dst, defs) ? ("cb|" + (cb.Value ? "1" : "0") + "|t" + cb.Dst.Type.ToString()) : null;
+            return IrOptInfo._dstOk(cb.Dst, defs, paramCount) ? ("cb|" + (cb.Value ? "1" : "0") + "|t" + cb.Dst.Type.ToString()) : null;
         }
         string op = IrOptInfo._cseOpName(ins);
         if (op == null) { return null; }
@@ -258,16 +261,16 @@ public sealed class IrOptInfo {
     }
 
     private static string _binKey(string op, TypedReg dst, TypedReg a, TypedReg b, int[] defs, int pc) {
-        if (!IrOptInfo._dstOk(dst, defs)) { return null; }
+        if (!IrOptInfo._dstOk(dst, defs, pc)) { return null; }
         if (!IrOptInfo._stableR(a, defs, pc) || !IrOptInfo._stableR(b, defs, pc)) { return null; }
         return op + "|t" + dst.Type.ToString() + "|" + a.Id.ToString() + "|" + b.Id.ToString();
     }
     private static string _unKey(string op, TypedReg dst, TypedReg s, int[] defs, int pc) {
-        if (!IrOptInfo._dstOk(dst, defs)) { return null; }
+        if (!IrOptInfo._dstOk(dst, defs, pc)) { return null; }
         if (!IrOptInfo._stableR(s, defs, pc)) { return null; }
         return op + "|t" + dst.Type.ToString() + "|" + s.Id.ToString();
     }
-    private static bool _dstOk(TypedReg d, int[] defs) { return d.Id >= 0 && d.Id < defs.Length && defs[d.Id] == 1; }
+    private static bool _dstOk(TypedReg d, int[] defs, int pc) { return d.Id >= pc && d.Id < defs.Length && defs[d.Id] == 1; }
     private static bool _stableR(TypedReg r, int[] defs, int pc) {
         int id = r.Id;
         if (id < 0 || id >= defs.Length) { return false; }

@@ -68,12 +68,13 @@ pub(crate) const MIN_NURSERY: u64 = 4 * 1024 * 1024;
 /// Largest nursery the budget may ask for — the historical default.
 pub(crate) const MAX_NURSERY: u64 = 64 * 1024 * 1024;
 
-/// When a minor sees <=5% survival of normal/small objects (`bpe <= 1 KiB`) on a small live heap
-/// (`used <= 8 MiB`), cap adaptive nursery growth at 16 MiB so churn workloads do not balloon RSS
-/// up to 64 MiB while preserving full throughput for large-live-set compilers (`z42c`) and
-/// oversize-buffer streaming (`bpe > 1 KiB`).
-const LOW_SURVIVAL_NURSERY_CAP: u64 = 16 * 1024 * 1024;
-const LOW_SURVIVAL_MAX_BPE: u64 = 1024;
+/// When a minor sees <=2% survival of objects up to 64 KiB/entry on a small live heap
+/// (`used <= 2 MiB`), cap adaptive nursery growth at 8 MiB so single-threaded churn workloads
+/// (`list_append`, `object_create`, `json.parse`, `json.stringify`) stay compact in RSS while
+/// preserving full throughput and scaling for multi-threaded workloads, large-live-set compilers
+/// (`z42c`), and >64 KiB streaming buffers.
+const LOW_SURVIVAL_NURSERY_CAP: u64 = 8 * 1024 * 1024;
+const LOW_SURVIVAL_MAX_BPE: u64 = 64 * 1024;
 const LOW_SURVIVAL_MAX_LIVE_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Where the nursery may move: `[MIN_NURSERY, MAX_NURSERY]`, entry-capped by the heap

@@ -141,3 +141,65 @@ void test_copy_prop_use_does_not_cross_u64_domain() {
     Assert.Equal(rU64.Id, gt.A.Id);
 }
 
+[Test]
+void test_dead_branch_does_not_fold_parameter_overwritten_once_with_const_bool() {
+    TypedReg pSeen = new TypedReg(0, IrType.Bool);
+    TypedReg rTmp  = new TypedReg(1, IrType.Bool);
+    TypedReg rRet0 = new TypedReg(2, IrType.I32);
+    TypedReg rRet1 = new TypedReg(3, IrType.I32);
+
+    IrBlock entry = new IrBlock("entry", new IrInstr[0], 0, new BrCondTerm(pSeen, "dup", "first"), true);
+    IrBlock dup = new IrBlock("dup", new IrInstr[] { new ConstI64Instr(rRet1, "1") }, 1, new RetTerm(true, rRet1), true);
+    IrBlock first = new IrBlock("first", new IrInstr[] {
+        new ConstBoolInstr(rTmp, true),
+        new CopyInstr(pSeen, rTmp),
+        new ConstI64Instr(rRet0, "0")
+    }, 3, new RetTerm(true, rRet0), true);
+
+    IrFunction f = new IrFunction("check_seen", 1, "int", true,
+        new IrBlock[] { entry, dup, first }, 3, 4, "Interp",
+        new string[0], 0, new int[0], 0, new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
+    var m = new IrModule("param_bool_test", new string[] { "" }, 1, new IrClassDesc[0], 0, new IrFunction[] { f }, 1);
+    IrOptPipeline.Run(m, Opt.All);
+
+    // Entry condition reads incoming parameter pSeen; overwriting pSeen = true in 'first' must NOT fold entry's BrCondTerm.
+    Assert.Equal(3, f.BlockCount);
+    Assert.True(f.Blocks[0].Term is BrCondTerm);
+}
+
+[Test]
+void test_cse_does_not_eliminate_or_backpropagate_parameter_overwritten_with_const() {
+    TypedReg pVal = new TypedReg(0, IrType.I32);
+    TypedReg rOne = new TypedReg(1, IrType.I32);
+    TypedReg rSum = new TypedReg(2, IrType.I32);
+    TypedReg rTmp = new TypedReg(3, IrType.I32);
+
+    IrInstr[] ins = new IrInstr[] {
+        new ConstI64Instr(rOne, "1"),
+        new AddInstr(rSum, pVal, rOne),
+        new ConstI64Instr(rTmp, "1"),
+        new CopyInstr(pVal, rTmp)
+    };
+    IrBlock blk = new IrBlock("entry", ins, ins.Length, new RetTerm(true, rSum), true);
+    IrFunction f = new IrFunction("writeback_param", 1, "int", true,
+        new IrBlock[] { blk }, 1, 4, "Interp",
+        new string[0], 0, new int[0], 0, new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
+    var m = new IrModule("param_cse_test", new string[] { "" }, 1, new IrClassDesc[0], 0, new IrFunction[] { f }, 1);
+    IrOptPipeline.Run(m, Opt.All);
+
+    // AddInstr must still read incoming pVal (reg 0), and pVal writeback assignment must remain alive.
+    bool sawAddReadingParam = false;
+    bool sawParamWrite = false;
+    for (int i = 0; i < f.Blocks[0].InstrCount; i++) {
+        IrInstr cur = f.Blocks[0].Instrs[i];
+        if (cur is AddInstr) {
+            AddInstr add = cur as AddInstr;
+            if (add.A.Id == 0 || add.B.Id == 0) { sawAddReadingParam = true; }
+        }
+        if (IrOptInfo.DstId(cur) == 0) { sawParamWrite = true; }
+    }
+    Assert.True(sawAddReadingParam);
+    Assert.True(sawParamWrite);
+}
+
+

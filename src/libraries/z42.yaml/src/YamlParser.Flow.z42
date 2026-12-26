@@ -1,0 +1,138 @@
+namespace Std.Yaml;
+
+/// 解析方括号或花括号包围的流式集合。
+public sealed partial class YamlParser {
+    // ── Flow style ───────────────────────────────────────────────────────
+
+    private YamlValue _ParseFlow() {
+        // Depth guard for the flow funnel (nested `[`/`{` recurse through here).
+        this._depth = this._depth + 1;
+        if (this._depth > 256) {
+            this._depth = this._depth - 1;
+            throw this._Err("nesting too deep (max 256)");
+        }
+        try {
+            char c = this._chars[this._pos];
+            if (c == '[') { return this._ParseFlowSequence(); }
+            if (c == '{') { return this._ParseFlowMapping(); }
+            throw this._Err("expected '[' or '{', got '" + c.ToString() + "'");
+        } finally {
+            this._depth = this._depth - 1;
+        }
+    }
+
+    private YamlValue _ParseFlowSequence() {
+        this._Advance();  // consume '['
+        YamlValue seq = YamlValue.OfSequence();
+        this._SkipFlowWS();
+        if (this._pos < this._length && this._chars[this._pos] == ']') {
+            this._Advance();
+            return seq;
+        }
+        while (true) {
+            YamlValue v = this._ParseFlowValue();
+            seq.Add(v);
+            this._SkipFlowWS();
+            if (this._pos >= this._length) {
+                throw this._Err("unterminated flow sequence (missing ']')");
+            }
+            char ch = this._chars[this._pos];
+            if (ch == ',') {
+                this._Advance();
+                this._SkipFlowWS();
+                continue;
+            }
+            if (ch == ']') {
+                this._Advance();
+                return seq;
+            }
+            throw this._Err("expected ',' or ']' in flow sequence, got '" + ch.ToString() + "'");
+        }
+        return seq;  // unreachable
+    }
+
+    private YamlValue _ParseFlowMapping() {
+        this._Advance();  // consume '{'
+        YamlValue m = YamlValue.OfMapping();
+        this._SkipFlowWS();
+        if (this._pos < this._length && this._chars[this._pos] == '}') {
+            this._Advance();
+            return m;
+        }
+        // Save outer merged-key table; restore on every return path
+        // (mirrors _ParseBlockMapping).
+        string[] savedMergedKeys = this._mergedKeys;
+        int      savedMergedCount = this._mergedCount;
+        this._mergedKeys = null;
+        this._mergedCount = 0;
+        YamlValue result = this._ParseFlowMappingBody(m);
+        this._mergedKeys  = savedMergedKeys;
+        this._mergedCount = savedMergedCount;
+        return result;
+    }
+
+    private YamlValue _ParseFlowMappingBody(YamlValue m) {
+        while (true) {
+            this._ParseMappingEntry(m, 0, true);
+            this._SkipFlowWS();
+            if (this._pos >= this._length) {
+                throw this._Err("unterminated flow mapping (missing '}')");
+            }
+            char ch = this._chars[this._pos];
+            if (ch == ',') {
+                this._Advance();
+                this._SkipFlowWS();
+                continue;
+            }
+            if (ch == '}') {
+                this._Advance();
+                return m;
+            }
+            throw this._Err("expected ',' or '}' in flow mapping, got '" + ch.ToString() + "'");
+        }
+        return m;  // unreachable
+    }
+
+    private void _ScanFlowKey() {
+        // Plain flow key: until ':' or ',' or '}' or whitespace
+        int start = this._pos;
+        while (this._pos < this._length) {
+            char ch = this._chars[this._pos];
+            if (ch == ':' || ch == ',' || ch == '}' || ch == ']'
+                || ch == '\n' || ch == '\r' || ch == ' ' || ch == '\t') { break; }
+            this._Advance();
+        }
+        if (start == this._pos) {
+            throw this._Err("expected flow mapping key, got empty");
+        }
+    }
+
+    private YamlValue _ParseFlowValue() {
+        if (this._pos >= this._length) {
+            throw this._Err("expected flow value, got EOF");
+        }
+        char c = this._chars[this._pos];
+        if (c == '[' || c == '{') { return this._ParseFlow(); }
+        if (c == '"') { return YamlValue.OfString(this._ParseDoubleQuotedString()); }
+        if (c == '\'') { return YamlValue.OfString(this._ParseSingleQuotedString()); }
+        // Inline `*alias` inside a flow value. Block contexts already resolve aliases
+        // via _TryParseAnchorOrAlias, which also consumes the rest of the line — wrong
+        // for flow contexts where the alias is bounded by `,` / `]` / `}`. Here we parse
+        // the alias by hand and let the surrounding flow parser handle trailing whitespace
+        // via _SkipFlowWS. (`&anchor` declarations in flow context remain a pre-existing
+        // gap; add when there's demand.)
+        if (c == '*') {
+            this._Advance();
+            string name = this._ParseAnchorName();
+            if (name.Length == 0) {
+                throw this._Err("expected anchor name after '*'");
+            }
+            YamlValue target = this._LookupAnchor(name);
+            if (target == null) {
+                throw this._Err("undefined anchor: *" + name);
+            }
+            return target.DeepClone();
+        }
+        return this._ParseScalarLiteral(this._ConsumePlainScalar(true));
+    }
+}

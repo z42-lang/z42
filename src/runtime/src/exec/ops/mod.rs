@@ -31,5 +31,5 @@ pub(crate) use object::struct_leaf::{
 };
 pub use object::OpError;
 pub use stringify::stringify_dispatch;
-pub(crate) use structs::{box_struct_slot, project_inline_struct, snapshot_struct_view};
+pub(crate) use structs::{box_struct_slot, copy_struct_region, project_inline_struct, snapshot_struct_view};
 pub(crate) use structs::adapt_imported_struct;

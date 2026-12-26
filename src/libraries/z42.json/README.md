@@ -22,7 +22,7 @@ JSON RFC 8259 reader / writer + **对象 ↔ JSON serde**（`JsonSerializer`）�
 | `src/JsonValue.z42` | 值类型 + 公开入口（`Parse` / `Stringify` / `StringifyPretty` / `Of*` 工厂 / `Is*` / `As*` / 容器操作） |
 | `src/JsonException.z42` | `JsonException : Std.Exception`，带 1-based line / column |
 | `src/JsonParser.z42` | 内部 recursive-descent parser + tokenizer，含 surrogate-pair 处理 |
-| `src/JsonTokenReader.z42` | 单向词元读取，容器栈校验嵌套，单个标量复用严格解析器 |
+| `src/JsonTokenReader.z42` | 单向读取时复用 UTF-8 缓冲和严格解析器。跳过容器时仍校验内部字符串和键，省去对应的字符串结果与值对象 |
 | `src/JsonTokenWriter.z42` | 单文档词元写入，校验属性和值顺序，固定窗口输出 |
 | `src/JsonWriter.z42` | 可复用 writer 与单次调用的内部缓冲（compact + pretty 两模式） |
 | `src/JsonPath.z42` | `static class JsonPath` — `Select(root, "$.api.users[0].name")` 嵌套访问；支持 `.name` / `[N]` / `["key"]` |

@@ -50,6 +50,22 @@ public sealed class JsonParser {
         this._s1 = null;
     }
 
+    // 仅供 JsonTokenReader 逐个解析标量。输入在下一次读取时会被覆盖，
+    // 不得在此路径使用文档解析器的键缓存或对象形状缓存。
+    internal JsonParser() {}
+
+    internal JsonValue ParseToken(byte[] bytes, int length, bool discard) {
+        this._bytes = bytes;
+        this._len = length;
+        this._pos = 0;
+        if (discard && bytes[0] == 34) {
+            this.ParseStringValue(0, true);
+            return null;
+        }
+        // 数字仍走完整的转换与范围检查，布尔值和 null 复用单例。
+        return this.ParseDocument();
+    }
+
     /// 构建宽松模式解析器：接受 JSON5 风格的 `//` / `/* */` 注释与数组 / 对象尾逗号。
     public static JsonParser Relaxed(string src) {
         JsonParser p = new JsonParser(src);
@@ -267,7 +283,7 @@ public sealed class JsonParser {
         return this.ParseEscapedString(start, p);
     }
 
-    private JsonValue ParseStringValue(int p) {
+    private JsonValue ParseStringValue(int p, bool discard = false) {
         byte[] bs = this._bytes;
         int n = this._len;
         int start = p + 1;
@@ -276,6 +292,7 @@ public sealed class JsonParser {
             byte b = bs[p];
             if (b == 34) {
                 this._pos = p + 1;
+                if (discard) { return null; }
                 int len = p - start;
                 if (len == 0) { return JsonValue._emptyStringSingleton; }
                 if (len == 1) {
@@ -287,7 +304,9 @@ public sealed class JsonParser {
             if (b == 92 || b < 32) { break; }
             p++;
         }
-        JsonValue ev = new JsonValue(); ev._kind = 4; ev._str = this.ParseEscapedString(start, p); return ev;
+        string decoded = this.ParseEscapedString(start, p, discard);
+        if (discard) { return null; }
+        JsonValue ev = new JsonValue(); ev._kind = 4; ev._str = decoded; return ev;
     }
 
     private string ParseString() {
@@ -320,7 +339,7 @@ public sealed class JsonParser {
         return next;
     }
 
-    private string ParseEscapedString(int start, int p) {
+    private string ParseEscapedString(int start, int p, bool discard = false) {
         byte[] bs = this._bytes;
         int n = this._len;
         int prefix = p - start;
@@ -335,7 +354,7 @@ public sealed class JsonParser {
             byte b = bs[p];
             if (b == 34) {
                 this._pos = p + 1;
-                return String.FromUtf8(buf, 0, write);
+                return discard ? "" : String.FromUtf8(buf, 0, write);
             }
             if (b < 32) {
                 this._pos = p;
@@ -371,7 +390,7 @@ public sealed class JsonParser {
         throw this.Err("unterminated string");
     }
 
-    private static int EncodeUtf8(byte[] buf, int w, int cp) {
+    internal static int EncodeUtf8(byte[] buf, int w, int cp) {
         if (cp <= 0x7F) {
             buf[w] = (byte)cp;
             return w + 1;
