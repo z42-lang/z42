@@ -499,6 +499,41 @@ fn merge_and_converge(
     global
 }
 
+#[test]
+fn cyclic_bases_do_not_block_an_independent_chain() {
+    let a = module_with_classes("A", &[("Left", Some("Right"), vec![("x", "int")])]);
+    let b = module_with_classes("B", &[("Right", Some("Left"), vec![("y", "int")])]);
+    let app = module_with_classes("App", &[("Child", Some("Parent"), vec![])]);
+    let dep = module_with_classes("Dep", &[("Parent", None, vec![("value", "int")])]);
+    let mut global = merge_and_converge(vec![a, b, app, dep]);
+    assert_eq!(crate::metadata::types::try_fixup_inheritance(&mut global), 0);
+    assert!(global["Left"].base_unmerged());
+    assert!(global["Right"].base_unmerged());
+    assert!(!global["Child"].base_unmerged());
+    assert_eq!(global["Child"].field_index.get("value"), Some(&0));
+}
+
+#[test]
+fn late_base_replaces_same_width_fields_through_local_descendants() {
+    for own in [vec![("x", "str"), ("y", "i64")], vec![("y", "i64"), ("x", "str")]] {
+        let app = module_with_classes("App", &[
+            ("Mid", Some("Base"), own),
+            ("Leaf", Some("Mid"), vec![]),
+        ]);
+        let dep = module_with_classes("Dep", &[("Base", None, vec![("x", "int")])]);
+        let mut global = merge_and_converge(vec![app, dep]);
+        for name in ["Mid", "Leaf"] {
+            let td = &global[name];
+            assert!(!td.base_unmerged());
+            assert_eq!(td.fields.len(), 2);
+            assert_eq!(td.field_index.get("x"), Some(&0), "{name}");
+            assert_eq!(td.fields[0].type_tag.as_ref(), "int", "{name}");
+            assert_eq!(td.field_index.get("y"), Some(&1), "{name}");
+        }
+        assert_eq!(crate::metadata::types::try_fixup_inheritance(&mut global), 0);
+    }
+}
+
 /// `Leaf : Mid : CrossBase`，Mid / Leaf 同模块、CrossBase 跨包：Mid 的继承切片残缺，Leaf 是从
 /// 它拷来的，所以 Leaf 也必须带旗——否则 ObjNew 拿 Leaf 的急切副本，祖先字段槽全缺、
 /// 祖先构造器的 FieldSet 被静默丢弃。
