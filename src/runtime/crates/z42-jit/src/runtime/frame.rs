@@ -696,6 +696,8 @@ pub(crate) struct ResumeEntry {
     pub ptr: *const u8,
     pub max_reg: usize,
     pub func: FuncHandle,
+    /// Hidden `sret` register index (`param_count`) when the function uses indirect struct return.
+    pub sret_reg: Option<u32>,
     /// Ordered `(resume_block, resume_instr)` table indexed by `site_idx`.
     pub sites: Box<[(u32, u32)]>,
 }
@@ -725,6 +727,30 @@ pub(crate) unsafe fn enter_compiled_resume(
     let resume_fn: JitResumeFn = unsafe { core::mem::transmute(entry.ptr) };
     unsafe { inline_push_frame(rt, ctx, entry.func, &frame.regs) };
     let r = unsafe { resume_fn(frame, ctx, site_idx) };
+    if r == 0 && frame.has_ret == 0 {
+        if let Some(sret_reg) = entry.sret_reg {
+            let idx = sret_reg as usize;
+            if idx < frame.regs.len {
+                let sret_val = unsafe { *frame.regs.ptr.add(idx) };
+                if sret_val.tag == z42_abi::types::value_tag::STRUCT_REF {
+                    let slot_idx = sret_val.payload as u32;
+                    let owner_fid = (sret_val.payload >> 32) as u32;
+                    let mut boxed = AbiValue::NULL;
+                    let st = unsafe {
+                        (rt.services.structs.box_struct_slot)(ctx, slot_idx, owner_fid, &mut boxed)
+                    };
+                    unsafe { inline_pop_frame(rt, ctx) };
+                    return if st == z42_abi::component::ComponentStatus::OK {
+                        NativeOutcome::Returned(Some(boxed))
+                    } else {
+                        NativeOutcome::InternalError
+                    };
+                }
+            }
+            unsafe { inline_pop_frame(rt, ctx) };
+            return NativeOutcome::InternalError;
+        }
+    }
     unsafe { inline_pop_frame(rt, ctx) };
     if r == 0 {
         NativeOutcome::Returned(JitFrame::take_ret(frame))

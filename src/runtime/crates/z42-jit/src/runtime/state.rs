@@ -567,11 +567,12 @@ impl JitRuntime {
             }
             let t0 = std::time::Instant::now();
             match compile_resume_under_lock(&self.services, self.module, ctx, func, &mut guard) {
-                Ok((code_ptr, sites)) => {
+                Ok((code_ptr, sites, sret_reg)) => {
                     let entry = ResumeEntry {
                         ptr: code_ptr,
                         max_reg: info.max_reg as usize,
                         func,
+                        sret_reg,
                         sites,
                     };
                     let _ = slot.resume_entry.set(entry);
@@ -753,7 +754,7 @@ fn compile_resume_under_lock(
     ctx: ThreadHandle,
     func: FuncHandle,
     compiler: &mut LazyCompiler,
-) -> Result<(*const u8, Box<[(u32, u32)]>), String> {
+) -> Result<(*const u8, Box<[(u32, u32)]>, Option<u32>), String> {
     let mut lowered = AbiLoweredIr {
         handle: core::ptr::null_mut(),
         ir: IrFunction::EMPTY,
@@ -762,7 +763,14 @@ fn compile_resume_under_lock(
     if st != ComponentStatus::OK {
         return Err(format!("lower_for_jit failed: status {}", st.0));
     }
-    let res = compiler.compile_resume_fn(&lowered.ir);
+    let sret_reg = if (lowered.ir.method_flags & z42_rs::engine::ir::IR_METHOD_FLAG_SRET) != 0 {
+        Some(lowered.ir.param_count)
+    } else {
+        None
+    };
+    let res = compiler
+        .compile_resume_fn(&lowered.ir)
+        .map(|(ptr, sites)| (ptr, sites, sret_reg));
     if !lowered.handle.is_null() {
         unsafe { (services.dispatch.drop_lowered_ir)(lowered.handle) };
     }

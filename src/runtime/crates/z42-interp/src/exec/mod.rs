@@ -133,22 +133,11 @@ pub(crate) unsafe fn resume_entry(
                 entry_instr,
             )
         }
-    } else if entry_instr == 0 {
-        if let Some(program) = plan.program() {
-            unsafe { program.execute(engine, thread, module, plan, &mut frame, entry_block) }
-        } else {
-            unsafe {
-                execute_blocks::<false>(
-                    engine,
-                    thread,
-                    module,
-                    plan,
-                    &mut frame,
-                    entry_block,
-                    0,
-                )
-            }
-        }
+    } else if let Some((program, entry_pc)) = plan
+        .program()
+        .and_then(|p| p.pc_for(entry_block, entry_instr, ir).map(|pc| (p, pc)))
+    {
+        unsafe { program.execute_at(engine, thread, module, plan, &mut frame, entry_pc) }
     } else {
         unsafe {
             execute_blocks::<false>(

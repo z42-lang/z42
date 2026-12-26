@@ -135,22 +135,15 @@ pub(crate) fn translate_function(
         }
     }
 
-    let mut resume_sites: Vec<(u32, u32)> = Vec::new();
-    if entry_mode == EntryMode::AsyncResume {
-        for (bi, block) in blocks.iter().enumerate() {
-            let start = block.insns_start as usize;
-            let end = start.saturating_add(block.insns_len as usize).min(insns.len());
-            let slice = &insns[start..end];
-            for (local_i, instr) in slice.iter().enumerate() {
-                if is_resume_site(instr, slice.get(local_i + 1), aux_sites) {
-                    resume_sites.push((bi as u32, (local_i + 1) as u32));
-                }
-            }
-        }
-        if resume_sites.is_empty() {
+    let (resume_sites, suspend_site_count) = if entry_mode == EntryMode::AsyncResume {
+        let (sites, suspend_count) = control::collect_resume_sites(blocks, insns, aux_sites, exceptions);
+        if sites.is_empty() {
             return Err(format!("JIT: async resume for `{func_name}` has zero suspend sites"));
         }
-    }
+        (sites, suspend_count)
+    } else {
+        (Vec::new(), 0)
+    };
 
     let barrier = if !func.barrier_mode_ptr.is_null() && !func.barrier_promo_ptr.is_null() {
         Some((func.barrier_mode_ptr, func.barrier_promo_ptr))
@@ -175,7 +168,7 @@ pub(crate) fn translate_function(
     let cl_blocks: Vec<cranelift_codegen::ir::Block> =
         (0..blocks.len()).map(|_| builder.create_block()).collect();
     let resume_after_blocks: Vec<cranelift_codegen::ir::Block> =
-        (0..resume_sites.len()).map(|_| builder.create_block()).collect();
+        (0..suspend_site_count).map(|_| builder.create_block()).collect();
 
     let entry_blk = match entry_mode {
         EntryMode::Normal => cl_blocks[0],
@@ -828,19 +821,13 @@ pub(crate) fn translate_function(
         }
         EntryMode::AsyncResume => {
             if let Some(site_val) = site_idx_val {
-                if resume_after_blocks.len() == 1 {
-                    builder.ins().jump(resume_after_blocks[0], &[]);
-                } else {
-                    let default_blk = builder.create_block();
-                    let mut switch = cranelift_frontend::Switch::new();
-                    for (idx, &target_blk) in resume_after_blocks.iter().enumerate() {
-                        switch.set_entry(idx as u128, target_blk);
-                    }
-                    switch.emit(&mut builder, site_val, default_blk);
-                    builder.switch_to_block(default_blk);
-                    let four = builder.ins().iconst(types::I8, 4);
-                    builder.ins().return_(&[four]);
-                }
+                control::emit_async_resume_dispatch(
+                    &mut builder,
+                    site_val,
+                    &resume_sites,
+                    &resume_after_blocks,
+                    &cl_blocks,
+                );
             }
         }
     }
