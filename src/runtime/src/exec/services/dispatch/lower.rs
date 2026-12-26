@@ -158,7 +158,7 @@ pub(super) unsafe extern "C" fn prepare_jit_unit(
     }
     let forward = crate::exec::forward::forward_of(ctx, module, func).unwrap_or(UNRESOLVED);
     let has_direct_field_reader = crate::exec::forward::direct_reader_site(func).is_some();
-    let max_reg = (func.reg_file_len() as usize).saturating_sub(1) as u32;
+    let max_reg = (func.body().reg_file_len() as usize).saturating_sub(1) as u32;
     *out_info = AbiJitFuncInfo {
         max_reg,
         param_count: func.param_count as u32,
@@ -189,7 +189,7 @@ pub(super) unsafe extern "C" fn lower_for_jit(
     let Some(out_lowered) = (unsafe { out_lowered.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
-    let max_r = (func.reg_file_len() as usize).saturating_sub(1);
+    let max_r = (func.body().reg_file_len() as usize).saturating_sub(1);
     let core_id = ctx.core().id();
     // Reuse an already-cached baseline `IrFunction` if the interpreter ran this function
     // before tier-up; do NOT populate `lowered_ir` for JIT-only functions so their lowering

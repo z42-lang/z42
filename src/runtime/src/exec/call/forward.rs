@@ -114,7 +114,7 @@ pub(crate) fn integer_leaf(func: &Function) -> Option<IntegerLeaf> {
     if matches!(op, ForwardShape::Identity | ForwardShape::EqI64) {
         return Some(IntegerLeaf { literal: 0, op });
     }
-    let Some((_, val)) = func.blocks[0].instructions.first().and_then(const_int_insn) else {
+    let Some((_, val)) = func.body().blocks[0].instructions.first().and_then(const_int_insn) else {
         unreachable!("cached integer leaf changed")
     };
     Some(IntegerLeaf { literal: val, op })
@@ -134,15 +134,16 @@ fn forward_shape(func: &Function) -> ForwardShape {
 fn integer_shape(func: &Function) -> Option<ForwardShape> {
     use crate::zpkg::ir::reg_type::IrType;
     use crate::zpkg::ir::{METHOD_FLAG_NO_INLINING, METHOD_FLAG_NO_OPTIMIZATION, METHOD_FLAG_SRET};
-    if func.is_static
-        || func.params_from != 0xff
-        || func.method_flags & (METHOD_FLAG_NO_INLINING | METHOD_FLAG_NO_OPTIMIZATION | METHOD_FLAG_SRET) != 0
-        || !func.type_params().is_empty()
-        || !func.exception_table().is_empty()
+    let ir = func.body();
+    if ir.is_static
+        || ir.params_from != 0xff
+        || ir.method_flags & (METHOD_FLAG_NO_INLINING | METHOD_FLAG_NO_OPTIMIZATION | METHOD_FLAG_SRET) != 0
+        || !ir.type_params().is_empty()
+        || !ir.exception_table().is_empty()
     {
         return None;
     }
-    let [block] = func.blocks.as_slice() else { return None };
+    let [block] = ir.blocks.as_slice() else { return None };
     let Terminator::Ret { reg: Some(ret) } = block.terminator else { return None };
     match (func.param_count, block.instructions.as_slice()) {
         (1, []) => (ret == 0).then_some(ForwardShape::Identity),
@@ -227,7 +228,7 @@ pub fn try_field_read_cached(
     if forward_shape(func) != ForwardShape::FieldReader {
         return None;
     }
-    let Instruction::FieldGet(insn) = &func.blocks[0].instructions[0] else {
+    let Instruction::FieldGet(insn) = &func.body().blocks[0].instructions[0] else {
         unreachable!("cached field-reader shape changed")
     };
     let ic = func.resolved.get().and_then(|tokens| {
@@ -254,13 +255,14 @@ pub fn direct_reader_site(func: &Function) -> Option<&crate::metadata::dispatch:
 
 fn is_field_reader(func: &Function) -> bool {
     use crate::zpkg::ir::{METHOD_FLAG_NO_INLINING, METHOD_FLAG_SRET};
-    if func.is_static || func.param_count != 1
-        || func.method_flags & (METHOD_FLAG_NO_INLINING | METHOD_FLAG_SRET) != 0
-        || !func.type_params().is_empty() || !func.exception_table().is_empty()
+    let ir = func.body();
+    if ir.is_static || ir.param_count != 1
+        || ir.method_flags & (METHOD_FLAG_NO_INLINING | METHOD_FLAG_SRET) != 0
+        || !ir.type_params().is_empty() || !ir.exception_table().is_empty()
     {
         return false;
     }
-    let [block] = func.blocks.as_slice() else { return false };
+    let [block] = ir.blocks.as_slice() else { return false };
     let [Instruction::FieldGet(insn)] = block.instructions.as_slice() else { return false };
     insn.obj == 0 && matches!(block.terminator, Terminator::Ret { reg: Some(r) } if r == insn.dst)
 }
@@ -269,10 +271,11 @@ fn is_field_reader(func: &Function) -> bool {
 /// `%d = builtin __x(%0, …, %{n-1}); ret %d` (or `ret` void) over all of its
 /// parameters in order, with no exception table and no generic parameters.
 pub fn builtin_forward(func: &Function, builtins: &crate::metadata::builtin_catalog::BuiltinCatalog) -> Option<u32> {
-    if func.blocks.len() != 1 || !func.exception_table().is_empty() || !func.type_params().is_empty() {
+    let ir = func.body();
+    if ir.blocks.len() != 1 || !ir.exception_table().is_empty() || !ir.type_params().is_empty() {
         return None;
     }
-    let block = &func.blocks[0];
+    let block = &ir.blocks[0];
     let [Instruction::Builtin(insn)] = block.instructions.as_slice() else { return None };
     match block.terminator {
         Terminator::Ret { reg: Some(r) } if r == insn.dst => {}
@@ -303,10 +306,11 @@ pub fn chained_forward(func: &Function, lookup: impl FnOnce(&str) -> Option<u32>
 
 /// The callee name of a shape-2 forwarder.
 fn chained_target(func: &Function) -> Option<&str> {
-    if func.blocks.len() != 1 || !func.exception_table().is_empty() || !func.type_params().is_empty() {
+    let ir = func.body();
+    if ir.blocks.len() != 1 || !ir.exception_table().is_empty() || !ir.type_params().is_empty() {
         return None;
     }
-    let block = &func.blocks[0];
+    let block = &ir.blocks[0];
     let [Instruction::Call(insn)] = block.instructions.as_slice() else { return None };
     match block.terminator {
         Terminator::Ret { reg: Some(r) } if r == insn.dst => {}

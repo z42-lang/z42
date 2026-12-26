@@ -16,16 +16,27 @@ use std::collections::HashSet;
 /// - `functions`: idempotent merge by `name` (last definition wins).
 /// - `name`: taken from the first module.
 pub fn merge_modules(modules: Vec<Module>) -> Result<Module> {
+    merge_modules_with_pool(modules, None)
+}
+
+pub fn merge_modules_with_pool(
+    mut modules: Vec<Module>,
+    shared_string_pool: Option<Vec<String>>,
+) -> Result<Module> {
     if modules.is_empty() {
         anyhow::bail!("merge_modules: no modules provided");
     }
     if modules.len() == 1 {
-        // Fast path: nothing to merge.
-        return Ok(modules.into_iter().next().unwrap());
+        let mut single = modules.pop().unwrap();
+        if let Some(pool) = shared_string_pool {
+            single.string_pool = pool;
+        }
+        return Ok(single);
     }
 
     let name = modules[0].name.clone();
-    let mut string_pool: Vec<String> = Vec::new();
+    let has_shared_pool = shared_string_pool.is_some();
+    let mut string_pool: Vec<String> = shared_string_pool.unwrap_or_default();
     let mut seen_classes: HashSet<String> = HashSet::new();
     let mut classes = Vec::new();
     let mut seen_functions: HashSet<String> = HashSet::new();
@@ -33,8 +44,11 @@ pub fn merge_modules(modules: Vec<Module>) -> Result<Module> {
 
     for module in modules {
         let (module, mut module_functions, _) = module.into_parts();
-        let str_offset = string_pool.len() as u32;
-        string_pool.extend(module.string_pool);
+        if !has_shared_pool {
+            let str_offset = string_pool.len() as u32;
+            string_pool.extend(module.string_pool);
+            remap_functions(&mut module_functions, str_offset);
+        }
 
         // Idempotent class merge: keep first occurrence by name.
         for cls in module.classes {
@@ -42,8 +56,6 @@ pub fn merge_modules(modules: Vec<Module>) -> Result<Module> {
                 classes.push(cls);
             }
         }
-
-        remap_functions(&mut module_functions, str_offset);
 
         // Idempotent function merge: keep first occurrence by name.
         for func in module_functions {

@@ -231,8 +231,19 @@ fn load_zpkg_bytes_with_sidecar(
 
     let mut package = ZpkgReader::new(raw).context("cannot read zpkg metadata")?;
     let meta = package.metadata().context("cannot read zpkg metadata")?;
-    let mut module_pairs = package.modules().context("cannot load modules from zpkg")?
-        .into_iter().map(|(m, ns)| (Module::from_ir(m), ns)).collect::<Vec<_>>();
+    let (lazy_members, shared_strings) = package
+        .modules_lazy()
+        .context("cannot load modules from zpkg")?;
+    let mut module_pairs = lazy_members
+        .into_iter()
+        .map(|(m, ns, bodies)| {
+            let mut module = Module::from_ir(m);
+            for (slot, func) in module.functions.iter_mut().enumerate() {
+                func.set_lazy_body(std::sync::Arc::clone(&bodies), slot as u32);
+            }
+            (module, ns)
+        })
+        .collect::<Vec<_>>();
 
     if let Some(pending) = pending_sidecar {
         attach_zpkg_sidecar(&mut module_pairs, raw, pending);
@@ -240,9 +251,15 @@ fn load_zpkg_bytes_with_sidecar(
 
     let impl_pairs = package.impl_pairs().context("cannot read zpkg IMPL section")?;
     drop(package);
-    assemble_zpkg_program(meta.entry, meta.dependencies, module_pairs,
+    assemble_zpkg_program_with_pool(
+        meta.entry,
+        meta.dependencies,
+        module_pairs,
         impl_pairs,
-        Some(meta.name)).map(|mut decoded| {
+        Some(meta.name),
+        Some(shared_strings),
+    )
+    .map(|mut decoded| {
         decoded.package_version = Some(meta.version);
         decoded.content_id = Some(crate::loader::content_id(raw));
         decoded
@@ -259,8 +276,19 @@ fn assemble_zpkg_program(
     impl_pairs: Vec<(String, String)>,
     package_name: Option<String>,
 ) -> Result<DecodedProgram> {
+    assemble_zpkg_program_with_pool(entry_hint, dependencies, module_pairs, impl_pairs, package_name, None)
+}
+
+fn assemble_zpkg_program_with_pool(
+    entry_hint: Option<String>,
+    dependencies: Vec<ZpkgDep>,
+    module_pairs: Vec<(Module, String)>,
+    impl_pairs: Vec<(String, String)>,
+    package_name: Option<String>,
+    shared_string_pool: Option<Vec<String>>,
+) -> Result<DecodedProgram> {
     let modules: Vec<Module> = module_pairs.into_iter().map(|(m, _)| m).collect();
-    let mut module = merge_modules(modules).context("merging zpkg modules")?;
+    let mut module = merge_modules_with_pool(modules, shared_string_pool).context("merging zpkg modules")?;
 
     prepare_module(&mut module)
         .with_context(|| format!("constraint verification failed for module `{}`", module.name))?;

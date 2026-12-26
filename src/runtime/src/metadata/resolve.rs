@@ -190,11 +190,12 @@ pub fn resolve_function_tokens(
         let mut field_site_count:    u32 = 0;
         let mut struct_field_count:  u32 = 0;
 
-        let total_instrs: usize = func.blocks.iter().map(|b| b.instructions.len()).sum();
-        let mut block_offsets: Vec<u32> = Vec::with_capacity(func.blocks.len());
+        let ir = func.body();
+        let total_instrs: usize = ir.blocks.iter().map(|b| b.instructions.len()).sum();
+        let mut block_offsets: Vec<u32> = Vec::with_capacity(ir.blocks.len());
         let mut site_index: Vec<u32> = Vec::with_capacity(total_instrs);
 
-        for block in &func.blocks {
+        for block in &ir.blocks {
             block_offsets.push(site_index.len() as u32);
             for instr in &block.instructions {
                 use crate::zpkg::Instruction;

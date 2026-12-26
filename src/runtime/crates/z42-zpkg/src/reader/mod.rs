@@ -32,6 +32,7 @@ mod signature_reader;
 mod union_layout;
 mod func_reader;
 mod instr_decode;
+mod lazy_body;
 mod sidecar;
 mod zpkg;
 mod zpkg_index;
@@ -47,6 +48,7 @@ use func_reader::*;
 use instr_decode::*;
 use zpkg::*;
 
+pub use lazy_body::LazyMemberBodies;
 pub use sidecar::{LazySidecar, ZbcSidecarData, ZpkgSidecarData, read_build_id, parse_zbc_sidecar, parse_zpkg_sidecar};
 pub use zpkg::{ZpkgInfo, ZpkgReader, read_zpkg_meta, read_zpkg_modules, read_zpkg_namespaces, read_zpkg_candidate_namespaces};
 pub use zpkg_index::{

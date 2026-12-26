@@ -52,7 +52,7 @@ pub(crate) fn extract_import_namespaces_from_module(module: &Module) -> Vec<Stri
     let mut seen = std::collections::HashSet::new();
     let mut result = Vec::new();
     for func in &module.functions {
-        for block in &func.blocks {
+        for block in &func.body().blocks {
             for instr in &block.instructions {
                 let target = match instr {
                     Instruction::Call(insn)    if !defined.contains(&*insn.func) => &insn.func,

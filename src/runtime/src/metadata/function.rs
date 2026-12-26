@@ -63,6 +63,10 @@ pub struct Function {
     /// 128-bit GC root mask `[lo, hi]` published by the optimizing JIT for `Normal` activations
     /// with `<= 128` registers. `[u64::MAX; 2]` means scan all slots `0..len`.
     jit_gc_root_mask: [std::sync::atomic::AtomicU64; 2],
+    /// Optional lazy ZBC body source `(member_bodies, slot)` for packed `.zpkg` functions.
+    lazy_body: Option<(Arc<crate::zpkg::reader::LazyMemberBodies>, u32)>,
+    /// Materialized `ir::Function` once a lazy body has been decoded on first access.
+    decoded_def: OnceLock<Arc<ir::Function>>,
     /// Optional shared lazy `.zsym` sidecar handle + this function's slot index.
     lazy_debug: Option<(Arc<crate::zpkg::reader::LazySidecar>, u32)>,
 }
@@ -88,8 +92,56 @@ impl Function {
                 std::sync::atomic::AtomicU64::new(u64::MAX),
                 std::sync::atomic::AtomicU64::new(u64::MAX),
             ],
+            lazy_body: None,
+            decoded_def: OnceLock::new(),
             lazy_debug: None,
         }
+    }
+    #[inline]
+    pub(crate) fn set_lazy_body(
+        &mut self,
+        bodies: Arc<crate::zpkg::reader::LazyMemberBodies>,
+        slot: u32,
+    ) {
+        self.lazy_body = Some((bodies, slot));
+    }
+    /// True if this function's bytecode body has not yet been decoded.
+    #[inline]
+    pub fn is_body_lazy(&self) -> bool {
+        self.lazy_body.is_some() && self.decoded_def.get().is_none()
+    }
+    /// Optional lazy body source for packed `.zpkg` functions.
+    #[inline]
+    pub(crate) fn lazy_bodies(&self) -> Option<&Arc<crate::zpkg::reader::LazyMemberBodies>> {
+        self.lazy_body.as_ref().map(|(bodies, _)| bodies)
+    }
+    /// Return the materialized `ir::Function` (decoding its ZBC body on first access
+    /// if this function was loaded lazily from a packed `.zpkg`).
+    #[inline]
+    pub fn body(&self) -> &ir::Function {
+        if let Some((bodies, slot)) = self.lazy_body.as_ref() {
+            return self.decoded_def.get_or_init(|| {
+                match bodies.decode_function(*slot as usize, &self.definition) {
+                    Ok(decoded) => Arc::new(decoded),
+                    Err(e) => {
+                        crate::tracing::error!(
+                            "lazy zbc body decode failed for `{}`: {e}",
+                            self.definition.name
+                        );
+                        self.definition.clone()
+                    }
+                }
+            });
+        }
+        &self.definition
+    }
+    #[inline]
+    pub fn reg_file_len(&self) -> u32 {
+        self.body().reg_file_len()
+    }
+    #[inline]
+    pub fn exception_table(&self) -> &[ir::ExceptionEntry] {
+        self.body().exception_table()
     }
     #[inline]
     pub fn jit_gc_root_mask(&self) -> [u64; 2] {
@@ -111,9 +163,23 @@ impl Function {
         self.str_base.saturating_add(idx)
     }
     pub fn definition(&self) -> &ir::Function {
-        &self.definition
+        self.body()
     }
     pub(crate) fn shared_definition(&self) -> Arc<ir::Function> {
+        if let Some((bodies, slot)) = self.lazy_body.as_ref() {
+            return Arc::clone(self.decoded_def.get_or_init(|| {
+                match bodies.decode_function(*slot as usize, &self.definition) {
+                    Ok(decoded) => Arc::new(decoded),
+                    Err(e) => {
+                        crate::tracing::error!(
+                            "lazy zbc body decode failed for `{}`: {e}",
+                            self.definition.name
+                        );
+                        self.definition.clone()
+                    }
+                }
+            }));
+        }
         if self.is_prepared() {
             return self.definition.clone();
         }
@@ -148,7 +214,7 @@ impl Function {
     }
     fn sites(&self) -> &CodeSites {
         self.sites
-            .get_or_init(|| Box::new(CodeSites::new(&self.definition)))
+            .get_or_init(|| Box::new(CodeSites::new(self.body())))
     }
     #[inline]
     pub(crate) fn set_lazy_debug(&mut self, sidecar: Arc<crate::zpkg::reader::LazySidecar>, slot: u32) {
@@ -198,7 +264,7 @@ impl Function {
     /// True if the function body directly contains an async suspension builtin.
     /// Does not initialize lazy `suspend_liveness` metadata.
     pub(crate) fn has_async_suspend(&self) -> bool {
-        self.definition.blocks.iter().any(|b| {
+        self.body().blocks.iter().any(|b| {
             b.instructions.iter().any(|ins| {
                 matches!(
                     ins,
@@ -252,6 +318,10 @@ impl Function {
         if offset == 0 {
             return;
         }
+        if self.lazy_body.is_some() {
+            self.set_str_base(offset);
+            return;
+        }
         self.clear_link_state();
         if !self.blocks.iter().any(|block| {
             block.instructions.iter().any(|instruction| {
@@ -269,6 +339,9 @@ impl Function {
         }
     }
     pub fn prepare(&mut self) {
+        if self.lazy_body.is_some() {
+            return;
+        }
         if !self.is_prepared() {
             Arc::make_mut(&mut self.definition).prepare();
         }
@@ -282,6 +355,12 @@ impl Deref for Function {
 }
 impl DerefMut for Function {
     fn deref_mut(&mut self) -> &mut Self::Target {
+        if self.lazy_body.is_some() {
+            let decoded = self.shared_definition();
+            self.definition = decoded;
+            self.lazy_body = None;
+            self.decoded_def.take();
+        }
         self.clear_link_state();
         self.lowered_ir.take();
         let definition = Arc::make_mut(&mut self.definition);

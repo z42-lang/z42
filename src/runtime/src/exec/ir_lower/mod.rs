@@ -61,7 +61,7 @@ fn to_jit_str_intrinsic(k: StrIntrinsic) -> IrStrIntrinsic {
     }
 }
 
-fn resolve_label(func: &Function, label: &str) -> Result<u32> {
+fn resolve_label(func: &crate::zpkg::ir::Function, label: &str) -> Result<u32> {
     let idx = crate::metadata::block_position(func, label)
         .ok_or_else(|| anyhow::anyhow!("JIT lowering: branch label `{label}` not found"))?;
     Ok(idx as u32)
@@ -286,10 +286,11 @@ pub(crate) fn lower_function_for_interp(
         crate::metadata::resolve::resolve_function_tokens(func, module, &ctx.resolve_services());
     }
     let lookup = CompileLookup { vm: ctx, module };
-    let jit_max_r = (func.reg_file_len() as usize).saturating_sub(1);
+    let ir = func.body();
+    let jit_max_r = (ir.reg_file_len() as usize).saturating_sub(1);
     let lowered = lower_function_inner(
         func,
-        func.max_reg as usize,
+        ir.max_reg as usize,
         jit_max_r,
         Some(&lookup),
         Some(ctx),
@@ -309,13 +310,14 @@ fn lower_function_inner(
     module: Option<&crate::metadata::Module>,
     strict_jit: bool,
 ) -> Result<LoweredFunction> {
-    let reg_types: Vec<AbiIrType> = func.reg_types.iter().copied().map(to_abi_ir_type).collect();
-    let total_insns: usize = func.blocks.iter().map(|b| b.instructions.len()).sum();
-    let mut blocks = Vec::with_capacity(func.blocks.len());
+    let ir = func.body();
+    let reg_types: Vec<AbiIrType> = ir.reg_types.iter().copied().map(to_abi_ir_type).collect();
+    let total_insns: usize = ir.blocks.iter().map(|b| b.instructions.len()).sum();
+    let mut blocks = Vec::with_capacity(ir.blocks.len());
     let mut insns = Vec::with_capacity(total_insns);
     let mut tables = LowerTables::new();
 
-    for (bi, block) in func.blocks.iter().enumerate() {
+    for (bi, block) in ir.blocks.iter().enumerate() {
         let start = insns.len() as u32;
         for (ii, instr) in block.instructions.iter().enumerate() {
             insns.push(lower_insn(
@@ -345,10 +347,10 @@ fn lower_function_inner(
         });
     }
 
-    let mut exceptions = Vec::with_capacity(func.exception_table().len());
-    for (ei, entry) in func.exception_table().iter().enumerate() {
-        let Some(range) = crate::metadata::protected_range(func, entry) else { continue };
-        let catch_block = match resolve_label(func, &entry.catch_label) {
+    let mut exceptions = Vec::with_capacity(ir.exception_table().len());
+    for (ei, entry) in ir.exception_table().iter().enumerate() {
+        let Some(range) = crate::metadata::protected_range(ir, entry) else { continue };
+        let catch_block = match resolve_label(ir, &entry.catch_label) {
             Ok(b) => b,
             Err(e) if strict_jit => return Err(e),
             Err(_) => {
@@ -399,17 +401,17 @@ fn lower_function_inner(
     if crate::exec::forward::integer_leaf(func).is_some() {
         method_flags |= z42_rs::engine::ir::IR_METHOD_FLAG_VCALL_FORWARD;
     }
-    if !func.is_static
-        && func.params_from == 0xff
-        && func.blocks.len() == 1
-        && (1..=2).contains(&func.param_count)
-        && func.method_flags
+    if !ir.is_static
+        && ir.params_from == 0xff
+        && ir.blocks.len() == 1
+        && (1..=2).contains(&ir.param_count)
+        && ir.method_flags
             & (crate::zpkg::ir::METHOD_FLAG_NO_INLINING
                 | crate::zpkg::ir::METHOD_FLAG_NO_OPTIMIZATION
                 | crate::zpkg::ir::METHOD_FLAG_SRET)
             == 0
-        && func.type_params().is_empty()
-        && func.exception_table().is_empty()
+        && ir.type_params().is_empty()
+        && ir.exception_table().is_empty()
     {
         method_flags |= z42_rs::engine::ir::IR_METHOD_FLAG_FIELD_EXPR_ELIGIBLE;
     }
@@ -479,7 +481,7 @@ fn lower_terminator(
     tables: &mut LowerTables,
 ) -> Result<IrTerm> {
     let mut resolve = |label: &str| -> Result<u32> {
-        match resolve_label(func, label) {
+        match resolve_label(func.body(), label) {
             Ok(b) => Ok(b),
             Err(e) if strict_jit => Err(e),
             Err(_) => {
@@ -494,7 +496,7 @@ fn lower_terminator(
             reg: check_source(func, *reg, jit_max_reg, strict_jit, tables)?,
         },
         Terminator::Br { label } => {
-            let target = match func.branch_targets.get(bi) {
+            let target = match func.body().branch_targets.get(bi) {
                 Some(BranchTargets::Br(t)) => *t as u32,
                 _ => resolve(label)?,
             };
@@ -505,7 +507,7 @@ fn lower_terminator(
             true_label,
             false_label,
         } => {
-            let (true_target, false_target) = match func.branch_targets.get(bi) {
+            let (true_target, false_target) = match func.body().branch_targets.get(bi) {
                 Some(BranchTargets::BrCond(t, f)) => (*t as u32, *f as u32),
                 _ => (resolve(true_label)?, resolve(false_label)?),
             };

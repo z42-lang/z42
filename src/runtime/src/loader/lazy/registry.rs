@@ -453,10 +453,12 @@ pub(super) fn same_type_shape(a: &TypeDesc, b: &TypeDesc) -> bool {
 /// 指纹不符即退回歧义处理；指纹相符而体不同，需要两个消费方对着不同版本的生产方编出
 /// **同签名同块数同指令数**的体，由包身份/版本门（`fix-package-identity-gate`）在上游拦。
 pub(super) fn same_function_shape(a: &Function, b: &Function) -> bool {
-    a.param_count == b.param_count
-        && a.ret_type == b.ret_type
-        && a.is_static == b.is_static
-        && a.blocks.len() == b.blocks.len()
-        && a.blocks.iter().map(|x| x.instructions.len()).sum::<usize>()
-            == b.blocks.iter().map(|x| x.instructions.len()).sum::<usize>()
+    if a.param_count != b.param_count || a.ret_type != b.ret_type || a.is_static != b.is_static {
+        return false;
+    }
+    let ab = &a.body().blocks;
+    let bb = &b.body().blocks;
+    ab.len() == bb.len()
+        && ab.iter().map(|x| x.instructions.len()).sum::<usize>()
+            == bb.iter().map(|x| x.instructions.len()).sum::<usize>()
 }

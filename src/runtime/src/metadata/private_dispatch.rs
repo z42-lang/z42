@@ -12,7 +12,7 @@ pub(crate) fn link_yield(module: &mut Module, imports: &super::private_imports::
     let is_yield = |op: &Instruction| matches!(op, Instruction::Call(site)
         if &*site.func == YIELD && site.args.is_empty() && site.method_type_args.is_empty());
     for function in &mut module.functions {
-        if !function.blocks.iter().flat_map(|b| &b.instructions).any(is_yield) { continue; }
+        if !function.body().blocks.iter().flat_map(|b| &b.instructions).any(is_yield) { continue; }
         for op in function.blocks.iter_mut().flat_map(|b| &mut b.instructions) {
             if !is_yield(op) { continue; }
             let Instruction::Call(site) = op else { unreachable!() };
@@ -154,12 +154,13 @@ pub(crate) fn check_body(module: &Module, row: usize) -> Result<(), String> {
 
 fn check_function<'a>(module: &'a Module, func: &Function, pending: &mut Vec<(&'a Module, usize)>) -> Result<(), String> {
     use Instruction::*;
-    if func.blocks.is_empty() || !func.type_params().is_empty()
-        || func.method_flags & (ir::METHOD_FLAG_ABSTRACT | ir::METHOD_FLAG_SRET) != 0
+    let ir = func.body();
+    if ir.blocks.is_empty() || !ir.type_params().is_empty()
+        || ir.method_flags & (ir::METHOD_FLAG_ABSTRACT | ir::METHOD_FLAG_SRET) != 0
     {
-        return Err(format!("Unsupported collectible method {}", func.name));
+        return Err(format!("Unsupported collectible method {}", ir.name));
     }
-    for block in &func.blocks {
+    for block in &ir.blocks {
         for op in &block.instructions {
             match op {
                 StaticGet(site) if module.private.as_ref().and_then(|p| p.read(&site.field)).is_some() => {}

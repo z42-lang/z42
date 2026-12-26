@@ -54,7 +54,7 @@ impl SuspendLiveness {
 
     pub(crate) fn compute_for(func: &super::Function) -> Self {
         let (display_name, file) = func.frame_name_file();
-        Self::compute_with(func.definition(), func.line_table(), display_name, file)
+        Self::compute_with(func.body(), func.line_table(), display_name, file)
     }
 
     fn compute_with(
