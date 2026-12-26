@@ -50,7 +50,7 @@ public sealed class BuildLayout {
         return Path.Join(BuildLayout.Resolve(pm, dir, true).OutputDir, "publish/" + rid);
     }
 
-    /// Web 和移动宿主只接收 packed 包，保留默认 Debug 的索引与分片。
+    /// 相对路径按当前工作目录展开，规范化后在 Windows 上转为小写，供路径比较使用。
     public static string Absolute(string path) {
         string abs = Path.Normalize(Path.IsRooted(path) ? path : Path.Join(Environment.GetCurrentDirectory(), path));
         return Platform.IsWindows() ? abs.ToLower() : abs;
@@ -67,6 +67,7 @@ public sealed class BuildLayout {
         return name == ".z42-project" || name == ".z42-web-project";
     }
 
+    /// Web 和移动宿主只接收 packed 包。默认 Debug 将它放在 packed 子目录，保留原索引与分片。
     public string PackedDistDir(ProjectManifest pm) {
         if (this.Profile == "release" || (pm.Project.HasPack && pm.Project.Pack)) { return this.DistDir; }
         return Path.Join(this.DistDir, "packed");
