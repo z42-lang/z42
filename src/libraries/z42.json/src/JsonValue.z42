@@ -111,13 +111,13 @@ public class JsonValue {
 
     /// 序列化为紧凑 JSON（无空白）。
     public static string Stringify(JsonValue v) {
-        JsonWriteBuffer w = new JsonWriteBuffer(false);
+        JsonWriteBuffer w = new JsonWriteBuffer(false, JsonWriteBuffer.EstimateCap(v, false));
         return w.Write(v);
     }
 
     /// 序列化为缩进 JSON（2 空格缩进 + 换行）。
     public static string StringifyPretty(JsonValue v) {
-        JsonWriteBuffer w = new JsonWriteBuffer(true);
+        JsonWriteBuffer w = new JsonWriteBuffer(true, JsonWriteBuffer.EstimateCap(v, true));
         return w.Write(v);
     }
 
