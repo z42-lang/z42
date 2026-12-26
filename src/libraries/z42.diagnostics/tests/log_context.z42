@@ -60,6 +60,16 @@ void no_fields_still_produces_an_empty_json_object() {
 }
 
 [Test]
+void unicode_fields_keep_order_and_escape_only_when_needed() {
+    var writer = new WriterProbe();
+    using var output = Log.WithSink(LogSink.Text(writer));
+    using var context = Log.WithFields(new LogFields().Add("方法", "原值").Add("空", ""));
+    Log.Error("完成😀\r\n", new LogFields().Add("方法", "查询😀").Add("路径", "目录\\文\"件\n"));
+    Assert.Equal(1, writer.Calls);
+    Assert.True(writer.Text.EndsWith("] 完成😀\\r\\n 方法=\"查询😀\" 空=\"\" 路径=\"目录\\\\文\\\"件\\n\"\n"));
+}
+
+[Test]
 void text_fields_have_stable_order_and_nested_scopes_take_snapshots() {
     var buffer = new StringWriter();
     using var output = Log.WithSink(LogSink.Text(buffer));

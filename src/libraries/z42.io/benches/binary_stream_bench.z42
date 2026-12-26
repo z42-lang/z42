@@ -1,0 +1,30 @@
+namespace Z42BinaryStreamBench;
+
+using Std.Harness;
+using Std.IO;
+using Std.IO.Binary;
+
+[Benchmark]
+void binary_reader_over_stream(Bencher b) {
+    using var stream = new MemoryStream(new byte[4]);
+    b.iter(() => { GC.KeepAlive(BinaryReader.OverStream(stream)); });
+}
+
+[Benchmark]
+void binary_writer_over_stream(Bencher b) {
+    using var stream = new MemoryStream();
+    b.iter(() => { GC.KeepAlive(BinaryWriter.OverStream(stream)); });
+}
+
+[Benchmark]
+void binary_stream_round_trip(Bencher b) {
+    using var stream = new MemoryStream();
+    b.iter(() => {
+        stream.Seek(0L, SeekOrigin.Begin);
+        var writer = BinaryWriter.OverStream(stream);
+        writer.WriteInt32LE(12345);
+        stream.Seek(0L, SeekOrigin.Begin);
+        var reader = BinaryReader.OverStream(stream);
+        Assert.Equal(12345, reader.ReadInt32LE());
+    });
+}

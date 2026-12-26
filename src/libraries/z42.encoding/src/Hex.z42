@@ -6,26 +6,57 @@ namespace Std.Encoding;
 /// 奇数长度抛 `FormatException("odd-length hex string")`，非 `[0-9a-fA-F]` 字符抛 `invalid hex character '<c>'`。
 
 public static class Hex {
-    private static string _alphaUpper = "0123456789ABCDEF";
+    private static byte[] _alphaLower = Utf8.GetBytes("0123456789abcdef");
+    private static byte[] _alphaUpper = Utf8.GetBytes("0123456789ABCDEF");
+
+    /// 返回 byteCount 个字节编码后的 ASCII 字节数。
+    /// @throws ArgumentOutOfRangeException 输入为负或结果超出 int 范围。
+    public static int GetEncodedLength(int byteCount) {
+        if (byteCount < 0 || byteCount > int.MaxValue / 2) {
+            throw new ArgumentOutOfRangeException("byteCount");
+        }
+        return byteCount * 2;
+    }
 
     /// 把字节编码为小写十六进制字符串。
     public static string Encode(byte[] bytes) {
         return Convert.ToHexStringLower(bytes);
     }
 
+    /// 从 offset 开始写入小写 ASCII 十六进制，返回写入字节数。
+    /// @throws ArgumentNullException 输入或目标数组为空引用。
+    /// @throws ArgumentOutOfRangeException 偏移越界、长度溢出或空间不足，目标保持不变。
+    public static int Encode(byte[] bytes, byte[] destination, int offset) {
+        return Hex._Encode(bytes, destination, offset, Hex._alphaLower);
+    }
+
     /// 把字节编码为大写十六进制字符串。
     public static string EncodeUpper(byte[] bytes) {
         if (bytes.Length == 0) return "";
-        string alpha = Hex._alphaUpper;
-        char[] result = new char[bytes.Length * 2];
-        int i = 0;
-        while (i < bytes.Length) {
+        byte[] result = new byte[Hex.GetEncodedLength(bytes.Length)];
+        Hex.EncodeUpper(bytes, result, 0);
+        return Utf8.GetString(result);
+    }
+
+    /// 从 offset 开始写入大写 ASCII 十六进制，返回写入字节数。
+    /// @throws ArgumentNullException 输入或目标数组为空引用。
+    /// @throws ArgumentOutOfRangeException 偏移越界、长度溢出或空间不足，目标保持不变。
+    public static int EncodeUpper(byte[] bytes, byte[] destination, int offset) {
+        return Hex._Encode(bytes, destination, offset, Hex._alphaUpper);
+    }
+
+    private static int _Encode(byte[] bytes, byte[] destination, int offset, byte[] alpha) {
+        if (bytes == null) throw new ArgumentNullException("bytes");
+        if (destination == null) throw new ArgumentNullException("destination");
+        int count = Hex.GetEncodedLength(bytes.Length);
+        if (offset < 0 || offset > destination.Length - count) throw new ArgumentOutOfRangeException("offset");
+        for (int i = 0; i < bytes.Length; i++) {
             int b = (int)bytes[i];
-            result[i * 2]     = alpha.CharAt((b >> 4) & 0x0F);
-            result[i * 2 + 1] = alpha.CharAt(b & 0x0F);
-            i = i + 1;
+            destination[offset] = alpha[(b >> 4) & 15];
+            destination[offset + 1] = alpha[b & 15];
+            offset += 2;
         }
-        return String.FromChars(result);
+        return count;
     }
 
     /// 把十六进制字符串解码为字节；接受混合大小写，严格校验。

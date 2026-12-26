@@ -1,0 +1,20 @@
+namespace Z42MemoryStreamBench;
+
+using Std.Harness;
+using Std.IO;
+
+void WriteChunks(Bencher b, bool reserve) {
+    byte[] chunk = new byte[256];
+    b.iter(() => {
+        using var stream = reserve ? new MemoryStream(4096) : new MemoryStream();
+        for (int i = 0; i < 16; i++) { stream.Write(chunk, 0, chunk.Length); }
+        Assert.Equal(4096L, stream.Length());
+        GC.KeepAlive(stream);
+    });
+}
+
+[Benchmark]
+void memory_stream_grow_4k(Bencher b) { WriteChunks(b, false); }
+
+[Benchmark]
+void memory_stream_reserve_4k(Bencher b) { WriteChunks(b, true); }

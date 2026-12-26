@@ -11,12 +11,15 @@ public class BinaryReader {
         this._stream = new MemoryStream(data);
     }
 
+    // 工厂直接绑定借用的流，避免与 byte[] 构造器形成同参数个数的重载。
+    private BinaryReader() {}
+
     /// 在已有可读 Stream 上读取（静态工厂）；src 不可读时抛 BinaryException。
     public static BinaryReader OverStream(Stream src) {
         if (!src.CanRead()) {
             throw new BinaryException("BinaryReader: src stream is not readable");
         }
-        BinaryReader r = new BinaryReader(new byte[0]);  // 占位引导
+        BinaryReader r = new BinaryReader();
         r._stream = src;
         return r;
     }

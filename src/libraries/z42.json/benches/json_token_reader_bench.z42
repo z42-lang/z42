@@ -1,0 +1,42 @@
+namespace Z42JsonTokenReaderBench;
+
+using Std.Encoding;
+using Std.Harness;
+using Std.IO;
+using Std.Json;
+using Std.Text;
+
+// 让 Read 和 SkipValue 消费同一批含转义、多字节字符及嵌套数组的记录。
+byte[] Records() {
+    string row = "{\"id\":42,\"data\":[true,null,\"中文😀\\n\"]}";
+    return Utf8.GetBytes("[" + Strings.Repeat(row + ",", 127) + row + "]");
+}
+
+[Benchmark]
+void json_token_reader_records(Bencher b) {
+    byte[] data = Records();
+    b.iter(() => {
+        var reader = new JsonTokenReader(new MemoryStream(data));
+        int scalars = 0;
+        while (reader.Read()) {
+            if (reader.Kind == JsonTokenKind.Scalar) { scalars++; }
+        }
+        Assert.Equal(512, scalars);
+    });
+}
+
+[Benchmark]
+void json_token_reader_skip_records(Bencher b) {
+    byte[] data = Records();
+    b.iter(() => {
+        var reader = new JsonTokenReader(new MemoryStream(data));
+        int records = 0;
+        while (reader.Read()) {
+            if (reader.Kind == JsonTokenKind.StartObject) {
+                reader.SkipValue();
+                records++;
+            }
+        }
+        Assert.Equal(128, records);
+    });
+}
