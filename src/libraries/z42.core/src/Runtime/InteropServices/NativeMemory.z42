@@ -10,7 +10,9 @@ public static class NativeMemory {
     [Native("__native_mem_free")]
     public static extern void Free(IntPtr ptr);
 
-    /// 将以 `ptr` 为首地址的 `byteCount` 字节清零；`byteCount > 0` 且 `ptr == 0` 时抛 `NullReferenceException`。
+    /// 将以 `ptr` 为首地址的 `byteCount` 字节清零。
+    ///
+    /// `byteCount > 0` 且 `ptr == 0` 时抛 `NullReferenceException`。
     [Native("__native_mem_clear")]
     public static extern void Clear(IntPtr ptr, UIntPtr byteCount);
 }
