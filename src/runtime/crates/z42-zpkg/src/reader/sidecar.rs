@@ -140,3 +140,151 @@ pub(super) fn read_mdbg_section(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<
     }
     Ok(result)
 }
+
+// ── Lazy sidecar handle ──────────────────────────────────────────────────────
+
+#[derive(Debug)]
+enum LazySidecarSource {
+    Path(std::path::PathBuf),
+    Bytes(Box<[u8]>),
+}
+
+#[derive(Debug)]
+enum LazySidecarKind {
+    Zbc { func_count: usize },
+    Zpkg { modules: Vec<(String, usize)> },
+}
+
+/// Shared lazy debug-symbol sidecar for all functions in one `.zbc` or `.zpkg`.
+///
+/// The `.zsym` file is neither read from disk nor parsed until a function's
+/// `line_table()` or `local_vars()` is queried (stack trace, debugger,
+/// reflection, or async suspend lowering).
+#[derive(Debug)]
+pub struct LazySidecar {
+    source: LazySidecarSource,
+    kind: LazySidecarKind,
+    expected_build_id: [u8; crate::format::build_id::SIZE],
+    cache: std::sync::OnceLock<Option<Box<[DebugFuncEntry]>>>,
+}
+
+impl LazySidecar {
+    pub fn from_zbc_path(
+        path: std::path::PathBuf,
+        expected_build_id: [u8; crate::format::build_id::SIZE],
+        func_count: usize,
+    ) -> Self {
+        Self {
+            source: LazySidecarSource::Path(path),
+            kind: LazySidecarKind::Zbc { func_count },
+            expected_build_id,
+            cache: std::sync::OnceLock::new(),
+        }
+    }
+
+    pub fn from_zbc_bytes(
+        bytes: Box<[u8]>,
+        expected_build_id: [u8; crate::format::build_id::SIZE],
+        func_count: usize,
+    ) -> Self {
+        Self {
+            source: LazySidecarSource::Bytes(bytes),
+            kind: LazySidecarKind::Zbc { func_count },
+            expected_build_id,
+            cache: std::sync::OnceLock::new(),
+        }
+    }
+
+    pub fn from_zpkg_path(
+        path: std::path::PathBuf,
+        expected_build_id: [u8; crate::format::build_id::SIZE],
+        modules: Vec<(String, usize)>,
+    ) -> Self {
+        Self {
+            source: LazySidecarSource::Path(path),
+            kind: LazySidecarKind::Zpkg { modules },
+            expected_build_id,
+            cache: std::sync::OnceLock::new(),
+        }
+    }
+
+    pub fn from_zpkg_bytes(
+        bytes: Box<[u8]>,
+        expected_build_id: [u8; crate::format::build_id::SIZE],
+        modules: Vec<(String, usize)>,
+    ) -> Self {
+        Self {
+            source: LazySidecarSource::Bytes(bytes),
+            kind: LazySidecarKind::Zpkg { modules },
+            expected_build_id,
+            cache: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// True once the sidecar has been materialized (whether successfully or rejected).
+    #[inline]
+    pub fn is_loaded(&self) -> bool {
+        self.cache.get().is_some()
+    }
+
+    #[inline]
+    pub fn line_table(&self, slot: usize) -> &[crate::debug::LineEntry] {
+        match self.resolve().and_then(|entries| entries.get(slot)) {
+            Some(entry) => &entry.line_table,
+            None => &[],
+        }
+    }
+
+    #[inline]
+    pub fn local_vars(&self, slot: usize) -> &[crate::debug::LocalVar] {
+        match self.resolve().and_then(|entries| entries.get(slot)) {
+            Some(entry) => &entry.local_vars,
+            None => &[],
+        }
+    }
+
+    fn resolve(&self) -> Option<&[DebugFuncEntry]> {
+        self.cache.get_or_init(|| self.load()).as_deref()
+    }
+
+    fn load(&self) -> Option<Box<[DebugFuncEntry]>> {
+        let owned: Vec<u8>;
+        let raw: &[u8] = match &self.source {
+            LazySidecarSource::Path(path) => {
+                owned = std::fs::read(path).ok()?;
+                &owned
+            }
+            LazySidecarSource::Bytes(bytes) => bytes,
+        };
+        match &self.kind {
+            LazySidecarKind::Zbc { func_count } => {
+                let sidecar = parse_zbc_sidecar(raw).ok()?;
+                if sidecar.build_id != self.expected_build_id || sidecar.functions.len() != *func_count {
+                    return None;
+                }
+                Some(sidecar.functions.into_boxed_slice())
+            }
+            LazySidecarKind::Zpkg { modules } => {
+                let sidecar = parse_zpkg_sidecar(raw).ok()?;
+                if sidecar.build_id != self.expected_build_id {
+                    return None;
+                }
+                let total: usize = modules.iter().map(|(_, count)| *count).sum();
+                let mut flat = Vec::with_capacity(total);
+                let mut sym_iter = sidecar.modules.into_iter();
+                for (ns, expected_count) in modules {
+                    match sym_iter.next() {
+                        Some((sym_ns, fns)) if sym_ns == *ns && fns.len() == *expected_count => {
+                            flat.extend(fns);
+                        }
+                        _ => {
+                            flat.resize_with(flat.len() + *expected_count, DebugFuncEntry::default);
+                        }
+                    }
+                }
+                Some(flat.into_boxed_slice())
+            }
+        }
+    }
+}
+

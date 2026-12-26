@@ -107,3 +107,26 @@ fn read_build_id_returns_none_for_too_short_input() {
     let bytes: Vec<u8> = vec![0; 8]; // < 16 bytes header
     assert!(read_build_id(&bytes).is_none());
 }
+
+// ── LazySidecar behaviour ───────────────────────────────────────────────────
+
+#[test]
+fn lazy_sidecar_defers_parsing_until_queried() {
+    let bad = make_zbc_header(1, ZBC_VERSION_MINOR, 0x04, 0).into_boxed_slice();
+    let lazy = super::LazySidecar::from_zbc_bytes(bad, [0xAA; 16], 1);
+    assert!(!lazy.is_loaded(), "sidecar must not parse before first debug query");
+    assert!(lazy.line_table(0).is_empty());
+    assert!(lazy.is_loaded(), "sidecar should cache result after first query");
+    assert!(lazy.local_vars(0).is_empty());
+}
+
+#[test]
+fn lazy_sidecar_missing_path_defers_io_and_returns_empty() {
+    let path = std::path::PathBuf::from("/nonexistent/z42_lazy_sidecar_test.zsym");
+    let lazy = super::LazySidecar::from_zpkg_path(path, [0x11; 16], vec![("Test".into(), 2)]);
+    assert!(!lazy.is_loaded(), "path-backed sidecar must not read disk before query");
+    assert!(lazy.line_table(0).is_empty());
+    assert!(lazy.local_vars(1).is_empty());
+    assert!(lazy.is_loaded());
+}
+
