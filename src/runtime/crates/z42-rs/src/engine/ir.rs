@@ -75,7 +75,8 @@ pub enum IrStrIntrinsic {
     Length = 1,
     CharAt = 2,
     ByteLength = 3,
-    ByteAt = 4,
+    IndexOf = 4,
+    ByteAt = 5,
 }
 
 /// Pre-resolved direct scalar field getter metadata baked into a `Call` site.

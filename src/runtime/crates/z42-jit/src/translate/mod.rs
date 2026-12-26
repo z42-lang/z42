@@ -402,6 +402,7 @@ pub(crate) fn translate_function(
     let hr_shl = imp_if!(F_SHL, helper_ids.arith.shl);
     let hr_shr = imp_if!(F_SHR, helper_ids.arith.shr);
     let hr_eq_str = imp_if!(F_EQ | F_NE, helper_ids.arith.eq_str);
+    let hr_str_index_of = imp_if!(F_CALL | F_VCALL, helper_ids.arith.str_index_of);
     let hr_add_str = imp_if!(F_ADD, helper_ids.arith.add_str);
     let hr_to_str_u64 = imp_if!(F_TO_STR, helper_ids.arith.to_str_u64);
     let hr_add_str_u64 = imp_if!(F_ADD, helper_ids.arith.add_str_u64);
@@ -1027,6 +1028,7 @@ pub(crate) fn translate_function(
                 hr_shl,
                 hr_shr,
                 hr_eq_str,
+                hr_str_index_of,
                 hr_add_str,
                 hr_to_str_u64,
                 hr_add_str_u64,

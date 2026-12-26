@@ -9,9 +9,9 @@
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 
-use z42_rs::engine::ir::{IrFunction, IrStrIntrinsic};
+use z42_rs::engine::ir::IrFunction;
 use z42_rs::engine::layout::VmLayout;
-use z42_abi::types::{value_tag, AbiValue, ThreadHandle};
+use z42_abi::types::{value_tag, AbiValue};
 
 const _: () = {
     assert!(core::mem::size_of::<AbiValue>() == 16);
@@ -980,6 +980,7 @@ unsafe fn try_array_set_ref_hdr(
 #[inline(always)]
 unsafe fn try_array_set_prim_raw(
     layout: &VmLayout,
+    ir: &IrFunction,
     arr_handle: u64,
     idx_u64: u64,
     val_tag: u8,
@@ -999,6 +1000,10 @@ unsafe fn try_array_set_prim_raw(
             }
             return true;
         }
+    } else if mode_u8 == layout.arr_mode_ref {
+        return unsafe {
+            try_array_set_ref_hdr(layout, ir, hdr, size, data, idx_u64, val_tag, val_payload)
+        };
     } else if mode_u8 == layout.arr_mode_i64 && val_tag == value_tag::I64 {
         if idx_u64 < (size >> 3) as u64 {
             unsafe {
@@ -1038,6 +1043,7 @@ unsafe fn try_array_set_prim_raw(
 #[inline(always)]
 pub(crate) unsafe fn try_array_set_prim_reg(
     layout: &VmLayout,
+    ir: &IrFunction,
     regs: *const AbiValue,
     arr: u16,
     idx: u16,
@@ -1045,7 +1051,7 @@ pub(crate) unsafe fn try_array_set_prim_reg(
 ) -> bool {
     #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
     {
-        let _ = (layout, regs, arr, idx, val);
+        let _ = (layout, ir, regs, arr, idx, val);
         false
     }
     #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
@@ -1058,6 +1064,7 @@ pub(crate) unsafe fn try_array_set_prim_reg(
         unsafe {
             try_array_set_prim_raw(
                 layout,
+                ir,
                 reg_payload(regs, arr),
                 reg_payload(regs, idx),
                 reg_tag(regs, val),
@@ -1087,29 +1094,8 @@ pub(crate) unsafe fn try_inline_array_set_prim(
         if idx_val.tag != value_tag::I64 || arr.tag != value_tag::ARRAY {
             return false;
         }
-        if unsafe {
-            try_array_set_prim_raw(layout, arr.payload, idx_val.payload, val.tag, val.payload)
-        } {
-            return true;
-        }
-        let Some((hdr, mode, size)) = (unsafe { guard_array_payload(layout, arr.payload) }) else {
-            return false;
-        };
-        if mode as u8 != layout.arr_mode_ref {
-            return false;
-        }
-        let data = unsafe { hdr.offset(layout.arr_data_offset as isize) };
         unsafe {
-            try_array_set_ref_hdr(
-                layout,
-                ir,
-                hdr,
-                size,
-                data,
-                idx_val.payload,
-                val.tag,
-                val.payload,
-            )
+            try_array_set_prim_raw(layout, ir, arr.payload, idx_val.payload, val.tag, val.payload)
         }
     }
 }
@@ -1258,114 +1244,6 @@ pub(crate) unsafe fn try_inline_static_set(
     }
 }
 
-/// Inline string `Length` / `ByteLength` / `CharAt` intrinsic mirroring `z42-jit/src/translate/str_intrinsics.rs`.
-#[inline(always)]
-pub(crate) unsafe fn try_inline_str_intrinsic(
-    layout: &VmLayout,
-    thread: ThreadHandle,
-    kind: IrStrIntrinsic,
-    recv: AbiValue,
-    idx_val: AbiValue,
-    gated: bool,
-) -> Option<AbiValue> {
-    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
-    {
-        let _ = (layout, thread, kind, recv, idx_val, gated);
-        return None;
-    }
-    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
-    {
-        if recv.tag != value_tag::STR {
-            return None;
-        }
-        if gated {
-            let reg = unsafe {
-                *(thread
-                    .cast::<u8>()
-                    .offset(layout.vm_cctors_offset as isize)
-                    .cast::<*const u8>())
-            };
-            let pending = unsafe {
-                (&*reg.offset(layout.cctor_module_pending_offset as isize).cast::<AtomicU64>())
-                    .load(Ordering::Relaxed)
-            };
-            let failed = unsafe {
-                (&*reg.offset(layout.cctor_module_failed_offset as isize).cast::<AtomicU64>())
-                    .load(Ordering::Relaxed)
-            };
-            if (pending | failed) != 0 {
-                return None;
-            }
-        }
-        let hdr = (recv.payload & layout.str_handle_addr_mask) as *const u8;
-        let len = unsafe { *(hdr.offset(layout.str_len_offset as isize).cast::<u32>()) } as u64;
-        if kind == IrStrIntrinsic::ByteLength {
-            return Some(AbiValue::from_i64(len as i64));
-        }
-        if kind == IrStrIntrinsic::ByteAt {
-            if idx_val.tag != value_tag::I64 {
-                return None;
-            }
-            let idx = idx_val.payload;
-            if idx >= len {
-                return None;
-            }
-            let byte = unsafe { *hdr.add(idx as usize).offset(layout.str_data_offset as isize) };
-            return Some(AbiValue::from_i64(byte as i64));
-        }
-        let tflags = unsafe { *hdr.offset(layout.str_flags_offset as isize) };
-        if (tflags & layout.str_ascii_bit) == 0 {
-            return None;
-        }
-        match kind {
-            IrStrIntrinsic::Length => Some(AbiValue::from_i64(len as i64)),
-            IrStrIntrinsic::CharAt => {
-                if idx_val.tag != value_tag::I64 {
-                    return None;
-                }
-                let idx = idx_val.payload;
-                if idx >= len {
-                    return None;
-                }
-                let byte = unsafe { *hdr.add(idx as usize).offset(layout.str_data_offset as isize) };
-                Some(AbiValue {
-                    tag: value_tag::CHAR,
-                    _pad: [0; 7],
-                    payload: byte as u64,
-                })
-            }
-            IrStrIntrinsic::ByteLength | IrStrIntrinsic::ByteAt | IrStrIntrinsic::None => None,
-        }
-    }
-}
-
-/// Inline UTF-8 byte equality for two `STR` values without bouncing through Core FFI.
-#[inline(always)]
-pub(crate) unsafe fn try_str_eq(layout: &VmLayout, a: AbiValue, b: AbiValue) -> Option<bool> {
-    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
-    {
-        let _ = (layout, a, b);
-        return None;
-    }
-    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
-    {
-        if a.tag != value_tag::STR || b.tag != value_tag::STR {
-            return None;
-        }
-        if a.payload == b.payload {
-            return Some(true);
-        }
-        let ha = (a.payload & layout.str_handle_addr_mask) as *const u8;
-        let hb = (b.payload & layout.str_handle_addr_mask) as *const u8;
-        let la = unsafe { *(ha.offset(layout.str_len_offset as isize).cast::<u32>()) } as usize;
-        let lb = unsafe { *(hb.offset(layout.str_len_offset as isize).cast::<u32>()) } as usize;
-        if la != lb {
-            return Some(false);
-        }
-        let sa = unsafe { core::slice::from_raw_parts(ha.offset(layout.str_data_offset as isize), la) };
-        let sb = unsafe { core::slice::from_raw_parts(hb.offset(layout.str_data_offset as isize), lb) };
-        Some(sa == sb)
-    }
-}
+pub(crate) use super::fast_str::{try_inline_str_intrinsic, try_str_eq};
 
 

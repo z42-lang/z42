@@ -2169,6 +2169,7 @@ dependencies = [
  "libffi",
  "libloading",
  "loom",
+ "memchr",
  "mimalloc",
  "parking_lot",
  "proc-macro2",
@@ -2253,6 +2254,7 @@ dependencies = [
  "cranelift-module",
  "cranelift-native",
  "libc",
+ "memchr",
  "z42-abi",
  "z42-rs",
 ]

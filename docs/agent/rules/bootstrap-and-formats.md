@@ -3,7 +3,7 @@
 > 触发条件：改动自举构建链（`z42c` / `xtask` / `stdlib` 供种与构建）、让仓内源码使用新语法 / 新清单键 / 新 API、
 > 或改动 `.zbc` / `.zpkg` wire 格式与编译器输出。
 >
-> **完整判定表与分步执行清单见 [bootstrap-format-change](../skills/bootstrap-format-change/SKILL.md)**。
+> **完整判定表与分步执行清单见 [compiler-development](../skills/compiler-development/SKILL.md)**。
 > 机制、四约束轴、格式版本常量与本地重建配方见书内唯一 SoT：
 > [编译器自举](../../internals/src/compiler/self-hosting.md) ·
 > [格式 bump 清单](../../internals/src/devinfra/format-bump.md) ·
