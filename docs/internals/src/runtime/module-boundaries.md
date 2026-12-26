@@ -184,7 +184,7 @@ vm/mod.rs 只负责共享 Core 与线程视图的组合、布局、构造和生�
 |---|---|---|
 | 两后端各写一份同一语义，且已漂移 | JIT helper 把内部错误降成可捕获的字符串异常（`jit/helpers/mod.rs` 的 `raise`）；歧义判定只在解释器回落路径（`jit/helpers/call.rs`） | JIT 下内部错误与歧义调用的行为不同于解释器。目标：共用实现归 `exec::ops`，两后端只做寄存器适配，helper 状态能表达内部错误 |
 | 类型名到描述符的映射有三份 | `Module::type_registry`、`LazyLoader::type_registry`、`TypeTable`；消费点先查入口模块、再查 loader、再按 `base_unmerged` 复查（`exec/ops/obj_new.rs`、`exec/ops/cast.rs` 等） | 继承补全只修 loader 那份，漏复查就读到旧 vtable。目标：loader 注册表是唯一的名字到描述符映射 |
-| 一个包的注册编排分散 | `loader/package`、`loader/program.rs`、`vm/assembly.rs`、`loader/runtime/modules.rs`、`loader/lazy`、`metadata/state.rs`、`exec/init.rs`（`register_cctor_of`） | 注册次序没有单一所有者。目标：一个注册漏斗，cctor 登记随描述符 |
+| 一个包的注册编排分散 | `loader/package`、`loader/program.rs`、`vm/assembly.rs`、`loader/runtime/modules.rs`、`loader/lazy`、`metadata/state.rs` | [静态构造器登记](static-ctor-init.md)已归 `CctorRegistry::register_type`，整包注册顺序仍由多处协调 |
 | VM 构造跨多个入口 | `vm/composition.rs` 的默认构造入口和 `vm/program.rs` 的程序加载分别选择配置及装配输入 | 核对两条路径对配置快照、服务绑定与失败回滚的共同契约 |
 | 线程指针仍手写 Send/Sync | mutator 注册与挂接已收口为 `threads::{attach_context, detach_context}`；`threads/state.rs` 的 `VmContextPtr` 仍手写 `Send` / `Sync` | 目标：进一步收窄指针封装并审视 RAII 守卫 |
 | 编译器发射的 VM 语义 builtin 住在 corelib | `corelib/core/union_frame.rs`、`corelib/core/convert.rs` 里的 `__union_*`、`__box_*` 转发回 `exec::ops` | 调用路径多绕一层 builtin 表。目标：归 exec 自有的描述符模块 |
@@ -264,7 +264,7 @@ C initialize 当前建立进程单例宿主会话，不等于创建一个承载�
 | 当前文件/文件组 | 实际职责 | 候选名称/拆分方向 |
 |---|---|---|
 | host/c_config.rs、corelib/core/runtime_config.rs、gc/config.rs、JIT config.rs | C 宿主配置、托管查询、GC 输入、JIT 输入 | 宿主 C 配置/错误/编组已收口为 c_config/c_error/c_marshal.rs；其余候选为 runtime_config_builtins.rs、gc_config.rs、jit_config.rs |
-| host/session.rs、interop/state.rs | Rust/C 嵌入会话；原生模块/类型/buffer 状态 | 宿主会话命名已收口；interop 候选为 native_resources.rs |
+| host/session.rs、interop/native_resources.rs | Rust/C 嵌入会话与每 VM 的原生模块、类型和 buffer 状态 | 宿主会话和原生资源按各自生命周期管理 |
 | threads/state.rs、loader/state.rs、exec/state.rs、metadata/state.rs | mutator、加载、执行、链接状态 | mutator_state.rs、loader_state.rs、execution_state.rs、link_state.rs |
 | 四处 builtins.rs | 组装提供方、声明导出、名称目录、执行派发 | builtin_registry_builder.rs、core_builtin_descriptors.rs、builtin_symbol_catalog.rs、builtin_dispatch.rs |
 | components/backends.rs、backend_library.rs、static_factories.rs | 执行模式与来源策略、动态库发现、静态/共享工厂登记与查找 | 静态工厂已收口为 static_factories.rs；初始引擎注册表由内部 api 构造，后端协议位于 components::abi |

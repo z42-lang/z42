@@ -232,9 +232,8 @@ VM 装了 JIT（`--mode jit`）时 worker 一样跑原生码：`VmCore.exec.engi
 这些状态在所有 VM 构造入口登记到扩展状态（`vm/extensions.rs`）中；worker 共享同一个 core 的状态。
 VM 的泛型存储不依赖这些资源类型。网络状态保持 `net` feature 边界，TLS 会话状态由独立原生模块 `z42-crypto` 按 VM 隔离持有。
 
-`interop/state.rs` 持有 native 类型表、库句柄、已尝试扩展库集合与 owned pin buffer。
-门面先登记 interop 状态，其他模块与宿主状态后登记；逆序释放使库句柄晚于 heap、引擎和其他扩展销毁。
-interop 状态内部先释放类型和 buffer，最后释放库句柄。buffer 始终存在，native 表与加载器仍受 `native-interop` 约束。
+`interop/native_resources.rs` 持有每 VM 的原生模块、实例、类型表和 owned pin buffer。
+buffer 始终可用，原生类型表受 `native-interop` 约束。动态库映像缓存和代码寿命由 `loader` 管理。
 Rust 查询/注册/pin 操作经 interop 模块函数访问冻结扩展状态，内部缺失通过 `Result` 报错。
 
 `corelib/resource_registry.rs` 提供 `ResourceRegistry<T>`：原有的表锁、单调计数器与取出/克隆语义组合在一起。
