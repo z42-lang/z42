@@ -66,12 +66,15 @@ xtask test stdlib z42.yaml    # 本库全部 [Test]
 | 文件 | 类型 | 职责 |
 |------|------|------|
 | `src/YamlValue.z42` | `class YamlValue` | 值类型（scalar / sequence / mapping）+ 公开入口 |
-| `src/YamlParser.z42` | `sealed class YamlParser` | 缩进敏感的 block / flow 解析器 |
+| `src/YamlParser.z42` | `sealed partial class YamlParser` | 文档入口、共享状态、游标与行列定位 |
+| `src/YamlParser.Block.z42` / `src/YamlParser.Flow.z42` | `YamlParser` | 块式与流式集合、映射键及嵌套值 |
+| `src/YamlParser.Scalars.z42` / `src/YamlParser.BlockScalar.z42` | `YamlParser` | 标量推断、显式标签、引号与多行文本 |
+| `src/YamlParser.Anchors.z42` | `YamlParser` | 锚点、别名与映射合并 |
 | `src/YamlWriter.z42` | `sealed class YamlWriter` | block-style 序列化 |
 | `src/YamlException.z42` | `class YamlException` | 解析错误（带位置） |
 
 ## 依赖关系
-`z42.core` + `z42.io`（`ParseStream` / `WriteTo` 的 Stream 重载）。
+依赖 `z42.core`、`z42.text`（文本处理）和 `z42.io`（`ParseStream` / `WriteTo` 的流读写）。
 
 ## 待办
 - 复杂 key（`? sequence-as-key`）
