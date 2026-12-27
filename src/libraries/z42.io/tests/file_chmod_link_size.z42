@@ -1,4 +1,4 @@
-// requires-caps: fs, hardlink
+// requires-caps: fs
 // extend-z42-io-script-helpers (2026-05-16)：MakeExecutable / Link / SymLink / GetSize。
 namespace Z42IoFileChmodLinkSizeTests;
 
@@ -33,6 +33,7 @@ void test_make_executable_does_not_throw() {
 }
 
 [Test]
+[Skip(feature: "hardlink", reason: "创建硬链接")]
 void test_hard_link_shares_content() {
     string dir = File.CreateTempDir("link");
     string src = Path.Join(dir, "src.txt");

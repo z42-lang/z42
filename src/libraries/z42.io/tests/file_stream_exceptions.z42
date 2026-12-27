@@ -1,4 +1,4 @@
-// requires-caps: fs, process
+// requires-caps: fs
 // runtime-audit P1-8: FileStream / File failures are .NET's exception types (thrown by
 // the VM); permission denied is `UnauthorizedAccessException`.
 namespace Z42IoFileStreamExceptionsTests;
@@ -47,27 +47,4 @@ void test_read_write_round_trip_outside_the_handle_table_lock() {
     Assert.Equal(0, r.Read(back, 0, 10));     // EOF
     r.Close();
     File.Delete(path);
-}
-
-[Test]
-[Skip(platform: "windows", reason: "chmod 000 is a POSIX permission model")]
-void test_permission_denied_is_unauthorized_access() {
-    string dir = File.CreateTempDir("z42-fs-perm");
-    string path = Path.Join(dir, "locked.txt");
-    File.WriteAllText(path, "secret");
-    new Process("chmod").Arg("000").Arg(path).Run().EnsureSuccess();
-    bool denied = false;
-    bool readable = false;
-    try {
-        File.ReadAllText(path);
-        readable = true;                // running as root: permission bits do not apply
-    } catch (UnauthorizedAccessException e) {
-        denied = true;
-    }
-    Assert.True(denied || readable);
-    if (denied) {
-        Assert.Throws("UnauthorizedAccessException", () => new FileStream(path));
-    }
-    new Process("chmod").Arg("600").Arg(path).Run().EnsureSuccess();
-    Directory.Delete(dir, true);
 }

@@ -1,4 +1,3 @@
-// requires-caps: socket-listen
 // add-z42-net-http K3 (2026-05-25): HttpHeaders case-insensitive lookup.
 namespace Z42NetHttpHeadersTests;
 
