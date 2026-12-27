@@ -12,6 +12,7 @@
 |---|---|
 | 十六进制 / Base64 / Base32 | `Std.Encoding.{Hex,Base64,Base64Url,Base32,Base32Hex,Base32Crockford}` |
 | Unicode 编解码 | `Std.Encoding.{Utf8,Utf16,Utf32,Encoding}` |
+| UTF-8 分块读写 | `Std.Encoding.{Utf8Encoder,Utf8Decoder}` |
 
 ## 核心文件
 
@@ -24,7 +25,9 @@
 | `src/Base64Url.z42` | `Std.Encoding.Base64Url` — RFC 4648 §5 URL-safe Base64 |
 | `src/Base32.z42` / `src/Base32Hex.z42` / `src/Base32Crockford.z42` | Base32 三个字母表变体（RFC 4648 标准 / Extended Hex / Crockford） |
 | `src/Base32Codec.z42` | 三种 Base32 共用的位转换、长度计算和目标区间校验 |
-| `src/Utf8.z42` | `Std.Encoding.Utf8` — GetBytes / GetString，复用 String.CopyUtf8To / FromUtf8，严格校验 UTF-8 |
+| `src/Utf8.z42` | UTF-8 字节计数、字符串区间写入与字节区间严格解码 |
+| `src/Utf8Encoder.z42` | 把同一字符串分次写入可复用的字节缓冲区 |
+| `src/Utf8Decoder.z42` | 跨块保留最多三个未完成的 UTF-8 字节 |
 | `src/Utf16.z42` | `Std.Encoding.Utf16` — `GetBytesLE/BE` + `GetStringLE/BE`；surrogate pair + 严格校验 |
 | `src/Utf32.z42` | `Std.Encoding.Utf32` — `GetBytesLE/BE` + `GetStringLE/BE`；定宽 4 bytes/codepoint，拒 surrogate / >U+10FFFF |
 | `src/Encoding.z42` | `Std.Encoding.Encoding` 提供 UTF-8、大小端 UTF-16 和 UTF-32 实例，供字符流使用 |
@@ -34,6 +37,10 @@
 
 使用 `Encoding.GetByteCount` 计算目标空间，用 `GetBytes(s, destination, offset)` 写入已有数组。
 目标区间和异常行为由 `tests/encoding_destination.z42` 覆盖。
+
+`Utf8` 的字符串区间按 Unicode 标量计，数组区间按字节计。分块写出用 `Utf8Encoder.Read`，
+接收任意切分的字节块用 `Utf8Decoder.Decode`，最后一块传入 `flush = true` 检查截断。
+示例见 `tests/utf8_ranges.z42` 和 `tests/utf8_streaming.z42`。
 
 `Hex`、`Base64`、`Base64Url` 和三种 Base32 都用 `GetEncodedLength(input.Length)` 计算编码所需的字节数。
 `Encode(input, destination, offset)` 将 ASCII 字节写入已有数组并返回写入数。
@@ -73,7 +80,7 @@ xtask bench stdlib z42.encoding   # 编解码和写入已有数组
 - Utf8.GetString 截断 / overlong / surrogate / 超界 / 非法首字节
 
 ## 待办
-- 无 streaming API（Encoder / Decoder 状态机）
+- 补齐 UTF-16 和 UTF-32 的增量编解码。
 
 ## 关联文档
 

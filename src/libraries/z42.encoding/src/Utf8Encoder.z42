@@ -1,0 +1,48 @@
+namespace Std.Encoding;
+
+/// 把一个字符串的 UTF-8 字节依次写入多个缓冲区。不附加 BOM，不分配整串的字节副本。
+///
+/// 同一个实例按顺序使用。块边界可以落在多字节字符内部，接收方可用 Utf8Decoder 拼接。
+public sealed class Utf8Encoder {
+    private string _text;
+    private int _position;
+
+    /// 从 text 的第一个 UTF-8 字节开始。
+    /// @throws ArgumentNullException text 为空引用。
+    public Utf8Encoder(string text) {
+        this.Reset(text);
+    }
+
+    /// 尚未写出的字节数。
+    public int RemainingByteCount { get { return this._text.ByteLength - this._position; } }
+
+    /// 丢弃剩余输入，改从 text 的第一个字节开始。
+    /// @throws ArgumentNullException text 为空引用，原有进度保持不变。
+    public void Reset(string text) {
+        if (text == null) throw new ArgumentNullException("text");
+        this._text = text;
+        this._position = 0;
+    }
+
+    /// 从 offset 开始写入至多 count 个字节并返回写入数。窗口为空或输入耗尽时返回 0。
+    /// @throws ArgumentNullException 目标数组为空引用。
+    /// @throws ArgumentOutOfRangeException 请求的窗口越界，进度与目标保持不变。
+    public int Read(byte[] destination, int offset, int count) {
+        if (destination == null) throw new ArgumentNullException("destination");
+        if (offset < 0 || count < 0 || offset > destination.Length - count) {
+            throw new ArgumentOutOfRangeException("offset");
+        }
+        int remaining = this.RemainingByteCount;
+        int n = count < remaining ? count : remaining;
+        if (n > 0) {
+            this._text.CopyUtf8To(this._position, destination, offset, n);
+            this._position += n;
+            // 读完即释放对原字符串的引用，便于长期复用编码器。
+            if (n == remaining) {
+                this._text = "";
+                this._position = 0;
+            }
+        }
+        return n;
+    }
+}
