@@ -37,7 +37,7 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use crate::metadata::Function;
-use crate::loader::package::{decode_program_file, decode_program_bytes, DecodedProgram};
+use crate::loader::package::DecodedProgram;
 use crate::object::TypeDesc;
 
 // ── Public API ────────────────────────────────────────────────────────────────

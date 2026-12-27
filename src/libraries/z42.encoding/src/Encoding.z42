@@ -7,6 +7,7 @@
 //!
 //! 格式错误统一抛 `Std.FormatException`。解码一律严格校验，不会静默替换成 U+FFFD。
 //! UTF-8 字节块可用 `Utf8Encoder` 分次写出、`Utf8Decoder` 增量解码。
+//! UTF-16 使用 `Utf16Encoder` 和 `Utf16Decoder`，默认小端，构造时传入 `bigEndian = true` 选用大端。
 //! 使用流时也可直接用 `z42.io` 的 `StreamReader` 处理跨块字符。
 //!
 //! ## 不支持

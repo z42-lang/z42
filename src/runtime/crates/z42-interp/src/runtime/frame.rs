@@ -76,6 +76,31 @@ impl InterpFrame {
     }
 
     #[inline(always)]
+    pub(crate) fn from_raw_regs_unowned(ptr: *mut AbiValue, len: usize) -> Self {
+        Self {
+            native: NativeFrame {
+                regs: AbiRegBuffer { ptr, len, cap: len },
+                ret: AbiValue::NULL,
+                has_ret: 0,
+                _pad: [0; 3],
+                frame_id: 0,
+                method_type_args: AbiOpaqueSpan::EMPTY,
+            },
+            ref_writebacks: Vec::new(),
+            back_edge_count: 0,
+            osr_threshold: 0,
+            inherited_sp: 0,
+            inline_len: 0,
+            inline_regs: [const { MaybeUninit::uninit() }; INLINE_REG_CAP],
+            slab_ptr: core::ptr::null_mut(),
+            slab_start: 0,
+            slab_thread: core::ptr::null(),
+            pop_chunk: None,
+            heap_regs: Vec::new(),
+        }
+    }
+
+    #[inline(always)]
     fn new_inline_uninit(len: usize, frame_id: u32, mta: AbiOpaqueSpan) -> Self {
         Self {
             native: NativeFrame {

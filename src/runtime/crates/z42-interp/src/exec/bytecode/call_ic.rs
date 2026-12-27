@@ -268,6 +268,9 @@ impl Program {
                 if let Some(target_plan) = target_plan {
                     if !target_plan.has_special_fast {
                         if !env.has_opt_engine && unsafe { target_plan.call_barriers_clear() } {
+                            if self.self_rec_ok && core::ptr::eq(target_plan, env.plan) {
+                                self.has_self_call.store(true, Ordering::Relaxed);
+                            }
                             break 'resolve Some(target_plan);
                         }
                     } else if unsafe { target_plan.call_barriers_clear() }

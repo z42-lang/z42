@@ -1,0 +1,81 @@
+namespace Std.Encoding;
+
+/// 分块写出字符串的 UTF-16 字节，不附加 BOM。默认小端，字节序在构造时选定。
+///
+/// 每个实例按顺序使用。窗口边界可以落在码元或代理对内部，接收方可用 Utf16Decoder 拼接。
+public sealed class Utf16Encoder {
+    private bool _le;
+    private string _text;
+    private bool _ascii;
+    private int _position;
+    private int _remaining;
+    // 仅当最后一个标量放不下时，暂存其尚未写出的后缀。
+    private byte[] _spill = new byte[4];
+    private int _first;
+    private int _limit;
+
+    /// 从 text 开始，bigEndian 为 true 时使用大端。
+    /// @throws ArgumentNullException 输入为空引用。
+    /// @throws ArgumentException 编码字节数超出 int 范围。
+    public Utf16Encoder(string text, bool bigEndian = false) {
+        this._le = !bigEndian;
+        this.Reset(text);
+    }
+
+    /// 尚未写出的字节数，包括已拆开的标量剩余的字节。
+    public int RemainingByteCount { get { return this._remaining; } }
+
+    /// 切换输入，丢弃未输出的字节并保留字节序。失败时进度不变。
+    /// @throws ArgumentNullException 输入为空引用。
+    /// @throws ArgumentException 编码字节数超出 int 范围。
+    public void Reset(string text) {
+        if (text == null) throw new ArgumentNullException("text");
+        int total = Utf16.ByteCount(text);
+        this._text = text;
+        this._ascii = text.Length == text.ByteLength;
+        this._remaining = total;
+        this._position = 0;
+        this._first = 0;
+        this._limit = 0;
+    }
+
+    /// 从 offset 开始写入至多 count 个字节。返回实际写入数，空窗口或输入耗尽时返回 0。
+    /// @throws ArgumentNullException 目标为空引用。
+    /// @throws ArgumentOutOfRangeException 窗口越界，进度与目标不变。
+    public int Read(byte[] destination, int offset, int count) {
+        if (destination == null) throw new ArgumentNullException("destination");
+        if (offset < 0 || count < 0 || offset > destination.Length - count) {
+            throw new ArgumentOutOfRangeException("offset");
+        }
+        int n = count < this._remaining ? count : this._remaining;
+        if (n == 0) return 0;
+        int end = offset + n;
+        while (offset < end && this._first < this._limit) {
+            destination[offset++] = this._spill[this._first++];
+        }
+        int pos = this._position;
+        string text = this._text;
+        bool le = this._le;
+        if (this._ascii && end - offset >= 2) {
+            int units = (end - offset) / 2;
+            Utf16.WriteAscii(text, pos, units, destination, offset, le);
+            pos += units;
+            offset += units * 2;
+        }
+        while (offset < end) {
+            int cp = (int)text.CharAt(pos++);
+            int width = cp < 0x10000 ? 2 : 4;
+            if (end - offset >= width) {
+                offset += Utf16.WriteScalar(destination, offset, cp, le);
+            } else {
+                this._limit = Utf16.WriteScalar(this._spill, 0, cp, le);
+                this._first = 0;
+                while (offset < end) destination[offset++] = this._spill[this._first++];
+            }
+        }
+        this._position = pos;
+        this._remaining -= n;
+        if (this._remaining == 0) this._text = "";
+        return n;
+    }
+}

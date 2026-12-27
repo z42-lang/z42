@@ -57,6 +57,7 @@ mod cold;
 mod dispatch;
 mod dispatch_helpers;
 mod op;
+mod self_rec;
 #[cfg(feature = "opcode-profile")]
 mod profile;
 mod prepare;

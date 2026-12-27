@@ -23,8 +23,10 @@ public static class Utf16 {
 
     internal static int ByteCount(string s) {
         int total = 0;
+        int length = s.Length;
+        if (length == s.ByteLength && length <= int.MaxValue / 2) return length * 2;
         int i = 0;
-        while (i < s.Length) {
+        while (i < length) {
             int cp = (int)s.CharAt(i);
             if (cp >= 0xD800 && cp <= 0xDFFF) {
                 throw new FormatException(
@@ -40,22 +42,36 @@ public static class Utf16 {
     }
 
     internal static void EncodeInto(string s, byte[] result, int dst, bool le) {
-        int i = 0;
-        while (i < s.Length) {
-            int cp = (int)s.CharAt(i);
-            if (cp < 0x10000) {
-                _writeU16(result, dst, cp, le);
-                dst = dst + 2;
-            } else {
-                int v = cp - 0x10000;
-                int high = 0xD800 + (v >> 10);
-                int low  = 0xDC00 + (v & 0x3FF);
-                _writeU16(result, dst, high, le);
-                _writeU16(result, dst + 2, low, le);
-                dst = dst + 4;
-            }
-            i = i + 1;
+        int length = s.Length;
+        if (length == s.ByteLength) {
+            WriteAscii(s, 0, length, result, dst, le);
+            return;
         }
+        for (int i = 0; i < length; i++) {
+            dst += WriteScalar(result, dst, (int)s.CharAt(i), le);
+        }
+    }
+
+    internal static void WriteAscii(string s, int start, int count, byte[] result, int dst, bool le) {
+        int low = le ? 0 : 1;
+        int high = 1 - low;
+        int end = start + count;
+        for (int i = start; i < end; i++) {
+            result[dst + low] = s.ByteAt(i);
+            result[dst + high] = (byte)0;
+            dst += 2;
+        }
+    }
+
+    internal static int WriteScalar(byte[] result, int dst, int cp, bool le) {
+        if (cp < 0x10000) {
+            _writeU16(result, dst, cp, le);
+            return 2;
+        }
+        int v = cp - 0x10000;
+        _writeU16(result, dst, 0xD800 + (v >> 10), le);
+        _writeU16(result, dst + 2, 0xDC00 + (v & 0x3FF), le);
+        return 4;
     }
 
     static void _writeU16(byte[] b, int off, int v, bool le) {
@@ -80,44 +96,6 @@ public static class Utf16 {
         if (count % 2 != 0) {
             throw new FormatException("Utf16.GetString: byte length not multiple of 2");
         }
-        char[] tmp = new char[count / 2];
-        int outI = 0;
-        int i = offset;
-        int end = offset + count;
-        while (i < end) {
-            int u = _readU16(bytes, i, le);
-            i = i + 2;
-            if (u >= 0xD800 && u <= 0xDBFF) {
-                // high surrogate — expect low next
-                if (i >= end) {
-                    throw new FormatException("Utf16.GetString: truncated surrogate pair");
-                }
-                int low = _readU16(bytes, i, le);
-                i = i + 2;
-                if (low < 0xDC00 || low > 0xDFFF) {
-                    throw new FormatException(
-                        "Utf16.GetString: high surrogate not followed by low surrogate");
-                }
-                int cp = 0x10000 + ((u - 0xD800) << 10) + (low - 0xDC00);
-                tmp[outI] = (char)cp;
-                outI = outI + 1;
-            } else if (u >= 0xDC00 && u <= 0xDFFF) {
-                throw new FormatException("Utf16.GetString: lone low surrogate");
-            } else {
-                tmp[outI] = (char)u;
-                outI = outI + 1;
-            }
-        }
-        char[] result = new char[outI];
-        int j = 0;
-        while (j < outI) { result[j] = tmp[j]; j = j + 1; }
-        return String.FromChars(result);
-    }
-
-    static int _readU16(byte[] b, int off, bool le) {
-        int b0 = (int)b[off] & 0xFF;
-        int b1 = (int)b[off + 1] & 0xFF;
-        if (le) return b0 | (b1 << 8);
-        return (b0 << 8) | b1;
+        return Utf16Decoder.DecodeBlock(bytes, offset, count, le, null, true);
     }
 }

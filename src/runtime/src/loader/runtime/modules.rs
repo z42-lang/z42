@@ -1,7 +1,7 @@
 //! Package installation and explicit reload invalidate thread lookup caches.
 use crate::metadata::statics::StaticFields;
 use super::*;
-use crate::loader::{eager, package, DecodedProgram};
+use crate::loader::{eager, package::decode::Registration};
 impl RuntimeLoader<'_> {
     /// Seed the entry package before registering dependencies, so dependency
     /// registration can find entry definitions and their package ownership.
@@ -174,7 +174,7 @@ impl RuntimeLoader<'_> {
         self.reload_module(
             "LoadModule",
             |loader| loader.load_module_from_path(path),
-            || package::decode_program_file(&*self.state.vfs, path),
+            || Registration::from_file(&*self.state.vfs, path),
         )
     }
 
@@ -184,7 +184,7 @@ impl RuntimeLoader<'_> {
         self.reload_module(
             "LoadBytecodeInMemory",
             |loader| loader.load_module_from_bytes(raw),
-            || package::decode_program_bytes(raw),
+            || Registration::from_bytes(raw),
         )
     }
 
@@ -192,7 +192,7 @@ impl RuntimeLoader<'_> {
         &self,
         operation: &str,
         load: impl FnOnce(&mut LazyLoader) -> anyhow::Result<()>,
-        decode: impl FnOnce() -> anyhow::Result<DecodedProgram>,
+        decode: impl FnOnce() -> anyhow::Result<Registration>,
     ) -> anyhow::Result<()> {
         let prepared = self.state.file_resolver.get().map(|resolver| {
             let mut loaded_names = {
@@ -205,7 +205,7 @@ impl RuntimeLoader<'_> {
             let module = decode()?;
             // Host callbacks can re-enter the runtime. Resolve without its registry lock.
             let dependencies = eager::load_resolved_dependencies(
-                &**resolver, &module, None, &mut loaded_names,
+                &**resolver, &module.program, None, &mut loaded_names,
             )?;
             Ok::<_, anyhow::Error>((module, dependencies))
         }).transpose();
@@ -219,7 +219,7 @@ impl RuntimeLoader<'_> {
                 anyhow::anyhow!("{operation}: no lazy loader installed (cannot register loaded module)")
             })?;
             match prepared {
-                Some((module, dependencies)) => loader.register_decoded_program(module)
+                Some((module, dependencies)) => loader.register_loaded_program(module)
                     .and_then(|()| loader.register_resolved_dependencies(dependencies)),
                 None => load(loader),
             }

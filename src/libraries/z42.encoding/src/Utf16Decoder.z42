@@ -1,0 +1,101 @@
+namespace Std.Encoding;
+
+/// 增量解码任意切分的 UTF-16 字节块。默认小端，保留 BOM，不自动切换字节序。
+///
+/// 每个实例按顺序使用。错误不消费当前块，调用方可以重试或 Reset 后开始新的流。
+public sealed class Utf16Decoder {
+    private bool _le;
+    private int _high;
+    private int _firstByte = -1;
+
+    /// bigEndian 为 true 时使用大端。
+    public Utf16Decoder(bool bigEndian = false) {
+        this._le = !bigEndian;
+    }
+
+    /// 尚未组成完整标量的字节数，范围为 0 到 3。
+    public int PendingByteCount {
+        get { return (this._high == 0 ? 0 : 2) + (this._firstByte < 0 ? 0 : 1); }
+    }
+
+    /// 丢弃未完成的标量，保留字节序。
+    public void Reset() {
+        this._high = 0;
+        this._firstByte = -1;
+    }
+
+    /// 解码从 offset 开始的 count 个字节，只返回完整标量。
+    ///
+    /// 最后一块传入 flush = true 检查截断，也可用空块结束。调用后可以复用输入数组。
+    /// @throws ArgumentNullException 输入为空引用。
+    /// @throws ArgumentOutOfRangeException 字节区间越界。
+    /// @throws FormatException 非法代理序列，或结束时仍有未完成的码元或代理对。
+    public string Decode(byte[] bytes, int offset, int count, bool flush = false) {
+        if (bytes == null) throw new ArgumentNullException("bytes");
+        if (offset < 0 || count < 0 || offset > bytes.Length - count) {
+            throw new ArgumentOutOfRangeException("offset");
+        }
+        if (count == 0 && (!flush || this.PendingByteCount == 0)) return "";
+        return Utf16Decoder.DecodeBlock(bytes, offset, count, this._le, this, flush);
+    }
+
+    // 一次性解码传入空状态。只在整块校验和字符串构造成功后提交新状态。
+    internal static string DecodeBlock(byte[] bytes, int offset, int count, bool le, Utf16Decoder state, bool flush) {
+        int high = state == null ? 0 : state._high;
+        int firstByte = state == null ? -1 : state._firstByte;
+        int end = offset + count;
+        int units = count / 2;
+        if (firstByte >= 0 && count % 2 != 0) units++;
+        char[] chars = units == 0 ? null : new char[units];
+        int written = 0;
+        for (int i = 0; i < units; i++) {
+            int b0 = firstByte;
+            if (firstByte < 0) b0 = (int)bytes[offset++];
+            else firstByte = -1;
+            int b1 = (int)bytes[offset++];
+            int unit = le ? b0 | (b1 << 8) : (b0 << 8) | b1;
+            if (high != 0) {
+                if (unit < 0xDC00 || unit > 0xDFFF) {
+                    throw new FormatException("Utf16.GetString: high surrogate not followed by low surrogate");
+                }
+                chars[written++] = (char)(0x10000 + ((high - 0xD800) << 10) + (unit - 0xDC00));
+                high = 0;
+            } else if (unit < 0xD800 || unit > 0xDFFF) {
+                chars[written++] = (char)unit;
+            } else if (unit <= 0xDBFF) {
+                high = unit;
+            } else {
+                throw new FormatException("Utf16.GetString: lone low surrogate");
+            }
+        }
+        if (offset < end) firstByte = (int)bytes[offset];
+        Utf16Decoder._checkTail(high, firstByte, le, flush);
+        string result = Utf16Decoder._finish(chars, written);
+        if (state != null) {
+            state._high = high;
+            state._firstByte = firstByte;
+        }
+        return result;
+    }
+
+    private static void _checkTail(int high, int firstByte, bool le, bool flush) {
+        if (flush && firstByte >= 0) throw new FormatException("Utf16.GetString: byte length not multiple of 2");
+        if (flush && high != 0) throw new FormatException("Utf16.GetString: truncated surrogate pair");
+        // 大端的首字节已经足以判断下一码元是否可能是低代理。
+        if (!le && firstByte >= 0) {
+            bool low = firstByte >= 0xDC && firstByte <= 0xDF;
+            if (high == 0 && low) throw new FormatException("Utf16.GetString: lone low surrogate");
+            if (high != 0 && !low) {
+                throw new FormatException("Utf16.GetString: high surrogate not followed by low surrogate");
+            }
+        }
+    }
+
+    private static string _finish(char[] chars, int written) {
+        if (written == 0) return "";
+        if (written == chars.Length) return String.FromChars(chars);
+        char[] result = new char[written];
+        Array.CopyRange(chars, 0, result, 0, written);
+        return String.FromChars(result);
+    }
+}

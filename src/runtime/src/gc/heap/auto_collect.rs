@@ -178,6 +178,17 @@ impl crate::gc::Heap {
         if paused { return; }
         // Entry-capped units (`entry_unit.rs`): read the allocation size before any gate is.
         self.sample_entry_unit(used, total_reclaimed);
+        // Before the first minor has measured the workload, promote the 4 MiB initial adaptive
+        // nursery back to 16 MiB for large >8 KiB buffer streaming so they don't pay an
+        // unnecessary 4 MiB minor #1.
+        if self.pause_budget.enabled()
+            && !self.pause_budget.has_sized()
+            && self.nursery_bytes() < DEFAULT_NURSERY_BYTES
+            && self.entry_unit.reading() > 8 * 1024
+        {
+            self.nursery_bytes
+                .store(DEFAULT_NURSERY_BYTES, Ordering::Relaxed);
+        }
         let cfg = &self.config;
         let soft_limit = self.soft_cap();
 

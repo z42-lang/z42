@@ -127,12 +127,16 @@ pub(crate) fn decode_private(
 
 /// Build the type registry, validate it, then prepare execution indices.
 fn prepare_module(module: &mut Module) -> Result<()> {
-    union_layout::validate_fields(&module.classes)?;
-    build_package_type_registry(module)?;
-    verify_constraints(module)?;
+    prepare_definitions(module)?;
     build_block_indices(module);
     build_func_index(module);
     Ok(())
+}
+
+fn prepare_definitions(module: &mut Module) -> Result<()> {
+    union_layout::validate_fields(&module.classes)?;
+    build_package_type_registry(module)?;
+    verify_constraints(module)
 }
 
 
