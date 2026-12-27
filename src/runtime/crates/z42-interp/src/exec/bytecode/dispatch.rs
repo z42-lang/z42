@@ -67,6 +67,19 @@ impl Program {
             }
             return AbiExecOutcome::INTERNAL_ERROR;
         };
+        if self.self_rec_ok && entry_block == 0 {
+            #[cfg(not(target_arch = "wasm32"))]
+            let pure_interp = !unsafe { engine.services.has_optimizing_engine(thread) };
+            #[cfg(target_arch = "wasm32")]
+            let pure_interp = true;
+            if pure_interp {
+                if let Some(outcome) =
+                    unsafe { self.try_execute_self_rec(engine, thread, module, plan, frame) }
+                {
+                    return outcome;
+                }
+            }
+        }
         unsafe { self.execute_at(engine, thread, module, plan, frame, entry_pc) }
     }
 

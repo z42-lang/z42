@@ -1530,6 +1530,7 @@ impl Program {
             Box::new([])
         };
 
+        let self_rec_ok = super::self_rec::compute_self_rec_ok(ir, &code, &call_fasts);
         Some(Box::new(Self {
             starts: starts.into_boxed_slice(),
             code: code.into_boxed_slice(),
@@ -1539,6 +1540,7 @@ impl Program {
             call_fasts,
             obj_new_fasts,
             min_regs: ir.max_reg as u16,
+            self_rec_ok,
         }))
     }
 }
