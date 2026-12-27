@@ -53,12 +53,37 @@ List<string> _ciFindFailures(string log, bool bench) {
 }
 
 class CiTracker : CiGitHub {
-    public virtual string Log(string path) {
-        ProcessResult r = new Process("gh").Arg("api").Arg(path).Run();
-        // Redirect errors can include temporary signed log URLs.
-        if (r.ExitCode != 0) { throw new Exception("Unable to read GitHub Actions log: " + path); }
-        return r.Stdout;
+    public virtual ProcessResult ReadLog(string repo, string jobId, bool archive) {
+        if (archive) {
+            return new Process("gh").Arg("run").Arg("view").Arg("--repo").Arg(repo)
+                .Arg("--job").Arg(jobId).Arg("--log").Run();
+        }
+        return new Process("gh").Arg("api").Arg("repos/" + repo + "/actions/jobs/" + jobId + "/logs").Run();
     }
+
+    public string Log(string repo, string jobId) {
+        ProcessResult direct = this.ReadLog(repo, jobId, false);
+        if (direct.ExitCode == 0 && direct.Stdout.Length > 0) { return direct.Stdout; }
+        // A just-completed job may not have published its logs yet. gh run view
+        // uses the run archive and adds job and step columns to every line.
+        this.Delay(5);
+        ProcessResult archive = this.ReadLog(repo, jobId, true);
+        if (archive.ExitCode == 0) {
+            var rows = new List<string>();
+            foreach (string row in archive.Stdout.Split("\n")) {
+                int first = row.IndexOf("\t");
+                if (first < 0) { continue; }
+                string rest = row.Substring(first + 1);
+                int second = rest.IndexOf("\t");
+                if (second >= 0) { rows.Add(rest.Substring(second + 1)); }
+            }
+            if (rows.Count > 0) { return String.Join("\n", rows.ToArray()); }
+        }
+        // Neither stderr is safe to print: redirects may contain signed URLs.
+        throw new Exception("Unable to read Actions job " + jobId + " (API exit "
+            + direct.ExitCode.ToString() + ", archive exit " + archive.ExitCode.ToString() + ")");
+    }
+
     public virtual void Issue(string path, string title, string body) {
         new Process("gh").Arg("api").Arg("--silent").Arg(path)
             .Arg("-f").Arg("title=" + title).Arg("-f").Arg("body=" + body).Run().EnsureSuccess();
@@ -89,7 +114,7 @@ int _ciTrack(CiTracker api, string repo, string id, bool dry) {
         if (_ciString(job, "conclusion") != "failure") { continue; }
         if (bench ? !label.StartsWith("bench-regression(") : !label.StartsWith("test-")) { continue; }
         string jobId = job.Get("id").AsLong().ToString();
-        string log = api.Log(root + "/actions/jobs/" + jobId + "/logs");
+        string log = api.Log(repo, jobId);
         foreach (string name in _ciFindFailures(log, bench).ToArray()) {
             string title = (bench ? "[perf] " : "[test] ") + name;
             string link = "https://github.com/" + repo + "/actions/runs/" + id + "/job/" + jobId;

@@ -248,6 +248,7 @@ GitHub 放弃获取 runner 时，job API 可能报告 `cancelled`，`needs` 矩�
 `track-regressions.yml` 监听本仓库 PR 和 main 的 CI、Bench PR Regression 失败事件。
 只执行默认分支受信版本的 `xtask ci track-regressions`，不检出失败分支，也不执行其产物。
 命令读取失败测试任务日志中的具名用例（标准库、golden、Rust 和嵌入报告），或 A/B 门禁最终判红的场景与模式。
+任务日志接口失败或返回空内容时，等待 5 秒后用 `gh run view --job … --log` 从运行归档读取该任务。两条路径都不可用时，跟踪任务报错，日志仅记录任务编号和退出码。
 微基准首轮可疑、取消、只有编译错误或无法辨认用例名的日志不建单。
 
 同名用例跨任务合为一个 Issue，附提交、运行轮次和各失败任务链接。已打开且标题相同的 Issue 不重复创建，
