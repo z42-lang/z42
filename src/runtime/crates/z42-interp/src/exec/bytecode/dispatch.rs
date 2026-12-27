@@ -9,11 +9,45 @@ use super::dispatch_helpers::{
 core::arch::global_asm!(".section .text.z42_execute,\"ax\",@progbits\n.p2align 6\n");
 
 impl Program {
-    #[inline(never)]
-    #[cfg_attr(
-        all(target_os = "linux", target_arch = "x86_64"),
-        link_section = ".text.z42_execute"
-    )]
+    /// Resolve `(entry_block, entry_instr)` to a flat bytecode PC, returning `None` if the
+    /// target instruction was fused or skipped so the caller can fall back to IR execution.
+    pub(crate) fn pc_for(
+        &self,
+        entry_block: usize,
+        entry_instr: usize,
+        ir: &z42_rs::engine::ir::IrFunction,
+    ) -> Option<u32> {
+        let start_pc = *self.starts.get(entry_block)? as usize;
+        let end_pc = self
+            .starts
+            .get(entry_block + 1)
+            .map_or(self.code.len(), |&p| p as usize);
+        if start_pc == end_pc {
+            return None;
+        }
+        if entry_instr == 0 {
+            return Some(start_pc as u32);
+        }
+        let b_u16 = u16::try_from(entry_block).ok()?;
+        let i_u16 = u16::try_from(entry_instr).ok()?;
+        for pc in start_pc..end_pc {
+            if self.locs[pc] == (b_u16, i_u16) {
+                return Some(pc as u32);
+            }
+        }
+        // Check omitted fallthrough `Br { target: entry_block + 1 }` at block terminator.
+        let blocks = unsafe { ir.blocks() };
+        let blk = blocks.get(entry_block)?;
+        if entry_instr == blk.insns_len as usize
+            && matches!(blk.terminator, z42_rs::engine::ir::IrTerm::Br { target } if target as usize == entry_block + 1)
+            && self.locs.get(end_pc) == Some(&(b_u16.checked_add(1)?, 0))
+        {
+            return Some(end_pc as u32);
+        }
+        None
+    }
+
+    #[inline(always)]
     pub(crate) unsafe fn execute(
         &self,
         engine: &BaselineEngine,
@@ -23,11 +57,6 @@ impl Program {
         frame: &mut InterpFrame,
         entry_block: usize,
     ) -> AbiExecOutcome {
-        use fast_mem::{
-            both_i64, both_tag, copy_reg_raw, reg_payload, reg_tag, write_reg_bool,
-            write_reg_f64_bits, write_reg_i64, write_reg_raw,
-        };
-
         let Some(&entry_pc) = self.starts.get(entry_block) else {
             unsafe {
                 report_error(
@@ -37,6 +66,27 @@ impl Program {
                 );
             }
             return AbiExecOutcome::INTERNAL_ERROR;
+        };
+        unsafe { self.execute_at(engine, thread, module, plan, frame, entry_pc) }
+    }
+
+    #[inline(never)]
+    #[cfg_attr(
+        all(target_os = "linux", target_arch = "x86_64"),
+        link_section = ".text.z42_execute"
+    )]
+    pub(crate) unsafe fn execute_at(
+        &self,
+        engine: &BaselineEngine,
+        thread: ThreadHandle,
+        module: ModuleHandle,
+        plan: &PreparedPlan,
+        frame: &mut InterpFrame,
+        entry_pc: u32,
+    ) -> AbiExecOutcome {
+        use fast_mem::{
+            both_i64, both_tag, copy_reg_raw, reg_payload, reg_tag, write_reg_bool,
+            write_reg_f64_bits, write_reg_i64, write_reg_raw,
         };
 
         if self.min_regs > 0 && frame.native.regs.len < usize::from(self.min_regs) {

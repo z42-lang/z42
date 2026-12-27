@@ -333,30 +333,84 @@ impl BaselineTier {
             len: meta.method_type_args().len(),
         };
         let _mod_guard = ActiveModuleGuard::enter(ctx, module);
-        if refs.is_empty() && is_throw == 0 && meta.return_sret_reg().is_none() {
+        let mut eff_start_block = start_block;
+        let mut eff_start_instr = start_instr;
+        let mut eff_is_throw = is_throw;
+        let mut eff_thrown_val = thrown_val;
+        if refs.is_empty() {
             #[cfg(feature = "debugger-hooks")]
             let debug_active = super::debug::debugger_backend(ctx).is_some_and(|d| d.is_enabled());
             #[cfg(not(feature = "debugger-hooks"))]
             let debug_active = false;
             if !debug_active {
-                if let Some(tier) = ctx
-                    .core()
-                    .exec()
-                    .engines
-                    .tier()
-                    .and_then(super::ActiveTier::backend::<super::OptimizingTier>)
-                {
-                    if std::ptr::eq(tier.module_ptr(), module) {
-                        if let Some(res) = tier.try_resume_frame(
-                            ctx,
-                            func,
-                            start_block,
-                            start_instr,
-                            &regs,
-                            frame_id,
-                            mta,
-                        ) {
-                            return res;
+                if eff_is_throw != 0 && !crate::exec::stack_guard::is_fatal(ctx) {
+                    let ir = func.body();
+                    if !ir.exception_table().is_empty() {
+                        let exc_val = crate::exec::services::abi_to_val(eff_thrown_val);
+                        let recv0 = regs.first().map(|v| crate::exec::services::abi_to_val(*v));
+                        let env = crate::exec::type_param_env::TypeParamEnv::new(
+                            meta.method_type_args(),
+                            recv0.as_ref(),
+                        );
+                        for (ei, entry) in ir.exception_table().iter().enumerate() {
+                            let Some(range) = crate::metadata::protected_range(ir, entry) else {
+                                continue;
+                            };
+                            let b = eff_start_block as usize;
+                            if b < range.start || b >= range.end {
+                                continue;
+                            }
+                            let matched = match entry.catch_type.as_deref() {
+                                None | Some("*") => true,
+                                Some(target) => crate::exec::ops::exception::matches_typed_catch(
+                                    ctx,
+                                    &module.type_registry,
+                                    &exc_val,
+                                    target,
+                                    func.catch_key(ei),
+                                    env,
+                                ),
+                            };
+                            if matched {
+                                if let Some(cb) = ir.block_index.get(entry.catch_label.as_str()).copied() {
+                                    let catch_reg = entry.catch_reg as usize;
+                                    if catch_reg < regs.len() {
+                                        crate::exec::exception::populate_stack_trace(
+                                            &exc_val, ctx, module,
+                                        );
+                                        crate::exec::exception::record_catch(ctx, &exc_val, 1);
+                                        regs[catch_reg] = eff_thrown_val;
+                                        eff_start_block = cb as u32;
+                                        eff_start_instr = 0;
+                                        eff_is_throw = 0;
+                                        eff_thrown_val = z42_abi::types::AbiValue::NULL;
+                                    }
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+                if eff_is_throw == 0 {
+                    if let Some(tier) = ctx
+                        .core()
+                        .exec()
+                        .engines
+                        .tier()
+                        .and_then(super::ActiveTier::backend::<super::OptimizingTier>)
+                    {
+                        if std::ptr::eq(tier.module_ptr(), module) {
+                            if let Some(res) = tier.try_resume_frame(
+                                ctx,
+                                func,
+                                eff_start_block,
+                                eff_start_instr,
+                                &regs,
+                                frame_id,
+                                mta,
+                            ) {
+                                return res;
+                            }
                         }
                     }
                 }
@@ -373,10 +427,10 @@ impl BaselineTier {
                 regs.len(),
                 frame_id,
                 mta,
-                start_block,
-                start_instr,
-                is_throw,
-                thrown_val,
+                eff_start_block,
+                eff_start_instr,
+                eff_is_throw,
+                eff_thrown_val,
                 refs.as_ptr(),
                 refs.len(),
                 &mut out,

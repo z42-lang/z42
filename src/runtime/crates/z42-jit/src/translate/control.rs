@@ -17,6 +17,68 @@ pub(super) fn find_handler_entries(exceptions: &[IrException], block_idx: usize)
     out
 }
 
+/// Collect ordered `(block, instr)` async resume sites: suspend-site return points first,
+/// followed by unique catch-handler block entries `(catch_block, 0)`. Returns `(sites, suspend_count)`.
+pub(super) fn collect_resume_sites(
+    blocks: &[z42_rs::engine::ir::IrBlock],
+    insns: &[z42_rs::engine::ir::IrInsn],
+    aux_sites: &[z42_rs::engine::ir::IrAuxSite],
+    exceptions: &[IrException],
+) -> (Vec<(u32, u32)>, usize) {
+    let mut resume_sites: Vec<(u32, u32)> = Vec::new();
+    for (bi, block) in blocks.iter().enumerate() {
+        let start = block.insns_start as usize;
+        let end = start.saturating_add(block.insns_len as usize).min(insns.len());
+        let slice = &insns[start..end];
+        for (local_i, instr) in slice.iter().enumerate() {
+            if is_resume_site(instr, slice.get(local_i + 1), aux_sites) {
+                resume_sites.push((bi as u32, (local_i + 1) as u32));
+            }
+        }
+    }
+    let suspend_site_count = resume_sites.len();
+    for ex in exceptions {
+        if ex.catch_block != u32::MAX
+            && (ex.catch_block as usize) < blocks.len()
+            && !resume_sites.contains(&(ex.catch_block, 0))
+        {
+            resume_sites.push((ex.catch_block, 0));
+        }
+    }
+    (resume_sites, suspend_site_count)
+}
+
+/// Emit the `EntryMode::AsyncResume` jump/switch table from `site_val` to either a post-suspend
+/// block (`resume_after_blocks`) or a catch-handler block (`cl_blocks[catch_block]`).
+pub(super) fn emit_async_resume_dispatch(
+    builder: &mut FunctionBuilder,
+    site_val: cranelift_codegen::ir::Value,
+    resume_sites: &[(u32, u32)],
+    resume_after_blocks: &[cranelift_codegen::ir::Block],
+    cl_blocks: &[cranelift_codegen::ir::Block],
+) {
+    let target_of = |idx: usize| -> cranelift_codegen::ir::Block {
+        if idx < resume_after_blocks.len() {
+            resume_after_blocks[idx]
+        } else {
+            cl_blocks[resume_sites[idx].0 as usize]
+        }
+    };
+    if resume_sites.len() == 1 {
+        builder.ins().jump(target_of(0), &[]);
+    } else {
+        let default_blk = builder.create_block();
+        let mut switch = cranelift_frontend::Switch::new();
+        for idx in 0..resume_sites.len() {
+            switch.set_entry(idx as u128, target_of(idx));
+        }
+        switch.emit(builder, site_val, default_blk);
+        builder.switch_to_block(default_blk);
+        let four = builder.ins().iconst(types::I8, 4);
+        builder.ins().return_(&[four]);
+    }
+}
+
 /// Compare the stack pointer with `VmContext`'s `stack_limit`; on overflow call `hr_overflow`
 /// and return `1`.
 pub(super) fn emit_stack_check(
