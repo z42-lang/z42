@@ -1,0 +1,42 @@
+namespace Z42Xtask;
+
+class CiTrackFake : CiTracker {
+    public int Writes;
+    public string Logs = "FAIL Suite.test_bad: mismatch\nFAIL Suite.test_other: reason";
+    public override JsonValue Get(string path) {
+        return JsonValue.Parse("{\"status\":\"completed\",\"path\":\".github/workflows/ci.yml\",\"event\":\"push\",\"head_branch\":\"main\",\"head_repository\":{\"full_name\":\"o/r\"},\"conclusion\":\"failure\",\"run_attempt\":1,\"head_sha\":\"abc\"}");
+    }
+    public override JsonValue Pages(string path, string key = "") {
+        if (key == "jobs") {
+            return JsonValue.Parse("[{\"name\":\"test-host(x64)\",\"id\":7,\"conclusion\":\"failure\"},{\"name\":\"test-host(arm64)\",\"id\":8,\"conclusion\":\"failure\"}]");
+        }
+        return JsonValue.Parse("[{\"title\":\"[test] Suite.test_other\"}]");
+    }
+    public override string Log(string path) { return this.Logs; }
+    public override void Issue(string path, string title, string body) {
+        if (title != "[test] Suite.test_bad" || !body.Contains("/job/7") || !body.Contains("/job/8") || body.Contains("mismatch")) {
+            throw new Exception("unexpected CI issue");
+        }
+        this.Writes += 1;
+    }
+}
+
+void _ciTrackChecks() {
+    var api = new CiTrackFake();
+    if (_ciTrack(api, "o/r", "2", true) != 1 || api.Writes != 0 || _ciTrack(api, "o/r", "2", false) != 1 || api.Writes != 1) {
+        throw new Exception("CI issue deduplication or dry run");
+    }
+    string first = "Micro A/B (gate)\n  old [jit]  ↑ regression\n❌ 1 micro regression(s)\n";
+    string last = "Micro A/B RESAMPLED (gate)\n  new [interp@linux/x64]  ↑ regression (resampled k=3)\n❌ 1 micro regression(s)";
+    var perf = _ciFindFailures(first + last, true);
+    if (_ciFindFailures(first, true).Count != 0 || perf.Count != 1 || perf[0] != "new [interp@linux/x64]"
+        || _ciFindFailures(first + "Micro A/B (gate)\n✅ no micro regression (same-runner A/B)", true).Count != 0
+        || _ciFindFailures("round-1 regression\n  slow [jit]  ↑ regression", true).Count != 0) {
+        throw new Exception("CI final benchmark verdict");
+    }
+    var tests = _ciFindFailures("2026-01-01T12:00:00.0000000Z   FAIL Suite.test_bad: detail\nFAIL: basic/ctor\ntest a::b ... FAILED\nXCTAssertEqual failed - embedded failures: Suite.ios: detail\n{\"name\":\"Suite.web\",\"status\":\"failed\"}", false);
+    if (tests.Count != 5 || !tests.Contains("Suite.ios") || !tests.Contains("a::b")
+        || _ciFindFailures("cancelled\nexit code 1\nSKIP test_demo\nFAIL <invalid>", false).Count != 0) {
+        throw new Exception("CI test failure recognition");
+    }
+}

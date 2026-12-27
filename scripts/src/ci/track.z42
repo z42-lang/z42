@@ -1,0 +1,134 @@
+namespace Z42Xtask;
+
+using Std.Regex;
+
+// Logs are untrusted. Only bounded identifiers can leave the parser.
+List<string> _ciFindFailures(string log, bool bench) {
+    var found = new List<string>();
+    var pending = new List<string>();
+    bool micro = false;
+    bool resampled = false;
+    Regex safe = Regex.Compile("^[a-zA-Z0-9_./:+-]+( \\[[-a-zA-Z0-9_./:@]+\\])?( pause)?$");
+    Regex embedded = Regex.Compile("\"name\": *\"([^\"]+)\", *\"status\": *\"failed\"");
+    foreach (string raw in log.Split("\n")) {
+        string line = raw.Trim();
+        if (line.Length > 28 && line.CharAt(4) == '-' && line.CharAt(10) == 'T') {
+            line = line.Substring(line.IndexOf(" ") + 1).Trim();
+        }
+        string name = "";
+        if (bench) {
+            // Micro A/B prints a complete table for each confirmation round.
+            if (line.StartsWith("Micro A/B (") || line.StartsWith("Micro A/B RESAMPLED (")
+                || line.StartsWith("── single flagged regression;")) {
+                micro = true;
+                resampled = line.StartsWith("Micro A/B RESAMPLED (");
+                pending = new List<string>(); found = new List<string>();
+            }
+            int arrow = line.IndexOf("↑ regression");
+            if (arrow > 0) { name = line.Substring(0, arrow).Trim(); }
+            if (line.StartsWith("❌ ") && line.Contains(" regression(s)") && (!micro || resampled)) {
+                found = pending;
+                pending = new List<string>();
+            }
+            if (line.StartsWith("✅ no ") && line.Contains("regression (same-runner")) {
+                found = new List<string>(); pending = new List<string>();
+            }
+        } else if (line.StartsWith("FAIL ") || line.StartsWith("FAIL: ")) {
+            name = line.Substring(5).Trim().Split(" ")[0].Split(":")[0];
+        } else if (line.StartsWith("test ") && line.EndsWith(" ... FAILED")) {
+            name = line.Split(" ")[1];
+        } else if (line.Contains("embedded failures: ")) {
+            name = line.Split("embedded failures: ")[1].Split(":")[0];
+        } else if (line.Contains("\"status\":\"failed\"") || line.Contains("\"status\": \"failed\"")) {
+            foreach (Match m in embedded.FindAll(line)) {
+                string id = m.Group(1);
+                if (id.Length <= 160 && safe.IsMatch(id) && !found.Contains(id)) { found.Add(id); }
+            }
+        }
+        if (name.Length == 0 || name.Length > 160 || !safe.IsMatch(name)) { continue; }
+        List<string> dest = bench ? pending : found;
+        if (!dest.Contains(name)) { dest.Add(name); }
+    }
+    return found;
+}
+
+class CiTracker : CiGitHub {
+    public virtual string Log(string path) {
+        ProcessResult r = new Process("gh").Arg("api").Arg(path).Run();
+        // Redirect errors can include temporary signed log URLs.
+        if (r.ExitCode != 0) { throw new Exception("Unable to read GitHub Actions log: " + path); }
+        return r.Stdout;
+    }
+    public virtual void Issue(string path, string title, string body) {
+        new Process("gh").Arg("api").Arg("--silent").Arg(path)
+            .Arg("-f").Arg("title=" + title).Arg("-f").Arg("body=" + body).Run().EnsureSuccess();
+    }
+}
+
+int _ciTrack(CiTracker api, string repo, string id, bool dry) {
+    string root = "repos/" + repo;
+    string path = root + "/actions/runs/" + id;
+    JsonValue run = api.Get(path);
+    bool bench = _ciString(run, "path") == ".github/workflows/bench-pr.yml";
+    if ((!bench && _ciString(run, "path") != ".github/workflows/ci.yml")
+        || _ciString(run, "conclusion") != "failure" || _ciString(run, "status") != "completed"
+        || _ciString(run.Get("head_repository"), "full_name") != repo
+        || (_ciString(run, "event") != "pull_request" && _ciString(run, "head_branch") != "main")) { return 0; }
+    string attempt = run.Get("run_attempt").AsLong().ToString();
+    JsonValue jobs = api.Pages(path + "/attempts/" + attempt + "/jobs?per_page=100", "jobs");
+    string source = "";
+    if (run.ContainsKey("pull_requests") && run.Get("pull_requests").Count() > 0) {
+        source = "PR #" + run.Get("pull_requests").At(0).Get("number").AsLong().ToString() + "，";
+    }
+    Regex jobName = Regex.Compile("^[A-Za-z0-9_./() -]+$");
+    var titles = new List<string>();
+    var bodies = new List<string>();
+    for (int i = 0; i < jobs.Count(); i = i + 1) {
+        JsonValue job = jobs.At(i);
+        string label = _ciString(job, "name");
+        if (_ciString(job, "conclusion") != "failure") { continue; }
+        if (bench ? !label.StartsWith("bench-regression(") : !label.StartsWith("test-")) { continue; }
+        string jobId = job.Get("id").AsLong().ToString();
+        string log = api.Log(root + "/actions/jobs/" + jobId + "/logs");
+        foreach (string name in _ciFindFailures(log, bench).ToArray()) {
+            string title = (bench ? "[perf] " : "[test] ") + name;
+            string link = "https://github.com/" + repo + "/actions/runs/" + id + "/job/" + jobId;
+            if (label.Length <= 100 && jobName.IsMatch(label)) { link = "[" + label + "](" + link + ")"; }
+            if (titles.Contains(title)) {
+                int pos = titles.IndexOf(title);
+                bodies[pos] = bodies[pos] + "\n- " + link;
+                continue;
+            }
+            titles.Add(title);
+            string context = (bench ? "A/B 性能门禁最终判定回归" : "测试失败") + " `" + name + "`";
+            bodies.Add(context + "\n\n" + source + "提交 `" + _ciString(run, "head_sha") + "`，第 " + attempt + " 次运行。\n\n- " + link);
+        }
+    }
+    if (titles.Count == 0) { return 0; }
+    JsonValue open = api.Pages(root + "/issues?state=open&per_page=100");
+    int created = 0;
+    for (int i = 0; i < titles.Count; i = i + 1) {
+        bool exists = false;
+        for (int j = 0; j < open.Count(); j = j + 1) {
+            if (!open.At(j).ContainsKey("pull_request") && _ciString(open.At(j), "title") == titles[i]) { exists = true; break; }
+        }
+        if (exists) { continue; }
+        Console.WriteLine(titles[i]);
+        if (created >= 10) { Console.WriteLine("::warning::Issue limit reached for this run"); continue; }
+        if (!dry) { api.Issue(root + "/issues", titles[i], bodies[i]); }
+        created += 1;
+    }
+    return created;
+}
+
+class CiTrackCommand : Command {
+    [Option("Failed CI or Bench PR Regression run")] public string RunId = "";
+    [Option("Report without creating issues")] public bool DryRun;
+    public CiTrackCommand() : base("track-regressions", "track failed tests and confirmed performance regressions") {}
+    public override int Run() {
+        if (!Regex.Compile("^[0-9]+$").IsMatch(this.RunId)) { return 2; }
+        int count = _ciTrack(new CiTracker(), _ciRepo(), this.RunId, this.DryRun);
+        Console.WriteLine("New regression issues (dry-run=" + this.DryRun.ToString() + "): " + count.ToString());
+        return 0;
+    }
+}

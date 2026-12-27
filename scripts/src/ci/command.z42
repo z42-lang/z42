@@ -4,6 +4,7 @@ class CiCommand : Command {
     public CiCommand() : base("ci", "GitHub CI control operations") {
         this.AddCommand(new CiHostTestCommand());
         this.AddCommand(new CiRetryCommand());
+        this.AddCommand(new CiTrackCommand());
         this.AddCommand(new CiUploadCommand());
         this.AddCommand(new CiPublishNightlyCommand());
         this.AddCommand(new CiMainScopeCommand());
