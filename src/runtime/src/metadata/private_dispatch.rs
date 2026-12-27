@@ -209,13 +209,18 @@ fn check_function<'a>(module: &'a Module, func: &Function, pending: &mut Vec<(&'
                     }
                     pending.push((module, row));
                 }
+                ArrayNew(site) if is_allowed_private_array_elem(&site.element_type) => {}
+                ArrayNewLit(site) if is_allowed_private_array_elem(&site.element_type) => {}
                 ConstStr { .. } | ConstI32 { .. } | ConstI64 { .. } | ConstF64 { .. }
                 | ConstBool { .. } | ConstChar { .. } | ConstNull { .. } | Copy { .. }
                 | Add { .. } | Sub { .. } | Mul { .. } | Div { .. } | Rem { .. }
                 | And { .. } | Or { .. } | Not { .. } | Neg { .. } | BitAnd { .. }
                 | BitOr { .. } | BitXor { .. } | BitNot { .. } | Shl { .. } | Shr { .. }
                 | Eq { .. } | Ne { .. } | Lt { .. } | Le { .. } | Gt { .. } | Ge { .. }
-                | Convert { .. } | StrConcat { .. } | FieldGet(_) | FieldSet(_)
+                | Convert { .. } | StrConcat { .. } | ToStr { .. }
+                | LoadLocalAddr { .. } | LoadElemAddr { .. } | LoadFieldAddr(_)
+                | StructCopy { .. } | StructCopyDynamic { .. }
+                | FieldGet(_) | FieldSet(_)
                 | ArrayGet { .. } | ArraySet { .. } | ArrayLen { .. } => {}
                 _ => return Err(format!("{} needs unsupported collectible linkage: {op:?}", func.name)),
             }
@@ -290,6 +295,12 @@ fn is_allowed_native_mem_builtin(name: &str, argc: usize) -> bool {
         "__native_marshal_set_handle" => argc == 2,
         _ => false,
     }
+}
+
+/// Collectible ALC arrays with empty or primitive element tags never resolve
+/// host class descriptors and cannot alias host types across contexts.
+fn is_allowed_private_array_elem(elem: &str) -> bool {
+    elem.is_empty() || scalar(elem)
 }
 
 #[cfg(test)]
