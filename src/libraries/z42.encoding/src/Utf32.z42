@@ -21,14 +21,21 @@ public static class Utf32 {
     }
 
     internal static int ByteCount(string s) {
-        if (s.Length > int.MaxValue / 4) throw new ArgumentException("UTF-32 byte count overflow");
-        return s.Length * 4;
+        int length = s.Length;
+        if (length > int.MaxValue / 4) throw new ArgumentException("UTF-32 byte count overflow");
+        return length * 4;
     }
 
     internal static void EncodeInto(string s, byte[] result, int offset, bool le) {
-        int n = s.Length;
-        int i = 0;
-        while (i < n) {
+        EncodeRange(s, 0, s.Length, result, offset, le);
+    }
+
+    // 字符串按标量计，目标按字节计。调用方已经检查完整窗口。
+    internal static void EncodeRange(string s, int start, int count, byte[] result, int offset, bool le) {
+        int low = le ? 0 : 3;
+        int mid = le ? 1 : 2;
+        int end = start + count;
+        for (int i = start; i < end; i++) {
             int cp = (int)s.CharAt(i);
             if (cp >= 0xD800 && cp <= 0xDFFF) {
                 throw new FormatException(
@@ -39,22 +46,11 @@ public static class Utf32 {
                 throw new FormatException(
                     "Utf32.GetBytes: codepoint out of Unicode range: " + Int32.ToString(cp));
             }
-            _writeU32(result, offset + i * 4, cp, le);
-            i = i + 1;
-        }
-    }
-
-    static void _writeU32(byte[] b, int off, int v, bool le) {
-        if (le) {
-            b[off]     = (byte)(v & 0xFF);
-            b[off + 1] = (byte)((v >> 8) & 0xFF);
-            b[off + 2] = (byte)((v >> 16) & 0xFF);
-            b[off + 3] = (byte)((v >> 24) & 0xFF);
-        } else {
-            b[off]     = (byte)((v >> 24) & 0xFF);
-            b[off + 1] = (byte)((v >> 16) & 0xFF);
-            b[off + 2] = (byte)((v >> 8) & 0xFF);
-            b[off + 3] = (byte)(v & 0xFF);
+            result[offset + low] = (byte)(cp & 0xFF);
+            result[offset + mid] = (byte)((cp >> 8) & 0xFF);
+            result[offset + 3 - mid] = (byte)(cp >> 16);
+            result[offset + 3 - low] = (byte)0;
+            offset += 4;
         }
     }
 
@@ -65,28 +61,38 @@ public static class Utf32 {
     /// 以大端字节序把 UTF-32 字节解码为字符串。
     public static string GetStringBE(byte[] bytes) { return Decode(bytes, 0, bytes.Length, false); }
 
-    internal static string Decode(byte[] bytes, int offset, int count, bool le) {
-        if (count == 0) return "";
+    // 跨块拼出的首个标量与本块完整码元共用结果数组。-1 表示没有前缀。
+    internal static string Decode(byte[] bytes, int offset, int count, bool le, int first = -1) {
+        if (count == 0 && first < 0) return "";
         if (count % 4 != 0) {
             throw new FormatException("Utf32.GetString: byte length not multiple of 4");
         }
         int n = count / 4;
+        if (first >= 0) n++;
         char[] result = new char[n];
         int i = 0;
+        if (first >= 0) {
+            result[0] = (char)first;
+            i = 1;
+        }
         while (i < n) {
-            int cp = _readU32(bytes, offset + i * 4, le);
-            if (cp >= 0xD800 && cp <= 0xDFFF) {
-                throw new FormatException(
-                    "Utf32.GetString: encoded surrogate U+" + Int32.ToString(cp));
-            }
-            if (cp < 0 || cp > 0x10FFFF) {
-                throw new FormatException(
-                    "Utf32.GetString: codepoint out of Unicode range: " + Int32.ToString(cp));
-            }
+            int cp = _readU32(bytes, offset, le);
+            if (cp >= 0xD800 && cp <= 0xDFFF) CheckScalar(cp);
+            if (cp < 0 || cp > 0x10FFFF) CheckScalar(cp);
             result[i] = (char)cp;
-            i = i + 1;
+            offset += 4;
+            i++;
         }
         return String.FromChars(result);
+    }
+
+    internal static void CheckScalar(int cp) {
+        if (cp >= 0xD800 && cp <= 0xDFFF) {
+            throw new FormatException("Utf32.GetString: encoded surrogate U+" + Int32.ToString(cp));
+        }
+        if (cp < 0 || cp > 0x10FFFF) {
+            throw new FormatException("Utf32.GetString: codepoint out of Unicode range: " + Int32.ToString(cp));
+        }
     }
 
     static int _readU32(byte[] b, int off, bool le) {

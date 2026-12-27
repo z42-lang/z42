@@ -1,0 +1,72 @@
+namespace Std.Encoding;
+
+/// 增量解码任意切分的 UTF-32 字节块。默认小端，保留 BOM，不自动切换字节序。
+///
+/// 每个实例按顺序使用。失败时保留调用前的状态，可以重试整个失败块或 Reset。
+public sealed class Utf32Decoder {
+    private bool _le;
+    private int _bits;
+    private int _pending;
+
+    /// bigEndian 为 true 时使用大端。
+    public Utf32Decoder(bool bigEndian = false) {
+        this._le = !bigEndian;
+    }
+
+    /// 尚未组成完整标量的字节数，范围为 0 到 3。
+    public int PendingByteCount { get { return this._pending; } }
+
+    /// 丢弃未完成的码元，保留字节序。
+    public void Reset() {
+        this._bits = 0;
+        this._pending = 0;
+    }
+
+    /// 解码从 offset 开始的 count 个字节，只返回完整的 Unicode 标量。
+    ///
+    /// 最后一块传入 flush = true 检查截断，也可用空块结束。返回后可以复用输入数组。
+    /// @throws ArgumentNullException 输入为空引用。
+    /// @throws ArgumentOutOfRangeException 字节区间越界。
+    /// @throws FormatException 非法标量、无法补全的前缀，或结束时码元不完整。
+    public string Decode(byte[] bytes, int offset, int count, bool flush = false) {
+        if (bytes == null) throw new ArgumentNullException("bytes");
+        if (offset < 0 || count < 0 || offset > bytes.Length - count) {
+            throw new ArgumentOutOfRangeException("offset");
+        }
+        int pending = this._pending;
+        int rest = (pending + count % 4) % 4;
+        if (flush && rest != 0) throw new FormatException("Utf32.GetString: byte length not multiple of 4");
+        if (pending == 0 && rest == 0) return Utf32.Decode(bytes, offset, count, this._le);
+
+        // 先在局部变量中补全上一个码元。任何校验失败都不消费旧前缀。
+        int bits = this._bits;
+        int first = -1;
+        if (pending > 0 && count >= 4 - pending) {
+            first = this._append(bits, pending, bytes, offset, 4 - pending);
+            Utf32.CheckScalar(first);
+            offset += 4 - pending;
+            count -= 4 - pending;
+            bits = 0;
+            pending = 0;
+        }
+        int complete = count - count % 4;
+        string result = Utf32.Decode(bytes, offset, complete, this._le, first);
+        if (rest > 0) {
+            bits = this._append(bits, pending, bytes, offset + complete, count - complete);
+            // 大端缺失低位时补零即可判断区间。小端前两字节落在代理区仍可能补成非 BMP 标量。
+            if (!this._le || rest == 3) Utf32.CheckScalar(bits);
+        }
+        this._bits = bits;
+        this._pending = rest;
+        return result;
+    }
+
+    private int _append(int bits, int pending, byte[] bytes, int offset, int count) {
+        for (int i = 0; i < count; i++) {
+            int index = pending + i;
+            int shift = this._le ? index * 8 : (3 - index) * 8;
+            bits |= (int)bytes[offset + i] << shift;
+        }
+        return bits;
+    }
+}

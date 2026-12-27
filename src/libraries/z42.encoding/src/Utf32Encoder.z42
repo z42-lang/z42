@@ -1,0 +1,74 @@
+namespace Std.Encoding;
+
+/// 分块写出字符串的 UTF-32 字节，默认小端，不附加 BOM。
+///
+/// 每个实例按顺序使用。窗口可以切开码元，接收方可用 Utf32Decoder 逐块解码。
+public sealed class Utf32Encoder {
+    private bool _le;
+    private string _text;
+    private int _position;
+    private int _length;
+
+    /// 从 text 开始，bigEndian 为 true 时使用大端。
+    /// @throws ArgumentNullException 输入为空引用。
+    /// @throws ArgumentException 编码字节数超出 int 范围。
+    public Utf32Encoder(string text, bool bigEndian = false) {
+        this._le = !bigEndian;
+        this.Reset(text);
+    }
+
+    /// 尚未写出的字节数，包括未写完的码元。
+    public int RemainingByteCount { get { return this._length - this._position; } }
+
+    /// 切换输入，保留字节序。失败时进度不变。
+    /// @throws ArgumentNullException 输入为空引用。
+    /// @throws ArgumentException 编码字节数超出 int 范围。
+    public void Reset(string text) {
+        if (text == null) throw new ArgumentNullException("text");
+        this._length = Utf32.ByteCount(text);
+        this._text = text;
+        this._position = 0;
+    }
+
+    /// 从 offset 开始写入至多 count 个字节，返回实际写入数。空窗口或输入耗尽时返回 0。
+    /// @throws ArgumentNullException 目标为空引用。
+    /// @throws ArgumentOutOfRangeException 窗口越界，进度与目标不变。
+    public int Read(byte[] destination, int offset, int count) {
+        if (destination == null) throw new ArgumentNullException("destination");
+        if (offset < 0 || count < 0 || offset > destination.Length - count) {
+            throw new ArgumentOutOfRangeException("offset");
+        }
+        int remaining = this.RemainingByteCount;
+        int n = count < remaining ? count : remaining;
+        if (n == 0) return 0;
+        int pos = this._position;
+        int end = pos + n;
+        if (pos % 4 != 0) {
+            int take = 4 - pos % 4;
+            if (take > n) take = n;
+            this._fragment(pos, destination, offset, take);
+            pos += take;
+            offset += take;
+        }
+        int units = (end - pos) / 4;
+        if (units > 0) {
+            Utf32.EncodeRange(this._text, pos / 4, units, destination, offset, this._le);
+            pos += units * 4;
+            offset += units * 4;
+        }
+        if (pos < end) this._fragment(pos, destination, offset, end - pos);
+        this._position = end;
+        if (end == this._length) this._text = "";
+        return n;
+    }
+
+    // 只需访问边界所在的标量，不用缓存整串字节或分配临时数组。
+    private void _fragment(int pos, byte[] destination, int offset, int count) {
+        int cp = (int)this._text.CharAt(pos / 4);
+        for (int i = 0; i < count; i++) {
+            int index = pos % 4 + i;
+            int shift = this._le ? index * 8 : (3 - index) * 8;
+            destination[offset + i] = (byte)((cp >> shift) & 0xFF);
+        }
+    }
+}
