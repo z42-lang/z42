@@ -1,4 +1,3 @@
-// requires-caps: native-interop
 // Error paths of the native compression entries. A non-zero return code from
 // the library used to hang the VM: the wrapper held the process-wide table lock
 // across the call and re-took it to read the error message. Each case must now

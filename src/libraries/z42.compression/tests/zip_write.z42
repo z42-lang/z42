@@ -1,4 +1,3 @@
-// requires-caps: native-interop
 // add-zip-write (2026-05-27): Zip.Write round-trip + spec compliance.
 namespace Z42CompressionZipWriteTests;
 
@@ -96,6 +95,7 @@ void test_write_rejects_unsupported_method() {
 }
 
 [Test]
+[Skip(feature: "fs", reason: "需要在临时目录中解压并读取文件")]
 void test_write_then_extract_all_to_dir() {
     ZipEntry[] entries = new ZipEntry[2];
     entries[0] = new ZipEntry("readme.txt", Utf8.GetBytes("hello readme"), 8);

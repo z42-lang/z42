@@ -1,4 +1,3 @@
-// requires-caps: native-interop
 // add-z42-compression-brotli (2026-05-27): Std.Compression.Brotli.
 namespace Z42CompressionBrotliTests;
 
