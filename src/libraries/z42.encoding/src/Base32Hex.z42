@@ -1,139 +1,47 @@
 namespace Std.Encoding;
 
-
 /// Base32Hex 编解码（RFC 4648 §7）。
 ///
 /// 字母表 `0-9A-V`（A=10 … V=31），打包与 padding 规则同 `Base32`。字母表按序，
 /// 因此编码串字典序与原字节自然序一致——如 DNS NSEC3 场景适用。`Decode` 只接受大写。
-
 public static class Base32Hex {
-    private static string _alpha = "0123456789ABCDEFGHIJKLMNOPQRSTUV";
+    private static Base32Codec _codec = new Base32Codec("0123456789ABCDEFGHIJKLMNOPQRSTUV", "base32hex", false);
+
+    /// 返回 byteCount 个字节编码后的 ASCII 字节数，包含末尾填充。
+    /// @throws ArgumentOutOfRangeException 输入为负或结果超出 int 范围。
+    public static int GetEncodedLength(int byteCount) {
+        return Base32Hex._codec.GetEncodedLength(byteCount);
+    }
 
     /// 把字节编码为 Base32Hex 字符串（字母表 `0-9A-V`，带 `=` padding）。
     public static string Encode(byte[] bytes) {
-        if (bytes.Length == 0) return "";
-        string alpha = Base32Hex._alpha;
-        int outLen = ((bytes.Length + 4) / 5) * 8;
-        char[] result = new char[outLen];
-        int srcI = 0;
-        int dstI = 0;
-        long MASK5     = 31;
-        long MASK_BYTE = 255;
-        while (srcI + 5 <= bytes.Length) {
-            long b0 = (long)((int)bytes[srcI])     & MASK_BYTE;
-            long b1 = (long)((int)bytes[srcI + 1]) & MASK_BYTE;
-            long b2 = (long)((int)bytes[srcI + 2]) & MASK_BYTE;
-            long b3 = (long)((int)bytes[srcI + 3]) & MASK_BYTE;
-            long b4 = (long)((int)bytes[srcI + 4]) & MASK_BYTE;
-            long block = (b0 << 32) | (b1 << 24) | (b2 << 16) | (b3 << 8) | b4;
-            result[dstI]     = alpha.CharAt((int)((block >> 35) & MASK5));
-            result[dstI + 1] = alpha.CharAt((int)((block >> 30) & MASK5));
-            result[dstI + 2] = alpha.CharAt((int)((block >> 25) & MASK5));
-            result[dstI + 3] = alpha.CharAt((int)((block >> 20) & MASK5));
-            result[dstI + 4] = alpha.CharAt((int)((block >> 15) & MASK5));
-            result[dstI + 5] = alpha.CharAt((int)((block >> 10) & MASK5));
-            result[dstI + 6] = alpha.CharAt((int)((block >> 5)  & MASK5));
-            result[dstI + 7] = alpha.CharAt((int)(block & MASK5));
-            srcI = srcI + 5;
-            dstI = dstI + 8;
-        }
-        int rem = bytes.Length - srcI;
-        if (rem > 0) {
-            long block = 0;
-            int i = 0;
-            while (i < rem) {
-                block = (block << 8) | ((long)((int)bytes[srcI + i]) & MASK_BYTE);
-                i = i + 1;
-            }
-            int padBytes = 5 - rem;
-            block = block << (8 * padBytes);
-            int chars = 0;
-            if (rem == 1) chars = 2;
-            if (rem == 2) chars = 4;
-            if (rem == 3) chars = 5;
-            if (rem == 4) chars = 7;
-            int j = 0;
-            while (j < chars) {
-                int shift = 35 - (j * 5);
-                result[dstI + j] = alpha.CharAt((int)((block >> shift) & MASK5));
-                j = j + 1;
-            }
-            while (j < 8) {
-                result[dstI + j] = '=';
-                j = j + 1;
-            }
-        }
-        return String.FromChars(result);
+        return Base32Hex._codec.Encode(bytes);
+    }
+
+    /// 从 offset 开始写入带填充的 Base32Hex ASCII 字节，返回写入数。失败时目标保持不变。
+    /// @throws ArgumentNullException 输入或目标数组为空引用。
+    /// @throws ArgumentOutOfRangeException 偏移越界、长度溢出或空间不足。
+    public static int Encode(byte[] bytes, byte[] destination, int offset) {
+        return Base32Hex._codec.Encode(bytes, destination, offset);
+    }
+
+    /// 校验 Base32Hex 字符串并返回解码字节数。
+    /// @throws ArgumentNullException 输入为空引用。
+    /// @throws FormatException 长度、字母表或填充位置非法。
+    public static int GetDecodedLength(string s) {
+        return Base32Hex._codec.GetDecodedLength(s);
     }
 
     /// 把 Base32Hex 字符串解码为字节；只接受大写，严格校验。
     public static byte[] Decode(string s) {
-        if (s.Length == 0) return new byte[0];
-        if ((s.Length % 8) != 0) {
-            throw new FormatException("invalid base32hex length (must be multiple of 8)");
-        }
-        int padCount = 0;
-        int idx = s.Length - 1;
-        while (idx >= 0 && s.CharAt(idx) == '=') {
-            padCount = padCount + 1;
-            idx = idx - 1;
-        }
-        bool padOk = false;
-        if (padCount == 0 || padCount == 1 || padCount == 3 || padCount == 4 || padCount == 6) {
-            padOk = true;
-        }
-        if (!padOk) {
-            throw new FormatException("invalid base32hex padding count");
-        }
-        int outPerLast = 5;
-        if (padCount == 1) outPerLast = 4;
-        if (padCount == 3) outPerLast = 3;
-        if (padCount == 4) outPerLast = 2;
-        if (padCount == 6) outPerLast = 1;
-        int blocks = s.Length / 8;
-        int outLen = (blocks - 1) * 5 + outPerLast;
-        byte[] result = new byte[outLen];
-        long MASK_BYTE = 255;
-        int srcI = 0;
-        int dstI = 0;
-        int endBlock = s.Length - 8;
-        while (srcI < endBlock) {
-            long block = 0;
-            int j = 0;
-            while (j < 8) {
-                block = (block << 5) | (long)decodeChar(s.CharAt(srcI + j));
-                j = j + 1;
-            }
-            result[dstI]     = (byte)((block >> 32) & MASK_BYTE);
-            result[dstI + 1] = (byte)((block >> 24) & MASK_BYTE);
-            result[dstI + 2] = (byte)((block >> 16) & MASK_BYTE);
-            result[dstI + 3] = (byte)((block >> 8)  & MASK_BYTE);
-            result[dstI + 4] = (byte)(block         & MASK_BYTE);
-            srcI = srcI + 8;
-            dstI = dstI + 5;
-        }
-        long lastBlock = 0;
-        int validChars = 8 - padCount;
-        int k = 0;
-        while (k < validChars) {
-            lastBlock = (lastBlock << 5) | (long)decodeChar(s.CharAt(srcI + k));
-            k = k + 1;
-        }
-        lastBlock = lastBlock << (5 * padCount);
-        int m = 0;
-        while (m < outPerLast) {
-            int shift = 32 - (m * 8);
-            result[dstI + m] = (byte)((lastBlock >> shift) & MASK_BYTE);
-            m = m + 1;
-        }
-        return result;
+        return Base32Hex._codec.Decode(s);
     }
 
-    /// Base32-hex char → 5-bit value (0..31). Strict uppercase per RFC §7.
-    private static int decodeChar(char c) {
-        int code = (int)c;
-        if (code >= 48 && code <= 57) return code - 48;            // '0'..'9' → 0..9
-        if (code >= 65 && code <= 86) return code - 65 + 10;       // 'A'..'V' → 10..31
-        throw new FormatException($"invalid base32hex character '{c}'");
+    /// 从 offset 开始写入解码字节，返回写入数。失败时目标保持不变。
+    /// @throws ArgumentNullException 输入或目标数组为空引用。
+    /// @throws ArgumentOutOfRangeException 偏移越界或空间不足。
+    /// @throws FormatException 长度、字母表或填充位置非法。
+    public static int Decode(string s, byte[] destination, int offset) {
+        return Base32Hex._codec.Decode(s, destination, offset);
     }
 }

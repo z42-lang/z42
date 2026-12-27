@@ -1,0 +1,195 @@
+namespace Std.Encoding;
+
+// 三种字母表共用 5 字节与 8 个数字间的转换。表只在构造时写入。
+internal sealed class Base32Codec {
+    private byte[] _alpha;
+    private byte[] _digits;
+    private string _name;
+    private bool _crockford;
+
+    internal Base32Codec(string alphabet, string name, bool crockford) {
+        this._name = name;
+        this._crockford = crockford;
+        this._alpha = Utf8.GetBytes(alphabet);
+        if (crockford) {
+            byte[] lower = Utf8.GetBytes("0123456789abcdefghjkmnpqrstvwxyz");
+            var digits = AsciiDecoder.Table(this._alpha, lower);
+            digits[(int)'I'] = (byte)1;
+            digits[(int)'i'] = (byte)1;
+            digits[(int)'L'] = (byte)1;
+            digits[(int)'l'] = (byte)1;
+            digits[(int)'O'] = (byte)0;
+            digits[(int)'o'] = (byte)0;
+            this._digits = digits;
+        } else {
+            this._digits = AsciiDecoder.Table(this._alpha, null);
+        }
+    }
+
+    internal int GetEncodedLength(int byteCount) {
+        // 末组 1..4 个字节在无填充时分别占 2、4、5、7 个字符，恰好能用完 int 的余量。
+        int max = (int.MaxValue / 8) * 5;
+        if (this._crockford) max += 4;
+        if (byteCount < 0 || byteCount > max) throw new ArgumentOutOfRangeException("byteCount");
+        int groups = byteCount / 5;
+        int tail = byteCount % 5;
+        if (tail == 0) return groups * 8;
+        return groups * 8 + (this._crockford ? (tail * 8 + 4) / 5 : 8);
+    }
+
+    internal string Encode(byte[] bytes) {
+        if (bytes == null) throw new ArgumentNullException("bytes");
+        if (bytes.Length == 0) return "";
+        var result = new byte[this.GetEncodedLength(bytes.Length)];
+        this._encode(bytes, result, 0);
+        return Utf8.GetString(result);
+    }
+
+    internal int Encode(byte[] bytes, byte[] destination, int offset) {
+        if (bytes == null) throw new ArgumentNullException("bytes");
+        if (destination == null) throw new ArgumentNullException("destination");
+        int count = this.GetEncodedLength(bytes.Length);
+        if (offset < 0 || offset > destination.Length - count) throw new ArgumentOutOfRangeException("offset");
+        this._encode(bytes, destination, offset);
+        return count;
+    }
+
+    private void _encode(byte[] bytes, byte[] dest, int offset) {
+        byte[] alpha = this._alpha;
+        int i = 0;
+        while (i <= bytes.Length - 5) {
+            int a = (int)bytes[i];
+            int b = (int)bytes[i + 1];
+            int c = (int)bytes[i + 2];
+            int d = (int)bytes[i + 3];
+            int e = (int)bytes[i + 4];
+            dest[offset]     = alpha[a >> 3];
+            dest[offset + 1] = alpha[((a & 7) << 2) | (b >> 6)];
+            dest[offset + 2] = alpha[(b >> 1) & 31];
+            dest[offset + 3] = alpha[((b & 1) << 4) | (c >> 4)];
+            dest[offset + 4] = alpha[((c & 15) << 1) | (d >> 7)];
+            dest[offset + 5] = alpha[(d >> 2) & 31];
+            dest[offset + 6] = alpha[((d & 3) << 3) | (e >> 5)];
+            dest[offset + 7] = alpha[e & 31];
+            i += 5;
+            offset += 8;
+        }
+        if (i == bytes.Length) return;
+        int end = this._crockford ? offset : offset + 8;
+        int pending = 0;
+        int bits = 0;
+        while (i < bytes.Length) {
+            pending = (pending << 8) | (int)bytes[i];
+            i++;
+            bits += 8;
+            while (bits >= 5) {
+                bits -= 5;
+                dest[offset] = alpha[(pending >> bits) & 31];
+                offset++;
+            }
+            pending &= (1 << bits) - 1;
+        }
+        dest[offset] = alpha[pending << (5 - bits)];
+        offset++;
+        while (offset < end) {
+            dest[offset] = (byte)'=';
+            offset++;
+        }
+    }
+
+    internal int GetDecodedLength(string s) {
+        if (s == null) throw new ArgumentNullException("s");
+        int n = s.Length;
+        if (this._crockford) {
+            n = this._crockfordDigits(s);
+        } else {
+            if (n % 8 != 0) throw new FormatException($"invalid {this._name} length (must be multiple of 8)");
+            int pad = 0;
+            while (pad < n && s.CharAt(n - pad - 1) == '=') pad++;
+            if (pad == 2 || pad == 5 || pad > 6) throw new FormatException($"invalid {this._name} padding count");
+            n -= pad;
+            AsciiDecoder.Validate(s, n, this._digits, this._name);
+        }
+        return (n / 8) * 5 + (n % 8) * 5 / 8;
+    }
+
+    private int _crockfordDigits(string s) {
+        byte[] digits = this._digits;
+        int count = 0;
+        int bad = -1;
+        // 连字符不计入长度。先记下非法字符，仍优先报告无法表示整字节的长度。
+        for (int i = 0; i < s.Length; i++) {
+            char c = s.CharAt(i);
+            if (c == '-') continue;
+            count++;
+            if (((int)c >= 128 || (int)digits[(int)c] == 255) && bad < 0) bad = i;
+        }
+        int mod = count % 8;
+        if (mod == 1 || mod == 3 || mod == 6) {
+            throw new FormatException($"invalid base32-crockford length (mod 8 == {mod} is impossible)");
+        }
+        if (bad >= 0) {
+            char c = s.CharAt(bad);
+            // Crockford 唯一不接受的英文字母，沿用按大写报告错误的规则。
+            if (c == 'u') c = 'U';
+            throw new FormatException($"invalid base32-crockford character '{c}'");
+        }
+        return count;
+    }
+
+    internal byte[] Decode(string s) {
+        int count = this.GetDecodedLength(s);
+        var result = new byte[count];
+        this._decode(s, result, 0, count);
+        return result;
+    }
+
+    internal int Decode(string s, byte[] destination, int offset) {
+        if (destination == null) throw new ArgumentNullException("destination");
+        int count = this.GetDecodedLength(s);
+        if (offset < 0 || offset > destination.Length - count) throw new ArgumentOutOfRangeException("offset");
+        this._decode(s, destination, offset, count);
+        return count;
+    }
+
+    private void _decode(string s, byte[] dest, int offset, int count) {
+        byte[] digits = this._digits;
+        int end = offset + count;
+        int i = 0;
+        // 无分隔符时整组解码。带连字符的输入和末组共用逐位读取路径。
+        if (!this._crockford || s.Length == this.GetEncodedLength(count)) {
+            while (offset <= end - 5) {
+                int a = (int)digits[(int)s.CharAt(i)];
+                int b = (int)digits[(int)s.CharAt(i + 1)];
+                int c = (int)digits[(int)s.CharAt(i + 2)];
+                int d = (int)digits[(int)s.CharAt(i + 3)];
+                int e = (int)digits[(int)s.CharAt(i + 4)];
+                int f = (int)digits[(int)s.CharAt(i + 5)];
+                int g = (int)digits[(int)s.CharAt(i + 6)];
+                int h = (int)digits[(int)s.CharAt(i + 7)];
+                dest[offset]     = (byte)((a << 3) | (b >> 2));
+                dest[offset + 1] = (byte)(((b & 3) << 6) | (c << 1) | (d >> 4));
+                dest[offset + 2] = (byte)(((d & 15) << 4) | (e >> 1));
+                dest[offset + 3] = (byte)(((e & 1) << 7) | (f << 2) | (g >> 3));
+                dest[offset + 4] = (byte)(((g & 7) << 5) | h);
+                offset += 5;
+                i += 8;
+            }
+        }
+        int pending = 0;
+        int bits = 0;
+        while (offset < end) {
+            char c = s.CharAt(i);
+            i++;
+            if (c == '-') continue;
+            pending = (pending << 5) | (int)digits[(int)c];
+            bits += 5;
+            if (bits >= 8) {
+                bits -= 8;
+                dest[offset] = (byte)(pending >> bits);
+                offset++;
+                pending &= (1 << bits) - 1;
+            }
+        }
+    }
+}

@@ -92,6 +92,78 @@ void bench_base64url_roundtrip_4k(Bencher b) {
 }
 
 [Benchmark]
+void base32_into_buffer(Bencher b) {
+    byte[] input = _mkPayload();
+    var dest = new byte[Base32.GetEncodedLength(input.Length)];
+    b.iter(() => {
+        Assert.Equal(dest.Length, Base32.Encode(input, dest, 0));
+        GC.KeepAlive(dest);
+    });
+}
+
+[Benchmark]
+void base32_decode_into_buffer(Bencher b) {
+    string input = Base32.Encode(_mkPayload());
+    var dest = new byte[Base32.GetDecodedLength(input)];
+    b.iter(() => {
+        Assert.Equal(dest.Length, Base32.Decode(input, dest, 0));
+        GC.KeepAlive(dest);
+    });
+}
+
+[Benchmark]
+void base32hex_into_buffer(Bencher b) {
+    byte[] input = _mkPayload();
+    var dest = new byte[Base32Hex.GetEncodedLength(input.Length)];
+    b.iter(() => {
+        Assert.Equal(dest.Length, Base32Hex.Encode(input, dest, 0));
+        GC.KeepAlive(dest);
+    });
+}
+
+[Benchmark]
+void base32hex_decode_into_buffer(Bencher b) {
+    string input = Base32Hex.Encode(_mkPayload());
+    var dest = new byte[Base32Hex.GetDecodedLength(input)];
+    b.iter(() => {
+        Assert.Equal(dest.Length, Base32Hex.Decode(input, dest, 0));
+        GC.KeepAlive(dest);
+    });
+}
+
+[Benchmark]
+void base32crockford_into_buffer(Bencher b) {
+    byte[] input = _mkPayload();
+    var dest = new byte[Base32Crockford.GetEncodedLength(input.Length)];
+    b.iter(() => {
+        Assert.Equal(dest.Length, Base32Crockford.Encode(input, dest, 0));
+        GC.KeepAlive(dest);
+    });
+}
+
+[Benchmark]
+void base32crockford_decode_into_buffer(Bencher b) {
+    string input = Base32Crockford.Encode(_mkPayload());
+    var dest = new byte[Base32Crockford.GetDecodedLength(input)];
+    b.iter(() => {
+        Assert.Equal(dest.Length, Base32Crockford.Decode(input, dest, 0));
+        GC.KeepAlive(dest);
+    });
+}
+
+[Benchmark]
+void base64_decode_256(Bencher b) {
+    string input = Base64.Encode(_mkPayload());
+    b.iter(() => GC.KeepAlive(Base64.Decode(input)));
+}
+
+[Benchmark]
+void base32_roundtrip_4k(Bencher b) {
+    byte[] input = _mkPayloadN(4096);
+    b.iter(() => GC.KeepAlive(Base32.Decode(Base32.Encode(input))));
+}
+
+[Benchmark]
 void bench_base64_roundtrip_4k(Bencher b) {
     byte[] data = _mkPayloadN(4096);
     b.iter(() => {

@@ -59,6 +59,17 @@ void malformed_hex_never_writes_a_prefix() {
 }
 
 [Test]
+void ascii_validation_reports_first_bad_character_in_each_group() {
+    string[] bad = new string[] { "雪A!A", "A雪!A", "AA雪!", "AAA雪", "AAAA雪A!A", "AAAAAA雪=" };
+    for (int i = 0; i < bad.Length; i++) {
+        string message = "";
+        try { Base64.Decode(bad[i]); }
+        catch (FormatException e) { message = e.Message; }
+        Assert.Equal("invalid base64 character '雪'", message);
+    }
+}
+
+[Test]
 void malformed_base64_never_writes_a_prefix() {
     var dest = Utf8.GetBytes("unchanged");
     string[] bad = new string[] { "Zg", "====", "A===", "Zg==Zg==", "Zm9vYg=A", "Zm9vYmF!", "Zm9vY-8=", "Zm9v雪g==" };
