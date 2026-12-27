@@ -1,5 +1,6 @@
 namespace Std.IO;
 
+using Std.Collections;
 
 /// 把小的读 / 写批量化成对内层流大操作的 Stream 包装；单缓冲，同一时刻只服务读或写。
 public class BufferedStream : Stream {
@@ -10,6 +11,7 @@ public class BufferedStream : Stream {
 
     private Stream _inner;
     private byte[] _buf;
+    private int    _bufSize;
     private int    _mode;
     // 读模式：_readPos = 第一个未消费字节，_readLen = 缓冲内总字节数。
     // 写模式：_writeLen = 待推给内层流的字节数（总是从缓冲 0 起）。
@@ -19,15 +21,7 @@ public class BufferedStream : Stream {
     private bool _closed;
 
     /// 用默认 4 KB 缓冲包装内层流。
-    public BufferedStream(Stream inner) {
-        this._inner    = inner;
-        this._buf      = new byte[4096];
-        this._mode     = 0;        // MODE_IDLE
-        this._readPos  = 0;
-        this._readLen  = 0;
-        this._writeLen = 0;
-        this._closed   = false;
-    }
+    public BufferedStream(Stream inner) : this(inner, 4096) {}
 
     /// 用指定大小的缓冲包装内层流；bufferSize <= 0 抛 ArgumentException。
     public BufferedStream(Stream inner, int bufferSize) {
@@ -35,7 +29,8 @@ public class BufferedStream : Stream {
             throw new ArgumentException("BufferedStream: bufferSize must be > 0");
         }
         this._inner    = inner;
-        this._buf      = new byte[bufferSize];
+        this._buf      = ArrayPools.Bytes.Rent(bufferSize);
+        this._bufSize  = bufferSize;
         this._mode     = 0;
         this._readPos  = 0;
         this._readLen  = 0;
@@ -83,12 +78,12 @@ public class BufferedStream : Stream {
         if (available <= 0) {
             // 从内层流重新填充。
             // 优化：请求不小于缓冲大小时直接绕过缓冲直读（一次系统调用而不是两次）。
-            if (count >= this._buf.Length) {
+            if (count >= this._bufSize) {
                 this._readPos = 0;
                 this._readLen = 0;
                 return this._inner.Read(buffer, offset, count);
             }
-            int n = this._inner.Read(this._buf, 0, this._buf.Length);
+            int n = this._inner.Read(this._buf, 0, this._bufSize);
             this._readPos = 0;
             this._readLen = n;
             available = n;
@@ -117,7 +112,7 @@ public class BufferedStream : Stream {
         this._mode = 2;  // MODE_WRITING
 
         // 直通：大写绕过缓冲（先 flush 已积压的小写以保持顺序）。
-        if (count >= this._buf.Length) {
+        if (count >= this._bufSize) {
             if (this._writeLen > 0) {
                 this.FlushWriteBuffer();
             }
@@ -126,7 +121,7 @@ public class BufferedStream : Stream {
         }
 
         // 剩余缓冲放不下时先 flush。
-        if (count > this._buf.Length - this._writeLen) {
+        if (count > this._bufSize - this._writeLen) {
             this.FlushWriteBuffer();
         }
         Array.CopyRange(buffer, offset, this._buf, this._writeLen, count);
@@ -192,10 +187,18 @@ public class BufferedStream : Stream {
     /// 先 flush 待写数据再关闭，但不关闭内层流（生命周期归调用方）。
     public override void Close() {
         if (this._closed) { return; }
-        if (this._mode == 2) {  // MODE_WRITING
-            this.FlushWriteBuffer();
+        try {
+            if (this._mode == 2) {  // MODE_WRITING
+                this.FlushWriteBuffer();
+            }
+        } finally {
+            this._closed = true;
+            byte[] buf = this._buf;
+            this._buf = null;
+            if (buf != null) {
+                ArrayPools.Bytes.Return(buf);
+            }
         }
-        this._closed = true;
         // 故意不调用 this._inner.Close() —— 内层流生命周期归调用方。
     }
 
