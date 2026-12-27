@@ -1,4 +1,3 @@
-// requires-caps: fs
 // add-stream-copy-to (2026-05-24): Stream.CopyTo(Stream) helper.
 namespace Z42IoStreamCopyToTests;
 
@@ -49,6 +48,7 @@ void test_custom_buffer_size() {
 }
 
 [Test]
+[Skip(feature: "fs", reason: "通过临时文件验证文件流")]
 void test_filestream_to_memorystream() {
     string path = File.CreateTempFile("z42_copyto_", ".bin");
     try {
