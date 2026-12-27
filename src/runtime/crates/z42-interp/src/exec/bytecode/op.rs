@@ -875,7 +875,7 @@ pub(crate) struct Program {
     pub(crate) vcall_leaf_pics: Box<[VCallLeafPic]>,
     /// Per-call-site inline `GuardedAppend` / `GuardedIndexGet` slot (parallel to `call_plans`).
     pub(crate) call_fasts: Box<[CallFastSlot]>,
-    /// Per-`IrAuxSite` inline `ObjNew` fast-alloc + constructor-plan slot (empty when no `ObjNew`s).
+    /// Indexed by auxiliary site through the last cacheable `ObjNew`, or empty.
     pub(crate) obj_new_fasts: Box<[ObjNewFastSlot]>,
     /// Minimum register file length guaranteed to cover every operand in `code`.
     pub(crate) min_regs: u16,

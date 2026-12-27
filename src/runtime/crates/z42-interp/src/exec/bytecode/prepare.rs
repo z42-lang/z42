@@ -1335,33 +1335,7 @@ impl Program {
         );
 
         let aux_sites = unsafe { ir.aux_sites() };
-        let has_obj_new = aux_sites
-            .iter()
-            .any(|s| matches!(s, z42_rs::engine::ir::IrAuxSite::ObjNew { .. }));
-        let obj_new_fasts: Box<[ObjNewFastSlot]> = if has_obj_new {
-            aux_sites
-                .iter()
-                .map(|s| match *s {
-                    z42_rs::engine::ir::IrAuxSite::ObjNew {
-                        args,
-                        object_args_raw,
-                        site_ptr,
-                        ctor_known,
-                        stack_alloc,
-                        ..
-                    } if object_args_raw.is_null()
-                        && !site_ptr.is_null()
-                        && stack_alloc == 0
-                        && (ctor_known & 2) == 0 =>
-                    {
-                        ObjNewFastSlot::new(site_ptr, args)
-                    }
-                    _ => ObjNewFastSlot::empty(),
-                })
-                .collect()
-        } else {
-            Box::new([])
-        };
+        let obj_new_fasts = super::prepare_helpers::prepare_obj_new_fasts(aux_sites);
 
         let self_rec_ok = super::self_rec::compute_self_rec_ok(ir, &code, &call_fasts);
         let program = Box::new(Self {
