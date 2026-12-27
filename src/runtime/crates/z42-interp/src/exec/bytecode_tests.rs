@@ -37,6 +37,32 @@ fn make_ir<'a>(
 }
 
 #[test]
+#[cfg(feature = "opcode-profile")]
+fn program_storage_counts_owned_slices_per_preparation() {
+    let mut storage = profile::ProgramStorage::default();
+    let mut output = Vec::new();
+    storage.report(&mut output).unwrap();
+    assert!(output.is_empty());
+
+    let blocks = [IrBlock { insns_start: 0, insns_len: 0, terminator: IrTerm::RetVoid }];
+    let ir = make_ir(&blocks, &[], &[], 0, 0);
+    let mut program = Program::prepare(&ir, &[None]).unwrap();
+    storage.prepare(&program);
+    program.vcall_leaf_pics = Box::new([VCallLeafPic::new(VCALL_ARG_INELIGIBLE)]);
+    storage.prepare(&program);
+    storage.report(&mut output).unwrap();
+
+    let headers = 2 * size_of::<Program>();
+    let code = 2 * size_of::<BcOp>();
+    let pics = size_of::<VCallLeafPic>();
+    let total = headers + code + pics + 16;
+    assert_eq!(String::from_utf8(output).unwrap(), format!(
+        "program-storage programs=2 bytes={total} headers={headers} starts=8 code={code} locs=8 \
+         call_plans=0 call_fasts=0 vcall_leaf_pics={pics} obj_new_fasts=0\n"
+    ));
+}
+
+#[test]
 fn flow_counts_parallel_and_unreachable_edges_before_skipping_arms() {
     let block = |terminator| IrBlock { insns_start: 0, insns_len: 0, terminator };
     let blocks = [

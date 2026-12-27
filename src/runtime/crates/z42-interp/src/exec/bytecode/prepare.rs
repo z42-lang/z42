@@ -1389,9 +1389,7 @@ impl Program {
         };
 
         let self_rec_ok = super::self_rec::compute_self_rec_ok(ir, &code, &call_fasts);
-        #[cfg(feature = "opcode-profile")]
-        super::profile::prepared(&vcall_leaf_pics);
-        Some(Box::new(Self {
+        let program = Box::new(Self {
             starts: starts.into_boxed_slice(),
             code: code.into_boxed_slice(),
             locs: locs.into_boxed_slice(),
@@ -1402,6 +1400,9 @@ impl Program {
             min_regs: ir.max_reg as u16,
             self_rec_ok,
             has_self_call: AtomicBool::new(false),
-        }))
+        });
+        #[cfg(feature = "opcode-profile")]
+        super::profile::prepared(&program);
+        Some(program)
     }
 }
