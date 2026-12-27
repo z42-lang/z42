@@ -81,8 +81,10 @@ public sealed class Timer : IDisposable {
         }
         Task t = this._task;
         if (t != null) {
-            try { t.Wait(); }
-            catch (OperationCanceledException e) { /* normal stop */ }
+            using (var _shield = Cancellation.Shield()) {
+                try { t.Wait(); }
+                catch (OperationCanceledException e) { /* normal stop */ }
+            }
             this._task = null;
         }
         string failure = this._failure.Update<string>((string cur) => ((string)null, cur));
