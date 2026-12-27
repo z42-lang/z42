@@ -393,8 +393,33 @@ fn set_mode_to_generational_rebuilds_young_list_from_live_entries() {
          — set_mode has to rebuild young_list, not start from empty");
 }
 
-/// The mirror of the above: switching back off drops the list, and switching on
-/// again rebuilds it. Guards the flag/mode invariant against a one-way flip.
+#[test]
+fn switching_back_to_generational_preserves_children_written_during_stw() {
+    for len in [1, 4096] {
+        let heap = Heap::default();
+        heap.set_mode(GcMode::GenerationalMarkSweep);
+        let owner = alloc_arr(&heap, len);
+        let root = heap.alloc_array(vec![owner]);
+        let pin = heap.pin_root(root);
+        for _ in 0..PROMOTION_THRESHOLD { heap.force_collect(); }
+        assert!(gen_age_of(&owner) >= heap.promotion_age());
+
+        heap.set_mode(GcMode::StwMarkSweep);
+        let child = alloc_arr(&heap, 1);
+        let Value::Array(arr) = owner else { unreachable!() };
+        arr.borrow().set_boxed(len - 1, child);
+        heap.write_barrier_array_elem(&owner, len - 1, &child);
+        heap.set_mode(GcMode::GenerationalMarkSweep);
+        heap.force_collect();
+        let mut live = 0;
+        heap.iterate_live_objects(&mut |_| live += 1);
+        assert_eq!(live, 3, "old owner lost its young child (length {len})");
+        heap.verify_card_invariant().unwrap();
+        heap.unpin_root(pin);
+    }
+}
+
+/// Switching off drops the young list and switching on again rebuilds it.
 #[test]
 fn set_mode_round_trip_keeps_young_list_in_step_with_mode() {
     let heap = Heap::default();

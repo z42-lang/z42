@@ -501,6 +501,7 @@ mod construct {
                 external_needs_collect: Mutex::new(None),
                 safepoint_poke: Mutex::new(None),
                 mode: std::sync::atomic::AtomicU8::new(mode as u8),
+                rebuild_remembered: std::sync::atomic::AtomicBool::new(false),
                 // fix-young-list-only-when-generational: the young set is minor GC's private
                 // index, so only a generational heap pays to maintain it (`set_mode` keeps it in step).
                 region_var:    Mutex::new(region_var),

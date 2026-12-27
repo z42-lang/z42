@@ -386,6 +386,25 @@ mod remembered {
             }
         }
 
+        /// During STW mode even an already carded array may acquire edges on clean cards.
+        /// Rescan at the first minor pause, after TLAB retirement, and invalidate the
+        /// cached card pointer before the promotion barrier replaces any card tables.
+        pub(in super::super::super) fn remember_after_mode_switch(&self) {
+            let threshold = self.promotion_age();
+            let doomed = self.doomed_unless_marked();
+            let mut owners = Vec::new();
+            self.region_var.lock().iterate_alive(|block, header| {
+                if header.block_type().may_be_remembered()
+                    && header.gen_age() >= threshold
+                    && doomed.is_none_or(|kind| header.is_marked(kind))
+                {
+                    owners.push(block);
+                }
+            });
+            self.last_carded.store(std::ptr::null_mut(), std::sync::atomic::Ordering::Relaxed);
+            self.remember_newly_old(&owners);
+        }
+
         /// Adaptive promotion lowered the promotion age: owners that were young under the old line may
         /// now be old with young children no barrier recorded. Remember those that refer to something
         /// young. Runs at the end of a major (nothing doomed), before the aging pass.
