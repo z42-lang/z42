@@ -1,4 +1,3 @@
-// requires-caps: socket-listen
 // add-z42-net-dns (2026-05-27): Std.Net.Sockets.Dns.GetHostAddresses.
 namespace Z42NetDnsTests;
 
@@ -6,6 +5,7 @@ using Std.Net.Sockets;
 using Std.Harness;
 
 [Test]
+[Skip(feature: "socket-listen", reason: "需要宿主解析 localhost")]
 void test_lookup_localhost_returns_at_least_one_address() {
     // `localhost` is the only host we can rely on across CI environments
     // (no internet access in most CI sandboxes).
@@ -30,6 +30,7 @@ void test_lookup_numeric_ipv6_round_trips() {
 }
 
 [Test]
+[Skip(feature: "socket-listen", reason: "需要宿主解析 localhost")]
 void test_lookup_localhost_contains_loopback() {
     IPAddress[] addrs = Dns.GetHostAddresses("localhost");
     bool sawLoopback = false;
