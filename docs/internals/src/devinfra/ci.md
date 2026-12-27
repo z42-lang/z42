@@ -243,6 +243,19 @@ macOS main push 的任务拿到 runner 后，先用种子 SDK 执行 `xtask ci r
 GitHub 放弃获取 runner 时，job API 可能报告 `cancelled`，`needs` 矩阵结果可能为 `abandoned`；
 两者都代表测试没有完成，`ci-ok` 仍须判红。
 
+### 自动跟踪回归
+
+`track-regressions.yml` 监听本仓库 PR 和 main 的 CI、Bench PR Regression 失败事件。
+只执行默认分支受信版本的 `xtask ci track-regressions`，不检出失败分支，也不执行其产物。
+命令读取失败测试任务日志中的具名用例（标准库、golden、Rust 和嵌入报告），或 A/B 门禁最终判红的场景与模式。
+微基准首轮可疑、取消、只有编译错误或无法辨认用例名的日志不建单。
+
+同名用例跨任务合为一个 Issue，附提交、运行轮次和各失败任务链接。已打开且标题相同的 Issue 不重复创建，
+关闭后再次发生可重新建单。一次最多新建 10 个，超出部分在跟踪任务日志中告警。
+可设置 `GITHUB_REPOSITORY=z42-lang/z42` 后用 `xtask ci track-regressions --run-id <id> --dry-run` 只读核对最新轮次。
+
+### 未获取 runner 的恢复
+
 `retry-ci-runner.yml` 在 PR 或 main 推送的 CI 失败后读取 API，由 `scripts/src/ci/retry.z42` 决定是否重试：
 
 - 仅处理 `.github/workflows/ci.yml`。PR 必须仍开放、目标为 main、head 与该次运行一致。推送必须来自本仓库 main，且仍是 main 最新提交。
@@ -547,6 +560,7 @@ minor 不一致就会把所有 job 推进两代自举那条已知会挂的路。
 | `release.yml` | `verify-version` / `package-<rid>` ×9 / `publish-release` | tag 触发的正式发布，见[打包与发版](release.md) |
 | `deploy-book.yml` | `build` / `deploy` | 三本书 + 安装脚本发到 GitHub Pages；引导构建 xtask 后执行 `xtask build docs book --out _site`，生成标准库包页并校验站点，标准库源码、`z42.doc` 和 `scripts/src/build/docs/` 的改动也会触发 |
 | `jit-fixpoint-check.yml` | `jit-fixpoint(<rid>)` | JIT 不动点实验腿 |
+| `track-regressions.yml` | `track` | 自动跟踪具名测试失败与性能回归 |
 | `retry-ci-runner.yml` | `queue-status` / `retry` | main 排队状态，PR 和 main 推送的 CI 在 hosted runner 获取失败时有限重试，见上文资源队列与恢复规则 |
 
 ## 5. 本地镜像 CI

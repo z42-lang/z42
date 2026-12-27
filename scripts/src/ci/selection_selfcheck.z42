@@ -231,6 +231,13 @@ void _ciBenchBootstrapChecks(FlowConfig cfg, string root, YamlValue pr, YamlValu
 }
 
 void _ciTriggerChecks(FlowConfig cfg, string root) {
+    var tracker = _ciTriggers(root, "track-regressions.yml").Get("workflow_run");
+    var sources = tracker.Get("workflows");
+    _gateAssert(sources.Length() == 2 && sources.At(0).AsString() == "CI"
+        && sources.At(1).AsString() == "Bench PR Regression"
+        && tracker.Get("types").Length() == 1 && tracker.Get("types").At(0).AsString() == "completed",
+        "regression tracker consumes only completed CI and bench events");
+    _ciTrackChecks();
     YamlValue pages = _ciTriggers(root, "deploy-book.yml");
     foreach (var eventName in new string[]{ "pull_request", "push" }) {
         YamlValue paths = pages.Get(eventName).Get("paths");

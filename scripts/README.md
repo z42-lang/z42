@@ -250,6 +250,8 @@ scripts/
     │   ├── upload_selfcheck.z42  upload-release 回归
     │   ├── retry.z42             `ci retry-runner`：hosted runner 未分配时的有界重试判定
     │   ├── retry_selfcheck.z42   retry-runner 回归
+    │   ├── track.z42             失败用例和最终 A/B 回归的 Issue 跟踪
+    │   ├── track_selfcheck.z42   日志分类、复测和去重回归
     │   ├── pr_supersede.z42      `ci supersede` 入口：清理被新提交取代或已关闭/合并的 PR 运行与已必败的旧 main 运行
     │   ├── pr_supersede_selfcheck.z42  过期/已关闭 PR 与必败旧 main 运行清理回归
     │   ├── bench.z42             `ci bench-scope`：bench-pr.yml 的基准检查范围
