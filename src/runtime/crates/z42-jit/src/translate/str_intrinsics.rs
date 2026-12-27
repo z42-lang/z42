@@ -1,6 +1,7 @@
 //! Inline string `Length` / `ByteLength` / `CharAt` intrinsics.
 
 use super::ctx::TxCtx;
+use super::reg_access::TAG_ARRAY;
 use super::*;
 use z42_rs::engine::ir::{IrType, AbiOpaqueSpan, IrStrIntrinsic};
 
@@ -10,6 +11,7 @@ fn intrinsic_argc(k: IrStrIntrinsic) -> usize {
     match k {
         IrStrIntrinsic::Length | IrStrIntrinsic::ByteLength => 1,
         IrStrIntrinsic::CharAt | IrStrIntrinsic::IndexOf | IrStrIntrinsic::ByteAt => 2,
+        IrStrIntrinsic::FromUtf8 => 3,
         IrStrIntrinsic::None => 0,
     }
 }
@@ -25,7 +27,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             return None;
         }
         let ok = args.len() == intrinsic_argc(k)
-            && (k != IrStrIntrinsic::CharAt || idx_int_ok(self.reg_types, args[1]));
+            && (k != IrStrIntrinsic::CharAt || idx_int_ok(self.reg_types, args[1]))
+            && (k != IrStrIntrinsic::FromUtf8
+                || (idx_int_ok(self.reg_types, args[1]) && idx_int_ok(self.reg_types, args[2])));
         ok.then_some(k)
     }
 
@@ -38,6 +42,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     ) -> Option<IrStrIntrinsic> {
         if !STR_INTRINSICS_SUPPORTED
             || k == IrStrIntrinsic::None
+            || k == IrStrIntrinsic::FromUtf8
             || mta.len != 0
             || !is_typed(self.reg_types, obj, IrType::Str)
         {
@@ -49,6 +54,57 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         ok.then_some(k)
     }
 
+    fn emit_str_from_utf8_intrinsic(
+        &mut self,
+        dst: u32,
+        operands: &[u32],
+        gated: bool,
+        slow: impl FnOnce(&mut Self),
+    ) {
+        let slow_blk = self.builder.create_block();
+        let done_blk = self.builder.create_block();
+        self.builder.set_cold_block(slow_blk);
+
+        let arr_addr = reg_addr(self.builder, self.regs_base, operands[0]);
+        let tag = load_tag(self.builder, arr_addr);
+        let is_arr = self
+            .builder
+            .ins()
+            .icmp_imm_s(IntCC::Equal, tag, TAG_ARRAY as i64);
+        self.continue_if(is_arr, slow_blk);
+
+        if gated {
+            self.emit_module_init_gate(slow_blk);
+        }
+
+        let arr_payload = load_payload_i64(self.builder, arr_addr);
+        let off = if self.is_promoted(operands[1]) {
+            read_promoted(self.builder, operands[1])
+        } else {
+            let a = reg_addr(self.builder, self.regs_base, operands[1]);
+            load_payload_i64(self.builder, a)
+        };
+        let cnt = if self.is_promoted(operands[2]) {
+            read_promoted(self.builder, operands[2])
+        } else {
+            let a = reg_addr(self.builder, self.regs_base, operands[2]);
+            load_payload_i64(self.builder, a)
+        };
+        let dst_addr = reg_addr(self.builder, self.regs_base, dst);
+        let inst = self.builder.ins().call(
+            self.hr_str_from_utf8_fast,
+            &[self.ctx_val, arr_payload, off, cnt, dst_addr],
+        );
+        let rc = self.builder.inst_results(inst)[0];
+        let ok = self.builder.ins().icmp_imm_u(IntCC::Equal, rc, 0);
+        self.builder.ins().brif(ok, done_blk, &[], slow_blk, &[]);
+
+        self.builder.switch_to_block(slow_blk);
+        slow(self);
+        self.builder.ins().jump(done_blk, &[]);
+        self.builder.switch_to_block(done_blk);
+    }
+
     pub(super) fn emit_str_intrinsic(
         &mut self,
         k: IrStrIntrinsic,
@@ -57,6 +113,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         gated: bool,
         slow: impl FnOnce(&mut Self),
     ) {
+        if k == IrStrIntrinsic::FromUtf8 {
+            return self.emit_str_from_utf8_intrinsic(dst, operands, gated, slow);
+        }
         let flags = MemFlagsData::trusted();
         let slow_blk = self.builder.create_block();
         let done_blk = self.builder.create_block();
@@ -166,7 +225,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let res = self.builder.inst_results(call)[0];
                 self.store_promoted_or_i64(dst, res);
             }
-            IrStrIntrinsic::None => {}
+            IrStrIntrinsic::None | IrStrIntrinsic::FromUtf8 => {}
         }
         self.builder.ins().jump(done_blk, &[]);
 

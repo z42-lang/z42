@@ -59,7 +59,7 @@ pub(in crate::exec) unsafe fn exec_call_site<const DEBUG: bool>(
             IrStrIntrinsic::CharAt | IrStrIntrinsic::IndexOf | IrStrIntrinsic::ByteAt => {
                 args_slice.get(1).and_then(|&r| frame.get(r).ok())
             }
-            IrStrIntrinsic::None => None,
+            IrStrIntrinsic::None | IrStrIntrinsic::FromUtf8 => None,
         };
         if let (Some(rv), Some(iv)) = (recv_ok, idx_ok) {
             if let Some(val) = unsafe {
@@ -157,7 +157,7 @@ pub(in crate::exec) unsafe fn exec_vcall_site(
                     IrStrIntrinsic::CharAt | IrStrIntrinsic::IndexOf | IrStrIntrinsic::ByteAt => {
                         args_slice.first().and_then(|&r| frame.get(r).ok())
                     }
-                    IrStrIntrinsic::None => None,
+                    IrStrIntrinsic::None | IrStrIntrinsic::FromUtf8 => None,
                 };
                 if let Some(iv) = idx_ok {
                     if let Some(val) = unsafe {

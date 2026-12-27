@@ -44,6 +44,7 @@ pub(crate) struct HelperIds {
     // array
     pub array_new: FuncId,
     pub array_new_zeroed_fast: FuncId,
+    pub str_from_utf8_fast: FuncId,
     pub array_new_lit: FuncId,
     pub array_get: FuncId,
     pub array_data_opt: FuncId,
@@ -168,6 +169,7 @@ pub(crate) fn declare_imports(jit: &mut JITModule) -> Result<HelperIds, String> 
         native_module: decl!("jit_native_module", [ptr, ptr, i32t, ptr, i64t, ptr, i64t, ptr, i64t, i32t], [i8t]),
         array_new: decl!("jit_array_new", [ptr, ptr, i32t, i32t, i8t, ptr, i32t, i8t, ptr, i64t], [i8t]),
         array_new_zeroed_fast: decl!("jit_array_new_zeroed_fast", [ptr, i64t, ptr, i8t, ptr, ptr], [i8t]),
+        str_from_utf8_fast: decl!("jit_str_from_utf8_fast", [ptr, i64t, i64t, i64t, ptr], [i8t]),
         array_new_lit: decl!("jit_array_new_lit", [ptr, ptr, i32t, ptr, i64t, ptr], [i8t]),
         array_get: decl!("jit_array_get", [ptr, ptr, i32t, i32t, i32t, i8t], [i8t]),
         array_data_opt: decl!("jit_array_data_opt", [ptr, ptr, i32t, ptr, ptr, ptr], []),

@@ -20,6 +20,8 @@ pub(crate) enum StrIntrinsic {
     IndexOf,
     /// `__str_byte_at` — `string.ByteAt(i)` (receiver + byte index, valid for all UTF-8).
     ByteAt,
+    /// `__str_from_utf8` — `String.FromUtf8(byte[], int, int)` (static 3-arg factory).
+    FromUtf8,
 }
 
 impl StrIntrinsic {
@@ -38,6 +40,8 @@ impl StrIntrinsic {
             Some(Self::IndexOf)
         } else if is("__str_byte_at") {
             Some(Self::ByteAt)
+        } else if is("__str_from_utf8") {
+            Some(Self::FromUtf8)
         } else {
             None
         }
@@ -47,6 +51,7 @@ impl StrIntrinsic {
         match self {
             Self::Length | Self::ByteLength => 1,
             Self::CharAt | Self::IndexOf | Self::ByteAt => 2,
+            Self::FromUtf8 => 3,
         }
     }
 }
