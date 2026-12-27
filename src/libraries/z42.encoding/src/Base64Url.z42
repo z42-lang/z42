@@ -1,54 +1,95 @@
 namespace Std.Encoding;
 
-
 /// URL 与文件名安全 Base64（RFC 4648 §5）。
-///
-/// 字母表 `A-Z a-z 0-9 - _`（`+/` → `-_`），编码输出不带 `=` padding（JWT / RFC 7515 Appendix C）。
-/// `Decode` 宽松接受带或不带 padding，但遇到标准变体的 `+` / `/` 立即报错并提示改用 `Base64`。
-
+/// 使用 `-` 和 `_`，编码不带填充，解码允许省略部分或全部末尾填充。
 public static class Base64Url {
+    private static byte[] _alpha = Utf8.GetBytes("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_");
+    private static byte[] _digits = AsciiDecoder.Table(Base64Url._alpha, null);
 
-    /// 用 RFC 4648 §5 字母表（`+/` → `-_`）编码字节，输出不带 `=` padding。
-    public static string Encode(byte[] bytes) {
-        // Reuse standard encoder, then char-translate + strip padding.
-        string std    = Base64.Encode(bytes);
-        string noPlus = std.Replace("+", "-");
-        string noSlsh = noPlus.Replace("/", "_");
-        // Strip trailing `=` (up to 2). Linear scan from end; common case 0-2 chars.
-        int n = noSlsh.Length;
-        int stripped = n;
-        while (stripped > 0 && noSlsh.CharAt(stripped - 1) == '=') {
-            stripped = stripped - 1;
+    /// 返回 byteCount 个字节编码后的 ASCII 字节数，不含填充。
+    /// @throws ArgumentOutOfRangeException 输入为负或结果超出 int 范围。
+    public static int GetEncodedLength(int byteCount) {
+        // 最后两字节只需三个字符，正好可用完 int.MaxValue 的余量。
+        if (byteCount < 0 || byteCount > (int.MaxValue / 4) * 3 + 2) {
+            throw new ArgumentOutOfRangeException("byteCount");
         }
-        if (stripped == n) return noSlsh;
-        return noSlsh.Substring(0, stripped);
+        return byteCount + (byteCount + 2) / 3;
     }
 
-    /// 解码 Base64URL 字符串；接受带或不带 padding，遇到 `+` / `/` 报错并提示改用 `Base64`。
-    public static byte[] Decode(string s) {
-        if (s.Length == 0) return new byte[0];
-        // Validate that no `+` / `/` appears (catches wrong-variant usage early).
-        int i = 0;
-        while (i < s.Length) {
+    /// 用 RFC 4648 §5 字母表编码字节，输出不带 `=` 填充。
+    public static string Encode(byte[] bytes) {
+        if (bytes == null) throw new ArgumentNullException("bytes");
+        if (bytes.Length == 0) return "";
+        var result = new byte[Base64Url.GetEncodedLength(bytes.Length)];
+        Base64Codec.Encode(bytes, result, 0, Base64Url._alpha, false);
+        return Utf8.GetString(result);
+    }
+
+    /// 从 offset 开始写入无填充的 Base64Url ASCII 字节，返回写入数。失败时目标保持不变。
+    /// @throws ArgumentNullException 输入或目标数组为空引用。
+    /// @throws ArgumentOutOfRangeException 偏移越界、长度溢出或空间不足。
+    public static int Encode(byte[] bytes, byte[] destination, int offset) {
+        if (bytes == null) throw new ArgumentNullException("bytes");
+        if (destination == null) throw new ArgumentNullException("destination");
+        int count = Base64Url.GetEncodedLength(bytes.Length);
+        if (offset < 0 || offset > destination.Length - count) throw new ArgumentOutOfRangeException("offset");
+        Base64Codec.Encode(bytes, destination, offset, Base64Url._alpha, false);
+        return count;
+    }
+
+    /// 校验 Base64Url 字符串并返回解码字节数。
+    /// @throws ArgumentNullException 输入为空引用。
+    /// @throws FormatException 长度、字母表或填充位置非法。
+    public static int GetDecodedLength(string s) {
+        if (s == null) throw new ArgumentNullException("s");
+        int n = s.Length;
+        if (n == 0) return 0;
+        int rem = n % 4;
+        if (rem == 1) {
+            Base64Url._checkVariant(s);
+            throw new FormatException("invalid base64url length (length mod 4 == 1 is impossible)");
+        }
+        // 省略的填充也占用末组的两个可选位置。余 3 时只允许一个显式 '='，余 2 时不允许。
+        int dataLen = n;
+        if (rem != 2 && s.CharAt(n - 1) == '=') {
+            dataLen--;
+            if (rem == 0 && s.CharAt(n - 2) == '=') dataLen--;
+        }
+        int bad = AsciiDecoder.FirstInvalid(s, dataLen, Base64Url._digits);
+        if (bad >= 0) {
+            Base64Url._checkVariant(s);
+            throw new FormatException($"invalid base64 character '{s.CharAt(bad)}'");
+        }
+        return (dataLen / 4) * 3 + (dataLen % 4) * 3 / 4;
+    }
+
+    // 仅错误路径需要额外扫描，保持标准变体提示优先于其他格式错误。
+    private static void _checkVariant(string s) {
+        for (int i = 0; i < s.Length; i++) {
             char c = s.CharAt(i);
             if (c == '+' || c == '/') {
                 throw new FormatException($"invalid base64url character '{c}' — use Std.Encoding.Base64 for standard variant");
             }
-            i = i + 1;
         }
-        // Translate to standard alphabet for delegation.
-        string p1 = s.Replace("-", "+");
-        string p2 = p1.Replace("_", "/");
-        // Pad to multiple of 4 if needed (decode is permissive about
-        // unpadded input). RFC 4648 §3.5 says padding 0..2 chars is valid;
-        // 3 chars padding is illegal — leave it to Base64.Decode to reject.
-        int rem = p2.Length % 4;
-        if (rem == 1) {
-            throw new FormatException("invalid base64url length (length mod 4 == 1 is impossible)");
-        }
-        string padded = p2;
-        if (rem == 2) padded = p2 + "==";
-        if (rem == 3) padded = p2 + "=";
-        return Base64.Decode(padded);
+    }
+
+    /// 解码 Base64Url 字符串，允许省略部分或全部末尾填充。
+    public static byte[] Decode(string s) {
+        int count = Base64Url.GetDecodedLength(s);
+        var result = new byte[count];
+        Base64Codec.Decode(s, result, 0, count, Base64Url._digits);
+        return result;
+    }
+
+    /// 从 offset 开始写入解码字节，返回写入数。失败时目标保持不变。
+    /// @throws ArgumentNullException 输入或目标数组为空引用。
+    /// @throws ArgumentOutOfRangeException 偏移越界或空间不足。
+    /// @throws FormatException 长度、字母表或填充位置非法。
+    public static int Decode(string s, byte[] destination, int offset) {
+        if (destination == null) throw new ArgumentNullException("destination");
+        int count = Base64Url.GetDecodedLength(s);
+        if (offset < 0 || offset > destination.Length - count) throw new ArgumentOutOfRangeException("offset");
+        Base64Codec.Decode(s, destination, offset, count, Base64Url._digits);
+        return count;
     }
 }
