@@ -37,6 +37,26 @@ fn make_ir<'a>(
 }
 
 #[test]
+fn flow_counts_parallel_and_unreachable_edges_before_skipping_arms() {
+    let block = |terminator| IrBlock { insns_start: 0, insns_len: 0, terminator };
+    let blocks = [
+        block(IrTerm::BrCond { cond: 0, true_target: 1, false_target: 1 }),
+        block(IrTerm::Br { target: 2 }),
+        block(IrTerm::Br { target: 3 }),
+        block(IrTerm::RetVoid),
+        block(IrTerm::Br { target: 2 }),
+    ];
+    let types = [IrType::Bool];
+    let ir = make_ir(&blocks, &[], &types, 1, 1);
+    let analysis = analysis::IrAnalysis::build(&ir, &blocks, &[]).unwrap();
+    let flow = flow::BlockFlow::build(&ir, &blocks, &[], &analysis);
+    assert!(!flow.single_incoming_edge(1));
+    assert!(!flow.single_incoming_edge(2));
+    assert!(flow.single_incoming_edge(3));
+    assert_eq!(flow.dominators()[4], dom::UNREACHABLE_DOM);
+}
+
+#[test]
 fn for_loop_elides_dead_cmp_write_single_use_consts_and_fallthrough_jump() {
     // Classic 4-block array sum CFG:
     //   b0 (entry): total=0, i=0, br b1

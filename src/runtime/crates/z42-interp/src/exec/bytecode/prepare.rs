@@ -3,7 +3,7 @@ use super::*;
 use super::analysis::IrAnalysis;
 use super::lower::lower_body_insn;
 
-use super::dom::{compute_idom, strictly_dominates, UNREACHABLE_DOM};
+use super::flow::BlockFlow;
 use super::if_convert::{
     is_definitely_i64_at, match_diamond_arm, match_triangle_arm, DiamondArm, TriangleAction,
 };
@@ -34,58 +34,8 @@ impl Program {
         let mut locs = Vec::with_capacity(cap);
         let mut dead_code = Vec::with_capacity(cap);
 
-        // Single-def unpinned integer constants whose defining block strictly dominates
-        // a target block (only enabled when `exceptions_len == 0` so no in-function catch
-        // block can be entered from a partially executed defining block).
-        let idom: Vec<usize> = if ir.exceptions_len == 0 && blocks.len() > 1 {
-            compute_idom(blocks)
-        } else {
-            Vec::new()
-        };
-        let mut pred_count: Vec<u32> = vec![0; blocks.len()];
-        if ir.exceptions_len == 0 && blocks.len() > 2 {
-            for blk in blocks {
-                match blk.terminator {
-                    IrTerm::Br { target } => {
-                        if let Some(c) = pred_count.get_mut(target as usize) {
-                            *c += 1;
-                        }
-                    }
-                    IrTerm::BrCond {
-                        true_target,
-                        false_target,
-                        ..
-                    } => {
-                        if let Some(c) = pred_count.get_mut(true_target as usize) {
-                            *c += 1;
-                        }
-                        if let Some(c) = pred_count.get_mut(false_target as usize) {
-                            *c += 1;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        let mut skipped_blocks: Vec<bool> = vec![false; blocks.len()];
-        let mut dom_consts: Vec<(usize, usize, i64)> = Vec::new();
-        if !idom.is_empty() {
-            for (bi, blk) in blocks.iter().enumerate() {
-                if idom[bi] == UNREACHABLE_DOM {
-                    continue;
-                }
-                let start = blk.insns_start as usize;
-                let end = start + blk.insns_len as usize;
-                for insn in &insns[start..end] {
-                    if let Some((c_reg, c_val)) = as_int_const(insn) {
-                        let r = c_reg as usize;
-                        if !analysis.pinned[r] && analysis.defs[r] == 1 {
-                            dom_consts.push((bi, r, c_val));
-                        }
-                    }
-                }
-            }
-        }
+        let flow = BlockFlow::build(ir, blocks, insns, &analysis);
+        let mut skipped_blocks = vec![false; blocks.len()];
         let mut block_consts: Vec<Option<i64>> = vec![None; max_reg];
         // Intra-block slot index of an unpinned single-def single-use `ConstI64` emitted in
         // the current block without an intervening call/suspend point. Marked dead ONLY at the
@@ -120,14 +70,7 @@ impl Program {
                 continue;
             }
 
-            block_consts.fill(None);
-            if !dom_consts.is_empty() && idom[b_idx] != UNREACHABLE_DOM {
-                for &(def_blk, r, val) in &dom_consts {
-                    if strictly_dominates(&idom, def_blk, b_idx) {
-                        block_consts[r] = Some(val);
-                    }
-                }
-            }
+            flow.seed_constants(b_idx, &mut block_consts);
             elidable_slot.fill(None);
 
             let b_start = blk.insns_start as usize;
@@ -664,8 +607,8 @@ impl Program {
                     && (base_flags & (CMP_YES_BACKEDGE | CMP_NO_BACKEDGE)) == 0
                     && ((t_blk == b_idx + 1 && f_blk == b_idx + 2)
                         || (f_blk == b_idx + 1 && t_blk == b_idx + 2))
-                    && pred_count[t_blk] == 1
-                    && pred_count[f_blk] == 1
+                    && flow.single_incoming_edge(t_blk)
+                    && flow.single_incoming_edge(f_blk)
                 {
                     let diamond_join = match (blocks[t_blk].terminator, blocks[f_blk].terminator) {
                         (IrTerm::Br { target: jt }, IrTerm::Br { target: jf })
@@ -720,7 +663,7 @@ impl Program {
                                     blocks,
                                     insns,
                                     types,
-                                    &idom,
+                                    flow.dominators(),
                                 )
                             };
                             let t_val = match t_arm {
@@ -969,10 +912,10 @@ impl Program {
                     {
                         let tri = if t_blk == b_idx + 1
                             && f_blk == b_idx + 2
-                            && pred_count[t_blk] == 1
+                            && flow.single_incoming_edge(t_blk)
                         {
                             Some((t_blk, f_blk, op))
-                        } else if f_blk == b_idx + 1 && t_blk == b_idx + 2 && pred_count[f_blk] == 1
+                        } else if f_blk == b_idx + 1 && t_blk == b_idx + 2 && flow.single_incoming_edge(f_blk)
                         {
                             Some((f_blk, t_blk, invert_cmp_op(op)))
                         } else {
