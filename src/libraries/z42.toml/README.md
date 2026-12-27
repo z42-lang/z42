@@ -9,12 +9,13 @@ build-driver `versions.toml` 解析需要的所有语法。
 
 ## 功能索引
 
-公开 API 完整签名见 [reference 包页](https://z42-lang.github.io/z42/reference/stdlib/toml.html)（由源码 `///` 生成）；核心入口为 `Std.Toml.TomlValue`（`Parse` / `Stringify` / `Of*` / `Get` / `Set`）与 `Std.Toml.TomlException`。
+公开 API 完整签名见 [reference 包页](https://z42-lang.github.io/z42/reference/stdlib/toml.html)（由源码 `///` 生成）；核心入口为 `Std.Toml.TomlValue`（`Parse` / `Stringify` / `Of*` / `Get` / `Set`）、`Std.Toml.TomlSerializer`（基于 `SerdeTypePlan` 的强类型 `Serialize<T>` / `Deserialize<T>`）与 `Std.Toml.TomlException`。
 
 ## 核心文件
 | 文件 | 职责 |
 |------|------|
 | `src/TomlValue.z42` | 值类型 + 公开入口（`Parse` / `Stringify` / `Of*` 工厂 / `Is*` / `Get` / `Set`） |
+| `src/TomlSerializer.z42` | 基于 `Std.Serialization.SerdeTypePlan` 的强类型对象序列化与反序列化器 |
 | `src/TomlException.z42` | `TomlException : Std.Exception`，带 1-based line / column |
 | `src/TomlParser.z42` / `src/TomlParser.Numbers.z42` | 内部 tokenizer + recursive-descent parser（partial，数字字面量在 `.Numbers`） |
 | `src/TomlWriter.z42` | 内部 stringifier（canonical TOML，sort 后输出） |
