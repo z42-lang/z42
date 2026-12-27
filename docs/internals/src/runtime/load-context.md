@@ -118,6 +118,10 @@ owned `Module`）。root context(0) + root assembly(0) 由 `ContextRegistry::new
 携句柄（仿 `Std.Type` 的 `TypeHandle`），不可用户构造。Builtin 经 `RuntimeLoader` 创建、卸载和查询
 上下文。Loader 返回 ID 或拥有所有权的查询结果，注册表锁在构造托管对象前释放。
 
+### 可回收程序集 JIT 编译与卸载释放
+
+每个可回收程序集在执行层拥有按 `AssemblyId` 隔离的独立 `OptimizingTier`（Cranelift JIT + OSR），热方法与热循环可直接晋升到原生机器码，无需退回纯解释执行。GC 回收可卸载上下文时同步调用 `reclaim_assembly_plans`，销毁该程序集对应的 JIT 引擎并释放其可执行代码页（`munmap`），同时随 `Module` 析构释放只读 `RMET` `mmap` 映射，确保反复加载/卸载零原生内存泄漏。
+
 每个表项只弱引用其托管对象。只要调用方持有该对象，`assembly.LoadContext` 会返回原上下文，
 `type.Assembly` 和 `context.GetAssemblies()` 也会返回同一程序集对象。可以用
 `Object.ReferenceEquals` 验证。托管对象被收走后，下次查询可以重新创建它。

@@ -1,7 +1,7 @@
 # zpkg 包格式
 
-> 代码：`src/compiler/z42.package/src/`（`ZpkgWriter.z42`、`Zpkg/Writing/ZpkgIndexedWriter.z42`、`ZpkgReader.z42`）
-> 读端：`src/runtime/crates/z42-zpkg/src/reader/`（`zpkg.rs`、`zpkg_index.rs`、`sidecar.rs`）
+> 代码：`src/compiler/z42.package/src/`（`ZpkgWriter.z42`、`Zpkg/Writing/ZpkgIndexedWriter.z42`、`Zpkg/Writing/ZpkgMetaWriter.z42`、`ZpkgReader.z42`）
+> 读端：`src/runtime/crates/z42-zpkg/src/reader/`（`zpkg.rs`、`zpkg_index.rs`、`mmap_meta.rs`、`sidecar.rs`）
 
 zpkg 把一个包的元数据和编译单元组织成一个容器。**packed** 把模块段体写入主文件，**indexed** 写入模块目录并引用独立的 `.zbc` 文件。剥离调试信息的 packed 包可以配套一个 `.zsym`，它使用同一容器头和独立的段集。
 
@@ -40,11 +40,11 @@ zpkg 把一个包的元数据和编译单元组织成一个容器。**packed** �
 
 | 模式 | 固定段顺序 | 按序追加的可选段 |
 |---|---|---|
-| packed | `META STRS NSPC DEPS SIGS MODS` | `IMPL`、`PLGS`、`BLID` |
+| packed | `META STRS NSPC DEPS SIGS MODS` | `IMPL`、`PLGS`、`RMET`、`BLID` |
 | indexed | `META STRS NSPC DEPS FILE` | `IMPL`、`PLGS` |
 | zpkg `.zsym` | `META STRS MDBG BLID` | — |
 
-有 impl 声明时写 `IMPL`，有携带插件时写 `PLGS`。剥离且产出 sidecar 的主包追加 `BLID`。读端按 tag 定位所需的段。
+有 impl 声明时写 `IMPL`，有携带插件时写 `PLGS`，packed 主包包含定长只读反射元数据表 `RMET`。剥离且产出 sidecar 的主包追加 `BLID`。读端按 tag 定位所需的段。
 
 ## Sections
 
@@ -129,6 +129,25 @@ group_count    u32
 `u32 module_count` 后逐模块写入 `ns_idx:u32`、`func_count:u32`、`frame_name_idx:u32 × func_count`、`dbug_len:u32` 及对应长度的 zbc `DBUG` 段体。模块顺序沿用主包顺序，`frame_name_idx[i]` 与本模块第 `i` 个函数的调试条目对应。
 
 帧键形如 `Name(t0,t1)`，包含函数名与参数类型。缺少参数类型记录时使用 `?` 占位。段体内的字符串引用指向 sidecar 自己的 `STRS`。
+
+### RMET — 只读 `mmap` 反射元数据表（packed）
+
+段起点按 8 字节边界填充对齐，供桌面与移动端的 `MmapZpkgMeta` 以 `PROT_READ` 零拷贝 `mmap` 直接映射（Wasm 与内存字节加载回退为 8 字节对齐堆副本）：
+
+```text
+ZpkgMetaHeader (48 B): magic="RMET", version=1, flags, type_count, field_count,
+                       method_count, str_bytes_len, types_off, fields_off,
+                       methods_off, strings_off, _reserved[2]
+TDEF (40 B × type_count):   ZpkgMemberHeader(12 B) + full_name_off/len + field_start/count
+                            + static_field_count + method_start/count + type_param_count + class_flags2
+FDEF (32 B × field_count):  ZpkgMemberHeader(12 B) + type_name_off/len + declaring_type_idx
+                            + slot_index + byte_offset
+MDEF (32 B × method_count): ZpkgMemberHeader(12 B) + ret_type_off/len + declaring_type_idx
+                            + func_row + param_count + min_arg
+MSTR (str_bytes_len B):     连续 UTF-8 字符串池（加载时一次性整块 UTF-8 校验）
+```
+
+三张定义表共享 12 字节 `ZpkgMemberHeader`（`kind_and_flags: u32`、`name_off: u32`、`name_len: u32`），与 `z42.core` 中 `MemberInfo` / `Type` / `FieldInfo` / `MethodBase` 的 `extern` 原生平面逐字节 1:1 对齐。
 
 ### BLID — Build ID
 

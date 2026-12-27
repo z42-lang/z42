@@ -110,7 +110,15 @@ VM 向 `MemberInfo` 的单个 `long` 字段写入 handle。反射子类复用 `M
 `==`、`!=`、`Equals(object)` 和 `GetHashCode()`。`Type.Equals(Type)` 将
 `IEquatable` 的强类型比较转到同一套 handle 比较逻辑。handle 在 VM 内有效。
 普通已链接方法从 `FnId` 取得 handle。
-其他成员的结构键保存在 VM 的反射索引中，托管包装被回收后重新物化会拿到原编号。
+其他成员的结构键保存在 VM 的反射索引（`ReflectionMembers`：单调 `VecDeque` 按 handle 索引，无需反向 `FxHashMap`）中，托管包装被回收后重新物化会拿到原编号。
+
+### 零拷贝 `mmap` `RMET` 元数据直映
+
+`MemberInfo`（12 B `ZpkgMemberHeader`）、`Type`（40 B `ZpkgTypeDef`）、`FieldInfo`（32 B `ZpkgFieldDef`）与 `MethodBase` / `MethodInfo`（32 B `ZpkgMethodDef`）本身就是映射 `.zpkg` 只读 `mmap` `RMET` 表的双平面类（无额外影子结构体）。
+
+- VM 分配反射对象时通过 `RuntimeLoader::find_{type,field,method}_meta_ptr` 解析对应 `RMET` 行首地址，写入 `$native_ptr` 与快速布尔标记 `_hasNativeMeta`。
+- 绑定态下，`Type` 的 `IsAbstract` / `IsSealed` / `IsValueType` / `IsRecord` / `IsInterface` / `IsEnum` / `IsDelegate` / `IsClass` / `IsGenericType` / `IsGenericTypeDefinition` / `Visibility`（含 6 个 C# 派生可见性属性），以及 `FieldInfo` / `MethodBase` / `MethodInfo` 的静态性、可见性与修饰符属性全部直接读取 `mmap` `extern` 字段，热路径 **0 次 FFI**；数组/合成/接口抽象方法等未绑定对象平滑回退到托管槽或私有 `[Native]` 后备。
+- 可回收 ALC 中的反射对象已通过 `NativeData::{TypeHandle,TypeShape,MemberAssembly,MemberProjection}` 在 `ContextLiveness::retained_context` 中保活所属 `ContextId`，因此只要脚本仍持有反射对象，其 `Module` 与 `MmapZpkgMeta` 不会被卸载回收，卸载后随 `Module` 释放自动 `munmap`。
 
 枚举字段、方法、属性时，加载器按程序集建立 `ReflectionScope`，用于查找普通基类、基接口、
 声明类型和访问器函数。根程序集先查入口模块，再按需加载包。其他程序集只查自己的模块，

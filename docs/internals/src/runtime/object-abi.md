@@ -278,6 +278,10 @@ ObjectHeader {
 （内联 struct 叶子、子类的 own 区从 `align_up(base.size, 8)` 起）都不动；子类组合时把继承来的型参单元的负载字
 重新排到自己的布局之后。`bytes` 的长度是 `ObjectLayout::bytes_len()`。
 
+#### 双平面类（`extern` 实例字段）
+
+含 `extern` 实例字段的 `class` 在托管平面中由编译器隐式合成唯一隐藏的 8 B `i64` 槽 `$native_ptr`（基类已合成时派生类直接复用），托管普通字段照常排布并由 GC 追踪；所有 `extern` 字段则按 `[StructLayout]`（默认 `Sequential`）独立排布在堆外原生平面（基类原生大小记入 `$NativePlane` 元数据，供跨包派生类从 `Base.NativeSize` 续排）。读写 `extern` 字段在 IR 中发射为 `__native_read_*` / `__native_write_*` 原语：读出 `$native_ptr` 后先做非零校验（为零抛 `NullReferenceException`），再按编译期常量偏移访问堆外内存；Cranelift JIT 将这些原语直接内联为原生 `load`/`store` 指令。
+
 | 标签字 | 值 | 负载字 |
 |---|---|---|
 | `0` | `null` | 从未用过 |

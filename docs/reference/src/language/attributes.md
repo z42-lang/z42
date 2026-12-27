@@ -248,6 +248,27 @@ public struct PacketSlot {
 - **错误码**：指令落点、参数名称或常量取值非法、`[FieldOffset]` 与 `LayoutKind.Explicit` 不配对或重复标注（含 `partial` 多分片）报 [`E0921`](../appendix/error-codes.md)；违反引用重叠/对齐禁令、`Pack < 8` 约束或 `Size` 尺寸/对齐倍数约束报 [`E0922`](../appendix/error-codes.md)。
 - `StructLayout` 与 `FieldOffset` 是编译器内建指令名，不需要为特性名本身写 `using`（首参写 `LayoutKind.*`，可带或不带 `Std.Runtime.InteropServices.` 限定前缀）。
 
+### 双平面类与堆外 `extern` 字段
+
+非静态、非泛型的 `class` 可声明 `extern` 实例字段，将类划分为正交的**托管对象平面**（普通字段，由 GC 追踪）与**堆外原生平面**（`extern` 字段，映射堆外原生内存或只读 `mmap` 区）：
+
+```z42
+using Std.Runtime.InteropServices;
+
+[StructLayout(LayoutKind.Sequential)]
+public class NativeHeader {
+    public extern uint KindAndFlags; // 相对堆外首地址偏移 +0
+    public extern uint NameOff;      // +4
+    public extern uint NameLen;      // +8
+    public string CachedName;        // 托管平面普通字段
+}
+```
+
+- **原生平面排布**：含 `extern` 字段的类默认按 `LayoutKind.Sequential` 排布其 `extern` 字段（亦支持 `CUnion` / `Explicit` / `Pack` / `Align` / `Size`，不可显式指定 `LayoutKind.Auto`）。派生类复⽤基类的堆外首地址，新增 `extern` 字段从基类原生平面总大小处续排。
+- **句柄绑定与访问检查**：通过 `NativeMarshal.SetHandle(obj, ptr)` / `GetHandle(obj)` / `HasHandle(obj)` / `NativeSizeOf(typeof(T))` 绑定与查询堆外首地址；解引用未绑定（`IntPtr.Zero`）对象的 `extern` 字段自动抛出 `NullReferenceException`。
+- **原生指针类型**：`IntPtr`（别名 `nint`）与 `UIntPtr`（别名 `nuint`）表示堆外原生地址（在结构体与原生平面中固定按 8 字节宽度与对齐排布）；`Ptr<T>` 提供类型化堆外指针索引与字段访问（要求 `T` 为非 `LayoutKind.Auto` 的非托管值类型）。
+- **安全约束与诊断**：`extern` 字段不得声明在 `struct` / `static class` / 泛型类上，不得带 `static` / `const` 或初始化器，且字段类型必须为不含托管引用的非托管值类型；违规均报 [`E0923`](../appendix/error-codes.md)。
+
 ## 编译期 caller 宏
 
 对齐 C# 的 `[CallerMemberName]` / `[CallerLineNumber]` / `[CallerFilePath]`——四个内建的编译期宏，
