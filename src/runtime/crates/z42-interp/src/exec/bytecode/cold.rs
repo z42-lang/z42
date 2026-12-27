@@ -161,6 +161,30 @@ impl Program {
 
     #[cold]
     #[inline(never)]
+    pub(super) unsafe fn finish_frame_rc_cold(
+        &self,
+        env: &ExecEnv<'_>,
+        pc_idx: usize,
+        rc: u8,
+    ) -> usize {
+        let (block_u16, ii_u16) = self.locs[pc_idx];
+        let block_idx = usize::from(block_u16);
+        let ii = usize::from(ii_u16);
+        let res = unsafe {
+            crate::exec::frame_call_failed(
+                env.engine,
+                env.thread,
+                env.plan.func,
+                block_idx,
+                ii,
+                rc,
+            )
+        };
+        unsafe { self.finish_non_continue(env, block_idx, pc_idx, res) }
+    }
+
+    #[cold]
+    #[inline(never)]
     pub(super) unsafe fn exec_ir_cold(&self, env: &ExecEnv<'_>, pc_idx: usize) -> usize {
         let (block_u16, ii_u16) = self.locs[pc_idx];
         let block_idx = usize::from(block_u16);

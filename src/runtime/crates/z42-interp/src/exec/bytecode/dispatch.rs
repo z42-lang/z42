@@ -1034,8 +1034,21 @@ impl Program {
                         pc = unsafe { pc.add(1) };
                         continue;
                     }
+                    let rc = unsafe {
+                        (env.engine.services.array.array_set_frame)(
+                            &mut (*env.frame).native,
+                            env.thread,
+                            u32::from(arr),
+                            u32::from(idx),
+                            u32::from(val),
+                        )
+                    };
+                    if rc == 0 {
+                        pc = unsafe { pc.add(1) };
+                        continue;
+                    }
                     let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
-                    cold_step!(self.exec_ir_cold(&env, pc_idx));
+                    cold_step!(self.finish_frame_rc_cold(&env, pc_idx, rc));
                 }
                 BcOp::ArrayLen { dst, arr } => {
                     if unsafe { fast_mem::try_array_len_reg(layout, regs, dst, arr) } {
