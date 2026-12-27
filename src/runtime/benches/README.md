@@ -10,6 +10,7 @@ z42 VM 内部模块的微基准。用 [criterion](https://bheisler.github.io/cri
 
 | 文件 | 内容 |
 |------|------|
+| `interp_bench.rs` | 固定两个寄存器，对比解释器首次和预热后的调用，函数体分别含 0、16、256 次整数加法。计时排除 VM 构造、引擎绑定和销毁 |
 | `vcall_bench.rs` | 无内联缓存时的虚调用解析，覆盖原生值的原名、参数个数后缀、去后缀及 Std.Object 回退 |
 | `gc_cycle_bench.rs` | GC 环回收、根标记和 STW 软引用复活，覆盖大量独立目标、长链与宽对象图 |
 | `gc_handles_bench.rs` | 稀疏和密集强句柄的根枚举与分代 minor 回收，以及强弱句柄分配和释放 |
@@ -54,7 +55,7 @@ cargo bench -p z42 --features dhat-heap --bench package_registration_bench -- pa
 criterion 原生 `--save-baseline` / `--baseline` 做同 runner 对照（CI 见 `.github/workflows/bench-pr.yml`）；端到端场景与 baseline diff 用 `xtask bench --diff`（`xtask bench -h`）。
 
 ## 待办
-- `interp` dispatch / call / 算术循环 bench
+- 解释器循环回边与条件分支派发
 - `.zbc` 解码吞吐 bench
 
 ## 关联文档
