@@ -96,9 +96,21 @@ pub(super) fn compute_self_rec_ok(
         || ir.max_reg == 0
         || (ir.max_reg as usize) > MAX_SELF_FRAME_REGS
         || ir.param_count > ir.max_reg
-        || call_fasts.iter().any(CallFastSlot::has_array_arg)
     {
         return false;
+    }
+    if call_fasts.iter().any(CallFastSlot::has_array_arg) {
+        return false;
+    }
+    let call_sites = unsafe { ir.call_sites() };
+    for cs in call_sites {
+        if cs.str_intrinsic != IrStrIntrinsic::None
+            || cs.has_forwarded_mta != 0
+            || cs.mta.len != 0
+            || !cs.direct_reader.entry.is_null()
+        {
+            return false;
+        }
     }
     let mut has_call = false;
     for op in code {
@@ -482,8 +494,7 @@ impl Program {
 
                     // Fallback: depth overflow, non-self call, or ref arg.
                     if !cached.is_null()
-                        && cs.has_forwarded_mta == 0
-                        && cs.mta.len == 0
+                        && !unsafe { (&*cached).has_special_fast }
                         && unsafe { (&*cached).call_barriers_clear() }
                     {
                         let target_plan = unsafe { &*cached };
@@ -534,7 +545,21 @@ impl Program {
                             }
                             AbiOutcomeKind::ReturnedVoid => {
                                 if returns {
-                                    finish_return!(AbiExecOutcome::VOID);
+                                    if depth == 0 {
+                                        finish_return!(AbiExecOutcome::VOID);
+                                    }
+                                    depth -= 1;
+                                    let sf = stack[depth];
+                                    unsafe {
+                                        let fs = &mut *frame_stack;
+                                        let nl = fs.len - 1;
+                                        fs.len = nl;
+                                        fs.depth.store(nl, Ordering::Relaxed);
+                                        (*slab.slab_ptr).len = sf.old_slab_len;
+                                    }
+                                    regs = sf.old_regs;
+                                    pc = sf.ret_pc;
+                                    continue;
                                 }
                                 pc = unsafe { pc.add(1) };
                                 continue;
@@ -545,7 +570,44 @@ impl Program {
                             }
                         }
                     }
-                    cold_step!(pc);
+                    // Cold call execution (e.g. special-fast callee or unresolved token):
+                    let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
+                    flush_safepoint_batch(safepoint_slot, sp_rem, sp_init);
+                    match unsafe { self.self_rec_cold_step(&env, regs, frame_len, pc_idx) } {
+                        Ok(_) => {
+                            (sp_rem, sp_init) = load_safepoint_batch(safepoint_slot);
+                            let mut val = unsafe { *regs.add(usize::from(call_dst)) };
+                            if to_tag != 0 {
+                                if let Some((t, p)) = convert_prim_fast(val, to_tag) {
+                                    val = AbiValue { tag: t, _pad: [0; 7], payload: p };
+                                    if !has_add {
+                                        unsafe { write_reg_raw(regs, tail_dst, t, p) };
+                                    }
+                                } else {
+                                    frame.inherited_sp = 0;
+                                    return Some(AbiExecOutcome::INTERNAL_ERROR);
+                                }
+                            }
+                            if has_add {
+                                let sum = (unsafe { reg_payload(regs, add_acc) } as i64)
+                                    .wrapping_add(val.payload as i64);
+                                let sum =
+                                    int_result(unsafe { ir.reg_types() }, u32::from(tail_dst), sum);
+                                val = AbiValue::from_i64(sum);
+                                unsafe { write_reg_i64(regs, tail_dst, sum) };
+                            }
+                            if returns {
+                                pop_and_return_val!(val, 'dispatch);
+                                continue;
+                            }
+                            pc = unsafe { pc.add(1) };
+                            continue;
+                        }
+                        Err(outcome) => {
+                            frame.inherited_sp = 0;
+                            return Some(outcome);
+                        }
+                    }
                 }
                 BcOp::Jump { target_pc } => {
                     pc = unsafe { code_base.add(target_pc as usize) };

@@ -1541,6 +1541,7 @@ impl Program {
             obj_new_fasts,
             min_regs: ir.max_reg as u16,
             self_rec_ok,
+            has_self_call: AtomicBool::new(false),
         }))
     }
 }

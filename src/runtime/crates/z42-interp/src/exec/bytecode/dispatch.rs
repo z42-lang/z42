@@ -67,7 +67,7 @@ impl Program {
             }
             return AbiExecOutcome::INTERNAL_ERROR;
         };
-        if self.self_rec_ok && entry_block == 0 {
+        if self.self_rec_ok && self.has_self_call.load(Ordering::Relaxed) && entry_block == 0 {
             #[cfg(not(target_arch = "wasm32"))]
             let pure_interp = !unsafe { engine.services.has_optimizing_engine(thread) };
             #[cfg(target_arch = "wasm32")]
