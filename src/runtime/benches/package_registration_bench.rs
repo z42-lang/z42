@@ -14,14 +14,18 @@ const TYPES: u32 = 1024;
 const INIT: &str = "Init.$Module";
 
 fn program(initializer: bool) -> DecodedProgram {
-    let base = alloc_type_id_block(TYPES);
-    let types = (0..TYPES)
+    type_batch("Bench", 0, TYPES, initializer)
+}
+
+fn type_batch(name: &str, first: u32, count: u32, initializer: bool) -> DecodedProgram {
+    let base = alloc_type_id_block(count);
+    let types = (0..count)
         .map(|i| {
             let module = initializer && i == 0;
             let name = if module {
                 INIT.to_owned()
             } else {
-                format!("Other.Namespace.Type{i}")
+                format!("Other.Namespace.Type{}", first + i)
             };
             let desc = TypeDesc {
                 name: name.clone(),
@@ -44,7 +48,7 @@ fn program(initializer: bool) -> DecodedProgram {
         })
         .collect();
     let data = ModuleData {
-        name: "Bench".into(),
+        name: name.into(),
         string_pool: vec![],
         classes: vec![],
         func_index: Default::default(),
@@ -172,5 +176,46 @@ fn bench_registration(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_registration, bench_packed);
+fn bench_registration_scaling(c: &mut Criterion) {
+    let mut group = c.benchmark_group("package_registration/types_1024");
+    // Keep the type set fixed. Only the number of publication boundaries varies.
+    for packages in [1, 8, 64] {
+        let count = TYPES / packages;
+        let setup = || {
+            let inputs: Vec<_> = (0..packages)
+                .map(|i| type_batch(&format!("Batch{i}"), i * count, count, false))
+                .collect();
+            (context(), inputs)
+        };
+        let register = |(vm, inputs): &mut (Pin<Box<VmContext>>, Vec<DecodedProgram>)| {
+            for input in inputs.drain(..) {
+                vm.loader().register_eager_program(input).unwrap();
+            }
+        };
+        // A duplicate package or symbol must not turn the benchmark into a cache hit.
+        {
+            let mut trial = setup();
+            register(&mut trial);
+            let names = trial.0.loader().loaded_type_names();
+            assert_eq!(
+                names
+                    .iter()
+                    .filter(|n| n.starts_with("Other.Namespace.Type"))
+                    .count(),
+                TYPES as usize
+            );
+        }
+        group.bench_function(format!("packages_{packages}"), |b| {
+            b.iter_batched_ref(setup, register, BatchSize::PerIteration);
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(
+    benches,
+    bench_registration,
+    bench_packed,
+    bench_registration_scaling
+);
 criterion_main!(benches);
