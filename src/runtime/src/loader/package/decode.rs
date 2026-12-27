@@ -1,4 +1,5 @@
 use super::*;
+use super::merge::MemberPool;
 use crate::zpkg::reader::{LazyStrings, ZpkgInfo};
 use std::sync::Arc;
 
@@ -259,7 +260,7 @@ fn load_zpkg_indexed(fs: &dyn Vfs, path: &str, raw: &[u8]) -> Result<DecodedProg
     }
     let impl_pairs = package.impl_pairs().context("cannot read zpkg IMPL section")?;
     drop(package);
-    assemble_zpkg_program(raw, meta, module_pairs, impl_pairs, None, Target::Program)
+    assemble_zpkg_program(raw, meta, module_pairs, impl_pairs, MemberPool::Local)
 }
 
 fn hex_lower(bytes: &[u8]) -> String {
@@ -284,14 +285,14 @@ fn load_zpkg_bytes_with_sidecar(
     // modules_lazy takes the decoded strings. Read IMPL while the pool is cached,
     // but report any module error first as before.
     let impl_pairs = package.impl_pairs();
-    let (lazy_members, shared_strings, packed) = match target {
+    let (lazy_members, member_pool, packed) = match target {
         Target::Program => {
             let (members, pool) = package.modules_lazy().context("cannot load modules from zpkg")?;
-            (members, pool, None)
+            (members, MemberPool::Shared(pool), None)
         }
         Target::Registration => {
             let (members, pool) = package.modules_lazy_shared().context("cannot load modules from zpkg")?;
-            (members, Vec::new(), Some(pool))
+            (members, MemberPool::External, Some(pool))
         }
     };
     let mut module_pairs = lazy_members
@@ -311,7 +312,7 @@ fn load_zpkg_bytes_with_sidecar(
 
     let impl_pairs = impl_pairs.context("cannot read zpkg IMPL section")?;
     drop(package);
-    let mut program = assemble_zpkg_program(raw, meta, module_pairs, impl_pairs, Some(shared_strings), target)?;
+    let mut program = assemble_zpkg_program(raw, meta, module_pairs, impl_pairs, member_pool)?;
     if let Ok(Some(mapped)) = crate::zpkg::reader::MmapZpkgMeta::from_zpkg_bytes(raw) {
         program.module.mmap_meta = Some(mapped);
     }
@@ -325,15 +326,16 @@ fn assemble_zpkg_program(
     meta: ZpkgInfo,
     module_pairs: Vec<(Module, String)>,
     impl_pairs: Vec<(String, String)>,
-    shared_string_pool: Option<Vec<String>>,
-    target: Target,
+    pool: MemberPool,
 ) -> Result<DecodedProgram> {
     let modules: Vec<Module> = module_pairs.into_iter().map(|(m, _)| m).collect();
-    let mut module = merge_modules_with_pool(modules, shared_string_pool).context("merging zpkg modules")?;
+    let direct = matches!(pool, MemberPool::External);
+    let mut module = merge_modules_with_pool(modules, pool).context("merging zpkg modules")?;
 
-    match target {
-        Target::Program => prepare_module(&mut module),
-        Target::Registration => prepare_definitions(&mut module),
+    if direct {
+        prepare_definitions(&mut module)
+    } else {
+        prepare_module(&mut module)
     }.with_context(|| format!("constraint verification failed for module `{}`", module.name))?;
 
     Ok(DecodedProgram {

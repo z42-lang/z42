@@ -12,35 +12,52 @@ use std::collections::HashSet;
 /// - `functions`: idempotent merge by `name` (first definition wins).
 /// - `name`: taken from the first module.
 pub fn merge_modules(modules: Vec<Module>) -> Result<Module> {
-    merge_modules_with_pool(modules, None)
+    merge_modules_with_pool(modules, MemberPool::Local)
+}
+
+pub(super) enum MemberPool {
+    Local,
+    Shared(Vec<String>),
+    /// The loader holds the packed pool separately and consumes the rows once.
+    External,
 }
 
 /// Packed members already index the shared pool. Without one, concatenate
 /// member pools and rebase their literal references in member order.
-pub fn merge_modules_with_pool(
+pub(super) fn merge_modules_with_pool(
     mut modules: Vec<Module>,
-    shared_string_pool: Option<Vec<String>>,
+    pool: MemberPool,
 ) -> Result<Module> {
     if modules.is_empty() {
         anyhow::bail!("merge_modules: no modules provided");
     }
     if modules.len() == 1 {
         let mut single = modules.pop().unwrap();
-        if let Some(pool) = shared_string_pool {
+        if let MemberPool::Shared(pool) = pool {
             single.string_pool = pool;
         }
         return Ok(single);
     }
 
     let name = modules[0].name.clone();
-    let has_shared_pool = shared_string_pool.is_some();
-    let mut string_pool: Vec<String> = shared_string_pool.unwrap_or_default();
-    let mut classes = Vec::with_capacity(modules.iter().map(|m| m.classes.len()).sum());
-    let mut functions = Vec::with_capacity(modules.iter().map(|m| m.functions.len()).sum());
+    let rebase = matches!(pool, MemberPool::Local);
+    let mut classes = Vec::new();
+    let mut functions = Vec::new();
+    let mut string_pool = match pool {
+        MemberPool::Local => Vec::new(),
+        MemberPool::Shared(strings) => strings,
+        MemberPool::External => {
+            // Registration consumes the rows immediately. Keep normal vector
+            // growth for editable modules, which can still acquire definitions.
+            classes.reserve_exact(modules.iter().map(|m| m.classes.len()).sum());
+            functions.reserve_exact(modules.iter().map(|m| m.functions.len()).sum());
+            Vec::new()
+        }
+    };
 
     for module in modules {
         let (module, mut module_functions, _) = module.into_parts();
-        if !has_shared_pool {
+        if rebase {
             let str_offset = string_pool.len() as u32;
             string_pool.extend(module.string_pool);
             remap_functions(&mut module_functions, str_offset);
