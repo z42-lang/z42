@@ -1,4 +1,3 @@
-// requires-caps: threads
 namespace Z42MutexResultsTests;
 using Std.Threading;
 using Std.Harness;
@@ -90,6 +89,7 @@ void test_reentry_throws_and_outer_lock_is_released() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要启动并等待多个工作线程")]
 void test_concurrent_updates_return_each_committed_value() {
     Shared.State = new Mutex<long>(0);
     Shared.First = 0;
