@@ -120,9 +120,20 @@ public sealed class Type : MemberInfo, IEquatable {
     // 源码写 `Outer.Inner`；元数据 FQ 名用 `+`（`Ns.Outer+Inner`）承载嵌套关系，反射纯
     // 字符串派生。Name=简单名 `Inner`、FullName=`Ns.Outer+Inner`。
 
-    /// 是否嵌套于另一类型（其 FQ 名含 `+`）。
     [Native("__type_is_nested")]
-    public extern bool IsNested { get; }
+    private extern bool __typeIsNested { get; }
+    /// 是否嵌套于另一类型（其 FQ 名含 `+`）。
+    public bool IsNested {
+        get {
+            if (!this._hasNativeMeta) { return this.__typeIsNested; }
+            string fn = this.__fullName;
+            if (fn == null) { return false; }
+            int plus = fn.IndexOf("+");
+            if (plus < 0) { return false; }
+            int lt = fn.IndexOf("<");
+            return lt < 0 || plus < lt;
+        }
+    }
 
     /// 直接外层类型（嵌套时），否则 null。`typeof(Outer.Inner).GetDeclaringType()` → typeof(Outer)。
     [Native("__type_declaring_type")]
