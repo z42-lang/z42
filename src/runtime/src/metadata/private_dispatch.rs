@@ -179,6 +179,7 @@ fn check_function<'a>(module: &'a Module, func: &Function, pending: &mut Vec<(&'
                 }
                 Builtin(site) if &*site.name == "__async_yield" && site.args.is_empty() => {}
                 Builtin(site) if &*site.name == "__async_suspend" && site.args.len() == 1 => {}
+                Builtin(site) if is_allowed_native_mem_builtin(&site.name, site.args.len()) => {}
                 Call(site) => {
                     if let Some((call, _)) = module.private_call(&site.func)? {
                         let target = call.owner;
@@ -270,3 +271,27 @@ pub(crate) fn instance_target<'m>(
     check_body(module, row)?;
     Ok((row, func))
 }
+
+/// Off-heap `extern` field / `Ptr<T>` / `NativeMarshal` handle primitives never
+/// resolve host symbols or leak host object references, so collectible ALC code
+/// may execute them directly (including via per-assembly Cranelift JIT).
+fn is_allowed_native_mem_builtin(name: &str, argc: usize) -> bool {
+    match name {
+        "__native_read_i8" | "__native_read_u8" | "__native_read_i16" | "__native_read_u16"
+        | "__native_read_i32" | "__native_read_u32" | "__native_read_i64" | "__native_read_u64"
+        | "__native_read_f32" | "__native_read_f64" | "__native_read_bool" | "__native_read_char" => {
+            argc == 2
+        }
+        "__native_write_i8" | "__native_write_u8" | "__native_write_i16" | "__native_write_u16"
+        | "__native_write_i32" | "__native_write_u32" | "__native_write_i64" | "__native_write_u64"
+        | "__native_write_f32" | "__native_write_f64" | "__native_write_bool" | "__native_write_char"
+        | "__native_read_struct_into" | "__native_write_struct" => argc == 3,
+        "__native_marshal_get_handle" | "__native_marshal_has_handle" => argc == 1,
+        "__native_marshal_set_handle" => argc == 2,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+#[path = "private_dispatch_tests.rs"]
+mod tests;
