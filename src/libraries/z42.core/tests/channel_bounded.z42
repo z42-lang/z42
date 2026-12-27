@@ -1,4 +1,3 @@
-// requires-caps: threads
 // add-sync-primitives-bounded-channel (2026-05-20): Channel<T>.WithCapacity
 // + bounded-channel back-pressure semantics.
 namespace Z42ThreadingChannelBoundedTests;
@@ -29,6 +28,7 @@ public static class Pipe {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要启动并等待工作线程")]
 void test_bounded_back_pressure_with_slow_consumer() {
     // capacity=2, 1 producer thread sends 5 values, main thread is the
     // slow consumer. Without back-pressure the queue would grow to 5;

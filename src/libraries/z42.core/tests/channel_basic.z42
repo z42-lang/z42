@@ -1,4 +1,3 @@
-// requires-caps: threads
 // add-sync-primitives (2026-05-20): Channel<T> basic send/recv and
 // producer-consumer hand-off.
 namespace Z42ThreadingChannelBasicTests;
@@ -47,6 +46,7 @@ public static class HandOff {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要启动并等待工作线程")]
 void test_producer_consumer_hand_off_across_threads() {
     HandOff.Pipe = new Channel<long>();
     Thread producer = Thread.Start(() => {
