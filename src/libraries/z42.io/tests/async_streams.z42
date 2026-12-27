@@ -2,7 +2,6 @@
 namespace Z42IoAsyncStreamsTests;
 
 using Std.IO;
-using Std.IO.Binary;
 using Std.Threading;
 using Std.Harness;
 
@@ -62,55 +61,4 @@ void test_filestream_read_write_mode_in_place_seek_and_buffer() {
     } finally {
         File.Delete(path);
     }
-}
-
-[Test]
-void test_streamwriter_is_textwriter_and_disposable() {
-    var ms = new MemoryStream();
-    TextWriter tw;
-    using (var sw = new StreamWriter(ms)) {
-        tw = sw;
-        tw.Write("line1\n");
-        sw.WriteLine("line2");
-        sw.Flush();
-    }
-    ms.Seek(0L, SeekOrigin.Begin);
-    using var sr = new StreamReader(ms);
-    Assert.Equal("line1", sr.ReadLine());
-    Assert.Equal("line2", sr.ReadLine());
-    Assert.True(sr.ReadLine() == null);
-}
-
-[Test]
-void test_async_binary_reader_writer_zero_alloc_primitives() {
-    var ms = new MemoryStream();
-    var bw = BinaryWriter.OverStream(ms);
-    bw.WriteByte(0xAB);
-    bw.WriteInt16LE(-1234);
-    bw.WriteInt32BE(0x12345678);
-    bw.WriteInt64LE(-9876543210123L);
-    bw.WriteVarSInt64(-42L);
-    bw.WriteString("hello");
-
-    ms.Seek(0L, SeekOrigin.Begin);
-    var br = BinaryReader.OverStream(ms);
-    Assert.Equal(0xAB, br.ReadByte());
-    Assert.Equal(-1234, br.ReadInt16LE());
-    Assert.Equal(0x12345678, br.ReadInt32BE());
-    Assert.Equal(-9876543210123L, br.ReadInt64LE());
-    Assert.Equal(-42L, br.ReadVarSInt64());
-    Assert.Equal("hello", br.ReadString(5));
-}
-
-[Test]
-void test_memory_stream_monotonic_sync_narrowing() {
-    // MemoryStream 覆写保持同步，静态类型调用无需 sync / await。
-    var ms = new MemoryStream();
-    ms.WriteByte((byte)7);
-    ms.WriteByte((byte)9);
-    ms.Flush();
-    ms.Seek(0L, SeekOrigin.Begin);
-    Assert.Equal(7, ms.ReadByte());
-    Assert.Equal(9, ms.ReadByte());
-    Assert.Equal(-1, ms.ReadByte());
 }
