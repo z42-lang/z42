@@ -62,6 +62,7 @@ mod self_rec;
 mod profile;
 mod prepare;
 mod prepare_helpers;
+mod relocation;
 
 use dispatch_helpers::{load_safepoint_batch, pack_sp, unpack_sp};
 pub(super) use dispatch_helpers::flush_packed_safepoint;

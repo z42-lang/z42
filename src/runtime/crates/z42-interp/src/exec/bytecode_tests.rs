@@ -1,6 +1,21 @@
 use super::*;
 use z42_rs::engine::ir::{IrBlock, IrFunction, IrInsn, IrTerm, IrType};
 
+#[test]
+fn relocation_checks_both_narrow_edges_but_keeps_wide_targets() {
+    let limit = u32::from(u16::MAX);
+    let fused = BcOp::CmpSetJumpI64 {
+        op_flags: 0, dst: 0, a: 1, b: 2, yes_pc: 0, no_pc: 1,
+    };
+    for starts in [[limit + 1, 0], [0, limit + 1]] {
+        assert!(relocation::relocate(&mut [fused], &starts).is_none());
+    }
+    let mut ops = [fused, BcOp::Jump { target_pc: 2 }];
+    relocation::relocate(&mut ops, &[0, limit, limit + 1]).unwrap();
+    assert!(matches!(ops[0], BcOp::CmpSetJumpI64 { yes_pc: 0, no_pc: u16::MAX, .. }));
+    assert!(matches!(ops[1], BcOp::Jump { target_pc } if target_pc == limit + 1));
+}
+
 fn make_ir<'a>(
     blocks: &'a [IrBlock],
     insns: &'a [IrInsn],
