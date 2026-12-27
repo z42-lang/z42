@@ -48,11 +48,21 @@ pub(crate) fn claim_with<G>(registry: &CctorRegistry, class_fq: &str, park: impl
                  another thread (possible circular type initialization across threads)"
             ));
         }
-        let parked = park();
-        let (m, _) = registry.done_cv
-            .wait_timeout(m, deadline - now)
-            .unwrap_or_else(|e| e.into_inner());
         drop(m);
+        let parked = park();
+        let m = registry.map.lock().unwrap_or_else(|e| e.into_inner());
+        let still_running = matches!(
+            m.get(class_fq).map(|e| &e.state),
+            Some(CctorState::Running(tid)) if *tid != me
+        );
+        if still_running {
+            let (m, _) = registry.done_cv
+                .wait_timeout(m, deadline - now)
+                .unwrap_or_else(|e| e.into_inner());
+            drop(m);
+        } else {
+            drop(m);
+        }
         drop(parked);
     }
 }

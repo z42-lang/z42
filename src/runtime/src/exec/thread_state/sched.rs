@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicUsize
 use parking_lot::Mutex;
 
 use crate::object::Value;
-use super::{is_constructor_fn_name, NoSuspendGuard, ThreadExecState};
+use super::{is_constructor_fn_name, NoSuspendGuard, OwnerCell, ThreadExecState};
 
 /// Per-thread cooperative scheduler, cancellation, and ambient task-local state.
 pub(super) struct TaskSchedState {
@@ -36,7 +36,7 @@ pub(super) struct TaskSchedState {
     ready_turn: AtomicUsize,
     cooperative_turn: AtomicUsize,
     /// GC-rooted `TaskLocalSnap` when `TaskLocal<T>` is used outside a scheduled `Task`.
-    pub(super) ambient_task_locals: Mutex<Value>,
+    pub(super) ambient_task_locals: OwnerCell<Value>,
     /// Monotonic deadline (`ns`, `0` = none) when `Task.Timeout` is used outside a scheduled `Task`.
     ambient_deadline_ns: AtomicI64,
     /// Active `CancelNodeId` (`0` = none) when `Cancellation` is used outside a scheduled `Task`.
@@ -67,7 +67,7 @@ impl TaskSchedState {
             cooperative_turn: AtomicUsize::new(0),
             local_ready_queue: Mutex::new(VecDeque::new()),
             local_ready_count: AtomicUsize::new(0),
-            ambient_task_locals: Mutex::new(Value::Null),
+            ambient_task_locals: OwnerCell::new(Value::Null),
             ambient_deadline_ns: AtomicI64::new(0),
             ambient_cancel_node: AtomicU64::new(0),
             sched_id_rt_uid: AtomicU64::new(0),
@@ -380,12 +380,12 @@ impl ThreadExecState {
 
     #[inline]
     pub(crate) fn get_ambient_task_locals(&self) -> Value {
-        *self.sched.ambient_task_locals.lock()
+        self.sched.ambient_task_locals.with(|v| *v)
     }
 
     #[inline]
     pub(crate) fn set_ambient_task_locals(&self, val: Value) {
-        *self.sched.ambient_task_locals.lock() = val;
+        self.sched.ambient_task_locals.with_mut(|slot| *slot = val);
     }
 
     #[inline]
