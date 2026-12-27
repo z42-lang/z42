@@ -125,18 +125,21 @@ pub(super) fn build_type_ex(
                 slots[i] = Value::Str(full.to_string().into());
             }
             if let Some(&i) = type_td.field_index.get("$native_ptr") {
-                let def_name = if is_array {
+                let def_td = if is_array {
                     None
                 } else {
                     match &native {
-                        NativeData::TypeHandle(h) => h.resolve().map(|t| t.name.clone()),
-                        NativeData::TypeShape(s) => s.definition.as_ref().and_then(ReflectedTypeHandle::resolve).map(|t| t.name.clone()),
+                        NativeData::TypeHandle(h) => h.resolve(),
+                        NativeData::TypeShape(s) => s.definition.as_ref().and_then(ReflectedTypeHandle::resolve),
                         _ => None,
                     }
                 };
-                let native_ptr = def_name
+                let native_ptr = def_td
                     .as_deref()
-                    .and_then(|n| ctx.loader().find_type_meta_ptr(AssemblyId::ROOT, n))
+                    .and_then(|td| {
+                        let owner_asm = ctx.loader().private_type_owner(td).map_or(AssemblyId::ROOT, |(aid, _)| aid);
+                        ctx.loader().find_type_meta_ptr(owner_asm, &td.name)
+                    })
                     .map_or(0i64, |p| p as usize as i64);
                 slots[i] = Value::I64(native_ptr);
                 if let Some(&b) = type_td.field_index.get("_hasNativeMeta") {
