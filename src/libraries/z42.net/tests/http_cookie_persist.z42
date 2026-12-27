@@ -1,4 +1,4 @@
-// requires-caps: socket-listen
+// requires-caps: fs
 // add-cookie-jar-persist (2026-05-27): SaveToFile / LoadFromFile.
 namespace Z42NetCookiePersistTests;
 

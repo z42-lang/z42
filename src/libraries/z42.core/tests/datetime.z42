@@ -1,4 +1,3 @@
-// requires-caps: clock
 // add-z42-time (2026-05-14)：DateTime 单元测试。
 namespace Z42DateTimeTests;
 
@@ -6,6 +5,7 @@ using Std.Time;
 using Std.Harness;
 
 [Test]
+[Skip(feature: "clock", reason: "读取宿主当前时间")]
 void test_utcnow_positive() {
     DateTime now = DateTime.UtcNow();
     Assert.True(now.UnixMs() > 0);
