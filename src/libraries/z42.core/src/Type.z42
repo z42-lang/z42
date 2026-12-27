@@ -153,17 +153,30 @@ public sealed class Type : MemberInfo, IEquatable {
         get { return this._hasNativeMeta ? (this._kindAndFlags & 16384u) != 0u : this.__typeIsDelegate; }
     }
 
-    /// 是否为引用类类型（含 `record`）。既非值类型也非接口。数组为 false。
     [Native("__type_is_class")]
-    public extern bool IsClass { get; }
+    private extern bool __typeIsClass { get; }
+    /// 是否为引用类类型（含 `record`）。既非值类型也非接口。数组为 false。
+    public bool IsClass {
+        get { return this._hasNativeMeta ? (this._kindAndFlags & (1024u | 4096u | 8192u)) == 0u : this.__typeIsClass; }
+    }
 
-    /// 是否为泛型类型（含类型参数，如 `Box<T>`）。
     [Native("__type_is_generic")]
-    public extern bool IsGenericType { get; }
+    private extern bool __typeIsGeneric { get; }
+    /// 是否为泛型类型（含类型参数，如 `Box<T>`）。
+    public bool IsGenericType {
+        get { return this._hasNativeMeta ? (this._typeParamCount != 0 || this.__typeArgs != null) : this.__typeIsGeneric; }
+    }
 
-    /// 是否为泛型**定义**（开放 `Box<>`）而非构造实例化（`Box<int>`）。非泛型为 false。
     [Native("__type_is_generic_definition")]
-    public extern bool IsGenericTypeDefinition { get; }
+    private extern bool __typeIsGenericDefinition { get; }
+    /// 是否为泛型**定义**（开放 `Box<>`）而非构造实例化（`Box<int>`）。非泛型为 false。
+    public bool IsGenericTypeDefinition {
+        get {
+            return this._hasNativeMeta
+                ? (this._typeParamCount != 0 && this.__typeArgs == null)
+                : this.__typeIsGenericDefinition;
+        }
+    }
 
     /// 是否为基元类型（int / long / bool / char / float / double / ...）。`string` 不是基元。
     [Native("__type_is_primitive")]
@@ -173,9 +186,19 @@ public sealed class Type : MemberInfo, IEquatable {
     // 类型的声明访问级，取自 zbc 1.33 class-visibility 字节。与 IsNested 组合区分顶层与嵌套；
     // 无句柄 Type（基元/数组）→ Public。
 
-    /// 类型的声明访问级（public / private / protected / internal）。无句柄 Type → Public。
     [Native("__type_visibility")]
-    public extern TypeVisibility Visibility { get; }
+    private extern TypeVisibility __typeVisibility { get; }
+    /// 类型的声明访问级（public / private / protected / internal）。无句柄 Type → Public。
+    public TypeVisibility Visibility {
+        get {
+            if (!this._hasNativeMeta) { return this.__typeVisibility; }
+            var v = this._kindAndFlags & 16711680u;
+            if (v == 65536) { return TypeVisibility.Private; }
+            if (v == 131072) { return TypeVisibility.Protected; }
+            if (v == 196608) { return TypeVisibility.Internal; }
+            return TypeVisibility.Public;
+        }
+    }
 
     // ── C# 对齐的可见性谓词（Visibility × IsNested 的计算属性）─────────────────
     // 完全对齐 C# System.Type 的 6 个 bool 属性；native interop 只用 `__type_visibility`，

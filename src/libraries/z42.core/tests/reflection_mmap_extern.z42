@@ -157,3 +157,42 @@ void test_method_extern_mmap_flags() {
     }
     Assert.True(sawSealed);
 }
+
+internal class MmapInternalBox<T> {
+    public T Value;
+}
+
+[Test]
+void test_type_class_generic_and_visibility_mmap() {
+    Std.Type tBase = typeof(MmapBase);
+    Assert.True(tBase.IsClass);
+    Assert.False(tBase.IsGenericType);
+    Assert.False(tBase.IsGenericTypeDefinition);
+    Assert.Equal(TypeVisibility.Public, tBase.Visibility);
+    Assert.True(tBase.IsPublic);
+
+    Std.Type tPt = typeof(MmapPoint);
+    Assert.False(tPt.IsClass);
+    Assert.Equal(TypeVisibility.Public, tPt.Visibility);
+
+    Std.Type tIf = typeof(IMmapMarker);
+    Assert.False(tIf.IsClass);
+
+    Std.Type tBoxInst = typeof(MmapInternalBox<int>);
+    Assert.True(NativeMarshal.HasHandle(tBoxInst));
+    Assert.True(tBoxInst.IsClass);
+    Assert.True(tBoxInst.IsGenericType);
+    Assert.False(tBoxInst.IsGenericTypeDefinition);
+    Assert.Equal(TypeVisibility.Internal, tBoxInst.Visibility);
+    Assert.True(tBoxInst.IsNotPublic);
+
+    Std.Type tBoxDef = tBoxInst.GetGenericTypeDefinition();
+    Assert.True(NativeMarshal.HasHandle(tBoxDef));
+    Assert.True(tBoxDef.IsGenericType);
+    Assert.True(tBoxDef.IsGenericTypeDefinition);
+
+    Std.Type tArr = typeof(int[]);
+    Assert.False(tArr.IsClass);
+    Assert.False(tArr.IsGenericType);
+    Assert.Equal(TypeVisibility.Public, tArr.Visibility);
+}
