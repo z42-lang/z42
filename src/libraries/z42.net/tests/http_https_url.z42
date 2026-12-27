@@ -1,4 +1,3 @@
-// requires-caps: socket-listen
 // add-z42-net-tls (2026-06-03): deterministic (no-network) coverage for the
 // https wiring. The live TLS handshake + GET is validated by the Rust
 // `tls_tests::real_https_handshake_and_get_round_trip` (run with --ignored)
@@ -37,6 +36,7 @@ void test_http_url_still_defaults_to_80() {
 }
 
 [Test]
+[Skip(feature: "socket-listen", reason: "需要通过 TLS 连接本机端口")]
 void test_streaming_over_https_uses_tls_transport() {
     var client = new HttpClient();
     client.SetTimeout(500);
