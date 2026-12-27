@@ -169,13 +169,6 @@ string _goldenArtifactDir(string root, string relUnderSrc) {
     return Path.Join(_buildDir(root), relUnderSrc);
 }
 
-// Pre-existing known-deferred cases (cross-zpkg static-init bug).
-bool _isExcludedDirName(string cat, string name) {
-    if (cat == "gc" && name == "composite_ref_weak_mode") return true;
-    if (cat == "delegates" && name == "multicast_subscription_refs") return true;
-    return false;
-}
-
 // ── entry-name derivation ────────────────────────────────────────────────────
 
 // Entry priority: `<ns>.Main > Main > <ns>.main > main`.
