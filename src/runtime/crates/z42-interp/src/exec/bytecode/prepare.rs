@@ -1326,32 +1326,7 @@ impl Program {
             .map(|_| AtomicPtr::new(core::ptr::null_mut()))
             .collect::<Vec<_>>()
             .into_boxed_slice();
-        let vcall_leaf_pics: Box<[VCallLeafPic]> = vcall_sites
-            .iter()
-            .map(|vs| {
-                let arg = if vs.has_forwarded_mta != 0
-                    || vs.mta.len != 0
-                    || vs.str_intrinsic != IrStrIntrinsic::None
-                    || vs.ic_ptr.is_null()
-                {
-                    VCALL_ARG_INELIGIBLE
-                } else {
-                    match vs.args.len {
-                        0 => VCALL_ARG_NONE,
-                        1 if !vs.args.ptr.is_null() => {
-                            let r = unsafe { *vs.args.ptr };
-                            if r < ir.max_reg && r < u32::from(VCALL_ARG_INELIGIBLE) {
-                                r as u16
-                            } else {
-                                VCALL_ARG_INELIGIBLE
-                            }
-                        }
-                        _ => VCALL_ARG_INELIGIBLE,
-                    }
-                };
-                VCallLeafPic::new(arg)
-            })
-            .collect();
+        let vcall_leaf_pics = super::prepare_helpers::prepare_vcall_pics(vcall_sites, ir.max_reg);
         let call_fasts = super::prepare_helpers::prepare_call_fasts(
             call_sites,
             ir.max_reg,

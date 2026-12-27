@@ -674,6 +674,15 @@ fn vcall_leaf_emits_inline_pic_op_for_zero_and_one_arg_sites() {
     assert_eq!(prog.vcall_leaf_pics[0].arg, VCALL_ARG_NONE);
     assert_eq!(prog.vcall_leaf_pics[1].arg, 1);
     assert_eq!(prog.vcall_leaf_pics[2].arg, VCALL_ARG_INELIGIBLE);
+    assert!(prepare_helpers::prepare_vcall_pics(&sites[2..], 5).is_empty());
+    assert!(prepare_helpers::prepare_vcall_pics(&sites[1..], 1).is_empty());
+    let mut reordered = sites;
+    reordered.swap(0, 2);
+    let mixed = prepare_helpers::prepare_vcall_pics(&reordered, 5);
+    assert_eq!(mixed.len(), 3);
+    assert_eq!(mixed[0].arg, VCALL_ARG_INELIGIBLE);
+    assert_eq!(mixed[1].arg, 1);
+    assert_eq!(mixed[2].arg, VCALL_ARG_NONE);
     assert!(matches!(
         prog.code[0],
         BcOp::VCall {
