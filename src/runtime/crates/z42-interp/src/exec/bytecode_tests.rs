@@ -2188,8 +2188,15 @@ fn obj_new_lowers_to_bc_op_and_populates_fast_slot_for_plain_heap_site() {
     assert!(matches!(prog.code[0], BcOp::ObjNew { dst: 1, site: 0, .. }));
     assert!(matches!(prog.code[1], BcOp::ObjNew { dst: 2, site: 1, .. }));
     assert!(matches!(prog.code[2], BcOp::ObjNew { dst: 3, site: 2, .. }));
-    assert_eq!(prog.obj_new_fasts.len(), 3);
+    assert_eq!(prog.obj_new_fasts.len(), 1);
     assert!(!prog.obj_new_fasts[0].site_ptr.is_null());
-    assert!(prog.obj_new_fasts[1].site_ptr.is_null(), "generic ObjNew must stay on slow path");
-    assert!(prog.obj_new_fasts[2].site_ptr.is_null(), "stack-allocated ObjNew must stay on slow path");
+    assert!(prepare_helpers::prepare_obj_new_fasts(&aux_sites[1..]).is_empty());
+
+    let mut reordered = aux_sites;
+    reordered.rotate_left(1);
+    let mixed = prepare_helpers::prepare_obj_new_fasts(&reordered);
+    assert_eq!(mixed.len(), 3);
+    assert!(mixed[0].site_ptr.is_null(), "generic ObjNew must stay on slow path");
+    assert!(mixed[1].site_ptr.is_null(), "stack-allocated ObjNew must stay on slow path");
+    assert_eq!(mixed[2].site_ptr, core::ptr::from_ref(&dummy_site).cast());
 }

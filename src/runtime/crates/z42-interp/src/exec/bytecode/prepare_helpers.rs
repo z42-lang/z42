@@ -2,6 +2,37 @@ use super::*;
 
 use super::analysis::IrAnalysis;
 
+fn obj_new_target(site: &IrAuxSite) -> Option<(*const c_void, z42_rs::engine::ir::AbiU32Span)> {
+    match *site {
+        IrAuxSite::ObjNew {
+            args,
+            object_args_raw,
+            site_ptr,
+            ctor_known,
+            stack_alloc,
+            ..
+        } if object_args_raw.is_null()
+            && !site_ptr.is_null()
+            && stack_alloc == 0
+            && (ctor_known & 2) == 0 => Some((site_ptr, args)),
+        _ => None,
+    }
+}
+
+pub(super) fn prepare_obj_new_fasts(sites: &[IrAuxSite]) -> Box<[ObjNewFastSlot]> {
+    let Some(last) = sites.iter().rposition(|site| obj_new_target(site).is_some()) else {
+        return Box::new([]);
+    };
+    // Bytecode uses the original auxiliary index, so only the suffix can be dropped.
+    sites[..=last]
+        .iter()
+        .map(|site| match obj_new_target(site) {
+            Some((ptr, args)) => ObjNewFastSlot::new(ptr, args),
+            None => ObjNewFastSlot::empty(),
+        })
+        .collect()
+}
+
 fn vcall_arg(site: &z42_rs::engine::ir::IrVCallSite, max_reg: u32) -> u16 {
     if site.has_forwarded_mta != 0
         || site.mta.len != 0
