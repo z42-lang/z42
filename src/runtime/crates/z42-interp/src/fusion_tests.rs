@@ -268,6 +268,25 @@ fn constructor_fusion_only_accepts_writes_to_an_unmodified_receiver() {
     assert!(!receiver_stores(&ir, FusionKnobs { no_fusion: true, ..cfg }));
     assert!(!receiver_stores(&ir, FusionKnobs { typing_enabled: false, ..cfg }));
     assert!(!receiver_stores(&IrFunction { method_flags: 1, ..ir }, cfg));
+    assert!(!receiver_stores(
+        &IrFunction { method_flags: z42_rs::engine::ir::IR_METHOD_FLAG_SRET, ..ir },
+        cfg,
+    ));
+    assert!(receiver_stores(
+        &IrFunction {
+            method_flags: z42_rs::engine::ir::IR_METHOD_FLAG_FIELD_EXPR_ELIGIBLE,
+            ..ir
+        },
+        cfg,
+    ));
+    assert!(receiver_stores(
+        &IrFunction {
+            method_flags: z42_rs::engine::ir::IR_METHOD_FLAG_VCALL_FORWARD
+                | z42_rs::engine::ir::IR_METHOD_FLAG_FIELD_EXPR_ELIGIBLE,
+            ..ir
+        },
+        cfg,
+    ));
     assert!(!receiver_stores(&IrFunction { exceptions_len: 1, ..ir }, cfg));
     for (index, replacement) in [
         (0, field(1, 1)),
