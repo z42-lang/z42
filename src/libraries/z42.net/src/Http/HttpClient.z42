@@ -1,5 +1,6 @@
 namespace Std.Net.Http;
 
+using Std.Collections;
 using Std.Compression;
 using Std.Encoding;
 using Std.IO;
@@ -72,7 +73,7 @@ public class HttpClient : IDisposable {
     private int _poolCount;
     private int _poolCapacity;
     private int _maxPerHost;
-    private byte[] _customCaBytes;
+    private List<byte[]> _customCaCerts;
 
     /// 构造默认配置的客户端（默认启用 keep-alive 连接池，空闲连接 90 秒自动淘汰）。
     public HttpClient() {
@@ -89,7 +90,7 @@ public class HttpClient : IDisposable {
         this._poolKeys = new string[this._poolCapacity];
         this._poolConns = new _PooledHttpConn[this._poolCapacity];
         this._poolCount = 0;
-        this._customCaBytes = new byte[0];
+        this._customCaCerts = new List<byte[]>();
     }
 
     /// 启用或关闭 HTTP/1.1 与 HTTPS 连接复用（线程安全，每 `scheme://host:port` 最多 4 条，总上限 16 条）。
@@ -112,27 +113,18 @@ public class HttpClient : IDisposable {
         if (pem == null || pem.ByteLength == 0) {
             throw new ArgumentException("Root certificate PEM must not be empty.");
         }
-        byte[] add = Utf8.GetBytes(pem);
-        if (this._customCaBytes.Length == 0) {
-            this._customCaBytes = add;
-        } else {
-            byte[] merged = new byte[this._customCaBytes.Length + 1 + add.Length];
-            Array.CopyRange(this._customCaBytes, 0, merged, 0, this._customCaBytes.Length);
-            merged[this._customCaBytes.Length] = (byte)10;
-            Array.CopyRange(add, 0, merged, this._customCaBytes.Length + 1, add.Length);
-            this._customCaBytes = merged;
-        }
+        this._customCaCerts.Add(Utf8.GetBytes(pem));
         this._closeAllPooled();
     }
 
-    /// 为 `https://` 请求设置单个 DER 格式自定义根证书。
+    /// 为 `https://` 请求追加信任的 DER 格式自定义根证书。
     public void AddRootCertificateDer(byte[] certDer) {
         if (certDer == null || certDer.Length == 0) {
             throw new ArgumentException("Root certificate DER must not be empty.");
         }
         byte[] copy = new byte[certDer.Length];
         Array.CopyRange(certDer, 0, copy, 0, certDer.Length);
-        this._customCaBytes = copy;
+        this._customCaCerts.Add(copy);
         this._closeAllPooled();
     }
 
@@ -261,6 +253,37 @@ public class HttpClient : IDisposable {
         req.SetHeader("Accept", "application/json");
         req.SetBody(Utf8.GetBytes(jsonBody));
         return this.Send(req);
+    }
+
+    /// 异步便捷 PUT（`byte[]` 请求体 + 显式 `Content-Type`）。
+    public HttpResponse Put(string url, byte[] body, string contentType) {
+        var req = new HttpRequest(HttpMethod.Put, url);
+        req.SetHeader("Content-Type", contentType);
+        req.SetBody(body);
+        return this.Send(req);
+    }
+
+    /// 异步便捷 PUT JSON 文本（默认 UTF-8 JSON 头与 Accept 头）。
+    public HttpResponse PutJson(string url, string jsonBody) {
+        var req = new HttpRequest(HttpMethod.Put, url);
+        req.SetHeader("Content-Type", "application/json; charset=utf-8");
+        req.SetHeader("Accept", "application/json");
+        req.SetBody(Utf8.GetBytes(jsonBody));
+        return this.Send(req);
+    }
+
+    /// 异步便捷 PATCH JSON 文本（默认 UTF-8 JSON 头与 Accept 头）。
+    public HttpResponse PatchJson(string url, string jsonBody) {
+        var req = new HttpRequest(HttpMethod.Patch, url);
+        req.SetHeader("Content-Type", "application/json; charset=utf-8");
+        req.SetHeader("Accept", "application/json");
+        req.SetBody(Utf8.GetBytes(jsonBody));
+        return this.Send(req);
+    }
+
+    /// 异步便捷 DELETE。
+    public HttpResponse Delete(string url) {
+        return this.Send(new HttpRequest(HttpMethod.Delete, url));
     }
 
     /// 异步发送任意 `HttpRequest`，返回解析后的 `HttpResponse`（支持 Digest 401 重试与 3xx 跟随）。
@@ -407,8 +430,8 @@ public class HttpClient : IDisposable {
     private _PooledHttpConn _openFreshConnection(HttpUrl url) {
         if (url.Scheme == "https") {
             var tls = new TlsClient();
-            if (this._customCaBytes.Length > 0) {
-                tls.AddRootCertificateDer(this._customCaBytes);
+            for (int i = 0; i < this._customCaCerts.Count; i = i + 1) {
+                tls.AddRootCertificateDer(this._customCaCerts[i]);
             }
             tls.Connect(url.Host, url.Port, this._timeoutMs);
             if (this._timeoutMs > 0) {

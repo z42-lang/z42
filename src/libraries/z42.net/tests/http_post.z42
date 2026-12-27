@@ -93,3 +93,53 @@ void buffered_body_replaces_stale_transfer_encoding() {
     Assert.Equal("中", client.Send(request).BodyAsString());
     worker.Join();
 }
+
+[Test]
+void test_http_convenience_methods() {
+    using var server = new HttpServer();
+    server.Bind("127.0.0.1", 0);
+    string baseUrl = "http://127.0.0.1:" + server.LocalPort().ToString();
+
+    Task srv = async {
+        server.Serve((HttpServerContext ctx) => {
+            string method = ctx.Request.Method;
+            string ct = ctx.Request.Headers.Get("Content-Type");
+            if (ct == null) {
+                ct = "";
+            }
+            string body = "";
+            if (ctx.Request.Body != null) {
+                body = Utf8.GetString(ctx.Request.Body);
+            }
+            ctx.SendText(200, method + "|" + ct + "|" + body);
+        }, 4);
+    };
+
+    using var client = new HttpClient();
+    client.SetTimeout(10000);
+
+    Assert.Equal("GET||", client.GetString(baseUrl + "/g"));
+
+    var postJson = client.PostJson(baseUrl + "/pj", "{\"a\":1}");
+    Assert.Equal(200, postJson.StatusCode);
+    Assert.Equal("POST|application/json; charset=utf-8|{\"a\":1}", postJson.BodyAsString());
+
+    var putRaw = client.Put(baseUrl + "/p", Utf8.GetBytes("raw"), "text/plain");
+    Assert.Equal(200, putRaw.StatusCode);
+    Assert.Equal("PUT|text/plain|raw", putRaw.BodyAsString());
+
+    var putJson = client.PutJson(baseUrl + "/puj", "{\"b\":2}");
+    Assert.Equal(200, putJson.StatusCode);
+    Assert.Equal("PUT|application/json; charset=utf-8|{\"b\":2}", putJson.BodyAsString());
+
+    var patchJson = client.PatchJson(baseUrl + "/pat", "{\"c\":3}");
+    Assert.Equal(200, patchJson.StatusCode);
+    Assert.Equal("PATCH|application/json; charset=utf-8|{\"c\":3}", patchJson.BodyAsString());
+
+    var del = client.Delete(baseUrl + "/d");
+    Assert.Equal(200, del.StatusCode);
+    Assert.Equal("DELETE||", del.BodyAsString());
+
+    server.Shutdown(1000);
+    await srv;
+}

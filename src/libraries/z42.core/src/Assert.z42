@@ -107,6 +107,27 @@ public static class Assert {
             expectedTypeName);
     }
 
+    /// 断言 `body` 抛出 `TException` 或其子类异常，并返回捕获到的异常实例。
+    public static TException Throws<TException>(Action body) where TException : Exception {
+        try {
+            body();
+        } catch (TException ex) {
+            return ex;
+        } catch (Exception other) {
+            string expected = typeof(TException).Name;
+            string actual = other.GetType().Name;
+            throw new TestFailure(
+                $"expected to throw {expected} but got {actual}: {other.Message}",
+                actual,
+                expected);
+        }
+        string expectedName = typeof(TException).Name;
+        throw new TestFailure(
+            $"expected to throw {expectedName} but no exception was thrown",
+            "<no throw>",
+            expectedName);
+    }
+
     /// 断言 `body` 抛出任意异常。类型安全性低于带类型名的重载，只在只关心「有没有抛」时用。
     public static void ThrowsAny(Action body) {
         try {

@@ -25,26 +25,15 @@ static 字段、各线程帧寄存器和几个 arena，**看不见这些容器**
 同类问题还有 `Thread.Start` 捕获的环境在 spawn 窗口里没有根（#617）。两者形状相同——
 **原生代码持有 `Value`，却不在根集里**。
 
-### Timer 共享调度
+### Timer 协作式调度与 Semaphore 无锁快路径
 
-Timer 的每 VM 静态调度器用托管 `Timer[]` 二叉最小堆保存截止时间与反向索引，取消时删除节点并清槽。
-截止时间拆为单调毫秒与纳秒余数，等待剩余量向上取整而不额外延迟整毫秒；长延时保留剩余量，
-使用每日检查点，避免将长毫秒延时乘成纳秒或绝对截止相加溢出。
-共享协调线程仅执行等待和分派，堆顶变化或取消经同一个 Monitor 的 Exit 唤醒 WaitFor。
+`z42.threading` 的 `Timer` 直接构建在协作式任务调度器与单调定时器之上，不再维护独立的 OS 协调线程或托管 `Timer[]` 堆：
 
-闲置回调工作线程通过链表复用，不足时按需创建，不设置会阻断回调互等的固定数量上限。
-每个 Timer 的 Completion Monitor 排除回调重叠；用户回调在独立内层方法中执行，返回后其局部根先退栈，
-再清除 Assigned 和回调引用、通知等待者。周期任务从完成时起重新计时，回调异常按原规则记录日志并继续。
+- `Start` / `After` / `Every` 通过 `Task.Detach` 派生轻量级后台任务，并用 `Task.Sleep` 挂起至到期；周期任务在回调返回后按固定间隔重新计时，天然避免回调重叠。
+- `Stop` / `Dispose` 通过内部 `CancellationSource` 立即唤醒并取消挂起中的 `Task.Sleep`，不再需要全局锁清理堆节点或显式回收闲置 OS 线程；`StopAndJoin` 等待后台任务退出完成。
+- 原生层不持有 `Timer`、回调闭包或工作队列，回调引用随任务栈帧由 GC 正常追踪与回收。
 
-Stop 在全局锁内取消并及时清除未执行回调。StopAndJoin 先停止，再获取并释放 Completion 检测自身回调重入，
-然后在全局锁上等 Assigned 清除；不能持有 Completion 等待尚未进入回调的 worker，以免锁倒置。
-重复 Join 和自身 Join 继续报告 ThreadException；后台日志失败保存消息并停止该 Timer，Join 后清消息。
-
-worker 空闲100ms后退出，无任务时立即退出；协调线程在全局锁外回收已退出 worker。
-所有堆/任务清空后协调线程退出并释放大堆数组，最多保留一个已结束协调线程句柄，下一次 Start 回收；
-该协调线程宣布结束后不再访问全局锁，因此下一次 Start 可安全等待其原生帧退出。不存在永久等待而保活 VM 的线程。
-创建协调线程失败在 Start 同步抛出；到期创建 worker 失败则保留任务、50ms退避重试，可取消，连续失败只记录一次。
-原生层仍只有 Thread 与 Monitor 通用原语，不持有 Timer、回调或工作队列。
+`z42.core` 的 `Semaphore` 在无争用场景走 `AtomicInt.CompareExchange` 无锁 CAS 快路径，`Acquire()` 返回值类型 `[MustDispose] struct SemaphorePermit`（零堆分配），仅在许可耗尽需要挂起等待或唤醒等待队列时才进入内部锁与 `TaskPromise` 等待链表。
 
 ## 为什么不「存入时 pin 一下」
 

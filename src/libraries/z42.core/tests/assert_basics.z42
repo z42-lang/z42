@@ -83,3 +83,32 @@ void test_array_length() {
         Assert.ArrayLength(arr, 2);
     });
 }
+
+[Test]
+void test_throws_generic_exact_subclass_and_failures() {
+    var exact = Assert.Throws<ArgumentException>(() => {
+        throw new ArgumentException("bad arg");
+    });
+    Assert.Equal("bad arg", exact.Message);
+
+    // 子类异常也能被基类类型参数捕获
+    var baseEx = Assert.Throws<Exception>(() => {
+        throw new ArgumentException("sub arg");
+    });
+    Assert.Equal("sub arg", baseEx.Message);
+
+    // 类型不匹配时抛 TestFailure
+    var wrongType = Assert.Throws<TestFailure>(() => {
+        Assert.Throws<ArgumentNullException>(() => {
+            throw new InvalidOperationException("wrong");
+        });
+    });
+    Assert.Contains("ArgumentNullException", wrongType.Message);
+    Assert.Contains("InvalidOperationException", wrongType.Message);
+
+    // 未抛出异常时抛 TestFailure
+    var noThrow = Assert.Throws<TestFailure>(() => {
+        Assert.Throws<ArgumentException>(() => { });
+    });
+    Assert.Contains("no exception was thrown", noThrow.Message);
+}
