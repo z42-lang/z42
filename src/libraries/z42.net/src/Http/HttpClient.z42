@@ -12,11 +12,13 @@ internal class _PooledHttpConn : IDisposable {
     internal TcpClient? Tcp;
     internal TlsClient? Tls;
     internal Stream Transport;
+    internal long IdleSinceMs;
 
     internal _PooledHttpConn(TcpClient? tcp, TlsClient? tls, Stream transport) {
         this.Tcp = tcp;
         this.Tls = tls;
         this.Transport = transport;
+        this.IdleSinceMs = 0L;
     }
 
     internal void ApplyTimeout(int timeoutMs) {
@@ -49,8 +51,8 @@ internal class _PooledHttpConn : IDisposable {
 
 /// 异步 HTTP/1.1 与 HTTPS 客户端（基于 `IoReactor` 非阻塞套接字与 sans-I/O TLS）。
 ///
-/// 支持统一的 `http://` + `https://` 多连接 keep-alive 池、流式上传与流式下载、自定义根证书、
-/// 超时、重定向、自动解压与线程安全 cookie。
+/// 默认启用统一的 `http://` + `https://` 多连接 keep-alive 池（含空闲过期淘汰），支持流式上传与下载、
+/// 自定义根证书、超时、重定向、自动解压与线程安全 cookie。
 public class HttpClient : IDisposable {
     private string _userAgent;
     private CookieJar _cookieJar;
@@ -63,6 +65,7 @@ public class HttpClient : IDisposable {
     private int _maxResponseLineBytes = -1;
     private int _maxResponseHeaderCount = -1;
     private bool _keepAlive;
+    private long _poolIdleTimeoutMs;
     private Mutex<int> _poolLock;
     private string[] _poolKeys;
     private _PooledHttpConn[] _poolConns;
@@ -71,14 +74,15 @@ public class HttpClient : IDisposable {
     private int _maxPerHost;
     private byte[] _customCaBytes;
 
-    /// 构造默认配置的客户端（所有可选开关默认关闭）。
+    /// 构造默认配置的客户端（默认启用 keep-alive 连接池，空闲连接 90 秒自动淘汰）。
     public HttpClient() {
         this._userAgent = "z42-http/0.1";
         this._cookieJar = null;
         this._maxRedirects = 0;
         this._timeoutMs = 0;
         this._autoDecompress = false;
-        this._keepAlive = false;
+        this._keepAlive = true;
+        this._poolIdleTimeoutMs = 90000L;
         this._poolLock = new Mutex<int>(0);
         this._poolCapacity = 16;
         this._maxPerHost = 4;
@@ -88,14 +92,20 @@ public class HttpClient : IDisposable {
         this._customCaBytes = new byte[0];
     }
 
-    /// 启用 HTTP/1.1 与 HTTPS 连接复用（线程安全，每 `scheme://host:port` 最多 4 条，总上限 16 条）。
+    /// 启用或关闭 HTTP/1.1 与 HTTPS 连接复用（线程安全，每 `scheme://host:port` 最多 4 条，总上限 16 条）。
     public void SetKeepAlive(bool enable) {
         this._keepAlive = enable;
         if (!enable) { this._closeAllPooled(); }
     }
 
-    /// 是否启用 keep-alive。
+    /// 是否启用 keep-alive（默认 true）。
     public bool GetKeepAlive() { return this._keepAlive; }
+
+    /// 设置池化空闲连接的最长保留时间（毫秒，默认 90000；`<= 0` 表示不按空闲时长淘汰）。
+    public void SetPoolIdleTimeout(long millis) { this._poolIdleTimeoutMs = millis; }
+
+    /// 返回池化空闲连接的保留超时（毫秒）。
+    public long GetPoolIdleTimeout() { return this._poolIdleTimeoutMs; }
 
     /// 为 `https://` 请求追加信任的 PEM 格式根证书。
     public void AddRootCertificatesPem(string pem) {
@@ -235,6 +245,22 @@ public class HttpClient : IDisposable {
     /// 异步便捷 POST（UTF-8 字符串请求体 + 显式 `Content-Type`）。
     public HttpResponse PostString(string url, string body, string contentType) {
         return this.Post(url, Utf8.GetBytes(body), contentType);
+    }
+
+    /// 异步便捷 GET 并直接返回 UTF-8 响应体文本。
+    public string GetString(string url) {
+        return this.Get(url).BodyAsString();
+    }
+
+    /// 异步便捷 POST JSON 文本（默认 UTF-8 JSON 头与 Accept 头）。
+    ///
+    /// 自动设置 `Content-Type: application/json; charset=utf-8` 与 `Accept: application/json`。
+    public HttpResponse PostJson(string url, string jsonBody) {
+        var req = new HttpRequest(HttpMethod.Post, url);
+        req.SetHeader("Content-Type", "application/json; charset=utf-8");
+        req.SetHeader("Accept", "application/json");
+        req.SetBody(Utf8.GetBytes(jsonBody));
+        return this.Send(req);
     }
 
     /// 异步发送任意 `HttpRequest`，返回解析后的 `HttpResponse`（支持 Digest 401 重试与 3xx 跟随）。
@@ -462,11 +488,26 @@ public class HttpClient : IDisposable {
     }
 
     private _PooledHttpConn? _takeFromPool(string key) {
+        long nowMs = Clock.MonoNanos() / 1000000L;
+        long maxIdle = this._poolIdleTimeoutMs;
         return this._poolLock.Read((int s) => {
             int i = this._poolCount - 1;
             while (i >= 0) {
+                _PooledHttpConn c = this._poolConns[i];
+                if (maxIdle > 0L && nowMs - c.IdleSinceMs >= maxIdle) {
+                    int lastExp = this._poolCount - 1;
+                    if (i != lastExp) {
+                        this._poolKeys[i] = this._poolKeys[lastExp];
+                        this._poolConns[i] = this._poolConns[lastExp];
+                    }
+                    this._poolKeys[lastExp] = null;
+                    this._poolConns[lastExp] = null;
+                    this._poolCount = lastExp;
+                    c.Dispose();
+                    i = i - 1;
+                    continue;
+                }
                 if (this._poolKeys[i] == key) {
-                    _PooledHttpConn c = this._poolConns[i];
                     int last = this._poolCount - 1;
                     if (i != last) {
                         this._poolKeys[i] = this._poolKeys[last];
@@ -484,6 +525,7 @@ public class HttpClient : IDisposable {
     }
 
     private void _returnToPool(string key, _PooledHttpConn conn) {
+        conn.IdleSinceMs = Clock.MonoNanos() / 1000000L;
         this._poolLock.Lock((int s) => {
             int hostCount = 0;
             int oldestForHost = -1;

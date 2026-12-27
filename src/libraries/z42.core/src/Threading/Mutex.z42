@@ -30,6 +30,18 @@ public class Mutex<T> {
         }
     }
 
+    /// 取锁 → 在排他锁内对当前值执行无返回值回调 `body`（适合原地修改引用类型状态）→ 放锁。
+    public void WithLock(Action<T> body) {
+        if (!Monitor.TryEnterOrPark(this._mon)) {
+            Monitor.EnterAsyncShielded(this._mon);
+        }
+        try {
+            body(this._value);
+        } finally {
+            Monitor.ExitOne(this._mon);
+        }
+    }
+
     /// 非阻塞尝试取锁并执行 `body`；锁被占用时立刻返回 `false` 且不调用 `body`。
     public bool TryLock(Func<T, T> body) {
         if (!Monitor.TryEnter(this._mon)) {
@@ -37,6 +49,19 @@ public class Mutex<T> {
         }
         try {
             this._value = body(this._value);
+        } finally {
+            Monitor.ExitOne(this._mon);
+        }
+        return true;
+    }
+
+    /// 非阻塞尝试取锁并执行无返回值回调 `body`；锁被占用时立刻返回 `false` 且不调用 `body`。
+    public bool TryWithLock(Action<T> body) {
+        if (!Monitor.TryEnter(this._mon)) {
+            return false;
+        }
+        try {
+            body(this._value);
         } finally {
             Monitor.ExitOne(this._mon);
         }

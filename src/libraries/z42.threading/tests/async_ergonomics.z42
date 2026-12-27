@@ -1,0 +1,165 @@
+namespace Std.Threading.Tests;
+
+using Std.Collections;
+using Std.Harness;
+using Std.Time;
+
+[Test]
+void test_timespan_overloads_and_semaphore_cas_and_mutex_action() {
+    // TimeSpan is now a zero-alloc value type struct.
+    TimeSpan d = TimeSpan.FromMilliseconds(10);
+    Assert.Equal(10L, d.TotalMilliseconds());
+
+    Task.Sleep(TimeSpan.FromMilliseconds(1));
+    Task delayTask = Task.Delay(TimeSpan.FromMilliseconds(5));
+    delayTask.Wait(TimeSpan.FromSeconds(2.0));
+    Assert.True(delayTask.IsCompletedSuccessfully);
+
+    Task<int> fast = Task.FromResult<int>(42).WaitAsync(TimeSpan.FromSeconds(1.0));
+    Assert.Equal(42, fast.Result());
+
+    using (Task.Timeout(TimeSpan.FromSeconds(2.0))) {
+        Task.Sleep(TimeSpan.FromMilliseconds(1));
+    }
+
+    // Semaphore CAS fast path + struct SemaphorePermit + TimeSpan Wait
+    var sem = new Semaphore(2, 2);
+    Assert.Equal(2, sem.CurrentCount());
+    using (var p1 = sem.Acquire()) {
+        Assert.Equal(1, sem.CurrentCount());
+        Assert.True(sem.Wait(TimeSpan.FromMilliseconds(50)));
+        Assert.Equal(0, sem.CurrentCount());
+        Assert.False(sem.Wait(TimeSpan.FromMilliseconds(5)));
+        sem.Release();
+    }
+    Assert.Equal(2, sem.CurrentCount());
+
+    // Mutex<T>.WithLock(Action<T>) & TryWithLock(Action<T>)
+    var mu = new Mutex<List<int>>(new List<int>());
+    mu.WithLock((List<int> list) => { list.Add(10); });
+    Assert.True(mu.TryWithLock((List<int> list) => { list.Add(20); }));
+    Assert.Equal(2, mu.Read<int>((List<int> list) => list.Count));
+
+    // PeriodicTimer(TimeSpan)
+    using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(5));
+    Assert.True(timer.WaitForNextTick());
+}
+
+[Test]
+void test_task_collection_combinators_and_bounded_map() {
+    using var scope = Task.Scope();
+    var tasks = new List<Task<int>>();
+    for (int i = 1; i <= 5; i = i + 1) {
+        int v = i;
+        tasks.Add(scope.Spawn<int>(() => {
+            Task.Sleep(TimeSpan.FromMilliseconds(1));
+            return v * 10;
+        }));
+    }
+    int[] results = Task.WhenAllOf<int>(tasks);
+    Assert.Equal(5, results.Length);
+    Assert.Equal(10, results[0]);
+    Assert.Equal(50, results[4]);
+
+    var eachList = new List<Task<int>>();
+    eachList.Add(Task.FromResult<int>(1));
+    eachList.Add(Task.FromResult<int>(2));
+    int sum = 0;
+    foreach (Task<int> t in Task.WhenEachOf<int>(eachList)) {
+        sum = sum + t.Result();
+    }
+    Assert.Equal(3, sum);
+
+    var anyList = new List<Task<int>>();
+    anyList.Add(Task.FromResult<int>(99));
+    anyList.Add(Task.FromResult<int>(100));
+    Task<int> winner = Task.WhenAnyOf<int>(anyList);
+    Assert.True(winner.IsCompletedSuccessfully);
+
+    // Bounded-concurrency Task.Map preserves order and respects maxConcurrency.
+    var items = new List<int>();
+    for (int i = 0; i < 8; i = i + 1) { items.Add(i); }
+    var active = new AtomicInt(0);
+    var maxObserved = new AtomicInt(0);
+    int[] mapped = Task.Map<int, int>(items, 2, (int x) => {
+        int cur = active.Increment();
+        while (true) {
+            int prev = maxObserved.Load();
+            if (cur <= prev || maxObserved.CompareExchange(prev, cur) == prev) { break; }
+        }
+        Task.Sleep(TimeSpan.FromMilliseconds(3));
+        active.Decrement();
+        return x * x;
+    });
+    Assert.Equal(8, mapped.Length);
+    Assert.Equal(0, mapped[0]);
+    Assert.Equal(49, mapped[7]);
+    Assert.True(maxObserved.Load() <= 2);
+}
+
+[Test]
+void test_async_lazy_dedup_and_retry() {
+    var calls = new AtomicInt(0);
+    var lazy = new AsyncLazy<int>(() => {
+        calls.Increment();
+        Task.Sleep(TimeSpan.FromMilliseconds(10));
+        return 123;
+    });
+    Assert.False(lazy.IsValueCreated);
+
+    using var scope = Task.Scope();
+    Task<int> a = scope.Spawn<int>(() => lazy.GetValue());
+    Task<int> b = scope.Spawn<int>(() => lazy.GetValue());
+    Task<int> c = scope.Spawn<int>(() => lazy.GetValue());
+    (va, vb, vc) = Task.WhenAll<int, int, int>(a, b, c);
+    Assert.Equal(123, va);
+    Assert.Equal(123, vb);
+    Assert.Equal(123, vc);
+    Assert.Equal(1, calls.Load());
+    Assert.True(lazy.IsValueCreated);
+
+    // retryOnFailure = true retries after transient error.
+    var attempts = new AtomicInt(0);
+    var retrying = new AsyncLazy<int>(() => {
+        if (attempts.Increment() == 1) {
+            throw new InvalidOperationException("transient");
+        }
+        return 777;
+    }, true);
+    bool threw = false;
+    try { retrying.GetValue(); } catch (InvalidOperationException e) { threw = true; }
+    Assert.True(threw);
+    Assert.False(retrying.IsValueCreated);
+    Assert.Equal(777, retrying.GetValue());
+    Assert.True(retrying.IsValueCreated);
+}
+
+[Test]
+void test_watch_latest_value_broadcast() {
+    var w = new Watch<string>("v0");
+    WatchReceiver<string> r1 = w.Subscribe();
+    WatchReceiver<string> r2 = w.Subscribe();
+    Assert.Equal("v0", r1.Borrow());
+    Assert.False(r1.HasChanged());
+
+    using var scope = Task.Scope();
+    Task<string> waiter = scope.Spawn<string>(() => {
+        Assert.True(r1.Changed(TimeSpan.FromSeconds(2.0)));
+        return r1.Borrow();
+    });
+
+    Task.Sleep(TimeSpan.FromMilliseconds(10));
+    w.Send("v1");
+    w.Send("v2");
+    string seen = waiter.Result();
+    Assert.True(seen == "v1" || seen == "v2");
+
+    // r2 skipped v1 and observes v2 directly.
+    Assert.True(r2.HasChanged());
+    Assert.Equal("v2", r2.BorrowAndUpdate());
+    Assert.False(r2.HasChanged());
+
+    w.Close();
+    Assert.True(w.IsClosed);
+    Assert.False(r2.Changed());
+}

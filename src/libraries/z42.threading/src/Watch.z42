@@ -1,0 +1,185 @@
+namespace Std.Threading;
+
+using Std.Time;
+
+/// 单值最新状态广播通道：单写多读，消费者始终观察到最新值而不会积压旧消息（对标 Tokio `watch`）。
+///
+/// 适合配置热更新、服务健康状态广播、优雅停机信号等场景。
+public sealed class Watch<T> {
+    private readonly Semaphore _lock;
+    private T _value;
+    private long _version;
+    private bool _closed;
+    private TaskPromise _gate;
+
+    /// 用初始值 `initialValue` 创建状态广播通道（初始版本号为 0）。
+    public Watch(T initialValue) {
+        this._lock = new Semaphore(1, 1);
+        this._value = initialValue;
+        this._version = 0L;
+        this._closed = false;
+        this._gate = new TaskPromise();
+    }
+
+    /// 当前状态版本号（每次 `Send` 严格递增 1）。
+    public long Version {
+        get {
+            using var _ = this._lock.Acquire();
+            return this._version;
+        }
+    }
+
+    /// 通道是否已关闭。
+    public bool IsClosed {
+        get {
+            using var _ = this._lock.Acquire();
+            return this._closed;
+        }
+    }
+
+    /// 读取当前最新值快照。
+    public T Borrow() {
+        using var _ = this._lock.Acquire();
+        return this._value;
+    }
+
+    /// 发布新值并唤醒所有等待变更的订阅者。
+    /// @throws InvalidOperationException 通道已关闭时。
+    public void Send(T value) {
+        TaskPromise? prevGate = null;
+        using (var _ = this._lock.Acquire()) {
+            if (this._closed) {
+                throw new InvalidOperationException("Watch channel is closed.");
+            }
+            this._value = value;
+            this._version = this._version + 1L;
+            prevGate = this._gate;
+            this._gate = new TaskPromise();
+        }
+        if (prevGate != null) {
+            prevGate.TrySetResult();
+        }
+    }
+
+    /// 创建一个新的独立订阅者，初始已见版本号为当前版本号。
+    public WatchReceiver<T> Subscribe() {
+        long ver = this.Version;
+        return new WatchReceiver<T>(this, ver);
+    }
+
+    /// 幂等关闭通道，唤醒所有挂起中的 `Changed()` 等待者。
+    public void Close() {
+        TaskPromise? prevGate = null;
+        using (var _ = this._lock.Acquire()) {
+            if (!this._closed) {
+                this._closed = true;
+                prevGate = this._gate;
+            }
+        }
+        if (prevGate != null) {
+            prevGate.TrySetResult();
+        }
+    }
+
+    internal (T, long) _borrowWithVersion() {
+        using var _ = this._lock.Acquire();
+        return (this._value, this._version);
+    }
+
+    internal (bool, long) _waitChanged(long seenVersion) {
+        while (true) {
+            Task? gateTask = null;
+            using (var _ = this._lock.Acquire()) {
+                if (this._version != seenVersion) {
+                    return (true, this._version);
+                }
+                if (this._closed) {
+                    return (false, seenVersion);
+                }
+                gateTask = this._gate.Task;
+            }
+            if (gateTask != null) { gateTask.Wait(); }
+        }
+    }
+
+    internal (bool, long) _waitChangedTimeout(long seenVersion, long timeoutMs) {
+        if (timeoutMs < 0L) {
+            throw new ArgumentOutOfRangeException("timeoutMs");
+        }
+        long deadline = timeoutMs == 0L ? 0L : Clock.MonoNanos() + timeoutMs * 1000000L;
+        while (true) {
+            Task? gateTask = null;
+            using (var _ = this._lock.Acquire()) {
+                if (this._version != seenVersion) {
+                    return (true, this._version);
+                }
+                if (this._closed || timeoutMs == 0L) {
+                    return (false, seenVersion);
+                }
+                gateTask = this._gate.Task;
+            }
+            long now = Clock.MonoNanos();
+            if (now >= deadline) { return (false, seenVersion); }
+            long remMs = (deadline - now + 999999L) / 1000000L;
+            try {
+                if (gateTask != null) { gateTask.Wait(remMs); }
+            } catch (TimeoutException e) {
+                return (false, seenVersion);
+            }
+        }
+    }
+}
+
+/// `Watch<T>` 的独立订阅者句柄，记录本订阅者上次观察到的版本号。
+public sealed class WatchReceiver<T> {
+    private readonly Watch<T> _watch;
+    private long _seenVersion;
+
+    internal WatchReceiver(Watch<T> watch, long initialVersion) {
+        this._watch = watch;
+        this._seenVersion = initialVersion;
+    }
+
+    /// 读取当前最新值，不推进本订阅者的已见版本号。
+    public T Borrow() {
+        return this._watch.Borrow();
+    }
+
+    /// 读取当前最新值并将本订阅者的已见版本号推进到最新。
+    public T BorrowAndUpdate() {
+        (val, ver) = this._watch._borrowWithVersion();
+        this._seenVersion = ver;
+        return val;
+    }
+
+    /// 自上次观察以来通道是否发布了更新。
+    public bool HasChanged() {
+        return this._watch.Version != this._seenVersion;
+    }
+
+    /// 协作式挂起等待下一次更新；收到更新推进版本号并返回 `true`，通道关闭且无未读更新返回 `false`。
+    public bool Changed() {
+        (ok, ver) = this._watch._waitChanged(this._seenVersion);
+        if (ok) {
+            this._seenVersion = ver;
+        }
+        return ok;
+    }
+
+    /// 带毫秒超时等待下一次更新；收到更新返回 `true`，超时或通道关闭返回 `false`。
+    public bool Changed(long timeoutMs) {
+        (ok, ver) = this._watch._waitChangedTimeout(this._seenVersion, timeoutMs);
+        if (ok) {
+            this._seenVersion = ver;
+        }
+        return ok;
+    }
+
+    /// 带 `TimeSpan` 超时等待下一次更新；收到更新返回 `true`，超时或通道关闭返回 `false`。
+    public bool Changed(TimeSpan timeout) {
+        long ns = timeout.TotalNanoseconds();
+        if (ns < 0L) { throw new ArgumentOutOfRangeException("timeout"); }
+        long ms = ns == 0L ? 0L : (ns + 999999L) / 1000000L;
+        return this.Changed(ms);
+    }
+}

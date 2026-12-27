@@ -1,5 +1,7 @@
 namespace Std.Threading;
 
+using Std.Time;
+
 /// 无回调后台任务的单消费者无漂移周期节拍器（对标 .NET `PeriodicTimer`）。
 ///
 /// 适合 `while (timer.WaitForNextTick())` 循环：无重叠回调，耗时超过周期时自动合并积压节拍，
@@ -22,6 +24,22 @@ public sealed class PeriodicTimer : IDisposable {
         }
         this._periodMs   = periodMs;
         this._periodNs   = periodMs * 1000000L;
+        this._disposeCts = new CancellationSource();
+        this._disposed   = new AtomicBool(false);
+        this._waiting    = new AtomicBool(false);
+        this._nextTickNs = Clock.MonoNanos() + this._periodNs;
+    }
+
+    /// 创建指定 `TimeSpan` 周期的异步节拍器。
+    /// @throws ArgumentOutOfRangeException `period` 小于等于零时。
+    public PeriodicTimer(TimeSpan period) {
+        long ns = period.TotalNanoseconds();
+        if (ns <= 0L) {
+            throw new ArgumentOutOfRangeException("period");
+        }
+        long ms = (ns + 999999L) / 1000000L;
+        this._periodMs   = ms;
+        this._periodNs   = ns;
         this._disposeCts = new CancellationSource();
         this._disposed   = new AtomicBool(false);
         this._waiting    = new AtomicBool(false);

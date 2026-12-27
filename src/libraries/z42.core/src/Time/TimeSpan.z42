@@ -1,7 +1,7 @@
 namespace Std.Time;
 
-/// 时间段值，内部单位纳秒（i64），范围约 ±292 年。不可变：算术方法返回新对象。
-public sealed class TimeSpan {
+/// 时间段值，内部单位纳秒（i64），范围约 ±292 年。零堆分配值类型，不可变：算术方法返回新值。
+public struct TimeSpan {
     private long _ns;
 
     /// 由纳秒构造。

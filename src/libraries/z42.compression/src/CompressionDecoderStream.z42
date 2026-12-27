@@ -9,6 +9,7 @@ public sealed class CompressionDecoderStream : Stream {
     private Stream _src;
     private int    _algo;
     private long   _slotId;     // cdylib decoder slot; -1 = not begun
+    private byte[] _inBuf;      // reusable compressed input chunk buffer (64 KB)
     private byte[] _outBuf;     // decompressed output not yet served
     private int    _outPos;
     private bool   _srcEof;     // _src drained
@@ -23,6 +24,7 @@ public sealed class CompressionDecoderStream : Stream {
         this._src      = src;
         this._algo     = algo;
         this._slotId   = -1;
+        this._inBuf    = new byte[0];
         this._outBuf   = new byte[0];
         this._outPos   = 0;
         this._srcEof   = false;
@@ -63,16 +65,18 @@ public sealed class CompressionDecoderStream : Stream {
                 this._outPos   = 0;
                 this._finished = true;
             } else {
-                byte[] chunk = new byte[chunkSize];
-                int nRead = this._src.Read(chunk, 0, chunkSize);
+                if (this._inBuf.Length < chunkSize) {
+                    this._inBuf = new byte[chunkSize];
+                }
+                int nRead = this._src.Read(this._inBuf, 0, chunkSize);
                 if (nRead <= 0) {
                     this._srcEof = true;   // next loop iteration finishes
                 } else {
                     // Feed exactly nRead bytes (Stream.Read may underfill the chunk).
-                    byte[] fed = chunk;
+                    byte[] fed = this._inBuf;
                     if (nRead < chunkSize) {
                         fed = new byte[nRead];
-                        Array.CopyRange(chunk, 0, fed, 0, nRead);
+                        Array.CopyRange(this._inBuf, 0, fed, 0, nRead);
                     }
                     this._outBuf = CompressionDecoderStream._CompressorFeed(this._slotId, fed);
                     this._outPos = 0;
@@ -105,6 +109,7 @@ public sealed class CompressionDecoderStream : Stream {
             }
             this._finished = true;
         }
+        this._inBuf = new byte[0];
         this._outBuf = new byte[0];
         this._outPos = 0;
         this._closed = true;

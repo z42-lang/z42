@@ -28,11 +28,11 @@ public class _HttpBodyStream : Stream {
     private bool        _closed;
 
     /// Content-Length 定界模式构造：读完 `length` 字节即 EOF（0 直接 EOF）。
-    public static _HttpBodyStream OfLength(IDisposable owner, Stream stream, object lr, int length) {
+    public static _HttpBodyStream OfLength(IDisposable owner, Stream stream, object lr, long length) {
         var s = new _HttpBodyStream(owner, stream, lr);
         s._mode = _HttpBodyStream.MODE_LENGTH;
-        s._remaining = (long)length;
-        if (length == 0) { s._atEof = true; }
+        s._remaining = length;
+        if (length == 0L) { s._atEof = true; }
         return s;
     }
 

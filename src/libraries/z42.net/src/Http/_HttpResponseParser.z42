@@ -52,16 +52,16 @@ internal static class _HttpResponseParser {
         } else {
             string cl = head.Headers.Get("Content-Length");
             if (cl != null) {
-                int len;
+                long len;
                 try {
-                    len = Int32.Parse(cl);
+                    len = Int64.Parse(cl);
                 } catch (Exception e) {
                     throw new HttpProtocolException("invalid Content-Length: '" + cl + "'");
                 }
-                if (len < 0) {
+                if (len < 0L) {
                     throw new HttpProtocolException("negative Content-Length");
                 }
-                if (maxBytes >= 0 && len > maxBytes) throw new HttpResponseTooLargeException();
+                if (maxBytes >= 0 && len > (long)maxBytes) throw new HttpResponseTooLargeException();
                 return _HttpBodyStream.OfLength(owner, stream, head.Reader, len);
             }
             input = _HttpBodyStream.OfEof(owner, stream, head.Reader);
