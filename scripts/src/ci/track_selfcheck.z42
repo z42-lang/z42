@@ -12,7 +12,15 @@ class CiTrackFake : CiTracker {
         }
         return JsonValue.Parse("[{\"title\":\"[test] Suite.test_other\"}]");
     }
-    public override string Log(string path) { return this.Logs; }
+    public int Waited;
+    public bool Missing;
+    public override void Delay(int seconds) { this.Waited += seconds; }
+    public override ProcessResult ReadLog(string repo, string jobId, bool archive) {
+        if (repo != "o/r") { throw new Exception("wrong log repository"); }
+        bool fail = this.Missing || (jobId == "8" && !archive);
+        string text = archive ? "host\tstep\t2026-01-01T12:00:00.0000000Z   FAIL Suite.test_bad: detail\tmore\n" : this.Logs;
+        return new ProcessResult("gh", fail ? 1 : 0, fail ? "" : text, "signed-secret", new byte[0], new byte[0]);
+    }
     public override void Issue(string path, string title, string body) {
         if (title != "[test] Suite.test_bad" || !body.Contains("/job/7") || !body.Contains("/job/8") || body.Contains("mismatch")) {
             throw new Exception("unexpected CI issue");
@@ -26,6 +34,12 @@ void _ciTrackChecks() {
     if (_ciTrack(api, "o/r", "2", true) != 1 || api.Writes != 0 || _ciTrack(api, "o/r", "2", false) != 1 || api.Writes != 1) {
         throw new Exception("CI issue deduplication or dry run");
     }
+    if (api.Waited != 10) { throw new Exception("only failed direct downloads should retry"); }
+    api.Missing = true;
+    bool safeFailure = false;
+    try { api.Log("o/r", "7"); }
+    catch (Exception e) { safeFailure = e.Message.Contains("job 7") && !e.Message.Contains("signed-secret"); }
+    if (!safeFailure) { throw new Exception("missing logs must fail without leaking redirect details"); }
     string first = "Micro A/B (gate)\n  old [jit]  ↑ regression\n❌ 1 micro regression(s)\n";
     string last = "Micro A/B RESAMPLED (gate)\n  new [interp@linux/x64]  ↑ regression (resampled k=3)\n❌ 1 micro regression(s)";
     var perf = _ciFindFailures(first + last, true);
