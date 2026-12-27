@@ -60,6 +60,7 @@ fn to_jit_str_intrinsic(k: StrIntrinsic) -> IrStrIntrinsic {
         StrIntrinsic::ByteLength => IrStrIntrinsic::ByteLength,
         StrIntrinsic::IndexOf => IrStrIntrinsic::IndexOf,
         StrIntrinsic::ByteAt => IrStrIntrinsic::ByteAt,
+        StrIntrinsic::FromUtf8 => IrStrIntrinsic::FromUtf8,
     }
 }
 
@@ -168,7 +169,9 @@ fn str_intrinsic_of_call(
         return IrStrIntrinsic::None;
     };
     let operands_ok = insn.args.len() == k.argc()
-        && (k != StrIntrinsic::CharAt || idx_int_ok(func, insn.args[1]));
+        && (k != StrIntrinsic::CharAt || idx_int_ok(func, insn.args[1]))
+        && (k != StrIntrinsic::FromUtf8
+            || (idx_int_ok(func, insn.args[1]) && idx_int_ok(func, insn.args[2])));
     if operands_ok { to_jit_str_intrinsic(k) } else { IrStrIntrinsic::None }
 }
 
@@ -194,7 +197,8 @@ fn str_intrinsic_of_vcall(
     let Some(k) = StrIntrinsic::of_builtin(fwd, callees.builtins()) else {
         return IrStrIntrinsic::None;
     };
-    let ok = insn.args.len() + 1 == k.argc()
+    let ok = k != StrIntrinsic::FromUtf8
+        && insn.args.len() + 1 == k.argc()
         && (k != StrIntrinsic::CharAt || insn.args.first().is_none_or(|&i| idx_int_ok(func, i)));
     if ok { to_jit_str_intrinsic(k) } else { IrStrIntrinsic::None }
 }

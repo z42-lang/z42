@@ -123,7 +123,10 @@ pub(crate) unsafe fn try_inline_str_intrinsic(
                 let at = find_bytes_fast(h_bytes, n_bytes).map_or(-1, |i| i as i64);
                 Some(AbiValue::from_i64(at))
             }
-            IrStrIntrinsic::ByteLength | IrStrIntrinsic::ByteAt | IrStrIntrinsic::None => None,
+            IrStrIntrinsic::ByteLength
+            | IrStrIntrinsic::ByteAt
+            | IrStrIntrinsic::None
+            | IrStrIntrinsic::FromUtf8 => None,
         }
     }
 }
@@ -215,4 +218,27 @@ pub(crate) unsafe fn try_str_eq(layout: &VmLayout, a: AbiValue, b: AbiValue) -> 
             unsafe { core::slice::from_raw_parts(hb.offset(layout.str_data_offset as isize), lb) };
         Some(sa == sb)
     }
+}
+
+/// Fast path for `String.FromUtf8(byte[], int, int)` via `ArrayService::str_from_utf8_fast`.
+#[inline(always)]
+pub(crate) unsafe fn try_str_from_utf8(
+    array_svc: &z42_rs::engine::services::ArrayService,
+    thread: ThreadHandle,
+    regs: &[AbiValue],
+    args: &[u32],
+) -> Option<AbiValue> {
+    let (&av, &ov, &cv) = (
+        regs.get(*args.first()? as usize)?,
+        regs.get(*args.get(1)? as usize)?,
+        regs.get(*args.get(2)? as usize)?,
+    );
+    if av.tag != value_tag::ARRAY || ov.tag != value_tag::I64 || cv.tag != value_tag::I64 {
+        return None;
+    }
+    let mut out = AbiValue::NULL;
+    let rc = unsafe {
+        (array_svc.str_from_utf8_fast)(thread, av.payload, ov.payload as i64, cv.payload as i64, &mut out)
+    };
+    (rc == 0).then_some(out)
 }

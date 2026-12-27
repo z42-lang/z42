@@ -91,6 +91,14 @@ pub struct ArrayService {
         desc_cache: *const c_void,
         out_val: *mut AbiValue,
     ) -> u8,
+    /// Fast `String.FromUtf8(byte[], int, int)` (`0` = ok, `1` = slow fallback).
+    pub str_from_utf8_fast: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        arr_payload: u64,
+        offset: i64,
+        count: i64,
+        out_val: *mut AbiValue,
+    ) -> u8,
     pub array_len: unsafe extern "C" fn(
         thread: ThreadHandle,
         arr: AbiValue,
@@ -117,6 +125,6 @@ pub struct ArrayService {
 }
 unsafe impl ComponentInterface for ArrayService {
     const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.array.v1");
-    const VERSION: u32 = 4;
+    const VERSION: u32 = 5;
 }
 
