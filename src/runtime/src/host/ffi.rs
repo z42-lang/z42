@@ -100,6 +100,12 @@ unsafe extern "C" fn z42_web_breakpoint(host: *mut Z42Host, file: *const c_char,
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "static-embedding"))]
+#[unsafe(no_mangle)]
+extern "C" fn z42_web_set_clock(now: extern "C" fn() -> f64) {
+    let _ = crate::pal::time::HOST_WALL_MS.set(now);
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "static-embedding"))]
 fn web_fs() -> &'static std::sync::Arc<crate::pal::fs::MemoryFs> {
     static FS: std::sync::OnceLock<std::sync::Arc<crate::pal::fs::MemoryFs>> = std::sync::OnceLock::new();
     FS.get_or_init(|| std::sync::Arc::new(crate::pal::fs::MemoryFs::new()))
