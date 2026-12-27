@@ -1,5 +1,7 @@
 use super::*;
-use super::dispatch_helpers::{flush_safepoint_batch, COLD_RETURN, ExecEnv};
+#[cfg(not(target_arch = "wasm32"))]
+use super::dispatch_helpers::flush_safepoint_batch;
+use super::dispatch_helpers::{COLD_RETURN, ExecEnv};
 
 impl Program {
     #[cold]
@@ -28,6 +30,7 @@ impl Program {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[inline(never)]
     pub(super) unsafe fn poll_osr_backedge(
         &self,
