@@ -1,0 +1,273 @@
+namespace Std.Yaml;
+
+using Std.Reflection;
+using Std.Serialization;
+
+/// 基于 `Std.Serialization.SerdeTypePlan` 的强类型 YAML 序列化与反序列化器。
+///
+/// 复用类型级预编译计划与零装箱字段槽读写，支持类、嵌套对象、数组、`List<T>`、
+/// `Dictionary<string, V>`、`null` 及带参构造器。
+public static class YamlSerializer {
+    /// 把对象序列化为块风格 YAML 文本。
+    public static string Serialize<T>(T value) {
+        YamlValue root = YamlSerializer.ToValue<T>(value);
+        return YamlValue.Stringify(root);
+    }
+
+    /// 把对象转换为 `YamlValue` 值树。
+    public static YamlValue ToValue<T>(T value) {
+        return YamlSerializer._toValue((object)value, typeof(T));
+    }
+
+    /// 把 YAML 文本反序列化为目标类型 `T` 的实例。
+    public static T Deserialize<T>(string yaml) {
+        YamlValue root = YamlValue.Parse(yaml);
+        return YamlSerializer.FromValue<T>(root);
+    }
+
+    /// 把 `YamlValue` 值树反序列化为目标类型 `T` 的实例。
+    public static T FromValue<T>(YamlValue value) {
+        return (T)YamlSerializer._fromValue(value, typeof(T));
+    }
+
+    private static YamlValue _toValue(object obj, Type expected) {
+        if (obj == null) { return YamlValue.OfNull(); }
+        if ((object)expected != null && expected.IsEnum) {
+            long raw = (long)obj;
+            string ename = Enum.GetName(expected, raw);
+            return ename.Length > 0 ? YamlValue.OfString(ename) : YamlValue.OfInt(raw);
+        }
+        Type t = obj.GetType();
+        if ((object)t == null) { t = expected; }
+        int kind = SerdeTypePlan.KindOf(t);
+        if (kind == SerdeKind.Int32) { return YamlValue.OfInt((long)(int)obj); }
+        if (kind == SerdeKind.Int64) { return YamlValue.OfInt((long)obj); }
+        if (kind == SerdeKind.Double) { return YamlValue.OfFloat((double)obj); }
+        if (kind == SerdeKind.Bool) { return YamlValue.OfBool((bool)obj); }
+        if (kind == SerdeKind.Char) { return YamlValue.OfString(((char)obj).ToString()); }
+        if (kind == SerdeKind.String) { return YamlValue.OfString((string)obj); }
+        if (kind == SerdeKind.Array) { return YamlSerializer._arrayToValue((Array)obj, t); }
+        if (kind == SerdeKind.List) { return YamlSerializer._listToValue(obj, t); }
+        if (kind == SerdeKind.Dict) { return YamlSerializer._dictToValue(obj, t); }
+        return YamlSerializer._objectToValue(obj, SerdeTypePlan.For(t));
+    }
+
+    private static YamlValue _arrayToValue(Array arr, Type arrType) {
+        YamlValue seq = YamlValue.OfSequence();
+        Type elemType = arrType.GetElementType();
+        int len = arr.Length;
+        int i = 0;
+        while (i < len) {
+            seq.Add(YamlSerializer._toValue(arr.GetValue(i), elemType));
+            i = i + 1;
+        }
+        return seq;
+    }
+
+    private static YamlValue _listToValue(object list, Type listType) {
+        YamlValue seq = YamlValue.OfSequence();
+        PropertyInfo countProp = YamlSerializer._findProp(listType, "Count");
+        MethodInfo getItem = YamlSerializer._requireMethod(listType.GetMethod("get_Item", typeof(int)), "List missing get_Item");
+        Type[] args = listType.GetGenericArguments();
+        Type elemType = args.Length > 0 ? args[0] : typeof(object);
+        int count = (int)countProp.GetValue(list);
+        object[] idx = new object[1];
+        int i = 0;
+        while (i < count) {
+            idx[0] = i;
+            seq.Add(YamlSerializer._toValue(getItem.Invoke(list, idx), elemType));
+            i = i + 1;
+        }
+        return seq;
+    }
+
+    private static YamlValue _dictToValue(object dict, Type dictType) {
+        YamlValue map = YamlValue.OfMapping();
+        MethodInfo keysMethod = YamlSerializer._requireMethod(dictType.GetMethod("Keys"), "Dictionary missing Keys");
+        MethodInfo getItem = YamlSerializer._requireMethod(dictType.GetMethod("get_Item", typeof(string)), "Dictionary missing get_Item");
+        Type[] args = dictType.GetGenericArguments();
+        Type valType = args.Length > 1 ? args[1] : typeof(object);
+        Array keys = (Array)keysMethod.Invoke(dict, new object[0]);
+        object[] karg = new object[1];
+        int i = 0;
+        while (i < keys.Length) {
+            string k = (string)keys.GetValue(i);
+            karg[0] = k;
+            map.Set(k, YamlSerializer._toValue(getItem.Invoke(dict, karg), valType));
+            i = i + 1;
+        }
+        return map;
+    }
+
+    private static YamlValue _objectToValue(object obj, SerdeTypePlan plan) {
+        YamlValue map = YamlValue.OfMapping();
+        SerdeMemberPlan[] members = plan.Members;
+        int i = 0;
+        while (i < members.Length) {
+            SerdeMemberPlan m = members[i];
+            if (m.CanRead) {
+                map.Set(m.Name, YamlSerializer._readMemberValue(obj, m));
+            }
+            i = i + 1;
+        }
+        return map;
+    }
+
+    private static YamlValue _readMemberValue(object obj, SerdeMemberPlan m) {
+        int k = m.Kind;
+        if (k == SerdeKind.Int32 || k == SerdeKind.Int64) { return YamlValue.OfInt(m.ReadInt64(obj)); }
+        if (k == SerdeKind.Double) { return YamlValue.OfFloat(m.ReadDouble(obj)); }
+        if (k == SerdeKind.Bool) { return YamlValue.OfBool(m.ReadBool(obj)); }
+        if (k == SerdeKind.Char) { return YamlValue.OfString(m.ReadChar(obj).ToString()); }
+        if (k == SerdeKind.String) {
+            string s = (string)m.ReadRef(obj);
+            return s == null ? YamlValue.OfNull() : YamlValue.OfString(s);
+        }
+        return YamlSerializer._toValue(m.ReadRef(obj), m.MemberType);
+    }
+
+    private static object _fromValue(YamlValue v, Type target) {
+        if (v == null || v.IsNull()) { return null; }
+        int kind = SerdeTypePlan.KindOf(target);
+        if (kind == SerdeKind.Int32) { return (int)v.AsInt(); }
+        if (kind == SerdeKind.Int64) { return v.AsInt(); }
+        if (kind == SerdeKind.Double) { return v.IsInt() ? (double)v.AsInt() : v.AsFloat(); }
+        if (kind == SerdeKind.Bool) { return v.AsBool(); }
+        if (kind == SerdeKind.Char) {
+            string cs = v.AsString();
+            if (cs.Length != 1) { throw new YamlException("Expected single-char string for char"); }
+            return cs[0];
+        }
+        if (kind == SerdeKind.String) { return v.AsString(); }
+        if (kind == SerdeKind.Array) { return YamlSerializer._fromArray(v, target); }
+        if (kind == SerdeKind.List) { return YamlSerializer._fromList(v, target); }
+        if (kind == SerdeKind.Dict) { return YamlSerializer._fromDict(v, target); }
+        if (target.IsEnum) { return YamlSerializer._fromEnum(v, target); }
+        return YamlSerializer._fromObject(v, SerdeTypePlan.For(target));
+    }
+
+    private static object _fromEnum(YamlValue v, Type target) {
+        if (v.IsString()) { return Enum.Parse(target, v.AsString()); }
+        return v.AsInt();
+    }
+
+    private static object _fromArray(YamlValue v, Type arrType) {
+        if (!v.IsSequence()) { throw new YamlException("Expected YAML sequence, got " + v.KindName()); }
+        Type elemType = arrType.GetElementType();
+        int len = v.Length();
+        Array arr = Array.CreateInstance(elemType, len);
+        int i = 0;
+        while (i < len) {
+            arr.SetValue(YamlSerializer._fromValue(v.At(i), elemType), i);
+            i = i + 1;
+        }
+        return arr;
+    }
+
+    private static object _fromList(YamlValue v, Type listType) {
+        if (!v.IsSequence()) { throw new YamlException("Expected YAML sequence, got " + v.KindName()); }
+        object list = Activator.CreateInstance(listType);
+        Type[] args = listType.GetGenericArguments();
+        Type elemType = args.Length > 0 ? args[0] : typeof(object);
+        MethodInfo addMethod = YamlSerializer._requireMethod(listType.GetMethod("Add", elemType), "List missing Add");
+        object[] call = new object[1];
+        int len = v.Length();
+        int i = 0;
+        while (i < len) {
+            call[0] = YamlSerializer._fromValue(v.At(i), elemType);
+            addMethod.Invoke(list, call);
+            i = i + 1;
+        }
+        return list;
+    }
+
+    private static object _fromDict(YamlValue v, Type dictType) {
+        if (!v.IsMapping()) { throw new YamlException("Expected YAML mapping, got " + v.KindName()); }
+        object dict = Activator.CreateInstance(dictType);
+        Type[] args = dictType.GetGenericArguments();
+        Type valType = args.Length > 1 ? args[1] : typeof(object);
+        MethodInfo setItem = YamlSerializer._requireMethod(dictType.GetMethod("set_Item", typeof(string), valType), "Dictionary missing set_Item");
+        string[] keys = v.Keys();
+        object[] call = new object[2];
+        int i = 0;
+        while (i < keys.Length) {
+            call[0] = keys[i];
+            call[1] = YamlSerializer._fromValue(v.Get(keys[i]), valType);
+            setItem.Invoke(dict, call);
+            i = i + 1;
+        }
+        return dict;
+    }
+
+    private static object _fromObject(YamlValue v, SerdeTypePlan plan) {
+        if (!v.IsMapping()) { throw new YamlException("Expected YAML mapping, got " + v.KindName()); }
+        if (!plan.HasNoArgCtor && plan.ParamCtor != null) {
+            return YamlSerializer._fromParamCtor(v, plan);
+        }
+        object inst = Activator.CreateInstance(plan.TargetType);
+        SerdeMemberPlan[] members = plan.Members;
+        int i = 0;
+        while (i < members.Length) {
+            SerdeMemberPlan m = members[i];
+            if (m.CanWrite && v.ContainsKey(m.Name)) {
+                YamlSerializer._writeMemberValue(inst, m, v.Get(m.Name));
+            }
+            i = i + 1;
+        }
+        return inst;
+    }
+
+    private static object _fromParamCtor(YamlValue v, SerdeTypePlan plan) {
+        ParameterInfo[] ps = plan.ParamCtorParams;
+        object[] args = new object[ps.Length];
+        int i = 0;
+        while (i < ps.Length) {
+            ParameterInfo p = ps[i];
+            if (v.ContainsKey(p.Name)) {
+                args[i] = YamlSerializer._fromValue(v.Get(p.Name), p.ParameterType);
+            } else if (p.IsOptional) {
+                args[i] = p.DefaultValue;
+            }
+            i = i + 1;
+        }
+        return plan.ParamCtor.Invoke(args);
+    }
+
+    private static void _writeMemberValue(object inst, SerdeMemberPlan m, YamlValue v) {
+        if (v.IsNull()) {
+            if (m.Kind >= SerdeKind.String) { m.WriteRef(inst, null); }
+            return;
+        }
+        int k = m.Kind;
+        if (k == SerdeKind.Int32 || k == SerdeKind.Int64) { m.WriteInt64(inst, v.AsInt()); return; }
+        if (k == SerdeKind.Double) {
+            m.WriteDouble(inst, v.IsInt() ? (double)v.AsInt() : v.AsFloat());
+            return;
+        }
+        if (k == SerdeKind.Bool) { m.WriteBool(inst, v.AsBool()); return; }
+        if (k == SerdeKind.Char) {
+            string cs = v.AsString();
+            if (cs.Length != 1) { throw new YamlException("Expected single-char string for char"); }
+            m.WriteChar(inst, cs[0]);
+            return;
+        }
+        if (k == SerdeKind.String) { m.WriteRef(inst, v.AsString()); return; }
+        m.WriteRef(inst, YamlSerializer._fromValue(v, m.MemberType));
+    }
+
+    private static MethodInfo _requireMethod(MethodInfo? m, string msg) {
+        if (m == null) { throw new YamlException(msg); }
+        object o = m;
+        return (MethodInfo)o;
+    }
+
+    private static PropertyInfo _findProp(Type t, string name) {
+        PropertyInfo[] props = t.GetProperties();
+        int i = 0;
+        while (i < props.Length) {
+            if (props[i].Name == name) { return props[i]; }
+            i = i + 1;
+        }
+        return null;
+    }
+}

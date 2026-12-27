@@ -1,0 +1,274 @@
+namespace Std.Toml;
+
+using Std.Reflection;
+using Std.Serialization;
+
+/// 基于 `Std.Serialization.SerdeTypePlan` 的强类型 TOML 序列化与反序列化器。
+///
+/// 复用类型级预编译计划与零装箱字段槽读写，支持类、嵌套对象、数组、`List<T>`、
+/// `Dictionary<string, V>` 及带参构造器。TOML 1.0 无 `null` 字面量，对象中值为 `null`
+/// 的成员在序列化时自动省略。
+public static class TomlSerializer {
+    /// 把对象序列化为 canonical TOML 文本（根值须映射为 TOML 表）。
+    public static string Serialize<T>(T value) {
+        TomlValue root = TomlSerializer.ToValue<T>(value);
+        return TomlValue.Stringify(root);
+    }
+
+    /// 把对象转换为 `TomlValue` 值树（标量、数组或表）。
+    public static TomlValue ToValue<T>(T value) {
+        return TomlSerializer._toValue((object)value, typeof(T));
+    }
+
+    /// 把 TOML 文本反序列化为目标类型 `T` 的实例。
+    public static T Deserialize<T>(string toml) {
+        TomlValue root = TomlValue.Parse(toml);
+        return TomlSerializer.FromValue<T>(root);
+    }
+
+    /// 把 `TomlValue` 值树反序列化为目标类型 `T` 的实例。
+    public static T FromValue<T>(TomlValue value) {
+        return (T)TomlSerializer._fromValue(value, typeof(T));
+    }
+
+    private static TomlValue _toValue(object obj, Type expected) {
+        if (obj == null) { return null; }
+        if ((object)expected != null && expected.IsEnum) {
+            long raw = (long)obj;
+            string ename = Enum.GetName(expected, raw);
+            return ename.Length > 0 ? TomlValue.OfString(ename) : TomlValue.OfLong(raw);
+        }
+        Type t = obj.GetType();
+        if ((object)t == null) { t = expected; }
+        int kind = SerdeTypePlan.KindOf(t);
+        if (kind == SerdeKind.Int32) { return TomlValue.OfLong((long)(int)obj); }
+        if (kind == SerdeKind.Int64) { return TomlValue.OfLong((long)obj); }
+        if (kind == SerdeKind.Double) { return TomlValue.OfDouble((double)obj); }
+        if (kind == SerdeKind.Bool) { return TomlValue.OfBool((bool)obj); }
+        if (kind == SerdeKind.Char) { return TomlValue.OfString(((char)obj).ToString()); }
+        if (kind == SerdeKind.String) { return TomlValue.OfString((string)obj); }
+        if (kind == SerdeKind.Array) { return TomlSerializer._arrayToValue((Array)obj, t); }
+        if (kind == SerdeKind.List) { return TomlSerializer._listToValue(obj, t); }
+        if (kind == SerdeKind.Dict) { return TomlSerializer._dictToValue(obj, t); }
+        return TomlSerializer._objectToValue(obj, SerdeTypePlan.For(t));
+    }
+
+    private static TomlValue _arrayToValue(Array arr, Type arrType) {
+        TomlValue outArr = TomlValue.OfArray();
+        Type elemType = arrType.GetElementType();
+        int len = arr.Length;
+        int i = 0;
+        while (i < len) {
+            TomlValue item = TomlSerializer._toValue(arr.GetValue(i), elemType);
+            if (item != null) { outArr.Add(item); }
+            i = i + 1;
+        }
+        return outArr;
+    }
+
+    private static TomlValue _listToValue(object list, Type listType) {
+        TomlValue outArr = TomlValue.OfArray();
+        PropertyInfo countProp = TomlSerializer._findProp(listType, "Count");
+        MethodInfo getItem = TomlSerializer._requireMethod(listType.GetMethod("get_Item", typeof(int)), "List missing get_Item");
+        Type[] args = listType.GetGenericArguments();
+        Type elemType = args.Length > 0 ? args[0] : typeof(object);
+        int count = (int)countProp.GetValue(list);
+        object[] idx = new object[1];
+        int i = 0;
+        while (i < count) {
+            idx[0] = i;
+            TomlValue item = TomlSerializer._toValue(getItem.Invoke(list, idx), elemType);
+            if (item != null) { outArr.Add(item); }
+            i = i + 1;
+        }
+        return outArr;
+    }
+
+    private static TomlValue _dictToValue(object dict, Type dictType) {
+        TomlValue table = TomlValue.OfTable();
+        MethodInfo keysMethod = TomlSerializer._requireMethod(dictType.GetMethod("Keys"), "Dictionary missing Keys");
+        MethodInfo getItem = TomlSerializer._requireMethod(dictType.GetMethod("get_Item", typeof(string)), "Dictionary missing get_Item");
+        Type[] args = dictType.GetGenericArguments();
+        Type valType = args.Length > 1 ? args[1] : typeof(object);
+        Array keys = (Array)keysMethod.Invoke(dict, new object[0]);
+        object[] karg = new object[1];
+        int i = 0;
+        while (i < keys.Length) {
+            string k = (string)keys.GetValue(i);
+            karg[0] = k;
+            TomlValue v = TomlSerializer._toValue(getItem.Invoke(dict, karg), valType);
+            if (v != null) { table.Set(k, v); }
+            i = i + 1;
+        }
+        return table;
+    }
+
+    private static TomlValue _objectToValue(object obj, SerdeTypePlan plan) {
+        TomlValue table = TomlValue.OfTable();
+        SerdeMemberPlan[] members = plan.Members;
+        int i = 0;
+        while (i < members.Length) {
+            SerdeMemberPlan m = members[i];
+            if (m.CanRead) {
+                TomlValue mv = TomlSerializer._readMemberValue(obj, m);
+                if (mv != null) { table.Set(m.Name, mv); }
+            }
+            i = i + 1;
+        }
+        return table;
+    }
+
+    private static TomlValue _readMemberValue(object obj, SerdeMemberPlan m) {
+        int k = m.Kind;
+        if (k == SerdeKind.Int32 || k == SerdeKind.Int64) { return TomlValue.OfLong(m.ReadInt64(obj)); }
+        if (k == SerdeKind.Double) { return TomlValue.OfDouble(m.ReadDouble(obj)); }
+        if (k == SerdeKind.Bool) { return TomlValue.OfBool(m.ReadBool(obj)); }
+        if (k == SerdeKind.Char) { return TomlValue.OfString(m.ReadChar(obj).ToString()); }
+        if (k == SerdeKind.String) {
+            string s = (string)m.ReadRef(obj);
+            return s == null ? null : TomlValue.OfString(s);
+        }
+        return TomlSerializer._toValue(m.ReadRef(obj), m.MemberType);
+    }
+
+    private static object _fromValue(TomlValue v, Type target) {
+        if (v == null) { return null; }
+        int kind = SerdeTypePlan.KindOf(target);
+        if (kind == SerdeKind.Int32) { return (int)v.AsLong(); }
+        if (kind == SerdeKind.Int64) { return v.AsLong(); }
+        if (kind == SerdeKind.Double) { return v.IsLong() ? (double)v.AsLong() : v.AsDouble(); }
+        if (kind == SerdeKind.Bool) { return v.AsBool(); }
+        if (kind == SerdeKind.Char) {
+            string cs = v.AsString();
+            if (cs.Length != 1) { throw new TomlException("Expected single-char string for char"); }
+            return cs[0];
+        }
+        if (kind == SerdeKind.String) { return v.AsString(); }
+        if (kind == SerdeKind.Array) { return TomlSerializer._fromArray(v, target); }
+        if (kind == SerdeKind.List) { return TomlSerializer._fromList(v, target); }
+        if (kind == SerdeKind.Dict) { return TomlSerializer._fromDict(v, target); }
+        if (target.IsEnum) { return TomlSerializer._fromEnum(v, target); }
+        return TomlSerializer._fromObject(v, SerdeTypePlan.For(target));
+    }
+
+    private static object _fromEnum(TomlValue v, Type target) {
+        if (v.IsString()) { return Enum.Parse(target, v.AsString()); }
+        return v.AsLong();
+    }
+
+    private static object _fromArray(TomlValue v, Type arrType) {
+        if (!v.IsArray()) { throw new TomlException("Expected TOML array, got " + v.KindName()); }
+        Type elemType = arrType.GetElementType();
+        int len = v.Length();
+        Array arr = Array.CreateInstance(elemType, len);
+        int i = 0;
+        while (i < len) {
+            arr.SetValue(TomlSerializer._fromValue(v.At(i), elemType), i);
+            i = i + 1;
+        }
+        return arr;
+    }
+
+    private static object _fromList(TomlValue v, Type listType) {
+        if (!v.IsArray()) { throw new TomlException("Expected TOML array, got " + v.KindName()); }
+        object list = Activator.CreateInstance(listType);
+        Type[] args = listType.GetGenericArguments();
+        Type elemType = args.Length > 0 ? args[0] : typeof(object);
+        MethodInfo addMethod = TomlSerializer._requireMethod(listType.GetMethod("Add", elemType), "List missing Add");
+        object[] call = new object[1];
+        int len = v.Length();
+        int i = 0;
+        while (i < len) {
+            call[0] = TomlSerializer._fromValue(v.At(i), elemType);
+            addMethod.Invoke(list, call);
+            i = i + 1;
+        }
+        return list;
+    }
+
+    private static object _fromDict(TomlValue v, Type dictType) {
+        if (!v.IsTable()) { throw new TomlException("Expected TOML table, got " + v.KindName()); }
+        object dict = Activator.CreateInstance(dictType);
+        Type[] args = dictType.GetGenericArguments();
+        Type valType = args.Length > 1 ? args[1] : typeof(object);
+        MethodInfo setItem = TomlSerializer._requireMethod(dictType.GetMethod("set_Item", typeof(string), valType), "Dictionary missing set_Item");
+        string[] keys = v.Keys();
+        object[] call = new object[2];
+        int i = 0;
+        while (i < keys.Length) {
+            call[0] = keys[i];
+            call[1] = TomlSerializer._fromValue(v.Get(keys[i]), valType);
+            setItem.Invoke(dict, call);
+            i = i + 1;
+        }
+        return dict;
+    }
+
+    private static object _fromObject(TomlValue v, SerdeTypePlan plan) {
+        if (!v.IsTable()) { throw new TomlException("Expected TOML table, got " + v.KindName()); }
+        if (!plan.HasNoArgCtor && plan.ParamCtor != null) {
+            return TomlSerializer._fromParamCtor(v, plan);
+        }
+        object inst = Activator.CreateInstance(plan.TargetType);
+        SerdeMemberPlan[] members = plan.Members;
+        int i = 0;
+        while (i < members.Length) {
+            SerdeMemberPlan m = members[i];
+            if (m.CanWrite && v.ContainsKey(m.Name)) {
+                TomlSerializer._writeMemberValue(inst, m, v.Get(m.Name));
+            }
+            i = i + 1;
+        }
+        return inst;
+    }
+
+    private static object _fromParamCtor(TomlValue v, SerdeTypePlan plan) {
+        ParameterInfo[] ps = plan.ParamCtorParams;
+        object[] args = new object[ps.Length];
+        int i = 0;
+        while (i < ps.Length) {
+            ParameterInfo p = ps[i];
+            if (v.ContainsKey(p.Name)) {
+                args[i] = TomlSerializer._fromValue(v.Get(p.Name), p.ParameterType);
+            } else if (p.IsOptional) {
+                args[i] = p.DefaultValue;
+            }
+            i = i + 1;
+        }
+        return plan.ParamCtor.Invoke(args);
+    }
+
+    private static void _writeMemberValue(object inst, SerdeMemberPlan m, TomlValue v) {
+        int k = m.Kind;
+        if (k == SerdeKind.Int32 || k == SerdeKind.Int64) { m.WriteInt64(inst, v.AsLong()); return; }
+        if (k == SerdeKind.Double) {
+            m.WriteDouble(inst, v.IsLong() ? (double)v.AsLong() : v.AsDouble());
+            return;
+        }
+        if (k == SerdeKind.Bool) { m.WriteBool(inst, v.AsBool()); return; }
+        if (k == SerdeKind.Char) {
+            string cs = v.AsString();
+            if (cs.Length != 1) { throw new TomlException("Expected single-char string for char"); }
+            m.WriteChar(inst, cs[0]);
+            return;
+        }
+        if (k == SerdeKind.String) { m.WriteRef(inst, v.AsString()); return; }
+        m.WriteRef(inst, TomlSerializer._fromValue(v, m.MemberType));
+    }
+
+    private static MethodInfo _requireMethod(MethodInfo? m, string msg) {
+        if (m == null) { throw new TomlException(msg); }
+        object o = m;
+        return (MethodInfo)o;
+    }
+
+    private static PropertyInfo _findProp(Type t, string name) {
+        PropertyInfo[] props = t.GetProperties();
+        int i = 0;
+        while (i < props.Length) {
+            if (props[i].Name == name) { return props[i]; }
+            i = i + 1;
+        }
+        return null;
+    }
+}

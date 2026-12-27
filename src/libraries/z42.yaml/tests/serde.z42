@@ -1,0 +1,96 @@
+namespace Z42YamlSerdeTests;
+
+using Std.Yaml;
+using Std.Collections;
+using Std.Harness;
+
+public enum DeployMode {
+    Dev = 1,
+    Prod = 2
+}
+
+public class ServiceSpec {
+    public string Image;
+    public int Replicas;
+    public bool Exposed;
+}
+
+public class StackSpec {
+    public string Name;
+    public long MemoryLimit;
+    public double CpuQuota;
+    public bool Active;
+    public DeployMode Mode;
+    public ServiceSpec Web;
+    public string[] Tags;
+    public string Note;
+}
+
+public class NamedValue {
+    public string Key;
+    public int Count;
+
+    public NamedValue(string Key, int Count) {
+        this.Key = Key;
+        this.Count = Count;
+    }
+}
+
+[Test]
+void test_yaml_serde_roundtrip_nested_and_null() {
+    StackSpec spec = new StackSpec();
+    spec.Name = "edge-stack";
+    spec.MemoryLimit = 2147483648;
+    spec.CpuQuota = 1.5;
+    spec.Active = true;
+    spec.Mode = DeployMode.Prod;
+    spec.Web = new ServiceSpec();
+    spec.Web.Image = "nginx:alpine";
+    spec.Web.Replicas = 3;
+    spec.Web.Exposed = true;
+    spec.Tags = new string[] { "v1", "prod" };
+    spec.Note = null;
+
+    string text = YamlSerializer.Serialize<StackSpec>(spec);
+    StackSpec decoded = YamlSerializer.Deserialize<StackSpec>(text);
+
+    Assert.Equal("edge-stack", decoded.Name);
+    Assert.Equal(2147483648L, decoded.MemoryLimit);
+    Assert.Equal(1.5, decoded.CpuQuota);
+    Assert.True(decoded.Active);
+    Assert.Equal(DeployMode.Prod, decoded.Mode);
+    Assert.Equal("nginx:alpine", decoded.Web.Image);
+    Assert.Equal(3, decoded.Web.Replicas);
+    Assert.True(decoded.Web.Exposed);
+    Assert.Equal(2, decoded.Tags.Length);
+    Assert.Equal("v1", decoded.Tags[0]);
+    Assert.Equal("prod", decoded.Tags[1]);
+    Assert.Null(decoded.Note);
+}
+
+[Test]
+void test_yaml_serde_param_ctor_and_collections() {
+    string src = "Key: beta\nCount: 7\n";
+    NamedValue nv = YamlSerializer.Deserialize<NamedValue>(src);
+    Assert.Equal("beta", nv.Key);
+    Assert.Equal(7, nv.Count);
+
+    List<int> nums = new List<int>();
+    nums.Add(10);
+    nums.Add(20);
+    nums.Add(30);
+    string seqYaml = YamlSerializer.Serialize<List<int>>(nums);
+    List<int> decodedNums = YamlSerializer.Deserialize<List<int>>(seqYaml);
+    Assert.Equal(3, decodedNums.Count);
+    Assert.Equal(10, decodedNums[0]);
+    Assert.Equal(20, decodedNums[1]);
+    Assert.Equal(30, decodedNums[2]);
+
+    Dictionary<string, string> env = new Dictionary<string, string>();
+    env["ENV"] = "prod";
+    env["REGION"] = "ap-northeast-1";
+    string mapYaml = YamlSerializer.Serialize<Dictionary<string, string>>(env);
+    Dictionary<string, string> decodedEnv = YamlSerializer.Deserialize<Dictionary<string, string>>(mapYaml);
+    Assert.Equal("prod", decodedEnv["ENV"]);
+    Assert.Equal("ap-northeast-1", decodedEnv["REGION"]);
+}

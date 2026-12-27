@@ -17,7 +17,7 @@
 //! - flow 上下文里的锚点声明：`[*alias]` 可以用，`[&a 1, *a]` 里的 `&a 1` 会被当成普通标量，
 //!   随后引用它的别名报 `undefined anchor`。
 //! - Stringify 的 flow 风格 / 注释保留 / 锚点回写：输出恒为块风格的展开形态。
-//! - Schema 校验、对象 ↔ YAML 的 serde（只有 `z42.json` 提供 serde 层）。
+//! - Schema 校验（强类型对象 ↔ YAML 序列化见 [`YamlSerializer`]）。
 //! - 增量 / 流式解析：`ParseStream` 只是「读到 EOF 再整体解析」。
 //! - 多错误聚合：解析在第一个错误处抛出，不返回错误列表。
 

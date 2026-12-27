@@ -1,0 +1,87 @@
+namespace Z42TomlSerdeTests;
+
+using Std.Toml;
+using Std.Collections;
+using Std.Harness;
+
+public enum LogLevel {
+    Info = 1,
+    Warn = 2,
+    Error = 3
+}
+
+public class ServerEndpoint {
+    public string Host;
+    public int Port;
+    public bool Tls;
+}
+
+public class AppConfig {
+    public string Name;
+    public long MaxBytes;
+    public double Ratio;
+    public bool Enabled;
+    public LogLevel Level;
+    public ServerEndpoint Endpoint;
+    public int[] Ports;
+    public string OptionalNote;
+}
+
+public class ImmutablePair {
+    public string Key;
+    public int Value;
+
+    public ImmutablePair(string Key, int Value) {
+        this.Key = Key;
+        this.Value = Value;
+    }
+}
+
+[Test]
+void test_toml_serde_roundtrip_nested_and_arrays() {
+    AppConfig cfg = new AppConfig();
+    cfg.Name = "z42-gateway";
+    cfg.MaxBytes = 1048576;
+    cfg.Ratio = 0.75;
+    cfg.Enabled = true;
+    cfg.Level = LogLevel.Warn;
+    cfg.Endpoint = new ServerEndpoint();
+    cfg.Endpoint.Host = "127.0.0.1";
+    cfg.Endpoint.Port = 8080;
+    cfg.Endpoint.Tls = true;
+    cfg.Ports = new int[] { 80, 443, 8443 };
+    cfg.OptionalNote = null;
+
+    string text = TomlSerializer.Serialize<AppConfig>(cfg);
+    AppConfig decoded = TomlSerializer.Deserialize<AppConfig>(text);
+
+    Assert.Equal("z42-gateway", decoded.Name);
+    Assert.Equal(1048576L, decoded.MaxBytes);
+    Assert.Equal(0.75, decoded.Ratio);
+    Assert.True(decoded.Enabled);
+    Assert.Equal(LogLevel.Warn, decoded.Level);
+    Assert.Equal("127.0.0.1", decoded.Endpoint.Host);
+    Assert.Equal(8080, decoded.Endpoint.Port);
+    Assert.True(decoded.Endpoint.Tls);
+    Assert.Equal(3, decoded.Ports.Length);
+    Assert.Equal(80, decoded.Ports[0]);
+    Assert.Equal(443, decoded.Ports[1]);
+    Assert.Equal(8443, decoded.Ports[2]);
+    Assert.Null(decoded.OptionalNote);
+}
+
+[Test]
+void test_toml_serde_param_ctor_and_dict() {
+    string src = "Key = \"alpha\"\nValue = 42\n";
+    ImmutablePair pair = TomlSerializer.Deserialize<ImmutablePair>(src);
+    Assert.Equal("alpha", pair.Key);
+    Assert.Equal(42, pair.Value);
+
+    Dictionary<string, int> map = new Dictionary<string, int>();
+    map["a"] = 1;
+    map["b"] = 2;
+    string mapToml = TomlSerializer.Serialize<Dictionary<string, int>>(map);
+    Dictionary<string, int> decoded = TomlSerializer.Deserialize<Dictionary<string, int>>(mapToml);
+    Assert.Equal(1, decoded["a"]);
+    Assert.Equal(2, decoded["b"]);
+}
