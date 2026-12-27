@@ -1,0 +1,92 @@
+namespace Z42Utf8StreamingTests;
+using Std.Encoding;
+using Std.Harness;
+
+[Test]
+void decoder_accepts_every_byte_split_and_preserves_bom() {
+    byte[] bytes = Hex.Decode("efbbbf41c3a9e4b8adf09f98805a");
+    string text = Utf8.GetString(bytes);
+    Assert.Equal(6, text.Length);
+    for (int i = 0; i <= bytes.Length; i++) {
+        var decoder = new Utf8Decoder();
+        string first = decoder.Decode(bytes, 0, i);
+        Assert.True(decoder.PendingByteCount <= 3);
+        Assert.Equal("", decoder.Decode(bytes, i, 0));
+        string second = decoder.Decode(bytes, i, bytes.Length - i, true);
+        Assert.Equal(text, first + second);
+        Assert.Equal(0, decoder.PendingByteCount);
+    }
+}
+
+[Test]
+void single_byte_windows_can_reuse_the_same_array() {
+    string text = "Aé中😀Z";
+    var encoder = new Utf8Encoder(text);
+    var decoder = new Utf8Decoder();
+    byte[] slot = Hex.Decode("ff00ff");
+    string result = "";
+    for (int i = text.ByteLength; i > 0; i--) {
+        Assert.Equal(i, encoder.RemainingByteCount);
+        Assert.Equal(1, encoder.Read(slot, 1, 1));
+        result += decoder.Decode(slot, 1, 1);
+        slot[1] = (byte)255;
+    }
+    Assert.Equal(0, encoder.Read(slot, 1, 1));
+    Assert.Equal("", decoder.Decode(slot, 3, 0, true));
+    Assert.Equal(text, result);
+    Assert.Equal("ffffff", Hex.Encode(slot));
+}
+
+[Test]
+void encoder_checks_the_requested_window_before_advancing() {
+    var encoder = new Utf8Encoder("ab");
+    byte[] data = Utf8.GetBytes("1234");
+    Assert.Equal(0, encoder.Read(data, 4, 0));
+    Assert.Equal(1, encoder.Read(data, 1, 1));
+    Assert.Throws("ArgumentNullException", () => encoder.Read(null, 0, 0));
+    Assert.Throws("ArgumentNullException", () => encoder.Reset(null));
+    Assert.Throws("ArgumentOutOfRangeException", () => encoder.Read(data, 3, 2));
+    Assert.Throws("ArgumentOutOfRangeException", () => encoder.Read(data, 1, 2147483647));
+    Assert.Throws("ArgumentOutOfRangeException", () => encoder.Read(data, 0, -1));
+    Assert.Equal(1, encoder.RemainingByteCount);
+    Assert.Equal("1a34", Utf8.GetString(data));
+    Assert.Equal(1, encoder.Read(data, 2, 2));
+    Assert.Equal("1ab4", Utf8.GetString(data));
+    encoder.Reset("中");
+    Assert.Equal(3, encoder.Read(data, 0, 4));
+    Assert.Equal("中4", Utf8.GetString(data));
+}
+
+[Test]
+void decoder_rejects_impossible_prefixes_without_waiting_for_flush() {
+    var decoder = new Utf8Decoder();
+    Assert.Throws("FormatException", () => decoder.Decode(Hex.Decode("80"), 0, 1));
+    Assert.Throws("FormatException", () => decoder.Decode(Hex.Decode("c0"), 0, 1));
+    Assert.Throws("FormatException", () => decoder.Decode(Hex.Decode("f5"), 0, 1));
+    Assert.Throws("FormatException", () => decoder.Decode(Hex.Decode("e080"), 0, 2));
+    Assert.Throws("FormatException", () => decoder.Decode(Hex.Decode("eda0"), 0, 2));
+    Assert.Throws("FormatException", () => decoder.Decode(Hex.Decode("f08f"), 0, 2));
+    Assert.Throws("FormatException", () => decoder.Decode(Hex.Decode("f490"), 0, 2));
+    Assert.Equal(0, decoder.PendingByteCount);
+}
+
+[Test]
+void decoder_can_retry_the_entire_failed_block_or_discard_the_prefix() {
+    var decoder = new Utf8Decoder();
+    byte[] bytes = Hex.Decode("41f09f9880ff");
+    Assert.Equal("A", decoder.Decode(bytes, 0, 2));
+    Assert.Throws("ArgumentNullException", () => decoder.Decode(null, 0, 0));
+    Assert.Throws("ArgumentOutOfRangeException", () => decoder.Decode(bytes, 2147483647, 1));
+    Assert.Throws("ArgumentOutOfRangeException", () => decoder.Decode(bytes, 0, -1));
+    Assert.Throws("FormatException", () => decoder.Decode(bytes, 2, 0, true));
+    Assert.Throws("FormatException", () => decoder.Decode(bytes, 2, 2, true));
+    Assert.Throws("FormatException", () => decoder.Decode(bytes, 0, 1));
+    Assert.Throws("FormatException", () => decoder.Decode(bytes, 2, 4));
+    Assert.Equal(1, decoder.PendingByteCount);
+    Assert.Equal("😀", decoder.Decode(bytes, 2, 3, true));
+    Assert.Equal("", decoder.Decode(bytes, 1, 3));
+    Assert.Equal(3, decoder.PendingByteCount);
+    decoder.Reset();
+    Assert.Equal(0, decoder.PendingByteCount);
+    Assert.Equal("A", decoder.Decode(bytes, 0, 1, true));
+}

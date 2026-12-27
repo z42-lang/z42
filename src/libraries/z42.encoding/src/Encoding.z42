@@ -5,10 +5,12 @@
 //! 文本编码可通过 `Encoding` 的工厂取得实例，也可直接调用各格式的静态方法。
 //!
 //! 格式错误统一抛 `Std.FormatException`。解码一律严格校验，不会静默替换成 U+FFFD。
+//! UTF-8 字节块可用 `Utf8Encoder` 分次写出、`Utf8Decoder` 增量解码。
+//! 使用流时也可直接用 `z42.io` 的 `StreamReader` 处理跨块字符。
 //!
 //! ## 不支持
 //!
-//! - 本包的转换接口要求完整的标量序列。跨块解码由 `z42.io` 的 `StreamReader` 处理。
+//! - 除 `Utf8Decoder` 外，文本解码接口要求完整的标量序列。
 //! - **没有宽松解码**：所有解码器遇到非法输入都抛异常，没有「替换成 U+FFFD 继续」的 overload。
 //! - 不提供 Latin-1 / ASCII / GBK 等编码。
 //! - 不自动写入或移除 BOM。可用 `GetPreamble()` 获取所选编码的 BOM。

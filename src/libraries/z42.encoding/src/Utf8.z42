@@ -2,6 +2,22 @@ namespace Std.Encoding;
 
 /// UTF-8 编解码：string 与 byte[] 双向转换，严格拒绝非法编码。
 public static class Utf8 {
+    /// 返回字符串的 UTF-8 字节数，不附加 BOM。
+    /// @throws ArgumentNullException 字符串为空引用。
+    public static int GetByteCount(string s) {
+        if (s == null) throw new ArgumentNullException("s");
+        return s.ByteLength;
+    }
+
+    /// 返回从 start 开始的 count 个 Unicode 标量所需的 UTF-8 字节数。
+    ///
+    /// 对含非 ASCII 的字符串，非空且非整串的区间会生成临时子串。
+    /// @throws ArgumentNullException 输入为空引用。
+    /// @throws ArgumentOutOfRangeException 字符区间越界。
+    public static int GetByteCount(string s, int start, int count) {
+        return Utf8._range(s, start, count, null, 0);
+    }
+
     /// 把字符串现有 UTF-8 存储复制到独立字节数组。
     public static byte[] GetBytes(string s) {
         int total = s.ByteLength;
@@ -10,10 +26,56 @@ public static class Utf8 {
         return result;
     }
 
+    /// 把整个字符串写到目标字节偏移，返回写入字节数。失败时目标保持不变。
+    /// @throws ArgumentNullException 输入或目标数组为空引用。
+    /// @throws ArgumentOutOfRangeException 偏移越界或目标空间不足。
+    public static int GetBytes(string s, byte[] destination, int offset) {
+        int count = Utf8.GetByteCount(s);
+        s.CopyUtf8To(0, destination, offset, count);
+        return count;
+    }
+
+    /// 把从 start 开始的 count 个 Unicode 标量写到目标字节偏移，返回写入字节数。
+    ///
+    /// 非 ASCII 字符串的非空局部区间会生成临时子串。顺序分块写出整串请用 Utf8Encoder。
+    /// @throws ArgumentNullException 输入或目标数组为空引用。
+    /// @throws ArgumentOutOfRangeException 源字符区间或目标字节区间越界，目标保持不变。
+    public static int GetBytes(string s, int start, int count, byte[] destination, int offset) {
+        if (destination == null) throw new ArgumentNullException("destination");
+        return Utf8._range(s, start, count, destination, offset);
+    }
+
+    // 计数和写入共用标量边界计算。纯 ASCII 时标量偏移就是字节偏移。
+    private static int _range(string s, int start, int count, byte[] destination, int offset) {
+        if (s == null) throw new ArgumentNullException("s");
+        int length = s.Length;
+        if (start < 0 || count < 0 || start > length - count) throw new ArgumentOutOfRangeException("start");
+        int begin = start;
+        int size = count;
+        if (count == length) {
+            size = s.ByteLength;
+        } else if (count > 0 && length != s.ByteLength) {
+            // 原生批量截取避免逐个标量调用 ByteAt。
+            s = s.Substring(start, count);
+            begin = 0;
+            size = s.ByteLength;
+        }
+        if (destination != null) s.CopyUtf8To(begin, destination, offset, size);
+        return size;
+    }
+
     /// 从字节数组的独立快照构造字符串；非法 UTF-8 抛 FormatException。
     public static string GetString(byte[] bytes) {
         int count = bytes.Length;
         if (count == 0) { return ""; }
         return String.FromUtf8(bytes, 0, count);
+    }
+
+    /// 严格解码从 offset 开始的 count 个字节。保留 BOM，忽略区间外的数据。
+    /// @throws ArgumentNullException 输入数组为空引用。
+    /// @throws ArgumentOutOfRangeException 字节区间越界。
+    /// @throws FormatException 区间内含非法或不完整的 UTF-8 序列。
+    public static string GetString(byte[] bytes, int offset, int count) {
+        return String.FromUtf8(bytes, offset, count);
     }
 }
