@@ -557,6 +557,8 @@ pub struct Heap {
     /// interrupt a running collect"). Initialized from the caller-supplied
     /// `GcConfig`; the facade resolves `Z42_GC_MODE`.
     mode: std::sync::atomic::AtomicU8,
+    /// STW writes bypass the generational barrier. Rescan old owners on the next minor pause.
+    rebuild_remembered: std::sync::atomic::AtomicBool,
     /// The heap: one variable-length GC block region holding every managed value — objects
     /// (`Value::Object` / `Value::BoxedStruct`, object model R6), arrays (`Value::Array`, R9),
     /// strings and closures, each one block (16 B header + payload). Constructed with
