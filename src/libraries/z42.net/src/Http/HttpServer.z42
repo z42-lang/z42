@@ -227,7 +227,7 @@ public class HttpServer : IDisposable {
                 this._closeConnections(false);
                 return;
             }
-            Task.Delay(5).Wait();
+            Task.Sleep(5);
         }
     }
 

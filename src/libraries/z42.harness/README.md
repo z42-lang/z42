@@ -122,5 +122,4 @@ xtask test stdlib --jobs 0 mylib    # 并行：0 = available_parallelism；N>1 �
 
 ## 待办
 - criterion-style baseline diff
-- 类型敏感的泛型 `Assert.Throws<E>(Action)`
-- 异步测试 / 参数化测试（待 async/await、collection literals）
+- 参数化测试（待 collection literals）

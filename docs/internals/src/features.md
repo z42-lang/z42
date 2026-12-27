@@ -219,12 +219,12 @@ record 位置解构、属性模式、嵌套、裸绑定、`if` 守卫，外加 o
 
 ### OS 线程、无染色并发与结构化作用域
 
-核心并发与同步原语（`Task` / `Task<T>` / `TaskScope` / `TaskPromise*` / `Cancellation*` / `Channel<T>` / `Mutex<T>` / `RwLock<T>` / `Semaphore` / `Atomic*` / `Interlocked` / `Selector` / `Thread`）物理归属 `z42.core`（命名空间 `Std.Threading`），随隐式 prelude 自动加载；高阶工具（`Timer` / `PeriodicTimer` / `StateMachine<TState, TEvent>` / `Once` / `CountdownEvent` / `Barrier` / `Parallel`）位于 `z42.threading`。
+核心并发与同步原语（`Task` / `Task<T>` / `TaskScope` / `TaskPromise*` / `Cancellation*` / `Channel<T>` / `Mutex<T>` / `RwLock<T>` / `Semaphore` / `Atomic*` / `Interlocked` / `Selector` / `Thread`）物理归属 `z42.core`（命名空间 `Std.Threading`），随隐式 prelude 自动加载；高阶工具（`Timer` / `PeriodicTimer` / `AsyncLazy<T>` / `Watch<T>` / `StateMachine<TState, TEvent>` / `Once` / `CountdownEvent` / `Barrier` / `Parallel`）位于 `z42.threading`。
 
 **为什么临界区不做成关键字**：`Mutex<T>.Lock(body)` 用闭包表达同一件事，零新语法。
 `lock` 关键字还会诱导「锁住任意对象」这种 C# 式反模式——`Mutex<T>` 把锁和它保护的数据绑在一起。
 
-函数采用零签名染色模型：声明签名不写 `async` 修饰符，顺序调用也不写 `await`；编译器通过全程序与跨包调用图不动点推导 `MaySuspend`（覆盖方法、自由函数、局部函数、计算属性、索引器、运算符、用户转换、`impl` 与 `[Forward]`），并在包编译 IR 层按负向极性导出静态非挂起证明（仅对含潜在动态挂起点的具体体标记 `$MaySuspendIr`，纯非挂起函数零额外字节）供跨包逃逸分析与循环分配复用消费。所有调用共享同一物理调用约定（`0=ok / 1=throw / 2=suspend`），真正挂起时才在调用点按需捕获 `Continuation`（Interp 与 Cranelift JIT 原生 `resume_entry` 跳转表均支持直接恢复）。调用点 `async` 派生一等 `Task` / `Task<T>` 并发句柄（配合 `Task : IDisposable` 的 `using var t = async ...` 实现词法取消收尾，动态批量任务池使用 `Task.Scope()` + `scope.Spawn`），`await` 专用于解包单一 `Task` / `Task<T>`，禁挂起边界由构造器/初始化器护栏与 `[NoSuspend]`（含委托及值协议接口契约）静态+动态双重守护。运行时由 M:N Work-Stealing `WorkerPool`、弹性阻塞池与跨平台 PAL `IoReactor`（`epoll` / `kqueue` / `IOCP`）驱动，`z42.core`（`File` / `Console`）、`z42.io` 流与 `z42.net` 全系网络 I/O 均已接入非阻塞模型。
+函数采用零签名染色模型：声明签名不写 `async` 修饰符，顺序调用也不写 `await`；编译器通过全程序与跨包调用图不动点推导 `MaySuspend`（覆盖方法、自由函数、局部函数、计算属性、索引器、运算符、用户转换、`impl` 与 `[Forward]`），并在包编译 IR 层按负向极性导出静态非挂起证明（仅对含潜在动态挂起点的具体体标记 `$MaySuspendIr`，纯非挂起函数零额外字节）供跨包逃逸分析与循环分配复用消费。所有调用共享同一物理调用约定（`0=ok / 1=throw / 2=suspend`），真正挂起时才在调用点按需捕获 `Continuation`（Interp 扁平 `BcOp` 块内直跳与 Cranelift JIT 原生 `resume_entry` 跳转表均支持直接恢复，覆盖 `sret` 与 `catch_block` 异常恢复）。调用点 `async` 派生一等 `Task` / `Task<T>` 并发句柄（配合 `Task : IDisposable` 的 `using var t = async ...` 实现词法取消收尾，动态批量任务池使用 `Task.Scope()` + `scope.Spawn`），`await` 专用于解包单一 `Task` / `Task<T>`，禁挂起边界由构造器/初始化器护栏与 `[NoSuspend]`（含委托及值协议接口契约）静态+动态双重守护。运行时由 M:N Work-Stealing `WorkerPool`、弹性阻塞池与跨平台 PAL `IoReactor`（`epoll` / `kqueue` / `WSAPoll`）驱动，`z42.net` 全系网络 I/O 走非阻塞事件循环，`z42.core`（`File` / `Console`）与 `z42.io` 阻塞 I/O 通过 `NativeParkGuard` + 饥饿补偿线程避免拖死工作池。
 
 ⚠️ 线程与任务间**共享 GC 堆与静态字段**，**数据竞争由程序员负责**。「类型系统防竞争」不是当前状态。
 

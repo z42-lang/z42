@@ -275,6 +275,8 @@ void test_https_websocket_upgrade_and_wss_full_duplex_fragmentation() {
 
     using var http = new HttpClient();
     http.AddRootCertificatesPem(testCertPem());
+    // 追加注册不应覆盖已有自定义根证书。
+    http.AddRootCertificateDer(Utf8.GetBytes(testCertPem()));
     Assert.Equal("plain-https-endpoint", http.Get("https://127.0.0.1:" + Int32.ToString(port) + "/health").BodyAsString());
 
     using var wsClient = new WebSocketClient();
