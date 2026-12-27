@@ -16,7 +16,7 @@ use crate::ir::Function;
 /// function bodies on demand within one `.zpkg` inner module.
 #[derive(Debug)]
 pub struct LazyMemberBodies {
-    pool: Arc<[Box<str>]>,
+    pool: Arc<LazyStrings>,
     func_sec: Box<[u8]>,
     ranges: Box<[(u32, u32)]>,
     local_func_names: Box<[Arc<str>]>,
@@ -25,7 +25,7 @@ pub struct LazyMemberBodies {
 
 impl LazyMemberBodies {
     pub(super) fn from_member(
-        pool: Arc<[Box<str>]>,
+        pool: Arc<LazyStrings>,
         func_sec: &[u8],
         signatures: &[FuncSig],
         classes: &[ClassDesc],
@@ -64,7 +64,7 @@ impl LazyMemberBodies {
     /// True if `needle` is present in this member's `STRS` string pool.
     #[inline]
     pub fn contains_string(&self, needle: &str) -> bool {
-        self.pool.iter().any(|s| &**s == needle)
+        self.pool.contains(needle)
     }
 
     /// Decode function `slot` and materialize a prepared [`Function`] by
@@ -85,7 +85,6 @@ impl LazyMemberBodies {
         let mut raw_exc = Vec::new();
         let body = decode_func_entry(
             &mut c,
-            &self.pool,
             &mut shared_pool,
             &mut id_map,
             &mut local_strings,

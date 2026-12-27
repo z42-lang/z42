@@ -68,15 +68,15 @@ impl LocalStringPool {
     }
 
     #[inline]
-    pub(super) fn intern(&mut self, global_idx: u32, pool: &[impl AsRef<str>]) -> u32 {
+    pub(super) fn intern(&mut self, global_idx: u32, pool: &(impl StringLookup + ?Sized)) -> u32 {
         if self.passthrough {
             return global_idx;
         }
         *self.seen.entry(global_idx).or_insert_with(|| {
             let local_idx = self.strings.len() as u32;
             self.strings.push(
-                pool.get(global_idx as usize)
-                    .map(|s| s.as_ref().to_owned())
+                pool.lookup(global_idx as usize)
+                    .map(str::to_owned)
                     .unwrap_or_default(),
             );
             local_idx
@@ -160,8 +160,8 @@ pub(super) fn assemble_function(
 pub(super) const IMPORT_BASE_TOKEN: u32 = 0x8000_0000;
 pub(super) const UNRESOLVED_TOKEN:  u32 = 0xFFFF_FFFF;
 
-pub(super) struct IdMap<'a, P> {
-    pool: &'a [P],
+pub(super) struct IdMap<'a, P: ?Sized> {
+    pool: &'a P,
     local_funcs: &'a [FuncSig],
     local_classes: &'a [ClassDesc],
     local_func_arcs: Vec<Option<std::sync::Arc<str>>>,
@@ -170,7 +170,7 @@ pub(super) struct IdMap<'a, P> {
     pre_class_arcs: &'a [std::sync::Arc<str>],
 }
 
-impl<'a, P: AsRef<str>> IdMap<'a, P> {
+impl<'a, P: AsRef<str>> IdMap<'a, [P]> {
     #[inline]
     pub(super) fn for_v1(
         pool: &'a [P],
@@ -187,10 +187,12 @@ impl<'a, P: AsRef<str>> IdMap<'a, P> {
             pre_class_arcs: &[],
         }
     }
+}
 
+impl<'a> IdMap<'a, LazyStrings> {
     #[inline]
     pub(super) fn for_lazy(
-        pool: &'a [P],
+        pool: &'a LazyStrings,
         pre_func_arcs: &'a [std::sync::Arc<str>],
         pre_class_arcs: &'a [std::sync::Arc<str>],
     ) -> Self {
@@ -203,6 +205,12 @@ impl<'a, P: AsRef<str>> IdMap<'a, P> {
             pre_func_arcs,
             pre_class_arcs,
         }
+    }
+}
+
+impl<'a, P: StringLookup + ?Sized> IdMap<'a, P> {
+    pub(super) fn pool(&self) -> &'a P {
+        self.pool
     }
 
     #[inline]
@@ -284,9 +292,8 @@ impl<'a, P: AsRef<str>> IdMap<'a, P> {
 
 pub(super) fn decode_func_entry(
     c: &mut Cursor<'_>,
-    pool: &[impl AsRef<str>],
     shared_pool: &mut SharedStrPool,
-    id_map: &mut IdMap<'_, impl AsRef<str>>,
+    id_map: &mut IdMap<'_, impl StringLookup + ?Sized>,
     local_strings: &mut LocalStringPool,
     block_lens: &mut Vec<usize>,
     raw_exc: &mut Vec<(u16, u16, u16, u32, u16)>,
@@ -337,7 +344,7 @@ pub(super) fn decode_func_entry(
             bail!("invalid block length range {start}..{end} (instr_len {instr_len})");
         }
         let (instrs, term, target, blk_max_reg) =
-            decode_block(&instr_bytes[start..end], block_count, wide_regs, wide_blocks, pool, shared_pool, id_map, local_strings)?;
+            decode_block(&instr_bytes[start..end], block_count, wide_regs, wide_blocks, shared_pool, id_map, local_strings)?;
         if blk_max_reg > max_written_reg {
             max_written_reg = blk_max_reg;
         }
@@ -367,7 +374,7 @@ pub(super) fn decode_func_entry(
             let catch_type = if ct_raw == 0 {
                 None
             } else {
-                pool.get((ct_raw - 1) as usize).map(|s| s.as_ref().to_owned())
+                id_map.pool().lookup((ct_raw - 1) as usize).map(str::to_owned)
             };
             ExceptionEntry { try_start, try_end, catch_label, catch_type, catch_reg: cr as u32 }
         }).collect()
@@ -378,9 +385,8 @@ pub(super) fn decode_func_entry(
 
 pub(super) fn read_func(
     sec: &[u8],
-    pool: &[impl AsRef<str>],
     shared_pool: &mut SharedStrPool,
-    id_map: &mut IdMap<'_, impl AsRef<str>>,
+    id_map: &mut IdMap<'_, impl StringLookup + ?Sized>,
     local_strings: &mut LocalStringPool,
 ) -> Result<Vec<FuncBody>> {
     let mut c = Cursor::new(sec);
@@ -391,7 +397,7 @@ pub(super) fn read_func(
 
     for _ in 0..func_count {
         bodies.push(decode_func_entry(
-            &mut c, pool, shared_pool, id_map, local_strings, &mut block_lens, &mut raw_exc,
+            &mut c, shared_pool, id_map, local_strings, &mut block_lens, &mut raw_exc,
         )?);
     }
     Ok(bodies)

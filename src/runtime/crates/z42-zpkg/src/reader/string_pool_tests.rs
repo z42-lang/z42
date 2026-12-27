@@ -1,6 +1,26 @@
 use super::*;
 
 #[test]
+fn lazy_strings_preserve_entry_boundaries_and_indices() {
+    let entries = ["", "Demo.字段", "β", "", "β", "a\0b", ""];
+    let pool = LazyStrings::new(&entries);
+    assert_eq!(pool.len(), entries.len());
+    for (index, text) in entries.iter().enumerate() {
+        assert_eq!(pool.lookup(index), Some(*text));
+        assert!(pool.contains(text));
+    }
+    assert!(!pool.contains("字段"));
+    assert!(!pool.contains("Demo.字段β"));
+    assert_eq!(pool.lookup(pool.len()), None);
+    assert_eq!(pool.lookup(usize::MAX), None);
+
+    let empty = LazyStrings::new(&[] as &[&str]);
+    assert_eq!(empty.len(), 0);
+    assert!(!empty.contains(""));
+    assert_eq!(empty.lookup(0), None);
+}
+
+#[test]
 fn only_lazy_bodies_above_the_dense_budget_switch_to_sparse_storage() {
     let limit = MAX_DENSE_BODY_SLOTS;
     assert!(matches!(SharedStrPool::for_body(limit).cache, StringCache::Dense(_)));
@@ -14,6 +34,7 @@ fn sparse_body_cache_only_interns_referenced_indices() {
     let mut pool = vec![""; MAX_DENSE_BODY_SLOTS + 1];
     let last = (pool.len() - 1) as u32;
     pool[last as usize] = "Demo.字段";
+    let pool = LazyStrings::new(&pool);
     let mut cache = SharedStrPool::for_body(pool.len());
     let StringCache::Sparse(slots) = &cache.cache else { panic!("expected sparse body cache") };
     assert_eq!(slots.capacity(), 0);
@@ -30,6 +51,7 @@ fn dense_and_sparse_caches_preserve_import_diagnostics_and_identity() {
     for len in [1, MAX_DENSE_BODY_SLOTS + 1] {
         let mut pool = vec![""; len];
         pool[0] = "Demo.Remote";
+        let pool = LazyStrings::new(&pool);
         let mut ids = IdMap::for_lazy(&pool, &[], &[]);
         let mut cache = SharedStrPool::for_body(pool.len());
         let method = ids.resolve_method(IMPORT_BASE_TOKEN, &mut cache).unwrap();
