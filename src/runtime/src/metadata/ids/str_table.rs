@@ -44,20 +44,27 @@ use crate::metadata::Module;
 use crate::metadata::ids::seg_vec::SegVec;
 use crate::object::Str;
 use crate::zpkg::image::ModuleData;
+use crate::zpkg::reader::LazyStrings;
+
+/// Each variant keeps its text on the heap, stable even when the owners vector grows.
+enum LiteralPool {
+    Image(Arc<ModuleData>),
+    Packed(Arc<LazyStrings>),
+    Owned(Vec<String>),
+}
 
 /// One string id.
 struct StrSlot {
-    /// Non-owning UTF-8 slice into a pool kept alive by `StrTable::retained_modules` or
-    /// `StrTable::owned_pools`. `None` for entry-module ids (read from `StrTable::entry`)
-    /// and for reserved ids.
+    /// Non-owning UTF-8 slice kept alive by `StrTable::pools`. `None` for entry-module
+    /// ids (read from `StrTable::entry`) and for reserved ids.
     text_ptr: Option<NonNull<u8>>,
     text_len: usize,
     /// The interned GC string, set by the first execution.
     gc: OnceLock<Str>,
 }
 
-// SAFETY: `text_ptr` points to immutable UTF-8 bytes owned by `StrTable::retained_modules` or
-// `StrTable::owned_pools`, which outlive `StrTable::slots` (declared after `slots`).
+// SAFETY: `text_ptr` points to immutable UTF-8 bytes owned by `StrTable::pools`,
+// which outlives `StrTable::slots` (declared after `slots`).
 unsafe impl Send for StrSlot {}
 unsafe impl Sync for StrSlot {}
 
@@ -80,13 +87,8 @@ pub struct StrTable {
     /// Every interned string, in publication order — the table's GC roots. Also the
     /// lock under which a slot's `gc` is decided.
     roots: Mutex<Vec<Str>>,
-    /// Shared package images whose `string_pool` slices are borrowed by `slots`.
-    /// Declared after `slots` so `slots` drops first.
-    retained_modules: Mutex<Vec<Arc<ModuleData>>>,
-    /// Owned string pools appended via [`Self::append`] (tests / detached pools).
-    /// Declared after `slots` so `slots` drops first.
-    #[cfg(test)]
-    owned_pools: Mutex<Vec<Box<[String]>>>,
+    /// Append-only owners of published slices. Declared after `slots` so slots drop first.
+    pools: Mutex<Vec<LiteralPool>>,
 }
 
 impl StrTable {
@@ -101,9 +103,7 @@ impl StrTable {
             slots,
             entry,
             roots: Mutex::new(Vec::new()),
-            retained_modules: Mutex::new(Vec::new()),
-            #[cfg(test)]
-            owned_pools: Mutex::new(Vec::new()),
+            pools: Mutex::new(Vec::new()),
         }
     }
 
@@ -136,45 +136,53 @@ impl StrTable {
         }
     }
 
-    /// Append a shared package's string pool without cloning any `String`. Returns the id of
-    /// its first entry (the `str_base` offset for the package's functions).
-    pub(crate) fn append_module(&self, data: Arc<ModuleData>) -> Option<u32> {
-        let count = data.string_pool.len();
-        if count == 0 {
+    /// Return the package's `str_base`. Only a shared image needs the whole module
+    /// to keep its literals alive. A unique module can release its classes and index.
+    pub(crate) fn append_module(&self, data: Arc<ModuleData>, packed: Option<&Arc<LazyStrings>>) -> Option<u32> {
+        if data.string_pool.is_empty() {
             return u32::try_from(self.slots.len()).ok();
         }
-        let mut retained = self.retained_modules.lock();
-        retained.push(data);
-        let pool = &retained.last()?.string_pool;
-        let mut iter = pool.iter();
-        let first = self.slots.extend_with(count, |_| {
-            match iter.next() {
-                Some(s) => StrSlot::from_slice(s.as_str()),
-                None => StrSlot::entry_or_reserved(),
+        let pool = match Arc::try_unwrap(data) {
+            Err(image) => LiteralPool::Image(image),
+            Ok(data) => {
+                // Module literals are editable before registration. The original STRS
+                // table is interchangeable only if every index still names the same text.
+                match packed {
+                    Some(pool) if pool.iter().eq(data.string_pool.iter().map(String::as_str)) => {
+                        LiteralPool::Packed(Arc::clone(pool))
+                    }
+                    _ => LiteralPool::Owned(data.string_pool),
+                }
             }
-        })?;
+        };
+        self.append_pool(pool)
+    }
+
+    fn append_pool(&self, pool: LiteralPool) -> Option<u32> {
+        fn publish<'a>(slots: &SegVec<StrSlot>, mut entries: impl ExactSizeIterator<Item = &'a str>) -> Option<usize> {
+            slots.extend_with(entries.len(), |_| {
+                entries.next().map_or_else(StrSlot::entry_or_reserved, StrSlot::from_slice)
+            })
+        }
+
+        let mut pools = self.pools.lock();
+        pools.push(pool);
+        let first = match pools.last()? {
+            LiteralPool::Image(image) => publish(&self.slots, image.string_pool.iter().map(String::as_str)),
+            LiteralPool::Packed(strings) => publish(&self.slots, strings.iter()),
+            LiteralPool::Owned(strings) => publish(&self.slots, strings.iter().map(String::as_str)),
+        };
+        let Some(first) = first else {
+            // extend_with failed before publishing any slots.
+            pools.pop();
+            return None;
+        };
         u32::try_from(first).ok()
     }
 
-    /// Append an owned string pool; returns the id of its first entry. `None` when the id
-    /// space is full.
     #[cfg(test)]
     pub(crate) fn append(&self, pool: Vec<String>) -> Option<u32> {
-        let count = pool.len();
-        if count == 0 {
-            return u32::try_from(self.slots.len()).ok();
-        }
-        let mut owned = self.owned_pools.lock();
-        owned.push(pool.into_boxed_slice());
-        let slice = owned.last()?;
-        let mut iter = slice.iter();
-        let first = self.slots.extend_with(count, |_| {
-            match iter.next() {
-                Some(s) => StrSlot::from_slice(s.as_str()),
-                None => StrSlot::entry_or_reserved(),
-            }
-        })?;
-        u32::try_from(first).ok()
+        self.append_pool(LiteralPool::Owned(pool))
     }
 
     /// The text of `id`, or `None` for an unknown or reserved id.

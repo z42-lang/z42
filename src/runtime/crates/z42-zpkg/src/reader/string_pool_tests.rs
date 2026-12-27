@@ -5,6 +5,7 @@ fn lazy_strings_preserve_entry_boundaries_and_indices() {
     let entries = ["", "Demo.字段", "β", "", "β", "a\0b", ""];
     let pool = LazyStrings::new(&entries);
     assert_eq!(pool.len(), entries.len());
+    assert!(pool.iter().eq(entries));
     for (index, text) in entries.iter().enumerate() {
         assert_eq!(pool.lookup(index), Some(*text));
         assert!(pool.contains(text));

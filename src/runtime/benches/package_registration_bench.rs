@@ -1,7 +1,7 @@
 //! Registration of decoded packages and symbol checks after an initializer failure.
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
 use std::{hint::black_box, pin::Pin, sync::Arc};
-use z42::loader::DecodedProgram;
+use z42::loader::{decode_program_bytes, DecodedProgram};
 use z42::metadata::Module;
 use z42::object::{
     tokens::{alloc_type_id_block, TypeId},
@@ -67,6 +67,47 @@ fn context() -> Pin<Box<VmContext>> {
     vm
 }
 
+#[cfg(feature = "dhat-heap")]
+#[global_allocator]
+static ALLOC: dhat::Alloc = dhat::Alloc;
+
+fn bench_packed(c: &mut Criterion) {
+    // Load the input once, outside all measurements.
+    let external = std::env::var_os("Z42_BENCH_PACKAGE").map(|path| std::fs::read(path).unwrap());
+    let bytes = external.as_deref().unwrap_or(include_bytes!(
+        "../../compiler/z42.package/tests/fixtures/zpkg-format/packed-multi-module/source.zpkg"
+    ));
+    let decode = || decode_program_bytes(black_box(bytes)).unwrap();
+    let register = |vm: &VmContext, input| vm.loader().register_eager_program(input).unwrap();
+    register(&context(), decode());
+
+    #[cfg(feature = "dhat-heap")]
+    {
+        let vm = context();
+        let _profiler = dhat::Profiler::builder().testing().build();
+        register(&vm, decode());
+        let stats = dhat::HeapStats::get();
+        println!("packed dependency retained {} bytes in {} blocks", stats.curr_bytes, stats.curr_blocks);
+    }
+
+    let mut group = c.benchmark_group("package_registration");
+    group.bench_function("packed_register", |b| {
+        b.iter_batched_ref(
+            || (context(), Some(decode())),
+            |(vm, input)| register(vm, input.take().unwrap()),
+            BatchSize::PerIteration,
+        );
+    });
+    group.bench_function("packed_load", |b| {
+        b.iter_batched_ref(context, |vm| register(vm, decode()), BatchSize::PerIteration);
+    });
+    group.bench_function("packed_load_and_drop", |b| {
+        // Move the VM into the timed closure to include all deferred destruction.
+        b.iter_batched(context, |vm| register(&vm, decode()), BatchSize::PerIteration);
+    });
+    group.finish();
+}
+
 fn bench_registration(c: &mut Criterion) {
     let mut group = c.benchmark_group("package_registration");
     for (case, init, repeat) in [
@@ -117,5 +158,5 @@ fn bench_registration(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_registration);
+criterion_group!(benches, bench_registration, bench_packed);
 criterion_main!(benches);

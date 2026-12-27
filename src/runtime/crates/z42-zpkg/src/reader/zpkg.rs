@@ -94,7 +94,9 @@ impl<'a> ZpkgReader<'a> {
     /// Decode inner module metadata from a packed package while deferring
     /// per-function bytecode body decoding to [`LazyMemberBodies`].
     /// Returns `(members, shared_string_pool)` where every lazily decoded
-    /// `ConstStr` indexes directly into `shared_string_pool`.
+    /// `ConstStr` indexes directly into `shared_string_pool`. Read other sections
+    /// first to reuse STRS. This step transfers its owned strings to the caller
+    /// and a subsequent lookup will rebuild the cache from the original bytes.
     pub fn modules_lazy(
         &mut self,
     ) -> Result<(Vec<(Module, String, std::sync::Arc<LazyMemberBodies>)>, Vec<String>)> {
@@ -116,7 +118,7 @@ impl<'a> ZpkgReader<'a> {
             .ok_or_else(|| anyhow::anyhow!("packed zpkg missing MODS section"))?;
         let pool = self.pool()?;
         let members = read_mods_section_lazy(mods, pool, sigs)?;
-        let shared_strings = pool.iter().map(|s| s.as_ref().to_owned()).collect();
+        let shared_strings = self.pool.take().unwrap_or_default().into_iter().map(Cow::into_owned).collect();
         Ok((members, shared_strings))
     }
 }

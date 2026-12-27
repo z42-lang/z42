@@ -14,7 +14,7 @@ z42 VM 内部模块的微基准。用 [criterion](https://bheisler.github.io/cri
 | `gc_cycle_bench.rs` | GC 环回收、根标记和 STW 软引用复活，覆盖大量独立目标、长链与宽对象图 |
 | `gc_handles_bench.rs` | 稀疏和密集强句柄的根枚举与分代 minor 回收，以及强弱句柄分配和释放 |
 | `gc_soft_cap_bench.rs` | 批量分配后的 full GC 停顿及软上限下的堆占用 |
-| `package_registration_bench.rs` | 入口符号登记、已解码依赖包首次与重复登记、初始化失败后访问无关符号的屏障开销 |
+| `package_registration_bench.rs` | 入口符号登记、依赖包首次与重复登记、打包依赖的解码和登记、初始化失败后访问无关符号的屏障开销 |
 
 ## 运行
 
@@ -23,6 +23,16 @@ xtask bench vm                       # Cargo 清单声明的 Criterion targets
 xtask bench vm --quick               # 快速模式
 xtask bench vm --base <base-tree>     # 同 runner 的 base/head 对比
 xtask check bench-vm                 # 用小型 Cargo 夹具验证构建、参数和退出码传播
+```
+
+### 打包依赖
+
+`packed_register` 只计已解码依赖的注册时间，`packed_load` 包含解码和注册，`packed_load_and_drop` 还包括销毁 VM 的时间。三者都排除输入文件读取和 VM 创建。默认使用多模块夹具，也可将 `Z42_BENCH_PACKAGE` 设为本地 `.zpkg` 路径。对比时两侧使用同一份输入。
+
+在 `src/runtime` 下执行以下命令，单独测量从解码开始到注册完成时仍存活的堆分配，统计时 VM 仍然存活。计时实验关闭 `dhat-heap`。
+
+```bash
+cargo bench -p z42 --features dhat-heap --bench package_registration_bench -- packed --test
 ```
 
 ## 结果位置

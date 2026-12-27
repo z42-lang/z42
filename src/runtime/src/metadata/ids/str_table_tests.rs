@@ -69,6 +69,29 @@ fn appended_pools_number_after_the_entry_pool_and_ids_are_never_reused() {
 }
 
 #[test]
+fn appending_a_unique_module_keeps_only_its_literal_buffers() {
+    let table = StrTable::new(None);
+    let data = Arc::new(ModuleData {
+        name: "Unique".into(),
+        string_pool: vec!["α".into(), String::new(), "α".into()],
+        classes: vec![],
+        func_index: Default::default(),
+    });
+    let module = Arc::downgrade(&data);
+    let first = data.string_pool[0].as_ptr();
+    assert_eq!(table.append_module(data, None), Some(0));
+    assert!(module.upgrade().is_none());
+    let retained = table.text(0).unwrap();
+    for _ in 0..64 {
+        table.append(vec!["next".into()]).unwrap();
+    }
+    assert_eq!(retained.as_ptr(), first);
+    assert_eq!(retained, "α");
+    assert_eq!(table.text(1), Some(""));
+    assert_eq!(table.text(2), Some("α"));
+}
+
+#[test]
 fn reserved_ids_resolve_to_nothing() {
     let t = StrTable::new(None);
     t.reserve(3);

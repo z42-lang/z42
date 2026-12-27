@@ -7,6 +7,21 @@ const PACKED_TWO_MODULES: &[u8] = include_bytes!(
 );
 
 #[test]
+fn lazy_loading_transfers_joined_strings_and_keeps_the_reader_reusable() {
+    let mut reader = ZpkgReader::new(PACKED_TWO_MODULES).unwrap();
+    let (index, buffer) = reader.pool().unwrap().iter().enumerate().find_map(|(i, text)| {
+        match text {
+            std::borrow::Cow::Owned(s) => Some((i, s.as_ptr())),
+            _ => None,
+        }
+    }).unwrap();
+    let (_, mut literals) = reader.modules_lazy().unwrap();
+    assert_eq!(literals[index].as_ptr(), buffer);
+    let original = std::mem::take(&mut literals[index]);
+    assert_eq!(reader.pool().unwrap()[index], original);
+}
+
+#[test]
 fn lazy_members_share_strings_after_the_reader_and_input_are_dropped() {
     let (members, mut literals) = {
         let bytes = PACKED_TWO_MODULES.to_vec();

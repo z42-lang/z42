@@ -450,9 +450,13 @@ impl LazyLoader {
     /// answer. Returns `false` when the name was already present (first-wins).
     pub fn insert_function(&mut self, name: String, f: Arc<Function>) -> bool {
         debug_assert_eq!(name, f.name, "a function registers under its own name");
+        self.register_function(&f)
+    }
+
+    fn register_function(&mut self, f: &Arc<Function>) -> bool {
         // First-wins is the table's: it assigns the function its `FnId`, or refuses a
         // taken name (lock order: loader write lock → table name lock).
-        if self.funcs.register_lazy(&f).is_none() {
+        if self.funcs.register_lazy(f).is_none() {
             return false;
         }
         crate::metadata::dispatch::note_fn_registration();

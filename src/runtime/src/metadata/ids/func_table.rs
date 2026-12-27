@@ -161,16 +161,16 @@ impl FuncTable {
     /// stays unregistered). Sets `f.id` before the slot is published.
     pub fn register_lazy(&self, f: &Arc<Function>) -> Option<FnId> {
         let mut names = self.by_name.write();
-        if names.contains_key(f.name.as_str()) {
+        let std::collections::hash_map::Entry::Vacant(entry) = names.entry(f.name.as_str().into()) else {
             return None;
-        }
+        };
         let pushed = self.slots.push_with(|i| {
             f.id.set(FnId(i as u32));
             FnSlot { func: AtomicPtr::new(Arc::as_ptr(f) as *mut Function), own: Some(Arc::clone(f)) }
         });
         let Some(idx) = pushed else { panic!("FuncTable: FnId space exhausted") };
         let id = FnId(idx as u32);
-        names.insert(f.name.as_str().into(), id);
+        entry.insert(id);
         Some(id)
     }
 
