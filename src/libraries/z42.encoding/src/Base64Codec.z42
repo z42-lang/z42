@@ -1,0 +1,64 @@
+namespace Std.Encoding;
+
+// 两种字母表共用位转换。调用方先校验输入和目标区间，解码长度不含填充。
+internal static class Base64Codec {
+    internal static void Encode(byte[] bytes, byte[] destination, int offset, byte[] alpha, bool padded) {
+        int srcI = 0;
+        int dstI = offset;
+        // 完整 3-byte 块
+        while (srcI + 3 <= bytes.Length) {
+            int b0 = (int)bytes[srcI];
+            int b1 = (int)bytes[srcI + 1];
+            int b2 = (int)bytes[srcI + 2];
+            int triple = (b0 << 16) | (b1 << 8) | b2;
+            destination[dstI]     = alpha[(triple >> 18) & 0x3F];
+            destination[dstI + 1] = alpha[(triple >> 12) & 0x3F];
+            destination[dstI + 2] = alpha[(triple >> 6) & 0x3F];
+            destination[dstI + 3] = alpha[triple & 0x3F];
+            srcI = srcI + 3;
+            dstI = dstI + 4;
+        }
+        // 尾部 padding
+        int rem = bytes.Length - srcI;
+        if (rem == 1) {
+            int b0 = (int)bytes[srcI];
+            destination[dstI]     = alpha[(b0 >> 2) & 0x3F];
+            destination[dstI + 1] = alpha[(b0 << 4) & 0x3F];
+            if (padded) {
+                destination[dstI + 2] = (byte)'=';
+                destination[dstI + 3] = (byte)'=';
+            }
+        } else if (rem == 2) {
+            int b0 = (int)bytes[srcI];
+            int b1 = (int)bytes[srcI + 1];
+            destination[dstI]     = alpha[(b0 >> 2) & 0x3F];
+            destination[dstI + 1] = alpha[((b0 << 4) | (b1 >> 4)) & 0x3F];
+            destination[dstI + 2] = alpha[(b1 << 2) & 0x3F];
+            if (padded) destination[dstI + 3] = (byte)'=';
+        }
+    }
+
+    internal static void Decode(string s, byte[] destination, int offset, int count, byte[] digits) {
+        int i = 0;
+        int end = offset + count;
+        while (offset <= end - 3) {
+            int a = (int)digits[(int)s.CharAt(i)];
+            int b = (int)digits[(int)s.CharAt(i + 1)];
+            int c = (int)digits[(int)s.CharAt(i + 2)];
+            int d = (int)digits[(int)s.CharAt(i + 3)];
+            destination[offset] = (byte)((a << 2) | (b >> 4));
+            destination[offset + 1] = (byte)(((b & 15) << 4) | (c >> 2));
+            destination[offset + 2] = (byte)(((c & 3) << 6) | d);
+            offset += 3;
+            i += 4;
+        }
+        if (offset == end) return;
+        int a = (int)digits[(int)s.CharAt(i)];
+        int b = (int)digits[(int)s.CharAt(i + 1)];
+        destination[offset] = (byte)((a << 2) | (b >> 4));
+        if (end - offset == 2) {
+            int c = (int)digits[(int)s.CharAt(i + 2)];
+            destination[offset + 1] = (byte)(((b & 15) << 4) | (c >> 2));
+        }
+    }
+}

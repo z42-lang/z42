@@ -19,7 +19,8 @@
 |------|------|
 | `src/Hex.z42` | `Std.Encoding.Hex` — Encode / EncodeUpper / Decode |
 | `src/Base64.z42` | `Std.Encoding.Base64` — RFC 4648 §4 标准 Base64（含 `=` padding） |
-| `src/AsciiDecoder.z42` | Hex 和 Base64 共用的解码表构造与字符校验 |
+| `src/AsciiDecoder.z42` | Hex、Base64 和 Base64Url 共用的解码表构造与字符校验 |
+| `src/Base64Codec.z42` | Base64 和 Base64Url 共用的位转换和尾部处理 |
 | `src/Base64Url.z42` | `Std.Encoding.Base64Url` — RFC 4648 §5 URL-safe Base64 |
 | `src/Base32.z42` / `src/Base32Hex.z42` / `src/Base32Crockford.z42` | Base32 三个字母表变体（RFC 4648 标准 / Extended Hex / Crockford） |
 | `src/Utf8.z42` | `Std.Encoding.Utf8` — GetBytes / GetString，复用 String.CopyUtf8To / FromUtf8，严格校验 UTF-8 |
@@ -33,14 +34,18 @@
 使用 `Encoding.GetByteCount` 计算目标空间，用 `GetBytes(s, destination, offset)` 写入已有数组。
 目标区间和异常行为由 `tests/encoding_destination.z42` 覆盖。
 
-`Hex` 和 `Base64` 用 `GetEncodedLength(input.Length)` 计算编码所需的字节数。
+`Hex`、`Base64` 和 `Base64Url` 用 `GetEncodedLength(input.Length)` 计算编码所需的字节数。
 `Encode(input, destination, offset)` 将 ASCII 字节写入已有数组并返回写入数。
 `Hex.EncodeUpper` 也支持相同参数。偏移越界或空间不足时抛出 `ArgumentOutOfRangeException`，
 保留目标数组原有内容。边界和填充行为见 `tests/ascii_destination.z42`。
 
-解码时，`Hex.GetDecodedLength(text)` 和 `Base64.GetDecodedLength(text)` 校验输入并返回所需字节数。
+解码时，三者的 `GetDecodedLength(text)` 都会校验输入并返回所需字节数。
 复用已有数组时可直接调用 `Decode(text, destination, offset)`，返回值是实际写入的字节数。
 输入格式错误、偏移越界或空间不足时，目标数组保持原样。示例见 `tests/decode_destination.z42`。
+
+`Base64Url` 直接使用 `-` 和 `_`，编码不写入 `=`。解码允许省略部分或全部末尾填充，
+例如 `Zg`、`Zg=`、`Zg==` 都解码成单字节 `f`。带 `+` 或 `/` 的标准变体请用 `Base64`。
+两种字母表、目标区间和填充边界见 `tests/base64url.z42`。
 
 ## 如何测试验证
 
@@ -58,6 +63,7 @@ xtask bench stdlib z42.encoding   # 编解码和写入已有数组
 非法输入抛 `Std.FormatException`：
 - Hex.Decode 奇数长度 / 非法字符
 - Base64.Decode 非法字符 / 长度错误 / 内部 padding
+- Base64Url.Decode 非法字符 / 长度除以 4 余 1 / 内部或过量填充
 - Utf8.GetString 截断 / overlong / surrogate / 超界 / 非法首字节
 
 ## 待办
