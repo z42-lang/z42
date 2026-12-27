@@ -8,6 +8,7 @@
 // JSON report has no failures. Run via playwright.embedded.config.ts, whose
 // webServer roots at the deployable dir.
 import { test, expect } from '@playwright/test';
+import { appendFileSync, writeFileSync } from 'node:fs';
 
 test('embedded test-host: bundled corpus runs green in-browser', async ({ page }) => {
     // diagnose-mobile-wasm-embed: capture the browser console + page errors so a
@@ -38,6 +39,28 @@ test('embedded test-host: bundled corpus runs green in-browser', async ({ page }
     expect(report, 'no report produced').toBeTruthy();
 
     const parsed = JSON.parse(report);
+    // One missing capability can prevent a whole module from loading. Count
+    // these separately from individual tests skipped after discovery.
+    const { total, passed, failed, skipped } = parsed.summary;
+    const skippedResults = parsed.results.filter((r: { status: string }) => r.status === 'skipped');
+    const blocked = skippedResults.filter((r: { reason?: string }) =>
+        r.reason?.startsWith('requires caps this platform lacks: '));
+    const summary = [
+        '### WASM embedded results',
+        '',
+        '| Report entries | Passed | Failed | Skipped before loading | Other skips |',
+        '| ---: | ---: | ---: | ---: | ---: |',
+        `| ${total} | ${passed} | ${failed} | ${blocked.length} | ${skipped - blocked.length} |`,
+        '',
+        'An entry skipped before loading may represent an entire test module. Its methods are not counted individually.',
+        '',
+    ].join('\n');
+    console.log(summary);
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+    if (process.env.Z42_EMBEDDED_REPORT) writeFileSync(process.env.Z42_EMBEDDED_REPORT, report);
+    expect(parsed.results).toHaveLength(total);
+    expect(skippedResults).toHaveLength(skipped);
+    expect(passed + failed + skipped).toBe(total);
     expect(parsed.summary.total, 'empty corpus').toBeGreaterThan(0);
     expect(parsed.summary.failed, `failures in embedded report: ${report}`).toBe(0);
 });
