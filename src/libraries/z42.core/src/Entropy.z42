@@ -7,7 +7,7 @@ namespace Std.Runtime;
 
 /// OS 熵源 intrinsic 的唯一声明点。
 ///
-/// 封装 Linux getrandom(2) / macOS getentropy / Windows BCryptGenRandom；wasm32
+/// 封装 Linux getrandom(2) / macOS getentropy / Windows BCryptGenRandom；Web 宿主使用 Web Crypto。缺少安全随机源时
 /// 抛 Std.NotSupportedException。
 public static class Entropy {
     /// 从 OS CSPRNG 取 `n` 字节（调用方自行校验 `n`）。

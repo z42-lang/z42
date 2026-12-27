@@ -23,7 +23,7 @@
 //! - **BLAKE3 只有默认模式**：没有 keyed hash、没有 `DeriveKey(context, …)`、没有增量或并行分块。
 //! - **没有 Argon2 / bcrypt**：口令哈希只有 `Pbkdf2` 与 `Scrypt`。
 //! - **没有证书 / TLS / JWT 的上层封装**：这里只有原语。
-//! - **wasm32 上没有 CSPRNG**：`SecureRandom` 的所有入口都会抛 `NotSupportedException`。
+//! - 在未提供 Web Crypto 的 WASM 宿主上，`SecureRandom` 请求随机字节时抛 `NotSupportedException`。
 //!
 //! @warning `Md5` / `Sha1` 只用于协议强制的旧系统互操作，新设计一律用 SHA-256 及以上。
 namespace Std.Crypto;

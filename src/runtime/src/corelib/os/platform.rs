@@ -70,7 +70,7 @@ pub(crate) fn platform_arch_kind() -> i64 {
 ///   - OS-facility caps (`fs` / `clock` / `entropy` / `process` / `tty` / `env` /
 ///     `socket-listen` / `hardlink`): what the TARGET's process environment
 ///     provides (`pal::system::OS_CAPS`). Three tiers:
-///       · wasm32 — Web hosts supply UTC separately from native OS facilities;
+///       · wasm32 — Web hosts can register UTC and Web Crypto independently;
 ///       · ios / android — a real native process inside an APP SANDBOX: fs, clock and
 ///         entropy yes; no fork/exec, no TTY, no mutable env / desktop OS identity,
 ///         no server sockets (bind/listen is denied, CI has no network); Android's
@@ -98,7 +98,7 @@ pub(crate) fn platform_caps(ctx: &VmContext) -> Value {
     #[cfg(feature = "net")]                 caps.push("socket");
     if os.fs { caps.push("fs"); }
     if os.clock || crate::pal::time::HOST_WALL_MS.get().is_some() { caps.push("clock"); }
-    if os.entropy { caps.push("entropy"); }
+    if os.entropy || crate::pal::random::HOST_RANDOM.get().is_some() { caps.push("entropy"); }
     if os.process { caps.push("process"); }
     if os.tty { caps.push("tty"); }
     if os.env { caps.push("env"); }

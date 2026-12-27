@@ -39,7 +39,7 @@ void test_equals_across_forms() {
 }
 
 [Test]
-[Skip(feature: "entropy", reason: "需要 OS 熵源（CSPRNG）；wasm32 没有")]
+[Skip(feature: "entropy", reason: "需要安全随机源（CSPRNG）")]
 void test_newguid_v4_layout() {
     var g = Guid.NewGuid();
     string s = g.ToString();
@@ -52,7 +52,7 @@ void test_newguid_v4_layout() {
 }
 
 [Test]
-[Skip(feature: "entropy", reason: "需要 OS 熵源（CSPRNG）；wasm32 没有")]
+[Skip(feature: "entropy", reason: "需要安全随机源（CSPRNG）")]
 void test_newguid_unique() {
     var a = Guid.NewGuid();
     var b = Guid.NewGuid();

@@ -904,6 +904,7 @@ const INTERNAL_C_EXPORTS: &[(&str, &str)] = &[
     ("src/host/ffi.rs", "z42_web_alloc"),
     ("src/host/ffi.rs", "z42_web_free"),
     ("src/host/ffi.rs", "z42_web_asset"),
+    ("src/host/ffi.rs", "z42_web_set_random"),
 ];
 
 fn strip_c_comments(src: &str) -> String {

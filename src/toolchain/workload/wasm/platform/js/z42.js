@@ -69,6 +69,22 @@ const imports = {z42: {
         } catch (e) { console.error(e); }
     },
     receive(p, n) { asset = bytes().slice(p, p + n); },
+    random_fill(p, n) {
+        try {
+            const provider = globalThis.crypto;
+            // During z42_web_init the instance is not published yet.
+            if (!p && !n) {
+                provider.getRandomValues(new Uint8Array(1));
+                return 0;
+            }
+            const output = new Uint8Array(api.memory.buffer, p >>> 0, n >>> 0);
+            // Web Crypto limits each call to 65536 bytes.
+            for (let i = 0; i < output.length; i += 65536) {
+                provider.getRandomValues(output.subarray(i, i + 65536));
+            }
+            return 0;
+        } catch { return -1; }
+    },
     resolve(req, writer) {
         try {
             const resolver = options?.fileResolver;

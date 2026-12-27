@@ -45,11 +45,11 @@ void test_os_facility_caps_follow_platform_tier() {
     string[] caps = Platform.Capabilities();
     bool wasm = Platform.IsWasm();
     bool mobile = Platform.IsIos() || Platform.IsAndroid();
-    // Web hosts supply UTC independently of filesystem and entropy support.
+    // The standard Web host supplies UTC and Web Crypto independently of filesystem support.
     Assert.Equal(!wasm, _contains(caps, "fs"));
     Assert.True(_contains(caps, "clock"));
     Assert.True(Std.Time.DateTime.UtcNow().UnixMs() > 1577836800000L);
-    Assert.Equal(!wasm, _contains(caps, "entropy"));
+    Assert.True(_contains(caps, "entropy"));
     // process / tty / env / socket-listen: desktop only (the app sandbox denies them).
     Assert.Equal(!wasm && !mobile, _contains(caps, "process"));
     Assert.Equal(!wasm && !mobile, _contains(caps, "tty"));

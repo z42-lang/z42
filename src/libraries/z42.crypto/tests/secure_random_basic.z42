@@ -38,6 +38,20 @@ void test_get_bytes_large_buffer() {
 }
 
 [Test]
+void test_random_bytes_beyond_web_crypto_quota() {
+    // The last 32 bytes require a second getRandomValues call on Web hosts.
+    byte[] a = SecureRandom.GetBytes(65568);
+    byte[] b = SecureRandom.GetBytes(65568);
+    Assert.Equal(65568, a.Length);
+    Assert.Equal(65568, b.Length);
+    bool different = false;
+    for (int i = 65536; i < 65568; i++) {
+        if (a[i] != b[i]) { different = true; break; }
+    }
+    Assert.True(different);
+}
+
+[Test]
 void test_two_calls_differ() {
     // 32 bytes = 256 bits of entropy; collision probability ~2^-128.
     byte[] a = SecureRandom.GetBytes(32);
