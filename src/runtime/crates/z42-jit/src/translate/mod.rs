@@ -50,6 +50,7 @@ mod static_field;
 
 mod control;
 mod analysis;
+mod liveness;
 mod reg_var;
 mod predicates;
 mod emit_int;
@@ -739,6 +740,8 @@ pub(crate) fn translate_function(
     let mut block_int_consts: Vec<Option<i64>> =
         vec![None; reg_types.len().max(func.max_reg as usize + 1)];
     let any_promoted = promoted.iter().any(|&p| p);
+    let promoted_liveness = liveness::PromotedLiveness::compute(&promoted, blocks, insns, exceptions, call_sites, vcall_sites, aux_sites);
+    let mut live_scratch: Vec<u64> = Vec::new();
     if debug_promote {
         let cnt = promoted.iter().filter(|&&p| p).count();
         eprintln!(
@@ -954,6 +957,7 @@ pub(crate) fn translate_function(
                 reg_types,
                 blocks,
                 insns,
+                exceptions,
                 pred_counts: &pred_counts,
                 skipped_blocks: &mut skipped_blocks,
                 allow_if_convert,
@@ -965,6 +969,8 @@ pub(crate) fn translate_function(
                 ics,
                 barrier,
                 promoted: &promoted,
+                promoted_liveness: &promoted_liveness,
+                live_scratch: &mut live_scratch,
                 reg_reads: &reg_reads,
                 reg_defs: &reg_defs,
                 first_local: first_local as u32,

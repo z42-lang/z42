@@ -180,10 +180,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         .brif(pending, slow_blk, &[], fast_blk, &[]);
 
                     self.builder.switch_to_block(slow_blk);
+                    self.spill_promoted_reg(src);
                     if name_str == "__async_suspend" {
                         self.spill_promoted_regs();
-                    } else {
-                        self.spill_promoted_reg(src);
                     }
                     let d = self.ri(dst);
                     let (np, nl) = self.span_val(name);
@@ -235,10 +234,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     return Ok(());
                 }
                 let is_legacy_capture = name_str == "__async_suspend" || name_str == "__await_task";
+                self.spill_promoted_regs_slice(args_slice);
                 if is_legacy_capture {
                     self.spill_promoted_regs();
-                } else {
-                    self.spill_promoted_regs_slice(args_slice);
                 }
                 let d = self.ri(dst);
                 let (np, nl) = self.span_val(name);

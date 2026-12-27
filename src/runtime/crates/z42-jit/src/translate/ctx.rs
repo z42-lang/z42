@@ -15,6 +15,7 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) reg_types: &'a [IrType],
     pub(super) blocks: &'a [z42_rs::engine::ir::IrBlock],
     pub(super) insns: &'a [IrInsn],
+    pub(super) exceptions: &'a [z42_rs::engine::ir::IrException],
     pub(super) pred_counts: &'a [u32],
     pub(super) skipped_blocks: &'a mut [bool],
     pub(super) allow_if_convert: bool,
@@ -26,6 +27,8 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) ics: &'a mut crate::compiler::IcArena,
     pub(super) barrier: Option<(*const c_void, *const c_void)>,
     pub(super) promoted: &'a [bool],
+    pub(super) promoted_liveness: &'a super::liveness::PromotedLiveness,
+    pub(super) live_scratch: &'a mut Vec<u64>,
     pub(super) reg_reads: &'a [bool],
     pub(super) reg_defs: &'a [u32],
     pub(super) first_local: u32,
@@ -279,18 +282,36 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         }
     }
 
-    /// Materialize all 2C-promoted Cranelift `Variable`s into `frame.regs` so
-    /// continuation capture (`capture_native_suspend`) sees current scalar values.
+    /// Materialize live 2C-promoted Cranelift `Variable`s into `frame.regs` so
+    /// continuation capture (`capture_native_suspend`) sees current scalar values
+    /// without forcing dead single-block temporaries live across the entire CFG.
     pub(super) fn spill_promoted_regs(&mut self) {
-        for (reg, &is_promoted) in self.promoted.iter().enumerate() {
-            let r = reg as u32;
-            if !is_promoted || self.is_readonly_param(r) {
-                continue;
+        self.promoted_liveness.live_after(
+            self.block_idx,
+            self.local_i,
+            self.blocks,
+            self.insns,
+            self.exceptions,
+            self.call_sites,
+            self.vcall_sites,
+            self.aux_sites,
+            self.promoted,
+            self.live_scratch,
+        );
+        for (wi, &word) in self.live_scratch.iter().enumerate() {
+            let mut m = word;
+            while m != 0 {
+                let bit = m.trailing_zeros() as usize;
+                m &= m - 1;
+                let r = (wi * 64 + bit) as u32;
+                if self.is_readonly_param(r) {
+                    continue;
+                }
+                let val = read_promoted(self.builder, r);
+                let addr = reg_addr(self.builder, self.regs_base, r);
+                let tag = self.promoted_tag(r);
+                store_const_tag(self.builder, addr, tag, val);
             }
-            let val = read_promoted(self.builder, r);
-            let addr = reg_addr(self.builder, self.regs_base, r);
-            let tag = self.promoted_tag(r);
-            store_const_tag(self.builder, addr, tag, val);
         }
     }
 

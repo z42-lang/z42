@@ -239,7 +239,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.ins().jump(done_blk, &[]);
 
         self.builder.switch_to_block(slow_blk);
-        self.spill_promoted_regs();
+        self.spill_promoted_regs_slice(args_slice);
         let d = self.ri(dst);
         let (np, nl) = self.span_val(name);
         let (ap, al) = self.reg_span_val(args);
