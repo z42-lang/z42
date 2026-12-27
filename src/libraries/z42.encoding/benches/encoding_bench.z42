@@ -267,6 +267,68 @@ void utf8_decode_chunks_4k(Bencher b) {
     });
 }
 
+// 每组 4 个 UTF-16 码元，511 字节窗口会跨过码元和代理对。
+string _utf16Text4k() {
+    string text = "A中😀";
+    for (int i = 0; i < 9; i++) text += text;
+    return text;
+}
+
+[Benchmark]
+void utf16_write_ascii_4k(Bencher b) {
+    string text = "abcd";
+    for (int i = 0; i < 9; i++) text += text;
+    byte[] dest = new byte[4096];
+    Encoding encoding = Encoding.GetUtf16LE();
+    b.iter(() => {
+        encoding.GetBytes(text, dest, 0);
+        GC.KeepAlive(dest);
+    });
+}
+
+[Benchmark]
+void utf16_write_le_4k(Bencher b) {
+    string text = _utf16Text4k();
+    byte[] dest = new byte[4096];
+    Encoding encoding = Encoding.GetUtf16LE();
+    b.iter(() => {
+        encoding.GetBytes(text, dest, 0);
+        GC.KeepAlive(dest);
+    });
+}
+
+[Benchmark]
+void utf16_decode_be_4k(Bencher b) {
+    byte[] data = Utf16.GetBytesBE(_utf16Text4k());
+    b.iter(() => GC.KeepAlive(Utf16.GetStringBE(data)));
+}
+
+[Benchmark]
+void utf16_encode_chunks_le_4k(Bencher b) {
+    string text = _utf16Text4k();
+    var encoder = new Utf16Encoder(text);
+    byte[] slot = new byte[511];
+    b.iter(() => {
+        encoder.Reset(text);
+        while (encoder.RemainingByteCount > 0) {
+            encoder.Read(slot, 0, slot.Length);
+            GC.KeepAlive(slot);
+        }
+    });
+}
+
+[Benchmark]
+void utf16_decode_chunks_be_4k(Bencher b) {
+    byte[] data = Utf16.GetBytesBE(_utf16Text4k());
+    var decoder = new Utf16Decoder(true);
+    b.iter(() => {
+        for (int i = 0; i < data.Length; i += 511) {
+            int left = data.Length - i;
+            GC.KeepAlive(decoder.Decode(data, i, left < 511 ? left : 511, left <= 511));
+        }
+    });
+}
+
 // Smoke [Test] — bench bodies run + roundtrip sanity.
 [Test]
 void test_encoding_bench_bodies_run() {

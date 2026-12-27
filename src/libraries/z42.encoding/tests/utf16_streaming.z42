@@ -1,0 +1,163 @@
+namespace Z42Utf16StreamingTests;
+using Std.Encoding;
+using Std.Harness;
+
+void _checkSplits(bool bigEndian, string hex) {
+    byte[] data = Hex.Decode(hex);
+    string text = String.FromChars(new char[] { (char)0xFEFF }) + "A中😀Z";
+    for (int cut = 0; cut <= data.Length; cut++) {
+        var decoder = new Utf16Decoder(bigEndian);
+        string first = decoder.Decode(data, 0, cut);
+        int pending = cut > 6 && cut < 10 ? cut - 6 : cut % 2;
+        Assert.Equal(pending, decoder.PendingByteCount);
+        Assert.Equal("", decoder.Decode(data, data.Length, 0));
+        string last = decoder.Decode(data, cut, data.Length - cut, true);
+        Assert.Equal(text, first + last);
+        Assert.Equal(0, decoder.PendingByteCount);
+
+        var encoder = new Utf16Encoder(text, bigEndian);
+        byte[] output = new byte[data.Length];
+        Assert.Equal(cut, encoder.Read(output, 0, cut));
+        Assert.Equal(data.Length - cut, encoder.RemainingByteCount);
+        Assert.Equal(data.Length - cut, encoder.Read(output, cut, data.Length - cut));
+        Assert.Equal(hex, Hex.Encode(output));
+    }
+}
+
+[Test]
+void every_split_preserves_bom_and_surrogate_pairs() {
+    _checkSplits(false, "fffe41002d4e3dd800de5a00");
+    _checkSplits(true, "feff00414e2dd83dde00005a");
+}
+
+[Test]
+void single_byte_windows_do_not_borrow_the_input_buffer() {
+    string text = "😀A中🎉";
+    byte[] slot = Hex.Decode("ff00ff");
+    for (int mode = 0; mode < 2; mode++) {
+        var encoder = new Utf16Encoder(text, mode == 1);
+        var decoder = new Utf16Decoder(mode == 1);
+        string result = "";
+        for (int i = 12; i > 0; i--) {
+            Assert.Equal(i, encoder.RemainingByteCount);
+            Assert.Equal(1, encoder.Read(slot, 1, 1));
+            result += decoder.Decode(slot, 1, 1);
+            slot[1] = (byte)255;
+        }
+        Assert.Equal(text, result);
+        Assert.Equal(0, encoder.Read(slot, 1, 1));
+        Assert.Equal("", decoder.Decode(slot, 3, 0, true));
+        Assert.Equal("ffffff", Hex.Encode(slot));
+    }
+}
+
+[Test]
+void encoder_rejects_invalid_windows_without_consuming_the_spill() {
+    var encoder = new Utf16Encoder("😀");
+    byte[] data = Hex.Decode("ffffff");
+    Assert.Equal(0, encoder.Read(data, 3, 0));
+    Assert.Equal(1, encoder.Read(data, 1, 1));
+    Assert.Throws("ArgumentNullException", () => encoder.Read(null, 0, 0));
+    Assert.Throws("ArgumentNullException", () => encoder.Reset(null));
+    Assert.Throws("ArgumentOutOfRangeException", () => encoder.Read(data, -1, 1));
+    Assert.Throws("ArgumentOutOfRangeException", () => encoder.Read(data, 1, 2147483647));
+    Assert.Throws("ArgumentOutOfRangeException", () => encoder.Read(data, 0, -1));
+    Assert.Equal(3, encoder.RemainingByteCount);
+    Assert.Equal("ff3dff", Hex.Encode(data));
+    Assert.Equal(3, encoder.Read(data, 0, 3));
+    Assert.Equal("d800de", Hex.Encode(data));
+    Assert.Throws("ArgumentOutOfRangeException", () => encoder.Read(data, 3, 1));
+}
+
+[Test]
+void reset_discards_half_units_and_keeps_the_byte_order() {
+    var encoder = new Utf16Encoder("😀", true);
+    var decoder = new Utf16Decoder(true);
+    byte[] slot = new byte[3];
+    Assert.Equal(3, encoder.Read(slot, 0, slot.Length));
+    Assert.Equal("", decoder.Decode(slot, 0, 3));
+    Assert.Equal(3, decoder.PendingByteCount);
+    decoder.Reset();
+    encoder.Reset("A");
+    Assert.Equal(0, decoder.PendingByteCount);
+    Assert.Equal(2, encoder.Read(slot, 0, slot.Length));
+    Assert.Equal("0041de", Hex.Encode(slot));
+    Assert.Equal("A", decoder.Decode(slot, 0, 2, true));
+    encoder.Reset("");
+    Assert.Equal(0, encoder.Read(slot, 0, slot.Length));
+}
+
+[Test]
+void ascii_windows_overwrite_old_bytes_and_preserve_guards() {
+    for (int mode = 0; mode < 2; mode++) {
+        var encoder = new Utf16Encoder("ABCDE", mode == 1);
+        byte[] data = Hex.Decode("ffffffffffffffffffffffff");
+        Assert.Equal(3, encoder.Read(data, 1, 3));
+        Assert.Equal(4, encoder.Read(data, 4, 4));
+        Assert.Equal(3, encoder.Read(data, 8, 4));
+        string expected = mode == 1 ? "ff00410042004300440045ff" : "ff41004200430044004500ff";
+        Assert.Equal(expected, Hex.Encode(data));
+        Encoding encoding = mode == 1 ? Encoding.GetUtf16BE() : Encoding.GetUtf16LE();
+        Assert.Equal(10, encoding.GetBytes("ABCDE", data, 1));
+        Assert.Equal(expected, Hex.Encode(data));
+        var decoder = new Utf16Decoder(mode == 1);
+        Assert.Equal("ABCDE", decoder.Decode(data, 1, 10, true));
+    }
+}
+
+[Test]
+void surrogate_extremes_are_accepted_in_both_byte_orders() {
+    string text = String.FromChars(new char[] { (char)0x10000, (char)0x10FFFF });
+    var decoder = new Utf16Decoder(true);
+    byte[] data = Hex.Decode("d800dc00dbffdfff");
+    string first = decoder.Decode(data, 0, 7);
+    Assert.Equal(3, decoder.PendingByteCount);
+    Assert.Equal(text, first + decoder.Decode(data, 7, 1, true));
+    var encoder = new Utf16Encoder(text);
+    Assert.Equal(8, encoder.Read(data, 0, 8));
+    Assert.Equal("00d800dcffdbffdf", Hex.Encode(data));
+    Assert.Equal(text, Utf16.GetStringLE(data));
+}
+
+[Test]
+void decoder_rejects_impossible_big_endian_prefixes_immediately() {
+    var decoder = new Utf16Decoder(true);
+    Assert.Throws("FormatException", () => decoder.Decode(Hex.Decode("dc"), 0, 1));
+    Assert.Throws("FormatException", () => decoder.Decode(Hex.Decode("d83d00"), 0, 3));
+    Assert.Equal(0, decoder.PendingByteCount);
+    Assert.Equal("", decoder.Decode(Hex.Decode("d83d"), 0, 2));
+    Assert.Throws("FormatException", () => decoder.Decode(Hex.Decode("d8"), 0, 1));
+    Assert.Equal(2, decoder.PendingByteCount);
+    Assert.Equal("😀", decoder.Decode(Hex.Decode("de00"), 0, 2, true));
+}
+
+[Test]
+void failed_block_keeps_original_prefix_for_retry() {
+    var decoder = new Utf16Decoder();
+    byte[] data = Hex.Decode("41003dd800de00dc");
+    Assert.Equal("A", decoder.Decode(data, 0, 3));
+    Assert.Throws("ArgumentNullException", () => decoder.Decode(null, 0, 0));
+    Assert.Throws("ArgumentOutOfRangeException", () => decoder.Decode(data, 2147483647, 1));
+    Assert.Throws("ArgumentOutOfRangeException", () => decoder.Decode(data, 0, -1));
+    Assert.Throws("FormatException", () => decoder.Decode(data, 3, 5));
+    Assert.Equal(1, decoder.PendingByteCount);
+    Assert.Equal("", decoder.Decode(data, 3, 2));
+    Assert.Throws("FormatException", () => decoder.Decode(data, 0, 1));
+    Assert.Equal(3, decoder.PendingByteCount);
+    Assert.Equal("😀", decoder.Decode(data, 5, 1, true));
+    Assert.Throws("FormatException", () => decoder.Decode(data, 6, 2));
+}
+
+[Test]
+void flush_rejects_every_truncation_without_discarding_it() {
+    byte[] bytes = Hex.Decode("3dd800de");
+    var decoder = new Utf16Decoder();
+    for (int cut = 1; cut < 4; cut++) {
+        Assert.Throws("FormatException", () => decoder.Decode(bytes, 0, cut, true));
+        Assert.Equal(0, decoder.PendingByteCount);
+        Assert.Equal("", decoder.Decode(bytes, 0, cut));
+        Assert.Throws("FormatException", () => decoder.Decode(bytes, 0, 0, true));
+        Assert.Equal(cut, decoder.PendingByteCount);
+        Assert.Equal("😀", decoder.Decode(bytes, cut, 4 - cut, true));
+    }
+}
