@@ -1,6 +1,5 @@
 namespace Std.Net.Http;
 
-using Std.Collections;
 using Std.IO;
 using Std.Text;
 
@@ -30,6 +29,7 @@ public sealed class SseEvent {
 /// 不自动重连。读取器可能预读，后续事件应继续通过同一个读取器取得。
 public sealed class SseReader {
     private StreamReader _source;
+    private StringBuilder _lineBuf;
     private int _lineLimit;
     private int _eventLimit;
     private bool _first = true;
@@ -46,6 +46,7 @@ public sealed class SseReader {
         if (maxLineChars <= 0) throw new ArgumentOutOfRangeException("maxLineChars");
         if (maxEventChars <= 0) throw new ArgumentOutOfRangeException("maxEventChars");
         this._source = new StreamReader(source);
+        this._lineBuf = new StringBuilder();
         this._lineLimit = maxLineChars;
         this._eventLimit = maxEventChars;
     }
@@ -111,7 +112,8 @@ public sealed class SseReader {
 
     private void SetRetry(string value) {
         if (value.Length == 0) return;
-        foreach (char c in value.ToCharArray()) {
+        for (int i = 0; i < value.Length; i = i + 1) {
+            char c = value[i];
             if (c < '0' || c > '9') return;
         }
         long ms = 0L;
@@ -126,14 +128,16 @@ public sealed class SseReader {
         }
         // 等下一行开始时再吞掉可选的 LF，单独的 CR 也能立即结束事件。
         if (this._skipLf && c == 10) c = this._source.Read();
-        var chars = new List<char>();
+        this._lineBuf.Clear();
+        int count = 0;
         while (c >= 0 && c != 10 && c != 13) {
-            if (chars.Count == this._lineLimit) throw new FormatException("SSE: line too long");
-            chars.Add((char)c);
+            if (count == this._lineLimit) throw new FormatException("SSE: line too long");
+            this._lineBuf.Append((char)c);
+            count = count + 1;
             c = this._source.Read();
         }
         this._skipLf = c == 13;
         if (c < 0) return null;
-        return String.FromChars(chars.ToArray());
+        return this._lineBuf.ToString();
     }
 }

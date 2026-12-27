@@ -17,6 +17,8 @@
 //! - Ansi 没有 256 色 / truecolor / 背景色，也没有光标定位 / 清屏的生成接口。
 namespace Std.IO;
 
+using Std.Collections;
+
 
 /// 所有字节流的统一基类；是具体类不是抽象类，能力谓词默认 false、核心方法抛 NotSupportedException。
 public class Stream : IDisposable {
@@ -233,11 +235,15 @@ public class Stream : IDisposable {
         if (bufferSize <= 0) {
             throw new ArgumentException("CopyTo: bufferSize must be > 0");
         }
-        byte[] buf = new byte[bufferSize];
-        while (true) {
-            int n = this.Read(buf, 0, buf.Length);
-            if (n <= 0) { break; }
-            dest.Write(buf, 0, n);
+        byte[] buf = ArrayPools.Bytes.Rent(bufferSize);
+        try {
+            while (true) {
+                int n = this.Read(buf, 0, bufferSize);
+                if (n <= 0) { break; }
+                dest.Write(buf, 0, n);
+            }
+        } finally {
+            ArrayPools.Bytes.Return(buf);
         }
     }
 }
