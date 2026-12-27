@@ -78,13 +78,26 @@ public sealed class Sequence<T> : IEnumerable<T> {
 
     /// 尝试读取第一项，成功即停止。对单向源会消费这一项。
     public bool Any() {
+        // Select 也可能有精确长度，但必须执行首项投影。
+        if (this._array != null) return this._count != 0;
         using var it = this.GetEnumerator();
         return it.MoveNext();
     }
 
     /// 找到满足 predicate 的第一项即停止。predicate 不可为 null。
     public bool Any(Predicate<T> predicate) {
-        return this.Where(predicate).Any();
+        if (predicate == null) throw new ArgumentNullException("predicate");
+        if (this._array != null) {
+            for (int i = 0; i < this._count; i++) {
+                if (predicate(this._array[i])) return true;
+            }
+            return false;
+        }
+        using var it = this.GetEnumerator();
+        while (it.MoveNext()) {
+            if (predicate(it.Current)) return true;
+        }
+        return false;
     }
 
     /// 按遍历顺序收集全部结果，返回新数组。

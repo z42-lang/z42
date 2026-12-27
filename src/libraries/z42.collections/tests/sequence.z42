@@ -138,6 +138,60 @@ void test_any_stops_on_first_match_or_exhaustion() {
 }
 
 [Test]
+void any_respects_the_live_array_prefix_and_stops_at_first_match() {
+    var data = new int[] { 1, 2, 3, 4 };
+    var prefix = Sequence<int>.FromArray(data).Take(3).Take(8);
+    Assert.True(prefix.Any());
+    Assert.False(prefix.Any((int n) => n == 4));
+    data[0] = 5;
+    int[] calls = new int[1];
+    Assert.True(prefix.Any((int n) => {
+        calls[0]++;
+        if (n == 5) data[1] = 7;
+        if (n == 3) throw new FormatException("past match");
+        return n == 7;
+    }));
+    Assert.Equal(2, calls[0]);
+    var empty = prefix.Take(0);
+    Assert.False(empty.Any());
+    Assert.False(empty.Any((int n) => { throw new FormatException("empty"); }));
+    Assert.Throws("ArgumentNullException", () => empty.Any(null));
+}
+
+[Test]
+void any_does_not_skip_array_projection_or_filter_callbacks() {
+    int[] calls = new int[1];
+    var projected = Sequence<int>.FromArray(new int[] { 1, 2, 3 })
+        .Select<int>((int n) => {
+            calls[0]++;
+            if (n == 3) throw new FormatException("third");
+            return n * 2;
+        });
+    Assert.True(projected.Any());
+    Assert.Equal(1, calls[0]);
+    Assert.True(projected.Where((int n) => n > 2).Any((int n) => n == 4));
+    Assert.Equal(3, calls[0]);
+    Assert.False(projected.Take(0).Any((int n) => true));
+    Assert.Equal(3, calls[0]);
+    Assert.Throws("FormatException", () => projected.Any((int n) => n == 9));
+    Assert.Equal(6, calls[0]);
+}
+
+[Test]
+void any_disposes_on_source_failure_and_does_not_read_past_match() {
+    var source = new Probe();
+    source.FailAt = 3;
+    var query = new Sequence<int>(source);
+    Assert.True(query.Any((int n) => n == 2));
+    Assert.Equal(2, source.Moves);
+    Assert.Equal(1, source.Closes);
+    Assert.Throws("IOException", () => query.Any((int n) => n == 4));
+    Assert.Equal(5, source.Moves);
+    Assert.Equal(2, source.Opens);
+    Assert.Equal(2, source.Closes);
+}
+
+[Test]
 void test_early_break_and_manual_dispose() {
     var source = new Probe();
     var query = new Sequence<int>(source).Where((int i) => i > 1).Take(4);

@@ -19,6 +19,35 @@ void Materialize(Bencher b, Sequence<int> source, int count, int last) {
 }
 
 [Benchmark]
+void sequence_array_any(Bencher b) {
+    var source = Source().Take(64);
+    b.iter(() => Assert.True(source.Any()));
+}
+
+[Benchmark]
+void sequence_array_any_last(Bencher b) {
+    var source = Source().Take(64);
+    Predicate<int> match = (int value) => value == 63;
+    b.iter(() => Assert.True(source.Any(match)));
+}
+
+[Benchmark]
+void sequence_array_any_miss(Bencher b) {
+    var source = Source().Take(64);
+    Predicate<int> match = (int value) => value == 64;
+    b.iter(() => Assert.False(source.Any(match)));
+}
+
+[Benchmark]
+void sequence_list_any_match(Bencher b) {
+    var items = new List<int>();
+    for (int i = 0; i < 128; i++) items.Add(i);
+    var source = new Sequence<int>(items);
+    Predicate<int> match = (int value) => value == 63;
+    b.iter(() => Assert.True(source.Any(match)));
+}
+
+[Benchmark]
 void sequence_array_to_array(Bencher b) {
     Materialize(b, Source(), 1024, 1023);
 }
