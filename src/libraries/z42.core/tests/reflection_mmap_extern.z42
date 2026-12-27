@@ -194,5 +194,31 @@ void test_type_class_generic_and_visibility_mmap() {
     Std.Type tArr = typeof(int[]);
     Assert.False(tArr.IsClass);
     Assert.False(tArr.IsGenericType);
+    Assert.False(tArr.IsNested);
     Assert.Equal(TypeVisibility.Public, tArr.Visibility);
+}
+
+public class MmapOuter {
+    public class Nested {
+        public int X;
+    }
+}
+
+[Test]
+void test_type_is_nested_zero_ffi() {
+    Std.Type tOuter = typeof(MmapOuter);
+    Assert.False(tOuter.IsNested);
+    Assert.True(tOuter.IsPublic);
+    Assert.Equal(MemberTypes.TypeInfo, tOuter.MemberType);
+
+    Std.Type tNested = typeof(MmapOuter.Nested);
+    Assert.True(NativeMarshal.HasHandle(tNested));
+    Assert.True(tNested.IsNested);
+    Assert.True(tNested.IsNestedPublic);
+    Assert.False(tNested.IsPublic);
+    Assert.Equal(MemberTypes.NestedType, tNested.MemberType);
+
+    Std.Type tBoxOfNested = typeof(MmapInternalBox<MmapOuter.Nested>);
+    Assert.False(tBoxOfNested.IsNested);
+    Assert.True(tBoxOfNested.IsNotPublic);
 }
