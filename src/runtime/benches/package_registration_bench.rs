@@ -71,6 +71,18 @@ fn context() -> Pin<Box<VmContext>> {
 #[global_allocator]
 static ALLOC: dhat::Alloc = dhat::Alloc;
 
+#[cfg(feature = "dhat-heap")]
+fn measure_heap(label: &str, load: impl FnOnce(&VmContext)) {
+    let vm = context();
+    let _profiler = dhat::Profiler::builder().testing().build();
+    load(&vm);
+    let stats = dhat::HeapStats::get();
+    println!(
+        "{label}: {} allocations, {} bytes, {} peak bytes, {} retained bytes in {} blocks",
+        stats.total_blocks, stats.total_bytes, stats.max_bytes, stats.curr_bytes, stats.curr_blocks,
+    );
+}
+
 fn bench_packed(c: &mut Criterion) {
     // Load the input once, outside all measurements.
     let external = std::env::var_os("Z42_BENCH_PACKAGE").map(|path| std::fs::read(path).unwrap());
@@ -79,15 +91,14 @@ fn bench_packed(c: &mut Criterion) {
     ));
     let decode = || decode_program_bytes(black_box(bytes)).unwrap();
     let register = |vm: &VmContext, input| vm.loader().register_eager_program(input).unwrap();
+    let direct = |vm: &VmContext| vm.loader().load_module_bytes_into_vm(black_box(bytes)).unwrap();
     register(&context(), decode());
+    direct(&context());
 
     #[cfg(feature = "dhat-heap")]
     {
-        let vm = context();
-        let _profiler = dhat::Profiler::builder().testing().build();
-        register(&vm, decode());
-        let stats = dhat::HeapStats::get();
-        println!("packed dependency retained {} bytes in {} blocks", stats.curr_bytes, stats.curr_blocks);
+        measure_heap("packed_load", |vm| register(vm, decode()));
+        measure_heap("packed_direct", direct);
     }
 
     let mut group = c.benchmark_group("package_registration");
@@ -100,6 +111,9 @@ fn bench_packed(c: &mut Criterion) {
     });
     group.bench_function("packed_load", |b| {
         b.iter_batched_ref(context, |vm| register(vm, decode()), BatchSize::PerIteration);
+    });
+    group.bench_function("packed_direct", |b| {
+        b.iter_batched_ref(context, |vm| direct(vm), BatchSize::PerIteration);
     });
     group.bench_function("packed_load_and_drop", |b| {
         // Move the VM into the timed closure to include all deferred destruction.

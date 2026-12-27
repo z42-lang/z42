@@ -1,5 +1,8 @@
 use super::*;
 use std::borrow::Cow;
+use std::sync::Arc;
+
+type LazyMember = (Module, String, Arc<LazyMemberBodies>);
 
 // ── zpkg public API ───────────────────────────────────────────────────────────
 
@@ -99,7 +102,15 @@ impl<'a> ZpkgReader<'a> {
     /// and a subsequent lookup will rebuild the cache from the original bytes.
     pub fn modules_lazy(
         &mut self,
-    ) -> Result<(Vec<(Module, String, std::sync::Arc<LazyMemberBodies>)>, Vec<String>)> {
+    ) -> Result<(Vec<LazyMember>, Vec<String>)> {
+        let (members, _) = self.modules_lazy_shared()?;
+        let shared_strings = self.pool.take().unwrap_or_default().into_iter().map(Cow::into_owned).collect();
+        Ok((members, shared_strings))
+    }
+
+    /// Keep only the immutable STRS pool shared by deferred bodies. Return it
+    /// explicitly even for packages without functions or with empty members.
+    pub fn modules_lazy_shared(&mut self) -> Result<(Vec<LazyMember>, Arc<LazyStrings>)> {
         if (self.flags & 0x04) != 0 {
             bail!(
                 "zpkg has SymOnly flag set: it is a debug-symbol sidecar (.zsym), \
@@ -117,9 +128,7 @@ impl<'a> ZpkgReader<'a> {
         let mods = self.section(b"MODS")
             .ok_or_else(|| anyhow::anyhow!("packed zpkg missing MODS section"))?;
         let pool = self.pool()?;
-        let members = read_mods_section_lazy(mods, pool, sigs)?;
-        let shared_strings = self.pool.take().unwrap_or_default().into_iter().map(Cow::into_owned).collect();
-        Ok((members, shared_strings))
+        read_mods_section_lazy(mods, pool, sigs)
     }
 }
 
@@ -278,14 +287,14 @@ fn read_mods_section_lazy(
     sec: &[u8],
     pool: &[impl AsRef<str>],
     signature_section: Option<&[u8]>,
-) -> Result<Vec<(Module, String, std::sync::Arc<LazyMemberBodies>)>> {
+) -> Result<(Vec<LazyMember>, Arc<LazyStrings>)> {
     let mut cursor = Cursor::new(sec);
     let module_count = cursor.read_u32()? as usize;
     let mut result = Vec::with_capacity(module_count);
     let mut sigs = PackedSignatures::new(signature_section)?;
     let mut signatures = Vec::new();
     let mut shared_pool = SharedStrPool::new(pool.len());
-    let lazy_strings = std::sync::Arc::new(LazyStrings::new(pool));
+    let lazy_strings = Arc::new(LazyStrings::new(pool));
 
     for _ in 0..module_count {
         let member = PackedMember::read(&mut cursor)?;
@@ -293,8 +302,8 @@ fn read_mods_section_lazy(
         sigs.read_member(pool, &mut shared_pool, member.function_count, &mut signatures)?;
 
         let classes = if member.types.is_empty() { Vec::new() } else { read_type(member.types, pool)? };
-        let lazy_bodies = std::sync::Arc::new(LazyMemberBodies::from_member(
-            std::sync::Arc::clone(&lazy_strings),
+        let lazy_bodies = Arc::new(LazyMemberBodies::from_member(
+            Arc::clone(&lazy_strings),
             member.functions,
             &signatures,
             &classes,
@@ -330,7 +339,7 @@ fn read_mods_section_lazy(
         }, namespace, lazy_bodies));
     }
     sigs.finish()?;
-    Ok(result)
+    Ok((result, lazy_strings))
 }
 
 // ── Zpkg namespace fast-scan ──────────────────────────────────────────────────

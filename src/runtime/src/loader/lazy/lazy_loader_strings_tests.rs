@@ -94,6 +94,85 @@ fn entry_ctx() -> std::pin::Pin<Box<VmContext>> {
 }
 
 #[test]
+fn direct_load_publishes_the_packed_pool_without_building_local_indices() {
+    use crate::loader::package::decode::Registration;
+
+    let raw = include_bytes!("../../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-multi-module/source.zpkg");
+    let editable = crate::loader::decode_program_bytes(raw).unwrap();
+    let direct = Registration::from_bytes(raw).unwrap();
+    let pool = Arc::downgrade(direct.packed.as_ref().unwrap());
+    assert!(direct.program.module.string_pool.is_empty());
+    assert!(direct.program.module.func_index.is_empty());
+    assert!(!editable.module.string_pool.is_empty());
+    assert_eq!(editable.module.func_index.len(), editable.module.functions.len());
+    assert_eq!(direct.program.content_id, editable.content_id);
+    assert_eq!(direct.program.impl_pairs, editable.impl_pairs);
+
+    let ctx = entry_ctx();
+    ctx.core.loader.lazy_loader.write().as_mut().unwrap().register_loaded_program(direct).unwrap();
+    for f in &editable.module.functions {
+        let registered = ctx.loader().try_lookup_function(&f.name).unwrap();
+        assert!(registered.is_body_lazy());
+        assert_eq!(registered.str_base(), 2);
+    }
+    ctx.loader().uninstall_lazy_loader();
+    let table = &ctx.core.runtime.strings;
+    let packed = pool.upgrade().unwrap();
+    assert_eq!(table.len(), 2 + editable.module.string_pool.len());
+    for (i, text) in packed.iter().enumerate() {
+        let slot = table.text(2 + i as u32).unwrap();
+        assert!(std::ptr::eq(slot, text));
+        assert_eq!(slot, editable.module.string_pool[i]);
+    }
+}
+
+#[test]
+fn direct_file_and_byte_loads_resolve_the_same_deferred_literal_once() {
+    use crate::pal::fs::MemoryFs;
+
+    let raw = include_bytes!("../../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
+    let expected = crate::loader::decode_program_bytes(raw).unwrap();
+    let fs = Arc::new(MemoryFs::new());
+    fs.mount("/demo.zpkg", raw.to_vec());
+    let strings = Arc::new(StrTable::new(None));
+    let mut loader = LazyLoader::new(vec![], 5, vec![], vec![]);
+    loader.set_str_table(Arc::clone(&strings));
+    loader.set_vfs(fs);
+    loader.load_module_from_path("/demo.zpkg").unwrap();
+    loader.load_module_from_bytes(raw).unwrap();
+    assert_eq!(strings.len(), 5 + expected.module.string_pool.len());
+    let mut found = false;
+    for f in &expected.module.functions {
+        let registered = loader.registered_function(&f.name).unwrap();
+        assert!(registered.is_body_lazy());
+        for block in &registered.body().blocks {
+            for instruction in &block.instructions {
+                if let Instruction::ConstStr { idx, .. } = instruction {
+                    let id = registered.resolve_str_id(*idx);
+                    assert_eq!(id, 5 + idx);
+                    assert_eq!(strings.text(id), Some("hi"));
+                    found = true;
+                }
+            }
+        }
+    }
+    assert!(found);
+}
+
+#[test]
+fn direct_and_editable_loads_report_the_same_invalid_package() {
+    let raw = include_bytes!("../../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
+    let mut loader = LazyLoader::new(vec![], 2, vec![], vec![]);
+    for bad in [&raw[..3], &raw[..raw.len() / 2], b"NOPE"] {
+        let expected = crate::loader::decode_program_bytes(bad).err().unwrap();
+        let actual = loader.load_module_from_bytes(bad).unwrap_err();
+        assert_eq!(format!("{actual:#}"), format!("{expected:#}"));
+        assert_eq!(loader.strings.len(), 2);
+        assert!(loader.loaded_zpkgs.is_empty());
+    }
+}
+
+#[test]
 fn package_pools_are_appended_and_operands_shifted_into_the_vm_id_space() {
     let ctx = entry_ctx();
     register(&ctx, package("P1", &["a", "b"], vec![const_str_fn("P1.F$0", 1)]));

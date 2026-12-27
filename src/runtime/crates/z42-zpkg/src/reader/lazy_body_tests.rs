@@ -7,6 +7,19 @@ const PACKED_TWO_MODULES: &[u8] = include_bytes!(
 );
 
 #[test]
+fn shared_pool_is_the_body_source_and_outlives_the_members() {
+    let (members, pool) = ZpkgReader::new(PACKED_TWO_MODULES).unwrap().modules_lazy_shared().unwrap();
+    assert_eq!(members.len(), 2);
+    for (module, _, bodies) in &members {
+        assert!(module.string_pool.is_empty());
+        assert!(Arc::ptr_eq(bodies.strings(), &pool));
+    }
+    drop(members);
+    let (_, editable) = ZpkgReader::new(PACKED_TWO_MODULES).unwrap().modules_lazy().unwrap();
+    assert!(pool.iter().eq(editable.iter().map(String::as_str)));
+}
+
+#[test]
 fn lazy_loading_transfers_joined_strings_and_keeps_the_reader_reusable() {
     let mut reader = ZpkgReader::new(PACKED_TWO_MODULES).unwrap();
     let (index, buffer) = reader.pool().unwrap().iter().enumerate().find_map(|(i, text)| {

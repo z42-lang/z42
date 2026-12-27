@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::loader::locate::namespace_index::NamespaceLookup;
-use crate::metadata::Module;
+use crate::loader::package::decode::Registration;
 use crate::metadata::statics::CctorRegistry;
 
 /// A package may span namespaces and include free functions. Capture the
@@ -92,12 +92,13 @@ impl LazyLoader {
         self.mark_zpkg_loaded_both(file_name);
 
         let path_str = file_path.to_string_lossy().into_owned();
-        let decoded = decode_program_file(&*self.vfs, &path_str)?;
-        if let Some(identity) = crate::loader::package_identity::PackageIdentity::from_program(&decoded) {
+        let mut registration = Registration::from_file(&*self.vfs, &path_str)?;
+        if let Some(identity) = crate::loader::package_identity::PackageIdentity::from_program(&registration.program) {
             self.package_identities.insert(file_name.to_owned(), identity);
         }
 
-        self.merge_symbols(decoded.module, &decoded.impl_pairs, file_name, Redefined::Ambiguous)?;
+        let dependencies = std::mem::take(&mut registration.program.dependencies);
+        self.merge_symbols(registration, file_name, Redefined::Ambiguous)?;
         self.fixup_and_publish(file_name);
 
         // Transitively expand `ZpkgDep` list into the declared set. Each dep is
@@ -105,7 +106,7 @@ impl LazyLoader {
         // colocated package dep is found even when it isn't in `libs/`.
         if !self.search_dirs.is_empty() {
             let dirs = self.search_dirs.clone();
-            for dep in &decoded.dependencies {
+            for dep in &dependencies {
                 if self.loaded_zpkgs.contains(&dep.file)
                     || self.declared_zpkgs.contains_key(&dep.file)
                 {
@@ -165,8 +166,7 @@ impl LazyLoader {
                 self.search_dirs.push(dir);
             }
         }
-        let decoded = decode_program_file(&*self.vfs, path)?;
-        self.register_loaded_program(decoded)
+        self.register_loaded_program(Registration::from_file(&*self.vfs, path)?)
     }
 
     /// In-memory sibling of [`load_module_from_path`]: load a compiled decoded
@@ -180,17 +180,18 @@ impl LazyLoader {
     /// 静态初始化器现已是**每类型的类型初始化器**、按首次使用惰性触发 —— 本轮的
     /// `Vars{N}` 在被读/写时自然初始化，且天然只初始化本轮的类型，不再需要这条通道。
     pub fn load_module_from_bytes(&mut self, raw: &[u8]) -> Result<()> {
-        let decoded = decode_program_bytes(raw)?;
-        self.register_loaded_program(decoded)
+        self.register_loaded_program(Registration::from_bytes(raw)?)
     }
 
     /// Shared registration body for [`load_module_from_path`] /
     /// [`load_module_from_bytes`]: merge functions / types / string pool,
     /// register dep + namespace candidates, force-load the declared closure,
     /// run inheritance fixup.
-    pub(super) fn register_loaded_program(
-        &mut self, decoded: DecodedProgram,
+    pub(in crate::loader) fn register_loaded_program(
+        &mut self, input: impl Into<Registration>,
     ) -> Result<()> {
+        let registration = input.into();
+        let decoded = &registration.program;
         let mod_key = format!("__loaded_path__{}", decoded.module.name);
 
         // Register the loaded module's dependencies as lazy-loader candidates so
@@ -257,12 +258,12 @@ impl LazyLoader {
         // (fix-repl-inmemory-dep-warn)
         if let Some(pkg) = &decoded.package_name {
             self.mark_zpkg_loaded(format!("{pkg}.zpkg"));
-            if let Some(identity) = crate::loader::package_identity::PackageIdentity::from_program(&decoded) {
+            if let Some(identity) = crate::loader::package_identity::PackageIdentity::from_program(decoded) {
                 self.package_identities.entry(format!("{pkg}.zpkg")).or_insert(identity);
             }
         }
 
-        self.merge_symbols(decoded.module, &decoded.impl_pairs, &mod_key, Redefined::Expected)?;
+        self.merge_symbols(registration, &mod_key, Redefined::Expected)?;
 
         // Eagerly load the test module's full declared-dependency closure
         // (functions + types + vtables). Lazy on-demand resolution suffices for
@@ -284,22 +285,31 @@ impl LazyLoader {
     /// path registers through here, so none can skip a step.
     fn merge_symbols(
         &mut self,
-        module: Module,
-        impl_pairs: &[(String, String)],
+        registration: Registration,
         source: &str,
         redefined: Redefined,
     ) -> Result<()> {
         // add-crosspkg-impl-reflection: `impl Trait for Type` pairs back GetInterfaces across
         // packages, whichever path loaded the program.
-        self.seed_impls(impl_pairs);
+        self.seed_impls(&registration.program.impl_pairs);
+        let module = registration.program.module;
         if let Some(meta) = module.mmap_meta().cloned() {
             self.mmap_metas.push(meta);
         }
         let (module_data, functions, types) = module.into_registration_parts();
-        // All packed members use one STRS pool. Looking at a stub never forces its body.
-        let packed = functions.first().and_then(|f| f.lazy_bodies()).map(|b| b.strings());
-        let offset = self.strings.append_module(module_data, packed)
-            .ok_or_else(|| anyhow::anyhow!("string id space exhausted"))?;
+        let offset = match registration.packed {
+            Some(pool) => {
+                // Type descriptors already own their data. Release the class definitions
+                // before growing the VM's string slots and symbol registries.
+                drop(module_data);
+                self.strings.append_packed(pool)
+            }
+            None => {
+                // Public programs can be edited between decoding and registration.
+                let packed = functions.first().and_then(|f| f.lazy_bodies()).map(|b| b.strings());
+                self.strings.append_module(module_data, packed)
+            }
+        }.ok_or_else(|| anyhow::anyhow!("string id space exhausted"))?;
 
         // Decision 6: first-wins on function / type name collisions.
         //

@@ -159,6 +159,23 @@ fn merge_deduplicates_classes_by_name() {
 }
 
 #[test]
+fn interleaved_duplicates_preserve_the_first_body_and_later_pool_offsets() {
+    let modules = ["A", "B", "A", "A", "C", "B", "D"]
+        .into_iter()
+        .map(|name| make_module(name, &[name], 0))
+        .collect();
+    let merged = merge_modules(modules).unwrap();
+    let names: Vec<_> = merged.functions.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["A.Main", "B.Main", "C.Main", "D.Main"]);
+    for (function, expected) in merged.functions.iter().zip([0, 1, 4, 6]) {
+        let Instruction::ConstStr { idx, .. } = function.blocks[0].instructions[0] else {
+            panic!("expected a string operand");
+        };
+        assert_eq!(function.resolve_str_id(idx), expected);
+    }
+}
+
+#[test]
 fn merge_deduplicates_functions_by_name() {
     let dup_func = Function::new(crate::zpkg::ir::Function {
         name: "A.Main".to_string(),
