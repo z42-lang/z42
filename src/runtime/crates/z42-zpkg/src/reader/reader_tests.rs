@@ -402,7 +402,7 @@ fn decode_load_method_witness_uses_a_varint_slot() {
     let mut local_strings = LocalStringPool::default();
     // 513 in LEB128 = [0x81, 0x04]
     let bytes = [OP_LOAD_METHOD_WITNESS, 3, 0x81, 0x04, OP_RET];
-    let (instructions, _, target, max_reg) = decode_block(&bytes, 1, false, false, &pool, &mut shared_pool, &mut map, &mut local_strings).unwrap();
+    let (instructions, _, target, max_reg) = decode_block(&bytes, 1, false, false, &mut shared_pool, &mut map, &mut local_strings).unwrap();
     assert!(matches!(&instructions[..], [Instruction::LoadMethodWitness { dst: 3, slot: 513 }]));
     assert_eq!(target, crate::ir::BranchTargets::NoBranch);
     assert_eq!(max_reg, 3);
@@ -416,10 +416,10 @@ fn decode_method_struct_alloc_uses_a_varint_type_parameter_index() {
     let mut local_strings = LocalStringPool::default();
     // 513 in LEB128 = [0x81, 0x04]
     let bytes = [OP_METHOD_STRUCT_ALLOC, 3, 0x81, 0x04, OP_RET];
-    let (instructions, _, _, max_reg) = decode_block(&bytes, 1, false, false, &pool, &mut shared_pool, &mut map, &mut local_strings).unwrap();
+    let (instructions, _, _, max_reg) = decode_block(&bytes, 1, false, false, &mut shared_pool, &mut map, &mut local_strings).unwrap();
     assert!(matches!(&instructions[..], [Instruction::MethodStructAlloc { dst: 3, param_index: 513 }]));
     assert_eq!(max_reg, 3);
-    assert!(decode_block(&bytes[..3], 1, false, false, &pool, &mut shared_pool, &mut map, &mut local_strings).is_err());
+    assert!(decode_block(&bytes[..3], 1, false, false, &mut shared_pool, &mut map, &mut local_strings).is_err());
 }
 
 #[test]
@@ -430,10 +430,10 @@ fn decode_struct_copy_dynamic_uses_two_registers_without_a_size() {
     let mut local_strings = LocalStringPool::default();
     // wide_regs=true so src=513 fits in u16: [op, dst_lo, dst_hi, src_lo, src_hi, OP_RET]
     let bytes = [OP_STRUCT_COPY_DYNAMIC, 3, 0, 1, 2, OP_RET];
-    let (instructions, _, _, _) = decode_block(&bytes, 1, true, false, &pool, &mut shared_pool, &mut map, &mut local_strings).unwrap();
+    let (instructions, _, _, _) = decode_block(&bytes, 1, true, false, &mut shared_pool, &mut map, &mut local_strings).unwrap();
     assert!(matches!(&instructions[..], [Instruction::StructCopyDynamic { dst: 3, src: 513 }]));
     assert_eq!(instructions[0].written_reg(), None);
-    assert!(decode_block(&bytes[..4], 1, true, false, &pool, &mut shared_pool, &mut map, &mut local_strings).is_err());
+    assert!(decode_block(&bytes[..4], 1, true, false, &mut shared_pool, &mut map, &mut local_strings).is_err());
 }
 
 fn zpkg_with_namespace_indices(pool: &[u8], indices: &[u32]) -> Vec<u8> {
@@ -523,7 +523,7 @@ fn string_pool_remaps_repeated_indices_in_first_use_order() {
     let mut local_strings = LocalStringPool::default();
     let indices: Vec<u32> = [2, 1, 2, 99, 0, 99]
         .into_iter()
-        .map(|idx| local_strings.intern(idx, &global))
+        .map(|idx| local_strings.intern(idx, &global[..]))
         .collect();
     assert_eq!(local_strings.into_vec(), ["same", "other", "", "same"]);
     assert_eq!(indices, [0, 1, 0, 2, 3, 2]);
@@ -625,7 +625,7 @@ fn decode_block_remaps_const_str_inline_via_local_string_pool() {
         OP_BR, 1,
     ];
 
-    let (instrs, term, target, max_reg) = decode_block(&bytes, 2, false, false, &pool, &mut shared_pool, &mut map, &mut local_strings).unwrap();
+    let (instrs, term, target, max_reg) = decode_block(&bytes, 2, false, false, &mut shared_pool, &mut map, &mut local_strings).unwrap();
     assert!(matches!(
         &instrs[..],
         [
@@ -736,7 +736,6 @@ fn decode_generic_type_args_share_pool_arc_allocations() {
         1,
         false,
         false,
-        &pool,
         &mut shared_pool,
         &mut id_map,
         &mut local_strings,

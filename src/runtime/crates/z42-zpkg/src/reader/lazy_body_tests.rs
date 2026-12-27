@@ -7,6 +7,29 @@ const PACKED_TWO_MODULES: &[u8] = include_bytes!(
 );
 
 #[test]
+fn lazy_members_share_strings_after_the_reader_and_input_are_dropped() {
+    let (members, mut literals) = {
+        let bytes = PACKED_TWO_MODULES.to_vec();
+        let mut reader = ZpkgReader::new(&bytes).unwrap();
+        let meta = reader.metadata().unwrap();
+        let loaded = reader.modules_lazy().unwrap();
+        assert_eq!(reader.metadata().unwrap().namespaces, meta.namespaces);
+        loaded
+    };
+    let first = &members[0].2;
+    assert!(Arc::ptr_eq(&first.pool, &members[1].2.pool));
+    assert_eq!(first.pool.len(), literals.len());
+    for (index, entry) in literals.iter().enumerate() {
+        assert_eq!(first.pool.lookup(index), Some(entry.as_str()));
+    }
+    literals.clear();
+    for (module, ns, bodies) in members {
+        assert!(bodies.contains_string(&ns));
+        assert!(!bodies.decode_function(0, &module.functions[0]).unwrap().blocks.is_empty());
+    }
+}
+
+#[test]
 fn modules_lazy_defers_blocks_and_matches_eager_decode() {
     let eager = ZpkgReader::new(PACKED_TWO_MODULES).unwrap().modules().unwrap();
     let (lazy, shared_pool) = ZpkgReader::new(PACKED_TWO_MODULES)

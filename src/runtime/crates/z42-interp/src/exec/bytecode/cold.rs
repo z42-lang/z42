@@ -1,5 +1,7 @@
 use super::*;
-use super::dispatch_helpers::{flush_safepoint_batch, COLD_RETURN, ExecEnv};
+#[cfg(not(target_arch = "wasm32"))]
+use super::dispatch_helpers::flush_safepoint_batch;
+use super::dispatch_helpers::{COLD_RETURN, ExecEnv};
 
 impl Program {
     #[cold]
@@ -28,6 +30,7 @@ impl Program {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[inline(never)]
     pub(super) unsafe fn poll_osr_backedge(
         &self,
@@ -155,6 +158,30 @@ impl Program {
         let ii = usize::from(ii_u16);
         let res = unsafe {
             take_exception_or_fatal(env.engine, env.thread, env.plan.func, block_idx, ii, st)
+        };
+        unsafe { self.finish_non_continue(env, block_idx, pc_idx, res) }
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) unsafe fn finish_frame_rc_cold(
+        &self,
+        env: &ExecEnv<'_>,
+        pc_idx: usize,
+        rc: u8,
+    ) -> usize {
+        let (block_u16, ii_u16) = self.locs[pc_idx];
+        let block_idx = usize::from(block_u16);
+        let ii = usize::from(ii_u16);
+        let res = unsafe {
+            crate::exec::frame_call_failed(
+                env.engine,
+                env.thread,
+                env.plan.func,
+                block_idx,
+                ii,
+                rc,
+            )
         };
         unsafe { self.finish_non_continue(env, block_idx, pc_idx, res) }
     }

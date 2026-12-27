@@ -10,23 +10,39 @@ public class MethodInfo : MethodBase {
     public Std.Type ReturnType;
 
     // IsStatic 继承自 MethodBase。
+    internal bool _isVirtual;
+    internal bool _isAbstract;
+    internal bool _isSealed;
+    internal bool _isPublic;
+    internal bool _isPrivate;
 
     /// 是否为 virtual / override / abstract 方法（三者都走虚派发）。
-    public bool IsVirtual;
+    public bool IsVirtual {
+        get { return this._hasNativeMeta ? (this._kindAndFlags & 4096u) != 0u : this._isVirtual; }
+    }
 
     /// 是否为 abstract 方法（同时 IsVirtual == true）。
-    public bool IsAbstract;
+    public bool IsAbstract {
+        get { return this._hasNativeMeta ? (this._kindAndFlags & 8192u) != 0u : this._isAbstract; }
+    }
 
-    /// 是否为 `sealed override`（或简写 `sealed`）方法——不允许再 override（同时 IsVirtual == true）。
-    public bool IsSealed;
+    /// 是否为 `sealed override`（或简写 `sealed`）方法，不允许再 override。
+    public bool IsSealed {
+        get { return this._hasNativeMeta ? (this._kindAndFlags & 16384u) != 0u : this._isSealed; }
+    }
 
     /// 调用本方法时是否可能触发异步挂起（包含显式挂起、传递挂起或开放虚/接口调用契约）。
     public bool MaySuspend;
 
     /// 声明为 public。
-    public bool IsPublic;
+    public bool IsPublic {
+        get { return this._hasNativeMeta ? (this._kindAndFlags & 512u) != 0u : this._isPublic; }
+    }
+
     /// 声明为 private。`protected` 方法两者皆 false（镜像 C#）。
-    public bool IsPrivate;
+    public bool IsPrivate {
+        get { return this._hasNativeMeta ? (this._kindAndFlags & 1024u) != 0u : this._isPrivate; }
+    }
 
     /// VM 中的限定声明名，含重载签名后缀。
     [Native("__method_qualified_name")]

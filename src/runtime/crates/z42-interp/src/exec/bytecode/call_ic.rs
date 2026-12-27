@@ -157,45 +157,46 @@ impl Program {
                 let args_slice = unsafe { cs.args.as_slice() };
 
                 if cs.str_intrinsic != IrStrIntrinsic::None {
-                    let recv_ok = args_slice
-                        .first()
-                        .and_then(|&r| regs_slice.get(r as usize))
-                        .copied();
-                    let idx_ok = match cs.str_intrinsic {
-                        IrStrIntrinsic::Length | IrStrIntrinsic::ByteLength => Some(AbiValue::NULL),
-                        IrStrIntrinsic::CharAt | IrStrIntrinsic::IndexOf | IrStrIntrinsic::ByteAt => args_slice
-                            .get(1)
-                            .and_then(|&r| regs_slice.get(r as usize))
-                            .copied(),
-                        IrStrIntrinsic::None => None,
-                    };
-                    if let (Some(rv), Some(iv)) = (recv_ok, idx_ok) {
-                        if let Some(val) = unsafe {
-                            fast_mem::try_inline_str_intrinsic(
-                                layout,
+                    let val = if cs.str_intrinsic == IrStrIntrinsic::FromUtf8 {
+                        unsafe {
+                            crate::exec::fast_str::try_str_from_utf8(
+                                &env.engine.services.array,
                                 env.thread,
-                                cs.str_intrinsic,
-                                rv,
-                                iv,
-                                true,
+                                regs_slice,
+                                args_slice,
                             )
-                        } {
-                            unsafe {
-                                fast_mem::write_reg_raw(
-                                    frame.native.regs.ptr,
-                                    dst,
-                                    val.tag,
-                                    val.payload,
-                                );
-                            }
-                            sp_rem -= 1;
-                            let next_sp = if sp_rem == 0 {
-                                unsafe { refill_or_poll_safepoint(env, sp_init) }
-                            } else {
-                                pack_sp(sp_rem, sp_init)
-                            };
-                            return (pc_idx + 1, next_sp);
                         }
+                    } else {
+                        let recv_ok = args_slice
+                            .first()
+                            .and_then(|&r| regs_slice.get(r as usize))
+                            .copied();
+                        let idx_ok = match cs.str_intrinsic {
+                            IrStrIntrinsic::Length | IrStrIntrinsic::ByteLength => Some(AbiValue::NULL),
+                            IrStrIntrinsic::CharAt | IrStrIntrinsic::IndexOf | IrStrIntrinsic::ByteAt => args_slice
+                                .get(1)
+                                .and_then(|&r| regs_slice.get(r as usize))
+                                .copied(),
+                            IrStrIntrinsic::None | IrStrIntrinsic::FromUtf8 => None,
+                        };
+                        match (recv_ok, idx_ok) {
+                            (Some(rv), Some(iv)) => unsafe {
+                                fast_mem::try_inline_str_intrinsic(layout, env.thread, cs.str_intrinsic, rv, iv, true)
+                            },
+                            _ => None,
+                        }
+                    };
+                    if let Some(val) = val {
+                        unsafe {
+                            fast_mem::write_reg_raw(frame.native.regs.ptr, dst, val.tag, val.payload);
+                        }
+                        sp_rem -= 1;
+                        let next_sp = if sp_rem == 0 {
+                            unsafe { refill_or_poll_safepoint(env, sp_init) }
+                        } else {
+                            pack_sp(sp_rem, sp_init)
+                        };
+                        return (pc_idx + 1, next_sp);
                     }
                 }
 
@@ -566,7 +567,7 @@ impl Program {
                             .first()
                             .and_then(|&r| regs_slice.get(r as usize))
                             .copied(),
-                        IrStrIntrinsic::None => None,
+                        IrStrIntrinsic::None | IrStrIntrinsic::FromUtf8 => None,
                     };
                     if let Some(iv) = idx_ok {
                         if let Some(val) = unsafe {

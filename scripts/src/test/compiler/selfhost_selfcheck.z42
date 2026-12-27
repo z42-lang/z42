@@ -47,9 +47,33 @@ int _selfcheckSelfHostSections() {
     duplicate[36] = 1; duplicate[41] = 7;
     _selfHostRejectMalformed(duplicate, first, "duplicate section tags with identical payloads");
     _selfcheckFixpointConvergence();
+    _selfcheckCompilerSeed();
     _selfcheckIncrCandidates();
     Console.WriteLine("  ✅ self-host packages: BLID ignored, headers and sections compared, malformed ranges rejected, fixpoint convergence verified");
     return 0;
+}
+
+void _selfcheckCompilerSeed() {
+    string dir = _xtaskWork(_root(), "selfhost-seed");
+    _resetDir(dir);
+    try {
+        string dist = Path.Join(dir, "dist");
+        string seed = Path.Join(dir, "seed");
+        _scWrite(dist, "z42c.driver.zpkg", "gen1");
+        _scWrite(dist, "z42c.core.zpkg", "core1");
+        _scWrite(dist, "z42c.core.zsym", "sym1");
+        string entry = _stageCompilerSeed(dist, seed);
+        File.WriteAllText(Path.Join(dist, "z42c.driver.zpkg"), "gen2");
+        File.WriteAllText(Path.Join(dist, "z42c.core.zpkg"), "core2");
+        File.Delete(Path.Join(dist, "z42c.core.zsym"));
+        _gateAssert(File.ReadAllText(entry) == "gen1", "self-build must not overwrite the running driver");
+        _gateAssert(File.ReadAllText(Path.Join(seed, "z42c.core.zpkg")) == "core1", "isolate sibling packages");
+        _gateAssert(File.ReadAllText(Path.Join(seed, "z42c.core.zsym")) == "sym1", "keep matching symbols");
+        string retry = _stageCompilerSeed(dist, seed);
+        _gateAssert(File.ReadAllText(retry) == "gen2", "retry uses the refreshed driver");
+        _gateAssert(File.ReadAllText(Path.Join(seed, "z42c.core.zpkg")) == "core2", "retry refreshes siblings");
+        _gateAssert(!File.Exists(Path.Join(seed, "z42c.core.zsym")), "retry discards stale symbols");
+    } finally { Directory.Delete(dir, true); }
 }
 
 // Candidate validation only reads the header and section directory. Reuse the wire

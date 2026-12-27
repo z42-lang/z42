@@ -2,12 +2,24 @@ namespace Std.Reflection;
 
 /// `MethodInfo` 与 `ConstructorInfo` 的公共基类，对标 C# `System.Reflection.MethodBase`。
 ///
-/// 持有方法与构造器共享的静态性和参数列表。`Invoke` 由各子类定义：
-/// `MethodInfo.Invoke` 调方法，`ConstructorInfo.Invoke` 分配并构造实例。按约定只读，仅由 VM
-/// 反射内建填充。
+/// 持有方法与构造器共享的静态性和参数列表。堆外原生平面直接映射 `.zpkg` 只读 `mmap`
+/// `RMET` 表的 32 字节 `ZpkgMethodDef` 行。`Invoke` 由各子类定义：
+/// `MethodInfo.Invoke` 调方法，`ConstructorInfo.Invoke` 分配并构造实例。
+[StructLayout(LayoutKind.Sequential)]
 public class MethodBase : MemberInfo {
+    internal extern uint _retTypeOff;
+    internal extern uint _retTypeLen;
+    internal extern uint _declaringTypeIdx;
+    internal extern uint _funcRow;
+    internal extern ushort _paramCount;
+    internal extern ushort _minArg;
+
+    internal bool _isStatic;
+
     /// 是否为静态方法（无隐式 `this`）。构造器永不静态。
-    public bool IsStatic;
+    public bool IsStatic {
+        get { return this._hasNativeMeta ? (this._kindAndFlags & 256u) != 0u : this._isStatic; }
+    }
 
     /// VM 写入的后备参数数组，经 `GetParameters()` 暴露。
     public ParameterInfo[] __parameters;

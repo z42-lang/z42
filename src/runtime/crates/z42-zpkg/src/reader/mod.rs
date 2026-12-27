@@ -204,7 +204,7 @@ pub fn read_zbc(data: &[u8]) -> Result<Module> {
     let mut local_strings = LocalStringPool::default();
 
     let func_bodies = get_section(data, &dir, b"FUNC")
-        .map(|s| read_func(s, &pool_raw, &mut shared_pool, &mut id_map, &mut local_strings))
+        .map(|s| read_func(s, &mut shared_pool, &mut id_map, &mut local_strings))
         .transpose()?
         .unwrap_or_default();
 

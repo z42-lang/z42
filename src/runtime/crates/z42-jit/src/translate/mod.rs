@@ -617,6 +617,7 @@ pub(crate) fn translate_function(
     let hr_native_module = imp_if!(F_NATIVE_MODULE, helper_ids.native_module);
     let hr_array_new = imp_if!(F_ARRAY_NEW, helper_ids.array_new);
     let hr_array_new_zeroed_fast = imp_if!(F_ARRAY_NEW, helper_ids.array_new_zeroed_fast);
+    let hr_str_from_utf8_fast = imp_if!(F_CALL, helper_ids.str_from_utf8_fast);
     let hr_array_new_lit = imp_if!(F_ARRAY_NEW_LIT, helper_ids.array_new_lit);
     let hr_array_get = imp_if!(F_ARRAY_GET, helper_ids.array_get);
     let hr_array_data_opt = imp_if!(F_ARRAY_GET | F_ARRAY_SET, helper_ids.array_data_opt);
@@ -1035,6 +1036,7 @@ pub(crate) fn translate_function(
                 hr_native_module,
                 hr_array_new,
                 hr_array_new_zeroed_fast,
+                hr_str_from_utf8_fast,
                 hr_array_new_lit,
                 hr_array_get,
                 hr_array_data,

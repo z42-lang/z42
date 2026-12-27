@@ -3,6 +3,55 @@ use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use std::sync::Arc;
 
+/// STRS operands use the same indices during eager and deferred decoding.
+pub(super) trait StringLookup {
+    fn lookup(&self, index: usize) -> Option<&str>;
+}
+
+impl<T: AsRef<str>> StringLookup for [T] {
+    #[inline]
+    fn lookup(&self, index: usize) -> Option<&str> {
+        self.get(index).map(AsRef::as_ref)
+    }
+}
+
+/// Owned by the lazy members together, independent of the input bytes and
+/// the VM's mutable literal table. Adjacent equal offsets denote empty strings.
+#[derive(Debug)]
+pub(super) struct LazyStrings {
+    text: Box<str>,
+    offsets: Box<[usize]>,
+}
+
+impl LazyStrings {
+    pub(super) fn new(pool: &[impl AsRef<str>]) -> Self {
+        let mut text = String::with_capacity(pool.iter().map(|s| s.as_ref().len()).sum());
+        let mut offsets = Vec::with_capacity(pool.len() + 1);
+        offsets.push(0);
+        for entry in pool {
+            text.push_str(entry.as_ref());
+            offsets.push(text.len());
+        }
+        Self { text: text.into_boxed_str(), offsets: offsets.into_boxed_slice() }
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.offsets.len() - 1
+    }
+
+    pub(super) fn contains(&self, needle: &str) -> bool {
+        self.offsets.windows(2).any(|pair| &self.text[pair[0]..pair[1]] == needle)
+    }
+}
+
+impl StringLookup for LazyStrings {
+    #[inline]
+    fn lookup(&self, index: usize) -> Option<&str> {
+        let [start, end, ..] = self.offsets.get(index..)? else { return None };
+        self.text.get(*start..*end)
+    }
+}
+
 /// Intern instruction operands by STRS index for the lifetime of one decode.
 pub(super) struct SharedStrPool {
     cache: StringCache,
@@ -34,11 +83,11 @@ impl SharedStrPool {
     }
 
     #[inline]
-    pub(super) fn get(&mut self, pool: &[impl AsRef<str>], idx: u32) -> Result<Arc<str>> {
+    pub(super) fn get(&mut self, pool: &(impl StringLookup + ?Sized), idx: u32) -> Result<Arc<str>> {
         let i = idx as usize;
         let out_of_range = || anyhow::anyhow!("string pool index {} out of range", idx);
-        let value = pool.get(i).ok_or_else(out_of_range)?;
-        let intern = || Arc::from(value.as_ref());
+        let value = pool.lookup(i).ok_or_else(out_of_range)?;
+        let intern = || Arc::from(value);
         let string = match &mut self.cache {
             StringCache::Dense(slots) => slots.get_mut(i).ok_or_else(out_of_range)?.get_or_insert_with(intern),
             StringCache::Sparse(slots) => slots.entry(idx).or_insert_with(intern),

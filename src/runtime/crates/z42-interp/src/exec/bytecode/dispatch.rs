@@ -106,7 +106,11 @@ impl Program {
         } else {
             load_safepoint_batch(safepoint_slot)
         };
+        #[cfg(not(target_arch = "wasm32"))]
         let mut osr_threshold: u32 = frame.osr_threshold;
+        #[cfg(target_arch = "wasm32")]
+        let has_opt_engine = false;
+        #[cfg(not(target_arch = "wasm32"))]
         let has_opt_engine = unsafe { engine.services.has_optimizing_engine(thread) };
 
         let env = ExecEnv {
@@ -135,6 +139,7 @@ impl Program {
                         unpack_sp(unsafe { refill_or_poll_safepoint(&env, sp_init) });
                     regs = unsafe { (*env.frame).native.regs.ptr };
                 }
+                #[cfg(not(target_arch = "wasm32"))]
                 if osr_threshold != 0 {
                     if unsafe { self.poll_osr_backedge(&env, sp_rem, sp_init, $target_pc) } {
                         return env.outcome.get();
@@ -157,7 +162,8 @@ impl Program {
                 }
                 (sp_rem, sp_init) = load_safepoint_batch(env.safepoint_slot);
                 regs = unsafe { (*env.frame).native.regs.ptr };
-                osr_threshold = unsafe { (*env.frame).osr_threshold };
+                #[cfg(not(target_arch = "wasm32"))]
+                { osr_threshold = unsafe { (*env.frame).osr_threshold }; }
                 pc = unsafe { code_base.add(next_idx) };
                 continue;
             }};
@@ -1034,8 +1040,21 @@ impl Program {
                         pc = unsafe { pc.add(1) };
                         continue;
                     }
+                    let rc = unsafe {
+                        (env.engine.services.array.array_set_frame)(
+                            &mut (*env.frame).native,
+                            env.thread,
+                            u32::from(arr),
+                            u32::from(idx),
+                            u32::from(val),
+                        )
+                    };
+                    if rc == 0 {
+                        pc = unsafe { pc.add(1) };
+                        continue;
+                    }
                     let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
-                    cold_step!(self.exec_ir_cold(&env, pc_idx));
+                    cold_step!(self.finish_frame_rc_cold(&env, pc_idx, rc));
                 }
                 BcOp::ArrayLen { dst, arr } => {
                     if unsafe { fast_mem::try_array_len_reg(layout, regs, dst, arr) } {
@@ -1112,12 +1131,6 @@ impl Program {
                             && unsafe { try_call_fast(layout, cf, mono, regs, dst) }
                     });
                     if hit {
-                        sp_rem -= 1;
-                        if sp_rem == 0 {
-                            (sp_rem, sp_init) =
-                                unpack_sp(unsafe { refill_or_poll_safepoint(&env, sp_init) });
-                            regs = unsafe { (*env.frame).native.regs.ptr };
-                        }
                         if !returns {
                             pc = unsafe { pc.add(1) };
                             continue;
@@ -1141,7 +1154,8 @@ impl Program {
                         (sp_rem, sp_init) = unpack_sp(packed_sp);
                         regs = unsafe { (*env.frame).native.regs.ptr };
                         if !returns {
-                            osr_threshold = unsafe { (*env.frame).osr_threshold };
+                            #[cfg(not(target_arch = "wasm32"))]
+                            { osr_threshold = unsafe { (*env.frame).osr_threshold }; }
                             pc = unsafe { code_base.add(next_idx) };
                             continue;
                         }
@@ -1238,7 +1252,8 @@ impl Program {
                     }
                     (sp_rem, sp_init) = unpack_sp(packed_sp);
                     regs = unsafe { (*env.frame).native.regs.ptr };
-                    osr_threshold = unsafe { (*env.frame).osr_threshold };
+                    #[cfg(not(target_arch = "wasm32"))]
+                    { osr_threshold = unsafe { (*env.frame).osr_threshold }; }
                     pc = unsafe { code_base.add(next_idx) };
                     continue;
                 }
@@ -1265,7 +1280,8 @@ impl Program {
                     }
                     (sp_rem, sp_init) = unpack_sp(packed_sp);
                     regs = unsafe { (*env.frame).native.regs.ptr };
-                    osr_threshold = unsafe { (*env.frame).osr_threshold };
+                    #[cfg(not(target_arch = "wasm32"))]
+                    { osr_threshold = unsafe { (*env.frame).osr_threshold }; }
                     pc = unsafe { code_base.add(next_idx) };
                     continue;
                 }

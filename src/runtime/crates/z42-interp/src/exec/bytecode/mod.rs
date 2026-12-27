@@ -33,16 +33,20 @@ use z42_rs::engine::scalar::{
 };
 
 use crate::fusion::SuperInsn;
-use crate::runtime::frame::{InterpFrame, OSR_THRESHOLD_UNSET};
+use crate::runtime::frame::InterpFrame;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::runtime::frame::OSR_THRESHOLD_UNSET;
 use crate::runtime::{BaselineEngine, PreparedPlan};
 
 use super::instr::{apply_call_outcome, exec_call_site, exec_instr, exec_vcall_site, StepResult};
 use super::{
     callee_threw, eval_cmp_val, exec_function_from_receiver_regs_nested,
     exec_function_from_regs_nested,
-    fast_mem, init_osr_threshold_cold, locate_error, raise_scalar_error, report_error,
-    run_ref_writebacks_slow, take_exception_or_fatal, throw_here, try_osr_cold, Unwind,
+    fast_mem, locate_error, raise_scalar_error, report_error,
+    run_ref_writebacks_slow, take_exception_or_fatal, throw_here, Unwind,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use super::{init_osr_threshold_cold, try_osr_cold};
 
 mod analysis;
 mod dom;

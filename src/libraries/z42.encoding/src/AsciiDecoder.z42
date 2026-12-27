@@ -12,12 +12,16 @@ internal static class AsciiDecoder {
         return table;
     }
 
-    internal static void Validate(string text, int count, byte[] table, string name) {
+    internal static int FirstInvalid(string text, int count, byte[] table) {
         for (int i = 0; i < count; i++) {
             char c = text.CharAt(i);
-            if ((int)c >= 128 || (int)table[(int)c] == 255) {
-                throw new FormatException($"invalid {name} character '{c}'");
-            }
+            if ((int)c >= 128 || (int)table[(int)c] == 255) return i;
         }
+        return -1;
+    }
+
+    internal static void Validate(string text, int count, byte[] table, string name) {
+        int bad = AsciiDecoder.FirstInvalid(text, count, table);
+        if (bad >= 0) throw new FormatException($"invalid {name} character '{text.CharAt(bad)}'");
     }
 }

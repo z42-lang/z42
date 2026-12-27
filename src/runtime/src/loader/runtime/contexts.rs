@@ -166,6 +166,45 @@ impl<'a> RuntimeLoader<'a> {
         let module = self.assembly_module(assembly);
         ReflectionScope { loader: self, assembly, module }
     }
+
+    /// Look up a `PROT_READ` `mmap` `ZpkgTypeDef` pointer for permanent `ROOT`
+    /// assemblies. Collectible ALC assemblies return `None` so unloading an ALC
+    /// can never invalidate a raw `$native_ptr` held by a script object.
+    pub(crate) fn find_type_meta_ptr(self, assembly: AssemblyId, full_name: &str) -> Option<*const crate::zpkg::reader::ZpkgTypeDef> {
+        if assembly != AssemblyId::ROOT {
+            return None;
+        }
+        if let Some(p) = self.metadata.module.as_ref().and_then(|m| m.mmap_meta()).and_then(|meta| meta.type_ptr_of(full_name)) {
+            return Some(p);
+        }
+        self.state.lazy_loader.read().as_ref().and_then(|l| l.find_type_meta_ptr(full_name))
+    }
+
+    pub(crate) fn find_field_meta_ptr(
+        self,
+        assembly: AssemblyId,
+        full_name: &str,
+        slot: usize,
+        is_static: bool,
+    ) -> Option<*const crate::zpkg::reader::ZpkgFieldDef> {
+        if assembly != AssemblyId::ROOT {
+            return None;
+        }
+        if let Some(p) = self.metadata.module.as_ref().and_then(|m| m.mmap_meta()).and_then(|meta| meta.field_ptr_of(full_name, slot, is_static)) {
+            return Some(p);
+        }
+        self.state.lazy_loader.read().as_ref().and_then(|l| l.find_field_meta_ptr(full_name, slot, is_static))
+    }
+
+    pub(crate) fn find_method_meta_ptr(self, assembly: AssemblyId, qualified_name: &str) -> Option<*const crate::zpkg::reader::ZpkgMethodDef> {
+        if assembly != AssemblyId::ROOT {
+            return None;
+        }
+        if let Some(p) = self.metadata.module.as_ref().and_then(|m| m.mmap_meta()).and_then(|meta| meta.method_ptr_of(qualified_name)) {
+            return Some(p);
+        }
+        self.state.lazy_loader.read().as_ref().and_then(|l| l.find_method_meta_ptr(qualified_name))
+    }
 }
 
 impl ReflectionScope<'_> {

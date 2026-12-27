@@ -63,6 +63,35 @@ void base64_decode_into_buffer(Bencher b) {
 }
 
 [Benchmark]
+void base64url_into_buffer(Bencher b) {
+    var input = _mkPayload();
+    byte[] dest = new byte[Base64Url.GetEncodedLength(input.Length)];
+    b.iter(() => {
+        Assert.Equal(dest.Length, Base64Url.Encode(input, dest, 0));
+        GC.KeepAlive(dest);
+    });
+}
+
+[Benchmark]
+void base64url_decode_into_buffer(Bencher b) {
+    string input = Base64Url.Encode(_mkPayload());
+    var dest = new byte[Base64Url.GetDecodedLength(input)];
+    b.iter(() => {
+        Assert.Equal(dest.Length, Base64Url.Decode(input, dest, 0));
+        GC.KeepAlive(dest);
+    });
+}
+
+[Benchmark]
+void bench_base64url_roundtrip_4k(Bencher b) {
+    byte[] data = _mkPayloadN(4096);
+    b.iter(() => {
+        string s = Base64Url.Encode(data);
+        GC.KeepAlive(Base64Url.Decode(s).Length);
+    });
+}
+
+[Benchmark]
 void bench_base64_roundtrip_4k(Bencher b) {
     byte[] data = _mkPayloadN(4096);
     b.iter(() => {

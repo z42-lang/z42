@@ -77,7 +77,8 @@ fn method_invoke_mode(
     let this_obj = this_obj.clone();
     let args_arr = args_arr.clone();
 
-    let is_static = matches!(read_obj_slot(&mi, "IsStatic"), Value::Bool(true));
+    let is_static = matches!(read_obj_slot(&mi, "_isStatic"), Value::Bool(true))
+        || matches!(read_obj_slot(&mi, "IsStatic"), Value::Bool(true));
 
     // Assemble call args: instance receiver first (reg 0), then the object[] elements.
     let mut call_args: Vec<Value> = Vec::new();
@@ -217,13 +218,21 @@ fn project_generic_method(
         &[
             ("Name", read_obj_slot(&mi, "Name")),
             ("ReturnType", read_obj_slot(&mi, "ReturnType")),
+            ("$native_ptr", read_obj_slot(&mi, "$native_ptr")),
+            ("_hasNativeMeta", read_obj_slot(&mi, "_hasNativeMeta")),
+            ("_isStatic", read_obj_slot(&mi, "_isStatic")),
             ("IsStatic", read_obj_slot(&mi, "IsStatic")),
+            ("_isVirtual", read_obj_slot(&mi, "_isVirtual")),
             ("IsVirtual", read_obj_slot(&mi, "IsVirtual")),
+            ("_isAbstract", read_obj_slot(&mi, "_isAbstract")),
             ("IsAbstract", read_obj_slot(&mi, "IsAbstract")),
+            ("_isSealed", read_obj_slot(&mi, "_isSealed")),
             ("IsSealed", read_obj_slot(&mi, "IsSealed")),
             ("MaySuspend", read_obj_slot(&mi, "MaySuspend")),
             ("IsAsync", read_obj_slot(&mi, "IsAsync")),
+            ("_isPublic", read_obj_slot(&mi, "_isPublic")),
             ("IsPublic", read_obj_slot(&mi, "IsPublic")),
+            ("_isPrivate", read_obj_slot(&mi, "_isPrivate")),
             ("IsPrivate", read_obj_slot(&mi, "IsPrivate")),
             ("IsGenericMethod", Value::Bool(true)),
             ("IsGenericMethodDefinition", Value::Bool(is_definition)),

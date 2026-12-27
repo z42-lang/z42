@@ -452,6 +452,81 @@ unsafe extern "C" fn array_new_zeroed_fast(
     0
 }
 
+unsafe extern "C" fn str_from_utf8_fast(
+    thread: ThreadHandle,
+    arr_payload: u64,
+    offset: i64,
+    count: i64,
+    out_val: *mut AbiValue,
+) -> u8 {
+    const STACK_LIMIT: usize = 256;
+    if offset < 0 || count < 0 {
+        return 1;
+    }
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return 1;
+    };
+    let arr_val = AbiValue {
+        tag: z42_abi::types::value_tag::ARRAY,
+        _pad: [0; 7],
+        payload: arr_payload,
+    };
+    let Value::Array(arr_ref) = abi_to_val(arr_val) else {
+        return 1;
+    };
+    let src = arr_ref.borrow();
+    if src.mode() != crate::object::ArrayMode::Bytes {
+        return 1;
+    }
+    let (Ok(start), Ok(len)) = (usize::try_from(offset), usize::try_from(count)) else {
+        return 1;
+    };
+    let Some(end) = start.checked_add(len) else {
+        return 1;
+    };
+    if end > src.len() {
+        return 1;
+    }
+    let s = if len == 0 {
+        ctx.heap().alloc_str_known_ascii("", true)
+    } else if len <= STACK_LIMIT {
+        let mut stack = [0u8; STACK_LIMIT];
+        let slice = &mut stack[..len];
+        if !src.copy_byte_range(start, slice) {
+            return 1;
+        }
+        if slice.is_ascii() {
+            // SAFETY: ASCII is a strict subset of UTF-8.
+            let text = unsafe { std::str::from_utf8_unchecked(slice) };
+            ctx.heap().alloc_str_known_ascii(text, true)
+        } else {
+            let Ok(text) = std::str::from_utf8(slice) else {
+                return 1;
+            };
+            ctx.heap().alloc_str_known_ascii(text, false)
+        }
+    } else {
+        let Some(bytes) = src.byte_range(start, len) else {
+            return 1;
+        };
+        if bytes.is_ascii() {
+            // SAFETY: ASCII is a strict subset of UTF-8.
+            let text = unsafe { std::str::from_utf8_unchecked(&bytes) };
+            ctx.heap().alloc_str_known_ascii(text, true)
+        } else {
+            let Ok(text) = std::str::from_utf8(&bytes) else {
+                return 1;
+            };
+            ctx.heap().alloc_str_known_ascii(text, false)
+        }
+    };
+    let Some(out_val) = (unsafe { out_val.as_mut() }) else {
+        return 1;
+    };
+    *out_val = val_to_abi(Value::Str(s));
+    0
+}
+
 pub(super) static SERVICE: ArrayService = ArrayService {
     header: ApiHeader::of::<ArrayService>(ArrayService::VERSION),
     array_new,
@@ -462,6 +537,7 @@ pub(super) static SERVICE: ArrayService = ArrayService {
     array_set_frame,
     array_new_frame,
     array_new_zeroed_fast,
+    str_from_utf8_fast,
     array_len,
     packed_data_frame,
     ref_data_frame,

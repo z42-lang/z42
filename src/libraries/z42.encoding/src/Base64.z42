@@ -34,38 +34,7 @@ public static class Base64 {
         if (destination == null) throw new ArgumentNullException("destination");
         int count = Base64.GetEncodedLength(bytes.Length);
         if (offset < 0 || offset > destination.Length - count) throw new ArgumentOutOfRangeException("offset");
-        byte[] alpha = Base64._alpha;
-        int srcI = 0;
-        int dstI = offset;
-        // 完整 3-byte 块
-        while (srcI + 3 <= bytes.Length) {
-            int b0 = (int)bytes[srcI];
-            int b1 = (int)bytes[srcI + 1];
-            int b2 = (int)bytes[srcI + 2];
-            int triple = (b0 << 16) | (b1 << 8) | b2;
-            destination[dstI]     = alpha[(triple >> 18) & 0x3F];
-            destination[dstI + 1] = alpha[(triple >> 12) & 0x3F];
-            destination[dstI + 2] = alpha[(triple >> 6) & 0x3F];
-            destination[dstI + 3] = alpha[triple & 0x3F];
-            srcI = srcI + 3;
-            dstI = dstI + 4;
-        }
-        // 尾部 padding
-        int rem = bytes.Length - srcI;
-        if (rem == 1) {
-            int b0 = (int)bytes[srcI];
-            destination[dstI]     = alpha[(b0 >> 2) & 0x3F];
-            destination[dstI + 1] = alpha[(b0 << 4) & 0x3F];
-            destination[dstI + 2] = (byte)'=';
-            destination[dstI + 3] = (byte)'=';
-        } else if (rem == 2) {
-            int b0 = (int)bytes[srcI];
-            int b1 = (int)bytes[srcI + 1];
-            destination[dstI]     = alpha[(b0 >> 2) & 0x3F];
-            destination[dstI + 1] = alpha[((b0 << 4) | (b1 >> 4)) & 0x3F];
-            destination[dstI + 2] = alpha[(b1 << 2) & 0x3F];
-            destination[dstI + 3] = (byte)'=';
-        }
+        Base64Codec.Encode(bytes, destination, offset, Base64._alpha, true);
         return count;
     }
 
@@ -92,7 +61,7 @@ public static class Base64 {
     public static byte[] Decode(string s) {
         int count = Base64.GetDecodedLength(s);
         var result = new byte[count];
-        Base64._decode(s, result, 0, count);
+        Base64Codec.Decode(s, result, 0, count, Base64._digits);
         return result;
     }
 
@@ -104,32 +73,7 @@ public static class Base64 {
         if (destination == null) throw new ArgumentNullException("destination");
         int count = Base64.GetDecodedLength(s);
         if (offset < 0 || offset > destination.Length - count) throw new ArgumentOutOfRangeException("offset");
-        Base64._decode(s, destination, offset, count);
+        Base64Codec.Decode(s, destination, offset, count, Base64._digits);
         return count;
-    }
-
-    private static void _decode(string s, byte[] destination, int offset, int count) {
-        byte[] digits = Base64._digits;
-        int i = 0;
-        int end = offset + count;
-        while (offset <= end - 3) {
-            int a = (int)digits[(int)s.CharAt(i)];
-            int b = (int)digits[(int)s.CharAt(i + 1)];
-            int c = (int)digits[(int)s.CharAt(i + 2)];
-            int d = (int)digits[(int)s.CharAt(i + 3)];
-            destination[offset] = (byte)((a << 2) | (b >> 4));
-            destination[offset + 1] = (byte)(((b & 15) << 4) | (c >> 2));
-            destination[offset + 2] = (byte)(((c & 3) << 6) | d);
-            offset += 3;
-            i += 4;
-        }
-        if (offset == end) return;
-        int a = (int)digits[(int)s.CharAt(i)];
-        int b = (int)digits[(int)s.CharAt(i + 1)];
-        destination[offset] = (byte)((a << 2) | (b >> 4));
-        if (end - offset == 2) {
-            int c = (int)digits[(int)s.CharAt(i + 2)];
-            destination[offset + 1] = (byte)(((b & 15) << 4) | (c >> 2));
-        }
     }
 }

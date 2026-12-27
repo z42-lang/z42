@@ -268,6 +268,7 @@ pub(crate) fn helper_symbols(services: &ServiceBundle) -> Vec<HelperSymbol> {
     // array
     sym!("jit_array_new", services.array.array_new_frame);
     sym!("jit_array_new_zeroed_fast", services.array.array_new_zeroed_fast);
+    sym!("jit_str_from_utf8_fast", services.array.str_from_utf8_fast);
     sym!("jit_array_new_lit", array::jit_array_new_lit);
     sym!("jit_array_get", services.array.array_get_frame);
     sym!("jit_array_data_opt", services.array.packed_data_frame);

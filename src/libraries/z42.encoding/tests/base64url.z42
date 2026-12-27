@@ -210,3 +210,97 @@ void test_encode_never_emits_plus_slash_or_eq() {
         i = i + 1;
     }
 }
+
+[Test]
+void test_destination_lengths_and_guards() {
+    string[] raw = new string[] { "", "f", "fo", "foo", "foob", "fooba", "foobar" };
+    string[] encoded = new string[] { "", "Zg", "Zm8", "Zm9v", "Zm9vYg", "Zm9vYmE", "Zm9vYmFy" };
+    for (int i = 0; i < raw.Length; i++) {
+        var dest = ascii("[" + encoded[i] + "]");
+        for (int j = 1; j < dest.Length - 1; j++) dest[j] = (byte)'?';
+        Assert.Equal(encoded[i].Length, Base64Url.GetEncodedLength(i));
+        Assert.Equal(encoded[i].Length, Base64Url.Encode(ascii(raw[i]), dest, 1));
+        Assert.Equal("[" + encoded[i] + "]", asciiString(dest));
+
+        var decoded = new byte[i + 2];
+        decoded[0] = (byte)'[';
+        decoded[i + 1] = (byte)']';
+        Assert.Equal(i, Base64Url.GetDecodedLength(encoded[i]));
+        Assert.Equal(i, Base64Url.Decode(encoded[i], decoded, 1));
+        Assert.Equal("[" + raw[i] + "]", asciiString(decoded));
+    }
+}
+
+[Test]
+void test_exact_fit_and_optional_padding() {
+    var bytes = new byte[] { (byte)0xFB, (byte)0xFF };
+    var encoded = new byte[3];
+    Assert.Equal(3, Base64Url.Encode(bytes, encoded, 0));
+    Assert.Equal(0, Base64Url.Encode(new byte[0], encoded, encoded.Length));
+    Assert.Equal("-_8", asciiString(encoded));
+    var dest = new byte[2];
+    Assert.Equal(2, Base64Url.Decode("-_8=", dest, 0));
+    Assert.Equal(0, Base64Url.Decode("", dest, dest.Length));
+    Assert.Equal("fbff", Hex.Encode(dest));
+    string[] forms = new string[] { "Zg", "Zg=", "Zg==" };
+    for (int i = 0; i < forms.Length; i++) {
+        Assert.Equal(1, Base64Url.GetDecodedLength(forms[i]));
+        Assert.Equal("f", asciiString(Base64Url.Decode(forms[i])));
+        Assert.Equal(1, Base64Url.Decode(forms[i], dest, 1));
+        Assert.Equal("fb66", Hex.Encode(dest));
+    }
+}
+
+[Test]
+void test_malformed_input_never_writes_a_prefix() {
+    var dest = ascii("unchanged");
+    string[] bad = new string[] { "A", "A=", "A==", "A===", "AA=A", "AAA===", "AA==AA==",
+        "Zm9vYg=A", "Zm9vYmF!", "Zm9v雪g==", "Zm9v-/8=", "Zm9v+_8=" };
+    for (int i = 0; i < bad.Length; i++) {
+        string s = bad[i];
+        Assert.Throws("FormatException", () => Base64Url.GetDecodedLength(s));
+        Assert.Throws("FormatException", () => Base64Url.Decode(s));
+        Assert.Throws("FormatException", () => Base64Url.Decode(s, dest, 1));
+        Assert.Equal("unchanged", asciiString(dest));
+    }
+}
+
+[Test]
+void test_standard_variant_hint_takes_priority() {
+    string[] bad = new string[] { "+", "!+//" };
+    for (int i = 0; i < bad.Length; i++) {
+        string message = "";
+        try {
+            Base64Url.Decode(bad[i]);
+        } catch (FormatException e) {
+            message = e.Message;
+        }
+        Assert.Equal("invalid base64url character '+' — use Std.Encoding.Base64 for standard variant", message);
+    }
+}
+
+[Test]
+void test_encoded_length_overflow() {
+    Assert.Equal(int.MaxValue, Base64Url.GetEncodedLength(1610612735));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base64Url.GetEncodedLength(1610612736));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base64Url.GetEncodedLength(-1));
+}
+
+[Test]
+void test_null_and_invalid_windows_never_write() {
+    var dest = ascii("abc");
+    var input = ascii("fo");
+    Assert.Throws("ArgumentNullException", () => Base64Url.Encode(null, dest, 0));
+    Assert.Throws("ArgumentNullException", () => Base64Url.Encode(input, null, 0));
+    Assert.Throws("ArgumentNullException", () => Base64Url.GetDecodedLength(null));
+    Assert.Throws("ArgumentNullException", () => Base64Url.Decode(null, dest, 0));
+    Assert.Throws("ArgumentNullException", () => Base64Url.Decode("", null, 0));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base64Url.Encode(dest, dest, 0));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base64Url.Encode(input, dest, 1));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base64Url.Encode(input, dest, -1));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base64Url.Encode(input, dest, int.MaxValue));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base64Url.Decode("Zm9v", dest, 1));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base64Url.Decode("", dest, -1));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base64Url.Decode("Zg", dest, int.MaxValue));
+    Assert.Equal("abc", asciiString(dest));
+}
