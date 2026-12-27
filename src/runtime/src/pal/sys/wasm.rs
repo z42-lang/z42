@@ -140,24 +140,16 @@ pub(crate) mod time {
         }
     }
     pub(crate) fn wall_unix_ms() -> i64 {
-        wall_since_unix_epoch().as_millis() as i64
+        crate::pal::time::HOST_WALL_MS.get().map_or(0, |now| now() as i64)
     }
     pub(crate) fn wall_unix_ns() -> u64 {
-        wall_since_unix_epoch().as_nanos() as u64
+        (wall_unix_ms().max(0) as u64).saturating_mul(1_000_000)
     }
     pub(crate) fn since_epoch() -> std::time::Duration {
         use std::sync::OnceLock;
         use std::time::Instant;
         static EPOCH: OnceLock<Instant> = OnceLock::new();
         EPOCH.get_or_init(Instant::now).elapsed()
-    }
-    pub(crate) fn wall_since_unix_epoch() -> std::time::Duration {
-        if !HAS_CLOCK {
-            return std::time::Duration::ZERO;
-        }
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
     }
     pub(crate) fn next_tick() -> u64 {
         use std::sync::atomic::{AtomicU64, Ordering};

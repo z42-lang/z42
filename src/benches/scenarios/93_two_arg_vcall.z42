@@ -1,0 +1,26 @@
+// tier: full — complements the single-argument scalar leaf benchmark.
+// Two arguments keep the only virtual call in Drive outside the leaf PIC.
+// Each pair cancels out, leaving the final addition. Expected: 5.
+namespace Bench.TwoArgVCall;
+using Std.IO;
+
+class Transform {
+    public virtual int Apply(int x, int y) { return x + y; }
+}
+
+class Reduce : Transform {
+    public override int Apply(int x, int y) { return x - y; }
+}
+
+int Drive(Transform[] targets, int count) {
+    int value = 0;
+    for (int i = 0; i < count; i++) {
+        value = targets[i & 1].Apply(value, 5);
+    }
+    return value;
+}
+
+void Main() {
+    Transform[] targets = new Transform[] { new Transform(), new Reduce() };
+    Console.WriteLine(Drive(targets, 4000001).ToString());
+}

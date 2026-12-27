@@ -2,6 +2,108 @@ use super::*;
 
 use super::analysis::IrAnalysis;
 
+fn vcall_arg(site: &z42_rs::engine::ir::IrVCallSite, max_reg: u32) -> u16 {
+    if site.has_forwarded_mta != 0
+        || site.mta.len != 0
+        || site.str_intrinsic != IrStrIntrinsic::None
+        || site.ic_ptr.is_null()
+    {
+        return VCALL_ARG_INELIGIBLE;
+    }
+    match site.args.len {
+        0 => VCALL_ARG_NONE,
+        1 if !site.args.ptr.is_null() => {
+            let reg = unsafe { *site.args.ptr };
+            if reg < max_reg && reg < u32::from(VCALL_ARG_INELIGIBLE) {
+                reg as u16
+            } else {
+                VCALL_ARG_INELIGIBLE
+            }
+        }
+        _ => VCALL_ARG_INELIGIBLE,
+    }
+}
+
+pub(super) fn prepare_vcall_pics(
+    sites: &[z42_rs::engine::ir::IrVCallSite],
+    max_reg: u32,
+) -> Box<[VCallLeafPic]> {
+    let mut pics = Vec::new();
+    for (index, site) in sites.iter().enumerate() {
+        let arg = vcall_arg(site, max_reg);
+        if pics.is_empty() {
+            if arg == VCALL_ARG_INELIGIBLE {
+                continue;
+            }
+            // Mixed programs retain the IR site indices, including the skipped prefix.
+            pics.reserve_exact(sites.len());
+            pics.resize_with(index, || VCallLeafPic::new(VCALL_ARG_INELIGIBLE));
+        }
+        pics.push(VCallLeafPic::new(arg));
+    }
+    pics.into_boxed_slice()
+}
+
+pub(super) fn prepare_call_fasts(
+    call_sites: &[z42_rs::engine::ir::IrCallSite],
+    max_reg: u32,
+    fused_call_tails: Vec<(usize, u8, u16)>,
+    fused_array_arg_calls: Vec<(usize, u16, u16)>,
+) -> Box<[CallFastSlot]> {
+    let mut call_fasts: Box<[CallFastSlot]> = call_sites
+        .iter()
+        .map(|cs| {
+            let (recv, arg1) = if cs.has_forwarded_mta == 0
+                && cs.mta.len == 0
+                && cs.str_intrinsic == IrStrIntrinsic::None
+                && cs.direct_reader.entry.is_null()
+                && cs.args.len == 2
+                && !cs.args.ptr.is_null()
+            {
+                let args = unsafe { cs.args.as_slice() };
+                let r0 = args[0];
+                let r1 = args[1];
+                if r0 < max_reg
+                    && r1 < max_reg
+                    && r0 < u32::from(CALL_FAST_INELIGIBLE)
+                    && r1 < u32::from(CALL_FAST_INELIGIBLE)
+                {
+                    (r0 as u16, r1 as u16)
+                } else {
+                    (CALL_FAST_INELIGIBLE, CALL_FAST_INELIGIBLE)
+                }
+            } else {
+                (CALL_FAST_INELIGIBLE, CALL_FAST_INELIGIBLE)
+            };
+            CallFastSlot {
+                mono: AtomicU64::new(MONO_EMPTY),
+                ready_ptr: AtomicPtr::new(core::ptr::null_mut()),
+                epoch_ptr: AtomicPtr::new(core::ptr::null_mut()),
+                amb_ptr: AtomicPtr::new(core::ptr::null_mut()),
+                kind: AtomicU8::new(CALL_FAST_NONE),
+                tail_flags: 0,
+                recv,
+                arg1,
+                tail_dst: 0,
+            }
+        })
+        .collect();
+    for (site_idx, tail_flags, tail_dst) in fused_call_tails {
+        if let Some(cf) = call_fasts.get_mut(site_idx) {
+            cf.tail_flags = tail_flags;
+            cf.tail_dst = tail_dst;
+        }
+    }
+    for (site_idx, arr_u16, idx_u16) in fused_array_arg_calls {
+        if let Some(cf) = call_fasts.get_mut(site_idx) {
+            cf.tail_flags = CALL_FAST_HAS_ARRAY_ARG;
+            cf.arg1 = arr_u16;
+            cf.tail_dst = idx_u16;
+        }
+    }
+    call_fasts
+}
+
 #[inline]
 pub(super) fn as_int_const(insn: &IrInsn) -> Option<(u32, i64)> {
     match *insn {

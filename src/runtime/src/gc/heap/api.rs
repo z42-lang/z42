@@ -373,10 +373,8 @@ impl Heap {
 
     /// Switch GC mode at runtime.
     /// Takes effect at the next collect; in-progress collects complete
-    /// with their original mode. Lock-free `store(Relaxed)` — fast path
-    /// on the rare config call.
+    /// with their original mode. Serialize changes with the young-set rebuild.
     pub fn set_mode(&self, mode: crate::gc::GcMode) {
-        self.mode.store(mode as u8, std::sync::atomic::Ordering::Relaxed);
         // fix-young-list-only-when-generational: the regions' young set is minor
         // GC's index, and minor GC runs only in this mode — so the regions'
         // maintenance flag is part of the mode, set here in the same breath as
@@ -384,7 +382,15 @@ impl Heap {
         // live entries, so a heap that has already allocated collects correctly.
         let generational = mode == crate::gc::GcMode::GenerationalMarkSweep;
         // The young set's bitmaps are only allocated while generational.
-        self.region_var.lock().set_generational(generational);
+        {
+            let mut region = self.region_var.lock();
+            region.set_generational(generational);
+            if generational && self.mode() != mode {
+                // Only a collector pause can safely inspect the owners' payloads.
+                self.rebuild_remembered.store(true, std::sync::atomic::Ordering::Release);
+            }
+            self.mode.store(mode as u8, std::sync::atomic::Ordering::Relaxed);
+        }
         // arm-gc-by-default: the two modes size their growth gate differently (a nursery vs
         // a full allowance), so the cached trip point has to be recomputed.
         self.rearm_auto_collect();

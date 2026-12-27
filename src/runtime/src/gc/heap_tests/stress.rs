@@ -354,10 +354,6 @@ fn stress_seeded_generational_short() {
 }
 
 #[test]
-#[ignore = "stale-mark race under mode-switching: the array handle's generation guard \
-            flakily fired on CI (windows / linux-arm64 / macos-arm64; passes locally) \
-            while the mode set still had a concurrent-mark mode. Not re-validated on CI runners \
-            since; the single-mode variants (stw / generational) are stable and stay gated."]
 fn stress_seeded_mode_switching_short() {
     let seed = resolve_seed(0xBEEF);
     // Mode-switching test uses larger iters by default so each mode

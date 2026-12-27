@@ -3,7 +3,7 @@ use super::*;
 use super::analysis::IrAnalysis;
 use super::lower::lower_body_insn;
 
-use super::dom::{compute_idom, strictly_dominates, UNREACHABLE_DOM};
+use super::flow::BlockFlow;
 use super::if_convert::{
     is_definitely_i64_at, match_diamond_arm, match_triangle_arm, DiamondArm, TriangleAction,
 };
@@ -34,58 +34,8 @@ impl Program {
         let mut locs = Vec::with_capacity(cap);
         let mut dead_code = Vec::with_capacity(cap);
 
-        // Single-def unpinned integer constants whose defining block strictly dominates
-        // a target block (only enabled when `exceptions_len == 0` so no in-function catch
-        // block can be entered from a partially executed defining block).
-        let idom: Vec<usize> = if ir.exceptions_len == 0 && blocks.len() > 1 {
-            compute_idom(blocks)
-        } else {
-            Vec::new()
-        };
-        let mut pred_count: Vec<u32> = vec![0; blocks.len()];
-        if ir.exceptions_len == 0 && blocks.len() > 2 {
-            for blk in blocks {
-                match blk.terminator {
-                    IrTerm::Br { target } => {
-                        if let Some(c) = pred_count.get_mut(target as usize) {
-                            *c += 1;
-                        }
-                    }
-                    IrTerm::BrCond {
-                        true_target,
-                        false_target,
-                        ..
-                    } => {
-                        if let Some(c) = pred_count.get_mut(true_target as usize) {
-                            *c += 1;
-                        }
-                        if let Some(c) = pred_count.get_mut(false_target as usize) {
-                            *c += 1;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        let mut skipped_blocks: Vec<bool> = vec![false; blocks.len()];
-        let mut dom_consts: Vec<(usize, usize, i64)> = Vec::new();
-        if !idom.is_empty() {
-            for (bi, blk) in blocks.iter().enumerate() {
-                if idom[bi] == UNREACHABLE_DOM {
-                    continue;
-                }
-                let start = blk.insns_start as usize;
-                let end = start + blk.insns_len as usize;
-                for insn in &insns[start..end] {
-                    if let Some((c_reg, c_val)) = as_int_const(insn) {
-                        let r = c_reg as usize;
-                        if !analysis.pinned[r] && analysis.defs[r] == 1 {
-                            dom_consts.push((bi, r, c_val));
-                        }
-                    }
-                }
-            }
-        }
+        let flow = BlockFlow::build(ir, blocks, insns, &analysis);
+        let mut skipped_blocks = vec![false; blocks.len()];
         let mut block_consts: Vec<Option<i64>> = vec![None; max_reg];
         // Intra-block slot index of an unpinned single-def single-use `ConstI64` emitted in
         // the current block without an intervening call/suspend point. Marked dead ONLY at the
@@ -120,14 +70,7 @@ impl Program {
                 continue;
             }
 
-            block_consts.fill(None);
-            if !dom_consts.is_empty() && idom[b_idx] != UNREACHABLE_DOM {
-                for &(def_blk, r, val) in &dom_consts {
-                    if strictly_dominates(&idom, def_blk, b_idx) {
-                        block_consts[r] = Some(val);
-                    }
-                }
-            }
+            flow.seed_constants(b_idx, &mut block_consts);
             elidable_slot.fill(None);
 
             let b_start = blk.insns_start as usize;
@@ -664,8 +607,8 @@ impl Program {
                     && (base_flags & (CMP_YES_BACKEDGE | CMP_NO_BACKEDGE)) == 0
                     && ((t_blk == b_idx + 1 && f_blk == b_idx + 2)
                         || (f_blk == b_idx + 1 && t_blk == b_idx + 2))
-                    && pred_count[t_blk] == 1
-                    && pred_count[f_blk] == 1
+                    && flow.single_incoming_edge(t_blk)
+                    && flow.single_incoming_edge(f_blk)
                 {
                     let diamond_join = match (blocks[t_blk].terminator, blocks[f_blk].terminator) {
                         (IrTerm::Br { target: jt }, IrTerm::Br { target: jf })
@@ -720,7 +663,7 @@ impl Program {
                                     blocks,
                                     insns,
                                     types,
-                                    &idom,
+                                    flow.dominators(),
                                 )
                             };
                             let t_val = match t_arm {
@@ -969,10 +912,10 @@ impl Program {
                     {
                         let tri = if t_blk == b_idx + 1
                             && f_blk == b_idx + 2
-                            && pred_count[t_blk] == 1
+                            && flow.single_incoming_edge(t_blk)
                         {
                             Some((t_blk, f_blk, op))
-                        } else if f_blk == b_idx + 1 && t_blk == b_idx + 2 && pred_count[f_blk] == 1
+                        } else if f_blk == b_idx + 1 && t_blk == b_idx + 2 && flow.single_incoming_edge(f_blk)
                         {
                             Some((f_blk, t_blk, invert_cmp_op(op)))
                         } else {
@@ -1383,85 +1326,13 @@ impl Program {
             .map(|_| AtomicPtr::new(core::ptr::null_mut()))
             .collect::<Vec<_>>()
             .into_boxed_slice();
-        let vcall_leaf_pics: Box<[VCallLeafPic]> = vcall_sites
-            .iter()
-            .map(|vs| {
-                let arg = if vs.has_forwarded_mta != 0
-                    || vs.mta.len != 0
-                    || vs.str_intrinsic != IrStrIntrinsic::None
-                    || vs.ic_ptr.is_null()
-                {
-                    VCALL_ARG_INELIGIBLE
-                } else {
-                    match vs.args.len {
-                        0 => VCALL_ARG_NONE,
-                        1 if !vs.args.ptr.is_null() => {
-                            let r = unsafe { *vs.args.ptr };
-                            if r < ir.max_reg && r < u32::from(VCALL_ARG_INELIGIBLE) {
-                                r as u16
-                            } else {
-                                VCALL_ARG_INELIGIBLE
-                            }
-                        }
-                        _ => VCALL_ARG_INELIGIBLE,
-                    }
-                };
-                VCallLeafPic::new(arg)
-            })
-            .collect();
-        let call_fasts: Box<[CallFastSlot]> = call_sites
-            .iter()
-            .map(|cs| {
-                let (recv, arg1) = if cs.has_forwarded_mta == 0
-                    && cs.mta.len == 0
-                    && cs.str_intrinsic == IrStrIntrinsic::None
-                    && cs.direct_reader.entry.is_null()
-                    && cs.args.len == 2
-                    && !cs.args.ptr.is_null()
-                {
-                    let args = unsafe { cs.args.as_slice() };
-                    let r0 = args[0];
-                    let r1 = args[1];
-                    if r0 < ir.max_reg
-                        && r1 < ir.max_reg
-                        && r0 < u32::from(CALL_FAST_INELIGIBLE)
-                        && r1 < u32::from(CALL_FAST_INELIGIBLE)
-                    {
-                        (r0 as u16, r1 as u16)
-                    } else {
-                        (CALL_FAST_INELIGIBLE, CALL_FAST_INELIGIBLE)
-                    }
-                } else {
-                    (CALL_FAST_INELIGIBLE, CALL_FAST_INELIGIBLE)
-                };
-                CallFastSlot {
-                    mono: AtomicU64::new(MONO_EMPTY),
-                    ready_ptr: AtomicPtr::new(core::ptr::null_mut()),
-                    epoch_ptr: AtomicPtr::new(core::ptr::null_mut()),
-                    amb_ptr: AtomicPtr::new(core::ptr::null_mut()),
-                    kind: AtomicU8::new(CALL_FAST_NONE),
-                    tail_flags: 0,
-                    recv,
-                    arg1,
-                    tail_dst: 0,
-                }
-            })
-            .collect::<Vec<_>>()
-            .into_boxed_slice();
-        let mut call_fasts = call_fasts;
-        for (site_idx, tail_flags, tail_dst) in fused_call_tails {
-            if let Some(cf) = call_fasts.get_mut(site_idx) {
-                cf.tail_flags = tail_flags;
-                cf.tail_dst = tail_dst;
-            }
-        }
-        for (site_idx, arr_u16, idx_u16) in fused_array_arg_calls {
-            if let Some(cf) = call_fasts.get_mut(site_idx) {
-                cf.tail_flags = CALL_FAST_HAS_ARRAY_ARG;
-                cf.arg1 = arr_u16;
-                cf.tail_dst = idx_u16;
-            }
-        }
+        let vcall_leaf_pics = super::prepare_helpers::prepare_vcall_pics(vcall_sites, ir.max_reg);
+        let call_fasts = super::prepare_helpers::prepare_call_fasts(
+            call_sites,
+            ir.max_reg,
+            fused_call_tails,
+            fused_array_arg_calls,
+        );
 
         let aux_sites = unsafe { ir.aux_sites() };
         let has_obj_new = aux_sites
@@ -1493,7 +1364,7 @@ impl Program {
         };
 
         let self_rec_ok = super::self_rec::compute_self_rec_ok(ir, &code, &call_fasts);
-        Some(Box::new(Self {
+        let program = Box::new(Self {
             starts: starts.into_boxed_slice(),
             code: code.into_boxed_slice(),
             locs: locs.into_boxed_slice(),
@@ -1504,6 +1375,9 @@ impl Program {
             min_regs: ir.max_reg as u16,
             self_rec_ok,
             has_self_call: AtomicBool::new(false),
-        }))
+        });
+        #[cfg(feature = "opcode-profile")]
+        super::profile::prepared(&program);
+        Some(program)
     }
 }

@@ -47,7 +47,6 @@ _CorpusCase[] _enumerateCorpus(string root, string filter) {
         foreach (var e in _entriesInBucket(es, "tests-dir", "tests-flat", cat)) {
             if (e.seg == "tests-dir") {
                 if (!e.hasSource) { continue; }
-                if (_isExcludedDirName(cat, e.name)) { continue; }
             }
             string caseName = cat + "/" + e.name;
             if (filter.Length > 0 && !caseName.Contains(filter)) { continue; }

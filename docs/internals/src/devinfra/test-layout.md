@@ -206,7 +206,7 @@ Rust 侧的 `*_tests.rs` 与 `tests/*.rs` 按 cargo 惯例，不在此列。
 - `threads` — 真 OS 线程；wasm 之外都有
 - `socket` — 真 OS 网络客户端（TCP / UDP / HTTP / WS）；wasm 之外都有
 - `fs` — 可写文件系统、文件流、glob；wasm 之外都有
-- `clock` — 系统时钟（`DateTime.UtcNow`）；wasm 之外都有
+- `clock` — UTC 墙钟（`DateTime.UtcNow`），Web 宿主通过 `Date.now()` 提供；裸 wasm 模块需要宿主支持
 - `entropy` — 系统安全随机源或 Web 宿主探测成功的 `crypto.getRandomValues`
 - `process` — 起子进程（spawn / stdio / which）；仅桌面
 - `tty` — 终端 / console；仅桌面
@@ -226,7 +226,7 @@ Rust 侧的 `*_tests.rs` 与 `tests/*.rs` 按 cargo 惯例，不在此列。
 |---|---|---|
 | 桌面 | 全部 | — |
 | iOS / Android（app 沙箱） | `native-interop` `bundled-compression` `threads` `socket` `fs` `clock` `entropy`，iOS 另有 `hardlink` | `process` `tty` `env` `socket-listen`，Android 另缺 `hardlink` |
-| wasm | `bundled-compression`、Web Crypto 可用时的 `entropy` | 其余全部 |
+| wasm | `bundled-compression`、Web 宿主提供的 `clock`、Web Crypto 可用时的 `entropy` | 其余全部 |
 
 `repl` 不按平台分档，跟构建图走：桌面 CLI 图（`desktop-dynamic`）有，桌面静态图与移动端 / wasm 图没有。
 

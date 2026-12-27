@@ -37,6 +37,52 @@ fn make_ir<'a>(
 }
 
 #[test]
+#[cfg(feature = "opcode-profile")]
+fn program_storage_counts_owned_slices_per_preparation() {
+    let mut storage = profile::ProgramStorage::default();
+    let mut output = Vec::new();
+    storage.report(&mut output).unwrap();
+    assert!(output.is_empty());
+
+    let blocks = [IrBlock { insns_start: 0, insns_len: 0, terminator: IrTerm::RetVoid }];
+    let ir = make_ir(&blocks, &[], &[], 0, 0);
+    let mut program = Program::prepare(&ir, &[None]).unwrap();
+    storage.prepare(&program);
+    program.vcall_leaf_pics = Box::new([VCallLeafPic::new(VCALL_ARG_INELIGIBLE)]);
+    storage.prepare(&program);
+    storage.report(&mut output).unwrap();
+
+    let headers = 2 * size_of::<Program>();
+    let code = 2 * size_of::<BcOp>();
+    let pics = size_of::<VCallLeafPic>();
+    let total = headers + code + pics + 16;
+    assert_eq!(String::from_utf8(output).unwrap(), format!(
+        "program-storage programs=2 bytes={total} headers={headers} starts=8 code={code} locs=8 \
+         call_plans=0 call_fasts=0 vcall_leaf_pics={pics} obj_new_fasts=0\n"
+    ));
+}
+
+#[test]
+fn flow_counts_parallel_and_unreachable_edges_before_skipping_arms() {
+    let block = |terminator| IrBlock { insns_start: 0, insns_len: 0, terminator };
+    let blocks = [
+        block(IrTerm::BrCond { cond: 0, true_target: 1, false_target: 1 }),
+        block(IrTerm::Br { target: 2 }),
+        block(IrTerm::Br { target: 3 }),
+        block(IrTerm::RetVoid),
+        block(IrTerm::Br { target: 2 }),
+    ];
+    let types = [IrType::Bool];
+    let ir = make_ir(&blocks, &[], &types, 1, 1);
+    let analysis = analysis::IrAnalysis::build(&ir, &blocks, &[]).unwrap();
+    let flow = flow::BlockFlow::build(&ir, &blocks, &[], &analysis);
+    assert!(!flow.single_incoming_edge(1));
+    assert!(!flow.single_incoming_edge(2));
+    assert!(flow.single_incoming_edge(3));
+    assert_eq!(flow.dominators()[4], dom::UNREACHABLE_DOM);
+}
+
+#[test]
 fn for_loop_elides_dead_cmp_write_single_use_consts_and_fallthrough_jump() {
     // Classic 4-block array sum CFG:
     //   b0 (entry): total=0, i=0, br b1
@@ -628,6 +674,15 @@ fn vcall_leaf_emits_inline_pic_op_for_zero_and_one_arg_sites() {
     assert_eq!(prog.vcall_leaf_pics[0].arg, VCALL_ARG_NONE);
     assert_eq!(prog.vcall_leaf_pics[1].arg, 1);
     assert_eq!(prog.vcall_leaf_pics[2].arg, VCALL_ARG_INELIGIBLE);
+    assert!(prepare_helpers::prepare_vcall_pics(&sites[2..], 5).is_empty());
+    assert!(prepare_helpers::prepare_vcall_pics(&sites[1..], 1).is_empty());
+    let mut reordered = sites;
+    reordered.swap(0, 2);
+    let mixed = prepare_helpers::prepare_vcall_pics(&reordered, 5);
+    assert_eq!(mixed.len(), 3);
+    assert_eq!(mixed[0].arg, VCALL_ARG_INELIGIBLE);
+    assert_eq!(mixed[1].arg, 1);
+    assert_eq!(mixed[2].arg, VCALL_ARG_NONE);
     assert!(matches!(
         prog.code[0],
         BcOp::VCall {
@@ -819,12 +874,18 @@ fn call_appends_slot_table_records_only_eligible_two_arg_sites() {
     let prog = Program::prepare(&ir, &tails).expect("valid flat program");
 
     assert_eq!(prog.call_fasts.len(), 4);
+    for slot in &prog.call_fasts {
+        assert!(slot.epoch_ptr.load(Ordering::Relaxed).is_null());
+        assert!(slot.amb_ptr.load(Ordering::Relaxed).is_null());
+        assert_eq!((slot.tail_flags, slot.tail_dst), (0, 0));
+    }
     assert_eq!((prog.call_fasts[0].recv, prog.call_fasts[0].arg1), (0, 1));
     assert_eq!(prog.call_fasts[0].mono.load(Ordering::Relaxed), MONO_EMPTY);
     assert_eq!(prog.call_fasts[0].kind.load(Ordering::Relaxed), CALL_FAST_NONE);
     assert!(prog.call_fasts[0].ready_ptr.load(Ordering::Relaxed).is_null());
     for i in 1..4 {
         assert_eq!(prog.call_fasts[i].recv, CALL_FAST_INELIGIBLE);
+        assert_eq!(prog.call_fasts[i].arg1, CALL_FAST_INELIGIBLE);
         assert_eq!(prog.call_fasts[i].mono.load(Ordering::Relaxed), MONO_EMPTY);
     }
 }
@@ -1950,6 +2011,30 @@ fn load_add_requires_a_single_private_signed_temporary() {
             );
         }
     }
+}
+
+#[cfg(feature = "opcode-profile")]
+#[test]
+fn pic_profile_separates_preparation_and_eligible_probes() {
+    let mut counts = profile::PicStats::default();
+    let mut out = Vec::new();
+    counts.report(&mut out).unwrap();
+    assert!(out.is_empty());
+    let sites = [
+        VCallLeafPic::new(VCALL_ARG_NONE),
+        VCallLeafPic::new(1),
+        VCallLeafPic::new(VCALL_ARG_INELIGIBLE),
+    ];
+    counts.prepare(&sites);
+    counts.probe(&sites[0], false);
+    counts.probe(&sites[0], true);
+    counts.probe(&sites[0], true);
+    counts.probe(&sites[2], false);
+    counts.report(&mut out).unwrap();
+    assert_eq!(String::from_utf8(out).unwrap(), format!(
+        "vcall-leaf-pic prepared=3 eligible=2 bytes={} probes=3 hits=2 bypassed=1\n",
+        size_of_val(&sites)
+    ));
 }
 
 #[test]

@@ -264,7 +264,6 @@ _Case[] _enumerateCasesF(string root, string mode, string dirFilter, string file
             // must skip them (else "entry function …Main not found").
             if (e.hasTestMethods) { continue; }
         } else {
-            if (_isExcludedDirName(e.cat, e.name)) { continue; }
             if (!_e2eIncluded(e.cat, e.name, e.src, dirFilter, fileFilter)) { continue; }
         }
         // run-golden .zbc lives in the artifacts mirror, not beside source.z42. Sidecars

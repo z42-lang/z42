@@ -854,12 +854,21 @@ jobs:
         run: xtask test app wasm prime
       # 整条设备流水线就是一条命令，与本地相同（test-layout §6）；Z42_RUNTIME_DIR 跳过 rust-lld 重编。
       - name: xtask test app wasm (shard ${{ matrix.shard }}/3)
+        id: embedded-wasm
         shell: bash
         env:
           Z42_RUNTIME_DIR: ${{ github.workspace }}/.runtime-pack-wasm
+          Z42_EMBEDDED_REPORT: ${{ runner.temp }}/wasm-embedded.json
         run: |
           set -euo pipefail
           xtask test app wasm ${{ matrix.shard != 0 && format('--shard {0}/3', matrix.shard) || '' }}
+      - name: Upload embedded WASM results
+        if: ${{ !cancelled() && steps.embedded-wasm.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: wasm-embedded-${{ matrix.shard }}
+          path: ${{ runner.temp }}/wasm-embedded.json
+          if-no-files-found: error
       # R1–R7 junit exists only on shard 1 (Playwright embedded reports via `list`,
       # not junit — its result is the step exit code above).
       - name: Publish wasm test report (GitHub Check)
