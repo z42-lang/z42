@@ -208,6 +208,56 @@ void bench_utf8_roundtrip(Bencher b) {
     });
 }
 
+// UTF-32 定长码元，511 字节的窗口会在不同位置拆开码元。
+string _utf32Text4k() {
+    string text = "A中😀Z";
+    for (int i = 0; i < 8; i++) text += text;
+    return text;
+}
+
+[Benchmark]
+void utf32_write_le_4k(Bencher b) {
+    string text = _utf32Text4k();
+    byte[] dest = new byte[4096];
+    Encoding encoding = Encoding.GetUtf32LE();
+    b.iter(() => {
+        encoding.GetBytes(text, dest, 0);
+        GC.KeepAlive(dest);
+    });
+}
+
+[Benchmark]
+void utf32_decode_be_4k(Bencher b) {
+    byte[] data = Utf32.GetBytesBE(_utf32Text4k());
+    b.iter(() => GC.KeepAlive(Utf32.GetStringBE(data)));
+}
+
+[Benchmark]
+void utf32_encode_chunks_le_4k(Bencher b) {
+    string text = _utf32Text4k();
+    var encoder = new Utf32Encoder(text);
+    byte[] slot = new byte[511];
+    b.iter(() => {
+        encoder.Reset(text);
+        while (encoder.RemainingByteCount > 0) {
+            encoder.Read(slot, 0, slot.Length);
+            GC.KeepAlive(slot);
+        }
+    });
+}
+
+[Benchmark]
+void utf32_decode_chunks_be_4k(Bencher b) {
+    byte[] data = Utf32.GetBytesBE(_utf32Text4k());
+    var decoder = new Utf32Decoder(true);
+    b.iter(() => {
+        for (int i = 0; i < data.Length; i += 511) {
+            int left = data.Length - i;
+            GC.KeepAlive(decoder.Decode(data, i, left < 511 ? left : 511, left <= 511));
+        }
+    });
+}
+
 string _utf8Text4k() {
     string text = "é中文";
     for (int i = 0; i < 9; i++) text += text;
