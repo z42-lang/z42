@@ -62,6 +62,10 @@ pub(super) fn probe(pic: &VCallLeafPic, hit: bool) {
     STATS.with_borrow_mut(|s| s.pics.probe(pic, hit));
 }
 
+pub(super) fn bypass() {
+    STATS.with_borrow_mut(|s| s.pics.bypassed += 1);
+}
+
 pub(super) fn record(previous: &mut Option<Key>, op: &BcOp) {
     STATS.with_borrow_mut(|stats| {
         let current = discriminant(op);

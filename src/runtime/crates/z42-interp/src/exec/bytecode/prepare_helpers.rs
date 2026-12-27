@@ -2,6 +2,48 @@ use super::*;
 
 use super::analysis::IrAnalysis;
 
+fn vcall_arg(site: &z42_rs::engine::ir::IrVCallSite, max_reg: u32) -> u16 {
+    if site.has_forwarded_mta != 0
+        || site.mta.len != 0
+        || site.str_intrinsic != IrStrIntrinsic::None
+        || site.ic_ptr.is_null()
+    {
+        return VCALL_ARG_INELIGIBLE;
+    }
+    match site.args.len {
+        0 => VCALL_ARG_NONE,
+        1 if !site.args.ptr.is_null() => {
+            let reg = unsafe { *site.args.ptr };
+            if reg < max_reg && reg < u32::from(VCALL_ARG_INELIGIBLE) {
+                reg as u16
+            } else {
+                VCALL_ARG_INELIGIBLE
+            }
+        }
+        _ => VCALL_ARG_INELIGIBLE,
+    }
+}
+
+pub(super) fn prepare_vcall_pics(
+    sites: &[z42_rs::engine::ir::IrVCallSite],
+    max_reg: u32,
+) -> Box<[VCallLeafPic]> {
+    let mut pics = Vec::new();
+    for (index, site) in sites.iter().enumerate() {
+        let arg = vcall_arg(site, max_reg);
+        if pics.is_empty() {
+            if arg == VCALL_ARG_INELIGIBLE {
+                continue;
+            }
+            // Mixed programs retain the IR site indices, including the skipped prefix.
+            pics.reserve_exact(sites.len());
+            pics.resize_with(index, || VCallLeafPic::new(VCALL_ARG_INELIGIBLE));
+        }
+        pics.push(VCallLeafPic::new(arg));
+    }
+    pics.into_boxed_slice()
+}
+
 pub(super) fn prepare_call_fasts(
     call_sites: &[z42_rs::engine::ir::IrCallSite],
     max_reg: u32,

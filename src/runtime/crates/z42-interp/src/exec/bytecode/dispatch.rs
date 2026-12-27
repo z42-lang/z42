@@ -1247,6 +1247,9 @@ impl Program {
                                 }
                             }
                         }
+                    } else {
+                        #[cfg(feature = "opcode-profile")]
+                        super::profile::bypass();
                     }
                     let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
                     let (next_idx, packed_sp) = unsafe {

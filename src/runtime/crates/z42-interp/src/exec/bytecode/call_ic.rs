@@ -595,10 +595,11 @@ impl Program {
                         }
                     }
                 }
-                if self.vcall_leaf_pics[usize::from(site)].arg != VCALL_ARG_NONE
-                    && vs.args.len == 0
+                if vs.args.len == 0
                     && ov.tag == value_tag::OBJECT
                     && !vs.field_reader_entry_ptr.is_null()
+                    && !self.vcall_leaf_pics.get(usize::from(site))
+                        .is_some_and(|pic| pic.arg == VCALL_ARG_NONE)
                 {
                     if let Some(val) = unsafe {
                         fast_mem::try_inline_field_get_mono(layout, ov, vs.field_reader_entry_ptr)
