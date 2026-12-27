@@ -1,0 +1,117 @@
+namespace Z42EncodingTests.Base32Destination;
+
+using Std.Encoding;
+using Std.Harness;
+
+[Test]
+void every_tail_fits_between_guards() {
+    string[] raw = new string[] { "", "f", "fo", "foo", "foob", "fooba", "foobar" };
+    string[] rfc = new string[] { "", "MY======", "MZXQ====", "MZXW6===", "MZXW6YQ=", "MZXW6YTB", "MZXW6YTBOI======" };
+    string[] hex = new string[] { "", "CO======", "CPNG====", "CPNMU===", "CPNMUOG=", "CPNMUOJ1", "CPNMUOJ1E8======" };
+    string[] crock = new string[] { "", "CR", "CSQG", "CSQPY", "CSQPYRG", "CSQPYRK1", "CSQPYRK1E8" };
+    for (int i = 0; i < raw.Length; i++) {
+        byte[] input = Utf8.GetBytes(raw[i]);
+        byte[] ascii = new byte[rfc[i].Length + 2];
+        ascii[0] = (byte)'[';
+        ascii[ascii.Length - 1] = (byte)']';
+        Assert.Equal(rfc[i].Length, Base32.GetEncodedLength(i));
+        Assert.Equal(rfc[i].Length, Base32.Encode(input, ascii, 1));
+        Assert.Equal("[" + rfc[i] + "]", Utf8.GetString(ascii));
+        Assert.Equal(hex[i].Length, Base32Hex.GetEncodedLength(i));
+        Assert.Equal(hex[i].Length, Base32Hex.Encode(input, ascii, 1));
+        Assert.Equal("[" + hex[i] + "]", Utf8.GetString(ascii));
+
+        var compact = new byte[crock[i].Length + 2];
+        compact[0] = (byte)'[';
+        compact[compact.Length - 1] = (byte)']';
+        Assert.Equal(crock[i].Length, Base32Crockford.GetEncodedLength(i));
+        Assert.Equal(crock[i].Length, Base32Crockford.Encode(input, compact, 1));
+        Assert.Equal("[" + crock[i] + "]", Utf8.GetString(compact));
+
+        Assert.Equal(i, Base32.GetDecodedLength(rfc[i]));
+        Assert.Equal(i, Base32Hex.GetDecodedLength(hex[i]));
+        Assert.Equal(i, Base32Crockford.GetDecodedLength(crock[i]));
+        var dest = new byte[i + 2];
+        dest[0] = (byte)'[';
+        dest[i + 1] = (byte)']';
+        Assert.Equal(i, Base32.Decode(rfc[i], dest, 1));
+        Assert.Equal("[" + raw[i] + "]", Utf8.GetString(dest));
+        if (i > 0) dest[i] = (byte)0;
+        Assert.Equal(i, Base32Hex.Decode(hex[i], dest, 1));
+        Assert.Equal("[" + raw[i] + "]", Utf8.GetString(dest));
+        if (i > 0) dest[i] = (byte)0;
+        Assert.Equal(i, Base32Crockford.Decode(crock[i], dest, 1));
+        Assert.Equal("[" + raw[i] + "]", Utf8.GetString(dest));
+    }
+}
+
+[Test]
+void crockford_separators_and_aliases_do_not_consume_space() {
+    var dest = new byte[6];
+    string s = "--csq-pyrK-l-e8-";
+    Assert.Equal(6, Base32Crockford.GetDecodedLength(s));
+    Assert.Equal(6, Base32Crockford.Decode(s, dest, 0));
+    Assert.Equal("foobar", Utf8.GetString(dest));
+    Assert.Equal(0, Base32Crockford.Decode("---", dest, dest.Length));
+    Assert.Equal(1, Base32Crockford.Decode("i-O", dest, 5));
+    Assert.Equal(8, (int)dest[5]);
+}
+
+[Test]
+void invalid_lengths_and_late_errors_leave_destination_intact() {
+    var dest = Utf8.GetBytes("unchanged!");
+    string[] bad = new string[] { "MY", "========", "A=======", "ABC=====", "ABCDEF==",
+        "AAAAAAAAA=AAAAAA", "AAAAAAAAAAAAAAaA", "AAAAAAAAAAAAAA雪A" };
+    for (int i = 0; i < bad.Length; i++) {
+        string s = bad[i];
+        Assert.Throws("FormatException", () => Base32.GetDecodedLength(s));
+        Assert.Throws("FormatException", () => Base32.Decode(s, dest, 0));
+        Assert.Throws("FormatException", () => Base32Hex.GetDecodedLength(s));
+        Assert.Throws("FormatException", () => Base32Hex.Decode(s, dest, 0));
+        Assert.Equal("unchanged!", Utf8.GetString(dest));
+    }
+    Assert.Throws("FormatException", () => Base32.Decode("AAAAAAA0", dest, 0));
+    Assert.Throws("FormatException", () => Base32Hex.Decode("AAAAAAAW", dest, 0));
+    string[] broken = new string[] { "A-", "-A-BC", "ABCDEF", "CSQPYRK1-Eu", "CSQPYRK1-雪8", "CSQPYRK1-E=" };
+    for (int i = 0; i < broken.Length; i++) {
+        string s = broken[i];
+        Assert.Throws("FormatException", () => Base32Crockford.GetDecodedLength(s));
+        Assert.Throws("FormatException", () => Base32Crockford.Decode(s, dest, 1));
+        Assert.Equal("unchanged!", Utf8.GetString(dest));
+    }
+}
+
+[Test]
+void length_limits_do_not_require_large_arrays() {
+    Assert.Equal(2147483640, Base32.GetEncodedLength(1342177275));
+    Assert.Equal(2147483640, Base32Hex.GetEncodedLength(1342177275));
+    Assert.Equal(int.MaxValue, Base32Crockford.GetEncodedLength(1342177279));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base32.GetEncodedLength(1342177276));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base32Hex.GetEncodedLength(1342177276));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base32Crockford.GetEncodedLength(1342177280));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base32.GetEncodedLength(-1));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base32Hex.GetEncodedLength(-1));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base32Crockford.GetEncodedLength(-1));
+}
+
+[Test]
+void check_destination_before_writing() {
+    var dest = Utf8.GetBytes("bookmark");
+    var input = Utf8.GetBytes("fooba");
+    var empty = new byte[0];
+    Assert.Equal(0, Base32.Encode(empty, dest, dest.Length));
+    Assert.Equal(0, Base32Hex.Decode("", dest, dest.Length));
+    Assert.Equal(0, Base32Crockford.Encode(empty, dest, dest.Length));
+    Assert.Throws("ArgumentNullException", () => Base32.Encode(null, dest, 0));
+    Assert.Throws("ArgumentNullException", () => Base32Hex.Encode(input, null, 0));
+    Assert.Throws("ArgumentNullException", () => Base32Crockford.GetDecodedLength(null));
+    Assert.Throws("ArgumentNullException", () => Base32.Decode(null, dest, 0));
+    Assert.Throws("ArgumentNullException", () => Base32Hex.Decode("", null, 0));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base32.Encode(input, dest, 1));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base32Hex.Encode(input, dest, -1));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base32Crockford.Encode(dest, dest, 0));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base32.Decode("MY======", dest, int.MaxValue));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base32Hex.Decode("CPNMUOJ1", dest, 4));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base32Crockford.Decode("CSQPY-RK1", dest, 4));
+    Assert.Equal("bookmark", Utf8.GetString(dest));
+}
