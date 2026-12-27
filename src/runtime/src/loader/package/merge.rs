@@ -35,10 +35,8 @@ pub fn merge_modules_with_pool(
     let name = modules[0].name.clone();
     let has_shared_pool = shared_string_pool.is_some();
     let mut string_pool: Vec<String> = shared_string_pool.unwrap_or_default();
-    let mut seen_classes: HashSet<String> = HashSet::new();
-    let mut classes = Vec::new();
-    let mut seen_functions: HashSet<String> = HashSet::new();
-    let mut functions = Vec::new();
+    let mut classes = Vec::with_capacity(modules.iter().map(|m| m.classes.len()).sum());
+    let mut functions = Vec::with_capacity(modules.iter().map(|m| m.functions.len()).sum());
 
     for module in modules {
         let (module, mut module_functions, _) = module.into_parts();
@@ -48,20 +46,11 @@ pub fn merge_modules_with_pool(
             remap_functions(&mut module_functions, str_offset);
         }
 
-        // Idempotent class merge: keep first occurrence by name.
-        for cls in module.classes {
-            if seen_classes.insert(cls.name.clone()) {
-                classes.push(cls);
-            }
-        }
-
-        // Idempotent function merge: keep first occurrence by name.
-        for func in module_functions {
-            if seen_functions.insert(func.name.clone()) {
-                functions.push(func);
-            }
-        }
+        classes.extend(module.classes);
+        functions.extend(module_functions);
     }
+    retain_first_by_name(&mut classes, |class| &class.name);
+    retain_first_by_name(&mut functions, |function| &function.name);
 
     let merged = Module::new(crate::zpkg::image::ModuleData {
         name,
@@ -70,6 +59,28 @@ pub fn merge_modules_with_pool(
         func_index: rustc_hash::FxHashMap::default(),
     }, functions, rustc_hash::FxHashMap::default());
     Ok(merged)
+}
+
+/// Borrow names only while rows are stationary. Keep duplicate positions
+/// in ascending order so compaction preserves the first definition and order.
+fn retain_first_by_name<T>(rows: &mut Vec<T>, name: impl Fn(&T) -> &str) {
+    let mut seen = HashSet::with_capacity(rows.len());
+    let mut duplicates = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        if !seen.insert(name(row)) {
+            duplicates.push(i);
+        }
+    }
+    if duplicates.is_empty() {
+        return;
+    }
+    let mut duplicates = duplicates.into_iter().peekable();
+    let mut index = 0;
+    rows.retain(|_| {
+        let keep = duplicates.next_if_eq(&index).is_none();
+        index += 1;
+        keep
+    });
 }
 
 /// Rebase member-local literals into the package pool before VM registration.

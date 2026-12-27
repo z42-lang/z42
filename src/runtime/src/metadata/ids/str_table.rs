@@ -158,6 +158,14 @@ impl StrTable {
         self.append_pool(pool)
     }
 
+    /// Direct package loads never expose a mutable copy of the STRS entries.
+    pub(crate) fn append_packed(&self, pool: Arc<LazyStrings>) -> Option<u32> {
+        if pool.iter().len() == 0 {
+            return u32::try_from(self.slots.len()).ok();
+        }
+        self.append_pool(LiteralPool::Packed(pool))
+    }
+
     fn append_pool(&self, pool: LiteralPool) -> Option<u32> {
         fn publish<'a>(slots: &SegVec<StrSlot>, mut entries: impl ExactSizeIterator<Item = &'a str>) -> Option<usize> {
             slots.extend_with(entries.len(), |_| {

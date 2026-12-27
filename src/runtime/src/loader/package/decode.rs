@@ -1,4 +1,6 @@
 use super::*;
+use crate::zpkg::reader::{LazyStrings, ZpkgInfo};
+use std::sync::Arc;
 
 /// Result of decoding Z42 program bytes.
 pub struct DecodedProgram {
@@ -27,10 +29,45 @@ pub struct DecodedProgram {
     pub content_id: Option<String>,
 }
 
+/// Only a direct handoff to the loader may bypass the editable module pool
+/// and the local function index. A startup dependency may still be probed
+/// for method availability before registration.
+enum Target {
+    Program,
+    Registration,
+}
+
+pub(in crate::loader) struct Registration {
+    pub program: DecodedProgram,
+    /// When present, this is the sole literal pool. The module has no local
+    /// function index and must go directly to the VM registries.
+    pub packed: Option<Arc<LazyStrings>>,
+}
+
+impl From<DecodedProgram> for Registration {
+    fn from(program: DecodedProgram) -> Self {
+        Self { program, packed: None }
+    }
+}
+
+impl Registration {
+    pub fn from_file(fs: &dyn Vfs, path: &str) -> Result<Self> {
+        decode_file(fs, path, Target::Registration)
+    }
+
+    pub fn from_bytes(raw: &[u8]) -> Result<Self> {
+        decode_bytes(raw, Target::Registration)
+    }
+}
+
 pub fn decode_program_file(fs: &dyn Vfs, path: &str) -> Result<DecodedProgram> {
+    Ok(decode_file(fs, path, Target::Program)?.program)
+}
+
+fn decode_file(fs: &dyn Vfs, path: &str, target: Target) -> Result<Registration> {
     match Path::new(path).extension().and_then(|e| e.to_str()) {
-        Some("zbc")  => load_zbc(fs, path),
-        Some("zpkg") => load_zpkg(fs, path),
+        Some("zbc")  => load_zbc(fs, path).map(Into::into),
+        Some("zpkg") => load_zpkg(fs, path, target),
         ext => bail!(
             "unrecognised program extension {:?} in `{}`; expected .zbc or .zpkg",
             ext, path
@@ -39,14 +76,18 @@ pub fn decode_program_file(fs: &dyn Vfs, path: &str) -> Result<DecodedProgram> {
 }
 
 pub fn decode_program_bytes(raw: &[u8]) -> Result<DecodedProgram> {
+    Ok(decode_bytes(raw, Target::Program)?.program)
+}
+
+fn decode_bytes(raw: &[u8], target: Target) -> Result<Registration> {
     if raw.len() < 4 {
         bail!("program byte buffer is too short ({} bytes); expected at least 4 magic bytes", raw.len());
     }
     let magic = &raw[0..4];
     if magic == ZBC_MAGIC {
-        load_zbc_bytes(raw)
+        load_zbc_bytes(raw).map(Into::into)
     } else if magic == ZPKG_MAGIC {
-        load_zpkg_bytes(raw)
+        load_zpkg_bytes_with_sidecar(raw, None, target)
     } else {
         bail!(
             "unrecognised program magic {:02x?}; expected ZBC ({:02x?}) or ZPKG ({:02x?})",
@@ -131,7 +172,7 @@ fn load_zbc_bytes(raw: &[u8]) -> Result<DecodedProgram> {
     })
 }
 
-fn load_zpkg(fs: &dyn Vfs, path: &str) -> Result<DecodedProgram> {
+fn load_zpkg(fs: &dyn Vfs, path: &str, target: Target) -> Result<Registration> {
     let raw = fs.read(path).with_context(|| format!("cannot read `{path}`"))?;
 
     // add-indexed-zpkg-min-patch (zpkg 0.24): indexed main file (flags bit0
@@ -141,6 +182,7 @@ fn load_zpkg(fs: &dyn Vfs, path: &str) -> Result<DecodedProgram> {
         let flags = u16::from_le_bytes([raw[8], raw[9]]);
         if (flags & 0x01) == 0 && (flags & 0x04) == 0 {
             return load_zpkg_indexed(fs, path, &raw)
+                .map(Into::into)
                 .with_context(|| format!("cannot load indexed zpkg `{path}`"));
         }
     }
@@ -160,12 +202,12 @@ fn load_zpkg(fs: &dyn Vfs, path: &str) -> Result<DecodedProgram> {
         None
     };
 
-    let mut decoded = load_zpkg_bytes_with_sidecar(&raw, sidecar)
+    let mut decoded = load_zpkg_bytes_with_sidecar(&raw, sidecar, target)
         .with_context(|| format!("cannot parse zpkg `{path}`"))?;
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(local) = fs.local_path(path) {
         if let Ok(Some(mapped)) = crate::zpkg::reader::MmapZpkgMeta::from_path(local) {
-            decoded.module.mmap_meta = Some(mapped);
+            decoded.program.module.mmap_meta = Some(mapped);
         }
     }
     Ok(decoded)
@@ -217,13 +259,7 @@ fn load_zpkg_indexed(fs: &dyn Vfs, path: &str, raw: &[u8]) -> Result<DecodedProg
     }
     let impl_pairs = package.impl_pairs().context("cannot read zpkg IMPL section")?;
     drop(package);
-    assemble_zpkg_program(meta.entry, meta.dependencies, module_pairs,
-        impl_pairs,
-        Some(meta.name)).map(|mut decoded| {
-        decoded.package_version = Some(meta.version);
-        decoded.content_id = Some(crate::loader::content_id(raw));
-        decoded
-    })
+    assemble_zpkg_program(raw, meta, module_pairs, impl_pairs, None, Target::Program)
 }
 
 fn hex_lower(bytes: &[u8]) -> String {
@@ -237,7 +273,8 @@ fn hex_lower(bytes: &[u8]) -> String {
 fn load_zpkg_bytes_with_sidecar(
     raw: &[u8],
     pending_sidecar: Option<PendingSidecar>,
-) -> Result<DecodedProgram> {
+    target: Target,
+) -> Result<Registration> {
     if raw.len() < 4 || &raw[0..4] != ZPKG_MAGIC {
         bail!("not a binary zpkg payload: expected ZPKG magic bytes");
     }
@@ -247,15 +284,22 @@ fn load_zpkg_bytes_with_sidecar(
     // modules_lazy takes the decoded strings. Read IMPL while the pool is cached,
     // but report any module error first as before.
     let impl_pairs = package.impl_pairs();
-    let (lazy_members, shared_strings) = package
-        .modules_lazy()
-        .context("cannot load modules from zpkg")?;
+    let (lazy_members, shared_strings, packed) = match target {
+        Target::Program => {
+            let (members, pool) = package.modules_lazy().context("cannot load modules from zpkg")?;
+            (members, pool, None)
+        }
+        Target::Registration => {
+            let (members, pool) = package.modules_lazy_shared().context("cannot load modules from zpkg")?;
+            (members, Vec::new(), Some(pool))
+        }
+    };
     let mut module_pairs = lazy_members
         .into_iter()
         .map(|(m, ns, bodies)| {
             let mut module = Module::from_ir(m);
             for (slot, func) in module.functions.iter_mut().enumerate() {
-                func.set_lazy_body(std::sync::Arc::clone(&bodies), slot as u32);
+                func.set_lazy_body(Arc::clone(&bodies), slot as u32);
             }
             (module, ns)
         })
@@ -267,61 +311,40 @@ fn load_zpkg_bytes_with_sidecar(
 
     let impl_pairs = impl_pairs.context("cannot read zpkg IMPL section")?;
     drop(package);
-    assemble_zpkg_program_with_pool(
-        meta.entry,
-        meta.dependencies,
-        module_pairs,
-        impl_pairs,
-        Some(meta.name),
-        Some(shared_strings),
-    )
-    .map(|mut decoded| {
-        decoded.package_version = Some(meta.version);
-        decoded.content_id = Some(crate::loader::content_id(raw));
-        if decoded.module.mmap_meta.is_none() {
-            if let Ok(Some(mapped)) = crate::zpkg::reader::MmapZpkgMeta::from_zpkg_bytes(raw) {
-                decoded.module.mmap_meta = Some(mapped);
-            }
-        }
-        decoded
-    })
+    let mut program = assemble_zpkg_program(raw, meta, module_pairs, impl_pairs, Some(shared_strings), target)?;
+    if let Ok(Some(mapped)) = crate::zpkg::reader::MmapZpkgMeta::from_zpkg_bytes(raw) {
+        program.module.mmap_meta = Some(mapped);
+    }
+    Ok(Registration { program, packed })
 }
 
-/// Indexed members have independent string pools. Packed loads pass the
-/// shared pool directly to `assemble_zpkg_program_with_pool`.
+/// Packed indices are already package-relative even when the pool stays
+/// with the decoder. Only indexed members need their literals rebased.
 fn assemble_zpkg_program(
-    entry_hint: Option<String>,
-    dependencies: Vec<ZpkgDep>,
+    raw: &[u8],
+    meta: ZpkgInfo,
     module_pairs: Vec<(Module, String)>,
     impl_pairs: Vec<(String, String)>,
-    package_name: Option<String>,
-) -> Result<DecodedProgram> {
-    assemble_zpkg_program_with_pool(entry_hint, dependencies, module_pairs, impl_pairs, package_name, None)
-}
-
-fn assemble_zpkg_program_with_pool(
-    entry_hint: Option<String>,
-    dependencies: Vec<ZpkgDep>,
-    module_pairs: Vec<(Module, String)>,
-    impl_pairs: Vec<(String, String)>,
-    package_name: Option<String>,
     shared_string_pool: Option<Vec<String>>,
+    target: Target,
 ) -> Result<DecodedProgram> {
     let modules: Vec<Module> = module_pairs.into_iter().map(|(m, _)| m).collect();
     let mut module = merge_modules_with_pool(modules, shared_string_pool).context("merging zpkg modules")?;
 
-    prepare_module(&mut module)
-        .with_context(|| format!("constraint verification failed for module `{}`", module.name))?;
+    match target {
+        Target::Program => prepare_module(&mut module),
+        Target::Registration => prepare_definitions(&mut module),
+    }.with_context(|| format!("constraint verification failed for module `{}`", module.name))?;
 
     Ok(DecodedProgram {
         module,
-        entry_hint,
-        dependencies,
+        entry_hint: meta.entry,
+        dependencies: meta.dependencies,
         import_namespaces: vec![],
         impl_pairs,
-        package_name,
-        package_version: None,
-        content_id: None,
+        package_name: Some(meta.name),
+        package_version: Some(meta.version),
+        content_id: Some(crate::loader::content_id(raw)),
     })
 }
 
@@ -348,8 +371,4 @@ fn attach_zpkg_sidecar(
             slot += 1;
         }
     }
-}
-
-fn load_zpkg_bytes(raw: &[u8]) -> Result<DecodedProgram> {
-    load_zpkg_bytes_with_sidecar(raw, None)
 }
