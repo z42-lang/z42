@@ -1198,9 +1198,10 @@ impl Program {
                     ii,
                 } => {
                     if let Some(pic) = self.vcall_leaf_pics.get(usize::from(site)) {
-                        if let Some((tag, payload)) =
-                            unsafe { eval_vcall_leaf_pic(layout, pic, regs, obj) }
-                        {
+                        let leaf = unsafe { eval_vcall_leaf_pic(layout, pic, regs, obj) };
+                        #[cfg(feature = "opcode-profile")]
+                        super::profile::probe(pic, leaf.is_some());
+                        if let Some((tag, payload)) = leaf {
                             unsafe { write_reg_raw(regs, dst, tag, payload) };
                             sp_rem -= 1;
                             if sp_rem == 0 {

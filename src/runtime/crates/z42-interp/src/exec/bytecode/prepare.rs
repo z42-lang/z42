@@ -1493,6 +1493,8 @@ impl Program {
         };
 
         let self_rec_ok = super::self_rec::compute_self_rec_ok(ir, &code, &call_fasts);
+        #[cfg(feature = "opcode-profile")]
+        super::profile::prepared(&vcall_leaf_pics);
         Some(Box::new(Self {
             starts: starts.into_boxed_slice(),
             code: code.into_boxed_slice(),

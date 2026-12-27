@@ -1952,6 +1952,30 @@ fn load_add_requires_a_single_private_signed_temporary() {
     }
 }
 
+#[cfg(feature = "opcode-profile")]
+#[test]
+fn pic_profile_separates_preparation_and_eligible_probes() {
+    let mut counts = profile::PicStats::default();
+    let mut out = Vec::new();
+    counts.report(&mut out).unwrap();
+    assert!(out.is_empty());
+    let sites = [
+        VCallLeafPic::new(VCALL_ARG_NONE),
+        VCallLeafPic::new(1),
+        VCallLeafPic::new(VCALL_ARG_INELIGIBLE),
+    ];
+    counts.prepare(&sites);
+    counts.probe(&sites[0], false);
+    counts.probe(&sites[0], true);
+    counts.probe(&sites[0], true);
+    counts.probe(&sites[2], false);
+    counts.report(&mut out).unwrap();
+    assert_eq!(String::from_utf8(out).unwrap(), format!(
+        "vcall-leaf-pic prepared=3 eligible=2 bytes={} probes=3 hits=2 bypassed=1\n",
+        size_of_val(&sites)
+    ));
+}
+
 #[test]
 fn scalar_pic_preserves_primary_hits_and_saturates_without_duplicates() {
     let pic = VCallLeafPic::new(VCALL_ARG_NONE);
