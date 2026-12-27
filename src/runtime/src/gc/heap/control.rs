@@ -194,6 +194,22 @@ impl crate::gc::Heap {
         CollectStats { freed_bytes, pause_us, kind: Some(kind) }
     }
 
+    /// Promote an unsized 4 MiB initial adaptive nursery to 16 MiB as soon as a second
+    /// mutator thread attaches so parallel workloads (e.g. `z42c -jN`) don't pay an early
+    /// 4 MiB stop-the-world minor #1.
+    pub(crate) fn note_multi_mutator(&self) {
+        if self.pause_budget.enabled()
+            && !self.pause_budget.has_sized()
+            && self.nursery_bytes.load(std::sync::atomic::Ordering::Relaxed)
+                < super::auto_collect::DEFAULT_NURSERY_BYTES
+        {
+            self.nursery_bytes.store(
+                super::auto_collect::DEFAULT_NURSERY_BYTES,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
+    }
+
     pub(crate) fn collect_cycles_with_vm(&self, vm: &dyn crate::gc::to_vm::GcToVm) {
         // Suspension includes waiting for mutators and precedes the GC pause
         // histogram. A competing collector can satisfy this request instead.

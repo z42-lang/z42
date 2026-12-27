@@ -165,7 +165,14 @@ impl ThreadState {
     pub(super) unsafe fn register_context(&self, context: Pin<&VmContext>) {
         let mut phase = self.gc_phase.lock();
         while matches!(*phase, GcPhase::Marking) { self.gc_phase_cv.wait(&mut phase); }
-        self.vm_contexts.lock().push(VmContextPtr(std::ptr::from_ref(context.get_ref())));
+        let count = {
+            let mut ctxs = self.vm_contexts.lock();
+            ctxs.push(VmContextPtr(std::ptr::from_ref(context.get_ref())));
+            ctxs.len()
+        };
+        if count > 1 {
+            context.heap().note_multi_mutator();
+        }
     }
 
     /// `retain` runs under the registry lock, so a concurrent walk sees the departing
