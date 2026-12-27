@@ -128,7 +128,10 @@ unsafe extern "C" fn z42_web_open(out: *mut *mut Z42Host) -> Z42HostStatus {
     unsafe extern "C" {
         fn stdout(data: *const c_char, len: usize, ctx: *mut std::ffi::c_void);
         fn stderr(data: *const c_char, len: usize, ctx: *mut std::ffi::c_void);
+        fn wall_ms() -> f64;
     }
+    // SAFETY: the JS import is a scalar clock read bound to this module for its lifetime.
+    crate::pal::time::HOST_WALL_MS.get_or_init(|| || unsafe { wall_ms() as i64 });
     let cfg = Z42HostConfig {
         abi_version: Z42_HOST_ABI_VERSION,
         struct_size: size_of::<Z42HostConfig>() as u32,

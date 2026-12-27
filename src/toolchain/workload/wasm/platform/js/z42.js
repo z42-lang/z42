@@ -56,6 +56,7 @@ function sink(name) {
     };
 }
 const imports = {z42: {
+    wall_ms: () => Date.now(),
     stdout: sink('stdoutHandler'), stderr: sink('stderrHandler'),
     debug_stop(file, size, line, column, name, len) {
         const decode = (p, n) => decoder.decode(bytes().subarray(p, p + n));

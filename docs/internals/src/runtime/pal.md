@@ -46,7 +46,7 @@ pal/
 ├── dynlib.rs            — 动态库文件名、打开、取符号（native 扩展、压缩库、REPL 编辑器共用）
 ├── mem.rs               — 页大小、GC chunk 页的 decommit / recommit
 ├── thread.rs            — 栈边界、线程 token、在大栈线程上运行
-├── time.rs              — 单调时钟与墙钟（wasm32 无时钟时单调钟退为计数器、墙钟为 0）
+├── time.rs              — 单调时钟与墙钟（wasm32 单调钟使用计数器，Web 宿主提供墙钟）
 ├── net.rs               — socket 的 OS 部分：errno → Winsock 码、可中断 accept 等待、TCP keep-alive
 ├── signal.rs            — fatal 信号原语（非 POSIX 平台注册返回 false、写入为空操作）
 └── *_tests.rs           — 单元测试
@@ -262,6 +262,8 @@ pub fn monotonic_ns() -> u64;
 pub fn wall_unix_ms() -> i64;                               // 无时钟时为 0
 pub fn wall_unix_ns() -> u64;
 ```
+
+Web 宿主打开会话时注册 `wall_ms` 回调，通过 JavaScript 的 `Date.now()` 获取 Unix 毫秒，并报告 `clock` 能力。未注册回调的裸 wasm 模块仍返回 0。墙钟可因系统校时而跳变，不能用于测量 GC 停顿。
 
 GC 的停顿计时用 `monotonic_us`；增量 GC 的分片预算与停顿自适应在 `HAS_CLOCK` 为 `false` 时改按工作量计。
 

@@ -206,7 +206,7 @@ Rust 侧的 `*_tests.rs` 与 `tests/*.rs` 按 cargo 惯例，不在此列。
 - `threads` — 真 OS 线程；wasm 之外都有
 - `socket` — 真 OS 网络客户端（TCP / UDP / HTTP / WS）；wasm 之外都有
 - `fs` — 可写文件系统、文件流、glob；wasm 之外都有
-- `clock` — 系统时钟（`DateTime.UtcNow`）；wasm 之外都有
+- `clock` — UTC 墙钟（`DateTime.UtcNow`），Web 宿主通过 `Date.now()` 提供；裸 wasm 模块需要宿主支持
 - `entropy` — OS 熵源（`secure_random`）；wasm 之外都有
 - `process` — 起子进程（spawn / stdio / which）；仅桌面
 - `tty` — 终端 / console；仅桌面

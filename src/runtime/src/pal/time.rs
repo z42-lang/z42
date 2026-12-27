@@ -1,11 +1,15 @@
 //! Monotonic time.
 //!
-//! `wasm32-unknown-unknown` has no clock (`std::time::Instant::now` panics
+//! `wasm32-unknown-unknown` has no native Instant (`std::time::Instant::now` panics
 //! "time not implemented on this platform"), so callers that must run there
 //! check [`HAS_CLOCK`] and [`monotonic_us`] degrades to a counter.
 
 /// Whether `std::time::Instant::now` works on this target.
 pub const HAS_CLOCK: bool = super::sys::time::HAS_CLOCK;
+
+/// The Web binding can supply UTC without enabling Instant-based GC timers.
+/// A raw embedded module has no JS imports until it links the Web entry point.
+pub(crate) static HOST_WALL_MS: std::sync::OnceLock<fn() -> i64> = std::sync::OnceLock::new();
 
 /// Microseconds since the first clock read in this process. Without a clock
 /// ([`HAS_CLOCK`] is `false`) each call returns the next tick of a counter, so

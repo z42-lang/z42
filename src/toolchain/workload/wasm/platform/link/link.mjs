@@ -93,7 +93,7 @@ try {
     }
     const module = new WebAssembly.Module(readFileSync(hit ? output : out));
     const exports = new Set(WebAssembly.Module.exports(module).map(x => x.name));
-    const allowed = new Set(['resolve', 'receive', 'stderr', 'stdout']);
+    const allowed = new Set(['resolve', 'receive', 'stderr', 'stdout', 'wall_ms']);
     if (debug) allowed.add('debug_stop');
     const imports = WebAssembly.Module.imports(module);
     if (!exports.has('memory') || !symbols.every(s => exports.has('z42_' + s))
