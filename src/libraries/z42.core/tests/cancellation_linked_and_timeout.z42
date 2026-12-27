@@ -4,6 +4,7 @@ namespace Z42CoreCancellationLinkedTimeoutTests;
 
 using Std.Harness;
 using Std.Threading;
+using Std.Time;
 
 [Test]
 void test_timeout_constructor_and_dispose() {
@@ -13,17 +14,29 @@ void test_timeout_constructor_and_dispose() {
     Assert.True(immediate.IsCanceled);
     Assert.True(immediate.Token.IsCanceled);
 
-    using var timed = new CancellationSource(30);
-    Assert.False(timed.IsCanceled);
-    Task.Delay(120).Wait();
-    Assert.True(timed.IsCanceled);
+    // 模拟器可能在构造和第一次读状态之间停顿。先释放一个源，再用相同
+    // 超时的后建源确认调度器确实处理到了已释放源的截止时间。
+    long timeoutMs = 1000L;
+    var canceledBeforeFire = new CancellationSource(timeoutMs);
+    canceledBeforeFire.Dispose();
+    canceledBeforeFire.Dispose();
+    if (canceledBeforeFire.IsCanceled) {
+        Assert.Fail("source already canceled at Dispose");
+    }
 
-    // 到期前 Dispose 应取消定时器，之后不应被自动取消。
-    var canceledBeforeFire = new CancellationSource(60);
-    canceledBeforeFire.Dispose();
-    canceledBeforeFire.Dispose();
-    Task.Delay(120).Wait();
-    Assert.False(canceledBeforeFire.IsCanceled);
+    Stopwatch elapsed = Stopwatch.StartNew();
+    using var timed = new CancellationSource(timeoutMs);
+    if (timed.IsCanceled) {
+        Assert.Fail("timed source already canceled on first read at " + elapsed.Elapsed().TotalMilliseconds().ToString() + " ms");
+    }
+    while (!timed.IsCanceled && elapsed.Elapsed().TotalMilliseconds() < 5000L) {
+        Task.Delay(20).Wait();
+    }
+    Assert.True(timed.IsCanceled);
+    Assert.True(elapsed.Elapsed().TotalMilliseconds() >= timeoutMs);
+    if (canceledBeforeFire.IsCanceled) {
+        Assert.Fail("disposed source canceled after its deadline");
+    }
 }
 
 [Test]
