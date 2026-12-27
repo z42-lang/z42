@@ -1,4 +1,3 @@
-// requires-caps: fs, native-interop
 // add-compression-streaming-decode (2026-06-09): true per-chunk streaming
 // decode via CompressionDecoderStream. Verifies small-count Read serves
 // decompressed bytes incrementally (feed → buffer → finish), a large payload
@@ -105,6 +104,7 @@ void test_gzip_streaming_small_reads() {
 }
 
 [Test]
+[Skip(platform: "wasm", reason: "WASM 构建不含 Zstandard 后端")]
 void test_zstd_streaming_small_reads() {
     byte[] plain = _MakeText();
     MemoryStream src = new MemoryStream(Zstd.Compress(plain));
@@ -129,6 +129,7 @@ void test_gzip_streaming_throttled_source_many_feeds() {
 }
 
 [Test]
+[Skip(platform: "wasm", reason: "WASM 构建不含 Zstandard 后端")]
 void test_zstd_streaming_throttled_source_many_feeds() {
     byte[] plain = _MakeText();
     byte[] compressed = Zstd.Compress(plain);
