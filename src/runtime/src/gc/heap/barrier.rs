@@ -389,7 +389,12 @@ mod remembered {
         /// During STW mode even an already carded array may acquire edges on clean cards.
         /// Rescan at the first minor pause, after TLAB retirement, and invalidate the
         /// cached card pointer before the promotion barrier replaces any card tables.
+        #[cold]
         pub(in super::super::super) fn remember_after_mode_switch(&self) {
+            // Consume the request before scanning. A later switch can request another scan.
+            if !self.rebuild_remembered.swap(false, std::sync::atomic::Ordering::AcqRel) {
+                return;
+            }
             let threshold = self.promotion_age();
             let doomed = self.doomed_unless_marked();
             let mut owners = Vec::new();

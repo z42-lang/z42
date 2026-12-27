@@ -125,7 +125,7 @@ impl crate::gc::Heap {
     /// or their old→young paths are seeded from the remembered set. This bounds minor mark work at
     /// O(young + |remembered|).
     pub(super) fn mark_phase_minor(&self) -> usize {
-        if self.rebuild_remembered.swap(false, std::sync::atomic::Ordering::AcqRel) {
+        if self.rebuild_remembered.load(std::sync::atomic::Ordering::Acquire) {
             self.remember_after_mode_switch();
         }
         self.maybe_verify_cards_before_minor();
