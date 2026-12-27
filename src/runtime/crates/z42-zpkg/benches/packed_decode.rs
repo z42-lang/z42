@@ -82,6 +82,7 @@ fn measure<T>(label: &str, iterations: usize, decode: impl Fn() -> T) {
 fn measure_package(label: &str, bytes: &[u8]) {
     measure(label, 64, || read_zpkg_modules(black_box(bytes)).unwrap());
     let load = || ZpkgReader::new(black_box(bytes)).unwrap().modules_lazy().unwrap();
+    measure(&format!("{label}/lazy-load"), 32, load);
     let (members, strings) = load();
     let count: usize = members.iter().map(|(m, _, _)| m.functions.len()).sum();
     println!("{label}: {} strings, {count} functions", strings.len());

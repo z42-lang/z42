@@ -28,7 +28,8 @@ crate 类型：VM 独立模块。由消费方直接通过 Cargo/Rust API 引用�
 在 `src/runtime/` 运行 `cargo test -p z42-zpkg`。本库是 workspace 默认成员，原有测试随实现迁入，完整 `./xtask test` 会执行其单元测试。
 
 在 `src/runtime/` 运行 `cargo bench -p z42-zpkg --bench packed_decode -- <包路径>` 可测量
-packed 包解码。省略包路径时使用仓内的多模块样例。默认项一次解码整个包，`lazy-bodies` 复用
+packed 包解码。省略包路径时使用仓内的多模块样例。默认项一次解码整个包，`lazy-load` 只装入
+成员元数据、字符串池和待解码的函数体字节，`lazy-bodies` 复用
 已读取的成员元数据，逐个解码并释放函数体，`lazy-all` 从包字节开始并同时保留函数签名和全部解码结果。
 每项分别测量解码并释放的耗时、分配调用次数、累计申请字节（含重新分配时的新大小）、峰值存活字节
 和释放前的输出存活字节。输入缓冲在采样前读取。

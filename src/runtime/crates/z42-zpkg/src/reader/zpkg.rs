@@ -115,13 +115,8 @@ impl<'a> ZpkgReader<'a> {
         let mods = self.section(b"MODS")
             .ok_or_else(|| anyhow::anyhow!("packed zpkg missing MODS section"))?;
         let pool = self.pool()?;
-        let shared_strings: Vec<String> = pool.iter().map(|s| s.as_ref().to_owned()).collect();
-        let pool_arc: std::sync::Arc<[Box<str>]> = pool
-            .iter()
-            .map(|s| Box::<str>::from(s.as_ref()))
-            .collect::<Vec<_>>()
-            .into();
-        let members = read_mods_section_lazy(mods, pool, pool_arc, sigs)?;
+        let members = read_mods_section_lazy(mods, pool, sigs)?;
+        let shared_strings = pool.iter().map(|s| s.as_ref().to_owned()).collect();
         Ok((members, shared_strings))
     }
 }
@@ -248,7 +243,7 @@ pub(super) fn read_mods_section(
         let classes = if member.types.is_empty() { Vec::new() } else { read_type(member.types, pool)? };
         let mut id_map = IdMap::for_v1(pool, &signatures, &classes);
         let mut local_strings = LocalStringPool::default();
-        let bodies = read_func(member.functions, pool, &mut shared_pool, &mut id_map, &mut local_strings)?;
+        let bodies = read_func(member.functions, &mut shared_pool, &mut id_map, &mut local_strings)?;
         let debug = if member.debug.is_empty() { Vec::new() } else { read_dbug(member.debug, pool, &mut shared_pool)? };
         let registers = if member.registers.is_empty() { Vec::new() } else { read_regt(member.registers)? };
         let mut debug = debug.into_iter();
@@ -277,10 +272,9 @@ pub(super) fn read_mods_section(
     Ok(result)
 }
 
-pub(super) fn read_mods_section_lazy(
+fn read_mods_section_lazy(
     sec: &[u8],
     pool: &[impl AsRef<str>],
-    pool_arc: std::sync::Arc<[Box<str>]>,
     signature_section: Option<&[u8]>,
 ) -> Result<Vec<(Module, String, std::sync::Arc<LazyMemberBodies>)>> {
     let mut cursor = Cursor::new(sec);
@@ -289,6 +283,7 @@ pub(super) fn read_mods_section_lazy(
     let mut sigs = PackedSignatures::new(signature_section)?;
     let mut signatures = Vec::new();
     let mut shared_pool = SharedStrPool::new(pool.len());
+    let lazy_strings = std::sync::Arc::new(LazyStrings::new(pool));
 
     for _ in 0..module_count {
         let member = PackedMember::read(&mut cursor)?;
@@ -297,7 +292,7 @@ pub(super) fn read_mods_section_lazy(
 
         let classes = if member.types.is_empty() { Vec::new() } else { read_type(member.types, pool)? };
         let lazy_bodies = std::sync::Arc::new(LazyMemberBodies::from_member(
-            std::sync::Arc::clone(&pool_arc),
+            std::sync::Arc::clone(&lazy_strings),
             member.functions,
             &signatures,
             &classes,

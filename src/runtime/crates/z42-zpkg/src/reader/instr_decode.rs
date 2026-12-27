@@ -27,25 +27,23 @@ pub(super) fn decode_block(
     block_count: usize,
     wide_regs: bool,
     wide_blocks: bool,
-    pool: &[impl AsRef<str>],
     shared_pool: &mut SharedStrPool,
-    id_map: &mut IdMap<'_, impl AsRef<str>>,
+    id_map: &mut IdMap<'_, impl StringLookup + ?Sized>,
     local_strings: &mut LocalStringPool,
 ) -> Result<(Vec<Instruction>, Terminator, BranchTargets, u32)> {
     match (wide_regs, wide_blocks) {
-        (false, false) => decode_block_inner::<false, false>(data, block_count, pool, shared_pool, id_map, local_strings),
-        (true, false)  => decode_block_inner::<true, false>(data, block_count, pool, shared_pool, id_map, local_strings),
-        (false, true)  => decode_block_inner::<false, true>(data, block_count, pool, shared_pool, id_map, local_strings),
-        (true, true)   => decode_block_inner::<true, true>(data, block_count, pool, shared_pool, id_map, local_strings),
+        (false, false) => decode_block_inner::<false, false>(data, block_count, shared_pool, id_map, local_strings),
+        (true, false)  => decode_block_inner::<true, false>(data, block_count, shared_pool, id_map, local_strings),
+        (false, true)  => decode_block_inner::<false, true>(data, block_count, shared_pool, id_map, local_strings),
+        (true, true)   => decode_block_inner::<true, true>(data, block_count, shared_pool, id_map, local_strings),
     }
 }
 
 fn decode_block_inner<const WIDE_REGS: bool, const WIDE_BLOCKS: bool>(
     data: &[u8],
     block_count: usize,
-    pool: &[impl AsRef<str>],
     shared_pool: &mut SharedStrPool,
-    id_map: &mut IdMap<'_, impl AsRef<str>>,
+    id_map: &mut IdMap<'_, impl StringLookup + ?Sized>,
     local_strings: &mut LocalStringPool,
 ) -> Result<(Vec<Instruction>, Terminator, BranchTargets, u32)> {
     let mut c = Cursor::new(data);
@@ -87,7 +85,7 @@ fn decode_block_inner<const WIDE_REGS: bool, const WIDE_BLOCKS: bool>(
                 return Ok((instrs, Terminator::Throw { reg }, BranchTargets::NoBranch, max_written_reg));
             }
             _ => {
-                let insn = decode_instr::<WIDE_REGS>(op, &mut c, pool, shared_pool, id_map, local_strings)?;
+                let insn = decode_instr::<WIDE_REGS>(op, &mut c, shared_pool, id_map, local_strings)?;
                 if let Some(d) = insn.written_reg() {
                     if d > max_written_reg { max_written_reg = d; }
                 }
@@ -101,11 +99,11 @@ fn decode_block_inner<const WIDE_REGS: bool, const WIDE_BLOCKS: bool>(
 fn decode_instr<const WIDE_REGS: bool>(
     op: u8,
     c: &mut Cursor,
-    pool: &[impl AsRef<str>],
     shared_pool: &mut SharedStrPool,
-    id_map: &mut IdMap<'_, impl AsRef<str>>,
+    id_map: &mut IdMap<'_, impl StringLookup + ?Sized>,
     local_strings: &mut LocalStringPool,
 ) -> Result<Instruction> {
+    let pool = id_map.pool();
     // Void ops carry no dst register in zbc 1.51.
     match op {
         OP_FIELD_SET => {
@@ -397,7 +395,7 @@ fn read_args<const WIDE_REGS: bool>(c: &mut Cursor) -> Result<Box<[u32]>> {
 /// add-generic-methods (zbc 1.51): method type-argument list — count(varint) + count× pool idx(varint).
 fn read_mta(
     c: &mut Cursor,
-    pool: &[impl AsRef<str>],
+    pool: &(impl StringLookup + ?Sized),
     shared_pool: &mut SharedStrPool,
 ) -> Result<Box<[Arc<str>]>> {
     let count = c.read_varint()? as usize;
