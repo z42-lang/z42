@@ -839,12 +839,18 @@ fn call_appends_slot_table_records_only_eligible_two_arg_sites() {
     let prog = Program::prepare(&ir, &tails).expect("valid flat program");
 
     assert_eq!(prog.call_fasts.len(), 4);
+    for slot in &prog.call_fasts {
+        assert!(slot.epoch_ptr.load(Ordering::Relaxed).is_null());
+        assert!(slot.amb_ptr.load(Ordering::Relaxed).is_null());
+        assert_eq!((slot.tail_flags, slot.tail_dst), (0, 0));
+    }
     assert_eq!((prog.call_fasts[0].recv, prog.call_fasts[0].arg1), (0, 1));
     assert_eq!(prog.call_fasts[0].mono.load(Ordering::Relaxed), MONO_EMPTY);
     assert_eq!(prog.call_fasts[0].kind.load(Ordering::Relaxed), CALL_FAST_NONE);
     assert!(prog.call_fasts[0].ready_ptr.load(Ordering::Relaxed).is_null());
     for i in 1..4 {
         assert_eq!(prog.call_fasts[i].recv, CALL_FAST_INELIGIBLE);
+        assert_eq!(prog.call_fasts[i].arg1, CALL_FAST_INELIGIBLE);
         assert_eq!(prog.call_fasts[i].mono.load(Ordering::Relaxed), MONO_EMPTY);
     }
 }
