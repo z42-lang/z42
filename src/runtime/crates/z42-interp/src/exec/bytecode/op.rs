@@ -879,4 +879,8 @@ pub(crate) struct Program {
     pub(crate) obj_new_fasts: Box<[ObjNewFastSlot]>,
     /// Minimum register file length guaranteed to cover every operand in `code`.
     pub(crate) min_regs: u16,
+    /// True when the function is eligible for the zero-recursion self-call fast loop.
+    pub(crate) self_rec_ok: bool,
+    /// Set once a `Call` site in this program resolves to `self` (`target_plan == env.plan`).
+    pub(crate) has_self_call: AtomicBool,
 }
