@@ -43,7 +43,7 @@
 
 **成员目录的第一层只有 profile**（`debug/`、`release/`）：正式产物 `dist/` `cache/`、z42b 的测试 / bench 目标、
 golden、编译器测试单元都在某个 profile 下面。编译器 workspace 级的自举中间物（`selfhost-gen1` /
-`stdlib-run` / `seed-run-libs` / `bootstrap-check`）不属于任何成员，在 `intermediate/compiler/`。
+`stdlib-run` / `seed-driver` / `seed-run-libs` / `bootstrap-check`）不属于任何成员，在 `intermediate/compiler/`。
 
 **per-member 的产物路径不是硬编码的**：`scripts/src/common/layout.z42` 读各 workspace toml 的
 `[workspace.build].output_dir` / `cache_dir` 模板（正是 `WorkspacePlan.PlanLayout` 消费的
@@ -144,7 +144,7 @@ z42c 写产物同样是就地写 ⇒ 穿透到 `libraries/z42.core/release/dist/
 | 位置 | 谁写 | 是什么 |
 |---|---|---|
 | `intermediate/libraries/flat/<profile>` | `build stdlib`（成员 dist 硬链汇聚）| 全部 stdlib `.zpkg` 的**扁平单目录视图** = 开发树的 `Z42_LIBS`（见 §2 末「为什么必须存在」）|
-| `intermediate/compiler/{selfhost-gen1,stdlib-run/<profile>,seed-run-libs/<profile>,bootstrap-check}` | 编译器构建与自举、`test compiler bootstrap` | 不属于某个成员的 workspace 级自举中间物 |
+| `intermediate/compiler/{selfhost-gen1,stdlib-run/<profile>,seed-driver/<profile>,seed-run-libs/<profile>,bootstrap-check}` | 编译器构建与自举、`test compiler bootstrap` | 不属于某个成员的 workspace 级自举中间物 |
 | `intermediate/compiler/z42c.pipeline/tests/fixtures/{cross-zpkg,multi-exe}` | `test e2e` | 夹具的**暂存拷贝**（`_stageFixtureTree`），每轮重建，在这里编 / 跑，源码树零写入 |
 | `intermediate/compiler/z42c.pipeline/incremental` | `test compiler incremental` | 增量与全量对账 |
 | `intermediate/compiler/z42c.driver/tests/fixtures/cli` | `test compiler` | z42c 命令行夹具的暂存拷贝（在拷贝里逐例以用例目录为 cwd 跑 `z42c`）；`outside_repo` 用例另拷到 repo 外的 `/tmp/z42c-e2e-<树名>-cli-<用例>` 再跑 |

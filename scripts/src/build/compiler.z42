@@ -59,8 +59,27 @@ void _copyIfNewer(string src, string dst) {
     }
 }
 
+// VM 可能在整个进程内映射入口和兄弟包。workspace 将覆写同一批文件，Windows 会拒绝写入，
+// 其他平台也不能保证映射内容稳定。每次自建（含重试）都对当前自包含目录做独立拷贝，不能用硬链接。
+string _selfBuildDriver(string root, string profile) {
+    string target = _compilerWsWork(root, Path.Join("seed-driver", profile));
+    return _stageCompilerSeed(_driverDist(root, profile), target);
+}
+
+string _stageCompilerSeed(string source, string target) {
+    _resetDir(target);
+    foreach (var name in Directory.Enumerate(source)) {
+        if (name.EndsWith(".zpkg") || name.EndsWith(".zsym")) {
+            File.Copy(Path.Join(source, name), Path.Join(target, name));
+        }
+    }
+    string driver = Path.Join(target, "z42c.driver.zpkg");
+    if (!File.Exists(driver)) { throw new Exception("missing z42c.driver.zpkg in " + source); }
+    return driver;
+}
+
 // z42c self-build：用现有 z42c.driver.zpkg 作种子编译器，一句 `build --workspace` 按拓扑序重建全部编译器成员到
-// 各自 dist。driver 先自包含化 → 直接跑；`stdlibFlat` 作 Z42_LIBS（编译期依赖面），种子 driver 运行期的 Std.*
+// 各自 dist。driver 先自包含化再取快照。 `stdlibFlat` 作 Z42_LIBS（编译期依赖面），种子 driver 运行期的 Std.*
 // 走 seed run-libs（见下）。
 int _buildCompilerViaZ42c(string root, string profile, string[] members, string vm, string stdlibFlat) {
     _vNormal("  building z42c via z42c (--workspace)");
@@ -85,7 +104,7 @@ int _buildCompilerViaZ42c(string root, string profile, string[] members, string 
     // （与 flat 同代 ⇒ 不遮蔽；外部包已搬进 run-libs，不再回到成员 dist）。
     _ensureDriverSelfContained(root, profile, members);
     string compilerDir = Path.Join(root, "src/compiler");
-    int rc = _z42cWorkspaceBuild(vm, driver, compilerDir, stdlibFlat, false, seedRun);
+    int rc = _z42cWorkspaceBuild(vm, _selfBuildDriver(root, profile), compilerDir, stdlibFlat, false, seedRun);
     // 跨成员符号新增（如 z42c.syntax 新增类型被 z42c.semantics 消费）的冷启动收敛：自包含时 bundle 的是 dist 里的
     // **旧**兄弟包，driver 用它解析 `Z42.Syntax.*` ⇒ 消费成员首遍 `no field` / `undefined type`。首遍已按拓扑序把
     // 兄弟 dist 建 fresh ⇒ 重新自包含 + 重试一遍即收敛；真编译错重试仍失败。常规构建首遍即过。
@@ -93,7 +112,7 @@ int _buildCompilerViaZ42c(string root, string profile, string[] members, string 
         _vNormal("  self-build 首遍失败 → 用本轮 fresh 成员 dist 重新自包含 driver + 重试（跨成员符号新增冷启动收敛）");
         _ensureDriverSelfContained(root, profile, members);
         // 重试仍用种子代 driver ⇒ 同样分开两个面。
-        rc = _z42cWorkspaceBuild(vm, driver, compilerDir, stdlibFlat, false, seedRun);
+        rc = _z42cWorkspaceBuild(vm, _selfBuildDriver(root, profile), compilerDir, stdlibFlat, false, seedRun);
     }
     if (rc != 0) { ConsoleError.WriteLine("  ✗ z42c --workspace self-build failed"); return 1; }
     _snapshotDriverGenLibs(root, profile, stdlibFlat);
