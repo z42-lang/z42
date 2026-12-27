@@ -1,4 +1,3 @@
-// requires-caps: threads
 // add-sync-primitives-rwlock (2026-05-20): RwLock<T> single-thread +
 // cross-thread coverage. Stored mutable state goes through static fields
 // per closure.md §4.4 (callback body can't escape value-type writes).
@@ -26,6 +25,7 @@ void test_single_thread_read_write_cycle() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要启动并等待多个工作线程")]
 void test_concurrent_readers_observe_consistent() {
     // Set a value, then spawn N reader threads — all must observe the
     // same value (since no writers run between).
@@ -58,6 +58,7 @@ void test_concurrent_readers_observe_consistent() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要启动并等待多个工作线程")]
 void test_writer_blocks_readers_then_unblocks() {
     // 1 writer thread sets value to 100; 2 reader threads observe.
     // Test passes if all complete (no deadlock) and at least one reader
