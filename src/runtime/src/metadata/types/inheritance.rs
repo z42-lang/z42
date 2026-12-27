@@ -131,7 +131,11 @@ fn try_fixup_inheritance_inner(
     // this class carries no own object layout (e.g. 0-own-field derived not emitting a
     // block). Convergence rides on the same `needs_fixup` gate as `fields`.
     let mut planned = Vec::<(String, MergedLayout, Option<Arc<crate::object::ObjectLayout>>, _)>::new();
+    let mut has_pending_base = false;
     for (name, td) in registry.iter() {
+        // A marker base can resolve without a layout change. Record it before
+        // skipping unchanged descriptors so convergence still clears its flag.
+        has_pending_base = has_pending_base || td.base_unmerged();
         let Some(base) = storage_base(td, registry, erased_bases) else { continue; };
         if checked.is_some_and(|table| table.is_current(td) && table.is_current(base)) {
             continue;
@@ -182,6 +186,9 @@ fn try_fixup_inheritance_inner(
     // the whole chain flagged until layouts converge, including equal-width
     // replacements. A marker base needs no rebuild and clears in one pass.
     if planned.is_empty() {
+        if !has_pending_base {
+            return 0;
+        }
         let resolved: Vec<_> = registry.iter()
             .filter(|(_, td)| td.base_unmerged()
                 && matches!(base_chain(td, registry, erased_bases), BaseChain::Resolved))

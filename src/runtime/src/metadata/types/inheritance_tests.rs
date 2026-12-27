@@ -64,6 +64,26 @@ fn field_collisions_keep_first_declaration_and_fixup_converges() {
 }
 
 #[test]
+fn marker_base_clears_only_after_arrival_without_layout_changes() {
+    let base = descriptor(vec![], None);
+    let mut child = descriptor(vec![], Some(&base));
+    child.cold.as_mut().unwrap().base_unmerged = true;
+    let original = std::sync::Arc::new(child);
+    let mut types = rustc_hash::FxHashMap::default();
+    types.insert(original.name.clone(), original.clone());
+    assert_eq!(super::try_fixup_inheritance(&mut types), 0);
+    assert!(types["Derived"].base_unmerged());
+
+    types.insert(base.name.clone(), std::sync::Arc::new(base));
+    assert_eq!(super::try_fixup_inheritance(&mut types), 0);
+    assert!(!types["Derived"].base_unmerged());
+    assert!(original.base_unmerged());
+    let settled = types["Derived"].clone();
+    assert_eq!(super::try_fixup_inheritance(&mut types), 0);
+    assert!(std::sync::Arc::ptr_eq(&settled, &types["Derived"]));
+}
+
+#[test]
 fn unresolved_prefix_checks_visibility_even_when_name_and_type_match() {
     let base = descriptor(vec![field(0)], None);
     let mut child = descriptor(vec![field(0)], Some(&base));
