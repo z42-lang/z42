@@ -79,6 +79,11 @@ z42c 只用**种子编译器**（上一个 nightly）编得过的语言子集写
 
 `./xtask build compiler` = `_buildCompiler`（`scripts/src/build/compiler.z42`）：确保种子（`_ensureSeed`）→ 建 z42vm → 必要时先建 stdlib → `_buildCompilerViaZ42c` 用种子 driver 跑 `build --workspace --workspace-in-process --release`。命令面见 `./xtask --help`。
 
+编译器自建会覆盖 driver 的输出目录，VM 在进程运行期间可能仍然映射其中的包。
+每轮自建、重试和不动点检查都先把自包含目录中的包和符号文件复制到
+`artifacts/intermediate/compiler/seed-driver/<profile>/`，再从副本启动。
+独立文件保证写回产物时运行中的种子保持不变。运行期标准库和编译期依赖仍分别解析。
+
 编译器 workspace 在 `src/compiler/z42.workspace.toml` 声明成员与依赖边。驱动按图安排构建，
 每个成员只构建一次，编译期只看其前置闭包和外部依赖。成员使用各自的 dist 与 cache。
 `z42c build --workspace` 构建全部 14 个成员，包含 `z42.doc`。

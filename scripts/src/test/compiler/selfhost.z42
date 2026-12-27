@@ -8,7 +8,6 @@ namespace Z42Xtask;
 int _testSelfHostByteIdentical(string root, string vm, string[] members, string profile) {
     Console.WriteLine("");
     Console.WriteLine("── z42c self-host 不动点：--workspace 再建一遍应逐字节复现 ──");
-    string driverZpkg = _driverZpkg(root, profile);
     string stdlibFlat = _libsFlatDist(root, profile);
     return _selfHostVerifyFixpoint(
         (string stage) => {
@@ -17,7 +16,7 @@ int _testSelfHostByteIdentical(string root, string vm, string[] members, string 
         },
         () => {
             _ensureDriverSelfContained(root, profile, members);
-            int rc = _z42cWorkspaceBuild(vm, driverZpkg, Path.Join(root, "src/compiler"), stdlibFlat, true, "");
+            int rc = _z42cWorkspaceBuild(vm, _selfBuildDriver(root, profile), Path.Join(root, "src/compiler"), stdlibFlat, true, "");
             if (rc != 0) { return rc; }
             _ensureDriverSelfContained(root, profile, members);
             return 0;
@@ -94,7 +93,6 @@ int _testJitFixpoint(bool noBuild) {
     string root = _root();
     string profile = "release";
     string vm = _builtVm(root, profile);
-    string driverZpkg = _driverZpkg(root, profile);
     string stdlibFlat = _libsFlatDist(root, profile);
     string[] members = _compilerMembers(root);
     string wsDir = Path.Join(root, "src/compiler");
@@ -111,7 +109,7 @@ int _testJitFixpoint(bool noBuild) {
     _resetDir(jitDir);
 
     Console.WriteLine("── build z42c workspace (interp) ──");
-    if (_z42cWorkspaceBuild(vm, driverZpkg, wsDir, stdlibFlat, true, "", "interp") != 0) {
+    if (_z42cWorkspaceBuild(vm, _selfBuildDriver(root, profile), wsDir, stdlibFlat, true, "", "interp") != 0) {
         ConsoleError.WriteLine("  ✗ interp --workspace build failed");
         return 1;
     }
@@ -123,7 +121,7 @@ int _testJitFixpoint(bool noBuild) {
 
     _ensureDriverSelfContained(root, profile, members);
     Console.WriteLine("── build z42c workspace (jit) ──");
-    if (_z42cWorkspaceBuild(vm, driverZpkg, wsDir, stdlibFlat, true, "", "jit") != 0) {
+    if (_z42cWorkspaceBuild(vm, _selfBuildDriver(root, profile), wsDir, stdlibFlat, true, "", "jit") != 0) {
         ConsoleError.WriteLine("  ✗ jit --workspace build failed");
         return 1;
     }
