@@ -209,7 +209,7 @@ pub(crate) fn guarded_index_get(ir: &IrFunction, cfg: FusionKnobs) -> Option<Box
 /// temporary. No reads, calls, or other observable effects may precede a miss.
 pub(crate) fn receiver_stores(ir: &IrFunction, cfg: FusionKnobs) -> bool {
     if cfg.no_fusion || !cfg.typing_enabled || ir.blocks_len != 1 || ir.param_count < 2
-        || ir.exceptions_len != 0 || ir.method_flags != 0
+        || ir.exceptions_len != 0 || (ir.method_flags & 0xFF) != 0
     {
         return false;
     }
