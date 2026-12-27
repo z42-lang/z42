@@ -181,6 +181,12 @@ name = "signal_crash_helper"
 path = "examples/signal_crash_helper.rs"
 
 [[bench]]
+name = "interp_bench"
+path = "benches/interp_bench.rs"
+harness = false
+required-features = ["interp"]
+
+[[bench]]
 name = "vcall_bench"
 path = "benches/vcall_bench.rs"
 harness = false
