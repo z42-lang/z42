@@ -92,7 +92,6 @@ impl Program {
         // exact moment a consumer instruction actually embeds that register as an immediate.
         let mut elidable_slot: Vec<Option<usize>> = vec![None; max_reg];
 
-        let mut u16_pc_targets: Vec<(usize, usize)> = Vec::new();
         let mut fused_call_tails: Vec<(usize, u8, u16)> = Vec::new();
         let mut fused_array_arg_calls: Vec<(usize, u16, u16)> = Vec::new();
         let mut any_dead = false;
@@ -637,7 +636,6 @@ impl Program {
                             },
                             (b_u16, (b_len - 2) as u16)
                         );
-                        u16_pc_targets.push((t_blk, f_blk));
                         fused_tail = true;
                     } else {
                         let ii = b_len - 2;
@@ -906,7 +904,6 @@ impl Program {
                                     (b_u16, (b_len - 2) as u16)
                                 );
                             }
-                            u16_pc_targets.push((t_blk, f_blk));
                             fused_tail = true;
                         }
                     }
@@ -946,7 +943,6 @@ impl Program {
                             (b_u16, (b_len - 2) as u16)
                         );
                     }
-                    u16_pc_targets.push((t_blk, f_blk));
                     fused_tail = true;
                 }
 
@@ -1176,7 +1172,6 @@ impl Program {
                         },
                         (b_u16, last_ii)
                     );
-                    u16_pc_targets.push((t_blk, f_blk));
                 }
             } else if has_arith_backedge_tail {
                 let IrTerm::Br { target } = blk.terminator else {
@@ -1381,40 +1376,7 @@ impl Program {
             debug_assert!(starts.windows(2).all(|w| w[0] <= w[1]));
         }
 
-        // If any u16-PC fused op target exceeds `u16::MAX`, fall back to generic loop.
-        for &(t_blk, f_blk) in &u16_pc_targets {
-            if u16::try_from(starts[t_blk]).is_err() || u16::try_from(starts[f_blk]).is_err() {
-                return None;
-            }
-        }
-
-        // Pass 2: patch block indices in branch ops to resolved target PCs.
-        for op in &mut code {
-            match op {
-                BcOp::Jump { target_pc }
-                | BcOp::Backedge { target_pc }
-                | BcOp::AddImmBackedge { target_pc, .. }
-                | BcOp::SubImmBackedge { target_pc, .. }
-                | BcOp::AddBackedge { target_pc, .. } => {
-                    *target_pc = starts[*target_pc as usize];
-                }
-                BcOp::Branch { yes_pc, no_pc, .. }
-                | BcOp::CmpJumpI64 { yes_pc, no_pc, .. }
-                | BcOp::CmpImmJumpI64 { yes_pc, no_pc, .. }
-                | BcOp::CmpJumpAny { yes_pc, no_pc, .. } => {
-                    *yes_pc = starts[*yes_pc as usize];
-                    *no_pc = starts[*no_pc as usize];
-                }
-                BcOp::CmpSetJumpI64 { yes_pc, no_pc, .. }
-                | BcOp::AddImmCmpJumpI64 { yes_pc, no_pc, .. }
-                | BcOp::ArrayGetI32CmpJump { yes_pc, no_pc, .. }
-                | BcOp::ArrayGetI32CmpImmJump { yes_pc, no_pc, .. } => {
-                    *yes_pc = starts[*yes_pc as usize] as u16;
-                    *no_pc = starts[*no_pc as usize] as u16;
-                }
-                _ => {}
-            }
-        }
+        super::relocation::relocate(&mut code, &starts)?;
 
         let call_sites = unsafe { ir.call_sites() };
         let call_plans: Box<[AtomicPtr<PreparedPlan>]> = (0..call_sites.len())
