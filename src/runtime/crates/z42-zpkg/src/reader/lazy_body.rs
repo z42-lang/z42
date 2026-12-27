@@ -61,6 +61,12 @@ impl LazyMemberBodies {
         self.ranges.is_empty()
     }
 
+    /// The package's original STRS entries. Holding this pool does not pin
+    /// the member's bytecode or its local symbol tables.
+    pub fn strings(&self) -> &Arc<LazyStrings> {
+        &self.pool
+    }
+
     /// True if `needle` is present in this member's `STRS` string pool.
     #[inline]
     pub fn contains_string(&self, needle: &str) -> bool {

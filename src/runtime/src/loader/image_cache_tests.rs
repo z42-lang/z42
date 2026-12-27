@@ -118,6 +118,61 @@ fn cached_types_keep_initializer_state_per_vm() {
 }
 
 #[test]
+fn packed_literals_outlive_the_loader_without_pinning_member_bodies() {
+    use crate::loader::LazyLoader;
+    use crate::metadata::ids::StrTable;
+
+    let program = decode_program_bytes(PACKED).unwrap();
+    let first = &program.module.functions[0];
+    let name = first.name.clone();
+    let bodies = first.lazy_bodies().unwrap();
+    let member = Arc::downgrade(bodies);
+    let pool = Arc::downgrade(bodies.strings());
+    let expected = program.module.string_pool.clone();
+    assert!(!expected.is_empty());
+    let strings = Arc::new(StrTable::new(None));
+    let mut loader = LazyLoader::new(Vec::new(), 3, Vec::new(), Vec::new());
+    loader.set_str_table(Arc::clone(&strings));
+    loader.register_decoded_program(program).unwrap();
+    assert!(loader.registered_function(&name).unwrap().is_body_lazy());
+    drop(loader);
+
+    assert!(member.upgrade().is_none());
+    let packed = pool.upgrade().unwrap();
+    for (i, (text, original)) in expected.iter().zip(packed.iter()).enumerate() {
+        let registered = strings.text(3 + i as u32).unwrap();
+        assert_eq!(registered, text);
+        assert!(std::ptr::eq(registered, original));
+    }
+    drop(packed);
+    drop(strings);
+    assert!(pool.upgrade().is_none());
+}
+
+#[test]
+fn edited_literals_keep_their_storage_and_leave_lazy_operands_unchanged() {
+    use crate::loader::LazyLoader;
+    use crate::metadata::ids::StrTable;
+
+    let mut program = decode_program_bytes(PACKED).unwrap();
+    let bodies = Arc::clone(program.module.functions[0].lazy_bodies().unwrap());
+    let original = program.module.string_pool.clone();
+    let i = original.len() - 1;
+    program.module.string_pool[i] = "修改过的字面量".into();
+    let edited = program.module.string_pool[i].as_ptr();
+    let strings = Arc::new(StrTable::new(None));
+    let mut loader = LazyLoader::new(Vec::new(), 0, Vec::new(), Vec::new());
+    loader.set_str_table(Arc::clone(&strings));
+    loader.register_decoded_program(program).unwrap();
+    drop(loader);
+
+    let text = strings.text(i as u32).unwrap();
+    assert_eq!(text, "修改过的字面量");
+    assert_eq!(text.as_ptr(), edited);
+    assert!(bodies.strings().iter().eq(original.iter().map(String::as_str)));
+}
+
+#[test]
 fn relocating_strings_reuses_definitions_without_string_operands() {
     use crate::loader::LazyLoader;
     use crate::metadata::ids::str_table::StrTable;
@@ -144,6 +199,9 @@ fn relocating_strings_reuses_definitions_without_string_operands() {
     loader.set_str_table(Arc::clone(&strings));
     loader.register_decoded_program(program).unwrap();
 
+    for (i, text) in image.string_pool.iter().enumerate() {
+        assert!(std::ptr::eq(strings.text(OFFSET + i as u32).unwrap(), text.as_str()));
+    }
     let mut without_strings = 0;
     let mut with_strings = 0;
     for old in image.definitions() {

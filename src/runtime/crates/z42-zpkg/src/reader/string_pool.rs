@@ -18,7 +18,7 @@ impl<T: AsRef<str>> StringLookup for [T] {
 /// Owned by the lazy members together, independent of the input bytes and
 /// the VM's mutable literal table. Adjacent equal offsets denote empty strings.
 #[derive(Debug)]
-pub(super) struct LazyStrings {
+pub struct LazyStrings {
     text: Box<str>,
     offsets: Box<[usize]>,
 }
@@ -39,8 +39,13 @@ impl LazyStrings {
         self.offsets.len() - 1
     }
 
+    /// Visit the immutable STRS entries in index order, including empty strings.
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.offsets.windows(2).map(|pair| &self.text[pair[0]..pair[1]])
+    }
+
     pub(super) fn contains(&self, needle: &str) -> bool {
-        self.offsets.windows(2).any(|pair| &self.text[pair[0]..pair[1]] == needle)
+        self.iter().any(|entry| entry == needle)
     }
 }
 

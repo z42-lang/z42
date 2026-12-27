@@ -296,7 +296,9 @@ impl LazyLoader {
             self.mmap_metas.push(meta);
         }
         let (module_data, functions, types) = module.into_registration_parts();
-        let offset = self.strings.append_module(module_data)
+        // All packed members use one STRS pool. Looking at a stub never forces its body.
+        let packed = functions.first().and_then(|f| f.lazy_bodies()).map(|b| b.strings());
+        let offset = self.strings.append_module(module_data, packed)
             .ok_or_else(|| anyhow::anyhow!("string id space exhausted"))?;
 
         // Decision 6: first-wins on function / type name collisions.
@@ -312,21 +314,22 @@ impl LazyLoader {
         let initializers = PackageInitializers::prepare(self.cctors.as_ref(), &types, &functions);
         for mut fn_ in functions {
             fn_.set_str_base(offset);
-            let name = fn_.name.clone();
+            let function = Arc::new(fn_);
+            // The table decides first-wins under its name lock. Only a collision
+            // needs the resident definition for ambiguity diagnostics.
+            if self.register_function(&function) {
+                continue;
+            }
+            let name = &function.name;
             // complete-generic-instantiation D4-fix：合成实例化产物的**第二次到达不是歧义**——
             // 每个用到 `Std.ValueTuple2<Int32,String>` 的包都会各合成一份它的成员，两份是
             // (定义, 类型实参) 的确定性函数；不区分的话歧义函数**一调用就抛**。
-            match self.registered_function(&name) {
-                Some(prev) if !(is_generic_instantiation(&name) && same_function_shape(&prev, &fn_)) => {
-                    self.note_redefined_function(&name, source, redefined);
-                }
-                _ => {
-                    // cache-ctorless-objnew: the one funnel that grows the function registry
-                    // (it bumps the shared registration counter every ObjNew site's
-                    // "this class has no ctor" cache is validated against).
-                    self.insert_function(name, Arc::new(fn_));
-                }
+            if is_generic_instantiation(name)
+                && self.registered_function(name).is_some_and(|prev| same_function_shape(&prev, &function))
+            {
+                continue;
             }
+            self.note_redefined_function(name, source, redefined);
         }
         for (name, desc) in types {
             // complete-generic-instantiation D4-fix：同上，类型侧。结构**不**一致时仍按歧义

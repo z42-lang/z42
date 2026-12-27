@@ -244,6 +244,9 @@ fn load_zpkg_bytes_with_sidecar(
 
     let mut package = ZpkgReader::new(raw).context("cannot read zpkg metadata")?;
     let meta = package.metadata().context("cannot read zpkg metadata")?;
+    // modules_lazy takes the decoded strings. Read IMPL while the pool is cached,
+    // but report any module error first as before.
+    let impl_pairs = package.impl_pairs();
     let (lazy_members, shared_strings) = package
         .modules_lazy()
         .context("cannot load modules from zpkg")?;
@@ -262,7 +265,7 @@ fn load_zpkg_bytes_with_sidecar(
         attach_zpkg_sidecar(&mut module_pairs, raw, pending);
     }
 
-    let impl_pairs = package.impl_pairs().context("cannot read zpkg IMPL section")?;
+    let impl_pairs = impl_pairs.context("cannot read zpkg IMPL section")?;
     drop(package);
     assemble_zpkg_program_with_pool(
         meta.entry,
