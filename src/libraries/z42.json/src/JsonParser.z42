@@ -59,7 +59,7 @@ public sealed class JsonParser {
         this._len = length;
         this._pos = 0;
         if (discard && bytes[0] == 34) {
-            this.ParseStringValue(0, true);
+            this.SkipStringValue(0);
             return null;
         }
         // 数字仍走完整的转换与范围检查，布尔值和 null 复用单例。
@@ -283,7 +283,20 @@ public sealed class JsonParser {
         return this.ParseEscapedString(start, p);
     }
 
-    private JsonValue ParseStringValue(int p, bool discard = false) {
+    private void SkipStringValue(int p) {
+        byte[] bs = this._bytes;
+        int n = this._len;
+        p = p + 1;
+        while (p < n) {
+            byte b = bs[p];
+            if (b == 34) { this._pos = p + 1; return; }
+            if (b == 92 || b < 32) { break; }
+            p++;
+        }
+        this.ParseEscapedString(p, p);
+    }
+
+    private JsonValue ParseStringValue(int p) {
         byte[] bs = this._bytes;
         int n = this._len;
         int start = p + 1;
@@ -292,7 +305,6 @@ public sealed class JsonParser {
             byte b = bs[p];
             if (b == 34) {
                 this._pos = p + 1;
-                if (discard) { return null; }
                 int len = p - start;
                 if (len == 0) { return JsonValue._emptyStringSingleton; }
                 if (len == 1) {
@@ -304,8 +316,7 @@ public sealed class JsonParser {
             if (b == 92 || b < 32) { break; }
             p++;
         }
-        string decoded = this.ParseEscapedString(start, p, discard);
-        if (discard) { return null; }
+        string decoded = this.ParseEscapedString(start, p);
         JsonValue ev = new JsonValue(); ev._kind = 4; ev._str = decoded; return ev;
     }
 
@@ -339,12 +350,13 @@ public sealed class JsonParser {
         return next;
     }
 
-    private string ParseEscapedString(int start, int p, bool discard = false) {
+    private string ParseEscapedString(int start, int p) {
         byte[] bs = this._bytes;
         int n = this._len;
         int prefix = p - start;
         byte[] buf = this._strBuf;
         if (buf == null || buf.Length < prefix + 32) { buf = this.EnsureStrBuf(prefix + 32); }
+        int bufLen = buf.Length;
         if (prefix > 0) {
             if (prefix <= 16) { for (int i = 0; i < prefix; i++) { buf[i] = bs[start + i]; } }
             else { Array.Copy(bs, start, buf, 0, prefix); }
@@ -354,14 +366,14 @@ public sealed class JsonParser {
             byte b = bs[p];
             if (b == 34) {
                 this._pos = p + 1;
-                return discard ? "" : String.FromUtf8(buf, 0, write);
+                return String.FromUtf8(buf, 0, write);
             }
             if (b < 32) {
                 this._pos = p;
                 throw this.Err("unescaped control character in string");
             }
             p++;
-            if (write + 4 > buf.Length) { buf = this.EnsureStrBuf(write + 4); }
+            if (write + 4 > bufLen) { buf = this.EnsureStrBuf(write + 4); bufLen = buf.Length; }
             if (b != 92) {
                 buf[write] = b;
                 write++;
@@ -500,7 +512,7 @@ public sealed class JsonParser {
             if (frac > 0 && digits + frac <= 15 && (fp >= n || (bs[fp] != 101 && bs[fp] != 69))) {
                 this._pos = fp;
                 double d = (double)facc / JsonParser._pow10[frac];
-                return JsonValue.OfDouble(neg ? -d : d);
+                JsonValue dv = new JsonValue(); dv._kind = 3; dv._double = neg ? -d : d; return dv;
             }
             return this.ParseSlowNumber(start, p, true);
         }
@@ -580,13 +592,13 @@ public sealed class JsonParser {
             if (c >= 48 && c <= 57) {
                 int iv = c - 48; int q = p + 1;
                 if (iv != 0 && q < n && bs[q] >= 48 && bs[q] <= 57) { iv = iv * 10 + (bs[q] - 48); q++; if (q < n && bs[q] >= 48 && bs[q] <= 57) { iv = iv * 10 + (bs[q] - 48); q++; } }
-                if (iv <= 512 && (q >= n || (bs[q] != 46 && bs[q] != 101 && bs[q] != 69 && (bs[q] < 48 || bs[q] > 57)))) { vals[k] = smallInts[iv]; p = q; }
-                else { this._pos = p; vals[k] = this.ParseValue(); p = this._pos; }
+                if (q >= n || (bs[q] != 46 && bs[q] != 101 && bs[q] != 69 && (bs[q] < 48 || bs[q] > 57))) { if (iv <= 512) { vals[k] = smallInts[iv]; } else { JsonValue nv = new JsonValue(); nv._kind = 2; nv._long = (long)iv; vals[k] = nv; } p = q; }
+                else { this._pos = p; vals[k] = this.ParseNumber(); p = this._pos; }
             } else if (c == 45 && p + 1 < n && bs[p + 1] >= 49 && bs[p + 1] <= 57) {
                 int iv = bs[p + 1] - 48; int q = p + 2;
                 if (q < n && bs[q] >= 48 && bs[q] <= 57) { iv = iv * 10 + (bs[q] - 48); q++; }
                 if (iv <= 64 && (q >= n || (bs[q] != 46 && bs[q] != 101 && bs[q] != 69 && (bs[q] < 48 || bs[q] > 57)))) { vals[k] = JsonValue._negSmallInts[iv]; p = q; }
-                else { this._pos = p; vals[k] = this.ParseValue(); p = this._pos; }
+                else { this._pos = p; vals[k] = this.ParseNumber(); p = this._pos; }
             } else if (c == 34) {
                 if (p + 2 < n && bs[p + 2] == 34 && bs[p + 1] >= 32 && bs[p + 1] != 34 && bs[p + 1] != 92 && bs[p + 1] < 128) { vals[k] = JsonValue._asciiCharValues[bs[p + 1] - 32]; p = p + 3; }
                 else { vals[k] = this.ParseStringValue(p); p = this._pos; }
@@ -738,7 +750,7 @@ public sealed class JsonParser {
         p++;
         if (p < n && bs[p] <= 32) { p = this.SkipWs(p); }
         if (p < n && bs[p] == 93) { this._pos = p + 1; return JsonValue.OfArray(); }
-        JsonValue[] items = new JsonValue[2]; int count = 0;
+        JsonValue[] items = new JsonValue[4]; int count = 0; JsonValue[] smallInts = JsonValue._smallInts;
         while (true) {
             if (p < n && bs[p] == 32) { p++; }
             JsonValue v = null;
@@ -746,8 +758,11 @@ public sealed class JsonParser {
             if (c >= 48 && c <= 57) {
                 int iv = c - 48; int q = p + 1;
                 if (iv != 0 && q < n && bs[q] >= 48 && bs[q] <= 57) { iv = iv * 10 + (bs[q] - 48); q++; if (q < n && bs[q] >= 48 && bs[q] <= 57) { iv = iv * 10 + (bs[q] - 48); q++; } }
-                if (iv <= 512 && (q >= n || (bs[q] != 46 && bs[q] != 101 && bs[q] != 69 && (bs[q] < 48 || bs[q] > 57)))) { v = JsonValue._smallInts[iv]; p = q; }
-                else { this._pos = p; v = this.ParseValue(); p = this._pos; }
+                if (q >= n || (bs[q] != 46 && bs[q] != 101 && bs[q] != 69 && (bs[q] < 48 || bs[q] > 57))) {
+                    if (iv <= 512) { v = smallInts[iv]; }
+                    else { JsonValue nv = new JsonValue(); nv._kind = 2; nv._long = (long)iv; v = nv; }
+                    p = q;
+                } else { this._pos = p; v = this.ParseNumber(); p = this._pos; }
             } else if (c == 110 && p + 3 < n && bs[p + 1] == 117 && bs[p + 2] == 108 && bs[p + 3] == 108) { v = JsonValue._nullSingleton; p = p + 4; }
             else if (c == 116 && p + 3 < n && bs[p + 1] == 114 && bs[p + 2] == 117 && bs[p + 3] == 101) { v = JsonValue._trueSingleton; p = p + 4; }
             else if (c == 102 && p + 4 < n && bs[p + 1] == 97 && bs[p + 2] == 108 && bs[p + 3] == 115 && bs[p + 4] == 101) { v = JsonValue._falseSingleton; p = p + 5; }
@@ -761,6 +776,8 @@ public sealed class JsonParser {
             } else { this._pos = p; v = this.ParseValue(); p = this._pos; }
             if (count == items.Length) { JsonValue[] grown = new JsonValue[count * 2]; Array.Copy(items, grown, count); items = grown; }
             items[count] = v; count++;
+            if (p < n && bs[p] == 44) { p++; continue; }
+            if (p < n && bs[p] == 93) { this._pos = p + 1; JsonValue av = new JsonValue(); av._kind = 5; av._items = items; av._count = count; return av; }
             if (p < n && bs[p] <= 32) { p = this.SkipWs(p); }
             if (p < n && bs[p] == 44) { p++; continue; }
             if (p < n && bs[p] == 93) { this._pos = p + 1; JsonValue av = new JsonValue(); av._kind = 5; av._items = items; av._count = count; return av; }
