@@ -1,0 +1,23 @@
+namespace Std.Encoding;
+
+// 只有 ASCII 字母表中的字符才有映射，255 不会与合法的数字值重叠。
+internal static class AsciiDecoder {
+    internal static byte[] Table(byte[] alphabet, byte[] alternate) {
+        var table = new byte[128];
+        for (int i = 0; i < table.Length; i++) table[i] = (byte)255;
+        for (int i = 0; i < alphabet.Length; i++) {
+            table[(int)alphabet[i]] = (byte)i;
+            if (alternate != null) table[(int)alternate[i]] = (byte)i;
+        }
+        return table;
+    }
+
+    internal static void Validate(string text, int count, byte[] table, string name) {
+        for (int i = 0; i < count; i++) {
+            char c = text.CharAt(i);
+            if ((int)c >= 128 || (int)table[(int)c] == 255) {
+                throw new FormatException($"invalid {name} character '{c}'");
+            }
+        }
+    }
+}

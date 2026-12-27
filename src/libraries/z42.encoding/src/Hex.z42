@@ -8,6 +8,7 @@ namespace Std.Encoding;
 public static class Hex {
     private static byte[] _alphaLower = Utf8.GetBytes("0123456789abcdef");
     private static byte[] _alphaUpper = Utf8.GetBytes("0123456789ABCDEF");
+    private static byte[] _digits = AsciiDecoder.Table(Hex._alphaLower, Hex._alphaUpper);
 
     /// 返回 byteCount 个字节编码后的 ASCII 字节数。
     /// @throws ArgumentOutOfRangeException 输入为负或结果超出 int 范围。
@@ -59,31 +60,43 @@ public static class Hex {
         return count;
     }
 
-    /// 把十六进制字符串解码为字节；接受混合大小写，严格校验。
+    /// 校验十六进制字符串并返回解码后的字节数。
+    /// @throws ArgumentNullException 输入为空引用。
+    /// @throws FormatException 长度为奇数或包含非法字符。
+    public static int GetDecodedLength(string hex) {
+        if (hex == null) throw new ArgumentNullException("hex");
+        int n = hex.Length;
+        if ((n & 1) != 0) throw new FormatException("odd-length hex string");
+        AsciiDecoder.Validate(hex, n, Hex._digits, "hex");
+        return n / 2;
+    }
+
+    /// 把十六进制字符串解码为字节，接受混合大小写。
     public static byte[] Decode(string hex) {
-        if (hex.Length == 0) return new byte[0];
-        if ((hex.Length & 1) != 0) {
-            throw new FormatException("odd-length hex string");
-        }
-        // 一次性物化为 char[]：逐字符解码走 O(1) 数组索引而非 CharAt builtin 调用。
-        char[] hc = hex.ToCharArray();
-        int n = hex.Length / 2;
-        byte[] result = new byte[n];
-        int i = 0;
-        while (i < n) {
-            int hi = digitValue(hc[i * 2]);
-            int lo = digitValue(hc[i * 2 + 1]);
-            result[i] = (byte)((hi << 4) | lo);
-            i = i + 1;
-        }
+        int count = Hex.GetDecodedLength(hex);
+        var result = new byte[count];
+        Hex._decode(hex, result, 0, count);
         return result;
     }
 
-    private static int digitValue(char c) {
-        int code = (int)c;
-        if (code >= 48 && code <= 57)  return code - 48;          // '0'..'9'
-        if (code >= 97 && code <= 102) return code - 97 + 10;     // 'a'..'f'
-        if (code >= 65 && code <= 70)  return code - 65 + 10;     // 'A'..'F'
-        throw new FormatException($"invalid hex character '{c}'");
+    /// 从 offset 开始写入解码字节，返回写入数。失败时目标保持不变。
+    /// @throws ArgumentNullException 输入或目标数组为空引用。
+    /// @throws ArgumentOutOfRangeException 偏移越界或空间不足。
+    /// @throws FormatException 长度为奇数或包含非法字符。
+    public static int Decode(string hex, byte[] destination, int offset) {
+        if (destination == null) throw new ArgumentNullException("destination");
+        int count = Hex.GetDecodedLength(hex);
+        if (offset < 0 || offset > destination.Length - count) throw new ArgumentOutOfRangeException("offset");
+        Hex._decode(hex, destination, offset, count);
+        return count;
+    }
+
+    private static void _decode(string hex, byte[] destination, int offset, int count) {
+        byte[] digits = Hex._digits;
+        for (int i = 0; i < count; i++) {
+            int hi = (int)digits[(int)hex.CharAt(2 * i)];
+            int lo = (int)digits[(int)hex.CharAt(2 * i + 1)];
+            destination[offset + i] = (byte)((hi << 4) | lo);
+        }
     }
 }

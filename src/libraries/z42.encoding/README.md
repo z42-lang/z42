@@ -19,6 +19,7 @@
 |------|------|
 | `src/Hex.z42` | `Std.Encoding.Hex` — Encode / EncodeUpper / Decode |
 | `src/Base64.z42` | `Std.Encoding.Base64` — RFC 4648 §4 标准 Base64（含 `=` padding） |
+| `src/AsciiDecoder.z42` | Hex 和 Base64 共用的解码表构造与字符校验 |
 | `src/Base64Url.z42` | `Std.Encoding.Base64Url` — RFC 4648 §5 URL-safe Base64 |
 | `src/Base32.z42` / `src/Base32Hex.z42` / `src/Base32Crockford.z42` | Base32 三个字母表变体（RFC 4648 标准 / Extended Hex / Crockford） |
 | `src/Utf8.z42` | `Std.Encoding.Utf8` — GetBytes / GetString，复用 String.CopyUtf8To / FromUtf8，严格校验 UTF-8 |
@@ -36,6 +37,10 @@
 `Encode(input, destination, offset)` 将 ASCII 字节写入已有数组并返回写入数。
 `Hex.EncodeUpper` 也支持相同参数。偏移越界或空间不足时抛出 `ArgumentOutOfRangeException`，
 保留目标数组原有内容。边界和填充行为见 `tests/ascii_destination.z42`。
+
+解码时，`Hex.GetDecodedLength(text)` 和 `Base64.GetDecodedLength(text)` 校验输入并返回所需字节数。
+复用已有数组时可直接调用 `Decode(text, destination, offset)`，返回值是实际写入的字节数。
+输入格式错误、偏移越界或空间不足时，目标数组保持原样。示例见 `tests/decode_destination.z42`。
 
 ## 如何测试验证
 

@@ -7,6 +7,7 @@ namespace Std.Encoding;
 
 public static class Base64 {
     private static byte[] _alpha = Utf8.GetBytes("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
+    private static byte[] _digits = AsciiDecoder.Table(Base64._alpha, null);
 
     /// 返回 byteCount 个字节编码后的 ASCII 字节数，包含末尾填充。
     /// @throws ArgumentOutOfRangeException 输入为负或结果超出 int 范围。
@@ -68,60 +69,67 @@ public static class Base64 {
         return count;
     }
 
-    /// 把标准 Base64 字符串解码为字节，严格校验。
-    public static byte[] Decode(string s) {
-        if (s.Length == 0) return new byte[0];
-        if ((s.Length & 3) != 0) {
+    /// 校验标准 Base64 字符串并返回扣除末尾填充后的解码字节数。
+    /// @throws ArgumentNullException 输入为空引用。
+    /// @throws FormatException 长度、字母表或填充位置非法。
+    public static int GetDecodedLength(string s) {
+        if (s == null) throw new ArgumentNullException("s");
+        int n = s.Length;
+        if (n == 0) return 0;
+        if ((n & 3) != 0) {
             throw new FormatException("invalid base64 length (must be multiple of 4)");
         }
-        // 一次性物化为 char[]，逐字符解码走 O(1) 数组索引而非 CharAt builtin 调用。
-        char[] cs = s.ToCharArray();
-        // 计算 padding 个数 + 校验末尾 `=` 位置
-        int padCount = 0;
-        if (cs[s.Length - 1] == '=') padCount = padCount + 1;
-        if (padCount == 1 && cs[s.Length - 2] == '=') padCount = padCount + 1;
-        if (padCount > 2) {
-            throw new FormatException("too much padding in base64 input");
+        // 最多跳过两个末尾填充符。其余位置的 '=' 都会在字母表校验时被拒绝。
+        int pad = 0;
+        if (s.CharAt(n - 1) == '=') {
+            pad = s.CharAt(n - 2) == '=' ? 2 : 1;
         }
-        int outLen = (s.Length / 4) * 3 - padCount;
-        byte[] result = new byte[outLen];
-        int srcI = 0;
-        int dstI = 0;
-        int endQuad = s.Length - 4;
-        // 处理完整 4-char 块（除最后一块）
-        while (srcI < endQuad) {
-            int q0 = decodeChar(cs[srcI]);
-            int q1 = decodeChar(cs[srcI + 1]);
-            int q2 = decodeChar(cs[srcI + 2]);
-            int q3 = decodeChar(cs[srcI + 3]);
-            int triple = (q0 << 18) | (q1 << 12) | (q2 << 6) | q3;
-            result[dstI]     = (byte)((triple >> 16) & 0xFF);
-            result[dstI + 1] = (byte)((triple >> 8) & 0xFF);
-            result[dstI + 2] = (byte)(triple & 0xFF);
-            srcI = srcI + 4;
-            dstI = dstI + 3;
-        }
-        // 最后一块（可能含 padding）
-        int q0 = decodeChar(cs[srcI]);
-        int q1 = decodeChar(cs[srcI + 1]);
-        int q2 = padCount >= 2 ? 0 : decodeChar(cs[srcI + 2]);
-        int q3 = padCount >= 1 ? 0 : decodeChar(cs[srcI + 3]);
-        int triple = (q0 << 18) | (q1 << 12) | (q2 << 6) | q3;
-        result[dstI] = (byte)((triple >> 16) & 0xFF);
-        if (padCount < 2) result[dstI + 1] = (byte)((triple >> 8) & 0xFF);
-        if (padCount < 1) result[dstI + 2] = (byte)(triple & 0xFF);
+        AsciiDecoder.Validate(s, n - pad, Base64._digits, "base64");
+        return (n / 4) * 3 - pad;
+    }
+
+    /// 把标准 Base64 字符串解码为字节，严格校验。
+    public static byte[] Decode(string s) {
+        int count = Base64.GetDecodedLength(s);
+        var result = new byte[count];
+        Base64._decode(s, result, 0, count);
         return result;
     }
 
-    // 单个 base64 字符 → 6-bit value (0..63)。'=' 在此处即被视为非法（padding
-    // 由 Decode 外层逻辑识别）。
-    private static int decodeChar(char c) {
-        int code = (int)c;
-        if (code >= 65 && code <= 90)  return code - 65;           // 'A'..'Z' → 0..25
-        if (code >= 97 && code <= 122) return code - 97 + 26;      // 'a'..'z' → 26..51
-        if (code >= 48 && code <= 57)  return code - 48 + 52;      // '0'..'9' → 52..61
-        if (code == 43) return 62;                                  // '+'
-        if (code == 47) return 63;                                  // '/'
-        throw new FormatException($"invalid base64 character '{c}'");
+    /// 从 offset 开始写入解码字节，返回写入数。失败时目标保持不变。
+    /// @throws ArgumentNullException 输入或目标数组为空引用。
+    /// @throws ArgumentOutOfRangeException 偏移越界或空间不足。
+    /// @throws FormatException 长度、字母表或填充位置非法。
+    public static int Decode(string s, byte[] destination, int offset) {
+        if (destination == null) throw new ArgumentNullException("destination");
+        int count = Base64.GetDecodedLength(s);
+        if (offset < 0 || offset > destination.Length - count) throw new ArgumentOutOfRangeException("offset");
+        Base64._decode(s, destination, offset, count);
+        return count;
+    }
+
+    private static void _decode(string s, byte[] destination, int offset, int count) {
+        byte[] digits = Base64._digits;
+        int i = 0;
+        int end = offset + count;
+        while (offset <= end - 3) {
+            int a = (int)digits[(int)s.CharAt(i)];
+            int b = (int)digits[(int)s.CharAt(i + 1)];
+            int c = (int)digits[(int)s.CharAt(i + 2)];
+            int d = (int)digits[(int)s.CharAt(i + 3)];
+            destination[offset] = (byte)((a << 2) | (b >> 4));
+            destination[offset + 1] = (byte)(((b & 15) << 4) | (c >> 2));
+            destination[offset + 2] = (byte)(((c & 3) << 6) | d);
+            offset += 3;
+            i += 4;
+        }
+        if (offset == end) return;
+        int a = (int)digits[(int)s.CharAt(i)];
+        int b = (int)digits[(int)s.CharAt(i + 1)];
+        destination[offset] = (byte)((a << 2) | (b >> 4));
+        if (end - offset == 2) {
+            int c = (int)digits[(int)s.CharAt(i + 2)];
+            destination[offset + 1] = (byte)(((b & 15) << 4) | (c >> 2));
+        }
     }
 }

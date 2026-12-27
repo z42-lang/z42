@@ -1,0 +1,90 @@
+namespace Z42DecodeDestinationTests;
+
+using Std.Encoding;
+using Std.Harness;
+
+[Test]
+void hex_accepts_mixed_case_and_preserves_the_window_edges() {
+    var dest = Utf8.GetBytes("[....]");
+    Assert.Equal(4, Hex.GetDecodedLength("00Ff80aB"));
+    Assert.Equal(4, Hex.Decode("00Ff80aB", dest, 1));
+    Assert.Equal("5b00ff80ab5d", Hex.Encode(dest));
+    Assert.Equal(0, Hex.GetDecodedLength(""));
+    Assert.Equal(0, Hex.Decode("", dest, dest.Length));
+    Assert.Equal("5b00ff80ab5d", Hex.Encode(dest));
+}
+
+[Test]
+void base64_counts_only_decoded_bytes_and_preserves_the_window_edges() {
+    string[] inputs = new string[] { "", "Zg==", "Zm8=", "Zm9v", "Zm9vYg==", "Zm9vYmE=", "Zm9vYmFy" };
+    string[] expected = new string[] { "", "f", "fo", "foo", "foob", "fooba", "foobar" };
+    for (int i = 0; i < inputs.Length; i++) {
+        int n = expected[i].Length;
+        var dest = new byte[n + 2];
+        dest[0] = (byte)'[';
+        dest[n + 1] = (byte)']';
+        Assert.Equal(n, Base64.GetDecodedLength(inputs[i]));
+        Assert.Equal(n, Base64.Decode(inputs[i], dest, 1));
+        Assert.Equal("[" + expected[i] + "]", Utf8.GetString(dest));
+    }
+    var exact = new byte[3];
+    Assert.Equal(3, Base64.Decode("+///", exact, 0));
+    Assert.Equal(0, Base64.Decode("", exact, exact.Length));
+    Assert.Equal("fbffff", Hex.Encode(exact));
+}
+
+[Test]
+void every_byte_round_trips_into_the_same_array() {
+    var data = new byte[256];
+    for (int i = 0; i < data.Length; i++) data[i] = (byte)i;
+    var dest = new byte[256];
+    Assert.Equal(256, Hex.Decode(Hex.EncodeUpper(data), dest, 0));
+    for (int i = 0; i < dest.Length; i++) Assert.Equal(i, (int)dest[i]);
+    for (int i = 0; i < dest.Length; i++) dest[i] = (byte)(255 - i);
+    Assert.Equal(256, Base64.Decode(Base64.Encode(data), dest, 0));
+    for (int i = 0; i < dest.Length; i++) Assert.Equal(i, (int)dest[i]);
+}
+
+[Test]
+void malformed_hex_never_writes_a_prefix() {
+    var dest = Utf8.GetBytes("unchanged");
+    string[] bad = new string[] { "123", "0011223x", "00 1", "ff🌲0" };
+    for (int i = 0; i < bad.Length; i++) {
+        string s = bad[i];
+        Assert.Throws("FormatException", () => Hex.GetDecodedLength(s));
+        Assert.Throws("FormatException", () => Hex.Decode(s));
+        Assert.Throws("FormatException", () => Hex.Decode(s, dest, 1));
+        Assert.Equal("unchanged", Utf8.GetString(dest));
+    }
+}
+
+[Test]
+void malformed_base64_never_writes_a_prefix() {
+    var dest = Utf8.GetBytes("unchanged");
+    string[] bad = new string[] { "Zg", "====", "A===", "Zg==Zg==", "Zm9vYg=A", "Zm9vYmF!", "Zm9vY-8=", "Zm9v雪g==" };
+    for (int i = 0; i < bad.Length; i++) {
+        string s = bad[i];
+        Assert.Throws("FormatException", () => Base64.GetDecodedLength(s));
+        Assert.Throws("FormatException", () => Base64.Decode(s));
+        Assert.Throws("FormatException", () => Base64.Decode(s, dest, 1));
+        Assert.Equal("unchanged", Utf8.GetString(dest));
+    }
+}
+
+[Test]
+void null_and_invalid_windows_are_rejected_before_writing() {
+    var dest = Utf8.GetBytes("abc");
+    Assert.Throws("ArgumentNullException", () => Hex.GetDecodedLength(null));
+    Assert.Throws("ArgumentNullException", () => Base64.GetDecodedLength(null));
+    Assert.Throws("ArgumentNullException", () => Hex.Decode(null, dest, 0));
+    Assert.Throws("ArgumentNullException", () => Base64.Decode(null, dest, 0));
+    Assert.Throws("ArgumentNullException", () => Hex.Decode("", null, 0));
+    Assert.Throws("ArgumentNullException", () => Base64.Decode("", null, 0));
+    Assert.Throws("ArgumentOutOfRangeException", () => Hex.Decode("0102", dest, 2));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base64.Decode("Zm9v", dest, 1));
+    Assert.Throws("ArgumentOutOfRangeException", () => Hex.Decode("00", dest, int.MaxValue));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base64.Decode("Zg==", dest, int.MaxValue));
+    Assert.Throws("ArgumentOutOfRangeException", () => Hex.Decode("", dest, -1));
+    Assert.Throws("ArgumentOutOfRangeException", () => Base64.Decode("", dest, -1));
+    Assert.Equal("abc", Utf8.GetString(dest));
+}
