@@ -1,4 +1,4 @@
-use super::is_allowed_native_mem_builtin;
+use super::{is_allowed_native_mem_builtin, is_allowed_private_array_elem};
 
 #[test]
 fn native_mem_builtins_match_exact_arities() {
@@ -13,4 +13,14 @@ fn native_mem_builtins_match_exact_arities() {
     assert!(is_allowed_native_mem_builtin("__native_marshal_set_handle", 2));
     assert!(!is_allowed_native_mem_builtin("__native_mem_alloc_zeroed", 1));
     assert!(!is_allowed_native_mem_builtin("__type_get_type", 1));
+}
+
+#[test]
+fn private_array_elem_allows_only_empty_or_scalars() {
+    assert!(is_allowed_private_array_elem(""));
+    assert!(is_allowed_private_array_elem("int"));
+    assert!(is_allowed_private_array_elem("Std.Int64"));
+    assert!(is_allowed_private_array_elem("string"));
+    assert!(!is_allowed_private_array_elem("Demo.HostType"));
+    assert!(!is_allowed_private_array_elem("object"));
 }
