@@ -226,11 +226,18 @@ pub(super) fn build_ctor_info(
     let (params, _is_static, _ret, _vis, _mf, _sig_found) =
         build_param_infos_ex(ctx, function, false, &signature)?;
     let params_arr = ctx.heap().alloc_array(params);
+    let native_ptr = ctx
+        .loader()
+        .find_method_meta_ptr(assembly, qualified)
+        .map_or(0i64, |p| p as usize as i64);
     let ctor = alloc_member(
         ctx,
         STD_REFLECTION_CONSTRUCTORINFO,
         &[
             ("Name", Value::Str(simple.to_string().into())),
+            ("$native_ptr", Value::I64(native_ptr)),
+            ("_hasNativeMeta", Value::Bool(native_ptr != 0)),
+            ("_isStatic", Value::Bool(false)),
             ("IsStatic", Value::Bool(false)),
             ("__parameters", params_arr),
         ],
@@ -471,23 +478,38 @@ fn materialize_function(
         .collect();
     let tp_names_arr = ctx.heap().alloc_array(tp_name_values);
     let params_arr = ctx.heap().alloc_array(params);
+    let native_ptr = if receiverless {
+        0i64
+    } else {
+        ctx.loader()
+            .find_method_meta_ptr(owner.assembly(), qualified)
+            .map_or(0i64, |p| p as usize as i64)
+    };
     let method = alloc_member(
         ctx,
         STD_REFLECTION_METHODINFO,
         &[
             ("Name", Value::Str(simple.to_string().into())),
             ("ReturnType", signature.materialize(&ret_tag)),
+            ("$native_ptr", Value::I64(native_ptr)),
+            ("_hasNativeMeta", Value::Bool(native_ptr != 0)),
+            ("_isStatic", Value::Bool(is_static)),
             ("IsStatic", Value::Bool(is_static)),
+            ("_isVirtual", Value::Bool(is_virtual_flag)),
             ("IsVirtual", Value::Bool(is_virtual_flag)),
             // add-method-modifiers (unify P1-c): abstract methods (bit1).
+            ("_isAbstract", Value::Bool(is_abstract_flag)),
             ("IsAbstract", Value::Bool(is_abstract_flag)),
             // impl-sealed-semantics-devirt: sealed methods (bit2).
+            ("_isSealed", Value::Bool(is_sealed_flag)),
             ("IsSealed", Value::Bool(is_sealed_flag)),
             ("MaySuspend", Value::Bool(may_suspend_flag)),
             ("IsAsync", Value::Bool(is_async_flag)),
             // add-member-visibility (unify P1-b): 0=public / 1=private /
             // 2=protected. `protected` reports neither (mirrors C# IsFamily).
+            ("_isPublic", Value::Bool(visibility == 0)),
             ("IsPublic", Value::Bool(visibility == 0)),
+            ("_isPrivate", Value::Bool(visibility == 1)),
             ("IsPrivate", Value::Bool(visibility == 1)),
             // add-reflective-invoke: generic-method reflection (definition state).
             ("IsGenericMethod", Value::Bool(is_generic_method)),
@@ -544,14 +566,22 @@ pub(super) fn build_iface_method_info(
         &[
             ("Name", Value::Str(simple.to_string().into())),
             ("ReturnType", signature.materialize(&sig.ret_type)),
+            ("$native_ptr", Value::I64(0)),
+            ("_hasNativeMeta", Value::Bool(false)),
+            ("_isStatic", Value::Bool(false)),
             ("IsStatic", Value::Bool(false)),
+            ("_isVirtual", Value::Bool(true)),
             ("IsVirtual", Value::Bool(true)),
+            ("_isAbstract", Value::Bool(true)),
             ("IsAbstract", Value::Bool(true)),
             // impl-sealed-semantics-devirt: interface methods are never sealed.
+            ("_isSealed", Value::Bool(false)),
             ("IsSealed", Value::Bool(false)),
             ("MaySuspend", Value::Bool(is_async)),
             ("IsAsync", Value::Bool(is_async)),
+            ("_isPublic", Value::Bool(true)),
             ("IsPublic", Value::Bool(true)),
+            ("_isPrivate", Value::Bool(false)),
             ("IsPrivate", Value::Bool(false)),
             ("__parameters", params_arr),
         ],

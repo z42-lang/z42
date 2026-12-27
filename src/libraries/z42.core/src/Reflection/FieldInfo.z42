@@ -2,14 +2,37 @@ namespace Std.Reflection;
 
 /// 反射字段，对标 C# `System.Reflection.FieldInfo`，由 `Type.GetFields()` 填充。
 ///
-/// `GetValue` / `SetValue` 直接读写实例字段的槽（字段即槽、无访问器），是反射式（反）序列化落到
-/// 公开字段上的通路。
+/// 堆外原生平面直接映射 `.zpkg` 只读 `mmap` `RMET` 表的 32 字节 `ZpkgFieldDef` 行，
+/// 无额外影子结构体；`GetValue` / `SetValue` 直接读写实例字段槽。
+[StructLayout(LayoutKind.Sequential)]
 public class FieldInfo : MemberInfo {
+    internal extern uint _typeNameOff;
+    internal extern uint _typeNameLen;
+    internal extern uint _declaringTypeIdx;
+    internal extern uint _slotIndex;
+    internal extern uint _byteOffset;
+
     /// 字段的声明类型，如 `typeof(int)`。VM 写入。
     public Std.Type FieldType;
 
+    internal bool _isStatic;
+    internal bool _isPublic;
+    internal bool _isPrivate;
+
     /// 是否为静态字段。
-    public bool IsStatic;
+    public bool IsStatic {
+        get { return this._hasNativeMeta ? (this._kindAndFlags & 256u) != 0u : this._isStatic; }
+    }
+
+    /// 声明为 public。
+    public bool IsPublic {
+        get { return this._hasNativeMeta ? (this._kindAndFlags & 512u) != 0u : this._isPublic; }
+    }
+
+    /// 声明为 private。`protected` 字段两者皆 false（镜像 C#）。
+    public bool IsPrivate {
+        get { return this._hasNativeMeta ? (this._kindAndFlags & 1024u) != 0u : this._isPrivate; }
+    }
 
     /// 从 `obj` 读出本实例字段的值。
     [Native("__field_get_value")]
@@ -19,12 +42,6 @@ public class FieldInfo : MemberInfo {
     [Native("__field_set_value")]
     public extern void SetValue(object obj, object value);
 
-    /// 声明为 public。
-    public bool IsPublic;
-    /// 声明为 private。`protected` 字段两者皆 false（镜像 C#）。
-    public bool IsPrivate;
-
     /// 覆写：字段的成员种类。
     public override MemberTypes MemberType { get { return MemberTypes.Field; } }
-
 }

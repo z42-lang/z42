@@ -126,6 +126,7 @@ pub struct MmapZpkgMeta {
     backing: MetaBacking,
     header: ZpkgMetaHeader,
     type_by_name: FxHashMap<Box<str>, u32>,
+    method_by_name: FxHashMap<Box<str>, u32>,
 }
 
 impl std::fmt::Debug for MmapZpkgMeta {
@@ -212,12 +213,14 @@ impl MmapZpkgMeta {
             validate_str(str_blob, f.header.name_off, f.header.name_len)?;
             validate_str(str_blob, f.type_name_off, f.type_name_len)?;
         }
-        for m in methods {
-            validate_str(str_blob, m.header.name_off, m.header.name_len)?;
+        let mut method_by_name = FxHashMap::with_capacity_and_hasher(methods.len(), Default::default());
+        for (i, m) in methods.iter().enumerate() {
+            let name = validate_str(str_blob, m.header.name_off, m.header.name_len)?;
             validate_str(str_blob, m.ret_type_off, m.ret_type_len)?;
+            method_by_name.entry(name.into()).or_insert(i as u32);
         }
 
-        Ok(Arc::new(Self { backing, header, type_by_name }))
+        Ok(Arc::new(Self { backing, header, type_by_name, method_by_name }))
     }
 
     #[inline]
@@ -261,6 +264,11 @@ impl MmapZpkgMeta {
     }
 
     #[inline]
+    pub fn type_ptr_of(&self, full_name: &str) -> Option<*const ZpkgTypeDef> {
+        self.find_type_index(full_name).and_then(|i| self.type_ptr(i))
+    }
+
+    #[inline]
     pub fn field_ptr(&self, idx: usize) -> Option<*const ZpkgFieldDef> {
         self.fields().get(idx).map(|r| r as *const ZpkgFieldDef)
     }
@@ -268,6 +276,13 @@ impl MmapZpkgMeta {
     #[inline]
     pub fn method_ptr(&self, idx: usize) -> Option<*const ZpkgMethodDef> {
         self.methods().get(idx).map(|r| r as *const ZpkgMethodDef)
+    }
+
+    #[inline]
+    pub fn method_ptr_of(&self, qualified_name: &str) -> Option<*const ZpkgMethodDef> {
+        self.method_by_name
+            .get(qualified_name)
+            .and_then(|&i| self.method_ptr(i as usize))
     }
 
     /// Look up the pinned `ZpkgFieldDef` pointer for `(full_type_name, slot_index, is_static)`.

@@ -186,6 +186,38 @@ impl LazyLoader {
         &self.search_dirs
     }
 
+    pub(crate) fn find_type_meta_ptr(&self, full_name: &str) -> Option<*const crate::zpkg::reader::ZpkgTypeDef> {
+        for meta in &self.mmap_metas {
+            if let Some(p) = meta.type_ptr_of(full_name) {
+                return Some(p);
+            }
+        }
+        None
+    }
+
+    pub(crate) fn find_field_meta_ptr(
+        &self,
+        full_name: &str,
+        slot: usize,
+        is_static: bool,
+    ) -> Option<*const crate::zpkg::reader::ZpkgFieldDef> {
+        for meta in &self.mmap_metas {
+            if let Some(p) = meta.field_ptr_of(full_name, slot, is_static) {
+                return Some(p);
+            }
+        }
+        None
+    }
+
+    pub(crate) fn find_method_meta_ptr(&self, qualified_name: &str) -> Option<*const crate::zpkg::reader::ZpkgMethodDef> {
+        for meta in &self.mmap_metas {
+            if let Some(p) = meta.method_ptr_of(qualified_name) {
+                return Some(p);
+            }
+        }
+        None
+    }
+
     /// Seed the lazy loader's type_registry with TypeDescs from eagerly-loaded
     /// modules (e.g. the merged main module containing z42.core + user code).
     /// The cross-zpkg fixup pass (`try_fixup_inheritance`) consults this

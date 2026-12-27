@@ -1,0 +1,159 @@
+namespace Z42CoreReflectionMmapExternTests;
+
+using Std.Reflection;
+using Std.Runtime.InteropServices;
+using Std.Harness;
+
+public abstract class MmapBase {
+    public int PubField;
+    private int PrivField;
+    public static int StaticField;
+
+    public abstract int AbsMethod();
+    public virtual int VirtMethod() { return 1; }
+    public static int StatMethod() { return 2; }
+    private int PrivMethod() { return 3; }
+}
+
+public sealed class MmapDerived : MmapBase {
+    public override int AbsMethod() { return 10; }
+    public sealed override int VirtMethod() { return 20; }
+}
+
+public struct MmapPoint {
+    public int X;
+    public int Y;
+}
+
+public enum MmapColor {
+    Red = 1,
+    Green = 2
+}
+
+public interface IMmapMarker {
+    int Tag();
+}
+
+[Record] public class MmapRec(int Id);
+
+[Test]
+void test_type_extern_mmap_flags() {
+    Std.Type tBase = typeof(MmapBase);
+    Assert.True(NativeMarshal.HasHandle(tBase));
+    Assert.True(tBase.IsAbstract);
+    Assert.False(tBase.IsSealed);
+    Assert.False(tBase.IsValueType);
+    Assert.False(tBase.IsInterface);
+    Assert.False(tBase.IsEnum);
+
+    Std.Type tDer = typeof(MmapDerived);
+    Assert.True(NativeMarshal.HasHandle(tDer));
+    Assert.False(tDer.IsAbstract);
+    Assert.True(tDer.IsSealed);
+
+    Std.Type tPt = typeof(MmapPoint);
+    Assert.True(NativeMarshal.HasHandle(tPt));
+    Assert.True(tPt.IsValueType);
+    Assert.False(tPt.IsEnum);
+
+    Std.Type tCol = typeof(MmapColor);
+    Assert.True(NativeMarshal.HasHandle(tCol));
+    Assert.True(tCol.IsEnum);
+    Assert.True(tCol.IsValueType);
+
+    Std.Type tIf = typeof(IMmapMarker);
+    Assert.True(NativeMarshal.HasHandle(tIf));
+    Assert.True(tIf.IsInterface);
+
+    Std.Type tRec = typeof(MmapRec);
+    Assert.True(NativeMarshal.HasHandle(tRec));
+    Assert.True(tRec.IsRecord);
+
+    Std.Type tArr = typeof(int[]);
+    Assert.False(NativeMarshal.HasHandle(tArr));
+    Assert.True(tArr.IsArray);
+    Assert.False(tArr.IsValueType);
+    Assert.False(tArr.IsAbstract);
+}
+
+[Test]
+void test_field_extern_mmap_flags() {
+    Std.Type t = typeof(MmapBase);
+    FieldInfo[] fields = t.GetFields();
+    int seen = 0;
+    int i = 0;
+    while (i < fields.Length) {
+        FieldInfo f = fields[i];
+        Assert.True(NativeMarshal.HasHandle(f));
+        if (f.Name == "PubField") {
+            Assert.True(f.IsPublic);
+            Assert.False(f.IsPrivate);
+            Assert.False(f.IsStatic);
+            seen = seen + 1;
+        } else if (f.Name == "PrivField") {
+            Assert.False(f.IsPublic);
+            Assert.True(f.IsPrivate);
+            Assert.False(f.IsStatic);
+            seen = seen + 1;
+        } else if (f.Name == "StaticField") {
+            Assert.True(f.IsPublic);
+            Assert.True(f.IsStatic);
+            seen = seen + 1;
+        }
+        i = i + 1;
+    }
+    Assert.Equal(3, seen);
+}
+
+[Test]
+void test_method_extern_mmap_flags() {
+    Std.Type tBase = typeof(MmapBase);
+    MethodInfo[] methods = tBase.GetMethods();
+    int seen = 0;
+    int i = 0;
+    while (i < methods.Length) {
+        MethodInfo m = methods[i];
+        if (m.Name == "AbsMethod") {
+            Assert.True(NativeMarshal.HasHandle(m));
+            Assert.True(m.IsAbstract);
+            Assert.True(m.IsVirtual);
+            Assert.True(m.IsPublic);
+            Assert.False(m.IsStatic);
+            seen = seen + 1;
+        } else if (m.Name == "VirtMethod") {
+            Assert.True(NativeMarshal.HasHandle(m));
+            Assert.False(m.IsAbstract);
+            Assert.True(m.IsVirtual);
+            Assert.False(m.IsSealed);
+            seen = seen + 1;
+        } else if (m.Name == "StatMethod") {
+            Assert.True(NativeMarshal.HasHandle(m));
+            Assert.True(m.IsStatic);
+            Assert.True(m.IsPublic);
+            seen = seen + 1;
+        } else if (m.Name == "PrivMethod") {
+            Assert.True(NativeMarshal.HasHandle(m));
+            Assert.True(m.IsPrivate);
+            Assert.False(m.IsPublic);
+            seen = seen + 1;
+        }
+        i = i + 1;
+    }
+    Assert.Equal(4, seen);
+
+    Std.Type tDer = typeof(MmapDerived);
+    MethodInfo[] dMethods = tDer.GetMethods();
+    bool sawSealed = false;
+    int j = 0;
+    while (j < dMethods.Length) {
+        MethodInfo dm = dMethods[j];
+        if (dm.Name == "VirtMethod" && dm.DeclaringContext == tDer) {
+            Assert.True(NativeMarshal.HasHandle(dm));
+            Assert.True(dm.IsSealed);
+            Assert.True(dm.IsVirtual);
+            sawSealed = true;
+        }
+        j = j + 1;
+    }
+    Assert.True(sawSealed);
+}
