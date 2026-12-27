@@ -73,7 +73,7 @@ pub(crate) const MAX_NURSERY: u64 = 64 * 1024 * 1024;
 /// (`list_append`, `object_create`, `json.parse`, `json.stringify`) stay compact in RSS while
 /// preserving full throughput and scaling for multi-threaded workloads, large-live-set compilers
 /// (`z42c`), and >64 KiB streaming buffers.
-const LOW_SURVIVAL_NURSERY_CAP: u64 = 8 * 1024 * 1024;
+const LOW_SURVIVAL_NURSERY_CAP: u64 = 4 * 1024 * 1024;
 const LOW_SURVIVAL_MAX_BPE: u64 = 64 * 1024;
 const LOW_SURVIVAL_MAX_LIVE_BYTES: u64 = 2 * 1024 * 1024;
 
@@ -172,6 +172,7 @@ impl PauseBudget {
         if s.scanned == 0 || s.pause_us == 0 || grown == 0 {
             return None;
         }
+        let first_sample = self.cost_ns_per_entry.load(Ordering::Relaxed) == 0;
         let cost = decaying_max(&self.cost_ns_per_entry, (s.pause_us * 1000 / s.scanned).max(1));
         // Entries that appeared since the last minor, and what each of them cost in allocation.
         let fresh = s.scanned.saturating_sub(prev_survivors).max(1);
@@ -182,7 +183,7 @@ impl PauseBudget {
         let headroom = budget_entries.saturating_sub(s.survivors);
         let mut want = headroom.saturating_mul(bpe);
         if s.mutators <= 1
-            && s.survivors.saturating_mul(50) <= s.scanned
+            && s.survivors.saturating_mul(20) <= s.scanned
             && bpe <= LOW_SURVIVAL_MAX_BPE
             && s.used_after <= LOW_SURVIVAL_MAX_LIVE_BYTES
         {
@@ -190,6 +191,11 @@ impl PauseBudget {
         }
         self.last_want.store(want, Ordering::Relaxed);
         self.last_bpe.store(bpe, Ordering::Relaxed);
+        if first_sample && want > nursery {
+            let max = bounds.max.max(bounds.min);
+            let jump = want.min(super::auto_collect::DEFAULT_NURSERY_BYTES);
+            return Some(jump.max(nursery).clamp(bounds.min, max));
+        }
         Some(Self::next_nursery(want, nursery, bounds))
     }
 
