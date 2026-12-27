@@ -355,8 +355,8 @@ public sealed class JsonParser {
         int n = this._len;
         int prefix = p - start;
         byte[] buf = this._strBuf;
-        if (buf == null || buf.Length < prefix + 32) { buf = this.EnsureStrBuf(prefix + 32); }
-        int bufLen = buf.Length;
+        if (buf == null || buf.Length < prefix + 64) { buf = this.EnsureStrBuf(prefix + 64); }
+        int limit = buf.Length - 4;
         if (prefix > 0) {
             if (prefix <= 16) { for (int i = 0; i < prefix; i++) { buf[i] = bs[start + i]; } }
             else { Array.Copy(bs, start, buf, 0, prefix); }
@@ -368,37 +368,32 @@ public sealed class JsonParser {
                 this._pos = p + 1;
                 return String.FromUtf8(buf, 0, write);
             }
-            if (b < 32) {
-                this._pos = p;
-                throw this.Err("unescaped control character in string");
-            }
-            p++;
-            if (write + 4 > bufLen) { buf = this.EnsureStrBuf(write + 4); bufLen = buf.Length; }
+            if (write > limit) { buf = this.EnsureStrBuf(write + 64); limit = buf.Length - 4; }
             if (b != 92) {
-                buf[write] = b;
-                write++;
+                if (b < 32) { this._pos = p; throw this.Err("unescaped control character in string"); }
+                buf[write] = b; write++; p++;
                 continue;
             }
-            if (p >= n) { this._pos = p; throw this.Err("unterminated escape"); }
-            byte esc = bs[p];
             p++;
-            if (esc == 34 || esc == 92 || esc == 47) { buf[write] = esc; write++; }
-            else if (esc == 110) { buf[write] = 10; write++; }
+            if (p >= n) { this._pos = p; throw this.Err("unterminated escape"); }
+            byte esc = bs[p]; p++;
+            if (esc == 110) { buf[write] = 10; write++; }
+            else if (esc == 34 || esc == 92 || esc == 47) { buf[write] = esc; write++; }
             else if (esc == 116) { buf[write] = 9; write++; }
             else if (esc == 114) { buf[write] = 13; write++; }
             else if (esc == 98) { buf[write] = 8; write++; }
             else if (esc == 102) { buf[write] = 12; write++; }
-            else if (esc == 117) {
-                this._pos = p;
-                int cp = this.ParseUnicodeScalar();
-                p = this._pos;
-                write = JsonParser.EncodeUtf8(buf, write, cp);
-            } else {
-                throw this.UnknownEscapeErr(p, esc);
-            }
+            else if (esc == 117) { write = this.DecodeUnicodeEscape(buf, write, p); p = this._pos; }
+            else { throw this.UnknownEscapeErr(p, esc); }
         }
         this._pos = p;
         throw this.Err("unterminated string");
+    }
+
+    private int DecodeUnicodeEscape(byte[] buf, int write, int p) {
+        this._pos = p;
+        int cp = this.ParseUnicodeScalar();
+        return JsonParser.EncodeUtf8(buf, write, cp);
     }
 
     private JsonException UnknownEscapeErr(int p, byte esc) {
@@ -618,20 +613,30 @@ public sealed class JsonParser {
         if (p < n && bs[p] == 93) { this._pos = p + 1; return JsonValue.OfArray(); }
         if (p >= n || bs[p] <= 32) { return this.ParseStrictArray(p - 1); }
         JsonValue[] items = new JsonValue[2]; int count = 0; JsonValue[] smallInts = JsonValue._smallInts;
-        while (true) {
+        while (count < 2) {
             byte c = bs[p]; JsonValue v = null;
             if (c >= 48 && c <= 57 && p + 1 < n && (bs[p + 1] == 44 || bs[p + 1] == 93)) {
                 v = smallInts[c - 48]; p++;
             } else if (c == 110 && p + 3 < n && bs[p + 1] == 117 && bs[p + 2] == 108 && bs[p + 3] == 108) {
                 v = JsonValue._nullSingleton; p = p + 4;
             } else { this._pos = p; v = this.ParseValue(); p = this._pos; }
-            if (count == items.Length) { JsonValue[] grown = new JsonValue[count * 2]; Array.Copy(items, grown, count); items = grown; }
             items[count] = v; count++;
-            if (p < n && bs[p] == 44) { p++; if (p < n && bs[p] > 32) { continue; } p--; }
             if (p < n && bs[p] == 93) { this._pos = p + 1; JsonValue av = new JsonValue(); av._kind = 5; av._items = items; av._count = count; return av; }
+            if (count < 2 && p + 1 < n && bs[p] == 44 && bs[p + 1] > 32) { p++; continue; }
             return this.FinishSmallArraySlow(items, count, p);
         }
-        return JsonValue.OfArrayWith(items, count);
+        return this.FinishSmallArraySlow(items, count, p);
+    }
+
+    private int ExpectCommaOrKeySlow(int p) {
+        byte[] bs = this._bytes; int n = this._len;
+        if (p < n && bs[p] <= 32) { p = this.SkipWs(p); }
+        if (p < n && bs[p] == 125) { return -1 - (p + 1); }
+        if (p >= n || bs[p] != 44) { this._pos = p; throw this.Err("expected ',' or '}' in object"); }
+        p++;
+        if (p < n && bs[p] <= 32) { p = this.SkipWs(p); }
+        if (p >= n || bs[p] != 34) { this._pos = p; throw this.Err("expected '\"' (object key must be string)"); }
+        return p;
     }
 
     private JsonValue TryParseShapedObject(int p, JsonParseShape sh) {
@@ -681,10 +686,8 @@ public sealed class JsonParser {
                 if (p < n && bs[p] == 125) { this._pos = p + 1; JsonValue ov = new JsonValue(); ov._kind = 6; ov._keys = sKeys; ov._items = vals; ov._count = sc; return ov; }
                 return this.FinishShapedEndSlow(sKeys, vals, sc, p);
             }
-            if (p < n && bs[p] == 44) { p++; }
-            else { if (p < n && bs[p] <= 32) { p = this.SkipWs(p); } if (p < n && bs[p] == 125) { return this.FinishShortShapedObject(sKeys, vals, k, p + 1); } if (p >= n || bs[p] != 44) { this._pos = p; throw this.Err("expected ',' or '}' in object"); } p++; }
-            if (p < n && bs[p] == 32) { p++; } else if (p < n && bs[p] <= 32) { p = this.SkipWs(p); }
-            if (p >= n || bs[p] != 34) { this._pos = p; throw this.Err("expected '\"' (object key must be string)"); }
+            if (p + 1 < n && bs[p] == 44 && bs[p + 1] == 34) { p++; }
+            else { p = this.ExpectCommaOrKeySlow(p); if (p < 0) { return this.FinishShortShapedObject(sKeys, vals, k, -1 - p); } }
             int lk = sLen[k]; int endk = p + 1 + lk; bool match = endk < n && bs[endk] == 34;
             if (match) { int stk = sStart[k]; for (int j = 0; j < lk; j++) { if (bs[p + 1 + j] != bs[stk + j]) { match = false; break; } } }
             if (!match) { return this.FinishPartialShapedObject(sKeys, vals, k, sc < 4 ? 4 : sc * 2, p); }
