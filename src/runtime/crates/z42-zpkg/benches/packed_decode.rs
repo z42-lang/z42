@@ -2,16 +2,18 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
-use z42_zpkg::reader::read_zpkg_modules;
+use z42_zpkg::reader::{read_zpkg_modules, ZpkgReader};
 
 struct DecodeAllocator;
 static COUNTING: AtomicBool = AtomicBool::new(false);
 static CALLS: AtomicUsize = AtomicUsize::new(0);
+static REQUESTED: AtomicUsize = AtomicUsize::new(0);
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
 
 fn record_allocation(size: usize) {
     CALLS.fetch_add(1, Relaxed);
+    REQUESTED.fetch_add(size, Relaxed);
     let previous = LIVE.fetch_add(size, Relaxed);
     PEAK.fetch_max(previous + size, Relaxed);
 }
@@ -45,13 +47,13 @@ unsafe impl GlobalAlloc for DecodeAllocator {
 #[global_allocator]
 static ALLOCATOR: DecodeAllocator = DecodeAllocator;
 
-fn measure(label: &str, bytes: &[u8]) {
-    let decode = || read_zpkg_modules(black_box(bytes)).unwrap();
+fn measure<T>(label: &str, iterations: usize, decode: impl Fn() -> T) {
     for _ in 0..8 {
         drop(black_box(decode()));
     }
 
     CALLS.store(0, Relaxed);
+    REQUESTED.store(0, Relaxed);
     PEAK.store(0, Relaxed);
     COUNTING.store(true, Relaxed);
     let decoded = decode();
@@ -63,29 +65,58 @@ fn measure(label: &str, bytes: &[u8]) {
     let mut samples = [0.0; 9];
     for sample in &mut samples {
         let start = Instant::now();
-        for _ in 0..64 {
+        for _ in 0..iterations {
             drop(black_box(decode()));
         }
-        *sample = start.elapsed().as_secs_f64() * 1_000_000.0 / 64.0;
+        *sample = start.elapsed().as_secs_f64() * 1_000_000.0 / iterations as f64;
     }
     let mean = samples.iter().sum::<f64>() / samples.len() as f64;
     println!(
-        "{label}: mean {mean:.2} us, {} allocation calls, {} peak bytes, {retained} retained bytes",
+        "{label}: mean {mean:.2} us, {} allocation calls, {} requested bytes, {} peak bytes, {retained} retained bytes",
         CALLS.load(Relaxed),
+        REQUESTED.load(Relaxed),
         PEAK.load(Relaxed),
     );
+}
+
+fn measure_package(label: &str, bytes: &[u8]) {
+    measure(label, 64, || read_zpkg_modules(black_box(bytes)).unwrap());
+    let load = || ZpkgReader::new(black_box(bytes)).unwrap().modules_lazy().unwrap();
+    let (members, strings) = load();
+    let count: usize = members.iter().map(|(m, _, _)| m.functions.len()).sum();
+    println!("{label}: {} strings, {count} functions", strings.len());
+
+    // Reuse member metadata, dropping each body before decoding the next one.
+    measure(&format!("{label}/lazy-bodies"), 8, || {
+        for (module, _, bodies) in &members {
+            for (slot, stub) in module.functions.iter().enumerate() {
+                drop(black_box(bodies.decode_function(slot, stub).unwrap()));
+            }
+        }
+    });
+    // Include package parsing and keep the decoded bodies live alongside their stubs.
+    measure(&format!("{label}/lazy-all"), 8, || {
+        let package = load();
+        let mut functions = Vec::with_capacity(count);
+        for (module, _, bodies) in &package.0 {
+            for (slot, stub) in module.functions.iter().enumerate() {
+                functions.push(bodies.decode_function(slot, stub).unwrap());
+            }
+        }
+        (package, functions)
+    });
 }
 
 fn main() {
     let mut paths = std::env::args().skip(1).filter(|arg| arg != "--bench").peekable();
     if paths.peek().is_none() {
-        measure(
+        measure_package(
             "packed-multi-module",
             include_bytes!("../../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-multi-module/source.zpkg"),
         );
     }
     for path in paths {
         let bytes = std::fs::read(&path).unwrap();
-        measure(&path, &bytes);
+        measure_package(&path, &bytes);
     }
 }

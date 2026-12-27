@@ -78,7 +78,7 @@ impl LazyMemberBodies {
             anyhow::anyhow!("lazy func byte range {start}..{end} out of bounds")
         })?;
         let mut c = Cursor::new(slice);
-        let mut shared_pool = SharedStrPool::new(self.pool.len());
+        let mut shared_pool = SharedStrPool::for_body(self.pool.len());
         let mut id_map = IdMap::for_lazy(&self.pool, &self.local_func_names, &self.local_class_names);
         let mut local_strings = LocalStringPool::passthrough();
         let mut block_lens = Vec::new();
