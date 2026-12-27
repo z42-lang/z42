@@ -1,4 +1,3 @@
-// requires-caps: threads
 // store-sync-values-in-heap：Mutex / RwLock / Channel 改由 z42 写在 Monitor 之上后的边界语义。
 //
 // 两类用例：
@@ -107,6 +106,7 @@ void test_negative_capacity_throws() {
 // ── Channel：容量 0 会合 ────────────────────────────────────────────────────
 
 [Test]
+[Skip(feature: "threads", reason: "需要启动并等待工作线程")]
 void test_rendezvous_send_blocks_until_received() {
     Obs.Longs = new Channel<long>(0);
     Obs.Flag = 0;
@@ -188,6 +188,7 @@ void churn(int n) {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要启动并等待工作线程")]
 void test_cross_thread_objects_survive_gc_pressure() {
     Obs.Items = new Channel<Item>(8);
     Obs.Count = 0;
@@ -223,6 +224,7 @@ void test_cross_thread_objects_survive_gc_pressure() {
 // ── 多个消费者阻塞在空队列上，被 Close 放出 ────────────────────────────────────
 
 [Test]
+[Skip(feature: "threads", reason: "需要启动并等待工作线程")]
 void test_close_releases_all_blocked_receivers() {
     Obs.Longs = new Channel<long>();
     Obs.Count = 0;
@@ -251,6 +253,7 @@ void test_close_releases_all_blocked_receivers() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要启动并等待工作线程")]
 void test_rendezvous_close_wakes_blocked_send_with_disconnected() {
     var ch = new Channel<long>(0);
     bool[] disconnected = new bool[1];
@@ -271,6 +274,7 @@ void test_rendezvous_close_wakes_blocked_send_with_disconnected() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要并发调度多个任务")]
 void test_selector_pairs_with_rendezvous_channel() {
     var ch = new Channel<long>(0);
     using var scope = Task.Scope();
