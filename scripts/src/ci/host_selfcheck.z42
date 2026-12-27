@@ -54,7 +54,7 @@ void _ciHostStdlibChecks(FlowConfig cfg, string root) {
         string[] outputs = _flowOutputs(cfg, plan);
         bool delegated = event_ == "pull_request" || event_ == "push";
         bool nightly = event_ == "schedule" || event_ == "workflow_dispatch";
-        int expected = delegated ? 2 : 7;
+        int expected = delegated ? 2 : 9;
         var matrix = JsonValue.Parse(_ciStdlibMatrix(cfg, plan, outputs)).Get("include");
         _gateAssert(matrix.Count() == expected, "stdlib matrix size: " + event_);
         foreach (var rid in new string[]{ "linux-x64", "linux-arm64", "macos-arm64", "windows-x64" }) {
@@ -67,22 +67,21 @@ void _ciHostStdlibChecks(FlowConfig cfg, string root) {
             }
             bool inHost = _ciHostStdlibInHost(plan, outputs, rid);
             int runs = inHost ? 1 : 0;
+            int jitRuns = 0;
             for (int i = 0; i < matrix.Count(); i++) {
+                if (matrix.At(i).Get("platform").AsString() == rid
+                    && matrix.At(i).Get("mode").AsString() == "jit") { jitRuns++; }
                 if (matrix.At(i).Get("platform").AsString() == rid
                     && matrix.At(i).Get("mode").AsString() == "interp") { runs++; }
             }
             _gateAssert(inHost == (delegated && rid != "linux-x64") && runs == 1,
                 "exactly one interpreter run across host and standalone jobs: " + event_ + " " + rid);
+            if (nightly) {
+                _gateAssert(jitRuns == (rid == "linux-x64" ? 2 : 1), "scheduled JIT coverage: " + event_ + " " + rid);
+            }
         }
         _gateAssert(matrix.At(0).Get("shard").AsString() == "1/2"
             && matrix.At(1).Get("shard").AsString() == "2/2", "stdlib matrix preserves both Linux JIT shards");
-        if (nightly) {
-            _gateAssert(matrix.At(4).Get("platform").AsString() == "linux-arm64"
-                && matrix.At(4).Get("mode").AsString() == "jit", "nightly/manual adds linux-arm64 JIT stdlib leg");
-            _gateAssert(matrix.At(5).Get("platform").AsString() == "macos-arm64"
-                && matrix.At(6).Get("platform").AsString() == "windows-x64",
-                "scheduled/manual plans retain standalone macOS and Windows stdlib legs");
-        }
     }
     FlowPlan units = _flowSelect(cfg, new string[]{ "src/libraries/z42.crypto/tests/aes_vectors.z42" }, root);
     units.Event = "pull_request";

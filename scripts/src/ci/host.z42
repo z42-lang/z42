@@ -68,7 +68,9 @@ string _ciStdlibMatrix(FlowConfig cfg, FlowPlan plan, string[] outputs) {
         include.Add(_ciHostLeg("linux-arm64", "interp", ""));
     }
     if (plan.Event == "schedule" || plan.Event == "workflow_dispatch") {
-        include.Add(_ciHostLeg("linux-arm64", "jit", ""));
+        foreach (var rid in new string[]{ "linux-arm64", "macos-arm64", "windows-x64" }) {
+            include.Add(_ciHostLeg(rid, "jit", ""));
+        }
     }
     if (!linuxOnlyPr && !_ciHostStdlibInHost(plan, outputs, "macos-arm64")) {
         include.Add(_ciHostLeg("macos-arm64", "interp", ""));

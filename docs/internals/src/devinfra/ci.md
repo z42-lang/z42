@@ -300,7 +300,7 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 | `compile-toolchain(linux-x64)` | `toolchain-bootstrap` | `toolchain_build`（选中 `test_assets` 时一并组装 `current-sdk` 与 `goldens`） | — |
 | `test-consume(linux-x64)` | `consume-current-sdk` | `test_assets` 且工具链组装成功 | — |
 | `test-vm-jit(<plat>)` | `vm-jit-consistency` | `vm ‖ compiler` | linux-x64 / linux-arm64 / windows-x64 |
-| `test-stdlib-<mode>(<plat>)` | `stdlib-consistency` | `stdlib` | PR 与 main push 的 Linux x64 分片用 `--mode both` 同跑 interp 和 JIT（单工程不分片）；未启用 `test-host` 时补跨平台 interp；定期与手动运行拆分 interp / JIT 并加跑 ARM64 JIT |
+| `test-stdlib-<mode>(<plat>)` | `stdlib-consistency` | `stdlib` | PR 与 main push 的 Linux x64 分片用 `--mode both` 同跑 interp 和 JIT（单工程不分片）；未启用 `test-host` 时补跨平台 interp；定期与手动运行拆分 interp / JIT 并在四个宿主平台运行 JIT |
 | `compiler-checks(linux-x64)` | `compiler-checks` | `compiler_checks` | — |
 | `package-host(<plat>)` | `host-package` | `host_package` | linux-x64 / linux-arm64 / macos-arm64 / windows-x64 |
 | `package-ios(macos-arm64)` | `package-ios` | `platform_package ‖ ios`，PR 与 main push 在本机运行模拟器冒烟测试 | — |
@@ -366,7 +366,7 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 各腿下载 `ci-plan` artifact，用 `xtask ci test-host --plan artifacts/ci-plan.json` 消费统一 stage 选择，执行前核对提交、配置与工作区。
 PR 与 main push 的 Linux x64 标准库测试默认分成两片（仅命中单个工程时合并为一片），每片用 `--mode both` 在同一份工具链上依次执行解释器和 JIT 测试，任一模式失败都会判红；定期与手动运行保留独立的解释器和 JIT 作业。
 PR 与 main push 同时选择宿主和标准库验证时，规划器从独立矩阵移出 Linux ARM64、macOS 与 Windows 解释器项，由对应 `test-host` 在已有自举工具链上执行同一计划选出的标准库用例（即使 `refresh-plan` 收窄了 `host_checks`，只要 `stdlib` 仍需验证，宿主腿仍会完成被委派的标准库测试）。
-仅标准库验证的 PR 与 main push，以及定期或手动运行，保留独立 Linux ARM64 / macOS / Windows 解释器项；定期与手动运行还追加 `linux-arm64` JIT 标准库腿。
+仅标准库验证的 PR 与 main push，以及定期或手动运行，保留独立 Linux ARM64 / macOS / Windows 解释器项；定期与手动运行还在 Linux ARM64、macOS ARM64 和 Windows x64 上分别运行独立的标准库 JIT 测试。
 Linux x64 宿主的 micro 可运行检查与 A/B 使用同一计划的包范围。
 首次 push、缺失或无法获取基线及 schedule / dispatch 使用完整策略。编译器专项以
 `xtask flow run --plan artifacts/ci-plan.json --job compiler-checks` 消费同一份计划。
