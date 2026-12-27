@@ -24,7 +24,9 @@ pub(crate) use self::error::{
     take_exception_or_fatal, Unwind,
 };
 use self::error::throw_here;
-use self::ir_loop::{execute_blocks, init_osr_threshold_cold, try_native_existing, try_osr_cold};
+use self::ir_loop::{execute_blocks, try_native_existing};
+#[cfg(not(target_arch = "wasm32"))]
+use self::ir_loop::{init_osr_threshold_cold, try_osr_cold};
 
 /// Entry point called by Core's `BaselineEngineApi::invoke`.
 pub(crate) unsafe fn invoke_entry(
