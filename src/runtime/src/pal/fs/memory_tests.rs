@@ -87,3 +87,45 @@ fn instances_do_not_share_files() {
     assert!(!b.exists("/x"));
     assert!(a.local_path("/x").is_none(), "a virtual file system has no local paths");
 }
+
+#[test]
+fn explicit_directories_survive_file_removal_and_respect_component_boundaries() {
+    let fs = MemoryFs::with_directories();
+    fs.create_dir_all("/tmp/a/empty/").unwrap();
+    fs.create_dir_all("/tmp/a/empty").unwrap();
+    fs.create_dir_all("/tmp/ab").unwrap();
+    fs.create_dir_all("tmp/a").unwrap();
+    assert!(fs.is_dir("/tmp/a/empty"));
+    assert!(!fs.exists("/tmp/a/empty"));
+    assert!(fs.read_dir("/tmp/a/empty").unwrap().is_empty());
+    assert_eq!(fs.read_dir("/tmp").unwrap(), ["a", "ab"]);
+    assert_eq!(fs.glob("/tmp/a", "*").unwrap(), ["/tmp/a/empty"]);
+    assert_eq!(fs.remove_dir("/tmp/a", false).unwrap_err().kind(), ErrorKind::DirectoryNotEmpty);
+    fs.write("/tmp/a/empty/f", b"data").unwrap();
+    fs.remove_file("/tmp/a/empty/f").unwrap();
+    assert!(fs.is_dir("/tmp/a/empty"));
+    fs.remove_dir("/tmp/a/empty", false).unwrap();
+    assert!(fs.is_dir("/tmp/a"));
+    fs.create_dir_all("/tmp/a/child").unwrap();
+    fs.mount("/tmp/a/data", vec![1]);
+    fs.remove_dir("/tmp/a/", true).unwrap();
+    assert!(!fs.is_dir("/tmp/a") && !fs.is_dir("/tmp/a/child"));
+    assert!(!fs.exists("/tmp/a/data"));
+    assert!(fs.is_dir("/tmp/ab") && fs.is_dir("tmp/a"));
+    assert_eq!(fs.remove_dir("/tmp/a", true).unwrap_err().kind(), ErrorKind::NotFound);
+}
+
+#[test]
+fn explicit_directories_do_not_alias_files() {
+    let fs = MemoryFs::with_directories();
+    fs.mount("/data/file", vec![1]);
+    fs.create_dir_all("/out").unwrap();
+    assert!(fs.create_dir_all("/data/file/child").is_err());
+    assert!(fs.create_dir_all("/data/file").is_err());
+    assert!(fs.write("/data", b"").is_err());
+    assert!(fs.write("/out", b"").is_err());
+    assert!(fs.append("/out", b"").is_err());
+    assert!(fs.copy("/data/file", "/out").is_err());
+    assert!(fs.rename("/data/file", "/out").is_err());
+    assert_eq!(fs.read("/data/file").unwrap(), [1]);
+}

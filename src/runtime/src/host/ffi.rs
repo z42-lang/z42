@@ -108,7 +108,7 @@ extern "C" fn z42_web_set_clock(now: extern "C" fn() -> f64) {
 #[cfg(all(target_arch = "wasm32", feature = "static-embedding"))]
 fn web_fs() -> &'static std::sync::Arc<crate::pal::fs::MemoryFs> {
     static FS: std::sync::OnceLock<std::sync::Arc<crate::pal::fs::MemoryFs>> = std::sync::OnceLock::new();
-    FS.get_or_init(|| std::sync::Arc::new(crate::pal::fs::MemoryFs::new()))
+    FS.get_or_init(|| std::sync::Arc::new(crate::pal::fs::MemoryFs::with_directories()))
 }
 
 /// # Safety
@@ -212,10 +212,10 @@ unsafe extern "C" fn z42_web_asset(
         };
         unsafe { receive(bytes.as_ptr(), bytes.len()) };
     } else {
-        web_fs().mount(
-            name,
-            unsafe { std::slice::from_raw_parts(data, len) }.to_vec(),
-        );
+        let bytes = unsafe { std::slice::from_raw_parts(data, len) };
+        if web_fs().write(name, bytes).is_err() {
+            return 30;
+        }
     }
     0
 }
