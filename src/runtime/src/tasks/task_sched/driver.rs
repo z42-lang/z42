@@ -431,7 +431,7 @@ impl TaskRuntime {
             self.settle_task(ctx, task_id, TASK_FAULTED, Value::Null);
             return;
         }
-        let mut pinned_result = ctx.heap().pinned_roots();
+        let mut pinned_result = ctx.exec().scoped_roots();
         let (final_status, payload) = match outcome {
             ExecOutcome::Returned(v) => {
                 let val = v.unwrap_or(Value::Null);

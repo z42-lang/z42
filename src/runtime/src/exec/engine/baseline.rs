@@ -175,7 +175,7 @@ impl BaselineTier {
         use crate::object::{for_each_continuation_live_value, ObjRef};
         use smallvec::SmallVec;
 
-        let mut pins = ctx.heap().pinned_roots();
+        let mut pins = ctx.exec().scoped_roots();
         pins.pin(Value::Object(*cur));
         let (StepInput::Value(v) | StepInput::Thrown(v)) = incoming;
         pins.pin(v);
