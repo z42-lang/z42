@@ -97,8 +97,9 @@ pub(super) fn build_type_ex(
             if let (Some(&slot), Some(key)) = (type_td.field_index.get("__handle"), &cache_key) {
                 slots[slot] = Value::I64(intern_member(ctx, MemberKey::Type(key.clone())));
             }
+            let is_array = matches!(projection, TypeProjection::Array { .. });
             if let Some(&i) = type_td.field_index.get("IsArray") {
-                slots[i] = Value::Bool(matches!(projection, TypeProjection::Array { .. }));
+                slots[i] = Value::Bool(is_array);
             }
             match projection {
                 TypeProjection::Array { element, .. } => {
@@ -122,6 +123,25 @@ pub(super) fn build_type_ex(
             }
             if let Some(&i) = type_td.field_index.get("__fullName") {
                 slots[i] = Value::Str(full.to_string().into());
+            }
+            if let Some(&i) = type_td.field_index.get("$native_ptr") {
+                let def_name = if is_array {
+                    None
+                } else {
+                    match &native {
+                        NativeData::TypeHandle(h) => h.resolve().map(|t| t.name.clone()),
+                        NativeData::TypeShape(s) => s.definition.as_ref().and_then(ReflectedTypeHandle::resolve).map(|t| t.name.clone()),
+                        _ => None,
+                    }
+                };
+                let native_ptr = def_name
+                    .as_deref()
+                    .and_then(|n| ctx.loader().find_type_meta_ptr(AssemblyId::ROOT, n))
+                    .map_or(0i64, |p| p as usize as i64);
+                slots[i] = Value::I64(native_ptr);
+                if let Some(&b) = type_td.field_index.get("_hasNativeMeta") {
+                    slots[b] = Value::Bool(native_ptr != 0);
+                }
             }
             ctx.heap().alloc_object(type_td, slots, native)
         }

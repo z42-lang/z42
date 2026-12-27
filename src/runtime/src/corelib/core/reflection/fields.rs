@@ -134,16 +134,25 @@ pub(super) fn build_field_info(
     let declaring_type = scope.map_or(Value::Null, |scope| scope.reflected_type);
     let owner = reflected_type_key(&declaring_type).unwrap_or_else(|| declaration_key(class));
     let handle = intern_member(ctx, MemberKey::Field { owner, index, is_static });
+    let native_ptr = ctx
+        .loader()
+        .find_field_meta_ptr(assembly, &class.name, index, is_static)
+        .map_or(0i64, |p| p as usize as i64);
     alloc_member(
         ctx,
         STD_REFLECTION_FIELDINFO,
         &[
             ("Name", Value::Str(name.into())),
             ("FieldType", ftype),
+            ("$native_ptr", Value::I64(native_ptr)),
+            ("_hasNativeMeta", Value::Bool(native_ptr != 0)),
+            ("_isStatic", Value::Bool(is_static)),
             ("IsStatic", Value::Bool(is_static)),
             // add-member-visibility (unify P1-b): 0=public / 1=private /
             // 2=protected. `protected` reports neither (mirrors C# IsFamily).
+            ("_isPublic", Value::Bool(visibility == 0)),
             ("IsPublic", Value::Bool(visibility == 0)),
+            ("_isPrivate", Value::Bool(visibility == 1)),
             ("IsPrivate", Value::Bool(visibility == 1)),
         ],
         handle,

@@ -3,14 +3,26 @@ using Std.Reflection;
 
 /// 运行期类型描述符，由 `Object.GetType()` 返回（C# System.Type 对标）。
 ///
-/// 携带 native 句柄指向真实 VM `TypeDesc`；基元（int / long / bool / …）解析到其真实
+/// 携带 native 句柄指向真实 VM `TypeDesc`；堆外原生平面直接映射 `.zpkg` 只读 `mmap`
+/// `RMET` 表的 40 字节 `ZpkgTypeDef` 行。基元（int / long / bool / …）解析到其真实
 /// `Std.*` 包装结构体句柄——`typeof(int)` 与 `(5).GetType()` **值相等**（按运行时身份，见
 /// `operator ==`），Name 为 `Int32`、FullName 为 `Std.Int32`、IsValueType true、成员可枚举。
 /// 只有数组返回无句柄的合成体（Name/FullName 已填，成员查询为空）。不能从用户代码构造。
 ///
 /// 同一 VM 按稳定类型身份复用仍存活的 Type 对象。VM 仅持有弱引用，
 /// GC 回收后再次查询会重建对象。元数据查询通过稳定句柄读取当前描述符。
+[StructLayout(LayoutKind.Sequential)]
 public sealed class Type : MemberInfo, IEquatable {
+    internal extern uint _fullNameOff;
+    internal extern uint _fullNameLen;
+    internal extern uint _fieldStart;
+    internal extern ushort _fieldCount;
+    internal extern ushort _staticFieldCount;
+    internal extern uint _methodStart;
+    internal extern ushort _methodCount;
+    internal extern ushort _typeParamCount;
+    internal extern uint _classFlags2;
+
     /// VM 写入的全限定名（优先用 `FullName` 属性）。
     public string __fullName;
 
@@ -56,29 +68,47 @@ public sealed class Type : MemberInfo, IEquatable {
     [Native("__type_base")]
     public extern Type BaseType { get; }
 
-    /// 是否为 `abstract` 类型。非 abstract 类与无句柄 Type（基元/数组）为 false。
     [Native("__type_is_abstract")]
-    public extern bool IsAbstract { get; }
+    private extern bool __typeIsAbstract { get; }
+    /// 是否为 `abstract` 类型。非 abstract 类与无句柄 Type（基元/数组）为 false。
+    public bool IsAbstract {
+        get { return this._hasNativeMeta ? (this._kindAndFlags & 256u) != 0u : this.__typeIsAbstract; }
+    }
 
-    /// 是否为 `sealed` 类型。否则 / 无句柄为 false。
     [Native("__type_is_sealed")]
-    public extern bool IsSealed { get; }
+    private extern bool __typeIsSealed { get; }
+    /// 是否为 `sealed` 类型。否则 / 无句柄为 false。
+    public bool IsSealed {
+        get { return this._hasNativeMeta ? (this._kindAndFlags & 512u) != 0u : this.__typeIsSealed; }
+    }
 
-    /// 是否为具体值类型（`struct` 或 `enum`）。
     [Native("__type_is_value_type")]
-    public extern bool IsValueType { get; }
+    private extern bool __typeIsValueType { get; }
+    /// 是否为具体值类型（`struct` 或 `enum`）。
+    public bool IsValueType {
+        get { return this._hasNativeMeta ? (this._kindAndFlags & (1024u | 8192u)) != 0u : this.__typeIsValueType; }
+    }
 
-    /// 是否为 `record` 类型。
     [Native("__type_is_record")]
-    public extern bool IsRecord { get; }
+    private extern bool __typeIsRecord { get; }
+    /// 是否为 `record` 类型。
+    public bool IsRecord {
+        get { return this._hasNativeMeta ? (this._kindAndFlags & 2048u) != 0u : this.__typeIsRecord; }
+    }
 
-    /// 是否为 `interface`。class / struct / record / enum / 基元 / 数组为 false。
     [Native("__type_is_interface")]
-    public extern bool IsInterface { get; }
+    private extern bool __typeIsInterface { get; }
+    /// 是否为 `interface`。class / struct / record / enum / 基元 / 数组为 false。
+    public bool IsInterface {
+        get { return this._hasNativeMeta ? (this._kindAndFlags & 4096u) != 0u : this.__typeIsInterface; }
+    }
 
-    /// 是否为 `enum`。
     [Native("__type_is_enum")]
-    public extern bool IsEnum { get; }
+    private extern bool __typeIsEnum { get; }
+    /// 是否为 `enum`。
+    public bool IsEnum {
+        get { return this._hasNativeMeta ? (this._kindAndFlags & 8192u) != 0u : this.__typeIsEnum; }
+    }
 
     /// enum 的底层整型：z42 一律以 i64（long）背书 → 恒返 typeof(long)。
     ///
@@ -116,9 +146,12 @@ public sealed class Type : MemberInfo, IEquatable {
     [Native("__type_nested_types")]
     public extern Type[] GetNestedTypes();
 
-    /// 是否为 `delegate` 类型（签名经 GetMethods() 的合成 Invoke 反射）。
     [Native("__type_is_delegate")]
-    public extern bool IsDelegate { get; }
+    private extern bool __typeIsDelegate { get; }
+    /// 是否为 `delegate` 类型（签名经 GetMethods() 的合成 Invoke 反射）。
+    public bool IsDelegate {
+        get { return this._hasNativeMeta ? (this._kindAndFlags & 16384u) != 0u : this.__typeIsDelegate; }
+    }
 
     /// 是否为引用类类型（含 `record`）。既非值类型也非接口。数组为 false。
     [Native("__type_is_class")]

@@ -3,7 +3,14 @@ namespace Std.Reflection;
 /// 所有反射成员的基类：字段、方法、构造器、属性、参数与类型本身（`Std.Type`）。
 ///
 /// 实例由 VM 反射内建创建。成员身份与 attribute 查询由本层提供。
+/// 堆外原生平面直接映射 `.zpkg` 只读 `mmap` `RMET` 表的 12 字节 `ZpkgMemberHeader` 前缀。
+[StructLayout(LayoutKind.Sequential)]
 public class MemberInfo {
+    internal extern uint _kindAndFlags;
+    internal extern uint _nameOff;
+    internal extern uint _nameLen;
+    internal bool _hasNativeMeta;
+
     /// 成员名（非限定）。VM 直接写入。
     public string Name;
 
