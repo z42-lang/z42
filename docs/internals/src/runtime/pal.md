@@ -263,7 +263,7 @@ pub fn wall_unix_ms() -> i64;                               // 无时钟时为 0
 pub fn wall_unix_ns() -> u64;
 ```
 
-Web 宿主打开会话时注册 `wall_ms` 回调，通过 JavaScript 的 `Date.now()` 获取 Unix 毫秒，并报告 `clock` 能力。未注册回调的裸 wasm 模块仍返回 0。墙钟可因系统校时而跳变，不能用于测量 GC 停顿。
+Web 宿主在 z42_web_init 中注册 `wall_ms` 回调，通过 JavaScript 的 `Date.now()` 获取 Unix 毫秒，并报告 `clock` 能力。未注册回调的裸 wasm 模块仍返回 0。墙钟可因系统校时而跳变，不能用于测量 GC 停顿。
 
 GC 的停顿计时用 `monotonic_us`；增量 GC 的分片预算与停顿自适应在 `HAS_CLOCK` 为 `false` 时改按工作量计。
 

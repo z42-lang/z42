@@ -136,7 +136,7 @@ pub(crate) mod time {
         }
     }
     pub(crate) fn wall_unix_ms() -> i64 {
-        crate::pal::time::HOST_WALL_MS.get().map_or(0, |now| now())
+        crate::pal::time::HOST_WALL_MS.get().map_or(0, |now| now() as i64)
     }
     pub(crate) fn wall_unix_ns() -> u64 {
         (wall_unix_ms().max(0) as u64).saturating_mul(1_000_000)

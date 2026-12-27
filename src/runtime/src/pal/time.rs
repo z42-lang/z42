@@ -9,7 +9,7 @@ pub const HAS_CLOCK: bool = super::sys::time::HAS_CLOCK;
 
 /// The Web binding can supply UTC without enabling Instant-based GC timers.
 /// A raw embedded module has no JS imports until it links the Web entry point.
-pub(crate) static HOST_WALL_MS: std::sync::OnceLock<fn() -> i64> = std::sync::OnceLock::new();
+pub(crate) static HOST_WALL_MS: std::sync::OnceLock<extern "C" fn() -> f64> = std::sync::OnceLock::new();
 
 /// Microseconds since the first clock read in this process. Without a clock
 /// ([`HAS_CLOCK`] is `false`) each call returns the next tick of a counter, so
