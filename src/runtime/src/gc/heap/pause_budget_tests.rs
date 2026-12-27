@@ -74,7 +74,7 @@ fn a_collection_that_scanned_nothing_teaches_nothing() {
 fn low_survival_small_live_set_caps_nursery_footprint() {
     let b = PauseBudget::new(10_000);
     let mut used = 1 * MIB;
-    let mut nursery = 8 * MIB;
+    let mut nursery = 4 * MIB;
     for _ in 0..32 {
         // Very cheap minor (5 ns/entry), 0 survivors, 64 B/entry.
         let entries = nursery / 64;
@@ -82,7 +82,19 @@ fn low_survival_small_live_set_caps_nursery_footprint() {
             .observe(sample((entries * 5 / 1000).max(1), entries, 0, nursery, &mut used), nursery, Bounds::BYTES)
             .expect("adaptive");
     }
-    assert_eq!(nursery, 8 * MIB, "low-survival small-object churn must cap at 8 MiB");
+    assert_eq!(nursery, 4 * MIB, "low-survival small-object churn must cap at 4 MiB");
+}
+
+#[test]
+fn first_minor_high_survival_jumps_to_default_nursery() {
+    let b = PauseBudget::new(10_000);
+    let mut used = 4 * MIB;
+    let nursery = 4 * MIB;
+    let entries = nursery / 64;
+    let next = b
+        .observe(sample((entries * 50 / 1000).max(1), entries, entries / 10, nursery, &mut used), nursery, Bounds::BYTES)
+        .expect("adaptive");
+    assert_eq!(next, 16 * MIB, "high-survival first minor must jump straight to 16 MiB");
 }
 
 #[test]
