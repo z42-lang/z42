@@ -109,3 +109,26 @@ fn dropping_an_outer_scoped_root_releases_leftover_inner_roots() {
     drop(outer);
     assert!(scoped_roots(&exec).is_empty());
 }
+
+#[test]
+fn scoped_roots_batch_pins_heap_refs_and_skips_primitives() {
+    let cctors = Arc::new(CctorRegistry::default());
+    let engines = EngineRegistry::new();
+    let exec = ThreadExecState::new(&cctors, &engines);
+    let heap = crate::gc::Heap::new(crate::gc::GcConfig::default());
+    let s1 = Value::Str(heap.alloc_str("a"));
+    let s2 = Value::Str(heap.alloc_str("b"));
+
+    {
+        let mut batch = exec.scoped_roots();
+        batch.pin(Value::I64(42));
+        batch.pin(Value::Null);
+        batch.pin(s1);
+        batch.extend([Value::Bool(true), s2, Value::F64(3.5)]);
+        let seen = scoped_roots(&exec);
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0], s1);
+        assert_eq!(seen[1], s2);
+    }
+    assert!(scoped_roots(&exec).is_empty());
+}

@@ -133,7 +133,7 @@ pub(crate) fn capture_frame(
     let Some((head, tail)) = ctx.exec().take_async_cont() else {
         bail!("__async_suspend slow path entered without a pending continuation chain");
     };
-    let mut pins = ctx.heap().pinned_roots();
+    let mut pins = ctx.exec().scoped_roots();
     pins.pin(Value::Object(head));
 
     let child = continuation_meta(&tail);
@@ -335,7 +335,12 @@ pub(crate) fn capture_frame(
     meta.writebacks = writebacks.into_boxed_slice();
     meta.assembly = ctx.exec().private_assembly();
     meta.writable_locals = writable_locals;
-    let cont_val = alloc_continuation(ctx.heap(), Arc::new(meta), &live_values);
+    let cont_val = crate::object::alloc_continuation_rooted(
+        ctx.heap(),
+        Arc::new(meta),
+        &live_values,
+        |v| ctx.exec().scoped_root(v),
+    );
     let Value::Object(caller_cont) = cont_val else {
         super::task_sched::abandon_wait(ctx, head);
         bail!("alloc_continuation did not return an object");

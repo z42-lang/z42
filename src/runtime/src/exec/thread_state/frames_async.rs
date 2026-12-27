@@ -2,24 +2,25 @@
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use parking_lot::Mutex;
 
 use crate::object::{ObjRef, Value};
-use super::{ScopedRoot, ThreadExecState};
+use super::{OwnerCell, ScopedRoot, ThreadExecState};
 
 /// GC-rooted async continuation unwind/resume state for one OS thread.
+///
+/// Owner-thread mutable; scanned by the GC only while the owner is parked.
 pub(super) struct AsyncSuspendState {
     /// GC-rooted `(head, tail)` continuation chain while an async suspension unwinds.
-    cont: Mutex<Option<(ObjRef, ObjRef)>>,
+    cont: OwnerCell<Option<(ObjRef, ObjRef)>>,
     /// GC-rooted stack of `(parent_cont_head, split_frame_depth)` while resuming async frames.
-    active_parents: Mutex<Vec<(Option<ObjRef>, usize)>>,
+    active_parents: OwnerCell<Vec<(Option<ObjRef>, usize)>>,
 }
 
 impl AsyncSuspendState {
     pub(super) fn new() -> Self {
         Self {
-            cont: Mutex::new(None),
-            active_parents: Mutex::new(Vec::new()),
+            cont: OwnerCell::new(None),
+            active_parents: OwnerCell::new(Vec::new()),
         }
     }
 }
@@ -65,6 +66,13 @@ impl ThreadExecState {
         ScopedRoot { exec: self, depth }
     }
 
+    /// Open a lock-free owner-thread root scope for pinning multiple values (LIFO).
+    #[inline]
+    pub(crate) fn scoped_roots(&self) -> ScopedRoot<'_> {
+        let depth = self.scoped_roots.with(Vec::len);
+        ScopedRoot { exec: self, depth }
+    }
+
     /// Visit the values held in the exception and async continuation handoffs during a root scan.
     ///
     /// # Safety
@@ -78,16 +86,20 @@ impl ThreadExecState {
                 }
             });
             self.scoped_roots.scan_parked(|roots| roots.iter().for_each(|v| visit(v)));
-        }
-        if let Some((head, _)) = self.async_state.cont.lock().as_ref() {
-            let v = Value::Object(*head);
-            visit(&v);
-        }
-        for (parent_opt, _) in self.async_state.active_parents.lock().iter() {
-            if let Some(parent) = parent_opt {
-                let v = Value::Object(*parent);
-                visit(&v);
-            }
+            self.async_state.cont.scan_parked(|slot| {
+                if let Some((head, _)) = slot.as_ref() {
+                    let v = Value::Object(*head);
+                    visit(&v);
+                }
+            });
+            self.async_state.active_parents.scan_parked(|parents| {
+                for (parent_opt, _) in parents.iter() {
+                    if let Some(parent) = parent_opt {
+                        let v = Value::Object(*parent);
+                        visit(&v);
+                    }
+                }
+            });
         }
         let ambient_locals = self.sched.ambient_task_locals.lock();
         if !matches!(*ambient_locals, Value::Null) {
@@ -102,31 +114,38 @@ impl ThreadExecState {
         self.jit_head.async_pending.load(Ordering::Relaxed) != 0
     }
 
+    #[inline]
     pub(crate) fn set_async_cont(&self, head: ObjRef, tail: ObjRef) {
-        let mut guard = self.async_state.cont.lock();
-        *guard = Some((head, tail));
+        self.async_state.cont.with_mut(|slot| *slot = Some((head, tail)));
         self.jit_head.async_pending.store(1, Ordering::Relaxed);
     }
 
+    #[inline]
     pub(crate) fn take_async_cont(&self) -> Option<(ObjRef, ObjRef)> {
-        let mut guard = self.async_state.cont.lock();
-        let taken = guard.take();
+        let taken = self.async_state.cont.with_mut(Option::take);
         self.jit_head.async_pending.store(0, Ordering::Relaxed);
         taken
     }
 
+    #[inline]
     pub(crate) fn push_active_async_parent(&self, parent: Option<ObjRef>, split_depth: usize) {
-        self.async_state.active_parents.lock().push((parent, split_depth));
+        self.async_state.active_parents.with_mut(|parents| parents.push((parent, split_depth)));
     }
 
+    #[inline]
     pub(crate) fn set_top_active_async_parent(&self, parent: Option<ObjRef>) {
-        if let Some(top) = self.async_state.active_parents.lock().last_mut() {
-            top.0 = parent;
-        }
+        self.async_state.active_parents.with_mut(|parents| {
+            if let Some(top) = parents.last_mut() {
+                top.0 = parent;
+            }
+        });
     }
 
+    #[inline]
     pub(crate) fn pop_active_async_parent(&self) {
-        self.async_state.active_parents.lock().pop();
+        self.async_state.active_parents.with_mut(|parents| {
+            parents.pop();
+        });
     }
 
     /// Snapshot suspended async parent continuation chains (outermost-to-innermost per segment)
@@ -134,7 +153,7 @@ impl ThreadExecState {
     pub(crate) fn snapshot_async_parents(
         &self,
     ) -> Vec<(Vec<crate::exec::stack::FrameSnapshot>, usize)> {
-        let parents: Vec<(Option<ObjRef>, usize)> = self.async_state.active_parents.lock().clone();
+        let parents: Vec<(Option<ObjRef>, usize)> = self.async_state.active_parents.with(Clone::clone);
         let mut out = Vec::new();
         for (head_opt, split_depth) in parents {
             let Some(mut cur) = head_opt else { continue };
@@ -271,7 +290,7 @@ impl ThreadExecState {
         if !self.call_stack.owned_by_current_thread() {
             return Vec::new();
         }
-        if !self.async_state.active_parents.lock().is_empty() {
+        if !self.async_state.active_parents.with(Vec::is_empty) {
             return self.logical_stack().into_iter().map(|frame| frame.func_name).collect();
         }
         self.call_stack.with_frames(|frames| {

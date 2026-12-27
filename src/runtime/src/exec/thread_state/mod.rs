@@ -286,11 +286,34 @@ impl Drop for NoSuspendGuard<'_> {
     }
 }
 
-/// Keeps one value rooted on its owner thread; see [`ThreadExecState::scoped_root`].
-#[must_use = "the value stays rooted only while the guard lives"]
+/// Keeps values rooted on their owner thread without acquiring the global heap lock;
+/// see [`ThreadExecState::scoped_root`] and [`ThreadExecState::scoped_roots`].
+#[must_use = "the values stay rooted only while the guard lives"]
 pub(crate) struct ScopedRoot<'a> {
     exec: &'a ThreadExecState,
     depth: usize,
+}
+
+impl ScopedRoot<'_> {
+    /// Root one value for the remaining lifetime of this guard (ignores non-heap primitives).
+    #[inline]
+    pub(crate) fn pin(&mut self, value: Value) {
+        if value.is_heap_ref() {
+            self.exec.scoped_roots.with_mut(|roots| roots.push(value));
+        }
+    }
+
+    /// Root every heap reference in `values` for the remaining lifetime of this guard.
+    #[inline]
+    pub(crate) fn extend(&mut self, values: impl IntoIterator<Item = Value>) {
+        self.exec.scoped_roots.with_mut(|roots| {
+            for value in values {
+                if value.is_heap_ref() {
+                    roots.push(value);
+                }
+            }
+        });
+    }
 }
 
 impl Drop for ScopedRoot<'_> {

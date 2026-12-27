@@ -322,6 +322,34 @@ pub fn alloc_continuation(heap: &Heap, meta: Arc<ContinuationInfo>, live_values:
     cont
 }
 
+/// Allocate a managed `Continuation` object on `heap`, invoking `root` to keep the
+/// intermediate `values` array rooted across the object header allocation.
+pub(crate) fn alloc_continuation_rooted<R>(
+    heap: &Heap,
+    meta: Arc<ContinuationInfo>,
+    live_values: &[Value],
+    root: impl FnOnce(Value) -> R,
+) -> Value {
+    if live_values.is_empty() {
+        return heap.alloc_native_object_with_slots(
+            continuation_type_desc(),
+            &[Value::Null, Value::Null],
+            NativeData::Continuation(meta),
+        );
+    }
+    let values_arr = if meta.writable_locals {
+        ArrayObject::alloc_untyped(heap, live_values.to_vec())
+    } else {
+        ArrayObject::alloc_frozen(heap, live_values)
+    };
+    let _guard = values_arr.is_heap_ref().then(|| root(values_arr));
+    heap.alloc_native_object_with_slots(
+        continuation_type_desc(),
+        &[Value::Null, values_arr],
+        NativeData::Continuation(meta),
+    )
+}
+
 #[inline]
 pub fn continuation_meta(obj: &ObjRef) -> Option<Arc<ContinuationInfo>> {
     match obj.borrow().native() {

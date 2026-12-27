@@ -426,7 +426,7 @@ unsafe extern "C" fn capture_suspend(
                 (crate::tasks::async_cont::Suspension::Call(arg_regs), pc)
             }
         };
-        let sanitized: Vec<Value>;
+        let sanitized: smallvec::SmallVec<[Value; 32]>;
         let regs_to_capture: &[Value] = if is_await_task == 2 {
             let mask = func.jit_gc_root_mask();
             if (mask[0] & mask[1]) != u64::MAX && regs.len() <= 128 {
@@ -483,7 +483,10 @@ unsafe extern "C" fn set_jit_gc_root_mask(func: FuncHandle, mask_lo: u64, mask_h
     }
 }
 
-pub(super) fn sanitize_direct_suspend_regs(regs: &[Value], mask: [u64; 2]) -> Vec<Value> {
+pub(super) fn sanitize_direct_suspend_regs(
+    regs: &[Value],
+    mask: [u64; 2],
+) -> smallvec::SmallVec<[Value; 32]> {
     let [m0, m1] = mask;
     regs.iter()
         .enumerate()

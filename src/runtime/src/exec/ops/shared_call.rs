@@ -93,7 +93,7 @@ pub(crate) fn construct(
     use crate::object::{ReflectedTypeKey, TypeArgs};
     let private_dispatch::SharedConstructor { target, class: td, row } = private_dispatch::shared_constructor(caller, class, ctor, args.len(), known)
         .map_err(anyhow::Error::msg)?;
-    let mut pins = ctx.heap().pinned_roots();
+    let mut pins = ctx.exec().scoped_roots();
     for arg in args { pins.pin(*arg); }
     if let Err(exc) = ctx.initialization().ensure_private_construction(&target.module, td) {
         return Ok(ExecOutcome::Thrown(exc));

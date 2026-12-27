@@ -677,7 +677,7 @@ impl TaskRuntime {
                 message: "TrySetException requires a non-null Exception.".to_string(),
             });
         }
-        let mut pins = ctx.heap().pinned_roots();
+        let mut pins = ctx.exec().scoped_roots();
         pins.pin(*payload);
         let (target_status, val_to_write) = match mode {
             0 => (TASK_COMPLETED, *payload),
