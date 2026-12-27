@@ -105,6 +105,32 @@ fn build_large_array(heap: &Heap, n: usize) -> Value {
     heap.alloc_array(build_leaves(heap, n))
 }
 
+fn bench_stw_root_mix(c: &mut Criterion) {
+    const SLOTS: usize = 4096;
+    let mut group = c.benchmark_group("gc_cycle/stw_root_mix");
+    for refs in [0, SLOTS / 16, SLOTS] {
+        let heap = Heap::new(z42::gc::GcConfig {
+            mode: GcMode::StwMarkSweep,
+            ..Default::default()
+        });
+        heap.pause();
+        let leaves = build_leaves(&heap, SLOTS);
+        // Anchor the same graph in all cases. Only the extra pins change kind.
+        heap.pin_root(heap.alloc_array(leaves.clone()));
+        for (i, leaf) in leaves.into_iter().enumerate() {
+            let is_ref = refs != 0 && i % (SLOTS / refs) == 0;
+            heap.pin_root(if is_ref { leaf } else { Value::I64(i as i64) });
+        }
+        heap.resume();
+        assert_eq!(heap.force_collect().freed_bytes, 0);
+        group.bench_function(format!("refs_{refs}_of_{SLOTS}"), |b| {
+            b.iter(|| black_box(heap.force_collect()));
+        });
+        assert_eq!(heap.force_collect().freed_bytes, 0);
+    }
+    group.finish();
+}
+
 fn bench_stw_softref_targets(c: &mut Criterion) {
     // Many independent targets exercise the initial grey queue, whereas a
     // single revived root with many descendants stresses subsequent layers.
@@ -372,6 +398,7 @@ fn bench_minor_pauses(c: &mut Criterion) {
 criterion_group!(
     benches,
     bench_cycle_heavy_100,
+    bench_stw_root_mix,
     bench_stw_softref_targets,
     bench_stw_softref_frontiers,
     bench_shallow_tree_1k,
