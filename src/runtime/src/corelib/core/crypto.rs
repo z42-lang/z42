@@ -5,8 +5,7 @@
 //!   - Linux / Android:  getrandom(2)
 //!   - macOS / iOS:      getentropy(2) / SecRandomCopyBytes
 //!   - Windows:          BCryptGenRandom (CNG)
-//!   - wasm32:           NotSupportedException (`pal::random` has no source there;
-//!     browser bridge / WASI integration is add-csprng-wasm-bridge follow-up).
+//!   - wasm32:           Web Crypto when registered, otherwise NotSupportedException.
 
 use crate::exec::builtin_abi::BuiltinError;
 use crate::vm::VmContext;

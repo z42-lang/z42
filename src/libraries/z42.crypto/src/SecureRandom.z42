@@ -7,7 +7,7 @@ namespace Std.Crypto;
 /// 供 core 的 Guid.NewGuid 复用）；SecureRandom 委托到那里（单一声明点）。
 /// **用这里生成** session token、CSRF nonce、KDF salt、掩码密钥、口令等一切需要不可预测性的
 /// 场合。**勿用 `Std.Random`**（PCG，确定性 PRNG，用于 fixture / 仿真 / 临时 ID）做安全用途。
-/// wasm32 抛 `Std.NotSupportedException`。
+/// Web 宿主使用 Web Crypto。没有安全随机源时抛 `Std.NotSupportedException`。
 public static class SecureRandom {
     /// 从 OS CSPRNG 填充 n 字节（n ≥ 0）。
     public static byte[] GetBytes(int n) {

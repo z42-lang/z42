@@ -51,7 +51,7 @@ xtask test stdlib z42.crypto    # 本库全部 [Test]：每个算法一个 *_vec
 | `Pbkdf2.z42` / `Hkdf.z42` / `Scrypt.z42` | `static class` | 口令哈希 / 密钥派生 |
 | `Aes.z42` / `ChaCha20.z42` / `ChaCha20Poly1305.z42` | `static class` | 对称加密 + AEAD |
 | `Ed25519.z42` / `X25519.z42` / `EcdsaP256.z42` / `EcdsaSecp256k1.z42` / `Rsa.z42` | `static class`（+ `RsaPublicKey` / `RsaPrivateKey`） | 公钥原语（基于 `z42.numerics` 的 `BigInt`） |
-| `SecureRandom.z42` | `static class` | OS 熵源 CSPRNG；wasm32 上抛 `NotSupportedException` |
+| `SecureRandom.z42` | `static class` | OS CSPRNG 或 Web Crypto，缺少安全随机源时抛 `NotSupportedException` |
 | `ConstantTime.z42` | `static class` | 常数时间字节比较 |
 
 ## 依赖关系

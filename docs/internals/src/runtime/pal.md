@@ -250,7 +250,7 @@ PAL 的 Library 只拥有一个 OS 引用，drop 会释放该引用；loader/cod
 
 ### `pal/random.rs` — 熵
 
-`fill(buf) -> io::Result<()>`；wasm32 没有接入熵源，返回 `Unsupported`（`Std.Crypto` 映射为 NotSupportedException）。
+`fill(buf) -> io::Result<()>`；Web 宿主在初始化时探测 `crypto.getRandomValues`，每次最多填充 65536 字节。未注册安全随机源时返回 `Unsupported`（`Std.Crypto` 映射为 NotSupportedException）。
 
 ### `pal/time.rs` — 时钟
 

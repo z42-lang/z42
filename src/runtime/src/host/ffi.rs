@@ -105,6 +105,18 @@ fn web_fs() -> &'static std::sync::Arc<crate::pal::fs::MemoryFs> {
     FS.get_or_init(|| std::sync::Arc::new(crate::pal::fs::MemoryFs::new()))
 }
 
+/// # Safety
+/// The callback lives for the module lifetime, writes only the requested bytes
+/// synchronously and accepts (null, 0) as a provider probe.
+#[cfg(all(target_arch = "wasm32", feature = "static-embedding"))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn z42_web_set_random(fill: crate::pal::random::HostRandom) {
+    // SAFETY: the Web adapter handles the probe without touching linear memory.
+    if unsafe { fill(std::ptr::null_mut(), 0) } == 0 {
+        let _ = crate::pal::random::HOST_RANDOM.set(fill);
+    }
+}
+
 #[cfg(all(target_arch = "wasm32", feature = "static-embedding"))]
 unsafe extern "C" fn web_resolve_file(
     req: *const Z42FileRequest,

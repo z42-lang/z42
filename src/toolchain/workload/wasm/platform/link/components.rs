@@ -10,6 +10,7 @@ struct ComponentId([u8; 16]);
 extern "C" {
     fn z42_compression_module() -> *const c_void;
     fn z42_native_register_static(name: *const u8, entry: Entry) -> u32;
+    fn z42_web_set_random(fill: unsafe extern "C" fn(*mut u8, usize) -> i32);
     #[cfg(interp)]
     fn z42_interp_init() -> *const c_void;
     #[cfg(profiler)]
@@ -18,6 +19,11 @@ extern "C" {
     fn z42_debugger_init() -> *const c_void;
     #[cfg(any(interp, profiler, debugger))]
     fn z42_component_register_static(id: ComponentId, init: Entry) -> u32;
+}
+
+#[link(wasm_import_module = "z42")]
+extern "C" {
+    fn random_fill(data: *mut u8, len: usize) -> i32;
 }
 
 #[no_mangle]
@@ -36,6 +42,7 @@ pub extern "C" fn z42_web_init() -> u32 {
         if z42_component_register_static(ComponentId(*b"z42.debugger.v1\0"), z42_debugger_init) != 0 {
             return 1;
         }
+        z42_web_set_random(random_fill);
         z42_native_register_static(b"z42_compression\0".as_ptr(), z42_compression_module)
     }
 }

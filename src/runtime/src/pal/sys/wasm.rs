@@ -105,11 +105,15 @@ pub(crate) mod system {
 }
 pub(crate) use super::common::mem;
 pub(crate) mod random {
-    pub(crate) fn fill(_buf: &mut [u8]) -> std::io::Result<()> {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "no OS CSPRNG on wasm32",
-        ))
+    pub(crate) fn fill(buf: &mut [u8]) -> std::io::Result<()> {
+        let fill = crate::pal::random::HOST_RANDOM.get().ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::Unsupported, "no Web Crypto provider")
+        })?;
+        // SAFETY: the callback writes synchronously within the exclusive slice.
+        if unsafe { fill(buf.as_mut_ptr(), buf.len()) } != 0 {
+            return Err(std::io::Error::other("Web Crypto getRandomValues failed"));
+        }
+        Ok(())
     }
 }
 pub(crate) mod thread {
