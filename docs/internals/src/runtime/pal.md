@@ -125,12 +125,13 @@ pub struct MemoryFs;                      // 实例自有 path → bytes；mount
   页级 `MemoryFs`，`mountFile` / `mountAsset` 写进去，再交给它创建的每台 VM。
 - **隔离**：两台 VM 拿两个 `MemoryFs` 就互不可见（`vm_context_tests` 的
   `two_vms_with_separate_memory_fs_do_not_see_each_others_files`）；共享同一个 `Arc` 才共享文件。
-- **能力而非类型判断**：需要「真文件系统」性质的调用方问 `local_path`——.NET 的
-  区分 FileNotFound 和 DirectoryNotFound 时，`parent_exists` 检查本地目录或 Web 的显式目录与挂载前缀。仅挂载的扁平存储沿用父目录存在的约定。
-  `namespace_index` 按 (size, mtime) 记忆 NSPC 只在本地文件系统上做（`MemoryFs` 的 mtime 恒为 0）。
+- **路径错误**：`parent_exists` 检查显式目录和挂载前缀，区分缺失文件与缺失父目录。Web 程序写、追加、复制和移动文件都要求目标父目录存在。
+  宿主挂载资源仍可引入隐式目录。`MemoryFs::new()` 保留扁平命名空间，`with_directories()` 为 Web 提供临时目录根 `/tmp`。
+  Web 查询缺失文件的修改时间会报错。挂载资源在首次写入前以及仅用于挂载的扁平存储仍返回纪元时间。只有 `local_path` 可用时才按文件大小和修改时间缓存 NSPC。
 - **临时路径**：文件和目录都在 VM 的 VFS 创建。Web 的可写内存文件系统在同一把锁下维护文件与显式目录，
   `CreateTempDir` 返回的空目录可立即枚举，移除最后一个文件后仍存在。只通过挂载文件推导的目录仍随最后一个文件消失。
   Web 不提供权限位或持久化，仍不声明完整的 `fs` 能力。
+- **文件修改时间**：Web 创建或改写文件时，在内容锁内记录 UTC 毫秒。移动时保留时间，流写入会更新同一文件的时间。原子替换创建新文件，旧句柄的后续写入不会改变新文件的内容或时间。
 - **文件流**：`Vfs::open` 返回共享句柄 `Arc<dyn VfsFile>`，未实现此操作的后端返回 Unsupported。
   本地文件使用 OS 句柄。内存文件每次打开都有独立位置，读写与整文件 API 共享内容。追加写在内容锁内确定末尾。
   改名或删除路径不会关闭已有句柄，原子替换后已有句柄继续访问原文件。句柄表只负责查找与关闭，读写在表锁外执行。

@@ -4,7 +4,7 @@
 //! scripting run unchanged.
 //!
 //! Read / glob / exists are the compile-critical ops (DepScan). Write ops mutate the map;
-//! `write_atomic` degrades to a plain write (no fsync in memory). Directory semantics are
+//! `write_atomic` swaps the file under the store lock. Directory semantics are
 //! derived from complete path components. Web stores also retain explicitly created
 //! directories, including empty ones, under the same lock as file contents.
 use parking_lot::RwLock;
@@ -13,7 +13,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::io::{Error, ErrorKind, Result};
 
 use std::sync::Arc;
-use super::stream::{Contents, MemoryFile};
+use super::stream::{Contents, FileData, MemoryFile};
 use super::{glob_match, OpenMode, Vfs, VfsFile};
 
 /// In-memory file system. Each instance is its own store: two VMs handed two instances
@@ -31,6 +31,15 @@ struct Store {
 }
 
 impl Store {
+    fn writable(&mut self, key: String) -> &Contents {
+        let track = self.directories.is_some();
+        self.files.entry(key).or_insert_with(|| FileData::shared(Vec::new(), track))
+    }
+
+    fn mount(&mut self, key: String, bytes: Vec<u8>) {
+        self.files.insert(key, FileData::shared(bytes, self.directories.is_some()));
+    }
+
     fn paths(&self) -> impl Iterator<Item = &String> {
         self.files.keys().chain(self.directories.iter().flatten())
     }
@@ -54,6 +63,12 @@ impl Store {
         Ok(())
     }
 
+    fn check_destination(&self, key: &str) -> Result<()> {
+        self.check_file(key)?;
+        if !self.parent_exists(key) { return Err(not_mounted(key)); }
+        Ok(())
+    }
+
     fn check_parents(&self, path: &str) -> Result<()> {
         for (end, _) in path.match_indices('/') {
             if end > 0 && self.files.contains_key(&path[..end]) {
@@ -71,13 +86,25 @@ impl MemoryFs {
 
     /// Writable Web VM store, including empty directories created by the program.
     pub(crate) fn with_directories() -> Self {
-        Self { store: RwLock::new(Store { directories: Some(BTreeSet::new()), ..Store::default() }) }
+        // Web has a temp root even before the first CreateTempDir call.
+        let directories = Some(BTreeSet::from(["/tmp/".to_owned()]));
+        Self { store: RwLock::new(Store { directories, ..Store::default() }) }
+    }
+
+    /// Host assets may introduce implicit prefixes without a preceding mkdir.
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "static-embedding")))]
+    pub(crate) fn write_asset(&self, path: &str, bytes: &[u8]) -> Result<()> {
+        let key = file_key(path);
+        let mut store = self.store.write();
+        store.check_file(&key)?;
+        store.mount(key.into_owned(), bytes.to_vec());
+        Ok(())
     }
 
     /// Add (or replace) a virtual file. The embedder's way to populate the store before
     /// any VM runs on it.
     pub fn mount(&self, path: &str, bytes: Vec<u8>) {
-        self.store.write().files.insert(file_key(path).into_owned(), Arc::new(RwLock::new(bytes)));
+        self.store.write().mount(file_key(path).into_owned(), bytes);
     }
 }
 
@@ -123,24 +150,24 @@ impl Vfs for MemoryFs {
         let key = file_key(path);
         let mut store = self.store.write();
         store.check_file(&key)?;
-        let bytes = if mode == OpenMode::Read {
+        let data = if mode == OpenMode::Read {
             store.files.get(key.as_ref()).cloned().ok_or_else(|| not_mounted(path))?
         } else {
             if !store.parent_exists(&key) { return Err(not_mounted(path)); }
-            let data = store.files.entry(key.into_owned()).or_default().clone();
-            if mode == OpenMode::Write { data.write().clear(); }
+            let new_file = !store.files.contains_key(key.as_ref());
+            let data = store.writable(key.into_owned()).clone();
+            if new_file || mode == OpenMode::Write { data.write().replace(Vec::new()); }
             data
         };
-        Ok(Arc::new(MemoryFile { bytes, mode, position: Default::default() }))
+        Ok(Arc::new(MemoryFile { data, mode, position: Default::default() }))
     }
 
     fn read(&self, path: &str) -> Result<Vec<u8>> {
-        self.store
-            .read()
-            .files
-            .get(file_key(path).as_ref())
-            .map(|bytes| bytes.read().clone())
-            .ok_or_else(|| not_mounted(path))
+        let key = file_key(path);
+        let store = self.store.read();
+        if let Some(data) = store.files.get(key.as_ref()) { return Ok(data.read().bytes.clone()); }
+        store.check_file(&key)?;
+        Err(not_mounted(path))
     }
     fn read_to_string(&self, path: &str) -> Result<String> {
         let bytes = self.read(path)?;
@@ -149,15 +176,17 @@ impl Vfs for MemoryFs {
     fn write(&self, path: &str, bytes: &[u8]) -> Result<()> {
         let key = file_key(path);
         let mut store = self.store.write();
-        store.check_file(&key)?;
-        *store.files.entry(key.into_owned()).or_default().write() = bytes.to_vec();
+        store.check_destination(&key)?;
+        store.writable(key.into_owned()).write().replace(bytes.to_vec());
         Ok(())
     }
     fn append(&self, path: &str, bytes: &[u8]) -> Result<()> {
         let key = file_key(path);
         let mut store = self.store.write();
-        store.check_file(&key)?;
-        store.files.entry(key.into_owned()).or_default().write().extend_from_slice(bytes);
+        store.check_destination(&key)?;
+        let mut data = store.writable(key.into_owned()).write();
+        data.bytes.extend_from_slice(bytes);
+        data.touch();
         Ok(())
     }
     fn exists(&self, path: &str) -> bool {
@@ -170,7 +199,12 @@ impl Vfs for MemoryFs {
             || store.paths().any(|path| descendant(path, &prefix).is_some())
     }
     fn remove_file(&self, path: &str) -> Result<()> {
-        self.store.write().files.remove(file_key(path).as_ref());
+        let key = file_key(path);
+        let mut store = self.store.write();
+        if store.files.remove(key.as_ref()).is_none() && store.directories.is_some() {
+            store.check_file(&key)?;
+            return Err(not_mounted(path));
+        }
         Ok(())
     }
     fn remove_dir(&self, dir: &str, recursive: bool) -> Result<()> {
@@ -197,14 +231,14 @@ impl Vfs for MemoryFs {
         let data = self.read(src)?;
         let key = file_key(dst);
         let mut store = self.store.write();
-        store.check_file(&key)?;
-        *store.files.entry(key.into_owned()).or_default().write() = data;
+        store.check_destination(&key)?;
+        store.writable(key.into_owned()).write().replace(data);
         Ok(())
     }
     fn rename(&self, src: &str, dst: &str) -> Result<()> {
         let mut store = self.store.write();
         let key = file_key(dst);
-        store.check_file(&key)?;
+        store.check_destination(&key)?;
         let bytes = store.files.remove(file_key(src).as_ref()).ok_or_else(|| not_mounted(src))?;
         store.files.insert(key.into_owned(), bytes);
         Ok(())
@@ -223,22 +257,34 @@ impl Vfs for MemoryFs {
         }
         Ok(())
     }
-    fn modified_ms(&self, _path: &str) -> Result<i64> {
-        // No mtime in memory: report epoch (freshness = oldest), so cache checks treat
-        // mounted files as always stale rather than crashing.
-        Ok(0)
+    fn modified_ms(&self, path: &str) -> Result<i64> {
+        let store = self.store.read();
+        if store.directories.is_none() { return Ok(0); }
+        store.files.get(file_key(path).as_ref())
+            .map(|data| data.read().modified_ms.unwrap_or(0))
+            .ok_or_else(|| not_mounted(path))
     }
     fn file_len(&self, path: &str) -> Result<u64> {
         self.store
             .read()
             .files
             .get(file_key(path).as_ref())
-            .map(|bytes| bytes.read().len() as u64)
+            .map(|data| data.read().bytes.len() as u64)
             .ok_or_else(|| not_mounted(path))
     }
     fn read_dir(&self, dir: &str) -> Result<Vec<String>> {
         let prefix = directory_prefix(dir);
-        Ok(child_names(&self.store.read(), &prefix).into_iter().map(str::to_owned).collect())
+        let store = self.store.read();
+        let children = child_names(&store, &prefix);
+        if let Some(dirs) = &store.directories {
+            if children.is_empty() && !prefix.is_empty() && prefix != "/" && !dirs.contains(&prefix) {
+                if store.files.contains_key(prefix.trim_end_matches('/')) {
+                    return Err(ErrorKind::NotADirectory.into());
+                }
+                return Err(not_mounted(dir));
+            }
+        }
+        Ok(children.into_iter().map(str::to_owned).collect())
     }
     fn glob(&self, dir: &str, pattern: &str) -> Result<Vec<String>> {
         let prefix = directory_prefix(dir);
@@ -252,15 +298,13 @@ impl Vfs for MemoryFs {
         self.store.read().parent_exists(&file_key(path))
     }
     fn write_atomic(&self, path: &str, bytes: &[u8]) -> Result<()> {
-        // Keep the directory check and replacement under one lock. Host mounts
-        // via ordinary write may still introduce implicit directory prefixes.
+        // Replacement detaches old handles from the new contents.
         let key = file_key(path);
         let mut store = self.store.write();
-        store.check_file(&key)?;
-        if !store.parent_exists(&key) {
-            return Err(not_mounted(path));
-        }
-        store.files.insert(key.into_owned(), Arc::new(RwLock::new(bytes.to_vec())));
+        store.check_destination(&key)?;
+        let data = FileData::shared(bytes.to_vec(), store.directories.is_some());
+        data.write().touch();
+        store.files.insert(key.into_owned(), data);
         Ok(())
     }
 }

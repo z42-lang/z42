@@ -1,6 +1,49 @@
 use super::*;
 
 #[test]
+fn web_mutations_record_wall_time_but_mount_only_stores_stay_at_epoch() {
+    let fs = MemoryFs::with_directories();
+    let before = crate::pal::time::wall_unix_ms();
+    assert!(before > 0);
+    for name in ["rewrite", "append", "truncate", "atomic", "copy"] {
+        fs.mount(name, b"old".to_vec());
+        assert_eq!(fs.modified_ms(name).unwrap(), 0);
+    }
+    fs.write("new", b"x").unwrap();
+    fs.write("rewrite", b"x").unwrap();
+    fs.append("append", b"x").unwrap();
+    fs.open("truncate", OpenMode::Write).unwrap();
+    fs.open("empty", OpenMode::Append).unwrap();
+    fs.write_atomic("atomic", b"x").unwrap();
+    fs.copy("new", "copy").unwrap();
+    let after = crate::pal::time::wall_unix_ms();
+    for name in ["new", "rewrite", "append", "truncate", "empty", "atomic", "copy"] {
+        assert!((before..=after).contains(&fs.modified_ms(name).unwrap()), "{name}");
+    }
+    let flat = MemoryFs::new();
+    flat.open("file", OpenMode::Write).unwrap().write_all(b"x").unwrap();
+    assert_eq!(flat.modified_ms("file").unwrap(), 0);
+}
+
+#[test]
+fn web_stream_timestamp_follows_the_file_instead_of_its_path() {
+    let fs = MemoryFs::with_directories();
+    fs.write_asset("/data/file", b"x").unwrap();
+    let stream = fs.open("/data/file", OpenMode::ReadWrite).unwrap();
+    stream.write_all(b"").unwrap();
+    fs.rename("/data/file", "/tmp/moved").unwrap();
+    assert_eq!(fs.modified_ms("/tmp/moved").unwrap(), 0);
+    stream.write_all(b"y").unwrap();
+    let written = fs.modified_ms("/tmp/moved").unwrap();
+    assert!(written > 0);
+    fs.rename("/tmp/moved", "/tmp/again").unwrap();
+    assert_eq!(fs.modified_ms("/tmp/again").unwrap(), written);
+    fs.mount("/tmp/again", vec![]);
+    stream.write_all(b"z").unwrap();
+    assert_eq!(fs.modified_ms("/tmp/again").unwrap(), 0);
+}
+
+#[test]
 fn mount_read_and_write_ops() {
     let fs = MemoryFs::new();
     fs.mount("/libs/a.zpkg", vec![1, 2, 3]);
@@ -128,6 +171,38 @@ fn explicit_directories_do_not_alias_files() {
     assert!(fs.copy("/data/file", "/out").is_err());
     assert!(fs.rename("/data/file", "/out").is_err());
     assert_eq!(fs.read("/data/file").unwrap(), [1]);
+}
+
+#[test]
+fn web_missing_paths_fail_without_creating_implicit_parents() {
+    let fs = MemoryFs::with_directories();
+    fs.write("/tmp/src", b"ok").unwrap();
+    let dst = "/missing/file";
+    for result in [
+        fs.write(dst, b"x"), fs.append(dst, b"x"), fs.write_atomic(dst, b"x"),
+        fs.copy("/tmp/src", dst), fs.rename("/tmp/src", dst), fs.remove_file(dst),
+    ] {
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::NotFound);
+    }
+    assert_eq!(fs.modified_ms(dst).unwrap_err().kind(), ErrorKind::NotFound);
+    assert_eq!(fs.read_dir("/missing").unwrap_err().kind(), ErrorKind::NotFound);
+    assert_eq!(fs.read("/tmp").unwrap_err().kind(), ErrorKind::IsADirectory);
+    assert_eq!(fs.read_dir("/tmp/src").unwrap_err().kind(), ErrorKind::NotADirectory);
+    assert_eq!(fs.read("/tmp/src").unwrap(), b"ok");
+    assert!(!fs.exists(dst));
+}
+
+#[test]
+fn host_assets_keep_implicit_prefixes_and_mount_only_stores_stay_flat() {
+    let web = MemoryFs::with_directories();
+    web.write_asset("bundle/libs/core", b"pkg").unwrap();
+    web.write("bundle/libs/next", b"sibling").unwrap();
+    assert_eq!(web.read_dir("bundle/libs").unwrap(), ["core", "next"]);
+    assert_eq!(web.write_asset("bundle", b"").unwrap_err().kind(), ErrorKind::IsADirectory);
+    let flat = MemoryFs::new();
+    flat.remove_file("absent").unwrap();
+    assert_eq!(flat.modified_ms("absent").unwrap(), 0);
+    assert!(flat.read_dir("absent").unwrap().is_empty());
 }
 
 #[test]
