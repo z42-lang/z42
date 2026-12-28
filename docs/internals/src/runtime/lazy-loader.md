@@ -260,6 +260,13 @@ load_zpkg_file(file_name):
 得到 103。这样注册依赖时无需解码或改写函数体。执行与驻留过程见
 [每 VM 的字符串表](vm-architecture.md#conststr每-vm-的字符串表)。
 
+### 按路径或字节加载的去重规则
+
+`ModuleLoader.Load` 和内存加载都按 `.zpkg` 清单中的包名去重。多个包可以共享首个命名空间，
+因此每个包都要独立注册函数和类型。例如，同一 VM 内的两个测试包都可以在
+`Std.Json.Tests` 中声明测试。重复加载同一个包时保留首次注册的符号。
+裸 `.zbc` 没有包名，仍按模块名去重。
+
 ### `z42.core` 永不经过懒加载
 
 `z42.core.zpkg` 在 `loader::prepare_startup` 阶段由文件回调或显式目录读取，并在 VM 装配时登记。已加载文件名写入 `initially_loaded_zpkgs`，惰性加载器复用这份记录。

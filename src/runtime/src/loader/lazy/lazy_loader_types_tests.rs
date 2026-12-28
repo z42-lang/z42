@@ -176,3 +176,17 @@ fn an_adhoc_load_redefines_types_quietly() {
     assert!(!loader.is_ambiguous_type("Repl.A"), "not an ambiguity on the ad-hoc path");
     assert!(loader.loaded_type("Repl.B").is_some(), "the rest of the module registers");
 }
+
+#[test]
+fn distinct_packages_can_contribute_types_to_one_namespace() {
+    let table = Arc::new(TypeTable::default());
+    let mut loader = loader_with(&table);
+    for (package, ty) in [("first", "Shared.A"), ("second", "Shared.B"), ("first", "Shared.C")] {
+        let mut program = decoded("Shared", vec![class(ty, None, &[])]);
+        program.package_name = Some(package.to_owned());
+        loader.register_loaded_program(program).expect("register package");
+    }
+    assert!(slot_is_registry_entry(&table, &loader, "Shared.A"));
+    assert!(slot_is_registry_entry(&table, &loader, "Shared.B"));
+    assert!(loader.loaded_type("Shared.C").is_none(), "a reload must remain a no-op");
+}

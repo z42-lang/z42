@@ -190,7 +190,7 @@ fn register_entry_as_loaded(
 ) {
     let byte_size = std::fs::metadata(file).ok().map(|m| m.len());
     loaded_for_replay.push((file.to_string(), byte_size));
-    // 两个幂等键（zpkg 文件名 + `__loaded_path__<module>`）已由 `entry_zpkg_idempotency_keys`
+    // 两个幂等键（zpkg 文件名 + `__loaded_path__<pkg>`）已由 `entry_zpkg_idempotency_keys`
     // 在 vec 初始化处统一登记（#1393）；本函数只补 replay 与 AOT 去重集——#1393 与 #1399
     // 先后落 main 时各登记了一遍，此处去重。
     if let Ok(entry_canonical) = std::path::Path::new(file).canonicalize() {
