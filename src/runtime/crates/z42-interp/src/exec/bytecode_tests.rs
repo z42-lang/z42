@@ -664,7 +664,7 @@ fn vcall_leaf_emits_inline_pic_op_for_zero_and_one_arg_sites() {
     ir.vcall_sites_len = sites.len();
 
     let prog = Program::prepare(&ir, &[None]).expect("valid vcall program");
-    assert_eq!(prog.vcall_leaf_pics.len(), 3);
+    assert_eq!(prog.vcall_leaf_pics.len(), 2);
     for pic in &prog.vcall_leaf_pics {
         assert_eq!(pic.slots.len(), VCALL_LEAF_PIC_SLOTS);
         for slot in &pic.slots {
@@ -673,7 +673,10 @@ fn vcall_leaf_emits_inline_pic_op_for_zero_and_one_arg_sites() {
     }
     assert_eq!(prog.vcall_leaf_pics[0].arg, VCALL_ARG_NONE);
     assert_eq!(prog.vcall_leaf_pics[1].arg, 1);
-    assert_eq!(prog.vcall_leaf_pics[2].arg, VCALL_ARG_INELIGIBLE);
+    // Register 1 is out of bounds at max_reg 1. Both trailing sites disappear.
+    let only_nullary = prepare_helpers::prepare_vcall_pics(&sites, 1);
+    assert_eq!(only_nullary.len(), 1);
+    assert_eq!(only_nullary[0].arg, VCALL_ARG_NONE);
     assert!(prepare_helpers::prepare_vcall_pics(&sites[2..], 5).is_empty());
     assert!(prepare_helpers::prepare_vcall_pics(&sites[1..], 1).is_empty());
     let mut reordered = sites;
@@ -683,6 +686,12 @@ fn vcall_leaf_emits_inline_pic_op_for_zero_and_one_arg_sites() {
     assert_eq!(mixed[0].arg, VCALL_ARG_INELIGIBLE);
     assert_eq!(mixed[1].arg, 1);
     assert_eq!(mixed[2].arg, VCALL_ARG_NONE);
+    reordered.swap(0, 1);
+    let gap = prepare_helpers::prepare_vcall_pics(&reordered, 5);
+    assert_eq!(gap.len(), 3);
+    assert_eq!(gap[0].arg, 1);
+    assert_eq!(gap[1].arg, VCALL_ARG_INELIGIBLE);
+    assert_eq!(gap[2].arg, VCALL_ARG_NONE);
     assert!(matches!(
         prog.code[0],
         BcOp::VCall {
