@@ -435,6 +435,17 @@ public static partial class AsyncSemantics {
     internal static BoundLambda _hoistCallToAsyncLambda(TypeChecker tc, BoundExpr boundInner,
                                                         Span sp, TypeEnv env, StmtBuf prelude) {
         CapBuf caps = new CapBuf();
+        // Named arguments or compound call lowerings may wrap the call in BoundSeqExpr:
+        // move its prelude statements into the caller prelude so arguments evaluate eagerly in source order.
+        while (boundInner is BoundSeqExpr) {
+            BoundSeqExpr seq = boundInner as BoundSeqExpr;
+            int pi = 0;
+            while (pi < seq.PreludeCount) {
+                prelude.Add(seq.Prelude[pi]);
+                pi = pi + 1;
+            }
+            boundInner = seq.Value;
+        }
         BoundExpr inner = boundInner;
         while (inner is BoundConvert) { inner = (inner as BoundConvert).E; }
         bool isAsyncCall = false;
@@ -480,6 +491,15 @@ public static partial class AsyncSemantics {
     private static BoundExpr _hoistOneVal(TypeChecker tc, BoundExpr val, Span sp, TypeEnv env,
                                           StmtBuf prelude, CapBuf caps) {
         if (val == null) { return null; }
+        if (val is BoundRefArg) {
+            tc._diags.Error(DiagnosticCodes.RefArgNotAddressable,
+                "`ref` argument cannot be passed to an `async` or `scope.Spawn` call", val.Span);
+            return val;
+        }
+        if ((val is BoundLitInt) || (val is BoundLitChar) || (val is BoundLitFloat)
+            || (val is BoundLitStr) || (val is BoundLitBool) || (val is BoundLitNull)) {
+            return val;
+        }
         Z42Type vt = val.Type();
         if (MustDisposeCheck.IsMustDispose(env.Symbols, vt)) {
             MustDisposeCheck.CheckDisallowedSlot(tc._diags, env.Symbols, vt, "spawned task argument", Z42Type.DiagName(vt), val.Span);

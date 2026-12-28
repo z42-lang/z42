@@ -17,10 +17,10 @@ using Z42.IR;
 public sealed class IrLicm {
 
     public static void Run(IrFunction f, int optSet, PureTable pureTable) {
-        IrLicm.RunWith(new IrAnalysisManager(f), optSet, pureTable);
+        IrLicm.RunWith(new IrAnalysisManager(f), optSet, pureTable, null);
     }
 
-    internal static void RunWith(IrAnalysisManager analysis, int optSet, PureTable pureTable) {
+    internal static void RunWith(IrAnalysisManager analysis, int optSet, PureTable pureTable, NoSuspendTable noSuspend) {
         IrFunction f = analysis.Function;
         LoopCfg cfg = analysis.Graph();
         if (cfg == null) { return; }   // <2 块 / 有异常表 → 跳过
@@ -35,7 +35,7 @@ public sealed class IrLicm {
                 bool[] inLoop = IrLoopUtil.LoopBody(cfg, h);
                 int ph = IrLoopUtil.CleanPreheader(f, cfg, h, inLoop);
                 if (ph >= 0) {
-                    bool hasSuspend = IrSuspendLiveness.LoopHasSuspend(f, inLoop, null, pureTable);
+                    bool hasSuspend = IrSuspendLiveness.LoopHasSuspend(f, inLoop, noSuspend, pureTable);
                     if (defsGlobal == null) { defsGlobal = analysis.Defs(); }
                     IrLicm._hoistInvariants(f, analysis.DominatorOrder(), inLoop, ph, h, cfg, optSet, pureTable, defsGlobal, hasSuspend);
                     if (!hasSuspend && Opt.Has(optSet, Opt.Licm) && IrInduction.Reduce(analysis, ph, h)) {

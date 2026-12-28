@@ -80,6 +80,18 @@ public static partial class MaySuspendInfer {
 
         public bool Check(Stmt body) { return this._s(body); }
 
+        internal void SeedOuterParams(Param[] outerParams, int outerParamCount) {
+            if (outerParams == null) { return; }
+            int i = 0;
+            while (i < outerParamCount) {
+                Param p = outerParams[i];
+                if (p != null && p.Type != null) {
+                    this._pushLocal(p.Name, this._sv.ResolveType(p.Type));
+                }
+                i = i + 1;
+            }
+        }
+
         private void _pushLocal(string name, Z42Type t) {
             if (name == "" || t == null) { return; }
             if (this._localCount >= this._localNames.Length) {
@@ -345,10 +357,15 @@ public static partial class MaySuspendInfer {
         }
         public bool VisitForeachStmt(ForeachStmt n, MaySuspendUnit d) {
             if (this._e(n.Iter)) { return true; }
-            if (MaySuspendInfer._definiteAsyncIterate(this._sv, this._inferExprType(n.Iter))) { return true; }
+            Z42Type iterT = this._inferExprType(n.Iter);
+            if (MaySuspendInfer._definiteAsyncIterate(this._sv, iterT)) { return true; }
             int savedLocals = this._localCount;
             if (!MaySuspendInfer._isVarTypeExpr(n.Type)) {
                 this._pushLocal(n.Name, this._sv.ResolveType(n.Type));
+            } else if (iterT is Z42ArrayType) {
+                this._pushLocal(n.Name, (iterT as Z42ArrayType).Elem);
+            } else if (iterT != null && iterT.CanonName() == "string") {
+                this._pushLocal(n.Name, Z42ClassType.Builtin("char"));
             }
             bool hit = this._s(n.Body);
             this._localCount = savedLocals;
@@ -384,7 +401,14 @@ public static partial class MaySuspendInfer {
             if (this._s(n.TryBody)) { return true; }
             int i = 0;
             while (i < n.CatchCount) {
-                if (this._s(n.Catches[i].Body)) { return true; }
+                CatchClause cc = n.Catches[i];
+                int savedLocals = this._localCount;
+                if (cc.HasVar && cc.HasType && cc.ExType != null) {
+                    this._pushLocal(cc.VarName, this._sv.ResolveType(cc.ExType));
+                }
+                bool hit = this._s(cc.Body);
+                this._localCount = savedLocals;
+                if (hit) { return true; }
                 i = i + 1;
             }
             return n.HasFinally ? this._s(n.Finally) : false;
