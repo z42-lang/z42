@@ -87,7 +87,9 @@ fn build_registry(
     module: &mut Module, regions: &super::embedded_unions::Regions,
     imports: Option<&crate::metadata::private_imports::PrivateImports>,
 ) {
-    let order = topo_sort_classes(module);
+    let class_by_name: FxHashMap<&str, &crate::zpkg::ClassDesc> =
+        module.classes.iter().map(|c| (c.name.as_str(), c)).collect();
+    let order = topo_sort_classes(module, &class_by_name);
     let mut registry: FxHashMap<String, Arc<TypeDesc>> = FxHashMap::default();
     // introduce-method-token: assign TypeId in topo order so that
     // each TypeDesc has a stable id. VCallIc / FieldIc compare receiver TypeId
@@ -100,17 +102,16 @@ fn build_registry(
     // dispatch into each other. See `tokens::alloc_type_id_block`.
     let mut next_type_id: u32 = crate::object::tokens::alloc_type_id_block(order.len() as u32);
 
-    let class_by_name: FxHashMap<&str, &crate::zpkg::ClassDesc> =
-        module.classes.iter().map(|c| (c.name.as_str(), c)).collect();
     let members = functions_by_owner(module);
     let no_members: Vec<usize> = Vec::new();
     let members_of = |owner: &str| members.get(owner).unwrap_or(&no_members);
 
-    for class_name in &order {
-        let desc = match class_by_name.get(class_name.as_str()) {
+    for name in order {
+        let desc = match class_by_name.get(name) {
             Some(d) => *d,
             None    => continue,
         };
+        let class_name = &desc.name;
 
         if class_name.starts_with(super::embedded_unions::IMPORTED_LAYOUT) { continue; }
         check_struct_field_table_coverage(class_name, desc);
@@ -486,29 +487,31 @@ fn check_struct_field_table_coverage(
     );
 }
 
-/// Return class names in topological order (base before derived).
-fn topo_sort_classes(module: &Module) -> Vec<String> {
-    let base_of: rustc_hash::FxHashMap<&str, Option<&str>> = module.classes.iter()
-        .map(|c| (c.name.as_str(), c.base_class.as_deref()))
-        .collect();
-    let mut visited: rustc_hash::FxHashSet<&str> = rustc_hash::FxHashSet::default();
-    let mut order: Vec<String> = Vec::new();
-
-    fn visit<'m>(
-        name: &'m str,
-        base_of: &rustc_hash::FxHashMap<&'m str, Option<&'m str>>,
-        visited: &mut rustc_hash::FxHashSet<&'m str>,
-        order: &mut Vec<String>,
-    ) {
-        if !visited.insert(name) { return; }
-        if let Some(Some(base)) = base_of.get(name) {
-            visit(base, base_of, visited, order);
+/// Preserve declaration order between independent chains. External bases still
+/// participate in the TypeId reservation, but are skipped when building descriptors.
+fn topo_sort_classes<'m>(
+    module: &'m Module,
+    class_by_name: &FxHashMap<&str, &'m crate::zpkg::ClassDesc>,
+) -> Vec<&'m str> {
+    let mut visited = rustc_hash::FxHashSet::default();
+    let mut order = Vec::with_capacity(module.classes.len());
+    for class in &module.classes {
+        let start = order.len();
+        let mut name = class.name.as_str();
+        while visited.insert(name) {
+            order.push(name);
+            let Some(base) = class_by_name.get(name).and_then(|c| c.base_class.as_deref()) else {
+                break;
+            };
+            name = base;
         }
-        order.push(name.to_string());
-    }
-
-    for cls in &module.classes {
-        visit(&cls.name, &base_of, &mut visited, &mut order);
+        // Single inheritance makes each new DFS path linear. Reverse only that
+        // suffix to emit bases first without recursion or an auxiliary stack.
+        order[start..].reverse();
     }
     order
 }
+
+#[cfg(test)]
+#[path = "registry_tests.rs"]
+mod tests;
