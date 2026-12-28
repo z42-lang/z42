@@ -19,7 +19,9 @@ public sealed class AssemblyLoadContext : IDisposable {
     [Native("__lctx_create_collectible")]
     public static extern AssemblyLoadContext CreateCollectible(string name);
 
-    /// 创建按可达性回收的上下文。major GC 在上下文、程序集、类型、成员和实例
+    /// 创建按外部可达性回收的上下文。
+    ///
+    /// major GC 在上下文、程序集、类型、成员和实例
     /// 均不再从外部可达时回收它。仅保留 ID 或私有静态字段中的循环引用不会延长生命周期。
     /// 仍可显式 Unload。不支持长期订阅，依赖策略请通过 LoadResolved 传入。
     [Native("__lctx_create_automatic")]
