@@ -87,7 +87,7 @@ pub(crate) fn fs_error(e: std::io::Error, path: &str, role: PathRole) -> Builtin
 pub(crate) fn vfs_error(fs: &dyn Vfs, e: std::io::Error, path: &str, role: PathRole) -> BuiltinError {
     match e.kind() {
         ErrorKind::NotFound => {
-            if role == PathRole::File && parent_exists(fs, path) {
+            if role == PathRole::File && fs.parent_exists(path) {
                 BuiltinError::FileNotFound(format!("Could not find file '{path}'."))
             } else {
                 BuiltinError::DirectoryNotFound(format!("Could not find a part of the path '{path}'."))
@@ -108,20 +108,6 @@ fn denied(path: &str) -> BuiltinError {
     BuiltinError::UnauthorizedAccess(format!("Access to the path '{path}' is denied."))
 }
 
-
-/// Whether `path`'s directory exists — a missing file in an existing directory is
-/// `FileNotFound`, a missing directory `DirectoryNotFound` (.NET's distinction). A virtual
-/// file system (no [`Vfs::local_path`]) has no real directories: always "exists" there.
-fn parent_exists(fs: &dyn Vfs, path: &str) -> bool {
-    match fs.local_path(path) {
-        None => true,
-        Some(local) => match local.parent() {
-            None => true,
-            Some(p) if p.as_os_str().is_empty() => true,
-            Some(p) => p.is_dir(),
-        },
-    }
-}
 
 /// .NET rejects an empty path before touching the OS.
 fn check_path(path: &str, param: &str) -> Result<(), BuiltinError> {

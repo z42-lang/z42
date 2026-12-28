@@ -33,6 +33,14 @@ impl Store {
         self.files.keys().chain(self.directories.iter().flatten())
     }
 
+    fn parent_exists(&self, key: &str) -> bool {
+        let Some(dirs) = &self.directories else { return true };
+        let Some(end) = key.rfind('/') else { return true };
+        let parent = &key[..=end];
+        parent == "/" || dirs.contains(parent)
+            || self.files.keys().any(|p| descendant(p, parent).is_some())
+    }
+
     fn check_file(&self, key: &str) -> Result<()> {
         if let Some(dirs) = &self.directories {
             let prefix = directory_prefix(key);
@@ -223,8 +231,20 @@ impl Vfs for MemoryFs {
             .collect())
     }
     /// No fsync in memory — a plain write is already all-or-nothing under the map lock.
+    fn parent_exists(&self, path: &str) -> bool {
+        self.store.read().parent_exists(&file_key(path))
+    }
     fn write_atomic(&self, path: &str, bytes: &[u8]) -> Result<()> {
-        self.write(path, bytes)
+        // Keep the directory check and replacement under one lock. Host mounts
+        // via ordinary write may still introduce implicit directory prefixes.
+        let key = file_key(path);
+        let mut store = self.store.write();
+        store.check_file(&key)?;
+        if !store.parent_exists(&key) {
+            return Err(not_mounted(path));
+        }
+        store.files.insert(key.into_owned(), bytes.to_vec());
+        Ok(())
     }
 }
 

@@ -243,9 +243,28 @@ fn a_collection_completes_while_a_thread_is_blocked_in_a_file_read() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// On a virtual file system a missing file is `FileNotFoundException` whatever its
-/// "directory" (no real directories there — `Vfs::local_path` is `None`); on disk a
-/// missing directory is `DirectoryNotFoundException` (the test above).
+#[test]
+fn web_fs_distinguishes_missing_parent_and_missing_file() {
+    use crate::pal::fs::{MemoryFs, Vfs};
+    let fs = std::sync::Arc::new(MemoryFs::with_directories());
+    let c = VmContext::with_vfs(fs.clone());
+    let path = "/data/file.bin";
+    let read_error = || fail(&c, "__file_read_bytes", &[str_v(path)]);
+    assert!(matches!(read_error(), BuiltinError::DirectoryNotFound(_)));
+    assert!(matches!(fail(&c, "__file_write_bytes_atomic", &[str_v(path), c.heap().alloc_bytes(vec![1])]),
+        BuiltinError::DirectoryNotFound(_)));
+    assert!(!fs.exists(path));
+    fs.create_dir_all("/data").unwrap();
+    assert!(matches!(read_error(), BuiltinError::FileNotFound(_)));
+    fs.write_atomic(path, b"new").unwrap();
+    assert_eq!(fs.read(path).unwrap(), b"new");
+    fs.mount("assets/a", vec![]);
+    fs.write_atomic("assets/b", b"mounted sibling").unwrap();
+    fs.write_atomic("relative", b"root").unwrap();
+    fs.write_atomic("/absolute", b"root").unwrap();
+}
+
+/// Mount-only stores preserve the original flat namespace.
 #[test]
 fn memory_fs_missing_file_is_file_not_found() {
     let c = VmContext::with_vfs(std::sync::Arc::new(crate::pal::fs::MemoryFs::new()));
