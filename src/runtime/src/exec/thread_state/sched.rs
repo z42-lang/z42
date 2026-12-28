@@ -1,11 +1,43 @@
 //! Per-thread cooperative scheduler, cancellation, and ambient task-local state.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use parking_lot::Mutex;
 
 use crate::object::Value;
-use super::{is_constructor_fn_name, NoSuspendGuard, OwnerCell, ThreadExecState};
+use super::{NoSuspendGuard, OwnerCell, ThreadExecState};
+
+thread_local! {
+    /// Active scheduler driver `ThreadExecState` on this OS thread (non-null only while
+    /// `scheduler_driver_depth > 0`), enabling `MonitorWaker::wake` to hand woken tasks directly
+    /// to lock-free `local_runnext` without plumbing `ThreadExecState` down into the `object` layer.
+    static CURRENT_SCHED_EXEC: Cell<*const ThreadExecState> = const { Cell::new(std::ptr::null()) };
+}
+
+#[inline]
+pub(crate) fn with_current_sched_exec<R>(f: impl FnOnce(Option<&ThreadExecState>) -> R) -> R {
+    CURRENT_SCHED_EXEC.with(|cell| {
+        let ptr = cell.get();
+        if ptr.is_null() {
+            f(None)
+        } else {
+            // SAFETY: set only while `scheduler_driver_depth > 0` on this exact OS thread, and
+            // cleared on `exit_scheduler_driver` (depth -> 0) and `ThreadExecState::drop`.
+            f(Some(unsafe { &*ptr }))
+        }
+    })
+}
+
+#[inline]
+pub(super) fn clear_current_sched_exec_if_matches(exec: &ThreadExecState) {
+    let target = exec as *const ThreadExecState;
+    let _ = CURRENT_SCHED_EXEC.try_with(|cell| {
+        if cell.get() == target {
+            cell.set(std::ptr::null());
+        }
+    });
+}
 
 /// Per-thread cooperative scheduler, cancellation, and ambient task-local state.
 pub(super) struct TaskSchedState {
@@ -172,12 +204,16 @@ impl ThreadExecState {
 
     #[inline]
     pub(crate) fn enter_scheduler_driver(&self) {
-        self.sched.scheduler_driver_depth.fetch_add(1, Ordering::Relaxed);
+        if self.sched.scheduler_driver_depth.fetch_add(1, Ordering::Relaxed) == 0 {
+            CURRENT_SCHED_EXEC.with(|cell| cell.set(self as *const ThreadExecState));
+        }
     }
 
     #[inline]
     pub(crate) fn exit_scheduler_driver(&self) {
-        self.sched.scheduler_driver_depth.fetch_sub(1, Ordering::Relaxed);
+        if self.sched.scheduler_driver_depth.fetch_sub(1, Ordering::Relaxed) == 1 {
+            clear_current_sched_exec_if_matches(self);
+        }
     }
 
     #[inline]
@@ -246,8 +282,7 @@ impl ThreadExecState {
         self.call_stack.with_frames(|frames| {
             frames.iter().any(|frame| {
                 // SAFETY: `frame.func` is live for the active frame's lifetime on this owner thread.
-                unsafe { frame.func.as_ref() }
-                    .is_some_and(|f| f.custom_attributes().iter().any(|a| a.type_name == "$NoSuspend"))
+                unsafe { frame.func.as_ref() }.is_some_and(|f| f.is_no_suspend())
             })
         })
     }
@@ -264,10 +299,7 @@ impl ThreadExecState {
         !self.call_stack.with_frames(|frames| {
             frames.iter().any(|frame| {
                 // SAFETY: `frame.func` is live for the active frame's lifetime on this owner thread.
-                unsafe { frame.func.as_ref() }.is_some_and(|f| {
-                    is_constructor_fn_name(&f.name)
-                        || f.custom_attributes().iter().any(|a| a.type_name == "$NoSuspend")
-                })
+                unsafe { frame.func.as_ref() }.is_some_and(|f| f.blocks_async_suspend())
             })
         })
     }

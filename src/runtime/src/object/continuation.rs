@@ -296,6 +296,7 @@ pub fn continuation_type_desc() -> Arc<TypeDesc> {
 
 /// Allocate a managed `Continuation` object on `heap`, rooting intermediate
 /// allocations (`ArrayValue`) across the object header allocation.
+#[cfg(test)]
 pub fn alloc_continuation(heap: &Heap, meta: Arc<ContinuationInfo>, live_values: &[Value]) -> Value {
     if live_values.is_empty() {
         return heap.alloc_native_object_with_slots(

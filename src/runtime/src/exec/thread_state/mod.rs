@@ -6,7 +6,9 @@ mod reg_slab;
 mod sched;
 
 use std::cell::UnsafeCell;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+#[cfg(debug_assertions)]
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 use std::sync::Arc;
 
 use crate::object::Value;
@@ -14,6 +16,7 @@ use arenas::FrameArenas;
 use frames_async::AsyncSuspendState;
 use reg_slab::RegSlabState;
 use sched::TaskSchedState;
+pub(crate) use sched::with_current_sched_exec;
 
 #[repr(C)]
 struct JitHead {
@@ -324,19 +327,11 @@ impl Drop for ScopedRoot<'_> {
     }
 }
 
-fn is_constructor_fn_name(name: &str) -> bool {
-    let Some(dot) = crate::zpkg::index::type_names::last_top_dot(name) else {
-        return false;
-    };
-    let owner = &name[..dot];
-    let member = &name[dot + 1..];
-    let member_base = member.split_once('$').map_or(member, |(base, _)| base);
-    let member_base = member_base
-        .split_once('<')
-        .map_or(member_base, |(base, _)| base);
-    !member_base.is_empty() && member_base == crate::zpkg::index::type_names::simple(owner)
+impl Drop for ThreadExecState {
+    fn drop(&mut self) {
+        sched::clear_current_sched_exec_if_matches(self);
+    }
 }
-
 
 #[cfg(test)]
 mod thread_state_tests;

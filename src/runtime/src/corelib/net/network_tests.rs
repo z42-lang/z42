@@ -519,8 +519,7 @@ fn task_runtime_wait_io_wakes_on_readiness_close_and_timeout() {
     let reg = reactor.register(tcp_listener_handle(&listener)).unwrap();
 
     assert_eq!(rt.wait_io(&ctx, &module, &reg, Interest::READABLE, 0).unwrap(), 1);
-    let (parked_cont, _) = ctx.exec().take_async_cont().expect("should have parked WaitSlot");
-    let slot_id = crate::object::continuation_meta(&parked_cont).unwrap().wait_slot_id;
+    let (slot_id, _) = ctx.exec().take_async_suspend().expect("should have parked WaitSlot");
     assert!(slot_id != 0);
 
     let _client = TcpStream::connect(addr).unwrap();
@@ -534,8 +533,7 @@ fn task_runtime_wait_io_wakes_on_readiness_close_and_timeout() {
 
     // 2. Per-operation socket timeout returns -1 (not ambient TimeoutException).
     assert_eq!(rt.wait_io(&ctx, &module, &reg, Interest::READABLE, 25).unwrap(), 1);
-    let (parked_to, _) = ctx.exec().take_async_cont().expect("should have parked timed WaitSlot");
-    let to_slot = crate::object::continuation_meta(&parked_to).unwrap().wait_slot_id;
+    let (to_slot, _) = ctx.exec().take_async_suspend().expect("should have parked timed WaitSlot");
     assert!(wait_until(|| {
         rt.poll_timers();
         matches!(
@@ -546,8 +544,7 @@ fn task_runtime_wait_io_wakes_on_readiness_close_and_timeout() {
 
     // 3. Handle close while waiting returns 0 immediately.
     assert_eq!(rt.wait_io(&ctx, &module, &reg, Interest::READABLE, 0).unwrap(), 1);
-    let (parked_cl, _) = ctx.exec().take_async_cont().expect("should have parked close WaitSlot");
-    let cl_slot = crate::object::continuation_meta(&parked_cl).unwrap().wait_slot_id;
+    let (cl_slot, _) = ctx.exec().take_async_suspend().expect("should have parked close WaitSlot");
     reg.close();
     assert!(matches!(
         rt.resolve_wait_slot_input_for_test(&ctx, &module, cl_slot),

@@ -173,6 +173,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         self.layout.vm_async_pending_offset,
                     );
                     let slow_blk = self.builder.create_block();
+                    self.builder.set_cold_block(slow_blk);
                     let fast_blk = self.builder.create_block();
                     let done_blk = self.builder.create_block();
                     self.builder

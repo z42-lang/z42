@@ -7,8 +7,11 @@ use crate::vm::VmContext;
 #[cold]
 pub(crate) fn discard_suspension(ctx: &VmContext) {
     #[cfg(feature = "interp")]
-    if let Some((head, _)) = ctx.exec().take_async_cont() {
-        crate::tasks::abandon_wait(ctx, head);
+    if let Some((slot, cont)) = ctx.exec().take_async_suspend() {
+        crate::tasks::abandon_wait_slot(ctx, slot);
+        if let Some((head, _)) = cont {
+            crate::tasks::abandon_wait(ctx, head);
+        }
     }
     #[cfg(not(feature = "interp"))]
     let _ = ctx;

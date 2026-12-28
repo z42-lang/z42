@@ -16,9 +16,11 @@ struct SlotMonitorWaker {
 
 impl MonitorWaker for SlotMonitorWaker {
     fn wake(&self) -> bool {
-        self.rt
-            .upgrade()
-            .is_some_and(|rt| rt.win_wait_slot(self.slot_id, WAIT_READY, 0))
+        self.rt.upgrade().is_some_and(|rt| {
+            crate::exec::with_current_sched_exec(|caller| {
+                rt.win_wait_slot_from(caller, self.slot_id, WAIT_READY, 0)
+            })
+        })
     }
 }
 

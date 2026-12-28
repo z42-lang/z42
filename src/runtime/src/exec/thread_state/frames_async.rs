@@ -1,6 +1,6 @@
 //! Exception handoff, async continuation chains, GC root scanning, and call-stack frame operations.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use crate::object::{ObjRef, Value};
@@ -12,6 +12,9 @@ use super::{OwnerCell, ScopedRoot, ThreadExecState};
 pub(super) struct AsyncSuspendState {
     /// GC-rooted `(head, tail)` continuation chain while an async suspension unwinds.
     cont: OwnerCell<Option<(ObjRef, ObjRef)>>,
+    /// Pending `WaitSlot` ID carried alongside an unwinding async suspension (`0` = plain yield).
+    /// Stored directly on the thread state to avoid allocating a sentinel GC `Object` + `Arc` per park.
+    park_slot: AtomicU64,
     /// GC-rooted stack of `(parent_cont_head, split_frame_depth)` while resuming async frames.
     active_parents: OwnerCell<Vec<(Option<ObjRef>, usize)>>,
 }
@@ -20,6 +23,7 @@ impl AsyncSuspendState {
     pub(super) fn new() -> Self {
         Self {
             cont: OwnerCell::new(None),
+            park_slot: AtomicU64::new(0),
             active_parents: OwnerCell::new(Vec::new()),
         }
     }
@@ -115,17 +119,47 @@ impl ThreadExecState {
         self.jit_head.async_pending.load(Ordering::Relaxed) != 0
     }
 
+    /// Record a pending leaf async park/yield (`wait_slot_id == 0` for plain yield)
+    /// without allocating a sentinel GC `Object` or `Arc<ContinuationInfo>`.
     #[inline]
-    pub(crate) fn set_async_cont(&self, head: ObjRef, tail: ObjRef) {
-        self.async_state.cont.with_mut(|slot| *slot = Some((head, tail)));
+    pub(crate) fn set_async_park(&self, wait_slot_id: u64) {
+        self.async_state.cont.with_mut(|slot| *slot = None);
+        self.async_state.park_slot.store(wait_slot_id, Ordering::Relaxed);
         self.jit_head.async_pending.store(1, Ordering::Relaxed);
     }
 
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn set_async_cont(&self, head: ObjRef, tail: ObjRef) {
+        self.set_async_cont_with_slot(head, tail, 0);
+    }
+
+    #[inline]
+    pub(crate) fn set_async_cont_with_slot(&self, head: ObjRef, tail: ObjRef, wait_slot_id: u64) {
+        self.async_state.cont.with_mut(|slot| *slot = Some((head, tail)));
+        self.async_state.park_slot.store(wait_slot_id, Ordering::Relaxed);
+        self.jit_head.async_pending.store(1, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
     #[inline]
     pub(crate) fn take_async_cont(&self) -> Option<(ObjRef, ObjRef)> {
         let taken = self.async_state.cont.with_mut(Option::take);
+        self.async_state.park_slot.store(0, Ordering::Relaxed);
         self.jit_head.async_pending.store(0, Ordering::Relaxed);
         taken
+    }
+
+    /// Take a pending async suspension (`(wait_slot_id, Option<(head, tail)>)`).
+    /// Returns `None` iff no async suspension is pending.
+    #[inline]
+    pub(crate) fn take_async_suspend(&self) -> Option<(u64, Option<(ObjRef, ObjRef)>)> {
+        if self.jit_head.async_pending.swap(0, Ordering::Relaxed) == 0 {
+            return None;
+        }
+        let slot = self.async_state.park_slot.swap(0, Ordering::Relaxed);
+        let cont = self.async_state.cont.with_mut(Option::take);
+        Some((slot, cont))
     }
 
     #[inline]
