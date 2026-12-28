@@ -95,6 +95,14 @@ fn build_registry(
         module.classes.iter().map(|c| (c.name.as_str(), c)).collect();
     let order = topo_sort_classes(module, &class_by_name);
     let mut registry: FxHashMap<String, Arc<TypeDesc>> = FxHashMap::default();
+    // External bases only appear in order. Each validated imported layout
+    // contributes a region entry, so exclude those before sizing the live map.
+    let local_count = if regions.is_empty() {
+        class_by_name.len()
+    } else {
+        class_by_name.keys().filter(|name| !name.starts_with(super::embedded_unions::IMPORTED_LAYOUT)).count()
+    };
+    registry.reserve(local_count);
     // introduce-method-token: assign TypeId in topo order so that
     // each TypeDesc has a stable id. VCallIc / FieldIc compare receiver TypeId
     // via single u32 equality (no name hash).
@@ -501,6 +509,7 @@ fn topo_sort_classes<'m>(
     class_by_name: &FxHashMap<&str, &'m crate::zpkg::ClassDesc>,
 ) -> Vec<&'m str> {
     let mut visited = rustc_hash::FxHashSet::default();
+    visited.reserve(class_by_name.len());
     let mut order = Vec::with_capacity(module.classes.len());
     for class in &module.classes {
         let start = order.len();
