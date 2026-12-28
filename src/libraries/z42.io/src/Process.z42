@@ -152,11 +152,31 @@ public class Process {
                 timeoutMs, ownGroup);
             return ProcessResult.FromNative(prog, raw);
         }
-        object[] asyncRaw = Task.Blocking(() => ProcessNative.RunSync(
-            prog, args, envKeys, envVals, envRem, envClear, cwd,
-            stdinMode, stdinBytes, stdoutMode, stdoutPath, stderrMode, stderrPath,
-            timeoutMs, ownGroup));
-        return ProcessResult.FromNative(prog, asyncRaw);
+        if (stdinMode == Stdio.ModePipe && this._hasStdinBytes && stdinBytes != null) {
+            object[] asyncRaw = Task.Blocking(() => ProcessNative.RunSync(
+                prog, args, envKeys, envVals, envRem, envClear, cwd,
+                stdinMode, stdinBytes, stdoutMode, stdoutPath, stderrMode, stderrPath,
+                timeoutMs, ownGroup));
+            return ProcessResult.FromNative(prog, asyncRaw);
+        }
+        using var handle = this.Spawn();
+        return this._waitRunHandle(handle, prog, timeoutMs);
+    }
+
+    private ProcessResult _waitRunHandle(ProcessHandle handle, string prog, long timeoutMs) {
+        if (timeoutMs < 0) {
+            return handle.Wait();
+        }
+        using var cts = new CancellationSource(timeoutMs);
+        using var _bind = Cancellation.Bind(cts);
+        try {
+            return handle.Wait();
+        } catch (OperationCanceledException e) {
+            if (cts.IsCanceled) {
+                throw new ProcessTimeoutException(prog, timeoutMs);
+            }
+            throw e;
+        }
     }
 
     // ── 静态辅助 ─────────────────────────────────────────────

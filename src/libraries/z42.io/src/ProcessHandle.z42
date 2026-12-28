@@ -44,6 +44,9 @@ public class ProcessHandle : IDisposable {
         } catch (ProcessHandleInvalidException e) {
             Cancellation.ThrowIfRequested();
             throw e;
+        } catch (Exception e) {
+            try { ChildProcessNative.Close(slot); } catch (Exception) {}
+            throw e;
         }
         Cancellation.ThrowIfRequested();
         return ProcessResult.FromNative(prog, resRaw);

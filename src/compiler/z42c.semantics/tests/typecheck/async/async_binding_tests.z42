@@ -17,7 +17,12 @@ string _taskPrelude() {
         + "    public static Task __SpawnUnscoped(Std.Action body) { return null; }\n"
         + "    public static Task<T> __SpawnUnscoped<T>(Std.Func<T> body) { return null; }\n"
         + "}\n"
-        + "public sealed class Task<T> : Task { }\n";
+        + "public sealed class Task<T> : Task { }\n"
+        + "public class Mutex<T> {\n"
+        + "    public Mutex(T value) { }\n"
+        + "    public void WithLock(Std.Action<T> fn) { }\n"
+        + "    public bool TryWithLock(Std.Action<T> fn) { return true; }\n"
+        + "}\n";
 }
 
 string _firstWithTasks(string app) {
@@ -271,4 +276,12 @@ void test_ref_in_async_fork_rejected_and_may_suspend_infer_fixes() {
     string catchVarSuspend = "class MyEx { public void LogAsync() { Task.Yield(); } }\n"
         + "[NoSuspend] void Bad() { try { } catch (MyEx ex) { ex.LogAsync(); } }\n";
     Assert.True(_firstWithTasks(catchVarSuspend).StartsWith("E0515@"));
+
+    // 5. `Mutex<T>.WithLock` and `TryWithLock` enforce `[NoSuspend]` on their callbacks.
+    string withLockBad = "void Bad() { var m = new Mutex<int>(1); m.WithLock((int x) => { Task.Yield(); }); }\n";
+    Assert.True(_firstWithTasks(withLockBad).StartsWith("E0515@"));
+    string tryWithLockBad = "void Bad() { var m = new Mutex<int>(1); m.TryWithLock((int x) => { Task.Yield(); }); }\n";
+    Assert.True(_firstWithTasks(tryWithLockBad).StartsWith("E0515@"));
+    string withLockGood = "void Good() { var m = new Mutex<int>(1); m.WithLock((int x) => { int y = x + 1; }); }\n";
+    Assert.Equal("", _firstWithTasks(withLockGood));
 }

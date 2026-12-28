@@ -878,6 +878,12 @@ impl TaskRuntime {
             return Ok(false);
         }
 
+        if ctx.exec().has_no_suspend_frame() {
+            return Err(BuiltinError::InvalidOperation(
+                "[NoSuspend] function cannot suspend asynchronously.".into(),
+            ));
+        }
+
         let slot_id = self.alloc_id_for(ctx.exec());
         let (waiter_tid, cancel_nid, ambient_dl) = self.wait_context(ctx.exec());
         let waker: Arc<dyn MonitorWaker> = Arc::new(SlotMonitorWaker {
