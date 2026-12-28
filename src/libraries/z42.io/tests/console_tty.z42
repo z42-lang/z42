@@ -1,8 +1,4 @@
-// requires-caps: tty
-// extend-z42-io-script-helpers (2026-05-16)：IsTerminal smoke test。
-//
-// 在 test runner 下 stdout/stderr 被 capture，IsTerminal() 应返回 false；
-// 但具体值依赖 runner 实现，我们只验证：调用不抛 + 返回 bool + 多次一致。
+// 查询本身不要求终端。Web 没有终端，其他宿主的返回值取决于输出重定向。
 namespace Z42IoConsoleTtyTests;
 
 using Std.IO;
@@ -11,13 +7,15 @@ using Std.Harness;
 [Test]
 void test_console_is_terminal_does_not_throw() {
     bool t = Console.IsTerminal();
-    Assert.True(t || !t);  // 任一返回值都算通过
+    if (Platform.IsWasm()) { Assert.False(t); }
+    Assert.Equal(t, Console.IsTerminal());
 }
 
 [Test]
 void test_console_error_is_terminal_does_not_throw() {
     bool t = ConsoleError.IsTerminal();
-    Assert.True(t || !t);
+    if (Platform.IsWasm()) { Assert.False(t); }
+    Assert.Equal(t, ConsoleError.IsTerminal());
 }
 
 [Test]
