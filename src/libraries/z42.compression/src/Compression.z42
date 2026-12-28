@@ -14,7 +14,6 @@
 //! - **LZ4 没有等级**：`Compress(data, level)` 的 `level` 被忽略（无 LZ4-HC）。
 //! - **编码流没有中途 flush**：`Flush()` 是空操作，只有 `Close()` 能把待压数据推出去。
 //! - **包装流不可定位**：`CanSeek()` 恒 `false`。
-//! - **wasm32 上没有 Zstd**：其余五种算法可用。
 //! - **没有 xz / LZMA**，没有 Zstd 预置字典。
 //! - **tar 只支持普通文件**：`Tar.Read` 碰到目录 / 符号链接 / 硬链接 / 设备条目即抛
 //!   `ArchiveException`（`Tar.ExtractStream` 额外接受目录条目）；稀疏文件不支持。pax / GNU

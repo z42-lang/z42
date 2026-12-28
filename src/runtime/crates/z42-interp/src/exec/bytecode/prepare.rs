@@ -320,169 +320,28 @@ impl Program {
                             }
                         }
                     }
-                    // Fuse 2-arg CallFastSlot-eligible `Call` with trailing `Convert` and/or
-                    // integer `Add` when intermediate temps are single-def, single-use, unpinned.
-                    if let IrInsn::Call { dst: call_dst, site } = *insn {
-                        if call_dst < ir.max_reg
-                            && !analysis.pinned[call_dst as usize]
-                            && analysis.defs[call_dst as usize] == 1
-                            && analysis.uses[call_dst as usize] == 1
-                        {
-                            if let (Ok(call_dst_u16), Ok(site_u16)) =
-                                (u16::try_from(call_dst), u16::try_from(site))
-                            {
-                                let eligible = call_sites.get(site as usize).is_some_and(|cs| {
-                                    super::prepare_helpers::packed_call_operands(cs, ir.max_reg).is_some()
-                                });
-                                if eligible {
-                                    // Pattern A: `call_dst = Call; cv_dst = Convert(call_dst, to_tag)`
-                                    // optionally followed by `add_dst = Add(acc, cv_dst)`.
-                                    if let IrInsn::Convert {
-                                        dst: cv_dst,
-                                        src,
-                                        to_tag,
-                                    } = body[ii + 1]
-                                    {
-                                        if src == call_dst
-                                            && cv_dst < ir.max_reg
-                                            && matches!(
-                                                types.get(call_dst as usize),
-                                                Some(IrType::Unknown)
-                                            )
-                                            && is_fast_convert_prim_tag(to_tag)
-                                        {
-                                            if let Ok(cv_dst_u16) = u16::try_from(cv_dst) {
-                                                let mut add_pair: Option<(u16, u16)> = None;
-                                                if ii + 2 < body_end
-                                                    && matches!(to_tag, type_tag::I32 | type_tag::I64)
-                                                    && !analysis.pinned[cv_dst as usize]
-                                                    && analysis.defs[cv_dst as usize] == 1
-                                                    && analysis.uses[cv_dst as usize] == 1
-                                                {
-                                                    if let IrInsn::Add { dst: d, a, b } =
-                                                        body[ii + 2]
-                                                    {
-                                                        if d < ir.max_reg
-                                                            && is_int_reg(types, d)
-                                                            && is_int_reg(types, a)
-                                                            && is_int_reg(types, b)
-                                                            && !reg_is_u64(types, a)
-                                                            && !reg_is_u64(types, b)
-                                                        {
-                                                            let acc = if a == cv_dst && b != cv_dst
-                                                            {
-                                                                Some(b)
-                                                            } else if b == cv_dst && a != cv_dst {
-                                                                Some(a)
-                                                            } else {
-                                                                None
-                                                            };
-                                                            if let Some(acc) = acc {
-                                                                if acc != call_dst {
-                                                                    if let (Ok(acc_u16), Ok(d_u16)) =
-                                                                        (u16::try_from(acc), u16::try_from(d))
-                                                                    {
-                                                                        add_pair = Some((acc_u16, d_u16));
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                                elidable_slot.fill(None);
-                                                block_consts[call_dst as usize] = None;
-                                                block_consts[cv_dst as usize] = None;
-                                                let (op_dst, tail_flags, tail_dst, advance) =
-                                                    if let Some((acc_u16, d_u16)) = add_pair {
-                                                        block_consts[usize::from(d_u16)] = None;
-                                                        let wrap = if reg_is_i32(types, u32::from(d_u16)) {
-                                                            CALL_FAST_WRAP_I32
-                                                        } else {
-                                                            0
-                                                        };
-                                                        (
-                                                            acc_u16,
-                                                            CALL_FAST_HAS_ADD | wrap | to_tag,
-                                                            d_u16,
-                                                            3,
-                                                        )
-                                                    } else {
-                                                        (call_dst_u16, to_tag, cv_dst_u16, 2)
-                                                    };
-                                                fused_call_tails.push((
-                                                    site as usize,
-                                                    tail_flags,
-                                                    tail_dst,
-                                                ));
-                                                push_op!(
-                                                    BcOp::Call {
-                                                        dst: op_dst,
-                                                        site: site_u16,
-                                                        block: b_u16,
-                                                        ii: ii as u16,
-                                                    },
-                                                    (b_u16, ii as u16)
-                                                );
-                                                ii += advance;
-                                                continue;
-                                            }
-                                        }
-                                    }
-                                    // Pattern B: `call_dst = Call; add_dst = Add(acc, call_dst)`.
-                                    if let IrInsn::Add { dst: d, a, b } = body[ii + 1] {
-                                        let acc = if a == call_dst && b != call_dst {
-                                            Some(b)
-                                        } else if b == call_dst && a != call_dst {
-                                            Some(a)
-                                        } else {
-                                            None
-                                        };
-                                        if let Some(acc) = acc {
-                                            let call_dst_ok = is_int_reg(types, call_dst)
-                                                || matches!(
-                                                    types.get(call_dst as usize),
-                                                    Some(IrType::Unknown)
-                                                );
-                                            if d < ir.max_reg
-                                                && call_dst_ok
-                                                && is_int_reg(types, d)
-                                                && is_int_reg(types, acc)
-                                                && !reg_is_u64(types, a)
-                                                && !reg_is_u64(types, b)
-                                            {
-                                                if let (Ok(acc_u16), Ok(d_u16)) =
-                                                    (u16::try_from(acc), u16::try_from(d))
-                                                {
-                                                    let wrap = if reg_is_i32(types, d) {
-                                                        CALL_FAST_WRAP_I32
-                                                    } else {
-                                                        0
-                                                    };
-                                                    elidable_slot.fill(None);
-                                                    block_consts[call_dst as usize] = None;
-                                                    block_consts[d as usize] = None;
-                                                    fused_call_tails.push((
-                                                        site as usize,
-                                                        CALL_FAST_HAS_ADD | wrap,
-                                                        d_u16,
-                                                    ));
-                                                    push_op!(
-                                                        BcOp::Call {
-                                                            dst: acc_u16,
-                                                            site: site_u16,
-                                                            block: b_u16,
-                                                            ii: ii as u16,
-                                                        },
-                                                        (b_u16, ii as u16)
-                                                    );
-                                                    ii += 2;
-                                                    continue;
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                    if let IrInsn::Call { dst, site } = *insn {
+                        if let Some(tail) = super::call_tail::match_call_tail(
+                            dst, site, &body[ii + 1..body_end], call_sites, types, &analysis,
+                        ) {
+                            elidable_slot.fill(None);
+                            block_consts[dst as usize] = None;
+                            block_consts[usize::from(tail.result)] = None;
+                            if let Some(tmp) = tail.intermediate {
+                                block_consts[usize::from(tmp)] = None;
                             }
+                            fused_call_tails.push((site as usize, tail.flags, tail.result));
+                            push_op!(
+                                BcOp::Call {
+                                    dst: tail.operand,
+                                    site: tail.site,
+                                    block: b_u16,
+                                    ii: ii as u16,
+                                },
+                                (b_u16, ii as u16)
+                            );
+                            ii += 2 + usize::from(tail.intermediate.is_some());
+                            continue;
                         }
                     }
                 }

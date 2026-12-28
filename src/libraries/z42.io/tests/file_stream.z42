@@ -1,6 +1,5 @@
-// requires-caps: fs
 // add-z42-io-filestream (2026-05-24): FileStream behaviour —
-// open/read/write/append/seek/close round-trips against the real FS.
+// open/read/write/append/seek/close round-trips against the VM file system.
 //
 // Every test creates its own temp file via `File.CreateTempFile` and
 // deletes it at the end. No shared state; tests are safe in parallel.

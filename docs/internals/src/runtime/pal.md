@@ -96,7 +96,7 @@ feature 裁剪和测试代码维持各自原有规则。
 
 ### `pal/fs/` — 文件系统
 
-`pal::fs` 是唯一消费入口，统一导出 `Vfs`、`LocalFs`、`MemoryFs` 及文件系统 OS 操作。接口与实现同目录，local/memory 实现模块私有；调用方不依赖实现文件路径。
+`pal::fs` 是唯一消费入口，统一导出 `Vfs`、`VfsFile`、`OpenMode`、`LocalFs`、`MemoryFs` 及文件系统 OS 操作。接口与实现同目录，local/memory 实现模块私有；调用方不依赖实现文件路径。
 
 **每台 VM 一个 `Vfs` 句柄。** 路径型文件操作（`File.*` / `Directory.*` / `Path.Glob` 的 builtin）、包加载
 （`loader`、`namespace_index`、惰性加载器）与 CLI 按路径加载都使用调用方交给 VM 的
@@ -105,6 +105,8 @@ feature 裁剪和测试代码维持各自原有规则。
 ```rust
 // pal/fs/mod.rs
 pub trait Vfs: Send + Sync {
+    fn open(&self, path: &str, mode: OpenMode) -> Result<Arc<dyn VfsFile>>;
+    fn parent_exists(&self, path: &str) -> bool;
     fn read_to_string / read / write / append / exists / is_dir / remove_file / remove_dir
        / copy / rename / create_dir_all / modified_ms / file_len / read_dir / glob / write_atomic;
     fn local_path<'a>(&self, path: &'a str) -> Option<&'a Path> { None }  // 能力：是否真文件系统
@@ -124,12 +126,15 @@ pub struct MemoryFs;                      // 实例自有 path → bytes；mount
 - **隔离**：两台 VM 拿两个 `MemoryFs` 就互不可见（`vm_context_tests` 的
   `two_vms_with_separate_memory_fs_do_not_see_each_others_files`）；共享同一个 `Arc` 才共享文件。
 - **能力而非类型判断**：需要「真文件系统」性质的调用方问 `local_path`——.NET 的
-  FileNotFound / DirectoryNotFound 区分要看父目录是否存在（虚拟文件系统没有真目录，一律按存在算）；
+  区分 FileNotFound 和 DirectoryNotFound 时，`parent_exists` 检查本地目录或 Web 的显式目录与挂载前缀。仅挂载的扁平存储沿用父目录存在的约定。
   `namespace_index` 按 (size, mtime) 记忆 NSPC 只在本地文件系统上做（`MemoryFs` 的 mtime 恒为 0）。
 - **临时路径**：文件和目录都在 VM 的 VFS 创建。Web 的可写内存文件系统在同一把锁下维护文件与显式目录，
   `CreateTempDir` 返回的空目录可立即枚举，移除最后一个文件后仍存在。只通过挂载文件推导的目录仍随最后一个文件消失。
-  这不提供 FileStream、权限位或持久化，Web 不声明完整的 `fs` 能力。
-- **不走 VFS 的**：FileStream 句柄、硬链接 / 符号链接、权限位、`Stdio.ToFile`——它们是
+  Web 不提供权限位或持久化，仍不声明完整的 `fs` 能力。
+- **文件流**：`Vfs::open` 返回共享句柄 `Arc<dyn VfsFile>`，未实现此操作的后端返回 Unsupported。
+  本地文件使用 OS 句柄。内存文件每次打开都有独立位置，读写与整文件 API 共享内容。追加写在内容锁内确定末尾。
+  改名或删除路径不会关闭已有句柄，原子替换后已有句柄继续访问原文件。句柄表只负责查找与关闭，读写在表锁外执行。
+- **不走 VFS 的**：硬链接 / 符号链接、权限位、`Stdio.ToFile`——它们是
   OS 操作，直接用标准库的文件 API / 下面的 OS 调用。
 
 PAL 为 `corelib/io/fs.rs` 提供 VFS 之外的两个 OS 操作。

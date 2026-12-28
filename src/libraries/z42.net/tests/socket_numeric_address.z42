@@ -1,0 +1,11 @@
+namespace Z42NetSocketExceptionsTests;
+
+using Std.Net.Sockets;
+using Std.Harness;
+
+[Test]
+void test_dns_resolves_numeric_hosts_offline() {
+    IPAddress[] addrs = Dns.GetHostAddresses("127.0.0.1");
+    Assert.Equal(1, addrs.Length);
+    Assert.Equal("127.0.0.1", addrs[0].ToString());
+}

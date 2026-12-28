@@ -15,7 +15,7 @@ public static class Platform {
     /// 架构名：`"x86_64"` / `"aarch64"` / `"wasm32"` / `"x86"`，或目标三元组里的其它架构名。
     [Native("__platform_arch")]
     public static extern string Arch();
-    /// Unix 系为 `"unix"`，Windows 为 `"windows"`。
+    /// Unix 系为 `"unix"`，Windows 为 `"windows"`，WebAssembly 为 `"wasm"`。
     [Native("__platform_family")]
     public static extern string Family();
 

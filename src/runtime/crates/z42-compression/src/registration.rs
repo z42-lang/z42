@@ -43,7 +43,7 @@ z42_rs::native_fn!(zstd_compress, |call| {
     call.with_bytes(0, |input| {
         Ok(Value::Bytes(result(
             "__zstd_compress",
-            zstd_compress_impl(input, level as i32),
+            crate::ffi::compression::zstd_compress(input, level as i32),
         )?))
     })
 });
@@ -52,7 +52,7 @@ z42_rs::native_fn!(zstd_decompress, |call| {
     call.with_bytes(0, |input| {
         Ok(Value::Bytes(result(
             "__zstd_decompress",
-            zstd_decompress_impl(input),
+            crate::ffi::compression::zstd_decompress(input),
         )?))
     })
 });
@@ -221,27 +221,6 @@ pub fn declaration() -> *const abi::Z42NativeModule {
 #[unsafe(no_mangle)]
 pub extern "C" fn z42_compression_module() -> *const abi::Z42NativeModule {
     &MODULE
-}
-
-#[cfg(all(feature = "backend", not(target_arch = "wasm32")))]
-fn zstd_compress_impl(input: &[u8], level: i32) -> Result<Vec<u8>, (i32, String)> {
-    crate::ffi::compression::zstd_compress(input, level)
-}
-#[cfg(all(feature = "backend", not(target_arch = "wasm32")))]
-fn zstd_decompress_impl(input: &[u8]) -> Result<Vec<u8>, (i32, String)> {
-    crate::ffi::compression::zstd_decompress(input)
-}
-#[cfg(all(feature = "backend", target_arch = "wasm32"))]
-fn zstd_compress_impl(_: &[u8], _: i32) -> Result<Vec<u8>, (i32, String)> {
-    Err((
-        crate::ffi::Z42_COMPRESSION_ERR_INVALID_MODE,
-        "zstd not supported on wasm32 — see compression.md Deferred: compression-future-wasm-zstd"
-            .into(),
-    ))
-}
-#[cfg(all(feature = "backend", target_arch = "wasm32"))]
-fn zstd_decompress_impl(input: &[u8]) -> Result<Vec<u8>, (i32, String)> {
-    zstd_compress_impl(input, 0)
 }
 
 #[cfg(test)]

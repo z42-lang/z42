@@ -54,6 +54,7 @@ mod dom;
 mod if_convert;
 mod lower;
 mod call_ic;
+mod call_tail;
 mod cold;
 mod dispatch;
 mod dispatch_helpers;

@@ -1,6 +1,4 @@
-// requires-caps: native-interop
-// add-z42-compression (2026-05-22): zstd round-trip via the dlopened
-// `libz42_compression` cdylib.
+// Exercise the same Zstandard frame format on native and browser runtimes.
 namespace Z42CompressionZstdTests;
 
 using Std.Compression;
@@ -37,4 +35,18 @@ void test_round_trip_level_22() {
     byte[] compressed = Zstd.Compress(original, 22);
     byte[] decompressed = Zstd.Decompress(compressed);
     Assert.Equal(original.Length, decompressed.Length);
+}
+
+[Test]
+void test_decode_known_raw_block() {
+    // RFC 8878: single segment, content size 3, final raw block of 3 bytes.
+    byte[] frame = new byte[] {
+        (byte)0x28, (byte)0xB5, (byte)0x2F, (byte)0xFD, (byte)0x20, (byte)3,
+        (byte)0x19, (byte)0, (byte)0, (byte)97, (byte)98, (byte)99
+    };
+    byte[] decoded = Zstd.Decompress(frame);
+    Assert.Equal(3, decoded.Length);
+    Assert.Equal(97, (int)decoded[0]);
+    Assert.Equal(98, (int)decoded[1]);
+    Assert.Equal(99, (int)decoded[2]);
 }

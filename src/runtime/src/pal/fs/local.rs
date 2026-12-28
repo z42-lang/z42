@@ -6,13 +6,28 @@
 use std::io::Result;
 use std::path::Path;
 
-use super::{glob_match, sync_before_rename, Vfs};
+use super::{glob_match, sync_before_rename, OpenMode, Vfs};
 
 /// The OS file system. Stateless: every VM on it sees the same disk.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LocalFs;
 
 impl Vfs for LocalFs {
+    fn open(&self, path: &str, mode: OpenMode) -> Result<std::sync::Arc<dyn super::VfsFile>> {
+        let mut options = std::fs::OpenOptions::new();
+        match mode {
+            OpenMode::Read => options.read(true),
+            OpenMode::Write => options.write(true).create(true).truncate(true),
+            OpenMode::Append => options.append(true).create(true),
+            OpenMode::ReadWrite => options.read(true).write(true).create(true),
+        };
+        let file = options.open(path)?;
+        if mode == OpenMode::Read && file.metadata().is_ok_and(|m| m.is_dir()) {
+            return Err(std::io::ErrorKind::IsADirectory.into());
+        }
+        Ok(std::sync::Arc::new(file))
+    }
+
     fn read_to_string(&self, path: &str) -> Result<String> {
         std::fs::read_to_string(path)
     }
