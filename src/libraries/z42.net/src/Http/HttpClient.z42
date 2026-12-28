@@ -108,6 +108,27 @@ public class HttpClient : IDisposable {
     /// 返回池化空闲连接的保留超时（毫秒）。
     public long GetPoolIdleTimeout() { return this._poolIdleTimeoutMs; }
 
+    /// 设置连接池总上限与每主机上限（默认 16 / 4）。
+    /// @throws ArgumentOutOfRangeException `maxTotal < 1` 或 `maxPerHost < 1` 时。
+    public void SetPoolLimits(int maxTotal, int maxPerHost) {
+        if (maxTotal < 1) { throw new ArgumentOutOfRangeException("maxTotal"); }
+        if (maxPerHost < 1) { throw new ArgumentOutOfRangeException("maxPerHost"); }
+        this._poolLock.Lock((int s) => {
+            int i = 0;
+            while (i < this._poolCount) {
+                _PooledHttpConn c = this._poolConns[i];
+                if (c != null) { c.Dispose(); }
+                i = i + 1;
+            }
+            this._poolCapacity = maxTotal;
+            this._maxPerHost = maxPerHost;
+            this._poolKeys = new string[maxTotal];
+            this._poolConns = new _PooledHttpConn[maxTotal];
+            this._poolCount = 0;
+            return s;
+        });
+    }
+
     /// 为 `https://` 请求追加信任的 PEM 格式根证书。
     public void AddRootCertificatesPem(string pem) {
         if (pem == null || pem.ByteLength == 0) {

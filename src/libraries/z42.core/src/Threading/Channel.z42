@@ -249,7 +249,7 @@ public class Channel<T> : IChannelReader<T>, IChannelWriter<T>, IEnumerable<T> {
     public bool TryRecv(ref T value) {
         T got = default(T);
         int taken = 0;
-        Monitor.Enter(this._mon);
+        Monitor.EnterAdaptive(this._mon);
         try {
             if (this._count > 0) {
                 got = this._dequeue();
@@ -276,7 +276,7 @@ public class Channel<T> : IChannelReader<T>, IChannelWriter<T>, IEnumerable<T> {
             return 0;
         }
         int taken = 0;
-        Monitor.Enter(this._mon);
+        Monitor.EnterAdaptive(this._mon);
         try {
             int n = this._count < maxCount ? this._count : maxCount;
             while (taken < n) {
@@ -303,7 +303,7 @@ public class Channel<T> : IChannelReader<T>, IChannelWriter<T>, IEnumerable<T> {
             return 0;
         }
         int taken = 0;
-        Monitor.Enter(this._mon);
+        Monitor.EnterAdaptive(this._mon);
         try {
             int n = this._count < maxCount ? this._count : maxCount;
             while (taken < n) {
@@ -318,7 +318,7 @@ public class Channel<T> : IChannelReader<T>, IChannelWriter<T>, IEnumerable<T> {
 
     /// 幂等关闭通道，不可撤销。已入队的值仍可取完；广播唤醒所有等待中的 `Recv` 和 `Send`。
     public void Close() {
-        Monitor.Enter(this._mon);
+        Monitor.EnterAdaptive(this._mon);
         try {
             this._closed = true;
         } finally {
@@ -333,7 +333,7 @@ public class Channel<T> : IChannelReader<T>, IChannelWriter<T>, IEnumerable<T> {
 
     internal bool TrySelectSend(T v, SelectRendezvous waiting) {
         bool ok = false;
-        Monitor.Enter(this._mon);
+        Monitor.EnterAdaptive(this._mon);
         try {
             if (!this._closed && !this._isFull()) {
                 if (this._cap == 0) {
@@ -356,7 +356,7 @@ public class Channel<T> : IChannelReader<T>, IChannelWriter<T>, IEnumerable<T> {
     internal object MonitorHandle => this._mon;
 
     internal void BeginSelectRecvWait() {
-        Monitor.Enter(this._mon);
+        Monitor.EnterAdaptive(this._mon);
         try {
             this._recvWaiting = this._recvWaiting + 1;
         } finally {
@@ -365,7 +365,7 @@ public class Channel<T> : IChannelReader<T>, IChannelWriter<T>, IEnumerable<T> {
     }
 
     internal void EndSelectRecvWait() {
-        Monitor.Enter(this._mon);
+        Monitor.EnterAdaptive(this._mon);
         try {
             this._recvWaiting = this._recvWaiting - 1;
         } finally {
@@ -376,7 +376,7 @@ public class Channel<T> : IChannelReader<T>, IChannelWriter<T>, IEnumerable<T> {
     internal int TrySelectRecv(ref T value) {
         int code = 0;
         T got = default(T);
-        Monitor.Enter(this._mon);
+        Monitor.EnterAdaptive(this._mon);
         try {
             if (this._count > 0) {
                 got = this._dequeue();
