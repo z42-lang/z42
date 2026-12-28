@@ -1,8 +1,9 @@
 use super::*;
 
 pub(super) struct IrAnalysis {
-    pub(super) defs: Vec<u32>,
-    pub(super) uses: Vec<u32>,
+    // Fusion only needs zero, one or many. Both counters saturate to preserve that distinction.
+    pub(super) defs: Vec<u8>,
+    pub(super) uses: Vec<u8>,
     pub(super) pinned: Vec<bool>,
 }
 
@@ -15,8 +16,8 @@ impl IrAnalysis {
             return None;
         }
         let max_reg = ir.max_reg as usize;
-        let mut defs = vec![0u32; max_reg];
-        let mut uses = vec![0u32; max_reg];
+        let mut defs = vec![0u8; max_reg];
+        let mut uses = vec![0u8; max_reg];
         let mut pinned = vec![false; max_reg];
 
         if max_reg > 0 {

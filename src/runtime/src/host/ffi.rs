@@ -213,7 +213,7 @@ unsafe extern "C" fn z42_web_asset(
         unsafe { receive(bytes.as_ptr(), bytes.len()) };
     } else {
         let bytes = unsafe { std::slice::from_raw_parts(data, len) };
-        if web_fs().write(name, bytes).is_err() {
+        if web_fs().write_asset(name, bytes).is_err() {
             return 30;
         }
     }

@@ -17,11 +17,13 @@
 启用类型化融合（默认）时，`PreparedPlan::prepare` 将整张 `IrFunction` 一次性预解码为定宽 16 字节的
 `BcOp` 扁平序列（`Program`），执行期由 `Program::execute` 通过单层 `*pc` 指针循环分发：
 
+- **寄存器定义和使用分析**：每个寄存器各用一个字节记录定义次数和使用次数，达到 255 后饱和。融合只区分零次、一次和多次，不能用这些计数推断高频寄存器的精确读写次数。
 - **寄存器预校验与双 64 位对齐读写**：准备阶段校验全函数所有源/目标寄存器索引 `< ir.max_reg` 且
   `max_reg <= u16::MAX`；进入 `Program::execute` 时一次性确保寄存器文件容量，热路径通过
   `exec/fast_mem.rs` 以两条对齐 `u64` 存储写入 `(tag_word, payload)`，用单分支按位或校验双 `I64` 标签。
 - **死比较写回消除与立即数折叠**：若块尾 `Cmp + BrCond` 的布尔结果寄存器未被 `LoadLocalAddr` / 异常槽钉住且在全函数仅有终结子这一处读取，直接生成不写回布尔寄存器的 `CmpJumpI64` 或 `CmpImmJumpI64`；若该布尔寄存器在后继块仍被读取，则生成保留写回的 `CmpSetJumpI64`。
 - **支配块单定义常量传播与算术特化**：无异常表函数经 Cooper-Harvey-Kennedy 支配树识别所有支配块内的单定义整型常量，跨嵌套循环 pre-header 传播至受支配块；对块内单定义、单使用且不跨越调用点的整型常量，将其直接折叠进唯一消费指令（`AddImm`、`SubImm`、`AddImmBackedge`、`SubImmBackedge`、`CmpImmJumpI64`、`ArrayGetI32CmpImmJump`、`BitAndImm` 与有符号正 2 次幂整除 `DivPow2I64`），省去常量物化指令。`DivPow2I64` 仅对非 `U64` 有符号正 2 次幂除数启用，通过符号偏置算术右移保持对负被除数（含 `i64::MIN`）向零截断的精确语义。
+  准备阶段为每个寄存器保留一个机器字，记录当前块中可消除的常量指令位置。零表示无候选，其余值为指令下标加一。只有消费指令实际嵌入立即数后，才会删除对应的常量指令。
 - **直落跳转消除、数组访存融合与回边融合**：非空基本块无条件前向跳转到紧邻下一块时省略跳转槽，顺序 `pc.add(1)` 直接落入下一块；当非擦除 `i32[]` 读取的临时结果仅单次使用且无副作用时，将其与紧邻的有符号整型 `Add` 融合为 `ArrayGetI32AddI64`，或与块尾死布尔 `Cmp + BrCond` 融合为 `ArrayGetI32CmpJump` / `ArrayGetI32CmpImmJump`（冷回退先执行原 `ArrayGet` 再续行次条指令，完整保留空引用、越界与异常行号语义）；块尾整型加减与回边无条件跳转融合为 `AddImmBackedge` / `SubImmBackedge` / `AddBackedge`；底测旋转循环尾部的「原地常量步进 + 死布尔整型比较 + 条件跳转」融合为单条 16 字节 `AddImmCmpJumpI64`（支持块内与任意支配块常量）。
 - **内联内存与零建帧调用快路径**：按静态 `IrType` 生成特化的 `ArrayGet{I32,I64,F64,Ref}`、`ArraySetI32`、`ArrayLen`、`FieldGet`（预判 `"Length"` / `"Count"`）、`FieldSet`、`StaticGet` 与基础数值转换 `ConvertPrim`（内联处理 `I64` 整型截断/符号扩展与 `F64` 直通，其余标签精确回退 `exec_ir_cold`）；`Call` / `VCall` 外提为非内联辅助函数以隔离主循环寄存器压力，并在无建帧快路径（`ScalarReturn`、`GuardedAppend`、`GuardedIndexGet`、字符串内建、单态字段读取器）命中时免除原子安全点冲刷。`Program` 同时按 `IrVCallSite` 持有单缓存行（4 个主槽和 3 个溢出槽）的 64 位无锁 `VCallLeafPic`（复用 `ScalarIntLeaf::pack_pic_word` / `decode_pic_word` 并预校验实参槽），稳态 0/1 参纯整型虚调用叶直接在 `BcOp::VCall` 内命中并本地扣减安全点，跳过 `exec_vcall_bc`、`VCallIc` 扫描与 `plan_by_fn_id`。
   准备阶段只为虚调用分配到最后一个符合标量叶缓存条件的站点，保留此前各站点的原始索引。若没有符合条件的站点，缓存切片为空。没有对应槽的调用走常规虚调用路径，零参数字段读取仍可使用独立的字段缓存。未分配的槽不计入 `prepared` 和 `bytes`，执行这些调用仍计入 `bypassed`。

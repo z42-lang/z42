@@ -13,7 +13,8 @@ import init, { mountAsset, runTestApp, readAsset } from "./z42.js";
 const AGENT = "/app/z42.testagent.zpkg";
 const LIBS = "/libs";
 const MANIFEST = "/bundle/manifest.json";
-const REPORT = "/out/report.json";
+// Write at the VFS root. Mounting the bundle does not create an output directory.
+const REPORT = "/report.json";
 
 // diagnose-mobile-wasm-embed: a wasm panic aborts to a bare "RuntimeError:
 // unreachable" JsValue — the real Rust message is emitted separately via the
