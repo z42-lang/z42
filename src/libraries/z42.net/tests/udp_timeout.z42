@@ -1,4 +1,3 @@
-// requires-caps: socket-listen
 // add-net-socket-options-extended (2026-05-30): UdpClient.SetReadTimeout
 // + SetWriteTimeout — mirrors TcpClient timeout semantics.
 namespace Z42NetUdpTimeoutTests;
@@ -7,6 +6,7 @@ using Std.Net.Sockets;
 using Std.Harness;
 
 [Test]
+[Skip(feature: "socket-listen", reason: "需要绑定或连接本机套接字")]
 void test_receive_with_short_timeout_throws() {
     // No sender → Receive blocks → after 200 ms the OS returns EAGAIN
     // which the corelib maps to a SocketException with "timed out" /
@@ -26,6 +26,7 @@ void test_receive_with_short_timeout_throws() {
 }
 
 [Test]
+[Skip(feature: "socket-listen", reason: "需要绑定或连接本机套接字")]
 void test_receive_within_timeout_succeeds() {
     // Sender sends BEFORE Receive's 5 s window expires; Receive should
     // succeed with the datagram, not throw.
@@ -47,6 +48,7 @@ void test_receive_within_timeout_succeeds() {
 }
 
 [Test]
+[Skip(feature: "socket-listen", reason: "需要绑定或连接本机套接字")]
 void test_set_write_timeout_send_loopback_succeeds() {
     // SetWriteTimeout doesn't break a normal Send on loopback (writes
     // complete near-instantly on loopback; nothing to time out).
@@ -79,6 +81,7 @@ void test_set_read_timeout_pre_bind_throws() {
 }
 
 [Test]
+[Skip(feature: "socket-listen", reason: "需要绑定或连接本机套接字")]
 void test_set_read_timeout_zero_clears() {
     // millis <= 0 routes to None (blocking). Verify call doesn't throw +
     // a subsequent send-then-receive on loopback still works (i.e.
