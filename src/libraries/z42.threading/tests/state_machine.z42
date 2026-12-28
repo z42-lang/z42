@@ -1,0 +1,59 @@
+namespace Z42ThreadingWrappersTests;
+
+using Std.Collections;
+using Std.Threading;
+using Std.Harness;
+
+enum _JobState { Created, Running, Done }
+enum _JobEvent { Start, Finish }
+
+[Test]
+void test_state_machine_transitions_guards_hooks_and_reset() {
+    var log = new List<string>();
+    var allowRetry = new AtomicBool(false);
+
+    var fsm = new StateMachine<string, string>("Idle");
+    fsm.OnExit("Idle", () => { log.Add("exit:Idle"); })
+       .OnEnter("Running", () => { log.Add("enter:Running"); })
+       .OnEnter("Done", () => { log.Add("enter:Done"); })
+       .On("Idle", "Start", "Running", () => { log.Add("act:Start"); })
+       .OnGuard("Running", "Retry", "Running", () => allowRetry.Load(), () => { log.Add("act:Retry"); })
+       .On("Running", "Finish", "Done")
+       .OnAnyTransition((string from, string ev, string to) => {
+           log.Add(from + "-(" + ev + ")->" + to);
+       });
+
+    Assert.Equal("Idle", fsm.InitialState);
+    Assert.Equal("Idle", fsm.Current);
+    Assert.True(fsm.CanFire("Start"));
+    Assert.False(fsm.CanFire("Finish"));
+
+    Assert.Equal("Running", fsm.Fire("Start"));
+    Assert.False(fsm.CanFire("Retry"));
+    Assert.False(fsm.TryFire("Retry"));
+
+    allowRetry.Store(true);
+    Assert.True(fsm.CanFire("Retry"));
+    Assert.True(fsm.TryFire("Retry"));
+    Assert.Equal("Done", fsm.Fire("Finish"));
+
+    bool invalidFired = false;
+    try { fsm.Fire("Start"); } catch (InvalidOperationException) { invalidFired = true; }
+    Assert.True(invalidFired);
+
+    Assert.Equal(9, log.Count);
+    Assert.Equal("exit:Idle", log[0]);
+    Assert.Equal("act:Start", log[1]);
+    Assert.Equal("enter:Running", log[2]);
+    Assert.Equal("Idle-(Start)->Running", log[3]);
+
+    fsm.Reset();
+    Assert.Equal("Idle", fsm.Current);
+
+    // 枚举型状态与事件触发器同样按值相等匹配。
+    var enumFsm = new StateMachine<_JobState, _JobEvent>(_JobState.Created);
+    enumFsm.On(_JobState.Created, _JobEvent.Start, _JobState.Running)
+           .On(_JobState.Running, _JobEvent.Finish, _JobState.Done);
+    Assert.Equal(_JobState.Running, enumFsm.Fire(_JobEvent.Start));
+    Assert.Equal(_JobState.Done, enumFsm.Fire(_JobEvent.Finish));
+}

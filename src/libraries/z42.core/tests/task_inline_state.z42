@@ -103,3 +103,123 @@ void test_restore_locals_resets_writes_and_keeps_guard_active() {
     noop.RestoreLocals();
     Assert.Equal("before", first.Value);
 }
+
+public static class Locals {
+    public static TaskLocal<string> Name = new TaskLocal<string>();
+}
+
+string ReadName() {
+    Task.Yield();
+    return Locals.Name.Value;
+}
+
+[Test]
+void test_exported_token_observes_cancellation_after_its_binding_exits() {
+    var source = new CancellationSource();
+    CancellationToken token;
+    {
+        using var binding = Cancellation.Bind(source);
+        token = Cancellation.CurrentToken;
+        source.Cancel();
+    }
+    Assert.True(token.IsCanceled);
+    Assert.False(Cancellation.IsRequested);
+}
+
+[Test]
+void test_deadline_changes_request_without_canceling_token() {
+    using var binding = Cancellation.Bind(new CancellationSource());
+    var saved = Cancellation.CurrentToken;
+    {
+        using var deadline = Task.Timeout(0);
+        Assert.True(Cancellation.IsRequested);
+        Assert.False(saved.IsCanceled);
+        Assert.False(Cancellation.CurrentToken.IsCanceled);
+    }
+    Assert.False(Cancellation.IsRequested);
+}
+
+CancellationToken[] CaptureCanceledCopies() {
+    var source = new CancellationSource();
+    using var binding = Cancellation.Bind(source);
+    var first = Cancellation.CurrentToken;
+    var copies = new CancellationToken[] { first, first, Cancellation.CurrentToken };
+    source.Cancel();
+    return copies;
+}
+
+[Test]
+void test_token_array_keeps_shared_and_independent_exports_alive() {
+    var copies = CaptureCanceledCopies();
+    copies[0] = default(CancellationToken);
+    GC.ForceCollect();
+    Assert.False(copies[0].IsCanceled);
+    Assert.True(copies[1].IsCanceled);
+    Assert.True(copies[2].IsCanceled);
+    copies[2] = default(CancellationToken);
+    GC.ForceCollect();
+    using var binding = Cancellation.Bind(copies[1]);
+    Assert.True(Cancellation.IsRequested);
+}
+
+[Test]
+[Skip(feature: "threads", reason: "需要派生子任务并等待其结果")]
+void test_task_local_survives_await_and_is_copy_on_write_for_children() {
+    Locals.Name.Value = "parent";
+    Assert.Equal("parent", ReadName());
+    using var s = Task.Scope();
+    Task<string> child = s.Spawn(() => {
+        string seen = ReadName();
+        Locals.Name.Value = "child";
+        return seen + ":" + ReadName();
+    });
+    Assert.Equal("parent:child", child.Result());
+    Assert.Equal("parent", Locals.Name.Value);
+}
+
+[Test]
+void test_task_local_with_restores_previous_value() {
+    Locals.Name.Value = "outer";
+    {
+        using var g = Locals.Name.With("inner");
+        Assert.Equal("inner", ReadName());
+    }
+    Assert.Equal("outer", Locals.Name.Value);
+}
+
+[Test]
+void test_task_local_with_does_not_clobber_other_slots() {
+    var other = new TaskLocal<string>();
+    Locals.Name.Value = "outer";
+    other.Value = "initial";
+    {
+        using var g = Locals.Name.With("inner");
+        other.Value = "mutated-inside";
+        Assert.Equal("inner", ReadName());
+        Assert.Equal("mutated-inside", other.Value);
+    }
+    Assert.Equal("outer", Locals.Name.Value);
+    Assert.Equal("mutated-inside", other.Value);
+
+    var fresh = new TaskLocal<string>();
+    {
+        using var g = fresh.With("temp");
+        other.Value = "mutated-again";
+        Assert.Equal("temp", fresh.Value);
+    }
+    Assert.True(fresh.Value == null);
+    Assert.Equal("mutated-again", other.Value);
+}
+
+[Test]
+void test_cancellation_callback_exception_is_isolated_and_does_not_abort_others() {
+    var src = new CancellationSource();
+    int[] ran = new int[1];
+    using var b = Cancellation.Bind(src);
+    using var r1 = Cancellation.Register(() => { ran[0] = ran[0] + 1; });
+    using var r2 = Cancellation.Register(() => { throw new InvalidOperationException("cb-boom"); });
+    using var r3 = Cancellation.Register(() => { ran[0] = ran[0] + 10; });
+    src.Cancel();
+    Assert.Equal(11, ran[0]);
+    Assert.True(Cancellation.IsRequested);
+}
