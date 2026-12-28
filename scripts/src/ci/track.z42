@@ -3,7 +3,7 @@ namespace Z42Xtask;
 using Std.Regex;
 
 // Logs are untrusted. Only bounded identifiers can leave the parser.
-List<string> _ciFindFailures(string log, bool bench) {
+List<string> _ciFindFailures(string log, bool bench, bool sdk = false) {
     var found = new List<string>();
     var pending = new List<string>();
     bool micro = false;
@@ -16,7 +16,14 @@ List<string> _ciFindFailures(string log, bool bench) {
             line = line.Substring(line.IndexOf(" ") + 1).Trim();
         }
         string name = "";
-        if (bench) {
+        if (sdk) {
+            // Only named fixture mismatches emitted by the SDK harness carry
+            // the actual exit code and stderr. Ignore unrelated packaging errors.
+            int sep = line.IndexOf(": ");
+            if (line.StartsWith("✗ ") && sep > 2 && line.Contains("（exit ") && line.Contains("）stderr:")) {
+                name = line.Substring(2, sep - 2);
+            }
+        } else if (bench) {
             // Micro A/B prints a complete table for each confirmation round.
             if (line.StartsWith("Micro A/B (") || line.StartsWith("Micro A/B RESAMPLED (")
                 || line.StartsWith("── single flagged regression;")) {
@@ -112,10 +119,11 @@ int _ciTrack(CiTracker api, string repo, string id, bool dry) {
         JsonValue job = jobs.At(i);
         string label = _ciString(job, "name");
         if (_ciString(job, "conclusion") != "failure") { continue; }
-        if (bench ? !label.StartsWith("bench-regression(") : !label.StartsWith("test-")) { continue; }
+        bool sdk = !bench && label.StartsWith("package-host(");
+        if (!sdk && (bench ? !label.StartsWith("bench-regression(") : !label.StartsWith("test-"))) { continue; }
         string jobId = job.Get("id").AsLong().ToString();
         string log = api.Log(repo, jobId);
-        foreach (string name in _ciFindFailures(log, bench).ToArray()) {
+        foreach (string name in _ciFindFailures(log, bench, sdk).ToArray()) {
             string title = (bench ? "[perf] " : "[test] ") + name;
             string link = "https://github.com/" + repo + "/actions/runs/" + id + "/job/" + jobId;
             if (label.Length <= 100 && jobName.IsMatch(label)) { link = "[" + label + "](" + link + ")"; }
