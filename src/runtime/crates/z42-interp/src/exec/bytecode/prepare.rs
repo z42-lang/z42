@@ -1,4 +1,5 @@
 use super::*;
+use std::num::NonZeroUsize;
 
 use super::analysis::IrAnalysis;
 use super::lower::lower_body_insn;
@@ -40,7 +41,8 @@ impl Program {
         // Intra-block slot index of an unpinned single-def single-use `ConstI64` emitted in
         // the current block without an intervening call/suspend point. Marked dead ONLY at the
         // exact moment a consumer instruction actually embeds that register as an immediate.
-        let mut elidable_slot: Vec<Option<usize>> = vec![None; max_reg];
+        // Store the length just after emission so None costs no extra word, even for slot zero.
+        let mut elidable_slot: Vec<Option<NonZeroUsize>> = vec![None; max_reg];
 
         let mut fused_call_tails: Vec<(usize, u8, u16)> = Vec::new();
         let mut fused_array_arg_calls: Vec<(usize, u16, u16)> = Vec::new();
@@ -56,8 +58,8 @@ impl Program {
 
         macro_rules! mark_absorbed {
             ($reg:expr) => {{
-                if let Some(slot_idx) = elidable_slot[$reg as usize].take() {
-                    dead_code[slot_idx] = true;
+                if let Some(end) = elidable_slot[$reg as usize].take() {
+                    dead_code[end.get() - 1] = true;
                     any_dead = true;
                 }
             }};
@@ -211,7 +213,6 @@ impl Program {
                 let insn = &body[ii];
                 if let Some((c_reg, c_val)) = as_int_const(insn) {
                     let c_idx = c_reg as usize;
-                    let slot_idx = code.len();
                     push_op!(
                         BcOp::ConstI64 {
                             dst: c_reg as u16,
@@ -222,7 +223,7 @@ impl Program {
                     if !analysis.pinned[c_idx] {
                         block_consts[c_idx] = Some(c_val);
                         if analysis.defs[c_idx] == 1 && analysis.uses[c_idx] == 1 {
-                            elidable_slot[c_idx] = Some(slot_idx);
+                            elidable_slot[c_idx] = NonZeroUsize::new(code.len());
                         } else {
                             elidable_slot[c_idx] = None;
                         }
