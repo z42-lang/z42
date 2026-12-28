@@ -26,6 +26,16 @@ xtask bench vm --base <base-tree>     # 同 runner 的 base/head 对比
 xtask check bench-vm                 # 用小型 Cargo 夹具验证构建、参数和退出码传播
 ```
 
+### 从类声明装配类型
+
+在 `src/runtime` 运行内部微基准，直接调用包内类型装配入口 `build_package_type_registry`。它与 `package_registration/types_1024` 的测量边界不同，后者使用已建好的类型描述符。
+
+```bash
+cargo test --locked -p z42 --profile release-dynamic --lib vm_cost_type_assembly -- --ignored --nocapture
+```
+
+输入为不含函数的模块，按派生类在前、基类在后的顺序声明。固定 1024 个类，比较链长 1、16、128；另测 8 个独立类，以及链长 16 且每条链的根声明一个字段的情况。计时包含排序、布局和描述符构建，排除输入构造、上一次结果销毁和校验。预热一次后输出 101 次装配耗时的中位数，单位为纳秒。
+
 ### 打包依赖
 
 `packed_register` 只计已解码依赖的注册时间，`packed_load` 包含公开接口解码和注册，`packed_load_and_drop` 还包括销毁 VM 的时间。`packed_direct` 通过 `load_module_bytes_into_vm` 直接加载并注册。所有场景均排除输入文件读取和 VM 创建。默认使用多模块夹具，也可将 `Z42_BENCH_PACKAGE` 设为本地 `.zpkg` 路径。对比时两侧使用同一份输入。

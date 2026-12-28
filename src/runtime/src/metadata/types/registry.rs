@@ -33,6 +33,10 @@ fn computed_property_attributes(
 /// One pass, a hash probe at each `.` of each name.
 fn functions_by_owner(module: &Module) -> FxHashMap<&str, Vec<usize>> {
     let mut owners: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
+    // Missing owners already resolve to an empty slice during descriptor assembly.
+    if module.functions.is_empty() {
+        return owners;
+    }
     for c in &module.classes {
         owners.entry(c.name.as_str()).or_default();
         if let Some(def) = TypeDesc::erased_definition_name(&c.name) {

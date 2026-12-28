@@ -1,8 +1,8 @@
 use super::*;
 use crate::zpkg::{image::ModuleData, ClassDesc};
 
-fn ordered(classes: Vec<ClassDesc>) -> Vec<String> {
-    let module = Module::new(
+fn declarations(classes: Vec<ClassDesc>) -> Module {
+    Module::new(
         ModuleData {
             name: "test".into(),
             string_pool: vec![],
@@ -11,7 +11,11 @@ fn ordered(classes: Vec<ClassDesc>) -> Vec<String> {
         },
         vec![],
         Default::default(),
-    );
+    )
+}
+
+fn ordered(classes: Vec<ClassDesc>) -> Vec<String> {
+    let module = declarations(classes);
     let index = module
         .classes
         .iter()
@@ -71,4 +75,84 @@ fn deep_reverse_declarations_do_not_require_recursive_descent() {
         .rev()
         .enumerate()
         .all(|(i, name)| *name == i.to_string()));
+}
+
+fn type_chains(count: usize, depth: usize, data: bool) -> Module {
+    assert!(depth > 0 && count % depth == 0);
+    let name = |i| format!("Bench.Namespace.Type{i}");
+    let classes = (0..count)
+        .map(|i| {
+            let mut desc = ClassDesc {
+                name: name(i),
+                base_class: ((i + 1) % depth != 0).then(|| name(i + 1)),
+                ..Default::default()
+            };
+            if data && desc.base_class.is_none() {
+                desc.fields = Box::new([crate::zpkg::ir::FieldDesc {
+                    name: "value".into(),
+                    type_tag: "int".into(),
+                    attributes: Box::new([]),
+                    visibility: 0,
+                }]);
+            }
+            desc
+        })
+        .collect();
+    declarations(classes)
+}
+
+fn check_chains(module: &Module, data: bool) {
+    assert_eq!(module.type_registry.len(), module.classes.len());
+    for class in &module.classes {
+        let td = &module.type_registry[&class.name];
+        if let Some(base) = &class.base_class {
+            assert!(module.type_registry[base].id.0 < td.id.0);
+        }
+        assert_eq!(td.fields.len(), usize::from(data));
+        if data {
+            assert_eq!(td.field_index.get("value"), Some(&0));
+        }
+    }
+}
+
+#[test]
+fn functionless_module_registers_base_fields_before_derived_types() {
+    let mut module = type_chains(12, 4, true);
+    assert_eq!(functions_by_owner(&module).capacity(), 0);
+    build_package_type_registry(&mut module).unwrap();
+    check_chains(&module, true);
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_type_assembly() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    for (count, depth, data) in [
+        (8, 1, false),
+        (1024, 1, false),
+        (1024, 16, false),
+        (1024, 128, false),
+        (1024, 16, true),
+    ] {
+        let mut module = type_chains(count, depth, data);
+        build_package_type_registry(&mut module).unwrap();
+        check_chains(&module, data);
+        let mut samples = [0; 101];
+        for elapsed in &mut samples {
+            // Drop the previous descriptors before timing a fresh assembly.
+            module.type_registry = Default::default();
+            let start = Instant::now();
+            build_package_type_registry(black_box(&mut module)).unwrap();
+            *elapsed = start.elapsed().as_nanos();
+            black_box(&module.type_registry);
+        }
+        check_chains(&module, data);
+        samples.sort_unstable();
+        println!(
+            "types={count} depth={depth} data={data} median_ns={}",
+            samples[50]
+        );
+    }
 }
