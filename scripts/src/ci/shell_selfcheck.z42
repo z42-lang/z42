@@ -288,6 +288,9 @@ void _ciBootstrapAvailabilityChecks() {
         "release prepares Binaryen only on the WASM runner after bootstrap");
     string retry = File.ReadAllText(Path.Join(_root(), ".github/workflows/retry-ci-runner.yml"));
     _ciQueueStatusChecks(retry);
+    _gateAssert(retry.Contains("contains(fromJSON('[\"push\",\"schedule\",\"workflow_dispatch\"]'), github.event.workflow_run.event)")
+        && retry.Contains("github.event.workflow_run.head_repository.full_name == github.repository"),
+        "bounded recovery includes scheduled and dispatched main CI");
     _gateAssert(retry.Contains("github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'")
         && retry.Contains("github.event.action == 'completed' && github.event.workflow_run.conclusion == 'failure'"),
         "bounded recovery includes failed main pushes");

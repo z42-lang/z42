@@ -2,11 +2,20 @@ namespace Z42Xtask;
 
 string _ciAcquisitionError() { return "The job was not acquired by Runner of type hosted even after multiple attempts"; }
 
-bool _ciMainPush(JsonValue run, string repo) {
+bool _ciMainRun(JsonValue run, string repo) {
     return _ciString(run, "path") == ".github/workflows/ci.yml"
-        && _ciString(run, "event") == "push" && _ciString(run, "head_branch") == "main"
+        && _ciString(run, "head_branch") == "main"
         && _ciString(run.Get("head_repository"), "full_name") == repo
         && _ciString(run, "head_sha").Length > 0;
+}
+
+bool _ciMainPush(JsonValue run, string repo) {
+    return _ciString(run, "event") == "push" && _ciMainRun(run, repo);
+}
+
+bool _ciFullValidation(JsonValue run) {
+    string trigger = _ciString(run, "event");
+    return trigger == "schedule" || trigger == "workflow_dispatch";
 }
 
 long _ciRetryLimit(JsonValue run) {
@@ -21,7 +30,7 @@ bool _ciEligibleRun(JsonValue run, long attempt) {
 }
 
 bool _ciCurrentHead(CiGitHub api, string prefix, JsonValue run) {
-    if (_ciMainPush(run, prefix.Substring(6))) {
+    if ((_ciString(run, "event") == "push" || _ciFullValidation(run)) && _ciMainRun(run, prefix.Substring(6))) {
         return _ciString(api.Get(prefix + "/git/ref/heads/main").Get("object"), "sha") == _ciString(run, "head_sha");
     }
     return _ciCurrentPr(api, prefix, run);
@@ -118,7 +127,8 @@ string _ciRetry(CiGitHub api, string repo, string id, long attempt, bool dryRun)
     JsonValue run = api.Get(path);
     string next = "";
     string message = _ciQueueRetry(api, prefix, path, run, attempt, dryRun, ref next);
-    if (dryRun) { return message; }
+    // Full runs do not own PR retry or nightly publication statuses.
+    if (dryRun || _ciFullValidation(run)) { return message; }
     // Completed reruns include real failures, cancellations and exhausted budgets.
     // Ignore delayed events and unrelated manual runs. Never flash red between retries.
     if (next.Length == 0 && !(attempt > 1L && attempt == run.Get("run_attempt").AsLong()
