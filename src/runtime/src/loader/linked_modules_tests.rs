@@ -1,10 +1,15 @@
 use super::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 use z42_abi::module as abi;
+
+static SECOND_CALLED: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn first() -> *const abi::Z42NativeModule {
     std::ptr::null()
 }
 extern "C" fn second() -> *const abi::Z42NativeModule {
+    // Keep this entry distinct from first even when identical functions are folded.
+    SECOND_CALLED.store(true, Ordering::Relaxed);
     std::ptr::null()
 }
 
@@ -15,6 +20,7 @@ fn static_module_registration_is_lazy_idempotent_and_rejects_conflicts() {
     providers.register("independent.example", first).unwrap();
     providers.register("independent.example", first).unwrap();
     assert!(providers.register("independent.example", second).is_err());
+    assert!(!SECOND_CALLED.load(Ordering::Relaxed));
     assert!(std::ptr::fn_addr_eq(
         providers.resolve("independent.example").unwrap().unwrap(),
         first as NativeModuleEntry,
