@@ -3,7 +3,7 @@
 //! - **Path-based file ops go through the VM's file system** (`ctx.vfs()`, a
 //!   [`pal::fs::Vfs`](crate::pal::fs::Vfs)): `LocalFs` on disk, `MemoryFs` on wasm or
 //!   wherever the VM's creator chose one. They return `std::io::Error`. FileStream handles,
-//!   temp files, links and permission bits are OS operations and stay on `std::fs` / `pal::fs`.
+//!   links and permission bits are OS operations and stay on `std::fs` / `pal::fs`.
 //! - **Errors are .NET's** ([`fs_error`]): a missing file → `FileNotFoundException`, a
 //!   missing directory (or a missing part of the path) → `DirectoryNotFoundException`,
 //!   permission denied / a directory where a file is expected → `UnauthorizedAccessException`,
@@ -65,8 +65,8 @@ pub(crate) enum PathRole {
 }
 
 /// Map an error on the OS path `path` to the exception .NET throws for it — [`vfs_error`]
-/// on the OS file system, for the operations that bypass the VM's VFS (FileStream, temp
-/// files, links, `Stdio.ToFile`).
+/// on the OS file system, for the operations that bypass the VM's VFS (FileStream,
+/// links, `Stdio.ToFile`).
 pub(crate) fn fs_error(e: std::io::Error, path: &str, role: PathRole) -> BuiltinError {
     vfs_error(&crate::pal::fs::LocalFs, e, path, role)
 }
@@ -317,20 +317,28 @@ pub(crate) mod typed {
     }
 
     /// extend-z42-io-glob-temp : a unique directory under the system temp root.
-    #[builtin(name = "__file_create_temp_dir", blocking)]
-    pub(crate) fn file_create_temp_dir(prefix: String) -> Result<String, BuiltinError> {
-        let path = super::unique_temp_path(&prefix, "");
-        std::fs::create_dir_all(&path).map_err(|e| fs_error(e, &path, PathRole::Create))?;
-        Ok(path)
+    #[builtin(name = "__file_create_temp_dir")]
+    pub(crate) fn file_create_temp_dir(ctx: &VmContext, prefix: String) -> Blocking<String> {
+        on_vfs(ctx, move |fs| {
+            let path = super::unique_temp_path(&prefix, "");
+            fs.create_dir_all(&path).map_err(|e| vfs_error(fs, e, &path, PathRole::Create))?;
+            // A mount-only VFS may accept mkdir without retaining an empty directory.
+            if fs.local_path(&path).is_none() && !fs.is_dir(&path) {
+                let e = std::io::Error::new(std::io::ErrorKind::Unsupported, "VFS cannot retain empty directories");
+                return Err(vfs_error(fs, e, &path, PathRole::Create));
+            }
+            Ok(path)
+        })
     }
 
     /// A unique empty file under the system temp root (`suffix` may be "").
-    #[builtin(name = "__file_create_temp_file", blocking)]
-    pub(crate) fn file_create_temp_file(prefix: String, suffix: String) -> Result<String, BuiltinError> {
-        let path = super::unique_temp_path(&prefix, &suffix);
-        std::fs::OpenOptions::new().write(true).create(true).truncate(true).open(&path)
-            .map_err(|e| fs_error(e, &path, PathRole::Create))?;
-        Ok(path)
+    #[builtin(name = "__file_create_temp_file")]
+    pub(crate) fn file_create_temp_file(ctx: &VmContext, prefix: String, suffix: String) -> Blocking<String> {
+        on_vfs(ctx, move |fs| {
+            let path = super::unique_temp_path(&prefix, &suffix);
+            fs.write(&path, &[]).map_err(|e| vfs_error(fs, e, &path, PathRole::Create))?;
+            Ok(path)
+        })
     }
 
     /// Unix: `chmod u+x,g+x,o+x`; Windows: no-op (NTFS decides by extension).

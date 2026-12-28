@@ -56,6 +56,8 @@ ctor 挂起与 Core 路径一样按「构造器中不可挂起」报错。
 
 **解释器的字节码 `BcOp::ObjNew` 站点缓存**：非调试、无优化层（纯解释器模式）下，字节码计划为
 非泛型、非栈分配的 `ObjNew` 站点维护 `ObjNewFastSlot`（`plan`、`ready_ptr`、`epoch_ptr`）。
+解释器沿用辅助表的原始索引，只分配到最后一个可缓存的站点。中间不符合条件的站点保留空槽，
+末尾没有槽的站点直接走常规路径。整个函数没有可缓存站点时，缓存切片为空。
 首次走完 `obj_new_interp` 后，无构造器的 0 参站点写入 `OBJ_NEW_CTORLESS_SENTINEL`（后续直接走
 3 参 `obj_new_ctorless_fast`），有构造器的站点经 `obj_new_direct_probe` 记下站点屏障指针并缓存
 构造器的 `PreparedPlan` 指针；热路径只需校验 `init_ready == barrier_epoch` 后调 3 参

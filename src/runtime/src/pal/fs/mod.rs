@@ -81,7 +81,7 @@ pub fn default_vfs() -> Arc<dyn Vfs> {
     if HAS_FS {
         Arc::new(LocalFs)
     } else {
-        Arc::new(MemoryFs::new())
+        Arc::new(MemoryFs::with_directories())
     }
 }
 

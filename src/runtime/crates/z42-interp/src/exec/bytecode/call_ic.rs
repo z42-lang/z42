@@ -852,8 +852,7 @@ impl Program {
         block: u16,
         ii: u16,
     ) -> (usize, u64) {
-        if !env.has_opt_engine {
-            let slot = unsafe { self.obj_new_fasts.get_unchecked(usize::from(site)) };
+        if let Some(slot) = self.obj_new_fasts.get(usize::from(site)).filter(|_| !env.has_opt_engine) {
             let plan_ptr = slot.plan.load(Ordering::Acquire);
             if plan_ptr == OBJ_NEW_CTORLESS_SENTINEL {
                 let mut obj = AbiValue::NULL;
