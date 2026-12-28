@@ -1,4 +1,3 @@
-// requires-caps: fs,threads
 namespace Z42IoAsyncStreamsTests;
 
 using Std.IO;
