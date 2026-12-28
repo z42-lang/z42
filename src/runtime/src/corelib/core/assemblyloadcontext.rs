@@ -191,7 +191,7 @@ pub(crate) mod typed {
         let mut handles = ctx.heap().pinned_roots();
         let assembly = ctx.loader().load_context_program(id, &path, siblings, |requester, file| {
             if matches!(callback, Value::Null) { return Ok(None); }
-            let selected = super::super::reflection::plugin::resolve_dependency(ctx, callback, requester, file)?;
+            let selected = super::super::reflection::dependency::resolve_dependency(ctx, callback, requester, file)?;
             anyhow::ensure!(ctx.loader().context_active(id), "Context unloaded during dependency resolution");
             match selected {
                 Value::Null => Ok(None),
@@ -213,20 +213,6 @@ pub(crate) mod typed {
                 .unwrap_or_else(|e| invalid(format!("Cannot load assembly {path}: {e:#}"))),
         })?;
         build_assembly(ctx, assembly).map_err(BuiltinError::from_exception)
-    }
-
-    #[builtin(name = "__lctx_activate_plugin", reenters)]
-    pub(crate) fn start_plugin(
-        ctx: &VmContext, assembly: &Value, class: &Str,
-    ) -> Result<Value, BuiltinError> {
-        super::super::reflection::plugin::start(ctx, assembly, asm_handle_of(assembly)?, class)
-    }
-
-    #[builtin(name = "__lctx_invoke_plugin", reenters)]
-    pub(crate) fn invoke_plugin(
-        ctx: &VmContext, assembly: &Value, receiver: &Value, input: &Value,
-    ) -> Result<Value, BuiltinError> {
-        super::super::reflection::plugin::call(ctx, asm_handle_of(assembly)?, receiver, input)
     }
 
     #[builtin(name = "__lctx_id")]

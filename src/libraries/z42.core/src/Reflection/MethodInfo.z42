@@ -58,6 +58,14 @@ public class MethodInfo : MethodBase {
     [Native("__method_invoke_async")]
     public extern object Invoke(object obj, object[] args);
 
+    // Synchronous hosts cannot suspend while holding a monitor.
+    [Native("__method_invoke")]
+    internal extern object InvokeSync(object obj, object[] args);
+
+    // Validate reachable direct calls without running the method or initializing its type.
+    [Native("__method_validate_collectible_body")]
+    internal extern void ValidateCollectibleBody();
+
     // ── 泛型方法反射 ─────────────────────────────────────────────────────────
 
     /// 方法是否声明了类型参数（定义或已构造均为 true）。

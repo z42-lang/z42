@@ -727,6 +727,20 @@ pub(crate) mod typed {
         method_invoke(ctx, this, obj, args)
     }
 
+    #[builtin(name = "__method_validate_collectible_body")]
+    pub(crate) fn validate_collectible_body(ctx: &VmContext, this: &Value) -> Result<(), BuiltinError> {
+        let invalid = BuiltinError::InvalidOperation;
+        let key = ctx.core().runtime().reflection_members.method(member_handle_of(this))
+            .ok_or_else(|| invalid("Missing method declaration".into()))?;
+        let module = ctx.loader().active_plugin_module(key.assembly)
+            .ok_or_else(|| invalid("Expected an active collectible assembly".into()))?;
+        let name = declaration_name(ctx, &key.declaration, key.assembly)
+            .ok_or_else(|| invalid("Missing declaration".into()))?;
+        let (row, _) = module.function_row(&name)
+            .ok_or_else(|| invalid("Missing private method".into()))?;
+        crate::metadata::private_dispatch::check_body(&module, row).map_err(invalid)
+    }
+
     #[builtin(name = "__method_invoke_async", reenters)]
     pub(crate) fn invoke_method_async(ctx: &VmContext, this: &Value, obj: &Value, args: &Value) -> Result<Value, BuiltinError> {
         method_invoke_async(ctx, this, obj, args)

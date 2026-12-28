@@ -3,6 +3,31 @@ using Std.Harness;
 using Std.IO;
 using Std.Reflection;
 
+[Test]
+void test_plugin_entry_validation_before_reload() {
+    string temp = File.CreateTempDir("plugin-entry");
+    try {
+        string path = _privatePackage(temp, "signatures",
+            "namespace Signatures;"
+            + " public class Good { public string Invoke(string s) { return s; } }"
+            + " public class StaticEntry { public static string Invoke(string s) { return s; } }"
+            + " public class WrongResult { public int Invoke(string s) { return 0; } }"
+            + " public class WrongArg { public string Invoke(int n) { return n.ToString(); } }"
+            + " public class Hidden { private string Invoke(string s) { return s; } }");
+        var current = new PluginInstance(path, "Signatures.Good");
+        try {
+            string[] invalid = new string[] { "StaticEntry", "WrongResult", "WrongArg", "Hidden" };
+            foreach (string name in invalid) {
+                bool rejected = false;
+                try { current.Reload(path, "Signatures." + name); }
+                catch (InvalidOperationException ex) { rejected = true; }
+                Assert.True(rejected);
+                Assert.Equal(name, current.Invoke(name));
+            }
+        } finally { current.Unload(); }
+    } finally { Directory.Delete(temp, true); }
+}
+
 void _checkBorrowedLifetime(PluginInstance a, PluginInstance b, Assembly assembly) {
     bool rejected = false;
     try { a.Unload(); } catch (InvalidOperationException ex) { rejected = true; }

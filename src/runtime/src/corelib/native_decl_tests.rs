@@ -31,10 +31,6 @@ const UNDECLARED_ALLOWLIST: &[(&str, &str)] = &[
     // bind time and lowered to `__methodof("<declaring FQN>.<RegKey>")`, so the name never
     // appears in stdlib source — the same shape as `__box_prim`/`__box_struct`.
     ("__methodof", "compiler-emitted: add-method-reference"),
-    // Current MethodInfo.Invoke forwards suspension via __method_invoke_async.
-    // Remove this entry and the blocking builtin once supported seed z42.core packages
-    // no longer bind MethodInfo.Invoke to the old name.
-    ("__method_invoke", "bootstrap: blocking MethodInfo.Invoke in published seed SDKs"),
     // Emitted by the compiler for `fieldof(Type.Field)` / `propertyof(Type.Prop)`. The
     // member is resolved at bind time and lowered to `__fieldof("<declaring FQN>.<Name>")`
     // / `__propertyof("<declaring FQN>.<Name>")` — same shape as `__methodof`.
