@@ -21,9 +21,12 @@ fn arch_returns_consts_value() {
 }
 
 #[test]
-fn family_returns_consts_value() {
+fn family_matches_target() {
     let _ctx = VmContext::new();
     let family = platform_family();
+    #[cfg(target_arch = "wasm32")]
+    assert_eq!(family, "wasm");
+    #[cfg(not(target_arch = "wasm32"))]
     assert_eq!(family, std::env::consts::FAMILY);
 }
 
