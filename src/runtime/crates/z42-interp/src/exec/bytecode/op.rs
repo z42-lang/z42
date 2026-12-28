@@ -871,7 +871,7 @@ pub(crate) struct Program {
     /// Per-call-site cached callee plan (`null` until first resolved hit).
     /// Safe because `PreparedPlan` pointers are heap-pinned for the engine lifetime.
     pub(crate) call_plans: Box<[AtomicPtr<PreparedPlan>]>,
-    /// Indexed by IR site, or empty when no site is eligible for a scalar leaf PIC.
+    /// Indexed by IR site through the last eligible scalar leaf PIC, or empty.
     pub(crate) vcall_leaf_pics: Box<[VCallLeafPic]>,
     /// Per-call-site inline `GuardedAppend` / `GuardedIndexGet` slot (parallel to `call_plans`).
     pub(crate) call_fasts: Box<[CallFastSlot]>,

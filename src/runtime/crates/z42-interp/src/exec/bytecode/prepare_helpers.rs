@@ -59,20 +59,15 @@ pub(super) fn prepare_vcall_pics(
     sites: &[z42_rs::engine::ir::IrVCallSite],
     max_reg: u32,
 ) -> Box<[VCallLeafPic]> {
-    let mut pics = Vec::new();
-    for (index, site) in sites.iter().enumerate() {
-        let arg = vcall_arg(site, max_reg);
-        if pics.is_empty() {
-            if arg == VCALL_ARG_INELIGIBLE {
-                continue;
-            }
-            // Mixed programs retain the IR site indices, including the skipped prefix.
-            pics.reserve_exact(sites.len());
-            pics.resize_with(index, || VCallLeafPic::new(VCALL_ARG_INELIGIBLE));
-        }
-        pics.push(VCallLeafPic::new(arg));
-    }
-    pics.into_boxed_slice()
+    let Some(last) = sites.iter().rposition(|site| vcall_arg(site, max_reg) != VCALL_ARG_INELIGIBLE)
+    else {
+        return Box::new([]);
+    };
+    // Preserve IR indices for every cacheable call, including gaps between them.
+    sites[..=last]
+        .iter()
+        .map(|site| VCallLeafPic::new(vcall_arg(site, max_reg)))
+        .collect()
 }
 
 // Array fusion replaces the second register with an array/index pair. Only
