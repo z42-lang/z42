@@ -1,7 +1,4 @@
-// requires-caps: tty
-// Spec R5 — z42.io 库本地测试。受 closure 缺失限制，无法捕获 stdout
-// 内容做精确比对（TestIO.captureStdout 待 R2.B 实施）；本期只做 smoke 测试，
-// 验证 IO API 不抛异常 + 数值类 API 返回合理值。
+// 输出和读取命令行参数不需要交互式终端。只有时间查询需要宿主墙钟。
 namespace Z42IoTests;
 
 using Std.IO;
@@ -9,8 +6,7 @@ using Std.Harness;
 
 [Test]
 void test_writeline_does_not_throw() {
-    // Smoke: Console.WriteLine 不应抛异常。输出会进入 z42vm 子进程的
-    // stdout（test-runner 当前不捕获，由 R2.B + R3 完整版 升级后捕获 + 默认隐藏）。
+    // 输出可能由宿主捕获，调用本身不应抛异常。
     Console.WriteLine("[smoke] z42.io console test");
 }
 
@@ -25,6 +21,7 @@ void test_writeline_bool() {
 }
 
 [Test]
+[Skip(feature: "clock", reason: "需要宿主提供 Unix 毫秒时间")]
 void test_current_time_is_positive() {
     long now = Environment.GetCurrentTimeMs();
     // Time should be positive (unix epoch ms; we're well past 1970)
@@ -32,6 +29,7 @@ void test_current_time_is_positive() {
 }
 
 [Test]
+[Skip(feature: "clock", reason: "需要连续读取宿主墙钟")]
 void test_current_time_is_monotonic() {
     long t1 = Environment.GetCurrentTimeMs();
     long t2 = Environment.GetCurrentTimeMs();
