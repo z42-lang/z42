@@ -26,7 +26,7 @@ pub(super) struct BatchOutcome {
 }
 
 #[inline(always)]
-unsafe fn check_counted_tail(
+pub(super) unsafe fn check_counted_tail(
     regs: *const AbiValue,
     tail: BcOp,
     expected_idx: u16,
