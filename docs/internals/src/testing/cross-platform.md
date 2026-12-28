@@ -120,9 +120,7 @@ xtask 装 bundle 时**不排除任何用例**，也没有按 rid 写的能力表
 - **`z42_repl` 只在桌面 CLI 图里链接**：`z42-repl` 是可选的 cargo feature（`repl`），移动端 / wasm 图与桌面静态图
   都不启用，`[Native(lib="z42_repl")]` 的调用在那里抛 `MissingSymbolException`（native interop 本身是有的，
   声明 `native-interop` 拦不住）。`basic/native_module_qualified` 声明了 `repl`。
-- **`z42.compression` 声明的是 `native-interop`**，不是 `bundled-compression`：库是
-  `[Native(lib="z42_compression")]` facade（brotli/gzip/zstd/zip/lz4/tar），wasm 虽然编进了压缩库，但没有
-  native interop，ext 注册表为空 → 加载即 panic（`unknown builtin __brotli_compress`）。mobile 两者都有，照跑。
+- **`z42.compression` 使用内置注册表**。浏览器构建静态链接压缩后端，包含 Zstandard。压缩算法测试不依赖动态加载外部原生库，涉及文件系统的测试需单独核实相应操作。
 - **`hardlink` 只在 Android 缺**：Android app 沙箱拒绝 POSIX 硬链接（`File.Link` → `Permission denied`；
   symlink 却可以），iOS 沙箱能跑。`z42.io/file_chmod_link_size` 声明了它。
 - **`gc_heap_snapshot` 在 Android 上跳过是内存问题，不是能力缺口**，所以用平台名：
