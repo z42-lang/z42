@@ -215,12 +215,15 @@ fn publish_native_park(ctx: &VmContext) {
     // Set TLAB claims aside rather than retiring on every blocking call; a collector
     // starting while we are parked retires them on our behalf (`request_gc_pause`).
     ctx.heap().park_thread_tlab(&ctx.threads().parked_tlab);
-    ctx.core().threads().parked_count.fetch_add(1, Ordering::AcqRel);
-    // Hold the phase lock across notify_all — same lost-wakeup discipline as
-    // park_until_idle: a collector spinning in its wait loop must observe our
-    // increment.
-    let _phase = ctx.core().threads().gc_phase.lock();
-    ctx.core().threads().gc_phase_cv.notify_all();
+    // Dekker pair with `request_gc_pause`: `parked_count.fetch_add(SeqCst)` followed by
+    // `gc_phase_fast.load(SeqCst)` guarantees either the collector observes our increment
+    // or we observe non-Idle and wake it under `gc_phase`. When Idle, avoid taking the
+    // global `gc_phase` mutex and broadcasting `gc_phase_cv.notify_all()`.
+    ctx.core().threads().parked_count.fetch_add(1, Ordering::SeqCst);
+    if ctx.core().threads().gc_phase_fast.load(Ordering::SeqCst) != GcPhase::Idle as u8 {
+        let _phase = ctx.core().threads().gc_phase.lock();
+        ctx.core().threads().gc_phase_cv.notify_all();
+    }
 }
 
 /// Publish the >0 -> 0 native-unpark transition: wait out any active GC pause
@@ -299,6 +302,8 @@ impl<'a> NativeUnparkGuard<'a> {
         let saved_depth = ctx.threads().park_depth.swap(0, Ordering::Relaxed);
         if saved_depth > 0 {
             publish_native_unpark(ctx);
+            #[cfg(feature = "interp")]
+            ctx.core().exec().task_runtime.on_mutator_park_exit(ctx.exec());
             crate::gc::to_vm::resume_allocations_by(saved_depth);
         }
         NativeUnparkGuard { ctx, saved_depth }
@@ -377,7 +382,7 @@ pub fn request_gc_pause(ctx: &VmContext) -> Option<GcPauseGuard<'_>> {
     loop {
         let total = ctx.core().threads().registered_context_count();
         let need  = total.saturating_sub(1);
-        if ctx.core().threads().parked_count.load(Ordering::Acquire) >= need {
+        if ctx.core().threads().parked_count.load(Ordering::SeqCst) >= need {
             break;
         }
         poke_safepoints(&ctx.core);

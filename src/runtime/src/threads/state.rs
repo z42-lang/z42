@@ -34,7 +34,7 @@ impl ThreadState {
     #[inline]
     pub(super) fn set_gc_phase_locked(&self, guard: &mut GcPhase, next: GcPhase) {
         *guard = next;
-        self.gc_phase_fast.store(next as u8, Ordering::Release);
+        self.gc_phase_fast.store(next as u8, Ordering::SeqCst);
     }
 
     #[inline]

@@ -330,7 +330,11 @@ pub(crate) mod typed {
                 .slots
                 .take(key)
                 .ok_or_else(|| fail("thread already joined".into()))?;
-            match entry.handle.join() {
+            let joined = {
+                let _park = crate::threads::safepoint::NativeParkGuard::enter(ctx);
+                entry.handle.join()
+            };
+            match joined {
                 Ok(Ok(())) => Ok(true),
                 Ok(Err(e)) => Err(fail(format!("{e}"))),
                 Err(_) => Err(fail("thread panicked".into())),
