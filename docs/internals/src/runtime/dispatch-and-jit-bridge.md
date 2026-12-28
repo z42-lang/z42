@@ -136,6 +136,7 @@ struct TypeDesc {
 ```
 
 模块加载时，`metadata/types/registry.rs` 的 `build_package_type_registry` 按基类优先顺序构建 TypeDesc。
+排序和描述符构建共用包内类名索引。排序借用类名，沿单继承链迭代到外部基类或已访问的节点，只反转本次新增的链段。外部基类仍计入 TypeId 预留范围，但不会在本包中创建描述符。
 初次链接和跨包继承补全都通过 `metadata/types/inheritance.rs` 合并字段与虚表。
 
 #### NameIndex 的小表与宽表
