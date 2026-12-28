@@ -111,12 +111,12 @@ fn call_indirect_counts_and_compiles_the_lazy_target_slot() {
 #[test]
 fn unbound_load_fn_site_binds_on_first_execution() {
     let main = main_calling_lib_f_three_times();
-    let _ = main.resolved.set(ResolvedTokens {
+    let _ = main.resolved.set(Box::new(ResolvedTokens {
         fn_ref_tokens: vec![AtomicU32::new(UNRESOLVED)],
         block_offsets: Box::from([0]),
         site_index: Box::from([0, UNRESOLVED, UNRESOLVED, UNRESOLVED]),
         ..Default::default()
-    });
+    }));
     let (vm, f) = vm_with_lazy_target(main);
     let id = f.id.get().unwrap().0;
     install_with_threshold(&vm, vm.module().unwrap(), 2);

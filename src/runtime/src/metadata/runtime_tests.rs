@@ -172,6 +172,15 @@ fn two_vms_share_definitions_and_isolate_all_link_state() {
 }
 
 #[test]
+fn function_keeps_resolved_tokens_out_of_line() {
+    assert!(
+        std::mem::size_of::<Function>() <= 256,
+        "Function grew to {} bytes; keep cold lazy tables boxed out-of-line",
+        std::mem::size_of::<Function>()
+    );
+}
+
+#[test]
 fn the_same_image_can_register_at_different_function_ids() {
     use crate::metadata::ids::func_table::FuncTable;
     let image = image();
