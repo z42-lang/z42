@@ -614,12 +614,33 @@ impl Monitor {
             }
         }
         let signalled = match timeout {
+            Some(duration) if duration.is_zero() => false,
             Some(duration) => {
-                let result = self.signal_cv.wait_for(&mut st, duration);
-                !duration.is_zero() && !result.timed_out()
+                #[cfg(not(target_arch = "wasm32"))]
+                let deadline = std::time::Instant::now() + duration;
+                loop {
+                    if self.signal_epoch.load(Ordering::SeqCst) != epoch_before {
+                        break true;
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        let result = self.signal_cv.wait_for(&mut st, duration);
+                        break !result.timed_out();
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        let now = std::time::Instant::now();
+                        if now >= deadline {
+                            break false;
+                        }
+                        let _ = self.signal_cv.wait_for(&mut st, deadline - now);
+                    }
+                }
             }
             None => {
-                self.signal_cv.wait(&mut st);
+                while self.signal_epoch.load(Ordering::SeqCst) == epoch_before {
+                    self.signal_cv.wait(&mut st);
+                }
                 true
             }
         };

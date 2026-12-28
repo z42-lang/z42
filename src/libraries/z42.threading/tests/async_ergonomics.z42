@@ -164,3 +164,54 @@ void test_watch_latest_value_broadcast() {
     Assert.True(w.IsClosed);
     Assert.False(r2.Changed());
 }
+
+[Test]
+void test_async_lazy_cancel_does_not_poison_and_watch_propagates_outer_timeout() {
+    // 1. Cancelled leader must not deadlock followers or poison AsyncLazy (even with retryOnFailure = false).
+    var started = new TaskPromise();
+    var attempts = new AtomicInt(0);
+    var lazy = new AsyncLazy<int>(() => {
+        int n = attempts.Increment();
+        if (n == 1) {
+            started.TrySetResult();
+            Task.Sleep(500);
+            return 1;
+        }
+        return 42;
+    }, false);
+
+    using (var cts = new CancellationSource()) {
+        Task<int> leader = async {
+            using var _ = Cancellation.Bind(cts);
+            return lazy.GetValue();
+        };
+        started.Task.Wait();
+        cts.Cancel();
+        bool cancelled = false;
+        try { leader.Result(); } catch (OperationCanceledException e) { cancelled = true; }
+        Assert.True(cancelled);
+    }
+    Assert.False(lazy.IsValueCreated);
+    Assert.Equal(42, lazy.GetValue());
+    Assert.True(lazy.IsValueCreated);
+
+    // 2. Watch.Changed(timeoutMs) must propagate outer Task.Timeout instead of returning false.
+    var w = new Watch<int>(0);
+    var rx = w.Subscribe();
+    bool outerTimedOut = false;
+    try {
+        using var _ = Task.Timeout(25L);
+        rx.Changed(5000L);
+    } catch (TimeoutException e) {
+        outerTimedOut = true;
+    }
+    Assert.True(outerTimedOut);
+
+    // 3. Watch.Close() inside a cancelled context must succeed without throwing.
+    using (var cts2 = new CancellationSource()) {
+        cts2.Cancel();
+        using var _ = Cancellation.Bind(cts2);
+        w.Close();
+        Assert.True(w.IsClosed);
+    }
+}

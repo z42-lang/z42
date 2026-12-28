@@ -100,10 +100,11 @@ impl ThreadExecState {
                     }
                 }
             });
-        }
-        let ambient_locals = self.sched.ambient_task_locals.lock();
-        if !matches!(*ambient_locals, Value::Null) {
-            visit(&ambient_locals);
+            self.sched.ambient_task_locals.scan_parked(|ambient_locals| {
+                if !matches!(*ambient_locals, Value::Null) {
+                    visit(ambient_locals);
+                }
+            });
         }
     }
 

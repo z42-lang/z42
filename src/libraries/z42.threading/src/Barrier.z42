@@ -104,7 +104,9 @@ public sealed class Barrier : IDisposable {
             return true;
         }
         if (timeoutMs == 0) {
-            return !this._rollbackIfSamePhase(ticket.Phase);
+            if (this._rollbackIfSamePhase(ticket.Phase)) { return false; }
+            ticket.Gate.Task.Wait();
+            return true;
         }
         try {
             var sel = new Selector();
@@ -115,7 +117,12 @@ public sealed class Barrier : IDisposable {
                 ticket.Gate.Task.Wait();
                 return true;
             }
-            return !this._rollbackIfSamePhase(ticket.Phase);
+            if (this._rollbackIfSamePhase(ticket.Phase)) {
+                return false;
+            }
+            // Last participant already entered `_completePhase`: wait for post-phase completion and propagate errors.
+            ticket.Gate.Task.Wait();
+            return true;
         } catch (Exception e) {
             this._rollbackIfSamePhase(ticket.Phase);
             throw e;
@@ -136,19 +143,33 @@ public sealed class Barrier : IDisposable {
     }
 
     private _BarrierTicket _arrive() {
-        return this._state.Read<_BarrierTicket>((_BarrierState s) => {
-            if (s.Disposed) {
-                throw new ObjectDisposedException("Barrier");
+        while (true) {
+            _BarrierTicket ticket = this._state.Read<_BarrierTicket>((_BarrierState s) => {
+                if (s.Disposed) {
+                    throw new ObjectDisposedException("Barrier");
+                }
+                if (s.PhaseCompleting) {
+                    return new _BarrierTicket(false, -1L, s.Gate);
+                }
+                s.Arrived = s.Arrived + 1;
+                long curPhase = s.Phase;
+                TaskPromise curGate = s.Gate;
+                if (s.Arrived == this._participants) {
+                    s.PhaseCompleting = true;
+                    return new _BarrierTicket(true, curPhase, curGate);
+                }
+                return new _BarrierTicket(false, curPhase, curGate);
+            });
+            if (ticket.Phase >= 0L) {
+                return ticket;
             }
-            s.Arrived = s.Arrived + 1;
-            long curPhase = s.Phase;
-            TaskPromise curGate = s.Gate;
-            if (s.Arrived == this._participants) {
-                s.PhaseCompleting = true;
-                return new _BarrierTicket(true, curPhase, curGate);
+            if (ticket.Gate != null) {
+                try { ticket.Gate.Task.Wait(); }
+                catch (ObjectDisposedException e) { throw e; }
+                catch (OperationCanceledException e) { throw e; }
+                catch (Exception e) { /* prior phase post-action failed; retry next phase */ }
             }
-            return new _BarrierTicket(false, curPhase, curGate);
-        });
+        }
     }
 
     private void _completePhase(_BarrierTicket ticket) {

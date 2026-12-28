@@ -203,6 +203,19 @@ impl WorkerPool {
                 .name(format!("z42-async-worker-{slot}"))
                 .stack_size(stack_size)
                 .spawn(move || {
+                    struct BaseWorkerGuard {
+                        rt: Arc<TaskRuntime>,
+                    }
+                    impl Drop for BaseWorkerGuard {
+                        fn drop(&mut self) {
+                            let _ = self.rt.worker_pool.spawned_base.try_update(
+                                Ordering::AcqRel,
+                                Ordering::Acquire,
+                                |cur| cur.checked_sub(1),
+                            );
+                        }
+                    }
+                    let _base_guard = BaseWorkerGuard { rt: Arc::clone(&rt) };
                     run_worker_loop(rt, core_weak, Some(slot), None);
                 });
             if spawned.is_err() {
@@ -278,9 +291,7 @@ impl WorkerPool {
         if self.active_compensation.load(Ordering::Acquire) >= comp_cap {
             return;
         }
-        let Some(_guard) = self.spawn_lock.try_lock() else {
-            return;
-        };
+        let _guard = self.spawn_lock.lock();
         if self.shutdown.load(Ordering::Acquire) {
             return;
         }
