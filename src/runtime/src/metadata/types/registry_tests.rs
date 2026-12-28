@@ -156,3 +156,125 @@ fn vm_cost_type_assembly() {
         );
     }
 }
+
+fn method(name: String, is_static: bool) -> crate::metadata::Function {
+    crate::metadata::Function::new(crate::zpkg::ir::Function {
+        name,
+        param_count: 0,
+        ret_type: "void".into(),
+        param_types: Box::new([]),
+        param_names: Box::new([]),
+        exec_mode: crate::zpkg::ir::ExecMode::Interp,
+        blocks: vec![],
+        is_static,
+        visibility: 0,
+        method_flags: 0,
+        min_arg: 0,
+        params_from: 0xff,
+        max_reg: 0,
+        cold: None,
+        reg_types: Box::new([]),
+        block_index: Default::default(),
+        branch_targets: vec![],
+        frame_meta: Default::default(),
+    })
+}
+
+#[test]
+fn generic_methods_keep_specializations_overloads_and_static_flags() {
+    let mut module = declarations(vec![class("Demo.Box<int>", None)]);
+    module.functions = [
+        ("Demo.Box.Get", false),
+        ("Demo.Box<int>.Get", false),
+        ("Demo.Box.Get$1$str", false),
+        ("Demo.Box.Factory", true),
+        ("Demo.Box.Box$1$str", false),
+        ("Demo.Box.__static_init__", true),
+        ("Demo.Box<int>.Box", false),
+        ("Demo.Box.Set", false),
+    ]
+    .into_iter()
+    .map(|(name, flag)| method(name.into(), flag))
+    .collect();
+    build_package_type_registry(&mut module).unwrap();
+    let td = &module.type_registry["Demo.Box<int>"];
+    let names: Vec<&str> = td.own_methods().iter().map(Box::as_ref).collect();
+    assert_eq!(
+        names,
+        [
+            "Demo.Box<int>.Get",
+            "Demo.Box.Get$1$str",
+            "Demo.Box.Factory",
+            "Demo.Box.Set"
+        ]
+    );
+    assert_eq!(td.own_static_flags(), &[false, false, true, false]);
+    assert_eq!(td.own_constructors().len(), 1);
+    assert_eq!(td.own_constructors()[0].as_ref(), "Demo.Box<int>.Box");
+    assert_eq!(td.vtable.len(), 3);
+    assert_eq!(td.vtable[0].1, "Demo.Box<int>.Get");
+    assert_eq!(td.vtable_index.get("Get$1$str"), Some(&1));
+    assert_eq!(td.vtable_index.get("Set"), Some(&2));
+    assert!(!td.vtable_index.contains_key("Factory"));
+
+    // Rebuild without any erased declarations. The specialized body and
+    // constructor still belong to the constructed type.
+    module
+        .functions
+        .retain(|f| f.name.starts_with("Demo.Box<int>."));
+    build_package_type_registry(&mut module).unwrap();
+    let td = &module.type_registry["Demo.Box<int>"];
+    assert_eq!(td.own_methods().len(), 1);
+    assert_eq!(td.own_static_flags(), &[false]);
+    assert_eq!(td.own_constructors()[0].as_ref(), "Demo.Box<int>.Box");
+    assert_eq!(td.vtable.len(), 1);
+    assert_eq!(td.vtable[0].1, "Demo.Box<int>.Get");
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_generic_methods() {
+    use std::hint::black_box;
+    use std::time::Instant;
+    for (case, generic, own, shared) in [
+        ("plain", false, 8, 0),
+        ("specialized", true, 8, 0),
+        ("shared", true, 0, 8),
+        ("mixed", true, 4, 8),
+        ("wide", true, 32, 64),
+    ] {
+        let mut module = declarations(vec![]);
+        for i in 0..128 {
+            let def = format!("Bench.Box{i}");
+            let name = if generic {
+                format!("{def}<int>")
+            } else {
+                def.clone()
+            };
+            module.classes.push(class(&name, None));
+            for (owner, count) in [(&name, own), (&def, shared)] {
+                for j in 0..count {
+                    module
+                        .functions
+                        .push(method(format!("{owner}.M{j}"), false));
+                }
+            }
+        }
+        build_package_type_registry(&mut module).unwrap();
+        assert_eq!(module.type_registry.len(), 128);
+        assert!(module
+            .type_registry
+            .values()
+            .all(|td| td.vtable.len() == own.max(shared)));
+        let mut samples = [0; 51];
+        for t in &mut samples {
+            module.type_registry = Default::default();
+            let start = Instant::now();
+            build_package_type_registry(black_box(&mut module)).unwrap();
+            *t = start.elapsed().as_nanos();
+            black_box(&module.type_registry);
+        }
+        samples.sort_unstable();
+        println!("generic_methods {case} median_ns={}", samples[25]);
+    }
+}

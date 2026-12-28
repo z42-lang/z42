@@ -191,6 +191,7 @@ if let Some(&slot) = type_desc.vtable_index.get(method) {
 收 own methods 时两个前缀都收（同键的特化体优先），合并后的 vtable 才带得上 override。只收实例化名前缀的
 话，有基类的 `G<T>` 的 vtable 只剩基类的槽 ⇒ 4a 命中基类实现，永远到不了 4c 的擦除名回落（无显式基的泛型类经
 `Std.Object` 同样中招：`ToString` override 被无视）。
+装配时先查询擦除定义的候选成员。若没有候选，直接保留实例化声明的方法和构造函数，省去特化方法键集合。存在候选时仍按完整方法键去重，保留不同重载和各自的静态标志。
 
 > 注：派发目标的**决议**集中在
 > `src/runtime/src/exec/ops/vcall.rs`，interp 与 JIT 共用同一条阶梯（boxed primitive →

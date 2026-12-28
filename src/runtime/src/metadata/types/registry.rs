@@ -174,12 +174,15 @@ fn build_registry(
         // merged vtable is the base's alone: `PB b = new G<int>(); b.Who()` hit the inherited
         // `PB.Who` slot and never reached the override (a base-less generic class shows the
         // same through `Std.Object`: its `ToString` override was ignored).
-        if let Some(def) = TypeDesc::erased_definition_name(class_name) {
+        if let Some((def, candidates)) = TypeDesc::erased_definition_name(class_name)
+            .map(|def| (def, members_of(def)))
+            .filter(|(_, candidates)| !candidates.is_empty())
+        {
             let specialized: rustc_hash::FxHashSet<&str> = own_methods.iter()
                 .map(|fq| TypeDesc::derive_simple_method_name(class_name, fq))
                 .collect();
             let mut shared: Vec<(Box<str>, bool)> = Vec::new();
-            for &fi in members_of(def) {
+            for &fi in candidates {
                 let func = &module.functions[fi];
                 let method = &func.name[def.len() + 1..];
                 if TypeDesc::is_ctor_member(def, method) || method.starts_with("__") { continue; }
