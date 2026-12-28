@@ -4,7 +4,7 @@
 //! scripting run unchanged.
 //!
 //! Read / glob / exists are the compile-critical ops (DepScan). Write ops mutate the map;
-//! `write_atomic` degrades to a plain write (no fsync in memory). Directory semantics are
+//! `write_atomic` swaps the file under the store lock. Directory semantics are
 //! derived from complete path components. Web stores also retain explicitly created
 //! directories, including empty ones, under the same lock as file contents.
 use parking_lot::RwLock;
@@ -13,7 +13,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::io::{Error, ErrorKind, Result};
 
 use std::sync::Arc;
-use super::stream::{Contents, MemoryFile};
+use super::stream::{Contents, FileData, MemoryFile};
 use super::{glob_match, OpenMode, Vfs, VfsFile};
 
 /// In-memory file system. Each instance is its own store: two VMs handed two instances
@@ -31,6 +31,15 @@ struct Store {
 }
 
 impl Store {
+    fn writable(&mut self, key: String) -> &Contents {
+        let track = self.directories.is_some();
+        self.files.entry(key).or_insert_with(|| FileData::shared(Vec::new(), track))
+    }
+
+    fn mount(&mut self, key: String, bytes: Vec<u8>) {
+        self.files.insert(key, FileData::shared(bytes, self.directories.is_some()));
+    }
+
     fn paths(&self) -> impl Iterator<Item = &String> {
         self.files.keys().chain(self.directories.iter().flatten())
     }
@@ -88,14 +97,14 @@ impl MemoryFs {
         let key = file_key(path);
         let mut store = self.store.write();
         store.check_file(&key)?;
-        store.files.insert(key.into_owned(), Arc::new(RwLock::new(bytes.to_vec())));
+        store.mount(key.into_owned(), bytes.to_vec());
         Ok(())
     }
 
     /// Add (or replace) a virtual file. The embedder's way to populate the store before
     /// any VM runs on it.
     pub fn mount(&self, path: &str, bytes: Vec<u8>) {
-        self.store.write().files.insert(file_key(path).into_owned(), Arc::new(RwLock::new(bytes)));
+        self.store.write().mount(file_key(path).into_owned(), bytes);
     }
 }
 
@@ -141,21 +150,22 @@ impl Vfs for MemoryFs {
         let key = file_key(path);
         let mut store = self.store.write();
         store.check_file(&key)?;
-        let bytes = if mode == OpenMode::Read {
+        let data = if mode == OpenMode::Read {
             store.files.get(key.as_ref()).cloned().ok_or_else(|| not_mounted(path))?
         } else {
             if !store.parent_exists(&key) { return Err(not_mounted(path)); }
-            let data = store.files.entry(key.into_owned()).or_default().clone();
-            if mode == OpenMode::Write { data.write().clear(); }
+            let new_file = !store.files.contains_key(key.as_ref());
+            let data = store.writable(key.into_owned()).clone();
+            if new_file || mode == OpenMode::Write { data.write().replace(Vec::new()); }
             data
         };
-        Ok(Arc::new(MemoryFile { bytes, mode, position: Default::default() }))
+        Ok(Arc::new(MemoryFile { data, mode, position: Default::default() }))
     }
 
     fn read(&self, path: &str) -> Result<Vec<u8>> {
         let key = file_key(path);
         let store = self.store.read();
-        if let Some(bytes) = store.files.get(key.as_ref()) { return Ok(bytes.read().clone()); }
+        if let Some(data) = store.files.get(key.as_ref()) { return Ok(data.read().bytes.clone()); }
         store.check_file(&key)?;
         Err(not_mounted(path))
     }
@@ -167,14 +177,16 @@ impl Vfs for MemoryFs {
         let key = file_key(path);
         let mut store = self.store.write();
         store.check_destination(&key)?;
-        *store.files.entry(key.into_owned()).or_default().write() = bytes.to_vec();
+        store.writable(key.into_owned()).write().replace(bytes.to_vec());
         Ok(())
     }
     fn append(&self, path: &str, bytes: &[u8]) -> Result<()> {
         let key = file_key(path);
         let mut store = self.store.write();
         store.check_destination(&key)?;
-        store.files.entry(key.into_owned()).or_default().write().extend_from_slice(bytes);
+        let mut data = store.writable(key.into_owned()).write();
+        data.bytes.extend_from_slice(bytes);
+        data.touch();
         Ok(())
     }
     fn exists(&self, path: &str) -> bool {
@@ -220,7 +232,7 @@ impl Vfs for MemoryFs {
         let key = file_key(dst);
         let mut store = self.store.write();
         store.check_destination(&key)?;
-        *store.files.entry(key.into_owned()).or_default().write() = data;
+        store.writable(key.into_owned()).write().replace(data);
         Ok(())
     }
     fn rename(&self, src: &str, dst: &str) -> Result<()> {
@@ -247,19 +259,17 @@ impl Vfs for MemoryFs {
     }
     fn modified_ms(&self, path: &str) -> Result<i64> {
         let store = self.store.read();
-        if store.directories.is_some() && !store.files.contains_key(file_key(path).as_ref()) {
-            return Err(not_mounted(path));
-        }
-        // No mtime in memory: report epoch (freshness = oldest), so cache checks treat
-        // mounted files as always stale rather than crashing.
-        Ok(0)
+        if store.directories.is_none() { return Ok(0); }
+        store.files.get(file_key(path).as_ref())
+            .map(|data| data.read().modified_ms.unwrap_or(0))
+            .ok_or_else(|| not_mounted(path))
     }
     fn file_len(&self, path: &str) -> Result<u64> {
         self.store
             .read()
             .files
             .get(file_key(path).as_ref())
-            .map(|bytes| bytes.read().len() as u64)
+            .map(|data| data.read().bytes.len() as u64)
             .ok_or_else(|| not_mounted(path))
     }
     fn read_dir(&self, dir: &str) -> Result<Vec<String>> {
@@ -292,7 +302,9 @@ impl Vfs for MemoryFs {
         let key = file_key(path);
         let mut store = self.store.write();
         store.check_destination(&key)?;
-        store.files.insert(key.into_owned(), Arc::new(RwLock::new(bytes.to_vec())));
+        let data = FileData::shared(bytes.to_vec(), store.directories.is_some());
+        data.write().touch();
+        store.files.insert(key.into_owned(), data);
         Ok(())
     }
 }
