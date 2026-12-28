@@ -1,4 +1,3 @@
-// requires-caps: threads
 // Task.Wait(long timeoutMs) 与 Task<T>.Result(long timeoutMs) 零包装限时等待。
 namespace Z42CoreTaskWaitTimeoutTests;
 
@@ -27,6 +26,7 @@ void test_wait_and_result_timeout_presettled_and_validation() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要挂起等待未完成的任务并超时唤醒")]
 void test_wait_and_result_timeout_does_not_cancel_source_task() {
     var voidGate = new TaskPromise();
     Assert.Throws("TimeoutException", () => voidGate.Task.Wait(0));
@@ -44,6 +44,7 @@ void test_wait_and_result_timeout_does_not_cancel_source_task() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要调度延时完成的子任务")]
 void test_wait_and_result_timeout_completes_before_deadline_in_task() {
     using var scope = Task.Scope();
     Task<int> work = scope.Spawn(() => {

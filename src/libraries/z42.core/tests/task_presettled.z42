@@ -1,0 +1,45 @@
+namespace Z42ThreadingTaskFsmExtTests;
+
+using Std.Threading;
+using Std.Harness;
+
+[Test]
+void test_presettled_task_factories_zero_scheduler_overhead() {
+    Task completed = Task.CompletedTask;
+    Assert.True(Object.ReferenceEquals(completed, Task.CompletedTask));
+    Assert.True(Object.ReferenceEquals(completed, Task.Delay(0)));
+    Assert.Equal(TaskState.Completed, completed.State);
+    Assert.Equal(TaskStatus.Succeeded, completed.Status);
+    Assert.True(completed.IsCompletedSuccessfully);
+    completed.Wait();
+
+    Task<int> ok = Task.FromResult(42);
+    Task<string> ok2 = Task<string>.FromResult("hello");
+    Assert.Equal(TaskStatus.Succeeded, ok.Status);
+    Assert.Equal(42, await ok);
+    Assert.Equal("hello", await ok2);
+
+    Task canceledVoid = Task.FromCanceled();
+    Assert.Equal(TaskStatus.Canceled, canceledVoid.Status);
+    Assert.True(canceledVoid.IsCanceled);
+    bool threwCancelVoid = false;
+    try { await canceledVoid; } catch (OperationCanceledException) { threwCancelVoid = true; }
+    Assert.True(threwCancelVoid);
+
+    Task<int> canceledTyped = Task<int>.FromCanceled();
+    Assert.Equal(TaskStatus.Canceled, canceledTyped.Status);
+    Assert.Equal(-9, canceledTyped.ResultOr(-9));
+
+    var boom = new InvalidOperationException("preset-boom");
+    Task faultedVoid = Task.FromException(boom);
+    Assert.Equal(TaskStatus.Faulted, faultedVoid.Status);
+    Assert.True(Object.ReferenceEquals(boom, faultedVoid.Exception));
+    bool threwFaultVoid = false;
+    try { faultedVoid.Wait(); } catch (InvalidOperationException e) { threwFaultVoid = e == boom; }
+    Assert.True(threwFaultVoid);
+
+    Task<int> faultedTyped = Task<int>.FromException(boom);
+    Assert.Equal(TaskStatus.Faulted, faultedTyped.Status);
+    Assert.True(Object.ReferenceEquals(boom, faultedTyped.Exception));
+    Assert.Equal(-5, faultedTyped.ResultOr(-5));
+}
