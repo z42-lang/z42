@@ -56,6 +56,7 @@ jobs:
       ios: ${{ steps.filter.outputs.ios }}
       wasm: ${{ steps.filter.outputs.wasm }}
       stdlib: ${{ steps.filter.outputs.stdlib }}
+      vm_jit_matrix: ${{ steps.filter.outputs.vm_jit_matrix }}
       stdlib_matrix: ${{ steps.filter.outputs.stdlib_matrix }}
       archive_checks: ${{ steps.filter.outputs.archive_checks }}
       # 当前 nightly → 本 commit 的累计改动是否影响 SDK；只在 push to main 上判，其余事件为空（= 照常发布）。
@@ -396,7 +397,7 @@ jobs:
         run: ./.github/ci/xtask --toolchain "$PWD/.z42" test e2e --mode interp --no-rebuild --goldens-archive .z42/goldens.tar --jobs 4
 
   # ── VM goldens 的 JIT 门：覆盖 x86_64 SysV (linux-x64)、AArch64 (linux-arm64) 与 Win64 (windows-x64) 三种 ABI。
-  # test-host 只跑 interp；每条腿复用同一份平台无关 goldens.tar，单 job 跑全量 JIT。
+  # 定时及手动全量另跑 macOS arm64。test-host 只跑 interp；每条腿复用同一份平台无关 goldens.tar，单 job 跑全量 JIT。
   vm-jit-consistency:
     name: test-vm-jit(${{ matrix.platform }})
     timeout-minutes: 45
@@ -407,11 +408,7 @@ jobs:
       (needs.changes.outputs.vm == 'true' || needs.changes.outputs.compiler == 'true')
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' }}
-      matrix:
-        include:
-          - { os: ubuntu-latest,    platform: linux-x64 }
-          - { os: ubuntu-24.04-arm, platform: linux-arm64 }
-          - { os: windows-latest,   platform: windows-x64 }
+      matrix: ${{ fromJSON(needs.changes.outputs.vm_jit_matrix) }}
     runs-on: ${{ matrix.os }}
 
     steps:
