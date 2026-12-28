@@ -65,6 +65,13 @@ pub trait Vfs: Send + Sync {
     /// Write so a reader sees the old contents or the complete new ones, never a mix.
     fn write_atomic(&self, path: &str, bytes: &[u8]) -> Result<()>;
 
+    /// Distinguish a missing file from a missing parent. Flat virtual stores
+    /// accept every parent unless they implement directory semantics.
+    fn parent_exists(&self, path: &str) -> bool {
+        self.local_path(path).and_then(Path::parent)
+            .is_none_or(|p| p.as_os_str().is_empty() || p.is_dir())
+    }
+
     /// `path` as a file on the OS file system, when this VFS is one. A caller that needs a
     /// property only a real file system has — real directories, real modification times
     /// worth caching on — asks this instead of checking which implementation it holds.
