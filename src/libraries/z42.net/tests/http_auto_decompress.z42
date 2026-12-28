@@ -1,10 +1,4 @@
-// requires-caps: socket-listen
-// add-z42-net-http-compression (2026-05-27): HttpClient.SetAutoDecompress.
-//
-// API-level tests only. End-to-end gzip round-trip via real TcpListener
-// is feasible but introduces threading + port-binding flake — defer to
-// the broader test-suite once z42.net's e2e harness gets a stable
-// gzip-server fixture.
+// HttpClient configuration does not open a socket.
 namespace Z42NetHttpAutoDecompressTests;
 
 using Std.Net.Http;

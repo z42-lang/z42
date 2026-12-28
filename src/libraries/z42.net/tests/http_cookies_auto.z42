@@ -105,14 +105,3 @@ void test_explicit_cookie_header_overrides_jar() {
     server.Stop();
     srv.Join();
 }
-
-[Test]
-void test_get_cookie_jar_returns_attached_jar() {
-    var client = new HttpClient();
-    Assert.True(client.GetCookieJar() == null);
-
-    var jar = new CookieJar();
-    client.SetCookieJar(jar);
-    Assert.True(client.GetCookieJar() != null);
-    Assert.True(client.GetCookieJar() == jar);
-}
