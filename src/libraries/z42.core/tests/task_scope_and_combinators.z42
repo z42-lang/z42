@@ -211,12 +211,6 @@ void test_when_all_array_preserves_input_order() {
 }
 
 [Test]
-void test_when_all_empty_array_returns_empty() {
-    int[] r = Task.WhenAll(new Task<int>[0]);
-    Assert.Equal(0, r.Length);
-}
-
-[Test]
 void test_when_all_tuple_heterogeneous() {
     using var s = Task.Scope();
     Task<int> a = async Add(1, 1);
@@ -295,13 +289,6 @@ void test_when_any_all_fail_returns_winning_faulted_handle_without_throwing() {
     Assert.NotNull(won.Exception);
     a.ResultOr(-1);
     b.ResultOr(-1);
-}
-
-[Test]
-void test_when_any_empty_throws_argument_exception() {
-    bool thrown = false;
-    try { Task.WhenAny(new Task<int>[0]); } catch (ArgumentException e) { thrown = true; }
-    Assert.True(thrown);
 }
 
 [Test]

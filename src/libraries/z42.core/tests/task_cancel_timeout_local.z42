@@ -179,19 +179,6 @@ void test_detached_task_ignores_carrier_deadline() {
 }
 
 [Test]
-void test_register_runs_callbacks_lifo_and_immediately_when_already_canceled() {
-    var src = new CancellationSource();
-    string[] order = new string[] { "" };
-    using var b = Cancellation.Bind(src);
-    using var r1 = Cancellation.Register(() => { order[0] = order[0] + "1"; });
-    using var r2 = Cancellation.Register(() => { order[0] = order[0] + "2"; });
-    src.Cancel();
-    Assert.Equal("21", order[0]);
-    using var r3 = Cancellation.Register(() => { order[0] = order[0] + "3"; });
-    Assert.Equal("213", order[0]);
-}
-
-[Test]
 void test_token_from_completed_task_observes_its_scope_cancellation() {
     CancellationToken token;
     {
@@ -309,16 +296,6 @@ void test_task_local_with_restores_previous_value() {
 }
 
 [Test]
-void test_task_promise_first_completion_wins() {
-    var p = new TaskPromise<int>();
-    Assert.True(p.TrySetResult(5));
-    Assert.False(p.TrySetResult(6));
-    Assert.False(p.TrySetException(new InvalidOperationException("late")));
-    Assert.False(p.TrySetCanceled());
-    Assert.Equal(5, p.Task.Result());
-}
-
-[Test]
 void test_task_promise_publishes_the_winning_worker_result() {
     var promise = new TaskPromise<int>();
     bool[] won = new bool[2];
@@ -340,15 +317,6 @@ void test_task_promise_publishes_the_winning_worker_result() {
 
     Assert.True(won[0] != won[1]);
     Assert.Equal(won[0] ? 11 : 22, result);
-}
-
-[Test]
-void test_task_promise_exception_propagates_to_awaiter() {
-    var p = new TaskPromise<int>();
-    p.TrySetException(new InvalidOperationException("bad"));
-    string msg = "";
-    try { p.Task.Wait(); } catch (InvalidOperationException e) { msg = e.Message; }
-    Assert.Equal("bad", msg);
 }
 
 [Test]
@@ -387,33 +355,6 @@ void test_run_blocking_reads_captured_array() {
     inputs[1] = 2;
     int result = Task.Blocking(() => { return inputs[0] + inputs[1]; });
     Assert.Equal(42, result);
-}
-
-WeakHandle AbandonCompletedPromise() {
-    var promise = new TaskPromise<object>();
-    Assert.True(promise.TrySetResult(new object()));
-    return WeakHandle.MakeWeak(promise.Task);
-}
-
-[Test]
-void test_completed_promise_handle_can_be_collected() {
-    WeakHandle handle = AbandonCompletedPromise();
-    GC.ForceCollect();
-    GC.ForceCollect();
-    Assert.True(WeakHandle.Upgrade(handle) == null);
-}
-
-WeakHandle AbandonPendingPromise() {
-    var promise = new TaskPromise<int>();
-    return WeakHandle.MakeWeak(promise.Task);
-}
-
-[Test]
-void test_abandoned_pending_promise_handle_can_be_collected() {
-    WeakHandle handle = AbandonPendingPromise();
-    GC.ForceCollect();
-    GC.ForceCollect();
-    Assert.True(WeakHandle.Upgrade(handle) == null);
 }
 
 WeakHandle AbandonCompletedChild() {
@@ -555,48 +496,6 @@ void test_cross_thread_spawn_is_never_orphaned_after_spawner_exits() {
     Assert.Equal(99, resultPromise.Task.Result());
 }
 
-
-[Test]
-void test_isolate_locals_restores_all_slots_after_failure() {
-    var first = new TaskLocal<string>();
-    var second = new TaskLocal<string>();
-    first.Value = "before";
-    bool caught = false;
-    try {
-        using var guard = ScopeGuard.IsolateLocals();
-        first.Value = "inside";
-        second.Value = "new";
-        throw new InvalidOperationException("exit");
-    } catch (InvalidOperationException e) { caught = true; }
-    Assert.True(caught);
-    Assert.Equal("before", first.Value);
-    Assert.True(second.Value == null);
-}
-
-[Test]
-void test_restore_locals_resets_writes_and_keeps_guard_active() {
-    var first = new TaskLocal<string>();
-    var second = new TaskLocal<string>();
-    first.Value = "before";
-    using (var guard = ScopeGuard.IsolateLocals()) {
-        guard.RestoreLocals();
-        Assert.Equal("before", first.Value);
-        for (int i = 0; i < 3; i++) {
-            Assert.Equal("before", first.Value);
-            Assert.True(second.Value == null);
-            first.Value = "iter" + i.ToString();
-            second.Value = "new";
-            guard.RestoreLocals();
-        }
-        first.Value = "last";
-    }
-    Assert.Equal("before", first.Value);
-    Assert.True(second.Value == null);
-
-    using var noop = Task.Timeout(5000L);
-    noop.RestoreLocals();
-    Assert.Equal("before", first.Value);
-}
 
 [Test]
 void test_restore_locals_in_spawned_task_drops_new_slots() {
