@@ -5,7 +5,8 @@
 //!
 //! Read / glob / exists are the compile-critical ops (DepScan). Write ops mutate the map;
 //! `write_atomic` degrades to a plain write (no fsync in memory). Directory semantics are
-//! derived from complete path components: a directory exists when a file lives under it.
+//! derived from complete path components. Web stores also retain explicitly created
+//! directories, including empty ones, under the same lock as file contents.
 use parking_lot::RwLock;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
@@ -17,7 +18,40 @@ use super::{glob_match, Vfs};
 /// never see each other's files; VMs sharing one `Arc<MemoryFs>` share it.
 #[derive(Debug, Default)]
 pub struct MemoryFs {
-    files: RwLock<HashMap<String, Vec<u8>>>,
+    store: RwLock<Store>,
+}
+
+#[derive(Debug, Default)]
+struct Store {
+    files: HashMap<String, Vec<u8>>,
+    // Slash-terminated prefixes. Mount-only stores keep their implicit directory semantics.
+    directories: Option<BTreeSet<String>>,
+}
+
+impl Store {
+    fn paths(&self) -> impl Iterator<Item = &String> {
+        self.files.keys().chain(self.directories.iter().flatten())
+    }
+
+    fn check_file(&self, key: &str) -> Result<()> {
+        if let Some(dirs) = &self.directories {
+            let prefix = directory_prefix(key);
+            if dirs.contains(&prefix) || self.files.keys().any(|p| descendant(p, &prefix).is_some()) {
+                return Err(Error::new(ErrorKind::IsADirectory, key.to_owned()));
+            }
+            self.check_parents(key)?;
+        }
+        Ok(())
+    }
+
+    fn check_parents(&self, path: &str) -> Result<()> {
+        for (end, _) in path.match_indices('/') {
+            if end > 0 && self.files.contains_key(&path[..end]) {
+                return Err(Error::new(ErrorKind::NotADirectory, path[..end].to_owned()));
+            }
+        }
+        Ok(())
+    }
 }
 
 impl MemoryFs {
@@ -25,10 +59,15 @@ impl MemoryFs {
         Self::default()
     }
 
+    /// Writable Web VM store, including empty directories created by the program.
+    pub(crate) fn with_directories() -> Self {
+        Self { store: RwLock::new(Store { directories: Some(BTreeSet::new()), ..Store::default() }) }
+    }
+
     /// Add (or replace) a virtual file. The embedder's way to populate the store before
     /// any VM runs on it.
     pub fn mount(&self, path: &str, bytes: Vec<u8>) {
-        self.files.write().insert(file_key(path).into_owned(), bytes);
+        self.store.write().files.insert(file_key(path).into_owned(), bytes);
     }
 }
 
@@ -58,8 +97,8 @@ fn descendant<'a>(file: &'a str, prefix: &str) -> Option<&'a str> {
     (!path.is_empty() && !path.starts_with('/')).then_some(path)
 }
 
-fn child_names<'a>(files: &'a HashMap<String, Vec<u8>>, prefix: &str) -> BTreeSet<&'a str> {
-    files.keys()
+fn child_names<'a>(store: &'a Store, prefix: &str) -> BTreeSet<&'a str> {
+    store.paths()
         .filter_map(|path| descendant(path, prefix))
         .map(|path| path.split_once('/').map_or(path, |(name, _)| name))
         .collect()
@@ -71,8 +110,9 @@ fn not_mounted(path: &str) -> Error {
 
 impl Vfs for MemoryFs {
     fn read(&self, path: &str) -> Result<Vec<u8>> {
-        self.files
+        self.store
             .read()
+            .files
             .get(file_key(path).as_ref())
             .cloned()
             .ok_or_else(|| not_mounted(path))
@@ -82,46 +122,80 @@ impl Vfs for MemoryFs {
         String::from_utf8(bytes).map_err(|e| Error::new(ErrorKind::InvalidData, format!("vfs: `{path}` not utf8: {e}")))
     }
     fn write(&self, path: &str, bytes: &[u8]) -> Result<()> {
-        self.mount(path, bytes.to_vec());
+        let key = file_key(path);
+        let mut store = self.store.write();
+        store.check_file(&key)?;
+        store.files.insert(key.into_owned(), bytes.to_vec());
         Ok(())
     }
     fn append(&self, path: &str, bytes: &[u8]) -> Result<()> {
-        self.files.write().entry(file_key(path).into_owned()).or_default().extend_from_slice(bytes);
+        let key = file_key(path);
+        let mut store = self.store.write();
+        store.check_file(&key)?;
+        store.files.entry(key.into_owned()).or_default().extend_from_slice(bytes);
         Ok(())
     }
     fn exists(&self, path: &str) -> bool {
-        self.files.read().contains_key(file_key(path).as_ref())
+        self.store.read().files.contains_key(file_key(path).as_ref())
     }
     fn is_dir(&self, dir: &str) -> bool {
         let prefix = directory_prefix(dir);
-        self.files.read().keys().any(|path| descendant(path, &prefix).is_some())
+        let store = self.store.read();
+        store.directories.as_ref().is_some_and(|dirs| dirs.contains(&prefix))
+            || store.paths().any(|path| descendant(path, &prefix).is_some())
     }
     fn remove_file(&self, path: &str) -> Result<()> {
-        self.files.write().remove(file_key(path).as_ref());
+        self.store.write().files.remove(file_key(path).as_ref());
         Ok(())
     }
     fn remove_dir(&self, dir: &str, recursive: bool) -> Result<()> {
         let prefix = directory_prefix(dir);
-        let mut files = self.files.write();
-        if recursive {
-            files.retain(|path, _| descendant(path, &prefix).is_none());
-        } else if files.keys().any(|path| descendant(path, &prefix).is_some()) {
+        let mut store = self.store.write();
+        let children = store.paths().any(|path| descendant(path, &prefix).is_some());
+        if !recursive && children {
             return Err(Error::new(ErrorKind::DirectoryNotEmpty, format!("vfs: `{dir}` is not empty")));
+        }
+        if let Some(dirs) = &mut store.directories {
+            if !dirs.remove(&prefix) && !children {
+                return Err(not_mounted(dir));
+            }
+            if recursive {
+                dirs.retain(|path| descendant(path, &prefix).is_none());
+            }
+        }
+        if recursive {
+            store.files.retain(|path, _| descendant(path, &prefix).is_none());
         }
         Ok(())
     }
     fn copy(&self, src: &str, dst: &str) -> Result<()> {
-        self.mount(dst, self.read(src)?);
+        let data = self.read(src)?;
+        let key = file_key(dst);
+        let mut store = self.store.write();
+        store.check_file(&key)?;
+        store.files.insert(key.into_owned(), data);
         Ok(())
     }
     fn rename(&self, src: &str, dst: &str) -> Result<()> {
-        let mut files = self.files.write();
-        let bytes = files.remove(file_key(src).as_ref()).ok_or_else(|| not_mounted(src))?;
-        files.insert(file_key(dst).into_owned(), bytes);
+        let mut store = self.store.write();
+        let key = file_key(dst);
+        store.check_file(&key)?;
+        let bytes = store.files.remove(file_key(src).as_ref()).ok_or_else(|| not_mounted(src))?;
+        store.files.insert(key.into_owned(), bytes);
         Ok(())
     }
-    fn create_dir_all(&self, _path: &str) -> Result<()> {
-        // Directories are implicit (a prefix of a file key); nothing to allocate.
+    fn create_dir_all(&self, path: &str) -> Result<()> {
+        let mut store = self.store.write();
+        if store.directories.is_none() {
+            return Ok(());
+        }
+        let prefix = directory_prefix(path);
+        store.check_parents(&prefix)?;
+        if let Some(dirs) = &mut store.directories {
+            for (end, _) in prefix.match_indices('/') {
+                dirs.insert(prefix[..=end].to_owned());
+            }
+        }
         Ok(())
     }
     fn modified_ms(&self, _path: &str) -> Result<i64> {
@@ -130,19 +204,20 @@ impl Vfs for MemoryFs {
         Ok(0)
     }
     fn file_len(&self, path: &str) -> Result<u64> {
-        self.files
+        self.store
             .read()
+            .files
             .get(file_key(path).as_ref())
             .map(|bytes| bytes.len() as u64)
             .ok_or_else(|| not_mounted(path))
     }
     fn read_dir(&self, dir: &str) -> Result<Vec<String>> {
         let prefix = directory_prefix(dir);
-        Ok(child_names(&self.files.read(), &prefix).into_iter().map(str::to_owned).collect())
+        Ok(child_names(&self.store.read(), &prefix).into_iter().map(str::to_owned).collect())
     }
     fn glob(&self, dir: &str, pattern: &str) -> Result<Vec<String>> {
         let prefix = directory_prefix(dir);
-        Ok(child_names(&self.files.read(), &prefix).into_iter()
+        Ok(child_names(&self.store.read(), &prefix).into_iter()
             .filter(|name| glob_match(pattern, name))
             .map(|name| format!("{prefix}{name}"))
             .collect())

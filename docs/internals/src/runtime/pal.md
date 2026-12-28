@@ -114,7 +114,7 @@ pub fn glob_match(pattern, text) -> bool; // Vfs::glob 的 `*` / `?` 语言
 
 // pal/fs/
 pub struct LocalFs;                       // std::fs；write_atomic = tmp + sync_before_rename + rename
-pub struct MemoryFs;                      // 实例自有 path → bytes；mount(path, bytes)；目录由前缀推出
+pub struct MemoryFs;                      // 实例自有 path → bytes；mount(path, bytes)；挂载目录由前缀推出，Web VM 还保留显式目录
 ```
 
 - **谁给句柄**：创建 VM 的一方，包括 `VmContext::with_vfs` / `with_module_and_vfs`、`host::LoadOptions::vfs`、
@@ -126,7 +126,10 @@ pub struct MemoryFs;                      // 实例自有 path → bytes；mount
 - **能力而非类型判断**：需要「真文件系统」性质的调用方问 `local_path`——.NET 的
   FileNotFound / DirectoryNotFound 区分要看父目录是否存在（虚拟文件系统没有真目录，一律按存在算）；
   `namespace_index` 按 (size, mtime) 记忆 NSPC 只在本地文件系统上做（`MemoryFs` 的 mtime 恒为 0）。
-- **不走 VFS 的**：FileStream 句柄、临时文件 / 目录、硬链接 / 符号链接、权限位、`Stdio.ToFile`——它们是
+- **临时路径**：文件和目录都在 VM 的 VFS 创建。Web 的可写内存文件系统在同一把锁下维护文件与显式目录，
+  `CreateTempDir` 返回的空目录可立即枚举，移除最后一个文件后仍存在。只通过挂载文件推导的目录仍随最后一个文件消失。
+  这不提供 FileStream、权限位或持久化，Web 不声明完整的 `fs` 能力。
+- **不走 VFS 的**：FileStream 句柄、硬链接 / 符号链接、权限位、`Stdio.ToFile`——它们是
   OS 操作，直接用标准库的文件 API / 下面的 OS 调用。
 
 PAL 为 `corelib/io/fs.rs` 提供 VFS 之外的两个 OS 操作。
