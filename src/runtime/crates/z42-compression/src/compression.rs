@@ -43,7 +43,6 @@ fn flate_level(level: i32) -> Result<FlateLevel, (i32, String)> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn zstd_level(level: i32) -> Result<i32, (i32, String)> {
     match level {
         1..=22 => Ok(level),
@@ -94,18 +93,12 @@ pub fn deflate_decompress(input: &[u8], mode: i32) -> AlgoResult {
     Ok(out)
 }
 
-// zstd one-shot — non-wasm only. Wasm callers handle the unsupported case
-// at the C ABI shim layer (see lib.rs); these functions don't compile in
-// at all on wasm so any caller path is a logic bug.
-
-#[cfg(not(target_arch = "wasm32"))]
 pub fn zstd_compress(input: &[u8], level: i32) -> AlgoResult {
     let level = zstd_level(level)?;
     zstd::stream::encode_all(input, level)
         .map_err(|e| (Z42_COMPRESSION_ERR_COMPRESS, e.to_string()))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub fn zstd_decompress(input: &[u8]) -> AlgoResult {
     zstd::stream::decode_all(input)
         .map_err(|e| (Z42_COMPRESSION_ERR_DECOMPRESS, format!("invalid zstd data: {e}")))
@@ -234,7 +227,6 @@ enum Handle {
     DeflateEnc(DeflateEncoder<Vec<u8>>),
     ZlibEnc(ZlibEncoder<Vec<u8>>),
     GzipEnc(GzEncoder<Vec<u8>>),
-    #[cfg(not(target_arch = "wasm32"))]
     ZstdEnc(zstd::stream::Encoder<'static, Vec<u8>>),
     // add-compression-streaming-decode : push-mode decoders
     // backed by flate2::write::*Decoder<Vec<u8>>. `compressor_feed` writes
@@ -244,13 +236,7 @@ enum Handle {
     DeflateDec(DeflateDecoderWrite<Vec<u8>>),
     ZlibDec(ZlibDecoderWrite<Vec<u8>>),
     GzipDec(GzDecoderWrite<Vec<u8>>),
-    #[cfg(not(target_arch = "wasm32"))]
     ZstdDec(zstd::stream::write::Decoder<'static, Vec<u8>>),
-    // wasm32 keeps a `Vec<u8>` placeholder so `compressor_begin` /
-    // `compressor_feed` don't fail-fast; `compressor_finish` returns
-    // the unsupported error (preserves the existing wasm contract).
-    #[cfg(target_arch = "wasm32")]
-    ZstdDec(Vec<u8>),
 }
 
 fn slots() -> &'static Mutex<HashMap<u64, Handle>> {
@@ -269,14 +255,11 @@ pub fn compressor_begin(algo: i32, level: i32, is_decompress: bool) -> Result<u6
             ALGO_DEFLATE_RAW => Handle::DeflateDec(DeflateDecoderWrite::new(Vec::new())),
             ALGO_ZLIB        => Handle::ZlibDec(ZlibDecoderWrite::new(Vec::new())),
             ALGO_GZIP        => Handle::GzipDec(GzDecoderWrite::new(Vec::new())),
-            #[cfg(not(target_arch = "wasm32"))]
             ALGO_ZSTD        => {
                 let dec = zstd::stream::write::Decoder::new(Vec::new())
                     .map_err(|e| (Z42_COMPRESSION_ERR_DECOMPRESS, e.to_string()))?;
                 Handle::ZstdDec(dec)
             }
-            #[cfg(target_arch = "wasm32")]
-            ALGO_ZSTD        => Handle::ZstdDec(Vec::new()),
             other => return Err((Z42_COMPRESSION_ERR_INVALID_MODE,
                                  format!("unknown algo {other} for decompress"))),
         }
@@ -285,15 +268,11 @@ pub fn compressor_begin(algo: i32, level: i32, is_decompress: bool) -> Result<u6
             ALGO_DEFLATE_RAW => Handle::DeflateEnc(DeflateEncoder::new(Vec::new(), flate_level(level)?)),
             ALGO_ZLIB        => Handle::ZlibEnc(ZlibEncoder::new(Vec::new(), flate_level(level)?)),
             ALGO_GZIP        => Handle::GzipEnc(GzEncoder::new(Vec::new(), flate_level(level)?)),
-            #[cfg(not(target_arch = "wasm32"))]
             ALGO_ZSTD => {
                 let enc = zstd::stream::Encoder::new(Vec::new(), zstd_level(level)?)
                     .map_err(|e| (Z42_COMPRESSION_ERR_COMPRESS, e.to_string()))?;
                 Handle::ZstdEnc(enc)
             }
-            #[cfg(target_arch = "wasm32")]
-            ALGO_ZSTD => return Err((Z42_COMPRESSION_ERR_INVALID_MODE,
-                "zstd not supported on wasm32 — see compression.md Deferred: compression-future-wasm-zstd".into())),
             other => return Err((Z42_COMPRESSION_ERR_INVALID_MODE,
                                  format!("unknown algo {other} for compress"))),
         }
@@ -320,7 +299,6 @@ pub fn compressor_feed(slot_id: u64, chunk: &[u8]) -> Result<Vec<u8>, (i32, Stri
             e.write_all(chunk).map_err(|e| (Z42_COMPRESSION_ERR_COMPRESS, e.to_string()))?;
             std::mem::take(e.get_mut())
         }
-        #[cfg(not(target_arch = "wasm32"))]
         Handle::ZstdEnc(e) => {
             e.write_all(chunk).map_err(|e| (Z42_COMPRESSION_ERR_COMPRESS, e.to_string()))?;
             std::mem::take(e.get_mut())
@@ -337,15 +315,9 @@ pub fn compressor_feed(slot_id: u64, chunk: &[u8]) -> Result<Vec<u8>, (i32, Stri
             d.write_all(chunk).map_err(|e| (Z42_COMPRESSION_ERR_DECOMPRESS, e.to_string()))?;
             std::mem::take(d.get_mut())
         }
-        #[cfg(not(target_arch = "wasm32"))]
         Handle::ZstdDec(d) => {
             d.write_all(chunk).map_err(|e| (Z42_COMPRESSION_ERR_DECOMPRESS, e.to_string()))?;
             std::mem::take(d.get_mut())
-        }
-        #[cfg(target_arch = "wasm32")]
-        Handle::ZstdDec(buf) => {
-            buf.extend_from_slice(chunk);
-            Vec::new()
         }
     };
     Ok(out)
@@ -358,7 +330,6 @@ pub fn compressor_finish(slot_id: u64) -> Result<Vec<u8>, (i32, String)> {
         Handle::DeflateEnc(e) => e.finish().map_err(|e| (Z42_COMPRESSION_ERR_COMPRESS, e.to_string())),
         Handle::ZlibEnc(e)    => e.finish().map_err(|e| (Z42_COMPRESSION_ERR_COMPRESS, e.to_string())),
         Handle::GzipEnc(e)    => e.finish().map_err(|e| (Z42_COMPRESSION_ERR_COMPRESS, e.to_string())),
-        #[cfg(not(target_arch = "wasm32"))]
         Handle::ZstdEnc(e)    => e.finish().map_err(|e| (Z42_COMPRESSION_ERR_COMPRESS, e.to_string())),
         // add-compression-streaming-decode : drain the
         // decoder's tail (flush any buffered output). `finish` returns
@@ -367,14 +338,10 @@ pub fn compressor_finish(slot_id: u64) -> Result<Vec<u8>, (i32, String)> {
         Handle::DeflateDec(d) => d.finish().map_err(|e| (Z42_COMPRESSION_ERR_DECOMPRESS, e.to_string())),
         Handle::ZlibDec(d)    => d.finish().map_err(|e| (Z42_COMPRESSION_ERR_DECOMPRESS, e.to_string())),
         Handle::GzipDec(d)    => d.finish().map_err(|e| (Z42_COMPRESSION_ERR_DECOMPRESS, e.to_string())),
-        #[cfg(not(target_arch = "wasm32"))]
         Handle::ZstdDec(mut d) => {
             d.flush().map_err(|e| (Z42_COMPRESSION_ERR_DECOMPRESS, e.to_string()))?;
             Ok(std::mem::take(d.get_mut()))
         }
-        #[cfg(target_arch = "wasm32")]
-        Handle::ZstdDec(_)    => Err((Z42_COMPRESSION_ERR_INVALID_MODE,
-            "zstd not supported on wasm32 — see compression.md Deferred: compression-future-wasm-zstd".into())),
     }
 }
 

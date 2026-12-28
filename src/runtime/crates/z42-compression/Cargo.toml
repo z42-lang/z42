@@ -27,6 +27,8 @@ brotli = { version = "9", default-features = false, features = ["std"], optional
 # works on every target including wasm. Block format LZ4 (the most
 # common; frame format is a wrapper).
 lz4_flex = { version = "0.14", default-features = false, features = ["std", "frame"], optional = true }
+# zstd-sys provides a libc shim for wasm32-unknown-unknown.
+zstd = { version = "0.14", default-features = false, optional = true }
 
 # wasm32 uses miniz_oxide (pure Rust) so flate2 has no C dependency on wasm;
 # native targets use zlib-ng exclusively (avoiding additive Cargo features
@@ -34,16 +36,8 @@ lz4_flex = { version = "0.14", default-features = false, features = ["std", "fra
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 flate2 = { version = "1", default-features = false, features = ["rust_backend"], optional = true }
 
-# Non-wasm-only deps:
-#   * zlib-ng feature: vendored C, needs system clang (works on every
-#     non-wasm target through cc-rs)
-#   * zstd: libzstd is C; cc-rs can't easily target wasm32-unknown-unknown
-#     without WASI SDK / emscripten clang. Excluded on wasm — Std.Compression
-#     .Zstd.* entries on wasm return CompressionException("zstd not supported
-#     on wasm32 — see Deferred: compression-future-wasm-zstd").
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 flate2 = { version = "1", default-features = false, features = ["zlib-ng"], optional = true }
-zstd   = { version = "0.14", default-features = false, optional = true }
 
 # Profile lives at workspace root (src/runtime/Cargo.toml) for the whole
 # workspace; defining one here is ignored with a warning by cargo.

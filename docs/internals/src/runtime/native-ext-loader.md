@@ -18,7 +18,7 @@ host 默认注册模块描述符，查询本身不访问文件系统。首次调
 
 通用 ABI 以指针/长度借用字节数据，由接收方复制。算法的 Rust 容器不会穿过 C 调用；运行时只在调用结束后分配托管返回值。压缩错误通过通用异常报告入口复制类名和消息；独立的传统 `z42_compression_*` C API 继续保留返回码、线程 last-error 和分配侧 free 规则。
 
-WASM 上 Zstandard 仍返回既有的不支持错误；其 C 依赖尚未纳入该目标，不因注册方式改变而宣称支持。
+WASM 的 Zstandard 通过 zstd-sys 自带的 wasm32 适配层链接 libzstd，与桌面共享一次性和流式实现。构建时需要支持 wasm32 的 clang 和 llvm-ar。
 
 ## 验证
 

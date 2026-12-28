@@ -54,6 +54,8 @@ Rust crate 仍从源码位置编，产物输出到副本（见[产物布局 §3]
 
 默认 `.wasm` 是面向产品发布的最小 release，排除 profiler/debug 等非必需开发组件。需要这些能力时通过静态库显式选入并重新链接，生成单独的定制产物；release 优化配置本身不等于已完成组件裁剪。
 
+构建 browser-wasm 运行时还需在 PATH 提供支持 wasm32 的 `clang` 和 `llvm-ar`，供 zstd-sys 编译 libzstd。只使用预编译运行时打包应用时无需编译 libzstd。
+
 最容易的一个：不需要模拟器。
 
 ```bash

@@ -133,7 +133,6 @@ void test_gzip_capability_flags() {
 // ── Zstd pipeline ────────────────────────────────────────────────────────
 
 [Test]
-[Skip(platform: "wasm", reason: "WASM 构建不含 Zstandard 后端")]
 void test_zstd_wrap_write_round_trip() {
     byte[] plain = _MakeText();
     MemoryStream dest = new MemoryStream();
@@ -151,7 +150,6 @@ void test_zstd_wrap_write_round_trip() {
 }
 
 [Test]
-[Skip(platform: "wasm", reason: "WASM 构建不含 Zstandard 后端")]
 void test_zstd_wrap_read_round_trip() {
     byte[] plain = _MakeText();
     byte[] compressed = Zstd.Compress(plain);
