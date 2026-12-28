@@ -1,4 +1,3 @@
-// requires-caps: env
 // extend-z42-io-script-helpers (2026-05-16)：GetCurrentDirectory / SetCurrentDirectory。
 namespace Z42IoEnvCwdTests;
 
@@ -8,11 +7,13 @@ using Std.Harness;
 [Test]
 void test_get_current_directory_returns_absolute_path() {
     string cwd = Environment.GetCurrentDirectory();
+    if (Platform.IsWasm()) { Assert.Equal("/", cwd); }
     Assert.True(cwd.Length > 0);
     Assert.True(Path.IsRooted(cwd));
 }
 
 [Test]
+[Skip(feature: "env", reason: "需要修改进程工作目录")]
 void test_set_then_get_round_trip() {
     string original = Environment.GetCurrentDirectory();
     string tmp = File.CreateTempDir("cwdtest");
@@ -29,6 +30,7 @@ void test_set_then_get_round_trip() {
 }
 
 [Test]
+[Skip(feature: "env", reason: "需要修改进程工作目录")]
 void test_set_nonexistent_throws() {
     bool caught = false;
     try { Environment.SetCurrentDirectory("/nonexistent-z42-cwd-test-12345"); }
