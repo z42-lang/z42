@@ -265,13 +265,15 @@ impl Program {
                             {
                                 if call_dst < ir.max_reg {
                                     if let (
-                                        Some(cs),
+                                        Some((recv, arg1)),
                                         Ok(site_u16),
                                         Ok(call_dst_u16),
                                         Ok(arr_u16),
                                         Ok(idx_u16),
                                     ) = (
-                                        call_sites.get(site as usize),
+                                        call_sites.get(site as usize).and_then(|cs| {
+                                            super::prepare_helpers::call_operands(cs, ir.max_reg)
+                                        }),
                                         u16::try_from(site),
                                         u16::try_from(call_dst),
                                         u16::try_from(arr),
@@ -279,15 +281,7 @@ impl Program {
                                     ) {
                                         if arr_u16 < CALL_FAST_INELIGIBLE
                                             && idx_u16 < CALL_FAST_INELIGIBLE
-                                            && cs.has_forwarded_mta == 0
-                                            && cs.mta.len == 0
-                                            && cs.str_intrinsic == IrStrIntrinsic::None
-                                            && cs.direct_reader.entry.is_null()
-                                            && cs.args.len == 2
-                                            && !cs.args.ptr.is_null()
                                         {
-                                            let args = unsafe { cs.args.as_slice() };
-                                            let recv = args[0];
                                             let next_consumes_call_dst = ii + 2 < body_end
                                                 && match body[ii + 2] {
                                                     IrInsn::Convert { src, .. } => src == call_dst,
@@ -296,10 +290,8 @@ impl Program {
                                                     }
                                                     _ => false,
                                                 };
-                                            if args[1] == t
+                                            if arg1 == t
                                                 && recv != t
-                                                && recv < ir.max_reg
-                                                && recv < u32::from(CALL_FAST_INELIGIBLE)
                                                 && !next_consumes_call_dst
                                             {
                                                 elidable_slot.fill(None);
@@ -340,19 +332,7 @@ impl Program {
                                 (u16::try_from(call_dst), u16::try_from(site))
                             {
                                 let eligible = call_sites.get(site as usize).is_some_and(|cs| {
-                                    cs.has_forwarded_mta == 0
-                                        && cs.mta.len == 0
-                                        && cs.str_intrinsic == IrStrIntrinsic::None
-                                        && cs.direct_reader.entry.is_null()
-                                        && cs.args.len == 2
-                                        && !cs.args.ptr.is_null()
-                                        && {
-                                            let args = unsafe { cs.args.as_slice() };
-                                            args[0] < ir.max_reg
-                                                && args[1] < ir.max_reg
-                                                && args[0] < u32::from(CALL_FAST_INELIGIBLE)
-                                                && args[1] < u32::from(CALL_FAST_INELIGIBLE)
-                                        }
+                                    super::prepare_helpers::packed_call_operands(cs, ir.max_reg).is_some()
                                 });
                                 if eligible {
                                     // Pattern A: `call_dst = Call; cv_dst = Convert(call_dst, to_tag)`
