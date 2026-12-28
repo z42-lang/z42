@@ -191,3 +191,49 @@ fn vm_cost_method_fixup() {
         println!("method_fixup {case} ns={:.2}", samples[15] as f64 / 20_000.0);
     }
 }
+
+#[test]
+fn method_override_updates_alias_slot_without_mutating_base() {
+    let mut base = method_descriptor(None, &["Read", "Write"], &[]);
+    base.vtable_index.insert("IReader#Read".into(), 0);
+    let child = method_descriptor(Some(&base), &["IReader#Read", "Write"], &[]);
+    assert_eq!(child.vtable.len(), 2);
+    assert_eq!(child.vtable[0], ("IReader#Read".into(), "Derived.IReader#Read".into()));
+    assert_eq!(child.vtable[1], ("Write".into(), "Derived.Write".into()));
+    assert_eq!(child.vtable_index.get("Read"), Some(&0));
+    assert_eq!(child.vtable_index.get("IReader#Read"), Some(&0));
+    assert_eq!(base.vtable[0], ("Read".into(), "Base.Read".into()));
+    let grandchild = method_descriptor(Some(&child), &["Read"], &[]);
+    assert_eq!(grandchild.vtable[0], ("Read".into(), "Derived.Read".into()));
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_method_override() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    for (width, overrides, owner) in [
+        (1, 1, "Leaf"), (8, 8, "Leaf"), (8, 8, "LongerChild"),
+        (64, 64, "Leaf"), (64, 8, "Leaf"), (8, 0, "Leaf"),
+    ] {
+        let names: Vec<_> = (0..width).map(|i| format!("Method{i}")).collect();
+        let refs: Vec<_> = names.iter().map(String::as_str).collect();
+        let base = method_descriptor(None, &refs, &[]);
+        let own: Vec<Box<str>> = (0..width).map(|i| {
+            let prefix = if i < overrides { "Method" } else { "Added" };
+            format!("{owner}.{prefix}{i}").into()
+        }).collect();
+        let merge = || merge_with_base(&[], &own, &[], &[], owner, Some(black_box(&base)));
+        assert_eq!(merge().2.len(), 2 * width - overrides);
+        let n = 16000 / width;
+        let mut samples = Vec::new();
+        for _ in 0..21 {
+            let start = Instant::now();
+            for _ in 0..n { black_box(merge()); }
+            samples.push(start.elapsed().as_nanos() as f64 / n as f64);
+        }
+        samples.sort_by(f64::total_cmp);
+        println!("method_override {width} {overrides} {owner} ns={:.2}", samples[10]);
+    }
+}
