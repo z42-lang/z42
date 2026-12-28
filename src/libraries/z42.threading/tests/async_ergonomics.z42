@@ -216,6 +216,27 @@ void test_async_lazy_cancel_does_not_poison_and_watch_propagates_outer_timeout()
     Assert.Equal(42, lazy.GetValue());
     Assert.True(lazy.IsValueCreated);
 
+    // 1b. Outer Task.Timeout on leader must also not poison AsyncLazy (even with retryOnFailure = false).
+    var timeoutAttempts = new AtomicInt(0);
+    var lazyTimeout = new AsyncLazy<int>(() => {
+        if (timeoutAttempts.Increment() == 1) {
+            Task.Sleep(500);
+            return 1;
+        }
+        return 99;
+    }, false);
+    bool leaderTimedOut = false;
+    try {
+        using var _ = Task.Timeout(20L);
+        lazyTimeout.GetValue();
+    } catch (TimeoutException e) {
+        leaderTimedOut = true;
+    }
+    Assert.True(leaderTimedOut);
+    Assert.False(lazyTimeout.IsValueCreated);
+    Assert.Equal(99, lazyTimeout.GetValue());
+    Assert.True(lazyTimeout.IsValueCreated);
+
     // 2. Watch.Changed(timeoutMs) must propagate outer Task.Timeout instead of returning false.
     var w = new Watch<int>(0);
     var rx = w.Subscribe();

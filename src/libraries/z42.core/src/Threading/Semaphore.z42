@@ -150,7 +150,7 @@ public sealed class Semaphore {
         if (this._waiters.Load() == 0) {
             return;
         }
-        Monitor.Enter(this._mon);
+        Monitor.EnterAdaptive(this._mon);
         if (releaseCount == 1) {
             Monitor.ExitOne(this._mon);
         } else {

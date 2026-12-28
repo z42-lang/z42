@@ -195,7 +195,7 @@ impl WorkerPool {
             }
             let stack_size = core.vm_thread_stack_size;
             let slot = current;
-            self.spawned_base.store(current + 1, Ordering::Release);
+            self.spawned_base.fetch_add(1, Ordering::AcqRel);
             let core_weak = Arc::downgrade(&core);
             drop(core);
 

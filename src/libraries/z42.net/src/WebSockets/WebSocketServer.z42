@@ -1,5 +1,6 @@
 namespace Std.Net.WebSockets;
 
+using Std.Collections;
 using Std.Crypto;
 using Std.Encoding;
 using Std.IO;
@@ -14,6 +15,7 @@ public class WebSocketServer : IDisposable {
     private TlsListener? _tlsListener;
     private readonly AtomicBool _running;
     private readonly AtomicInt _activeConns;
+    private readonly Mutex<List<TcpClient>> _activePeers;
 
     /// 构造未绑定实例；随后调用 `Bind` 或 `BindTls` 开始监听。
     public WebSocketServer() {
@@ -21,6 +23,7 @@ public class WebSocketServer : IDisposable {
         this._tlsListener = null;
         this._running = new AtomicBool(false);
         this._activeConns = new AtomicInt(0);
+        this._activePeers = new Mutex<List<TcpClient>>(new List<TcpClient>());
     }
 
     /// 绑定明文 WebSocket 监听地址 `host:port`；`port = 0` 由 OS 分配临时端口。
@@ -145,10 +148,13 @@ public class WebSocketServer : IDisposable {
             }
             TcpClient peer = rawPeer;
             this._activeConns.Increment();
+            this._activePeers.WithLock((List<TcpClient> list) => { list.Add(peer); });
             scope.Spawn(() => {
                 try {
                     this._serveAcceptedPeer(peer, tlsLis, handler);
                 } finally {
+                    using var _shield = Cancellation.Shield();
+                    this._activePeers.WithLock((List<TcpClient> list) => { list.Remove(peer); });
                     this._activeConns.Decrement();
                     gate.Release();
                 }
@@ -230,14 +236,27 @@ public class WebSocketServer : IDisposable {
         }
     }
 
-    /// 优雅停机：先停止接受新连接，最多等待 `drainTimeoutMs` 毫秒让在途连接自然结束。
+    /// 优雅停机：先停止接受新连接，最多等待 `drainTimeoutMs` 毫秒后强关残余连接。
     public void Shutdown(int drainTimeoutMs) {
         this.Stop();
-        if (drainTimeoutMs <= 0) { return; }
-        long deadline = Clock.MonoNanos() + (long)drainTimeoutMs * 1000000L;
+        long deadline = drainTimeoutMs > 0 ? Clock.MonoNanos() + (long)drainTimeoutMs * 1000000L : 0L;
         while (this._activeConns.Load() > 0) {
-            if (Clock.MonoNanos() >= deadline) { return; }
+            if (drainTimeoutMs <= 0 || Clock.MonoNanos() >= deadline) {
+                this._forceCloseActivePeers();
+                return;
+            }
             Task.Sleep(5);
+        }
+    }
+
+    private void _forceCloseActivePeers() {
+        TcpClient[] snapshot = null;
+        using (var _shield = Cancellation.Shield()) {
+            snapshot = this._activePeers.Read<TcpClient[]>((List<TcpClient> list) => list.ToArray());
+        }
+        if (snapshot == null) { return; }
+        for (int i = 0; i < snapshot.Length; i = i + 1) {
+            try { snapshot[i].Dispose(); } catch (Exception e) { }
         }
     }
 

@@ -82,7 +82,9 @@ public sealed class AsyncLazy<T> {
                     this._value = computed;
                     this._phase.Store(2);
                     this._factory = null;
-                } else if (this._retryOnFailure || (err is OperationCanceledException)) {
+                } else if (this._retryOnFailure
+                        || (err is OperationCanceledException)
+                        || (err is TimeoutException)) {
                     this._phase.Store(0);
                 } else {
                     this._fault = err;

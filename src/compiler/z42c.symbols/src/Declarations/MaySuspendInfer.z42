@@ -68,7 +68,8 @@ public static partial class MaySuspendInfer {
         bool match = false;
         if (baseFqn == "Std.Threading.Mutex") {
             match = methodName == "Lock" || methodName == "TryLock" || methodName == "Read"
-                || methodName == "TryRead" || methodName == "Update" || methodName == "TryUpdate";
+                || methodName == "TryRead" || methodName == "Update" || methodName == "TryUpdate"
+                || methodName == "WithLock" || methodName == "TryWithLock";
         } else if (baseFqn == "Std.Threading.RwLock") {
             match = methodName == "Read" || methodName == "TryRead" || methodName == "Write"
                 || methodName == "TryWrite" || methodName == "Update" || methodName == "TryUpdate";
