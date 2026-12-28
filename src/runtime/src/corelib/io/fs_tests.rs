@@ -342,3 +342,24 @@ fn file_open_read_write_preserves_and_mutates_in_place() {
     crate::exec::builtin_dispatch::exec_builtin(&c, "__file_close", &[Value::I64(slot)]).unwrap();
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn memory_stream_builtin_uses_the_vm_store_and_shares_whole_file_writes() {
+    use crate::pal::fs::{MemoryFs, Vfs};
+    let fs = std::sync::Arc::new(MemoryFs::with_directories());
+    let c = VmContext::with_vfs(fs.clone());
+    let path = "/virtual/isolated.bin";
+    fs.create_dir_all("/virtual").unwrap();
+    assert!(matches!(fail(&c, "__file_open", &[str_v(path), Value::I64(0)]), BuiltinError::FileNotFound(_)));
+    assert!(matches!(fail(&c, "__file_open", &[str_v("/missing/file"), Value::I64(1)]), BuiltinError::DirectoryNotFound(_)));
+    let Value::I64(slot) = exec_builtin_value(&c, "__file_open", &[str_v(path), Value::I64(3)]).unwrap()
+        else { panic!("expected stream slot") };
+    let data = c.heap().alloc_bytes(b"abc".to_vec());
+    crate::exec::builtin_dispatch::exec_builtin(&c, "__file_write", &[Value::I64(slot), data, Value::I64(0), Value::I64(3)]).unwrap();
+    assert_eq!(fs.read(path).unwrap(), b"abc");
+    fs.append(path, b"d").unwrap();
+    assert_eq!(exec_builtin_value(&c, "__file_length", &[Value::I64(slot)]).unwrap(), Value::I64(4));
+    assert_eq!(exec_builtin_value(&c, "__file_position", &[Value::I64(slot)]).unwrap(), Value::I64(3));
+    crate::exec::builtin_dispatch::exec_builtin(&c, "__file_close", &[Value::I64(slot)]).unwrap();
+    assert_eq!(super::state(&c).unwrap().slots.count(), 0);
+}

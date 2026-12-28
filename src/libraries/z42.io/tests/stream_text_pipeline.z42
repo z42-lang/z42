@@ -28,7 +28,6 @@ void test_writer_to_reader_via_memory_stream() {
 // ── StreamWriter → FileStream → StreamReader pipeline ───────────────────
 
 [Test]
-[Skip(feature: "fs", reason: "通过临时文件验证文件流")]
 void test_writer_to_filestream_then_read_back() {
     string path = File.CreateTempFile("z42_streamtxt_", ".txt");
     try {
@@ -63,7 +62,6 @@ void test_writer_to_filestream_then_read_back() {
 // ── Multibyte content survives byte ↔ char hop ──────────────────────────
 
 [Test]
-[Skip(feature: "fs", reason: "通过临时文件验证文件流")]
 void test_multibyte_round_trip_via_filestream() {
     string path = File.CreateTempFile("z42_streamtxt_mb_", ".txt");
     try {
@@ -91,7 +89,6 @@ void test_multibyte_round_trip_via_filestream() {
 // ── ReadToEnd on a freshly drained FileStream ───────────────────────────
 
 [Test]
-[Skip(feature: "fs", reason: "通过临时文件验证文件流")]
 void test_read_to_end_from_filestream() {
     string path = File.CreateTempFile("z42_streamtxt_rte_", ".txt");
     try {

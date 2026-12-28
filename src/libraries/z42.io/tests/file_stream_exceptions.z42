@@ -1,4 +1,3 @@
-// requires-caps: fs
 // runtime-audit P1-8: FileStream / File failures are .NET's exception types (thrown by
 // the VM); permission denied is `UnauthorizedAccessException`.
 namespace Z42IoFileStreamExceptionsTests;
