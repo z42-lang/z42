@@ -34,6 +34,17 @@ class CiTrackFake : CiTracker {
 }
 
 void _ciTrackChecks() {
+    string marker = "── VM golden selfcheck (missing bytecode must fail) ──";
+    string missing = "  FAIL: missing (missing bytecode)";
+    string prefix = "2026-12-28T15:21:25.2150910Z ";
+    string expected = prefix + marker + "\r\n" + prefix + missing;
+    var mixed = _ciFindFailures(expected + "\n  FAIL Suite.socket: mismatch", false);
+    if (mixed.Count != 1 || !mixed.Contains("Suite.socket")
+        || !_ciFindFailures(expected + "\n" + missing, false).Contains("missing")
+        || !_ciFindFailures(marker + "\nother test\n" + missing, false).Contains("missing")
+        || !_ciFindFailures(marker + "\nFAIL: basic/ctor (missing bytecode)", false).Contains("basic/ctor")) {
+        throw new Exception("CI must distinguish the expected missing-bytecode selfcheck from real failures");
+    }
     var api = new CiTrackFake();
     if (_ciTrack(api, "o/r", "2", true) != 1 || api.Writes != 0 || _ciTrack(api, "o/r", "2", false) != 1 || api.Writes != 1) {
         throw new Exception("CI issue deduplication or dry run");

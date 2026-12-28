@@ -8,6 +8,7 @@ List<string> _ciFindFailures(string log, bool bench, bool sdk = false) {
     var pending = new List<string>();
     bool micro = false;
     bool resampled = false;
+    bool afterGoldenSelfcheck = false;
     Regex safe = Regex.Compile("^[a-zA-Z0-9_./:+-]+( \\[[-a-zA-Z0-9_./:@]+\\])?( pause)?$");
     Regex embedded = Regex.Compile("\"name\": *\"([^\"]+)\", *\"status\": *\"failed\"");
     foreach (string raw in log.Split("\n")) {
@@ -15,6 +16,11 @@ List<string> _ciFindFailures(string log, bool bench, bool sdk = false) {
         if (line.Length > 28 && line.CharAt(4) == '-' && line.CharAt(10) == 'T') {
             line = line.Substring(line.IndexOf(" ") + 1).Trim();
         }
+        // The VM golden selfcheck deliberately runs one case without its bytecode.
+        // Match only its immediate diagnostic, never a real case by name alone.
+        bool expected = afterGoldenSelfcheck && line == "FAIL: missing (missing bytecode)";
+        afterGoldenSelfcheck = line == "── VM golden selfcheck (missing bytecode must fail) ──";
+        if (expected) { continue; }
         string name = "";
         if (sdk) {
             // Only named fixture mismatches emitted by the SDK harness carry
