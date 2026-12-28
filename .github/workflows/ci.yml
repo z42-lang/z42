@@ -999,6 +999,13 @@ jobs:
           name: junit-android-${{ matrix.shard }}
           path: artifacts/intermediate/toolchain/workload/android/host/z42vm/build/outputs/androidTest-results/connected/**
           if-no-files-found: warn
+      - name: Upload Android embedded test cases
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-embedded-${{ matrix.shard }}
+          path: artifacts/intermediate/toolchain/workload/android/host/z42vm/build/outputs/**/embedded.json
+          if-no-files-found: error
 
   test-desktop:
     name: test-desktop-cabi(linux-x64)
