@@ -2,6 +2,24 @@ use super::*;
 use z42_rs::engine::ir::{IrBlock, IrFunction, IrInsn, IrTerm, IrType};
 
 #[test]
+fn frequent_reads_and_writes_cannot_wrap_back_to_single_use() {
+    let mut insns = vec![IrInsn::ConstI64 { dst: 1, val: 7 }];
+    insns.extend((0..257).map(|_| IrInsn::Add { dst: 2, a: 0, b: 1 }));
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: insns.len() as u32,
+        terminator: IrTerm::RetVal { reg: 2 },
+    }];
+    let types = [IrType::I64; 3];
+    let ir = make_ir(&blocks, &insns, &types, 3, 1);
+    let counts = analysis::IrAnalysis::build(&ir, &blocks, &insns).unwrap();
+    assert_eq!(counts.defs[1], 1);
+    assert!(counts.uses[1] > 1);
+    assert!(counts.defs[2] > 1);
+    assert_eq!(counts.uses[2], 1);
+}
+
+#[test]
 fn relocation_checks_both_narrow_edges_but_keeps_wide_targets() {
     let limit = u32::from(u16::MAX);
     let fused = BcOp::CmpSetJumpI64 {
