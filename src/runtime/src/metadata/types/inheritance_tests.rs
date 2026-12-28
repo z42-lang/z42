@@ -128,3 +128,66 @@ fn vm_cost_inherited_fields() {
         println!("fields {inherited} {own} {overlap} {merge_ns:.2} {check_ns:.2} {pending_ns:.2}");
     }
 }
+
+fn method_descriptor(base: Option<&TypeDesc>, methods: &[&str], flags: &[bool]) -> TypeDesc {
+    let mut td = descriptor(vec![], base);
+    let own: Vec<Box<str>> = methods.iter().map(|m| format!("{}.{m}", td.name).into()).collect();
+    (td.fields, td.field_index, td.vtable, td.vtable_index) =
+        merge_with_base(&[], &own, flags, &[], &td.name, base);
+    let cold = td.cold.as_mut().unwrap();
+    cold.own_methods = own.into();
+    cold.own_static_flags = flags.into();
+    td
+}
+
+#[test]
+fn method_fixup_counts_only_distinct_new_instance_slots() {
+    let mut base = method_descriptor(None, &["Read", "Write"], &[]);
+    base.vtable_index.insert("IReader#Read".into(), 0);
+    for (names, flags, extra) in [
+        (&[][..], &[][..], 0),
+        (&["Read", "IReader#Read", "Static"], &[false, false, true], 0),
+        (&["Read", "Next", "Next"], &[], 1),
+        (&["Next", "Skip", "Next"], &[false, true], 1),
+        (&["Next", "Last", "Next"], &[], 2),
+    ] {
+        let mut child = method_descriptor(Some(&base), names, flags);
+        assert_eq!(child.vtable.len(), base.vtable.len() + extra);
+        assert!(!needs_fixup(&child, &base));
+        child.vtable.push(("Stale".into(), "Derived.Stale".into()));
+        assert!(needs_fixup(&child, &base));
+        child.vtable.truncate(base.vtable.len() + extra - 1);
+        assert!(needs_fixup(&child, &base));
+    }
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_method_fixup() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    let base = method_descriptor(None, &["Read", "Write"], &[]);
+    for (case, names, flags) in [
+        ("empty", &[][..], &[][..]),
+        ("override", &["Read"], &[]),
+        ("static", &["Skip"], &[true]),
+        ("one", &["Next"], &[]),
+        ("duplicate", &["Next", "Read", "Next"], &[]),
+        ("two", &["Next", "Last"], &[]),
+        ("many", &["A", "B", "C", "D", "E", "F", "G", "H"], &[]),
+    ] {
+        let child = method_descriptor(Some(&base), names, flags);
+        assert!(!needs_fixup(&child, &base));
+        let mut samples = [0; 31];
+        for elapsed in &mut samples {
+            let start = Instant::now();
+            for _ in 0..20_000 {
+                black_box(needs_fixup(black_box(&child), black_box(&base)));
+            }
+            *elapsed = start.elapsed().as_nanos();
+        }
+        samples.sort_unstable();
+        println!("method_fixup {case} ns={:.2}", samples[15] as f64 / 20_000.0);
+    }
+}
