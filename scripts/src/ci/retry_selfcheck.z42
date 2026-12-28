@@ -134,7 +134,38 @@ CiFakeGitHub _ciFailedMain() {
     return api;
 }
 
+CiFakeGitHub _ciFullRun(string trigger) {
+    var api = _ciFailedMain();
+    api.RunData.Set("event", JsonValue.OfString(trigger));
+    api.Jobs.At(3).Set("conclusion", JsonValue.OfString("skipped"));
+    return api;
+}
+
+void _ciFullRetryChecks() {
+    foreach (string trigger in new string[]{ "schedule", "workflow_dispatch" }) {
+        var api = _ciFullRun(trigger);
+        _gateAssert(_ciRetry(api, "owner/repo", "42", 1L, false).Contains("2/3")
+            && api.Posts == 1 && api.Signals == 0, "full CI retries without writing nightly status");
+        api = _ciFullRun(trigger);
+        api.RunData.Set("run_attempt", JsonValue.OfLong(3L));
+        _gateAssert(_ciRetry(api, "owner/repo", "42", 3L, false).StartsWith("Skipped:")
+            && api.Posts == 0, "full CI budget");
+        api = _ciFullRun(trigger); api.Race = "main";
+        _ciAssertSkipped(api, "main advanced during full CI inspection");
+        api = _ciFullRun(trigger); api.RunData.Set("head_branch", JsonValue.OfString("topic"));
+        _ciAssertSkipped(api, "non-main full CI");
+        api = _ciFullRun(trigger); api.RunData.Get("head_repository").Set("full_name", JsonValue.OfString("fork/repo"));
+        _ciAssertSkipped(api, "foreign full CI");
+        api = _ciFullRun(trigger); api.Jobs.At(3).Set("conclusion", JsonValue.OfString("failure"));
+        _ciAssertSkipped(api, "full CI cannot excuse a publication error");
+        foreach (string reason in new string[]{ "mixed", "annotation", "steps", "runner" }) {
+            api = _ciFullRun(trigger); _ciBreakRetry(api, reason); _ciAssertSkipped(api, trigger + " " + reason);
+        }
+    }
+}
+
 void _ciMainRetryChecks() {
+    _ciFullRetryChecks();
     _ciNightlyInputChecks();
     var api = _ciFailedMain();
     _gateAssert(_ciRetry(api, "owner/repo", "42", 1L, false).Contains("2/6") && api.Posts == 1 && api.Signals == 1, "main signals pending after a blocked nightly retry");

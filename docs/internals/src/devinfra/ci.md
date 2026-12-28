@@ -257,16 +257,16 @@ GitHub 放弃获取 runner 时，job API 可能报告 `cancelled`，`needs` 矩�
 
 ### 未获取 runner 的恢复
 
-`retry-ci-runner.yml` 在 PR 或 main 推送的 CI 失败后读取 API，由 `scripts/src/ci/retry.z42` 决定是否重试：
+`retry-ci-runner.yml` 在 PR 或 main 的 CI 失败后读取 API，由 `scripts/src/ci/retry.z42` 决定是否重试：
 
-- 仅处理 `.github/workflows/ci.yml`。PR 必须仍开放、目标为 main、head 与该次运行一致。推送必须来自本仓库 main，且仍是 main 最新提交。
+- 仅处理 `.github/workflows/ci.yml`。PR 必须仍开放、目标为 main、head 与该次运行一致。推送、定时全量和手动全量必须来自本仓库 main，且仍是 main 最新提交。
 - 运行已结束且结论为 failure；不恢复手动取消、被新提交取消的运行，也不处理过期的完成事件。
 - 除汇总门 `ci-ok` 和下述发布前置检查外，每个失败 / 取消的 job 都必须没有 runner、没有执行步骤，且所有 failure
   annotation 均明确说明 hosted runner 获取失败。出现任意实际编译 / 测试错误或无法识别的故障就不重试。
-- 一次 API 请求重跑失败 job 及其下游（含 `ci-ok`），复用成功 job 的产物。总轮次含首轮和手动重跑，PR 上限为 3，main push 上限为 6。
+- 一次 API 请求重跑失败 job 及其下游（含 `ci-ok`），复用成功 job 的产物。总轮次含首轮和手动重跑，PR、定时全量和手动全量上限为 3，main push 上限为 6。
   前两次自动重试直接请求，第 4、5、6 轮自动请求前分别等待 60、120、240 秒。等待由恢复任务承担，不占用 macOS runner。
   请求前再次检查运行状态与分支 head，避免恢复已过期的运行。手动触发恢复和 `--dry-run` 不等待。
-- 仅当宿主测试或打包任务确认未获得 runner 时，main 上的 `publish-nightly` 才允许随之恢复，且其唯一失败步骤必须是 `Verify nightly inputs`。归档汇总或上传失败仍需人工排查。
+- 仅 main 推送允许在宿主测试或打包任务确认未获得 runner 时一并恢复已执行的 `publish-nightly`，且其唯一失败步骤必须是 `Verify nightly inputs`。定时和手动全量的恢复程序不写提交状态。归档汇总或上传失败仍需人工排查。
 - 恢复 workflow 只执行自身可信 revision 的脚本，不检出 PR、不消费 PR artifacts。写权限用于请求重跑、报告 PR 重试进度和更新 main 的发布状态。
 - 仅重跑失败作业时，已成功的规划作业不会重新写入等待状态。GitHub 接受 main 重试请求后，恢复程序将同一运行的 `Nightly SDK` 失败状态改回 pending，标明重试轮次。已发布的 SDK 和其他运行的发布状态保持不变。首轮失败仍保留在 Actions 记录中，最终结果由重跑的 `ci-ok` 写入。
 - GitHub 接受 PR 自动重试后，在受测提交上写入独立的 `CI runner retry` 状态，显示 pending、轮次和原运行链接。
@@ -563,7 +563,7 @@ minor 不一致就会把所有 job 推进两代自举那条已知会挂的路。
 | `deploy-book.yml` | `build` / `deploy` | 三本书 + 安装脚本发到 GitHub Pages；引导构建 xtask 后执行 `xtask build docs book --out _site`，生成标准库包页并校验站点，标准库源码、`z42.doc` 和 `scripts/src/build/docs/` 的改动也会触发 |
 | `jit-fixpoint-check.yml` | `jit-fixpoint(<rid>)` | JIT 不动点实验腿 |
 | `track-regressions.yml` | `track` | 自动跟踪具名测试失败与性能回归 |
-| `retry-ci-runner.yml` | `queue-status` / `retry` | main 排队状态，PR 和 main 推送的 CI 在 hosted runner 获取失败时有限重试，见上文资源队列与恢复规则 |
+| `retry-ci-runner.yml` | `queue-status` / `retry` | main 排队状态，PR、main 推送、定时和手动全量的 CI 在 hosted runner 获取失败时有限重试，见上文资源队列与恢复规则 |
 
 ## 5. 本地镜像 CI
 
