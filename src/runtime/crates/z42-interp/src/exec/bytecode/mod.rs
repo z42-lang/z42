@@ -57,6 +57,7 @@ mod lower;
 mod call_ic;
 mod call_tail;
 mod cold;
+mod counted_loop;
 mod dispatch;
 mod dispatch_helpers;
 mod op;

@@ -9,44 +9,6 @@ use super::dispatch_helpers::{
 core::arch::global_asm!(".section .text.z42_execute,\"ax\",@progbits\n.p2align 6\n");
 
 impl Program {
-    /// Resolve `(entry_block, entry_instr)` to a flat bytecode PC, returning `None` if the
-    /// target instruction was fused or skipped so the caller can fall back to IR execution.
-    pub(crate) fn pc_for(
-        &self,
-        entry_block: usize,
-        entry_instr: usize,
-        ir: &z42_rs::engine::ir::IrFunction,
-    ) -> Option<u32> {
-        let start_pc = *self.starts.get(entry_block)? as usize;
-        let end_pc = self
-            .starts
-            .get(entry_block + 1)
-            .map_or(self.code.len(), |&p| p as usize);
-        if start_pc == end_pc {
-            return None;
-        }
-        if entry_instr == 0 {
-            return Some(start_pc as u32);
-        }
-        let b_u16 = u16::try_from(entry_block).ok()?;
-        let i_u16 = u16::try_from(entry_instr).ok()?;
-        for pc in start_pc..end_pc {
-            if self.locs[pc] == (b_u16, i_u16) {
-                return Some(pc as u32);
-            }
-        }
-        // Check omitted fallthrough `Br { target: entry_block + 1 }` at block terminator.
-        let blocks = unsafe { ir.blocks() };
-        let blk = blocks.get(entry_block)?;
-        if entry_instr == blk.insns_len as usize
-            && matches!(blk.terminator, z42_rs::engine::ir::IrTerm::Br { target } if target as usize == entry_block + 1)
-            && self.locs.get(end_pc) == Some(&(b_u16.checked_add(1)?, 0))
-        {
-            return Some(end_pc as u32);
-        }
-        None
-    }
-
     #[inline(always)]
     pub(crate) unsafe fn execute(
         &self,
@@ -140,6 +102,7 @@ impl Program {
         let mut regs: *mut AbiValue = unsafe { (*env.frame).native.regs.ptr };
 
         let code_base = self.code.as_ptr();
+        let code_len = self.code.len();
         let mut pc = unsafe { code_base.add(entry_pc as usize) };
         #[cfg(feature = "opcode-profile")]
         let mut previous = None;
@@ -162,6 +125,22 @@ impl Program {
                 }
                 pc = unsafe { code_base.add($target_pc as usize) };
                 continue;
+            }};
+        }
+
+        macro_rules! try_batch {
+            ($min_ops:expr, $guard:expr, $call:expr) => {{
+                #[cfg(target_arch = "wasm32")]
+                let budget = sp_rem;
+                #[cfg(not(target_arch = "wasm32"))]
+                let budget = if osr_threshold == 0 { sp_rem } else { 0 };
+                if budget > 1 && unsafe { pc.offset_from_unsigned(code_base) } + $min_ops <= code_len && $guard {
+                    if let Some(b) = unsafe { $call(budget) } {
+                        sp_rem -= b.iters - 1;
+                        if b.exited { pc = unsafe { code_base.add(b.next_pc) }; continue; }
+                        on_backedge!(b.next_pc as u32);
+                    }
+                }
             }};
         }
 
@@ -859,6 +838,8 @@ impl Program {
                 }
 
                 BcOp::ArrayGetI32 { dst, arr, idx } => {
+                    try_batch!(3, matches!(unsafe { *pc.add(1) }, BcOp::SelectOpI64 { .. } | BcOp::MulI64 { .. } | BcOp::BitAndImm { .. }),
+                        |budget| counted_loop::try_batch_array_i32_body_loop(layout, regs, code_base, code_len, pc, dst, arr, idx, budget));
                     if unsafe { fast_mem::try_array_get_i32_reg(layout, regs, dst, arr, idx) } {
                         pc = unsafe { pc.add(1) };
                         continue;
@@ -897,6 +878,8 @@ impl Program {
                     arr,
                     idx,
                 } => {
+                    try_batch!(2, dst == acc && matches!(unsafe { *pc.add(1) }, BcOp::AddImmCmpJumpI64 { .. }),
+                        |budget| counted_loop::try_batch_array_i64_add_loop(layout, regs, code_base, code_len, pc, wrap_i32, acc, arr, idx, budget));
                     if unsafe { reg_tag(regs, acc) } == value_tag::I64 {
                         let elem = unsafe {
                             fast_mem::try_inline_array_get(
@@ -923,6 +906,8 @@ impl Program {
                     arr,
                     idx,
                 } => {
+                    try_batch!(2, dst == acc && matches!(unsafe { *pc.add(1) }, BcOp::AddImmCmpJumpI64 { .. }),
+                        |budget| counted_loop::try_batch_array_i32_add_loop(layout, regs, code_base, code_len, pc, wrap_i32, acc, arr, idx, budget));
                     if unsafe { reg_tag(regs, acc) } == value_tag::I64 {
                         if let Some(elem) =
                             unsafe { fast_mem::try_load_array_i32_reg(layout, regs, arr, idx) }
@@ -1014,6 +999,8 @@ impl Program {
                     cold_step!(self.exec_ir_cold(&env, pc_idx));
                 }
                 BcOp::ArrayGetF64 { dst, arr, idx } => {
+                    try_batch!(4, matches!(unsafe { *pc.add(1) }, BcOp::BinF64 { kind: FloatBinKind::Mul, .. }),
+                        |budget| counted_loop::try_batch_array_f64_body_loop(layout, regs, code_base, code_len, pc, dst, arr, idx, budget));
                     if unsafe { fast_mem::try_array_get_f64_reg(layout, regs, dst, arr, idx) } {
                         pc = unsafe { pc.add(1) };
                         continue;
