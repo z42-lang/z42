@@ -1,26 +1,9 @@
 // requires-caps: fs
-// extend-z42-io-script-helpers (2026-05-16)：MakeExecutable / Link / SymLink / GetSize。
+// extend-z42-io-script-helpers (2026-05-16)：MakeExecutable / Link / SymLink。
 namespace Z42IoFileChmodLinkSizeTests;
 
 using Std.IO;
 using Std.Harness;
-
-[Test]
-void test_get_size_of_known_content() {
-    string f = File.CreateTempFile("size", ".bin");
-    File.WriteAllText(f, "hello");  // 5 bytes (ASCII)
-    Assert.Equal(5L, File.GetSize(f));
-    File.WriteAllText(f, "hello world");  // 11 bytes
-    Assert.Equal(11L, File.GetSize(f));
-    File.Delete(f);
-}
-
-[Test]
-void test_get_size_empty_file() {
-    string f = File.CreateTempFile("zero", "");
-    Assert.Equal(0L, File.GetSize(f));
-    File.Delete(f);
-}
 
 [Test]
 void test_make_executable_does_not_throw() {

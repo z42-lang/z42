@@ -1,4 +1,3 @@
-// requires-caps: threads
 // Wave 4a Task 二级生命周期状态机（TaskState / TaskStatus）、预结算哨兵工厂、WaitAsync、
 // Task.Delay vs Task.Sleep、非泛型 TaskPromise、WhenAny(cancelOthers)、WhenEach 容错句柄流、
 // Selector.Task 分支与 Task.Blocking 禁挂起护栏完整单测。
@@ -13,6 +12,7 @@ int DelayedCompute(TaskPromise gate, int value) {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程调度任务或定时器")]
 void test_two_level_task_state_and_seven_task_statuses() {
     var gate = new TaskPromise();
     var entered = new TaskPromise();
@@ -77,6 +77,7 @@ void test_two_level_task_state_and_seven_task_statuses() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程调度任务或定时器")]
 void test_wait_async_timeout_does_not_cancel_underlying_task() {
     Task<int> ready = Task.FromResult(99);
     Assert.True(Object.ReferenceEquals(ready, ready.WaitAsync(0)));
@@ -121,6 +122,7 @@ void test_wait_async_timeout_does_not_cancel_underlying_task() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程调度任务或定时器")]
 void test_task_delay_handle_and_non_generic_task_promise() {
     Task timer = Task.Delay(12);
     await timer;
@@ -158,6 +160,7 @@ void test_task_delay_handle_and_non_generic_task_promise() {
 delegate void NoSuspendBlockingAction();
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程调度任务或定时器")]
 void test_when_any_cancel_others_flag() {
     // cancelOthers = false（默认）：慢分支不被取消，后续仍可正常汇合。
     var slowGate = new TaskPromise();
@@ -231,6 +234,7 @@ void test_when_each_fault_resilient_streaming() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程调度任务或定时器")]
 void test_selector_task_arms_multiplex_with_channels_and_timers() {
     using var deadline = Task.Timeout(5000);
     var ch = new Channel<string>(1);
@@ -276,6 +280,7 @@ void test_selector_task_arms_multiplex_with_channels_and_timers() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程调度任务或定时器")]
 void test_task_blocking_forbids_async_suspension_inside_worker() {
     // 编译期向 `Task.Blocking` 直传可挂起 lambda 已由 E0515 拦截；此处经 `object` 下转验证运行期线程边界护栏。
     Action raw = () => { Task.Yield(); };

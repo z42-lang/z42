@@ -1,4 +1,3 @@
-// requires-caps: threads
 // 结构化并发（Task.Scope / call-site async-await）与组合子基础语义。
 namespace Z42ThreadingTaskScopeTests;
 
@@ -59,6 +58,7 @@ Func<int> MakeAdd(int a, int b) {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程调度任务或定时器")]
 void test_callsite_async_fork_free_and_lexical_using_task() {
     {
         using Task<int> a = async Add(1, 2);
@@ -82,6 +82,7 @@ void StartEscapedIntoSlot(Task<int>[] slot, int a, int b) {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程调度任务或定时器")]
 void test_free_async_fork_escapes_any_function_and_using_task_cancels_on_exit() {
     Task<int> escaped = StartUnscopedAdd(19, 23);
     Assert.Equal(42, await escaped);
@@ -114,6 +115,7 @@ void test_free_async_fork_escapes_any_function_and_using_task_cancels_on_exit() 
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程调度任务或定时器")]
 void test_scope_fail_fast_rethrows_primary_and_cancels_siblings() {
     bool caught = false;
     Task<int> slow = null;
@@ -129,6 +131,7 @@ void test_scope_fail_fast_rethrows_primary_and_cancels_siblings() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程调度任务或定时器")]
 void test_supervise_aggregates_unobserved_failures() {
     int inner = 0;
     try {
@@ -143,6 +146,7 @@ void test_supervise_aggregates_unobserved_failures() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程调度任务或定时器")]
 void test_supervise_observed_failure_is_not_aggregated() {
     using var s = Task.Scope(true);
     Task<int> bad = s.Spawn(() => Fail("x"));
@@ -156,6 +160,7 @@ WeakHandle ObserveFailureAndKeepWeakHandle(Task<int> child) {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程调度任务或定时器")]
 void test_supervise_remembers_observation_after_handle_collection() {
     using var scope = Task.Scope(true);
     var handle = ObserveFailureAndKeepWeakHandle(scope.Spawn(() => Fail("observed")));
@@ -172,6 +177,7 @@ void test_colorless_call_drives_suspension_from_top_level() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程调度任务或定时器")]
 void test_scope_when_any_cancels_and_joins_loser() {
     var entered = new TaskPromise<int>();
     int[] cleaned = new int[1];
@@ -187,6 +193,7 @@ void test_scope_when_any_cancels_and_joins_loser() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程调度任务或定时器")]
 void test_selector_yields_to_a_queued_channel_producer() {
     using var deadline = Task.Timeout(3000);
     using var s = Task.Scope();
@@ -200,6 +207,7 @@ void test_selector_yields_to_a_queued_channel_producer() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程调度任务或定时器")]
 void test_when_all_array_preserves_input_order() {
     using var s = Task.Scope();
     Task<int>[] ts = new Task<int>[] { async SlowValue(1, 30), async SlowValue(2, 1), async SlowValue(3, 10) };
@@ -211,6 +219,7 @@ void test_when_all_array_preserves_input_order() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程调度任务或定时器")]
 void test_when_all_tuple_heterogeneous() {
     using var s = Task.Scope();
     Task<int> a = async Add(1, 1);
@@ -224,6 +233,7 @@ void test_when_all_tuple_heterogeneous() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程调度任务或定时器")]
 void test_when_any_returns_first_settled_handle_including_fast_failure() {
     using var s = Task.Scope(true);
     Task<int> bad = s.Spawn(() => Fail("fast"));
@@ -252,6 +262,7 @@ void test_when_any_returns_earliest_settled_of_already_completed_tasks() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程调度任务或定时器")]
 void test_when_any_keeps_order_when_one_producer_settles_multiple_tasks() {
     using var s = Task.Scope();
     var later = new TaskPromise<int>();
@@ -280,6 +291,7 @@ void test_when_all_throws_earliest_failure_of_already_completed_tasks() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程调度任务或定时器")]
 void test_when_any_all_fail_returns_winning_faulted_handle_without_throwing() {
     using var s = Task.Scope(true);
     Task<int> a = s.Spawn(() => Fail("1"));
@@ -308,6 +320,7 @@ void test_when_each_orders_tasks_that_completed_before_iteration() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程调度任务或定时器")]
 void test_scope_async_when_all_and_fail_fast_cleanup() {
     {
         (a, b) = Task.WhenAll(async Add(10, 20), async Add(3, 4));
@@ -330,6 +343,7 @@ void test_scope_async_when_all_and_fail_fast_cleanup() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程调度任务或定时器")]
 void test_when_all_and_when_any_large_fanout_and_duplicate_handles() {
     using (var s = Task.Scope()) {
         Task<int>[] many = new Task<int>[128];
@@ -365,6 +379,7 @@ void test_when_all_and_when_any_large_fanout_and_duplicate_handles() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程调度任务或定时器")]
 void test_when_each_independent_cursors_duplicates_and_pending_completion() {
     var a = new TaskPromise<int>();
     var b = new TaskPromise<int>();
@@ -389,6 +404,7 @@ void test_when_each_independent_cursors_duplicates_and_pending_completion() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程调度任务或定时器")]
 void test_when_all_settled_waits_for_the_last_distinct_target() {
     var a = new TaskPromise<int>();
     var b = new TaskPromise<int>();
@@ -405,6 +421,7 @@ void test_when_all_settled_waits_for_the_last_distinct_target() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程调度任务或定时器")]
 void test_when_each_keeps_value_and_reference_results_separate() {
     using var deadline = Task.Timeout(5000);
     var number = new TaskPromise<int>();

@@ -30,7 +30,7 @@ public static class Console {
     /// @param maxCount 非负上限。零立即返回空数组，负数抛 ArgumentOutOfRangeException。
     public static byte[] ReadBytes(int maxCount) {
         Cancellation.CheckRequested();
-        if (!Monitor.CanSuspend()) {
+        if (maxCount <= 0 || !Monitor.CanSuspend()) {
             return Console._readBytesNative(maxCount);
         }
         return Task.Blocking(() => Console._readBytesNative(maxCount));
