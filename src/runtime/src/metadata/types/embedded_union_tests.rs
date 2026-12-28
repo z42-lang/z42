@@ -220,3 +220,73 @@ fn vm_cost_union_references() {
         println!("refscan {count} {every} {reversed} ns={:.2}", samples[10]);
     }
 }
+
+fn reversed_frame_host(frame: &ClassDesc) -> ClassDesc {
+    use crate::object::STRUCT_REF_GCREF;
+    use crate::zpkg::ir::ObjectLayoutDesc;
+
+    let layout = frame.struct_layout.as_ref().unwrap();
+    let size = layout.size;
+    let mut refs = Vec::new();
+    for base in [8, 8 + size] {
+        refs.extend(layout.ref_offsets.iter().map(|r| base + r));
+    }
+    ClassDesc {
+        name: "Host".into(),
+        fields: ["Second", "First"].map(|name| FieldDesc {
+            name: name.into(), type_tag: frame.name.clone(), attributes: Box::new([]), visibility: 0,
+        }).into(),
+        object_layout: Some(ObjectLayoutDesc {
+            size: 8 + size * 2,
+            field_offsets: Box::new([8 + size, 8]),
+            field_sizes: Box::new([size, size]),
+            field_kinds: Box::new([STRUCT_LEAF_STRUCT; 2]),
+            ref_kinds: vec![STRUCT_REF_GCREF; refs.len()].into(),
+            ref_offsets: refs.into(),
+        }),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn object_reference_checks_restart_for_each_reordered_field() {
+    let frame = reference_frame(3, 1);
+    let mut classes = [reversed_frame_host(&frame), frame, message()];
+    for reverse in [false, true] {
+        for offset in 0..=152 {
+            let refs = &mut classes[0].object_layout.as_mut().unwrap().ref_offsets;
+            refs.copy_from_slice(&[offset, 32, 56, 80, 104, 128]);
+            if reverse { refs.reverse(); }
+            let valid = [16, 40, 64, 88, 112, 136].iter()
+                .all(|&start| offset + 8 <= start || offset >= start + 16);
+            assert_eq!(build(&classes).is_ok(), valid, "offset={offset}, reverse={reverse}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_object_union_references() {
+    use std::hint::black_box;
+    use std::time::Instant;
+    for (count, reversed) in [(1, false), (8, false), (64, false), (64, true), (512, false)] {
+        let frame = reference_frame(count, 1);
+        let mut host = reversed_frame_host(&frame);
+        if reversed { host.object_layout.as_mut().unwrap().ref_offsets.reverse(); }
+        let layouts = [frame, message()];
+        let types = layouts.iter().map(|c| (layout_key(c), c)).collect();
+        let regions = build(&layouts).unwrap();
+        let classes = [host];
+        let n = (8000 / count / count).max(4);
+        let mut samples = Vec::new();
+        for _ in 0..21 {
+            let start = Instant::now();
+            for _ in 0..n {
+                validate_objects(black_box(&classes), black_box(&types), black_box(&regions)).unwrap();
+            }
+            samples.push(start.elapsed().as_nanos() as f64 / n as f64);
+        }
+        samples.sort_by(f64::total_cmp);
+        println!("objectscan {count} {reversed} ns={:.2}", samples[10]);
+    }
+}

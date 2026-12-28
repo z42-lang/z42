@@ -179,7 +179,7 @@ fn collect<'a>(
             end = last;
         }
         ensure!(
-            fixed_refs_disjoint(&storage.ref_offsets, &output),
+            fixed_refs_disjoint(&storage.ref_offsets, &output, 0),
             "invalid or overlapping embedded union region in `{name}`"
         );
         regions.insert(name.to_owned(), output.into_boxed_slice());
@@ -245,21 +245,22 @@ fn validate_extents(
 
 // Regions have checked, non-overlapping extents in offset order. Only the
 // last region starting before a slot's end can reach into it if any do.
-fn fixed_refs_disjoint(refs: &[u32], regions: &[EmbeddedUnion]) -> bool {
+fn fixed_refs_disjoint(refs: &[u32], regions: &[EmbeddedUnion], base: u32) -> bool {
+    let start = |region: &EmbeddedUnion| base + region.offset;
     let ordered = refs.is_sorted();
     let mut next = 0;
     for &offset in refs {
         let end = u64::from(offset) + 8;
         if ordered {
-            while next < regions.len() && u64::from(regions[next].offset) < end {
+            while next < regions.len() && u64::from(start(&regions[next])) < end {
                 next += 1;
             }
         } else {
-            next = regions.partition_point(|region| u64::from(region.offset) < end);
+            next = regions.partition_point(|region| u64::from(start(region)) < end);
         }
         if next != 0 {
             let region = &regions[next - 1];
-            if region.offset + region.plan.root().size > offset {
+            if start(region) + region.plan.root().size > offset {
                 return false;
             }
         }
@@ -310,10 +311,9 @@ fn validate_objects(
             .filter_map(|(i, f)| regions.contains_key(&f.type_tag).then_some(i))
             .collect();
         validate_extents(name, storage.size, &extents, &tagged_indices)?;
-        for (index, field) in class.fields.iter().enumerate() {
-            let Some(nested) = regions.get(&field.type_tag) else {
-                continue;
-            };
+        for index in tagged_indices {
+            let field = &class.fields[index];
+            let nested = &regions[&field.type_tag];
             let Some(child) = types
                 .get(field.type_tag.as_str())
                 .and_then(|c| c.struct_layout.as_ref())
@@ -327,16 +327,22 @@ fn validate_objects(
                 "embedded union object field `{name}.{}` does not match its type layout",
                 field.name
             );
-            for region in nested {
+            // The checked field extent contains every nested region. Object
+            // fields may be reordered, so start a fresh scan for each one.
+            let valid = if let [region] = nested.as_ref() {
                 let start = offset + region.offset;
                 let root = region.plan.root();
-                ensure!(
-                    start % root.align as u32 == 0
-                        && no_ref_overlap(&storage.ref_offsets, start, start + root.size),
-                    "invalid embedded union region in `{name}.{}`",
-                    field.name
-                );
-            }
+                start % root.align as u32 == 0
+                    && no_ref_overlap(&storage.ref_offsets, start, start + root.size)
+            } else {
+                nested.iter().all(|r| (offset + r.offset) % r.plan.root().align as u32 == 0)
+                    && fixed_refs_disjoint(&storage.ref_offsets, nested, offset)
+            };
+            ensure!(
+                valid,
+                "invalid embedded union region in `{name}.{}`",
+                field.name
+            );
         }
     }
     Ok(())
