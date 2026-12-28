@@ -605,13 +605,19 @@ pub(crate) fn str_from_chars(ctx: &VmContext, chars: &Value) -> Result<Str, Buil
         return Ok(ctx.heap().alloc_str_known_ascii("", true));
     }
     if let Some(u32s) = b.packed_char_u32s() {
-        if u32s.iter().all(|a| a.load(std::sync::atomic::Ordering::Relaxed) < 0x80) {
+        use std::sync::atomic::Ordering::Relaxed;
+        // Branch once per group on long ASCII inputs. A concurrent writer can
+        // still change a scalar between this probe and the checked copy below.
+        let (groups, tail) = u32s.as_chunks::<8>();
+        if groups.iter().all(|group| group.iter().fold(0u32, |mask, c| mask | c.load(Relaxed)) < 0x80)
+            && tail.iter().all(|c| c.load(Relaxed) < 0x80)
+        {
             let mut ascii_ok = true;
             if let Some(s) = unsafe {
                 ctx.heap().try_alloc_str_with(u32s.len(), Some(true), |dst| {
                     let mut check = 0u32;
                     for (d, a) in dst.iter_mut().zip(u32s) {
-                        let v = a.load(std::sync::atomic::Ordering::Relaxed);
+                        let v = a.load(Relaxed);
                         check |= v;
                         *d = v as u8;
                     }
@@ -626,11 +632,7 @@ pub(crate) fn str_from_chars(ctx: &VmContext, chars: &Value) -> Result<Str, Buil
                 }
             }
         }
-        let mut out = String::with_capacity(u32s.len());
-        for a in u32s {
-            out.push(char::from_u32(a.load(std::sync::atomic::Ordering::Relaxed)).unwrap_or('\0'));
-        }
-        return Ok(ctx.heap().alloc_str(&out));
+        return Ok(encode_packed_chars(ctx, u32s));
     }
     let mut out = String::with_capacity(b.len());
     for v in b.iter_boxed() {
@@ -641,6 +643,15 @@ pub(crate) fn str_from_chars(ctx: &VmContext, chars: &Value) -> Result<Str, Buil
         }
     }
     Ok(ctx.heap().alloc_str(&out))
+}
+
+#[inline(never)]
+fn encode_packed_chars(ctx: &VmContext, chars: &[std::sync::atomic::AtomicU32]) -> Str {
+    let mut out = String::with_capacity(chars.len());
+    for c in chars {
+        out.push(char::from_u32(c.load(std::sync::atomic::Ordering::Relaxed)).unwrap_or('\0'));
+    }
+    ctx.heap().alloc_str(&out)
 }
 
 // ── Object protocol overrides for string ─────────────────────────────────────
