@@ -52,6 +52,12 @@ impl Store {
         Ok(())
     }
 
+    fn check_destination(&self, key: &str) -> Result<()> {
+        self.check_file(key)?;
+        if !self.parent_exists(key) { return Err(not_mounted(key)); }
+        Ok(())
+    }
+
     fn check_parents(&self, path: &str) -> Result<()> {
         for (end, _) in path.match_indices('/') {
             if end > 0 && self.files.contains_key(&path[..end]) {
@@ -69,7 +75,19 @@ impl MemoryFs {
 
     /// Writable Web VM store, including empty directories created by the program.
     pub(crate) fn with_directories() -> Self {
-        Self { store: RwLock::new(Store { directories: Some(BTreeSet::new()), ..Store::default() }) }
+        // Web has a temp root even before the first CreateTempDir call.
+        let directories = Some(BTreeSet::from(["/tmp/".to_owned()]));
+        Self { store: RwLock::new(Store { directories, ..Store::default() }) }
+    }
+
+    /// Host assets may introduce implicit prefixes without a preceding mkdir.
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "static-embedding")))]
+    pub(crate) fn write_asset(&self, path: &str, bytes: &[u8]) -> Result<()> {
+        let key = file_key(path);
+        let mut store = self.store.write();
+        store.check_file(&key)?;
+        store.files.insert(key.into_owned(), bytes.to_vec());
+        Ok(())
     }
 
     /// Add (or replace) a virtual file. The embedder's way to populate the store before
@@ -118,12 +136,11 @@ fn not_mounted(path: &str) -> Error {
 
 impl Vfs for MemoryFs {
     fn read(&self, path: &str) -> Result<Vec<u8>> {
-        self.store
-            .read()
-            .files
-            .get(file_key(path).as_ref())
-            .cloned()
-            .ok_or_else(|| not_mounted(path))
+        let key = file_key(path);
+        let store = self.store.read();
+        if let Some(bytes) = store.files.get(key.as_ref()) { return Ok(bytes.clone()); }
+        store.check_file(&key)?;
+        Err(not_mounted(path))
     }
     fn read_to_string(&self, path: &str) -> Result<String> {
         let bytes = self.read(path)?;
@@ -132,14 +149,14 @@ impl Vfs for MemoryFs {
     fn write(&self, path: &str, bytes: &[u8]) -> Result<()> {
         let key = file_key(path);
         let mut store = self.store.write();
-        store.check_file(&key)?;
+        store.check_destination(&key)?;
         store.files.insert(key.into_owned(), bytes.to_vec());
         Ok(())
     }
     fn append(&self, path: &str, bytes: &[u8]) -> Result<()> {
         let key = file_key(path);
         let mut store = self.store.write();
-        store.check_file(&key)?;
+        store.check_destination(&key)?;
         store.files.entry(key.into_owned()).or_default().extend_from_slice(bytes);
         Ok(())
     }
@@ -153,7 +170,12 @@ impl Vfs for MemoryFs {
             || store.paths().any(|path| descendant(path, &prefix).is_some())
     }
     fn remove_file(&self, path: &str) -> Result<()> {
-        self.store.write().files.remove(file_key(path).as_ref());
+        let key = file_key(path);
+        let mut store = self.store.write();
+        if store.files.remove(key.as_ref()).is_none() && store.directories.is_some() {
+            store.check_file(&key)?;
+            return Err(not_mounted(path));
+        }
         Ok(())
     }
     fn remove_dir(&self, dir: &str, recursive: bool) -> Result<()> {
@@ -180,14 +202,14 @@ impl Vfs for MemoryFs {
         let data = self.read(src)?;
         let key = file_key(dst);
         let mut store = self.store.write();
-        store.check_file(&key)?;
+        store.check_destination(&key)?;
         store.files.insert(key.into_owned(), data);
         Ok(())
     }
     fn rename(&self, src: &str, dst: &str) -> Result<()> {
         let mut store = self.store.write();
         let key = file_key(dst);
-        store.check_file(&key)?;
+        store.check_destination(&key)?;
         let bytes = store.files.remove(file_key(src).as_ref()).ok_or_else(|| not_mounted(src))?;
         store.files.insert(key.into_owned(), bytes);
         Ok(())
@@ -206,7 +228,11 @@ impl Vfs for MemoryFs {
         }
         Ok(())
     }
-    fn modified_ms(&self, _path: &str) -> Result<i64> {
+    fn modified_ms(&self, path: &str) -> Result<i64> {
+        let store = self.store.read();
+        if store.directories.is_some() && !store.files.contains_key(file_key(path).as_ref()) {
+            return Err(not_mounted(path));
+        }
         // No mtime in memory: report epoch (freshness = oldest), so cache checks treat
         // mounted files as always stale rather than crashing.
         Ok(0)
@@ -221,7 +247,17 @@ impl Vfs for MemoryFs {
     }
     fn read_dir(&self, dir: &str) -> Result<Vec<String>> {
         let prefix = directory_prefix(dir);
-        Ok(child_names(&self.store.read(), &prefix).into_iter().map(str::to_owned).collect())
+        let store = self.store.read();
+        let children = child_names(&store, &prefix);
+        if let Some(dirs) = &store.directories {
+            if children.is_empty() && !prefix.is_empty() && prefix != "/" && !dirs.contains(&prefix) {
+                if store.files.contains_key(prefix.trim_end_matches('/')) {
+                    return Err(ErrorKind::NotADirectory.into());
+                }
+                return Err(not_mounted(dir));
+            }
+        }
+        Ok(children.into_iter().map(str::to_owned).collect())
     }
     fn glob(&self, dir: &str, pattern: &str) -> Result<Vec<String>> {
         let prefix = directory_prefix(dir);
@@ -235,16 +271,7 @@ impl Vfs for MemoryFs {
         self.store.read().parent_exists(&file_key(path))
     }
     fn write_atomic(&self, path: &str, bytes: &[u8]) -> Result<()> {
-        // Keep the directory check and replacement under one lock. Host mounts
-        // via ordinary write may still introduce implicit directory prefixes.
-        let key = file_key(path);
-        let mut store = self.store.write();
-        store.check_file(&key)?;
-        if !store.parent_exists(&key) {
-            return Err(not_mounted(path));
-        }
-        store.files.insert(key.into_owned(), bytes.to_vec());
-        Ok(())
+        self.write(path, bytes)
     }
 }
 

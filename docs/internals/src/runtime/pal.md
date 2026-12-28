@@ -123,9 +123,9 @@ pub struct MemoryFs;                      // 实例自有 path → bytes；mount
   页级 `MemoryFs`，`mountFile` / `mountAsset` 写进去，再交给它创建的每台 VM。
 - **隔离**：两台 VM 拿两个 `MemoryFs` 就互不可见（`vm_context_tests` 的
   `two_vms_with_separate_memory_fs_do_not_see_each_others_files`）；共享同一个 `Arc` 才共享文件。
-- **能力而非类型判断**：需要「真文件系统」性质的调用方问 `local_path`——.NET 的
-  FileNotFound / DirectoryNotFound 区分要看父目录是否存在（虚拟文件系统没有真目录，一律按存在算）；
-  `namespace_index` 按 (size, mtime) 记忆 NSPC 只在本地文件系统上做（`MemoryFs` 的 mtime 恒为 0）。
+- **路径错误**：`parent_exists` 区分缺失文件与缺失父目录。Web 程序写、追加、复制和移动文件都要求目标父目录存在。
+  宿主挂载资源仍可引入隐式目录。`MemoryFs::new()` 保留扁平命名空间，`with_directories()` 为 Web 提供临时目录根 `/tmp`。
+  查询缺失文件的修改时间会报错，已有内存文件仍返回纪元时间。只有 `local_path` 可用时才按文件大小和修改时间缓存 NSPC。
 - **临时路径**：文件和目录都在 VM 的 VFS 创建。Web 的可写内存文件系统在同一把锁下维护文件与显式目录，
   `CreateTempDir` 返回的空目录可立即枚举，移除最后一个文件后仍存在。只通过挂载文件推导的目录仍随最后一个文件消失。
   这不提供 FileStream、权限位或持久化，Web 不声明完整的 `fs` 能力。

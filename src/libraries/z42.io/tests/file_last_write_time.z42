@@ -1,4 +1,3 @@
-// requires-caps: fs
 // add-file-last-write-time (2026-06-09)：File.GetLastWriteTime（mtime）本地测试。
 // 覆盖：刚写的文件 mtime 是真实当前时刻（>2020 且 ≤now+1d）/ 重写后 mtime 单调
 // 不减（freshness 检查核心保证）/ 文件不存在抛异常。
@@ -10,6 +9,7 @@ using Std.Time;
 using Std.Harness;
 
 [Test]
+[Skip(feature: "fs", reason: "需要文件系统记录实际修改时间")]
 void test_mtime_is_real_current_time() {
     // 刚写的文件 mtime 应在固定过去时刻之后、且不晚于"现在+1天"（容时钟偏差）。
     // 这验证 native 返回的是真实 unix-ms 当前时间，而非 0 / 垃圾值。
@@ -24,6 +24,7 @@ void test_mtime_is_real_current_time() {
 }
 
 [Test]
+[Skip(feature: "fs", reason: "需要文件系统记录实际修改时间")]
 void test_mtime_monotonic_after_rewrite() {
     // 重写文件后 mtime 单调不减 —— incremental / cache freshness 检查的核心保证。
     string base = File.CreateTempDir("z42mtime");

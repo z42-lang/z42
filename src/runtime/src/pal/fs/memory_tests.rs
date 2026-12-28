@@ -129,3 +129,35 @@ fn explicit_directories_do_not_alias_files() {
     assert!(fs.rename("/data/file", "/out").is_err());
     assert_eq!(fs.read("/data/file").unwrap(), [1]);
 }
+
+#[test]
+fn web_missing_paths_fail_without_creating_implicit_parents() {
+    let fs = MemoryFs::with_directories();
+    fs.write("/tmp/src", b"ok").unwrap();
+    let dst = "/missing/file";
+    for result in [
+        fs.write(dst, b"x"), fs.append(dst, b"x"), fs.write_atomic(dst, b"x"),
+        fs.copy("/tmp/src", dst), fs.rename("/tmp/src", dst), fs.remove_file(dst),
+    ] {
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::NotFound);
+    }
+    assert_eq!(fs.modified_ms(dst).unwrap_err().kind(), ErrorKind::NotFound);
+    assert_eq!(fs.read_dir("/missing").unwrap_err().kind(), ErrorKind::NotFound);
+    assert_eq!(fs.read("/tmp").unwrap_err().kind(), ErrorKind::IsADirectory);
+    assert_eq!(fs.read_dir("/tmp/src").unwrap_err().kind(), ErrorKind::NotADirectory);
+    assert_eq!(fs.read("/tmp/src").unwrap(), b"ok");
+    assert!(!fs.exists(dst));
+}
+
+#[test]
+fn host_assets_keep_implicit_prefixes_and_mount_only_stores_stay_flat() {
+    let web = MemoryFs::with_directories();
+    web.write_asset("bundle/libs/core", b"pkg").unwrap();
+    web.write("bundle/libs/next", b"sibling").unwrap();
+    assert_eq!(web.read_dir("bundle/libs").unwrap(), ["core", "next"]);
+    assert_eq!(web.write_asset("bundle", b"").unwrap_err().kind(), ErrorKind::IsADirectory);
+    let flat = MemoryFs::new();
+    flat.remove_file("absent").unwrap();
+    assert_eq!(flat.modified_ms("absent").unwrap(), 0);
+    assert!(flat.read_dir("absent").unwrap().is_empty());
+}
