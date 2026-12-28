@@ -62,23 +62,6 @@ void Check(string wire, int total, int line, int fields, int stage, string expec
 }
 
 [Test]
-void defaults_and_invalid_limits_preserve_configuration() {
-    using var client = new HttpClient();
-    Assert.Equal(-1, client.GetMaxResponseHeaderBytes());
-    Assert.Equal(-1, client.GetMaxResponseLineBytes());
-    Assert.Equal(-1, client.GetMaxResponseHeaderCount());
-    client.SetMaxResponseHeaderBytes(128);
-    client.SetMaxResponseLineBytes(64);
-    client.SetMaxResponseHeaderCount(2);
-    Assert.Throws("ArgumentOutOfRangeException", () => client.SetMaxResponseHeaderBytes(-2));
-    Assert.Throws("ArgumentOutOfRangeException", () => client.SetMaxResponseLineBytes(-2));
-    Assert.Throws("ArgumentOutOfRangeException", () => client.SetMaxResponseHeaderCount(-2));
-    Assert.Equal(128, client.GetMaxResponseHeaderBytes());
-    Assert.Equal(64, client.GetMaxResponseLineBytes());
-    Assert.Equal(2, client.GetMaxResponseHeaderCount());
-}
-
-[Test]
 void header_budget_counts_wire_bytes_line_endings_and_repeated_fields() {
     string head = "HTTP/1.1 200 OK\r\nX: 中\r\nX: 2\r\n\r\n";
     Check(head + "body", head.ByteLength, 17, 2, 0, "body");

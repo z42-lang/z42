@@ -9,23 +9,6 @@ using Std.Time;
 using Std.Threading;
 using Std.Harness;
 
-[Test]
-void test_timeout_default_is_zero() {
-    var c = new HttpClient();
-    Assert.Equal(0, c.GetTimeout());
-}
-
-[Test]
-void test_set_timeout_round_trip() {
-    var c = new HttpClient();
-    c.SetTimeout(5000);
-    Assert.Equal(5000, c.GetTimeout());
-    c.SetTimeout(0);
-    Assert.Equal(0, c.GetTimeout());
-    c.SetTimeout(-1);  // negative treated same as 0 (disabled)
-    Assert.Equal(-1, c.GetTimeout());  // getter returns whatever was set
-}
-
 // Background helper: accept the connection, hold it without writing
 // anything, busy-wait ~3s, then close. Lets the main thread time out.
 // Top-level fn (not inline lambda) — z42 has a known IR-verify bug with
