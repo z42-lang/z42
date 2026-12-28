@@ -207,7 +207,7 @@ public static class Tar {
             if (parent.Length > 0) {
                 Directory.Create(parent);
             }
-            _WriteBytesToFile(targetPath, e.Content);
+            File.WriteAllBytes(targetPath, e.Content);
             if ((e.Mode & 0x49) != 0) {  // 0o111 = 0x49 — any of u/g/o exec bit
                 File.MakeExecutable(targetPath);
             }
@@ -215,15 +215,6 @@ public static class Tar {
             i = i + 1;
         }
         return written;
-    }
-
-    private static void _WriteBytesToFile(string path, byte[] content) {
-        FileStream fs = new FileStream(path, FileMode.Write);
-        try {
-            fs.WriteAllBytes(content);
-        } finally {
-            fs.Close();
-        }
     }
 
     // ── ExtractStream ────────────────────────────────────────────────
