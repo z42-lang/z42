@@ -38,6 +38,9 @@ internal sealed class ContextCallbacks<T> {
         Monitor.Enter(this._gate);
         try {
             if (!context.IsActive()) { throw new InvalidOperationException("Context is unloading"); }
+            // The global channel would retain callbacks after the last external
+            // owner disappears. GC must not run managed cleanup under its lock.
+            if (context.IsAutomatic()) { throw new InvalidOperationException("Automatic contexts do not support persistent callbacks"); }
             if (!this._channels.ContainsKey(id)) { this._channels[id] = new SubscriptionChannel<T>(); }
             SubscriptionChannel<T> channel = this._channels[id];
             int slot = channel.Reserve();

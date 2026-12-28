@@ -17,6 +17,8 @@ pub(crate) struct SharedTarget {
 pub(crate) struct PrivateImports {
     pub package: Option<String>,
     pub version: Option<String>,
+    /// Entry and merged packages in link order. No paths or managed references.
+    pub contents: Vec<String>,
     pub declarations: FxHashSet<String>,
     files: FxHashMap<String, usize>,
     targets: Vec<SharedTarget>,
@@ -53,6 +55,11 @@ impl ReceiverGuard {
 }
 
 impl PrivateImports {
+    pub(crate) fn same_binding(&self, other: &Self) -> bool {
+        self.version == other.version && self.contents == other.contents && self.files == other.files
+            && self.targets().map(|t| t.assembly).eq(other.targets().map(|t| t.assembly))
+    }
+
     pub fn is_empty(&self) -> bool { self.targets.is_empty() }
     pub fn contains(&self, file: &str) -> bool { self.files.contains_key(file) }
     pub fn targets(&self) -> impl Iterator<Item = &SharedTarget> { self.targets.iter() }

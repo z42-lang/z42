@@ -12,9 +12,9 @@
 |---|---|---|---|
 | 主程序、标准库、启动及按需依赖 | VM，生命周期随 root | 启动时登记或按需解析，保留各包的执行身份 | 否 |
 | `ModuleLoader.Load(path)` / `LoadBytes(bytes)` | 宿主 VM，生命周期随 root | 通过宿主加载器解析依赖，发布类型和函数 | 否 |
-| `ctx.Load(path)` | 第一个返回程序集的解析器决定结果，全部未命中时归 `ctx` | 直接加载只解码指定包，回调也可复用已有程序集 | 仅请求方的回调 |
-| `ctx.LoadFromAssemblyName(name, minimum)` | 优先复用 `ctx` 内的程序集，其次采用解析器返回的程序集 | 按入口清单名和数字版本匹配，不自动读文件 | 本地没有兼容版本时调用 |
-| `ctx.LoadFromPath(path)` | 调用者指定的 `ctx`，包括 `Default()` | 只解码指定包，不遍历同目录依赖 | 否 |
+| `ctx.Load(path)` | 第一个返回程序集的解析器决定结果，全部未命中时归 `ctx` | 直接加载遵循 `LoadFromPath` 的规则，回调也可复用已有程序集 | 仅请求方的回调 |
+| `ctx.LoadFromAssemblyName(name, minimum)` | 优先复用 `ctx` 内的程序集，其次采用解析器返回的程序集 | 按入口清单名和数字版本匹配，不自动读文件 | 本地没有绑定时调用 |
+| `ctx.LoadFromPath(path)` | 调用者指定的 `ctx`，包括 `Default()` | `Default()` 发布到宿主，私有上下文只解码入口 | 否 |
 | `ctx.Load(path, true)` / `ctx.LoadFromPath(path, true)` | 直接加载时归指定的可卸载 ALC | 将同目录清单依赖链接进入口 | 仅 `Load` 询问入口解析器 |
 | `ctx.Load(path, shared)` | 入口归请求方，契约归原 ALC | 按清单包名复用一个契约，其余依赖按同目录规则处理 | 先询问入口解析器 |
 | `ctx.LoadWithSharedDependencies(path, resolver)` | 入口归请求方，共享依赖保留原 ALC | 回调返回已加载程序集或回退到同目录 | 先询问入口解析器 |
@@ -33,7 +33,7 @@ ctx.Load(...) ──→ 依序执行 ctx 的入口解析器
                      └─ 全部返回 null 或无订阅 ──→ 根据参数选择直接加载方式
 
 直接加载
-  Load(path) 或 LoadFromPath(path)             → 只解码入口
+  Load(path) 或 LoadFromPath(path)             → 私有上下文只解码入口，Default 走宿主注册
   Load(path, true) 或 LoadFromPath(path, true) → 递归查找同目录依赖
   Load(path, shared)                          → 按清单包名共享指定程序集
   LoadWithSharedDependencies(path, resolver)  → 回调选择已有程序集，null 时查同目录
@@ -60,21 +60,20 @@ new PluginInstance(assembly, className) → 校验程序集和所属 ALC → 激
 3. 运行中调用 `ModuleLoader.Load` 或 `LoadBytes` 会走 `reload_module`，让宿主可按名称找到新增符号。
    嵌入宿主也可以提供 `FileResolver`，按逻辑文件名供给依赖字节。它负责从哪里读取，不能指定 ALC。
 
-**执行注册表与程序集登记表的用途不同。** `Default()` 是 ID 为 0 的常驻上下文。
-`ContextRegistry` 为它预置了一个名为 `root` 的程序集占位项。启动包和 `ModuleLoader` 加载的包
-不会逐个写入这张表，因此 `Default().GetAssemblies()` 不能用来盘点全部执行依赖。
-反过来，`Default().LoadFromPath(path)` 会向 root 的程序集列表追加记录，但不会把该包的符号
-发布到宿主执行注册表，也不能在 VM 存活期间卸载。包的执行身份见[包装配与程序集身份](merge-retirement.md)。
+**宿主包身份。** `Default()` 是 ID 为 0 的常驻上下文。除预置的 `root` 外，入口、启动依赖、
+已实际加载的惰性包、`ModuleLoader.Load`、`LoadBytes` 与 `Default().LoadFromPath` 登记的具名 zpkg
+都可按清单名查询。尚未加载的候选文件不参与枚举。宿主程序集只记录实际注册成功的类型编号和自由函数名，
+反射从当前执行表取描述符，重名冲突中落选的类型不会被当成该包的声明。裸 zbc 没有清单身份。
 
 ### 如何核对加载结果
 
 - 从 `assembly.LoadContext.Id` 读取实际所有者。通过 `Assembly.LoadContext` 得到的句柄可能与原句柄不同，
   应按同一 VM 内的 `Id` 比较。名称可重复。
 - 从 `plugin.LoadContext` 或 `plugin.ContextId` 查插件版本。入口及一起链接的依赖只有一个程序集记录。
-- `ctx.GetAssemblies()` 只枚举归该上下文所有的记录。每次成功的直接加载都会分配新程序集编号，
-  即使路径相同。要复用同一个程序集，应让解析器返回已加载的 `Assembly`。
+- `ctx.GetAssemblies()` 只枚举归该上下文所有的记录。普通加载按清单名绑定，内容和依赖绑定相同时复用，
+  冲突时拒绝加载。用 `ctx.LoadFresh(path)` 在可卸载上下文内加载独立副本。副本可枚举，不参加按名查找。
 - 需要卸载时，对可卸载的实际所有者调用 `Unload()`。请求方卸载不会连带卸载回调返回的其他 ALC。
-  活动上下文即使没有引用也不会自动卸载。用数字 ID [查询保留路径](#查询阻止卸载的引用链)可避免诊断工具长期保存句柄。
+  `CreateCollectible` 创建的活动上下文即使没有引用也不会自动卸载。用数字 ID [查询保留路径](#查询阻止卸载的引用链)可避免诊断工具长期保存句柄。
 
 ## GC 回收适配边界
 
@@ -87,7 +86,11 @@ GC 在暂停期间遍历幸存对象，回收快照中没有被保留的上下�
 | 类型 | 成员 | 说明 |
 |------|------|------|
 | `Std.Runtime.AssemblyLoadContext` | `Default()`（静态） | 永驻 root 上下文 |
-| | `CreateCollectible(name)`（静态） | 建可回收上下文 |
+| | `CreateCollectible(name)`（静态） | 创建可卸载上下文，支持 `using var` 在作用域结束时调用 `Dispose()` 请求卸载 |
+| | `CreateAutomatic(name)` | 按外部可达性回收，不支持长期订阅 |
+| | `GetActiveContextIds()` | 按创建顺序返回活动上下文编号，含 Default，不保留句柄 |
+| | `LoadFresh(path, includeLocalDependencies = false)` | 跳过入口解析，加载独立副本 |
+| | `LoadResolved(path, resolver, fresh = false)` | 同次加载可混用路径、共享和拒绝策略 |
 | | `Id` / `GetUnloadDiagnostics(id)` | 用 VM 内编号查询卸载状态和保留边 |
 | `Std.Runtime.PluginInstance` | `Instance` / `Invoke` / `Reload` / `Unload` | 宿主堆上的有状态实例 |
 | `Std.Runtime.AssemblyLoadContext` | `Name` / `IsCollectible`（实例属性） | 名字 / 是否可回收 |
@@ -146,17 +149,11 @@ var api = contracts.LoadFromAssemblyName("demo.privateversion", new Version(1, 9
 var plugin = client.Load(path, api);
 ```
 
-1. 在 `contracts` 的包名索引中取得同名候选，选择不低于最低版本的唯一最高数字版本。
-   例如 `1.10.0` 满足 `1.9`。两个独立加载的最高版本产生歧义，直接报错。
-2. 本地没有兼容版本时，按登记顺序向解析器传入 `demo.privateversion.zpkg`。
-   第一个非空结果必须属于活动的可卸载上下文，且清单名和版本符合请求，否则抛出异常。
+1. 先查 `contracts` 的唯一普通绑定。例如 `1.10.0` 满足 `1.9`。已有版本低于下限时直接失败。
+2. 没有绑定时，解析器按登记顺序收到 `AssemblyRequest`。其 `IsByName` 为真，`Name` 为清单名，
+   `MinimumVersion` 为请求下限，`Path` 为包名加 `.zpkg`。首个非空结果必须属于活动上下文且满足名称和版本。
 3. 全部未命中时抛出 `InvalidOperationException`。不会自动搜索当前目录，也不会把外部结果缓存到请求方。
-   需要读文件时，解析器可以显式调用 `LoadFromPath`。普通 root 程序集没有可匹配的入口清单。
-
-这里沿用 `SelectSharedDependency` 的数字版本规则。需要跨多个上下文挑选候选时，仍可使用该方法。
-
-首次按名查询时，加载器为该上下文建立索引。后续查询只补入新登记的程序集，再将同名候选
-返回托管层。未命中的请求名和回调结果都不会写入索引。`GetAssemblies()` 仍返回完整的登记顺序。
+   跨多个可卸载上下文挑选最高兼容版本可用 `SelectSharedDependency`。
 
 ### 由宿主选择 zpkg 归属
 
@@ -165,8 +162,8 @@ var plugin = client.Load(path, api);
 ```z42
 var app = AssemblyLoadContext.CreateCollectible("app");
 var shared = AssemblyLoadContext.CreateCollectible("shared");
-var token = app.SubscribeResolving((requester, path) => {
-    if (path == "contracts.zpkg") { return shared.LoadFromPath(path); }
+var token = app.SubscribeResolving((requester, request) => {
+    if (request.Path == "contracts.zpkg") { return shared.LoadFromPath(request.Path); }
     return null;
 });
 try {
@@ -179,7 +176,7 @@ try {
 }
 ```
 
-`Load` 将请求方和原始路径传给回调，按登记顺序采用首个非空结果。回调可以直接返回已有程序集。
+`Load` 传入请求方和 `AssemblyRequest`，路径请求的 `Path` 为原始路径，`MinimumVersion` 为空。按登记顺序采用首个非空结果。
 请求方不会登记副本，也不自动缓存返回值。需要复用时，宿主应保存并返回同一程序集。
 所有回调都返回 `null` 时由请求方按本次加载参数直接加载。回调抛出的异常直接传播。
 同一线程在解析中再次请求相同上下文和相同路径会抛出 `InvalidOperationException`，
@@ -228,7 +225,10 @@ try {
    链接完成后只登记一个程序集。回调抛出的异常原样传播，卸载中或链接失败时不会登记本次入口。
    回调自己发起的其他加载有独立的生命周期。
 
-这项能力只选择文件。同一入口内无法同时绑定同名依赖的两个版本，也无法通过路径复用另一 ALC 的静态状态。
+若一个入口既要重定向私有依赖，又要复用契约，使用 `LoadResolved`。回调返回 `DependencyResolution.FromPath(path)`、
+`DependencyResolution.Share(assembly)`、`DependencyResolution.Reject(reason)` 或 `null`（同目录查找）。
+拒绝立即中止加载。若一个请求方没找到文件，另一个后来选择共享程序集，加载器也会检查先前请求方要求的符号。
+`fresh = true` 跳过入口回调并创建独立副本，仍调用依赖解析器。
 需要不同版本时可分别加载两个入口。需要共享已加载程序集时见[共享已加载的清单依赖](#共享已加载的清单依赖)。
 
 ### 共享已加载的清单依赖
@@ -267,7 +267,7 @@ try {
   静态构造器、静态字段和解释器计划都归目标程序集所有。支持通过下述方式构造共享实例，暂不支持跨程序集直接读写静态字段。
 - 目标调用 `Unload()` 后拒绝新绑定，已有调用方仍可使用它。共享堆的 GC 追踪请求方到程序集句柄的引用，
   `GetUnloadPath(id)` 可显示 `dependency demo.privateversion.zpkg`。清理缓存不会撤销有效绑定。
-  请求方卸载并失去最后一个外部引用后，这条边不再阻止目标回收。目标自己也必须显式请求卸载。
+  请求方卸载并失去最后一个外部引用后，这条边不再阻止目标回收。显式管理的目标也必须显式请求卸载。
 
 ### 按版本选择共享依赖
 
@@ -349,7 +349,7 @@ int result = (int)advance.Invoke(caller, new object[] { counter, 2 });
 
 ### 直接加载时的登记与调用
 
-`AssemblyLoadContext.LoadFromPath` 调用
+可卸载上下文的 `AssemblyLoadContext.LoadFromPath` 调用
 `RuntimeLoader::load_context_program`，由 Loader 检查 context 活动状态，通过配置的 VFS 读取并解码产物，
 再将模块注册到指定 context 的反射表。读取和解码在注册表锁外进行。登记时在锁内重新检查活动状态，
 若卸载已开始则拒绝登记，不分配程序集编号，也不写入类型反向索引。此操作不向 root 执行注册表发布符号。Builtin 将返回的 assembly ID
@@ -429,7 +429,7 @@ if (formatter != null) {
 
 同名类型由不同程序集加载时，各自持有自己的静态槽。`ClearCaches()` 不清空这些字段。
 
-- 活动上下文的引用槽是强根。丢失上下文句柄也不会触发卸载。
+- `CreateCollectible` 创建的活动上下文的引用槽是强根。`CreateAutomatic` 的静态槽按条件追踪。
 - minor GC 保守扫描全部私有引用槽。只有 major GC 判定卸载资格。
 - major GC 在常规标记和软引用处理完成后检查待卸载上下文。已标记的实例、类型、成员、
   泛型实参或上下文句柄可以激活所属上下文的静态引用。新标记的对象可以继续激活其他上下文。
@@ -445,9 +445,8 @@ if (formatter != null) {
 
 ### 插件发现与执行
 
-编译器的 Analyzer、Generator 和构建器的 BuildHooks 用临时 collectible 上下文枚举类型，
-在 `finally` 中请求卸载。它们仍通过 `ModuleLoader.Load` 在宿主执行，使用宿主的接口和对象。
-临时上下文只管理枚举所用的副本。测试发现保存可调用的自由函数投影，仍使用默认上下文。
+编译器的 Analyzer、Generator、构建器的 BuildHooks 和测试发现都通过 `Default().LoadFromPath` 加载 zpkg。
+它们直接使用该程序集的宿主类型或函数，无需临时副本或按全名重新查找。插件代码随宿主驻留。
 
 按路径构造 `PluginInstance` 时，包装器创建独立的可卸载上下文，并调用 `LoadFromPath(path, true)`。
 `loader/package/mod.rs` 的 `decode_private` 负责链接同目录依赖。
@@ -611,12 +610,12 @@ plugin.Unload();
 ```
 
 参照 [.NET 的 Unloading 通知](https://github.com/dotnet/runtime/blob/main/src/libraries/System.Private.CoreLib/src/System/Runtime/Loader/AssemblyLoadContext.cs)，
-宿主可以为活动的可卸载上下文登记一次性清理动作。z42 只在显式请求后进入卸载，不通过终结器发起卸载。
+宿主可以为 `CreateCollectible` 创建的活动上下文登记一次性清理动作。清理动作只在显式请求时执行。
 回调在托管堆上保存，执行前先从表里取走整个批次，在锁外按登记顺序执行。
 一个回调抛出异常会记入错误日志，后续回调继续执行。请避免在回调中捕获无关对象。
 
-`context.ClearCaches()` 清理包名索引、私有执行计划和直接调用记录的接收者类型编号。
-包名索引会在下次按名查询时重建。此方法还会执行已登记的清理动作，返回尝试执行的数量。清理动作需要重新登记。
+`context.ClearCaches()` 清理私有执行计划和直接调用记录的接收者类型编号，保留包名绑定。
+此方法还会执行已登记的清理动作，返回尝试执行的数量。清理动作需要重新登记。
 `Unload()` 先禁止新加载及新登记，再执行清理。两种路径都会移除该上下文可重建的解释器计划。
 活动调用持有自己的计划，静态状态和存活的反射句柄保持有效。清理操作不会代替 GC，
 也不会重写未登记的宿主字段。观察回收时应先离开持有插件对象和上下文的作用域。
@@ -638,7 +637,11 @@ token.Dispose();
 
 ## 卸载与回收
 
-VM 存活期间，丢失最后一个托管句柄不会触发卸载。宿主应保留句柄直到发出卸载请求。
+使用 `CreateCollectible` 时，丢失最后一个托管句柄不会触发卸载。宿主应保留句柄直到发出卸载请求，或使用 `using var`。
+使用 `CreateAutomatic` 时，上下文从创建起就参加 major GC 的可达性检查。活的程序集、类型、成员、实例及共享依赖
+能保留上下文。单独保存编号、私有静态字段自环不能保留它。失去外部引用后可从 Active 直接进入 Reclaimed。
+清扫期间新增的程序集在下一轮完整扫描后再判断。自动模式不支持全局解析订阅或缓存清理回调，避免回调捕获自身；
+需要长期回调时请使用显式模式。两种模式都支持 `Unload()`，不会在 GC 中调用用户代码。
 `AssemblyLoadContext.Unload()` 把可卸载上下文标为 **Unloading**，移除解析订阅并清理已登记的缓存。
 方法返回时仍可能有存活的实例或反射引用。GC 在确认没有保留引用后才回收该上下文。
 对 root 调用 `Unload()` 或对正在卸载的上下文调用 `Load` 都会抛出 `InvalidOperationException`。

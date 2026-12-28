@@ -1,4 +1,4 @@
-// 实现笔记：zpkg 按包名、裸 zbc 按模块名幂等（first-wins）；被加载 zpkg 自身所在目录并入 VM 搜索目录，
+// 实现笔记：zpkg 按包名绑定，内容冲突时报错。裸 zbc 按模块名幂等。被加载 zpkg 自身所在目录并入 VM 搜索目录，
 // 依赖闭包自然解析；静态字段按类型在首次使用时初始化。
 namespace Std.Runtime;
 
@@ -7,7 +7,7 @@ using Std.Reflection;   // Activator
 /// 把已编译的 zpkg / zbc 并入**当前 VM**，以及按全限定名调用 / 实例化其中的成员。
 ///
 /// 本类把函数与类型发布到宿主执行注册表，供宿主按名称查找。
-/// 要保留程序集身份并管理卸载生命周期，请使用 `AssemblyLoadContext.Load`。
+/// 具名 zpkg 同时登记到 `AssemblyLoadContext.Default()`。需要卸载时请通过可卸载上下文加载。
 public static class ModuleLoader {
     /// 按路径加载 .zpkg / .zbc（含依赖闭包）。加载失败（文件缺失 / 格式代差 / indexed zpkg
     /// 缺散装 zbc）抛异常。

@@ -16,14 +16,14 @@ StaticPair _routeAssembly(string path) {
     try {
         var first = source.SubscribeResolving((requester, file) => {
             Assert.Equal(source.Id, requester.Id);
-            Assert.Equal(path, file);
+            Assert.Equal(path, file.Path);
             probe.Calls = probe.Calls + 1;
             return null;
         });
         probe.Token = source.SubscribeResolving((requester, file) => {
             Assert.Equal(1, probe.Calls);
             probe.Token.Dispose();
-            probe.Loaded = target.LoadFromPath(file);
+            probe.Loaded = target.LoadFromPath(file.Path);
             return probe.Loaded;
         });
         var last = source.SubscribeResolving((requester, file) => {
@@ -83,8 +83,8 @@ void test_name_resolution_guards() {
     var context = AssemblyLoadContext.CreateCollectible("named");
     try {
         var token = context.SubscribeResolving((requester, file) => {
-            Assert.Equal("demo.api.zpkg", file);
-            return requester.Load(file);
+            Assert.Equal("demo.api.zpkg", file.Path);
+            return requester.Load(file.Path);
         });
         bool invalid = false;
         try { context.LoadFromAssemblyName("../demo.api"); }
@@ -112,8 +112,8 @@ void test_resolution_cycle() {
     var a = AssemblyLoadContext.CreateCollectible("a");
     var b = AssemblyLoadContext.CreateCollectible("b");
     try {
-        var forward = a.SubscribeResolving((requester, file) => b.Load(file));
-        var backward = b.SubscribeResolving((requester, file) => a.Load(file));
+        var forward = a.SubscribeResolving((requester, file) => b.Load(file.Path));
+        var backward = b.SubscribeResolving((requester, file) => a.Load(file.Path));
         bool rejected = false;
         try { a.Load("loop"); }
         catch (InvalidOperationException ex) { rejected = ex.Message.Contains("Recursive"); }
@@ -189,7 +189,7 @@ void test_resolution_retry_and_stale_subscription() {
     var context = AssemblyLoadContext.CreateCollectible("retry");
     try {
         var stale = context.SubscribeResolving((requester, file) => {
-            if (file == "retry.zpkg") { throw new ArgumentException("resolver failed"); }
+            if (file.Path == "retry.zpkg") { throw new ArgumentException("resolver failed"); }
             return null;
         });
         bool failed = false;

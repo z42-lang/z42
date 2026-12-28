@@ -51,6 +51,7 @@ mod identity;
 
 /// Lazy-loaded dependency state. Owned by `VmContext::lazy_loader`.
 pub struct LazyLoader {
+    pub(super) contexts: Option<Arc<parking_lot::Mutex<super::contexts::ContextRegistry>>>,
     pub(super) entry_identity: Option<super::package_identity::PackageIdentity>,
     pub(super) package_identities: FxHashMap<String, super::package_identity::PackageIdentity>,
     /// Directories searched (in order) to resolve a transitive dep zpkg by
@@ -312,6 +313,7 @@ impl LazyLoader {
         strings.reserve(main_pool_len);
         Self {
             entry_identity: None,
+            contexts: None,
             package_identities: FxHashMap::default(),
             search_dirs,
             vfs: crate::pal::fs::default_vfs(),

@@ -10,7 +10,7 @@ public sealed class Assembly {
     [Native("__asm_name")]
     public extern string Name { get; }
 
-    /// 可卸载程序集入口清单中的包名。没有入口清单时返回空串。
+    /// 程序集入口清单中的包名。没有入口清单时返回空串。
     [Native("__asm_package_name")]
     public extern string PackageName { get; }
 
@@ -32,8 +32,7 @@ public sealed class Assembly {
 
     /// 本 assembly 定义的自由（顶层）函数，按全限定名有序；编译器合成的函数（lambda、attribute 工厂等）不在内。
     ///
-    /// 返回的 MethodInfo 按全限定名在当前 VM 解析：要读 attribute、签名或 Invoke，该包须已
-    /// `Std.Runtime.ModuleLoader.Load` 并入；纯反射投影只保证名字可枚举。
+    /// Default 枚举宿主实际登记的函数，可卸载程序集从私有模块解析。
     [Native("__asm_get_functions")]
     public extern Std.Reflection.MethodInfo[] GetFunctions();
 }

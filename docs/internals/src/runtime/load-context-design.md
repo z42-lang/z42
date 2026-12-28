@@ -41,7 +41,7 @@
 ## 3. 上下文模型
 
 - **卸载单元**是 ALC。一个上下文可拥有多个程序集，宿主按生命周期分组。需要分别卸载的版本应放入不同的 ALC。
-- **声明身份**取决于实际定义。同名类型可以来自不同程序集，同一 ALC 也可以多次直接加载同一个路径。
+- **声明身份**取决于实际定义。同名类型可以来自不同程序集。显式调用 `LoadFresh` 可加载同一个路径的独立副本。
   因此不能仅靠上下文名、路径或类型全名判断类型相同。
 - **托管对象**在同一 VM 的共享堆上分配，GC 从同一组根追踪引用。上下文负责程序集、私有静态状态和执行计划的生命周期。
   例如宿主静态字段保存的插件对象会阻止该插件回收。
@@ -62,18 +62,16 @@ z42 将入口解析、清单依赖选择、登记拆成三个步骤。入口解�
 常见的单契约用法是 `client.Load(path, contracts)`。它按清单名选择依赖，不需要宿主重复写文件名。
 
 按名请求参照 [.NET 的 LoadFromAssemblyName 和 Resolving](https://github.com/dotnet/runtime/blob/main/src/libraries/System.Private.CoreLib/src/System/Runtime/Loader/AssemblyLoadContext.cs)，
-先查当前上下文，未命中才调用解析器。z42 允许同一上下文内显式加载多个同名程序集，
-因此每次从同名候选中选出唯一的最高兼容版本。外部结果由调用方持有，不引入跨上下文的强引用缓存。
-路径请求仍先调用解析器，允许宿主重定向真实存在的文件。两种请求共用订阅和递归检查。
+先查当前上下文，未绑定才调用解析器。已有绑定不满足最低版本时抛错。外部结果由调用方持有，不引入跨上下文的强引用缓存。
+路径请求先调用解析器，允许宿主重定向真实存在的文件。两种请求共用订阅和递归检查，回调通过 `AssemblyRequest` 区分请求。
 
-程序集按登记顺序追加，随上下文整体回收。加载器利用这一约束，在注册表锁内按需将新增的
-入口清单包名映射到程序集编号列表。查询只复制同名编号，释放锁后才构造托管对象和选择版本。
-索引不记录未命中的请求，也不持有模块、托管对象或外部上下文。`ClearCaches()` 和进入卸载时
-丢弃索引。若将来允许单独移除程序集，需要同步更新这一追加约束。
+普通加载在注册表锁内按入口清单名绑定唯一编号。锁外完成解码、回调和链接，锁内复核上下文状态、内容标识、
+依赖文件及目标编号。并发发布时等价结果复用既有编号，冲突则拒绝。绑定随上下文卸载，清缓存不会改变绑定。
+Default 的类型编号和自由函数名来自宿主注册路径，读取类型时等待继承修正完成。
 
 程序集和上下文的托管身份按注册表编号复用。构造托管对象可能触发 GC，因此先释放注册表锁，
 在锁外分配，再在该编号的弱引用槽中复查并发布。并发查询可以看到同一个存活对象，
-弱引用槽自身不会阻止回收。两次直接加载同一文件仍会得到不同编号，版本选择器可区分
+弱引用槽自身不会阻止回收。用 `LoadFresh` 加载同一文件会得到不同编号，版本选择器可区分
 同一程序集的重复引用与同版本的独立副本。
 
 #### 显式复用同一程序集
@@ -86,12 +84,12 @@ var b = AssemblyLoadContext.CreateCollectible("B");
 var shared = AssemblyLoadContext.CreateCollectible("S");
 try {
     var contracts = shared.LoadFromPath("contracts.zpkg");
-    var subA = a.SubscribeResolving((requester, path) => {
-        if (path == "contracts.zpkg") { return contracts; }
+    var subA = a.SubscribeResolving((requester, request) => {
+        if (request.Path == "contracts.zpkg") { return contracts; }
         return null;
     });
-    var subB = b.SubscribeResolving((requester, path) => {
-        if (path == "contracts.zpkg") { return contracts; }
+    var subB = b.SubscribeResolving((requester, request) => {
+        if (request.Path == "contracts.zpkg") { return contracts; }
         return null;
     });
     var first = a.Load("contracts.zpkg");
@@ -230,7 +228,9 @@ context 持有的 native 扩展库句柄（ext.rs dlopen 的 `libz42_*`）teardo
 1. 宿主显式调用 `Unload()`。上下文从 `Active` 进入 `Unloading`，拒绝新增程序集，移除解析订阅并清理缓存。
    切换版本时，宿主负责发布新版本的引用。旧版本的现有引用仍指向原程序集。
 2. 共享堆的 major GC 检查待卸载上下文的保留引用。没有外部保留时，Loader 移除程序集和上下文记录，
-   释放相应的私有状态。未调用 `Unload()` 的上下文保持活动。
+   释放相应的私有状态。`CreateCollectible` 创建的上下文在请求卸载前保持活动。
+   `CreateAutomatic` 从初始句柄分配完成后就参加同一套可达性检查。若在增量清扫期间追加了程序集，
+   本轮快照无法识别它的实例，回收要等待下一轮。自动模式拒绝长期订阅，避免静态回调表持有上下文。
 3. 如果仍未回收，使用 `GetUnloadDiagnostics(id)` 观察状态，再用 `GetUnloadPaths(id)` 定位引用。
    释放引用后由后续 GC 重新判断。具体机制见[卸载与回收](load-context.md#卸载与回收)。
 

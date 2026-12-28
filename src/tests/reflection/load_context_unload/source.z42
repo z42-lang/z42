@@ -32,6 +32,16 @@ long keepPlugin() {
 }
 
 void Main() {
+    long disposed = 0;
+    {
+        using var owned = AssemblyLoadContext.CreateCollectible("scoped");
+        disposed = owned.Id;
+        long[] active = AssemblyLoadContext.GetActiveContextIds();
+        Assert.Equal(0L, active[0]);
+        Assert.Equal(disposed, active[active.Length - 1]);
+    }
+    foreach (long id in AssemblyLoadContext.GetActiveContextIds()) { Assert.True(id != disposed); }
+
     // A. root 卸载 → 抛 InvalidOperationException（永驻不可卸载）。
     bool rootRejected = false;
     try {

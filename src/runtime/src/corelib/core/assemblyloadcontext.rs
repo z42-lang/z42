@@ -125,6 +125,18 @@ pub(crate) mod typed {
         build_loadcontext(ctx, cid).map_err(BuiltinError::from_exception)
     }
 
+    #[builtin(name = "__lctx_create_automatic")]
+    pub(crate) fn create_automatic(ctx: &VmContext, name: &Str) -> Result<Value, BuiltinError> {
+        let handle = lctx_create_collectible(ctx, name)?;
+        ctx.loader().enable_automatic(ctx_handle_of(&handle)?);
+        Ok(handle)
+    }
+
+    #[builtin(name = "__lctx_automatic")]
+    pub(crate) fn automatic(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
+        Ok(Value::Bool(ctx.loader().automatic_context(ctx_handle_of(this)?)))
+    }
+
     #[builtin(name = "__lctx_unload")]
     pub(crate) fn lctx_unload(ctx: &VmContext, this: &Value) -> Result<(), BuiltinError> {
         let cid = ctx_handle_of(this)?;
@@ -157,10 +169,11 @@ pub(crate) mod typed {
         assembly_array(ctx, ctx.loader().context_assemblies(cid))
     }
 
-    #[builtin(name = "__lctx_package_assemblies")]
-    pub(crate) fn package_assemblies(ctx: &VmContext, this: &Value, name: &Str) -> Result<Value, BuiltinError> {
+    #[builtin(name = "__lctx_package_assembly")]
+    pub(crate) fn package_assembly(ctx: &VmContext, this: &Value, name: &Str) -> Result<Value, BuiltinError> {
         let cid = ctx_handle_of(this)?;
-        assembly_array(ctx, ctx.loader().package_assemblies(cid, name.as_ref()))
+        let Some(id) = ctx.loader().package_assembly(cid, name.as_ref()) else { return Ok(Value::Null); };
+        build_assembly(ctx, id).map_err(BuiltinError::from_exception)
     }
 
     fn assembly_array(ctx: &VmContext, aids: Vec<AssemblyId>) -> Result<Value, BuiltinError> {
@@ -176,11 +189,11 @@ pub(crate) mod typed {
 
     #[builtin(name = "__lctx_load_path", reenters)]
     pub(crate) fn load_path(
-        ctx: &VmContext, this: &Value, path: &Str, siblings: bool, resolver: &Value,
+        ctx: &VmContext, this: &Value, path: &Str, siblings: bool, resolver: &Value, fresh: bool,
     ) -> Result<Value, BuiltinError> {
         let id = ctx_handle_of(this)?;
         let invalid = BuiltinError::InvalidOperation;
-        if siblings && id == ContextId::ROOT {
+        if (siblings || fresh) && id == ContextId::ROOT {
             return Err(invalid("Linking local dependencies requires a collectible context".into()));
         }
         let callback = *resolver;
@@ -189,7 +202,7 @@ pub(crate) mod typed {
         use crate::loader::package::DependencySource;
         use crate::metadata::private_imports::SharedTarget;
         let mut handles = ctx.heap().pinned_roots();
-        let assembly = ctx.loader().load_context_program(id, &path, siblings, |requester, file| {
+        let assembly = ctx.loader().load_context_program(id, &path, siblings, fresh, |requester, file| {
             if matches!(callback, Value::Null) { return Ok(None); }
             let selected = super::super::reflection::dependency::resolve_dependency(ctx, callback, requester, file)?;
             anyhow::ensure!(ctx.loader().context_active(id), "Context unloaded during dependency resolution");
@@ -205,6 +218,7 @@ pub(crate) mod typed {
                 }
             }
         }).map_err(|error| match error {
+            ContextLoadError::Conflict(message) => invalid(message),
             ContextLoadError::Inactive => invalid("AssemblyLoadContext.Load: context is unloading (cannot load new assemblies)".into()),
             ContextLoadError::Decode(error) if !siblings => {
                 BuiltinError::from_exception(anyhow::anyhow!("AssemblyLoadContext.Load(\"{path}\"): {error}"))
@@ -218,6 +232,12 @@ pub(crate) mod typed {
     #[builtin(name = "__lctx_id")]
     pub(crate) fn id(this: &Value) -> Result<Value, BuiltinError> {
         Ok(Value::I64(ctx_handle_of(this)?.0.into()))
+    }
+
+    #[builtin(name = "__lctx_active_ids")]
+    pub(crate) fn active_ids(ctx: &VmContext) -> Value {
+        let ids = ctx.loader().active_context_ids();
+        ctx.heap().alloc_array_typed("long", ids.into_iter().map(|id| Value::I64(id.0.into())).collect())
     }
 
     #[builtin(name = "__lctx_diagnostics")]
@@ -248,7 +268,6 @@ pub(crate) mod typed {
         }
         // Active calls hold their own Arc. Neither static values nor live
         // reflection handle identities are invalidated by trimming plans.
-        ctx.loader().clear_package_index(id);
         let assemblies = ctx.loader().context_assemblies(id);
         for &assembly in &assemblies {
             if let Some(module) = ctx.loader().assembly_module(assembly) {
@@ -304,10 +323,13 @@ pub(crate) mod typed {
     pub(crate) fn asm_get_types(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
         let aid = asm_handle_of(this)?;
         let tds = ctx.loader().assembly_types(aid);
+        let resident = ctx.loader().resident_manifest(aid).is_some();
         let mut out = Vec::with_capacity(tds.len());
+        let mut pins = ctx.heap().pinned_roots();
         for td in tds {
             let tv = make_type_object(ctx, td);
-            set_type_asm_id(&tv, aid);
+            if !resident { set_type_asm_id(&tv, aid); }
+            pins.pin(tv);
             out.push(tv);
         }
         Ok(ctx.heap().alloc_array(out))
@@ -317,10 +339,14 @@ pub(crate) mod typed {
     pub(crate) fn asm_get_functions(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
         let aid = asm_handle_of(this)?;
         let names = ctx.loader().assembly_function_names(aid);
+        let aid = if ctx.loader().resident_manifest(aid).is_some() { AssemblyId::ROOT } else { aid };
         let mut out = Vec::with_capacity(names.len());
+        let mut pins = ctx.heap().pinned_roots();
         for q in &names {
             let simple = q.rsplit('.').next().unwrap_or(q);
-            out.push(super::super::reflection::build_free_function_info(ctx, simple, q, aid).map_err(BuiltinError::from_exception)?);
+            let method = super::super::reflection::build_free_function_info(ctx, simple, q, aid).map_err(BuiltinError::from_exception)?;
+            pins.pin(method);
+            out.push(method);
         }
         Ok(ctx.heap().alloc_array(out))
     }
@@ -333,19 +359,27 @@ pub(crate) mod typed {
     #[builtin(name = "__type_assembly")]
     pub(crate) fn type_assembly(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
         let aid = type_asm_id(std::slice::from_ref(this));
+        let aid = if aid == AssemblyId::ROOT {
+            super::super::reflection::type_handle_of(this)
+                .and_then(|td| ctx.loader().resident_owner(td.id)).unwrap_or(aid)
+        } else { aid };
         build_assembly(ctx, aid).map_err(BuiltinError::from_exception)
     }
 
     #[builtin(name = "__asm_package_name")]
     pub(crate) fn package_name(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
-        let module = ctx.loader().assembly_module(asm_handle_of(this)?);
+        let id = asm_handle_of(this)?;
+        if let Some((name, _)) = ctx.loader().resident_manifest(id) { return Ok(Value::Str(name.into())); }
+        let module = ctx.loader().assembly_module(id);
         let name = module.as_ref().and_then(|m| m.private.as_ref()).and_then(|p| p.imports.package.as_deref());
         Ok(Value::Str(name.unwrap_or_default().into()))
     }
 
     #[builtin(name = "__asm_package_version")]
     pub(crate) fn package_version(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
-        let module = ctx.loader().assembly_module(asm_handle_of(this)?);
+        let id = asm_handle_of(this)?;
+        if let Some((_, version)) = ctx.loader().resident_manifest(id) { return Ok(Value::Str(version.into())); }
+        let module = ctx.loader().assembly_module(id);
         let version = module.as_ref().and_then(|m| m.private.as_ref()).and_then(|p| p.imports.version.as_deref());
         Ok(Value::Str(version.unwrap_or_default().into()))
     }

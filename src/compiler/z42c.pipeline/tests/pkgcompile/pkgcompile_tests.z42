@@ -285,9 +285,10 @@ void test_external_analyzer_loaded_and_reports() {
     cin.Name = "demo.consumer";
     string[] az = new string[1]; az[0] = azPath;
     cin.AnalyzerZpkgs = az; cin.AnalyzerZpkgCount = 1;
-    int rootCount = AssemblyLoadContext.Default().GetAssemblies().Length;
     CompileArtifacts cArt = PackageCompile.Compile(cin);
-    Assert.Equal(rootCount, AssemblyLoadContext.Default().GetAssemblies().Length);
+    var host = AssemblyLoadContext.Default();
+    Assembly loaded = host.LoadFromAssemblyName("demo.analyzerfixture");
+    Assert.True(Object.ReferenceEquals(loaded, host.LoadFromPath(azPath)));
     // analyzer 诊断为 Warning → 不 fail 编译（ErrorCount 不增），但合入 per-file Cms 可见
     Assert.Equal(0, cArt.ErrorCount);
     Assert.Equal(true, _cmsHasCode(cArt, "Z9002"));
@@ -993,6 +994,34 @@ void test_analyzer_sees_generated_code() {
     Assert.Equal(true, _cmsHasCode(cArt, "Z9003"));       // analyzer 看到了生成 CU 里的 catch
 }
 
+[Test]
+void test_default_records_only_resident_declarations() {
+    var root = AssemblyLoadContext.Default();
+    string source = "namespace ResidentFixture; public class Original {}";
+    CompileInputs first = _inputs(source, "lib");
+    first.Name = "demo.resident.first";
+    CompileArtifacts a = PackageCompile.Compile(first);
+    Assert.Equal(0, a.ErrorCount);
+    byte[] bytes = ZpkgWriter.WritePacked(a.Z, false).ToBytes();
+    Assert.True(ModuleLoader.LoadBytes(bytes));
+    Assembly owner = root.LoadFromAssemblyName(first.Name);
+    Assert.True(Object.ReferenceEquals(owner, Type.GetType("ResidentFixture.Original").Assembly));
+    Assert.True(ModuleLoader.LoadBytes(bytes));
+    Assert.True(Object.ReferenceEquals(owner, root.LoadFromAssemblyName(first.Name)));
+
+    CompileInputs second = _inputs(source + " public class Added {}", "lib");
+    second.Name = "demo.resident.second";
+    CompileArtifacts b = PackageCompile.Compile(second);
+    Assert.Equal(0, b.ErrorCount);
+    Assert.True(ModuleLoader.LoadBytes(ZpkgWriter.WritePacked(b.Z, false).ToBytes()));
+    Assembly later = root.LoadFromAssemblyName(second.Name);
+    Type[] declared = later.GetTypes();
+    Assert.Equal(1, declared.Length);
+    Assert.Equal("Added", declared[0].Name);
+    Assert.True(Object.ReferenceEquals(later, declared[0].Assembly));
+    Assert.True(Object.ReferenceEquals(owner, Type.GetType("ResidentFixture.Original").Assembly));
+}
+
 // ── Assembly.GetFunctions()：自由函数可枚举、可读 attribute、可 Invoke ─────────────────
 // 这是测试 runner 改为运行期反射发现的基础路径：ModuleLoader.Load（并入、可执行）+
 // AssemblyLoadContext 投影（枚举）→ GetFunctions → GetAttributes / Invoke。
@@ -1016,7 +1045,11 @@ void test_assembly_get_functions_reflects_free_functions() {
     File.WriteAllBytes(zp, ZpkgWriter.WritePacked(art.Z, false).ToBytes());
 
     ModuleLoader.Load(zp);                                        // 并入 live VM（可执行）
-    Assembly asm = AssemblyLoadContext.Default().Load(zp);        // 反射投影（枚举）
+    Assembly asm = AssemblyLoadContext.Default().LoadFromAssemblyName("demo.fnreflect");
+    Assert.True(Object.ReferenceEquals(asm, AssemblyLoadContext.Default().Load(zp)));
+    Assert.Equal("z42.core", typeof(Assembly).Assembly.PackageName);
+    Assert.True(Object.ReferenceEquals(asm, Type.GetType("FnReflectDemo.Holder").Assembly));
+    Assert.True(asm.GetTypes()[0] == Type.GetType("FnReflectDemo.Holder"));
     MethodInfo[] fs = asm.GetFunctions();
     // 只有自由函数（含签名重载）：类的静态方法、attribute 工厂（__attr$…）、提升的 lambda 都不在内；
     // 按全限定名有序（重载键 `helper$1$int` 排在 `helper` 之后，Name 已剥改名后缀）。
@@ -1046,9 +1079,9 @@ void test_assembly_get_functions_reflects_free_functions() {
     AttributeArgument[]? isolatedArgs = isolatedData[0].ConstructorArguments;
     if (isolatedArgs == null) { throw new InvalidOperationException("Missing packaged constructor metadata"); }
     Assert.Equal("answer", isolatedArgs[0].Value as string);
-    MethodInfo rootMethod = asm.GetTypes()[0].GetMethods()[0];
+    MethodInfo rootMethod = _privateMethod(asm.GetTypes()[0], "Method");
     Type holder = isolatedAssembly.GetTypes()[0];
-    MethodInfo isolatedMethod = holder.GetMethods()[0];
+    MethodInfo isolatedMethod = _privateMethod(holder, "Method");
     Assert.True(rootMethod != isolatedMethod);
     Assert.True((rootMethod.DeclaringContext as Type) == asm.GetTypes()[0]);
     Assert.True((isolatedMethod.DeclaringContext as Type) == isolatedAssembly.GetTypes()[0]);

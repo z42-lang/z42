@@ -55,6 +55,44 @@ MethodInfo _privateMethod(Type type, string name) {
     throw new InvalidOperationException(name);
 }
 
+long _automaticInstance(string path) {
+    var context = AssemblyLoadContext.CreateAutomatic("auto");
+    bool rejected = false;
+    try { context.SubscribeResolving((caller, request) => null); }
+    catch (InvalidOperationException ex) { rejected = true; }
+    Assert.True(rejected);
+    Type type = context.LoadFromPath(path).GetTypes()[0];
+    HostRoot.Saved = Activator.CreateInstance(type);
+    _privateMethod(type, "Exchange").Invoke(HostRoot.Saved, new object[] { HostRoot.Saved });
+    return context.Id;
+}
+
+void _releaseAutomatic(long id) {
+    GC.ForceCollect();
+    Assert.Equal("Active", AssemblyLoadContext.GetUnloadDiagnostics(id));
+    var type = HostRoot.Saved.GetType();
+    Assert.Equal(id, type.Assembly.LoadContext.Id);
+    Assert.True(Object.ReferenceEquals(HostRoot.Saved, _privateMethod(type, "Read").Invoke(HostRoot.Saved, new object[0])));
+    HostRoot.Saved = null;
+}
+
+[Test]
+void test_automatic_context_tracks_external_owners() {
+    string dir = File.CreateTempDir("automatic");
+    try {
+        string path = _sharedPackage(dir, "auto");
+        for (int i = 0; i < 3; i++) {
+            long id = _automaticInstance(path);
+            _releaseAutomatic(id);
+            GC.ForceCollect();
+            Assert.Equal("Reclaimed", AssemblyLoadContext.GetUnloadDiagnostics(id));
+        }
+    } finally {
+        HostRoot.Saved = null;
+        Directory.Delete(dir, true);
+    }
+}
+
 long _keepPrivateInstance(string first, string second) {
     var a = AssemblyLoadContext.CreateCollectible("a");
     var b = AssemblyLoadContext.CreateCollectible("b");

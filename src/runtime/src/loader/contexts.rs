@@ -49,6 +49,7 @@ pub(crate) enum ContextState {
 #[derive(Debug)]
 pub(crate) enum ContextLoadError {
     Inactive,
+    Conflict(String),
     Decode(anyhow::Error),
 }
 
@@ -91,19 +92,33 @@ struct ContextEntry {
     state: ContextState,
     retained: Option<Retention>,
     assemblies: Vec<AssemblyId>,
-    packages: Option<Box<PackageIndex>>,
+    // Stable bindings are semantic state. ClearCaches must not discard them.
+    packages: HashMap<String, AssemblyId>,
 }
 
-/// Assemblies are append-only until their whole context is reclaimed.
-/// Only named requests pay for indexing, and only published IDs are kept.
+/// Default uses the VM's live tables. Keep only the declarations that won
+/// registration, never a second module or stale copies of descriptors.
 #[derive(Debug, Default)]
-struct PackageIndex {
-    indexed: usize,
-    by_name: HashMap<String, Vec<AssemblyId>>,
+pub(in crate::loader) struct ResidentPackage {
+    pub name: String,
+    pub version: Option<String>,
+    pub digest: Option<String>,
+    pub types: Vec<TypeId>,
+    pub functions: Vec<String>,
 }
 
-/// One loaded assembly: a name, its owning context, and (for collectible loads)
-/// the private module. Only the synthetic root has no module.
+impl ResidentPackage {
+    pub(super) fn from_program(program: &super::DecodedProgram) -> Option<Self> {
+        Some(Self {
+            name: program.package_name.clone()?,
+            version: program.package_version.clone(),
+            digest: program.content_id.clone(),
+            ..Self::default()
+        })
+    }
+}
+
+/// One loaded assembly and (for collectible loads) its private module.
 #[derive(Debug)]
 struct AssemblyEntry {
     projection: Projection,
@@ -122,8 +137,9 @@ pub(crate) struct ContextRegistry {
     next_assembly: u32,
     contexts: BTreeMap<u32, ContextEntry>,
     assemblies: BTreeMap<u32, AssemblyEntry>,
-    /// Assembly membership is frozen by unload, so subsequent collections
-    /// need not scan active plugins or the history of reclaimed contexts.
+    pub(super) resident: HashMap<AssemblyId, ResidentPackage>,
+    /// Explicitly unloading contexts and opt-in automatic contexts. Ordinary
+    /// active contexts never participate in the per-object ownership scan.
     pending: ContextLiveness,
     // Non-owning descriptor addresses, valid until the assembly is detached.
     type_owners: HashMap<usize, AssemblyId>,
@@ -154,6 +170,14 @@ pub(crate) enum RetentionKind {
 }
 
 impl ContextLiveness {
+    fn track(&mut self, ctx: ContextId, aid: AssemblyId, module: &Module) {
+        self.asm_to_ctx.insert(aid.0, ctx);
+        for td in module.type_registry.values() {
+            if td.id.is_resolved() { self.definitions.insert(td.id, ctx); }
+            self.td_to_ctx.insert(Arc::as_ptr(td) as usize, ctx);
+        }
+    }
+
     /// Which collectible context (if any) a live `ScriptObject` retains — via
     /// its instance `type_desc` ptr, or its reflection native handle
     /// (`TypeHandle`/`AssemblyHandle`/`LoadContextHandle`). Returns `None` for
@@ -216,7 +240,7 @@ impl ContextRegistry {
                 state: ContextState::Active,
                 retained: None,
                 assemblies: vec![AssemblyId::ROOT],
-                packages: None,
+                packages: HashMap::new(),
             })]),
             assemblies: BTreeMap::from([(0, AssemblyEntry {
                 projection: Default::default(),
@@ -225,6 +249,7 @@ impl ContextRegistry {
                 module: None,
             })]),
             pending: ContextLiveness::default(),
+            resident: HashMap::new(),
             type_owners: HashMap::new(),
             static_modules: HashMap::new(),
             static_owners: Arc::new(AtomicUsize::new(0)),
@@ -238,6 +263,29 @@ impl ContextRegistry {
         Arc::clone(&self.unloading_count)
     }
 
+    /// A loader replacement retires the namespace but never reuses IDs.
+    pub(super) fn reset_resident(&mut self) {
+        let root = self.contexts.get_mut(&0).unwrap();
+        root.packages.clear();
+        root.assemblies.retain(|id| !self.resident.contains_key(id));
+        for (id, _) in self.resident.drain() { self.assemblies.remove(&id.0); }
+    }
+
+    pub(super) fn publish_resident(&mut self, mut package: ResidentPackage) {
+        let root = self.contexts.get_mut(&0).unwrap();
+        if root.packages.contains_key(&package.name) { return; }
+        let aid = AssemblyId(self.next_assembly);
+        self.next_assembly = self.next_assembly.checked_add(1).expect("assembly ID exhaustion");
+        root.packages.insert(package.name.clone(), aid);
+        root.assemblies.push(aid);
+        self.assemblies.insert(aid.0, AssemblyEntry {
+            projection: Default::default(), name: package.name.clone(),
+            context: ContextId::ROOT, module: None,
+        });
+        package.functions.sort_unstable();
+        self.resident.insert(aid, package);
+    }
+
     /// Create a new collectible context, returning its id.
     pub(crate) fn create_collectible(&mut self, name: &str) -> ContextId {
         let id = ContextId(self.next_context);
@@ -249,7 +297,7 @@ impl ContextRegistry {
             state: ContextState::Active,
             retained: None,
             assemblies: Vec::new(),
-            packages: None,
+            packages: HashMap::new(),
         });
         id
     }
@@ -258,7 +306,7 @@ impl ContextRegistry {
     pub(crate) fn load_into(
         &mut self, ctx: ContextId, name: &str, module: Module,
     ) -> Result<AssemblyId, ContextLoadError> {
-        self.load_linked(ctx, name, module, Default::default())
+        self.load_linked(ctx, name, module, Default::default(), false)
     }
 
     /// Decoding and user callbacks run outside the registry lock. Recheck
@@ -266,6 +314,7 @@ impl ContextRegistry {
     pub(crate) fn load_linked(
         &mut self, ctx: ContextId, name: &str, mut module: Module,
         imports: crate::metadata::private_imports::PrivateImports,
+        fresh: bool,
     ) -> Result<AssemblyId, ContextLoadError> {
         for target in imports.targets() {
             let state = self.assembly_context(target.assembly).and_then(|id| self.context_state(id));
@@ -276,6 +325,16 @@ impl ContextRegistry {
             .ok_or(ContextLoadError::Inactive)?;
         let aid = AssemblyId(self.next_assembly);
         if owner.is_collectible {
+            if let Some(package) = imports.package.as_ref().filter(|_| !fresh) {
+                if let Some(&existing) = owner.packages.get(package) {
+                    let previous = &self.assemblies[&existing.0].module.as_ref().unwrap().private.as_ref().unwrap().imports;
+                    if previous.same_binding(&imports) { return Ok(existing); }
+                    return Err(ContextLoadError::Conflict(format!(
+                        "Package {package} in context {} ({}): assembly {} version {:?} conflicts with {name} version {:?} or its dependencies. Use LoadFresh or another context",
+                        owner.name, ctx.0, existing.0, previous.version, imports.version)));
+                }
+                owner.packages.insert(package.clone(), aid);
+            }
             module.prepare_private_statics(aid);
             module.private.as_mut().unwrap().imports = imports;
         }
@@ -286,6 +345,7 @@ impl ContextRegistry {
             self.static_owners.store(self.static_modules.len(), Ordering::Release);
         }
         if owner.is_collectible {
+            if self.pending.unloading.contains(&ctx) { self.pending.track(ctx, aid, &module); }
             for td in module.type_registry.values() {
                 self.type_owners.insert(Arc::as_ptr(td) as usize, aid);
             }
@@ -304,10 +364,10 @@ impl ContextRegistry {
         &self, mut visit: impl FnMut(ContextId, AssemblyId, bool, &Arc<Module>),
     ) {
         for (&id, assemblies) in &self.static_modules {
-            let active = self.contexts[&id.0].state == ContextState::Active;
+            let unconditional = !self.pending.unloading.contains(&id);
             for &aid in assemblies {
                 let module = self.assemblies[&aid.0].module.as_ref().expect("private module");
-                visit(id, aid, active, module);
+                visit(id, aid, unconditional, module);
             }
         }
     }
@@ -315,6 +375,26 @@ impl ContextRegistry {
     /// The lifecycle state of `ctx`, or `None` if unknown.
     pub(crate) fn context_state(&self, ctx: ContextId) -> Option<ContextState> {
         (ctx.0 < self.next_context).then(|| self.contexts.get(&ctx.0).map_or(ContextState::Reclaimed, |c| c.state))
+    }
+
+    pub(crate) fn active_ids(&self) -> Vec<ContextId> {
+        self.contexts.iter().filter_map(|(&id, entry)| {
+            (entry.state == ContextState::Active).then_some(ContextId(id))
+        }).collect()
+    }
+
+    /// Called only after the initial handle is allocated, before returning
+    /// it to managed code. A GC triggered by allocation must not retire it.
+    pub(super) fn enable_automatic(&mut self, ctx: ContextId) {
+        let entry = &self.contexts[&ctx.0];
+        assert!(entry.is_collectible && entry.state == ContextState::Active && entry.assemblies.is_empty());
+        if self.pending.unloading.insert(ctx) {
+            self.unloading_count.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub(super) fn automatic(&self, ctx: ContextId) -> bool {
+        self.pending.unloading.contains(&ctx) && self.context_state(ctx) == Some(ContextState::Active)
     }
 
     /// Mark a collectible context for unloading (idempotent). Root is refused.
@@ -328,20 +408,13 @@ impl ContextRegistry {
         match entry.state {
             ContextState::Active => {
                 entry.state = ContextState::Unloading;
-                entry.packages = None;
-                self.pending.unloading.insert(ctx);
-                for &aid in &entry.assemblies {
-                    self.pending.asm_to_ctx.insert(aid.0, ctx);
-                    if let Some(module) = &self.assemblies[&aid.0].module {
-                        for td in module.type_registry.values() {
-                            if td.id != TypeId::UNRESOLVED {
-                                self.pending.definitions.insert(td.id, ctx);
-                            }
-                            self.pending.td_to_ctx.insert(Arc::as_ptr(td) as usize, ctx);
-                        }
+                entry.packages = HashMap::new();
+                if self.pending.unloading.insert(ctx) {
+                    for &aid in &entry.assemblies {
+                        self.pending.track(ctx, aid, self.assemblies[&aid.0].module.as_ref().unwrap());
                     }
+                    self.unloading_count.fetch_add(1, Ordering::Relaxed);
                 }
-                self.unloading_count.fetch_add(1, Ordering::Relaxed);
                 UnloadOutcome::Marked
             }
             ContextState::Unloading | ContextState::Reclaimed => UnloadOutcome::AlreadyUnloading,
@@ -385,7 +458,11 @@ impl ContextRegistry {
             .iter()
             .copied()
             .filter(|id| {
-                self.context_state(*id) == Some(ContextState::Unloading) && !live.contains(id)
+                // An automatic owner may publish a new assembly between
+                // sweep slices. Its instances are absent from this snapshot.
+                !live.contains(id) && self.contexts.get(&id.0).is_some_and(|owner| {
+                    owner.assemblies.last().is_none_or(|aid| snapshot.asm_to_ctx.contains_key(&aid.0))
+                })
             })
             .collect();
 
@@ -465,22 +542,8 @@ impl ContextRegistry {
         self.contexts.get(&ctx.0).map(|c| c.is_collectible)
     }
 
-    pub(crate) fn package_assemblies(&mut self, ctx: ContextId, name: &str) -> Vec<AssemblyId> {
-        let Some(owner) = self.contexts.get_mut(&ctx.0) else { return Vec::new(); };
-        if !owner.is_collectible || owner.state != ContextState::Active { return Vec::new(); }
-        let index = owner.packages.get_or_insert_with(Default::default);
-        for &id in &owner.assemblies[index.indexed..] {
-            let module = self.assemblies[&id.0].module.as_ref().expect("private module");
-            if let Some(package) = module.private.as_ref().and_then(|p| p.imports.package.as_ref()) {
-                index.by_name.entry(package.clone()).or_default().push(id);
-            }
-        }
-        index.indexed = owner.assemblies.len();
-        index.by_name.get(name).cloned().unwrap_or_default()
-    }
-
-    pub(crate) fn clear_package_index(&mut self, ctx: ContextId) {
-        if let Some(owner) = self.contexts.get_mut(&ctx.0) { owner.packages = None; }
+    pub(crate) fn package_assembly(&self, ctx: ContextId, name: &str) -> Option<AssemblyId> {
+        self.contexts.get(&ctx.0)?.packages.get(name).copied()
     }
 
     pub(crate) fn context_assemblies(&self, ctx: ContextId) -> Vec<AssemblyId> {
@@ -537,6 +600,7 @@ impl ContextRegistry {
     /// not a type of this assembly. Compiler-synthesized functions are left out (see
     /// [`is_synthesized_fn`]); signature-overload keys (`f$1$int`) are real functions and stay.
     pub(crate) fn assembly_function_names(&self, aid: AssemblyId) -> Vec<String> {
+        if let Some(package) = self.resident.get(&aid) { return package.functions.clone(); }
         let Some(entry) = self.assemblies.get(&aid.0) else {
             return Vec::new();
         };
@@ -547,11 +611,7 @@ impl ContextRegistry {
             .functions
             .iter()
             .map(|f| f.name.as_str())
-            .filter(|n| !is_synthesized_fn(n))
-            .filter(|n| match n.rfind('.') {
-                Some(i) => !module.type_registry.contains_key(&n[..i]),
-                None => true,
-            })
+            .filter(|n| is_free_function(n, &module.type_registry))
             .map(|n| n.to_string())
             .collect();
         out.sort();
@@ -584,6 +644,10 @@ impl ContextRegistry {
     pub(crate) fn assembly_module(&self, aid: AssemblyId) -> Option<Arc<Module>> {
         self.assemblies.get(&aid.0)?.module.clone()
     }
+}
+
+pub(super) fn is_free_function(name: &str, types: &rustc_hash::FxHashMap<String, Arc<TypeDesc>>) -> bool {
+    !is_synthesized_fn(name) && !name.rsplit_once('.').is_some_and(|(owner, _)| types.contains_key(owner))
 }
 
 /// Compiler-synthesized function names, by the emitter's naming conventions:

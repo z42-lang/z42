@@ -1,0 +1,42 @@
+namespace Std.Runtime;
+using Std.Reflection;
+
+/// 一次入口解析请求。路径请求允许重定向，按名请求只在没有本地绑定时发出。
+public sealed class AssemblyRequest {
+    /// 原始加载路径，按名请求时为包名加 .zpkg。
+    public readonly string Path;
+    /// 是否由 LoadFromAssemblyName 发起。
+    public bool IsByName { get { return this.MinimumVersion != null; } }
+    /// 按名请求的版本下限。路径请求为 null。
+    public readonly Version MinimumVersion;
+    /// 清单包名。路径请求没有清单名，返回空串。
+    public string Name { get { return this.IsByName ? this.Path.Substring(0, this.Path.Length - 5) : ""; } }
+
+    internal AssemblyRequest(string path, Version minimum) {
+        this.Path = path;
+        this.MinimumVersion = minimum;
+    }
+}
+
+/// 清单依赖的来源。解析器返回 null 时继续在请求包的同目录查找。
+public sealed class DependencyResolution {
+    internal readonly object Source;
+    private DependencyResolution(object source) { this.Source = source; }
+
+    /// 把指定路径的包链接进入口程序集。
+    public static DependencyResolution FromPath(string path) {
+        if (path == null) { throw new ArgumentNullException("path"); }
+        return new DependencyResolution(path);
+    }
+
+    /// 复用已有程序集的类型和静态状态。
+    public static DependencyResolution Share(Assembly assembly) {
+        if (assembly == null) { throw new ArgumentNullException("assembly"); }
+        return new DependencyResolution(assembly);
+    }
+
+    /// 明确拒绝该依赖，禁止回退到同目录。
+    public static DependencyResolution Reject(string reason) {
+        throw new InvalidOperationException(reason);
+    }
+}
