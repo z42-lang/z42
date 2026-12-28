@@ -79,7 +79,9 @@ C `z42_host_run_app`）、两链接形态，全部产出同一份结构化 JSON�
 
 浏览器宿主通过 `mountAsset` 将 test-agent、库和测试输入挂到页内 VFS。`runTestApp` 在 workload 内创建按目录查询的文件回调，通过 `Host::run_app` 启动测试应用。应用通过 VFS 读测试输入并写 JSON，宿主用 `readAsset` 取回报告。
 
-iOS 和 Android 的测试壳同样在文件回调里选择测试应用和库。测试报告由托管测试代码写入平台给出的临时路径。Android 可直接从 APK 读取生产应用的启动包，测试语料仍可暂存到给托管代码使用的目录。
+iOS 和 Android 的测试壳同样在文件回调里选择测试应用和库。测试报告由托管测试代码写入平台给出的临时路径。iOS 模拟器通过 XCTest 附件保留原始报告，z42b 从本次运行的 xcresult 导出到报告目录的 `embedded.json`。CI 的 `junit-ios-<分片号>` 产物中，`junit.xml` 统计 XCTest 宿主测试，`embedded.json` 列出嵌入用例结果和跳过原因。整文件在加载前跳过时只产生一条记录。
+
+Android 可直接从 APK 读取生产应用的启动包，测试语料仍可暂存到给托管代码使用的目录。
 
 ## 5. 语料 bundle 的三步流水线
 

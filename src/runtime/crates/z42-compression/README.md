@@ -18,7 +18,7 @@ crate 类型：独立运行时库。算法和独立 C API 可脱离 VM 使用；
 
 ## 如何测试验证
 
-在 src/runtime 运行 `cargo test -p z42-compression`；仓库根运行 `xtask test stdlib z42.compression` 和完整 `xtask test`。WASM 的 Zstandard 保留不支持错误。
+在 src/runtime 运行 `cargo test -p z42-compression`；仓库根运行 `xtask test stdlib z42.compression` 和完整 `xtask test`。构建 browser-wasm 时，zstd-sys 通过支持 wasm32 的 clang 和 llvm-ar 编译 libzstd，使用内置的 libc 适配层。
 
 ## 关联文档
 

@@ -1,11 +1,8 @@
 //! `Std.Platform` builtins — OS / architecture / family identity.
 //!
-//! All values pass through from `std::env::consts::{OS, ARCH, FAMILY}` which
-//! are compile-time constants from rustc's target triple — except OS on wasm32,
-//! where rustc reports `""` and we report `"wasm"` (see [`platform_os`]). The Kind value
-//! mapping below must stay in lockstep with
-//! `src/libraries/z42.io/src/Platform.z42` constants `OSKind::*` /
-//! `ArchKind::*` (the z42 stdlib spec lists the canonical values).
+//! On wasm32 the OS and family are both "wasm": the Rust target constants
+//! can be empty. Other targets retain their native family. Keep the kind
+//! mapping below in sync with `src/libraries/z42.core/src/Platform.z42`.
 //!
 //!  add-platform-os-stdlib.
 
@@ -26,7 +23,12 @@ pub(crate) fn platform_os() -> &'static str { crate::pal::system::os_name() }
 
 pub(crate) fn platform_arch() -> &'static str { std::env::consts::ARCH }
 
-pub(crate) fn platform_family() -> &'static str { std::env::consts::FAMILY }
+pub(crate) fn platform_family() -> &'static str {
+    match platform_os() {
+        "wasm" => "wasm",
+        _ => std::env::consts::FAMILY,
+    }
+}
 
 /// Keep in sync with `Std.OSKind` in
 /// `src/libraries/z42.core/src/Platform.z42`.

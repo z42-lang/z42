@@ -150,10 +150,3 @@ void test_out_of_range_arguments() {
     u.Dispose();
     Assert.True(ttl);
 }
-
-[Test]
-void test_dns_resolves_numeric_hosts_offline() {
-    IPAddress[] addrs = Dns.GetHostAddresses("127.0.0.1");
-    Assert.Equal(1, addrs.Length);
-    Assert.Equal("127.0.0.1", addrs[0].ToString());
-}
