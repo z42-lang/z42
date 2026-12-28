@@ -35,12 +35,10 @@ impl RuntimeLoader<'_> {
             return Err(ContextLoadError::Inactive);
         }
         if context == ContextId::ROOT && path.ends_with(".zpkg") {
-            let module = crate::loader::package::decode::Registration::from_file(self.state.vfs.as_ref(), path)
-                .map_err(ContextLoadError::Decode)?;
-            let name = module.program.package_name.clone()
+            let module = crate::loader::package::decode::Registration::from_file(self.state.vfs.as_ref(), path);
+            let name = self.reload_module("Default.Load", Some(path), module)
+                .map_err(|e| ContextLoadError::Conflict(format!("{path}: {e:#}")))?
                 .ok_or_else(|| ContextLoadError::Conflict("Missing package name".into()))?;
-            self.reload_module("Default.Load", Some(path), module)
-                .map_err(|e| ContextLoadError::Conflict(format!("{path}: {e:#}")))?;
             return self.package_assembly(context, &name)
                 .ok_or_else(|| ContextLoadError::Conflict(format!("Package {name} was not registered")));
         }

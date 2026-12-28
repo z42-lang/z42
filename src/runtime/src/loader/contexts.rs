@@ -263,6 +263,14 @@ impl ContextRegistry {
         Arc::clone(&self.unloading_count)
     }
 
+    /// A loader replacement retires the namespace but never reuses IDs.
+    pub(super) fn reset_resident(&mut self) {
+        let root = self.contexts.get_mut(&0).unwrap();
+        root.packages.clear();
+        root.assemblies.retain(|id| !self.resident.contains_key(id));
+        for (id, _) in self.resident.drain() { self.assemblies.remove(&id.0); }
+    }
+
     pub(super) fn publish_resident(&mut self, mut package: ResidentPackage) {
         let root = self.contexts.get_mut(&0).unwrap();
         if root.packages.contains_key(&package.name) { return; }

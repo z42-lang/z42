@@ -87,6 +87,7 @@ impl RuntimeLoader<'_> {
         // 旧槽位与 id 保留（id 永不复用），已缓存的 id 仍指向旧函数。
         self.metadata.funcs.reset_lazy_names();
         self.metadata.types.reset_lazy_names();
+        self.state.context_registry.lock().reset_resident();
         *state = Some(loader);
         let retired = self.hooks.invalidate_lookups(self.cache);
         drop(state);
@@ -124,6 +125,7 @@ impl RuntimeLoader<'_> {
         let mut state = self.state.lazy_loader.write();
         self.metadata.funcs.reset_lazy_names();
         self.metadata.types.reset_lazy_names();
+        self.state.context_registry.lock().reset_resident();
         *state = None;
         let retired = self.hooks.invalidate_lookups(self.cache);
         drop(state);
@@ -179,22 +181,24 @@ impl RuntimeLoader<'_> {
     /// Load a compiled decoded at `path` into the live registries.
     /// Errors if the VM has no lazy loader.
     pub fn load_module_into_vm(&self, path: &str) -> anyhow::Result<()> {
-        self.reload_module("LoadModule", Some(path), Registration::from_file(&*self.state.vfs, path)?)
+        self.reload_module("LoadModule", Some(path), Registration::from_file(&*self.state.vfs, path)).map(|_| ())
     }
 
     /// Load packed zpkg or bare zbc bytes into the live registries for the REPL
     /// and other in-memory callers. Existing static values remain available.
     pub fn load_module_bytes_into_vm(&self, raw: &[u8]) -> anyhow::Result<()> {
-        self.reload_module("LoadBytecodeInMemory", None, Registration::from_bytes(raw)?)
+        self.reload_module("LoadBytecodeInMemory", None, Registration::from_bytes(raw)).map(|_| ())
     }
 
     pub(super) fn reload_module(
         &self,
         operation: &str,
         path: Option<&str>,
-        module: Registration,
-    ) -> anyhow::Result<()> {
-        let prepared = self.state.file_resolver.get().map(|resolver| {
+        decoded: anyhow::Result<Registration>,
+    ) -> anyhow::Result<Option<String>> {
+        // Decode errors must pass through namespace invalidation as well.
+        let prepared = decoded.and_then(|module| {
+            let Some(resolver) = self.state.file_resolver.get() else { return Ok((module, None)); };
             let mut loaded_names = {
                 let state = self.state.lazy_loader.read();
                 let loader = state.as_ref().ok_or_else(|| {
@@ -206,25 +210,27 @@ impl RuntimeLoader<'_> {
             let dependencies = eager::load_resolved_dependencies(
                 &**resolver, &module.program, None, &mut loaded_names,
             )?;
-            Ok::<_, anyhow::Error>(dependencies)
-        }).transpose();
+            Ok((module, Some(dependencies)))
+        });
 
         // Resolution may run host callbacks. Only take the namespace lock afterwards.
         StaticFields::new(&self.metadata.statics, &self.metadata.cctors).forget_owners();
         let mut state = self.state.lazy_loader.write();
         let retired = self.hooks.invalidate_lookups(self.cache);
-        let result = prepared.and_then(|prepared| {
+        let result = prepared.and_then(|(module, dependencies)| {
             let loader = state.as_mut().ok_or_else(|| {
                 anyhow::anyhow!("{operation}: no lazy loader installed (cannot register loaded module)")
             })?;
-            match prepared {
+            let name = module.program.package_name.clone();
+            match dependencies {
                 Some(dependencies) => loader.register_loaded_program(module)
                     .and_then(|()| loader.register_resolved_dependencies(dependencies)),
                 None => match path {
                     Some(path) => loader.register_from_path(path, module),
                     None => loader.register_loaded_program(module),
                 },
-            }
+            }?;
+            Ok(name)
         });
         drop(state);
         drop(retired);
