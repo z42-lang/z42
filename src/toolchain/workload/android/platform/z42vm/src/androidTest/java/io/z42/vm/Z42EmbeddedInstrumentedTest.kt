@@ -58,15 +58,22 @@ class Z42EmbeddedInstrumentedTest {
         val app = File(root, "app/z42.testagent.zpkg").absolutePath
         val libs = File(root, "libs").absolutePath
         val manifest = File(root, "bundle/manifest.json").absolutePath
-        val out = File(ctx.cacheDir, "z42-report.json").absolutePath
+        val out = File(ctx.cacheDir, "z42-report.json")
+        check(!out.exists() || out.delete()) { "Cannot remove previous embedded report" }
 
         val code = Z42TestHost.runApp(
             appPath = app, entry = null, libsDir = libs,
-            args = arrayOf(manifest, "json", out),
+            args = arrayOf(manifest, "json", out.absolutePath),
         )
+        // Gradle pulls this directory before uninstalling the test APK. Preserve
+        // the agent's original JSON even when a failed case makes runApp return 1.
+        val outputDir = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")
+        if (!outputDir.isNullOrBlank() && out.isFile) {
+            out.copyTo(File(outputDir, "embedded.json"), overwrite = true)
+        }
         assertEquals("embedded run exited non-zero", 0, code)
 
-        val report = File(out).readText()
+        val report = out.readText()
         assertTrue(
             "embedded report reports failures:\n$report",
             report.contains("\"failed\":0") || report.contains("\"failed\": 0"),
