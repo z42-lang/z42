@@ -245,81 +245,25 @@ impl Program {
                         ii += 2;
                         continue;
                     }
-                    if let IrInsn::ArrayGet {
-                        dst: t,
-                        arr,
-                        idx,
-                        erased: 0,
-                    } = *insn
-                    {
-                        if t < ir.max_reg
-                            && arr < ir.max_reg
-                            && idx < ir.max_reg
-                            && !analysis.pinned[t as usize]
-                            && analysis.defs[t as usize] == 1
-                            && analysis.uses[t as usize] == 1
-                        {
-                            if let IrInsn::Call {
-                                dst: call_dst,
-                                site,
-                            } = body[ii + 1]
-                            {
-                                if call_dst < ir.max_reg {
-                                    if let (
-                                        Some((recv, arg1)),
-                                        Ok(site_u16),
-                                        Ok(call_dst_u16),
-                                        Ok(arr_u16),
-                                        Ok(idx_u16),
-                                    ) = (
-                                        call_sites.get(site as usize).and_then(|cs| {
-                                            super::prepare_helpers::call_operands(cs, ir.max_reg)
-                                        }),
-                                        u16::try_from(site),
-                                        u16::try_from(call_dst),
-                                        u16::try_from(arr),
-                                        u16::try_from(idx),
-                                    ) {
-                                        if arr_u16 < CALL_FAST_INELIGIBLE
-                                            && idx_u16 < CALL_FAST_INELIGIBLE
-                                        {
-                                            let next_consumes_call_dst = ii + 2 < body_end
-                                                && match body[ii + 2] {
-                                                    IrInsn::Convert { src, .. } => src == call_dst,
-                                                    IrInsn::Add { a, b, .. } => {
-                                                        a == call_dst || b == call_dst
-                                                    }
-                                                    _ => false,
-                                                };
-                                            if arg1 == t
-                                                && recv != t
-                                                && !next_consumes_call_dst
-                                            {
-                                                elidable_slot.fill(None);
-                                                block_consts[t as usize] = None;
-                                                block_consts[call_dst as usize] = None;
-                                                fused_array_arg_calls.push((
-                                                    site as usize,
-                                                    arr_u16,
-                                                    idx_u16,
-                                                ));
-                                                push_op!(
-                                                    BcOp::Call {
-                                                        dst: call_dst_u16,
-                                                        site: site_u16,
-                                                        block: b_u16,
-                                                        ii: (ii + 1) as u16,
-                                                    },
-                                                    (b_u16, (ii + 1) as u16)
-                                                );
-                                                ii += 2;
-                                                continue;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    if let Some(call) = super::call_tail::match_array_call(
+                        &body[ii..body_end], call_sites, &analysis,
+                    ) {
+                        elidable_slot.fill(None);
+                        block_consts[call.element] = None;
+                        block_consts[usize::from(call.dst)] = None;
+                        fused_array_arg_calls.push((usize::from(call.site), call.arr, call.idx));
+                        let call_ii = (ii + 1) as u16;
+                        push_op!(
+                            BcOp::Call {
+                                dst: call.dst,
+                                site: call.site,
+                                block: b_u16,
+                                ii: call_ii,
+                            },
+                            (b_u16, call_ii)
+                        );
+                        ii += 2;
+                        continue;
                     }
                     if let IrInsn::Call { dst, site } = *insn {
                         if let Some(tail) = super::call_tail::match_call_tail(

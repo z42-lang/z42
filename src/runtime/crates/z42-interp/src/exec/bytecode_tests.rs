@@ -2021,6 +2021,29 @@ fn array_get_call_fuses_dead_elem_arg_and_skips_multi_use_or_add_tail() {
     assert!(matches!(prog_add.code[0], BcOp::ArrayGetI32 { dst: 3, arr: 0, idx: 1 }));
     assert!(prog_add.call_fasts[0].has_add());
     assert!(!prog_add.call_fasts[0].has_array_arg());
+
+    // A conversion of the call result takes priority, an unrelated conversion does not.
+    for src in [4, 1] {
+        let mut body = insns_add;
+        body[2] = IrInsn::Convert { dst: 1, src, to_tag: type_tag::I32 };
+        let mut types = types_add;
+        types[4] = IrType::Unknown;
+        let ir = IrFunction {
+            call_sites_ptr: sites.as_ptr(),
+            call_sites_len: sites.len(),
+            ..make_ir(&blocks_add, &body, &types, 5, 3)
+        };
+        let prog = Program::prepare(&ir, &[None]).expect("valid conversion");
+        let fast = &prog.call_fasts[0];
+        assert_eq!(fast.has_array_arg(), src != 4);
+        assert_eq!(fast.convert_to_tag(), if src == 4 { type_tag::I32 } else { 0 });
+    }
+
+    let mut erased = insns;
+    erased[0] = IrInsn::ArrayGet { dst: 3, arr: 0, idx: 1, erased: 1 };
+    let erased_ir = IrFunction { insns_ptr: erased.as_ptr(), ..ir };
+    let prog = Program::prepare(&erased_ir, &tails).expect("valid erased read");
+    assert!(!prog.call_fasts[0].has_array_arg());
 }
 
 #[test]
