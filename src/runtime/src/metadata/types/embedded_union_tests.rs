@@ -88,3 +88,58 @@ fn auto_reordered_fields_validate_cleanly() {
     assert_eq!(regions["Demo.Frame"][0].offset, 0);
 }
 
+#[test]
+fn extent_validation_matches_pairwise_rules() {
+    // Include zero-sized members, reordered fields, containment and a boundary overflow.
+    let cells = [(0, 0), (0, 1), (0, 3), (1, 0), (1, 2), (3, 1), (3, 2), (u32::MAX, 2)];
+    for a in cells {
+        for b in cells {
+            for c in cells {
+                let spans: [(u32, u32); 3] = [a, b, c];
+                for mask in 0..8 {
+                    let tagged: Vec<usize> = (0..3).filter(|i| mask & (1 << i) != 0).collect();
+                    let end = |(offset, size): (u32, u32)| u64::from(offset) + u64::from(size);
+                    let valid = spans.iter().all(|&span| end(span) <= 4)
+                        && tagged.iter().all(|&i| spans.iter().enumerate().all(|(j, &other)| {
+                            i == j || other.1 == 0 || u64::from(other.0) >= end(spans[i])
+                                || end(other) <= u64::from(spans[i].0)
+                        }));
+                    assert_eq!(validate_extents("T", 4, &spans, &tagged).is_ok(), valid,
+                        "spans={spans:?}, tagged={tagged:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_union_extents() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    for (width, count, order) in [
+        (2, 1, "asc"), (8, 1, "asc"), (64, 1, "asc"), (64, 32, "asc"),
+        (512, 256, "asc"), (8, 1, "desc"), (64, 32, "desc"),
+        (8, 1, "mixed"), (64, 32, "mixed"),
+    ] {
+        let mut spans: Vec<_> = (0..width).map(|i| (i * 16, 16)).collect();
+        match order {
+            "desc" => spans.reverse(),
+            "mixed" => spans.rotate_left(1),
+            _ => {}
+        }
+        let tagged: Vec<usize> = (0..count).map(|i| i * 2).collect();
+        let n = (500_000 / (width * count as u32)).max(16);
+        let mut samples = Vec::new();
+        for _ in 0..31 {
+            let start = Instant::now();
+            for _ in 0..n {
+                validate_extents("T", black_box(width * 16), black_box(&spans), black_box(&tagged)).unwrap();
+            }
+            samples.push(start.elapsed().as_nanos() as f64 / n as f64);
+        }
+        samples.sort_by(f64::total_cmp);
+        println!("extents {width} {count} {order} ns={:.2}", samples[15]);
+    }
+}

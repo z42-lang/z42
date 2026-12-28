@@ -192,12 +192,38 @@ fn validate_extents(
     extents: &[(u32, u32)],
     tagged_indices: &[usize],
 ) -> Result<()> {
+    // One tagged field only needs one bounds and overlap scan in any order.
+    if let &[i] = tagged_indices {
+        let (start, width) = extents[i];
+        let end = u64::from(start) + u64::from(width);
+        for (j, &(offset, len)) in extents.iter().enumerate() {
+            let last = u64::from(offset) + u64::from(len);
+            ensure!(
+                last <= u64::from(size)
+                    && (j == i || len == 0 || u64::from(offset) >= end || last <= u64::from(start)),
+                "overlapping or out-of-bounds embedded union member in `{name}`"
+            );
+        }
+        return Ok(());
+    }
+    // A span outside the envelope of all previous fields cannot intersect any of them.
+    let (mut low, mut high) = (size, 0);
+    let mut disjoint = true;
     for &(offset, width) in extents {
+        let end = u64::from(offset) + u64::from(width);
         ensure!(
-            offset.checked_add(width).is_some_and(|last| last <= size),
+            end <= u64::from(size),
             "overlapping or out-of-bounds embedded union member in `{name}`"
         );
+        let end = end as u32;
+        disjoint &= offset >= high || end <= low;
+        low = low.min(offset);
+        high = high.max(end);
     }
+    if disjoint {
+        return Ok(());
+    }
+    // Only intersections involving a tagged member are forbidden.
     for &i in tagged_indices {
         let (off, width) = extents[i];
         let end = off + width;
@@ -206,7 +232,7 @@ fn validate_extents(
                 continue;
             }
             ensure!(
-                o_off >= end || o_off.saturating_add(o_width) <= off,
+                o_off >= end || o_off + o_width <= off,
                 "overlapping or out-of-bounds embedded union member in `{name}`"
             );
         }
