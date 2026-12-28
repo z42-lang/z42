@@ -1,4 +1,4 @@
-// 实现笔记：加载按模块名幂等（first-wins）；被加载 zpkg 自身所在目录并入 VM 搜索目录，
+// 实现笔记：zpkg 按包名、裸 zbc 按模块名幂等（first-wins）；被加载 zpkg 自身所在目录并入 VM 搜索目录，
 // 依赖闭包自然解析；静态字段按类型在首次使用时初始化。
 namespace Std.Runtime;
 

@@ -345,7 +345,7 @@ impl LazyLoader {
     }
 
     /// Mark `file_name` resident under **both** idempotency keys: the by-name
-    /// (`<pkg>.zpkg`) form and the `__loaded_path__<module>` form that
+    /// (`<pkg>.zpkg`) form and the `__loaded_path__<pkg>` form that
     /// `register_loaded_program` checks. By-name and by-path loads keep separate
     /// bookkeeping, and the by-path side already marks this side's `<pkg>.zpkg`
     /// key (fix-repl-inmemory-dep-warn). Without the mirror mark a zpkg loaded

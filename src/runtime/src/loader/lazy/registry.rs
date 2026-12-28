@@ -143,7 +143,7 @@ impl LazyLoader {
     /// `__load_module` (`Std.Runtime.ModuleLoader.Load`): components, hooks, analyzers and
     /// the test runner (which then discovers `[Test]` functions by reflection). Registers
     /// through the same `merge_symbols` / `fixup_and_publish` as `load_zpkg_file`; idempotent
-    /// per module name. (retire-test-runner)
+    /// per package name (module name for bare bytecode).
     pub fn load_module_from_path(&mut self, path: &str) -> Result<()> {
         // support-colocated-zpkg-deps for mid-run loads: a module loaded by an
         // absolute/foreign path (e.g. z42.scripting's REPL injector loading
@@ -192,7 +192,11 @@ impl LazyLoader {
     ) -> Result<()> {
         let registration = input.into();
         let decoded = &registration.program;
-        let mod_key = format!("__loaded_path__{}", decoded.module.name);
+        // A packed module takes its name from the first namespace, which can
+        // be shared by unrelated packages. Match the by-name loader's package
+        // key so each package contributes its symbols exactly once.
+        let name = decoded.package_name.as_deref().unwrap_or(&decoded.module.name);
+        let mod_key = format!("__loaded_path__{name}");
 
         // Register the loaded module's dependencies as lazy-loader candidates so
         // cross-zpkg calls FROM the test module — including virtual (instance-
