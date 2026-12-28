@@ -163,8 +163,11 @@ int _wasmBuildHosts(string root, string host, string profile) {
     c = _exec(new Process(node).Arg(Path.Join(src, "link/link.mjs")).Arg(native).Arg(wasm));
     if (c != 0) { return c; }
     // CI restores the pinned Binaryen tool. Local relinks need only rust-lld.
+    // Cap single-caller inlining so wasm-opt -O3 does not inline large #[cold] #[inline(never)]
+    // fallback helpers back into hot interpreter dispatch loops (which inflates V8 TurboFan RAM).
     if (profile == "release" && Process.Which("wasm-opt") != null) {
-        c = _exec(new Process("wasm-opt").Arg("--all-features").Arg("-O3").Arg(wasm).Arg("-o").Arg(wasm));
+        c = _exec(new Process("wasm-opt").Arg("--all-features").Arg("-O3")
+            .Arg("--one-caller-inline-max-function-size=100").Arg(wasm).Arg("-o").Arg(wasm));
         if (c != 0) { return c; }
     }
     foreach (var target in new string[]{ "web", "nodejs" }) {

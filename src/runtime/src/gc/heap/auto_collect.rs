@@ -127,7 +127,13 @@ pub(super) const FUTILE_DIVISOR: u64 = 16;
 /// buys roughly twice the pause reduction everywhere else. **The trade was put to the project
 /// owner explicitly and 16M was chosen** — this line is the pause line, and the regression is
 /// on a synthetic whose defining property is that collecting it can never help.
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) const DEFAULT_NURSERY_BYTES: u64 = 16 * 1024 * 1024;
+/// On `wasm32`, `HAS_CLOCK` is false so adaptive `pause_budget` is disabled and linear memory
+/// grows monotonically; use a 2 MiB nursery (8 MiB major floor) instead of 16 MiB so browser
+/// workloads (`list_append`, `json.parse`, `object_create`) stay compact in linear memory.
+#[cfg(target_arch = "wasm32")]
+pub(super) const DEFAULT_NURSERY_BYTES: u64 = 2 * 1024 * 1024;
 
 /// **arm-gc-by-default **: fraction of the live set the old generation may take
 /// in before the next major. Mono SGen's `SGEN_DEFAULT_ALLOWANCE_HEAP_SIZE_RATIO` = 0.33 —
