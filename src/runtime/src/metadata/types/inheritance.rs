@@ -37,7 +37,17 @@ pub(super) fn merge_with_base(
         if own_static.get(i).copied().unwrap_or(false) { continue; }
         let simple_name = TypeDesc::derive_simple_method_name(class_name, fq_func_name);
         if let Some(&slot) = vtable_index.get(simple_name) {
-            vtable[slot] = (simple_name.to_string(), fq_func_name.to_string());
+            let (key, target) = &mut vtable[slot];
+            // An interface alias can hit a slot whose stored key differs.
+            if key != simple_name {
+                *key = simple_name.to_owned();
+            }
+            // Reuse equal-sized targets without retaining excess capacity.
+            if target.len() == fq_func_name.len() {
+                fq_func_name.as_ref().clone_into(target);
+            } else {
+                *target = fq_func_name.to_string();
+            }
         } else {
             let slot = vtable.len();
             vtable_index.insert(simple_name.to_string(), slot);
