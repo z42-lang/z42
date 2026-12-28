@@ -1,4 +1,3 @@
-// requires-caps: threads
 // CancellationSource 超时构造、CreateLinked、Dispose 以及 CancellationToken 便捷入口。
 namespace Z42CoreCancellationLinkedTimeoutTests;
 
@@ -7,6 +6,7 @@ using Std.Threading;
 using Std.Time;
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台定时取消和延迟唤醒")]
 void test_timeout_constructor_and_dispose() {
     Assert.Throws("ArgumentOutOfRangeException", () => new CancellationSource(-1));
 
@@ -85,6 +85,7 @@ void test_create_linked_array_pre_canceled_and_dispose() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要唤醒绑定到取消源的等待任务")]
 void test_create_linked_wakes_bound_task() {
     using var p1 = new CancellationSource();
     using var p2 = new CancellationSource();
