@@ -39,16 +39,18 @@ public sealed class IrOptPipeline {
         // 仅 PureCall 开时算（否则 null，CSE/LICM 的纯调用分支不触发）。
         PureTable pureTable = null;
         if (Opt.Has(optSet, Opt.PureCall)) { pureTable = IrPureFunctionTable.Compute(m); }
+        NoSuspendTable noSuspend = null;
+        bool needNoSuspend = Opt.Has(optSet, Opt.StackAlloc) || Opt.Has(optSet, Opt.LoopAllocReuse)
+            || Opt.Has(optSet, Opt.Licm) || Opt.Has(optSet, Opt.ReadonlyLoad) || Opt.Has(optSet, Opt.PureCall);
+        if (needNoSuspend) {
+            noSuspend = IrNoSuspendTable.Compute(m, externalNoSuspend);
+        }
         if (check) { IrVerifier.Check(m, "inline"); }
-        var passes = new IrFunctionPasses(optSet, pureTable);
+        var passes = new IrFunctionPasses(optSet, pureTable, noSuspend);
         int fi = 0;
         while (fi < m.FuncCount) {
             passes.Run(m.Functions[fi], check);
             fi = fi + 1;
-        }
-        NoSuspendTable noSuspend = null;
-        if (Opt.Has(optSet, Opt.StackAlloc) || Opt.Has(optSet, Opt.LoopAllocReuse)) {
-            noSuspend = IrNoSuspendTable.Compute(m, externalNoSuspend);
         }
         if (Opt.Has(optSet, Opt.StackAlloc)) { IrEscapeAnalysis.Run(m, noSuspend); }
         if (Opt.Has(optSet, Opt.StackAlloc) && Opt.Has(optSet, Opt.CopyProp)) { IrFieldForward.Run(m); }

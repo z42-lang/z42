@@ -68,6 +68,7 @@ public static partial class MaySuspendInfer {
                     if (lmd != null && !lmd.IsNoSuspend && !lmd.MaySuspend && lmd.HasBody && lmd.Body != null) {
                         MaySuspendInfer.BodyVisitor lv = new MaySuspendInfer.BodyVisitor(
                             table, sv, cuNs, ownerCt, lmd.Params, lmd.ParamCount, lfs.Sigs[k], lfs);
+                        lv.SeedOuterParams(ps, paramCount);
                         if (lv.Check(lmd.Body)) {
                             lmd.MaySuspend = true;
                             lfs.Sigs[k].IsAsync = true;

@@ -13,14 +13,14 @@ internal sealed class IrFunctionPasses {
     private IIrFunctionPass[] _passes;
     private int _count;
 
-    public IrFunctionPasses(int bits, PureTable table) {
+    public IrFunctionPasses(int bits, PureTable table, NoSuspendTable noSuspend) {
         this._bits = bits;
         this._table = table;
         this._passes = new IIrFunctionPass[5];
         if (Opt.Has(bits, Opt.CopyProp) || Opt.Has(bits, Opt.ConstFold)) { this._add(new SimplifyPass()); }
         if (Opt.Has(bits, Opt.DeadBranch)) { this._add(new BranchPass()); }
         bool shared = Opt.Has(bits, Opt.ReadonlyLoad) || Opt.Has(bits, Opt.PureCall);
-        if (shared || Opt.Has(bits, Opt.Licm)) { this._add(new LicmPass()); }
+        if (shared || Opt.Has(bits, Opt.Licm)) { this._add(new LicmPass(noSuspend)); }
         if (shared || Opt.Has(bits, Opt.Cse)) { this._add(new CsePass()); }
         if (Opt.Has(bits, Opt.Dce)) { this._add(new DcePass()); }
     }
@@ -68,8 +68,10 @@ internal sealed class BranchPass : IIrFunctionPass {
 }
 
 internal sealed class LicmPass : IIrFunctionPass {
+    private NoSuspendTable _noSuspend;
+    public LicmPass(NoSuspendTable noSuspend) { this._noSuspend = noSuspend; }
     public void Run(IrAnalysisManager analysis, int bits, PureTable table) {
-        IrLicm.RunWith(analysis, bits, table);
+        IrLicm.RunWith(analysis, bits, table, this._noSuspend);
     }
 }
 

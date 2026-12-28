@@ -249,3 +249,26 @@ void test_async_using_and_foreach_rejected_inside_nosuspend() {
     Assert.True(_firstWithTasks(baseDefs + "[NoSuspend] void BadUsing() { using var r = new AsyncRes(); }\n").StartsWith("E0515@"));
     Assert.True(_firstWithTasks(baseDefs + "[NoSuspend] void BadForeach() { foreach (int x in new AsyncSeq()) { } }\n").StartsWith("E0515@"));
 }
+
+[Test]
+void test_ref_in_async_fork_rejected_and_may_suspend_infer_fixes() {
+    // 1. `async Fn(ref x)` must be rejected with E0470.
+    string refInAsyncFork = "void Mut(ref int target) { target = target + 1; }\n"
+        + "void Bad() { int x = 1; using var t = async Mut(ref x); await t; }\n";
+    Assert.True(_firstWithTasks(refInAsyncFork).StartsWith("E0470@"));
+
+    // 2. Local function calling suspending method on captured outer parameter propagates MaySuspend.
+    string localFnOuterParam = "class Worker { public void Step() { Task.Yield(); } }\n"
+        + "[NoSuspend] void Bad(Worker w) { void Run() { w.Step(); } Run(); }\n";
+    Assert.True(_firstWithTasks(localFnOuterParam).StartsWith("E0515@"));
+
+    // 3. `foreach (var w in workers)` infers array element type for MaySuspend.
+    string foreachVarArray = "class Worker { public void Step() { Task.Yield(); } }\n"
+        + "[NoSuspend] void Bad(Worker[] ws) { foreach (var w in ws) { w.Step(); } }\n";
+    Assert.True(_firstWithTasks(foreachVarArray).StartsWith("E0515@"));
+
+    // 4. `catch (MyEx ex)` registers ex type for MaySuspend.
+    string catchVarSuspend = "class MyEx { public void LogAsync() { Task.Yield(); } }\n"
+        + "[NoSuspend] void Bad() { try { } catch (MyEx ex) { ex.LogAsync(); } }\n";
+    Assert.True(_firstWithTasks(catchVarSuspend).StartsWith("E0515@"));
+}
