@@ -1,6 +1,7 @@
 namespace Z42Xtask;
 
 class CiTrackFake : CiTracker {
+    public bool Sdk;
     public int Writes;
     public string Logs = "FAIL Suite.test_bad: mismatch\nFAIL Suite.test_other: reason";
     public override JsonValue Get(string path) {
@@ -8,6 +9,9 @@ class CiTrackFake : CiTracker {
     }
     public override JsonValue Pages(string path, string key = "") {
         if (key == "jobs") {
+            if (this.Sdk) {
+                return JsonValue.Parse("[{\"name\":\"package-host(windows-x64)\",\"id\":9,\"conclusion\":\"failure\"}]");
+            }
             return JsonValue.Parse("[{\"name\":\"test-host(x64)\",\"id\":7,\"conclusion\":\"failure\"},{\"name\":\"test-host(arm64)\",\"id\":8,\"conclusion\":\"failure\"}]");
         }
         return JsonValue.Parse("[{\"title\":\"[test] Suite.test_other\"}]");
@@ -35,6 +39,13 @@ void _ciTrackChecks() {
         throw new Exception("CI issue deduplication or dry run");
     }
     if (api.Waited != 10) { throw new Exception("only failed direct downloads should retry"); }
+    var sdk = new CiTrackFake();
+    sdk.Sdk = true;
+    string failure = "2026-12-28T08:03:21.5854070Z   ✗ lsp-stdio: 期望 exit 0 （exit 1）stderr: pipe closed";
+    sdk.Logs = failure + "\n" + failure + "\n  ✗ packaging: missing file\nFAIL unrelated";
+    if (_ciTrack(sdk, "o/r", "2", true) != 1) { throw new Exception("SDK fixture failure recognition"); }
+    sdk.Logs = "  ✗ Suite.test_other: stdout 缺少 output （exit 0）stderr: details\n  ✗ <invalid>: 期望 exit 0 （exit 1）stderr: bad";
+    if (_ciTrack(sdk, "o/r", "2", true) != 0) { throw new Exception("SDK fixture deduplication and unsafe names"); }
     api.Missing = true;
     bool safeFailure = false;
     try { api.Log("o/r", "7"); }
