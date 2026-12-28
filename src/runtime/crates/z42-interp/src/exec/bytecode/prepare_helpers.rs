@@ -75,6 +75,35 @@ pub(super) fn prepare_vcall_pics(
     pics.into_boxed_slice()
 }
 
+// Array fusion replaces the second register with an array/index pair. Only
+// the receiver must fit in the packed slot before that choice is made.
+pub(super) fn call_operands(
+    site: &z42_rs::engine::ir::IrCallSite,
+    max_reg: u32,
+) -> Option<(u32, u32)> {
+    if site.has_forwarded_mta != 0
+        || site.mta.len != 0
+        || site.str_intrinsic != IrStrIntrinsic::None
+        || !site.direct_reader.entry.is_null()
+        || site.args.len != 2
+        || site.args.ptr.is_null()
+    {
+        return None;
+    }
+    let args = unsafe { site.args.as_slice() };
+    let (recv, arg1) = (args[0], args[1]);
+    (recv < max_reg && recv < u32::from(CALL_FAST_INELIGIBLE) && arg1 < max_reg)
+        .then_some((recv, arg1))
+}
+
+pub(super) fn packed_call_operands(
+    site: &z42_rs::engine::ir::IrCallSite,
+    max_reg: u32,
+) -> Option<(u16, u16)> {
+    let (recv, arg1) = call_operands(site, max_reg)?;
+    (arg1 < u32::from(CALL_FAST_INELIGIBLE)).then_some((recv as u16, arg1 as u16))
+}
+
 pub(super) fn prepare_call_fasts(
     call_sites: &[z42_rs::engine::ir::IrCallSite],
     max_reg: u32,
@@ -84,28 +113,8 @@ pub(super) fn prepare_call_fasts(
     let mut call_fasts: Box<[CallFastSlot]> = call_sites
         .iter()
         .map(|cs| {
-            let (recv, arg1) = if cs.has_forwarded_mta == 0
-                && cs.mta.len == 0
-                && cs.str_intrinsic == IrStrIntrinsic::None
-                && cs.direct_reader.entry.is_null()
-                && cs.args.len == 2
-                && !cs.args.ptr.is_null()
-            {
-                let args = unsafe { cs.args.as_slice() };
-                let r0 = args[0];
-                let r1 = args[1];
-                if r0 < max_reg
-                    && r1 < max_reg
-                    && r0 < u32::from(CALL_FAST_INELIGIBLE)
-                    && r1 < u32::from(CALL_FAST_INELIGIBLE)
-                {
-                    (r0 as u16, r1 as u16)
-                } else {
-                    (CALL_FAST_INELIGIBLE, CALL_FAST_INELIGIBLE)
-                }
-            } else {
-                (CALL_FAST_INELIGIBLE, CALL_FAST_INELIGIBLE)
-            };
+            let (recv, arg1) = packed_call_operands(cs, max_reg)
+                .unwrap_or((CALL_FAST_INELIGIBLE, CALL_FAST_INELIGIBLE));
             CallFastSlot {
                 mono: AtomicU64::new(MONO_EMPTY),
                 ready_ptr: AtomicPtr::new(core::ptr::null_mut()),
