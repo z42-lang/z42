@@ -15,16 +15,34 @@ impl RuntimeLoader<'_> {
         self.state.context_registry.lock().create_collectible(name)
     }
 
+    pub(crate) fn enable_automatic(&self, id: ContextId) {
+        self.state.context_registry.lock().enable_automatic(id);
+    }
+
+    pub(crate) fn automatic_context(&self, id: ContextId) -> bool {
+        self.state.context_registry.lock().automatic(id)
+    }
+
     pub(crate) fn projection(&self, handle: &crate::object::NativeData) -> Option<crate::loader::contexts::Projection> {
         self.state.context_registry.lock().projection(handle)
     }
 
     pub(crate) fn load_context_program(
-        &self, context: ContextId, path: &str, siblings: bool,
+        &self, context: ContextId, path: &str, siblings: bool, fresh: bool,
         resolve: impl FnMut(&str, &str) -> anyhow::Result<Option<crate::loader::package::DependencySource>>,
     ) -> Result<AssemblyId, ContextLoadError> {
         if !self.context_active(context) {
             return Err(ContextLoadError::Inactive);
+        }
+        if context == ContextId::ROOT && path.ends_with(".zpkg") {
+            let module = crate::loader::package::decode::Registration::from_file(self.state.vfs.as_ref(), path)
+                .map_err(ContextLoadError::Decode)?;
+            let name = module.program.package_name.clone()
+                .ok_or_else(|| ContextLoadError::Conflict("Missing package name".into()))?;
+            self.reload_module("Default.Load", Some(path), module)
+                .map_err(|e| ContextLoadError::Conflict(format!("{path}: {e:#}")))?;
+            return self.package_assembly(context, &name)
+                .ok_or_else(|| ContextLoadError::Conflict(format!("Package {name} was not registered")));
         }
         let (module, imports) = crate::loader::package::decode_private(self.state.vfs.as_ref(), path, siblings, resolve)
             .map_err(ContextLoadError::Decode)?;
@@ -32,7 +50,7 @@ impl RuntimeLoader<'_> {
             .file_stem()
             .and_then(|name| name.to_str())
             .unwrap_or(path);
-        self.state.context_registry.lock().load_linked(context, name, module, imports)
+        self.state.context_registry.lock().load_linked(context, name, module, imports, fresh)
     }
 
     pub(crate) fn unload_context(&self, context: ContextId) -> UnloadOutcome {
@@ -41,6 +59,10 @@ impl RuntimeLoader<'_> {
 
     pub(crate) fn context_active(&self, id: ContextId) -> bool {
         self.state.context_registry.lock().context_state(id) == Some(ContextState::Active)
+    }
+
+    pub(crate) fn active_context_ids(&self) -> Vec<ContextId> {
+        self.state.context_registry.lock().active_ids()
     }
 
     /// Admit a call and acquire the exact assembly under the same lock as unload.
@@ -88,12 +110,8 @@ impl RuntimeLoader<'_> {
         self.state.context_registry.lock().context_assemblies(context)
     }
 
-    pub(crate) fn package_assemblies(&self, context: ContextId, name: &str) -> Vec<AssemblyId> {
-        self.state.context_registry.lock().package_assemblies(context, name)
-    }
-
-    pub(crate) fn clear_package_index(&self, context: ContextId) {
-        self.state.context_registry.lock().clear_package_index(context);
+    pub(crate) fn package_assembly(&self, context: ContextId, name: &str) -> Option<AssemblyId> {
+        self.state.context_registry.lock().package_assembly(context, name)
     }
 
     pub(crate) fn assembly_name(&self, assembly: AssemblyId) -> Option<String> {
@@ -109,7 +127,26 @@ impl RuntimeLoader<'_> {
     }
 
     pub(crate) fn assembly_types(&self, assembly: AssemblyId) -> Vec<Arc<TypeDesc>> {
-        self.state.context_registry.lock().assembly_types(assembly)
+        let ids = {
+            let registry = self.state.context_registry.lock();
+            let Some(package) = registry.resident.get(&assembly) else { return registry.assembly_types(assembly); };
+            package.types.clone()
+        };
+        // Wait for inheritance fixup and type publication without holding the registry lock.
+        let _loaded = self.state.lazy_loader.read();
+        let mut types: Vec<_> = ids.into_iter().filter_map(|id| self.metadata.types.get_arc(id)).collect();
+        types.sort_by(|a, b| a.name.cmp(&b.name));
+        types
+    }
+
+    pub(crate) fn resident_owner(&self, id: TypeId) -> Option<AssemblyId> {
+        self.state.context_registry.lock().resident.iter()
+            .find_map(|(&aid, package)| package.types.contains(&id).then_some(aid))
+    }
+
+    pub(crate) fn resident_manifest(&self, id: AssemblyId) -> Option<(String, String)> {
+        self.state.context_registry.lock().resident.get(&id)
+            .map(|p| (p.name.clone(), p.version.clone().unwrap_or_default()))
     }
 
     pub(crate) fn assembly_function_names(&self, assembly: AssemblyId) -> Vec<String> {
@@ -126,6 +163,15 @@ impl RuntimeLoader<'_> {
 
     pub(crate) fn private_type_owner(&self, td: &TypeDesc) -> Option<(AssemblyId, Arc<Module>)> {
         self.state.context_registry.lock().private_type_owner(td)
+    }
+
+    /// Diagnostics only. A descriptor's display name cannot identify its declaration.
+    pub(crate) fn declaration_label(&self, td: &TypeDesc) -> String {
+        let id = self.private_type_owner(td).map(|(id, _)| id)
+            .or_else(|| self.resident_owner(td.id)).unwrap_or(AssemblyId::ROOT);
+        let context = self.assembly_context(id).unwrap_or(ContextId::ROOT);
+        format!("{} [context={} {:?}, assembly={} {:?}]", td.name, context.0,
+            self.context_name(context).unwrap_or_default(), id.0, self.assembly_name(id).unwrap_or_default())
     }
 
     pub(crate) fn private_receiver(&self, td: &TypeDesc) -> Option<crate::metadata::private_imports::SharedTarget> {

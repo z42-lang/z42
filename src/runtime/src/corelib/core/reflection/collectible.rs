@@ -20,7 +20,12 @@ pub(super) fn run(
         if !matches!(value, Value::Null)
             && !matches!(value, Value::Object(obj) if ctx.loader().private_assignable(td, obj.type_desc()))
         {
-            return Err(invalid(format!("Argument belongs to a different declaration of {tag}")));
+            let actual = match value {
+                Value::Object(obj) => ctx.loader().declaration_label(obj.type_desc()),
+                _ => "non-object".to_owned(),
+            };
+            return Err(invalid(format!("Argument belongs to a different declaration of {tag}: expected {}, got {actual}",
+                ctx.loader().declaration_label(td))));
         }
     }
     check_body(module, row).map_err(invalid)?;
@@ -59,7 +64,8 @@ pub(super) fn call(
         }
         if !std::ptr::eq(actual, &**owner) {
             let target = ctx.loader().private_derived(owner, actual)
-                .ok_or_else(|| invalid("Receiver belongs to a different declaration"))?;
+                .ok_or_else(|| invalid(format!("Receiver belongs to a different declaration: expected {}, got {}",
+                    ctx.loader().declaration_label(owner), ctx.loader().declaration_label(actual))))?;
             if !owner.type_params().is_empty() {
                 use crate::metadata::private_binding::{lineage, valid_scalar_args};
                 let base = lineage(&target.module, actual).find(|d| std::ptr::eq(d.td, &**owner))

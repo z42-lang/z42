@@ -43,34 +43,72 @@ fn mk_module(type_names: &[&str]) -> Module {
 }
 
 #[test]
-fn package_index_follows_publication_clear_and_unload() {
+fn concurrent_publication_binds_one_assembly_and_rejects_dependency_drift() {
+    let registry = Arc::new(parking_lot::Mutex::new(ContextRegistry::new()));
+    let context = registry.lock().create_collectible("parallel");
+    let barrier = std::sync::Barrier::new(8);
+    let publish = |digest: &str| {
+        let mut imports = crate::metadata::private_imports::PrivateImports::default();
+        imports.package = Some("api".into());
+        imports.contents = vec!["entry".into(), digest.into()];
+        let module = mk_module(&["Api.Counter"]);
+        registry.lock().load_linked(context, "api", module, imports, false)
+    };
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..8).map(|_| scope.spawn(|| {
+            barrier.wait();
+            publish("first").unwrap()
+        })).collect();
+        let ids: HashSet<_> = workers.into_iter().map(|w| w.join().unwrap()).collect();
+        assert_eq!(ids.len(), 1);
+    });
+    assert!(matches!(publish("changed"), Err(super::ContextLoadError::Conflict(_))));
+    assert_eq!(registry.lock().context_assemblies(context).len(), 1);
+}
+
+#[test]
+fn automatic_owner_survives_late_publication_and_explicit_unload_counts_once() {
+    let mut registry = ContextRegistry::new();
+    let id = registry.create_collectible("auto");
+    registry.enable_automatic(id);
+    let before = registry.liveness_snapshot();
+    let aid = registry.load_into(id, "api", mk_module(&["Api"])).unwrap();
+    assert_eq!(registry.reclaim(&before, &HashSet::new()).0, 0);
+    assert_eq!(registry.context_assemblies(id), [aid]);
+    assert_eq!(registry.unload(id), UnloadOutcome::Marked);
+    assert_eq!(registry.unloading_flag().load(Ordering::Relaxed), 1);
+    assert_eq!(registry.reclaim(&registry.liveness_snapshot(), &HashSet::new()).0, 1);
+    assert_eq!(registry.unloading_flag().load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn package_binding_is_stable_until_unload() {
     let mut r = ContextRegistry::new();
     let a = r.create_collectible("client");
     let b = r.create_collectible("client");
     let load = |r: &mut ContextRegistry, owner, name: &str| {
         let mut imports = crate::metadata::private_imports::PrivateImports::default();
         imports.package = Some(name.to_owned());
-        r.load_linked(owner, "renamed", mk_module(&[]), imports).unwrap()
+        r.load_linked(owner, "renamed", mk_module(&[]), imports, false).unwrap()
     };
     let first = load(&mut r, a, "api");
     let other = load(&mut r, b, "api");
-    assert!(r.contexts[&a.0].packages.is_none());
-    assert!(r.package_assemblies(a, "renamed").is_empty());
-    assert_eq!(r.package_assemblies(a, "api"), [first]);
+    assert_eq!(r.active_ids(), [ContextId::ROOT, a, b]);
+    assert_eq!(r.package_assembly(a, "renamed"), None);
+    assert_eq!(r.package_assembly(a, "api"), Some(first));
     let extra = load(&mut r, a, "extra");
-    let second = load(&mut r, a, "api");
-    assert_eq!(r.package_assemblies(a, "api"), [first, second]);
-    assert_eq!(r.package_assemblies(a, "extra"), [extra]);
-    assert_eq!(r.contexts[&a.0].packages.as_ref().unwrap().by_name.len(), 2);
-    r.clear_package_index(a);
-    assert!(r.contexts[&a.0].packages.is_none());
-    assert_eq!(r.package_assemblies(a, "api"), [first, second]);
+    assert_eq!(load(&mut r, a, "api"), first);
+    assert_eq!(r.package_assembly(a, "extra"), Some(extra));
+    let mut imports = crate::metadata::private_imports::PrivateImports::default();
+    imports.package = Some("api".into());
+    let second = r.load_linked(a, "copy", mk_module(&[]), imports, true).unwrap();
+    assert_eq!(r.package_assembly(a, "api"), Some(first));
     assert_eq!(r.context_assemblies(a), [first, extra, second]);
     r.unload(a);
-    assert!(r.package_assemblies(a, "api").is_empty());
-    assert!(r.contexts[&a.0].packages.is_none());
+    assert_eq!(r.active_ids(), [ContextId::ROOT, b]);
+    assert_eq!(r.package_assembly(a, "api"), None);
     assert_eq!(r.reclaim(&r.liveness_snapshot(), &HashSet::new()).0, 1);
-    assert_eq!(r.package_assemblies(b, "api"), [other]);
+    assert_eq!(r.package_assembly(b, "api"), Some(other));
 }
 
 #[test]
@@ -211,7 +249,7 @@ fn publication_rechecks_the_dependency_after_resolver_reentry() {
     let mut imports = PrivateImports::default();
     imports.bind("library.zpkg".into(), SharedTarget { assembly, module }, crate::object::Value::Null);
     registry.unload(owner);
-    assert!(matches!(registry.load_linked(client, "entry", mk_module(&[]), imports),
+    assert!(matches!(registry.load_linked(client, "entry", mk_module(&[]), imports, false),
         Err(super::ContextLoadError::Inactive)));
     assert!(registry.context_assemblies(client).is_empty());
 }
@@ -807,16 +845,17 @@ fn private_static_cycle_needs_an_external_owner_in_both_major_collectors() {
         let heap = crate::gc::Heap::default();
         let loader = crate::loader::LoaderState::new(Arc::new(crate::pal::fs::MemoryFs::new()));
         heap.set_context_reclaimer(loader.context_reclaimer(Arc::new(|_, _| {})));
-        let make = || {
+        let make = |automatic| {
             let mut registry = loader.context_registry.lock();
             let id = registry.create_collectible("same");
+            if automatic { registry.enable_automatic(id); }
             let aid = registry.load_into(id, "dep", with_private_static()).unwrap();
             let module = registry.assembly_module(aid).unwrap();
             let obj = heap.alloc_object(module.type_registry["Demo.A"].clone(), vec![], NativeData::None);
             (id, module, obj)
         };
-        let (a, first, x) = make();
-        let (b, second, y) = make();
+        let (a, first, x) = make(false);
+        let (b, second, y) = make(true);
         let wx = heap.make_weak(&x).unwrap();
         let wy = heap.make_weak(&y).unwrap();
         let fields = first.private.as_ref().unwrap();
@@ -833,8 +872,8 @@ fn private_static_cycle_needs_an_external_owner_in_both_major_collectors() {
             }
             heap.collect_full();
         };
-        loader.context_registry.lock().unload(b);
         collect();
+        assert!(loader.context_registry.lock().automatic(b));
         assert!(heap.upgrade_weak(&wx).is_some() && heap.upgrade_weak(&wy).is_some());
         let pin = heap.pin_root(x);
         loader.context_registry.lock().unload(a);

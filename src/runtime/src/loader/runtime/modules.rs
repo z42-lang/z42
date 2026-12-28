@@ -32,6 +32,13 @@ impl RuntimeLoader<'_> {
                 loader.seed_types_with_names(
                     &entry.type_registry, entry.functions.iter().map(|f| f.name.as_str()),
                 );
+                if let Some(mut package) = packages.entry_package {
+                    package.types.extend(entry.type_registry.values().map(|td| td.id));
+                    package.functions.extend(entry.functions.iter()
+                        .filter(|f| crate::loader::contexts::is_free_function(&f.name, &entry.type_registry))
+                        .map(|f| f.name.clone()));
+                    self.state.context_registry.lock().publish_resident(package);
+                }
             }
         }
         for decoded in packages.programs {
@@ -66,6 +73,7 @@ impl RuntimeLoader<'_> {
         );
         // fix-crosspkg-static-call-cctor：加载器在类型入表时登记 cctor，须持有同一份 registry。
         loader.set_cctor_registry(Arc::clone(&self.metadata.cctors));
+        loader.contexts = Some(Arc::clone(&self.state.context_registry));
         // 惰性包的函数登记在 VmCore 的 FuncTable 里（分配 FnId；它也是加载器的函数名表）。
         loader.set_func_table(Arc::clone(&self.metadata.funcs));
         // 惰性包的类型描述符发布到 VmCore 的 TypeTable（TypeId → 描述符）。
@@ -171,28 +179,20 @@ impl RuntimeLoader<'_> {
     /// Load a compiled decoded at `path` into the live registries.
     /// Errors if the VM has no lazy loader.
     pub fn load_module_into_vm(&self, path: &str) -> anyhow::Result<()> {
-        self.reload_module(
-            "LoadModule",
-            |loader| loader.load_module_from_path(path),
-            || Registration::from_file(&*self.state.vfs, path),
-        )
+        self.reload_module("LoadModule", Some(path), Registration::from_file(&*self.state.vfs, path)?)
     }
 
     /// Load packed zpkg or bare zbc bytes into the live registries for the REPL
     /// and other in-memory callers. Existing static values remain available.
     pub fn load_module_bytes_into_vm(&self, raw: &[u8]) -> anyhow::Result<()> {
-        self.reload_module(
-            "LoadBytecodeInMemory",
-            |loader| loader.load_module_from_bytes(raw),
-            || Registration::from_bytes(raw),
-        )
+        self.reload_module("LoadBytecodeInMemory", None, Registration::from_bytes(raw)?)
     }
 
-    fn reload_module(
+    pub(super) fn reload_module(
         &self,
         operation: &str,
-        load: impl FnOnce(&mut LazyLoader) -> anyhow::Result<()>,
-        decode: impl FnOnce() -> anyhow::Result<Registration>,
+        path: Option<&str>,
+        module: Registration,
     ) -> anyhow::Result<()> {
         let prepared = self.state.file_resolver.get().map(|resolver| {
             let mut loaded_names = {
@@ -202,12 +202,11 @@ impl RuntimeLoader<'_> {
                 })?;
                 loader.loaded_zpkgs.iter().cloned().collect()
             };
-            let module = decode()?;
             // Host callbacks can re-enter the runtime. Resolve without its registry lock.
             let dependencies = eager::load_resolved_dependencies(
                 &**resolver, &module.program, None, &mut loaded_names,
             )?;
-            Ok::<_, anyhow::Error>((module, dependencies))
+            Ok::<_, anyhow::Error>(dependencies)
         }).transpose();
 
         // Resolution may run host callbacks. Only take the namespace lock afterwards.
@@ -219,9 +218,12 @@ impl RuntimeLoader<'_> {
                 anyhow::anyhow!("{operation}: no lazy loader installed (cannot register loaded module)")
             })?;
             match prepared {
-                Some((module, dependencies)) => loader.register_loaded_program(module)
+                Some(dependencies) => loader.register_loaded_program(module)
                     .and_then(|()| loader.register_resolved_dependencies(dependencies)),
-                None => load(loader),
+                None => match path {
+                    Some(path) => loader.register_from_path(path, module),
+                    None => loader.register_loaded_program(module),
+                },
             }
         });
         drop(state);

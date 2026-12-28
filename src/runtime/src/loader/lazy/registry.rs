@@ -145,6 +145,11 @@ impl LazyLoader {
     /// through the same `merge_symbols` / `fixup_and_publish` as `load_zpkg_file`; idempotent
     /// per package name (module name for bare bytecode).
     pub fn load_module_from_path(&mut self, path: &str) -> Result<()> {
+        let module = Registration::from_file(&*self.vfs, path)?;
+        self.register_from_path(path, module)
+    }
+
+    pub(in crate::loader) fn register_from_path(&mut self, path: &str, module: Registration) -> Result<()> {
         // support-colocated-zpkg-deps for mid-run loads: a module loaded by an
         // absolute/foreign path (e.g. z42.scripting's REPL injector loading
         // z42c.pipeline.zpkg from the SDK's programs/z42c/) carries a transitive dep
@@ -166,7 +171,7 @@ impl LazyLoader {
                 self.search_dirs.push(dir);
             }
         }
-        self.register_loaded_program(Registration::from_file(&*self.vfs, path)?)
+        self.register_loaded_program(module)
     }
 
     /// In-memory sibling of [`load_module_from_path`]: load a compiled decoded
@@ -192,6 +197,15 @@ impl LazyLoader {
     ) -> Result<()> {
         let registration = input.into();
         let decoded = &registration.program;
+        if let (Some(contexts), Some(name)) = (&self.contexts, &decoded.package_name) {
+            let registry = contexts.lock();
+            if let Some(id) = registry.package_assembly(crate::loader::contexts::ContextId::ROOT, name) {
+                let existing = &registry.resident[&id];
+                anyhow::ensure!(existing.version == decoded.package_version && existing.digest == decoded.content_id,
+                    "Package {name} conflicts with Default assembly {} version {:?}", id.0, existing.version);
+                return Ok(());
+            }
+        }
         // A packed module takes its name from the first namespace, which can
         // be shared by unrelated packages. Match the by-name loader's package
         // key so each package contributes its symbols exactly once.
@@ -296,6 +310,7 @@ impl LazyLoader {
         // add-crosspkg-impl-reflection: `impl Trait for Type` pairs back GetInterfaces across
         // packages, whichever path loaded the program.
         self.seed_impls(&registration.program.impl_pairs);
+        let mut package = crate::loader::contexts::ResidentPackage::from_program(&registration.program);
         let module = registration.program.module;
         if let Some(meta) = module.mmap_meta().cloned() {
             self.mmap_metas.push(meta);
@@ -332,6 +347,11 @@ impl LazyLoader {
             // The table decides first-wins under its name lock. Only a collision
             // needs the resident definition for ambiguity diagnostics.
             if self.register_function(&function) {
+                if let Some(package) = &mut package {
+                    if crate::loader::contexts::is_free_function(&function.name, &types) {
+                        package.functions.push(function.name.clone());
+                    }
+                }
                 continue;
             }
             let name = &function.name;
@@ -356,10 +376,14 @@ impl LazyLoader {
                 }
                 continue;
             }
+            if let Some(package) = &mut package { package.types.push(desc.id); }
             self.insert_type(name, desc);   // fix-crosspkg-static-call-cctor：入表即登记 cctor
         }
         if let Some(initializers) = initializers {
             initializers.register();
+        }
+        if let (Some(contexts), Some(package)) = (&self.contexts, package) {
+            contexts.lock().publish_resident(package);
         }
         Ok(())
     }

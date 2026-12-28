@@ -48,10 +48,10 @@ StaticPair _loadPluginGroup(string first, string second) {
     var source = AssemblyLoadContext.CreateCollectible("source");
     var owner = AssemblyLoadContext.CreateCollectible("group");
     try {
-        var token = source.SubscribeResolving((requester, path) => owner.LoadFromPath(path, true));
+        var token = source.SubscribeResolving((requester, path) => owner.LoadFromPath(path.Path, true));
         Assembly one = source.Load(first);
         var fallback = owner.SubscribeResolving((requester, path) => null);
-        Assembly two = owner.Load(second, true);
+        Assembly two = owner.LoadFresh(second, true);
         Assert.Equal(0, source.GetAssemblies().Length);
         Assert.Equal(2, owner.GetAssemblies().Length);
         Assert.Equal(owner.Id, one.LoadContext.Id);

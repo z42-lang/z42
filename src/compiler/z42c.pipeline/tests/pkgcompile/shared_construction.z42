@@ -60,8 +60,17 @@ long _constructShared(string path, string library, string older) {
         object empty = _privateMethod(factory, "Empty").Invoke(caller, new object[0]);
         Assert.Equal(source.Id, empty.GetType().Assembly.LoadContext.Id);
 
-        Type missing = _bindFactory(client, path, source.LoadFromPath(older));
+        var previous = source.LoadFresh(older);
+        Type missing = client.LoadResolved(path, (parent, file) => file == "demo.counter.zpkg"
+            ? DependencyResolution.Share(previous) : null, true).GetTypes()[0];
         bool rejected = false;
+        try { make.Invoke(Activator.CreateInstance(missing), new object[] { 9 }); }
+        catch (InvalidOperationException ex) {
+            rejected = ex.Message.Contains("context=" + client.Id.ToString()) && ex.Message.Contains("assembly=")
+                && ex.Message.Contains("expected") && ex.Message.Contains("got");
+        }
+        Assert.True(rejected);
+        rejected = false;
         try { _privateMethod(missing, "Make").Invoke(Activator.CreateInstance(missing), new object[] { 9 }); }
         catch (InvalidOperationException ex) { rejected = true; }
         Assert.True(rejected);

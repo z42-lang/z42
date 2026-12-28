@@ -53,6 +53,7 @@ pub(crate) fn decode_private(
     let mut imports = PrivateImports::default();
     imports.package = entry.package_name.clone();
     imports.version = entry.package_version;
+    imports.contents.extend(entry.content_id);
     imports.declarations = entry.module.classes.iter().filter(|c| c.visibility == 0)
         .map(|c| c.name.clone()).collect();
     let mut bound = std::collections::HashSet::new();
@@ -63,6 +64,9 @@ pub(crate) fn decode_private(
         bound.insert(name.to_owned());
     }
     let mut sources = vec![(path.to_owned(), std::collections::HashSet::new())];
+    // A miss is local to the requester, but a subsequent shared binding
+    // satisfies every earlier request, including repeated manifest rows.
+    let mut unresolved = std::collections::HashMap::<String, Vec<String>>::new();
     let mut modules = vec![entry.module];
     let mut pending: Vec<_> = if siblings {
         entry.dependencies.into_iter().map(|dep| (0usize, dep)).collect()
@@ -78,7 +82,10 @@ pub(crate) fn decode_private(
             continue;
         }
         let (requester, misses) = &mut sources[parent];
-        if misses.contains(&file) { continue; }
+        if misses.contains(&file) {
+            unresolved.entry(file).or_default().extend(dep.symbols);
+            continue;
+        }
         let selected = resolve(requester, &file)?;
         let name = match selected {
             Some(DependencySource::Path(name)) => name,
@@ -88,6 +95,9 @@ pub(crate) fn decode_private(
                     bail!("expected dependency {package} from {requester}, found {actual:?}");
                 }
                 imports.bind(file.clone(), target, handle);
+                if let Some(symbols) = unresolved.remove(&file) {
+                    imports.bind_symbols(&file, symbols)?;
+                }
                 imports.bind_symbols(&file, dep.symbols)?;
                 continue;
             }
@@ -95,6 +105,7 @@ pub(crate) fn decode_private(
                 let next = Path::new(requester).with_file_name(&file);
                 let name = next.to_str().context("invalid plugin dependency path")?;
                 if !vfs.exists(name) {
+                    unresolved.entry(file.clone()).or_default().extend(dep.symbols);
                     misses.insert(file);
                     continue;
                 }
@@ -106,6 +117,8 @@ pub(crate) fn decode_private(
         if decoded.package_name.as_deref() != Some(package) {
             bail!("expected dependency {package} from {requester}, found {:?} at {name}", decoded.package_name);
         }
+        unresolved.remove(&file);
+        imports.contents.extend(decoded.content_id);
         bound.insert(file);
         let index = sources.len();
         sources.push((name, std::collections::HashSet::new()));

@@ -21,6 +21,7 @@ pub(crate) struct PackageSearch {
 
 /// Package inputs collected before VM construction.
 pub(crate) struct StartupPackages {
+    pub(super) entry_package: Option<super::contexts::ResidentPackage>,
     pub(super) entry_identity: Option<super::package_identity::PackageIdentity>,
     pub(super) file_resolver: Option<Arc<dyn super::FileResolver>>,
     pub(super) search: PackageSearch,
@@ -155,6 +156,7 @@ pub(crate) fn prepare_startup(
     };
 
     let entry_identity = super::package_identity::PackageIdentity::from_program(&entry_program);
+    let entry_package = super::contexts::ResidentPackage::from_program(&entry_program);
     eager_impl_pairs.extend(entry_program.impl_pairs);
 
     // The decoder already prepared the entry. Dependencies are registered separately.
@@ -162,6 +164,7 @@ pub(crate) fn prepare_startup(
         module: entry_program.module,
         packages: StartupPackages {
             entry_identity,
+            entry_package,
             file_resolver,
             search,
             declared_candidates,

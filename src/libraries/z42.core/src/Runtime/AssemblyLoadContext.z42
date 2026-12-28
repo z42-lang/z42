@@ -6,7 +6,7 @@ using Std.Diagnostics;
 ///
 /// 把 zpkg 载入可界定边界的上下文：root（core / stdlib / 主程序所在，永驻不可回收）
 /// + collectible（按需创建，可卸载）。
-public sealed class AssemblyLoadContext {
+public sealed class AssemblyLoadContext : IDisposable {
     /// 永驻 root 上下文（core / stdlib / 主程序所在），IsCollectible == false。
     // z42 stdlib 无静态属性先例，静态成员一律 extern 方法。
     [Native("__lctx_default")]
@@ -19,9 +19,25 @@ public sealed class AssemblyLoadContext {
     [Native("__lctx_create_collectible")]
     public static extern AssemblyLoadContext CreateCollectible(string name);
 
+    /// 创建按可达性回收的上下文。major GC 在上下文、程序集、类型、成员和实例
+    /// 均不再从外部可达时回收它。仅保留 ID 或私有静态字段中的循环引用不会延长生命周期。
+    /// 仍可显式 Unload。不支持长期订阅，依赖策略请通过 LoadResolved 传入。
+    [Native("__lctx_create_automatic")]
+    public static extern AssemblyLoadContext CreateAutomatic(string name);
+
+    [Native("__lctx_automatic")]
+    internal extern bool IsAutomatic();
+
     /// 当前 VM 内不复用的标识。单独保留标识不会阻止回收。
     [Native("__lctx_id")]
     public extern long Id { get; }
+
+    /// 按创建顺序列出活动上下文的编号，含 Default。快照不保留程序集或上下文。
+    [Native("__lctx_active_ids")]
+    public static extern long[] GetActiveContextIds();
+
+    /// 请求合作式卸载。重复释放有效，释放 Default 与卸载 Default 一样会抛出异常。
+    public void Dispose() { this.Unload(); }
 
     /// 查询当前 VM 内的 Active、Unloading、Reclaimed 或 Unknown 状态。
     ///
@@ -74,7 +90,7 @@ public sealed class AssemblyLoadContext {
         return UnloadCaches.Register(this, cleanup);
     }
 
-    /// 清除包名索引和执行计划，取走已登记的清理动作并在锁外执行，返回尝试执行的动作数量。
+    /// 清除执行计划，取走已登记的清理动作并在锁外执行，返回尝试执行的动作数量。已有绑定保持不变。
     /// 此操作不会请求卸载或触发 GC。再次使用缓存时应重新登记。
     public int ClearCaches() {
         if (!this.IsCollectible) { throw new Std.InvalidOperationException("Root context"); }
@@ -101,11 +117,11 @@ public sealed class AssemblyLoadContext {
     /// 按登记顺序解析 zpkg 路径。返回 null 交给下一项，全部未命中时载入本上下文。
     /// 回调可返回已有程序集，或在指定上下文调用 LoadFromPath。释放订阅即可撤销。
     /// 订阅按上下文登记。Unload 移除订阅，ClearCaches 保留订阅。
-    /// LoadFromAssemblyName 在本地未命中时传入包名加 .zpkg，不自动读文件。
+    /// LoadFromAssemblyName 在没有本地绑定时传入清单名和最低版本，不自动读文件。
     /// 不拦截启动依赖、ModuleLoader 和 PluginInstance 内部加载。
     /// @throws ArgumentNullException resolver 为空。
     /// @throws InvalidOperationException 上下文已开始卸载。
-    public IDisposable SubscribeResolving(Func<AssemblyLoadContext, string, Std.Reflection.Assembly> resolver) {
+    public IDisposable SubscribeResolving(Func<AssemblyLoadContext, AssemblyRequest, Std.Reflection.Assembly> resolver) {
         return AssemblyResolvers.Register(this, resolver);
     }
 
@@ -162,16 +178,27 @@ public sealed class AssemblyLoadContext {
         return AssemblyResolvers.Resolve(this, zpkgPath, true, resolveDependency);
     }
 
-    /// 按清单包名复用本上下文中唯一的最高数字版本，未命中时调用解析器。
+    /// 同次链接中可为不同依赖选择路径、共享程序集或拒绝。返回 null 时查找同目录文件。
+    public Std.Reflection.Assembly LoadResolved(string path, Func<string, string, DependencyResolution> resolver,
+            bool fresh = false) {
+        if (resolver == null) { throw new ArgumentNullException("resolver"); }
+        Func<string, string, object> select = (parent, file) => {
+            DependencyResolution choice = resolver(parent, file);
+            return choice == null ? null : choice.Source;
+        };
+        return AssemblyResolvers.Resolve(this, path, true, select, fresh);
+    }
+
+    /// 按清单包名复用本上下文已有的绑定，没有绑定时调用解析器。
     public Std.Reflection.Assembly LoadFromAssemblyName(string name) {
         return this.LoadFromAssemblyName(name, new Version(0, 0));
     }
 
     /// 按清单包名和最低版本解析程序集。名称不含目录和文件扩展名。
     ///
-    /// 本地没有兼容版本时，解析器收到 name + ".zpkg"。首个非空结果须符合名称和版本要求。
+    /// 已绑定的版本低于下限时直接失败。没有绑定时解析器首个非空结果须符合名称和版本要求。
     /// 不搜索工作目录，不在请求方缓存外部结果。
-    /// @throws InvalidOperationException 最高版本有歧义、没有兼容结果或上下文已开始卸载。
+    /// @throws InvalidOperationException 没有兼容结果或上下文已开始卸载。
     public Std.Reflection.Assembly LoadFromAssemblyName(string name, Version minimum) {
         return AssemblyResolvers.ResolveName(this, name, minimum);
     }
@@ -190,26 +217,31 @@ public sealed class AssemblyLoadContext {
     }
 
     [Native("__lctx_load_path")]
-    internal extern Std.Reflection.Assembly LoadPath(string path, bool includeLocalDependencies, object resolver);
+    internal extern Std.Reflection.Assembly LoadPath(string path, bool includeLocalDependencies, object resolver, bool fresh);
 
     /// 直接把 zpkg 载入本上下文，跳过解析回调。
     public Std.Reflection.Assembly LoadFromPath(string zpkgPath) {
-        return this.LoadPath(zpkgPath, false, null);
+        return this.LoadPath(zpkgPath, false, null, false);
     }
 
     /// 跳过解析回调，直接载入入口包，可选择递归链接同目录的清单依赖。
     ///
     /// 依赖和入口共享一个程序集编号。仅可卸载上下文支持链接同目录依赖。
     public Std.Reflection.Assembly LoadFromPath(string zpkgPath, bool includeLocalDependencies) {
-        return this.LoadPath(zpkgPath, includeLocalDependencies, null);
+        return this.LoadPath(zpkgPath, includeLocalDependencies, null, false);
+    }
+
+    /// 在可卸载上下文直接加载独立副本。副本可枚举，不参与按名绑定。
+    public Std.Reflection.Assembly LoadFresh(string path, bool includeLocalDependencies = false) {
+        return this.LoadPath(path, includeLocalDependencies, null, true);
     }
 
     /// 本上下文已载入的 assembly 列表。
     [Native("__lctx_assemblies")]
     public extern Std.Reflection.Assembly[] GetAssemblies();
 
-    [Native("__lctx_package_assemblies")]
-    internal extern Std.Reflection.Assembly[] PackageAssemblies(string name);
+    [Native("__lctx_package_assembly")]
+    internal extern Std.Reflection.Assembly PackageAssembly(string name);
 
     /// 请求卸载本上下文。进入 Unloading 后，GC 在确认没有存活引用时回收程序集。
     ///

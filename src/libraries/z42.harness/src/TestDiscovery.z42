@@ -189,8 +189,8 @@ public class TestCase {
 public static class TestDiscovery {
     /// 并入 `path`（.zpkg / .zbc）并发现其中的测试。加载失败抛异常。
     public static TestCase[] Discover(string path) {
-        ModuleLoader.Load(path);                                       // 可执行
-        Assembly asm = AssemblyLoadContext.Default().Load(path);       // 反射视图（枚举）
+        if (path.EndsWith(".zbc")) { ModuleLoader.Load(path); }
+        Assembly asm = AssemblyLoadContext.Default().LoadFromPath(path);
         List<TestCase> found = new List<TestCase>();
         MethodInfo[] fs = asm.GetFunctions();
         int i = 0;
