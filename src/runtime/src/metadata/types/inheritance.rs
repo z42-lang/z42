@@ -368,19 +368,30 @@ fn fields_need_fixup(td: &TypeDesc, base: &TypeDesc) -> bool {
 /// for the vtable size projection, mirroring [`merge_with_base`].
 fn needs_fixup(td: &TypeDesc, base: &TypeDesc) -> bool {
     if fields_need_fixup(td, base) { return true; }
+    let Some(extra) = td.vtable.len().checked_sub(base.vtable.len()) else {
+        return true;
+    };
+    if td.own_methods().is_empty() { return extra != 0; }
     // fix-value-type-object-methods ③: skip static own methods here too — they are
     // excluded from the vtable in `merge_with_base`, so the projection must match or
     // `needs_fixup` stays true forever (loader non-convergence).
-    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
     let own_static = td.own_static_flags();
-    let own_unique_methods = td.own_methods().iter().enumerate()
+    let mut names = td.own_methods().iter().enumerate()
         .filter(|(i, _)| !own_static.get(*i).copied().unwrap_or(false))
         .map(|(_, fq)| TypeDesc::derive_simple_method_name(&td.name, fq))
-        .filter(|simple| !base.vtable_index.contains_key(*simple))
-        .filter(|simple| seen.insert(*simple))
-        .count();
-    let expected_vtable_count = base.vtable.len() + own_unique_methods;
-    td.vtable.len() != expected_vtable_count
+        .filter(|simple| !base.vtable_index.contains_key(*simple));
+    // Validate the current slot count. Zero or one extra slot needs no temporary set.
+    match extra {
+        0 => names.next().is_some(),
+        1 => match names.next() {
+            None => true,
+            Some(first) => names.any(|name| name != first),
+        },
+        _ => {
+            let mut seen = rustc_hash::FxHashSet::default();
+            names.filter(|name| seen.insert(*name)).count() != extra
+        }
+    }
 }
 
 #[cfg(test)]
