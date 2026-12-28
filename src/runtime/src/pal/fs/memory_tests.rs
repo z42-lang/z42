@@ -161,3 +161,55 @@ fn host_assets_keep_implicit_prefixes_and_mount_only_stores_stay_flat() {
     assert_eq!(flat.modified_ms("absent").unwrap(), 0);
     assert!(flat.read_dir("absent").unwrap().is_empty());
 }
+
+#[test]
+fn stream_handles_follow_files_across_rename_remove_and_atomic_replacement() {
+    let fs = MemoryFs::with_directories();
+    fs.create_dir_all("/tmp").unwrap();
+    fs.write("/tmp/a", b"abc").unwrap();
+    let a = fs.open("/tmp/a", OpenMode::ReadWrite).unwrap();
+    let b = fs.open("/tmp/a", OpenMode::Read).unwrap();
+    a.seek(std::io::SeekFrom::Start(1)).unwrap();
+    a.write_all(b"XY").unwrap();
+    let mut buf = [0; 3];
+    assert_eq!(b.read(&mut buf).unwrap(), 3);
+    assert_eq!(&buf, b"aXY");
+    fs.rename("/tmp/a", "/tmp/b").unwrap();
+    a.write_all(b"!").unwrap();
+    assert_eq!(fs.read("/tmp/b").unwrap(), b"aXY!");
+    fs.write_atomic("/tmp/b", b"new").unwrap();
+    a.write_all(b"?").unwrap();
+    assert_eq!(fs.read("/tmp/b").unwrap(), b"new");
+    assert_eq!(b.length().unwrap(), 5);
+    let c = fs.open("/tmp/b", OpenMode::ReadWrite).unwrap();
+    fs.remove_file("/tmp/b").unwrap();
+    c.write_all(b"old").unwrap();
+    assert!(!fs.exists("/tmp/b"));
+    assert_eq!(c.length().unwrap(), 3);
+}
+
+#[test]
+fn memory_stream_modes_offsets_and_directory_checks() {
+    use std::io::SeekFrom;
+    let fs = MemoryFs::with_directories();
+    assert!(matches!(fs.open("/gone/a", OpenMode::Write), Err(e) if e.kind() == ErrorKind::NotFound));
+    fs.create_dir_all("/d").unwrap();
+    assert!(matches!(fs.open("/d", OpenMode::Read), Err(e) if e.kind() == ErrorKind::IsADirectory));
+    assert!(fs.open("/d/a", OpenMode::Read).is_err());
+    let w = fs.open("/d/a", OpenMode::Write).unwrap();
+    assert!(w.read(&mut [0]).is_err());
+    w.seek(SeekFrom::Start(2)).unwrap();
+    w.write_all(b"a").unwrap();
+    let reader = fs.open("/d/a", OpenMode::Read).unwrap();
+    assert!(reader.write_all(b"bad").is_err());
+    assert!(reader.seek(SeekFrom::End(-4)).is_err());
+    assert_eq!(reader.seek(SeekFrom::Current(0)).unwrap(), 0);
+    let append = fs.open("/d/a", OpenMode::Append).unwrap();
+    fs.append("/d/a", b"b").unwrap();
+    append.write_all(b"c").unwrap();
+    assert_eq!(fs.read("/d/a").unwrap(), b"\0\0abc");
+    fs.write("/d/a", b"xy").unwrap();
+    assert_eq!(reader.length().unwrap(), 2);
+    fs.open("/d/a", OpenMode::Write).unwrap();
+    assert_eq!(reader.length().unwrap(), 0);
+}

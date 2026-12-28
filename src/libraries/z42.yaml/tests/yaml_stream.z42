@@ -22,7 +22,6 @@ void test_parse_from_memory_stream() {
 }
 
 [Test]
-[Skip(feature: "fs", reason: "读写临时文件")]
 void test_parse_from_file_stream() {
     string path = File.CreateTempFile("z42_yaml_stream_", ".yaml");
     try {
@@ -57,7 +56,6 @@ void test_write_to_memory_stream() {
 }
 
 [Test]
-[Skip(feature: "fs", reason: "读写临时文件")]
 void test_round_trip_filestream() {
     string path = File.CreateTempFile("z42_yaml_rt_", ".yaml");
     try {

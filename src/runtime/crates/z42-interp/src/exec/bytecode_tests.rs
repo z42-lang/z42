@@ -664,7 +664,7 @@ fn vcall_leaf_emits_inline_pic_op_for_zero_and_one_arg_sites() {
     ir.vcall_sites_len = sites.len();
 
     let prog = Program::prepare(&ir, &[None]).expect("valid vcall program");
-    assert_eq!(prog.vcall_leaf_pics.len(), 3);
+    assert_eq!(prog.vcall_leaf_pics.len(), 2);
     for pic in &prog.vcall_leaf_pics {
         assert_eq!(pic.slots.len(), VCALL_LEAF_PIC_SLOTS);
         for slot in &pic.slots {
@@ -673,7 +673,10 @@ fn vcall_leaf_emits_inline_pic_op_for_zero_and_one_arg_sites() {
     }
     assert_eq!(prog.vcall_leaf_pics[0].arg, VCALL_ARG_NONE);
     assert_eq!(prog.vcall_leaf_pics[1].arg, 1);
-    assert_eq!(prog.vcall_leaf_pics[2].arg, VCALL_ARG_INELIGIBLE);
+    // Register 1 is out of bounds at max_reg 1. Both trailing sites disappear.
+    let only_nullary = prepare_helpers::prepare_vcall_pics(&sites, 1);
+    assert_eq!(only_nullary.len(), 1);
+    assert_eq!(only_nullary[0].arg, VCALL_ARG_NONE);
     assert!(prepare_helpers::prepare_vcall_pics(&sites[2..], 5).is_empty());
     assert!(prepare_helpers::prepare_vcall_pics(&sites[1..], 1).is_empty());
     let mut reordered = sites;
@@ -683,6 +686,12 @@ fn vcall_leaf_emits_inline_pic_op_for_zero_and_one_arg_sites() {
     assert_eq!(mixed[0].arg, VCALL_ARG_INELIGIBLE);
     assert_eq!(mixed[1].arg, 1);
     assert_eq!(mixed[2].arg, VCALL_ARG_NONE);
+    reordered.swap(0, 1);
+    let gap = prepare_helpers::prepare_vcall_pics(&reordered, 5);
+    assert_eq!(gap.len(), 3);
+    assert_eq!(gap[0].arg, 1);
+    assert_eq!(gap[1].arg, VCALL_ARG_INELIGIBLE);
+    assert_eq!(gap[2].arg, VCALL_ARG_NONE);
     assert!(matches!(
         prog.code[0],
         BcOp::VCall {
@@ -874,6 +883,22 @@ fn call_appends_slot_table_records_only_eligible_two_arg_sites() {
     let prog = Program::prepare(&ir, &tails).expect("valid flat program");
 
     assert_eq!(prog.call_fasts.len(), 4);
+    let mut site = sites[0];
+    assert_eq!(prepare_helpers::call_operands(&site, 1), None);
+    site.has_forwarded_mta = 1;
+    assert_eq!(prepare_helpers::call_operands(&site, 3), None);
+    site.has_forwarded_mta = 0;
+    site.args.ptr = core::ptr::null();
+    assert_eq!(prepare_helpers::call_operands(&site, 3), None);
+
+    let sentinel = u32::from(CALL_FAST_INELIGIBLE);
+    let wide_arg = [0, sentinel];
+    site.args.ptr = wide_arg.as_ptr();
+    assert_eq!(prepare_helpers::call_operands(&site, sentinel + 1), Some((0, sentinel)));
+    assert_eq!(prepare_helpers::packed_call_operands(&site, sentinel + 1), None);
+    let wide_receiver = [sentinel, 0];
+    site.args.ptr = wide_receiver.as_ptr();
+    assert_eq!(prepare_helpers::call_operands(&site, sentinel + 1), None);
     for slot in &prog.call_fasts {
         assert!(slot.epoch_ptr.load(Ordering::Relaxed).is_null());
         assert!(slot.amb_ptr.load(Ordering::Relaxed).is_null());

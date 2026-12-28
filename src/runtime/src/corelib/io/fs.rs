@@ -2,8 +2,8 @@
 //!
 //! - **Path-based file ops go through the VM's file system** (`ctx.vfs()`, a
 //!   [`pal::fs::Vfs`](crate::pal::fs::Vfs)): `LocalFs` on disk, `MemoryFs` on wasm or
-//!   wherever the VM's creator chose one. They return `std::io::Error`. FileStream handles,
-//!   links and permission bits are OS operations and stay on `std::fs` / `pal::fs`.
+//!   wherever the VM's creator chose one. They return `std::io::Error`. FileStream uses the same VFS.
+//!   Links and permission bits are OS operations and stay on `std::fs` / `pal::fs`.
 //! - **Errors are .NET's** ([`fs_error`]): a missing file → `FileNotFoundException`, a
 //!   missing directory (or a missing part of the path) → `DirectoryNotFoundException`,
 //!   permission denied / a directory where a file is expected → `UnauthorizedAccessException`,
@@ -19,7 +19,7 @@
 //!   run unparked: a park retires the thread's allocation buffer (`threads::safepoint`), which
 //!   costs more than the `stat` itself — a `File.Exists` loop ran 2.6× slower parked.
 //! - **FileStream handles** (`__file_open` …): the slot table in `fs::FsState`
-//!   holds `Arc<File>`; an operation clones the `Arc` under the table lock, drops the lock,
+//!   holds `Arc<dyn VfsFile>`; an operation clones the `Arc` under the table lock, drops the lock,
 //!   then does the syscall — no syscall ever runs under the global lock (it used to:
 //!   every FileStream read / write in the process serialized on it, and a thread blocked
 //!   in a read held it while unparked, stalling every collection).
@@ -48,7 +48,7 @@ pub(super) fn state(ctx: &crate::vm::VmContext) -> Result<&FsState, crate::exec:
 }
 
 use crate::exec::builtin_abi::{Blocking, BuiltinError};
-use crate::pal::fs::Vfs;
+use crate::pal::fs::{Vfs, VfsFile};
 use crate::vm::VmContext;
 use std::io::ErrorKind;
 use std::sync::Arc;
@@ -65,8 +65,7 @@ pub(crate) enum PathRole {
 }
 
 /// Map an error on the OS path `path` to the exception .NET throws for it — [`vfs_error`]
-/// on the OS file system, for the operations that bypass the VM's VFS (FileStream,
-/// links, `Stdio.ToFile`).
+/// on the OS file system, for the operations that bypass the VM's VFS (links, `Stdio.ToFile`).
 pub(crate) fn fs_error(e: std::io::Error, path: &str, role: PathRole) -> BuiltinError {
     vfs_error(&crate::pal::fs::LocalFs, e, path, role)
 }
@@ -177,30 +176,16 @@ fn wall_now_ms() -> i64 {
 
 // ── FileStream slot table ─────────────────────────────────────────────────────
 //
-// add-z42-io-filestream : each opened OS handle lands in
-// `VmCore.file_handles` keyed by a monotonic id; z42-side `Std.IO.FileStream` holds the
-// id. P1-8 PR 2: the slot holds an `Arc<File>` — operations clone it out under the table
-// lock and do the syscall after dropping the lock (`&File` implements Read / Write /
-// Seek). `__file_close` takes the `Arc` out and leaves the slot present, so a later call
-// on the id reports "closed"; a read still running on another thread keeps its clone, so
-// the descriptor is closed only after that read returns (no fd reuse under it).
-
-/// 0 = Read (open existing, read-only)
-/// 1 = Write (create-or-truncate, write-only)
-/// 2 = Append (create-if-missing / append, write-only; O_APPEND on POSIX
-///     so writes always go to EOF and `seek` is a no-op on the write
-///     side — z42 facade reports CanSeek() == false in this mode)
+// A running operation retains its handle after close removes the slot.
 pub(crate) struct FileHandleSlot {
-    pub(crate) file: Option<Arc<std::fs::File>>,
-    #[allow(dead_code)] // reserved for future stricter mode-aware error messages
-    pub(crate) mode: i64,
+    file: Arc<dyn VfsFile>,
 }
 
 /// The open file behind `slot` (a clone of its `Arc`; the table lock is released on return).
 /// An unknown or closed slot is .NET's `ObjectDisposedException` ("Cannot access a closed
 /// file.", `ObjectName` null).
-fn open_file(ctx: &crate::vm::VmContext, slot: i64) -> Result<Arc<std::fs::File>, BuiltinError> {
-    state(ctx)?.slots.with_mut(slot as u64, |s| s.file.clone()).flatten()
+fn open_file(ctx: &crate::vm::VmContext, slot: i64) -> Result<Arc<dyn VfsFile>, BuiltinError> {
+    state(ctx)?.slots.with_mut(slot as u64, |s| s.file.clone())
         .ok_or_else(|| BuiltinError::object_disposed(None, "Cannot access a closed file."))
 }
 
@@ -211,7 +196,8 @@ pub(crate) mod typed {
     use crate::exec::builtin_abi::{Blocking, BuiltinError, Then};
     use crate::object::Value;
     use crate::vm::VmContext;
-    use std::io::{Read, Seek, SeekFrom, Write};
+    use std::io::SeekFrom;
+    use crate::pal::fs::OpenMode;
 
     // ── File (path-based) ─────────────────────────────────────────────────────
     //
@@ -414,29 +400,21 @@ pub(crate) mod typed {
     /// `__file_open(path, mode) -> long`. The open runs parked; the handle is registered
     /// after unparking. Reading a directory is `UnauthorizedAccessException` (.NET).
     #[builtin(name = "__file_open")]
-    pub(crate) fn file_open(path: String, mode: i64) -> Result<Then<i64>, BuiltinError> {
+    pub(crate) fn file_open(ctx: &VmContext, path: String, mode: i64) -> Result<Then<i64>, BuiltinError> {
         check_path(&path, "path")?;
-        if !(0..=3).contains(&mode) {
-            return Err(BuiltinError::ArgumentOutOfRange(format!(
-                "Enum value {mode} was out of legal range (0 = Read, 1 = Write, 2 = Append, 3 = ReadWrite). (Parameter 'mode')")));
-        }
-        Ok(Blocking::new(move || {
-            let mut o = std::fs::OpenOptions::new();
-            match mode {
-                0 => o.read(true),
-                1 => o.write(true).create(true).truncate(true),
-                2 => o.append(true).create(true),
-                _ => o.read(true).write(true).create(true),
-            };
-            let role = if mode == 0 { PathRole::File } else { PathRole::Create };
-            let file = o.open(&path).map_err(|e| fs_error(e, &path, role))?;
-            // Opening a directory for writing fails in the OS already; for reading it succeeds.
-            if mode == 0 && file.metadata().is_ok_and(|m| m.is_dir()) {
-                return Err(super::denied(&path));
-            }
-            Ok(file)
+        let mode = match mode {
+            0 => OpenMode::Read,
+            1 => OpenMode::Write,
+            2 => OpenMode::Append,
+            3 => OpenMode::ReadWrite,
+            _ => return Err(BuiltinError::ArgumentOutOfRange(format!(
+                "Enum value {mode} was out of legal range (0 = Read, 1 = Write, 2 = Append, 3 = ReadWrite). (Parameter 'mode')"))),
+        };
+        Ok(on_vfs(ctx, move |fs| {
+            let role = if mode == OpenMode::Read { PathRole::File } else { PathRole::Create };
+            fs.open(&path, mode).map_err(|e| vfs_error(fs, e, &path, role))
         }).then(move |ctx: &VmContext, file| {
-            let id = super::state(ctx)?.slots.insert_new(FileHandleSlot { file: Some(std::sync::Arc::new(file)), mode });
+            let id = super::state(ctx)?.slots.insert_new(FileHandleSlot { file });
             Ok(id as i64)
         }))
     }
@@ -454,7 +432,7 @@ pub(crate) mod typed {
         } else {
             Blocking::new(move || {
                 let mut tmp = vec![0u8; n];
-                let got = (&*file).read(&mut tmp).map_err(BuiltinError::from)?;
+                let got = file.read(&mut tmp).map_err(BuiltinError::from)?;
                 tmp.truncate(got);
                 Ok(tmp)
             })
@@ -478,7 +456,7 @@ pub(crate) mod typed {
         if bytes.is_empty() {
             return Ok(Blocking::ready(()));
         }
-        Ok(Blocking::new(move || (&*file).write_all(&bytes).map_err(BuiltinError::from)))
+        Ok(Blocking::new(move || file.write_all(&bytes).map_err(BuiltinError::from)))
     }
 
     /// `__file_seek(slot, offset, origin) -> long` (new absolute position). `lseek` does not
@@ -493,19 +471,19 @@ pub(crate) mod typed {
                 "Enum value {n} was out of legal range (0 = Begin, 1 = Current, 2 = End). (Parameter 'origin')"))),
         };
         let file = open_file(ctx, slot)?;
-        (&*file).seek(from).map(|p| p as i64).map_err(BuiltinError::from)
+        file.seek(from).map(|p| p as i64).map_err(BuiltinError::from)
     }
 
     #[builtin(name = "__file_length")]
     pub(crate) fn file_length(ctx: &VmContext, slot: i64) -> Result<i64, BuiltinError> {
         let file = open_file(ctx, slot)?;
-        file.metadata().map(|m| m.len() as i64).map_err(BuiltinError::from)
+        file.length().map(|n| n as i64).map_err(BuiltinError::from)
     }
 
     #[builtin(name = "__file_position")]
     pub(crate) fn file_position(ctx: &VmContext, slot: i64) -> Result<i64, BuiltinError> {
         let file = open_file(ctx, slot)?;
-        (&*file).stream_position().map(|p| p as i64).map_err(BuiltinError::from)
+        file.seek(SeekFrom::Current(0)).map(|p| p as i64).map_err(BuiltinError::from)
     }
 
     /// `std::fs::File` has no user-space buffer (`flush` is a no-op today); parked anyway,
@@ -513,7 +491,7 @@ pub(crate) mod typed {
     #[builtin(name = "__file_flush")]
     pub(crate) fn file_flush(ctx: &VmContext, slot: i64) -> Result<Blocking<()>, BuiltinError> {
         let file = open_file(ctx, slot)?;
-        Ok(Blocking::new(move || (&*file).flush().map_err(BuiltinError::from)))
+        Ok(Blocking::new(move || file.flush().map_err(BuiltinError::from)))
     }
 
     /// `__file_close(slot)` — idempotent; an unknown id is a no-op. The `Arc` is taken out

@@ -27,6 +27,8 @@
 
 mod local;
 mod memory;
+mod stream;
+pub use stream::{OpenMode, VfsFile};
 pub use local::LocalFs;
 pub use memory::MemoryFs;
 
@@ -41,6 +43,10 @@ pub const HAS_FS: bool = super::sys::fs::HAS_FS;
 /// types; errors are `std::io::Error` so the builtins map them to .NET exceptions with
 /// the path in hand, the same for every implementation.
 pub trait Vfs: Send + Sync {
+    /// Backends without stream support must never fall through to the host disk.
+    fn open(&self, _path: &str, _mode: OpenMode) -> Result<Arc<dyn VfsFile>> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
     fn read_to_string(&self, path: &str) -> Result<String>;
     fn read(&self, path: &str) -> Result<Vec<u8>>;
     fn write(&self, path: &str, bytes: &[u8]) -> Result<()>;

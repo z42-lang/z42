@@ -1,0 +1,29 @@
+// tier: full — exercise eligible and ineligible virtual calls in the same loop.
+// The unary site can use the scalar leaf PIC. The trailing binary site cannot.
+// Each pair adds (1 + 2) + (1 - 2) = 2. Expected: 2000000.
+namespace Bench.MixedVCall;
+using Std.IO;
+
+class Transform {
+    public virtual int Step(int value) { return value + 1; }
+    public virtual int Combine(int value, int delta) { return value + delta; }
+}
+
+class Reduce : Transform {
+    public override int Combine(int value, int delta) { return value - delta; }
+}
+
+int Drive(Transform[] targets, int count) {
+    int value = 0;
+    for (int i = 0; i < count; i++) {
+        Transform target = targets[i & 1];
+        value = target.Step(value);
+        value = target.Combine(value, 2);
+    }
+    return value;
+}
+
+void Main() {
+    Transform[] targets = new Transform[] { new Transform(), new Reduce() };
+    Console.WriteLine(Drive(targets, 2000000).ToString());
+}
