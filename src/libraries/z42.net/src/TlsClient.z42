@@ -13,7 +13,7 @@ public class TlsStream : Stream {
     private IDisposable? _owner;
     private long _codecSlot;
     private bool _closed;
-    private bool _codecClosed;
+    private AtomicBool _codecClosed;
     private Semaphore _readGate;
     private Semaphore _writeGate;
     private byte[] _rxCipherBuf;
@@ -27,7 +27,7 @@ public class TlsStream : Stream {
         this._owner = owner;
         this._codecSlot = codecSlot;
         this._closed = false;
-        this._codecClosed = false;
+        this._codecClosed = new AtomicBool(false);
         this._readGate = new Semaphore(1, 1);
         this._writeGate = new Semaphore(1, 1);
         this._rxCipherBuf = new byte[16384];
@@ -166,10 +166,10 @@ public class TlsStream : Stream {
 
     /// 异步发送 TLS `close_notify` 警报记录（优雅半关闭出站加密方向）。
     public void ShutdownTls() {
-        if (this._closed || this._codecClosed) return;
+        if (this._closed || this._codecClosed.Load()) return;
         this._writeGate.Wait();
         try {
-            if (!this._closed && !this._codecClosed) {
+            if (!this._closed && !this._codecClosed.Load()) {
                 TlsSocketNative.CodecSendCloseNotify(this._codecSlot);
                 this._drainPendingCipherLocked();
             }
@@ -191,8 +191,7 @@ public class TlsStream : Stream {
     /// 标记本流失效并释放纯内存 codec 槽位；幂等。
     public void MarkClosed() {
         this._closed = true;
-        if (!this._codecClosed) {
-            this._codecClosed = true;
+        if (!this._codecClosed.Exchange(true)) {
             try { TlsSocketNative.CodecClose(this._codecSlot); } catch (Exception e) { }
         }
     }

@@ -12,40 +12,40 @@ using Std.Threading;
 public class WebSocketServer : IDisposable {
     private TcpListener? _listener;
     private TlsListener? _tlsListener;
-    private bool _running;
+    private readonly AtomicBool _running;
 
     /// 构造未绑定实例；随后调用 `Bind` 或 `BindTls` 开始监听。
     public WebSocketServer() {
         this._listener = null;
         this._tlsListener = null;
-        this._running = false;
+        this._running = new AtomicBool(false);
     }
 
     /// 绑定明文 WebSocket 监听地址 `host:port`；`port = 0` 由 OS 分配临时端口。
     public void Bind(string host, int port) {
-        if (this._running) {
+        if (this._running.Load()) {
             throw new InvalidOperationException("WebSocketServer already bound");
         }
         this._listener = TcpListener.Create(host, port);
-        this._running = true;
+        this._running.Store(true);
     }
 
     /// 绑定 TLS（`wss://`）监听地址 `host:port`，使用 PEM 证书链与私钥。
     public void BindTls(string host, int port, string certPem, string keyPem) {
-        if (this._running) {
+        if (this._running.Load()) {
             throw new InvalidOperationException("WebSocketServer already bound");
         }
         this._tlsListener = TlsListener.CreateFromPem(host, port, certPem, keyPem);
-        this._running = true;
+        this._running.Store(true);
     }
 
     /// 绑定 TLS（`wss://`）监听地址 `host:port`，使用 DER 证书与私钥。
     public void BindTlsDer(string host, int port, byte[] certDer, byte[] keyDer) {
-        if (this._running) {
+        if (this._running.Load()) {
             throw new InvalidOperationException("WebSocketServer already bound");
         }
         this._tlsListener = TlsListener.CreateFromDer(host, port, certDer, keyDer);
-        this._running = true;
+        this._running.Store(true);
     }
 
     /// 设置 TLS 握手超时（毫秒）；需在 `BindTls*` 后调用。
@@ -60,7 +60,7 @@ public class WebSocketServer : IDisposable {
 
     /// 异步接受一个连接、完成（可选 TLS 与）RFC 6455 握手，返回全双工 `WebSocketConnection`。
     public WebSocketConnection Accept() {
-        if (!this._running) {
+        if (!this._running.Load()) {
             throw new InvalidOperationException("WebSocketServer not bound — call Bind first");
         }
         var tlsLis = this._tlsListener;
@@ -94,12 +94,12 @@ public class WebSocketServer : IDisposable {
         if (maxConcurrency < 1) {
             throw new ArgumentException("WebSocketServer.Serve: maxConcurrency must be >= 1");
         }
-        if (!this._running) {
+        if (!this._running.Load()) {
             throw new InvalidOperationException("WebSocketServer not bound — call Bind first");
         }
         var gate = new Semaphore(maxConcurrency);
         using var scope = Task.Scope();
-        while (this._running) {
+        while (this._running.Load()) {
             gate.Wait();
             TcpClient? rawPeer = null;
             var tlsLis = this._tlsListener;
@@ -115,7 +115,7 @@ public class WebSocketServer : IDisposable {
                 return;
             } catch (Exception e) {
                 gate.Release();
-                if (!this._running || Cancellation.IsRequested) {
+                if (!this._running.Load() || Cancellation.IsRequested) {
                     return;
                 }
                 continue;
@@ -124,7 +124,7 @@ public class WebSocketServer : IDisposable {
                 gate.Release();
                 return;
             }
-            if (!this._running) {
+            if (!this._running.Load()) {
                 gate.Release();
                 try { rawPeer.Dispose(); } catch (Exception e) { }
                 return;
@@ -185,7 +185,7 @@ public class WebSocketServer : IDisposable {
 
     /// 本地绑定端口（用 `port = 0` 绑定时查询 OS 分配到的端口）。
     public int LocalPort() {
-        if (!this._running) {
+        if (!this._running.Load()) {
             throw new InvalidOperationException("WebSocketServer not bound");
         }
         var tls = this._tlsListener;
@@ -201,8 +201,7 @@ public class WebSocketServer : IDisposable {
 
     /// 停止接受并释放监听 socket；已接受的连接保持有效直到各自关闭。
     public void Stop() {
-        if (!this._running) return;
-        this._running = false;
+        if (!this._running.Exchange(false)) return;
         var tls = this._tlsListener;
         if (tls != null) {
             this._tlsListener = null;

@@ -242,11 +242,19 @@ public class UdpClient : IDisposable {
 
     /// 关闭 socket；幂等。之后的操作抛 `SocketClosedException`。
     public void Dispose() {
-        if (this._disposed) return;
-        this._disposed = true;
-        if (this._bound) {
-            UdpSocketNative.Close(this._slotId);
-            this._bound = false;
+        long slotToClose = -1L;
+        slotToClose = this._bindLock.Read<long>((int s) => {
+            if (this._disposed) { return -1L; }
+            this._disposed = true;
+            if (this._bound) {
+                long id = this._slotId;
+                this._bound = false;
+                return id;
+            }
+            return -1L;
+        });
+        if (slotToClose >= 0L) {
+            UdpSocketNative.Close(slotToClose);
         }
     }
 
