@@ -15,6 +15,7 @@
 namespace Z42Builder;
 
 using Std.Collections;
+using Std.Json;
 using Std.Harness;   // TestReport / TestResult
 
 // Run a prepared Process inheriting the parent's stdio (live streaming; return
@@ -38,10 +39,62 @@ int _runIosXcodebuild(string reportDir, string here) {
         dest = "id=" + udid;
     }
     Console.WriteLine("z42b: xcodebuild test -scheme Z42VM -destination '" + dest + "' (iOS Simulator R1–R7 + embedded)");
-    ProcessResult res = new Process("xcodebuild").Arg("test")
+    Process command = new Process("xcodebuild").Arg("test")
         .Arg("-scheme").Arg("Z42VM")
         .Arg("-destination").Arg(dest)
-        .WorkingDirectory(here).Run();
+        .WorkingDirectory(here);
+    if (reportDir.Length == 0) { return _iosVerdict(command.Run(), reportDir); }
+
+    Directory.Create(reportDir);
+    string output = Path.Join(reportDir, "embedded.json");
+    if (File.Exists(output)) { File.Delete(output); }
+    // xcodebuild requires a fresh path. Keep unrelated XCTest attachments out of CI artifacts.
+    string staging = Directory.CreateTempDir("z42-xcresult-");
+    try {
+        string bundle = Path.Join(staging, "tests.xcresult");
+        int rc = _iosVerdict(command.Arg("-resultBundlePath").Arg(bundle).Run(), reportDir);
+        bool exported = _exportIosReport(bundle, Path.Join(staging, "attachments"), output);
+        if (rc != 0) { return rc; }
+        return exported ? 0 : 1;
+    } finally { Directory.Delete(staging, true); }
+}
+
+bool _exportIosReport(string bundle, string attachments, string output) {
+    try {
+        ProcessResult result = new Process("xcrun").Arg("xcresulttool").Arg("export").Arg("attachments")
+            .Arg("--path").Arg(bundle).Arg("--output-path").Arg(attachments).Run();
+        if (result.ExitCode != 0) {
+            ConsoleError.WriteLine("z42b: xcresulttool export failed: " + result.Stderr);
+            return false;
+        }
+        // xcresulttool assigns its own filenames to attachments.
+        string source = "";
+        foreach (var file in Directory.Enumerate(attachments)) {
+            if (!file.EndsWith(".json") || file == "manifest.json") { continue; }
+            string path = Path.Join(attachments, file);
+            JsonValue report = JsonValue.Parse(File.ReadAllText(path));
+            if (!report.IsObject() || !report.Get("results").IsArray() || !report.Get("summary").IsObject()) { continue; }
+            int count = report.Get("results").Count();
+            if (source.Length > 0 || count == 0 || report.Get("summary").Get("total").AsLong() != count) {
+                ConsoleError.WriteLine("z42b: ambiguous or inconsistent iOS embedded report");
+                return false;
+            }
+            source = path;
+        }
+        if (source.Length == 0) {
+            ConsoleError.WriteLine("z42b: missing iOS embedded report in XCTest attachments");
+            return false;
+        }
+        File.Copy(source, output);
+        Console.WriteLine("z42b: iOS embedded results → " + output);
+        return true;
+    } catch (Exception e) {
+        ConsoleError.WriteLine("z42b: cannot export iOS embedded results: " + e.Message);
+        return false;
+    }
+}
+
+int _iosVerdict(ProcessResult res, string reportDir) {
     _writeIosJUnit(reportDir, res.Stdout);
     if (res.ExitCode != 0) {
         // Surface the failing test-case lines (xcodebuild is verbose).

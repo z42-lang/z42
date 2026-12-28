@@ -49,6 +49,7 @@ final class Z42EmbeddedTests: XCTestCase {
         // Report goes to a writable temp file (an app has no useful stdout).
         let outPath = NSTemporaryDirectory() + "z42-report-\(UUID().uuidString).json"
 
+        defer { try? FileManager.default.removeItem(atPath: outPath) }
         let code = Z42TestHost.runApp(
             appPath: app, entry: nil, libsDir: libs,
             args: [manifest, "json", outPath]
@@ -56,6 +57,11 @@ final class Z42EmbeddedTests: XCTestCase {
         XCTAssertEqual(code, 0, "embedded run exited non-zero (\(code))")
 
         let data = try Data(contentsOf: URL(fileURLWithPath: outPath))
+        // Preserve method-level results even for passing shards and failed assertions.
+        let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+        attachment.name = "z42-embedded.json"
+        attachment.lifetime = .keepAlways
+        add(attachment)
         let report = try JSONDecoder().decode(EmbeddedReport.self, from: data)
         XCTAssertGreaterThan(report.summary.total, 0, "embedded report contains no cases")
         // The xcodebuild driver retains only XCTest error lines.
