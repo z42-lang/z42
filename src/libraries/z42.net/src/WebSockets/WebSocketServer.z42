@@ -13,12 +13,14 @@ public class WebSocketServer : IDisposable {
     private TcpListener? _listener;
     private TlsListener? _tlsListener;
     private readonly AtomicBool _running;
+    private readonly AtomicInt _activeConns;
 
     /// 构造未绑定实例；随后调用 `Bind` 或 `BindTls` 开始监听。
     public WebSocketServer() {
         this._listener = null;
         this._tlsListener = null;
         this._running = new AtomicBool(false);
+        this._activeConns = new AtomicInt(0);
     }
 
     /// 绑定明文 WebSocket 监听地址 `host:port`；`port = 0` 由 OS 分配临时端口。
@@ -27,6 +29,18 @@ public class WebSocketServer : IDisposable {
             throw new InvalidOperationException("WebSocketServer already bound");
         }
         this._listener = TcpListener.Create(host, port);
+        this._running.Store(true);
+    }
+
+    /// 绑定明文 WebSocket 监听地址 `host:port`，并显式控制 `SO_REUSEADDR`。
+    public void Bind(string host, int port, bool reuseAddress) {
+        if (this._running.Load()) {
+            throw new InvalidOperationException("WebSocketServer already bound");
+        }
+        var lis = new TcpListener();
+        lis.SetReuseAddress(reuseAddress);
+        lis.Bind(host, port);
+        this._listener = lis;
         this._running.Store(true);
     }
 
@@ -130,10 +144,12 @@ public class WebSocketServer : IDisposable {
                 return;
             }
             TcpClient peer = rawPeer;
+            this._activeConns.Increment();
             scope.Spawn(() => {
                 try {
                     this._serveAcceptedPeer(peer, tlsLis, handler);
                 } finally {
+                    this._activeConns.Decrement();
                     gate.Release();
                 }
             });
@@ -211,6 +227,17 @@ public class WebSocketServer : IDisposable {
         if (tcp != null) {
             this._listener = null;
             tcp.Stop();
+        }
+    }
+
+    /// 优雅停机：先停止接受新连接，最多等待 `drainTimeoutMs` 毫秒让在途连接自然结束。
+    public void Shutdown(int drainTimeoutMs) {
+        this.Stop();
+        if (drainTimeoutMs <= 0) { return; }
+        long deadline = Clock.MonoNanos() + (long)drainTimeoutMs * 1000000L;
+        while (this._activeConns.Load() > 0) {
+            if (Clock.MonoNanos() >= deadline) { return; }
+            Task.Sleep(5);
         }
     }
 

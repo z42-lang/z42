@@ -64,6 +64,17 @@ public class HttpServer : IDisposable {
         this._bindHost = host;
     }
 
+    /// 绑定明文 HTTP 到 `host:port`，并显式控制 `SO_REUSEADDR`。
+    public void Bind(string host, int port, bool reuseAddress) {
+        this._ensureCanBind();
+        var lis = new TcpListener();
+        lis.SetReuseAddress(reuseAddress);
+        lis.Bind(host, port);
+        this._listener = lis;
+        this._localPort = lis.LocalPort();
+        this._bindHost = host;
+    }
+
     /// 绑定 HTTPS 到 `host:port`（PEM 格式服务端证书链与私钥）。
     public void BindTls(string host, int port, string certPem, string keyPem) {
         this._ensureCanBind();

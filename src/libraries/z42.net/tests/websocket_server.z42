@@ -71,6 +71,17 @@ void test_stop_is_idempotent() {
     srv.Stop();  // second call must not throw
 }
 
+[Test]
+[Skip(feature: "socket-listen", reason: "需要绑定或连接本机套接字")]
+void test_bind_reuse_address_and_shutdown() {
+    var srv = new WebSocketServer();
+    srv.Bind("127.0.0.1", 0, true);
+    int port = srv.LocalPort();
+    Assert.True(port > 0);
+    srv.Shutdown(100);
+    srv.Shutdown(0);  // idempotent after already stopped
+}
+
 // ── _FrameCodec.EncodeServerFrame unit tests ─────────────────────────
 
 [Test]

@@ -393,3 +393,22 @@ void test_keepalive_disable_and_dispose_release_idle_sockets() {
     _checkIdleClose(true);
     _checkIdleClose(false);
 }
+
+[Test]
+void test_set_pool_limits_and_http_server_reuse_address() {
+    using var client = new HttpClient();
+    bool badTotal = false;
+    try { client.SetPoolLimits(0, 2); } catch (ArgumentOutOfRangeException e) { badTotal = true; }
+    Assert.True(badTotal);
+
+    bool badPerHost = false;
+    try { client.SetPoolLimits(4, 0); } catch (ArgumentOutOfRangeException e) { badPerHost = true; }
+    Assert.True(badPerHost);
+
+    client.SetPoolLimits(4, 2);
+
+    using var srv = new HttpServer();
+    srv.Bind("127.0.0.1", 0, true);
+    Assert.True(srv.LocalPort() > 0);
+    srv.Stop();
+}

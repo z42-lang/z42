@@ -18,6 +18,16 @@ void test_timespan_overloads_and_semaphore_cas_and_mutex_action() {
 
     Task<int> fast = Task.FromResult<int>(42).WaitAsync(TimeSpan.FromSeconds(1.0));
     Assert.Equal(42, fast.Result());
+    Assert.Equal(42, fast.Result(TimeSpan.FromSeconds(1.0)));
+
+    var neverDone = new TaskPromise<int>();
+    bool resultTimedOut = false;
+    try {
+        neverDone.Task.Result(TimeSpan.FromMilliseconds(10));
+    } catch (TimeoutException e) {
+        resultTimedOut = true;
+    }
+    Assert.True(resultTimedOut);
 
     using (Task.Timeout(TimeSpan.FromSeconds(2.0))) {
         Task.Sleep(TimeSpan.FromMilliseconds(1));
@@ -96,6 +106,17 @@ void test_task_collection_combinators_and_bounded_map() {
     Assert.Equal(0, mapped[0]);
     Assert.Equal(49, mapped[7]);
     Assert.True(maxObserved.Load() <= 2);
+
+    // Task.Map edge cases: empty input and input smaller than maxConcurrency.
+    int[] emptyMapped = Task.Map<int, int>(new List<int>(), 4, (int x) => x + 1);
+    Assert.Equal(0, emptyMapped.Length);
+    var small = new List<int>();
+    small.Add(3);
+    small.Add(4);
+    int[] smallMapped = Task.Map<int, int>(small, 8, (int x) => x * 2);
+    Assert.Equal(2, smallMapped.Length);
+    Assert.Equal(6, smallMapped[0]);
+    Assert.Equal(8, smallMapped[1]);
 }
 
 [Test]

@@ -455,14 +455,17 @@ public class Task : IDisposable {
         }
         TOut[] results = new TOut[n];
         if (n == 0) { return results; }
-        var sem = new Semaphore(maxConcurrency, maxConcurrency);
+        int workers = n < maxConcurrency ? n : maxConcurrency;
+        var cursor = new AtomicInt(0);
         using (var scope = Task.Scope()) {
-            for (int i = 0; i < n; i = i + 1) {
-                int idx = i;
-                TIn val = input[idx];
+            for (int w = 0; w < workers; w = w + 1) {
                 scope.Spawn(() => {
-                    using var _ = sem.Acquire();
-                    results[idx] = transform(val);
+                    while (true) {
+                        Cancellation.CheckRequested();
+                        int idx = cursor.FetchAdd(1);
+                        if (idx >= n) { break; }
+                        results[idx] = transform(input[idx]);
+                    }
                 });
             }
         }
@@ -619,6 +622,12 @@ public sealed class Task<T> : Task {
     /// @throws ArgumentOutOfRangeException `timeoutMs < -1` 时。
     public T Result(long timeoutMs) {
         return (T)Task.WaitTimeout(this, timeoutMs);
+    }
+
+    /// 限时等待本任务完成并返回结果；超时仅抛 `TimeoutException` 且不取消原任务。
+    /// @throws ArgumentOutOfRangeException `timeout` 为负数时。
+    public T Result(TimeSpan timeout) {
+        return this.Result(Task._toNonNegativeMs(timeout, "timeout"));
     }
 
     /// 等待本任务完成，成功时返回结果，失败或被单独取消时返回 `fallback`。
