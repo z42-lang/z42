@@ -49,6 +49,7 @@ use super::{
 use super::{init_osr_threshold_cold, try_osr_cold};
 
 mod analysis;
+mod block_tail;
 mod flow;
 mod dom;
 mod if_convert;

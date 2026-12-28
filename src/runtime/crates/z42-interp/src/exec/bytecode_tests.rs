@@ -817,6 +817,29 @@ fn rotated_counted_loop_fuses_add_and_sub_into_add_imm_cmp_jump_i64() {
     ));
     // Single fused op for the entire body block (starts[2] == starts[1] + 1).
     assert_eq!(prog.starts[2], prog.starts[1] + 1);
+
+    for (update, expected) in [
+        (IrInsn::Add { dst: 1, a: 2, b: 1 }, 1),
+        (IrInsn::Sub { dst: 1, a: 1, b: 2 }, -1),
+    ] {
+        let mut body = insns;
+        body[3] = update;
+        let ir = make_ir(&blocks, &body, &types, 5, 1);
+        let prog = Program::prepare(&ir, &tails).unwrap();
+        let pc = prog.starts[1] as usize;
+        assert!(matches!(prog.code[pc], BcOp::AddImmCmpJumpI64 { step, .. } if step == expected));
+        assert_eq!(prog.locs[pc], (1, 0));
+    }
+
+    // The update qualifies structurally, but its step cannot fit the fused encoding.
+    let mut wide = insns;
+    wide[1] = IrInsn::ConstI64 { dst: 2, val: 32768 };
+    let ir = make_ir(&blocks, &wide, &types, 5, 1);
+    let prog = Program::prepare(&ir, &tails).unwrap();
+    let pc = prog.starts[1] as usize;
+    assert_eq!(prog.starts[2] as usize, pc + 2);
+    assert_eq!(&prog.locs[pc..pc + 2], &[(1, 0), (1, 1)]);
+    assert!(matches!(prog.code[pc + 1], BcOp::CmpJumpI64 { .. }));
 }
 
 
