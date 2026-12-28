@@ -171,14 +171,17 @@ fn collect<'a>(
             ensure!(
                 start >= end
                     && last <= storage.size
-                    && start % root.align as u32 == 0
-                    && no_ref_overlap(&storage.ref_offsets, start, last),
+                    && start % root.align as u32 == 0,
                 "invalid or overlapping embedded union region in `{name}`"
             );
             region.first_ref = next_slot;
             next_slot = region.refs().end;
             end = last;
         }
+        ensure!(
+            fixed_refs_disjoint(&storage.ref_offsets, &output),
+            "invalid or overlapping embedded union region in `{name}`"
+        );
         regions.insert(name.to_owned(), output.into_boxed_slice());
     }
     pending.remove(name);
@@ -238,6 +241,30 @@ fn validate_extents(
         }
     }
     Ok(())
+}
+
+// Regions have checked, non-overlapping extents in offset order. Only the
+// last region starting before a slot's end can reach into it if any do.
+fn fixed_refs_disjoint(refs: &[u32], regions: &[EmbeddedUnion]) -> bool {
+    let ordered = refs.is_sorted();
+    let mut next = 0;
+    for &offset in refs {
+        let end = u64::from(offset) + 8;
+        if ordered {
+            while next < regions.len() && u64::from(regions[next].offset) < end {
+                next += 1;
+            }
+        } else {
+            next = regions.partition_point(|region| u64::from(region.offset) < end);
+        }
+        if next != 0 {
+            let region = &regions[next - 1];
+            if region.offset + region.plan.root().size > offset {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 fn no_ref_overlap(refs: &[u32], start: u32, last: u32) -> bool {
