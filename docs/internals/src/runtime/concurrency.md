@@ -128,7 +128,8 @@ sequenceDiagram
 | `WhenAllSettled` | 等待全部进入终态并返回 `void`，不重抛子任务异常 |
 | `WhenAny(..., bool cancelOthers = false)` | 返回首个进入终态的胜出 `Task` / `Task<T>` 句柄（不自动重抛子任务异常）；`cancelOthers = true` 时自动取消其余分支 |
 | `WhenEach` | 按完成序号流式产出已进入终态的 `Task` / `Task<T>` 句柄，单个任务失败不中断循环 |
-| `Wait(timeoutMs)` / `Result(timeoutMs)` / `WaitAsync(timeoutMs)` | 限时等待目标任务；超时仅令等待方抛 `TimeoutException`，不取消原任务。`Wait` / `Result` 重载直接挂接等待槽与定时器，零包装任务开销 |
+| `Wait(timeout)` / `Result(timeout)` / `WaitAsync(timeout)` | 限时等待目标任务（均支持 `long` 毫秒与 `TimeSpan`）；超时仅令等待方抛 `TimeoutException`，不取消原任务。`Wait` / `Result` 重载直接挂接等待槽与定时器，零包装任务开销 |
+| `Map<TIn, TOut>(items, maxConcurrency, fn)` | 仅派生 `min(n, maxConcurrency)` 个工作任务通过 `AtomicInt` 游标原子拉取并保持结果顺序，避免大输入时 `O(N)` 任务分配 |
 
 - **空数组边界**：`WhenAll([])` / `WhenAllSettled([])` / `WhenEach([])` 立即同步返回空结果；`WhenAny([])` 立即抛 `ArgumentException`，避免永久挂起。
 - `Task.Wait()`、`Result()`、`ResultOr()` 及 `Exception` 属性读取按各自契约标记异常已接管（Observed）。等待终态本身不重抛子任务异常。
@@ -255,4 +256,4 @@ sequenceDiagram
 - **触发原因**：M3 首期 Unix 统一采用就绪式 `kqueue` / `epoll` 模型即可覆盖跨平台非阻塞网络，`io_uring` 属于完成式缓冲区所有权模型，需单独适配缓冲借用生命周期
 - **前置依赖**：`pal/io.rs` 就绪式 Reactor（M3）稳定运行并建立高并发网络/磁盘基准基线
 - **触发条件**：Linux 服务端高吞吐基准证明 `epoll` 系统调用或阻塞池文件 I/O 成为瓶颈时扩展 `pal/sys/unix.rs` 后端
-- **当前 workaround**：Linux 网络走 `epoll`，大文件流走 `FileStream` 阻塞卸载池
+- **当前 workaround**：Linux 网络走 `epoll`，大文件流走 `FileStream` 载体停放（`NativeParkGuard`）

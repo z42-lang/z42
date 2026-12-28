@@ -52,7 +52,7 @@
 | 22 | 泛型约束与接口 | `types/generic-constraints` | `where`、接口成员与构造器约束、`Self`、关联类型、数值运算 | 🟢 |
 | 23 | 反射入门 | `types/attributes-reflection` | `typeof` / `GetType`、成员查询、`methodof`、`fieldof`、`propertyof`、反射读写与调用 | 🟢 |
 | 24 | 自定义特性 | `types/attributes` | 应用、定义、查询特性，生成命令表 | 🟢 |
-| 25 | 异步函数 | `advanced/async` | `async`、`await`、`sync`、`Task.Scope`、`Task.WhenAll`、异步 `Channel` `foreach`、`Task.Timeout` 与 `FileStream` | 🟢 |
+| 25 | 并发与挂起 | `advanced/async` | `async`、`await`、`[NoSuspend]`、`Task.Scope`、`Task.WhenAll`、异步 `Channel` `foreach`、`Task.Timeout` 与 `FileStream` | 🟢 |
 
 ## 第五部分 · 标准库实战（stdlib）
 

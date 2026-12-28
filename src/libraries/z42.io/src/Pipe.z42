@@ -8,7 +8,7 @@ using Std.Threading;
 /// 缓冲区满时 `Writer.Write` 通过 `TaskPromise` 自适应挂起当前 `Task`（或停放 OS 线程）而不持锁等待，待 `Reader.Read` 消费后自动唤醒；
 /// `Writer.Close()` 向读取端传播 EOF（排空后 `Read` 返回 `0`），`Reader.Close()` 向写入端传播断开错误（`IOException`）。
 public sealed class Pipe : IDisposable {
-    private readonly AtomicInt _gate;
+    private readonly Semaphore _gate;
     private byte[] _buf;
     private readonly int _capacity;
     private int _head;
@@ -25,7 +25,7 @@ public sealed class Pipe : IDisposable {
         if (capacity <= 0) {
             throw new ArgumentOutOfRangeException("capacity");
         }
-        this._gate = new AtomicInt(0);
+        this._gate = new Semaphore(1, 1);
         this._buf = ArrayPools.Bytes.Rent(capacity);
         this._capacity = capacity;
         this._head = 0;
@@ -275,15 +275,12 @@ public sealed class Pipe : IDisposable {
     }
 
     private void _enterLock() {
-        int spins = 0;
-        while (this._gate.CompareExchange(0, 1, MemoryOrder.Acquire) != 0) {
-            Thread.SpinBackoff(spins);
-            spins = spins + 1;
-        }
+        using var _shield = Cancellation.Shield();
+        this._gate.Wait();
     }
 
     private void _exitLock() {
-        this._gate.Store(0, MemoryOrder.Release);
+        this._gate.Release();
     }
 }
 

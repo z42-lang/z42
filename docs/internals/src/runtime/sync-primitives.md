@@ -29,11 +29,11 @@ static 字段、各线程帧寄存器和几个 arena，**看不见这些容器**
 
 `z42.threading` 的 `Timer` 直接构建在协作式任务调度器与单调定时器之上，不再维护独立的 OS 协调线程或托管 `Timer[]` 堆：
 
-- `Start` / `After` / `Every` 通过 `Task.Detach` 派生轻量级后台任务，并用 `Task.Sleep` 挂起至到期；周期任务在回调返回后按固定间隔重新计时，天然避免回调重叠。
+- `StartOnce` / `StartPeriodic` 通过 `Task.Detach` 派生轻量级后台任务，并用 `Task.Sleep` 挂起至到期；周期任务在回调返回后按固定间隔重新计时，天然避免回调重叠。
 - `Stop` / `Dispose` 通过内部 `CancellationSource` 立即唤醒并取消挂起中的 `Task.Sleep`，不再需要全局锁清理堆节点或显式回收闲置 OS 线程；`StopAndJoin` 等待后台任务退出完成。
 - 原生层不持有 `Timer`、回调闭包或工作队列，回调引用随任务栈帧由 GC 正常追踪与回收。
 
-`z42.core` 的 `Semaphore` 在无争用场景走 `AtomicInt.CompareExchange` 无锁 CAS 快路径，`Acquire()` 返回值类型 `[MustDispose] struct SemaphorePermit`（零堆分配），仅在许可耗尽需要挂起等待或唤醒等待队列时才进入内部锁与 `TaskPromise` 等待链表。
+`z42.core` 的 `Semaphore` 在无争用场景走 `AtomicInt.CompareExchange` 无锁 CAS 快路径，`Acquire()` 返回值类型 `[MustDispose] struct SemaphorePermit`（零堆分配），仅在许可耗尽需要挂起等待或唤醒等待队列时才进入内部 `Monitor`（`Monitor.EnterAsync` / `Monitor.WaitAsync` / `Monitor.EnterAdaptive`）。
 
 ## 为什么不「存入时 pin 一下」
 

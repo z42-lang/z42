@@ -1,5 +1,7 @@
 namespace Std.Threading;
 
+using Std.Time;
+
 internal sealed class _BarrierState {
     internal int Arrived;
     internal long Phase;
@@ -84,6 +86,17 @@ public sealed class Barrier : IDisposable {
             this._rollbackIfSamePhase(ticket.Phase);
             throw e;
         }
+    }
+
+    /// 宣告到达并限时等待当前阶段会合（`TimeSpan` 重载）；齐聚返回 true，超时安全回退并返回 false。
+    /// @throws ArgumentOutOfRangeException `timeout` 为负数时。
+    /// @throws ObjectDisposedException 屏障已被释放时。
+    public bool SignalAndWait(TimeSpan timeout) {
+        long ms = timeout.TotalMilliseconds();
+        if (ms < 0L) {
+            throw new ArgumentOutOfRangeException("timeout");
+        }
+        return this.SignalAndWait(ms);
     }
 
     /// 宣告到达并限时等待当前阶段会合；齐聚返回 true，超时安全回退到达计数并返回 false。

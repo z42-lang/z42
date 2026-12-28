@@ -1,6 +1,7 @@
 namespace Std.Threading;
 
 using Std.Collections;
+using Std.Time;
 
 internal sealed class CancelCallbackSub : IDisposable {
     private long _nodeId;
@@ -217,6 +218,14 @@ public sealed class CancellationSource : IDisposable {
         this.CancelAfter(timeoutMillis);
     }
 
+    /// 创建一个在 `timeout` 后自动取消的 `CancellationSource`（`TimeSpan` 重载）。
+    /// @throws ArgumentOutOfRangeException `timeout` 为负数时。
+    public CancellationSource(TimeSpan timeout) {
+        long ms = Task._toNonNegativeMs(timeout, "timeout");
+        this._handle = CancellationSource._sourceOwned();
+        this.CancelAfter(ms);
+    }
+
     /// 创建链接到两个令牌的派生 `CancellationSource`，任一父令牌取消时自动级联取消。
     ///
     /// 使用完毕建议调用 `Dispose()`（或 `using`）及时解除与父令牌的链接。
@@ -282,6 +291,12 @@ public sealed class CancellationSource : IDisposable {
         if (millis == 0) {
             Cancellation.DrainFiredCallbacks();
         }
+    }
+
+    /// 安排在 `delay` 后自动触发取消（`TimeSpan` 重载）。
+    /// @throws ArgumentOutOfRangeException `delay` 为负数时。
+    public void CancelAfter(TimeSpan delay) {
+        this.CancelAfter(Task._toNonNegativeMs(delay, "delay"));
     }
 
     /// 解除本源与所有链接父令牌的关联并取消尚未触发的 `CancelAfter` 定时器（幂等，释放后仍可查询 `IsCanceled`）。
