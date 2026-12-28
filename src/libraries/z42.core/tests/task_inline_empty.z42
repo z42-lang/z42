@@ -1,0 +1,17 @@
+namespace Z42ThreadingTaskScopeTests;
+
+using Std.Threading;
+using Std.Harness;
+
+[Test]
+void test_when_all_empty_array_returns_empty() {
+    int[] r = Task.WhenAll(new Task<int>[0]);
+    Assert.Equal(0, r.Length);
+}
+
+[Test]
+void test_when_any_empty_throws_argument_exception() {
+    bool thrown = false;
+    try { Task.WhenAny(new Task<int>[0]); } catch (ArgumentException e) { thrown = true; }
+    Assert.True(thrown);
+}
