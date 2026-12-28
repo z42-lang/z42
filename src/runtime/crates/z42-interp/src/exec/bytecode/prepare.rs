@@ -2,6 +2,7 @@ use super::*;
 use std::num::NonZeroUsize;
 
 use super::analysis::IrAnalysis;
+use super::block_tail::{BlockTail, ComparePrefix};
 use super::lower::lower_body_insn;
 
 use super::flow::BlockFlow;
@@ -80,133 +81,8 @@ impl Program {
             let body = &insns[b_start..b_start + b_len];
             let b_u16 = b_idx as u16;
 
-            let has_cmp_tail = b_len > 0
-                && match *tail {
-                    Some(SuperInsn::CmpBr { dst, typed, .. }) => {
-                        typed || (!analysis.pinned[dst as usize] && analysis.uses[dst as usize] == 1)
-                    }
-                    _ => false,
-                };
-            let add_cmp_candidate = if has_cmp_tail && b_len >= 2 {
-                match *tail {
-                    Some(SuperInsn::CmpBr {
-                        a,
-                        b,
-                        dst,
-                        typed: true,
-                        ..
-                    }) if !analysis.pinned[dst as usize]
-                        && analysis.uses[dst as usize] == 1
-                        && a != b
-                        && is_int_reg(types, a)
-                        && is_int_reg(types, b)
-                        && !reg_is_u64(types, a)
-                        && !reg_is_u64(types, b) =>
-                    {
-                        match body[b_len - 2] {
-                            IrInsn::Add {
-                                dst: ad,
-                                a: aa,
-                                b: ab,
-                            } if is_int_reg(types, ad)
-                                && is_int_reg(types, aa)
-                                && is_int_reg(types, ab)
-                                && (ad == a || ad == b) =>
-                            {
-                                let step_reg = if ad == aa && ad != ab {
-                                    Some(ab)
-                                } else if ad == ab && ad != aa {
-                                    Some(aa)
-                                } else {
-                                    None
-                                };
-                                step_reg
-                                    .filter(|&sr| sr != a && sr != b && !reg_is_u64(types, sr))
-                                    .map(|sr| (ad, sr, false))
-                            }
-                            IrInsn::Sub {
-                                dst: sd,
-                                a: sa,
-                                b: sb,
-                            } if is_int_reg(types, sd)
-                                && is_int_reg(types, sa)
-                                && is_int_reg(types, sb)
-                                && sd == sa
-                                && sd != sb
-                                && (sd == a || sd == b)
-                                && sb != a
-                                && sb != b
-                                && !reg_is_u64(types, sb) =>
-                            {
-                                Some((sd, sb, true))
-                            }
-                            _ => None,
-                        }
-                    }
-                    _ => None,
-                }
-            } else {
-                None
-            };
-            let array_cmp_candidate = if has_cmp_tail && add_cmp_candidate.is_none() && b_len >= 2 {
-                match *tail {
-                    Some(SuperInsn::CmpBr {
-                        a,
-                        b,
-                        dst,
-                        typed: true,
-                        unsigned: false,
-                        ..
-                    }) if !analysis.pinned[dst as usize]
-                        && analysis.uses[dst as usize] == 1
-                        && a != b
-                        && is_int_reg(types, a)
-                        && is_int_reg(types, b)
-                        && !reg_is_u64(types, a)
-                        && !reg_is_u64(types, b) =>
-                    {
-                        match body[b_len - 2] {
-                            IrInsn::ArrayGet {
-                                dst: t,
-                                arr,
-                                idx,
-                                erased: 0,
-                            } if types.get(t as usize).copied() == Some(IrType::I32)
-                                && !analysis.pinned[t as usize]
-                                && analysis.defs[t as usize] == 1
-                                && analysis.uses[t as usize] == 1
-                                && (t == a || t == b) =>
-                            {
-                                Some((t, arr, idx))
-                            }
-                            _ => None,
-                        }
-                    }
-                    _ => None,
-                }
-            } else {
-                None
-            };
-            let has_backedge_br = matches!(
-                blk.terminator,
-                IrTerm::Br { target } if (target as usize) <= b_idx
-            );
-            // Fuse trailing integer `Add` or `Sub` with a back-edge `Br`.
-            let has_arith_backedge_tail = has_backedge_br
-                && b_len > 0
-                && matches!(
-                    body[b_len - 1],
-                    IrInsn::Add { a, b, .. } | IrInsn::Sub { a, b, .. }
-                        if is_int_reg(types, a) && is_int_reg(types, b)
-                );
-
-            let body_end = if add_cmp_candidate.is_some() || array_cmp_candidate.is_some() {
-                b_len - 2
-            } else if has_cmp_tail || has_arith_backedge_tail {
-                b_len - 1
-            } else {
-                b_len
-            };
+            let block_tail = BlockTail::classify(body, blk, b_idx, *tail, types, &analysis);
+            let body_end = block_tail.body_end(b_len);
 
             let mut ii = 0usize;
             while ii < body_end {
@@ -371,7 +247,7 @@ impl Program {
             }
 
             // Emit fused tail or terminator (temporarily encoding block indices in `*_pc`).
-            if has_cmp_tail {
+            if let BlockTail::Compare { prefix, dst_dead } = block_tail {
                 let Some(SuperInsn::CmpBr {
                     op,
                     a,
@@ -386,13 +262,12 @@ impl Program {
                     unreachable!()
                 };
                 let last_ii = (b_len - 1) as u16;
-                let dst_dead = !analysis.pinned[dst as usize] && analysis.uses[dst as usize] == 1;
                 let base_flags = (if unsigned { CMP_UNSIGNED } else { 0 })
                     | (if t_blk <= b_idx { CMP_YES_BACKEDGE } else { 0 })
                     | (if f_blk <= b_idx { CMP_NO_BACKEDGE } else { 0 });
 
                 let mut fused_tail = false;
-                if let Some((idx_reg, step_reg, is_sub)) = add_cmp_candidate {
+                if let ComparePrefix::Step { idx_reg, step_reg, is_sub } = prefix {
                     let step_imm = block_consts[step_reg as usize].and_then(|v| {
                         let signed = if is_sub { v.checked_neg()? } else { v };
                         i16::try_from(signed).ok()
@@ -559,7 +434,7 @@ impl Program {
                                         _ => true,
                                     };
                                 if disjoint {
-                                    if let Some((t_reg, arr, idx)) = array_cmp_candidate {
+                                    if let ComparePrefix::Array { element: t_reg, arr, idx } = prefix {
                                         block_consts[t_reg as usize] = None;
                                         elidable_slot[t_reg as usize] = None;
                                         push_op!(
@@ -651,7 +526,7 @@ impl Program {
                         }
                     }
                     if !emitted_diamond {
-                        if let Some((t_reg, arr, idx)) = array_cmp_candidate {
+                        if let ComparePrefix::Array { element: t_reg, arr, idx } = prefix {
                             let (eff_op, other) = if t_reg == a {
                                 (op, b)
                             } else {
@@ -690,7 +565,7 @@ impl Program {
                             fused_tail = true;
                         }
                     }
-                } else if let Some((t_reg, arr, idx)) = array_cmp_candidate {
+                } else if let ComparePrefix::Array { element: t_reg, arr, idx } = prefix {
                     let (eff_op, other) = if t_reg == a {
                         (op, b)
                     } else {
@@ -956,7 +831,7 @@ impl Program {
                         (b_u16, last_ii)
                     );
                 }
-            } else if has_arith_backedge_tail {
+            } else if let BlockTail::ArithmeticBackedge = block_tail {
                 let IrTerm::Br { target } = blk.terminator else {
                     unreachable!()
                 };
