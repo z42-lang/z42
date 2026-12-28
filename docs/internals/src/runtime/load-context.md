@@ -451,7 +451,10 @@ if (formatter != null) {
 
 按路径构造 `PluginInstance` 时，包装器创建独立的可卸载上下文，并调用 `LoadFromPath(path, true)`。
 `loader/package/mod.rs` 的 `decode_private` 负责链接同目录依赖。
-`corelib/core/reflection/plugin.rs` 的 `start` 在已加载的程序集内查找入口并构造对象。
+`Runtime/PluginInstance.z42` 只在指定程序集的 `GetTypes()` 中查找入口类，用
+`GetMethod("Invoke", typeof(string))` 选择公开实例方法。包装器在构造前通过反射预检方法体的直接调用，
+再用 `Activator.CreateInstance` 创建对象。这样即使替代版本缺少共享方法，原实例也可继续使用。
+包装器缓存选中的 `MethodInfo`，在实例锁内通过反射同步调用。普通 `MethodInfo.Invoke` 仍支持挂起。
 插件与宿主共享进程权限和 VFS，只能加载受信任的代码。通过 `plugin.Instance` 取得托管对象后，
 可用反射传递对象引用。直接调用由调用者同步。
 
