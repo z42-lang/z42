@@ -292,6 +292,24 @@ fn power_of_two_signed_division_matches_wrapping_div_everywhere() {
 }
 
 #[test]
+fn absorbed_constant_at_slot_zero_keeps_the_next_op() {
+    let insns = [
+        IrInsn::ConstI64 { dst: 1, val: 7 },
+        IrInsn::Add { dst: 2, a: 0, b: 1 },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: 2,
+        terminator: IrTerm::RetVal { reg: 2 },
+    }];
+    let types = [IrType::I64; 3];
+    let ir = make_ir(&blocks, &insns, &types, 3, 1);
+    let prog = Program::prepare(&ir, &[None]).expect("valid constant fold");
+
+    assert!(matches!(prog.code[0], BcOp::AddImm { dst: 2, src: 0, imm: 7, .. }));
+}
+
+#[test]
 fn unsigned_division_does_not_use_signed_div_pow2() {
     let insns = [
         IrInsn::ConstI64 { dst: 1, val: 2 },
