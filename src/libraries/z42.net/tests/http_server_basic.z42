@@ -1,4 +1,3 @@
-// requires-caps: socket-listen
 // add-z42-net-http-server (2026-05-25): HttpClient ↔ HttpServer in-process round trip.
 namespace Z42NetHttpServerBasicTests;
 
@@ -7,6 +6,7 @@ using Std.Net.Http;
 using Std.Harness;
 
 [Test]
+[Skip(feature: "socket-listen", reason: "需要绑定或连接本机套接字")]
 void test_server_handles_get_with_text_response() {
     var server = new HttpServer();
     server.Bind("127.0.0.1", 0);
@@ -33,6 +33,7 @@ void test_server_handles_get_with_text_response() {
 }
 
 [Test]
+[Skip(feature: "socket-listen", reason: "需要绑定或连接本机套接字")]
 void test_server_send_status_404() {
     var server = new HttpServer();
     server.Bind("127.0.0.1", 0);
@@ -56,6 +57,7 @@ void test_server_send_status_404() {
 }
 
 [Test]
+[Skip(feature: "socket-listen", reason: "需要绑定或连接本机套接字")]
 void test_server_sends_json() {
     var server = new HttpServer();
     server.Bind("127.0.0.1", 0);
@@ -79,6 +81,7 @@ void test_server_sends_json() {
 }
 
 [Test]
+[Skip(feature: "socket-listen", reason: "需要绑定或连接本机套接字")]
 void test_server_local_port_recorded_after_bind() {
     var server = new HttpServer();
     server.Bind("127.0.0.1", 0);
@@ -100,6 +103,7 @@ void test_local_port_before_bind_throws() {
 }
 
 [Test]
+[Skip(feature: "socket-listen", reason: "需要绑定或连接本机套接字")]
 void test_server_error_response_counts_utf8_bytes() {
     var server = new HttpServer();
     server.Bind("127.0.0.1", 0);

@@ -1,4 +1,3 @@
-// requires-caps: threads
 // add-z42-threading-timer (2026-05-30): Std.Threading.Timer
 // — periodic + one-shot background callback over Thread + Sleep.
 namespace Z42ThreadingTimerTests;
@@ -8,6 +7,7 @@ using Std.Time;
 using Std.Harness;
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程运行定时器回调")]
 void test_periodic_fires_multiple_times() {
     int[] fires = new int[1];
     fires[0] = 0;
@@ -31,6 +31,7 @@ void test_periodic_fires_multiple_times() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程运行定时器回调")]
 void test_start_once_fires_exactly_once() {
     int[] fires = new int[1];
     fires[0] = 0;
@@ -47,6 +48,7 @@ void test_start_once_fires_exactly_once() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程运行定时器回调")]
 void test_start_once_cancelled_before_fire() {
     int[] fires = new int[1];
     fires[0] = 0;
@@ -60,6 +62,7 @@ void test_start_once_cancelled_before_fire() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程运行定时器回调")]
 void test_stop_responsive_for_large_interval() {
     Timer t = Timer.StartPeriodic(10000, () => {
         // never expected to fire within the test window
@@ -78,6 +81,7 @@ void test_stop_responsive_for_large_interval() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程运行定时器回调")]
 void test_stop_idempotent() {
     Timer t = Timer.StartPeriodic(50, () => { });
     Thread.Sleep(80);
@@ -89,6 +93,7 @@ void test_stop_idempotent() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程运行定时器回调")]
 void test_callback_exception_does_not_kill_timer() {
     int[] fires = new int[1];
     var resumed = new Channel<int>(1);
@@ -115,6 +120,7 @@ void test_callback_exception_does_not_kill_timer() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程运行定时器回调")]
 void test_stop_and_join_waits_for_in_flight_callback() {
     bool[] started = new bool[1];
     bool[] done = new bool[1];
@@ -143,6 +149,7 @@ void test_stop_and_join_waits_for_in_flight_callback() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程运行定时器回调")]
 void test_is_running_reflects_state() {
     Timer t = Timer.StartPeriodic(100, () => { });
     Assert.True(t.IsRunning());
@@ -173,6 +180,7 @@ void test_negative_delay_once_throws() {
 }
 
 [Test]
+[Skip(feature: "threads", reason: "需要后台线程运行定时器回调")]
 void test_callback_self_join_throws_and_external_join_completes() {
     Timer[] timer = new Timer[1];
     bool[] caught = new bool[1];
