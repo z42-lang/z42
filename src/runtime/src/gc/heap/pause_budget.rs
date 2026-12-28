@@ -182,8 +182,10 @@ impl PauseBudget {
         // The survivors are already on the next minor's bill; only the headroom may be allocated.
         let headroom = budget_entries.saturating_sub(s.survivors);
         let mut want = headroom.saturating_mul(bpe);
+        let low_survival = s.survivors.saturating_mul(20) <= s.scanned
+            || s.used_after.saturating_mul(20) <= grown;
         if s.mutators <= 1
-            && s.survivors.saturating_mul(20) <= s.scanned
+            && low_survival
             && bpe <= LOW_SURVIVAL_MAX_BPE
             && s.used_after <= LOW_SURVIVAL_MAX_LIVE_BYTES
         {

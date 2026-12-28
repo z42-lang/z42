@@ -160,4 +160,20 @@ fn multi_mutator_low_survival_scales_past_cap() {
     );
 }
 
-
+#[test]
+fn low_byte_survival_with_small_live_setup_graph_stays_compact() {
+    let b = PauseBudget::new(10_000);
+    // Mimics json.stringify / list_append: 250 small live setup objects (~75 KiB) in the
+    // young list alongside 2,000 short-lived ~2 KiB buffers (4 MiB grown, 1.8% byte survival
+    // but 11% entry survival). Must stay capped at 4 MiB rather than jumping to 16 MiB.
+    let s = MinorSample {
+        pause_us: 400,
+        scanned: 2_250,
+        survivors: 250,
+        used_before: 4 * MIB + 75 * 1024,
+        used_after: 75 * 1024,
+        mutators: 1,
+    };
+    let next = b.observe(s, 4 * MIB, Bounds::BYTES).expect("adaptive");
+    assert_eq!(next, 4 * MIB, "low byte-survival churn should stay capped at 4 MiB, got {next}");
+}
