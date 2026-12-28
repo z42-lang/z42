@@ -374,7 +374,8 @@ pub(in crate::exec) unsafe fn exec_vcall_site(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(debug_assertions), inline(always))]
+#[cfg_attr(all(not(debug_assertions), not(target_arch = "wasm32")), inline(always))]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) unsafe fn exec_instr<const DEBUG: bool>(
     engine: &BaselineEngine,
     thread: ThreadHandle,
