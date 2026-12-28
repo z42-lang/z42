@@ -200,3 +200,45 @@ void test_callback_self_join_throws_and_external_join_completes() {
     Assert.True(caught[0]);
     Assert.False(timer[0].IsRunning());
 }
+
+[Test]
+[Skip(feature: "threads", reason: "需要后台线程运行定时器回调")]
+void test_timespan_overloads_across_sync_primitives() {
+    // CancellationSource(TimeSpan) & CancelAfter(TimeSpan)
+    using var cts1 = new CancellationSource(TimeSpan.FromMilliseconds(0));
+    Assert.True(cts1.IsCanceled);
+    using var cts2 = new CancellationSource();
+    cts2.CancelAfter(TimeSpan.FromMilliseconds(0));
+    Assert.True(cts2.IsCanceled);
+
+    // Selector.After(TimeSpan) & SelectTimer.Reset(TimeSpan)
+    var sel = new Selector();
+    SelectTimer timerArm = sel.After(TimeSpan.FromMilliseconds(5));
+    Assert.Equal(timerArm.CaseId, sel.Wait());
+    timerArm.Reset(TimeSpan.FromMilliseconds(5));
+    Assert.Equal(timerArm.CaseId, sel.Wait());
+
+    // Barrier.SignalAndWait(TimeSpan)
+    using var barrier = new Barrier(2);
+    Assert.False(barrier.SignalAndWait(TimeSpan.FromMilliseconds(5)));
+
+    // CountdownEvent.Wait(TimeSpan)
+    var cde = new CountdownEvent(1);
+    Assert.False(cde.Wait(TimeSpan.FromMilliseconds(5)));
+    cde.Signal();
+    Assert.True(cde.Wait(TimeSpan.FromMilliseconds(50)));
+
+    // Timer.StartOnce(TimeSpan) & Timer.StartPeriodic(TimeSpan)
+    var onceDone = new TaskPromise();
+    using (var t1 = Timer.StartOnce(TimeSpan.FromMilliseconds(5), () => { onceDone.TrySetResult(); })) {
+        onceDone.Task.Wait(TimeSpan.FromSeconds(2.0));
+    }
+    var periodicHits = new AtomicInt(0);
+    var periodicDone = new TaskPromise();
+    using (var t2 = Timer.StartPeriodic(TimeSpan.FromMilliseconds(5), () => {
+        if (periodicHits.Increment() >= 2) { periodicDone.TrySetResult(); }
+    })) {
+        periodicDone.Task.Wait(TimeSpan.FromSeconds(2.0));
+    }
+    Assert.True(periodicHits.Load() >= 2);
+}

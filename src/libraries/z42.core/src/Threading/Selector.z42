@@ -1,6 +1,7 @@
 namespace Std.Threading;
 
 using Std.Collections;
+using Std.Time;
 
 // 每个选择器按会合通道共享一份计数。哈希仅用于选桶，通道身份由监视器引用判定。
 internal sealed class SelectRendezvous {
@@ -224,6 +225,12 @@ public sealed class SelectTimer {
         this._deadlineNs = millis == 0 ? now : now + millis * 1000000L;
     }
 
+    /// 将本定时器分支的截止时间重置为相对当前时刻 `duration` 后（`TimeSpan` 重载）。
+    /// @throws ArgumentOutOfRangeException `duration` 为负数时。
+    public void Reset(TimeSpan duration) {
+        this.Reset(Task._toNonNegativeMs(duration, "duration"));
+    }
+
     /// 停止并禁用本超时分支，直到再次调用 `Reset(millis)`。
     public void Stop() {
         this._deadlineNs = 0L;
@@ -403,6 +410,12 @@ public sealed class Selector {
         if (this._timers == null) { this._timers = new List<SelectTimer>(); }
         this._timers.Add(arm);
         return arm;
+    }
+
+    /// 注册一个 `TimeSpan` 超时分支并返回其句柄（可调 `Reset` / `Stop` 复用）。
+    /// @throws ArgumentOutOfRangeException `duration` 为负数时。
+    public SelectTimer After(TimeSpan duration) {
+        return this.After(Task._toNonNegativeMs(duration, "duration"));
     }
 
     /// 注册一个监听无返回值 `Task` 进入终态的分支句柄（命中后自动禁用，可调 `Reset` 复用）。

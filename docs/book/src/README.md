@@ -26,7 +26,7 @@
 
 | 部分 | 可以查什么 |
 |---|---|
-| [语言](https://z42-lang.github.io/z42/reference/language/index.html) | 查泛型约束、具名联合、模式匹配、异步函数等语法与类型规则 |
+| [语言](https://z42-lang.github.io/z42/reference/language/index.html) | 查泛型约束、具名联合、模式匹配、异步与结构化并发等语法与类型规则 |
 | [标准库](https://z42-lang.github.io/z42/reference/stdlib/index.html) | 查类型有哪些公开成员、方法接收什么参数、调用有哪些限制 |
 | [工具链](https://z42-lang.github.io/z42/reference/toolchain/index.html) | 查命令选项、`z42.toml` 与工作区清单字段，以及运行时设置 |
 | [嵌入](https://z42-lang.github.io/z42/reference/embedding/index.html) | 查宿主 C ABI、句柄生命周期、Rust VM 扩展状态和原生互操作规则 |

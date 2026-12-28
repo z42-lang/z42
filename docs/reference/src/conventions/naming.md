@@ -534,10 +534,9 @@ switch (p) { case (_, 0): … }
 > 元组解构写作 `(a, b) = e`，**前面不加 `var`**；细节见
 > [元组与元组模式](../language/tuples.md)。
 
-## 22. Async 后缀：当前不约束
+## 22. Async 后缀：不需要
 
-C# 公约是 `async Task<T> LoadAsync()`（`Async` 后缀）。z42 的[异步函数](../language/async.md)
-沿用普通方法的命名方式，例如 `async string Load()`。
+C# 公约是 `async Task<T> LoadAsync()`（`Async` 后缀）。z42 采用[无染色异步与结构化并发](../language/async.md)，普通函数与方法即可直接挂起，不需要 `async` 修饰符，也不加 `Async` 后缀——直接写作 `string Load()`。
 
 ---
 

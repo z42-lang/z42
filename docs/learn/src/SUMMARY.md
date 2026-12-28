@@ -50,7 +50,7 @@
 - [泛型约束与接口](types/generic-constraints.md)
 - [反射入门](types/attributes-reflection.md)
     - [自定义特性](types/attributes.md)
-- [异步函数](advanced/async.md)
+- [并发与挂起](advanced/async.md)
 
 ---
 

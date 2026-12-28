@@ -49,7 +49,7 @@ z42 的语法规则：每页讲完一个主题，可跳读。
 - [函数与方法](functions.md)
 - [重载决议](overload-resolution.md)
 - [方法调用与分派](dispatch.md)
-- [异步函数与调用](async.md)
+- [异步与结构化并发](async.md)
 - [参数修饰符（`ref` / `params`）](parameter-modifiers.md)
 - [命名实参](named-arguments.md)
 - [委托与事件](delegates-events.md)

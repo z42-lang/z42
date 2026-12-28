@@ -10,6 +10,5 @@
 | 实例方法 | `virtual`、`abstract`、`override` | 引入可重写成员、声明抽象契约或实现继承的契约，见[继承](inheritance.md) |
 | 运算符 | `public static` 或 `public` | 直接声明 `+=` 和 `-=` 仅用类的公开实例成员，见[运算符重载](operator-overloading.md) |
 | 形参 | `ref`、`params` | `ref` 需调用处对应标注，`params` 只能是末尾数组参数，不能同时写 `ref` 或默认值 |
-| 函数和方法 | `async` | 返回值与调用方式见[异步函数](async.md) |
 
 类的普通字段、方法和构造器默认 `private`。访问权限和是否共享存储是两个维度，例如 `private static` 表示类内共享，`public readonly` 表示外部可读但不能任意写入。

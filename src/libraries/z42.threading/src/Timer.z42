@@ -4,7 +4,8 @@
 //!
 //! - **定时器**：`PeriodicTimer`（无漂移异步节拍器）与 `Timer`（`StartOnce` / `StartPeriodic`、`Stop` / `Dispose`）。
 //! - **状态机**：`StateMachine<TState, TEvent>`（带守卫条件与进出钩子的有限状态机）。
-//! - **一次性初始化**：`Once`（并发安全且只成功执行一次，异常时允许后续重试）。
+//! - **一次性与惰性初始化**：`Once`（同步一次性初始化）与 `AsyncLazy<T>`（并发去重异步惰性缓存）。
+//! - **最新值广播**：`Watch<T>` / `WatchReceiver<T>`（单写多读状态广播通道，自动跳过中间旧值）。
 //! - **协作同步门控**：`CountdownEvent`（无锁原子倒计数门闩）与 `Barrier`（多阶段会合屏障）。
 //! - **数据并行辅助**：`Parallel.For`、`Parallel.ForEach`、`Parallel.Map`（结构化工作池拉取）与 `Parallel.ForThreads`（OS 线程）。
 //!
@@ -13,6 +14,8 @@
 //! 本包随工具链分发、自动可用，工程清单里不需要声明依赖（声明了会报 W0610）。
 
 namespace Std.Threading;
+
+using Std.Time;
 
 /// 一次性或周期性后台回调定时器，基于运行时任务调度器与单调定时器实现。
 ///
@@ -50,12 +53,26 @@ public sealed class Timer : IDisposable {
         return new Timer(callback, intervalMs, true);
     }
 
+    /// 按 `interval` 周期触发回调（`TimeSpan` 重载）；回调完成后才开始下一轮等待。
+    /// @throws ArgumentException `interval` 非正时。
+    /// @throws ArgumentNullException `callback` 为 null 时。
+    public static Timer StartPeriodic(TimeSpan interval, Action callback) {
+        return Timer.StartPeriodic(interval.TotalMilliseconds(), callback);
+    }
+
     /// `delayMs` 之后触发一次；0 表示尽快调度。
     /// @throws ArgumentException `delayMs < 0` 时。
     /// @throws ArgumentNullException `callback` 为 null 时。
     public static Timer StartOnce(long delayMs, Action callback) {
         if (delayMs < 0) { throw new ArgumentException("Timer.StartOnce: delayMs must be >= 0"); }
         return new Timer(callback, delayMs, false);
+    }
+
+    /// 在 `delay` 之后触发一次（`TimeSpan` 重载）；0 表示尽快调度。
+    /// @throws ArgumentException `delay` 为负数时。
+    /// @throws ArgumentNullException `callback` 为 null 时。
+    public static Timer StartOnce(TimeSpan delay, Action callback) {
+        return Timer.StartOnce(delay.TotalMilliseconds(), callback);
     }
 
     /// 幂等停止并立即返回；正在执行的回调会继续运行直至结束。

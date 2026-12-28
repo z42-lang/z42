@@ -48,7 +48,7 @@ stdlib 上的特化。
 
 - **`z42.io` 不在最底层**：`StreamReader`/`StreamWriter` 收 `Std.Encoding.Encoding` 并复用 `z42.collections` 的 `ArrayPool`、`StringWriter`
   用 `Std.Text.StringBuilder`，所以 io 压在 collections / encoding / text 之上。
-- **核心并发原语随 `z42.core` 预加载**：`Task` / `TaskScope` / `Cancellation` / `Channel<T>` / `Mutex<T>` / `RwLock<T>` / `Semaphore` / `Atomic*` / `Selector` / `Thread` 物理在 `z42.core/src/Threading/`（命名空间 `Std.Threading`），供 `z42.core`（`File` / `Console`）、`z42.io`、`z42.net` 直接复用；`z42.threading` 仅依赖 `z42.core`，提供 `Timer` / `PeriodicTimer` / `StateMachine` / `Once` / `CountdownEvent` / `Barrier` / `Parallel`。
+- **核心并发原语随 `z42.core` 预加载**：`Task` / `TaskScope` / `Cancellation` / `Channel<T>` / `Mutex<T>` / `RwLock<T>` / `Semaphore` / `Atomic*` / `Selector` / `Thread` 物理在 `z42.core/src/Threading/`（命名空间 `Std.Threading`），供 `z42.core`（`File` / `Console`）、`z42.io`、`z42.net` 直接复用；`z42.threading` 仅依赖 `z42.core`，提供 `Timer` / `PeriodicTimer` / `AsyncLazy` / `Watch` / `StateMachine` / `Once` / `CountdownEvent` / `Barrier` / `Parallel`。
 - **`z42.numerics` 依赖 `z42.random`**。`BigInt.IsProbablyPrime` 需要伪随机数。
   若 `z42.random` 直接依赖 `z42.crypto`，会形成 crypto → numerics → random → crypto 的环。
   操作系统熵源由 `z42.core` 的 `Std.Runtime.Entropy` 提供。
