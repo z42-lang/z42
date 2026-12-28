@@ -1,4 +1,3 @@
-// requires-caps: env
 // add-cli-env-fallback + add-cli-mutually-exclusive (2026-05-26)
 // Tests for env-var fallback options and mutually-exclusive option groups.
 namespace Z42CliEnvFallbackMutexTests;
@@ -10,6 +9,7 @@ using Std.Harness;
 // ── env-var fallback ──────────────────────────────────────────────────────
 
 [Test]
+[Skip(feature: "env", reason: "需要修改环境变量以验证命令行选项回退")]
 void test_env_fallback_used_when_no_argv() {
     Environment.SetEnvironmentVariable("Z42_TEST_API_KEY", "secret123");
     var p = new ArgParser("prog", "env fallback test");
@@ -20,6 +20,7 @@ void test_env_fallback_used_when_no_argv() {
 }
 
 [Test]
+[Skip(feature: "env", reason: "需要修改环境变量以验证命令行选项回退")]
 void test_argv_overrides_env_fallback() {
     Environment.SetEnvironmentVariable("Z42_TEST_TOKEN", "env-value");
     var p = new ArgParser("prog", "argv wins test");
@@ -31,6 +32,7 @@ void test_argv_overrides_env_fallback() {
 }
 
 [Test]
+[Skip(feature: "env", reason: "需要修改环境变量以验证命令行选项回退")]
 void test_env_fallback_default_when_env_missing() {
     // Ensure env var is unset.
     Environment.SetEnvironmentVariable("Z42_TEST_MISSING_VAR", null);
@@ -42,6 +44,7 @@ void test_env_fallback_default_when_env_missing() {
 }
 
 [Test]
+[Skip(feature: "env", reason: "需要修改环境变量以验证命令行选项回退")]
 void test_empty_env_var_uses_default() {
     // Empty env var should be treated as unset, falling through to default.
     Environment.SetEnvironmentVariable("Z42_TEST_EMPTY_VAR", "");
