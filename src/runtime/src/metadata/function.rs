@@ -46,7 +46,7 @@ pub type OwnerInitCell = Arc<OnceLock<Option<Arc<TypeDesc>>>>;
 #[derive(Debug)]
 pub struct Function {
     definition: Arc<ir::Function>,
-    pub resolved: OnceLock<ResolvedTokens>,
+    pub resolved: OnceLock<Box<ResolvedTokens>>,
     pub owner_init: OwnerInitCell,
     pub id: FnIdCell,
     pub forward: ForwardCell,

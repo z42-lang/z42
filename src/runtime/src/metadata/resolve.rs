@@ -388,7 +388,7 @@ pub fn resolve_function_tokens(
         svc.settle_type_loads(&pending_type_loads);
 
         // OnceLock idempotent set — Err means already set (race or repeat call).
-        let _ = func.resolved.set(resolved);
+        let _ = func.resolved.set(Box::new(resolved));
     }
 }
 
