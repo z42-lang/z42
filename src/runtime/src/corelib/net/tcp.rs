@@ -128,6 +128,20 @@ fn connect_nonblocking(addr: SocketAddr) -> Result<TcpStream, BuiltinError> {
     }
 }
 
+pub(super) fn connect_status(
+    mut take_error: impl FnMut() -> io::Result<Option<io::Error>>,
+    probe: impl FnOnce() -> io::Result<bool>,
+) -> io::Result<bool> {
+    if let Some(error) = take_error()? {
+        return Err(error);
+    }
+    probe().map_err(|probe_error| {
+        // A connect failure can arrive after the initial SO_ERROR read. A failed
+        // peer query may then describe the probe rather than the connection.
+        take_error().ok().flatten().unwrap_or(probe_error)
+    })
+}
+
 fn is_connect_in_progress(err: &io::Error) -> bool {
     if err.kind() == io::ErrorKind::WouldBlock {
         return true;
@@ -245,14 +259,9 @@ pub(crate) mod typed {
         if s.is_closed() {
             return Err(closed());
         }
-        if let Some(err) = s.stream().take_error().map_err(|e| socket_error(&e, None))? {
-            return Err(socket_error(&err, None));
-        }
-        match crate::pal::io::tcp_is_connected(s.stream()) {
-            Ok(true) => Ok(1),
-            Ok(false) => Ok(0),
-            Err(e) => Err(socket_error(&e, None)),
-        }
+        connect_status(|| s.stream().take_error(), || crate::pal::io::tcp_is_connected(s.stream()))
+            .map(i64::from)
+            .map_err(|e| socket_error(&e, None))
     }
 
     /// `Listen(host, port, reuseAddress) -> listener slot` (port 0 = the OS picks).

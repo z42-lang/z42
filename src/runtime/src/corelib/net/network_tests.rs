@@ -102,6 +102,78 @@ fn pair(ctx: &VmContext) -> (i64, i64, i64) {
 }
 
 #[test]
+fn connect_status_keeps_the_socket_error_that_arrives_during_the_probe() {
+    use std::io::{Error, ErrorKind};
+
+    let mut errors = [None, Some(Error::from(ErrorKind::ConnectionRefused))].into_iter();
+    let error = super::tcp::connect_status(
+        || Ok(errors.next().unwrap()),
+        || Err(ErrorKind::InvalidInput.into()),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::ConnectionRefused);
+}
+
+#[test]
+fn connect_status_does_not_invent_a_refusal_or_consume_another_error_on_success() {
+    use std::io::ErrorKind;
+
+    let error = super::tcp::connect_status(|| Ok(None), || Err(ErrorKind::InvalidInput.into())).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    let mut reads = [Ok(None), Err(ErrorKind::Interrupted.into())].into_iter();
+    let error = super::tcp::connect_status(
+        || reads.next().unwrap(),
+        || Err(ErrorKind::InvalidInput.into()),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    for ready in [true, false] {
+        let mut reads = 0;
+        let result = super::tcp::connect_status(
+            || {
+                reads += 1;
+                Ok(None)
+            },
+            || Ok(ready),
+        );
+        assert_eq!(result.unwrap(), ready);
+        assert_eq!(reads, 1);
+    }
+    let error = super::tcp::connect_status(
+        || Ok(Some(ErrorKind::TimedOut.into())),
+        || panic!("pending error must short-circuit the probe"),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::TimedOut);
+}
+
+#[test]
+fn nonblocking_connect_to_an_outbound_port_reports_connection_refused() {
+    use std::net::{TcpListener, TcpStream};
+
+    let ctx = ctx();
+    let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let owner = TcpStream::connect(server.local_addr().unwrap()).unwrap();
+    let port = i64::from(owner.local_addr().unwrap().port());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let error = match call(&ctx, "__tcp_connect_start", &[s("127.0.0.1"), Value::I64(port)]) {
+        Err(error) => error,
+        Ok(Some(Value::I64(slot))) => loop {
+            match call(&ctx, "__tcp_connect_finish", &[Value::I64(slot)]) {
+                Err(error) => break error,
+                Ok(Some(Value::I64(0))) => {
+                    assert!(Instant::now() < deadline, "connect remained pending");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                other => panic!("unexpected connect result: {other:?}"),
+            }
+        },
+        other => panic!("unexpected connect start: {other:?}"),
+    };
+    assert_eq!(detailed(&error), ("Std.Net.Sockets.SocketException", Some(code::CONNECTION_REFUSED)));
+}
+
+#[test]
 fn connect_refused_is_a_socket_exception_with_the_endpoint() {
     let ctx = ctx();
     let (l, port) = listen(&ctx);
