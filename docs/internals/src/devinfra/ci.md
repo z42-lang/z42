@@ -26,7 +26,7 @@ flowchart TD
   TB --> PKG["package-host / package-{ios,android}"]
   PKG --> T2["test-android / 定时或手动的 test-ios"]
   SDK --> CONS["test-consume"]
-  SDK --> JIT["test-vm-jit ×3 OS"]
+  SDK --> JIT["test-vm-jit ×3 / 全量 ×4"]
   TB --> SL["test-stdlib-{both,jit,interp}"]
   TB --> CHK["compiler-checks"]
   TH --> PUB["publish-nightly<br/>（push to main）"]
@@ -313,7 +313,7 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 | `test-host(<plat>)` | `build-and-test` | `host_checks` | linux-x64 / linux-arm64 / macos-arm64 / windows-x64 |
 | `compile-toolchain(linux-x64)` | `toolchain-bootstrap` | `toolchain_build`（选中 `test_assets` 时一并组装 `current-sdk` 与 `goldens`） | — |
 | `test-consume(linux-x64)` | `consume-current-sdk` | `test_assets` 且工具链组装成功 | — |
-| `test-vm-jit(<plat>)` | `vm-jit-consistency` | `vm ‖ compiler` | linux-x64 / linux-arm64 / windows-x64 |
+| `test-vm-jit(<plat>)` | `vm-jit-consistency` | `vm ‖ compiler` | linux-x64 / linux-arm64 / windows-x64，定时与手动全量另跑 macos-arm64 |
 | `test-stdlib-<mode>(<plat>)` | `stdlib-consistency` | `stdlib` | PR 与 main push 的 Linux x64 分片用 `--mode both` 同跑 interp 和 JIT（单工程不分片）；未启用 `test-host` 时补跨平台 interp；定期与手动运行拆分 interp / JIT 并在四个宿主平台运行 JIT |
 | `compiler-checks(linux-x64)` | `compiler-checks` | `compiler_checks` | — |
 | `package-host(<plat>)` | `host-package` | `host_package` | linux-x64 / linux-arm64 / macos-arm64 / windows-x64 |
@@ -339,9 +339,10 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 
 几条不显然的编排理由：
 
-- **`test-vm-jit` 门控带 `compiler` 且覆盖三平台**：z42c 改了 codegen / 优化 pass 会重构 IR，JIT 的**输入**
+- **`test-vm-jit` 门控带 `compiler` 且覆盖三种调用约定**：z42c 改了 codegen / 优化 pass 会重构 IR，JIT 的**输入**
   就变了；`test-host` 的 interp golden 只覆盖新 `.zbc` 的解释执行，不覆盖它的 JIT lowering。
   矩阵同时覆盖 `linux-x64`（SysV x86_64）、`linux-arm64`（AArch64）和 `windows-x64`（Win64）三种调用约定，复用同一份 `goldens.tar`。
+  定时与手动全量运行还在 macOS arm64 上执行同一份 JIT golden，覆盖 Darwin 的代码生成与执行。
 - **Tier-2 测试复用运行时包**。测试通过 `Z42_RUNTIME_DIR` 读取已构建的运行时。iOS 在 PR 与 main push 上直接读取本机打包目录，
   其它跨 job 的测试通过 `runtime-pack-*` artifact 传递产物。PR 与 main push 跑快速冒烟，schedule / dispatch 跑 3 片全量语料。
 - `platform_package` 在 `platform` 验证、定期 / 手动运行和需要发布的 main push 上选择全部平台包。

@@ -218,6 +218,7 @@ void _flowWriteOutputs(FlowConfig cfg, FlowPlan plan, string path) {
     text = text + "host_package=" + (host ? "true" : "false") + "\n";
     text = text + "example_filter=" + _flowExampleFilter(plan) + "\n";
     text = text + "host_matrix=" + _ciHostMatrix(plan) + "\n";
+    text = text + "vm_jit_matrix=" + _ciVmJitMatrix(plan) + "\n";
     text = text + "stdlib_matrix=" + _ciStdlibMatrix(cfg, plan, selected) + "\n";
     File.AppendAllText(path, text);
 }

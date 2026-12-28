@@ -54,6 +54,16 @@ void _ciHostStdlibChecks(FlowConfig cfg, string root) {
         string[] outputs = _flowOutputs(cfg, plan);
         bool delegated = event_ == "pull_request" || event_ == "push";
         bool nightly = event_ == "schedule" || event_ == "workflow_dispatch";
+        var goldens = JsonValue.Parse(_ciVmJitMatrix(plan)).Get("include");
+        _gateAssert(goldens.Count() == (nightly ? 4 : 3), "VM JIT golden matrix size: " + event_);
+        foreach (var platform in new string[]{ "linux-x64", "linux-arm64", "windows-x64", "macos-arm64" }) {
+            int count = 0;
+            for (int j = 0; j < goldens.Count(); j++) {
+                if (goldens.At(j).Get("platform").AsString() == platform) { count++; }
+            }
+            _gateAssert(count == ((platform == "macos-arm64" && !nightly) ? 0 : 1),
+                "VM JIT golden coverage: " + event_ + " " + platform);
+        }
         int expected = delegated ? 2 : 9;
         var matrix = JsonValue.Parse(_ciStdlibMatrix(cfg, plan, outputs)).Get("include");
         _gateAssert(matrix.Count() == expected, "stdlib matrix size: " + event_);

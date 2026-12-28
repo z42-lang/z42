@@ -51,6 +51,21 @@ string _ciHostMatrix(FlowPlan plan) {
     return JsonValue.Stringify(matrix);
 }
 
+// Keep the three ABI checks on PRs and pushes, including compiler-only PRs.
+// Full scheduled/manual runs also exercise Darwin's arm64 JIT on the desktop matrix.
+string _ciVmJitMatrix(FlowPlan plan) {
+    if (plan.Event == "schedule" || plan.Event == "workflow_dispatch") {
+        return _ciHostMatrix(plan);
+    }
+    var include = JsonValue.OfArray();
+    foreach (var rid in new string[]{ "linux-x64", "linux-arm64", "windows-x64" }) {
+        include.Add(_ciHostLeg(rid));
+    }
+    var matrix = JsonValue.OfObject();
+    matrix.Set("include", include);
+    return JsonValue.Stringify(matrix);
+}
+
 string _ciStdlibMatrix(FlowConfig cfg, FlowPlan plan, string[] outputs) {
     var include = JsonValue.OfArray();
     // PR and main push shards share one Linux toolchain across both modes. Keep independent scheduled/manual legs.
