@@ -1348,6 +1348,24 @@ fn call_index_add_fuses_direct_and_converted_patterns_and_skips_multi_use() {
     assert_eq!(prog_conv.call_fasts[0].convert_to_tag(), type_tag::I32);
     assert!(prog_conv.call_fasts[0].has_add());
     assert_eq!(prog_conv.call_fasts[0].tail_dst, 2);
+    assert_ne!(prog_conv.call_fasts[0].tail_flags & CALL_FAST_WRAP_I32, 0);
+
+    // A rejected add must not discard a valid Call + Convert prefix.
+    for (reg, ty) in [(2, IrType::U64), (4, IrType::Unknown)] {
+        let mut types = types_conv;
+        types[reg] = ty;
+        let ir = IrFunction {
+            call_sites_ptr: sites.as_ptr(),
+            call_sites_len: sites.len(),
+            ..make_ir(&blocks_conv, &insns_conv, &types, 5, 3)
+        };
+        let tails = crate::fusion::plan_tails_slice(&blocks_conv, &insns_conv, &types, true);
+        let prog = Program::prepare(&ir, &tails).expect("valid conversion prefix");
+        assert_eq!(prog.code.len(), 3);
+        assert_eq!(prog.call_fasts[0].convert_to_tag(), type_tag::I32);
+        assert_eq!(prog.call_fasts[0].tail_dst, 4);
+        assert!(!prog.call_fasts[0].has_add());
+    }
 
     // Multi-use `r4` (returned after Add): Call+Convert stays fused, Add stays separate.
     let blocks_multi = [IrBlock {
