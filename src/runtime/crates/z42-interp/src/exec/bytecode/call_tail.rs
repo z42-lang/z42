@@ -1,5 +1,5 @@
 use super::analysis::IrAnalysis;
-use super::prepare_helpers::{is_int_reg, packed_call_operands, reg_is_i32};
+use super::prepare_helpers::{call_operands, is_int_reg, packed_call_operands, reg_is_i32};
 use super::*;
 use z42_rs::engine::ir::IrCallSite;
 
@@ -16,6 +16,51 @@ pub(super) struct CallTail {
 fn elidable(analysis: &IrAnalysis, reg: u32) -> bool {
     let i = reg as usize;
     i < analysis.defs.len() && !analysis.pinned[i] && analysis.defs[i] == 1 && analysis.uses[i] == 1
+}
+
+pub(super) struct ArrayCall {
+    pub(super) element: usize,
+    pub(super) arr: u16,
+    pub(super) idx: u16,
+    pub(super) dst: u16,
+    pub(super) site: u16,
+}
+
+pub(super) fn match_array_call(
+    body: &[IrInsn],
+    sites: &[IrCallSite],
+    analysis: &IrAnalysis,
+) -> Option<ArrayCall> {
+    let IrInsn::ArrayGet { dst: element, arr, idx, erased: 0 } = *body.first()? else {
+        return None;
+    };
+    let IrInsn::Call { dst, site } = *body.get(1)? else {
+        return None;
+    };
+    let max_reg = analysis.defs.len() as u32;
+    let limit = max_reg.min(u32::from(CALL_FAST_INELIGIBLE));
+    if arr >= limit || idx >= limit || dst >= max_reg || !elidable(analysis, element) {
+        return None;
+    }
+    // The array and index replace the element in the packed slot.
+    let site = u16::try_from(site).ok()?;
+    let (recv, arg) = call_operands(sites.get(usize::from(site))?, max_reg)?;
+    if arg != element || recv == element {
+        return None;
+    }
+    // Leave the call available to a consuming tail, even if that fold later declines.
+    match body.get(2) {
+        Some(IrInsn::Convert { src, .. }) if *src == dst => return None,
+        Some(IrInsn::Add { a, b, .. }) if *a == dst || *b == dst => return None,
+        _ => {}
+    }
+    Some(ArrayCall {
+        element: element as usize,
+        arr: arr as u16,
+        idx: idx as u16,
+        dst: dst as u16,
+        site,
+    })
 }
 
 fn match_add(
