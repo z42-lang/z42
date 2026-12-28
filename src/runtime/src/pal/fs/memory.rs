@@ -12,7 +12,9 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::io::{Error, ErrorKind, Result};
 
-use super::{glob_match, Vfs};
+use std::sync::Arc;
+use super::stream::{Contents, MemoryFile};
+use super::{glob_match, OpenMode, Vfs, VfsFile};
 
 /// In-memory file system. Each instance is its own store: two VMs handed two instances
 /// never see each other's files; VMs sharing one `Arc<MemoryFs>` share it.
@@ -23,7 +25,7 @@ pub struct MemoryFs {
 
 #[derive(Debug, Default)]
 struct Store {
-    files: HashMap<String, Vec<u8>>,
+    files: HashMap<String, Contents>,
     // Slash-terminated prefixes. Mount-only stores keep their implicit directory semantics.
     directories: Option<BTreeSet<String>>,
 }
@@ -75,7 +77,7 @@ impl MemoryFs {
     /// Add (or replace) a virtual file. The embedder's way to populate the store before
     /// any VM runs on it.
     pub fn mount(&self, path: &str, bytes: Vec<u8>) {
-        self.store.write().files.insert(file_key(path).into_owned(), bytes);
+        self.store.write().files.insert(file_key(path).into_owned(), Arc::new(RwLock::new(bytes)));
     }
 }
 
@@ -117,12 +119,27 @@ fn not_mounted(path: &str) -> Error {
 }
 
 impl Vfs for MemoryFs {
+    fn open(&self, path: &str, mode: OpenMode) -> Result<Arc<dyn VfsFile>> {
+        let key = file_key(path);
+        let mut store = self.store.write();
+        store.check_file(&key)?;
+        let bytes = if mode == OpenMode::Read {
+            store.files.get(key.as_ref()).cloned().ok_or_else(|| not_mounted(path))?
+        } else {
+            if !store.parent_exists(&key) { return Err(not_mounted(path)); }
+            let data = store.files.entry(key.into_owned()).or_default().clone();
+            if mode == OpenMode::Write { data.write().clear(); }
+            data
+        };
+        Ok(Arc::new(MemoryFile { bytes, mode, position: Default::default() }))
+    }
+
     fn read(&self, path: &str) -> Result<Vec<u8>> {
         self.store
             .read()
             .files
             .get(file_key(path).as_ref())
-            .cloned()
+            .map(|bytes| bytes.read().clone())
             .ok_or_else(|| not_mounted(path))
     }
     fn read_to_string(&self, path: &str) -> Result<String> {
@@ -133,14 +150,14 @@ impl Vfs for MemoryFs {
         let key = file_key(path);
         let mut store = self.store.write();
         store.check_file(&key)?;
-        store.files.insert(key.into_owned(), bytes.to_vec());
+        *store.files.entry(key.into_owned()).or_default().write() = bytes.to_vec();
         Ok(())
     }
     fn append(&self, path: &str, bytes: &[u8]) -> Result<()> {
         let key = file_key(path);
         let mut store = self.store.write();
         store.check_file(&key)?;
-        store.files.entry(key.into_owned()).or_default().extend_from_slice(bytes);
+        store.files.entry(key.into_owned()).or_default().write().extend_from_slice(bytes);
         Ok(())
     }
     fn exists(&self, path: &str) -> bool {
@@ -181,7 +198,7 @@ impl Vfs for MemoryFs {
         let key = file_key(dst);
         let mut store = self.store.write();
         store.check_file(&key)?;
-        store.files.insert(key.into_owned(), data);
+        *store.files.entry(key.into_owned()).or_default().write() = data;
         Ok(())
     }
     fn rename(&self, src: &str, dst: &str) -> Result<()> {
@@ -216,7 +233,7 @@ impl Vfs for MemoryFs {
             .read()
             .files
             .get(file_key(path).as_ref())
-            .map(|bytes| bytes.len() as u64)
+            .map(|bytes| bytes.read().len() as u64)
             .ok_or_else(|| not_mounted(path))
     }
     fn read_dir(&self, dir: &str) -> Result<Vec<String>> {
@@ -243,7 +260,7 @@ impl Vfs for MemoryFs {
         if !store.parent_exists(&key) {
             return Err(not_mounted(path));
         }
-        store.files.insert(key.into_owned(), bytes.to_vec());
+        store.files.insert(key.into_owned(), Arc::new(RwLock::new(bytes.to_vec())));
         Ok(())
     }
 }
