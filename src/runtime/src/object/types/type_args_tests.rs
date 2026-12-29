@@ -159,11 +159,14 @@ fn forward_plan_classifies_identity_method_direct_class_and_general_shapes() {
     let reordered_mta = TypeArgs::intern_strs(&["$mta:1", "$mta:0"]);
     assert_eq!(reordered_mta.forward_shape(), MtaForwardShape::General);
 
-    let direct_cta = TypeArgs::intern_strs(&["$cta:1@Demo.Pair<K,V>", "$cta:2@Demo.Pair"]);
+    let direct_cta = TypeArgs::intern_strs(&["$cta:1@Demo.Pair", "$cta:2@Demo.Pair"]);
     assert_eq!(
         direct_cta.forward_shape(),
         MtaForwardShape::DirectClass { start: 1, len: 2 }
     );
+
+    let trailing_delim = TypeArgs::intern_strs(&["$cta:1@Demo.Pair<K,V>"]);
+    assert_eq!(trailing_delim.forward_shape(), MtaForwardShape::General);
 
     let mixed = TypeArgs::intern_strs(&["$cta:0@Demo.Box", "Std.Collections.List<$mta:0>"]);
     assert_eq!(mixed.forward_shape(), MtaForwardShape::General);
