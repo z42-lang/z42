@@ -101,7 +101,22 @@ public sealed partial class OverloadBinder {
             }
             return null;
         }
-        if (na == 1) { return byArity[0]; }   // 单 arity 候选 → 行为保持（deferred 位稍后按形参类型回填）
+        if (na == 1) {
+            if (!anyDeferred && hasOverloads) {
+                Z42Type[] singleArgs = new Z42Type[argCount];
+                int sk = 0;
+                while (sk < argCount) {
+                    Z42Type sat = RefArgCheck.ArgumentType(args[sk]);
+                    singleArgs[sk] = sat != null ? sat : args[sk].Type();
+                    sk = sk + 1;
+                }
+                if (OverloadResolver.Resolve(byArity, 1, singleArgs, argCount, symbols) is OverloadResult.NoMatch) {
+                    MethodSymbol viaParams = this._resolveParamsOverload(all, args, argCount, sp, symbols);
+                    if (viaParams != null) { return viaParams; }
+                }
+            }
+            return byArity[0];
+        }   // 单 arity 候选 → 行为保持（deferred 位稍后按形参类型回填）
         // 同 arity ≥2 → 先按已绑定的非延迟实参筛掉形参类型不兼容的候选（如 `T[]` vs `IEnumerable<T>` 带 lambda）。
         if (anyDeferred) {
             if (OverloadBinder._filterNonDeferredArgs(byArity, na, args, argCount, symbols) == 1) { return byArity[0]; }
@@ -111,7 +126,11 @@ public sealed partial class OverloadBinder {
         }
         Z42Type[] argTypes = new Z42Type[argCount];
         int k = 0;
-        while (k < argCount) { argTypes[k] = args[k].Type(); k = k + 1; }
+        while (k < argCount) {
+            Z42Type at = RefArgCheck.ArgumentType(args[k]);
+            argTypes[k] = at != null ? at : args[k].Type();
+            k = k + 1;
+        }
         OverloadResult res = OverloadResolver.Resolve(byArity, na, argTypes, argCount, symbols);
         if (res is OverloadResult.Resolved(selected)) { return selected; }
         if (res is OverloadResult.Ambiguous) {

@@ -40,7 +40,7 @@ JIT 与解释器的挂起捕获支持无染色直接调用点（`Suspension::Dir
 运行时已具备跨线程共享堆与协作式停顿地基，异步机制直接建于其上：
 
 - **`VmCore` / `VmContext` 分离**：`Arc<VmCore>` 持有共享 `Heap`、身份表与静态字段；每条 OS 线程独占固定地址的 `VmContext`（`FrameStack`、帧局部 arena、TLAB 与 safepoint 计数器）。`Heap`、`VmCore`、`Value` 与对象句柄均满足 `Send + Sync`。
-- **真线程与托管同步原语**：`Std.Threading.Thread` 映射 OS 线程；`Mutex<T>`、`RwLock<T>`、`Channel<T>`、`Timer` 全部用 `.z42` 实现，托管值存放在普通对象字段上由 GC 追踪，原生层仅提供不含 `Value` 的 `Monitor`（见[同步原语](sync-primitives.md)）。
+- **真线程与托管同步原语**：`Std.Threading.Thread` 映射 OS 线程；`Mutex<T>`、`RwLock<T>`、`Channel<T>`、`PeriodicTimer` 全部用 `.z42` 实现，托管值存放在普通对象字段上由 GC 追踪，原生层仅提供不含 `Value` 的 `Monitor`（见[同步原语](sync-primitives.md)）。
 - **两段式阻塞 Builtin ABI**：`src/runtime/src/exec/call/builtin_abi/` 的 `Blocking::new(..).then(..)` 已将网络与同步 builtin 拆为「未 park 取句柄 → `Send + 'static` 无 GC 等待 → 恢复后物化托管结果」，可直接对接异步挂起与阻塞卸载池。
 - **Safepoint 停顿协议**：Interp 与 JIT 在函数入口、循环回边与调用返回处均已插桩节流计数器（见 [GC 子系统](gc.md)）。
 
@@ -129,7 +129,6 @@ sequenceDiagram
 | `WhenAny(..., bool cancelOthers = false)` | 返回首个进入终态的胜出 `Task` / `Task<T>` 句柄（不自动重抛子任务异常）；`cancelOthers = true` 时自动取消其余分支 |
 | `WhenEach` | 按完成序号流式产出已进入终态的 `Task` / `Task<T>` 句柄，单个任务失败不中断循环 |
 | `Wait(timeout)` / `Result(timeout)` / `WaitAsync(timeout)` | 限时等待目标任务（均支持 `long` 毫秒与 `TimeSpan`）；超时仅令等待方抛 `TimeoutException`，不取消原任务。`Wait` / `Result` 重载直接挂接等待槽与定时器，零包装任务开销 |
-| `Map<TIn, TOut>(items, maxConcurrency, fn)` | 仅派生 `min(n, maxConcurrency)` 个工作任务通过 `AtomicInt` 游标原子拉取并保持结果顺序，避免大输入时 `O(N)` 任务分配 |
 
 - **空数组边界**：`WhenAll([])` / `WhenAllSettled([])` / `WhenEach([])` 立即同步返回空结果；`WhenAny([])` 立即抛 `ArgumentException`，避免永久挂起。
 - `Task.Wait()`、`Result()`、`ResultOr()` 及 `Exception` 属性读取按各自契约标记异常已接管（Observed）。等待终态本身不重抛子任务异常。

@@ -232,11 +232,11 @@ void test_atomics_interlocked_and_thread_metadata() {
     Assert.Equal(true, ab.Exchange(false));
     Assert.Equal(false, ab.Load());
 
-    Assert.Equal(11L, Interlocked.Increment(al));
-    Assert.Equal(10L, Interlocked.Decrement(al));
-    Assert.Equal(15L, Interlocked.Add(al, 5L));
-    Assert.Equal(15L, Interlocked.CompareExchange(al, 99L, 15L));
-    Assert.Equal(99L, Interlocked.Read(al));
+    Assert.Equal(11L, al.Increment());
+    Assert.Equal(10L, al.Decrement());
+    Assert.Equal(15L, al.Add(5L));
+    Assert.Equal(15L, al.CompareExchange(15L, 99L));
+    Assert.Equal(99L, al.Load());
 
     var workerTid = new AtomicLong(0L);
     Thread t1 = Thread.Start(() => {
@@ -250,7 +250,7 @@ void test_atomics_interlocked_and_thread_metadata() {
     Thread t2 = Thread.Start(() => {
         int k = 0;
         while (k < 200) {
-            Interlocked.Increment(ai);
+            ai.Increment();
             k = k + 1;
         }
     });

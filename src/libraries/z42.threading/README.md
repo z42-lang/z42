@@ -4,31 +4,31 @@
 
 在 `z42.core` 核心并发原语（`Task` / `TaskScope` / `Cancellation` / `Channel<T>` / `Mutex<T>` / `RwLock<T>` / `Semaphore` / `Atomic*` / `Selector` / `Thread`）之上，提供 `Std.Threading` 命名空间的高阶并发封装：
 
-- `Timer`：实现 `IDisposable`，基于运行时任务调度器与单调定时器的一次性 / 周期性后台回调定时器（固定延时、不重叠，支持 `Stop` / `StopAndJoin` / `Dispose` 立即唤醒停止）。
-- `PeriodicTimer`：实现 `IDisposable` 的无回调单消费者无漂移异步周期节拍器（`WaitForNextTick()`），支持 `int` 毫秒与 `TimeSpan` 构造，超时积压自动合并节拍，`Dispose()` 立即唤醒挂起等待并返回 `false`。
-- `AsyncLazy<T>`：并发安全且支持协作挂起的惰性初始化器（`Value` / `IsValueCreated`），支持重试失败工厂与零争用快路径。
+- `PeriodicTimer`：实现 `IDisposable` 的无回调单消费者无漂移异步周期节拍器（`WaitForNextTick()`），支持 `long` 毫秒与 `TimeSpan` 构造，超时积压自动合并节拍，`Dispose()` 立即唤醒挂起等待并返回 `false`。
+- `Broadcast<T>`：1-to-N 有界事件流广播通道（`Send` / `Subscribe` / `Close`），支持多订阅者按序 `foreach` / `Recv` 异步消费、慢消费者滞后计数（`TakeLagged()`）而不阻塞发送方。
 - `Watch<T>`：单值最新版本广播通道（`Send` / `Value` / `Changed` / `Close`），支持多订阅者协作挂起等待新版本通知。
+- `AsyncLazy<T>`：并发安全且支持协作挂起的惰性初始化器（`GetValue` / `IsValueCreated`），支持重试失败工厂与零争用快路径。
 - `StateMachine<TState, TEvent>`：轻量声明式有限状态机（`On` / `OnGuard` / `OnEnter` / `OnExit` / `OnAnyTransition` / `CanFire` / `TryFire` / `Fire` / `Reset`）。
 - `Once`：并发安全的一次性初始化原语（`Do(Action)` / `IsCompleted`）。
-- `CountdownEvent`：基于 `AtomicInt` + `AtomicReference<TaskPromise>` 的无锁倒计数同步事件（`InitialCount` / `CurrentCount` / `IsSet` / `TryAddCount` / `Add` / `Signal` / `Reset` / `Wait`）。
+- `CountdownEvent`：基于 `AtomicLong` + `AtomicReference<TaskPromise>` 的无锁倒计数同步事件（`InitialCount` / `CurrentCount` / `IsSet` / `TryAddCount` / `Add` / `Signal` / `Reset` / `Wait`）。
 - `Barrier`：实现 `IDisposable` 的分阶段全员会合屏障（支持 `Action` 或 `Action<Barrier>` 阶段回调、`ParticipantsRemaining`、超时/取消安全回退与 `Dispose` 唤醒）。
 - `Parallel`：`For` 与 `ForEach<T>`（数组/`List<T>` 索引快路径 + 流式 `IEnumerable<T>` 有界工作池拉取）、保序并发映射 `Map<T, TResult>` 与 OS 线程并行循环 `ForThreads`。
 
-定时器的失败日志由 `z42.core` 写入 stderr，并遵循 `Std.Diagnostics.Log` 设置的进程级阈值。核心并发原语与调度机制见
+核心并发原语与调度机制见
 [docs/internals/src/runtime/sync-primitives.md](../../../docs/internals/src/runtime/sync-primitives.md) 与 [docs/internals/src/runtime/concurrency.md](../../../docs/internals/src/runtime/concurrency.md)。
 
 ## 功能索引
 
-公开 API 完整签名见 [reference 包页](https://z42-lang.github.io/z42/reference/stdlib/threading.html)（由源码 `///` 生成）；核心入口为 `Std.Threading.{Timer,PeriodicTimer,AsyncLazy,Watch,StateMachine,Once,CountdownEvent,Barrier,Parallel}`。
+公开 API 完整签名见 [reference 包页](https://z42-lang.github.io/z42/reference/stdlib/threading.html)（由源码 `///` 生成）；核心入口为 `Std.Threading.{PeriodicTimer,Broadcast,Watch,AsyncLazy,StateMachine,Once,CountdownEvent,Barrier,Parallel}`。
 
 ## 核心文件
 
 | 文件 | 类型 | 说明 |
 |------|------|------|
-| `Timer.z42` | `Std.Threading.Timer` | 基于 `Task.Detach` + `Task.Sleep` 的一次性与周期性后台定时器；实现 `IDisposable` 与 `StopAndJoin` |
 | `PeriodicTimer.z42` | `Std.Threading.PeriodicTimer` | 单消费者无回调异步周期节拍器；基于单调时钟消除漂移并合并积压节拍 |
-| `AsyncLazy.z42` | `Std.Threading.AsyncLazy<T>` | 支持协作挂起的并发安全惰性初始化器；单次计算、结果缓存、异常可重试 |
+| `Broadcast.z42` | `Std.Threading.Broadcast<T>` | 1-to-N 有界事件流广播通道；支持多订阅者 `foreach`/`Recv`、滞后检测与关闭通知 |
 | `Watch.z42` | `Std.Threading.Watch<T>` | 单值最新版本广播通道；支持多订阅者版本号跟踪、挂起等待与关闭通知 |
+| `AsyncLazy.z42` | `Std.Threading.AsyncLazy<T>` | 支持协作挂起的并发安全惰性初始化器；单次计算、结果缓存、异常可重试 |
 | `StateMachine.z42` | `Std.Threading.StateMachine<TState, TEvent>` | 声明式有限状态机：支持转移规则、守卫条件、状态进出钩子与全局转移监听 |
 | `Once.z42` | `Std.Threading.Once` | 并发安全的一次性初始化原语；完成后零争用直过，异常时不标记完成 |
 | `CountdownEvent.z42` | `Std.Threading.CountdownEvent` | 无锁 CAS 倒计数同步事件；支持 `TryAddCount`、`Reset`、超时等待与任务取消 |

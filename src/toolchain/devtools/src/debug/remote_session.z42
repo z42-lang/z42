@@ -10,7 +10,7 @@ internal sealed class RemoteSession {
     private TcpListener _listener;
     private RemoteWire _wire;
     private Thread _reader;
-    private Timer _heartbeat;
+    private PeriodicTimer _heartbeat;
     private bool _done;
     private bool _initialized;
     private string _root;
@@ -207,12 +207,16 @@ internal sealed class RemoteSession {
             }
         }
         peer.Send("READY");
-        this._heartbeat = Timer.StartPeriodic(1000, () => {
-            this.WithGate(() => {
-                if (!this._done) {
-                    try { peer.Send("PING"); } catch (Exception e) { this.Close(); }
-                }
-            });
+        var hb = new PeriodicTimer(1000);
+        this._heartbeat = hb;
+        Task.Detach(() => {
+            while (hb.WaitForNextTick()) {
+                this.WithGate(() => {
+                    if (!this._done) {
+                        try { peer.Send("PING"); } catch (Exception e) { this.Close(); }
+                    }
+                });
+            }
         });
     }
 
@@ -241,7 +245,7 @@ internal sealed class RemoteSession {
     private void Close() {
         if (this._done) { return; }
         this._done = true;
-        if (this._heartbeat != null) { this._heartbeat.Stop(); }
+        if (this._heartbeat != null) { this._heartbeat.Dispose(); }
         if (this._listener != null) { this._listener.Stop(); }
         if (this._wire != null) {
             try { this._wire.Send("DISCONNECT"); } catch (Exception e) {}
