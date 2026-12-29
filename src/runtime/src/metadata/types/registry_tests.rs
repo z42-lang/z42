@@ -401,6 +401,8 @@ fn vm_cost_owner_index() {
     use std::time::Instant;
     for (label, count, active, methods) in [
         ("free", 0, 0, 0), ("small", 8, 8, 2), ("sparse", 1024, 8, 2),
+        ("one", 1, 1, 2), ("four", 4, 4, 2), ("six", 6, 6, 2), ("ten", 10, 10, 2),
+        ("dozen", 12, 12, 2), ("sixteen", 16, 16, 2), ("medium", 32, 32, 2), ("many", 64, 64, 2),
         ("dense", 1024, 1024, 2), ("deep", 128, 128, 8), ("long", 128, 128, 8),
     ] {
         let mut module = declarations(vec![]);
@@ -433,5 +435,18 @@ fn vm_cost_owner_index() {
         }
         samples.sort_unstable();
         println!("owner {label} ns={}", samples[50]);
+
+        // Rebuild outside the timed region. Count live Vec backing storage,
+        // excluding table buckets, allocator overhead and transient reallocations.
+        let owners = indexed_members(&module);
+        let used: usize = owners.values().map(Vec::len).sum();
+        let capacity: usize = owners.values().map(Vec::capacity).sum();
+        let buffers = owners.values().filter(|v| v.capacity() != 0).count();
+        assert_eq!(used, active * methods);
+        assert_eq!(buffers, active);
+        let bytes = capacity * std::mem::size_of::<usize>();
+        println!(
+            "owner_storage {label} types={count} buffers={buffers} indices={used} capacity={capacity} bytes={bytes}"
+        );
     }
 }
