@@ -16,7 +16,18 @@ use super::prepare_helpers::{
 
 
 impl Program {
+    #[cfg(test)]
     pub(crate) fn prepare(ir: &IrFunction, tails: &[Option<SuperInsn>]) -> Option<Box<Self>> {
+        Self::prepare_with(ir, tails, crate::fusion::FusionKnobs::default())
+    }
+
+    pub(crate) fn prepare_with(
+        ir: &IrFunction,
+        tails: &[Option<SuperInsn>],
+        knobs: crate::fusion::FusionKnobs,
+    ) -> Option<Box<Self>> {
+        let allow_fusion = !knobs.no_fusion;
+        let allow_typed_fusion = allow_fusion && knobs.typing_enabled;
         let blocks = unsafe { ir.blocks() };
         let insns = unsafe { ir.insns() };
         let types = unsafe { ir.reg_types() };
@@ -73,7 +84,11 @@ impl Program {
                 continue;
             }
 
-            flow.seed_constants(b_idx, &mut block_consts);
+            if allow_typed_fusion {
+                flow.seed_constants(b_idx, &mut block_consts);
+            } else {
+                block_consts.fill(None);
+            }
             elidable_slot.fill(None);
 
             let b_start = blk.insns_start as usize;
@@ -81,7 +96,16 @@ impl Program {
             let body = &insns[b_start..b_start + b_len];
             let b_u16 = b_idx as u16;
 
-            let block_tail = BlockTail::classify(body, blk, b_idx, *tail, types, &analysis);
+            let block_tail = BlockTail::classify(
+                body,
+                blk,
+                b_idx,
+                *tail,
+                types,
+                &analysis,
+                allow_fusion,
+                allow_typed_fusion,
+            );
             let body_end = block_tail.body_end(b_len);
 
             let mut ii = 0usize;
@@ -96,7 +120,7 @@ impl Program {
                         },
                         (b_u16, ii as u16)
                     );
-                    if !analysis.pinned[c_idx] {
+                    if allow_typed_fusion && !analysis.pinned[c_idx] {
                         block_consts[c_idx] = Some(c_val);
                         if analysis.defs[c_idx] == 1 && analysis.uses[c_idx] == 1 {
                             elidable_slot[c_idx] = NonZeroUsize::new(code.len());
@@ -111,7 +135,7 @@ impl Program {
                     continue;
                 }
 
-                if ii + 1 < body_end {
+                if allow_typed_fusion && ii + 1 < body_end {
                     if let Some((op, temp, dst)) = load_add(insn, &body[ii + 1], types, &analysis) {
                         for r in [temp, dst] {
                             block_consts[r] = None;
@@ -863,7 +887,10 @@ impl Program {
                     IrTerm::RetVal { reg } => {
                         // Only fuse a plain final call. An array-argument or
                         // conversion fold already owns a span of source instructions.
-                        let tail = if ir.exceptions_len == 0 && code.len() > block_code_start {
+                        let tail = if allow_typed_fusion
+                            && ir.exceptions_len == 0
+                            && code.len() > block_code_start
+                        {
                             match code.last().copied() {
                                 Some(BcOp::Call {
                                     dst,
@@ -902,7 +929,7 @@ impl Program {
                         let tgt = target as usize;
                         if tgt <= b_idx {
                             push_op!(BcOp::Backedge { target_pc: target }, (b_u16, b_len as u16));
-                        } else if tgt == b_idx + 1 && code.len() > block_code_start {
+                        } else if allow_fusion && tgt == b_idx + 1 && code.len() > block_code_start {
                             // Non-empty block jumping forward to the immediately following block:
                             // sequential `pc.add(1)` falls straight through with zero jump op!
                         } else {
@@ -996,7 +1023,8 @@ impl Program {
         let aux_sites = unsafe { ir.aux_sites() };
         let obj_new_fasts = super::prepare_helpers::prepare_obj_new_fasts(aux_sites);
 
-        let self_rec_ok = super::self_rec::compute_self_rec_ok(ir, &code, &call_fasts);
+        let self_rec_ok =
+            allow_fusion && super::self_rec::compute_self_rec_ok(ir, &code, &call_fasts);
         let program = Box::new(Self {
             starts: starts.into_boxed_slice(),
             code: code.into_boxed_slice(),

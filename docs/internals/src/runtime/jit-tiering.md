@@ -133,14 +133,24 @@ flowchart TD
 - **v1 简化**：交接时解释器自身的 VmFrame 仍在栈上，OSR 原生帧再 push 一个——GC 双扫（interp regs
   是 OSR regs 的克隆，同一批 heap 引用，保守正确）；崩溃 trace 该函数出现两次（仅美观）。
 
-### 三条分层线的分工
+### 四条分层线的分工
 
 | 机制 | 管什么 |
 |------|--------|
-| call-count 阈值 | 「被调够多次」的函数升级；冷/一次性函数留 interp |
+| call-count 阈值（Tier 1） | 「被调够多次」的函数以 `opt_level = "none"` 快速首编，兼顾编译延迟与冷函数过滤 |
 | 混合模式 + backstop | 冷 interp 调用者路由到已编译的热 callee |
 | **OSR（本节）** | **「被调少但循环热」的函数就地升级——call-count 够不到的一类** |
+| **JIT 内部 Tier-2 后台重编** | **已编译函数持续走热后，由后台线程以 `opt_level = "speed"` 非阻塞重编并原子替换入口与直接调用 IC** |
 
-三者合起来：分层真正按「热度 = 实际执行工作量」决策，不多编一个、不漏编一个。
+四者合起来：分层真正按「热度 = 实际执行工作量」决策，短生命周期代码不付重度优化税，长稳态热点获得完整 Cranelift 优化。
 
 `Z42_OSR_THRESHOLD` 默认为 10000，最小值为 1。验证状态交接时可用 `Z42_OSR_THRESHOLD=1` 触发尽可能多的 OSR 路径，并将输出与解释器对照。
+
+## JIT 引擎内二级后台优化（Tier 1 → Tier 2）
+
+前台首次编译（Tier 1）使用 Cranelift `opt_level = "none"`，保证大工程冷启动与中短生命周期脚本的极低编译延迟。对于持续高频执行的热点函数，`z42-jit` 在引擎内部无锁推进二级后台重编（`crates/z42-jit/src/runtime/tier2.rs`）：
+
+- **零额外机器指令的热度采集**：不向生成码插入调用计数器指令。热度来自两条已有路径：跨边界进入 `call_entry` / `try_invoke_tiered` 时记权重 `1`；机器码序言与循环回边的 `safepoint_skip` 倒计时归零进入 `jit_check_safepoint_slow` 时，直接采样 `AbiFrameStack` 栈顶帧（权重 `16`）与直接调用者帧（权重 `8`）。即便热点完全通过内联 `JitDirectCallIc` 直接 `call_indirect`，也会随序言/回边安全点节流被精确捕获。
+- **有界非阻塞队列与独立编译线程**：当 `JitSlot.tier2_hotness` 达到 `jit_threshold * 32` 时，mutator 通过 CAS 将 `tier2_state` 从 `IDLE` 切为 `QUEUED`，按需惰性拉起每 VM 单线程 `z42-jit-tier2`（线程内独立持有 `opt_level = "speed"` 的 `LazyCompiler` 与 `IcArena`），并在不持任何编译器锁的情况下调用 `DispatchService::lower_for_jit` 投递有界队列（上限 64；队满时立即释放临时 IR 并重置热度，绝不阻塞 mutator）。
+- **原子入口升级与内联 IC 热回填**：`FnEntry` 通过 `Arc<FnCodeSlot>` 间接持有 `AtomicPtr<u8>`。Tier 1 阶段绑定到该函数的所有内联直接调用槽（`JitDirectCallIc`、`JitVCallDirectIc`、`jit_obj_new_direct`）都会登记在 `FnCodeSlot` 中；后台线程完成 `opt_level = "speed"` 代码发射后，原子更新 `FnCodeSlot` 并一次性按 `Release` 语义回填所有已绑定的 IC `code_ptr`。正在栈上执行的旧 Tier-1 机器码帧继续安全运行至返回（两部分 RX 代码页均保留至 `JitRuntime::drop` 先 `join` 后台线程后再统一释放）。
+

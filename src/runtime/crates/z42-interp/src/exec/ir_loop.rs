@@ -1,22 +1,23 @@
-//! Fallback IR block dispatch loop, superinstruction tail stepping, OSR, and tier-up entry.
+//! Cold `IrFunction` walker used only when debugger probes (`DEBUG = true`) are active,
+//! after `reclaim_program` frees a JIT-compiled function's `Program`, or on oversized/malformed IR,
+//! plus OSR / existing-tier cold entry helpers.
 
 use z42_abi::types::{
     value_tag, AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiOsrState, AbiTierTargetKind,
-    AbiTryStatus, AbiValue, FuncHandle, ModuleHandle, ThreadHandle,
+    AbiTryStatus, FuncHandle, ModuleHandle, ThreadHandle,
 };
 use z42_rs::engine::ir::IrTerm;
-use z42_rs::engine::scalar::eval_cmp_i64;
 
-use crate::fusion::SuperInsn;
 use crate::runtime::frame::InterpFrame;
 use crate::runtime::{BaselineEngine, PreparedPlan};
 
-use super::error::{callee_threw, eval_cmp_val, locate_error, report_error, throw_here, Unwind};
-use super::instr::{self, exec_instr, StepResult};
+use super::error::{callee_threw, report_error, throw_here, Unwind};
+use super::instr::{exec_instr, StepResult};
 use super::run_ref_writebacks;
 
-/// Share each dispatch loop between normal entry and async resume. Specializing on
-/// `DEBUG` keeps debugger probes out of the normal loop without inlining either loop.
+/// Cold instruction-by-instruction walker over Core's authoritative [`z42_rs::engine::ir::IrFunction`].
+/// Normal execution runs through [`super::bytecode::Program::execute`].
+#[cold]
 #[inline(never)]
 pub(super) unsafe fn execute_blocks<const DEBUG: bool>(
     engine: &BaselineEngine,
@@ -33,11 +34,6 @@ pub(super) unsafe fn execute_blocks<const DEBUG: bool>(
     let reg_types = unsafe { ir.reg_types() };
 
     loop {
-        if !DEBUG && start_instr == 0 {
-            if let Some(code) = plan.program() {
-                return unsafe { code.execute(engine, thread, module, plan, frame, block_idx) };
-            }
-        }
         let Some(block) = blocks.get(block_idx) else {
             unsafe {
                 report_error(
@@ -50,19 +46,10 @@ pub(super) unsafe fn execute_blocks<const DEBUG: bool>(
         };
         let b_start = block.insns_start as usize;
         let b_len = block.insns_len as usize;
-        let fused = if DEBUG {
-            None
-        } else {
-            plan.fused_tails
-                .get(block_idx)
-                .and_then(Option::as_ref)
-                .filter(|_| start_instr < b_len)
-        };
-        let run_end = if fused.is_some() { b_len - 1 } else { b_len };
         let mut ii = start_instr;
         start_instr = 0;
 
-        while ii < run_end {
+        while ii < b_len {
             if DEBUG {
                 unsafe {
                     (engine.services.frame.probe_debugger)(
@@ -108,27 +95,8 @@ pub(super) unsafe fn execute_blocks<const DEBUG: bool>(
             }
         }
         // Check if we broke early due to a catch jump.
-        if ii < run_end {
+        if ii < b_len {
             continue;
-        }
-
-        if let Some(tail) = fused {
-            match unsafe {
-                step_fused::<DEBUG>(
-                    engine,
-                    thread,
-                    module,
-                    plan,
-                    reg_types,
-                    frame,
-                    b_len - 1,
-                    tail,
-                    &mut block_idx,
-                )
-            } {
-                TailResult::Next => continue,
-                TailResult::Done(outcome) => return outcome,
-            }
         }
 
         if DEBUG {
@@ -226,120 +194,6 @@ pub(super) unsafe fn execute_blocks<const DEBUG: bool>(
             }
         }
     }
-}
-
-enum TailResult {
-    Next,
-    Done(AbiExecOutcome),
-}
-
-#[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(debug_assertions), inline(always))]
-unsafe fn step_fused<const DEBUG: bool>(
-    engine: &BaselineEngine,
-    thread: ThreadHandle,
-    module: ModuleHandle,
-    plan: &PreparedPlan,
-    reg_types: &[z42_rs::engine::ir::IrType],
-    frame: &mut InterpFrame,
-    last_idx: usize,
-    tail: &SuperInsn,
-    block_idx: &mut usize,
-) -> TailResult {
-    let target = match *tail {
-        SuperInsn::CmpBr {
-            op,
-            a,
-            b,
-            dst,
-            t_blk,
-            f_blk,
-            typed,
-            unsigned,
-        } => {
-            let regs = frame.regs();
-            let cond = if typed {
-                let (Some(va), Some(vb)) = (regs.get(a as usize), regs.get(b as usize)) else {
-                    let missing = if regs.get(a as usize).is_none() { a } else { b };
-                    unsafe {
-                        locate_error(
-                            engine,
-                            thread,
-                            plan.func,
-                            *block_idx,
-                            last_idx,
-                            &format!("undefined register %{missing}"),
-                        );
-                    }
-                    return TailResult::Done(AbiExecOutcome::INTERNAL_ERROR);
-                };
-                if va.tag == value_tag::I64 && vb.tag == value_tag::I64 {
-                    eval_cmp_i64(op, va.payload as i64, vb.payload as i64, unsigned)
-                } else {
-                    match unsafe { eval_cmp_val(engine, thread, module, frame, op, *va, *vb, unsigned) } {
-                        Ok(c) => c,
-                        Err(msg) => {
-                            unsafe {
-                                locate_error(engine, thread, plan.func, *block_idx, last_idx, &msg);
-                            }
-                            return TailResult::Done(AbiExecOutcome::INTERNAL_ERROR);
-                        }
-                    }
-                }
-            } else {
-                let (va, vb) = match (frame.get(a), frame.get(b)) {
-                    (Ok(x), Ok(y)) => (x, y),
-                    (Err(m), _) | (_, Err(m)) => {
-                        unsafe {
-                            locate_error(engine, thread, plan.func, *block_idx, last_idx, &m);
-                        }
-                        return TailResult::Done(AbiExecOutcome::INTERNAL_ERROR);
-                    }
-                };
-                match unsafe { eval_cmp_val(engine, thread, module, frame, op, va, vb, unsigned) } {
-                    Ok(c) => c,
-                    Err(msg) => {
-                        unsafe {
-                            locate_error(engine, thread, plan.func, *block_idx, last_idx, &msg);
-                        }
-                        return TailResult::Done(AbiExecOutcome::INTERNAL_ERROR);
-                    }
-                }
-            };
-            frame.set(dst, AbiValue::from_bool(cond));
-            if cond { t_blk } else { f_blk }
-        }
-        SuperInsn::AddBr { dst, a, b, target } => {
-            match unsafe {
-                instr::exec_add(engine, thread, module, plan.func, reg_types, frame, *block_idx, last_idx, dst, a, b)
-            } {
-                StepResult::Continue => {}
-                StepResult::Thrown(exc) => {
-                    return match unsafe {
-                        callee_threw(engine, thread, module, plan, frame, *block_idx, exc)
-                    } {
-                        Ok(Unwind::Catch(c)) => {
-                            *block_idx = c;
-                            TailResult::Next
-                        }
-                        Ok(Unwind::Propagate(v)) => TailResult::Done(AbiExecOutcome::thrown(v)),
-                        Err(()) => TailResult::Done(AbiExecOutcome::INTERNAL_ERROR),
-                    };
-                }
-                StepResult::Suspended => return TailResult::Done(AbiExecOutcome::SUSPENDED),
-                StepResult::InternalError => {
-                    return TailResult::Done(AbiExecOutcome::INTERNAL_ERROR)
-                }
-            }
-            target
-        }
-    };
-    if let Some(outcome) =
-        unsafe { take_branch::<DEBUG>(engine, thread, plan, frame, block_idx, target) }
-    {
-        return TailResult::Done(outcome);
-    }
-    TailResult::Next
 }
 
 #[inline(always)]

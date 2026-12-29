@@ -1,8 +1,6 @@
 # 分层执行（Tiered Execution）：interp/JIT 各自分层 + OSR/deopt + 回收 + hot-reload
 
-> 待办：本页的目标设计大多尚未实施。已有的只是跨引擎的那一层：解释器起跑、按调用次数把函数
-> 编译成 JIT 码（`jit-threshold`），以及热循环从解释器 OSR 进 JIT 码（`osr-threshold`），见
-> [jit.md](jit.md)。尚未实施：interp 与 JIT 各自内部分层、deopt、低层产物回收、hot-reload。
+> 待办：本页的完整目标设计部分尚未实施。已落地的包括：解释器按调用次数/循环回边向 JIT 升级与 OSR（`jit-threshold` / `osr-threshold`，见 [jit-tiering.md](jit-tiering.md)）、提升后无活跃帧的基线字节码计划回收，以及 `z42-jit` 内部 Tier 1（`opt_level = "none"`）→ Tier 2（后台线程 `opt_level = "speed"` + 内联 IC 热回填）两档重编。尚未实施：解释器自身的多档字节码分层、投机假设失效后的 deopt 回退、旧 Tier-1 机器码页在 Tier-2 取代后的细粒度回收，以及 hot-reload。
 >
 > 本文设计 z42 运行时的**分层执行优化**：**每个执行引擎（interp、JIT）各自内部分层**，低层产物在被取代且无人引用时回收，并提供引用诊断。叠在 [componentized-runtime.md](componentized-runtime.md) 的组件框架之上；IR/特化层面的优化见 [ir-specialization.md](ir-specialization-design.md)；当前单态架构见 [vm-architecture.md](vm-architecture.md)。
 >

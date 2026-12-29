@@ -15,8 +15,6 @@ use z42_rs::engine::services::{
 };
 use z42_abi::types::{FuncHandle, ModuleHandle, ThreadHandle, VmHandle};
 
-use crate::fusion::SuperInsn;
-
 /// Bundle of Core's 6 stateless `'static` domain service vtables plus [`VmLayout`].
 #[derive(Clone, Copy)]
 pub(crate) struct ServiceBundle {
@@ -131,12 +129,11 @@ pub(crate) struct PreparedPlan {
     /// Prepared flat bytecode program, reclaimable to null during a GC pause once
     /// the function has been JIT-compiled and has zero active interpreter frames.
     program: AtomicPtr<crate::exec::bytecode::Program>,
-    pub(crate) fused_tails: Box<[Option<SuperInsn>]>,
 }
 
 // SAFETY: `ir` points into Core's immutable `Function::lowered_ir` (`OnceLock`);
 // `program` is freed only during a stop-the-world GC pause when no active interpreter
-// frame borrows it, or on `Drop` when the engine shuts down; `fused_tails` is immutable.
+// frame borrows it, or on `Drop` when the engine shuts down.
 unsafe impl Send for PreparedPlan {}
 unsafe impl Sync for PreparedPlan {}
 
@@ -301,12 +298,8 @@ impl BaselineEngine {
         }
         let ir_ref = unsafe { &*ir_ptr };
         let fused_tails = crate::fusion::plan_ir_tails_with(ir_ref, self.fusion);
-        let program_box = if self.fusion.typing_enabled && !self.fusion.no_fusion {
-            crate::exec::bytecode::Program::prepare(ir_ref, &fused_tails)
-        } else {
-            None
-        };
-        let has_program = program_box.is_some();
+        let program_box =
+            crate::exec::bytecode::Program::prepare_with(ir_ref, &fused_tails, self.fusion);
         let program_ptr = match program_box {
             Some(p) => Box::into_raw(p),
             None => core::ptr::null_mut(),
@@ -338,13 +331,6 @@ impl BaselineEngine {
             append,
             index_get,
             program: AtomicPtr::new(program_ptr),
-            // When `Program` is built, fused block tails are already compiled into `BcOp`.
-            // Only retain `fused_tails` for the untyped `execute_blocks` path when no `Program` exists.
-            fused_tails: if !has_program && fused_tails.iter().any(Option::is_some) {
-                fused_tails
-            } else {
-                Box::default()
-            },
         });
         let ptr = match self.plans.write() {
             Ok(mut guard) => {

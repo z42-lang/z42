@@ -48,7 +48,12 @@ impl BlockTail {
         tail: Option<SuperInsn>,
         types: &[IrType],
         analysis: &IrAnalysis,
+        allow_fusion: bool,
+        allow_typed_fusion: bool,
     ) -> Self {
+        if !allow_fusion {
+            return Self::Plain;
+        }
         let Some((last, preceding)) = body.split_last() else {
             return Self::Plain;
         };
@@ -61,6 +66,7 @@ impl BlockTail {
             ..
         }) = tail
         {
+            let typed = typed && allow_typed_fusion;
             let dead = !analysis.pinned[dst as usize] && analysis.uses[dst as usize] == 1;
             if typed || dead {
                 let prefix = if typed
@@ -83,7 +89,8 @@ impl BlockTail {
                 };
             }
         }
-        if matches!(block.terminator, IrTerm::Br { target } if target as usize <= index)
+        if allow_typed_fusion
+            && matches!(block.terminator, IrTerm::Br { target } if target as usize <= index)
             && matches!(*last, IrInsn::Add { a, b, .. } | IrInsn::Sub { a, b, .. }
                 if is_int_reg(types, a) && is_int_reg(types, b))
         {

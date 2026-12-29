@@ -815,7 +815,7 @@ pub(super) unsafe fn publish_direct_call_ic(
     direct_ic_ptr: *const JitDirectCallIc,
 ) {
     if direct_ic_ptr.is_null()
-        || entry.ptr.is_null()
+        || entry.code_ptr().is_null()
         || entry.call_init_ready_ptr.is_null()
         || entry.barrier_epoch_ptr.is_null()
     {
@@ -835,7 +835,7 @@ pub(super) unsafe fn publish_direct_call_ic(
                 Ordering::Relaxed,
             );
             ic.frame_len.store(frame_len, Ordering::Relaxed);
-            ic.code_ptr.store(entry.ptr.cast_mut(), Ordering::Release);
+            entry.code.bind_ic_code_ptr(&ic.code_ptr);
         }
     }
     if let Some(slab) = unsafe { rt.services.reg_slab(ctx) } {

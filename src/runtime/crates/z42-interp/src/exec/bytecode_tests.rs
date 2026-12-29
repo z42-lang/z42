@@ -2325,3 +2325,116 @@ fn obj_new_lowers_to_bc_op_and_populates_fast_slot_for_plain_heap_site() {
     assert!(mixed[1].site_ptr.is_null(), "stack-allocated ObjNew must stay on slow path");
     assert_eq!(mixed[2].site_ptr, core::ptr::from_ref(&dummy_site).cast());
 }
+
+#[test]
+fn prepare_with_respects_no_fusion_and_no_typed_fusion_while_preserving_i32_wrap() {
+    let insns = [
+        IrInsn::ConstI32 { dst: 1, val: 0 },
+        IrInsn::ConstI32 { dst: 2, val: 0 },
+        IrInsn::ArrayLen { dst: 3, arr: 0 },
+        IrInsn::Lt { dst: 4, a: 2, b: 3 },
+        IrInsn::ArrayGet {
+            dst: 5,
+            arr: 0,
+            idx: 2,
+            erased: 0,
+        },
+        IrInsn::Add { dst: 1, a: 1, b: 5 },
+        IrInsn::ConstI32 { dst: 6, val: 1 },
+        IrInsn::Add { dst: 2, a: 2, b: 6 },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 2,
+            terminator: IrTerm::Br { target: 1 },
+        },
+        IrBlock {
+            insns_start: 2,
+            insns_len: 2,
+            terminator: IrTerm::BrCond {
+                cond: 4,
+                true_target: 2,
+                false_target: 4,
+            },
+        },
+        IrBlock {
+            insns_start: 4,
+            insns_len: 2,
+            terminator: IrTerm::Br { target: 3 },
+        },
+        IrBlock {
+            insns_start: 6,
+            insns_len: 2,
+            terminator: IrTerm::Br { target: 1 },
+        },
+        IrBlock {
+            insns_start: 8,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 1 },
+        },
+    ];
+    let types = [
+        IrType::Ref,
+        IrType::I32,
+        IrType::I32,
+        IrType::I32,
+        IrType::Bool,
+        IrType::I32,
+        IrType::I32,
+    ];
+    let ir = make_ir(&blocks, &insns, &types, 7, 1);
+    let empty_tails = vec![None; blocks.len()];
+
+    // `Z42_NO_FUSION`: no superinstructions (`CmpJump*`, `ArrayGetI32AddI64`, `AddImm*`),
+    // yet `Add` still encodes `ADD_FLAG_WRAP_I32` for `i32` semantic wraparound.
+    let unfused = Program::prepare_with(
+        &ir,
+        &empty_tails,
+        crate::fusion::FusionKnobs {
+            no_fusion: true,
+            typing_enabled: true,
+            debug: false,
+        },
+    )
+    .expect("valid unfused program");
+    assert!(!unfused.code.iter().any(|op| matches!(
+        op,
+        BcOp::CmpJumpI64 { .. }
+            | BcOp::CmpJumpAny { .. }
+            | BcOp::ArrayGetI32AddI64 { .. }
+            | BcOp::AddImm { .. }
+            | BcOp::AddImmBackedge { .. }
+    )));
+    assert!(unfused
+        .code
+        .iter()
+        .any(|op| matches!(op, BcOp::AddI64 { wrap_i32: true, dst: 1, .. })));
+
+    // `Z42_NO_TYPED_FUSION`: structural fusion (`CmpJumpAny`) stays active, typed
+    // specializations (`CmpJumpI64`, `ArrayGetI32AddI64`) are suppressed, and `i32` wrap stays intact.
+    let untyped_tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, false);
+    let untyped = Program::prepare_with(
+        &ir,
+        &untyped_tails,
+        crate::fusion::FusionKnobs {
+            no_fusion: false,
+            typing_enabled: false,
+            debug: false,
+        },
+    )
+    .expect("valid untyped-fusion program");
+    assert!(!untyped.code.iter().any(|op| matches!(
+        op,
+        BcOp::CmpJumpI64 { .. } | BcOp::ArrayGetI32AddI64 { .. }
+    )));
+    assert!(untyped
+        .code
+        .iter()
+        .any(|op| matches!(op, BcOp::CmpJumpAny { .. })));
+    assert!(untyped
+        .code
+        .iter()
+        .any(|op| matches!(op, BcOp::AddI64 { wrap_i32: true, dst: 1, .. })));
+}
+

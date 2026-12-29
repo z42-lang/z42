@@ -76,6 +76,7 @@ pub(crate) unsafe extern "C" fn jit_check_safepoint_slow(
     let rt = unsafe { jit_rt(ctx) };
     let _pc = unsafe { crate::runtime::frame::TopPcGuard::new(rt, ctx, pc) };
     unsafe { (rt.services.frame.check_safepoint_slow)(ctx) };
+    unsafe { rt.sample_tier2_at_safepoint(ctx) };
 }
 
 pub(crate) unsafe extern "C" fn jit_stack_overflow(frame: *mut NativeFrame, ctx: ThreadHandle) {
