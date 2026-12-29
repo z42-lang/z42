@@ -245,3 +245,30 @@ void crosspkg_ctor_missing_required_reports_E1005() {
                             "namespace App;\nusing Demo.Api;\nclass M { public static int Go() { Sized s = new Sized(5); return s.W; } }");
     Assert.Equal(1, arMsgCount(d, "E1005"));
 }
+
+// ── 接口调用：默认值 / 命名实参 / params / arity 校验 ─────────────────────────
+
+[Test]
+void interface_default_and_named_args_ok() {
+    string src = "interface IFmt { string Fmt(string s, string p = \"[\", string q = \"]\"); int Sum(int seed, params int[] xs); } "
+        + "void Use(IFmt f) { "
+        + "  string a = f.Fmt(\"x\"); "
+        + "  string b = f.Fmt(\"x\", q: \"!\"); "
+        + "  int c = f.Sum(1); "
+        + "  int d = f.Sum(1, 2, 3); "
+        + "}";
+    Assert.Equal(0, arBody(src).Count());
+}
+
+[Test]
+void interface_wrong_arity_reports_E1005_and_E1006() {
+    string src = "interface IFmt { string Fmt(string s, string p = \"[\"); } "
+        + "void Use(IFmt f) { "
+        + "  string a = f.Fmt(); "
+        + "  string b = f.Fmt(\"x\", \"(\", \")\"); "
+        + "}";
+    DiagnosticBag d = arBody(src);
+    Assert.Equal(1, arCount(d, "E1005"));
+    Assert.Equal(1, arCount(d, "E1006"));
+}
+

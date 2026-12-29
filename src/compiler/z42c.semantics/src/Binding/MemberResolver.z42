@@ -331,12 +331,14 @@ public sealed partial class MemberResolver {
             }
             // The dependency names the definition, but the layout belongs to the closed slot.
             this._tc._overload.CheckUnionSignature(ims, env.Symbols, sp, checkSig);
-            args = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, checkSig, env);
-            RefArgCheck.CheckResolvedGenericSlots(this._tc, args, argCount, ims.MethodErasedSig, checkSig);
-            // The declaration determines boxing and the interface slot.
-            args = this._tc.BoxArgs(args, argCount, ims, env.Symbols);
+            MethodSymbol checkMethod = ims;
+            if (checkSig != ims.Signature) {
+                checkMethod = ims.WithSignature(checkSig);
+                if (checkMethod.MethodErasedSig == null) { checkMethod.MethodErasedSig = ims.Signature; }
+            }
+            BoundExpr[] fa = this._tc._overload._withDefaults(checkMethod, args, rawArgs, argCount, env, sp, false);
             Z42Type ifRet = MemberResolver._substSelf(checkSig.Ret, it);
-            BoundCall ifc = BoundCall.Instance(recv, it.Name(), mem.Name, args, argCount, ims.Signature, sp, ifRet);
+            BoundCall ifc = BoundCall.Instance(recv, it.Name(), mem.Name, fa, fa.Length, ims.Signature, sp, ifRet);
             // fix-interface-overload-dispatch：按**归属接口**（继承来的成员归父接口，实参已逐层代下）发接口槽键。
             if (!ims.IsStatic) { ifc.BindIfaceSlot(iown != null ? iown : it, ims.Name); }
             return this._applyMethodTypeArgs(ifc, call, ims, env, iown != null ? iown : it);

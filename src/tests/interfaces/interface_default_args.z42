@@ -1,0 +1,43 @@
+interface IFormatter {
+    string Format(string text, string prefix = "[", string suffix = "]");
+    int Sum(int seed, params int[] values);
+}
+
+interface IBoxFormatter<T> {
+    string Render(T item, string tag = "item");
+}
+
+class Formatter : IFormatter {
+    public string Format(string text, string prefix = "[", string suffix = "]") {
+        return prefix + text + suffix;
+    }
+
+    public int Sum(int seed, params int[] values) {
+        int total = seed;
+        for (int i = 0; i < values.Length; i = i + 1) {
+            total = total + values[i];
+        }
+        return total;
+    }
+}
+
+class IntBoxFormatter : IBoxFormatter<int> {
+    public string Render(int item, string tag = "item") {
+        return tag + ":" + item.ToString();
+    }
+}
+
+void Main() {
+    IFormatter fmt = new Formatter();
+    Assert.Equal("[hi]", fmt.Format("hi"));
+    Assert.Equal("<hi]", fmt.Format("hi", "<"));
+    Assert.Equal("<hi>", fmt.Format("hi", "<", ">"));
+    Assert.Equal("[hi!", fmt.Format("hi", suffix: "!"));
+
+    Assert.Equal(10, fmt.Sum(10));
+    Assert.Equal(16, fmt.Sum(10, 1, 2, 3));
+
+    IBoxFormatter<int> box = new IntBoxFormatter();
+    Assert.Equal("item:42", box.Render(42));
+    Assert.Equal("num:42", box.Render(42, "num"));
+}
