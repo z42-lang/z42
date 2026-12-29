@@ -151,22 +151,35 @@ fn virtual_walk_checks_the_external_tail_after_all_local_classes() {
 }
 
 #[test]
-fn specialized_virtual_walk_does_not_inherit_layout_specific_bodies() {
+fn specialized_virtual_walk_respects_the_ordinary_override() {
     let ctx = VmContext::new();
-    let mut entry = module("Entry", vec![method("Base.Bump:P2", 1), method("Base.Bump", 2)]);
-    entry.classes = vec![derived("Leaf", "Base"), derived("Box", "Base")];
-    let inherited = object(&ctx, "Leaf", "Bump:P2", "Base.Bump:P2");
+    let mut entry = module("Entry", vec![
+        method("Base.Bump:P2", 1), method("Base.Bump", 2),
+        method("Leaf.Bump", 3), method("Box.Bump", 4),
+    ]);
+    entry.classes = vec![
+        crate::zpkg::ClassDesc { name: "Base".into(), ..Default::default() },
+        derived("Leaf", "Base"), derived("Box", "Base"), derived("Plain", "Base"),
+    ];
+    crate::metadata::types::build_type_registry(&mut entry);
+    let make = |name: &str| ctx.heap().alloc_object(
+        entry.type_registry[name].clone(), Vec::new(), NativeData::None,
+    );
+    let inherited = make("Leaf");
     let local = object(&ctx, "Leaf", "Other", "Leaf.Other");
     let erased = object(&ctx, "Box<int>", "Other", "Box.Other");
-    for obj in [&inherited, &local, &erased] {
+    for (obj, expected) in [(&inherited, "Leaf.Bump"), (&local, "Leaf.Bump"), (&erased, "Box.Bump")] {
         let ic = VCallIc::default();
         let err = resolve_vcall(&ctx, &entry, obj, "Bump:P2", 0, Some(&ic))
             .err().expect("inherited a layout-specific method");
         assert!(err.to_string().contains("Bump:P2` not found"));
         assert_eq!(vcall_ic_hit(Some(&ic), obj), None);
         let ordinary = resolve_vcall(&ctx, &entry, obj, "Bump", 0, None).unwrap();
-        assert_eq!(target_name(&ordinary), "Base.Bump");
+        assert_eq!(target_name(&ordinary), expected);
     }
+    let plain = make("Plain");
+    let hit = resolve_vcall(&ctx, &entry, &plain, "Bump:P2", 0, None).unwrap();
+    assert_eq!(target_name(&hit), "Base.Bump:P2");
 }
 
 #[test]
