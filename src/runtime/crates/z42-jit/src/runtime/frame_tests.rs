@@ -221,3 +221,37 @@ fn jit_frame_prepare_handles_values_registers_and_receiver() {
         assert_eq!(slab.hdr.len, 0);
     }
 }
+
+#[test]
+fn fn_code_slot_patches_bound_ics_on_tier2_upgrade() {
+    use core::sync::atomic::{AtomicPtr, Ordering};
+
+    let t1_byte = 0x11u8;
+    let t2_byte = 0x22u8;
+    let t1_ptr = core::ptr::from_ref(&t1_byte);
+    let t2_ptr = core::ptr::from_ref(&t2_byte);
+
+    let slot = FnCodeSlot::new(t1_ptr, 1);
+    assert_eq!(slot.tier(), 1);
+    assert_eq!(slot.code_ptr(), t1_ptr);
+
+    let ic_a = AtomicPtr::<u8>::new(core::ptr::null_mut());
+    let ic_b = AtomicPtr::<u8>::new(core::ptr::null_mut());
+    slot.bind_ic_code_ptr(&ic_a);
+    slot.bind_ic_code_ptr(&ic_a); // duplicate registration is deduplicated
+    slot.bind_ic_code_ptr(&ic_b);
+    assert_eq!(ic_a.load(Ordering::Acquire).cast_const(), t1_ptr);
+    assert_eq!(ic_b.load(Ordering::Acquire).cast_const(), t1_ptr);
+
+    unsafe { slot.upgrade_tier2(t2_ptr) };
+    assert_eq!(slot.tier(), 2);
+    assert_eq!(slot.code_ptr(), t2_ptr);
+    assert_eq!(ic_a.load(Ordering::Acquire).cast_const(), t2_ptr);
+    assert_eq!(ic_b.load(Ordering::Acquire).cast_const(), t2_ptr);
+
+    // Binding after Tier-2 promotion publishes `t2_ptr` directly without retaining patch entries.
+    let ic_c = AtomicPtr::<u8>::new(core::ptr::null_mut());
+    slot.bind_ic_code_ptr(&ic_c);
+    assert_eq!(ic_c.load(Ordering::Acquire).cast_const(), t2_ptr);
+}
+

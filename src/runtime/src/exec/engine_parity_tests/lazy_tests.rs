@@ -427,3 +427,95 @@ fn busy_osr_defers_without_blocking_then_compiles_on_retry() {
     assert_eq!(unsafe { z42_jit::test_hooks::osr_entry_count(eng) }, 1);
     assert_eq!(compiled_count(&vm), 1);
 }
+
+#[test]
+fn tier2_background_worker_promotes_hot_callee_and_patches_direct_ic() {
+    use super::test_support::{call_fn, compiled_code_addr};
+    use crate::exec::outcome::ExecOutcome;
+    use crate::object::Value;
+
+    // callee(x: long) -> x * 3 + 7
+    let mut callee = empty_fn("callee");
+    callee.param_count = 1;
+    callee.min_arg = 1;
+    callee.max_reg = 3;
+    callee.ret_type = "long".to_string();
+    callee.param_types = Box::new(["long".into()]);
+    callee.blocks[0].instructions = vec![
+        Instruction::ConstI64 { dst: 1, val: 3 },
+        Instruction::Mul { dst: 2, a: 0, b: 1 },
+        Instruction::ConstI64 { dst: 1, val: 7 },
+        Instruction::Add { dst: 3, a: 2, b: 1 },
+    ];
+    callee.blocks[0].terminator = Terminator::Ret { reg: Some(3) };
+
+    // caller(x: long) -> callee(x) + 1 (exercises JitDirectCallIc binding + live Tier-2 patch)
+    let mut caller = empty_fn("caller");
+    caller.param_count = 1;
+    caller.min_arg = 1;
+    caller.max_reg = 3;
+    caller.ret_type = "long".to_string();
+    caller.param_types = Box::new(["long".into()]);
+    caller.blocks[0].instructions = vec![
+        Instruction::Call(Box::new(CallInsn {
+            dst: 1,
+            func: "callee".into(),
+            args: vec![0].into_boxed_slice(),
+            method_type_args: Box::default(),
+        })),
+        Instruction::ConstI64 { dst: 2, val: 1 },
+        Instruction::Add { dst: 3, a: 1, b: 2 },
+    ];
+    caller.blocks[0].terminator = Terminator::Ret { reg: Some(3) };
+
+    let module = module_of("M", vec![caller, callee]);
+    let vm = VmContext::new();
+    install_with_threshold(&vm, &module, 1);
+    let eng = engine_handle(&vm);
+    unsafe { z42_jit::test_hooks::set_tier2_threshold(eng, 4) };
+
+    // First invocation compiles both `caller` (id 0) and `callee` (id 1) at Tier 1 and binds
+    // `caller`'s inline `JitDirectCallIc` to `callee`'s Tier-1 code pointer.
+    let out1 = call_fn(&vm, &module, &module.functions[0], &[Value::I64(10)]).expect("run 1");
+    assert!(matches!(out1, ExecOutcome::Returned(Some(Value::I64(38)))), "{out1:?}");
+    assert_eq!(unsafe { z42_jit::test_hooks::entry_tier(eng, 1) }, 1);
+    let tier1_callee_addr = compiled_code_addr(&vm, 1);
+    assert_ne!(tier1_callee_addr, 0);
+
+    // Drive `callee` past `tier2_threshold = 4`.
+    for x in 1..=5i64 {
+        let out = call_fn(&vm, &module, &module.functions[1], &[Value::I64(x)]).expect("callee");
+        let expected = x * 3 + 7;
+        assert!(
+            matches!(out, ExecOutcome::Returned(Some(Value::I64(v))) if v == expected),
+            "{out:?}"
+        );
+    }
+
+    // Wait for the background `z42-jit-tier2` worker to finish upgrading `callee` to Tier 2.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while unsafe { z42_jit::test_hooks::entry_tier(eng, 1) } < 2 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for background Tier-2 promotion"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(unsafe { z42_jit::test_hooks::tier2_compiled_count(eng) } >= 1);
+    let tier2_callee_addr = compiled_code_addr(&vm, 1);
+    assert_ne!(tier2_callee_addr, 0);
+    assert_ne!(
+        tier2_callee_addr, tier1_callee_addr,
+        "Tier-2 recompilation must publish a distinct opt_level=speed RX code address"
+    );
+
+    // Invoke `caller` again through its already-bound inline `JitDirectCallIc` to verify the
+    // patched Tier-2 code pointer executes cleanly and returns the exact result.
+    let out_after =
+        call_fn(&vm, &module, &module.functions[0], &[Value::I64(20)]).expect("post-tier2 caller");
+    assert!(
+        matches!(out_after, ExecOutcome::Returned(Some(Value::I64(68)))),
+        "{out_after:?}"
+    );
+}
+

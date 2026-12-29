@@ -15,17 +15,23 @@ use z42_abi::types::{
 use crate::compiler::LazyCompiler;
 use crate::helpers;
 
-use super::frame::{call_entry, enter_compiled, enter_compiled_resume, FnEntry, JitFrame, ResumeEntry};
+use super::frame::{
+    call_entry, enter_compiled, enter_compiled_resume, FnCodeSlot, FnEntry, JitFrame, ResumeEntry,
+};
+use super::tier2::{Tier2Worker, TIER2_DONE, TIER2_IDLE};
 use z42_rs::engine::seg_table::SparseSegTable;
 use super::services::ServiceBundle;
 
 const SLOT_UNTRIED: u8 = 0;
 const SLOT_REJECTED: u8 = 1;
+const DEFAULT_TIER2_MULTIPLIER: u32 = 32;
 
 pub(crate) struct JitSlot {
-    entry: OnceLock<FnEntry>,
+    pub(super) entry: OnceLock<FnEntry>,
     count: AtomicU32,
     state: AtomicU8,
+    pub(super) tier2_hotness: AtomicU32,
+    pub(super) tier2_state: AtomicU8,
     resume_entry: OnceLock<ResumeEntry>,
     resume_count: AtomicU32,
     resume_state: AtomicU8,
@@ -37,6 +43,8 @@ impl Default for JitSlot {
             entry: OnceLock::new(),
             count: AtomicU32::new(0),
             state: AtomicU8::new(SLOT_UNTRIED),
+            tier2_hotness: AtomicU32::new(0),
+            tier2_state: AtomicU8::new(TIER2_IDLE),
             resume_entry: OnceLock::new(),
             resume_count: AtomicU32::new(0),
             resume_state: AtomicU8::new(SLOT_UNTRIED),
@@ -47,7 +55,10 @@ impl Default for JitSlot {
 pub(crate) struct JitRuntime {
     pub(crate) services: ServiceBundle,
     pub(crate) module: ModuleHandle,
-    slots: SparseSegTable<JitSlot>,
+    pub(super) compiler_cfg: IrCompilerConfig,
+    pub(super) tier2: OnceLock<Option<Tier2Worker>>,
+    pub(super) tier2_threshold: AtomicU32,
+    pub(super) slots: SparseSegTable<JitSlot>,
     lazy: Mutex<LazyCompiler>,
     pub(crate) jit_threshold: u32,
     pub(crate) interp_tierup: u32,
@@ -62,6 +73,16 @@ pub(crate) struct JitRuntime {
 unsafe impl Send for JitRuntime {}
 unsafe impl Sync for JitRuntime {}
 
+impl Drop for JitRuntime {
+    fn drop(&mut self) {
+        // Join any background Tier-2 worker thread BEFORE `self.lazy` (`IcArena`) or `self.slots`
+        // drop, ensuring no concurrent IC patch or `AbiLoweredIr` read remains in flight.
+        if let Some(Some(worker)) = self.tier2.get() {
+            worker.shutdown();
+        }
+    }
+}
+
 impl JitRuntime {
     pub(crate) fn new(
         services: ServiceBundle,
@@ -75,12 +96,17 @@ impl JitRuntime {
             _reserved: [0; 6],
         };
         let compiler = LazyCompiler::setup(services.layout, &symbols, compiler_cfg)?;
+        let jit_threshold = config.threshold.max(1);
+        let tier2_threshold = jit_threshold.saturating_mul(DEFAULT_TIER2_MULTIPLIER);
         Ok(Self {
             services,
             module,
+            compiler_cfg,
+            tier2: OnceLock::new(),
+            tier2_threshold: AtomicU32::new(tier2_threshold),
             slots: SparseSegTable::new(),
             lazy: Mutex::new(compiler),
-            jit_threshold: config.threshold.max(1),
+            jit_threshold,
             interp_tierup: config.interp_tierup,
             osr_entries: Mutex::new(HashMap::new()),
             osr_threshold: config.osr_threshold.max(1),
@@ -234,8 +260,10 @@ impl JitRuntime {
                 )) => {
                     let forward = (info.forward_token != self.services.layout.unresolved_token)
                         .then_some(info.forward_token);
+                    let initial_tier = if forward.is_some() { 2 } else { 1 };
                     let entry = FnEntry {
-                        ptr: code_ptr,
+                        code: FnCodeSlot::new(code_ptr, initial_tier),
+                        fn_id: u32::try_from(id).unwrap_or(u32::MAX),
                         max_reg: info.max_reg as usize,
                         param_count: info.param_count as usize,
                         func,
@@ -251,6 +279,9 @@ impl JitRuntime {
                         call_init_ready_ptr: info.call_init_ready_ptr.cast::<AtomicU32>(),
                         barrier_epoch_ptr: info.barrier_epoch_ptr.cast::<AtomicU32>(),
                     };
+                    if initial_tier >= 2 {
+                        slot.tier2_state.store(TIER2_DONE, Ordering::Relaxed);
+                    }
                     let _ = slot.entry.set(entry);
                     compiled_fresh = true;
                     #[cfg(feature = "test-hooks")]
@@ -341,7 +372,8 @@ impl JitRuntime {
                         );
                     }
                     FnEntry {
-                        ptr: code_ptr,
+                        code: FnCodeSlot::new(code_ptr, 2),
+                        fn_id: u32::MAX,
                         max_reg: info.max_reg as usize,
                         param_count: info.param_count as usize,
                         func,
@@ -489,13 +521,16 @@ impl JitRuntime {
                 return AbiTryStatus::Handled;
             }
         }
+        if entry.tier() == 1 && entry.fn_id != u32::MAX {
+            self.note_tier2_hotness(ctx, entry.fn_id as usize, 1);
+        }
         let outcome = match unsafe {
             JitFrame::with_prepared(
                 || self.services.reg_slab(ctx),
                 entry.max_reg,
                 args,
                 mta,
-                |callee| enter_compiled(self, ctx, entry.ptr, entry.func, callee, true),
+                |callee| enter_compiled(self, ctx, entry.code_ptr(), entry.func, callee, true),
             )
         } {
             Ok(o) => o,
@@ -541,7 +576,9 @@ impl JitRuntime {
             regs_slice,
             state.frame_id,
             state.method_type_args,
-            |osr_frame| unsafe { enter_compiled(self, ctx, entry.ptr, entry.func, osr_frame, false) },
+            |osr_frame| unsafe {
+                enter_compiled(self, ctx, entry.code_ptr(), entry.func, osr_frame, false)
+            },
         );
         *out_outcome = unsafe { outcome.into_abi_outcome(self, ctx) };
         AbiTryStatus::Handled
@@ -824,7 +861,26 @@ impl JitRuntime {
             .get(id)
             .and_then(|s| s.entry.get())
             .filter(|e| !e.is_rejected())
-            .map_or(0, |e| e.ptr as usize)
+            .map_or(0, |e| e.code_ptr() as usize)
+    }
+
+    pub(crate) fn set_tier2_threshold(&self, thr: u32) {
+        self.tier2_threshold.store(thr, Ordering::Relaxed);
+    }
+
+    pub(crate) fn entry_tier(&self, id: usize) -> u8 {
+        self.slots
+            .get(id)
+            .and_then(|s| s.entry.get())
+            .filter(|e| !e.is_rejected())
+            .map_or(0, FnEntry::tier)
+    }
+
+    pub(crate) fn tier2_compiled_count(&self) -> usize {
+        self.tier2
+            .get()
+            .and_then(|w| w.as_ref())
+            .map_or(0, Tier2Worker::completed_count)
     }
 
     pub(crate) fn osr_entry_count(&self) -> usize {

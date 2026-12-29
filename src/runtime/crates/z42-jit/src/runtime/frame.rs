@@ -312,12 +312,81 @@ pub(crate) unsafe fn frame_recv0(frame: *const NativeFrame) -> *const AbiValue {
     }
 }
 
-// ── FnEntry ─────────────────────────────────────────────────────────────────
+// ── FnEntry & FnCodeSlot ────────────────────────────────────────────────────
+
+/// Shared atomic code-pointer cell and live direct-call IC patch list for a compiled [`FnEntry`].
+pub(crate) struct FnCodeSlot {
+    ptr: core::sync::atomic::AtomicPtr<u8>,
+    tier: core::sync::atomic::AtomicU8,
+    ic_patch: std::sync::Mutex<(u8, Vec<usize>)>,
+}
+
+impl FnCodeSlot {
+    pub(crate) fn new(ptr: *const u8, initial_tier: u8) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            ptr: core::sync::atomic::AtomicPtr::new(ptr.cast_mut()),
+            tier: core::sync::atomic::AtomicU8::new(initial_tier),
+            ic_patch: std::sync::Mutex::new((initial_tier, Vec::new())),
+        })
+    }
+
+    #[inline(always)]
+    pub(crate) fn code_ptr(&self) -> *const u8 {
+        self.ptr.load(core::sync::atomic::Ordering::Acquire)
+    }
+
+    #[inline(always)]
+    pub(crate) fn tier(&self) -> u8 {
+        self.tier.load(core::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Publish `self`'s current code pointer into an inline IC slot (`JitDirectCallIc` /
+    /// `JitVCallDirectIc`) and register `target` for live atomic patching if still at Tier 1.
+    pub(crate) fn bind_ic_code_ptr(&self, target: &core::sync::atomic::AtomicPtr<u8>) {
+        use core::sync::atomic::Ordering;
+        if self.tier() >= 2 {
+            target.store(self.code_ptr().cast_mut(), Ordering::Release);
+            return;
+        }
+        let mut guard = match self.ic_patch.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        let cur = self.ptr.load(Ordering::Relaxed);
+        target.store(cur, Ordering::Release);
+        if guard.0 < 2 {
+            let addr = core::ptr::from_ref(target) as usize;
+            if !guard.1.contains(&addr) {
+                guard.1.push(addr);
+            }
+        }
+    }
+
+    /// Atomically replace Tier-1 code with Tier-2 `opt_level = "speed"` code and patch all
+    /// registered inline direct-call IC slots.
+    pub(crate) unsafe fn upgrade_tier2(&self, new_ptr: *const u8) {
+        use core::sync::atomic::{AtomicPtr, Ordering};
+        let mut guard = match self.ic_patch.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        let patched = new_ptr.cast_mut();
+        self.ptr.store(patched, Ordering::Release);
+        self.tier.store(2, Ordering::Release);
+        guard.0 = 2;
+        for addr in guard.1.drain(..) {
+            let slot = unsafe { &*(addr as *const AtomicPtr<u8>) };
+            slot.store(patched, Ordering::Release);
+        }
+        guard.1 = Vec::new();
+    }
+}
 
 /// One compiled native function entry owned by [`JitRuntime`].
 #[derive(Clone)]
 pub(crate) struct FnEntry {
-    pub ptr: *const u8,
+    pub code: std::sync::Arc<FnCodeSlot>,
+    pub fn_id: u32,
     pub max_reg: usize,
     pub param_count: usize,
     pub func: FuncHandle,
@@ -355,7 +424,8 @@ unsafe impl Sync for FnEntry {}
 impl FnEntry {
     pub(crate) fn rejected() -> Self {
         Self {
-            ptr: core::ptr::null(),
+            code: FnCodeSlot::new(core::ptr::null(), 0),
+            fn_id: u32::MAX,
             max_reg: 0,
             param_count: 0,
             func: core::ptr::null(),
@@ -373,9 +443,19 @@ impl FnEntry {
         }
     }
 
+    #[inline(always)]
+    pub(crate) fn code_ptr(&self) -> *const u8 {
+        self.code.code_ptr()
+    }
+
+    #[inline(always)]
+    pub(crate) fn tier(&self) -> u8 {
+        self.code.tier()
+    }
+
     #[inline]
     pub(crate) fn is_rejected(&self) -> bool {
-        self.ptr.is_null()
+        self.code_ptr().is_null()
     }
 }
 
@@ -645,7 +725,10 @@ pub(crate) unsafe fn call_entry(
     entry: &FnEntry,
     frame: &mut NativeFrame,
 ) -> NativeOutcome {
-    unsafe { enter_compiled(rt, ctx, entry.ptr, entry.func, frame, true) }
+    if entry.tier() == 1 && entry.fn_id != u32::MAX {
+        rt.note_tier2_hotness(ctx, entry.fn_id as usize, 1);
+    }
+    unsafe { enter_compiled(rt, ctx, entry.code_ptr(), entry.func, frame, true) }
 }
 
 #[cfg(test)]

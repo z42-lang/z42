@@ -376,6 +376,15 @@ impl LazyCompiler {
         symbols: &[HelperSymbol],
         config: IrCompilerConfig,
     ) -> Result<Self, String> {
+        Self::setup_with_opt_level(layout, symbols, config, "none")
+    }
+
+    pub(crate) fn setup_with_opt_level(
+        layout: VmLayout,
+        symbols: &[HelperSymbol],
+        config: IrCompilerConfig,
+        opt_level: &str,
+    ) -> Result<Self, String> {
         use cranelift_codegen::settings::Configurable as _;
         let mut flags = cranelift_codegen::settings::builder();
         flags
@@ -385,7 +394,7 @@ impl LazyCompiler {
             )
             .map_err(|e| format!("cranelift setting enable_verifier: {e}"))?;
         flags
-            .set("opt_level", "none")
+            .set("opt_level", opt_level)
             .map_err(|e| format!("cranelift setting opt_level: {e}"))?;
         flags
             .set(

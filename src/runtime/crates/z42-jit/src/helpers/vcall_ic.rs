@@ -42,7 +42,7 @@ unsafe fn publish_vcall_direct_ic(
     expected_tid: u32,
 ) {
     if direct_ic_ptr.is_null()
-        || entry.ptr.is_null()
+        || entry.code_ptr().is_null()
         || entry.call_init_ready_ptr.is_null()
         || entry.barrier_epoch_ptr.is_null()
     {
@@ -64,7 +64,7 @@ unsafe fn publish_vcall_direct_ic(
             Ordering::Relaxed,
         );
         slot.frame_len.store(frame_len, Ordering::Relaxed);
-        slot.code_ptr.store(entry.ptr.cast_mut(), Ordering::Release);
+        entry.code.bind_ic_code_ptr(&slot.code_ptr);
     }
     if let Some(slab) = unsafe { rt.services.reg_slab(ctx) } {
         let hdr = unsafe { &*slab.slab_ptr };
@@ -592,7 +592,7 @@ pub(crate) unsafe extern "C" fn jit_obj_new_direct(
         };
         if ok == 0 && !ready_ptr.is_null() && !epoch_ptr.is_null() {
             if let Some(entry) = rt.peek_fn_by_id(ctor_id as usize) {
-                if !entry.ptr.is_null() && argc + 1 == entry.param_count {
+                if !entry.code_ptr().is_null() && argc + 1 == entry.param_count {
                     // +1 trailing slot keeps the newly allocated instance rooted even if the
                     // constructor body overwrites register 0 or stops using `this` before GC.
                     let needed = (entry.max_reg + 1).max(entry.param_count).max(1) + 1;
@@ -602,7 +602,7 @@ pub(crate) unsafe extern "C" fn jit_obj_new_direct(
                         ic.epoch_ptr.store(epoch_ptr.cast_mut(), Ordering::Relaxed);
                         ic.frame_len.store(frame_len, Ordering::Relaxed);
                         ic.expected_tid.store(0, Ordering::Relaxed);
-                        ic.code_ptr.store(entry.ptr.cast_mut(), Ordering::Release);
+                        entry.code.bind_ic_code_ptr(&ic.code_ptr);
                         req_len = needed;
                     }
                 }
