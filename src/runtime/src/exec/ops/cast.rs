@@ -472,13 +472,20 @@ pub(crate) fn target_key(
     registry: &rustc_hash::FxHashMap<String, std::sync::Arc<TypeDesc>>,
     target: &str,
 ) -> u32 {
-    if let Some(td) = registry.get(target).filter(|td| td.id.is_resolved()) {
-        return td.id.0;
-    }
-    if let Some(id) = ctx.loader().loaded_type_id(target) {
-        return id.0;
-    }
-    ctx.types().name_key(target)
+    ctx.type_queries().cached_target_key(
+        registry as *const _ as usize,
+        target,
+        ctx.types().reg_epoch(),
+        || {
+            if let Some(td) = registry.get(target).filter(|td| td.id.is_resolved()) {
+                return (td.id.0, true);
+            }
+            if let Some(id) = ctx.loader().loaded_type_id(target) {
+                return (id.0, true);
+            }
+            (ctx.types().name_key(target), false)
+        },
+    )
 }
 
 /// Base and interface chain walk backing [`isa_td`] / [`is_subclass_or_eq_td`]: the walk

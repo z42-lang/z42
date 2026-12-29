@@ -9,9 +9,9 @@
 //!
 //! - `builtin_calls`         ← `exec::call::builtin_dispatch::exec_builtin`
 //! - `native_calls`          ← `interp::ops::exec_ffi::ffi_call`
-//! - `jit_methods_compiled`  ← successful ordinary and OSR compiles via `FrameService::record_compile_stats`
-//! - `jit_compile_us_total`  ← successful ordinary compiles after taking the compiler lock,
-//!   through entry publication. Excludes lock wait, rejected attempts and OSR.
+//! - `jit_methods_compiled`  ← successful ordinary, async-resume, and OSR compiles via `FrameService::record_compile_stats`
+//! - `jit_compile_us_total`  ← successful ordinary, async-resume, and OSR compiles after taking the compiler lock,
+//!   through entry publication. Excludes lock wait and rejected attempts.
 //! - `jit_native_from_interp`← `interp::ops::exec_call` / `exec_vcall` native routing
 //! - `exceptions_thrown`     ← shared `exception::record_throw`
 //! - `exceptions_caught`     ← shared `exception::record_catch`

@@ -303,10 +303,27 @@ impl JitRuntime {
         let compiled = if prep_st != ComponentStatus::OK {
             FnEntry::rejected()
         } else {
-            let mut guard = self.lock_compiler();
+            #[cfg(feature = "test-hooks")]
+            let allow_defer = self.busy_deferrals_enabled.load(Ordering::Relaxed);
+            #[cfg(not(feature = "test-hooks"))]
+            let allow_defer = true;
+            let mut guard = if allow_defer {
+                match self.lazy.try_lock() {
+                    Ok(g) => g,
+                    Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+                    Err(std::sync::TryLockError::WouldBlock) => {
+                        #[cfg(feature = "test-hooks")]
+                        self.busy_deferrals_count.fetch_add(1, Ordering::Relaxed);
+                        return cached(&self.lock_osr()).flatten();
+                    }
+                }
+            } else {
+                self.lock_compiler()
+            };
             if let Some(hit) = cached(&self.lock_osr()) {
                 return hit;
             }
+            let t0 = std::time::Instant::now();
             let e = match compile_under_lock(
                 &self.services,
                 self.module,
@@ -316,7 +333,13 @@ impl JitRuntime {
                 Some(k),
             ) {
                 Ok((code_ptr, _, _, _, _, _, _, _)) => {
-                    unsafe { (self.services.frame.record_compile_stats)(ctx, 1, 0) };
+                    unsafe {
+                        (self.services.frame.record_compile_stats)(
+                            ctx,
+                            1,
+                            t0.elapsed().as_micros() as u64,
+                        );
+                    }
                     FnEntry {
                         ptr: code_ptr,
                         max_reg: info.max_reg as usize,
@@ -337,6 +360,7 @@ impl JitRuntime {
                 }
                 Err(_) => FnEntry::rejected(),
             };
+            drop(guard);
             let mut map = self.lock_osr();
             let entry = map.entry((id, k)).or_insert(e);
             return if entry.is_rejected() {

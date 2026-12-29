@@ -380,3 +380,43 @@ fn elem_mode_cache_hits_skips_missing_and_invalidates_on_reload() {
     assert_eq!(state.elem_mode_memo_len(), 0);
 }
 
+#[test]
+fn alloc_ir_id_is_dense_per_vm_metadata_state() {
+    static EMPTY: super::super::builtin_catalog::BuiltinCatalog =
+        super::super::builtin_catalog::BuiltinCatalog::new(&[]);
+    let vm_a = super::MetadataState::new(None, &EMPTY);
+    let vm_b = super::MetadataState::new(None, &EMPTY);
+    assert_eq!(vm_a.alloc_ir_id(), 1);
+    assert_eq!(vm_a.alloc_ir_id(), 2);
+    // A fresh VM starts its dense ir_id sequence independently from 1.
+    assert_eq!(vm_b.alloc_ir_id(), 1);
+    assert_eq!(vm_b.alloc_ir_id(), 2);
+}
+
+#[test]
+fn target_key_memo_caches_by_registry_and_upgrades_provisional_on_epoch_bump() {
+    let state = TypeQueries::new();
+    // Registered entry stays valid even when reg_epoch advances.
+    let k1 = state.cached_target_key(0x1000, "Demo.Box<int>", 1, || (42, true));
+    assert_eq!(k1, 42);
+    let k1_hit = state.cached_target_key(0x1000, "Demo.Box<int>", 2, || {
+        panic!("expected registered target_key memo hit across epoch bump")
+    });
+    assert_eq!(k1_hit, 42);
+
+    // Provisional name_key hits at the same reg_epoch, then upgrades once reg_epoch advances.
+    assert_eq!(state.cached_target_key(0x1000, "Late.Other", 2, || (86, false)), 86);
+    assert_eq!(
+        state.cached_target_key(0x1000, "Late.Other", 2, || panic!("expected provisional hit")),
+        86
+    );
+    assert_eq!(state.cached_target_key(0x1000, "Late.Other", 3, || (87, true)), 87);
+
+    // Different registry pointer or target name resolves independently.
+    assert_eq!(state.cached_target_key(0x2000, "Demo.Box<int>", 3, || (77, true)), 77);
+    assert_eq!(state.cached_target_key(0x1000, "Demo.Box<string>", 3, || (88, true)), 88);
+
+    state.invalidate_all();
+    assert_eq!(state.cached_target_key(0x1000, "Demo.Box<int>", 3, || (99, true)), 99);
+}
+

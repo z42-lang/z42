@@ -390,3 +390,40 @@ fn busy_tiered_call_profile() {
         }
     }
 }
+
+#[test]
+fn busy_osr_defers_without_blocking_then_compiles_on_retry() {
+    let mut loop_fn = empty_fn("LoopFn");
+    loop_fn.ret_type = "long".to_string();
+    loop_fn.blocks[0].instructions = vec![Instruction::ConstI64 { dst: 0, val: 7 }];
+    loop_fn.blocks[0].terminator = Terminator::Ret { reg: Some(0) };
+
+    let module = module_of("M", vec![loop_fn]);
+    let vm = VmContext::new();
+    let default_osr = default_config().osr_threshold;
+    install_with_thresholds(&vm, &module, 1, 0, default_osr);
+    let eng = engine_handle(&vm);
+    unsafe { z42_jit::test_hooks::enable_busy_deferrals(eng) };
+
+    let eng_addr = eng as usize;
+    std::thread::scope(|s| {
+        let (ready, acquired) = std::sync::mpsc::channel();
+        let (release, done) = std::sync::mpsc::channel();
+        s.spawn(move || unsafe {
+            z42_jit::test_hooks::with_compiler_held(eng_addr as z42_abi::types::EngineHandle, || {
+                ready.send(()).unwrap();
+                done.recv_timeout(std::time::Duration::from_secs(10))
+                    .expect("OSR blocked on compiler mutex");
+            });
+        });
+        acquired.recv().unwrap();
+        assert!(!super::test_support::resolve_osr(&vm, 0, 0));
+        assert_eq!(unsafe { z42_jit::test_hooks::osr_entry_count(eng) }, 0);
+        release.send(()).unwrap();
+    });
+
+    assert_eq!(unsafe { z42_jit::test_hooks::busy_deferrals(eng) }, 1);
+    assert!(super::test_support::resolve_osr(&vm, 0, 0));
+    assert_eq!(unsafe { z42_jit::test_hooks::osr_entry_count(eng) }, 1);
+    assert_eq!(compiled_count(&vm), 1);
+}

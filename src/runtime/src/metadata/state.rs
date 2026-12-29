@@ -22,6 +22,8 @@ pub struct MetadataState {
     /// Per-VM fallback cache for lowered IR when a shared `Module` already carries another VM's
     /// `Function::lowered_ir` slot. Entries live as long as `VmCore` and hold VM-scoped pointers.
     shared_ir: parking_lot::Mutex<rustc_hash::FxHashMap<usize, Box<super::lowered_ir::CachedIrFunction>>>,
+    /// Per-VM dense monotonic `ir_id` counter (starts at 1 so 0 remains the unset sentinel).
+    next_ir_id: std::sync::atomic::AtomicU64,
 }
 
 impl MetadataState {
@@ -38,7 +40,14 @@ impl MetadataState {
             reflection_types: Box::default(),
             reflection_members: Default::default(),
             shared_ir: Default::default(),
+            next_ir_id: std::sync::atomic::AtomicU64::new(1),
         }
+    }
+
+    /// Allocate the next dense VM-local `ir_id` for a newly lowered `CachedIrFunction`.
+    #[inline]
+    pub(crate) fn alloc_ir_id(&self) -> u64 {
+        self.next_ir_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Return a VM-owned `*const IrFunction` for a function belonging to a cross-VM shared module.
@@ -61,6 +70,7 @@ type Bindings<T> = rustc_hash::FxHashMap<Box<str>, Arc<T>>;
 type ParamMemo = QueryMemo<
     (u32, u32, u64, u32), (Option<Box<str>>, (Option<TypeParamElem>, Option<ElemType>)),
 >;
+type TargetKeyMemo = QueryMemo<(usize, u64), (Box<str>, u32, usize)>;
 
 /// Owned storage only. No guard or context reference can escape the registry visit.
 pub(crate) struct RetiredLookups {
@@ -151,6 +161,7 @@ struct RetiredQueries {
     _params: ParamMemo,
     _arrays: QueryMemo<(usize, u32, u32), ElemType>,
     _elem_modes: QueryMemo<usize, CachedElemMode>,
+    _target_keys: TargetKeyMemo,
 }
 
 /// Per-thread front caches contain only complete, stable lookup answers.
@@ -245,6 +256,8 @@ pub(crate) struct TypeQueries {
     /// Lock-free front cache and memo for `elem_mode(element_type)` when `ElemKind::of == Mixed`.
     elem_kind_cache: ElemKindCache,
     elem_mode_memo: parking_lot::Mutex<QueryMemo<usize, CachedElemMode>>,
+    /// Per-thread target-name → `TypeId` key memo for dynamic generic `is` / `as` targets.
+    target_key_memo: parking_lot::Mutex<TargetKeyMemo>,
 }
 
 impl TypeQueries {
@@ -257,6 +270,7 @@ impl TypeQueries {
             array_elem_memo: Default::default(),
             elem_kind_cache: ElemKindCache::new(),
             elem_mode_memo: Default::default(),
+            target_key_memo: Default::default(),
         }
     }
 
@@ -269,7 +283,39 @@ impl TypeQueries {
             _params: QueryMemo::detach(&self.type_param_elem_memo, || {}),
             _arrays: QueryMemo::detach(&self.array_elem_memo, || {}),
             _elem_modes: QueryMemo::detach(&self.elem_mode_memo, || self.elem_kind_cache.clear()),
+            _target_keys: QueryMemo::detach(&self.target_key_memo, || {}),
         }
+    }
+
+    /// Memoise a dynamic `is` / `as` target name key without touching VM-wide loader / `TypeTable` locks on hit.
+    /// Registered type IDs stay valid until explicit module reload (`usize::MAX`); provisional reserved
+    /// name keys stay valid while `reg_epoch` is unchanged and transparently upgrade once new types register.
+    pub(crate) fn cached_target_key(
+        &self,
+        registry_addr: usize,
+        target: &str,
+        reg_epoch: usize,
+        compute: impl FnOnce() -> (u32, bool),
+    ) -> u32 {
+        let key = (registry_addr, hash_owner(Some(target)));
+        let cached = {
+            let guard = self.target_key_memo.lock();
+            guard.get(&key).and_then(|(seen, id, stamp)| {
+                (&**seen == target && (*stamp == usize::MAX || *stamp == reg_epoch)).then_some(*id)
+            })
+        };
+        if let Some(id) = cached {
+            return id;
+        }
+        let generation = self.instances.generation();
+        let (id, is_registered) = compute();
+        let stamp = if is_registered { usize::MAX } else { reg_epoch };
+        let stored: Box<str> = target.into();
+        let memo = self.target_key_memo.lock();
+        if generation == self.instances.generation() {
+            QueryMemo::publish(memo, key, (stored, id, stamp));
+        }
+        id
     }
 
     #[inline]

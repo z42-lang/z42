@@ -444,6 +444,7 @@ impl LazyLoader {
             reg.register_type(&desc);
         }
         self.type_registry.insert(name, desc);
+        self.types.note_type_registration();
     }
 
     /// cache-ctorless-objnew: **the single funnel** for growing the function registry (`funcs`).

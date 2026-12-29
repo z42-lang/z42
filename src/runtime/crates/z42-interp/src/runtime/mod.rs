@@ -274,8 +274,8 @@ impl BaselineEngine {
 
     /// Resolve or lazily build the [`PreparedPlan`] for `func`.
     ///
-    /// Queries Core's cached `IrFunction` (`OnceLock::get`) and keys by its process-unique
-    /// monotonic `ir_id` through a lock-free segmented table (zero TLS, zero `RwLock` on hit).
+    /// Queries Core's cached `IrFunction` (`OnceLock::get` / per-VM `shared_ir`) and keys by its
+    /// VM-unique dense `ir_id` through a lock-free segmented table (zero TLS, zero `RwLock` on hit).
     #[inline]
     pub(crate) unsafe fn plan_of(
         &self,

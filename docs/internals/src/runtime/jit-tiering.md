@@ -60,8 +60,8 @@ done
 后两段各调 8 次 `Hot`，每次循环 10 万轮，分别记录预热和预热后时间。进程启动和入口函数编译需另测墙钟时间。
 
 另外一轮在 VM 参数中加 `--set jit-profile=true --stats=json`，分别观察 `lazy-compile` 和 `osr-compile`。
-同一函数可能先编译 OSR 入口，再编译普通入口。`jit_methods_compiled` 包含两者的成功编译次数，
-`jit_compile_us_total` 只累加普通入口成功编译的时间。编译日志本身不能证明 OSR 交接成功，也不提供机器码字节数。
+同一函数可能先编译 OSR 入口，再编译普通入口。`jit_methods_compiled` 与 `jit_compile_us_total`
+同时累加普通入口和 OSR 入口成功编译的次数与锁内耗时。编译日志本身不能证明 OSR 交接成功，也不提供机器码字节数。
 
 ### 阈值对惰性函数同样生效
 
@@ -114,7 +114,7 @@ flowchart TD
     C --> D{count == osr_threshold?<br/>恰好一次}
     D -- 否 --> E[block_idx = target; 继续解释]
     D -- 是 --> F[resolve_osr_entry&#40;id, target&#41;<br/>编译/复用 OSR 变体]
-    F -- None&#40;不可翻译&#41; --> E
+    F -- None&#40;不可翻译或编译锁忙&#41; --> E
     F -- Some&#40;entry&#41; --> G[复制寄存器并保留帧标识与类型实参<br/>进入原生循环头]
     G --> H[marshal ExecOutcome<br/>return 出 exec_function_body]
 ```
@@ -126,6 +126,7 @@ flowchart TD
   正常 prologue（safepoint + `regs_base` + 数组指针 / 字段守卫 hoist——都是需支配全函数的 SSA 值），然后
   `jump cl_blocks[K]`。block `0..K` 变不可达，`seal_all_blocks` 时被 DCE。**非 OSR 路径（`None`）
   字节不变**——专用入口块只在 `Some` 时创建。
+- **非阻塞编译锁退让**：与普通分层调用一致，`resolve_osr_entry` 以 `try_lock` 获取编译器互斥锁；若其他线程正在编译，当前 mutator 不在未 park 状态下阻塞等锁（避免拖慢 STW GC），直接退回解释器继续执行，且不写入永久拒绝标记。
 - **引用写回**：原生帧直接返回会跳过解释器的写回步骤，因此带有待写回引用参数的帧必须保留在解释器中。对应测试为 `osr/ref_param_writeback`。
 - **缓存**：`JitRuntime.osr_entries: Mutex<HashMap<(id, K), FnEntry>>`——按 `(JIT id, 循环头 K)`
   键（一函数两循环可在不同 K OSR）。入口函数与惰性函数都能 OSR（id 由 `id_of_func` 取得）。OSR 是稀有事件，用普通 Mutex（非热路径 lock-free 槽表）够。
