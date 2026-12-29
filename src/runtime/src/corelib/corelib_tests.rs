@@ -36,7 +36,7 @@ fn ctx_with_std_type() -> std::pin::Pin<Box<VmContext>> {
         ],
         field_index: fi,
         vtable: Vec::new(),
-        vtable_index: NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: NameIndex::new(),
         cold: None,
     });
     let mut types = rustc_hash::FxHashMap::default();
@@ -57,7 +57,7 @@ fn obj(ctx: &VmContext, class_name: &str) -> Value {
         fields: Vec::new(),
         field_index: crate::zpkg::NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: crate::zpkg::NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(),
         cold: None,
         id: crate::object::tokens::TypeId::UNRESOLVED,
     });

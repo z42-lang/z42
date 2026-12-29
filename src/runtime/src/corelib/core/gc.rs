@@ -129,7 +129,7 @@ fn gc_handle_type_desc() -> Arc<TypeDesc> {
             fields,
             field_index,
             vtable: Vec::new(),
-            vtable_index: crate::zpkg::NameIndex::new(),
+            owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(),
             id: TypeId::UNRESOLVED,
         })
     }).clone()
@@ -165,7 +165,7 @@ fn heap_stats_type_desc() -> Arc<TypeDesc> {
             fields,
             field_index,
             vtable: Vec::new(),
-            vtable_index: crate::zpkg::NameIndex::new(),
+            owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(),
             id: TypeId::UNRESOLVED,
         })
     }).clone()
@@ -349,7 +349,7 @@ fn soft_handle_type_desc() -> Arc<TypeDesc> {
             fields,
             field_index,
             vtable: Vec::new(),
-            vtable_index: crate::zpkg::NameIndex::new(),
+            owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(),
             id: TypeId::UNRESOLVED,
         })
     }).clone()

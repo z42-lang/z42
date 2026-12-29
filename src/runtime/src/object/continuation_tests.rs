@@ -28,7 +28,7 @@ fn payload_td() -> Arc<TypeDesc> {
         fields,
         field_index,
         vtable: Vec::new(),
-        vtable_index: Default::default(),
+        owner_assembly: Default::default(), vtable_index: Default::default(),
         cold: None,
         id: crate::object::tokens::TypeId::UNRESOLVED,
     })

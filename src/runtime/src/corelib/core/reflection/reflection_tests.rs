@@ -30,7 +30,7 @@ fn td_with_flags(name: &str, class_flags: u8) -> Arc<TypeDesc> {
         fields: Vec::new(),
         field_index: NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: NameIndex::new(),
         cold: None,
         id: TypeId::UNRESOLVED,
     })
@@ -47,7 +47,7 @@ fn td_with_visibility(name: &str, visibility: u8) -> Arc<TypeDesc> {
         fields: Vec::new(),
         field_index: NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: NameIndex::new(),
         cold: None,
         id: TypeId::UNRESOLVED,
     })
@@ -185,7 +185,7 @@ fn type_properties_ignores_non_accessor_methods() {
         fields: Vec::new(),
         field_index: NameIndex::new(),
         vtable: vec![("Foo".to_string(), "Demo.WithMethod.Foo".to_string())],
-        vtable_index: NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: NameIndex::new(),
         cold: None,
         id: TypeId::UNRESOLVED,
     });
@@ -226,7 +226,7 @@ fn static_fields_accessor_reads_cold() {
         fields: Vec::new(),
         field_index: NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: NameIndex::new(),
         cold: None,
         id: TypeId::UNRESOLVED,
     };
@@ -261,7 +261,7 @@ fn field_attributes_accessor_reads_cold() {
         fields: Vec::new(),
         field_index: NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: NameIndex::new(),
         cold: None,
         id: TypeId::UNRESOLVED,
     };

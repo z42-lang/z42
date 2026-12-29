@@ -141,8 +141,6 @@ pub(crate) struct ContextRegistry {
     /// Explicitly unloading contexts and opt-in automatic contexts. Ordinary
     /// active contexts never participate in the per-object ownership scan.
     pending: ContextLiveness,
-    // Non-owning descriptor addresses, valid until the assembly is detached.
-    type_owners: HashMap<usize, AssemblyId>,
     /// Number of contexts in `Unloading` state. GC gates its per-object liveness
     /// hook on this being > 0 (zero-cost when no unload is in flight). `Arc` so
     /// the GC can read it cheaply without locking the registry.
@@ -250,7 +248,6 @@ impl ContextRegistry {
             })]),
             pending: ContextLiveness::default(),
             resident: HashMap::new(),
-            type_owners: HashMap::new(),
             static_modules: HashMap::new(),
             static_owners: Arc::new(AtomicUsize::new(0)),
             unloading_count: Arc::new(AtomicUsize::new(0)),
@@ -347,7 +344,7 @@ impl ContextRegistry {
         if owner.is_collectible {
             if self.pending.unloading.contains(&ctx) { self.pending.track(ctx, aid, &module); }
             for td in module.type_registry.values() {
-                self.type_owners.insert(Arc::as_ptr(td) as usize, aid);
+                td.set_assembly_id(aid);
             }
         }
         self.assemblies.insert(aid.0, AssemblyEntry {
@@ -481,7 +478,6 @@ impl ContextRegistry {
                         assemblies.insert(aid);
                         for td in module.type_registry.values() {
                             let address = Arc::as_ptr(td) as usize;
-                            self.type_owners.remove(&address);
                             self.pending.td_to_ctx.remove(&address);
                             self.pending.definitions.remove(&td.id);
                             types.insert(td.id);
@@ -495,11 +491,6 @@ impl ContextRegistry {
         }
         if !to_reclaim.is_empty() {
             self.static_owners.store(self.static_modules.len(), Ordering::Release);
-            if let Some(target) = crate::metadata::reflection::unload_index_target(
-                self.type_owners.len(), self.type_owners.capacity(),
-            ) {
-                self.type_owners.shrink_to(target);
-            }
             if let Some(target) = crate::metadata::reflection::unload_index_target(
                 self.static_modules.len(), self.static_modules.capacity(),
             ) {
@@ -636,8 +627,12 @@ impl ContextRegistry {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn private_type_owner(&self, td: &TypeDesc) -> Option<(AssemblyId, Arc<Module>)> {
-        let id = *self.type_owners.get(&(std::ptr::from_ref(td) as usize))?;
+        let id = td.assembly_id();
+        if id == AssemblyId::ROOT {
+            return None;
+        }
         Some((id, self.assembly_module(id)?))
     }
 

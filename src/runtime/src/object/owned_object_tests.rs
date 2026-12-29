@@ -12,7 +12,7 @@ fn td(name: &str) -> Arc<TypeDesc> {
         fields: Vec::new(),
         field_index: crate::zpkg::NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: crate::zpkg::NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(),
         cold: None,
         id: crate::object::tokens::TypeId::UNRESOLVED,
     })

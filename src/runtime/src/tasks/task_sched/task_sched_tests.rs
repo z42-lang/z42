@@ -117,7 +117,7 @@ fn task_fixture(ctx: &crate::vm::VmContext, id: i64) -> crate::object::Value {
             FieldSlot { name: "_result".into(), type_tag: "long".into(), visibility: 0 },
             FieldSlot { name: "_exception".into(), type_tag: "object".into(), visibility: 0 },
         ],
-        field_index, vtable: Vec::new(), vtable_index: NameIndex::new(),
+        field_index, vtable: Vec::new(), owner_assembly: Default::default(), vtable_index: NameIndex::new(),
         cold: None, id: TypeId::UNRESOLVED,
     });
     ctx.heap().alloc_object(td, vec![Value::I64(id), Value::Null, Value::Null], NativeData::None)

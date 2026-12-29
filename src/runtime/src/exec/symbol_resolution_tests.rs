@@ -153,7 +153,7 @@ use std::sync::Arc;
 fn type_desc(name: &str, class_flags: u8, cold: TypeDescCold) -> Arc<TypeDesc> {
     Arc::new(TypeDesc {
         name: name.into(), class_flags, fields: Vec::new(), field_index: NameIndex::new(),
-        vtable: Vec::new(), vtable_index: NameIndex::new(), base_name: None, visibility: 0,
+        vtable: Vec::new(), owner_assembly: Default::default(), vtable_index: NameIndex::new(), base_name: None, visibility: 0,
         cold: Some(Box::new(cold)), id: TypeId::UNRESOLVED,
     })
 }

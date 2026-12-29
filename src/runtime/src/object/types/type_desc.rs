@@ -47,6 +47,11 @@ pub struct TypeDesc {
     /// (0=public / 1=private / 2=protected / 3=internal). Reflection only; backs
     /// `Type.IsPublic` / `IsNotPublic` / `IsNested{Public,Private,Family,Assembly}`.
     pub visibility: u8,
+    /// Owning assembly id (`AssemblyId::ROOT` for resident host types; stamped
+    /// once with the collectible `AssemblyId` on context publication). Fits in
+    /// the existing 6-byte padding after `visibility` at zero size cost, letting
+    /// runtime hot paths check type ownership without locking `ContextRegistry`.
+    pub owner_assembly: crate::object::identity::AssemblySlot,
     /// review.md E2.P1 Step 1 : five rarely-accessed fields
     /// (own_fields / own_methods / type_params / type_args /
     /// type_param_constraints) live behind an `Option<Box<TypeDescCold>>`.
@@ -212,6 +217,16 @@ pub struct TypeDescCold {
 }
 
 impl TypeDesc {
+    #[inline]
+    pub fn assembly_id(&self) -> crate::object::identity::AssemblyId {
+        self.owner_assembly.get()
+    }
+
+    #[inline]
+    pub(crate) fn set_assembly_id(&self, id: crate::object::identity::AssemblyId) {
+        self.owner_assembly.set(id);
+    }
+
     #[inline]
     pub fn shared_name(&self) -> Arc<str> {
         match self.cold.as_ref() {

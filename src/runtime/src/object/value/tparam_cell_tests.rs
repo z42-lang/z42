@@ -53,7 +53,7 @@ pub(crate) fn tparam_td(n: usize) -> Arc<TypeDesc> {
         fields,
         field_index,
         vtable: Vec::new(),
-        vtable_index: crate::zpkg::NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(),
         cold: Some(Box::new(TypeDescCold {
             composed_object_layout: Some(layout),
             type_params,

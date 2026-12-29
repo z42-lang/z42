@@ -38,7 +38,7 @@ fn register_pair(vm: &VmContext) {
         ],
         field_index: NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: NameIndex::new(),
         base_name: None,
         visibility: 0,
         cold: Some(Box::new(TypeDescCold {

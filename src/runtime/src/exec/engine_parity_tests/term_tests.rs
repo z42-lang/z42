@@ -382,7 +382,7 @@ fn check_typed_catch(indexed: bool) {
         }],
         field_index,
         vtable: vec![],
-        vtable_index: Default::default(),
+        owner_assembly: Default::default(), vtable_index: Default::default(),
         cold: None,
     });
     m.type_registry.insert(td.name.clone(), td.clone());
