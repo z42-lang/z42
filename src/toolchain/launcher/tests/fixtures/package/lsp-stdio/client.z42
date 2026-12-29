@@ -9,12 +9,18 @@ string Frame(string body) {
 
 JsonValue ReadReply(ProcessHandle proc, Stream output) {
     // 只计算等待这一帧的时间。独立 CLI 查询和文件准备不应耗尽服务的回复期限。
-    var watchdog = Timer.StartOnce(45000, () => {
-        ConsoleError.WriteLine("LSP reply timed out after 45000 ms");
-        proc.Kill();
+    using var watchdogCts = new CancellationSource();
+    using var watchdogScope = Task.Scope(true);
+    watchdogScope.Spawn(() => {
+        try {
+            using var _ = Cancellation.Bind(watchdogCts);
+            Task.Sleep(45000);
+            ConsoleError.WriteLine("LSP reply timed out after 45000 ms");
+            proc.Kill();
+        } catch (OperationCanceledException e) { }
     });
     try { return ReadFrame(output); }
-    finally { watchdog.StopAndJoin(); }
+    finally { watchdogCts.Cancel(); }
 }
 
 JsonValue ReadFrame(Stream output) {

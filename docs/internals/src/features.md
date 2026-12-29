@@ -219,7 +219,7 @@ record 位置解构、属性模式、嵌套、裸绑定、`if` 守卫，外加 o
 
 ### OS 线程、无染色并发与结构化作用域
 
-核心并发与同步原语（`Task` / `Task<T>` / `TaskScope` / `TaskPromise*` / `Cancellation*` / `Channel<T>` / `Mutex<T>` / `RwLock<T>` / `Semaphore` / `Atomic*` / `Interlocked` / `Selector` / `Thread`）物理归属 `z42.core`（命名空间 `Std.Threading`），随隐式 prelude 自动加载；高阶工具（`Timer` / `PeriodicTimer` / `AsyncLazy<T>` / `Watch<T>` / `StateMachine<TState, TEvent>` / `Once` / `CountdownEvent` / `Barrier` / `Parallel`）位于 `z42.threading`。
+核心并发与同步原语（`Task` / `Task<T>` / `TaskScope` / `TaskPromise*` / `Cancellation*` / `Channel<T>` / `Mutex<T>` / `RwLock<T>` / `Semaphore` / `Atomic*` / `Selector` / `Thread`）物理归属 `z42.core`（命名空间 `Std.Threading`），随隐式 prelude 自动加载；高阶工具（`PeriodicTimer` / `Broadcast<T>` / `Watch<T>` / `AsyncLazy<T>` / `StateMachine<TState, TEvent>` / `Once` / `CountdownEvent` / `Barrier` / `Parallel`）位于 `z42.threading`。
 
 **为什么临界区不做成关键字**：`Mutex<T>.Lock(body)` 用闭包表达同一件事，零新语法。
 `lock` 关键字还会诱导「锁住任意对象」这种 C# 式反模式——`Mutex<T>` 把锁和它保护的数据绑在一起。

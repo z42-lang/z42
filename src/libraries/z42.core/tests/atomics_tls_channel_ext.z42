@@ -52,7 +52,7 @@ void test_atomic_int_32bit_truncation_and_cas_wraparound() {
     ai.Store(minVal, MemoryOrder.Release);
     Assert.Equal(maxVal, ai.Decrement());
     Assert.Equal(minVal, ai.Increment());
-    Assert.Equal(minVal, Interlocked.CompareExchange(ai, 7, minVal));
+    Assert.Equal(minVal, ai.CompareExchange(minVal, 7));
     Assert.Equal(7, ai.Load(MemoryOrder.Relaxed));
 }
 
@@ -61,16 +61,16 @@ void test_atomic_bitwise_and_invalid_memory_orders() {
     var ai = new AtomicInt(0b1010);
     Assert.Equal(0b1010, ai.FetchOr(0b0101, MemoryOrder.AcqRel));
     Assert.Equal(0b1111, ai.Load());
-    Assert.Equal(0b1111, Interlocked.And(ai, 0b1100));
-    Assert.Equal(0b1100, Interlocked.Xor(ai, 0b0110));
-    Assert.Equal(0b1010, Interlocked.Or(ai, 0b0001));
+    Assert.Equal(0b1111, ai.FetchAnd(0b1100));
+    Assert.Equal(0b1100, ai.FetchXor(0b0110));
+    Assert.Equal(0b1010, ai.FetchOr(0b0001));
     Assert.Equal(0b1011, ai.FetchAdd(5, MemoryOrder.SeqCst));
     Assert.Equal(16, ai.Load());
 
     var al = new AtomicLong(0x0F0FL);
-    Assert.Equal(0x0F0FL, Interlocked.Or(al, 0xF000L));
-    Assert.Equal(0xFF0FL, Interlocked.And(al, 0xFF00L));
-    Assert.Equal(0xFF00L, Interlocked.Xor(al, 0x0FF0L));
+    Assert.Equal(0x0F0FL, al.FetchOr(0xF000L));
+    Assert.Equal(0xFF0FL, al.FetchAnd(0xFF00L));
+    Assert.Equal(0xFF00L, al.FetchXor(0x0FF0L));
     Assert.Equal(0xF0F0L, al.Load(MemoryOrder.Acquire));
 
     bool badLoad = false;
@@ -112,7 +112,7 @@ void test_atomic_reference_treiber_stack_under_gc_pressure() {
                 while (true) {
                     RefNode cur = head.Load(MemoryOrder.Acquire);
                     node.Next = cur;
-                    if (Object.ReferenceEquals(Interlocked.CompareExchange(head, node, cur), cur)) {
+                    if (Object.ReferenceEquals(head.CompareExchange(cur, node), cur)) {
                         break;
                     }
                 }
@@ -131,7 +131,7 @@ void test_atomic_reference_treiber_stack_under_gc_pressure() {
     }
 
     GC.Collect();
-    RefNode popped = Interlocked.Exchange<RefNode>(head, null);
+    RefNode popped = head.Exchange(null);
     Assert.True(head.Load() == null);
 
     int count = 0;

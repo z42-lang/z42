@@ -399,77 +399,38 @@ public class Task : IDisposable {
     }
 
     /// 并发等待任意 `IEnumerable<Task>` 集合中的任务全部成功。
-    public static void WhenAllOf(IEnumerable<Task> tasks) {
+    public static void WhenAll(IEnumerable<Task> tasks) {
         TaskCombinators.WhenAllArray(Task._collectTasks(tasks));
     }
 
     /// 并发等待任意 `IEnumerable<Task<T>>` 集合中的带值任务全部成功，按输入顺序返回结果数组 `T[]`。
-    public static T[] WhenAllOf<T>(IEnumerable<Task<T>> tasks) {
+    public static T[] WhenAll<T>(IEnumerable<Task<T>> tasks) {
         return TaskCombinators.WhenAllTyped<T>(Task._collectTypedTasks<T>(tasks));
     }
 
     /// 等待任意 `IEnumerable<Task>` 集合中的任务全部进入终态，不抛出子任务自身异常。
-    public static void WhenAllSettledOf(IEnumerable<Task> tasks) {
+    public static void WhenAllSettled(IEnumerable<Task> tasks) {
         TaskCombinators.WhenAllSettledArray(Task._collectTasks(tasks));
     }
 
     /// 等待任意 `IEnumerable<Task>` 集合中首个进入终态者并返回该胜出任务句柄；可选自动取消其余任务。
-    public static Task WhenAnyOf(IEnumerable<Task> tasks, bool cancelOthers = false) {
+    public static Task WhenAny(IEnumerable<Task> tasks, bool cancelOthers = false) {
         return TaskCombinators.WhenAnyArray(Task._collectTasks(tasks), cancelOthers);
     }
 
     /// 等待任意 `IEnumerable<Task<T>>` 集合中首个进入终态者并返回该胜出 `Task<T>` 句柄；可选自动取消其余任务。
-    public static Task<T> WhenAnyOf<T>(IEnumerable<Task<T>> tasks, bool cancelOthers = false) {
+    public static Task<T> WhenAny<T>(IEnumerable<Task<T>> tasks, bool cancelOthers = false) {
         return TaskCombinators.WhenAnyTyped<T>(Task._collectTypedTasks<T>(tasks), cancelOthers);
     }
 
-    /// 返回按任务实际完成顺序逐个产出已完成 `Task` 句柄的可枚举序列（集合版）。
-    public static TaskEachSequence WhenEachOf(IEnumerable<Task> tasks) {
+    /// 返回按任务实际完成顺序逐个产出已完成 `Task` 句柄的可枚举序列（集合重载）。
+    public static TaskEachSequence WhenEach(IEnumerable<Task> tasks) {
         return new TaskEachSequence(Task._collectTasks(tasks));
     }
 
-    /// 返回按任务实际完成顺序逐个产出已完成 `Task<T>` 句柄的可枚举序列（集合版）。
-    public static TaskEachSequence<T> WhenEachOf<T>(IEnumerable<Task<T>> tasks) {
+    /// 返回按任务实际完成顺序逐个产出已完成 `Task<T>` 句柄的可枚举序列（集合重载）。
+    public static TaskEachSequence<T> WhenEach<T>(IEnumerable<Task<T>> tasks) {
         return new TaskEachSequence<T>(Task._collectTypedTasks<T>(tasks));
-    }
-
-    /// 有界并发映射：以不超过 `maxConcurrency` 的并发度对 `items` 逐项执行 `transform`，按输入顺序返回 `TOut[]`。
-    ///
-    /// 任一项失败或取消时，结构化作用域自动取消其余在途任务并抛出首个异常。
-    /// @throws ArgumentNullException `items` 或 `transform` 为 null 时。
-    /// @throws ArgumentOutOfRangeException `maxConcurrency < 1` 时。
-    public static TOut[] Map<TIn, TOut>(IEnumerable<TIn> items, int maxConcurrency, Func<TIn, TOut> transform) {
-        if (items == null) { throw new ArgumentNullException("items"); }
-        if (transform == null) { throw new ArgumentNullException("transform"); }
-        if (maxConcurrency < 1) { throw new ArgumentOutOfRangeException("maxConcurrency"); }
-        TIn[] input = new TIn[8];
-        int n = 0;
-        foreach (TIn item in items) {
-            if (n == input.Length) {
-                TIn[] grown = new TIn[input.Length * 2];
-                for (int k = 0; k < n; k = k + 1) { grown[k] = input[k]; }
-                input = grown;
-            }
-            input[n] = item;
-            n = n + 1;
-        }
-        TOut[] results = new TOut[n];
-        if (n == 0) { return results; }
-        int workers = n < maxConcurrency ? n : maxConcurrency;
-        var cursor = new AtomicInt(0);
-        using (var scope = Task.Scope()) {
-            for (int w = 0; w < workers; w = w + 1) {
-                scope.Spawn(() => {
-                    while (true) {
-                        Cancellation.CheckRequested();
-                        int idx = cursor.FetchAdd(1);
-                        if (idx >= n) { break; }
-                        results[idx] = transform(input[idx]);
-                    }
-                });
-            }
-        }
-        return results;
     }
 
     private static Task[] _collectTasks(IEnumerable<Task> tasks) {

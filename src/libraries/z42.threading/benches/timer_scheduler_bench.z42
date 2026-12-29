@@ -4,24 +4,11 @@ using Std.Threading;
 using Std.Harness;
 
 [Benchmark]
-void timer_waiting_create_cancel_32(Bencher b) {
+void periodic_timer_create_dispose_32(Bencher b) {
     b.iter(() => {
-        Timer[] timers = new Timer[32];
-        for (int i = 0; i < timers.Length; i++) { timers[i] = Timer.StartOnce(60000, () => {}); }
-        for (int i = 0; i < timers.Length; i++) { timers[i].Stop(); }
-        for (int i = 0; i < timers.Length; i++) { timers[i].StopAndJoin(); }
+        PeriodicTimer[] timers = new PeriodicTimer[32];
+        for (int i = 0; i < timers.Length; i++) { timers[i] = new PeriodicTimer(60000); }
+        for (int i = 0; i < timers.Length; i++) { timers[i].Dispose(); }
         GC.KeepAlive(timers);
     });
-}
-
-[Benchmark]
-void timer_is_running_128(Bencher b) {
-    Timer timer = Timer.StartOnce(60000, () => {});
-    try {
-        b.iter(() => {
-            int count = 0;
-            for (int i = 0; i < 128; i++) { if (timer.IsRunning()) { count = count + 1; } }
-            GC.KeepAlive(count);
-        });
-    } finally { timer.StopAndJoin(); }
 }

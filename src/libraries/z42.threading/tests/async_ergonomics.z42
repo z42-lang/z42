@@ -45,15 +45,36 @@ void test_timespan_overloads_and_semaphore_cas_and_mutex_action() {
     }
     Assert.Equal(2, sem.CurrentCount());
 
-    // Mutex<T>.WithLock(Action<T>) & TryWithLock(Action<T>)
+    // Mutex<T>.Lock(Action<T>) & TryLock(Action<T>)
     var mu = new Mutex<List<int>>(new List<int>());
-    mu.WithLock((List<int> list) => { list.Add(10); });
-    Assert.True(mu.TryWithLock((List<int> list) => { list.Add(20); }));
+    mu.Lock((List<int> list) => { list.Add(10); });
+    Assert.True(mu.TryLock((List<int> list) => { list.Add(20); }));
     Assert.Equal(2, mu.Read<int>((List<int> list) => list.Count));
 
     // PeriodicTimer(TimeSpan)
     using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(5));
     Assert.True(timer.WaitForNextTick());
+
+    // CancellationSource(TimeSpan), CancelAfter(TimeSpan), Selector.After(TimeSpan), Barrier/CountdownEvent(TimeSpan)
+    using var cts1 = new CancellationSource(TimeSpan.FromMilliseconds(0));
+    Assert.True(cts1.IsCanceled);
+    using var cts2 = new CancellationSource();
+    cts2.CancelAfter(TimeSpan.FromMilliseconds(0));
+    Assert.True(cts2.IsCanceled);
+
+    var sel = new Selector();
+    SelectTimer timerArm = sel.After(TimeSpan.FromMilliseconds(5));
+    Assert.Equal(timerArm.CaseId, sel.Wait());
+    timerArm.Reset(TimeSpan.FromMilliseconds(5));
+    Assert.Equal(timerArm.CaseId, sel.Wait());
+
+    using var barrier = new Barrier(2);
+    Assert.False(barrier.SignalAndWait(TimeSpan.FromMilliseconds(5)));
+
+    var cde = new CountdownEvent(1);
+    Assert.False(cde.Wait(TimeSpan.FromMilliseconds(5)));
+    cde.Signal();
+    Assert.True(cde.Wait(TimeSpan.FromMilliseconds(50)));
 }
 
 [Test]
@@ -67,7 +88,7 @@ void test_task_collection_combinators_and_bounded_map() {
             return v * 10;
         }));
     }
-    int[] results = Task.WhenAllOf<int>(tasks);
+    int[] results = Task.WhenAll<int>(tasks);
     Assert.Equal(5, results.Length);
     Assert.Equal(10, results[0]);
     Assert.Equal(50, results[4]);
@@ -76,7 +97,7 @@ void test_task_collection_combinators_and_bounded_map() {
     eachList.Add(Task.FromResult<int>(1));
     eachList.Add(Task.FromResult<int>(2));
     int sum = 0;
-    foreach (Task<int> t in Task.WhenEachOf<int>(eachList)) {
+    foreach (Task<int> t in Task.WhenEach<int>(eachList)) {
         sum = sum + t.Result();
     }
     Assert.Equal(3, sum);
@@ -84,15 +105,15 @@ void test_task_collection_combinators_and_bounded_map() {
     var anyList = new List<Task<int>>();
     anyList.Add(Task.FromResult<int>(99));
     anyList.Add(Task.FromResult<int>(100));
-    Task<int> winner = Task.WhenAnyOf<int>(anyList);
+    Task<int> winner = Task.WhenAny<int>(anyList);
     Assert.True(winner.IsCompletedSuccessfully);
 
-    // Bounded-concurrency Task.Map preserves order and respects maxConcurrency.
+    // Bounded-concurrency Parallel.Map preserves order and respects maxConcurrency.
     var items = new List<int>();
     for (int i = 0; i < 8; i = i + 1) { items.Add(i); }
     var active = new AtomicInt(0);
     var maxObserved = new AtomicInt(0);
-    int[] mapped = Task.Map<int, int>(items, 2, (int x) => {
+    int[] mapped = Parallel.Map<int, int>(items, (int x) => {
         int cur = active.Increment();
         while (true) {
             int prev = maxObserved.Load();
@@ -101,19 +122,19 @@ void test_task_collection_combinators_and_bounded_map() {
         Task.Sleep(TimeSpan.FromMilliseconds(3));
         active.Decrement();
         return x * x;
-    });
+    }, 2);
     Assert.Equal(8, mapped.Length);
     Assert.Equal(0, mapped[0]);
     Assert.Equal(49, mapped[7]);
     Assert.True(maxObserved.Load() <= 2);
 
-    // Task.Map edge cases: empty input and input smaller than maxConcurrency.
-    int[] emptyMapped = Task.Map<int, int>(new List<int>(), 4, (int x) => x + 1);
+    // Parallel.Map edge cases: empty input and input smaller than maxConcurrency.
+    int[] emptyMapped = Parallel.Map<int, int>(new List<int>(), (int x) => x + 1, 4);
     Assert.Equal(0, emptyMapped.Length);
     var small = new List<int>();
     small.Add(3);
     small.Add(4);
-    int[] smallMapped = Task.Map<int, int>(small, 8, (int x) => x * 2);
+    int[] smallMapped = Parallel.Map<int, int>(small, (int x) => x * 2, 8);
     Assert.Equal(2, smallMapped.Length);
     Assert.Equal(6, smallMapped[0]);
     Assert.Equal(8, smallMapped[1]);
@@ -256,4 +277,78 @@ void test_async_lazy_cancel_does_not_poison_and_watch_propagates_outer_timeout()
         w.Close();
         Assert.True(w.IsClosed);
     }
+}
+
+[Test]
+void test_broadcast_fanout_foreach_lag_timeout_and_close() {
+    var bus = new Broadcast<int>(3);
+    Assert.Equal(3, bus.Capacity);
+    Assert.False(bus.IsClosed);
+    Assert.Equal(0, bus.SubscriberCount);
+
+    using var sub1 = bus.Subscribe();
+    using var sub2 = bus.Subscribe();
+    Assert.Equal(2, bus.SubscriberCount);
+
+    // 1. Fan-out: both subscribers receive all messages in order via foreach / Recv.
+    using (var scope = Task.Scope()) {
+        Task<int> sum1 = scope.Spawn<int>(() => {
+            int total = 0;
+            foreach (int x in sub1) { total = total + x; }
+            return total;
+        });
+        Task<int> sum2 = scope.Spawn<int>(() => {
+            int total = 0;
+            int v = 0;
+            while (sub2.Recv(ref v)) { total = total + v; }
+            return total;
+        });
+
+        Assert.Equal(2, bus.Send(10));
+        Assert.Equal(2, bus.Send(20));
+        Assert.Equal(2, bus.Send(30));
+        bus.Close();
+        Assert.True(bus.IsClosed);
+
+        (r1, r2) = Task.WhenAll<int, int>(sum1, sum2);
+        Assert.Equal(60, r1);
+        Assert.Equal(60, r2);
+    }
+
+    // Sending after Close throws ChannelDisconnectedException.
+    bool sendAfterClose = false;
+    try { bus.Send(40); } catch (ChannelDisconnectedException e) { sendAfterClose = true; }
+    Assert.True(sendAfterClose);
+
+    sub1.Dispose();
+    Assert.Equal(1, bus.SubscriberCount);
+    sub2.Dispose();
+    Assert.Equal(0, bus.SubscriberCount);
+
+    // 2. Slow subscriber lag detection without blocking sender + Recv(TimeSpan) timeout vs outer Task.Timeout.
+    var ring = new Broadcast<int>(2);
+    using var slow = ring.Subscribe();
+    ring.Send(1);
+    ring.Send(2);
+    ring.Send(3);
+    ring.Send(4); // overwrites 1 and 2; valid window is [3, 4]
+    int got = 0;
+    Assert.True(slow.TryRecv(ref got));
+    Assert.Equal(3, got);
+    Assert.Equal(2L, slow.TakeLagged());
+    Assert.Equal(0L, slow.TakeLagged());
+    Assert.True(slow.TryRecv(ref got));
+    Assert.Equal(4, got);
+    Assert.False(slow.TryRecv(ref got));
+
+    // Local timeout returns false; outer Task.Timeout throws TimeoutException.
+    Assert.False(slow.Recv(ref got, TimeSpan.FromMilliseconds(10)));
+    bool outerTimedOut = false;
+    try {
+        using var _ = Task.Timeout(20L);
+        slow.Recv(ref got, TimeSpan.FromSeconds(5.0));
+    } catch (TimeoutException e) {
+        outerTimedOut = true;
+    }
+    Assert.True(outerTimedOut);
 }
