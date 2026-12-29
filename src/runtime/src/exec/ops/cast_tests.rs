@@ -64,6 +64,30 @@ fn fallback_preserves_the_direct_parent_like_the_registry() {
 }
 
 #[test]
+fn entry_fallback_keeps_its_ancestry_after_a_same_name_registration() {
+    let mut entry = module("Entry", vec![
+        class("Root", None, &[]),
+        class("Middle", Some("Root"), &[]),
+        class("Leaf", Some("Middle"), &["ILeaf"]),
+    ]);
+    entry.type_registry.remove("Leaf");
+    let ctx = VmContext::with_module(entry);
+    ctx.loader().install_lazy_loader(None, 0);
+    let entry = ctx.module().unwrap();
+    let fallback = crate::exec::ops::obj_new::resolve_class(&ctx, entry, "Leaf", None).unwrap();
+    assert!(fallback.id.is_resolved());
+    assert!(isa(&ctx, &fallback, "Middle", &TypeKeyCell::new()));
+    load_lazily(&ctx, module("Later", vec![class("Leaf", None, &["ILater"])]));
+    let later = lazy(&ctx, "Leaf");
+    assert_ne!(fallback.id, later.id);
+    assert!(isa(&ctx, &fallback, "Root", &TypeKeyCell::new()));
+    assert!(isa(&ctx, &fallback, "ILeaf", &TypeKeyCell::new()));
+    assert!(!isa(&ctx, &fallback, "ILater", &TypeKeyCell::new()));
+    assert!(isa(&ctx, &later, "ILater", &TypeKeyCell::new()));
+    assert!(!isa(&ctx, &later, "Middle", &TypeKeyCell::new()));
+}
+
+#[test]
 fn fallback_stops_at_repeated_declarations() {
     let entry = module("Entry", vec![
         class("Self", Some("Self"), &[]),

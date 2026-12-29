@@ -63,8 +63,10 @@ z42 的算术 / 比较 / 数值转换语义，运行时有**三条执行路径**
 
 - **接收者**：`TypeDesc.id`。进程级发号、永不复用（见 [vm-architecture.md](vm-architecture.md)「TypeId 的作用域」），
   描述符被释放、地址被别的类型复用（可回收的 load context、REPL 轮次）也不会让键误命中。同一类型的几个描述符版本
-  （主模块里只含自身字段的那份、加载器 fixup 出的合并副本）同 id、同名、同基类链，判定相同。没有 id 的描述符
-  （`UNRESOLVED`：按对象现建的回落描述符、corelib 原生句柄单例）照常走遍历作答，**不进缓存**。
+  （主模块里只含自身字段的那份、加载器 fixup 出的合并副本）同 id、同名、同基类链，判定相同。
+  入口模块的回落类型只有 `TypeId` 槽位，没有名字绑定。类型判断从该槽位的当前完整描述符开始，
+  防止后加载的同名类型改变旧对象的继承关系。基类尚未合并时仍由加载器修补。
+  没有 id 的描述符（非入口模块的临时回落描述符、corelib 原生句柄单例）照常走遍历作答，**不进缓存**。
 - **目标键**：`metadata::Function` 侧表里的 `TypeKeyCell`（`type_key(block, instr)` / `catch_key(entry)`；
   `is_exception_subclass` 用一个 `static`）。首次判定时由 `exec::ops::cast::target_key` 按名解析一次：名字是已登记类型
   （主模块注册表，再查惰性加载器——只查不加载）→ 取它的 `TypeId`；否则（擦除名 `Demo.GBox`、arity 形 `GBox$1`、
