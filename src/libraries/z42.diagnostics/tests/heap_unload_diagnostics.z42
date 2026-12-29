@@ -1,0 +1,20 @@
+namespace Z42DiagnosticsHeapUnloadTests;
+
+using Std.Diagnostics;
+using Std.Harness;
+
+[Test]
+public static void test_heap_unload_diagnostics_and_report() {
+    var ctx = AssemblyLoadContext.CreateCollectible("diag-test");
+    long id = ctx.Id;
+    Assert.Equal("Active", Heap.GetUnloadDiagnostics(id));
+
+    ctx.Unload();
+    string state = Heap.GetUnloadDiagnostics(id);
+    Assert.True(state.StartsWith("Unloading"));
+
+    RetentionReport report = Heap.GetUnloadReport(id);
+    Assert.True(report.Paths.Length >= 1);
+    Assert.Equal("Context", report.Paths[0].Reason);
+    Assert.Equal("Unknown", Heap.GetUnloadDiagnostics(-1));
+}

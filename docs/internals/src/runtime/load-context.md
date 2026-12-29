@@ -86,12 +86,14 @@ GC 在暂停期间遍历幸存对象，回收快照中没有被保留的上下�
 | 类型 | 成员 | 说明 |
 |------|------|------|
 | `Std.Runtime.AssemblyLoadContext` | `Default()`（静态） | 永驻 root 上下文 |
+| | `protected AssemblyLoadContext(name, automatic = false)` | 子类构造器（可继承），对标 .NET 自定义 ALC 模式 |
+| | `protected virtual Load(AssemblyRequest)` / `OnUnloading()` | 子类解析钩子与实例级首次卸载清理钩子 |
 | | `CreateCollectible(name)`（静态） | 创建可卸载上下文，支持 `using var` 在作用域结束时调用 `Dispose()` 请求卸载 |
 | | `CreateAutomatic(name)` | 按外部可达性回收，不支持长期订阅 |
 | | `GetActiveContextIds()` | 按创建顺序返回活动上下文编号，含 Default，不保留句柄 |
 | | `LoadFresh(path, includeLocalDependencies = false)` | 跳过入口解析，加载独立副本 |
 | | `LoadResolved(path, resolver, fresh = false)` | 同次加载可混用路径、共享和拒绝策略 |
-| | `Id` / `GetUnloadDiagnostics(id)` | 用 VM 内编号查询卸载状态和保留边 |
+| | `Id` / `GetUnloadDiagnostics(id)` | 用 VM 内编号查询卸载状态和保留边（亦可通过 `Std.Diagnostics.Heap` 调用） |
 | `Std.Runtime.PluginInstance` | `Instance` / `Invoke` / `Reload` / `Unload` | 宿主堆上的有状态实例 |
 | `Std.Runtime.AssemblyLoadContext` | `Name` / `IsCollectible`（实例属性） | 名字 / 是否可回收 |
 | | `Load(zpkgPath) -> Assembly`（实例） | 先询问解析器，全部未命中时直接加载 |
@@ -104,7 +106,7 @@ GC 在暂停期间遍历幸存对象，回收快照中没有被保留的上下�
 | | `Load(path, resolveDependency)` | 为本次加载的清单依赖指定文件路径 |
 | | `LoadFromPath(path, includeLocalDependencies)` | 直接加载，可将同目录依赖和入口链接为一个程序集 |
 | | `GetAssemblies()`（实例） | 已载入的 assembly |
-| | `Unload()`（实例） | 标记 Unloading，GC 惰性回收（root 抛 `InvalidOperationException`）——见下「卸载 / 回收」 |
+| | `Unload()`（实例） | 标记 Unloading，触发一次 `OnUnloading()`，GC 惰性回收（root 抛 `InvalidOperationException`）——见下「卸载 / 回收」 |
 | `Std.Reflection.Assembly` | `Name` / `IsCollectible` / `LoadContext` / `GetTypes()` | zpkg 的运行时反射投影 |
 | `Std.Type` | `IsCollectible` / `Assembly`（新增） | 镜像 .NET `Type.IsCollectible` / `Type.Assembly`；root 类型恒 `false` |
 
@@ -113,15 +115,16 @@ GC 在暂停期间遍历幸存对象，回收快照中没有被保留的上下�
 
 ## 机制 / 实现
 
-### ContextRegistry（`loader/contexts.rs`）
+### ContextRegistry 与无锁归属（`loader/contexts.rs`）
 `VmCore.loader.context_registry: Mutex<ContextRegistry>` 持两张表：`contexts`（按 `ContextId` 索引：
 name / is_collectible / assemblies）+ `assemblies`（按 `AssemblyId` 索引：name / context /
 owned `Module`）。root context(0) + root assembly(0) 由 `ContextRegistry::new()` 预置。
-`AssemblyLoadContext` / `Assembly` z42 对象经 `NativeData::LoadContextHandle` / `AssemblyHandle`
-携句柄（仿 `Std.Type` 的 `TypeHandle`），不可用户构造。Builtin 经 `RuntimeLoader` 创建、卸载和查询
-上下文。Loader 返回 ID 或拥有所有权的查询结果，注册表锁在构造托管对象前释放。
+`TypeDesc.owner_assembly` 在既有 6 字节 padding 中内联 4 字节原子槽 `AssemblySlot`（零结构体增长），默认 `AssemblyId::ROOT`，在 `load_linked` 发布可回收程序集时写入所属 `AssemblyId`；热路径判定类型归属与 `typeof(T)` 元数据查找直接无锁读取，无需维护全局反向哈希表或竞争注册表锁。
+`AssemblyLoadContext` / `Assembly` 经 `NativeData::LoadContextHandle` / `AssemblyHandle` 携句柄；用户子类通过 `protected AssemblyLoadContext(name, automatic)` 经 `__lctx_init` 在私有 `_handle` 槽位持有底层 `LoadContextHandle` 并将子类实例弱引用注册到 `projection`，兼顾 GC 可达性追踪与零 `ScriptObject` meta 字变更。
 
-### 可回收程序集 JIT 编译与卸载释放
+### 可回收程序集的 `Default` 标准库回退与 JIT 回收
+
+可回收程序集在执行 `Call`、`ObjNew`、`VCall`、只读 `StaticGet`、`IsInstance` 与 `AsCast` 时，若目标符号属于未被本模块或导入表遮蔽的 `Std.*` 标准库框架，自动回退到常驻 `Default` 宿主模块执行（镜像 .NET 子 ALC 回退 `System.*` 的语义）；非 `Std.*` 宿主类与跨上下文对象仍严格隔离，不发生同名串用。
 
 每个可回收程序集在执行层拥有按 `AssemblyId` 隔离的独立 `OptimizingTier`（Cranelift JIT + OSR），热方法与热循环可直接晋升到原生机器码，无需退回纯解释执行。GC 回收可卸载上下文时同步调用 `reclaim_assembly_plans`，销毁该程序集对应的 JIT 引擎并释放其可执行代码页（`munmap`），同时随 `Module` 析构释放只读 `RMET` `mmap` 映射，确保反复加载/卸载零原生内存泄漏。
 
