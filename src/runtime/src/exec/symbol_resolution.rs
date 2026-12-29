@@ -43,20 +43,17 @@ fn lookup_static_field_tag(
 ) -> Result<Option<StaticFieldType>, ()> {
     let mut cur: Option<std::sync::Arc<TypeDesc>> = None;
     let mut probe: &TypeDesc = td;
-    // 基类链深度有限；每层只做一次线性扫（静态字段个数通常个位数）。
-    for _ in 0..64 {
+    let mut guard = crate::metadata::types::BaseChainGuard::new(td);
+    loop {
         if let Some(f) = probe.static_fields().iter().find(|f| f.name == field) {
             let open_type_param = probe.type_params().iter().any(|p| *p == f.type_tag);
             return Ok(Some(StaticFieldType { tag: f.type_tag.clone(), open_type_param }));
         }
         let Some(base) = probe.base_name.as_deref() else { return Ok(None) };
-        let next = ctx.loader().resolve_module_type(module, base);
-        match next {
-            None => return Err(()),   // 基类不可解析 → 不下结论
-            Some(b) => { probe = cur.insert(b); }
-        }
+        let next = ctx.loader().resolve_module_type(module, base).ok_or(())?;
+        if !guard.advance(&next) { return Err(()); }
+        probe = cur.insert(next);
     }
-    Err(())
 }
 
 pub(crate) fn static_union_type(

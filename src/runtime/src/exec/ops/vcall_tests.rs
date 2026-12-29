@@ -134,6 +134,126 @@ fn module(name: &str, functions: Vec<Function>) -> Module {
     }, functions, rustc_hash::FxHashMap::default())
 }
 
+fn derived(name: &str, base: &str) -> crate::zpkg::ClassDesc {
+    crate::zpkg::ClassDesc {
+        name: name.into(),
+        base_class: Some(base.into()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn virtual_walk_checks_the_external_tail_after_all_local_classes() {
+    let mut entry = module("Entry", vec![method("External.Run", 1)]);
+    entry.classes = vec![derived("Leaf", "Middle"), derived("Middle", "External")];
+    assert_eq!(resolve_virtual(&entry, "Leaf", "Run").unwrap().name, "External.Run");
+    assert!(resolve_virtual(&entry, "Leaf", "Missing").is_err());
+}
+
+#[test]
+fn specialized_virtual_walk_respects_the_ordinary_override() {
+    let ctx = VmContext::new();
+    let mut entry = module("Entry", vec![
+        method("Base.Bump:P2", 1), method("Base.Bump", 2),
+        method("Leaf.Bump", 3), method("Box.Bump", 4),
+    ]);
+    entry.classes = vec![
+        crate::zpkg::ClassDesc { name: "Base".into(), ..Default::default() },
+        derived("Leaf", "Base"), derived("Box", "Base"), derived("Plain", "Base"),
+    ];
+    crate::metadata::types::build_type_registry(&mut entry);
+    let make = |name: &str| ctx.heap().alloc_object(
+        entry.type_registry[name].clone(), Vec::new(), NativeData::None,
+    );
+    let inherited = make("Leaf");
+    let local = object(&ctx, "Leaf", "Other", "Leaf.Other");
+    let erased = object(&ctx, "Box<int>", "Other", "Box.Other");
+    for (obj, expected) in [(&inherited, "Leaf.Bump"), (&local, "Leaf.Bump"), (&erased, "Box.Bump")] {
+        let ic = VCallIc::default();
+        let err = resolve_vcall(&ctx, &entry, obj, "Bump:P2", 0, Some(&ic))
+            .err().expect("inherited a layout-specific method");
+        assert!(err.to_string().contains("Bump:P2` not found"));
+        assert_eq!(vcall_ic_hit(Some(&ic), obj), None);
+        let ordinary = resolve_vcall(&ctx, &entry, obj, "Bump", 0, None).unwrap();
+        assert_eq!(target_name(&ordinary), expected);
+    }
+    let plain = make("Plain");
+    let hit = resolve_vcall(&ctx, &entry, &plain, "Bump:P2", 0, None).unwrap();
+    assert_eq!(target_name(&hit), "Base.Bump:P2");
+}
+
+#[test]
+fn specialized_virtual_walk_skips_static_names_before_caching() {
+    let ctx = VmContext::new();
+    let mut shadow = method("Leaf.Bump:P2", 3);
+    shadow.is_static = true;
+    let mut entry = module("Entry", vec![
+        method("Base.Bump", 1), method("Base.Bump:P2", 2), shadow,
+    ]);
+    entry.classes = vec![
+        crate::zpkg::ClassDesc { name: "Base".into(), ..Default::default() },
+        derived("Leaf", "Base"),
+    ];
+    crate::metadata::types::build_type_registry(&mut entry);
+    let obj = ctx.heap().alloc_object(
+        entry.type_registry["Leaf"].clone(), Vec::new(), NativeData::None,
+    );
+    let ic = VCallIc::default();
+    let hit = resolve_vcall(&ctx, &entry, &obj, "Bump:P2", 0, Some(&ic)).unwrap();
+    assert_eq!(target_name(&hit), "Base.Bump:P2");
+    assert_eq!(vcall_ic_hit(Some(&ic), &obj), Some(1));
+}
+
+#[test]
+fn static_specializations_on_definition_and_declaring_base_are_not_virtual() {
+    let ctx = VmContext::new();
+    let mut shadow = method("Box.Bump:P2", 1);
+    shadow.is_static = true;
+    let mut base = method("Base.Bump:P2", 2);
+    base.is_static = true;
+    let entry = module("Entry", vec![shadow, base]);
+    let obj = object(&ctx, "Box<int>", "Bump", "Base.Bump");
+    let ic = VCallIc::default();
+    assert!(resolve_vcall(&ctx, &entry, &obj, "Bump:P2", 0, Some(&ic)).is_err());
+    assert_eq!(vcall_ic_hit(Some(&ic), &obj), None);
+}
+
+#[test]
+fn specialized_virtual_walk_keeps_exact_and_erased_receiver_implementations() {
+    let ctx = VmContext::new();
+    let entry = module("Entry", vec![
+        method("Box<int>.Bump:P2", 1),
+        method("Box.Bump:P2", 2),
+    ]);
+    for (name, expected, id) in [("Box<int>", "Box<int>.Bump:P2", 0), ("Box<bool>", "Box.Bump:P2", 1)] {
+        let obj = object(&ctx, name, "Other", "Box.Other");
+        let ic = VCallIc::default();
+        let hit = resolve_vcall(&ctx, &entry, &obj, "Bump:P2", 0, Some(&ic)).unwrap();
+        assert_eq!(target_name(&hit), expected);
+        assert_eq!(vcall_ic_hit(Some(&ic), &obj), Some(id));
+    }
+}
+
+#[test]
+fn virtual_walk_stops_on_cycles_without_caching_a_miss() {
+    let ctx = VmContext::new();
+    let mut entry = module("Entry", vec![method("Base.Run", 1)]);
+    entry.classes = vec![
+        derived("SelfLoop", "SelfLoop"),
+        derived("Leaf", "Base"),
+        derived("Base", "Leaf"),
+    ];
+    assert_eq!(resolve_virtual(&entry, "Leaf", "Run").unwrap().name, "Base.Run");
+    for name in ["SelfLoop", "Leaf"] {
+        let obj = object(&ctx, name, "Other", "Other.Run");
+        let ic = VCallIc::default();
+        let result = resolve_vcall(&ctx, &entry, &obj, "Missing", 0, Some(&ic));
+        let error = result.err().expect("missing virtual method");
+        assert_eq!(error.to_string(), format!("VCall: function `{name}.Missing` not found"));
+        assert_eq!(vcall_ic_hit(Some(&ic), &obj), None);
+    }
+}
+
 fn register_lazy(ctx: &VmContext, f: Function) -> Arc<Function> {
     let f = Arc::new(f);
     let mut state = ctx.core.loader.lazy_loader.write();
