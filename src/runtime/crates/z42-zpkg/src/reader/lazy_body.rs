@@ -19,8 +19,8 @@ pub struct LazyMemberBodies {
     pool: Arc<LazyStrings>,
     func_sec: Box<[u8]>,
     ranges: Box<[(u32, u32)]>,
-    local_func_names: Box<[Arc<str>]>,
-    local_class_names: Box<[Arc<str>]>,
+    local_func_names: LazyStrings,
+    local_class_names: LazyStrings,
 }
 
 impl LazyMemberBodies {
@@ -31,16 +31,8 @@ impl LazyMemberBodies {
         classes: &[ClassDesc],
     ) -> Result<Self> {
         let ranges = scan_func_ranges(func_sec)?;
-        let local_func_names = signatures
-            .iter()
-            .map(|s| Arc::from(s.name.as_str()))
-            .collect::<Vec<_>>()
-            .into_boxed_slice();
-        let local_class_names = classes
-            .iter()
-            .map(|c| Arc::from(c.name.as_str()))
-            .collect::<Vec<_>>()
-            .into_boxed_slice();
+        let local_func_names = LazyStrings::from_str_iter(signatures.iter().map(|s| s.name.as_str()));
+        let local_class_names = LazyStrings::from_str_iter(classes.iter().map(|c| c.name.as_str()));
         Ok(Self {
             pool,
             func_sec: Box::from(func_sec),
