@@ -22,4 +22,14 @@ public static class Heap {
 
     [Native(lib = "z42_diagnostics", entry = "__heap_retention_report")]
     private static extern RetentionReport FindRetentionReport(WeakHandle target, int maxPaths, int maxNodes);
+
+    /// 查询可卸载上下文的状态（Active / Unloading / Reclaimed / Unknown）与上次清扫保留边计数。
+    public static string GetUnloadDiagnostics(long contextId) {
+        return Std.Runtime.AssemblyLoadContext.GetUnloadDiagnostics(contextId);
+    }
+
+    /// 按 GC 根查询阻止指定可卸载上下文回收的结构化强引用链报告。
+    public static RetentionReport GetUnloadReport(long contextId, int maxPaths = 16, int maxNodes = 100000) {
+        return Std.Runtime.AssemblyLoadContext.GetUnloadReport(contextId, maxPaths, maxNodes);
+    }
 }
