@@ -14,6 +14,7 @@
 | `Module` / `Function` | 静态定义的链接投影、写时复制和 VM 站点状态 |
 | `ids/` | token、FnId / TypeId、函数/类型/字符串表与只追加分段表 |
 | `types/registry.rs` | 按基类优先顺序构建包内类型描述符，校验值类型布局 |
+| `types/declared_methods.rs` | 分离构造器，同步收集方法全名与静态标记，补齐泛型共享方法 |
 | `types/inheritance.rs` | 初次链接与跨包补全共用的字段和虚表合并、接口槽及泛型继承 |
 | `types/embedded_unions.rs` | 验证内联 union 的布局，在初次链接与继承补全时组合引用区域 |
 | `types/constraints.rs` | 泛型类型约束验证 |
