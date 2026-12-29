@@ -1,0 +1,159 @@
+class BaseCounter {
+    private int _baseSecret = 100;
+
+    private int Secret() { return _baseSecret; }
+
+    public () -> int MakeBaseSecretReader() {
+        return () => Secret();
+    }
+}
+
+class Counter : BaseCounter {
+    private int _value;
+    private readonly int _step;
+    private readonly Action _onTick;
+    private int _propBacking;
+    public int Ticks { get; private set; }
+
+    public int Prop {
+        get { return _propBacking; }
+        set { _propBacking = value; }
+    }
+
+    public Counter(int initial, int step, Action onTick) {
+        _value = initial;
+        _step = step;
+        _onTick = onTick;
+        _propBacking = 0;
+        Ticks = 0;
+    }
+
+    private int Secret() { return 999; }
+
+    private void Bump() {
+        _value = _value + _step;
+        Ticks = Ticks + 1;
+    }
+
+    // Bare mutable field, readonly field, property, delegate field, and instance method in lambda
+    public () -> int MakeIncrementer() {
+        return () => {
+            Bump();
+            _onTick();
+            Prop = _value * 10;
+            return _value;
+        };
+    }
+
+    // Nested lambda capturing implicit this through outer lambda
+    public () -> () -> int MakeNestedAdder(int extra) {
+        return () => () => {
+            _value += extra;
+            return _value;
+        };
+    }
+
+    // Local function capturing implicit this
+    public int RunLocalFunction(int times) {
+        void Step() {
+            Bump();
+            _onTick();
+        }
+        int i = 0;
+        while (i < times) {
+            Step();
+            i = i + 1;
+        }
+        return _value;
+    }
+
+    // Local variable shadowing an instance field must still capture the local snapshot
+    public () -> int ShadowedFieldLambda() {
+        int _value = 42;
+        () -> int read = () => {
+            _value = _value + 1;
+            return _value;
+        };
+        _value = 999;
+        return read;
+    }
+
+    // Generic method with lambda referencing bare delegate field
+    public Action<T> MakeGenericTrigger<T>() {
+        return (T unused) => {
+            Bump();
+            _onTick();
+        };
+    }
+
+    public int Value => _value;
+}
+
+class Holder<T> {
+    private T _item;
+    public Holder(T item) { _item = item; }
+
+    public () -> T MakeGetter() {
+        return () => _item;
+    }
+
+    public Action<T> MakeSetter() {
+        return (T next) => { _item = next; };
+    }
+}
+
+class TickLog {
+    public int Count = 0;
+}
+
+void Main() {
+    var log = new TickLog();
+    var c = new Counter(1, 2, () => { log.Count = log.Count + 1; });
+
+    // 1. Bare field/property/delegate/method in lambda
+    var inc = c.MakeIncrementer();
+    Assert.Equal(3, inc());
+    Assert.Equal(1, log.Count);
+    Assert.Equal(1, c.Ticks);
+    Assert.Equal(30, c.Prop);
+
+    GC.Collect();
+    Assert.Equal(5, inc());
+    Assert.Equal(2, log.Count);
+    Assert.Equal(2, c.Ticks);
+    Assert.Equal(50, c.Prop);
+
+    // 2. Nested lambda
+    var nested = c.MakeNestedAdder(4)();
+    Assert.Equal(9, nested());
+    Assert.Equal(9, c.Value);
+
+    // 3. Local function
+    Assert.Equal(13, c.RunLocalFunction(2));
+    Assert.Equal(4, log.Count);
+    Assert.Equal(4, c.Ticks);
+
+    // 4. Local shadowing instance field
+    var shadowed = c.ShadowedFieldLambda();
+    Assert.Equal(43, shadowed());
+    Assert.Equal(44, shadowed());
+    Assert.Equal(13, c.Value);
+
+    // 5. Generic method lambda capturing bare field/method
+    var trigger = c.MakeGenericTrigger<string>();
+    trigger("ping");
+    Assert.Equal(15, c.Value);
+    Assert.Equal(5, log.Count);
+
+    // 6. Private method on base class via captured this is not hijacked by derived private method
+    var baseSecret = c.MakeBaseSecretReader();
+    Assert.Equal(100, baseSecret());
+
+    // 7. Generic class lambda reading/writing bare field
+    var holder = new Holder<string>("init");
+    var get = holder.MakeGetter();
+    var set = holder.MakeSetter();
+    Assert.Equal("init", get());
+    set("updated");
+    Assert.Equal("updated", get());
+}
