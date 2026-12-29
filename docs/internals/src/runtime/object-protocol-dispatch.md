@@ -94,7 +94,15 @@ i64），先查 enum 名才能让 `Console.WriteLine(Color.Blue)` 与 `((object)
 | 1 | **基元盒**（`BoxedStruct` 且 `boxed_prim_i64()==Some`）| 无参 `GetType` 原生作答（盒保留精确 wrapper 类）；其余把 `this` 拆回标量，再解析 `{wrapper}.{m}` / `Std.Object.{m}` |
 | 2 | **struct 盒** | `GetType` 原生作答。float-free 合成 `Equals` 使用原生字段比较。其余查找具体类型、`Std.ValueType`、`Std.Object`，`this` = 盒 |
 | 3 | **裸基元 / 数组**（`primitive_class_name`）| 解析 `{Std.Int32\|Std.String\|Std.Array…}.{m}` / `Std.Object.{m}`，`this` = 值本身；全落空则落到第 4 级由它报「非对象接收者」 |
-| 4 | **对象** | `vtable_index` → `dispatch::resolve_virtual`（模块内类链）→ 经 `ctx.try_lookup_type` 的惰性基类链走（跨 zpkg 基类）|
+| 4 | **对象** | `vtable_index` → `dispatch::resolve_virtual`（模块内类链）→ 经 `ctx.loader().resolve_module_type` 补全的惰性基类链（跨 zpkg 基类）|
+
+对象方法键含 `:` 时，运行时在查询虚表前单独解析布局特化方法。先查接收者的精确类型名，
+再查它的擦除定义名。两者都未命中时，按普通方法虚表槽指向的声明拼接特化后缀。
+三处都跳过同名静态函数，即使参数个数碰巧匹配，也不能把它当作实例方法写入调用站点缓存。
+这样可沿用未被覆写的方法，并在覆写缺少对应特化体时报告方法缺失。
+
+普通方法的模块内查找最多沿每个本地类声明走一步，最后仍检查没有本地类声明的外部基类名下的方法。
+惰性查找可跨包，因此按已访问的类型名检测继承环。再次遇到同一类型时停止查找，沿用方法缺失的错误路径，不写入 PIC。
 
 解析结果包括 `VCallTarget::Immediate(Value)`（原生拦截）、`StructValueEq`（原生字段比较）、
 `Local { func, id }`（本模块与惰性加载的函数同一形态：`func` 是函数本身，`id` 是它在 `module` 下的

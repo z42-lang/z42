@@ -69,16 +69,19 @@ pub(crate) fn erased_iface_slot_key(key: &str) -> Option<String> {
 /// Fallback linear walk used when TypeDesc is missing (e.g. stdlib stubs).
 pub(crate) fn resolve_virtual<'m>(module: &'m Module, class_name: &str, method: &str) -> Result<&'m Function> {
     let mut cur = class_name;
-    loop {
+    // At most one edge per local declaration, then one final probe for a
+    // function whose owner is external and has no local class descriptor.
+    for _ in 0..=module.classes.len() {
         let qualified = format!("{}.{}", cur, method);
         if let Some((_, f)) = module.function_row(qualified.as_str()) {
             return Ok(f);
         }
         match module.classes.iter().find(|c| c.name == cur).and_then(|c| c.base_class.as_deref()) {
             Some(base) => cur = base,
-            None => bail!("VCall: no implementation of `{}` in hierarchy of `{}`", method, class_name),
+            None => break,
         }
     }
+    bail!("VCall: no implementation of `{}` in hierarchy of `{}`", method, class_name)
 }
 
 /// The method key installed for an interface slot, exact form before erased form.

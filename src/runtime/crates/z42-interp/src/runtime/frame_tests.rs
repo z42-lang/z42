@@ -121,15 +121,26 @@ fn slab_frames_from_receiver_regs_expose_ref_arg() {
     );
     for max_reg in [4u32, 28u32] {
         unsafe {
-            InterpFrame::with_call_args(|| Some(access), &args, max_reg, AbiOpaqueSpan::EMPTY, |frame| {
-                assert!(frame.uses_slab());
-                assert_eq!(frame.regs().len(), max_reg as usize);
-                assert_eq!(frame.regs()[0].payload, 99);
-                assert_eq!(frame.regs()[1].payload, 7);
-                assert_eq!(frame.regs()[2].tag, z42_abi::types::value_tag::REF);
-                assert_eq!(frame.regs()[2].payload, 0x1234);
-                assert_eq!(frame.regs()[3].tag, AbiValue::NULL.tag);
-            })
+            InterpFrame::with_call_args(
+                access.slab_ptr,
+                || Some(access),
+                &args,
+                max_reg,
+                AbiOpaqueSpan::EMPTY,
+                |frame| {
+                    if (max_reg as usize) <= INLINE_INTERP_REG_CAP {
+                        assert!(frame.uses_inline());
+                    } else {
+                        assert!(frame.uses_slab());
+                    }
+                    assert_eq!(frame.regs().len(), max_reg as usize);
+                    assert_eq!(frame.regs()[0].payload, 99);
+                    assert_eq!(frame.regs()[1].payload, 7);
+                    assert_eq!(frame.regs()[2].tag, z42_abi::types::value_tag::REF);
+                    assert_eq!(frame.regs()[2].payload, 0x1234);
+                    assert_eq!(frame.regs()[3].tag, AbiValue::NULL.tag);
+                },
+            )
         }
         .expect("frame");
         assert_eq!(slab.hdr.len, 0);
@@ -144,6 +155,7 @@ fn register_calls_preserve_order_and_stack_overflow_chunks_cleanly() {
     for size in [0usize, 8, 28, 32] {
         for receiver in [None, Some(AbiValue::from_i64(42))] {
             let first = usize::from(receiver.is_some());
+            let need = size.max(first + 3);
             let result = InterpFrame::with_regs(
                 || Some(access),
                 receiver,
@@ -152,9 +164,13 @@ fn register_calls_preserve_order_and_stack_overflow_chunks_cleanly() {
                 size as u32,
                 AbiOpaqueSpan::EMPTY,
                 |frame| {
-                    assert!(frame.uses_slab());
+                    if need <= INLINE_INTERP_REG_CAP {
+                        assert!(frame.uses_inline());
+                    } else {
+                        assert!(frame.uses_slab());
+                    }
                     let regs = frame.regs();
-                    assert_eq!(regs.len(), size.max(first + 3));
+                    assert_eq!(regs.len(), need);
                     if first != 0 {
                         assert_eq!(regs[0].payload, 42);
                     }

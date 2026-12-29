@@ -272,6 +272,28 @@ impl VmLayout {
                 .cast_mut()
         }
     }
+
+    /// Resolve the active thread's `RegSlab` header (`AbiRegBuffer`) pointer from
+    /// `vm_reg_slab_offset` without loading cold chunk management callbacks.
+    ///
+    /// # Safety
+    /// `thread` must be null or a valid Core `VmContext` pointer matching `self`.
+    #[inline(always)]
+    pub unsafe fn reg_slab_ptr(
+        &self,
+        thread: z42_abi::types::ThreadHandle,
+    ) -> *mut super::services::AbiRegBuffer {
+        if thread.is_null() || self.vm_reg_slab_offset < 0 {
+            return core::ptr::null_mut();
+        }
+        unsafe {
+            thread
+                .cast::<u8>()
+                .offset(self.vm_reg_slab_offset as isize)
+                .cast::<super::services::AbiRegBuffer>()
+                .cast_mut()
+        }
+    }
 }
 
 /// Extract the resolved runtime `TypeId` from a live heap `Object` handle payload without
