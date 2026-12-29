@@ -267,6 +267,45 @@ fn late_publications_cannot_overwrite_a_reloaded_working_set() {
 }
 
 #[test]
+fn retired_element_layout_is_released_without_displacing_the_new_binding() {
+    use super::CachedElemMode::Struct;
+    use crate::object::{ElemType, StructTypeLayout};
+    use std::sync::Arc;
+
+    let layout = |size| Arc::new(StructTypeLayout {
+        size,
+        fields: Box::new([]),
+        ref_offsets: Box::new([]),
+        ref_kinds: Box::new([]),
+        union_layout: None,
+        embedded_unions: Box::new([]),
+        float_field_ranges: Default::default(),
+    });
+    let state = super::ThreadMetadataState::new();
+    let q = state.queries();
+    let raw = ElemType::intern("Test.ElemModeCache.Struct").as_raw() as usize;
+    let old = layout(8);
+    let retired_layout = Arc::downgrade(&old);
+    drop(q.cached_elem_mode(raw, || Some(Struct(old))));
+    assert_eq!(q.elem_kind_get(raw), None);
+
+    // The loader detaches old queries under its namespace lock, then releases
+    // them after unlocking. The new generation can already use the same key.
+    let retired = state.invalidate_all();
+    assert_eq!(state.query_cache_usage().elem_mode, Some((0, 0)));
+    let new = layout(16);
+    drop(q.cached_elem_mode(raw, || Some(Struct(Arc::clone(&new)))));
+    assert!(retired_layout.upgrade().is_some());
+    drop(retired);
+    assert!(retired_layout.upgrade().is_none());
+
+    let hit = q.cached_elem_mode(raw, || panic!("lost new layout"));
+    assert!(matches!(hit, Some(Struct(current)) if Arc::ptr_eq(&current, &new)));
+    assert_eq!(q.elem_kind_get(raw), None);
+    assert_eq!(state.query_cache_usage().elem_mode.unwrap().0, 1);
+}
+
+#[test]
 fn late_element_mode_cannot_replace_the_reloaded_front_or_memo() {
     use super::CachedElemMode::Kind;
     use crate::object::{ElemKind, ElemType};
