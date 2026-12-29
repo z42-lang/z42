@@ -166,3 +166,43 @@ pub(super) unsafe fn eval_vcall_leaf_pic(
     }
     None
 }
+
+impl Program {
+    /// Resolve `(entry_block, entry_instr)` to a flat bytecode PC, returning `None` if the
+    /// target instruction was fused or skipped so the caller can fall back to IR execution.
+    pub(crate) fn pc_for(
+        &self,
+        entry_block: usize,
+        entry_instr: usize,
+        ir: &z42_rs::engine::ir::IrFunction,
+    ) -> Option<u32> {
+        let start_pc = *self.starts.get(entry_block)? as usize;
+        let end_pc = self
+            .starts
+            .get(entry_block + 1)
+            .map_or(self.code.len(), |&p| p as usize);
+        if start_pc == end_pc {
+            return None;
+        }
+        if entry_instr == 0 {
+            return Some(start_pc as u32);
+        }
+        let b_u16 = u16::try_from(entry_block).ok()?;
+        let i_u16 = u16::try_from(entry_instr).ok()?;
+        for pc in start_pc..end_pc {
+            if self.locs[pc] == (b_u16, i_u16) {
+                return Some(pc as u32);
+            }
+        }
+        // Check omitted fallthrough `Br { target: entry_block + 1 }` at block terminator.
+        let blocks = unsafe { ir.blocks() };
+        let blk = blocks.get(entry_block)?;
+        if entry_instr == blk.insns_len as usize
+            && matches!(blk.terminator, z42_rs::engine::ir::IrTerm::Br { target } if target as usize == entry_block + 1)
+            && self.locs.get(end_pc) == Some(&(b_u16.checked_add(1)?, 0))
+        {
+            return Some(end_pc as u32);
+        }
+        None
+    }
+}

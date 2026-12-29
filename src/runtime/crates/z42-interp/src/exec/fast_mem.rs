@@ -449,6 +449,25 @@ unsafe fn guard_array_payload(layout: &VmLayout, handle: u64) -> Option<(*const 
     Some((hdr, mode, size))
 }
 
+/// Validate a verified `ARRAY` handle and return `(data_ptr, mode, byte_size)`.
+#[inline(always)]
+pub(crate) unsafe fn guard_array_data(
+    layout: &VmLayout,
+    handle: u64,
+) -> Option<(*const u8, u8, u32)> {
+    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
+    {
+        let _ = (layout, handle);
+        None
+    }
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
+    {
+        let (hdr, mode, size) = unsafe { guard_array_payload(layout, handle) }?;
+        let data = unsafe { hdr.offset(layout.arr_data_offset as isize) };
+        Some((data, mode as u8, size))
+    }
+}
+
 #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 #[inline(always)]
 unsafe fn try_array_len_payload(layout: &VmLayout, handle: u64) -> Option<i64> {
