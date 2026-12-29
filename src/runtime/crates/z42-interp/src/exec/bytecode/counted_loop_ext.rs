@@ -68,6 +68,15 @@ pub(super) unsafe fn try_batch_array_i32_add_ext_loop(
         }
         let arr_len = ((src_size >> 2) as usize).min((dst_size >> 2) as usize);
         let tail = unsafe { *pc.add(2) };
+        if let BcOp::AddImmCmpJumpI64 { yes_pc, .. } = tail {
+            if usize::from(yes_pc) + 4 == header_pc {
+                return unsafe {
+                    super::counted_loop_wave3::try_batch_sliding_sum_from_add(
+                        layout, regs, code_base, code_len, pc, wrap_i32, acc, arr, idx, max_iters,
+                    )
+                };
+            }
+        }
         let (bound, bnd, start, end, wrap_idx, no_pc) =
             unsafe { check_counted_tail(regs, tail, idx, header_pc, max_iters, arr_len) }?;
         if acc == bound || idx == bound {
@@ -222,6 +231,23 @@ pub(super) unsafe fn try_batch_array_i32_ext_loop(
         return None;
     }
     let op1 = unsafe { *pc.add(1) };
+    match op1 {
+        BcOp::AddImm { .. } => {
+            return unsafe {
+                super::counted_loop_wave3::try_batch_binary_search_loop(
+                    layout, regs, code_base, code_len, pc, elem, arr, idx, max_iters,
+                )
+            };
+        }
+        BcOp::CmpJumpI64 { .. } => {
+            return unsafe {
+                super::counted_loop_wave3::try_batch_insertion_shift_loop(
+                    layout, regs, code_base, code_len, pc, elem, arr, idx, max_iters,
+                )
+            };
+        }
+        _ => {}
+    }
 
     // Pattern 0 (max_subarray, unfused add): ArrayGetI32(elem) + AddI64(cur, cur, elem)
     //   + SelectOpI64(IMM, cur) + SelectOpI64(REG, best) + AddImmCmpJumpI64
