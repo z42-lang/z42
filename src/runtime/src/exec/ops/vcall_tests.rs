@@ -151,6 +151,41 @@ fn virtual_walk_checks_the_external_tail_after_all_local_classes() {
 }
 
 #[test]
+fn specialized_virtual_walk_does_not_inherit_layout_specific_bodies() {
+    let ctx = VmContext::new();
+    let mut entry = module("Entry", vec![method("Base.Bump:P2", 1), method("Base.Bump", 2)]);
+    entry.classes = vec![derived("Leaf", "Base"), derived("Box", "Base")];
+    let inherited = object(&ctx, "Leaf", "Bump:P2", "Base.Bump:P2");
+    let local = object(&ctx, "Leaf", "Other", "Leaf.Other");
+    let erased = object(&ctx, "Box<int>", "Other", "Box.Other");
+    for obj in [&inherited, &local, &erased] {
+        let ic = VCallIc::default();
+        let err = resolve_vcall(&ctx, &entry, obj, "Bump:P2", 0, Some(&ic))
+            .err().expect("inherited a layout-specific method");
+        assert!(err.to_string().contains("Bump:P2` not found"));
+        assert_eq!(vcall_ic_hit(Some(&ic), obj), None);
+        let ordinary = resolve_vcall(&ctx, &entry, obj, "Bump", 0, None).unwrap();
+        assert_eq!(target_name(&ordinary), "Base.Bump");
+    }
+}
+
+#[test]
+fn specialized_virtual_walk_keeps_exact_and_erased_receiver_implementations() {
+    let ctx = VmContext::new();
+    let entry = module("Entry", vec![
+        method("Box<int>.Bump:P2", 1),
+        method("Box.Bump:P2", 2),
+    ]);
+    for (name, expected, id) in [("Box<int>", "Box<int>.Bump:P2", 0), ("Box<bool>", "Box.Bump:P2", 1)] {
+        let obj = object(&ctx, name, "Other", "Box.Other");
+        let ic = VCallIc::default();
+        let hit = resolve_vcall(&ctx, &entry, &obj, "Bump:P2", 0, Some(&ic)).unwrap();
+        assert_eq!(target_name(&hit), expected);
+        assert_eq!(vcall_ic_hit(Some(&ic), &obj), Some(id));
+    }
+}
+
+#[test]
 fn virtual_walk_stops_on_cycles_without_caching_a_miss() {
     let ctx = VmContext::new();
     let mut entry = module("Entry", vec![method("Base.Run", 1)]);
