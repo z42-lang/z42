@@ -209,6 +209,58 @@ fn method(name: String, is_static: bool) -> crate::metadata::Function {
 }
 
 #[test]
+fn nested_constructors_stay_separate_from_ordered_methods() {
+    let mut module = declarations(vec![class("Demo.Outer+Inner", None)]);
+    module.functions = [
+        ("Inner$1$str", false),
+        ("Create", true),
+        ("Inner", false),
+        ("__helper", false),
+        ("Inner$1$str", false),
+        ("Read", false),
+        ("Inner$1$int", true),
+        ("Reset", true),
+    ]
+    .into_iter()
+    .map(|(name, flag)| method(format!("Demo.Outer+Inner.{name}"), flag))
+    .collect();
+    build_package_type_registry(&mut module).unwrap();
+    let td = &module.type_registry["Demo.Outer+Inner"];
+    assert_eq!(
+        td.own_constructors().iter().map(Box::as_ref).collect::<Vec<_>>(),
+        ["Demo.Outer+Inner.Inner", "Demo.Outer+Inner.Inner$1$str"]
+    );
+    assert_eq!(
+        td.own_methods().iter().map(Box::as_ref).collect::<Vec<_>>(),
+        ["Demo.Outer+Inner.Create", "Demo.Outer+Inner.Read", "Demo.Outer+Inner.Reset"]
+    );
+    assert_eq!(td.own_static_flags(), &[true, false, true]);
+    assert_eq!(td.vtable.len(), 1);
+    assert_eq!(td.vtable[0].1, "Demo.Outer+Inner.Read");
+}
+
+#[test]
+fn shared_methods_without_specializations_exclude_definition_constructors() {
+    let mut module = declarations(vec![class("Demo.Box<int>", None)]);
+    module.functions = [
+        ("Box$1$str", false),
+        ("Factory", true),
+        ("__static_init__", true),
+        ("Read", false),
+    ]
+    .into_iter()
+    .map(|(name, flag)| method(format!("Demo.Box.{name}"), flag))
+    .collect();
+    build_package_type_registry(&mut module).unwrap();
+    let td = &module.type_registry["Demo.Box<int>"];
+    assert!(td.own_constructors().is_empty());
+    assert_eq!(td.own_static_flags(), &[true, false]);
+    assert_eq!(td.own_methods()[0].as_ref(), "Demo.Box.Factory");
+    assert_eq!(td.vtable.len(), 1);
+    assert_eq!(td.vtable[0].1, "Demo.Box.Read");
+}
+
+#[test]
 fn generic_methods_keep_specializations_overloads_and_static_flags() {
     let mut module = declarations(vec![class("Demo.Box<int>", None)]);
     module.functions = [

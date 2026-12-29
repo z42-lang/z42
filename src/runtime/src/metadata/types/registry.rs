@@ -1,4 +1,5 @@
 //! Build the module's descriptors in base-first order from package declarations.
+use super::declared_methods::DeclaredMethods;
 use super::embedded_unions::attach_union_refs;
 use super::inheritance::{inherited_generic_zeros, merge_with_base};
 use rustc_hash::FxHashMap;
@@ -131,8 +132,6 @@ fn build_registry(
     let mut next_type_id: u32 = crate::object::tokens::alloc_type_id_block(order.len() as u32);
 
     let members = functions_by_owner(class_by_name.keys().copied(), &module.functions);
-    let no_members: Vec<usize> = Vec::new();
-    let members_of = |owner: &str| members.get(owner).unwrap_or(&no_members);
 
     for name in order {
         let desc = match class_by_name.get(name) {
@@ -155,69 +154,11 @@ fn build_registry(
         }).collect();
 
         // ── Own methods (this class's own declarations) ───────────────────
-        // review.md E5.5 : store qualified func names only;
-        // the simple vtable-slot name is re-derived at merge time via
-        // `TypeDesc::derive_simple_method_name`.
-        let mut own_methods: Vec<Box<str>> = Vec::new();
-        let mut own_constructors: Vec<Box<str>> = Vec::new();
-        // fix-value-type-object-methods ③: index-aligned is_static per own method,
-        // so `merge_with_base` can keep statics out of the instance vtable.
-        let mut own_static: Vec<bool> = Vec::new();
-        for &fi in members_of(class_name) {
-            let func = &module.functions[fi];
-            let method = &func.name[class_name.len() + 1..];
-            // Keep constructors in their own index, outside the vtable. Skip __static_init__.
-            //
-            // fix-nested-ctor-key: the ctor test is `TypeDesc::is_ctor_member`, shared with
-            // reflection's `GetConstructors()`. It used to be spelled out here as
-            // `method == class_name.split('.').next_back()`, which missed two shapes and
-            // let them through as if they were ordinary methods:
-            //   · the 2nd..Nth **overload** of a ctor, which carries a `$N$types` mangle
-            //     suffix (`TwoCtors$1$str` != `TwoCtors`) — reflection then handed it out
-            //     from `GetMethods()`, `Invoke`-able on an *existing* object, re-running
-            //     the constructor body over its fields;
-            //   · **every** ctor of a nested type, whose FQN separates the declaring type
-            //     with `+` (`Outer+Inner` is not the simple name `Inner`).
-            if TypeDesc::is_ctor_member(class_name, method) {
-                if !func.is_static {
-                    own_constructors.push(func.name.clone().into_boxed_str());
-                }
-                continue;
-            }
-            if method.starts_with("__") { continue; }
-            own_methods.push(func.name.clone().into_boxed_str());
-            own_static.push(func.is_static);
-        }
-        own_constructors.sort_unstable();
-        own_constructors.dedup();
-
-        // fix-generic-subclass-of-base: a constructed instantiation (`Demo.G<int>`) declares
-        // **every** member its definition declares, but only the layout-specialized ones are
-        // emitted under its own name — the rest exist solely under the erased definition
-        // (`Demo.G.Who`). Collect those too (a specialized body of the same key wins), or the
-        // merged vtable is the base's alone: `PB b = new G<int>(); b.Who()` hit the inherited
-        // `PB.Who` slot and never reached the override (a base-less generic class shows the
-        // same through `Std.Object`: its `ToString` override was ignored).
-        if let Some((def, candidates)) = TypeDesc::erased_definition_name(class_name)
-            .map(|def| (def, members_of(def)))
-            .filter(|(_, candidates)| !candidates.is_empty())
-        {
-            let specialized: rustc_hash::FxHashSet<&str> = own_methods.iter()
-                .map(|fq| TypeDesc::derive_simple_method_name(class_name, fq))
-                .collect();
-            let mut shared: Vec<(Box<str>, bool)> = Vec::new();
-            for &fi in candidates {
-                let func = &module.functions[fi];
-                let method = &func.name[def.len() + 1..];
-                if TypeDesc::is_ctor_member(def, method) || method.starts_with("__") { continue; }
-                if specialized.contains(method) { continue; }
-                shared.push((func.name.clone().into_boxed_str(), func.is_static));
-            }
-            for (fq, is_static) in shared {
-                own_methods.push(fq);
-                own_static.push(is_static);
-            }
-        }
+        let DeclaredMethods {
+            names: own_methods,
+            static_flags: own_static,
+            constructors: own_constructors,
+        } = DeclaredMethods::collect(class_name, &module.functions, &members);
 
         // fix-interface-overload-dispatch: the class's interface-slot table (compiler-matched
         // by signature) — applied as `vtable_index` aliases by `merge_with_base`.

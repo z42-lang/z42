@@ -1,4 +1,5 @@
 //! Type descriptor assembly and registry constraint validation.
+mod declared_methods;
 mod registry;
 mod inheritance;
 mod embedded_unions;
