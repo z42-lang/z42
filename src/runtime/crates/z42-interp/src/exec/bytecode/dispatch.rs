@@ -263,8 +263,6 @@ impl Program {
                     yes_pc,
                     no_pc,
                 } => {
-                    try_batch!(7, imm > 0 && matches!(unsafe { *pc.add(1) }, BcOp::SubImm { .. }) && matches!(unsafe { *pc.add(6) }, BcOp::AddImmCmpJumpI64 { yes_pc: yp, .. } if usize::from(yp) == unsafe { pc.offset_from_unsigned(code_base) }),
-                        |budget| counted_loop_ext::try_batch_sliding_sum_loop(layout, regs, code_base, code_len, pc, op_flags, src, imm, yes_pc, no_pc, budget));
                     if unsafe { reg_tag(regs, src) } == value_tag::I64 {
                         let c = eval_cmp_i64(
                             decode_cmp_op(op_flags),
@@ -840,9 +838,16 @@ impl Program {
                 }
 
                 BcOp::ArrayGetI32 { dst, arr, idx } => {
-                    try_batch!(3, matches!(unsafe { *pc.add(1) }, BcOp::SelectOpI64 { .. } | BcOp::MulI64 { .. } | BcOp::BitAndImm { .. } | BcOp::ArrayGetI32 { .. } | BcOp::AddI64 { .. }),
-                        |budget| counted_loop::try_batch_array_i32_body_loop(layout, regs, code_base, code_len, pc, dst, arr, idx, budget)
-                            .or_else(|| counted_loop_ext::try_batch_array_i32_ext_loop(layout, regs, code_base, code_len, pc, dst, arr, idx, budget)));
+                    try_batch!(3, {
+                            let hpc = unsafe { pc.offset_from_unsigned(code_base) };
+                            match unsafe { *pc.add(1) } {
+                                BcOp::SelectOpI64 { .. } | BcOp::MulI64 { .. } | BcOp::BitAndImm { .. } => true,
+                                BcOp::ArrayGetI32 { .. } => hpc + 4 <= code_len && matches!(unsafe { *pc.add(3) }, BcOp::AddImmCmpJumpI64 { yes_pc, .. } if usize::from(yes_pc) == hpc),
+                                BcOp::AddI64 { .. } => hpc + 5 <= code_len && matches!(unsafe { *pc.add(4) }, BcOp::AddImmCmpJumpI64 { yes_pc, .. } if usize::from(yes_pc) == hpc),
+                                _ => false,
+                            }
+                        },
+                        |budget| counted_loop::try_batch_array_i32_body_loop(layout, regs, code_base, code_len, pc, dst, arr, idx, budget));
                     if unsafe { fast_mem::try_array_get_i32_reg(layout, regs, dst, arr, idx) } {
                         pc = unsafe { pc.add(1) };
                         continue;
@@ -914,15 +919,10 @@ impl Program {
                             match unsafe { *pc.add(1) } {
                                 BcOp::AddImmCmpJumpI64 { yes_pc, .. } => usize::from(yes_pc) == hpc,
                                 BcOp::ArraySetI32 { .. } => hpc + 3 <= code_len && matches!(unsafe { *pc.add(2) }, BcOp::AddImmCmpJumpI64 { yes_pc, .. } if usize::from(yes_pc) == hpc),
-                                BcOp::SelectOpI64 { .. } => true,
                                 _ => false,
                             }
                         },
-                        |budget| if matches!(*pc.add(1), BcOp::AddImmCmpJumpI64 { .. }) {
-                            counted_loop::try_batch_array_i32_add_loop(layout, regs, code_base, code_len, pc, wrap_i32, acc, arr, idx, budget)
-                        } else {
-                            counted_loop_ext::try_batch_array_i32_add_ext_loop(layout, regs, code_base, code_len, pc, wrap_i32, acc, arr, idx, budget)
-                        });
+                        |budget| counted_loop::try_batch_array_i32_add_loop(layout, regs, code_base, code_len, pc, wrap_i32, acc, arr, idx, budget));
                     if unsafe { reg_tag(regs, acc) } == value_tag::I64 {
                         if let Some(elem) =
                             unsafe { fast_mem::try_load_array_i32_reg(layout, regs, arr, idx) }
