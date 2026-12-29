@@ -56,6 +56,7 @@ fn exit_formats_share_the_same_ordered_gauges_after_vm_drop() {
         "inst_isa_entries", "inst_isa_capacity",
         "array_elem_entries", "array_elem_capacity",
         "type_param_elem_entries", "type_param_elem_capacity",
+        "elem_mode_entries", "elem_mode_capacity",
         "metadata_bytes", "jit_code_page_bytes",
         "process_rss_bytes",
     ] {
@@ -100,11 +101,20 @@ fn exit_query_cache_usage_is_local_and_does_not_populate_empty_tables() {
         queries.cached_inst_isa(2, id, 5, || Some(true));
     }
     queries.cached_subclass(1, 7, || Some(false));
+    let raw = crate::object::ElemType::intern("Test.ExitReport.Class").as_raw() as usize;
+    queries.cached_elem_mode(raw, || {
+        Some(crate::metadata::CachedElemMode::Kind(crate::object::ElemKind::Ref))
+    });
     let report = snapshot(&ctx);
     assert_eq!(report["inst_isa_entries"], 32);
     assert!(report["inst_isa_capacity"].as_u64().unwrap() >= 32);
     assert_eq!(report["subclass_entries"], 1);
     assert_eq!(report["array_elem_capacity"], 0);
-    assert_eq!(snapshot(&VmContext::new())["inst_isa_entries"], 0);
+    assert_eq!(report["elem_mode_entries"], 1);
+    assert!(report["elem_mode_capacity"].as_u64().unwrap() >= 1);
+    let other = snapshot(&VmContext::new());
+    assert_eq!(other["inst_isa_entries"], 0);
+    assert_eq!(other["elem_mode_entries"], 0);
+    assert_eq!(other["elem_mode_capacity"], 0);
     assert_eq!(snapshot(&ctx)["inst_isa_entries"], 32);
 }

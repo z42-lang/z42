@@ -353,6 +353,8 @@ gc-mode = "stw"
 `--stats=json` 是单行 JSON（供工具抓取）。
 堆统计中的 `used_bytes` 表示存活字节估计，`committed_bytes` 表示已计入的堆内存。
 `pooled_bytes` 与 `occupied_bytes` 分别表示其中可复用的空块与池外字节。
+退出报告中的 `elem_mode_entries` 和 `elem_mode_capacity` 分别表示当前执行上下文的数组元素模式缓存条目数和容量，单位均为条。
+采样时若该表正忙，两项在 JSON 中均为 `null`，在文本中均为 `unavailable`。
 
 `z42vm --verbose` / `-v` 等价 `--set log=z42=info`。
 
