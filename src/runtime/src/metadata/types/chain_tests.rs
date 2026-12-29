@@ -50,6 +50,18 @@ fn chain_reaches_bases_and_direct_and_transitive_interfaces() {
 }
 
 #[test]
+fn a_cycle_below_the_root_cannot_prove_a_negative_verdict() {
+    let types = [
+        descriptor("Leaf", Some("A"), &[]),
+        descriptor("A", Some("B"), &[]),
+        descriptor("B", Some("A"), &["Known"]),
+    ];
+    let resolve = |name: &str| types.iter().find(|d| d.name == name).cloned();
+    assert_eq!(chain_reaches("Leaf", "Known", &[], &resolve), Some(true));
+    assert_eq!(chain_reaches("Leaf", "Other", &[], &resolve), None);
+}
+
+#[test]
 fn only_unresolved_paths_make_misses_provisional() {
     let types = [
         descriptor("Leaf", Some("Missing"), &[]),
