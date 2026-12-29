@@ -49,6 +49,12 @@ impl RegSlabAccess {
     }
 }
 
+struct RegSlabCold {
+    slab_thread: ThreadHandle,
+    pop_chunk: Option<unsafe extern "C" fn(ThreadHandle)>,
+    heap_regs: Vec<AbiValue>,
+}
+
 /// RAII lease releasing a thread `RegSlab` window (or standalone fallback `Vec`) on drop.
 ///
 /// When acquired from a `RegSlab`, slots are returned **uninitialized** (except when
@@ -57,21 +63,19 @@ impl RegSlabAccess {
 pub struct RegSlabLease {
     slab_ptr: *mut AbiRegBuffer,
     slab_start: usize,
-    slab_thread: ThreadHandle,
-    pop_chunk: Option<unsafe extern "C" fn(ThreadHandle)>,
-    heap_regs: Vec<AbiValue>,
+    cold: Option<alloc::boxed::Box<RegSlabCold>>,
 }
 
 impl Drop for RegSlabLease {
     #[inline(always)]
     fn drop(&mut self) {
-        if !self.slab_ptr.is_null() {
-            if self.pop_chunk.is_none() {
+        if self.cold.is_none() {
+            if !self.slab_ptr.is_null() {
                 // SAFETY: owner-thread LIFO unwind restores the slab cursor to `slab_start`.
                 unsafe { (*self.slab_ptr).len = self.slab_start };
-            } else {
-                self.drop_pushed_chunk_cold();
             }
+        } else {
+            self.drop_cold();
         }
     }
 }
@@ -83,22 +87,26 @@ impl RegSlabLease {
         Self {
             slab_ptr: core::ptr::null_mut(),
             slab_start: 0,
-            slab_thread: core::ptr::null(),
-            pop_chunk: None,
-            heap_regs: Vec::new(),
+            cold: None,
         }
     }
 
     /// True when the active register buffer still lives inside the thread `RegSlab`.
     #[inline(always)]
     pub fn uses_slab(&self) -> bool {
-        !self.slab_ptr.is_null() && self.heap_regs.is_empty()
+        !self.slab_ptr.is_null()
+            && self
+                .cold
+                .as_ref()
+                .is_none_or(|c| c.heap_regs.is_empty())
     }
 
     /// True when storage fell back to a heap `Vec` (already pre-filled with `AbiValue::NULL`).
     #[inline(always)]
     pub fn is_heap_backed(&self) -> bool {
-        !self.heap_regs.is_empty()
+        self.cold
+            .as_ref()
+            .is_some_and(|c| !c.heap_regs.is_empty())
     }
 
     /// Lease `len` contiguous register slots from `slab` (or allocate a `NULL`-initialized
@@ -127,9 +135,7 @@ impl RegSlabLease {
                     Self {
                         slab_ptr: s.slab_ptr,
                         slab_start: start,
-                        slab_thread: s.thread,
-                        pop_chunk: None,
-                        heap_regs: Vec::new(),
+                        cold: None,
                     },
                 );
             }
@@ -159,8 +165,9 @@ impl RegSlabLease {
             if hdr.len == old_end && new_end <= hdr.cap && !hdr.ptr.is_null() {
                 hdr.len = new_end;
                 let base = unsafe { hdr.ptr.add(self.slab_start) };
-                for i in old_len..new_len {
-                    unsafe { base.add(i).write(AbiValue::NULL) };
+                unsafe {
+                    core::slice::from_raw_parts_mut(base.add(old_len), new_len - old_len)
+                        .fill(AbiValue::NULL);
                 }
                 *regs = AbiRegBuffer {
                     ptr: base,
@@ -175,26 +182,48 @@ impl RegSlabLease {
                 v.extend_from_slice(live);
             }
             v.resize(new_len, AbiValue::NULL);
-            self.heap_regs = v;
+            let cold = self.cold.get_or_insert_with(|| {
+                alloc::boxed::Box::new(RegSlabCold {
+                    slab_thread: core::ptr::null(),
+                    pop_chunk: None,
+                    heap_regs: Vec::new(),
+                })
+            });
+            cold.heap_regs = v;
         } else {
-            if self.heap_regs.is_empty() && regs.len > 0 && !regs.ptr.is_null() {
+            let cold = self.cold.get_or_insert_with(|| {
+                alloc::boxed::Box::new(RegSlabCold {
+                    slab_thread: core::ptr::null(),
+                    pop_chunk: None,
+                    heap_regs: Vec::new(),
+                })
+            });
+            if cold.heap_regs.is_empty() && regs.len > 0 && !regs.ptr.is_null() {
                 let live = unsafe { core::slice::from_raw_parts(regs.ptr, regs.len) };
-                self.heap_regs.extend_from_slice(live);
+                cold.heap_regs.extend_from_slice(live);
             }
-            self.heap_regs.resize(new_len, AbiValue::NULL);
+            cold.heap_regs.resize(new_len, AbiValue::NULL);
         }
-        *regs = AbiRegBuffer {
-            ptr: self.heap_regs.as_mut_ptr(),
-            len: self.heap_regs.len(),
-            cap: self.heap_regs.capacity(),
-        };
+        if let Some(cold) = self.cold.as_mut() {
+            *regs = AbiRegBuffer {
+                ptr: cold.heap_regs.as_mut_ptr(),
+                len: cold.heap_regs.len(),
+                cap: cold.heap_regs.capacity(),
+            };
+        }
     }
 
     #[cold]
     #[inline(never)]
-    fn drop_pushed_chunk_cold(&mut self) {
-        if let Some(pop_fn) = self.pop_chunk.take() {
-            unsafe { pop_fn(self.slab_thread) };
+    fn drop_cold(&mut self) {
+        if let Some(mut cold) = self.cold.take() {
+            if !self.slab_ptr.is_null() {
+                if let Some(pop_fn) = cold.pop_chunk.take() {
+                    unsafe { pop_fn(cold.slab_thread) };
+                } else {
+                    unsafe { (*self.slab_ptr).len = self.slab_start };
+                }
+            }
         }
     }
 
@@ -208,6 +237,15 @@ impl RegSlabLease {
         let hdr = unsafe { &mut *s.slab_ptr };
         debug_assert!(hdr.cap >= len && !hdr.ptr.is_null());
         hdr.len = len;
+        let cold = if rc == 1 {
+            Some(alloc::boxed::Box::new(RegSlabCold {
+                slab_thread: s.thread,
+                pop_chunk: Some(s.pop_chunk),
+                heap_regs: Vec::new(),
+            }))
+        } else {
+            None
+        };
         Some((
             AbiRegBuffer {
                 ptr: hdr.ptr,
@@ -217,9 +255,7 @@ impl RegSlabLease {
             Self {
                 slab_ptr: s.slab_ptr,
                 slab_start: 0,
-                slab_thread: s.thread,
-                pop_chunk: if rc == 1 { Some(s.pop_chunk) } else { None },
-                heap_regs: Vec::new(),
+                cold,
             },
         ))
     }
@@ -242,9 +278,11 @@ impl RegSlabLease {
             Self {
                 slab_ptr: core::ptr::null_mut(),
                 slab_start: 0,
-                slab_thread: core::ptr::null(),
-                pop_chunk: None,
-                heap_regs: regs,
+                cold: Some(alloc::boxed::Box::new(RegSlabCold {
+                    slab_thread: core::ptr::null(),
+                    pop_chunk: None,
+                    heap_regs: regs,
+                })),
             },
         )
     }
