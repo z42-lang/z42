@@ -1,11 +1,26 @@
 namespace Z42.Optimization;
 using Z42.IR;
 
+// Shared callee lookup contract for intra-CU and cross-CU package inlining.
+public interface IIrCalleeScope {
+    IrFunction Find(string name);
+    bool Defines(string name);
+    bool IsSingleSite(string name);
+    bool AllowForwarding();
+    void Redirect(string fromName, string toName);
+    void RemovedSites(IrFunction[] functions, int start, int end);
+    int[] StrRemapFor(IrFunction callee);
+}
+
 // One lookup scope per inline run. Function identities stay fixed; bodies remain live.
-public sealed class InlineCallees {
+public sealed class InlineCallees : IIrCalleeScope {
     private IrModule _module;
     private StrIndex _byName;
     public InlineCallees(IrModule module) { this._module = module; }
+
+    public bool Defines(string name) { return this.Find(name) != null; }
+    public bool AllowForwarding() { return true; }
+    public int[] StrRemapFor(IrFunction callee) { return null; }
 
     public IrFunction Find(string name) {
         if (this._module.FuncCount >= 128) {
@@ -60,7 +75,7 @@ public sealed class InlineCallees {
         return null;
     }
 
-    internal void Redirect(string fromName, string toName) {
+    public void Redirect(string fromName, string toName) {
         if (this._counts == null) { return; }
         this._counts.Put(fromName, this._counts.Get(fromName) - 1);
         int count = this._counts.Get(toName);

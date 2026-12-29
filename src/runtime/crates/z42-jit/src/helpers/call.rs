@@ -611,6 +611,7 @@ pub(super) unsafe fn call_compiled(
     // Publish fixed-arity compiled target into the site's inline direct-call IC and ensure
     // this thread's permanent base `RegSlab` chunk is initialized so subsequent calls execute
     // directly via `call_indirect` without entering `jit_call_direct`.
+    let regs = unsafe { frame_regs(frame) };
     if !direct_ic_ptr.is_null()
         && (append_ic_ptr.is_null()
             || (entry.guarded_append.is_none()
@@ -619,11 +620,11 @@ pub(super) unsafe fn call_compiled(
                 && entry.guarded_key_get.is_none()))
         && mta.len == 0
         && argc == entry.param_count
+        && !unsafe { crate::runtime::ref_args::reg_indices_have_ref(regs, args_ptr, argc) }
     {
         unsafe { publish_direct_call_ic(rt, ctx, entry, direct_ic_ptr) };
     }
 
-    let regs = unsafe { frame_regs(frame) };
     let call_args = AbiCallArgs::registers(regs.as_ptr(), regs.len(), args_ptr, argc);
     let outcome = unsafe { call_with_args(rt, ctx, entry, &call_args, mta) };
     let status = outcome.store_into(unsafe { frame_regs_mut(frame) }, dst);
@@ -751,21 +752,28 @@ pub(crate) unsafe extern "C" fn jit_capture_direct_suspend(
     let regs = unsafe { frame_regs(frame) };
     let mta = unsafe { (*frame).method_type_args };
     let st = unsafe {
-        (rt.services.frame.capture_suspend)(
-            ctx,
-            core::ptr::null(),
-            block_idx,
-            instr_idx,
-            dst,
-            2,
-            core::ptr::null(),
-            0,
-            regs.as_ptr(),
-            regs.len(),
-            mta,
-            core::ptr::null(),
-            0,
-        )
+        crate::runtime::ref_args::with_active_ref_writebacks(frame as *const NativeFrame, |wbs| {
+            let refs_ptr = if wbs.is_empty() {
+                core::ptr::null()
+            } else {
+                wbs.as_ptr()
+            };
+            (rt.services.frame.capture_suspend)(
+                ctx,
+                core::ptr::null(),
+                block_idx,
+                instr_idx,
+                dst,
+                2,
+                core::ptr::null(),
+                0,
+                regs.as_ptr(),
+                regs.len(),
+                mta,
+                refs_ptr,
+                wbs.len(),
+            )
+        })
     };
     if st == ComponentStatus::SUSPENDED {
         crate::runtime::frame::JIT_STATUS_SUSPEND

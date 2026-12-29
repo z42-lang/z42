@@ -21,6 +21,13 @@ internal static class LoopReuseSafety {
         return LoopReuseSafety._arrayReinitSafe(f, inLoop, allocBlk, allocIi, a.Dst.Id, constText, rc);   // C4-arr
     }
 
+    // 数组字面量每轮在原址全量覆写 0..ElemCount-1，天然满足 C3（定长）与 C4（读前全写）；仅需非逃逸 + 迭代内局部 + 具体类型。
+    public static bool CanReuseArrayLit(IrFunction f, ArrayNewLitInstr lit, int[] defs, int rc) {
+        if (!lit.StackAlloc || lit.ElemCount <= 0 || lit.ElemCount > 64) { return false; }
+        if (lit.ElemName == "" || lit.ElemName.Contains("$mta:") || lit.ElemName.Contains("$cta:")) { return false; }
+        return LoopReuseSafety._iterationLocal(f, lit.Dst.Id, defs, rc);
+    }
+
     // C4-arr：单块「常量下标读前写全」。r 的所有使用须在 alloc 块内；线性扫描：ArraySet(常量下标) 记入已写集，
     // ArrayGet(常量下标) 要求已写；ArrayLen / FieldGet(.Length) 放行；任何动态下标 / 其它读 r 的用法 → 失败。
     private static bool _arrayReinitSafe(IrFunction f, bool[] inLoop, int allocBlk, int allocIi, int r,

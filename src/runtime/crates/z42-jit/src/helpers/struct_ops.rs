@@ -134,3 +134,180 @@ pub(crate) unsafe extern "C" fn jit_struct_field_set_prim(
     };
     u8::from(st != ComponentStatus::OK)
 }
+
+pub(crate) unsafe extern "C" fn jit_load_local_addr(
+    frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+    dst: u32,
+    slot: u32,
+) -> u8 {
+    let rt = unsafe { jit_rt(ctx) };
+    let regs = unsafe { frame_regs(frame) };
+    if let Err(m) = reg_ref(regs, slot).and_then(|_| reg_ref(regs, dst)) {
+        return unsafe { report_internal(rt, ctx, &m) };
+    }
+    let mut out = AbiValue::NULL;
+    let st = unsafe {
+        (rt.services.structs.ref_op)(
+            ctx,
+            rt.module,
+            z42_rs::engine::services::RefOpKind::LoadLocalAddr,
+            &mut (*frame).frame_id,
+            AbiValue::NULL,
+            AbiValue::NULL,
+            slot,
+            AbiStr::EMPTY,
+            &mut out,
+        )
+    };
+    if st == ComponentStatus::OK {
+        unsafe { frame_regs_mut(frame)[dst as usize] = out };
+        0
+    } else {
+        super::status_to_jit_rc(st)
+    }
+}
+
+pub(crate) unsafe extern "C" fn jit_load_elem_addr(
+    frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+    dst: u32,
+    arr: u32,
+    idx: u32,
+    caller_offset: u32,
+) -> u8 {
+    let rt = unsafe { jit_rt(ctx) };
+    let regs = unsafe { frame_regs(frame) };
+    let (av, iv) = match (reg_ref(regs, arr), reg_ref(regs, idx), reg_ref(regs, dst)) {
+        (Ok(a), Ok(i), Ok(_)) => (a, i),
+        (Err(m), _, _) | (_, Err(m), _) | (_, _, Err(m)) => {
+            return unsafe { report_internal(rt, ctx, &m) }
+        }
+    };
+    let _pc = unsafe { crate::runtime::frame::TopPcGuard::new(rt, ctx, caller_offset) };
+    let mut out = AbiValue::NULL;
+    let st = unsafe {
+        (rt.services.structs.ref_op)(
+            ctx,
+            rt.module,
+            z42_rs::engine::services::RefOpKind::LoadElemAddr,
+            &mut (*frame).frame_id,
+            av,
+            iv,
+            0,
+            AbiStr::EMPTY,
+            &mut out,
+        )
+    };
+    if st == ComponentStatus::OK {
+        unsafe { frame_regs_mut(frame)[dst as usize] = out };
+        0
+    } else {
+        super::status_to_jit_rc(st)
+    }
+}
+
+pub(crate) unsafe extern "C" fn jit_load_field_addr(
+    frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+    dst: u32,
+    obj: u32,
+    name_ptr: *const u8,
+    name_len: u64,
+    caller_offset: u32,
+) -> u8 {
+    let rt = unsafe { jit_rt(ctx) };
+    let regs = unsafe { frame_regs(frame) };
+    let ov = match (reg_ref(regs, obj), reg_ref(regs, dst)) {
+        (Ok(o), Ok(_)) => o,
+        (Err(m), _) | (_, Err(m)) => return unsafe { report_internal(rt, ctx, &m) },
+    };
+    let _pc = unsafe { crate::runtime::frame::TopPcGuard::new(rt, ctx, caller_offset) };
+    let mut out = AbiValue::NULL;
+    let st = unsafe {
+        (rt.services.structs.ref_op)(
+            ctx,
+            rt.module,
+            z42_rs::engine::services::RefOpKind::LoadFieldAddr,
+            &mut (*frame).frame_id,
+            ov,
+            AbiValue::NULL,
+            0,
+            AbiStr {
+                ptr: name_ptr,
+                len: name_len as usize,
+            },
+            &mut out,
+        )
+    };
+    if st == ComponentStatus::OK {
+        unsafe { frame_regs_mut(frame)[dst as usize] = out };
+        0
+    } else {
+        super::status_to_jit_rc(st)
+    }
+}
+
+pub(crate) unsafe extern "C" fn jit_pin_ptr(
+    frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+    dst: u32,
+    src: u32,
+    caller_offset: u32,
+) -> u8 {
+    let rt = unsafe { jit_rt(ctx) };
+    let regs = unsafe { frame_regs(frame) };
+    let sv = match (reg_ref(regs, src), reg_ref(regs, dst)) {
+        (Ok(s), Ok(_)) => s,
+        (Err(m), _) | (_, Err(m)) => return unsafe { report_internal(rt, ctx, &m) },
+    };
+    let _pc = unsafe { crate::runtime::frame::TopPcGuard::new(rt, ctx, caller_offset) };
+    let mut out = AbiValue::NULL;
+    let st = unsafe {
+        (rt.services.dispatch.pin_op)(
+            ctx,
+            rt.module,
+            z42_rs::engine::services::PinOpKind::PinPtr,
+            &mut (*frame).frame_id,
+            sv,
+            &mut out,
+        )
+    };
+    if st == ComponentStatus::OK {
+        unsafe { frame_regs_mut(frame)[dst as usize] = out };
+        0
+    } else {
+        super::status_to_jit_rc(st)
+    }
+}
+
+pub(crate) unsafe extern "C" fn jit_unpin_ptr(
+    frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+    view: u32,
+    caller_offset: u32,
+) -> u8 {
+    let rt = unsafe { jit_rt(ctx) };
+    let regs = unsafe { frame_regs(frame) };
+    let vv = match reg_ref(regs, view) {
+        Ok(v) => v,
+        Err(m) => return unsafe { report_internal(rt, ctx, &m) },
+    };
+    let _pc = unsafe { crate::runtime::frame::TopPcGuard::new(rt, ctx, caller_offset) };
+    let st = unsafe {
+        (rt.services.dispatch.pin_op)(
+            ctx,
+            rt.module,
+            z42_rs::engine::services::PinOpKind::UnpinPtr,
+            &mut (*frame).frame_id,
+            vv,
+            core::ptr::null_mut(),
+        )
+    };
+    if st == ComponentStatus::OK {
+        0
+    } else {
+        super::status_to_jit_rc(st)
+    }
+}
+

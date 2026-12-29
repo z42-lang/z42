@@ -251,6 +251,7 @@ jit_parity_mods!(
     lazy_tests,
     packed_bytes_tests,
     qualified_cross_tests,
+    ref_pin_tests,
     runtime_tests,
     static_field_tests,
     str_intrinsics_tests,

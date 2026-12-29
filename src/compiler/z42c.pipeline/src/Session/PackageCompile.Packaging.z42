@@ -3,6 +3,7 @@ namespace Z42.Pipeline;
 using Z42.Core;
 using Z42.IR;
 using Z42.Package;
+using Z42.Optimization;
 using Z42.Emission;
 
 public static partial class PackageCompile {
@@ -47,7 +48,7 @@ public static partial class PackageCompile {
     // 见 `CtorKnownFixup` 的文件头注释。
     private static CompileArtifacts _assembleZpkg(CompileInputs inp, CompiledModule[] cms, int srcCount, string[] files,
                                                   DepResolution deps, int pluginCaps,
-                                                  FrontLineResult fl, CuDiagSnapshot[] snap) {
+                                                  FrontLineResult fl, CuDiagSnapshot[] snap, int optSet) {
         string[] hashes = inp.SrcHashes;
         if (srcCount != inp.SrcCount) {
             hashes = new string[srcCount];
@@ -58,6 +59,10 @@ public static partial class PackageCompile {
         int ci = 0;
         while (ci < srcCount) { irms[ci] = cms[ci].Module; ci = ci + 1; }
         CtorKnownFixup.Apply(irms, srcCount, deps.DepIndex);
+        if (Opt.Has(optSet, Opt.Inline) && srcCount > 1) {
+            StrMap extNoSuspend = deps.Imported != null ? deps.Imported.StaticNoSuspend : null;
+            IrInline.RunPackage(irms, srcCount, optSet, extNoSuspend);
+        }
 
         // Benchmarks may also expose a standalone Main for profiling. The annotated cases own a harness invocation.
         bool detectEntry = inp.HarnessUnit ? !PackageCompile._hasHarnessCases(irms) : inp.Kind == "exe";
@@ -65,7 +70,7 @@ public static partial class PackageCompile {
         int i = 0;
         while (i < srcCount) {
             CompiledModule cm = cms[i];
-            IrModule irm = cm.Module;
+            IrModule irm = irms[i];
             string rel = files[i];   // SourceFile = 发现到的完整路径原样（generated CU 用其合成文件名）
             string[] exports = new string[irm.FuncCount];
             int e = 0;

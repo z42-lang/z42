@@ -129,7 +129,7 @@ public static partial class PackageCompile {
         }
 
         // ── ⑧ 组装（`_assembleZpkg`：ZbcFile[] → BuildDependencyMap → BuildPackedD → ZpkgFile）──
-        CompileArtifacts result = PackageCompile._assembleZpkg(inp, cms, srcCount, files, deps, pluginCaps, fl, snap);
+        CompileArtifacts result = PackageCompile._assembleZpkg(inp, cms, srcCount, files, deps, pluginCaps, fl, snap, optSet);
         if (report != null) {
             report.AssemblyNs = report.Lap();
             report.AssemblyStarted = true;

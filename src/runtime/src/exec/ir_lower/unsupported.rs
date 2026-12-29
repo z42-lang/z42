@@ -22,11 +22,6 @@ pub(crate) fn unsupported_reason(instr: &Instruction) -> Option<&'static str> {
     Some(match instr {
         Instruction::CallNative(insn) if !insn.type_name.is_empty() => "CallNative typed",
         Instruction::CallNativeVtable { .. } => "CallNativeVtable",
-        Instruction::PinPtr { .. }           => "PinPtr",
-        Instruction::UnpinPtr { .. }         => "UnpinPtr",
-        Instruction::LoadLocalAddr { .. }    => "LoadLocalAddr",
-        Instruction::LoadElemAddr { .. }     => "LoadElemAddr",
-        Instruction::LoadFieldAddr(_)        => "LoadFieldAddr",
         Instruction::ArrayNew(insn) if insn.type_param_kind > 2 => "unknown ArrayNew type-param kind",
         _ => return None,
     })

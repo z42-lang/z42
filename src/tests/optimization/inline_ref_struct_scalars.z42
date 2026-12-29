@@ -1,0 +1,180 @@
+namespace Wave1OptGolden;
+
+struct Vec2 {
+    public int X;
+    public int Y;
+
+    public Vec2(int x, int y) {
+        this.X = x;
+        this.Y = y;
+    }
+
+    public static Vec2 Add(Vec2 a, Vec2 b) {
+        return new Vec2(a.X + b.X, a.Y + b.Y);
+    }
+
+    public int Dot(Vec2 other) {
+        return this.X * other.X + this.Y * other.Y;
+    }
+}
+
+class CounterBox {
+    public int Count;
+    public CounterBox(int c) { this.Count = c; }
+}
+
+sealed class DummyGuard : IDisposable {
+    public int Disposed;
+    public void Dispose() { this.Disposed = this.Disposed + 1; }
+}
+
+[MethodImpl(MethodImplOptions.AggressiveInlining)]
+int BigMix(int a, int b) {
+    int x0 = (a + 3) ^ (b + 5);
+    int x1 = (x0 * 7) + (a << 2) - (b >> 1);
+    int x2 = (x1 ^ (a * 11)) + (b * 13);
+    int x3 = (x2 + 17) ^ ((x0 + x1) * 3);
+    int x4 = (x3 - a) + (x2 & 255) + (x1 & 63);
+    return x4 + (x0 & 15);
+}
+
+void Bump(ref int target, int delta) {
+    target = target + delta;
+}
+
+int AddSelf(ref int a, int byVal) {
+    a = a + 10;
+    return a + byVal;
+}
+
+void Swap(ref int a, ref int b) {
+    int t = a;
+    a = b;
+    b = t;
+}
+
+bool TryScalePositive(int input, ref int result) {
+    if (input > 0) {
+        result = input * 3;
+        return true;
+    }
+    result = -1;
+    return false;
+}
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+void MutateThenThrow(ref int slot) {
+    slot = 88;
+    throw new InvalidOperationException("expected");
+}
+
+int ZeroedScalarArrays(int seed) {
+    int[] ints = new int[4];
+    ints[0] = seed;
+    ints[2] = seed + 5;
+
+    byte[] bytes = new byte[4];
+    bytes[1] = (byte)250;
+
+    double[] doubles = new double[2];
+    doubles[0] = 2.5;
+
+    bool[] flags = new bool[3];
+    flags[2] = true;
+
+    char[] chars = new char[2];
+    chars[1] = 'A';
+
+    int acc = ints[0] + ints[1] + ints[2] + ints[3] + ints.Length;
+    acc = acc + (int)bytes[0] + (int)bytes[1] + (int)bytes[3];
+    if (!flags[0] && flags[2]) { acc = acc + 10; }
+    if (doubles[1] == 0.0 && doubles[0] == 2.5) { acc = acc + 5; }
+    if ((int)chars[0] == 0 && chars[1] == 'A') { acc = acc + 65; }
+    return acc;
+}
+
+int LoopArrayLitReuse(int n) {
+    int sum = 0;
+    for (int i = 1; i <= n; i = i + 1) {
+        int[] row = [i, i * 2, i * 3, 7];
+        sum = sum + row[0] + row[1] + row[2] + row[3];
+    }
+    return sum;
+}
+
+int LoopInsideTryFinally(int n, int k, DummyGuard g) {
+    int sum = 0;
+    using (g) {
+        for (int i = 0; i < n; i = i + 1) {
+            int inv = (k * 3 + 7) * (k - 1);
+            sum = sum + inv + i;
+        }
+    }
+    return sum;
+}
+
+void Main() {
+    // 1. AggressiveInlining across multiple call sites.
+    int m1 = BigMix(12, 7);
+    int m2 = BigMix(5, 19);
+    Assert.Equal(m1 + m2, BigMix(12, 7) + BigMix(5, 19));
+
+    // 2. Concrete value-struct + SRET inlining.
+    Vec2 p = Vec2.Add(new Vec2(3, 4), new Vec2(5, 6));
+    Assert.Equal(8, p.X);
+    Assert.Equal(10, p.Y);
+    Assert.Equal(68, p.Dot(new Vec2(6, 2)));
+
+    // 3. Local LoadLocalAddr ref elimination + aliasing preservation.
+    int v = 5;
+    Bump(ref v, 7);
+    Assert.Equal(12, v);
+
+    int alias = 4;
+    int aliasSum = AddSelf(ref alias, alias);
+    Assert.Equal(14, alias);
+    Assert.Equal(18, aliasSum);
+
+    int s1 = 11;
+    int s2 = 29;
+    Swap(ref s1, ref s2);
+    Assert.Equal(29, s1);
+    Assert.Equal(11, s2);
+    Swap(ref s1, ref s1);
+    Assert.Equal(29, s1);
+
+    int parsed = 0;
+    Assert.True(TryScalePositive(9, ref parsed));
+    Assert.Equal(27, parsed);
+    Assert.False(TryScalePositive(-3, ref parsed));
+    Assert.Equal(-1, parsed);
+
+    // 4. Array element ref, object field ref, and exception-unwind ref writeback.
+    int[] arr = [10, 20, 30];
+    Bump(ref arr[1], 15);
+    Assert.Equal(35, arr[1]);
+
+    var box = new CounterBox(100);
+    Bump(ref box.Count, 23);
+    Assert.Equal(123, box.Count);
+
+    int unwound = 1;
+    try {
+        MutateThenThrow(ref unwound);
+    } catch (InvalidOperationException e) {
+        Assert.Equal("expected", e.Message);
+    }
+    Assert.Equal(88, unwound);
+
+    // 5. Zero-initialized primitive array scalar replacement.
+    Assert.Equal(10 + 0 + 15 + 0 + 4 + 250 + 10 + 5 + 65, ZeroedScalarArrays(10));
+
+    // 6. Loop ArrayNewLit reuse (sum_{i=1..20} (6*i + 7) = 6*210 + 140 = 1400).
+    Assert.Equal(1400, LoopArrayLitReuse(20));
+
+    // 7. Exception-aware LICM inside using/try-finally.
+    var guard = new DummyGuard();
+    // inv = (4*3 + 7) * 3 = 57; sum_{i=0..10} (57 + i) = 570 + 45 = 615.
+    Assert.Equal(615, LoopInsideTryFinally(10, 4, guard));
+    Assert.Equal(1, guard.Disposed);
+}

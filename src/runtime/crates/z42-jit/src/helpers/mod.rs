@@ -110,6 +110,11 @@ pub(crate) unsafe fn call_with_args(
     args: &AbiCallArgs,
     mta: AbiOpaqueSpan,
 ) -> NativeOutcome {
+    if entry.has_async_builtin && unsafe { crate::runtime::ref_args::call_args_has_ref(args) } {
+        return unsafe {
+            crate::runtime::ref_args::invoke_baseline_with_refs(rt, ctx, entry, args, mta)
+        };
+    }
     match unsafe {
         JitFrame::with_prepared(
             || rt.services.reg_slab(ctx),
@@ -310,5 +315,10 @@ pub(crate) fn helper_symbols(services: &ServiceBundle) -> Vec<HelperSymbol> {
     sym!("jit_struct_copy_dynamic", struct_ops::jit_struct_copy_dynamic);
     sym!("jit_struct_field_get_prim", struct_ops::jit_struct_field_get_prim);
     sym!("jit_struct_field_set_prim", struct_ops::jit_struct_field_set_prim);
+    sym!("jit_load_local_addr", struct_ops::jit_load_local_addr);
+    sym!("jit_load_elem_addr", struct_ops::jit_load_elem_addr);
+    sym!("jit_load_field_addr", struct_ops::jit_load_field_addr);
+    sym!("jit_pin_ptr", struct_ops::jit_pin_ptr);
+    sym!("jit_unpin_ptr", struct_ops::jit_unpin_ptr);
     out
 }

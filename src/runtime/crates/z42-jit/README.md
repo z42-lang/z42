@@ -11,8 +11,8 @@ crate 类型：component（纯 C ABI，Tier 2）。通过 `z42-abi` 的 `Optimiz
 同一 library target 产出 rlib 和 cdylib，仅导出一个 C 入口符号 `z42_jit_init`（`build_id = CABI_COMPONENT_BUILD_ID`）。静态宿主显式链接 rlib 并通过 `host` 登记；动态包通过 `host` 加载 `cdylib`，无需共享 Rust `libstd` 或同构建 `libz42` Rust ABI。
 
 - `src/component.rs`：导出 `z42_jit_init` 与 `OptimizingEngineApi`（`create_engine` / `destroy_engine` / `module_of` / `osr_threshold` / `invoke_entry` / `try_invoke_tiered` / `try_osr`）。
-- `src/runtime/`：每 VM `JitRuntime`、分段无锁槽位表 `SparseSegTable`、支持原子代码指针热升级与内联直接调用 IC 回填的 `FnCodeSlot`、后台 Tier-2（`opt_level = "speed"`）编译线程 `Tier2Worker`、`NativeFrame` 适配与 Core 管理的线程寄存器区、`ServiceBundle`。绑定时校验帧与寄存器布局，拒绝覆盖进程内已绑定的引擎槽偏移。字符串同址比较由生成代码直接处理，内容比较使用当前 VM 的对象服务。
-- `src/helpers/`：全部直绑到 Cranelift `JITBuilder` 的 `jit_*` 运行时 helper（纯标量内联 `z42_rs::engine::scalar`，VM 原语走域服务表，安全点慢路径附带零指令开销的栈顶帧热度采样）。
+- `src/runtime/`：每 VM `JitRuntime`、分段无锁槽位表 `SparseSegTable`、支持原子代码指针热升级与内联直接调用 IC 回填的 `FnCodeSlot`、后台 Tier-2（`opt_level = "speed"`）编译线程 `Tier2Worker`、`NativeFrame` 适配与 Core 管理的线程寄存器区、`ref_args`（带 `ref` 实参调用的 `CopyIn`/`WriteBack` 与直接挂起回退）、`ServiceBundle`。绑定时校验帧与寄存器布局，拒绝覆盖进程内已绑定的引擎槽偏移。字符串同址比较由生成代码直接处理，内容比较使用当前 VM 的对象服务。
+- `src/helpers/`：全部直绑到 Cranelift `JITBuilder` 的 `jit_*` 运行时 helper（纯标量内联 `z42_rs::engine::scalar`，VM 原语与取址/固定指针走域服务表，安全点慢路径附带零指令开销的栈顶帧热度采样）。
 - `src/compiler.rs` / `src/code_slab.rs` / `src/imports.rs` / `src/translate/`：按优化级别参数化的 `LazyCompiler`（前台 Tier 1 `opt_level = "none"` 低延迟首编、后台 Tier 2 `opt_level = "speed"` 深度优化重编）、Linux 双映射（`memfd_create` RW/RX）紧凑代码页分配器、helper 符号绑定与消费 `IrFunction` / `VmLayout` 的 Cranelift 翻译器。
 
 ## 基础用法

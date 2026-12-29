@@ -27,6 +27,9 @@ public sealed class IrLineTable {
         while (fi < m.FuncCount) { IrLineTable._rebuild(m.Functions[fi]); fi = fi + 1; }
     }
 
+    public static void AnnotateFunc(IrFunction f) { IrLineTable._annotate(f); }
+    public static void RebuildFunc(IrFunction f)  { IrLineTable._rebuild(f); }
+
     // 无体、无行表、[MethodImpl(NoOptimization)] 的函数不进任何改写指令流的 pass，行表原样保留。
     private static bool _tracked(IrFunction f) {
         return f.BlockCount > 0 && f.LineCount > 0 && !IrMethodImpl.Has(f, IrMethodImpl.NoOptimization);
