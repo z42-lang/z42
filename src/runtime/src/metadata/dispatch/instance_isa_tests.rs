@@ -11,6 +11,22 @@ fn strided_argument_groups_spread_across_slots() {
 }
 
 #[test]
+fn reentrant_reload_preserves_the_new_generation_front_entry() {
+    let cache = super::InstanceIsa::new();
+    let key = (3, 9, 7);
+    let old = cache.query(key, || {
+        drop(cache.detach());
+        assert!(cache.query(key, || Some(true)));
+        Some(false)
+    });
+    assert!(!old);
+    // A normal lookup would silently repair a stale front from the shared memo.
+    let entry = super::INSTANCE_FRONT.with(|slots| slots[super::slot(key)].get());
+    assert_eq!(entry, (cache.generation(), key, true));
+    assert_eq!(cache.len(), 1);
+}
+
+#[test]
 fn busy_instance_cache_is_missing_not_empty() {
     let cache = super::InstanceIsa::new();
     let guard = cache.memo.lock();

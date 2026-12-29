@@ -79,9 +79,11 @@ impl InstanceIsa {
             // An incomplete walk must also bypass the thread-local front.
             let Some(answer) = compute() else { return false };
             let memo = self.memo.lock();
-            if self.generation.load(Ordering::Relaxed) == generation {
-                QueryMemo::publish(memo, key, answer);
+            if self.generation.load(Ordering::Relaxed) != generation {
+                // A reentrant lookup can already own this thread's slot in the new generation.
+                return answer;
             }
+            QueryMemo::publish(memo, key, answer);
             answer
         };
         INSTANCE_FRONT.with(|slots| slots[index].set((generation, key, answer)));
