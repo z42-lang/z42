@@ -41,18 +41,11 @@ pub(super) fn merge_modules_with_pool(
 
     let name = modules[0].name.clone();
     let rebase = matches!(pool, MemberPool::Local);
-    let mut classes = Vec::new();
-    let mut functions = Vec::new();
+    let mut classes = Vec::with_capacity(modules.iter().map(|m| m.classes.len()).sum());
+    let mut functions = Vec::with_capacity(modules.iter().map(|m| m.functions.len()).sum());
     let mut string_pool = match pool {
-        MemberPool::Local => Vec::new(),
+        MemberPool::Local | MemberPool::External => Vec::new(),
         MemberPool::Shared(strings) => strings,
-        MemberPool::External => {
-            // Registration consumes the rows immediately. Keep normal vector
-            // growth for editable modules, which can still acquire definitions.
-            classes.reserve_exact(modules.iter().map(|m| m.classes.len()).sum());
-            functions.reserve_exact(modules.iter().map(|m| m.functions.len()).sum());
-            Vec::new()
-        }
     };
 
     for module in modules {

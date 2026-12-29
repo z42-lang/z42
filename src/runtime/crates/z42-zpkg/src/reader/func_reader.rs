@@ -166,8 +166,8 @@ pub(super) struct IdMap<'a, P: ?Sized> {
     local_classes: &'a [ClassDesc],
     local_func_arcs: Vec<Option<std::sync::Arc<str>>>,
     local_class_arcs: Vec<Option<std::sync::Arc<str>>>,
-    pre_func_arcs: &'a [std::sync::Arc<str>],
-    pre_class_arcs: &'a [std::sync::Arc<str>],
+    pre_func_names: Option<&'a LazyStrings>,
+    pre_class_names: Option<&'a LazyStrings>,
 }
 
 impl<'a, P: AsRef<str>> IdMap<'a, [P]> {
@@ -183,8 +183,8 @@ impl<'a, P: AsRef<str>> IdMap<'a, [P]> {
             local_classes,
             local_func_arcs: vec![None; local_funcs.len()],
             local_class_arcs: vec![None; local_classes.len()],
-            pre_func_arcs: &[],
-            pre_class_arcs: &[],
+            pre_func_names: None,
+            pre_class_names: None,
         }
     }
 }
@@ -193,8 +193,8 @@ impl<'a> IdMap<'a, LazyStrings> {
     #[inline]
     pub(super) fn for_lazy(
         pool: &'a LazyStrings,
-        pre_func_arcs: &'a [std::sync::Arc<str>],
-        pre_class_arcs: &'a [std::sync::Arc<str>],
+        pre_func_names: &'a LazyStrings,
+        pre_class_names: &'a LazyStrings,
     ) -> Self {
         Self {
             pool,
@@ -202,8 +202,8 @@ impl<'a> IdMap<'a, LazyStrings> {
             local_classes: &[],
             local_func_arcs: Vec::new(),
             local_class_arcs: Vec::new(),
-            pre_func_arcs,
-            pre_class_arcs,
+            pre_func_names: Some(pre_func_names),
+            pre_class_names: Some(pre_class_names),
         }
     }
 }
@@ -226,15 +226,15 @@ impl<'a, P: StringLookup + ?Sized> IdMap<'a, P> {
             return shared_pool.get(self.pool, token - IMPORT_BASE_TOKEN);
         }
         let i = token as usize;
-        if !self.pre_func_arcs.is_empty() {
-            let Some(s) = self.pre_func_arcs.get(i) else {
+        if let Some(names) = self.pre_func_names {
+            let Some(s) = names.lookup(i) else {
                 bail!(
                     "zbc 1.0 method token {} out of range (local_funcs len {})",
                     token,
-                    self.pre_func_arcs.len()
+                    names.len()
                 );
             };
-            return Ok(std::sync::Arc::clone(s));
+            return Ok(std::sync::Arc::from(s));
         }
         let Some(slot) = self.local_func_arcs.get_mut(i) else {
             bail!(
@@ -264,15 +264,15 @@ impl<'a, P: StringLookup + ?Sized> IdMap<'a, P> {
             return shared_pool.get(self.pool, token - IMPORT_BASE_TOKEN);
         }
         let i = token as usize;
-        if !self.pre_class_arcs.is_empty() {
-            let Some(s) = self.pre_class_arcs.get(i) else {
+        if let Some(names) = self.pre_class_names {
+            let Some(s) = names.lookup(i) else {
                 bail!(
                     "zbc 1.0 type token {} out of range (local_classes len {})",
                     token,
-                    self.pre_class_arcs.len()
+                    names.len()
                 );
             };
-            return Ok(std::sync::Arc::clone(s));
+            return Ok(std::sync::Arc::from(s));
         }
         let Some(slot) = self.local_class_arcs.get_mut(i) else {
             bail!(

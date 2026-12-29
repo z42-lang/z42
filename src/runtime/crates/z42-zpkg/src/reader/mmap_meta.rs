@@ -125,8 +125,8 @@ impl MetaBacking {
 pub struct MmapZpkgMeta {
     backing: MetaBacking,
     header: ZpkgMetaHeader,
-    type_by_name: FxHashMap<Box<str>, u32>,
-    method_by_name: FxHashMap<Box<str>, u32>,
+    type_by_name: std::sync::OnceLock<FxHashMap<Box<str>, u32>>,
+    method_by_name: std::sync::OnceLock<FxHashMap<Box<str>, u32>>,
 }
 
 impl std::fmt::Debug for MmapZpkgMeta {
@@ -199,28 +199,53 @@ impl MmapZpkgMeta {
         let fields = slice_of::<ZpkgFieldDef>(bytes, header.fields_off, header.field_count);
         let methods = slice_of::<ZpkgMethodDef>(bytes, header.methods_off, header.method_count);
 
-        let mut type_by_name = FxHashMap::with_capacity_and_hasher(types.len(), Default::default());
-        for (i, t) in types.iter().enumerate() {
+        for t in types {
             validate_str(str_blob, t.header.name_off, t.header.name_len)?;
-            let full = validate_str(str_blob, t.full_name_off, t.full_name_len)?;
+            validate_str(str_blob, t.full_name_off, t.full_name_len)?;
             let f_end = (t.field_start as usize)
                 .checked_add(t.field_count as usize + t.static_field_count as usize)
                 .ok_or_else(|| anyhow::anyhow!("RMET type field range overflow"))?;
             ensure!(f_end <= fields.len(), "RMET type field range out of bounds");
-            type_by_name.insert(full.into(), i as u32);
         }
         for f in fields {
             validate_str(str_blob, f.header.name_off, f.header.name_len)?;
             validate_str(str_blob, f.type_name_off, f.type_name_len)?;
         }
-        let mut method_by_name = FxHashMap::with_capacity_and_hasher(methods.len(), Default::default());
-        for (i, m) in methods.iter().enumerate() {
-            let name = validate_str(str_blob, m.header.name_off, m.header.name_len)?;
+        for m in methods {
+            validate_str(str_blob, m.header.name_off, m.header.name_len)?;
             validate_str(str_blob, m.ret_type_off, m.ret_type_len)?;
-            method_by_name.entry(name.into()).or_insert(i as u32);
         }
 
-        Ok(Arc::new(Self { backing, header, type_by_name, method_by_name }))
+        Ok(Arc::new(Self {
+            backing,
+            header,
+            type_by_name: std::sync::OnceLock::new(),
+            method_by_name: std::sync::OnceLock::new(),
+        }))
+    }
+
+    fn type_index(&self) -> &FxHashMap<Box<str>, u32> {
+        self.type_by_name.get_or_init(|| {
+            let types = self.types();
+            let mut map = FxHashMap::with_capacity_and_hasher(types.len(), Default::default());
+            for (i, t) in types.iter().enumerate() {
+                let full = self.str_at(t.full_name_off, t.full_name_len);
+                map.insert(full.into(), i as u32);
+            }
+            map
+        })
+    }
+
+    fn method_index(&self) -> &FxHashMap<Box<str>, u32> {
+        self.method_by_name.get_or_init(|| {
+            let methods = self.methods();
+            let mut map = FxHashMap::with_capacity_and_hasher(methods.len(), Default::default());
+            for (i, m) in methods.iter().enumerate() {
+                let name = self.str_at(m.header.name_off, m.header.name_len);
+                map.entry(name.into()).or_insert(i as u32);
+            }
+            map
+        })
     }
 
     #[inline]
@@ -255,7 +280,7 @@ impl MmapZpkgMeta {
 
     #[inline]
     pub fn find_type_index(&self, full_name: &str) -> Option<usize> {
-        self.type_by_name.get(full_name).map(|&i| i as usize)
+        self.type_index().get(full_name).map(|&i| i as usize)
     }
 
     #[inline]
@@ -280,7 +305,7 @@ impl MmapZpkgMeta {
 
     #[inline]
     pub fn method_ptr_of(&self, qualified_name: &str) -> Option<*const ZpkgMethodDef> {
-        self.method_by_name
+        self.method_index()
             .get(qualified_name)
             .and_then(|&i| self.method_ptr(i as usize))
     }
