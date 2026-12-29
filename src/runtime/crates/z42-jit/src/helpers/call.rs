@@ -122,20 +122,19 @@ pub(crate) unsafe extern "C" fn jit_call_direct(
                 let _pc = unsafe { TopPcGuard::new(rt, ctx, caller_offset) };
                 let regs = unsafe { frame_regs(frame) };
                 let mut out = AbiValue::NULL;
+                let req = z42_rs::engine::services::AbiCallForwardReq {
+                    wrapper_func: ic.func.load(Ordering::Relaxed),
+                    forward_token: fwd,
+                    has_this: 0,
+                    _pad: [0; 3],
+                    this_val: AbiValue::NULL,
+                    regs_ptr: regs.as_ptr(),
+                    regs_len: regs.len(),
+                    arg_indices_ptr: args_ptr,
+                    arg_indices_len: argc,
+                };
                 let st = unsafe {
-                    (rt.services.dispatch.call_forward)(
-                        ctx,
-                        rt.module,
-                        ic.func.load(Ordering::Relaxed),
-                        fwd,
-                        0,
-                        AbiValue::NULL,
-                        regs.as_ptr(),
-                        regs.len(),
-                        args_ptr,
-                        argc,
-                        &mut out,
-                    )
+                    (rt.services.dispatch.call_forward)(ctx, rt.module, &req, &mut out)
                 };
                 if st == ComponentStatus::OK {
                     unsafe { frame_regs_mut(frame)[dst as usize] = out };
@@ -562,20 +561,19 @@ pub(super) unsafe fn call_compiled(
             }
             let regs = unsafe { frame_regs(frame) };
             let mut out = AbiValue::NULL;
+            let req = z42_rs::engine::services::AbiCallForwardReq {
+                wrapper_func: entry.func,
+                forward_token: forward_id,
+                has_this: 0,
+                _pad: [0; 3],
+                this_val: AbiValue::NULL,
+                regs_ptr: regs.as_ptr(),
+                regs_len: regs.len(),
+                arg_indices_ptr: args_ptr,
+                arg_indices_len: argc,
+            };
             let st = unsafe {
-                (rt.services.dispatch.call_forward)(
-                    ctx,
-                    rt.module,
-                    entry.func,
-                    forward_id,
-                    0,
-                    AbiValue::NULL,
-                    regs.as_ptr(),
-                    regs.len(),
-                    args_ptr,
-                    argc,
-                    &mut out,
-                )
+                (rt.services.dispatch.call_forward)(ctx, rt.module, &req, &mut out)
             };
             if st == ComponentStatus::OK {
                 unsafe { frame_regs_mut(frame)[dst as usize] = out };

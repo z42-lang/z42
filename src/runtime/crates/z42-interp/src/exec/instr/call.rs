@@ -244,21 +244,18 @@ pub(super) unsafe fn exec_call<const DEBUG: bool>(
                     )
                 }
             } else {
-                unsafe {
-                    (engine.services.dispatch.call_forward)(
-                        thread,
-                        module,
-                        target_plan.func,
-                        target_plan.forward_token,
-                        0,
-                        AbiValue::NULL,
-                        frame.regs().as_ptr(),
-                        frame.regs().len(),
-                        args.ptr,
-                        args.len,
-                        &mut out,
-                    )
-                }
+                let req = z42_rs::engine::services::AbiCallForwardReq {
+                    wrapper_func: target_plan.func,
+                    forward_token: target_plan.forward_token,
+                    has_this: 0,
+                    _pad: [0; 3],
+                    this_val: AbiValue::NULL,
+                    regs_ptr: frame.regs().as_ptr(),
+                    regs_len: frame.regs().len(),
+                    arg_indices_ptr: args.ptr,
+                    arg_indices_len: args.len,
+                };
+                unsafe { (engine.services.dispatch.call_forward)(thread, module, &req, &mut out) }
             };
             if st == ComponentStatus::OK {
                 frame.set(dst, out);
@@ -597,19 +594,24 @@ pub(super) unsafe fn exec_call_indirect(
     // Check special indirect-return / boxed-argument protocol first.
     let mut handled: u8 = 0;
     let mut boxed_outcome = AbiExecOutcome::VOID;
+    let boxed_req = z42_rs::engine::services::AbiIndirectBoxedReq {
+        fn_id,
+        has_env,
+        _pad: [0; 3],
+        caller_offset: linear_offset,
+        _pad2: 0,
+        frame_id_ptr: &mut frame.native.frame_id,
+        env_val,
+        regs_ptr: frame.regs().as_ptr(),
+        regs_len: frame.regs().len(),
+        arg_indices_ptr: args.ptr,
+        arg_indices_len: args.len,
+    };
     let st = unsafe {
         (engine.services.dispatch.try_indirect_boxed)(
             thread,
             module,
-            fn_id,
-            &mut frame.native.frame_id,
-            has_env,
-            env_val,
-            frame.regs().as_ptr(),
-            frame.regs().len(),
-            args.ptr,
-            args.len,
-            linear_offset,
+            &boxed_req,
             &mut handled,
             &mut boxed_outcome,
         )
@@ -741,21 +743,25 @@ pub(super) unsafe fn exec_obj_new<const DEBUG: bool>(
     let flags = (ctor_known & 1) | ((stack_alloc & 1) << 1);
     let mut ctor: FuncHandle = core::ptr::null();
     let mut obj = AbiValue::NULL;
+    let req = z42_rs::engine::services::AbiObjNewReq {
+        dst,
+        ctor_known: flags,
+        _pad: [0; 3],
+        cls_ptr: class_name.ptr,
+        cls_len: class_name.len,
+        ctor_ptr: ctor_name.ptr,
+        ctor_len: ctor_name.len,
+        args_ptr: args.ptr,
+        argc: args.len,
+        type_args: object_args_raw,
+        site_ptr,
+    };
     let rc = unsafe {
         (engine.services.object.obj_new_interp)(
             &mut frame.native,
             thread,
             module,
-            dst,
-            class_name.ptr,
-            class_name.len,
-            ctor_name.ptr,
-            ctor_name.len,
-            args.ptr,
-            args.len,
-            object_args_raw,
-            site_ptr,
-            flags,
+            &req,
             &mut ctor,
             &mut obj,
         )
@@ -798,21 +804,25 @@ pub(crate) unsafe fn exec_obj_new_for_bc(
     let flags = (ctor_known & 1) | ((stack_alloc & 1) << 1);
     let mut ctor: FuncHandle = core::ptr::null();
     let mut obj = AbiValue::NULL;
+    let req = z42_rs::engine::services::AbiObjNewReq {
+        dst,
+        ctor_known: flags,
+        _pad: [0; 3],
+        cls_ptr: class_name.ptr,
+        cls_len: class_name.len,
+        ctor_ptr: ctor_name.ptr,
+        ctor_len: ctor_name.len,
+        args_ptr: args.ptr,
+        argc: args.len,
+        type_args: object_args_raw,
+        site_ptr,
+    };
     let rc = unsafe {
         (engine.services.object.obj_new_interp)(
             &mut frame.native,
             thread,
             module,
-            dst,
-            class_name.ptr,
-            class_name.len,
-            ctor_name.ptr,
-            ctor_name.len,
-            args.ptr,
-            args.len,
-            object_args_raw,
-            site_ptr,
-            flags,
+            &req,
             &mut ctor,
             &mut obj,
         )

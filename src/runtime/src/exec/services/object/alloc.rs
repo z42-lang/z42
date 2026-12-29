@@ -371,27 +371,33 @@ unsafe fn shared_obj_new(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) unsafe extern "C" fn obj_new_interp(
     frame: *mut NativeFrame,
     thread: ThreadHandle,
     module: ModuleHandle,
-    dst: u32,
-    cls_ptr: *const u8,
-    cls_len: usize,
-    ctor_ptr: *const u8,
-    ctor_len: usize,
-    args_ptr: *const u32,
-    argc: usize,
-    type_args: *const c_void,
-    site_ptr: *const c_void,
-    ctor_known: u8,
+    req: *const z42_rs::engine::services::AbiObjNewReq,
     out_ctor: *mut FuncHandle,
     out_obj: *mut AbiValue,
 ) -> u8 {
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
         return 4;
     };
+    let Some(req) = (unsafe { req.as_ref() }) else {
+        return 4;
+    };
+    let z42_rs::engine::services::AbiObjNewReq {
+        dst,
+        ctor_known,
+        _pad: _,
+        cls_ptr,
+        cls_len,
+        ctor_ptr,
+        ctor_len,
+        args_ptr,
+        argc,
+        type_args,
+        site_ptr,
+    } = *req;
     let Some(module) = (unsafe { module_ref(module) }).or_else(|| active_module(ctx)) else {
         let _ = record_internal_error(ctx, anyhow::anyhow!("ObjNew: missing active module"));
         return 4;

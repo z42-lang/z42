@@ -21,6 +21,59 @@ pub enum TypeOpKind {
     ValueEqFallback = 8,
 }
 
+/// Request descriptor for [`ObjectService::obj_new_interp`], keeping the `extern "C"` entry within 6 registers.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AbiObjNewReq {
+    pub dst: u32,
+    pub ctor_known: u8,
+    pub _pad: [u8; 3],
+    pub cls_ptr: *const u8,
+    pub cls_len: usize,
+    pub ctor_ptr: *const u8,
+    pub ctor_len: usize,
+    pub args_ptr: *const u32,
+    pub argc: usize,
+    pub type_args: *const c_void,
+    pub site_ptr: *const c_void,
+}
+
+/// Request descriptor for [`ObjectService::type_op`], avoiding 13-argument stack spills across `extern "C"`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AbiTypeOpReq {
+    pub op: TypeOpKind,
+    pub _pad: [u8; 3],
+    pub arg_u32: u32,
+    pub site_ptr: *const c_void,
+    pub val: AbiValue,
+    pub aux_val: AbiValue,
+    pub target_name: AbiStr,
+    pub type_args: AbiOpaqueSpan,
+    pub mta: AbiOpaqueSpan,
+    pub recv0: *const AbiValue,
+    pub frame_id_ptr: *mut u32,
+}
+
+impl AbiTypeOpReq {
+    #[inline]
+    pub const fn new(op: TypeOpKind) -> Self {
+        Self {
+            op,
+            _pad: [0; 3],
+            arg_u32: 0,
+            site_ptr: core::ptr::null(),
+            val: AbiValue::NULL,
+            aux_val: AbiValue::NULL,
+            target_name: AbiStr::EMPTY,
+            type_args: AbiOpaqueSpan::EMPTY,
+            mta: AbiOpaqueSpan::EMPTY,
+            recv0: core::ptr::null(),
+            frame_id_ptr: core::ptr::null_mut(),
+        }
+    }
+}
+
 /// Core-side string, heap object, field, static field, type check/cast, and closure primitives.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -111,23 +164,14 @@ pub struct ObjectService {
     /// Only a local constructor can be handed back to the caller's interpreter.
     /// `0` = done (`frame.regs[dst]` written, including after a shared constructor);
     /// `1` = exception pending; `4` = internal error; `3` = the caller must run `*out_ctor`
-    /// with receiver `*out_obj` and the `args_ptr` registers, then store `*out_obj` into
-    /// `frame.regs[dst]`. On `3` the new object is referenced only by `*out_obj`: the caller
+    /// with receiver `*out_obj` and the `req.args_ptr` registers, then store `*out_obj` into
+    /// `frame.regs[req.dst]`. On `3` the new object is referenced only by `*out_obj`: the caller
     /// must keep it in a scanned register from before its next safepoint until it is stored.
     pub obj_new_interp: unsafe extern "C" fn(
         frame: *mut NativeFrame,
         thread: ThreadHandle,
         module: ModuleHandle,
-        dst: u32,
-        cls_ptr: *const u8,
-        cls_len: usize,
-        ctor_ptr: *const u8,
-        ctor_len: usize,
-        args_ptr: *const u32,
-        argc: usize,
-        type_args: *const c_void,
-        site_ptr: *const c_void,
-        ctor_known: u8,
+        req: *const AbiObjNewReq,
         out_ctor: *mut FuncHandle,
         out_obj: *mut AbiValue,
     ) -> u8,
@@ -164,16 +208,7 @@ pub struct ObjectService {
     pub type_op: unsafe extern "C" fn(
         thread: ThreadHandle,
         module: ModuleHandle,
-        op: TypeOpKind,
-        site_ptr: *const c_void,
-        val: AbiValue,
-        aux_val: AbiValue,
-        target_name: AbiStr,
-        type_args: AbiOpaqueSpan,
-        mta: AbiOpaqueSpan,
-        recv0: *const AbiValue,
-        frame_id_ptr: *mut u32,
-        arg_u32: u32,
+        req: *const AbiTypeOpReq,
         out_val: *mut AbiValue,
     ) -> ComponentStatus,
     /// Substitute forwarded class/method type markers in `site_mta` against the caller's frame.
@@ -211,6 +246,5 @@ pub struct ObjectService {
 }
 unsafe impl ComponentInterface for ObjectService {
     const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.obj.v1");
-    const VERSION: u32 = 6;
+    const VERSION: u32 = 7;
 }
-

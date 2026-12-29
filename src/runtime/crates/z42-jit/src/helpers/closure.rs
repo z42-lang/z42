@@ -118,19 +118,24 @@ pub(crate) unsafe extern "C" fn jit_call_indirect(
     // Check whether the target requires boxed return / caller return slot / boxed arg coercion.
     let mut handled = 0u8;
     let mut boxed_out = AbiExecOutcome::VOID;
+    let req = z42_rs::engine::services::AbiIndirectBoxedReq {
+        fn_id,
+        has_env,
+        _pad: [0; 3],
+        caller_offset,
+        _pad2: 0,
+        frame_id_ptr: unsafe { &mut (*frame).frame_id },
+        env_val,
+        regs_ptr: regs.as_ptr(),
+        regs_len: regs.len(),
+        arg_indices_ptr: args_ptr,
+        arg_indices_len: args_len,
+    };
     let st_box = unsafe {
         (rt.services.dispatch.try_indirect_boxed)(
             ctx,
             rt.module,
-            fn_id,
-            &mut (*frame).frame_id,
-            has_env,
-            env_val,
-            regs.as_ptr(),
-            regs.len(),
-            args_ptr,
-            args_len,
-            caller_offset,
+            &req,
             &mut handled,
             &mut boxed_out,
         )

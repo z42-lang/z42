@@ -152,7 +152,7 @@ fn partial_creation_and_invalid_interfaces_roll_back_in_reverse_order() {
                 .with_static(B, failed)
         };
         assert!(opts.install(&ctx).is_err());
-        assert!(ctx.core.components.get().is_none());
+        assert!(ctx.core().components().get().is_none());
         assert!(component_ids(&ctx).is_empty());
         assert_eq!(probe::probe_created(), 0x12);
         assert_eq!(probe::probe_destroyed(), 0x21);
@@ -305,7 +305,7 @@ fn dynamic_failures_reject_before_publication_and_destroy_partial_state() {
         reset();
         let ctx = VmContext::new();
         assert!(dynamic_options(entry).install(&ctx).is_err());
-        assert!(ctx.core.components.get().is_none());
+        assert!(ctx.core().components().get().is_none());
         assert_eq!(created(), 0x12);
         assert_eq!(destroyed(), 0x21);
         assert_eq!(live(), 0);

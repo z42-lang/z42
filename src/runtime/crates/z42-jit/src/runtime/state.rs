@@ -461,20 +461,19 @@ impl JitRuntime {
                 && args.indices_len + 1 == entry.param_count
             {
                 let mut val = z42_abi::types::AbiValue::NULL;
+                let req = z42_rs::engine::services::AbiCallForwardReq {
+                    wrapper_func: entry.func,
+                    forward_token: fwd_id,
+                    has_this: 1,
+                    _pad: [0; 3],
+                    this_val: args.receiver,
+                    regs_ptr: args.values_ptr,
+                    regs_len: args.values_len,
+                    arg_indices_ptr: args.indices_ptr,
+                    arg_indices_len: args.indices_len,
+                };
                 let st = unsafe {
-                    (self.services.dispatch.call_forward)(
-                        ctx,
-                        self.module,
-                        entry.func,
-                        fwd_id,
-                        1,
-                        args.receiver,
-                        args.values_ptr,
-                        args.values_len,
-                        args.indices_ptr,
-                        args.indices_len,
-                        &mut val,
-                    )
+                    (self.services.dispatch.call_forward)(ctx, self.module, &req, &mut val)
                 };
                 *out_outcome = if st == ComponentStatus::OK {
                     AbiExecOutcome::returned(val)

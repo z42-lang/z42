@@ -420,3 +420,55 @@ fn target_key_memo_caches_by_registry_and_upgrades_provisional_on_epoch_bump() {
     assert_eq!(state.cached_target_key(0x1000, "Demo.Box<int>", 3, || (99, true)), 99);
 }
 
+#[test]
+fn front_caches_hit_without_locking_backing_memos_and_isolate_contexts() {
+    use super::CachedElemMode;
+    use crate::object::{ElemKind, ElemType};
+
+    let a = TypeQueries::new();
+    let b = TypeQueries::new();
+    let elem_int = ElemType::intern("int");
+    let elem_str = ElemType::intern("string");
+    let raw_cls = ElemType::intern("Test.FrontCache.Class").as_raw() as usize;
+
+    // Warm `a`'s front caches.
+    assert_eq!(a.cached_array_elem(raw_cls, 7, 11, || elem_int), elem_int);
+    assert_eq!(
+        a.cached_type_param_elem(7, 11, None, 0, || (None, Some(elem_int))),
+        (None, Some(elem_int))
+    );
+    assert_eq!(a.cached_target_key(0x3000, "Demo.Pair<int>", 1, || (55, true)), 55);
+    assert!(matches!(
+        a.cached_elem_mode(raw_cls, || Some(CachedElemMode::Kind(ElemKind::Ref))),
+        Some(CachedElemMode::Kind(ElemKind::Ref))
+    ));
+
+    // Hold every backing non-reentrant parking_lot::Mutex on the current thread:
+    // any lock attempt would deadlock, proving warm hits are strictly lock-free.
+    let _array_guard = a.array_elem_memo.lock();
+    let _param_guard = a.type_param_elem_memo.lock();
+    let _target_guard = a.target_key_memo.lock();
+    let _mode_guard = a.elem_mode_memo.lock();
+    assert_eq!(a.cached_array_elem(raw_cls, 7, 11, || panic!("missed array front")), elem_int);
+    assert_eq!(
+        a.cached_type_param_elem(7, 11, None, 0, || panic!("missed param front")),
+        (None, Some(elem_int))
+    );
+    assert_eq!(
+        a.cached_target_key(0x3000, "Demo.Pair<int>", 2, || panic!("missed target front")),
+        55
+    );
+    assert!(matches!(
+        a.cached_elem_mode(raw_cls, || panic!("missed elem_mode front")),
+        Some(CachedElemMode::Kind(ElemKind::Ref))
+    ));
+    drop((_array_guard, _param_guard, _target_guard, _mode_guard));
+
+    // Another TypeQueries instance on the same thread has a distinct generation and never collides.
+    assert_eq!(b.cached_array_elem(raw_cls, 7, 11, || elem_str), elem_str);
+    assert_eq!(
+        b.cached_type_param_elem(7, 11, None, 0, || (None, Some(elem_str))),
+        (None, Some(elem_str))
+    );
+    assert_eq!(b.cached_target_key(0x3000, "Demo.Pair<int>", 2, || (66, true)), 66);
+}

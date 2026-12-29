@@ -85,14 +85,14 @@ pub struct VmCore {
     /// Process-unique monotonic VM identity used to scope per-VM cached IR safely across shared modules.
     id: u64,
     /// Instances stop before heap/engine teardown; their library leases outlive callbacks.
-    pub(crate) components: std::sync::OnceLock<crate::components::api::VmComponents>,
+    components: std::sync::OnceLock<crate::components::api::VmComponents>,
     threads: crate::threads::ThreadState,
     /// Captured at construction from `VmConfig` (worker-thread stack size;
     /// runtime-audit P0-4). Spawns read this snapshot, never process config.
-    pub(crate) vm_thread_stack_size: usize,
+    vm_thread_stack_size: usize,
     /// Shared execution state, including engine registrations and backend code lifetime.
     exec: crate::exec::ExecState,
-    pub(crate) object_protocol: crate::object::ObjectProtocol<VmContext, crate::exec::builtin_abi::BuiltinError>,
+    object_protocol: crate::object::ObjectProtocol<VmContext, crate::exec::builtin_abi::BuiltinError>,
     /// Owned heap. Its root providers keep Weak<VmCore> to avoid ownership cycles.
     /// Metadata and interop providers remain alive until after heap teardown.
     pub(crate) heap:               Box<Heap>,
@@ -105,9 +105,9 @@ pub struct VmCore {
     profiling: crate::components::api::ProfilingState,
 
     /// Released after the heap and engines so extension-owned resources outlive them.
-    pub(crate) ext_state: crate::vm::ExtensionState,
+    ext_state: crate::vm::ExtensionState,
     /// The host session's output sinks, cloned in at construction; empty when no host redirected.
-    pub(crate) host_sinks: crate::pal::console::HostSinks,
+    host_sinks: crate::pal::console::HostSinks,
 }
 
 /// One pinned per-thread view of a VM. Subsystems retain their own synchronization;
@@ -164,6 +164,7 @@ impl VmContext {
 }
 impl VmCore {
     #[inline] pub(crate) fn id(&self) -> u64 { self.id }
+    #[inline] pub(crate) fn vm_thread_stack_size(&self) -> usize { self.vm_thread_stack_size }
     #[inline] pub(crate) fn object_protocol(&self) -> &crate::object::ObjectProtocol<VmContext, crate::exec::builtin_abi::BuiltinError> { &self.object_protocol }
     #[inline] pub(crate) fn profiling(&self) -> &crate::components::api::ProfilingState { &self.profiling }
     #[inline] pub(crate) fn components(&self) -> &std::sync::OnceLock<crate::components::api::VmComponents> { &self.components }

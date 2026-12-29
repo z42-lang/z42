@@ -146,14 +146,7 @@ pub(super) unsafe extern "C" fn run_call_barriers(
 pub(super) unsafe extern "C" fn call_forward(
     thread: ThreadHandle,
     module: ModuleHandle,
-    wrapper_func: FuncHandle,
-    forward_token: u32,
-    has_this: u8,
-    this_val: AbiValue,
-    regs_ptr: *const AbiValue,
-    regs_len: usize,
-    arg_indices_ptr: *const u32,
-    arg_indices_len: usize,
+    req: *const z42_rs::engine::services::AbiCallForwardReq,
     out_val: *mut AbiValue,
 ) -> ComponentStatus {
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
@@ -162,6 +155,20 @@ pub(super) unsafe extern "C" fn call_forward(
     let Some(module) = (unsafe { module_ref(module) }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
+    let Some(req) = (unsafe { req.as_ref() }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    let z42_rs::engine::services::AbiCallForwardReq {
+        wrapper_func,
+        forward_token,
+        has_this,
+        _pad: _,
+        this_val,
+        regs_ptr,
+        regs_len,
+        arg_indices_ptr,
+        arg_indices_len,
+    } = *req;
     let Some(wrapper) = (unsafe { wrapper_func.cast::<Function>().as_ref() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
@@ -347,15 +354,7 @@ pub(super) unsafe extern "C" fn decode_indirect(
 pub(super) unsafe extern "C" fn try_indirect_boxed(
     thread: ThreadHandle,
     module: ModuleHandle,
-    fn_id: u32,
-    frame_id_ptr: *mut u32,
-    has_env: u8,
-    env_val: AbiValue,
-    regs_ptr: *const AbiValue,
-    regs_len: usize,
-    arg_indices_ptr: *const u32,
-    arg_indices_len: usize,
-    caller_offset: u32,
+    req: *const z42_rs::engine::services::AbiIndirectBoxedReq,
     out_handled: *mut u8,
     out_outcome: *mut AbiExecOutcome,
 ) -> ComponentStatus {
@@ -365,6 +364,22 @@ pub(super) unsafe extern "C" fn try_indirect_boxed(
     let Some(module) = (unsafe { module_ref(module) }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
+    let Some(req) = (unsafe { req.as_ref() }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    let z42_rs::engine::services::AbiIndirectBoxedReq {
+        fn_id,
+        has_env,
+        _pad: _,
+        caller_offset,
+        _pad2: _,
+        frame_id_ptr,
+        env_val,
+        regs_ptr,
+        regs_len,
+        arg_indices_ptr,
+        arg_indices_len,
+    } = *req;
     let Some(out_handled) = (unsafe { out_handled.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };

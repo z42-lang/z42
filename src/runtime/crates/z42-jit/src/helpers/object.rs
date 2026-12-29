@@ -5,7 +5,7 @@ use core::ffi::c_void;
 
 use z42_abi::component::ComponentStatus;
 use z42_rs::engine::layout::NativeFrame;
-use z42_rs::engine::services::TypeOpKind;
+use z42_rs::engine::services::{AbiTypeOpReq, TypeOpKind};
 use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue, ThreadHandle};
 
 use crate::runtime::frame::{frame_recv0, frame_regs, frame_regs_mut};
@@ -23,30 +23,19 @@ pub(crate) unsafe extern "C" fn jit_typeof(
     type_args_count: usize,
 ) {
     let rt = unsafe { jit_rt(ctx) };
-    let mut out = AbiValue::NULL;
-    let _ = unsafe {
-        (rt.services.object.type_op)(
-            ctx,
-            rt.module,
-            TypeOpKind::Typeof,
-            core::ptr::null(),
-            AbiValue::NULL,
-            AbiValue::NULL,
-            AbiStr {
-                ptr: type_name_ptr,
-                len: type_name_len,
-            },
-            AbiOpaqueSpan {
-                ptr: type_args_ptr,
-                len: type_args_count,
-            },
-            (*frame).method_type_args,
-            frame_recv0(frame),
-            core::ptr::null_mut(),
-            0,
-            &mut out,
-        )
+    let mut req = AbiTypeOpReq::new(TypeOpKind::Typeof);
+    req.target_name = AbiStr {
+        ptr: type_name_ptr,
+        len: type_name_len,
     };
+    req.type_args = AbiOpaqueSpan {
+        ptr: type_args_ptr,
+        len: type_args_count,
+    };
+    req.mta = unsafe { (*frame).method_type_args };
+    req.recv0 = unsafe { frame_recv0(frame) };
+    let mut out = AbiValue::NULL;
+    let _ = unsafe { (rt.services.object.type_op)(ctx, rt.module, &req, &mut out) };
     unsafe { frame_regs_mut(frame)[dst as usize] = out };
 }
 
@@ -57,24 +46,12 @@ pub(crate) unsafe extern "C" fn jit_default_of(
     param_index: u32,
 ) -> u8 {
     let rt = unsafe { jit_rt(ctx) };
+    let mut req = AbiTypeOpReq::new(TypeOpKind::DefaultOf);
+    req.mta = unsafe { (*frame).method_type_args };
+    req.recv0 = unsafe { frame_recv0(frame) };
+    req.arg_u32 = param_index;
     let mut out = AbiValue::NULL;
-    let st = unsafe {
-        (rt.services.object.type_op)(
-            ctx,
-            rt.module,
-            TypeOpKind::DefaultOf,
-            core::ptr::null(),
-            AbiValue::NULL,
-            AbiValue::NULL,
-            AbiStr::EMPTY,
-            AbiOpaqueSpan::EMPTY,
-            (*frame).method_type_args,
-            frame_recv0(frame),
-            core::ptr::null_mut(),
-            param_index,
-            &mut out,
-        )
-    };
+    let st = unsafe { (rt.services.object.type_op)(ctx, rt.module, &req, &mut out) };
     if st == ComponentStatus::OK {
         unsafe { frame_regs_mut(frame)[dst as usize] = out };
         0
@@ -90,24 +67,11 @@ pub(crate) unsafe extern "C" fn jit_method_type_arg(
     param_index: u32,
 ) {
     let rt = unsafe { jit_rt(ctx) };
+    let mut req = AbiTypeOpReq::new(TypeOpKind::MethodTypeArg);
+    req.mta = unsafe { (*frame).method_type_args };
+    req.arg_u32 = param_index;
     let mut out = AbiValue::NULL;
-    let _ = unsafe {
-        (rt.services.object.type_op)(
-            ctx,
-            rt.module,
-            TypeOpKind::MethodTypeArg,
-            core::ptr::null(),
-            AbiValue::NULL,
-            AbiValue::NULL,
-            AbiStr::EMPTY,
-            AbiOpaqueSpan::EMPTY,
-            (*frame).method_type_args,
-            core::ptr::null(),
-            core::ptr::null_mut(),
-            param_index,
-            &mut out,
-        )
-    };
+    let _ = unsafe { (rt.services.object.type_op)(ctx, rt.module, &req, &mut out) };
     unsafe { frame_regs_mut(frame)[dst as usize] = out };
 }
 
@@ -118,24 +82,11 @@ pub(crate) unsafe extern "C" fn jit_load_method_witness(
     slot: u32,
 ) -> u8 {
     let rt = unsafe { jit_rt(ctx) };
+    let mut req = AbiTypeOpReq::new(TypeOpKind::LoadMethodWitness);
+    req.mta = unsafe { (*frame).method_type_args };
+    req.arg_u32 = slot;
     let mut out = AbiValue::NULL;
-    let st = unsafe {
-        (rt.services.object.type_op)(
-            ctx,
-            rt.module,
-            TypeOpKind::LoadMethodWitness,
-            core::ptr::null(),
-            AbiValue::NULL,
-            AbiValue::NULL,
-            AbiStr::EMPTY,
-            AbiOpaqueSpan::EMPTY,
-            (*frame).method_type_args,
-            core::ptr::null(),
-            core::ptr::null_mut(),
-            slot,
-            &mut out,
-        )
-    };
+    let st = unsafe { (rt.services.object.type_op)(ctx, rt.module, &req, &mut out) };
     if st == ComponentStatus::OK {
         unsafe { frame_regs_mut(frame)[dst as usize] = out };
         0
@@ -151,24 +102,11 @@ pub(crate) unsafe extern "C" fn jit_method_default(
     param_index: u32,
 ) {
     let rt = unsafe { jit_rt(ctx) };
+    let mut req = AbiTypeOpReq::new(TypeOpKind::MethodDefault);
+    req.mta = unsafe { (*frame).method_type_args };
+    req.arg_u32 = param_index;
     let mut out = AbiValue::NULL;
-    let _ = unsafe {
-        (rt.services.object.type_op)(
-            ctx,
-            rt.module,
-            TypeOpKind::MethodDefault,
-            core::ptr::null(),
-            AbiValue::NULL,
-            AbiValue::NULL,
-            AbiStr::EMPTY,
-            AbiOpaqueSpan::EMPTY,
-            (*frame).method_type_args,
-            core::ptr::null(),
-            core::ptr::null_mut(),
-            param_index,
-            &mut out,
-        )
-    };
+    let _ = unsafe { (rt.services.object.type_op)(ctx, rt.module, &req, &mut out) };
     unsafe { frame_regs_mut(frame)[dst as usize] = out };
 }
 
@@ -185,24 +123,11 @@ pub(crate) unsafe extern "C" fn jit_convert(
         Ok(v) => v,
         Err(msg) => return unsafe { report_internal(rt, ctx, &msg) },
     };
+    let mut req = AbiTypeOpReq::new(TypeOpKind::ConvertFallback);
+    req.val = val;
+    req.arg_u32 = to_tag;
     let mut out = AbiValue::NULL;
-    let st = unsafe {
-        (rt.services.object.type_op)(
-            ctx,
-            rt.module,
-            TypeOpKind::ConvertFallback,
-            core::ptr::null(),
-            val,
-            AbiValue::NULL,
-            AbiStr::EMPTY,
-            AbiOpaqueSpan::EMPTY,
-            AbiOpaqueSpan::EMPTY,
-            core::ptr::null(),
-            core::ptr::null_mut(),
-            to_tag,
-            &mut out,
-        )
-    };
+    let st = unsafe { (rt.services.object.type_op)(ctx, rt.module, &req, &mut out) };
     if st == ComponentStatus::OK {
         unsafe { frame_regs_mut(frame)[dst as usize] = out };
         0
@@ -222,27 +147,17 @@ pub(crate) unsafe extern "C" fn jit_is_instance(
 ) {
     let rt = unsafe { jit_rt(ctx) };
     let val = unsafe { frame_regs(frame) }[obj as usize];
-    let mut out = AbiValue::from_bool(false);
-    let _ = unsafe {
-        (rt.services.object.type_op)(
-            ctx,
-            rt.module,
-            TypeOpKind::IsInstance,
-            key,
-            val,
-            AbiValue::NULL,
-            AbiStr {
-                ptr: cls_ptr,
-                len: cls_len,
-            },
-            AbiOpaqueSpan::EMPTY,
-            (*frame).method_type_args,
-            frame_recv0(frame),
-            core::ptr::null_mut(),
-            0,
-            &mut out,
-        )
+    let mut req = AbiTypeOpReq::new(TypeOpKind::IsInstance);
+    req.site_ptr = key;
+    req.val = val;
+    req.target_name = AbiStr {
+        ptr: cls_ptr,
+        len: cls_len,
     };
+    req.mta = unsafe { (*frame).method_type_args };
+    req.recv0 = unsafe { frame_recv0(frame) };
+    let mut out = AbiValue::from_bool(false);
+    let _ = unsafe { (rt.services.object.type_op)(ctx, rt.module, &req, &mut out) };
     unsafe { frame_regs_mut(frame)[dst as usize] = out };
 }
 
@@ -298,27 +213,17 @@ pub(crate) unsafe extern "C" fn jit_is_instance_ic(
     crate::test_hooks::bump_type_check_helper();
     let rt = unsafe { jit_rt(ctx) };
     let val = unsafe { frame_regs(frame) }[obj as usize];
-    let mut out = AbiValue::from_bool(false);
-    let _ = unsafe {
-        (rt.services.object.type_op)(
-            ctx,
-            rt.module,
-            TypeOpKind::IsInstance,
-            key,
-            val,
-            AbiValue::NULL,
-            AbiStr {
-                ptr: cls_ptr,
-                len: cls_len,
-            },
-            AbiOpaqueSpan::EMPTY,
-            (*frame).method_type_args,
-            frame_recv0(frame),
-            core::ptr::null_mut(),
-            0,
-            &mut out,
-        )
+    let mut req = AbiTypeOpReq::new(TypeOpKind::IsInstance);
+    req.site_ptr = key;
+    req.val = val;
+    req.target_name = AbiStr {
+        ptr: cls_ptr,
+        len: cls_len,
     };
+    req.mta = unsafe { (*frame).method_type_args };
+    req.recv0 = unsafe { frame_recv0(frame) };
+    let mut out = AbiValue::from_bool(false);
+    let _ = unsafe { (rt.services.object.type_op)(ctx, rt.module, &req, &mut out) };
     let matched = out.payload != 0;
     unsafe { record_type_check_ic(&rt.services.layout, ic_ptr, val, matched) };
     u8::from(matched)
@@ -339,27 +244,18 @@ pub(crate) unsafe extern "C" fn jit_as_cast_checked(
         Ok(v) => v,
         Err(msg) => return unsafe { report_internal(rt, ctx, &msg) },
     };
-    let mut out = AbiValue::NULL;
-    let st = unsafe {
-        (rt.services.object.type_op)(
-            ctx,
-            rt.module,
-            TypeOpKind::AsCast,
-            key,
-            val,
-            AbiValue::NULL,
-            AbiStr {
-                ptr: cls_ptr,
-                len: cls_len,
-            },
-            AbiOpaqueSpan::EMPTY,
-            (*frame).method_type_args,
-            frame_recv0(frame),
-            &mut (*frame).frame_id,
-            0,
-            &mut out,
-        )
+    let mut req = AbiTypeOpReq::new(TypeOpKind::AsCast);
+    req.site_ptr = key;
+    req.val = val;
+    req.target_name = AbiStr {
+        ptr: cls_ptr,
+        len: cls_len,
     };
+    req.mta = unsafe { (*frame).method_type_args };
+    req.recv0 = unsafe { frame_recv0(frame) };
+    req.frame_id_ptr = unsafe { &mut (*frame).frame_id };
+    let mut out = AbiValue::NULL;
+    let st = unsafe { (rt.services.object.type_op)(ctx, rt.module, &req, &mut out) };
     if st == ComponentStatus::OK {
         unsafe { frame_regs_mut(frame)[dst as usize] = out };
         0
@@ -386,27 +282,18 @@ pub(crate) unsafe extern "C" fn jit_as_cast_ic(
         Ok(v) => v,
         Err(msg) => return unsafe { report_internal(rt, ctx, &msg) },
     };
-    let mut out = AbiValue::NULL;
-    let st = unsafe {
-        (rt.services.object.type_op)(
-            ctx,
-            rt.module,
-            TypeOpKind::AsCast,
-            key,
-            val,
-            AbiValue::NULL,
-            AbiStr {
-                ptr: cls_ptr,
-                len: cls_len,
-            },
-            AbiOpaqueSpan::EMPTY,
-            (*frame).method_type_args,
-            frame_recv0(frame),
-            &mut (*frame).frame_id,
-            0,
-            &mut out,
-        )
+    let mut req = AbiTypeOpReq::new(TypeOpKind::AsCast);
+    req.site_ptr = key;
+    req.val = val;
+    req.target_name = AbiStr {
+        ptr: cls_ptr,
+        len: cls_len,
     };
+    req.mta = unsafe { (*frame).method_type_args };
+    req.recv0 = unsafe { frame_recv0(frame) };
+    req.frame_id_ptr = unsafe { &mut (*frame).frame_id };
+    let mut out = AbiValue::NULL;
+    let st = unsafe { (rt.services.object.type_op)(ctx, rt.module, &req, &mut out) };
     if st == ComponentStatus::OK {
         if out.tag == z42_abi::types::value_tag::NULL {
             unsafe { record_type_check_ic(&rt.services.layout, ic_ptr, val, false) };

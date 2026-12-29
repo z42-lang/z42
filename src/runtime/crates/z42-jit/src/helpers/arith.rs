@@ -8,7 +8,7 @@ use z42_abi::component::ComponentStatus;
 use z42_rs::engine::layout::NativeFrame;
 use z42_rs::engine::scalar::{self, CmpOp, ScalarError};
 use z42_rs::engine::services::TypeOpKind;
-use z42_abi::types::{value_tag, AbiOpaqueSpan, AbiStr, AbiValue, ThreadHandle};
+use z42_abi::types::{value_tag, AbiValue, ThreadHandle};
 
 use crate::runtime::frame::{frame_regs, frame_regs_mut};
 use crate::runtime::services::jit_rt;
@@ -263,24 +263,11 @@ unsafe fn eval_eq(ctx: ThreadHandle, a: AbiValue, b: AbiValue) -> bool {
         return eq;
     }
     let rt = unsafe { jit_rt(ctx) };
+    let mut req = z42_rs::engine::services::AbiTypeOpReq::new(TypeOpKind::ValueEqFallback);
+    req.val = a;
+    req.aux_val = b;
     let mut out = AbiValue::from_bool(false);
-    let _ = unsafe {
-        (rt.services.object.type_op)(
-            ctx,
-            rt.module,
-            TypeOpKind::ValueEqFallback,
-            core::ptr::null(),
-            a,
-            b,
-            AbiStr::EMPTY,
-            AbiOpaqueSpan::EMPTY,
-            AbiOpaqueSpan::EMPTY,
-            core::ptr::null(),
-            core::ptr::null_mut(),
-            0,
-            &mut out,
-        )
-    };
+    let _ = unsafe { (rt.services.object.type_op)(ctx, rt.module, &req, &mut out) };
     out.as_bool().unwrap_or(false)
 }
 

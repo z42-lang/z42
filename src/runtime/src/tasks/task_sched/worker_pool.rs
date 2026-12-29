@@ -193,7 +193,7 @@ impl WorkerPool {
             if core.runtime().module.is_none() {
                 return;
             }
-            let stack_size = core.vm_thread_stack_size;
+            let stack_size = core.vm_thread_stack_size();
             let slot = current;
             self.spawned_base.fetch_add(1, Ordering::AcqRel);
             let core_weak = Arc::downgrade(&core);
@@ -243,7 +243,7 @@ impl WorkerPool {
         if core.runtime().module.is_none() {
             return;
         }
-        let stack_size = core.vm_thread_stack_size;
+        let stack_size = core.vm_thread_stack_size();
         let core_weak = Arc::downgrade(&core);
 
         self.active_compensation.fetch_add(1, Ordering::AcqRel);

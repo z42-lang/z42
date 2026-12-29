@@ -201,7 +201,7 @@ impl BlockingPool {
         if need_spawn {
             let pool = Arc::clone(self);
             let core_weak = Arc::downgrade(core);
-            let stack_size = core.vm_thread_stack_size;
+            let stack_size = core.vm_thread_stack_size();
             let spawned = std::thread::Builder::new()
                 .name("z42-run-blocking".into())
                 .stack_size(stack_size)

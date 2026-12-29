@@ -62,7 +62,7 @@ ctor 挂起与 Core 路径一样按「构造器中不可挂起」报错。
 3 参 `obj_new_ctorless_fast`），有构造器的站点经 `obj_new_direct_probe` 记下站点屏障指针并缓存
 构造器的 `PreparedPlan` 指针；热路径只需校验 `init_ready == barrier_epoch` 后调 3 参
 `obj_new_plain_alloc_fast`，再直接走 `try_receiver_stores`（仅字段赋值 ctor 跳过帧推入）或
-`exec_ctor_from_regs`，省去 `exec_abs_ir_cold`、15 参 `obj_new_interp` 与每次 `plan_of` / `prepare_function`。
+`exec_ctor_from_regs`，省去 `exec_abs_ir_cold`、慢路径 `obj_new_interp` 与每次 `plan_of` / `prepare_function`。
 
 **Core 跑 ctor 时的保活**：`obj_new_frame` 与 `obj_new_interp` 的 Core 收尾分支用
 `ThreadExecState::scoped_root` 把新对象压进本线程的作用域根栈，ctor 返回、分支结束时守卫弹出。
