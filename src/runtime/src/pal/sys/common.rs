@@ -60,6 +60,10 @@ pub(crate) mod net {
 pub(crate) mod process {
     use std::process::{Child, Command, ExitStatus};
 
+    pub(crate) fn cpu_time() -> std::io::Result<std::time::Duration> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+
     pub(crate) fn exit_code(status: ExitStatus) -> i64 {
         match status.code() {
             Some(c) => c as i64,

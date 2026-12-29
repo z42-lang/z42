@@ -146,7 +146,7 @@ C ABI 的外部扩展。
 3. **单一声明点**：每个 native 符号**跨包只声明一次**。cross-cutting 原语归 core；平台能力原语归其
    能力库。三族最容易被各处重复声明的符号，各自的唯一声明点是：
    - 位转换 `__single_*` / `__double_to_bits` / `__double_from_bits` → `Std.BitConverter`（`core/src/BitConverter.z42`）
-   - 时钟 `__time_now_ms` / `__time_now_mono_ns` → `Std.Runtime.Clock`（`core/src/Clock.z42`）
+   - 时钟 `__time_now_ms` / `__time_now_mono_ns` / `__time_process_cpu_ns` → `Std.Runtime.Clock`（`z42.core/src/Clock.z42`）
    - OS 熵 `__crypto_random_bytes` → `Std.Runtime.Entropy`（`core/src/Entropy.z42`）
 
    收敛手法：调用方改调那个唯一声明点，需要保住调用点写法时加一层本地转发——

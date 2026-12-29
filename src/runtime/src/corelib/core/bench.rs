@@ -20,11 +20,19 @@ fn mono_ns() -> i64 {
 #[path = "bench_tests.rs"]
 mod bench_tests;
 
-/// bench 计时迁 builtin ABI v2(P1-8 批次 12):PURE。
 #[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
+    use crate::exec::builtin_abi::BuiltinError;
 
     #[builtin(name = "__time_now_mono_ns", pure)]
     pub(crate) fn now_mono_ns() -> i64 { time_now_mono_ns() }
+
+    #[builtin(name = "__time_process_cpu_ns")]
+    pub(crate) fn process_cpu_ns() -> Result<i64, BuiltinError> {
+        crate::pal::time::process_cpu_ns().map_err(|e| match e.kind() {
+            std::io::ErrorKind::Unsupported => BuiltinError::NotSupported("process CPU clock unavailable".into()),
+            _ => BuiltinError::Io(format!("cannot read process CPU clock: {e}")),
+        })
+    }
 }

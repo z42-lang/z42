@@ -156,6 +156,23 @@ pub(crate) mod net {
 pub(crate) mod process {
     use std::process::{Child, Command, ExitStatus};
 
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    pub(crate) fn cpu_time() -> std::io::Result<std::time::Duration> {
+        let mut ts = std::mem::MaybeUninit::<libc::timespec>::uninit();
+        // SAFETY: clock_gettime writes the entire timespec on success only.
+        if unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, ts.as_mut_ptr()) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: the call above succeeded; POSIX normalizes tv_nsec to [0, 1e9).
+        let ts = unsafe { ts.assume_init() };
+        Ok(std::time::Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32))
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+    pub(crate) fn cpu_time() -> std::io::Result<std::time::Duration> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+
     pub(crate) fn exit_code(status: ExitStatus) -> i64 {
         match status.code() {
             Some(c) => c as i64,
