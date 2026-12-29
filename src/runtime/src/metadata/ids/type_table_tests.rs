@@ -193,3 +193,22 @@ fn by_name_lookup_prefers_entry_follows_fixup_and_resets_lazy_names() {
     assert!(table.get(lazy_b.id).is_some(), "existing id slots stay valid");
     assert_eq!(table.id_of("App.A"), Some(entry_id), "entry names survive reset");
 }
+
+#[test]
+fn register_fallback_assigns_slot_backed_id_without_entering_name_indices() {
+    let table = TypeTable::default();
+    let raw = (*desc("Synthetic.Local", TypeId::UNRESOLVED)).clone();
+    let registered = table.register_fallback(raw);
+    assert!(registered.id.is_resolved());
+    assert!(std::ptr::eq(
+        table.get(registered.id).unwrap(),
+        Arc::as_ptr(&registered)
+    ));
+    assert!(Arc::ptr_eq(&table.get_arc(registered.id).unwrap(), &registered));
+    assert_eq!(
+        table.id_of("Synthetic.Local"),
+        None,
+        "fallback registration must not masquerade as a declared type by name"
+    );
+    assert!(table.get_by_name("Synthetic.Local").is_none());
+}

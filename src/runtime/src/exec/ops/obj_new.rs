@@ -131,7 +131,13 @@ fn resolve_class_slow(
             if let Some(exc) = symbol_resolution::missing_type_exception(ctx, module, class_name) {
                 return Err(exc);
             }
-            (Arc::new(make_fallback_type_desc(module, class_name)), false)
+            let fallback = if ctx.funcs().is_entry(module) {
+                ctx.type_queries()
+                    .cached_entry_fallback(ctx.types(), module, class_name)
+            } else {
+                Arc::new(make_fallback_type_desc(module, class_name))
+            };
+            (fallback, false)
         }
     };
     // runtime-ambiguous-use-site：**用**一个被两个包各自声明的类型 → 报错。

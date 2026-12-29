@@ -24,3 +24,4 @@ pub(crate) use layout::{
 };
 pub use elem_type::{ElemType, ElemTypeInfo, TypeParamElem};
 pub use type_args::{TypeArgs, TypeArgsInfo};
+pub(crate) use type_args::{MtaForwardShape, MtaForwardStep};

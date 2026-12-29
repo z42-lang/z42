@@ -186,3 +186,32 @@ fn preallocated_and_growing_indexes_match_for_duplicate_and_non_ascii_names() {
     assert_eq!(copy.insert(String::new(), 99), Some(0));
     assert_eq!(collected.get(""), Some(&0));
 }
+
+#[test]
+fn intern_symbol_and_name_index_clones_share_backing_str_allocations() {
+    use std::sync::Arc;
+    let a = super::intern_symbol("ToString");
+    let b = super::intern_symbol("ToString");
+    assert!(Arc::ptr_eq(&a, &b));
+
+    let empty_a = super::intern_symbol("");
+    let empty_b = super::intern_symbol("");
+    assert!(Arc::ptr_eq(&empty_a, &empty_b));
+
+    let overlong = "x".repeat(super::MAX_INTERNED_SYMBOL_LEN + 1);
+    let long_a = super::intern_symbol(&overlong);
+    let long_b = super::intern_symbol(&overlong);
+    assert_eq!(&*long_a, &*long_b);
+    assert!(!Arc::ptr_eq(&long_a, &long_b), "unbounded names do not pin in the global pool");
+
+    let mut base = NameIndex::new();
+    base.insert_str("_count", 0);
+    base.insert_str("GetHashCode", 1);
+    let derived = base.clone();
+    assert_eq!(
+        base.keys().next().unwrap().as_ptr(),
+        derived.keys().next().unwrap().as_ptr(),
+        "cloned NameIndex shares interned Arc<str> payload without copying string bytes"
+    );
+    assert_eq!(base.keys().next().unwrap().as_ptr(), super::intern_symbol("_count").as_ptr());
+}

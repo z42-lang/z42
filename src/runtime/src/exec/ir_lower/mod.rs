@@ -204,11 +204,9 @@ fn str_intrinsic_of_vcall(
 }
 
 #[inline]
-fn has_forwarded_mta_flag(mta: &[std::sync::Arc<str>]) -> u8 {
-    u8::from(
-        mta.iter()
-            .any(|s| crate::zpkg::index::type_param_markers::has_markers(s)),
-    )
+fn lowered_mta_span(mta: &[std::sync::Arc<str>]) -> (z42_abi::types::AbiOpaqueSpan, u8) {
+    let ta = crate::object::TypeArgs::intern_strs(mta);
+    (crate::exec::services::opaque_mta_span(ta.as_arc_slice()), u8::from(ta.has_markers()))
 }
 
 struct LowerTables {
@@ -624,15 +622,16 @@ fn lower_insn(
                 IrDirectFieldReader::NONE
             };
             let args = srcs!(&insn.args);
+            let (mta, has_forwarded_mta) = lowered_mta_span(&insn.method_type_args);
             let site = tables.push_call(IrCallSite {
                 func: AbiStr::from_str(&insn.func),
                 args,
-                mta: crate::exec::services::opaque_mta_span(&insn.method_type_args),
+                mta,
                 token_ptr,
                 direct_reader,
                 method_id,
                 linear_offset: func.linear_offset(bi as u32, ii as u32),
-                has_forwarded_mta: has_forwarded_mta_flag(&insn.method_type_args),
+                has_forwarded_mta,
                 str_intrinsic,
                 _pad: [0; 6],
             });
@@ -817,14 +816,15 @@ fn lower_insn(
             let str_intrinsic = callees.map_or(IrStrIntrinsic::None, |c| {
                 str_intrinsic_of_vcall(func, c, insn)
             });
+            let (mta, has_forwarded_mta) = lowered_mta_span(&insn.method_type_args);
             let site = tables.push_vcall(IrVCallSite {
                 method: AbiStr::from_str(&insn.method),
                 args,
-                mta: crate::exec::services::opaque_mta_span(&insn.method_type_args),
+                mta,
                 ic_ptr,
                 field_reader_entry_ptr,
                 linear_offset: func.linear_offset(bi as u32, ii as u32),
-                has_forwarded_mta: has_forwarded_mta_flag(&insn.method_type_args),
+                has_forwarded_mta,
                 str_intrinsic,
                 _pad: [0; 2],
             });

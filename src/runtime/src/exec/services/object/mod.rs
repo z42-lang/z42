@@ -277,33 +277,18 @@ unsafe extern "C" fn bind_forwarded_mta(
         return ComponentStatus::INVALID_ARGUMENT;
     };
     let mta = unsafe { opaque_mta(site_mta) };
-    if !mta
-        .iter()
-        .any(|s| crate::zpkg::index::type_param_markers::has_markers(s))
-    {
-        *out_handle = core::ptr::null_mut();
-        *out_bound = site_mta;
-        return ComponentStatus::OK;
-    }
     let caller_slice = unsafe { opaque_mta(caller_mta) };
     let recv_ref = unsafe { recv0.cast::<Value>().as_ref() };
-    let env = TypeParamEnv::new(caller_slice, recv_ref);
-    let bound: Vec<std::sync::Arc<str>> = mta
-        .iter()
-        .map(|s| std::sync::Arc::from(env.substitute(ctx, s)))
-        .collect();
-    let boxed = Box::new(bound);
-    *out_bound = AbiOpaqueSpan {
-        ptr: boxed.as_ptr().cast::<c_void>(),
-        len: boxed.len(),
-    };
-    *out_handle = Box::into_raw(boxed).cast::<c_void>();
+    let bound =
+        crate::exec::type_param_env::bind_forwarded_mta_slice(ctx, mta, caller_slice, recv_ref);
+    *out_handle = core::ptr::null_mut();
+    *out_bound = super::opaque_mta_span(bound);
     ComponentStatus::OK
 }
 
 unsafe extern "C" fn drop_bound_mta(handle: *mut c_void) {
     if !handle.is_null() {
-        // SAFETY: produced by `bind_forwarded_mta` via `Box::into_raw(Box<Vec<Arc<str>>>)`.
+        // SAFETY: retained for C ABI compatibility with legacy non-null handles.
         unsafe { drop(Box::from_raw(handle.cast::<Vec<std::sync::Arc<str>>>())) };
     }
 }

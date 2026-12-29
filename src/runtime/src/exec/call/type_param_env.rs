@@ -39,6 +39,123 @@ pub fn class_default_value(ctx: &VmContext, recv: &Value, index: usize, owner: O
         .map_or(Value::Null, |tag| zero_value_for_type(ctx, &tag))
 }
 
+#[inline]
+fn eval_forward_step<'a>(
+    ctx: &VmContext,
+    step: &'static crate::object::MtaForwardStep,
+    caller_mta: &'a [Arc<str>],
+    recv0: Option<&Value>,
+) -> Cow<'a, str> {
+    use crate::object::MtaForwardStep;
+    match step {
+        MtaForwardStep::Literal(arc) => Cow::Borrowed(arc.as_ref()),
+        MtaForwardStep::Method { index, raw } => caller_mta
+            .get(*index)
+            .map_or(Cow::Borrowed(raw.as_ref()), |a| Cow::Borrowed(a.as_ref())),
+        MtaForwardStep::Class { index, owner, raw } => recv0
+            .and_then(|r| class_type_arg(ctx, r, *index, Some(owner)))
+            .unwrap_or_else(|| Cow::Borrowed(raw.as_ref())),
+        MtaForwardStep::Template(tpl) => TypeParamEnv::new(caller_mta, recv0).substituted(ctx, tpl),
+    }
+}
+
+fn eval_forward_plan(
+    ctx: &VmContext,
+    steps: &'static [crate::object::MtaForwardStep],
+    caller_mta: &[Arc<str>],
+    recv0: Option<&Value>,
+) -> &'static [Arc<str>] {
+    if steps.len() <= 4 {
+        let mut buf: [Cow<'_, str>; 4] = [
+            Cow::Borrowed(""),
+            Cow::Borrowed(""),
+            Cow::Borrowed(""),
+            Cow::Borrowed(""),
+        ];
+        for (slot, step) in buf.iter_mut().zip(steps.iter()) {
+            *slot = eval_forward_step(ctx, step, caller_mta, recv0);
+        }
+        TypeArgs::intern_strs(&buf[..steps.len()]).as_arc_slice()
+    } else {
+        let resolved: Vec<Cow<'_, str>> = steps
+            .iter()
+            .map(|step| eval_forward_step(ctx, step, caller_mta, recv0))
+            .collect();
+        TypeArgs::intern_strs(&resolved).as_arc_slice()
+    }
+}
+
+/// Resolve an open call/vcall site's `method_type_args` against the active frame without heap-allocating
+/// transient `Box<Vec<Arc<str>>>` handles. Returns a borrowed slice from `caller_mta`, the receiver's
+/// interned `TypeArgs`, `site_mta` itself, or a process-interned [`TypeArgs::as_arc_slice`].
+pub(crate) fn bind_forwarded_mta_slice<'a>(
+    ctx: &VmContext,
+    site_mta: &'a [Arc<str>],
+    caller_mta: &'a [Arc<str>],
+    recv0: Option<&Value>,
+) -> &'a [Arc<str>] {
+    use crate::object::{MtaForwardShape, MtaForwardStep};
+    if site_mta.is_empty() {
+        return &[];
+    }
+    let open_ta = TypeArgs::lookup_open_tls(site_mta.as_ptr(), site_mta.len()).or_else(|| {
+        if !site_mta.iter().any(|s| type_param_markers::has_markers(s)) {
+            None
+        } else {
+            TypeArgs::lookup_open_slow(site_mta.as_ptr(), site_mta.len())
+        }
+    });
+    if let Some(ta) = open_ta {
+        match ta.forward_shape() {
+            MtaForwardShape::Closed => return ta.as_arc_slice(),
+            MtaForwardShape::IdentityMethod(k) if caller_mta.len() >= k => {
+                return &caller_mta[..k];
+            }
+            MtaForwardShape::DirectClass { start, len } => {
+                if let Some(Value::Object(rc) | Value::BoxedStruct(rc)) = recv0 {
+                    let obj = rc.borrow();
+                    let name = obj.type_desc.name.as_str();
+                    if !name.contains('<') {
+                        if let Some(MtaForwardStep::Class { owner, .. }) =
+                            ta.forward_plan().and_then(|p| p.first())
+                        {
+                            if crate::zpkg::index::type_names::erased(name) == &**owner {
+                                let own = obj.type_args_handle().as_arc_slice();
+                                if own.len() >= start + len {
+                                    return &own[start..start + len];
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        if let Some(plan) = ta.forward_plan() {
+            return eval_forward_plan(ctx, plan, caller_mta, recv0);
+        }
+    }
+    if !site_mta.iter().any(|s| type_param_markers::has_markers(s)) {
+        return site_mta;
+    }
+    let env = TypeParamEnv::new(caller_mta, recv0);
+    if site_mta.len() <= 4 {
+        let mut buf: [Cow<'_, str>; 4] = [
+            Cow::Borrowed(""),
+            Cow::Borrowed(""),
+            Cow::Borrowed(""),
+            Cow::Borrowed(""),
+        ];
+        for (slot, s) in buf.iter_mut().zip(site_mta.iter()) {
+            *slot = env.substituted(ctx, s);
+        }
+        TypeArgs::intern_strs(&buf[..site_mta.len()]).as_arc_slice()
+    } else {
+        let resolved: Vec<Cow<'_, str>> = site_mta.iter().map(|s| env.substituted(ctx, s)).collect();
+        TypeArgs::intern_strs(&resolved).as_arc_slice()
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct TypeParamEnv<'m, 't> {
     method_args: &'m [Arc<str>],

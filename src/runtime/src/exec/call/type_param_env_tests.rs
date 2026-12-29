@@ -109,3 +109,31 @@ fn a_whole_marker_target_is_not_copied() {
     let ints = mta_args(&["int"]);
     assert_eq!(TypeParamEnv::new(&ints, None).test_target(&ctx, "$mta:0"), "Std.Int32");
 }
+
+#[test]
+fn bind_forwarded_mta_slice_borrows_identity_and_interns_composite_without_handles() {
+    let ctx = VmContext::new();
+    let caller = mta_args(&["Demo.Key", "Demo.Val", "int"]);
+
+    // Identity `$mta:0..k` borrows `&caller[..k]` directly (pointer-identical!).
+    let id_site = TypeArgs::intern_strs(&["$mta:0", "$mta:1"]);
+    let bound_id = bind_forwarded_mta_slice(&ctx, id_site.as_arc_slice(), &caller, None);
+    assert_eq!(bound_id.len(), 2);
+    assert_eq!(bound_id.as_ptr(), caller.as_ptr());
+
+    // Direct receiver `$cta:1..3@Demo.Triple` borrows `&recv_ta.as_arc_slice()[1..3]` directly!
+    let recv = object(&ctx, "Demo.Triple", &["bool", "Demo.Mid", "Std.String"]);
+    let cta_site = TypeArgs::intern_strs(&["$cta:1@Demo.Triple", "$cta:2@Demo.Triple"]);
+    let bound_cta = bind_forwarded_mta_slice(&ctx, cta_site.as_arc_slice(), &caller, Some(&recv));
+    let expected_recv_ta = TypeArgs::intern_strs(&["bool", "Demo.Mid", "Std.String"]);
+    assert_eq!(
+        bound_cta.as_ptr(),
+        unsafe { expected_recv_ta.as_arc_slice().as_ptr().add(1) }
+    );
+
+    // Composite template substitutes and returns canonical interned TypeArgs::as_arc_slice().
+    let gen_site = TypeArgs::intern_strs(&["Std.Collections.List<$mta:0>", "$cta:0@Demo.Triple"]);
+    let bound_gen = bind_forwarded_mta_slice(&ctx, gen_site.as_arc_slice(), &caller, Some(&recv));
+    let expected_gen = TypeArgs::intern_strs(&["Std.Collections.List<Demo.Key>", "bool"]);
+    assert_eq!(bound_gen.as_ptr(), expected_gen.as_arc_slice().as_ptr());
+}
