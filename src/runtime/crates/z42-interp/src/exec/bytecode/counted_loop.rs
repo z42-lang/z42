@@ -26,7 +26,7 @@ pub(super) struct BatchOutcome {
 }
 
 #[inline(always)]
-unsafe fn check_counted_tail(
+pub(super) unsafe fn check_counted_tail(
     regs: *const AbiValue,
     tail: BcOp,
     expected_idx: u16,
@@ -106,6 +106,13 @@ pub(super) unsafe fn try_batch_array_i32_add_loop(
         return None;
     }
     let tail = unsafe { *pc.add(1) };
+    if !matches!(tail, BcOp::AddImmCmpJumpI64 { .. }) {
+        return unsafe {
+            super::counted_loop_ext::try_batch_array_i32_add_ext_loop(
+                layout, regs, code_base, code_len, pc, wrap_i32, acc, arr, idx, max_iters,
+            )
+        };
+    }
     let (bound, bnd, start, end, wrap_idx, no_pc) =
         unsafe { check_counted_tail(regs, tail, idx, header_pc, max_iters, (size >> 2) as usize) }?;
     if acc == bound || idx == bound {
@@ -426,7 +433,11 @@ pub(super) unsafe fn try_batch_array_i32_body_loop(
         }
     }
 
-    None
+    unsafe {
+        super::counted_loop_ext::try_batch_array_i32_ext_loop(
+            layout, regs, code_base, code_len, pc, elem, arr, idx, max_iters,
+        )
+    }
 }
 
 /// Batch `ArrayGetF64(elem) + BinF64(Mul, sq, elem, elem) + BinF64(Add, acc, acc, sq) + AddImmCmpJumpI64`.
