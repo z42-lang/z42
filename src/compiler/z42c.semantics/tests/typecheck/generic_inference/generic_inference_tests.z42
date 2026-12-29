@@ -463,3 +463,41 @@ void test_lambda_on_generic_instance_still_checks_body_against_concrete_types() 
     string src = lambdaPre() + "class Use { int f() { var p = new Pair<string, int>(); return p.Measure(\"a\", k => k - 1); } }";
     Assert.Equal(1, countCode(bodyDiags(src), "E0402"));
 }
+
+// ── 泛型方法推断穿透父接口继承链 ─────────────────────────────────────────────
+
+[Test]
+void test_infer_through_sub_interface_and_implementing_class() {
+    string src = "interface IReadOnlySignal<T> { T Get(); } "
+        + "interface ISignal<T> : IReadOnlySignal<T> { void Set(T v); } "
+        + "interface IIntSignal : IReadOnlySignal<int> {} "
+        + "class Signal<T> : ISignal<T> { T _v; public Signal(T v) { _v = v; } public T Get() { return _v; } public void Set(T v) { _v = v; } } "
+        + "class PlainIntSignal : IIntSignal { public int Get() { return 7; } } "
+        + "T Read<T>(IReadOnlySignal<T> s) { return s.Get(); } "
+        + "int Use(ISignal<int> a, IIntSignal b) { "
+        + "  int x = Read(a) + 1; "
+        + "  int y = Read(new Signal<int>(2)) + 1; "
+        + "  int z = Read(b) + 1; "
+        + "  int w = Read(new PlainIntSignal()) + 1; "
+        + "  return x + y + z + w; "
+        + "}";
+    Assert.Equal(0, bodyDiags(src).Count());
+}
+
+[Test]
+void test_infer_through_agreeing_diamond_and_reject_conflicting_super_interfaces() {
+    string agree = "interface IBase<T> { T Get(); } "
+        + "interface ILeft<T> : IBase<T> {} "
+        + "interface IRight<T> : IBase<T> {} "
+        + "interface IDiamond<T> : ILeft<T>, IRight<T> {} "
+        + "T Read<T>(IBase<T> b) { return b.Get(); } "
+        + "int Use(IDiamond<int> d) { return Read(d) + 1; }";
+    Assert.Equal(0, bodyDiags(agree).Count());
+
+    string conflict = "interface IBase<T> { T Get(); } "
+        + "interface IBoth : IBase<int>, IBase<string> {} "
+        + "T Read<T>(IBase<T> b) { return b.Get(); } "
+        + "int Use(IBoth b) { return Read(b) + 1; }";
+    Assert.True(bodyDiags(conflict).Count() > 0);
+}
+

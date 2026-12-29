@@ -320,14 +320,72 @@ public static class TypeArgInference {
         return true;   // 形状不匹配 → 无信息可推（是否可赋由 CheckImplicitConvert 另行判定）
     }
 
-    // `a` 作为接口 `def` 的实例是什么形态：`a` 本身就是 def 的实例 ⇒ 它；`a` 是类（或类的实例化）⇒ 沿基类链找
-    // 声明实现子句里的 def 实例（受者是实例化类时按其类型实参代换类级型参）。找不到 null。
+    private sealed class _IfaceViewAcc {
+        public Z42InstantiatedInterfaceType View;
+        public bool Conflict;
+    }
+
+    private static void _collectIfaceView(SymbolTable symbols, Z42InterfaceType from, Z42InterfaceType def,
+                                          int depth, _IfaceViewAcc acc) {
+        if (from == null || acc.Conflict) { return; }
+        SymbolTable.NextBaseHop(depth);
+        if (from is Z42InstantiatedInterfaceType) {
+            Z42InstantiatedInterfaceType ai = from as Z42InstantiatedInterfaceType;
+            if (ai.Def.Fqn() == def.Fqn()) {
+                if (acc.View != null && !Z42InterfaceType.SameInterface(acc.View, ai)) {
+                    acc.Conflict = true;
+                    acc.View = null;
+                    return;
+                }
+                acc.View = ai;
+                return;
+            }
+        }
+        if (symbols == null) { return; }
+        int i = 0;
+        while (i < from.BaseCount) {
+            TypeArgInference._collectIfaceView(symbols, InterfaceClosure.BaseAt(symbols, from, i), def, depth + 1, acc);
+            if (acc.Conflict) { return; }
+            i = i + 1;
+        }
+    }
+
+    private static void _collectClassIfaces(SymbolTable symbols, Z42ClassType ct, Z42InstantiatedType inst,
+                                            Z42InterfaceType def, _IfaceViewAcc acc) {
+        int i = 0;
+        while (i < ct.IfaceInstCount) {
+            Z42InterfaceType it = ct.IfaceInsts[i];
+            if (inst != null) {
+                Z42Type subst = MemberResolver._substGeneric(it, inst);
+                if (subst is Z42InterfaceType) { it = subst as Z42InterfaceType; }
+            }
+            TypeArgInference._collectIfaceView(symbols, it, def, 0, acc);
+            if (acc.Conflict) { return; }
+            i = i + 1;
+        }
+        if (ct.InterfaceNames == null || symbols == null) { return; }
+        int j = 0;
+        while (j < ct.InterfaceCount && j < ct.InterfaceNames.Length) {
+            string iname = ct.InterfaceNames[j];
+            if (iname != null) {
+                Z42InterfaceType plain = symbols.GetInterface(iname);
+                if (plain != null && plain.TypeParamCount == 0) {
+                    TypeArgInference._collectIfaceView(symbols, plain, def, 0, acc);
+                    if (acc.Conflict) { return; }
+                }
+            }
+            j = j + 1;
+        }
+    }
+
+    // `a` 作为接口 `def` 的实例是什么形态：`a` 是接口（含父接口链）⇒ 沿 InterfaceClosure.BaseAt 上溯；
+    // `a` 是类（或类的实例化）⇒ 沿基类链与接口继承链查找一致的 def 实例（受者是实例化类时按其类型实参代换类级型参）。
     // A receiver only supplies an inference bound when its matching views agree.
     private static Z42InstantiatedInterfaceType _ifaceView(SymbolTable symbols, Z42Type a, Z42InterfaceType def) {
-        if (a is Z42InstantiatedInterfaceType) {
-            Z42InstantiatedInterfaceType ai = a as Z42InstantiatedInterfaceType;
-            if (ai.Def.Fqn() == def.Fqn()) { return ai; }
-            return null;
+        var acc = new _IfaceViewAcc();
+        if (a is Z42InterfaceType) {
+            TypeArgInference._collectIfaceView(symbols, a as Z42InterfaceType, def, 0, acc);
+            return acc.Conflict ? null : acc.View;
         }
         Z42ClassType ct = null;
         Z42InstantiatedType inst = null;
@@ -337,36 +395,24 @@ public static class TypeArgInference {
             ct = inst.Def as Z42ClassType;
         }
         int hops = 0;
-        Z42InstantiatedInterfaceType view = null;
         while (ct != null) {
-            int i = 0;
-            while (i < ct.IfaceInstCount) {
-                Z42InterfaceType it = ct.IfaceInsts[i];
-                if ((it is Z42InstantiatedInterfaceType) && (it as Z42InstantiatedInterfaceType).Def.Fqn() == def.Fqn()) {
-                    var candidate = it as Z42InstantiatedInterfaceType;
-                    if (inst != null) {
-                        candidate = MemberResolver._substGeneric(candidate, inst) as Z42InstantiatedInterfaceType;
-                    }
-                    if (view != null && !Z42InterfaceType.SameInterface(view, candidate)) { return null; }
-                    view = candidate;
-                }
-                i = i + 1;
-            }
-            if (symbols == null) { return view; }
+            TypeArgInference._collectClassIfaces(symbols, ct, inst, def, acc);
+            if (acc.Conflict) { return null; }
+            if (symbols == null) { return acc.View; }
             Z42ClassType parent = symbols.BaseOf(ct);
-            if (parent == null) { return view; }
+            if (parent == null) { return acc.View; }
             inst = symbols.ProjectBaseInstance(ct, inst);
             if (parent.GenericParamCount > 0) {
                 // Incomplete metadata cannot supply arguments for a generic base.
                 if (inst == null || inst.Def.Fqn() != parent.Fqn() ||
-                    inst.ArgCount != parent.GenericParamCount || LayoutKey.Of(inst) == "") { return view; }
+                    inst.ArgCount != parent.GenericParamCount || LayoutKey.Of(inst) == "") { return acc.View; }
             } else {
                 inst = null;
             }
             ct = parent;
             hops = SymbolTable.NextBaseHop(hops);
         }
-        return view;
+        return acc.View;
     }
 
     private static int _nameIndex(string[] names, int nameCount, string n) {
