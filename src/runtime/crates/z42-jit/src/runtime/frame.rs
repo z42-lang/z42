@@ -20,14 +20,8 @@ pub(crate) const INLINE_JIT_REG_CAP: usize = 24;
 #[cfg(all(debug_assertions, not(test)))]
 pub(crate) const INLINE_JIT_REG_CAP: usize = 0;
 
-/// Borrowed handle to the current thread's Core-owned contiguous virtual register slab.
-#[derive(Clone, Copy)]
-pub(crate) struct RegSlabAccess {
-    pub(crate) slab_ptr: *mut AbiRegBuffer,
-    pub(crate) thread: ThreadHandle,
-    pub(crate) push_chunk: unsafe extern "C" fn(ThreadHandle, usize) -> u8,
-    pub(crate) pop_chunk: unsafe extern "C" fn(ThreadHandle),
-}
+pub(crate) use z42_rs::engine::reg_slab::RegSlabAccess;
+use z42_rs::engine::reg_slab::RegSlabLease;
 
 /// JIT helper return code indicating an async frame captured its continuation and
 /// must unwind out of compiled machine code past managed `catch` handlers.
@@ -45,131 +39,12 @@ pub(crate) type JitResumeFn =
 
 // ── JitFrame ────────────────────────────────────────────────────────────────
 
-/// RAII lease releasing a thread `RegSlab` window (or standalone fallback `Vec`) on drop.
-struct SlabGuard {
-    slab_ptr: *mut AbiRegBuffer,
-    slab_start: usize,
-    slab_thread: ThreadHandle,
-    pop_chunk: Option<unsafe extern "C" fn(ThreadHandle)>,
-    #[allow(dead_code)]
-    heap_regs: Vec<AbiValue>,
-}
-
-impl Drop for SlabGuard {
-    #[inline(always)]
-    fn drop(&mut self) {
-        if !self.slab_ptr.is_null() {
-            if self.pop_chunk.is_none() {
-                unsafe { (*self.slab_ptr).len = self.slab_start };
-            } else {
-                self.drop_pushed_chunk_cold();
-            }
-        }
-    }
-}
-
-impl SlabGuard {
-    #[cold]
-    #[inline(never)]
-    fn drop_pushed_chunk_cold(&mut self) {
-        if let Some(pop_fn) = self.pop_chunk.take() {
-            unsafe { pop_fn(self.slab_thread) };
-        }
-    }
-
-    #[inline(always)]
-    fn acquire(slab: Option<RegSlabAccess>, len: usize) -> (AbiRegBuffer, Self) {
-        if let Some(s) = slab {
-            let hdr = unsafe { &mut *s.slab_ptr };
-            let start = hdr.len;
-            let end = start.saturating_add(len);
-            if end <= hdr.cap && (!hdr.ptr.is_null() || len == 0) {
-                hdr.len = end;
-                let ptr = if len == 0 {
-                    core::ptr::null_mut()
-                } else {
-                    unsafe { hdr.ptr.add(start) }
-                };
-                return (
-                    AbiRegBuffer {
-                        ptr,
-                        len,
-                        cap: len,
-                    },
-                    Self {
-                        slab_ptr: s.slab_ptr,
-                        slab_start: start,
-                        slab_thread: s.thread,
-                        pop_chunk: None,
-                        heap_regs: Vec::new(),
-                    },
-                );
-            }
-            if let Some(res) = Self::acquire_cold(s, len) {
-                return res;
-            }
-        }
-        Self::alloc_heap_fallback(len)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn acquire_cold(s: RegSlabAccess, len: usize) -> Option<(AbiRegBuffer, Self)> {
-        let rc = unsafe { (s.push_chunk)(s.thread, len) };
-        if rc > 1 {
-            return None;
-        }
-        let hdr = unsafe { &mut *s.slab_ptr };
-        debug_assert!(hdr.cap >= len && !hdr.ptr.is_null());
-        hdr.len = len;
-        Some((
-            AbiRegBuffer {
-                ptr: hdr.ptr,
-                len,
-                cap: len,
-            },
-            Self {
-                slab_ptr: s.slab_ptr,
-                slab_start: 0,
-                slab_thread: s.thread,
-                pop_chunk: if rc == 1 { Some(s.pop_chunk) } else { None },
-                heap_regs: Vec::new(),
-            },
-        ))
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn alloc_heap_fallback(len: usize) -> (AbiRegBuffer, Self) {
-        let mut regs = vec![AbiValue::NULL; len];
-        let buf = AbiRegBuffer {
-            ptr: if len == 0 {
-                core::ptr::null_mut()
-            } else {
-                regs.as_mut_ptr()
-            },
-            len: regs.len(),
-            cap: regs.capacity(),
-        };
-        (
-            buf,
-            Self {
-                slab_ptr: core::ptr::null_mut(),
-                slab_start: 0,
-                slab_thread: core::ptr::null(),
-                pop_chunk: None,
-                heap_regs: regs,
-            },
-        )
-    }
-}
-
 /// Native activation-frame constructor namespace.
 ///
 /// Small-to-medium frames (`<= INLINE_JIT_REG_CAP` registers) construct a zero-`Drop` stack-local
 /// [`NativeFrame`] with zero slab-cursor traffic, zero `Vec` fields, and zero unwind landing pad.
 /// Wider frames (`> INLINE_JIT_REG_CAP` registers) lazily query the thread's Core-owned contiguous
-/// `RegSlab` (`VmLayout::vm_reg_slab_offset`) and release it via [`SlabGuard`].
+/// `RegSlab` (`VmLayout::vm_reg_slab_offset`) and release it via [`RegSlabLease`].
 pub(crate) struct JitFrame;
 
 impl JitFrame {
@@ -220,7 +95,7 @@ impl JitFrame {
         mta: AbiOpaqueSpan,
         run: impl FnOnce(&mut NativeFrame) -> T,
     ) -> T {
-        let (regs, _guard) = SlabGuard::acquire(slab, len);
+        let (regs, _guard) = RegSlabLease::acquire(slab, len);
         let dst = regs.ptr;
         unsafe {
             if copy_len > 0 {
@@ -339,7 +214,7 @@ impl JitFrame {
         mta: AbiOpaqueSpan,
         run: impl FnOnce(&mut NativeFrame) -> T,
     ) -> Result<T, String> {
-        let (regs, _guard) = SlabGuard::acquire(slab, len);
+        let (regs, _guard) = RegSlabLease::acquire(slab, len);
         let dst = regs.ptr;
         let filled = match args.kind {
             AbiCallArgsKind::Values => {
@@ -660,7 +535,7 @@ unsafe fn inline_pop_frame(rt: &JitRuntime, ctx: ThreadHandle) {
 
 /// The single native activation sequence:
 /// inline `FrameStack` push → invoke compiled machine code → inline `FrameStack` pop.
-/// `frame` must already be pinned at its execution address (`sync_native_regs` called).
+/// `frame.regs` must already point at live contiguous register storage.
 #[inline]
 pub(crate) unsafe fn enter_compiled(
     rt: &JitRuntime,

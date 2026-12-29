@@ -189,7 +189,7 @@ fn length_defers_index_offsets_until_interior_range() {
     assert_eq!(char_at(&s, 3), Some('😀'));
     assert_eq!(byte_range(&s, 12, 1), None);
     with_meta(&s, |m| {
-        assert_eq!(m.offsets.as_deref(), Some(&[0, 1, 3, 6, 10, 11, 13, 16, 20, 21, 23, 26][..]));
+        assert_eq!(m.offsets.as_deref(), Some(&[0][..]));
     });
 }
 
@@ -216,8 +216,19 @@ fn edge_queries_do_not_materialize_a_full_index() {
     CACHE.with(|cache| assert!(cache.borrow()[0].offsets.is_none()));
 
     assert_eq!(char_at(&s, n / 2), Some('😀'));
-    CACHE.with(|cache| assert_eq!(cache.borrow()[0].offsets.as_ref().unwrap().len(), n));
-    for (i, (offset, ch)) in text.char_indices().enumerate() {
+    CACHE.with(|cache| {
+        assert_eq!(
+            cache.borrow()[0].offsets.as_ref().unwrap().len(),
+            n.div_ceil(CHECKPOINT_STRIDE)
+        );
+    });
+    // Verify forward sequential scan (cursor path) AND reverse scan (checkpoint random seek path).
+    let indexed: Vec<(usize, char)> = text.char_indices().collect();
+    for (i, &(offset, ch)) in indexed.iter().enumerate() {
+        assert_eq!(char_at(&s, i), Some(ch));
+        assert_eq!(byte_range(&s, i, 1), Some((offset, offset + ch.len_utf8())));
+    }
+    for (i, &(offset, ch)) in indexed.iter().enumerate().rev() {
         assert_eq!(char_at(&s, i), Some(ch));
         assert_eq!(byte_range(&s, i, 1), Some((offset, offset + ch.len_utf8())));
     }

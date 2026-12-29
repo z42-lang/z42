@@ -251,28 +251,60 @@ impl VmLayout {
             PackedArrayMode::F64 => self.arr_mode_f64,
         }
     }
+    /// Resolve the active thread's `AbiFrameStack` pointer from `vm_frame_stack_offset`
+    /// (returns null when `thread` is null or inline frame-stack access is disabled).
+    ///
+    /// # Safety
+    /// `thread` must be null or a valid Core `VmContext` pointer matching `self`.
+    #[inline(always)]
+    pub unsafe fn frame_stack_ptr(
+        &self,
+        thread: z42_abi::types::ThreadHandle,
+    ) -> *mut super::services::AbiFrameStack {
+        if thread.is_null() || self.vm_frame_stack_offset < 0 {
+            return core::ptr::null_mut();
+        }
+        unsafe {
+            thread
+                .cast::<u8>()
+                .offset(self.vm_frame_stack_offset as isize)
+                .cast::<super::services::AbiFrameStack>()
+                .cast_mut()
+        }
+    }
 }
 
-/// Read the runtime `TypeId` from a live heap `Object` value without crossing Core FFI.
+/// Extract the resolved runtime `TypeId` from a live heap `Object` handle payload without
+/// crossing Core FFI, returning `None` when the type carries `unresolved_token`.
+///
+/// # Safety
+/// `payload` must be the payload word of a live `value_tag::OBJECT` handle matching `layout`.
+#[inline(always)]
+pub unsafe fn object_type_id_payload(layout: &VmLayout, payload: u64) -> Option<u32> {
+    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
+    {
+        let _ = (layout, payload);
+        None
+    }
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
+    {
+        let hdr = (payload & layout.obj_handle_addr_mask) as *const u8;
+        let td = unsafe { *(hdr.offset(layout.obj_type_desc_offset as isize).cast::<*const u8>()) };
+        let tid = unsafe { *(td.offset(layout.obj_type_id_offset as isize).cast::<u32>()) };
+        (tid != layout.unresolved_token).then_some(tid)
+    }
+}
+
+/// Read the resolved runtime `TypeId` from a live heap `Object` value without crossing Core FFI.
 ///
 /// # Safety
 /// `obj` must be a live VM value whose handle points into the VM heap matching `layout`.
 #[inline(always)]
 pub unsafe fn object_type_id(layout: &VmLayout, obj: z42_abi::types::AbiValue) -> Option<u32> {
-    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
-    {
-        let _ = (layout, obj);
-        None
+    if obj.tag != z42_abi::types::value_tag::OBJECT {
+        return None;
     }
-    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
-    {
-        if obj.tag != z42_abi::types::value_tag::OBJECT {
-            return None;
-        }
-        let hdr = (obj.payload & layout.obj_handle_addr_mask) as *const u8;
-        let td = unsafe { *(hdr.offset(layout.obj_type_desc_offset as isize).cast::<*const u8>()) };
-        Some(unsafe { *(td.offset(layout.obj_type_id_offset as isize).cast::<u32>()) })
-    }
+    unsafe { object_type_id_payload(layout, obj.payload) }
 }
 
 /// Inline polymorphic `VCallIc` lookup for heap `Object`, `BoxedStruct`, and `I64` receivers.

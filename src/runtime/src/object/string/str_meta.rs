@@ -70,18 +70,29 @@
 use std::cell::{Cell, RefCell};
 use crate::object::Str;
 
+/// Scalar interval between cached byte-offset checkpoints (`64` scalars per `u32` = `64×` less
+/// memory than storing one `u32` per character, while keeping random access bounded to ≤ 63
+/// UTF-8 lead-byte steps and sequential access O(1) via the inline cursor).
+const CHECKPOINT_SHIFT: usize = 6;
+const CHECKPOINT_STRIDE: usize = 1 << CHECKPOINT_SHIFT;
+const CHECKPOINT_MASK: usize = CHECKPOINT_STRIDE - 1;
+
 struct StrMeta {
     /// Non-root handle for the identity key and the bytes used by `CharAt`.
-    s:        Str,
-    char_len: usize,
-    ascii:    bool,
-    /// `Some` for non-ASCII strings that have needed indexing. ASCII strings
-    /// index bytes directly.
-    offsets:  Option<Box<[u32]>>,
+    s:           Str,
+    char_len:    usize,
+    ascii:       bool,
+    /// `Some` for non-ASCII strings that have needed interior indexing: stores the byte offset of
+    /// every 64th Unicode scalar (`k * 64 -> checkpoints[k]`). ASCII strings index bytes directly.
+    offsets:     Option<Box<[u32]>>,
+    /// Inline 1-entry sequential cursor `(scalar_index, byte_offset)` accelerating forward scans
+    /// (`while (pos < s.Length) s.CharAt(pos++)`) without touching the checkpoint slice.
+    cursor_char: usize,
+    cursor_byte: usize,
     /// D7: `Some((chunk, epoch))` when `s` may sit in a dedicated chunk, whose memory goes back
     /// to the allocator when `s` dies — see the module's freed-chunk note. `None` for a block in
     /// a bump chunk (or in no chunk at all), whose header stays readable.
-    chunk:    Option<(u32, u32)>,
+    chunk:       Option<(u32, u32)>,
 }
 
 // Small N-way cache. The lexer hammers a single source string (→ ~100% hit on
@@ -106,38 +117,91 @@ fn data_ptr(s: &Str) -> *const u8 {
     s.as_ptr()
 }
 
+/// Advance `steps` UTF-8 scalar values forward in `bytes` starting at valid scalar boundary `byte_pos`.
+#[inline]
+fn advance_utf8_scalars(bytes: &[u8], mut byte_pos: usize, mut steps: usize) -> usize {
+    let len = bytes.len();
+    while steps > 0 && byte_pos < len {
+        let b = bytes[byte_pos];
+        let width = 1 + usize::from(b >= 0xC0) + usize::from(b >= 0xE0) + usize::from(b >= 0xF0);
+        byte_pos += width;
+        steps -= 1;
+    }
+    byte_pos.min(len)
+}
+
 impl StrMeta {
-    /// The caller checks the scalar boundary against char_len. When a string
-    /// is read only near its ends, avoid allocating one u32 per scalar.
+    /// The caller checks the scalar boundary against `char_len`. When a string
+    /// is read only near its ends, avoid allocating checkpoints altogether.
     #[inline]
     fn byte_offset(&mut self, i: usize) -> usize {
         if i == self.char_len { return self.s.len(); }
         if self.ascii { return i; }
-        if let Some(offsets) = &self.offsets { return offsets[i] as usize; }
+        if let Some(checkpoints) = &self.offsets {
+            if i == self.cursor_char {
+                return self.cursor_byte;
+            }
+            let cp_idx = i >> CHECKPOINT_SHIFT;
+            let cp_char = cp_idx << CHECKPOINT_SHIFT;
+            let (start_char, start_byte) =
+                if i > self.cursor_char && self.cursor_char >= cp_char {
+                    (self.cursor_char, self.cursor_byte)
+                } else {
+                    (cp_char, checkpoints[cp_idx] as usize)
+                };
+            let byte = advance_utf8_scalars(self.s.as_bytes(), start_byte, i - start_char);
+            self.cursor_char = i;
+            self.cursor_byte = byte;
+            return byte;
+        }
         self.uncached_offset(i)
     }
 
     fn uncached_offset(&mut self, i: usize) -> usize {
         const EDGE: usize = 4;
         if i < EDGE {
-            return self.s.char_indices().nth(i).unwrap().0;
+            return advance_utf8_scalars(self.s.as_bytes(), 0, i);
         }
         let from_back = self.char_len - 1 - i;
         if from_back < EDGE {
-            return self.s.char_indices().nth_back(from_back).unwrap().0;
+            return self
+                .s
+                .char_indices()
+                .nth_back(from_back)
+                .map_or(self.s.len(), |(b, _)| b);
         }
-        let mut offsets = Vec::with_capacity(self.char_len);
-        offsets.extend(self.s.char_indices().map(|(byte, _)| byte as u32));
-        let byte = offsets[i];
-        self.offsets = Some(offsets.into_boxed_slice());
-        byte as usize
+        let cp_count = self.char_len.div_ceil(CHECKPOINT_STRIDE);
+        let mut checkpoints = Vec::with_capacity(cp_count);
+        let bytes = self.s.as_bytes();
+        let mut byte_pos = 0usize;
+        let mut char_pos = 0usize;
+        while char_pos < self.char_len {
+            checkpoints.push(byte_pos as u32);
+            let step = (self.char_len - char_pos).min(CHECKPOINT_STRIDE);
+            byte_pos = advance_utf8_scalars(bytes, byte_pos, step);
+            char_pos += step;
+        }
+        let cp_idx = i >> CHECKPOINT_SHIFT;
+        let byte = advance_utf8_scalars(bytes, checkpoints[cp_idx] as usize, i & CHECKPOINT_MASK);
+        self.offsets = Some(checkpoints.into_boxed_slice());
+        self.cursor_char = i;
+        self.cursor_byte = byte;
+        byte
     }
 }
 
 fn compute(s: &Str, chunk: Option<(u32, u32)>) -> StrMeta {
     let ascii = s.as_bytes().is_ascii();
     let char_len = if ascii { s.len() } else { s.chars().count() };
-    StrMeta { s: s.clone(), char_len, ascii, offsets: None, chunk }
+    StrMeta {
+        s: s.clone(),
+        char_len,
+        ascii,
+        offsets: None,
+        cursor_char: 0,
+        cursor_byte: 0,
+        chunk,
+    }
 }
 
 /// D7: drop every entry whose dedicated chunk was freed since it was stamped — its header
@@ -149,13 +213,6 @@ fn drop_entries_in_freed_chunks(cache: &mut Vec<StrMeta>, unchanged: impl Fn(u32
 
 /// Run `f` against `s`'s cached metadata, computing + caching on first sight.
 fn with_meta<R>(s: &Str, f: impl FnOnce(&mut StrMeta) -> R) -> R {
-    // fix-wasm-string-ops: scope the cache to a single heap's address space. The entries are
-    // keyed by GC block ADDRESS (+ generation), but a torn-down heap's addresses get recycled
-    // by the next VM's allocator, and a fresh block's generation resets to 0 — so a gen-0 entry
-    // from a dead heap could false-hit a gen-0 block at the same recycled address (the `is_live`
-    // generation guard only distinguishes reuse WITHIN one region). The per-heap monotonic epoch
-    // (`ambient::current_heap_epoch`, never reused) changes on every heap switch; drop the whole
-    // cache when it does. Within one heap the epoch is constant ⇒ no clearing, no perf loss.
     let scope = crate::gc::ambient::cache_scope();
     let (epoch, frees) = (scope.epoch, scope.dedicated_frees);
     CACHE.with(|c| {
@@ -164,29 +221,20 @@ fn with_meta<R>(s: &Str, f: impl FnOnce(&mut StrMeta) -> R) -> R {
         if last_epoch != epoch {
             cache.clear();
         } else if last_frees != frees {
-            // D7: a dedicated chunk was freed somewhere since the last lookup — drop the entries
-            // whose chunk it was, before `is_live` below could read their (freed) headers.
             drop_entries_in_freed_chunks(&mut cache, |chunk, ep| scope.chunk_unchanged(chunk, ep));
         }
         let key = data_ptr(s);
-        // Hit = same allocation address AND the cached handle is still live (its
-        // block wasn't swept + its slot reused by a different string) — see the
-        // module soundness notes. A stale (dead-slot) entry fails `is_live` and is
-        // skipped, so we recompute for the current `s`. Every entry left here has a
-        // mapped header: bump-chunk blocks always, dedicated ones by the check above.
         if let Some(pos) = cache.iter().position(|e| data_ptr(&e.s) == key && e.s.var_ref().is_live()) {
             if pos != 0 {
-                let e = cache.remove(pos);
-                cache.insert(0, e);
+                cache[..=pos].rotate_right(1);
             }
             return f(&mut cache[0]);
         }
-        // Record the dedicated chunk stamp while the string is live.
         let meta = compute(s, scope.dedicated_chunk_stamp(s));
-        cache.insert(0, meta);
-        if cache.len() > CACHE_CAP {
+        if cache.len() == CACHE_CAP {
             cache.pop();
         }
+        cache.insert(0, meta);
         f(&mut cache[0])
     })
 }

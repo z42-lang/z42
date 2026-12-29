@@ -72,7 +72,7 @@ z42::module! {
 | 文件 | 职责 |
 |------|------|
 | `src/lib.rs` | crate 入口；按 `engine` / `std` / `types` feature 暴露模块、`prelude` 与宏重导出 |
-| `src/engine/` | `no_std` 引擎内部协议：`ir`、`layout`、`scalar`、`append`、`index_get`、`services`（Core / `z42-interp` / `z42-jit` 共用） |
+| `src/engine/` | `no_std` 引擎内部协议：`ir`、`layout`、`reg_slab`、`seg_table`、`scalar`、`append`、`index_get`、`services`（Core / `z42-interp` / `z42-jit` 共用） |
 | `src/panic_hook.rs` | `no_std` 进程级 panic 转发钩子 |
 | `src/module.rs` | 原生模块参数解包、错误上报与同步脚本回调辅助 |
 | `src/socket_error.rs` | 跨平台 OS errno ↔ Winsock `SocketError` 码映射与超时/解析文案（Core 与 `z42-crypto` 共用） |
