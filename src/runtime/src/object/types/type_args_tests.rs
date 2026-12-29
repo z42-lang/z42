@@ -136,4 +136,39 @@ fn intern_strs_shares_handle_across_slice_types() {
     assert!(std::ptr::eq(by_string.as_raw(), by_str.as_raw()));
     assert!(std::ptr::eq(by_string.as_raw(), by_arc.as_raw()));
     assert_eq!(by_string.id(), by_arc.id());
+    assert_eq!(by_string.as_arc_slice()[0].as_ref(), "Demo.PairKey");
+    assert_eq!(by_string.as_arc_slice()[1].as_ref(), "Std.String");
+}
+
+#[test]
+fn forward_plan_classifies_identity_method_direct_class_and_general_shapes() {
+    let closed = TypeArgs::intern_strs(&["int", "Std.String"]);
+    assert_eq!(closed.forward_shape(), MtaForwardShape::Closed);
+    assert!(closed.forward_plan().is_none());
+    assert!(
+        TypeArgs::lookup_open_slow(closed.as_arc_slice().as_ptr(), closed.len()).is_none(),
+        "closed entries do not enter open_by_ptr"
+    );
+
+    let id_mta = TypeArgs::intern_strs(&["$mta:0", "$mta:1"]);
+    assert_eq!(id_mta.forward_shape(), MtaForwardShape::IdentityMethod(2));
+    let slice = id_mta.as_arc_slice();
+    assert_eq!(TypeArgs::lookup_open_slow(slice.as_ptr(), slice.len()), Some(id_mta));
+    assert_eq!(TypeArgs::lookup_open_tls(slice.as_ptr(), slice.len()), Some(id_mta));
+
+    let reordered_mta = TypeArgs::intern_strs(&["$mta:1", "$mta:0"]);
+    assert_eq!(reordered_mta.forward_shape(), MtaForwardShape::General);
+
+    let direct_cta = TypeArgs::intern_strs(&["$cta:1@Demo.Pair", "$cta:2@Demo.Pair"]);
+    assert_eq!(
+        direct_cta.forward_shape(),
+        MtaForwardShape::DirectClass { start: 1, len: 2 }
+    );
+
+    let trailing_delim = TypeArgs::intern_strs(&["$cta:1@Demo.Pair<K,V>"]);
+    assert_eq!(trailing_delim.forward_shape(), MtaForwardShape::General);
+
+    let mixed = TypeArgs::intern_strs(&["$cta:0@Demo.Box", "Std.Collections.List<$mta:0>"]);
+    assert_eq!(mixed.forward_shape(), MtaForwardShape::General);
+    assert_eq!(mixed.forward_plan().map(<[_]>::len), Some(2));
 }

@@ -50,7 +50,7 @@ pub(super) fn merge_with_base(
             }
         } else {
             let slot = vtable.len();
-            vtable_index.insert(simple_name.to_string(), slot);
+            vtable_index.insert_str(simple_name, slot);
             vtable.push((simple_name.to_string(), fq_func_name.to_string()));
         }
     }
@@ -73,7 +73,7 @@ fn merge_fields(own: &[FieldSlot], base: Option<&TypeDesc>) -> (Vec<FieldSlot>, 
     };
     for field in own {
         if !index.contains_key(&field.name) {
-            index.insert(field.name.to_string(), fields.len());
+            index.insert_arc(Arc::clone(&field.name), fields.len());
             fields.push(field.clone());
         }
     }
@@ -96,7 +96,7 @@ fn merge_fields(own: &[FieldSlot], base: Option<&TypeDesc>) -> (Vec<FieldSlot>, 
 fn apply_iface_slots(vtable_index: &mut NameIndex, own_iface_slots: &[(Box<str>, Box<str>)]) {
     for (key, impl_key) in own_iface_slots {
         if let Some(&slot) = vtable_index.get(impl_key) {
-            vtable_index.insert(key.to_string(), slot);
+            vtable_index.insert_str(key, slot);
         }
     }
 }

@@ -10,7 +10,7 @@ use crate::exec::ir_lower::lookup::fn_of;
 use crate::exec::ops::shared_interface;
 use crate::exec::ops::vcall::{resolve_frame_vcall, VCallTarget};
 use crate::exec::outcome::ExecOutcome;
-use crate::exec::type_param_env::TypeParamEnv;
+use crate::exec::type_param_env::bind_forwarded_mta_slice;
 use crate::metadata::dispatch::{vcall_ic_hit as core_vcall_ic_hit, FieldIcEntry, VCallIc};
 use crate::metadata::{Function, Module};
 use crate::object::Value;
@@ -522,23 +522,10 @@ pub(super) unsafe extern "C" fn vcall_mta_frame(
     } else {
         unsafe { core::slice::from_raw_parts(mta_ptr.cast::<std::sync::Arc<str>>(), mta_len) }
     };
-    let bound: Vec<std::sync::Arc<str>>;
-    let effective = if site_mta
-        .iter()
-        .any(|s| crate::zpkg::index::type_param_markers::has_markers(s))
-    {
-        if let Some(ctx) = unsafe { vm_ref(thread) } {
-            let caller_mta = unsafe { opaque_mta((*frame).method_type_args) };
-            let recv0 = unsafe { native_regs(frame) }.first();
-            let env = TypeParamEnv::new(caller_mta, recv0);
-            bound = site_mta
-                .iter()
-                .map(|s| std::sync::Arc::from(env.substitute(ctx, s)))
-                .collect();
-            &bound[..]
-        } else {
-            site_mta
-        }
+    let caller_mta = unsafe { opaque_mta((*frame).method_type_args) };
+    let effective = if let Some(ctx) = unsafe { vm_ref(thread) } {
+        let recv0 = unsafe { native_regs(frame) }.first();
+        bind_forwarded_mta_slice(ctx, site_mta, caller_mta, recv0)
     } else {
         site_mta
     };

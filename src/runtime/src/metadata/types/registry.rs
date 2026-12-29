@@ -148,8 +148,8 @@ fn build_registry(
         // so the lazy-loader fixup pass can rebuild merged `fields` once
         // the cross-zpkg base resolves.
         let own_fields: Vec<FieldSlot> = desc.fields.iter().map(|f| FieldSlot {
-            name: f.name.clone().into(),
-            type_tag: f.type_tag.clone().into(),
+            name: crate::zpkg::index::intern_symbol(&f.name),
+            type_tag: crate::zpkg::index::intern_symbol(&f.type_tag),
             visibility: f.visibility,
         }).collect();
 
