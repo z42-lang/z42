@@ -58,7 +58,7 @@ fn dummy_type_desc(name: &str) -> Arc<TypeDesc> {
         fields: Vec::new(),
         field_index: crate::zpkg::NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: crate::zpkg::NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(),
         cold: None,
         id: crate::object::tokens::TypeId::UNRESOLVED,
     })
@@ -210,7 +210,7 @@ fn inline_object_field_roundtrips_and_is_traced() {
         fields: Vec::new(),
         field_index: crate::zpkg::NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: crate::zpkg::NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(),
         cold: Some(Box::new(TypeDescCold { composed_object_layout: Some(layout), ..Default::default() })),
         id: crate::object::tokens::TypeId::UNRESOLVED,
     });
@@ -273,7 +273,7 @@ fn clear_refs_for_sweep_erases_every_reference_word() {
         fields: Vec::new(),
         field_index: crate::zpkg::NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: crate::zpkg::NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(),
         cold: Some(Box::new(TypeDescCold { composed_object_layout: Some(layout), ..Default::default() })),
         id: crate::object::tokens::TypeId::UNRESOLVED,
     });
@@ -322,7 +322,7 @@ fn clear_refs_for_sweep_skips_an_offset_past_the_payload() {
         fields: Vec::new(),
         field_index: crate::zpkg::NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: crate::zpkg::NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(),
         cold: Some(Box::new(TypeDescCold { composed_object_layout: Some(layout), ..Default::default() })),
         id: crate::object::tokens::TypeId::UNRESOLVED,
     });
@@ -724,7 +724,7 @@ fn td_with_params(name: &str, params: &[&str], fields: &[(&str, &str)]) -> Arc<T
         }).collect(),
         field_index: crate::zpkg::NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: crate::zpkg::NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(),
         cold: Some(Box::new(cold)),
         id: crate::object::tokens::TypeId::UNRESOLVED,
     })

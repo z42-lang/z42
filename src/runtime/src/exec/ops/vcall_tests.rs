@@ -153,7 +153,7 @@ fn object(ctx: &VmContext, class: &str, slot_name: &str, target: &str) -> Value 
         fields: Vec::new(),
         field_index: NameIndex::new(),
         vtable: vec![(slot_name.to_string(), target.to_string())],
-        vtable_index,
+        owner_assembly: Default::default(), vtable_index,
         cold: None,
         id: TypeId(alloc_type_id_block(1)),
     });
@@ -336,7 +336,7 @@ fn w_object(ctx: &VmContext, aliases: &[(&str, usize)]) -> Value {
         field_index: NameIndex::new(),
         vtable: vec![("Get".to_string(), "Demo.W.Get".to_string()),
                      ("Get$1$string".to_string(), "Demo.W.Get$1$string".to_string())],
-        vtable_index,
+        owner_assembly: Default::default(), vtable_index,
         cold: None,
         id: TypeId(alloc_type_id_block(1)),
     });
@@ -626,7 +626,7 @@ fn w_object_with(ctx: &VmContext, aliases: &[(&str, usize)], targs: &[&str]) -> 
         field_index: NameIndex::new(),
         vtable: vec![("Get".to_string(), "Demo.W.Get".to_string()),
                      ("Get$1$string".to_string(), "Demo.W.Get$1$string".to_string())],
-        vtable_index,
+        owner_assembly: Default::default(), vtable_index,
         cold: None,
         id: TypeId(alloc_type_id_block(1)),
     });

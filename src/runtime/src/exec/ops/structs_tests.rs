@@ -98,7 +98,7 @@ fn heap_object_inline_struct_field_roundtrips() {
         fields: Vec::new(),
         field_index: NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: NameIndex::new(),
         cold: Some(Box::new(TypeDescCold {
             composed_object_layout: Some(composed),
             ..Default::default()
@@ -182,7 +182,7 @@ fn stack_object_inline_struct_field_roundtrips() {
         fields: Vec::new(),
         field_index: NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: NameIndex::new(),
         cold: Some(Box::new(TypeDescCold {
             composed_object_layout: Some(composed),
             ..Default::default()
@@ -235,7 +235,7 @@ fn symbolization_cost_by_path_depth() {
                 .collect(),
             field_index: NameIndex::new(),
             vtable: Vec::new(),
-            vtable_index: NameIndex::new(),
+            owner_assembly: Default::default(), vtable_index: NameIndex::new(),
             base_name: None,
             visibility: 0,
             cold: Some(Box::new(TypeDescCold {

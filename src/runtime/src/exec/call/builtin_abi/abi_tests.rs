@@ -145,7 +145,7 @@ fn exception_type(name: &str, base: Option<&str>) -> Arc<TypeDesc> {
     Arc::new(TypeDesc {
         class_flags: 0, visibility: 0, name: name.into(), id: TypeId::UNRESOLVED,
         base_name: base.map(str::to_owned), fields, field_index,
-        vtable: vec![], vtable_index: crate::zpkg::NameIndex::new(),
+        vtable: vec![], owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(),
         cold: Some(Box::new(crate::object::TypeDescCold { own_fields: own, ..Default::default() })),
     })
 }

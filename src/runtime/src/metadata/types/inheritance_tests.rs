@@ -15,7 +15,7 @@ fn descriptor(own_fields: Vec<FieldSlot>, base: Option<&TypeDesc>) -> TypeDesc {
         name: name.into(), id: TypeId::UNRESOLVED,
         base_name: base.map(|td| td.name.clone()),
         class_flags: 0, visibility: 0,
-        fields, field_index, vtable, vtable_index,
+        fields, field_index, vtable, owner_assembly: Default::default(), vtable_index,
         cold: Some(Box::new(cold)),
     }
 }

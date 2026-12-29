@@ -17,7 +17,7 @@ fn descriptor(name: &str, base: Option<&str>, interfaces: &[&str]) -> Arc<crate:
         fields: Vec::new(),
         field_index: NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: NameIndex::new(),
         cold: Some(Box::new(cold)),
     })
 }

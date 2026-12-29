@@ -32,7 +32,7 @@ fn struct_td(name: &str, fields: &[(&str, &str)], layout: StructTypeLayout) -> A
         fields: fs,
         field_index,
         vtable: Vec::new(),
-        vtable_index: NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: NameIndex::new(),
         cold: Some(Box::new(cold)),
         id: TypeId::UNRESOLVED,
     })
@@ -57,7 +57,7 @@ fn class_td(name: &str, fields: &[(&str, &str)], inline: StructTypeLayout) -> Ar
         fields: fs,
         field_index,
         vtable: Vec::new(),
-        vtable_index: NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: NameIndex::new(),
         cold: Some(Box::new(cold)),
         id: TypeId::UNRESOLVED,
     })

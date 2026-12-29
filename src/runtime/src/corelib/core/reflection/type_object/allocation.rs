@@ -136,10 +136,7 @@ pub(super) fn build_type_ex(
                 };
                 let native_ptr = def_td
                     .as_deref()
-                    .and_then(|td| {
-                        let owner_asm = ctx.loader().private_type_owner(td).map_or(AssemblyId::ROOT, |(aid, _)| aid);
-                        ctx.loader().find_type_meta_ptr(owner_asm, &td.name)
-                    })
+                    .and_then(|td| ctx.loader().find_type_meta_ptr(td.assembly_id(), &td.name))
                     .map_or(0i64, |p| p as usize as i64);
                 slots[i] = Value::I64(native_ptr);
                 if let Some(&b) = type_td.field_index.get("_hasNativeMeta") {

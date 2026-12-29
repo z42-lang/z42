@@ -111,7 +111,7 @@ fn exception_type(name: &str, base: Option<&str>) -> Arc<TypeDesc> {
         fields,
         field_index,
         vtable: vec![],
-        vtable_index: crate::zpkg::NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(),
         cold: Some(Box::new(crate::object::TypeDescCold {
             own_fields: own,
             ..Default::default()

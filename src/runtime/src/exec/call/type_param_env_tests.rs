@@ -65,7 +65,7 @@ fn object(ctx: &VmContext, name: &str, targs: &[&str]) -> Value {
         fields: Vec::new(),
         field_index: crate::zpkg::index::name::NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: crate::zpkg::index::name::NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: crate::zpkg::index::name::NameIndex::new(),
         cold: None,
         id: crate::object::tokens::TypeId::UNRESOLVED,
     });

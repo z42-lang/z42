@@ -240,7 +240,7 @@ fn lazy_string_receiver(throws: bool) -> (std::pin::Pin<Box<VmContext>>, crate::
         fields: vec![],
         field_index: Default::default(),
         vtable: vec![("ToString".into(), "Lib.Widget.ToString".into())],
-        vtable_index: slots,
+        owner_assembly: Default::default(), vtable_index: slots,
         cold: None,
     });
     let obj = vm.heap().alloc_object(desc, vec![], NativeData::None);

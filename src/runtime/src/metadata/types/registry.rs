@@ -373,7 +373,7 @@ fn build_registry(
             fields,
             field_index,
             vtable,
-            vtable_index,
+            owner_assembly: Default::default(), vtable_index,
             // add-reflection-type-flags (zbc 1.12): carry the class-shape flags.
             class_flags: desc.class_flags,
             // complete-class-access-control: carry the class visibility byte.

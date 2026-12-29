@@ -48,7 +48,7 @@ fn class(name: &str, base_unmerged: bool) -> Arc<TypeDesc> {
         fields: Vec::new(),
         field_index: NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: NameIndex::new(),
         cold: base_unmerged.then(|| Box::new(TypeDescCold { base_unmerged: true, ..Default::default() })),
         id: TypeId(alloc_type_id_block(1)),
     })

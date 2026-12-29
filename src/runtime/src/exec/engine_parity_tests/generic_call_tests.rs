@@ -432,7 +432,7 @@ fn install_method_struct_types(vm: &VmContext) {
             fields: Vec::new(),
             field_index: NameIndex::new(),
             vtable: Vec::new(),
-            vtable_index: NameIndex::new(),
+            owner_assembly: Default::default(), vtable_index: NameIndex::new(),
             base_name: None,
             visibility: 0,
             cold: size.map(|size| {
@@ -624,7 +624,7 @@ fn native_vcall_keeps_the_source_interface() {
             ("Put".to_owned(), "Sink.Put".to_owned()),
             ("PutCat".to_owned(), "Sink.PutCat".to_owned()),
         ],
-        vtable_index: [
+        owner_assembly: Default::default(), vtable_index: [
             ("Put".to_owned(), 0),
             ("PutCat".to_owned(), 1),
             ("ISink<@Animal>#Put".to_owned(), 0),
@@ -862,7 +862,7 @@ fn compiled_virtual_target_reuses_cache_without_reentering_core_dispatch() {
         fields: Vec::new(),
         field_index: Default::default(),
         vtable: vec![("Echo".into(), "Box.Echo".into())],
-        vtable_index: [("Echo".into(), 0)].into_iter().collect(),
+        owner_assembly: Default::default(), vtable_index: [("Echo".into(), 0)].into_iter().collect(),
         cold: None,
     });
     let object = vm.heap().alloc_object(td, Vec::new(), NativeData::None);
@@ -931,7 +931,7 @@ fn virtual_scalar_leaf_reuses_cache_without_reentering_core_dispatch() {
             fields: Vec::new(),
             field_index: Default::default(),
             vtable: vec![("Step".into(), target.into())],
-            vtable_index: [("Step".into(), 0)].into_iter().collect(),
+            owner_assembly: Default::default(), vtable_index: [("Step".into(), 0)].into_iter().collect(),
             cold: None,
         })
     };
@@ -1027,7 +1027,7 @@ fn virtual_scalar_leaf_inline_pic_covers_const_ops_and_overflows() {
             fields: Vec::new(),
             field_index: Default::default(),
             vtable: vec![(method.into(), target.into())],
-            vtable_index: [(method.into(), 0)].into_iter().collect(),
+            owner_assembly: Default::default(), vtable_index: [(method.into(), 0)].into_iter().collect(),
             cold: None,
         })
     };
@@ -1168,7 +1168,7 @@ fn virtual_scalar_leaf_pic_forwards_ref_array_receiver_and_handles_null_slot() {
             fields: Vec::new(),
             field_index: Default::default(),
             vtable: vec![("Step".into(), target.into())],
-            vtable_index: [("Step".into(), 0)].into_iter().collect(),
+            owner_assembly: Default::default(), vtable_index: [("Step".into(), 0)].into_iter().collect(),
             cold: None,
         });
         vm.heap().alloc_object(td, Vec::new(), NativeData::None)
@@ -1354,7 +1354,7 @@ fn virtual_scalar_leaf_pic_handles_primitive_i64_identity_and_eq() {
             fields: Vec::new(),
             field_index: Default::default(),
             vtable: vec![("GetHashCode".into(), "BoxedHash.GetHashCode".into())],
-            vtable_index: [("GetHashCode".into(), 0)].into_iter().collect(),
+            owner_assembly: Default::default(), vtable_index: [("GetHashCode".into(), 0)].into_iter().collect(),
             cold: None,
         });
         let boxed = vm.heap().alloc_object(td, Vec::new(), NativeData::None);
@@ -1493,7 +1493,7 @@ fn vcall_direct_ic_handles_type_id_zero_and_polymorphic_fallback() {
             }],
             field_index: [("Step".into(), 0)].into_iter().collect(),
             vtable: vec![("Advance".into(), target.into())],
-            vtable_index: [("Advance".into(), 0)].into_iter().collect(),
+            owner_assembly: Default::default(), vtable_index: [("Advance".into(), 0)].into_iter().collect(),
             cold: None,
         })
     };
@@ -1698,7 +1698,7 @@ fn vcall_field_expr_pic_handles_nullary_unary_and_polymorphic_fallback() {
                 ("Count".into(), count_fn.into()),
                 ("Advance".into(), adv_fn.into()),
             ],
-            vtable_index: [("Count".into(), 0), ("Advance".into(), 1)].into_iter().collect(),
+            owner_assembly: Default::default(), vtable_index: [("Count".into(), 0), ("Advance".into(), 1)].into_iter().collect(),
             cold: None,
         })
     };
@@ -1904,7 +1904,7 @@ fn vcall_expr_specialized_pic_handles_f64_arg_field_str_len_and_fallbacks() {
                 ("Read".into(), read.into()),
                 ("Size".into(), size.into()),
             ],
-            vtable_index: [("Adjust".into(), 0), ("Read".into(), 1), ("Size".into(), 2)]
+            owner_assembly: Default::default(), vtable_index: [("Adjust".into(), 0), ("Read".into(), 1), ("Size".into(), 2)]
                 .into_iter()
                 .collect(),
             cold: None,
@@ -1930,7 +1930,7 @@ fn vcall_expr_specialized_pic_handles_f64_arg_field_str_len_and_fallbacks() {
             fields,
             field_index: field_index.into_iter().collect(),
             vtable: Vec::new(),
-            vtable_index: Default::default(),
+            owner_assembly: Default::default(), vtable_index: Default::default(),
             cold: None,
         })
     };
@@ -2099,7 +2099,7 @@ fn vcall_expr_specialized_pic_handles_f64_arg_field_str_len_and_fallbacks() {
         fields: Vec::new(),
         field_index: Default::default(),
         vtable: Vec::new(),
-        vtable_index: Default::default(),
+        owner_assembly: Default::default(), vtable_index: Default::default(),
         cold: None,
     });
     module.type_registry.insert("Std.String".into(), std_str.clone());

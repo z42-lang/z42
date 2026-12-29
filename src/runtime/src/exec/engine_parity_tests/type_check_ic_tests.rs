@@ -53,7 +53,7 @@ fn make_class(
         fields: Vec::new(),
         field_index,
         vtable: Vec::new(),
-        vtable_index: crate::zpkg::NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(),
         cold: Some(Box::new(TypeDescCold {
             interfaces: interfaces.iter().map(|s| (*s).to_owned().into_boxed_str()).collect(),
             composed_object_layout: Some(layout),

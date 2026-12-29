@@ -494,7 +494,7 @@ mod boxed_eq_float_semantics_tests {
                 name: "f".into(), type_tag: (*tag).into(), visibility: 0,
             }).collect(),
             field_index: crate::zpkg::NameIndex::new(),
-            vtable: Vec::new(), vtable_index: crate::zpkg::NameIndex::new(),
+            vtable: Vec::new(), owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(),
             cold: None, id: crate::object::tokens::TypeId::UNRESOLVED,
         };
         let mut cold = crate::object::TypeDescCold::default();

@@ -416,7 +416,7 @@ fn stringification_preserves_the_same_exception_in_both_backends() {
         fields: Vec::new(),
         field_index: Default::default(),
         vtable: vec![("ToString".into(), "Boom.ToString".into())],
-        vtable_index,
+        owner_assembly: Default::default(), vtable_index,
         cold: None,
     });
 
@@ -578,7 +578,7 @@ fn stringify_internal_failures_are_not_managed_throws() {
         fields: Vec::new(),
         field_index: Default::default(),
         vtable: vec![("ToString".into(), "Broken.ToString".into())],
-        vtable_index,
+        owner_assembly: Default::default(), vtable_index,
         cold: None,
     });
 
@@ -854,7 +854,7 @@ fn boxed_primitive_param_preserves_tag_in_untyped_eq_and_lt() {
             fields: vec![],
             field_index: Default::default(),
             vtable: vec![],
-            vtable_index: Default::default(),
+            owner_assembly: Default::default(), vtable_index: Default::default(),
             cold: None,
             id: crate::object::tokens::TypeId(crate::object::tokens::alloc_type_id_block(1)),
         });

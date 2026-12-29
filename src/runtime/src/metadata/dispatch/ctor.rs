@@ -74,7 +74,7 @@ pub(crate) fn make_fallback_type_desc(module: &Module, class_name: &str) -> Type
         fields,
         field_index,
         vtable: Vec::new(),
-        vtable_index: crate::zpkg::NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(),
         cold: Some(Box::new(crate::object::TypeDescCold {
             composed_object_layout: composed,
             own_fields: own_fields.into(),

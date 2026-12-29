@@ -11,7 +11,7 @@ fn fields() -> Arc<TypeDesc> {
     let field_index = fields.iter().enumerate().map(|(i, f)| (f.name.to_string(), i)).collect();
     Arc::new(TypeDesc {
         class_flags: 0, visibility: 0, name: "AccessTest".into(), base_name: None,
-        fields, field_index, vtable: Vec::new(), vtable_index: Default::default(),
+        fields, field_index, vtable: Vec::new(), owner_assembly: Default::default(), vtable_index: Default::default(),
         cold: None, id: crate::object::tokens::TypeId::UNRESOLVED,
     })
 }
@@ -72,7 +72,7 @@ fn struct_copy_tracks_leaves_and_snapshots_independent_storage_without_vm() {
     });
     let td = Arc::new(TypeDesc {
         class_flags: crate::zpkg::ir::CLASS_FLAG_STRUCT, visibility: 0, name: "AccessStruct".into(), base_name: None,
-        fields: Vec::new(), field_index: Default::default(), vtable: Vec::new(), vtable_index: Default::default(),
+        fields: Vec::new(), field_index: Default::default(), vtable: Vec::new(), owner_assembly: Default::default(), vtable_index: Default::default(),
         cold: Some(Box::new(TypeDescCold { struct_layout: Some(layout.clone()), ..Default::default() })),
         id: crate::object::tokens::TypeId::UNRESOLVED,
     });

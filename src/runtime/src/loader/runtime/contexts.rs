@@ -160,7 +160,11 @@ impl RuntimeLoader<'_> {
     }
 
     pub(crate) fn private_type_owner(&self, td: &TypeDesc) -> Option<(AssemblyId, Arc<Module>)> {
-        self.state.context_registry.lock().private_type_owner(td)
+        let aid = td.assembly_id();
+        if aid == AssemblyId::ROOT {
+            return None;
+        }
+        Some((aid, self.assembly_module(aid)?))
     }
 
     /// Diagnostics only. A descriptor's display name cannot identify its declaration.
