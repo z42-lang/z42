@@ -127,6 +127,16 @@ pub(crate) fn compute(resolve: &TypeResolver, type_name: &str) -> Result<Compute
     compute_inner(resolve, type_name, 0)
 }
 
+/// Check the local extent before adding an enclosing offset. A child field
+/// can fit in the outer payload while actually pointing into a sibling.
+fn check_field_bounds(owner: &str, layout: &StructTypeLayout, field: &ty::StructFieldLayout) -> Result<()> {
+    if field.offset.checked_add(field.size).is_none_or(|end| end as usize > layout.size) {
+        bail!("struct layout: field offset {} size {} exceeds {} bytes in `{owner}`",
+            field.offset, field.size, layout.size);
+    }
+    Ok(())
+}
+
 fn compute_inner(resolve: &TypeResolver, type_name: &str, depth: u32) -> Result<ComputedLayout> {
     if depth > 64 {
         bail!("struct field reflection: nesting too deep / cyclic value struct `{type_name}`");
@@ -150,12 +160,16 @@ fn compute_inner(resolve: &TypeResolver, type_name: &str, depth: u32) -> Result<
         let mut leaves = Vec::with_capacity(td.fields.len());
         let mut max_align: u32 = 1;
         for (f, entry) in td.fields.iter().zip(sl.fields.iter()) {
+            check_field_bounds(type_name, sl, entry)?;
             let ftype = &*f.type_tag;
             if entry.kind == ty::STRUCT_LEAF_STRUCT {
                 let fq = resolve_named(resolve, type_name, ftype)
                     .map(|(_, fq)| fq)
                     .unwrap_or_else(|| ftype.to_string());
                 let nested = compute_inner(resolve, &fq, depth + 1)?;
+                if nested.size != entry.size {
+                    bail!("struct field reflection: mismatched nested layout for `{fq}` in `{type_name}`");
+                }
                 max_align = max_align.max(nested.align.max(1));
                 leaves.push(FieldLeaf {
                     name: f.name.to_string(),
@@ -376,9 +390,9 @@ fn collect_float_fields(
         bail!("struct hash: field table does not match type `{name}`");
     }
     for (field, slot) in layout.fields.iter().zip(&td.fields) {
-        // The field table marks inline struct fields with StructLeafKind.Struct.
+        check_field_bounds(name, layout, field)?;
         add_float_field(
-            resolve, name, &slot.type_tag, field.kind == 3,
+            resolve, name, &slot.type_tag, field.kind == ty::STRUCT_LEAF_STRUCT,
             base + field.offset as usize, field.size as usize, depth, ranges,
         )?;
     }

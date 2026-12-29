@@ -72,6 +72,65 @@ fn layout(size: usize, ref_offsets: &[u32]) -> StructTypeLayout {
     }
 }
 
+fn nested_float_layout(offset: u32) -> (Arc<TypeDesc>, Arc<TypeDesc>) {
+    use crate::object::StructFieldLayout;
+    let mut inner = layout(4, &[]);
+    inner.fields = Box::new([
+        StructFieldLayout { offset, size: 4, kind: ty::STRUCT_LEAF_PRIM },
+    ]);
+    let mut outer = layout(8, &[]);
+    outer.fields = Box::new([
+        StructFieldLayout { offset: 0, size: 4, kind: ty::STRUCT_LEAF_STRUCT },
+        StructFieldLayout { offset: 4, size: 4, kind: ty::STRUCT_LEAF_PRIM },
+    ]);
+    (
+        struct_td("Inner", &[("x", "float")], inner),
+        struct_td("Outer", &[("inner", "Inner"), ("bits", "int")], outer),
+    )
+}
+
+#[test]
+fn nested_field_bounds_do_not_let_a_float_alias_its_parents_integer() {
+    let (inner, outer) = nested_float_layout(4);
+    let resolve = resolver(vec![inner, outer.clone()]);
+    let delivered = outer.struct_layout_ref().unwrap();
+    // 4..8 fits Outer but belongs to bits. It must never be cached as a float.
+    let ranges = float_field_ranges(delivered, &resolve, "Outer");
+    assert!(ranges.is_err(), "{ranges:?}");
+    assert!(delivered.float_field_ranges.get().is_none());
+}
+
+#[test]
+fn nested_field_bounds_reject_bad_reflection_offsets() {
+    let (inner, outer) = nested_float_layout(u32::MAX);
+    let resolve = resolver(vec![inner, outer]);
+    assert!(compute(&resolve, "Outer").is_err());
+}
+
+#[test]
+fn nested_field_bounds_require_the_child_to_fit_its_slot() {
+    let (inner, _) = nested_float_layout(0);
+    let mut outer = layout(8, &[]);
+    outer.fields = Box::new([
+        ty::StructFieldLayout { offset: 0, size: 2, kind: ty::STRUCT_LEAF_STRUCT },
+    ]);
+    let td = struct_td("Outer", &[("inner", "Inner")], outer);
+    let resolve = resolver(vec![inner, td.clone()]);
+    assert!(compute(&resolve, "Outer").is_err());
+    let delivered = td.struct_layout_ref().unwrap();
+    assert!(float_field_ranges(delivered, &resolve, "Outer").is_err());
+    assert!(delivered.float_field_ranges.get().is_none());
+}
+
+#[test]
+fn nested_field_bounds_accept_the_last_byte_of_a_child() {
+    let (inner, outer) = nested_float_layout(0);
+    let resolve = resolver(vec![inner, outer.clone()]);
+    let delivered = outer.struct_layout_ref().unwrap();
+    compute(&resolve, "Outer").unwrap().validate_against(delivered, "Outer").unwrap();
+    assert_eq!(float_field_ranges(delivered, &resolve, "Outer").unwrap(), &[0..4]);
+}
+
 /// Build a resolver closure over a set of types.
 fn resolver(types: Vec<Arc<TypeDesc>>) -> impl Fn(&str) -> Option<Arc<TypeDesc>> {
     let map: HashMap<String, Arc<TypeDesc>> =
