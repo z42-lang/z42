@@ -231,7 +231,12 @@ fn descriptor_verdict(
     key: &crate::object::tokens::TypeKeyCell,
 ) -> Option<bool> {
     if !td.id.is_resolved() {
-        return if td.name == target { Some(true) } else { ancestry_verdict(ctx, registry, &td.name, target, &[]) };
+        if td.name == target { return Some(true); }
+        if td.base_name.is_some() || !td.interfaces().is_empty() {
+            let resolve = |name: &str| ctx.loader().resolve_declaration(name, registry.get(name));
+            return crate::metadata::types::chain_reaches_from(td, target, &[], &resolve);
+        }
+        return ancestry_verdict(ctx, registry, &td.name, target, &[]);
     }
     let k = match key.get() {
         Some(k) => k,

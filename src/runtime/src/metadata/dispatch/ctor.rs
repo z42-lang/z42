@@ -30,20 +30,19 @@ pub fn instance_type_args(
 /// is absent (merged stdlib modules arrive without pre-built TypeDesc).
 pub(crate) fn make_fallback_type_desc(module: &Module, class_name: &str) -> TypeDesc {
     let mut fields: Vec<FieldSlot> = Vec::new();
-    let mut base_name: Option<String> = None;
     let mut cur = class_name;
     let mut chain: Vec<&ClassDesc> = Vec::new();
-    loop {
-        if let Some(desc) = module.classes.iter().find(|c| c.name == cur) {
-            chain.push(desc);
-            match &desc.base_class {
-                Some(b) => { base_name = Some(b.clone()); cur = b.as_str(); }
-                None    => break,
-            }
-        } else {
-            break;
-        }
+    while let Some(desc) = module.classes.iter().find(|c| c.name == cur) {
+        // As in registry construction, visit each declaration at most once.
+        if chain.iter().any(|seen| std::ptr::eq(*seen, desc)) { break; }
+        chain.push(desc);
+        let Some(base) = desc.base_class.as_deref() else { break };
+        cur = base;
     }
+    // Only storage is flattened. Nominal ancestry starts at the direct parent.
+    let base_name = chain.first().and_then(|desc| desc.base_class.clone());
+    let interfaces = chain.first().into_iter().flat_map(|desc| &desc.interfaces)
+        .map(|name| name.as_str().into()).collect();
     for desc in chain.iter().rev() {
         for f in &desc.fields {
             if !fields.iter().any(|s: &FieldSlot| &*s.name == f.name.as_str()) {
@@ -76,6 +75,7 @@ pub(crate) fn make_fallback_type_desc(module: &Module, class_name: &str) -> Type
         vtable: Vec::new(),
         owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(),
         cold: Some(Box::new(crate::object::TypeDescCold {
+            interfaces,
             composed_object_layout: composed,
             own_fields: own_fields.into(),
             ..Default::default()
