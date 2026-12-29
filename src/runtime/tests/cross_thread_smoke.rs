@@ -386,7 +386,7 @@ fn dummy_type_desc(name: &str) -> Arc<z42::object::TypeDesc> {
         fields: Vec::new(),
         field_index: z42_zpkg::NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: z42_zpkg::NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: z42_zpkg::NameIndex::new(),
         cold: None,
         id: z42::object::tokens::TypeId::UNRESOLVED,
     })

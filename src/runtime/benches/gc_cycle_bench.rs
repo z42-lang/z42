@@ -38,7 +38,7 @@ fn make_type_desc(name: &str) -> Arc<TypeDesc> {
         fields: Vec::new(),
         field_index: z42_zpkg::NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: z42_zpkg::NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: z42_zpkg::NameIndex::new(),
         cold: None,
         id: TypeId::UNRESOLVED,
     })
@@ -64,7 +64,7 @@ fn link_type() -> Arc<TypeDesc> {
         fields: Vec::new(),
         field_index: z42_zpkg::NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: z42_zpkg::NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: z42_zpkg::NameIndex::new(),
         cold: Some(Box::new(TypeDescCold { composed_object_layout: Some(layout), ..Default::default() })),
         id: TypeId::UNRESOLVED,
     })
