@@ -163,15 +163,21 @@ fn check_function<'a>(module: &'a Module, func: &Function, pending: &mut Vec<(&'
     for block in &ir.blocks {
         for op in &block.instructions {
             match op {
-                StaticGet(site) if module.private.as_ref().and_then(|p| p.read(&site.field)).is_some() => {}
+                StaticGet(site) if module.private.as_ref().and_then(|p| p.read(&site.field)).is_some()
+                    || is_host_stdlib_symbol(module, &site.field) => {}
                 StaticSet(site) if module.private.as_ref().and_then(|p| p.read(&site.field)).is_some() => {}
-                IsInstance(site) if super::private_binding::class(module, &site.class_name).is_some() => {}
-                AsCast(site) if super::private_binding::class(module, &site.class_name).is_some() => {}
+                IsInstance(site) if super::private_binding::class(module, &site.class_name).is_some()
+                    || is_host_stdlib_symbol(module, &site.class_name) => {}
+                AsCast(site) if super::private_binding::class(module, &site.class_name).is_some()
+                    || is_host_stdlib_symbol(module, &site.class_name) => {}
                 VCall(site) if site.method_type_args.is_empty() => {
                     if let Some((interface, member)) = site.method.rsplit_once('#') {
-                        check_interface_slot(module, interface, member, site.args.len())?;
+                        if !is_host_stdlib_symbol(module, interface) {
+                            check_interface_slot(module, interface, member, site.args.len())?;
+                        }
                     }
                 }
+                ObjNew(site) if is_host_stdlib_symbol(module, &site.class_name) => {}
                 ObjNew(site) if site.type_args.is_empty() => {
                     let ctor = shared_constructor(module, &site.class_name, &site.ctor_name,
                         site.args.len(), site.ctor_known)?;
@@ -197,17 +203,22 @@ fn check_function<'a>(module: &'a Module, func: &Function, pending: &mut Vec<(&'
                         pending.push((&target.module, call.row));
                         continue;
                     }
-                    let (row, callee) = module.function_row(&site.func)
-                        .ok_or_else(|| format!("Unlinked private call {}", site.func))?;
-                    let base_ctor = !callee.is_static && site.args.first() == Some(&0)
-                        && site.method_type_args.is_empty() && base_constructor(module, func, callee);
-                    if (!callee.is_static && !base_ctor) || callee.param_count != site.args.len()
-                        || declaration_owner_name(&callee.name).and_then(|n| module.type_registry.get(n))
-                            .is_some_and(|td| td.cctor_func() == Some(callee.name.as_str()) || !td.type_params().is_empty())
-                    {
-                        return Err(format!("Unsupported private call {}", site.func));
+                    if let Some((row, callee)) = module.function_row(&site.func) {
+                        let base_ctor = !callee.is_static && site.args.first() == Some(&0)
+                            && site.method_type_args.is_empty() && base_constructor(module, func, callee);
+                        if (!callee.is_static && !base_ctor) || callee.param_count != site.args.len()
+                            || declaration_owner_name(&callee.name).and_then(|n| module.type_registry.get(n))
+                                .is_some_and(|td| td.cctor_func() == Some(callee.name.as_str()) || !td.type_params().is_empty())
+                        {
+                            return Err(format!("Unsupported private call {}", site.func));
+                        }
+                        pending.push((module, row));
+                        continue;
                     }
-                    pending.push((module, row));
+                    if is_host_stdlib_symbol(module, &site.func) {
+                        continue;
+                    }
+                    return Err(format!("Unlinked private call {}", site.func));
                 }
                 ArrayNew(site) if is_allowed_private_array_elem(&site.element_type) => {}
                 ArrayNewLit(site) if is_allowed_private_array_elem(&site.element_type) => {}
@@ -301,6 +312,31 @@ fn is_allowed_native_mem_builtin(name: &str, argc: usize) -> bool {
 /// host class descriptors and cannot alias host types across contexts.
 fn is_allowed_private_array_elem(elem: &str) -> bool {
     elem.is_empty() || scalar(elem)
+}
+
+/// Shared framework (`Std.*`) symbols resolve against the resident `Default`
+/// load context (mirroring .NET's `System.*` fallback) as long as the collectible
+/// module or its explicit imports do not declare a shadowing symbol.
+pub(crate) fn is_host_stdlib_symbol(module: &Module, symbol: &str) -> bool {
+    if !symbol.starts_with("Std.") {
+        return false;
+    }
+    let owner = declaration_owner_name(symbol).unwrap_or(symbol);
+    let erased = TypeDesc::erased_definition_name(owner).unwrap_or(owner);
+    if module.type_registry.contains_key(owner)
+        || module.type_registry.contains_key(erased)
+        || module.function_row(symbol).is_some()
+    {
+        return false;
+    }
+    if let Some(private) = &module.private {
+        if private.imports.type_target(owner).is_some()
+            || private.imports.type_target(erased).is_some()
+        {
+            return false;
+        }
+    }
+    true
 }
 
 #[cfg(test)]

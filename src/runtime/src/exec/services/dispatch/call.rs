@@ -47,6 +47,25 @@ pub(super) unsafe extern "C" fn bind_callee(
         *out_fn_id = UNRESOLVED;
         return ComponentStatus::UNAVAILABLE;
     }
+    if module.private.is_some()
+        && module.function_row(name_str).is_none()
+        && crate::metadata::private_dispatch::is_host_stdlib_symbol(module, name_str)
+    {
+        if let Some(host) = ctx.module() {
+            let mut holder: Option<std::sync::Arc<Function>> = None;
+            return match crate::exec::ops::call::bind_callee(ctx, &host, name_str, argc, None, &mut holder) {
+                Ok((callee, _)) => {
+                    *out_func = (callee as *const Function).cast::<c_void>();
+                    *out_fn_id = UNRESOLVED;
+                    ComponentStatus::UNAVAILABLE
+                }
+                Err(exc) => {
+                    ctx.exec().set_exception(exc);
+                    ComponentStatus::THROWN
+                }
+            };
+        }
+    }
     let site = unsafe { ic_ptr.cast::<AtomicU32>().as_ref() };
     let mut holder: Option<std::sync::Arc<Function>> = None;
     match crate::exec::ops::call::bind_callee(ctx, module, name_str, argc, site, &mut holder) {
