@@ -415,7 +415,7 @@ impl PartialEq for Value {
                     let (ab, bb) = (ao.boxed_blob(), bo.boxed_blob());
                     if ab.1 != bb.1 { return false; }
                     let ranges = boxed_float_ranges(&ao.type_desc);
-                    semantic_bytes_eq(&ab.0, &bb.0, &ranges)
+                    semantic_bytes_eq(&ab.0, &bb.0, ranges)
                 }
             }
             // add-escape-analysis-stack-alloc: 栈句柄引用相等 —— 同 (frame_idx, idx,
@@ -430,30 +430,33 @@ impl PartialEq for Value {
     }
 }
 
-/// boxed-eq-float-semantics：装箱 struct 自家的浮点字节区间（无 ctx 版）。
+/// boxed-eq-float-semantics：装箱 struct 自家的浮点字节区间（无 ctx 版，零分配切片借用）。
 /// 优先读布局的 `float_field_ranges` 缓存（哈希路径填充，含嵌套递归）；缓存冷时从
 /// TypeDesc 字段 tag（`float`/`Std.Single`·4B、`double`/`Std.Double`·8B，与
-/// `named_struct_layout::add_float_field` 同判据）+ zbc 字段表顶层推导——不递归嵌套
-/// （嵌套需 loader）。返回按 offset 升序的不交叠区间。
-fn boxed_float_ranges(td: &crate::object::TypeDesc) -> Vec<std::ops::Range<usize>> {
-    let Some(layout) = td.struct_layout_ref() else { return Vec::new(); };
+/// `named_struct_layout::add_float_field` 同判据）+ zbc 字段表顶层推导一次并缓存在
+/// `cold.top_float_field_ranges`——不递归嵌套（嵌套需 loader，哈希路径填充后自动接管）。
+fn boxed_float_ranges(td: &crate::object::TypeDesc) -> &[std::ops::Range<usize>] {
+    let Some(cold) = td.cold.as_deref() else { return &[]; };
+    let Some(layout) = cold.struct_layout.as_deref() else { return &[]; };
     if let Some(ranges) = layout.float_field_ranges.get() {
-        return ranges.to_vec();
+        return ranges;
     }
-    let mut ranges = Vec::new();
-    if td.fields.len() == layout.fields.len() {
-        for (slot, field) in td.fields.iter().zip(layout.fields.iter()) {
-            let len = field.size as usize;
-            if matches!(
-                (&*slot.type_tag, len),
-                ("float" | "Std.Single", 4) | ("double" | "Std.Double", 8)
-            ) {
-                ranges.push(field.offset as usize..field.offset as usize + len);
+    cold.top_float_field_ranges.get_or_init(|| {
+        let mut ranges = Vec::new();
+        if td.fields.len() == layout.fields.len() {
+            for (slot, field) in td.fields.iter().zip(layout.fields.iter()) {
+                let len = field.size as usize;
+                if matches!(
+                    (&*slot.type_tag, len),
+                    ("float" | "Std.Single", 4) | ("double" | "Std.Double", 8)
+                ) {
+                    ranges.push(field.offset as usize..field.offset as usize + len);
+                }
             }
+            ranges.sort_by_key(|range| range.start);
         }
-        ranges.sort_by_key(|range| range.start);
-    }
-    ranges
+        ranges.into_boxed_slice()
+    })
 }
 
 /// boxed-eq-float-semantics：字节相等 + 浮点区间语义比。区间外逐位相等；区间内两侧
@@ -466,11 +469,14 @@ fn semantic_bytes_eq(a: &[u8], b: &[u8], float_ranges: &[std::ops::Range<usize>]
         if range.end > a.len() || range.end > b.len() { return false; }
         if a[start..range.start] != b[start..range.start] { return false; }
         let (fa, fb) = (&a[range.clone()], &b[range.clone()]);
-        let equal = match range.len() {
-            4 => f32::from_le_bytes(fa.try_into().unwrap())
-                == f32::from_le_bytes(fb.try_into().unwrap()),
-            8 => f64::from_le_bytes(fa.try_into().unwrap())
-                == f64::from_le_bytes(fb.try_into().unwrap()),
+        let equal = match (fa, fb) {
+            (&[a0, a1, a2, a3], &[b0, b1, b2, b3]) => {
+                f32::from_le_bytes([a0, a1, a2, a3]) == f32::from_le_bytes([b0, b1, b2, b3])
+            }
+            (&[a0, a1, a2, a3, a4, a5, a6, a7], &[b0, b1, b2, b3, b4, b5, b6, b7]) => {
+                f64::from_le_bytes([a0, a1, a2, a3, a4, a5, a6, a7])
+                    == f64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7])
+            }
             _ => fa == fb,
         };
         if !equal { return false; }
@@ -516,7 +522,9 @@ mod boxed_eq_float_semantics_tests {
     fn top_level_float_ranges_derive_from_field_tags() {
         let td = float_td(&[("double", 0, 8), ("int", 8, 4), ("float", 12, 4), ("string", 16, 8)]);
         let ranges = boxed_float_ranges(&td);
-        assert_eq!(ranges, vec![0..8, 12..16]);   // 只认 float/double；string/int 不算
+        assert_eq!(ranges, &[0..8, 12..16]);   // 只认 float/double；string/int 不算
+        // 后续比较直接复用缓存切片，零重复扫描与堆分配。
+        assert!(std::ptr::eq(ranges, boxed_float_ranges(&td)));
     }
 
     #[test]

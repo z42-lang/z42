@@ -303,10 +303,27 @@ impl JitRuntime {
         let compiled = if prep_st != ComponentStatus::OK {
             FnEntry::rejected()
         } else {
-            let mut guard = self.lock_compiler();
+            #[cfg(feature = "test-hooks")]
+            let allow_defer = self.busy_deferrals_enabled.load(Ordering::Relaxed);
+            #[cfg(not(feature = "test-hooks"))]
+            let allow_defer = true;
+            let mut guard = if allow_defer {
+                match self.lazy.try_lock() {
+                    Ok(g) => g,
+                    Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+                    Err(std::sync::TryLockError::WouldBlock) => {
+                        #[cfg(feature = "test-hooks")]
+                        self.busy_deferrals_count.fetch_add(1, Ordering::Relaxed);
+                        return cached(&self.lock_osr()).flatten();
+                    }
+                }
+            } else {
+                self.lock_compiler()
+            };
             if let Some(hit) = cached(&self.lock_osr()) {
                 return hit;
             }
+            let t0 = std::time::Instant::now();
             let e = match compile_under_lock(
                 &self.services,
                 self.module,
@@ -316,7 +333,13 @@ impl JitRuntime {
                 Some(k),
             ) {
                 Ok((code_ptr, _, _, _, _, _, _, _)) => {
-                    unsafe { (self.services.frame.record_compile_stats)(ctx, 1, 0) };
+                    unsafe {
+                        (self.services.frame.record_compile_stats)(
+                            ctx,
+                            1,
+                            t0.elapsed().as_micros() as u64,
+                        );
+                    }
                     FnEntry {
                         ptr: code_ptr,
                         max_reg: info.max_reg as usize,
@@ -337,6 +360,7 @@ impl JitRuntime {
                 }
                 Err(_) => FnEntry::rejected(),
             };
+            drop(guard);
             let mut map = self.lock_osr();
             let entry = map.entry((id, k)).or_insert(e);
             return if entry.is_rejected() {
@@ -437,20 +461,19 @@ impl JitRuntime {
                 && args.indices_len + 1 == entry.param_count
             {
                 let mut val = z42_abi::types::AbiValue::NULL;
+                let req = z42_rs::engine::services::AbiCallForwardReq {
+                    wrapper_func: entry.func,
+                    forward_token: fwd_id,
+                    has_this: 1,
+                    _pad: [0; 3],
+                    this_val: args.receiver,
+                    regs_ptr: args.values_ptr,
+                    regs_len: args.values_len,
+                    arg_indices_ptr: args.indices_ptr,
+                    arg_indices_len: args.indices_len,
+                };
                 let st = unsafe {
-                    (self.services.dispatch.call_forward)(
-                        ctx,
-                        self.module,
-                        entry.func,
-                        fwd_id,
-                        1,
-                        args.receiver,
-                        args.values_ptr,
-                        args.values_len,
-                        args.indices_ptr,
-                        args.indices_len,
-                        &mut val,
-                    )
+                    (self.services.dispatch.call_forward)(ctx, self.module, &req, &mut val)
                 };
                 *out_outcome = if st == ComponentStatus::OK {
                     AbiExecOutcome::returned(val)

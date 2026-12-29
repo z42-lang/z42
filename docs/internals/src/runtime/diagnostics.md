@@ -51,7 +51,7 @@ z42 的观测遵循**两层成本**原则（design §6）：
 | `TaskRuntime` | `task_records`、`task_scopes`、`cancel_nodes`、`wait_slots`（条） | 未编入 `interp` 时四项均不可用。表中当前记录数，含尚未清理的终态记录。导出令牌可在所有者释放后保留取消节点。这里没有统计散列表的字节容量。 |
 | `ThreadMetadataState` | `type_lookup`、`fn_lookup`、`subclass`、`inst_isa`、`array_elem`、`type_param_elem`、`elem_mode` 七个前缀各带 `_entries` 和 `_capacity` | 仅统计发出报告的执行上下文。每张表独立尝试加锁，一次读取条目数与无需再分配即可容纳的总条目数。遇忙时该表两项同时缺失。容量单位为条，不包含固定槽缓存，不能换算为实际字节或跨线程相加估算 VM 总量。 |
 | `TypeTable` | `registered_type_ids`（个） | 该 VM 已注册的不同类型 ID 数。仅在可卸载上下文中持有的模块不在此表中，卸载效果需单独验证。 |
-| `RuntimeCounters` | `jit_methods_compiled`（次）、`jit_compile_us_total`（微秒） | 随 VM 累计。普通编译和 OSR 成功都计次数，仅普通编译累计耗时。锁等待需专门测量。 |
+| `RuntimeCounters` | `jit_methods_compiled`（次）、`jit_compile_us_total`（微秒） | 随 VM 累计。普通入口、异步恢复入口与 OSR 编译成功均计入次数与锁内编译耗时。锁等待需专门测量。 |
 | 暂无测量来源 | `metadata_bytes`、`jit_code_page_bytes`、`process_rss_bytes`（字节） | 固定为 JSON `null`，文本为 `unavailable`。进程 RSS 可在外部采样，减去堆统计无法精确得到原生分配量，共享页也不能按 VM 重复累加。 |
 
 读数不会重置状态。新 VM 独立计数。各队列、各表分片依次尝试加锁，遇忙时整个对应指标缺失，

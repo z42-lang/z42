@@ -7,6 +7,7 @@ pub mod guarded_key;
 pub mod index_get;
 pub mod ir;
 pub mod layout;
+pub mod reg_slab;
 pub mod scalar;
 pub mod seg_table;
 pub mod services;

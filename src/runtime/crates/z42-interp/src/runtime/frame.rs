@@ -1,36 +1,34 @@
-//! Interpreter activation frame, compact inline buffer + per-thread contiguous register slab, and RAII GC-root guard.
+//! Interpreter activation frame backed by the per-thread contiguous `RegSlab`, and RAII GC-root guard.
 
 use core::ffi::c_void;
-use core::mem::MaybeUninit;
 
+use z42_abi::types::{
+    AbiCallArgs, AbiCallArgsKind, AbiOpaqueSpan, AbiValue, FuncHandle, ThreadHandle,
+};
 use z42_rs::engine::layout::NativeFrame;
+pub(crate) use z42_rs::engine::reg_slab::RegSlabAccess;
+use z42_rs::engine::reg_slab::RegSlabLease;
 use z42_rs::engine::services::{AbiRegBuffer, FrameService};
-use z42_abi::types::{AbiCallArgs, AbiCallArgsKind, AbiOpaqueSpan, AbiValue, FuncHandle, ThreadHandle};
 
-/// Keep small register files on the stack. Non-test debug builds disable
-/// this path.
+/// Closure-pinned stack register capacity for small interpreter calls (matches `z42-jit`'s
+/// `INLINE_JIT_REG_CAP`). Kept on the caller stack inside `with_regs_checked_fast` /
+/// `with_call_args` rather than embedded in `InterpFrame`, so `InterpFrame` stays <= 160 B,
+/// never self-borrows across moves, and still gives leaf calls zero-slab `alloca` `noalias` speed.
 #[cfg(any(not(debug_assertions), test))]
-const INLINE_REG_CAP: usize = 24;
+pub(crate) const INLINE_INTERP_REG_CAP: usize = 24;
 #[cfg(all(debug_assertions, not(test)))]
-const INLINE_REG_CAP: usize = 0;
-
-/// Borrowed handle to the current thread's Core-owned contiguous virtual register slab.
-#[derive(Clone, Copy)]
-pub(crate) struct RegSlabAccess {
-    pub(crate) slab_ptr: *mut AbiRegBuffer,
-    pub(crate) thread: ThreadHandle,
-    pub(crate) push_chunk: unsafe extern "C" fn(ThreadHandle, usize) -> u8,
-    pub(crate) pop_chunk: unsafe extern "C" fn(ThreadHandle),
-}
+pub(crate) const INLINE_INTERP_REG_CAP: usize = 0;
 
 /// Sentinel for [`InterpFrame::osr_threshold`] meaning not yet queried from Core.
 pub(crate) const OSR_THRESHOLD_UNSET: u32 = u32::MAX;
 
 /// One interpreter activation frame.
 ///
-/// An inline frame owns its slots. Wider frames borrow a contiguous range from
-/// the current thread’s Core slab, with a frame-owned heap buffer as fallback.
-/// Never move a live register range while the GC root stack points into it.
+/// Small closure-scoped calls (`<= INLINE_INTERP_REG_CAP` slots) borrow a stack-pinned buffer in
+/// the enclosing call helper (`RegSlabLease::unowned()`); wider or standalone frames lease
+/// directly from the running thread's contiguous Core `RegSlab` via [`RegSlabLease`]. Because
+/// register storage never points inside `Self`, `InterpFrame` avoids ~392 B of fixed struct bloat
+/// and never requires post-move pointer re-pinning.
 pub(crate) struct InterpFrame {
     pub(crate) native: NativeFrame,
     /// Bindings for `ref`/`out` parameter exit copy-out.
@@ -41,38 +39,23 @@ pub(crate) struct InterpFrame {
     /// Optional caller-inherited packed safepoint countdown (`(rem as u64) | ((init as u64) << 32)`).
     /// Non-zero skips per-call atomic `load_safepoint_batch` / `flush_safepoint_batch` on nested calls.
     pub(crate) inherited_sp: u64,
-    inline_len: usize,
-    inline_regs: [MaybeUninit<AbiValue>; INLINE_REG_CAP],
-    slab_ptr: *mut AbiRegBuffer,
-    slab_start: usize,
-    slab_thread: ThreadHandle,
-    pop_chunk: Option<unsafe extern "C" fn(ThreadHandle)>,
-    heap_regs: Vec<AbiValue>,
+    lease: RegSlabLease,
 }
 
-impl Drop for InterpFrame {
-    #[inline(always)]
-    fn drop(&mut self) {
-        if !self.slab_ptr.is_null() {
-            if self.pop_chunk.is_none() {
-                unsafe { (*self.slab_ptr).len = self.slab_start };
-            } else {
-                self.drop_pushed_chunk_cold();
-            }
-        }
-    }
-}
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::size_of::<InterpFrame>() <= 160);
 
 impl InterpFrame {
+    #[cfg(test)]
     #[inline(always)]
-    fn uses_inline(&self) -> bool {
-        INLINE_REG_CAP > 0 && self.slab_ptr.is_null() && self.heap_regs.is_empty()
+    pub(crate) fn uses_slab(&self) -> bool {
+        self.lease.uses_slab()
     }
 
     #[cfg(test)]
     #[inline(always)]
-    pub(crate) fn uses_slab(&self) -> bool {
-        !self.slab_ptr.is_null() && self.heap_regs.is_empty()
+    pub(crate) fn uses_inline(&self) -> bool {
+        INLINE_INTERP_REG_CAP > 0 && !self.lease.uses_slab() && !self.lease.is_heap_backed()
     }
 
     #[inline(always)]
@@ -90,21 +73,41 @@ impl InterpFrame {
             back_edge_count: 0,
             osr_threshold: 0,
             inherited_sp: 0,
-            inline_len: 0,
-            inline_regs: [const { MaybeUninit::uninit() }; INLINE_REG_CAP],
-            slab_ptr: core::ptr::null_mut(),
-            slab_start: 0,
-            slab_thread: core::ptr::null(),
-            pop_chunk: None,
-            heap_regs: Vec::new(),
+            lease: RegSlabLease::unowned(),
         }
     }
 
     #[inline(always)]
-    fn new_inline_uninit(len: usize, frame_id: u32, mta: AbiOpaqueSpan) -> Self {
+    fn from_pinned_stack(ptr: *mut AbiValue, len: usize, mta: AbiOpaqueSpan) -> Self {
         Self {
             native: NativeFrame {
-                regs: AbiRegBuffer::EMPTY,
+                regs: AbiRegBuffer { ptr, len, cap: len },
+                ret: AbiValue::NULL,
+                has_ret: 0,
+                _pad: [0; 3],
+                frame_id: 0,
+                method_type_args: mta,
+            },
+            ref_writebacks: Vec::new(),
+            back_edge_count: 0,
+            osr_threshold: OSR_THRESHOLD_UNSET,
+            inherited_sp: 0,
+            lease: RegSlabLease::unowned(),
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn new_leased_fast(
+        slab_ptr: *mut AbiRegBuffer,
+        need: usize,
+        frame_id: u32,
+        mta: AbiOpaqueSpan,
+        slow: impl FnOnce() -> Option<RegSlabAccess>,
+    ) -> Self {
+        let (regs, lease) = unsafe { RegSlabLease::acquire_fast(slab_ptr, need, slow) };
+        Self {
+            native: NativeFrame {
+                regs,
                 ret: AbiValue::NULL,
                 has_ret: 0,
                 _pad: [0; 3],
@@ -115,110 +118,11 @@ impl InterpFrame {
             back_edge_count: 0,
             osr_threshold: OSR_THRESHOLD_UNSET,
             inherited_sp: 0,
-            inline_len: len,
-            inline_regs: [const { MaybeUninit::uninit() }; INLINE_REG_CAP],
-            slab_ptr: core::ptr::null_mut(),
-            slab_start: 0,
-            slab_thread: core::ptr::null(),
-            pop_chunk: None,
-            heap_regs: Vec::new(),
+            lease,
         }
     }
 
-    #[cold]
-    #[inline(never)]
-    fn drop_pushed_chunk_cold(&mut self) {
-        if let Some(pop_fn) = self.pop_chunk.take() {
-            unsafe { pop_fn(self.slab_thread) };
-        }
-    }
-
-    #[inline(always)]
-    fn init_slab_or_heap(&mut self, slab: Option<RegSlabAccess>, need: usize) {
-        if let Some(s) = slab {
-            let hdr = unsafe { &mut *s.slab_ptr };
-            let start = hdr.len;
-            let end = start.saturating_add(need);
-            if end <= hdr.cap && (!hdr.ptr.is_null() || need == 0) {
-                hdr.len = end;
-                let ptr = if need == 0 {
-                    core::ptr::null_mut()
-                } else {
-                    unsafe { hdr.ptr.add(start) }
-                };
-                self.native.regs = AbiRegBuffer {
-                    ptr,
-                    len: need,
-                    cap: need,
-                };
-                self.slab_ptr = s.slab_ptr;
-                self.slab_start = start;
-                self.slab_thread = s.thread;
-                return;
-            }
-            if self.init_slab_cold(s, need) {
-                return;
-            }
-        }
-        self.init_heap_fallback(need);
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn init_slab_cold(&mut self, s: RegSlabAccess, need: usize) -> bool {
-        let rc = unsafe { (s.push_chunk)(s.thread, need) };
-        if rc > 1 {
-            return false;
-        }
-        let hdr = unsafe { &mut *s.slab_ptr };
-        debug_assert!(hdr.cap >= need && !hdr.ptr.is_null());
-        hdr.len = need;
-        self.native.regs = AbiRegBuffer {
-            ptr: hdr.ptr,
-            len: need,
-            cap: need,
-        };
-        self.slab_ptr = s.slab_ptr;
-        self.slab_start = 0;
-        self.slab_thread = s.thread;
-        self.pop_chunk = if rc == 1 { Some(s.pop_chunk) } else { None };
-        true
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn init_heap_fallback(&mut self, need: usize) {
-        let mut regs = vec![AbiValue::NULL; need];
-        self.native.regs = AbiRegBuffer {
-            ptr: if need == 0 {
-                core::ptr::null_mut()
-            } else {
-                regs.as_mut_ptr()
-            },
-            len: regs.len(),
-            cap: regs.capacity(),
-        };
-        self.heap_regs = regs;
-    }
-
-    /// Pin `native.regs` to this frame's live register storage.
-    #[inline(always)]
-    pub(crate) fn sync_native_regs(&mut self) {
-        if self.uses_inline() {
-            self.native.regs = AbiRegBuffer {
-                ptr: self.inline_regs.as_mut_ptr().cast::<AbiValue>(),
-                len: self.inline_len,
-                cap: INLINE_REG_CAP,
-            };
-        } else if !self.heap_regs.is_empty() {
-            self.native.regs = AbiRegBuffer {
-                ptr: self.heap_regs.as_mut_ptr(),
-                len: self.heap_regs.len(),
-                cap: self.heap_regs.capacity(),
-            };
-        }
-    }
-
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn from_values(
         slab_fn: impl FnOnce() -> Option<RegSlabAccess>,
@@ -229,6 +133,7 @@ impl InterpFrame {
         Self::from_restored(slab_fn, args, max_reg, 0, mta)
     }
 
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn from_restored(
         slab_fn: impl FnOnce() -> Option<RegSlabAccess>,
@@ -237,37 +142,46 @@ impl InterpFrame {
         frame_id: u32,
         mta: AbiOpaqueSpan,
     ) -> Self {
-        let need = restored.len().max(max_reg as usize);
-        let is_inline = INLINE_REG_CAP > 0 && need <= INLINE_REG_CAP;
-        let mut frame = Self::new_inline_uninit(if is_inline { need } else { 0 }, frame_id, mta);
-        if !is_inline {
-            frame.init_slab_or_heap(slab_fn(), need);
+        unsafe {
+            Self::from_restored_fast(
+                core::ptr::null_mut(),
+                slab_fn,
+                restored,
+                max_reg,
+                frame_id,
+                mta,
+            )
         }
+    }
+
+    #[inline(always)]
+    pub(crate) unsafe fn from_restored_fast(
+        slab_ptr: *mut AbiRegBuffer,
+        slab_fn: impl FnOnce() -> Option<RegSlabAccess>,
+        restored: &[AbiValue],
+        max_reg: u32,
+        frame_id: u32,
+        mta: AbiOpaqueSpan,
+    ) -> Self {
+        let need = restored.len().max(max_reg as usize);
+        let frame = unsafe { Self::new_leased_fast(slab_ptr, need, frame_id, mta, slab_fn) };
         if need > 0 {
-            let dst = if is_inline {
-                frame.inline_regs.as_mut_ptr().cast::<AbiValue>()
-            } else {
-                frame.native.regs.ptr
-            };
+            let dst = frame.native.regs.ptr;
             unsafe {
                 if !restored.is_empty() {
                     core::ptr::copy_nonoverlapping(restored.as_ptr(), dst, restored.len());
                 }
-                if is_inline || frame.heap_regs.is_empty() {
-                    for i in restored.len()..need {
-                        dst.add(i).write(AbiValue::NULL);
-                    }
+                if !frame.lease.is_heap_backed() && restored.len() < need {
+                    fill_null_slots(dst.add(restored.len()), need - restored.len());
                 }
             }
-        }
-        if !is_inline {
-            frame.sync_native_regs();
         }
         frame
     }
 
     /// Construct the frame from caller registers and run `run`. Invalid register indices
     /// skip `run` and automatically unwind any leased slab slots via `Drop`.
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn with_regs<T>(
         slab_fn: impl FnOnce() -> Option<RegSlabAccess>,
@@ -283,10 +197,65 @@ impl InterpFrame {
         })
     }
 
+    #[inline(always)]
+    pub(crate) unsafe fn with_regs_fast<T>(
+        slab_ptr: *mut AbiRegBuffer,
+        slab_fn: impl FnOnce() -> Option<RegSlabAccess>,
+        receiver: Option<AbiValue>,
+        caller_regs: &[AbiValue],
+        indices: &[u32],
+        max_reg: u32,
+        mta: AbiOpaqueSpan,
+        run: impl FnOnce(&mut Self) -> T,
+    ) -> Result<T, String> {
+        unsafe {
+            Self::with_regs_checked_fast(
+                slab_ptr,
+                slab_fn,
+                receiver,
+                caller_regs,
+                indices,
+                max_reg,
+                mta,
+                |f, _| run(f),
+            )
+        }
+    }
+
     /// Like [`Self::with_regs`], and passes `has_ref_arg` (`true` iff any copied argument has
     /// `value_tag::REF`) so callers can skip scanning parameters for `ref`/`out` copy-in.
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn with_regs_checked<T>(
+        slab_fn: impl FnOnce() -> Option<RegSlabAccess>,
+        receiver: Option<AbiValue>,
+        caller_regs: &[AbiValue],
+        indices: &[u32],
+        max_reg: u32,
+        mta: AbiOpaqueSpan,
+        run: impl FnOnce(&mut Self, bool) -> T,
+    ) -> Result<T, String> {
+        unsafe {
+            Self::with_regs_checked_fast(
+                core::ptr::null_mut(),
+                slab_fn,
+                receiver,
+                caller_regs,
+                indices,
+                max_reg,
+                mta,
+                run,
+            )
+        }
+    }
+
+    /// Fast frame setup: small frames (`<= INLINE_INTERP_REG_CAP`) use a closure-pinned stack
+    /// buffer with zero `RegSlab` traffic and `alloca` `noalias`; wider frames lease from
+    /// `RegSlabLease::acquire_fast`.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    pub(crate) unsafe fn with_regs_checked_fast<T>(
+        slab_ptr: *mut AbiRegBuffer,
         slab_fn: impl FnOnce() -> Option<RegSlabAccess>,
         receiver: Option<AbiValue>,
         caller_regs: &[AbiValue],
@@ -298,78 +267,126 @@ impl InterpFrame {
         let offset = usize::from(receiver.is_some());
         let arg_count = indices.len() + offset;
         let need = arg_count.max(max_reg as usize);
-        let is_inline = INLINE_REG_CAP > 0 && need <= INLINE_REG_CAP;
-        let mut frame = Self::new_inline_uninit(0, 0, mta);
-        if !is_inline {
-            frame.init_slab_or_heap(slab_fn(), need);
-        }
-        let mut has_ref = false;
-        if need > 0 {
-            let dst = if is_inline {
-                frame.inline_regs.as_mut_ptr().cast::<AbiValue>()
-            } else {
-                frame.native.regs.ptr
-            };
-            if let Some(value) = receiver {
-                has_ref |= value.tag == z42_abi::types::value_tag::REF;
-                unsafe { dst.write(value) };
-            }
-            let clen = caller_regs.len();
-            match indices {
-                [] => {}
-                &[i0] if (i0 as usize) < clen => {
-                    let v0 = unsafe { *caller_regs.get_unchecked(i0 as usize) };
-                    has_ref |= v0.tag == z42_abi::types::value_tag::REF;
-                    unsafe { dst.add(offset).write(v0) };
+        if INLINE_INTERP_REG_CAP > 0 && need <= INLINE_INTERP_REG_CAP {
+            let mut stack_regs =
+                [const { core::mem::MaybeUninit::<AbiValue>::uninit() }; INLINE_INTERP_REG_CAP];
+            let dst = stack_regs.as_mut_ptr().cast::<AbiValue>();
+            let mut has_ref = false;
+            if need > 0 {
+                if let Some(value) = receiver {
+                    has_ref |= value.tag == z42_abi::types::value_tag::REF;
+                    unsafe { dst.write(value) };
                 }
-                &[i0, i1] if (i0 as usize) < clen && (i1 as usize) < clen => {
-                    let v0 = unsafe { *caller_regs.get_unchecked(i0 as usize) };
-                    let v1 = unsafe { *caller_regs.get_unchecked(i1 as usize) };
-                    has_ref |= (v0.tag == z42_abi::types::value_tag::REF)
-                        | (v1.tag == z42_abi::types::value_tag::REF);
-                    unsafe {
-                        dst.add(offset).write(v0);
-                        dst.add(offset + 1).write(v1);
+                let clen = caller_regs.len();
+                match indices {
+                    [] => {}
+                    &[i0] if (i0 as usize) < clen => {
+                        let v0 = unsafe { *caller_regs.get_unchecked(i0 as usize) };
+                        has_ref |= v0.tag == z42_abi::types::value_tag::REF;
+                        unsafe { dst.add(offset).write(v0) };
+                    }
+                    &[i0, i1] if (i0 as usize) < clen && (i1 as usize) < clen => {
+                        let v0 = unsafe { *caller_regs.get_unchecked(i0 as usize) };
+                        let v1 = unsafe { *caller_regs.get_unchecked(i1 as usize) };
+                        has_ref |= (v0.tag == z42_abi::types::value_tag::REF)
+                            | (v1.tag == z42_abi::types::value_tag::REF);
+                        unsafe {
+                            dst.add(offset).write(v0);
+                            dst.add(offset + 1).write(v1);
+                        }
+                    }
+                    &[i0, i1, i2]
+                        if (i0 as usize) < clen
+                            && (i1 as usize) < clen
+                            && (i2 as usize) < clen =>
+                    {
+                        let v0 = unsafe { *caller_regs.get_unchecked(i0 as usize) };
+                        let v1 = unsafe { *caller_regs.get_unchecked(i1 as usize) };
+                        let v2 = unsafe { *caller_regs.get_unchecked(i2 as usize) };
+                        has_ref |= (v0.tag == z42_abi::types::value_tag::REF)
+                            | (v1.tag == z42_abi::types::value_tag::REF)
+                            | (v2.tag == z42_abi::types::value_tag::REF);
+                        unsafe {
+                            dst.add(offset).write(v0);
+                            dst.add(offset + 1).write(v1);
+                            dst.add(offset + 2).write(v2);
+                        }
+                    }
+                    _ => {
+                        for (i, &idx) in indices.iter().enumerate() {
+                            let Some(&val) = caller_regs.get(idx as usize) else {
+                                return Err(undefined_reg(idx));
+                            };
+                            has_ref |= val.tag == z42_abi::types::value_tag::REF;
+                            unsafe { dst.add(i + offset).write(val) };
+                        }
                     }
                 }
-                &[i0, i1, i2]
-                    if (i0 as usize) < clen && (i1 as usize) < clen && (i2 as usize) < clen =>
-                {
-                    let v0 = unsafe { *caller_regs.get_unchecked(i0 as usize) };
-                    let v1 = unsafe { *caller_regs.get_unchecked(i1 as usize) };
-                    let v2 = unsafe { *caller_regs.get_unchecked(i2 as usize) };
-                    has_ref |= (v0.tag == z42_abi::types::value_tag::REF)
-                        | (v1.tag == z42_abi::types::value_tag::REF)
-                        | (v2.tag == z42_abi::types::value_tag::REF);
-                    unsafe {
-                        dst.add(offset).write(v0);
-                        dst.add(offset + 1).write(v1);
-                        dst.add(offset + 2).write(v2);
-                    }
-                }
-                _ => {
-                    for (i, &idx) in indices.iter().enumerate() {
-                        let Some(&val) = caller_regs.get(idx as usize) else {
-                            return Err(undefined_reg(idx));
-                        };
-                        has_ref |= val.tag == z42_abi::types::value_tag::REF;
-                        unsafe { dst.add(i + offset).write(val) };
-                    }
-                }
-            }
-            if is_inline || frame.heap_regs.is_empty() {
                 for i in arg_count..need {
                     unsafe { dst.add(i).write(AbiValue::NULL) };
                 }
             }
+            let ptr = if need == 0 { core::ptr::null_mut() } else { dst };
+            let mut frame = Self::from_pinned_stack(ptr, need, mta);
+            return Ok(run(&mut frame, has_ref));
         }
-        if is_inline {
-            frame.inline_len = need;
+        unsafe {
+            Self::with_regs_checked_slab(
+                slab_ptr,
+                slab_fn,
+                receiver,
+                caller_regs,
+                indices,
+                need,
+                offset,
+                arg_count,
+                mta,
+                run,
+            )
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    unsafe fn with_regs_checked_slab<T>(
+        slab_ptr: *mut AbiRegBuffer,
+        slab_fn: impl FnOnce() -> Option<RegSlabAccess>,
+        receiver: Option<AbiValue>,
+        caller_regs: &[AbiValue],
+        indices: &[u32],
+        need: usize,
+        offset: usize,
+        arg_count: usize,
+        mta: AbiOpaqueSpan,
+        run: impl FnOnce(&mut Self, bool) -> T,
+    ) -> Result<T, String> {
+        let mut has_ref = receiver.is_some_and(|v| v.tag == z42_abi::types::value_tag::REF);
+        let clen = caller_regs.len();
+        for &idx in indices {
+            if (idx as usize) >= clen {
+                return Err(undefined_reg(idx));
+            }
+        }
+        let mut frame = unsafe { Self::new_leased_fast(slab_ptr, need, 0, mta, slab_fn) };
+        if need > 0 {
+            let dst = frame.native.regs.ptr;
+            if let Some(value) = receiver {
+                unsafe { dst.write(value) };
+            }
+            for (i, &idx) in indices.iter().enumerate() {
+                let val = unsafe { *caller_regs.get_unchecked(idx as usize) };
+                has_ref |= val.tag == z42_abi::types::value_tag::REF;
+                unsafe { dst.add(i + offset).write(val) };
+            }
+            if !frame.lease.is_heap_backed() && arg_count < need {
+                unsafe { fill_null_slots(dst.add(arg_count), need - arg_count) };
+            }
         }
         Ok(run(&mut frame, has_ref))
     }
 
     pub(crate) unsafe fn with_call_args<T>(
+        slab_ptr: *mut AbiRegBuffer,
         slab_fn: impl FnOnce() -> Option<RegSlabAccess>,
         args: *const AbiCallArgs,
         max_reg: u32,
@@ -377,7 +394,9 @@ impl InterpFrame {
         run: impl FnOnce(&mut Self) -> T,
     ) -> Result<T, String> {
         if args.is_null() {
-            return Ok(run(&mut Self::from_values(slab_fn, &[], max_reg, mta)));
+            return unsafe {
+                Self::with_values_fast(slab_ptr, slab_fn, &[], max_reg, mta, run)
+            };
         }
         let a = unsafe { &*args };
         let values = if a.values_ptr.is_null() || a.values_len == 0 {
@@ -391,12 +410,56 @@ impl InterpFrame {
             unsafe { core::slice::from_raw_parts(a.indices_ptr, a.indices_len) }
         };
         match a.kind {
-            AbiCallArgsKind::Values => Ok(run(&mut Self::from_values(slab_fn, values, max_reg, mta))),
-            AbiCallArgsKind::Registers => Self::with_regs(slab_fn, None, values, indices, max_reg, mta, run),
-            AbiCallArgsKind::Receiver => {
-                Self::with_regs(slab_fn, Some(a.receiver), values, indices, max_reg, mta, run)
-            }
+            AbiCallArgsKind::Values => unsafe {
+                Self::with_values_fast(slab_ptr, slab_fn, values, max_reg, mta, run)
+            },
+            AbiCallArgsKind::Registers => unsafe {
+                Self::with_regs_fast(slab_ptr, slab_fn, None, values, indices, max_reg, mta, run)
+            },
+            AbiCallArgsKind::Receiver => unsafe {
+                Self::with_regs_fast(
+                    slab_ptr,
+                    slab_fn,
+                    Some(a.receiver),
+                    values,
+                    indices,
+                    max_reg,
+                    mta,
+                    run,
+                )
+            },
         }
+    }
+
+    #[inline(always)]
+    unsafe fn with_values_fast<T>(
+        slab_ptr: *mut AbiRegBuffer,
+        slab_fn: impl FnOnce() -> Option<RegSlabAccess>,
+        values: &[AbiValue],
+        max_reg: u32,
+        mta: AbiOpaqueSpan,
+        run: impl FnOnce(&mut Self) -> T,
+    ) -> Result<T, String> {
+        let need = values.len().max(max_reg as usize);
+        if INLINE_INTERP_REG_CAP > 0 && need <= INLINE_INTERP_REG_CAP {
+            let mut stack_regs =
+                [const { core::mem::MaybeUninit::<AbiValue>::uninit() }; INLINE_INTERP_REG_CAP];
+            let dst = stack_regs.as_mut_ptr().cast::<AbiValue>();
+            if need > 0 {
+                if !values.is_empty() {
+                    unsafe { core::ptr::copy_nonoverlapping(values.as_ptr(), dst, values.len()) };
+                }
+                for i in values.len()..need {
+                    unsafe { dst.add(i).write(AbiValue::NULL) };
+                }
+            }
+            let ptr = if need == 0 { core::ptr::null_mut() } else { dst };
+            let mut frame = Self::from_pinned_stack(ptr, need, mta);
+            return Ok(run(&mut frame));
+        }
+        let mut frame =
+            unsafe { Self::from_restored_fast(slab_ptr, slab_fn, values, max_reg, 0, mta) };
+        Ok(run(&mut frame))
     }
 
     #[inline(always)]
@@ -459,65 +522,32 @@ impl InterpFrame {
     #[cold]
     #[inline(never)]
     fn grow_to(&mut self, new_len: usize) {
-        if self.uses_inline() {
-            if new_len <= INLINE_REG_CAP {
-                for slot in &mut self.inline_regs[self.inline_len..new_len] {
-                    slot.write(AbiValue::NULL);
-                }
-                self.inline_len = new_len;
-                self.native.regs = AbiRegBuffer {
-                    ptr: self.inline_regs.as_mut_ptr().cast::<AbiValue>(),
-                    len: new_len,
-                    cap: INLINE_REG_CAP,
-                };
-                return;
-            }
-            let mut v = Vec::with_capacity(new_len);
-            if self.inline_len > 0 {
-                let live = unsafe {
-                    core::slice::from_raw_parts(
-                        self.inline_regs.as_ptr().cast::<AbiValue>(),
-                        self.inline_len,
-                    )
-                };
-                v.extend_from_slice(live);
-            }
-            v.resize(new_len, AbiValue::NULL);
-            self.inline_len = 0;
-            self.heap_regs = v;
-        } else if !self.slab_ptr.is_null() && self.heap_regs.is_empty() {
-            let old_len = self.native.regs.len;
-            let hdr = unsafe { &mut *self.slab_ptr };
-            let old_end = self.slab_start + old_len;
-            let new_end = self.slab_start + new_len;
-            if hdr.len == old_end && new_end <= hdr.cap && !hdr.ptr.is_null() {
-                hdr.len = new_end;
-                let base = unsafe { hdr.ptr.add(self.slab_start) };
-                for i in old_len..new_len {
-                    unsafe { base.add(i).write(AbiValue::NULL) };
-                }
-                self.native.regs = AbiRegBuffer {
-                    ptr: base,
-                    len: new_len,
-                    cap: new_len,
-                };
-                return;
-            }
-            let mut v = Vec::with_capacity(new_len);
-            if old_len > 0 {
-                let live = unsafe { core::slice::from_raw_parts(self.native.regs.ptr, old_len) };
-                v.extend_from_slice(live);
-            }
-            v.resize(new_len, AbiValue::NULL);
-            self.heap_regs = v;
-        } else {
-            self.heap_regs.resize(new_len, AbiValue::NULL);
+        self.lease.grow_to(&mut self.native.regs, new_len);
+    }
+}
+
+#[inline(always)]
+unsafe fn fill_null_slots(mut ptr: *mut AbiValue, mut count: usize) {
+    while count >= 4 {
+        unsafe {
+            ptr.write(AbiValue::NULL);
+            ptr.add(1).write(AbiValue::NULL);
+            ptr.add(2).write(AbiValue::NULL);
+            ptr.add(3).write(AbiValue::NULL);
+            ptr = ptr.add(4);
         }
-        self.native.regs = AbiRegBuffer {
-            ptr: self.heap_regs.as_mut_ptr(),
-            len: self.heap_regs.len(),
-            cap: self.heap_regs.capacity(),
-        };
+        count -= 4;
+    }
+    if count >= 2 {
+        unsafe {
+            ptr.write(AbiValue::NULL);
+            ptr.add(1).write(AbiValue::NULL);
+            ptr = ptr.add(2);
+        }
+        count -= 2;
+    }
+    if count == 1 {
+        unsafe { ptr.write(AbiValue::NULL) };
     }
 }
 
@@ -527,9 +557,6 @@ fn undefined_reg(reg: u32) -> String {
     format!("undefined register %{reg}")
 }
 
-/// RAII guard enrolling `frame.native.regs` as a Core GC root + stack-trace row
-/// and popping it before `frame` drops and recycles its register buffer.
-/// Also carries optional debugger activation state returned by `enter_interp_frame`.
 /// Sentinel matching Core's `frames::PC_UNSET`: top frame has no active call site PC.
 pub(crate) const PC_UNSET: u32 = u32::MAX;
 
@@ -603,7 +630,6 @@ impl FrameGuard {
         frame: &mut InterpFrame,
         caller_pc: u32,
     ) -> Result<Self, ()> {
-        frame.sync_native_regs();
         let regs_buf_ptr = (&frame.native.regs) as *const AbiRegBuffer;
         let mut dbg_depth: usize = 0;
         let rc = unsafe {
@@ -683,7 +709,6 @@ impl FrameGuard {
             let h = unsafe { &mut *frame_stack };
             let len = h.len;
             if sp >= limit && len > 0 && len < h.cap {
-                frame.sync_native_regs();
                 let regs_buf_ptr = (&frame.native.regs) as *const AbiRegBuffer;
                 let stamped = caller_pc != PC_UNSET;
                 if stamped {
@@ -752,7 +777,6 @@ impl FrameGuard {
         frame: &mut InterpFrame,
         caller_pc: u32,
     ) -> Result<Self, ()> {
-        frame.sync_native_regs();
         let regs_buf_ptr = (&frame.native.regs) as *const AbiRegBuffer;
         let mut dbg_depth: usize = 0;
         let rc = unsafe { enter_interp_frame(thread, func, regs_buf_ptr, caller_pc, &mut dbg_depth) };

@@ -133,24 +133,31 @@ unsafe extern "C" fn static_set(
 unsafe extern "C" fn type_op(
     thread: ThreadHandle,
     module: ModuleHandle,
-    op: TypeOpKind,
-    site_ptr: *const c_void,
-    val: AbiValue,
-    aux_val: AbiValue,
-    target_name: AbiStr,
-    type_args: AbiOpaqueSpan,
-    mta: AbiOpaqueSpan,
-    recv0: *const AbiValue,
-    frame_id_ptr: *mut u32,
-    arg_u32: u32,
+    req: *const z42_rs::engine::services::AbiTypeOpReq,
     out_val: *mut AbiValue,
 ) -> ComponentStatus {
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
+    let Some(req) = (unsafe { req.as_ref() }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
     let Some(out_val) = (unsafe { out_val.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
+    let z42_rs::engine::services::AbiTypeOpReq {
+        op,
+        _pad: _,
+        arg_u32,
+        site_ptr,
+        val,
+        aux_val,
+        target_name,
+        type_args,
+        mta,
+        recv0,
+        frame_id_ptr,
+    } = *req;
     let mta_slice = unsafe { opaque_mta(mta) };
     let recv_ref = unsafe { recv0.cast::<Value>().as_ref() };
     let module_opt = unsafe { module_ref(module) }.or_else(|| ctx.module().map(|m| &**m));

@@ -69,43 +69,20 @@ impl MockSlab {
 }
 
 #[test]
-fn inline_and_slab_frames_grow_and_spill_seamlessly() {
+fn slab_frames_grow_in_place_and_spill_past_chunk_cap_seamlessly() {
     let mut slab = MockSlab::new(36);
     let access = slab.access();
-    // Inline frame (<= INLINE_REG_CAP) stays inline and spills past INLINE_REG_CAP.
-    {
+    // Small frame (4 regs) and medium frame (26 regs) both lease from RegSlab, grow in-place,
+    // and spill to heap cleanly past chunk capacity while rewinding the slab cursor on drop.
+    for (init_len, grow_idx, overflow_idx) in [(4u32, 14u32, 40u32), (26u32, 28u32, 40u32)] {
         let mut frame = InterpFrame::from_values(
             || Some(access),
             &[AbiValue::from_i64(11), AbiValue::from_i64(22)],
-            4,
+            init_len,
             AbiOpaqueSpan::EMPTY,
         );
-        frame.sync_native_regs();
-        assert!(frame.uses_inline());
-        assert_eq!(slab.hdr.len, 0, "inline frame does not touch slab cursor");
-        frame.set(14, AbiValue::from_i64(66));
-        assert!(frame.uses_inline());
-        assert_eq!(frame.get(14).ok().map(|v| v.payload), Some(66));
-        let spill_idx = (INLINE_REG_CAP + 4) as u32;
-        frame.set(spill_idx, AbiValue::from_i64(122));
-        assert!(!frame.uses_inline());
-        assert_eq!(frame.get(0).ok().map(|v| v.payload), Some(11));
-        assert_eq!(frame.get(spill_idx).ok().map(|v| v.payload), Some(122));
-    }
-    // Larger frame (> INLINE_REG_CAP) uses RegSlab, grows in-place, then spills past chunk cap.
-    {
-        let wide_len = (INLINE_REG_CAP + 2) as u32;
-        let grow_idx = wide_len + 2;
-        let overflow_idx = 40u32;
-        let mut frame = InterpFrame::from_values(
-            || Some(access),
-            &[AbiValue::from_i64(11), AbiValue::from_i64(22)],
-            wide_len,
-            AbiOpaqueSpan::EMPTY,
-        );
-        frame.sync_native_regs();
         assert!(frame.uses_slab());
-        assert_eq!(slab.hdr.len, wide_len as usize);
+        assert_eq!(slab.hdr.len, init_len as usize);
         frame.set(grow_idx, AbiValue::from_i64(99));
         assert!(frame.uses_slab());
         assert_eq!(frame.regs().len(), grow_idx as usize + 1);
@@ -117,12 +94,13 @@ fn inline_and_slab_frames_grow_and_spill_seamlessly() {
         assert_eq!(frame.get(0).ok().map(|v| v.payload), Some(11));
         assert_eq!(frame.get(grow_idx).ok().map(|v| v.payload), Some(99));
         assert_eq!(frame.get(overflow_idx).ok().map(|v| v.payload), Some(777));
+        drop(frame);
+        assert_eq!(slab.hdr.len, 0, "dropping frame rewinds slab cursor");
     }
-    assert_eq!(slab.hdr.len, 0, "dropping frame rewinds slab cursor");
 }
 
 #[test]
-fn inline_and_slab_frames_from_receiver_regs_expose_ref_arg() {
+fn slab_frames_from_receiver_regs_expose_ref_arg() {
     let mut slab = MockSlab::new(40);
     let access = slab.access();
     let caller_regs = [
@@ -141,19 +119,28 @@ fn inline_and_slab_frames_from_receiver_regs_expose_ref_arg() {
         indices.as_ptr(),
         indices.len(),
     );
-    for (max_reg, expect_slab) in [(4u32, false), ((INLINE_REG_CAP + 4) as u32, true)] {
+    for max_reg in [4u32, 28u32] {
         unsafe {
-            InterpFrame::with_call_args(|| Some(access), &args, max_reg, AbiOpaqueSpan::EMPTY, |frame| {
-                frame.sync_native_regs();
-                assert_eq!(frame.uses_slab(), expect_slab);
-                assert_eq!(frame.uses_inline(), !expect_slab);
-                assert_eq!(frame.regs().len(), max_reg as usize);
-                assert_eq!(frame.regs()[0].payload, 99);
-                assert_eq!(frame.regs()[1].payload, 7);
-                assert_eq!(frame.regs()[2].tag, z42_abi::types::value_tag::REF);
-                assert_eq!(frame.regs()[2].payload, 0x1234);
-                assert_eq!(frame.regs()[3].tag, AbiValue::NULL.tag);
-            })
+            InterpFrame::with_call_args(
+                access.slab_ptr,
+                || Some(access),
+                &args,
+                max_reg,
+                AbiOpaqueSpan::EMPTY,
+                |frame| {
+                    if (max_reg as usize) <= INLINE_INTERP_REG_CAP {
+                        assert!(frame.uses_inline());
+                    } else {
+                        assert!(frame.uses_slab());
+                    }
+                    assert_eq!(frame.regs().len(), max_reg as usize);
+                    assert_eq!(frame.regs()[0].payload, 99);
+                    assert_eq!(frame.regs()[1].payload, 7);
+                    assert_eq!(frame.regs()[2].tag, z42_abi::types::value_tag::REF);
+                    assert_eq!(frame.regs()[2].payload, 0x1234);
+                    assert_eq!(frame.regs()[3].tag, AbiValue::NULL.tag);
+                },
+            )
         }
         .expect("frame");
         assert_eq!(slab.hdr.len, 0);
@@ -165,9 +152,10 @@ fn register_calls_preserve_order_and_stack_overflow_chunks_cleanly() {
     let mut slab = MockSlab::new(0);
     let access = slab.access();
     let caller = [AbiValue::from_i64(7), AbiValue::from_i64(9)];
-    for size in [0usize, INLINE_REG_CAP, INLINE_REG_CAP + 4, 32] {
+    for size in [0usize, 8, 28, 32] {
         for receiver in [None, Some(AbiValue::from_i64(42))] {
             let first = usize::from(receiver.is_some());
+            let need = size.max(first + 3);
             let result = InterpFrame::with_regs(
                 || Some(access),
                 receiver,
@@ -176,12 +164,13 @@ fn register_calls_preserve_order_and_stack_overflow_chunks_cleanly() {
                 size as u32,
                 AbiOpaqueSpan::EMPTY,
                 |frame| {
-                    frame.sync_native_regs();
-                    let expect_inline = size.max(first + 3) <= INLINE_REG_CAP;
-                    assert_eq!(frame.uses_inline(), expect_inline);
-                    assert_eq!(frame.uses_slab(), !expect_inline);
+                    if need <= INLINE_INTERP_REG_CAP {
+                        assert!(frame.uses_inline());
+                    } else {
+                        assert!(frame.uses_slab());
+                    }
                     let regs = frame.regs();
-                    assert_eq!(regs.len(), size.max(first + 3));
+                    assert_eq!(regs.len(), need);
                     if first != 0 {
                         assert_eq!(regs[0].payload, 42);
                     }
@@ -367,7 +356,7 @@ fn forwarded_prefix_and_heap_fallback_leave_a_null_tail() {
         AbiValue::from_i64(2),
         AbiValue::from_i64(3),
     ];
-    for need in [5, INLINE_REG_CAP + 1] {
+    for need in [5, 25] {
         for count in [2, 3] {
             InterpFrame::with_regs(
                 || None,
@@ -377,7 +366,6 @@ fn forwarded_prefix_and_heap_fallback_leave_a_null_tail() {
                 need as u32,
                 AbiOpaqueSpan::EMPTY,
                 |frame| {
-                    frame.sync_native_regs();
                     let regs = frame.regs();
                     assert_eq!(regs[0].payload, 9);
                     for i in 0..count {
@@ -409,7 +397,7 @@ fn with_regs_checked_tracks_ref_tag_and_arbitrary_arg_indices() {
         AbiValue::from_i64(50),
     ];
 
-    for need in [6u32, (INLINE_REG_CAP + 2) as u32] {
+    for need in [6u32, 26u32] {
         // 0..=4 non-prefix scalar args -> has_ref == false
         for idxs in [&[][..], &[3], &[4, 1], &[3, 0, 4], &[4, 3, 1, 0]] {
             InterpFrame::with_regs_checked(
@@ -421,7 +409,6 @@ fn with_regs_checked_tracks_ref_tag_and_arbitrary_arg_indices() {
                 AbiOpaqueSpan::EMPTY,
                 |frame, has_ref| {
                     assert!(!has_ref, "expected no REF for {idxs:?} (need={need})");
-                    frame.sync_native_regs();
                     let regs = frame.regs();
                     for (slot, &ci) in idxs.iter().enumerate() {
                         assert_eq!(regs[slot].payload, caller[ci as usize].payload);
@@ -472,9 +459,9 @@ fn with_regs_checked_tracks_ref_tag_and_arbitrary_arg_indices() {
 #[test]
 fn with_regs_checked_slab_in_place_and_error_unwind() {
     use z42_abi::types::value_tag;
-    let mut slab = MockSlab::new(INLINE_REG_CAP + 16);
+    let mut slab = MockSlab::new(40);
     let access = slab.access();
-    let wide = (INLINE_REG_CAP + 3) as u32;
+    let wide = 27u32;
     let caller = [
         AbiValue::from_i64(11),
         AbiValue::from_i64(22),

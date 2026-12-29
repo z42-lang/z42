@@ -239,18 +239,22 @@ pub(in crate::exec) unsafe fn exec_vcall_site(
                                         )
                                     }
                                 } else {
+                                    let req = z42_rs::engine::services::AbiCallForwardReq {
+                                        wrapper_func: target_plan.func,
+                                        forward_token: target_plan.forward_token,
+                                        has_this: 1,
+                                        _pad: [0; 3],
+                                        this_val: ov,
+                                        regs_ptr: frame.regs().as_ptr(),
+                                        regs_len: frame.regs().len(),
+                                        arg_indices_ptr: vs.args.ptr,
+                                        arg_indices_len: vs.args.len,
+                                    };
                                     unsafe {
                                         (engine.services.dispatch.call_forward)(
                                             thread,
                                             module,
-                                            target_plan.func,
-                                            target_plan.forward_token,
-                                            1,
-                                            ov,
-                                            frame.regs().as_ptr(),
-                                            frame.regs().len(),
-                                            vs.args.ptr,
-                                            vs.args.len,
+                                            &req,
                                             &mut out,
                                         )
                                     }

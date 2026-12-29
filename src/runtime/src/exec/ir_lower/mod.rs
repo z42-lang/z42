@@ -295,7 +295,11 @@ pub(crate) fn lower_function_for_interp(
         false,
     )
     .unwrap_or_else(|_| unreachable!("interp IR lowering is infallible"));
-    CachedIrFunction::new(ctx.core().id(), lowered)
+    CachedIrFunction::new(
+        ctx.core().id(),
+        ctx.core().runtime().alloc_ir_id(),
+        lowered,
+    )
 }
 
 fn lower_function_inner(

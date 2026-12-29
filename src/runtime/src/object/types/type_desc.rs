@@ -172,6 +172,9 @@ pub struct TypeDescCold {
     /// hand it to every blob it allocates without recomputing. `None` for
     /// non-struct types and structs whose module predates the block.
     pub struct_layout: Option<std::sync::Arc<StructTypeLayout>>,
+    /// Context-free top-level float byte ranges for `Value::BoxedStruct` equality when
+    /// `StructTypeLayout::float_field_ranges` (recursive, loader-populated) is still cold.
+    pub top_float_field_ranges: std::sync::OnceLock<Box<[std::ops::Range<usize>]>>,
     /// add-struct-heap-inline (P3b, D1-a): the **composed** inline-struct layout of
     /// this class's instances — `size` = total `ScriptObject::struct_bytes` length,
     /// `ref_offsets`/`ref_kinds` = the object-relative reference bitmap of all inline

@@ -173,3 +173,35 @@ fn sparse_table_drops_installed_entries() {
     }
     assert_eq!(drops.load(Ordering::Relaxed), 2);
 }
+
+#[test]
+fn sparse_table_high_id_allocates_fixed_leaf_page() {
+    static CREATED: AtomicUsize = AtomicUsize::new(0);
+    static DROPPED: AtomicUsize = AtomicUsize::new(0);
+
+    struct TrackedSlot(AtomicU64);
+    impl Default for TrackedSlot {
+        fn default() -> Self {
+            CREATED.fetch_add(1, Ordering::Relaxed);
+            Self(AtomicU64::new(0))
+        }
+    }
+    impl Drop for TrackedSlot {
+        fn drop(&mut self) {
+            DROPPED.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    CREATED.store(0, Ordering::Relaxed);
+    DROPPED.store(0, Ordering::Relaxed);
+    {
+        let t: SparseSegTable<TrackedSlot> = SparseSegTable::new();
+        assert_eq!(CREATED.load(Ordering::Relaxed), 0);
+        let high = SEG_CAPACITY - 1;
+        t.get_or_init(high).unwrap().0.store(99, Ordering::Relaxed);
+        assert_eq!(t.get(high).unwrap().0.load(Ordering::Relaxed), 99);
+        // Touching the highest valid global TypeId (~2.14B) must allocate only one 512-entry leaf.
+        assert_eq!(CREATED.load(Ordering::Relaxed), SPARSE_LEAF_LEN);
+    }
+    assert_eq!(DROPPED.load(Ordering::Relaxed), SPARSE_LEAF_LEN);
+}

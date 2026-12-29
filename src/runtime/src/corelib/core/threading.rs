@@ -127,7 +127,7 @@ pub(crate) fn thread_spawn_with_name(
     // runtime-audit P0-4: z42 calls recurse on the native stack and running out
     // is fatal, so worker threads get the configured size, not std's 2 MiB.
     // Captured at this VM's construction — a spawn never re-reads process config.
-    let stack = ctx.core().vm_thread_stack_size;
+    let stack = ctx.core().vm_thread_stack_size();
     let done = Arc::new((parking_lot::Mutex::new(false), parking_lot::Condvar::new()));
     let done_worker = Arc::clone(&done);
     let mut builder = std::thread::Builder::new().stack_size(stack);

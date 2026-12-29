@@ -23,3 +23,49 @@ fn vm_layout_and_helper_symbol_invariants() {
     assert_eq!(NATIVE_FRAME_RET_OFFSET % 8, 0);
     assert!(NATIVE_FRAME_HAS_RET_OFFSET >= NATIVE_FRAME_RET_OFFSET + 16);
 }
+
+#[test]
+fn object_type_id_filters_unresolved_token_and_empty_vcall_ic() {
+    use core::sync::atomic::AtomicU64;
+    use z42_abi::types::{value_tag, AbiValue};
+
+    #[repr(C)]
+    struct MockTd {
+        id: u32,
+    }
+    #[repr(C)]
+    struct MockObj {
+        td: *const MockTd,
+    }
+
+    let mut layout: VmLayout = unsafe { core::mem::zeroed() };
+    layout.obj_handle_addr_mask = !0u64;
+    layout.obj_type_desc_offset = 0;
+    layout.obj_type_id_offset = 0;
+    layout.unresolved_token = u32::MAX;
+    layout.vcall_ic_slots = 4;
+
+    let unresolved_td = MockTd { id: u32::MAX };
+    let unresolved_obj = MockObj { td: &unresolved_td };
+    let val_unresolved = AbiValue {
+        tag: value_tag::OBJECT,
+        _pad: [0; 7],
+        payload: (&unresolved_obj as *const MockObj) as usize as u64,
+    };
+    assert_eq!(unsafe { object_type_id(&layout, val_unresolved) }, None);
+
+    let empty_ic = [const { AtomicU64::new(u64::MAX) }; 4];
+    assert_eq!(
+        unsafe { try_inline_vcall_ic(&layout, val_unresolved, empty_ic.as_ptr().cast()) },
+        None
+    );
+
+    let resolved_td = MockTd { id: 42 };
+    let resolved_obj = MockObj { td: &resolved_td };
+    let val_resolved = AbiValue {
+        tag: value_tag::OBJECT,
+        _pad: [0; 7],
+        payload: (&resolved_obj as *const MockObj) as usize as u64,
+    };
+    assert_eq!(unsafe { object_type_id(&layout, val_resolved) }, Some(42));
+}

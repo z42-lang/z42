@@ -5,9 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use z42_abi::component::ComponentStatus;
 use z42_rs::engine::ir::{IrAuxSite, IrFunction, IrInsn, IrType};
 use z42_rs::engine::services::{PinOpKind, RefOpKind, TypeOpKind};
-use z42_abi::types::{
-    value_tag, AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ModuleHandle, ThreadHandle,
-};
+use z42_abi::types::{value_tag, AbiStr, AbiValue, FuncHandle, ModuleHandle, ThreadHandle};
 
 use crate::exec::{fast_mem, frame_call_failed, locate_error, take_exception_or_fatal};
 use crate::runtime::frame::InterpFrame;
@@ -236,24 +234,14 @@ pub(super) unsafe fn exec_leaf_memory(
             else {
                 return StepResult::InternalError;
             };
+            let mut req = z42_rs::engine::services::AbiTypeOpReq::new(TypeOpKind::Typeof);
+            req.target_name = type_name;
+            req.type_args = type_args;
+            req.mta = frame.native.method_type_args;
+            req.recv0 = frame.recv0_ptr();
+            req.frame_id_ptr = &mut frame.native.frame_id;
             let mut out = AbiValue::NULL;
-            let st = unsafe {
-                (engine.services.object.type_op)(
-                    thread,
-                    module,
-                    TypeOpKind::Typeof,
-                    core::ptr::null(),
-                    AbiValue::NULL,
-                    AbiValue::NULL,
-                    type_name,
-                    type_args,
-                    frame.native.method_type_args,
-                    frame.recv0_ptr(),
-                    &mut frame.native.frame_id,
-                    0,
-                    &mut out,
-                )
-            };
+            let st = unsafe { (engine.services.object.type_op)(thread, module, &req, &mut out) };
             if st == ComponentStatus::OK {
                 frame.set(dst, out);
                 StepResult::Continue
@@ -328,24 +316,15 @@ pub(super) unsafe fn exec_leaf_memory(
                 return StepResult::InternalError;
             };
             let ov = get_reg!(engine, thread, func, block_idx, instr_idx, frame, obj);
+            let mut req = z42_rs::engine::services::AbiTypeOpReq::new(TypeOpKind::IsInstance);
+            req.site_ptr = type_key_ptr;
+            req.val = ov;
+            req.target_name = class_name;
+            req.mta = frame.native.method_type_args;
+            req.recv0 = frame.recv0_ptr();
+            req.frame_id_ptr = &mut frame.native.frame_id;
             let mut out = AbiValue::NULL;
-            let st = unsafe {
-                (engine.services.object.type_op)(
-                    thread,
-                    module,
-                    TypeOpKind::IsInstance,
-                    type_key_ptr,
-                    ov,
-                    AbiValue::NULL,
-                    class_name,
-                    AbiOpaqueSpan::EMPTY,
-                    frame.native.method_type_args,
-                    frame.recv0_ptr(),
-                    &mut frame.native.frame_id,
-                    0,
-                    &mut out,
-                )
-            };
+            let st = unsafe { (engine.services.object.type_op)(thread, module, &req, &mut out) };
             if st == ComponentStatus::OK {
                 frame.set(dst, out);
                 StepResult::Continue
@@ -362,24 +341,15 @@ pub(super) unsafe fn exec_leaf_memory(
                 return StepResult::InternalError;
             };
             let ov = get_reg!(engine, thread, func, block_idx, instr_idx, frame, obj);
+            let mut req = z42_rs::engine::services::AbiTypeOpReq::new(TypeOpKind::AsCast);
+            req.site_ptr = type_key_ptr;
+            req.val = ov;
+            req.target_name = class_name;
+            req.mta = frame.native.method_type_args;
+            req.recv0 = frame.recv0_ptr();
+            req.frame_id_ptr = &mut frame.native.frame_id;
             let mut out = AbiValue::NULL;
-            let st = unsafe {
-                (engine.services.object.type_op)(
-                    thread,
-                    module,
-                    TypeOpKind::AsCast,
-                    type_key_ptr,
-                    ov,
-                    AbiValue::NULL,
-                    class_name,
-                    AbiOpaqueSpan::EMPTY,
-                    frame.native.method_type_args,
-                    frame.recv0_ptr(),
-                    &mut frame.native.frame_id,
-                    0,
-                    &mut out,
-                )
-            };
+            let st = unsafe { (engine.services.object.type_op)(thread, module, &req, &mut out) };
             if st == ComponentStatus::OK {
                 frame.set(dst, out);
                 StepResult::Continue
@@ -797,24 +767,13 @@ unsafe fn exec_simple_type_op(
     op: TypeOpKind,
     arg_u32: u32,
 ) -> StepResult {
+    let mut req = z42_rs::engine::services::AbiTypeOpReq::new(op);
+    req.mta = frame.native.method_type_args;
+    req.recv0 = frame.recv0_ptr();
+    req.frame_id_ptr = &mut frame.native.frame_id;
+    req.arg_u32 = arg_u32;
     let mut out = AbiValue::NULL;
-    let st = unsafe {
-        (engine.services.object.type_op)(
-            thread,
-            module,
-            op,
-            core::ptr::null(),
-            AbiValue::NULL,
-            AbiValue::NULL,
-            AbiStr::EMPTY,
-            AbiOpaqueSpan::EMPTY,
-            frame.native.method_type_args,
-            frame.recv0_ptr(),
-            &mut frame.native.frame_id,
-            arg_u32,
-            &mut out,
-        )
-    };
+    let st = unsafe { (engine.services.object.type_op)(thread, module, &req, &mut out) };
     if st == ComponentStatus::OK {
         frame.set(dst, out);
         StepResult::Continue

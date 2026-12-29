@@ -50,47 +50,94 @@ fn next_id() -> u32 {
 #[derive(Clone, Copy)]
 pub struct TypeArgs(&'static TypeArgsInfo);
 
-fn table() -> &'static RwLock<FxHashMap<&'static [String], TypeArgs>> {
-    static T: OnceLock<RwLock<FxHashMap<&'static [String], TypeArgs>>> = OnceLock::new();
+enum TypeArgsBucket {
+    One(TypeArgs),
+    Many(Vec<TypeArgs>),
+}
+
+impl TypeArgsBucket {
+    #[inline]
+    fn find<S: AsRef<str>>(&self, args: &[S]) -> Option<TypeArgs> {
+        let eq = |t: &TypeArgs| {
+            let slice = t.as_slice();
+            slice.len() == args.len() && slice.iter().zip(args).all(|(a, b)| a == b.as_ref())
+        };
+        match self {
+            Self::One(t) => eq(t).then_some(*t),
+            Self::Many(list) => list.iter().copied().find(eq),
+        }
+    }
+
+    fn push(&mut self, entry: TypeArgs) {
+        match self {
+            Self::One(prev) => *self = Self::Many(vec![*prev, entry]),
+            Self::Many(list) => list.push(entry),
+        }
+    }
+}
+
+#[inline]
+fn hash_strs<S: AsRef<str>>(args: &[S]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = rustc_hash::FxHasher::default();
+    args.len().hash(&mut h);
+    for s in args {
+        s.as_ref().hash(&mut h);
+    }
+    h.finish()
+}
+
+fn table() -> &'static RwLock<FxHashMap<u64, TypeArgsBucket>> {
+    static T: OnceLock<RwLock<FxHashMap<u64, TypeArgsBucket>>> = OnceLock::new();
     T.get_or_init(|| RwLock::new(FxHashMap::default()))
 }
 
 impl TypeArgs {
-    /// 驻留任意 `&[impl AsRef<str>]`（如 `&[Arc<str>]`）；空列表直接走 [`Self::empty`]，零分配。
+    /// 驻留任意 `&[impl AsRef<str>]`（如 `&[Arc<str>]`）；命中只做一次哈希与切片比对，零堆分配。
     pub fn intern_strs<S: AsRef<str>>(args: &[S]) -> Self {
         if args.is_empty() {
             return Self::empty();
         }
-        let owned: Vec<String> = args.iter().map(|s| s.as_ref().to_owned()).collect();
-        Self::intern(&owned)
+        let hash = hash_strs(args);
+        if let Some(t) = table()
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&hash)
+            .and_then(|b| b.find(args))
+        {
+            return t;
+        }
+        let mut w = table().write().unwrap_or_else(|e| e.into_inner());
+        if let Some(t) = w.get(&hash).and_then(|b| b.find(args)) {
+            return t;
+        }
+        let owned: Box<[String]> = args.iter().map(|s| s.as_ref().to_owned()).collect();
+        let kinds = owned.iter().map(|n| ElemKind::of_type_param(n)).collect();
+        let open = owned
+            .iter()
+            .any(|n| crate::zpkg::index::type_param_markers::has_markers(n));
+        let concrete = owned
+            .iter()
+            .all(|n| crate::zpkg::index::type_param_markers::is_concrete(n));
+        let info: &'static TypeArgsInfo = Box::leak(Box::new(TypeArgsInfo {
+            args: owned,
+            kinds,
+            open,
+            id: next_id(),
+            concrete,
+        }));
+        let t = TypeArgs(info);
+        w.entry(hash)
+            .and_modify(|b| b.push(t))
+            .or_insert(TypeArgsBucket::One(t));
+        t
     }
 
     /// 驻留 `args`，返回其句柄（同内容恒同址）。命中只拿读锁；首见才分配并泄漏一个条目。
     /// 空列表走 [`Self::empty`]，不碰表。
+    #[inline]
     pub fn intern(args: &[String]) -> Self {
-        if args.is_empty() {
-            return Self::empty();
-        }
-        if let Some(t) = table().read().unwrap_or_else(|e| e.into_inner()).get(args) {
-            return *t;
-        }
-        let mut w = table().write().unwrap_or_else(|e| e.into_inner());
-        if let Some(t) = w.get(args) {
-            return *t;
-        }
-        let info: &'static TypeArgsInfo = Box::leak(Box::new(TypeArgsInfo {
-            args: args.to_vec().into_boxed_slice(),
-            kinds: args.iter().map(|n| ElemKind::of_type_param(n)).collect(),
-            open: args.iter().any(|n| crate::zpkg::index::type_param_markers::has_markers(n)),
-            id: next_id(),
-            concrete: args.iter().all(|n| crate::zpkg::index::type_param_markers::is_concrete(n)),
-        }));
-        // `info` is leaked ⇒ its slice lives for the process, so a `&'static [String]`
-        // view of it is sound as the map key.
-        let key: &'static [String] = &info.args;
-        let t = TypeArgs(info);
-        w.insert(key, t);
-        t
+        Self::intern_strs(args)
     }
 
     /// 空实参列表（非泛型 / 未实例化）。

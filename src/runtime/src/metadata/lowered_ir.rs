@@ -4,7 +4,6 @@
 //! in `exec::ir_lower` constructs [`LoweredFunction`] and publishes it into [`CachedIrFunction`].
 
 use core::ffi::c_void;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use z42_rs::engine::ir::{
     AbiStr, IrAuxSite, IrBlock, IrCallSite, IrException, IrFunction, IrInsn, IrType as AbiIrType,
@@ -101,12 +100,10 @@ impl core::fmt::Debug for CachedIrFunction {
     }
 }
 
-static NEXT_IR_ID: AtomicU64 = AtomicU64::new(1);
-
 impl CachedIrFunction {
-    pub(crate) fn new(owner_core_id: u64, backing: LoweredFunction) -> Box<Self> {
+    pub(crate) fn new(owner_core_id: u64, ir_id: u64, backing: LoweredFunction) -> Box<Self> {
         let mut ir = backing.as_ir();
-        ir.ir_id = NEXT_IR_ID.fetch_add(1, Ordering::Relaxed);
+        ir.ir_id = ir_id;
         Box::new(Self {
             owner_core_id,
             backing,

@@ -124,3 +124,16 @@ fn erased_definition_name_and_member_keys() {
     assert_eq!(crate::object::TypeDesc::derive_simple_method_name("Demo.G", "Demo.G.Who"), "Who");
     assert_eq!(crate::object::TypeDesc::derive_simple_method_name("Demo.H<int>", "Demo.G.Who"), "Demo.G.Who");
 }
+
+#[test]
+fn intern_strs_shares_handle_across_slice_types() {
+    use std::sync::Arc;
+    let owned = v(&["Demo.PairKey", "Std.String"]);
+    let by_string = TypeArgs::intern(&owned);
+    let by_str = TypeArgs::intern_strs(&["Demo.PairKey", "Std.String"]);
+    let arcs: [Arc<str>; 2] = [Arc::from("Demo.PairKey"), Arc::from("Std.String")];
+    let by_arc = TypeArgs::intern_strs(&arcs);
+    assert!(std::ptr::eq(by_string.as_raw(), by_str.as_raw()));
+    assert!(std::ptr::eq(by_string.as_raw(), by_arc.as_raw()));
+    assert_eq!(by_string.id(), by_arc.id());
+}
