@@ -80,7 +80,7 @@ fn emit_report<'a>(
 /// busy shards and absent components) must remain distinct from measured zeroes.
 struct ExitStats {
     profile: super::ProfileSnapshot,
-    gauges: [(&'static str, Option<u64>); 27],
+    gauges: [(&'static str, Option<u64>); 29],
 }
 
 fn capture_stats(ctx: &VmContext) -> ExitStats {
@@ -146,6 +146,8 @@ fn capture_stats(ctx: &VmContext) -> ExitStats {
         ("array_elem_capacity", caches.array_elem.map(|v| v.1 as u64)),
         ("type_param_elem_entries", caches.type_param_elem.map(|v| v.0 as u64)),
         ("type_param_elem_capacity", caches.type_param_elem.map(|v| v.1 as u64)),
+        ("elem_mode_entries", caches.elem_mode.map(|v| v.0 as u64)),
+        ("elem_mode_capacity", caches.elem_mode.map(|v| v.1 as u64)),
         ("metadata_bytes", None),
         ("jit_code_page_bytes", None),
         ("process_rss_bytes", None),

@@ -170,6 +170,7 @@ pub(crate) struct QueryCacheUsage {
     pub(crate) inst_isa: Option<(usize, usize)>,
     pub(crate) array_elem: Option<(usize, usize)>,
     pub(crate) type_param_elem: Option<(usize, usize)>,
+    pub(crate) elem_mode: Option<(usize, usize)>,
 }
 
 impl ThreadMetadataState {
@@ -186,6 +187,7 @@ impl ThreadMetadataState {
             inst_isa: self.queries.instances.usage(),
             array_elem: QueryMemo::usage(&self.queries.array_elem_memo),
             type_param_elem: QueryMemo::usage(&self.queries.type_param_elem_memo),
+            elem_mode: QueryMemo::usage(&self.queries.elem_mode_memo),
         }
     }
 

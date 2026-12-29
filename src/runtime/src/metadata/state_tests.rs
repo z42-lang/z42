@@ -74,6 +74,11 @@ fn cache_usage_samples_independently_and_releases_capacity_on_reload() {
     assert_eq!(entries, 4096);
     assert!(capacity >= entries);
     drop(guard);
+    let guard = queries.elem_mode_memo.lock();
+    let busy = state.query_cache_usage();
+    assert_eq!(busy.elem_mode, None);
+    assert_eq!(busy.inst_isa, usage.inst_isa);
+    drop(guard);
     state.invalidate_all();
     let cleared = state.query_cache_usage();
     assert_eq!(cleared.type_lookup, Some((0, 0)));
@@ -259,6 +264,36 @@ fn late_publications_cannot_overwrite_a_reloaded_working_set() {
         assert_eq!(misses, [1; 4]);
     });
     assert_eq!(query_sizes(&state).map(|(len, _)| len), [1; 4]);
+}
+
+#[test]
+fn late_element_mode_cannot_replace_the_reloaded_front_or_memo() {
+    use super::CachedElemMode::Kind;
+    use crate::object::{ElemKind, ElemType};
+
+    let state = super::ThreadMetadataState::new();
+    let q = state.queries();
+    let raw = ElemType::intern("Test.ElemModeCache.Reload").as_raw() as usize;
+    let old = q.cached_elem_mode(raw, || {
+        // Finish the other thread's reload and publication before this lookup returns.
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                state.invalidate_all();
+                q.cached_elem_mode(raw, || Some(Kind(ElemKind::Mixed)));
+            });
+        });
+        Some(Kind(ElemKind::Ref))
+    });
+    assert!(matches!(old, Some(Kind(ElemKind::Ref))));
+    assert_eq!(q.elem_kind_get(raw), Some(ElemKind::Mixed));
+    let hit = q.cached_elem_mode(raw, || panic!("lost reloaded element mode"));
+    assert!(matches!(hit, Some(Kind(ElemKind::Mixed))));
+    let (entries, capacity) = state.query_cache_usage().elem_mode.unwrap();
+    assert_eq!(entries, 1);
+    assert!(capacity >= entries);
+    state.invalidate_all();
+    assert_eq!(state.query_cache_usage().elem_mode, Some((0, 0)));
+    assert_eq!(q.elem_kind_get(raw), None);
 }
 
 #[test]
