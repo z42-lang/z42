@@ -106,23 +106,24 @@ public sealed class IrInline {
         IrInlinePackage.Run(mods, count, optSet, externalNoSuspend);
     }
 
+    private static bool[] _emptyBool = new bool[0];
+
     // 把 caller 内所有合格调用点内联：Phase A 单块 callee 就地 splice；Phase B 多块 callee split+insert。
     internal static bool InlineFunction(IrFunction caller, IIrCalleeScope callees, bool copyProp) {
         if (caller.BlockCount == 0) { return false; }   // 抽象/extern 桩：无体
-        if (IrMethodImpl.Has(caller, IrMethodImpl.NoOptimization)) { return false; }   // ⑨ 体原样保留
-        InlineState st = IrInlineRef.CreateState(caller);
-        IrInlineRef refInfo = IrInlineRef.Analyze(caller);
+        if ((caller.MethodFlags & IrMethodImpl.NoOptimization) != 0) { return false; }
+        if (!IrInline._hasDirectCall(caller)) { return false; }
+        InlineState st = IrInlineRef.CreateState(caller, !callees.AllowForwarding());
+        IrInlineRef refInfo = null;
         // Cloning an eligible body cannot introduce a local call. Only revisit
         // the caller if the first walk found a multi-block candidate.
-        if (IrInline._inlineSingleBlock(caller, st, refInfo, callees)) {
-            // 多块展开会把左操作数快照和唯一读拆到不同块。趁二者仍在同一块时
-            // 做局部传播。单块展开已分配新寄存器，计数数组必须覆盖这些寄存器。
+        if (IrInline._inlineSingleBlock(caller, st, ref refInfo, callees)) {
             if (copyProp) {
                 caller.MaxReg = st.RunningMax;
                 IrCopyProp.BeforeSplit(caller);
-                refInfo = IrInlineRef.Analyze(caller);
+                if (refInfo != null && refInfo.AddrRegs != null) { refInfo = IrInlineRef.Analyze(caller); }
             }
-            IrInline._inlineMultiBlock(caller, st, refInfo, callees);
+            IrInline._inlineMultiBlock(caller, st, ref refInfo, callees);
         }
         if (!st.Changed) { return false; }
         caller.MaxReg = st.RunningMax;
@@ -130,26 +131,44 @@ public sealed class IrInline {
         return true;
     }
 
+    private static bool _hasDirectCall(IrFunction f) {
+        for (int bi = 0; bi < f.BlockCount; bi++) {
+            IrBlock blk = f.Blocks[bi];
+            for (int ii = 0; ii < blk.InstrCount; ii++) {
+                if (blk.Instrs[ii] is CallInstr) { return true; }
+            }
+        }
+        return false;
+    }
+
+    private static bool _blockHasDirectCall(IrBlock blk) {
+        for (int ii = 0; ii < blk.InstrCount; ii++) {
+            if (blk.Instrs[ii] is CallInstr) { return true; }
+        }
+        return false;
+    }
+
     // Phase A：单块 callee 就地 splice（每块重建指令列表）。多块 callee 留给 Phase B。
-    private static bool _inlineSingleBlock(IrFunction caller, InlineState st, IrInlineRef refInfo, IIrCalleeScope callees) {
+    private static bool _inlineSingleBlock(IrFunction caller, InlineState st, ref IrInlineRef refInfo, IIrCalleeScope callees) {
         bool multi = false;
-        int bi = 0;
-        while (bi < caller.BlockCount) {
+        bool allowFwd = callees.AllowForwarding();
+        for (int bi = 0; bi < caller.BlockCount; bi++) {
             IrBlock blk = caller.Blocks[bi];
+            if (!IrInline._blockHasDirectCall(blk)) { continue; }
             IrInstr[] outI = new IrInstr[blk.InstrCount + 4];
             int oc = 0;
             int first = st.RecCount;
-            int ii = 0;
-            while (ii < blk.InstrCount) {
+            for (int ii = 0; ii < blk.InstrCount; ii++) {
                 IrInstr ins = blk.Instrs[ii];
-                IrFunction callee = IrInline._eligibleCallee(
-                    caller, blk, ii, ins, st.Budget, refInfo, callees, IrInline._hasFollowingSuspendBarrier(blk, ii));
-                if (callee != null && callee.BlockCount == 1) {
-                    oc = IrInline._spliceSingleSite(blk, ii, ins as CallInstr, callee, st, refInfo, callees, ref outI, oc);
-                } else {
+                if (ins is CallInstr direct) {
+                    if (refInfo == null) { refInfo = IrInlineRef.Analyze(caller); }
+                    IrFunction callee = IrInline._eligibleCallee(caller, blk, ii, direct, st.Budget, refInfo, callees);
+                    if (callee != null && callee.BlockCount == 1) {
+                        oc = IrInline._spliceSingleSite(blk, ii, direct, callee, st, refInfo, callees, ref outI, oc);
+                        continue;
+                    }
                     if (callee != null) { multi = true; }
-                    else if (callees.AllowForwarding() && ins is CallInstr direct && !refInfo.PassesAddress(direct)
-                        && !IrInline._hasFollowingSuspendBarrier(blk, ii)) {
+                    else if (allowFwd && !refInfo.PassesAddress(direct)) {
                         var shorter = IrInlineForward.Chain(caller, direct, st, callees);
                         if (shorter != null) {
                             blk.Instrs[ii] = shorter;
@@ -157,16 +176,14 @@ public sealed class IrInline {
                             ins = shorter;
                         }
                     }
-                    outI = IrInline._push(outI, oc, ins); oc = oc + 1;
                 }
-                ii = ii + 1;
+                outI = IrInline._push(outI, oc, ins); oc = oc + 1;
             }
             if (st.RecCount != first) {
                 callees.RemovedSites(st.RecFn, first, st.RecCount);
                 blk.Instrs = IrInline._trim(outI, oc);
                 blk.InstrCount = oc;
             }
-            bi = bi + 1;
         }
         return multi;
     }
@@ -202,7 +219,7 @@ public sealed class IrInline {
 
     // Phase B：多块 callee split+insert。迭代找第一个多块合格调用点 → 拆 caller 块并插入 callee 块，
     // 直到没有多块调用点或预算耗尽。callee 体 curated（无 call）→ 插入块不含新调用点 → 终止。
-    private static void _inlineMultiBlock(IrFunction caller, InlineState st, IrInlineRef refInfo, IIrCalleeScope callees) {
+    private static void _inlineMultiBlock(IrFunction caller, InlineState st, ref IrInlineRef refInfo, IIrCalleeScope callees) {
         bool progress = true;
         while (progress) {
             progress = false;
@@ -211,12 +228,14 @@ public sealed class IrInline {
                 IrBlock blk = caller.Blocks[bi];
                 int ii = 0;
                 while (ii < blk.InstrCount && !progress) {
-                    IrFunction callee = IrInline._eligibleCallee(
-                        caller, blk, ii, blk.Instrs[ii], st.Budget, refInfo, callees, IrInline._hasFollowingSuspendBarrier(blk, ii));
-                    if (callee != null && callee.BlockCount > 1) {
-                        IrInline._spliceMultiBlock(caller, bi, ii, blk.Instrs[ii] as CallInstr, callee, st, refInfo, callees);
-                        callees.RemovedSites(st.RecFn, st.RecCount - 1, st.RecCount);
-                        progress = true;
+                    if (blk.Instrs[ii] is CallInstr direct) {
+                        if (refInfo == null) { refInfo = IrInlineRef.Analyze(caller); }
+                        IrFunction callee = IrInline._eligibleCallee(caller, blk, ii, direct, st.Budget, refInfo, callees);
+                        if (callee != null && callee.BlockCount > 1) {
+                            IrInline._spliceMultiBlock(caller, bi, ii, direct, callee, st, refInfo, callees);
+                            callees.RemovedSites(st.RecFn, st.RecCount - 1, st.RecCount);
+                            progress = true;
+                        }
                     }
                     ii = ii + 1;
                 }
@@ -331,54 +350,37 @@ public sealed class IrInline {
         return n;
     }
 
-    private static bool _hasFollowingSuspendBarrier(IrBlock blk, int ii) {
-        return false;
-    }
-
     // ── 资格判定（D4）────────────────────────────────────────────────────────────────
-    private static IrFunction _eligibleCallee(IrFunction caller, IrBlock blk, int instrIdx, IrInstr ins,
-                                              int budget, IrInlineRef refInfo, IIrCalleeScope callees, bool hasAsyncBarrier) {
+    private static IrFunction _eligibleCallee(IrFunction caller, IrBlock blk, int instrIdx, CallInstr call,
+                                              int budget, IrInlineRef refInfo, IIrCalleeScope callees) {
         if (budget >= IrInline.INLINE_AGGRESSIVE_CALLER_BUDGET) { return null; }
-        if (!(ins is CallInstr)) { return null; }                        // ① 仅直接调用
-        CallInstr call = ins as CallInstr;
         IrFunction callee = callees.Find(call.Func);
-        if (callee == null) { return null; }                             // ② 同模块或跨 CU 可解析
-        if (callee.Name == caller.Name) { return null; }                 // ③ 非递归
-        if (callee.BlockCount < 1) { return null; }
-        if (IrMethodImpl.Has(callee, IrMethodImpl.NoInlining)) { return null; }   // ⑨ 调用方当黑盒
-        bool aggressive = IrMethodImpl.Has(callee, IrMethodImpl.AggressiveInlining);
+        if (callee == null || callee.Name == caller.Name || callee.BlockCount < 1) { return null; }
+        int flags = callee.MethodFlags;
+        if ((flags & IrMethodImpl.NoInlining) != 0) { return null; }
+        bool aggressive = (flags & IrMethodImpl.AggressiveInlining) != 0;
         int maxBudget = aggressive ? IrInline.INLINE_AGGRESSIVE_CALLER_BUDGET : IrInline.INLINE_CALLER_BUDGET;
-        if (budget >= maxBudget) { return null; }                        // ⑦ 预算门
-        if (IrAsync.MaySuspend(callee) && hasAsyncBarrier) { return null; }
-        if (callee.ExcCount != 0) { return null; }                       // ⑤ 无异常表
-        if (callee.ParamsFrom != 255) { return null; }                   // ⑤ 无 varargs
-        if (call.ArgCount != IrOptInfo.FixedParamCount(callee)) { return null; }   // ⑤ 精确物理 arity（含 sret）
+        if (budget >= maxBudget || callee.ExcCount != 0 || callee.ParamsFrom != 255) { return null; }
+        int fixedParams = (flags & 8) != 0 ? callee.ParamCount + 1 : callee.ParamCount;
+        if (call.ArgCount != fixedParams) { return null; }
         bool hasAddr = refInfo.PassesAddress(call);
         if (hasAddr && refInfo.TryResolveSite(blk, instrIdx, call, callee) == null) { return null; }
-        if (!hasAddr && !hasAsyncBarrier && callees.AllowForwarding()) {
+        if (!hasAddr && callees.AllowForwarding()) {
             CallInstr inner = InlineCallees.ForwardedCall(callee);
             if (inner != null && IrInlineForward.ToLeaf(caller, call, callee, inner, callees)) { return callee; }
         }
         // ④ 每块：终结子 ∈ {Ret,Br,BrCond}（Throw 不可内联）+ 全 curated 指令。多块由 Phase B 拆块内联。
         int total = 0;
-        int bi = 0;
-        while (bi < callee.BlockCount) {
+        for (int bi = 0; bi < callee.BlockCount; bi++) {
             IrBlock cbk = callee.Blocks[bi];
-            if (!cbk.HasTerm) { return null; }
-            if (!IrInline._termInlinable(cbk.Term)) { return null; }
-            int ci = 0;
-            while (ci < cbk.InstrCount) {
+            if (!cbk.HasTerm || !IrInline._termInlinable(cbk.Term)) { return null; }
+            for (int ci = 0; ci < cbk.InstrCount; ci++) {
                 if (!IrInline.IsInlinable(cbk.Instrs[ci], callees)) { return null; }
-                ci = ci + 1;
             }
             total = total + cbk.InstrCount;
-            bi = bi + 1;
         }
-        // ⑥ 尺寸门（总指令数）：超阈值（默认 24 / AggressiveInlining 96）仅当同模块单调用点才恒内联
         int maxSize = aggressive ? IrInline.INLINE_AGGRESSIVE_MAX_SIZE : IrInline.INLINE_MAX_SIZE;
-        if (total > maxSize) {
-            if (!callees.IsSingleSite(call.Func)) { return null; }
-        }
+        if (total > maxSize && !callees.IsSingleSite(call.Func)) { return null; }
         return callee;
     }
 
@@ -389,7 +391,12 @@ public sealed class IrInline {
 
     // ── curated 白名单（必须与 _cloneRemap 覆盖集完全一致）──────────────────────────────
     internal static bool IsInlinable(IrInstr ins, IIrCalleeScope callees) {
-        if (IrInline._isScalarInlinable(ins)) { return true; }
+        if (ins is ConstI32Instr || ins is ConstI64Instr || ins is ConstF64Instr) { return true; }
+        if (ins is ConstBoolInstr || ins is ConstCharInstr || ins is ConstStrInstr || ins is ConstNullInstr) { return true; }
+        if (ins is CopyInstr || ins is ConvertInstr || ins is NegInstr || ins is NotInstr || ins is BitNotInstr) { return true; }
+        if (ins is AddInstr || ins is SubInstr || ins is MulInstr || ins is DivInstr || ins is RemInstr) { return true; }
+        if (ins is BitAndInstr || ins is BitOrInstr || ins is BitXorInstr || ins is ShlInstr || ins is ShrInstr) { return true; }
+        if (ins is EqInstr || ins is NeInstr || ins is LtInstr || ins is LeInstr || ins is GtInstr || ins is GeInstr) { return true; }
         if (ins is FieldGetInstr || ins is FieldSetInstr || ins is StructCopyInstr) { return true; }
         if (ins is ArrayGetInstr || ins is ArraySetInstr || ins is ArrayLenInstr) { return true; }
         if (ins is StrConcatInstr || ins is ToStrInstr) { return true; }
@@ -415,18 +422,9 @@ public sealed class IrInline {
         return !target.Contains("$mta:") && !target.Contains("$cta:");
     }
 
-    private static bool _isScalarInlinable(IrInstr ins) {
-        if (ins is ConstI32Instr || ins is ConstI64Instr || ins is ConstF64Instr) { return true; }
-        if (ins is ConstBoolInstr || ins is ConstCharInstr || ins is ConstStrInstr || ins is ConstNullInstr) { return true; }
-        if (ins is CopyInstr || ins is ConvertInstr || ins is NegInstr || ins is NotInstr || ins is BitNotInstr) { return true; }
-        if (ins is AddInstr || ins is SubInstr || ins is MulInstr || ins is DivInstr || ins is RemInstr) { return true; }
-        if (ins is BitAndInstr || ins is BitOrInstr || ins is BitXorInstr || ins is ShlInstr || ins is ShrInstr) { return true; }
-        return (ins is EqInstr) || (ins is NeInstr) || (ins is LtInstr)
-            || (ins is LeInstr) || (ins is GtInstr) || (ins is GeInstr);
-    }
-
     // callee 物理形参哪些需材料化到 p+offset：被 body 写的形参，以及含 ref 调用点时的所有非 ref 逻辑形参。
     private static bool[] _writtenParamsAll(IrFunction callee, int fixedParams, TypedReg[] refTargets) {
+        if (fixedParams == 0) { return IrInline._emptyBool; }
         bool[] w = new bool[fixedParams];
         int bi = 0;
         while (bi < callee.BlockCount) {
@@ -477,8 +475,7 @@ public sealed class IrInline {
         if (ctx.RefTargets != null && r.Id >= 0 && r.Id < ctx.RefTargets.Length && ctx.RefTargets[r.Id] != null) {
             return ctx.RefTargets[r.Id];
         }
-        int fixedParams = IrOptInfo.FixedParamCount(ctx.Callee);
-        if (r.Id >= 0 && r.Id < fixedParams && r.Id < ctx.ArgCount && !ctx.WrittenParam[r.Id]) {
+        if (r.Id >= 0 && r.Id < ctx.WrittenParam.Length && r.Id < ctx.ArgCount && !ctx.WrittenParam[r.Id]) {
             return ctx.Args[r.Id];   // 只读形参直代入实参寄存器
         }
         return new TypedReg(r.Id + ctx.Offset, r.Type);
