@@ -246,3 +246,32 @@ fn interleaved_edges_keep_only_lengths_across_evictions() {
     }
     CACHE.with(|cache| assert!(cache.borrow().iter().all(|m| m.offsets.is_none())));
 }
+
+#[test]
+fn multibyte_scalars_straddling_64_byte_and_checkpoint_boundaries() {
+    for prefix_ascii in [60, 61, 62, 63, 64, 65] {
+        for sep in ["é", "中", "😀"] {
+            let mut raw = "a".repeat(prefix_ascii);
+            for k in 0..200 {
+                raw.push_str(sep);
+                if k % 3 == 0 {
+                    raw.push('z');
+                }
+            }
+            let s = Str::from(raw.as_str());
+            let expected: Vec<(usize, char)> = raw.char_indices().collect();
+            assert_eq!(char_len(&s), expected.len());
+            // Trigger checkpoint construction from an interior index, then probe random & reverse order.
+            let mid = expected.len() / 2;
+            assert_eq!(char_at(&s, mid), Some(expected[mid].1));
+            for (idx, &(byte_off, ch)) in expected.iter().enumerate().rev() {
+                assert_eq!(char_at(&s, idx), Some(ch), "prefix={prefix_ascii} sep={sep} idx={idx}");
+                assert_eq!(
+                    byte_range(&s, idx, 1),
+                    Some((byte_off, byte_off + ch.len_utf8())),
+                    "prefix={prefix_ascii} sep={sep} idx={idx}"
+                );
+            }
+        }
+    }
+}

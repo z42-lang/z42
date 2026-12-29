@@ -117,17 +117,118 @@ fn data_ptr(s: &Str) -> *const u8 {
     s.as_ptr()
 }
 
+/// Build a 64-bit mask whose bit `k` is `1` iff `chunk[k]` is a UTF-8 scalar lead byte (`(b as i8) >= -0x40`).
+#[inline]
+fn utf8_lead_mask_64(chunk: &[u8; 64]) -> u64 {
+    let mut mask = 0u64;
+    for (i, &b) in chunk.iter().enumerate() {
+        mask |= u64::from((b as i8) >= -0x40) << i;
+    }
+    mask
+}
+
+/// Return the bit index (`0..64`) of the 0-indexed `k`-th set bit in `mask` (`k < mask.count_ones()`).
+#[inline]
+fn select_nth_set_bit(mask: u64, mut k: u32) -> usize {
+    let mut pos = 0usize;
+    let mut m = mask;
+    let c32 = (m as u32).count_ones();
+    if k >= c32 {
+        k -= c32;
+        pos += 32;
+        m >>= 32;
+    }
+    let c16 = (m as u16).count_ones();
+    if k >= c16 {
+        k -= c16;
+        pos += 16;
+        m >>= 16;
+    }
+    let c8 = (m as u8).count_ones();
+    if k >= c8 {
+        k -= c8;
+        pos += 8;
+        m >>= 8;
+    }
+    while k > 0 {
+        m &= m - 1;
+        k -= 1;
+    }
+    pos + (m.trailing_zeros() as usize)
+}
+
 /// Advance `steps` UTF-8 scalar values forward in `bytes` starting at valid scalar boundary `byte_pos`.
 #[inline]
 fn advance_utf8_scalars(bytes: &[u8], mut byte_pos: usize, mut steps: usize) -> usize {
     let len = bytes.len();
-    while steps > 0 && byte_pos < len {
-        let b = bytes[byte_pos];
-        let width = 1 + usize::from(b >= 0xC0) + usize::from(b >= 0xE0) + usize::from(b >= 0xF0);
-        byte_pos += width;
-        steps -= 1;
+    if steps == 0 || byte_pos >= len {
+        return byte_pos.min(len);
     }
-    byte_pos.min(len)
+    if steps < 4 {
+        while steps > 0 && byte_pos < len {
+            let b = bytes[byte_pos];
+            let width = 1 + usize::from(b >= 0xC0) + usize::from(b >= 0xE0) + usize::from(b >= 0xF0);
+            byte_pos += width;
+            steps -= 1;
+        }
+        return byte_pos.min(len);
+    }
+    let mut rest = &bytes[byte_pos..];
+    while let Some((chunk, next)) = rest.split_first_chunk::<64>() {
+        let mask = utf8_lead_mask_64(chunk);
+        let count = mask.count_ones() as usize;
+        if count > steps {
+            return byte_pos + select_nth_set_bit(mask, steps as u32);
+        }
+        steps -= count;
+        byte_pos += 64;
+        rest = next;
+    }
+    for (off, &b) in rest.iter().enumerate() {
+        if (b as i8) >= -0x40 {
+            if steps == 0 {
+                return byte_pos + off;
+            }
+            steps -= 1;
+        }
+    }
+    len
+}
+
+/// Build the 64-scalar byte-offset checkpoint table for a non-empty UTF-8 slice in 64-byte vector chunks.
+fn build_checkpoints(bytes: &[u8], char_len: usize) -> Box<[u32]> {
+    let cp_count = char_len.div_ceil(CHECKPOINT_STRIDE);
+    let mut checkpoints = Vec::with_capacity(cp_count);
+    if char_len == 0 {
+        return checkpoints.into_boxed_slice();
+    }
+    checkpoints.push(0);
+    let mut to_skip = CHECKPOINT_STRIDE;
+    let mut base = 0usize;
+    let mut rest = bytes;
+    while let Some((chunk, next)) = rest.split_first_chunk::<64>() {
+        let mask = utf8_lead_mask_64(chunk);
+        let count = mask.count_ones() as usize;
+        if count > to_skip {
+            let bit = select_nth_set_bit(mask, to_skip as u32);
+            checkpoints.push((base + bit) as u32);
+            to_skip = CHECKPOINT_STRIDE - (count - to_skip);
+        } else {
+            to_skip -= count;
+        }
+        base += 64;
+        rest = next;
+    }
+    for (off, &b) in rest.iter().enumerate() {
+        if (b as i8) >= -0x40 {
+            if to_skip == 0 {
+                checkpoints.push((base + off) as u32);
+                to_skip = CHECKPOINT_STRIDE;
+            }
+            to_skip -= 1;
+        }
+    }
+    checkpoints.into_boxed_slice()
 }
 
 impl StrMeta {
@@ -170,20 +271,11 @@ impl StrMeta {
                 .nth_back(from_back)
                 .map_or(self.s.len(), |(b, _)| b);
         }
-        let cp_count = self.char_len.div_ceil(CHECKPOINT_STRIDE);
-        let mut checkpoints = Vec::with_capacity(cp_count);
         let bytes = self.s.as_bytes();
-        let mut byte_pos = 0usize;
-        let mut char_pos = 0usize;
-        while char_pos < self.char_len {
-            checkpoints.push(byte_pos as u32);
-            let step = (self.char_len - char_pos).min(CHECKPOINT_STRIDE);
-            byte_pos = advance_utf8_scalars(bytes, byte_pos, step);
-            char_pos += step;
-        }
+        let checkpoints = build_checkpoints(bytes, self.char_len);
         let cp_idx = i >> CHECKPOINT_SHIFT;
         let byte = advance_utf8_scalars(bytes, checkpoints[cp_idx] as usize, i & CHECKPOINT_MASK);
-        self.offsets = Some(checkpoints.into_boxed_slice());
+        self.offsets = Some(checkpoints);
         self.cursor_char = i;
         self.cursor_byte = byte;
         byte
