@@ -30,21 +30,37 @@ fn computed_property_attributes(
 /// definition), as indices into `module.functions` in declaration order: a function
 /// belongs to every such owner its name starts with followed by `.` — what the
 /// registry used to find by scanning every function once per class (runtime-audit S1).
-/// One pass, a hash probe at each `.` of each name.
-fn functions_by_owner(module: &Module) -> FxHashMap<&str, Vec<usize>> {
+/// Only dots at possible owner byte lengths can terminate a matching prefix.
+fn functions_by_owner<'a>(
+    names: impl ExactSizeIterator<Item = &'a str>,
+    functions: &[crate::metadata::Function],
+) -> FxHashMap<&'a str, Vec<usize>> {
     let mut owners: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
     // Missing owners already resolve to an empty slice during descriptor assembly.
-    if module.functions.is_empty() {
+    if functions.is_empty() || names.len() == 0 {
         return owners;
     }
-    for c in &module.classes {
-        owners.entry(c.name.as_str()).or_default();
-        if let Some(def) = TypeDesc::erased_definition_name(&c.name) {
+    owners.reserve(names.len());
+    let mut shortest = usize::MAX;
+    let mut longest = 0;
+    for name in names {
+        owners.entry(name).or_default();
+        longest = longest.max(name.len());
+        if let Some(def) = TypeDesc::erased_definition_name(name) {
             owners.entry(def).or_default();
+            shortest = shortest.min(def.len());
+        } else {
+            shortest = shortest.min(name.len());
         }
     }
-    for (fi, func) in module.functions.iter().enumerate() {
-        for (i, _) in func.name.match_indices('.') {
+    for (fi, func) in functions.iter().enumerate() {
+        // The byte offset can fall inside a UTF-8 scalar. Only slice the
+        // string at ASCII dots, which are always character boundaries.
+        let bytes = func.name.as_bytes();
+        let Some(window) = bytes.get(shortest..bytes.len().min(longest + 1)) else { continue };
+        for (pos, &byte) in window.iter().enumerate() {
+            if byte != b'.' { continue; }
+            let i = shortest + pos;
             if let Some(list) = owners.get_mut(&func.name[..i]) {
                 list.push(fi);
             }
@@ -114,7 +130,7 @@ fn build_registry(
     // dispatch into each other. See `tokens::alloc_type_id_block`.
     let mut next_type_id: u32 = crate::object::tokens::alloc_type_id_block(order.len() as u32);
 
-    let members = functions_by_owner(module);
+    let members = functions_by_owner(class_by_name.keys().copied(), &module.functions);
     let no_members: Vec<usize> = Vec::new();
     let members_of = |owner: &str| members.get(owner).unwrap_or(&no_members);
 

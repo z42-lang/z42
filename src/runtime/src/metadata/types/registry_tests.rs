@@ -139,10 +139,14 @@ fn registry_capacity_excludes_imported_layouts_and_duplicate_names() {
     assert_eq!(mixed.type_registry.capacity(), local.type_registry.capacity());
 }
 
+fn indexed_members(module: &Module) -> FxHashMap<&str, Vec<usize>> {
+    functions_by_owner(module.classes.iter().map(|c| c.name.as_str()), &module.functions)
+}
+
 #[test]
 fn functionless_module_registers_base_fields_before_derived_types() {
     let mut module = type_chains(12, 4, true);
-    assert_eq!(functions_by_owner(&module).capacity(), 0);
+    assert_eq!(indexed_members(&module).capacity(), 0);
     build_package_type_registry(&mut module).unwrap();
     check_chains(&module, true);
 }
@@ -300,5 +304,82 @@ fn vm_cost_generic_methods() {
         }
         samples.sort_unstable();
         println!("generic_methods {case} median_ns={}", samples[25]);
+    }
+}
+
+#[test]
+fn owner_prefix_can_start_scanning_inside_an_unrelated_utf8_name() {
+    let mut module = declarations(vec![class("Ab<int>", None), class("示例.类", None)]);
+    module.functions = ["X", "示例.类.读取", "Ab.Run", "Ab<int>.Run", "示例.类型.读取"]
+        .into_iter()
+        .map(|name| method(name.into(), false))
+        .collect();
+    let owners = indexed_members(&module);
+    assert_eq!(owners["示例.类"], [1]);
+    assert_eq!(owners["Ab"], [2]);
+    assert_eq!(owners["Ab<int>"], [3]);
+}
+
+#[test]
+fn owner_index_keeps_all_prefixes_and_declaration_order() {
+    let mut module = declarations(vec![
+        class("A.B", None),
+        class("A.B.C<int>", None),
+        class("A.B.C<int>", None),
+        class("A.B.C<long>", None),
+    ]);
+    module.functions = [
+        "A.B.C.First", "A.B.C<int>.Second", "A.B.C.More.Third",
+        "A.Beta.Other", "A.B.C<long>.Fourth", "A.B.C.First",
+    ].into_iter().map(|name| method(name.into(), false)).collect();
+    let owners = indexed_members(&module);
+    assert_eq!(owners.len(), 4);
+    assert_eq!(owners["A.B"], [0, 1, 2, 4, 5]);
+    assert_eq!(owners["A.B.C"], [0, 2, 5]);
+    assert_eq!(owners["A.B.C<int>"], [1]);
+    assert_eq!(owners["A.B.C<long>"], [4]);
+    module.classes.clear();
+    assert_eq!(indexed_members(&module).capacity(), 0);
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_owner_index() {
+    use std::hint::black_box;
+    use std::time::Instant;
+    for (label, count, active, methods) in [
+        ("free", 0, 0, 0), ("small", 8, 8, 2), ("sparse", 1024, 8, 2),
+        ("dense", 1024, 1024, 2), ("deep", 128, 128, 8), ("long", 128, 128, 8),
+    ] {
+        let mut module = declarations(vec![]);
+        let ns = if label == "deep" { "One.Two.Three.Four.Five" } else { "Bench" };
+        for i in 0..count {
+            let name = format!("{ns}.Type{i}");
+            module.classes.push(class(&name, None));
+            if i < active {
+                for j in 0..methods {
+                    let suffix = if label == "long" { "$1$Other.Long.Namespace.Inner.Box<Other.Arg>" } else { "" };
+                    module.functions.push(method(format!("{name}.M{j}{suffix}"), false));
+                }
+            }
+        }
+        if active == 0 || active < count {
+            for i in 0..1024 {
+                module.functions.push(method(format!("Other.Lib.Function{i}"), true));
+            }
+        }
+        build_package_type_registry(&mut module).unwrap();
+        assert_eq!(module.type_registry.len(), count);
+        assert_eq!(module.type_registry.values().map(|t| t.vtable.len()).sum::<usize>(), active * methods);
+        let mut samples = [0; 101];
+        for t in &mut samples {
+            module.type_registry = Default::default();
+            let start = Instant::now();
+            build_package_type_registry(black_box(&mut module)).unwrap();
+            *t = start.elapsed().as_nanos();
+            black_box(&module.type_registry);
+        }
+        samples.sort_unstable();
+        println!("owner {label} ns={}", samples[50]);
     }
 }
