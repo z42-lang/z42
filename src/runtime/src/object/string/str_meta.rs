@@ -117,14 +117,57 @@ fn data_ptr(s: &Str) -> *const u8 {
     s.as_ptr()
 }
 
+const EDGE: usize = 4;
+
 /// Build a 64-bit mask whose bit `k` is `1` iff `chunk[k]` is a UTF-8 scalar lead byte (`(b as i8) >= -0x40`).
+#[cfg(target_arch = "x86_64")]
 #[inline]
 fn utf8_lead_mask_64(chunk: &[u8; 64]) -> u64 {
-    let mut mask = 0u64;
-    for (i, &b) in chunk.iter().enumerate() {
-        mask |= u64::from((b as i8) >= -0x40) << i;
+    use core::arch::x86_64::{
+        __m128i, _mm_cmpgt_epi8, _mm_loadu_si128, _mm_movemask_epi8, _mm_set1_epi8,
+    };
+    // SAFETY: SSE2 is guaranteed by the x86_64 baseline ABI; `_mm_loadu_si128` supports unaligned
+    // loads across the 64 initialized bytes of `chunk`.
+    unsafe {
+        let thresh = _mm_set1_epi8(-64);
+        let p = chunk.as_ptr().cast::<__m128i>();
+        let m0 = (_mm_movemask_epi8(_mm_cmpgt_epi8(thresh, _mm_loadu_si128(p))) as u32) as u64;
+        let m1 =
+            (_mm_movemask_epi8(_mm_cmpgt_epi8(thresh, _mm_loadu_si128(p.add(1)))) as u32) as u64;
+        let m2 =
+            (_mm_movemask_epi8(_mm_cmpgt_epi8(thresh, _mm_loadu_si128(p.add(2)))) as u32) as u64;
+        let m3 =
+            (_mm_movemask_epi8(_mm_cmpgt_epi8(thresh, _mm_loadu_si128(p.add(3)))) as u32) as u64;
+        !(m0 | (m1 << 16) | (m2 << 32) | (m3 << 48))
     }
-    mask
+}
+
+/// Portable SWAR 64-byte UTF-8 lead-byte bitmask (`8 × u64`, carry-free bit gather, zero branches).
+#[cfg(any(test, not(target_arch = "x86_64")))]
+#[inline]
+fn utf8_lead_mask_64_swar(chunk: &[u8; 64]) -> u64 {
+    #[inline(always)]
+    fn word_mask(bytes: &[u8]) -> u64 {
+        let mut arr = [0u8; 8];
+        arr.copy_from_slice(bytes);
+        let w = u64::from_le_bytes(arr);
+        let leads = ((!w | (w << 1)) & 0x8080_8080_8080_8080) >> 7;
+        leads.wrapping_mul(0x0102_0408_1020_4080) >> 56
+    }
+    word_mask(&chunk[0..8])
+        | (word_mask(&chunk[8..16]) << 8)
+        | (word_mask(&chunk[16..24]) << 16)
+        | (word_mask(&chunk[24..32]) << 24)
+        | (word_mask(&chunk[32..40]) << 32)
+        | (word_mask(&chunk[40..48]) << 40)
+        | (word_mask(&chunk[48..56]) << 48)
+        | (word_mask(&chunk[56..64]) << 56)
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+#[inline]
+fn utf8_lead_mask_64(chunk: &[u8; 64]) -> u64 {
+    utf8_lead_mask_64_swar(chunk)
 }
 
 /// Return the bit index (`0..64`) of the 0-indexed `k`-th set bit in `mask` (`k < mask.count_ones()`).
@@ -195,7 +238,7 @@ fn advance_utf8_scalars(bytes: &[u8], mut byte_pos: usize, mut steps: usize) -> 
     len
 }
 
-/// Build the 64-scalar byte-offset checkpoint table for a non-empty UTF-8 slice in 64-byte vector chunks.
+/// Build the 64-scalar byte-offset checkpoint table for a non-empty UTF-8 slice in 64-byte chunks.
 fn build_checkpoints(bytes: &[u8], char_len: usize) -> Box<[u32]> {
     let cp_count = char_len.div_ceil(CHECKPOINT_STRIDE);
     let mut checkpoints = Vec::with_capacity(cp_count);
@@ -231,6 +274,57 @@ fn build_checkpoints(bytes: &[u8], char_len: usize) -> Box<[u32]> {
     checkpoints.into_boxed_slice()
 }
 
+/// Count UTF-8 scalars (and optionally build 64-scalar checkpoints in the same single pass).
+fn scan_meta(s: &Str, interior_hint: Option<usize>) -> (usize, bool, Option<Box<[u32]>>) {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() {
+        return (0, true, None);
+    }
+    if let Some(target) = interior_hint.filter(|&idx| idx >= EDGE && bytes.len() > EDGE * 2) {
+        let mut checkpoints = Vec::with_capacity(bytes.len().div_ceil(CHECKPOINT_STRIDE));
+        checkpoints.push(0);
+        let mut char_len = 0usize;
+        let mut to_skip = CHECKPOINT_STRIDE;
+        let mut base = 0usize;
+        let mut rest = bytes;
+        while let Some((chunk, next)) = rest.split_first_chunk::<64>() {
+            let mask = utf8_lead_mask_64(chunk);
+            let count = mask.count_ones() as usize;
+            char_len += count;
+            if count > to_skip {
+                let bit = select_nth_set_bit(mask, to_skip as u32);
+                checkpoints.push((base + bit) as u32);
+                to_skip = CHECKPOINT_STRIDE - (count - to_skip);
+            } else {
+                to_skip -= count;
+            }
+            base += 64;
+            rest = next;
+        }
+        for (off, &b) in rest.iter().enumerate() {
+            if (b as i8) >= -0x40 {
+                char_len += 1;
+                if to_skip == 0 {
+                    checkpoints.push((base + off) as u32);
+                    to_skip = CHECKPOINT_STRIDE;
+                }
+                to_skip -= 1;
+            }
+        }
+        let ascii = char_len == bytes.len();
+        let keep = !ascii && target < char_len && (char_len - 1 - target) >= EDGE;
+        return (
+            char_len,
+            ascii,
+            keep.then(|| checkpoints.into_boxed_slice()),
+        );
+    }
+
+    let ascii = bytes.is_ascii();
+    let char_len = if ascii { bytes.len() } else { s.chars().count() };
+    (char_len, ascii, None)
+}
+
 impl StrMeta {
     /// The caller checks the scalar boundary against `char_len`. When a string
     /// is read only near its ends, avoid allocating checkpoints altogether.
@@ -259,7 +353,6 @@ impl StrMeta {
     }
 
     fn uncached_offset(&mut self, i: usize) -> usize {
-        const EDGE: usize = 4;
         if i < EDGE {
             return advance_utf8_scalars(self.s.as_bytes(), 0, i);
         }
@@ -282,14 +375,13 @@ impl StrMeta {
     }
 }
 
-fn compute(s: &Str, chunk: Option<(u32, u32)>) -> StrMeta {
-    let ascii = s.as_bytes().is_ascii();
-    let char_len = if ascii { s.len() } else { s.chars().count() };
+fn compute(s: &Str, chunk: Option<(u32, u32)>, interior_hint: Option<usize>) -> StrMeta {
+    let (char_len, ascii, offsets) = scan_meta(s, interior_hint);
     StrMeta {
         s: s.clone(),
         char_len,
         ascii,
-        offsets: None,
+        offsets,
         cursor_char: 0,
         cursor_byte: 0,
         chunk,
@@ -304,7 +396,7 @@ fn drop_entries_in_freed_chunks(cache: &mut Vec<StrMeta>, unchanged: impl Fn(u32
 }
 
 /// Run `f` against `s`'s cached metadata, computing + caching on first sight.
-fn with_meta<R>(s: &Str, f: impl FnOnce(&mut StrMeta) -> R) -> R {
+fn with_meta_hint<R>(s: &Str, interior_hint: Option<usize>, f: impl FnOnce(&mut StrMeta) -> R) -> R {
     let scope = crate::gc::ambient::cache_scope();
     let (epoch, frees) = (scope.epoch, scope.dedicated_frees);
     CACHE.with(|c| {
@@ -322,7 +414,7 @@ fn with_meta<R>(s: &Str, f: impl FnOnce(&mut StrMeta) -> R) -> R {
             }
             return f(&mut cache[0]);
         }
-        let meta = compute(s, scope.dedicated_chunk_stamp(s));
+        let meta = compute(s, scope.dedicated_chunk_stamp(s), interior_hint);
         if cache.len() == CACHE_CAP {
             cache.pop();
         }
@@ -331,10 +423,15 @@ fn with_meta<R>(s: &Str, f: impl FnOnce(&mut StrMeta) -> R) -> R {
     })
 }
 
+#[cfg(test)]
+fn with_meta<R>(s: &Str, f: impl FnOnce(&mut StrMeta) -> R) -> R {
+    with_meta_hint(s, None, f)
+}
+
 /// O(1) (amortised) Unicode scalar count — backs `Std.String.Length`.
 pub fn char_len(s: &Str) -> usize {
     if s.is_known_ascii() { return s.len(); }
-    with_meta(s, |m| m.char_len)
+    with_meta_hint(s, None, |m| m.char_len)
 }
 
 /// Byte range `[b0, b1)` of the character range `[start, start+len)`; `None` when the
@@ -346,7 +443,8 @@ pub fn byte_range(s: &Str, start: usize, len: usize) -> Option<(usize, usize)> {
         let end = start.checked_add(len)?;
         return (end <= s.len()).then_some((start, end));
     }
-    with_meta(s, |m| {
+    let hint = (start >= EDGE).then_some(start);
+    with_meta_hint(s, hint, |m| {
         let end = start.checked_add(len)?;
         if end > m.char_len { return None; }
         let b0 = m.byte_offset(start);
@@ -358,7 +456,7 @@ pub fn byte_range(s: &Str, start: usize, len: usize) -> Option<(usize, usize)> {
 /// Returns `None` when `i >= char_len`.
 pub fn char_at(s: &Str, i: usize) -> Option<char> {
     if s.is_known_ascii() { return s.as_bytes().get(i).map(|&b| b as char); }
-    with_meta(s, |m| {
+    with_meta_hint(s, (i >= EDGE).then_some(i), |m| {
         if i >= m.char_len { return None; }
         let start = m.byte_offset(i);
         m.s[start..].chars().next()

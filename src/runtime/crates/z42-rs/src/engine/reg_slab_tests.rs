@@ -111,3 +111,38 @@ fn reg_slab_lease_bumps_grows_overflows_and_rewinds_lifo() {
     }
     assert_eq!(slab.hdr.len, 0);
 }
+
+#[test]
+fn acquire_fast_skips_cold_closure_on_bump_hit_and_falls_back_on_overflow() {
+    let mut slab = MockSlab::new(8);
+    let access = slab.access();
+    {
+        let (regs, lease) = unsafe {
+            RegSlabLease::acquire_fast(access.slab_ptr, 4, || {
+                panic!("cold closure must not run on slab bump hit")
+            })
+        };
+        assert!(lease.uses_slab());
+        assert_eq!(regs.len, 4);
+        assert_eq!(slab.hdr.len, 4);
+
+        let mut slow_called = false;
+        let (_over_regs, over_lease) = unsafe {
+            RegSlabLease::acquire_fast(access.slab_ptr, 10, || {
+                slow_called = true;
+                Some(access)
+            })
+        };
+        assert!(slow_called);
+        assert!(over_lease.uses_slab());
+        assert_eq!(slab.pushes, 1);
+    }
+    assert_eq!(slab.pops, 1);
+    assert_eq!(slab.hdr.len, 0);
+
+    let (null_regs, null_lease) =
+        unsafe { RegSlabLease::acquire_fast(core::ptr::null_mut(), 3, || None) };
+    assert!(null_lease.is_heap_backed());
+    assert_eq!(null_regs.len, 3);
+}
+
