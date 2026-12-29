@@ -110,8 +110,9 @@ public sealed class IrInline {
     internal static bool InlineFunction(IrFunction caller, IIrCalleeScope callees, bool copyProp) {
         if (caller.BlockCount == 0) { return false; }   // 抽象/extern 桩：无体
         if (IrMethodImpl.Has(caller, IrMethodImpl.NoOptimization)) { return false; }   // ⑨ 体原样保留
-        InlineState st = IrInlineRef.CreateState(caller);
         IrInlineRef refInfo = IrInlineRef.Analyze(caller);
+        if (refInfo == null) { return false; }
+        InlineState st = IrInlineRef.CreateState(caller);
         // Cloning an eligible body cannot introduce a local call. Only revisit
         // the caller if the first walk found a multi-block candidate.
         if (IrInline._inlineSingleBlock(caller, st, refInfo, callees)) {
@@ -122,6 +123,8 @@ public sealed class IrInline {
                 IrCopyProp.BeforeSplit(caller);
                 refInfo = IrInlineRef.Analyze(caller);
             }
+            // 只有多块展开需要分配标签。单块展开不会改变已有块的标签。
+            st.LabelCtr = IrInlineRef.NextLabelCtr(caller);
             IrInline._inlineMultiBlock(caller, st, refInfo, callees);
         }
         if (!st.Changed) { return false; }
@@ -176,7 +179,7 @@ public sealed class IrInline {
                                          ref IrInstr[] outI, int oc) {
         IrBlock cb = callee.Blocks[0];
         int offset = st.RunningMax;
-        int fixedParams = IrOptInfo.FixedParamCount(callee);
+        int fixedParams = call.ArgCount;
         TypedReg[] refTargets = refInfo.PassesAddress(call) ? refInfo.TryResolveSite(blk, ii, call, callee) : null;
         if (refTargets != null) { oc = refInfo.DropConsumedAddrs(outI, oc, call, refTargets); }
         bool[] written = IrInline._writtenParamsAll(callee, fixedParams, refTargets);
@@ -231,7 +234,7 @@ public sealed class IrInline {
                                           IrFunction callee, InlineState st, IrInlineRef refInfo, IIrCalleeScope callees) {
         IrBlock orig = caller.Blocks[blockIdx];
         int offset = st.RunningMax;
-        int fixedParams = IrOptInfo.FixedParamCount(callee);
+        int fixedParams = call.ArgCount;
         TypedReg[] refTargets = refInfo.PassesAddress(call) ? refInfo.TryResolveSite(orig, instrIdx, call, callee) : null;
         bool[] written = IrInline._writtenParamsAll(callee, fixedParams, refTargets);
         InlineCtx ctx = new InlineCtx(callee, call.Args, call.ArgCount, written, offset, call.LineRef);
@@ -349,7 +352,7 @@ public sealed class IrInline {
         bool aggressive = IrMethodImpl.Has(callee, IrMethodImpl.AggressiveInlining);
         int maxBudget = aggressive ? IrInline.INLINE_AGGRESSIVE_CALLER_BUDGET : IrInline.INLINE_CALLER_BUDGET;
         if (budget >= maxBudget) { return null; }                        // ⑦ 预算门
-        if (IrAsync.MaySuspend(callee) && hasAsyncBarrier) { return null; }
+        if (hasAsyncBarrier && IrAsync.MaySuspend(callee)) { return null; }
         if (callee.ExcCount != 0) { return null; }                       // ⑤ 无异常表
         if (callee.ParamsFrom != 255) { return null; }                   // ⑤ 无 varargs
         if (call.ArgCount != IrOptInfo.FixedParamCount(callee)) { return null; }   // ⑤ 精确物理 arity（含 sret）
@@ -427,6 +430,7 @@ public sealed class IrInline {
 
     // callee 物理形参哪些需材料化到 p+offset：被 body 写的形参，以及含 ref 调用点时的所有非 ref 逻辑形参。
     private static bool[] _writtenParamsAll(IrFunction callee, int fixedParams, TypedReg[] refTargets) {
+        if (fixedParams == 0) { return null; }
         bool[] w = new bool[fixedParams];
         int bi = 0;
         while (bi < callee.BlockCount) {
@@ -477,8 +481,8 @@ public sealed class IrInline {
         if (ctx.RefTargets != null && r.Id >= 0 && r.Id < ctx.RefTargets.Length && ctx.RefTargets[r.Id] != null) {
             return ctx.RefTargets[r.Id];
         }
-        int fixedParams = IrOptInfo.FixedParamCount(ctx.Callee);
-        if (r.Id >= 0 && r.Id < fixedParams && r.Id < ctx.ArgCount && !ctx.WrittenParam[r.Id]) {
+        // _eligibleCallee 已校验实参数等于物理形参数（含 sret）。
+        if (r.Id >= 0 && r.Id < ctx.ArgCount && !ctx.WrittenParam[r.Id]) {
             return ctx.Args[r.Id];   // 只读形参直代入实参寄存器
         }
         return new TypedReg(r.Id + ctx.Offset, r.Type);

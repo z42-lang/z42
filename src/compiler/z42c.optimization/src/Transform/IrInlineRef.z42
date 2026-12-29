@@ -22,9 +22,7 @@ internal sealed class IrInlineRef {
     }
 
     public static InlineState CreateState(IrFunction caller) {
-        InlineState st = new InlineState(IrInlineRef._safeRunningMax(caller));
-        st.LabelCtr = IrInlineRef._nextLabelCtr(caller);
-        return st;
+        return new InlineState(IrInlineRef._safeRunningMax(caller));
     }
 
     private static int _safeRunningMax(IrFunction f) {
@@ -57,7 +55,7 @@ internal sealed class IrInlineRef {
         return rmax;
     }
 
-    private static int _nextLabelCtr(IrFunction f) {
+    public static int NextLabelCtr(IrFunction f) {
         int next = 0;
         for (int b = 0; b < f.BlockCount; b++) {
             string lbl = f.Blocks[b].Label;
@@ -75,21 +73,25 @@ internal sealed class IrInlineRef {
     }
 
     public static IrInlineRef Analyze(IrFunction caller) {
-        bool[] a = new bool[caller.MaxReg + 2];
+        // 与取址检查共用一次扫描。没有直接调用时无需构造内联状态。
+        bool hasCall = false;
+        bool[] a = null;
         bool hasLocal = false;
-        bool hasAny = false;
         for (int bi = 0; bi < caller.BlockCount; bi++) {
             IrBlock blk = caller.Blocks[bi];
             for (int ii = 0; ii < blk.InstrCount; ii++) {
                 IrInstr ins = blk.Instrs[ii];
+                if (ins is CallInstr) { hasCall = true; continue; }
                 if ((ins is LoadLocalAddrInstr) || (ins is LoadElemAddrInstr) || (ins is LoadFieldAddrInstr)) {
+                    if (a == null) { a = new bool[caller.MaxReg + 2]; }
                     int d = IrOptInfo.DstId(ins);
-                    if (d >= 0 && d < a.Length) { a[d] = true; hasAny = true; }
+                    if (d >= 0 && d < a.Length) { a[d] = true; }
                     if (ins is LoadLocalAddrInstr) { hasLocal = true; }
                 }
             }
         }
-        if (hasAny) { IrInlineRef._closeCopies(caller, a); }
+        if (!hasCall) { return null; }
+        if (a != null) { IrInlineRef._closeCopies(caller, a); }
         int[] defs = hasLocal ? IrRegCounts.Defs(caller) : null;
         int[] reads = hasLocal ? IrRegCounts.Reads(caller) : null;
         return new IrInlineRef(a, hasLocal, defs, reads);
@@ -116,6 +118,7 @@ internal sealed class IrInlineRef {
     }
 
     public bool PassesAddress(CallInstr call) {
+        if (this.AddrRegs == null) { return false; }
         for (int i = 0; i < call.ArgCount; i++) {
             int r = call.Args[i].Id;
             if (r >= 0 && r < this.AddrRegs.Length && this.AddrRegs[r]) { return true; }

@@ -52,9 +52,17 @@ void test_inline_lookup_multiblock_phase() {
         new IrBlock("exit", new IrInstr[0], 0, original.Term, true)
     };
     leaf.BlockCount = 2;
-    IrInline.Run(m);
     IrFunction caller = m.Functions[127];
-    Assert.True(caller.BlockCount > 1);
+    // 入口没有调用，第二块才需要展开。新生成的续延块必须避开已有标签。
+    caller.Blocks = new IrBlock[] {
+        new IrBlock("__ilc0", new IrInstr[0], 0, new BrTerm("entry"), true),
+        caller.Blocks[0]
+    };
+    caller.BlockCount = 2;
+    IrInline.Run(m);
+    Assert.Equal(5, caller.BlockCount);
+    Assert.Equal("__ilc0", caller.Blocks[0].Label);
+    Assert.Equal("__ilc1", caller.Blocks[4].Label);
     int b = 0;
     while (b < caller.BlockCount) {
         int i = 0;
