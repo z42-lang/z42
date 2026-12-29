@@ -882,13 +882,19 @@ impl TaskRuntime {
     }
 }
 
+/// The caller still owns this wait slot: it never reached the scheduler's park step.
+#[cold]
+pub(crate) fn abandon_wait_slot(ctx: &VmContext, slot: u64) {
+    if slot != 0 {
+        drop(ctx.core().exec().task_runtime.retire_wait(ctx.heap(), slot));
+    }
+}
+
 /// The caller still owns this chain: it never reached the scheduler's park step.
 #[cold]
 pub(crate) fn abandon_wait(ctx: &VmContext, head: ObjRef) {
     if let Ok((slot, _)) = crate::tasks::async_cont::peel_park_sentinel(head) {
-        if slot != 0 {
-            drop(ctx.core().exec().task_runtime.retire_wait(ctx.heap(), slot));
-        }
+        abandon_wait_slot(ctx, slot);
     }
 }
 

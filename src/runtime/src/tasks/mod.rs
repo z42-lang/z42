@@ -9,5 +9,5 @@ mod task_sched;
 #[cfg(feature = "interp")]
 pub(crate) use task_sched::{
     BlockingJob, CancellationRegistry, SpawnedEnvRoot, TaskRuntime, WaitMode,
-    abandon_wait, make_canceled_exception, make_timeout_exception, monotonic_ns,
+    abandon_wait, abandon_wait_slot, make_canceled_exception, make_timeout_exception, monotonic_ns,
 };

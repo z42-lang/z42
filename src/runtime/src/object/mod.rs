@@ -117,9 +117,11 @@ pub(crate) use struct_access::{
 pub use owned_object::OwnedObject;
 pub use monitor::Monitor;
 pub use continuation::ContinuationInfo;
+#[cfg(test)]
+pub(crate) use continuation::alloc_continuation;
 #[cfg_attr(not(feature = "interp"), allow(unused_imports))]
 pub(crate) use continuation::{
-    alloc_continuation, alloc_continuation_rooted, continuation_meta, continuation_next, continuation_values, RefTarget,
+    alloc_continuation_rooted, continuation_meta, continuation_next, continuation_values, RefTarget,
     for_each_continuation_live_value, set_continuation_next, ResumedStructView,
 };
 pub(crate) use monitor::{Acquired, ExecOwner, MonitorWaker};

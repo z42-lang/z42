@@ -246,8 +246,7 @@ fn failed_start_releases_task_and_scope_without_managed_fault() {
 
     // A join and an ordinary subscriber must both observe the failed start.
     rt.scope_join(ctx.heap(), ctx.exec(), scope).unwrap();
-    let (head, _) = ctx.exec().take_async_cont().unwrap();
-    let join = crate::object::continuation_meta(&head).unwrap().wait_slot_id;
+    let (join, _) = ctx.exec().take_async_suspend().unwrap();
     assert_ne!(join, 0);
     assert!(!rt.wait_slots.ready(join));
 
@@ -278,7 +277,7 @@ fn retired_wait_owns_target_until_delivery_or_unwind() {
     let baseline = heap.stats().roots_pinned;
     for unwind in [false, true] {
         assert_eq!(rt.wait_any_settled(&ctx, &array).unwrap(), -1);
-        assert!(ctx.exec().take_async_cont().is_some());
+        assert!(ctx.exec().take_async_suspend().is_some());
         let [id] = rt.wait_slots.ids()[..] else { panic!("one suspended wait expected") };
         assert!(rt.win_wait_slot(id, WAIT_READY, 1));
         let retired = rt.retire_wait(heap, id).unwrap();
@@ -487,7 +486,7 @@ fn quiet_monitor_releases_retired_selectors_and_still_wakes_the_live_slot() {
     }
     for winner in [WAIT_CANCELED, WAIT_TIMEOUT, WAIT_READY] {
         rt.wait_signals(&ctx, &module, &monitors, &fresh, 0).unwrap();
-        assert!(ctx.exec().take_async_cont().is_some());
+        assert!(ctx.exec().take_async_suspend().is_some());
         let ids = rt.wait_slots.ids();
         assert_eq!(ids.len(), 1);
         if winner == WAIT_READY {
@@ -904,9 +903,10 @@ fn jit_suspend_real_task_reuses_registers_and_retires_failed_wait() {
         if active {
             ctx.exec().pop_frame();
             assert_eq!(status, 2);
-            let (head, tail) = ctx.exec().take_async_cont().unwrap();
+            let (slot, cont) = ctx.exec().take_async_suspend().unwrap();
+            let (_, tail) = cont.unwrap();
             let meta = crate::object::continuation_meta(&tail).unwrap();
-            super::abandon_wait(&ctx, head);
+            super::abandon_wait_slot(&ctx, slot);
             assert_eq!((meta.resume_block, meta.resume_instr), (1, 1));
             assert_eq!(meta.call_site_offset, 1 << 16);
         } else {

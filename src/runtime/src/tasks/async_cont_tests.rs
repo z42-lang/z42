@@ -146,23 +146,23 @@ fn inner_loop_yields_preserve_outer_continuation_pointer_o1() {
     let initial = crate::exec::engine::invoke(&vm, &m, &m.functions[1], &[]).unwrap();
     assert!(matches!(initial, ExecOutcome::Suspended));
 
-    // Chain on first suspend: sentinel -> Inner -> Outer
+    // Chain on first suspend: Inner -> Outer (no leading sentinel object).
     let (mut head, initial_outer) = vm.exec().take_async_cont().expect("pending cont");
     let mut yields = 0usize;
     let final_outcome = loop {
         match resume_continuation_step(&vm, &m, head).unwrap() {
             ContinuationStep::Completed(out) => break out,
-            ContinuationStep::Yielded { head: next_head } => {
+            ContinuationStep::Yielded { head: Some(next_head), .. } => {
                 yields += 1;
                 // Verify `Outer`'s continuation block was NOT reallocated — exact same ObjRef!
-                let inner_cont = continuation_next(&next_head).expect("inner cont");
-                let outer_cont = continuation_next(&inner_cont).expect("outer cont");
+                let outer_cont = continuation_next(&next_head).expect("outer cont");
                 assert!(
                     ObjRef::ptr_eq(&outer_cont, &initial_outer),
                     "O(1) resume invariant: outer continuation must remain untouched in place"
                 );
                 head = next_head;
             }
+            ContinuationStep::Yielded { head: None, .. } => panic!("expected Inner -> Outer chain"),
         }
     };
     assert_eq!(yields, 3, "4 total yields: 1 on initial call + 3 on resumed steps");
@@ -473,7 +473,7 @@ fn resume_scratch_recaptures_restored_struct_before_yielding_again() {
         terminator: Terminator::Ret { reg: Some(0) },
     }], vec![])]);
     let head = restored_structs(&vm, &[resume_box(&vm)], false);
-    let ContinuationStep::Yielded { head } = resume_continuation_step(&vm, &m, head).unwrap()
+    let ContinuationStep::Yielded { head: Some(head), .. } = resume_continuation_step(&vm, &m, head).unwrap()
         else { panic!("expected a second suspension") };
     assert_eq!(vm.exec().struct_arena_mark(), 0);
     let step = resume_continuation_step(&vm, &m, head).unwrap();

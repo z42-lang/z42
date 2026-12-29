@@ -42,6 +42,22 @@ pub(crate) enum ForwardShape {
     EqI64,
 }
 
+const FN_FLAG_NO_SUSPEND: u8 = 1 << 0;
+const FN_FLAG_IS_CTOR: u8 = 1 << 1;
+
+fn is_constructor_fn_name(name: &str) -> bool {
+    let Some(dot) = crate::zpkg::index::type_names::last_top_dot(name) else {
+        return false;
+    };
+    let owner = &name[..dot];
+    let member = &name[dot + 1..];
+    let member_base = member.split_once('$').map_or(member, |(base, _)| base);
+    let member_base = member_base
+        .split_once('<')
+        .map_or(member_base, |(base, _)| base);
+    !member_base.is_empty() && member_base == crate::zpkg::index::type_names::simple(owner)
+}
+
 pub type OwnerInitCell = Arc<OnceLock<Option<Arc<TypeDesc>>>>;
 #[derive(Debug)]
 pub struct Function {
@@ -58,6 +74,8 @@ pub struct Function {
     pub(crate) lowered_ir: OnceLock<Box<super::lowered_ir::CachedIrFunction>>,
     /// Base offset into the VM's `StrTable` added to every `ConstStr` operand in this function.
     str_base: u32,
+    /// Precomputed async-suspension boundary flags (`FN_FLAG_NO_SUSPEND | FN_FLAG_IS_CTOR`).
+    suspend_flags: u8,
     sites: OnceLock<Box<CodeSites>>,
     suspend_liveness: OnceLock<Box<SuspendLiveness>>,
     /// 128-bit GC root mask `[lo, hi]` published by the optimizing JIT for `Normal` activations
@@ -75,6 +93,13 @@ impl Function {
         Self::from_definition(Arc::new(definition))
     }
     pub(crate) fn from_definition(definition: Arc<ir::Function>) -> Self {
+        let mut suspend_flags = 0u8;
+        if definition.custom_attributes().iter().any(|a| a.type_name == "$NoSuspend") {
+            suspend_flags |= FN_FLAG_NO_SUSPEND;
+        }
+        if is_constructor_fn_name(&definition.name) {
+            suspend_flags |= FN_FLAG_IS_CTOR;
+        }
         Self {
             definition,
             resolved: OnceLock::new(),
@@ -86,6 +111,7 @@ impl Function {
             call_init_ready: AtomicU32::new(0),
             lowered_ir: OnceLock::new(),
             str_base: 0,
+            suspend_flags,
             sites: OnceLock::new(),
             suspend_liveness: OnceLock::new(),
             jit_gc_root_mask: [
@@ -96,6 +122,14 @@ impl Function {
             decoded_def: OnceLock::new(),
             lazy_debug: None,
         }
+    }
+    #[inline]
+    pub fn is_no_suspend(&self) -> bool {
+        (self.suspend_flags & FN_FLAG_NO_SUSPEND) != 0
+    }
+    #[inline]
+    pub fn blocks_async_suspend(&self) -> bool {
+        self.suspend_flags != 0
     }
     #[inline]
     pub(crate) fn set_lazy_body(

@@ -135,6 +135,7 @@ pub(crate) use state::ExecState;
 
 mod thread_state;
 pub use thread_state::{ThreadExecState, current_tier, push_frame, refresh_tier};
+pub(crate) use thread_state::with_current_sched_exec;
 
 pub(crate) mod ir_lower;
 pub(crate) mod services;

@@ -8,8 +8,7 @@ use crate::metadata::dispatch::fn_by_id;
 use crate::metadata::{Function, Module};
 use crate::object::identity::AssemblyId;
 use crate::object::{
-    alloc_continuation, continuation_meta, continuation_next,
-    set_continuation_next, ContinuationInfo, ObjRef, Value,
+    continuation_meta, continuation_next, set_continuation_next, ContinuationInfo, ObjRef, Value,
 };
 use crate::vm::VmContext;
 use crate::zpkg::ir::METHOD_FLAG_SRET;
@@ -23,7 +22,7 @@ pub(crate) enum ContinuationStep {
     Completed(ExecOutcome),
     /// The active inner frame yielded/suspended again; `head` is the new innermost
     /// leaf continuation already spliced onto any remaining outer parent frames.
-    Yielded { head: ObjRef },
+    Yielded { wait_slot_id: u64, head: Option<ObjRef> },
 }
 
 pub(crate) enum StepInput {
@@ -48,25 +47,17 @@ impl Drop for ActiveAsyncParentGuard<'_> {
     }
 }
 
-/// Push a leaf yield sentinel continuation onto `ctx.exec().async_cont` (`__async_yield`).
+/// Push a leaf yield sentinel onto `ctx.exec()` (`__async_yield`).
 pub(crate) fn push_yield_sentinel(ctx: &VmContext) -> Result<()> {
     push_park_sentinel(ctx.heap(), ctx.exec(), 0)
 }
 
-/// Push a leaf park sentinel continuation carrying `wait_slot_id` (`0` = plain yield).
+/// Record a pending leaf async park/yield (`wait_slot_id == 0` for plain yield)
+/// directly on `exec` without allocating a sentinel GC `Object` or `Arc<ContinuationInfo>`.
 pub(crate) fn push_park_sentinel(
-    heap: &crate::gc::Heap, exec: &crate::exec::ThreadExecState, wait_slot_id: u64,
+    _heap: &crate::gc::Heap, exec: &crate::exec::ThreadExecState, wait_slot_id: u64,
 ) -> Result<()> {
-    let meta = if wait_slot_id == 0 {
-        ContinuationInfo::yield_sentinel_arc()
-    } else {
-        Arc::new(ContinuationInfo::park_sentinel(wait_slot_id))
-    };
-    let val = alloc_continuation(heap, meta, &[]);
-    let Value::Object(obj) = val else {
-        bail!("push_park_sentinel: alloc_continuation did not return an object");
-    };
-    exec.set_async_cont(obj, obj);
+    exec.set_async_park(wait_slot_id);
     Ok(())
 }
 
@@ -130,13 +121,15 @@ pub(crate) fn capture_frame(
     method_type_args: &[Arc<str>],
     refs: &[z42_abi::types::AbiRefWriteback],
 ) -> Result<()> {
-    let Some((head, tail)) = ctx.exec().take_async_cont() else {
+    let Some((park_slot, cont)) = ctx.exec().take_async_suspend() else {
         bail!("__async_suspend slow path entered without a pending continuation chain");
     };
     let mut pins = ctx.exec().scoped_roots();
-    pins.pin(Value::Object(head));
+    if let Some((head, _)) = cont {
+        pins.pin(Value::Object(head));
+    }
 
-    let child = continuation_meta(&tail);
+    let child = cont.and_then(|(_, tail)| continuation_meta(&tail));
     let callee_returns_sret = child.as_ref().is_some_and(|m| m.return_sret_reg().is_some());
     let (call_site_offset, effective_dst_reg, expects_sret) = match suspension {
         Suspension::DirectCall if callee_returns_sret => {
@@ -208,7 +201,13 @@ pub(crate) fn capture_frame(
         }
         Ok(())
     };
-    capture_refs().inspect_err(|_| super::task_sched::abandon_wait(ctx, head))?;
+    let abandon_pending = || {
+        super::task_sched::abandon_wait_slot(ctx, park_slot);
+        if let Some((head, _)) = cont {
+            super::task_sched::abandon_wait(ctx, head);
+        }
+    };
+    capture_refs().inspect_err(|_| abandon_pending())?;
 
     let mut live_values: SmallVec<[Value; 16]> = SmallVec::with_capacity(live_regs.len());
     let mut struct_bits: u64 = 0;
@@ -226,7 +225,7 @@ pub(crate) fn capture_frame(
                     cached
                 } else {
                     let b = box_struct_slot(ctx, idx, frame_id).inspect_err(|_| {
-                        super::task_sched::abandon_wait(ctx, head);
+                        abandon_pending();
                     })?;
                     pins.pin(b);
                     boxed_cache.push(((idx, frame_id), b));
@@ -243,7 +242,7 @@ pub(crate) fn capture_frame(
             }
             Value::StructRefHeap { idx, frame_id } => {
                 let view = ctx.exec().struct_view(idx, frame_id).inspect_err(|_| {
-                    super::task_sched::abandon_wait(ctx, head);
+                    abandon_pending();
                 })?;
                 let views = struct_views.get_or_insert_with(|| vec![None; live_regs.len()]);
                 match view {
@@ -271,7 +270,7 @@ pub(crate) fn capture_frame(
             | Value::StackArray { .. }
             | Value::Ref { .. }
             | Value::PinnedView { .. } => {
-                super::task_sched::abandon_wait(ctx, head);
+                abandon_pending();
                 bail!(
                     "cannot capture frame-scoped handle {val:?} in register r{reg_u16} across await in `{}`",
                     func.name
@@ -342,11 +341,15 @@ pub(crate) fn capture_frame(
         |v| ctx.exec().scoped_root(v),
     );
     let Value::Object(caller_cont) = cont_val else {
-        super::task_sched::abandon_wait(ctx, head);
+        abandon_pending();
         bail!("alloc_continuation did not return an object");
     };
-    set_continuation_next(ctx.heap(), &tail, Some(caller_cont));
-    ctx.exec().set_async_cont(head, caller_cont);
+    if let Some((head, tail)) = cont {
+        set_continuation_next(ctx.heap(), &tail, Some(caller_cont));
+        ctx.exec().set_async_cont_with_slot(head, caller_cont, park_slot);
+    } else {
+        ctx.exec().set_async_cont_with_slot(caller_cont, caller_cont, park_slot);
+    }
     Ok(())
 }
 
@@ -391,7 +394,7 @@ pub(crate) fn resume_continuation_with_input(
     let split_depth = ctx.exec().frame_stack_depth();
     let _guard = ActiveAsyncParentGuard::enter(ctx, Some(head), split_depth);
 
-    // Strip leading leaf yield sentinels (`__async_yield`).
+    // Strip leading leaf yield sentinels (`__async_yield`) if constructed by legacy tests.
     loop {
         let meta = continuation_meta(&head)
             .ok_or_else(|| anyhow!("corrupt continuation object: missing ContinuationInfo"))?;
@@ -441,13 +444,19 @@ pub(crate) fn resume_continuation_with_input(
                 None => return Ok(ContinuationStep::Completed(ExecOutcome::Thrown(exc))),
             },
             ExecOutcome::Suspended => {
-                let Some((new_head, new_tail)) = ctx.exec().take_async_cont() else {
+                let Some((wait_slot_id, cont)) = ctx.exec().take_async_suspend() else {
                     bail!("resumed frame returned Suspended without pending continuation");
                 };
-                if let Some(parent) = parent_opt {
-                    set_continuation_next(ctx.heap(), &new_tail, Some(parent));
-                }
-                return Ok(ContinuationStep::Yielded { head: new_head });
+                let new_head = match (cont, parent_opt) {
+                    (Some((h, t)), Some(parent)) => {
+                        set_continuation_next(ctx.heap(), &t, Some(parent));
+                        Some(h)
+                    }
+                    (Some((h, _)), None) => Some(h),
+                    (None, Some(parent)) => Some(parent),
+                    (None, None) => None,
+                };
+                return Ok(ContinuationStep::Yielded { wait_slot_id, head: new_head });
             }
         }
     }

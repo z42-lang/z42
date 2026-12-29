@@ -372,10 +372,13 @@ impl TaskRuntime {
                 ctx.exec().truncate_struct_arena(arena_mark);
                 let outcome = invoke_res?;
                 if matches!(outcome, ExecOutcome::Suspended) {
-                    let Some((head, _)) = ctx.exec().take_async_cont() else {
+                    let Some((wait_slot_id, cont)) = ctx.exec().take_async_suspend() else {
                         bail!("spawned task suspended without continuation chain");
                     };
-                    ContinuationStep::Yielded { head }
+                    ContinuationStep::Yielded {
+                        wait_slot_id,
+                        head: cont.map(|(head, _)| head),
+                    }
                 } else {
                     ContinuationStep::Completed(outcome)
                 }
@@ -400,9 +403,9 @@ impl TaskRuntime {
             ContinuationStep::Completed(outcome) => {
                 self.complete_task(ctx, module, task_id, outcome);
             }
-            ContinuationStep::Yielded { head } => {
+            ContinuationStep::Yielded { wait_slot_id, head } => {
                 ctx.counters().async_suspensions.fetch_add(1, Ordering::Relaxed);
-                let Some((slot_id, rem_head)) = self.take_parked_frame(ctx.heap(), head)? else {
+                let Some((slot_id, rem_head)) = self.take_parked_frame(ctx.heap(), wait_slot_id, head)? else {
                     self.complete_task(ctx, module, task_id, ExecOutcome::Returned(None));
                     return Ok(());
                 };
@@ -486,7 +489,7 @@ impl TaskRuntime {
         ctx: &VmContext,
         module: &Module,
     ) -> Result<ExecOutcome> {
-        let Some((initial_head, _)) = ctx.exec().take_async_cont() else {
+        let Some((initial_slot, initial_cont)) = ctx.exec().take_async_suspend() else {
             bail!("drive_root_continuation called without pending async_cont");
         };
         let nested_root = ctx.exec().is_driving_scheduler();
@@ -497,7 +500,7 @@ impl TaskRuntime {
             ctx.exec().current_root_owner_id()
         };
         ctx.exec().enter_scheduler_driver();
-        let res = self.drive_root_loop(ctx, module, initial_head);
+        let res = self.drive_root_loop(ctx, module, initial_slot, initial_cont.map(|(h, _)| h));
         ctx.exec().exit_scheduler_driver();
         self.flush_thread_ready(ctx.exec());
         if nested_root {
@@ -508,21 +511,36 @@ impl TaskRuntime {
     }
 
     // A sentinel with no caller cannot hand its wait off to a resumer.
-    fn take_parked_frame(&self, heap: &crate::gc::Heap, head: ObjRef) -> Result<Option<(u64, ObjRef)>> {
+    fn take_parked_frame(
+        &self,
+        heap: &crate::gc::Heap,
+        wait_slot_id: u64,
+        head_opt: Option<ObjRef>,
+    ) -> Result<Option<(u64, ObjRef)>> {
+        let Some(head) = head_opt else {
+            if wait_slot_id != 0 {
+                drop(self.retire_wait(heap, wait_slot_id));
+            }
+            return Ok(None);
+        };
+        if wait_slot_id != 0 {
+            return Ok(Some((wait_slot_id, head)));
+        }
         let (slot, frame) = peel_park_sentinel(head)?;
         if frame.is_none() && slot != 0 {
             drop(self.retire_wait(heap, slot));
         }
-        Ok(frame.map(|head| (slot, head)))
+        Ok(frame.map(|h| (slot, h)))
     }
 
     fn drive_root_loop(
         &self,
         ctx: &VmContext,
         module: &Module,
-        initial_head: ObjRef,
+        initial_slot: u64,
+        initial_head: Option<ObjRef>,
     ) -> Result<ExecOutcome> {
-        let Some((mut root_slot_id, first_head)) = self.take_parked_frame(ctx.heap(), initial_head)? else {
+        let Some((mut root_slot_id, first_head)) = self.take_parked_frame(ctx.heap(), initial_slot, initial_head)? else {
             return Ok(ExecOutcome::Returned(None));
         };
         let mut continuation = PersistentRoot::empty(ctx.heap());
@@ -561,8 +579,8 @@ impl TaskRuntime {
                 continuation.store(Value::Null);
                 match resume_continuation_with_input(ctx, module, head_obj, input)? {
                     ContinuationStep::Completed(outcome) => return Ok(outcome),
-                    ContinuationStep::Yielded { head } => {
-                        let Some((next_slot, nh)) = self.take_parked_frame(ctx.heap(), head)? else {
+                    ContinuationStep::Yielded { wait_slot_id, head } => {
+                        let Some((next_slot, nh)) = self.take_parked_frame(ctx.heap(), wait_slot_id, head)? else {
                             return Ok(ExecOutcome::Returned(None));
                         };
                         continuation.store(Value::Object(nh));
