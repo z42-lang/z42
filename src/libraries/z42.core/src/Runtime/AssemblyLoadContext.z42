@@ -6,7 +6,34 @@ using Std.Diagnostics;
 ///
 /// 把 zpkg 载入可界定边界的上下文：root（core / stdlib / 主程序所在，永驻不可回收）
 /// + collectible（按需创建，可卸载）。
-public sealed class AssemblyLoadContext : IDisposable {
+public class AssemblyLoadContext : IDisposable {
+    private AssemblyLoadContext? _handle;
+
+    /// 供子类创建可回收加载上下文的构造器。
+    ///
+    /// `automatic` 为 `true` 时按外部可达性自动回收；否则需显式调用 `Unload()`。
+    protected AssemblyLoadContext(string name, bool automatic = false) {
+        if (name == null) { throw new ArgumentNullException("name"); }
+        this.__init(name, automatic);
+    }
+
+    [Native("__lctx_init")]
+    private extern void __init(string name, bool automatic);
+
+    /// 子类可重写此钩子按请求解析程序集（对标 .NET `Load(AssemblyName)`）。
+    ///
+    /// 返回非 `null` 时采用该程序集；返回 `null` 时继续交由已订阅解析器或默认加载处理。
+    protected virtual Std.Reflection.Assembly? Load(AssemblyRequest request) {
+        return null;
+    }
+
+    internal Std.Reflection.Assembly? ResolveOverride(AssemblyRequest request) {
+        return this.Load(request);
+    }
+
+    /// 首次请求卸载时触发的实例级清理钩子（对标 .NET `Unloading` 事件）。
+    protected virtual void OnUnloading() {}
+
     /// 永驻 root 上下文（core / stdlib / 主程序所在），IsCollectible == false。
     // z42 stdlib 无静态属性先例，静态成员一律 extern 方法。
     [Native("__lctx_default")]
@@ -254,8 +281,12 @@ public sealed class AssemblyLoadContext : IDisposable {
             throw new Std.InvalidOperationException(
                 "root AssemblyLoadContext 永驻，不可卸载");
         }
+        bool firstUnload = this.IsActive();
         this.__unload();
         AssemblyResolvers.Detach(this.Id);
+        if (firstUnload) {
+            this.OnUnloading();
+        }
         this.ClearCaches();
     }
 

@@ -1,0 +1,75 @@
+namespace Z42CoreLoadContextSubclassTests;
+
+using Std.Reflection;
+using Std.Harness;
+
+internal sealed class CustomPluginContext : AssemblyLoadContext {
+    public int LoadCalls = 0;
+    public int UnloadCalls = 0;
+    public string LastRequestedPath = "";
+    public string LastRequestedName = "";
+    public bool LastIsByName = false;
+    private readonly Assembly? _redirect;
+
+    public CustomPluginContext(string name, Assembly? redirect = null, bool automatic = false)
+        : base(name, automatic) {
+        this._redirect = redirect;
+    }
+
+    protected override Assembly? Load(AssemblyRequest request) {
+        this.LoadCalls = this.LoadCalls + 1;
+        this.LastRequestedPath = request.Path;
+        this.LastRequestedName = request.Name;
+        this.LastIsByName = request.IsByName;
+        return this._redirect;
+    }
+
+    protected override void OnUnloading() {
+        this.UnloadCalls = this.UnloadCalls + 1;
+    }
+}
+
+[Test]
+public static void test_subclass_alc_identity_and_unloading_hook() {
+    var ctx = new CustomPluginContext("custom-plugin");
+    Assert.True(ctx.IsCollectible);
+    Assert.Equal("custom-plugin", ctx.Name);
+    Assert.True(ctx.Id > 0);
+    Assert.Equal(0, ctx.UnloadCalls);
+
+    ctx.Unload();
+    Assert.Equal(1, ctx.UnloadCalls);
+    // Repeated Unload is idempotent and does not fire OnUnloading twice.
+    ctx.Unload();
+    Assert.Equal(1, ctx.UnloadCalls);
+}
+
+[Test]
+public static void test_subclass_alc_load_override_intercepts_requests() {
+    var defaultAssemblies = AssemblyLoadContext.Default().GetAssemblies();
+    Assert.True(defaultAssemblies.Length > 0);
+    var shared = defaultAssemblies[0];
+
+    var ctx = new CustomPluginContext("redirect-ctx", shared);
+    try {
+        var resolved = ctx.Load("virtual/missing.zpkg");
+        Assert.Equal(1, ctx.LoadCalls);
+        Assert.Equal("virtual/missing.zpkg", ctx.LastRequestedPath);
+        Assert.False(ctx.LastIsByName);
+        Assert.True(Object.ReferenceEquals(shared, resolved));
+    } finally {
+        ctx.Dispose();
+    }
+    Assert.Equal(1, ctx.UnloadCalls);
+}
+
+[Test]
+public static void test_subclass_alc_null_name_throws() {
+    bool threw = false;
+    try {
+        var bad = new CustomPluginContext(null);
+    } catch (ArgumentNullException) {
+        threw = true;
+    }
+    Assert.True(threw);
+}
