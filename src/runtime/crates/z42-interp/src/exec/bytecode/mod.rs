@@ -58,6 +58,7 @@ mod call_ic;
 mod call_tail;
 mod cold;
 mod counted_loop;
+mod counted_loop_call;
 mod counted_loop_ext;
 mod counted_loop_wave3;
 mod dispatch;

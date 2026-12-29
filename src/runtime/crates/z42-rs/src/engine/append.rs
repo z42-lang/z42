@@ -251,6 +251,64 @@ impl GuardedAppend {
         }
     }
 
+    /// Resolve a monomorphic append receiver into `(count_cell, count, limit, arr_handle)`
+    /// for batched counted append loops. Returns `None` on any guard miss or when `count >= limit`.
+    ///
+    /// # Safety
+    /// - `layout` must be the validated [`VmLayout`] of the active VM.
+    /// - `mono` must be produced by [`Self::fast_mono_word`] for the same VM.
+    /// - `obj` must be rooted in the active frame.
+    #[inline]
+    pub unsafe fn try_resolve_backing(
+        layout: &VmLayout,
+        mono: u64,
+        obj: AbiValue,
+    ) -> Option<(*const AtomicU32, u32, u32, u64)> {
+        #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
+        {
+            let _ = (layout, mono, obj);
+            None
+        }
+        #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
+        {
+            if obj.tag != value_tag::OBJECT || mono == 0 || mono == MONO_EMPTY {
+                return None;
+            }
+            let hdr = (obj.payload & layout.obj_handle_addr_mask) as *const u8;
+            let td = unsafe {
+                *(hdr
+                    .offset(layout.obj_type_desc_offset as isize)
+                    .cast::<*const u8>())
+            };
+            let tid = unsafe { *(td.offset(layout.obj_type_id_offset as isize).cast::<u32>()) };
+            if (mono >> 32) as u32 != tid {
+                return None;
+            }
+            let fields = unsafe { hdr.offset(layout.obj_fields_offset as isize) };
+            let count_off = ((mono >> 20) & 0xFFF) as usize;
+            let limit_off = ((mono >> 10) & 0x3FF) as usize;
+            let arr_off = (mono & 0x3FF) as usize;
+            let count_cell = unsafe { fields.add(count_off).cast::<AtomicU32>() };
+            let count_u32 = unsafe { (&*count_cell).load(Ordering::Relaxed) };
+            let limit_u32 =
+                unsafe { (&*fields.add(limit_off).cast::<AtomicU32>()).load(Ordering::Relaxed) };
+            if (count_u32 as i32) < 0 || (limit_u32 as i32) <= (count_u32 as i32) {
+                return None;
+            }
+            let arr_raw =
+                unsafe { (&*fields.add(arr_off).cast::<AtomicU64>()).load(Ordering::Acquire) };
+            if (arr_raw & layout.ref_word_kind_mask) != layout.ref_word_rk_array {
+                return None;
+            }
+            Some((
+                count_cell,
+                count_u32,
+                limit_u32,
+                arr_raw & !layout.ref_word_kind_mask,
+            ))
+        }
+    }
+
     /// Execute the guarded primitive-array append directly on pre-fetched `(obj, item)` values.
     ///
     /// # Safety
