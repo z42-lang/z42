@@ -116,6 +116,30 @@ fn check_chains(module: &Module, data: bool) {
 }
 
 #[test]
+fn registry_capacity_excludes_imported_layouts_and_duplicate_names() {
+    // Exercise assembly after layout validation, with only the nominal keys
+    // needed here. The private layout records must not become TypeDescs.
+    let mut layouts = super::super::embedded_unions::Regions::default();
+    let mut classes = Vec::new();
+    for i in 0..64 {
+        classes.push(class(&format!("$embedded.Frame{i}"), None));
+        layouts.insert(format!("Frame{i}"), Box::new([]));
+    }
+    let mut private = declarations(classes.clone());
+    build_registry(&mut private, &layouts, None);
+    assert_eq!(private.type_registry.capacity(), 0);
+
+    classes.extend((0..64).map(|_| class("Local", None)));
+    let mut mixed = declarations(classes);
+    build_registry(&mut mixed, &layouts, None);
+    let mut local = declarations(vec![class("Local", None)]);
+    build_package_type_registry(&mut local).unwrap();
+    assert_eq!(mixed.type_registry.len(), 1);
+    assert!(mixed.type_registry.contains_key("Local"));
+    assert_eq!(mixed.type_registry.capacity(), local.type_registry.capacity());
+}
+
+#[test]
 fn functionless_module_registers_base_fields_before_derived_types() {
     let mut module = type_chains(12, 4, true);
     assert_eq!(functions_by_owner(&module).capacity(), 0);
