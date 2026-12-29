@@ -1,7 +1,6 @@
 namespace Std.Runtime;
 
 // VM 时钟原语的唯一声明点（z42.io / z42.net / z42.harness 都委托到这里，不重复声明 extern）。
-// 刻意保持最小：只有两个裸原语，语义包装（DateTime / TimeSpan / Stopwatch）在 Std.Time。
 
 /// VM 时钟原语的唯一声明点。只在需要裸数值时直接用它；语义包装在 `Std.Time`。
 public static class Clock {
@@ -12,4 +11,11 @@ public static class Clock {
     /// 单调高精度纳秒（不跳变；用于测时长）。
     [Native("__time_now_mono_ns")]
     public static extern long MonoNanos();
+
+    /// 当前进程的累计 CPU 时间，单位为纳秒，实际分辨率取决于系统。
+    /// 对两次读数取差，得到进程内所有线程消耗的用户态和内核态 CPU 时间。
+    /// 等待时间不计入，多线程并行时结果可能超过同一时段的墙钟耗时。
+    /// 不支持进程时钟的平台（如浏览器 Wasm）抛出 NotSupportedException。
+    [Native("__time_process_cpu_ns")]
+    public static extern long ProcessCpuNanos();
 }

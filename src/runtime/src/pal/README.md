@@ -22,7 +22,7 @@ runtime 其余模块**零 cfg 调用** OS 服务。每个 concern 提供平台�
 | `console.rs` | 区分有效 console 输入与交互终端（移动端、浏览器及无输入句柄的宿主不访问 stdin）；`HostSinks`：宿主重定向 `Console` 输出的 sink 单元，会话持有、每 VM 克隆 |
 | `mem.rs` | 页大小、GC chunk 页的 `decommit` / `recommit` |
 | `thread.rs` | 栈边界、`current_token()`、`run_with_stack()` |
-| `time.rs` | `HAS_CLOCK`、`monotonic_us()` / `monotonic_ns()`、`wall_unix_ms()` / `wall_unix_ns()` |
+| `time.rs` | `HAS_CLOCK`、`monotonic_us()` / `monotonic_ns()`、`wall_unix_ms()` / `wall_unix_ns()`、`process_cpu_ns()` |
 | `net.rs` | socket 的 OS 部分：`wait_readable()`（可中断 accept 等待）/ `set_tcp_keepalive()`（`net` feature）；跨平台 errno ↔ Winsock 码映射已统一迁至 `z42_rs::socket_error` |
 | `signal.rs` | fatal-signal 注册 + `install_interrupt_handler`（POSIX 自管道转发 `SIGINT`/`SIGTERM`、Windows `SetConsoleCtrlHandler`）+ `sigsafe` async-signal-safe write + `signal_name` + reset/reraise |
 

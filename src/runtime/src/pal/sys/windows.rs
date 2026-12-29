@@ -98,6 +98,32 @@ pub(crate) mod net {
 pub(crate) mod process {
     use std::process::{Child, Command, ExitStatus};
 
+    pub(crate) fn cpu_time() -> std::io::Result<std::time::Duration> {
+        use std::ffi::c_void;
+        #[repr(C)]
+        #[derive(Default)]
+        struct FileTime { low: u32, high: u32 }
+        impl FileTime {
+            fn duration(&self) -> std::time::Duration {
+                let ticks = (u64::from(self.high) << 32) | u64::from(self.low);
+                std::time::Duration::new(ticks / 10_000_000, (ticks % 10_000_000) as u32 * 100)
+            }
+        }
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentProcess() -> *mut c_void;
+            fn GetProcessTimes(process: *mut c_void, creation: *mut FileTime, exit: *mut FileTime,
+                               kernel: *mut FileTime, user: *mut FileTime) -> i32;
+        }
+        let [mut creation, mut exit, mut kernel, mut user]: [FileTime; 4] = Default::default();
+        // SAFETY: the current-process pseudo-handle is always valid and needs no close.
+        // Each output points to a distinct, writable FILETIME.
+        if unsafe { GetProcessTimes(GetCurrentProcess(), &mut creation, &mut exit, &mut kernel, &mut user) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(kernel.duration() + user.duration())
+    }
+
     pub(crate) fn exit_code(status: ExitStatus) -> i64 {
         match status.code() {
             Some(c) => c as i64,

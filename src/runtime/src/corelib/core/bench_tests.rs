@@ -36,3 +36,11 @@ fn now_ns_arity_mismatch_raises() {
     let msg = format!("{err:#}");
     assert!(msg.contains("expects 0") || msg.contains("argument"), "实际消息：{msg}");
 }
+
+#[test]
+fn process_cpu_clock_requires_no_arguments() {
+    let ctx = ctx();
+    let err = crate::exec::builtin_dispatch::exec_builtin_value(&ctx, "__time_process_cpu_ns", &[Value::I64(1)])
+        .expect_err("one-arg call must raise");
+    assert!(format!("{err:#}").contains("takes 0 argument"), "{err:#}");
+}

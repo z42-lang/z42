@@ -270,7 +270,10 @@ pub fn monotonic_us() -> u64;                               // 无时钟时每�
 pub fn monotonic_ns() -> u64;
 pub fn wall_unix_ms() -> i64;                               // 无时钟时为 0
 pub fn wall_unix_ns() -> u64;
+pub(crate) fn process_cpu_ns() -> std::io::Result<i64>;
 ```
+
+进程 CPU 时钟累计当前进程所有线程的用户态和内核态执行时间。Linux、Android 和 Apple 平台使用 `clock_gettime(CLOCK_PROCESS_CPUTIME_ID)`，Windows 将 `GetProcessTimes` 的两个 CPU 计数相加。返回值用纳秒表示，分辨率由操作系统决定。Wasm 等缺少该时钟的目标返回 `Unsupported`，由 `Clock.ProcessCpuNanos()` 抛出 `NotSupportedException`。
 
 Web 宿主在 z42_web_init 中注册 `wall_ms` 回调，通过 JavaScript 的 `Date.now()` 获取 Unix 毫秒，并报告 `clock` 能力。未注册回调的裸 wasm 模块仍返回 0。墙钟可因系统校时而跳变，不能用于测量 GC 停顿。
 
