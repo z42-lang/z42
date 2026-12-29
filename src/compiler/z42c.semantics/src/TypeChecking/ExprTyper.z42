@@ -70,6 +70,13 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
         return this._bindExpr(target, env);
     }
 
+    internal MemberExpr ImplicitLambdaFieldAccess(IdentExpr id, TypeEnv env) {
+        if (!this._tc._lambdaActive || this._tc._lambdaLocals.ContainsKey(id.Name) || env.LookupVar("this") == null) {
+            return null;
+        }
+        return new MemberExpr(new IdentExpr("this", id.Span), id.Name, id.Span);
+    }
+
     private BoundExpr _bindIdent(IdentExpr id, TypeEnv env, bool writing = false) {
             // PR6b：编译期宏 `name!()`（parser 译成 IdentExpr("$macro:*") 哨兵）只合法于参数默认值位——
             // 那两条路径（同包 OverloadBinder._adaptArgs / 跨包 _crossPkgDefault / 持久化 ClassDescBuilder）
@@ -86,14 +93,7 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
             object binding = env.LookupVarBinding(id.Name);
             Z42Type t = binding as Z42Type;
             if (t == null && binding != null) {
-                var field = binding as FieldSymbol;
-                var access = MemberResolver.ImplicitStructUnionProperty(id, field, env);
-                if (access != null) { return this._tc._member._bindMember(access, env, writing); }
-                if (!this._tc._overload.CheckUnionField(field, env.Symbols, id.Span)) {
-                    return new BoundError("unavailable union field layout", new Z42ErrorType(), id.Span);
-                }
-                this._tc._access.CheckGetter(field, writing, env, id.Span);
-                t = field.FieldType;
+                return this._bindFieldIdent(id, binding as FieldSymbol, env, writing);
             }
             if (t == null) {
                 MemberExpr inherited = this._tc._member.ImportedUnionPropertyAccess(id, env);
@@ -142,6 +142,18 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
                 return this._bindCapturedIdent(id, t, env);
             }
             return new BoundIdent(id.Name, t, id.Span);
+    }
+
+    private BoundExpr _bindFieldIdent(IdentExpr id, FieldSymbol field, TypeEnv env, bool writing) {
+        var memberAccess = this.ImplicitLambdaFieldAccess(id, env);
+        if (memberAccess != null) { return this._tc._member._bindMember(memberAccess, env, writing); }
+        var access = MemberResolver.ImplicitStructUnionProperty(id, field, env);
+        if (access != null) { return this._tc._member._bindMember(access, env, writing); }
+        if (!this._tc._overload.CheckUnionField(field, env.Symbols, id.Span)) {
+            return new BoundError("unavailable union field layout", new Z42ErrorType(), id.Span);
+        }
+        this._tc._access.CheckGetter(field, writing, env, id.Span);
+        return new BoundIdent(id.Name, field.FieldType, id.Span);
     }
 
     private BoundExpr _bindCapturedIdent(IdentExpr id, Z42Type type, TypeEnv env) {

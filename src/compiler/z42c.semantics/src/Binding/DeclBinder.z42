@@ -35,10 +35,9 @@ public sealed class DeclBinder {
         while (k < fnames.Length) {
             FieldSymbol fs = ct.Fields.Get(fnames[k]) as FieldSymbol;
             if (!fs.IsStatic) {
-                // 写入限制与联合访问需要保留实际字段。局部变量和参数可在更近的作用域遮蔽它。
-                if (fs.IsReadonly || fs.IsProp || fs.RequiredUnionType != null) {
-                    env.DefineFieldBinding(map == null ? fs : fs.WithType(TypeSubst.Apply(fs.FieldType, map)));
-                } else { env.Define(fnames[k], map == null ? fs.FieldType : TypeSubst.Apply(fs.FieldType, map)); }
+                // 所有实例字段均保留 FieldSymbol，供写入检查、联合访问及闭包内隐式 this 捕获区分于局部变量。
+                // 局部变量和参数在更近的作用域用 Define 登记 Z42Type，会自然遮蔽此绑定。
+                env.DefineFieldBinding(map == null ? fs : fs.WithType(TypeSubst.Apply(fs.FieldType, map)));
             }
             k = k + 1;
         }
