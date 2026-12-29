@@ -59,7 +59,13 @@ fn build_assembly(ctx: &VmContext, aid: AssemblyId) -> Result<Value> {
 
 fn ctx_handle_of(this: &Value) -> Result<ContextId, BuiltinError> {
     if let Value::Object(obj) = this {
-        if let NativeData::LoadContextHandle(id) = obj.borrow().native() { return Ok(*id); }
+        let borrowed = obj.borrow();
+        if let NativeData::LoadContextHandle(id) = borrowed.native() { return Ok(*id); }
+        if let Some(&slot) = borrowed.type_desc.field_index.get("_handle") {
+            if let Value::Object(inner) = borrowed.field_value(slot) {
+                if let NativeData::LoadContextHandle(id) = inner.borrow().native() { return Ok(*id); }
+            }
+        }
     }
     Err(BuiltinError::Argument("Expected an AssemblyLoadContext receiver".into()))
 }
@@ -130,6 +136,35 @@ pub(crate) mod typed {
         let handle = lctx_create_collectible(ctx, name)?;
         ctx.loader().enable_automatic(ctx_handle_of(&handle)?);
         Ok(handle)
+    }
+
+    /// Initialize a subclassed `AssemblyLoadContext` instance with a fresh collectible context.
+    #[builtin(name = "__lctx_init")]
+    pub(crate) fn lctx_init(ctx: &VmContext, this: &Value, name: &Str, automatic: bool) -> Result<(), BuiltinError> {
+        let Value::Object(obj) = this else {
+            return Err(BuiltinError::Argument("Expected an AssemblyLoadContext receiver".into()));
+        };
+        if ctx_handle_of(this).is_ok() {
+            return Err(BuiltinError::InvalidOperation("AssemblyLoadContext is already initialized".into()));
+        }
+        let cid = ctx.loader().create_collectible_context(name.as_ref());
+        if automatic {
+            ctx.loader().enable_automatic(cid);
+        }
+        let native = NativeData::LoadContextHandle(cid);
+        let td = ctx.loader().try_lookup_type(STD_LOADCONTEXT).ok_or_else(|| {
+            BuiltinError::InvalidOperation("load-context: AssemblyLoadContext not loaded".into())
+        })?;
+        let slots = vec![Value::Null; td.fields.len()];
+        let handle = ctx.heap().alloc_object(td, slots, native.clone());
+        let handle_slot = obj.borrow().type_desc.field_index.get("_handle").copied().ok_or_else(|| {
+            BuiltinError::InvalidOperation("AssemblyLoadContext missing _handle slot".into())
+        })?;
+        obj.borrow().set_field_value(handle_slot, &handle);
+        if let Some(slot) = ctx.loader().projection(&native) {
+            *slot.lock() = ctx.heap().make_weak(this);
+        }
+        Ok(())
     }
 
     #[builtin(name = "__lctx_automatic")]
