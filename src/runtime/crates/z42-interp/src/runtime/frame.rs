@@ -112,10 +112,9 @@ impl InterpFrame {
                 if !restored.is_empty() {
                     core::ptr::copy_nonoverlapping(restored.as_ptr(), dst, restored.len());
                 }
-                if !frame.lease.is_heap_backed() {
-                    for i in restored.len()..need {
-                        dst.add(i).write(AbiValue::NULL);
-                    }
+                if !frame.lease.is_heap_backed() && restored.len() < need {
+                    core::slice::from_raw_parts_mut(dst.add(restored.len()), need - restored.len())
+                        .fill(AbiValue::NULL);
                 }
             }
         }
@@ -154,60 +153,76 @@ impl InterpFrame {
         let offset = usize::from(receiver.is_some());
         let arg_count = indices.len() + offset;
         let need = arg_count.max(max_reg as usize);
+        let mut has_ref = receiver.is_some_and(|v| v.tag == z42_abi::types::value_tag::REF);
+        let clen = caller_regs.len();
+        // Pre-load 0..=3 caller arguments before touching `RegSlab` so LLVM proves `noalias`
+        // against `dst` and invalid register indices fail without acquiring a slab window.
+        let fast_args: Option<([AbiValue; 3], usize)> = match indices {
+            [] => Some(([AbiValue::NULL; 3], 0)),
+            &[i0] if (i0 as usize) < clen => {
+                let v0 = unsafe { *caller_regs.get_unchecked(i0 as usize) };
+                has_ref |= v0.tag == z42_abi::types::value_tag::REF;
+                Some(([v0, AbiValue::NULL, AbiValue::NULL], 1))
+            }
+            &[i0, i1] if (i0 as usize) < clen && (i1 as usize) < clen => {
+                let v0 = unsafe { *caller_regs.get_unchecked(i0 as usize) };
+                let v1 = unsafe { *caller_regs.get_unchecked(i1 as usize) };
+                has_ref |= (v0.tag == z42_abi::types::value_tag::REF)
+                    | (v1.tag == z42_abi::types::value_tag::REF);
+                Some(([v0, v1, AbiValue::NULL], 2))
+            }
+            &[i0, i1, i2]
+                if (i0 as usize) < clen && (i1 as usize) < clen && (i2 as usize) < clen =>
+            {
+                let v0 = unsafe { *caller_regs.get_unchecked(i0 as usize) };
+                let v1 = unsafe { *caller_regs.get_unchecked(i1 as usize) };
+                let v2 = unsafe { *caller_regs.get_unchecked(i2 as usize) };
+                has_ref |= (v0.tag == z42_abi::types::value_tag::REF)
+                    | (v1.tag == z42_abi::types::value_tag::REF)
+                    | (v2.tag == z42_abi::types::value_tag::REF);
+                Some(([v0, v1, v2], 3))
+            }
+            _ => None,
+        };
+        if fast_args.is_none() {
+            for &idx in indices {
+                if (idx as usize) >= clen {
+                    return Err(undefined_reg(idx));
+                }
+            }
+        }
         let mut frame = Self::new_leased(slab_fn(), need, 0, mta);
-        let mut has_ref = false;
         if need > 0 {
             let dst = frame.native.regs.ptr;
             if let Some(value) = receiver {
-                has_ref |= value.tag == z42_abi::types::value_tag::REF;
                 unsafe { dst.write(value) };
             }
-            let clen = caller_regs.len();
-            match indices {
-                [] => {}
-                &[i0] if (i0 as usize) < clen => {
-                    let v0 = unsafe { *caller_regs.get_unchecked(i0 as usize) };
-                    has_ref |= v0.tag == z42_abi::types::value_tag::REF;
-                    unsafe { dst.add(offset).write(v0) };
-                }
-                &[i0, i1] if (i0 as usize) < clen && (i1 as usize) < clen => {
-                    let v0 = unsafe { *caller_regs.get_unchecked(i0 as usize) };
-                    let v1 = unsafe { *caller_regs.get_unchecked(i1 as usize) };
-                    has_ref |= (v0.tag == z42_abi::types::value_tag::REF)
-                        | (v1.tag == z42_abi::types::value_tag::REF);
-                    unsafe {
-                        dst.add(offset).write(v0);
-                        dst.add(offset + 1).write(v1);
-                    }
-                }
-                &[i0, i1, i2]
-                    if (i0 as usize) < clen && (i1 as usize) < clen && (i2 as usize) < clen =>
-                {
-                    let v0 = unsafe { *caller_regs.get_unchecked(i0 as usize) };
-                    let v1 = unsafe { *caller_regs.get_unchecked(i1 as usize) };
-                    let v2 = unsafe { *caller_regs.get_unchecked(i2 as usize) };
-                    has_ref |= (v0.tag == z42_abi::types::value_tag::REF)
-                        | (v1.tag == z42_abi::types::value_tag::REF)
-                        | (v2.tag == z42_abi::types::value_tag::REF);
-                    unsafe {
-                        dst.add(offset).write(v0);
-                        dst.add(offset + 1).write(v1);
-                        dst.add(offset + 2).write(v2);
-                    }
-                }
-                _ => {
+            match fast_args {
+                Some((_, 0)) => {}
+                Some(([v0, _, _], 1)) => unsafe {
+                    dst.add(offset).write(v0);
+                },
+                Some(([v0, v1, _], 2)) => unsafe {
+                    dst.add(offset).write(v0);
+                    dst.add(offset + 1).write(v1);
+                },
+                Some(([v0, v1, v2], _)) => unsafe {
+                    dst.add(offset).write(v0);
+                    dst.add(offset + 1).write(v1);
+                    dst.add(offset + 2).write(v2);
+                },
+                None => {
                     for (i, &idx) in indices.iter().enumerate() {
-                        let Some(&val) = caller_regs.get(idx as usize) else {
-                            return Err(undefined_reg(idx));
-                        };
+                        let val = unsafe { *caller_regs.get_unchecked(idx as usize) };
                         has_ref |= val.tag == z42_abi::types::value_tag::REF;
                         unsafe { dst.add(i + offset).write(val) };
                     }
                 }
             }
-            if !frame.lease.is_heap_backed() {
-                for i in arg_count..need {
-                    unsafe { dst.add(i).write(AbiValue::NULL) };
+            if !frame.lease.is_heap_backed() && arg_count < need {
+                unsafe {
+                    core::slice::from_raw_parts_mut(dst.add(arg_count), need - arg_count)
+                        .fill(AbiValue::NULL);
                 }
             }
         }
