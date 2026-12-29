@@ -1,11 +1,11 @@
 namespace Z42ProcessCpuClockTests;
 
 using Std.Harness;
-using Std.Runtime;
 
 [Test]
 void test_process_cpu_clock() {
-    if (Platform.IsWasm()) {
+    if (!Platform.IsLinux() && !Platform.IsMacOS() && !Platform.IsWindows() &&
+        !Platform.IsAndroid() && !Platform.IsIos()) {
         bool unsupported = false;
         try { Clock.ProcessCpuNanos(); }
         catch (NotSupportedException e) { unsupported = true; }

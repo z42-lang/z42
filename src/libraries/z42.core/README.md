@@ -15,7 +15,7 @@
 | 接口契约（`IEquatable` / `IComparable` / `IEnumerable` / `IBoxedStorage` / `INumber` 等） | `src/Protocols/` |
 | 标准异常族 | `src/Exceptions/` |
 | 断言 `Assert`（全仓唯一，失败抛 `TestFailure`） | `src/Assert.z42` + `src/Failure.z42` |
-| 时间 `DateTime` / `TimeSpan` / `Stopwatch` | `src/Time/` |
+| 时间 `DateTime` / `TimeSpan` / `Stopwatch`、墙钟、单调时钟和进程 CPU 时钟 | `src/Time/`、`src/Clock.z42` |
 | 委托 / 多播 / 订阅 | `src/Delegates/` |
 | 反射 / 动态加载 / 运行时配置 | `src/Reflection/` / `src/Runtime/` |
 | 核心并发原语 `Task` / `TaskScope` / `Cancellation` / `Channel<T>` / `Mutex<T>` / `RwLock<T>` / `Semaphore` / `Atomic*` / `Selector` / `Thread` / `ThreadLocal<T>`（namespace `Std.Threading`） | `src/Threading/` |
