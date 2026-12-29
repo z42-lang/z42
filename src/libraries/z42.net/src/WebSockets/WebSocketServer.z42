@@ -148,13 +148,13 @@ public class WebSocketServer : IDisposable {
             }
             TcpClient peer = rawPeer;
             this._activeConns.Increment();
-            this._activePeers.WithLock((List<TcpClient> list) => { list.Add(peer); });
+            this._activePeers.Lock((List<TcpClient> list) => { list.Add(peer); });
             scope.Spawn(() => {
                 try {
                     this._serveAcceptedPeer(peer, tlsLis, handler);
                 } finally {
                     using var _shield = Cancellation.Shield();
-                    this._activePeers.WithLock((List<TcpClient> list) => { list.Remove(peer); });
+                    this._activePeers.Lock((List<TcpClient> list) => { list.Remove(peer); });
                     this._activeConns.Decrement();
                     gate.Release();
                 }

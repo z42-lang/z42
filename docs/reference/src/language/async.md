@@ -57,7 +57,7 @@ int Main() {
 - **预结算零开销工厂**：`Task.CompletedTask`、`Task.FromResult<T>(value)` / `Task<T>.FromResult(value)`、`Task.FromCanceled()` / `Task<T>.FromCanceled()`、`Task.FromException(ex)` / `Task<T>.FromException(ex)` 直接构造终态句柄，不进入调度表。
 - **延时、让出与阻塞卸载**：`Task.Sleep(ms)` / `Task.Sleep(TimeSpan)` 直接零分配挂起当前执行链；`Task.Delay(ms)` / `Task.Delay(TimeSpan)` 返回可参与组合子竞速的定时器 `Task`（`0` 返回 `CompletedTask`）；`Task.Yield()` / `Task.YieldIfNeeded()` 提供协作式让出；`Task.Blocking(fn)` 将同步阻塞工作卸载至弹性阻塞线程池并直接返回结果。
 - **限时等待与作用域超时**：`task.Wait(timeout)` / `task.Result(timeout)`（均支持 `long` 毫秒与 `TimeSpan`）直接挂接等待槽限时等待；`await task.WaitAsync(timeout)` 返回限时包装任务（超时抛 `TimeoutException` 但**不取消**原任务）；`using var _ = Task.Timeout(duration)` 为当前 `using` 作用域压入零分配相对截止时间。
-- **组合子、有界并发与多路复用**：`Task.WhenAll`（支持 `2..8` 异构元组与同构 `Task<T>[]` / `Task[]`，直接返回元组、`T[]` 或 `void`，任一失败立即重抛最早失败者的原始异常）；`Task.WhenAllSettled`（等待全部进入终态，不抛子任务异常）；`Task.WhenAny(..., bool cancelOthers = false)`（返回首个进入终态的胜出 `Task` / `Task<T>` 句柄，可选自动取消其余分支）；`Task.WhenEach`（按完成先后流式产出已完成 `Task` / `Task<T>` 句柄，单个任务失败不中断 `foreach`）；集合重载 `Task.WhenAllOf` / `WhenAllSettledOf` / `WhenAnyOf` / `WhenEachOf` 直接接受 `IEnumerable<Task<T>>`；`Task.Map<TIn, TOut>(items, maxConcurrency, fn)` 以有界工作池并发映射并保持输入顺序；`TaskPromise` / `TaskPromise<T>`（手动完成桥接）；`Selector`（统一多路复用 `Channel<T>`、`Task` 与超时）。
+- **组合子与多路复用**：`Task.WhenAll`（支持 `2..8` 异构元组、同构 `Task<T>[]` / `Task[]` 及 `IEnumerable<Task>` / `IEnumerable<Task<T>>`，直接返回元组、`T[]` 或 `void`，任一失败立即重抛最早失败者的原始异常）；`Task.WhenAllSettled`（等待全部进入终态，不抛子任务异常）；`Task.WhenAny(..., bool cancelOthers = false)`（返回首个进入终态的胜出 `Task` / `Task<T>` 句柄，可选自动取消其余分支）；`Task.WhenEach`（按完成先后流式产出已完成 `Task` / `Task<T>` 句柄，单个任务失败不中断 `foreach`）；`TaskPromise` / `TaskPromise<T>`（手动完成桥接）；`Selector`（统一多路复用 `Channel<T>`、`Task` 与超时）。
 
 ## 禁挂起边界契约（`[NoSuspend]`）
 
@@ -67,7 +67,7 @@ int Main() {
 
 - 实例构造器、`: base(...)` / `: this(...)` 构造链实参、实例/静态字段与自动属性初始化器、静态构造器 `.cctor`、`Activator.CreateInstance`、`ConstructorInfo.Invoke`、`new T()`
 - 隐式对象协议（`ToString()`、`Equals(object)`、`GetHashCode()`）与核心值协议接口（`IEquatable`、`IComparable`、`IComparer<T>`、`IEqualityComparer<T>`、`IFormattable`、`INumber`）
-- 同步锁与回调临界区（`Mutex<T>.Lock*`/`WithLock`/`TryWithLock`/`Read*`/`Update*`、`RwLock<T>.*`、`Task.Blocking`、`Cancellation.Register`、`CancellationToken.Register`、`Barrier` 后置回调、`Array.Sort`/`BinarySearch`、`List<T>.Sort`）及原生 C FFI 同步回调体内
+- 同步锁与回调临界区（`Mutex<T>.Lock*`/`Read*`/`Update*`、`RwLock<T>.*`、`Task.Blocking`、`Cancellation.Register`、`CancellationToken.Register`、`Barrier` 后置回调、`Array.Sort`/`BinarySearch`、`List<T>.Sort`）及原生 C FFI 同步回调体内
 - 显式标注 `[NoSuspend]` 的声明或 `[NoSuspend]` 委托 Lambda 体内（实现或覆写 `[NoSuspend]` 契约成员的实现本身不得挂起）
 
 反射 `MethodInfo.MaySuspend` 可在运行期无副作用查询任意方法或访问器是否可能挂起。
@@ -80,4 +80,4 @@ int Main() {
 | `E0515` | 在构造器、初始化器、`.cctor`、`[NoSuspend]` 上下文或隐式对象协议方法内执行可挂起操作，或对非 `Task` / `Task<T>` 表达式写 `await`。 |
 | `E0517` | 违反 `[NoSuspend]` 覆写/接口契约、误用 `[NoSuspend]` 标注目标、在声明或类型/Lambda 上书写已退役的 `async` 修饰符，或同一调用中已取址的 `ref` 实参跨越后续实参的挂起点。 |
 
-核心并发原语位于隐式加载的 `z42.core`（命名空间 `Std.Threading`）；高阶定时器、惰性缓存、状态广播、有限状态机与并行工具（`Timer`、`PeriodicTimer`、`AsyncLazy<T>`、`Watch<T>`、`StateMachine<TState, TEvent>`、`Once`、`CountdownEvent`、`Barrier`、`Parallel`）见 [z42.threading](https://z42-lang.github.io/z42/reference/stdlib/threading.html)。
+核心并发原语位于隐式加载的 `z42.core`（命名空间 `Std.Threading`）；高阶周期节拍器、广播通道、惰性缓存、状态机与数据并行工具（`PeriodicTimer`、`Broadcast<T>`、`Watch<T>`、`AsyncLazy<T>`、`StateMachine<TState, TEvent>`、`Once`、`CountdownEvent`、`Barrier`、`Parallel`）见 [z42.threading](https://z42-lang.github.io/z42/reference/stdlib/threading.html)。

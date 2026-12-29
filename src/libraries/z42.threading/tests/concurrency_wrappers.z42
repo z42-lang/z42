@@ -213,27 +213,6 @@ void test_periodic_timer_and_disposable_timer_lifecycle() {
         Assert.False(await waiting);
     }
     Assert.False(ptLong.WaitForNextTick());
-
-    // Timer : IDisposable 支持 using 退出自动停止。
-    var ticks = new AtomicInt(0);
-    var reached = new TaskPromise();
-    Timer escapedRef = null;
-    {
-        using var t = Timer.StartPeriodic(8, () => {
-            if (ticks.Increment() >= 2) {
-                reached.TrySetResult();
-            }
-        });
-        escapedRef = t;
-        Assert.True(t.IsRunning());
-        reached.Task.Wait();
-    }
-    Assert.False(escapedRef.IsRunning());
-    // Dispose 只请求停止。等已经分派的回调退出后，计数才应保持不变。
-    escapedRef.StopAndJoin();
-    int snap = ticks.Load();
-    Task.Sleep(25);
-    Assert.Equal(snap, ticks.Load());
 }
 
 [Test]

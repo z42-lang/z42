@@ -1,0 +1,302 @@
+namespace Std.Threading;
+
+using Std.Time;
+
+internal struct _BroadcastStep<T> {
+    internal int Kind; // 0 = Got, 1 = Empty, 2 = Closed
+    internal T Value;
+    internal long NextSeq;
+    internal long Lagged;
+    internal Task? WaitTask;
+
+    internal _BroadcastStep(int kind, T value, long nextSeq, long lagged, Task? waitTask) {
+        this.Kind = kind;
+        this.Value = value;
+        this.NextSeq = nextSeq;
+        this.Lagged = lagged;
+        this.WaitTask = waitTask;
+    }
+}
+
+/// 1-to-N 有界事件流广播通道（对标 Tokio `broadcast` / Kotlin `SharedFlow`）。
+///
+/// 每条消息会按发送顺序投递给所有活跃订阅者；缓冲区满时覆盖最旧消息，
+/// 慢消费者自动跳至最新有效窗口并累计滞后条数，绝不阻塞发送方。
+public sealed class Broadcast<T> {
+    private readonly int _capacity;
+    private readonly Semaphore _lock;
+    private readonly T[] _ring;
+    private long _tailSeq;
+    private bool _closedFlag;
+    private int _subscriberCount;
+    private TaskPromise _waiter;
+    private readonly AtomicBool _closed;
+    private readonly AtomicInt _subscribers;
+
+    /// 创建容量为 `capacity` 条消息的广播通道。
+    /// @throws ArgumentOutOfRangeException `capacity < 1` 时。
+    public Broadcast(int capacity) {
+        if (capacity < 1) {
+            throw new ArgumentOutOfRangeException("capacity");
+        }
+        this._capacity = capacity;
+        this._lock = new Semaphore(1, 1);
+        this._ring = new T[capacity];
+        this._tailSeq = 0L;
+        this._closedFlag = false;
+        this._subscriberCount = 0;
+        this._waiter = new TaskPromise();
+        this._closed = new AtomicBool(false);
+        this._subscribers = new AtomicInt(0);
+    }
+
+    /// 环形缓冲区容量（消息条数）。
+    public int Capacity => this._capacity;
+
+    /// 广播通道是否已关闭。
+    public bool IsClosed => this._closed.Load();
+
+    /// 当前活跃订阅者数量。
+    public int SubscriberCount => this._subscribers.Load();
+
+    /// 广播一条消息并唤醒等待中的订阅者，返回当前活跃订阅者数量。
+    /// @throws ChannelDisconnectedException 通道已关闭时。
+    public int Send(T value) {
+        if (this._closed.Load()) {
+            throw new ChannelDisconnectedException("Broadcast channel is closed.");
+        }
+        TaskPromise? toWake = null;
+        int subs = 0;
+        using (var _shield = Cancellation.Shield()) {
+            using (var _ = this._lock.Acquire()) {
+                if (this._closedFlag) {
+                    throw new ChannelDisconnectedException("Broadcast channel is closed.");
+                }
+                int idx = (int)(this._tailSeq % (long)this._capacity);
+                this._ring[idx] = value;
+                this._tailSeq = this._tailSeq + 1L;
+                toWake = this._waiter;
+                this._waiter = new TaskPromise();
+                subs = this._subscriberCount;
+            }
+        }
+        if (toWake != null) {
+            toWake.TrySetResult();
+        }
+        return subs;
+    }
+
+    /// 订阅广播通道，返回从当前时刻起接收后续消息的独立 `BroadcastReceiver<T>`。
+    public BroadcastReceiver<T> Subscribe() {
+        long startSeq = 0L;
+        using (var _shield = Cancellation.Shield()) {
+            using (var _ = this._lock.Acquire()) {
+                this._subscriberCount = this._subscriberCount + 1;
+                this._subscribers.Store(this._subscriberCount);
+                startSeq = this._tailSeq;
+            }
+        }
+        return new BroadcastReceiver<T>(this, startSeq);
+    }
+
+    /// 幂等关闭广播通道，并唤醒所有等待中的订阅者使其在排空缓冲后自然结束。
+    public void Close() {
+        TaskPromise? toWake = null;
+        using (var _shield = Cancellation.Shield()) {
+            using (var _ = this._lock.Acquire()) {
+                if (!this._closedFlag) {
+                    this._closedFlag = true;
+                    this._closed.Store(true);
+                    toWake = this._waiter;
+                    this._waiter = new TaskPromise();
+                }
+            }
+        }
+        if (toWake != null) {
+            toWake.TrySetResult();
+        }
+    }
+
+    internal _BroadcastStep<T> _tryRecvStep(long nextSeq) {
+        using var _shield = Cancellation.Shield();
+        using var _ = this._lock.Acquire();
+        long earliest = this._tailSeq - (long)this._capacity;
+        if (earliest < 0L) { earliest = 0L; }
+        long lagged = 0L;
+        long seq = nextSeq;
+        if (seq < earliest) {
+            lagged = earliest - seq;
+            seq = earliest;
+        }
+        if (seq < this._tailSeq) {
+            int idx = (int)(seq % (long)this._capacity);
+            return new _BroadcastStep<T>(0, this._ring[idx], seq + 1L, lagged, null);
+        }
+        if (this._closedFlag) {
+            return new _BroadcastStep<T>(2, default(T), seq, lagged, null);
+        }
+        return new _BroadcastStep<T>(1, default(T), seq, lagged, this._waiter.Task);
+    }
+
+    internal void _unsubscribe() {
+        using var _shield = Cancellation.Shield();
+        using var _ = this._lock.Acquire();
+        if (this._subscriberCount > 0) {
+            this._subscriberCount = this._subscriberCount - 1;
+            this._subscribers.Store(this._subscriberCount);
+        }
+    }
+}
+
+/// `Broadcast<T>` 的独立订阅接收端；支持 `foreach` 异步消费、`TryRecv`、`Recv` 与滞后统计。
+public sealed class BroadcastReceiver<T> : IEnumerable<T>, IDisposable {
+    private readonly Broadcast<T> _owner;
+    private long _nextSeq;
+    private long _lagged;
+    private readonly AtomicBool _disposed;
+
+    internal BroadcastReceiver(Broadcast<T> owner, long startSeq) {
+        this._owner = owner;
+        this._nextSeq = startSeq;
+        this._lagged = 0L;
+        this._disposed = new AtomicBool(false);
+    }
+
+    /// 返回并清零自上次调用以来因消费过慢被覆盖跳过的消息条数。
+    public long TakeLagged() {
+        long n = this._lagged;
+        this._lagged = 0L;
+        return n;
+    }
+
+    /// 非阻塞尝试接收下一条消息；成功写入 `value` 并返回 `true`，当前无新消息返回 `false`。
+    public bool TryRecv(ref T value) {
+        _BroadcastStep<T> step = this._owner._tryRecvStep(this._nextSeq);
+        this._nextSeq = step.NextSeq;
+        this._lagged = this._lagged + step.Lagged;
+        if (step.Kind == 0) {
+            value = step.Value;
+            return true;
+        }
+        return false;
+    }
+
+    /// 挂起等待接收下一条消息；收到返回 `true`，通道关闭且排空返回 `false`。
+    public bool Recv(ref T value) {
+        while (true) {
+            Cancellation.ThrowIfRequested();
+            _BroadcastStep<T> step = this._owner._tryRecvStep(this._nextSeq);
+            this._nextSeq = step.NextSeq;
+            this._lagged = this._lagged + step.Lagged;
+            if (step.Kind == 0) {
+                value = step.Value;
+                return true;
+            }
+            if (step.Kind == 2) {
+                return false;
+            }
+            Task? waitTask = step.WaitTask;
+            if (waitTask != null) {
+                waitTask.Wait();
+            }
+        }
+    }
+
+    /// 限时等待接收下一条消息（毫秒）；收到返回 `true`，超时或通道关闭返回 `false`。
+    /// @throws ArgumentOutOfRangeException `timeoutMs < -1` 时。
+    public bool Recv(ref T value, long timeoutMs) {
+        return this._recvTimeout(ref value, timeoutMs);
+    }
+
+    /// 限时等待接收下一条消息（`TimeSpan` 重载）；收到返回 `true`，超时或通道关闭返回 `false`。
+    /// @throws ArgumentOutOfRangeException `timeout` 为负数时。
+    public bool Recv(ref T value, TimeSpan timeout) {
+        long ns = timeout.TotalNanoseconds();
+        if (ns < 0L) {
+            throw new ArgumentOutOfRangeException("timeout");
+        }
+        long ms = ns == 0L ? 0L : (ns + 999999L) / 1000000L;
+        return this._recvTimeout(ref value, ms);
+    }
+
+    private bool _recvTimeout(ref T value, long timeoutMs) {
+        if (timeoutMs < -1L) {
+            throw new ArgumentOutOfRangeException("timeoutMs");
+        }
+        if (timeoutMs == -1L) {
+            return this.Recv(ref value);
+        }
+        Cancellation.ThrowIfRequested();
+        long deadlineMs = (Clock.MonoNanos() / 1000000L) + timeoutMs;
+        while (true) {
+            Cancellation.ThrowIfRequested();
+            _BroadcastStep<T> step = this._owner._tryRecvStep(this._nextSeq);
+            this._nextSeq = step.NextSeq;
+            this._lagged = this._lagged + step.Lagged;
+            if (step.Kind == 0) {
+                value = step.Value;
+                return true;
+            }
+            if (step.Kind == 2) {
+                return false;
+            }
+            if (timeoutMs == 0L) {
+                return false;
+            }
+            long remaining = deadlineMs - (Clock.MonoNanos() / 1000000L);
+            if (remaining <= 0L) {
+                return false;
+            }
+            Task? waitTask = step.WaitTask;
+            if (waitTask == null) {
+                continue;
+            }
+            var sel = new Selector();
+            var wakeArm = sel.Task(waitTask);
+            var timerArm = sel.After(remaining);
+            int hit = sel.Wait();
+            if (hit == timerArm.CaseId) {
+                return false;
+            }
+        }
+    }
+
+    /// 返回按序异步消费广播消息的枚举器（供 `foreach` 使用，通道关闭且排空后自然退出）。
+    public IEnumerator<T> GetEnumerator() {
+        return new BroadcastEnumerator<T>(this);
+    }
+
+    /// 幂等退订本接收端并递减 `Broadcast<T>.SubscriberCount`。
+    public void Dispose() {
+        if (!this._disposed.Exchange(true)) {
+            this._owner._unsubscribe();
+        }
+    }
+}
+
+/// `BroadcastReceiver<T>` 的异步枚举器实现。
+public sealed class BroadcastEnumerator<T> : IEnumerator<T> {
+    private readonly BroadcastReceiver<T> _receiver;
+    private T _current;
+
+    internal BroadcastEnumerator(BroadcastReceiver<T> receiver) {
+        this._receiver = receiver;
+        this._current = default(T);
+    }
+
+    /// 当前迭代到的广播消息。
+    public T Current => this._current;
+
+    /// 异步等待并推进至下一条消息；通道关闭且排空时返回 `false`。
+    public bool MoveNext() {
+        T next = default(T);
+        if (!this._receiver.Recv(ref next)) {
+            return false;
+        }
+        this._current = next;
+        return true;
+    }
+
+    /// 释放枚举器（不关闭或退订底层 `BroadcastReceiver<T>`）。
+    public void Dispose() { }
+}
