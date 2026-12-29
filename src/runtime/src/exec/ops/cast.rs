@@ -304,7 +304,7 @@ fn instance_isa(
         return Some(v);
     }
     if target.contains('<') && !td.name.contains('<') && td.has_bound_ancestry_metadata() {
-        return ancestry_verdict(ctx, registry, &td.name, target, inst_args);
+        return receiver_ancestry(ctx, registry, td, target, inst_args);
     }
     descriptor_verdict(ctx, registry, td, target, key)
 }
@@ -460,8 +460,25 @@ fn isa_slow(
         if recv == key || td.name == target {
             return Some(true);
         }
-        ancestry_verdict(ctx, registry, &td.name, target, &[])
+        receiver_ancestry(ctx, registry, td, target, &[])
     })
+}
+
+/// Entry fallbacks have a slot but no name binding. A later declaration of
+/// the same name must not supply ancestry for a different receiver TypeId.
+fn receiver_ancestry(
+    ctx: &VmContext,
+    registry: &rustc_hash::FxHashMap<String, std::sync::Arc<TypeDesc>>,
+    td: &TypeDesc,
+    target: &str,
+    instance_args: &[String],
+) -> Option<bool> {
+    let Some(current) = ctx.types().get(td.id).filter(|t| !t.base_unmerged()) else {
+        // Preserve loader fixups for incomplete declarations and name-only lookups.
+        return ancestry_verdict(ctx, registry, &td.name, target, instance_args);
+    };
+    let resolve = |name: &str| ctx.loader().resolve_declaration(name, registry.get(name));
+    crate::metadata::types::chain_reaches_from(current, target, instance_args, &resolve)
 }
 
 /// The type-test key for target name `target` (cold: once per site, see `TypeKeyCell`): the

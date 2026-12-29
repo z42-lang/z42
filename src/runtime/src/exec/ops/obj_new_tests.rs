@@ -261,8 +261,7 @@ fn fallback_ctor_preparation_does_not_settle_a_later_declaration() {
     );
 }
 
-/// Descriptors that may still change are not cached: a fallback descriptor (rebuilt per
-/// allocation) and one whose base never merged (that one throws).
+/// Neither a fallback nor a descriptor whose base never merged enters the site cache.
 #[test]
 fn fallback_and_unmerged_descriptors_are_not_cached() {
     let ctx = VmContext::with_module(module(
