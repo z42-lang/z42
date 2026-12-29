@@ -94,7 +94,10 @@ i64），先查 enum 名才能让 `Console.WriteLine(Color.Blue)` 与 `((object)
 | 1 | **基元盒**（`BoxedStruct` 且 `boxed_prim_i64()==Some`）| 无参 `GetType` 原生作答（盒保留精确 wrapper 类）；其余把 `this` 拆回标量，再解析 `{wrapper}.{m}` / `Std.Object.{m}` |
 | 2 | **struct 盒** | `GetType` 原生作答。float-free 合成 `Equals` 使用原生字段比较。其余查找具体类型、`Std.ValueType`、`Std.Object`，`this` = 盒 |
 | 3 | **裸基元 / 数组**（`primitive_class_name`）| 解析 `{Std.Int32\|Std.String\|Std.Array…}.{m}` / `Std.Object.{m}`，`this` = 值本身；全落空则落到第 4 级由它报「非对象接收者」 |
-| 4 | **对象** | `vtable_index` → `dispatch::resolve_virtual`（模块内类链）→ 经 `ctx.try_lookup_type` 的惰性基类链走（跨 zpkg 基类）|
+| 4 | **对象** | `vtable_index` → `dispatch::resolve_virtual`（模块内类链）→ 经 `ctx.loader().resolve_module_type` 补全的惰性基类链（跨 zpkg 基类）|
+
+模块内查找最多沿每个本地类声明走一步，最后仍检查没有本地类声明的外部基类名下的方法。
+惰性查找可跨包，因此按已访问的类型名检测继承环。再次遇到同一类型时停止查找，沿用方法缺失的错误路径，不写入 PIC。
 
 解析结果包括 `VCallTarget::Immediate(Value)`（原生拦截）、`StructValueEq`（原生字段比较）、
 `Local { func, id }`（本模块与惰性加载的函数同一形态：`func` 是函数本身，`id` 是它在 `module` 下的

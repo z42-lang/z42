@@ -134,6 +134,42 @@ fn module(name: &str, functions: Vec<Function>) -> Module {
     }, functions, rustc_hash::FxHashMap::default())
 }
 
+fn derived(name: &str, base: &str) -> crate::zpkg::ClassDesc {
+    crate::zpkg::ClassDesc {
+        name: name.into(),
+        base_class: Some(base.into()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn virtual_walk_checks_the_external_tail_after_all_local_classes() {
+    let mut entry = module("Entry", vec![method("External.Run", 1)]);
+    entry.classes = vec![derived("Leaf", "Middle"), derived("Middle", "External")];
+    assert_eq!(resolve_virtual(&entry, "Leaf", "Run").unwrap().name, "External.Run");
+    assert!(resolve_virtual(&entry, "Leaf", "Missing").is_err());
+}
+
+#[test]
+fn virtual_walk_stops_on_cycles_without_caching_a_miss() {
+    let ctx = VmContext::new();
+    let mut entry = module("Entry", vec![method("Base.Run", 1)]);
+    entry.classes = vec![
+        derived("SelfLoop", "SelfLoop"),
+        derived("Leaf", "Base"),
+        derived("Base", "Leaf"),
+    ];
+    assert_eq!(resolve_virtual(&entry, "Leaf", "Run").unwrap().name, "Base.Run");
+    for name in ["SelfLoop", "Leaf"] {
+        let obj = object(&ctx, name, "Other", "Other.Run");
+        let ic = VCallIc::default();
+        let result = resolve_vcall(&ctx, &entry, &obj, "Missing", 0, Some(&ic));
+        let error = result.err().expect("missing virtual method");
+        assert_eq!(error.to_string(), format!("VCall: function `{name}.Missing` not found"));
+        assert_eq!(vcall_ic_hit(Some(&ic), &obj), None);
+    }
+}
+
 fn register_lazy(ctx: &VmContext, f: Function) -> Arc<Function> {
     let f = Arc::new(f);
     let mut state = ctx.core.loader.lazy_loader.write();

@@ -455,6 +455,9 @@ fn resolve_vcall_unchecked<'a>(
     // 大声报错，而不是悄悄跑错的实现）。非特化名（不含 `:`）行为一字不变。
     let spec_no_inherit = method.contains(':');
     let mut cur = type_desc.name.clone();
+    // Lazy bases can cross packages, so the local declaration count is not
+    // a bound. Keep only names already traversed on this fallback path.
+    let mut visited = rustc_hash::FxHashSet::default();
     loop {
         let candidate = format!("{}.{}", cur, method);
         if let Some(target) = target_by_name(ctx, module, &candidate) {
@@ -486,10 +489,10 @@ fn resolve_vcall_unchecked<'a>(
                 }
             });
         if spec_no_inherit { break; }   // S1-d：特化名只认接收者自己那一层
-        match next {
-            Some(b) => cur = b,
-            None => break,
-        }
+        let Some(base) = next else { break };
+        visited.insert(cur);
+        if visited.contains(&base) { break; }
+        cur = base;
     }
     bail!("VCall: function `{}.{}` not found", type_desc.name, method)
 }
