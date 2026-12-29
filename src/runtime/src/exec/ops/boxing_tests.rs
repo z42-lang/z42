@@ -18,7 +18,7 @@ pub(crate) fn register_struct(ctx: &VmContext, name: &str, size: usize, refs: &[
         fields: Vec::<FieldSlot>::new(),
         field_index: NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: NameIndex::new(),
         base_name: None,
         visibility: 0,
         cold: Some(Box::new(TypeDescCold { struct_layout: Some(Arc::new(layout)), ..Default::default() })),

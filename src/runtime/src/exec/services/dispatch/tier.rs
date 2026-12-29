@@ -252,6 +252,12 @@ pub(super) unsafe extern "C" fn invoke_cold_call(
             Err(err) => record_internal_error(ctx, err),
         };
     }
+    let host_module = (module.private.is_some()
+        && module.function_row(&callee.name).is_none()
+        && crate::metadata::private_dispatch::is_host_stdlib_symbol(module, &callee.name))
+        .then(|| ctx.module())
+        .flatten();
+    let module = host_module.as_ref().map_or(module, |m| m.as_ref());
     if check_ambiguity != 0 {
         if let Some(exc) =
             crate::exec::symbol_resolution::ambiguous_function_exception(ctx, module, &callee.name)

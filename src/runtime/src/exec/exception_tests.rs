@@ -41,7 +41,7 @@ mod make_stdlib_exception_tests {
             fields,
             field_index,
             vtable:                 vec![],
-            vtable_index:           crate::zpkg::NameIndex::new(),
+            owner_assembly: Default::default(), vtable_index:           crate::zpkg::NameIndex::new(),
             cold: Some(Box::new(crate::object::TypeDescCold {
                 own_fields: own_fields_box,
                 ..Default::default()

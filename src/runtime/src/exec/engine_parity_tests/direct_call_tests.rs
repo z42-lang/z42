@@ -403,7 +403,7 @@ fn direct_call_ic_arena_dirty_callee_truncates_struct_arena() {
         fields: Vec::new(),
         field_index: NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: NameIndex::new(),
         base_name: None,
         visibility: 0,
         cold: Some(Box::new(TypeDescCold {

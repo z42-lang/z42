@@ -33,6 +33,20 @@ pub(crate) fn vcall_slow_hits() -> u64 {
 }
 
 #[inline]
+fn is_host_stdlib_receiver(val: &Value) -> bool {
+    match val {
+        Value::Object(obj) => {
+            let td = obj.type_desc();
+            td.assembly_id() == crate::object::identity::AssemblyId::ROOT
+                && td.name.starts_with("Std.")
+        }
+        Value::I64(_) | Value::F64(_) | Value::Char(_) | Value::Bool(_)
+        | Value::Str(_) | Value::Array(_) => true,
+        _ => false,
+    }
+}
+
+#[inline]
 #[allow(clippy::too_many_arguments)]
 unsafe fn dispatch_vcall_common(
     frame: *mut NativeFrame,
@@ -196,6 +210,52 @@ unsafe fn dispatch_vcall_common(
                 return status_to_frame_rc(raise_op_error(ctx, Some(module), err.into()));
             }
             Err(err) => return status_to_frame_rc(raise_op_error(ctx, Some(module), err.into())),
+        }
+    }
+
+    if module.private.is_some() && is_host_stdlib_receiver(&obj_val) {
+        if let Some(host) = ctx.module() {
+            let caller_mta = unsafe { opaque_mta((*frame).method_type_args) };
+            let recv_ref = regs.first();
+            let resolved = match resolve_frame_vcall(
+                ctx, &host, &obj_val, method_str, argc, None, caller_mta, recv_ref,
+            ) {
+                Ok(r) => r,
+                Err(err) if matches!(obj_val, Value::Null) => {
+                    ctx.exec().set_exception(Value::Str(err.to_string().into()));
+                    return null_err_rc;
+                }
+                Err(err) => {
+                    return status_to_frame_rc(raise_op_error(ctx, Some(&host), err.into()));
+                }
+            };
+            return match resolved.target {
+                VCallTarget::Immediate(v) => {
+                    unsafe { native_regs_mut(frame)[dst as usize] = v };
+                    0
+                }
+                VCallTarget::StructValueEq => {
+                    let Some(&other_reg) = arg_regs.first() else {
+                        let _ = record_internal_error(ctx, anyhow::anyhow!("StructValueEq missing argument"));
+                        return 4;
+                    };
+                    let other = match reg_ref(regs, other_reg) {
+                        Ok(v) => v,
+                        Err(err) => return status_to_frame_rc(raise_op_error(ctx, Some(&host), err.into())),
+                    };
+                    match crate::exec::ops::object::struct_value_eq(ctx, &resolved.this, other) {
+                        Ok(eq) => { unsafe { native_regs_mut(frame)[dst as usize] = Value::Bool(eq) }; 0 }
+                        Err(err) => status_to_frame_rc(raise_op_error(ctx, Some(&host), err.into())),
+                    }
+                }
+                VCallTarget::Thrown(exc) => {
+                    ctx.exec().set_exception(exc);
+                    1
+                }
+                VCallTarget::Local { func, id } => unsafe {
+                    invoke_vcall_local(frame, ctx, &host, dst, func, id, resolved.this, regs, arg_regs, mta, None)
+                },
+            };
         }
     }
 

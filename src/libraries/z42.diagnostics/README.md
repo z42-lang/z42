@@ -17,6 +17,7 @@
 | 堆直接引用者查询（L1） | `Heap.z42` 的 `Heap.DirectReferrers(obj) → Retainer[]` |
 | 堆保留根查询（L2，类别级 GC 根） | `Heap.z42` 的 `Heap.RetainingRoots(obj) → RootRef[]` |
 | 从根到对象或数组的强引用链 | `Heap.GetRetentionReport(weak) → RetentionReport` |
+| 可卸载上下文状态与强引用链报告 | `Heap.GetUnloadDiagnostics(id)` / `Heap.GetUnloadReport(id)` |
 | 运行时计数快照暴露给脚本 | `RuntimeStats.z42` 的 `RuntimeStats.Counters() → RuntimeCounters` |
 
 ## 基础用法

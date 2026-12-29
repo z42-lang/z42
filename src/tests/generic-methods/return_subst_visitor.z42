@@ -39,6 +39,18 @@ class Holder<T> {
 interface IMaker { T Make<T>(T seed); }
 class Maker : IMaker { public T Make<T>(T seed) { return seed; } }
 
+interface IReadOnlyBox<T> { T Read(); }
+interface IBox<T> : IReadOnlyBox<T> { void Write(T v); }
+interface IIntBox : IReadOnlyBox<int> {}
+class Box<T> : IBox<T> {
+    T _v;
+    public Box(T v) { _v = v; }
+    public T Read() { return _v; }
+    public void Write(T v) { _v = v; }
+}
+class FixedBox : IIntBox { public int Read() { return 11; } }
+T Unbox<T>(IReadOnlyBox<T> box) { return box.Read(); }
+
 void Main() {
     Node t = new Add(new Lit(1), new Add(new Lit(2), new Lit(3)));
     Assert.Equal(60, t.Accept(new Eval()) * 10);
@@ -59,4 +71,11 @@ void Main() {
     IMaker m = new Maker();
     Assert.Equal(6, m.Make(5) + 1);
     Assert.Equal(7, m.Make<Vec2>(new Vec2(6, 7)).Y);
+
+    IBox<int> ib = new Box<int>(30);
+    Assert.Equal(31, Unbox(ib) + 1);
+    Assert.Equal(41, Unbox(new Box<int>(40)) + 1);
+    IIntBox fb = new FixedBox();
+    Assert.Equal(12, Unbox(fb) + 1);
+    Assert.Equal(12, Unbox(new FixedBox()) + 1);
 }

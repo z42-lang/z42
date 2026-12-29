@@ -36,7 +36,7 @@ fn type_batch(name: &str, first: u32, count: u32, initializer: bool) -> DecodedP
                 fields: vec![],
                 field_index: Default::default(),
                 vtable: vec![],
-                vtable_index: Default::default(),
+                owner_assembly: Default::default(), vtable_index: Default::default(),
                 cold: module.then(|| {
                     Box::new(TypeDescCold {
                         cctor_func: Some("Init.Run$0".into()),

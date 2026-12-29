@@ -17,7 +17,7 @@ fn descriptor(name: &str, base: Option<&str>, interfaces: &[&str]) -> Arc<crate:
         fields: Vec::new(),
         field_index: NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: NameIndex::new(),
         cold: Some(Box::new(cold)),
     })
 }
@@ -47,6 +47,18 @@ fn chain_reaches_bases_and_direct_and_transitive_interfaces() {
     assert_eq!(chain_reaches("Pkg.Base", "Pkg.Leaf", &[], &resolve), Some(false));
     assert_eq!(chain_reaches("Pkg.Leaf", "Pkg.IFoo", &[], &resolve), Some(false));
     assert_eq!(chain_reaches("Pkg.Missing", "Pkg.Base", &[], &resolve), None);
+}
+
+#[test]
+fn a_cycle_below_the_root_cannot_prove_a_negative_verdict() {
+    let types = [
+        descriptor("Leaf", Some("A"), &[]),
+        descriptor("A", Some("B"), &[]),
+        descriptor("B", Some("A"), &["Known"]),
+    ];
+    let resolve = |name: &str| types.iter().find(|d| d.name == name).cloned();
+    assert_eq!(chain_reaches("Leaf", "Known", &[], &resolve), Some(true));
+    assert_eq!(chain_reaches("Leaf", "Other", &[], &resolve), None);
 }
 
 #[test]

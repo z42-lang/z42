@@ -44,6 +44,40 @@ fn module(name: &str, classes: Vec<ClassDesc>) -> Module {
     m
 }
 
+#[test]
+fn fallback_preserves_the_direct_parent_like_the_registry() {
+    let mut entry = module("Entry", vec![
+        class("Root", None, &[]),
+        class("Middle", Some("Root"), &[]),
+        class("Leaf", Some("Middle"), &["ILeaf"]),
+    ]);
+    let registered = entry.type_registry.remove("Leaf").unwrap();
+    assert_eq!(registered.base_name.as_deref(), Some("Middle"));
+    let fallback = make_fallback_type_desc(&entry, "Leaf");
+    let ctx = VmContext::with_module(entry);
+    assert!(isa(&ctx, &fallback, "Middle", &TypeKeyCell::new()));
+    assert!(isa(&ctx, &fallback, "Root", &TypeKeyCell::new()));
+    assert!(isa(&ctx, &fallback, "ILeaf", &TypeKeyCell::new()));
+    assert!(!isa(&ctx, &fallback, "Other", &TypeKeyCell::new()));
+    assert!(ctx.type_queries().subclass_memo_is_empty());
+    assert_eq!(fallback.base_name, registered.base_name);
+}
+
+#[test]
+fn fallback_stops_at_repeated_declarations() {
+    let entry = module("Entry", vec![
+        class("Self", Some("Self"), &[]),
+        class("Leaf", Some("A"), &[]),
+        class("A", Some("B"), &[]),
+        class("B", Some("A"), &[]),
+    ]);
+    let ctx = VmContext::with_module(entry);
+    for name in ["Self", "Leaf"] {
+        let fallback = make_fallback_type_desc(ctx.module().unwrap(), name);
+        assert!(!isa(&ctx, &fallback, "Missing", &TypeKeyCell::new()));
+    }
+}
+
 /// Register `pkg`'s types with the context's lazy loader, as a package load does.
 fn load_lazily(ctx: &VmContext, pkg: Module) {
     let mut state = ctx.core.loader.lazy_loader.write();

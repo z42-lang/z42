@@ -46,10 +46,28 @@ pub(crate) fn resolve_base_instance(
 pub(crate) fn chain_reaches(
     derived: &str,
     target: &str,
+    instance_args: &[String],
+    resolve: &impl Fn(&str) -> Option<std::sync::Arc<crate::object::TypeDesc>>,
+) -> Option<bool> {
+    chain_reaches_from(resolve(derived)?.as_ref(), target, instance_args, resolve)
+}
+
+/// A transient receiver may have no registry entry. Borrow its descriptor for
+/// the first step, then keep each resolved ancestor alive while examining it.
+pub(crate) fn chain_reaches_from(
+    first: &crate::object::TypeDesc,
+    target: &str,
     mut instance_args: &[String],
     resolve: &impl Fn(&str) -> Option<std::sync::Arc<crate::object::TypeDesc>>,
 ) -> Option<bool> {
-    let mut cur_td = resolve(derived)?;
+    let mut cur_td = first;
+    let mut owner;
+    // A repeated declaration cannot establish a complete miss. Sample at powers
+    // of two so even a cycle below the root terminates without a visited table.
+    // Keep the borrowed root for short chains to avoid extra Arc traffic.
+    let mut checkpoint = first;
+    let mut saved;
+    let mut depth = 0usize;
     let mut complete = true;
     let mut inherited_args: Box<[String]> = Box::default();
     loop {
@@ -81,7 +99,14 @@ pub(crate) fn chain_reaches(
         }
         // Failure of a speculative closed-name lookup is fine if the definition exists.
         let (next, next_args) = resolve_base_instance(base, resolve)?;
-        cur_td = next;
+        if next.same_type(checkpoint) { return None; }
+        depth += 1;
+        if depth >= 8 && depth.is_power_of_two() {
+            saved = std::sync::Arc::clone(&next);
+            checkpoint = &saved;
+        }
+        owner = next;
+        cur_td = &owner;
         inherited_args = next_args;
         instance_args = &[];
     }

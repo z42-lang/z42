@@ -68,7 +68,7 @@ fn pending_module_init_owns_the_static_fields_of_its_types() {
     let m = Arc::new(crate::object::TypeDesc {
         class_flags: 0, visibility: 0, name: "Demo.MiPending.$Module".to_string(), base_name: None,
         fields: Vec::new(), field_index: crate::zpkg::NameIndex::new(), vtable: Vec::new(),
-        vtable_index: crate::zpkg::NameIndex::new(), cold: None,
+        owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(), cold: None,
         id: crate::object::tokens::TypeId::UNRESOLVED,
     });
     let owned: FxHashSet<String> = ["Demo.MiPending.Counter", "Demo.MiPending.Ping$0"]
@@ -93,7 +93,7 @@ fn package_initializers_share_symbols_and_keep_the_first_registration() {
         let desc = Arc::new(TypeDesc {
             name: name.into(), base_name: None, id: TypeId::UNRESOLVED,
             class_flags: 0, visibility: 0, fields: vec![], field_index: Default::default(),
-            vtable: vec![], vtable_index: Default::default(),
+            vtable: vec![], owner_assembly: Default::default(), vtable_index: Default::default(),
             cold: Some(Box::new(TypeDescCold {
                 cctor_func: Some(format!("{name}.Run$0").into()), ..Default::default()
             })),
@@ -311,7 +311,7 @@ fn barrier_epoch_moves_on_every_invalidating_event() {
     let m = Arc::new(crate::object::TypeDesc {
         class_flags: 0, visibility: 0, name: "Demo.$Module".to_string(), base_name: None,
         fields: Vec::new(), field_index: crate::zpkg::NameIndex::new(), vtable: Vec::new(),
-        vtable_index: crate::zpkg::NameIndex::new(), cold: None,
+        owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(), cold: None,
         id: crate::object::tokens::TypeId::UNRESOLVED,
     });
     assert!(moved(&|| r.register_module_init(&m, Arc::default())), "a package initializer registered");
@@ -347,7 +347,7 @@ fn static_field_barrier_records_only_a_settled_verdict() {
     let m = Arc::new(crate::object::TypeDesc {
         class_flags: 0, visibility: 0, name: "Demo.$Module".to_string(), base_name: None,
         fields: Vec::new(), field_index: crate::zpkg::NameIndex::new(), vtable: Vec::new(),
-        vtable_index: crate::zpkg::NameIndex::new(), cold: None,
+        owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(), cold: None,
         id: crate::object::tokens::TypeId::UNRESOLVED,
     });
     ctx.core.runtime.cctors.register_module_init(&m, Arc::default());
@@ -379,7 +379,7 @@ fn callee_barrier_settled_tracks_the_same_events_as_the_epoch() {
     let m = Arc::new(crate::object::TypeDesc {
         class_flags: 0, visibility: 0, name: "Demo.$Module".to_string(), base_name: None,
         fields: Vec::new(), field_index: crate::zpkg::NameIndex::new(), vtable: Vec::new(),
-        vtable_index: crate::zpkg::NameIndex::new(), cold: None,
+        owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(), cold: None,
         id: crate::object::tokens::TypeId::UNRESOLVED,
     });
     ctx.core.runtime.cctors.register_module_init(&m, Arc::default());

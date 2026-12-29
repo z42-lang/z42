@@ -69,10 +69,20 @@ pub(crate) fn write_union(ctx: &VmContext, field: &str, value: &Value) -> OpResu
 
 /// `StaticGet`。`field_id` = 解析好的槽号（`None` → 按名找，惰性分配槽号）。
 pub fn static_get(ctx: &VmContext, module: &Module, field: &str, field_id: Option<u32>) -> OpResult<Value> {
-    if let Some(fields) = &module.private {
-        private_barrier(ctx, module, field)?;
-        return fields.read(field).ok_or_else(|| OpError::internal(format!("unsupported private static {field}")));
-    }
+    let host_module;
+    let (module, field_id) = if let Some(fields) = &module.private {
+        if fields.read(field).is_some() {
+            private_barrier(ctx, module, field)?;
+            return fields.read(field).ok_or_else(|| OpError::internal(format!("unsupported private static {field}")));
+        }
+        if !crate::metadata::private_dispatch::is_host_stdlib_symbol(module, field) {
+            return Err(OpError::internal(format!("unsupported private static {field}")));
+        }
+        host_module = ctx.module();
+        (host_module.as_ref().map_or(module, |m| m.as_ref()), None)
+    } else {
+        (module, field_id)
+    };
     barrier(ctx, module, field, field_id)?;
     let v = match field_id {
         Some(id) => ctx.statics().get(StaticFieldId(id)),

@@ -10,7 +10,7 @@ fn desc(name: &str, id: TypeId) -> Arc<TypeDesc> {
         fields: Vec::new(),
         field_index: NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: NameIndex::new(),
         class_flags: 0,
         visibility: 0,
         cold: None,

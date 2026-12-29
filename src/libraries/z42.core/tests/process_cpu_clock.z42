@@ -1,0 +1,18 @@
+namespace Z42ProcessCpuClockTests;
+
+using Std.Harness;
+
+[Test]
+void test_process_cpu_clock() {
+    if (!Platform.IsLinux() && !Platform.IsMacOS() && !Platform.IsWindows() &&
+        !Platform.IsAndroid() && !Platform.IsIos()) {
+        bool unsupported = false;
+        try { Clock.ProcessCpuNanos(); }
+        catch (NotSupportedException e) { unsupported = true; }
+        Assert.True(unsupported);
+        return;
+    }
+    long first = Clock.ProcessCpuNanos();
+    Assert.True(first >= 0L);
+    Assert.True(Clock.ProcessCpuNanos() >= first);
+}

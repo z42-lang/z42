@@ -137,7 +137,7 @@ fn std_string_type() -> Arc<TypeDesc> {
         fields: Vec::new(),
         field_index: Default::default(),
         vtable: Vec::new(),
-        vtable_index: Default::default(),
+        owner_assembly: Default::default(), vtable_index: Default::default(),
         cold: None,
     })
 }

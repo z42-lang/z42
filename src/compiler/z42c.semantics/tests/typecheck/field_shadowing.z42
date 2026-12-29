@@ -19,3 +19,14 @@ void property_and_generic_field_shadowing() {
     Assert.Equal("", SemanticDump.FirstErrorCode(src + "int M(T x, T y){ x = y; int P = 2; P = 3; return P; } }"));
     Assert.Equal("E0415", SemanticDump.FirstErrorCode(src + "void M(T y){ x = y; } }"));
 }
+
+[Test]
+void lambda_implicit_this_field_access_and_readonly_checks() {
+    string head = "namespace D; class C { readonly int ro = 1; public int GetOnly { get; } int rw = 0; ";
+    // Lambda inside constructor still cannot assign readonly or get-only members (may outlive ctor).
+    Assert.Equal("E0415", SemanticDump.FirstErrorCode(head + "public C(){ Action a = () => { ro = 2; }; } }"));
+    Assert.Equal("E0452", SemanticDump.FirstErrorCode(head + "public C(){ Action a = () => { GetOnly = 2; }; } }"));
+    // Mutable field read/write and shadowed local in lambda are allowed.
+    Assert.Equal("", SemanticDump.FirstErrorCode(head + "public Action M(){ return () => { rw = ro + GetOnly; }; } }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(head + "public Action M(){ int ro = 5; return () => { ro = 6; }; } }"));
+}

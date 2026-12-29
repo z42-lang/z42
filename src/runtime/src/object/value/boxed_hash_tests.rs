@@ -10,7 +10,7 @@ fn plain_td(name: &str) -> Arc<TypeDesc> {
     Arc::new(TypeDesc {
         class_flags: 0, visibility: 0, name: name.to_string(), base_name: None,
         fields: Vec::new(), field_index: crate::zpkg::NameIndex::new(),
-        vtable: Vec::new(), vtable_index: crate::zpkg::NameIndex::new(),
+        vtable: Vec::new(), owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(),
         cold: None, id: crate::object::tokens::TypeId::UNRESOLVED,
     })
 }

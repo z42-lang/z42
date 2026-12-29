@@ -646,7 +646,7 @@ fn type_desc_with_cctor(name: &str, cctor: Option<&str>) -> Arc<TypeDesc> {
         fields: Vec::new(),
         field_index: crate::zpkg::NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: crate::zpkg::NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(),
         cold,
         id: crate::object::tokens::TypeId::UNRESOLVED,
     })
@@ -721,7 +721,7 @@ fn td_shape(name: &str, class_flags: u8, field_count: usize) -> TypeDesc {
             .collect(),
         field_index: crate::zpkg::index::name::NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: crate::zpkg::index::name::NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: crate::zpkg::index::name::NameIndex::new(),
         cold: None,
         id: crate::object::tokens::TypeId::UNRESOLVED,
     }

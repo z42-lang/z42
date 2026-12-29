@@ -464,7 +464,7 @@ fn obj_with_field_f(ctx: &VmContext, init: Value) -> Value {
         }],
         field_index,
         vtable: Vec::new(),
-        vtable_index: NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: NameIndex::new(),
         cold: None,
         id: TypeId::UNRESOLVED,
     });
@@ -822,7 +822,7 @@ fn dirty_bool_padding_bytes_ignored_in_field_set_and_logical_ops() {
         }],
         field_index,
         vtable: Vec::new(),
-        vtable_index: NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: NameIndex::new(),
         cold: None,
         id: TypeId(7001),
     });

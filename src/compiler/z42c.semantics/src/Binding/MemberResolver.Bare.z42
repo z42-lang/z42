@@ -32,8 +32,7 @@ public sealed partial class MemberResolver {
                 // 过（见 DeclBinder），静态方法体里没有。故静态上下文里裸名调实例方法**仍然报错**
                 // （落下方 undefined function），不会把「静态里误用实例成员」放过去。
                 if (sms != null && env.LookupVar("this") != null) {
-                    Z42Type thisT = env.LookupVar("this");
-                    BoundExpr recv = new BoundIdent("this", thisT, call.Span);
+                    BoundExpr recv = this._tc._expr._bindExpr(new IdentExpr("this", call.Span), env);
                     sms = MethodTypeArgSubst.ForDirectCall(sms, call, args, call.ArgCount, env);
                     BoundExpr[] fa = this._tc._overload._withDefaults(sms, args, call.Args, call.ArgCount, env, call.Span, false);
                     this._tc._access.CheckDeprecatedM(sms, id.Name, call.Span);

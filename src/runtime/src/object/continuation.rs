@@ -284,7 +284,7 @@ pub fn continuation_type_desc() -> Arc<TypeDesc> {
             fields,
             field_index,
             vtable: Vec::new(),
-            vtable_index: Default::default(),
+            owner_assembly: Default::default(), vtable_index: Default::default(),
             cold: Some(Box::new(TypeDescCold {
                 composed_object_layout: Some(layout),
                 ..Default::default()

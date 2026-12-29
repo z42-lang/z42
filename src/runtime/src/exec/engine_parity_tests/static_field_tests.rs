@@ -98,7 +98,7 @@ fn class(name: &str, id: u32, statics: &[(&str, &str)], cctor: bool) -> Arc<Type
         fields: Vec::new(),
         field_index: crate::zpkg::NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: crate::zpkg::NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(),
         cold: Some(Box::new(TypeDescCold {
             composed_object_layout: Some(layout),
             static_fields,

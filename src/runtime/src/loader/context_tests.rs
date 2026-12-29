@@ -23,7 +23,7 @@ fn dummy_type_desc(name: &str) -> Arc<TypeDesc> {
         fields: Vec::new(),
         field_index: NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: NameIndex::new(),
         cold: None,
         id: TypeId::UNRESOLVED,
     })

@@ -38,7 +38,8 @@ public sealed class AssignTyper {
             MemberExpr access = null;
             if (binding == null) { access = this._tc._member.ImportedUnionPropertyAccess(id, env); }
             else if (binding is FieldSymbol field) {
-                access = MemberResolver.ImplicitStructUnionProperty(id, field, env);
+                access = this._et.ImplicitLambdaFieldAccess(id, env);
+                if (access == null) { access = MemberResolver.ImplicitStructUnionProperty(id, field, env); }
             }
             if (access != null) { a = new AssignExpr(a.Op, access, a.Value, a.Span); }
         }

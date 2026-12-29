@@ -174,6 +174,12 @@ pub(super) unsafe extern "C" fn obj_new_frame(
     };
     let cls = unsafe { baked_str(cls_ptr, cls_len) };
     let ctor_str = unsafe { baked_str(ctor_ptr, ctor_len) };
+    let host_module = (module.private.is_some()
+        && crate::metadata::private_dispatch::is_host_stdlib_symbol(module, cls))
+        .then(|| ctx.module())
+        .flatten();
+    let site_ptr = if host_module.is_some() { core::ptr::null() } else { site_ptr };
+    let module: &Module = host_module.as_ref().map_or(module, |m| m.as_ref());
     let mut lazy_holder = None;
     let (obj_val, ctor) = match unsafe {
         obj_new_alloc(
@@ -393,6 +399,29 @@ pub(super) unsafe extern "C" fn obj_new_interp(
     let cls = unsafe { baked_str(cls_ptr, cls_len) };
     let ctor_str = unsafe { baked_str(ctor_ptr, ctor_len) };
     if module.private.is_some() {
+        if crate::metadata::private_dispatch::is_host_stdlib_symbol(module, cls) {
+            if let Some(host) = ctx.module() {
+                let mut lazy_holder = None;
+                let (obj_val, ctor) = match unsafe {
+                    obj_new_alloc(
+                        frame, ctx, &host, cls, ctor_str, argc, type_args, core::ptr::null(), ctor_known,
+                        &mut lazy_holder,
+                    )
+                } {
+                    Ok(r) => r,
+                    Err(rc) => return rc,
+                };
+                if let Some((func, id)) = ctor {
+                    let _root = ctx.exec().scoped_root(obj_val);
+                    let args = unsafe { ctor_args(frame, obj_val, args_ptr, argc) };
+                    let rc = ctor_outcome_rc(ctx, &host, invoke_from_jit_or_baseline(ctx, &host, func, id, args, &[]));
+                    if rc != 0 {
+                        return rc;
+                    }
+                }
+                return unsafe { obj_new_store(ctx, frame, dst, obj_val) };
+            }
+        }
         if args_ptr.is_null() && argc != 0 { return 4; }
         let indices = if argc == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(args_ptr, argc) } };
         return unsafe { shared_obj_new(ctx, module, frame, dst, cls, ctor_str, ctor_known & 1 != 0, indices) };

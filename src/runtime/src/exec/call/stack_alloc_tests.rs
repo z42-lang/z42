@@ -136,14 +136,14 @@ fn stack_roots_are_scoped_to_their_creating_frames() {
         fields: Vec::new(),
         field_index: crate::zpkg::NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: crate::zpkg::NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(),
         cold: Some(Box::new(TypeDescCold { composed_object_layout: Some(layout), ..Default::default() })),
         id: crate::object::tokens::TypeId::UNRESOLVED,
     });
     let leafless = Arc::new(TypeDesc {
         name: "Leaf".to_string(), base_name: None, fields: Vec::new(),
         field_index: crate::zpkg::NameIndex::new(), vtable: Vec::new(),
-        vtable_index: crate::zpkg::NameIndex::new(), cold: None,
+        owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(), cold: None,
         class_flags: 0, visibility: 0, id: crate::object::tokens::TypeId::UNRESOLVED,
     });
     let ctx = VmContext::new();
@@ -206,7 +206,7 @@ fn linear_slabs_rewind_and_drop_destroys_stack_objects() {
         fields: Vec::new(),
         field_index: crate::zpkg::NameIndex::new(),
         vtable: Vec::new(),
-        vtable_index: crate::zpkg::NameIndex::new(),
+        owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(),
         cold: None,
         class_flags: 0,
         visibility: 0,
