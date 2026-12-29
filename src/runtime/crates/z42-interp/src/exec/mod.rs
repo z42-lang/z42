@@ -51,6 +51,7 @@ pub(crate) unsafe fn invoke_entry(
     let ir = unsafe { plan.ir() };
     unsafe {
         InterpFrame::with_call_args(
+            engine.services.reg_slab_ptr(thread),
             || engine.services.reg_slab(thread),
             args,
             ir.max_reg,
@@ -85,13 +86,16 @@ pub(crate) unsafe fn resume_entry(
         return AbiExecOutcome::INTERNAL_ERROR;
     };
     let ir = unsafe { plan.ir() };
-    let mut frame = InterpFrame::from_restored(
-        || unsafe { engine.services.reg_slab(thread) },
-        restored_regs,
-        ir.max_reg,
-        frame_id,
-        mta,
-    );
+    let mut frame = unsafe {
+        InterpFrame::from_restored_fast(
+            engine.services.reg_slab_ptr(thread),
+            || engine.services.reg_slab(thread),
+            restored_regs,
+            ir.max_reg,
+            frame_id,
+            mta,
+        )
+    };
     frame.ref_writebacks.extend_from_slice(refs);
     // Keep thrown_val rooted in thread exception slot while pushing frame if needed.
     if is_throw {
@@ -203,15 +207,18 @@ pub(crate) unsafe fn exec_function_from_regs(
     caller_pc: u32,
 ) -> AbiExecOutcome {
     let ir = unsafe { plan.ir() };
-    InterpFrame::with_regs(
-        || unsafe { engine.services.reg_slab(thread) },
-        None,
-        caller_regs,
-        arg_indices,
-        ir.max_reg,
-        mta,
-        |frame| unsafe { exec_function_body(engine, thread, module, plan, frame, caller_pc) },
-    )
+    unsafe {
+        InterpFrame::with_regs_fast(
+            engine.services.reg_slab_ptr(thread),
+            || engine.services.reg_slab(thread),
+            None,
+            caller_regs,
+            arg_indices,
+            ir.max_reg,
+            mta,
+            |frame| exec_function_body(engine, thread, module, plan, frame, caller_pc),
+        )
+    }
     .unwrap_or_else(|msg| {
         unsafe { report_error(engine, thread, &msg) };
         AbiExecOutcome::INTERNAL_ERROR
@@ -232,20 +239,23 @@ pub(crate) unsafe fn exec_function_from_regs_nested(
     caller_pc: u32,
     packed_sp: &mut u64,
 ) -> AbiExecOutcome {
-    InterpFrame::with_regs_checked(
-        || unsafe { engine.services.reg_slab(thread) },
-        None,
-        caller_regs,
-        arg_indices,
-        plan.max_reg,
-        AbiOpaqueSpan::EMPTY,
-        |frame, has_ref| unsafe {
-            frame.osr_threshold = 0;
-            exec_function_body_nested(
-                engine, thread, module, plan, frame, caller_pc, has_ref, packed_sp,
-            )
-        },
-    )
+    unsafe {
+        InterpFrame::with_regs_checked_fast(
+            engine.services.reg_slab_ptr(thread),
+            || engine.services.reg_slab(thread),
+            None,
+            caller_regs,
+            arg_indices,
+            plan.max_reg,
+            AbiOpaqueSpan::EMPTY,
+            |frame, has_ref| {
+                frame.osr_threshold = 0;
+                exec_function_body_nested(
+                    engine, thread, module, plan, frame, caller_pc, has_ref, packed_sp,
+                )
+            },
+        )
+    }
     .unwrap_or_else(|msg| {
         unsafe { report_error(engine, thread, &msg) };
         AbiExecOutcome::INTERNAL_ERROR
@@ -268,22 +278,25 @@ pub(crate) unsafe fn exec_function_from_receiver_regs_nested(
     has_opt_engine: bool,
     packed_sp: &mut u64,
 ) -> AbiExecOutcome {
-    InterpFrame::with_regs_checked(
-        || unsafe { engine.services.reg_slab(thread) },
-        Some(receiver),
-        caller_regs,
-        arg_indices,
-        plan.max_reg,
-        AbiOpaqueSpan::EMPTY,
-        |frame, has_ref| unsafe {
-            if !has_opt_engine {
-                frame.osr_threshold = 0;
-            }
-            exec_function_body_nested(
-                engine, thread, module, plan, frame, caller_pc, has_ref, packed_sp,
-            )
-        },
-    )
+    unsafe {
+        InterpFrame::with_regs_checked_fast(
+            engine.services.reg_slab_ptr(thread),
+            || engine.services.reg_slab(thread),
+            Some(receiver),
+            caller_regs,
+            arg_indices,
+            plan.max_reg,
+            AbiOpaqueSpan::EMPTY,
+            |frame, has_ref| {
+                if !has_opt_engine {
+                    frame.osr_threshold = 0;
+                }
+                exec_function_body_nested(
+                    engine, thread, module, plan, frame, caller_pc, has_ref, packed_sp,
+                )
+            },
+        )
+    }
     .unwrap_or_else(|msg| {
         unsafe { report_error(engine, thread, &msg) };
         AbiExecOutcome::INTERNAL_ERROR
@@ -351,15 +364,18 @@ pub(crate) unsafe fn exec_function_from_receiver_regs(
     caller_pc: u32,
 ) -> AbiExecOutcome {
     let ir = unsafe { plan.ir() };
-    InterpFrame::with_regs(
-        || unsafe { engine.services.reg_slab(thread) },
-        Some(receiver),
-        caller_regs,
-        arg_indices,
-        ir.max_reg,
-        mta,
-        |frame| unsafe { exec_function_body(engine, thread, module, plan, frame, caller_pc) },
-    )
+    unsafe {
+        InterpFrame::with_regs_fast(
+            engine.services.reg_slab_ptr(thread),
+            || engine.services.reg_slab(thread),
+            Some(receiver),
+            caller_regs,
+            arg_indices,
+            ir.max_reg,
+            mta,
+            |frame| exec_function_body(engine, thread, module, plan, frame, caller_pc),
+        )
+    }
     .unwrap_or_else(|msg| {
         unsafe { report_error(engine, thread, &msg) };
         AbiExecOutcome::INTERNAL_ERROR
@@ -381,18 +397,21 @@ pub(crate) unsafe fn exec_ctor_from_regs(
 ) -> AbiExecOutcome {
     let ir = unsafe { plan.ir() };
     let root_slot = (ir.max_reg as usize + 1).max(arg_indices.len() + 1);
-    InterpFrame::with_regs(
-        || unsafe { engine.services.reg_slab(thread) },
-        Some(receiver),
-        caller_regs,
-        arg_indices,
-        (root_slot + 1) as u32,
-        AbiOpaqueSpan::EMPTY,
-        |frame| unsafe {
-            frame.set(root_slot as u32, receiver);
-            exec_function_body(engine, thread, module, plan, frame, u32::MAX)
-        },
-    )
+    unsafe {
+        InterpFrame::with_regs_fast(
+            engine.services.reg_slab_ptr(thread),
+            || engine.services.reg_slab(thread),
+            Some(receiver),
+            caller_regs,
+            arg_indices,
+            (root_slot + 1) as u32,
+            AbiOpaqueSpan::EMPTY,
+            |frame| {
+                frame.set(root_slot as u32, receiver);
+                exec_function_body(engine, thread, module, plan, frame, u32::MAX)
+            },
+        )
+    }
     .unwrap_or_else(|msg| {
         unsafe { report_error(engine, thread, &msg) };
         AbiExecOutcome::INTERNAL_ERROR

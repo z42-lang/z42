@@ -109,6 +109,55 @@ impl RegSlabLease {
             .is_some_and(|c| !c.heap_regs.is_empty())
     }
 
+    /// Fast raw-header bump lease that only materializes [`RegSlabAccess`] on cold chunk
+    /// initialization, chunk overflow, or standalone null-slab fallback.
+    ///
+    /// # Safety
+    /// `slab_ptr` must be null or address the running owner thread's `AbiRegBuffer` slab header.
+    #[inline(always)]
+    pub unsafe fn acquire_fast(
+        slab_ptr: *mut AbiRegBuffer,
+        len: usize,
+        slow: impl FnOnce() -> Option<RegSlabAccess>,
+    ) -> (AbiRegBuffer, Self) {
+        if !slab_ptr.is_null() {
+            let hdr = unsafe { &mut *slab_ptr };
+            let start = hdr.len;
+            let end = start.saturating_add(len);
+            if end <= hdr.cap && (!hdr.ptr.is_null() || len == 0) {
+                hdr.len = end;
+                let ptr = if len == 0 {
+                    core::ptr::null_mut()
+                } else {
+                    // SAFETY: `start + len <= hdr.cap` within the active chunk allocation.
+                    unsafe { hdr.ptr.add(start) }
+                };
+                return (
+                    AbiRegBuffer {
+                        ptr,
+                        len,
+                        cap: len,
+                    },
+                    Self {
+                        slab_ptr,
+                        slab_start: start,
+                        cold: None,
+                    },
+                );
+            }
+        }
+        Self::acquire_slow(slow, len)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn acquire_slow(
+        slow: impl FnOnce() -> Option<RegSlabAccess>,
+        len: usize,
+    ) -> (AbiRegBuffer, Self) {
+        Self::acquire(slow(), len)
+    }
+
     /// Lease `len` contiguous register slots from `slab` (or allocate a `NULL`-initialized
     /// heap fallback buffer if `slab` is `None` or chunk allocation fails).
     #[inline(always)]

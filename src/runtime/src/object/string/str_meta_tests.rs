@@ -275,3 +275,22 @@ fn multibyte_scalars_straddling_64_byte_and_checkpoint_boundaries() {
         }
     }
 }
+
+#[test]
+fn sse2_and_swar_lead_masks_match_across_utf8_widths() {
+    let sample = "aé中😀0123456789αβγδεζηθικλμνξοπρστυφχψω漢字🚀🎉✨".repeat(8);
+    for (chunk, _) in std::iter::successors(Some(sample.as_bytes()), |s| s.get(7..))
+        .take_while(|s| s.len() >= 64)
+        .filter_map(|s| s.split_first_chunk::<64>())
+    {
+        let mut expected = 0u64;
+        for (i, &b) in chunk.iter().enumerate() {
+            if (b as i8) >= -0x40 {
+                expected |= 1u64 << i;
+            }
+        }
+        assert_eq!(utf8_lead_mask_64(chunk), expected);
+        assert_eq!(utf8_lead_mask_64_swar(chunk), expected);
+    }
+}
+

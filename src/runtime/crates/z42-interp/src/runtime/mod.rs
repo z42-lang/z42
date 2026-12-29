@@ -91,6 +91,14 @@ impl ServiceBundle {
     }
 
     #[inline(always)]
+    pub(crate) unsafe fn reg_slab_ptr(
+        &self,
+        thread: ThreadHandle,
+    ) -> *mut z42_rs::engine::services::AbiRegBuffer {
+        unsafe { self.layout.reg_slab_ptr(thread) }
+    }
+
+    #[inline(always)]
     pub(crate) unsafe fn frame_stack_ptr(
         &self,
         thread: ThreadHandle,
