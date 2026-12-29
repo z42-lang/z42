@@ -232,6 +232,35 @@ fn ctorless_site_resolves_again_after_a_registration() {
     assert_eq!(site.ctor.load(Ordering::Relaxed), id as u32);
 }
 
+#[test]
+fn fallback_ctor_preparation_does_not_settle_a_later_declaration() {
+    let ctx = VmContext::with_module(module("Entry", vec![ctor("Local..ctor$0", 1)], vec![]));
+    ctx.loader().install_lazy_loader(None, 0);
+    let entry = Arc::clone(ctx.module().unwrap());
+    let site = ObjNewSite::default();
+    let prepare = |td: &TypeDesc| {
+        let mut holder = None;
+        prepare_ctor(&ctx, &entry, td, "Local", "Local..ctor$0", 1, true, Some(&site), &mut holder)
+            .unwrap().is_some()
+    };
+    let fallback = resolve_class(&ctx, &entry, "Local", Some(&site)).unwrap();
+    assert!(prepare(&fallback));
+    assert!(site.class.get().is_none());
+    assert_eq!(site.plain_alloc_meta.load(Ordering::Acquire), 0);
+    assert_eq!(site.init_ready.load(Ordering::Acquire), 0);
+
+    let real = class("Local", false);
+    register_lazy_type(&ctx, &real);
+    let resolved = resolve_class(&ctx, &entry, "Local", Some(&site)).unwrap();
+    assert!(Arc::ptr_eq(&resolved, &real));
+    assert!(prepare(&resolved));
+    assert_ne!(site.init_ready.load(Ordering::Acquire), 0);
+    assert_eq!(
+        ObjNewSite::unpack_plain_alloc_meta(site.plain_alloc_meta.load(Ordering::Acquire)),
+        ctx.heap().plain_object_alloc_meta(&real),
+    );
+}
+
 /// Descriptors that may still change are not cached: a fallback descriptor (rebuilt per
 /// allocation) and one whose base never merged (that one throws).
 #[test]
