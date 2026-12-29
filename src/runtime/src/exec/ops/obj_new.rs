@@ -146,18 +146,22 @@ fn resolve_class_slow(
     // per allocation as before, and an unmerged one may still be fixed up in place.
     if cacheable && !type_desc.base_unmerged() {
         if let Some(s) = site {
-            if let Some((payload, footprint, size_class)) =
-                ctx.heap().plain_object_alloc_meta(&type_desc)
-            {
-                let packed = ObjNewSite::pack_plain_alloc_meta(payload, footprint, size_class);
-                if packed != 0 {
-                    s.plain_alloc_meta.store(packed, Ordering::Release);
-                }
-            }
-            let _ = s.class.set(Arc::clone(&type_desc));
+            s.class.get_or_init(|| {
+                publish_plain_alloc_meta(ctx, s, &type_desc);
+                Arc::clone(&type_desc)
+            });
         }
     }
     Ok(type_desc)
+}
+
+fn publish_plain_alloc_meta(ctx: &VmContext, site: &ObjNewSite, td: &TypeDesc) {
+    if let Some((payload, footprint, size_class)) = ctx.heap().plain_object_alloc_meta(td) {
+        let packed = ObjNewSite::pack_plain_alloc_meta(payload, footprint, size_class);
+        if packed != 0 {
+            site.plain_alloc_meta.store(packed, Ordering::Release);
+        }
+    }
 }
 
 /// Resolve an `ObjNew` constructor after the initialization barriers for an ordinary `new`.
@@ -172,7 +176,10 @@ pub fn prepare_ctor<'a>(
     if ctor_name == "@default" {
         return Ok(None);
     }
-    let settled = site.is_some_and(|s| {
+    // A temporary descriptor must neither consume nor publish the initialization
+    // proof for a registered class that can appear under the same name.
+    let class_site = site.filter(|s| s.class.get().is_some_and(|td| std::ptr::eq(td.as_ref(), type_desc)));
+    let settled = class_site.is_some_and(|s| {
         let epoch = ctx.core().runtime().cctors.barrier_epoch();
         epoch != 0 && s.init_ready.load(Ordering::Acquire) == epoch
     });
@@ -181,16 +188,9 @@ pub fn prepare_ctor<'a>(
         ctx.initialization().ensure_module_inits(Some(type_desc.name.as_str()))
             .and_then(|()| ctx.initialization().ensure_type_init(type_desc))
             .map_err(|message| crate::exec::make_type_init_exception(ctx, module, &message))?;
-        if let Some(s) = site {
+        if let Some(s) = class_site {
             if s.plain_alloc_meta.load(Ordering::Relaxed) == 0 {
-                if let Some((payload, footprint, size_class)) =
-                    ctx.heap().plain_object_alloc_meta(type_desc)
-                {
-                    let packed = ObjNewSite::pack_plain_alloc_meta(payload, footprint, size_class);
-                    if packed != 0 {
-                        s.plain_alloc_meta.store(packed, Ordering::Release);
-                    }
-                }
+                publish_plain_alloc_meta(ctx, s, type_desc);
             }
             if epoch != 0 && ctx.initialization().type_barrier_settled(type_desc) {
                 s.init_ready.store(epoch, Ordering::Release);

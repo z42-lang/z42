@@ -84,7 +84,8 @@ JIT 生成代码复用 `JitDirectCallIc`（`translate/object.rs` `emit_obj_new_d
 
 | 字段 | 内容 | 何时写 |
 |---|---|---|
-| `class: OnceLock<Arc<TypeDesc>>` | 类描述符 | 解析期从 `module.type_registry` 预填（基类未合并的除外）；否则首次分配成功后 |
+| `class: OnceLock<Arc<TypeDesc>>` | 类描述符 | 解析期从 `module.type_registry` 预填（基类未合并的除外），或慢路首次解析到可缓存的完整类型时 |
+| `plain_alloc_meta: AtomicU64` | 普通对象的载荷大小、分配占用和大小类，0 表示不可用 | 慢路初始化 `class` 时发布，或准备构造器时为同一描述符补填 |
 | `ctor: AtomicU32` | ctor 的 `FnId`（与 `method_tokens` 同一套：入口函数 = 下标，惰性函数其后） | 解析期 `FuncTable::id_of` + 签名判定预填；否则首次绑定成功后 |
 | `ctorless: AtomicUsize` | 「该类无 ctor」已证明时的函数登记计数 | 解析不到且不是定案缺失时；登记计数一变即失效 |
 | `init_ready: AtomicU32` | 初始化屏障已放行时的屏障纪元 | 慢路跑完屏障后，若无待跑的包初始化器、且该类没有 cctor 或 cctor 已在当前代际跑完；纪元一变即失效 |
@@ -97,6 +98,8 @@ JIT 生成代码复用 `JitDirectCallIc`（`translate/object.rs` `emit_obj_new_d
 - **为什么类描述符只缓存完整的**：基类未合并（`base_unmerged`）的描述符还会被加载器的继承修补原地改
   （`Arc::get_mut`）或换成修好的副本，攥着克隆会挡住修补；回落描述符每次现建，与之前一致。
 - **仍按名字**：回落描述符的类（编译器合成、不在注册表里的本地类）每次分配都重建描述符。
+  构造器仍按名称和签名解析。准备构造器时，只有当前描述符与站点 `class` 指向同一对象才能复用或写入
+  `init_ready`、补填 `plain_alloc_meta`，避免同名类型稍后注册时沿用临时布局或跳过初始化。
 
 **与 VCall 对齐的核心**：编译期完整 overload resolution，VM 直查 `ctor_name`，
 不做 `${class}.${simple}` 名字推断。
