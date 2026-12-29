@@ -211,6 +211,55 @@ fn empty_module() -> Module {
     }, vec![], rustc_hash::FxHashMap::default())
 }
 
+fn deep_chain(cycle: bool) -> std::pin::Pin<Box<VmContext>> {
+    use crate::zpkg::ir::ClassDesc;
+    let mut module = empty_module();
+    for i in 0..64 {
+        let base = match (i, cycle) {
+            (63, true) => "C60".into(),
+            (63, false) => "Owner<int>".into(),
+            _ => format!("C{}", i + 1),
+        };
+        module.classes.push(ClassDesc {
+            name: format!("C{i}"), base_class: Some(base), ..Default::default()
+        });
+    }
+    module.classes.push(ClassDesc {
+        name: "Owner<int>".into(),
+        static_fields: Box::new([static_field("Count", "int")]),
+        ..Default::default()
+    });
+    crate::metadata::types::build_type_registry(&mut module);
+    VmContext::with_module(module)
+}
+
+#[test]
+fn deep_chain_binds_the_declaring_type_argument() {
+    use crate::exec::call::type_param_env::class_type_arg;
+    for cycle in [false, true] {
+        let vm = deep_chain(cycle);
+        let td = vm.module().unwrap().type_registry["C0"].clone();
+        let obj = vm.heap().alloc_object(td, Vec::new(), crate::object::NativeData::None);
+        let arg = class_type_arg(&vm, &obj, 0, Some("Owner"));
+        assert_eq!(arg.as_deref(), (!cycle).then_some("int"));
+    }
+}
+
+#[test]
+fn deep_chain_distinguishes_absent_static_fields_from_cycles() {
+    for cycle in [false, true] {
+        let vm = deep_chain(cycle);
+        let module = vm.module().unwrap();
+        let lookup = |field| super::lookup_static_field_tag(&vm, module, &module.type_registry["C0"], field);
+        if cycle {
+            assert!(lookup("Missing").is_err());
+        } else {
+            assert_eq!(lookup("Count").unwrap().unwrap().tag, "int");
+            assert!(lookup("Missing").unwrap().is_none());
+        }
+    }
+}
+
 /// `v` 是 `type_name` 的装箱 struct，且整块为零。
 fn assert_zero_box(v: Value, type_name: &str) {
     let Value::BoxedStruct(b) = v else { panic!("expected a boxed struct, got {v:?}") };

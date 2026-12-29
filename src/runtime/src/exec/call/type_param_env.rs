@@ -350,13 +350,15 @@ fn inherited_type_arg(
     owner: &str,
     idx: usize,
 ) -> Option<String> {
-    use crate::metadata::types::resolve_base_instance;
+    use crate::metadata::types::{BaseChainGuard, resolve_base_instance};
     use crate::zpkg::index::type_names::erased;
 
     let resolve = |name: &str| ctx.loader().resolve_type(name);
-    let (mut descriptor, mut inherited_args) = resolve_base_instance(recv_name, resolve)?;
-    // Keep the bound for malformed metadata cycles.
-    for _ in 0..64 {
+    let (first, mut inherited_args) = resolve_base_instance(recv_name, resolve)?;
+    let mut guard = BaseChainGuard::new(&first);
+    let mut descriptor = &first;
+    let mut ancestor;
+    loop {
         let args = if !inherited_args.is_empty() {
             &inherited_args
         } else if !descriptor.type_args().is_empty() {
@@ -369,10 +371,11 @@ fn inherited_type_arg(
         }
         let projected = descriptor.projected_base_name(args);
         let base = projected.as_deref().or(descriptor.base_name.as_deref())?;
-        (descriptor, inherited_args) = resolve_base_instance(base, resolve)?;
+        (ancestor, inherited_args) = resolve_base_instance(base, resolve)?;
+        if !guard.advance(&ancestor) { return None; }
+        descriptor = &ancestor;
         own_args = &[];
     }
-    None
 }
 
 #[cfg(test)]

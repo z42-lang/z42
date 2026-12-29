@@ -52,6 +52,33 @@ pub(crate) fn chain_reaches(
     chain_reaches_from(resolve(derived)?.as_ref(), target, instance_args, resolve)
 }
 
+/// Guard a single base path across registries without limiting valid depth.
+/// Sample at powers of two so even a cycle below the root terminates without
+/// a visited table. Borrow the root for short chains to avoid extra Arc traffic.
+pub(crate) struct BaseChainGuard<'a> {
+    first: &'a crate::object::TypeDesc,
+    checkpoint: Option<std::sync::Arc<crate::object::TypeDesc>>,
+    depth: usize,
+}
+
+impl<'a> BaseChainGuard<'a> {
+    pub(crate) fn new(first: &'a crate::object::TypeDesc) -> Self {
+        Self { first, checkpoint: None, depth: 0 }
+    }
+
+    /// False means the walk has returned to a sampled declaration.
+    pub(crate) fn advance(&mut self, next: &std::sync::Arc<crate::object::TypeDesc>) -> bool {
+        if next.same_type(self.checkpoint.as_deref().unwrap_or(self.first)) {
+            return false;
+        }
+        self.depth += 1;
+        if self.depth >= 8 && self.depth.is_power_of_two() {
+            self.checkpoint = Some(std::sync::Arc::clone(next));
+        }
+        true
+    }
+}
+
 /// A transient receiver may have no registry entry. Borrow its descriptor for
 /// the first step, then keep each resolved ancestor alive while examining it.
 pub(crate) fn chain_reaches_from(
@@ -62,12 +89,7 @@ pub(crate) fn chain_reaches_from(
 ) -> Option<bool> {
     let mut cur_td = first;
     let mut owner;
-    // A repeated declaration cannot establish a complete miss. Sample at powers
-    // of two so even a cycle below the root terminates without a visited table.
-    // Keep the borrowed root for short chains to avoid extra Arc traffic.
-    let mut checkpoint = first;
-    let mut saved;
-    let mut depth = 0usize;
+    let mut guard = BaseChainGuard::new(first);
     let mut complete = true;
     let mut inherited_args: Box<[String]> = Box::default();
     loop {
@@ -99,12 +121,7 @@ pub(crate) fn chain_reaches_from(
         }
         // Failure of a speculative closed-name lookup is fine if the definition exists.
         let (next, next_args) = resolve_base_instance(base, resolve)?;
-        if next.same_type(checkpoint) { return None; }
-        depth += 1;
-        if depth >= 8 && depth.is_power_of_two() {
-            saved = std::sync::Arc::clone(&next);
-            checkpoint = &saved;
-        }
+        if !guard.advance(&next) { return None; }
         owner = next;
         cur_td = &owner;
         inherited_args = next_args;
