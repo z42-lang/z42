@@ -425,14 +425,18 @@ fn resolve_vcall_unchecked<'a>(
     // A specialization embeds offsets for one declaration. Its inherited slot
     // may still point to a base body after the ordinary method was overridden.
     if let Some((ordinary, arguments)) = method.split_once(':') {
-        let probe = |owner: &str| target_by_name(ctx, module, &format!("{owner}.{method}"));
+        // Name lookup also sees static functions. Like vtable construction,
+        // exclude them even when their arity happens to accept the receiver.
+        let instance = |name: &str| target_by_name(ctx, module, name)
+            .filter(|target| matches!(target, VCallTarget::Local { func, .. } if !func.is_static));
+        let probe = |owner: &str| instance(&format!("{owner}.{method}"));
         let target = probe(&type_desc.name)
             .or_else(|| crate::object::TypeDesc::erased_definition_name(&type_desc.name).and_then(probe))
             .or_else(|| {
                 // An unoverridden method still belongs to its declaring base.
                 let slot = *type_desc.vtable_index.get(ordinary)?;
                 let (_, declaration) = type_desc.vtable.get(slot)?;
-                target_by_name(ctx, module, &format!("{declaration}:{arguments}"))
+                instance(&format!("{declaration}:{arguments}"))
             })
             .ok_or_else(|| anyhow::anyhow!("VCall: function `{}.{method}` not found", type_desc.name))?;
         install_ic(ic, arity, recv_type, &target);

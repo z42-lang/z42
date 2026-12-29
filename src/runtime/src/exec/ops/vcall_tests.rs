@@ -183,6 +183,42 @@ fn specialized_virtual_walk_respects_the_ordinary_override() {
 }
 
 #[test]
+fn specialized_virtual_walk_skips_static_names_before_caching() {
+    let ctx = VmContext::new();
+    let mut shadow = method("Leaf.Bump:P2", 3);
+    shadow.is_static = true;
+    let mut entry = module("Entry", vec![
+        method("Base.Bump", 1), method("Base.Bump:P2", 2), shadow,
+    ]);
+    entry.classes = vec![
+        crate::zpkg::ClassDesc { name: "Base".into(), ..Default::default() },
+        derived("Leaf", "Base"),
+    ];
+    crate::metadata::types::build_type_registry(&mut entry);
+    let obj = ctx.heap().alloc_object(
+        entry.type_registry["Leaf"].clone(), Vec::new(), NativeData::None,
+    );
+    let ic = VCallIc::default();
+    let hit = resolve_vcall(&ctx, &entry, &obj, "Bump:P2", 0, Some(&ic)).unwrap();
+    assert_eq!(target_name(&hit), "Base.Bump:P2");
+    assert_eq!(vcall_ic_hit(Some(&ic), &obj), Some(1));
+}
+
+#[test]
+fn static_specializations_on_definition_and_declaring_base_are_not_virtual() {
+    let ctx = VmContext::new();
+    let mut shadow = method("Box.Bump:P2", 1);
+    shadow.is_static = true;
+    let mut base = method("Base.Bump:P2", 2);
+    base.is_static = true;
+    let entry = module("Entry", vec![shadow, base]);
+    let obj = object(&ctx, "Box<int>", "Bump", "Base.Bump");
+    let ic = VCallIc::default();
+    assert!(resolve_vcall(&ctx, &entry, &obj, "Bump:P2", 0, Some(&ic)).is_err());
+    assert_eq!(vcall_ic_hit(Some(&ic), &obj), None);
+}
+
+#[test]
 fn specialized_virtual_walk_keeps_exact_and_erased_receiver_implementations() {
     let ctx = VmContext::new();
     let entry = module("Entry", vec![
