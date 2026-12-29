@@ -67,6 +67,25 @@ public sealed partial class MemberResolver {
         return candidates;
     }
 
+    // Substitute class-level type arguments into competing overload signatures for generic receiver calls
+    // (e.g. `BroadcastReceiver<int>.Recv(ref int, TimeSpan)` vs `Recv(ref int, long)`).
+    // The original erased symbols are mapped back after selection so ABI adaptation is unchanged.
+    internal static MethodSymbol[] ProjectGenericHostOverloads(MethodSymbol[] candidates, Z42InstantiatedType receiver) {
+        if (receiver == null || candidates.Length <= 1) { return candidates; }
+        bool any = false;
+        var projected = new MethodSymbol[candidates.Length];
+        for (int i = 0; i < candidates.Length; i = i + 1) {
+            var method = candidates[i];
+            if (method.TypeParamCount == 0 && receiver.Def.Methods.Get(method.RegKey) == method) {
+                projected[i] = method.WithSignature(MemberResolver._substGenericSig(method.Signature, receiver));
+                any = true;
+            } else {
+                projected[i] = method;
+            }
+        }
+        return any ? projected : candidates;
+    }
+
     // 接口版的类级型参代换：把 t 里的**接口型参**按实例化接口的实参替换。
     // 与 `_substGeneric`（实例化**类**）同构 —— 类那条路早就做了、接口这条一直没做，于是经接口
     // 静态类型访问成员时型参裸奔：返回位拿到 `T` 参与运算被**误报**（`b.Get() + 1` → E0402

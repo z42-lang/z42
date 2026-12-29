@@ -376,7 +376,6 @@ public sealed class OverloadResolver {
         // 任意 → object 装箱/上转。阶段 3：object 形参现恒 Z42ClassType(Object)（Name()="Object"），
         // 须按 PrimModel.Canon 归一，否则 raw "object" 失配 → object 形参
         // 重载（如 StrMap.Put(string,object)）对任意实参判不适用。
-        if (param is Z42GenericParamType) { return true; }
         if (param != null && param.CanonName() == "object") { return true; }
         if (arg == null) { return false; }
         if (arg.IsAssignableTo(param)) { return true; }
