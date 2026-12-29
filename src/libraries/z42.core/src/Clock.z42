@@ -12,10 +12,11 @@ public static class Clock {
     [Native("__time_now_mono_ns")]
     public static extern long MonoNanos();
 
-    /// 当前进程的累计 CPU 时间，单位为纳秒，实际分辨率取决于系统。
-    /// 对两次读数取差，得到进程内所有线程消耗的用户态和内核态 CPU 时间。
-    /// 等待时间不计入，多线程并行时结果可能超过同一时段的墙钟耗时。
-    /// 不支持进程时钟的平台（如浏览器 Wasm）抛出 NotSupportedException。
+    /// 以纳秒为单位读取当前进程所有线程累计的用户态和内核态 CPU 时间。
+    ///
+    /// 两次读数之差不含等待时间。多线程并行时，该差值可能超过墙钟耗时。实际分辨率取决于系统。
+    /// @throws NotSupportedException 平台不支持进程 CPU 时钟，例如浏览器 Wasm。
+    /// @throws IOException 系统读取时钟失败。
     [Native("__time_process_cpu_ns")]
     public static extern long ProcessCpuNanos();
 }
